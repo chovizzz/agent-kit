@@ -11,6 +11,8 @@
  */
 import * as path from 'node:path';
 import { KIT_VERSION } from '../contracts/meta.js';
+import { judgeEvidence } from '../contracts/vendor.js';
+import { ruleSha256 } from '../lifecycle/rule-hash.js';
 import {
   CandidateWorkingCopySchema,
   type CandidateWorkingCopy,
@@ -49,7 +51,9 @@ import { keyedAuditSink, recoverTerminalEffects } from './personal/effects-recov
 import { isSealedInterval, type EntrySeal } from './personal/entry-stamp.js';
 import { onAnalysisOutcome } from './personal/harm-chain.js';
 import { ownerRepoFingerprint, personalHome } from './personal/home-state.js';
-import type { JudgeReduceSlot } from './personal/judge-slot.js';
+import { makeJudgeEvaluate, makeJudgeReduceSlot } from './personal/judge-reduce.js';
+import type { JudgeReduceReport, JudgeReduceSlot } from './personal/judge-slot.js';
+import { makeProposalJudgeSource, type JudgeAttribution } from './personal/read/judge-source.js';
 import type { PersonalLockHandle } from './personal/personal-lock.js';
 import {
   expireShadowQueues,
@@ -140,8 +144,16 @@ export interface StepsAssemblyDeps {
   readonly toolkit: PersonalToolkit;
   /** 本轮取到的**原始**个人锁句柄(取锁闭包捕获;`HeldPersonal` 包装不外泄) */
   rawPersonal(): PersonalLockHandle | null;
-  /** W9b 注入点(缺省:空操作并报告 unavailable,与 `UNAVAILABLE_JUDGE.reduce` 同语义) */
+  /**
+   * W9b 注入点(测试 / 特殊装配用):给了就用它;**缺省 = 生产实现**(`makeJudgeReduceSlot`,读端口现算归属,见 `makeBothPorts`)。
+   * 想要「判决不可用」的行为,注入一个报告 `unavailable: true` 的槽。
+   */
   readonly judge?: JudgeReduceSlot;
+  /**
+   * 判官记录校验用的 `vendor_overrides`(覆盖层 `[reflect] vendor_overrides`)。rsi 的配置读取不含它,本期生产缺省 `{}`:
+   * 覆盖层追加的模型族校验不过 → `not_verified` → 不收紧(只会少收紧,不会多放行)。与 `rsi show` 的展示端(未接线)接线时须绑同一份。
+   */
+  readonly judgeVendorOverrides?: Readonly<Record<string, string>>;
 }
 
 // ---------------------------------------------------------------------------
@@ -937,29 +949,52 @@ export function makeBothPorts(
     }),
   };
 
+  // ---------- W9b:判官裁决(S2P 4b)----------
+  // 读侧**现算**:每次评估都重新读 `counts.json` 与归属分类(不缓存、不复用 `classifierOf` 的 memo);读不出 = 抛错 → 端口映射为 `unreadable`
+  const judgeAttribution = async (): Promise<JudgeAttribution> => {
+    const r = await readRsiFixed(io, 'counts.json');
+    if (r.kind !== 'ok') throw new RsiFailClosedError('state_dir_unsafe');
+    const staged = RsiCountsSchema.parse(JSON.parse(r.bytes.toString('utf8'))).staged;
+    const classifyAsync = await classifierFor(io, ctx.sctx.config);
+    const klass = new Map<string, 'P' | 'X' | 'U'>();
+    for (const s of staged) {
+      for (const key of s.evidence_keys) {
+        if (!klass.has(key)) klass.set(key, await classifyAsync(key));
+      }
+    }
+    // 未收录的键(不应出现)按 `U`:不归 P 的 run 不算「采集中」,判定给 `run_excluded`(只会少收紧)
+    return { staged, classify: (key) => klass.get(key) ?? 'U' };
+  };
+  const judgeEvaluate = makeJudgeEvaluate(
+    makeProposalJudgeSource({ stateDir: io.stateDir, attribution: judgeAttribution }),
+    {
+      ruleSha256,
+      judgeEvidence: (p) => judgeEvidence(p, deps.judgeVendorOverrides ?? {}),
+    },
+  );
+  const judgeReduce = round.writeAdapter(
+    'rollback_transition',
+    async (a: { readonly ids?: readonly string[] }): Promise<JudgeReduceReport> => {
+      const k = await kit();
+      return makeJudgeReduceSlot({
+        evaluate: judgeEvaluate,
+        apply: k.rd,
+        rollback: (req) => rollback(k, req),
+        observe: async (row) => void (await k.store.appender.appendObservation(row)),
+      }).run(a);
+    },
+  );
+
   const s2: BothPorts['s2'] = {
     reduce,
     safety,
     scanner: createTaintScanner(makeTaintFacts(io)),
     candidates,
     rescan,
-    judge: deps.judge ?? NO_JUDGE,
+    judge: deps.judge ?? { run: (a) => judgeReduce(a) },
   };
   return { recovery, s2, compactor };
 }
-
-/** W9b 未装配:减影响侧空操作并报告 unavailable(与 `UNAVAILABLE_JUDGE.reduce` 同语义;不 import 判决槽运行时) */
-const NO_JUDGE: JudgeReduceSlot = Object.freeze({
-  run: () =>
-    Promise.resolve({
-      evaluated: 0,
-      transitioned: [] as readonly string[],
-      blocked: [] as readonly { id: string; code: 'judge_unavailable' }[],
-      deferred: [] as readonly { id: string; why: string }[],
-      halted: null,
-      unavailable: true,
-    }),
-});
 
 function canaryStartOf(rec: PersonalLifecycleRecord): string | null {
   for (let i = rec.transitions.length - 1; i >= 0; i--) {
