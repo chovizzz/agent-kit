@@ -2369,7 +2369,7 @@ export const V1_ASM_D1B2_MUTATIONS: readonly V1AsmD1b2Mutation[] = [
 export const V1_ASM_D1B2_RESULTS: readonly V1AsmD1b2Result[] = [
   {
     id: 'hook_removed',
-    failed: 32,
+    failed: 36,
     skipped: 0,
     killedBy: [
       'beforeRefUpdate:拒绝 before_ref_update_denied_ref_unchanged_journal_removed:钩子拒绝 → denied{code};引用 / 索引 / 工作树 / journal 全部回到提交前;钩子在 objects_written 阶段、引用仍为旧值时被调用',
@@ -2404,6 +2404,10 @@ export const V1_ASM_D1B2_RESULTS: readonly V1AsmD1b2Result[] = [
       'beforeRefUpdate:拒绝后清理的改名协议 denied_cleanup_restore_rollback_requires_own_link:改回时 unlink(墓碑) 失败,且原名在此期间被换成别的事务的 journal → 回滚不删它(invalid / journal_not_mine);换上的 journal 与墓碑都保留',
       'beforeRefUpdate:拒绝后清理的改名协议 denied_cleanup_restore_io_failure_invalid:改回时发生通用 IO 错误(非占用),且 ref 已被推进 → invalid / journal_restore_failed,不是 deferred;墓碑(自己的 journal)原样保留,原名无文件,ref 不动',
       'beforeRefUpdate:拒绝后清理的改名协议 denied_cleanup_restore_absent_invalid:核对不通过要改回时墓碑已不在 → invalid / journal_restore_failed,不是 deferred;原名与墓碑都没有 journal,ref 不动',
+      'beforeRefUpdate:拒绝后清理的改名协议 denied_cleanup_restore_probe_io_failure_invalid:改回时路径探测(readdir)IO 失败 → invalid / journal_restore_failed,不是「原名被占用」(journal_not_mine);墓碑原样保留,原名无文件',
+      'beforeRefUpdate:拒绝后清理的改名协议 denied_cleanup_restore_source_rejected_unsafe:改回时守卫拒绝的是墓碑本身(核对后墓碑多了一个名字 = 硬链接)→ invalid / journal_unsafe,不是「原名被占用」(journal_not_mine);墓碑与新名字原样保留,原名无文件',
+      'beforeRefUpdate:拒绝后清理的改名协议 denied_cleanup_move_source_gone_not_occupied:移入时 unlink(原名) 失败进入回滚、原名已被拿走 → 回滚保留墓碑(原对象仅剩的名字),返回 invalid / journal_rename_failed,不是 journal_tombstone_occupied;墓碑内容是自己的 journal,原名无文件',
+      'beforeRefUpdate:拒绝后清理的改名协议 denied_cleanup_restore_source_gone_not_occupied:改回时 unlink(墓碑) 失败进入回滚、墓碑已被拿走 → 回滚保留原名(原对象仅剩的名字),返回 invalid / journal_restore_failed,不是 journal_not_mine;原名上是自己的 journal,墓碑不在',
     ],
     restored: true,
   },
@@ -2955,20 +2959,22 @@ export const V1_ASM_D1B2_RESULTS: readonly V1AsmD1b2Result[] = [
   },
   {
     id: 'creation_extra_default_ok',
-    failed: 2,
+    failed: 3,
     skipped: 0,
     killedBy: [
       'd1_creation_always_refused_with_reason REFUSING_CREATION_EXTRA 恒返回 {ok:false, code:creation_unready}(冻结值,与回合无关)',
       'd1_creation_always_refused_with_reason 接进 GrowthReaders.extra:evaluateGrowth(candidate_create) → creation_unready;不接(全绿对照)→ 通过',
+      'd1_creation_always_refused_with_reason creation-extra.ts 不在 worker / 严格入口闭包里(只有 D3 的 readers 装配会引用它);文件只 import type',
     ],
     restored: true,
   },
   {
     id: 'sink_gate_list_emptied',
-    failed: 3,
+    failed: 4,
     skipped: 0,
     killedBy: [
       'GROWTH_SINKS:登记表与形态校验 登记表非空、冻结、文件与函数都存在;五个汇点恰为 grantCanary / stepAdmission / applyEvent / runPersonalStep / continueBootstrap',
+      '同名扫描与写出口覆盖扫描(防漏登记) src/rsi/** 里汇点同名函数只定义在登记的文件里',
       '同名扫描与写出口覆盖扫描(防漏登记) 正向对照:不同名函数写 canary.json / 带钩子提交 / 同名新定义 → 同一扫描报出',
       '同名扫描与写出口覆盖扫描(防漏登记) sink_gate_list_emptied(对照):登记表若被清空,门会因「汇点集合不符」红(上面第一条用例钉住五个名字)',
     ],
@@ -3027,7 +3033,7 @@ export const V1_ASM_D1B2_RESULTS: readonly V1AsmD1b2Result[] = [
   },
   {
     id: 'denied_cleanup_ref_moved_silent',
-    failed: 7,
+    failed: 10,
     skipped: 0,
     killedBy: [
       'beforeRefUpdate:拒绝 denied_cleanup_ref_moved_not_plain_denied:钩子期间 refs/heads/rsi 被别人推进 → deferred / personal_repo_diverged,不是普通 denied;自己的 journal 与第三方引用都保留',
@@ -3037,12 +3043,15 @@ export const V1_ASM_D1B2_RESULTS: readonly V1AsmD1b2Result[] = [
       'beforeRefUpdate:拒绝后清理的改名协议 denied_cleanup_restore_rollback_requires_own_link:改回时 unlink(墓碑) 失败,且原名在此期间被换成别的事务的 journal → 回滚不删它(invalid / journal_not_mine);换上的 journal 与墓碑都保留',
       'beforeRefUpdate:拒绝后清理的改名协议 denied_cleanup_restore_io_failure_invalid:改回时发生通用 IO 错误(非占用),且 ref 已被推进 → invalid / journal_restore_failed,不是 deferred;墓碑(自己的 journal)原样保留,原名无文件,ref 不动',
       'beforeRefUpdate:拒绝后清理的改名协议 denied_cleanup_restore_absent_invalid:核对不通过要改回时墓碑已不在 → invalid / journal_restore_failed,不是 deferred;原名与墓碑都没有 journal,ref 不动',
+      'beforeRefUpdate:拒绝后清理的改名协议 denied_cleanup_restore_probe_io_failure_invalid:改回时路径探测(readdir)IO 失败 → invalid / journal_restore_failed,不是「原名被占用」(journal_not_mine);墓碑原样保留,原名无文件',
+      'beforeRefUpdate:拒绝后清理的改名协议 denied_cleanup_restore_source_rejected_unsafe:改回时守卫拒绝的是墓碑本身(核对后墓碑多了一个名字 = 硬链接)→ invalid / journal_unsafe,不是「原名被占用」(journal_not_mine);墓碑与新名字原样保留,原名无文件',
+      'beforeRefUpdate:拒绝后清理的改名协议 denied_cleanup_restore_source_gone_not_occupied:改回时 unlink(墓碑) 失败进入回滚、墓碑已被拿走 → 回滚保留原名(原对象仅剩的名字),返回 invalid / journal_restore_failed,不是 journal_not_mine;原名上是自己的 journal,墓碑不在',
     ],
     restored: true,
   },
   {
     id: 'denied_unverified_result_mapped_to_denied',
-    failed: 14,
+    failed: 18,
     skipped: 0,
     killedBy: [
       'beforeRefUpdate:拒绝 before_ref_update_denied_foreign_journal_untouched:钩子期间 journal 被换成别的事务 → 不是普通 denied(invalid / journal_not_mine,保留现场),也不删别人的 journal',
@@ -3059,6 +3068,10 @@ export const V1_ASM_D1B2_RESULTS: readonly V1AsmD1b2Result[] = [
       'beforeRefUpdate:拒绝后清理的改名协议 denied_cleanup_restore_rollback_requires_own_link:改回时 unlink(墓碑) 失败,且原名在此期间被换成别的事务的 journal → 回滚不删它(invalid / journal_not_mine);换上的 journal 与墓碑都保留',
       'beforeRefUpdate:拒绝后清理的改名协议 denied_cleanup_restore_io_failure_invalid:改回时发生通用 IO 错误(非占用),且 ref 已被推进 → invalid / journal_restore_failed,不是 deferred;墓碑(自己的 journal)原样保留,原名无文件,ref 不动',
       'beforeRefUpdate:拒绝后清理的改名协议 denied_cleanup_restore_absent_invalid:核对不通过要改回时墓碑已不在 → invalid / journal_restore_failed,不是 deferred;原名与墓碑都没有 journal,ref 不动',
+      'beforeRefUpdate:拒绝后清理的改名协议 denied_cleanup_restore_probe_io_failure_invalid:改回时路径探测(readdir)IO 失败 → invalid / journal_restore_failed,不是「原名被占用」(journal_not_mine);墓碑原样保留,原名无文件',
+      'beforeRefUpdate:拒绝后清理的改名协议 denied_cleanup_restore_source_rejected_unsafe:改回时守卫拒绝的是墓碑本身(核对后墓碑多了一个名字 = 硬链接)→ invalid / journal_unsafe,不是「原名被占用」(journal_not_mine);墓碑与新名字原样保留,原名无文件',
+      'beforeRefUpdate:拒绝后清理的改名协议 denied_cleanup_move_source_gone_not_occupied:移入时 unlink(原名) 失败进入回滚、原名已被拿走 → 回滚保留墓碑(原对象仅剩的名字),返回 invalid / journal_rename_failed,不是 journal_tombstone_occupied;墓碑内容是自己的 journal,原名无文件',
+      'beforeRefUpdate:拒绝后清理的改名协议 denied_cleanup_restore_source_gone_not_occupied:改回时 unlink(墓碑) 失败进入回滚、墓碑已被拿走 → 回滚保留原名(原对象仅剩的名字),返回 invalid / journal_restore_failed,不是 journal_not_mine;原名上是自己的 journal,墓碑不在',
     ],
     restored: true,
   },
@@ -3170,7 +3183,7 @@ export const V1_ASM_D1B2_RESULTS: readonly V1AsmD1b2Result[] = [
   },
   {
     id: 'denied_cleanup_final_check_skipped',
-    failed: 10,
+    failed: 13,
     skipped: 0,
     killedBy: [
       'beforeRefUpdate:位置与锁复核 denied_cleanup_final_check_after_last_lock:最后一次锁复核**期间**引用被别人推进 → 不返回普通 denied(deferred / ref_moved_after_denied);journal 与第三方引用都保留(最终核对在最后一次锁复核之后)',
@@ -3183,6 +3196,9 @@ export const V1_ASM_D1B2_RESULTS: readonly V1AsmD1b2Result[] = [
       'beforeRefUpdate:拒绝后清理的改名协议 denied_cleanup_restore_rollback_requires_own_link:改回时 unlink(墓碑) 失败,且原名在此期间被换成别的事务的 journal → 回滚不删它(invalid / journal_not_mine);换上的 journal 与墓碑都保留',
       'beforeRefUpdate:拒绝后清理的改名协议 denied_cleanup_restore_io_failure_invalid:改回时发生通用 IO 错误(非占用),且 ref 已被推进 → invalid / journal_restore_failed,不是 deferred;墓碑(自己的 journal)原样保留,原名无文件,ref 不动',
       'beforeRefUpdate:拒绝后清理的改名协议 denied_cleanup_restore_absent_invalid:核对不通过要改回时墓碑已不在 → invalid / journal_restore_failed,不是 deferred;原名与墓碑都没有 journal,ref 不动',
+      'beforeRefUpdate:拒绝后清理的改名协议 denied_cleanup_restore_probe_io_failure_invalid:改回时路径探测(readdir)IO 失败 → invalid / journal_restore_failed,不是「原名被占用」(journal_not_mine);墓碑原样保留,原名无文件',
+      'beforeRefUpdate:拒绝后清理的改名协议 denied_cleanup_restore_source_rejected_unsafe:改回时守卫拒绝的是墓碑本身(核对后墓碑多了一个名字 = 硬链接)→ invalid / journal_unsafe,不是「原名被占用」(journal_not_mine);墓碑与新名字原样保留,原名无文件',
+      'beforeRefUpdate:拒绝后清理的改名协议 denied_cleanup_restore_source_gone_not_occupied:改回时 unlink(墓碑) 失败进入回滚、墓碑已被拿走 → 回滚保留原名(原对象仅剩的名字),返回 invalid / journal_restore_failed,不是 journal_not_mine;原名上是自己的 journal,墓碑不在',
     ],
     restored: true,
   },
@@ -3444,7 +3460,7 @@ export const V1_ASM_D1B2_RESULTS: readonly V1AsmD1b2Result[] = [
   },
   {
     id: 'denied_cleanup_path_unlink',
-    failed: 18,
+    failed: 21,
     skipped: 0,
     killedBy: [
       'beforeRefUpdate:拒绝 before_ref_update_denied_ref_unchanged_journal_removed:钩子拒绝 → denied{code};引用 / 索引 / 工作树 / journal 全部回到提交前;钩子在 objects_written 阶段、引用仍为旧值时被调用',
@@ -3465,6 +3481,9 @@ export const V1_ASM_D1B2_RESULTS: readonly V1AsmD1b2Result[] = [
       'beforeRefUpdate:拒绝后清理的改名协议 denied_cleanup_restore_rollback_requires_own_link:改回时 unlink(墓碑) 失败,且原名在此期间被换成别的事务的 journal → 回滚不删它(invalid / journal_not_mine);换上的 journal 与墓碑都保留',
       'beforeRefUpdate:拒绝后清理的改名协议 denied_cleanup_restore_io_failure_invalid:改回时发生通用 IO 错误(非占用),且 ref 已被推进 → invalid / journal_restore_failed,不是 deferred;墓碑(自己的 journal)原样保留,原名无文件,ref 不动',
       'beforeRefUpdate:拒绝后清理的改名协议 denied_cleanup_restore_absent_invalid:核对不通过要改回时墓碑已不在 → invalid / journal_restore_failed,不是 deferred;原名与墓碑都没有 journal,ref 不动',
+      'beforeRefUpdate:拒绝后清理的改名协议 denied_cleanup_restore_probe_io_failure_invalid:改回时路径探测(readdir)IO 失败 → invalid / journal_restore_failed,不是「原名被占用」(journal_not_mine);墓碑原样保留,原名无文件',
+      'beforeRefUpdate:拒绝后清理的改名协议 denied_cleanup_restore_source_rejected_unsafe:改回时守卫拒绝的是墓碑本身(核对后墓碑多了一个名字 = 硬链接)→ invalid / journal_unsafe,不是「原名被占用」(journal_not_mine);墓碑与新名字原样保留,原名无文件',
+      'beforeRefUpdate:拒绝后清理的改名协议 denied_cleanup_restore_source_gone_not_occupied:改回时 unlink(墓碑) 失败进入回滚、墓碑已被拿走 → 回滚保留原名(原对象仅剩的名字),返回 invalid / journal_restore_failed,不是 journal_not_mine;原名上是自己的 journal,墓碑不在',
     ],
     restored: true,
   },
@@ -3481,7 +3500,7 @@ export const V1_ASM_D1B2_RESULTS: readonly V1AsmD1b2Result[] = [
   },
   {
     id: 'denied_cleanup_restore_skipped',
-    failed: 8,
+    failed: 11,
     skipped: 0,
     killedBy: [
       'beforeRefUpdate:位置与锁复核 denied_cleanup_final_check_after_last_lock:最后一次锁复核**期间**引用被别人推进 → 不返回普通 denied(deferred / ref_moved_after_denied);journal 与第三方引用都保留(最终核对在最后一次锁复核之后)',
@@ -3492,6 +3511,9 @@ export const V1_ASM_D1B2_RESULTS: readonly V1AsmD1b2Result[] = [
       'beforeRefUpdate:拒绝后清理的改名协议 denied_cleanup_restore_rollback_requires_own_link:改回时 unlink(墓碑) 失败,且原名在此期间被换成别的事务的 journal → 回滚不删它(invalid / journal_not_mine);换上的 journal 与墓碑都保留',
       'beforeRefUpdate:拒绝后清理的改名协议 denied_cleanup_restore_io_failure_invalid:改回时发生通用 IO 错误(非占用),且 ref 已被推进 → invalid / journal_restore_failed,不是 deferred;墓碑(自己的 journal)原样保留,原名无文件,ref 不动',
       'beforeRefUpdate:拒绝后清理的改名协议 denied_cleanup_restore_absent_invalid:核对不通过要改回时墓碑已不在 → invalid / journal_restore_failed,不是 deferred;原名与墓碑都没有 journal,ref 不动',
+      'beforeRefUpdate:拒绝后清理的改名协议 denied_cleanup_restore_probe_io_failure_invalid:改回时路径探测(readdir)IO 失败 → invalid / journal_restore_failed,不是「原名被占用」(journal_not_mine);墓碑原样保留,原名无文件',
+      'beforeRefUpdate:拒绝后清理的改名协议 denied_cleanup_restore_source_rejected_unsafe:改回时守卫拒绝的是墓碑本身(核对后墓碑多了一个名字 = 硬链接)→ invalid / journal_unsafe,不是「原名被占用」(journal_not_mine);墓碑与新名字原样保留,原名无文件',
+      'beforeRefUpdate:拒绝后清理的改名协议 denied_cleanup_restore_source_gone_not_occupied:改回时 unlink(墓碑) 失败进入回滚、墓碑已被拿走 → 回滚保留原名(原对象仅剩的名字),返回 invalid / journal_restore_failed,不是 journal_not_mine;原名上是自己的 journal,墓碑不在',
     ],
     restored: true,
   },
@@ -3524,19 +3546,20 @@ export const V1_ASM_D1B2_RESULTS: readonly V1AsmD1b2Result[] = [
   },
   {
     id: 'denied_cleanup_restore_clobbers',
-    failed: 4,
+    failed: 5,
     skipped: 0,
     killedBy: [
       'beforeRefUpdate:拒绝后清理的改名协议 denied_cleanup_restore_never_clobbers:墓碑不符且原名已被占 → invalid / journal_not_mine;原名上的内容与墓碑都原样保留(改回不覆盖)',
       'beforeRefUpdate:拒绝后清理的改名协议 denied_cleanup_crash_after_link_restore_recovers:改回原名的 link 之后崩溃(核对中 ref 被推进、要改回)→ 重启自动收尾:journal 在原名下(nlink=1)、无墓碑;恢复把推进过的 ref 判为 diverged(deferred),不是 invalid',
       'beforeRefUpdate:拒绝后清理的改名协议 denied_cleanup_restore_rollback_requires_own_link:改回时 unlink(墓碑) 失败,且原名在此期间被换成别的事务的 journal → 回滚不删它(invalid / journal_not_mine);换上的 journal 与墓碑都保留',
       'beforeRefUpdate:拒绝后清理的改名协议 denied_cleanup_restore_io_failure_invalid:改回时发生通用 IO 错误(非占用),且 ref 已被推进 → invalid / journal_restore_failed,不是 deferred;墓碑(自己的 journal)原样保留,原名无文件,ref 不动',
+      'beforeRefUpdate:拒绝后清理的改名协议 denied_cleanup_restore_source_gone_not_occupied:改回时 unlink(墓碑) 失败进入回滚、墓碑已被拿走 → 回滚保留原名(原对象仅剩的名字),返回 invalid / journal_restore_failed,不是 journal_not_mine;原名上是自己的 journal,墓碑不在',
     ],
     restored: true,
   },
   {
     id: 'denied_cleanup_ref_not_checked_on_tombstone',
-    failed: 6,
+    failed: 9,
     skipped: 0,
     killedBy: [
       'beforeRefUpdate:位置与锁复核 denied_cleanup_final_check_after_last_lock:最后一次锁复核**期间**引用被别人推进 → 不返回普通 denied(deferred / ref_moved_after_denied);journal 与第三方引用都保留(最终核对在最后一次锁复核之后)',
@@ -3545,6 +3568,9 @@ export const V1_ASM_D1B2_RESULTS: readonly V1AsmD1b2Result[] = [
       'beforeRefUpdate:拒绝后清理的改名协议 denied_cleanup_restore_rollback_requires_own_link:改回时 unlink(墓碑) 失败,且原名在此期间被换成别的事务的 journal → 回滚不删它(invalid / journal_not_mine);换上的 journal 与墓碑都保留',
       'beforeRefUpdate:拒绝后清理的改名协议 denied_cleanup_restore_io_failure_invalid:改回时发生通用 IO 错误(非占用),且 ref 已被推进 → invalid / journal_restore_failed,不是 deferred;墓碑(自己的 journal)原样保留,原名无文件,ref 不动',
       'beforeRefUpdate:拒绝后清理的改名协议 denied_cleanup_restore_absent_invalid:核对不通过要改回时墓碑已不在 → invalid / journal_restore_failed,不是 deferred;原名与墓碑都没有 journal,ref 不动',
+      'beforeRefUpdate:拒绝后清理的改名协议 denied_cleanup_restore_probe_io_failure_invalid:改回时路径探测(readdir)IO 失败 → invalid / journal_restore_failed,不是「原名被占用」(journal_not_mine);墓碑原样保留,原名无文件',
+      'beforeRefUpdate:拒绝后清理的改名协议 denied_cleanup_restore_source_rejected_unsafe:改回时守卫拒绝的是墓碑本身(核对后墓碑多了一个名字 = 硬链接)→ invalid / journal_unsafe,不是「原名被占用」(journal_not_mine);墓碑与新名字原样保留,原名无文件',
+      'beforeRefUpdate:拒绝后清理的改名协议 denied_cleanup_restore_source_gone_not_occupied:改回时 unlink(墓碑) 失败进入回滚、墓碑已被拿走 → 回滚保留原名(原对象仅剩的名字),返回 invalid / journal_restore_failed,不是 journal_not_mine;原名上是自己的 journal,墓碑不在',
     ],
     restored: true,
   },
@@ -3582,7 +3608,7 @@ export const V1_ASM_D1B2_RESULTS: readonly V1AsmD1b2Result[] = [
   },
   {
     id: 'tombstone_move_overwrites',
-    failed: 6,
+    failed: 8,
     skipped: 0,
     killedBy: [
       'beforeRefUpdate:拒绝后清理的改名协议 denied_cleanup_tombstone_occupied_not_overwritten:墓碑名已被占用 → 不覆盖、不动现场,invalid / journal_tombstone_occupied(不是普通 denied);原名上自己的 journal 与占位文件原样保留',
@@ -3591,6 +3617,8 @@ export const V1_ASM_D1B2_RESULTS: readonly V1AsmD1b2Result[] = [
       'beforeRefUpdate:拒绝后清理的改名协议 denied_cleanup_crash_after_link_restore_recovers:改回原名的 link 之后崩溃(核对中 ref 被推进、要改回)→ 重启自动收尾:journal 在原名下(nlink=1)、无墓碑;恢复把推进过的 ref 判为 diverged(deferred),不是 invalid',
       'beforeRefUpdate:拒绝后清理的改名协议 denied_cleanup_restore_rollback_requires_own_link:改回时 unlink(墓碑) 失败,且原名在此期间被换成别的事务的 journal → 回滚不删它(invalid / journal_not_mine);换上的 journal 与墓碑都保留',
       'beforeRefUpdate:拒绝后清理的改名协议 denied_cleanup_restore_io_failure_invalid:改回时发生通用 IO 错误(非占用),且 ref 已被推进 → invalid / journal_restore_failed,不是 deferred;墓碑(自己的 journal)原样保留,原名无文件,ref 不动',
+      'beforeRefUpdate:拒绝后清理的改名协议 denied_cleanup_move_source_gone_not_occupied:移入时 unlink(原名) 失败进入回滚、原名已被拿走 → 回滚保留墓碑(原对象仅剩的名字),返回 invalid / journal_rename_failed,不是 journal_tombstone_occupied;墓碑内容是自己的 journal,原名无文件',
+      'beforeRefUpdate:拒绝后清理的改名协议 denied_cleanup_restore_source_gone_not_occupied:改回时 unlink(墓碑) 失败进入回滚、墓碑已被拿走 → 回滚保留原名(原对象仅剩的名字),返回 invalid / journal_restore_failed,不是 journal_not_mine;原名上是自己的 journal,墓碑不在',
     ],
     restored: true,
   },
@@ -3625,12 +3653,16 @@ export const V1_ASM_D1B2_RESULTS: readonly V1AsmD1b2Result[] = [
   },
   {
     id: 'rename_exclusive_rollback_unconditional',
-    failed: 3,
+    failed: 7,
     skipped: 0,
     killedBy: [
       'renameExclusive:半完成态与竞态(link 之后) rename_exclusive_rollback_requires_own_link:unlink(来源) 失败 → 回滚只删「本次创建的那个链接」;目标名已被换成别的文件 → 不删,抛 HomeRenameRaceError',
+      'renameExclusive:半完成态与竞态(link 之后) rename_exclusive_rollback_keeps_target_when_source_swapped:unlink(来源) 失败进入回滚时来源名已被换成别的文件 → 不撤销目标(它是原对象仅剩的名字),抛 HomeRenameRaceError;换上的来源不动',
+      'renameExclusive:半完成态与竞态(link 之后) rename_exclusive_rollback_keeps_target_when_source_gone:进入回滚时来源名已消失 → 不撤销目标(原对象唯一的名字),抛 HomeRenameRaceError',
       'renameExclusive:半完成态与竞态(link 之后) rename_exclusive_target_checked_before_source_unlink:link 之后目标名被换成别的文件(不抛错)→ 不删来源(它可能是最后一个有效名字),抛 HomeRenameRaceError;来源与换上的目标都原样保留',
       'beforeRefUpdate:拒绝后清理的改名协议 denied_cleanup_restore_rollback_requires_own_link:改回时 unlink(墓碑) 失败,且原名在此期间被换成别的事务的 journal → 回滚不删它(invalid / journal_not_mine);换上的 journal 与墓碑都保留',
+      'beforeRefUpdate:拒绝后清理的改名协议 denied_cleanup_move_source_gone_not_occupied:移入时 unlink(原名) 失败进入回滚、原名已被拿走 → 回滚保留墓碑(原对象仅剩的名字),返回 invalid / journal_rename_failed,不是 journal_tombstone_occupied;墓碑内容是自己的 journal,原名无文件',
+      'beforeRefUpdate:拒绝后清理的改名协议 denied_cleanup_restore_source_gone_not_occupied:改回时 unlink(墓碑) 失败进入回滚、墓碑已被拿走 → 回滚保留原名(原对象仅剩的名字),返回 invalid / journal_restore_failed,不是 journal_not_mine;原名上是自己的 journal,墓碑不在',
     ],
     restored: true,
   },
@@ -3706,6 +3738,63 @@ export const V1_ASM_D1B2_RESULTS: readonly V1AsmD1b2Result[] = [
     skipped: 0,
     killedBy: [
       'settleHalfLink:只收尾确定的半完成态 settle_half_link_rejects_same_name:保留名与删除名相同 → 守卫拒绝(同名 + 另一个硬链接会把保留名删掉),文件不动',
+    ],
+    restored: true,
+  },
+  {
+    id: 'rename_exclusive_rollback_source_unchecked',
+    failed: 2,
+    skipped: 0,
+    killedBy: [
+      'renameExclusive:半完成态与竞态(link 之后) rename_exclusive_rollback_keeps_target_when_source_swapped:unlink(来源) 失败进入回滚时来源名已被换成别的文件 → 不撤销目标(它是原对象仅剩的名字),抛 HomeRenameRaceError;换上的来源不动',
+      'renameExclusive:半完成态与竞态(link 之后) rename_exclusive_rollback_keeps_target_when_source_gone:进入回滚时来源名已消失 → 不撤销目标(原对象唯一的名字),抛 HomeRenameRaceError',
+    ],
+    restored: true,
+  },
+  {
+    id: 'denied_cleanup_restore_probe_io_failure_as_occupied',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      'beforeRefUpdate:拒绝后清理的改名协议 denied_cleanup_restore_probe_io_failure_invalid:改回时路径探测(readdir)IO 失败 → invalid / journal_restore_failed,不是「原名被占用」(journal_not_mine);墓碑原样保留,原名无文件',
+    ],
+    restored: true,
+  },
+  {
+    id: 'denied_cleanup_restore_source_rejected_as_occupied',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      'beforeRefUpdate:拒绝后清理的改名协议 denied_cleanup_restore_source_rejected_unsafe:改回时守卫拒绝的是墓碑本身(核对后墓碑多了一个名字 = 硬链接)→ invalid / journal_unsafe,不是「原名被占用」(journal_not_mine);墓碑与新名字原样保留,原名无文件',
+    ],
+    restored: true,
+  },
+  {
+    id: 'denied_cleanup_restore_io_failed_unmapped',
+    failed: 2,
+    skipped: 0,
+    killedBy: [
+      'beforeRefUpdate:拒绝后清理的改名协议 denied_cleanup_restore_probe_io_failure_invalid:改回时路径探测(readdir)IO 失败 → invalid / journal_restore_failed,不是「原名被占用」(journal_not_mine);墓碑原样保留,原名无文件',
+      'beforeRefUpdate:拒绝后清理的改名协议 denied_cleanup_restore_source_gone_not_occupied:改回时 unlink(墓碑) 失败进入回滚、墓碑已被拿走 → 回滚保留原名(原对象仅剩的名字),返回 invalid / journal_restore_failed,不是 journal_not_mine;原名上是自己的 journal,墓碑不在',
+    ],
+    restored: true,
+  },
+  {
+    id: 'denied_cleanup_restore_source_rejected_unmapped',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      'beforeRefUpdate:拒绝后清理的改名协议 denied_cleanup_restore_source_rejected_unsafe:改回时守卫拒绝的是墓碑本身(核对后墓碑多了一个名字 = 硬链接)→ invalid / journal_unsafe,不是「原名被占用」(journal_not_mine);墓碑与新名字原样保留,原名无文件',
+    ],
+    restored: true,
+  },
+  {
+    id: 'rename_race_source_side_as_occupied',
+    failed: 2,
+    skipped: 0,
+    killedBy: [
+      'beforeRefUpdate:拒绝后清理的改名协议 denied_cleanup_move_source_gone_not_occupied:移入时 unlink(原名) 失败进入回滚、原名已被拿走 → 回滚保留墓碑(原对象仅剩的名字),返回 invalid / journal_rename_failed,不是 journal_tombstone_occupied;墓碑内容是自己的 journal,原名无文件',
+      'beforeRefUpdate:拒绝后清理的改名协议 denied_cleanup_restore_source_gone_not_occupied:改回时 unlink(墓碑) 失败进入回滚、墓碑已被拿走 → 回滚保留原名(原对象仅剩的名字),返回 invalid / journal_restore_failed,不是 journal_not_mine;原名上是自己的 journal,墓碑不在',
     ],
     restored: true,
   },
