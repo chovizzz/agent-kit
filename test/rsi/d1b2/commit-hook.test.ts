@@ -829,7 +829,10 @@ describe('beforeRefUpdate:拒绝后清理的改名协议', () => {
   });
 
   it('denied_cleanup_restore_probe_io_failure_invalid:改回时路径探测(readdir)IO 失败 → invalid / journal_restore_failed,不是「原名被占用」(journal_not_mine);墓碑原样保留,原名无文件', async () => {
-    if (process.getuid?.() === 0) return; // root 不受权限位约束,无法注入探测失败
+    expect(
+      process.getuid?.(),
+      'root 不受权限位约束,注入不了探测失败:本用例必须以非 root 运行',
+    ).not.toBe(0);
     let moved = '';
     const { w, r, base } = await runDeny(
       'd1b2-rsprobe-',
