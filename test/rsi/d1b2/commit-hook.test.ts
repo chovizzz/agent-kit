@@ -26,6 +26,7 @@ import {
   type PersonalHome,
   readJournal,
   removeJournal,
+  settleHalfMovedJournal,
   statePath,
   writeJournal,
 } from '../../../src/rsi/personal/home-state.js';
@@ -607,6 +608,8 @@ describe('beforeRefUpdate:拒绝后清理的改名协议', () => {
     prefix: string,
     wire: (w: World, base: () => PersonalCommitJournal) => Wired,
     pre: (w: World) => Promise<void> = async () => undefined,
+    /** 提交返回后、**释放锁之前**跑:撤掉注入(如目录权限),否则锁自己的释放会先撞上注入的故障 */
+    beforeRelease: (w: World) => Promise<void> = async () => undefined,
   ): Promise<{
     w: World;
     r: Awaited<ReturnType<typeof commitPersonal>>;
@@ -625,17 +628,21 @@ describe('beforeRefUpdate:拒绝后清理的改名协议', () => {
       ...(o.tombstoneHex !== undefined ? { tombstoneHex: o.tombstoneHex } : {}),
     });
     const deps = repoDeps(w, { h: h2, ...(o.onStep !== undefined ? { onStep: o.onStep } : {}) });
-    const r = await withLock(w, (locks) =>
-      commitPersonal(deps, locks, {
-        ...spec('2', NEXT_FILES),
-        beforeRefUpdate: async () => {
-          const j = await readJournal(w.h);
-          if (j.kind !== 'ok') throw new Error('journal 应在');
-          base = j.value;
-          throw new BeforeRefUpdateDenied('x');
-        },
-      }),
-    );
+    const r = await withLock(w, async (locks) => {
+      try {
+        return await commitPersonal(deps, locks, {
+          ...spec('2', NEXT_FILES),
+          beforeRefUpdate: async () => {
+            const j = await readJournal(w.h);
+            if (j.kind !== 'ok') throw new Error('journal 应在');
+            base = j.value;
+            throw new BeforeRefUpdateDenied('x');
+          },
+        });
+      } finally {
+        await beforeRelease(w);
+      }
+    });
     if (base === null) throw new Error('钩子未被调用');
     return { w, r, base };
   }
@@ -823,32 +830,27 @@ describe('beforeRefUpdate:拒绝后清理的改名协议', () => {
 
   it('denied_cleanup_restore_probe_io_failure_invalid:改回时路径探测(readdir)IO 失败 → invalid / journal_restore_failed,不是「原名被占用」(journal_not_mine);墓碑原样保留,原名无文件', async () => {
     if (process.getuid?.() === 0) return; // root 不受权限位约束,无法注入探测失败
-    let dir = '';
-    let fx: World['io'] | undefined;
     let moved = '';
-    try {
-      const { w, r, base } = await runDeny('d1b2-rsprobe-', (w2) => ({
+    const { w, r, base } = await runDeny(
+      'd1b2-rsprobe-',
+      (w2) => ({
         tombstoneHex: fixedHex,
         onStep: async (step) => {
           if (step === 'discard:after-rename') moved = advance(w2); // 迫使走改回分支
           if (step === 'discard:before-restore') {
-            dir = w2.h.stateDir;
-            fx = w2.io;
-            await safe.chmod(w2.io, dir, 0o300); // 可进入、可写、不可列出:路径探测的 readdir 失败(lstat 仍成功)
+            await safe.chmod(w2.io, w2.h.stateDir, 0o300); // 可进入、可写、不可列出:路径探测的 readdir 失败(lstat 仍成功)
           }
         },
-      }));
-      await safe.chmod(w.io, dir, 0o700);
-      dir = '';
-      expect(r).toMatchObject({ status: 'invalid', why: 'journal_restore_failed' });
-      expect(r).not.toMatchObject({ why: 'journal_not_mine' });
-      expect(await exists(journalPath(w))).toBe(false);
-      const tomb = JSON.parse(await readText(fixedTomb(w))) as PersonalCommitJournal;
-      expect(tomb).toEqual(expect.objectContaining(base));
-      expect(refOf(w)).toBe(moved);
-    } finally {
-      if (dir !== '' && fx !== undefined) await safe.chmod(fx, dir, 0o700);
-    }
+      }),
+      undefined,
+      (w2) => safe.chmod(w2.io, w2.h.stateDir, 0o700),
+    );
+    expect(r).toMatchObject({ status: 'invalid', why: 'journal_restore_failed' });
+    expect(r).not.toMatchObject({ why: 'journal_not_mine' });
+    expect(await exists(journalPath(w))).toBe(false);
+    const tomb = JSON.parse(await readText(fixedTomb(w))) as PersonalCommitJournal;
+    expect(tomb).toEqual(expect.objectContaining(base));
+    expect(refOf(w)).toBe(moved);
   });
 
   it('denied_cleanup_restore_source_rejected_unsafe:改回时守卫拒绝的是墓碑本身(核对后墓碑多了一个名字 = 硬链接)→ invalid / journal_unsafe,不是「原名被占用」(journal_not_mine);墓碑与新名字原样保留,原名无文件', async () => {
@@ -949,10 +951,13 @@ describe('beforeRefUpdate:拒绝后清理的改名协议', () => {
 
   it('half_state_settle_is_shape_based_not_provenance:半完成态收尾只按形状(墓碑名形态 + 与原名同 dev:ino + nlink=2)认,不证明链接由本协议创建——预先存在的同形硬链接同样被收尾(契约写明:对硬链接守卫的有意放宽,只删墓碑名、原名保留,无信息丢失)', async () => {
     const w = await pendingJournalWorld('d1b2-shape-');
+    const before = await readText(journalPath(w));
     await safe.hardlink(w.io, journalPath(w), fixedTomb(w)); // 不是协议崩溃留下的,只是同形
-    const re = await openAgain(w);
-    expect(re.kind).toBe('ready');
+    // 直接看收尾本身:openPersonalRepo 收尾之后会照常丢弃这份 journal(ref 未动),事后已看不到「原名保留」
+    expect(await withLock(w, () => settleHalfMovedJournal(w.h))).toBe(1);
     expect(await exists(fixedTomb(w))).toBe(false);
     expect((await lstat(journalPath(w))).nlink).toBe(1);
+    expect(await readText(journalPath(w))).toBe(before);
+    expect((await openAgain(w)).kind).toBe('ready');
   });
 });
