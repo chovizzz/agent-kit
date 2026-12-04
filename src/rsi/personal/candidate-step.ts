@@ -79,7 +79,7 @@ export interface StepDeps extends ApplyDeps {
    */
   locks: { rsi: { assertHeld(): Promise<void> }; personal: { assertHeld(): Promise<void> } };
   /**
-   * 判官裁决减影响钩子(W9b;W0-31):④ 创建与 ⑤ 闸之间对**本轮新建**候选调用——评估先于 G0。**缺省 = 新建候选本步不过闸**(fail-closed:没有判决能力就不让新候选增影响)。
+   * 判官裁决减影响钩子(W9b;W0-31):④ 创建与 ⑤ 闸之间对**全部 `proposed`** 候选调用(含往轮被拦的)——评估先于 G0。**缺省 = `proposed` 候选本步不过闸**(fail-closed:没有判决能力就不让候选增影响)。
    * 结构类型(`candidate-ports.ts`):不 import 判决槽。
    */
   judge?: JudgeStepHook;
@@ -137,7 +137,7 @@ const STEP_HALTS: Readonly<Record<StepHalt, true>> = Object.freeze({
   sealed_interval: true,
 });
 
-/** 钩子报告的运行期校验(跨端口边界):形状不对 / 报 `unavailable` → `null`(调用方按「全部新建候选不得增影响」处理);否则 = 被拦的候选 id */
+/** 钩子报告的运行期校验(跨端口边界):形状不对 / 报 `unavailable` → `null`(调用方按「全部 `proposed` 候选不得增影响」处理);否则 = 被拦的候选 id */
 function judgeBlockedIds(rep: unknown): string[] | null {
   if (typeof rep !== 'object' || rep === null) return null;
   const r = rep as { halted?: unknown; blocked?: unknown; unavailable?: unknown };
@@ -401,14 +401,22 @@ export async function runPersonalStep(d: StepDeps): Promise<StepResult> {
       region.close();
     }
   }
-  // ④b 判官裁决(W9b):对本轮新建的候选先评估再过闸。信号 → 候选已终止(下面的重读看得到);读不出 / 未装配 / 报告畸形 / 抛错 → 这些候选本步不过闸(不增影响;不改状态)
+  re = await reload();
+  if (re === null) return out;
+  records = re;
+
+  // ④b 判官裁决(W9b):对**全部** `proposed` 候选先评估再过闸(不只本轮新建:上一轮被拦的仍停在 proposed,只评新建会让它下一轮不经裁决就过闸)。
+  // 信号 → 候选已终止(下面的重读看得到);读不出 / 未装配 / 报告畸形 / 抛错 → 这些候选本步不过闸(不增影响;不改状态)
   const judgeBlocked = new Set<string>();
-  if (out.created.length > 0) {
-    const created = [...out.created];
+  const pending = records
+    .filter((r) => r.lifecycle === 'proposed')
+    .sort(byId)
+    .map((r) => r.id);
+  if (pending.length > 0) {
     let rep: Awaited<ReturnType<JudgeStepHook['run']>> | null = null;
     if (d.judge !== undefined) {
       try {
-        rep = await d.judge.run({ ids: created });
+        rep = await d.judge.run({ ids: pending });
       } catch (e) {
         if (e instanceof RsiLockError && e.kind === 'lock_lost') return halt('lock_lost');
         // 个人锁丢失原样上抛(调用方按结束个人轮处理),不当成「钩子故障」继续
@@ -418,15 +426,15 @@ export async function runPersonalStep(d: StepDeps): Promise<StepResult> {
     }
     const blockedIds = judgeBlockedIds(rep);
     if (rep === null || blockedIds === null) {
-      for (const id of created) judgeBlocked.add(id);
+      for (const id of pending) judgeBlocked.add(id);
     } else {
       for (const id of blockedIds) judgeBlocked.add(id);
       if (rep.halted !== null) return halt(rep.halted);
     }
+    re = await reload();
+    if (re === null) return out;
+    records = re;
   }
-  re = await reload();
-  if (re === null) return out;
-  records = re;
 
   // ⑤ 闸
   for (const rec of records.filter((r) => r.lifecycle === 'proposed').sort(byId)) {

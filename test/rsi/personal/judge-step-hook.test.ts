@@ -1,5 +1,5 @@
 /**
- * W9b:`runPersonalStep` 的判官钩子(④ 创建与 ⑤ 闸之间):评估先于 G0;未放行(信号待决 / 读不出 / 未装配 / 报告畸形 / 抛错)的新建候选本步不过闸、不增影响;
+ * W9b:`runPersonalStep` 的判官钩子(④ 创建与 ⑤ 闸之间):评估先于 G0;未放行(信号待决 / 读不出 / 未装配 / 报告畸形 / 抛错)的 proposed 候选(含往轮被拦的)本步不过闸、不增影响;
  * 红闸(减影响)不受影响;钩子的 halted / 丢锁照常中止。钩子是结构类型(`JudgeStepHook`),本步不 import 判决槽。
  */
 import { describe, expect, it } from 'vitest';
@@ -43,7 +43,7 @@ const onlyRecord = (w: World3): { lifecycle: string } | undefined =>
   [...w.store.records.values()][0];
 
 describe('judge_new_candidate_evaluated_before_g0', () => {
-  it('钩子在闸之前被调用,且只带本轮新建的 id;放行时候选照常过闸进 shadow(对照)', async () => {
+  it('钩子在闸之前被调用,带上全部 proposed 的 id;放行时候选照常过闸进 shadow(对照)', async () => {
     const w = world3({ phase: V1B });
     const g = proposeOne(w);
     const r = await runPersonalStep(w.d);
@@ -54,7 +54,7 @@ describe('judge_new_candidate_evaluated_before_g0', () => {
     expect(onlyRecord(w)?.lifecycle).toBe('shadow');
   });
 
-  it('本轮没有新建候选 → 不调钩子', async () => {
+  it('没有 proposed 候选 → 不调钩子', async () => {
     const w = world3({ phase: V1B });
     w.stagedList = [];
     await runPersonalStep(w.d);
@@ -94,6 +94,31 @@ describe('未放行 → 新建候选本步不增影响(green 不转移;闸事实
     const r = await runPersonalStep(w.d);
     expect(r.effectsFailed).toContain('judge:run_threw');
     expect(r.growthDenied).toContainEqual({ op: 'candidate_create', code: 'judge_blocked' });
+  });
+});
+
+describe('judge_blocked_candidate_reevaluated_next_step', () => {
+  it('上一步被拦、仍停在 proposed 的候选:下一步没有新建也照样先评估;仍被拦 → 仍不过闸;放行后才进 shadow', async () => {
+    const w = world3({ phase: V1B });
+    proposeOne(w);
+    const seen: (readonly string[])[] = [];
+    const block = blockAll('judge_indeterminate');
+    w.d.judge = {
+      run: async (a) => {
+        seen.push([...a.ids]);
+        return block(a);
+      },
+    };
+    const first = await runPersonalStep(w.d);
+    expect(first.created).toHaveLength(1);
+    w.stagedList = [];
+    const second = await runPersonalStep(w.d);
+    expect(second.created).toEqual([]);
+    expect(seen).toEqual([first.created, first.created]);
+    expect(onlyRecord(w)?.lifecycle).toBe('proposed');
+    w.d.judge = w.judge.port;
+    await runPersonalStep(w.d);
+    expect(onlyRecord(w)?.lifecycle).toBe('shadow');
   });
 });
 

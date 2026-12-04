@@ -542,25 +542,33 @@ export const V1_W9B_MUTATIONS: readonly V1W9BMutation[] = [
   {
     id: 'hook_never_called',
     clause: 'W9 §3 挂点:评估先于 G0(④ 与 ⑤ 之间)',
-    edits: [
-      swap(
-        STEP,
-        'if (out.created.length > 0) {\n    const created = [...out.created];',
-        'if (false) {\n    const created = [...out.created];',
-      ),
-    ],
+    edits: [swap(STEP, 'if (pending.length > 0) {', 'if (pending.length < 0) {')],
     tests: [HOOK_T],
     expectRed: [D_EVAL, D_WAIT, D_REDUCE],
     mustKill: [D_EVAL],
   },
   {
-    id: 'hook_unwired_passes',
-    clause: '缺钩子(未装配)= 新建候选本步不增影响(fail-closed)',
+    id: 'hook_only_created',
+    clause: '往轮被拦、仍停在 proposed 的候选每轮都要重新评估(不只评本轮新建)',
     edits: [
       swap(
         STEP,
-        '    if (rep === null || blockedIds === null) {\n      for (const id of created) judgeBlocked.add(id);\n    } else {',
-        '    if (d.judge !== undefined && (rep === null || blockedIds === null)) {\n      for (const id of created) judgeBlocked.add(id);\n    } else if (rep !== null && blockedIds !== null) {',
+        ".filter((r) => r.lifecycle === 'proposed')\n    .sort(byId)\n    .map((r) => r.id);",
+        ".filter((r) => r.lifecycle === 'proposed' && out.created.includes(r.id))\n    .sort(byId)\n    .map((r) => r.id);",
+      ),
+    ],
+    tests: [HOOK_T],
+    expectRed: ['judge_blocked_candidate_reevaluated_next_step'],
+    mustKill: ['judge_blocked_candidate_reevaluated_next_step'],
+  },
+  {
+    id: 'hook_unwired_passes',
+    clause: '缺钩子(未装配)= proposed 候选本步不增影响(fail-closed)',
+    edits: [
+      swap(
+        STEP,
+        '    if (rep === null || blockedIds === null) {\n      for (const id of pending) judgeBlocked.add(id);\n    } else {',
+        '    if (d.judge !== undefined && (rep === null || blockedIds === null)) {\n      for (const id of pending) judgeBlocked.add(id);\n    } else if (rep !== null && blockedIds !== null) {',
       ),
     ],
     tests: [HOOK_T],
@@ -625,8 +633,8 @@ export const V1_W9B_MUTATIONS: readonly V1W9BMutation[] = [
     edits: [
       swap(
         STEP,
-        "        rep = await d.judge.run({ ids: created });\n      } catch (e) {\n        if (e instanceof RsiLockError && e.kind === 'lock_lost') return halt('lock_lost');\n",
-        '        rep = await d.judge.run({ ids: created });\n      } catch (e) {\n',
+        "        rep = await d.judge.run({ ids: pending });\n      } catch (e) {\n        if (e instanceof RsiLockError && e.kind === 'lock_lost') return halt('lock_lost');\n",
+        '        rep = await d.judge.run({ ids: pending });\n      } catch (e) {\n',
       ),
     ],
     tests: [HOOK_T],
