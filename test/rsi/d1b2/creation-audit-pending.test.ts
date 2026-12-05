@@ -25,6 +25,7 @@ import {
 } from '../../../src/rsi/personal/creation-audit.js';
 import { settleCreationAudits } from '../../../src/rsi/personal/creation-audit-settle.js';
 import { legacyKeyedEffects } from '../../../src/rsi/personal/effects-adapter.js';
+import { newLayerRecorder } from '../../../src/rsi/personal/effects-layers.js';
 import { auditKeyOf, keyedAuditSink } from '../../../src/rsi/personal/effects-recover.js';
 import type { KeyedEffectResult } from '../../../src/rsi/personal/rollback-ports.js';
 import { PersonalLockLost } from '../../../src/rsi/personal/stage/errors.js';
@@ -495,12 +496,6 @@ describe.each(['mem', 'real'] as const)(
   (kind: FsKind) => {
     const W = '2026-10-31';
     const RECENT_ROW = trow(hex16(9), '2026-11-10T08:00:00.000Z');
-    const noopRecorder = {
-      record: () => undefined,
-      sealed: () => undefined,
-      records: [],
-      sealedEvents: [],
-    };
     /** 创建行尚未落地(只有待办)、创建条目已被挤出窗口、创建日 ≤ W 的记录 */
     const mkRec = (): PersonalLifecycleRecord =>
       truncated(newRecord(draftOf(), '2026-10-01T08:00:00.000Z', false));
@@ -530,7 +525,7 @@ describe.each(['mem', 'real'] as const)(
       const w3 = world3({ phase: V1B });
       w3.store.put(r);
       const audit = keyedAuditSink(
-        legacyKeyedEffects({ sink: cw.s.sink, store: w3.store, recorder: noopRecorder }),
+        legacyKeyedEffects({ sink: cw.s.sink, store: w3.store, recorder: newLayerRecorder() }),
       );
       const out = await settleCreationAudits({ store: w3.store, audit });
       expect(out).toMatchObject({ settled: [r.id], kept: [], halt: null, skipped: null });
@@ -551,7 +546,7 @@ describe.each(['mem', 'real'] as const)(
       const w3 = world3({ phase: V1B });
       w3.store.put(r);
       const audit = keyedAuditSink(
-        legacyKeyedEffects({ sink: cw.s.sink, store: w3.store, recorder: noopRecorder }),
+        legacyKeyedEffects({ sink: cw.s.sink, store: w3.store, recorder: newLayerRecorder() }),
       );
       // 前提:真实存储对这一行给的是 sealed_unknown_event(不是 sealed_interval / compacted)
       const items = creationAuditItems(r).map((i) => ({ line: i.line, idem_key: i.idem_key }));
