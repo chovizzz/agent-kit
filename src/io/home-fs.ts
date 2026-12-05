@@ -1115,9 +1115,25 @@ export async function tightenKitStateDir(
 export async function tightenPersonalGitDir(
   ctx: HomeFsContext,
   apply = true,
+  testSeam?: TightenTestSeam,
 ): Promise<TightenStateDirResult> {
   // 每次写侧打开都会调用:审计只记真正要 chmod 的那一次(已是 0700 / 不改 / fd 校验未通过的情形零写入、零审计)
-  return tightenDirAt(ctx, PERSONAL_GIT_DIR_REL_HOME, apply, 'tightenPersonalGitDir', false);
+  return tightenDirAt(
+    ctx,
+    PERSONAL_GIT_DIR_REL_HOME,
+    apply,
+    'tightenPersonalGitDir',
+    false,
+    testSeam,
+  );
+}
+
+/**
+ * **只供测试**的确定性缝:`open` 成功之后、`fh.stat()` 之前调用(可在其中改盘、或替换 `fh.stat` 以注入 fstat 结果),用来钉住 fd 复核的三个拒绝分支。
+ * 生产调用方一律不传(`home-state.ts` 的 `tightenRepoGitDir`;有架构断言)。
+ */
+export interface TightenTestSeam {
+  onOpened?: (fh: fsp.FileHandle) => Promise<void>;
 }
 
 async function tightenDirAt(
@@ -1126,6 +1142,7 @@ async function tightenDirAt(
   apply: boolean,
   op: string,
   auditFirst: boolean,
+  testSeam?: TightenTestSeam,
 ): Promise<TightenStateDirResult> {
   if (apply && auditFirst) audit(ctx, op, rel); // 干跑不写,不记
   // 复用 inspect:HOME 身份固定、逐段 lstat、精确目录名(挡大小写别名)、链接 / 非目录、realpath 复核
@@ -1155,6 +1172,7 @@ async function tightenDirAt(
     return { result: 'skipped_unsafe' };
   }
   try {
+    if (testSeam?.onOpened !== undefined) await testSeam.onOpened(fh);
     const fst = await fh.stat();
     if (fst.ino !== st.ino || fst.dev !== st.dev) return { result: 'skipped_unsafe' };
     if (fst.uid !== uid) return { result: 'skipped_foreign_owner' };
