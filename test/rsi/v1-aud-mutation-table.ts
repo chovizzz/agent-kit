@@ -579,7 +579,7 @@ export const V1_AUD_MUTATIONS: readonly V1AudMutation[] = RAW.map((m) => ({
 
 /**
  * 执行变异后由主代理回填。
- * 验收评审(7b1e3c5)三条修复后变异表由 32 条增为 35 条(+ `settle_read_failure_skipped` / `settle_clear_on_sealed_unknown` / `step_settle_read_invalid_breaker_dropped`;`settle_commit_failure_ignored`、
+ * 验收评审(7b1e3c5)三条修复后变异表由 32 条增为 35 条,其后自查加 `schema_key_clash_accepted` 共 36 条(+ `settle_read_failure_skipped` / `settle_clear_on_sealed_unknown` / `step_settle_read_invalid_breaker_dropped`;`settle_commit_failure_ignored`、
  * `reconcile_derived_ignore_pending`、`settle_clear_on_audit_error` 的 mustKill 增项),且既有用例改名 / 新增,旧的 32/32 结果(见 git 7b1e3c5)作废,待 aud4-mut 实跑后整张回填。
  */
 export const V1_AUD_RESULTS: readonly V1AudResult[] = [];
