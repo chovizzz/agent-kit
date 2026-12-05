@@ -144,7 +144,7 @@ function failCommitsAfterFirst(w: World3, result: CommitResult): void {
 }
 
 describe('creation_audit_pending_survives_truncation(AUD / W0-32;取代原第 3 条「截断前确认创建审计」)', () => {
-  it('截断创建条目的转移不碰审计端:审计端宕机(任何调用都抛)照常提交;待办原样继承;审计端零调用', async () => {
+  it('截断创建条目的转移不碰审计端:审计端宕机(任何调用都抛)照常提交;待办原样继承;审计端只见转移自身的审计行,不见创建行', async () => {
     const w = world3({ phase: V1B });
     const k = new KeyedAudit();
     k.down = true;
@@ -153,7 +153,11 @@ describe('creation_audit_pending_survives_truncation(AUD / W0-32;取代原第 3 
     w.store.put(r0);
     const r = await applyEvent(w.d, r0, E.gatesPassed());
     expect(r.kind).toBe('transitioned');
-    expect(k.calls).toEqual([]);
+    // 提交后转移自己的审计行仍经带键端口落地(宕机 → effectsFailed,记录不受影响);截断本身不为创建行碰审计端
+    expect(k.calls).toHaveLength(1);
+    expect(k.calls[0]).toHaveLength(1);
+    expect(k.calls[0]).not.toContain('c'.repeat(16));
+    expect(r.kind === 'transitioned' ? r.effectsFailed : undefined).toBe('audit_down');
     const after = w.store.records.get(r0.id);
     expect(after?.transitions).toHaveLength(256);
     expect(after?.transitions_dropped).toBe(1);
@@ -190,12 +194,14 @@ describe('creation_audit_pending_survives_truncation(AUD / W0-32;取代原第 3 
   it('缺 appendKeyed 端口:截断照常提交(不回落无键 append);结算保留待办(port_missing),不中止', async () => {
     const w = world3({ phase: V1B });
     delete w.d.audit.appendKeyed;
-    let appended = 0;
-    w.d.audit.append = async () => void appended++;
+    const appended: RsiAuditLine[] = [];
+    w.d.audit.append = async (ls) => void appended.push(...ls);
     const r0 = windowedPending(rec('proposed'), 256);
     w.store.put(r0);
     expect((await applyEvent(w.d, r0, E.gatesPassed())).kind).toBe('transitioned');
-    expect(appended).toBe(0);
+    // 转移自己的审计行(proposed>shadow)走无键回落;创建行(from=none)一行都不能走无键口
+    expect(appended).toHaveLength(1);
+    expect(appended.some((l) => l.from === CREATION_FROM)).toBe(false);
     const s = await settleCreationAudits({ store: w.store, audit: w.d.audit });
     expect(s).toMatchObject({
       settled: [],
@@ -217,14 +223,16 @@ describe('creation_audit_pending_survives_truncation(AUD / W0-32;取代原第 3 
     expect(w.store.records.get(r0.id)?.creation_audit_pending).toBeDefined();
   });
 
-  it('对照:创建条目仍在窗口内(255 条 + 1)→ 转移不触审计端,待办仍在', async () => {
+  it('对照:创建条目仍在窗口内(255 条 + 1)→ 转移不为创建行触审计端,待办仍在', async () => {
     const w = world3({ phase: V1B });
     const k = new KeyedAudit();
     w.d.audit.appendKeyed = k.appendKeyed;
     const r0 = windowedPending(rec('proposed'), 255);
     w.store.put(r0);
     expect((await applyEvent(w.d, r0, E.gatesPassed())).kind).toBe('transitioned');
-    expect(k.calls).toEqual([]);
+    // 只有转移自己的审计行;没有创建行
+    expect(k.calls.flat()).toHaveLength(1);
+    expect(k.calls.flat()).not.toContain('c'.repeat(16));
     expect(w.store.records.get(r0.id)?.transitions_dropped).toBe(0);
     expect(w.store.records.get(r0.id)?.creation_audit_pending).toBeDefined();
   });

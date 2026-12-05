@@ -360,7 +360,11 @@ describe('runPersonalStep ④a:待办结算', () => {
     );
     expect(first.creation_audit_pending).toBeDefined();
     expect(w.store.records.get(id)?.creation_audit_pending).toBeUndefined();
-    expect(k.rows.size).toBe(1);
+    // 创建行恰好一行(即时落地 + 结算同键幂等);另有本步 proposed>shadow 转移自己的一行
+    expect([...k.rows.values()].filter((l) => l.id === id && l.from === CREATION_FROM)).toHaveLength(
+      1,
+    );
+    expect(k.rows.size).toBe(2);
     expect(s.halted).toBeNull();
   });
 
