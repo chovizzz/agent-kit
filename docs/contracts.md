@@ -5664,6 +5664,8 @@ agent-kit judge --confirm-reflector --run <run_id> [--proposal <id>]… --write 
 
 > **冻结后订正 W0-2 / W0-7(2026-11-09)**:上表 `PersonalLifecycleRecord` 追加可选键 `cluster_signature`(Q1 签名:来源聚类的机械判据;创建时写入、之后不可变;缺失 = 旧版记录;**与 `AtomFrontmatter.signature` 无关**),与 N4-2 的 `source_proposal` 同为 `strictObject` 内的可选键。schema 落在 `src/contracts/rsi-personal.ts`,R21-4.3 组合矩阵由 `deployMatrixViolation` 与 `superRefine` 一律拒绝非法组合。
 
+> **冻结后订正 W0-32(AUD,2026-12-04)**:上表 `PersonalLifecycleRecord` 再追加可选键 `creation_audit_pending: {at, idem_key}`(创建审计的独立待办;随创建那次源提交持久化,审计行落地后由结算删键;缺失 = 没有待办,清除 = 删键不写 `null`;与窗口头部创建条目同在时必须全等)。正文见 §21.24 W0-32。
+
 | 字段                  | 类型 / 取值                                                                                                                                                                   |
 | --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `schema_version`      | `1`                                                                                                                                                                           |
@@ -7071,6 +7073,8 @@ W9a(判官裁决的纯判定、读端口适配器、`rsi show` 段订正)落地�
 8. **`CreationExtra`**(`personal/creation-extra.ts`):`candidate_create` 的 `extra` 位端口,默认 `REFUSING_CREATION_EXTRA` 恒返回 `creation_unready`;真实现归 D3。
 9. **不在本块**:`claim` 的真实现(D2)、`appendKeyed(first{region})` 的生产直连与 `MarksStore` 生产适配器(D3)、候选创建时给权威记录持久化证据摘要(D1a 验收遗留,记录 schema 加字段,未定归属)。
 
+> **订正(AUD,2026-12-04)**:本节第 6 条「截断边界」(截断创建条目前先确认创建审计)与其「已知代价」**由 W0-32 取代**(创建审计改为随记录持久化的独立待办,截断不再需要确认);第 7 条精确白名单追加一个只减影响的写者(`settleCreationAudits`),见 W0-32 第 7 条。其余条目不变。
+
 #### W0-31 W9b 判官裁决接入后台个人层(2026-12-04;R20-18.34 / 18.35 / 18.35a / 18.36 / 18.38、R21-3.8、W0-27、W0-29)
 
 **状态**:W9b 落地的口径。保留冻结原文与 W0-27,以已授权的订正明确覆盖下列条款;未列出的条款不变。**只收紧,永不放行、不加速**:裁决只能把候选推向终止;读不出 / 来源缺失只让该候选**本 tick** 不得增影响(不改状态、不中断 worker)。**生产零行为变化**:`RSI_AUTO_PHASE` 恒 0,个人步不被调用。无迁移、无 schema 变更(`judge_seen` 由 W0-27 落地)。
@@ -7082,6 +7086,20 @@ W9a(判官裁决的纯判定、读端口适配器、`rsi show` 段订正)落地�
 5. **`blocked` 报告与 `check` 取值表**(同一张表,`GROWTH_CHECK_TABLE`):信号 → `judge_signal_pending`(候选已终止则不再报);读不出 / 端口未装配 / `source_proposal` 损坏 → `judge_indeterminate`;来源 run 目录不存在(`run_gone`;W0-27 第 1 条第③类)→ `judge_indeterminate`(没有专属拒绝码,不新增);确定的 `none`(`run_excluded` / `not_verified` / `rule_changed` / `not_tightening` / 内容类 `invalid`)→ `ok`;`source_proposal` 为 `null` / 缺失 → `ok`(冻结契约:null = 不消费;来源缺失由 G6 另行拒绝)。`check` 每次现算一次读,不用 S2 缓存;`run` 的 `blocked` 经 `recordJudgeBlocked` 并入本 tick 的单调 latch。判决读端口未装配(`evaluate = null`)→ `run` 空操作并报 `unavailable: true`,`check` 对带来源的候选恒 `judge_unavailable`。
 6. **装配**:`assemble-personal.ts` 的 `makeBothPorts` 缺省装生产实现(读端口 `makeProposalJudgeSource` 现算归属:每次评估重读 `counts.json` 与分类,不缓存;`ruleSha256` 取 `lifecycle/rule-hash.ts`;`judgeEvidence` 的 `vendor_overrides` 本期缺省 `{}`,由 `StepsAssemblyDeps.judgeVendorOverrides` 注入——rsi 配置读取不含覆盖层,覆盖层追加的模型族校验不过 → `not_verified` → 不收紧,只会少收紧);整个 `run` 包在一个 `round.writeAdapter('rollback_transition')` 里(叶子端口不再包装)。`JudgeGrowthSlot.check` 的生产消费方(D 的 G8 读端)不在本块:本期只交实现与取值表。
 7. **审计取值与设计稿的差异**:本期没有转移行的状态上,观察行记**真实判定结果**(`judge_reject` / `judge_injection`),不记设计稿写的 `invalid`(后者会把有效裁决说成校验失败)。
+
+#### W0-32 创建审计的独立待办(2026-12-04;取代 W0-30 第 6 条「截断边界」;R21-3.7、R21-4.1 创建行、W0-26 第 8 / 9 条、W0-30)
+
+**状态**:AUD 落地的口径(owner 2026-11-18 选择框:「独立审计待办(改 schema)——随源提交持久化、不受 256 条窗口影响的带键审计待办,契约变更,单独成块」)。保留冻结原文与 W0-30,以已授权的订正明确覆盖下列条款;未列出的条款不变。**生产零行为变化**:`RSI_AUTO_PHASE` 恒 0,创建恒拒,`runPersonalStep`(`candidate-step.ts`)在 `src/` 内无 import 者(`worker.ts` 调用的是它自己文件里的同名本地函数),没有存量带新键的记录。
+
+1. **schema(只增不改)**:`PersonalLifecycleRecord` 追加可选键 `creation_audit_pending: {at, idem_key}`(`strictObject`;`at` 过 `IsoTimestampSchema`,`idem_key` 为 16 位小写十六进制)。**缺失 = 没有待办**,与本字段出现之前的记录逐字节相同;**清除 = 删键,不写 `null`**(写 `null` 会让所有稳态记录多一个键,旧读取方全拒)。待办内容恰为创建条目的 `at` 与 `idem_key`,其余字段是常量,审计行由它确定性派生。**一致性**:待办存在且 `transitions[0]` 是创建条目(`dim=lifecycle`、`from=none`、`to=proposed`、`reason=ingested`)时,二者 `at` 与 `idem_key` 必须全等,否则记录非法(`candidate_invalid`,全路径 fail-closed;不静默二选一)。待办的 `idem_key` 与窗口内任一**非创建**转移的 `idem_key` 相同时同样非法(否则对账会静默把创建行当成该转移)。旧读取方遇到带该键的记录 → `strictObject` 拒 → `candidate_invalid`(安全阻断,与 R20-18.33 `source_proposal` 同先例);无迁移、无编号、无 SQL。
+2. **写入顺序**:创建那次源提交把记录与待办**一起**提交(同一次 git 提交,不会只见其一);之后的落地失败 / 崩溃都由待办恢复。`runPersonalStep` 的即时落地不变(取时与带键审计仍在封存区域内);其后新增 ④a「待办结算」(位于 ④ 创建与 ④b 判官之间):对每个带待办的记录 `appendKeyed(creationAuditItems)`(同键幂等,原 `at`、原键)→ 正常返回且非 `'deferred'`(含压缩后 replay 得 `compacted`;`sealed_interval` 不算,见第 3、5 条)→ 以**新鲜读**的记录删键并提交(`kind:'transition'`,单文件 upsert,**无** `beforeRefUpdate` 钩子、无 `deletes`:纯减影响,不增任何能力)。写回前核对新鲜记录仍带**同一个**待办(已被别处清除 → 视为已结算、不提交;被换 → 保留);删键后经 schema 复核。
+3. **崩溃点**:P0 源提交前(无)→ 下步重来;P1 提交底座内部(journal 阶段)→ 既有 R21-3.6a 恢复;P2 提交后、工作副本前 → ③ 重建工作副本,④a 结算;P3 工作副本后、审计前 → ④a 补写;P4 审计已落、清除前 → ④a 同键幂等再落后清除;P5 清除提交内部 → 既有恢复;P6 清除后 = 稳态。压缩水位在 P3→P4 之间越过创建日:对账源已列待办条目(第 5 条),④a 得 `compacted`(正常返回,非 `deferred`)→ 视为已对账 → 清除;得 `sealed_interval`(抛出)**不清**:它只说明「日期已封存、拒绝写入」(entry-stamp 区域取时校验 `utcDay(at) ≤ W`),不证明该行已被压缩收录,保留待办(`kept`,why `sealed_interval`),待压缩后下一次 replay 得 `compacted` 再清;`sealed_unknown_event` 等其它错误 → 保留待办。
+4. **失败分类**:审计侧(缺 `appendKeyed` / 返回 `'deferred'` / `sealed_interval` / 普通错误):保留待办,往轮遗留的记入 `effectsFailed`(`<id>:creation_audit_<原因>`),**不中止**;提交侧(读 / 提交返回 `absent` / `deferred` / `invalid` / 其它非 `committed`):映射成与创建提交同一套中止原因(`repo_absent` / `repo_deferred` / `repo_invalid` / `commit_failed`),本步中止、待办保留;结算首读为 `invalid` 时,步骤层同时置 breaker `personal_repo_invalid`(与入口 / reload 的 invalid 处理一致);丢锁(`RsiLockError('lock_lost')` → `halted = lock_lost`;`PersonalLockLost` 原样上抛)。
+5. **与 B1b 对账源的关系**:`store/reconcile-source.ts` 把「不在窗口 `transitions` 里的待办条目」并入 `entriesThrough` / `derivedThrough` / `resolve`(与窗口里同键条目去重,只出一次;否则压缩判 `audit_dup_key`),所以压缩能收录窗口外、待办未清的条目;封存(`sealed_interval`)本身**不再**是清除依据——待办留到压缩后 replay 得 `compacted` 再清(原 W0-30 第 6 条「封存 ⇒ 已对账」的前提本块不采用)。已清除后窗口外的条目不再列(与一般被截断条目同口径,W0-26 契约豁免)。
+6. **取代 W0-30 第 6 条的「截断边界」**:`applyEvent` **不再**在截断创建条目前确认创建审计:删除 `confirmCreationAuditBeforeTruncation` 及其 `halt commit_failed why=creation_audit_unconfirmed:*`。截断转移不触审计端(审计端宕机 / 缺端口 / `deferred` 都照常提交,**包括减影响事件**——W0-30 第 6 条的「已知代价」随之消除);待办随记录继承(`transition()` 对记录做 `structuredClone`,不读不写该键)。第 6 条其余内容(单一派生点 `creationAuditItems`、即时落地、`recoverCreationAudits`、依赖方向)保留;`creationAuditItems` 的来源扩为「待办优先,窗口头部创建条目兜底」,两者同在时由第 1 条的一致性保证全等。
+7. **`GROWTH_SINKS` 架构门的修订(W0-30 第 7 条精确白名单)**:`AUTH_EXITS_ALLOWED` 追加 `src/rsi/personal/creation-audit-settle.ts:settleCreationAudits:commit`(理由:只删一个可选键的减影响写者;**不是**增影响汇点,不进 `GROWTH_SINKS`)。形状另验(`growth-sinks-arch.test.ts`):顶层具名函数、恰一处 `d.store.commit(<对象字面量>)`、字面量无展开 / 计算属性、`kind` 恰为 `'transition'`、有 `upserts`、**无** `deletes` 与 `beforeRefUpdate`。
+8. **威胁模型**:合作写者都持 `personal/lock`;外部 git 只动 `refs/heads/rsi`、不写状态目录;能以同一 UID 直接改写状态目录的对抗进程**不在保证范围**,只登记残余:删去待办 = 丢一行创建审计(与直接改记录同等能力,不新增)。清除提交与既有转移提交走同一提交底座(`commitPersonal` 在提交时自己读 `old_head`、`update-ref` 带期望旧值):`store.read` 与提交之间被外部 git 改过同一文件的残余与既有转移提交相同,本块不新增、不为它加机制。`clear.ts` 把候选推到 `cleared` 终态时记录不删、待办随记录保留,由之后的结算清除;用户整体销毁状态目录属主动清理。降级到不认识该键的旧二进制:`strictObject` 拒(fail-closed)。
+9. **不在本块**:`claim` 真实现(D2)、`CreationExtra` 真实现(D3)、`appendKeyed(first{region})` 的生产直连(D3)。
 
 #### W0-35 D3c 生产事实端口、MarksStore / `worker-marks.json`、创建审计直连工厂与 near 分层延后(2026-12-05;R21-6.10、W0-28、W0-29、W0-30)
 

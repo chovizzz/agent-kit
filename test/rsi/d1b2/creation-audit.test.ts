@@ -51,7 +51,9 @@ describe('creationAuditItems:唯一派生函数', () => {
 
   it('transitions[0] 不是创建行(256 条窗口截断后 / 非创建记录)→ 没有创建审计;按内容核对,不按下标假定', () => {
     expect(creationAuditItems(fixtureRec('shadow'))).toEqual([]);
-    const r = created();
+    // 待办已清除(或本字段出现之前的旧记录):窗口被截断后没有任何来源 → 没有创建审计(AUD 之后「截断后仍有来源」只靠待办,见 creation-audit-pending.test.ts)
+    const r = structuredClone(created());
+    delete r.creation_audit_pending;
     const truncated: PersonalLifecycleRecord = {
       ...r,
       transitions: [

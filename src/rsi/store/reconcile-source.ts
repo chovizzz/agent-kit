@@ -65,6 +65,13 @@ async function load(port: RecordsPort): Promise<PersonalLifecycleRecord[]> {
 const byLocator = (a: { idem_key: string }, b: { idem_key: string }): number =>
   a.idem_key < b.idem_key ? -1 : a.idem_key > b.idem_key ? 1 : 0;
 
+/** 创建审计待办里**不在**窗口 transitions 里的项(窗口里有同键条目时由 transitions 派生,不重复) */
+function pendingOnly(rec: PersonalLifecycleRecord): ReturnType<typeof creationAuditItems> {
+  return creationAuditItems(rec).filter(
+    (c) => !rec.transitions.some((e) => e.idem_key === c.idem_key),
+  );
+}
+
 function derivedOf(rec: PersonalLifecycleRecord): DerivedRow[] {
   // 创建行的审计行只有一个派生点(`personal/creation-audit.ts`,D1b-2):即时落地、崩溃补做与本对账源共用,`at` / 键 / 内容不会漂移
   const creation = new Map(creationAuditItems(rec).map((i) => [i.idem_key, i]));
@@ -79,6 +86,14 @@ function derivedOf(rec: PersonalLifecycleRecord): DerivedRow[] {
       locator: { kind: 'entry', ref: `${rec.id}:${e.idem_key}` },
     };
   });
+  // W0-32:创建条目已被 256 条窗口挤出、待办尚未清除:行仍要被对账源派生(压缩证明的「封存 ⇒ 创建行已对账」不因截断失去来源)
+  for (const c of pendingOnly(rec)) {
+    rows.push({
+      idem_key: c.idem_key,
+      row: { ...c.line, idem_key: c.idem_key },
+      locator: { kind: 'entry', ref: `${rec.id}:${c.idem_key}` },
+    });
+  }
   for (const e of terminalEffectsOf(rec)) {
     if (e.type !== 'protection_mark') continue;
     rows.push({
@@ -112,6 +127,9 @@ export function createReconcileSource(deps: { records: RecordsPort }): Reconcile
       for (const rec of await load(deps.records)) {
         for (const e of rec.transitions) {
           if (utcDay(e.at) <= W) out.push({ id: rec.id, idem_key: e.idem_key, at: e.at });
+        }
+        for (const c of pendingOnly(rec)) {
+          if (utcDay(c.line.at) <= W) out.push({ id: rec.id, idem_key: c.idem_key, at: c.line.at });
         }
       }
       return out.sort(byLocator);
