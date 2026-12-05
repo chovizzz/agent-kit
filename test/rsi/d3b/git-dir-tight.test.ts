@@ -1,5 +1,5 @@
 /**
- * D3b(契约 W0-34〔占位号〕):私有仓库 `.git` 0700 的三处写侧收紧点、`git_dir_mode` 结构校验、读侧零写入、umask 三值(真 git、假 HOME、`mode:'bootstrap'` + 测试放行的 `BootstrapAuth`,不依赖 S3)。
+ * D3b(契约 W0-34):私有仓库 `.git` 0700 的三处写侧收紧点、`git_dir_mode` 结构校验、读侧零写入、umask 三值(真 git、假 HOME、`mode:'bootstrap'` + 测试放行的 `BootstrapAuth`,不依赖 S3)。
  * 每条不变量一个正向、一个负向(「变异锚点 ↔ 用例」见 `test/rsi/v1-d3b-mutation-table.ts`)。
  */
 import * as path from 'node:path';

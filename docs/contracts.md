@@ -7085,7 +7085,7 @@ W9a(判官裁决的纯判定、读端口适配器、`rsi show` 段订正)落地�
 
 #### W0-34 D3b:私有仓库建仓与 `.git` 0700、gitPath 接线(2026-12-04;R21-3.4 / 3.5、W0-5、W0-22 第 6 条、W0-24 第 7 条、W0-26 第 13 / 15 条、D v4 §6)
 
-**〔占位号〕编号是占位**(AUD = W0-32、D3a = W0-33、D3c = W0-35 并行;合并前 `git grep "W0-3[2-5]"` 全部 origin 分支再核)。**状态**:D3b 落地的口径。保留 W0-5 / W0-22 / W0-24 原文,以下列条款补足「`.git` 收紧」与「gitPath 缺省」两处原文留给装配块的前置。**无迁移、无 schema 变更**;生产行为:`RSI_AUTO_PHASE` 恒 0,bootstrap 仍无生产调用方(S3 归 D3d),所以本块在生产里只改变「`.git` 宽于 0700 的既有私有仓库被写侧收紧」与「命令面的只读 git 路径缺省解析」。
+**状态**:D3b 落地的口径。保留 W0-5 / W0-22 / W0-24 原文,以下列条款补足「`.git` 收紧」与「gitPath 缺省」两处原文留给装配块的前置。**无迁移、无 schema 变更**;生产行为:`RSI_AUTO_PHASE` 恒 0,bootstrap 仍无生产调用方(S3 归 D3d),所以本块在生产里只改变「`.git` 宽于 0700 的既有私有仓库被写侧收紧」与「命令面的只读 git 路径缺省解析」。
 
 1. **三处写侧收紧点**(都在持 `personal/lock` 的路径上,**一律先于 `checkRepoStructure`**,先 `assertLocks` 再写):①`bootstrapRepo` / `continueBootstrap` 在 `git init` 成功之后、写 `initialized` 之前;②`planned` + 非空目录分支(`git init` 已完成、journal 仍是 `planned` 的崩溃窗口)——**不先收紧则新增的 `git_dir_mode` 校验会把该窗口卡死**;③`openPersonalRepo` 的体检(及 `continueBootstrap` 的各阶段续做)。收紧 = 对 `.git` 目录 `O_NOFOLLOW|O_DIRECTORY` 打开、核对 dev:ino 与属主为当前 uid、**仅当组 / 其他位有任一权限时** `fchmod 0700`(`home-fs.tightenPersonalGitDir`,与 `tightenKitStateDir` 同一语义;审计只记真正 chmod 的那一次)。链接、非目录、属主非当前用户 → **不 chmod**,随后的结构校验给出结论。
 2. **`RepoInvalidWhy` 加 `git_dir_mode`**(加法;`BootstrapStep` 不变):`.git` 是真实目录而组 / 其他位有权限 → 结构校验失败(`personal_repo_invalid` 熔断)。**读侧不得 chmod**:`inspectPersonalRepo` / `readRecordedPersonalFiles` / 命令入口不收紧、零写入,`.git` 宽时只报告 `git_dir_mode`(读命令呈 `unreadable`),直到写侧(持锁的 S1 / bootstrap / 提交)收紧。

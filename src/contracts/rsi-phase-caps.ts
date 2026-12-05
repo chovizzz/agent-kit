@@ -23,7 +23,7 @@ export const RSI_ASSEMBLY_CAPS = Object.freeze([
   'ledger_consume_ingest',
   'ledger_consume_g4',
   'near_fp_producer',
-  // D3b(W0-34〔占位号〕):私有仓库 `.git` 0700 的写侧收紧点已装配;只读 git 路径(`resolveGitPath`)接进生产缺省(只在前者为真时)
+  // D3b(W0-34):私有仓库 `.git` 0700 的写侧收紧点已装配;只读 git 路径(`resolveGitPath`)接进生产缺省(只在前者为真时)
   'gitdir_tight',
   'gitpath_wired',
 ] as const);

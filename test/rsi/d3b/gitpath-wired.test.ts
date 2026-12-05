@@ -1,5 +1,5 @@
 /**
- * D3b(契约 W0-34〔占位号〕第 3、4 条):gitPath 接线与能力键。
+ * D3b(契约 W0-34第 3、4 条):gitPath 接线与能力键。
  *  - `resolveWiredGitPath`:只在 `gitdir_tight` 为真时才解析(缺席 = null 且**不调**解析函数);
  *  - 能力键 `gitdir_tight` / `gitpath_wired` 在契约能力表与生产集合里同为真;
  *  - 生产读组装(`productionAutoPorts`)的 `recorded` 缺省接线:`.git` 收紧后读到真值,宽 `.git` 时适配器拒绝(读侧不修);

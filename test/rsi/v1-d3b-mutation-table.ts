@@ -1,5 +1,5 @@
 /**
- * §21 V1 D3b 必杀变异(私有仓库建仓与 `.git` 0700 三处写侧收紧、`git_dir_mode`、读侧零写入、gitPath 接线与能力键;contracts W0-34〔占位号〕、W0-22 第 6 条、W0-24 第 7 条、D v4 §6)。
+ * §21 V1 D3b 必杀变异(私有仓库建仓与 `.git` 0700 三处写侧收紧、`git_dir_mode`、读侧零写入、gitPath 接线与能力键;contracts W0-34、W0-22 第 6 条、W0-24 第 7 条、D v4 §6)。
  * 执行方式同 W5 / W6 / W7 / W8 / W9a / W9b:验证机私有检出里 cp 备份 → 按锚点替换(每个锚点在对应文件里**恰好出现一次**)→ 跑 `tests` → 失败集合非空、全部命中 `expectRed`、
  * `mustKill` 每项至少命中一个、没有 skipped → cp 还原并逐文件 sha256 核对。**不用 git checkout / stash 还原**。
  * `expectRed` 是杀手测试名里的字面子串:先列本变异的专属用例名,再列所在测试文件的 describe 前缀(同一源文件的改动会连带变红同文件里的其它用例,前缀让「失败集合 ⊆ expectRed」
@@ -272,4 +272,159 @@ export const V1_D3B_MUTATIONS: readonly V1D3BMutation[] = [
 ];
 
 /** 变异整表执行后由主代理回填(本块不执行变异) */
-export const V1_D3B_RESULTS: readonly V1D3BResult[] = [];
+export const V1_D3B_RESULTS: readonly V1D3BResult[] = [
+  {
+    id: 'no_tighten_after_init',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      '收紧点①:git init 之后、写 initialized 之前 bootstrap_after_git_init_tightens_before_initialized — init 刚完成时 .git 是宽的(0755 / 对照),写 initialized 时已是 0700',
+    ],
+    restored: true,
+  },
+  {
+    id: 'no_tighten_planned_nonempty',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      '收紧点②:planned + 非空目录(git init 已完成、journal 仍是 planned) bootstrap_planned_nonempty_git_loose_tightens_then_resumes — init 之后被杀,.git 仍宽;重启后收紧并完成(不被 git_dir_mode 卡死)',
+    ],
+    restored: true,
+  },
+  {
+    id: 'tighten_after_structure_planned',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      '收紧点②:planned + 非空目录(git init 已完成、journal 仍是 planned) bootstrap_planned_nonempty_git_loose_tightens_then_resumes — init 之后被杀,.git 仍宽;重启后收紧并完成(不被 git_dir_mode 卡死)',
+    ],
+    restored: true,
+  },
+  {
+    id: 'no_tighten_in_continue',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      '锁与续做 complete_only_resume_tightens_wide_git_dir — committed 阶段被杀且 .git 被放宽:complete_only 续做先收紧再校验,完成并 0700',
+    ],
+    restored: true,
+  },
+  {
+    id: 'no_tighten_in_open',
+    failed: 3,
+    skipped: 0,
+    killedBy: [
+      '收紧点③:体检(openPersonalRepo / commitPersonal,写侧) open_tightens_wide_git_dir_then_ready — 宽 .git 的既有仓库:写侧打开先收紧再校验',
+      '收紧点③:体检(openPersonalRepo / commitPersonal,写侧) commit_tightens_wide_git_dir — commitPersonal 同样先收紧(并且提交成功)',
+      '收紧点③:体检(openPersonalRepo / commitPersonal,写侧) wide_git_dir_chmod_is_audited_once — 对照:确实收紧时写审计恰记一次',
+    ],
+    restored: true,
+  },
+  {
+    id: 'tighten_without_lock_check',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      '锁与续做 lock_lost_before_tighten_does_not_chmod — 收紧前复核锁:丢锁 → 抛 lock_lost,.git 保持原样(不在无锁时写)',
+    ],
+    restored: true,
+  },
+  {
+    id: 'git_dir_mode_dropped',
+    failed: 3,
+    skipped: 0,
+    killedBy: [
+      'git_dir_mode 与读侧只读 git_dir_mode_structure_check_fails_for_wide_git — 结构校验对宽 .git 失败(不改盘);0700 通过(正向对照)',
+      'git_dir_mode 与读侧只读 read_side_loose_git_dir_reports_unreadable_zero_write — inspect / readRecorded 对宽 .git 只报告 git_dir_mode,不 chmod',
+      'git_dir_mode 与读侧只读 foreign_owned_git_dir_not_touched — 属主不是当前 uid:不 chmod(返回 skipped_foreign_owner);结构校验仍报 git_dir_mode',
+    ],
+    restored: true,
+  },
+  {
+    id: 'git_dir_mode_group_write_only',
+    failed: 3,
+    skipped: 0,
+    killedBy: [
+      'git_dir_mode 与读侧只读 git_dir_mode_structure_check_fails_for_wide_git — 结构校验对宽 .git 失败(不改盘);0700 通过(正向对照)',
+      'git_dir_mode 与读侧只读 read_side_loose_git_dir_reports_unreadable_zero_write — inspect / readRecorded 对宽 .git 只报告 git_dir_mode,不 chmod',
+      'git_dir_mode 与读侧只读 foreign_owned_git_dir_not_touched — 属主不是当前 uid:不 chmod(返回 skipped_foreign_owner);结构校验仍报 git_dir_mode',
+    ],
+    restored: true,
+  },
+  {
+    id: 'read_side_chmods',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      'git_dir_mode 与读侧只读 read_side_loose_git_dir_reports_unreadable_zero_write — inspect / readRecorded 对宽 .git 只报告 git_dir_mode,不 chmod',
+    ],
+    restored: true,
+  },
+  {
+    id: 'chmod_foreign_owner',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      'git_dir_mode 与读侧只读 foreign_owned_git_dir_not_touched — 属主不是当前 uid:不 chmod(返回 skipped_foreign_owner);结构校验仍报 git_dir_mode',
+    ],
+    restored: true,
+  },
+  {
+    id: 'tighten_audits_every_call',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      '收紧点③:体检(openPersonalRepo / commitPersonal,写侧) already_tight_git_dir_is_not_written — 已是 0700:体检零写入(不 chmod、不进写审计)',
+    ],
+    restored: true,
+  },
+  {
+    id: 'resolve_ignores_gitdir_tight',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      'resolveWiredGitPath gitdir_tight_absent_does_not_resolve — 能力集合缺 gitdir_tight → null,解析函数一次都不调(负向)',
+    ],
+    restored: true,
+  },
+  {
+    id: 'read_default_unwired',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      '生产读组装的 recorded 缺省接线 recorded_read_wired_after_tight — 收紧后的私有仓库:缺省组装读到真值;.git 被放宽 → 适配器拒绝(读侧不修,不 chmod)',
+    ],
+    restored: true,
+  },
+  {
+    id: 'write_default_unwired',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      '生产写组装接线(源码锚点) deps_write_passes_resolveWiredGitPath_and_production_spawn',
+    ],
+    restored: true,
+  },
+  {
+    id: 'table_gitdir_tight_false',
+    failed: 3,
+    skipped: 0,
+    killedBy: [
+      '能力键 capability_keys_gitdir_tight_and_gitpath_wired_true_in_table_and_set — 新键在全集里;表与生产集合逐项一致且为真',
+      'production_capability_table_matches_delivered 契约能力表:键 = RSI_ASSEMBLY_CAPS 全集;只有已交付的 worker_safety_skeleton / taint_scan(C2)与 gitdir_tight / gitpath_wired(D3b,W0-34)为真,推出的 wired 集合与契约导出的生产集合一致',
+      'production_capability_table_matches_delivered wiredFromTable 的变异对照:把某个键置真就会出现在集合里(表是读出能力的唯一来源)',
+    ],
+    restored: true,
+  },
+  {
+    id: 'wired_set_drops_gitpath',
+    failed: 3,
+    skipped: 0,
+    killedBy: [
+      '能力键 capability_keys_gitdir_tight_and_gitpath_wired_true_in_table_and_set — 新键在全集里;表与生产集合逐项一致且为真',
+      'production_capability_table_matches_delivered 契约能力表:键 = RSI_ASSEMBLY_CAPS 全集;只有已交付的 worker_safety_skeleton / taint_scan(C2)与 gitdir_tight / gitpath_wired(D3b,W0-34)为真,推出的 wired 集合与契约导出的生产集合一致',
+      'RSI_PHASE_REQUIRES(相位 → 必备能力) 生产惰性:相位常量 0、生产装配只注入已交付的 worker_safety_skeleton / taint_scan / gitdir_tight / gitpath_wired(D3b);当前相位无缺口(提相位前恒成立)',
+    ],
+    restored: true,
+  },
+];
