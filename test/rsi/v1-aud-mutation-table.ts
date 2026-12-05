@@ -64,8 +64,7 @@ const D_ACC = 'creation_audit_pending_survives_truncation';
 const D_ARCH_SHAPE = '待办结算写者的形状';
 const D_COMPACT = 'settle × 真实压缩(W0-32 封存后删键的前提';
 const D_ACC_SEAL = '对照:同一世界装上 seal → 创建成功';
-const D_ARCH_SCAN =
-  '同名扫描与写出口覆盖扫描(防漏登记) src/rsi/** 的增影响写出口 ⊆ 登记汇点 ∪ 冻结的只减影响白名单';
+const D_ARCH_SCAN = 'src/rsi/** 的增影响写出口 ⊆ 登记汇点 ∪ 冻结的只减影响白名单';
 const D_ARCH = '④ 权威写出口反查:调用者 ⊆ 登记汇点 ∪ 精确白名单(不看钩子、不看拼写)';
 
 const RAW: readonly V1AudMutation[] = [
@@ -301,8 +300,8 @@ const RAW: readonly V1AudMutation[] = [
     edits: [
       swap(
         SETTLE,
-        "        out.kept.push({ id: rec.id, why: e instanceof Error ? e.message : 'error' });\n        continue;",
-        "        out.kept.push({ id: rec.id, why: e instanceof Error ? e.message : 'error' });\n        return out;",
+        '      out.kept.push({ id: rec.id, why: keptWhy(e) });\n      continue;',
+        '      out.kept.push({ id: rec.id, why: keptWhy(e) });\n      return out;',
       ),
     ],
     tests: [PEND_T],
