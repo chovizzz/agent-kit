@@ -43,6 +43,7 @@ import {
 import { buildDraft, selectable } from './candidate-source.js';
 import { PERSONAL_LOCK_LOST_CODE, REF_MOVED_AFTER_DENIED } from './commit-reasons.js';
 import { creationAuditItems } from './creation-audit.js';
+import { settleCreationAudits } from './creation-audit-settle.js';
 import { isSealedInterval } from './entry-stamp.js';
 import { overlapsPreset, runGates } from './gates.js';
 import type { ShadowCountPort } from './shadow-count.js';
@@ -400,6 +401,20 @@ export async function runPersonalStep(d: StepDeps): Promise<StepResult> {
     } finally {
       region.close();
     }
+  }
+  // ④a 创建审计待办结算(W0-32):本轮刚建的(即时落地没成功 / 还没清键)与往轮崩溃遗留的,统一从记录里的待办补写审计并删键(同键幂等,原 at、原键)。
+  // 审计侧失败只保留待办(往轮遗留的记入 effectsFailed;本轮新建的失败已在上面记过)、不中止;提交侧完整性不明 → 中止;丢锁立即结束(个人锁丢失原样上抛)
+  try {
+    const st = await settleCreationAudits({ store: d.store, audit: d.audit });
+    for (const k of st.kept) {
+      if (!out.created.includes(k.id)) out.effectsFailed.push(`${k.id}:creation_audit_${k.why}`);
+    }
+    // 首读 invalid:与入口 / reload 同一信号(断路器记 personal_repo_invalid)
+    if (st.skipped === 'invalid') out.breaker = 'personal_repo_invalid';
+    if (st.halt !== null) return halt(st.halt);
+  } catch (e) {
+    if (e instanceof RsiLockError && e.kind === 'lock_lost') return halt('lock_lost');
+    throw e;
   }
   re = await reload();
   if (re === null) return out;

@@ -62,6 +62,8 @@ export function newRecord(
         idem_key: creationIdemKey(d),
       },
     ],
+    // W0-32:创建审计的独立待办,与记录同一次源提交持久化;审计行落地后由 `settleCreationAudits` 删键
+    creation_audit_pending: { at: now, idem_key: creationIdemKey(d) },
     transitions_dropped: 0,
     terminal_reason: null,
     overlaps_preset: overlapsPreset,
