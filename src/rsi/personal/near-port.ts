@@ -7,20 +7,22 @@ import type { PersonalLifecycleRecord } from '../../contracts/rsi-personal.js';
 import { RsiLockError } from '../lock-error.js';
 import { PERSONAL_LOCK_LOST_CODE } from './commit-reasons.js';
 
-export type NearDeferWhy =
-  | 'source_unwired'
-  | 'capability_unwired'
-  | 'capability_key_unavailable'
-  | 'capability_algo_unfrozen'
-  | 'capability_failed'
-  | 'head_unreadable'
-  | 'head_absent'
-  | 'head_unparseable'
-  | 'head_content_mismatch'
-  | 'producer_failed'
-  | 'producer_invalid'
-  | 'source_threw'
-  | 'verdict_invalid';
+export const NEAR_DEFER_WHYS = [
+  'source_unwired',
+  'capability_unwired',
+  'capability_key_unavailable',
+  'capability_algo_unfrozen',
+  'capability_failed',
+  'head_unreadable',
+  'head_absent',
+  'head_unparseable',
+  'head_content_mismatch',
+  'producer_failed',
+  'producer_invalid',
+  'source_threw',
+  'verdict_invalid',
+] as const;
+export type NearDeferWhy = (typeof NEAR_DEFER_WHYS)[number];
 
 export type NearVerdict =
   | { readonly kind: 'ready'; readonly near: readonly string[] }

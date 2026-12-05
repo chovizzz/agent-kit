@@ -36,6 +36,7 @@ import type { AuthoritativeStore } from './candidate-ports.js';
 import type { LayerRecord, LayerRecorder } from './effects-layers.js';
 import {
   DEFERRING_NEAR_SOURCE,
+  NEAR_DEFER_WHYS,
   isLockLoss,
   isValidNearFp,
   type NearDeferWhy,
@@ -133,19 +134,22 @@ export function legacyKeyedEffects(d: LegacyAdapterDeps): KeyedEffectSink {
   ): Promise<
     { kind: 'ready'; near: readonly string[] } | { kind: 'deferred'; why: NearDeferWhy }
   > => {
-    let v: unknown;
     try {
-      v = await nearSource.forVeto(rec);
+      const o = (await nearSource.forVeto(rec)) as {
+        kind?: unknown;
+        near?: unknown;
+        why?: unknown;
+      } | null;
+      if (o !== null && typeof o === 'object') {
+        if (o.kind === 'ready' && isValidNearFp(o.near))
+          return { kind: 'ready', near: [...o.near] };
+        if (o.kind === 'deferred' && (NEAR_DEFER_WHYS as readonly unknown[]).includes(o.why)) {
+          return { kind: 'deferred', why: o.why as NearDeferWhy };
+        }
+      }
     } catch (e) {
       if (isLockLoss(e)) throw e;
       return { kind: 'deferred', why: 'source_threw' };
-    }
-    const o = v as { kind?: unknown; near?: unknown; why?: unknown } | null;
-    if (o !== null && typeof o === 'object') {
-      if (o.kind === 'ready' && isValidNearFp(o.near)) return { kind: 'ready', near: [...o.near] };
-      if (o.kind === 'deferred' && typeof o.why === 'string') {
-        return { kind: 'deferred', why: o.why as NearDeferWhy };
-      }
     }
     return { kind: 'deferred', why: 'verdict_invalid' };
   };

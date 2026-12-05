@@ -255,6 +255,7 @@ describe('near 的错误面:除丢锁外一律 deferred(凭据写不被连带阻
     ['ready 但 near 不是数组', { kind: 'ready', near: 'x' }],
     ['ready 但缺 near', { kind: 'ready' }],
     ['未知 kind', { kind: 'maybe' }],
+    ['deferred 但 why 不在白名单', { kind: 'deferred', why: 'whatever\n' }],
     ['null', null],
     ['undefined', undefined],
   ] as const)('来源返回畸形(%s)→ deferred(verdict_invalid),不写账', async (_n, v) => {
@@ -303,5 +304,39 @@ describe('veto_without_candidate_refused:没有权威记录 = 抛 effects_meta_m
     expect(f.nearCalls).toEqual([]);
     expect(f.calls).toEqual([]);
     expect(f.recorder.records).toEqual([]);
+  });
+});
+
+describe('来源返回对象的读取也在保护范围内', () => {
+  it('属性访问器抛普通错误 → deferred(source_threw),不逃出;抛 RsiLockError → 原样上抛', async () => {
+    const f = setup();
+    const boom = {
+      get kind(): never {
+        throw new Error('getter boom');
+      },
+    };
+    const a = legacyKeyedEffects({
+      sink: f.sink,
+      store: f.store,
+      recorder: f.recorder,
+      near: { forVeto: async () => boom as unknown as NearVerdict },
+    });
+    expect(await a.applyOnce(`terminal:${ID}:${SHA}`, [BL])).toBe('deferred');
+    expect(f.recorder.records[0]?.cause).toBe('near_fp_deferred:source_threw');
+    const lock = new RsiLockError('lock_lost');
+    const b = legacyKeyedEffects({
+      sink: f.sink,
+      store: f.store,
+      recorder: f.recorder,
+      near: {
+        forVeto: async () =>
+          ({
+            get kind(): never {
+              throw lock;
+            },
+          }) as unknown as NearVerdict,
+      },
+    });
+    await expect(b.applyOnce(`terminal:${ID}:${SHA}`, [BL])).rejects.toBe(lock);
   });
 });

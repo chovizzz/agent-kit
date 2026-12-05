@@ -170,8 +170,8 @@ export const V1_D3C_MUTATIONS: readonly V1D3CMutation[] = [
     edits: [
       swap(
         'src/rsi/personal/effects-adapter.ts',
-        "if (o.kind === 'ready' && isValidNearFp(o.near)) return { kind: 'ready', near: [...o.near] };",
-        "if (o.kind === 'ready') return { kind: 'ready', near: [...(o.near as string[])] };",
+        "if (o.kind === 'ready' && isValidNearFp(o.near))",
+        "if (o.kind === 'ready' && true)",
       ),
     ],
     tests: ['rsi/d3c/effects-adapter-near.test.ts'],
@@ -882,6 +882,34 @@ export const V1_D3C_MUTATIONS: readonly V1D3CMutation[] = [
       '生产组合工厂(makeProductionFactsProvider over 内存读端口)',
     ],
     mustKill: ['树里没有该路径 → null;条目是符号链接 / 子模块 → null'],
+  },
+  {
+    id: 'verdict_why_unchecked',
+    clause: 'deferred 的 why 必须在白名单内(跨边界运行时校验)',
+    edits: [
+      swap(
+        'src/rsi/personal/effects-adapter.ts',
+        '(NEAR_DEFER_WHYS as readonly unknown[]).includes(o.why)',
+        "typeof o.why === 'string'",
+      ),
+    ],
+    tests: ['rsi/d3c/effects-adapter-near.test.ts'],
+    expectRed: ['来源返回畸形'],
+    mustKill: ['来源返回畸形'],
+  },
+  {
+    id: 'verdict_read_outside_guard',
+    clause: '来源返回对象的读取在 try 内:访问器抛错 = deferred',
+    edits: [
+      swap(
+        'src/rsi/personal/effects-adapter.ts',
+        "return { kind: 'deferred', why: 'source_threw' };\n    }\n    return",
+        'throw e;\n    }\n    return',
+      ),
+    ],
+    tests: ['rsi/d3c/effects-adapter-near.test.ts'],
+    expectRed: ['来源返回对象的读取也在保护范围内'],
+    mustKill: ['来源返回对象的读取也在保护范围内'],
   },
 ];
 
