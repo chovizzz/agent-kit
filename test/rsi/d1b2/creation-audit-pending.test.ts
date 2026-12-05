@@ -466,6 +466,8 @@ describe('runPersonalStep ④a:待办结算', () => {
       expect(failed, kind).toBe(1);
       expect(s.created, kind).toHaveLength(1);
       expect(s.halted, kind).toBe(`repo_${kind}`);
+      // 与入口 / reload 的读失败同一信号:invalid → 断路器 personal_repo_invalid
+      expect(s.breaker, kind).toBe(kind === 'invalid' ? 'personal_repo_invalid' : null);
       const id = s.created[0] as string;
       expect(w.store.records.get(id)?.creation_audit_pending, kind).toBeDefined();
       w.store.readAll = orig;

@@ -409,6 +409,8 @@ export async function runPersonalStep(d: StepDeps): Promise<StepResult> {
     for (const k of st.kept) {
       if (!out.created.includes(k.id)) out.effectsFailed.push(`${k.id}:creation_audit_${k.why}`);
     }
+    // 首读 invalid:与入口 / reload 同一信号(断路器记 personal_repo_invalid)
+    if (st.skipped === 'invalid') out.breaker = 'personal_repo_invalid';
     if (st.halt !== null) return halt(st.halt);
   } catch (e) {
     if (e instanceof RsiLockError && e.kind === 'lock_lost') return halt('lock_lost');

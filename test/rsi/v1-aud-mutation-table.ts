@@ -435,6 +435,17 @@ const RAW: readonly V1AudMutation[] = [
     mustKill: ['step_settle_commit_failure_halts'],
   },
   {
+    id: 'step_settle_read_invalid_breaker_dropped',
+    clause:
+      'W0-32 第 4 条:结算首读 invalid → 与入口 / reload 同一套信号(halted=repo_invalid 且 breaker=personal_repo_invalid)',
+    edits: [
+      swap(STEP, "    if (st.skipped === 'invalid') out.breaker = 'personal_repo_invalid';\n", ''),
+    ],
+    tests: [PEND_T],
+    expectRed: [D_STEP],
+    mustKill: ['step_settle_read_failure_then_ok_still_halts'],
+  },
+  {
     id: 'step_settle_lock_lost_swallowed',
     clause: 'W0-32 第 4 条:结算中 rsi 锁丢失 → halted=lock_lost;个人锁丢失原样上抛',
     edits: [
@@ -525,6 +536,19 @@ const RAW: readonly V1AudMutation[] = [
   },
 ];
 
+const COMPACT_CHAIN: ReadonlySet<string> = new Set([
+  'schema_pending_required',
+  'new_record_pending_missing',
+  'new_record_pending_wrong_at',
+  'items_ignore_pending',
+  'items_pending_at_now',
+  'settle_clear_on_audit_error',
+  'settle_clear_on_sealed_unknown',
+  'settle_writes_null',
+  'reconcile_entries_ignore_pending',
+  'reconcile_derived_ignore_pending',
+]);
+
 /** `expectRed` 恒含 `mustKill`(专属用例名在前、describe 前缀在后,见头注);这里统一并入,表里只写一次 */
 export const V1_AUD_MUTATIONS: readonly V1AudMutation[] = RAW.map((m) => ({
   ...m,
@@ -532,15 +556,15 @@ export const V1_AUD_MUTATIONS: readonly V1AudMutation[] = RAW.map((m) => ({
     ...new Set([
       ...m.mustKill,
       ...m.expectRed,
-      // 真实压缩用例与待办的创建 / 派生 / 结算全链路相连:改动这条链上任一处(它们都跑 PEND_T)都可能连带红它;精度由各条 mustKill 保证
-      ...(m.tests.includes(PEND_T) ? [D_COMPACT] : []),
+      // 真实压缩用例(`D_COMPACT`)只对「待办的创建 / 派生 / 对账源 / 清除写出」这条链上的变异放行连带红;步骤接线、锁、钩子、水位线等变异不放行(意外变红 = 失败)
+      ...(COMPACT_CHAIN.has(m.id) ? [D_COMPACT] : []),
     ]),
   ],
 }));
 
 /**
  * 执行变异后由主代理回填。
- * 验收评审(7b1e3c5)三条修复后变异表由 32 条增为 34 条(+ `settle_read_failure_skipped` / `settle_clear_on_sealed_unknown`;`settle_commit_failure_ignored`、
+ * 验收评审(7b1e3c5)三条修复后变异表由 32 条增为 35 条(+ `settle_read_failure_skipped` / `settle_clear_on_sealed_unknown` / `step_settle_read_invalid_breaker_dropped`;`settle_commit_failure_ignored`、
  * `reconcile_derived_ignore_pending`、`settle_clear_on_audit_error` 的 mustKill 增项),且既有用例改名 / 新增,旧的 32/32 结果(见 git 7b1e3c5)作废,待 aud4-mut 实跑后整张回填。
  */
 export const V1_AUD_RESULTS: readonly V1AudResult[] = [];
