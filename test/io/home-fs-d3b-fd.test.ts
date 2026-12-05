@@ -110,6 +110,7 @@ describe('fd 复核时序分支(测试缝 onOpened:open 之后、fstat 之前)',
   });
 
   it('seam_not_passed_by_production_callers — 架构:测试缝只在 home-fs.ts 出现;生产调用方 tightenRepoGitDir 以 (ctx, true) 调用、不传缝', async () => {
+    const w = await makeWorld('d3b-fd-arch-');
     const hs = await readText(path.join(REPO_ROOT, 'src/rsi/personal/home-state.ts'));
     expect(hs).not.toMatch(/onOpened|TightenTestSeam/);
     expect(hs.match(/tightenPersonalGitDir\(/g)).toHaveLength(1);
