@@ -31,7 +31,7 @@ import {
 
 /**
  * D3c 迁移(计划 §5):`legacyKeyedEffects` 缺省 `near` 来源 = 一律 deferred(含黑名单的批次不落账),而 `assemble-write.ts` 的接线(注入真 `NearFpSource`)归 D3d、D3c 不改装配文件。
- * 本文件的用例验的是「命令 → 真存储核落账」的链路,所以在**测试侧**把适配器夹具注入 `READY_EMPTY`(恒 ready、`near = []`;与真来源同一份端口契约套件),**断言一字未改**。
+ * 本文件的用例验的是「命令 → 真存储核落账」的链路,所以在**测试侧**把适配器夹具注入 `READY_EMPTY`(恒 ready、`near = []`;仅覆盖「合法空草图」的成功路径夹具,**不**宣称与真来源同一套端口契约——契约套件与故障延后见 `d3c/near-source.test.ts` / `d3c/effects-adapter-near.test.ts`),**断言一字未改**。
  * 生产缺省行为(不注入 → deferred、退 1、账零写入)另在 `d3c/veto-near-deferred.test.ts` 经**未包装**的真装配证明。
  */
 vi.mock('../../../src/rsi/personal/effects-adapter.js', async (orig) => {

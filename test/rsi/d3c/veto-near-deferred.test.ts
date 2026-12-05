@@ -4,11 +4,12 @@
  *  - `veto_command_near_deferred_exits_1_unlanded`:终态候选上的用户否决 → 黑名单 deferred → 退 1 + 「否决未落地」信息行,账文件不被创建(零写入),**不升到 3**(层记录不是待对账),
  *    记录与仓库不被它连带改动;
  *  - `veto_command_near_deferred_still_writes_revocation_credential`:需要撤销凭据的候选(canary)被否决 → 账延后,但 `revocations.jsonl` 里照写该候选 ID + 内容哈希的凭据(保护优先,验收评审低 1);
+ *  - `veto_command_poisoned_near_rejection_still_writes_revocation_credential`:来源拒绝值带抛错的 `code` getter / 代理陷阱(用 `vi.mock` 仅在该用例里给真装配注入 near)→ 异常分类不抛,仍 deferred,凭据照写;
  *  - 减影响的转移照常提交(shadow 候选:记录 → rejected),只是账效果批次延后(`effects=deferred`)。
  * **生产里用户见不到**:创建需相位 ≥ 1,提相位之前 D3-nf 必合(设计稿 v4 §4.1b);仅测试缝 / 灰度会见到(W0-35与交付说明写明)。
  */
 import * as path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { PersonalLifecycleRecord } from '../../../src/contracts/rsi-personal.js';
 import { canonicalJson } from '../../../src/io/canonical-json.js';
 import { existsSync, realpath } from '../../../src/io/read-fs.js';
@@ -21,6 +22,7 @@ import { personalRepoStore } from '../../../src/rsi/personal/candidate-repo.js';
 import { commitPersonal, openPersonalRepo } from '../../../src/rsi/personal/commit.js';
 import type { RsiEarlyContext } from '../../../src/rsi/types.js';
 import { ID, SHA, rec } from '../personal/transition-fixture.js';
+import { poisonGetter, poisonProxy } from './near-fixture.js';
 import {
   BOOT_OPTS,
   git,
@@ -32,6 +34,19 @@ import {
 } from '../personal/repo-helpers.js';
 
 slowTests();
+
+/** 仅供「有毒拒绝值」用例:给真装配出的适配器注入一个 `near` 来源;缺省(undefined)= 不注入,其余用例走未包装的缺省行为 */
+const inject = vi.hoisted(() => ({
+  near: undefined as undefined | { forVeto: () => Promise<never> },
+}));
+vi.mock('../../../src/rsi/personal/effects-adapter.js', async (orig) => {
+  const m = await orig<typeof import('../../../src/rsi/personal/effects-adapter.js')>();
+  return {
+    ...m,
+    legacyKeyedEffects: (d: Parameters<typeof m.legacyKeyedEffects>[0]) =>
+      m.legacyKeyedEffects(inject.near === undefined ? d : { ...d, near: inject.near }),
+  };
+});
 
 const CLOCK = new Date('2026-11-10T12:00:00.000Z');
 
@@ -170,5 +185,37 @@ describe('缺省 near 来源下的 veto 命令(未注入、未包装的真装配
     await run([ID], portsOf(w2, await adaptersOf(w2), true));
     const rv2 = await readRevocations(w2.h);
     expect(rv2.kind === 'ok' ? rv2.value : []).toEqual([]);
+  });
+  it('veto_command_poisoned_near_rejection_still_writes_revocation_credential:来源拒绝值带抛错的 code getter / 代理陷阱 → 分类不抛,账零写入(deferred),撤销凭据仍照写(候选 ID + 内容哈希 + by=veto / reason=vetoed);不升到 3', async () => {
+    try {
+      for (const poison of [poisonGetter, poisonProxy]) {
+        inject.near = {
+          forVeto: async () => {
+            throw poison();
+          },
+        };
+        const w = await makeWorld('d3c-veto-poison-');
+        await seed(w, rec('canary', { deploy: { claude: 'none', pi: 'none', codex: 'none' } }));
+        const a = await adaptersOf(w);
+        const r = await run([ID], portsOf(w, a, true));
+        expect(r.code).not.toBe(3);
+        expect(existsSync(path.join(await rsiDirOf(w), 'effects.json'))).toBe(false);
+        expect(a.layers.records.some((x) => x.cause === 'near_fp_deferred:source_threw')).toBe(
+          true,
+        );
+        const rv = await readRevocations(w.h);
+        if (rv.kind !== 'ok') throw new Error(`revocations:${rv.kind}`);
+        expect(
+          rv.value.map((l) => ({
+            candidate_id: l.candidate_id,
+            content_sha256: l.content_sha256,
+            by: l.by,
+            reason: l.reason,
+          })),
+        ).toEqual([{ candidate_id: ID, content_sha256: SHA, by: 'veto', reason: 'vetoed' }]);
+      }
+    } finally {
+      inject.near = undefined;
+    }
   });
 });

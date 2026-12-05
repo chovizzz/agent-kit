@@ -37,10 +37,18 @@ export const DEFERRING_NEAR_SOURCE: NearFpSource = Object.freeze({
   forVeto: (): Promise<NearVerdict> => Promise.resolve({ kind: 'deferred', why: 'source_unwired' }),
 });
 
-/** 锁类错误:任何 `RsiLockError`(与 `FactsProvider` 同口径:锁错误一律原样传播)与个人锁丢失(按 `code` 识别,不 import stage/) */
+/**
+ * 锁类错误:任何 `RsiLockError`(与 `FactsProvider` 同口径:锁错误一律原样传播)与个人锁丢失(按 `code` 识别,不 import stage/)。
+ * **本谓词自身绝不抛**:被分类的是跨信任边界的拒绝值,`instanceof`(代理的 getPrototypeOf 陷阱)与读 `.code`(getter / 代理 get 陷阱)都可能执行对方的代码;
+ * 无法安全识别 = 视为非丢锁(调用方按普通来源失败 `deferred`),不让分类时的二次异常绕过延后、连带阻断撤销凭据的写入。
+ */
 export function isLockLoss(e: unknown): boolean {
-  if (e instanceof RsiLockError) return true;
-  return (e as { code?: unknown } | null)?.code === PERSONAL_LOCK_LOST_CODE;
+  try {
+    if (e instanceof RsiLockError) return true;
+    return (e as { code?: unknown } | null)?.code === PERSONAL_LOCK_LOST_CODE;
+  } catch {
+    return false;
+  }
 }
 
 const HEX8 = /^[0-9a-f]{8}$/;

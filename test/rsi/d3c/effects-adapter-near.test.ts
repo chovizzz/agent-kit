@@ -15,6 +15,7 @@ import type { NearFpSource, NearVerdict } from '../../../src/rsi/personal/near-p
 import type { ApplyOnceResult } from '../../../src/rsi/store/ports.js';
 import { ID, SHA, entry, rec } from '../personal/transition-fixture.js';
 import { MemStore } from '../personal/w3-fixture.js';
+import { poisonGetter, poisonProxy } from './near-fixture.js';
 
 const BL = { type: 'blacklist_veto', id: ID, content_sha256: SHA } as const;
 const TOMB = { type: 'write_tombstone', id: ID, terminal: 'rejected', reason: 'vetoed' } as const;
@@ -284,6 +285,51 @@ describe('near 的错误面:除丢锁外一律 deferred(凭据写不被连带阻
     v = ready();
     expect(await a.applyOnce(`terminal:${ID}:${SHA}`, [BL])).toBe('applied');
     expect(f.calls).toHaveLength(1);
+  });
+});
+
+describe('异常分类自身不抛(验收评审二轮中 1)', () => {
+  it('near_poisoned_rejection_defers_zero_writes:forVeto 拒绝值带抛错的 code getter / 代理陷阱 → deferred(source_threw);账与 UserVetoPort 零调用;不抛', async () => {
+    for (const poison of [poisonGetter, poisonProxy]) {
+      for (const key of [`terminal:${ID}:${SHA}`, `veto:${ID}:${SHA}`]) {
+        const f = setup();
+        const a = legacyKeyedEffects({
+          sink: f.sink,
+          userVeto: f.userVeto,
+          store: f.store,
+          recorder: f.recorder,
+          near: {
+            forVeto: async () => {
+              throw poison();
+            },
+          },
+        });
+        expect(await a.applyOnce(key, [BL])).toBe('deferred');
+        expect(f.calls).toEqual([]);
+        expect(f.recorder.records[0]?.cause).toBe('near_fp_deferred:source_threw');
+      }
+    }
+  });
+  it('real_lock_errors_rethrown:对照:拒绝值为真实锁错误(RsiLockError / code 对象)仍原对象上抛,账零调用', async () => {
+    for (const err of [
+      new RsiLockError('lock_lost'),
+      Object.assign(new Error('personal'), { code: 'PERSONAL_LOCK_LOST' }),
+    ]) {
+      const f = setup();
+      const a = legacyKeyedEffects({
+        sink: f.sink,
+        userVeto: f.userVeto,
+        store: f.store,
+        recorder: f.recorder,
+        near: {
+          forVeto: async () => {
+            throw err;
+          },
+        },
+      });
+      await expect(a.applyOnce(`veto:${ID}:${SHA}`, [BL])).rejects.toBe(err);
+      expect(f.calls).toEqual([]);
+    }
   });
 });
 

@@ -11,10 +11,18 @@ import { RsiLockError } from '../../../src/rsi/lock-error.js';
 import {
   copyNearFp,
   DEFERRING_NEAR_SOURCE,
+  isLockLoss,
   isValidNearFp,
 } from '../../../src/rsi/personal/near-port.js';
 import { TEST_KEY } from '../d1a/d1a-fixture.js';
-import { fakeNear, makeNearWorld, realNear, runNearSourceContract } from './near-fixture.js';
+import {
+  fakeNear,
+  makeNearWorld,
+  poisonGetter,
+  poisonProxy,
+  realNear,
+  runNearSourceContract,
+} from './near-fixture.js';
 
 runNearSourceContract('假件(手写契约)', fakeNear);
 runNearSourceContract('真件(makeNearFpSource + 真能力判定)', realNear);
@@ -178,5 +186,93 @@ describe('NearFpSource 专属用例', () => {
       expect(copyNearFp('00000001')).toBeNull();
       expect(copyNearFp(['00000002', '00000001'])).toBeNull();
     });
+  });
+});
+
+describe('isLockLoss 自身不抛(验收评审二轮中 1)', () => {
+  it('isLockLoss_never_throws_getter:`.code` 的 getter 抛错 → false(不抛)', () => {
+    expect(isLockLoss(poisonGetter())).toBe(false);
+  });
+  it('isLockLoss_never_throws_proxy:代理对象的 getPrototypeOf / get 陷阱抛错 → false(不抛)', () => {
+    expect(isLockLoss(poisonProxy())).toBe(false);
+  });
+  it('isLockLoss_keeps_real_lock_errors:对照:真实锁错误仍识别为丢锁(RsiLockError、code = PERSONAL_LOCK_LOST);普通值 / null / 原始值 = false', () => {
+    expect(isLockLoss(new RsiLockError('lock_lost'))).toBe(true);
+    expect(isLockLoss(Object.assign(new Error('p'), { code: 'PERSONAL_LOCK_LOST' }))).toBe(true);
+    for (const v of [new Error('x'), { code: 'OTHER' }, null, undefined, 'x', 1]) {
+      expect(isLockLoss(v)).toBe(false);
+    }
+  });
+
+  const build = (o: {
+    snapshot?: () => Promise<never>;
+    head?: () => Promise<string | null>;
+    compute?: () => readonly string[];
+  }) => {
+    const nw = makeNearWorld();
+    const producer = makeNearFpProducer(TEST_KEY);
+    const real = makeNearFpCapabilitySource({
+      producer,
+      fpKey: {
+        read: async () => ({ kind: 'ok', key: Uint8Array.from(TEST_KEY) }),
+        ensure: async () => 'exists',
+      },
+      algo: { version: 'rsi-near-v1', frozen: true, threshold: 0.5 },
+    });
+    const src = makeNearFpSource({
+      capability: o.snapshot ? { snapshot: o.snapshot } : real,
+      producer: o.compute ? { compute: o.compute } : producer,
+      headAtoms: { read: o.head ?? (async () => nw.w.headText) },
+    });
+    return { nw, src };
+  };
+
+  it('near_source_poisoned_rejection_defers:工厂四处异常分支(能力 / HEAD / producer / 输出复制)遇有毒拒绝值 → 按各自原因 deferred,forVeto 不抛', async () => {
+    for (const poison of [poisonGetter, poisonProxy]) {
+      const cases: [Parameters<typeof build>[0], string][] = [
+        [{ snapshot: () => Promise.reject(poison()) }, 'capability_failed'],
+        [{ head: () => Promise.reject(poison()) }, 'head_unreadable'],
+        [
+          {
+            compute: () => {
+              throw poison();
+            },
+          },
+          'producer_failed',
+        ],
+        [
+          {
+            compute: () =>
+              new Proxy(['00000001'], {
+                get(t, k, r) {
+                  if (k === '0') throw poison();
+                  return Reflect.get(t, k, r) as unknown;
+                },
+              }),
+          },
+          'producer_invalid',
+        ],
+      ];
+      for (const [o, why] of cases) {
+        const { nw, src } = build(o);
+        expect(await src.forVeto(nw.rec), why).toEqual({ kind: 'deferred', why });
+      }
+    }
+  });
+
+  it('near_source_lock_loss_rethrown:对照:工厂的能力 / HEAD / producer 三处异常分支遇个人锁丢失(code 对象)→ 原对象上抛', async () => {
+    const lost = Object.assign(new Error('personal'), { code: 'PERSONAL_LOCK_LOST' });
+    for (const o of [
+      { snapshot: () => Promise.reject(lost) },
+      { head: () => Promise.reject(lost) },
+      {
+        compute: (): readonly string[] => {
+          throw lost;
+        },
+      },
+    ]) {
+      const { nw, src } = build(o);
+      await expect(src.forVeto(nw.rec)).rejects.toBe(lost);
+    }
   });
 });

@@ -216,3 +216,25 @@ export function runNearSourceContract(
     });
   });
 }
+
+/**
+ * 「有毒」的拒绝值(验收评审二轮中 1):分类它们(`instanceof` / 读 `.code`)本身会执行对方的代码并抛错。
+ * getter 型:读 `.code` 抛;代理型:`getPrototypeOf`(instanceof)与 `get` 都抛。每次取新对象。
+ */
+export const poisonGetter = (): unknown => ({
+  get code(): never {
+    throw new Error('secondary: code getter');
+  },
+});
+export const poisonProxy = (): unknown =>
+  new Proxy(
+    {},
+    {
+      getPrototypeOf(): never {
+        throw new Error('secondary: getPrototypeOf trap');
+      },
+      get(): never {
+        throw new Error('secondary: get trap');
+      },
+    },
+  );

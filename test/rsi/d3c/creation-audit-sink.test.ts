@@ -120,6 +120,21 @@ describe.each(KINDS)('创建审计直连(%s)', (kind) => {
     region.close();
   });
 
+  it('mixed_batch_not_all_stamped_uses_replay:混合时间批次(第一行 at = stamp、第二行 ≠ stamp)→ 整批走 replay,两行都落;区域未被消耗(仍 stamped、仍开着)', async () => {
+    const w = await makeWorld(kind);
+    const { tracker, sink } = wiring(w);
+    const region = await tracker.open();
+    const at = region.stampFirst(() => new Date(AT1));
+    await sink.appendKeyed?.([
+      { line: trow(K1, at), idem_key: K1 },
+      { line: trow(K2, '2026-11-15T09:00:00.000Z'), idem_key: K2 },
+    ]);
+    expect((await rows(w)).map((r) => r.idem_key)).toEqual([K1, K2]);
+    expect(region.state).toBe('stamped');
+    expect(tracker.current()).toBe(region);
+    region.close();
+  });
+
   it('区域已打开但尚未 stamp(state = open):不走 first,走 replay', async () => {
     const w = await makeWorld(kind);
     const { tracker, sink } = wiring(w);

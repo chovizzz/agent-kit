@@ -60,21 +60,80 @@ async function walk(dir: string, out: string[] = []): Promise<string[]> {
 }
 
 /**
- * 文件里所有对端口 `veto` 的调用,三种形态:属性访问 `x.veto(...)`、元素访问 `x['veto'](...)`(含无替换模板字面量)、
- * 解构取出后的 `const { veto } = x` / `{ veto: v }` 再调 `veto(...)` / `v(...)`。
+ * 文件里所有对端口 `veto` 的调用。识别的形态(守卫只承诺这些;未列的不在承诺内,见末尾):
+ *  - 属性访问 `x.veto(...)`、元素访问 `x['veto'](...)`(含无替换模板字面量);
+ *  - 成员取值别名 `const invoke = x.veto` / `x['veto']`(括号 / `!` / `as` 包裹也认)后调 `invoke(...)`;
+ *  - 解构别名 `const { veto } = x` / `{ veto: v }` / `{ 'veto': v }`(含形参解构)后调 `veto(...)` / `v(...)`。
+ * 别名按**词法作用域**解析:调用处自内向外找最近一层声明该名字的作用域(函数形参 / 块或文件顶层的变量与函数声明 / catch 变量),
+ * 是别名才算;被同名的无关声明遮蔽就不算(别处同名的解构不会误伤)。
+ * 不在承诺内:二级别名(`const a = invoke`)、赋值转手(`x = port.veto`)、`.call / .apply / .bind`、`for` 头里的声明、`var` 提升、把 `port.veto` 当参数传出。
  */
 function vetoCalls(file: string, src: string): number {
   const sf = ts.createSourceFile(file, src, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
-  const destructured = new Set<string>();
-  const collect = (node: ts.Node): void => {
-    if (ts.isBindingElement(node) && ts.isIdentifier(node.name)) {
-      const key = node.propertyName ?? node.name;
-      if ((ts.isIdentifier(key) || ts.isStringLiteral(key)) && key.text === 'veto')
-        destructured.add(node.name.text);
-    }
-    ts.forEachChild(node, collect);
+  type Kind = 'alias' | 'other';
+  const isVetoKey = (k: ts.Node | undefined): boolean =>
+    k !== undefined &&
+    (ts.isIdentifier(k) || ts.isStringLiteral(k) || ts.isNoSubstitutionTemplateLiteral(k)) &&
+    k.text === 'veto';
+  const unwrap = (e: ts.Expression): ts.Expression => {
+    let x = e;
+    while (ts.isParenthesizedExpression(x) || ts.isNonNullExpression(x) || ts.isAsExpression(x))
+      x = x.expression;
+    return x;
   };
-  collect(sf);
+  const isVetoMember = (e: ts.Expression): boolean => {
+    const x = unwrap(e);
+    if (ts.isPropertyAccessExpression(x)) return x.name.text === 'veto';
+    if (ts.isElementAccessExpression(x)) return isVetoKey(x.argumentExpression);
+    return false;
+  };
+  const bind = (
+    name: ts.BindingName,
+    init: ts.Expression | undefined,
+    out: Map<string, Kind>,
+  ): void => {
+    if (ts.isIdentifier(name)) {
+      out.set(name.text, init !== undefined && isVetoMember(init) ? 'alias' : 'other');
+    } else if (ts.isObjectBindingPattern(name)) {
+      for (const el of name.elements) {
+        if (ts.isIdentifier(el.name)) {
+          out.set(el.name.text, isVetoKey(el.propertyName ?? el.name) ? 'alias' : 'other');
+        } else bind(el.name, undefined, out);
+      }
+    } else {
+      for (const el of name.elements) if (ts.isBindingElement(el)) bind(el.name, undefined, out);
+    }
+  };
+  /** 该节点自己引入的作用域声明(不是作用域 = null) */
+  const declsOf = (n: ts.Node): Map<string, Kind> | null => {
+    const out = new Map<string, Kind>();
+    if (ts.isSourceFile(n) || ts.isBlock(n) || ts.isModuleBlock(n)) {
+      for (const st of n.statements) {
+        if (ts.isVariableStatement(st)) {
+          for (const d of st.declarationList.declarations) bind(d.name, d.initializer, out);
+        } else if (ts.isFunctionDeclaration(st) && st.name !== undefined) {
+          out.set(st.name.text, 'other');
+        }
+      }
+      return out;
+    }
+    if (ts.isFunctionLike(n)) {
+      for (const p of n.parameters) bind(p.name, undefined, out);
+      return out;
+    }
+    if (ts.isCatchClause(n) && n.variableDeclaration !== undefined) {
+      bind(n.variableDeclaration.name, undefined, out);
+      return out;
+    }
+    return null;
+  };
+  const resolve = (id: ts.Identifier): Kind | null => {
+    for (let p: ts.Node | undefined = id.parent; p !== undefined; p = p.parent) {
+      const k = declsOf(p)?.get(id.text);
+      if (k !== undefined) return k;
+    }
+    return null;
+  };
   let n = 0;
   const visit = (node: ts.Node): void => {
     if (ts.isCallExpression(node)) {
@@ -87,7 +146,7 @@ function vetoCalls(file: string, src: string): number {
         c.argumentExpression.text === 'veto'
       )
         n++;
-      else if (ts.isIdentifier(c) && destructured.has(c.text)) n++;
+      else if (ts.isIdentifier(c) && resolve(c) === 'alias') n++;
     }
     ts.forEachChild(node, visit);
   };
@@ -127,12 +186,24 @@ describe('D3c 架构门', () => {
       'export const f = (p: P) => { const { veto: v } = p; return v(1); };',
       'export const f = ({ veto }: P) => veto(1);',
       "export const f = (p: P) => { const { 'veto': v } = p; return v(1); };",
+      // 成员取值别名(验收评审二轮低 1)
+      'export const f = (p: P) => { const invoke = p.veto; return invoke(1); };',
+      "export const f = (p: P) => { const invoke = p['veto']; return invoke(1); };",
+      'export const f = (p: P) => { const invoke = p.veto!; return invoke(1); };',
+      // 别名在外层、调用在内层嵌套函数里(未被遮蔽)
+      'export const f = (p: P) => { const invoke = p.veto; return () => invoke(1); };',
     ])
       expect(evil(code), code).toEqual(['src/rsi/auto/write/evil.ts']);
     for (const code of [
       'export const veto = (x: number) => x; export const g = veto(1);',
       "export const f = (p: P, k: string) => p[k](1) + p['lift'](1);",
       'export const f = (p: P) => { const { lift } = p; return lift(1); };',
+      // 遮蔽的阴性对照:别处的同名解构 / 别名不误伤;内层形参 / 局部同名声明遮蔽外层别名
+      'export const f = (p: P) => { const { veto } = p; return veto; };\nexport const g = (veto: F) => veto(1);',
+      'const { veto } = p0;\nexport const g = (veto: F) => veto(1);',
+      'const invoke = p0.veto;\nexport const g = (invoke: F) => invoke(1);',
+      'export const f = (p: P) => { const invoke = p.veto; return () => { const invoke = (n: number) => n; return invoke(1); }; };',
+      'export const f = (p: P) => { const invoke = p.other; return invoke(1); };',
     ])
       expect(evil(code), code).toEqual([]);
   });
@@ -148,6 +219,20 @@ describe('D3c 架构门', () => {
         `includeTypes=${includeTypes}`,
       ).toEqual([]);
       expect(c.unresolved).toEqual([]);
+      // 非字面量 import() / require() 不会把目标加入 c.files,只记进 c.dynamic:入口侧也必须为空,否则惰性门可被绕过
+      expect(c.dynamic, `includeTypes=${includeTypes}`).toEqual([]);
+    }
+  });
+
+  it('正向对照:虚拟入口用非字面量 import() / require() 加载工厂时,闭包扫描记入 dynamic(入口侧 dynamic 断言有效)', () => {
+    for (const code of [
+      'export const load = (m: string) => import(m);',
+      "declare const require: (m: string) => unknown;\nexport const x = require('./personal/fp/near-source.js');",
+    ]) {
+      const c = closureOf(['src/rsi/inert-probe.ts'], {
+        virtual: { 'src/rsi/inert-probe.ts': code },
+      });
+      expect(c.dynamic, code).not.toEqual([]);
     }
   });
 
