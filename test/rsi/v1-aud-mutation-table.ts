@@ -62,6 +62,9 @@ const D_STEP = 'runPersonalStep ④a:待办结算';
 const D_RECON = 'B1b 对账源:待办条目(窗口外)仍被派生与列入';
 const D_ACC = 'creation_audit_pending_survives_truncation';
 const D_ARCH_SHAPE = '待办结算写者的形状';
+const D_ACC_SEAL = 'creation_requires_seal(第 4 条) 对照:同一世界装上 seal → 创建成功';
+const D_ARCH_SCAN =
+  '同名扫描与写出口覆盖扫描(防漏登记) src/rsi/** 的增影响写出口 ⊆ 登记汇点 ∪ 冻结的只减影响白名单';
 const D_ARCH = '④ 权威写出口反查:调用者 ⊆ 登记汇点 ∪ 精确白名单(不看钩子、不看拼写)';
 
 const RAW: readonly V1AudMutation[] = [
@@ -126,7 +129,7 @@ const RAW: readonly V1AudMutation[] = [
       ),
     ],
     tests: [PEND_T, ACC_T],
-    expectRed: [D_SCHEMA, D_ITEMS, D_SETTLE, D_STEP, D_RECON, D_ACC],
+    expectRed: [D_SCHEMA, D_ITEMS, D_SETTLE, D_STEP, D_RECON, D_ACC, D_ACC_SEAL],
     mustKill: ['newRecord:创建记录带待办'],
   },
   // ---- 单一派生点 ----
@@ -359,7 +362,7 @@ const RAW: readonly V1AudMutation[] = [
       ),
     ],
     tests: [PEND_T, ARCH_T],
-    expectRed: [D_SETTLE, D_STEP, D_ARCH_SHAPE, D_ARCH],
+    expectRed: [D_SETTLE, D_STEP, D_ARCH_SHAPE, D_ARCH, D_ARCH_SCAN],
     mustKill: ['settle_lands_then_clears', D_ARCH_SHAPE],
   },
   {
@@ -373,7 +376,7 @@ const RAW: readonly V1AudMutation[] = [
       ),
     ],
     tests: [PEND_T, ACC_T],
-    expectRed: [D_SETTLE, D_STEP, D_ACC],
+    expectRed: [D_SETTLE, D_STEP, D_ACC, D_ACC_SEAL],
     mustKill: ['settle_lands_then_clears'],
   },
   // ---- 步骤接线 ----

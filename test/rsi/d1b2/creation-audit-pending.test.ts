@@ -361,9 +361,9 @@ describe('runPersonalStep ④a:待办结算', () => {
     expect(first.creation_audit_pending).toBeDefined();
     expect(w.store.records.get(id)?.creation_audit_pending).toBeUndefined();
     // 创建行恰好一行(即时落地 + 结算同键幂等);另有本步 proposed>shadow 转移自己的一行
-    expect([...k.rows.values()].filter((l) => l.id === id && l.from === CREATION_FROM)).toHaveLength(
-      1,
-    );
+    expect(
+      [...k.rows.values()].filter((l) => l.id === id && l.from === CREATION_FROM),
+    ).toHaveLength(1);
     expect(k.rows.size).toBe(2);
     expect(s.halted).toBeNull();
   });
@@ -400,10 +400,25 @@ describe('runPersonalStep ④a:待办结算', () => {
     w.d.audit.appendKeyed = k.appendKeyed;
     propose(w);
     const orig = w.store.commit.bind(w.store);
-    let n = 0;
-    w.store.commit = async (spec) =>
-      n++ === 0 ? orig(spec) : { status: 'invalid', why: 'x', breaker: PERSONAL_REPO_INVALID };
+    // 只让「清除待办」那一次提交失败:内容里已无待办键、而权威副本里该记录仍带待办。
+    // (不能按提交次数失败:创建之后同步内的 proposed>shadow 转移提交会先撞上,halted 在到达结算前就已是 repo_invalid,变异点根本没走到)
+    let failed = 0;
+    w.store.commit = async (spec) => {
+      const clears = spec.upserts.some((u) => {
+        const m = /^lifecycle\/(.+)\.json$/.exec(u.path);
+        const id = m?.[1];
+        return (
+          id !== undefined &&
+          !u.content.includes('creation_audit_pending') &&
+          w.store.records.get(id)?.creation_audit_pending !== undefined
+        );
+      });
+      if (!clears) return orig(spec);
+      failed++;
+      return { status: 'invalid', why: 'x', breaker: PERSONAL_REPO_INVALID };
+    };
     const s = await runPersonalStep(w.d);
+    expect(failed).toBe(1);
     expect(s.created).toHaveLength(1);
     expect(s.halted).toBe('repo_invalid');
     const id = s.created[0] as string;
