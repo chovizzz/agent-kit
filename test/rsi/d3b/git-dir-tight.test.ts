@@ -270,6 +270,16 @@ describe('fd 复核时序分支(测试缝 onOpened:open 之后、fstat 之前)',
     expect(audit).toEqual([]);
   });
 
+  it('fd_dev_mismatch_rejects — 同一 inode、fstat 的 dev 与路径 lstat 不符:skipped_unsafe,不 chmod、零审计', async () => {
+    const w = await wideWorld('d3b-fd-dev-');
+    const { r, audit } = await seamRun(w, async (fh) =>
+      patchFstat(fh, (s) => ({ ...s, dev: s.dev + 1 })),
+    );
+    expect(r).toEqual({ result: 'skipped_unsafe' });
+    expect(await modeOf(gitDirOf(w))).toBe(0o755);
+    expect(audit).toEqual([]);
+  });
+
   it('fd_owner_mismatch_rejects — 路径 lstat 属主通过,fstat 属主不是当前 uid:skipped_foreign_owner,不 chmod、零审计', async () => {
     const w = await wideWorld('d3b-fd-owner-');
     const { r, audit } = await seamRun(w, async (fh) =>
