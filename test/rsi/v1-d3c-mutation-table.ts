@@ -55,6 +55,8 @@ export const V1_D3C_MUTATIONS: readonly V1D3CMutation[] = [
       'veto_without_candidate_refused',
       '终态批次(terminal:)——能力未就绪延后,就绪后同键落地',
       '第二遍(E1):rolling_back ∧ vetoed 的候选',
+      // near 硬写 [] 使交付给账端的副本与来源给的不同,读取保护用例正当连带红
+      '来源返回对象的读取也在保护范围内',
     ],
     mustKill: ['对照:给 ready 的来源后同一批次落地', 'freeze_after_draft'],
   },
@@ -346,7 +348,6 @@ export const V1_D3C_MUTATIONS: readonly V1D3CMutation[] = [
     tests: ['rsi/d3c/near-source.test.ts', 'rsi/d3c/effects-adapter-near.test.ts'],
     expectRed: [
       'isValidNearFp:',
-      '来源返回畸形',
       'NearFpSource 专属用例',
       '真件(makeNearFpSource + 真能力判定)',
       '假件(手写契约)',
@@ -355,7 +356,8 @@ export const V1_D3C_MUTATIONS: readonly V1D3CMutation[] = [
       'near 的错误面:除丢锁外一律 deferred',
       'veto_without_candidate_refused',
     ],
-    mustKill: ['isValidNearFp:', '来源返回畸形'],
+    // 适配器路径走 copyNearFp(自带 >64 拒绝),isValidNearFp 的长度检查在该路径上是冗余防线,故只由直测杀
+    mustKill: ['isValidNearFp:'],
   },
   {
     id: 'near_valid_order_unchecked',
@@ -962,7 +964,11 @@ export const V1_D3C_MUTATIONS: readonly V1D3CMutation[] = [
       ),
     ],
     tests: ['rsi/d3c/near-source.test.ts'],
-    expectRed: ['producer 输出的读取 / 复制也在保护范围内', 'NearFpSource 专属用例'],
+    expectRed: [
+      'producer 输出的读取 / 复制也在保护范围内',
+      '读元素抛普通错误 → deferred(producer_invalid)',
+      'NearFpSource 专属用例',
+    ],
     mustKill: ['读元素抛普通错误 → deferred(producer_invalid)'],
   },
   {

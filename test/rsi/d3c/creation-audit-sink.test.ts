@@ -194,6 +194,7 @@ describe('已 stamp 区域的取戳失败原样传播(验收评审中 2)', () =>
           },
           appendObservation: async () => {
             calls.push('appendObservation');
+            return 'appended' as const;
           },
         },
         regions: { current: () => region },
@@ -225,7 +226,7 @@ describe('已 stamp 区域的取戳失败原样传播(验收评审中 2)', () =>
           calls.push(origin.kind);
           return 'appended' as never;
         },
-        appendObservation: async () => undefined,
+        appendObservation: async () => 'appended' as const,
       },
       regions: { current: () => region },
     });
