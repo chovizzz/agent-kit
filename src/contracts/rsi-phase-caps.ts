@@ -23,6 +23,9 @@ export const RSI_ASSEMBLY_CAPS = Object.freeze([
   'ledger_consume_ingest',
   'ledger_consume_g4',
   'near_fp_producer',
+  // D3b(W0-34〔占位号〕):私有仓库 `.git` 0700 的写侧收紧点已装配;只读 git 路径(`resolveGitPath`)接进生产缺省(只在前者为真时)
+  'gitdir_tight',
+  'gitpath_wired',
 ] as const);
 export type RsiAssemblyCap = (typeof RSI_ASSEMBLY_CAPS)[number];
 
@@ -42,12 +45,14 @@ export const RSI_PHASE_REQUIRES: Readonly<Record<RsiAutoPhaseName, readonly RsiA
   });
 
 /**
- * 生产装配实际注入的能力(B1b = 空集;B2 / C / D 各自在真装配里追加)。C2 起 = `worker_safety_skeleton`、`taint_scan`
+ * 生产装配实际注入的能力(B1b = 空集;B2 / C / D 各自在真装配里追加)。C2 起 = `worker_safety_skeleton`、`taint_scan`,D3b 起加 `gitdir_tight`、`gitpath_wired`
  * (`assemble-worker.ts` 的 `PRODUCTION_CAPABILITY_TABLE` 与本集合逐项核对);其余能力仍缺,提相位 PR 仍必红。
  */
 export const RSI_PRODUCTION_WIRED_CAPS: ReadonlySet<RsiAssemblyCap> = new Set<RsiAssemblyCap>([
   'worker_safety_skeleton',
   'taint_scan',
+  'gitdir_tight',
+  'gitpath_wired',
 ]);
 
 /** 相位 `phase`(整数下标)尚缺的能力(按 `RSI_ASSEMBLY_CAPS` 顺序;越界 / 非整数相位 = 要求全部,默认拒绝) */

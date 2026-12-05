@@ -1084,6 +1084,7 @@ export async function switchCurrent(ctx: HomeFsContext, version: string | null):
 // ---------------------------------------------------------------------------
 
 const KIT_STATE_DIR_REL = '.local/state/agent-kit';
+const PERSONAL_GIT_DIR_REL_HOME = '.local/share/agent-kit/personal/.git';
 
 export type TightenStateDirResult =
   | { result: 'absent' }
@@ -1104,11 +1105,33 @@ export async function tightenKitStateDir(
   ctx: HomeFsContext,
   apply: boolean,
 ): Promise<TightenStateDirResult> {
-  if (apply) audit(ctx, 'tightenKitStateDir', KIT_STATE_DIR_REL); // 干跑不写,不记
+  return tightenDirAt(ctx, KIT_STATE_DIR_REL, apply, 'tightenKitStateDir', true);
+}
+
+/**
+ * 把私有仓库的 `.git` 目录(`~/.local/share/agent-kit/personal/.git`,仅这一层)收紧到 0700(contracts §21.24 W0-34 第 1 条)。
+ * 语义与 {@link tightenKitStateDir} 完全一致(宽于 0700 才动;链接 / 非目录 / 非本人属主不改、不 chmod),只是目标不同;**只许持 `personal/lock` 的写侧调用**(读侧 / 命令入口零写入)。
+ */
+export async function tightenPersonalGitDir(
+  ctx: HomeFsContext,
+  apply = true,
+): Promise<TightenStateDirResult> {
+  // 每次写侧打开都会调用:审计只记真正要 chmod 的那一次(已是 0700 / 不改的情形零写入、零审计)
+  return tightenDirAt(ctx, PERSONAL_GIT_DIR_REL_HOME, apply, 'tightenPersonalGitDir', false);
+}
+
+async function tightenDirAt(
+  ctx: HomeFsContext,
+  rel: string,
+  apply: boolean,
+  op: string,
+  auditFirst: boolean,
+): Promise<TightenStateDirResult> {
+  if (apply && auditFirst) audit(ctx, op, rel); // 干跑不写,不记
   // 复用 inspect:HOME 身份固定、逐段 lstat、精确目录名(挡大小写别名)、链接 / 非目录、realpath 复核
   let info: Inspected;
   try {
-    info = inspect(ctx, KIT_STATE_DIR_REL, 'dir');
+    info = inspect(ctx, rel, 'dir');
   } catch (e) {
     if (e instanceof HomeWriteDeniedError && e.code !== HOME_DENY.BAD_HOME) {
       return { result: 'skipped_unsafe' };
@@ -1122,6 +1145,7 @@ export async function tightenKitStateDir(
   const mode = st.mode & 0o777;
   if ((mode & 0o077) === 0) return { result: 'ok' };
   if (!apply) return { result: 'tightened', applied: false, from: mode };
+  if (!auditFirst) audit(ctx, op, rel);
   let fh: fsp.FileHandle;
   try {
     fh = await fsp.open(

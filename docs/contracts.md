@@ -7083,6 +7083,18 @@ W9a(判官裁决的纯判定、读端口适配器、`rsi show` 段订正)落地�
 6. **装配**:`assemble-personal.ts` 的 `makeBothPorts` 缺省装生产实现(读端口 `makeProposalJudgeSource` 现算归属:每次评估重读 `counts.json` 与分类,不缓存;`ruleSha256` 取 `lifecycle/rule-hash.ts`;`judgeEvidence` 的 `vendor_overrides` 本期缺省 `{}`,由 `StepsAssemblyDeps.judgeVendorOverrides` 注入——rsi 配置读取不含覆盖层,覆盖层追加的模型族校验不过 → `not_verified` → 不收紧,只会少收紧);整个 `run` 包在一个 `round.writeAdapter('rollback_transition')` 里(叶子端口不再包装)。`JudgeGrowthSlot.check` 的生产消费方(D 的 G8 读端)不在本块:本期只交实现与取值表。
 7. **审计取值与设计稿的差异**:本期没有转移行的状态上,观察行记**真实判定结果**(`judge_reject` / `judge_injection`),不记设计稿写的 `invalid`(后者会把有效裁决说成校验失败)。
 
+#### W0-34 D3b:私有仓库建仓与 `.git` 0700、gitPath 接线(2026-12-04;R21-3.4 / 3.5、W0-5、W0-22 第 6 条、W0-24 第 7 条、W0-26 第 13 / 15 条、D v4 §6)
+
+**〔占位号〕编号是占位**(AUD = W0-32、D3a = W0-33、D3c = W0-35 并行;合并前 `git grep "W0-3[2-5]"` 全部 origin 分支再核)。**状态**:D3b 落地的口径。保留 W0-5 / W0-22 / W0-24 原文,以下列条款补足「`.git` 收紧」与「gitPath 缺省」两处原文留给装配块的前置。**无迁移、无 schema 变更**;生产行为:`RSI_AUTO_PHASE` 恒 0,bootstrap 仍无生产调用方(S3 归 D3d),所以本块在生产里只改变「`.git` 宽于 0700 的既有私有仓库被写侧收紧」与「命令面的只读 git 路径缺省解析」。
+
+1. **三处写侧收紧点**(都在持 `personal/lock` 的路径上,**一律先于 `checkRepoStructure`**,先 `assertLocks` 再写):①`bootstrapRepo` / `continueBootstrap` 在 `git init` 成功之后、写 `initialized` 之前;②`planned` + 非空目录分支(`git init` 已完成、journal 仍是 `planned` 的崩溃窗口)——**不先收紧则新增的 `git_dir_mode` 校验会把该窗口卡死**;③`openPersonalRepo` 的体检(及 `continueBootstrap` 的各阶段续做)。收紧 = 对 `.git` 目录 `O_NOFOLLOW|O_DIRECTORY` 打开、核对 dev:ino 与属主为当前 uid、**仅当组 / 其他位有任一权限时** `fchmod 0700`(`home-fs.tightenPersonalGitDir`,与 `tightenKitStateDir` 同一语义;审计只记真正 chmod 的那一次)。链接、非目录、属主非当前用户 → **不 chmod**,随后的结构校验给出结论。
+2. **`RepoInvalidWhy` 加 `git_dir_mode`**(加法;`BootstrapStep` 不变):`.git` 是真实目录而组 / 其他位有权限 → 结构校验失败(`personal_repo_invalid` 熔断)。**读侧不得 chmod**:`inspectPersonalRepo` / `readRecordedPersonalFiles` / 命令入口不收紧、零写入,`.git` 宽时只报告 `git_dir_mode`(读命令呈 `unreadable`),直到写侧(持锁的 S1 / bootstrap / 提交)收紧。
+3. **gitPath 缺省**:`productionAutoPorts`(读)与 `productionWritePorts`(写,锁外预读)的 git 路径缺省 = `resolveWiredGitPath()`——**只在 `RSI_PRODUCTION_WIRED_CAPS` 含 `gitdir_tight` 时**才解析固定候选(`resolveGitPath`,不查 PATH),否则 `null`(保持未装配,`unreadable(not_wired)`)。spawn 出口仍只在 `auto/deps.ts`(`productionGitSpawn`,eslint 限域不变)。显式给 `gitPath` 的测试缝不变。这满足 W0-24 第 7 条「装配块的前置核对项:确认 W2 初始化 / 体检已收紧 `.git`,再给 `gitPath`」。
+4. **能力键**:`RSI_ASSEMBLY_CAPS` 新增 `gitdir_tight`、`gitpath_wired`,二者在本块**同时置真**(`PRODUCTION_CAPABILITY_TABLE` 与 `RSI_PRODUCTION_WIRED_CAPS` 逐项一致);`RSI_PHASE_REQUIRES.V1a` = 全集,因此只会更严。`fp_key` **不在本块**(`FpKeyPort.ensure` 的调用点归 D3d,实装才亮灯)。
+5. **不承诺**:中间态(`git init` 之后、收紧之前)`.git` 随 umask 可能是 0755——父目录 0700 使他人不可穿越,这只是兜底而非结论;极端 umask(如 0277)下 `git init` / 提交本身可能失败,此时 fail-closed(不留下对他人开放的 `.git`,但不保证 git 能工作)。「purge 重写之后 `.git` 仍 0700」的交叉验收归 D3d。
+
+**验收**(真 git,`test/rsi/d3b/*.test.ts`):`bootstrap_planned_nonempty_git_loose_tightens_then_resumes`、`bootstrap_after_git_init_tightens_before_initialized`、`git_dir_mode` 结构校验、读侧零写入(`read_side_loose_git_dir_reports_unreadable_zero_write`)、`foreign_owned_git_dir_not_touched`、umask 077 / 0277 / 022 三值、`resolveWiredGitPath` 在 `gitdir_tight` 缺席时不解析、`recorded_read_wired_after_tight`;变异见 `test/rsi/v1-d3b-mutation-table.ts`。
+
 #### W0 订正的合法 / 错误示例
 
 (各 schema 的带标记示例紧随其后,由 `test/contracts/examples.test.ts` 自动覆盖。)
