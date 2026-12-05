@@ -17,6 +17,7 @@ import type {
   FactsProvider,
   GrowthClaimOp,
   GrowthClaimPort,
+  JudgeStepHook,
   MarksStore,
   RecordRead,
   RepoRead,
@@ -330,9 +331,48 @@ export function growthFake(): GrowthFake {
   return g;
 }
 
+/**
+ * 判官减影响钩子假件(W9b):缺省放行(报告 `unavailable: false`、无拦截、无 halt),记录每次 `run` 的 ids 与调用时刻的闸调用数;
+ * `report` 可替换成任意(含畸形)返回值,`throws` 让它抛错。测试要「缺钩子」就 `delete w.d.judge`。
+ */
+export interface JudgeFake {
+  calls: { ids: readonly string[] }[];
+  report: unknown;
+  throws: Error | null;
+  /** 钩子被调用时的 `gateFacts` 调用数(证明「评估先于 G0」) */
+  gateCallsAtRun: number[];
+  port: JudgeStepHook;
+}
+
+export function judgeFake(gateCalls: () => number): JudgeFake {
+  const j: JudgeFake = {
+    calls: [],
+    report: {
+      evaluated: 0,
+      transitioned: [],
+      blocked: [],
+      deferred: [],
+      halted: null,
+      unavailable: false,
+    },
+    throws: null,
+    gateCallsAtRun: [],
+    port: {
+      run: async (a) => {
+        j.calls.push({ ids: [...a.ids] });
+        j.gateCallsAtRun.push(gateCalls());
+        if (j.throws !== null) throw j.throws;
+        return j.report as Awaited<ReturnType<JudgeStepHook['run']>>;
+      },
+    },
+  };
+  return j;
+}
+
 export interface World3 {
   d: StepDeps;
   growth: GrowthFake;
+  judge: JudgeFake;
   store: MemStore;
   working: Map<string, CandidateWorkingCopy>;
   audits: RsiAuditLine[];
@@ -401,6 +441,7 @@ export function world3(over: { phase?: number } = {}): World3 {
     marks: { enabled: true, paused: false, policyFp: 'p1', resetGen: 0 },
   };
   const now = { value: NOW };
+  const gateCallCount = { n: 0 };
   const effectsFail = { value: false };
   const putFail: { error: Error | null } = { error: null };
   const w: World3 = {
@@ -419,10 +460,14 @@ export function world3(over: { phase?: number } = {}): World3 {
     effectsFail,
     putFail,
     growth: growthFake(),
+    judge: judgeFake(() => gateCallCount.n),
     d: undefined as unknown as StepDeps,
   };
   const facts: FactsProvider = {
-    gateFacts: (rec) => w.gateFacts.fn(rec),
+    gateFacts: (rec) => {
+      gateCallCount.n++;
+      return w.gateFacts.fn(rec);
+    },
     promoteFacts: (rec, wc) => w.promoteFacts.fn(rec, wc),
   };
   const markStore: MarksStore = {
@@ -464,6 +509,7 @@ export function world3(over: { phase?: number } = {}): World3 {
       personal: { assertHeld: async () => undefined },
     },
     growth: w.growth.port,
+    judge: w.judge.port,
     // 创建没有无封存退路(D1b-2 W0-30 第 5 条):缺省装一个直通封存(不设水位线,只取时),要测「缺 seal」就 `delete w.d.seal`
     seal: {
       open: async () => ({

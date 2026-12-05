@@ -23,6 +23,7 @@ import { claimGrowthPort, type ApplyDeps } from './candidate-apply.js';
 import type {
   FactsProvider,
   GrowthClaimOp,
+  JudgeStepHook,
   MarksStore,
   PresetSource,
   ReadySinceRecovery,
@@ -40,7 +41,7 @@ import {
   rebuildWorkingCopy,
 } from './candidate-record.js';
 import { buildDraft, selectable } from './candidate-source.js';
-import { REF_MOVED_AFTER_DENIED } from './commit-reasons.js';
+import { PERSONAL_LOCK_LOST_CODE, REF_MOVED_AFTER_DENIED } from './commit-reasons.js';
 import { creationAuditItems } from './creation-audit.js';
 import { isSealedInterval } from './entry-stamp.js';
 import { overlapsPreset, runGates } from './gates.js';
@@ -77,6 +78,11 @@ export interface StepDeps extends ApplyDeps {
    * 入口先断言 rsi 再断言 personal(任一丢失 = 抛,零写入)。
    */
   locks: { rsi: { assertHeld(): Promise<void> }; personal: { assertHeld(): Promise<void> } };
+  /**
+   * 判官裁决减影响钩子(W9b;W0-31):④ 创建与 ⑤ 闸之间对**全部 `proposed`** 候选调用(含往轮被拦的)——评估先于 G0。**缺省 = `proposed` 候选本步不过闸**(fail-closed:没有判决能力就不让候选增影响)。
+   * 结构类型(`candidate-ports.ts`):不 import 判决槽。
+   */
+  judge?: JudgeStepHook;
 }
 
 export interface StepResult {
@@ -117,6 +123,36 @@ export function entryReset(prev: WorkerMarks | null, cur: WorkerMarks): boolean 
     (!prev.repoReachable && cur.repoReachable) ||
     cur.revocationCount > prev.revocationCount
   );
+}
+
+/** `StepHalt` 的运行期全集(`Record` 保证与类型穷尽一致) */
+const STEP_HALTS: Readonly<Record<StepHalt, true>> = Object.freeze({
+  repo_absent: true,
+  repo_deferred: true,
+  repo_invalid: true,
+  revocations_invalid: true,
+  commit_failed: true,
+  candidate_invalid: true,
+  lock_lost: true,
+  sealed_interval: true,
+});
+
+/** 钩子报告的运行期校验(跨端口边界):形状不对 / 报 `unavailable` → `null`(调用方按「全部 `proposed` 候选不得增影响」处理);否则 = 被拦的候选 id */
+function judgeBlockedIds(rep: unknown): string[] | null {
+  if (typeof rep !== 'object' || rep === null) return null;
+  const r = rep as { halted?: unknown; blocked?: unknown; unavailable?: unknown };
+  if (r.unavailable !== false) return null;
+  // `halted` 只认 `StepHalt` 的自有取值(未知字符串 = 报告不可信)
+  if (r.halted !== null && (typeof r.halted !== 'string' || !Object.hasOwn(STEP_HALTS, r.halted)))
+    return null;
+  if (!Array.isArray(r.blocked)) return null;
+  const ids: string[] = [];
+  for (const b of r.blocked as unknown[]) {
+    const id = (b as { id?: unknown } | null)?.id;
+    if (typeof id !== 'string') return null;
+    ids.push(id);
+  }
+  return ids;
 }
 
 const byId = (a: { id: string }, b: { id: string }): number =>
@@ -369,6 +405,37 @@ export async function runPersonalStep(d: StepDeps): Promise<StepResult> {
   if (re === null) return out;
   records = re;
 
+  // ④b 判官裁决(W9b):对**全部** `proposed` 候选先评估再过闸(不只本轮新建:上一轮被拦的仍停在 proposed,只评新建会让它下一轮不经裁决就过闸)。
+  // 信号 → 候选已终止(下面的重读看得到);读不出 / 未装配 / 报告畸形 / 抛错 → 这些候选本步不过闸(不增影响;不改状态)
+  const judgeBlocked = new Set<string>();
+  const pending = records
+    .filter((r) => r.lifecycle === 'proposed')
+    .sort(byId)
+    .map((r) => r.id);
+  if (pending.length > 0) {
+    let rep: Awaited<ReturnType<JudgeStepHook['run']>> | null = null;
+    if (d.judge !== undefined) {
+      try {
+        rep = await d.judge.run({ ids: pending });
+      } catch (e) {
+        if (e instanceof RsiLockError && e.kind === 'lock_lost') return halt('lock_lost');
+        // 个人锁丢失原样上抛(调用方按结束个人轮处理),不当成「钩子故障」继续
+        if ((e as { code?: unknown } | null)?.code === PERSONAL_LOCK_LOST_CODE) throw e;
+        out.effectsFailed.push('judge:run_threw');
+      }
+    }
+    const blockedIds = judgeBlockedIds(rep);
+    if (rep === null || blockedIds === null) {
+      for (const id of pending) judgeBlocked.add(id);
+    } else {
+      for (const id of blockedIds) judgeBlocked.add(id);
+      if (rep.halted !== null) return halt(rep.halted);
+    }
+    re = await reload();
+    if (re === null) return out;
+    records = re;
+  }
+
   // ⑤ 闸
   for (const rec of records.filter((r) => r.lifecycle === 'proposed').sort(byId)) {
     const wc = working.get(rec.id);
@@ -408,6 +475,11 @@ export async function runPersonalStep(d: StepDeps): Promise<StepResult> {
       continue;
     }
     if (outcome.kind === 'queued') continue;
+    // 判官未放行(信号待决 / 读不出 / 未装配):不得过闸增影响;红闸是减影响(rejected),不受此限
+    if (outcome.kind === 'green' && judgeBlocked.has(rec.id)) {
+      out.growthDenied.push({ op: 'candidate_create', code: 'judge_blocked' });
+      continue;
+    }
     const event: TransitionEvent =
       outcome.kind === 'green'
         ? { kind: 'gates_passed', evidence: `gates:${rec.id}`, gates_green: true }

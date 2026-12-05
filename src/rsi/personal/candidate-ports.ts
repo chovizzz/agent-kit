@@ -54,6 +54,19 @@ export interface GrowthClaimPort {
   ): Promise<{ ok: true; hook: BeforeRefUpdate } | { ok: false; code: string }>;
 }
 
+/**
+ * 判官裁决的减影响钩子(W9b;W0-31):**结构类型,不 import 任何判决槽 / stage 类型**(`candidate-step.ts` 在严格入口闭包里,`judge-slot.ts` 进不来;同 {@link GrowthClaimPort} 的做法)。
+ * `runPersonalStep` 在 ④ 创建与 ⑤ 闸之间对**全部 `proposed`** 候选(含往轮被拦的)调 `run({ids})`——评估先于 G0;返回的 `blocked` 里的候选本步不得过闸增影响,`unavailable` / 畸形报告 / 抛错 = 这些候选本步都不得增影响。
+ * 缺省(未装配)= `proposed` 候选本步不过闸(fail-closed;不是旧行为的旁路)。
+ */
+export interface JudgeStepHook {
+  run(a: { readonly ids: readonly string[] }): Promise<{
+    readonly halted: StepHalt | null;
+    readonly blocked: readonly { readonly id: string }[];
+    readonly unavailable: boolean;
+  }>;
+}
+
 export interface AuditSink {
   append(lines: readonly RsiAuditLine[]): Promise<void>;
   /**
