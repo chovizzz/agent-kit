@@ -5,7 +5,7 @@
  *    所以真实句柄的 `release()` 经生命周期控制块(H1);存储核按「本次 `HeldLocks`」登记,`rollbackDeps` / `vetoLift` 从**本次持有**取,不从装配时的全局取;
  *  - 锁绑定端口(`pauseState` / `marks` / `vetoLift` / `rebase.rewriteHead` / `cache`):经 `CommandLockContext.current()` 断言正处于持锁期,锁外调用 = 抛,零写入;
  *  - 旧 `KeyedEffectSink` → 新端口:`legacyKeyedEffects`(映射规则见 `effects-adapter.ts`),完整三层信息记进 `layers`;封存拒绝经 `seal` 包装记进 `layers.sealed`;
- *  - `peekRecord(s)` / `recordedSha` 的**锁外读**用 A 段的只读适配器;**git 路径在生产里不装配**(`gitPath` 缺省 = 未装配 → 读恒 `invalid`,契约 W0-22 第 6 条:`.git` 收紧 0700 之前保持未装配,归 D),
+ *  - `peekRecord(s)` / `recordedSha` 的**锁外读**用 A 段的只读适配器;**git 路径由部署组装(`auto/deps-write.ts`)传入 `resolveWiredGitPath`**(`gitPath` 缺省 / 解析不到 = 未装配 → 读恒 `invalid`;契约 W0-22 第 6 条前提由 W0-34 的 `.git` 0700 写侧收紧满足),
  *    所以相位提升后 `veto` / `rollback --to` 在锁外预读处仍 fail-closed(退 3),直到 D 合并;
  *  - **不提供 `consumers`**(账的消费方归 D):`rsi veto` 因此不报完整成功。
  * **工厂创建不写盘、不建目录、不取锁**(只做 `owner_repo_fp` 的 realpath / stat 只读解析);其余 I/O 在端口方法被调用时才发生。
@@ -75,7 +75,7 @@ export interface AssembleWriteDeps {
   phase?: number;
   /** git 绝对路径解析(调用时才执行;缺省 / `null` = 未装配,锁外预读恒 `invalid`) */
   gitPath?: () => Promise<string | null>;
-  /** 受限只读 git 的 spawn 出口(`gitPath` 给了才需要;生产不给) */
+  /** 受限只读 git 的 spawn 出口(`gitPath` 给了才需要;生产 = `deps.ts` 的 `productionGitSpawn`) */
   gitSpawn?: GitSpawn;
   /** 测试缝:锁实现的时钟 / pid / 存活判据;崩溃注入 */
   lock?: RsiLockDeps;

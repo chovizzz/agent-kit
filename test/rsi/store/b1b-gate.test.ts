@@ -37,9 +37,14 @@ describe('RSI_PHASE_REQUIRES(相位 → 必备能力)', () => {
     }
   });
 
-  it('生产惰性:相位常量 0、生产装配只注入已交付的 worker_safety_skeleton / taint_scan;当前相位无缺口(提相位前恒成立)', () => {
+  it('生产惰性:相位常量 0、生产装配只注入已交付的 worker_safety_skeleton / taint_scan / gitdir_tight / gitpath_wired(D3b);当前相位无缺口(提相位前恒成立)', () => {
     expect(RSI_AUTO_PHASE).toBe(0);
-    expect([...RSI_PRODUCTION_WIRED_CAPS].sort()).toEqual(['taint_scan', 'worker_safety_skeleton']);
+    expect([...RSI_PRODUCTION_WIRED_CAPS].sort()).toEqual([
+      'gitdir_tight',
+      'gitpath_wired',
+      'taint_scan',
+      'worker_safety_skeleton',
+    ]);
     expect(missingPhaseCaps(RSI_AUTO_PHASE)).toEqual([]);
     expect(() => assertPhaseCaps(RSI_AUTO_PHASE)).not.toThrow();
     // 提相位的 PR 必须同时让生产装配带齐能力:相位 ≥ V1a 时缺口必须为空(现在为 0,不触发)

@@ -7101,6 +7101,18 @@ W9a(判官裁决的纯判定、读端口适配器、`rsi show` 段订正)落地�
 8. **威胁模型**:合作写者都持 `personal/lock`;外部 git 只动 `refs/heads/rsi`、不写状态目录;能以同一 UID 直接改写状态目录的对抗进程**不在保证范围**,只登记残余:删去待办 = 丢一行创建审计(与直接改记录同等能力,不新增)。清除提交与既有转移提交走同一提交底座(`commitPersonal` 在提交时自己读 `old_head`、`update-ref` 带期望旧值):`store.read` 与提交之间被外部 git 改过同一文件的残余与既有转移提交相同,本块不新增、不为它加机制。`clear.ts` 把候选推到 `cleared` 终态时记录不删、待办随记录保留,由之后的结算清除;用户整体销毁状态目录属主动清理。降级到不认识该键的旧二进制:`strictObject` 拒(fail-closed)。
 9. **不在本块**:`claim` 真实现(D2)、`CreationExtra` 真实现(D3)、`appendKeyed(first{region})` 的生产直连(D3)。
 
+#### W0-34 D3b:私有仓库建仓与 `.git` 0700、gitPath 接线(2026-12-04;R21-3.4 / 3.5、W0-5、W0-22 第 6 条、W0-24 第 7 条、W0-26 第 13 / 15 条、D v4 §6)
+
+**状态**:D3b 落地的口径。保留 W0-5 / W0-22 / W0-24 原文,以下列条款补足「`.git` 收紧」与「gitPath 缺省」两处原文留给装配块的前置。**无迁移、无 schema 变更**;生产行为:`RSI_AUTO_PHASE` 恒 0,bootstrap 仍无生产调用方(S3 归 D3d),所以本块在生产里只改变「`.git` 宽于 0700 的既有私有仓库被写侧收紧」与「命令面的只读 git 路径缺省解析」。
+
+1. **三处写侧收紧点**(都在持 `personal/lock` 的路径上,**一律先于 `checkRepoStructure`**,先 `assertLocks` 再写):①`bootstrapRepo` / `continueBootstrap` 在 `git init` 成功之后、写 `initialized` 之前;②`planned` + 非空目录分支(`git init` 已完成、journal 仍是 `planned` 的崩溃窗口)——**不先收紧则新增的 `git_dir_mode` 校验会把该窗口卡死**;③`openPersonalRepo` 的体检(及 `continueBootstrap` 的各阶段续做)。收紧 = 对 `.git` 目录 `O_NOFOLLOW|O_DIRECTORY` 打开、核对 dev:ino 与属主为当前 uid、**仅当组 / 其他位有任一权限时** `fchmod 0700`(`home-fs.tightenPersonalGitDir`,与 `tightenKitStateDir` 同一语义;审计只记真正 chmod 的那一次)。链接、非目录、属主非当前用户 → **不 chmod**,随后的结构校验给出结论。
+2. **`RepoInvalidWhy` 加 `git_dir_mode`**(加法;`BootstrapStep` 不变):`.git` 是真实目录而组 / 其他位有权限 → 结构校验失败(`personal_repo_invalid` 熔断)。**读侧不得 chmod**:`inspectPersonalRepo` / `readRecordedPersonalFiles` / 命令入口不收紧、零写入,`.git` 宽时只报告 `git_dir_mode`(读命令呈 `unreadable`),直到写侧(持锁的 S1 / bootstrap / 提交)收紧。
+3. **gitPath 缺省**:`productionAutoPorts`(读)与 `productionWritePorts`(写,锁外预读)的 git 路径缺省 = `resolveWiredGitPath()`——**只在 `RSI_PRODUCTION_WIRED_CAPS` 含 `gitdir_tight` 时**才解析固定候选(`resolveGitPath`,不查 PATH),否则 `null`(保持未装配,`unreadable(not_wired)`)。spawn 出口仍只在 `auto/deps.ts`(`productionGitSpawn`,eslint 限域不变)。显式给 `gitPath` 的测试缝不变。这满足 W0-24 第 7 条「装配块的前置核对项:确认 W2 初始化 / 体检已收紧 `.git`,再给 `gitPath`」。
+4. **能力键**:`RSI_ASSEMBLY_CAPS` 新增 `gitdir_tight`、`gitpath_wired`,二者在本块**同时置真**(`PRODUCTION_CAPABILITY_TABLE` 与 `RSI_PRODUCTION_WIRED_CAPS` 逐项一致);`RSI_PHASE_REQUIRES.V1a` = 全集,因此只会更严。`fp_key` **不在本块**(`FpKeyPort.ensure` 的调用点归 D3d,实装才亮灯)。
+5. **不承诺**:中间态(`git init` 之后、收紧之前)`.git` 随 umask 可能是 0755——父目录 0700 使他人不可穿越,这只是兜底而非结论;极端 umask(如 0277)下 `git init` / 提交本身可能失败,此时 fail-closed(不留下对他人开放的 `.git`,但不保证 git 能工作)。「purge 重写之后 `.git` 仍 0700」的交叉验收归 D3d。
+
+**验收**(真 git,`test/rsi/d3b/*.test.ts`):`bootstrap_planned_nonempty_git_loose_tightens_then_resumes`、`bootstrap_after_git_init_tightens_before_initialized`、`git_dir_mode` 结构校验、读侧零写入(`read_side_loose_git_dir_reports_unreadable_zero_write`)、`foreign_owned_git_dir_not_touched`、umask 077 / 0277 / 022 三值、`resolveWiredGitPath` 在 `gitdir_tight` 缺席时不解析、`recorded_read_wired_after_tight`;变异见 `test/rsi/v1-d3b-mutation-table.ts`。
+
 #### W0-35 D3c 生产事实端口、MarksStore / `worker-marks.json`、创建审计直连工厂与 near 分层延后(2026-12-05;R21-6.10、W0-28、W0-29、W0-30)
 
 **状态**:D3c 落地的口径。只交**工厂与测试**,不改任何 `assemble-*.ts`、不置真任何能力键(`NEAR_ALGO.frozen` 仍 `false`,`PRODUCTION_CAPABILITY_TABLE` 不变);接线归 D3d。新工厂文件不在任何生产入口闭包里(`d3c-arch.test.ts` 守)。**唯一的生产行为变化**:`legacyKeyedEffects` 缺省 near 来源改为恒 `deferred`,所以 D3d 接线前,未注入 near 的真实装配里含黑名单的批次不再落账(见第 1 条过渡期说明),这是设计稿 §3.3 认可的过渡。无迁移。**已登记的残余(D3d / D3-nf 接线验收时核)**:①延后批次的重放依赖**当前** HEAD 仍含该原子文件且正文哈希一致,HEAD 推进后内容消失则该批持续 `head_absent` / `head_content_mismatch`(不会错写,只是不落);②近似判定先于存储端的同键幂等检查,已落地批次在 near 不可用时会被报 `deferred`(账不受影响);③旧版 `near_fp = []` 已落地的同键批次在 near 就绪后重放是否触发 `key_conflict`,本块未验证;④`MarksStore` 工厂只拒空锁数组,「两把具名锁」由装配保证。

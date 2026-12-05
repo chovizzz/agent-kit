@@ -14,7 +14,14 @@ import { assembleWriteAdapters } from '../assemble-write.js';
 import { resolveAllowedHome } from '../../sync/snapshot.js';
 import { RSI_AUTO_PHASE } from '../../contracts/rsi.js';
 import { RsiFailClosedError, type RsiEarlyContext } from '../types.js';
-import { LEGIT_OFF, PERSONAL_GIT_DIR_REL, forbiddenExtra, untrustedReason } from './deps.js';
+import {
+  LEGIT_OFF,
+  PERSONAL_GIT_DIR_REL,
+  forbiddenExtra,
+  productionGitSpawn,
+  untrustedReason,
+} from './deps.js';
+import { resolveWiredGitPath } from './git-path.js';
 import { AutoUsageError } from './read/ports.js';
 import type { WritePorts } from './write/ports.js';
 import * as path from 'node:path';
@@ -37,7 +44,7 @@ export async function productionWritePorts(
   const now = opts.now ?? ((): Date => new Date());
   const gitDir = path.join(getRealHome(env), ...PERSONAL_GIT_DIR_REL.split('/'));
   // `[rsi]` 可用时接入写侧组合根(B2):锁 / 状态端口 / 回滚与清理依赖 / 否决解除 / rebase;**工厂不读盘、不建目录、不取锁**。
-  // 生产不传 gitPath(`.git` 收紧前保持未装配,归 D),不提供 `consumers`(账的消费方归 D)
+  // gitPath = `resolveWiredGitPath()`(W0-34:`.git` 0700 写侧收紧点已装配 = `gitdir_tight` 为真才解析;调用时才执行),spawn 出口同读侧;不提供 `consumers`(账的消费方归 D)
   let assembled: Awaited<ReturnType<typeof assembleWriteAdapters>> | null = null;
   if (cfg.status === 'on' && io !== null) {
     const homeReal = await resolveAllowedHome(getRealHome(env), io.tmpDir, env);
@@ -49,6 +56,8 @@ export async function productionWritePorts(
       env,
       now,
       phase: opts.phase ?? RSI_AUTO_PHASE,
+      gitPath: () => resolveWiredGitPath(),
+      gitSpawn: productionGitSpawn,
     });
   }
   return {
