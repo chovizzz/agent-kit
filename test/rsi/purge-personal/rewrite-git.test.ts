@@ -161,6 +161,24 @@ describe('前提不满足 → 需人处置类 stay,历史与引用逐字不动',
   });
 });
 
+describe('rollback_pending:F 里有候选尚未到终态', () => {
+  it('F 的成员在权威记录里还是非终态(proposed)→ 暂态 stay rollback_pending,历史不动;转终态后再推进即通过', async () => {
+    const w = await makeWorld('pg-pending-');
+    await seedHistory(w);
+    await commitFiles(w, [{ path: `lifecycle/${X}.json`, content: recordJson(X, BAD_RUN, SHA_X, 'proposed', 3) }]);
+    const tip = tipOf(w);
+    const port = realPort(w);
+    const out = await drive(port, null);
+    expect(out.stay?.code).toBe('rollback_pending');
+    expect(out.rec?.state).toBe('frozen');
+    expect(tipOf(w)).toBe(tip);
+    await commitFiles(w, [{ path: `lifecycle/${X}.json`, content: recordJson(X, BAD_RUN, SHA_X, 'rejected', 4) }]);
+    // 新提交使 old_head 前移:frozen 记录的 old_head 过期,下一步 reduced 之前由重新发现并入(T2);最终仍能完成
+    const again = await drive(port, null);
+    expect(again.rec?.state).toBe('cleaned');
+  });
+});
+
 describe('E1:规划期间出现新写入', () => {
   it('manual_commit_before_cas:planned_rewrite 之后别的写者提交了新成员 → 回 frozen(plan_gen+1,frozen 并集),最终新成员也被清除', async () => {
     const w = await makeWorld('pg-e1-');
