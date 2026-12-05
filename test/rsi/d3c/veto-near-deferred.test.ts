@@ -4,7 +4,7 @@
  *  - `veto_command_near_deferred_exits_1_unlanded_credential_still_written`:终态候选上的用户否决 → 黑名单 deferred → 退 1 + 「否决未落地」信息行,账文件不被创建(零写入),**不升到 3**(层记录不是待对账),
  *    记录与仓库不被它连带改动;
  *  - 减影响的转移照常提交(shadow 候选:记录 → rejected),只是账效果批次延后(`effects=deferred`)。
- * **生产里用户见不到**:创建需相位 ≥ 1,提相位之前 D3-nf 必合(设计稿 v4 §4.1b);仅测试缝 / 灰度会见到(W0-35〔占位号〕与交付说明写明)。
+ * **生产里用户见不到**:创建需相位 ≥ 1,提相位之前 D3-nf 必合(设计稿 v4 §4.1b);仅测试缝 / 灰度会见到(W0-35与交付说明写明)。
  */
 import * as path from 'node:path';
 import { describe, expect, it } from 'vitest';

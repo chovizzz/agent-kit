@@ -1,5 +1,5 @@
 /**
- * D3c:`legacyKeyedEffects` 的 near 分层(W0-35〔占位号〕第 1 条取代「`near_fp = []` 的硬写」)。假新端口记录收到的调用(同 `asm/b-effects-adapter.test.ts`)。
+ * D3c:`legacyKeyedEffects` 的 near 分层(W0-35第 1 条取代「`near_fp = []` 的硬写」)。假新端口记录收到的调用(同 `asm/b-effects-adapter.test.ts`)。
  * 覆盖:`legacy_adapter_default_near_source_defers_never_empty`、含黑名单的批次整批 deferred(同批墓碑 / 冷却随之延后)、非黑名单批次不受影响、near 失败不抛(丢锁除外)、
  * near 畸形返回 → deferred、层记录非「待对账」(命令退出码不升到 3)、审计键不问 near、`veto_without_candidate_refused`。
  */

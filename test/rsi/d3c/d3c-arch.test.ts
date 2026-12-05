@@ -1,6 +1,6 @@
 /**
  * D3c 架构门:
- *  ① `user_veto_port_sole_caller_is_effects_adapter`(B2-4 前提落地,W0-35〔占位号〕第 3 条):`src/rsi/**` 里 `.veto(...)` 的调用者 ⊆ `effects-adapter.ts`(AST;正向对照:虚拟文件违规时扫描器必须报出);
+ *  ① `user_veto_port_sole_caller_is_effects_adapter`(B2-4 前提落地,W0-35第 3 条):`src/rsi/**` 里 `.veto(...)` 的调用者 ⊆ `effects-adapter.ts`(AST;正向对照:虚拟文件违规时扫描器必须报出);
  *  ② 惰性:本块新增的工厂文件**不在任何生产入口闭包里**(含装配根 `assemble-write` / `assemble-personal` / `assemble-worker` / `worker-entry`;两种口径)——接线归 D3d,届时在此登记;
  *  ③ `effects-adapter.ts` 的闭包(含类型)不含 `fp/` 与 `facts/`(适配器只依赖 `near-port.ts`);
  *  ④ 新工厂自身的运行时闭包不含增影响汇点(与 d1a 的 ③ 同口径),`near_draft_compute_not_in_production_closure`(语料工具不在闭包);

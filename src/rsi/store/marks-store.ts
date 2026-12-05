@@ -1,5 +1,5 @@
 /**
- * `MarksStore` 的生产适配器**工厂**(D3c;W0-35〔占位号〕第 2 条;W0-30 第 9 条把它划给 D3):`.state/rsi/worker-marks.json`(0600、≤ 1 KiB、strict schema)。
+ * `MarksStore` 的生产适配器**工厂**(D3c;W0-35第 2 条;W0-30 第 9 条把它划给 D3):`.state/rsi/worker-marks.json`(0600、≤ 1 KiB、strict schema)。
  * **本块只交工厂**:不接线(装配进 `StepDeps` 归 D3d),所以生产惰性不变(`test/rsi/store/inert.test.ts`:本文件不在任何生产入口闭包里)。
  *
  * 语义:

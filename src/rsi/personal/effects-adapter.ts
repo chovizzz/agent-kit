@@ -14,7 +14,7 @@
  * 完整的 `{ledger, audit, cause}` 一律记进 {@link LayerRecorder}。
  *
  * **元信息(新端口的账类效果必带)**:旧签名不带,这里**持锁读权威记录**现算,绝不取 `now`:`event_at` = 记录里该事件的条目时间(`veto:` 键 = 进入回滚 / 终态的那条 lifecycle 条目,
- * 与 `effects-recover.ts` 的 `auditItemsOf` 同一选择;`terminal:` 键 = 终态那条条目,与终态保护标记同一选择),`fp_hmac` = 记录的 `fp_hmac`,`near_fp` = **只有含 `blacklist_veto` 的批次才来自 `near`(`NearFpSource.forVeto`,D3c / W0-35〔占位号〕第 1 条取代原「`near_fp = []` 的硬写」)**;
+ * 与 `effects-recover.ts` 的 `auditItemsOf` 同一选择;`terminal:` 键 = 终态那条条目,与终态保护标记同一选择),`fp_hmac` = 记录的 `fp_hmac`,`near_fp` = **只有含 `blacklist_veto` 的批次才来自 `near`(`NearFpSource.forVeto`,D3c / W0-35第 1 条取代原「`near_fp = []` 的硬写」)**;
  * 其余账类批次(只有墓碑 / 冷却)没有黑名单项可挂,显式 `[]`(与今天逐字节等价)。**`near` 缺省 = 一律 `deferred`**:含黑名单的批次整批不写账、返回旧枚举 `deferred`(不写 `[]` 占位、不写 draft;撤销凭据由执行器另写,不受影响),
  * 记一条非「待对账」的层记录(`cause = near_fp_deferred:<why>`),命令层因此按「否决未落地」退 1 而不是升到 3;`near` 抛错 / 返回畸形一律 `deferred`(丢锁原样抛);待能力 `ready`,恢复两遍(终态批次 / `rolling_back ∧ vetoed` 的 E1)重算再落。
  * 即时路径与恢复路径读同一份记录、取同一个点,所以同值。读不到记录 / 内容哈希对不上 → 抛 `effects_meta_missing`(fail-closed,**不**映射成 `deferred`)。
@@ -102,7 +102,7 @@ export interface LegacyAdapterDeps {
   store: Pick<AuthoritativeStore, 'read'>;
   recorder: LayerRecorder;
   /**
-   * 否决批次的 `near_fp` 来源(D3c;W0-35〔占位号〕第 1 条)。**缺省 = 一律 `deferred`**(fail-closed,绝不回落 `[]`):含 `blacklist_veto` 的批次本次不写账、返回旧枚举 `deferred`。
+   * 否决批次的 `near_fp` 来源(D3c;W0-35第 1 条)。**缺省 = 一律 `deferred`**(fail-closed,绝不回落 `[]`):含 `blacklist_veto` 的批次本次不写账、返回旧枚举 `deferred`。
    * 装配(两处生产装配点各一行)归 D3d;测试夹具显式注入 `READY_EMPTY` 一类替身(与真 `NearFpSource` 同一份端口契约)。
    */
   near?: NearFpSource;

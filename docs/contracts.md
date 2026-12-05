@@ -7083,7 +7083,7 @@ W9a(判官裁决的纯判定、读端口适配器、`rsi show` 段订正)落地�
 6. **装配**:`assemble-personal.ts` 的 `makeBothPorts` 缺省装生产实现(读端口 `makeProposalJudgeSource` 现算归属:每次评估重读 `counts.json` 与分类,不缓存;`ruleSha256` 取 `lifecycle/rule-hash.ts`;`judgeEvidence` 的 `vendor_overrides` 本期缺省 `{}`,由 `StepsAssemblyDeps.judgeVendorOverrides` 注入——rsi 配置读取不含覆盖层,覆盖层追加的模型族校验不过 → `not_verified` → 不收紧,只会少收紧);整个 `run` 包在一个 `round.writeAdapter('rollback_transition')` 里(叶子端口不再包装)。`JudgeGrowthSlot.check` 的生产消费方(D 的 G8 读端)不在本块:本期只交实现与取值表。
 7. **审计取值与设计稿的差异**:本期没有转移行的状态上,观察行记**真实判定结果**(`judge_reject` / `judge_injection`),不记设计稿写的 `invalid`(后者会把有效裁决说成校验失败)。
 
-#### W0-35 D3c 生产事实端口、MarksStore / `worker-marks.json`、创建审计直连工厂与 near 分层延后(2026-12-05;〔占位号:合入时按主树实际顺序改号;AUD 分支另有 W0-32 条款,合并时人工对齐〕;R21-6.10、W0-28、W0-29、W0-30)
+#### W0-35 D3c 生产事实端口、MarksStore / `worker-marks.json`、创建审计直连工厂与 near 分层延后(2026-12-05;R21-6.10、W0-28、W0-29、W0-30)
 
 **状态**:D3c 落地的口径。只交**工厂与测试**,不改任何 `assemble-*.ts`、不置真任何能力键(`NEAR_ALGO.frozen` 仍 `false`,`PRODUCTION_CAPABILITY_TABLE` 不变);接线归 D3d。新工厂文件不在任何生产入口闭包里(`d3c-arch.test.ts` 守)。**唯一的生产行为变化**:`legacyKeyedEffects` 缺省 near 来源改为恒 `deferred`,所以 D3d 接线前,未注入 near 的真实装配里含黑名单的批次不再落账(见第 1 条过渡期说明),这是设计稿 §3.3 认可的过渡。无迁移。**已登记的残余(D3d / D3-nf 接线验收时核)**:①延后批次的重放依赖**当前** HEAD 仍含该原子文件且正文哈希一致,HEAD 推进后内容消失则该批持续 `head_absent` / `head_content_mismatch`(不会错写,只是不落);②近似判定先于存储端的同键幂等检查,已落地批次在 near 不可用时会被报 `deferred`(账不受影响);③旧版 `near_fp = []` 已落地的同键批次在 near 就绪后重放是否触发 `key_conflict`,本块未验证;④`MarksStore` 工厂只拒空锁数组,「两把具名锁」由装配保证。
 

@@ -1,5 +1,5 @@
 /**
- * `FactsProvider` 的生产组合工厂(D3c;W0-35〔占位号〕第 1 条;设计稿 v4 §2.1 / §4.2):在窄只读端口(`FactsReaders`,生产适配器见同目录 `head-atom-reader.ts` /
+ * `FactsProvider` 的生产组合工厂(D3c;W0-35第 1 条;设计稿 v4 §2.1 / §4.2):在窄只读端口(`FactsReaders`,生产适配器见同目录 `head-atom-reader.ts` /
  * `taint-inputs-reader.ts` 与 `store/effects-ledger-reader.ts`)之上,每次调用**按操作级能力快照**决定是否给 `blacklisted` 近似匹配:
  *  - 能力 `ready`(`NearFpCapabilitySource.snapshot()` 恰取一次):`near = {hasher, threshold}`,近似指纹项按阈值匹配;
  *  - 其余(`unwired` / `key_unavailable` / `algo_unfrozen`)或快照读失败:`near = undefined` → **只做精确匹配**(`fp_hmac` / `content_sha256` / `candidate_id`);

@@ -1,5 +1,5 @@
 /**
- * 否决批次 `near_fp` 来源的**端口类型**(D3c;W0-35〔占位号〕第 1 条):`effects-adapter.ts`(在命令装配与 worker 装配的生产闭包里)只依赖这里,
+ * 否决批次 `near_fp` 来源的**端口类型**(D3c;W0-35第 1 条):`effects-adapter.ts`(在命令装配与 worker 装配的生产闭包里)只依赖这里,
  * 不 import `fp/` 与 `facts/`(`test/rsi/d1a/inert.test.ts` 钉住「别的源文件不得 import 它们」)。工厂 `makeNearFpSource` 在 `fp/near-source.ts`。
  * 约定:`forVeto` **除丢锁外一律不抛**,失败 = `deferred`;`deferred` = 本批次**整体**不写账(含同批的墓碑 / 冷却 / 保护标记),也**不写 `[]` 占位**。
  */

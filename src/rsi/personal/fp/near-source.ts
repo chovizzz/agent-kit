@@ -1,5 +1,5 @@
 /**
- * 否决批次的 `near_fp` 来源(D3c;设计稿 v4 §4.1a;W0-35〔占位号〕第 1 条取代「账类批次元信息 `near_fp = []` 的硬写」):
+ * 否决批次的 `near_fp` 来源(D3c;设计稿 v4 §4.1a;W0-35第 1 条取代「账类批次元信息 `near_fp = []` 的硬写」):
  * `forVeto(rec)` 对「含 `blacklist_veto` 的批次」给出 `ready{near}` 或 `deferred{why}`,**绝不回落 `[]` 占位**。
  *  - 能力非 `ready`(`unwired` / `key_unavailable` / `algo_unfrozen`)→ `deferred`:撤销凭据照常立即写(保护优先),账 / 墓碑 / 冷却随该批次延后,待能力 `ready` 后由
  *    `recoverTerminalEffects` 两遍重算再落(同键、同批内容,不产生 `key_conflict`:之前没有写过这一批);

@@ -1,5 +1,5 @@
 /**
- * 创建审计的**生产直连工厂**(D3c;W0-35〔占位号〕第 2 条;W0-30 第 9 条把 `appendKeyed(first{region})` 的生产直连划给 D3):
+ * 创建审计的**生产直连工厂**(D3c;W0-35第 2 条;W0-30 第 9 条把 `appendKeyed(first{region})` 的生产直连划给 D3):
  * 把 `AuditSink.appendKeyed(items)`(`candidate-ports.ts`,无区域参数)绑到存储核的 `AuditAppender.appendKeyed(lines, origin)`。
  * **本块只交工厂**:不接线(`assemble-*.ts` 归 D3d),所以生产惰性不变;依赖方向:`store/` → `personal/` 的**类型**(反向禁止,见 `creation-audit.ts` 头注)。
  *

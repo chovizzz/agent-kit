@@ -1,5 +1,5 @@
 /**
- * `EffectsLedgerReader`(`personal/facts/facts-ports.ts`)的生产适配器工厂(D3c;W0-35〔占位号〕第 1 条):effects 账的**无锁**只读快照。
+ * `EffectsLedgerReader`(`personal/facts/facts-ports.ts`)的生产适配器工厂(D3c;W0-35第 1 条):effects 账的**无锁**只读快照。
  * 账的写者都是「读 → 临时文件 → rename」(`backend.ts`),所以无锁读到的要么是旧版本、要么是新版本的完整文件,不会读到撕裂内容;
  * 与 `FactsProvider` 的用途一致(事实只在 G 闸 / 推进前读一次,真正的写前仍由持锁的存储核复核)。
  * 读失败(不安全 / 超限 / schema 或不变量不合规 / I/O)= 抛错(`StoreError`),**从不返回空账冒充成功**;`RsiLockError` 原样传播(本读不取锁,不会自己产生)。

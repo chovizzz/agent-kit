@@ -1,5 +1,5 @@
 /**
- * `HeadAtomReader` 的生产适配器工厂(D3c;W0-35〔占位号〕第 1 条):私有仓库里 `head.json` 所记提交下、该候选 `target_paths[0]` 的原子文件全文。
+ * `HeadAtomReader` 的生产适配器工厂(D3c;W0-35第 1 条):私有仓库里 `head.json` 所记提交下、该候选 `target_paths[0]` 的原子文件全文。
  * 读法与 `auto/read/recorded-records.ts` 同一套(`head.json` 原文 → `PersonalHeadSchema` → `readCommit` → `listTree` → `readBlob`),只经受限只读 git 适配器(`RecordedReadPort`,
  * 契约 W0-22 第 6 条;零写入、不碰引用 / 索引 / 工作树、不持锁),所以本文件没有任何写出口,也不 import exec。
  *

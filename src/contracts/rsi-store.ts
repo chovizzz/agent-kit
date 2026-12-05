@@ -223,7 +223,7 @@ export function cooldownActive(
   return addUtcDays(utcDay(item.at), item.days) > today;
 }
 
-// --- worker 对账标记 `worker-marks.json`(W0-35〔占位号〕;`MarksStore` 的持久化形状) ---
+// --- worker 对账标记 `worker-marks.json`(W0-35;`MarksStore` 的持久化形状) ---
 export const RSI_WORKER_MARKS_FILE = 'worker-marks.json';
 /** 文件规范化 UTF-8 上限(字节);超限 = 不合规,不截断读 */
 export const RSI_WORKER_MARKS_MAX_BYTES = 1024;
