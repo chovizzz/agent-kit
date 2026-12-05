@@ -7,9 +7,16 @@
  * 放在 `store/` 里是因为 `backend.ts` 只许本目录 import(`test/rsi/store/arch.test.ts`);**生产未接线**(装配归 D3d),不在任何入口闭包里。
  */
 import type { RsiEffectsLedger } from '../../contracts/rsi-store.js';
-import type { EffectsLedgerReader } from '../personal/facts/facts-ports.js';
 import { createBackend } from './backend.js';
 import type { StoreFs } from './fs-port.js';
+
+/**
+ * 与 `personal/facts/facts-ports.ts` 的 `EffectsLedgerReader` 结构同形(本文件不 import `facts/`:D1a 惰性闸禁止 fp/ facts/ 之外的源文件 import 它们;
+ * 与端口的兼容性由 `test/rsi/d3c/ledger-reader.test.ts` 的类型赋值保证)。
+ */
+export interface LedgerSnapshotReader {
+  read(): Promise<RsiEffectsLedger>;
+}
 
 export interface EffectsLedgerReaderDeps {
   fs: StoreFs;
@@ -17,7 +24,7 @@ export interface EffectsLedgerReaderDeps {
   clock?: () => Date;
 }
 
-export function makeEffectsLedgerReader(d: EffectsLedgerReaderDeps): EffectsLedgerReader {
+export function makeEffectsLedgerReader(d: EffectsLedgerReaderDeps): LedgerSnapshotReader {
   const backend = createBackend(d.fs, d.clock ?? ((): Date => new Date()));
   return {
     read: (): Promise<RsiEffectsLedger> => backend.readLedger(),

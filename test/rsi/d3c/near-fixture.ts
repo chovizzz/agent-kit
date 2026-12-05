@@ -207,9 +207,11 @@ export function runNearSourceContract(
     it('每次调用返回独立的 near 数组(调用方改写不影响后续)', async () => {
       const nw = makeNearWorld();
       const src = make(nw, null);
-      const a = (await src.forVeto(nw.rec)) as { near: string[] };
-      a.near.push('ffffffff');
-      const b = (await src.forVeto(nw.rec)) as { near: string[] };
+      const a = await src.forVeto(nw.rec);
+      if (a.kind !== 'ready') throw new Error('夹具错误:应为 ready');
+      (a.near as string[]).push('ffffffff');
+      const b = await src.forVeto(nw.rec);
+      if (b.kind !== 'ready') throw new Error('夹具错误:应为 ready');
       expect(b.near).toEqual(nw.expectNear);
     });
   });

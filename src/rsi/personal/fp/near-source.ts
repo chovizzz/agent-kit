@@ -20,7 +20,6 @@ import {
 } from '../near-port.js';
 import type { NearFpProducer } from './fp-ports.js';
 import { nearFpDenial, type NearFpCapabilitySource } from './near-capability.js';
-import type { PersonalLifecycleRecord } from '../../../contracts/rsi-personal.js';
 
 export interface NearFpSourceDeps {
   /** 能力快照端口(每次 `forVeto` 取一次) */

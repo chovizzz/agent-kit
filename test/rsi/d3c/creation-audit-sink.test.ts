@@ -13,6 +13,7 @@ import { makeWorld as makeFactsWorld } from '../d1a/facts-world.js';
 import {
   AT1,
   FILES,
+  hex16,
   ID,
   makeWorld,
   obsRow,
@@ -21,6 +22,9 @@ import {
   type World,
 } from '../store/store-fixture.js';
 
+const K1 = hex16(1);
+const K2 = hex16(2);
+const K9 = hex16(9);
 const KINDS: readonly FsKind[] = ['mem', 'real'];
 
 const rows = async (w: World): Promise<RsiAuditLine[]> => {
@@ -62,8 +66,8 @@ describe.each(KINDS)('创建审计直连(%s)', (kind) => {
     const at = region.stampFirst(() => new Date(AT1));
     expect(at).toBe(AT1);
     expect(tracker.current()).toBe(region);
-    await sink.appendKeyed?.([{ line: trow('k1', at), idem_key: 'k1' }]);
-    expect((await rows(w)).map((r) => r.idem_key)).toEqual(['k1']);
+    await sink.appendKeyed?.([{ line: trow(K1, at), idem_key: K1 }]);
+    expect((await rows(w)).map((r) => r.idem_key)).toEqual([K1]);
     expect(region.state).toBe('closed');
     expect(tracker.current()).toBeNull();
   });
@@ -73,7 +77,7 @@ describe.each(KINDS)('创建审计直连(%s)', (kind) => {
     const { tracker, sink } = wiring(w);
     const region = await tracker.open();
     const at = region.stampFirst(() => new Date(AT1));
-    const item = { line: trow('k1', at), idem_key: 'k1' };
+    const item = { line: trow(K1, at), idem_key: K1 };
     await sink.appendKeyed?.([item]);
     await sink.appendKeyed?.([item]); // 区域已关 → replay
     expect(await rows(w)).toHaveLength(1);
@@ -109,8 +113,8 @@ describe.each(KINDS)('创建审计直连(%s)', (kind) => {
     const { tracker, sink } = wiring(w);
     const region = await tracker.open();
     region.stampFirst(() => new Date('2026-11-15T09:00:00.000Z'));
-    await sink.appendKeyed?.([{ line: trow('k1', AT1), idem_key: 'k1' }]);
-    expect((await rows(w)).map((r) => r.idem_key)).toEqual(['k1']);
+    await sink.appendKeyed?.([{ line: trow(K1, AT1), idem_key: K1 }]);
+    expect((await rows(w)).map((r) => r.idem_key)).toEqual([K1]);
     expect(region.state).toBe('stamped');
     expect(tracker.current()).toBe(region);
     region.close();
@@ -121,9 +125,9 @@ describe.each(KINDS)('创建审计直连(%s)', (kind) => {
     const { tracker, sink } = wiring(w);
     const region = await tracker.open();
     expect(region.state).toBe('open');
-    await sink.appendKeyed?.([{ line: trow('k1', AT1), idem_key: 'k1' }]);
+    await sink.appendKeyed?.([{ line: trow(K1, AT1), idem_key: K1 }]);
     expect(region.state).toBe('open');
-    expect((await rows(w)).map((r) => r.idem_key)).toEqual(['k1']);
+    expect((await rows(w)).map((r) => r.idem_key)).toEqual([K1]);
     region.close();
   });
 
@@ -131,11 +135,11 @@ describe.each(KINDS)('创建审计直连(%s)', (kind) => {
     const w = await makeWorld(kind);
     const { sink } = wiring(w);
     const e1 = await rejects(
-      sink.appendKeyed?.([{ line: trow('k1', AT1) }] as never) ?? Promise.resolve(),
+      sink.appendKeyed?.([{ line: trow(K1, AT1) }] as never) ?? Promise.resolve(),
     );
     expect((e1 as StoreError).code).toBe('audit_key_missing');
     const e2 = await rejects(
-      sink.appendKeyed?.([{ line: trow('k1', AT1), idem_key: 'k2' }]) ?? Promise.resolve(),
+      sink.appendKeyed?.([{ line: trow(K1, AT1), idem_key: K2 }]) ?? Promise.resolve(),
     );
     expect((e2 as StoreError).code).toBe('audit_key_conflict');
     expect(await w.bytes(FILES.audit)).toBeNull();
@@ -146,11 +150,11 @@ describe.each(KINDS)('创建审计直连(%s)', (kind) => {
     const { sink } = wiring(w);
     await sink.appendKeyed?.([]);
     expect(await w.bytes(FILES.audit)).toBeNull();
-    const e = await rejects(sink.append([trow('k1', AT1)]));
+    const e = await rejects(sink.append([trow(K1, AT1)]));
     expect((e as StoreError).code).toBe('audit_key_missing');
     await sink.appendObservation?.(obsRow());
     expect(await rows(w)).toHaveLength(1);
-    const bad = await rejects(sink.appendObservation?.(trow('k9', AT1)) ?? Promise.resolve());
+    const bad = await rejects(sink.appendObservation?.(trow(K9, AT1)) ?? Promise.resolve());
     expect(bad).toBeInstanceOf(StoreError);
     expect(await rows(w)).toHaveLength(1);
   });

@@ -27,7 +27,6 @@ import { RSI_STORE_CAUSES, type StoreCause } from '../../contracts/rsi-store.js'
 import type { PersonalLifecycleRecord } from '../../contracts/rsi-personal.js';
 import { StoreError } from '../store/errors.js';
 import type {
-  ApplyOnceMeta,
   ApplyOnceResult,
   KeyedEffectSink as StoreEffectSink,
   UserVetoPort,

@@ -6,6 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import { RSI_EFFECTS_FILE } from '../../../src/contracts/rsi-store.js';
 import { StoreError } from '../../../src/rsi/store/errors.js';
+import type { EffectsLedgerReader } from '../../../src/rsi/personal/facts/facts-ports.js';
 import { makeEffectsLedgerReader } from '../../../src/rsi/store/effects-ledger-reader.js';
 import {
   AT1,
@@ -22,7 +23,7 @@ import {
 const KINDS: readonly FsKind[] = ['mem', 'real'];
 const NEAR = ['00000001', '00000002'];
 
-const readerOf = (w: World) => makeEffectsLedgerReader({ fs: w.fs });
+const readerOf = (w: World): EffectsLedgerReader => makeEffectsLedgerReader({ fs: w.fs });
 const rejects = async (p: Promise<unknown>): Promise<unknown> =>
   p.then(
     () => undefined,
