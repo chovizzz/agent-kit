@@ -508,6 +508,9 @@ describe.each(['mem', 'real'] as const)(
       const res = await cw.compactor.compact({ through: W });
       // 派生行 = 窗口里占位条目 + 窗口外的待办条目:两项都被压缩收录(没有待办就只有 1)
       expect(res).toMatchObject({ kind: 'advanced', counted: { deleted: 0, derived_missing: 2 } });
+      // 读回持久化的压缩汇总(不只看返回值):创建日所在月的 derived_missing 含它
+      const persisted = JSON.parse((await cw.bytes(FILES.compaction))?.toString('utf8') ?? '{}');
+      expect(persisted.months['2026-10']).toMatchObject({ deleted: 0, derived_missing: 2 });
       const [item] = creationAuditItems(r);
       const row = { ...(item?.line as RsiAuditLine), idem_key: key };
       expect(row.at).toBe('2026-10-01T08:00:00.000Z');
@@ -543,6 +546,8 @@ describe.each(['mem', 'real'] as const)(
       await seedAudit(cw, [RECENT_ROW]);
       const res = await cw.compactor.compact({ through: W });
       expect(res).toMatchObject({ kind: 'advanced', counted: { deleted: 0, derived_missing: 1 } });
+      const persisted = JSON.parse((await cw.bytes(FILES.compaction))?.toString('utf8') ?? '{}');
+      expect(persisted.months['2026-10']).toMatchObject({ deleted: 0, derived_missing: 1 });
       const w3 = world3({ phase: V1B });
       w3.store.put(r);
       const audit = keyedAuditSink(

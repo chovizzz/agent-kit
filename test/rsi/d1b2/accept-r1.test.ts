@@ -312,7 +312,10 @@ describe('creation_audit_pending_survives_truncation(AUD / W0-32;取代原第 3 
         expect(w.store.records.get(id)?.transitions.some((e) => e.idem_key === key)).toBe(false);
         // 审计端恢复后结算:恰好一行、原 at、原键
         k.down = false;
+        const callsBefore = k.calls.length;
         await settleCreationAudits({ store: w.store, audit: w.d.audit });
+        // 恢复阶段确实发出了同键请求(而不是靠旧行凑数)
+        expect(k.calls.slice(callsBefore).flat()).toContain(key);
         const mine = [...k.rows.entries()].filter(([kk]) => kk === auditKeyOf(id, key));
         expect(mine).toHaveLength(1);
         expect(mine[0]?.[1].at).toBe(at);
