@@ -52,7 +52,10 @@ import {
 } from './services/observe.js';
 import { openRsiIo, piDirIsSet, type OpenRsiIoDeps } from './services/open.js';
 import { invalidateAllAgents } from './session-invalidate.js';
-import { resumePurgeUnderLock } from './services/purge-engine.js';
+import {
+  resumePurgeUnderLock,
+  type PersonalPurgePortFactory,
+} from './services/purge-engine.js';
 import { mapPurgeResumeError } from './services/purge-resume-map.js';
 import { RsiStagingBlockedError } from './services/staging.js';
 import { detectPurgeJournal, resumeTaintWith, taintNewlyExcludedWith } from './services/taint.js';
@@ -100,6 +103,11 @@ export interface RsiWorkerRunDeps {
    * 经 `worker-entry.ts` 在部署组装处注入——所以钩子入口的闭包里没有任何个人层(stage)模块(D-AU)。
    */
   personal?: WorkerPersonalPort;
+  /**
+   * 私有仓库改写端口(W0-33〔占位号〕;purge 续做点的必注入项之一):缺省 = 纯 fs 探测(无私有仓库照旧;有仓库而无端口 → 暂态 `personal_unwired`,不抛、不熔断)。
+   * 只有类型依赖:真实现带 git / home-fs,由 `worker-entry.ts` 在部署组装处注入。
+   */
+  purge?: PersonalPurgePortFactory;
 }
 
 /** 一次运行的记账:`logged` = 本轮在锁内追加过日志(结束时截断);其余是兜底协调器的状态(`pCompleted` / `fallbackTried` / `fb` / `pending`) */
@@ -413,7 +421,10 @@ async function underLock(
     const jp = await detectPurgeJournal(mctx);
     if (confirmed && jp.state === 'present') {
       try {
-        await resumePurgeUnderLock(mctx, lock, { hooks });
+        await resumePurgeUnderLock(mctx, lock, {
+          hooks,
+          ...(deps.purge !== undefined ? { personal: deps.purge(mctx) } : {}),
+        });
       } catch (e) {
         throw mapPurgeResumeError(e);
       }

@@ -96,6 +96,8 @@ export const PRODUCTION_CAPABILITY_TABLE: Readonly<Record<RsiAssemblyCap, boolea
     ledger_consume_ingest: false,
     ledger_consume_g4: false,
     near_fp_producer: false,
+    // D3a:purge 改写端口由 `assemble-purge.ts` 经 `worker-entry.ts`(后台 worker 续做点)与 `purge.ts` 的 `subcommand`(前台命令)注入;`test/rsi/purge-personal/inject.test.ts` 钉住注入点
+    purge_personal_rewrite: true,
   },
 );
 

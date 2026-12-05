@@ -41,10 +41,14 @@ const ALL_CAPS = new Set<string>(RSI_ASSEMBLY_CAPS);
 describe('production_capability_table_matches_delivered', () => {
   it('契约能力表:键 = RSI_ASSEMBLY_CAPS 全集;只有已交付的 worker_safety_skeleton / taint_scan 为真(C2),推出的 wired 集合与契约导出的生产集合一致', () => {
     expect(Object.keys(PRODUCTION_CAPABILITY_TABLE).sort()).toEqual([...RSI_ASSEMBLY_CAPS].sort());
-    const DELIVERED = new Set(['worker_safety_skeleton', 'taint_scan']);
+    const DELIVERED = new Set(['worker_safety_skeleton', 'taint_scan', 'purge_personal_rewrite']);
     for (const k of RSI_ASSEMBLY_CAPS)
       expect(PRODUCTION_CAPABILITY_TABLE[k], k).toBe(DELIVERED.has(k));
-    expect([...wiredFromTable()].sort()).toEqual(['taint_scan', 'worker_safety_skeleton']);
+    expect([...wiredFromTable()].sort()).toEqual([
+      'purge_personal_rewrite',
+      'taint_scan',
+      'worker_safety_skeleton',
+    ]);
     expect([...wiredFromTable()].sort()).toEqual([...RSI_PRODUCTION_WIRED_CAPS].sort());
   });
 
@@ -52,6 +56,7 @@ describe('production_capability_table_matches_delivered', () => {
     const t = { ...PRODUCTION_CAPABILITY_TABLE, audit_sweep: true };
     expect([...wiredFromTable(t)].sort()).toEqual([
       'audit_sweep',
+      'purge_personal_rewrite',
       'taint_scan',
       'worker_safety_skeleton',
     ]);

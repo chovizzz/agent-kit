@@ -23,6 +23,8 @@ export const RSI_ASSEMBLY_CAPS = Object.freeze([
   'ledger_consume_ingest',
   'ledger_consume_g4',
   'near_fp_producer',
+  // D3a(W0-33〔占位号〕第 5 条):purge 改写私有仓库历史的端口(`PersonalPurgePort`)在 worker 续做点与 `rsi purge` 命令的生产装配里确实注入(`assemble-purge.ts`)
+  'purge_personal_rewrite',
 ] as const);
 export type RsiAssemblyCap = (typeof RSI_ASSEMBLY_CAPS)[number];
 
@@ -47,6 +49,7 @@ export const RSI_PHASE_REQUIRES: Readonly<Record<RsiAutoPhaseName, readonly RsiA
  */
 export const RSI_PRODUCTION_WIRED_CAPS: ReadonlySet<RsiAssemblyCap> = new Set<RsiAssemblyCap>([
   'worker_safety_skeleton',
+  'purge_personal_rewrite',
   'taint_scan',
 ]);
 
