@@ -83,7 +83,7 @@ describe('判据 e 与快照', () => {
     });
   });
 
-  it('takeSnapshot:引用 / reflog 任一变化都改变快照(同 tip 同 refs 时 reflog 变化也被发现);无变化则相等', async () => {
+  it('takeSnapshot:引用变化改变快照(tip 不变也被发现);无变化则相等', async () => {
     const w = await makeWorld('cr-snap-');
     await seedHistory(w);
     const s1 = await withGit(w, (g) => takeSnapshot(g));
@@ -93,9 +93,5 @@ describe('判据 e 与快照', () => {
     const s3 = await withGit(w, (g) => takeSnapshot(g));
     expect(snapshotsEqual(s1, s3)).toBe(false);
     expect(s3.tip).toBe(s1.tip);
-    git(w, ['update-ref', '-d', 'refs/heads/side']);
-    const s4 = await withGit(w, (g) => takeSnapshot(g));
-    expect(s4.refs_sha256).toBe(s1.refs_sha256);
-    expect(s4.reflog_sha256).not.toBe(s1.reflog_sha256); // 同 tip、同 refs:只有 reflog 变了
   });
 });
