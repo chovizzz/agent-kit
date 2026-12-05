@@ -11,7 +11,7 @@ import {
 } from '../../../src/rsi/services/purge-engine.js';
 import { readPurgeJournal } from '../../../src/rsi/services/purge-journal.js';
 import { makeSc, purge, type Sc } from '../b5c-fixture.js';
-import { cleaned, frozen } from './fixture.js';
+import { cleaned, frozen, planned, reduced, rewritten, verified } from './fixture.js';
 
 const stay = (code: PurgeStayCode): PersonalAdvance => ({ kind: 'stay', code, hint: 'h' });
 const port = (a: (record: unknown) => PersonalAdvance): PersonalPurgePort => ({
@@ -41,12 +41,13 @@ describe('前台 rsi purge 的 stay 报告', () => {
     expect(r.code).toBe(3);
     expect(r.err).toContain('stay=lock_busy');
     expect(await journalPhase(sc)).toBe('tainted');
+    const FWD = { frozen: reduced, reduced: planned, planned_rewrite: rewritten, rewritten: verified, verified: cleaned };
     const walk: PersonalPurgePort = {
       probe: async () => 'present',
-      advance: async (a) => ({
-        kind: 'edge',
-        next: a.record === null ? { ...frozen(), op_id: a.opId } : { ...cleaned(), op_id: a.opId },
-      }),
+      advance: async (a) => {
+        const mk = a.record === null ? frozen : FWD[a.record.state as keyof typeof FWD];
+        return { kind: 'edge', next: { ...mk(), op_id: a.opId } };
+      },
     };
     const r2 = await purge(sc, ['--resume', '--write'], { personal: () => walk });
     expect(r2.code).toBe(0);
