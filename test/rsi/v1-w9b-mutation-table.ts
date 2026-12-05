@@ -1,6 +1,6 @@
 /**
  * §21 V1 W9b 必杀变异(判官裁决接入后台个人层:减影响侧 `makeJudgeReduceSlot`、增影响侧 `makeJudgeGrowthSlot` 的取值表、`runPersonalStep` 的 ④b 钩子;
- * contracts R20-18.34 / R20-18.35 / R20-18.35a / R20-18.38、W0-27、W0-31〔占位号〕)。
+ * contracts R20-18.34 / R20-18.35 / R20-18.35a / R20-18.38、W0-27、W0-31)。
  * 执行方式同 W5 / W6 / W7 / W8 / W9a:验证机私有检出里 cp 备份 → 按锚点替换(每个锚点在对应文件里**恰好出现一次**)→ 跑 `tests` → 失败集合非空、全部命中 `expectRed`、
  * `mustKill` 每项至少命中一个、没有 skipped → cp 还原并逐文件 sha256 核对。**不用 git checkout / stash 还原**。
  * `expectRed` 是杀手测试名里的字面子串:先列本变异的专属用例名,再列所在测试文件的 describe 前缀(同一源文件的改动会连带变红同文件里的其它用例,前缀让「失败集合 ⊆ expectRed」

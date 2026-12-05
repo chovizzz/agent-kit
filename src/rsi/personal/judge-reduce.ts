@@ -1,6 +1,6 @@
 /**
  * W9b:判官裁决接入后台个人层——**减影响侧**(S2P 4b 的 `JudgeReduceSlot.run`)与**增影响侧**(D 的 G8 `JudgeGrowthSlot.check`)的真实现
- * (docs/contracts.md §21.24 W0-27 与 W0-31〔占位号〕;设计 `verify_r21-w9-design.md` §3 / §4 / §5)。槽的类型与缺省实现归 `judge-slot.ts`(C1a 冻结,本文件只实现它)。
+ * (docs/contracts.md §21.24 W0-27 与 W0-31;设计 `verify_r21-w9-design.md` §3 / §4 / §5)。槽的类型与缺省实现归 `judge-slot.ts`(C1a 冻结,本文件只实现它)。
  *
  * **只收紧,永不放行、不加速**:裁决只能把候选推向终止(`proposed|shadow → rejected`、`canary|rolling_back → rolling_back → rolled_back`),
  * 判定 `none` 时零转移;读不出 / 来源缺失只让该候选**本 tick 不得增影响**(经 `blocked` 报告与 `check` 的拒绝码),不改状态、不中断 worker。
