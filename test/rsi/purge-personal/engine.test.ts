@@ -137,6 +137,34 @@ describe('缺省 fs 探测(未注入端口)', () => {
     expect((await journalOf(sc))?.phase).toBe('signals_rewritten');
   });
 
+  it('legacy_journal_resumes_personal_without_advancing_phase:旧 journal 停在 signals_rewritten / indexed 且有私有仓库 → 端口补跑到 cleaned,外层阶段不被改写,之后正常完成', async () => {
+    for (const ph of ['signals_rewritten', 'indexed'] as const) {
+      const sc = await makeSc(`pe-legacy-${ph}-`);
+      await makeRepoDir(sc);
+      await runFull(sc); // 有仓库而无端口:暂态 stay,journal 停在 tainted
+      await withLock(sc.s, async (lock) => {
+        const j = await journalOf(sc);
+        if (j === null) throw new Error('journal 应在');
+        await writePurgeJournal(sc.s.ctx, lock, { ...j, phase: ph });
+      });
+      const log: Parameters<typeof chainPort>[0] = [];
+      const phases: (string | undefined)[] = [];
+      const base = chainPort(log, sc);
+      const port: PersonalPurgePort = {
+        probe: base.probe,
+        advance: async (a) => {
+          phases.push((await journalOf(sc))?.phase);
+          return base.advance(a);
+        },
+      };
+      const r = await resume(sc, { personal: port });
+      expect('personal' in r, ph).toBe(false);
+      expect(new Set(phases), ph).toEqual(new Set([ph])); // 补跑期间外层阶段不变
+      expect(log.length, ph).toBe(6);
+      expect(await journalOf(sc), ph).toBeNull();
+    }
+  });
+
   it('purge_probe_non_enoent_fails_closed:lstat 报 ENOENT 之外的错误 → 需人处置类 personal_probe_failed(抛 purge_incomplete),不当 absent', async () => {
     const sc = await makeSc('pe-probe-');
     const home = sc.s.io.hostEnv['HOME'] as string;

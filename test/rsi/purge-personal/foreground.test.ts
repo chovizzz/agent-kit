@@ -10,6 +10,7 @@ import {
   type PurgeStayCode,
 } from '../../../src/rsi/services/purge-engine.js';
 import { readPurgeJournal } from '../../../src/rsi/services/purge-journal.js';
+import { purgeInfoReporter } from '../../../src/rsi/purge.js';
 import { makeSc, purge, type Sc } from '../b5c-fixture.js';
 import { cleaned, frozen, planned, reduced, rewritten, verified } from './fixture.js';
 
@@ -52,5 +53,18 @@ describe('前台 rsi purge 的 stay 报告', () => {
     const r2 = await purge(sc, ['--resume', '--write'], { personal: () => walk });
     expect(r2.code).toBe(0);
     expect(await journalPhase(sc)).toBeNull();
+  });
+});
+
+describe('报告项输出(provenance_unknown / shared_blob_retained)', () => {
+  it('每项只报一次;id 不合形状的丢弃;路径按 JSON 字符串转义', () => {
+    const lines: string[] = [];
+    const rep = purgeInfoReporter((t) => lines.push(t));
+    rep({ provenanceUnknown: ['ra_aaaaaaaaaaaa', 'not-an-id\nRSI_FAKE'], sharedBlobRetained: [{ oid: 'a'.repeat(40), path: 'rules/a\nb.md' }] });
+    rep({ provenanceUnknown: ['ra_aaaaaaaaaaaa'] });
+    expect(lines).toEqual([
+      'RSI_INFO provenance_unknown id=ra_aaaaaaaaaaaa\n',
+      'RSI_INFO shared_blob_retained path="rules/a\\nb.md"\n',
+    ]);
   });
 });

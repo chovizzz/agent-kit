@@ -158,6 +158,13 @@ describe('transition writer:唯一转换表(纯判定)', () => {
     }
     expect(purgeTransitionProblem(journal(cleaned()), journal(cleaned(), 'personal_rewritten'))).toBeNull();
     expect(purgeTransitionProblem(journal(absent()), journal(absent(), 'personal_rewritten'))).toBeNull();
+    // 旧版 journal 已停在 signals_rewritten / indexed(无 personal 键):补跑的边在**不推进外层阶段**时合法;越过当前阶段仍须 settled
+    for (const ph of ['signals_rewritten', 'indexed'] as const) {
+      expect(purgeTransitionProblem(journal(undefined, ph), journal(frozen(), ph)), ph).toBeNull();
+      expect(purgeTransitionProblem(journal(frozen(), ph), journal(reduced(), ph)), ph).toBeNull();
+    }
+    expect(purgeTransitionProblem(journal(undefined, 'signals_rewritten'), journal(frozen(), 'indexed'))).toBe('personal_unsettled');
+    expect(purgeTransitionProblem(journal(frozen(), 'signals_rewritten'), journal(frozen(), 'done'))).toBe('personal_unsettled');
     // 无 personal 的旧 journal(无私有仓库)照常推进(b5 既有路径)
     expect(purgeTransitionProblem(journal(undefined, 'tainted'), journal(undefined, 'signals_rewritten'))).toBeNull();
     // 进入 personal_rewritten 必须带 settled 的 personal

@@ -173,9 +173,10 @@ describe('rollback_pending:F 里有候选尚未到终态', () => {
     expect(out.rec?.state).toBe('frozen');
     expect(tipOf(w)).toBe(tip);
     await commitFiles(w, [{ path: `lifecycle/${X}.json`, content: recordJson(X, BAD_RUN, SHA_X, 'rejected', 4) }]);
-    // 新提交使 old_head 前移:frozen 记录的 old_head 过期,下一步 reduced 之前由重新发现并入(T2);最终仍能完成
-    const again = await drive(port, null);
+    // 新提交使 old_head 前移:从**落盘的 frozen 记录**续做(旧 old_head / 旧 F),由 T2 并入重规划;最终完成且原冻结成员已清除
+    const again = await drive(port, out.rec);
     expect(again.rec?.state).toBe('cleaned');
+    expect(pathsAtTip(w).some((p) => p.includes(X))).toBe(false);
   });
 });
 
@@ -284,3 +285,72 @@ describe('终态与不存在', () => {
     expect(allMessages(w)).not.toContain(SHA_X);
   });
 });
+
+describe('CAS 与清理前的再核', () => {
+  it('forged_target_tip_rejected_before_cas:planned_rewrite 记录的 target_tip 被换成别的真实提交 → personal_record_invalid,引用 / 工作树不动', async () => {
+    const w = await makeWorld('pg-forge-');
+    const { c1 } = await seedHistory(w);
+    const port = realPort(w);
+    const p = await drive(port, null, [BAD_RUN], 'planned_rewrite');
+    if (p.rec?.state !== 'planned_rewrite') throw new Error('夹具');
+    const before = refsOf(w);
+    const r = await step(port, { ...p.rec, target_tip: c1 });
+    expect(r).toMatchObject({ kind: 'stay', code: 'personal_record_invalid' });
+    expect(refsOf(w)).toBe(before);
+    expect(gitRaw(w, ['status', '--porcelain']).stdout).toBe('');
+  });
+
+  it('real_port_recheck_false_blocks_cas:计划在 CAS 前失效(recheck 为假)→ 不改引用、不返回 rewritten', async () => {
+    const w = await makeWorld('pg-recheck-');
+    await seedHistory(w);
+    const port = realPort(w);
+    const p = await drive(port, null, [BAD_RUN], 'planned_rewrite');
+    const before = refsOf(w);
+    const r = await step(port, p.rec, [BAD_RUN], { recheck: async () => false });
+    expect(r).toMatchObject({ kind: 'stay', code: 'personal_record_invalid' });
+    expect(refsOf(w)).toBe(before);
+  });
+
+  it('extra_ref_after_plan_blocks_cas:R3 与 CAS 之间出现别的引用 → extra_refs,rsi 引用不动', async () => {
+    const w = await makeWorld('pg-late-ref-');
+    await seedHistory(w);
+    const port = realPort(w);
+    const p = await drive(port, null, [BAD_RUN], 'planned_rewrite');
+    git(w, ['tag', 'late-tag', tipOf(w)]);
+    const old = tipOf(w);
+    const r = await step(port, p.rec);
+    expect(r).toMatchObject({ kind: 'stay', code: 'extra_refs' });
+    expect(tipOf(w)).toBe(old);
+  });
+
+  it('extra_ref_after_cas_blocks_cleanup:CAS 之后出现别的分支 → 先 extra_refs,不清它的 reflog(破坏性清理之前再核 R0)', async () => {
+    const w = await makeWorld('pg-late-ref2-');
+    await seedHistory(w);
+    const port = realPort(w);
+    const rw = await drive(port, null, [BAD_RUN], 'rewritten');
+    git(w, ['update-ref', 'refs/heads/other', tipOf(w)]);
+    const reflogBefore = gitRaw(w, ['reflog', 'show', 'refs/heads/other']).stdout;
+    const r = await step(port, rw.rec);
+    expect(r).toMatchObject({ kind: 'stay', code: 'extra_refs' });
+    expect(gitRaw(w, ['reflog', 'show', 'refs/heads/other']).stdout).toBe(reflogBefore);
+  });
+
+  it('verified_gate_rechecks_physical_objects:verified 之后只把旧 blob 写回成悬空对象(引用 / reflog 摘要都不变)→ 不得 cleaned,回 rewritten,再清后才完成', async () => {
+    const w = await makeWorld('pg-phys-');
+    const { c2 } = await seedHistory(w);
+    const oldBlob = git(w, ['rev-parse', `${c2}:rules/${X}.md`]);
+    const port = realPort(w);
+    const v = await drive(port, null, [BAD_RUN], 'verified');
+    expect(v.rec?.state).toBe('verified');
+    expect(objectExists(w, oldBlob)).toBe(false);
+    git(w, ['hash-object', '-w', '--stdin'], { input: 'SECRET-CONTENT-OF-X\n' });
+    expect(objectExists(w, oldBlob)).toBe(true);
+    const r = await step(port, v.rec);
+    expect(r.kind).toBe('edge');
+    if (r.kind === 'edge') expect(r.next.state).toBe('rewritten');
+    const fin = await drive(port, (r as { next: never }).next);
+    expect(fin.rec?.state).toBe('cleaned');
+    expect(objectExists(w, oldBlob)).toBe(false);
+  });
+});
+

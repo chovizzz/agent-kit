@@ -203,8 +203,10 @@ export function purgeTransitionProblem(prev: PurgeShape, next: PurgeShape): stri
     const e = personalEdgeProblem(prev.personal, next.personal);
     if (e !== null) return e;
   }
-  // 外层仅 `cleaned | absent` 可进入 `personal_rewritten` 及其后的阶段(已定:被阻时信号删除也停住)
+  // 外层仅 `cleaned | absent` 可**进入** `personal_rewritten` 及其后的阶段(已定:被阻时信号删除也停住);
+  // 旧版 journal 已停在这些阶段、无 `personal` 键时,补跑不推进外层阶段(`next.phase === prev.phase`),边照常合法,但仍不得越过它
   if (
+    next.phase !== prev.phase &&
     rankOf(next.phase) >= rankOf('personal_rewritten') &&
     next.personal !== undefined &&
     !personalSettled(next.personal)

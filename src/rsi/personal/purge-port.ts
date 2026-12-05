@@ -314,13 +314,10 @@ async function planned(
     if (!isAncestor(git, rec.old_head, head)) return stay('personal_repo_diverged');
     return replan(rec, discover(git, [head], a.taintRuns, rec.frozen).frozen);
   }
-  const targetTree = revParse(git, `${rec.target_tip}^{tree}`);
-  if (revParse(git, `${rec.target_tip}^{commit}`) !== rec.target_tip || targetTree === null) {
-    // 悬空对象被清走了(例如 gc 与本计划交错):按同一输入重建(R3 确定性:必须得同一 tip,否则记录不一致);
-    // 返回同一条记录(幂等边),引擎落盘后再次 advance 即走 CAS
-    const again = rebuild(git, rec.old_head, rec.frozen);
-    return again.targetTip === rec.target_tip ? { kind: 'edge', next: rec } : stay('personal_record_invalid');
-  }
+  // CAS 之前独立复核 `target_tip` 确实是 `rebuild(old_head, frozen)` 的确定性结果(不信盘上记录自述;悬空对象被清走时这一步同时把它重建出来)
+  const again = rebuild(git, rec.old_head, rec.frozen);
+  if (again.targetTip !== rec.target_tip) return stay('personal_record_invalid');
+  const targetTree = again.targetTree;
   const denial: { code: string | null } = { code: null };
   const r = await commitPersonalRewrite(deps, locks, {
     kind: 'purge_rewrite',
@@ -333,6 +330,7 @@ async function planned(
       // CAS 前复核(H1):①对 old_head 全历史重新发现,结果 ⊆ frozen;②F 的每个成员读到终态;④ taint 目标集合未变;⑤ 计划仍是盘上那份(`recheck`);⑥两锁由提交函数复核
       try {
         if (!(await a.recheck())) throw new BeforeRefUpdateDenied('plan_mismatch');
+        checkRewritable(git); // R0 再核:CAS 与 R3 之间不得出现别的引用(`PurgeHistoryError` 原样传播 → 停留,引用不动)
         const disc = discover(git, [rec.old_head], a.taintRuns, rec.frozen);
         if (!frozenCovers(rec.frozen, disc.frozen)) throw new BeforeRefUpdateDenied('new_member');
         if (nonTerminal(git, rec.old_head, rec.frozen.ids).length > 0) {
@@ -377,6 +375,7 @@ function rewritten(
   if (head !== rec.target_tip && !isAncestor(git, rec.target_tip, head)) {
     return stay('diverged_after_rewrite'); // 不动用户引用,不自动接受基线
   }
+  checkRewritable(git); // R0 再核:破坏性清理(`reflog expire --all`)之前不得有别的引用(否则会清掉用户其它分支的 reflog)
   let lastPresent = false;
   for (let i = 0; i < MAX_RETRY; i++) {
     cleanup(git); // R5(幂等)
@@ -436,9 +435,15 @@ async function verifiedStep(
   if (head !== rec.target_tip && !isAncestor(git, rec.target_tip, head)) {
     return stay('diverged_after_rewrite');
   }
-  if (!sameAsVerified()) return back;
+  // 完成门槛:摘要不变之外还要复核判据 a–e(旧 blob 可能在不改任何引用的情况下被写回成悬空对象)——失败走同一代 `verified → rewritten`
+  const physicallyClean = (): boolean => {
+    const c = checkCriteria(git, takeSnapshot(git), rec.frozen, a.taintRuns);
+    if (c.kind !== 'ok') return false;
+    return stillPresent(git, rec.frozen.oids, new Set(c.shared.map((x) => x.oid))).length === 0;
+  };
+  if (!sameAsVerified() || !physicallyClean()) return back;
   const r = await d.cleanup.finalize(rec.frozen.ids, a.held);
   if (r === 'pending') return stay('rollback_pending');
-  if (!sameAsVerified()) return back;
+  if (!sameAsVerified() || !physicallyClean()) return back;
   return { kind: 'edge', next: { ...rec, state: 'cleaned' } };
 }

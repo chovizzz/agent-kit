@@ -539,16 +539,29 @@ export function checkCriteria(
     readOnly: true,
   });
   const frozenOids = new Set(f.oids);
+  // `rev-list --objects` 按 oid 去重,只给出一个路径名;例外判定用扫描树时收集的**全部**路径别名,不依赖遍历顺序
+  const aliases = new Map<string, Set<string>>();
+  for (const [p, oids] of s.pathOids) {
+    for (const o of oids) {
+      if (!frozenOids.has(o)) continue;
+      let set = aliases.get(o);
+      if (set === undefined) aliases.set(o, (set = new Set()));
+      set.add(p);
+    }
+  }
   const shared: { oid: string; path: string }[] = [];
   for (const line of objs.split('\n').filter((x) => x !== '')) {
     const sp = line.indexOf(' ');
     const oid = sp < 0 ? line : line.slice(0, sp);
     if (!frozenOids.has(oid)) continue;
-    const p = sp < 0 ? '' : line.slice(sp + 1);
-    if (p === '' || drop.has(p) || p === 'lifecycle' || p.startsWith('lifecycle/')) {
-      return { kind: 'reintroduced', why: 'object' };
+    const names = new Set(aliases.get(oid) ?? []);
+    names.add(sp < 0 ? '' : line.slice(sp + 1));
+    for (const p of names) {
+      if (p === '' || drop.has(p) || p === 'lifecycle' || p.startsWith('lifecycle/')) {
+        return { kind: 'reintroduced', why: 'object' };
+      }
     }
-    shared.push({ oid, path: p });
+    for (const p of [...names].sort()) shared.push({ oid, path: p });
   }
   const msgs = gitMust(git, 'log', ['log', '--stdin', '--format=%B%x00'], {
     input: `${snap.roots.join('\n')}\n`,

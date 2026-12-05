@@ -24,6 +24,7 @@ import { ExitCode } from '../contracts/exit-codes.js';
 import { canonicalJson } from '../io/canonical-json.js';
 import { SaltError, readSaltFile, type SaltRead } from '../signals/salt-read.js';
 import { personalPurgePortFactory } from './assemble-purge.js';
+import type { PurgeInfo } from './personal/purge-port.js';
 import { failExit } from './exit.js';
 import type { LockGateOptions } from './gate.js';
 import { makeGate } from './l0/commit.js';
@@ -415,9 +416,28 @@ export async function runPurge(ctx: RsiEarlyContext, deps: RsiPurgeDeps = {}): P
   }
 }
 
+/** 报告项(`provenance_unknown` / `shared_blob_retained`)的前台输出:每项只报一次;id 须过候选 id 形状,路径以 JSON 字符串转义(不信仓库里的字节) */
+export function purgeInfoReporter(stderr: (t: string) => void): (i: PurgeInfo) => void {
+  const seen = new Set<string>();
+  const once = (line: string): void => {
+    if (seen.has(line)) return;
+    seen.add(line);
+    stderr(`${line}\n`);
+  };
+  return (i) => {
+    for (const id of i.provenanceUnknown ?? []) {
+      if (/^ra_[0-9a-f]{12}$/.test(id)) once(`RSI_INFO provenance_unknown id=${id}`);
+    }
+    for (const b of i.sharedBlobRetained ?? []) {
+      once(`RSI_INFO shared_blob_retained path=${JSON.stringify(b.path)}`);
+    }
+  };
+}
+
 export const subcommand: RsiSubcommand = {
   name: 'purge',
   owner: 'B5',
-  // 部署组装处:前台命令注入真实私有仓库改写端口(`tick` 明确不注入)
-  run: (ctx) => runPurge(ctx, { personal: personalPurgePortFactory() }),
+  // 部署组装处:前台命令注入真实私有仓库改写端口(`tick` 明确不注入);报告项经 stderr 输出
+  run: (ctx) =>
+    runPurge(ctx, { personal: personalPurgePortFactory({ onInfo: purgeInfoReporter(ctx.stderr) }) }),
 };

@@ -62,11 +62,13 @@ describe('判据 a–d', () => {
     const w = await makeWorld('cr-shared-');
     await seedHistory(w);
     await commitFiles(w, [{ path: 'rules/copy.md', content: 'SECRET-CONTENT-OF-X\n' }]);
+    await commitFiles(w, [{ path: 'rules/copy2.md', content: 'SECRET-CONTENT-OF-X\n' }]);
     const F = await withGit(w, (g) => discover(g, [git(w, ['rev-parse', 'refs/heads/rsi'])], [BAD_RUN]).frozen);
     await drive(realPort(w), null);
     const r = await withGit(w, (g) => checkCriteria(g, takeSnapshot(g), F, [BAD_RUN]));
     expect(r.kind).toBe('ok');
-    if (r.kind === 'ok') expect(r.shared.map((s) => s.path)).toEqual(['rules/copy.md']);
+    // 同一 oid 的全部路径别名都逐条列出(不依赖 rev-list 选哪个名字)
+    if (r.kind === 'ok') expect(r.shared.map((s) => s.path)).toEqual(['rules/copy.md', 'rules/copy2.md']);
   });
 });
 

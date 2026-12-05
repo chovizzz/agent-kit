@@ -88,8 +88,9 @@ export const V1_D3A_MUTATIONS: readonly V1D3AMutation[] = [
     mustKill: ['transition_writer_plan_gen_regress_rejected'],
   },
   {
-    id: 'plan_gen_regress_allowed',
-    clause: 'plan_gen 不得回退(旧计划不能覆盖新计划)',
+    id: 'plan_gen_regress_code_lost',
+    // 诊断码回归:精确 +1 守卫仍会拒绝回退,所以这条只证明回退被报成专属码,不计为「放行回退」的行为变异(行为由 plan_gen_step_loose 与 stale_prev_ignored 守)
+    clause: 'plan_gen 回退的专属拒绝码(诊断)',
     edits: [swap(PJ, "if (b.plan_gen < a.plan_gen) return 'plan_gen_regress';", '')],
     tests: [JT],
     expectRed: ['transition_writer_plan_gen_regress_rejected', D_EDGE],
@@ -342,6 +343,72 @@ export const V1_D3A_MUTATIONS: readonly V1D3AMutation[] = [
     tests: [RG],
     expectRed: ['manual_commit_before_cas', D_E1, D_E2],
     mustKill: ['manual_commit_before_cas'],
+  },
+  {
+    id: 'legacy_phase_gate_dropped',
+    clause: '外层阶段只许在 personal 已 settled 时「推进进入」personal_rewritten 及其后;旧 journal 已在这些阶段时补跑不推进阶段',
+    edits: [swap(PJ, '    next.phase !== prev.phase &&\n', '')],
+    tests: [JT, ET],
+    expectRed: ['整份 journal', 'legacy_journal_resumes_personal_without_advancing_phase', D_EDGE, D_CHAIN],
+    mustKill: ['legacy_journal_resumes_personal_without_advancing_phase'],
+  },
+  {
+    id: 'rebuild_equality_unchecked',
+    clause: 'CAS 前独立复核 target_tip 是 rebuild(old_head, frozen) 的确定性结果(forged_target_tip_rejected_before_cas)',
+    edits: [
+      swap(PP, "if (again.targetTip !== rec.target_tip) return stay('personal_record_invalid');", ''),
+    ],
+    tests: [RG],
+    expectRed: ['forged_target_tip_rejected_before_cas', 'CAS 与清理前的再核'],
+    mustKill: ['forged_target_tip_rejected_before_cas'],
+  },
+  {
+    id: 'recheck_not_consulted',
+    clause: 'CAS 前复核:计划仍是盘上那份(real_port_recheck_false_blocks_cas)',
+    edits: [
+      swap(PP, "if (!(await a.recheck())) throw new BeforeRefUpdateDenied('plan_mismatch');", ''),
+    ],
+    tests: [RG],
+    expectRed: ['real_port_recheck_false_blocks_cas', 'CAS 与清理前的再核'],
+    mustKill: ['real_port_recheck_false_blocks_cas'],
+  },
+  {
+    id: 'extra_ref_after_plan_ignored',
+    clause: 'R0 在 CAS 前再核(extra_ref_after_plan_blocks_cas)',
+    edits: [swap(PP, 'checkRewritable(git); // R0 再核:CAS', '// R0 再核:CAS')],
+    tests: [RG],
+    expectRed: ['extra_ref_after_plan_blocks_cas', 'CAS 与清理前的再核'],
+    mustKill: ['extra_ref_after_plan_blocks_cas'],
+  },
+  {
+    id: 'extra_ref_before_cleanup_ignored',
+    clause: 'R0 在破坏性清理(reflog expire --all)之前再核(extra_ref_after_cas_blocks_cleanup)',
+    edits: [swap(PP, 'checkRewritable(git); // R0 再核:破坏性清理', '// R0 再核:破坏性清理')],
+    tests: [RG],
+    expectRed: ['extra_ref_after_cas_blocks_cleanup', 'CAS 与清理前的再核'],
+    mustKill: ['extra_ref_after_cas_blocks_cleanup'],
+  },
+  {
+    id: 'physical_gate_dropped',
+    clause: 'verified → cleaned 的完成门槛复核判据 a–e(verified_gate_rechecks_physical_objects)',
+    edits: [
+      swap(
+        PP,
+        'if (!sameAsVerified() || !physicallyClean()) return back;\n  const r = await d.cleanup.finalize',
+        'if (!sameAsVerified()) return back;\n  const r = await d.cleanup.finalize',
+      ),
+    ],
+    tests: [RG],
+    expectRed: ['verified_gate_rechecks_physical_objects', 'CAS 与清理前的再核'],
+    mustKill: ['verified_gate_rechecks_physical_objects'],
+  },
+  {
+    id: 'alias_names_dropped',
+    clause: '判据 c 例外用全部路径别名判定(同一 oid 的每个路径都逐条列出,不依赖 rev-list 选的名字)',
+    edits: [swap(PG, 'const names = new Set(aliases.get(oid) ?? []);', 'const names = new Set<string>();')],
+    tests: [CG],
+    expectRed: ['shared_blob_listed_not_failed', D_CRIT],
+    mustKill: ['shared_blob_listed_not_failed'],
   },
   // ---- commitPersonalRewrite(W0-33 第 2 条) ----
   {

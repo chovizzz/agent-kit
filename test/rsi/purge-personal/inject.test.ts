@@ -53,6 +53,15 @@ describe('purge_callers_inject_personal_port', () => {
     }
   });
 
+  it('注入被消费(不只是调用了工厂):worker-entry 把工厂作为 `purge:` 传入,worker 以 `personal: deps.purge(…)` 交给 resumePurgeUnderLock;purge.ts 的 subcommand 以 `personal:` 传入,pdeps 以 `personal: deps.personal(…)` 交给引擎', () => {
+    expect(read('src/rsi/worker-entry.ts')).toMatch(/purge:\s*personalPurgePortFactory\(\)/);
+    expect(read('src/rsi/worker.ts')).toMatch(/personal:\s*deps\.purge\(mctx\)/);
+    expect(read('src/rsi/purge.ts')).toMatch(/personal:\s*deps\.personal\(lctx\)/);
+    expect(read('src/rsi/purge.ts')).toMatch(/personal:\s*personalPurgePortFactory\(/);
+    // tick 不带注入键
+    expect(read('src/rsi/tick.ts')).not.toMatch(/personalPurgePortFactory/);
+  });
+
   it('谁 import assemble-purge:恰为 worker-entry.ts 与 purge.ts(新增调用方 = 红)', () => {
     const all = closureOf(['src/rsi/worker-entry.ts', 'src/rsi/purge.ts', 'src/rsi/tick.ts', 'src/rsi/worker.ts'], {
       includeTypes: true,
