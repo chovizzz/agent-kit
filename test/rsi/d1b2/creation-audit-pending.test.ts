@@ -27,6 +27,7 @@ import { settleCreationAudits } from '../../../src/rsi/personal/creation-audit-s
 import { legacyKeyedEffects } from '../../../src/rsi/personal/effects-adapter.js';
 import { newLayerRecorder } from '../../../src/rsi/personal/effects-layers.js';
 import { auditKeyOf, keyedAuditSink } from '../../../src/rsi/personal/effects-recover.js';
+import type { AuditSink } from '../../../src/rsi/personal/candidate-ports.js';
 import type { KeyedEffectResult } from '../../../src/rsi/personal/rollback-ports.js';
 import { PersonalLockLost } from '../../../src/rsi/personal/stage/errors.js';
 import { createReconcileSource } from '../../../src/rsi/store/reconcile-source.js';
@@ -257,12 +258,21 @@ describe('settleCreationAudits', () => {
     expect(w.store.records.get(b.id)?.creation_audit_pending).toBeUndefined();
   });
 
-  it('settle_sealed_is_reconciled:创建日已封存(sealed_interval)= 对账源已列入待办条目 → 视为已对账,清除', async () => {
+  // 旧 → 新:旧断言「假件抛 sealed_interval → settled=[id]、待办已删」;新断言「kept(why sealed_interval)、待办仍在、零提交」。
+  // 依据:真实端口里 sealed_interval 来自 entry-stamp 区域取时校验 utcDay(at) ≤ W 的拒绝,只说明日期已封存、拒绝写入,不证明该行已被压缩收录;删键会丢掉唯一来源。
+  it('settle_sealed_interval_keeps_pending:创建日已封存(sealed_interval)只是「拒绝写入」,不证明已收录 → 保留待办(kept、why sealed_interval)、零提交、待办原样', async () => {
     const r = truncated(fresh());
     const w = worldWith(r);
     w.audit.mode = 'sealed';
-    expect((await run(w)).settled).toEqual([r.id]);
-    expect(w.store.records.get(r.id)?.creation_audit_pending).toBeUndefined();
+    const out = await run(w);
+    expect(out).toEqual({
+      settled: [],
+      kept: [{ id: r.id, why: 'sealed_interval' }],
+      halt: null,
+      skipped: null,
+    });
+    expect(w.store.commits).toEqual([]);
+    expect(w.store.records.get(r.id)?.creation_audit_pending).toEqual(r.creation_audit_pending);
   });
 
   it('settle_lock_lost_propagates / settle_personal_lock_lost_propagates:两种丢锁原样上抛,不吞成 kept;零提交', async () => {
@@ -557,6 +567,42 @@ describe.each(['mem', 'real'] as const)(
       expect(w3.store.records.get(r.id)?.creation_audit_pending).toBeUndefined();
       expect(w3.store.commits).toHaveLength(1);
       // 审计行恰好一份:在压缩汇总里(derived_missing),不在文件里;结算没有往文件追加任何字节
+      expect((await cw.bytes(FILES.audit))?.toString('utf8') ?? '').toBe(auditBefore);
+    });
+
+    it('sealed_first_then_compacted_clears:压缩已收录该行;封存后首次结算得 sealed_interval(假拒绝包在真实审计出口外)→ 保留待办、零提交;随后 replay 得 compacted → 清除;审计文件无该行(只在压缩汇总里计一次)', async () => {
+      const r = mkRec();
+      const cw = await makeCWorld(kind, { records: [r] });
+      await seedAudit(cw, [RECENT_ROW]);
+      await cw.compactor.compact({ through: W });
+      const auditBefore = (await cw.bytes(FILES.audit))?.toString('utf8') ?? '';
+      const w3 = world3({ phase: V1B });
+      w3.store.put(r);
+      const real = keyedAuditSink(
+        legacyKeyedEffects({ sink: cw.s.sink, store: w3.store, recorder: newLayerRecorder() }),
+      );
+      let sealedOnce = true;
+      const audit: Pick<AuditSink, 'appendKeyed'> = {
+        appendKeyed: async (items) => {
+          if (sealedOnce) {
+            sealedOnce = false;
+            throw Object.assign(new Error('sealed'), { code: 'sealed_interval' });
+          }
+          return real.appendKeyed?.(items);
+        },
+      };
+      const first = await settleCreationAudits({ store: w3.store, audit });
+      expect(first).toMatchObject({
+        settled: [],
+        kept: [{ id: r.id, why: 'sealed_interval' }],
+        halt: null,
+      });
+      expect(w3.store.commits).toEqual([]);
+      expect(w3.store.records.get(r.id)?.creation_audit_pending).toBeDefined();
+      const second = await settleCreationAudits({ store: w3.store, audit });
+      expect(second).toMatchObject({ settled: [r.id], kept: [], halt: null });
+      expect(w3.store.records.get(r.id)?.creation_audit_pending).toBeUndefined();
+      expect(w3.store.commits).toHaveLength(1);
       expect((await cw.bytes(FILES.audit))?.toString('utf8') ?? '').toBe(auditBefore);
     });
 

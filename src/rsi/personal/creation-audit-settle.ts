@@ -2,10 +2,11 @@
  * 创建审计待办的结算(§21 V1 AUD;W0-32):把权威记录里的 `creation_audit_pending` 变成审计行,落地后删键。
  *
  * 待办随候选记录的创建提交一起持久化(不受 256 条窗口影响),所以:转移截断不再需要审计端可用;崩溃 / 审计端故障后,下一步由本函数从待办补写(同键幂等,原 `at`、原键)。
- * 一次结算 = 对每个带待办的记录:`appendKeyed(creationAuditItems)` → 非 `'deferred'`(或创建日已封存 `sealed_interval`:对账源已把待办条目列入派生行,封存即已对账)→ 删键提交。
+ * 一次结算 = 对每个带待办的记录:`appendKeyed(creationAuditItems)` 正常返回且非 `'deferred'`(含压缩后 replay 得 `compacted`)→ 删键提交。
+ * `sealed_interval` **不是**清除依据:它只说明「该日已封存、拒绝写入」(entry-stamp 区域取时校验 `utcDay(at) ≤ W`),不证明该行已被压缩收录;所以保留待办(`kept`,why `sealed_interval`)——待办已由对账源并入派生行,压缩后下一次 replay 返回 `compacted` 时再清。
  *
  * **失败分两类,不混**:
- *  - 审计侧(缺端口 / `deferred` / 普通错误):保留待办,进 `kept`,**不中止**;
+ *  - 审计侧(缺端口 / `deferred` / `sealed_interval` / 普通错误):保留待办,进 `kept`,**不中止**;
  *  - 提交侧(首次读列表 / 新鲜读 / 提交返回 absent / deferred / invalid / 其它非 committed):映射成与创建提交同一套中止原因返回 `halt`(完整性不明,不继续);
  *  - 丢锁(`RsiLockError('lock_lost')` 与 `PersonalLockLost`)原样上抛。
  *
@@ -47,6 +48,11 @@ function isLockLost(e: unknown): boolean {
   return (e as { code?: unknown } | null)?.code === PERSONAL_LOCK_LOST_CODE;
 }
 
+function keptWhy(e: unknown): string {
+  if (isSealedInterval(e)) return 'sealed_interval';
+  return e instanceof Error ? e.message : 'error';
+}
+
 const haltOfRead = (kind: string): SettleHalt =>
   kind === 'absent' ? 'repo_absent' : kind === 'deferred' ? 'repo_deferred' : 'repo_invalid';
 
@@ -84,11 +90,9 @@ export async function settleCreationAudits(d: {
       }
     } catch (e) {
       if (isLockLost(e)) throw e;
-      if (!isSealedInterval(e)) {
-        out.kept.push({ id: rec.id, why: e instanceof Error ? e.message : 'error' });
-        continue;
-      }
-      // 创建日已封存:对账源已把待办条目列入派生行(reconcile-source),封存即已对账 → 可清
+      // 创建日已封存(`sealed_interval`)只是「拒绝写入」,不证明已被压缩收录 → 与其它审计侧错误一样保留待办,等压缩后 replay 得 `compacted` 再清
+      out.kept.push({ id: rec.id, why: keptWhy(e) });
+      continue;
     }
     // 提交侧:基于新鲜读,核对仍是同一个待办,删键后经 schema 复核再提交(无钩子:只收紧)
     const fresh = await d.store.read(rec.id);

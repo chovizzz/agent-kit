@@ -453,15 +453,25 @@ export function settleSpecProblems(sf: ts.SourceFile): string[] {
   if (spec === undefined || !ts.isObjectLiteralExpression(spec)) return ['实参不是对象字面量'];
   const out: string[] = [];
   const names = new Map<string, string>();
+  let upsertsInit: ts.Expression | undefined;
   for (const p of spec.properties) {
     if (ts.isSpreadAssignment(p)) out.push('含展开');
     else if (ts.isPropertyAssignment(p) && propName(p.name) !== null) {
       names.set(propName(p.name) as string, p.initializer.getText(sf));
+      if (propName(p.name) === 'upserts') upsertsInit = p.initializer;
     } else if (ts.isShorthandPropertyAssignment(p)) names.set(p.name.text, p.name.text);
     else out.push('含无法静态确认的属性');
   }
   if (names.get('kind') !== "'transition'") out.push('kind 不是 transition');
   if (!names.has('upserts')) out.push('没有 upserts');
+  else if (
+    upsertsInit === undefined ||
+    !ts.isArrayLiteralExpression(upsertsInit) ||
+    upsertsInit.elements.length !== 1 ||
+    upsertsInit.elements.some((e) => !ts.isObjectLiteralExpression(e))
+  ) {
+    out.push('upserts 不是恰含一个对象字面量元素的数组字面量(只写一个记录文件)');
+  }
   if (names.has('deletes')) out.push('带 deletes');
   if (names.has('beforeRefUpdate')) out.push('带 beforeRefUpdate');
   return out;
@@ -981,11 +991,19 @@ describe('④ 权威写出口反查:调用者 ⊆ 登记汇点 ∪ 精确白名�
           `export async function settleCreationAudits(d: D) { await d.store.commit(${body}); }`,
         ),
       );
-    expect(probe("{ kind: 'transition', upserts: [] }")).toEqual([]);
-    expect(probe("{ kind: 'transition', upserts: [], beforeRefUpdate: h }")).not.toEqual([]);
-    expect(probe("{ kind: 'transition', upserts: [], deletes: ['x'] }")).not.toEqual([]);
-    expect(probe("{ kind: 'transition', upserts: [], ...extra }")).not.toEqual([]);
-    expect(probe("{ kind: 'purge_rewrite', upserts: [] }")).not.toEqual([]);
+    const one = '[{ path: a, content: c }]';
+    expect(probe(`{ kind: 'transition', upserts: ${one} }`)).toEqual([]);
+    expect(probe(`{ kind: 'transition', upserts: ${one}, beforeRefUpdate: h }`)).not.toEqual([]);
+    expect(probe(`{ kind: 'transition', upserts: ${one}, deletes: ['x'] }`)).not.toEqual([]);
+    expect(probe(`{ kind: 'transition', upserts: ${one}, ...extra }`)).not.toEqual([]);
+    expect(probe(`{ kind: 'purge_rewrite', upserts: ${one} }`)).not.toEqual([]);
+    // upserts 恰一个元素:双文件 / 空数组 / 非数组字面量 / 非对象元素 都报
+    expect(
+      probe("{ kind: 'transition', upserts: [{ path: a, content: c }, { path: b, content: d }] }"),
+    ).not.toEqual([]);
+    expect(probe("{ kind: 'transition', upserts: [] }")).not.toEqual([]);
+    expect(probe("{ kind: 'transition', upserts: files }")).not.toEqual([]);
+    expect(probe("{ kind: 'transition', upserts: [x] }")).not.toEqual([]);
     expect(probe('spec')).not.toEqual([]);
   });
 
