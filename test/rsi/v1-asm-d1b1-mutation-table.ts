@@ -306,9 +306,9 @@ export const V1_ASM_D1B1_MUTATIONS: readonly V1AsmD1b1Mutation[] = [
       {
         file: COMMIT,
         anchor:
-          "  if (open.kind === 'invalid') return { status: 'invalid', why: open.why, breaker: open.breaker };\n  if (open.kind === 'bootstrap_pending' || open.kind === 'bootstrap_denied') {",
+          "  if (open.kind === 'invalid') return { status: 'invalid', why: open.why, breaker: open.breaker };\n  if (open.kind === 'bootstrap_pending' || open.kind === 'bootstrap_denied') {\n    return { status: 'invalid', why: open.kind, breaker: PERSONAL_REPO_INVALID };\n  }\n  if (open.kind === 'deferred') {\n    return { status: 'deferred', reason: open.reason, why: open.why };\n  }\n  try {",
         replacement:
-          "  if (open.kind === 'invalid') return { status: 'invalid', why: open.why, breaker: open.breaker };\n  if (open.kind === 'bootstrap_denied') {",
+          "  if (open.kind === 'invalid') return { status: 'invalid', why: open.why, breaker: open.breaker };\n  if (open.kind === 'bootstrap_denied') {\n    return { status: 'invalid', why: open.kind, breaker: PERSONAL_REPO_INVALID };\n  }\n  if (open.kind === 'deferred') {\n    return { status: 'deferred', reason: open.reason, why: open.why };\n  }\n  try {",
       },
     ],
     tests: [OPEN_TEST],

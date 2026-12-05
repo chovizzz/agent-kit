@@ -275,7 +275,8 @@ describe('E2 / 物理清理', () => {
     const { c1 } = await seedHistory(w);
     const port = realPort(w);
     const rw = await drive(port, null, [BAD_RUN], 'rewritten');
-    git(w, ['update-ref', 'refs/heads/rsi', c1, tipOf(w)]);
+    // 用 reset --hard(同步索引与工作树):只动 update-ref 会让工作树相对新 HEAD 变脏,那是另一条停留原因 worktree_conflict
+    git(w, ['reset', '--hard', c1]);
     const before = refsOf(w);
     const out = await step(port, rw.rec);
     expect(out).toMatchObject({ kind: 'stay', code: 'diverged_after_rewrite' });

@@ -113,7 +113,7 @@ export const V1_ASM_D1B2_MUTATIONS: readonly V1AsmD1b2Mutation[] = [
     id: 'hook_removed',
     clause: 'I8:钩子在 update-ref 之前被调用(拒绝才有机会生效)',
     edits: [
-      { file: COMMIT, anchor: '      await spec.beforeRefUpdate();', replacement: '      void 0;' },
+      { file: COMMIT, anchor: '      await x.beforeRefUpdate();', replacement: '      void 0;' },
     ],
     tests: [HOOK_T],
     expectRed: [
@@ -152,8 +152,8 @@ export const V1_ASM_D1B2_MUTATIONS: readonly V1AsmD1b2Mutation[] = [
       {
         file: COMMIT,
         anchor:
-          '  await assertLocks(ctx); // update-ref 之前复核锁(lock_lost 时立即停止)\n  if (spec.beforeRefUpdate !== undefined) {',
-        replacement: '  if (spec.beforeRefUpdate !== undefined) {',
+          '  await assertLocks(ctx); // update-ref 之前复核锁(lock_lost 时立即停止)\n  if (x.beforeRefUpdate !== undefined) {',
+        replacement: '  if (x.beforeRefUpdate !== undefined) {',
       },
     ],
     tests: [HOOK_T],

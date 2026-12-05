@@ -576,13 +576,14 @@ async function driveCommit(
   start: PersonalCommitJournal,
   x: {
     oldHead: string;
-    commit: string;
+    newCommit: string;
     targetTree: string;
     beforeRefUpdate: TreeSpec['beforeRefUpdate'];
   },
 ): Promise<CommitResult> {
   const { git } = ctx;
-  const { oldHead, commit, targetTree } = x;
+  const { oldHead, targetTree } = x;
+  const commit = x.newCommit;
   let j = start;
   await ctx.onStep?.('before:update-ref');
   await assertLocks(ctx); // update-ref 之前复核锁(lock_lost 时立即停止)
@@ -679,7 +680,7 @@ export async function commitPersonal(
 
   return driveCommit(ctx, j, {
     oldHead,
-    commit,
+    newCommit: commit,
     targetTree,
     beforeRefUpdate: spec.beforeRefUpdate,
   });
@@ -768,7 +769,7 @@ export async function commitPersonalRewrite(
   j = await writePhase(ctx, j, { phase: 'objects_written', new_commit: spec.targetTip });
   return driveCommit(ctx, j, {
     oldHead: spec.oldHead,
-    commit: spec.targetTip,
+    newCommit: spec.targetTip,
     targetTree: spec.targetTree,
     beforeRefUpdate: spec.beforeRefUpdate,
   });
