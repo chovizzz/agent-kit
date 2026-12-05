@@ -84,7 +84,10 @@ export function treeEntries(git: ClosedGit, commit: string): TreeEntry[] {
     if (mode === undefined || type === undefined || oid === undefined || tab < 0) {
       throw new PurgeHistoryError('history_unclassifiable', 'ls-tree');
     }
-    res.push({ mode, type, oid, path: ent.slice(tab + 1) });
+    const p = ent.slice(tab + 1);
+    // 路径不是合法 UTF-8(出现替换字符)→ 无法无损重建(会被改名 / 与别的路径合并):fail-closed,不猜
+    if (p.includes('\uFFFD')) throw new PurgeHistoryError('history_unclassifiable', 'non_utf8_path');
+    res.push({ mode, type, oid, path: p });
   }
   return res;
 }
@@ -197,6 +200,9 @@ function scan(git: ClosedGit, roots: readonly string[]): Scan {
           cache.set(e.oid, v);
           versions.push(v);
           if (!v.hasSource) unknown.add(v.id);
+        } else if (`lifecycle/${v.id}.json` !== e.path) {
+          // 同一 blob 出现在别的 lifecycle 路径:缓存只省解析,身份校验对每个条目都做
+          throw new PurgeHistoryError('history_unclassifiable', 'record_id_path');
         }
       }
     }

@@ -348,7 +348,7 @@ async function personalStep(
         return (
           cur.state === 'present' &&
           cur.journal.mode === 'purge' &&
-          canonicalJson(cur.journal.personal ?? null) === canonicalJson(at.personal ?? null)
+          canonicalJson(cur.journal) === canonicalJson(at) // 整份计划(阶段 / keys / taint 目标 / personal)都仍是进入这条边时的那份
         );
       },
     });

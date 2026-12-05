@@ -5,7 +5,7 @@
 import type { PersonalPurgeRecord } from '../../../src/contracts/rsi.js';
 import { commitPersonal, openPersonalRepo } from '../../../src/rsi/personal/commit.js';
 import { acquirePersonalLock } from '../../../src/rsi/personal/personal-lock.js';
-import { createPersonalPurgePort, type PurgeInfo } from '../../../src/rsi/personal/purge-port.js';
+import { createPersonalPurgePort, type PurgeCleanup, type PurgeInfo } from '../../../src/rsi/personal/purge-port.js';
 import type { PersonalAdvance, PersonalPurgePort, PurgeStayCode } from '../../../src/rsi/services/purge-engine.js';
 import { rec } from '../personal/transition-fixture.js';
 import { BOOT_OPTS, git, gitRaw, repoDeps, withLock, type World } from '../personal/repo-helpers.js';
@@ -116,12 +116,16 @@ export interface Driven {
   trail: string[];
 }
 
-export function realPort(w: World, info?: (i: PurgeInfo) => void): PersonalPurgePort {
+export function realPort(
+  w: World,
+  info?: (i: PurgeInfo) => void,
+  cleanup: PurgeCleanup = { finalize: async () => 'done' },
+): PersonalPurgePort {
   return createPersonalPurgePort({
     h: w.h,
     repoDeps: async () => repoDeps(w),
     acquirePersonal: () => acquirePersonalLock(w.h),
-    cleanup: { finalize: async () => 'done' },
+    cleanup,
     ...(info !== undefined ? { onInfo: info } : {}),
   });
 }

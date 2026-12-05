@@ -48,6 +48,7 @@ const PE = 'src/rsi/services/purge-engine.ts';
 const PP = 'src/rsi/personal/purge-port.ts';
 const PG = 'src/rsi/personal/purge-git.ts';
 const CM = 'src/rsi/personal/commit.ts';
+const CT = 'src/contracts/rsi.ts';
 const GC = 'src/reflect/gc-plan.ts';
 
 const JT = 'rsi/purge-personal/journal-transition.test.ts';
@@ -195,7 +196,7 @@ export const V1_D3A_MUTATIONS: readonly V1D3AMutation[] = [
   {
     id: 'recheck_constant_true',
     clause: 'recheck:盘上 personal 被换成别的计划后必须为假',
-    edits: [swap(PE, '=== canonicalJson(at.personal ?? null)', '|| true')],
+    edits: [swap(PE, '=== canonicalJson(at)', '|| true')],
     tests: [ET],
     expectRed: ['recheck:计划被替换后端口能发现'],
     mustKill: ['recheck:计划被替换后端口能发现'],
@@ -214,7 +215,7 @@ export const V1_D3A_MUTATIONS: readonly V1D3AMutation[] = [
     clause: 'R0:只有 refs/heads/rsi 一个引用(其它分支 / 标签 → extra_refs,不删用户引用)',
     edits: [swap(PG, "refs.some((r) => r !== 'refs/heads/rsi')", 'false')],
     tests: [RG],
-    expectRed: ['extra_refs', D_PRE],
+    expectRed: ['extra_refs', 'extra_ref_after_plan_blocks_cas', 'extra_ref_after_cas_blocks_cleanup', D_PRE],
     mustKill: ['extra_refs'],
   },
   {
@@ -262,7 +263,10 @@ export const V1_D3A_MUTATIONS: readonly V1D3AMutation[] = [
   {
     id: 'cleanup_reflog_kept',
     clause: 'R5:reflog expire --expire-unreachable=now(reflog 不得让旧对象保持可达)',
-    edits: [swap(PG, "'--expire-unreachable=now'", "'--expire-unreachable=never'")],
+    edits: [
+      swap(PG, "'--expire=now'", "'--expire=never'"),
+      swap(PG, "'--expire-unreachable=now'", "'--expire-unreachable=never'"),
+    ],
     tests: [RG],
     expectRed: ['完整驱动 → cleaned', D_MAIN, D_E2, D_E1, 'unknown_provenance'],
     mustKill: ['完整驱动 → cleaned'],
@@ -359,8 +363,15 @@ export const V1_D3A_MUTATIONS: readonly V1D3AMutation[] = [
       swap(PP, "if (again.targetTip !== rec.target_tip) return stay('personal_record_invalid');", ''),
     ],
     tests: [RG],
-    expectRed: ['forged_target_tip_rejected_before_cas', 'CAS 与清理前的再核'],
-    mustKill: ['forged_target_tip_rejected_before_cas'],
+    expectRed: [
+      'forged_target_tip_rejected_before_cas',
+      'forged_target_tip_same_tree_rejected_before_cas',
+      'CAS 与清理前的再核',
+    ],
+    mustKill: [
+      'forged_target_tip_rejected_before_cas',
+      'forged_target_tip_same_tree_rejected_before_cas',
+    ],
   },
   {
     id: 'recheck_not_consulted',
@@ -409,6 +420,44 @@ export const V1_D3A_MUTATIONS: readonly V1D3AMutation[] = [
     tests: [CG],
     expectRed: ['shared_blob_listed_not_failed', D_CRIT],
     mustKill: ['shared_blob_listed_not_failed'],
+  },
+  {
+    id: 'done_unsettled_schema_dropped',
+    clause: 'done 阶段的 personal 只能是 cleaned | absent(done_with_unsettled_personal_rejected)',
+    edits: [swap(CT, "j.phase === 'done' &&", "j.phase === 'never' &&")],
+    tests: [JT],
+    expectRed: ['done_with_unsettled_personal_rejected', 'parser:单份文档的静态有效性'],
+    mustKill: ['done_with_unsettled_personal_rejected'],
+  },
+  {
+    id: 'physical_gate_exit_dropped',
+    clause: 'verified → cleaned 出口(finalize 之后)再复核判据 a–e',
+    edits: [
+      swap(
+        PP,
+        "if (!sameAsVerified() || !physicallyClean()) return back;\n  return { kind: 'edge', next: { ...rec, state: 'cleaned' } };",
+        "if (!sameAsVerified()) return back;\n  return { kind: 'edge', next: { ...rec, state: 'cleaned' } };",
+      ),
+    ],
+    tests: [RG],
+    expectRed: ['verified_gate_rechecks_physical_objects_after_finalize', 'CAS 与清理前的再核'],
+    mustKill: ['verified_gate_rechecks_physical_objects_after_finalize'],
+  },
+  {
+    id: 'non_utf8_path_accepted',
+    clause: '路径无法无损重建(含替换字符)→ history_unclassifiable',
+    edits: [swap(PG, "p.includes('\\uFFFD')", 'false')],
+    tests: [CG],
+    expectRed: ['non_utf8_path_unclassifiable', '路径无法无损重建'],
+    mustKill: ['non_utf8_path_unclassifiable'],
+  },
+  {
+    id: 'record_id_path_cache_hit_unchecked',
+    clause: '每个 lifecycle 条目都校验记录 id 与路径(blob 缓存命中也不跳过)',
+    edits: [swap(PG, '} else if (`lifecycle/${v.id}.json` !== e.path) {', '} else if (false) {')],
+    tests: [RG],
+    expectRed: ['record_blob_at_other_lifecycle_path_unclassifiable', 'CAS 与清理前的再核'],
+    mustKill: ['record_blob_at_other_lifecycle_path_unclassifiable'],
   },
   // ---- commitPersonalRewrite(W0-33 第 2 条) ----
   {

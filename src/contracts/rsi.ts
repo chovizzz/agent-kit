@@ -791,6 +791,15 @@ export const RsiPurgeJournalSchema = z.preprocess(
       if (j.personal !== undefined && j.phase === 'planned') {
         ctx.addIssue({ code: 'custom', path: ['personal'], message: 'planned 阶段不得带 personal' });
       }
+      // `done` 之后不再有续做入口:带着未完成的 personal 落 `done` 会让改写被静默跳过(旧版合法的 `done` 没有 personal)
+      if (
+        j.phase === 'done' &&
+        j.personal !== undefined &&
+        j.personal.state !== 'cleaned' &&
+        j.personal.state !== 'absent'
+      ) {
+        ctx.addIssue({ code: 'custom', path: ['personal'], message: 'done 阶段的 personal 必须是 cleaned | absent' });
+      }
     }),
     z.strictObject({
       schema_version: z.literal(1),

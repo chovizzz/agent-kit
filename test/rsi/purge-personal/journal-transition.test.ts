@@ -68,6 +68,15 @@ describe('parser:单份文档的静态有效性', () => {
     }
   });
 
+  it('done_with_unsettled_personal_rejected:done 阶段的 personal 只能是 cleaned | absent;旧版没有 personal 的 done 仍合法', () => {
+    expect(ok(journal(undefined, 'done'))).toBe(true);
+    expect(ok(journal(cleaned(), 'done'))).toBe(true);
+    expect(ok(journal(absent(), 'done'))).toBe(true);
+    for (const r of [frozen(), reduced(), planned(), rewritten(), verified()]) {
+      expect(ok(journal(r, 'done')), r.state).toBe(false);
+    }
+  });
+
   it('本地候选 id 正则与契约的 RsiCandidateIdSchema 接受集一致(模块求值顺序导致的副本)', () => {
     for (const id of ['ra_0123456789ab', 'ra_ABCDEF012345', 'ra_0123456789a', 'xx_0123456789ab', 'ra_0123456789abc']) {
       expect(ok(journal(frozen({ frozen: { ...F1, ids: [id] } }))), id).toBe(RsiCandidateIdSchema.safeParse(id).success);

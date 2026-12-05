@@ -5,11 +5,13 @@
 import { describe, expect, it } from 'vitest';
 import { openPersonalRepo } from '../../../src/rsi/personal/commit.js';
 import {
+  PurgeHistoryError,
   checkCriteria,
   discover,
   snapshotsEqual,
   stillPresent,
   takeSnapshot,
+  treeEntries,
 } from '../../../src/rsi/personal/purge-git.js';
 import type { ClosedGit } from '../../../src/rsi/personal/repo-check.js';
 import { READ_OPTS, git, makeWorld, repoDeps, slowTests, withLock, type World } from '../personal/repo-helpers.js';
@@ -95,5 +97,20 @@ describe('判据 e 与快照', () => {
     const s3 = await withGit(w, (g) => takeSnapshot(g));
     expect(snapshotsEqual(s1, s3)).toBe(false);
     expect(s3.tip).toBe(s1.tip);
+  });
+});
+
+describe('路径无法无损重建', () => {
+  it('non_utf8_path_unclassifiable:ls-tree 的路径含替换字符(原字节不是合法 UTF-8)→ history_unclassifiable,不改名重建', () => {
+    const fake = {
+      run: () => ({ status: 0, stdout: `100644 blob ${'a'.repeat(40)}\tru\uFFFDle.md\0`, stderr: '' }),
+    } as unknown as ClosedGit;
+    try {
+      treeEntries(fake, 'HEAD');
+      throw new Error('应抛错');
+    } catch (e) {
+      expect(e).toBeInstanceOf(PurgeHistoryError);
+      expect((e as PurgeHistoryError).code).toBe('history_unclassifiable');
+    }
   });
 });

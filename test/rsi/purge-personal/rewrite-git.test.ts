@@ -9,6 +9,7 @@ import {
   K,
   KEEP_RUN,
   LATE_RUN,
+  SHA_K,
   SHA_X,
   X,
   Y,
@@ -300,6 +301,23 @@ describe('CAS 与清理前的再核', () => {
     expect(gitRaw(w, ['status', '--porcelain']).stdout).toBe('');
   });
 
+  it('forged_target_tip_same_tree_rejected_before_cas:同一棵树、不同提交 OID 的目标也不通过(独立于树校验)', async () => {
+    const w = await makeWorld('pg-forge2-');
+    await seedHistory(w);
+    const port = realPort(w);
+    const p = await drive(port, null, [BAD_RUN], 'planned_rewrite');
+    if (p.rec?.state !== 'planned_rewrite') throw new Error('夹具');
+    const tree = git(w, ['rev-parse', `${p.rec.target_tip}^{tree}`]);
+    const forged = git(w, ['commit-tree', tree, '-m', 'forged'], {
+      env: { GIT_AUTHOR_DATE: '2020-01-01T00:00:00Z', GIT_COMMITTER_DATE: '2020-01-01T00:00:00Z' },
+    });
+    expect(forged).not.toBe(p.rec.target_tip);
+    const before = refsOf(w);
+    const r = await step(port, { ...p.rec, target_tip: forged });
+    expect(r).toMatchObject({ kind: 'stay', code: 'personal_record_invalid' });
+    expect(refsOf(w)).toBe(before);
+  });
+
   it('real_port_recheck_false_blocks_cas:计划在 CAS 前失效(recheck 为假)→ 不改引用、不返回 rewritten', async () => {
     const w = await makeWorld('pg-recheck-');
     await seedHistory(w);
@@ -333,6 +351,32 @@ describe('CAS 与清理前的再核', () => {
     const r = await step(port, rw.rec);
     expect(r).toMatchObject({ kind: 'stay', code: 'extra_refs' });
     expect(gitRaw(w, ['reflog', 'show', 'refs/heads/other']).stdout).toBe(reflogBefore);
+  });
+
+  it('verified_gate_rechecks_physical_objects_after_finalize:finalize 期间旧 blob 被写回成悬空对象(引用 / reflog 摘要不变)→ 出口复核发现,回 rewritten', async () => {
+    const w = await makeWorld('pg-phys-exit-');
+    await seedHistory(w);
+    let wrote = false;
+    const port = realPort(w, undefined, {
+      finalize: async () => {
+        git(w, ['hash-object', '-w', '--stdin'], { input: 'SECRET-CONTENT-OF-X\n' });
+        wrote = true;
+        return 'done';
+      },
+    });
+    const v = await drive(port, null, [BAD_RUN], 'verified');
+    const r = await step(port, v.rec);
+    expect(wrote).toBe(true);
+    expect(r.kind).toBe('edge');
+    if (r.kind === 'edge') expect(r.next.state).toBe('rewritten');
+  });
+
+  it('record_blob_at_other_lifecycle_path_unclassifiable:同一记录 blob 出现在别的 lifecycle 路径(blob 缓存命中)→ history_unclassifiable,不猜', async () => {
+    const w = await makeWorld('pg-alias-id-');
+    await seedHistory(w);
+    await commitFiles(w, [{ path: `lifecycle/${Y}.json`, content: recordJson(K, KEEP_RUN, SHA_K) }]);
+    const out = await drive(realPort(w), null);
+    expect(out.stay?.code).toBe('history_unclassifiable');
   });
 
   it('verified_gate_rechecks_physical_objects:verified 之后只把旧 blob 写回成悬空对象(引用 / reflog 摘要都不变)→ 不得 cleaned,回 rewritten,再清后才完成', async () => {
