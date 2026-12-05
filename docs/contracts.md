@@ -7101,6 +7101,16 @@ W9a(判官裁决的纯判定、读端口适配器、`rsi show` 段订正)落地�
 8. **威胁模型**:合作写者都持 `personal/lock`;外部 git 只动 `refs/heads/rsi`、不写状态目录;能以同一 UID 直接改写状态目录的对抗进程**不在保证范围**,只登记残余:删去待办 = 丢一行创建审计(与直接改记录同等能力,不新增)。清除提交与既有转移提交走同一提交底座(`commitPersonal` 在提交时自己读 `old_head`、`update-ref` 带期望旧值):`store.read` 与提交之间被外部 git 改过同一文件的残余与既有转移提交相同,本块不新增、不为它加机制。`clear.ts` 把候选推到 `cleared` 终态时记录不删、待办随记录保留,由之后的结算清除;用户整体销毁状态目录属主动清理。降级到不认识该键的旧二进制:`strictObject` 拒(fail-closed)。
 9. **不在本块**:`claim` 真实现(D2)、`CreationExtra` 真实现(D3)、`appendKeyed(first{region})` 的生产直连(D3)。
 
+#### W0-35 D3c 生产事实端口、MarksStore / `worker-marks.json`、创建审计直连工厂与 near 分层延后(2026-12-05;R21-6.10、W0-28、W0-29、W0-30)
+
+**状态**:D3c 落地的口径。只交**工厂与测试**,不改任何 `assemble-*.ts`、不置真任何能力键(`NEAR_ALGO.frozen` 仍 `false`,`PRODUCTION_CAPABILITY_TABLE` 不变);接线归 D3d。新工厂文件不在任何生产入口闭包里(`d3c-arch.test.ts` 守)。**唯一的生产行为变化**:`legacyKeyedEffects` 缺省 near 来源改为恒 `deferred`,所以 D3d 接线前,未注入 near 的真实装配里含黑名单的批次不再落账(见第 1 条过渡期说明),这是设计稿 §3.3 认可的过渡。无迁移。**已登记的残余(D3d / D3-nf 接线验收时核)**:①延后批次的重放依赖**当前** HEAD 仍含该原子文件且正文哈希一致,HEAD 推进后内容消失则该批持续 `head_absent` / `head_content_mismatch`(不会错写,只是不落);②近似判定先于存储端的同键幂等检查,已落地批次在 near 不可用时会被报 `deferred`(账不受影响);③旧版 `near_fp = []` 已落地的同键批次在 near 就绪后重放是否触发 `key_conflict`,本块未验证;④`MarksStore` 工厂只拒空锁数组,「两把具名锁」由装配保证。
+
+1. **near 分层延后(取代「含黑名单批次 `near_fp = []`」)**:只有含 `blacklist_veto` 的批次才向 `NearFpSource.forVeto(rec)` 取判定(`ready{near}` / `deferred{why}`);缺省来源 `DEFERRING_NEAR_SOURCE` 恒 `deferred`,**绝不以 `[]` 占位**。`deferred` = 整批延后(返回旧枚举 `'deferred'`,账 / 用户否决端口不动),层记录为非待对账、`cause = near_fp_deferred:<why>`;只有墓碑 / 冷却的批次保持显式 `near_fp: []`(与改前逐字节一致)。除丢锁(任何 `RsiLockError`,或 `code = PERSONAL_LOCK_LOST`)原样上抛外,来源的任何失败 = `deferred`。来源返回值跨边界运行时校验(`isValidNearFp`:≤ 64 项、8 位小写十六进制、严格升序去重)。`recoverTerminalEffects` 两遍都经同一适配器,能力就绪后重算并以同键落地;`near_fp = []` 的历史项在匹配时恒只精确(不当近似保护)。**过渡期说明**:冻结前(`frozen = false`)含黑名单的批次一律延后,用户在生产里不会看到黑名单落地(`veto` 命令终态路径退出码 1「否决未落地」,凭据照写;影子候选路径 `effects=deferred`)。修订 W0-28 第 5 条的措辞:「`near_fp` 由适配器写 `[]`」不再成立。
+2. **`MarksStore` / `.state/rsi/worker-marks.json`**:0600、≤ 1 KiB、strict schema(`RsiWorkerMarksSchema`,snake_case),与 `entry-gen.json` 是两个文件。缺失 = `null`;存在但不合规 = 抛 `StoreError('state_invalid')`(绝不当 `null`);写 = 先校验 → 复核全部锁 → 临时文件 → 复核锁 → rename,失败清临时文件;`held` 为空 = 装配错误。
+3. **`UserVetoPort` 唯一调用者 = `effects-adapter.ts`**(`d3c-arch.test.ts` AST 守)。
+4. **创建审计直连**:`appendKeyed` 生产工厂——区域已 `stamped` / `source_committed` 且每行 `at` = 区域 stamp 时走 `first{region}`,否则走 `replay`(`source = entry:<id>:<idem_key>`);缺键 `audit_key_missing`、键冲突 `audit_key_conflict`;无键 `append` 恒抛。
+5. **FactsProvider 生产读适配器**:账读(`store/effects-ledger-reader.ts`)、HEAD 原子文件读(经受限只读 git 端口;不存在 = `null`,其余读失败 = 抛)、污染输入(`missing` / `unreadable` / `invalid` 一律抛);`holdFacts()` 恒两个 `unavailable` 码并记 `triggers_partial`(日志失败不影响判定)。
+
 #### W0 订正的合法 / 错误示例
 
 (各 schema 的带标记示例紧随其后,由 `test/contracts/examples.test.ts` 自动覆盖。)
