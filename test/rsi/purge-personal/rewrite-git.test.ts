@@ -1,0 +1,268 @@
+/**
+ * D3a 真 git:purge 改写私有仓库历史(R0–R7)。被测:`purge-git.ts` / `purge-port.ts` / `commitPersonalRewrite` 全部真实;git 经真子进程。
+ * 判据 a–e(外部可观测):a 新 tip 的树无 F 路径 b 历史任一提交无 F 路径 c 无 F 的 blob d 消息无 F 标记(id / sha)e 旧对象物理已清除。
+ */
+import { describe, expect, it } from 'vitest';
+import { gitRaw, git, makeWorld, slowTests } from '../personal/repo-helpers.js';
+import {
+  BAD_RUN,
+  K,
+  KEEP_RUN,
+  LATE_RUN,
+  SHA_X,
+  X,
+  Y,
+  SHA_Y,
+  commitFiles,
+  drive,
+  objectExists,
+  pathsAtTip,
+  realPort,
+  recordJson,
+  refsOf,
+  seedHistory,
+  step,
+  tipOf,
+  userCommit,
+} from './git-fixture.js';
+
+slowTests();
+
+const allPaths = (w: Parameters<typeof git>[0]): string[] =>
+  git(w, ['log', '--format=', '--name-only', 'refs/heads/rsi']).split('\n').filter((x) => x !== '');
+const allMessages = (w: Parameters<typeof git>[0]): string => git(w, ['log', '--format=%B', 'refs/heads/rsi']);
+
+describe('主路径:改写 + 清理', () => {
+  it('完整驱动 → cleaned;判据 a–e 成立;保留候选与无关文件完好;旧对象物理消失', async () => {
+    const w = await makeWorld('pg-main-');
+    const { c2 } = await seedHistory(w);
+    const oldBlobX = git(w, ['rev-parse', `${c2}:rules/${X}.md`]);
+    const oldTip = tipOf(w);
+    const infos: unknown[] = [];
+    const out = await drive(realPort(w, (i) => infos.push(i)), null);
+    expect(out.stay).toBeNull();
+    expect(out.rec?.state).toBe('cleaned');
+    expect(out.trail).toEqual(['frozen', 'reduced', 'planned_rewrite', 'rewritten', 'verified', 'cleaned']);
+    const tip = tipOf(w);
+    expect(tip).not.toBe(oldTip);
+    // a / b
+    expect(pathsAtTip(w).some((p) => p.includes(X))).toBe(false);
+    expect(allPaths(w).some((p) => p.includes(X))).toBe(false);
+    // d:提交消息里的 F id 已被整条替换
+    expect(allMessages(w)).not.toContain(X);
+    expect(allMessages(w)).toContain('rsi: purge_rewrite redacted');
+    // 保留项
+    expect(pathsAtTip(w)).toEqual(expect.arrayContaining([`lifecycle/${K}.json`, `rules/${K}.md`, 'rules/unrelated.md']));
+    // c / e:blob 与旧提交在 gc 之后不可达且已物理删除
+    expect(objectExists(w, oldBlobX)).toBe(false);
+    expect(objectExists(w, oldTip)).toBe(false);
+    expect(gitRaw(w, ['status', '--porcelain']).stdout).toBe('');
+    expect(refsOf(w)).toBe(`refs/heads/rsi ${tip}`);
+  });
+
+  it('rebuild_tip_identical_across_now_tz_env:改变 TZ / 时钟环境重复重建得同一 target_tip(确定性,作者 / 提交者逐字复制)', async () => {
+    const a = await makeWorld('pg-det-a-');
+    await seedHistory(a);
+    const pa = realPort(a);
+    const fa = await drive(pa, null, [BAD_RUN], 'planned_rewrite');
+    const old = process.env['TZ'];
+    try {
+      process.env['TZ'] = 'Pacific/Kiritimati';
+      const again = await step(pa, fa.rec!.state === 'planned_rewrite' ? { ...fa.rec, state: 'reduced', target_tip: null } as never : null);
+      expect(again.kind).toBe('edge');
+      if (again.kind === 'edge' && again.next.state === 'planned_rewrite') {
+        expect(again.next.target_tip).toBe((fa.rec as { target_tip: string }).target_tip);
+      } else throw new Error('应得 planned_rewrite');
+    } finally {
+      if (old === undefined) delete process.env['TZ'];
+      else process.env['TZ'] = old;
+    }
+  });
+
+  it('作者 / 提交者 / 日期逐字保留:保留提交的身份信息在改写后不变', async () => {
+    const w = await makeWorld('pg-ident-');
+    await seedHistory(w);
+    const before = git(w, ['log', '--format=%an|%ae|%aI|%cn|%ce|%cI|%s', 'refs/heads/rsi']).split('\n');
+    await drive(realPort(w), null);
+    const after = git(w, ['log', '--format=%an|%ae|%aI|%cn|%ce|%cI|%s', 'refs/heads/rsi']).split('\n');
+    // 提交数不变(只重写,不丢提交);身份 / 日期逐项相同;主题只允许被整条替换为固定文案
+    expect(after.length).toBe(before.length);
+    for (let i = 0; i < before.length; i++) {
+      const [b, a] = [before[i]!.split('|'), after[i]!.split('|')];
+      expect(a.slice(0, 6)).toEqual(b.slice(0, 6));
+    }
+  });
+
+  it('无命中的 taint run(F 为空)→ 不改历史:target_tip 与旧 tip 逐字相同,CAS 免做,仍走完到 cleaned', async () => {
+    const w = await makeWorld('pg-empty-');
+    await seedHistory(w);
+    const old = tipOf(w);
+    const out = await drive(realPort(w), null, ['run-nothing']);
+    expect(out.rec?.state).toBe('cleaned');
+    expect(tipOf(w)).toBe(old);
+  });
+
+  it('unknown_provenance:缺 source_proposal 的候选不纳入 F,只作为报告项给观察者', async () => {
+    const w = await makeWorld('pg-unk-');
+    await seedHistory(w);
+    await commitFiles(w, [{ path: `lifecycle/${Y}.json`, content: recordJson(Y, null, SHA_Y) }]);
+    const infos: { provenanceUnknown?: readonly string[] }[] = [];
+    const out = await drive(realPort(w, (i) => infos.push(i)), null);
+    expect(out.rec?.state).toBe('cleaned');
+    expect(infos.flatMap((i) => [...(i.provenanceUnknown ?? [])])).toContain(Y);
+    expect(pathsAtTip(w)).toContain(`lifecycle/${Y}.json`);
+    expect(pathsAtTip(w).some((p) => p.includes(X))).toBe(false);
+  });
+});
+
+describe('前提不满足 → 需人处置类 stay,历史与引用逐字不动', () => {
+  it('extra_refs:有 refs/heads/rsi 以外的引用(标签)→ stay,不删用户引用', async () => {
+    const w = await makeWorld('pg-refs-');
+    await seedHistory(w);
+    git(w, ['tag', 'user-tag', tipOf(w)]);
+    const before = refsOf(w);
+    const out = await drive(realPort(w), null);
+    expect(out.stay?.code).toBe('extra_refs');
+    expect(refsOf(w)).toBe(before);
+  });
+
+  it('history_not_linear:含合并提交 → stay', async () => {
+    const w = await makeWorld('pg-merge-');
+    const { c1 } = await seedHistory(w);
+    const tree = git(w, ['rev-parse', 'refs/heads/rsi^{tree}']);
+    const side = git(w, ['commit-tree', '-p', c1, '-m', 'side', tree]);
+    const merge = git(w, ['commit-tree', '-p', tipOf(w), '-p', side, '-m', 'merge', tree]);
+    git(w, ['update-ref', 'refs/heads/rsi', merge, tipOf(w)]);
+    const before = refsOf(w);
+    const out = await drive(realPort(w), null);
+    expect(out.stay?.code).toBe('history_not_linear');
+    expect(refsOf(w)).toBe(before);
+  });
+
+  it('frozen_set_overflow:F 超上限 → stay frozen_set_too_large,不截断', async () => {
+    const w = await makeWorld('pg-big-');
+    await seedHistory(w);
+    // 1001 个同源候选 > RSI_PURGE_FROZEN_MAX.ids(1000)
+    const files = Array.from({ length: 1001 }, (_, i) => {
+      const id = `ra_${i.toString(16).padStart(12, '0')}`;
+      return { path: `lifecycle/${id}.json`, content: recordJson(id, BAD_RUN, SHA_X) };
+    });
+    await commitFiles(w, files);
+    const out = await drive(realPort(w), null);
+    expect(out.stay?.code).toBe('frozen_set_too_large');
+  });
+
+  it('history_unclassifiable:历史里有无法解析的候选记录 → stay,不猜', async () => {
+    const w = await makeWorld('pg-garbage-');
+    await seedHistory(w);
+    await commitFiles(w, [{ path: `lifecycle/${Y}.json`, content: '{not json' }]);
+    const out = await drive(realPort(w), null);
+    expect(out.stay?.code).toBe('history_unclassifiable');
+  });
+});
+
+describe('E1:规划期间出现新写入', () => {
+  it('manual_commit_before_cas:planned_rewrite 之后别的写者提交了新成员 → 回 frozen(plan_gen+1,frozen 并集),最终新成员也被清除', async () => {
+    const w = await makeWorld('pg-e1-');
+    await seedHistory(w);
+    const port = realPort(w);
+    const planned = await drive(port, null, [BAD_RUN], 'planned_rewrite');
+    expect(planned.rec?.state).toBe('planned_rewrite');
+    // 新的同源候选(来源 run-bad)在规划之后被提交
+    const Z = 'ra_e5e5e5e5e5e5';
+    await commitFiles(w, [{ path: `lifecycle/${Z}.json`, content: recordJson(Z, BAD_RUN, 'f'.repeat(64)) }]);
+    const next = await step(port, planned.rec);
+    expect(next.kind).toBe('edge');
+    if (next.kind !== 'edge' || next.next.state !== 'frozen') throw new Error(`应回 frozen:${JSON.stringify(next)}`);
+    expect(next.next.plan_gen).toBe(2);
+    expect(next.next.frozen.ids).toEqual(expect.arrayContaining([X, Z]));
+    const fin = await drive(port, next.next);
+    expect(fin.rec?.state).toBe('cleaned');
+    expect(pathsAtTip(w).some((p) => p.includes(Z) || p.includes(X))).toBe(false);
+  });
+
+  it('用户在清理前提交了无关内容:被并入后保留(提交不丢),F 路径仍清除', async () => {
+    const w = await makeWorld('pg-user-');
+    await seedHistory(w);
+    const port = realPort(w);
+    const frozenRec = await drive(port, null, [BAD_RUN], 'frozen');
+    userCommit(w, 'rules/mine.md', 'mine\n', 'my own note ünïcode');
+    const fin = await drive(port, frozenRec.rec);
+    expect(fin.rec?.state).toBe('cleaned');
+    expect(pathsAtTip(w)).toContain('rules/mine.md');
+    expect(allMessages(w)).toContain('my own note ünïcode');
+  });
+
+  it('LATE_RUN 与 KEEP_RUN 不在 taint 集合内的候选不被误删', async () => {
+    const w = await makeWorld('pg-keep-');
+    await seedHistory(w);
+    await commitFiles(w, [{ path: `lifecycle/${Y}.json`, content: recordJson(Y, LATE_RUN, SHA_Y) }]);
+    const out = await drive(realPort(w), null, [BAD_RUN]);
+    expect(out.rec?.state).toBe('cleaned');
+    expect(pathsAtTip(w)).toEqual(expect.arrayContaining([`lifecycle/${Y}.json`, `lifecycle/${K}.json`]));
+    void KEEP_RUN;
+  });
+});
+
+describe('E2 / 物理清理', () => {
+  it('rewritten 之后新提交重新引入 F 路径 → 判据失败走 E2:回 frozen(plan_gen+1),再次改写后清除', async () => {
+    const w = await makeWorld('pg-e2-');
+    await seedHistory(w);
+    const port = realPort(w);
+    const rw = await drive(port, null, [BAD_RUN], 'rewritten');
+    expect(rw.rec?.state).toBe('rewritten');
+    await commitFiles(w, [{ path: `rules/${X}.md`, content: 'SECRET-AGAIN\n' }]);
+    const next = await step(port, rw.rec);
+    expect(next.kind).toBe('edge');
+    if (next.kind !== 'edge' || next.next.state !== 'frozen') throw new Error(`应回 frozen:${JSON.stringify(next)}`);
+    expect(next.next.plan_gen).toBe((rw.rec as { plan_gen: number }).plan_gen + 1);
+    const fin = await drive(port, next.next);
+    expect(fin.rec?.state).toBe('cleaned');
+    expect(pathsAtTip(w).some((p) => p.includes(X))).toBe(false);
+  });
+
+  it('diverged_after_rewrite:rewritten 之后 HEAD 被 reset 到旧历史 → stay,不动引用', async () => {
+    const w = await makeWorld('pg-div-');
+    const { c1 } = await seedHistory(w);
+    const port = realPort(w);
+    const rw = await drive(port, null, [BAD_RUN], 'rewritten');
+    git(w, ['update-ref', 'refs/heads/rsi', c1, tipOf(w)]);
+    const before = refsOf(w);
+    const out = await step(port, rw.rec);
+    expect(out).toMatchObject({ kind: 'stay', code: 'diverged_after_rewrite' });
+    expect(refsOf(w)).toBe(before);
+  });
+
+  it('verified 之后快照变化(新增 reflog / 引用)→ 回 rewritten(旧证明失效),再次验证后 cleaned', async () => {
+    const w = await makeWorld('pg-snap-');
+    await seedHistory(w);
+    const port = realPort(w);
+    const v = await drive(port, null, [BAD_RUN], 'verified');
+    expect(v.rec?.state).toBe('verified');
+    await commitFiles(w, [{ path: 'rules/after.md', content: 'after\n' }]);
+    const r = await step(port, v.rec);
+    expect(r.kind).toBe('edge');
+    if (r.kind === 'edge') expect(r.next.state).toBe('rewritten');
+    const fin = await drive(port, (r as { next: never }).next);
+    expect(fin.rec?.state).toBe('cleaned');
+  });
+});
+
+describe('终态与不存在', () => {
+  it('终态记录幂等回显;仓库不存在(CAS 之前)→ absent', async () => {
+    const w = await makeWorld('pg-term-');
+    const port = realPort(w);
+    const r = await step(port, null);
+    expect(r).toMatchObject({ kind: 'edge', next: { state: 'absent' } });
+    if (r.kind !== 'edge') return;
+    expect(await step(port, r.next)).toEqual({ kind: 'edge', next: r.next });
+  });
+
+  it('SHA_X 只作为内容摘要出现于记录;消息里含 content_sha256 的提交整条被替换(判据 d 的 sha 分支)', async () => {
+    const w = await makeWorld('pg-sha-');
+    await seedHistory(w);
+    await commitFiles(w, [{ path: 'rules/note.md', content: 'n\n' }], { message: `note ${SHA_X}` });
+    await drive(realPort(w), null);
+    expect(allMessages(w)).not.toContain(SHA_X);
+  });
+});

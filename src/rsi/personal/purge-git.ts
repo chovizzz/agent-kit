@@ -18,7 +18,7 @@ export { PersonalGitError };
 
 /** 历史不满足改写前提;`code` 即 `PurgeStayCode`(需人处置类)的子集 */
 export class PurgeHistoryError extends Error {
-  readonly name = 'PurgeHistoryError';
+  override readonly name = 'PurgeHistoryError';
   constructor(
     readonly code:
       | 'extra_refs'

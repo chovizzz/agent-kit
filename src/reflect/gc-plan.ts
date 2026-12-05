@@ -10,7 +10,9 @@
  *      就意味着:没有暂存提案(也就没有 judge 状态、没有尚未 apply 的提案)、不占任何提案编号;
  *   3. `report.json` 通过 `ReflectRunReportSchema`,`run_id` 与目录名一致,`staged` 为空;
  *   4. 过期:`run_id` 里的 UTC 时间戳(`run-YYYYMMDDTHHMMSSZ-…`)距今 ≥ 保留期(固定 30 天);时间戳解析不了或晚于现在 → 保留;
- *   5. 无引用:仓库 `proposals/*.yaml` 的文本、`lifecycle/**` 的文件名与文本都不含该 run_id。
+ *   5. 无引用:仓库 `proposals/*.yaml` 的文本、`lifecycle/**` 的文件名与文本,以及**私有仓库**(`<HOME>/.local/share/agent-kit/personal/lifecycle/`)
+ *      权威记录的文件名与文本(含 `source_proposal.run_id`;D3a,owner 2026-12-04 定)都不含该 run_id。私有仓库目录不存在(ENOENT)= 无此来源;
+ *      其它任何读失败(符号链接、非常规条目、权限等)→ `GC_REFERENCE_SCAN_FAILED`,整体不删。只读(`read-fs`),不 import `safe-fs`。
  *
  * 已用编号的保全:`loadUsedProposalIds` 只从 `proposals/` 目录(仓库与各 run)取编号。候选 run 按条件 2 不含 `proposals/`,
  * 所以删除它们**不可能**释放任何编号;含 `proposals/` 的 run(无论是否过期)一律保留。因此不需要墓碑/高水位记录。
@@ -21,6 +23,7 @@ import { RunIdSchema } from '../contracts/common.js';
 import { ReflectRunReportSchema } from '../contracts/reflect.js';
 import type { IoContext } from '../io/paths.js';
 import { lstat, readDir, readText } from '../io/read-fs.js';
+import { PERSONAL_REPO_REL } from '../rsi/personal/home-paths.js';
 
 /** 保留期(天),固定值;契约 §17.7。 */
 export const REFLECT_GC_RETENTION_DAYS = 30;
@@ -120,6 +123,12 @@ async function referenceCorpus(io: IoContext): Promise<string[]> {
   try {
     await walk(path.join(io.repoRoot, 'proposals'), 0);
     await walk(path.join(io.repoRoot, 'lifecycle'), 0);
+    // 私有仓库的权威记录(只读):HOME 非绝对路径 = 无法确定位置 → 失败(不静默当作没有)
+    const home = io.hostEnv['HOME'];
+    if (typeof home !== 'string' || !path.isAbsolute(home)) {
+      return scanFail('HOME 无法确定');
+    }
+    await walk(path.join(home, ...PERSONAL_REPO_REL.split('/'), 'lifecycle'), 0);
   } catch (e) {
     if (e instanceof ReflectGcError) throw e;
     throw new ReflectGcError('GC_REFERENCE_SCAN_FAILED', '读取引用来源失败');
