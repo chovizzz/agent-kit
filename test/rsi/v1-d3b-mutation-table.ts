@@ -51,6 +51,7 @@ const AW = 'src/rsi/assemble-worker.ts';
 const AWR = 'src/rsi/assemble-write.ts';
 const CAPS = 'src/contracts/rsi-phase-caps.ts';
 const T_TIGHT = 'rsi/d3b/git-dir-tight.test.ts';
+const T_FD = 'io/home-fs-d3b-fd.test.ts';
 const T_WIRED = 'rsi/d3b/gitpath-wired.test.ts';
 const T_CAPS = 'rsi/stage/c1b-assemble.test.ts';
 const T_GATE = 'rsi/store/b1b-gate.test.ts';
@@ -187,7 +188,7 @@ export const V1_D3B_MUTATIONS: readonly V1D3BMutation[] = [
       ),
       swap(HF, "    if (fst.uid !== uid) return { result: 'skipped_foreign_owner' };\n", ''),
     ],
-    tests: [T_TIGHT],
+    tests: [T_TIGHT, T_FD],
     expectRed: ['foreign_owned_git_dir_not_touched', 'git_dir_mode 与读侧只读', 'fd 复核时序分支'],
     mustKill: ['foreign_owned_git_dir_not_touched'],
   },
@@ -201,7 +202,7 @@ export const V1_D3B_MUTATIONS: readonly V1D3BMutation[] = [
         "    'tightenPersonalGitDir',\n    true,\n",
       ),
     ],
-    tests: [T_TIGHT],
+    tests: [T_TIGHT, T_FD],
     expectRed: [
       'already_tight_git_dir_is_not_written',
       'wide_git_dir_chmod_is_audited_once',
@@ -226,7 +227,7 @@ export const V1_D3B_MUTATIONS: readonly V1D3BMutation[] = [
         "  if (!apply) return { result: 'tightened', applied: false, from: mode };\n  if (!auditFirst) audit(ctx, op, rel);\n",
       ),
     ],
-    tests: [T_TIGHT],
+    tests: [T_TIGHT, T_FD],
     expectRed: ['unopenable_wide_git_dir_is_not_audited', '收紧点③', 'fd 复核时序分支'],
     mustKill: ['unopenable_wide_git_dir_is_not_audited'],
   },
@@ -241,7 +242,7 @@ export const V1_D3B_MUTATIONS: readonly V1D3BMutation[] = [
         '',
       ),
     ],
-    tests: [T_TIGHT],
+    tests: [T_FD],
     expectRed: ['fd_identity_mismatch_rejects', 'fd_dev_mismatch_rejects', 'fd 复核时序分支'],
     mustKill: ['fd_identity_mismatch_rejects', 'fd_dev_mismatch_rejects'],
   },
@@ -249,7 +250,7 @@ export const V1_D3B_MUTATIONS: readonly V1D3BMutation[] = [
     id: 'fd_ino_compare_dropped',
     clause: 'W0-34 第 1 条:fd 身份比较含 ino(只删 ino 一半)',
     edits: [swap(HF, 'fst.ino !== st.ino || ', '')],
-    tests: [T_TIGHT],
+    tests: [T_FD],
     expectRed: ['fd_identity_mismatch_rejects', 'fd 复核时序分支'],
     mustKill: ['fd_identity_mismatch_rejects'],
   },
@@ -257,7 +258,7 @@ export const V1_D3B_MUTATIONS: readonly V1D3BMutation[] = [
     id: 'fd_dev_compare_dropped',
     clause: 'W0-34 第 1 条:fd 身份比较含 dev(只删 dev 一半)',
     edits: [swap(HF, ' || fst.dev !== st.dev', '')],
-    tests: [T_TIGHT],
+    tests: [T_FD],
     expectRed: ['fd_dev_mismatch_rejects', 'fd 复核时序分支'],
     mustKill: ['fd_dev_mismatch_rejects'],
   },
@@ -265,7 +266,7 @@ export const V1_D3B_MUTATIONS: readonly V1D3BMutation[] = [
     id: 'fd_owner_check_dropped',
     clause: 'W0-34 第 1 条:fd 属主不是当前 uid(路径检查已通过)→ 不改、零审计;只删 fd 这一道',
     edits: [swap(HF, "    if (fst.uid !== uid) return { result: 'skipped_foreign_owner' };\n", '')],
-    tests: [T_TIGHT],
+    tests: [T_FD],
     expectRed: ['fd_owner_mismatch_rejects', 'fd 复核时序分支'],
     mustKill: ['fd_owner_mismatch_rejects'],
   },
@@ -273,7 +274,7 @@ export const V1_D3B_MUTATIONS: readonly V1D3BMutation[] = [
     id: 'fd_recheck_mode_dropped',
     clause: 'W0-34 第 1 条:两次取样之间已被收窄 → 以 fd 为准不再 chmod、零审计',
     edits: [swap(HF, "    if ((now & 0o077) === 0) return { result: 'ok' };\n", '')],
-    tests: [T_TIGHT],
+    tests: [T_FD],
     expectRed: ['fd_recheck_already_narrow_is_ok_untouched', 'fd 复核时序分支'],
     mustKill: ['fd_recheck_already_narrow_is_ok_untouched'],
   },
@@ -293,7 +294,7 @@ export const V1_D3B_MUTATIONS: readonly V1D3BMutation[] = [
         '    if (testSeam?.onOpened !== undefined) await testSeam.onOpened(fh);\n    if (!auditFirst) audit(ctx, op, rel);\n',
       ),
     ],
-    tests: [T_TIGHT],
+    tests: [T_FD],
     expectRed: [
       'fd_identity_mismatch_rejects',
       'fd_dev_mismatch_rejects',
