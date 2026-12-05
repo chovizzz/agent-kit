@@ -7,7 +7,12 @@ import { describe, expect, it } from 'vitest';
 import { makeNearFpProducer } from '../../../src/rsi/personal/fp/near-algo.js';
 import { makeNearFpCapabilitySource } from '../../../src/rsi/personal/fp/near-capability.js';
 import { makeNearFpSource } from '../../../src/rsi/personal/fp/near-source.js';
-import { DEFERRING_NEAR_SOURCE, isValidNearFp } from '../../../src/rsi/personal/near-port.js';
+import { RsiLockError } from '../../../src/rsi/lock-error.js';
+import {
+  copyNearFp,
+  DEFERRING_NEAR_SOURCE,
+  isValidNearFp,
+} from '../../../src/rsi/personal/near-port.js';
 import { TEST_KEY } from '../d1a/d1a-fixture.js';
 import { fakeNear, makeNearWorld, realNear, runNearSourceContract } from './near-fixture.js';
 
@@ -100,5 +105,78 @@ describe('NearFpSource 专属用例', () => {
     expect(isValidNearFp('00000001')).toBe(false);
     expect(isValidNearFp(null)).toBe(false);
     expect(isValidNearFp([1])).toBe(false);
+  });
+  describe('producer 输出的读取 / 复制也在保护范围内(验收评审中 1)', () => {
+    const withOutput = (out: () => readonly string[]) => {
+      const nw = makeNearWorld();
+      const good = makeNearFpProducer(TEST_KEY);
+      const src = makeNearFpSource({
+        capability: makeNearFpCapabilitySource({
+          producer: good,
+          fpKey: {
+            read: async () => ({ kind: 'ok', key: Uint8Array.from(TEST_KEY) }),
+            ensure: async () => 'exists',
+          },
+          algo: { version: 'rsi-near-v1', frozen: true, threshold: 0.5 },
+        }),
+        producer: { compute: out },
+        headAtoms: { read: async () => nw.w.headText },
+      });
+      return { nw, src };
+    };
+    const throwingElement = (e: unknown): readonly string[] =>
+      new Proxy(['00000001'], {
+        get(t, k, r) {
+          if (k === '0') throw e;
+          return Reflect.get(t, k, r) as unknown;
+        },
+      });
+
+    it('读元素抛普通错误 → deferred(producer_invalid),forVeto 不抛', async () => {
+      const { nw, src } = withOutput(() => throwingElement(new Error('elem boom')));
+      expect(await src.forVeto(nw.rec)).toEqual({ kind: 'deferred', why: 'producer_invalid' });
+    });
+
+    it('读元素抛丢锁 → 原样抛(不吞成 deferred)', async () => {
+      const lock = new RsiLockError('lock_lost');
+      const { nw, src } = withOutput(() => throwingElement(lock));
+      await expect(src.forVeto(nw.rec)).rejects.toBe(lock);
+    });
+
+    it('自定义数组迭代器无效:交付的是按索引读到的副本(迭代器给空 / 别的内容也不影响),且是普通数组', async () => {
+      const arr = ['00000001', '00000002'];
+      Object.defineProperty(arr, Symbol.iterator, { value: () => [][Symbol.iterator]() });
+      const { nw, src } = withOutput(() => arr);
+      const v = await src.forVeto(nw.rec);
+      expect(v).toEqual({ kind: 'ready', near: ['00000001', '00000002'] });
+      if (v.kind === 'ready') expect(Object.getPrototypeOf(v.near)).toBe(Array.prototype);
+    });
+
+    it('copyNearFp:length 只读一次;超界(含伪造巨大 length)不按其循环;非数组 / 形状不对 = null', () => {
+      let lenReads = 0;
+      const arr = new Proxy(['00000001'], {
+        get(t, k, r) {
+          if (k === 'length') {
+            lenReads++;
+            return lenReads === 1 ? 1 : 0;
+          }
+          return Reflect.get(t, k, r) as unknown;
+        },
+      });
+      expect(copyNearFp(arr)).toEqual(['00000001']);
+      expect(lenReads).toBe(1);
+      let elementReads = 0;
+      const huge = new Proxy([] as string[], {
+        get: (t, k, r) => {
+          if (k === 'length') return 100_000;
+          elementReads++;
+          return Reflect.get(t, k, r) as unknown;
+        },
+      });
+      expect(copyNearFp(huge)).toBeNull();
+      expect(elementReads).toBe(0); // 超界即拒,不按对方给的长度去循环读
+      expect(copyNearFp('00000001')).toBeNull();
+      expect(copyNearFp(['00000002', '00000001'])).toBeNull();
+    });
   });
 });

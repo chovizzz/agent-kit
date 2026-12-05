@@ -37,7 +37,7 @@ import {
   DEFERRING_NEAR_SOURCE,
   NEAR_DEFER_WHYS,
   isLockLoss,
-  isValidNearFp,
+  copyNearFp,
   type NearDeferWhy,
   type NearFpSource,
 } from './near-port.js';
@@ -126,7 +126,7 @@ export function legacyKeyedEffects(d: LegacyAdapterDeps): KeyedEffectSink {
 
   /**
    * 含 `blacklist_veto` 的批次才问 `near`;`near` 的一切失败(抛错 / 畸形返回)都是 `deferred`(丢锁除外,原样抛):凭据写不得被它连带阻塞。
-   * 返回值已运行时校验(跨信任边界):`ready` 的 `near` 必须过 {@link isValidNearFp}。
+   * 返回值已运行时校验(跨信任边界):`ready` 的 `near` 必须过 {@link copyNearFp}(一次读取、按索引拷贝、校验副本)。
    */
   const nearFor = async (
     rec: PersonalLifecycleRecord,
@@ -140,10 +140,16 @@ export function legacyKeyedEffects(d: LegacyAdapterDeps): KeyedEffectSink {
         why?: unknown;
       } | null;
       if (o !== null && typeof o === 'object') {
-        if (o.kind === 'ready' && isValidNearFp(o.near))
-          return { kind: 'ready', near: [...o.near] };
-        if (o.kind === 'deferred' && (NEAR_DEFER_WHYS as readonly unknown[]).includes(o.why)) {
-          return { kind: 'deferred', why: o.why as NearDeferWhy };
+        // 每个属性只读一次(getter 交替返回不同值也骗不过);near 按索引拷成有界普通数组,校验的就是交付的那份
+        const kind = o.kind;
+        if (kind === 'ready') {
+          const near = copyNearFp(o.near);
+          if (near !== null) return { kind: 'ready', near };
+        } else if (kind === 'deferred') {
+          const why = o.why;
+          if ((NEAR_DEFER_WHYS as readonly unknown[]).includes(why)) {
+            return { kind: 'deferred', why: why as NearDeferWhy };
+          }
         }
       }
     } catch (e) {

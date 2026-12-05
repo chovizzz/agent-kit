@@ -339,4 +339,95 @@ describe('来源返回对象的读取也在保护范围内', () => {
     });
     await expect(b.applyOnce(`terminal:${ID}:${SHA}`, [BL])).rejects.toBe(lock);
   });
+  it('near_read_once_delivered_is_validated:getter 交替返回(首次合法、二次 []);自定义迭代器;读元素抛错——交付给账端的恰是校验过的副本或 deferred', async () => {
+    // 交替 getter:第 1 次读 near 给合法草图,之后给 []。适配器只读一次 → 落账的 near_fp 是合法草图,绝不是 []
+    {
+      const f = setup();
+      let reads = 0;
+      const verdict = {
+        kind: 'ready',
+        get near(): readonly string[] {
+          reads++;
+          return reads === 1 ? [...NEAR] : [];
+        },
+      };
+      const a = legacyKeyedEffects({
+        sink: f.sink,
+        store: f.store,
+        recorder: f.recorder,
+        near: { forVeto: async () => verdict as unknown as NearVerdict },
+      });
+      expect(await a.applyOnce(`terminal:${ID}:${SHA}`, [BL])).toBe('applied');
+      expect(reads).toBe(1);
+      expect((f.calls[0]?.meta as { near_fp?: unknown }).near_fp).toEqual([...NEAR]);
+    }
+    // why 同理:交替 getter 的 why 只读一次
+    {
+      const f = setup();
+      let reads = 0;
+      const verdict = {
+        kind: 'deferred',
+        get why(): string {
+          reads++;
+          return reads === 1 ? 'head_absent' : 'not_a_why';
+        },
+      };
+      const a = legacyKeyedEffects({
+        sink: f.sink,
+        store: f.store,
+        recorder: f.recorder,
+        near: { forVeto: async () => verdict as unknown as NearVerdict },
+      });
+      expect(await a.applyOnce(`terminal:${ID}:${SHA}`, [BL])).toBe('deferred');
+      expect(reads).toBe(1);
+      expect(f.recorder.records[0]?.cause).toBe('near_fp_deferred:head_absent');
+    }
+    // 自定义迭代器(展开会给 [])无效:交付的是按索引读到的内容
+    {
+      const f = setup();
+      const near = [...NEAR];
+      Object.defineProperty(near, Symbol.iterator, { value: () => [][Symbol.iterator]() });
+      const a = legacyKeyedEffects({
+        sink: f.sink,
+        store: f.store,
+        recorder: f.recorder,
+        near: f.near({ kind: 'ready', near }),
+      });
+      expect(await a.applyOnce(`terminal:${ID}:${SHA}`, [BL])).toBe('applied');
+      expect((f.calls[0]?.meta as { near_fp?: unknown }).near_fp).toEqual([...NEAR]);
+    }
+    // 读元素抛普通错误 → deferred(source_threw),凭据写不被连带;抛丢锁 → 原样上抛
+    {
+      const f = setup();
+      const bad = new Proxy([...NEAR], {
+        get(t, k, r) {
+          if (k === '1') throw new Error('elem boom');
+          return Reflect.get(t, k, r) as unknown;
+        },
+      });
+      const a = legacyKeyedEffects({
+        sink: f.sink,
+        store: f.store,
+        recorder: f.recorder,
+        near: f.near({ kind: 'ready', near: bad }),
+      });
+      expect(await a.applyOnce(`terminal:${ID}:${SHA}`, [BL])).toBe('deferred');
+      expect(f.recorder.records[0]?.cause).toBe('near_fp_deferred:source_threw');
+      expect(f.calls).toEqual([]);
+      const lock = new RsiLockError('lock_lost');
+      const lockArr = new Proxy([...NEAR], {
+        get(t, k, r) {
+          if (k === '0') throw lock;
+          return Reflect.get(t, k, r) as unknown;
+        },
+      });
+      const b = legacyKeyedEffects({
+        sink: f.sink,
+        store: f.store,
+        recorder: f.recorder,
+        near: f.near({ kind: 'ready', near: lockArr }),
+      });
+      await expect(b.applyOnce(`terminal:${ID}:${SHA}`, [BL])).rejects.toBe(lock);
+    }
+  });
 });

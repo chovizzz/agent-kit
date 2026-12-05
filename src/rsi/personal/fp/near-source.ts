@@ -13,7 +13,7 @@ import type { HeadAtomReader } from '../facts/facts-ports.js';
 import { parseHead } from '../facts/facts-pure.js';
 import {
   isLockLoss,
-  isValidNearFp,
+  copyNearFp,
   type NearDeferWhy,
   type NearFpSource,
   type NearVerdict,
@@ -61,15 +61,21 @@ export function makeNearFpSource(d: NearFpSourceDeps): NearFpSource {
       const head = relPath === undefined ? null : parseHead(text, relPath);
       if (head === null) return defer('head_unparseable');
       if (head.sha256 !== rec.content_sha256) return defer('head_content_mismatch');
-      let near: readonly string[];
+      let raw: readonly string[];
       try {
-        near = d.producer.compute(head.body);
+        raw = d.producer.compute(head.body);
       } catch (e) {
         if (isLockLoss(e)) throw e;
         return defer('producer_failed');
       }
-      if (!isValidNearFp(near)) return defer('producer_invalid');
-      return { kind: 'ready', near: [...near] };
+      // 输出的校验与复制也在保护范围内:读 length / 元素抛普通错误 = `deferred`(丢锁原样抛),不让端口契约被工厂自己破坏
+      try {
+        const near = copyNearFp(raw);
+        return near === null ? defer('producer_invalid') : { kind: 'ready', near };
+      } catch (e) {
+        if (isLockLoss(e)) throw e;
+        return defer('producer_invalid');
+      }
     },
   };
 }

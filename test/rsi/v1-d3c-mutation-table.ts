@@ -5,8 +5,8 @@
  * `expectRed` 是杀手测试名里的字面子串:先列专属用例名,再列所在测试文件的 describe 前缀(同一源文件的改动会连带变红同文件里的其它用例;`describe.each` 的标题用 `Xxx(` 这样的前缀,
  * 因为 `%s` 替换后的整串不是源码字面量)。结果由主代理执行变异后回填 `V1_D3C_RESULTS`(D3c 实装块不执行变异,故留空)。变异 id 用短的下划线词。锚点是 prettier 之后的文本。
  *
- * 不在本表的点(如实记录):①`creation-audit-sink.ts` 里 `stampOf` 的状态检查(`stamped` / `source_committed`)与随后的 `stampFirst(noClock)` 异常捕获是纵深的两道,去掉前者行为等价(后者在
- * `open` 状态抛 `stamp_mismatch` 被吞成 null),不设变异;②`effects-adapter.ts` 里 `veto_without_candidate_refused` 的读记录失败分支沿用 B2 变异表的 `meta_missing_swallowed`;
+ * 不在本表的点(如实记录):①`d3c-arch.test.ts` 的 `vetoCalls` 扫描形态(属性 / 元素访问 / 解构)是**测试自身**的逻辑,守卫靠同文件里每种形态的阳性对照,不对测试文件做变异;
+ * ②`effects-adapter.ts` 里 `veto_without_candidate_refused` 的读记录失败分支沿用 B2 变异表的 `meta_missing_swallowed`;
  * ③装配层(三处接线归 D3d)没有单测级变异,由 `d3c-arch.test.ts` 的惰性门与 `veto-near-deferred.test.ts`(未包装真装配)守住。
  */
 export interface Edit {
@@ -173,8 +173,8 @@ export const V1_D3C_MUTATIONS: readonly V1D3CMutation[] = [
     edits: [
       swap(
         'src/rsi/personal/effects-adapter.ts',
-        "if (o.kind === 'ready' && isValidNearFp(o.near))",
-        "if (o.kind === 'ready' && true)",
+        "if (near !== null) return { kind: 'ready', near };",
+        "return { kind: 'ready', near: near ?? [] };",
       ),
     ],
     tests: ['rsi/d3c/effects-adapter-near.test.ts'],
@@ -254,8 +254,8 @@ export const V1_D3C_MUTATIONS: readonly V1D3CMutation[] = [
     edits: [
       swap(
         'src/rsi/personal/fp/near-source.ts',
-        "if (!isValidNearFp(near)) return defer('producer_invalid');",
-        'void near;',
+        "return near === null ? defer('producer_invalid') : { kind: 'ready', near };",
+        "return { kind: 'ready', near: near ?? [] };",
       ),
     ],
     tests: ['rsi/d3c/near-source.test.ts'],
@@ -892,8 +892,8 @@ export const V1_D3C_MUTATIONS: readonly V1D3CMutation[] = [
     edits: [
       swap(
         'src/rsi/personal/effects-adapter.ts',
-        '(NEAR_DEFER_WHYS as readonly unknown[]).includes(o.why)',
-        "typeof o.why === 'string'",
+        '(NEAR_DEFER_WHYS as readonly unknown[]).includes(why)',
+        "typeof why === 'string'",
       ),
     ],
     tests: ['rsi/d3c/effects-adapter-near.test.ts'],
@@ -914,554 +914,172 @@ export const V1_D3C_MUTATIONS: readonly V1D3CMutation[] = [
     expectRed: ['near_throws_defers_not_rejects', '来源返回对象的读取也在保护范围内'],
     mustKill: ['来源返回对象的读取也在保护范围内'],
   },
+  {
+    id: 'near_value_reread_after_check',
+    clause:
+      '验收评审中 1:校验的就是交付的那份副本(near 只读一次、按索引拷贝;交替 getter / 自定义迭代器骗不过)',
+    edits: [
+      swap(
+        'src/rsi/personal/effects-adapter.ts',
+        'const near = copyNearFp(o.near);',
+        'const near = copyNearFp(o.near) === null ? null : [...(o.near as string[])];',
+      ),
+    ],
+    tests: ['rsi/d3c/effects-adapter-near.test.ts'],
+    expectRed: ['near_read_once_delivered_is_validated', '来源返回对象的读取也在保护范围内'],
+    mustKill: ['near_read_once_delivered_is_validated'],
+  },
+  {
+    id: 'verdict_why_reread',
+    clause: '验收评审中 1:deferred 的 why 只读一次,校验的就是落层记录的那个值',
+    edits: [
+      swap(
+        'src/rsi/personal/effects-adapter.ts',
+        "return { kind: 'deferred', why: why as NearDeferWhy };",
+        "return { kind: 'deferred', why: o.why as NearDeferWhy };",
+      ),
+    ],
+    tests: ['rsi/d3c/effects-adapter-near.test.ts'],
+    expectRed: ['near_read_once_delivered_is_validated', '来源返回对象的读取也在保护范围内'],
+    mustKill: ['near_read_once_delivered_is_validated'],
+  },
+  {
+    id: 'near_source_copy_outside_try',
+    clause:
+      '验收评审中 1:工厂对 producer 输出的校验与复制在 try 内(读元素抛普通错误 = deferred,不让端口契约被工厂自己破坏)',
+    edits: [
+      swap(
+        'src/rsi/personal/fp/near-source.ts',
+        `      try {
+        const near = copyNearFp(raw);
+        return near === null ? defer('producer_invalid') : { kind: 'ready', near };
+      } catch (e) {
+        if (isLockLoss(e)) throw e;
+        return defer('producer_invalid');
+      }`,
+        `      const near = copyNearFp(raw);
+      return near === null ? defer('producer_invalid') : { kind: 'ready', near };`,
+      ),
+    ],
+    tests: ['rsi/d3c/near-source.test.ts'],
+    expectRed: ['producer 输出的读取 / 复制也在保护范围内', 'NearFpSource 专属用例'],
+    mustKill: ['读元素抛普通错误 → deferred(producer_invalid)'],
+  },
+  {
+    id: 'near_source_copy_swallows_lock_loss',
+    clause: '验收评审中 1:输出复制阶段的丢锁原样抛,不吞成 deferred',
+    edits: [
+      swap(
+        'src/rsi/personal/fp/near-source.ts',
+        `      } catch (e) {
+        if (isLockLoss(e)) throw e;
+        return defer('producer_invalid');
+      }`,
+        `      } catch {
+        return defer('producer_invalid');
+      }`,
+      ),
+    ],
+    tests: ['rsi/d3c/near-source.test.ts'],
+    expectRed: ['producer 输出的读取 / 复制也在保护范围内', 'NearFpSource 专属用例'],
+    mustKill: ['读元素抛丢锁 → 原样抛'],
+  },
+  {
+    id: 'copy_near_length_reread',
+    clause: '验收评审中 1:copyNearFp 的 length 只读一次',
+    edits: [
+      swap(
+        'src/rsi/personal/near-port.ts',
+        'for (let i = 0; i < len; i++) out.push(raw[i]);',
+        'for (let i = 0; i < raw.length; i++) out.push(raw[i]);',
+      ),
+    ],
+    tests: ['rsi/d3c/near-source.test.ts'],
+    expectRed: ['copyNearFp:length 只读一次', 'producer 输出的读取 / 复制也在保护范围内'],
+    mustKill: ['copyNearFp:length 只读一次'],
+  },
+  {
+    id: 'copy_near_length_unbounded',
+    clause: '验收评审中 1:超界(> 64)长度即拒,不按对方给的长度循环读元素',
+    edits: [swap('src/rsi/personal/near-port.ts', 'len < 0 || len > 64', 'len < 0')],
+    tests: ['rsi/d3c/near-source.test.ts'],
+    expectRed: ['copyNearFp:length 只读一次', 'producer 输出的读取 / 复制也在保护范围内'],
+    mustKill: ['copyNearFp:length 只读一次'],
+  },
+  {
+    id: 'copy_near_delivers_spread',
+    clause: '验收评审中 1:交付的是按索引读到并已校验的副本,不是对原对象的展开(自定义迭代器无效)',
+    edits: [
+      swap(
+        'src/rsi/personal/near-port.ts',
+        'return isValidNearFp(out) ? [...out] : null;',
+        'return isValidNearFp(out) ? [...(raw as string[])] : null;',
+      ),
+    ],
+    tests: ['rsi/d3c/near-source.test.ts', 'rsi/d3c/effects-adapter-near.test.ts'],
+    expectRed: [
+      '自定义数组迭代器无效',
+      'producer 输出的读取 / 复制也在保护范围内',
+      'near_read_once_delivered_is_validated',
+      '来源返回对象的读取也在保护范围内',
+    ],
+    mustKill: ['自定义数组迭代器无效', 'near_read_once_delivered_is_validated'],
+  },
+  {
+    id: 'creation_audit_stamp_error_swallowed',
+    clause: '验收评审中 2:已 stamp / source_committed 区域的取戳失败原样传播,不降级为 replay',
+    edits: [
+      swap(
+        'src/rsi/store/creation-audit-sink.ts',
+        'return { region, at: region.stampFirst(noClock) };',
+        `try {
+      return { region, at: region.stampFirst(noClock) };
+    } catch {
+      return null;
+    }`,
+      ),
+    ],
+    tests: ['rsi/d3c/creation-audit-sink.test.ts'],
+    expectRed: ['creation_audit_stamp_error_propagates_', '已 stamp 区域的取戳失败原样传播'],
+    mustKill: ['creation_audit_stamp_error_propagates_'],
+  },
+  {
+    id: 'creation_audit_state_check_dropped',
+    clause:
+      '验收评审中 2:未 stamp 的区域不调 stampFirst(走 replay);状态检查是承重的(取戳错误不再被吞)',
+    edits: [
+      swap(
+        'src/rsi/store/creation-audit-sink.ts',
+        "if (region.state !== 'stamped' && region.state !== 'source_committed') return null;",
+        'void 0;',
+      ),
+    ],
+    tests: ['rsi/d3c/creation-audit-sink.test.ts'],
+    expectRed: [
+      '对照:区域状态为 open(未 stamp)仍走 replay,不调 stampFirst',
+      '已 stamp 区域的取戳失败原样传播',
+      '创建审计直连(',
+    ],
+    mustKill: ['对照:区域状态为 open(未 stamp)仍走 replay,不调 stampFirst'],
+  },
+  {
+    id: 'veto_revocation_write_skipped',
+    clause: '验收评审低 1:near 延后不连带阻塞撤销凭据:凭据照写(候选 ID + 内容哈希)',
+    edits: [
+      swap(
+        'src/rsi/personal/rollback.ts',
+        'await d.revoker.write({',
+        'await (async (_x: unknown) => undefined)({',
+      ),
+    ],
+    tests: ['rsi/d3c/veto-near-deferred.test.ts'],
+    expectRed: [
+      'veto_command_near_deferred_still_writes_revocation_credential',
+      '缺省 near 来源下的 veto 命令',
+    ],
+    mustKill: ['veto_command_near_deferred_still_writes_revocation_credential'],
+  },
 ];
 
 /** 变异整表执行后由主代理回填(本块不执行变异) */
-export const V1_D3C_RESULTS: readonly V1D3CResult[] = [
-  {
-    id: 'meta_near_fp_empty_hardcode',
-    failed: 4,
-    skipped: 0,
-    killedBy: [
-      '缺省 near 来源 = 一律 deferred,绝不回落 [] 对照:给 ready 的来源后同一批次落地,meta.near_fp = 来源给的值(非 [] 占位),经 sink / userVeto 各一次',
-      '终态批次(terminal:)——能力未就绪延后,就绪后同键落地 freeze_after_draft:冻结(测试缝)后再恢复 → 同键落地,黑名单项带真 near_fp(非 [],= 手写草图),墓碑同批;再恢复一次 already,无 key_conflict',
-      '终态批次(terminal:)——能力未就绪延后,就绪后同键落地 near_fp_unreadable_defers_not_empty:能力就绪但 fp.key 读不到 → 仍 deferred,账里没有任何 []-占位项',
-      '第二遍(E1):rolling_back ∧ vetoed 的候选 algo_unfrozen_veto_revokes_but_defers_near_effects:第二遍 deferred,账零写入;冻结后补落带 near_fp 的黑名单项',
-    ],
-    restored: true,
-  },
-  {
-    id: 'default_near_source_ready_empty',
-    failed: 1,
-    skipped: 0,
-    killedBy: [
-      '缺省 near 来源 = 一律 deferred,绝不回落 [] legacy_adapter_default_near_source_defers_never_empty:缺省(不给 near)→ 含黑名单的 terminal: / veto: 批次 deferred,sink / userVeto 零调用',
-    ],
-    restored: true,
-  },
-  {
-    id: 'deferred_still_written',
-    failed: 17,
-    skipped: 0,
-    killedBy: [
-      '缺省 near 来源 = 一律 deferred,绝不回落 [] legacy_adapter_default_near_source_defers_never_empty:缺省(不给 near)→ 含黑名单的 terminal: / veto: 批次 deferred,sink / userVeto 零调用',
-      '只有含 blacklist_veto 的批次才问 near 含黑名单的批次整批延后:同批的墓碑 / 冷却不单独落(sink 零调用)',
-      'near 的错误面:除丢锁外一律 deferred(凭据写不被连带阻塞) near_throws_defers_not_rejects:来源抛普通错误 → deferred,不抛',
-      'near 的错误面:除丢锁外一律 deferred(凭据写不被连带阻塞) 来源返回畸形(ready 但 near 含非法字符)→ deferred(verdict_invalid),不写账',
-      'near 的错误面:除丢锁外一律 deferred(凭据写不被连带阻塞) 来源返回畸形(ready 但超过 64 项)→ deferred(verdict_invalid),不写账',
-      'near 的错误面:除丢锁外一律 deferred(凭据写不被连带阻塞) 来源返回畸形(ready 但 near 不是数组)→ deferred(verdict_invalid),不写账',
-      'near 的错误面:除丢锁外一律 deferred(凭据写不被连带阻塞) 来源返回畸形(ready 但缺 near)→ deferred(verdict_invalid),不写账',
-      'near 的错误面:除丢锁外一律 deferred(凭据写不被连带阻塞) 来源返回畸形(未知 kind)→ deferred(verdict_invalid),不写账',
-      'near 的错误面:除丢锁外一律 deferred(凭据写不被连带阻塞) 来源返回畸形(deferred 但 why 不在白名单)→ deferred(verdict_invalid),不写账',
-      'near 的错误面:除丢锁外一律 deferred(凭据写不被连带阻塞) 来源返回畸形(null)→ deferred(verdict_invalid),不写账',
-      'near 的错误面:除丢锁外一律 deferred(凭据写不被连带阻塞) 来源返回畸形(undefined)→ deferred(verdict_invalid),不写账',
-      'near 的错误面:除丢锁外一律 deferred(凭据写不被连带阻塞) 来源每次现问:deferred 之后同一批次再来,来源变 ready 就落(不缓存 deferred)',
-      '来源返回对象的读取也在保护范围内 属性访问器抛普通错误 → deferred(source_threw),不逃出;抛 RsiLockError → 原样上抛',
-      '终态批次(terminal:)——能力未就绪延后,就绪后同键落地 algo_unfrozen:revoke 之外的账效果整批延后,账零写入;recover 报 deferred;层记录不是待对账',
-      '终态批次(terminal:)——能力未就绪延后,就绪后同键落地 freeze_after_draft:冻结(测试缝)后再恢复 → 同键落地,黑名单项带真 near_fp(非 [],= 手写草图),墓碑同批;再恢复一次 already,无 key_conflict',
-      '终态批次(terminal:)——能力未就绪延后,就绪后同键落地 near_fp_unreadable_defers_not_empty:能力就绪但 fp.key 读不到 → 仍 deferred,账里没有任何 []-占位项',
-      '第二遍(E1):rolling_back ∧ vetoed 的候选 algo_unfrozen_veto_revokes_but_defers_near_effects:第二遍 deferred,账零写入;冻结后补落带 near_fp 的黑名单项',
-    ],
-    restored: true,
-  },
-  {
-    id: 'non_blacklist_batch_gated',
-    failed: 2,
-    skipped: 0,
-    killedBy: [
-      '只有含 blacklist_veto 的批次才问 near 只有墓碑 / 冷却的批次:缺省来源也不 deferred;meta.near_fp = [](与今天逐字节等价,不是黑名单项占位)',
-      '只有含 blacklist_veto 的批次才问 near 只有墓碑 / 冷却的批次不调用 near 来源;审计键(audit:)既不读记录也不问 near',
-    ],
-    restored: true,
-  },
-  {
-    id: 'near_throw_propagates',
-    failed: 2,
-    skipped: 0,
-    killedBy: [
-      'near 的错误面:除丢锁外一律 deferred(凭据写不被连带阻塞) near_throws_defers_not_rejects:来源抛普通错误 → deferred,不抛',
-      '来源返回对象的读取也在保护范围内 属性访问器抛普通错误 → deferred(source_threw),不逃出;抛 RsiLockError → 原样上抛',
-    ],
-    restored: true,
-  },
-  {
-    id: 'adapter_lock_loss_swallowed',
-    failed: 2,
-    skipped: 0,
-    killedBy: [
-      'near 的错误面:除丢锁外一律 deferred(凭据写不被连带阻塞) 丢锁原样抛:RsiLockError 与个人锁丢失(code = PERSONAL_LOCK_LOST)都不被吞成 deferred',
-      '来源返回对象的读取也在保护范围内 属性访问器抛普通错误 → deferred(source_threw),不逃出;抛 RsiLockError → 原样上抛',
-    ],
-    restored: true,
-  },
-  {
-    id: 'verdict_unvalidated',
-    failed: 4,
-    skipped: 0,
-    killedBy: [
-      'near 的错误面:除丢锁外一律 deferred(凭据写不被连带阻塞) 来源返回畸形(ready 但 near 含非法字符)→ deferred(verdict_invalid),不写账',
-      'near 的错误面:除丢锁外一律 deferred(凭据写不被连带阻塞) 来源返回畸形(ready 但超过 64 项)→ deferred(verdict_invalid),不写账',
-      'near 的错误面:除丢锁外一律 deferred(凭据写不被连带阻塞) 来源返回畸形(ready 但 near 不是数组)→ deferred(verdict_invalid),不写账',
-      'near 的错误面:除丢锁外一律 deferred(凭据写不被连带阻塞) 来源返回畸形(ready 但缺 near)→ deferred(verdict_invalid),不写账',
-    ],
-    restored: true,
-  },
-  {
-    id: 'deferred_recorded_as_pending',
-    failed: 2,
-    skipped: 0,
-    killedBy: [
-      '缺省 near 来源 = 一律 deferred,绝不回落 [] legacy_adapter_default_near_source_defers_never_empty:缺省(不给 near)→ 含黑名单的 terminal: / veto: 批次 deferred,sink / userVeto 零调用',
-      '缺省 near 来源 = 一律 deferred,绝不回落 [] deferred 的层记录不是「待对账」:命令层 applyLayers 不会把退出码升到 3(isLedgerPending / isAuditPending 均为 false)',
-    ],
-    restored: true,
-  },
-  {
-    id: 'near_source_ignores_capability',
-    failed: 15,
-    skipped: 0,
-    killedBy: [
-      '终态批次(terminal:)——能力未就绪延后,就绪后同键落地 algo_unfrozen:revoke 之外的账效果整批延后,账零写入;recover 报 deferred;层记录不是待对账',
-      '终态批次(terminal:)——能力未就绪延后,就绪后同键落地 freeze_after_draft:冻结(测试缝)后再恢复 → 同键落地,黑名单项带真 near_fp(非 [],= 手写草图),墓碑同批;再恢复一次 already,无 key_conflict',
-      '终态批次(terminal:)——能力未就绪延后,就绪后同键落地 near_fp_unreadable_defers_not_empty:能力就绪但 fp.key 读不到 → 仍 deferred,账里没有任何 []-占位项',
-      '第二遍(E1):rolling_back ∧ vetoed 的候选 algo_unfrozen_veto_revokes_but_defers_near_effects:第二遍 deferred,账零写入;冻结后补落带 near_fp 的黑名单项',
-      'NearFpSource 契约:真件(makeNearFpSource + 真能力判定) 故障 key_absent:返回 deferred(不抛、不是 ready;尤其不是 ready{[]})',
-      'NearFpSource 契约:真件(makeNearFpSource + 真能力判定) 故障 key_invalid:返回 deferred(不抛、不是 ready;尤其不是 ready{[]})',
-      'NearFpSource 契约:真件(makeNearFpSource + 真能力判定) 故障 key_throws:返回 deferred(不抛、不是 ready;尤其不是 ready{[]})',
-      'NearFpSource 契约:真件(makeNearFpSource + 真能力判定) 故障 unfrozen:返回 deferred(不抛、不是 ready;尤其不是 ready{[]})',
-      'NearFpSource 契约:真件(makeNearFpSource + 真能力判定) 故障 unwired:返回 deferred(不抛、不是 ready;尤其不是 ready{[]})',
-      'NearFpSource 专属用例 能力非 ready(algo_unfrozen 缺省常量)时不读 HEAD 原子文件;ready 时读一次(正向对照)',
-      'NearFpSource 专属用例 故障 unwired 的延后原因 = capability_unwired',
-      'NearFpSource 专属用例 故障 key_absent 的延后原因 = capability_key_unavailable',
-      'NearFpSource 专属用例 故障 key_invalid 的延后原因 = capability_key_unavailable',
-      'NearFpSource 专属用例 故障 key_throws 的延后原因 = capability_key_unavailable',
-      'NearFpSource 专属用例 故障 unfrozen 的延后原因 = capability_algo_unfrozen',
-    ],
-    restored: true,
-  },
-  {
-    id: 'near_source_head_content_unchecked',
-    failed: 2,
-    skipped: 0,
-    killedBy: [
-      'NearFpSource 契约:真件(makeNearFpSource + 真能力判定) 故障 head_other_content:返回 deferred(不抛、不是 ready;尤其不是 ready{[]})',
-      'NearFpSource 专属用例 故障 head_other_content 的延后原因 = head_content_mismatch',
-    ],
-    restored: true,
-  },
-  {
-    id: 'near_source_producer_unvalidated',
-    failed: 6,
-    skipped: 0,
-    killedBy: [
-      'NearFpSource 契约:真件(makeNearFpSource + 真能力判定) 故障 producer_bad_shape:返回 deferred(不抛、不是 ready;尤其不是 ready{[]})',
-      'NearFpSource 契约:真件(makeNearFpSource + 真能力判定) 故障 producer_too_many:返回 deferred(不抛、不是 ready;尤其不是 ready{[]})',
-      'NearFpSource 契约:真件(makeNearFpSource + 真能力判定) 故障 producer_unsorted:返回 deferred(不抛、不是 ready;尤其不是 ready{[]})',
-      'NearFpSource 专属用例 故障 producer_bad_shape 的延后原因 = producer_invalid',
-      'NearFpSource 专属用例 故障 producer_too_many 的延后原因 = producer_invalid',
-      'NearFpSource 专属用例 故障 producer_unsorted 的延后原因 = producer_invalid',
-    ],
-    restored: true,
-  },
-  {
-    id: 'near_source_head_failure_ready_empty',
-    failed: 2,
-    skipped: 0,
-    killedBy: [
-      'NearFpSource 契约:真件(makeNearFpSource + 真能力判定) 故障 head_throws:返回 deferred(不抛、不是 ready;尤其不是 ready{[]})',
-      'NearFpSource 专属用例 故障 head_throws 的延后原因 = head_unreadable',
-    ],
-    restored: true,
-  },
-  {
-    id: 'near_source_head_null_ready_empty',
-    failed: 2,
-    skipped: 0,
-    killedBy: [
-      'NearFpSource 契约:真件(makeNearFpSource + 真能力判定) 故障 head_null:返回 deferred(不抛、不是 ready;尤其不是 ready{[]})',
-      'NearFpSource 专属用例 故障 head_null 的延后原因 = head_absent',
-    ],
-    restored: true,
-  },
-  {
-    id: 'near_source_head_lock_swallowed',
-    failed: 2,
-    skipped: 0,
-    killedBy: [
-      'NearFpSource 契约:真件(makeNearFpSource + 真能力判定) 故障 lock_lost_head:丢锁原样抛(不吞成 deferred)',
-      'NearFpSource 契约:真件(makeNearFpSource + 真能力判定) 故障 personal_lock_lost_head:丢锁原样抛(不吞成 deferred)',
-    ],
-    restored: true,
-  },
-  {
-    id: 'near_source_producer_lock_swallowed',
-    failed: 1,
-    skipped: 0,
-    killedBy: [
-      'NearFpSource 契约:真件(makeNearFpSource + 真能力判定) 故障 lock_lost_producer:丢锁原样抛(不吞成 deferred)',
-    ],
-    restored: true,
-  },
-  {
-    id: 'near_valid_len_unchecked',
-    failed: 4,
-    skipped: 0,
-    killedBy: [
-      'near 的错误面:除丢锁外一律 deferred(凭据写不被连带阻塞) 来源返回畸形(ready 但超过 64 项)→ deferred(verdict_invalid),不写账',
-      'NearFpSource 契约:真件(makeNearFpSource + 真能力判定) 故障 producer_too_many:返回 deferred(不抛、不是 ready;尤其不是 ready{[]})',
-      'NearFpSource 专属用例 故障 producer_too_many 的延后原因 = producer_invalid',
-      'NearFpSource 专属用例 isValidNearFp:空 / 升序 / 64 项边界合法;越界 / 非法字符 / 大写 / 重复 / 乱序 / 非数组 = false',
-    ],
-    restored: true,
-  },
-  {
-    id: 'near_valid_order_unchecked',
-    failed: 3,
-    skipped: 0,
-    killedBy: [
-      'NearFpSource 契约:真件(makeNearFpSource + 真能力判定) 故障 producer_unsorted:返回 deferred(不抛、不是 ready;尤其不是 ready{[]})',
-      'NearFpSource 专属用例 故障 producer_unsorted 的延后原因 = producer_invalid',
-      'NearFpSource 专属用例 isValidNearFp:空 / 升序 / 64 项边界合法;越界 / 非法字符 / 大写 / 重复 / 乱序 / 非数组 = false',
-    ],
-    restored: true,
-  },
-  {
-    id: 'deferring_source_ready',
-    failed: 2,
-    skipped: 0,
-    killedBy: [
-      '缺省 near 来源 = 一律 deferred,绝不回落 [] legacy_adapter_default_near_source_defers_never_empty:缺省(不给 near)→ 含黑名单的 terminal: / veto: 批次 deferred,sink / userVeto 零调用',
-      'NearFpSource 专属用例 DEFERRING_NEAR_SOURCE 恒 deferred(缺省来源 fail-closed;不是 ready{[]})',
-    ],
-    restored: true,
-  },
-  {
-    id: 'personal_lock_loss_ignored',
-    failed: 2,
-    skipped: 0,
-    killedBy: [
-      'near 的错误面:除丢锁外一律 deferred(凭据写不被连带阻塞) 丢锁原样抛:RsiLockError 与个人锁丢失(code = PERSONAL_LOCK_LOST)都不被吞成 deferred',
-      'NearFpSource 契约:真件(makeNearFpSource + 真能力判定) 故障 personal_lock_lost_head:丢锁原样抛(不吞成 deferred)',
-    ],
-    restored: true,
-  },
-  {
-    id: 'marks_schema_invalid_as_null',
-    failed: 12,
-    skipped: 0,
-    killedBy: [
-      'MarksStore(mem) 损坏文件 fail-closed:非对象 → read 抛 state_invalid(不是 null);write 不会覆盖它以外的东西',
-      'MarksStore(mem) 损坏文件 fail-closed:缺键 → read 抛 state_invalid(不是 null);write 不会覆盖它以外的东西',
-      'MarksStore(mem) 损坏文件 fail-closed:多余键(strict) → read 抛 state_invalid(不是 null);write 不会覆盖它以外的东西',
-      'MarksStore(mem) 损坏文件 fail-closed:schema_version 不符 → read 抛 state_invalid(不是 null);write 不会覆盖它以外的东西',
-      'MarksStore(mem) 损坏文件 fail-closed:负计数 → read 抛 state_invalid(不是 null);write 不会覆盖它以外的东西',
-      'MarksStore(mem) 损坏文件 fail-closed:小数计数 → read 抛 state_invalid(不是 null);write 不会覆盖它以外的东西',
-      'MarksStore(real) 损坏文件 fail-closed:非对象 → read 抛 state_invalid(不是 null);write 不会覆盖它以外的东西',
-      'MarksStore(real) 损坏文件 fail-closed:缺键 → read 抛 state_invalid(不是 null);write 不会覆盖它以外的东西',
-      'MarksStore(real) 损坏文件 fail-closed:多余键(strict) → read 抛 state_invalid(不是 null);write 不会覆盖它以外的东西',
-      'MarksStore(real) 损坏文件 fail-closed:schema_version 不符 → read 抛 state_invalid(不是 null);write 不会覆盖它以外的东西',
-      'MarksStore(real) 损坏文件 fail-closed:负计数 → read 抛 state_invalid(不是 null);write 不会覆盖它以外的东西',
-      'MarksStore(real) 损坏文件 fail-closed:小数计数 → read 抛 state_invalid(不是 null);write 不会覆盖它以外的东西',
-    ],
-    restored: true,
-  },
-  {
-    id: 'marks_json_invalid_as_null',
-    failed: 2,
-    skipped: 0,
-    killedBy: [
-      'MarksStore(mem) 损坏文件 fail-closed:非 JSON → read 抛 state_invalid(不是 null);write 不会覆盖它以外的东西',
-      'MarksStore(real) 损坏文件 fail-closed:非 JSON → read 抛 state_invalid(不是 null);write 不会覆盖它以外的东西',
-    ],
-    restored: true,
-  },
-  {
-    id: 'marks_unsafe_as_null',
-    failed: 3,
-    skipped: 0,
-    killedBy: [
-      'MarksStore(mem) 损坏文件 fail-closed:超过 1 KiB → read 抛 state_invalid(不是 null);write 不会覆盖它以外的东西',
-      'MarksStore(mem) 不安全文件(链接 / 非普通文件)→ read 抛 state_invalid(内存世界用 unsafe 标记;真世界不构造)',
-      'MarksStore(real) 损坏文件 fail-closed:超过 1 KiB → read 抛 state_invalid(不是 null);write 不会覆盖它以外的东西',
-    ],
-    restored: true,
-  },
-  {
-    id: 'marks_write_unvalidated',
-    failed: 12,
-    skipped: 0,
-    killedBy: [
-      'MarksStore(mem) 写前 schema 校验:负的 revocationCount → 抛 state_invalid,零写入(旧内容不变)',
-      'MarksStore(mem) 写前 schema 校验:非整数 resetGen → 抛 state_invalid,零写入(旧内容不变)',
-      'MarksStore(mem) 写前 schema 校验:NaN → 抛 state_invalid,零写入(旧内容不变)',
-      'MarksStore(mem) 写前 schema 校验:超出安全整数 → 抛 state_invalid,零写入(旧内容不变)',
-      'MarksStore(mem) 写前 schema 校验:policyFp 含空格 → 抛 state_invalid,零写入(旧内容不变)',
-      'MarksStore(mem) 写前 schema 校验:policyFp 超长 → 抛 state_invalid,零写入(旧内容不变)',
-      'MarksStore(real) 写前 schema 校验:负的 revocationCount → 抛 state_invalid,零写入(旧内容不变)',
-      'MarksStore(real) 写前 schema 校验:非整数 resetGen → 抛 state_invalid,零写入(旧内容不变)',
-      'MarksStore(real) 写前 schema 校验:NaN → 抛 state_invalid,零写入(旧内容不变)',
-      'MarksStore(real) 写前 schema 校验:超出安全整数 → 抛 state_invalid,零写入(旧内容不变)',
-      'MarksStore(real) 写前 schema 校验:policyFp 含空格 → 抛 state_invalid,零写入(旧内容不变)',
-      'MarksStore(real) 写前 schema 校验:policyFp 超长 → 抛 state_invalid,零写入(旧内容不变)',
-    ],
-    restored: true,
-  },
-  {
-    id: 'marks_write_lock_unchecked',
-    failed: 4,
-    skipped: 0,
-    killedBy: [
-      'MarksStore(mem) 写前复核两把锁:任一丢锁 → RsiLockError,零写入(无临时文件、无目标文件)',
-      'MarksStore(mem) 提交前(临时文件已写)丢锁:抛 RsiLockError,清掉临时文件,旧内容不变',
-      'MarksStore(real) 写前复核两把锁:任一丢锁 → RsiLockError,零写入(无临时文件、无目标文件)',
-      'MarksStore(real) 提交前(临时文件已写)丢锁:抛 RsiLockError,清掉临时文件,旧内容不变',
-    ],
-    restored: true,
-  },
-  {
-    id: 'marks_commit_lock_unchecked',
-    failed: 2,
-    skipped: 0,
-    killedBy: [
-      'MarksStore(mem) 提交前(临时文件已写)丢锁:抛 RsiLockError,清掉临时文件,旧内容不变',
-      'MarksStore(real) 提交前(临时文件已写)丢锁:抛 RsiLockError,清掉临时文件,旧内容不变',
-    ],
-    restored: true,
-  },
-  {
-    id: 'marks_empty_held_allowed',
-    failed: 2,
-    skipped: 0,
-    killedBy: [
-      'MarksStore(mem) held 为空 = 装配错误(构造即抛 lock_cap_mismatch;fail-closed,不是「不复核锁」)',
-      'MarksStore(real) held 为空 = 装配错误(构造即抛 lock_cap_mismatch;fail-closed,不是「不复核锁」)',
-    ],
-    restored: true,
-  },
-  {
-    id: 'marks_tmp_not_cleaned',
-    failed: 4,
-    skipped: 0,
-    killedBy: [
-      'MarksStore(mem) 提交前(临时文件已写)丢锁:抛 RsiLockError,清掉临时文件,旧内容不变',
-      'MarksStore(mem) rename 失败:store_io,旧内容不变,临时文件清掉',
-      'MarksStore(real) 提交前(临时文件已写)丢锁:抛 RsiLockError,清掉临时文件,旧内容不变',
-      'MarksStore(real) rename 失败:store_io,旧内容不变,临时文件清掉',
-    ],
-    restored: true,
-  },
-  {
-    id: 'ledger_read_failure_as_empty',
-    failed: 8,
-    skipped: 0,
-    killedBy: [
-      'EffectsLedgerReader(mem) 损坏的账:非 JSON → 抛 state_invalid(不返回空账冒充成功)',
-      'EffectsLedgerReader(mem) 损坏的账:schema 不符 → 抛 state_invalid(不返回空账冒充成功)',
-      'EffectsLedgerReader(mem) 损坏的账:空对象 → 抛 state_invalid(不返回空账冒充成功)',
-      'EffectsLedgerReader(mem) 不安全文件 → state_invalid(仅内存世界构造);I/O 错误 → store_io',
-      'EffectsLedgerReader(real) 损坏的账:非 JSON → 抛 state_invalid(不返回空账冒充成功)',
-      'EffectsLedgerReader(real) 损坏的账:schema 不符 → 抛 state_invalid(不返回空账冒充成功)',
-      'EffectsLedgerReader(real) 损坏的账:空对象 → 抛 state_invalid(不返回空账冒充成功)',
-      'EffectsLedgerReader(real) 不安全文件 → state_invalid(仅内存世界构造);I/O 错误 → store_io',
-    ],
-    restored: true,
-  },
-  {
-    id: 'audit_first_always',
-    failed: 2,
-    skipped: 0,
-    killedBy: [
-      '创建审计直连(mem) 区域已打开但行的 at ≠ stamp:不走 first(不抛 stamp_mismatch),走 replay 落行;区域不被消耗(仍 stamped、仍开着)',
-      '创建审计直连(real) 区域已打开但行的 at ≠ stamp:不走 first(不抛 stamp_mismatch),走 replay 落行;区域不被消耗(仍 stamped、仍开着)',
-    ],
-    restored: true,
-  },
-  {
-    id: 'audit_replay_always',
-    failed: 4,
-    skipped: 0,
-    killedBy: [
-      '创建审计直连(mem) first{region}:区域已 stamp 且行的 at = stamp → 落一行,区域随后自动关闭(tracker.current() 清空)',
-      '创建审计直连(mem) first 之后 replay 同一条创建审计:零重复(first / replay 共用同一个键空间)',
-      '创建审计直连(real) first{region}:区域已 stamp 且行的 at = stamp → 落一行,区域随后自动关闭(tracker.current() 清空)',
-      '创建审计直连(real) first 之后 replay 同一条创建审计:零重复(first / replay 共用同一个键空间)',
-    ],
-    restored: true,
-  },
-  {
-    id: 'audit_key_from_line',
-    failed: 4,
-    skipped: 0,
-    killedBy: [
-      '创建审计直连(mem) creation_audit_replay_uses_record_at:无区域 → replay,行的 at = 记录里的创建条目时间(≠ 世界时钟);再来一次零重复',
-      '创建审计直连(mem) first 之后 replay 同一条创建审计:零重复(first / replay 共用同一个键空间)',
-      '创建审计直连(real) creation_audit_replay_uses_record_at:无区域 → replay,行的 at = 记录里的创建条目时间(≠ 世界时钟);再来一次零重复',
-      '创建审计直连(real) first 之后 replay 同一条创建审计:零重复(first / replay 共用同一个键空间)',
-    ],
-    restored: true,
-  },
-  {
-    id: 'audit_missing_key_ignored',
-    failed: 2,
-    skipped: 0,
-    killedBy: [
-      '创建审计直连(mem) 缺 idem_key → audit_key_missing,零写入;行里的键与 item 键不一致 → audit_key_conflict,零写入',
-      '创建审计直连(real) 缺 idem_key → audit_key_missing,零写入;行里的键与 item 键不一致 → audit_key_conflict,零写入',
-    ],
-    restored: true,
-  },
-  {
-    id: 'audit_key_conflict_ignored',
-    failed: 2,
-    skipped: 0,
-    killedBy: [
-      '创建审计直连(mem) 缺 idem_key → audit_key_missing,零写入;行里的键与 item 键不一致 → audit_key_conflict,零写入',
-      '创建审计直连(real) 缺 idem_key → audit_key_missing,零写入;行里的键与 item 键不一致 → audit_key_conflict,零写入',
-    ],
-    restored: true,
-  },
-  {
-    id: 'audit_append_nokey_allowed',
-    failed: 2,
-    skipped: 0,
-    killedBy: [
-      '创建审计直连(mem) 空批 = 不写;append(无键)恒抛 audit_key_missing;appendObservation 经追加器(观察行落,带键行 / 转移行被拒)',
-      '创建审计直连(real) 空批 = 不写;append(无键)恒抛 audit_key_missing;appendObservation 经追加器(观察行落,带键行 / 转移行被拒)',
-    ],
-    restored: true,
-  },
-  {
-    id: 'region_closed_still_current',
-    failed: 4,
-    skipped: 0,
-    killedBy: [
-      '创建审计直连(mem) first{region}:区域已 stamp 且行的 at = stamp → 落一行,区域随后自动关闭(tracker.current() 清空)',
-      '创建审计直连(mem) 追踪器:从未打开 = null;包住的是同一个真区域(返回值就是 open 的结果,不是包装);关闭后 current() = null',
-      '创建审计直连(real) first{region}:区域已 stamp 且行的 at = stamp → 落一行,区域随后自动关闭(tracker.current() 清空)',
-      '创建审计直连(real) 追踪器:从未打开 = null;包住的是同一个真区域(返回值就是 open 的结果,不是包装);关闭后 current() = null',
-    ],
-    restored: true,
-  },
-  {
-    id: 'facts_near_always_ready',
-    failed: 3,
-    skipped: 0,
-    killedBy: [
-      '生产组合工厂:近似匹配按能力快照 能力 ready:近似项命中(blacklisted = true);对照:不装配 near / 能力 algo_unfrozen / 快照读失败 → 只精确(false)',
-      '生产组合工厂:近似匹配按能力快照 每次调用恰取一次能力快照(读 key 一次);gateFacts / promoteFacts 各自一次',
-      '生产组合工厂:近似匹配按能力快照 能力快照抛 RsiLockError 原样传播(不吞成「只精确」)',
-    ],
-    restored: true,
-  },
-  {
-    id: 'facts_snapshot_lock_swallowed',
-    failed: 1,
-    skipped: 0,
-    killedBy: [
-      '生产组合工厂:近似匹配按能力快照 能力快照抛 RsiLockError 原样传播(不吞成「只精确」)',
-    ],
-    restored: true,
-  },
-  {
-    id: 'facts_threshold_unchecked',
-    failed: 1,
-    skipped: 0,
-    killedBy: [
-      '生产组合工厂:近似匹配按能力快照 阈值不合法(0 / NaN / 1.5)→ 构造时抛 RangeError;0.5 与缺省(= NEAR_ALGO.threshold)通过',
-    ],
-    restored: true,
-  },
-  {
-    id: 'facts_hold_log_failure_propagates',
-    failed: 1,
-    skipped: 0,
-    killedBy: [
-      'holdFacts:hold_facts_legacy_budget_unavailable_logged_not_denying 恒两码 unavailable;每次调用记一笔 triggers_partial;日志端口抛错不影响返回',
-    ],
-    restored: true,
-  },
-  {
-    id: 'facts_hold_not_logged',
-    failed: 1,
-    skipped: 0,
-    killedBy: [
-      'holdFacts:hold_facts_legacy_budget_unavailable_logged_not_denying 恒两码 unavailable;每次调用记一笔 triggers_partial;日志端口抛错不影响返回',
-    ],
-    restored: true,
-  },
-  {
-    id: 'taint_run_missing_as_clean',
-    failed: 1,
-    skipped: 0,
-    killedBy: [
-      'TaintInputsReader(窄化 TaintFactsPort) runTainted:tainted → true;clean → false;missing / unreadable → 抛(不当成 clean)',
-    ],
-    restored: true,
-  },
-  {
-    id: 'taint_journal_unknown_as_absent',
-    failed: 1,
-    skipped: 0,
-    killedBy: [
-      'TaintInputsReader(窄化 TaintFactsPort) purgeJournalPresent:ok(含 runs)→ true;absent → false;invalid / unreadable → 抛(状态不明 ≠ 不在场)',
-    ],
-    restored: true,
-  },
-  {
-    id: 'head_json_unreadable_as_null',
-    failed: 1,
-    skipped: 0,
-    killedBy: [
-      'HeadAtomReader(经受限只读 git 端口) head.json 读不出 → 抛 HeadAtomReadError(绝不当成 null / 空文本)',
-    ],
-    restored: true,
-  },
-  {
-    id: 'head_tree_unreadable_as_null',
-    failed: 1,
-    skipped: 0,
-    killedBy: [
-      'HeadAtomReader(经受限只读 git 端口) 树读失败 → 抛 HeadAtomReadError(绝不当成 null / 空文本)',
-    ],
-    restored: true,
-  },
-  {
-    id: 'head_blob_unreadable_as_empty',
-    failed: 3,
-    skipped: 0,
-    killedBy: [
-      'HeadAtomReader(经受限只读 git 端口) 成功:head.json → readCommit → listTree → readBlob(取 target_paths[0] 对应条目的 oid);返回 blob 全文',
-      'HeadAtomReader(经受限只读 git 端口) 树里没有该路径 → null;条目是符号链接 / 子模块 → null(不读 blob);可执行位文件照常读',
-      'HeadAtomReader(经受限只读 git 端口) blob 读失败 → 抛 HeadAtomReadError(绝不当成 null / 空文本)',
-    ],
-    restored: true,
-  },
-  {
-    id: 'head_symlink_read',
-    failed: 1,
-    skipped: 0,
-    killedBy: [
-      'HeadAtomReader(经受限只读 git 端口) 树里没有该路径 → null;条目是符号链接 / 子模块 → null(不读 blob);可执行位文件照常读',
-    ],
-    restored: true,
-  },
-  {
-    id: 'verdict_why_unchecked',
-    failed: 1,
-    skipped: 0,
-    killedBy: [
-      'near 的错误面:除丢锁外一律 deferred(凭据写不被连带阻塞) 来源返回畸形(deferred 但 why 不在白名单)→ deferred(verdict_invalid),不写账',
-    ],
-    restored: true,
-  },
-  {
-    id: 'verdict_read_outside_guard',
-    failed: 2,
-    skipped: 0,
-    killedBy: [
-      'near 的错误面:除丢锁外一律 deferred(凭据写不被连带阻塞) near_throws_defers_not_rejects:来源抛普通错误 → deferred,不抛',
-      '来源返回对象的读取也在保护范围内 属性访问器抛普通错误 → deferred(source_threw),不逃出;抛 RsiLockError → 原样上抛',
-    ],
-    restored: true,
-  },
-];
+export const V1_D3C_RESULTS: readonly V1D3CResult[] = [];

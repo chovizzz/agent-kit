@@ -59,17 +59,36 @@ async function walk(dir: string, out: string[] = []): Promise<string[]> {
   return out;
 }
 
-/** 文件里所有 `<x>.veto(...)` 调用(属性访问形式) */
+/**
+ * 文件里所有对端口 `veto` 的调用,三种形态:属性访问 `x.veto(...)`、元素访问 `x['veto'](...)`(含无替换模板字面量)、
+ * 解构取出后的 `const { veto } = x` / `{ veto: v }` 再调 `veto(...)` / `v(...)`。
+ */
 function vetoCalls(file: string, src: string): number {
   const sf = ts.createSourceFile(file, src, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  const destructured = new Set<string>();
+  const collect = (node: ts.Node): void => {
+    if (ts.isBindingElement(node) && ts.isIdentifier(node.name)) {
+      const key = node.propertyName ?? node.name;
+      if ((ts.isIdentifier(key) || ts.isStringLiteral(key)) && key.text === 'veto')
+        destructured.add(node.name.text);
+    }
+    ts.forEachChild(node, collect);
+  };
+  collect(sf);
   let n = 0;
   const visit = (node: ts.Node): void => {
-    if (
-      ts.isCallExpression(node) &&
-      ts.isPropertyAccessExpression(node.expression) &&
-      node.expression.name.text === 'veto'
-    )
-      n++;
+    if (ts.isCallExpression(node)) {
+      const c = node.expression;
+      if (ts.isPropertyAccessExpression(c) && c.name.text === 'veto') n++;
+      else if (
+        ts.isElementAccessExpression(c) &&
+        (ts.isStringLiteral(c.argumentExpression) ||
+          ts.isNoSubstitutionTemplateLiteral(c.argumentExpression)) &&
+        c.argumentExpression.text === 'veto'
+      )
+        n++;
+      else if (ts.isIdentifier(c) && destructured.has(c.text)) n++;
+    }
     ts.forEachChild(node, visit);
   };
   visit(sf);
@@ -98,6 +117,24 @@ describe('D3c 架构门', () => {
         'src/rsi/personal/effects-adapter.ts': 'x.veto(1)',
       }),
     ).toEqual(['src/rsi/auto/write/evil.ts']);
+    // 各调用形态的阳性对照(每种单独被报出;无关的同名标识符不误报)
+    const evil = (code: string): string[] => offenders({ 'src/rsi/auto/write/evil.ts': code });
+    for (const code of [
+      'export const f = (p: P) => p.veto(1);',
+      "export const f = (p: P) => p['veto'](1);",
+      'export const f = (p: P) => p[`veto`](1);',
+      'export const f = (p: P) => { const { veto } = p; return veto(1); };',
+      'export const f = (p: P) => { const { veto: v } = p; return v(1); };',
+      'export const f = ({ veto }: P) => veto(1);',
+      "export const f = (p: P) => { const { 'veto': v } = p; return v(1); };",
+    ])
+      expect(evil(code), code).toEqual(['src/rsi/auto/write/evil.ts']);
+    for (const code of [
+      'export const veto = (x: number) => x; export const g = veto(1);',
+      "export const f = (p: P, k: string) => p[k](1) + p['lift'](1);",
+      'export const f = (p: P) => { const { lift } = p; return lift(1); };',
+    ])
+      expect(evil(code), code).toEqual([]);
   });
 
   it('惰性:新工厂文件存在(自检);不在任何生产入口 / 装配根的闭包里(运行时与含类型两种口径);无非字面量 import', () => {

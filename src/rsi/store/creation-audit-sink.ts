@@ -8,6 +8,7 @@
  *    (创建条目刚由本区域取时产生:事件日 ≤ W 抛 `sealed_interval`;尝试结束后区域由追加器自动关闭);
  *  - 否则(崩溃后的补做 / 往轮遗留的待办 / 区域已关)→ `replay{source}`,`source = {kind:'entry', ref:'<候选>:<idem_key>'}`(与 `reconcile-source.ts` 的 locator 同形;`resolve` 只校验种类,不信 `ref`)。
  *    区域取时的「再取一次」用**抛错的时钟**:已 stamp 的区域直接返回原 stamp、不调时钟;区域状态不是 `stamped` / `source_committed` 一律走 replay,不会因此让区域多取一次时。
+ *    状态已是 `stamped` / `source_committed` 而取戳仍抛(区域自相矛盾,如 `stamp_mismatch`)= 原样传播,**不降级为 replay**(那会绕过 `first` 的区域检查)。
  * 同一行的键以 `item.idem_key` 为准;行里已带的键与之不一致 → `audit_key_conflict`(同 `apply-once.ts` 的审计效果)、缺键 → `audit_key_missing`;零写入。
  * `append`(无键)一律抛 `audit_key_missing`(与 `keyedAuditSink` 同:无键行不参与键去重);`appendObservation` 原样走追加器(其规则:无键、非转移、非保护标记行)。
  * 返回值:`appended` / `already` / `compacted` 都视为「已耐久」→ 正常返回(不返回 `'deferred'`:存储核要么落地要么抛);抛错原样传播(`sealed_interval` 由调用方按 `isSealedInterval` 识别)。
@@ -53,11 +54,8 @@ export function makeCreationAuditSink(d: CreationAuditSinkDeps): AuditSink {
     const region = d.regions.current();
     if (region === null) return null;
     if (region.state !== 'stamped' && region.state !== 'source_committed') return null;
-    try {
-      return { region, at: region.stampFirst(noClock) };
-    } catch {
-      return null;
-    }
+    // 状态已是 stamped / source_committed:取戳失败(如 stamp_mismatch)是区域自相矛盾,原样传播,不降级为 replay
+    return { region, at: region.stampFirst(noClock) };
   };
 
   const keyedLines = (

@@ -55,3 +55,16 @@ export function isValidNearFp(near: unknown): near is readonly string[] {
   }
   return true;
 }
+
+/**
+ * 跨信任边界取一份「有界普通数组」副本并校验**这份副本**(校验的就是交付的):`length` 只读一次(> 64 直接拒,不按其长度循环)、
+ * 按索引逐项读一次(不走对方的迭代器 / 展开),再过 {@link isValidNearFp}。形状不对 = `null`;读元素 / `length` 抛错则**原样抛**——调用方须在 try 内(丢锁原样抛,其余 = `deferred`)。
+ */
+export function copyNearFp(raw: unknown): string[] | null {
+  if (!Array.isArray(raw)) return null;
+  const len: unknown = raw.length;
+  if (typeof len !== 'number' || !Number.isInteger(len) || len < 0 || len > 64) return null;
+  const out: unknown[] = [];
+  for (let i = 0; i < len; i++) out.push(raw[i]);
+  return isValidNearFp(out) ? [...out] : null;
+}

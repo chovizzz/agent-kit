@@ -170,3 +170,67 @@ describe.each(KINDS)('创建审计直连(%s)', (kind) => {
     expect(ID).toBe('ra_0123456789ab');
   });
 });
+
+describe('已 stamp 区域的取戳失败原样传播(验收评审中 2)', () => {
+  it.each(['stamped', 'source_committed'] as const)(
+    'creation_audit_stamp_error_propagates_%s:区域自报该状态而 stampFirst 抛 stamp_mismatch → 原样抛,追加器零调用(不降级为 replay)',
+    async (state) => {
+      const calls: string[] = [];
+      const boom = new StoreError('stamp_mismatch', 'region_incoherent');
+      const region = {
+        state,
+        watermark: null,
+        stampFirst: () => {
+          throw boom;
+        },
+        markSourceCommitted: () => undefined,
+        close: () => undefined,
+      };
+      const sink = makeCreationAuditSink({
+        appender: {
+          appendKeyed: async () => {
+            calls.push('appendKeyed');
+            return 'appended' as never;
+          },
+          appendObservation: async () => {
+            calls.push('appendObservation');
+          },
+        },
+        regions: { current: () => region },
+      });
+      const e = await rejects(
+        sink.appendKeyed?.([{ line: trow(K1, AT1), idem_key: K1 }]) as Promise<unknown>,
+      );
+      expect(e).toBe(boom);
+      expect(calls).toEqual([]);
+    },
+  );
+
+  it('对照:区域状态为 open(未 stamp)仍走 replay,不调 stampFirst', async () => {
+    const calls: unknown[] = [];
+    let stamps = 0;
+    const region = {
+      state: 'open' as const,
+      watermark: null,
+      stampFirst: () => {
+        stamps++;
+        throw new Error('不该被调用');
+      },
+      markSourceCommitted: () => undefined,
+      close: () => undefined,
+    };
+    const sink = makeCreationAuditSink({
+      appender: {
+        appendKeyed: async (_l, origin) => {
+          calls.push(origin.kind);
+          return 'appended' as never;
+        },
+        appendObservation: async () => undefined,
+      },
+      regions: { current: () => region },
+    });
+    await sink.appendKeyed?.([{ line: trow(K1, AT1), idem_key: K1 }]);
+    expect(calls).toEqual(['replay']);
+    expect(stamps).toBe(0);
+  });
+});
