@@ -1,7 +1,7 @@
 /**
  * D1b-2 主代理验收第 1 轮的四条返工(第 1 条 commit.ts 清理结果见 `commit-hook.test.ts`;第 2 条架构门见 `growth-sinks-arch.test.ts`):
- *  - 第 3 条 `creation_audit_confirmed_before_truncation`:创建审计未耐久确认前不截断创建条目(`applyEvent` 的截断边界);三个故障点(提交后 working.put 前、working.put 后审计前、审计行已落但确认未返回)
- *    之后跨过 256 条窗口:最终恰好一行、原 `at`、原键;确认失败 → 转移不提交(零写入);
+ *  - 第 3 条 `creation_audit_pending_survives_truncation`(AUD / W0-32 取代原「截断前确认创建审计」):创建审计的待办随记录持久化,截断转移不碰审计端(审计端宕机 / 缺端口 / deferred 都照常提交,减影响事件也不再被挡);
+ *    三个故障点(提交后 working.put 前、working.put 后审计前、审计行已落但清除提交没成)之后跨过 256 条窗口:审计端恢复后结算 → 最终恰好一行、原 `at`、原键、待办清除;
  *  - 第 4 条 `creation_requires_seal`:放行的 claim + 不装 seal → 创建提交与创建审计都不被调用(不能用恒拒 claim 代替);减影响入口无封存照常;
  *  - 第 5 条 `denied_is_apply_result_branch`:被拒是 `ApplyResult` 自己的分支,不进冻结的 `StepHalt`;增效事件被拒只记 `growthDenied`、后续减影响照跑;减影响提交返回 denied → `commit_failed`(fail-closed)。
  */
@@ -12,13 +12,14 @@ import type {
   RsiAuditLine,
 } from '../../../src/contracts/rsi-personal.js';
 import { RsiLockError } from '../../../src/rsi/lock-error.js';
-import { PERSONAL_LOCK_LOST_CODE } from '../../../src/rsi/personal/commit-reasons.js';
+import { PERSONAL_REPO_INVALID, type CommitResult } from '../../../src/rsi/personal/commit.js';
 import { PersonalLockLost } from '../../../src/rsi/personal/stage/errors.js';
 import { applyEvent } from '../../../src/rsi/personal/candidate-apply.js';
 import { startRollback } from '../../../src/rsi/personal/rollback.js';
 import { CREATION_FROM } from '../../../src/rsi/personal/candidate-record.js';
 import { runPersonalStep } from '../../../src/rsi/personal/candidate-step.js';
-import { recoverCreationAudits } from '../../../src/rsi/personal/creation-audit.js';
+import { creationAuditItems } from '../../../src/rsi/personal/creation-audit.js';
+import { settleCreationAudits } from '../../../src/rsi/personal/creation-audit-settle.js';
 import { auditKeyOf, keyedAuditSink } from '../../../src/rsi/personal/effects-recover.js';
 import {
   deferredKeyedEffects,
@@ -28,7 +29,7 @@ import {
 import { makeFx, runWrite } from '../auto/write-fixture.js';
 import { world7, harmReq, recordOf, ID as ID7 } from '../rollback/w7-fixture.js';
 import { E, entry, rec, SIG } from '../personal/transition-fixture.js';
-import { gateFactsNoBusy, staged, world3, type World3 } from '../personal/w3-fixture.js';
+import { gateFactsNoBusy, MemStore, staged, world3, type World3 } from '../personal/w3-fixture.js';
 
 const V1B = 2;
 const A = 'ra_aaaaaaaaaaaa';
@@ -58,6 +59,8 @@ class KeyedAudit {
   rows = new Map<string, RsiAuditLine>();
   calls: string[][] = [];
   log: string[];
+  /** 持续宕机(每次调用都抛,不自动恢复;测试自己翻回 false) */
+  down = false;
   fault: 'none' | 'throw_before' | 'throw_after' | 'sealed' | 'lock_lost' | 'personal_lock_lost' =
     'none';
   constructor(log: string[] = []) {
@@ -67,6 +70,7 @@ class KeyedAudit {
     const f = this.fault;
     this.calls.push(items.map((i) => i.idem_key ?? ''));
     this.log.push('audit');
+    if (this.down) throw new Error('audit_down');
     if (f === 'throw_before') {
       this.fault = 'none';
       throw new Error('audit_down');
@@ -126,209 +130,134 @@ const windowed = (r: PersonalLifecycleRecord, n: number): PersonalLifecycleRecor
 
 const creationKey = (id: string): string => auditKeyOf(id, 'c'.repeat(16));
 
-describe('creation_audit_confirmed_before_truncation(第 3 条)', () => {
-  it('截断创建条目的转移:先经带键端口落创建审计(原 at、原键),再提交;提交后窗口里不再有创建条目;恰好一行', async () => {
+/** 窗口里恰好 `n` 条且带创建审计待办(W0-32):创建条目会被下一次转移挤出窗口,待办随记录继承 */
+const windowedPending = (r: PersonalLifecycleRecord, n: number): PersonalLifecycleRecord => ({
+  ...windowed(r, n),
+  creation_audit_pending: { at: CREATED_AT, idem_key: 'c'.repeat(16) },
+});
+
+/**
+ * 只让「清除待办」那一次提交按 `result` 失败(模拟「审计行已落、清除提交没成」的崩溃)。判据同 `step_settle_commit_failure_halts`:
+ * 内容里已无待办键、而权威副本里该记录仍带待办。其它提交(创建、创建后同步内的转移)一律放行(不按提交序号失败:会被中间转移先撞上,区分不了清除提交)。
+ */
+function failClearingCommit(w: World3, result: CommitResult): { failed: () => number } {
+  const orig = w.store.commit.bind(w.store);
+  let failed = 0;
+  w.store.commit = async (spec) => {
+    const clears = spec.upserts.some((u) => {
+      const id = /^lifecycle\/(.+)\.json$/.exec(u.path)?.[1];
+      return (
+        id !== undefined &&
+        !u.content.includes('creation_audit_pending') &&
+        w.store.records.get(id)?.creation_audit_pending !== undefined
+      );
+    });
+    if (!clears) return orig(spec);
+    failed++;
+    return result;
+  };
+  return { failed: () => failed };
+}
+
+describe('creation_audit_pending_survives_truncation(AUD / W0-32;取代原第 3 条「截断前确认创建审计」)', () => {
+  it('截断创建条目的转移不碰审计端:审计端宕机(任何调用都抛)照常提交;待办原样继承;审计端只见转移自身的审计行,不见创建行', async () => {
     const w = world3({ phase: V1B });
-    const log: string[] = [];
-    const k = new KeyedAudit(log);
+    const k = new KeyedAudit();
+    k.down = true;
     w.d.audit.appendKeyed = k.appendKeyed;
-    const orig = w.store.commit.bind(w.store);
-    w.store.commit = async (s) => {
-      log.push('commit');
-      return orig(s);
-    };
-    const r0 = windowed(rec('proposed'), 256);
+    const r0 = windowedPending(rec('proposed'), 256);
     w.store.put(r0);
     const r = await applyEvent(w.d, r0, E.gatesPassed());
     expect(r.kind).toBe('transitioned');
-    expect(log.indexOf('audit')).toBeGreaterThanOrEqual(0);
-    expect(log.indexOf('audit')).toBeLessThan(log.indexOf('commit'));
-    const row = k.rows.get(creationKey(r0.id));
-    expect(row?.at).toBe(CREATED_AT);
-    expect(row?.from).toBe(CREATION_FROM);
+    // 提交后转移自己的审计行仍经带键端口落地(宕机 → effectsFailed,记录不受影响);截断本身不为创建行碰审计端
+    expect(k.calls).toHaveLength(1);
+    expect(k.calls[0]).toHaveLength(1);
+    expect(k.calls[0]).not.toContain('c'.repeat(16));
+    expect(r.kind === 'transitioned' ? r.effectsFailed : undefined).toBe('audit_down');
     const after = w.store.records.get(r0.id);
     expect(after?.transitions).toHaveLength(256);
     expect(after?.transitions_dropped).toBe(1);
     expect(after?.transitions.some((e) => e.idem_key === 'c'.repeat(16))).toBe(false);
-    // 重放:记录里已没有创建条目,补做不会再产出(也不会重复)
-    const rec2 = await recoverCreationAudits({
-      store: { readAll: () => w.store.readAll() },
-      sink: k.asSink(),
-    });
-    expect([rec2.applied, rec2.already]).toEqual([[], []]);
-    expect([...k.rows.keys()].filter((x) => x === creationKey(r0.id))).toHaveLength(1);
+    expect(after?.creation_audit_pending).toEqual({ at: CREATED_AT, idem_key: 'c'.repeat(16) });
   });
 
-  it('truncation_refused_when_creation_audit_unconfirmed:确认失败(抛错)→ halt{commit_failed},转移不提交(零写入);故障恢复后重试成功,仍恰好一行', async () => {
+  it('先截断、后落审计:审计端恢复后结算 → 恰好一行、原 at、原键;待办清除;再结算无动作(不重复)', async () => {
     const w = world3({ phase: V1B });
     const k = new KeyedAudit();
+    k.down = true;
     w.d.audit.appendKeyed = k.appendKeyed;
-    const r0 = windowed(rec('proposed'), 256);
+    const r0 = windowedPending(rec('proposed'), 256);
     w.store.put(r0);
-    k.fault = 'throw_before';
-    const r = await applyEvent(w.d, r0, E.gatesPassed());
-    expect(r).toEqual({
-      kind: 'halt',
-      halt: 'commit_failed',
-      why: 'creation_audit_unconfirmed:audit_down',
-    });
-    expect(w.store.commits).toEqual([]);
-    expect(w.store.records.get(r0.id)?.transitions[0]?.idem_key).toBe('c'.repeat(16));
-    expect(k.rows.size).toBe(0);
-    const again = await applyEvent(w.d, r0, E.gatesPassed());
-    expect(again.kind).toBe('transitioned');
-    expect([...k.rows.keys()].filter((x) => x === creationKey(r0.id))).toHaveLength(1);
-  });
-
-  it('审计行已落但确认没返回(throw_after):不提交;重试时同键幂等 → 最终恰好一行、原 at', async () => {
-    const w = world3({ phase: V1B });
-    const k = new KeyedAudit();
-    w.d.audit.appendKeyed = k.appendKeyed;
-    const r0 = windowed(rec('proposed'), 256);
-    w.store.put(r0);
-    k.fault = 'throw_after';
-    const r = await applyEvent(w.d, r0, E.gatesPassed());
-    expect(r.kind).toBe('halt');
-    expect(w.store.commits).toEqual([]);
-    expect(k.rows.get(creationKey(r0.id))?.at).toBe(CREATED_AT);
     expect((await applyEvent(w.d, r0, E.gatesPassed())).kind).toBe('transitioned');
-    expect([...k.rows.keys()].filter((x) => x === creationKey(r0.id))).toHaveLength(1);
-    expect(k.rows.get(creationKey(r0.id))?.at).toBe(CREATED_AT);
-  });
-
-  it('appendKeyed 返回 deferred(缩减入口:行没落地、续做依赖记录里的创建条目)不是确认 → 拒绝截断;零写入;真实适配器 keyedAuditSink(deferredKeyedEffects) 同样如此', async () => {
-    // 假件返回 'deferred'
-    const w = world3({ phase: V1B });
-    w.d.audit.appendKeyed = async () => 'deferred';
-    const r0 = windowed(rec('proposed'), 256);
-    w.store.put(r0);
-    expect(await applyEvent(w.d, r0, E.gatesPassed())).toEqual({
-      kind: 'halt',
-      halt: 'commit_failed',
-      why: 'creation_audit_unconfirmed:deferred',
-    });
-    expect(w.store.commits).toEqual([]);
-    // 生产的带键出口:底层 sink 是 deferred → appendKeyed 返回 'deferred'(不能把 applyOnce 的 deferred 丢掉)
-    const w2 = world3({ phase: V1B });
-    const real = keyedAuditSink(deferredKeyedEffects);
-    expect(await real.appendKeyed?.([{ line: {} as RsiAuditLine, idem_key: 'c'.repeat(16) }])).toBe(
-      'deferred',
+    // 窗口里已没有创建条目;此刻审计行唯一的来源是待办
+    expect(creationAuditItems(w.store.records.get(r0.id) as PersonalLifecycleRecord)).toHaveLength(
+      1,
     );
-    w2.d.audit = real;
-    w2.store.put(r0);
-    expect((await applyEvent(w2.d, r0, E.gatesPassed())).kind).toBe('halt');
-    expect(w2.store.commits).toEqual([]);
-    // 对照:底层 sink 落地(applied)→ 返回 undefined,转移照常
-    const w3 = world3({ phase: V1B });
-    w3.d.audit = keyedAuditSink({ applyOnce: async () => 'applied' });
-    w3.store.put(r0);
-    expect((await applyEvent(w3.d, r0, E.gatesPassed())).kind).toBe('transitioned');
+    k.down = false;
+    const s1 = await settleCreationAudits({ store: w.store, audit: w.d.audit });
+    expect(s1).toMatchObject({ settled: [r0.id], kept: [], halt: null, skipped: null });
+    const row = k.rows.get(creationKey(r0.id));
+    expect(row?.at).toBe(CREATED_AT);
+    expect(row?.from).toBe(CREATION_FROM);
+    expect([...k.rows.keys()].filter((x) => x === creationKey(r0.id))).toHaveLength(1);
+    expect(w.store.records.get(r0.id)?.creation_audit_pending).toBeUndefined();
+    expect('creation_audit_pending' in (w.store.records.get(r0.id) as object)).toBe(false);
+    const s2 = await settleCreationAudits({ store: w.store, audit: w.d.audit });
+    expect(s2.settled).toEqual([]);
+    expect([...k.rows.keys()].filter((x) => x === creationKey(r0.id))).toHaveLength(1);
   });
 
-  it('已知代价(owner 待定):减影响事件(veto)在缩减入口(deferredKeyedEffects)上也被截断确认挡住 → halt{commit_failed},记录不动;非截断的减影响不受影响', async () => {
-    const w = world3({ phase: V1B });
-    w.d.audit = keyedAuditSink(deferredKeyedEffects);
-    const r0 = windowed(rec('canary'), 256);
-    w.store.put(r0);
-    expect(await applyEvent(w.d, r0, E.veto())).toEqual({
-      kind: 'halt',
-      halt: 'commit_failed',
-      why: 'creation_audit_unconfirmed:deferred',
-    });
-    expect(w.store.commits).toEqual([]);
-    expect(w.store.records.get(r0.id)?.lifecycle).toBe('canary');
-    // 对照:窗口未满(创建条目不会被截)→ veto 照常
-    const w2 = world3({ phase: V1B });
-    w2.d.audit = keyedAuditSink(deferredKeyedEffects);
-    const r1 = windowed(rec('canary'), 255);
-    w2.store.put(r1);
-    expect((await applyEvent(w2.d, r1, E.veto())).kind).toBe('transitioned');
-  });
-
-  it('缺 appendKeyed 端口 → 拒绝截断(halt{commit_failed, port_missing});不回落无键 append;零写入', async () => {
+  it('缺 appendKeyed 端口:截断照常提交(不回落无键 append);结算保留待办(port_missing),不中止', async () => {
     const w = world3({ phase: V1B });
     delete w.d.audit.appendKeyed;
-    let appended = 0;
-    w.d.audit.append = async () => void appended++;
-    const r0 = windowed(rec('proposed'), 256);
+    const appended: RsiAuditLine[] = [];
+    w.d.audit.append = async (ls) => void appended.push(...ls);
+    const r0 = windowedPending(rec('proposed'), 256);
     w.store.put(r0);
-    expect(await applyEvent(w.d, r0, E.gatesPassed())).toEqual({
-      kind: 'halt',
-      halt: 'commit_failed',
-      why: 'creation_audit_unconfirmed:port_missing',
+    expect((await applyEvent(w.d, r0, E.gatesPassed())).kind).toBe('transitioned');
+    // 转移自己的审计行(proposed>shadow)走无键回落;创建行(from=none)一行都不能走无键口
+    expect(appended).toHaveLength(1);
+    expect(appended.some((l) => l.from === CREATION_FROM)).toBe(false);
+    const s = await settleCreationAudits({ store: w.store, audit: w.d.audit });
+    expect(s).toMatchObject({
+      settled: [],
+      kept: [{ id: r0.id, why: 'port_missing' }],
+      halt: null,
     });
-    expect(appended).toBe(0);
-    expect(w.store.commits).toEqual([]);
+    expect(w.store.records.get(r0.id)?.creation_audit_pending).toBeDefined();
   });
 
-  it('丢锁原样传播(不吞成 halt);零写入', async () => {
+  it('原「已知代价」消除:减影响事件(veto)在缩减入口(deferredKeyedEffects)上不再被截断挡住;结算得 deferred → 保留待办', async () => {
     const w = world3({ phase: V1B });
-    const k = new KeyedAudit();
-    w.d.audit.appendKeyed = k.appendKeyed;
-    const r0 = windowed(rec('proposed'), 256);
+    w.d.audit = keyedAuditSink(deferredKeyedEffects);
+    const r0 = windowedPending(rec('canary'), 256);
     w.store.put(r0);
-    k.fault = 'lock_lost';
-    await expect(applyEvent(w.d, r0, E.gatesPassed())).rejects.toBeInstanceOf(RsiLockError);
-    expect(w.store.commits).toEqual([]);
+    expect((await applyEvent(w.d, r0, E.veto())).kind).toBe('transitioned');
+    expect(w.store.records.get(r0.id)?.lifecycle).not.toBe('canary');
+    const s = await settleCreationAudits({ store: w.store, audit: w.d.audit });
+    expect(s.kept).toEqual([{ id: r0.id, why: 'deferred' }]);
+    expect(w.store.records.get(r0.id)?.creation_audit_pending).toBeDefined();
   });
 
-  it('personal_lock_lost_propagates:带键端口抛 PersonalLockLost(个人锁丢失)→ 原样传播,不吞成 halt;源提交与后续个人写(工作副本 / 审计 / 效果)均未发生', async () => {
+  it('对照:创建条目仍在窗口内(255 条 + 1)→ 转移不为创建行触审计端,待办仍在', async () => {
     const w = world3({ phase: V1B });
     const k = new KeyedAudit();
     w.d.audit.appendKeyed = k.appendKeyed;
-    const r0 = windowed(rec('proposed'), 256);
-    w.store.put(r0);
-    k.fault = 'personal_lock_lost';
-    await expect(applyEvent(w.d, r0, E.gatesPassed())).rejects.toBeInstanceOf(PersonalLockLost);
-    expect(w.store.commits).toEqual([]);
-    expect(w.working.size).toBe(0);
-    expect(w.audits).toEqual([]);
-    expect(w.effects).toEqual([]);
-    expect(w.store.records.get(r0.id)?.transitions_dropped).toBe(0);
-  });
-
-  it('personal_lock_lost_code_shared:共享的码字面量与 PersonalLockLost.code 相等(生产者改码不会让截断确认静默退化成确认失败)', () => {
-    expect(new PersonalLockLost().code).toBe(PERSONAL_LOCK_LOST_CODE);
-  });
-
-  it('对照:非丢锁的确认失败(普通错误)仍被拒绝截断(halt commit_failed),不被当成丢锁传播', async () => {
-    const w = world3({ phase: V1B });
-    const k = new KeyedAudit();
-    w.d.audit.appendKeyed = k.appendKeyed;
-    const r0 = windowed(rec('proposed'), 256);
-    w.store.put(r0);
-    k.fault = 'throw_before';
-    const r = await applyEvent(w.d, r0, E.gatesPassed());
-    expect(r).toMatchObject({ kind: 'halt', halt: 'commit_failed' });
-    expect(w.store.commits).toEqual([]);
-  });
-
-  it('创建日已封存(AuditSealedError sealed_interval)= 已对账封存,视为已确认:转移照常提交', async () => {
-    const w = world3({ phase: V1B });
-    const k = new KeyedAudit();
-    w.d.audit.appendKeyed = k.appendKeyed;
-    const r0 = windowed(rec('proposed'), 256);
-    w.store.put(r0);
-    k.fault = 'sealed';
-    expect((await applyEvent(w.d, r0, E.gatesPassed())).kind).toBe('transitioned');
-  });
-
-  it('对照:创建条目仍在窗口内(255 条 + 1)→ 不额外落创建审计(即时路径与恢复负责)', async () => {
-    const w = world3({ phase: V1B });
-    const k = new KeyedAudit();
-    w.d.audit.appendKeyed = k.appendKeyed;
-    const r0 = windowed(rec('proposed'), 255);
+    const r0 = windowedPending(rec('proposed'), 255);
     w.store.put(r0);
     expect((await applyEvent(w.d, r0, E.gatesPassed())).kind).toBe('transitioned');
-    expect(k.rows.has(creationKey(r0.id))).toBe(false);
+    // 只有转移自己的审计行;没有创建行
+    expect(k.calls.flat()).toHaveLength(1);
+    expect(k.calls.flat()).not.toContain('c'.repeat(16));
     expect(w.store.records.get(r0.id)?.transitions_dropped).toBe(0);
+    expect(w.store.records.get(r0.id)?.creation_audit_pending).toBeDefined();
   });
 
   describe('三个故障点之后跨过截断边界:最终恰好一行、原 at、原键', () => {
     const POINTS = [
       'after_ref_update_before_working_put',
       'after_working_put',
-      'ack_lost',
+      'ack_lost_before_clear',
     ] as const;
     for (const point of POINTS) {
       it(point, async () => {
@@ -336,37 +265,61 @@ describe('creation_audit_confirmed_before_truncation(第 3 条)', () => {
         const k = new KeyedAudit();
         w.d.audit.appendKeyed = k.appendKeyed;
         propose(w);
-        if (point === 'after_ref_update_before_working_put') w.putFail.error = new Error('crash');
-        if (point === 'after_working_put') k.fault = 'throw_before';
-        if (point === 'ack_lost') k.fault = 'throw_after';
+        if (point === 'after_ref_update_before_working_put') {
+          w.putFail.error = new Error('crash');
+          k.down = true;
+        }
+        if (point === 'after_working_put') k.down = true;
+        // 审计行已落地、清除提交没成(只让清除待办的那次提交失败)
+        const clearFail =
+          point === 'ack_lost_before_clear'
+            ? failClearingCommit(w, { status: 'invalid', why: 'x', breaker: PERSONAL_REPO_INVALID })
+            : null;
         const s = await runPersonalStep(w.d);
         expect(s.created).toHaveLength(1);
-        expect(s.effectsFailed.length).toBeGreaterThan(0);
         w.putFail.error = null;
         const id = s.created[0] as string;
+        if (clearFail !== null) {
+          // 恢复前:是 P4 重放而不是 P3 补写——原键行已存在、待办仍在、清除提交确实失败(且仅一次)
+          expect(
+            k.rows.has(auditKeyOf(id, w.store.records.get(id)?.transitions[0]?.idem_key ?? '')),
+          ).toBe(true);
+          expect(w.store.records.get(id)?.creation_audit_pending).toBeDefined();
+          expect(clearFail.failed()).toBe(1);
+          expect(s.halted).toBe('repo_invalid');
+        }
         const created = w.store.records.get(id) as PersonalLifecycleRecord;
+        // 提交与待办是同一次提交:不论哪个故障点,记录里都带待办
+        expect(created.creation_audit_pending).toEqual({
+          at: created.transitions[0]?.at,
+          idem_key: created.transitions[0]?.idem_key,
+        });
         const at = created.transitions[0]?.at;
         const key = created.transitions[0]?.idem_key as string;
-        // 重启后的对账(截断之前):同键幂等
-        const sink = k.asSink();
-        await recoverCreationAudits({ store: { readAll: () => w.store.readAll() }, sink });
-        // 模拟之后记录增长到 256 条窗口,下一次转移会截掉创建条目
+        // 模拟之后记录增长到 256 条窗口,下一次转移会截掉创建条目(审计端此刻仍可能宕机)
         const grown: PersonalLifecycleRecord = {
           ...created,
-          lifecycle: 'proposed', // 同一步的闸可能已把它推进到 shadow;这里要对 proposed 再施加 gates_passed
+          lifecycle: 'proposed',
           transitions: [
             created.transitions[0] as PersonalLifecycleRecord['transitions'][number],
             ...Array.from({ length: 255 }, (_, i) => entry(i + 100)),
           ],
         };
         w.store.put(grown);
+        w.store.commit = MemStore.prototype.commit.bind(w.store);
         const r = await applyEvent(w.d, grown, E.gatesPassed());
         expect(r.kind).toBe('transitioned');
+        expect(w.store.records.get(id)?.transitions.some((e) => e.idem_key === key)).toBe(false);
+        // 审计端恢复后结算:恰好一行、原 at、原键
+        k.down = false;
+        const callsBefore = k.calls.length;
+        await settleCreationAudits({ store: w.store, audit: w.d.audit });
+        // 恢复阶段确实发出了同键请求(而不是靠旧行凑数)
+        expect(k.calls.slice(callsBefore).flat()).toContain(key);
         const mine = [...k.rows.entries()].filter(([kk]) => kk === auditKeyOf(id, key));
         expect(mine).toHaveLength(1);
-        // 不论是即时路径、对账补做还是截断边界的确认写入的,那一行都带条目里的原 at
         expect(mine[0]?.[1].at).toBe(at);
-        expect(w.store.records.get(id)?.transitions.some((e) => e.idem_key === key)).toBe(false);
+        expect(w.store.records.get(id)?.creation_audit_pending).toBeUndefined();
       });
     }
   });

@@ -3,15 +3,25 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
-  legacyKeyedEffects,
+  legacyKeyedEffects as legacyKeyedEffectsReal,
   terminalEventAt,
   toLegacyResult,
   vetoEventAt,
+  type LegacyAdapterDeps,
 } from '../../../src/rsi/personal/effects-adapter.js';
 import { newLayerRecorder } from '../../../src/rsi/personal/effects-layers.js';
 import type { ApplyOnceResult } from '../../../src/rsi/store/ports.js';
 import { ID, SHA, entry, rec } from '../personal/transition-fixture.js';
 import { MemStore } from '../personal/w3-fixture.js';
+import { READY_EMPTY } from '../d3c/near-fixture.js';
+
+/**
+ * D3c 迁移(计划 §5):`metaFor` 不再硬写 `near_fp: []`,缺省 `near` 来源 = 一律 deferred。本文件所有「账里有黑名单项 / meta.near_fp = []」的断言**一字未改**,
+ * 只把适配器夹具显式注入测试替身 `READY_EMPTY`(恒 ready、`near = []`;仅覆盖「合法空草图」的成功路径夹具,**不**宣称与真 `NearFpSource` 同一套端口契约——契约套件见 `d3c/near-source.test.ts`)。
+ * 缺省 deferred 的新语义另在 `d3c/effects-adapter-near.test.ts`。
+ */
+const legacyKeyedEffects = (d: LegacyAdapterDeps) =>
+  legacyKeyedEffectsReal({ near: READY_EMPTY, ...d });
 
 const BL = [{ type: 'blacklist_veto', id: ID, content_sha256: SHA }] as const;
 

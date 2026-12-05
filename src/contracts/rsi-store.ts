@@ -222,3 +222,23 @@ export function cooldownActive(
 ): boolean {
   return addUtcDays(utcDay(item.at), item.days) > today;
 }
+
+// --- worker 对账标记 `worker-marks.json`(W0-35;`MarksStore` 的持久化形状) ---
+export const RSI_WORKER_MARKS_FILE = 'worker-marks.json';
+/** 文件规范化 UTF-8 上限(字节);超限 = 不合规,不截断读 */
+export const RSI_WORKER_MARKS_MAX_BYTES = 1024;
+const MarksCounter = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
+/**
+ * `.state/rsi/worker-marks.json`(0600;写者 = 同时持 `rsi/lock` 与 `personal/lock` 者):`WorkerMarks` 的逐字段落盘形状(驼峰 → 蛇形),strict、无多余键。
+ * 与 `entry-gen.json`(`EntryMarks.bump` 的入口代数)是**两个文件**:`reset_gen` 是 worker 上次观测到的入口代数,不是入口代数本身。
+ */
+export const RsiWorkerMarksSchema = z.strictObject({
+  schema_version: z.literal(1),
+  enabled: z.boolean(),
+  paused: z.boolean(),
+  policy_fp: z.string().regex(/^[0-9A-Za-z:._-]{0,128}$/),
+  repo_reachable: z.boolean(),
+  revocation_count: MarksCounter,
+  reset_gen: MarksCounter,
+});
+export type RsiWorkerMarks = z.infer<typeof RsiWorkerMarksSchema>;

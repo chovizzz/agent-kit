@@ -187,8 +187,53 @@ export const PersonalLifecycleRecordSchema = z
       .optional(),
     /** W0-2:创建时写入、之后不可变;缺失 = 旧版记录(不参与 G6 / shadow) */
     cluster_signature: RsiClusterSignatureSchema.optional(),
+    /**
+     * W0-32:创建审计的独立待办(创建那次源提交一起持久化,不受 256 条窗口影响;审计行落地后由结算删键)。
+     * 缺失 = 没有待办(与本字段出现之前的记录逐字节相同;清除 = 删键,不写 null)。内容恰为创建条目的 `at` 与 `idem_key`(其余字段是常量,审计行由它确定性派生)。
+     */
+    creation_audit_pending: z
+      .strictObject({ at: IsoTimestampSchema, idem_key: Hex(16) })
+      .optional(),
   })
   .superRefine((r, ctx) => {
+    // W0-32:待办与窗口头部的创建条目是同一个事实的两份,必须全等(不一致 = 记录非法,不静默二选一)。创建条目的形状与 `candidate-record.ts` 的 CREATION_FROM 一致(schema 在 contracts 层,不 import personal/)
+    const head = r.transitions[0];
+    const p = r.creation_audit_pending;
+    if (
+      p !== undefined &&
+      head !== undefined &&
+      head.dim === 'lifecycle' &&
+      head.from === 'none' &&
+      head.to === 'proposed' &&
+      head.reason === 'ingested' &&
+      (head.at !== p.at || head.idem_key !== p.idem_key)
+    ) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['creation_audit_pending'],
+        message: '待办与创建条目的 at / idem_key 不一致',
+      });
+    }
+    // W0-32:待办的 idem_key 与窗口内某个**非创建**转移的审计键相同 → 对账会把创建行静默当成该转移,记录非法
+    if (p !== undefined) {
+      const clash = r.transitions.some(
+        (t) =>
+          t.idem_key === p.idem_key &&
+          !(
+            t.dim === 'lifecycle' &&
+            t.from === 'none' &&
+            t.to === 'proposed' &&
+            t.reason === 'ingested'
+          ),
+      );
+      if (clash) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['creation_audit_pending'],
+          message: '待办的 idem_key 与非创建转移的键相同',
+        });
+      }
+    }
     const v = deployMatrixViolation(r.lifecycle, r.deploy);
     if (v !== null) ctx.addIssue({ code: 'custom', path: ['deploy'], message: v });
     if ((r.lifecycle === 'rolling_back' || r.lifecycle === 'retiring') && r.rollback === null) {

@@ -22,11 +22,33 @@ const isCreationEntry = (e: TransitionEntry): boolean =>
   e.to === 'proposed' &&
   e.reason === 'ingested';
 
-/** 记录里的创建行对应的审计行(0 或 1 条;事件时间 = 条目的 `at`) */
+/**
+ * 记录里的创建行对应的审计行(0 或 1 条;事件时间 = 创建条目的 `at`)。来源两处,同一个事实:
+ *  - `creation_audit_pending`(W0-32):创建那次源提交一起持久化的独立待办,**不受 256 条窗口影响**,条目被挤出窗口后它是唯一来源;
+ *  - `transitions[0]` 是创建条目(既有来源;待办已清除的记录靠它给对账源派生)。
+ * 两处同时存在时由 schema 保证 `at` / `idem_key` 全等(不一致 = 记录非法,读取处已拒),所以这里待办优先、不再二选一。
+ */
 export function creationAuditItems(rec: PersonalLifecycleRecord): KeyedAuditItem[] {
-  const e = rec.transitions[0];
-  if (e === undefined || !isCreationEntry(e)) return [];
-  return [{ key: auditKeyOf(rec.id, e.idem_key), line: auditOf(e, rec.id), idem_key: e.idem_key }];
+  const p = rec.creation_audit_pending;
+  const head = rec.transitions[0];
+  const src =
+    p !== undefined
+      ? { at: p.at, idem_key: p.idem_key }
+      : head !== undefined && isCreationEntry(head)
+        ? { at: head.at, idem_key: head.idem_key }
+        : null;
+  if (src === null) return [];
+  const entry: TransitionEntry = {
+    dim: 'lifecycle',
+    from: CREATION_FROM,
+    to: 'proposed',
+    at: src.at,
+    reason: 'ingested',
+    idem_key: src.idem_key,
+  };
+  return [
+    { key: auditKeyOf(rec.id, src.idem_key), line: auditOf(entry, rec.id), idem_key: src.idem_key },
+  ];
 }
 
 export interface RecoverCreationAuditsResult {
