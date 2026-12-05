@@ -586,7 +586,7 @@ describe.each(['mem', 'real'] as const)(
         appendKeyed: async (items) => {
           if (sealedOnce) {
             sealedOnce = false;
-            throw Object.assign(new Error('sealed'), { code: 'sealed_interval' });
+            throw Object.assign(new Error('sealed'), { name: 'AuditSealedError', code: 'sealed_interval' });
           }
           return real.appendKeyed?.(items);
         },
