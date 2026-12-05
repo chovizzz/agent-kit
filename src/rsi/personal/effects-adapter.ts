@@ -14,7 +14,9 @@
  * 完整的 `{ledger, audit, cause}` 一律记进 {@link LayerRecorder}。
  *
  * **元信息(新端口的账类效果必带)**:旧签名不带,这里**持锁读权威记录**现算,绝不取 `now`:`event_at` = 记录里该事件的条目时间(`veto:` 键 = 进入回滚 / 终态的那条 lifecycle 条目,
- * 与 `effects-recover.ts` 的 `auditItemsOf` 同一选择;`terminal:` 键 = 终态那条条目,与终态保护标记同一选择),`fp_hmac` = 记录的 `fp_hmac`,`near_fp = []`。
+ * 与 `effects-recover.ts` 的 `auditItemsOf` 同一选择;`terminal:` 键 = 终态那条条目,与终态保护标记同一选择),`fp_hmac` = 记录的 `fp_hmac`,`near_fp` = **只有含 `blacklist_veto` 的批次才来自 `near`(`NearFpSource.forVeto`,D3c / W0-35〔占位号〕第 1 条取代原「`near_fp = []` 的硬写」)**;
+ * 其余账类批次(只有墓碑 / 冷却)没有黑名单项可挂,显式 `[]`(与今天逐字节等价)。**`near` 缺省 = 一律 `deferred`**:含黑名单的批次整批不写账、返回旧枚举 `deferred`(不写 `[]` 占位、不写 draft;撤销凭据由执行器另写,不受影响),
+ * 记一条非「待对账」的层记录(`cause = near_fp_deferred:<why>`),命令层因此按「否决未落地」退 1 而不是升到 3;`near` 抛错 / 返回畸形一律 `deferred`(丢锁原样抛);待能力 `ready`,恢复两遍(终态批次 / `rolling_back ∧ vetoed` 的 E1)重算再落。
  * 即时路径与恢复路径读同一份记录、取同一个点,所以同值。读不到记录 / 内容哈希对不上 → 抛 `effects_meta_missing`(fail-closed,**不**映射成 `deferred`)。
  *
  * **user_veto 意图**:装配给了 `userVeto` 时,`veto:<id>:<sha>` 键上单独一项 `blacklist_veto`(命令里被用户否决的那个 `(id, sha)`)走 `userVeto.veto`——
@@ -32,6 +34,13 @@ import type {
 } from '../store/ports.js';
 import type { AuthoritativeStore } from './candidate-ports.js';
 import type { LayerRecord, LayerRecorder } from './effects-layers.js';
+import {
+  DEFERRING_NEAR_SOURCE,
+  isLockLoss,
+  isValidNearFp,
+  type NearDeferWhy,
+  type NearFpSource,
+} from './near-port.js';
 import type { KeyedEffectResult, KeyedEffectSink } from './rollback-ports.js';
 
 const LEDGER_TYPES: ReadonlySet<string> = new Set([
@@ -92,22 +101,53 @@ export interface LegacyAdapterDeps {
   /** 持锁读权威记录(取元信息);读不出 → 抛 `effects_meta_missing` */
   store: Pick<AuthoritativeStore, 'read'>;
   recorder: LayerRecorder;
+  /**
+   * 否决批次的 `near_fp` 来源(D3c;W0-35〔占位号〕第 1 条)。**缺省 = 一律 `deferred`**(fail-closed,绝不回落 `[]`):含 `blacklist_veto` 的批次本次不写账、返回旧枚举 `deferred`。
+   * 装配(两处生产装配点各一行)归 D3d;测试夹具显式注入 `READY_EMPTY` 一类替身(与真 `NearFpSource` 同一份端口契约)。
+   */
+  near?: NearFpSource;
 }
 
 export function legacyKeyedEffects(d: LegacyAdapterDeps): KeyedEffectSink {
-  const metaFor = async (
-    which: 'terminal' | 'veto',
+  const nearSource = d.near ?? DEFERRING_NEAR_SOURCE;
+
+  /** 读权威记录并核对内容哈希;读不到 / 对不上 → 抛 `effects_meta_missing`(fail-closed,不映射成 `deferred`) */
+  const recordFor = async (
     id: string,
     sha: string,
-  ): Promise<ApplyOnceMeta & { fp_hmac: string }> => {
+  ): Promise<{ record: PersonalLifecycleRecord }> => {
     const r = await d.store.read(id);
     if (r.kind !== 'ok') throw missing(`record_${r.kind}`);
     if (r.record.content_sha256 !== sha) throw missing('record_sha_mismatch');
-    return {
-      event_at: which === 'veto' ? vetoEventAt(r.record) : terminalEventAt(r.record),
-      fp_hmac: r.record.fp_hmac,
-      near_fp: [],
-    };
+    return r;
+  };
+  /** 非「待对账」的层记录(near 延后):与存储端结果的最终记录分开写,保持末尾那处记录点唯一 */
+  const layer = (r: LayerRecord): void => d.recorder.record(r);
+
+  /**
+   * 含 `blacklist_veto` 的批次才问 `near`;`near` 的一切失败(抛错 / 畸形返回)都是 `deferred`(丢锁除外,原样抛):凭据写不得被它连带阻塞。
+   * 返回值已运行时校验(跨信任边界):`ready` 的 `near` 必须过 {@link isValidNearFp}。
+   */
+  const nearFor = async (
+    rec: PersonalLifecycleRecord,
+  ): Promise<
+    { kind: 'ready'; near: readonly string[] } | { kind: 'deferred'; why: NearDeferWhy }
+  > => {
+    let v: unknown;
+    try {
+      v = await nearSource.forVeto(rec);
+    } catch (e) {
+      if (isLockLoss(e)) throw e;
+      return { kind: 'deferred', why: 'source_threw' };
+    }
+    const o = v as { kind?: unknown; near?: unknown; why?: unknown } | null;
+    if (o !== null && typeof o === 'object') {
+      if (o.kind === 'ready' && isValidNearFp(o.near)) return { kind: 'ready', near: [...o.near] };
+      if (o.kind === 'deferred' && typeof o.why === 'string') {
+        return { kind: 'deferred', why: o.why as NearDeferWhy };
+      }
+    }
+    return { kind: 'deferred', why: 'verdict_invalid' };
   };
 
   return {
@@ -124,7 +164,30 @@ export function legacyKeyedEffects(d: LegacyAdapterDeps): KeyedEffectSink {
         id = m[2] as string;
         const sha = m[3] as string;
         kind = which;
-        const meta = await metaFor(which, id, sha);
+        const r = await recordFor(id, sha);
+        // 非黑名单批次(只有墓碑 / 冷却)没有可挂 `near_fp` 的项:显式 `[]` 与今天逐字节等价(批内容指纹不变),不是黑名单项的占位
+        let near: readonly string[] = [];
+        if (effects.some((e) => e.type === 'blacklist_veto')) {
+          const v = await nearFor(r.record);
+          if (v.kind === 'deferred') {
+            // 整批不写账(同批的墓碑 / 冷却 / 保护标记随之延后;撤销凭据由执行器另写,不经这里):不是存储端的 `not_committed`,
+            // 所以不记「待对账」层(那会把命令退出码升到 3);命令层按旧枚举 `deferred` 报「未落地」(退 1)
+            layer({
+              kind,
+              id,
+              ledger: 'not_applicable',
+              audit: 'not_applicable',
+              cause: `near_fp_deferred:${v.why}`,
+            });
+            return 'deferred';
+          }
+          near = v.near;
+        }
+        const meta = {
+          event_at: which === 'veto' ? vetoEventAt(r.record) : terminalEventAt(r.record),
+          fp_hmac: r.record.fp_hmac,
+          near_fp: near,
+        };
         const only = effects.length === 1 ? effects[0] : undefined;
         if (
           which === 'veto' &&

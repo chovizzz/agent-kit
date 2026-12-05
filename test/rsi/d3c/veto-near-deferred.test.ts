@@ -1,0 +1,144 @@
+/**
+ * D3c:**生产缺省行为**——经**未包装**的真装配(`assembleWriteAdapters` → `legacyKeyedEffects`,装配文件不传 `near`)+ 真命令(`runAutoFamily` + `makeWriteHandlers`)+ 真私有 git 仓库 + 真存储核。
+ * `asm/b-commands-real.test.ts` 在测试侧给适配器注入 `READY_EMPTY`(验落账链路);本文件不注入,证明接线之前(D3d 才接)的缺省:
+ *  - `veto_command_near_deferred_exits_1_unlanded_credential_still_written`:终态候选上的用户否决 → 黑名单 deferred → 退 1 + 「否决未落地」信息行,账文件不被创建(零写入),**不升到 3**(层记录不是待对账),
+ *    记录与仓库不被它连带改动;
+ *  - 减影响的转移照常提交(shadow 候选:记录 → rejected),只是账效果批次延后(`effects=deferred`)。
+ * **生产里用户见不到**:创建需相位 ≥ 1,提相位之前 D3-nf 必合(设计稿 v4 §4.1b);仅测试缝 / 灰度会见到(W0-35〔占位号〕与交付说明写明)。
+ */
+import * as path from 'node:path';
+import { describe, expect, it } from 'vitest';
+import type { PersonalLifecycleRecord } from '../../../src/contracts/rsi-personal.js';
+import { canonicalJson } from '../../../src/io/canonical-json.js';
+import { existsSync, realpath } from '../../../src/io/read-fs.js';
+import { assembleWriteAdapters } from '../../../src/rsi/assemble-write.js';
+import { runAutoFamily } from '../../../src/rsi/auto/entry.js';
+import { makeWriteHandlers } from '../../../src/rsi/auto/write/index.js';
+import type { WritePorts } from '../../../src/rsi/auto/write/ports.js';
+import { personalRepoStore } from '../../../src/rsi/personal/candidate-repo.js';
+import { commitPersonal, openPersonalRepo } from '../../../src/rsi/personal/commit.js';
+import type { RsiEarlyContext } from '../../../src/rsi/types.js';
+import { ID, rec } from '../personal/transition-fixture.js';
+import {
+  BOOT_OPTS,
+  git,
+  makeWorld,
+  repoDeps,
+  slowTests,
+  withLock,
+  type World,
+} from '../personal/repo-helpers.js';
+
+slowTests();
+
+const CLOCK = new Date('2026-11-10T12:00:00.000Z');
+
+async function seed(w: World, r: PersonalLifecycleRecord): Promise<void> {
+  await withLock(w, async (locks) => {
+    const open = await openPersonalRepo(repoDeps(w), locks, BOOT_OPTS);
+    if (open.kind !== 'ready') throw new Error(`bootstrap:${JSON.stringify(open)}`);
+    const res = await commitPersonal(repoDeps(w), locks, {
+      kind: 'transition',
+      txnId: '1'.padEnd(16, '0'),
+      candidateIds: [r.id],
+      upserts: [{ path: `lifecycle/${r.id}.json`, content: canonicalJson(r) }],
+    });
+    if (res.status !== 'committed') throw new Error(`seed:${JSON.stringify(res)}`);
+  });
+}
+
+const rsiDirOf = async (w: World): Promise<string> => {
+  try {
+    return path.join(await realpath(w.io.stateDir), 'rsi');
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return path.join(w.io.stateDir, 'rsi');
+    throw e;
+  }
+};
+
+async function recordOf(w: World): Promise<PersonalLifecycleRecord> {
+  return withLock(w, async (locks) => {
+    const r = await personalRepoStore(repoDeps(w), locks).read(ID);
+    if (r.kind !== 'ok') throw new Error(`read:${r.kind}`);
+    return r.record;
+  });
+}
+
+const adaptersOf = (w: World) =>
+  assembleWriteAdapters({
+    io: w.io,
+    home: w.home,
+    repoPath: w.rsiRepo,
+    env: { KIT_TMP: w.dir },
+    now: () => CLOCK,
+    phase: 2,
+  });
+
+function portsOf(w: World, a: Awaited<ReturnType<typeof adaptersOf>>, wired = false): WritePorts {
+  return {
+    ...a.ports,
+    config: async () => ({ rsiOn: true }),
+    peekRecord: async (id) =>
+      withLock(w, async (locks) => personalRepoStore(repoDeps(w), locks).read(id)),
+    peekRecords: async () =>
+      withLock(w, async (locks) => personalRepoStore(repoDeps(w), locks).readAll()),
+    outputForbidden: [],
+    ...(wired ? { consumers: { ledgerRead: 'wired' as const } } : {}),
+  };
+}
+
+async function run(argv: string[], ports: WritePorts) {
+  let out = '';
+  let err = '';
+  const ctx = {
+    argv,
+    overlayPath: undefined,
+    explicitRoot: undefined,
+    env: { KIT_REAL_HOME_OVERRIDE: '/nonexistent-home-d3c' },
+    cwd: '/',
+    stdout: (t: string) => void (out += t),
+    stderr: (t: string) => void (err += t),
+    isTty: true,
+    readLine: async () => undefined,
+  } as RsiEarlyContext;
+  const code = await runAutoFamily('veto', ctx, {
+    phase: 2,
+    write: makeWriteHandlers(async () => ports),
+  });
+  return { code, out, err };
+}
+
+describe('缺省 near 来源下的 veto 命令(未注入、未包装的真装配)', () => {
+  it('veto_command_near_deferred_exits_1_unlanded_credential_still_written:终态候选 → 退 1 + 否决未落地;账零写入;不升到 3;记录与 HEAD 不动', async () => {
+    const w = await makeWorld('d3c-veto-term-');
+    await seed(w, rec('rejected'));
+    const head = git(w, ['rev-parse', 'HEAD']);
+    const a = await adaptersOf(w);
+    const r = await run([ID], portsOf(w, a, true));
+    expect(r.code).toBe(1);
+    expect(r.out).toContain(`veto: id=${ID} 否决未落地`);
+    expect(r.err).not.toContain('RSI_FAIL_CLOSED');
+    expect(r.err).not.toContain('RSI_EFFECTS_PENDING');
+    expect(existsSync(path.join(await rsiDirOf(w), 'effects.json'))).toBe(false);
+    expect(git(w, ['rev-parse', 'HEAD'])).toBe(head);
+    expect((await recordOf(w)).lifecycle).toBe('rejected');
+    // 记下的是「延后」的层记录,不是待对账:没有 ledger / audit 的 pending
+    expect(a.layers.records.some((x) => x.cause?.startsWith('near_fp_deferred:') === true)).toBe(
+      true,
+    );
+    expect(
+      a.layers.records.every((x) => x.ledger !== 'not_committed' && x.audit !== 'pending'),
+    ).toBe(true);
+  });
+
+  it('shadow 候选:减影响的转移照常提交(记录 → rejected),账效果批次延后(effects=deferred),账零写入,不升到 3', async () => {
+    const w = await makeWorld('d3c-veto-shadow-');
+    await seed(w, rec('shadow'));
+    const a = await adaptersOf(w);
+    const r = await run([ID], portsOf(w, a, true));
+    expect(r.code).not.toBe(3);
+    expect(r.out).toContain('effects=deferred');
+    expect((await recordOf(w)).lifecycle).toBe('rejected');
+    expect(existsSync(path.join(await rsiDirOf(w), 'effects.json'))).toBe(false);
+  });
+});

@@ -7083,6 +7083,16 @@ W9a(判官裁决的纯判定、读端口适配器、`rsi show` 段订正)落地�
 6. **装配**:`assemble-personal.ts` 的 `makeBothPorts` 缺省装生产实现(读端口 `makeProposalJudgeSource` 现算归属:每次评估重读 `counts.json` 与分类,不缓存;`ruleSha256` 取 `lifecycle/rule-hash.ts`;`judgeEvidence` 的 `vendor_overrides` 本期缺省 `{}`,由 `StepsAssemblyDeps.judgeVendorOverrides` 注入——rsi 配置读取不含覆盖层,覆盖层追加的模型族校验不过 → `not_verified` → 不收紧,只会少收紧);整个 `run` 包在一个 `round.writeAdapter('rollback_transition')` 里(叶子端口不再包装)。`JudgeGrowthSlot.check` 的生产消费方(D 的 G8 读端)不在本块:本期只交实现与取值表。
 7. **审计取值与设计稿的差异**:本期没有转移行的状态上,观察行记**真实判定结果**(`judge_reject` / `judge_injection`),不记设计稿写的 `invalid`(后者会把有效裁决说成校验失败)。
 
+#### W0-35 D3c 生产事实端口、MarksStore / `worker-marks.json`、创建审计直连工厂与 near 分层延后(2026-12-05;〔占位号:合入时按主树实际顺序改号;AUD 分支另有 W0-32 条款,合并时人工对齐〕;R21-6.10、W0-28、W0-29、W0-30)
+
+**状态**:D3c 落地的口径。只交**工厂与测试**,不改任何 `assemble-*.ts`、不置真任何能力键(`NEAR_ALGO.frozen` 仍 `false`,`PRODUCTION_CAPABILITY_TABLE` 不变);接线归 D3d。**生产零行为变化**(新工厂文件不在任何生产入口闭包里,`d3c-arch.test.ts` 守)。无迁移。
+
+1. **near 分层延后(取代「含黑名单批次 `near_fp = []`」)**:只有含 `blacklist_veto` 的批次才向 `NearFpSource.forVeto(rec)` 取判定(`ready{near}` / `deferred{why}`);缺省来源 `DEFERRING_NEAR_SOURCE` 恒 `deferred`,**绝不以 `[]` 占位**。`deferred` = 整批延后(返回旧枚举 `'deferred'`,账 / 用户否决端口不动),层记录为非待对账、`cause = near_fp_deferred:<why>`;只有墓碑 / 冷却的批次保持显式 `near_fp: []`(与改前逐字节一致)。除丢锁(任何 `RsiLockError`,或 `code = PERSONAL_LOCK_LOST`)原样上抛外,来源的任何失败 = `deferred`。来源返回值跨边界运行时校验(`isValidNearFp`:≤ 64 项、8 位小写十六进制、严格升序去重)。`recoverTerminalEffects` 两遍都经同一适配器,能力就绪后重算并以同键落地;`near_fp = []` 的历史项在匹配时恒只精确(不当近似保护)。**过渡期说明**:冻结前(`frozen = false`)含黑名单的批次一律延后,用户在生产里不会看到黑名单落地(`veto` 命令终态路径退出码 1「否决未落地」,凭据照写;影子候选路径 `effects=deferred`)。修订 W0-28 第 5 条的措辞:「`near_fp` 由适配器写 `[]`」不再成立。
+2. **`MarksStore` / `.state/rsi/worker-marks.json`**:0600、≤ 1 KiB、strict schema(`RsiWorkerMarksSchema`,snake_case),与 `entry-gen.json` 是两个文件。缺失 = `null`;存在但不合规 = 抛 `StoreError('state_invalid')`(绝不当 `null`);写 = 先校验 → 复核全部锁 → 临时文件 → 复核锁 → rename,失败清临时文件;`held` 为空 = 装配错误。
+3. **`UserVetoPort` 唯一调用者 = `effects-adapter.ts`**(`d3c-arch.test.ts` AST 守)。
+4. **创建审计直连**:`appendKeyed` 生产工厂——区域已 `stamped` / `source_committed` 且每行 `at` = 区域 stamp 时走 `first{region}`,否则走 `replay`(`source = entry:<id>:<idem_key>`);缺键 `audit_key_missing`、键冲突 `audit_key_conflict`;无键 `append` 恒抛。
+5. **FactsProvider 生产读适配器**:账读(`store/effects-ledger-reader.ts`)、HEAD 原子文件读(经受限只读 git 端口;不存在 = `null`,其余读失败 = 抛)、污染输入(`missing` / `unreadable` / `invalid` 一律抛);`holdFacts()` 恒两个 `unavailable` 码并记 `triggers_partial`(日志失败不影响判定)。
+
 #### W0 订正的合法 / 错误示例
 
 (各 schema 的带标记示例紧随其后,由 `test/contracts/examples.test.ts` 自动覆盖。)

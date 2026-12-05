@@ -1,0 +1,889 @@
+/**
+ * §21 V1 D3c 必杀变异(生产事实端口、`MarksStore` / `worker-marks.json`、创建审计 `first{region}` 直连、near 接入的 `deferred` 分层;W0-35〔占位号〕)。
+ * 执行方式同 W9b:验证机私有检出里 cp 备份 → 按锚点替换(每个锚点在对应文件里**恰好出现一次**)→ 跑 `tests` → 失败集合非空、全部命中 `expectRed`、
+ * `mustKill` 每项至少命中一个、没有 skipped → cp 还原并逐文件 sha256 核对。**不用 git checkout / stash 还原**。
+ * `expectRed` 是杀手测试名里的字面子串:先列专属用例名,再列所在测试文件的 describe 前缀(同一源文件的改动会连带变红同文件里的其它用例;`describe.each` 的标题用 `Xxx(` 这样的前缀,
+ * 因为 `%s` 替换后的整串不是源码字面量)。结果由主代理执行变异后回填 `V1_D3C_RESULTS`(D3c 实装块不执行变异,故留空)。变异 id 用短的下划线词。锚点是 prettier 之后的文本。
+ *
+ * 不在本表的点(如实记录):①`creation-audit-sink.ts` 里 `stampOf` 的状态检查(`stamped` / `source_committed`)与随后的 `stampFirst(noClock)` 异常捕获是纵深的两道,去掉前者行为等价(后者在
+ * `open` 状态抛 `stamp_mismatch` 被吞成 null),不设变异;②`effects-adapter.ts` 里 `veto_without_candidate_refused` 的读记录失败分支沿用 B2 变异表的 `meta_missing_swallowed`;
+ * ③装配层(三处接线归 D3d)没有单测级变异,由 `d3c-arch.test.ts` 的惰性门与 `veto-near-deferred.test.ts`(未包装真装配)守住。
+ */
+export interface Edit {
+  file: string;
+  anchor: string;
+  replacement: string;
+}
+
+export interface V1D3CMutation {
+  id: string;
+  /** 契约条款 / 该不变量 */
+  clause: string;
+  edits: readonly Edit[];
+  /** 相对 `test/` */
+  tests: readonly string[];
+  expectRed: readonly string[];
+  mustKill: readonly string[];
+}
+
+export interface V1D3CResult {
+  id: string;
+  failed: number;
+  skipped: number;
+  killedBy: readonly string[];
+  restored: boolean;
+}
+
+const swap = (file: string, anchor: string, replacement: string): Edit => ({
+  file,
+  anchor,
+  replacement,
+});
+
+export const V1_D3C_MUTATIONS: readonly V1D3CMutation[] = [
+  {
+    id: 'meta_near_fp_empty_hardcode',
+    clause: 'W0-35 第 1 条:含黑名单批次的 near_fp 来自 near 来源,不硬写 []',
+    edits: [swap('src/rsi/personal/effects-adapter.ts', 'near_fp: near,', 'near_fp: [],')],
+    tests: ['rsi/d3c/effects-adapter-near.test.ts', 'rsi/d3c/near-integration.test.ts'],
+    expectRed: [
+      '对照:给 ready 的来源后同一批次落地',
+      'freeze_after_draft',
+      '缺省 near 来源 = 一律 deferred,绝不回落 []',
+      '只有含 blacklist_veto 的批次才问 near',
+      'near 的错误面:除丢锁外一律 deferred',
+      'veto_without_candidate_refused',
+      '终态批次(terminal:)——能力未就绪延后,就绪后同键落地',
+      '第二遍(E1):rolling_back ∧ vetoed 的候选',
+    ],
+    mustKill: ['对照:给 ready 的来源后同一批次落地', 'freeze_after_draft'],
+  },
+  {
+    id: 'default_near_source_ready_empty',
+    clause: '缺省 near 来源 = deferred(fail-closed),不回落 []',
+    edits: [
+      swap(
+        'src/rsi/personal/effects-adapter.ts',
+        'const nearSource = d.near ?? DEFERRING_NEAR_SOURCE;',
+        "const nearSource = d.near ?? { forVeto: async () => ({ kind: 'ready' as const, near: [] }) };",
+      ),
+    ],
+    tests: ['rsi/d3c/effects-adapter-near.test.ts'],
+    expectRed: [
+      'legacy_adapter_default_near_source_defers_never_empty',
+      '缺省 near 来源 = 一律 deferred,绝不回落 []',
+      '只有含 blacklist_veto 的批次才问 near',
+      'near 的错误面:除丢锁外一律 deferred',
+      'veto_without_candidate_refused',
+    ],
+    mustKill: ['legacy_adapter_default_near_source_defers_never_empty'],
+  },
+  {
+    id: 'deferred_still_written',
+    clause: 'near deferred = 整批不写账',
+    edits: [
+      swap(
+        'src/rsi/personal/effects-adapter.ts',
+        "if (v.kind === 'deferred') {",
+        "if (v.kind === 'deferred' && false) {",
+      ),
+    ],
+    tests: ['rsi/d3c/effects-adapter-near.test.ts', 'rsi/d3c/near-integration.test.ts'],
+    expectRed: [
+      'legacy_adapter_default_near_source_defers_never_empty',
+      'algo_unfrozen:revoke 之外的账效果整批延后',
+      '缺省 near 来源 = 一律 deferred,绝不回落 []',
+      '只有含 blacklist_veto 的批次才问 near',
+      'near 的错误面:除丢锁外一律 deferred',
+      'veto_without_candidate_refused',
+      '终态批次(terminal:)——能力未就绪延后,就绪后同键落地',
+      '第二遍(E1):rolling_back ∧ vetoed 的候选',
+    ],
+    mustKill: [
+      'legacy_adapter_default_near_source_defers_never_empty',
+      'algo_unfrozen:revoke 之外的账效果整批延后',
+    ],
+  },
+  {
+    id: 'non_blacklist_batch_gated',
+    clause: '只有含 blacklist_veto 的批次才问 near',
+    edits: [
+      swap(
+        'src/rsi/personal/effects-adapter.ts',
+        "if (effects.some((e) => e.type === 'blacklist_veto')) {",
+        'if (true) {',
+      ),
+    ],
+    tests: ['rsi/d3c/effects-adapter-near.test.ts'],
+    expectRed: [
+      '只有墓碑 / 冷却的批次:缺省来源也不 deferred',
+      '缺省 near 来源 = 一律 deferred,绝不回落 []',
+      '只有含 blacklist_veto 的批次才问 near',
+      'near 的错误面:除丢锁外一律 deferred',
+      'veto_without_candidate_refused',
+    ],
+    mustKill: ['只有墓碑 / 冷却的批次:缺省来源也不 deferred'],
+  },
+  {
+    id: 'near_throw_propagates',
+    clause: 'near 抛错 = deferred,不连带阻塞凭据写',
+    edits: [
+      swap(
+        'src/rsi/personal/effects-adapter.ts',
+        "return { kind: 'deferred', why: 'source_threw' };",
+        "throw new Error('near');",
+      ),
+    ],
+    tests: ['rsi/d3c/effects-adapter-near.test.ts'],
+    expectRed: [
+      'near_throws_defers_not_rejects',
+      '缺省 near 来源 = 一律 deferred,绝不回落 []',
+      '只有含 blacklist_veto 的批次才问 near',
+      'near 的错误面:除丢锁外一律 deferred',
+      'veto_without_candidate_refused',
+    ],
+    mustKill: ['near_throws_defers_not_rejects'],
+  },
+  {
+    id: 'adapter_lock_loss_swallowed',
+    clause: '丢锁原样抛',
+    edits: [
+      swap(
+        'src/rsi/personal/effects-adapter.ts',
+        'if (isLockLoss(e)) throw e;',
+        'if (false) throw e;',
+      ),
+    ],
+    tests: ['rsi/d3c/effects-adapter-near.test.ts'],
+    expectRed: [
+      '丢锁原样抛',
+      '缺省 near 来源 = 一律 deferred,绝不回落 []',
+      '只有含 blacklist_veto 的批次才问 near',
+      'near 的错误面:除丢锁外一律 deferred',
+      'veto_without_candidate_refused',
+    ],
+    mustKill: ['丢锁原样抛'],
+  },
+  {
+    id: 'verdict_unvalidated',
+    clause: '来源返回值跨边界运行时校验',
+    edits: [
+      swap(
+        'src/rsi/personal/effects-adapter.ts',
+        "if (o.kind === 'ready' && isValidNearFp(o.near)) return { kind: 'ready', near: [...o.near] };",
+        "if (o.kind === 'ready') return { kind: 'ready', near: [...(o.near as string[])] };",
+      ),
+    ],
+    tests: ['rsi/d3c/effects-adapter-near.test.ts'],
+    expectRed: [
+      '来源返回畸形',
+      '缺省 near 来源 = 一律 deferred,绝不回落 []',
+      '只有含 blacklist_veto 的批次才问 near',
+      'near 的错误面:除丢锁外一律 deferred',
+      'veto_without_candidate_refused',
+    ],
+    mustKill: ['来源返回畸形'],
+  },
+  {
+    id: 'deferred_recorded_as_pending',
+    clause: 'deferred 的层记录不是待对账(命令退出码不升到 3)',
+    edits: [
+      swap(
+        'src/rsi/personal/effects-adapter.ts',
+        "ledger: 'not_applicable',",
+        "ledger: 'not_committed',",
+      ),
+    ],
+    tests: ['rsi/d3c/effects-adapter-near.test.ts'],
+    expectRed: [
+      'deferred 的层记录不是「待对账」',
+      '缺省 near 来源 = 一律 deferred,绝不回落 []',
+      '只有含 blacklist_veto 的批次才问 near',
+      'near 的错误面:除丢锁外一律 deferred',
+      'veto_without_candidate_refused',
+    ],
+    mustKill: ['deferred 的层记录不是「待对账」'],
+  },
+  {
+    id: 'near_source_ignores_capability',
+    clause: '能力非 ready → deferred',
+    edits: [
+      swap(
+        'src/rsi/personal/fp/near-source.ts',
+        'if (denial !== null) return defer(CAP_WHY[denial.state]);',
+        'if (false) return defer(CAP_WHY[denial.state]);',
+      ),
+    ],
+    tests: ['rsi/d3c/near-source.test.ts', 'rsi/d3c/near-integration.test.ts'],
+    expectRed: [
+      '的延后原因',
+      'algo_unfrozen:revoke 之外的账效果整批延后',
+      'NearFpSource 专属用例',
+      '真件(makeNearFpSource + 真能力判定)',
+      '假件(手写契约)',
+      '终态批次(terminal:)——能力未就绪延后,就绪后同键落地',
+      '第二遍(E1):rolling_back ∧ vetoed 的候选',
+    ],
+    mustKill: ['的延后原因', 'algo_unfrozen:revoke 之外的账效果整批延后'],
+  },
+  {
+    id: 'near_source_head_content_unchecked',
+    clause: 'HEAD 原子文件正文必须与记录 content_sha256 一致',
+    edits: [
+      swap(
+        'src/rsi/personal/fp/near-source.ts',
+        "if (head.sha256 !== rec.content_sha256) return defer('head_content_mismatch');",
+        'void 0;',
+      ),
+    ],
+    tests: ['rsi/d3c/near-source.test.ts'],
+    expectRed: [
+      '的延后原因',
+      'NearFpSource 专属用例',
+      '真件(makeNearFpSource + 真能力判定)',
+      '假件(手写契约)',
+    ],
+    mustKill: ['的延后原因'],
+  },
+  {
+    id: 'near_source_producer_unvalidated',
+    clause: 'producer 输出越界 → deferred',
+    edits: [
+      swap(
+        'src/rsi/personal/fp/near-source.ts',
+        "if (!isValidNearFp(near)) return defer('producer_invalid');",
+        'void near;',
+      ),
+    ],
+    tests: ['rsi/d3c/near-source.test.ts'],
+    expectRed: [
+      '的延后原因',
+      'NearFpSource 专属用例',
+      '真件(makeNearFpSource + 真能力判定)',
+      '假件(手写契约)',
+    ],
+    mustKill: ['的延后原因'],
+  },
+  {
+    id: 'near_source_head_failure_ready_empty',
+    clause: 'near_fp_unreadable_defers_not_empty:读 HEAD 失败不得 ready{[]}',
+    edits: [
+      swap(
+        'src/rsi/personal/fp/near-source.ts',
+        "return defer('head_unreadable');",
+        "return { kind: 'ready', near: [] };",
+      ),
+    ],
+    tests: ['rsi/d3c/near-source.test.ts'],
+    expectRed: [
+      '的延后原因',
+      'NearFpSource 专属用例',
+      '真件(makeNearFpSource + 真能力判定)',
+      '假件(手写契约)',
+    ],
+    mustKill: ['的延后原因'],
+  },
+  {
+    id: 'near_source_head_null_ready_empty',
+    clause: 'HEAD 原子文件不存在 → deferred,不 ready{[]}',
+    edits: [
+      swap(
+        'src/rsi/personal/fp/near-source.ts',
+        "if (text === null) return defer('head_absent');",
+        "if (text === null) return { kind: 'ready', near: [] };",
+      ),
+    ],
+    tests: ['rsi/d3c/near-source.test.ts'],
+    expectRed: [
+      '的延后原因',
+      'NearFpSource 专属用例',
+      '真件(makeNearFpSource + 真能力判定)',
+      '假件(手写契约)',
+    ],
+    mustKill: ['的延后原因'],
+  },
+  {
+    id: 'near_source_head_lock_swallowed',
+    clause: '丢锁原样抛(读 HEAD)',
+    edits: [
+      swap(
+        'src/rsi/personal/fp/near-source.ts',
+        "if (isLockLoss(e)) throw e;\n        return defer('head_unreadable');",
+        "return defer('head_unreadable');",
+      ),
+    ],
+    tests: ['rsi/d3c/near-source.test.ts'],
+    expectRed: ['真件(makeNearFpSource + 真能力判定)', 'NearFpSource 专属用例', '假件(手写契约)'],
+    mustKill: ['真件(makeNearFpSource + 真能力判定)'],
+  },
+  {
+    id: 'near_source_producer_lock_swallowed',
+    clause: '丢锁原样抛(producer)',
+    edits: [
+      swap(
+        'src/rsi/personal/fp/near-source.ts',
+        "if (isLockLoss(e)) throw e;\n        return defer('producer_failed');",
+        "return defer('producer_failed');",
+      ),
+    ],
+    tests: ['rsi/d3c/near-source.test.ts'],
+    expectRed: ['真件(makeNearFpSource + 真能力判定)', 'NearFpSource 专属用例', '假件(手写契约)'],
+    mustKill: ['真件(makeNearFpSource + 真能力判定)'],
+  },
+  {
+    id: 'near_valid_len_unchecked',
+    clause: 'near_fp ≤ 64 项',
+    edits: [
+      swap(
+        'src/rsi/personal/near-port.ts',
+        'if (!Array.isArray(near) || near.length > 64) return false;',
+        'if (!Array.isArray(near)) return false;',
+      ),
+    ],
+    tests: ['rsi/d3c/near-source.test.ts', 'rsi/d3c/effects-adapter-near.test.ts'],
+    expectRed: [
+      'isValidNearFp:',
+      '来源返回畸形',
+      'NearFpSource 专属用例',
+      '真件(makeNearFpSource + 真能力判定)',
+      '假件(手写契约)',
+      '缺省 near 来源 = 一律 deferred,绝不回落 []',
+      '只有含 blacklist_veto 的批次才问 near',
+      'near 的错误面:除丢锁外一律 deferred',
+      'veto_without_candidate_refused',
+    ],
+    mustKill: ['isValidNearFp:', '来源返回畸形'],
+  },
+  {
+    id: 'near_valid_order_unchecked',
+    clause: 'near_fp 升序去重',
+    edits: [
+      swap(
+        'src/rsi/personal/near-port.ts',
+        'if (i > 0 && (near[i - 1] as string) >= n) return false;',
+        'void 0;',
+      ),
+    ],
+    tests: ['rsi/d3c/near-source.test.ts'],
+    expectRed: [
+      'isValidNearFp:',
+      'NearFpSource 专属用例',
+      '真件(makeNearFpSource + 真能力判定)',
+      '假件(手写契约)',
+    ],
+    mustKill: ['isValidNearFp:'],
+  },
+  {
+    id: 'deferring_source_ready',
+    clause: '缺省来源恒 deferred',
+    edits: [
+      swap(
+        'src/rsi/personal/near-port.ts',
+        "forVeto: (): Promise<NearVerdict> => Promise.resolve({ kind: 'deferred', why: 'source_unwired' }),",
+        "forVeto: (): Promise<NearVerdict> => Promise.resolve({ kind: 'ready', near: [] }),",
+      ),
+    ],
+    tests: ['rsi/d3c/near-source.test.ts', 'rsi/d3c/effects-adapter-near.test.ts'],
+    expectRed: [
+      'DEFERRING_NEAR_SOURCE 恒 deferred',
+      'legacy_adapter_default_near_source_defers_never_empty',
+      'NearFpSource 专属用例',
+      '真件(makeNearFpSource + 真能力判定)',
+      '假件(手写契约)',
+      '缺省 near 来源 = 一律 deferred,绝不回落 []',
+      '只有含 blacklist_veto 的批次才问 near',
+      'near 的错误面:除丢锁外一律 deferred',
+      'veto_without_candidate_refused',
+    ],
+    mustKill: [
+      'DEFERRING_NEAR_SOURCE 恒 deferred',
+      'legacy_adapter_default_near_source_defers_never_empty',
+    ],
+  },
+  {
+    id: 'personal_lock_loss_ignored',
+    clause: '个人锁丢失按 code 识别',
+    edits: [
+      swap(
+        'src/rsi/personal/near-port.ts',
+        'return (e as { code?: unknown } | null)?.code === PERSONAL_LOCK_LOST_CODE;',
+        'return false;',
+      ),
+    ],
+    tests: ['rsi/d3c/near-source.test.ts', 'rsi/d3c/effects-adapter-near.test.ts'],
+    expectRed: [
+      '丢锁原样抛',
+      '真件(makeNearFpSource + 真能力判定)',
+      'NearFpSource 专属用例',
+      '假件(手写契约)',
+      '缺省 near 来源 = 一律 deferred,绝不回落 []',
+      '只有含 blacklist_veto 的批次才问 near',
+      'near 的错误面:除丢锁外一律 deferred',
+      'veto_without_candidate_refused',
+    ],
+    mustKill: ['丢锁原样抛', '真件(makeNearFpSource + 真能力判定)'],
+  },
+  {
+    id: 'marks_schema_invalid_as_null',
+    clause: '损坏文件 fail-closed',
+    edits: [
+      swap(
+        'src/rsi/store/marks-store.ts',
+        "if (!p.success) throw new StoreError('state_invalid', 'marks_schema');",
+        'if (!p.success) return null;',
+      ),
+    ],
+    tests: ['rsi/d3c/marks-store.test.ts'],
+    expectRed: ['损坏文件 fail-closed:', 'MarksStore(', '真文件系统:权限'],
+    mustKill: ['损坏文件 fail-closed:'],
+  },
+  {
+    id: 'marks_json_invalid_as_null',
+    clause: '非 JSON fail-closed',
+    edits: [
+      swap(
+        'src/rsi/store/marks-store.ts',
+        "throw new StoreError('state_invalid', 'marks_json');",
+        'return null;',
+      ),
+    ],
+    tests: ['rsi/d3c/marks-store.test.ts'],
+    expectRed: ['损坏文件 fail-closed:', 'MarksStore(', '真文件系统:权限'],
+    mustKill: ['损坏文件 fail-closed:'],
+  },
+  {
+    id: 'marks_unsafe_as_null',
+    clause: '不安全 / 超限 fail-closed',
+    edits: [
+      swap(
+        'src/rsi/store/marks-store.ts',
+        "if (r.kind === 'unsafe') throw new StoreError('state_invalid', `marks_unsafe:${r.why}`);",
+        "if (r.kind === 'unsafe') return null;",
+      ),
+    ],
+    tests: ['rsi/d3c/marks-store.test.ts'],
+    expectRed: ['损坏文件 fail-closed:', 'MarksStore(', '真文件系统:权限'],
+    mustKill: ['损坏文件 fail-closed:'],
+  },
+  {
+    id: 'marks_write_unvalidated',
+    clause: '写前 schema 校验',
+    edits: [
+      swap(
+        'src/rsi/store/marks-store.ts',
+        "if (!p.success) throw new StoreError('state_invalid', 'marks_input');",
+        'void 0;',
+      ),
+    ],
+    tests: ['rsi/d3c/marks-store.test.ts'],
+    expectRed: ['写前 schema 校验:', 'MarksStore(', '真文件系统:权限'],
+    mustKill: ['写前 schema 校验:'],
+  },
+  {
+    id: 'marks_write_lock_unchecked',
+    clause: '写前复核锁',
+    edits: [
+      swap(
+        'src/rsi/store/marks-store.ts',
+        'for (const h of d.held) await h.assertHeld();',
+        'void d.held;',
+      ),
+    ],
+    tests: ['rsi/d3c/marks-store.test.ts'],
+    expectRed: ['写前复核两把锁', 'MarksStore(', '真文件系统:权限'],
+    mustKill: ['写前复核两把锁'],
+  },
+  {
+    id: 'marks_commit_lock_unchecked',
+    clause: '提交前复核锁',
+    edits: [
+      swap(
+        'src/rsi/store/marks-store.ts',
+        'await d.fs.writeTmp(RSI_WORKER_MARKS_FILE, text);\n        await assertAll();',
+        'await d.fs.writeTmp(RSI_WORKER_MARKS_FILE, text);',
+      ),
+    ],
+    tests: ['rsi/d3c/marks-store.test.ts'],
+    expectRed: ['提交前(临时文件已写)丢锁', 'MarksStore(', '真文件系统:权限'],
+    mustKill: ['提交前(临时文件已写)丢锁'],
+  },
+  {
+    id: 'marks_empty_held_allowed',
+    clause: 'held 为空 = 装配错误',
+    edits: [
+      swap(
+        'src/rsi/store/marks-store.ts',
+        "if (d.held.length === 0) throw new StoreError('lock_cap_mismatch', 'marks_no_locks');",
+        'void 0;',
+      ),
+    ],
+    tests: ['rsi/d3c/marks-store.test.ts'],
+    expectRed: ['held 为空 = 装配错误', 'MarksStore(', '真文件系统:权限'],
+    mustKill: ['held 为空 = 装配错误'],
+  },
+  {
+    id: 'marks_tmp_not_cleaned',
+    clause: '失败清临时文件',
+    edits: [
+      swap(
+        'src/rsi/store/marks-store.ts',
+        'await d.fs.removeTmp(RSI_WORKER_MARKS_FILE).catch(() => undefined);',
+        'void 0;',
+      ),
+    ],
+    tests: ['rsi/d3c/marks-store.test.ts'],
+    expectRed: [
+      'rename 失败:store_io',
+      '提交前(临时文件已写)丢锁',
+      'MarksStore(',
+      '真文件系统:权限',
+    ],
+    mustKill: ['rename 失败:store_io', '提交前(临时文件已写)丢锁'],
+  },
+  {
+    id: 'ledger_read_failure_as_empty',
+    clause: '读失败不返回空账冒充成功',
+    edits: [
+      swap(
+        'src/rsi/store/effects-ledger-reader.ts',
+        'read: (): Promise<RsiEffectsLedger> => backend.readLedger(),',
+        'read: (): Promise<RsiEffectsLedger> => backend.readLedger().catch(() => ({ schema_version: 1, gen: 0, blacklist: [], tombstones: [], cooldowns: [], applied: [] }) as RsiEffectsLedger),',
+      ),
+    ],
+    tests: ['rsi/d3c/ledger-reader.test.ts'],
+    expectRed: ['损坏的账:', 'EffectsLedgerReader('],
+    mustKill: ['损坏的账:'],
+  },
+  {
+    id: 'audit_first_always',
+    clause: 'at 与 stamp 逐字相等才走 first',
+    edits: [
+      swap(
+        'src/rsi/store/creation-audit-sink.ts',
+        'if (st !== null && lines.every((l) => l.at === st.at)) {',
+        'if (st !== null) {',
+      ),
+    ],
+    tests: ['rsi/d3c/creation-audit-sink.test.ts'],
+    expectRed: ['区域已打开但行的 at ≠ stamp', '创建审计直连('],
+    mustKill: ['区域已打开但行的 at ≠ stamp'],
+  },
+  {
+    id: 'audit_replay_always',
+    clause: '区域内且 at = stamp → first{region}',
+    edits: [
+      swap(
+        'src/rsi/store/creation-audit-sink.ts',
+        'if (st !== null && lines.every((l) => l.at === st.at)) {',
+        'if (false && st !== null && lines.every((l) => l.at === st.at)) {',
+      ),
+    ],
+    tests: ['rsi/d3c/creation-audit-sink.test.ts'],
+    expectRed: ['first{region}:区域已 stamp', '创建审计直连('],
+    mustKill: ['first{region}:区域已 stamp'],
+  },
+  {
+    id: 'audit_key_from_line',
+    clause: '键以 item.idem_key 为准',
+    edits: [
+      swap(
+        'src/rsi/store/creation-audit-sink.ts',
+        'return { ...it.line, idem_key: it.idem_key };',
+        'return it.line;',
+      ),
+    ],
+    tests: ['rsi/d3c/creation-audit-sink.test.ts'],
+    expectRed: ['creation_audit_replay_uses_record_at', '创建审计直连('],
+    mustKill: ['creation_audit_replay_uses_record_at'],
+  },
+  {
+    id: 'audit_missing_key_ignored',
+    clause: '缺键 → audit_key_missing',
+    edits: [
+      swap(
+        'src/rsi/store/creation-audit-sink.ts',
+        "if (it.idem_key === undefined) throw new StoreError('audit_key_missing', 'creation_audit');",
+        'void 0;',
+      ),
+    ],
+    tests: ['rsi/d3c/creation-audit-sink.test.ts'],
+    expectRed: ['缺 idem_key → audit_key_missing', '创建审计直连('],
+    mustKill: ['缺 idem_key → audit_key_missing'],
+  },
+  {
+    id: 'audit_key_conflict_ignored',
+    clause: '行键与 item 键不一致 → audit_key_conflict',
+    edits: [
+      swap(
+        'src/rsi/store/creation-audit-sink.ts',
+        "throw new StoreError('audit_key_conflict', 'line_vs_effect');",
+        'void 0;',
+      ),
+    ],
+    tests: ['rsi/d3c/creation-audit-sink.test.ts'],
+    expectRed: ['缺 idem_key → audit_key_missing', '创建审计直连('],
+    mustKill: ['缺 idem_key → audit_key_missing'],
+  },
+  {
+    id: 'audit_append_nokey_allowed',
+    clause: 'append(无键)恒抛',
+    edits: [
+      swap(
+        'src/rsi/store/creation-audit-sink.ts',
+        "throw new StoreError('audit_key_missing', 'append_without_key');",
+        'return;',
+      ),
+    ],
+    tests: ['rsi/d3c/creation-audit-sink.test.ts'],
+    expectRed: ['空批 = 不写;append(无键)恒抛', '创建审计直连('],
+    mustKill: ['空批 = 不写;append(无键)恒抛'],
+  },
+  {
+    id: 'region_closed_still_current',
+    clause: '关闭后 current() = null',
+    edits: [
+      swap(
+        'src/rsi/store/creation-audit-sink.ts',
+        "return last !== null && last.state !== 'closed' ? last : null;",
+        'return last;',
+      ),
+    ],
+    tests: ['rsi/d3c/creation-audit-sink.test.ts'],
+    expectRed: ['追踪器:从未打开 = null', 'first{region}:区域已 stamp', '创建审计直连('],
+    mustKill: ['追踪器:从未打开 = null', 'first{region}:区域已 stamp'],
+  },
+  {
+    id: 'facts_near_always_ready',
+    clause: '近似匹配只在能力 ready 时给',
+    edits: [
+      swap(
+        'src/rsi/personal/facts/production-facts.ts',
+        "ready = (await d.near.capability.snapshot()).state === 'ready';",
+        'ready = true;',
+      ),
+    ],
+    tests: ['rsi/d3c/facts-readers.test.ts'],
+    expectRed: [
+      '能力 ready:近似项命中',
+      'HeadAtomReader(经受限只读 git 端口)',
+      'TaintInputsReader(窄化 TaintFactsPort)',
+      '生产组合工厂:近似匹配按能力快照',
+      'hold_facts_legacy_budget_unavailable_logged_not_denying',
+      '生产组合工厂(makeProductionFactsProvider over 内存读端口)',
+    ],
+    mustKill: ['能力 ready:近似项命中'],
+  },
+  {
+    id: 'facts_snapshot_lock_swallowed',
+    clause: '能力快照的锁错误原样传播',
+    edits: [
+      swap(
+        'src/rsi/personal/facts/production-facts.ts',
+        'if (e instanceof RsiLockError) throw e;',
+        'if (false) throw e;',
+      ),
+    ],
+    tests: ['rsi/d3c/facts-readers.test.ts'],
+    expectRed: [
+      '能力快照抛 RsiLockError 原样传播',
+      'HeadAtomReader(经受限只读 git 端口)',
+      'TaintInputsReader(窄化 TaintFactsPort)',
+      '生产组合工厂:近似匹配按能力快照',
+      'hold_facts_legacy_budget_unavailable_logged_not_denying',
+      '生产组合工厂(makeProductionFactsProvider over 内存读端口)',
+    ],
+    mustKill: ['能力快照抛 RsiLockError 原样传播'],
+  },
+  {
+    id: 'facts_threshold_unchecked',
+    clause: '阈值构造时校验',
+    edits: [
+      swap(
+        'src/rsi/personal/facts/production-facts.ts',
+        'if (d.near !== undefined) assertNearThreshold(d.near.threshold ?? NEAR_ALGO.threshold);',
+        'void 0;',
+      ),
+    ],
+    tests: ['rsi/d3c/facts-readers.test.ts'],
+    expectRed: [
+      '阈值不合法',
+      'HeadAtomReader(经受限只读 git 端口)',
+      'TaintInputsReader(窄化 TaintFactsPort)',
+      '生产组合工厂:近似匹配按能力快照',
+      'hold_facts_legacy_budget_unavailable_logged_not_denying',
+      '生产组合工厂(makeProductionFactsProvider over 内存读端口)',
+    ],
+    mustKill: ['阈值不合法'],
+  },
+  {
+    id: 'facts_hold_log_failure_propagates',
+    clause: '日志失败不影响判定',
+    edits: [
+      swap(
+        'src/rsi/personal/facts/production-facts.ts',
+        '// 日志失败不影响判定',
+        "throw new Error('log failed');",
+      ),
+    ],
+    tests: ['rsi/d3c/facts-readers.test.ts'],
+    expectRed: [
+      '恒两码 unavailable;每次调用记一笔 triggers_partial',
+      'HeadAtomReader(经受限只读 git 端口)',
+      'TaintInputsReader(窄化 TaintFactsPort)',
+      '生产组合工厂:近似匹配按能力快照',
+      'hold_facts_legacy_budget_unavailable_logged_not_denying',
+      '生产组合工厂(makeProductionFactsProvider over 内存读端口)',
+    ],
+    mustKill: ['恒两码 unavailable;每次调用记一笔 triggers_partial'],
+  },
+  {
+    id: 'facts_hold_not_logged',
+    clause: 'holdFacts 记 triggers_partial',
+    edits: [
+      swap(
+        'src/rsi/personal/facts/production-facts.ts',
+        "d.onTriggersPartial?.(['budget_high_legacy', 'cost_high_legacy']);",
+        'void 0;',
+      ),
+    ],
+    tests: ['rsi/d3c/facts-readers.test.ts'],
+    expectRed: [
+      '恒两码 unavailable;每次调用记一笔 triggers_partial',
+      'HeadAtomReader(经受限只读 git 端口)',
+      'TaintInputsReader(窄化 TaintFactsPort)',
+      '生产组合工厂:近似匹配按能力快照',
+      'hold_facts_legacy_budget_unavailable_logged_not_denying',
+      '生产组合工厂(makeProductionFactsProvider over 内存读端口)',
+    ],
+    mustKill: ['恒两码 unavailable;每次调用记一笔 triggers_partial'],
+  },
+  {
+    id: 'taint_run_missing_as_clean',
+    clause: '来源 run 目录缺失 / 读不出不当 clean',
+    edits: [
+      swap(
+        'src/rsi/personal/facts/taint-inputs-reader.ts',
+        "if (s === 'clean') return false;",
+        "if (s !== 'tainted') return false;",
+      ),
+    ],
+    tests: ['rsi/d3c/facts-readers.test.ts'],
+    expectRed: [
+      'runTainted:tainted → true',
+      'HeadAtomReader(经受限只读 git 端口)',
+      'TaintInputsReader(窄化 TaintFactsPort)',
+      '生产组合工厂:近似匹配按能力快照',
+      'hold_facts_legacy_budget_unavailable_logged_not_denying',
+      '生产组合工厂(makeProductionFactsProvider over 内存读端口)',
+    ],
+    mustKill: ['runTainted:tainted → true'],
+  },
+  {
+    id: 'taint_journal_unknown_as_absent',
+    clause: 'journal 状态不明 ≠ 不在场',
+    edits: [
+      swap(
+        'src/rsi/personal/facts/taint-inputs-reader.ts',
+        "if (j.kind === 'absent') return false;",
+        "if (j.kind !== 'ok') return false;",
+      ),
+    ],
+    tests: ['rsi/d3c/facts-readers.test.ts'],
+    expectRed: [
+      'purgeJournalPresent:ok',
+      'HeadAtomReader(经受限只读 git 端口)',
+      'TaintInputsReader(窄化 TaintFactsPort)',
+      '生产组合工厂:近似匹配按能力快照',
+      'hold_facts_legacy_budget_unavailable_logged_not_denying',
+      '生产组合工厂(makeProductionFactsProvider over 内存读端口)',
+    ],
+    mustKill: ['purgeJournalPresent:ok'],
+  },
+  {
+    id: 'head_json_unreadable_as_null',
+    clause: 'head.json 读失败 = 抛,不当 null',
+    edits: [
+      swap(
+        'src/rsi/personal/facts/head-atom-reader.ts',
+        "if (h.kind === 'unreadable') return unreadable('head_json_unreadable');",
+        "if (h.kind === 'unreadable') return null;",
+      ),
+    ],
+    tests: ['rsi/d3c/facts-readers.test.ts'],
+    expectRed: [
+      '抛 HeadAtomReadError',
+      'HeadAtomReader(经受限只读 git 端口)',
+      'TaintInputsReader(窄化 TaintFactsPort)',
+      '生产组合工厂:近似匹配按能力快照',
+      'hold_facts_legacy_budget_unavailable_logged_not_denying',
+      '生产组合工厂(makeProductionFactsProvider over 内存读端口)',
+    ],
+    mustKill: ['抛 HeadAtomReadError'],
+  },
+  {
+    id: 'head_tree_unreadable_as_null',
+    clause: '树读失败 = 抛',
+    edits: [
+      swap(
+        'src/rsi/personal/facts/head-atom-reader.ts',
+        "if (tree.kind === 'unreadable') return unreadable(tree.why);",
+        "if (tree.kind === 'unreadable') return null;",
+      ),
+    ],
+    tests: ['rsi/d3c/facts-readers.test.ts'],
+    expectRed: [
+      '抛 HeadAtomReadError',
+      'HeadAtomReader(经受限只读 git 端口)',
+      'TaintInputsReader(窄化 TaintFactsPort)',
+      '生产组合工厂:近似匹配按能力快照',
+      'hold_facts_legacy_budget_unavailable_logged_not_denying',
+      '生产组合工厂(makeProductionFactsProvider over 内存读端口)',
+    ],
+    mustKill: ['抛 HeadAtomReadError'],
+  },
+  {
+    id: 'head_blob_unreadable_as_empty',
+    clause: 'blob 读失败 = 抛,不当空文本',
+    edits: [
+      swap(
+        'src/rsi/personal/facts/head-atom-reader.ts',
+        "if (b.kind === 'unreadable') return unreadable(b.why);",
+        "return '';",
+      ),
+    ],
+    tests: ['rsi/d3c/facts-readers.test.ts'],
+    expectRed: [
+      '抛 HeadAtomReadError',
+      'HeadAtomReader(经受限只读 git 端口)',
+      'TaintInputsReader(窄化 TaintFactsPort)',
+      '生产组合工厂:近似匹配按能力快照',
+      'hold_facts_legacy_budget_unavailable_logged_not_denying',
+      '生产组合工厂(makeProductionFactsProvider over 内存读端口)',
+    ],
+    mustKill: ['抛 HeadAtomReadError'],
+  },
+  {
+    id: 'head_symlink_read',
+    clause: '符号链接 / 子模块条目 → null,不读 blob',
+    edits: [
+      swap(
+        'src/rsi/personal/facts/head-atom-reader.ts',
+        "if (e.mode !== '100644' && e.mode !== '100755') return null;",
+        'void 0;',
+      ),
+    ],
+    tests: ['rsi/d3c/facts-readers.test.ts'],
+    expectRed: [
+      '树里没有该路径 → null;条目是符号链接 / 子模块 → null',
+      'HeadAtomReader(经受限只读 git 端口)',
+      'TaintInputsReader(窄化 TaintFactsPort)',
+      '生产组合工厂:近似匹配按能力快照',
+      'hold_facts_legacy_budget_unavailable_logged_not_denying',
+      '生产组合工厂(makeProductionFactsProvider over 内存读端口)',
+    ],
+    mustKill: ['树里没有该路径 → null;条目是符号链接 / 子模块 → null'],
+  },
+];
+
+/** 变异整表执行后由主代理回填(本块不执行变异) */
+export const V1_D3C_RESULTS: readonly V1D3CResult[] = [];
