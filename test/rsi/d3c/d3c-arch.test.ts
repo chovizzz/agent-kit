@@ -84,7 +84,11 @@ function vetoCalls(file: string, src: string): number {
   const isVetoMember = (e: ts.Expression): boolean => {
     const x = unwrap(e);
     if (ts.isPropertyAccessExpression(x)) return x.name.text === 'veto';
-    if (ts.isElementAccessExpression(x)) return isVetoKey(x.argumentExpression);
+    if (ts.isElementAccessExpression(x)) {
+      // 元素访问的键只有**字面量**才算(`p[veto]` 里的标识符是变量,不是属性名;对象绑定的键才把标识符当属性名)
+      const k = x.argumentExpression;
+      return (ts.isStringLiteral(k) || ts.isNoSubstitutionTemplateLiteral(k)) && k.text === 'veto';
+    }
     return false;
   };
   const bind = (
@@ -153,6 +157,11 @@ function vetoCalls(file: string, src: string): number {
   visit(sf);
   return n;
 }
+/** 入口闭包的违规项:无法解析的相对 import + 非字面量 import() / require()(后者不会把目标加入 c.files,只记进 c.dynamic)。真实入口与虚拟探针共用 */
+const closureViolations = (c: { unresolved: string[]; dynamic: string[] }): string[] => [
+  ...c.unresolved,
+  ...c.dynamic,
+];
 const CALLERS_ALLOWED = ['src/rsi/personal/effects-adapter.ts'];
 const offenders = (files: Record<string, string>): string[] =>
   Object.entries(files)
@@ -204,6 +213,7 @@ describe('D3c 架构门', () => {
       'const invoke = p0.veto;\nexport const g = (invoke: F) => invoke(1);',
       'export const f = (p: P) => { const invoke = p.veto; return () => { const invoke = (n: number) => n; return invoke(1); }; };',
       'export const f = (p: P) => { const invoke = p.other; return invoke(1); };',
+      "export const f = (p: P) => { const veto = 'lift'; const invoke = p[veto]; return invoke(1); };",
     ])
       expect(evil(code), code).toEqual([]);
   });
@@ -218,21 +228,20 @@ describe('D3c 架构门', () => {
         NEW_FILES.filter((f) => c.files.has(f)),
         `includeTypes=${includeTypes}`,
       ).toEqual([]);
-      expect(c.unresolved).toEqual([]);
       // 非字面量 import() / require() 不会把目标加入 c.files,只记进 c.dynamic:入口侧也必须为空,否则惰性门可被绕过
-      expect(c.dynamic, `includeTypes=${includeTypes}`).toEqual([]);
+      expect(closureViolations(c), `includeTypes=${includeTypes}`).toEqual([]);
     }
   });
 
   it('正向对照:虚拟入口用非字面量 import() / require() 加载工厂时,闭包扫描记入 dynamic(入口侧 dynamic 断言有效)', () => {
     for (const code of [
       'export const load = (m: string) => import(m);',
-      "declare const require: (m: string) => unknown;\nexport const x = require('./personal/fp/near-source.js');",
+      'declare const require: (m: string) => unknown;\nexport const x = (m: string) => require(m);',
     ]) {
       const c = closureOf(['src/rsi/inert-probe.ts'], {
         virtual: { 'src/rsi/inert-probe.ts': code },
       });
-      expect(c.dynamic, code).not.toEqual([]);
+      expect(closureViolations(c), code).not.toEqual([]);
     }
   });
 
