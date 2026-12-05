@@ -30,6 +30,7 @@ import { planPurgeTargets } from '../../../src/rsi/services/purge-plan.js';
 import { recoverUnderLock } from '../../../src/rsi/services/commit.js';
 import { resumeTaintWith } from '../../../src/rsi/services/taint.js';
 import { KEY_A, withLock } from '../services-fixture.js';
+import { SLOW_TEST_TIMEOUT_MS } from '../../../vitest.config.js';
 import { KEY_D, makeSc, type Sc } from '../b5c-fixture.js';
 import { mkdirp, writeFile } from '../../../src/io/safe-fs.js';
 import { cleaned, frozen, planned, reduced, rewritten, verified } from './fixture.js';
@@ -332,18 +333,22 @@ describe('stay 分类', () => {
     }
   });
 
-  it('human_needed_stay_background_throws_purge_incomplete_safety:需人处置 stay 抛 PurgeStayError(reason=purge_incomplete),journal 原样', async () => {
-    for (const code of PURGE_HUMAN_STAY_CODES) {
-      const sc = await makeSc(`pe-human-${code}-`);
-      const err = await runFull(sc, {
-        personal: stayPort({ kind: 'stay', code, hint: 'h' }),
-      }).catch((e: unknown) => e);
-      expect(err, code).toBeInstanceOf(PurgeStayError);
-      expect((err as PurgeStayError).reason).toBe('purge_incomplete');
-      expect((err as PurgeStayError).stay.code).toBe(code);
-      expect((await journalOf(sc))?.phase).toBe('tainted');
-    }
-  });
+  it(
+    'human_needed_stay_background_throws_purge_incomplete_safety:需人处置 stay 抛 PurgeStayError(reason=purge_incomplete),journal 原样',
+    async () => {
+      for (const code of PURGE_HUMAN_STAY_CODES) {
+        const sc = await makeSc(`pe-human-${code}-`);
+        const err = await runFull(sc, {
+          personal: stayPort({ kind: 'stay', code, hint: 'h' }),
+        }).catch((e: unknown) => e);
+        expect(err, code).toBeInstanceOf(PurgeStayError);
+        expect((err as PurgeStayError).reason).toBe('purge_incomplete');
+        expect((err as PurgeStayError).stay.code).toBe(code);
+        expect((await journalOf(sc))?.phase).toBe('tainted');
+      }
+    },
+    SLOW_TEST_TIMEOUT_MS,
+  ); // 每个码一次建仓 + 全流程;变异机高负载下 14 轮会超 20s 默认值
 
   it('lock_busy_stays_without_journal_change:stay 之后盘上 journal 与进入前逐字一致', async () => {
     const sc = await makeSc('pe-lockbusy-');

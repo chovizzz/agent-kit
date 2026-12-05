@@ -3,7 +3,8 @@
  * 判据 a–e(外部可观测):a 新 tip 的树无 F 路径 b 历史任一提交无 F 路径 c 无 F 的 blob d 消息无 F 标记(id / sha)e 旧对象物理已清除。
  */
 import { describe, expect, it } from 'vitest';
-import { gitRaw, git, makeWorld, slowTests } from '../personal/repo-helpers.js';
+import { rewritePersonalHead } from '../../../src/rsi/personal/commit.js';
+import { gitRaw, git, makeWorld, repoDeps, slowTests, withLock } from '../personal/repo-helpers.js';
 import {
   BAD_RUN,
   K,
@@ -175,6 +176,8 @@ describe('前提不满足 → 需人处置类 stay,历史与引用逐字不动',
       `data 4\nbulk\nfrom ${base}\n${entries.join('')}`;
     git(w, ['fast-import', '--quiet'], { input: stream });
     git(w, ['reset', '--hard', 'refs/heads/rsi']);
+    // 与「经 commitPersonal 写入」等价:同步私有仓库记录的 head(head.json),否则 openPersonalRepo 先判 personal_repo_diverged
+    await withLock(w, (locks) => rewritePersonalHead(repoDeps(w), locks, 'baseline', tipOf(w)));
     const before = refsOf(w);
     const out = await drive(realPort(w), null);
     expect(out.stay?.code).toBe('frozen_set_too_large');
