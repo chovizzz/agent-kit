@@ -611,4 +611,471 @@ export const V1_D3A_MUTATIONS: readonly V1D3AMutation[] = [
 ];
 
 /** 执行后由主代理回填(实装块不执行变异) */
-export const V1_D3A_RESULTS: readonly V1D3AResult[] = [];
+export const V1_D3A_RESULTS: readonly V1D3AResult[] = [
+  {
+    id: 'plan_gen_step_loose',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      'transition writer:唯一转换表(纯判定) transition_writer_plan_gen_regress_rejected / 步长 / 普通边不得改 plan_gen',
+    ],
+    restored: true,
+  },
+  {
+    id: 'plan_gen_regress_code_lost',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      'transition writer:唯一转换表(纯判定) transition_writer_plan_gen_regress_rejected / 步长 / 普通边不得改 plan_gen',
+    ],
+    restored: true,
+  },
+  {
+    id: 'frozen_shrink_allowed',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      'transition writer:唯一转换表(纯判定) transition_writer_frozen_shrink_rejected / 普通边不得改 frozen、old_head、target_tip、快照',
+    ],
+    restored: true,
+  },
+  {
+    id: 'op_id_change_allowed',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      'transition writer:唯一转换表(纯判定) transition_writer_op_id_change_rejected:同一 journal 里 op_id 不变',
+    ],
+    restored: true,
+  },
+  {
+    id: 'cas_gone_absent_allowed',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      'transition writer:唯一转换表(纯判定) transition_writer_illegal_edge_rejected:禁止的边与终态之后的任何边',
+    ],
+    restored: true,
+  },
+  {
+    id: 'unsettled_phase_advance',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      'transition writer:唯一转换表(纯判定) 整份 journal:identity 不得变;阶段不得回退;personal 不得被删;未 settled 不得进入 personal_rewritten 及其后',
+    ],
+    restored: true,
+  },
+  {
+    id: 'stale_prev_ignored',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      'writePurgeTransition:真实写盘与所有权 合法转换落盘;盘上内容不是调用方期望的 prev → stale_prev,不覆盖(stale_plan_cannot_overwrite_new_purge_plan)',
+    ],
+    restored: true,
+  },
+  {
+    id: 'human_stay_swallowed',
+    failed: 9,
+    skipped: 0,
+    killedBy: [
+      '缺省 fs 探测(未注入端口) tick_with_repo_present_returns_personal_unwired_no_throw_no_breaker:有仓库而无端口 → 暂态 stay,返回不抛,journal 原样,后续阶段未执行',
+      '缺省 fs 探测(未注入端口) 无 personal 键的旧 journal 停在 signals_rewritten:有仓库时在 done 之前补跑(不因阶段下标跳过),而不是放行',
+      '缺省 fs 探测(未注入端口) legacy_journal_resumes_personal_without_advancing_phase:旧 journal 停在 signals_rewritten / indexed 且有私有仓库 → 端口补跑到 cleaned,外层阶段不被改写,之后正常完成',
+      '缺省 fs 探测(未注入端口) purge_probe_non_enoent_fails_closed:lstat 报 ENOENT 之外的错误 → 需人处置类 personal_probe_failed(抛 purge_incomplete),不当 absent',
+      '端口循环:先持久化后动作 端口返回不合规记录 → personal_record_invalid(需人处置,抛),journal 原样',
+      '端口循环:先持久化后动作 端口从 CAS 之后的相位续做:record 带入(rewritten),引擎不重置',
+      'stay 分类 transient_stay_does_not_throw_or_trip_breaker:暂态 stay 返回结果,journal 原样,后续阶段未执行',
+      'stay 分类 human_needed_stay_background_throws_purge_incomplete_safety:需人处置 stay 抛 PurgeStayError(reason=purge_incomplete),journal 原样',
+      'stay 分类 lock_busy_stays_without_journal_change:stay 之后盘上 journal 与进入前逐字一致',
+    ],
+    restored: true,
+  },
+  {
+    id: 'unwired_passes',
+    failed: 3,
+    skipped: 0,
+    killedBy: [
+      '缺省 fs 探测(未注入端口) tick_with_repo_present_returns_personal_unwired_no_throw_no_breaker:有仓库而无端口 → 暂态 stay,返回不抛,journal 原样,后续阶段未执行',
+      '缺省 fs 探测(未注入端口) 无 personal 键的旧 journal 停在 signals_rewritten:有仓库时在 done 之前补跑(不因阶段下标跳过),而不是放行',
+      '缺省 fs 探测(未注入端口) legacy_journal_resumes_personal_without_advancing_phase:旧 journal 停在 signals_rewritten / indexed 且有私有仓库 → 端口补跑到 cleaned,外层阶段不被改写,之后正常完成',
+    ],
+    restored: true,
+  },
+  {
+    id: 'probe_error_is_absent',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      '缺省 fs 探测(未注入端口) purge_probe_non_enoent_fails_closed:lstat 报 ENOENT 之外的错误 → 需人处置类 personal_probe_failed(抛 purge_incomplete),不当 absent',
+    ],
+    restored: true,
+  },
+  {
+    id: 'next_not_validated',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      '端口循环:先持久化后动作 端口返回不合规记录 → personal_record_invalid(需人处置,抛),journal 原样',
+    ],
+    restored: true,
+  },
+  {
+    id: 'recheck_constant_true',
+    failed: 6,
+    skipped: 0,
+    killedBy: [
+      '缺省 fs 探测(未注入端口) tick_with_repo_present_returns_personal_unwired_no_throw_no_breaker:有仓库而无端口 → 暂态 stay,返回不抛,journal 原样,后续阶段未执行',
+      '缺省 fs 探测(未注入端口) legacy_journal_resumes_personal_without_advancing_phase:旧 journal 停在 signals_rewritten / indexed 且有私有仓库 → 端口补跑到 cleaned,外层阶段不被改写,之后正常完成',
+      '端口循环:先持久化后动作 全链路:每次 advance 的入参 = 盘上已落盘的记录;结束后 journal 删除;阶段顺序 personal_* → personal_rewritten → signals_rewritten',
+      '端口循环:先持久化后动作 端口写盘失败(beforeWrite 崩溃)→ 该边未落盘;重入从同一 record 再 advance,得同一 next(advance_edge_not_persisted_reentry_same_next)',
+      'recheck:计划被替换后端口能发现 盘上 personal 被换成别的计划后,recheck 为假',
+      'recheck 比较整份 journal recheck_compares_whole_journal:personal 完全不变、只有外层 created_at 被换 → recheck 为假(只比 personal 的实现区分不出)',
+    ],
+    restored: true,
+  },
+  {
+    id: 'edge_hook_dropped',
+    failed: 2,
+    skipped: 0,
+    killedBy: [
+      '端口循环:先持久化后动作 全链路:每次 advance 的入参 = 盘上已落盘的记录;结束后 journal 删除;阶段顺序 personal_* → personal_rewritten → signals_rewritten',
+      '端口循环:先持久化后动作 端口写盘失败(beforeWrite 崩溃)→ 该边未落盘;重入从同一 record 再 advance,得同一 next(advance_edge_not_persisted_reentry_same_next)',
+    ],
+    restored: true,
+  },
+  {
+    id: 'extra_refs_ignored',
+    failed: 3,
+    skipped: 0,
+    killedBy: [
+      'CAS 与清理前的再核 extra_ref_after_plan_blocks_cas:R3 与 CAS 之间出现别的引用 → extra_refs,rsi 引用不动',
+      'CAS 与清理前的再核 extra_ref_after_cas_blocks_cleanup:CAS 之后出现别的分支 → 先 extra_refs,不清它的 reflog(破坏性清理之前再核 R0)',
+      '前提不满足 → 需人处置类 stay,历史与引用逐字不动 extra_refs:有 refs/heads/rsi 以外的引用(标签)→ stay,不删用户引用',
+    ],
+    restored: true,
+  },
+  {
+    id: 'message_not_redacted',
+    failed: 4,
+    skipped: 0,
+    killedBy: [
+      '主路径:改写 + 清理 完整驱动 → cleaned;判据 a–e 成立;保留候选与无关文件完好;旧对象物理消失',
+      '主路径:改写 + 清理 作者 / 提交者 / 日期逐字保留:保留提交的身份信息在改写后不变',
+      '主路径:改写 + 清理 unknown_provenance:缺 source_proposal 的候选不纳入 F,只作为报告项给观察者',
+      '终态与不存在 SHA_X 只作为内容摘要出现于记录;消息里含 content_sha256 的提交整条被替换(判据 d 的 sha 分支)',
+    ],
+    restored: true,
+  },
+  {
+    id: 'f_paths_kept',
+    failed: 9,
+    skipped: 0,
+    killedBy: [
+      'E1:规划期间出现新写入 manual_commit_before_cas:planned_rewrite 之后别的写者提交了新成员 → 回 frozen(plan_gen+1,frozen 并集),最终新成员也被清除',
+      'E1:规划期间出现新写入 用户在清理前提交了无关内容:被并入后保留(提交不丢),F 路径仍清除',
+      'E1:规划期间出现新写入 LATE_RUN 与 KEEP_RUN 不在 taint 集合内的候选不被误删',
+      'E2 / 物理清理 rewritten 之后新提交重新引入 F 路径 → 判据失败走 E2:回 frozen(plan_gen+1),再次改写后清除',
+      'E2 / 物理清理 verified 之后快照变化(新增 reflog / 引用)→ 回 rewritten(旧证明失效),再次验证后 cleaned',
+      '主路径:改写 + 清理 完整驱动 → cleaned;判据 a–e 成立;保留候选与无关文件完好;旧对象物理消失',
+      '主路径:改写 + 清理 作者 / 提交者 / 日期逐字保留:保留提交的身份信息在改写后不变',
+      '主路径:改写 + 清理 unknown_provenance:缺 source_proposal 的候选不纳入 F,只作为报告项给观察者',
+      '终态与不存在 SHA_X 只作为内容摘要出现于记录;消息里含 content_sha256 的提交整条被替换(判据 d 的 sha 分支)',
+    ],
+    restored: true,
+  },
+  {
+    id: 'author_not_verbatim',
+    failed: 2,
+    skipped: 0,
+    killedBy: [
+      '主路径:改写 + 清理 作者 / 提交者 / 日期逐字保留:保留提交的身份信息在改写后不变',
+      '主路径:改写 + 清理 无命中的 taint run(F 为空)→ 不改历史:target_tip 与旧 tip 逐字相同,CAS 免做,仍走完到 cleaned',
+    ],
+    restored: true,
+  },
+  {
+    id: 'cleanup_gc_dropped',
+    failed: 7,
+    skipped: 0,
+    killedBy: [
+      'E1:规划期间出现新写入 manual_commit_before_cas:planned_rewrite 之后别的写者提交了新成员 → 回 frozen(plan_gen+1,frozen 并集),最终新成员也被清除',
+      'E1:规划期间出现新写入 用户在清理前提交了无关内容:被并入后保留(提交不丢),F 路径仍清除',
+      'E1:规划期间出现新写入 LATE_RUN 与 KEEP_RUN 不在 taint 集合内的候选不被误删',
+      'E2 / 物理清理 rewritten 之后新提交重新引入 F 路径 → 判据失败走 E2:回 frozen(plan_gen+1),再次改写后清除',
+      'E2 / 物理清理 verified 之后快照变化(新增 reflog / 引用)→ 回 rewritten(旧证明失效),再次验证后 cleaned',
+      '主路径:改写 + 清理 完整驱动 → cleaned;判据 a–e 成立;保留候选与无关文件完好;旧对象物理消失',
+      '主路径:改写 + 清理 unknown_provenance:缺 source_proposal 的候选不纳入 F,只作为报告项给观察者',
+    ],
+    restored: true,
+  },
+  {
+    id: 'cleanup_reflog_kept',
+    failed: 9,
+    skipped: 0,
+    killedBy: [
+      'E1:规划期间出现新写入 manual_commit_before_cas:planned_rewrite 之后别的写者提交了新成员 → 回 frozen(plan_gen+1,frozen 并集),最终新成员也被清除',
+      'E1:规划期间出现新写入 用户在清理前提交了无关内容:被并入后保留(提交不丢),F 路径仍清除',
+      'E1:规划期间出现新写入 LATE_RUN 与 KEEP_RUN 不在 taint 集合内的候选不被误删',
+      'E2 / 物理清理 rewritten 之后新提交重新引入 F 路径 → 判据失败走 E2:回 frozen(plan_gen+1),再次改写后清除',
+      'E2 / 物理清理 verified 之后快照变化(新增 reflog / 引用)→ 回 rewritten(旧证明失效),再次验证后 cleaned',
+      '主路径:改写 + 清理 完整驱动 → cleaned;判据 a–e 成立;保留候选与无关文件完好;旧对象物理消失',
+      '主路径:改写 + 清理 作者 / 提交者 / 日期逐字保留:保留提交的身份信息在改写后不变',
+      '主路径:改写 + 清理 unknown_provenance:缺 source_proposal 的候选不纳入 F,只作为报告项给观察者',
+      '终态与不存在 SHA_X 只作为内容摘要出现于记录;消息里含 content_sha256 的提交整条被替换(判据 d 的 sha 分支)',
+    ],
+    restored: true,
+  },
+  {
+    id: 'still_present_blind',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      '判据 e 与快照 stillPresent:松散的不可达对象仍在 → 报出;列入 shared → 不报;不存在 → 不报',
+    ],
+    restored: true,
+  },
+  {
+    id: 'criteria_path_dropped',
+    failed: 1,
+    skipped: 0,
+    killedBy: ['判据 a–d 改写之后 F 路径 / F 的 id 出现在提交消息里 → 分别报 path / message'],
+    restored: true,
+  },
+  {
+    id: 'criteria_message_dropped',
+    failed: 1,
+    skipped: 0,
+    killedBy: ['判据 a–d 改写之后 F 路径 / F 的 id 出现在提交消息里 → 分别报 path / message'],
+    restored: true,
+  },
+  {
+    id: 'shared_blob_as_failure',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      '判据 a–d shared_blob_listed_not_failed:F 的 blob 经非 F、非 lifecycle 路径仍可达 → 逐条列出,不算失败;经 F 路径可达 → object',
+    ],
+    restored: true,
+  },
+  {
+    id: 'nonterminal_ignored',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      'rollback_pending:F 里有候选尚未到终态 F 的成员在权威记录里还是非终态(proposed)→ 暂态 stay rollback_pending,历史不动;转终态后再推进即通过',
+    ],
+    restored: true,
+  },
+  {
+    id: 'reintroduced_ignored',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      'E2 / 物理清理 rewritten 之后新提交重新引入 F 路径 → 判据失败走 E2:回 frozen(plan_gen+1),再次改写后清除',
+    ],
+    restored: true,
+  },
+  {
+    id: 'diverged_after_rewrite_accepted',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      'E2 / 物理清理 diverged_after_rewrite:rewritten 之后 HEAD 被 reset 到旧历史 → stay,不动引用',
+    ],
+    restored: true,
+  },
+  {
+    id: 'replan_plan_gen_const',
+    failed: 2,
+    skipped: 0,
+    killedBy: [
+      'E1:规划期间出现新写入 manual_commit_before_cas:planned_rewrite 之后别的写者提交了新成员 → 回 frozen(plan_gen+1,frozen 并集),最终新成员也被清除',
+      'E2 / 物理清理 rewritten 之后新提交重新引入 F 路径 → 判据失败走 E2:回 frozen(plan_gen+1),再次改写后清除',
+    ],
+    restored: true,
+  },
+  {
+    id: 'legacy_phase_gate_dropped',
+    failed: 2,
+    skipped: 0,
+    killedBy: [
+      '缺省 fs 探测(未注入端口) legacy_journal_resumes_personal_without_advancing_phase:旧 journal 停在 signals_rewritten / indexed 且有私有仓库 → 端口补跑到 cleaned,外层阶段不被改写,之后正常完成',
+      'transition writer:唯一转换表(纯判定) 整份 journal:identity 不得变;阶段不得回退;personal 不得被删;未 settled 不得进入 personal_rewritten 及其后',
+    ],
+    restored: true,
+  },
+  {
+    id: 'rebuild_equality_unchecked',
+    failed: 2,
+    skipped: 0,
+    killedBy: [
+      'CAS 与清理前的再核 forged_target_tip_rejected_before_cas:planned_rewrite 记录的 target_tip 被换成别的真实提交 → personal_record_invalid,引用 / 工作树不动',
+      'CAS 与清理前的再核 forged_target_tip_same_tree_rejected_before_cas:同一棵树、不同提交 OID 的目标也不通过(独立于树校验)',
+    ],
+    restored: true,
+  },
+  {
+    id: 'recheck_not_consulted',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      'CAS 与清理前的再核 real_port_recheck_false_blocks_cas:计划在 CAS 前失效(recheck 为假)→ 不改引用、不返回 rewritten',
+    ],
+    restored: true,
+  },
+  {
+    id: 'extra_ref_after_plan_ignored',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      'CAS 与清理前的再核 extra_ref_after_plan_blocks_cas:R3 与 CAS 之间出现别的引用 → extra_refs,rsi 引用不动',
+    ],
+    restored: true,
+  },
+  {
+    id: 'extra_ref_before_cleanup_ignored',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      'CAS 与清理前的再核 extra_ref_after_cas_blocks_cleanup:CAS 之后出现别的分支 → 先 extra_refs,不清它的 reflog(破坏性清理之前再核 R0)',
+    ],
+    restored: true,
+  },
+  {
+    id: 'physical_gate_dropped',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      'CAS 与清理前的再核 verified_gate_rechecks_physical_objects:verified 之后只把旧 blob 写回成悬空对象(引用 / reflog 摘要都不变)→ 不得 cleaned,回 rewritten,再清后才完成',
+    ],
+    restored: true,
+  },
+  {
+    id: 'alias_names_dropped',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      '判据 a–d shared_blob_listed_not_failed:F 的 blob 经非 F、非 lifecycle 路径仍可达 → 逐条列出,不算失败;经 F 路径可达 → object',
+    ],
+    restored: true,
+  },
+  {
+    id: 'done_unsettled_schema_dropped',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      'parser:单份文档的静态有效性 done_with_unsettled_personal_rejected:done 阶段的 personal 只能是 cleaned | absent;旧版没有 personal 的 done 仍合法',
+    ],
+    restored: true,
+  },
+  {
+    id: 'physical_gate_exit_dropped',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      'CAS 与清理前的再核 verified_gate_rechecks_physical_objects_after_finalize:finalize 期间旧 blob 被写回成悬空对象(引用 / reflog 摘要不变)→ 出口复核发现,回 rewritten',
+    ],
+    restored: true,
+  },
+  {
+    id: 'non_utf8_path_accepted',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      '路径无法无损重建 non_utf8_path_unclassifiable:ls-tree 的路径含替换字符(原字节不是合法 UTF-8)→ history_unclassifiable,不改名重建',
+    ],
+    restored: true,
+  },
+  {
+    id: 'record_id_path_cache_hit_unchecked',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      'CAS 与清理前的再核 record_blob_at_other_lifecycle_path_unclassifiable:同一记录 blob 出现在别的 lifecycle 路径(blob 缓存命中)→ history_unclassifiable,不猜',
+    ],
+    restored: true,
+  },
+  {
+    id: 'recheck_personal_only',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      'recheck 比较整份 journal recheck_compares_whole_journal:personal 完全不变、只有外层 created_at 被换 → recheck 为假(只比 personal 的实现区分不出)',
+    ],
+    restored: true,
+  },
+  {
+    id: 'personal_rewritten_parser_dropped',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      'parser:单份文档的静态有效性 personal_rewritten_requires_settled_personal:本版新增的阶段,parser 也要求 personal 为 cleaned | absent(续做读端不得绕过转换写端)',
+    ],
+    restored: true,
+  },
+  {
+    id: 'frozen_dir_path_deleted',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      '冻结路径是目录 frozen_path_is_dir_unclassifiable:冻结路径 rules/<id>.md 在某个提交里是目录(其下有文件)→ history_unclassifiable,不删子树、不宣告完成',
+    ],
+    restored: true,
+  },
+  {
+    id: 'frozen_union_unbounded',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      '冻结集上限(并集构造回边时复核) frozen_union_overflow_detected:并集任一维度超上限 → frozenWithinMax 为假(不截断);恰在上限 → 真',
+    ],
+    restored: true,
+  },
+  {
+    id: 'rewrite_kind_unchecked',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      'commitPersonalRewrite 的运行时断言 kind 不是 purge_rewrite / 缺钩子 / 缺 rsi 锁 / 非法哈希 → 抛 TreeSpecError,零写入',
+    ],
+    restored: true,
+  },
+  {
+    id: 'rewrite_hook_optional',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      'commitPersonalRewrite 的运行时断言 kind 不是 purge_rewrite / 缺钩子 / 缺 rsi 锁 / 非法哈希 → 抛 TreeSpecError,零写入',
+    ],
+    restored: true,
+  },
+  {
+    id: 'rewrite_tree_unchecked',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      'commitPersonalRewrite 的运行时断言 targetTree 与 targetTip 的真实树不符 → invalid(不信调用方自述)',
+    ],
+    restored: true,
+  },
+  {
+    id: 'gc_personal_walk_removed',
+    failed: 3,
+    skipped: 0,
+    killedBy: [
+      'gc 引用语料含私有仓库记录 gc_keeps_run_referenced_by_personal_lifecycle:私有记录的 source_proposal.run_id 引用的 run 保留(reason=referenced),未引用的照删',
+      'gc 引用语料含私有仓库记录 gc_personal_corpus_unreadable_deletes_nothing:lifecycle 是符号链接 / 含非常规条目 / 不是目录 → 退出 3 GC_REFERENCE_SCAN_FAILED,一个都不删',
+      'gc 引用语料含私有仓库记录 损坏的(非 JSON)私有记录文本里出现 run_id 仍算引用(超集,宁可少删)',
+    ],
+    restored: true,
+  },
+  {
+    id: 'gc_home_unchecked',
+    failed: 1,
+    skipped: 0,
+    killedBy: ['gc 引用语料含私有仓库记录 HOME 不是绝对路径 → fail-closed(不静默当作没有私有仓库)'],
+    restored: true,
+  },
+];
