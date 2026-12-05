@@ -6,7 +6,6 @@
  *  - 外层只有 `cleaned | absent` 才进入 `signals_rewritten`。
  * 真 git 的端到端在 `rewrite-git.test.ts`。
  */
-import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { PersonalPurgeRecord } from '../../../src/contracts/rsi.js';
@@ -28,6 +27,7 @@ import { recoverUnderLock } from '../../../src/rsi/services/commit.js';
 import { resumeTaintWith } from '../../../src/rsi/services/taint.js';
 import { KEY_A, withLock } from '../services-fixture.js';
 import { KEY_D, makeSc, type Sc } from '../b5c-fixture.js';
+import { mkdirp, writeFile } from '../../../src/io/safe-fs.js';
 import { cleaned, frozen, planned, reduced, rewritten, verified } from './fixture.js';
 
 const KEYS = [KEY_A, KEY_D].sort();
@@ -93,7 +93,7 @@ const stayPort = (a: PersonalAdvance): PersonalPurgePort => ({
 async function makeRepoDir(sc: Sc): Promise<string> {
   const home = sc.s.io.hostEnv['HOME'] as string;
   const dotGit = path.join(home, '.local', 'share', 'agent-kit', 'personal', '.git');
-  await fs.mkdir(dotGit, { recursive: true, mode: 0o700 });
+  await mkdirp(sc.s.f.fx, dotGit, 0o700);
   return dotGit;
 }
 
@@ -169,8 +169,8 @@ describe('缺省 fs 探测(未注入端口)', () => {
     const sc = await makeSc('pe-probe-');
     const home = sc.s.io.hostEnv['HOME'] as string;
     const share = path.join(home, '.local', 'share', 'agent-kit');
-    await fs.mkdir(share, { recursive: true, mode: 0o700 });
-    await fs.writeFile(path.join(share, 'personal'), 'x'); // `personal` 是文件:lstat(personal/.git) → ENOTDIR
+    await mkdirp(sc.s.f.fx, share, 0o700);
+    await writeFile(sc.s.f.fx, path.join(share, 'personal'), 'x'); // `personal` 是文件:lstat(personal/.git) → ENOTDIR
     await expect(runFull(sc)).rejects.toMatchObject({ reason: 'purge_incomplete', stay: { code: 'personal_probe_failed' } });
     expect((await journalOf(sc))?.phase).toBe('tainted');
   });

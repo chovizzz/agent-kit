@@ -2,7 +2,6 @@
  * D3a(owner 2026-12-04 定):`reflect --gc` 的引用语料含私有仓库权威记录(`<HOME>/.local/share/agent-kit/personal/lifecycle/*.json`)的 `source_proposal.run_id`。
  * 假 HOME 经 `KIT_REAL_HOME_OVERRIDE` 注入(与 KIT_TMP 同级,不是它的上级);读失败 → `GC_REFERENCE_SCAN_FAILED`,什么都不删。
  */
-import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { createReflectCommand } from '../../src/commands/reflect.js';
@@ -44,11 +43,13 @@ interface W {
   io: IoContext;
   home: string;
   life: string;
+  /** 可写 home 的 ctx(只用来摆文件;gc 用的 io 另带 KIT_REAL_HOME_OVERRIDE) */
+  fx: IoContext;
 }
 
 async function world(): Promise<W> {
   const w = await newR5World({ signals: null });
-  const { dir: home } = await makeTempDir('gcp-home-');
+  const { dir: home, ctx: fx } = await makeTempDir('gcp-home-');
   const io = createIoContext({
     cwd: REPO_ROOT,
     root: w.repo.dir,
@@ -60,12 +61,12 @@ async function world(): Promise<W> {
     await safe.mkdirp(io, dir, 0o700);
     await safe.writeFile(io, path.join(dir, 'report.json'), report(r), { mode: 0o600 });
   }
-  return { w, io, home, life: path.join(home, '.local', 'share', 'agent-kit', 'personal', 'lifecycle') };
+  return { w, io, home, fx, life: path.join(home, '.local', 'share', 'agent-kit', 'personal', 'lifecycle') };
 }
 
 const putLife = async (x: W, name: string, text: string): Promise<void> => {
-  await fs.mkdir(x.life, { recursive: true });
-  await fs.writeFile(path.join(x.life, name), text);
+  await safe.mkdirp(x.fx, x.life, 0o700);
+  await safe.writeFile(x.fx, path.join(x.life, name), text);
 };
 const runs = async (x: W): Promise<string[]> =>
   (await readDir(path.join(x.w.state, 'reflect'))).map((e) => e.name).sort();
@@ -97,12 +98,12 @@ describe('gc 引用语料含私有仓库记录', () => {
   it('gc_personal_corpus_unreadable_deletes_nothing:lifecycle 是符号链接 / 含非常规条目 / 不是目录 → 退出 3 GC_REFERENCE_SCAN_FAILED,一个都不删', async () => {
     for (const mode of ['symlink-dir', 'dangling-entry', 'not-a-dir'] as const) {
       const x = await world();
-      await fs.mkdir(path.dirname(x.life), { recursive: true });
-      if (mode === 'symlink-dir') await fs.symlink(x.home, x.life);
-      else if (mode === 'not-a-dir') await fs.writeFile(x.life, 'x');
+      await safe.mkdirp(x.fx, path.dirname(x.life), 0o700);
+      if (mode === 'symlink-dir') await safe.symlink(x.fx, x.home, x.life);
+      else if (mode === 'not-a-dir') await safe.writeFile(x.fx, x.life, 'x');
       else {
-        await fs.mkdir(x.life, { recursive: true });
-        await fs.symlink('/nonexistent-target', path.join(x.life, `${ID}.json`));
+        await safe.mkdirp(x.fx, x.life, 0o700);
+        await safe.symlink(x.fx, 'nonexistent-target', path.join(x.life, `${ID}.json`));
       }
       const r = await gc(x, ['--gc', '--write']);
       expect(r.code, mode).toBe(ExitCode.FAIL_CLOSED);

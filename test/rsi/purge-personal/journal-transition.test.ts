@@ -19,9 +19,7 @@ import {
   F2,
   ID_A,
   OID_A,
-  OLD,
   OLD2,
-  OP,
   absent,
   cleaned,
   frozen,
@@ -154,7 +152,7 @@ describe('transition writer:唯一转换表(纯判定)', () => {
     expect(edge(planned({ frozen: F2 }), frozen({ plan_gen: 2, frozen: F1 }))).toBe('frozen_shrink');
     expect(edge(frozen(), reduced({ frozen: F2 }))).toBe('frozen_change');
     expect(edge(frozen(), reduced({ old_head: OLD2 }))).toBe('old_head_change');
-    expect(edge(planned(), { ...rewritten(), target_tip: 'f'.repeat(40) })).toBe('target_tip_change');
+    expect(edge(planned(), { ...rewritten(), target_tip: 'f'.repeat(40) } as never)).toBe('target_tip_change');
     expect(edge(verified(), { ...cleaned(), verified: { ...(cleaned() as { verified: object }).verified, tip: 'e'.repeat(40) } } as never)).toBe('verified_change');
   });
 

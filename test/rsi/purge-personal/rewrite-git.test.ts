@@ -61,23 +61,15 @@ describe('主路径:改写 + 清理', () => {
     expect(refsOf(w)).toBe(`refs/heads/rsi ${tip}`);
   });
 
-  it('rebuild_tip_identical_across_now_tz_env:改变 TZ / 时钟环境重复重建得同一 target_tip(确定性,作者 / 提交者逐字复制)', async () => {
-    const a = await makeWorld('pg-det-a-');
-    await seedHistory(a);
-    const pa = realPort(a);
-    const fa = await drive(pa, null, [BAD_RUN], 'planned_rewrite');
-    const old = process.env['TZ'];
-    try {
-      process.env['TZ'] = 'Pacific/Kiritimati';
-      const again = await step(pa, fa.rec!.state === 'planned_rewrite' ? { ...fa.rec, state: 'reduced', target_tip: null } as never : null);
-      expect(again.kind).toBe('edge');
-      if (again.kind === 'edge' && again.next.state === 'planned_rewrite') {
-        expect(again.next.target_tip).toBe((fa.rec as { target_tip: string }).target_tip);
-      } else throw new Error('应得 planned_rewrite');
-    } finally {
-      if (old === undefined) delete process.env['TZ'];
-      else process.env['TZ'] = old;
-    }
+  it('rebuild_tip_identical_across_now:不同的「现在」时钟重复重建得同一 target_tip(重建不调 commit-tree、不依赖时钟;作者 / 提交者逐字复制)', async () => {
+    const w = await makeWorld('pg-det-');
+    await seedHistory(w);
+    const p1 = realPort(w);
+    const planned = await drive(p1, null, [BAD_RUN], 'planned_rewrite');
+    if (planned.rec?.state !== 'planned_rewrite') throw new Error('夹具');
+    const later = realPort(w, undefined, undefined, () => new Date('2031-06-01T12:34:56.000Z'));
+    const again = await step(later, { ...planned.rec, state: 'reduced', target_tip: null });
+    expect(again).toMatchObject({ kind: 'edge', next: { state: 'planned_rewrite', target_tip: planned.rec.target_tip } });
   });
 
   it('作者 / 提交者 / 日期逐字保留:保留提交的身份信息在改写后不变', async () => {
@@ -263,7 +255,9 @@ describe('E2 / 物理清理', () => {
     const r = await step(port, v.rec);
     expect(r.kind).toBe('edge');
     if (r.kind === 'edge') expect(r.next.state).toBe('rewritten');
-    const fin = await drive(port, (r as { next: never }).next);
+    const nxt = r.kind === 'edge' ? r.next : null;
+    expect(nxt).not.toBeNull();
+    const fin = await drive(port, nxt);
     expect(fin.rec?.state).toBe('cleaned');
   });
 });
@@ -399,7 +393,9 @@ describe('CAS 与清理前的再核', () => {
     expect(r.kind).toBe('edge');
     if (r.kind === 'edge') expect(r.next.state).toBe('rewritten');
     expect(finalized).toBe(0); // 入口复核就已拦下:finalize(删工作副本)一次都不得被调用
-    const fin = await drive(port, (r as { next: never }).next);
+    const nxt = r.kind === 'edge' ? r.next : null;
+    expect(nxt).not.toBeNull();
+    const fin = await drive(port, nxt);
     expect(fin.rec?.state).toBe('cleaned');
     expect(objectExists(w, oldBlob)).toBe(false);
   });

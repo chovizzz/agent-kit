@@ -120,10 +120,11 @@ export function realPort(
   w: World,
   info?: (i: PurgeInfo) => void,
   cleanup: PurgeCleanup = { finalize: async () => 'done' },
+  now?: () => Date,
 ): PersonalPurgePort {
   return createPersonalPurgePort({
     h: w.h,
-    repoDeps: async () => repoDeps(w),
+    repoDeps: async () => ({ ...repoDeps(w), ...(now !== undefined ? { now } : {}) }),
     acquirePersonal: () => acquirePersonalLock(w.h),
     cleanup,
     ...(info !== undefined ? { onInfo: info } : {}),
