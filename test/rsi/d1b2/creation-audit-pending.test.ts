@@ -300,6 +300,19 @@ describe('settleCreationAudits', () => {
     expect(w3.store.commits).toEqual([]);
   });
 
+  it('settle_record_missing_keeps_pending:列表里有、新鲜读时已不在(missing)→ 保留待办(record_missing),不中止、不提交', async () => {
+    const r = fresh();
+    const w = worldWith(r);
+    w.store.read = async () => ({ kind: 'missing', head: 'f'.repeat(40) });
+    const out = await run(w);
+    expect(out).toMatchObject({
+      settled: [],
+      kept: [{ id: r.id, why: 'record_missing' }],
+      halt: null,
+    });
+    expect(w.store.commits).toEqual([]);
+  });
+
   it('settle_skips_when_authoritative_unreadable:读权威副本不是 ok → skipped,零动作(不当成「没有待办」)', async () => {
     const w = worldWith(fresh());
     w.store.mode = 'deferred';

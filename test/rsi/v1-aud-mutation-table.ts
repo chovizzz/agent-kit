@@ -325,6 +325,20 @@ const RAW: readonly V1AudMutation[] = [
     mustKill: ['settle_uses_fresh_read_not_snapshot'],
   },
   {
+    id: 'settle_missing_record_halts',
+    clause: 'W0-32 第 4 条:新鲜读时记录已不在(missing)= 保留待办,不是完整性失败',
+    edits: [
+      swap(
+        SETTLE,
+        "    if (fresh.kind === 'missing') {",
+        "    if ((fresh.kind as string) === 'never') {",
+      ),
+    ],
+    tests: [PEND_T],
+    expectRed: [D_SETTLE, D_STEP],
+    mustKill: ['settle_record_missing_keeps_pending'],
+  },
+  {
     id: 'settle_commit_failure_ignored',
     clause: 'W0-32 第 4 条:提交侧非 committed → 映射中止,不当成已清除',
     edits: [
