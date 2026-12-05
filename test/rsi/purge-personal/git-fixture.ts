@@ -128,6 +128,11 @@ export const pathsAtTip = (w: World): string[] =>
   git(w, ['ls-tree', '-r', '--name-only', 'refs/heads/rsi'])
     .split('\n')
     .filter((x) => x !== '');
+export const allPaths = (w: World): string[] =>
+  git(w, ['log', '--format=', '--name-only', 'refs/heads/rsi'])
+    .split('\n')
+    .filter((x) => x !== '');
+export const allMessages = (w: World): string => git(w, ['log', '--format=%B', 'refs/heads/rsi']);
 
 export interface Driven {
   rec: PersonalPurgeRecord | null;

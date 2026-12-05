@@ -4,7 +4,7 @@
  *  - 先持久化后动作(每次 `advance` 起点 = 盘上已落盘的记录);引擎不信未落盘的 `next`;
  *  - stay 分类:暂态返回、需人处置抛 `PurgeStayError`;
  *  - 外层只有 `cleaned | absent` 才进入 `signals_rewritten`。
- * 真 git 的端到端在 `rewrite-git.test.ts`。
+ * 真 git 的端到端在 `rewrite-git-*.test.ts`。
  */
 import * as path from 'node:path';
 import { describe, expect, it } from 'vitest';

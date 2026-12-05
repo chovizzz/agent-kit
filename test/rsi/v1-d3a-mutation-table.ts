@@ -53,7 +53,13 @@ const GC = 'src/reflect/gc-plan.ts';
 
 const JT = 'rsi/purge-personal/journal-transition.test.ts';
 const ET = 'rsi/purge-personal/engine.test.ts';
-const RG = 'rsi/purge-personal/rewrite-git.test.ts';
+// rewrite-git 按主题拆成 6 个文件(单文件在验证机上 < 3 分钟,mut-run 单次 vitest 上限 600 秒)
+const RGM = 'rsi/purge-personal/rewrite-git-main.test.ts'; // 主路径 / 终态 / 冻结路径是目录
+const RGS = 'rsi/purge-personal/rewrite-git-stay.test.ts'; // 前提不满足 stay / rollback_pending
+const RGE1 = 'rsi/purge-personal/rewrite-git-e1.test.ts'; // E1 规划期间新写入
+const RGE2 = 'rsi/purge-personal/rewrite-git-e2.test.ts'; // E2 物理清理
+const RGC = 'rsi/purge-personal/rewrite-git-cas.test.ts'; // CAS 与清理前的再核(伪造 / recheck / 额外引用 / 记录 blob)
+const RGP = 'rsi/purge-personal/rewrite-git-physical.test.ts'; // 出口 / 入口物理对象复核
 const RC = 'rsi/purge-personal/rewrite-commit.test.ts';
 const CG = 'rsi/purge-personal/criteria-git.test.ts';
 const GP = 'reflect/gc-personal.test.ts';
@@ -194,10 +200,16 @@ export const V1_D3A_MUTATIONS: readonly V1D3AMutation[] = [
   },
   {
     id: 'recheck_constant_true',
+    // 变异后 recheck 返回非布尔(&& 链的 canonicalJson 串)/ 恒真:chainPort 的 expect(recheck()).toBe(true) 与整份 journal 比较用例同样合理地变红
     clause: 'recheck:盘上 personal 被换成别的计划后必须为假',
     edits: [swap(PE, '=== canonicalJson(at)', '|| true')],
     tests: [ET],
-    expectRed: ['recheck:计划被替换后端口能发现'],
+    expectRed: [
+      'recheck:计划被替换后端口能发现',
+      'recheck_compares_whole_journal',
+      D_PROBE,
+      D_CHAIN,
+    ],
     mustKill: ['recheck:计划被替换后端口能发现'],
   },
   {
@@ -213,7 +225,7 @@ export const V1_D3A_MUTATIONS: readonly V1D3AMutation[] = [
     id: 'extra_refs_ignored',
     clause: 'R0:只有 refs/heads/rsi 一个引用(其它分支 / 标签 → extra_refs,不删用户引用)',
     edits: [swap(PG, "refs.some((r) => r !== 'refs/heads/rsi')", 'false')],
-    tests: [RG],
+    tests: [RGC, RGS],
     expectRed: [
       'extra_refs',
       'extra_ref_after_plan_blocks_cas',
@@ -228,7 +240,7 @@ export const V1_D3A_MUTATIONS: readonly V1D3AMutation[] = [
     edits: [
       swap(PG, 'messageHasMarker(rc.message, f) ? REDACTED_MESSAGE : rc.message', 'rc.message'),
     ],
-    tests: [RG],
+    tests: [RGM],
     expectRed: ['完整驱动 → cleaned', D_MAIN, 'SHA_X 只作为内容摘要出现于记录'],
     mustKill: ['完整驱动 → cleaned'],
   },
@@ -236,7 +248,7 @@ export const V1_D3A_MUTATIONS: readonly V1D3AMutation[] = [
     id: 'f_paths_kept',
     clause: 'R3 / 判据 a–b:重建的树去掉 F 的全部路径',
     edits: [swap(PG, 'if (drop.has(e.path)) continue;', '')],
-    tests: [RG],
+    tests: [RGM, RGE1, RGE2],
     expectRed: ['完整驱动 → cleaned', D_MAIN, D_E1, D_E2, 'unknown_provenance'],
     mustKill: ['完整驱动 → cleaned'],
   },
@@ -250,7 +262,7 @@ export const V1_D3A_MUTATIONS: readonly V1D3AMutation[] = [
         'author x <x@x.invalid> 0 +0000\\n${rc.committer}\\n\\n${msg}',
       ),
     ],
-    tests: [RG],
+    tests: [RGM],
     expectRed: ['作者 / 提交者 / 日期逐字保留', D_MAIN],
     mustKill: ['作者 / 提交者 / 日期逐字保留'],
   },
@@ -258,7 +270,7 @@ export const V1_D3A_MUTATIONS: readonly V1D3AMutation[] = [
     id: 'cleanup_gc_dropped',
     clause: 'R5:gc --prune=now 物理清除旧对象(判据 e)',
     edits: [swap(PG, "gitMust(git, 'gc', ['gc', '--prune=now', '--quiet']);", '')],
-    tests: [RG],
+    tests: [RGM, RGE1, RGE2],
     expectRed: ['完整驱动 → cleaned', D_MAIN, D_E2, D_E1, 'unknown_provenance'],
     mustKill: ['完整驱动 → cleaned'],
   },
@@ -269,7 +281,7 @@ export const V1_D3A_MUTATIONS: readonly V1D3AMutation[] = [
       swap(PG, "'--expire=now'", "'--expire=never'"),
       swap(PG, "'--expire-unreachable=now'", "'--expire-unreachable=never'"),
     ],
-    tests: [RG],
+    tests: [RGM, RGE1, RGE2],
     expectRed: ['完整驱动 → cleaned', D_MAIN, D_E2, D_E1, 'unknown_provenance'],
     mustKill: ['完整驱动 → cleaned'],
   },
@@ -320,7 +332,7 @@ export const V1_D3A_MUTATIONS: readonly V1D3AMutation[] = [
     id: 'nonterminal_ignored',
     clause: 'R2:F 的成员在权威记录里必须是终态,否则暂态 rollback_pending',
     edits: [swap(PP, "if (pending.length > 0) return stay('rollback_pending');", '')],
-    tests: [RG],
+    tests: [RGS],
     expectRed: ['rollback_pending:F 里有候选尚未到终态'],
     mustKill: ['rollback_pending:F 里有候选尚未到终态'],
   },
@@ -328,7 +340,7 @@ export const V1_D3A_MUTATIONS: readonly V1D3AMutation[] = [
     id: 'reintroduced_ignored',
     clause: 'E2:判据 a–d 失败且 HEAD 是 target_tip 后代 → 回 frozen(plan_gen+1)',
     edits: [swap(PP, "if (c.kind === 'reintroduced') {", 'if (false) {')],
-    tests: [RG],
+    tests: [RGE2],
     expectRed: ['rewritten 之后新提交重新引入 F 路径', D_E2],
     mustKill: ['rewritten 之后新提交重新引入 F 路径'],
   },
@@ -343,7 +355,7 @@ export const V1_D3A_MUTATIONS: readonly V1D3AMutation[] = [
         "return { kind: 'edge', next: rec }; // 不动用户引用",
       ),
     ],
-    tests: [RG],
+    tests: [RGE2],
     expectRed: ['diverged_after_rewrite', D_E2],
     mustKill: ['diverged_after_rewrite'],
   },
@@ -351,7 +363,7 @@ export const V1_D3A_MUTATIONS: readonly V1D3AMutation[] = [
     id: 'replan_plan_gen_const',
     clause: 'E1:重规划 plan_gen 恰好 +1',
     edits: [swap(PP, 'plan_gen: from.plan_gen + 1,', 'plan_gen: from.plan_gen,')],
-    tests: [RG],
+    tests: [RGE1, RGE2],
     expectRed: ['manual_commit_before_cas', D_E1, D_E2],
     mustKill: ['manual_commit_before_cas'],
   },
@@ -380,7 +392,7 @@ export const V1_D3A_MUTATIONS: readonly V1D3AMutation[] = [
         '',
       ),
     ],
-    tests: [RG],
+    tests: [RGC],
     expectRed: [
       'forged_target_tip_rejected_before_cas',
       'forged_target_tip_same_tree_rejected_before_cas',
@@ -397,7 +409,7 @@ export const V1_D3A_MUTATIONS: readonly V1D3AMutation[] = [
     edits: [
       swap(PP, "if (!(await a.recheck())) throw new BeforeRefUpdateDenied('plan_mismatch');", ''),
     ],
-    tests: [RG],
+    tests: [RGC],
     expectRed: ['real_port_recheck_false_blocks_cas', 'CAS 与清理前的再核'],
     mustKill: ['real_port_recheck_false_blocks_cas'],
   },
@@ -405,7 +417,7 @@ export const V1_D3A_MUTATIONS: readonly V1D3AMutation[] = [
     id: 'extra_ref_after_plan_ignored',
     clause: 'R0 在 CAS 前再核(extra_ref_after_plan_blocks_cas)',
     edits: [swap(PP, 'checkRewritable(git); // R0 再核:CAS', '// R0 再核:CAS')],
-    tests: [RG],
+    tests: [RGC],
     expectRed: ['extra_ref_after_plan_blocks_cas', 'CAS 与清理前的再核'],
     mustKill: ['extra_ref_after_plan_blocks_cas'],
   },
@@ -413,7 +425,7 @@ export const V1_D3A_MUTATIONS: readonly V1D3AMutation[] = [
     id: 'extra_ref_before_cleanup_ignored',
     clause: 'R0 在破坏性清理(reflog expire --all)之前再核(extra_ref_after_cas_blocks_cleanup)',
     edits: [swap(PP, 'checkRewritable(git); // R0 再核:破坏性清理', '// R0 再核:破坏性清理')],
-    tests: [RG],
+    tests: [RGC],
     expectRed: ['extra_ref_after_cas_blocks_cleanup', 'CAS 与清理前的再核'],
     mustKill: ['extra_ref_after_cas_blocks_cleanup'],
   },
@@ -427,7 +439,7 @@ export const V1_D3A_MUTATIONS: readonly V1D3AMutation[] = [
         'if (false) return back;\n  const r = await d.cleanup.finalize',
       ),
     ],
-    tests: [RG],
+    tests: [RGP],
     expectRed: ['verified_gate_rechecks_physical_objects', 'CAS 与清理前的再核'],
     mustKill: ['verified_gate_rechecks_physical_objects'],
   },
@@ -463,7 +475,7 @@ export const V1_D3A_MUTATIONS: readonly V1D3AMutation[] = [
         "if (false) return back;\n  return { kind: 'edge', next: { ...rec, state: 'cleaned' } };",
       ),
     ],
-    tests: [RG],
+    tests: [RGP],
     expectRed: ['verified_gate_rechecks_physical_objects_after_finalize', 'CAS 与清理前的再核'],
     mustKill: ['verified_gate_rechecks_physical_objects_after_finalize'],
   },
@@ -479,7 +491,7 @@ export const V1_D3A_MUTATIONS: readonly V1D3AMutation[] = [
     id: 'record_id_path_cache_hit_unchecked',
     clause: '每个 lifecycle 条目都校验记录 id 与路径(blob 缓存命中也不跳过)',
     edits: [swap(PG, '} else if (`lifecycle/${v.id}.json` !== e.path) {', '} else if (false) {')],
-    tests: [RG],
+    tests: [RGC],
     expectRed: ['record_blob_at_other_lifecycle_path_unclassifiable', 'CAS 与清理前的再核'],
     mustKill: ['record_blob_at_other_lifecycle_path_unclassifiable'],
   },
@@ -516,7 +528,7 @@ export const V1_D3A_MUTATIONS: readonly V1D3AMutation[] = [
         'if (false)\n        throw new PurgeHistoryError(',
       ),
     ],
-    tests: [RG],
+    tests: [RGM],
     expectRed: ['frozen_path_is_dir_unclassifiable', '冻结路径是目录'],
     mustKill: ['frozen_path_is_dir_unclassifiable'],
   },
