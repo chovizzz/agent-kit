@@ -66,6 +66,8 @@ describe('production_capability_table_matches_delivered', () => {
     const t = { ...PRODUCTION_CAPABILITY_TABLE, audit_sweep: true };
     expect([...wiredFromTable(t)].sort()).toEqual([
       'audit_sweep',
+      'gitdir_tight',
+      'gitpath_wired',
       'taint_scan',
       'worker_safety_skeleton',
     ]);

@@ -6,6 +6,7 @@ import * as path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { exists, lstat } from '../../../src/io/read-fs.js';
 import * as safe from '../../../src/io/safe-fs.js';
+import { underUmask } from '../../helpers/umask.js';
 import { RsiLockError } from '../../../src/rsi/lock-error.js';
 import {
   commitPersonal,
@@ -46,16 +47,6 @@ const boot = (w: World, onStep?: (s: string) => void | Promise<void>) =>
   withLock(w, (locks) =>
     openPersonalRepo(repoDeps(w, onStep === undefined ? {} : { onStep }), locks, BOOT_OPTS),
   );
-
-/** 在给定 umask 下跑一段(process.umask 是进程级:一定还原) */
-async function underUmask<T>(mask: number, fn: () => Promise<T>): Promise<T> {
-  const prev = process.umask(mask);
-  try {
-    return await fn();
-  } finally {
-    process.umask(prev);
-  }
-}
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -247,6 +238,8 @@ describe('git_dir_mode 与读侧只读', () => {
     await setupRepo(w);
     await safe.chmod(w.io, gitDirOf(w), 0o755);
     const real = process.getuid?.() ?? 0;
+    // 非 root 造不出他人所有的目录:只在此处替换 getuid,用后立即还原(先例:test/io/home-fs-state-dir.test.ts)
+    // eslint-disable-next-line no-restricted-syntax
     const spy = vi.spyOn(process, 'getuid').mockReturnValue(real + 1);
     expect(await tightenRepoGitDir(w.h)).toEqual({ result: 'skipped_foreign_owner' });
     spy.mockRestore();
