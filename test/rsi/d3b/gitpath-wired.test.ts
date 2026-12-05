@@ -120,9 +120,10 @@ describe('生产写组装 productionWritePorts 的锁外预读(行为级)', () =
   /** 在 makeRoFx 的假 HOME / 合规 `[rsi] repo` 之上建私有仓库,并提交一条真实的候选记录(经 bootstrap:.git 已是 0700) */
   const seedRecorded = async (f: RoFx): Promise<World> => {
     await safe.chmod(f.fx, f.home, 0o700);
+    // 造数上下文的 KIT_TMP 取 f.dir:home-fs 要求假 HOME 严格位于 KIT_TMP 之下(生产入口仍用 f.env:home / tmp 为兄弟目录)
     const io = createIoContext({
       cwd: REPO_ROOT,
-      env: { KIT_TMP: f.tmp, KIT_STATE_DIR: path.join(f.dir, 'state'), PATH: baseCtx().execPath },
+      env: { KIT_TMP: f.dir, KIT_STATE_DIR: path.join(f.dir, 'state'), PATH: baseCtx().execPath },
     });
     const w: World = {
       dir: f.dir,
