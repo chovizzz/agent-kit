@@ -398,4 +398,246 @@ export const V1_D3B_MUTATIONS: readonly V1D3BMutation[] = [
 ];
 
 /** 变异整表执行后由主代理回填(本块不执行变异;表有改动后已清空,待重回填) */
-export const V1_D3B_RESULTS: readonly V1D3BResult[] = [];
+export const V1_D3B_RESULTS: readonly V1D3BResult[] = [
+  {
+    id: 'no_tighten_after_init',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      '收紧点①:git init 之后、写 initialized 之前 bootstrap_after_git_init_tightens_before_initialized — init 刚完成时 .git 是宽的(0755 / 对照),写 initialized 时已是 0700',
+    ],
+    restored: true,
+  },
+  {
+    id: 'no_tighten_planned_nonempty',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      '收紧点②:planned + 非空目录(git init 已完成、journal 仍是 planned) bootstrap_planned_nonempty_git_loose_tightens_then_resumes — init 之后被杀,.git 仍宽;重启后收紧并完成(不被 git_dir_mode 卡死)',
+    ],
+    restored: true,
+  },
+  {
+    id: 'tighten_after_structure_planned',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      '收紧点②:planned + 非空目录(git init 已完成、journal 仍是 planned) bootstrap_planned_nonempty_git_loose_tightens_then_resumes — init 之后被杀,.git 仍宽;重启后收紧并完成(不被 git_dir_mode 卡死)',
+    ],
+    restored: true,
+  },
+  {
+    id: 'no_tighten_in_continue',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      '锁与续做 complete_only_resume_tightens_wide_git_dir — committed 阶段被杀且 .git 被放宽:complete_only 续做先收紧再校验,完成并 0700',
+    ],
+    restored: true,
+  },
+  {
+    id: 'no_tighten_in_open',
+    failed: 3,
+    skipped: 0,
+    killedBy: [
+      '收紧点③:体检(openPersonalRepo / commitPersonal,写侧) open_tightens_wide_git_dir_then_ready — 宽 .git 的既有仓库:写侧打开先收紧再校验',
+      '收紧点③:体检(openPersonalRepo / commitPersonal,写侧) commit_tightens_wide_git_dir — commitPersonal 同样先收紧(并且提交成功)',
+      '收紧点③:体检(openPersonalRepo / commitPersonal,写侧) wide_git_dir_chmod_is_audited_once — 对照:确实收紧时写审计恰记一次',
+    ],
+    restored: true,
+  },
+  {
+    id: 'tighten_without_lock_check',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      '锁与续做 lock_lost_before_tighten_does_not_chmod — 收紧前复核锁:丢锁 → 抛 lock_lost,.git 保持原样(不在无锁时写)',
+    ],
+    restored: true,
+  },
+  {
+    id: 'git_dir_mode_dropped',
+    failed: 3,
+    skipped: 0,
+    killedBy: [
+      'git_dir_mode 与读侧只读 git_dir_mode_structure_check_fails_for_wide_git — 结构校验对宽 .git 失败(不改盘);0700 通过(正向对照)',
+      'git_dir_mode 与读侧只读 read_side_loose_git_dir_reports_unreadable_zero_write — inspect / readRecorded 对宽 .git 只报告 git_dir_mode,不 chmod',
+      'git_dir_mode 与读侧只读 foreign_owned_git_dir_not_touched — 属主不是当前 uid:不 chmod(返回 skipped_foreign_owner);结构校验仍报 git_dir_mode',
+    ],
+    restored: true,
+  },
+  {
+    id: 'git_dir_mode_group_write_only',
+    failed: 3,
+    skipped: 0,
+    killedBy: [
+      'git_dir_mode 与读侧只读 git_dir_mode_structure_check_fails_for_wide_git — 结构校验对宽 .git 失败(不改盘);0700 通过(正向对照)',
+      'git_dir_mode 与读侧只读 read_side_loose_git_dir_reports_unreadable_zero_write — inspect / readRecorded 对宽 .git 只报告 git_dir_mode,不 chmod',
+      'git_dir_mode 与读侧只读 foreign_owned_git_dir_not_touched — 属主不是当前 uid:不 chmod(返回 skipped_foreign_owner);结构校验仍报 git_dir_mode',
+    ],
+    restored: true,
+  },
+  {
+    id: 'read_side_chmods',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      'git_dir_mode 与读侧只读 read_side_loose_git_dir_reports_unreadable_zero_write — inspect / readRecorded 对宽 .git 只报告 git_dir_mode,不 chmod',
+    ],
+    restored: true,
+  },
+  {
+    id: 'chmod_foreign_owner',
+    failed: 2,
+    skipped: 0,
+    killedBy: [
+      'fd 复核时序分支(测试缝 onOpened:open 之后、fstat 之前) fd_owner_mismatch_rejects — 路径 lstat 属主通过,fstat 属主不是当前 uid:skipped_foreign_owner,不 chmod、零审计',
+      'git_dir_mode 与读侧只读 foreign_owned_git_dir_not_touched — 属主不是当前 uid:不 chmod(返回 skipped_foreign_owner);结构校验仍报 git_dir_mode',
+    ],
+    restored: true,
+  },
+  {
+    id: 'tighten_audits_every_call',
+    failed: 6,
+    skipped: 0,
+    killedBy: [
+      'fd 复核时序分支(测试缝 onOpened:open 之后、fstat 之前) fd_identity_mismatch_rejects — fstat 的 dev:ino 与路径 lstat 不符:skipped_unsafe,不 chmod、零审计',
+      'fd 复核时序分支(测试缝 onOpened:open 之后、fstat 之前) fd_dev_mismatch_rejects — 同一 inode、fstat 的 dev 与路径 lstat 不符:skipped_unsafe,不 chmod、零审计',
+      'fd 复核时序分支(测试缝 onOpened:open 之后、fstat 之前) fd_owner_mismatch_rejects — 路径 lstat 属主通过,fstat 属主不是当前 uid:skipped_foreign_owner,不 chmod、零审计',
+      'fd 复核时序分支(测试缝 onOpened:open 之后、fstat 之前) fd_recheck_already_narrow_is_ok_untouched — 两次取样之间已被收窄(真实 chmod 0500):返回 ok,不再 chmod 成 0700、零审计',
+      '收紧点③:体检(openPersonalRepo / commitPersonal,写侧) already_tight_git_dir_is_not_written — 已是 0700:体检零写入(不 chmod、不进写审计)',
+      '收紧点③:体检(openPersonalRepo / commitPersonal,写侧) unopenable_wide_git_dir_is_not_audited — 属主本人、模式 0311(lstat 宽、O_RDONLY 打开失败):不 chmod、零审计(审计只记确实要 chmod 的那一次)',
+    ],
+    restored: true,
+  },
+  {
+    id: 'audit_before_fd_checks',
+    failed: 5,
+    skipped: 0,
+    killedBy: [
+      'fd 复核时序分支(测试缝 onOpened:open 之后、fstat 之前) fd_identity_mismatch_rejects — fstat 的 dev:ino 与路径 lstat 不符:skipped_unsafe,不 chmod、零审计',
+      'fd 复核时序分支(测试缝 onOpened:open 之后、fstat 之前) fd_dev_mismatch_rejects — 同一 inode、fstat 的 dev 与路径 lstat 不符:skipped_unsafe,不 chmod、零审计',
+      'fd 复核时序分支(测试缝 onOpened:open 之后、fstat 之前) fd_owner_mismatch_rejects — 路径 lstat 属主通过,fstat 属主不是当前 uid:skipped_foreign_owner,不 chmod、零审计',
+      'fd 复核时序分支(测试缝 onOpened:open 之后、fstat 之前) fd_recheck_already_narrow_is_ok_untouched — 两次取样之间已被收窄(真实 chmod 0500):返回 ok,不再 chmod 成 0700、零审计',
+      '收紧点③:体检(openPersonalRepo / commitPersonal,写侧) unopenable_wide_git_dir_is_not_audited — 属主本人、模式 0311(lstat 宽、O_RDONLY 打开失败):不 chmod、零审计(审计只记确实要 chmod 的那一次)',
+    ],
+    restored: true,
+  },
+  {
+    id: 'fd_identity_check_dropped',
+    failed: 2,
+    skipped: 0,
+    killedBy: [
+      'fd 复核时序分支(测试缝 onOpened:open 之后、fstat 之前) fd_identity_mismatch_rejects — fstat 的 dev:ino 与路径 lstat 不符:skipped_unsafe,不 chmod、零审计',
+      'fd 复核时序分支(测试缝 onOpened:open 之后、fstat 之前) fd_dev_mismatch_rejects — 同一 inode、fstat 的 dev 与路径 lstat 不符:skipped_unsafe,不 chmod、零审计',
+    ],
+    restored: true,
+  },
+  {
+    id: 'fd_ino_compare_dropped',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      'fd 复核时序分支(测试缝 onOpened:open 之后、fstat 之前) fd_identity_mismatch_rejects — fstat 的 dev:ino 与路径 lstat 不符:skipped_unsafe,不 chmod、零审计',
+    ],
+    restored: true,
+  },
+  {
+    id: 'fd_dev_compare_dropped',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      'fd 复核时序分支(测试缝 onOpened:open 之后、fstat 之前) fd_dev_mismatch_rejects — 同一 inode、fstat 的 dev 与路径 lstat 不符:skipped_unsafe,不 chmod、零审计',
+    ],
+    restored: true,
+  },
+  {
+    id: 'fd_owner_check_dropped',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      'fd 复核时序分支(测试缝 onOpened:open 之后、fstat 之前) fd_owner_mismatch_rejects — 路径 lstat 属主通过,fstat 属主不是当前 uid:skipped_foreign_owner,不 chmod、零审计',
+    ],
+    restored: true,
+  },
+  {
+    id: 'fd_recheck_mode_dropped',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      'fd 复核时序分支(测试缝 onOpened:open 之后、fstat 之前) fd_recheck_already_narrow_is_ok_untouched — 两次取样之间已被收窄(真实 chmod 0500):返回 ok,不再 chmod 成 0700、零审计',
+    ],
+    restored: true,
+  },
+  {
+    id: 'audit_between_open_and_fstat',
+    failed: 4,
+    skipped: 0,
+    killedBy: [
+      'fd 复核时序分支(测试缝 onOpened:open 之后、fstat 之前) fd_identity_mismatch_rejects — fstat 的 dev:ino 与路径 lstat 不符:skipped_unsafe,不 chmod、零审计',
+      'fd 复核时序分支(测试缝 onOpened:open 之后、fstat 之前) fd_dev_mismatch_rejects — 同一 inode、fstat 的 dev 与路径 lstat 不符:skipped_unsafe,不 chmod、零审计',
+      'fd 复核时序分支(测试缝 onOpened:open 之后、fstat 之前) fd_owner_mismatch_rejects — 路径 lstat 属主通过,fstat 属主不是当前 uid:skipped_foreign_owner,不 chmod、零审计',
+      'fd 复核时序分支(测试缝 onOpened:open 之后、fstat 之前) fd_recheck_already_narrow_is_ok_untouched — 两次取样之间已被收窄(真实 chmod 0500):返回 ok,不再 chmod 成 0700、零审计',
+    ],
+    restored: true,
+  },
+  {
+    id: 'resolve_ignores_gitdir_tight',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      'resolveWiredGitPath gitdir_tight_absent_does_not_resolve — 能力集合缺 gitdir_tight → null,解析函数一次都不调(负向)',
+    ],
+    restored: true,
+  },
+  {
+    id: 'read_default_unwired',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      '生产读组装的 recorded 缺省接线 recorded_read_wired_after_tight — 收紧后的私有仓库:缺省组装读到真值;.git 被放宽 → 适配器拒绝(读侧不修,不 chmod)',
+    ],
+    restored: true,
+  },
+  {
+    id: 'write_default_unwired',
+    failed: 2,
+    skipped: 0,
+    killedBy: [
+      '生产写组装 productionWritePorts 的锁外预读(行为级) write_pre_read_wired_after_tight — 收紧后:peekRecord 读到记录;.git 被放宽 → 拒绝且不改盘(零收紧审计);复原后又读到(正向对照)',
+      '生产写组装接线(源码锚点) deps_write_passes_resolveWiredGitPath_and_production_spawn',
+    ],
+    restored: true,
+  },
+  {
+    id: 'write_assemble_ignores_gitpath',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      '生产写组装 productionWritePorts 的锁外预读(行为级) write_pre_read_wired_after_tight — 收紧后:peekRecord 读到记录;.git 被放宽 → 拒绝且不改盘(零收紧审计);复原后又读到(正向对照)',
+    ],
+    restored: true,
+  },
+  {
+    id: 'table_gitdir_tight_false',
+    failed: 3,
+    skipped: 0,
+    killedBy: [
+      '能力键 capability_keys_gitdir_tight_and_gitpath_wired_true_in_table_and_set — 新键在全集里;表与生产集合逐项一致且为真',
+      'production_capability_table_matches_delivered 契约能力表:键 = RSI_ASSEMBLY_CAPS 全集;只有已交付的 worker_safety_skeleton / taint_scan(C2)与 gitdir_tight / gitpath_wired(D3b,W0-34)为真,推出的 wired 集合与契约导出的生产集合一致',
+      'production_capability_table_matches_delivered wiredFromTable 的变异对照:把某个键置真就会出现在集合里(表是读出能力的唯一来源)',
+    ],
+    restored: true,
+  },
+  {
+    id: 'wired_set_drops_gitpath',
+    failed: 3,
+    skipped: 0,
+    killedBy: [
+      '能力键 capability_keys_gitdir_tight_and_gitpath_wired_true_in_table_and_set — 新键在全集里;表与生产集合逐项一致且为真',
+      'production_capability_table_matches_delivered 契约能力表:键 = RSI_ASSEMBLY_CAPS 全集;只有已交付的 worker_safety_skeleton / taint_scan(C2)与 gitdir_tight / gitpath_wired(D3b,W0-34)为真,推出的 wired 集合与契约导出的生产集合一致',
+      'RSI_PHASE_REQUIRES(相位 → 必备能力) 生产惰性:相位常量 0、生产装配只注入已交付的 worker_safety_skeleton / taint_scan / gitdir_tight / gitpath_wired(D3b);当前相位无缺口(提相位前恒成立)',
+    ],
+    restored: true,
+  },
+];
