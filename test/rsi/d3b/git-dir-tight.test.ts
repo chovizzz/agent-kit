@@ -199,6 +199,23 @@ describe('收紧点③:体检(openPersonalRepo / commitPersonal,写侧)', () => 
     await withLock(w2, (locks) => openPersonalRepo(repoDeps(w2), locks, READ_OPTS));
     expect(audit.filter((a) => a === 'home.tightenPersonalGitDir')).toHaveLength(1);
   });
+
+  it('unopenable_wide_git_dir_is_not_audited — 属主本人、模式 0311(lstat 宽、O_RDONLY 打开失败):不 chmod、零审计(审计只记确实要 chmod 的那一次)', async () => {
+    const w = await makeWorld('d3b-p3-noopen-');
+    await setupRepo(w);
+    // root 不受属主读位限制,打得开 0311:这个分支在 root 下造不出来(验证机都是普通用户)
+    if (process.getuid?.() === 0) return;
+    await safe.chmod(w.io, gitDirOf(w), 0o311);
+    const audit: string[] = [];
+    const h2 = { ...w.h, io: { ...w.h.io, writeAudit: (op: string) => void audit.push(op) } };
+    try {
+      expect(await tightenRepoGitDir(h2)).toEqual({ result: 'skipped_unsafe' });
+      expect(await modeOf(gitDirOf(w))).toBe(0o311);
+      expect(audit.filter((a) => a.includes('tightenPersonalGitDir'))).toEqual([]);
+    } finally {
+      await safe.chmod(w.io, gitDirOf(w), 0o700); // 让临时目录能被清理
+    }
+  });
 });
 
 describe('git_dir_mode 与读侧只读', () => {
@@ -269,13 +286,14 @@ describe('umask 三值:init、commit、gc 之后 .git 仍 0700', () => {
     const w = await makeWorld(`d3b-umask-${mask.toString(8)}-`);
     await underUmask(mask, async () => {
       await setupRepo(w);
-      await withLock(w, (locks) =>
+      const r = await withLock(w, (locks) =>
         commitPersonal(
           repoDeps(w),
           locks,
           spec('2', [...BASE_FILES, { path: 'rules/y.md', content: 'y\n' }]),
         ),
       );
+      expect(r.status).toBe('committed');
       expect(gitRaw(w, ['gc', '-q']).status).toBe(0);
     });
     expect(await modeOf(gitDirOf(w))).toBe(0o700);
@@ -291,10 +309,13 @@ describe('umask 三值:init、commit、gc 之后 .git 仍 0700', () => {
         (e: unknown) => ({ e }),
       ),
     );
-    if (await exists(gitDirOf(w))) {
-      const m = await modeOf(gitDirOf(w));
-      expect(m & 0o077).toBe(0);
-      if ('r' in out && out.r.kind === 'ready') expect(m).toBe(0o700);
+    if ('r' in out && out.r.kind === 'ready') {
+      // 报告就绪 = 真有 0700 的 .git(不许「ready 但目录缺失 / 偏宽」)
+      expect(await exists(gitDirOf(w))).toBe(true);
+      expect(await modeOf(gitDirOf(w))).toBe(0o700);
+    } else if (await exists(gitDirOf(w))) {
+      // 失败(返回非 ready 或抛错)时才允许目录缺失;若留下了目录也不得对组 / 其他人开放
+      expect((await modeOf(gitDirOf(w))) & 0o077).toBe(0);
     }
   });
 });

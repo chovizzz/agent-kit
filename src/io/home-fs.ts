@@ -1116,7 +1116,7 @@ export async function tightenPersonalGitDir(
   ctx: HomeFsContext,
   apply = true,
 ): Promise<TightenStateDirResult> {
-  // 每次写侧打开都会调用:审计只记真正要 chmod 的那一次(已是 0700 / 不改的情形零写入、零审计)
+  // 每次写侧打开都会调用:审计只记真正要 chmod 的那一次(已是 0700 / 不改 / fd 校验未通过的情形零写入、零审计)
   return tightenDirAt(ctx, PERSONAL_GIT_DIR_REL_HOME, apply, 'tightenPersonalGitDir', false);
 }
 
@@ -1145,7 +1145,6 @@ async function tightenDirAt(
   const mode = st.mode & 0o777;
   if ((mode & 0o077) === 0) return { result: 'ok' };
   if (!apply) return { result: 'tightened', applied: false, from: mode };
-  if (!auditFirst) audit(ctx, op, rel);
   let fh: fsp.FileHandle;
   try {
     fh = await fsp.open(
@@ -1162,6 +1161,8 @@ async function tightenDirAt(
     // 以打开后的 fd 为准再判一次:这期间若已被别人收窄,不再改
     const now = fst.mode & 0o777;
     if ((now & 0o077) === 0) return { result: 'ok' };
+    // `.git` 的写审计只记「fd 校验全部通过、确实要 chmod」的那一次:打开失败 / 身份或属主不符 / 二次检查已收紧都零审计(评审中 1)
+    if (!auditFirst) audit(ctx, op, rel);
     await fh.chmod(0o700);
     return { result: 'tightened', applied: true, from: now };
   } finally {
