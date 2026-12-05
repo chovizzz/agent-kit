@@ -21,6 +21,7 @@ import {
   makeRepoDir,
   readHead,
   removeJournal,
+  tightenRepoGitDir,
   writeHead,
   writeJournal,
   type PersonalHome,
@@ -307,6 +308,15 @@ async function preInitCheck(c: OpCtx): Promise<RepoInvalidWhy | null> {
   return null;
 }
 
+/**
+ * 写侧收紧 `.git`(W0-34 第 1 条;**只在持 `personal/lock` 的写路径上调用**,调用点三处:bootstrap 的 `git init` 之后、`planned` + 非空目录分支、`openPersonalRepo` 的体检),
+ * 一律在 `checkRepoStructure` 之前。不在此判结果:链接 / 非目录 / 非本人属主 → 不改,随后的结构校验给出权威结论(`git_symlink` / `git_dir_mode`)。
+ */
+export async function tightenGitDir(c: OpCtx): Promise<void> {
+  await assertLocks(c); // 写之前复核锁
+  await tightenRepoGitDir(c.h);
+}
+
 /** 全新建仓(调用方已用 `probeFirstTime` 证明首次、并持锁) */
 export async function bootstrapRepo(c: OpCtx, auth: BootstrapAuth): Promise<BootstrapResult> {
   const planned: PersonalCommitJournal = {
@@ -367,6 +377,8 @@ async function continueBootstrap(
     const dir = await dirState(c.h.repoDir);
     if (dir === 'nonempty') {
       // 目录已存在且非空:要么 git init 已完成(只差写 initialized),要么是别的东西
+      // 收紧点②:`git init` 之后、写 initialized 之前崩溃的窗口里 `.git` 仍是 init 的默认权限;先收紧再校验,否则新增的 git_dir_mode 检查会把这个窗口卡死
+      await tightenGitDir(c);
       const s = await checkRepoStructure(c.h, c.git);
       if (!s.ok) return { status: 'invalid', why: s.why };
       if (revParse(c.git, 'refs/heads/rsi') !== null || !bootstrapObserved(c, null)) {
@@ -381,10 +393,13 @@ async function continueBootstrap(
       if (bad !== null) return { status: 'invalid', why: bad };
       const r = c.git.init();
       if (r.status !== 0) throw new PersonalGitError('init', r);
+      await c.onStep?.('bootstrap:git_init_done');
+      await tightenGitDir(c); // 收紧点①:`git init` 之后、写 initialized 之前
     }
     j = await writePhase(c, j, { phase: 'initialized' });
   }
   // 仓库此刻必须已存在:先做 R21-3.4 结构校验,再读引用、写任何状态(initialized / committed / recorded 的恢复同样如此)
+  await tightenGitDir(c); // 收紧点③(体检):任何阶段的续做都先收紧再校验
   const repoCheck = await checkRepoStructure(c.h, c.git);
   if (!repoCheck.ok) return { status: 'invalid', why: repoCheck.why };
   if (j.phase === 'initialized') {

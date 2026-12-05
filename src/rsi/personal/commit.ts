@@ -41,6 +41,7 @@ import {
   recoverBootstrap,
   recoverCommitJournal,
   syncWorktree,
+  tightenGitDir,
   writePhase,
   NO_BOOTSTRAP_AUTH,
   BootstrapDenied,
@@ -356,6 +357,9 @@ export async function openPersonalRepo(
     throw e;
   }
 
+  // 收紧点③(体检):持 personal/lock 的写侧入口,在结构校验之前把属主为本人的宽 `.git` 收紧到 0700(仓库尚不存在时是 absent、无操作);
+  // 读侧(inspectPersonalRepo / readRecordedPersonalFiles / 命令入口)不经此处,零写入,`.git` 宽 → git_dir_mode 报告
+  await tightenGitDir(c);
   const s = await checkRepoStructure(
     deps.h,
     c.git,

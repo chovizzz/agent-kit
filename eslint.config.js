@@ -502,6 +502,8 @@ export default tseslint.config(
   { files: ['src/io/home-fs.ts'], rules: restrictions({ allowFs: true }) },
   // 测试夹具:在守卫之外造 / 拆 nlink>1 的中间态(原因见文件头注释);只此一个文件放开 node:fs。
   { files: ['test/helpers/raw-links.ts'], rules: restrictions({ allowFs: true }) },
+  // 测试夹具:进程级 umask 切换(原因见文件头注释);只此一个文件放开 process.env / cwd / chdir / umask。
+  { files: ['test/helpers/umask.ts'], rules: restrictions({ allowEnv: true }) },
   { files: ['src/sync/apply.ts'], rules: restrictions({ allowHomeFs: true }) },
   { files: ['test/io/home-fs*.test.ts'], rules: restrictions({ allowHomeFs: true }) },
   { files: ['test/sync/apply*.test.ts'], rules: restrictions({ allowHomeFs: true }) },

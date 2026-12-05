@@ -35,8 +35,10 @@ import {
   removeVerified,
   renameExclusive,
   settleHalfLink,
+  tightenPersonalGitDir,
   writeFile,
   type HomeFsContext,
+  type TightenStateDirResult,
   type HomeFsStage,
   type RemoveVerifiedResult,
 } from '../../io/home-fs.js';
@@ -432,6 +434,21 @@ export async function makeRepoDir(h: PersonalHome): Promise<void> {
     ...(h.io.writeAudit !== undefined ? { writeAudit: h.io.writeAudit } : {}),
   });
   await mkdirp(ctx, PERSONAL_REPO_REL, DIR_MODE);
+}
+
+/**
+ * 把私有仓库的 `.git` 收紧到 0700(W0-34 第 1 条;`git init` 建出的 `.git` 随 umask 常为 0755)。**只许持 `personal/lock` 的写侧调用**(bootstrap / `openPersonalRepo`);
+ * 读侧(`inspectPersonalRepo` / 命令入口)不得调用,零写入。链接 / 非目录 / 非本人属主 → 不改(返回 `skipped_*`),随后的结构校验报 `git_dir_mode` / `git_symlink`。
+ */
+export async function tightenRepoGitDir(h: PersonalHome): Promise<TightenStateDirResult> {
+  const ctx = createHomeFsContext({
+    home: h.home,
+    planScope: [],
+    tmpDir: h.io.tmpDir,
+    ...(h.onStage !== undefined ? { onStage: h.onStage } : {}),
+    ...(h.io.writeAudit !== undefined ? { writeAudit: h.io.writeAudit } : {}),
+  });
+  return tightenPersonalGitDir(ctx, true);
 }
 
 /** 确保封闭 git 配置用的空目录存在且仍为空(`core.hooksPath` / `init.templateDir` 指向它);返回其绝对路径。 */

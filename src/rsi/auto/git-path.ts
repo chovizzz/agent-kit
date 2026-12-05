@@ -8,6 +8,7 @@
  * - 导入本模块不读盘;只有调用 {@link resolveGitPath} 才探测。
  */
 import * as path from 'node:path';
+import { RSI_PRODUCTION_WIRED_CAPS } from '../../contracts/rsi-phase-caps.js';
 import { realpath, stat } from '../../io/read-fs.js';
 
 /** 固定候选(按序;不含 `PATH` 里的任何位置) */
@@ -81,4 +82,17 @@ export async function resolveGitPath(opts: ResolveGitPathOptions = {}): Promise<
     if (real !== null) return real;
   }
   return null;
+}
+
+/**
+ * 生产缺省的 git 路径解析(W0-34 第 3 条):**只在 `gitdir_tight` 能力为真时**才解析,否则 `null`(保持未装配)。
+ * 理由 = W0-22 第 6 条 / W0-24:受限只读 git 适配器要求 `.git` 不宽于 0700,写侧收紧点没装配之前接线会让读侧恒拒绝(或更糟:以为已收紧)。
+ * `wired` / `resolve` 是测试缝(生产不传:契约导出的生产能力集合与 {@link resolveGitPath})。
+ */
+export async function resolveWiredGitPath(
+  wired: ReadonlySet<string> = RSI_PRODUCTION_WIRED_CAPS,
+  resolve: () => Promise<string | null> = () => resolveGitPath(),
+): Promise<string | null> {
+  if (!wired.has('gitdir_tight')) return null;
+  return resolve();
 }
