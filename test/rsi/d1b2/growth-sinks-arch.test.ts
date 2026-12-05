@@ -440,6 +440,33 @@ export function removalSpecProblems(call: ts.CallExpression, sf: ts.SourceFile):
   return out;
 }
 
+/**
+ * `settleCreationAudits` 的提交形状(W0-32):函数是顶层具名声明;恰有一处 `d.store.commit(<对象字面量>)`;字面量无展开 / 计算属性、
+ * `kind` 恰为 `'transition'`、有 `upserts`、**无** `deletes` 与 `beforeRefUpdate`(只写一个记录文件、不带增影响钩子)。
+ */
+export function settleSpecProblems(sf: ts.SourceFile): string[] {
+  const fn = findFn(sf, 'settleCreationAudits');
+  if (fn === undefined) return ['没有顶层具名函数 settleCreationAudits'];
+  const calls = findAll(fn, isCall).filter((c) => c.expression.getText(sf) === 'd.store.commit');
+  if (calls.length !== 1) return [`d.store.commit 调用数 ${calls.length} ≠ 1`];
+  const spec = calls[0]?.arguments[0];
+  if (spec === undefined || !ts.isObjectLiteralExpression(spec)) return ['实参不是对象字面量'];
+  const out: string[] = [];
+  const names = new Map<string, string>();
+  for (const p of spec.properties) {
+    if (ts.isSpreadAssignment(p)) out.push('含展开');
+    else if (ts.isPropertyAssignment(p) && propName(p.name) !== null) {
+      names.set(propName(p.name) as string, p.initializer.getText(sf));
+    } else if (ts.isShorthandPropertyAssignment(p)) names.set(p.name.text, p.name.text);
+    else out.push('含无法静态确认的属性');
+  }
+  if (names.get('kind') !== "'transition'") out.push('kind 不是 transition');
+  if (!names.has('upserts')) out.push('没有 upserts');
+  if (names.has('deletes')) out.push('带 deletes');
+  if (names.has('beforeRefUpdate')) out.push('带 beforeRefUpdate');
+  return out;
+}
+
 /** 文件里 `applyIn(…)` 调用所在的函数名(反查调用者) */
 export function callersOfIn(sf: ts.SourceFile, callee: string): string[] {
   return findAll(sf, isCall)
@@ -843,12 +870,15 @@ export function commitPersonalImports(file: string, text: string): { alias: bool
  *  - `candidate-apply.ts:applyIn`:`applyEvent` 的内部实现,只被 `applyEvent` 调用(下面反查),钩子只来自 `applyEvent` 的 claim(减影响事件无钩子);
  *  精确白名单(不是增影响汇点):
  *  - `candidate-repo.ts:personalRepoStore`:`AuthoritativeStore.commit` 的适配器,原样转发调用方的 spec(含钩子,下面验实参就是 `spec`),自己不构造提交;
+ *  - `creation-audit-settle.ts:settleCreationAudits`(W0-32,AUD;**W0-30 第 7 条精确白名单的修订**):创建审计待办的结算,删掉记录里的 `creation_audit_pending` 一个可选键;
+ *    不动 lifecycle / deploy / rollback、不带钩子、只用新鲜读的记录(形状另验:下面「待办结算写者的形状」),只收紧;
  *  - `rollback-repo.ts:personalRepoRemoval`:撤销路径的仓库文件移除:`upserts: []` + `deletes`,只删 kit 命名空间内非 lifecycle 的文件(`lifecycle` 顶层会抛 `TreeSpecError`),只收紧;
  *  - `store/apply-once.ts` / `store/compactor.ts` 的 `ledgerWrite.commit` / `cp.commit`:效果账与审计的存储核提交,与私有仓库的 lifecycle 权威记录无关(不写 `refs/heads/rsi`)。
  */
 const AUTH_EXITS_ALLOWED: readonly string[] = [
   'src/rsi/personal/candidate-step.ts:runPersonalStep:commit',
   'src/rsi/personal/candidate-apply.ts:applyIn:commit',
+  'src/rsi/personal/creation-audit-settle.ts:settleCreationAudits:commit',
   'src/rsi/personal/candidate-repo.ts:personalRepoStore:commit_personal',
   'src/rsi/personal/rollback-repo.ts:personalRepoRemoval:commit_personal',
   'src/rsi/store/apply-once.ts:createKeyedEffectSink:commit',
@@ -936,6 +966,27 @@ describe('④ 权威写出口反查:调用者 ⊆ 登记汇点 ∪ 精确白名�
     );
     expect(calls).toHaveLength(1);
     expect(removalSpecProblems(calls[0] as ts.CallExpression, rem)).toEqual([]);
+  });
+
+  it('待办结算写者的形状:顶层具名函数、唯一一处 d.store.commit、只 upsert 一个记录文件、无 deletes / 无钩子;正反对照', () => {
+    const sf = parse(
+      'creation-audit-settle.ts',
+      readTextSync(path.join(ROOT, 'src/rsi/personal/creation-audit-settle.ts')),
+    );
+    expect(settleSpecProblems(sf)).toEqual([]);
+    const probe = (body: string): string[] =>
+      settleSpecProblems(
+        parse(
+          'probe.ts',
+          `export async function settleCreationAudits(d: D) { await d.store.commit(${body}); }`,
+        ),
+      );
+    expect(probe("{ kind: 'transition', upserts: [] }")).toEqual([]);
+    expect(probe("{ kind: 'transition', upserts: [], beforeRefUpdate: h }")).not.toEqual([]);
+    expect(probe("{ kind: 'transition', upserts: [], deletes: ['x'] }")).not.toEqual([]);
+    expect(probe("{ kind: 'transition', upserts: [], ...extra }")).not.toEqual([]);
+    expect(probe("{ kind: 'purge_rewrite', upserts: [] }")).not.toEqual([]);
+    expect(probe('spec')).not.toEqual([]);
   });
 
   it('applyIn 只被 applyEvent 调用,且没有被当成值引用(赋给变量 / 当参数传)', () => {
