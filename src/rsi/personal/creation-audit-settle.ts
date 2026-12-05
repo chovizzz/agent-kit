@@ -6,7 +6,7 @@
  *
  * **失败分两类,不混**:
  *  - 审计侧(缺端口 / `deferred` / 普通错误):保留待办,进 `kept`,**不中止**;
- *  - 提交侧(读 / 提交返回 absent / deferred / invalid / 其它非 committed):映射成与创建提交同一套中止原因返回 `halt`(完整性不明,不继续);
+ *  - 提交侧(首次读列表 / 新鲜读 / 提交返回 absent / deferred / invalid / 其它非 committed):映射成与创建提交同一套中止原因返回 `halt`(完整性不明,不继续);
  *  - 丢锁(`RsiLockError('lock_lost')` 与 `PersonalLockLost`)原样上抛。
  *
  * **删键提交是减影响写者**:只去掉一个可选键,不动 `lifecycle` / `deploy` / `rollback`,**没有** `beforeRefUpdate` 钩子(不增任何能力);它是 W0-30 第 7 条精确白名单之外新增的一个
@@ -35,7 +35,7 @@ export interface SettleCreationAuditsResult {
   kept: { id: string; why: string }[];
   /** 提交侧完整性不明:调用方按此中止本步 */
   halt: SettleHalt | null;
-  /** 读权威副本不是 ok(没有任何动作) */
+  /** 读权威副本不是 ok(没有任何动作;同时 `halt` 已设为对应 repo_*,调用方按 halt 中止) */
   skipped: string | null;
 }
 
@@ -57,7 +57,9 @@ export async function settleCreationAudits(d: {
   const out: SettleCreationAuditsResult = { settled: [], kept: [], halt: null, skipped: null };
   const all = await d.store.readAll();
   if (all.kind !== 'ok') {
+    // 读不出权威副本 = 完整性不明:本步不能当「没有待办」继续(随后的 reload 即使恢复,本轮也没结算过)→ 映射成 repo_* 中止
     out.skipped = all.kind;
+    out.halt = haltOfRead(all.kind);
     return out;
   }
   const todo = all.value

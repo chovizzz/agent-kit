@@ -24,11 +24,14 @@ import {
   recoverCreationAudits,
 } from '../../../src/rsi/personal/creation-audit.js';
 import { settleCreationAudits } from '../../../src/rsi/personal/creation-audit-settle.js';
-import { auditKeyOf } from '../../../src/rsi/personal/effects-recover.js';
+import { legacyKeyedEffects } from '../../../src/rsi/personal/effects-adapter.js';
+import { auditKeyOf, keyedAuditSink } from '../../../src/rsi/personal/effects-recover.js';
 import type { KeyedEffectResult } from '../../../src/rsi/personal/rollback-ports.js';
 import { PersonalLockLost } from '../../../src/rsi/personal/stage/errors.js';
 import { createReconcileSource } from '../../../src/rsi/store/reconcile-source.js';
 import { entry } from '../personal/transition-fixture.js';
+import { makeCWorld, seedAudit } from '../store/b1b-fixture.js';
+import { FILES, hex16, trow, type FsKind } from '../store/store-fixture.js';
 import { draftOf, gateFactsNoBusy, MemStore, staged, world3 } from '../personal/w3-fixture.js';
 
 const V1B = 2;
@@ -313,11 +316,21 @@ describe('settleCreationAudits', () => {
     expect(w.store.commits).toEqual([]);
   });
 
-  it('settle_skips_when_authoritative_unreadable:读权威副本不是 ok → skipped,零动作(不当成「没有待办」)', async () => {
-    const w = worldWith(fresh());
-    w.store.mode = 'deferred';
-    expect(await run(w)).toEqual({ settled: [], kept: [], halt: null, skipped: 'deferred' });
-    expect(w.audit.calls).toEqual([]);
+  it('settle_read_failure_halts:首次读权威副本不是 ok(absent / deferred / invalid)→ halt=repo_*,零审计调用、零提交(不当成「没有待办」)', async () => {
+    // 旧(skipped,halt=null)→ 新(halt=repo_*,skipped 仍记原因):W0-32 第 4 条「读不出权威副本 = 完整性不明 → 中止」;
+    // 旧行为下调用方不看 skipped,随后的 reload 一旦恢复 ok,本轮就在没结算的情况下继续(验收评审中 1)
+    for (const kind of ['absent', 'deferred', 'invalid'] as const) {
+      const w = worldWith(fresh());
+      w.store.mode = kind;
+      expect(await run(w), kind).toEqual({
+        settled: [],
+        kept: [],
+        halt: `repo_${kind}`,
+        skipped: kind,
+      });
+      expect(w.audit.calls, kind).toEqual([]);
+      expect(w.store.commits, kind).toEqual([]);
+    }
   });
 
   it('recoverCreationAudits 仍可用:条目已被挤出窗口、待办仍在 → 以待办的 at 补(同一键空间)', async () => {
@@ -430,6 +443,39 @@ describe('runPersonalStep ④a:待办结算', () => {
     expect(w.store.records.get(id)?.creation_audit_pending).toBeUndefined();
   });
 
+  it('step_settle_read_failure_then_ok_still_halts:结算的权威列表读失败、下一次读(reload)成功 → 本步仍 halted=repo_*(没结算就不能继续);待办保留,下一步重试', async () => {
+    for (const kind of ['absent', 'deferred', 'invalid'] as const) {
+      const w = world3({ phase: V1B });
+      const k = new Audit();
+      w.d.audit.appendKeyed = k.appendKeyed;
+      propose(w);
+      const orig = w.store.readAll.bind(w.store);
+      // 只让「创建提交且即时落地之后」的第一次 readAll(创建循环到 ④a 之间没有别的读 = 结算那次)失败;其余读(含结算后的 reload)都成功
+      let failed = 0;
+      w.store.readAll = async () => {
+        if (w.store.commits.length < 1 || k.calls.length < 1 || failed > 0) return orig();
+        failed++;
+        w.store.mode = kind;
+        try {
+          return await orig();
+        } finally {
+          w.store.mode = 'ok';
+        }
+      };
+      const s = await runPersonalStep(w.d);
+      expect(failed, kind).toBe(1);
+      expect(s.created, kind).toHaveLength(1);
+      expect(s.halted, kind).toBe(`repo_${kind}`);
+      const id = s.created[0] as string;
+      expect(w.store.records.get(id)?.creation_audit_pending, kind).toBeDefined();
+      w.store.readAll = orig;
+      w.stagedList = [];
+      const s2 = await runPersonalStep(w.d);
+      expect(s2.halted, kind).toBeNull();
+      expect(w.store.records.get(id)?.creation_audit_pending, kind).toBeUndefined();
+    }
+  });
+
   it('step_settle_lock_lost:往轮遗留待办的结算中 rsi 丢锁 → halted=lock_lost;个人锁丢失原样上抛', async () => {
     const w = world3({ phase: V1B });
     const k = new Audit();
@@ -441,6 +487,87 @@ describe('runPersonalStep ④a:待办结算', () => {
     await expect(runPersonalStep(w.d)).rejects.toBeInstanceOf(PersonalLockLost);
   });
 });
+
+describe.each(['mem', 'real'] as const)(
+  'settle × 真实压缩(W0-32 封存后删键的前提;真实 Compactor + 真实带键存储,%s)',
+  (kind: FsKind) => {
+    const W = '2026-10-31';
+    const RECENT_ROW = trow(hex16(9), '2026-11-10T08:00:00.000Z');
+    const noopRecorder = {
+      record: () => undefined,
+      sealed: () => undefined,
+      records: [],
+      sealedEvents: [],
+    };
+    /** 创建行尚未落地(只有待办)、创建条目已被挤出窗口、创建日 ≤ W 的记录 */
+    const mkRec = (): PersonalLifecycleRecord =>
+      truncated(newRecord(draftOf(), '2026-10-01T08:00:00.000Z', false));
+
+    it('compaction_absorbs_pending_then_settle_clears:压缩越过创建日 → 收录了原键原时间的创建行(derived_missing 含它、replay 逐字段相等 = compacted);之后结算经真实带键存储删键;审计文件里没有这一行(只在压缩汇总里计一次)', async () => {
+      const r = mkRec();
+      const key = r.creation_audit_pending?.idem_key as string;
+      const cw = await makeCWorld(kind, { records: [r] });
+      await seedAudit(cw, [RECENT_ROW]);
+      const res = await cw.compactor.compact({ through: W });
+      // 派生行 = 窗口里占位条目 + 窗口外的待办条目:两项都被压缩收录(没有待办就只有 1)
+      expect(res).toMatchObject({ kind: 'advanced', counted: { deleted: 0, derived_missing: 2 } });
+      const [item] = creationAuditItems(r);
+      const row = { ...(item?.line as RsiAuditLine), idem_key: key };
+      expect(row.at).toBe('2026-10-01T08:00:00.000Z');
+      expect(row.from).toBe(CREATION_FROM);
+      expect(
+        await cw.s.appender.appendKeyed([row], {
+          kind: 'replay',
+          source: { kind: 'entry', ref: `${r.id}:${key}` },
+        }),
+      ).toEqual(['compacted']);
+      const auditBefore = (await cw.bytes(FILES.audit))?.toString('utf8') ?? '';
+      expect(auditBefore).not.toContain(key);
+
+      // 权威副本(结算读的那份)里该记录仍带待办;审计出口 = 生产同款:keyedAuditSink ∘ legacyKeyedEffects ∘ 真实存储的 sink
+      const w3 = world3({ phase: V1B });
+      w3.store.put(r);
+      const audit = keyedAuditSink(
+        legacyKeyedEffects({ sink: cw.s.sink, store: w3.store, recorder: noopRecorder }),
+      );
+      const out = await settleCreationAudits({ store: w3.store, audit });
+      expect(out).toMatchObject({ settled: [r.id], kept: [], halt: null, skipped: null });
+      expect(w3.store.records.get(r.id)?.creation_audit_pending).toBeUndefined();
+      expect(w3.store.commits).toHaveLength(1);
+      // 审计行恰好一份:在压缩汇总里(derived_missing),不在文件里;结算没有往文件追加任何字节
+      expect((await cw.bytes(FILES.audit))?.toString('utf8') ?? '').toBe(auditBefore);
+    });
+
+    it('compaction_without_pending_source_keeps_pending:对照:压缩时对账源没有这条待办(同一世界、同一日期)→ 创建行没被收录(derived_missing=1)、replay = sealed_unknown_event;结算 = 保留待办,不删键、不提交', async () => {
+      const r = mkRec();
+      const key = r.creation_audit_pending?.idem_key as string;
+      // 对账源看到的是「没有待办」的同一条记录;权威副本(结算读的)仍带待办
+      const cw = await makeCWorld(kind, { records: [cleared(r)] });
+      await seedAudit(cw, [RECENT_ROW]);
+      const res = await cw.compactor.compact({ through: W });
+      expect(res).toMatchObject({ kind: 'advanced', counted: { deleted: 0, derived_missing: 1 } });
+      const w3 = world3({ phase: V1B });
+      w3.store.put(r);
+      const audit = keyedAuditSink(
+        legacyKeyedEffects({ sink: cw.s.sink, store: w3.store, recorder: noopRecorder }),
+      );
+      // 前提:真实存储对这一行给的是 sealed_unknown_event(不是 sealed_interval / compacted)
+      const items = creationAuditItems(r).map((i) => ({ line: i.line, idem_key: i.idem_key }));
+      await expect(audit.appendKeyed?.(items)).rejects.toMatchObject({
+        code: 'sealed_unknown_event',
+      });
+      const out = await settleCreationAudits({ store: w3.store, audit });
+      expect(out.settled).toEqual([]);
+      expect(out.kept.map((k) => k.id)).toEqual([r.id]);
+      expect(out.halt).toBeNull();
+      expect(w3.store.commits).toEqual([]);
+      expect(w3.store.records.get(r.id)?.creation_audit_pending).toEqual({
+        at: '2026-10-01T08:00:00.000Z',
+        idem_key: key,
+      });
+    });
+  },
+);
 
 describe('B1b 对账源:待办条目(窗口外)仍被派生与列入', () => {
   const srcOf = (...recs: PersonalLifecycleRecord[]) =>

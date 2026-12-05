@@ -136,11 +136,27 @@ const windowedPending = (r: PersonalLifecycleRecord, n: number): PersonalLifecyc
   creation_audit_pending: { at: CREATED_AT, idem_key: 'c'.repeat(16) },
 });
 
-/** 第一次提交放行,之后的提交都按 `result` 失败(模拟「创建提交后、清除提交前」的崩溃) */
-function failCommitsAfterFirst(w: World3, result: CommitResult): void {
+/**
+ * 只让「清除待办」那一次提交按 `result` 失败(模拟「审计行已落、清除提交没成」的崩溃)。判据同 `step_settle_commit_failure_halts`:
+ * 内容里已无待办键、而权威副本里该记录仍带待办。其它提交(创建、创建后同步内的转移)一律放行(不按提交序号失败:会被中间转移先撞上,区分不了清除提交)。
+ */
+function failClearingCommit(w: World3, result: CommitResult): { failed: () => number } {
   const orig = w.store.commit.bind(w.store);
-  let n = 0;
-  w.store.commit = async (s) => (n++ === 0 ? orig(s) : result);
+  let failed = 0;
+  w.store.commit = async (spec) => {
+    const clears = spec.upserts.some((u) => {
+      const id = /^lifecycle\/(.+)\.json$/.exec(u.path)?.[1];
+      return (
+        id !== undefined &&
+        !u.content.includes('creation_audit_pending') &&
+        w.store.records.get(id)?.creation_audit_pending !== undefined
+      );
+    });
+    if (!clears) return orig(spec);
+    failed++;
+    return result;
+  };
+  return { failed: () => failed };
 }
 
 describe('creation_audit_pending_survives_truncation(AUD / W0-32;取代原第 3 条「截断前确认创建审计」)', () => {
@@ -254,14 +270,24 @@ describe('creation_audit_pending_survives_truncation(AUD / W0-32;取代原第 3 
           k.down = true;
         }
         if (point === 'after_working_put') k.down = true;
-        // 审计行已落地、清除提交没成(创建提交之后的提交都失败)
-        if (point === 'ack_lost_before_clear') {
-          failCommitsAfterFirst(w, { status: 'invalid', why: 'x', breaker: PERSONAL_REPO_INVALID });
-        }
+        // 审计行已落地、清除提交没成(只让清除待办的那次提交失败)
+        const clearFail =
+          point === 'ack_lost_before_clear'
+            ? failClearingCommit(w, { status: 'invalid', why: 'x', breaker: PERSONAL_REPO_INVALID })
+            : null;
         const s = await runPersonalStep(w.d);
         expect(s.created).toHaveLength(1);
         w.putFail.error = null;
         const id = s.created[0] as string;
+        if (clearFail !== null) {
+          // 恢复前:是 P4 重放而不是 P3 补写——原键行已存在、待办仍在、清除提交确实失败(且仅一次)
+          expect(
+            k.rows.has(auditKeyOf(id, w.store.records.get(id)?.transitions[0]?.idem_key ?? '')),
+          ).toBe(true);
+          expect(w.store.records.get(id)?.creation_audit_pending).toBeDefined();
+          expect(clearFail.failed()).toBe(1);
+          expect(s.halted).toBe('repo_invalid');
+        }
         const created = w.store.records.get(id) as PersonalLifecycleRecord;
         // 提交与待办是同一次提交:不论哪个故障点,记录里都带待办
         expect(created.creation_audit_pending).toEqual({

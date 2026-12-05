@@ -62,6 +62,7 @@ const D_STEP = 'runPersonalStep ④a:待办结算';
 const D_RECON = 'B1b 对账源:待办条目(窗口外)仍被派生与列入';
 const D_ACC = 'creation_audit_pending_survives_truncation';
 const D_ARCH_SHAPE = '待办结算写者的形状';
+const D_COMPACT = 'settle × 真实压缩(W0-32 封存后删键的前提';
 const D_ACC_SEAL = 'creation_requires_seal(第 4 条) 对照:同一世界装上 seal → 创建成功';
 const D_ARCH_SCAN =
   '同名扫描与写出口覆盖扫描(防漏登记) src/rsi/** 的增影响写出口 ⊆ 登记汇点 ∪ 冻结的只减影响白名单';
@@ -239,7 +240,10 @@ const RAW: readonly V1AudMutation[] = [
     edits: [swap(SETTLE, '      if (!isSealedInterval(e)) {', '      if ((e as unknown) === 0) {')],
     tests: [PEND_T, ACC_T],
     expectRed: [D_SETTLE, D_STEP, D_ACC],
-    mustKill: ['settle_one_failure_does_not_block_rest'],
+    mustKill: [
+      'settle_one_failure_does_not_block_rest',
+      'compaction_without_pending_source_keeps_pending',
+    ],
   },
   {
     id: 'settle_sealed_kept',
@@ -349,7 +353,35 @@ const RAW: readonly V1AudMutation[] = [
     ],
     tests: [PEND_T, ACC_T],
     expectRed: [D_SETTLE, D_STEP, D_ACC],
-    mustKill: ['settle_commit_side_halts', 'step_settle_commit_failure_halts'],
+    mustKill: [
+      'settle_commit_side_halts',
+      'step_settle_commit_failure_halts',
+      'ack_lost_before_clear',
+    ],
+  },
+  {
+    id: 'settle_read_failure_skipped',
+    clause:
+      'W0-32 第 4 条:结算首次读权威副本不是 ok(absent / deferred / invalid)= 完整性不明 → 映射 repo_* 中止本步,不是「没有待办」',
+    edits: [swap(SETTLE, '    out.halt = haltOfRead(all.kind);\n', '')],
+    tests: [PEND_T],
+    expectRed: [D_SETTLE, D_STEP],
+    mustKill: ['settle_read_failure_halts', 'step_settle_read_failure_then_ok_still_halts'],
+  },
+  {
+    id: 'settle_clear_on_sealed_unknown',
+    clause:
+      'W0-32 第 3 条:压缩后对账源不认这一行(sealed_unknown_event)≠ 已对账 → 保留待办,不删键(只有 sealed_interval / compacted 才清)',
+    edits: [
+      swap(
+        SETTLE,
+        '      if (!isSealedInterval(e)) {',
+        "      if (!isSealedInterval(e) && (e as { code?: unknown }).code !== 'sealed_unknown_event') {",
+      ),
+    ],
+    tests: [PEND_T],
+    expectRed: [D_COMPACT],
+    mustKill: ['compaction_without_pending_source_keeps_pending'],
   },
   {
     id: 'settle_hooked',
@@ -458,7 +490,10 @@ const RAW: readonly V1AudMutation[] = [
     ],
     tests: [PEND_T],
     expectRed: [D_RECON],
-    mustKill: ['reconcile_pending_derived_and_listed'],
+    mustKill: [
+      'reconcile_pending_derived_and_listed',
+      'compaction_absorbs_pending_then_settle_clears',
+    ],
   },
   {
     id: 'reconcile_pending_duplicates_window_entry',
@@ -493,416 +528,19 @@ const RAW: readonly V1AudMutation[] = [
 /** `expectRed` 恒含 `mustKill`(专属用例名在前、describe 前缀在后,见头注);这里统一并入,表里只写一次 */
 export const V1_AUD_MUTATIONS: readonly V1AudMutation[] = RAW.map((m) => ({
   ...m,
-  expectRed: [...new Set([...m.mustKill, ...m.expectRed])],
+  expectRed: [
+    ...new Set([
+      ...m.mustKill,
+      ...m.expectRed,
+      // 真实压缩用例与待办的创建 / 派生 / 结算全链路相连:改动这条链上任一处(它们都跑 PEND_T)都可能连带红它;精度由各条 mustKill 保证
+      ...(m.tests.includes(PEND_T) ? [D_COMPACT] : []),
+    ]),
+  ],
 }));
 
-/** 执行变异后由主代理回填(AUD 实装块不执行变异) */
-export const V1_AUD_RESULTS: readonly V1AudResult[] = [
-  {
-    id: 'schema_pending_required',
-    failed: 11,
-    skipped: 0,
-    killedBy: [
-      'schema:creation_audit_pending 只增不改 可选键:缺失合法(与本字段出现之前的记录逐字节相同);存在且与头部创建条目全等合法',
-      'settleCreationAudits settle_lands_then_clears:先落审计行(原 at、原键),再删键提交;提交 = 单文件 upsert、无钩子、无 deletes;内容 = 去掉待办的同一记录',
-      'settleCreationAudits settle_idempotent:再结算一次:没有待办 → 零审计调用、零提交;崩溃在「审计已落、清除前」重做:同键 → 仍恰好一行',
-      'settleCreationAudits settle_ignores_records_without_pending:没有待办的记录零动作',
-      'settleCreationAudits settle_one_failure_does_not_block_rest:一个候选落地失败只保留它的待办,其余照常结算',
-      'settleCreationAudits settle_sealed_is_reconciled:创建日已封存(sealed_interval)= 对账源已列入待办条目 → 视为已对账,清除',
-      'settleCreationAudits settle_commit_side_halts:读 / 提交返回 absent / deferred / invalid / cas_failed → halt(映射同创建提交);待办保留',
-      'settleCreationAudits settle_uses_fresh_read_not_snapshot:写回基于 store.read 的新鲜记录(列表之后记录变了:新状态不被快照覆盖);待办已被别处清除 → settled 且不提交;待办被换 → 保留',
-      'runPersonalStep ④a:待办结算 step_settle_clears_after_creation:创建 → 带待办提交,审计落地,同一步清除;稳态记录不带待办;审计恰好一行',
-      'runPersonalStep ④a:待办结算 step_settle_carries_over:审计端宕机 → 创建照常、待办保留;下一步(审计恢复)补写并清除,原 at;往轮遗留的失败记入 effectsFailed',
-      'runPersonalStep ④a:待办结算 step_settle_commit_failure_halts:清除提交失败(invalid)→ 本步 halted=repo_invalid;待办保留,下一步重试',
-    ],
-    restored: true,
-  },
-  {
-    id: 'schema_pending_not_strict',
-    failed: 1,
-    skipped: 0,
-    killedBy: [
-      'schema:creation_audit_pending 只增不改 strictObject 与字段校验:多余键 / 坏键 / 坏时间 / null 一律拒',
-    ],
-    restored: true,
-  },
-  {
-    id: 'schema_head_mismatch_accepted',
-    failed: 1,
-    skipped: 0,
-    killedBy: [
-      'schema:creation_audit_pending 只增不改 pending_head_mismatch_rejected:待办与窗口头部创建条目的 at / idem_key 任一不同 → 记录非法(不静默二选一)',
-    ],
-    restored: true,
-  },
-  {
-    id: 'new_record_pending_missing',
-    failed: 25,
-    skipped: 0,
-    killedBy: [
-      'creation_audit_pending_survives_truncation(AUD / W0-32;取代原第 3 条「截断前确认创建审计」) 三个故障点之后跨过截断边界:最终恰好一行、原 at、原键 after_ref_update_before_working_put',
-      'creation_audit_pending_survives_truncation(AUD / W0-32;取代原第 3 条「截断前确认创建审计」) 三个故障点之后跨过截断边界:最终恰好一行、原 at、原键 after_working_put',
-      'creation_audit_pending_survives_truncation(AUD / W0-32;取代原第 3 条「截断前确认创建审计」) 三个故障点之后跨过截断边界:最终恰好一行、原 at、原键 ack_lost_before_clear',
-      'schema:creation_audit_pending 只增不改 可选键:缺失合法(与本字段出现之前的记录逐字节相同);存在且与头部创建条目全等合法',
-      'schema:creation_audit_pending 只增不改 strictObject 与字段校验:多余键 / 坏键 / 坏时间 / null 一律拒',
-      'schema:creation_audit_pending 只增不改 newRecord:创建记录带待办 = 创建条目的 at 与 idem_key(同一次提交的同一个事实)',
-      'creationAuditItems:待办与窗口头部两个来源 items_pending_only:条目被挤出窗口后,待办是唯一来源(原 at、原键、from=none)',
-      'settleCreationAudits settle_lands_then_clears:先落审计行(原 at、原键),再删键提交;提交 = 单文件 upsert、无钩子、无 deletes;内容 = 去掉待办的同一记录',
-      'settleCreationAudits settle_idempotent:再结算一次:没有待办 → 零审计调用、零提交;崩溃在「审计已落、清除前」重做:同键 → 仍恰好一行',
-      'settleCreationAudits settle_deferred_keeps_pending:appendKeyed 返回 deferred = 行没落地 → 保留待办,不提交',
-      'settleCreationAudits settle_port_missing_keeps_pending:缺 appendKeyed → 保留待办,不回落无键 append',
-      'settleCreationAudits settle_one_failure_does_not_block_rest:一个候选落地失败只保留它的待办,其余照常结算',
-      'settleCreationAudits settle_sealed_is_reconciled:创建日已封存(sealed_interval)= 对账源已列入待办条目 → 视为已对账,清除',
-      'settleCreationAudits settle_lock_lost_propagates / settle_personal_lock_lost_propagates:两种丢锁原样上抛,不吞成 kept;零提交',
-      'settleCreationAudits settle_commit_side_halts:读 / 提交返回 absent / deferred / invalid / cas_failed → halt(映射同创建提交);待办保留',
-      'settleCreationAudits settle_uses_fresh_read_not_snapshot:写回基于 store.read 的新鲜记录(列表之后记录变了:新状态不被快照覆盖);待办已被别处清除 → settled 且不提交;待办被换 → 保留',
-      'settleCreationAudits settle_record_missing_keeps_pending:列表里有、新鲜读时已不在(missing)→ 保留待办(record_missing),不中止、不提交',
-      'settleCreationAudits recoverCreationAudits 仍可用:条目已被挤出窗口、待办仍在 → 以待办的 at 补(同一键空间)',
-      'runPersonalStep ④a:待办结算 step_settle_clears_after_creation:创建 → 带待办提交,审计落地,同一步清除;稳态记录不带待办;审计恰好一行',
-      'runPersonalStep ④a:待办结算 step_settle_carries_over:审计端宕机 → 创建照常、待办保留;下一步(审计恢复)补写并清除,原 at;往轮遗留的失败记入 effectsFailed',
-      'runPersonalStep ④a:待办结算 step_settle_commit_failure_halts:清除提交失败(invalid)→ 本步 halted=repo_invalid;待办保留,下一步重试',
-      'runPersonalStep ④a:待办结算 step_settle_lock_lost:往轮遗留待办的结算中 rsi 丢锁 → halted=lock_lost;个人锁丢失原样上抛',
-      'B1b 对账源:待办条目(窗口外)仍被派生与列入 reconcile_pending_derived_and_listed:条目被挤出窗口、待办未清:derivedThrough / entriesThrough / resolve 都含它(键、行与「条目在窗口内」时逐字节相同)',
-      'B1b 对账源:待办条目(窗口外)仍被派生与列入 reconcile_pending_no_duplicate:待办与窗口里同键条目同在 → 各只出一次(否则压缩判 audit_dup_key)',
-      'B1b 对账源:待办条目(窗口外)仍被派生与列入 reconcile_pending_respects_watermark:日期 > W 的待办条目不在 ≤ W 的集合里',
-    ],
-    restored: true,
-  },
-  {
-    id: 'new_record_pending_wrong_at',
-    failed: 31,
-    skipped: 0,
-    killedBy: [
-      'creation_audit_pending_survives_truncation(AUD / W0-32;取代原第 3 条「截断前确认创建审计」) 三个故障点之后跨过截断边界:最终恰好一行、原 at、原键 after_ref_update_before_working_put',
-      'creation_audit_pending_survives_truncation(AUD / W0-32;取代原第 3 条「截断前确认创建审计」) 三个故障点之后跨过截断边界:最终恰好一行、原 at、原键 after_working_put',
-      'creation_audit_pending_survives_truncation(AUD / W0-32;取代原第 3 条「截断前确认创建审计」) 三个故障点之后跨过截断边界:最终恰好一行、原 at、原键 ack_lost_before_clear',
-      'creation_requires_seal(第 4 条) 对照:同一世界装上 seal → 创建成功(上一条的拒绝正是因为缺 seal,不是别的原因)',
-      'schema:creation_audit_pending 只增不改 可选键:缺失合法(与本字段出现之前的记录逐字节相同);存在且与头部创建条目全等合法',
-      'schema:creation_audit_pending 只增不改 strictObject 与字段校验:多余键 / 坏键 / 坏时间 / null 一律拒',
-      'schema:creation_audit_pending 只增不改 pending_head_mismatch_rejected:待办与窗口头部创建条目的 at / idem_key 任一不同 → 记录非法(不静默二选一)',
-      'schema:creation_audit_pending 只增不改 newRecord:创建记录带待办 = 创建条目的 at 与 idem_key(同一次提交的同一个事实)',
-      'creationAuditItems:待办与窗口头部两个来源 items_pending_only:条目被挤出窗口后,待办是唯一来源(原 at、原键、from=none)',
-      'creationAuditItems:待办与窗口头部两个来源 items_head_only:待办已清除、条目仍在窗口头部 → 照旧派生(对账源仍可用)',
-      'creationAuditItems:待办与窗口头部两个来源 items_no_duplicate:待办与头部条目同在 → 只一项,行与「只有头部」逐字节相同',
-      'settleCreationAudits settle_lands_then_clears:先落审计行(原 at、原键),再删键提交;提交 = 单文件 upsert、无钩子、无 deletes;内容 = 去掉待办的同一记录',
-      'settleCreationAudits settle_idempotent:再结算一次:没有待办 → 零审计调用、零提交;崩溃在「审计已落、清除前」重做:同键 → 仍恰好一行',
-      'settleCreationAudits settle_ignores_records_without_pending:没有待办的记录零动作',
-      'settleCreationAudits settle_deferred_keeps_pending:appendKeyed 返回 deferred = 行没落地 → 保留待办,不提交',
-      'settleCreationAudits settle_port_missing_keeps_pending:缺 appendKeyed → 保留待办,不回落无键 append',
-      'settleCreationAudits settle_one_failure_does_not_block_rest:一个候选落地失败只保留它的待办,其余照常结算',
-      'settleCreationAudits settle_sealed_is_reconciled:创建日已封存(sealed_interval)= 对账源已列入待办条目 → 视为已对账,清除',
-      'settleCreationAudits settle_lock_lost_propagates / settle_personal_lock_lost_propagates:两种丢锁原样上抛,不吞成 kept;零提交',
-      'settleCreationAudits settle_commit_side_halts:读 / 提交返回 absent / deferred / invalid / cas_failed → halt(映射同创建提交);待办保留',
-      'settleCreationAudits settle_uses_fresh_read_not_snapshot:写回基于 store.read 的新鲜记录(列表之后记录变了:新状态不被快照覆盖);待办已被别处清除 → settled 且不提交;待办被换 → 保留',
-      'settleCreationAudits settle_record_missing_keeps_pending:列表里有、新鲜读时已不在(missing)→ 保留待办(record_missing),不中止、不提交',
-      'settleCreationAudits settle_skips_when_authoritative_unreadable:读权威副本不是 ok → skipped,零动作(不当成「没有待办」)',
-      'settleCreationAudits recoverCreationAudits 仍可用:条目已被挤出窗口、待办仍在 → 以待办的 at 补(同一键空间)',
-      'runPersonalStep ④a:待办结算 step_settle_clears_after_creation:创建 → 带待办提交,审计落地,同一步清除;稳态记录不带待办;审计恰好一行',
-      'runPersonalStep ④a:待办结算 step_settle_carries_over:审计端宕机 → 创建照常、待办保留;下一步(审计恢复)补写并清除,原 at;往轮遗留的失败记入 effectsFailed',
-      'runPersonalStep ④a:待办结算 step_settle_commit_failure_halts:清除提交失败(invalid)→ 本步 halted=repo_invalid;待办保留,下一步重试',
-      'runPersonalStep ④a:待办结算 step_settle_lock_lost:往轮遗留待办的结算中 rsi 丢锁 → halted=lock_lost;个人锁丢失原样上抛',
-      'B1b 对账源:待办条目(窗口外)仍被派生与列入 reconcile_pending_derived_and_listed:条目被挤出窗口、待办未清:derivedThrough / entriesThrough / resolve 都含它(键、行与「条目在窗口内」时逐字节相同)',
-      'B1b 对账源:待办条目(窗口外)仍被派生与列入 reconcile_pending_no_duplicate:待办与窗口里同键条目同在 → 各只出一次(否则压缩判 audit_dup_key)',
-      'B1b 对账源:待办条目(窗口外)仍被派生与列入 reconcile_pending_respects_watermark:日期 > W 的待办条目不在 ≤ W 的集合里',
-    ],
-    restored: true,
-  },
-  {
-    id: 'items_ignore_pending',
-    failed: 9,
-    skipped: 0,
-    killedBy: [
-      'creation_audit_pending_survives_truncation(AUD / W0-32;取代原第 3 条「截断前确认创建审计」) 先截断、后落审计:审计端恢复后结算 → 恰好一行、原 at、原键;待办清除;再结算无动作(不重复)',
-      'creation_audit_pending_survives_truncation(AUD / W0-32;取代原第 3 条「截断前确认创建审计」) 原「已知代价」消除:减影响事件(veto)在缩减入口(deferredKeyedEffects)上不再被截断挡住;结算得 deferred → 保留待办',
-      'creation_audit_pending_survives_truncation(AUD / W0-32;取代原第 3 条「截断前确认创建审计」) 三个故障点之后跨过截断边界:最终恰好一行、原 at、原键 after_ref_update_before_working_put',
-      'creation_audit_pending_survives_truncation(AUD / W0-32;取代原第 3 条「截断前确认创建审计」) 三个故障点之后跨过截断边界:最终恰好一行、原 at、原键 after_working_put',
-      'creationAuditItems:待办与窗口头部两个来源 items_pending_only:条目被挤出窗口后,待办是唯一来源(原 at、原键、from=none)',
-      'settleCreationAudits settle_lands_then_clears:先落审计行(原 at、原键),再删键提交;提交 = 单文件 upsert、无钩子、无 deletes;内容 = 去掉待办的同一记录',
-      'settleCreationAudits recoverCreationAudits 仍可用:条目已被挤出窗口、待办仍在 → 以待办的 at 补(同一键空间)',
-      'B1b 对账源:待办条目(窗口外)仍被派生与列入 reconcile_pending_derived_and_listed:条目被挤出窗口、待办未清:derivedThrough / entriesThrough / resolve 都含它(键、行与「条目在窗口内」时逐字节相同)',
-      'B1b 对账源:待办条目(窗口外)仍被派生与列入 reconcile_pending_respects_watermark:日期 > W 的待办条目不在 ≤ W 的集合里',
-    ],
-    restored: true,
-  },
-  {
-    id: 'items_pending_at_now',
-    failed: 10,
-    skipped: 0,
-    killedBy: [
-      'creation_audit_pending_survives_truncation(AUD / W0-32;取代原第 3 条「截断前确认创建审计」) 先截断、后落审计:审计端恢复后结算 → 恰好一行、原 at、原键;待办清除;再结算无动作(不重复)',
-      'creation_audit_pending_survives_truncation(AUD / W0-32;取代原第 3 条「截断前确认创建审计」) 三个故障点之后跨过截断边界:最终恰好一行、原 at、原键 after_ref_update_before_working_put',
-      'creation_audit_pending_survives_truncation(AUD / W0-32;取代原第 3 条「截断前确认创建审计」) 三个故障点之后跨过截断边界:最终恰好一行、原 at、原键 after_working_put',
-      'creation_audit_pending_survives_truncation(AUD / W0-32;取代原第 3 条「截断前确认创建审计」) 三个故障点之后跨过截断边界:最终恰好一行、原 at、原键 ack_lost_before_clear',
-      'creationAuditItems:待办与窗口头部两个来源 items_pending_only:条目被挤出窗口后,待办是唯一来源(原 at、原键、from=none)',
-      'creationAuditItems:待办与窗口头部两个来源 items_no_duplicate:待办与头部条目同在 → 只一项,行与「只有头部」逐字节相同',
-      'settleCreationAudits settle_lands_then_clears:先落审计行(原 at、原键),再删键提交;提交 = 单文件 upsert、无钩子、无 deletes;内容 = 去掉待办的同一记录',
-      'runPersonalStep ④a:待办结算 step_settle_carries_over:审计端宕机 → 创建照常、待办保留;下一步(审计恢复)补写并清除,原 at;往轮遗留的失败记入 effectsFailed',
-      'B1b 对账源:待办条目(窗口外)仍被派生与列入 reconcile_pending_derived_and_listed:条目被挤出窗口、待办未清:derivedThrough / entriesThrough / resolve 都含它(键、行与「条目在窗口内」时逐字节相同)',
-      'B1b 对账源:待办条目(窗口外)仍被派生与列入 reconcile_pending_respects_watermark:日期 > W 的待办条目不在 ≤ W 的集合里',
-    ],
-    restored: true,
-  },
-  {
-    id: 'items_head_fallback_dropped',
-    failed: 2,
-    skipped: 0,
-    killedBy: [
-      'creationAuditItems:待办与窗口头部两个来源 items_head_only:待办已清除、条目仍在窗口头部 → 照旧派生(对账源仍可用)',
-      'creationAuditItems:待办与窗口头部两个来源 items_no_duplicate:待办与头部条目同在 → 只一项,行与「只有头部」逐字节相同',
-    ],
-    restored: true,
-  },
-  {
-    id: 'transition_drops_pending',
-    failed: 7,
-    skipped: 0,
-    killedBy: [
-      'creation_audit_pending_survives_truncation(AUD / W0-32;取代原第 3 条「截断前确认创建审计」) 截断创建条目的转移不碰审计端:审计端宕机(任何调用都抛)照常提交;待办原样继承;审计端只见转移自身的审计行,不见创建行',
-      'creation_audit_pending_survives_truncation(AUD / W0-32;取代原第 3 条「截断前确认创建审计」) 先截断、后落审计:审计端恢复后结算 → 恰好一行、原 at、原键;待办清除;再结算无动作(不重复)',
-      'creation_audit_pending_survives_truncation(AUD / W0-32;取代原第 3 条「截断前确认创建审计」) 缺 appendKeyed 端口:截断照常提交(不回落无键 append);结算保留待办(port_missing),不中止',
-      'creation_audit_pending_survives_truncation(AUD / W0-32;取代原第 3 条「截断前确认创建审计」) 原「已知代价」消除:减影响事件(veto)在缩减入口(deferredKeyedEffects)上不再被截断挡住;结算得 deferred → 保留待办',
-      'creation_audit_pending_survives_truncation(AUD / W0-32;取代原第 3 条「截断前确认创建审计」) 对照:创建条目仍在窗口内(255 条 + 1)→ 转移不为创建行触审计端,待办仍在',
-      'creation_audit_pending_survives_truncation(AUD / W0-32;取代原第 3 条「截断前确认创建审计」) 三个故障点之后跨过截断边界:最终恰好一行、原 at、原键 after_ref_update_before_working_put',
-      'creation_audit_pending_survives_truncation(AUD / W0-32;取代原第 3 条「截断前确认创建审计」) 三个故障点之后跨过截断边界:最终恰好一行、原 at、原键 after_working_put',
-    ],
-    restored: true,
-  },
-  {
-    id: 'truncation_requires_audit_port',
-    failed: 1,
-    skipped: 0,
-    killedBy: [
-      'creation_audit_pending_survives_truncation(AUD / W0-32;取代原第 3 条「截断前确认创建审计」) 缺 appendKeyed 端口:截断照常提交(不回落无键 append);结算保留待办(port_missing),不中止',
-    ],
-    restored: true,
-  },
-  {
-    id: 'truncation_touches_audit_port',
-    failed: 4,
-    skipped: 0,
-    killedBy: [
-      'creation_audit_pending_survives_truncation(AUD / W0-32;取代原第 3 条「截断前确认创建审计」) 截断创建条目的转移不碰审计端:审计端宕机(任何调用都抛)照常提交;待办原样继承;审计端只见转移自身的审计行,不见创建行',
-      'creation_audit_pending_survives_truncation(AUD / W0-32;取代原第 3 条「截断前确认创建审计」) 先截断、后落审计:审计端恢复后结算 → 恰好一行、原 at、原键;待办清除;再结算无动作(不重复)',
-      'creation_audit_pending_survives_truncation(AUD / W0-32;取代原第 3 条「截断前确认创建审计」) 三个故障点之后跨过截断边界:最终恰好一行、原 at、原键 after_ref_update_before_working_put',
-      'creation_audit_pending_survives_truncation(AUD / W0-32;取代原第 3 条「截断前确认创建审计」) 三个故障点之后跨过截断边界:最终恰好一行、原 at、原键 after_working_put',
-    ],
-    restored: true,
-  },
-  {
-    id: 'settle_clear_on_deferred',
-    failed: 2,
-    skipped: 0,
-    killedBy: [
-      'creation_audit_pending_survives_truncation(AUD / W0-32;取代原第 3 条「截断前确认创建审计」) 原「已知代价」消除:减影响事件(veto)在缩减入口(deferredKeyedEffects)上不再被截断挡住;结算得 deferred → 保留待办',
-      'settleCreationAudits settle_deferred_keeps_pending:appendKeyed 返回 deferred = 行没落地 → 保留待办,不提交',
-    ],
-    restored: true,
-  },
-  {
-    id: 'settle_clear_on_audit_error',
-    failed: 4,
-    skipped: 0,
-    killedBy: [
-      'creation_audit_pending_survives_truncation(AUD / W0-32;取代原第 3 条「截断前确认创建审计」) 三个故障点之后跨过截断边界:最终恰好一行、原 at、原键 after_ref_update_before_working_put',
-      'creation_audit_pending_survives_truncation(AUD / W0-32;取代原第 3 条「截断前确认创建审计」) 三个故障点之后跨过截断边界:最终恰好一行、原 at、原键 after_working_put',
-      'settleCreationAudits settle_one_failure_does_not_block_rest:一个候选落地失败只保留它的待办,其余照常结算',
-      'runPersonalStep ④a:待办结算 step_settle_carries_over:审计端宕机 → 创建照常、待办保留;下一步(审计恢复)补写并清除,原 at;往轮遗留的失败记入 effectsFailed',
-    ],
-    restored: true,
-  },
-  {
-    id: 'settle_sealed_kept',
-    failed: 1,
-    skipped: 0,
-    killedBy: [
-      'settleCreationAudits settle_sealed_is_reconciled:创建日已封存(sealed_interval)= 对账源已列入待办条目 → 视为已对账,清除',
-    ],
-    restored: true,
-  },
-  {
-    id: 'settle_port_check_removed',
-    failed: 1,
-    skipped: 0,
-    killedBy: [
-      'settleCreationAudits settle_port_missing_keeps_pending:缺 appendKeyed → 保留待办,不回落无键 append',
-    ],
-    restored: true,
-  },
-  {
-    id: 'settle_one_failure_blocks_rest',
-    failed: 1,
-    skipped: 0,
-    killedBy: [
-      'settleCreationAudits settle_one_failure_does_not_block_rest:一个候选落地失败只保留它的待办,其余照常结算',
-    ],
-    restored: true,
-  },
-  {
-    id: 'settle_lock_lost_swallowed',
-    failed: 2,
-    skipped: 0,
-    killedBy: [
-      'settleCreationAudits settle_lock_lost_propagates / settle_personal_lock_lost_propagates:两种丢锁原样上抛,不吞成 kept;零提交',
-      'runPersonalStep ④a:待办结算 step_settle_lock_lost:往轮遗留待办的结算中 rsi 丢锁 → halted=lock_lost;个人锁丢失原样上抛',
-    ],
-    restored: true,
-  },
-  {
-    id: 'settle_personal_lock_lost_swallowed',
-    failed: 2,
-    skipped: 0,
-    killedBy: [
-      'settleCreationAudits settle_lock_lost_propagates / settle_personal_lock_lost_propagates:两种丢锁原样上抛,不吞成 kept;零提交',
-      'runPersonalStep ④a:待办结算 step_settle_lock_lost:往轮遗留待办的结算中 rsi 丢锁 → halted=lock_lost;个人锁丢失原样上抛',
-    ],
-    restored: true,
-  },
-  {
-    id: 'settle_stale_snapshot_write',
-    failed: 3,
-    skipped: 0,
-    killedBy: [
-      'settleCreationAudits settle_commit_side_halts:读 / 提交返回 absent / deferred / invalid / cas_failed → halt(映射同创建提交);待办保留',
-      'settleCreationAudits settle_uses_fresh_read_not_snapshot:写回基于 store.read 的新鲜记录(列表之后记录变了:新状态不被快照覆盖);待办已被别处清除 → settled 且不提交;待办被换 → 保留',
-      'settleCreationAudits settle_record_missing_keeps_pending:列表里有、新鲜读时已不在(missing)→ 保留待办(record_missing),不中止、不提交',
-    ],
-    restored: true,
-  },
-  {
-    id: 'settle_pending_changed_ignored',
-    failed: 1,
-    skipped: 0,
-    killedBy: [
-      'settleCreationAudits settle_uses_fresh_read_not_snapshot:写回基于 store.read 的新鲜记录(列表之后记录变了:新状态不被快照覆盖);待办已被别处清除 → settled 且不提交;待办被换 → 保留',
-    ],
-    restored: true,
-  },
-  {
-    id: 'settle_missing_record_halts',
-    failed: 1,
-    skipped: 0,
-    killedBy: [
-      'settleCreationAudits settle_record_missing_keeps_pending:列表里有、新鲜读时已不在(missing)→ 保留待办(record_missing),不中止、不提交',
-    ],
-    restored: true,
-  },
-  {
-    id: 'settle_commit_failure_ignored',
-    failed: 2,
-    skipped: 0,
-    killedBy: [
-      'settleCreationAudits settle_commit_side_halts:读 / 提交返回 absent / deferred / invalid / cas_failed → halt(映射同创建提交);待办保留',
-      'runPersonalStep ④a:待办结算 step_settle_commit_failure_halts:清除提交失败(invalid)→ 本步 halted=repo_invalid;待办保留,下一步重试',
-    ],
-    restored: true,
-  },
-  {
-    id: 'settle_hooked',
-    failed: 3,
-    skipped: 0,
-    killedBy: [
-      'settleCreationAudits settle_lands_then_clears:先落审计行(原 at、原键),再删键提交;提交 = 单文件 upsert、无钩子、无 deletes;内容 = 去掉待办的同一记录',
-      '同名扫描与写出口覆盖扫描(防漏登记) src/rsi/** 的增影响写出口 ⊆ 登记汇点 ∪ 冻结的只减影响白名单;登记汇点的出口确实都在(不是空扫)',
-      '④ 权威写出口反查:调用者 ⊆ 登记汇点 ∪ 精确白名单(不看钩子、不看拼写) 待办结算写者的形状:顶层具名函数、唯一一处 d.store.commit、只 upsert 一个记录文件、无 deletes / 无钩子;正反对照',
-    ],
-    restored: true,
-  },
-  {
-    id: 'settle_writes_null',
-    failed: 14,
-    skipped: 0,
-    killedBy: [
-      'creation_audit_pending_survives_truncation(AUD / W0-32;取代原第 3 条「截断前确认创建审计」) 先截断、后落审计:审计端恢复后结算 → 恰好一行、原 at、原键;待办清除;再结算无动作(不重复)',
-      'creation_audit_pending_survives_truncation(AUD / W0-32;取代原第 3 条「截断前确认创建审计」) 三个故障点之后跨过截断边界:最终恰好一行、原 at、原键 after_ref_update_before_working_put',
-      'creation_audit_pending_survives_truncation(AUD / W0-32;取代原第 3 条「截断前确认创建审计」) 三个故障点之后跨过截断边界:最终恰好一行、原 at、原键 after_working_put',
-      'creation_audit_pending_survives_truncation(AUD / W0-32;取代原第 3 条「截断前确认创建审计」) 三个故障点之后跨过截断边界:最终恰好一行、原 at、原键 ack_lost_before_clear',
-      'creation_requires_seal(第 4 条) 对照:同一世界装上 seal → 创建成功(上一条的拒绝正是因为缺 seal,不是别的原因)',
-      'settleCreationAudits settle_lands_then_clears:先落审计行(原 at、原键),再删键提交;提交 = 单文件 upsert、无钩子、无 deletes;内容 = 去掉待办的同一记录',
-      'settleCreationAudits settle_idempotent:再结算一次:没有待办 → 零审计调用、零提交;崩溃在「审计已落、清除前」重做:同键 → 仍恰好一行',
-      'settleCreationAudits settle_one_failure_does_not_block_rest:一个候选落地失败只保留它的待办,其余照常结算',
-      'settleCreationAudits settle_sealed_is_reconciled:创建日已封存(sealed_interval)= 对账源已列入待办条目 → 视为已对账,清除',
-      'settleCreationAudits settle_commit_side_halts:读 / 提交返回 absent / deferred / invalid / cas_failed → halt(映射同创建提交);待办保留',
-      'settleCreationAudits settle_uses_fresh_read_not_snapshot:写回基于 store.read 的新鲜记录(列表之后记录变了:新状态不被快照覆盖);待办已被别处清除 → settled 且不提交;待办被换 → 保留',
-      'runPersonalStep ④a:待办结算 step_settle_clears_after_creation:创建 → 带待办提交,审计落地,同一步清除;稳态记录不带待办;审计恰好一行',
-      'runPersonalStep ④a:待办结算 step_settle_carries_over:审计端宕机 → 创建照常、待办保留;下一步(审计恢复)补写并清除,原 at;往轮遗留的失败记入 effectsFailed',
-      'runPersonalStep ④a:待办结算 step_settle_commit_failure_halts:清除提交失败(invalid)→ 本步 halted=repo_invalid;待办保留,下一步重试',
-    ],
-    restored: true,
-  },
-  {
-    id: 'step_settle_not_called',
-    failed: 4,
-    skipped: 0,
-    killedBy: [
-      'runPersonalStep ④a:待办结算 step_settle_clears_after_creation:创建 → 带待办提交,审计落地,同一步清除;稳态记录不带待办;审计恰好一行',
-      'runPersonalStep ④a:待办结算 step_settle_carries_over:审计端宕机 → 创建照常、待办保留;下一步(审计恢复)补写并清除,原 at;往轮遗留的失败记入 effectsFailed',
-      'runPersonalStep ④a:待办结算 step_settle_commit_failure_halts:清除提交失败(invalid)→ 本步 halted=repo_invalid;待办保留,下一步重试',
-      'runPersonalStep ④a:待办结算 step_settle_lock_lost:往轮遗留待办的结算中 rsi 丢锁 → halted=lock_lost;个人锁丢失原样上抛',
-    ],
-    restored: true,
-  },
-  {
-    id: 'step_settle_halt_ignored',
-    failed: 1,
-    skipped: 0,
-    killedBy: [
-      'runPersonalStep ④a:待办结算 step_settle_commit_failure_halts:清除提交失败(invalid)→ 本步 halted=repo_invalid;待办保留,下一步重试',
-    ],
-    restored: true,
-  },
-  {
-    id: 'step_settle_lock_lost_swallowed',
-    failed: 1,
-    skipped: 0,
-    killedBy: [
-      'runPersonalStep ④a:待办结算 step_settle_lock_lost:往轮遗留待办的结算中 rsi 丢锁 → halted=lock_lost;个人锁丢失原样上抛',
-    ],
-    restored: true,
-  },
-  {
-    id: 'step_settle_kept_not_reported',
-    failed: 1,
-    skipped: 0,
-    killedBy: [
-      'runPersonalStep ④a:待办结算 step_settle_carries_over:审计端宕机 → 创建照常、待办保留;下一步(审计恢复)补写并清除,原 at;往轮遗留的失败记入 effectsFailed',
-    ],
-    restored: true,
-  },
-  {
-    id: 'reconcile_entries_ignore_pending',
-    failed: 2,
-    skipped: 0,
-    killedBy: [
-      'B1b 对账源:待办条目(窗口外)仍被派生与列入 reconcile_pending_derived_and_listed:条目被挤出窗口、待办未清:derivedThrough / entriesThrough / resolve 都含它(键、行与「条目在窗口内」时逐字节相同)',
-      'B1b 对账源:待办条目(窗口外)仍被派生与列入 reconcile_pending_respects_watermark:日期 > W 的待办条目不在 ≤ W 的集合里',
-    ],
-    restored: true,
-  },
-  {
-    id: 'reconcile_derived_ignore_pending',
-    failed: 1,
-    skipped: 0,
-    killedBy: [
-      'B1b 对账源:待办条目(窗口外)仍被派生与列入 reconcile_pending_derived_and_listed:条目被挤出窗口、待办未清:derivedThrough / entriesThrough / resolve 都含它(键、行与「条目在窗口内」时逐字节相同)',
-    ],
-    restored: true,
-  },
-  {
-    id: 'reconcile_pending_duplicates_window_entry',
-    failed: 1,
-    skipped: 0,
-    killedBy: [
-      'B1b 对账源:待办条目(窗口外)仍被派生与列入 reconcile_pending_no_duplicate:待办与窗口里同键条目同在 → 各只出一次(否则压缩判 audit_dup_key)',
-    ],
-    restored: true,
-  },
-  {
-    id: 'reconcile_pending_ignores_watermark',
-    failed: 1,
-    skipped: 0,
-    killedBy: [
-      'B1b 对账源:待办条目(窗口外)仍被派生与列入 reconcile_pending_respects_watermark:日期 > W 的待办条目不在 ≤ W 的集合里',
-    ],
-    restored: true,
-  },
-];
+/**
+ * 执行变异后由主代理回填。
+ * 验收评审(7b1e3c5)三条修复后变异表由 32 条增为 34 条(+ `settle_read_failure_skipped` / `settle_clear_on_sealed_unknown`;`settle_commit_failure_ignored`、
+ * `reconcile_derived_ignore_pending`、`settle_clear_on_audit_error` 的 mustKill 增项),且既有用例改名 / 新增,旧的 32/32 结果(见 git 7b1e3c5)作废,待 aud4-mut 实跑后整张回填。
+ */
+export const V1_AUD_RESULTS: readonly V1AudResult[] = [];
