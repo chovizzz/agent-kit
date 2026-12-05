@@ -383,7 +383,13 @@ describe('CAS 与清理前的再核', () => {
     const w = await makeWorld('pg-phys-');
     const { c2 } = await seedHistory(w);
     const oldBlob = git(w, ['rev-parse', `${c2}:rules/${X}.md`]);
-    const port = realPort(w);
+    let finalized = 0;
+    const port = realPort(w, undefined, {
+      finalize: async () => {
+        finalized += 1;
+        return 'done';
+      },
+    });
     const v = await drive(port, null, [BAD_RUN], 'verified');
     expect(v.rec?.state).toBe('verified');
     expect(objectExists(w, oldBlob)).toBe(false);
@@ -392,9 +398,27 @@ describe('CAS 与清理前的再核', () => {
     const r = await step(port, v.rec);
     expect(r.kind).toBe('edge');
     if (r.kind === 'edge') expect(r.next.state).toBe('rewritten');
+    expect(finalized).toBe(0); // 入口复核就已拦下:finalize(删工作副本)一次都不得被调用
     const fin = await drive(port, (r as { next: never }).next);
     expect(fin.rec?.state).toBe('cleaned');
     expect(objectExists(w, oldBlob)).toBe(false);
+  });
+});
+
+describe('冻结路径是目录', () => {
+  it('frozen_path_is_dir_unclassifiable:冻结路径 rules/<id>.md 在某个提交里是目录(其下有文件)→ history_unclassifiable,不删子树、不宣告完成', async () => {
+    const w = await makeWorld('pg-dir-');
+    await seedHistory(w);
+    // 新候选 Z(来源 run-bad):它的目标路径只以「目录」形态出现
+    const Z = 'ra_f6f6f6f6f6f6';
+    await commitFiles(w, [
+      { path: `lifecycle/${Z}.json`, content: recordJson(Z, BAD_RUN, 'f'.repeat(64)) },
+      { path: `rules/${Z}.md/child.txt`, content: 'nested\n' },
+    ]);
+    const before = refsOf(w);
+    const out = await drive(realPort(w), null);
+    expect(out.stay?.code).toBe('history_unclassifiable');
+    expect(refsOf(w)).toBe(before);
   });
 });
 

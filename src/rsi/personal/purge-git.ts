@@ -289,6 +289,24 @@ export function frozenUnion(a: PurgeFrozenSet, b: PurgeFrozenSet): PurgeFrozenSe
   };
 }
 
+/** 冻结集是否在上限之内(并集构造回边时复核;超限 = `frozen_set_too_large`,不截断) */
+export function frozenWithinMax(f: PurgeFrozenSet): boolean {
+  return (
+    f.ids.length <= RSI_PURGE_FROZEN_MAX.ids &&
+    f.paths.length <= RSI_PURGE_FROZEN_MAX.paths &&
+    f.oids.length <= RSI_PURGE_FROZEN_MAX.oids &&
+    f.shas.length <= RSI_PURGE_FROZEN_MAX.shas
+  );
+}
+
+/** `path` 的某个上级目录名恰是冻结路径(冻结路径在某个提交里是目录):按叶子精确匹配无法安全删除,调用方 fail-closed */
+function underFrozenPath(path: string, drop: ReadonlySet<string>): boolean {
+  for (let i = path.indexOf('/'); i >= 0; i = path.indexOf('/', i + 1)) {
+    if (drop.has(path.slice(0, i))) return true;
+  }
+  return false;
+}
+
 // ---------------------------------------------------------------------------
 // R3:确定性重建(只写悬空对象)
 // ---------------------------------------------------------------------------
@@ -393,7 +411,12 @@ export function rebuild(git: ClosedGit, oldHead: string, f: PurgeFrozenSet): Rew
   for (const oid of chain) {
     const rc = readCommit(git, oid);
     const root: DirNode = { leaves: new Map(), dirs: new Map() };
-    for (const e of treeEntries(git, oid)) if (!drop.has(e.path)) insertEntry(root, e);
+    for (const e of treeEntries(git, oid)) {
+      if (drop.has(e.path)) continue;
+      // 冻结路径在这个提交里是目录(其下有文件):契约只授权删除候选文件,不授权删子树 → fail-closed
+      if (underFrozenPath(e.path, drop)) throw new PurgeHistoryError('history_unclassifiable', 'frozen_path_is_dir');
+      insertEntry(root, e);
+    }
     const tree = writeNode(git, root);
     const parents = rc.parents.map((p) => {
       const np = map.get(p);
@@ -538,7 +561,9 @@ export function checkCriteria(
   }
   const drop = new Set(f.paths);
   for (const set of s.pathsByCommit.values()) {
-    for (const p of set) if (drop.has(p)) return { kind: 'reintroduced', why: 'path' };
+    for (const p of set) {
+      if (drop.has(p) || underFrozenPath(p, drop)) return { kind: 'reintroduced', why: 'path' };
+    }
   }
   const objs = gitMust(git, 'rev-list', ['rev-list', '--objects', '--stdin'], {
     input: `${snap.roots.join('\n')}\n`,

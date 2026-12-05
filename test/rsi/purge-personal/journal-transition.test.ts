@@ -40,7 +40,6 @@ describe('parser:单份文档的静态有效性', () => {
     for (const r of [frozen(), reduced(), planned(), rewritten(), verified(), cleaned(), absent()]) {
       expect(ok(journal(r)), r.state).toBe(true);
     }
-    expect(ok(journal(undefined, 'personal_rewritten'))).toBe(true); // 阶段本身对旧形态合法(判据归 transition writer)
   });
 
   it('journal_target_tip_without_state_rejected:target_tip 与相位不一致一律不合规', () => {
@@ -65,6 +64,15 @@ describe('parser:单份文档的静态有效性', () => {
     expect(ok(journal(frozen({ frozen: { ...F1, ids: many } })))).toBe(false);
     for (const bad of ['/abs', '../x', 'a//b', 'a\\b', '']) {
       expect(ok(journal(frozen({ frozen: { ...F1, paths: [bad] } }))), bad).toBe(false);
+    }
+  });
+
+  it('personal_rewritten_requires_settled_personal:本版新增的阶段,parser 也要求 personal 为 cleaned | absent(续做读端不得绕过转换写端)', () => {
+    expect(ok(journal(cleaned(), 'personal_rewritten'))).toBe(true);
+    expect(ok(journal(absent(), 'personal_rewritten'))).toBe(true);
+    expect(ok(journal(undefined, 'personal_rewritten'))).toBe(false);
+    for (const r of [frozen(), reduced(), planned(), rewritten(), verified()]) {
+      expect(ok(journal(r, 'personal_rewritten')), r.state).toBe(false);
     }
   });
 

@@ -42,6 +42,7 @@ import {
   discover,
   frozenCovers,
   frozenUnion,
+  frozenWithinMax,
   PersonalGitError,
   PurgeHistoryError,
   rebuild,
@@ -255,18 +256,22 @@ async function edge(
   }
 
   // E1 的回边记录:并集取新值,`plan_gen + 1`,`old_head = 当前 HEAD`,整体回 R2
-  const replan = (from: Active, newer: PurgeFrozenSet): PersonalAdvance => ({
-    kind: 'edge',
-    next: {
-      state: 'frozen',
-      op_id: from.op_id,
-      plan_gen: from.plan_gen + 1,
-      taint_runs_sha256: taintHash,
-      frozen: frozenUnion(from.frozen, newer),
-      old_head: head,
-      target_tip: null,
-    },
-  });
+  const replan = (from: Active, newer: PurgeFrozenSet): PersonalAdvance => {
+    const union = frozenUnion(from.frozen, newer);
+    if (!frozenWithinMax(union)) return stay('frozen_set_too_large'); // 并集可能比任何一代都大:不截断
+    return {
+      kind: 'edge',
+      next: {
+        state: 'frozen',
+        op_id: from.op_id,
+        plan_gen: from.plan_gen + 1,
+        taint_runs_sha256: taintHash,
+        frozen: union,
+        old_head: head,
+        target_tip: null,
+      },
+    };
+  };
 
   if (rec.state === 'reduced') {
     // ---- reduced → planned_rewrite(R3:重新发现 → 确定性重建)----
@@ -409,15 +414,25 @@ async function verifiedStep(
   git: ClosedGit,
   head: string,
 ): Promise<PersonalAdvance> {
-  const sameAsVerified = (): boolean => {
-    const cur = snapshotRecord(takeSnapshot(git));
+  // 同一份捕获的快照:摘要与 `verified` 逐项比较、判据 a–e 都针对它,最后再取一次确认未变(跨快照拼不出 `cleaned` 证明)
+  const verifiedOk = (): boolean => {
+    const s1 = takeSnapshot(git);
+    const cur = snapshotRecord(s1);
     const v = rec.verified;
-    return (
-      cur.tip === v.tip &&
-      cur.refs_sha256 === v.refs_sha256 &&
-      cur.reflog_sha256 === v.reflog_sha256 &&
-      cur.roots_sha256 === v.roots_sha256
-    );
+    if (
+      cur.tip !== v.tip ||
+      cur.refs_sha256 !== v.refs_sha256 ||
+      cur.reflog_sha256 !== v.reflog_sha256 ||
+      cur.roots_sha256 !== v.roots_sha256
+    ) {
+      return false;
+    }
+    const c = checkCriteria(git, s1, rec.frozen, a.taintRuns);
+    if (c.kind !== 'ok') return false;
+    if (stillPresent(git, rec.frozen.oids, new Set(c.shared.map((x) => x.oid))).length > 0) {
+      return false;
+    }
+    return snapshotsEqual(s1, takeSnapshot(git));
   };
   // 旧证明失效:回 `rewritten`(同一 plan_gen / target_tip),重做 R5 + R6(`verified` 字段不得带入 rewritten 形状)
   const back: PersonalAdvance = {
@@ -435,15 +450,10 @@ async function verifiedStep(
   if (head !== rec.target_tip && !isAncestor(git, rec.target_tip, head)) {
     return stay('diverged_after_rewrite');
   }
-  // 完成门槛:摘要不变之外还要复核判据 a–e(旧 blob 可能在不改任何引用的情况下被写回成悬空对象)——失败走同一代 `verified → rewritten`
-  const physicallyClean = (): boolean => {
-    const c = checkCriteria(git, takeSnapshot(git), rec.frozen, a.taintRuns);
-    if (c.kind !== 'ok') return false;
-    return stillPresent(git, rec.frozen.oids, new Set(c.shared.map((x) => x.oid))).length === 0;
-  };
-  if (!sameAsVerified() || !physicallyClean()) return back;
+  // 完成门槛:判据 a–e 与摘要同一份快照复核——失败走同一代 `verified → rewritten`(旧 blob 可能在不改任何引用的情况下被写回成悬空对象)
+  if (!verifiedOk()) return back;
   const r = await d.cleanup.finalize(rec.frozen.ids, a.held);
   if (r === 'pending') return stay('rollback_pending');
-  if (!sameAsVerified() || !physicallyClean()) return back;
+  if (!verifiedOk()) return back;
   return { kind: 'edge', next: { ...rec, state: 'cleaned' } };
 }

@@ -155,6 +155,8 @@ export const V1_D3A_MUTATIONS: readonly V1D3AMutation[] = [
       'human_needed_stay_background_throws_purge_incomplete_safety',
       'transient_stay_does_not_throw_or_trip_breaker',
       D_STAY,
+      D_PROBE,
+      D_CHAIN,
     ],
     mustKill: [
       'human_needed_stay_background_throws_purge_incomplete_safety',
@@ -232,7 +234,7 @@ export const V1_D3A_MUTATIONS: readonly V1D3AMutation[] = [
     id: 'f_paths_kept',
     clause: 'R3 / 判据 a–b:重建的树去掉 F 的全部路径',
     edits: [
-      swap(PG, 'if (!drop.has(e.path)) insertEntry(root, e);', 'insertEntry(root, e);'),
+      swap(PG, 'if (drop.has(e.path)) continue;', ''),
     ],
     tests: [RG],
     expectRed: ['完整驱动 → cleaned', D_MAIN, D_E1, D_E2, 'unknown_provenance'],
@@ -283,7 +285,11 @@ export const V1_D3A_MUTATIONS: readonly V1D3AMutation[] = [
     id: 'criteria_path_dropped',
     clause: '判据 b:F 路径在任何提交的树里无条目',
     edits: [
-      swap(PG, "if (drop.has(p)) return { kind: 'reintroduced', why: 'path' };", ''),
+      swap(
+        PG,
+        "if (drop.has(p) || underFrozenPath(p, drop)) return { kind: 'reintroduced', why: 'path' };",
+        '',
+      ),
     ],
     tests: [CG],
     expectRed: ['改写之后 F 路径 / F 的 id 出现在提交消息里', D_CRIT],
@@ -405,8 +411,8 @@ export const V1_D3A_MUTATIONS: readonly V1D3AMutation[] = [
     edits: [
       swap(
         PP,
-        'if (!sameAsVerified() || !physicallyClean()) return back;\n  const r = await d.cleanup.finalize',
-        'if (!sameAsVerified()) return back;\n  const r = await d.cleanup.finalize',
+        'if (!verifiedOk()) return back;\n  const r = await d.cleanup.finalize',
+        'if (false) return back;\n  const r = await d.cleanup.finalize',
       ),
     ],
     tests: [RG],
@@ -435,8 +441,8 @@ export const V1_D3A_MUTATIONS: readonly V1D3AMutation[] = [
     edits: [
       swap(
         PP,
-        "if (!sameAsVerified() || !physicallyClean()) return back;\n  return { kind: 'edge', next: { ...rec, state: 'cleaned' } };",
-        "if (!sameAsVerified()) return back;\n  return { kind: 'edge', next: { ...rec, state: 'cleaned' } };",
+        "if (!verifiedOk()) return back;\n  return { kind: 'edge', next: { ...rec, state: 'cleaned' } };",
+        "if (false) return back;\n  return { kind: 'edge', next: { ...rec, state: 'cleaned' } };",
       ),
     ],
     tests: [RG],
@@ -458,6 +464,46 @@ export const V1_D3A_MUTATIONS: readonly V1D3AMutation[] = [
     tests: [RG],
     expectRed: ['record_blob_at_other_lifecycle_path_unclassifiable', 'CAS 与清理前的再核'],
     mustKill: ['record_blob_at_other_lifecycle_path_unclassifiable'],
+  },
+  {
+    id: 'recheck_personal_only',
+    clause: 'recheck 比较整份 journal(阶段 / keys / taint 目标 / personal),不只比 personal(recheck_compares_whole_journal)',
+    edits: [
+      swap(
+        PE,
+        'canonicalJson(cur.journal) === canonicalJson(at)',
+        'canonicalJson(cur.journal.personal ?? null) === canonicalJson(at.personal ?? null)',
+      ),
+    ],
+    tests: [ET],
+    expectRed: ['recheck_compares_whole_journal', 'recheck 比较整份 journal'],
+    mustKill: ['recheck_compares_whole_journal'],
+  },
+  {
+    id: 'personal_rewritten_parser_dropped',
+    clause: 'personal_rewritten 阶段的 personal 必须 settled(parser 读端也要求)',
+    edits: [swap(CT, "j.phase === 'personal_rewritten' &&", "j.phase === 'never' &&")],
+    tests: [JT],
+    expectRed: ['personal_rewritten_requires_settled_personal', 'parser:单份文档的静态有效性'],
+    mustKill: ['personal_rewritten_requires_settled_personal'],
+  },
+  {
+    id: 'frozen_dir_path_deleted',
+    clause: '冻结路径在某提交里是目录 → history_unclassifiable(不删子树)',
+    edits: [
+      swap(PG, 'if (underFrozenPath(e.path, drop)) throw new PurgeHistoryError(', 'if (false) throw new PurgeHistoryError('),
+    ],
+    tests: [RG],
+    expectRed: ['frozen_path_is_dir_unclassifiable', '冻结路径是目录'],
+    mustKill: ['frozen_path_is_dir_unclassifiable'],
+  },
+  {
+    id: 'frozen_union_unbounded',
+    clause: '并集回边的冻结集上限复核(frozen_union_overflow_detected)',
+    edits: [swap(PG, 'f.ids.length <= RSI_PURGE_FROZEN_MAX.ids &&', 'true &&')],
+    tests: [CG],
+    expectRed: ['frozen_union_overflow_detected', '冻结集上限'],
+    mustKill: ['frozen_union_overflow_detected'],
   },
   // ---- commitPersonalRewrite(W0-33 第 2 条) ----
   {

@@ -791,6 +791,13 @@ export const RsiPurgeJournalSchema = z.preprocess(
       if (j.personal !== undefined && j.phase === 'planned') {
         ctx.addIssue({ code: 'custom', path: ['personal'], message: 'planned 阶段不得带 personal' });
       }
+      // `personal_rewritten` 是本版新增的阶段:进入它的前提就是 personal 已 settled(cleaned | absent),parser 也要求(续做读端不得绕过转换写端)
+      if (
+        j.phase === 'personal_rewritten' &&
+        (j.personal === undefined || (j.personal.state !== 'cleaned' && j.personal.state !== 'absent'))
+      ) {
+        ctx.addIssue({ code: 'custom', path: ['personal'], message: 'personal_rewritten 阶段的 personal 必须是 cleaned | absent' });
+      }
       // `done` 之后不再有续做入口:带着未完成的 personal 落 `done` 会让改写被静默跳过(旧版合法的 `done` 没有 personal)
       if (
         j.phase === 'done' &&

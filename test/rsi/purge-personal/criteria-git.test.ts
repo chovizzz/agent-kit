@@ -8,6 +8,7 @@ import {
   PurgeHistoryError,
   checkCriteria,
   discover,
+  frozenWithinMax,
   snapshotsEqual,
   stillPresent,
   takeSnapshot,
@@ -114,3 +115,16 @@ describe('路径无法无损重建', () => {
     }
   });
 });
+
+describe('冻结集上限(并集构造回边时复核)', () => {
+  it('frozen_union_overflow_detected:并集任一维度超上限 → frozenWithinMax 为假(不截断);恰在上限 → 真', () => {
+    const ids = (n: number): string[] => Array.from({ length: n }, (_, i) => `ra_${i.toString(16).padStart(12, '0')}`);
+    const f = { ids: ids(1000), paths: [], oids: [], shas: [] };
+    expect(frozenWithinMax(f)).toBe(true);
+    expect(frozenWithinMax({ ...f, ids: ids(1001) })).toBe(false);
+    expect(frozenWithinMax({ ...f, paths: Array.from({ length: 8001 }, (_, i) => `p${i}`) })).toBe(false);
+    expect(frozenWithinMax({ ...f, oids: Array.from({ length: 20001 }, (_, i) => i.toString(16).padStart(40, '0')) })).toBe(false);
+    expect(frozenWithinMax({ ...f, shas: Array.from({ length: 4001 }, (_, i) => i.toString(16).padStart(64, '0')) })).toBe(false);
+  });
+});
+

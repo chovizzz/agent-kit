@@ -332,3 +332,27 @@ describe('recheck:计划被替换后端口能发现', () => {
     expect(flipped).toBe(false);
   });
 });
+
+describe('recheck 比较整份 journal', () => {
+  it('recheck_compares_whole_journal:personal 完全不变、只有外层 created_at 被换 → recheck 为假(只比 personal 的实现区分不出)', async () => {
+    const sc = await makeSc('pe-recheck-whole-');
+    let flipped: boolean | null = null;
+    let before: boolean | null = null;
+    const port: PersonalPurgePort = {
+      probe: async () => 'present',
+      advance: async (a) => {
+        if (a.record === null) return { kind: 'edge', next: { ...frozen(), op_id: a.opId } as PersonalPurgeRecord };
+        before = await a.recheck();
+        const j = await journalOf(sc);
+        if (j === null) throw new Error('journal 应在');
+        await writePurgeJournal(sc.s.ctx, a.held.rsi, { ...j, created_at: '2026-11-11T00:00:00.000Z' });
+        flipped = await a.recheck();
+        return { kind: 'stay', code: 'lock_busy', hint: 'h' };
+      },
+    };
+    await runFull(sc, { personal: port }).catch(() => undefined);
+    expect(before).toBe(true);
+    expect(flipped).toBe(false);
+  });
+});
+
