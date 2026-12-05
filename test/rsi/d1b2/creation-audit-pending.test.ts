@@ -123,6 +123,28 @@ describe('schema:creation_audit_pending 只增不改', () => {
     ).toBe(true);
   });
 
+  it('pending_key_clash_rejected:待办 idem_key 与窗口内非创建转移的键相同 → 记录非法;不同键 → 合法(对照)', () => {
+    const r = fresh();
+    const p = r.creation_audit_pending as NonNullable<typeof r.creation_audit_pending>;
+    const other = entry(7);
+    const ok = (idem_key: string): boolean =>
+      PersonalLifecycleRecordSchema.safeParse({
+        ...r,
+        transitions: [...r.transitions, { ...other, idem_key }],
+      }).success;
+    expect(ok(p.idem_key)).toBe(false);
+    expect(ok(p.idem_key === KEY ? 'd'.repeat(16) : KEY)).toBe(true);
+    // 头部被挤出窗口时同样拒(待办是唯一来源,键仍不得与窗口内转移相撞)
+    const tr = truncated(r);
+    const t0 = tr.transitions[0] as NonNullable<(typeof tr.transitions)[0]>;
+    expect(
+      PersonalLifecycleRecordSchema.safeParse({
+        ...tr,
+        transitions: [{ ...t0, idem_key: p.idem_key }],
+      }).success,
+    ).toBe(false);
+  });
+
   it('newRecord:创建记录带待办 = 创建条目的 at 与 idem_key(同一次提交的同一个事实)', () => {
     const r = fresh();
     expect(r.creation_audit_pending).toEqual({

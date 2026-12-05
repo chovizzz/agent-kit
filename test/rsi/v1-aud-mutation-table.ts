@@ -108,6 +108,21 @@ const RAW: readonly V1AudMutation[] = [
     expectRed: [D_SCHEMA],
     mustKill: ['pending_head_mismatch_rejected'],
   },
+  {
+    id: 'schema_key_clash_accepted',
+    clause:
+      'W0-32 第 1 条:待办 idem_key 与窗口内非创建转移的键相同 = 记录非法(对账不得静默把创建行当成该转移)',
+    edits: [
+      swap(
+        SCHEMA,
+        '    if (p !== undefined) {\n      const clash',
+        '    if (false as boolean) {\n      const clash',
+      ),
+    ],
+    tests: [PEND_T],
+    expectRed: [D_SCHEMA],
+    mustKill: ['pending_key_clash_rejected'],
+  },
   // ---- 创建时写入 ----
   {
     id: 'new_record_pending_missing',

@@ -214,6 +214,26 @@ export const PersonalLifecycleRecordSchema = z
         message: '待办与创建条目的 at / idem_key 不一致',
       });
     }
+    // W0-32:待办的 idem_key 与窗口内某个**非创建**转移的审计键相同 → 对账会把创建行静默当成该转移,记录非法
+    if (p !== undefined) {
+      const clash = r.transitions.some(
+        (t) =>
+          t.idem_key === p.idem_key &&
+          !(
+            t.dim === 'lifecycle' &&
+            t.from === 'none' &&
+            t.to === 'proposed' &&
+            t.reason === 'ingested'
+          ),
+      );
+      if (clash) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['creation_audit_pending'],
+          message: '待办的 idem_key 与非创建转移的键相同',
+        });
+      }
+    }
     const v = deployMatrixViolation(r.lifecycle, r.deploy);
     if (v !== null) ctx.addIssue({ code: 'custom', path: ['deploy'], message: v });
     if ((r.lifecycle === 'rolling_back' || r.lifecycle === 'retiring') && r.rollback === null) {
