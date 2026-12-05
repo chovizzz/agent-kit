@@ -165,9 +165,20 @@ describe('前提不满足 → 需人处置类 stay,历史与引用逐字不动',
       const id = `ra_${i.toString(16).padStart(12, '0')}`;
       return { path: `lifecycle/${id}.json`, content: recordJson(id, BAD_RUN, SHA_X) };
     });
-    await commitFiles(w, files);
+    // 经 git fast-import 一次性造出这个大提交(逐文件走 commitPersonal 要数分钟);之后 reset --hard 让工作树与新 tip 一致
+    const base = tipOf(w);
+    const entries = files.map(
+      (f) => `M 100644 inline ${f.path}\ndata ${Buffer.byteLength(f.content)}\n${f.content}\n`,
+    );
+    const stream =
+      `commit refs/heads/rsi\ncommitter t <t@example.invalid> 1700000000 +0000\n` +
+      `data 4\nbulk\nfrom ${base}\n${entries.join('')}`;
+    git(w, ['fast-import', '--quiet'], { input: stream });
+    git(w, ['reset', '--hard', 'refs/heads/rsi']);
+    const before = refsOf(w);
     const out = await drive(realPort(w), null);
     expect(out.stay?.code).toBe('frozen_set_too_large');
+    expect(refsOf(w)).toBe(before);
   });
 
   it('history_unclassifiable:历史里有无法解析的候选记录 → stay,不猜', async () => {
