@@ -5664,7 +5664,7 @@ agent-kit judge --confirm-reflector --run <run_id> [--proposal <id>]… --write 
 
 > **冻结后订正 W0-2 / W0-7(2026-11-09)**:上表 `PersonalLifecycleRecord` 追加可选键 `cluster_signature`(Q1 签名:来源聚类的机械判据;创建时写入、之后不可变;缺失 = 旧版记录;**与 `AtomFrontmatter.signature` 无关**),与 N4-2 的 `source_proposal` 同为 `strictObject` 内的可选键。schema 落在 `src/contracts/rsi-personal.ts`,R21-4.3 组合矩阵由 `deployMatrixViolation` 与 `superRefine` 一律拒绝非法组合。
 
-> **冻结后订正 W0-32(AUD,2026-12-04;编号是占位)**:上表 `PersonalLifecycleRecord` 再追加可选键 `creation_audit_pending: {at, idem_key}`(创建审计的独立待办;随创建那次源提交持久化,审计行落地后由结算删键;缺失 = 没有待办,清除 = 删键不写 `null`;与窗口头部创建条目同在时必须全等)。正文见 §21.24 W0-32。
+> **冻结后订正 W0-32(AUD,2026-12-04)**:上表 `PersonalLifecycleRecord` 再追加可选键 `creation_audit_pending: {at, idem_key}`(创建审计的独立待办;随创建那次源提交持久化,审计行落地后由结算删键;缺失 = 没有待办,清除 = 删键不写 `null`;与窗口头部创建条目同在时必须全等)。正文见 §21.24 W0-32。
 
 | 字段                  | 类型 / 取值                                                                                                                                                                   |
 | --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -7073,7 +7073,7 @@ W9a(判官裁决的纯判定、读端口适配器、`rsi show` 段订正)落地�
 8. **`CreationExtra`**(`personal/creation-extra.ts`):`candidate_create` 的 `extra` 位端口,默认 `REFUSING_CREATION_EXTRA` 恒返回 `creation_unready`;真实现归 D3。
 9. **不在本块**:`claim` 的真实现(D2)、`appendKeyed(first{region})` 的生产直连与 `MarksStore` 生产适配器(D3)、候选创建时给权威记录持久化证据摘要(D1a 验收遗留,记录 schema 加字段,未定归属)。
 
-> **订正(AUD,2026-12-04;编号是占位)**:本节第 6 条「截断边界」(截断创建条目前先确认创建审计)与其「已知代价」**由 W0-32 取代**(创建审计改为随记录持久化的独立待办,截断不再需要确认);第 7 条精确白名单追加一个只减影响的写者(`settleCreationAudits`),见 W0-32 第 7 条。其余条目不变。
+> **订正(AUD,2026-12-04)**:本节第 6 条「截断边界」(截断创建条目前先确认创建审计)与其「已知代价」**由 W0-32 取代**(创建审计改为随记录持久化的独立待办,截断不再需要确认);第 7 条精确白名单追加一个只减影响的写者(`settleCreationAudits`),见 W0-32 第 7 条。其余条目不变。
 
 #### W0-31 W9b 判官裁决接入后台个人层(2026-12-04;R20-18.34 / 18.35 / 18.35a / 18.36 / 18.38、R21-3.8、W0-27、W0-29)
 
@@ -7087,7 +7087,7 @@ W9a(判官裁决的纯判定、读端口适配器、`rsi show` 段订正)落地�
 6. **装配**:`assemble-personal.ts` 的 `makeBothPorts` 缺省装生产实现(读端口 `makeProposalJudgeSource` 现算归属:每次评估重读 `counts.json` 与分类,不缓存;`ruleSha256` 取 `lifecycle/rule-hash.ts`;`judgeEvidence` 的 `vendor_overrides` 本期缺省 `{}`,由 `StepsAssemblyDeps.judgeVendorOverrides` 注入——rsi 配置读取不含覆盖层,覆盖层追加的模型族校验不过 → `not_verified` → 不收紧,只会少收紧);整个 `run` 包在一个 `round.writeAdapter('rollback_transition')` 里(叶子端口不再包装)。`JudgeGrowthSlot.check` 的生产消费方(D 的 G8 读端)不在本块:本期只交实现与取值表。
 7. **审计取值与设计稿的差异**:本期没有转移行的状态上,观察行记**真实判定结果**(`judge_reject` / `judge_injection`),不记设计稿写的 `invalid`(后者会把有效裁决说成校验失败)。
 
-#### W0-32 创建审计的独立待办(2026-12-04;**编号是占位**,合并前再核;取代 W0-30 第 6 条「截断边界」;R21-3.7、R21-4.1 创建行、W0-26 第 8 / 9 条、W0-30)
+#### W0-32 创建审计的独立待办(2026-12-04;取代 W0-30 第 6 条「截断边界」;R21-3.7、R21-4.1 创建行、W0-26 第 8 / 9 条、W0-30)
 
 **状态**:AUD 落地的口径(owner 2026-11-18 选择框:「独立审计待办(改 schema)——随源提交持久化、不受 256 条窗口影响的带键审计待办,契约变更,单独成块」)。保留冻结原文与 W0-30,以已授权的订正明确覆盖下列条款;未列出的条款不变。**生产零行为变化**:`RSI_AUTO_PHASE` 恒 0,创建恒拒,`runPersonalStep`(`candidate-step.ts`)在 `src/` 内无 import 者(`worker.ts` 调用的是它自己文件里的同名本地函数),没有存量带新键的记录。
 

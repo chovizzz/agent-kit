@@ -2778,10 +2778,11 @@ export const V1_ASM_D1B2_RESULTS: readonly V1AsmD1b2Result[] = [
   },
   {
     id: 'creation_audit_uses_now_not_record_at',
-    failed: 3,
+    failed: 4,
     skipped: 0,
     killedBy: [
       'creationAuditItems:唯一派生函数 creation_row_derivation_single_source:创建行 → 一条审计行 = auditOf(条目);键 = audit:<id>:<idem_key>;at 取条目的 at',
+      'creationAuditItems:唯一派生函数 creation_derivation_duplicated(对照):B1b 对账源 derivedOf 的创建行与 creationAuditItems 逐字节相同(含 idem_key 字段)',
       'recoverCreationAudits:提交后崩溃的补做 creation_audit_replay_uses_record_at:缺行 → 以记录里的 at 补(不是补做时刻),效果带 idem_key;键与即时路径同一个键空间',
       '创建审计经唯一派生点、带键落地(I13 的即时一半) 装配了 appendKeyed 时,创建行审计经它落地:键 = 条目 idem_key,at = 条目 at(创建行不走无键 append)',
     ],
