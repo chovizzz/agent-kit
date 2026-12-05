@@ -17,7 +17,6 @@ import {
   SHA_K,
   step,
   tipOf,
-  Y,
 } from './git-fixture.js';
 
 slowTests();
@@ -91,8 +90,11 @@ describe('CAS 与清理前的再核', () => {
   it('record_blob_at_other_lifecycle_path_unclassifiable:同一记录 blob 出现在别的 lifecycle 路径(blob 缓存命中)→ history_unclassifiable,不猜', async () => {
     const w = await makeWorld('pg-alias-id-');
     await seedHistory(w);
+    // 别名路径的 id 必须排在 K 之后:树条目按路径排序,先见到 K 才会在别名处命中 blob 缓存;
+    // 排在前面则首次解析就因 id 与路径不符抛出,缓存分支的校验根本没走到(变异 record_id_path_cache_hit_unchecked 会存活)
+    const ALIAS = 'ra_d4d4d4d4d4d4';
     await commitFiles(w, [
-      { path: `lifecycle/${Y}.json`, content: recordJson(K, KEEP_RUN, SHA_K) },
+      { path: `lifecycle/${ALIAS}.json`, content: recordJson(K, KEEP_RUN, SHA_K) },
     ]);
     const out = await drive(realPort(w), null);
     expect(out.stay?.code).toBe('history_unclassifiable');

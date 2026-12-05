@@ -249,7 +249,14 @@ export const V1_D3A_MUTATIONS: readonly V1D3AMutation[] = [
     clause: 'R3 / 判据 a–b:重建的树去掉 F 的全部路径',
     edits: [swap(PG, 'if (drop.has(e.path)) continue;', '')],
     tests: [RGM, RGE1, RGE2],
-    expectRed: ['完整驱动 → cleaned', D_MAIN, D_E1, D_E2, 'unknown_provenance'],
+    expectRed: [
+      '完整驱动 → cleaned',
+      D_MAIN,
+      D_E1,
+      D_E2,
+      'unknown_provenance',
+      'SHA_X 只作为内容摘要出现于记录',
+    ],
     mustKill: ['完整驱动 → cleaned'],
   },
   {
@@ -282,7 +289,14 @@ export const V1_D3A_MUTATIONS: readonly V1D3AMutation[] = [
       swap(PG, "'--expire-unreachable=now'", "'--expire-unreachable=never'"),
     ],
     tests: [RGM, RGE1, RGE2],
-    expectRed: ['完整驱动 → cleaned', D_MAIN, D_E2, D_E1, 'unknown_provenance'],
+    expectRed: [
+      '完整驱动 → cleaned',
+      D_MAIN,
+      D_E2,
+      D_E1,
+      'unknown_provenance',
+      'SHA_X 只作为内容摘要出现于记录',
+    ],
     mustKill: ['完整驱动 → cleaned'],
   },
   {
@@ -345,14 +359,17 @@ export const V1_D3A_MUTATIONS: readonly V1D3AMutation[] = [
     mustKill: ['rewritten 之后新提交重新引入 F 路径'],
   },
   {
+    // 真端口下 HEAD 被 reset 到旧历史时,openPersonalRepo 先以 deferred 拒绝(head.json 与 HEAD 不符),
+    // 由 advance 入口的 postCas 分支报 diverged_after_rewrite;rewritten() 内的同名检查是纵深防御,真端口走不到,
+    // 所以变异锚在实际生效的那一处(r5 锚在 rewritten() 内,0 条变红)。
     id: 'diverged_after_rewrite_accepted',
     clause:
       '改写之后 HEAD 既非新 tip 后代也非旧 tip → diverged_after_rewrite(不动用户引用、不自动接受)',
     edits: [
       swap(
         PP,
-        "return stay('diverged_after_rewrite'); // 不动用户引用",
-        "return { kind: 'edge', next: rec }; // 不动用户引用",
+        "return stay(postCas ? 'diverged_after_rewrite' : 'personal_repo_diverged');",
+        "return stay('personal_repo_diverged');",
       ),
     ],
     tests: [RGE2],
