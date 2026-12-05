@@ -938,6 +938,50 @@ describe('④ 权威写出口反查:调用者 ⊆ 登记汇点 ∪ 精确白名�
     expect(removalSpecProblems(calls[0] as ts.CallExpression, rem)).toEqual([]);
   });
 
+  it('D3a:改写写者 commitPersonalRewrite——src/rsi/** 里只有 purge-port.ts:planned 调用;不得别名 / 当值传递;类型上只收 kind=purge_rewrite 且必带 beforeRefUpdate;调用点的 beforeRefUpdate 是内联复核钩子', async () => {
+    // 理由登记:减影响类(只重写历史、不新增任何 lifecycle 内容),仅 `kind:'purge_rewrite'`,必带钩子(CAS 前复核 F 与计划仍成立)
+    const callers: string[] = [];
+    const refs: string[] = [];
+    for (const f of await walkTs(path.join(ROOT, 'src/rsi'))) {
+      const text = readTextSync(f);
+      const sf = parse(rel(f), text);
+      for (const c of findAll(sf, isCall)) {
+        const e = c.expression;
+        const name = ts.isPropertyAccessExpression(e) ? e.name.text : ts.isIdentifier(e) ? e.text : null;
+        if (name === 'commitPersonalRewrite') callers.push(`${rel(f)}:${enclosingFn(c, sf)}`);
+      }
+      // 任何不是「直接调用」的出现(别名 / 当值 / 再导出)都登记为引用;声明本身与 import 说明符不算
+      for (const n of findAll(sf, ts.isIdentifier)) {
+        if (n.text !== 'commitPersonalRewrite') continue;
+        const par = n.parent;
+        if (ts.isImportSpecifier(par) || ts.isFunctionDeclaration(par)) continue;
+        if (ts.isCallExpression(par) && par.expression === n) continue;
+        refs.push(`${rel(f)}:${enclosingFn(n, sf)}`);
+      }
+    }
+    expect(callers).toEqual(['src/rsi/personal/purge-port.ts:planned']);
+    expect(refs).toEqual([]);
+    const commit = parse('commit.ts', readTextSync(path.join(ROOT, 'src/rsi/personal/commit.ts')));
+    const decl = findAll(commit, ts.isFunctionDeclaration).find(
+      (d) => d.name?.text === 'commitPersonalRewrite',
+    );
+    expect(decl).toBeDefined();
+    const body = decl!.getText(commit);
+    expect(body).toContain("!== 'purge_rewrite'");
+    expect(body).toContain("typeof spec.beforeRefUpdate !== 'function'");
+    const port = parse('purge-port.ts', readTextSync(path.join(ROOT, 'src/rsi/personal/purge-port.ts')));
+    const call = findAll(port, isCall).find((c) => c.expression.getText(port) === 'commitPersonalRewrite');
+    const lit = call?.arguments[2];
+    expect(lit !== undefined && ts.isObjectLiteralExpression(lit)).toBe(true);
+    const props = (lit as ts.ObjectLiteralExpression).properties.map((q) => q.name?.getText(port));
+    expect(props).toEqual(expect.arrayContaining(["kind", 'beforeRefUpdate']));
+    const kindProp = (lit as ts.ObjectLiteralExpression).properties.find((q) => q.name?.getText(port) === 'kind');
+    expect(kindProp && ts.isPropertyAssignment(kindProp) ? kindProp.initializer.getText(port) : '').toBe("'purge_rewrite'");
+    // 钩子是内联函数(不是外传的变量):审阅者能在调用点看到复核内容
+    const hook = (lit as ts.ObjectLiteralExpression).properties.find((q) => q.name?.getText(port) === 'beforeRefUpdate');
+    expect(hook && ts.isPropertyAssignment(hook) && ts.isArrowFunction(hook.initializer)).toBe(true);
+  });
+
   it('applyIn 只被 applyEvent 调用,且没有被当成值引用(赋给变量 / 当参数传)', () => {
     const sf = parse(
       'candidate-apply.ts',
