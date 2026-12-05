@@ -234,6 +234,7 @@ export async function writePurgeTransition(
   if (problem !== null) throw new PurgeTransitionError(problem);
   await lock.assertHeld();
   const cur = await readPurgeJournal(ctx.io);
-  if (cur.state !== 'present' || !same(cur.journal, prev)) throw new PurgeTransitionError('stale_prev');
+  if (cur.state !== 'present' || !same(cur.journal, prev))
+    throw new PurgeTransitionError('stale_prev');
   await writePurgeJournal(ctx, lock, next, hooks);
 }

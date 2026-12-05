@@ -52,10 +52,7 @@ import {
 } from './services/observe.js';
 import { openRsiIo, piDirIsSet, type OpenRsiIoDeps } from './services/open.js';
 import { invalidateAllAgents } from './session-invalidate.js';
-import {
-  resumePurgeUnderLock,
-  type PersonalPurgePortFactory,
-} from './services/purge-engine.js';
+import { resumePurgeUnderLock, type PersonalPurgePortFactory } from './services/purge-engine.js';
 import { mapPurgeResumeError } from './services/purge-resume-map.js';
 import { RsiStagingBlockedError } from './services/staging.js';
 import { detectPurgeJournal, resumeTaintWith, taintNewlyExcludedWith } from './services/taint.js';

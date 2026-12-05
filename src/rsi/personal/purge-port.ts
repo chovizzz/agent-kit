@@ -90,15 +90,15 @@ const HINTS: Readonly<Record<PurgeStayCode, string>> = Object.freeze({
   extra_refs:
     '私有仓库里有 refs/heads/rsi 以外的引用(分支 / stash / 标签);不会删你的引用,清理后重试 rsi purge --resume',
   history_not_linear: '私有仓库历史含合并提交,无法自动改写;人工处理后重试',
-  history_unclassifiable:
-    '私有仓库历史里有无法解析的候选记录或无法逐字复制的提交;人工处理后重试',
+  history_unclassifiable: '私有仓库历史里有无法解析的候选记录或无法逐字复制的提交;人工处理后重试',
   history_unstable: '私有仓库历史在清理期间持续变化;停止写入后重试 rsi purge --resume',
   gc_incomplete: '旧对象在垃圾回收后仍然存在;检查 git gc 是否被占用后重试 rsi purge --resume',
   frozen_set_too_large: '需清除的候选 / 路径 / 对象数量超过上限;不会截断,需人工分批处理',
   journal_recovery_diverged:
     '私有仓库的在途提交无法自动恢复(引用被外部改动);不会自动接受,用 rsi auto rebase-baseline 处理后重试',
   personal_probe_failed: '私有仓库状态无法确认(目录不可读);修复权限或路径后重试 rsi purge --resume',
-  owner_changed: '私有仓库归属已变化;先 rsi auto rebase-baseline --adopt-owner,再 rsi purge --resume',
+  owner_changed:
+    '私有仓库归属已变化;先 rsi auto rebase-baseline --adopt-owner,再 rsi purge --resume',
   worktree_conflict:
     '私有仓库工作树有未提交改动与改写冲突;用户改动原样保留,处理后重试 rsi purge --resume',
   personal_repo_invalid: '私有仓库结构校验未通过;按 rsi 状态提示修复后重试 rsi purge --resume',
@@ -360,7 +360,9 @@ async function planned(
     case 'cas_failed':
       return stay('journal_recovery_diverged');
     case 'deferred':
-      return stay(r.why === 'worktree_sync_refused' ? 'worktree_conflict' : 'personal_repo_diverged');
+      return stay(
+        r.why === 'worktree_sync_refused' ? 'worktree_conflict' : 'personal_repo_diverged',
+      );
     case 'invalid':
       return stay('personal_repo_invalid');
     case 'absent':

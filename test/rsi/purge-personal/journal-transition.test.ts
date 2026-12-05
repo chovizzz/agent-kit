@@ -11,7 +11,14 @@ import {
   RsiCandidateIdSchema,
   RsiPurgeJournalSchema,
 } from '../../../src/contracts/rsi.js';
-import { readPurgeJournal, writePurgeJournal, writePurgeTransition, PurgeTransitionError, personalEdgeProblem, purgeTransitionProblem } from '../../../src/rsi/services/purge-journal.js';
+import {
+  readPurgeJournal,
+  writePurgeJournal,
+  writePurgeTransition,
+  PurgeTransitionError,
+  personalEdgeProblem,
+  purgeTransitionProblem,
+} from '../../../src/rsi/services/purge-journal.js';
 import { makeSc } from '../b5c-fixture.js';
 import { withLock } from '../services-fixture.js';
 import {
@@ -35,7 +42,15 @@ const edge = personalEdgeProblem;
 
 describe('parser:单份文档的静态有效性', () => {
   it('每个相位的合法记录都能解析(正向对照)', () => {
-    for (const r of [frozen(), reduced(), planned(), rewritten(), verified(), cleaned(), absent()]) {
+    for (const r of [
+      frozen(),
+      reduced(),
+      planned(),
+      rewritten(),
+      verified(),
+      cleaned(),
+      absent(),
+    ]) {
       expect(ok(journal(r)), r.state).toBe(true);
     }
   });
@@ -50,7 +65,14 @@ describe('parser:单份文档的静态有效性', () => {
     const { verified: _v, ...noSnap } = verified() as Record<string, unknown>;
     void _v;
     expect(ok(journal(noSnap as never))).toBe(false);
-    expect(ok(journal({ ...rewritten(), verified: (verified() as { verified: unknown }).verified } as never))).toBe(false);
+    expect(
+      ok(
+        journal({
+          ...rewritten(),
+          verified: (verified() as { verified: unknown }).verified,
+        } as never),
+      ),
+    ).toBe(false);
   });
 
   it('planned 阶段不得带 personal;未知键 / 未升序 / 超限 / 路径越界都拒绝', () => {
@@ -58,7 +80,10 @@ describe('parser:单份文档的静态有效性', () => {
     expect(ok(journal({ ...frozen(), extra: 1 } as never))).toBe(false);
     expect(ok(journal(frozen({ frozen: { ...F1, ids: [ID_A, ID_A] } })))).toBe(false);
     expect(ok(journal(frozen({ frozen: { ...F1, oids: [OID_A, '0'.repeat(40)] } })))).toBe(false);
-    const many = Array.from({ length: RSI_PURGE_FROZEN_MAX.ids + 1 }, (_, i) => `ra_${i.toString(16).padStart(12, '0')}`);
+    const many = Array.from(
+      { length: RSI_PURGE_FROZEN_MAX.ids + 1 },
+      (_, i) => `ra_${i.toString(16).padStart(12, '0')}`,
+    );
     expect(ok(journal(frozen({ frozen: { ...F1, ids: many } })))).toBe(false);
     for (const bad of ['/abs', '../x', 'a//b', 'a\\b', '']) {
       expect(ok(journal(frozen({ frozen: { ...F1, paths: [bad] } }))), bad).toBe(false);
@@ -84,8 +109,16 @@ describe('parser:单份文档的静态有效性', () => {
   });
 
   it('本地候选 id 正则与契约的 RsiCandidateIdSchema 接受集一致(模块求值顺序导致的副本)', () => {
-    for (const id of ['ra_0123456789ab', 'ra_ABCDEF012345', 'ra_0123456789a', 'xx_0123456789ab', 'ra_0123456789abc']) {
-      expect(ok(journal(frozen({ frozen: { ...F1, ids: [id] } }))), id).toBe(RsiCandidateIdSchema.safeParse(id).success);
+    for (const id of [
+      'ra_0123456789ab',
+      'ra_ABCDEF012345',
+      'ra_0123456789a',
+      'xx_0123456789ab',
+      'ra_0123456789abc',
+    ]) {
+      expect(ok(journal(frozen({ frozen: { ...F1, ids: [id] } }))), id).toBe(
+        RsiCandidateIdSchema.safeParse(id).success,
+      );
     }
   });
 
@@ -102,7 +135,9 @@ describe('parser:单份文档的静态有效性', () => {
     expect(OldSchema.safeParse(journal(frozen())).success).toBe(false);
     expect(OldSchema.safeParse(journal(undefined, 'personal_rewritten')).success).toBe(false);
     expect(RSI_PURGE_PHASES).toContain('personal_rewritten');
-    expect(RSI_PURGE_PHASES.indexOf('personal_rewritten')).toBe(RSI_PURGE_PHASES.indexOf('tainted') + 1);
+    expect(RSI_PURGE_PHASES.indexOf('personal_rewritten')).toBe(
+      RSI_PURGE_PHASES.indexOf('tainted') + 1,
+    );
   });
 });
 
@@ -142,18 +177,29 @@ describe('transition writer:唯一转换表(纯判定)', () => {
   });
 
   it('transition_writer_plan_gen_regress_rejected / 步长 / 普通边不得改 plan_gen', () => {
-    expect(edge(planned({ plan_gen: 3 }), frozen({ plan_gen: 2, frozen: F2 }))).toBe('plan_gen_regress');
+    expect(edge(planned({ plan_gen: 3 }), frozen({ plan_gen: 2, frozen: F2 }))).toBe(
+      'plan_gen_regress',
+    );
     expect(edge(reduced(), frozen({ plan_gen: 1, frozen: F2 }))).toBe('plan_gen_step');
     expect(edge(reduced(), frozen({ plan_gen: 3, frozen: F2 }))).toBe('plan_gen_step');
     expect(edge(frozen(), reduced({ plan_gen: 2 }))).toBe('plan_gen_change');
   });
 
   it('transition_writer_frozen_shrink_rejected / 普通边不得改 frozen、old_head、target_tip、快照', () => {
-    expect(edge(planned({ frozen: F2 }), frozen({ plan_gen: 2, frozen: F1 }))).toBe('frozen_shrink');
+    expect(edge(planned({ frozen: F2 }), frozen({ plan_gen: 2, frozen: F1 }))).toBe(
+      'frozen_shrink',
+    );
     expect(edge(frozen(), reduced({ frozen: F2 }))).toBe('frozen_change');
     expect(edge(frozen(), reduced({ old_head: OLD2 }))).toBe('old_head_change');
-    expect(edge(planned(), { ...rewritten(), target_tip: 'f'.repeat(40) } as never)).toBe('target_tip_change');
-    expect(edge(verified(), { ...cleaned(), verified: { ...(cleaned() as { verified: object }).verified, tip: 'e'.repeat(40) } } as never)).toBe('verified_change');
+    expect(edge(planned(), { ...rewritten(), target_tip: 'f'.repeat(40) } as never)).toBe(
+      'target_tip_change',
+    );
+    expect(
+      edge(verified(), {
+        ...cleaned(),
+        verified: { ...(cleaned() as { verified: object }).verified, tip: 'e'.repeat(40) },
+      } as never),
+    ).toBe('verified_change');
   });
 
   it('transition_writer_op_id_change_rejected:同一 journal 里 op_id 不变', () => {
@@ -163,27 +209,54 @@ describe('transition writer:唯一转换表(纯判定)', () => {
   it('整份 journal:identity 不得变;阶段不得回退;personal 不得被删;未 settled 不得进入 personal_rewritten 及其后', () => {
     const base = journal(frozen());
     expect(purgeTransitionProblem(base, journal(reduced()))).toBeNull();
-    expect(purgeTransitionProblem(base, { ...journal(reduced()), keys: ['p_bbbbbbbbbbbbbbbb'] })).toBe('identity_change');
-    expect(purgeTransitionProblem(base, { ...journal(reduced()), created_at: '2026-11-11T00:00:00.000Z' })).toBe('identity_change');
-    expect(purgeTransitionProblem(journal(frozen(), 'signals_rewritten'), journal(frozen(), 'tainted'))).toBe('phase_regress');
+    expect(
+      purgeTransitionProblem(base, { ...journal(reduced()), keys: ['p_bbbbbbbbbbbbbbbb'] }),
+    ).toBe('identity_change');
+    expect(
+      purgeTransitionProblem(base, {
+        ...journal(reduced()),
+        created_at: '2026-11-11T00:00:00.000Z',
+      }),
+    ).toBe('identity_change');
+    expect(
+      purgeTransitionProblem(journal(frozen(), 'signals_rewritten'), journal(frozen(), 'tainted')),
+    ).toBe('phase_regress');
     expect(purgeTransitionProblem(base, journal(undefined))).toBe('personal_removed');
     // personal 未 settled 时,阶段不得推进到 personal_rewritten / signals_rewritten / indexed / done
     for (const ph of ['personal_rewritten', 'signals_rewritten', 'indexed', 'done'] as const) {
       expect(purgeTransitionProblem(base, journal(frozen(), ph)), ph).toBe('personal_unsettled');
     }
-    expect(purgeTransitionProblem(journal(cleaned()), journal(cleaned(), 'personal_rewritten'))).toBeNull();
-    expect(purgeTransitionProblem(journal(absent()), journal(absent(), 'personal_rewritten'))).toBeNull();
+    expect(
+      purgeTransitionProblem(journal(cleaned()), journal(cleaned(), 'personal_rewritten')),
+    ).toBeNull();
+    expect(
+      purgeTransitionProblem(journal(absent()), journal(absent(), 'personal_rewritten')),
+    ).toBeNull();
     // 旧版 journal 已停在 signals_rewritten / indexed(无 personal 键):补跑的边在**不推进外层阶段**时合法;越过当前阶段仍须 settled
     for (const ph of ['signals_rewritten', 'indexed'] as const) {
       expect(purgeTransitionProblem(journal(undefined, ph), journal(frozen(), ph)), ph).toBeNull();
       expect(purgeTransitionProblem(journal(frozen(), ph), journal(reduced(), ph)), ph).toBeNull();
     }
-    expect(purgeTransitionProblem(journal(undefined, 'signals_rewritten'), journal(frozen(), 'indexed'))).toBe('personal_unsettled');
-    expect(purgeTransitionProblem(journal(frozen(), 'signals_rewritten'), journal(frozen(), 'done'))).toBe('personal_unsettled');
+    expect(
+      purgeTransitionProblem(journal(undefined, 'signals_rewritten'), journal(frozen(), 'indexed')),
+    ).toBe('personal_unsettled');
+    expect(
+      purgeTransitionProblem(journal(frozen(), 'signals_rewritten'), journal(frozen(), 'done')),
+    ).toBe('personal_unsettled');
     // 无 personal 的旧 journal(无私有仓库)照常推进(b5 既有路径)
-    expect(purgeTransitionProblem(journal(undefined, 'tainted'), journal(undefined, 'signals_rewritten'))).toBeNull();
+    expect(
+      purgeTransitionProblem(
+        journal(undefined, 'tainted'),
+        journal(undefined, 'signals_rewritten'),
+      ),
+    ).toBeNull();
     // 进入 personal_rewritten 必须带 settled 的 personal
-    expect(purgeTransitionProblem(journal(undefined, 'tainted'), journal(undefined, 'personal_rewritten'))).toBe('personal_unsettled');
+    expect(
+      purgeTransitionProblem(
+        journal(undefined, 'tainted'),
+        journal(undefined, 'personal_rewritten'),
+      ),
+    ).toBe('personal_unsettled');
   });
 });
 
@@ -203,7 +276,9 @@ describe('writePurgeTransition:真实写盘与所有权', () => {
       const other = journal({ ...planned(), target_tip: 'c'.repeat(40) } as never);
       await writePurgeJournal(s.ctx, lock, other);
       const stale = journal(planned());
-      await expect(writePurgeTransition(s.ctx, lock, j2, stale)).rejects.toMatchObject({ why: 'stale_prev' });
+      await expect(writePurgeTransition(s.ctx, lock, j2, stale)).rejects.toMatchObject({
+        why: 'stale_prev',
+      });
       const again = await readPurgeJournal(s.io);
       expect(again.state === 'present' && again.journal).toEqual(other); // 逐字未动
     });
@@ -215,7 +290,9 @@ describe('writePurgeTransition:真实写盘与所有权', () => {
     await withLock(s, async (lock) => {
       const j1 = journal(rewritten());
       await writePurgeJournal(s.ctx, lock, j1);
-      await expect(writePurgeTransition(s.ctx, lock, j1, journal(planned()))).rejects.toBeInstanceOf(PurgeTransitionError);
+      await expect(
+        writePurgeTransition(s.ctx, lock, j1, journal(planned())),
+      ).rejects.toBeInstanceOf(PurgeTransitionError);
       const r = await readPurgeJournal(s.io);
       expect(r.state === 'present' && r.journal).toEqual(j1);
     });

@@ -74,7 +74,11 @@ describe('commitPersonalRewrite 的运行时断言', () => {
     const w = await makeWorld('rc-cas-');
     const { spec, old } = await planned(w);
     const r = await withLock(w, (locks) =>
-      commitPersonalRewrite(repoDeps(w), { ...locks, rsi: RSI }, { ...spec, oldHead: '9'.repeat(40) }),
+      commitPersonalRewrite(
+        repoDeps(w),
+        { ...locks, rsi: RSI },
+        { ...spec, oldHead: '9'.repeat(40) },
+      ),
     );
     expect(r.status).toBe('cas_failed');
     expect(tipOf(w)).toBe(old);
@@ -84,7 +88,11 @@ describe('commitPersonalRewrite 的运行时断言', () => {
     const w = await makeWorld('rc-tree-');
     const { spec, old } = await planned(w);
     const r = await withLock(w, (locks) =>
-      commitPersonalRewrite(repoDeps(w), { ...locks, rsi: RSI }, { ...spec, targetTree: '8'.repeat(40) }),
+      commitPersonalRewrite(
+        repoDeps(w),
+        { ...locks, rsi: RSI },
+        { ...spec, targetTree: '8'.repeat(40) },
+      ),
     );
     expect(r).toMatchObject({ status: 'invalid', why: 'rewrite_tree_mismatch' });
     expect(tipOf(w)).toBe(old);
@@ -95,7 +103,9 @@ describe('提交与崩溃恢复', () => {
   it('正向:CAS 把 refs/heads/rsi 指到非后代的 targetTip,工作树与索引同步,journal 清除', async () => {
     const w = await makeWorld('rc-ok-');
     const { spec } = await planned(w);
-    const r = await withLock(w, (locks) => commitPersonalRewrite(repoDeps(w), { ...locks, rsi: RSI }, spec));
+    const r = await withLock(w, (locks) =>
+      commitPersonalRewrite(repoDeps(w), { ...locks, rsi: RSI }, spec),
+    );
     expect(r.status).toBe('committed');
     expect(tipOf(w)).toBe(spec.targetTip);
     expect(git(w, ['status', '--porcelain'])).toBe('');
@@ -105,12 +115,16 @@ describe('提交与崩溃恢复', () => {
     const w = await makeWorld('rc-deny-');
     const { spec, old } = await planned(w);
     const r = await withLock(w, (locks) =>
-      commitPersonalRewrite(repoDeps(w), { ...locks, rsi: RSI }, {
-        ...spec,
-        beforeRefUpdate: async () => {
-          throw new BeforeRefUpdateDenied('new_member');
+      commitPersonalRewrite(
+        repoDeps(w),
+        { ...locks, rsi: RSI },
+        {
+          ...spec,
+          beforeRefUpdate: async () => {
+            throw new BeforeRefUpdateDenied('new_member');
+          },
         },
-      }),
+      ),
     );
     expect(r).toMatchObject({ status: 'denied' });
     expect(tipOf(w)).toBe(old);
@@ -121,10 +135,16 @@ describe('提交与崩溃恢复', () => {
     const a = await planned(before);
     await expect(
       withLock(before, (locks) =>
-        commitPersonalRewrite(repoDeps(before, { onStep: crashAt('before:update-ref') }), { ...locks, rsi: RSI }, a.spec),
+        commitPersonalRewrite(
+          repoDeps(before, { onStep: crashAt('before:update-ref') }),
+          { ...locks, rsi: RSI },
+          a.spec,
+        ),
       ),
     ).rejects.toBeInstanceOf(InjectedCrash);
-    const o1 = await withLock(before, (locks) => openPersonalRepo(repoDeps(before), locks, READ_OPTS));
+    const o1 = await withLock(before, (locks) =>
+      openPersonalRepo(repoDeps(before), locks, READ_OPTS),
+    );
     expect(o1.kind).toBe('ready');
     expect(tipOf(before)).toBe(a.old);
 
@@ -132,11 +152,17 @@ describe('提交与崩溃恢复', () => {
     const b = await planned(after);
     await expect(
       withLock(after, (locks) =>
-        commitPersonalRewrite(repoDeps(after, { onStep: crashAt('after:update-ref') }), { ...locks, rsi: RSI }, b.spec),
+        commitPersonalRewrite(
+          repoDeps(after, { onStep: crashAt('after:update-ref') }),
+          { ...locks, rsi: RSI },
+          b.spec,
+        ),
       ),
     ).rejects.toBeInstanceOf(InjectedCrash);
     expect(tipOf(after)).toBe(b.spec.targetTip);
-    const o2 = await withLock(after, (locks) => openPersonalRepo(repoDeps(after), { ...locks, rsi: RSI }, READ_OPTS));
+    const o2 = await withLock(after, (locks) =>
+      openPersonalRepo(repoDeps(after), { ...locks, rsi: RSI }, READ_OPTS),
+    );
     expect(o2.kind).toBe('ready');
     expect(git(after, ['status', '--porcelain'])).toBe('');
   });

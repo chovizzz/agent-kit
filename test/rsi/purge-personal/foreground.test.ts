@@ -28,7 +28,9 @@ describe('前台 rsi purge 的 stay 报告', () => {
   it('需人处置类 stay → 退出 3,stderr 固定文案含 stay 码与 hint,journal 留在 tainted', async () => {
     for (const code of PURGE_HUMAN_STAY_CODES) {
       const sc = await makeSc(`pf-human-${code}-`);
-      const r = await purge(sc, ['--excluded', '--write'], { personal: () => port(() => stay(code)) });
+      const r = await purge(sc, ['--excluded', '--write'], {
+        personal: () => port(() => stay(code)),
+      });
       expect(r.code, code).toBe(3);
       expect(r.err, code).toContain(`RSI_FAIL_CLOSED reason=purge_incomplete stay=${code}`);
       expect(r.err, code).toContain('RSI_HINT ');
@@ -38,11 +40,19 @@ describe('前台 rsi purge 的 stay 报告', () => {
 
   it('暂态 stay(lock_busy)前台也是退出 3(不报告成功),journal 留存;端口放行后 --resume --write 完成并删除 journal', async () => {
     const sc = await makeSc('pf-transient-');
-    const r = await purge(sc, ['--excluded', '--write'], { personal: () => port(() => stay('lock_busy')) });
+    const r = await purge(sc, ['--excluded', '--write'], {
+      personal: () => port(() => stay('lock_busy')),
+    });
     expect(r.code).toBe(3);
     expect(r.err).toContain('stay=lock_busy');
     expect(await journalPhase(sc)).toBe('tainted');
-    const FWD = { frozen: reduced, reduced: planned, planned_rewrite: rewritten, rewritten: verified, verified: cleaned };
+    const FWD = {
+      frozen: reduced,
+      reduced: planned,
+      planned_rewrite: rewritten,
+      rewritten: verified,
+      verified: cleaned,
+    };
     const walk: PersonalPurgePort = {
       probe: async () => 'present',
       advance: async (a) => {
@@ -60,7 +70,10 @@ describe('报告项输出(provenance_unknown / shared_blob_retained)', () => {
   it('每项只报一次;id 不合形状的丢弃;路径按 JSON 字符串转义', () => {
     const lines: string[] = [];
     const rep = purgeInfoReporter((t) => lines.push(t));
-    rep({ provenanceUnknown: ['ra_aaaaaaaaaaaa', 'not-an-id\nRSI_FAKE'], sharedBlobRetained: [{ oid: 'a'.repeat(40), path: 'rules/a\nb.md' }] });
+    rep({
+      provenanceUnknown: ['ra_aaaaaaaaaaaa', 'not-an-id\nRSI_FAKE'],
+      sharedBlobRetained: [{ oid: 'a'.repeat(40), path: 'rules/a\nb.md' }],
+    });
     rep({ provenanceUnknown: ['ra_aaaaaaaaaaaa'] });
     expect(lines).toEqual([
       'RSI_INFO provenance_unknown id=ra_aaaaaaaaaaaa\n',

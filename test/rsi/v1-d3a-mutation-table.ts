@@ -137,7 +137,8 @@ export const V1_D3A_MUTATIONS: readonly V1D3AMutation[] = [
   },
   {
     id: 'stale_prev_ignored',
-    clause: '所有权:盘上内容必须与调用方期望的 prev 一致(stale_plan_cannot_overwrite_new_purge_plan)',
+    clause:
+      '所有权:盘上内容必须与调用方期望的 prev 一致(stale_plan_cannot_overwrite_new_purge_plan)',
     edits: [swap(PJ, '|| !same(cur.journal, prev)', '')],
     tests: [JT],
     expectRed: ['stale_plan_cannot_overwrite_new_purge_plan', D_OWN],
@@ -147,9 +148,7 @@ export const V1_D3A_MUTATIONS: readonly V1D3AMutation[] = [
   {
     id: 'human_stay_swallowed',
     clause: 'stay 分类:需人处置类必须抛 purge_incomplete,暂态只返回',
-    edits: [
-      swap(PE, 'if (!isTransientStay(p.stay.code))', 'if (isTransientStay(p.stay.code))'),
-    ],
+    edits: [swap(PE, 'if (!isTransientStay(p.stay.code))', 'if (isTransientStay(p.stay.code))')],
     tests: [ET],
     expectRed: [
       'human_needed_stay_background_throws_purge_incomplete_safety',
@@ -166,9 +165,7 @@ export const V1_D3A_MUTATIONS: readonly V1D3AMutation[] = [
   {
     id: 'unwired_passes',
     clause: '有私有仓库而无端口 → 暂态 personal_unwired(不得放行信号删除)',
-    edits: [
-      swap(PE, 'return { j, stay: DEFAULT_UNWIRED };', 'return { j, stay: null };'),
-    ],
+    edits: [swap(PE, 'return { j, stay: DEFAULT_UNWIRED };', 'return { j, stay: null };')],
     tests: [ET],
     expectRed: ['tick_with_repo_present_returns_personal_unwired_no_throw_no_breaker', D_PROBE],
     mustKill: ['tick_with_repo_present_returns_personal_unwired_no_throw_no_breaker'],
@@ -217,7 +214,12 @@ export const V1_D3A_MUTATIONS: readonly V1D3AMutation[] = [
     clause: 'R0:只有 refs/heads/rsi 一个引用(其它分支 / 标签 → extra_refs,不删用户引用)',
     edits: [swap(PG, "refs.some((r) => r !== 'refs/heads/rsi')", 'false')],
     tests: [RG],
-    expectRed: ['extra_refs', 'extra_ref_after_plan_blocks_cas', 'extra_ref_after_cas_blocks_cleanup', D_PRE],
+    expectRed: [
+      'extra_refs',
+      'extra_ref_after_plan_blocks_cas',
+      'extra_ref_after_cas_blocks_cleanup',
+      D_PRE,
+    ],
     mustKill: ['extra_refs'],
   },
   {
@@ -233,9 +235,7 @@ export const V1_D3A_MUTATIONS: readonly V1D3AMutation[] = [
   {
     id: 'f_paths_kept',
     clause: 'R3 / 判据 a–b:重建的树去掉 F 的全部路径',
-    edits: [
-      swap(PG, 'if (drop.has(e.path)) continue;', ''),
-    ],
+    edits: [swap(PG, 'if (drop.has(e.path)) continue;', '')],
     tests: [RG],
     expectRed: ['完整驱动 → cleaned', D_MAIN, D_E1, D_E2, 'unknown_provenance'],
     mustKill: ['完整驱动 → cleaned'],
@@ -334,7 +334,8 @@ export const V1_D3A_MUTATIONS: readonly V1D3AMutation[] = [
   },
   {
     id: 'diverged_after_rewrite_accepted',
-    clause: '改写之后 HEAD 既非新 tip 后代也非旧 tip → diverged_after_rewrite(不动用户引用、不自动接受)',
+    clause:
+      '改写之后 HEAD 既非新 tip 后代也非旧 tip → diverged_after_rewrite(不动用户引用、不自动接受)',
     edits: [
       swap(
         PP,
@@ -356,17 +357,28 @@ export const V1_D3A_MUTATIONS: readonly V1D3AMutation[] = [
   },
   {
     id: 'legacy_phase_gate_dropped',
-    clause: '外层阶段只许在 personal 已 settled 时「推进进入」personal_rewritten 及其后;旧 journal 已在这些阶段时补跑不推进阶段',
+    clause:
+      '外层阶段只许在 personal 已 settled 时「推进进入」personal_rewritten 及其后;旧 journal 已在这些阶段时补跑不推进阶段',
     edits: [swap(PJ, '    next.phase !== prev.phase &&\n', '')],
     tests: [JT, ET],
-    expectRed: ['整份 journal', 'legacy_journal_resumes_personal_without_advancing_phase', D_EDGE, D_CHAIN],
+    expectRed: [
+      '整份 journal',
+      'legacy_journal_resumes_personal_without_advancing_phase',
+      D_EDGE,
+      D_CHAIN,
+    ],
     mustKill: ['legacy_journal_resumes_personal_without_advancing_phase'],
   },
   {
     id: 'rebuild_equality_unchecked',
-    clause: 'CAS 前独立复核 target_tip 是 rebuild(old_head, frozen) 的确定性结果(forged_target_tip_rejected_before_cas)',
+    clause:
+      'CAS 前独立复核 target_tip 是 rebuild(old_head, frozen) 的确定性结果(forged_target_tip_rejected_before_cas)',
     edits: [
-      swap(PP, "if (again.targetTip !== rec.target_tip) return stay('personal_record_invalid');", ''),
+      swap(
+        PP,
+        "if (again.targetTip !== rec.target_tip) return stay('personal_record_invalid');",
+        '',
+      ),
     ],
     tests: [RG],
     expectRed: [
@@ -422,7 +434,13 @@ export const V1_D3A_MUTATIONS: readonly V1D3AMutation[] = [
   {
     id: 'alias_names_dropped',
     clause: '判据 c 例外用全部路径别名判定(同一 oid 的每个路径都逐条列出,不依赖 rev-list 选的名字)',
-    edits: [swap(PG, 'const names = new Set(aliases.get(oid) ?? []);', 'const names = new Set<string>();')],
+    edits: [
+      swap(
+        PG,
+        'const names = new Set(aliases.get(oid) ?? []);',
+        'const names = new Set<string>();',
+      ),
+    ],
     tests: [CG],
     expectRed: ['shared_blob_listed_not_failed', D_CRIT],
     mustKill: ['shared_blob_listed_not_failed'],
@@ -467,7 +485,8 @@ export const V1_D3A_MUTATIONS: readonly V1D3AMutation[] = [
   },
   {
     id: 'recheck_personal_only',
-    clause: 'recheck 比较整份 journal(阶段 / keys / taint 目标 / personal),不只比 personal(recheck_compares_whole_journal)',
+    clause:
+      'recheck 比较整份 journal(阶段 / keys / taint 目标 / personal),不只比 personal(recheck_compares_whole_journal)',
     edits: [
       swap(
         PE,
@@ -491,7 +510,11 @@ export const V1_D3A_MUTATIONS: readonly V1D3AMutation[] = [
     id: 'frozen_dir_path_deleted',
     clause: '冻结路径在某提交里是目录 → history_unclassifiable(不删子树)',
     edits: [
-      swap(PG, 'if (underFrozenPath(e.path, drop)) throw new PurgeHistoryError(', 'if (false) throw new PurgeHistoryError('),
+      swap(
+        PG,
+        'if (underFrozenPath(e.path, drop))\n        throw new PurgeHistoryError(',
+        'if (false)\n        throw new PurgeHistoryError(',
+      ),
     ],
     tests: [RG],
     expectRed: ['frozen_path_is_dir_unclassifiable', '冻结路径是目录'],
@@ -535,11 +558,7 @@ export const V1_D3A_MUTATIONS: readonly V1D3AMutation[] = [
     id: 'gc_personal_walk_removed',
     clause: 'gc 引用语料含私有仓库权威记录(gc_keeps_run_referenced_by_personal_lifecycle)',
     edits: [
-      swap(
-        GC,
-        "await walk(path.join(home, ...PERSONAL_REPO_REL.split('/'), 'lifecycle'), 0);",
-        '',
-      ),
+      swap(GC, "await walk(path.join(home, ...PERSONAL_REPO_REL.split('/'), 'lifecycle'), 0);", ''),
     ],
     tests: [GP],
     expectRed: [
@@ -555,9 +574,7 @@ export const V1_D3A_MUTATIONS: readonly V1D3AMutation[] = [
   {
     id: 'gc_home_unchecked',
     clause: 'HOME 无法确定 → GC_REFERENCE_SCAN_FAILED(不静默当作没有私有仓库)',
-    edits: [
-      swap(GC, "if (typeof home !== 'string' || !path.isAbsolute(home)) {", 'if (false) {'),
-    ],
+    edits: [swap(GC, "if (typeof home !== 'string' || !path.isAbsolute(home)) {", 'if (false) {')],
     tests: [GP],
     expectRed: ['HOME 不是绝对路径', D_GC],
     mustKill: ['HOME 不是绝对路径'],

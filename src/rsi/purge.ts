@@ -439,5 +439,7 @@ export const subcommand: RsiSubcommand = {
   owner: 'B5',
   // 部署组装处:前台命令注入真实私有仓库改写端口(`tick` 明确不注入);报告项经 stderr 输出
   run: (ctx) =>
-    runPurge(ctx, { personal: personalPurgePortFactory({ onInfo: purgeInfoReporter(ctx.stderr) }) }),
+    runPurge(ctx, {
+      personal: personalPurgePortFactory({ onInfo: purgeInfoReporter(ctx.stderr) }),
+    }),
 };

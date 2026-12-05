@@ -35,7 +35,11 @@ function callsOf(rel: string, fn: string): ts.CallExpression[] {
   const visit = (n: ts.Node): void => {
     if (ts.isCallExpression(n)) {
       const e = n.expression;
-      const name = ts.isIdentifier(e) ? e.text : ts.isPropertyAccessExpression(e) ? e.name.text : null;
+      const name = ts.isIdentifier(e)
+        ? e.text
+        : ts.isPropertyAccessExpression(e)
+          ? e.name.text
+          : null;
       if (name === fn) out.push(n);
     }
     ts.forEachChild(n, visit);
@@ -49,7 +53,10 @@ describe('purge_callers_inject_personal_port', () => {
     expect(callsOf('src/rsi/worker-entry.ts', 'personalPurgePortFactory')).toHaveLength(1);
     expect(callsOf('src/rsi/purge.ts', 'personalPurgePortFactory')).toHaveLength(1);
     for (const f of ['src/rsi/worker.ts', 'src/rsi/tick.ts', 'src/rsi/services/purge-engine.ts']) {
-      expect(importsOf(f).filter((s) => /assemble-purge|purge-port|purge-git/.test(s)), f).toEqual([]);
+      expect(
+        importsOf(f).filter((s) => /assemble-purge|purge-port|purge-git/.test(s)),
+        f,
+      ).toEqual([]);
     }
   });
 
@@ -63,10 +70,15 @@ describe('purge_callers_inject_personal_port', () => {
   });
 
   it('谁 import assemble-purge:恰为 worker-entry.ts 与 purge.ts(新增调用方 = 红)', () => {
-    const all = closureOf(['src/rsi/worker-entry.ts', 'src/rsi/purge.ts', 'src/rsi/tick.ts', 'src/rsi/worker.ts'], {
-      includeTypes: true,
-    });
-    const importers = [...all.files].filter((f) => importsOf(f).some((s) => /(^|\/)assemble-purge(\.js)?$/.test(s)));
+    const all = closureOf(
+      ['src/rsi/worker-entry.ts', 'src/rsi/purge.ts', 'src/rsi/tick.ts', 'src/rsi/worker.ts'],
+      {
+        includeTypes: true,
+      },
+    );
+    const importers = [...all.files].filter((f) =>
+      importsOf(f).some((s) => /(^|\/)assemble-purge(\.js)?$/.test(s)),
+    );
     expect(importers.sort()).toEqual(['src/rsi/purge.ts', 'src/rsi/worker-entry.ts']);
   });
 

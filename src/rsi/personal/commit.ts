@@ -721,7 +721,8 @@ export async function commitPersonalRewrite(
   }
   if (!/^[0-9a-f]{16}$/.test(spec.txnId)) throw new TreeSpecError('txnId 必须是 16 位十六进制');
   for (const sha of [spec.oldHead, spec.targetTip, spec.targetTree]) {
-    if (!/^[0-9a-f]{40}$/.test(sha)) throw new TreeSpecError('oldHead / targetTip / targetTree 必须是 40 位十六进制');
+    if (!/^[0-9a-f]{40}$/.test(sha))
+      throw new TreeSpecError('oldHead / targetTip / targetTree 必须是 40 位十六进制');
   }
   if (typeof spec.beforeRefUpdate !== 'function') {
     throw new TreeSpecError('commitPersonalRewrite 必须带 beforeRefUpdate');

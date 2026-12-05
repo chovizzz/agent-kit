@@ -21,7 +21,11 @@ import {
   type PurgeDeps,
   type PurgeResult,
 } from '../../../src/rsi/services/purge-engine.js';
-import { PurgeTransitionError, readPurgeJournal, writePurgeJournal } from '../../../src/rsi/services/purge-journal.js';
+import {
+  PurgeTransitionError,
+  readPurgeJournal,
+  writePurgeJournal,
+} from '../../../src/rsi/services/purge-journal.js';
 import { planPurgeTargets } from '../../../src/rsi/services/purge-plan.js';
 import { recoverUnderLock } from '../../../src/rsi/services/commit.js';
 import { resumeTaintWith } from '../../../src/rsi/services/taint.js';
@@ -55,7 +59,10 @@ const journalOf = async (sc: Sc) => {
 };
 
 /** 假端口:`pending → frozen → reduced → planned_rewrite → rewritten → verified → cleaned`,每步记录入参 */
-function chainPort(log: { record: PersonalPurgeRecord | null; disk: PersonalPurgeRecord | null }[], sc: Sc): PersonalPurgePort {
+function chainPort(
+  log: { record: PersonalPurgeRecord | null; disk: PersonalPurgeRecord | null }[],
+  sc: Sc,
+): PersonalPurgePort {
   return {
     probe: async () => 'present',
     advance: async (a): Promise<PersonalAdvance> => {
@@ -125,7 +132,11 @@ describe('缺省 fs 探测(未注入端口)', () => {
   it('无 personal 键的旧 journal 停在 signals_rewritten:有仓库时在 done 之前补跑(不因阶段下标跳过),而不是放行', async () => {
     const sc = await makeSc('pe-old-journal-');
     await makeRepoDir(sc);
-    await runFull(sc, { beforeWrite: (st) => { if (st === 'signals_rewritten') throw new Error('crash'); } }).catch(() => undefined);
+    await runFull(sc, {
+      beforeWrite: (st) => {
+        if (st === 'signals_rewritten') throw new Error('crash');
+      },
+    }).catch(() => undefined);
     // 旧版(无 personal 概念)已把 journal 推进到 signals_rewritten
     await withLock(sc.s, async (lock) => {
       const j = await journalOf(sc);
@@ -171,7 +182,10 @@ describe('缺省 fs 探测(未注入端口)', () => {
     const share = path.join(home, '.local', 'share', 'agent-kit');
     await mkdirp(sc.s.f.fx, share, 0o700);
     await writeFile(sc.s.f.fx, path.join(share, 'personal'), 'x'); // `personal` 是文件:lstat(personal/.git) → ENOTDIR
-    await expect(runFull(sc)).rejects.toMatchObject({ reason: 'purge_incomplete', stay: { code: 'personal_probe_failed' } });
+    await expect(runFull(sc)).rejects.toMatchObject({
+      reason: 'purge_incomplete',
+      stay: { code: 'personal_probe_failed' },
+    });
     expect((await journalOf(sc))?.phase).toBe('tainted');
   });
 });
@@ -181,9 +195,19 @@ describe('端口循环:先持久化后动作', () => {
     const sc = await makeSc('pe-chain-');
     const log: Parameters<typeof chainPort>[0] = [];
     const stages: string[] = [];
-    const r = await runFull(sc, { personal: chainPort(log, sc), beforeWrite: (st) => void stages.push(st) });
+    const r = await runFull(sc, {
+      personal: chainPort(log, sc),
+      beforeWrite: (st) => void stages.push(st),
+    });
     expect('personal' in r).toBe(false);
-    expect(log.map((l) => l.record?.state ?? null)).toEqual([null, 'frozen', 'reduced', 'planned_rewrite', 'rewritten', 'verified']);
+    expect(log.map((l) => l.record?.state ?? null)).toEqual([
+      null,
+      'frozen',
+      'reduced',
+      'planned_rewrite',
+      'rewritten',
+      'verified',
+    ]);
     for (const l of log) expect(l.disk).toEqual(l.record); // 起点就是已落盘的那条
     expect(stages.filter((x) => x.startsWith('personal_'))).toEqual([
       'personal_frozen',
@@ -194,7 +218,9 @@ describe('端口循环:先持久化后动作', () => {
       'personal_cleaned',
       'personal_rewritten',
     ]);
-    expect(stages.indexOf('signals_rewritten')).toBeGreaterThan(stages.lastIndexOf('personal_rewritten'));
+    expect(stages.indexOf('signals_rewritten')).toBeGreaterThan(
+      stages.lastIndexOf('personal_rewritten'),
+    );
     expect(await journalOf(sc)).toBeNull();
   });
 
@@ -202,7 +228,10 @@ describe('端口循环:先持久化后动作', () => {
     const sc = await makeSc('pe-trust-');
     const port: PersonalPurgePort = {
       probe: async () => 'present',
-      advance: async (a) => ({ kind: 'edge', next: { ...cleaned(), op_id: a.opId } as PersonalPurgeRecord }),
+      advance: async (a) => ({
+        kind: 'edge',
+        next: { ...cleaned(), op_id: a.opId } as PersonalPurgeRecord,
+      }),
     };
     await expect(runFull(sc, { personal: port })).rejects.toBeInstanceOf(PurgeTransitionError);
     const j = await journalOf(sc);
@@ -234,7 +263,9 @@ describe('端口循环:先持久化后动作', () => {
       probe: async () => 'present',
       advance: async () => ({ kind: 'edge', next: { state: 'frozen' } as never }),
     };
-    await expect(runFull(sc, { personal: port })).rejects.toMatchObject({ stay: { code: 'personal_record_invalid' } });
+    await expect(runFull(sc, { personal: port })).rejects.toMatchObject({
+      stay: { code: 'personal_record_invalid' },
+    });
     expect((await journalOf(sc))?.personal).toBeUndefined();
   });
 
@@ -258,7 +289,10 @@ describe('端口循环:先持久化后动作', () => {
     await withLock(sc.s, async (lock) => {
       const j = await journalOf(sc);
       if (j === null) throw new Error('journal 应在');
-      await writePurgeJournal(sc.s.ctx, lock, { ...j, personal: { ...rewritten(), op_id: '0'.repeat(16) } });
+      await writePurgeJournal(sc.s.ctx, lock, {
+        ...j,
+        personal: { ...rewritten(), op_id: '0'.repeat(16) },
+      });
     });
     const seen: (string | null)[] = [];
     const port: PersonalPurgePort = {
@@ -276,9 +310,16 @@ describe('端口循环:先持久化后动作', () => {
 
 describe('stay 分类', () => {
   it('码表:暂态与需人处置不相交;lock_busy / rollback_pending / personal_busy / personal_unwired 是暂态', () => {
-    expect([...PURGE_TRANSIENT_STAY_CODES].sort()).toEqual(['lock_busy', 'personal_busy', 'personal_unwired', 'rollback_pending']);
+    expect([...PURGE_TRANSIENT_STAY_CODES].sort()).toEqual([
+      'lock_busy',
+      'personal_busy',
+      'personal_unwired',
+      'rollback_pending',
+    ]);
     for (const c of PURGE_HUMAN_STAY_CODES) expect(isTransientStay(c), c).toBe(false);
-    expect(new Set([...PURGE_TRANSIENT_STAY_CODES, ...PURGE_HUMAN_STAY_CODES]).size).toBe(PURGE_TRANSIENT_STAY_CODES.length + PURGE_HUMAN_STAY_CODES.length);
+    expect(new Set([...PURGE_TRANSIENT_STAY_CODES, ...PURGE_HUMAN_STAY_CODES]).size).toBe(
+      PURGE_TRANSIENT_STAY_CODES.length + PURGE_HUMAN_STAY_CODES.length,
+    );
   });
 
   it('transient_stay_does_not_throw_or_trip_breaker:暂态 stay 返回结果,journal 原样,后续阶段未执行', async () => {
@@ -294,7 +335,9 @@ describe('stay 分类', () => {
   it('human_needed_stay_background_throws_purge_incomplete_safety:需人处置 stay 抛 PurgeStayError(reason=purge_incomplete),journal 原样', async () => {
     for (const code of PURGE_HUMAN_STAY_CODES) {
       const sc = await makeSc(`pe-human-${code}-`);
-      const err = await runFull(sc, { personal: stayPort({ kind: 'stay', code, hint: 'h' }) }).catch((e: unknown) => e);
+      const err = await runFull(sc, {
+        personal: stayPort({ kind: 'stay', code, hint: 'h' }),
+      }).catch((e: unknown) => e);
       expect(err, code).toBeInstanceOf(PurgeStayError);
       expect((err as PurgeStayError).reason).toBe('purge_incomplete');
       expect((err as PurgeStayError).stay.code).toBe(code);
@@ -306,7 +349,9 @@ describe('stay 分类', () => {
     const sc = await makeSc('pe-lockbusy-');
     await runFull(sc, { personal: stayPort({ kind: 'stay', code: 'lock_busy', hint: 'h' }) });
     const before = await journalOf(sc);
-    const r = await resume(sc, { personal: stayPort({ kind: 'stay', code: 'lock_busy', hint: 'h' }) });
+    const r = await resume(sc, {
+      personal: stayPort({ kind: 'stay', code: 'lock_busy', hint: 'h' }),
+    });
     expect(r.personal?.code).toBe('lock_busy');
     expect(await journalOf(sc)).toEqual(before);
   });
@@ -319,11 +364,15 @@ describe('recheck:计划被替换后端口能发现', () => {
     const port: PersonalPurgePort = {
       probe: async () => 'present',
       advance: async (a) => {
-        if (a.record === null) return { kind: 'edge', next: { ...frozen(), op_id: a.opId } as PersonalPurgeRecord };
+        if (a.record === null)
+          return { kind: 'edge', next: { ...frozen(), op_id: a.opId } as PersonalPurgeRecord };
         // 直接改盘(模拟计划被别处替换):下一次 recheck 必假
         const j = await journalOf(sc);
         if (j === null) throw new Error('journal 应在');
-        await writePurgeJournal(sc.s.ctx, a.held.rsi, { ...j, personal: { ...reduced({ plan_gen: 2 }), op_id: a.opId } as PersonalPurgeRecord });
+        await writePurgeJournal(sc.s.ctx, a.held.rsi, {
+          ...j,
+          personal: { ...reduced({ plan_gen: 2 }), op_id: a.opId } as PersonalPurgeRecord,
+        });
         flipped = await a.recheck();
         return { kind: 'stay', code: 'lock_busy', hint: 'h' };
       },
@@ -341,11 +390,15 @@ describe('recheck 比较整份 journal', () => {
     const port: PersonalPurgePort = {
       probe: async () => 'present',
       advance: async (a) => {
-        if (a.record === null) return { kind: 'edge', next: { ...frozen(), op_id: a.opId } as PersonalPurgeRecord };
+        if (a.record === null)
+          return { kind: 'edge', next: { ...frozen(), op_id: a.opId } as PersonalPurgeRecord };
         before = await a.recheck();
         const j = await journalOf(sc);
         if (j === null) throw new Error('journal 应在');
-        await writePurgeJournal(sc.s.ctx, a.held.rsi, { ...j, created_at: '2026-11-11T00:00:00.000Z' });
+        await writePurgeJournal(sc.s.ctx, a.held.rsi, {
+          ...j,
+          created_at: '2026-11-11T00:00:00.000Z',
+        });
         flipped = await a.recheck();
         return { kind: 'stay', code: 'lock_busy', hint: 'h' };
       },
@@ -355,4 +408,3 @@ describe('recheck 比较整份 journal', () => {
     expect(flipped).toBe(false);
   });
 });
-

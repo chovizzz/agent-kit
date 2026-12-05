@@ -10,7 +10,11 @@ import * as path from 'node:path';
 import { remove } from '../io/safe-fs.js';
 import { ownerRepoFingerprint, personalHome, type PersonalHome } from './personal/home-state.js';
 import { acquirePersonalLock } from './personal/personal-lock.js';
-import { createPersonalPurgePort, type PurgeCleanup, type PurgeInfo } from './personal/purge-port.js';
+import {
+  createPersonalPurgePort,
+  type PurgeCleanup,
+  type PurgeInfo,
+} from './personal/purge-port.js';
 import { homeTxnStore } from './personal/rollback-ports.js';
 import { rsiDirReadonly, type RsiLockDeps } from './lock.js';
 import { RsiLockError } from './lock-error.js';

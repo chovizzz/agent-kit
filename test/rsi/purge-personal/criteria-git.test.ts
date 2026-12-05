@@ -15,7 +15,15 @@ import {
   treeEntries,
 } from '../../../src/rsi/personal/purge-git.js';
 import type { ClosedGit } from '../../../src/rsi/personal/repo-check.js';
-import { READ_OPTS, git, makeWorld, repoDeps, slowTests, withLock, type World } from '../personal/repo-helpers.js';
+import {
+  READ_OPTS,
+  git,
+  makeWorld,
+  repoDeps,
+  slowTests,
+  withLock,
+  type World,
+} from '../personal/repo-helpers.js';
 import { BAD_RUN, X, commitFiles, drive, realPort, seedHistory } from './git-fixture.js';
 
 slowTests();
@@ -32,7 +40,10 @@ describe('判据 a–d', () => {
   it('改写之前:F 的记录仍在 → reintroduced(record);改写清理之后 → ok 且无 shared', async () => {
     const w = await makeWorld('cr-ok-');
     await seedHistory(w);
-    const F = await withGit(w, (g) => discover(g, [git(w, ['rev-parse', 'refs/heads/rsi'])], [BAD_RUN]).frozen);
+    const F = await withGit(
+      w,
+      (g) => discover(g, [git(w, ['rev-parse', 'refs/heads/rsi'])], [BAD_RUN]).frozen,
+    );
     const pre = await withGit(w, (g) => checkCriteria(g, takeSnapshot(g), F, [BAD_RUN]));
     expect(pre).toMatchObject({ kind: 'reintroduced', why: 'record' });
     await drive(realPort(w), null);
@@ -43,7 +54,10 @@ describe('判据 a–d', () => {
   it('改写之后 F 路径 / F 的 id 出现在提交消息里 → 分别报 path / message', async () => {
     const w = await makeWorld('cr-re-');
     await seedHistory(w);
-    const F = await withGit(w, (g) => discover(g, [git(w, ['rev-parse', 'refs/heads/rsi'])], [BAD_RUN]).frozen);
+    const F = await withGit(
+      w,
+      (g) => discover(g, [git(w, ['rev-parse', 'refs/heads/rsi'])], [BAD_RUN]).frozen,
+    );
     await drive(realPort(w), null);
     await commitFiles(w, [{ path: 'rules/n.md', content: 'n\n' }], { message: `mentions ${X}` });
     expect(await withGit(w, (g) => checkCriteria(g, takeSnapshot(g), F, [BAD_RUN]))).toMatchObject({
@@ -52,10 +66,15 @@ describe('判据 a–d', () => {
     });
     const w2 = await makeWorld('cr-re2-');
     await seedHistory(w2);
-    const F2 = await withGit(w2, (g) => discover(g, [git(w2, ['rev-parse', 'refs/heads/rsi'])], [BAD_RUN]).frozen);
+    const F2 = await withGit(
+      w2,
+      (g) => discover(g, [git(w2, ['rev-parse', 'refs/heads/rsi'])], [BAD_RUN]).frozen,
+    );
     await drive(realPort(w2), null);
     await commitFiles(w2, [{ path: `rules/${X}.md`, content: 'again\n' }]);
-    expect(await withGit(w2, (g) => checkCriteria(g, takeSnapshot(g), F2, [BAD_RUN]))).toMatchObject({
+    expect(
+      await withGit(w2, (g) => checkCriteria(g, takeSnapshot(g), F2, [BAD_RUN])),
+    ).toMatchObject({
       kind: 'reintroduced',
       why: 'path',
     });
@@ -66,12 +85,16 @@ describe('判据 a–d', () => {
     await seedHistory(w);
     await commitFiles(w, [{ path: 'rules/copy.md', content: 'SECRET-CONTENT-OF-X\n' }]);
     await commitFiles(w, [{ path: 'rules/copy2.md', content: 'SECRET-CONTENT-OF-X\n' }]);
-    const F = await withGit(w, (g) => discover(g, [git(w, ['rev-parse', 'refs/heads/rsi'])], [BAD_RUN]).frozen);
+    const F = await withGit(
+      w,
+      (g) => discover(g, [git(w, ['rev-parse', 'refs/heads/rsi'])], [BAD_RUN]).frozen,
+    );
     await drive(realPort(w), null);
     const r = await withGit(w, (g) => checkCriteria(g, takeSnapshot(g), F, [BAD_RUN]));
     expect(r.kind).toBe('ok');
     // 同一 oid 的全部路径别名都逐条列出(不依赖 rev-list 选哪个名字)
-    if (r.kind === 'ok') expect(r.shared.map((s) => s.path)).toEqual(['rules/copy.md', 'rules/copy2.md']);
+    if (r.kind === 'ok')
+      expect(r.shared.map((s) => s.path)).toEqual(['rules/copy.md', 'rules/copy2.md']);
   });
 });
 
@@ -104,7 +127,11 @@ describe('判据 e 与快照', () => {
 describe('路径无法无损重建', () => {
   it('non_utf8_path_unclassifiable:ls-tree 的路径含替换字符(原字节不是合法 UTF-8)→ history_unclassifiable,不改名重建', () => {
     const fake = {
-      run: () => ({ status: 0, stdout: `100644 blob ${'a'.repeat(40)}\tru\uFFFDle.md\0`, stderr: '' }),
+      run: () => ({
+        status: 0,
+        stdout: `100644 blob ${'a'.repeat(40)}\tru\uFFFDle.md\0`,
+        stderr: '',
+      }),
     } as unknown as ClosedGit;
     try {
       treeEntries(fake, 'HEAD');
@@ -118,13 +145,25 @@ describe('路径无法无损重建', () => {
 
 describe('冻结集上限(并集构造回边时复核)', () => {
   it('frozen_union_overflow_detected:并集任一维度超上限 → frozenWithinMax 为假(不截断);恰在上限 → 真', () => {
-    const ids = (n: number): string[] => Array.from({ length: n }, (_, i) => `ra_${i.toString(16).padStart(12, '0')}`);
+    const ids = (n: number): string[] =>
+      Array.from({ length: n }, (_, i) => `ra_${i.toString(16).padStart(12, '0')}`);
     const f = { ids: ids(1000), paths: [], oids: [], shas: [] };
     expect(frozenWithinMax(f)).toBe(true);
     expect(frozenWithinMax({ ...f, ids: ids(1001) })).toBe(false);
-    expect(frozenWithinMax({ ...f, paths: Array.from({ length: 8001 }, (_, i) => `p${i}`) })).toBe(false);
-    expect(frozenWithinMax({ ...f, oids: Array.from({ length: 20001 }, (_, i) => i.toString(16).padStart(40, '0')) })).toBe(false);
-    expect(frozenWithinMax({ ...f, shas: Array.from({ length: 4001 }, (_, i) => i.toString(16).padStart(64, '0')) })).toBe(false);
+    expect(frozenWithinMax({ ...f, paths: Array.from({ length: 8001 }, (_, i) => `p${i}`) })).toBe(
+      false,
+    );
+    expect(
+      frozenWithinMax({
+        ...f,
+        oids: Array.from({ length: 20001 }, (_, i) => i.toString(16).padStart(40, '0')),
+      }),
+    ).toBe(false);
+    expect(
+      frozenWithinMax({
+        ...f,
+        shas: Array.from({ length: 4001 }, (_, i) => i.toString(16).padStart(64, '0')),
+      }),
+    ).toBe(false);
   });
 });
-

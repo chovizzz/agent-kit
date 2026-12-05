@@ -30,8 +30,11 @@ import {
 slowTests();
 
 const allPaths = (w: Parameters<typeof git>[0]): string[] =>
-  git(w, ['log', '--format=', '--name-only', 'refs/heads/rsi']).split('\n').filter((x) => x !== '');
-const allMessages = (w: Parameters<typeof git>[0]): string => git(w, ['log', '--format=%B', 'refs/heads/rsi']);
+  git(w, ['log', '--format=', '--name-only', 'refs/heads/rsi'])
+    .split('\n')
+    .filter((x) => x !== '');
+const allMessages = (w: Parameters<typeof git>[0]): string =>
+  git(w, ['log', '--format=%B', 'refs/heads/rsi']);
 
 describe('主路径:改写 + 清理', () => {
   it('完整驱动 → cleaned;判据 a–e 成立;保留候选与无关文件完好;旧对象物理消失', async () => {
@@ -40,10 +43,20 @@ describe('主路径:改写 + 清理', () => {
     const oldBlobX = git(w, ['rev-parse', `${c2}:rules/${X}.md`]);
     const oldTip = tipOf(w);
     const infos: unknown[] = [];
-    const out = await drive(realPort(w, (i) => infos.push(i)), null);
+    const out = await drive(
+      realPort(w, (i) => infos.push(i)),
+      null,
+    );
     expect(out.stay).toBeNull();
     expect(out.rec?.state).toBe('cleaned');
-    expect(out.trail).toEqual(['frozen', 'reduced', 'planned_rewrite', 'rewritten', 'verified', 'cleaned']);
+    expect(out.trail).toEqual([
+      'frozen',
+      'reduced',
+      'planned_rewrite',
+      'rewritten',
+      'verified',
+      'cleaned',
+    ]);
     const tip = tipOf(w);
     expect(tip).not.toBe(oldTip);
     // a / b
@@ -53,7 +66,9 @@ describe('主路径:改写 + 清理', () => {
     expect(allMessages(w)).not.toContain(X);
     expect(allMessages(w)).toContain('rsi: purge_rewrite redacted');
     // 保留项
-    expect(pathsAtTip(w)).toEqual(expect.arrayContaining([`lifecycle/${K}.json`, `rules/${K}.md`, 'rules/unrelated.md']));
+    expect(pathsAtTip(w)).toEqual(
+      expect.arrayContaining([`lifecycle/${K}.json`, `rules/${K}.md`, 'rules/unrelated.md']),
+    );
     // c / e:blob 与旧提交在 gc 之后不可达且已物理删除
     expect(objectExists(w, oldBlobX)).toBe(false);
     expect(objectExists(w, oldTip)).toBe(false);
@@ -69,15 +84,22 @@ describe('主路径:改写 + 清理', () => {
     if (planned.rec?.state !== 'planned_rewrite') throw new Error('夹具');
     const later = realPort(w, undefined, undefined, () => new Date('2031-06-01T12:34:56.000Z'));
     const again = await step(later, { ...planned.rec, state: 'reduced', target_tip: null });
-    expect(again).toMatchObject({ kind: 'edge', next: { state: 'planned_rewrite', target_tip: planned.rec.target_tip } });
+    expect(again).toMatchObject({
+      kind: 'edge',
+      next: { state: 'planned_rewrite', target_tip: planned.rec.target_tip },
+    });
   });
 
   it('作者 / 提交者 / 日期逐字保留:保留提交的身份信息在改写后不变', async () => {
     const w = await makeWorld('pg-ident-');
     await seedHistory(w);
-    const before = git(w, ['log', '--format=%an|%ae|%aI|%cn|%ce|%cI|%s', 'refs/heads/rsi']).split('\n');
+    const before = git(w, ['log', '--format=%an|%ae|%aI|%cn|%ce|%cI|%s', 'refs/heads/rsi']).split(
+      '\n',
+    );
     await drive(realPort(w), null);
-    const after = git(w, ['log', '--format=%an|%ae|%aI|%cn|%ce|%cI|%s', 'refs/heads/rsi']).split('\n');
+    const after = git(w, ['log', '--format=%an|%ae|%aI|%cn|%ce|%cI|%s', 'refs/heads/rsi']).split(
+      '\n',
+    );
     // 提交数不变(只重写,不丢提交);身份 / 日期逐项相同;主题只允许被整条替换为固定文案
     expect(after.length).toBe(before.length);
     for (let i = 0; i < before.length; i++) {
@@ -100,7 +122,10 @@ describe('主路径:改写 + 清理', () => {
     await seedHistory(w);
     await commitFiles(w, [{ path: `lifecycle/${Y}.json`, content: recordJson(Y, null, SHA_Y) }]);
     const infos: { provenanceUnknown?: readonly string[] }[] = [];
-    const out = await drive(realPort(w, (i) => infos.push(i)), null);
+    const out = await drive(
+      realPort(w, (i) => infos.push(i)),
+      null,
+    );
     expect(out.rec?.state).toBe('cleaned');
     expect(infos.flatMap((i) => [...(i.provenanceUnknown ?? [])])).toContain(Y);
     expect(pathsAtTip(w)).toContain(`lifecycle/${Y}.json`);
@@ -158,14 +183,18 @@ describe('rollback_pending:F 里有候选尚未到终态', () => {
   it('F 的成员在权威记录里还是非终态(proposed)→ 暂态 stay rollback_pending,历史不动;转终态后再推进即通过', async () => {
     const w = await makeWorld('pg-pending-');
     await seedHistory(w);
-    await commitFiles(w, [{ path: `lifecycle/${X}.json`, content: recordJson(X, BAD_RUN, SHA_X, 'proposed', 3) }]);
+    await commitFiles(w, [
+      { path: `lifecycle/${X}.json`, content: recordJson(X, BAD_RUN, SHA_X, 'proposed', 3) },
+    ]);
     const tip = tipOf(w);
     const port = realPort(w);
     const out = await drive(port, null);
     expect(out.stay?.code).toBe('rollback_pending');
     expect(out.rec?.state).toBe('frozen');
     expect(tipOf(w)).toBe(tip);
-    await commitFiles(w, [{ path: `lifecycle/${X}.json`, content: recordJson(X, BAD_RUN, SHA_X, 'rejected', 4) }]);
+    await commitFiles(w, [
+      { path: `lifecycle/${X}.json`, content: recordJson(X, BAD_RUN, SHA_X, 'rejected', 4) },
+    ]);
     // 新提交使 old_head 前移:从**落盘的 frozen 记录**续做(旧 old_head / 旧 F),由 T2 并入重规划;最终完成且原冻结成员已清除
     const again = await drive(port, out.rec);
     expect(again.rec?.state).toBe('cleaned');
@@ -182,10 +211,13 @@ describe('E1:规划期间出现新写入', () => {
     expect(planned.rec?.state).toBe('planned_rewrite');
     // 新的同源候选(来源 run-bad)在规划之后被提交
     const Z = 'ra_e5e5e5e5e5e5';
-    await commitFiles(w, [{ path: `lifecycle/${Z}.json`, content: recordJson(Z, BAD_RUN, 'f'.repeat(64)) }]);
+    await commitFiles(w, [
+      { path: `lifecycle/${Z}.json`, content: recordJson(Z, BAD_RUN, 'f'.repeat(64)) },
+    ]);
     const next = await step(port, planned.rec);
     expect(next.kind).toBe('edge');
-    if (next.kind !== 'edge' || next.next.state !== 'frozen') throw new Error(`应回 frozen:${JSON.stringify(next)}`);
+    if (next.kind !== 'edge' || next.next.state !== 'frozen')
+      throw new Error(`应回 frozen:${JSON.stringify(next)}`);
     expect(next.next.plan_gen).toBe(2);
     expect(next.next.frozen.ids).toEqual(expect.arrayContaining([X, Z]));
     const fin = await drive(port, next.next);
@@ -208,10 +240,14 @@ describe('E1:规划期间出现新写入', () => {
   it('LATE_RUN 与 KEEP_RUN 不在 taint 集合内的候选不被误删', async () => {
     const w = await makeWorld('pg-keep-');
     await seedHistory(w);
-    await commitFiles(w, [{ path: `lifecycle/${Y}.json`, content: recordJson(Y, LATE_RUN, SHA_Y) }]);
+    await commitFiles(w, [
+      { path: `lifecycle/${Y}.json`, content: recordJson(Y, LATE_RUN, SHA_Y) },
+    ]);
     const out = await drive(realPort(w), null, [BAD_RUN]);
     expect(out.rec?.state).toBe('cleaned');
-    expect(pathsAtTip(w)).toEqual(expect.arrayContaining([`lifecycle/${Y}.json`, `lifecycle/${K}.json`]));
+    expect(pathsAtTip(w)).toEqual(
+      expect.arrayContaining([`lifecycle/${Y}.json`, `lifecycle/${K}.json`]),
+    );
     void KEEP_RUN;
   });
 });
@@ -226,7 +262,8 @@ describe('E2 / 物理清理', () => {
     await commitFiles(w, [{ path: `rules/${X}.md`, content: 'SECRET-AGAIN\n' }]);
     const next = await step(port, rw.rec);
     expect(next.kind).toBe('edge');
-    if (next.kind !== 'edge' || next.next.state !== 'frozen') throw new Error(`应回 frozen:${JSON.stringify(next)}`);
+    if (next.kind !== 'edge' || next.next.state !== 'frozen')
+      throw new Error(`应回 frozen:${JSON.stringify(next)}`);
     expect(next.next.plan_gen).toBe((rw.rec as { plan_gen: number }).plan_gen + 1);
     const fin = await drive(port, next.next);
     expect(fin.rec?.state).toBe('cleaned');
@@ -368,7 +405,9 @@ describe('CAS 与清理前的再核', () => {
   it('record_blob_at_other_lifecycle_path_unclassifiable:同一记录 blob 出现在别的 lifecycle 路径(blob 缓存命中)→ history_unclassifiable,不猜', async () => {
     const w = await makeWorld('pg-alias-id-');
     await seedHistory(w);
-    await commitFiles(w, [{ path: `lifecycle/${Y}.json`, content: recordJson(K, KEEP_RUN, SHA_K) }]);
+    await commitFiles(w, [
+      { path: `lifecycle/${Y}.json`, content: recordJson(K, KEEP_RUN, SHA_K) },
+    ]);
     const out = await drive(realPort(w), null);
     expect(out.stay?.code).toBe('history_unclassifiable');
   });
@@ -417,4 +456,3 @@ describe('冻结路径是目录', () => {
     expect(refsOf(w)).toBe(before);
   });
 });
-

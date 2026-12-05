@@ -21,10 +21,7 @@ export class PurgeHistoryError extends Error {
   override readonly name = 'PurgeHistoryError';
   constructor(
     readonly code:
-      | 'extra_refs'
-      | 'history_not_linear'
-      | 'history_unclassifiable'
-      | 'frozen_set_too_large',
+      'extra_refs' | 'history_not_linear' | 'history_unclassifiable' | 'frozen_set_too_large',
     detail?: string,
   ) {
     super(`purge history: ${code}${detail === undefined ? '' : ` (${detail})`}`);
@@ -86,7 +83,8 @@ export function treeEntries(git: ClosedGit, commit: string): TreeEntry[] {
     }
     const p = ent.slice(tab + 1);
     // 路径不是合法 UTF-8(出现替换字符)→ 无法无损重建(会被改名 / 与别的路径合并):fail-closed,不猜
-    if (p.includes('\uFFFD')) throw new PurgeHistoryError('history_unclassifiable', 'non_utf8_path');
+    if (p.includes('\uFFFD'))
+      throw new PurgeHistoryError('history_unclassifiable', 'non_utf8_path');
     res.push({ mode, type, oid, path: p });
   }
   return res;
@@ -131,7 +129,10 @@ interface RecordVersion {
 const LIFECYCLE_FILE_RE = /^lifecycle\/(ra_[0-9a-f]{12})\.json$/;
 
 /** 候选 `id` 在两个类别下的目标路径(`gates.expectedTargetPath` 的两种取值;测试对照真实函数) */
-export const categoryTargetPaths = (id: string): string[] => [`rules/${id}.md`, `pitfalls/${id}.md`];
+export const categoryTargetPaths = (id: string): string[] => [
+  `rules/${id}.md`,
+  `pitfalls/${id}.md`,
+];
 
 export interface Discovery {
   /** F:id / 路径 / 冻结时的 blob oid / content_sha256(各自升序去重) */
@@ -151,7 +152,11 @@ interface Scan {
   unknown: Set<string>;
 }
 
-function parseRecord(git: ClosedGit, blob: string, pathHint: string): RecordVersion & { hasSource: boolean } {
+function parseRecord(
+  git: ClosedGit,
+  blob: string,
+  pathHint: string,
+): RecordVersion & { hasSource: boolean } {
   const raw = gitMust(git, 'cat-file', ['cat-file', 'blob', blob], { readOnly: true });
   let json: unknown;
   try {
@@ -383,7 +388,10 @@ export interface RewritePlan {
 }
 
 /** 提交消息是否含 F 的任一 id / content_sha256 */
-export function messageHasMarker(message: string, f: Pick<PurgeFrozenSet, 'ids' | 'shas'>): boolean {
+export function messageHasMarker(
+  message: string,
+  f: Pick<PurgeFrozenSet, 'ids' | 'shas'>,
+): boolean {
   return f.ids.some((id) => message.includes(id)) || f.shas.some((s) => message.includes(s));
 }
 
@@ -396,7 +404,7 @@ export function rebuild(git: ClosedGit, oldHead: string, f: PurgeFrozenSet): Rew
   const commits = listCommits(git, [oldHead]);
   const byOid = new Map(commits.map((c) => [c.oid, c]));
   const chain: string[] = [];
-  for (let cur: string | undefined = oldHead; cur !== undefined; ) {
+  for (let cur: string | undefined = oldHead; cur !== undefined;) {
     const c = byOid.get(cur);
     if (c === undefined) throw new PurgeHistoryError('history_unclassifiable', 'chain');
     if (c.parents.length > 1) throw new PurgeHistoryError('history_not_linear');
@@ -414,7 +422,8 @@ export function rebuild(git: ClosedGit, oldHead: string, f: PurgeFrozenSet): Rew
     for (const e of treeEntries(git, oid)) {
       if (drop.has(e.path)) continue;
       // 冻结路径在这个提交里是目录(其下有文件):契约只授权删除候选文件,不授权删子树 → fail-closed
-      if (underFrozenPath(e.path, drop)) throw new PurgeHistoryError('history_unclassifiable', 'frozen_path_is_dir');
+      if (underFrozenPath(e.path, drop))
+        throw new PurgeHistoryError('history_unclassifiable', 'frozen_path_is_dir');
       insertEntry(root, e);
     }
     const tree = writeNode(git, root);
@@ -605,7 +614,11 @@ export function checkCriteria(
 }
 
 /** 判据 e:R5 之后,`oids`(`shared` 之外)逐个 `cat-file --batch-check` 必须 missing;返回仍存在的 oid(空 = 通过) */
-export function stillPresent(git: ClosedGit, oids: readonly string[], shared: ReadonlySet<string>): string[] {
+export function stillPresent(
+  git: ClosedGit,
+  oids: readonly string[],
+  shared: ReadonlySet<string>,
+): string[] {
   const want = oids.filter((o) => !shared.has(o));
   if (want.length === 0) return [];
   const out = gitMust(git, 'cat-file', ['cat-file', '--batch-check'], {

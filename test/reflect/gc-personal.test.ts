@@ -53,7 +53,12 @@ async function world(): Promise<W> {
   const io = createIoContext({
     cwd: REPO_ROOT,
     root: w.repo.dir,
-    env: { KIT_TMP: w.parent, KIT_STATE_DIR: w.state, PATH: '/usr/bin:/bin', KIT_REAL_HOME_OVERRIDE: home },
+    env: {
+      KIT_TMP: w.parent,
+      KIT_STATE_DIR: w.state,
+      PATH: '/usr/bin:/bin',
+      KIT_REAL_HOME_OVERRIDE: home,
+    },
   });
   if (io.hostEnv['HOME'] !== home) throw new Error('fixture: 假 HOME 未生效');
   for (const r of [OLD, OLD2]) {
@@ -61,7 +66,13 @@ async function world(): Promise<W> {
     await safe.mkdirp(io, dir, 0o700);
     await safe.writeFile(io, path.join(dir, 'report.json'), report(r), { mode: 0o600 });
   }
-  return { w, io, home, fx, life: path.join(home, '.local', 'share', 'agent-kit', 'personal', 'lifecycle') };
+  return {
+    w,
+    io,
+    home,
+    fx,
+    life: path.join(home, '.local', 'share', 'agent-kit', 'personal', 'lifecycle'),
+  };
 }
 
 const putLife = async (x: W, name: string, text: string): Promise<void> => {
@@ -85,7 +96,11 @@ describe('gc 引用语料含私有仓库记录', () => {
 
   it('gc_keeps_run_referenced_by_personal_lifecycle:私有记录的 source_proposal.run_id 引用的 run 保留(reason=referenced),未引用的照删', async () => {
     const x = await world();
-    await putLife(x, `${ID}.json`, JSON.stringify({ id: ID, source_proposal: { run_id: OLD, proposal_id: 'p-1' } }));
+    await putLife(
+      x,
+      `${ID}.json`,
+      JSON.stringify({ id: ID, source_proposal: { run_id: OLD, proposal_id: 'p-1' } }),
+    );
     const dry = await gc(x, ['--gc']);
     expect(dry.code).toBe(ExitCode.OK);
     expect(dry.out).toContain(`keep run=${OLD} reason=referenced`);
@@ -123,6 +138,8 @@ describe('gc 引用语料含私有仓库记录', () => {
   it('HOME 不是绝对路径 → fail-closed(不静默当作没有私有仓库)', async () => {
     const x = await world();
     const bad = { ...x.io, hostEnv: { ...x.io.hostEnv, HOME: 'relative/home' } } as IoContext;
-    await expect(planReflectGc(bad, NOW)).rejects.toMatchObject({ code: 'GC_REFERENCE_SCAN_FAILED' });
+    await expect(planReflectGc(bad, NOW)).rejects.toMatchObject({
+      code: 'GC_REFERENCE_SCAN_FAILED',
+    });
   });
 });

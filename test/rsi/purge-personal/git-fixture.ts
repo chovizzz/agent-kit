@@ -5,10 +5,25 @@
 import type { PersonalPurgeRecord } from '../../../src/contracts/rsi.js';
 import { commitPersonal, openPersonalRepo } from '../../../src/rsi/personal/commit.js';
 import { acquirePersonalLock } from '../../../src/rsi/personal/personal-lock.js';
-import { createPersonalPurgePort, type PurgeCleanup, type PurgeInfo } from '../../../src/rsi/personal/purge-port.js';
-import type { PersonalAdvance, PersonalPurgePort, PurgeStayCode } from '../../../src/rsi/services/purge-engine.js';
+import {
+  createPersonalPurgePort,
+  type PurgeCleanup,
+  type PurgeInfo,
+} from '../../../src/rsi/personal/purge-port.js';
+import type {
+  PersonalAdvance,
+  PersonalPurgePort,
+  PurgeStayCode,
+} from '../../../src/rsi/services/purge-engine.js';
 import { rec } from '../personal/transition-fixture.js';
-import { BOOT_OPTS, git, gitRaw, repoDeps, withLock, type World } from '../personal/repo-helpers.js';
+import {
+  BOOT_OPTS,
+  git,
+  gitRaw,
+  repoDeps,
+  withLock,
+  type World,
+} from '../personal/repo-helpers.js';
 
 export const X = 'ra_a1a1a1a1a1a1';
 export const Y = 'ra_b2b2b2b2b2b2';
@@ -104,11 +119,15 @@ export function userCommit(
   return git(w, ['rev-parse', 'refs/heads/rsi']);
 }
 
-export const refsOf = (w: World): string => git(w, ['for-each-ref', '--format=%(refname) %(objectname)']);
+export const refsOf = (w: World): string =>
+  git(w, ['for-each-ref', '--format=%(refname) %(objectname)']);
 export const tipOf = (w: World): string => git(w, ['rev-parse', 'refs/heads/rsi']);
-export const objectExists = (w: World, oid: string): boolean => gitRaw(w, ['cat-file', '-e', oid]).status === 0;
+export const objectExists = (w: World, oid: string): boolean =>
+  gitRaw(w, ['cat-file', '-e', oid]).status === 0;
 export const pathsAtTip = (w: World): string[] =>
-  git(w, ['ls-tree', '-r', '--name-only', 'refs/heads/rsi']).split('\n').filter((x) => x !== '');
+  git(w, ['ls-tree', '-r', '--name-only', 'refs/heads/rsi'])
+    .split('\n')
+    .filter((x) => x !== '');
 
 export interface Driven {
   rec: PersonalPurgeRecord | null;
@@ -159,7 +178,10 @@ export async function drive(
   let cur = from;
   const trail: string[] = [];
   for (let i = 0; i < 24; i++) {
-    if (cur !== null && (cur.state === 'cleaned' || cur.state === 'absent' || cur.state === until)) {
+    if (
+      cur !== null &&
+      (cur.state === 'cleaned' || cur.state === 'absent' || cur.state === until)
+    ) {
       return { rec: cur, stay: null, trail };
     }
     const r = await step(port, cur, taintRuns);

@@ -1,7 +1,11 @@
 /**
  * D3a(W0-33〔占位号〕)测试夹具:purge journal 的 `personal` 记录构造器。**不调用被测的 transition writer**(期望由测试手写)。
  */
-import type { PersonalPurgeRecord, PurgeFrozenSet, RsiPurgeJournal } from '../../../src/contracts/rsi.js';
+import type {
+  PersonalPurgeRecord,
+  PurgeFrozenSet,
+  RsiPurgeJournal,
+} from '../../../src/contracts/rsi.js';
 
 export const OP = '0123456789abcdef';
 export const SHA = 'a'.repeat(64);
@@ -40,8 +44,16 @@ const common = (o: { plan_gen?: number; frozen?: PurgeFrozenSet; old_head?: stri
 });
 type Common = { plan_gen?: number; frozen?: PurgeFrozenSet; old_head?: string };
 
-export const frozen = (o: Common = {}): Active => ({ state: 'frozen', ...common(o), target_tip: null });
-export const reduced = (o: Common = {}): Active => ({ state: 'reduced', ...common(o), target_tip: null });
+export const frozen = (o: Common = {}): Active => ({
+  state: 'frozen',
+  ...common(o),
+  target_tip: null,
+});
+export const reduced = (o: Common = {}): Active => ({
+  state: 'reduced',
+  ...common(o),
+  target_tip: null,
+});
 export const planned = (o: Common = {}): Active => ({
   state: 'planned_rewrite',
   ...common(o),
