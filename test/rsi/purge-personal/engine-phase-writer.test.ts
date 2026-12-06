@@ -177,29 +177,47 @@ describe('外层阶段推进:transition writer 拒绝向前跳级', () => {
 });
 
 describe('journal 持久化写点之前丢锁', () => {
+  const isJournalPoint = (n: string): boolean =>
+    n.startsWith('before:') && n.includes('purge-journal');
+
   it(
-    'journal_write_lock_lost_stops_progress:每个 beforeWrite 点丢 rsi 锁 → lock_lost 原样上抛,端口不再被推进;重新拿锁续做到完成',
+    'journal_write_lock_lost_stops_progress:purge journal 的每一种持久化写点(tmp-remove / tmp-write / rename / 删除,各取首次与末次)之前丢 rsi 锁 → lock_lost 原样上抛;丢锁时刻之后端口不再被推进、盘上 journal 与丢锁瞬间逐字相同(失败写点没有先提交);重新拿锁续做到完成',
     async () => {
       const rec = await makeSc('pw-lk-rec-');
       const names: string[] = [];
       await runFull(rec, {
         personal: walkPort({ advances: 0 }),
-        beforeWrite: (n) => void names.push(n),
+        hooks: { point: (n) => void (isJournalPoint(n) && names.push(n)) },
       });
-      expect(names.length, '正向前提:写点清单足够长').toBeGreaterThan(8);
-      for (let k = 1; k <= names.length; k++) {
+      expect(names.length, '正向前提:journal 写点足够多').toBeGreaterThan(20);
+      const picks = new Set<number>();
+      for (const nm of new Set(names)) {
+        picks.add(names.indexOf(nm) + 1);
+        picks.add(names.lastIndexOf(nm) + 1);
+      }
+      expect(picks.size, '至少覆盖 5 种写点的首次与末次').toBeGreaterThanOrEqual(8);
+      for (const k of [...picks].sort((a, b) => a - b)) {
         const sc = await makeSc(`pw-lk-${k}-`);
         const box: Parameters<typeof walkPort>[0] = { advances: 0 };
         let n = 0;
+        let atLoss = -1;
+        let journalAtLoss = '';
         const err = await runFull(sc, {
           personal: walkPort(box),
-          beforeWrite: async () => {
-            if (++n === k) await remove(sc.s.f.fx, path.join(sc.s.rsi, 'lock'));
+          hooks: {
+            point: async (name) => {
+              if (!isJournalPoint(name) || ++n !== k) return;
+              atLoss = box.advances;
+              journalAtLoss = JSON.stringify(await journalOf(sc));
+              await remove(sc.s.f.fx, path.join(sc.s.rsi, 'lock')); // 失锁:该写点的 assertHeld 抛错
+            },
           },
         }).catch((e: unknown) => e);
         expect(err, `k=${k} ${names[k - 1]}`).toMatchObject({ kind: 'lock_lost' });
-        // 每次 advance 之后紧跟一个 beforeWrite:丢锁之后若还在推进,advance 次数会超过已触发的写点数
-        expect(box.advances, `k=${k}`).toBeLessThanOrEqual(k);
+        expect(atLoss, `k=${k}`).toBeGreaterThanOrEqual(0);
+        expect(box.advances, `k=${k}:丢锁之后端口不再被推进`).toBe(atLoss);
+        // 在重新拿锁之前断言:失败的写点没有先提交
+        expect(JSON.stringify(await journalOf(sc)), `k=${k}`).toBe(journalAtLoss);
         // 重新拿锁:从落盘的记录续做到完成(journal 删除)
         const box2: Parameters<typeof walkPort>[0] = { advances: 0 };
         await mkdirp(sc.s.f.fx, sc.s.rsi, 0o700);

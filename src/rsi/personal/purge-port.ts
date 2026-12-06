@@ -405,9 +405,18 @@ async function rewritten(
     }
     cleanup(git); // R5(幂等)
     const s1 = takeSnapshot(git);
+    // 授权与快照绑定:R6 验证的快照必须就是被授权的那份历史(清理期间 tip 动了 / 出现了别的引用 → 本轮作废,下一轮重做 R0)
+    if (s1.tip !== tip || checkRewritable(git) !== tip) {
+      lastPresent = false;
+      continue;
+    }
     const c = checkCriteria(git, s1, rec.frozen, a.taintRuns);
     if (c.kind === 'reintroduced') {
-      // E2:`tip` 是 `target_tip` 的后代(上面已核)→ 以它为 old_head 回 R2
+      // E2:`tip` 是 `target_tip` 的后代(上面已核)→ 以它为 old_head 回 R2;先确认快照未变(不在变化的历史上重规划)
+      if (!snapshotsEqual(s1, takeSnapshot(git))) {
+        lastPresent = false;
+        continue;
+      }
       return replan(rec, discover(git, [tip], a.taintRuns, rec.frozen).frozen, tip);
     }
     d.onInfo?.({ sharedBlobRetained: c.shared });

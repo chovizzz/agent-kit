@@ -13,6 +13,7 @@
  *  ⑤`assemble-purge.ts` 的 `finalize`(删候选工作副本 / 已完成的回滚 journal):生产装配的删除边界与写点丢锁由 `finalize-assembly.test.ts` 钉住(变异 finalize_*),注入点由 `inject.test.ts` 钉住;
  *  ⑥验收 1 的补充不变量见表尾(R5 每轮现读 tip / 锁、`update-ref -d --no-deref`、快照含 reflog 旧侧、gc 祖先逐级、外层阶段受检推进、`commitPersonalRewrite` 别名导入);未做单点变异的:
  *    · `writePurgeTransition` 的 `assertHeld` 与 `writePurgeJournal` 内的 `assertLockBelongs` 互为冗余,journal 持久化写点丢锁用 `engine-phase-writer.test.ts` 的遍历用例钉住行为,不做单点变异;
+ *    · R5 清理后的「授权绑定快照」复核(`s1.tip !== tip || checkRewritable(git) !== tip`、E2 前的快照再取)只存在于同步段内,没有可确定性复现的注入缝(只有外部并发 git 能打进去),不做单点变异;
  *    · `gc-plan.ts` 祖先 lstat 的「非 ENOENT 读错误」分支,没有可移植的用例造出(权限类错误依赖运行身份),只有符号链接 / 非目录 / ENOENT 三类被钉住。
  */
 export interface Edit {
@@ -768,6 +769,14 @@ export const V1_D3A_MUTATIONS: readonly V1D3AMutation[] = [
     tests: [FA],
     expectRed: ['finalize_lost_before_txn_remove'],
     mustKill: ['finalize_lost_before_txn_remove'],
+  },
+  {
+    id: 'finalize_candidate_shape_unchecked',
+    clause: 'R7 删候选副本是单文件边界:路径上是目录 / 符号链接 → fail-closed,不递归删除',
+    edits: [swap(AP, "if (shape === 'other') throw new RsiLockError('state_dir_unsafe');", '')],
+    tests: [FA],
+    expectRed: ['finalize_refuses_non_regular_candidate_path'],
+    mustKill: ['finalize_refuses_non_regular_candidate_path'],
   },
   {
     id: 'finalize_personal_unchecked',

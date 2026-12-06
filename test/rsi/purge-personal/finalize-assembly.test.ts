@@ -12,12 +12,13 @@ import {
 } from '../../../src/contracts/rsi.js';
 import type { PersonalTxn } from '../../../src/contracts/rsi-personal.js';
 import { exists, readDir, readText } from '../../../src/io/read-fs.js';
+import { symlink } from '../../../src/io/safe-fs.js';
 import { makeCleanup } from '../../../src/rsi/assemble-purge.js';
 import { RsiLockError } from '../../../src/rsi/lock-error.js';
 import { readRevocations } from '../../../src/rsi/personal/home-state.js';
 import { homeRevocationWriter, homeTxnStore } from '../../../src/rsi/personal/rollback-ports.js';
 import { makeWorld, slowTests, type World } from '../personal/repo-helpers.js';
-import { ensureRsiDir, makeSvc, put, withLock, type Svc } from '../services-fixture.js';
+import { ensureRsiDir, makeSvc, put, rm, withLock, type Svc } from '../services-fixture.js';
 import { K, SHA_X, X, Y } from './git-fixture.js';
 
 slowTests();
@@ -112,6 +113,36 @@ describe('生产 finalize 的删除边界', () => {
       makeCleanup(f.svc.ctx, f.w.h).finalize(['../x'], locks(Infinity).held),
     ).rejects.toBeInstanceOf(RsiLockError);
     expect(await names(f.dir)).toEqual([`${K}.json`, `${X}.json`, `${Y}.json`].sort());
+  });
+});
+
+describe('生产 finalize 的单文件删除边界', () => {
+  it('finalize_refuses_non_regular_candidate_path:候选路径上是目录(含内容)/ 符号链接 → fail-closed 抛错,不递归删除,目录内容与链接目标原样', async () => {
+    const f = await fixture('fa-shape-', []);
+    const xPath = path.join(f.dir, `${X}.json`);
+    await rm(f.svc, xPath);
+    await put(f.svc, path.join(xPath, 'inner.txt'), 'precious\n');
+    await expect(
+      makeCleanup(f.svc.ctx, f.w.h).finalize([X], locks(Infinity).held),
+    ).rejects.toMatchObject({ kind: 'state_dir_unsafe' });
+    expect(await readText(path.join(xPath, 'inner.txt'))).toBe('precious\n');
+
+    const yPath = path.join(f.dir, `${Y}.json`);
+    const target = path.join(f.dir, `${K}.json`);
+    await rm(f.svc, yPath);
+    await symlink(f.svc.f.fx, target, yPath);
+    await expect(
+      makeCleanup(f.svc.ctx, f.w.h).finalize([Y], locks(Infinity).held),
+    ).rejects.toMatchObject({ kind: 'state_dir_unsafe' });
+    expect(await readText(target)).toBe(`{"id":"${K}"}\n`);
+  });
+
+  it('finalize_missing_candidate_copy_is_fine:F 的副本本来就不存在 → 不报错(已清),其余照常', async () => {
+    const f = await fixture('fa-missing-', []);
+    await rm(f.svc, path.join(f.dir, `${X}.json`));
+    const out = await makeCleanup(f.svc.ctx, f.w.h).finalize([X, Y], locks(Infinity).held);
+    expect(out).toBe('done');
+    expect(await names(f.dir)).toEqual([`${K}.json`]);
   });
 });
 
