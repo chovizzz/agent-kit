@@ -39,6 +39,19 @@ describe('JV-1 宿主记录的 CI 结构校验', () => {
     expect((await run(pointerOnly)).codes).toEqual([CODE]);
   });
 
+  it('仅带 host_session 指针(无 host_recorded)的 session_declared:合法放行;结构非法 / 窗口倒置 → CONFIRM_INVALID', async () => {
+    const base = clone(sessionDeclared());
+    base.reflector.host_session = clone(withHostRecorded(sessionDeclared())).reflector.host_session;
+    expect((await run(base)).codes).toEqual([]);
+    const badId = clone(base);
+    badId.reflector.host_session.session_id = 'NOT-HEX';
+    expect((await run(badId)).codes).toEqual([CODE]);
+    const reversed = clone(base);
+    const w = reversed.reflector.host_session;
+    [w.window_from, w.window_to] = [w.window_to, w.window_from];
+    expect((await run(reversed)).codes).toEqual([CODE]);
+  });
+
   it('结构非法(多余键 / 会话 id 形状不对 / 坏 binding / 缺 models)→ CONFIRM_INVALID', async () => {
     const good = clone(withHostRecorded(sessionDeclared()));
     const patches: [string, (d: ReturnType<typeof clone>) => void][] = [

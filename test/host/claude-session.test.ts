@@ -285,10 +285,10 @@ describe('读取:定位与边界(fail-closed)', () => {
 
 describe('回填定位:按 run_id 找唯一会话(只是定位,不是厂商证据)', () => {
   const RUN = 'run-20261201T100000Z-abc123';
-  const tool = (text: string, at = T0 + 30_000, type = 'user'): string =>
+  const tool = (text: string, at = T0 + 30_000, type = 'user', sid = UUID): string =>
     JSON.stringify({
       type,
-      sessionId: UUID,
+      sessionId: sid,
       timestamp: iso(at),
       message: { content: [{ type: 'tool_result', content: [{ type: 'text', text }] }] },
     });
@@ -325,13 +325,16 @@ describe('回填定位:按 run_id 找唯一会话(只是定位,不是厂商证�
   it('两个会话都有命中 → ambiguous_session(不猜);其中一个在窗口外则唯一', async () => {
     const w = await world();
     await w.put(`-proj-a/${UUID}.jsonl`, file(tool(`run=${RUN}`)));
-    await w.put(`-proj-b/${dashedSessionId(HOST_SID_OTHER)}.jsonl`, file(tool(`run=${RUN}`)));
+    await w.put(
+      `-proj-b/${dashedSessionId(HOST_SID_OTHER)}.jsonl`,
+      file(tool(`run=${RUN}`, T0 + 30_000, 'user', dashedSessionId(HOST_SID_OTHER))),
+    );
     expect(await loc(w)).toEqual({ ok: false, why: 'ambiguous_session' });
     const w2 = await world();
     await w2.put(`-proj-a/${UUID}.jsonl`, file(tool(`run=${RUN}`)));
     await w2.put(
       `-proj-b/${dashedSessionId(HOST_SID_OTHER)}.jsonl`,
-      file(tool(`run=${RUN}`, T0 + 7_200_000)),
+      file(tool(`run=${RUN}`, T0 + 7_200_000, 'user', dashedSessionId(HOST_SID_OTHER))),
     );
     expect(await loc(w2)).toEqual({ ok: true, sessionId: HOST_SID });
   });

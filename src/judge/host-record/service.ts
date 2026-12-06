@@ -21,10 +21,10 @@ import type {
   HostSessionDiscoverer,
   HostWindow,
 } from '../../host/types.js';
-import { readText } from '../../io/read-fs.js';
 import type { IoContext } from '../../io/paths.js';
 import { WriteDeniedError, assertWritable } from '../../io/safe-fs.js';
 import { JudgeStateError } from '../errors.js';
+import { readRegular } from '../store-read.js';
 import type { IngestExit, LockedSession } from '../ingest/types.js';
 import { IngestLockLostError, IngestPurgePendingError } from '../ingest/types.js';
 import {
@@ -279,7 +279,7 @@ export async function runHostRecord(
           await s.assertHeld();
           await writeProposal(deps.io, it.loaded.file, it.next, it.loaded.text, fsx);
           // 写后回读:落盘的就是预期的序列化结果(rename 之后的一致性,不只是 rename 之前的原文比对)
-          if ((await readText(it.loaded.file)) !== serializeProposal(it.next)) {
+          if ((await readRegular(it.loaded.file, '提案文件')) !== serializeProposal(it.next)) {
             throw new JudgeStateError('JUDGE_STATE_INVALID: 写后回读与预期不一致');
           }
         } catch (e) {

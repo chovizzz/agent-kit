@@ -324,8 +324,6 @@ export async function discoverClaudeSessionByRun(args: {
           continue;
         let badPending = false;
         await eachLine(c.file, limits, (line) => {
-          // 只是缩小候选:不含 run id 的行直接跳过(结构化判定在下面,不靠这个子串)
-          if (!line.includes(args.runId)) return;
           if (badPending) throw new Fail('bad_line');
           let obj: Record<string, unknown> | undefined;
           try {

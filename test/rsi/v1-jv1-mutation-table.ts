@@ -76,6 +76,7 @@ export const V1_JV1_MUTATIONS: readonly V1JV1Mutation[] = [
       '--confirm-reflector --write 恒拒',
       '参数错误的优先级不变',
       '生产出口',
+      'legacyTtyWrite 只在 judge-ingest.ts 里出现',
     ],
     mustKill: ['--ingest --write 恒拒', '--confirm-reflector --write 恒拒', '生产出口'],
   },
@@ -326,7 +327,7 @@ export const V1_JV1_MUTATIONS: readonly V1JV1Mutation[] = [
     clause: '时间窗被忽略(窗口外别的模型也计入)',
     edits: [swap(HR, 'if (ts < fromMs || ts > toMs) return;', NOOP)],
     tests: [T_CS],
-    expectRed: ['窗口内单一模型'],
+    expectRed: ['窗口内单一模型', '窗口内没有 assistant 行', '窗口内行的 sessionId 与请求不符'],
     mustKill: ['窗口内单一模型'],
   },
   {
@@ -417,7 +418,11 @@ export const V1_JV1_MUTATIONS: readonly V1JV1Mutation[] = [
     id: 'backfill_no_readback',
     clause: '回填写后不回读(落盘内容与预期不一致也算成功)',
     edits: [
-      swap(SVC, 'if ((await readText(it.loaded.file)) !== serializeProposal(it.next)) {', OFF),
+      swap(
+        SVC,
+        "if ((await readRegular(it.loaded.file, '提案文件')) !== serializeProposal(it.next)) {",
+        OFF,
+      ),
     ],
     tests: [T_RH],
     expectRed: ['写后回读'],
@@ -482,8 +487,8 @@ export const V1_JV1_MUTATIONS: readonly V1JV1Mutation[] = [
       ),
     ],
     tests: [T_PG],
-    expectRed: ['结构非法'],
-    mustKill: ['结构非法'],
+    expectRed: ['结构非法', '仅带 host_session 指针'],
+    mustKill: ['仅带 host_session 指针'],
   },
   {
     id: 'ci_host_on_spawned_accepted',
