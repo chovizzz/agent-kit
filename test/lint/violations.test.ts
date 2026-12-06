@@ -2,6 +2,7 @@ import * as path from 'node:path';
 import { ESLint } from 'eslint';
 import { describe, expect, it } from 'vitest';
 import { readDir } from '../../src/io/read-fs.js';
+import { SLOW_TEST_TIMEOUT_MS } from '../../vitest.config.js';
 import { REPO_ROOT } from '../helpers/tmp.js';
 
 const FIXTURES = path.join(REPO_ROOT, 'test/fixtures/lint-violations');
@@ -638,6 +639,6 @@ describe('lint 正向对照:同样的代码放到被授权的文件里不报错'
         .map((m) => `${r.filePath}: ${m.ruleId} ${m.message}`),
     );
     expect(errors).toEqual([]);
-    // 全仓 lint 在机器忙时可能超过默认 20s;这里不是性能用例,给足时间。
-  }, 120_000);
+    // 全仓 lint 在机器忙时可能超过默认 20s(JV-1 加了测试文件后 120s 在验证机上也超过);这里不是性能用例,用全仓的慢用例上限。
+  }, SLOW_TEST_TIMEOUT_MS);
 });

@@ -260,7 +260,8 @@ describe('JV-1 CI(judgeChecks)与本地(checkC5)同口径;标签诚实', () => {
     expect(judgeChecks(atom, ok).map((d) => d.code)).toEqual([]);
     const bad = withSpawnedJudge(
       withHostRecorded(sessionDeclared('claude'), { vendor: 'openai', models: ['claude-opus-x'] }),
-      { vendor: 'openai' },
+      // 裁判厂商须不同于记录里声称的反思器厂商(openai),否则 schema 构造夹具时就拒;这里要隔离的是记录自相矛盾
+      { vendor: 'anthropic', model: 'claude-example' },
     );
     const local = checkC5({ proposal: bad });
     expect(local.ok).toBe(false);
