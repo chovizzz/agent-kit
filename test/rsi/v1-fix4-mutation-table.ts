@@ -150,8 +150,8 @@ export const V1_FIX4_MUTATIONS: readonly V1Fix4Mutation[] = [
     edits: [
       {
         file: SS,
-        anchor: '    repo: { ino: repoDevIno.ino },',
-        replacement: '    repo: repoDevIno,',
+        anchor: '    repo: { sha256: repo.sha256, ino: repo.ino },',
+        replacement: '    repo,',
       },
     ],
     tests: [T_SESSION],
@@ -164,13 +164,27 @@ export const V1_FIX4_MUTATIONS: readonly V1Fix4Mutation[] = [
     edits: [
       {
         file: SS,
-        anchor: '    repo: { ino: repoDevIno.ino },',
-        replacement: '    repo: {},',
+        anchor: '    repo: { sha256: repo.sha256, ino: repo.ino },',
+        replacement: '    repo: { sha256: repo.sha256 },',
       },
     ],
     tests: [T_SESSION],
     expectRed: ['W0-39 session_policy_fp 只有 dev 变', 'R20-16.4 session_policy_fp'],
     mustKill: ['W0-39 session_policy_fp 只有 dev 变'],
+  },
+  {
+    id: 'session_fp_realpath_dropped',
+    clause: 'W0-39 第 4 条(验收补):realpath 哈希参与 `session_policy_fp`(异路径同 ino 仍变)',
+    edits: [
+      {
+        file: SS,
+        anchor: '    repo: { sha256: repo.sha256, ino: repo.ino },',
+        replacement: '    repo: { ino: repo.ino },',
+      },
+    ],
+    tests: [T_SESSION],
+    expectRed: ['W0-39 session_policy_fp 同 ino 而 realpath 不同'],
+    mustKill: ['W0-39 session_policy_fp 同 ino 而 realpath 不同'],
   },
   {
     id: 'cursor_dev_compared',
@@ -267,25 +281,6 @@ export const V1_FIX4_RESULTS: readonly V1Fix4Result[] = [
     skipped: 0,
     killedBy: [
       'W0-39 owner_repo_fp 不含 dev W0-39 rebase-baseline(baseline)改写:旧值且当前 dev 未变的记录顺手升级成新值;已对不上的旧值 / 别的属主不被换主',
-    ],
-    restored: true,
-  },
-  {
-    id: 'session_fp_has_dev',
-    failed: 1,
-    skipped: 0,
-    killedBy: [
-      'R20-16.4 session_policy_fp W0-39 session_policy_fp 只有 dev 变(重启换号)指纹不变;ino 变或 dev 与 ino 同变仍变',
-    ],
-    restored: true,
-  },
-  {
-    id: 'session_fp_ino_dropped',
-    failed: 2,
-    skipped: 0,
-    killedBy: [
-      'R20-16.4 session_policy_fp 授权 / [rsi] agents / 排除项 / repo 身份 / auto 任一变化,指纹变;agents 顺序不影响',
-      'R20-16.4 session_policy_fp W0-39 session_policy_fp 只有 dev 变(重启换号)指纹不变;ino 变或 dev 与 ino 同变仍变',
     ],
     restored: true,
   },

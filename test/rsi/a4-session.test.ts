@@ -106,9 +106,14 @@ describe('R20-16.3 判定(按顺序取第一个命中)', () => {
 });
 
 describe('R20-16.4 session_policy_fp', () => {
-  const dev = { dev: 1, ino: 2 };
-  const fp = async (c: RsiConfigOn, d = dev): Promise<string> =>
-    sessionPolicyFp(c, normalizedSession(c), d);
+  const SHA = 'a'.repeat(64);
+  const dev = { dev: 1, ino: 2, sha256: SHA };
+  const fp = async (
+    c: RsiConfigOn,
+    d: { dev: number; ino: number; sha256?: string } = dev,
+  ): Promise<string> =>
+    // 整个对象原样传入(含 dev):变异把 dev 带进指纹时,「只有 dev 变」用例会变红
+    sessionPolicyFp(c, normalizedSession(c), { ...d, sha256: d.sha256 ?? SHA });
   it('授权 / [rsi] agents / 排除项 / repo 身份 / auto 任一变化,指纹变;agents 顺序不影响', async () => {
     const base = await fp(cfg(good));
     expect(await fp(cfg({ ...good, agents: ['codex', 'claude'] }))).toBe(base);
@@ -126,6 +131,11 @@ describe('R20-16.4 session_policy_fp', () => {
     const base = await fp(cfg(good));
     expect(await fp(cfg(good), { dev: 99, ino: 2 })).toBe(base);
     expect(await fp(cfg(good), { dev: 99, ino: 3 })).not.toBe(base);
+  });
+  it('W0-39 session_policy_fp 同 ino 而 realpath 不同(切到另一卷上的异路径目录)指纹变', async () => {
+    const base = await fp(cfg(good));
+    expect(await fp(cfg(good), { dev: 1, ino: 2, sha256: 'b'.repeat(64) })).not.toBe(base);
+    expect(await fp(cfg(good), { dev: 99, ino: 2, sha256: 'b'.repeat(64) })).not.toBe(base);
   });
 });
 
