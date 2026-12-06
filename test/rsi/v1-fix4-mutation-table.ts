@@ -285,6 +285,34 @@ export const V1_FIX4_RESULTS: readonly V1Fix4Result[] = [
     restored: true,
   },
   {
+    id: 'session_fp_has_dev',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      'R20-16.4 session_policy_fp W0-39 session_policy_fp 只有 dev 变(重启换号)指纹不变;ino 变或 dev 与 ino 同变仍变',
+    ],
+    restored: true,
+  },
+  {
+    id: 'session_fp_ino_dropped',
+    failed: 2,
+    skipped: 0,
+    killedBy: [
+      'R20-16.4 session_policy_fp 授权 / [rsi] agents / 排除项 / repo 身份 / auto 任一变化,指纹变;agents 顺序不影响',
+      'R20-16.4 session_policy_fp W0-39 session_policy_fp 只有 dev 变(重启换号)指纹不变;ino 变或 dev 与 ino 同变仍变',
+    ],
+    restored: true,
+  },
+  {
+    id: 'session_fp_realpath_dropped',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      'R20-16.4 session_policy_fp W0-39 session_policy_fp 同 ino 而 realpath 不同(切到另一卷上的异路径目录)指纹变',
+    ],
+    restored: true,
+  },
+  {
     id: 'cursor_dev_compared',
     failed: 1,
     skipped: 0,
