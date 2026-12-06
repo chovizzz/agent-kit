@@ -129,6 +129,22 @@ export const V1_FIX4_MUTATIONS: readonly V1Fix4Mutation[] = [
     mustKill: ['W0-39 rebase-baseline(baseline)改写'],
   },
   {
+    id: 'rebase_baseline_migrates_any',
+    clause:
+      'W0-39 第 2 条:`baseline` 改写只迁移与当前旧值相等的记录(不得把任意值换成当前指纹 = 换主)',
+    edits: [
+      {
+        file: CM,
+        anchor:
+          '(deps.ownerRepoFpLegacy !== undefined && hd.value.owner_repo_fp === deps.ownerRepoFpLegacy)',
+        replacement: 'true',
+      },
+    ],
+    tests: [T_OWNER],
+    expectRed: ['W0-39 rebase-baseline(baseline)改写'],
+    mustKill: ['W0-39 rebase-baseline(baseline)改写'],
+  },
+  {
     id: 'session_fp_has_dev',
     clause: 'W0-39 第 4 条:`session_policy_fp` 不含 `dev`',
     edits: [

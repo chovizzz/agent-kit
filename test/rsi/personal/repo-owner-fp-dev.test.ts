@@ -2,7 +2,7 @@
  * W0-39(订正 R21-3.2 / R21-3.5 ④):`owner_repo_fp` 不再含磁盘设备号 `dev`。真 git;`dev` 一律用注入值(不依赖真的重启)。
  * 旧算法记录(含 `dev`)只在「当前 `dev` 下算出的旧值」等于记录时被接受,并在 ① 路径的同一次写入里升级成新值。
  */
-import { realpath, stat } from '../../../src/io/read-fs.js';
+import { readText, realpath, stat } from '../../../src/io/read-fs.js';
 import { describe, expect, it } from 'vitest';
 import { openPersonalRepo, rewritePersonalHead } from '../../../src/rsi/personal/commit.js';
 import {
@@ -12,6 +12,7 @@ import {
   readHead,
   writeHead,
 } from '../../../src/rsi/personal/home-state.js';
+import * as path from 'node:path';
 import {
   git,
   makeWorld,
@@ -28,6 +29,8 @@ slowTests();
 
 const open = (w: World, over: Parameters<typeof repoDeps>[1] = {}) =>
   withLock(w, (locks) => openPersonalRepo(repoDeps(w, over), locks, READ_OPTS));
+
+const headFile = (w: World): string => path.join(w.h.stateDir, 'head.json');
 
 async function identityOf(w: World): Promise<{ real: string; dev: number; ino: number }> {
   const real = await realpath(w.rsiRepo);
@@ -88,11 +91,11 @@ describe('W0-39 owner_repo_fp 不含 dev', () => {
     const id = await identityOf(w);
     await recordLegacy(w, legacyOwnerRepoFpOf(id.real, id.dev + 7, id.ino));
     const before = await snapshot(w);
-    const headBefore = await readHead(w.h);
+    const headBefore = await readText(headFile(w));
     const o = await open(w, { ownerRepoFpLegacy: legacyOwnerRepoFpOf(id.real, id.dev, id.ino) });
     expect(o).toMatchObject({ kind: 'deferred', reason: 'personal_owner_changed' });
     expect(await snapshot(w)).toEqual(before);
-    expect(await readHead(w.h)).toEqual(headBefore); // ④ 零写入:head.json 也不动
+    expect(await readText(headFile(w))).toBe(headBefore); // ④ 零写入:head.json 逐字节不动
   });
 
   it('W0-39 真换目录仍判 ④:旧值记录 ino 不同 / realpath 不同 / dev 与 ino 同变 / 新值记录 ino 或 realpath 不同', async () => {
@@ -110,13 +113,13 @@ describe('W0-39 owner_repo_fp 不含 dev', () => {
     for (const fp of recorded) {
       await recordLegacy(w, fp);
       const before = await snapshot(w);
-      const headBefore = await readHead(w.h);
+      const headBefore = await readText(headFile(w));
       expect(await open(w, { ownerRepoFpLegacy: legacyNow }), fp).toMatchObject({
         kind: 'deferred',
         reason: 'personal_owner_changed',
       });
       expect(await snapshot(w)).toEqual(before);
-      expect(await readHead(w.h), fp).toEqual(headBefore); // ④ 零写入:head.json 也不动
+      expect(await readText(headFile(w)), fp).toBe(headBefore); // ④ 零写入:head.json 逐字节不动
     }
   });
 
