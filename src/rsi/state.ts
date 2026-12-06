@@ -93,12 +93,8 @@ export function confirmInvalidReason(
   if (confirm.exclude_hashes.some((h) => !now.exclude_hashes.includes(h))) return 'exclude_relaxed';
   // ② 当前 agents 含确认时没有的 agent
   if (now.agents.some((a) => !confirm.agents.includes(a))) return 'agent_added';
-  // ③ repo 的 realpath 或 (dev, ino) 与确认时不同
-  if (
-    confirm.repo_sha256 !== id.repoSha256 ||
-    confirm.repo_dev_ino.dev !== id.repoDevIno.dev ||
-    confirm.repo_dev_ino.ino !== id.repoDevIno.ino
-  ) {
+  // ③ repo 的 realpath 或 ino 与确认时不同(W0-38:`dev` 不参与——macOS 重启后 dev 会变而目录没变;记录里的 repo_dev_ino.dev 照常解析、不再比较)
+  if (confirm.repo_sha256 !== id.repoSha256 || confirm.repo_dev_ino.ino !== id.repoDevIno.ino) {
     return 'repo_changed';
   }
   // ④ overlay 的有无或内容 sha256 不同
