@@ -4,7 +4,7 @@
  *  2 `checkCriteria` 的共享别名只用 `ls-tree -z` 的精确路径,不解析 `rev-list --objects` 的有损显示名(在第一个换行处截断)。
  */
 import { describe, expect, it } from 'vitest';
-import { openPersonalRepo } from '../../../src/rsi/personal/commit.js';
+import { openPersonalRepo, rewritePersonalHead } from '../../../src/rsi/personal/commit.js';
 import {
   checkCriteria,
   discover,
@@ -45,6 +45,16 @@ async function withGit<T>(w: World, fn: (g: ClosedGit) => T): Promise<T> {
     if (o.kind !== 'ready') throw new Error(`应为 ready:${o.kind}`);
     return fn(o.ctx.git);
   });
+}
+
+/** reset --hard 之后让 head.json 与分支同步(与经 commitPersonal 写入等价),并确认入口是 ready:拦截只能来自 rewritten 内的判定 */
+async function resetAndSync(w: World, to: string): Promise<void> {
+  git(w, ['reset', '--hard', to]);
+  await withLock(w, (locks) =>
+    rewritePersonalHead(repoDeps(w), locks, 'baseline', git(w, ['rev-parse', 'refs/heads/rsi'])),
+  );
+  const open = await withLock(w, (locks) => openPersonalRepo(repoDeps(w), locks, READ_OPTS));
+  expect(open.kind, '前提:入口是 ready').toBe('ready');
 }
 
 const EXTRA = 'rules/x-extra.md'; // 记录的 target_paths 里非 `rules/<id>.md` 的那一条:只有记录本身能说出它
@@ -93,7 +103,7 @@ describe('E2 换代沿用旧冻结路径', () => {
     const target = (rw.rec as { target_tip: string }).target_tip;
     await commitFiles(w, [{ path: `rules/${X}.md`, content: 'REFLOG-ONLY-SECRET\n' }]);
     const newOid = blobOid(w, 'REFLOG-ONLY-SECRET\n');
-    git(w, ['reset', '--hard', target]); // 该提交此后只剩 reflog 引用
+    await resetAndSync(w, target); // 该提交此后只剩 reflog 引用
     const next = await step(port, rw.rec);
     if (next.kind !== 'edge' || next.next.state !== 'frozen')
       throw new Error(`应回 frozen:${JSON.stringify(next)}`);
@@ -112,7 +122,11 @@ describe('E2 换代沿用旧冻结路径', () => {
     const target = (rw.rec as { target_tip: string }).target_tip;
     const keptRecord = git(w, ['show', `${target}:lifecycle/${K}.json`]);
     await commitFiles(w, [{ path: `rules/${X}.md`, content: `${keptRecord}\n` }]);
-    git(w, ['reset', '--hard', target]);
+    // 前提:复制出的 blob 与 tip 里保留记录是同一个对象
+    expect(blobOid(w, `${keptRecord}\n`)).toBe(
+      git(w, ['rev-parse', `${target}:lifecycle/${K}.json`]),
+    );
+    await resetAndSync(w, target);
     const next = await step(port, rw.rec);
     expect(next).toMatchObject({ kind: 'edge', next: { state: 'verified' } });
   });
