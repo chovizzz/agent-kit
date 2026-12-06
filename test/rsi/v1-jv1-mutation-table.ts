@@ -228,6 +228,8 @@ export const V1_JV1_MUTATIONS: readonly V1JV1Mutation[] = [
       '记录的厂商与模型不符',
       '模型推不出(unknown)或属于覆盖层追加的族',
       '有效 confirmed + 无效 host_recorded',
+      // 同一不变量的另一处杀手:CI 与本地同口径的夹具声称 openai、模型是 claude
+      '有效记录:本地与 CI 都放行',
     ],
     mustKill: ['记录的厂商与模型不符'],
   },
@@ -238,7 +240,8 @@ export const V1_JV1_MUTATIONS: readonly V1JV1Mutation[] = [
       swap(VN, 'if (hostRecordedBindingSha256(p) !== h.binding_sha256) return invalid;', NOOP),
     ],
     tests: [T_HR],
-    expectRed: ['binding 被改'],
+    // 「模型与自报不符」用例靠旧 binding 对不上才得到 none:同一不变量的第二处杀手
+    expectRed: ['binding 被改', '宿主记录的模型与 agent 自报不符'],
     mustKill: ['binding 被改'],
   },
   {
@@ -266,6 +269,8 @@ export const V1_JV1_MUTATIONS: readonly V1JV1Mutation[] = [
       '模型推不出(unknown)或属于覆盖层追加的族',
       'host_session 缺失 / 与 host_recorded 不是同一会话',
       '有效 confirmed + 无效 host_recorded',
+      '宿主记录的模型与 agent 自报不符',
+      '有效记录:本地与 CI 都放行',
     ],
     mustKill: ['binding 被改', '记录的厂商与模型不符'],
   },

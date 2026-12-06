@@ -152,8 +152,28 @@ describe('回填:无指针的存量提案按 run_id 定位唯一会话', () => {
   });
 
   it('--write:取锁、逐条原子写;只多出 reflector.host_session / host_recorded;证据层级变 host_recorded;已有 judge 等其余字段原样', async () => {
-    const r = await rig([{ id: '2026-12-04-002', target: 'rule-b' }]);
+    const r = await rig([
+      {
+        id: '2026-12-04-002',
+        target: 'rule-b',
+        // 已有的 schema 合法裁决(spawned openai):写回时不得丢、不得改
+        patch: (doc) => {
+          doc['judge'] = {
+            provenance: 'spawned',
+            hops: [{ hop: 'codex', vendor: 'openai', model: 'gpt-example', result: 'ok' }],
+            provider: 'codex',
+            vendor: 'openai',
+            verdict: 'accept',
+            overfit_risk: 'low',
+            injection_suspected: false,
+            conflicts: [],
+            rule_sha256: 'a'.repeat(64),
+          };
+        },
+      },
+    ]);
     const orig = parse(await readText(r.files[0]!));
+    expect((orig as { judge?: { vendor?: string } }).judge?.vendor).toBe('openai');
     const { deps, probe } = mkDeps(r);
     const out = await runHostRecord(deps, { runId: RUN, write: true, proposalFilter: [] });
     expect(out).toMatchObject({ kind: 'report', write: true, written: 1, failure: undefined });

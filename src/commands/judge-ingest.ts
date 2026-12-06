@@ -373,7 +373,11 @@ export function createJudgeIngestCommand(deps: JudgeIngestCommandDeps = {}): Com
         name: '--ingest -',
         description: '从 stdin 预检会话 agent 交来的裁决(JSON;只读干跑;`--write` 已停用)',
       },
-      { name: '--confirm-reflector', description: '已停用(JV-1):厂商只由 kit 实际调用的模型推出' },
+      {
+        name: '--confirm-reflector',
+        description:
+          '已停用(JV-1):厂商由 kit 实际调用的模型或宿主自己写的会话记录推出,不再人工键入',
+      },
       {
         name: '--record-host',
         description:
@@ -386,7 +390,8 @@ export function createJudgeIngestCommand(deps: JudgeIngestCommandDeps = {}): Com
       },
       {
         name: '--replace',
-        description: '只与 --ingest --write 同用:替换既有的自报裁决(不得替换 spawned 裁决)',
+        description:
+          '已停用(JV-1):原只与 --ingest --write 同用;随 --write 停用,有效组合恒被退役闸拒绝',
       },
       {
         name: '--proposal <id>',

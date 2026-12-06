@@ -13,7 +13,9 @@ import { mkdirp, symlink, writeFile } from '../../src/io/safe-fs.js';
 import { HOST_SID, HOST_SID_OTHER } from '../contracts/jv1-fixtures.js';
 import { makeTempDir } from '../helpers/tmp.js';
 
-const T0 = Date.parse('2026-12-01T10:00:00Z');
+// 定位按文件 mtime(= 写入时的真实时钟)跳过早于窗口的文件;夹具文件的 mtime 是「现在」,
+// 所以窗口起点不得晚于现在(验证机时钟早于夹具日期时跟着时钟走,否则正例会变成 not_found、部分负例没进解析就绿)
+const T0 = Math.min(Date.parse('2026-12-01T10:00:00Z'), Date.now() - 3_600_000);
 const iso = (ms: number): string => new Date(ms).toISOString();
 const WIN: HostWindow = { fromMs: T0, toMs: T0 + 10 * 60_000 };
 const UUID = dashedSessionId(HOST_SID);
