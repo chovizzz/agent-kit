@@ -622,8 +622,9 @@ export const V1_W2_MUTATIONS: readonly V1W2Mutation[] = [
   },
   {
     id: 'owner-fp-ignores-inode',
-    clause: 'R21-3.2:owner_repo_fp = sha256(realpath, dev, ino)(目录被换掉必须可识别)',
-    edits: [{ file: STATE, anchor: '\\n${st.dev}\\n${st.ino}', replacement: '' }],
+    clause:
+      'R21-3.2(W0-39 订正):owner_repo_fp = sha256(v2 标签, realpath, ino)(目录被换掉必须可识别)',
+    edits: [{ file: STATE, anchor: '/v2\\n${real}\\n${ino}', replacement: '/v2\\n${real}' }],
     tests: [HOMEST],
     expectRed: ['目录被换掉(inode 变)也不同'],
     mustKill: ['目录被换掉(inode 变)也不同'],

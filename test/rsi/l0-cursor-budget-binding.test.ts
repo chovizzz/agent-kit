@@ -110,7 +110,7 @@ describe('planEpoch', () => {
 });
 
 describe('isUnchanged / planFullScan', () => {
-  it('size、mtime、dev、ino、agent 与 epoch 任一不同都算改动', () => {
+  it('size、mtime、ino、agent 与 epoch 任一不同都算改动;W0-39 dev 不参与', () => {
     const f = file(1);
     const e = {
       agent: f.agent,
@@ -126,7 +126,9 @@ describe('isUnchanged / planFullScan', () => {
     expect(isUnchanged(e, f, 3)).toBe(false);
     expect(isUnchanged({ ...e, size: 11 }, f, 2)).toBe(false);
     expect(isUnchanged({ ...e, mtime_ms: 1 }, f, 2)).toBe(false);
-    expect(isUnchanged({ ...e, dev: 9 }, f, 2)).toBe(false);
+    // W0-39:只有 dev 变(重启换号)仍算未改动;dev 与 ino 同变仍算改动
+    expect(isUnchanged({ ...e, dev: 9 }, f, 2)).toBe(true);
+    expect(isUnchanged({ ...e, dev: 9, ino: 9 }, f, 2)).toBe(false);
     expect(isUnchanged({ ...e, ino: 9 }, f, 2)).toBe(false);
     expect(isUnchanged({ ...e, agent: 'pi' }, f, 2)).toBe(false);
     expect(isUnchanged(undefined, f, 2)).toBe(false);
