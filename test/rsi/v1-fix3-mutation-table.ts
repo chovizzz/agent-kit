@@ -102,4 +102,45 @@ export const V1_FIX3_MUTATIONS: readonly V1Fix3Mutation[] = [
   },
 ];
 
-export const V1_FIX3_RESULTS: readonly V1Fix3Result[] = [];
+export const V1_FIX3_RESULTS: readonly V1Fix3Result[] = [
+  {
+    id: 'dev_compared',
+    failed: 2,
+    skipped: 0,
+    killedBy: [
+      'R20-1.5 确认记录的六条失效判据(失效 → armed,非首次) W0-38 只有 dev 变(重启换号),ino 与 realpath 不变 → 确认仍有效',
+      'R20-1.5 确认记录的六条失效判据(失效 → armed,非首次) W0-38 dev 变不掩盖其余失效原因(①②④⑤ 照常命中,且顺序不变)',
+    ],
+    restored: true,
+  },
+  {
+    id: 'ino_ignored',
+    failed: 2,
+    skipped: 0,
+    killedBy: [
+      'R20-1.5 确认记录的六条失效判据(失效 → armed,非首次) ③repo 的 realpath 或 ino 与确认时不同(各自单独触发)',
+      'R20-1.5 确认记录的六条失效判据(失效 → armed,非首次) W0-38 dev 与 ino 同时变、dev 与 realpath 同时变,仍是 repo_changed(换目录不放宽)',
+    ],
+    restored: true,
+  },
+  {
+    id: 'realpath_ignored',
+    failed: 3,
+    skipped: 0,
+    killedBy: [
+      'R20-1.5 确认记录的六条失效判据(失效 → armed,非首次) ③repo 的 realpath 或 ino 与确认时不同(各自单独触发)',
+      'R20-1.5 确认记录的六条失效判据(失效 → armed,非首次) W0-38 dev 与 ino 同时变、dev 与 realpath 同时变,仍是 repo_changed(换目录不放宽)',
+      'R20-1.5 确认记录的六条失效判据(失效 → armed,非首次) W0-38 dev 变不掩盖其余失效原因(①②④⑤ 照常命中,且顺序不变)',
+    ],
+    restored: true,
+  },
+  {
+    id: 'dev_change_masks_others',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      'R20-1.5 确认记录的六条失效判据(失效 → armed,非首次) W0-38 dev 变不掩盖其余失效原因(①②④⑤ 照常命中,且顺序不变)',
+    ],
+    restored: true,
+  },
+];
