@@ -14,8 +14,9 @@ import {
   recordJson,
   refsOf,
   seedHistory,
+  step,
 } from './git-fixture.js';
-import { syncBaseline } from './retro-fixture.js';
+import { resetAndSync, syncBaseline } from './retro-fixture.js';
 
 slowTests();
 
@@ -51,5 +52,20 @@ describe('高 1:权威记录缺失不是「已到终态」的证明', () => {
     const out = await drive(realPort(w), null);
     expect(out.stay).toBeNull();
     expect(out.rec?.state).toBe('cleaned');
+  });
+
+  it('first_generation_record_never_in_history_stays:第一代、尚未发生任何改写、F 里的候选记录在 head 可达历史里从未出现 → history_unclassifiable,refs 不动(「历史里没有」只在前一代改写之后才是「已被移除」的证明)', async () => {
+    const w = await makeWorld('rr-h1d-');
+    const { c1 } = await seedHistory(w); // c1 只有 K;X 的记录与规则文件在 c2 / c3
+    const fz = await drive(realPort(w), null, [BAD_RUN], 'frozen');
+    expect(fz.rec?.state, '前提:R1 已冻结,X 在 F 里').toBe('frozen');
+    expect((fz.rec as { frozen: { ids: string[] } }).frozen.ids).toContain(X);
+    expect((fz.rec as { plan_gen: number }).plan_gen, '前提:第一代').toBe(1);
+    await resetAndSync(w, c1); // 用户把 rsi 重置到 X 出现之前并重定基线:head 可达历史里没有 X 的任何版本,也从未发生过改写
+    expect(pathsAtTip(w)).not.toContain(`lifecycle/${X}.json`);
+    const before = refsOf(w);
+    const out = await step(realPort(w), fz.rec);
+    expect(refsOf(w), '不得改写').toBe(before);
+    expect(out).toMatchObject({ kind: 'stay', code: 'history_unclassifiable' });
   });
 });

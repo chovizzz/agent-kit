@@ -375,9 +375,10 @@ export const V1_D3A_MUTATIONS: readonly V1D3AMutation[] = [
     id: 'reintroduced_ignored',
     clause: 'E2:判据 a–d 失败且 HEAD 是 target_tip 后代 → 回 frozen(plan_gen+1)',
     edits: [swap(PP, "if (c.kind === 'reintroduced') {", 'if (false) {')],
+    // r12 之后 R5 前补扫不再排除 tip 活 OID:往冻结路径写**新内容**的用例被补扫接走(回 frozen),到不了判据——杀手改为**同一份字节**(OID 已在 F 内)
     tests: [RGE2],
-    expectRed: ['rewritten 之后新提交重新引入 F 路径', D_E2],
-    mustKill: ['rewritten 之后新提交重新引入 F 路径'],
+    expectRed: ['rewritten 之后新提交以相同字节重新引入 F 路径', D_E2],
+    mustKill: ['rewritten 之后新提交以相同字节重新引入 F 路径'],
   },
   {
     // 真端口下 HEAD 被 reset 到旧历史时,openPersonalRepo 先以 deferred 拒绝(head.json 与 HEAD 不符),
@@ -623,9 +624,13 @@ export const V1_D3A_MUTATIONS: readonly V1D3AMutation[] = [
     mustKill: ['personal_rewritten_requires_settled_personal'],
   },
   {
+    // 两处同时去掉:`rebuild` 用 `ls-tree -r -t`,冻结路径上的目录条目先被「树条目」分支拦下,叶子分支的 `underFrozenPath` 是冗余纵深
+    // (r12 之前只有叶子分支;只去掉其中一处,另一处照样拦住,单点变异不可杀 = 等价变异)——所以双编辑才是「目录条目检查整体失效」
     id: 'frozen_dir_path_deleted',
-    clause: '冻结路径在某提交里是目录 → history_unclassifiable(不删子树)',
+    clause:
+      '冻结路径在某提交里是目录 → history_unclassifiable(不删子树;树条目分支与叶子分支两道检查)',
     edits: [
+      swap(PG, 'if (drop.has(e.path) || underFrozenPath(e.path, drop))', 'if (false)'),
       swap(
         PG,
         'if (underFrozenPath(e.path, drop))\n        throw new PurgeHistoryError(',
@@ -739,9 +744,24 @@ export const V1_D3A_MUTATIONS: readonly V1D3AMutation[] = [
         'return replan(rec, discover(git, [tip], a.taintRuns, rec.frozen).frozen, rec.target_tip);',
       ),
     ],
+    // 同上:新内容的杀手走补扫的 replan(下一条变异 prescan_replan_old_head_stale 钉它),判据的 E2 分支由同一份字节的用例钉住
     tests: [FT, RGE2],
-    expectRed: ['rewritten_e2_old_head_is_fresh_tip', D_E2],
-    mustKill: ['rewritten_e2_old_head_is_fresh_tip'],
+    expectRed: ['rewritten_e2_old_head_is_fresh_tip_same_bytes', D_E2],
+    mustKill: ['rewritten_e2_old_head_is_fresh_tip_same_bytes'],
+  },
+  {
+    id: 'prescan_replan_old_head_stale',
+    clause: 'R5 前补扫换代的 old_head 取本轮现读且已验证的 tip(不是入口 HEAD / target_tip)',
+    edits: [
+      swap(
+        PP,
+        'return replan(rec, { ids: [], paths: [], oids: extra, shas: [] }, tip);',
+        'return replan(rec, { ids: [], paths: [], oids: extra, shas: [] }, rec.target_tip);',
+      ),
+    ],
+    tests: [FT],
+    expectRed: ['rewritten_e2_old_head_is_fresh_tip:'],
+    mustKill: ['rewritten_e2_old_head_is_fresh_tip:'],
   },
   {
     id: 'r5_lock_assert_dropped',
@@ -1064,11 +1084,12 @@ export const V1_D3A_MUTATIONS: readonly V1D3AMutation[] = [
     clause: '第 9 条③:R1 发现时消息含 F 标识的原提交 OID 并入 frozen.oids(判据 e 物理检查)',
     edits: [swap(PG, 'for (const o of markerCommits(git, roots, { ids, shas })) oids.add(o);', '')],
     tests: [RKP],
+    // R5 前补扫会把仍被 reflog 持有的旧提交补回 F,所以原杀手(reflog 仍在)杀不死它;R1 冻结只在「改写之后 reflog 已清空」时才是唯一防线
     expectRed: [
-      'redacted_commit_kept_by_keep_pack_is_gc_incomplete',
+      'redacted_commit_kept_by_keep_pack_after_reflog_expired_is_gc_incomplete',
       '中:旧提交消息经 .keep pack 留存',
     ],
-    mustKill: ['redacted_commit_kept_by_keep_pack_is_gc_incomplete'],
+    mustKill: ['redacted_commit_kept_by_keep_pack_after_reflog_expired_is_gc_incomplete'],
   },
   {
     id: 'prescan_marker_commits_dropped',
@@ -1232,7 +1253,8 @@ export const V1_D3A_MUTATIONS: readonly V1D3AMutation[] = [
       ),
     ],
     tests: [INJ],
-    expectRed: ['谁 import assemble-purge(src/** 全量反查'],
+    // 同一不变量的另一处断言:tick / worker / purge-engine 的闭包不含 assemble-purge(把它塞进 gc-plan 的 import 链,这条闭包断言一并变红)
+    expectRed: ['谁 import assemble-purge(src/** 全量反查', 'purge_callers_inject_personal_port'],
     mustKill: ['谁 import assemble-purge(src/** 全量反查'],
   },
 ];

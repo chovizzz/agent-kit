@@ -122,6 +122,24 @@ describe('R5 每一轮用现读的 tip 授权(验收 1 高 1)', () => {
     expect(out.next.old_head).not.toBe(rw.target_tip);
   });
 
+  it('rewritten_e2_old_head_is_fresh_tip_same_bytes:第 1 轮之后 rsi 前进到以相同字节重新引入 F 路径的后代提交(补扫不命中)→ 判据失败走 E2 回 frozen,old_head 是现读 tip', async () => {
+    // 与上一条的区别:上一条的新 blob 被 R5 前补扫接走(补扫那一处用 `tip` 做 old_head);这里 OID 已在 F 内,只有判据 `reintroduced` 的 E2 分支处理——它自己的 old_head 在此钉住
+    const { w, rw } = await rewrittenWorld('ft-e2b-');
+    let d2 = '';
+    const o = once(() => {
+      d2 = userCommit(w, `rules/${X}.md`, 'SECRET-CONTENT-OF-X\n', 'again');
+    });
+    const out = await step(realPort(w, o.info), rw);
+    expect(o.fired()).toBe(true);
+    expect(out.kind).toBe('edge');
+    if (out.kind !== 'edge' || out.next.state !== 'frozen') {
+      throw new Error(`应回 frozen:${JSON.stringify(out)}`);
+    }
+    expect(out.next.plan_gen).toBe(rw.plan_gen + 1);
+    expect(out.next.old_head).toBe(d2);
+    expect(out.next.old_head).not.toBe(rw.target_tip);
+  });
+
   it('rewritten_entry_ready_but_not_descendant:入口 ready(head.json 同步、工作树干净)而 HEAD 不是 target_tip 的后代 → diverged_after_rewrite;refs / reflog / 悬空对象原样', async () => {
     const { w, rw, c1 } = await rewrittenWorld('ft-fork-');
     // 用户把 rsi 干净地重置到旧历史,并让 head.json 与之同步(与「经 commitPersonal 写入」等价)→ 入口不会判 deferred

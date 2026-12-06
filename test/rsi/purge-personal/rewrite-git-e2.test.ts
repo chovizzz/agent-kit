@@ -36,6 +36,25 @@ describe('E2 / 物理清理', () => {
     expect(pathsAtTip(w).some((p) => p.includes(X))).toBe(false);
   });
 
+  it('rewritten 之后新提交以相同字节重新引入 F 路径(oid 已在 F 内,补扫不命中)→ 判据 b 失败走 E2:回 frozen(plan_gen+1),再次改写后清除', async () => {
+    // 与上一条的区别:上一条写进冻结路径的是新内容(新 blob OID),R5 前补扫先把它并入 F 换代,到不了判据;这里是**同一份字节**(OID 已在 `frozen.oids`),
+    // 补扫看不到,只有判据 a–d 的 `reintroduced` 分支能发现它——该分支的唯一覆盖(变异 reintroduced_ignored)
+    const w = await makeWorld('pg-e2b-');
+    await seedHistory(w); // rules/X.md = 'SECRET-CONTENT-OF-X\n'
+    const port = realPort(w);
+    const rw = await drive(port, null, [BAD_RUN], 'rewritten');
+    expect(rw.rec?.state).toBe('rewritten');
+    await commitFiles(w, [{ path: `rules/${X}.md`, content: 'SECRET-CONTENT-OF-X\n' }]);
+    const next = await step(port, rw.rec);
+    expect(next.kind).toBe('edge');
+    if (next.kind !== 'edge' || next.next.state !== 'frozen')
+      throw new Error(`应回 frozen:${JSON.stringify(next)}`);
+    expect(next.next.plan_gen).toBe((rw.rec as { plan_gen: number }).plan_gen + 1);
+    const fin = await drive(port, next.next);
+    expect(fin.rec?.state).toBe('cleaned');
+    expect(pathsAtTip(w).some((p) => p.includes(X))).toBe(false);
+  });
+
   it('diverged_after_rewrite:rewritten 之后 HEAD 被 reset 到旧历史 → stay,不动引用', async () => {
     const w = await makeWorld('pg-div-');
     const { c1 } = await seedHistory(w);

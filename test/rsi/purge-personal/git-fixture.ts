@@ -173,6 +173,13 @@ export async function step(
   });
 }
 
+/**
+ * 驱动的换代上限:被测代码若在某个变异 / 回归下不再收敛(每一代都回 E2 重规划),每一代都要完整跑 R3–R6(含 `gc --prune=now` 与整库扫描),
+ * 24 步会跑满 5 代、把单个用例拖到 300s 的用例超时、再把整个变异作业拖过 600s 上限(2026-12-06 第 12 轮:变异后「无结果」而不是红)。
+ * 合法用例最多换 2 代(E1 / E2 / 补扫各一次);超过 {@link MAX_PLAN_GEN} 代就明确失败——用例变红,而不是挂到超时。断言不变,只给不收敛一个有界出口。
+ */
+export const MAX_PLAN_GEN = 4;
+
 /** 驱动到终态(`cleaned` / `absent`)或停留;`until` 指定停在某个相位(到达即返回) */
 export async function drive(
   port: PersonalPurgePort,
@@ -193,6 +200,9 @@ export async function drive(
     if (r.kind === 'stay') return { rec: cur, stay: { code: r.code, hint: r.hint }, trail };
     cur = r.next;
     trail.push(cur.state);
+    if (cur.state !== 'absent' && cur.plan_gen > MAX_PLAN_GEN) {
+      throw new Error(`驱动未收敛(换代超过 ${MAX_PLAN_GEN} 代):${trail.join(' → ')}`);
+    }
   }
   throw new Error(`驱动未收敛:${trail.join(' → ')}`);
 }

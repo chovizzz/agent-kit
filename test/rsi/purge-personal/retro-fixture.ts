@@ -5,7 +5,7 @@ import { expect } from 'vitest';
 import type { PersonalPurgeRecord } from '../../../src/contracts/rsi.js';
 import { openPersonalRepo, rewritePersonalHead } from '../../../src/rsi/personal/commit.js';
 import { READ_OPTS, git, repoDeps, withLock, type World } from '../personal/repo-helpers.js';
-import { realPort, step, tipOf, type Driven } from './git-fixture.js';
+import { MAX_PLAN_GEN, realPort, step, tipOf, type Driven } from './git-fixture.js';
 
 export const blobOid = (w: World, content: string): string =>
   git(w, ['hash-object', '--stdin'], { input: content });
@@ -54,6 +54,7 @@ export async function driveBounded(
     cur = r.next;
     trail.push(cur.state);
     if (cur.state !== 'absent') gens.push(cur.plan_gen);
+    if (cur.state !== 'absent' && cur.plan_gen > MAX_PLAN_GEN) break; // 不收敛时有界收场(调用方的断言照常判红),见 git-fixture 的 MAX_PLAN_GEN
   }
   return { rec: cur, stay: null, trail, gens };
 }
