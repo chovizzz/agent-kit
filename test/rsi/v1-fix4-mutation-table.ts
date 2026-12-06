@@ -49,7 +49,7 @@ export const V1_FIX4_MUTATIONS: readonly V1Fix4Mutation[] = [
       },
     ],
     tests: [T_OWNER],
-    expectRed: ['W0-39 指纹函数'],
+    expectRed: ['W0-39 指纹函数', '没有注入旧值时旧值记录不被接受'],
     mustKill: ['W0-39 指纹函数'],
   },
   {
@@ -202,4 +202,109 @@ export const V1_FIX4_MUTATIONS: readonly V1Fix4Mutation[] = [
   },
 ];
 
-export const V1_FIX4_RESULTS: readonly V1Fix4Result[] = [];
+export const V1_FIX4_RESULTS: readonly V1Fix4Result[] = [
+  {
+    id: 'owner_fp_current_has_dev',
+    failed: 2,
+    skipped: 0,
+    killedBy: [
+      'W0-39 owner_repo_fp 不含 dev W0-39 指纹函数:新值只依赖 realpath 与 ino,16 位十六进制,且与旧算法值不同',
+      'W0-39 owner_repo_fp 不含 dev W0-39 没有注入旧值时旧值记录不被接受(旧值只在装配处按当前 dev 算出)',
+    ],
+    restored: true,
+  },
+  {
+    id: 'owner_legacy_rejected',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      'W0-39 owner_repo_fp 不含 dev W0-39 旧值记录且当前 dev 未变:接受,并在同一次写入里升级成新值',
+    ],
+    restored: true,
+  },
+  {
+    id: 'owner_gate_open',
+    failed: 3,
+    skipped: 0,
+    killedBy: [
+      'W0-39 owner_repo_fp 不含 dev W0-39 旧值记录 + 记录之后 dev 已变(升级前已重启过):仍判 ④,记录原样不动(已知残余)',
+      'W0-39 owner_repo_fp 不含 dev W0-39 真换目录仍判 ④:旧值记录 ino 不同 / realpath 不同 / dev 与 ino 同变 / 新值记录 ino 或 realpath 不同',
+      'W0-39 owner_repo_fp 不含 dev W0-39 没有注入旧值时旧值记录不被接受(旧值只在装配处按当前 dev 算出)',
+    ],
+    restored: true,
+  },
+  {
+    id: 'owner_no_upgrade_write',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      'W0-39 owner_repo_fp 不含 dev W0-39 旧值记录且当前 dev 未变:接受,并在同一次写入里升级成新值',
+    ],
+    restored: true,
+  },
+  {
+    id: 'owner_denied_writes_head',
+    failed: 2,
+    skipped: 0,
+    killedBy: [
+      'W0-39 owner_repo_fp 不含 dev W0-39 旧值记录 + 记录之后 dev 已变(升级前已重启过):仍判 ④,记录原样不动(已知残余)',
+      'W0-39 owner_repo_fp 不含 dev W0-39 真换目录仍判 ④:旧值记录 ino 不同 / realpath 不同 / dev 与 ino 同变 / 新值记录 ino 或 realpath 不同',
+    ],
+    restored: true,
+  },
+  {
+    id: 'rebase_baseline_keeps_legacy',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      'W0-39 owner_repo_fp 不含 dev W0-39 rebase-baseline(baseline)改写:旧值且当前 dev 未变的记录顺手升级成新值;已对不上的旧值 / 别的属主不被换主',
+    ],
+    restored: true,
+  },
+  {
+    id: 'rebase_baseline_migrates_any',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      'W0-39 owner_repo_fp 不含 dev W0-39 rebase-baseline(baseline)改写:旧值且当前 dev 未变的记录顺手升级成新值;已对不上的旧值 / 别的属主不被换主',
+    ],
+    restored: true,
+  },
+  {
+    id: 'session_fp_has_dev',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      'R20-16.4 session_policy_fp W0-39 session_policy_fp 只有 dev 变(重启换号)指纹不变;ino 变或 dev 与 ino 同变仍变',
+    ],
+    restored: true,
+  },
+  {
+    id: 'session_fp_ino_dropped',
+    failed: 2,
+    skipped: 0,
+    killedBy: [
+      'R20-16.4 session_policy_fp 授权 / [rsi] agents / 排除项 / repo 身份 / auto 任一变化,指纹变;agents 顺序不影响',
+      'R20-16.4 session_policy_fp W0-39 session_policy_fp 只有 dev 变(重启换号)指纹不变;ino 变或 dev 与 ino 同变仍变',
+    ],
+    restored: true,
+  },
+  {
+    id: 'cursor_dev_compared',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      'isUnchanged / planFullScan size、mtime、ino、agent 与 epoch 任一不同都算改动;W0-39 dev 不参与',
+    ],
+    restored: true,
+  },
+  {
+    id: 'cursor_ino_ignored',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      'isUnchanged / planFullScan size、mtime、ino、agent 与 epoch 任一不同都算改动;W0-39 dev 不参与',
+    ],
+    restored: true,
+  },
+];
