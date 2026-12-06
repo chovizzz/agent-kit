@@ -94,7 +94,10 @@ export async function observeSessionFacts(
     journalPresent: markers.journal,
     stateDocInvalid: doc.kind === 'invalid',
     judgement: judgeSession(config, agent, today),
-    fp: await sessionPolicyFp(config, normalizedSession(config), identity.repoDevIno),
+    fp: await sessionPolicyFp(config, normalizedSession(config), {
+      sha256: identity.repoSha256,
+      ino: identity.repoDevIno.ino,
+    }),
     generation,
   };
 }

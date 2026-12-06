@@ -400,15 +400,23 @@ export function indexFlagged(git: ClosedGit): boolean {
 /**
  * R21-3.5(结构校验已通过、journal 已处理之后):机械判定。
  * 顺序:记录不存在 / 不可读 → ③;`owner_repo_fp` 不同 → ④;再判 ①/②(含「无共同祖先」→ ③)。
+ * W0-39:记录等于 `currentOwnerFp`(新算法),或等于 `legacyOwnerFp`(旧算法 + 当前 `dev`,即 realpath、dev、ino 全与记录时相同)都算同一属主;
+ * 旧算法值只可能来自存量记录,接受它不比旧口径放宽。
  */
 export async function classifyRepo(
   git: ClosedGit,
   record: PersonalHead,
   currentOwnerFp: string,
+  legacyOwnerFp?: string,
 ): Promise<RepoSituation> {
   if (revParse(git, `${record.head}^{commit}`) === null)
     return { situation: 3, why: 'record_missing' };
-  if (record.owner_repo_fp !== currentOwnerFp) return { situation: 4 };
+  if (
+    record.owner_repo_fp !== currentOwnerFp &&
+    (legacyOwnerFp === undefined || record.owner_repo_fp !== legacyOwnerFp)
+  ) {
+    return { situation: 4 };
+  }
   const head = revParse(git, 'HEAD^{commit}');
   if (head === null) return { situation: 3, why: 'head_unreadable' };
   const base = git.run(['merge-base', record.head, head], { readOnly: true });

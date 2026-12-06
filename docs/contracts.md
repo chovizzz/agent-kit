@@ -3982,7 +3982,7 @@ rsi 的锁(仓库 `.state/`)与 update / sync 的锁(HOME 下 `.local/state/agen
 
 - 处理顺序确定:agent(`claude`、`codex`、`pi`)→ 文件 mtime 升序 → 路径字节序。
 - R20-6.8 **检查点**:每个会话文件开始前、每处理 1000 行、每个提交步骤前,worker 重新调用 `rsiStateOf()` 并比对本次**运行绑定**(R20-3.9.2):停止标记出现 → `stopped`;配置不可用或停止采集 → `skipped_collect_blocked`;状态不再是 `confirmed`、`repo` 身份变化、`policy_fp` 或 `agents` 变化(**包括只收紧排除**)→ `skipped_binding_changed`。三者都放弃本次全部未提交结果、不推进 cursor;下一次运行按新策略重来(收紧后的那次运行不会提交按旧策略读到的数据)。 (订正见 §20.14 B4 订正 #6) (订正见 §20.14 B4 订正(补) B4b-1、B4b-7)
-- R20-6.9 **cursor、全量扫描与提交**: (订正见 §20.14 B4 订正(补) B4b-2、B4b-4、B4b-6、B4c2-1、B4c2-2)
+- R20-6.9 **cursor、全量扫描与提交**: (订正见 §20.14 B4 订正(补) B4b-2、B4b-4、B4b-6、B4c2-1、B4c2-2) (游标条目「未改动」判据订正见 §21 W0-39:`dev` 不参与)
   - `.state/rsi/cursor.json`(`RsiCursor`):`{schema_version, fingerprint, full_scan: {epoch, started_at, done, last_completed_at}, files: {<session_ref>: {agent, size, mtime_ms, dev, ino, project_key, epoch, status}}}`,其中 `project_key` 是 `p_…` 字符串或 `null`(归属不明),`status` ∈ `ok|too_large|read_error|excluded|self_state|unknown_project`。
   - `fingerprint` = sha256(采集器版本、各 reader 版本、脱敏规则版本、overlay 里与脱敏有关字段的 sha256、排除策略指纹(规范化排除项哈希 + agents)、`salt_fp`、kit 主版本)的 canonical JSON。
   - 文件「未改动」= `size`、`mtime_ms`、`dev`、`ino` 全等**且**其 `epoch` 等于当前 `full_scan.epoch`。
@@ -4881,7 +4881,7 @@ A5 实装(`src/contracts/rsi-hooks.ts`、`src/io/hooks-fs.ts`、`src/rsi/hooks/*
 - R20-16.1 位置:用户配置 `[rsi.session]`(R20-2.1 的唯一入口;kit 只读不写)。L-base 的 `RsiBaseSchema.session` **保持「表或缺省」的宽松占位不变**;严格校验只在 L-session 层用独立的 `RsiSessionSchema` 做(R20-2.6),动态的日期判断不进任何共享 schema。L-session 失败只禁用会话授权,L0、worker、其它命令照常。
 - R20-16.2 `RsiSessionSchema`(strictObject,只做静态校验):`enabled`(布尔);`agents`(非空数组,元素 ∈ `claude|codex|pi`,不得重复);`expires`(`YYYY-MM-DD`,须是真实存在的日历日期);`auto`(`s1|s2`,缺省 `s1`;A4 只校验、不消费,消费方是 P2 / §21)。有效期范围与「`agents` ⊆ `[rsi] agents`」不在 schema 里,由 R20-16.3 的第二阶段判定。
 - R20-16.3 判定(每次 digest / ingest 调用现读现判,不缓存;本次调用开始时取一次 UTC 今天并全程沿用),按顺序取第一个命中:①表缺失,或表内 `enabled` 恰为 `false` → `off`(其余字段不校验);②过不了 `RsiSessionSchema`(含 `enabled` 非布尔、日期格式或日历非法、未知字段)→ `invalid`;③`agents` 不是 `[rsi] agents` 的子集 → `invalid`;④不满足「今天 < `expires` ≤ 今天 + 90 天」→ `expired`;⑤声明的 `--agent` 不在 `agents` → `agent_not_authorized`;⑥否则 `ok`。非 `ok` → 退出 4 `RSI_SESSION_DENIED reason=<判定>`,零写入(R20-16.12 的观察性作废除外)。
-- R20-16.4 授权策略指纹 `session_policy_fp` = sha256(canonical JSON:`[rsi.session]` 规范化后的值、`[rsi] agents`、排除项集合的哈希、overlay 有无与内容 sha256、`[rsi] repo` 的 `(dev, ino)`)。digest 记录它;ingest 用它判断「授权或排除自 digest 以来是否变过」(R20-16.15)。
+- R20-16.4 授权策略指纹 `session_policy_fp` = sha256(canonical JSON:`[rsi.session]` 规范化后的值、`[rsi] agents`、排除项集合的哈希、overlay 有无与内容 sha256、`[rsi] repo` 的 `(dev, ino)`)。digest 记录它;ingest 用它判断「授权或排除自 digest 以来是否变过」(R20-16.15)。 (订正见 §21 W0-39:仓库项改为 realpath 哈希与 `ino`,`dev` 不参与)
 
 #### 20.16-2 `rsi digest --agent <a> --json`
 
@@ -5642,7 +5642,7 @@ agent-kit judge --confirm-reflector --run <run_id> [--proposal <id>]… --write 
 ### 21.3 个人层存储与私有仓库
 
 - R21-3.1 `[V1]` 位置固定 `<真实 HOME>/.local/share/agent-kit/personal/`(在 `HOME_WRITE_TABLE` 的 kit 条目 `.local/share/agent-kit/` 之内),不可配置,**每个 HOME 唯一**(与 `[rsi] repo` 无关)。目录布局(v3.1 §3.1):`rules/<id>.md`、`pitfalls/<id>.md`、`methods/<id>/SKILL.md`(V3)、`agents/<id>.md`(V3)、`capabilities/<agent>/<capability>.md`(V5)、`exec/<id>/{script, manifest.json}`(V6a)、`cases/auto/<cluster>/`(V3)、`lifecycle/<id>.json`(`PersonalLifecycleRecord`)。固定分支 `rsi`。树中任何位置不得出现 `.gitattributes`、`.gitmodules`、符号链接、可执行位(E1 脚本以普通文件存放,执行时复制,R21-16.4)。
-- R21-3.2 `[V1]` **HOME 侧个人层状态** `<真实 HOME>/.local/state/agent-kit/rsi-personal/`(0700,在 kit 条目 `.local/state/agent-kit/` 之内,经 home-fs 新授权写,§21.18 第 10 条):`lock`(个人层锁 `personal/lock`,协议同 R20-5.5)、`head.json`(kit 最近一次提交的 `head` 与 `owner_repo_fp` = `sha256(realpath([rsi] repo), dev, ino)` 前 16 位)、`commit-journal.json`(R21-3.6a)、`txn/<id>.json`(回滚与撤销 journal)、`revocations.jsonl`(撤销凭据,R21-9.5)、`last_local_sync.json`(本机 payload 的最近一次 safe 同步结果,**不写** `UpdateState`)。这些文件不依赖 `[rsi] repo`,`[rsi]` 关闭或换仓库后仍可找到。
+- R21-3.2 `[V1]` **HOME 侧个人层状态** `<真实 HOME>/.local/state/agent-kit/rsi-personal/`(0700,在 kit 条目 `.local/state/agent-kit/` 之内,经 home-fs 新授权写,§21.18 第 10 条):`lock`(个人层锁 `personal/lock`,协议同 R20-5.5)、`head.json`(kit 最近一次提交的 `head` 与 `owner_repo_fp` = `sha256(realpath([rsi] repo), dev, ino)` 前 16 位)、`commit-journal.json`(R21-3.6a)、`txn/<id>.json`(回滚与撤销 journal)、`revocations.jsonl`(撤销凭据,R21-9.5)、`last_local_sync.json`(本机 payload 的最近一次 safe 同步结果,**不写** `UpdateState`)。这些文件不依赖 `[rsi] repo`,`[rsi]` 关闭或换仓库后仍可找到。 (`owner_repo_fp` 订正见 §21 W0-39:新算法不含 `dev`,兼容旧值)
 - R21-3.3 `[V1]` **锁序**(全局,不可反转):`rsi/lock`(仓库,R20-5.3)→ `personal/lock`(HOME)→ sync 锁(§19.5)。全部为试锁。worker 与 §21.12 的 `--write` 前台命令按此序获取;`rsi auto clear --write` 在 `[rsi]` 不可用时只拿后两把(R21-9.5)。update 的自动同步只拿 update 锁 → sync 锁,不拿前两把,无环。
 - R21-3.4 `[V1]` **结构校验**(每次操作前,先于 R21-3.5;任一不满足 → 熔断 `personal_repo_invalid`):`.git` 是真实目录(不是 gitdir 文件、不是符号链接、不是 worktree 链接);非裸仓库;无 `objects/info/alternates`;无 `config.worktree`;仓库本地 `.git/config` 只含白名单键(`core.repositoryformatversion`、`core.filemode`、`core.bare`、`core.logallrefupdates`、`core.ignorecase`、`core.precomposeunicode`),出现其它任何键(含 `include.*`、`filter.*`、`remote.*`、`core.hooksPath`、`core.sshCommand`)即不满足;`git remote` 为空;目录属主为当前 uid、权限恰为 0700;树满足 R21-3.1 的禁止项。
 
@@ -7143,6 +7143,18 @@ W9a(判官裁决的纯判定、读端口适配器、`rsi show` 段订正)落地�
 3. **不跟随更新**:有效确认记录里的 `repo_dev_ino.dev` 不被回写成新值(确认记录只由 `rsi confirm` 写入,R20-1.5);下次重新确认时按当时的 `stat` 写入。
 4. **已知残余(如实写明)**:换卷后若新卷挂在原路径、同路径上恰有相同 `ino` 的目录,现在被当成同一个仓库,确认仍有效(以前靠 `dev` 区分);与 W0-36 第 4 条同类,是本条明示的取舍,不另行补救。
 5. **不在本条范围**:`owner_repo_fp`(`sha256(realpath ⏎ dev ⏎ ino)`,R21-3.2)与 `confirm` 展示指纹(`displayFingerprint`,含 `repo_dev_ino`,仅 `rsi confirm` 同一次运行内比对)等其它含 `dev` 的比较不变。
+
+#### W0-39 其余跨重启持久化的身份比较不再含磁盘设备号(2026-12-06;订正 R21-3.2、R20-16.4、R20-6.9 游标「未改动」判据;承 W0-36、W0-38)
+
+**状态**:订正已定。已发布条款原文不改,以下列条款覆盖;未列出的不变。**口径**:owner 2026-12-06 选择框对 W0-38 定的原文——「只比文件编号和路径——设备号变了但目录的文件编号和真实路径都没变,就仍算有效。真换了目录仍会失效」——由主代理(同日)定为其余同类比较同一口径;本条不是新的 owner 决定。**动机**:`stat` 的 `dev` 在 macOS 重启后会变而目录 / 文件没变;下列三处把 `dev` 写进磁盘后跨重启再比较。**判据**:只有「落盘后跨进程 / 跨重启再比较」的才改;同一次运行内的前后比较(`RunBinding` / `armedBinding` 检查点、`displayFingerprint`、digest / ingest 的开始与最终复核、`confirm` 的 STOP 复核、`UserMarkerStamp`、信号库 / 文件的 TOCTOU 复核、`home-fs` 的 `pinned`)不改,同一次运行内 `dev` 不会变。
+
+1. **`owner_repo_fp`(R21-3.2,`head.json`)**:新算法 = `sha256("owner-repo-fp/v2" ⏎ realpath ⏎ ino)` 前 16 位十六进制(格式、长度、schema 不变;前缀把原像与旧算法分开,旧原像以 `/` 起头)。**写入一律用新值**。**比较**(`classifyRepo`,R21-3.5 ④)接受两种记录值:新值,或「旧算法(`sha256(realpath ⏎ dev ⏎ ino)`)按**当前** `dev` 算出的值」——后者成立即记录时与现在的 realpath、dev、ino 三项全等,接受它不比旧口径放宽、也不比新口径放宽。旧值只在装配处按当前 `dev` 现算后以 `PersonalRepoDeps.ownerRepoFpLegacy` 注入;未注入 = 只认新值。
+2. **存量升级**:`openPersonalRepo` 情形 ① 的既有写盘分支(持 `personal/lock`、复核锁之后;该分支本来就在 HEAD 前进时改写 `head.json`)增加一条触发条件:记录的 `owner_repo_fp` 不等于当前新值(即记录是被第 1 条接受的旧值)→ 同一次写入把它换成新值,`head` 取当前 HEAD。另有一处:`rebase-baseline`(不带 `--adopt-owner`)改写 `head.json` 时,记录的 `owner_repo_fp` 若等于上述「旧算法按当前 `dev` 算出的值」,同次写入换成新值(只迁移已通过当前旧值匹配的记录,不换主;其它值原样保留)。不新增其它写盘入口;情形 ②③④ 不写(④ 的判定分支不写 `head.json`,测试逐字节核对;不改变判定之前既有的 journal 恢复语义——恢复可能先写 `head.json` 再返回 ④,与本条无关)。`rebase-baseline --adopt-owner` 的续跑判据(`headRewritten(owner)`)仍严格等于当前新值。
+3. **安全底线不降**:真换目录(`ino` 不同)、路径经别的写法(realpath 不同)、`dev` 与 `ino` 同时变,新值与旧值都对不上,仍判情形 ④(`personal_owner_changed`);④ 不写 `head.json`。
+4. **`session_policy_fp`(R20-16.4,digest 记录里 24 小时)**:`[rsi] repo` 一项由 `(dev, ino)` 改为 realpath 哈希(`repo_sha256`)与 `ino`(与 W0-38 同口径「只比文件编号和路径」;验收评审补:只含 `ino` 时,切到另一卷上异路径、同 inode 号的目录不会让在途 digest 失效);不做旧值双接受。**迁移**:升级后在途 digest 的指纹与新算法对不上,ingest 退 `digest_policy_changed` 并删该 digest、观察性作废(R20-16.12 ②)也会删它——fail-closed 方向,重新 `rsi digest` 即恢复,最多影响 24 小时内已发未用的 digest 一次。
+5. **L0 游标文件条目(R20-6.9 游标,`cursor.json`)**:「未改动」= `size`、`mtime_ms`、`ino` 与 `agent`、`epoch` 全等;`dev` 不再参与(取代 R20 该处的「`size`、`mtime_ms`、`dev`、`ino` 全等」)。条目的 `dev` 字段仍照常写入、解析,只是不再比较。文件被换(`ino` 不同)仍算改动。
+6. **已知残余(如实写明)**:①换卷后新卷挂在原路径、同路径上恰有相同 `ino` 的目录(游标:同 `size`、`mtime_ms`、`ino` 的文件),现在被当成同一个——与 W0-36 第 4 条、W0-38 第 4 条同类,是明示取舍,不另行补救。②**升级前已经重启过**的存量 `owner_repo_fp` 旧值记录:记录里的 `dev` 已是旧号,第 1 条的「旧值按当前 `dev`」对不上,仍判情形 ④,须一次 `rsi auto rebase-baseline --adopt-owner`(此后是新值,重启不再失配);无法自动恢复(哈希不可逆)。③游标一次性:升级前写下的条目不受影响(`dev` 被忽略),不存在一次性全量重读。
+7. **不在本条范围**:`confirm.repo_dev_ino`(W0-38 已处理)、项目索引根的 `dev`(W0-36 已处理)、`ino` 的前后复核等运行内比较;游标的 `fingerprint`(不含仓库身份)与 `RunBinding`(只在一次运行内比较、不落盘)核对后无需改动。
 
 #### W0 订正的合法 / 错误示例
 

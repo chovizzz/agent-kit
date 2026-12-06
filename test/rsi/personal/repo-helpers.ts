@@ -59,11 +59,18 @@ export const NOW = new Date('2026-11-10T00:00:00.000Z');
 
 export function repoDeps(
   w: World,
-  over: { onStep?: StepHook; ownerRepoFp?: string; uid?: number; h?: PersonalHome } = {},
+  over: {
+    onStep?: StepHook;
+    ownerRepoFp?: string;
+    ownerRepoFpLegacy?: string;
+    uid?: number;
+    h?: PersonalHome;
+  } = {},
 ): Parameters<typeof commitPersonal>[0] {
   return {
     h: over.h ?? w.h,
     ownerRepoFp: over.ownerRepoFp ?? w.ownerFp,
+    ...(over.ownerRepoFpLegacy !== undefined ? { ownerRepoFpLegacy: over.ownerRepoFpLegacy } : {}),
     now: () => NOW,
     ...(over.uid !== undefined ? { uid: over.uid } : {}),
     ...(over.onStep !== undefined ? { onStep: over.onStep } : {}),

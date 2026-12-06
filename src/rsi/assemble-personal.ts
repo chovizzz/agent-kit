@@ -50,7 +50,7 @@ import { legacyKeyedEffects } from './personal/effects-adapter.js';
 import { keyedAuditSink, recoverTerminalEffects } from './personal/effects-recover.js';
 import { isSealedInterval, type EntrySeal } from './personal/entry-stamp.js';
 import { onAnalysisOutcome } from './personal/harm-chain.js';
-import { ownerRepoFingerprint, personalHome } from './personal/home-state.js';
+import { ownerRepoFingerprints, personalHome } from './personal/home-state.js';
 import { makeJudgeEvaluate, makeJudgeReduceSlot } from './personal/judge-reduce.js';
 import type { JudgeReduceReport, JudgeReduceSlot } from './personal/judge-slot.js';
 import { makeProposalJudgeSource, type JudgeAttribution } from './personal/read/judge-source.js';
@@ -463,9 +463,11 @@ export function makeBothPorts(
     const held = wrapPersonalLock(raw);
     const rsiDir = await needRsiDir(io);
     const h = personalHome(io, homeOf(io));
+    const ownerFps = await ownerRepoFingerprints(ctx.sctx.config.repo);
     const repoDeps: PersonalRepoDeps = {
       h,
-      ownerRepoFp: await ownerRepoFingerprint(ctx.sctx.config.repo),
+      ownerRepoFp: ownerFps.current,
+      ownerRepoFpLegacy: ownerFps.legacy,
       now: ctx.now,
     };
     const locks: PersonalLocks = { personal: held, rsi: ctx.lock };

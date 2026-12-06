@@ -390,13 +390,35 @@ function sortedKeys(o: object): Record<string, unknown> {
 // ---------------------------------------------------------------------------
 
 /**
- * `owner_repo_fp`(R21-3.2):`sha256(realpath([rsi] repo) ⏎ dev ⏎ ino)` 前 16 位十六进制。
- * 契约未规定三项的拼接格式,这里取换行分隔(路径里不会出现换行以外的歧义分隔符问题:换行本身出现在路径里时 `realpath` 之后仍唯一对应该目录身份)。
+ * `owner_repo_fp`(R21-3.2;W0-39 订正:不再含 `dev`)。新算法 = `sha256("owner-repo-fp/v2" ⏎ realpath ⏎ ino)` 前 16 位十六进制;
+ * 前缀把它与旧算法的原像域分开(旧原像以路径开头,必以 `/` 起,不会与前缀相同)。写入一律用这个值。
  */
-export async function ownerRepoFingerprint(repoPath: string): Promise<string> {
+export function ownerRepoFpOf(real: string, ino: number): string {
+  return createHash('sha256')
+    .update(`owner-repo-fp/v2\n${real}\n${ino}`)
+    .digest('hex')
+    .slice(0, 16);
+}
+
+/** 旧算法(W0-39 之前存量记录的格式):`sha256(realpath ⏎ dev ⏎ ino)`。只用于**比较**存量记录,绝不写入 */
+export function legacyOwnerRepoFpOf(real: string, dev: number, ino: number): string {
+  return createHash('sha256').update(`${real}\n${dev}\n${ino}`).digest('hex').slice(0, 16);
+}
+
+/** 当前 `[rsi] repo` 的新指纹(`current`,写入与比较用)与「旧算法 + 当前 dev」的值(`legacy`,仅供比较存量记录) */
+export async function ownerRepoFingerprints(
+  repoPath: string,
+): Promise<{ current: string; legacy: string }> {
   const real = await realpath(repoPath);
   const st = await stat(real);
-  return createHash('sha256').update(`${real}\n${st.dev}\n${st.ino}`).digest('hex').slice(0, 16);
+  return {
+    current: ownerRepoFpOf(real, st.ino),
+    legacy: legacyOwnerRepoFpOf(real, st.dev, st.ino),
+  };
+}
+
+export async function ownerRepoFingerprint(repoPath: string): Promise<string> {
+  return (await ownerRepoFingerprints(repoPath)).current;
 }
 
 /**
