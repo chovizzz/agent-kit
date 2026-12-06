@@ -66,6 +66,7 @@ import {
 import type { BeforeWrite } from '../reflect/types.js';
 import { SignalStoreError } from '../signals/state-store.js';
 import { parseDecimalUint } from './args.js';
+import { productionHostIngestPort } from '../host/production.js';
 import { runReflectIngest, type IngestCommandDeps } from './reflect-ingest.js';
 import { prepareBudgetInputs } from './check-budget.js';
 import { enterWriterLock, serviceCtxOf, settleStaged } from './rsi-staged-wiring.js';
@@ -1012,4 +1013,7 @@ function defaultCreateBackends(
   });
 }
 
-export const command: CommandDef = createReflectCommand();
+// JV-1(W0-37):生产出口装配宿主会话端口(ingest 记录产出会话);测试经 `createReflectCommand(deps)` 显式注入,不读真实环境
+export const command: CommandDef = createReflectCommand({
+  ingestCommand: { ingest: { host: productionHostIngestPort() } },
+});

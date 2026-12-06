@@ -38,6 +38,8 @@ import {
   validateReflectorOutput,
 } from '../reflect/validate.js';
 import { KIT_VERSION } from '../contracts/meta.js';
+import type { HostIngestPort } from '../host/types.js';
+import { planHostRecord } from '../host/record.js';
 import {
   createAttributor,
   defaultProbe,
@@ -92,6 +94,11 @@ export interface IngestDeps {
   quota?: QuotaDeps;
   serviceHooks?: ServiceHooks;
   randomHex?: (bytes: number) => string;
+  /**
+   * JV-1(W0-37):宿主会话端口(装配处注入;缺省 = 不记录)。只有 `--agent claude` 且端口给出合法会话 id 时才读宿主会话文件,
+   * 结果写进新提案的 `reflector.host_session` / `host_recorded`。读不到 / 推不出 → 只留指针,ingest 本身照常成功(提案厂商证据 = none)。
+   */
+  host?: HostIngestPort;
   /** 命名点:`ingest:after_quota`、`ingest:after_consume`、`ingest:after_validate`(第 9 步后)、`ingest:before_final`(第 12 步之前)、`ingest:before_write` */
   hooks?: { point?(name: string): Promise<void> | void };
 }
@@ -113,6 +120,8 @@ const INGEST_SHAPE_CTX = {
   maxProposals: RSI_INGEST_MAX_PROPOSALS,
   maxOutputBytes: MAX_INGEST_OUTPUT_BYTES,
 } as const;
+/** 宿主记录取样窗口的起点宽限:签发 digest 的 assistant 消息的时间戳(流式开始)可能早于 digest 的 `created_at` */
+const HOST_WINDOW_SLACK_MS = 60_000;
 const OWNER_RE = /^@[A-Za-z0-9][A-Za-z0-9._/-]{0,63}$/;
 const rej = (reason: RsiIngestRejectReason): IngestOutcome => ({ kind: 'rejected', reason });
 const notRun = (reason: string): IngestOutcome => ({
@@ -380,6 +389,30 @@ export async function runIngest(input: IngestInput, deps: IngestDeps): Promise<I
     stub: false,
     provenance: 'session_declared',
   };
+  // JV-1:宿主会话记录。窗口 = 从 digest 签发前 1 分钟(签发它的那条 assistant 消息的时间戳可能略早于 `created_at`)到现在;
+  // 会话 id 只是查找线索(来自调用方环境),要绑定到该会话还须窗口内有宿主写的、含 digest id 的工具结果行;厂商证据来自宿主文件的模型字段,见 `src/host/claude-session.ts`
+  const hostSessionId = agent === 'claude' ? deps.host?.sessionId() : undefined;
+  const hostFromMs = Date.parse(record.created_at) - HOST_WINDOW_SLACK_MS;
+  const hostPlan =
+    hostSessionId !== undefined &&
+    deps.host !== undefined &&
+    Number.isFinite(hostFromMs) &&
+    hostFromMs <= now.getTime() // 时钟回拨 / digest 来自「未来」:窗口无意义,不记
+      ? await planHostRecord({
+          sessionId: hostSessionId,
+          window: { fromMs: hostFromMs, toMs: now.getTime() },
+          // 绑定:被读会话在同一窗口内须有宿主写的工具结果行含本次 digest id(环境变量指向别的会话 → 找不到 → 只留指针)
+          anchor: {
+            kind: 'digest_id',
+            id: record.digest_id,
+            window: { fromMs: hostFromMs, toMs: now.getTime() },
+          },
+          read: deps.host.read,
+          now,
+          kitVersion: deps.kitVersion ?? KIT_VERSION,
+          redactor,
+        })
+      : undefined;
   let merged: MergedProposal[];
   try {
     merged = mergeProposals({
@@ -391,6 +424,14 @@ export async function runIngest(input: IngestInput, deps: IngestDeps): Promise<I
       reflector,
       usedProposalIds,
       teamProjectKeys: deps.teamProjectKeys ?? new Set<string>(),
+      ...(hostPlan !== undefined
+        ? {
+            host: {
+              session: hostPlan.session,
+              ...(hostPlan.recorded !== undefined ? { recorded: hostPlan.recorded } : {}),
+            },
+          }
+        : {}),
     });
   } catch {
     return rej('schema_invalid');

@@ -248,6 +248,13 @@ export const A4_MUTATIONS: readonly A4Mutation[] = [
         anchor: 'derived === UNKNOWN_VENDOR ||',
         replacement: 'false ||',
       },
+      // N4(#48)之后 `vendorEvidence` 对 derived = unknown 已先发 REFLECTOR_VENDOR_MISMATCH,这一项使上面两处成了冗余的纵深防御:
+      // 只拿掉那两处变异等价(杀不掉)。要让「两侧都是 unknown 因相等而放行」真正成立,须连同这一项一起去掉
+      {
+        file: 'src/guards/criteria.ts',
+        anchor: 'reflectorSide.some((x) => unverifiableCodes.has(x.code)) ||',
+        replacement: 'false ||',
+      },
     ],
     tests: [PROV],
     expectRed: ['unknown 等式漏洞'],

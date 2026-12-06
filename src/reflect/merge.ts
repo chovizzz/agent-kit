@@ -8,6 +8,8 @@
 import { stringify } from 'yaml';
 import {
   ProposalSchema,
+  type HostRecorded,
+  type HostSession,
   type Proposal,
   type ReflectorGuidance,
   type ReflectorProvenance,
@@ -65,6 +67,11 @@ export interface MergeInput {
    */
   teamProjectKeys: ReadonlySet<string>;
   guidance?: GuidanceInput | undefined;
+  /**
+   * JV-1(W0-37,只有 ingest 传):产出会话的指针(写进 `reflector.host_session`)与「由已解析提案算出 `host_recorded`」的回调
+   * (回调要提案 id 才能算 binding,所以在合并器里按条调用;返回 undefined = 不写)。
+   */
+  host?: { session: HostSession; recorded?: (base: Proposal) => HostRecorded | undefined };
 }
 
 export interface MergedProposal {
@@ -193,7 +200,7 @@ export function mergeProposals(input: MergeInput): MergedProposal[] {
       );
     }
     const r = input.reflector;
-    const proposal = ProposalSchema.parse({
+    const base = ProposalSchema.parse({
       id: proposalId,
       op: 'add',
       targets: [d.id],
@@ -219,6 +226,7 @@ export function mergeProposals(input: MergeInput): MergedProposal[] {
         ...(r.kit_version !== undefined ? { kit_version: r.kit_version } : {}),
         ...(r.provenance !== undefined ? { provenance: r.provenance } : {}),
         ...(r.stub ? { stub: true as const } : {}),
+        ...(input.host !== undefined ? { host_session: input.host.session } : {}),
         ...(input.guidance !== undefined
           ? {
               guidance: {
@@ -230,6 +238,14 @@ export function mergeProposals(input: MergeInput): MergedProposal[] {
           : {}),
       },
     });
+    const hostRecorded = input.host?.recorded?.(base);
+    const proposal =
+      hostRecorded === undefined
+        ? base
+        : ProposalSchema.parse({
+            ...base,
+            reflector: { ...base.reflector, host_recorded: hostRecorded },
+          });
     out.push({
       proposalId,
       atomId: d.id,

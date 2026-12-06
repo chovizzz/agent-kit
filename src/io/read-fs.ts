@@ -246,6 +246,24 @@ export async function openStreamSafe(
   return { kind: 'ok', meta: metaOf(st), chunks, close };
 }
 
+/**
+ * 文件的最后一个字节是不是 `\n`(空文件算是)。不跟随符号链接、只认普通文件;任何失败都抛(调用方按读取失败处理)。
+ * 给「活文件的末尾半行」判定用:只有没写完(没有换行终止)的最后一行才可以容忍解析失败。
+ */
+export async function endsWithNewline(path: string): Promise<boolean> {
+  const h = await fsp.open(path, fs.constants.O_RDONLY | NOFOLLOW | NONBLOCK);
+  try {
+    const st = await h.stat();
+    if (!st.isFile()) throw new Error('not a regular file');
+    if (st.size === 0) return true;
+    const b = Buffer.alloc(1);
+    const r = await h.read(b, 0, 1, st.size - 1);
+    return r.bytesRead === 1 && b[0] === 0x0a;
+  } finally {
+    await h.close().catch(() => undefined);
+  }
+}
+
 export type SafeDirResult =
   { kind: 'ok'; meta: SafeMeta } | { kind: 'missing' } | { kind: 'unsafe'; why: SafeUnsafeWhy };
 

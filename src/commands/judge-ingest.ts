@@ -14,13 +14,19 @@ import { ExitCode } from '../contracts/exit-codes.js';
 import {
   JUDGE_INGEST_CODES,
   MAX_INGEST_INPUT_BYTES,
+  JUDGE_USAGE_HOST_PROPOSAL_UNKNOWN,
+  JUDGE_USAGE_RETIRED_REASON,
   type JudgeUsageReason,
+  type JudgeUsageReasonW037,
 } from '../contracts/judge-ingest.js';
 import { RunIdSchema } from '../contracts/common.js';
 import { KIT_VERSION } from '../contracts/meta.js';
 import type { Redactor } from '../contracts/redact.js';
 import { canonicalJson } from '../io/canonical-json.js';
+import { productionHostRecordPorts } from '../host/production.js';
 import { REAL_TTY_PORT, type TtyHandle, type TtyPort } from '../io/tty.js';
+import type { HostModelReader, HostSessionDiscoverer } from '../host/types.js';
+import { runHostRecord, type HostRecordOutcome } from '../judge/host-record/service.js';
 import { runJudgeIngest } from '../judge/ingest/service.js';
 import {
   IngestLockLostError,
@@ -47,6 +53,11 @@ import { resolveReadStdin } from './types.js';
 import type { CommandContext, CommandDef } from './types.js';
 
 export interface JudgeIngestCommandDeps extends RsiLockWiring {
+  /**
+   * JV-1(W0-37):`--write`(裁判侧 / 反思器侧「用户在 TTY 键入厂商名」)已停用,默认一律拒绝(`JUDGE_USAGE reason=manual_vendor_retired`,先于打开终端)。
+   * **只有旧 N4 写入流的单测经工厂注入 `true`**;生产入口(下面的 `command` 与 `src/cli.ts` 路由)永远不设,`test/judge/ingest/jv1-retired.test.ts` 钉住。
+   */
+  legacyTtyWrite?: boolean;
   /** 控制终端端口;缺省 = 真实 `/dev/tty`(测试注入假终端) */
   tty?: TtyPort;
   /** stdin 是不是 TTY;缺省读 `process.stdin.isTTY` */
@@ -57,10 +68,17 @@ export interface JudgeIngestCommandDeps extends RsiLockWiring {
   storeFs?: StoreFs;
   kitVersion?: string;
   hooks?: { afterConfirm?: () => Promise<void> | void };
+  /** `--record-host`:读宿主会话文件的端口;缺省 = 真实的 Claude Code 会话目录(`~/.claude/projects`)。测试注入假的 */
+  hostRead?: HostModelReader;
+  hostDiscover?: HostSessionDiscoverer;
 }
 
 /** 本命令识别的互斥模式开关;出现在 `judge` 的 argv 里即路由到本命令 */
-export const INGEST_MODE_FLAGS: readonly string[] = ['--ingest', '--confirm-reflector'];
+export const INGEST_MODE_FLAGS: readonly string[] = [
+  '--ingest',
+  '--confirm-reflector',
+  '--record-host',
+];
 /** 与新模式互斥的既有 `judge --run-llm` 参数 */
 const CONFLICT_FLAGS: readonly string[] = [
   '--run-llm',
@@ -70,7 +88,7 @@ const CONFLICT_FLAGS: readonly string[] = [
 ];
 
 interface Parsed {
-  mode: 'ingest' | 'confirm_reflector' | undefined;
+  mode: 'ingest' | 'confirm_reflector' | 'record_host' | undefined;
   run: string | undefined;
   write: boolean;
   replace: boolean;
@@ -91,6 +109,7 @@ export function parseIngestArgs(argv: readonly string[]): Parsed {
   };
   let ingest = false;
   let confirm = false;
+  let recordHost = false;
   let conflict = false;
   let unknown = false;
   let ingestValueOk = true;
@@ -111,6 +130,10 @@ export function parseIngestArgs(argv: readonly string[]): Parsed {
     };
     if (a === '--confirm-reflector') {
       confirm = true;
+      continue;
+    }
+    if (a === '--record-host') {
+      recordHost = true;
       continue;
     }
     if (a === '--write') {
@@ -152,19 +175,25 @@ export function parseIngestArgs(argv: readonly string[]): Parsed {
   if (unknown || !ingestValueOk) out.error = 'unknown_arg';
   else if (
     conflict ||
-    (ingest && confirm) ||
+    [ingest, confirm, recordHost].filter(Boolean).length > 1 ||
     (out.replace && !(ingest && out.write)) ||
-    (out.proposals.length > 0 && !confirm)
+    (out.proposals.length > 0 && !confirm && !recordHost)
   ) {
     out.error = 'mode_conflict';
   } else if (out.run === undefined) out.error = 'missing:--run';
   else if (confirm && !out.write) out.error = 'write_required';
   else if (!RunIdSchema.safeParse(out.run).success) out.error = 'bad_run';
-  out.mode = ingest ? 'ingest' : confirm ? 'confirm_reflector' : undefined;
+  out.mode = ingest
+    ? 'ingest'
+    : confirm
+      ? 'confirm_reflector'
+      : recordHost
+        ? 'record_host'
+        : undefined;
   return out;
 }
 
-function usage(ctx: CommandContext, reason: JudgeUsageReason): number {
+function usage(ctx: CommandContext, reason: JudgeUsageReason | JudgeUsageReasonW037): number {
   ctx.stderr(`${JUDGE_INGEST_CODES.usage} reason=${reason}\n`);
   return ExitCode.USAGE;
 }
@@ -263,35 +292,130 @@ function report(ctx: CommandContext, json: boolean, runId: string, o: IngestOutc
   }
 }
 
+/** `--record-host` 的结果 → stdout / stderr / 退出码。stdout 只有稳定词与提案 id / 厂商 / 模型串(宿主写的模型 id),不含会话内容与路径 */
+function reportHostRecord(
+  ctx: CommandContext,
+  json: boolean,
+  runId: string,
+  o: HostRecordOutcome,
+): number {
+  const base = { run_id: runId, rows: [] as unknown[], written: 0 };
+  switch (o.kind) {
+    case 'report': {
+      const unresolved = o.rows.filter((r) => r.status === 'unresolved').length;
+      const result = o.failure !== undefined ? 'partial' : o.write ? 'written' : 'dry';
+      if (json) {
+        ctx.stdout(
+          canonicalJson({
+            result,
+            reason: o.failure ?? null,
+            run_id: runId,
+            written: o.written,
+            unresolved,
+            rows: o.rows.map((r) => ({
+              id: r.id,
+              status: r.status,
+              why: r.why ?? null,
+              vendor: r.vendor ?? null,
+              models: r.models ?? [],
+            })),
+          }),
+        );
+      } else {
+        const lines = o.rows.map(
+          (r) =>
+            `proposal=${r.id} status=${r.status}` +
+            (r.vendor !== undefined ? ` vendor=${r.vendor}` : '') +
+            (r.models !== undefined ? ` models=${r.models.join(',')}` : '') +
+            (r.why !== undefined ? ` why=${r.why}` : ''),
+        );
+        ctx.stdout(
+          `host-record run=${runId} mode=${o.write ? 'write' : 'dry'} written=${o.written} unresolved=${unresolved}\n${lines.join('\n')}${lines.length > 0 ? '\n' : ''}`,
+        );
+      }
+      if (o.failure !== undefined) {
+        ctx.stderr(`${JUDGE_INGEST_CODES.failClosed} reason=${o.failure}\n`);
+        return ExitCode.FAIL_CLOSED;
+      }
+      return ExitCode.OK;
+    }
+    case 'usage':
+      return usage(ctx, o.reason === 'bad_run' ? 'bad_run' : JUDGE_USAGE_HOST_PROPOSAL_UNKNOWN);
+    case 'fail_closed':
+      ctx.stderr(`${JUDGE_INGEST_CODES.failClosed} reason=${o.reason}\n`);
+      if (json) ctx.stdout(canonicalJson({ ...base, result: 'not_run', reason: o.reason }));
+      return ExitCode.FAIL_CLOSED;
+    case 'not_run':
+      ctx.stderr(`${o.code} reason=${o.reason}\n`);
+      if (json) ctx.stdout(canonicalJson({ ...base, result: 'not_run', reason: o.reason }));
+      return ExitCode.NOT_RUN;
+    case 'exit':
+      ctx.stderr(o.exit.stderr);
+      if (json) {
+        ctx.stdout(canonicalJson({ ...base, result: 'not_run', reason: firstWord(o.exit.stderr) }));
+      }
+      return o.exit.exit;
+  }
+}
+
 const firstWord = (s: string): string => s.trim().split(/\s+/)[0] ?? '';
 
 export function createJudgeIngestCommand(deps: JudgeIngestCommandDeps = {}): CommandDef {
   const tty = deps.tty ?? REAL_TTY_PORT;
   const def: CommandDef = {
     name: 'judge',
-    summary: '裁判:接收会话 agent 的评审(--ingest)/ 补做反思器侧人工确认(--confirm-reflector)',
+    summary:
+      '裁判:预检会话 agent 的评审 payload(--ingest 干跑);给会话提案补写宿主记录(--record-host);人工键入厂商的写入已停用(JV-1)',
     phase: 'P1',
     ownerBlock: 'P1',
     flags: [
       {
         name: '--ingest -',
-        description: '从 stdin 接收会话 agent 交来的裁决(JSON;干跑可在无 TTY 下预检)',
+        description: '从 stdin 预检会话 agent 交来的裁决(JSON;只读干跑;`--write` 已停用)',
       },
-      { name: '--confirm-reflector', description: '补做反思器侧人工确认(须 --write)' },
+      {
+        name: '--confirm-reflector',
+        description:
+          '已停用(JV-1):厂商由 kit 实际调用的模型或宿主自己写的会话记录推出,不再人工键入',
+      },
+      {
+        name: '--record-host',
+        description:
+          'JV-1:给 session_declared 提案补写宿主记录(读宿主会话文件里宿主写的模型字段推厂商);默认干跑,--write 才写(取锁、原子写);可用 --proposal 限定',
+      },
       { name: '--run <run_id>', description: '.state/reflect/<run_id>/;必填' },
-      { name: '--write', description: '真写:需要控制终端,在那里当场键入厂商名确认' },
+      {
+        name: '--write',
+        description: '--ingest / --confirm-reflector 已停用(JV-1,恒退出 2);只对 --record-host 有效',
+      },
       {
         name: '--replace',
-        description: '只与 --ingest --write 同用:替换既有的自报裁决(不得替换 spawned 裁决)',
+        description:
+          '已停用(JV-1):原只与 --ingest --write 同用;随 --write 停用,有效组合恒被退役闸拒绝',
       },
-      { name: '--proposal <id>', description: '只与 --confirm-reflector 同用:限定提案(可重复)' },
+      {
+        name: '--proposal <id>',
+        description: '只与 --confirm-reflector / --record-host 同用:限定提案(可重复)',
+      },
       { name: '--json', description: '输出固定键集合的 JSON 结果' },
     ],
     async run(ctx: CommandContext): Promise<number> {
       const a = parseIngestArgs(ctx.argv);
       if (a.error !== undefined) return usage(ctx, a.error);
-      const mode = a.mode as 'ingest' | 'confirm_reflector';
+      const mode = a.mode as 'ingest' | 'confirm_reflector' | 'record_host';
       const runId = a.run as string;
+
+      // JV-1(W0-37):`--record-host` 不涉及终端 / stdin(宿主记录由 kit 读宿主会话文件得出),与已停用的人工键入互不相干
+      if (mode === 'record_host') {
+        try {
+          return await execute(ctx, a, mode, runId, undefined);
+        } catch {
+          ctx.stderr(`${JUDGE_INGEST_CODES.failClosed} reason=internal\n`);
+          return ExitCode.FAIL_CLOSED;
+        }
+      }
+      // JV-1(W0-37):人工键入厂商的写入路径停用。先于打开终端 / 读 stdin / 读任何文件;零写入、不碰终端
+      if (a.write && deps.legacyTtyWrite !== true) return usage(ctx, JUDGE_USAGE_RETIRED_REASON);
 
       // TTY 门(仅 --write):先于隐私闸与一切文件 / 配置读取,含 stdin、暂存区、[rsi] 配置
       let handle: TtyHandle | undefined;
@@ -318,7 +442,7 @@ export function createJudgeIngestCommand(deps: JudgeIngestCommandDeps = {}): Com
   async function execute(
     ctx: CommandContext,
     a: Parsed,
-    mode: 'ingest' | 'confirm_reflector',
+    mode: 'ingest' | 'confirm_reflector' | 'record_host',
     runId: string,
     handle: TtyHandle | undefined,
   ): Promise<number> {
@@ -412,6 +536,36 @@ export function createJudgeIngestCommand(deps: JudgeIngestCommandDeps = {}): Com
       };
     };
 
+    if (mode === 'record_host') {
+      try {
+        const outcome = await runHostRecord(
+          {
+            io: ctx.io,
+            redactor,
+            now: deps.now ?? ((): Date => new Date()),
+            kitVersion: deps.kitVersion ?? KIT_VERSION,
+            // 未注入端口 = 读 / 定位失败(不读真实会话);生产端口只在文件末尾导出的 `command` 装配
+            read: deps.hostRead ?? (async () => ({ ok: false, why: 'io_error' })),
+            discover: deps.hostDiscover ?? (async () => ({ ok: false, why: 'io_error' })),
+            gate: evalGate,
+            underLock: (fn) =>
+              withRsiWriterLock(ctx, deps, (lock, cfg) => fn(sessionOf(lock, cfg))),
+            ...(deps.storeFs !== undefined ? { storeFs: deps.storeFs } : {}),
+          },
+          { runId, write: a.write, proposalFilter: a.proposals },
+        );
+        return reportHostRecord(ctx, a.json, runId, outcome);
+      } catch (e) {
+        const locked = rsiLockFailure(e, 'JUDGE');
+        if (locked !== undefined) {
+          ctx.stderr(locked.line);
+          return locked.exit;
+        }
+        ctx.stderr(`${JUDGE_INGEST_CODES.failClosed} reason=internal\n`);
+        return ExitCode.FAIL_CLOSED;
+      }
+    }
+
     try {
       const outcome = await runJudgeIngest(
         {
@@ -451,4 +605,4 @@ export function createJudgeIngestCommand(deps: JudgeIngestCommandDeps = {}): Com
   return def;
 }
 
-export const command: CommandDef = createJudgeIngestCommand();
+export const command: CommandDef = createJudgeIngestCommand(productionHostRecordPorts());
