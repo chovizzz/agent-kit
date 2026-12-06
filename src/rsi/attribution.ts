@@ -12,7 +12,7 @@
  *  | `salt_fp` 无法与 `counts.json` 核对(counts 缺失 / 损坏)或两者不符                                  | U  |
  *  | 所有根路径都已不存在(lstat 均失败)                                                                | U  |
  *  | 最近一次见到的根(`last_seen` 最大,并列取数组里靠后的)现在的 `realpath` 与记录不逐字节相等 / 不存在 | U  |
- *  | 该根现在的 `(dev, ino)` ≠ 记录                                                                    | U  |
+ *  | 该根现在的 `ino` ≠ 记录(W0-36 取代 R20-4.3 的 `(dev, ino)`:`dev` 重启后会变,不再参与比较)         | U  |
  *  | 其余                                                                                              | P  |
  * 证据集合:索引条目、`counts.per_key` 的 key、暂存 run 与聚类证据里的 key(含字面量 `?`)都经 `classify`:不在索引里的一律 U。
  *
@@ -121,9 +121,8 @@ export async function createAttributor(input: AttributionInput): Promise<Attribu
     const latest = latestRoot(e.roots);
     const real = await probe.realpath(latest.path);
     const di = await probe.devIno(latest.path);
-    return real !== latest.path || di === null || di.dev !== latest.dev || di.ino !== latest.ino
-      ? 'U'
-      : 'P';
+    // W0-36:`dev`(磁盘设备号)重启后会变,不参与身份比较;换目录由 `ino` 与 `realpath` 逐字节相等把关
+    return real !== latest.path || di === null || di.ino !== latest.ino ? 'U' : 'P';
   };
   return {
     indexUsable,
