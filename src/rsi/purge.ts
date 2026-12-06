@@ -75,7 +75,7 @@ export interface RsiPurgeDeps {
   /** 锁内、复检之前(演练「拿锁之后改配置」) */
   afterLock?: () => Promise<void> | void;
   /**
-   * 私有仓库改写端口(W0-33〔占位号〕;必注入项:`subcommand.run` 注入真实现,测试注入替身)。缺省 = 引擎的纯 fs 探测:无私有仓库照旧通过,
+   * 私有仓库改写端口(W0-33;必注入项:`subcommand.run` 注入真实现,测试注入替身)。缺省 = 引擎的纯 fs 探测:无私有仓库照旧通过,
    * 有仓库而无端口 → 暂态 `personal_unwired`(本命令以 exit 3 报告,journal 原样,可 `--resume`)。
    */
   personal?: PersonalPurgePortFactory;

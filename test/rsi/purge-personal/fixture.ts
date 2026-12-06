@@ -1,5 +1,5 @@
 /**
- * D3a(W0-33〔占位号〕)测试夹具:purge journal 的 `personal` 记录构造器。**不调用被测的 transition writer**(期望由测试手写)。
+ * D3a(W0-33)测试夹具:purge journal 的 `personal` 记录构造器。**不调用被测的 transition writer**(期望由测试手写)。
  */
 import type {
   PersonalPurgeRecord,

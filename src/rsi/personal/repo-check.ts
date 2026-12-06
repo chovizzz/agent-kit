@@ -186,6 +186,8 @@ export type RepoInvalidWhy =
   | 'git_missing'
   | 'git_symlink'
   | 'git_not_directory'
+  /** `.git` 目录权限宽于 0700(组 / 其他位有权限)。读侧只报告、不修;写侧(持 personal/lock)先收紧再校验(W0-34) */
+  | 'git_dir_mode'
   | 'worktree_link'
   | 'bare'
   | 'alternates'
@@ -274,6 +276,8 @@ async function checkStructureInner(
   if (dotGit === null) return fail('git_missing');
   if (dotGit.isSymbolicLink()) return fail('git_symlink');
   if (!dotGit.isDirectory()) return fail('git_not_directory'); // gitdir 文件(worktree / submodule 链接)
+  // `.git` 本身不得对组 / 其他人开放(`git init` 随 umask 常建成 0755;父目录 0700 只是中间态的兜底,不是结论)
+  if ((dotGit.mode & 0o077) !== 0) return fail('git_dir_mode', (dotGit.mode & 0o777).toString(8));
   for (const linked of ['commondir', 'gitdir']) {
     if ((await lstatMaybe(path.join(git.gitDir, linked))) !== null) return fail('worktree_link');
   }

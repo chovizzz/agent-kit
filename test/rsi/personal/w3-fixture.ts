@@ -25,6 +25,7 @@ import type {
   StepEnv,
   WorkerMarks,
 } from '../../../src/rsi/personal/candidate-ports.js';
+import { auditKeyOf } from '../../../src/rsi/personal/effects-recover.js';
 import { buildDraft, type StagedProposal } from '../../../src/rsi/personal/candidate-source.js';
 import type { StepDeps } from '../../../src/rsi/personal/candidate-step.js';
 import {
@@ -422,6 +423,7 @@ export function world3(over: { phase?: number } = {}): World3 {
   const store = new MemStore();
   const working = new Map<string, CandidateWorkingCopy>();
   const audits: RsiAuditLine[] = [];
+  const keyedSeen = new Set<string>();
   const effects: TransitionEffect[] = [];
   const revs: { value: RevocationRead } = { value: { kind: 'ok', lines: [] } };
   const marks: { value: WorkerMarks | null } = {
@@ -487,7 +489,17 @@ export function world3(over: { phase?: number } = {}): World3 {
     audit: {
       append: async (l) => void audits.push(...l),
       // 创建行审计只经带键出口(D1b-2:缺端口不回落无键 append);与生产 `keyedAuditSink` 同形——行进同一份 `audits`
-      appendKeyed: async (items) => void audits.push(...items.map((i) => i.line)),
+      // 与生产 `keyedAuditSink` 同契约:带键写入按 `audit:<id>:<idem_key>` 幂等(W0-32 结算会对创建行再写一次同键,不得重复成行)
+      appendKeyed: async (items) => {
+        for (const i of items) {
+          if (i.idem_key !== undefined) {
+            const k = auditKeyOf(i.line.id, i.idem_key);
+            if (keyedSeen.has(k)) continue;
+            keyedSeen.add(k);
+          }
+          audits.push(i.line);
+        }
+      },
       appendObservation: async (row) => void audits.push(row),
     },
     effects: {

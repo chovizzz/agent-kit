@@ -5,7 +5,7 @@
  * 锁外预读的真实适配器(A 段 git 只读)在生产里因 `.git` 收紧前不装配,所以命令级用例用「持锁读」替代 peek,单独断言未装配行为。
  */
 import * as path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { PersonalLifecycleRecord } from '../../../src/contracts/rsi-personal.js';
 import { canonicalJson } from '../../../src/io/canonical-json.js';
 import { existsSync, readText, realpath } from '../../../src/io/read-fs.js';
@@ -28,6 +28,21 @@ import {
   withLock,
   type World,
 } from '../personal/repo-helpers.js';
+
+/**
+ * D3c 迁移(计划 §5):`legacyKeyedEffects` 缺省 `near` 来源 = 一律 deferred(含黑名单的批次不落账),而 `assemble-write.ts` 的接线(注入真 `NearFpSource`)归 D3d、D3c 不改装配文件。
+ * 本文件的用例验的是「命令 → 真存储核落账」的链路,所以在**测试侧**把适配器夹具注入 `READY_EMPTY`(恒 ready、`near = []`;仅覆盖「合法空草图」的成功路径夹具,**不**宣称与真来源同一套端口契约——契约套件与故障延后见 `d3c/near-source.test.ts` / `d3c/effects-adapter-near.test.ts`),**断言一字未改**。
+ * 生产缺省行为(不注入 → deferred、退 1、账零写入)另在 `d3c/veto-near-deferred.test.ts` 经**未包装**的真装配证明。
+ */
+vi.mock('../../../src/rsi/personal/effects-adapter.js', async (orig) => {
+  const m = await orig<typeof import('../../../src/rsi/personal/effects-adapter.js')>();
+  const { READY_EMPTY } = await import('../d3c/near-fixture.js');
+  return {
+    ...m,
+    legacyKeyedEffects: (d: Parameters<typeof m.legacyKeyedEffects>[0]) =>
+      m.legacyKeyedEffects({ near: READY_EMPTY, ...d }),
+  };
+});
 
 // 每个用例要起几十次真 git 子进程(验证机高负载时单个用例超 20s):沿用 personal 套件的慢用例口径
 slowTests();

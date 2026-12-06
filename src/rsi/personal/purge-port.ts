@@ -1,5 +1,5 @@
 /**
- * `PersonalPurgePort` 的真实现(W0-33〔占位号〕;设计 v4 §5、计划 §3.1):把私有仓库历史改写 R0–R7 切成**边**,每次 `advance` 至多一条。
+ * `PersonalPurgePort` 的真实现(W0-33;设计 v4 §5、计划 §3.1):把私有仓库历史改写 R0–R7 切成**边**,每次 `advance` 至多一条。
  *
  * 分工(单一职责):
  *  - 本文件:状态机的「每条边做什么、什么情况回边 / 停留」;**不写 purge journal**(引擎经 `writePurgeTransition` 是唯一写者),不读 journal(只经入参 `record` 与 `recheck`);

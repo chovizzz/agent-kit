@@ -1,5 +1,5 @@
 /**
- * purge 改写私有仓库历史的 git 操作库(W0-33〔占位号〕;设计 v4 §5 的 R0 / R1 / R3 / R5 / R6)。
+ * purge 改写私有仓库历史的 git 操作库(W0-33;设计 v4 §5 的 R0 / R1 / R3 / R5 / R6)。
  *
  * **git 出口不变**:本文件不 import `runSync`——全部 git 调用经调用方传入的 {@link ClosedGit}(`repo-check.ts` 的 `createClosedGit`,封闭配置),
  * 所以 `src/rsi/**` 里能拿到 `runSync` 的文件仍是 commit.ts / commit-journal.ts / repo-check.ts 三个(`test/lint/personal-single-git-exit.test.ts` 不变,

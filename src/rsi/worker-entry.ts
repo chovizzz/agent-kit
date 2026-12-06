@@ -14,7 +14,7 @@ type Env = Record<string, string | undefined>;
 
 /** 个人步的生产装配:相位 < V1a 或能力缺项时 `eligible()` 为假,worker 不进 P(与未装配等价) */
 export async function runAssembledWorker(env: Env): Promise<void> {
-  // purge 续做点的私有仓库改写端口也在这里注入(W0-33〔占位号〕;与个人步同一个部署组装处)
+  // purge 续做点的私有仓库改写端口也在这里注入(W0-33;与个人步同一个部署组装处)
   await runWorker({
     env,
     personal: bindWorkerPersonal(assembleWorkerStage()),

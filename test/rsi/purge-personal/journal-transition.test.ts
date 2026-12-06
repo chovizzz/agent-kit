@@ -1,5 +1,5 @@
 /**
- * D3a(W0-33〔占位号〕第 1 条):purge journal 的 `personal` 子对象——**parser 只管单份文档的静态有效性**,**transition writer 管前后关系与所有权**。
+ * D3a(W0-33第 1 条):purge journal 的 `personal` 子对象——**parser 只管单份文档的静态有效性**,**transition writer 管前后关系与所有权**。
  * 负向用例全部调真实实现:`journal_target_tip_without_state_rejected`(parser)、`transition_writer_plan_gen_regress_rejected`、`transition_writer_frozen_shrink_rejected`、
  * `transition_writer_illegal_edge_rejected`、`transition_writer_op_id_change_rejected`、`old_reader_rejects_personal_journal_keys`、`stale_plan_cannot_overwrite_new_purge_plan`。
  */

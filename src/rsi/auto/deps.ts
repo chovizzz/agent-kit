@@ -1,6 +1,6 @@
 /**
  * 命令面的生产组装(W8a:只读端口;SOLID 的 D:业务依赖端口,具体实现在这里注入)。**未接线的一律 fail-closed**:
- *   - 受限只读 git 适配器:只有显式给了 `gitPath`(git 的绝对路径)才装配;否则 `unwiredRecordedRead`(`unreadable(not_wired)` → 命令退 3,绝不假装成功);
+ *   - 受限只读 git 适配器:`gitPath` 缺省 = `resolveWiredGitPath()`(W0-34:`gitdir_tight` 为真才解析固定候选里的 git;测试缝可显式给);解析不到则 `unwiredRecordedRead`(`unreadable(not_wired)` → 命令退 3,绝不假装成功);
  *     spawn 出口 = `io/exec.ts` 的 `runGitClosed`(eslint 限域:`src/rsi/**` 内只有本文件可引用);
  *   - 裁决读取(N4-2):未接线 → `unavailable`(只影响 `rsi show` 的该段);
  *   - 写命令的端口(`PauseStatePort` / `RollbackDeps` 等)归 W8b,本文件不含任何写出口。
@@ -18,12 +18,13 @@ import { lstat, readFileSafe } from '../../io/read-fs.js';
 import { CANARY_FILES } from '../canary/files.js';
 import { loadRsiConfig, type RsiOffReason } from '../config.js';
 import { RSI_FILE_OWNER, rsiDirReadonly } from '../lock-read.js';
-import { makeGitReadonly } from '../personal/read/git-readonly.js';
+import { makeGitReadonly, type GitSpawn } from '../personal/read/git-readonly.js';
 import { makeHomeReadPort } from '../personal/read/home-reads.js';
 import { unwiredRecordedRead } from '../personal/read/recorded-port.js';
 import { openRsiIo } from '../services/open.js';
 import { parseRsiStateDoc } from '../state.js';
 import { RsiFailClosedError, type RsiEarlyContext } from '../types.js';
+import { resolveWiredGitPath } from './git-path.js';
 import {
   AutoUsageError,
   type AutoReadPorts,
@@ -76,8 +77,11 @@ export function forbiddenExtra(
   return out;
 }
 
+/** 受限只读 git 的 spawn 出口(`runGitClosed` 在 `src/rsi/**` 内只许本文件引用;写侧组装经此取用) */
+export const productionGitSpawn: GitSpawn = (file, argv, o) => runGitClosed(file, argv, o);
+
 export interface ProductionPortsOptions {
-  /** git 可执行文件的绝对路径(装配传入;缺省 = 未装配) */
+  /** git 可执行文件的绝对路径(测试缝;缺省 = `resolveWiredGitPath()`:`gitdir_tight` 为真才解析,解析不到 = 未装配) */
   gitPath?: string;
   now?: () => Date;
 }
@@ -93,6 +97,7 @@ export async function productionAutoPorts(
     throw new RsiFailClosedError(untrustedReason(cfg.reason));
   }
   const home = getRealHome(env);
+  const gitPath = opts.gitPath ?? (await resolveWiredGitPath());
   const open = cfg.status === 'on' ? await openRsiIo(ctx) : null;
   if (open !== null && open.kind === 'usage') throw new AutoUsageError(open.reason);
   // 配置 on 却没拿到 ready(两次加载之间配置变了):同样 fail-closed,不带着缺项的禁止集合继续
@@ -199,13 +204,9 @@ export async function productionAutoPorts(
     },
     home: makeHomeReadPort(home),
     recorded:
-      opts.gitPath === undefined
+      gitPath === null
         ? unwiredRecordedRead
-        : makeGitReadonly({
-            gitPath: opts.gitPath,
-            gitDir,
-            spawn: (file, argv, o) => runGitClosed(file, argv, o),
-          }),
+        : makeGitReadonly({ gitPath, gitDir, spawn: productionGitSpawn }),
     judge: { verdictFor: async () => ({ kind: 'unavailable' }) },
     // 与 status / digest / tick 同一来源:状态目录、仓库根、`[rsi] repo`;另加私有仓库目录(HOME 相对,realpath 由 forbiddenPaths 补)
     outputForbidden: forbiddenExtra(ctx, io, cfg.status === 'on' ? cfg.repo : null, gitDir),

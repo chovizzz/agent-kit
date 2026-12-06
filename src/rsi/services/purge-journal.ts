@@ -93,7 +93,7 @@ export async function removePurgeJournal(
 }
 
 // ---------------------------------------------------------------------------
-// W0-33(占位号)第 1 条:transition writer —— 管「前后关系与所有权」(parser 只管单份文档的静态有效性)
+// W0-33第 1 条:transition writer —— 管「前后关系与所有权」(parser 只管单份文档的静态有效性)
 // ---------------------------------------------------------------------------
 type PurgeShape = Extract<RsiPurgeJournal, { mode: 'purge' }>;
 

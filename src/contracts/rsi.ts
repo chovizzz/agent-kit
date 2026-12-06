@@ -631,7 +631,7 @@ export const RsiCursorSchema = z.strictObject({
 export type RsiCursor = z.infer<typeof RsiCursorSchema>;
 
 /**
- * purge journal 的阶段(R20-3.8.4;W0-33〔占位号〕第 1 条在 `tainted` 与 `signals_rewritten` 之间追加 `personal_rewritten`)。
+ * purge journal 的阶段(R20-3.8.4;W0-33第 1 条在 `tainted` 与 `signals_rewritten` 之间追加 `personal_rewritten`)。
  * 续做判据对私有仓库看 `personal.state`,**不看**阶段下标:无 `personal` 键的旧 journal(停在 `signals_rewritten` / `indexed`)在 `done` 之前补跑。
  */
 export const RSI_PURGE_PHASES = Object.freeze([
@@ -647,7 +647,7 @@ export const RSI_PURGE_PHASES = Object.freeze([
 export const RSI_SALVAGE_PHASES = Object.freeze(['planned', 'tainted', 'done'] as const);
 
 // ---------------------------------------------------------------------------
-// W0-33(占位号)第 1 条:purge journal 的 `personal` 子对象(私有仓库历史改写 R0–R7 的持久状态)
+// W0-33第 1 条:purge journal 的 `personal` 子对象(私有仓库历史改写 R0–R7 的持久状态)
 // ---------------------------------------------------------------------------
 /** 冻结集规模上限(超限 → `purge_incomplete frozen_set_too_large`,不截断;整份 journal 仍受 8 MiB 上限) */
 export const RSI_PURGE_FROZEN_MAX = Object.freeze({

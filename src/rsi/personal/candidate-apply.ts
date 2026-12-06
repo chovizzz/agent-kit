@@ -20,8 +20,7 @@ import type {
   StepHalt,
   WorkingStore,
 } from './candidate-ports.js';
-import { PERSONAL_LOCK_LOST_CODE, REF_MOVED_AFTER_DENIED } from './commit-reasons.js';
-import { creationAuditItems } from './creation-audit.js';
+import { REF_MOVED_AFTER_DENIED } from './commit-reasons.js';
 import { growthOpOfEvent } from './growth-events.js';
 import { txnId } from './ids.js';
 import { createHash } from 'node:crypto';
@@ -209,11 +208,6 @@ async function applyIn(
   }
   if (sealed) return { kind: 'halt', halt: 'sealed_interval', why: 'non_terminal_after_stamp' };
 
-  // 创建审计的截断边界(W0-30 第 4 条):本次转移会把记录里的创建条目挤出 256 条窗口 → **先**确认创建审计耐久落地(同键幂等),否则拒绝本次转移(源提交前,零写入)。
-  // 窗口外 `recoverCreationAudits` 与 B1b 对账源都失去来源,所以确认必须先于截断;条目仍在窗口内时不额外落行(即时路径与恢复路径负责)
-  const unconfirmed = await confirmCreationAuditBeforeTruncation(d, rec, res.next);
-  if (unconfirmed !== null) return unconfirmed;
-
   const json = canonicalJson(res.next);
   const c = await d.store.commit({
     kind: 'transition',
@@ -248,47 +242,6 @@ async function applyIn(
     };
   }
   return { kind: 'transitioned', next: res.next };
-}
-
-/**
- * 本次转移会截掉创建条目 → 先经带键端口落创建审计行(`appendKeyed` 返回 = 已耐久:落地或进入带键的持久待办)。
- * 两种丢锁(`RsiLockError('lock_lost')` 与 `PersonalLockLost`)原样抛(源转移未提交;审计端可能已追加该键行——重试时同键确认,不回滚已追加的审计);`appendKeyed` 返回 `'deferred'`(行没落地)不是确认;`sealed_interval`(创建日已封存 = 该日由 B1b 对账源派生并封存,行不会再丢;该前提由 B1b 的封存前对账保证,本块不重证)视为已确认;缺 `appendKeyed` 或其它失败 → `halt{commit_failed}`(`why` 带原因,转移不提交)。
- */
-async function confirmCreationAuditBeforeTruncation(
-  d: ApplyDeps,
-  rec: PersonalLifecycleRecord,
-  next: PersonalLifecycleRecord,
-): Promise<Extract<ApplyResult, { kind: 'halt' }> | null> {
-  const items = creationAuditItems(rec);
-  if (items.length === 0 || next.transitions_dropped <= rec.transitions_dropped) return null;
-  if (next.transitions.some((e) => items.some((i) => i.idem_key === e.idem_key))) return null;
-  if (d.audit.appendKeyed === undefined) {
-    return { kind: 'halt', halt: 'commit_failed', why: 'creation_audit_unconfirmed:port_missing' };
-  }
-  try {
-    const landed = await d.audit.appendKeyed(
-      items.map((i) => ({ line: i.line, idem_key: i.idem_key })),
-    );
-    // `deferred` = 行没有落地(缩减入口记为待对账,续做依赖「当前记录里还有创建条目」,恰是这次转移要截掉的):不是确认
-    if (landed === 'deferred') {
-      return { kind: 'halt', halt: 'commit_failed', why: 'creation_audit_unconfirmed:deferred' };
-    }
-  } catch (e) {
-    if (isLockLostError(e)) throw e;
-    if (isSealedInterval(e)) return null;
-    return {
-      kind: 'halt',
-      halt: 'commit_failed',
-      why: `creation_audit_unconfirmed:${e instanceof Error ? e.message : 'error'}`,
-    };
-  }
-  return null;
-}
-
-/** rsi 锁 `lock_lost` 与个人锁丢失(`PersonalLockLost`,按 `code` 识别:不 import stage/,candidate-apply 在 worker 类型闭包内)都是锁丢失,不是「确认失败」 */
-function isLockLostError(e: unknown): boolean {
-  if (e instanceof RsiLockError && e.kind === 'lock_lost') return true;
-  return (e as { code?: unknown } | null)?.code === PERSONAL_LOCK_LOST_CODE;
 }
 
 async function landEffects(d: ApplyDeps, effects: readonly TransitionEffect[]): Promise<void> {

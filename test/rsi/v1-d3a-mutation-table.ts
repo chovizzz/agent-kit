@@ -1,5 +1,5 @@
 /**
- * §21 V1 D3a 必杀变异(purge 改写私有仓库历史 + 个人 journal;contracts W0-33〔占位号〕;gc 引用语料含私有仓库记录)。
+ * §21 V1 D3a 必杀变异(purge 改写私有仓库历史 + 个人 journal;contracts W0-33;gc 引用语料含私有仓库记录)。
  * 执行方式同 W9b:验证机私有检出里 cp 备份 → 按锚点替换(每个锚点在对应文件里**恰好出现一次**)→ 跑 `tests` → 失败集合非空、全部命中 `expectRed`、
  * `mustKill` 每项至少命中一个、没有 skipped → cp 还原并逐文件 sha256 核对。**不用 git checkout / stash 还原**。
  * `expectRed` 是杀手测试名里的字面子串:先列本变异的专属用例名,再列所在测试文件的 describe 前缀(同一源文件的改动会连带变红同文件里的其它用例)。

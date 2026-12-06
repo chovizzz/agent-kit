@@ -80,6 +80,8 @@ import type {
  * 契约能力表(键 = `RSI_ASSEMBLY_CAPS` 全集)。**只有「生产装配里确实注入了该端口实例」才为真**,且必须与契约导出的 `RSI_PRODUCTION_WIRED_CAPS` 逐项一致(测试核对):
  *  - `worker_safety_skeleton`:P 点 + S0 阶梯 + 兜底协议 + 试锁状态机 + 写适配器 / `gen`(C1b 交付,本装配即其注入);
  *  - `taint_scan`:S1 / S2P / 污染扫描 / 压缩调度的真实现(C2;`makeBothPorts` 注入);
+ *  - `gitdir_tight`(D3b):私有仓库 `.git` 0700 的写侧三处收紧点(bootstrap 的 init 之后 / planned+非空目录 / `openPersonalRepo` 体检)与 `git_dir_mode` 结构校验已装配;
+ *  - `gitpath_wired`(D3b):命令面生产组装的只读 git 路径缺省 = `resolveWiredGitPath()`(只在 `gitdir_tight` 为真时解析);
  *  - 其余(审计补扫 / 恢复扫描 / 增长存储守卫 / 全产生者盖戳 / 账消费 / 近似指纹产生方)在 D 及之后,全部为假 → 相位提升 PR 在齐全前必红。
  */
 export const PRODUCTION_CAPABILITY_TABLE: Readonly<Record<RsiAssemblyCap, boolean>> = Object.freeze(
@@ -96,6 +98,8 @@ export const PRODUCTION_CAPABILITY_TABLE: Readonly<Record<RsiAssemblyCap, boolea
     ledger_consume_ingest: false,
     ledger_consume_g4: false,
     near_fp_producer: false,
+    gitdir_tight: true,
+    gitpath_wired: true,
     // D3a:purge 改写端口由 `assemble-purge.ts` 经 `worker-entry.ts`(后台 worker 续做点)与 `purge.ts` 的 `subcommand`(前台命令)注入;`test/rsi/purge-personal/inject.test.ts` 钉住注入点
     purge_personal_rewrite: true,
   },

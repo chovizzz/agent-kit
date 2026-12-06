@@ -54,7 +54,7 @@ import { listStaging, type ServiceHooks } from './staging.js';
 import { assertNoPurgeInProgress, resumeTaintWith, taintNewlyExcludedWith } from './taint.js';
 
 // ---------------------------------------------------------------------------
-// 私有仓库改写端口(W0-33〔占位号〕;只有类型,**不 import 任何 git / home-fs 代码**——worker.ts / tick.ts 的闭包经本文件到达)
+// 私有仓库改写端口(W0-33;只有类型,**不 import 任何 git / home-fs 代码**——worker.ts / tick.ts 的闭包经本文件到达)
 // ---------------------------------------------------------------------------
 /**
  * `stay` 的原因码。分两类(calling 语义不同,见 {@link PurgeStay}):

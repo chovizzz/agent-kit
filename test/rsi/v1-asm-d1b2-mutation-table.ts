@@ -91,7 +91,7 @@ const D_EX = 'd1_creation_always_refused_with_reason';
 const D_ARCH = 'GROWTH_SINKS:登记表与形态校验';
 const D_ARCH_SCAN = '同名扫描与写出口覆盖扫描(防漏登记)';
 const D_STAMP = 'entry_time_only_via_stamp(B2 档)';
-const D_ACC_TRUNC = 'creation_audit_confirmed_before_truncation(第 3 条)';
+const D_ACC_TRUNC = 'creation_audit_pending_survives_truncation';
 const D_ACC_SEAL = 'creation_requires_seal(第 4 条)';
 const D_ACC_DENIED = 'denied_is_apply_result_branch(第 5 条)';
 const D_REFMOVED =
@@ -851,8 +851,8 @@ export const V1_ASM_D1B2_MUTATIONS: readonly V1AsmD1b2Mutation[] = [
     edits: [
       {
         file: CAUDIT,
-        anchor: 'line: auditOf(e, rec.id),',
-        replacement: 'line: { ...auditOf(e, rec.id), at: new Date().toISOString() },',
+        anchor: 'line: auditOf(entry, rec.id),',
+        replacement: 'line: { ...auditOf(entry, rec.id), at: new Date().toISOString() },',
       },
     ],
     tests: [CAUDIT_T, STEP_T],
@@ -871,7 +871,7 @@ export const V1_ASM_D1B2_MUTATIONS: readonly V1AsmD1b2Mutation[] = [
     edits: [
       {
         file: CAUDIT,
-        anchor: 'key: auditKeyOf(rec.id, e.idem_key)',
+        anchor: 'key: auditKeyOf(rec.id, src.idem_key)',
         replacement: 'key: auditKeyOf(rec.id, rec.content_sha256)',
       },
     ],
@@ -890,8 +890,8 @@ export const V1_ASM_D1B2_MUTATIONS: readonly V1AsmD1b2Mutation[] = [
     edits: [
       {
         file: CAUDIT,
-        anchor: '  if (e === undefined || !isCreationEntry(e)) return [];',
-        replacement: '  if (e === undefined) return [];',
+        anchor: '      : head !== undefined && isCreationEntry(head)',
+        replacement: '      : head !== undefined',
       },
     ],
     tests: [CAUDIT_T],
@@ -1540,120 +1540,12 @@ export const V1_ASM_D1B2_MUTATIONS: readonly V1AsmD1b2Mutation[] = [
     mustKill: [K_ARCH_FLOW],
   },
   // 第 3 条:创建审计的截断边界
-  {
-    id: 'truncation_without_creation_audit_confirm',
-    clause: 'R1-3:截断创建条目之前不确认创建审计(整段确认被删)',
-    edits: [
-      {
-        file: APPLY,
-        anchor:
-          '  const unconfirmed = await confirmCreationAuditBeforeTruncation(d, rec, res.next);\n  if (unconfirmed !== null) return unconfirmed;\n',
-        replacement: '',
-      },
-    ],
-    tests: [ACC_T],
-    expectRed: [
-      D_ACC_TRUNC,
-      '截断创建条目的转移:先经带键端口落创建审计',
-      'truncation_refused_when_creation_audit_unconfirmed',
-    ],
-    mustKill: [
-      '截断创建条目的转移:先经带键端口落创建审计',
-      'truncation_refused_when_creation_audit_unconfirmed',
-    ],
-  },
-  {
-    id: 'truncation_confirm_failure_swallowed',
-    clause: 'R1-3:确认失败不得放行截断(失败 = 拒绝该转移)',
-    edits: [
-      {
-        file: APPLY,
-        anchor:
-          "    return {\n      kind: 'halt',\n      halt: 'commit_failed',\n      why: `creation_audit_unconfirmed:${e instanceof Error ? e.message : 'error'}`,\n    };",
-        replacement: '    return null;',
-      },
-    ],
-    tests: [ACC_T],
-    expectRed: [D_ACC_TRUNC, 'truncation_refused_when_creation_audit_unconfirmed'],
-    mustKill: ['truncation_refused_when_creation_audit_unconfirmed'],
-  },
-  {
-    id: 'truncation_confirm_port_missing_proceeds',
-    clause: 'R1-3:缺 appendKeyed 端口时不得放行截断',
-    edits: [
-      {
-        file: APPLY,
-        anchor:
-          "    return { kind: 'halt', halt: 'commit_failed', why: 'creation_audit_unconfirmed:port_missing' };",
-        replacement: '    return null;',
-      },
-    ],
-    tests: [ACC_T],
-    expectRed: [D_ACC_TRUNC, '缺 appendKeyed 端口 → 拒绝截断'],
-    mustKill: ['缺 appendKeyed 端口 → 拒绝截断'],
-  },
+  // AUD(W0-32)已整组删除 `truncation_*`(截断前确认创建审计的 8 条变异及其 RESULTS 行):确认函数 `confirmCreationAuditBeforeTruncation` 随契约变更移除,锚点不复存在;
+  // 新契约(截断转移不碰审计端、待办随记录继承)的变异见 `v1-aud-mutation-table.ts`。
   // 已删除 truncation_confirm_always(去掉 `next.transitions_dropped <= rec.transitions_dropped` 一支):等价变异。
   // 创建条目恒在 transitions[0](creationAuditItems 只在首条是创建条目时非空),转移引擎只从头部截(transition.ts 先追加再 `next.transitions_dropped += excess`),
   // 所以「创建条目离开窗口」⇔「transitions_dropped 增加」;去掉这一支后,下一行「next.transitions 仍含创建键 → return null」在 dropped 未增时必然成立(条目没被截),
   // 两者对任何可达输入给出同一结果,无可观测差别(确认端口失败 / 缺失 / deferred 在窗口内同样不被触达)。为它加断言只会钉实现细节,不反映契约。
-  {
-    id: 'truncation_confirm_lock_lost_swallowed',
-    clause: 'R1-3:确认期间丢锁原样传播,不吞成 halt',
-    edits: [
-      {
-        file: APPLY,
-        anchor: '    if (isLockLostError(e)) throw e;\n    if (isSealedInterval(e)) return null;\n',
-        replacement: '    if (isSealedInterval(e)) return null;\n',
-      },
-    ],
-    tests: [ACC_T],
-    expectRed: [D_ACC_TRUNC, '丢锁原样传播', 'personal_lock_lost_propagates'],
-    mustKill: ['丢锁原样传播'],
-  },
-  {
-    id: 'truncation_confirm_personal_lock_lost_swallowed',
-    clause:
-      'R2-4:确认期间个人锁丢失(PersonalLockLost)同样原样传播,只认 RsiLockError 会把它吞成确认失败',
-    edits: [
-      {
-        file: APPLY,
-        anchor: '    if (isLockLostError(e)) throw e;\n    if (isSealedInterval(e)) return null;\n',
-        replacement:
-          "    if (e instanceof RsiLockError && e.kind === 'lock_lost') throw e;\n    if (isSealedInterval(e)) return null;\n",
-      },
-    ],
-    tests: [ACC_T],
-    expectRed: [D_ACC_TRUNC, 'personal_lock_lost_propagates'],
-    mustKill: ['personal_lock_lost_propagates'],
-  },
-  {
-    id: 'truncation_confirm_all_errors_propagate',
-    clause: 'R2-4:只有丢锁传播;普通确认失败仍拒绝截断(过宽传播 → 对照红)',
-    edits: [
-      {
-        file: APPLY,
-        anchor: '    if (isLockLostError(e)) throw e;\n    if (isSealedInterval(e)) return null;\n',
-        replacement: '    throw e;\n',
-      },
-    ],
-    tests: [ACC_T],
-    expectRed: ['对照:非丢锁的确认失败(普通错误)仍被拒绝截断', D_ACC_TRUNC],
-    mustKill: ['对照:非丢锁的确认失败(普通错误)仍被拒绝截断'],
-  },
-  {
-    id: 'truncation_confirm_sealed_blocks',
-    clause: 'R1-3:创建日已封存(sealed_interval)视为已确认,不得永久阻塞转移',
-    edits: [
-      {
-        file: APPLY,
-        anchor: '    if (isSealedInterval(e)) return null;\n    return {',
-        replacement: '    return {',
-      },
-    ],
-    tests: [ACC_T],
-    expectRed: [D_ACC_TRUNC, '创建日已封存'],
-    mustKill: ['创建日已封存'],
-  },
   // 第 4 条:创建没有无封存退路
   {
     id: 'creation_seal_missing_allowed',
@@ -1691,20 +1583,6 @@ export const V1_ASM_D1B2_MUTATIONS: readonly V1AsmD1b2Mutation[] = [
     mustKill: ['放行的 claim + 不装 seal'],
   },
   {
-    id: 'truncation_confirm_deferred_accepted',
-    clause: 'R1-3:appendKeyed 返回 deferred(行没落地)不是确认,不得放行截断',
-    edits: [
-      {
-        file: APPLY,
-        anchor: "    if (landed === 'deferred') {",
-        replacement: '    if ((landed as unknown) === 0) {',
-      },
-    ],
-    tests: [ACC_T],
-    expectRed: [D_ACC_TRUNC, '减影响事件(veto)', 'appendKeyed 返回 deferred'],
-    mustKill: ['appendKeyed 返回 deferred'],
-  },
-  {
     id: 'keyed_audit_sink_drops_deferred',
     clause: 'R1-3:keyedAuditSink 把底层 applyOnce 的 deferred 如实上报(不丢)',
     edits: [
@@ -1715,8 +1593,8 @@ export const V1_ASM_D1B2_MUTATIONS: readonly V1AsmD1b2Mutation[] = [
       },
     ],
     tests: [ACC_T],
-    expectRed: [D_ACC_TRUNC, 'appendKeyed 返回 deferred'],
-    mustKill: ['appendKeyed 返回 deferred'],
+    expectRed: [D_ACC_TRUNC, '原「已知代价」消除'],
+    mustKill: ['原「已知代价」消除'],
   },
   {
     id: 'rollback_denied_falls_through',
@@ -2900,10 +2778,11 @@ export const V1_ASM_D1B2_RESULTS: readonly V1AsmD1b2Result[] = [
   },
   {
     id: 'creation_audit_uses_now_not_record_at',
-    failed: 3,
+    failed: 4,
     skipped: 0,
     killedBy: [
       'creationAuditItems:唯一派生函数 creation_row_derivation_single_source:创建行 → 一条审计行 = auditOf(条目);键 = audit:<id>:<idem_key>;at 取条目的 at',
+      'creationAuditItems:唯一派生函数 creation_derivation_duplicated(对照):B1b 对账源 derivedOf 的创建行与 creationAuditItems 逐字节相同(含 idem_key 字段)',
       'recoverCreationAudits:提交后崩溃的补做 creation_audit_replay_uses_record_at:缺行 → 以记录里的 at 补(不是补做时刻),效果带 idem_key;键与即时路径同一个键空间',
       '创建审计经唯一派生点、带键落地(I13 的即时一半) 装配了 appendKeyed 时,创建行审计经它落地:键 = 条目 idem_key,at = 条目 at(创建行不走无键 append)',
     ],
@@ -3317,83 +3196,6 @@ export const V1_ASM_D1B2_RESULTS: readonly V1AsmD1b2Result[] = [
     restored: true,
   },
   {
-    id: 'truncation_without_creation_audit_confirm',
-    failed: 9,
-    skipped: 0,
-    killedBy: [
-      'creation_audit_confirmed_before_truncation(第 3 条) 截断创建条目的转移:先经带键端口落创建审计(原 at、原键),再提交;提交后窗口里不再有创建条目;恰好一行',
-      'creation_audit_confirmed_before_truncation(第 3 条) truncation_refused_when_creation_audit_unconfirmed:确认失败(抛错)→ halt{commit_failed},转移不提交(零写入);故障恢复后重试成功,仍恰好一行',
-      'creation_audit_confirmed_before_truncation(第 3 条) 审计行已落但确认没返回(throw_after):不提交;重试时同键幂等 → 最终恰好一行、原 at',
-      'creation_audit_confirmed_before_truncation(第 3 条) appendKeyed 返回 deferred(缩减入口:行没落地、续做依赖记录里的创建条目)不是确认 → 拒绝截断;零写入;真实适配器 keyedAuditSink(deferredKeyedEffects) 同样如此',
-      'creation_audit_confirmed_before_truncation(第 3 条) 已知代价(owner 待定):减影响事件(veto)在缩减入口(deferredKeyedEffects)上也被截断确认挡住 → halt{commit_failed},记录不动;非截断的减影响不受影响',
-      'creation_audit_confirmed_before_truncation(第 3 条) 缺 appendKeyed 端口 → 拒绝截断(halt{commit_failed, port_missing});不回落无键 append;零写入',
-      'creation_audit_confirmed_before_truncation(第 3 条) 丢锁原样传播(不吞成 halt);零写入',
-      'creation_audit_confirmed_before_truncation(第 3 条) personal_lock_lost_propagates:带键端口抛 PersonalLockLost(个人锁丢失)→ 原样传播,不吞成 halt;源提交与后续个人写(工作副本 / 审计 / 效果)均未发生',
-      'creation_audit_confirmed_before_truncation(第 3 条) 对照:非丢锁的确认失败(普通错误)仍被拒绝截断(halt commit_failed),不被当成丢锁传播',
-    ],
-    restored: true,
-  },
-  {
-    id: 'truncation_confirm_failure_swallowed',
-    failed: 3,
-    skipped: 0,
-    killedBy: [
-      'creation_audit_confirmed_before_truncation(第 3 条) truncation_refused_when_creation_audit_unconfirmed:确认失败(抛错)→ halt{commit_failed},转移不提交(零写入);故障恢复后重试成功,仍恰好一行',
-      'creation_audit_confirmed_before_truncation(第 3 条) 审计行已落但确认没返回(throw_after):不提交;重试时同键幂等 → 最终恰好一行、原 at',
-      'creation_audit_confirmed_before_truncation(第 3 条) 对照:非丢锁的确认失败(普通错误)仍被拒绝截断(halt commit_failed),不被当成丢锁传播',
-    ],
-    restored: true,
-  },
-  {
-    id: 'truncation_confirm_port_missing_proceeds',
-    failed: 1,
-    skipped: 0,
-    killedBy: [
-      'creation_audit_confirmed_before_truncation(第 3 条) 缺 appendKeyed 端口 → 拒绝截断(halt{commit_failed, port_missing});不回落无键 append;零写入',
-    ],
-    restored: true,
-  },
-  {
-    id: 'truncation_confirm_lock_lost_swallowed',
-    failed: 2,
-    skipped: 0,
-    killedBy: [
-      'creation_audit_confirmed_before_truncation(第 3 条) 丢锁原样传播(不吞成 halt);零写入',
-      'creation_audit_confirmed_before_truncation(第 3 条) personal_lock_lost_propagates:带键端口抛 PersonalLockLost(个人锁丢失)→ 原样传播,不吞成 halt;源提交与后续个人写(工作副本 / 审计 / 效果)均未发生',
-    ],
-    restored: true,
-  },
-  {
-    id: 'truncation_confirm_personal_lock_lost_swallowed',
-    failed: 1,
-    skipped: 0,
-    killedBy: [
-      'creation_audit_confirmed_before_truncation(第 3 条) personal_lock_lost_propagates:带键端口抛 PersonalLockLost(个人锁丢失)→ 原样传播,不吞成 halt;源提交与后续个人写(工作副本 / 审计 / 效果)均未发生',
-    ],
-    restored: true,
-  },
-  {
-    id: 'truncation_confirm_all_errors_propagate',
-    failed: 4,
-    skipped: 0,
-    killedBy: [
-      'creation_audit_confirmed_before_truncation(第 3 条) truncation_refused_when_creation_audit_unconfirmed:确认失败(抛错)→ halt{commit_failed},转移不提交(零写入);故障恢复后重试成功,仍恰好一行',
-      'creation_audit_confirmed_before_truncation(第 3 条) 审计行已落但确认没返回(throw_after):不提交;重试时同键幂等 → 最终恰好一行、原 at',
-      'creation_audit_confirmed_before_truncation(第 3 条) 对照:非丢锁的确认失败(普通错误)仍被拒绝截断(halt commit_failed),不被当成丢锁传播',
-      'creation_audit_confirmed_before_truncation(第 3 条) 创建日已封存(AuditSealedError sealed_interval)= 已对账封存,视为已确认:转移照常提交',
-    ],
-    restored: true,
-  },
-  {
-    id: 'truncation_confirm_sealed_blocks',
-    failed: 1,
-    skipped: 0,
-    killedBy: [
-      'creation_audit_confirmed_before_truncation(第 3 条) 创建日已封存(AuditSealedError sealed_interval)= 已对账封存,视为已确认:转移照常提交',
-    ],
-    restored: true,
-  },
-  {
     id: 'creation_seal_missing_allowed',
     failed: 1,
     skipped: 0,
@@ -3412,22 +3214,11 @@ export const V1_ASM_D1B2_RESULTS: readonly V1AsmD1b2Result[] = [
     restored: true,
   },
   {
-    id: 'truncation_confirm_deferred_accepted',
-    failed: 2,
-    skipped: 0,
-    killedBy: [
-      'creation_audit_confirmed_before_truncation(第 3 条) appendKeyed 返回 deferred(缩减入口:行没落地、续做依赖记录里的创建条目)不是确认 → 拒绝截断;零写入;真实适配器 keyedAuditSink(deferredKeyedEffects) 同样如此',
-      'creation_audit_confirmed_before_truncation(第 3 条) 已知代价(owner 待定):减影响事件(veto)在缩减入口(deferredKeyedEffects)上也被截断确认挡住 → halt{commit_failed},记录不动;非截断的减影响不受影响',
-    ],
-    restored: true,
-  },
-  {
     id: 'keyed_audit_sink_drops_deferred',
-    failed: 2,
+    failed: 1,
     skipped: 0,
     killedBy: [
-      'creation_audit_confirmed_before_truncation(第 3 条) appendKeyed 返回 deferred(缩减入口:行没落地、续做依赖记录里的创建条目)不是确认 → 拒绝截断;零写入;真实适配器 keyedAuditSink(deferredKeyedEffects) 同样如此',
-      'creation_audit_confirmed_before_truncation(第 3 条) 已知代价(owner 待定):减影响事件(veto)在缩减入口(deferredKeyedEffects)上也被截断确认挡住 → halt{commit_failed},记录不动;非截断的减影响不受影响',
+      'creation_audit_pending_survives_truncation(AUD / W0-32;取代原第 3 条「截断前确认创建审计」) 原「已知代价」消除:减影响事件(veto)在缩减入口(deferredKeyedEffects)上不再被截断挡住;结算得 deferred → 保留待办',
     ],
     restored: true,
   },

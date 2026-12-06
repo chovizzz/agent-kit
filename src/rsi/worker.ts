@@ -101,7 +101,7 @@ export interface RsiWorkerRunDeps {
    */
   personal?: WorkerPersonalPort;
   /**
-   * 私有仓库改写端口(W0-33〔占位号〕;purge 续做点的必注入项之一):缺省 = 纯 fs 探测(无私有仓库照旧;有仓库而无端口 → 暂态 `personal_unwired`,不抛、不熔断)。
+   * 私有仓库改写端口(W0-33;purge 续做点的必注入项之一):缺省 = 纯 fs 探测(无私有仓库照旧;有仓库而无端口 → 暂态 `personal_unwired`,不抛、不熔断)。
    * 只有类型依赖:真实现带 git / home-fs,由 `worker-entry.ts` 在部署组装处注入。
    */
   purge?: PersonalPurgePortFactory;

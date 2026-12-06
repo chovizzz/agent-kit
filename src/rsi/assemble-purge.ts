@@ -1,5 +1,5 @@
 /**
- * purge 私有仓库改写端口的**生产装配**(W0-33〔占位号〕):把 `personal/purge-port.ts` 的真实现接上真实 HOME / 个人锁 / 工作副本目录。
+ * purge 私有仓库改写端口的**生产装配**(W0-33):把 `personal/purge-port.ts` 的真实现接上真实 HOME / 个人锁 / 工作副本目录。
  * 依赖倒置的部署组装处:`worker.ts` / `purge.ts` 只认类型 `PersonalPurgePortFactory`(`services/purge-engine.ts`),真实现由本文件在
  * `worker-entry.ts`(后台 worker 续做点)与 `purge.ts` 的 `subcommand`(前台命令)注入;`tick` 明确不注入(`purge_callers_inject_personal_port` 钉住)。
  *
