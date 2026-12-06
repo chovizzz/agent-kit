@@ -8,7 +8,7 @@ import {
   codePointLength,
 } from './common.js';
 import { LayerSchema } from './atom.js';
-import { CONFIRMED_MODEL_RE, VENDOR_ID_RE } from './vendor.js';
+import { CONFIRMED_MODEL_RE, HOST_MODELS_MAX, HOST_SESSION_ID_RE, VENDOR_ID_RE } from './vendor.js';
 
 /**
  * P1 的口子:`proposals/<id>.yaml`(设计 §5.5)与裁判输出(§6.5)。P0 只定义 schema,不实现任何命令。
@@ -303,6 +303,34 @@ export const ReflectorConfirmedSchema = z.strictObject({
 });
 export type ReflectorConfirmed = z.infer<typeof ReflectorConfirmedSchema>;
 
+/**
+ * JV-1(W0-37)产出会话的指针:`reflect --ingest` 落盘时记下「是哪一次宿主会话、哪一段时间」。**只是指针,不是证据**——
+ * 会话 id 来自调用方的环境变量(调用方就是提案人),所以厂商证据只认 {@link HostRecordedSchema}(由 kit 读宿主文件得出)。
+ * 旧提案没有它 → 按「无来源」处理(`none`),可经 `judge --record-host` 回填。
+ */
+export const HostSessionSchema = z.strictObject({
+  host: z.literal('claude_code'),
+  session_id: z.string().regex(HOST_SESSION_ID_RE),
+  window_from: IsoTimestampSchema,
+  window_to: IsoTimestampSchema,
+});
+export type HostSession = z.infer<typeof HostSessionSchema>;
+
+/**
+ * JV-1(W0-37)宿主记录:kit 读宿主(Claude Code)写进会话文件的 assistant `message.model`(窗口内,主会话 + 子代理转录),经 `deriveVendor`(只看模型族)推出的厂商。
+ * `models` 是窗口内出现过的全部不同模型(升序去重),所有模型须推出同一个内置厂商,否则不落盘。`binding_sha256` 不是签名(同 UID 可改),见 judge-binding.ts。
+ */
+export const HostRecordedSchema = z.strictObject({
+  vendor: z.string().regex(VENDOR_ID_RE),
+  models: z.array(z.string().regex(CONFIRMED_MODEL_RE)).min(1).max(HOST_MODELS_MAX),
+  session_id: z.string().regex(HOST_SESSION_ID_RE),
+  method: z.literal('host_session_file'),
+  recorded_at: IsoTimestampSchema,
+  kit_version: z.string().regex(KIT_VERSION_RE),
+  binding_sha256: Sha256Schema,
+});
+export type HostRecorded = z.infer<typeof HostRecordedSchema>;
+
 /** 提案 CI 校验用的结构化裁判记录(`spawned` 支;现有形状 + 判别键,`superRefine` 原样)。 */
 export const SpawnedJudgeRecordSchema = z
   .strictObject({
@@ -430,13 +458,15 @@ export const REFLECTOR_PROVENANCE = ['spawned', 'session_declared'] as const;
 export type ReflectorProvenance = (typeof REFLECTOR_PROVENANCE)[number];
 
 /**
- * 有效反思器厂商(R20-18.13):`reflector.confirmed` 存在时取 `confirmed.vendor`,否则取 `reflector.vendor`。
+ * 有效反思器厂商(R20-18.13):`reflector.host_recorded`(JV-1)存在时取其 `vendor`,其次 `confirmed.vendor`,否则取 `reflector.vendor`。
  * 仅作形状层比较用(同厂商跳的标注);**是否可证明**一律由 `vendorEvidence` 判。
  */
 export function effectiveReflectorVendor(r: {
   vendor: string;
   confirmed?: { vendor: string } | undefined;
+  host_recorded?: { vendor: string } | undefined;
 }): string {
+  if (r.host_recorded !== undefined) return r.host_recorded.vendor;
   return r.confirmed !== undefined ? r.confirmed.vendor : r.vendor;
 }
 
@@ -494,6 +524,10 @@ export const ProposalSchema = z
       provenance: z.enum(REFLECTOR_PROVENANCE).optional(),
       /** N4 追加(R20-18.14):用户在本机 TTY 键入的反思器厂商 / 模型(只许出现在 `session_declared` 上)。`vendor` 仍写 `unknown`,旧校验器据此照旧拒绝 */
       confirmed: ReflectorConfirmedSchema.optional(),
+      /** JV-1 追加(W0-37):产出会话的指针(ingest 写;只许出现在 `session_declared` 上) */
+      host_session: HostSessionSchema.optional(),
+      /** JV-1 追加(W0-37):kit 读宿主会话文件得出的厂商记录(只许出现在 `session_declared` 上,且须有同会话的 `host_session`) */
+      host_recorded: HostRecordedSchema.optional(),
     }),
     /** 由运行裁判的一方写入;裁判运行前缺省 */
     judge: JudgeRecordSchema.optional(),
@@ -562,6 +596,37 @@ export const ProposalSchema = z
         code: 'custom',
         path: ['reflector', 'confirmed'],
         message: 'reflector.confirmed 只允许出现在 provenance=session_declared 的提案上',
+      });
+    }
+    const hostFields =
+      p.reflector.host_session !== undefined || p.reflector.host_recorded !== undefined;
+    if (hostFields && p.reflector.provenance !== 'session_declared') {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['reflector', 'host_session'],
+        message:
+          'reflector.host_session / host_recorded 只允许出现在 provenance=session_declared 的提案上',
+      });
+    }
+    if (
+      p.reflector.host_recorded !== undefined &&
+      p.reflector.host_recorded.session_id !== p.reflector.host_session?.session_id
+    ) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['reflector', 'host_recorded', 'session_id'],
+        message: 'reflector.host_recorded 必须与 host_session 是同一个会话',
+      });
+    }
+    if (
+      p.reflector.host_session !== undefined &&
+      Date.parse(p.reflector.host_session.window_from) >
+        Date.parse(p.reflector.host_session.window_to)
+    ) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['reflector', 'host_session', 'window_from'],
+        message: 'host_session.window_from 不得晚于 window_to',
       });
     }
     if (!p.judge) return;

@@ -4,6 +4,7 @@
  */
 import type { Proposal } from '../contracts/proposal.js';
 import {
+  HOST_RECORDED_LABEL_REFLECTOR,
   SELF_REPORT_LABEL_JUDGE,
   SELF_REPORT_LABEL_REFLECTOR,
   VENDOR_PROVEN_LABEL,
@@ -16,6 +17,11 @@ export interface VendorEvidenceReport {
   judge: { tier: VendorTier; vendor: string; model: string };
   /** 升序;可为空 */
   self_reported: ('judge' | 'reflector')[];
+  /**
+   * JV-1(W0-37):厂商取自宿主会话文件记录(`host_recorded`)的一侧(只可能是反思器侧);**可缺省**——旧报告没有它(= 无宿主记录),
+   * 只在有时才出现,免得改变既有报告的逐字节形状。
+   */
+  host_recorded?: 'reflector'[];
 }
 
 /** 证据不成立(C5 本应已拦下)→ undefined,调用方 fail-closed */
@@ -32,6 +38,7 @@ export function vendorEvidenceReport(
     reflector: { tier: ev.reflector.tier, vendor: ev.reflector.vendor, model: ev.reflector.model },
     judge: { tier: ev.judge.tier, vendor: ev.judge.vendor, model: ev.judge.model },
     self_reported: self,
+    ...(ev.reflector.tier === 'host_recorded' ? { host_recorded: ['reflector' as const] } : {}),
   };
 }
 
@@ -43,9 +50,11 @@ export function evidenceLabels(reports: readonly VendorEvidenceReport[]): string
   if (reports.length === 0) return [];
   const judgeSelf = reports.some((r) => r.self_reported.includes('judge'));
   const reflectorSelf = reports.some((r) => r.self_reported.includes('reflector'));
-  if (!judgeSelf && !reflectorSelf) return [VENDOR_PROVEN_LABEL];
+  const reflectorHost = reports.some((r) => r.host_recorded?.includes('reflector') === true);
+  if (!judgeSelf && !reflectorSelf && !reflectorHost) return [VENDOR_PROVEN_LABEL];
   return [
     ...(judgeSelf ? [SELF_REPORT_LABEL_JUDGE] : []),
+    ...(reflectorHost ? [HOST_RECORDED_LABEL_REFLECTOR] : []),
     ...(reflectorSelf ? [SELF_REPORT_LABEL_REFLECTOR] : []),
   ];
 }

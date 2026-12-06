@@ -1,6 +1,8 @@
 import type { Diagnostic } from '../contracts/diagnostics.js';
 import { parseRestrictedYaml } from '../atoms/frontmatter.js';
 import {
+  HostRecordedSchema,
+  HostSessionSchema,
   JudgeRecordSchema,
   REFLECTOR_PROVENANCE,
   ReflectorConfirmedSchema,
@@ -135,6 +137,14 @@ function confirmStructureInvalid(doc: Record<string, unknown>): boolean {
     if (r['provenance'] !== 'session_declared') return true;
     if (!ReflectorConfirmedSchema.safeParse(r['confirmed']).success) return true;
   }
+  // JV-1(W0-37):宿主指针 / 宿主记录只许出现在 session_declared 提案上,且结构合法
+  if (isRecord(r) && ('host_session' in r || 'host_recorded' in r)) {
+    if (r['provenance'] !== 'session_declared') return true;
+    if ('host_session' in r && !HostSessionSchema.safeParse(r['host_session']).success) return true;
+    if ('host_recorded' in r && !HostRecordedSchema.safeParse(r['host_recorded']).success) {
+      return true;
+    }
+  }
   const j = doc['judge'];
   if (isRecord(j) && 'provenance' in j) {
     if (j['provenance'] !== 'spawned' && j['provenance'] !== 'session_confirmed') return true;
@@ -204,7 +214,7 @@ export function checkReflectorProposalOrigin(
         err(
           'GUARD_PROPOSAL_CONFIRM_INVALID',
           c.path,
-          '提案的 reflector.confirmed / judge.provenance 结构非法(confirmed 只许出现在 session_declared 提案上;judge.provenance 须为 spawned | session_confirmed 且形状合法)',
+          '提案的 reflector.confirmed / host_session / host_recorded / judge.provenance 结构非法(confirmed 与 host_* 只许出现在 session_declared 提案上;judge.provenance 须为 spawned | session_confirmed 且形状合法)',
         ),
       );
     }

@@ -1,5 +1,6 @@
 /**
- * JV-1 必杀变异(厂商只由 kit 实际调用的模型推出、人工键入厂商的写入路径停用;contracts W0-37、R20-18.17、R20-18.21)。
+ * JV-1 必杀变异(厂商由 kit 实际调用的模型或宿主自己写进会话文件的模型推出、人工键入厂商的写入路径停用;contracts W0-37、R20-18.17、R20-18.21)。
+ * 2026-12-06 改写:旧条目(停用闸、自报不可信、同族、逐跳)原样保留并重新核对锚点;新增 `host_*` / `reader_*` / `ingest_*` / `backfill_*` 条目覆盖宿主记录方案。
  * 执行方式同 D3b / W9b:验证机私有检出里 cp 备份 → 按锚点替换(每个锚点在对应文件里**恰好出现一次**)→ 跑 `tests` → 失败集合非空、全部命中 `expectRed`、
  * `mustKill` 每项至少命中一个、没有 skipped → cp 还原并逐文件 sha256 核对。**不用 git checkout / stash 还原**。
  * `expectRed` 是杀手测试名里的字面子串(本表只列短标题)。结果由主代理执行变异后回填 `V1_JV1_RESULTS`(JV-1 实装块不执行变异,故留空)。变异 id 用短的下划线词。锚点是 prettier 之后的文本。
@@ -45,6 +46,17 @@ const CLI = 'src/cli.ts';
 const T_RET = 'judge/ingest/jv1-retired.test.ts';
 const T_SRC = 'contracts/jv1-vendor-source.test.ts';
 const OFF = 'if (false as boolean) {';
+const NOOP = 'void 0;';
+const HR = 'src/host/claude-session.ts';
+const ING = 'src/rsi/ingest.ts';
+const SVC = 'src/judge/host-record/service.ts';
+const PG = 'src/guards/path-guard.ts';
+const JB = 'src/contracts/judge-binding.ts';
+const T_HR = 'contracts/jv1-host-recorded.test.ts';
+const T_CS = 'host/claude-session.test.ts';
+const T_IN = 'rsi/jv1-host-ingest.test.ts';
+const T_RH = 'judge/ingest/jv1-record-host.test.ts';
+const T_PG = 'guards/jv1-host-path-guard.test.ts';
 
 export const V1_JV1_MUTATIONS: readonly V1JV1Mutation[] = [
   // ---- 停用人工键入的写入路径(W0-37 第 2 条) ----
@@ -198,6 +210,214 @@ export const V1_JV1_MUTATIONS: readonly V1JV1Mutation[] = [
     tests: [T_SRC],
     expectRed: ['存量记录兼容(只读)'],
     mustKill: ['存量记录兼容(只读)'],
+  },
+  // ---- 宿主记录方案(JV-1 2026-12-06):纯函数侧 ----
+  {
+    id: 'host_vendor_not_rederived',
+    clause: '宿主记录里的 vendor 不再按 models 复算(自称 openai 但模型是 claude 也通过)',
+    edits: [
+      swap(
+        VN,
+        "if (deriveVendor({ backend: 'pi', model: m }, overrides) !== h.vendor) return invalid;",
+        NOOP,
+      ),
+    ],
+    tests: [T_HR],
+    expectRed: ['记录的厂商与模型不符'],
+    mustKill: ['记录的厂商与模型不符'],
+  },
+  {
+    id: 'host_binding_unchecked',
+    clause: '宿主记录的 binding_sha256 不再重算(记录被改 / 被搬到别的提案仍通过)',
+    edits: [
+      swap(VN, 'if (hostRecordedBindingSha256(p) !== h.binding_sha256) return invalid;', NOOP),
+    ],
+    tests: [T_HR],
+    expectRed: ['binding 被改'],
+    mustKill: ['binding 被改'],
+  },
+  {
+    id: 'host_session_pointer_unchecked',
+    clause: 'host_recorded 与 host_session 不要求同一会话 id',
+    edits: [
+      swap(
+        VN,
+        'if (h === undefined || s === undefined || s.session_id !== h.session_id) return invalid;',
+        'if (h === undefined || s === undefined) return invalid;',
+      ),
+    ],
+    tests: [T_HR],
+    expectRed: ['host_session 缺失 / 与 host_recorded 不是同一会话'],
+    mustKill: ['host_session 缺失 / 与 host_recorded 不是同一会话'],
+  },
+  {
+    id: 'host_invalid_accepted',
+    clause: '无效的宿主记录被当作 host_recorded 放行(不是 none,也不是回退)',
+    edits: [swap(VN, 'if (badHost !== undefined) {', OFF)],
+    tests: [T_HR],
+    expectRed: ['binding 被改', '记录的厂商与模型不符', '不回退到 confirmed'],
+    mustKill: ['binding 被改', '记录的厂商与模型不符'],
+  },
+  {
+    id: 'host_mixed_vendor_passes',
+    clause: '模型集合混合厂商仍推出厂商(取第一个)',
+    edits: [swap(VN, 'return vendors.size === 1', 'return vendors.size >= 1')],
+    tests: [T_HR, T_IN],
+    expectRed: ['单模型 / 同厂商多模型', '混合厂商的模型集合', '读不出 / 推不出'],
+    mustKill: ['单模型 / 同厂商多模型', '读不出 / 推不出'],
+  },
+  {
+    id: 'host_unknown_vendor_passes',
+    clause: '模型推不出厂商(unknown / 非内置)也记为宿主记录',
+    edits: [swap(VN, 'if (v === UNKNOWN_VENDOR || !BUILTIN_VENDORS.includes(v)) {', OFF)],
+    tests: [T_HR, T_IN],
+    expectRed: ['单模型 / 同厂商多模型', '读不出 / 推不出'],
+    mustKill: ['单模型 / 同厂商多模型', '读不出 / 推不出'],
+  },
+  {
+    id: 'host_binding_covers_host_fields',
+    clause: '存量 confirmed 的绑定哈希把 host_session 算进去(回填指针会让存量确认失效)',
+    edits: [
+      swap(
+        JB,
+        'const { confirmed, host_session: _hs, host_recorded: _hr, ...reflector } = proposal.reflector;',
+        'const { confirmed, ...reflector } = proposal.reflector;',
+      ),
+    ],
+    tests: [T_HR],
+    expectRed: ['存量确认不受影响'],
+    mustKill: ['存量确认不受影响'],
+  },
+  // ---- 读取器:只认宿主写的 assistant message.model ----
+  {
+    id: 'reader_non_assistant_counted',
+    clause: '非 assistant 行(user / attachment)里的 model 字段被计入',
+    edits: [
+      swap(
+        HR,
+        "if (obj === undefined || obj['type'] !== 'assistant') return;",
+        'if (obj === undefined) return;',
+      ),
+    ],
+    tests: [T_CS],
+    expectRed: ['agent 输出文本里的 "model"'],
+    mustKill: ['agent 输出文本里的 "model"'],
+  },
+  {
+    id: 'reader_synthetic_counted',
+    clause: '<synthetic> 占位被当成模型',
+    edits: [swap(HR, 'if (model === ASSISTANT_PLACEHOLDER_MODEL) return;', NOOP)],
+    tests: [T_CS],
+    expectRed: ['<synthetic>'],
+    mustKill: ['<synthetic>'],
+  },
+  {
+    id: 'reader_window_ignored',
+    clause: '时间窗被忽略(窗口外别的模型也计入)',
+    edits: [swap(HR, 'if (ts < fromMs || ts > toMs) return;', NOOP)],
+    tests: [T_CS],
+    expectRed: ['窗口内单一模型'],
+    mustKill: ['窗口内单一模型'],
+  },
+  {
+    id: 'reader_session_mismatch_ignored',
+    clause: '窗口内行的 sessionId 与请求不符被忽略',
+    edits: [swap(HR, "if (obj['sessionId'] !== uuid) throw new Fail('session_mismatch');", NOOP)],
+    tests: [T_CS],
+    expectRed: ['窗口内行的 sessionId 与请求不符'],
+    mustKill: ['窗口内行的 sessionId 与请求不符'],
+  },
+  {
+    id: 'reader_ambiguous_first_wins',
+    clause: '同一会话 id 命中多个项目目录时取第一个',
+    edits: [swap(HR, "if (hit !== undefined) throw new Fail('ambiguous_session');", NOOP)],
+    tests: [T_CS],
+    expectRed: ['同一会话 id 出现在两个项目目录'],
+    mustKill: ['同一会话 id 出现在两个项目目录'],
+  },
+  {
+    id: 'reader_empty_window_ok',
+    clause: '窗口内零条 assistant 也算读到(空集通过)',
+    edits: [swap(HR, "if (lines === 0) throw new Fail('no_assistant_in_window');", NOOP)],
+    tests: [T_CS],
+    expectRed: ['窗口内没有 assistant 行', '<synthetic>'],
+    mustKill: ['窗口内没有 assistant 行'],
+  },
+  // ---- ingest 落盘 / 回填 ----
+  {
+    id: 'ingest_agent_unchecked',
+    clause: '--agent 不是 claude 也读 Claude 会话(环境里的残留会话 id 给别的 agent 背书)',
+    edits: [
+      swap(
+        ING,
+        "const hostSessionId = agent === 'claude' ? deps.host?.sessionId() : undefined;",
+        'const hostSessionId = deps.host?.sessionId();',
+      ),
+    ],
+    tests: [T_IN],
+    expectRed: ['--agent 不是 claude'],
+    mustKill: ['--agent 不是 claude'],
+  },
+  {
+    id: 'ingest_window_open',
+    clause: '读取窗口起点退化为 0(digest 之前的行也计入)',
+    edits: [
+      swap(
+        ING,
+        'const hostFromMs = Date.parse(record.created_at) - HOST_WINDOW_SLACK_MS;',
+        'const hostFromMs = 0;',
+      ),
+    ],
+    tests: [T_IN],
+    expectRed: ['digest 之前的行', '窗口 = digest 前 1 分钟'],
+    mustKill: ['digest 之前的行'],
+  },
+  {
+    id: 'backfill_confirmed_overwritten',
+    clause: '回填也处理已有人工确认的存量提案',
+    edits: [
+      swap(SVC, "if (p.reflector.confirmed !== undefined) return skip('has_confirmed');", NOOP),
+    ],
+    tests: [T_RH],
+    expectRed: ['已有 reflector.confirmed'],
+    mustKill: ['已有 reflector.confirmed'],
+  },
+  {
+    id: 'backfill_lock_not_asserted',
+    clause: '写入前不再确认仍持有 rsi 锁',
+    edits: [swap(SVC, 'await s.assertHeld();', NOOP)],
+    tests: [T_RH],
+    expectRed: ['--write:取锁'],
+    mustKill: ['--write:取锁'],
+  },
+  // ---- CI 结构校验 ----
+  {
+    id: 'ci_host_session_shape_unchecked',
+    clause: 'CI 不校验 host_session 的结构',
+    edits: [
+      swap(
+        PG,
+        "if ('host_session' in r && !HostSessionSchema.safeParse(r['host_session']).success) return true;",
+        NOOP,
+      ),
+    ],
+    tests: [T_PG],
+    expectRed: ['结构非法'],
+    mustKill: ['结构非法'],
+  },
+  {
+    id: 'ci_host_on_spawned_accepted',
+    clause: 'CI 接受 spawned 提案上的 host_*',
+    edits: [
+      swap(
+        PG,
+        "'host_recorded' in r)) {\n    if (r['provenance'] !== 'session_declared') return true;",
+        "'host_recorded' in r)) {\n    void 0;",
+      ),
+    ],
+    tests: [T_PG],
+    expectRed: ['出现在 spawned / 缺省 provenance'],
+    mustKill: ['出现在 spawned / 缺省 provenance'],
   },
 ];
 

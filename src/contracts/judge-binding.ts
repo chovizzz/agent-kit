@@ -35,12 +35,17 @@ export function judgeBindingSha256(
   );
 }
 
-/** 反思器侧:record = `{reflector: 提案的 reflector 去掉 confirmed, confirmed: 去掉 binding_sha256 的 confirmed}` */
+/**
+ * 反思器侧:record = `{reflector: 提案的 reflector 去掉 confirmed / host_session / host_recorded, confirmed: 去掉 binding_sha256 的 confirmed}`。
+ * JV-1:`host_*` 是后加的字段,不得进入存量 `confirmed` 的哈希(否则回填 `host_session` 会让存量确认失效);旧记录没有这两个键,哈希与改前逐字节一致。
+ */
 export function reflectorBindingSha256(proposal: {
   id: string;
   reflector: Reflector;
 }): string | undefined {
-  const { confirmed, ...reflector } = proposal.reflector;
+  const { confirmed, host_session: _hs, host_recorded: _hr, ...reflector } = proposal.reflector;
+  void _hs;
+  void _hr;
   if (confirmed === undefined) return undefined;
   const { binding_sha256: _drop, ...rest } = confirmed;
   void _drop;
@@ -70,4 +75,44 @@ export function reflectorBindingFor(
     },
   };
   return reflectorBindingSha256(probe) as string;
+}
+
+/**
+ * JV-1:宿主记录的绑定。record = `{reflector: 提案的 reflector 去掉 confirmed / host_recorded(含 host_session), host_recorded: 去掉 binding_sha256}`,
+ * 外加域分隔 `kind`。**不是签名**(同 UID 的进程可连哈希一起重写,同 R21-1.8);它只让「写入之后被改、或被搬到别的提案 / run 上」可被机械发现。
+ */
+export function hostRecordedBindingSha256(proposal: {
+  id: string;
+  reflector: Reflector;
+}): string | undefined {
+  const { confirmed: _c, host_recorded, ...reflector } = proposal.reflector;
+  void _c;
+  if (host_recorded === undefined) return undefined;
+  const { binding_sha256: _drop, ...rest } = host_recorded;
+  void _drop;
+  return sha256Hex(
+    canonicalJson({
+      v: 1,
+      kind: 'host_recorded',
+      proposal_id: proposal.id,
+      run_id: reflector.run_id,
+      reflector_input_digest: reflector.input_digest ?? null,
+      record: plain({ reflector, host_recorded: rest }),
+    }),
+  );
+}
+
+/** 写入前构造宿主记录的绑定:调用方给出尚未带 `binding_sha256` 的内容(其余 reflector 字段取自提案,含 `host_session`) */
+export function hostRecordedBindingFor(
+  proposal: { id: string; reflector: Reflector },
+  withoutBinding: Omit<NonNullable<Reflector['host_recorded']>, 'binding_sha256'>,
+): string {
+  const probe = {
+    id: proposal.id,
+    reflector: {
+      ...proposal.reflector,
+      host_recorded: { ...withoutBinding, binding_sha256: '0'.repeat(64) },
+    },
+  };
+  return hostRecordedBindingSha256(probe) as string;
 }

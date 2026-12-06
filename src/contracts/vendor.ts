@@ -1,5 +1,9 @@
 import type { JudgeRecord, Proposal } from './proposal.js';
-import { judgeBindingSha256, reflectorBindingSha256 } from './judge-binding.js';
+import {
+  hostRecordedBindingSha256,
+  judgeBindingSha256,
+  reflectorBindingSha256,
+} from './judge-binding.js';
 
 /**
  * 厂商表(R0,contracts #26)。冻结常量:`(backend, provider, model) → vendor` 由本表推导,
@@ -7,13 +11,20 @@ import { judgeBindingSha256, reflectorBindingSha256 } from './judge-binding.js';
  * 例外:N4 的人工确认路径(§20.18)只产生 `self_confirmed` 层级,不进入 `proven`——它是用户在本机 TTY 亲手键入的自报,
  * 不是 kit 的证明;`vendorEvidence`(本文件)是仅有的证据函数,C5 / G3 / promote / judge 都只调用它。
  * 改本表 = 契约变更。推导不出 = `unknown`;任一边 `unknown` 即「无法证明不同厂商」,不放行。
- * JV-1(contracts W0-37,2026-12-05):厂商只由 kit **实际调用的模型 id** 经 `deriveVendor` 推出;自报字符串只作参考;人工键入的写入路径已停用,上述 `self_confirmed` 仅作存量记录的只读兼容。
+ * JV-1(contracts W0-37,2026-12-05;2026-12-06 owner 改定为「宿主记录」):厂商只由**不经 agent 之口**的模型 id 经 `deriveVendor` 推出:
+ * ① kit 实际调用的模型(`proven`);② 宿主(Claude Code)自己写进会话文件的 assistant `message.model`(`host_recorded`,比 ① 弱一档:同 UID 的进程能改会话文件)。
+ * agent 自报的字符串只作参考;人工键入的写入路径已停用,`self_confirmed` 仅作存量记录的只读兼容。
  */
 
 export const VENDOR_BACKENDS = ['claude', 'codex', 'pi'] as const;
 export type VendorBackend = (typeof VENDOR_BACKENDS)[number];
 
 export const UNKNOWN_VENDOR = 'unknown';
+
+/** `host_session` / `host_recorded` 里的会话 id:宿主 UUID 去掉连字符的 32 位小写十六进制(纯十六进制不会被脱敏复扫的高熵规则误伤) */
+export const HOST_SESSION_ID_RE = /^[0-9a-f]{32}$/;
+/** `host_recorded.models` 的条数上限 */
+export const HOST_MODELS_MAX = 8;
 
 /** 内置模型族(整 token 相等才算命中;不是裸前缀,`deepseekfoo` 不属于 deepseek)。 */
 export const BUILTIN_FAMILIES: Readonly<Record<string, string>> = Object.freeze({
@@ -164,6 +175,35 @@ export const CONFIRMED_MODEL_RE = /^[a-z0-9._:@+/-]{1,64}$/;
 /** 厂商 id 的规范形。 */
 export const VENDOR_ID_RE = /^[a-z][a-z0-9-]{0,31}$/;
 
+export type HostModelsVendor =
+  | { readonly ok: true; readonly vendor: string }
+  | {
+      readonly ok: false;
+      readonly why: 'empty' | 'too_many' | 'bad_model' | 'unknown_vendor' | 'mixed_vendor';
+    };
+
+/**
+ * JV-1:宿主记录的模型集合 → 厂商。**只看模型族**(`backend = pi`、无 provider、无覆盖层):宿主写的模型串不经过 agent 的 `--agent` 自报,
+ * 也不借固定厂商后端的「推不出也算」口径(`claude` 后端对未识别的模型串会给 anthropic——这里不允许)。
+ * 每个模型都须合规、推出内置厂商、且全部同一厂商;空 / 超过 {@link HOST_MODELS_MAX} / 推不出 / 混合厂商 → 不成立(调用方不写 `host_recorded`)。
+ */
+export function vendorOfHostModels(models: readonly string[]): HostModelsVendor {
+  if (models.length === 0) return { ok: false, why: 'empty' };
+  if (models.length > HOST_MODELS_MAX) return { ok: false, why: 'too_many' };
+  const vendors = new Set<string>();
+  for (const m of models) {
+    if (!CONFIRMED_MODEL_RE.test(m)) return { ok: false, why: 'bad_model' };
+    const v = deriveVendor({ backend: 'pi', model: m });
+    if (v === UNKNOWN_VENDOR || !BUILTIN_VENDORS.includes(v)) {
+      return { ok: false, why: 'unknown_vendor' };
+    }
+    vendors.add(v);
+  }
+  return vendors.size === 1
+    ? { ok: true, vendor: [...vendors][0] as string }
+    : { ok: false, why: 'mixed_vendor' };
+}
+
 /**
  * 两个厂商 id **可证明**不同才返回 true。任一方为 unknown、空、非规范形(大小写/空白/符号),
  * 或**不是内置厂商**(来自覆盖层追加的家族——真实厂商的模型可能被标成「新厂商」,不能当证据)→ false。
@@ -194,13 +234,16 @@ export function isCrossVendor(a: string, b: string): boolean {
 // ---------------------------------------------------------------- N4:唯一的证据函数(R20-18.17)
 
 /** 厂商证据层级(R20-18.1,封闭枚举) */
-export const VENDOR_TIERS = ['proven', 'self_confirmed', 'none'] as const;
+export const VENDOR_TIERS = ['proven', 'host_recorded', 'self_confirmed', 'none'] as const;
 export type VendorTier = (typeof VENDOR_TIERS)[number];
 
 /** 固定标签常量(R20-18.2):所有展示面引用同一常量,不得各写各的字面 */
 export const SELF_REPORT_LABEL_JUDGE = '判官侧:人工确认的自报(kit 无法证明其厂商)';
 export const SELF_REPORT_LABEL_REFLECTOR = '反思器侧:人工确认的自报(kit 无法证明其厂商)';
 export const VENDOR_PROVEN_LABEL = '厂商由 kit 复算证明';
+/** JV-1(W0-37):宿主记录层级的固定标签;强度低于 `proven`——宿主会话文件同一用户的进程可改,kit 没有亲自调用过该模型 */
+export const HOST_RECORDED_LABEL_REFLECTOR =
+  '反思器侧:厂商取自宿主会话文件记录的模型(同一用户的进程可改该文件,强度低于 kit 亲自调用)';
 
 export interface SideEvidence {
   readonly tier: VendorTier;
@@ -263,9 +306,34 @@ function reflectorConfirmedIssue(p: Proposal, overrides: Overrides): string | un
 }
 
 /**
+ * JV-1(W0-37):`reflector.host_recorded` 的有效性(纯函数,CI 与本地同一份)。读宿主会话文件的 IO 不在这里——那一步在 ingest / 回填命令里做,
+ * 结果连同 `binding_sha256` 落进提案;这里只重核:① 提案是 `session_declared`、有 `host_session` 且会话 id 一致;② `vendor` 是内置厂商、不是 unknown;
+ * ③ **每个**记录的模型都按「只看模型族」(`backend = pi`,不借 agent 自报的 backend:那会让推不出的模型也得到固定厂商)推出同一个内置厂商;④ binding 一致。
+ * 覆盖层追加的族推出的厂商不是内置厂商 → 与 `vendor` 对不上 → 无效(只收紧)。
+ */
+function hostRecordedIssue(p: Proposal, overrides: Overrides): string | undefined {
+  const invalid = 'REFLECTOR_HOST_RECORD_INVALID';
+  const h = p.reflector.host_recorded;
+  const s = p.reflector.host_session;
+  if (h === undefined || s === undefined || s.session_id !== h.session_id) return invalid;
+  if (!BUILTIN_VENDORS.includes(h.vendor) || h.vendor === UNKNOWN_VENDOR) return invalid;
+  if (h.models.length === 0 || h.models.length > HOST_MODELS_MAX) return invalid;
+  try {
+    for (const m of h.models) {
+      if (!CONFIRMED_MODEL_RE.test(m.toLowerCase())) return invalid;
+      if (deriveVendor({ backend: 'pi', model: m }, overrides) !== h.vendor) return invalid;
+    }
+  } catch {
+    return 'VENDOR_OVERRIDES_INVALID';
+  }
+  if (hostRecordedBindingSha256(p) !== h.binding_sha256) return invalid;
+  return undefined;
+}
+
+/**
  * 反思器侧证据(单侧入口;`judge --run-llm` 的同厂商判定与 `assertReflectorVendor` 也只经它)。
  * `spawned` / 缺省 → 现有口径(`backend` 必填,`deriveVendor` 复算等于记录的 `vendor` 且 ≠ unknown)→ `proven`;
- * `session_declared` 且确认有效 → `self_confirmed`(厂商取 `confirmed.vendor`);无确认 → `none` + `REFLECTOR_SESSION_DECLARED`;确认无效 → `none` + `REFLECTOR_CONFIRM_INVALID`。
+ * `session_declared` 且 `host_recorded` 有效 → `host_recorded`(JV-1);否则确认有效 → `self_confirmed`(厂商取 `confirmed.vendor`);无确认 → `none` + `REFLECTOR_SESSION_DECLARED`;确认无效 → `none` + `REFLECTOR_CONFIRM_INVALID`。
  * **压制**(R20-18.19 ①):`self_confirmed` 时不发 `REFLECTOR_BACKEND_MISSING` / `REFLECTOR_VENDOR_MISMATCH`(它们对 A4 写的 `provider = session` / `model = undeclared` 必然命中)。
  */
 export function reflectorEvidence(
@@ -277,6 +345,19 @@ export function reflectorEvidence(
     issues.push({ side: 'reflector', code });
   };
   if (p.reflector.provenance === 'session_declared') {
+    // JV-1:宿主记录先于存量的人工确认(层级更高);有 `host_recorded` 但无效 → none,不回退到 `confirmed`(记录被动过的信号)
+    if (p.reflector.host_recorded !== undefined) {
+      const badHost = hostRecordedIssue(p, vendorOverrides);
+      if (badHost !== undefined) {
+        add(badHost);
+        return { side: NONE_SIDE, issues };
+      }
+      const h = p.reflector.host_recorded;
+      return {
+        side: { tier: 'host_recorded', vendor: h.vendor, model: h.models.join(',') },
+        issues,
+      };
+    }
     const bad = reflectorConfirmedIssue(p, vendorOverrides);
     if (bad !== undefined) {
       add(bad);
@@ -436,7 +517,7 @@ export function isProvablyCrossVendor(reflector: SideEvidence, judgeVendor: stri
 }
 
 /**
- * `judge --run-llm` 的逐跳判定用的「反思器厂商」(R20-18.21):`session_declared` 提案 → 仅当反思器侧 `self_confirmed` 时 `usable`,厂商取 `confirmed.vendor`
+ * `judge --run-llm` 的逐跳判定用的「反思器厂商」(R20-18.21):`session_declared` 提案 → 仅当反思器侧 `host_recorded`(JV-1)或 `self_confirmed` 时 `usable`,厂商取记录的厂商
  * (参与「与裁判同厂商 → `skipped:same-vendor`」的保守判断);无有效确认 → `usable = false`(调用方 fail-closed `JUDGE_VENDOR_UNKNOWN`)。
  * 其余提案保持改造前的口径(厂商取记录值;缺 `backend` 的旧提案不在这里拒绝,由调用方既有的复算检查负责),不改变既有行为。
  */
@@ -448,7 +529,7 @@ export function judgeHopReflectorVendor(
     return { vendor: p.reflector.vendor, usable: true };
   }
   const side = reflectorEvidence(p, vendorOverrides).side;
-  return side.tier === 'self_confirmed'
+  return side.tier === 'self_confirmed' || side.tier === 'host_recorded'
     ? { vendor: side.vendor, usable: true }
     : { vendor: p.reflector.vendor, usable: false };
 }

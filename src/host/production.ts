@@ -1,0 +1,20 @@
+/**
+ * JV-1(W0-37):生产装配——把「环境里的宿主会话 id」与「读 Claude Code 会话文件」接成 ingest 的宿主端口。
+ * 只在命令的生产出口(`commands/reflect.ts` 的 `command`)调用;库与测试一律显式注入,不读真实环境。
+ * 环境变量只取 `CLAUDE_CODE_SESSION_ID` 一个名字(经 `pickProcessEnv` 窄正则);值先过严格 UUID 校验再成为指针。
+ * 注意:环境变量由调用方(提案人)控制,它只决定「读哪个会话」,厂商证据来自被读文件里宿主写的模型字段;见 contracts W0-37 的残余说明。
+ */
+import { getRealHome, pickProcessEnv } from '../io/paths.js';
+import { readClaudeSessionModels } from './claude-session.js';
+import { normalizeHostSessionId, type HostIngestPort } from './types.js';
+
+const SESSION_ENV_RE = /^CLAUDE_CODE_SESSION_ID$/;
+
+export function productionHostIngestPort(): HostIngestPort {
+  return {
+    sessionId: () =>
+      normalizeHostSessionId(pickProcessEnv(SESSION_ENV_RE)['CLAUDE_CODE_SESSION_ID']),
+    read: (sessionId, window) =>
+      readClaudeSessionModels({ home: getRealHome(), sessionId, window }),
+  };
+}

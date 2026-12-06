@@ -56,6 +56,9 @@ export function planFingerprint(plan: Plan): string {
 function reflectorLine(e: PlanEntry): string {
   if (e.reflectorTier === 'proven')
     return `reflector proposal=${e.id} proven vendor=${e.reflectorVendor}`;
+  if (e.reflectorTier === 'host_recorded') {
+    return `reflector proposal=${e.id} host_recorded vendor=${e.reflectorVendor}`;
+  }
   if (e.reflectorTier === 'self_confirmed') {
     return `reflector proposal=${e.id} self_confirmed vendor=${e.reflectorVendor}`;
   }

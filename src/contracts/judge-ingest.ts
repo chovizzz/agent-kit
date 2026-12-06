@@ -48,7 +48,12 @@ export type JudgeUsageReason = (typeof JUDGE_USAGE_REASONS)[number];
  * `manual_vendor_retired` = 人工键入厂商的 `--write` 路径已停用;厂商只由 kit 实际调用的模型经 `deriveVendor` 推出。
  */
 export const JUDGE_USAGE_RETIRED_REASON = 'manual_vendor_retired' as const;
-export const JUDGE_USAGE_REASONS_W037 = [JUDGE_USAGE_RETIRED_REASON] as const;
+/** `judge --record-host --proposal <id>` 指了本 run 里不存在的提案 */
+export const JUDGE_USAGE_HOST_PROPOSAL_UNKNOWN = 'host_proposal_unknown' as const;
+export const JUDGE_USAGE_REASONS_W037 = [
+  JUDGE_USAGE_RETIRED_REASON,
+  JUDGE_USAGE_HOST_PROPOSAL_UNKNOWN,
+] as const;
 export type JudgeUsageReasonW037 = (typeof JUDGE_USAGE_REASONS_W037)[number];
 
 /** `JUDGE_FAIL_CLOSED reason=<码>`(退出 3;ingest 模式的词表以本表为准) */

@@ -640,7 +640,9 @@ export const N4_MUTATIONS: readonly N4Mutation[] = [
     edits: [
       {
         file: 'src/guards/criteria.ts',
-        anchor: "if (ev.reflector.tier !== 'self_confirmed') {",
+        // JV-1(W0-37)改锚:条件追加了 `&& tier !== 'host_recorded'`;变异意图不变(去掉对 self_confirmed 的压制)
+        anchor:
+          "if (ev.reflector.tier !== 'self_confirmed' && ev.reflector.tier !== 'host_recorded') {",
         replacement: 'if (true as boolean) {',
       },
     ],
