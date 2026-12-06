@@ -204,7 +204,7 @@ describe('R20-1.5 确认记录的六条失效判据(失效 → armed,非首次)'
     expect(confirmInvalidReason(confirmOf(id0), id1)).toBe('agent_added');
   });
 
-  it('③repo 的 realpath 或 (dev, ino) 与确认时不同(各自单独触发)', async () => {
+  it('③repo 的 realpath 或 ino 与确认时不同(各自单独触发)', async () => {
     const f = await makeRsiFx('st-c3-');
     const id = await identityOf(await loadOn(f));
     const c = confirmOf(id);
@@ -215,13 +215,70 @@ describe('R20-1.5 确认记录的六条失效判据(失效 → armed,非首次)'
         repoDevIno: { dev: id.repoDevIno.dev, ino: id.repoDevIno.ino + 1 },
       }),
     ).toBe('repo_changed');
+    expect(confirmInvalidReason(c, id)).toBeNull();
+  });
+
+  it('W0-38 只有 dev 变(重启换号),ino 与 realpath 不变 → 确认仍有效', async () => {
+    const f = await makeRsiFx('st-c3-dev-');
+    const id = await identityOf(await loadOn(f));
+    const c = confirmOf(id);
+    const rebooted = {
+      ...id,
+      repoDevIno: { dev: id.repoDevIno.dev + 1, ino: id.repoDevIno.ino },
+    };
+    expect(confirmInvalidReason(c, rebooted)).toBeNull();
+    const r = rsiStateOf({
+      config: await loadOn(f),
+      stopPresent: false,
+      doc: okDoc(c),
+      identity: rebooted,
+    });
+    expect(r).toMatchObject({ state: 'confirmed', confirmInvalid: null });
+  });
+
+  it('W0-38 dev 与 ino 同时变、dev 与 realpath 同时变,仍是 repo_changed(换目录不放宽)', async () => {
+    const f = await makeRsiFx('st-c3-both-');
+    const id = await identityOf(await loadOn(f));
+    const c = confirmOf(id);
     expect(
       confirmInvalidReason(c, {
         ...id,
+        repoDevIno: { dev: id.repoDevIno.dev + 1, ino: id.repoDevIno.ino + 1 },
+      }),
+    ).toBe('repo_changed');
+    expect(
+      confirmInvalidReason(c, {
+        ...id,
+        repoSha256: 'e'.repeat(64),
         repoDevIno: { dev: id.repoDevIno.dev + 1, ino: id.repoDevIno.ino },
       }),
     ).toBe('repo_changed');
-    expect(confirmInvalidReason(c, id)).toBeNull();
+  });
+
+  it('W0-38 dev 变不掩盖其余失效原因(①②④⑤ 照常命中,且顺序不变)', async () => {
+    const f = await makeRsiFx('st-c3-others-');
+    const id0 = await identityOf(await loadOn(f, 'agents = ["claude"]\n'));
+    const c = confirmOf(id0);
+    const devMoved = (x: RsiIdentity): RsiIdentity => ({
+      ...x,
+      repoDevIno: { dev: x.repoDevIno.dev + 1, ino: x.repoDevIno.ino },
+    });
+    const withAgents = await identityOf(await loadOn(f, 'agents = ["claude","pi"]\n'));
+    expect(confirmInvalidReason(c, devMoved(withAgents))).toBe('agent_added');
+    const ov = devMoved({ ...id0, policy: { ...id0.policy, overlay_sha256: 'a'.repeat(64) } });
+    expect(confirmInvalidReason(c, ov)).toBe('overlay_changed');
+    const km = devMoved({ ...id0, policy: { ...id0.policy, kit_major: id0.policy.kit_major + 1 } });
+    expect(confirmInvalidReason(c, km)).toBe('kit_major');
+    const withEx = confirmOf({
+      ...id0,
+      policy: { ...id0.policy, exclude_hashes: ['a'.repeat(64)] },
+    });
+    expect(confirmInvalidReason(withEx, devMoved(id0))).toBe('exclude_relaxed');
+    // ③ 与其它原因同时成立时的先后:②在 ③ 之前、④ 在 ③ 之后(顺序不变)
+    const otherDir = { ...withAgents, repoSha256: 'e'.repeat(64) };
+    expect(confirmInvalidReason(c, otherDir)).toBe('agent_added');
+    const otherDirOv = { ...id0, repoSha256: 'e'.repeat(64), policy: ov.policy };
+    expect(confirmInvalidReason(c, otherDirOv)).toBe('repo_changed');
   });
 
   it('④overlay 的有无或内容 sha256 不同(有→无、无→有、内容变)', async () => {
