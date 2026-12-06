@@ -311,7 +311,8 @@ export const V1_JV1_MUTATIONS: readonly V1JV1Mutation[] = [
       ),
     ],
     tests: [T_CS],
-    expectRed: ['agent 输出文本里的 "model"'],
+    // 第二条同一不变量的杀手:窗口里只有 user 行(带 model)时,变异把它算成 assistant → 不再是 no_assistant_in_window
+    expectRed: ['agent 输出文本里的 "model"', '窗口内没有 assistant 行'],
     mustKill: ['agent 输出文本里的 "model"'],
   },
   {

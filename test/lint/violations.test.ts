@@ -630,15 +630,19 @@ describe('lint 正向对照:同样的代码放到被授权的文件里不报错'
     expect(await lintAs(ok, 'src/foo.ts')).toEqual([]);
   });
 
-  it('现有 src / adapters / cli.ts / test 的 lint 全绿(且确实检查了文件)', async () => {
-    const results = await eslintNormal.lintFiles(['cli.ts', 'src', 'adapters', 'test']);
-    expect(results.length).toBeGreaterThan(20);
-    const errors = results.flatMap((r) =>
-      r.messages
-        .filter((m) => m.severity === 2)
-        .map((m) => `${r.filePath}: ${m.ruleId} ${m.message}`),
-    );
-    expect(errors).toEqual([]);
-    // 全仓 lint 在机器忙时可能超过默认 20s(JV-1 加了测试文件后 120s 在验证机上也超过);这里不是性能用例,用全仓的慢用例上限。
-  }, SLOW_TEST_TIMEOUT_MS);
+  it(
+    '现有 src / adapters / cli.ts / test 的 lint 全绿(且确实检查了文件)',
+    async () => {
+      const results = await eslintNormal.lintFiles(['cli.ts', 'src', 'adapters', 'test']);
+      expect(results.length).toBeGreaterThan(20);
+      const errors = results.flatMap((r) =>
+        r.messages
+          .filter((m) => m.severity === 2)
+          .map((m) => `${r.filePath}: ${m.ruleId} ${m.message}`),
+      );
+      expect(errors).toEqual([]);
+      // 全仓 lint 在机器忙时可能超过默认 20s(JV-1 加了测试文件后 120s 在验证机上也超过);这里不是性能用例,用全仓的慢用例上限。
+    },
+    SLOW_TEST_TIMEOUT_MS,
+  );
 });
