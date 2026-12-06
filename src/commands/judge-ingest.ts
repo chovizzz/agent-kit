@@ -23,9 +23,8 @@ import { RunIdSchema } from '../contracts/common.js';
 import { KIT_VERSION } from '../contracts/meta.js';
 import type { Redactor } from '../contracts/redact.js';
 import { canonicalJson } from '../io/canonical-json.js';
-import { getAccountHome } from '../io/paths.js';
+import { productionHostRecordPorts } from '../host/production.js';
 import { REAL_TTY_PORT, type TtyHandle, type TtyPort } from '../io/tty.js';
-import { readClaudeSessionModels, discoverClaudeSessionByRun } from '../host/claude-session.js';
 import type { HostModelReader, HostSessionDiscoverer } from '../host/types.js';
 import { runHostRecord, type HostRecordOutcome } from '../judge/host-record/service.js';
 import { runJudgeIngest } from '../judge/ingest/service.js';
@@ -540,14 +539,9 @@ export function createJudgeIngestCommand(deps: JudgeIngestCommandDeps = {}): Com
             redactor,
             now: deps.now ?? ((): Date => new Date()),
             kitVersion: deps.kitVersion ?? KIT_VERSION,
-            read:
-              deps.hostRead ??
-              ((sessionId, window) =>
-                readClaudeSessionModels({ home: getAccountHome(), sessionId, window })),
-            discover:
-              deps.hostDiscover ??
-              ((run, window) =>
-                discoverClaudeSessionByRun({ home: getAccountHome(), runId: run, window })),
+            // 未注入端口 = 读 / 定位失败(不读真实会话);生产端口只在文件末尾导出的 `command` 装配
+            read: deps.hostRead ?? (async () => ({ ok: false, why: 'io_error' })),
+            discover: deps.hostDiscover ?? (async () => ({ ok: false, why: 'io_error' })),
             gate: evalGate,
             underLock: (fn) =>
               withRsiWriterLock(ctx, deps, (lock, cfg) => fn(sessionOf(lock, cfg))),
@@ -606,4 +600,4 @@ export function createJudgeIngestCommand(deps: JudgeIngestCommandDeps = {}): Com
   return def;
 }
 
-export const command: CommandDef = createJudgeIngestCommand();
+export const command: CommandDef = createJudgeIngestCommand(productionHostRecordPorts());

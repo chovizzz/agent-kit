@@ -210,9 +210,23 @@ async function compute(
 }
 
 export async function runHostRecord(
-  deps: HostRecordDeps,
+  deps0: HostRecordDeps,
   req: HostRecordRequest,
 ): Promise<HostRecordOutcome> {
+  // 同一次命令里同一 run 的定位只做一次(一个 run 常有多份提案;逐份重扫会反复读同一批会话文件)
+  const located = new Map<string, Promise<HostDiscoverResult>>();
+  const deps: HostRecordDeps = {
+    ...deps0,
+    discover: (runId, window) => {
+      const key = `${runId}|${window.fromMs}|${window.toMs}`;
+      let hit = located.get(key);
+      if (hit === undefined) {
+        hit = deps0.discover(runId, window);
+        located.set(key, hit);
+      }
+      return hit;
+    },
+  };
   const g1 = await deps.gate();
   if (g1 !== null) return { kind: 'exit', exit: g1 };
   if (!req.write) {

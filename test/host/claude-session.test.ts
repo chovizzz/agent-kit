@@ -336,6 +336,28 @@ describe('回填定位:按 run_id 找唯一会话(只是定位,不是厂商证�
     expect(await loc(w2)).toEqual({ ok: true, sessionId: HOST_SID });
   });
 
+  it('run id 按完整 token 比较:只有更长 id 的前缀命中 → not_found;真命中 + 另一会话里的更长 id → 唯一', async () => {
+    const w = await world();
+    await w.put(`-proj-a/${UUID}.jsonl`, file(tool(`run=${RUN}9 done`)));
+    expect(await loc(w)).toEqual({ ok: false, why: 'not_found' });
+    const w2 = await world();
+    await w2.put(`-proj-a/${UUID}.jsonl`, file(tool(`run=${RUN} done`)));
+    await w2.put(
+      `-proj-b/${dashedSessionId(HOST_SID_OTHER)}.jsonl`,
+      file(
+        JSON.stringify({
+          type: 'user',
+          sessionId: dashedSessionId(HOST_SID_OTHER),
+          timestamp: iso(T0 + 30_000),
+          message: {
+            content: [{ type: 'tool_result', content: [{ type: 'text', text: `run=${RUN}-x` }] }],
+          },
+        }),
+      ),
+    );
+    expect(await loc(w2)).toEqual({ ok: true, sessionId: HOST_SID });
+  });
+
   it('命中行自己的 sessionId 与所在文件的会话不一致 → 不算命中', async () => {
     const w = await world();
     const foreign = JSON.stringify({

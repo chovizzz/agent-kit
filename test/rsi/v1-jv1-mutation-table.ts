@@ -382,6 +382,16 @@ export const V1_JV1_MUTATIONS: readonly V1JV1Mutation[] = [
     mustKill: ['活文件:最后一行是写了一半的'],
   },
   {
+    id: 'discover_prefix_run_id_matches',
+    clause: '回填定位按子串匹配 run id(更长 id 的前缀也算命中)',
+    edits: [
+      swap(HR, 'run=${escapeRe(args.runId)}(?![A-Za-z0-9._-])', 'run=${escapeRe(args.runId)}'),
+    ],
+    tests: [T_CS],
+    expectRed: ['run id 按完整 token 比较'],
+    mustKill: ['run id 按完整 token 比较'],
+  },
+  {
     id: 'discover_foreign_session_line_counts',
     clause: '回填定位不核对命中行自己的 sessionId',
     edits: [swap(HR, "if (obj['sessionId'] !== c.session) return;", NOOP)],

@@ -148,8 +148,12 @@ async function eachLine(
   onLine: (line: string) => void,
 ): Promise<void> {
   try {
+    let fileBytes = 0;
     for await (const line of readLinesSafe(file, limits.maxLineBytes)) {
       if (line === TOO_LONG_LINE) throw new Fail('bad_line');
+      // 读前的 lstat.size 只是预检;活文件在读的过程中可能继续增长,这里按实际读到的字节再封顶
+      fileBytes += Buffer.byteLength(line, 'utf8') + 1;
+      if (fileBytes > limits.maxFileBytes) throw new Fail('too_large');
       onLine(line);
     }
   } catch (e) {
@@ -275,7 +279,8 @@ export async function discoverClaudeSessionByRun(args: {
   const limits = { ...DEFAULT_CLAUDE_SESSION_LIMITS, ...args.limits };
   try {
     if (!/^[A-Za-z0-9._-]{1,128}$/.test(args.runId)) throw new Fail('io_error');
-    const plain = `run=${args.runId}`;
+    // run id 后面不能再接 id 字符:`run=run-1` 不是 `run=run-12` 的命中(前缀)
+    const plainRe = new RegExp(`(?<![A-Za-z0-9._-])run=${escapeRe(args.runId)}(?![A-Za-z0-9._-])`);
     const jsonRe = new RegExp(`"run_id"\\s*:\\s*"${escapeRe(args.runId)}"`);
     const found = new Set<string>();
     let bytes = 0;
@@ -336,7 +341,7 @@ export async function discoverClaudeSessionByRun(args: {
           const content = isObj(msg) ? msg['content'] : undefined;
           // 命中行自己声明的会话必须就是这个文件所属的会话(转录被挪错位置 / 拼接别的会话的行 → 不算)
           if (obj['sessionId'] !== c.session) return;
-          if (toolResultTexts(content).some((t) => t.includes(plain) || jsonRe.test(t))) {
+          if (toolResultTexts(content).some((t) => plainRe.test(t) || jsonRe.test(t))) {
             found.add(c.session);
           }
         });

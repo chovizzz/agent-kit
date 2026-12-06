@@ -5,8 +5,13 @@
  * 注意:环境变量由调用方(提案人)控制,它只决定「读哪个会话」,厂商证据来自被读文件里宿主写的模型字段;见 contracts W0-37 的残余说明。
  */
 import { getAccountHome, pickProcessEnv } from '../io/paths.js';
-import { readClaudeSessionModels } from './claude-session.js';
-import { normalizeHostSessionId, type HostIngestPort } from './types.js';
+import { discoverClaudeSessionByRun, readClaudeSessionModels } from './claude-session.js';
+import {
+  normalizeHostSessionId,
+  type HostIngestPort,
+  type HostModelReader,
+  type HostSessionDiscoverer,
+} from './types.js';
 
 const SESSION_ENV_RE = /^CLAUDE_CODE_SESSION_ID$/;
 
@@ -16,5 +21,21 @@ export function productionHostIngestPort(): HostIngestPort {
       normalizeHostSessionId(pickProcessEnv(SESSION_ENV_RE)['CLAUDE_CODE_SESSION_ID']),
     read: (sessionId, window) =>
       readClaudeSessionModels({ home: getAccountHome(), sessionId, window }),
+  };
+}
+
+/**
+ * `judge --record-host` 的生产端口(读会话文件 + 按 run_id 定位)。只在导出的 `command` 处装配;
+ * `createJudgeIngestCommand()` 不注入时读 / 定位一律失败(不碰真实会话),测试因此不会无意依赖开发机数据。
+ */
+export function productionHostRecordPorts(): {
+  hostRead: HostModelReader;
+  hostDiscover: HostSessionDiscoverer;
+} {
+  return {
+    hostRead: (sessionId, window) =>
+      readClaudeSessionModels({ home: getAccountHome(), sessionId, window }),
+    hostDiscover: (runId, window) =>
+      discoverClaudeSessionByRun({ home: getAccountHome(), runId, window }),
   };
 }
