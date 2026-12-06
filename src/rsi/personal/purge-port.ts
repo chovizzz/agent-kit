@@ -138,14 +138,23 @@ function isAncestor(git: ClosedGit, anc: string, desc: string): boolean {
 
 /**
  * R2 的校验:F 里每个候选在 `head` 的树里读到的权威记录必须是终态;返回仍非终态的 id。
- * `head` 树里缺记录**不等于**已到终态(W0-33 第 9 条①):只有该 id 在 `head` 可达历史里一个版本也没有(前一代改写已移除)才放行,
- * 否则取离 `head` 最近的存在版本判终态——只在 tip 删记录、候选文件仍在的历史不会因此被改写。
+ * `head` 树里缺记录**不等于**已到终态(W0-33 第 9 条①):只有该 id 在 `head` 可达历史里一个版本也没有、**且此前换过代**(`afterRewrite`,即 `plan_gen > 1`:
+ * 第 1 代之后才可能发生过改写,记录因此被前一代改写移除)才放行,否则取离 `head` 最近的存在版本判终态——只在 tip 删记录、候选文件仍在的历史不会因此被改写。
+ * 第 1 代里「历史从未出现」不是「已被移除」的证明(F 在 R1 取自当时的历史,之后被外部重置 / 重定基线才会出现):fail-closed `history_unclassifiable`。
  */
-function nonTerminal(git: ClosedGit, head: string, ids: readonly string[]): string[] {
+function nonTerminal(
+  git: ClosedGit,
+  head: string,
+  ids: readonly string[],
+  afterRewrite: boolean,
+): string[] {
   const pending: string[] = [];
   for (const id of ids) {
     const blob = revParse(git, `${head}:lifecycle/${id}.json`) ?? latestRecordBlob(git, head, id);
-    if (blob === null) continue;
+    if (blob === null) {
+      if (!afterRewrite) throw new PurgeHistoryError('history_unclassifiable', 'record_never_seen');
+      continue;
+    }
     let rec: PersonalLifecycleRecord;
     try {
       const p = PersonalLifecycleRecordSchema.safeParse(
@@ -268,7 +277,7 @@ async function edge(
 
   if (rec.state === 'frozen') {
     // ---- frozen → reduced(R2 的校验:F 全终态;凭据与回滚由既有 taint 管线在 P 步写)----
-    const pending = nonTerminal(git, head, rec.frozen.ids);
+    const pending = nonTerminal(git, head, rec.frozen.ids, rec.plan_gen > 1);
     if (pending.length > 0) return stay('rollback_pending');
     return { kind: 'edge', next: { ...rec, state: 'reduced', target_tip: null } };
   }
@@ -359,7 +368,7 @@ async function planned(
         checkRewritable(git); // R0 再核:CAS 与 R3 之间不得出现别的引用(`PurgeHistoryError` 原样传播 → 停留,引用不动)
         const disc = discover(git, [rec.old_head], a.taintRuns, rec.frozen);
         if (!frozenCovers(rec.frozen, disc.frozen)) throw new BeforeRefUpdateDenied('new_member');
-        if (nonTerminal(git, rec.old_head, rec.frozen.ids).length > 0) {
+        if (nonTerminal(git, rec.old_head, rec.frozen.ids, rec.plan_gen > 1).length > 0) {
           throw new BeforeRefUpdateDenied('member_not_terminal');
         }
         if (taintHash !== rec.taint_runs_sha256) throw new BeforeRefUpdateDenied('taint_changed');

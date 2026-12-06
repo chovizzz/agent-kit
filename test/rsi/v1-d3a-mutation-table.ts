@@ -1257,6 +1257,43 @@ export const V1_D3A_MUTATIONS: readonly V1D3AMutation[] = [
     expectRed: ['谁 import assemble-purge(src/** 全量反查', 'purge_callers_inject_personal_port'],
     mustKill: ['谁 import assemble-purge(src/** 全量反查'],
   },
+  // ---- 第 13 轮:第 1 代里「历史从未出现」不是「已被前一代改写移除」的证明(验收 3 前必补) ----
+  {
+    id: 'record_never_seen_accepted',
+    clause:
+      '第 9 条①(第 13 轮收紧):第 1 代、F 的候选记录在 head 可达历史里从未出现 → history_unclassifiable(不放行)',
+    edits: [
+      swap(
+        PP,
+        "if (!afterRewrite) throw new PurgeHistoryError('history_unclassifiable', 'record_never_seen');",
+        "if (false) throw new PurgeHistoryError('history_unclassifiable', 'record_never_seen');",
+      ),
+    ],
+    tests: [RMR],
+    expectRed: [
+      'first_generation_record_never_in_history_stays',
+      '高 1:权威记录缺失不是「已到终态」的证明',
+    ],
+    mustKill: ['first_generation_record_never_in_history_stays'],
+  },
+  {
+    // CAS 前钩子里的同一复核是纵深防御(规划期之后 old_head 固定,R2 已按同一口径放行 / 拦下),不做单点变异
+    id: 'after_rewrite_flag_always_true',
+    clause: '第 9 条①(第 13 轮收紧):「已发生过改写」的前提取自 plan_gen > 1,不是恒真',
+    edits: [
+      swap(
+        PP,
+        'nonTerminal(git, head, rec.frozen.ids, rec.plan_gen > 1)',
+        'nonTerminal(git, head, rec.frozen.ids, true)',
+      ),
+    ],
+    tests: [RMR],
+    expectRed: [
+      'first_generation_record_never_in_history_stays',
+      '高 1:权威记录缺失不是「已到终态」的证明',
+    ],
+    mustKill: ['first_generation_record_never_in_history_stays'],
+  },
 ];
 
 /** 执行后由主代理回填(实装块不执行变异) */
