@@ -405,7 +405,7 @@ async function rewritten(
       return stay('diverged_after_rewrite'); // 不动用户引用,不自动接受基线
     }
     // R5 清掉 reflog 之前:只被 reflog 引用的后继提交若在冻结路径上写过新对象,其 OID 必须先并入 F(换代)再清理,否则判据 e 永远不会去问它
-    const extra = uncoveredFrozenPathOids(git, takeSnapshot(git).roots, rec.frozen);
+    const extra = uncoveredFrozenPathOids(git, takeSnapshot(git).roots, rec.frozen, tip);
     if (extra.length > 0) {
       return replan(rec, { ids: [], paths: [], oids: extra, shas: [] }, tip);
     }

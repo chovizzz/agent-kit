@@ -516,6 +516,35 @@ export const V1_D3A_MUTATIONS: readonly V1D3AMutation[] = [
     mustKill: ['reflog_only_successor_blob_enters_oids_before_cleanup'],
   },
   {
+    id: 'reflog_only_live_blob_replans',
+    clause: 'R5 前的补收不收 tip 树里仍活着的 OID(否则同一 tip 上原地空转换代)',
+    edits: [swap(PG, ' && !live.has(e.oid)', '')],
+    tests: [LIN],
+    expectRed: [
+      'reflog_only_copy_of_live_blob_does_not_replan',
+      'uncovered_scan_skips_gitlinks_lossy_paths_and_empty_frozen',
+      'E2 换代沿用旧冻结路径',
+    ],
+    mustKill: ['reflog_only_copy_of_live_blob_does_not_replan'],
+  },
+  {
+    id: 'reflog_only_scan_not_lenient',
+    clause:
+      'R5 前的补收是只读查询:无法无损表示的路径跳过,不抛 history_unclassifiable(重建层的无损校验保留)',
+    edits: [swap(PG, 'treeEntries(git, c.oid, true)', 'treeEntries(git, c.oid)')],
+    tests: [LIN],
+    expectRed: ['uncovered_scan_skips_gitlinks_lossy_paths_and_empty_frozen'],
+    mustKill: ['uncovered_scan_skips_gitlinks_lossy_paths_and_empty_frozen'],
+  },
+  {
+    id: 'reflog_only_scan_takes_gitlinks',
+    clause: 'R5 前的补收只取 blob(gitlink 的 OID 不是本仓库对象)',
+    edits: [swap(PG, "e.type === 'blob' && drop.has(e.path)", 'drop.has(e.path)')],
+    tests: [LIN],
+    expectRed: ['uncovered_scan_skips_gitlinks_lossy_paths_and_empty_frozen'],
+    mustKill: ['uncovered_scan_skips_gitlinks_lossy_paths_and_empty_frozen'],
+  },
+  {
     id: 'rev_list_display_name_trusted',
     clause:
       '共享别名只用 ls-tree -z 的精确路径;rev-list --objects 的有损显示名(换行处截断)不参与判定',

@@ -69,7 +69,12 @@ export interface TreeEntry {
 }
 
 /** `ls-tree -r -z --full-tree`(只列叶子;`-r` 不含目录条目) */
-export function treeEntries(git: ClosedGit, commit: string): TreeEntry[] {
+export function treeEntries(
+  git: ClosedGit,
+  commit: string,
+  /** 只读查询(不重建)可跳过无法无损表示的路径:它们不可能等于任何(合法 UTF-8 的)冻结路径 */
+  skipLossyPaths = false,
+): TreeEntry[] {
   const out = gitMust(git, 'ls-tree', ['ls-tree', '-r', '-z', '--full-tree', commit], {
     readOnly: true,
   });
@@ -83,8 +88,10 @@ export function treeEntries(git: ClosedGit, commit: string): TreeEntry[] {
     }
     const p = ent.slice(tab + 1);
     // 路径不是合法 UTF-8(出现替换字符)→ 无法无损重建(会被改名 / 与别的路径合并):fail-closed,不猜
-    if (p.includes('\uFFFD'))
+    if (p.includes('\uFFFD')) {
+      if (skipLossyPaths) continue;
       throw new PurgeHistoryError('history_unclassifiable', 'non_utf8_path');
+    }
     res.push({ mode, type, oid, path: p });
   }
   return res;
@@ -553,21 +560,27 @@ export const snapshotsEqual = (a: HistorySnapshot, b: HistorySnapshot): boolean 
   a.roots.every((r, i) => r === b.roots[i]);
 
 /**
- * 冻结路径在 `roots`(含 reflog 两侧)可达的**全部**提交里出现过的 blob / 条目 OID 中,不在 `frozen.oids` 里的那些(升序)。
+ * 冻结路径在 `roots`(含 reflog 两侧)可达的**全部**提交里出现过的 blob OID 中,不在 `frozen.oids` 里、且**不在 `tip` 的树里**的那些(升序)。
  * R5 清掉 reflog 之前调用:只被 reflog 引用的后继提交若在冻结路径上写过新对象,清理之后就没有任何东西能再把该路径与该 OID 关联起来,
- * 对象因 `.keep` pack 等原因留存时判据 e 也不会去问它。只读树,不解析记录(清理会清掉的垃圾不应因解析失败而卡住)。
+ * 对象因 `.keep` pack 等原因留存时判据 e 也不会去问它。只读树、只取 blob、不解析记录、跳过无法无损表示的路径(清理会清掉的垃圾不应因此卡住);
+ * 已在 `tip` 树里的 OID 是活的(由判据 c 与 `shared` 管,并入 F 只会让 E2 在同一 tip 上原地空转)。冻结路径为空 → 不扫描。
  */
 export function uncoveredFrozenPathOids(
   git: ClosedGit,
   roots: readonly string[],
   frozen: PurgeFrozenSet,
+  tip: string,
 ): string[] {
+  if (frozen.paths.length === 0) return [];
   const drop = new Set(frozen.paths);
   const have = new Set(frozen.oids);
+  const live = new Set(treeEntries(git, tip, true).map((e) => e.oid));
   const extra = new Set<string>();
   for (const c of listCommits(git, roots)) {
-    for (const e of treeEntries(git, c.oid)) {
-      if (drop.has(e.path) && !have.has(e.oid)) extra.add(e.oid);
+    for (const e of treeEntries(git, c.oid, true)) {
+      if (e.type === 'blob' && drop.has(e.path) && !have.has(e.oid) && !live.has(e.oid)) {
+        extra.add(e.oid);
+      }
     }
   }
   return uniqSorted(extra);

@@ -5,7 +5,12 @@
  */
 import { describe, expect, it } from 'vitest';
 import { openPersonalRepo } from '../../../src/rsi/personal/commit.js';
-import { checkCriteria, discover, takeSnapshot } from '../../../src/rsi/personal/purge-git.js';
+import {
+  checkCriteria,
+  discover,
+  takeSnapshot,
+  uncoveredFrozenPathOids,
+} from '../../../src/rsi/personal/purge-git.js';
 import type { ClosedGit } from '../../../src/rsi/personal/repo-check.js';
 import { rec } from '../personal/transition-fixture.js';
 import {
@@ -19,6 +24,7 @@ import {
 } from '../personal/repo-helpers.js';
 import {
   BAD_RUN,
+  K,
   SHA_X,
   X,
   commitFiles,
@@ -96,6 +102,48 @@ describe('E2 换代沿用旧冻结路径', () => {
     const fin = await drive(port, next.next);
     expect(fin.rec?.state).toBe('cleaned');
     expect(objectExists(w, newOid)).toBe(false);
+  });
+
+  it('reflog_only_copy_of_live_blob_does_not_replan:reflog-only 提交把 tip 里仍活着的 blob(保留候选的记录)写到冻结路径 → 不并入 F、不原地换代,照常走到 verified', async () => {
+    const w = await makeWorld('lin-live-');
+    await seedHistory(w);
+    const port = realPort(w);
+    const rw = await drive(port, null, [BAD_RUN], 'rewritten');
+    const target = (rw.rec as { target_tip: string }).target_tip;
+    const keptRecord = git(w, ['show', `${target}:lifecycle/${K}.json`]);
+    await commitFiles(w, [{ path: `rules/${X}.md`, content: `${keptRecord}\n` }]);
+    git(w, ['reset', '--hard', target]);
+    const next = await step(port, rw.rec);
+    expect(next).toMatchObject({ kind: 'edge', next: { state: 'verified' } });
+  });
+
+  it('uncovered_scan_skips_gitlinks_lossy_paths_and_empty_frozen:只取 blob、跳过无法无损表示的路径、已在 tip 的 OID 不算、冻结路径为空时不跑任何 git', () => {
+    const o = (c: string): string => c.repeat(40);
+    const tip = o('9');
+    const other = o('8');
+    const calls: string[] = [];
+    const fake = {
+      run: (args: readonly string[]) => {
+        calls.push(args[0] as string);
+        if (args[0] === 'rev-list') return { status: 0, stdout: `${other}\n`, stderr: '' };
+        const rows =
+          args[args.length - 1] === tip
+            ? [`100644 blob ${o('2')}\trules/a.md`]
+            : [
+                `100644 blob ${o('1')}\trules/a.md`,
+                `100644 blob ${o('2')}\trules/a.md`,
+                `160000 commit ${o('3')}\trules/a.md`,
+                `100644 blob ${o('4')}\tru\uFFFDle.md`,
+                `100644 blob ${o('5')}\trules/other.md`,
+              ];
+        return { status: 0, stdout: `${rows.join('\0')}\0`, stderr: '' };
+      },
+    } as unknown as ClosedGit;
+    const frozen = { ids: [], paths: ['rules/a.md'], oids: [], shas: [] };
+    expect(uncoveredFrozenPathOids(fake, [other], frozen, tip)).toEqual([o('1')]);
+    calls.length = 0;
+    expect(uncoveredFrozenPathOids(fake, [other], { ...frozen, paths: [] }, tip)).toEqual([]);
+    expect(calls).toEqual([]);
   });
 
   it('discover_keeps_prior_paths:keep.paths 里的路径即使当前历史没有任何记录引用它,也收集其全部 blob OID', async () => {
