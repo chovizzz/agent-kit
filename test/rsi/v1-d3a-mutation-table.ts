@@ -513,7 +513,8 @@ export const V1_D3A_MUTATIONS: readonly V1D3AMutation[] = [
       'discover_keeps_prior_paths',
       'E2 换代沿用旧冻结路径',
     ],
-    mustKill: ['e2_successor_blob_on_frozen_path_enters_oids', 'discover_keeps_prior_paths'],
+    // r13:R5 前补扫(第 9 条②)会独立把后继 blob 收进 F,e2_successor_… 对本变异不再必红;仍列 expectRed
+    mustKill: ['discover_keeps_prior_paths'],
   },
   {
     id: 'r5_reflog_only_oids_unchecked',
@@ -1156,6 +1157,7 @@ export const V1_D3A_MUTATIONS: readonly V1D3AMutation[] = [
     expectRed: [
       'criteria_b_sees_empty_tree_on_frozen_path',
       '判据 c 对 commit OID / 判据 b 对目录条目',
+      'lifecycle_subtree_entry_unclassifiable', // 同一不变量:扫描看不到树条目
     ],
     mustKill: ['criteria_b_sees_empty_tree_on_frozen_path'],
   },
