@@ -1299,11 +1299,87 @@ export const V1_D3A_RESULTS: readonly V1D3AResult[] = [
     restored: true,
   },
   {
+    id: 'extra_ref_before_cleanup_ignored',
+    failed: 2,
+    skipped: 0,
+    killedBy: [
+      'CAS 与清理前的再核 extra_ref_after_cas_blocks_cleanup:CAS 之后出现别的分支 → 先 extra_refs,不清它的 reflog(破坏性清理之前再核 R0)',
+      'R5 每一轮用现读的 tip 授权(验收 1 高 1) rewritten_retry_round_redoes_r0:快照变化重试的第 2 轮重新做 R0 —— 期间出现别的分支 → extra_refs,新分支的 reflog 与悬空对象原样',
+    ],
+    restored: true,
+  },
+  {
     id: 'physical_gate_dropped',
     failed: 1,
     skipped: 0,
     killedBy: [
       'CAS 与清理前的再核 verified_gate_rechecks_physical_objects:verified 之后只把旧 blob 写回成悬空对象(引用 / reflog 摘要都不变)→ 不得 cleaned,回 rewritten,再清后才完成',
+    ],
+    restored: true,
+  },
+  {
+    id: 'alias_names_dropped',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      '判据 a–d shared_blob_listed_not_failed:F 的 blob 经非 F、非 lifecycle 路径仍可达 → 逐条列出,不算失败;经 F 路径可达 → object',
+    ],
+    restored: true,
+  },
+  {
+    id: 'discover_prior_paths_dropped',
+    failed: 2,
+    skipped: 0,
+    killedBy: [
+      'E2 换代沿用旧冻结路径 e2_successor_blob_on_frozen_path_enters_oids:记录已被改写掉后,后继提交写到它独有 target_path 上的新 blob,OID 进新一代 F;再次改写后物理清除',
+      'E2 换代沿用旧冻结路径 discover_keeps_prior_paths:keep.paths 里的路径即使当前历史没有任何记录引用它,也收集其全部 blob OID',
+    ],
+    restored: true,
+  },
+  {
+    id: 'r5_reflog_only_oids_unchecked',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      'E2 换代沿用旧冻结路径 reflog_only_successor_blob_enters_oids_before_cleanup:后继提交只被 reflog 引用(分支已回到 target_tip)时,其冻结路径上的新 blob 也在 R5 清掉 reflog 之前并入 F(换代),不直接进 verified',
+    ],
+    restored: true,
+  },
+  {
+    id: 'reflog_only_live_blob_replans',
+    failed: 2,
+    skipped: 0,
+    killedBy: [
+      'E2 换代沿用旧冻结路径 reflog_only_copy_of_live_blob_does_not_replan:reflog-only 提交把 tip 里仍活着的 blob(保留候选的记录)写到冻结路径 → 不并入 F、不原地换代,照常走到 verified',
+      'E2 换代沿用旧冻结路径 uncovered_scan_skips_gitlinks_lossy_paths_and_empty_frozen:只取 blob、跳过无法无损表示的路径、已在 tip 的 OID 不算、冻结路径为空时不跑任何 git',
+    ],
+    restored: true,
+  },
+  {
+    id: 'reflog_only_scan_not_lenient',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      'E2 换代沿用旧冻结路径 uncovered_scan_skips_gitlinks_lossy_paths_and_empty_frozen:只取 blob、跳过无法无损表示的路径、已在 tip 的 OID 不算、冻结路径为空时不跑任何 git',
+    ],
+    restored: true,
+  },
+  {
+    id: 'reflog_only_scan_takes_gitlinks',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      'E2 换代沿用旧冻结路径 uncovered_scan_skips_gitlinks_lossy_paths_and_empty_frozen:只取 blob、跳过无法无损表示的路径、已在 tip 的 OID 不算、冻结路径为空时不跑任何 git',
+    ],
+    restored: true,
+  },
+  {
+    id: 'rev_list_display_name_trusted',
+    failed: 2,
+    skipped: 0,
+    killedBy: [
+      '共享别名不解析有损显示名 shared_alias_with_newline_path_not_reintroduced:保留路径名含换行(截断后恰是 F 路径)→ 不误判 reintroduced,shared 列出精确路径',
+      '共享别名不解析有损显示名 shared_alias_with_leading_newline_path:保留路径以换行开头(显示名为空)→ 同样不误判',
     ],
     restored: true,
   },
@@ -1407,10 +1483,239 @@ export const V1_D3A_RESULTS: readonly V1D3AResult[] = [
     restored: true,
   },
   {
+    id: 'gc_personal_walk_removed',
+    failed: 3,
+    skipped: 0,
+    killedBy: [
+      'gc 引用语料含私有仓库记录 gc_keeps_run_referenced_by_personal_lifecycle:私有记录的 source_proposal.run_id 引用的 run 保留(reason=referenced),未引用的照删',
+      'gc 引用语料含私有仓库记录 gc_personal_corpus_unreadable_deletes_nothing:lifecycle 是符号链接 / 含非常规条目 / 不是目录 → 退出 3 GC_REFERENCE_SCAN_FAILED,一个都不删',
+      'gc 引用语料含私有仓库记录 损坏的(非 JSON)私有记录文本里出现 run_id 仍算引用(超集,宁可少删)',
+    ],
+    restored: true,
+  },
+  {
     id: 'gc_home_unchecked',
     failed: 1,
     skipped: 0,
     killedBy: ['gc 引用语料含私有仓库记录 HOME 不是绝对路径 → fail-closed(不静默当作没有私有仓库)'],
+    restored: true,
+  },
+  {
+    id: 'r5_retry_skips_r0',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      'R5 每一轮用现读的 tip 授权(验收 1 高 1) rewritten_retry_round_redoes_r0:快照变化重试的第 2 轮重新做 R0 —— 期间出现别的分支 → extra_refs,新分支的 reflog 与悬空对象原样',
+    ],
+    restored: true,
+  },
+  {
+    id: 'diverged_after_rewrite_inner_accepted',
+    failed: 2,
+    skipped: 0,
+    killedBy: [
+      'R5 每一轮用现读的 tip 授权(验收 1 高 1) rewritten_moved_ref_after_entry_no_cleanup:入口 ready 之后 rsi 被移到另一条线性历史 → 下一轮 diverged_after_rewrite;不再清理(悬空对象与新增 reflog 原样)',
+      'R5 每一轮用现读的 tip 授权(验收 1 高 1) rewritten_entry_ready_but_not_descendant:入口 ready(head.json 同步、工作树干净)而 HEAD 不是 target_tip 的后代 → diverged_after_rewrite;refs / reflog / 悬空对象原样',
+    ],
+    restored: true,
+  },
+  {
+    id: 'e2_old_head_stale',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      'R5 每一轮用现读的 tip 授权(验收 1 高 1) rewritten_e2_old_head_is_fresh_tip:第 1 轮之后 rsi 前进到重新引入 F 的后代提交 → E2 回 frozen,old_head 是这份现读 tip(不是入口时的 HEAD)',
+    ],
+    restored: true,
+  },
+  {
+    id: 'r5_lock_assert_dropped',
+    failed: 2,
+    skipped: 0,
+    killedBy: [
+      'R5 写点丢锁(重试轮) r5_lock_lost_rsi:第 1 轮之后丢 rsi 锁、快照变化进入第 2 轮 → 第 2 轮清理之前 lock_lost 上抛,不再 expire / prune',
+      'R5 写点丢锁(重试轮) r5_lock_lost_personal:第 1 轮之后丢 personal 锁、快照变化进入第 2 轮 → 第 2 轮清理之前 lock_lost 上抛,不再 expire / prune',
+    ],
+    restored: true,
+  },
+  {
+    id: 'r5_personal_assert_dropped',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      'R5 写点丢锁(重试轮) r5_lock_lost_personal:第 1 轮之后丢 personal 锁、快照变化进入第 2 轮 → 第 2 轮清理之前 lock_lost 上抛,不再 expire / prune',
+    ],
+    restored: true,
+  },
+  {
+    id: 'r5_rsi_assert_dropped',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      'R5 写点丢锁(重试轮) r5_lock_lost_rsi:第 1 轮之后丢 rsi 锁、快照变化进入第 2 轮 → 第 2 轮清理之前 lock_lost 上抛,不再 expire / prune',
+    ],
+    restored: true,
+  },
+  {
+    id: 'lock_lost_swallowed',
+    failed: 5,
+    skipped: 0,
+    killedBy: [
+      'CAS 写点丢锁 cas_lock_lost_rsi:CAS 前钩子执行期间丢 rsi 锁 → lock_lost 原样上抛(不是 stay),引用不动',
+      'CAS 写点丢锁 cas_lock_lost_personal:CAS 前钩子执行期间丢 personal 锁 → lock_lost 原样上抛(不是 stay),引用不动',
+      'R5 写点丢锁(重试轮) r5_lock_lost_rsi:第 1 轮之后丢 rsi 锁、快照变化进入第 2 轮 → 第 2 轮清理之前 lock_lost 上抛,不再 expire / prune',
+      'R5 写点丢锁(重试轮) r5_lock_lost_personal:第 1 轮之后丢 personal 锁、快照变化进入第 2 轮 → 第 2 轮清理之前 lock_lost 上抛,不再 expire / prune',
+      'R7 写点丢锁 finalize_lock_lost_propagates:finalize 内丢锁 → 原样上抛(不是 stay),不进 cleaned,历史不动',
+    ],
+    restored: true,
+  },
+  {
+    id: 'cas_post_hook_lock_unchecked',
+    failed: 2,
+    skipped: 0,
+    killedBy: [
+      'CAS 写点丢锁 cas_lock_lost_rsi:CAS 前钩子执行期间丢 rsi 锁 → lock_lost 原样上抛(不是 stay),引用不动',
+      'CAS 写点丢锁 cas_lock_lost_personal:CAS 前钩子执行期间丢 personal 锁 → lock_lost 原样上抛(不是 stay),引用不动',
+    ],
+    restored: true,
+  },
+  {
+    id: 'finalize_personal_lock_not_passed',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      'R7 写点丢锁 finalize_receives_both_real_handles:端口把两把真句柄交给 finalize(personal 句柄的 assertHeld 受同一把锁约束)',
+    ],
+    restored: true,
+  },
+  {
+    id: 'finalize_candidate_delete_unasserted',
+    failed: 4,
+    skipped: 0,
+    killedBy: [
+      '生产 finalize 每个删除写点之前复核两把锁 finalize_lost_before_first_copy:一开始就丢 → lock_lost 上抛,副本与 journal 一个都没删',
+      '生产 finalize 每个删除写点之前复核两把锁 finalize_lost_between_copies:第一个副本删完后丢锁 → 第二个副本不删',
+      '生产 finalize 每个删除写点之前复核两把锁 finalize_lost_before_txn_remove:副本删完后、删已完成 journal 之前丢锁(list / read 有异步间隙)→ journal 不删',
+      '生产 finalize 每个删除写点之前复核两把锁 finalize_personal_lock_alone_is_enough:只丢 personal 锁(rsi 锁一直有效)同样拦住删除',
+    ],
+    restored: true,
+  },
+  {
+    id: 'finalize_txn_delete_unasserted',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      '生产 finalize 每个删除写点之前复核两把锁 finalize_lost_before_txn_remove:副本删完后、删已完成 journal 之前丢锁(list / read 有异步间隙)→ journal 不删',
+    ],
+    restored: true,
+  },
+  {
+    id: 'finalize_candidate_shape_unchecked',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      '生产 finalize 的单文件删除边界 finalize_refuses_non_regular_candidate_path:候选路径上是目录(含内容)/ 符号链接 → fail-closed 抛错,不递归删除,目录内容与链接目标原样',
+    ],
+    restored: true,
+  },
+  {
+    id: 'finalize_candidates_dir_unchecked',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      '生产 finalize 的单文件删除边界 finalize_refuses_symlinked_candidates_dir:candidates/ 本身是指向别处的符号链接 → fail-closed 抛错,链接目标里同名文件原样',
+    ],
+    restored: true,
+  },
+  {
+    id: 'finalize_personal_unchecked',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      '生产 finalize 每个删除写点之前复核两把锁 finalize_personal_lock_alone_is_enough:只丢 personal 锁(rsi 锁一直有效)同样拦住删除',
+    ],
+    restored: true,
+  },
+  {
+    id: 'finalize_deletes_non_f_txns',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      '生产 finalize 的删除边界 finalize_deletes_only_f_copies_and_completed_txns:只删 F 的副本与 F 的已完成回滚 journal;保留非 F 副本、非 F 的 journal、F 的未完成 journal、凭据与 rsi 目录其它文件;有未完成 → pending',
+    ],
+    restored: true,
+  },
+  {
+    id: 'finalize_deletes_incomplete_txns',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      '生产 finalize 的删除边界 finalize_deletes_only_f_copies_and_completed_txns:只删 F 的副本与 F 的已完成回滚 journal;保留非 F 副本、非 F 的 journal、F 的未完成 journal、凭据与 rsi 目录其它文件;有未完成 → pending',
+    ],
+    restored: true,
+  },
+  {
+    id: 'cleanup_update_ref_derefs',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      'R5 删伪引用不解引用(验收 1 高 2) cleanup_symref_orig_head_keeps_branch:ORIG_HEAD 是指向 refs/heads/rsi 的符号引用 → 清理后 ORIG_HEAD 没了,rsi 分支与 tip 仍在,完成到 cleaned',
+    ],
+    restored: true,
+  },
+  {
+    id: 'snapshot_roots_new_side_only',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      'R6 快照的根集合含 reflog 旧侧 snapshot_roots_include_reflog_old_side:含 F 路径的提交 Z 只在某条 reflog 的旧侧 → roots 含 Z,判据报 reintroduced(path),roots 摘要随之变化',
+    ],
+    restored: true,
+  },
+  {
+    id: 'gc_ancestor_symlink_ignored',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      'gc 私有语料路径的祖先(验收 1 中) gc_personal_ancestor_not_real_dir_deletes_nothing:任一级祖先是悬空符号链接 / 指向真实目录的符号链接 / 普通文件 → 退出 3 GC_REFERENCE_SCAN_FAILED,一个都不删',
+    ],
+    restored: true,
+  },
+  {
+    id: 'gc_ancestor_enoent_as_failure',
+    failed: 2,
+    skipped: 0,
+    killedBy: [
+      'gc 私有语料路径的祖先(验收 1 中) gc_personal_ancestor_enoent_is_no_corpus:祖先明确不存在(ENOENT)= 没有私有仓库 → 两个过期 run 都是候选(对照)',
+      'gc 引用语料含私有仓库记录 对照:无私有仓库(ENOENT)→ 两个过期 run 都是候选',
+    ],
+    restored: true,
+  },
+  {
+    id: 'phase_skip_allowed',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      '外层阶段推进:transition writer 拒绝向前跳级 phase_forward_skip_rejected:只能逐级前进;唯一例外是无 personal 键的 journal 从 tainted 直达 signals_rewritten',
+    ],
+    restored: true,
+  },
+  {
+    id: 'engine_set_phase_unchecked',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      '外层阶段推进:transition writer 拒绝向前跳级 engine_set_phase_is_checked_writer:引擎推进外层阶段前盘上 journal 被换掉 → PurgeTransitionError(stale_prev),不覆盖别人的内容,阶段不前进',
+    ],
+    restored: true,
+  },
+  {
+    id: 'rewrite_writer_alias_import',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      '④ 权威写出口反查:调用者 ⊆ 登记汇点 ∪ 精确白名单(不看钩子、不看拼写) D3a:改写写者 commitPersonalRewrite——src/rsi/** 里只有 purge-port.ts:planned 调用;不得别名 / 当值传递;类型上只收 kind=purge_rewrite 且必带 beforeRefUpdate;调用点的 beforeRefUpdate 是内联复核钩子',
+    ],
     restored: true,
   },
 ];
