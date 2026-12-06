@@ -99,6 +99,36 @@ export const V1_FIX4_MUTATIONS: readonly V1Fix4Mutation[] = [
     mustKill: ['W0-39 旧值记录且当前 dev 未变'],
   },
   {
+    id: 'owner_denied_writes_head',
+    clause: 'W0-39 第 3 条:判 ④ 时不写 `head.json`(返回值仍是 ④,但偷写了新值 = 换主)',
+    edits: [
+      {
+        file: CM,
+        anchor:
+          "      return { kind: 'deferred', reason: 'personal_owner_changed', why: 'owner_repo_fp' };",
+        replacement:
+          "      await writeHead(deps.h, PersonalHeadSchema.parse({ schema_version: 1, head: hd.value.head, owner_repo_fp: deps.ownerRepoFp }));\n      return { kind: 'deferred', reason: 'personal_owner_changed', why: 'owner_repo_fp' };",
+      },
+    ],
+    tests: [T_OWNER],
+    expectRed: ['W0-39 真换目录仍判 ④', 'W0-39 旧值记录 + 记录之后 dev 已变'],
+    mustKill: ['W0-39 真换目录仍判 ④'],
+  },
+  {
+    id: 'rebase_baseline_keeps_legacy',
+    clause: 'W0-39 第 2 条:`rebase-baseline`(baseline)改写不再把旧值原样带过去',
+    edits: [
+      {
+        file: CM,
+        anchor: '        ? deps.ownerRepoFp\n        : hd.value.owner_repo_fp,',
+        replacement: '        ? hd.value.owner_repo_fp\n        : hd.value.owner_repo_fp,',
+      },
+    ],
+    tests: [T_OWNER],
+    expectRed: ['W0-39 rebase-baseline(baseline)改写'],
+    mustKill: ['W0-39 rebase-baseline(baseline)改写'],
+  },
+  {
     id: 'session_fp_has_dev',
     clause: 'W0-39 第 4 条:`session_policy_fp` 不含 `dev`',
     edits: [

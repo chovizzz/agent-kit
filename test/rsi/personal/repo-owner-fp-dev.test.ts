@@ -4,7 +4,7 @@
  */
 import { realpath, stat } from '../../../src/io/read-fs.js';
 import { describe, expect, it } from 'vitest';
-import { openPersonalRepo } from '../../../src/rsi/personal/commit.js';
+import { openPersonalRepo, rewritePersonalHead } from '../../../src/rsi/personal/commit.js';
 import {
   legacyOwnerRepoFpOf,
   ownerRepoFingerprints,
@@ -88,9 +88,11 @@ describe('W0-39 owner_repo_fp 不含 dev', () => {
     const id = await identityOf(w);
     await recordLegacy(w, legacyOwnerRepoFpOf(id.real, id.dev + 7, id.ino));
     const before = await snapshot(w);
+    const headBefore = await readHead(w.h);
     const o = await open(w, { ownerRepoFpLegacy: legacyOwnerRepoFpOf(id.real, id.dev, id.ino) });
     expect(o).toMatchObject({ kind: 'deferred', reason: 'personal_owner_changed' });
     expect(await snapshot(w)).toEqual(before);
+    expect(await readHead(w.h)).toEqual(headBefore); // ④ 零写入:head.json 也不动
   });
 
   it('W0-39 真换目录仍判 ④:旧值记录 ino 不同 / realpath 不同 / dev 与 ino 同变 / 新值记录 ino 或 realpath 不同', async () => {
@@ -108,11 +110,13 @@ describe('W0-39 owner_repo_fp 不含 dev', () => {
     for (const fp of recorded) {
       await recordLegacy(w, fp);
       const before = await snapshot(w);
+      const headBefore = await readHead(w.h);
       expect(await open(w, { ownerRepoFpLegacy: legacyNow }), fp).toMatchObject({
         kind: 'deferred',
         reason: 'personal_owner_changed',
       });
       expect(await snapshot(w)).toEqual(before);
+      expect(await readHead(w.h), fp).toEqual(headBefore); // ④ 零写入:head.json 也不动
     }
   });
 
@@ -122,5 +126,33 @@ describe('W0-39 owner_repo_fp 不含 dev', () => {
     const id = await identityOf(w);
     await recordLegacy(w, legacyOwnerRepoFpOf(id.real, id.dev, id.ino));
     expect(await open(w)).toMatchObject({ kind: 'deferred', reason: 'personal_owner_changed' });
+  });
+
+  it('W0-39 rebase-baseline(baseline)改写:旧值且当前 dev 未变的记录顺手升级成新值;已对不上的旧值 / 别的属主不被换主', async () => {
+    const w = await makeWorld('fp39-rebase-');
+    await setupRepo(w);
+    const id = await identityOf(w);
+    const legacyNow = legacyOwnerRepoFpOf(id.real, id.dev, id.ino);
+    git(w, ['commit', '-q', '--allow-empty', '-m', 'human']);
+    const human = git(w, ['rev-parse', 'HEAD']);
+    const rewrite = (): Promise<void> =>
+      withLock(w, (locks) =>
+        rewritePersonalHead(
+          repoDeps(w, { ownerRepoFpLegacy: legacyNow }),
+          locks,
+          'baseline',
+          human,
+        ),
+      );
+    await recordLegacy(w, legacyNow);
+    await rewrite();
+    expect(await readHead(w.h)).toMatchObject({
+      kind: 'ok',
+      value: { head: human, owner_repo_fp: w.ownerFp },
+    });
+    const stale = legacyOwnerRepoFpOf(id.real, id.dev + 7, id.ino); // 记录时的 dev 已不是现在的
+    await recordLegacy(w, stale);
+    await rewrite();
+    expect(await readHead(w.h)).toMatchObject({ kind: 'ok', value: { owner_repo_fp: stale } });
   });
 });

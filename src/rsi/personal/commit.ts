@@ -867,7 +867,12 @@ export async function rewritePersonalHead(
   const next = PersonalHeadSchema.parse({
     schema_version: 1,
     head: kind === 'baseline' ? expectHead : hd.value.head,
-    owner_repo_fp: kind === 'owner' ? deps.ownerRepoFp : hd.value.owner_repo_fp,
+    // W0-39:`baseline` 不换主;但记录是旧算法值且(当前 dev 下)与现在的 realpath、dev、ino 全等时,顺手换成新值(写入一律用新值)
+    owner_repo_fp:
+      kind === 'owner' ||
+      (deps.ownerRepoFpLegacy !== undefined && hd.value.owner_repo_fp === deps.ownerRepoFpLegacy)
+        ? deps.ownerRepoFp
+        : hd.value.owner_repo_fp,
   });
   await assertLockHandles(locks); // 读后锁复核:读 head.json 期间丢锁 → lock_lost,零写入
   // 最后一次复核:同步 revParse,紧贴写入,二者之间没有 await 让出

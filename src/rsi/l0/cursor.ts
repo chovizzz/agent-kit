@@ -6,7 +6,7 @@
  *   已完成 ──指纹变化 / 距 last_completed_at ≥ 7 天 / 时钟往回走──▶ epoch+1, done=false
  *   进行中 ──本次提交后满足 done 条件──▶ done=true, last_completed_at=now
  *
- * 「未改动」= size、mtime_ms、dev、ino 全等且条目 epoch 等于当前 epoch。写了条目的文件(含 read_error)都盖当前 epoch。
+ * 「未改动」= size、mtime_ms、ino、agent 全等且条目 epoch 等于当前 epoch(W0-39:`dev` 仍落盘、不参与比较;路径由条目键 session_ref 绑定)。写了条目的文件(含 read_error)都盖当前 epoch。
  * done 条件:列举完整,且本次列举到的每个文件条目都是当前 epoch。剪除只在列举完整时做,只删 root 为 ok 的 agent 的、本次没列举到的条目。
  * 条目超过 `RSI_CURSOR_MAX_FILES` 时淘汰:epoch 升序 → mtime_ms 升序 → session_ref 字节序(D8)。
  */
