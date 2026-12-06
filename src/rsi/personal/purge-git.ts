@@ -231,12 +231,13 @@ export function discover(
   git: ClosedGit,
   roots: readonly string[],
   taintRuns: readonly string[],
-  keep: Pick<PurgeFrozenSet, 'ids'> = { ids: [] },
+  keep: Pick<PurgeFrozenSet, 'ids' | 'paths'> = { ids: [], paths: [] },
 ): Discovery {
   const s = scan(git, roots);
   const ids = membersOf(s, new Set(taintRuns));
   for (const id of keep.ids) ids.add(id);
-  const paths = new Set<string>();
+  // 旧一代冻结路径一并沿用:记录本身已被改写掉后,只靠记录版本重建不出它的 target_paths,后继提交写到这些路径上的新 blob 也必须进 oids(判据 e)
+  const paths = new Set<string>(keep.paths);
   const shas = new Set<string>();
   for (const v of s.versions) {
     if (!ids.has(v.id)) continue;
@@ -588,7 +589,8 @@ export function checkCriteria(
     readOnly: true,
   });
   const frozenOids = new Set(f.oids);
-  // `rev-list --objects` 按 oid 去重,只给出一个路径名;例外判定用扫描树时收集的**全部**路径别名,不依赖遍历顺序
+  // `rev-list --objects` 按 oid 去重,只给出一个路径名,且显示名有损(在第一个换行处截断);这里只取它的 oid(可达性),
+  // 路径别名一律用扫描树(`ls-tree -z`)时收集的**精确**路径,不依赖遍历顺序,也不解析显示名
   const aliases = new Map<string, Set<string>>();
   for (const [p, oids] of s.pathOids) {
     for (const o of oids) {
@@ -603,10 +605,11 @@ export function checkCriteria(
     const sp = line.indexOf(' ');
     const oid = sp < 0 ? line : line.slice(0, sp);
     if (!frozenOids.has(oid)) continue;
-    const names = new Set(aliases.get(oid) ?? []);
-    names.add(sp < 0 ? '' : line.slice(sp + 1));
+    const names = aliases.get(oid);
+    // 可达却没有任何精确路径别名(不应发生)→ 不猜,按再现处理
+    if (names === undefined) return { kind: 'reintroduced', why: 'object' };
     for (const p of names) {
-      if (p === '' || drop.has(p) || p === 'lifecycle' || p.startsWith('lifecycle/')) {
+      if (drop.has(p) || p === 'lifecycle' || p.startsWith('lifecycle/')) {
         return { kind: 'reintroduced', why: 'object' };
       }
     }

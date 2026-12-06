@@ -11,6 +11,7 @@
  *  ④CAS 前钩子里的 `new_member` / `member_not_terminal` / `taint_changed` 复核:钩子对 `old_head` 的历史重新发现,old_head 固定,所以这些分支只在规划期之后 old_head 之内出现新内容时触发——
  *    实际由 T1/T2 的 reduced 步重新发现(用例 manual_commit_before_cas)覆盖,钩子是纵深防御,未做单点变异;
  *  ⑤`assemble-purge.ts` 的 `finalize`(删候选工作副本 / 已完成的回滚 journal):生产装配的删除边界与写点丢锁由 `finalize-assembly.test.ts` 钉住(变异 finalize_*),注入点由 `inject.test.ts` 钉住;
+ *  ⑥-b `checkCriteria` 里「可达却没有精确路径别名 → reintroduced」的 fail-closed 分支:别名取自同一批提交的树,与 rev-list 可达集一致,没有可造的用例,不做单点变异;
  *  ⑥验收 1 的补充不变量见表尾(R5 每轮现读 tip / 锁、`update-ref -d --no-deref`、快照含 reflog 旧侧、gc 祖先逐级、外层阶段受检推进、`commitPersonalRewrite` 别名导入);未做单点变异的:
  *    · `writePurgeTransition` 的 `assertHeld` 与 `writePurgeJournal` 内的 `assertLockBelongs` 互为冗余,journal 持久化写点丢锁用 `engine-phase-writer.test.ts` 的遍历用例钉住行为,不做单点变异;
  *    · R5 清理后的「授权绑定快照」复核(`s1.tip !== tip || checkRewritable(git) !== tip`、E2 前的快照再取)只存在于同步段内,没有可确定性复现的注入缝(只有外部并发 git 能打进去),不做单点变异;
@@ -67,6 +68,7 @@ const RGC = 'rsi/purge-personal/rewrite-git-cas.test.ts'; // CAS 与清理前的
 const RGP = 'rsi/purge-personal/rewrite-git-physical.test.ts'; // 出口 / 入口物理对象复核
 const RC = 'rsi/purge-personal/rewrite-commit.test.ts';
 const CG = 'rsi/purge-personal/criteria-git.test.ts';
+const LIN = 'rsi/purge-personal/criteria-lineage.test.ts'; // E2 换代沿用冻结路径 / 共享别名不解析显示名
 const GP = 'reflect/gc-personal.test.ts';
 const GA = 'reflect/gc-personal-ancestors.test.ts';
 const FT = 'rsi/purge-personal/rewrite-git-fresh-tip.test.ts'; // R5 每轮现读 tip / 伪引用不解引用
@@ -486,16 +488,46 @@ export const V1_D3A_MUTATIONS: readonly V1D3AMutation[] = [
   {
     id: 'alias_names_dropped',
     clause: '判据 c 例外用全部路径别名判定(同一 oid 的每个路径都逐条列出,不依赖 rev-list 选的名字)',
-    edits: [
-      swap(
-        PG,
-        'const names = new Set(aliases.get(oid) ?? []);',
-        'const names = new Set<string>();',
-      ),
-    ],
+    edits: [swap(PG, 'const names = aliases.get(oid);', 'const names = new Set<string>();')],
     tests: [CG],
     expectRed: ['shared_blob_listed_not_failed', D_CRIT],
     mustKill: ['shared_blob_listed_not_failed'],
+  },
+  {
+    id: 'discover_prior_paths_dropped',
+    clause: 'E2 换代沿用旧一代冻结路径:后继提交写在冻结路径上的新 blob 进 F.oids(判据 e)',
+    edits: [
+      swap(PG, 'const paths = new Set<string>(keep.paths);', 'const paths = new Set<string>();'),
+    ],
+    tests: [LIN],
+    expectRed: [
+      'e2_successor_blob_on_frozen_path_enters_oids',
+      'discover_keeps_prior_paths',
+      'E2 换代沿用旧冻结路径',
+    ],
+    mustKill: ['e2_successor_blob_on_frozen_path_enters_oids', 'discover_keeps_prior_paths'],
+  },
+  {
+    id: 'rev_list_display_name_trusted',
+    clause:
+      '共享别名只用 ls-tree -z 的精确路径;rev-list --objects 的有损显示名(换行处截断)不参与判定',
+    edits: [
+      swap(
+        PG,
+        'const names = aliases.get(oid);',
+        "const names = new Set(aliases.get(oid) ?? []);\n    names.add(sp < 0 ? '' : line.slice(sp + 1));",
+      ),
+    ],
+    tests: [LIN],
+    expectRed: [
+      'shared_alias_with_newline_path_not_reintroduced',
+      'shared_alias_with_leading_newline_path',
+      '共享别名不解析有损显示名',
+    ],
+    mustKill: [
+      'shared_alias_with_newline_path_not_reintroduced',
+      'shared_alias_with_leading_newline_path',
+    ],
   },
   {
     id: 'done_unsettled_schema_dropped',
@@ -1235,15 +1267,6 @@ export const V1_D3A_RESULTS: readonly V1D3AResult[] = [
     skipped: 0,
     killedBy: [
       'CAS 与清理前的再核 verified_gate_rechecks_physical_objects:verified 之后只把旧 blob 写回成悬空对象(引用 / reflog 摘要都不变)→ 不得 cleaned,回 rewritten,再清后才完成',
-    ],
-    restored: true,
-  },
-  {
-    id: 'alias_names_dropped',
-    failed: 1,
-    skipped: 0,
-    killedBy: [
-      '判据 a–d shared_blob_listed_not_failed:F 的 blob 经非 F、非 lifecycle 路径仍可达 → 逐条列出,不算失败;经 F 路径可达 → object',
     ],
     restored: true,
   },
