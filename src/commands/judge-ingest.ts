@@ -23,7 +23,7 @@ import { RunIdSchema } from '../contracts/common.js';
 import { KIT_VERSION } from '../contracts/meta.js';
 import type { Redactor } from '../contracts/redact.js';
 import { canonicalJson } from '../io/canonical-json.js';
-import { getRealHome } from '../io/paths.js';
+import { getAccountHome } from '../io/paths.js';
 import { REAL_TTY_PORT, type TtyHandle, type TtyPort } from '../io/tty.js';
 import { readClaudeSessionModels, discoverClaudeSessionByRun } from '../host/claude-session.js';
 import type { HostModelReader, HostSessionDiscoverer } from '../host/types.js';
@@ -534,7 +534,6 @@ export function createJudgeIngestCommand(deps: JudgeIngestCommandDeps = {}): Com
 
     if (mode === 'record_host') {
       try {
-        const home = getRealHome(ctx.env);
         const outcome = await runHostRecord(
           {
             io: ctx.io,
@@ -543,10 +542,12 @@ export function createJudgeIngestCommand(deps: JudgeIngestCommandDeps = {}): Com
             kitVersion: deps.kitVersion ?? KIT_VERSION,
             read:
               deps.hostRead ??
-              ((sessionId, window) => readClaudeSessionModels({ home, sessionId, window })),
+              ((sessionId, window) =>
+                readClaudeSessionModels({ home: getAccountHome(), sessionId, window })),
             discover:
               deps.hostDiscover ??
-              ((run, window) => discoverClaudeSessionByRun({ home, runId: run, window })),
+              ((run, window) =>
+                discoverClaudeSessionByRun({ home: getAccountHome(), runId: run, window })),
             gate: evalGate,
             underLock: (fn) =>
               withRsiWriterLock(ctx, deps, (lock, cfg) => fn(sessionOf(lock, cfg))),

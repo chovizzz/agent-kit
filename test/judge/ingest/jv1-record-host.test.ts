@@ -18,7 +18,11 @@ import {
   runIdTimeMs,
   type HostRecordDeps,
 } from '../../../src/judge/host-record/service.js';
-import { assertOnlyHostKeysChanged, applyHostFields } from '../../../src/judge/store.js';
+import {
+  SAFE_STORE_FS,
+  applyHostFields,
+  assertOnlyHostKeysChanged,
+} from '../../../src/judge/store.js';
 import { readText } from '../../../src/io/read-fs.js';
 import * as safe from '../../../src/io/safe-fs.js';
 import { HOST_SID, withHostRecorded } from '../../contracts/jv1-fixtures.js';
@@ -308,6 +312,23 @@ describe('回填:指针重读 / 跳过规则', () => {
     expect(out).toMatchObject({ kind: 'report', written: 0, failure: 'state_invalid' });
     expect(await readText(r.files[0]!)).toContain('# edited');
     expect((await readText(r.files[0]!)).includes('host_recorded')).toBe(false);
+  });
+});
+
+describe('写后回读', () => {
+  it('落盘内容与预期序列化不一致(存储层写歪了)→ 不算写成功:failure=state_invalid,written=0', async () => {
+    const r = await rig([{ id: '2026-12-04-002', target: 'rule-b' }]);
+    const storeFs = {
+      ...SAFE_STORE_FS,
+      writeFile: (io: HostRecordDeps['io'], t: string, data: string, o: { mode: number }) =>
+        SAFE_STORE_FS.writeFile(io, t, `${data}# tampered\n`, o),
+    };
+    const out = await runHostRecord(mkDeps(r, { storeFs }).deps, {
+      runId: RUN,
+      write: true,
+      proposalFilter: [],
+    });
+    expect(out).toMatchObject({ kind: 'report', written: 0, failure: 'state_invalid' });
   });
 });
 

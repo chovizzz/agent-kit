@@ -105,6 +105,17 @@ export function getRealHome(env?: Readonly<Record<string, string | undefined>>):
   return e['KIT_REAL_HOME_OVERRIDE'] ?? os.homedir();
 }
 
+/**
+ * 账号库里的 HOME(`os.userInfo().homedir`,读 passwd,**不看** `$HOME` / `KIT_REAL_HOME_OVERRIDE`)。
+ * 给「取证」用:环境变量由调用方控制,让它们决定去哪读证据就等于让调用方自带证据目录。取不到 / 不是绝对路径 → 抛错。
+ */
+export function getAccountHome(): string {
+  const h = os.userInfo().homedir;
+  if (typeof h !== 'string' || !path.isAbsolute(h))
+    throw new PathsError('account home unavailable');
+  return h;
+}
+
 /** 子进程用的 PATH:优先注入的 env,否则真实进程环境,都没有则 `/usr/bin:/bin`(与 `createIoContext` 的 `execPath` 同口径) */
 export function getExecPath(env?: Readonly<Record<string, string | undefined>>): string {
   const e = env ?? process.env;

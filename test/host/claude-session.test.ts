@@ -128,6 +128,13 @@ describe('读取:只认宿主写的 assistant message.model', () => {
       `${line({ model: 'claude-opus-x' })}\n{"type":"assistant","mess`,
     );
     expect(await read(w)).toMatchObject({ ok: true, models: ['claude-opus-x'] });
+    // 已换行终止的坏尾行不是半行,而是真坏了
+    const w4 = await world();
+    await w4.put(
+      `-proj-a/${UUID}.jsonl`,
+      `${line({ model: 'claude-opus-x' })}\n{"type":"assistant","mess\n`,
+    );
+    expect(await read(w4)).toEqual({ ok: false, why: 'bad_line' });
     const w2 = await world();
     await w2.put(
       `-proj-a/${UUID}.jsonl`,
@@ -237,6 +244,17 @@ describe('读取:定位与边界(fail-closed)', () => {
       path.join(d.projects, '-proj-a', UUID, 'subagents'),
     );
     expect(await read(d)).toEqual({ ok: false, why: 'file_unsafe' });
+    // <uuid> 目录本身是链接(目标下有普通的 subagents 目录)
+    const e = await world();
+    await e.put(`-proj-a/${UUID}.jsonl`, file(line({ model: 'claude-opus-x' })));
+    await mkdirp(e.ctx, path.join(e.dir, 'uu', 'subagents'));
+    await writeFile(
+      e.ctx,
+      path.join(e.dir, 'uu', 'subagents', 'agent-1.jsonl'),
+      file(line({ model: 'gpt-sub' })),
+    );
+    await symlink(e.ctx, path.join(e.dir, 'uu'), path.join(e.projects, '-proj-a', UUID));
+    expect(await read(e)).toEqual({ ok: false, why: 'file_unsafe' });
   });
 
   it('大小上限:单文件 / 总字节 / 子代理文件数 / 单行 / 不同模型数 → 各自 fail-closed;放宽上限后同一夹具通过', async () => {
@@ -316,6 +334,20 @@ describe('回填定位:按 run_id 找唯一会话(只是定位,不是厂商证�
       file(tool(`run=${RUN}`, T0 + 7_200_000)),
     );
     expect(await loc(w2)).toEqual({ ok: true, sessionId: HOST_SID });
+  });
+
+  it('命中行自己的 sessionId 与所在文件的会话不一致 → 不算命中', async () => {
+    const w = await world();
+    const foreign = JSON.stringify({
+      type: 'user',
+      sessionId: dashedSessionId(HOST_SID_OTHER),
+      timestamp: iso(T0 + 30_000),
+      message: {
+        content: [{ type: 'tool_result', content: [{ type: 'text', text: `run=${RUN}` }] }],
+      },
+    });
+    await w.put(`-proj-a/${UUID}.jsonl`, file(foreign));
+    expect(await loc(w)).toEqual({ ok: false, why: 'not_found' });
   });
 
   it('符号链接的项目目录不扫;总字节超限 → too_large', async () => {

@@ -46,6 +46,15 @@ describe('JV-1 宿主记录的 CI 结构校验', () => {
       ['session id', (d) => (d.reflector.host_session.session_id = 'NOT-HEX')],
       ['recorded binding', (d) => (d.reflector.host_recorded.binding_sha256 = 'x')],
       ['recorded models', (d) => delete d.reflector.host_recorded.models],
+      ['pointer missing', (d) => delete d.reflector.host_session],
+      ['session mismatch', (d) => (d.reflector.host_recorded.session_id = 'a'.repeat(32))],
+      [
+        'window reversed',
+        (d) => {
+          const w = d.reflector.host_session;
+          [w.window_from, w.window_to] = [w.window_to, w.window_from];
+        },
+      ],
       ['recorded method', (d) => (d.reflector.host_recorded.method = 'tty_typed_vendor')],
     ];
     for (const [name, patch] of patches) {

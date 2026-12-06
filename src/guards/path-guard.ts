@@ -144,6 +144,13 @@ function confirmStructureInvalid(doc: Record<string, unknown>): boolean {
     if ('host_recorded' in r && !HostRecordedSchema.safeParse(r['host_recorded']).success) {
       return true;
     }
+    // 跨字段(与 ProposalSchema.superRefine 同口径):host_recorded 必须有 host_session 且会话 id 一致;窗口不倒置
+    const hs = HostSessionSchema.safeParse(r['host_session']);
+    if (hs.success && Date.parse(hs.data.window_from) > Date.parse(hs.data.window_to)) return true;
+    if ('host_recorded' in r) {
+      const hr = HostRecordedSchema.safeParse(r['host_recorded']);
+      if (!hs.success || !hr.success || hr.data.session_id !== hs.data.session_id) return true;
+    }
   }
   const j = doc['judge'];
   if (isRecord(j) && 'provenance' in j) {

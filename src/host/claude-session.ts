@@ -19,6 +19,7 @@ import { evaluateAgentRoot, agentRootPath } from '../rsi/l0/roots.js';
 import {
   TOO_LONG_LINE,
   UnsafeSessionFileError,
+  endsWithNewline,
   type Stats,
   lstat,
   readDir,
@@ -110,6 +111,10 @@ async function transcriptsOf(
   if (ms.size > limits.maxFileBytes) throw new Fail('too_large');
   const files = [main];
   let total = ms.size;
+  const uuidDir = await lstatOrNull(path.join(projectDir, uuid));
+  if (uuidDir !== null && (uuidDir.isSymbolicLink() || !uuidDir.isDirectory())) {
+    throw new Fail('file_unsafe');
+  }
   const subDir = path.join(projectDir, uuid, 'subagents');
   const ds = await lstatOrNull(subDir);
   if (ds !== null) {
@@ -151,6 +156,15 @@ async function eachLine(
     if (e instanceof Fail) throw e;
     if (e instanceof UnsafeSessionFileError) throw new Fail('file_unsafe');
     if ((e as NodeJS.ErrnoException).code === 'ENOENT') throw new Fail('not_found');
+    throw new Fail('io_error');
+  }
+}
+
+/** 文件末尾是否换行终止;读失败 → `io_error`(只有没写完的最后一行才是活文件的半行) */
+async function endsWithNewlineOrFail(file: string): Promise<boolean> {
+  try {
+    return await endsWithNewline(file);
+  } catch {
     throw new Fail('io_error');
   }
 }
@@ -221,6 +235,7 @@ export async function readClaudeSessionModels(args: {
         if (models.size > limits.maxDistinctModels) throw new Fail('too_many_models');
         lines++;
       });
+      if (badPending && (await endsWithNewlineOrFail(file))) throw new Fail('bad_line');
     }
     if (lines === 0) throw new Fail('no_assistant_in_window');
     return { ok: true, models: [...models].sort(), assistantLines: lines };
@@ -319,10 +334,13 @@ export async function discoverClaudeSessionByRun(args: {
           if (Number.isNaN(ts) || ts < args.window.fromMs || ts > args.window.toMs) return;
           const msg = obj['message'];
           const content = isObj(msg) ? msg['content'] : undefined;
+          // 命中行自己声明的会话必须就是这个文件所属的会话(转录被挪错位置 / 拼接别的会话的行 → 不算)
+          if (obj['sessionId'] !== c.session) return;
           if (toolResultTexts(content).some((t) => t.includes(plain) || jsonRe.test(t))) {
             found.add(c.session);
           }
         });
+        if (badPending && (await endsWithNewlineOrFail(c.file))) throw new Fail('bad_line');
         if (found.size > 1) throw new Fail('ambiguous_session');
       }
     }

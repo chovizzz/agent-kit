@@ -15,7 +15,13 @@ import type { JudgeFailClosedReason } from '../../contracts/judge-ingest.js';
 import type { Redactor } from '../../contracts/redact.js';
 import { reflectorEvidence } from '../../contracts/vendor.js';
 import { planHostRecord, type HostRecordWhy } from '../../host/record.js';
-import type { HostModelReader, HostSessionDiscoverer, HostWindow } from '../../host/types.js';
+import type {
+  HostDiscoverResult,
+  HostModelReader,
+  HostSessionDiscoverer,
+  HostWindow,
+} from '../../host/types.js';
+import { readText } from '../../io/read-fs.js';
 import type { IoContext } from '../../io/paths.js';
 import { WriteDeniedError, assertWritable } from '../../io/safe-fs.js';
 import { JudgeStateError } from '../errors.js';
@@ -121,10 +127,11 @@ async function planOne(deps: HostRecordDeps, l: LoadedProposal, write: boolean):
   } else {
     const t = runIdTimeMs(p.reflector.run_id);
     if (t === undefined) return skip('run_id_unparsable');
-    const found = await deps.discover(p.reflector.run_id, {
-      fromMs: t,
-      toMs: t + BACKFILL_LOCATE_AFTER_MS,
-    });
+    const found: HostDiscoverResult = await Promise.resolve()
+      .then(() =>
+        deps.discover(p.reflector.run_id, { fromMs: t, toMs: t + BACKFILL_LOCATE_AFTER_MS }),
+      )
+      .catch((): HostDiscoverResult => ({ ok: false, why: 'io_error' }));
     if (!found.ok)
       return { row: { id: p.id, status: 'unresolved', why: `locate_${found.why}` }, loaded: l };
     sessionId = found.sessionId;
@@ -257,6 +264,10 @@ export async function runHostRecord(
         try {
           await s.assertHeld();
           await writeProposal(deps.io, it.loaded.file, it.next, it.loaded.text, fsx);
+          // 写后回读:落盘的就是预期的序列化结果(rename 之后的一致性,不只是 rename 之前的原文比对)
+          if ((await readText(it.loaded.file)) !== serializeProposal(it.next)) {
+            throw new JudgeStateError('JUDGE_STATE_INVALID: 写后回读与预期不一致');
+          }
         } catch (e) {
           failure = reasonOf(e);
           rows.push({ id: it.row.id, status: 'unresolved', why: 'not_written' });

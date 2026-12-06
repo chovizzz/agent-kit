@@ -223,7 +223,11 @@ export const V1_JV1_MUTATIONS: readonly V1JV1Mutation[] = [
       ),
     ],
     tests: [T_HR],
-    expectRed: ['记录的厂商与模型不符'],
+    expectRed: [
+      '记录的厂商与模型不符',
+      '模型推不出(unknown)或属于覆盖层追加的族',
+      '有效 confirmed + 无效 host_recorded',
+    ],
     mustKill: ['记录的厂商与模型不符'],
   },
   {
@@ -255,7 +259,13 @@ export const V1_JV1_MUTATIONS: readonly V1JV1Mutation[] = [
     clause: '无效的宿主记录被当作 host_recorded 放行(不是 none,也不是回退)',
     edits: [swap(VN, 'if (badHost !== undefined) {', OFF)],
     tests: [T_HR],
-    expectRed: ['binding 被改', '记录的厂商与模型不符', '不回退到 confirmed'],
+    expectRed: [
+      'binding 被改',
+      '记录的厂商与模型不符',
+      '模型推不出(unknown)或属于覆盖层追加的族',
+      'host_session 缺失 / 与 host_recorded 不是同一会话',
+      '有效 confirmed + 无效 host_recorded',
+    ],
     mustKill: ['binding 被改', '记录的厂商与模型不符'],
   },
   {
@@ -342,6 +352,66 @@ export const V1_JV1_MUTATIONS: readonly V1JV1Mutation[] = [
     tests: [T_CS],
     expectRed: ['窗口内没有 assistant 行', '<synthetic>'],
     mustKill: ['窗口内没有 assistant 行'],
+  },
+  {
+    id: 'reader_uuid_dir_link_followed',
+    clause: '<uuid> 目录是符号链接时仍读它下面的 subagents',
+    edits: [
+      swap(
+        HR,
+        'if (uuidDir !== null && (uuidDir.isSymbolicLink() || !uuidDir.isDirectory())) {',
+        OFF,
+      ),
+    ],
+    tests: [T_CS],
+    expectRed: ['符号链接:会话根 / 项目目录 / 会话文件 / subagents 目录都不跟随'],
+    mustKill: ['符号链接:会话根 / 项目目录 / 会话文件 / subagents 目录都不跟随'],
+  },
+  {
+    id: 'reader_terminated_bad_tail_ignored',
+    clause: '已换行终止的坏尾行也被当作活文件的半行忽略',
+    edits: [
+      swap(
+        HR,
+        "if (badPending && (await endsWithNewlineOrFail(file))) throw new Fail('bad_line');",
+        NOOP,
+      ),
+    ],
+    tests: [T_CS],
+    expectRed: ['活文件:最后一行是写了一半的'],
+    mustKill: ['活文件:最后一行是写了一半的'],
+  },
+  {
+    id: 'discover_foreign_session_line_counts',
+    clause: '回填定位不核对命中行自己的 sessionId',
+    edits: [swap(HR, "if (obj['sessionId'] !== c.session) return;", NOOP)],
+    tests: [T_CS],
+    expectRed: ['命中行自己的 sessionId'],
+    mustKill: ['命中行自己的 sessionId'],
+  },
+  {
+    id: 'ci_host_cross_field_unchecked',
+    clause: 'CI 不核对 host_recorded 与 host_session 的会话 id 一致 / 窗口顺序',
+    edits: [
+      swap(
+        PG,
+        'if (!hs.success || !hr.success || hr.data.session_id !== hs.data.session_id) return true;',
+        NOOP,
+      ),
+    ],
+    tests: [T_PG],
+    expectRed: ['结构非法'],
+    mustKill: ['结构非法'],
+  },
+  {
+    id: 'backfill_no_readback',
+    clause: '回填写后不回读(落盘内容与预期不一致也算成功)',
+    edits: [
+      swap(SVC, 'if ((await readText(it.loaded.file)) !== serializeProposal(it.next)) {', OFF),
+    ],
+    tests: [T_RH],
+    expectRed: ['写后回读'],
+    mustKill: ['写后回读'],
   },
   // ---- ingest 落盘 / 回填 ----
   {
