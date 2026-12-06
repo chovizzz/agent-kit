@@ -55,4 +55,19 @@ describe('R7:purge journal 没有生产写入者(B5a)', () => {
     expect(journalWriteHits(writes)).toEqual([1]);
     expect(journalWriteHits(reads)).toEqual([]);
   });
+
+  it('D3a:writePurgeTransition 在唯一写者文件内;引擎 / 端口 / 装配文件仍零写(正向对照:往别处加 rename(…journal…) 必报)', async () => {
+    const w = await readText(path.join(REPO_ROOT, 'src/rsi/services/purge-journal.ts'));
+    expect(w).toContain('export async function writePurgeTransition');
+    for (const f of [
+      'src/rsi/services/purge-engine.ts',
+      'src/rsi/personal/purge-port.ts',
+      'src/rsi/personal/purge-git.ts',
+      'src/rsi/assemble-purge.ts',
+    ]) {
+      expect(journalWriteHits(await readText(path.join(REPO_ROOT, f))), f).toEqual([]);
+    }
+    const sneaky = `const j = path.join(dir, 'purge-journal.json');\nawait rename(io, tmp, j);\n`;
+    expect(journalWriteHits(sneaky)).toEqual([1]);
+  });
 });

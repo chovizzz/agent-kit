@@ -42,6 +42,7 @@ describe('RSI_PHASE_REQUIRES(相位 → 必备能力)', () => {
     expect([...RSI_PRODUCTION_WIRED_CAPS].sort()).toEqual([
       'gitdir_tight',
       'gitpath_wired',
+      'purge_personal_rewrite',
       'taint_scan',
       'worker_safety_skeleton',
     ]);

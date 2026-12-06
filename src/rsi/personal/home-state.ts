@@ -46,10 +46,9 @@ import type { IoContext } from '../../io/paths.js';
 import { lstat, readDir, readFileSafe, realpath, stat } from '../../io/read-fs.js';
 import { RSI_FILE_OWNER } from '../lock-read.js';
 
-/** 私有仓库(HOME 相对) */
-export const PERSONAL_REPO_REL = '.local/share/agent-kit/personal';
-/** HOME 侧个人层状态目录(HOME 相对) */
-export const PERSONAL_STATE_REL = '.local/state/agent-kit/rsi-personal';
+import { PERSONAL_REPO_REL, PERSONAL_STATE_REL } from './home-paths.js';
+// 常量搬进叶子模块 `home-paths.ts`(purge 引擎的缺省 fs 探测只需要路径,不能拉进 home-fs 写出口);这里原样再导出,既有引用不变
+export { PERSONAL_REPO_REL, PERSONAL_STATE_REL };
 
 /** 状态目录里的固定文件名(R21-3.2) */
 export const PERSONAL_STATE_FILES = Object.freeze({

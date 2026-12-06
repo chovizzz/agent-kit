@@ -46,16 +46,19 @@ describe('production_capability_table_matches_delivered', () => {
       'taint_scan',
       'gitdir_tight',
       'gitpath_wired',
+      'purge_personal_rewrite',
     ]);
-    // pin 住完整键列表(新增键必须在此显式登记;D3b 加 gitdir_tight / gitpath_wired)
+    // pin 住完整键列表(新增键必须在此显式登记;D3b 加 gitdir_tight / gitpath_wired,D3a 加 purge_personal_rewrite)
     expect([...RSI_ASSEMBLY_CAPS]).toContain('gitdir_tight');
     expect([...RSI_ASSEMBLY_CAPS]).toContain('gitpath_wired');
-    expect(RSI_ASSEMBLY_CAPS.length).toBe(14);
+    expect([...RSI_ASSEMBLY_CAPS]).toContain('purge_personal_rewrite');
+    expect(RSI_ASSEMBLY_CAPS.length).toBe(15);
     for (const k of RSI_ASSEMBLY_CAPS)
       expect(PRODUCTION_CAPABILITY_TABLE[k], k).toBe(DELIVERED.has(k));
     expect([...wiredFromTable()].sort()).toEqual([
       'gitdir_tight',
       'gitpath_wired',
+      'purge_personal_rewrite',
       'taint_scan',
       'worker_safety_skeleton',
     ]);
@@ -68,6 +71,7 @@ describe('production_capability_table_matches_delivered', () => {
       'audit_sweep',
       'gitdir_tight',
       'gitpath_wired',
+      'purge_personal_rewrite',
       'taint_scan',
       'worker_safety_skeleton',
     ]);
