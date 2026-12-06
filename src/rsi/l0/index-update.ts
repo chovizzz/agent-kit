@@ -6,8 +6,9 @@
  * 细则(B4c1 订正,待并入契约):
  *  - `prev` 为空 → 用 `saltFp` 建新索引;`prev` 非空且 `prev.salt_fp !== saltFp` 是调用方违约(D7),抛 `RangeError`,不静默改写 `salt_fp`。
  *  - 观测按 (key, path) 升序处理,所以「满员后谁先入」是确定的;同一批里重复的观测等价于一条。
- *  - 同 key 同 path:`(dev, ino)` 与记录一致才更新 `last_seen`;不一致(目录被换过)**不动**这条根(不刷新 `last_seen`、不改记录的 `(dev, ino)`、
+ *  - 同 key 同 path:`ino` 与记录一致才更新 `last_seen`;不一致(目录被换过)**不动**这条根(不刷新 `last_seen`、不改记录的 `(dev, ino)`、
  *    不追加同路径的第二条根)——归属判定本来就据此把它判 U,只有 `--rebuild-index` 能重新认定,这里不自愈。
+ *    W0-36(取代 R20-4.3 的 `(dev, ino)`):`ino` 一致而 `dev` 不同(重启后设备号变了)视为同一目录,同时把记录的 `dev` 改成观测值(只改 `dev`)。
  *  - 同 key 不同 path:追加为新根(`first_seen = last_seen = today`),再按上面的规则收敛到 ≤ 8 条;「最早」= `first_seen` 最小(并列取数组里靠前的),
  *    其余按 `last_seen` 降序(并列取靠后的)取 7 条;保留下来的根在数组里的相对顺序不变。
  *  - 索引里存在、本次没被观测的条目:roots 原样保留,`sessions` / `signals` 同样取 `perKey`(`perKey` 是全量重算,缺席 = 0)。
@@ -74,7 +75,10 @@ export function updateIndex(input: UpdateIndexInput): UpdateIndexResult {
     }
     const same = existing.roots.find((r) => r.path === o.path);
     if (same !== undefined) {
-      if (same.dev === o.dev && same.ino === o.ino) same.last_seen = today;
+      if (same.ino === o.ino) {
+        same.dev = o.dev; // W0-36:`dev` 重启后会变,`ino` 一致即同一目录,记录跟随现状
+        same.last_seen = today;
+      }
       continue;
     }
     existing.roots = trimRoots([

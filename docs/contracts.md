@@ -7123,6 +7123,16 @@ W9a(判官裁决的纯判定、读端口适配器、`rsi show` 段订正)落地�
 4. **创建审计直连**:`appendKeyed` 生产工厂——区域已 `stamped` / `source_committed` 且每行 `at` = 区域 stamp 时走 `first{region}`,否则走 `replay`(`source = entry:<id>:<idem_key>`);缺键 `audit_key_missing`、键冲突 `audit_key_conflict`;无键 `append` 恒抛。
 5. **FactsProvider 生产读适配器**:账读(`store/effects-ledger-reader.ts`)、HEAD 原子文件读(经受限只读 git 端口;不存在 = `null`,其余读失败 = 抛)、污染输入(`missing` / `unreadable` / `invalid` 一律抛);`holdFacts()` 恒两个 `unavailable` 码并记 `triggers_partial`(日志失败不影响判定)。
 
+#### W0-36 项目归属的身份比较不再含磁盘设备号(2026-12-05;订正 R20-4.3,取代其 `(dev, ino)` 比较;B3c-4、B3c-11 不变)
+
+**状态**:修复口径。已发布条款(R20-4.3、§20.14 B3c-4 / B3c-11)原文不改,以下列条款覆盖;未列出的不变。**动机**:`stat` 的 `dev` 在 macOS 重启后会变,而目录与 `ino` 都没变;原判据把这类项目全判 U 且无自动恢复(2026-12-04 手动 `--rebuild-index` 后 U 信号 13174 → 128)。**迁移**:无(`projects.json` 的 schema 不变,`dev` 字段保留)。
+
+1. **取代**「U 的判据:其 `(dev, ino)` 与记录不同」:改为**其 `ino` 与记录不同**。`dev` 不再参与归属比较。U 的其余判据(realpath 与记录逐字节不等、根全不存在、探测失败、盐 / counts / 索引问题)与 X > U > P 的优先级不变。
+2. **记录跟随**:L0 的 `updateIndex` 对同 key 同 path 的根,`ino` 一致而 `dev` 不同 → 把记录的 `dev` 改成观测值并刷新 `last_seen`(只改 `dev`,不追加第二条根);`ino` 不同(目录被换过)仍完全不动,仍判 U,只有 `--rebuild-index` 能重新认定。
+3. **安全底线不降**:目录被删后重建 / 换成别的目录(`ino` 不同)、路径经由别的写法(realpath 不等)、根探测不到,仍判 U;不论 `dev` 是否同时变化。
+4. **已知残余(如实写明)**:换卷后新卷上同路径恰好有相同 `ino` 的目录(APFS 上 `ino` 单调分配,不复用,概率极低)现在会判 P;换卷后路径 realpath 通常也变。该情形以前靠 `dev` 区分,现在不区分。
+5. **不在本条范围**:`state.ts` / `confirm.ts` 的仓库身份(`repo_dev_ino`)、`owner_repo_fp` 等其它含 `dev` 的比较不变(同类重启问题另议);运行内「开始时 vs 最终复核」对 `(dev, ino)` 的前后比较(digest / ingest)不变,同一次运行内 `dev` 不会变。
+
 #### W0 订正的合法 / 错误示例
 
 (各 schema 的带标记示例紧随其后,由 `test/contracts/examples.test.ts` 自动覆盖。)
