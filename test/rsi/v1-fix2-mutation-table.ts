@@ -165,6 +165,7 @@ export const V1_FIX2_MUTATIONS: readonly V1Fix2Mutation[] = [
       'updateIndex:合并',
       'updateIndex:同 key 不同 path 的根收敛',
       'updateIndex:并列时的取舍',
+      '正好满员:新 key 丢弃且 full = true;已有 key 照常刷新',
     ],
     mustKill: ['reboot_dev_only_refreshes_dev'],
   },
@@ -185,4 +186,96 @@ export const V1_FIX2_MUTATIONS: readonly V1Fix2Mutation[] = [
 ];
 
 /** 由主代理执行变异后回填 */
-export const V1_FIX2_RESULTS: readonly V1Fix2Result[] = [];
+export const V1_FIX2_RESULTS: readonly V1Fix2Result[] = [
+  {
+    id: 'attr_dev_compared',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      'W0-36:重启后设备号 dev 变化不再判 U(取代 R20-4.3 的 (dev, ino) 比较) reboot_dev_changed_ino_same_is_P:同一目录、ino 与 realpath 不变,只有 dev 变了 → P',
+    ],
+    restored: true,
+  },
+  {
+    id: 'attr_ino_ignored',
+    failed: 2,
+    skipped: 0,
+    killedBy: [
+      'P / X / U 决策表 U 判据逐条:全部根不存在 / 最近根 realpath 不符 / ino 变了;其余仍 P',
+      'W0-36:重启后设备号 dev 变化不再判 U(取代 R20-4.3 的 (dev, ino) 比较) dev_changed_and_ino_changed_is_U:dev 变了且 ino 也不同(真换成别的目录)→ U',
+    ],
+    restored: true,
+  },
+  {
+    id: 'attr_realpath_dropped',
+    failed: 3,
+    skipped: 0,
+    killedBy: [
+      'P / X / U 决策表 U 判据逐条:全部根不存在 / 最近根 realpath 不符 / ino 变了;其余仍 P',
+      'P / X / U 决策表 多根:任一根命中排除 → X;U 只看「最近一次见到的根」(last_seen 最大,并列取靠后);其它根的变化不影响',
+      'W0-36:重启后设备号 dev 变化不再判 U(取代 R20-4.3 的 (dev, ino) 比较) dev_changed_realpath_differs_is_U:dev 变了且 realpath 与记录不逐字节相等 → U',
+    ],
+    restored: true,
+  },
+  {
+    id: 'attr_probe_null_passes',
+    failed: 2,
+    skipped: 0,
+    killedBy: [
+      'P / X / U 决策表 (dev,ino) 祖先规则:排除路径当前存在、根的某个祖先与它 (dev,ino) 相同 → X(认出别名写法)',
+      'W0-36:重启后设备号 dev 变化不再判 U(取代 R20-4.3 的 (dev, ino) 比较) dev_changed_root_gone_is_U:dev 变了且根已探不到(devIno = null)→ U',
+    ],
+    restored: true,
+  },
+  {
+    id: 'attr_all_roots_gone_guard_dropped',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      'P / X / U 决策表 U 判据逐条:全部根不存在 / 最近根 realpath 不符 / ino 变了;其余仍 P',
+    ],
+    restored: true,
+  },
+  {
+    id: 'idx_dev_not_refreshed',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      'updateIndex:合并(同 key 同 path 只更新 last_seen) reboot_dev_only_refreshes_dev:W0-36 同路径 ino 一致、dev 变了(重启)→ 视为同一目录:dev 改成观测值、last_seen 刷新,不追加第二条根',
+    ],
+    restored: true,
+  },
+  {
+    id: 'idx_dev_gate_restored',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      'updateIndex:合并(同 key 同 path 只更新 last_seen) reboot_dev_only_refreshes_dev:W0-36 同路径 ino 一致、dev 变了(重启)→ 视为同一目录:dev 改成观测值、last_seen 刷新,不追加第二条根',
+    ],
+    restored: true,
+  },
+  {
+    id: 'idx_last_seen_not_refreshed',
+    failed: 5,
+    skipped: 0,
+    killedBy: [
+      'updateIndex:合并(同 key 同 path 只更新 last_seen) (dev, ino) 一致:last_seen 刷新,first_seen / first_indexed_generation 不变,不算新增;sessions / signals 取 perKey',
+      'updateIndex:合并(同 key 同 path 只更新 last_seen) (dev, ino) 不一致(目录被换过):这条根完全不动(不刷新 last_seen、不改记录的 dev/ino、不追加同路径第二条根)',
+      'updateIndex:合并(同 key 同 path 只更新 last_seen) reboot_dev_only_refreshes_dev:W0-36 同路径 ino 一致、dev 变了(重启)→ 视为同一目录:dev 改成观测值、last_seen 刷新,不追加第二条根',
+      'updateIndex:同 key 不同 path 的根收敛到 ≤ 8 条(最早一条 + last_seen 最近的 7 条) 漂移根((dev, ino) 不一致、被冻结)不特殊处理:第 9 条新路径进来时按 first_seen / last_seen 正常收敛,冻结的陈旧根会被砍掉;对照:同位置的根若被正常观测则保留',
+      'updateIndex:满 RSI_INDEX_MAX_ENTRIES 后新 key 不入索引 正好满员:新 key 丢弃且 full = true;已有 key 照常刷新;索引仍合法',
+    ],
+    restored: true,
+  },
+  {
+    id: 'idx_ino_ignored',
+    failed: 3,
+    skipped: 0,
+    killedBy: [
+      'updateIndex:合并(同 key 同 path 只更新 last_seen) (dev, ino) 不一致(目录被换过):这条根完全不动(不刷新 last_seen、不改记录的 dev/ino、不追加同路径第二条根)',
+      'updateIndex:合并(同 key 同 path 只更新 last_seen) dev_and_ino_both_changed_frozen:W0-36 负向 dev 与 ino 都变(真换了目录)→ 这条根完全不动',
+      'updateIndex:同 key 不同 path 的根收敛到 ≤ 8 条(最早一条 + last_seen 最近的 7 条) 漂移根((dev, ino) 不一致、被冻结)不特殊处理:第 9 条新路径进来时按 first_seen / last_seen 正常收敛,冻结的陈旧根会被砍掉;对照:同位置的根若被正常观测则保留',
+    ],
+    restored: true,
+  },
+];
