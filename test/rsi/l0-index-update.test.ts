@@ -120,6 +120,26 @@ describe('updateIndex:合并(同 key 同 path 只更新 last_seen)', () => {
     expect(ok.index.entries[0]?.roots[0]?.last_seen).toBe(TODAY);
   });
 
+  it('reboot_dev_only_refreshes_dev:W0-36 同路径 ino 一致、dev 变了(重启)→ 视为同一目录:dev 改成观测值、last_seen 刷新,不追加第二条根', () => {
+    const prev = indexWith([
+      { n: 1, roots: [root('/work/p1', '2026-10-01', '2026-10-20', 1, 101)] },
+    ]);
+    const r = run(prev, [{ ...obs(1), dev: 16777230 }]);
+    expect(r.index.entries[0]?.roots).toEqual([
+      root('/work/p1', '2026-10-01', TODAY, 16777230, 101),
+    ]);
+  });
+
+  it('dev_and_ino_both_changed_frozen:W0-36 负向 dev 与 ino 都变(真换了目录)→ 这条根完全不动', () => {
+    const prev = indexWith([
+      { n: 1, roots: [root('/work/p1', '2026-10-01', '2026-10-20', 1, 101)] },
+    ]);
+    const r = run(prev, [{ ...obs(1), dev: 16777230, ino: 999 }]);
+    expect(r.index.entries[0]?.roots).toEqual([
+      root('/work/p1', '2026-10-01', '2026-10-20', 1, 101),
+    ]);
+  });
+
   it('没被观测的条目:roots 原样保留,sessions / signals 仍取 perKey(缺席 = 0)', () => {
     const prev = indexWith([
       { n: 1, roots: [root('/work/p1', '2026-10-01', '2026-10-20')], sessions: 8, signals: 8 },

@@ -147,12 +147,12 @@ describe('P / X / U 决策表', () => {
     expect(r2.byKey.get(K(1))).toBe('U'); // 根本身探不到 → U,不是 X
   });
 
-  it('U 判据逐条:全部根不存在 / 最近根 realpath 不符 / (dev,ino) 变了;其余仍 P', async () => {
+  it('U 判据逐条:全部根不存在 / 最近根 realpath 不符 / ino 变了;其余仍 P', async () => {
     const gone = probe({ exists: async () => false });
     expect((await run([[K(1), [root('/w/a')]]], cfg(), gone)).byKey.get(K(1))).toBe('U');
     const moved = probe({ realpath: async (q) => q.toUpperCase() });
     expect((await run([[K(1), [root('/w/a')]]], cfg(), moved)).byKey.get(K(1))).toBe('U');
-    const swapped = probe({ devIno: async (q) => ({ dev: 2, ino: inoOf(q) }) });
+    const swapped = probe({ devIno: async (q) => ({ dev: 1, ino: inoOf(q) + 1 }) });
     expect((await run([[K(1), [root('/w/a')]]], cfg(), swapped)).byKey.get(K(1))).toBe('U');
     const noRealpath = probe({ realpath: async () => null });
     expect((await run([[K(1), [root('/w/a')]]], cfg(), noRealpath)).byKey.get(K(1))).toBe('U');
@@ -268,6 +268,50 @@ describe('R20-4.6 每次调用现算:缓存只活在一次调用内', () => {
     expect((await run(entries, cfg({ excludeDirs: ['/w'] }))).byKey.get(K(1))).toBe('X');
     // 放宽后又回到 P
     expect((await run(entries, cfg())).byKey.get(K(1))).toBe('P');
+  });
+});
+
+describe('W0-36:重启后设备号 dev 变化不再判 U(取代 R20-4.3 的 (dev, ino) 比较)', () => {
+  const entries: [string, Root[]][] = [[K(1), [root('/w/a')]]];
+  it('reboot_dev_changed_ino_same_is_P:同一目录、ino 与 realpath 不变,只有 dev 变了 → P', async () => {
+    const rebooted = probe({ devIno: async (q) => ({ dev: 16777230, ino: inoOf(q) }) });
+    expect((await run(entries, cfg(), rebooted)).byKey.get(K(1))).toBe('P');
+    // 对照:记录里的 dev 与现状相同时同样是 P(断言不是来自探测被忽略)
+    expect((await run(entries, cfg(), probe())).byKey.get(K(1))).toBe('P');
+  });
+
+  it('dev_changed_and_ino_changed_is_U:dev 变了且 ino 也不同(真换成别的目录)→ U', async () => {
+    const replaced = probe({ devIno: async (q) => ({ dev: 16777230, ino: inoOf(q) + 1 }) });
+    expect((await run(entries, cfg(), replaced)).byKey.get(K(1))).toBe('U');
+  });
+
+  it('dev_changed_realpath_differs_is_U:dev 变了且 realpath 与记录不逐字节相等 → U', async () => {
+    const moved = probe({
+      devIno: async (q) => ({ dev: 16777230, ino: inoOf(q) }),
+      realpath: async (q) => q.toUpperCase(),
+    });
+    expect((await run(entries, cfg(), moved)).byKey.get(K(1))).toBe('U');
+  });
+
+  it('dev_changed_root_gone_is_U:dev 变了且根已探不到(devIno = null)→ U', async () => {
+    const gone = probe({ devIno: async () => null });
+    expect((await run(entries, cfg(), gone)).byKey.get(K(1))).toBe('U');
+  });
+
+  it('multi_root_only_latest_root_judged:多根项目只按最近一次见到的根判定(W0-36 第 5 条)', async () => {
+    // 旧根 /w/old 被换过(ino 不同),最近根 /w/new 只有 dev 变 → P:被换的旧根不拖累归属
+    const two: [string, Root[]][] = [
+      [K(1), [root('/w/old', '2026-10-01'), root('/w/new', '2026-10-23')]],
+    ];
+    const oldSwapped = probe({
+      devIno: async (q) => ({ dev: 16777230, ino: q === '/w/old' ? inoOf(q) + 1 : inoOf(q) }),
+    });
+    expect((await run(two, cfg(), oldSwapped)).byKey.get(K(1))).toBe('P');
+    // 反过来:最近根被换(ino 不同),旧根完好 → U(不会退回旧根求 P)
+    const newSwapped = probe({
+      devIno: async (q) => ({ dev: 16777230, ino: q === '/w/new' ? inoOf(q) + 1 : inoOf(q) }),
+    });
+    expect((await run(two, cfg(), newSwapped)).byKey.get(K(1))).toBe('U');
   });
 });
 
