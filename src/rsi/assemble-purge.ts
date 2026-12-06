@@ -31,6 +31,20 @@ export interface AssemblePurgeOpts {
 
 const CANDIDATE_ID_RE = /^ra_[0-9a-f]{12}$/;
 
+type Shape = 'file' | 'dir' | 'missing' | 'other';
+/** `lstat` 的形状(不跟随链接):`ENOENT` = missing;符号链接 / 其它类型 = other;其它读错误原样抛(fail-closed) */
+async function shapeOf(p: string): Promise<Shape> {
+  try {
+    const st = await lstat(p);
+    if (st.isSymbolicLink()) return 'other';
+    if (st.isFile()) return 'file';
+    return st.isDirectory() ? 'dir' : 'other';
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return 'missing';
+    throw e;
+  }
+}
+
 const assertBoth = async (held: Parameters<PurgeCleanup['finalize']>[1]): Promise<void> => {
   await held.personal.assertHeld();
   await held.rsi.assertHeld();
@@ -44,20 +58,22 @@ export function makeCleanup(sctx: RsiServiceCtx, h: PersonalHome): PurgeCleanup 
       const r = await rsiDirReadonly(sctx.io);
       if (r.kind === 'unsafe') throw new RsiLockError('state_dir_unsafe');
       if (r.kind === 'ok') {
-        for (const id of ids) {
-          if (!CANDIDATE_ID_RE.test(id)) throw new RsiLockError('internal'); // 不信 journal:id 形状不对 → 不拼路径
-          const file = path.join(r.dir, 'candidates', `${id}.json`);
-          await assertBoth(held); // 每个删除写点之前:丢锁 → 原样上抛,该文件不删
-          // 单文件边界:`safe-fs.remove` 是递归删除,所以先确认落在该路径上的是普通文件(目录 / 符号链接 / 其它 → fail-closed,不碰);不存在 = 已清
-          const shape = await lstat(file).then(
-            (st) => (st.isFile() && !st.isSymbolicLink() ? 'file' : 'other'),
-            (e: NodeJS.ErrnoException) => {
-              if (e.code === 'ENOENT') return 'missing';
-              throw e;
-            },
-          );
-          if (shape === 'other') throw new RsiLockError('state_dir_unsafe');
-          if (shape === 'file') await remove(sctx.io, file);
+        // 不信 journal:全部 id 形状先验过再碰任何东西
+        for (const id of ids) if (!CANDIDATE_ID_RE.test(id)) throw new RsiLockError('internal');
+        // `candidates/` 本身必须是真实目录(符号链接 → 删除会落到别处);不存在 = 没有副本可删
+        const candDir = path.join(r.dir, 'candidates');
+        const dshape = await shapeOf(candDir);
+        if (dshape !== 'dir' && dshape !== 'missing') throw new RsiLockError('state_dir_unsafe');
+        if (dshape === 'dir') {
+          for (const id of ids) {
+            const file = path.join(candDir, `${id}.json`);
+            // 单文件边界:`safe-fs.remove` 是递归删除,所以先确认落在该路径上的是普通文件(目录 / 符号链接 / 其它 → fail-closed,不碰);不存在 = 已清
+            const shape = await shapeOf(file);
+            if (shape === 'missing') continue;
+            if (shape !== 'file') throw new RsiLockError('state_dir_unsafe');
+            await assertBoth(held); // 每个删除写点之前(紧贴删除,在异步形状读取之后):丢锁 → 原样上抛,该文件不删
+            await remove(sctx.io, file);
+          }
         }
       }
       // 在途回滚 journal:只删已完成的(`rollback_complete`);未完成 = 还有在途事务,暂态等下一轮

@@ -752,7 +752,13 @@ export const V1_D3A_MUTATIONS: readonly V1D3AMutation[] = [
   {
     id: 'finalize_candidate_delete_unasserted',
     clause: 'R7 删候选工作副本之前复核两把锁',
-    edits: [swap(AP, 'await assertBoth(held); // 每个删除写点之前:丢锁 → 原样上抛,该文件不删', '')],
+    edits: [
+      swap(
+        AP,
+        'await assertBoth(held); // 每个删除写点之前(紧贴删除,在异步形状读取之后):丢锁 → 原样上抛,该文件不删',
+        '',
+      ),
+    ],
     tests: [FA],
     expectRed: [
       'finalize_lost_before_first_copy',
@@ -773,10 +779,24 @@ export const V1_D3A_MUTATIONS: readonly V1D3AMutation[] = [
   {
     id: 'finalize_candidate_shape_unchecked',
     clause: 'R7 删候选副本是单文件边界:路径上是目录 / 符号链接 → fail-closed,不递归删除',
-    edits: [swap(AP, "if (shape === 'other') throw new RsiLockError('state_dir_unsafe');", '')],
+    edits: [swap(AP, "if (shape !== 'file') throw new RsiLockError('state_dir_unsafe');", '')],
     tests: [FA],
     expectRed: ['finalize_refuses_non_regular_candidate_path'],
     mustKill: ['finalize_refuses_non_regular_candidate_path'],
+  },
+  {
+    id: 'finalize_candidates_dir_unchecked',
+    clause: 'R7:`candidates/` 本身必须是真实目录(符号链接 → 删除会落到别处)',
+    edits: [
+      swap(
+        AP,
+        "if (dshape !== 'dir' && dshape !== 'missing') throw new RsiLockError('state_dir_unsafe');",
+        '',
+      ),
+    ],
+    tests: [FA],
+    expectRed: ['finalize_refuses_symlinked_candidates_dir'],
+    mustKill: ['finalize_refuses_symlinked_candidates_dir'],
   },
   {
     id: 'finalize_personal_unchecked',

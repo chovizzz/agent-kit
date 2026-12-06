@@ -137,6 +137,18 @@ describe('生产 finalize 的单文件删除边界', () => {
     expect(await readText(target)).toBe(`{"id":"${K}"}\n`);
   });
 
+  it('finalize_refuses_symlinked_candidates_dir:candidates/ 本身是指向别处的符号链接 → fail-closed 抛错,链接目标里同名文件原样', async () => {
+    const f = await fixture('fa-cdir-', []);
+    const elsewhere = path.join(f.svc.rsi, 'elsewhere');
+    await put(f.svc, path.join(elsewhere, `${X}.json`), 'must-survive\n');
+    await rm(f.svc, f.dir);
+    await symlink(f.svc.f.fx, elsewhere, f.dir);
+    await expect(
+      makeCleanup(f.svc.ctx, f.w.h).finalize([X], locks(Infinity).held),
+    ).rejects.toMatchObject({ kind: 'state_dir_unsafe' });
+    expect(await readText(path.join(elsewhere, `${X}.json`))).toBe('must-survive\n');
+  });
+
   it('finalize_missing_candidate_copy_is_fine:F 的副本本来就不存在 → 不报错(已清),其余照常', async () => {
     const f = await fixture('fa-missing-', []);
     await rm(f.svc, path.join(f.dir, `${X}.json`));

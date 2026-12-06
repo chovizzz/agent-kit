@@ -22,6 +22,7 @@ import {
   writePurgeJournal,
 } from '../../../src/rsi/services/purge-journal.js';
 import { resumeTaintWith } from '../../../src/rsi/services/taint.js';
+import { exists, readText } from '../../../src/io/read-fs.js';
 import { mkdirp, remove } from '../../../src/io/safe-fs.js';
 import * as path from 'node:path';
 import { KEY_D, makeSc, type Sc } from '../b5c-fixture.js';
@@ -190,6 +191,16 @@ describe('journal 持久化写点之前丢锁', () => {
         hooks: { point: (n) => void (isJournalPoint(n) && names.push(n)) },
       });
       expect(names.length, '正向前提:journal 写点足够多').toBeGreaterThan(20);
+      // 预期的写点种类显式登记(不是当次运行自报了什么就测什么)
+      expect([...new Set(names)].sort()).toEqual(
+        [
+          'before:tmp-remove:purge-journal',
+          'before:tmp-write:purge-journal',
+          'before:rename:purge-journal',
+          'before:remove:purge-journal',
+          'before:remove:purge-journal-tmp',
+        ].sort(),
+      );
       const picks = new Set<number>();
       for (const nm of new Set(names)) {
         picks.add(names.indexOf(nm) + 1);
@@ -201,14 +212,21 @@ describe('journal 持久化写点之前丢锁', () => {
         const box: Parameters<typeof walkPort>[0] = { advances: 0 };
         let n = 0;
         let atLoss = -1;
-        let journalAtLoss = '';
+        let atLossRaw = '';
+        const jfile = path.join(sc.s.rsi, 'purge-journal.json');
+        /** 正式 journal 的原始字节 + 临时文件是否存在 / 其原始字节(失败的写点既不能先提交,也不能先留下临时文件) */
+        const rawState = async (): Promise<string> =>
+          JSON.stringify([
+            (await exists(jfile)) ? await readText(jfile) : null,
+            (await exists(`${jfile}.tmp`)) ? await readText(`${jfile}.tmp`) : null,
+          ]);
         const err = await runFull(sc, {
           personal: walkPort(box),
           hooks: {
             point: async (name) => {
               if (!isJournalPoint(name) || ++n !== k) return;
               atLoss = box.advances;
-              journalAtLoss = JSON.stringify(await journalOf(sc));
+              atLossRaw = await rawState();
               await remove(sc.s.f.fx, path.join(sc.s.rsi, 'lock')); // 失锁:该写点的 assertHeld 抛错
             },
           },
@@ -216,8 +234,8 @@ describe('journal 持久化写点之前丢锁', () => {
         expect(err, `k=${k} ${names[k - 1]}`).toMatchObject({ kind: 'lock_lost' });
         expect(atLoss, `k=${k}`).toBeGreaterThanOrEqual(0);
         expect(box.advances, `k=${k}:丢锁之后端口不再被推进`).toBe(atLoss);
-        // 在重新拿锁之前断言:失败的写点没有先提交
-        expect(JSON.stringify(await journalOf(sc)), `k=${k}`).toBe(journalAtLoss);
+        // 在重新拿锁之前断言:失败的写点没有先提交,也没有先写出临时文件
+        expect(await rawState(), `k=${k}`).toBe(atLossRaw);
         // 重新拿锁:从落盘的记录续做到完成(journal 删除)
         const box2: Parameters<typeof walkPort>[0] = { advances: 0 };
         await mkdirp(sc.s.f.fx, sc.s.rsi, 0o700);
