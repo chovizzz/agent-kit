@@ -78,6 +78,26 @@ describe('E2 换代沿用旧冻结路径', () => {
     expect(objectExists(w, newOid)).toBe(false);
   });
 
+  it('reflog_only_successor_blob_enters_oids_before_cleanup:后继提交只被 reflog 引用(分支已回到 target_tip)时,其冻结路径上的新 blob 也在 R5 清掉 reflog 之前并入 F(换代),不直接进 verified', async () => {
+    const w = await makeWorld('lin-rl-');
+    await seedHistory(w);
+    const port = realPort(w);
+    const rw = await drive(port, null, [BAD_RUN], 'rewritten');
+    expect(rw.rec?.state).toBe('rewritten');
+    const target = (rw.rec as { target_tip: string }).target_tip;
+    await commitFiles(w, [{ path: `rules/${X}.md`, content: 'REFLOG-ONLY-SECRET\n' }]);
+    const newOid = blobOid(w, 'REFLOG-ONLY-SECRET\n');
+    git(w, ['reset', '--hard', target]); // 该提交此后只剩 reflog 引用
+    const next = await step(port, rw.rec);
+    if (next.kind !== 'edge' || next.next.state !== 'frozen')
+      throw new Error(`应回 frozen:${JSON.stringify(next)}`);
+    expect(next.next.frozen.oids).toContain(newOid);
+    expect(next.next.old_head).toBe(target);
+    const fin = await drive(port, next.next);
+    expect(fin.rec?.state).toBe('cleaned');
+    expect(objectExists(w, newOid)).toBe(false);
+  });
+
   it('discover_keeps_prior_paths:keep.paths 里的路径即使当前历史没有任何记录引用它,也收集其全部 blob OID', async () => {
     const w = await makeWorld('lin-disc-');
     await seedHistory(w);

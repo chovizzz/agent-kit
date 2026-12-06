@@ -508,6 +508,14 @@ export const V1_D3A_MUTATIONS: readonly V1D3AMutation[] = [
     mustKill: ['e2_successor_blob_on_frozen_path_enters_oids', 'discover_keeps_prior_paths'],
   },
   {
+    id: 'r5_reflog_only_oids_unchecked',
+    clause: 'R5 清掉 reflog 之前把只被 reflog 引用的后继提交在冻结路径上的新 OID 并入 F(换代)',
+    edits: [swap(PP, 'if (extra.length > 0) {', 'if (extra.length < 0) {')],
+    tests: [LIN],
+    expectRed: ['reflog_only_successor_blob_enters_oids_before_cleanup', 'E2 换代沿用旧冻结路径'],
+    mustKill: ['reflog_only_successor_blob_enters_oids_before_cleanup'],
+  },
+  {
     id: 'rev_list_display_name_trusted',
     clause:
       '共享别名只用 ls-tree -z 的精确路径;rev-list --objects 的有损显示名(换行处截断)不参与判定',

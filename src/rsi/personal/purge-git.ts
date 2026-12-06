@@ -552,6 +552,27 @@ export const snapshotsEqual = (a: HistorySnapshot, b: HistorySnapshot): boolean 
   a.roots.length === b.roots.length &&
   a.roots.every((r, i) => r === b.roots[i]);
 
+/**
+ * 冻结路径在 `roots`(含 reflog 两侧)可达的**全部**提交里出现过的 blob / 条目 OID 中,不在 `frozen.oids` 里的那些(升序)。
+ * R5 清掉 reflog 之前调用:只被 reflog 引用的后继提交若在冻结路径上写过新对象,清理之后就没有任何东西能再把该路径与该 OID 关联起来,
+ * 对象因 `.keep` pack 等原因留存时判据 e 也不会去问它。只读树,不解析记录(清理会清掉的垃圾不应因解析失败而卡住)。
+ */
+export function uncoveredFrozenPathOids(
+  git: ClosedGit,
+  roots: readonly string[],
+  frozen: PurgeFrozenSet,
+): string[] {
+  const drop = new Set(frozen.paths);
+  const have = new Set(frozen.oids);
+  const extra = new Set<string>();
+  for (const c of listCommits(git, roots)) {
+    for (const e of treeEntries(git, c.oid)) {
+      if (drop.has(e.path) && !have.has(e.oid)) extra.add(e.oid);
+    }
+  }
+  return uniqSorted(extra);
+}
+
 export type CriteriaResult =
   | { kind: 'ok'; shared: { oid: string; path: string }[] }
   /** 判据 a–d 失败:F 的内容标识在当前历史再现(调用方:HEAD 是 `target_tip` 后代 → E2;否则停留) */

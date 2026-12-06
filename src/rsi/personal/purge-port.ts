@@ -50,6 +50,7 @@ import {
   snapshotsEqual,
   stillPresent,
   takeSnapshot,
+  uncoveredFrozenPathOids,
 } from './purge-git.js';
 import { revParse, gitMust, type ClosedGit } from './repo-check.js';
 import { isTerminalLifecycle } from './transition-table.js';
@@ -402,6 +403,11 @@ async function rewritten(
     const tip = checkRewritable(git); // R0:清理之前不得有别的引用(否则会清掉用户其它分支的 reflog);返回现读的 tip
     if (tip !== rec.target_tip && !isAncestor(git, rec.target_tip, tip)) {
       return stay('diverged_after_rewrite'); // 不动用户引用,不自动接受基线
+    }
+    // R5 清掉 reflog 之前:只被 reflog 引用的后继提交若在冻结路径上写过新对象,其 OID 必须先并入 F(换代)再清理,否则判据 e 永远不会去问它
+    const extra = uncoveredFrozenPathOids(git, takeSnapshot(git).roots, rec.frozen);
+    if (extra.length > 0) {
+      return replan(rec, { ids: [], paths: [], oids: extra, shas: [] }, tip);
     }
     cleanup(git); // R5(幂等)
     const s1 = takeSnapshot(git);
