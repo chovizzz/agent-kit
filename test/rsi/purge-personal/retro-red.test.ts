@@ -88,10 +88,10 @@ describe('高 2:reflog-only 提交写到冻结路径的 blob,tip 里仍有别名
     const LEAK = 'LEAK-ONLY-IN-REFLOG\n';
     const d = await commitFiles(w, [{ path: `rules/${X}.md`, content: LEAK }]);
     await resetAndSync(w, target); // d 此后只剩 reflog 引用
-    await commitFiles(w, [{ path: 'other/keep.md', content: LEAK }]);
+    await commitFiles(w, [{ path: 'rules/keep-copy.md', content: LEAK }]);
     const leak = blobOid(w, LEAK);
     expect(gitRaw(w, ['merge-base', '--is-ancestor', d, tipOf(w)]).status, '前提').toBe(1);
-    expect(git(w, ['rev-parse', `${tipOf(w)}:other/keep.md`]), '前提:tip 里有别名').toBe(leak);
+    expect(git(w, ['rev-parse', `${tipOf(w)}:rules/keep-copy.md`]), '前提:tip 里有别名').toBe(leak);
     const infos: PurgeInfo[] = [];
     const fin = await drive(
       realPort(w, (i) => infos.push(i)),
@@ -100,7 +100,7 @@ describe('高 2:reflog-only 提交写到冻结路径的 blob,tip 里仍有别名
     expect(fin.rec?.state, '前提:普通别名不阻断完成').toBe('cleaned');
     expect(infos.flatMap((i) => [...(i.sharedBlobRetained ?? [])])).toContainEqual({
       oid: leak,
-      path: 'other/keep.md',
+      path: 'rules/keep-copy.md',
     });
     expect(objectExists(w, leak), '共享 blob 保留').toBe(true);
   });
