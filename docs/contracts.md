@@ -3982,7 +3982,7 @@ rsi 的锁(仓库 `.state/`)与 update / sync 的锁(HOME 下 `.local/state/agen
 
 - 处理顺序确定:agent(`claude`、`codex`、`pi`)→ 文件 mtime 升序 → 路径字节序。
 - R20-6.8 **检查点**:每个会话文件开始前、每处理 1000 行、每个提交步骤前,worker 重新调用 `rsiStateOf()` 并比对本次**运行绑定**(R20-3.9.2):停止标记出现 → `stopped`;配置不可用或停止采集 → `skipped_collect_blocked`;状态不再是 `confirmed`、`repo` 身份变化、`policy_fp` 或 `agents` 变化(**包括只收紧排除**)→ `skipped_binding_changed`。三者都放弃本次全部未提交结果、不推进 cursor;下一次运行按新策略重来(收紧后的那次运行不会提交按旧策略读到的数据)。 (订正见 §20.14 B4 订正 #6) (订正见 §20.14 B4 订正(补) B4b-1、B4b-7)
-- R20-6.9 **cursor、全量扫描与提交**: (订正见 §20.14 B4 订正(补) B4b-2、B4b-4、B4b-6、B4c2-1、B4c2-2)
+- R20-6.9 **cursor、全量扫描与提交**: (订正见 §20.14 B4 订正(补) B4b-2、B4b-4、B4b-6、B4c2-1、B4c2-2) (游标条目「未改动」判据订正见 §21 W0-39:`dev` 不参与)
   - `.state/rsi/cursor.json`(`RsiCursor`):`{schema_version, fingerprint, full_scan: {epoch, started_at, done, last_completed_at}, files: {<session_ref>: {agent, size, mtime_ms, dev, ino, project_key, epoch, status}}}`,其中 `project_key` 是 `p_…` 字符串或 `null`(归属不明),`status` ∈ `ok|too_large|read_error|excluded|self_state|unknown_project`。
   - `fingerprint` = sha256(采集器版本、各 reader 版本、脱敏规则版本、overlay 里与脱敏有关字段的 sha256、排除策略指纹(规范化排除项哈希 + agents)、`salt_fp`、kit 主版本)的 canonical JSON。
   - 文件「未改动」= `size`、`mtime_ms`、`dev`、`ino` 全等**且**其 `epoch` 等于当前 `full_scan.epoch`。
@@ -4881,7 +4881,7 @@ A5 实装(`src/contracts/rsi-hooks.ts`、`src/io/hooks-fs.ts`、`src/rsi/hooks/*
 - R20-16.1 位置:用户配置 `[rsi.session]`(R20-2.1 的唯一入口;kit 只读不写)。L-base 的 `RsiBaseSchema.session` **保持「表或缺省」的宽松占位不变**;严格校验只在 L-session 层用独立的 `RsiSessionSchema` 做(R20-2.6),动态的日期判断不进任何共享 schema。L-session 失败只禁用会话授权,L0、worker、其它命令照常。
 - R20-16.2 `RsiSessionSchema`(strictObject,只做静态校验):`enabled`(布尔);`agents`(非空数组,元素 ∈ `claude|codex|pi`,不得重复);`expires`(`YYYY-MM-DD`,须是真实存在的日历日期);`auto`(`s1|s2`,缺省 `s1`;A4 只校验、不消费,消费方是 P2 / §21)。有效期范围与「`agents` ⊆ `[rsi] agents`」不在 schema 里,由 R20-16.3 的第二阶段判定。
 - R20-16.3 判定(每次 digest / ingest 调用现读现判,不缓存;本次调用开始时取一次 UTC 今天并全程沿用),按顺序取第一个命中:①表缺失,或表内 `enabled` 恰为 `false` → `off`(其余字段不校验);②过不了 `RsiSessionSchema`(含 `enabled` 非布尔、日期格式或日历非法、未知字段)→ `invalid`;③`agents` 不是 `[rsi] agents` 的子集 → `invalid`;④不满足「今天 < `expires` ≤ 今天 + 90 天」→ `expired`;⑤声明的 `--agent` 不在 `agents` → `agent_not_authorized`;⑥否则 `ok`。非 `ok` → 退出 4 `RSI_SESSION_DENIED reason=<判定>`,零写入(R20-16.12 的观察性作废除外)。
-- R20-16.4 授权策略指纹 `session_policy_fp` = sha256(canonical JSON:`[rsi.session]` 规范化后的值、`[rsi] agents`、排除项集合的哈希、overlay 有无与内容 sha256、`[rsi] repo` 的 `(dev, ino)`)。digest 记录它;ingest 用它判断「授权或排除自 digest 以来是否变过」(R20-16.15)。
+- R20-16.4 授权策略指纹 `session_policy_fp` = sha256(canonical JSON:`[rsi.session]` 规范化后的值、`[rsi] agents`、排除项集合的哈希、overlay 有无与内容 sha256、`[rsi] repo` 的 `(dev, ino)`)。digest 记录它;ingest 用它判断「授权或排除自 digest 以来是否变过」(R20-16.15)。 (订正见 §21 W0-39:仓库项改为 realpath 哈希与 `ino`,`dev` 不参与)
 
 #### 20.16-2 `rsi digest --agent <a> --json`
 
@@ -5642,7 +5642,7 @@ agent-kit judge --confirm-reflector --run <run_id> [--proposal <id>]… --write 
 ### 21.3 个人层存储与私有仓库
 
 - R21-3.1 `[V1]` 位置固定 `<真实 HOME>/.local/share/agent-kit/personal/`(在 `HOME_WRITE_TABLE` 的 kit 条目 `.local/share/agent-kit/` 之内),不可配置,**每个 HOME 唯一**(与 `[rsi] repo` 无关)。目录布局(v3.1 §3.1):`rules/<id>.md`、`pitfalls/<id>.md`、`methods/<id>/SKILL.md`(V3)、`agents/<id>.md`(V3)、`capabilities/<agent>/<capability>.md`(V5)、`exec/<id>/{script, manifest.json}`(V6a)、`cases/auto/<cluster>/`(V3)、`lifecycle/<id>.json`(`PersonalLifecycleRecord`)。固定分支 `rsi`。树中任何位置不得出现 `.gitattributes`、`.gitmodules`、符号链接、可执行位(E1 脚本以普通文件存放,执行时复制,R21-16.4)。
-- R21-3.2 `[V1]` **HOME 侧个人层状态** `<真实 HOME>/.local/state/agent-kit/rsi-personal/`(0700,在 kit 条目 `.local/state/agent-kit/` 之内,经 home-fs 新授权写,§21.18 第 10 条):`lock`(个人层锁 `personal/lock`,协议同 R20-5.5)、`head.json`(kit 最近一次提交的 `head` 与 `owner_repo_fp` = `sha256(realpath([rsi] repo), dev, ino)` 前 16 位)、`commit-journal.json`(R21-3.6a)、`txn/<id>.json`(回滚与撤销 journal)、`revocations.jsonl`(撤销凭据,R21-9.5)、`last_local_sync.json`(本机 payload 的最近一次 safe 同步结果,**不写** `UpdateState`)。这些文件不依赖 `[rsi] repo`,`[rsi]` 关闭或换仓库后仍可找到。
+- R21-3.2 `[V1]` **HOME 侧个人层状态** `<真实 HOME>/.local/state/agent-kit/rsi-personal/`(0700,在 kit 条目 `.local/state/agent-kit/` 之内,经 home-fs 新授权写,§21.18 第 10 条):`lock`(个人层锁 `personal/lock`,协议同 R20-5.5)、`head.json`(kit 最近一次提交的 `head` 与 `owner_repo_fp` = `sha256(realpath([rsi] repo), dev, ino)` 前 16 位)、`commit-journal.json`(R21-3.6a)、`txn/<id>.json`(回滚与撤销 journal)、`revocations.jsonl`(撤销凭据,R21-9.5)、`last_local_sync.json`(本机 payload 的最近一次 safe 同步结果,**不写** `UpdateState`)。这些文件不依赖 `[rsi] repo`,`[rsi]` 关闭或换仓库后仍可找到。 (`owner_repo_fp` 订正见 §21 W0-39:新算法不含 `dev`,兼容旧值)
 - R21-3.3 `[V1]` **锁序**(全局,不可反转):`rsi/lock`(仓库,R20-5.3)→ `personal/lock`(HOME)→ sync 锁(§19.5)。全部为试锁。worker 与 §21.12 的 `--write` 前台命令按此序获取;`rsi auto clear --write` 在 `[rsi]` 不可用时只拿后两把(R21-9.5)。update 的自动同步只拿 update 锁 → sync 锁,不拿前两把,无环。
 - R21-3.4 `[V1]` **结构校验**(每次操作前,先于 R21-3.5;任一不满足 → 熔断 `personal_repo_invalid`):`.git` 是真实目录(不是 gitdir 文件、不是符号链接、不是 worktree 链接);非裸仓库;无 `objects/info/alternates`;无 `config.worktree`;仓库本地 `.git/config` 只含白名单键(`core.repositoryformatversion`、`core.filemode`、`core.bare`、`core.logallrefupdates`、`core.ignorecase`、`core.precomposeunicode`),出现其它任何键(含 `include.*`、`filter.*`、`remote.*`、`core.hooksPath`、`core.sshCommand`)即不满足;`git remote` 为空;目录属主为当前 uid、权限恰为 0700;树满足 R21-3.1 的禁止项。
 
