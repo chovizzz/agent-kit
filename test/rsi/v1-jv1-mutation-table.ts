@@ -671,4 +671,477 @@ export const V1_JV1_MUTATIONS: readonly V1JV1Mutation[] = [
 ];
 
 /** 变异整表执行后由主代理回填(本块不执行变异) */
-export const V1_JV1_RESULTS: readonly V1JV1Result[] = [];
+export const V1_JV1_RESULTS: readonly V1JV1Result[] = [
+  {
+    id: 'retired_gate_removed',
+    failed: 5,
+    skipped: 0,
+    killedBy: [
+      'JV-1 人工键入厂商的写入停用 --ingest --write 恒拒:退出 2 manual_vendor_retired;不开终端、不读 stdin、暂存区字节不变;同一 payload 干跑仍通过',
+      'JV-1 人工键入厂商的写入停用 --confirm-reflector --write 恒拒:不开终端,反思器侧不再有任何键入提示,提案字节不变',
+      'JV-1 人工键入厂商的写入停用 参数错误的优先级不变(write_required / mode_conflict 先于停用码);--replace --write 同样停用',
+      'JV-1 人工键入厂商的写入停用 生产出口:导出的 command 与 cli 路由都停用(无法经任何入口再写)',
+      'JV-1 人工键入厂商的写入停用 legacyTtyWrite 只在 judge-ingest.ts 里出现,src/ 的其它文件(含 cli.ts)不得设置它',
+    ],
+    restored: true,
+  },
+  {
+    id: 'retired_default_open',
+    failed: 5,
+    skipped: 0,
+    killedBy: [
+      'JV-1 人工键入厂商的写入停用 --ingest --write 恒拒:退出 2 manual_vendor_retired;不开终端、不读 stdin、暂存区字节不变;同一 payload 干跑仍通过',
+      'JV-1 人工键入厂商的写入停用 --confirm-reflector --write 恒拒:不开终端,反思器侧不再有任何键入提示,提案字节不变',
+      'JV-1 人工键入厂商的写入停用 参数错误的优先级不变(write_required / mode_conflict 先于停用码);--replace --write 同样停用',
+      'JV-1 人工键入厂商的写入停用 生产出口:导出的 command 与 cli 路由都停用(无法经任何入口再写)',
+      'JV-1 人工键入厂商的写入停用 legacyTtyWrite 只在 judge-ingest.ts 里出现,src/ 的其它文件(含 cli.ts)不得设置它',
+    ],
+    restored: true,
+  },
+  {
+    id: 'retired_only_ingest',
+    failed: 2,
+    skipped: 0,
+    killedBy: [
+      'JV-1 人工键入厂商的写入停用 --confirm-reflector --write 恒拒:不开终端,反思器侧不再有任何键入提示,提案字节不变',
+      'JV-1 人工键入厂商的写入停用 生产出口:导出的 command 与 cli 路由都停用(无法经任何入口再写)',
+    ],
+    restored: true,
+  },
+  {
+    id: 'retired_code_not_stable',
+    failed: 4,
+    skipped: 0,
+    killedBy: [
+      'JV-1 人工键入厂商的写入停用 --ingest --write 恒拒:退出 2 manual_vendor_retired;不开终端、不读 stdin、暂存区字节不变;同一 payload 干跑仍通过',
+      'JV-1 人工键入厂商的写入停用 --confirm-reflector --write 恒拒:不开终端,反思器侧不再有任何键入提示,提案字节不变',
+      'JV-1 人工键入厂商的写入停用 参数错误的优先级不变(write_required / mode_conflict 先于停用码);--replace --write 同样停用',
+      'JV-1 人工键入厂商的写入停用 生产出口:导出的 command 与 cli 路由都停用(无法经任何入口再写)',
+    ],
+    restored: true,
+  },
+  {
+    id: 'legacy_flag_leaks',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      'JV-1 人工键入厂商的写入停用 legacyTtyWrite 只在 judge-ingest.ts 里出现,src/ 的其它文件(含 cli.ts)不得设置它',
+    ],
+    restored: true,
+  },
+  {
+    id: 'reflector_self_report_trusted',
+    failed: 2,
+    skipped: 0,
+    killedBy: [
+      'JV-1 会话自报厂商与实际模型不符 → 以实际模型为准 反思器自报 vendor=anthropic 但调用的模型是 gpt:不得当作可证明(REFLECTOR_VENDOR_MISMATCH),与 openai 裁判配对也不放行',
+      'JV-1 同厂商与 unknown 不放行 评审模型 unknown(无法归族)→ 不放行;反思器模型 unknown 同理',
+    ],
+    restored: true,
+  },
+  {
+    id: 'judge_self_report_trusted',
+    failed: 3,
+    skipped: 0,
+    killedBy: [
+      'JV-1 会话自报厂商与实际模型不符 → 以实际模型为准 裁判记录自报 vendor=openai 但最后一跳实际模型是 claude:JUDGE_VENDOR_UNPROVEN,tier none',
+      'JV-1 同厂商与 unknown 不放行 评审模型 unknown(无法归族)→ 不放行;反思器模型 unknown 同理',
+      'JV-1 同厂商与 unknown 不放行 personal 层判官信号:最后一跳模型 unknown 的 spawned 裁决 → not_verified(不作信号);相符的同一夹具给出信号',
+    ],
+    restored: true,
+  },
+  {
+    id: 'same_family_passes',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      'JV-1 同厂商与 unknown 不放行 提案与评审的实际模型同族(都是 claude)→ VENDOR_NOT_CROSS,不放行',
+    ],
+    restored: true,
+  },
+  {
+    id: 'session_hop_usable',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      'JV-1 会话自报的提案没有 kit 实际调用的模型 → 无来源即 none,不再有键入出口 session_declared 无确认:反思器侧 none + REFLECTOR_SESSION_DECLARED;judge --run-llm 的逐跳判定 usable=false(不论 backend 自报什么)',
+    ],
+    restored: true,
+  },
+  {
+    id: 'legacy_confirmed_unreadable',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      'JV-1 会话自报的提案没有 kit 实际调用的模型 → 无来源即 none,不再有键入出口 存量记录兼容(只读):R20-18 已写入的有效 reflector.confirmed 仍按原口径解析为 self_confirmed;JV-1 不新写、也不因此放宽任何新记录',
+    ],
+    restored: true,
+  },
+  {
+    id: 'host_vendor_not_rederived',
+    failed: 4,
+    skipped: 0,
+    killedBy: [
+      'JV-1 无效的宿主记录 → none + REFLECTOR_HOST_RECORD_INVALID 记录的厂商与模型不符(自称 openai 但模型是 claude)→ 无效',
+      'JV-1 无效的宿主记录 → none + REFLECTOR_HOST_RECORD_INVALID 模型推不出(unknown)或属于覆盖层追加的族 → 无效;混合厂商的模型集合 → 无效',
+      'JV-1 无效的宿主记录 → none + REFLECTOR_HOST_RECORD_INVALID 有效 confirmed + 无效 host_recorded:不回退到 confirmed(记录被动过 = 整体 none);两者都有效时宿主记录优先',
+      'JV-1 CI(judgeChecks)与本地(checkC5)同口径;标签诚实 有效记录:本地与 CI 都放行,CI 不发 REFLECTOR_UNVERIFIABLE(压制);无效记录:两边都红,CI 码有映射',
+    ],
+    restored: true,
+  },
+  {
+    id: 'host_binding_unchecked',
+    failed: 2,
+    skipped: 0,
+    killedBy: [
+      'JV-1 宿主记录的层级与放行 宿主记录的模型与 agent 自报不符 → 以宿主为准(自报的 vendor / model / backend 一概不作依据)',
+      'JV-1 无效的宿主记录 → none + REFLECTOR_HOST_RECORD_INVALID binding 被改 / 记录被搬到别的提案或 run 上 → 无效',
+    ],
+    restored: true,
+  },
+  {
+    id: 'host_session_pointer_unchecked',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      'JV-1 无效的宿主记录 → none + REFLECTOR_HOST_RECORD_INVALID host_session 缺失 / 与 host_recorded 不是同一会话 → 无效(不过 schema 构造的手改记录)',
+    ],
+    restored: true,
+  },
+  {
+    id: 'host_invalid_accepted',
+    failed: 7,
+    skipped: 0,
+    killedBy: [
+      'JV-1 宿主记录的层级与放行 宿主记录的模型与 agent 自报不符 → 以宿主为准(自报的 vendor / model / backend 一概不作依据)',
+      'JV-1 无效的宿主记录 → none + REFLECTOR_HOST_RECORD_INVALID binding 被改 / 记录被搬到别的提案或 run 上 → 无效',
+      'JV-1 无效的宿主记录 → none + REFLECTOR_HOST_RECORD_INVALID 记录的厂商与模型不符(自称 openai 但模型是 claude)→ 无效',
+      'JV-1 无效的宿主记录 → none + REFLECTOR_HOST_RECORD_INVALID 模型推不出(unknown)或属于覆盖层追加的族 → 无效;混合厂商的模型集合 → 无效',
+      'JV-1 无效的宿主记录 → none + REFLECTOR_HOST_RECORD_INVALID host_session 缺失 / 与 host_recorded 不是同一会话 → 无效(不过 schema 构造的手改记录)',
+      'JV-1 无效的宿主记录 → none + REFLECTOR_HOST_RECORD_INVALID 有效 confirmed + 无效 host_recorded:不回退到 confirmed(记录被动过 = 整体 none);两者都有效时宿主记录优先',
+      'JV-1 CI(judgeChecks)与本地(checkC5)同口径;标签诚实 有效记录:本地与 CI 都放行,CI 不发 REFLECTOR_UNVERIFIABLE(压制);无效记录:两边都红,CI 码有映射',
+    ],
+    restored: true,
+  },
+  {
+    id: 'host_mixed_vendor_passes',
+    failed: 2,
+    skipped: 0,
+    killedBy: [
+      'vendorOfHostModels:宿主给的模型集合 → 厂商(只看模型族) 单模型 / 同厂商多模型 → 该厂商;混合 / unknown / 空 / 过多 / 不合规 → 不成立',
+      'ingest 记录宿主会话 读不出 / 推不出 → 只留指针,ingest 仍成功,证据 none(读取失败、混合厂商、unknown 模型、抛错)',
+    ],
+    restored: true,
+  },
+  {
+    id: 'host_unknown_vendor_passes',
+    failed: 2,
+    skipped: 0,
+    killedBy: [
+      'vendorOfHostModels:宿主给的模型集合 → 厂商(只看模型族) 单模型 / 同厂商多模型 → 该厂商;混合 / unknown / 空 / 过多 / 不合规 → 不成立',
+      'ingest 记录宿主会话 读不出 / 推不出 → 只留指针,ingest 仍成功,证据 none(读取失败、混合厂商、unknown 模型、抛错)',
+    ],
+    restored: true,
+  },
+  {
+    id: 'host_binding_covers_host_fields',
+    failed: 2,
+    skipped: 0,
+    killedBy: [
+      'JV-1 无效的宿主记录 → none + REFLECTOR_HOST_RECORD_INVALID 有效 confirmed + 无效 host_recorded:不回退到 confirmed(记录被动过 = 整体 none);两者都有效时宿主记录优先',
+      'JV-1 无效的宿主记录 → none + REFLECTOR_HOST_RECORD_INVALID 存量确认不受影响:给已确认提案补写 host_session 指针后,confirmed 的绑定仍有效(host_* 不进它的哈希)',
+    ],
+    restored: true,
+  },
+  {
+    id: 'reader_non_assistant_counted',
+    failed: 2,
+    skipped: 0,
+    killedBy: [
+      '读取:只认宿主写的 assistant message.model agent 输出文本里的 "model":"…" 不是证据;user 行里的 model 字段也不算',
+      '读取:会话绑定(环境变量只是线索,会话里必须有宿主写的、含 digest id 的工具结果) user 行里非 tool_result 的文本块、attachment 行、api-request-blob 行、非 text 块含 digest id 都不算',
+    ],
+    restored: true,
+  },
+  {
+    id: 'reader_user_model_counted',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      '读取:只认宿主写的 assistant message.model agent 输出文本里的 "model":"…" 不是证据;user 行里的 model 字段也不算',
+    ],
+    restored: true,
+  },
+  {
+    id: 'reader_synthetic_counted',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      '读取:只认宿主写的 assistant message.model 宿主给 API 报错行写的 <synthetic> 不是模型输出:跳过;只剩它 → no_assistant_in_window',
+    ],
+    restored: true,
+  },
+  {
+    id: 'reader_window_ignored',
+    failed: 3,
+    skipped: 0,
+    killedBy: [
+      '读取:只认宿主写的 assistant message.model 窗口内单一模型 → ok;窗口外的行(哪怕模型不同)不参与',
+      '读取:只认宿主写的 assistant message.model 窗口内没有 assistant 行 → no_assistant_in_window(空集不是「单一模型」)',
+      '读取:只认宿主写的 assistant message.model 窗口内行的 sessionId 与请求不符 → session_mismatch;窗口外的不符不管(分叉 / 续写的会话)',
+    ],
+    restored: true,
+  },
+  {
+    id: 'reader_session_mismatch_ignored',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      '读取:只认宿主写的 assistant message.model 窗口内行的 sessionId 与请求不符 → session_mismatch;窗口外的不符不管(分叉 / 续写的会话)',
+    ],
+    restored: true,
+  },
+  {
+    id: 'reader_ambiguous_first_wins',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      '读取:定位与边界(fail-closed) 同一会话 id 出现在两个项目目录 → ambiguous_session;一个 → ok',
+    ],
+    restored: true,
+  },
+  {
+    id: 'reader_empty_window_ok',
+    failed: 2,
+    skipped: 0,
+    killedBy: [
+      '读取:只认宿主写的 assistant message.model 宿主给 API 报错行写的 <synthetic> 不是模型输出:跳过;只剩它 → no_assistant_in_window',
+      '读取:只认宿主写的 assistant message.model 窗口内没有 assistant 行 → no_assistant_in_window(空集不是「单一模型」)',
+    ],
+    restored: true,
+  },
+  {
+    id: 'reader_uuid_dir_link_followed',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      '读取:定位与边界(fail-closed) 符号链接:会话根 / 项目目录 / 会话文件 / subagents 目录都不跟随',
+    ],
+    restored: true,
+  },
+  {
+    id: 'reader_terminated_bad_tail_ignored',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      '读取:只认宿主写的 assistant message.model 活文件:最后一行是写了一半的 → 忽略;坏行后面还有行 → bad_line;缺时间戳 → bad_line',
+    ],
+    restored: true,
+  },
+  {
+    id: 'discover_prefix_run_id_matches',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      '回填定位:按 run_id 找唯一会话(只是定位,不是厂商证据) run id 按完整 token 比较:只有更长 id 的前缀命中 → not_found;真命中 + 另一会话里的更长 id → 唯一',
+    ],
+    restored: true,
+  },
+  {
+    id: 'discover_foreign_session_line_counts',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      '回填定位:按 run_id 找唯一会话(只是定位,不是厂商证据) 命中行自己的 sessionId 与所在文件的会话不一致 → 不算命中',
+    ],
+    restored: true,
+  },
+  {
+    id: 'ci_host_cross_field_unchecked',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      'JV-1 宿主记录的 CI 结构校验 结构非法(多余键 / 会话 id 形状不对 / 坏 binding / 缺 models)→ CONFIRM_INVALID',
+    ],
+    restored: true,
+  },
+  {
+    id: 'backfill_no_readback',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      '写后回读 落盘内容与预期序列化不一致(存储层写歪了)→ 不算写成功:failure=state_invalid,written=0',
+    ],
+    restored: true,
+  },
+  {
+    id: 'ingest_agent_unchecked',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      'ingest 记录宿主会话 --agent 不是 claude(codex)→ 不读宿主文件,不写 host_*(环境里残留的 Claude 会话 id 不能给别的 agent 背书)',
+    ],
+    restored: true,
+  },
+  {
+    id: 'ingest_window_open',
+    failed: 2,
+    skipped: 0,
+    killedBy: [
+      'ingest 记录宿主会话 claude + 合法会话 id + 读到单一模型 → host_session 指针 + host_recorded;厂商证据 host_recorded / anthropic;窗口 = digest 前 1 分钟 .. 现在',
+      'ingest 记录宿主会话 digest 之前的行(别的模型)不进窗口:窗口起点 = digest 签发时间 − 1 分钟,不是 0',
+    ],
+    restored: true,
+  },
+  {
+    id: 'backfill_confirmed_overwritten',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      '回填:指针重读 / 跳过规则 已有 reflector.confirmed(存量人工确认)→ skipped,不碰;spawned 提案 → skipped;proposal 过滤只处理指定的',
+    ],
+    restored: true,
+  },
+  {
+    id: 'backfill_lock_not_asserted',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      '回填:无指针的存量提案按 run_id 定位唯一会话 --write:取锁、逐条原子写;只多出 reflector.host_session / host_recorded;证据层级变 host_recorded;已有 judge 等其余字段原样',
+    ],
+    restored: true,
+  },
+  {
+    id: 'ci_host_session_shape_unchecked',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      'JV-1 宿主记录的 CI 结构校验 仅带 host_session 指针(无 host_recorded)的 session_declared:合法放行;结构非法 / 窗口倒置 → CONFIRM_INVALID',
+    ],
+    restored: true,
+  },
+  {
+    id: 'ci_host_on_spawned_accepted',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      'JV-1 宿主记录的 CI 结构校验 host_session / host_recorded 出现在 spawned / 缺省 provenance 的提案上 → CONFIRM_INVALID',
+    ],
+    restored: true,
+  },
+  {
+    id: 'anchor_check_removed',
+    failed: 10,
+    skipped: 0,
+    killedBy: [
+      '读取:会话绑定(环境变量只是线索,会话里必须有宿主写的、含 digest id 的工具结果) 正向对照:窗口内有宿主写的 tool_result 含 digest id → ok;同一会话去掉它 → anchor_not_found',
+      '读取:会话绑定(环境变量只是线索,会话里必须有宿主写的、含 digest id 的工具结果) 指向别的会话(该会话里没有这个 digest id)→ anchor_not_found,哪怕它窗口内有 assistant 行',
+      '读取:会话绑定(环境变量只是线索,会话里必须有宿主写的、含 digest id 的工具结果) assistant 自己写的文本 / tool_use 输入里的 digest id 不算(那是模型写的,不是宿主的工具结果)',
+      '读取:会话绑定(环境变量只是线索,会话里必须有宿主写的、含 digest id 的工具结果) user 行里非 tool_result 的文本块、attachment 行、api-request-blob 行、非 text 块含 digest id 都不算',
+      '读取:会话绑定(环境变量只是线索,会话里必须有宿主写的、含 digest id 的工具结果) 命中行在锚点窗口外 → 不算;命中行自己的 sessionId 不是被读会话 → 不算(拼接进来的别会话的行)',
+      '读取:会话绑定(环境变量只是线索,会话里必须有宿主写的、含 digest id 的工具结果) digest id 按完整 token 比较:更长的 id 不是命中;子代理转录里的命中归到主会话',
+      '读取:会话绑定(环境变量只是线索,会话里必须有宿主写的、含 digest id 的工具结果) run_id 锚点:run=<id> 或 "run_id":"<id>" 的工具结果;锚点窗口与模型窗口各自独立;id 形状不对 → anchor_not_found',
+      'JV-1 会话指针被指向别的会话:实证 指针被指向窗口内全是 openai 模型的并发会话(它没见过这个 digest id)→ none:anthropic 裁判不会被算成跨厂商',
+      'JV-1 会话指针被指向别的会话:实证 assistant 自己在文本 / tool_use 输入里写 digest id 不算:被指向的会话里只有 assistant 写的 → none',
+      'JV-1 会话指针被指向别的会话:实证 窗口内没有含 digest id 的宿主行(行在窗口外 / 行自己的 sessionId 不是该会话)→ none',
+    ],
+    restored: true,
+  },
+  {
+    id: 'anchor_assistant_text_counted',
+    failed: 3,
+    skipped: 0,
+    killedBy: [
+      '读取:会话绑定(环境变量只是线索,会话里必须有宿主写的、含 digest id 的工具结果) assistant 自己写的文本 / tool_use 输入里的 digest id 不算(那是模型写的,不是宿主的工具结果)',
+      '读取:会话绑定(环境变量只是线索,会话里必须有宿主写的、含 digest id 的工具结果) user 行里非 tool_result 的文本块、attachment 行、api-request-blob 行、非 text 块含 digest id 都不算',
+      'JV-1 会话指针被指向别的会话:实证 assistant 自己在文本 / tool_use 输入里写 digest id 不算:被指向的会话里只有 assistant 写的 → none',
+    ],
+    restored: true,
+  },
+  {
+    id: 'anchor_row_type_ignored',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      '读取:会话绑定(环境变量只是线索,会话里必须有宿主写的、含 digest id 的工具结果) user 行里非 tool_result 的文本块、attachment 行、api-request-blob 行、非 text 块含 digest id 都不算',
+    ],
+    restored: true,
+  },
+  {
+    id: 'anchor_nontext_block_counted',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      '读取:会话绑定(环境变量只是线索,会话里必须有宿主写的、含 digest id 的工具结果) user 行里非 tool_result 的文本块、attachment 行、api-request-blob 行、非 text 块含 digest id 都不算',
+    ],
+    restored: true,
+  },
+  {
+    id: 'anchor_window_ignored',
+    failed: 3,
+    skipped: 0,
+    killedBy: [
+      '读取:会话绑定(环境变量只是线索,会话里必须有宿主写的、含 digest id 的工具结果) 命中行在锚点窗口外 → 不算;命中行自己的 sessionId 不是被读会话 → 不算(拼接进来的别会话的行)',
+      '读取:会话绑定(环境变量只是线索,会话里必须有宿主写的、含 digest id 的工具结果) run_id 锚点:run=<id> 或 "run_id":"<id>" 的工具结果;锚点窗口与模型窗口各自独立;id 形状不对 → anchor_not_found',
+      'JV-1 会话指针被指向别的会话:实证 窗口内没有含 digest id 的宿主行(行在窗口外 / 行自己的 sessionId 不是该会话)→ none',
+    ],
+    restored: true,
+  },
+  {
+    id: 'anchor_session_unchecked',
+    failed: 2,
+    skipped: 0,
+    killedBy: [
+      '读取:会话绑定(环境变量只是线索,会话里必须有宿主写的、含 digest id 的工具结果) 命中行在锚点窗口外 → 不算;命中行自己的 sessionId 不是被读会话 → 不算(拼接进来的别会话的行)',
+      'JV-1 会话指针被指向别的会话:实证 窗口内没有含 digest id 的宿主行(行在窗口外 / 行自己的 sessionId 不是该会话)→ none',
+    ],
+    restored: true,
+  },
+  {
+    id: 'anchor_prefix_matches',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      '读取:会话绑定(环境变量只是线索,会话里必须有宿主写的、含 digest id 的工具结果) digest id 按完整 token 比较:更长的 id 不是命中;子代理转录里的命中归到主会话',
+    ],
+    restored: true,
+  },
+  {
+    id: 'anchor_id_shape_unchecked',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      '读取:会话绑定(环境变量只是线索,会话里必须有宿主写的、含 digest id 的工具结果) run_id 锚点:run=<id> 或 "run_id":"<id>" 的工具结果;锚点窗口与模型窗口各自独立;id 形状不对 → anchor_not_found',
+    ],
+    restored: true,
+  },
+  {
+    id: 'ingest_anchor_wrong_id',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      'ingest 记录宿主会话 claude + 合法会话 id + 读到单一模型 → host_session 指针 + host_recorded;厂商证据 host_recorded / anthropic;窗口 = digest 前 1 分钟 .. 现在',
+    ],
+    restored: true,
+  },
+  {
+    id: 'backfill_anchor_window_is_model_window',
+    failed: 2,
+    skipped: 0,
+    killedBy: [
+      '回填:无指针的存量提案按 run_id 定位唯一会话 干跑:定位 + 读模型 + 推厂商 → would_record;不取锁、不写文件;窗口 = run 时间戳之前 15 分钟(定位窗口 = 之后 10 分钟)',
+      '回填:指针重读 / 跳过规则 提案自带 host_session 指针:按它的会话与窗口重读,不再定位',
+    ],
+    restored: true,
+  },
+  {
+    id: 'backfill_unparsable_run_still_read',
+    failed: 2,
+    skipped: 0,
+    killedBy: [
+      '回填:无指针的存量提案按 run_id 定位唯一会话 run_id 读不出时间戳(如 run-0001)→ skipped,不去定位',
+      '回填:指针重读 / 跳过规则 指针路径 run_id 读不出时间戳 → skipped(没有锚点窗口就不读)',
+    ],
+    restored: true,
+  },
+];
