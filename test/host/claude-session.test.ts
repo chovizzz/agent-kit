@@ -355,8 +355,9 @@ describe('读取:会话绑定(环境变量只是线索,会话里必须有宿主�
     await w.put(
       `-proj-a/${UUID}.jsonl`,
       sess(
-        line({ text: `the digest is ${DIGEST}` }),
+        line({ model: 'claude-opus-x', text: `the digest is ${DIGEST}` }),
         line({
+          model: 'claude-opus-x',
           content: [
             {
               type: 'tool_use',

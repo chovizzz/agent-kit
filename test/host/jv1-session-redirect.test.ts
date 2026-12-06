@@ -93,7 +93,8 @@ describe('JV-1 会话指针被指向别的会话:实证', () => {
       tier: 'host_recorded',
       vendor: 'anthropic',
     });
-    expect(vendorEvidence(anthropicJudge(p)).ok).toBe(false);
+    // 同厂商裁判在 schema 层就被拒(effectiveReflectorVendor = host_recorded.vendor),构造不出提案
+    expect(() => anthropicJudge(p)).toThrow(/裁判厂商不得等于反思器厂商/);
     expect(vendorEvidence(openaiJudge(p)).ok).toBe(true);
   });
 
@@ -113,7 +114,7 @@ describe('JV-1 会话指针被指向别的会话:实证', () => {
     expect(vendorEvidence(openaiJudge(redirected)).ok).toBe(false);
     // 同一个世界里指针没被改指向:同一个裁判同样不放行(同厂商),openai 裁判放行
     const honest = await ingestAs(home, HOST_SID);
-    expect(vendorEvidence(anthropicJudge(honest)).ok).toBe(false);
+    expect(() => anthropicJudge(honest)).toThrow(/裁判厂商不得等于反思器厂商/);
     expect(vendorEvidence(openaiJudge(honest)).ok).toBe(true);
   });
 
