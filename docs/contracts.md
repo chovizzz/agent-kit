@@ -3600,7 +3600,7 @@ S7c-A 给 home-fs 追加三个原语(都走同一套「表内 + planScope + 逐�
 > **v3.1 修订(§21.18 第 42 条)**:`off` 行追加允许 `rsi auto clear --write` 对 HOME 登记表、`.local/state/agent-kit/rsi-personal/`、私有仓库与本机 payload 的撤销(R21-9.5);`stopped` 行追加允许 `rsi auto clear --write`、`rsi rollback --to --write`、`rsi veto`(R21-9.4)。
 
 - R20-1.4 **`armed` 零读正文**:对会话文件只允许 ①目录项列举(`readdir` / `lstat`);②**一次**从偏移 0 起、长度 ≤ 64KiB(`RSI_ARMED_HEAD_BYTES`)的物理读取。读到的字节里第一个 `\n` 之后的部分**直接丢弃**:不交给任何解析器、不保存、不计入任何输出(N5 衡量两件事:物理 I/O 为每个文件至多一次 ≤ 64KiB 的读;交给解析器的字节至多是首行)。首行用固定的轻量头部解析器取 cwd 与会话元数据,**不调用** reader 的 `read()`、不调用 `Redactor`、不读不建盐。首行取不到 cwd(没有 `\n`、不是 JSON、无 cwd 字段)→ 该会话计入归属不明,不再往下读。 (订正见 §20.14 B4 订正 #2) (订正见 §20.14 B4 订正(补) B4a-2、B4a-3、B4a-4、B4a-6、B4a-8)
-- R20-1.5 **确认记录**(`state.json` 的 `confirm`)只由 `rsi confirm` 写入(R20-3.6)。以下任一成立即**无效**、退回 `armed`:①排除被放宽(确认时的任一排除项哈希不在当前集合里);②当前 `agents` 含确认时没有的 agent;③`repo` 的 `realpath` 或 `(dev, ino)` 与确认时不同;④overlay 的有无或内容 sha256 与确认时不同;⑤kit 主版本不同;⑥记录过不了 schema。收紧排除、减少 agent、新增项目都不使确认失效;新增项目在 `confirmed` 下自动纳入(D9),在 hint、`rsi status`、`rsi projects` 里单列「新增项目 n」(R20-4.2a)。
+- R20-1.5 **确认记录**(`state.json` 的 `confirm`)只由 `rsi confirm` 写入(R20-3.6)。以下任一成立即**无效**、退回 `armed`:①排除被放宽(确认时的任一排除项哈希不在当前集合里);②当前 `agents` 含确认时没有的 agent;③`repo` 的 `realpath` 或 `(dev, ino)` 与确认时不同;④overlay 的有无或内容 sha256 与确认时不同;⑤kit 主版本不同;⑥记录过不了 schema。收紧排除、减少 agent、新增项目都不使确认失效;(③订正见 §21 W0-38:`dev` 不参与比较)新增项目在 `confirmed` 下自动纳入(D9),在 hint、`rsi status`、`rsi projects` 里单列「新增项目 n」(R20-4.2a)。
 - R20-1.5a **首次 `armed` 与失效后的 `armed`**:从未确认过的仓库,`armed` 下 `.state/{signals,sessions,salt}`、`projects.json`、`cursor.json` **不存在**(N5 的验收面);确认失效退回 `armed` 时这些文件已经存在,`armed` 的约束是**不新建、不修改、不读会话正文**,已有数据只给 `rsi status` / `rsi projects` 只读展示和 `rsi purge` 删除用,不删除旧库来「满足」N5(待定夺 Q19)。
 - R20-1.6 **跳过触发**:以下任一成立,poke、hint、顺带调度、worker 一律空操作(零写入、退出 0、stdout 为空):`KIT_AUTO_RSI=0`;`KIT_RSI_CHILD=1`(kit 手动 `reflect --run-llm` / `judge --run-llm` 起的 LLM 子进程,§20.9 第 5 条);任一 CI 变量为真(与 update 同一张 `CI_ENV_KEYS`);`KIT_LAUNCHED` 已设且不为 `0` 时**只**跳过顺带调度(同 §19.5)。`KIT_AUTO_RSI` 只能关不能开(`=1` 与未设相同)。前台命令(`rsi status|projects|confirm|stop|purge|tick`)不受 `KIT_AUTO_RSI` 影响。
 - R20-1.7 **顺带调度白名单**:只有 `build`、`check`、`sync`、`reflect`(不带 `--run-llm`、不带 `--gc`)在命令结束后顺带调度,且 stdin 与 stdout 都是 TTY;`doctor`、`update`、`rsi *`、`__update`、`__rsi`、只带 `--version` / `--help` 的调用、任何读取用户配置失败的情况一律不调度(设计稿 §4.1,评审 v2 #15)。与 update 的 `scheduleBackground` 并列、互不影响,失败不改变用户命令的退出码。顺带调度的代码同样在零网络的桥接模块里(R20-1.1)。
@@ -7135,6 +7135,27 @@ W9a(判官裁决的纯判定、读端口适配器、`rsi show` 段订正)落地�
 3. **`UserVetoPort` 唯一调用者 = `effects-adapter.ts`**(`d3c-arch.test.ts` AST 守)。
 4. **创建审计直连**:`appendKeyed` 生产工厂——区域已 `stamped` / `source_committed` 且每行 `at` = 区域 stamp 时走 `first{region}`,否则走 `replay`(`source = entry:<id>:<idem_key>`);缺键 `audit_key_missing`、键冲突 `audit_key_conflict`;无键 `append` 恒抛。
 5. **FactsProvider 生产读适配器**:账读(`store/effects-ledger-reader.ts`)、HEAD 原子文件读(经受限只读 git 端口;不存在 = `null`,其余读失败 = 抛)、污染输入(`missing` / `unreadable` / `invalid` 一律抛);`holdFacts()` 恒两个 `unavailable` 码并记 `triggers_partial`(日志失败不影响判定)。
+
+#### W0-36 项目归属的身份比较不再含磁盘设备号(2026-12-05;订正 R20-4.3,取代其 `(dev, ino)` 比较;B3c-4、B3c-11 不变)
+
+**状态**:修复口径。已发布条款(R20-4.3、§20.14 B3c-4 / B3c-11)原文不改,以下列条款覆盖;未列出的不变。**动机**:`stat` 的 `dev` 在 macOS 重启后会变,而目录与 `ino` 都没变;原判据把这类项目全判 U 且无自动恢复(2026-12-04 手动 `--rebuild-index` 后 U 信号 13174 → 128)。**迁移**:无(`projects.json` 的 schema 不变,`dev` 字段保留)。
+
+1. **取代**「U 的判据:其 `(dev, ino)` 与记录不同」:改为**其 `ino` 与记录不同**。`dev` 不再参与归属比较。U 的其余判据(realpath 与记录逐字节不等、根全不存在、探测失败、盐 / counts / 索引问题)与 X > U > P 的优先级不变。
+2. **记录跟随**:L0 的 `updateIndex` 对同 key 同 path 的根,`ino` 一致而 `dev` 不同 → 把记录的 `dev` 改成观测值并刷新 `last_seen`(只改 `dev`,不追加第二条根);`ino` 不同(目录被换过)仍完全不动,仍判 U,只有 `--rebuild-index` 能重新认定。
+3. **安全底线不降**:目录被删后重建 / 换成别的目录(`ino` 不同)、路径经由别的写法(realpath 不等)、根探测不到,仍判 U;不论 `dev` 是否同时变化。
+4. **已知残余(如实写明)**:换卷后若新卷挂在原挂载点、同路径上恰有相同 `ino` 的对象(归属探测不核对它是否为目录),现在判 P(以前靠 `dev` 区分),L0 随后会把记录的 `dev` 跟随更新;这是本条明示的取舍,不另行补救。
+5. **多根项目只保证当前最近根**(验收评审补):归属只按 `last_seen` 最新的那条根判定(既有 `latestRoot` 规则不变)。若最近根被换(`ino` 不同)而旧根只有 `dev` 变化,L0 下一轮只观测到旧根时会按第 2 条刷新旧根的 `dev` 与 `last_seen`,旧根成为最近根,该 key 随之判 P;被换的那条根记录仍冻结不动。旧口径下这组输入一直判 U。这是第 2 条与 `latestRoot` 叠加的结果,接受:旧根确实还是同一目录。
+6. **不在本条范围**:`state.ts` / `confirm.ts` 的仓库身份(`repo_dev_ino`)、`owner_repo_fp` 等其它含 `dev` 的比较不变(同类重启问题另议);运行内「开始时 vs 最终复核」对 `(dev, ino)` 的前后比较(digest / ingest)不变,同一次运行内 `dev` 不会变。
+
+#### W0-38 确认记录的仓库身份比较不再含磁盘设备号(2026-12-06;订正 R20-1.5 ③;授权门)
+
+**状态**:订正已定。已发布条款(R20-1.5 ③)原文不改,以下列条款覆盖;未列出的不变。**owner 决定**(2026-12-06 选择框原文):「只比文件编号和路径(推荐)——和 FIX-2 同一口径:设备号变了但目录的文件编号和真实路径都没变,就仍算有效。真换了目录仍会失效、要你重新确认。代价:改的是契约 R20-1.5 里的确认失效条件,属于授权门,要出订正。」**动机**:`stat` 的 `dev` 在 macOS 重启后会变而目录没变,原 ③ 把这种情况判为 `repo_changed`,要 owner 重新确认。**迁移**:无(`confirm.repo_dev_ino` 的 schema 不变,存量记录照常解析,`dev` 字段保留但不再比较)。口径与 W0-36(项目归属)一致。
+
+1. **取代** R20-1.5 ③ 的「`repo` 的 `realpath` 或 `(dev, ino)` 与确认时不同」:改为「`repo` 的 `realpath`(`repo_sha256`)或 `ino` 与确认时不同」。`dev` 不参与。
+2. **授权门不放宽**:真换了目录(`ino` 不同)、路径不同(`realpath` 哈希不同),不论 `dev` 是否同时变化,仍判 `repo_changed`、退回 `armed`、须重新 `rsi confirm`。①②④⑤⑥ 的判据与 `confirmInvalidReason` 的判定顺序(①②③④⑤)不变;`dev` 变化不掩盖也不制造其它失效原因。
+3. **不跟随更新**:有效确认记录里的 `repo_dev_ino.dev` 不被回写成新值(确认记录只由 `rsi confirm` 写入,R20-1.5);下次重新确认时按当时的 `stat` 写入。
+4. **已知残余(如实写明)**:换卷后若新卷挂在原路径、同路径上恰有相同 `ino` 的目录,现在被当成同一个仓库,确认仍有效(以前靠 `dev` 区分);与 W0-36 第 4 条同类,是本条明示的取舍,不另行补救。
+5. **不在本条范围**:`owner_repo_fp`(`sha256(realpath ⏎ dev ⏎ ino)`,R21-3.2)与 `confirm` 展示指纹(`displayFingerprint`,含 `repo_dev_ino`,仅 `rsi confirm` 同一次运行内比对)等其它含 `dev` 的比较不变。
 
 #### W0 订正的合法 / 错误示例
 
