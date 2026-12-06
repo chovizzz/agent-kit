@@ -274,6 +274,11 @@ describe('R20-1.5 确认记录的六条失效判据(失效 → armed,非首次)'
       policy: { ...id0.policy, exclude_hashes: ['a'.repeat(64)] },
     });
     expect(confirmInvalidReason(withEx, devMoved(id0))).toBe('exclude_relaxed');
+    // ③ 与其它原因同时成立时的先后:②在 ③ 之前、④ 在 ③ 之后(顺序不变)
+    const otherDir = { ...withAgents, repoSha256: 'e'.repeat(64) };
+    expect(confirmInvalidReason(c, otherDir)).toBe('agent_added');
+    const otherDirOv = { ...id0, repoSha256: 'e'.repeat(64), policy: ov.policy };
+    expect(confirmInvalidReason(c, otherDirOv)).toBe('repo_changed');
   });
 
   it('④overlay 的有无或内容 sha256 不同(有→无、无→有、内容变)', async () => {
