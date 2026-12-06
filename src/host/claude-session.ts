@@ -10,6 +10,8 @@
  *    符号链接的项目目录不跟随;同名文件是符号链接 / 非普通文件 → `file_unsafe`;
  *  - 读取走 `readLinesSafe`(`O_NOFOLLOW` + 句柄 fstat + 单行上限),另设单文件 / 总字节 / 子代理文件数上限;
  *  - 子代理转录 `<uuid>/subagents/*.jsonl` 一并取样(无法分辨是主会话还是子代理跑的 ingest,所以窗口内出现过的全部模型都要能推出同一厂商,由调用方判);
+ *  - 会话绑定(`anchor`,必填):环境变量给的会话 id 只是线索,被读会话在锚点窗口内必须有宿主写的 `user` 行 tool_result 含提案的 digest id / run id,否则 `anchor_not_found`;
+ *    只认 tool_result 文本(assistant 文本与 tool_use 输入是模型写的,不算),命中行自己的 `sessionId` 须等于被读会话;
  *  - 窗口内零条 assistant → `no_assistant_in_window`(空集不是「单一模型」);窗口内行的 `sessionId` 与请求不一致 → `session_mismatch`;
  *  - 宿主给 API 报错行写的 `<synthetic>` 占位不是任何模型的输出,不计入;
  *  - 坏行(非 JSON / 超长 / 缺时间戳)→ `bad_line`;**只有最后一行**允许是未写完的半行(活文件),其后没有别的行才忽略。
@@ -28,6 +30,7 @@ import {
 import { HOST_SESSION_ID_RE } from '../contracts/vendor.js';
 import {
   dashedSessionId,
+  type HostAnchor,
   type HostDiscoverResult,
   type HostModelsResult,
   type HostReadFailure,
@@ -181,6 +184,45 @@ function parseLine(line: string): Record<string, unknown> | undefined {
   return v;
 }
 
+const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** tool_result 的文本片段(宿主写的工具结果;`content` 是字符串或 `{type:'text', text}` 数组) */
+function toolResultTexts(content: unknown): string[] {
+  const out: string[] = [];
+  if (!Array.isArray(content)) return out;
+  for (const item of content) {
+    if (!isObj(item) || item['type'] !== 'tool_result') continue;
+    const c = item['content'];
+    if (typeof c === 'string') out.push(c);
+    else if (Array.isArray(c)) {
+      for (const x of c) {
+        if (isObj(x) && x['type'] === 'text' && typeof x['text'] === 'string') out.push(x['text']);
+      }
+    }
+  }
+  return out;
+}
+
+const ANCHOR_ID_RE = /^[A-Za-z0-9._-]{1,128}$/;
+
+/**
+ * 工具结果文本里是否含该 id(整 token:前后不得再接 id 字符,`run=run-1` 不是 `run=run-12` 的命中)。
+ * `digest_id`:裸 token(`rsi digest` 的 JSON 输出经 cat / jq / Read 后形态各异)。`run_id`:`run=<id>` 或 `"run_id":"<id>"`(kit ingest 的两种输出形态)。
+ * id 形状不对 → undefined(调用方一律按「找不到」处理)。只用来判断**宿主写的 tool_result 文本**,不对原始行做匹配。
+ */
+function textMatcher(kind: HostAnchor['kind'], id: string): ((t: string) => boolean) | undefined {
+  if (!ANCHOR_ID_RE.test(id)) return undefined;
+  const tail = '(?![A-Za-z0-9._-])';
+  if (kind === 'digest_id') {
+    const re = new RegExp(`(?<![A-Za-z0-9._-])${escapeRe(id)}${tail}`);
+    return (t) => re.test(t);
+  }
+  // run id 后面不能再接 id 字符
+  const plainRe = new RegExp(`(?<![A-Za-z0-9._-])run=${escapeRe(id)}${tail}`);
+  const jsonRe = new RegExp(`"run_id"\\s*:\\s*"${escapeRe(id)}"`);
+  return (t) => plainRe.test(t) || jsonRe.test(t);
+}
+
 /**
  * 读会话 `sessionId`(32 位十六进制)在窗口内的 assistant 模型集合。见文件头的边界清单。
  * `home` = 真实 HOME(调用方给,不在这里读环境变量)。
@@ -189,6 +231,8 @@ export async function readClaudeSessionModels(args: {
   home: string;
   sessionId: string;
   window: HostWindow;
+  /** 会话绑定(必填):窗口内须有宿主写的工具结果行含 anchor.id,否则 `anchor_not_found` */
+  anchor: HostAnchor;
   limits?: Partial<ClaudeSessionLimits>;
 }): Promise<HostModelsResult> {
   const limits = { ...DEFAULT_CLAUDE_SESSION_LIMITS, ...args.limits };
@@ -199,6 +243,11 @@ export async function readClaudeSessionModels(args: {
       throw new Fail('no_assistant_in_window');
     }
     const uuid = dashedSessionId(args.sessionId);
+    const hasAnchor = textMatcher(args.anchor.kind, args.anchor.id);
+    const aw = args.anchor.window;
+    if (hasAnchor === undefined || !Number.isFinite(aw.fromMs) || !Number.isFinite(aw.toMs)) {
+      throw new Fail('anchor_not_found');
+    }
     // 在每个真项目目录里找 <uuid>.jsonl:恰好一个命中
     let hit: string | undefined;
     for (const dir of await projectDirs(args.home, limits)) {
@@ -212,6 +261,7 @@ export async function readClaudeSessionModels(args: {
     const models = new Set<string>();
     let lines = 0;
     let bytes = 0;
+    let anchored = false;
     for (const file of tr.files) {
       let badPending = false;
       await eachLine(file, limits, (line) => {
@@ -225,6 +275,20 @@ export async function readClaudeSessionModels(args: {
         } catch {
           badPending = true;
           return;
+        }
+        // 会话绑定:只认宿主写的 `user` 行里的 tool_result(assistant 自己写的文本 / tool_use 输入、attachment、api-request-blob 都不算),
+        // 时间戳在锚点窗口内,且命中行自己声明的会话就是被读的会话
+        if (obj !== undefined && obj['type'] === 'user' && !anchored) {
+          const ats = typeof obj['timestamp'] === 'string' ? Date.parse(obj['timestamp']) : NaN;
+          const content = isObj(obj['message']) ? obj['message']['content'] : undefined;
+          if (
+            ats >= aw.fromMs &&
+            ats <= aw.toMs &&
+            obj['sessionId'] === uuid &&
+            toolResultTexts(content).some(hasAnchor)
+          ) {
+            anchored = true;
+          }
         }
         if (obj === undefined || obj['type'] !== 'assistant') return;
         const ts = typeof obj['timestamp'] === 'string' ? Date.parse(obj['timestamp']) : NaN;
@@ -242,27 +306,11 @@ export async function readClaudeSessionModels(args: {
       if (badPending && (await endsWithNewlineOrFail(file))) throw new Fail('bad_line');
     }
     if (lines === 0) throw new Fail('no_assistant_in_window');
+    if (!anchored) throw new Fail('anchor_not_found');
     return { ok: true, models: [...models].sort(), assistantLines: lines };
   } catch (e) {
     return { ok: false, why: e instanceof Fail ? e.why : 'io_error' };
   }
-}
-
-const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-
-/** tool_result 的文本片段(宿主写的工具结果;`content` 是字符串或 `{type:'text', text}` 数组) */
-function toolResultTexts(content: unknown): string[] {
-  const out: string[] = [];
-  if (!Array.isArray(content)) return out;
-  for (const item of content) {
-    if (!isObj(item) || item['type'] !== 'tool_result') continue;
-    const c = item['content'];
-    if (typeof c === 'string') out.push(c);
-    else if (Array.isArray(c)) {
-      for (const x of c) if (isObj(x) && typeof x['text'] === 'string') out.push(x['text']);
-    }
-  }
-  return out;
 }
 
 /**
@@ -278,10 +326,8 @@ export async function discoverClaudeSessionByRun(args: {
 }): Promise<HostDiscoverResult> {
   const limits = { ...DEFAULT_CLAUDE_SESSION_LIMITS, ...args.limits };
   try {
-    if (!/^[A-Za-z0-9._-]{1,128}$/.test(args.runId)) throw new Fail('io_error');
-    // run id 后面不能再接 id 字符:`run=run-1` 不是 `run=run-12` 的命中(前缀)
-    const plainRe = new RegExp(`(?<![A-Za-z0-9._-])run=${escapeRe(args.runId)}(?![A-Za-z0-9._-])`);
-    const jsonRe = new RegExp(`"run_id"\\s*:\\s*"${escapeRe(args.runId)}"`);
+    const hasRun = textMatcher('run_id', args.runId);
+    if (hasRun === undefined) throw new Fail('io_error');
     const found = new Set<string>();
     let bytes = 0;
     for (const dir of await projectDirs(args.home, limits)) {
@@ -339,7 +385,7 @@ export async function discoverClaudeSessionByRun(args: {
           const content = isObj(msg) ? msg['content'] : undefined;
           // 命中行自己声明的会话必须就是这个文件所属的会话(转录被挪错位置 / 拼接别的会话的行 → 不算)
           if (obj['sessionId'] !== c.session) return;
-          if (toolResultTexts(content).some((t) => plainRe.test(t) || jsonRe.test(t))) {
+          if (toolResultTexts(content).some(hasRun)) {
             found.add(c.session);
           }
         });

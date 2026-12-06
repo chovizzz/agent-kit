@@ -6,7 +6,7 @@ import { hostRecordedBindingFor } from '../contracts/judge-binding.js';
 import type { Redactor } from '../contracts/redact.js';
 import type { HostRecorded, HostSession, Proposal } from '../contracts/proposal.js';
 import { vendorOfHostModels } from '../contracts/vendor.js';
-import type { HostModelReader, HostReadFailure, HostWindow } from './types.js';
+import type { HostAnchor, HostModelReader, HostReadFailure, HostWindow } from './types.js';
 
 export type HostRecordWhy =
   | HostReadFailure
@@ -30,6 +30,8 @@ export interface HostRecordPlan {
 export async function planHostRecord(args: {
   sessionId: string;
   window: HostWindow;
+  /** 会话绑定锚点(必填):读不到宿主写的、含它的工具结果行 → `anchor_not_found`,只留指针 */
+  anchor: HostAnchor;
   read: HostModelReader;
   now: Date;
   kitVersion: string;
@@ -43,7 +45,7 @@ export async function planHostRecord(args: {
   };
   let res;
   try {
-    res = await args.read(args.sessionId, args.window);
+    res = await args.read(args.sessionId, args.window, args.anchor);
   } catch {
     return { session, why: 'io_error' };
   }

@@ -21,6 +21,7 @@ export const HOST_READ_FAILURES = [
   'bad_line',
   'session_mismatch',
   'no_assistant_in_window',
+  'anchor_not_found',
   'too_many_models',
   'io_error',
 ] as const;
@@ -36,8 +37,23 @@ export type HostModelsResult =
     }
   | { readonly ok: false; readonly why: HostReadFailure };
 
-/** 读一个宿主会话在窗口内的模型集合。`sessionId` 是 32 位小写十六进制(宿主 UUID 去连字符) */
-export type HostModelReader = (sessionId: string, window: HostWindow) => Promise<HostModelsResult>;
+/**
+ * 会话绑定锚点(W0-37 第 3 条):环境变量给出的会话 id 只是查找线索,被读的会话在 `window` 内必须有**宿主写的工具结果行**(`user` 行里的 `tool_result`)
+ * 含这个值,才算「这就是产出提案的会话」。`digest_id` = ingest 用的 `rsi digest` 签发 id;`run_id` = 回填用的 ingest 运行 id(`run=<id>` / `"run_id":"<id>"`)。
+ * 它不是可选参数:读取端口没有「不绑定」的调用方式。
+ */
+export interface HostAnchor {
+  readonly kind: 'digest_id' | 'run_id';
+  readonly id: string;
+  readonly window: HostWindow;
+}
+
+/** 读一个宿主会话在窗口内的模型集合。`sessionId` 是 32 位小写十六进制(宿主 UUID 去连字符);`anchor` 不满足 → `anchor_not_found` */
+export type HostModelReader = (
+  sessionId: string,
+  window: HostWindow,
+  anchor: HostAnchor,
+) => Promise<HostModelsResult>;
 
 export type HostDiscoverResult =
   | { readonly ok: true; readonly sessionId: string }
@@ -51,7 +67,7 @@ export type HostSessionDiscoverer = (
 
 /**
  * ingest 注入的宿主端口:`sessionId()` 返回 undefined = 不在受支持的宿主里(或环境里没有 / 形状不对)→ 不记录。
- * 会话 id 来自**调用方的环境变量**(调用方就是提案人),所以它只是指针;厂商证据来自 `read` 读到的宿主文件内容。
+ * 会话 id 来自**调用方的环境变量**(调用方就是提案人),所以它只是查找线索:`read` 还要求被读会话里有宿主写的、含提案 digest id 的工具结果行({@link HostAnchor});厂商证据来自 `read` 读到的宿主文件内容。
  */
 export interface HostIngestPort {
   sessionId(): string | undefined;

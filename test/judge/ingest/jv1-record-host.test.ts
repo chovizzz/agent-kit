@@ -10,7 +10,12 @@ import { createJudgeIngestCommand, parseIngestArgs } from '../../../src/commands
 import type { CommandContext } from '../../../src/commands/types.js';
 import { ProposalSchema } from '../../../src/contracts/proposal.js';
 import { reflectorEvidence } from '../../../src/contracts/vendor.js';
-import type { HostDiscoverResult, HostModelsResult, HostWindow } from '../../../src/host/types.js';
+import type {
+  HostAnchor,
+  HostDiscoverResult,
+  HostModelsResult,
+  HostWindow,
+} from '../../../src/host/types.js';
 import {
   BACKFILL_LOCATE_AFTER_MS,
   BACKFILL_LOOKBACK_MS,
@@ -64,7 +69,7 @@ async function rig(
 }
 
 interface Probe {
-  reads: { sessionId: string; window: HostWindow }[];
+  reads: { sessionId: string; window: HostWindow; anchor: HostAnchor }[];
   discovers: { runId: string; window: HostWindow }[];
   locks: number;
   held: number;
@@ -83,8 +88,8 @@ function mkDeps(
     redactor,
     now: () => FROZEN_NOW,
     kitVersion: '0.2.0',
-    read: async (sessionId, window) => {
-      probe.reads.push({ sessionId, window });
+    read: async (sessionId, window, anchor) => {
+      probe.reads.push({ sessionId, window, anchor });
       const x = o.read ?? OK;
       return typeof x === 'function' ? x(sessionId) : x;
     },
@@ -146,7 +151,16 @@ describe('回填:无指针的存量提案按 run_id 定位唯一会话', () => {
       { runId: RUN, window: { fromMs: RUN_MS, toMs: RUN_MS + BACKFILL_LOCATE_AFTER_MS } },
     ]);
     expect(probe.reads).toEqual([
-      { sessionId: HOST_SID, window: { fromMs: RUN_MS - BACKFILL_LOOKBACK_MS, toMs: RUN_MS } },
+      {
+        sessionId: HOST_SID,
+        window: { fromMs: RUN_MS - BACKFILL_LOOKBACK_MS, toMs: RUN_MS },
+        // 绑定:被读会话在 [run 时间戳, +10 分钟] 内须有宿主写的、含 run=<id> 的工具结果
+        anchor: {
+          kind: 'run_id',
+          id: RUN,
+          window: { fromMs: RUN_MS, toMs: RUN_MS + BACKFILL_LOCATE_AFTER_MS },
+        },
+      },
     ]);
     expect(await snapshot(r.w2.runDir)).toEqual(before);
   });
@@ -270,8 +284,37 @@ describe('回填:指针重读 / 跳过规则', () => {
           fromMs: Date.parse('2026-12-04T16:00:00Z'),
           toMs: Date.parse('2026-12-04T16:08:37Z'),
         },
+        anchor: {
+          kind: 'run_id',
+          id: RUN,
+          window: { fromMs: RUN_MS, toMs: RUN_MS + BACKFILL_LOCATE_AFTER_MS },
+        },
       },
     ]);
+  });
+
+  it('指针指向的会话里没有含 run id 的宿主工具结果(读取器报 anchor_not_found)→ unresolved,不写;指针不能绕过绑定', async () => {
+    const r = await rig([{ id: '2026-12-04-002', target: 'rule-b', patch: pointer }]);
+    const before = await snapshot(r.w2.runDir);
+    const { deps } = mkDeps(r, { read: { ok: false, why: 'anchor_not_found' } });
+    const out = await runHostRecord(deps, { runId: RUN, write: true, proposalFilter: [] });
+    expect(out).toMatchObject({
+      written: 0,
+      rows: [{ status: 'unresolved', why: 'anchor_not_found' }],
+    });
+    expect(await snapshot(r.w2.runDir)).toEqual(before);
+  });
+
+  it('指针路径 run_id 读不出时间戳 → skipped(没有锚点窗口就不读)', async () => {
+    const w = await newWork('jv1-rh-ptr-');
+    const a = await writeSessionProposal(w, { layer: 'personal' });
+    const doc = parse(await readText(a.file)) as Doc;
+    pointer(doc);
+    await safe.writeFile(w.io, a.file, stringify(doc, { lineWidth: 0 }), { mode: 0o600 });
+    const { deps, probe } = mkDeps({ w, w2: w, files: [] });
+    const out = await runHostRecord(deps, { runId: 'run-0001', write: false, proposalFilter: [] });
+    expect(out).toMatchObject({ rows: [{ status: 'skipped', why: 'run_id_unparsable' }] });
+    expect(probe.reads).toEqual([]);
   });
 
   it('已有 reflector.confirmed(存量人工确认)→ skipped,不碰;spawned 提案 → skipped;proposal 过滤只处理指定的', async () => {

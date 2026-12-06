@@ -10,7 +10,12 @@ import { runReflectIngest, type IngestCommandDeps } from '../../src/commands/ref
 import type { CommandContext } from '../../src/commands/types.js';
 import { ProposalSchema, type Proposal } from '../../src/contracts/proposal.js';
 import { reflectorEvidence } from '../../src/contracts/vendor.js';
-import type { HostIngestPort, HostModelsResult, HostWindow } from '../../src/host/types.js';
+import type {
+  HostAnchor,
+  HostIngestPort,
+  HostModelsResult,
+  HostWindow,
+} from '../../src/host/types.js';
 import { readText } from '../../src/io/read-fs.js';
 import { draft } from '../fixtures/reflect/world.js';
 import { HOST_SID } from '../contracts/jv1-fixtures.js';
@@ -34,7 +39,7 @@ async function issue(w: A4World, agent = 'claude'): Promise<string> {
 
 interface FakeHost {
   port: HostIngestPort;
-  calls: { sessionId: string; window: HostWindow }[];
+  calls: { sessionId: string; window: HostWindow; anchor: HostAnchor }[];
 }
 function fakeHost(sessionId: string | undefined, result: HostModelsResult | 'throw'): FakeHost {
   const calls: FakeHost['calls'] = [];
@@ -42,8 +47,8 @@ function fakeHost(sessionId: string | undefined, result: HostModelsResult | 'thr
     calls,
     port: {
       sessionId: () => sessionId,
-      read: async (id, window) => {
-        calls.push({ sessionId: id, window });
+      read: async (id, window, anchor) => {
+        calls.push({ sessionId: id, window, anchor });
         if (result === 'throw') throw new Error('boom');
         return result;
       },
@@ -110,8 +115,10 @@ describe('ingest 记录宿主会话', () => {
     const host = fakeHost(HOST_SID, OK);
     const r = await ingestWith(w, id, host.port);
     expect([r.code, r.err]).toEqual([0, '']);
+    // 绑定锚点 = 本次 ingest 的 digest id,窗口与取样窗口相同(环境变量给的会话必须在窗口内有宿主写的、含该 id 的工具结果)
+    const win = { fromMs: issuedAt - 60_000, toMs: w.s.clock.t };
     expect(host.calls).toEqual([
-      { sessionId: HOST_SID, window: { fromMs: issuedAt - 60_000, toMs: w.s.clock.t } },
+      { sessionId: HOST_SID, window: win, anchor: { kind: 'digest_id', id, window: win } },
     ]);
     const rf = r.proposal.reflector;
     expect(rf.host_session).toEqual({
@@ -143,6 +150,7 @@ describe('ingest 记录宿主会话', () => {
   it('读不出 / 推不出 → 只留指针,ingest 仍成功,证据 none(读取失败、混合厂商、unknown 模型、抛错)', async () => {
     const cases: [string, HostModelsResult | 'throw'][] = [
       ['not_found', { ok: false, why: 'not_found' }],
+      ['anchor_not_found', { ok: false, why: 'anchor_not_found' }],
       ['mixed', { ok: true, models: ['claude-opus-x', 'gpt-example'], assistantLines: 2 }],
       ['unknown', { ok: true, models: ['zzz-unknown'], assistantLines: 1 }],
       ['throw', 'throw'],

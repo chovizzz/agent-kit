@@ -57,6 +57,7 @@ const T_CS = 'host/claude-session.test.ts';
 const T_IN = 'rsi/jv1-host-ingest.test.ts';
 const T_RH = 'judge/ingest/jv1-record-host.test.ts';
 const T_PG = 'guards/jv1-host-path-guard.test.ts';
+const T_RD = 'host/jv1-session-redirect.test.ts';
 
 export const V1_JV1_MUTATIONS: readonly V1JV1Mutation[] = [
   // ---- 停用人工键入的写入路径(W0-37 第 2 条) ----
@@ -301,23 +302,39 @@ export const V1_JV1_MUTATIONS: readonly V1JV1Mutation[] = [
       ),
     ],
     tests: [T_HR],
-    expectRed: ['存量确认不受影响'],
+    // 第二个杀手同一不变量:「不回退到 confirmed」用例给已确认提案补 host_session 后再比层级,变异后 confirmed 绑定失效,证据不再是 host_recorded(第 3 轮实跑观察到)
+    expectRed: ['存量确认不受影响', '不回退到 confirmed'],
     mustKill: ['存量确认不受影响'],
   },
   // ---- 读取器:只认宿主写的 assistant message.model ----
   {
     id: 'reader_non_assistant_counted',
-    clause: '非 assistant 行(user / attachment)里的 model 字段被计入',
+    clause: '非 assistant 行(attachment)里的 model 字段被计入',
     edits: [
       swap(
         HR,
         "if (obj === undefined || obj['type'] !== 'assistant') return;",
-        'if (obj === undefined) return;',
+        "if (obj === undefined || (obj['type'] !== 'assistant' && obj['type'] !== 'attachment')) return;",
       ),
     ],
     tests: [T_CS],
-    // 第二条同一不变量的杀手:窗口里只有 user 行(带 model)时,变异把它算成 assistant → 不再是 no_assistant_in_window
-    expectRed: ['agent 输出文本里的 "model"', '窗口内没有 assistant 行'],
+    // 只把 attachment 当 assistant:会话绑定加入后,所有正向夹具都带一行宿主写的 `user` 行(无 model),把 user 行也算进来会让几乎全部用例红(bad_line),
+    // 所以 user 行带 model 的情形单列为下一个变异
+    expectRed: ['agent 输出文本里的 "model"', 'attachment 行、api-request-blob 行'],
+    mustKill: ['agent 输出文本里的 "model"'],
+  },
+  {
+    id: 'reader_user_model_counted',
+    clause: '带 model 字段的 user 行被当成模型证据',
+    edits: [
+      swap(
+        HR,
+        "if (obj === undefined || obj['type'] !== 'assistant') return;",
+        "if (obj === undefined || (obj['type'] !== 'assistant' && !(obj['type'] === 'user' && isObj(obj['message']) && typeof obj['message']['model'] === 'string'))) return;",
+      ),
+    ],
+    tests: [T_CS],
+    expectRed: ['agent 输出文本里的 "model"'],
     mustKill: ['agent 输出文本里的 "model"'],
   },
   {
@@ -391,9 +408,7 @@ export const V1_JV1_MUTATIONS: readonly V1JV1Mutation[] = [
   {
     id: 'discover_prefix_run_id_matches',
     clause: '回填定位按子串匹配 run id(更长 id 的前缀也算命中)',
-    edits: [
-      swap(HR, 'run=${escapeRe(args.runId)}(?![A-Za-z0-9._-])', 'run=${escapeRe(args.runId)}'),
-    ],
+    edits: [swap(HR, 'run=${escapeRe(id)}${tail}', 'run=${escapeRe(id)}')],
     tests: [T_CS],
     expectRed: ['run id 按完整 token 比较'],
     mustKill: ['run id 按完整 token 比较'],
@@ -509,6 +524,149 @@ export const V1_JV1_MUTATIONS: readonly V1JV1Mutation[] = [
     tests: [T_PG],
     expectRed: ['出现在 spawned / 缺省 provenance'],
     mustKill: ['出现在 spawned / 缺省 provenance'],
+  },
+  // ---- 会话绑定(W0-37 第 3 条:环境变量只是线索,会话里须有宿主写的、含 digest id / run id 的工具结果) ----
+  {
+    id: 'anchor_check_removed',
+    clause: '读取器不再要求绑定(指向任意会话都读模型)',
+    edits: [swap(HR, "if (!anchored) throw new Fail('anchor_not_found');", NOOP)],
+    tests: [T_CS, T_RD],
+    expectRed: [
+      '指向别的会话',
+      '正向对照:窗口内有宿主写的',
+      'assistant 自己写的文本',
+      '非 tool_result 的文本块',
+      '命中行在锚点窗口外',
+      'digest id 按完整 token 比较',
+      'run_id 锚点',
+      '被指向窗口内全是 openai 模型的并发会话',
+      'assistant 自己在文本 / tool_use 输入里写 digest id 不算',
+      '窗口内没有含 digest id 的宿主行',
+    ],
+    mustKill: ['指向别的会话', '被指向窗口内全是 openai 模型的并发会话'],
+  },
+  {
+    id: 'anchor_assistant_text_counted',
+    clause: 'assistant 文本 / user 文本块里的 id 也算绑定(不限定 user 行、对整行结构做匹配)',
+    edits: [
+      swap(
+        HR,
+        "if (obj !== undefined && obj['type'] === 'user' && !anchored) {",
+        'if (obj !== undefined && !anchored) {',
+      ),
+      swap(
+        HR,
+        'toolResultTexts(content).some(hasAnchor)',
+        "hasAnchor(JSON.stringify(obj['message']))",
+      ),
+    ],
+    tests: [T_CS, T_RD],
+    expectRed: [
+      'assistant 自己写的文本',
+      '非 tool_result 的文本块',
+      'assistant 自己在文本 / tool_use 输入里写 digest id 不算',
+    ],
+    mustKill: ['assistant 自己写的文本', 'assistant 自己在文本 / tool_use 输入里写 digest id 不算'],
+  },
+  {
+    id: 'anchor_row_type_ignored',
+    clause: '不限定 user 行:attachment / api-request-blob 等行里的 tool_result 也算绑定',
+    edits: [
+      swap(
+        HR,
+        "if (obj !== undefined && obj['type'] === 'user' && !anchored) {",
+        'if (obj !== undefined && !anchored) {',
+      ),
+    ],
+    tests: [T_CS],
+    expectRed: ['attachment 行、api-request-blob 行'],
+    mustKill: ['attachment 行、api-request-blob 行'],
+  },
+  {
+    id: 'anchor_nontext_block_counted',
+    clause: 'tool_result 内容数组里非 text 块的 text 字段也算',
+    edits: [
+      swap(
+        HR,
+        "if (isObj(x) && x['type'] === 'text' && typeof x['text'] === 'string')",
+        "if (isObj(x) && typeof x['text'] === 'string')",
+      ),
+    ],
+    tests: [T_CS],
+    expectRed: ['非 text 块含 digest id'],
+    mustKill: ['非 text 块含 digest id'],
+  },
+  {
+    id: 'anchor_window_ignored',
+    clause: '锚点窗口被忽略(窗口外很久以前的工具结果也算绑定)',
+    edits: [swap(HR, 'ats >= aw.fromMs &&', 'true &&'), swap(HR, 'ats <= aw.toMs &&', 'true &&')],
+    tests: [T_CS, T_RD],
+    expectRed: [
+      '命中行在锚点窗口外',
+      '锚点窗口与模型窗口各自独立',
+      '窗口内没有含 digest id 的宿主行',
+    ],
+    mustKill: ['命中行在锚点窗口外'],
+  },
+  {
+    id: 'anchor_session_unchecked',
+    clause: '命中行自己的 sessionId 不核对(拼进来的别会话的行也算绑定)',
+    edits: [swap(HR, "obj['sessionId'] === uuid &&", 'true &&')],
+    tests: [T_CS, T_RD],
+    expectRed: ['命中行自己的 sessionId 不是被读会话', '窗口内没有含 digest id 的宿主行'],
+    mustKill: ['命中行自己的 sessionId 不是被读会话'],
+  },
+  {
+    id: 'anchor_prefix_matches',
+    clause: 'digest id 按子串匹配(更长的 id 的前缀也算命中)',
+    edits: [
+      swap(
+        HR,
+        'new RegExp(`(?<![A-Za-z0-9._-])${escapeRe(id)}${tail}`)',
+        'new RegExp(`${escapeRe(id)}`)',
+      ),
+    ],
+    tests: [T_CS],
+    expectRed: ['digest id 按完整 token 比较'],
+    mustKill: ['digest id 按完整 token 比较'],
+  },
+  {
+    id: 'anchor_id_shape_unchecked',
+    clause: '锚点 id 形状不校验(空串 / 带空白的值进正则,空串匹配一切)',
+    edits: [swap(HR, 'if (!ANCHOR_ID_RE.test(id)) return undefined;', NOOP)],
+    tests: [T_CS],
+    expectRed: ['id 形状不对'],
+    mustKill: ['id 形状不对'],
+  },
+  {
+    id: 'ingest_anchor_wrong_id',
+    clause: 'ingest 的绑定锚点不是本次 digest id',
+    edits: [swap(ING, 'id: record.digest_id,', "id: 'd_0000000000000000',")],
+    tests: [T_IN],
+    expectRed: ['host_recorded;厂商证据 host_recorded / anthropic'],
+    mustKill: ['host_recorded;厂商证据 host_recorded / anthropic'],
+  },
+  {
+    id: 'backfill_anchor_window_is_model_window',
+    clause: '回填的锚点窗口用成取样窗口(ingest 的输出晚于取样窗口,绑定永远找不到或窗口不对)',
+    edits: [
+      swap(
+        SVC,
+        "anchor: { kind: 'run_id', id: p.reflector.run_id, window: anchorWindow },",
+        "anchor: { kind: 'run_id', id: p.reflector.run_id, window },",
+      ),
+    ],
+    tests: [T_RH],
+    expectRed: ['干跑:定位 + 读模型', '提案自带 host_session 指针'],
+    mustKill: ['提案自带 host_session 指针'],
+  },
+  {
+    id: 'backfill_unparsable_run_still_read',
+    clause: 'run_id 读不出时间戳(没有锚点窗口)也照读 / 照定位',
+    edits: [swap(SVC, "if (t === undefined) return skip('run_id_unparsable');", NOOP)],
+    tests: [T_RH],
+    expectRed: ['指针路径 run_id 读不出时间戳', 'run_id 读不出时间戳(如 run-0001)'],
+    mustKill: ['指针路径 run_id 读不出时间戳'],
   },
 ];
 

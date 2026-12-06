@@ -1,11 +1,11 @@
 /**
- * JV-1(W0-37 第 7 条②)实证:`CLAUDE_CODE_SESSION_ID` 只是「读哪个会话」的指针,由调用方环境给出。
+ * JV-1(W0-37 第 3 条、第 7 条②)会话绑定:`CLAUDE_CODE_SESSION_ID` 只是「去哪找」的线索,由调用方环境给出;
+ * 被读会话在窗口内还必须有**宿主写的工具结果行**(`user` 行的 `tool_result`)含本次提案的 digest id,否则 → none。
  * 本文件用真实的读取器(临时目录里的合成会话文件)+ 真实的 `planHostRecord` + 真实的 `vendorEvidence`,把「指针被指向别的会话」能走多远钉成用例:
- *  - 厂商只来自被读文件里窗口内的 assistant `message.model`;指针指向的会话里没有窗口内的行 / 混合厂商 / 行的 sessionId 不符 → none,不放行;
- *  - 指向的会话在窗口内全是**别家模型**时,记录就是别家厂商(残余:Claude Code 经网关可写出非 Anthropic 的模型串,
- *    所以「会话文件的厂商恒为 anthropic」不成立)——此时同厂商的裁判会被算成跨厂商。该用例钉住的是已登记的残余(W0-37 第 7 条②),
- *    不是期望行为;若以后收紧(例如把会话 id 绑定到 digest 签发会话),须同步改契约与本用例。
- *  - 同一提案没有被改指向(指针 = 真会话)时,同厂商裁判不放行(正向对照)。
+ *  - 指针被指向没见过这个 digest 的会话(哪怕它窗口内全是别家模型、有 assistant 行)→ none,同厂商裁判不会被算成跨厂商(收紧前这是已登记的残余);
+ *  - assistant 自己在文本里写 digest id 不算;窗口内没有宿主写的、含 digest id 的行 → none;
+ *  - 残余(钉住,不是期望行为):指向的会话**也**显示过这个 digest id(并发会话共用 / 嵌套会话 echo / 同 UID 改文件)时,仍按那个会话的模型记录;
+ *  - 正向对照:指针 = 真会话,同厂商裁判不放行。
  */
 import * as path from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -22,6 +22,7 @@ import { makeTempDir } from '../helpers/tmp.js';
 const T0 = Math.min(Date.parse('2026-12-01T10:00:00Z'), Date.now() - 3_600_000);
 const WIN: HostWindow = { fromMs: T0, toMs: T0 + 10 * 60_000 };
 const NOW = new Date(T0 + 11 * 60_000);
+const DIGEST = 'd_0123456789abcdef';
 
 const row = (sid: string, model: string, at = T0 + 60_000, rowSid = dashedSessionId(sid)): string =>
   JSON.stringify({
@@ -29,6 +30,19 @@ const row = (sid: string, model: string, at = T0 + 60_000, rowSid = dashedSessio
     sessionId: rowSid,
     timestamp: new Date(at).toISOString(),
     message: { content: [{ type: 'text', text: 'ok' }], model },
+  });
+
+/** 宿主写的工具结果行(`rsi digest` 的输出);`sid` = 行自己声明的会话 */
+const digestOutput = (sid: string, id = DIGEST, at = T0 + 20_000): string =>
+  JSON.stringify({
+    type: 'user',
+    sessionId: dashedSessionId(sid),
+    timestamp: new Date(at).toISOString(),
+    message: {
+      content: [
+        { type: 'tool_result', content: `{\n  "digest_id": "${id}",\n  "agent": "claude"\n}` },
+      ],
+    },
   });
 
 async function world(sessions: Record<string, string[]>) {
@@ -46,7 +60,9 @@ async function ingestAs(home: string, pointer: string): Promise<Proposal> {
   const plan = await planHostRecord({
     sessionId: pointer,
     window: WIN,
-    read: (sessionId, window) => readClaudeSessionModels({ home, sessionId, window }),
+    anchor: { kind: 'digest_id', id: DIGEST, window: WIN },
+    read: (sessionId, window, anchor) =>
+      readClaudeSessionModels({ home, sessionId, window, anchor }),
     now: NOW,
     kitVersion: '0.2.0',
   });
@@ -68,18 +84,84 @@ const openaiJudge = (p: Proposal): Proposal =>
   withSpawnedJudge(p, { vendor: 'openai', model: 'gpt-example' });
 
 describe('JV-1 会话指针被指向别的会话:实证', () => {
-  it('正向对照:指针 = 产出会话(anthropic 模型):anthropic 裁判不放行(同厂商),openai 裁判放行', async () => {
-    const home = await world({ [HOST_SID]: [row(HOST_SID, 'claude-opus-x')] });
+  it('正向对照:指针 = 产出会话(宿主写过含 digest id 的工具结果,anthropic 模型):anthropic 裁判不放行(同厂商),openai 裁判放行', async () => {
+    const home = await world({
+      [HOST_SID]: [row(HOST_SID, 'claude-opus-x'), digestOutput(HOST_SID)],
+    });
     const p = await ingestAs(home, HOST_SID);
-    expect(vendorEvidence(p).reflector).toMatchObject({ tier: 'host_recorded', vendor: 'anthropic' });
+    expect(vendorEvidence(p).reflector).toMatchObject({
+      tier: 'host_recorded',
+      vendor: 'anthropic',
+    });
     expect(vendorEvidence(anthropicJudge(p)).ok).toBe(false);
     expect(vendorEvidence(openaiJudge(p)).ok).toBe(true);
   });
 
-  it('残余(W0-37 第 7 条②,钉住现状):指针被指向窗口内全是 openai 模型的并发会话 → 记成 openai;anthropic 裁判被算成跨厂商', async () => {
+  it('指针被指向窗口内全是 openai 模型的并发会话(它没见过这个 digest id)→ none:anthropic 裁判不会被算成跨厂商', async () => {
     const home = await world({
-      [HOST_SID]: [row(HOST_SID, 'claude-opus-x')],
-      [HOST_SID_OTHER]: [row(HOST_SID_OTHER, 'gpt-example')],
+      [HOST_SID]: [row(HOST_SID, 'claude-opus-x'), digestOutput(HOST_SID)],
+      [HOST_SID_OTHER]: [
+        row(HOST_SID_OTHER, 'gpt-example'),
+        digestOutput(HOST_SID_OTHER, 'd_fedcba9876543210'), // 它自己的另一个 digest,不是本提案的
+      ],
+    });
+    const redirected = await ingestAs(home, HOST_SID_OTHER);
+    expect(redirected.reflector.host_session?.session_id).toBe(HOST_SID_OTHER); // 只留指针
+    expect(redirected.reflector.host_recorded).toBeUndefined();
+    expect(vendorEvidence(redirected).reflector.tier).toBe('none');
+    expect(vendorEvidence(anthropicJudge(redirected)).ok).toBe(false);
+    expect(vendorEvidence(openaiJudge(redirected)).ok).toBe(false);
+    // 同一个世界里指针没被改指向:同一个裁判同样不放行(同厂商),openai 裁判放行
+    const honest = await ingestAs(home, HOST_SID);
+    expect(vendorEvidence(anthropicJudge(honest)).ok).toBe(false);
+    expect(vendorEvidence(openaiJudge(honest)).ok).toBe(true);
+  });
+
+  it('assistant 自己在文本 / tool_use 输入里写 digest id 不算:被指向的会话里只有 assistant 写的 → none', async () => {
+    const home = await world({
+      [HOST_SID_OTHER]: [
+        row(HOST_SID_OTHER, 'gpt-example'),
+        JSON.stringify({
+          type: 'assistant',
+          sessionId: dashedSessionId(HOST_SID_OTHER),
+          timestamp: new Date(T0 + 30_000).toISOString(),
+          message: {
+            model: 'gpt-example',
+            content: [
+              { type: 'text', text: `digest ${DIGEST}` },
+              {
+                type: 'tool_use',
+                id: 't1',
+                name: 'Bash',
+                input: { command: `x --digest ${DIGEST}` },
+              },
+            ],
+          },
+        }),
+      ],
+    });
+    const p = await ingestAs(home, HOST_SID_OTHER);
+    expect(p.reflector.host_recorded).toBeUndefined();
+    expect(vendorEvidence(anthropicJudge(p)).ok).toBe(false);
+  });
+
+  it('窗口内没有含 digest id 的宿主行(行在窗口外 / 行自己的 sessionId 不是该会话)→ none', async () => {
+    const home = await world({
+      [HOST_SID_OTHER]: [
+        row(HOST_SID_OTHER, 'gpt-example'),
+        digestOutput(HOST_SID_OTHER, DIGEST, T0 - 3_600_000),
+        digestOutput(HOST_SID, DIGEST), // 别的会话的行被拼进来
+      ],
+    });
+    const p = await ingestAs(home, HOST_SID_OTHER);
+    expect(p.reflector.host_recorded).toBeUndefined();
+    expect(vendorEvidence(anthropicJudge(p)).ok).toBe(false);
+  });
+
+  it('残余(W0-37 第 7 条②,钉住现状):被指向的会话也显示过这个 digest id(并发会话共用 / 嵌套 echo)→ 仍按它的模型记成 openai', async () => {
+    const home = await world({
+      [HOST_SID]: [row(HOST_SID, 'claude-opus-x'), digestOutput(HOST_SID)],
+      [HOST_SID_OTHER]: [row(HOST_SID_OTHER, 'gpt-example'), digestOutput(HOST_SID_OTHER)],
     });
     const redirected = await ingestAs(home, HOST_SID_OTHER);
     expect(vendorEvidence(redirected).reflector).toMatchObject({
@@ -87,9 +169,6 @@ describe('JV-1 会话指针被指向别的会话:实证', () => {
       vendor: 'openai',
     });
     expect(vendorEvidence(anthropicJudge(redirected)).ok).toBe(true);
-    // 同一个世界里指针没被改指向:同一个裁判不放行
-    const honest = await ingestAs(home, HOST_SID);
-    expect(vendorEvidence(anthropicJudge(honest)).ok).toBe(false);
   });
 
   it('被指向的会话窗口内没有 assistant 行(行在窗口外)→ 只留指针,none,不放行', async () => {
@@ -97,6 +176,7 @@ describe('JV-1 会话指针被指向别的会话:实证', () => {
       [HOST_SID_OTHER]: [
         row(HOST_SID_OTHER, 'gpt-example', T0 - 3_600_000),
         row(HOST_SID_OTHER, 'gpt-example', T0 + 3_600_000),
+        digestOutput(HOST_SID_OTHER),
       ],
     });
     const p = await ingestAs(home, HOST_SID_OTHER);
@@ -105,16 +185,23 @@ describe('JV-1 会话指针被指向别的会话:实证', () => {
     expect(vendorEvidence(anthropicJudge(p)).ok).toBe(false);
   });
 
-  it('被指向的会话窗口内混合厂商 → none;行自带的 sessionId 与指针不符 → none', async () => {
+  it('被指向的会话窗口内混合厂商 → none;行自带的 sessionId 与指针不符 → none(绑定成立也不放行)', async () => {
     const mixed = await world({
-      [HOST_SID_OTHER]: [row(HOST_SID_OTHER, 'gpt-example'), row(HOST_SID_OTHER, 'claude-opus-x')],
+      [HOST_SID_OTHER]: [
+        row(HOST_SID_OTHER, 'gpt-example'),
+        row(HOST_SID_OTHER, 'claude-opus-x'),
+        digestOutput(HOST_SID_OTHER),
+      ],
     });
     const pm = await ingestAs(mixed, HOST_SID_OTHER);
     expect(pm.reflector.host_recorded).toBeUndefined();
     expect(vendorEvidence(anthropicJudge(pm)).ok).toBe(false);
 
     const lying = await world({
-      [HOST_SID_OTHER]: [row(HOST_SID_OTHER, 'gpt-example', T0 + 60_000, dashedSessionId(HOST_SID))],
+      [HOST_SID_OTHER]: [
+        row(HOST_SID_OTHER, 'gpt-example', T0 + 60_000, dashedSessionId(HOST_SID)),
+        digestOutput(HOST_SID_OTHER),
+      ],
     });
     const pl = await ingestAs(lying, HOST_SID_OTHER);
     expect(pl.reflector.host_recorded).toBeUndefined();

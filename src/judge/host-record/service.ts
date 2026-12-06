@@ -5,7 +5,8 @@
  *  - 提案已带 `reflector.host_session`(新 ingest 写的指针;当时没读成或之后补读):按它记下的会话与窗口重读;
  *  - 存量旧提案没有指针:按 run_id 里的时间戳在宿主会话目录里找「kit 当时输出了 `run=<run_id>`」的**唯一**会话
  *    (`discoverClaudeSessionByRun`,只认窗口内 `user` 行的 tool_result;找不到 / 不唯一 → 不放行),窗口 = run 时间戳之前 {@link BACKFILL_LOOKBACK_MS}。
- * 厂商证据只来自宿主文件里的模型字段;run_id 定位只是缩小候选,不是证据,也不会被写成证据。
+ * 两条路径都要**绑定**:读取时被读会话在 [run 时间戳, +10 分钟] 内须有宿主写的工具结果行含 `run=<run_id>`(`HostAnchor`);指针指向别的会话 → `anchor_not_found`、不写。
+ * 厂商证据只来自宿主文件里的模型字段;run_id 定位 / 绑定只是缩小候选,不是证据,也不会被写成证据。
  *
  * 默认干跑(只读,不取锁);`--write` 在 `rsi/lock` 内逐条走 `writeProposal`(临时文件 + rename + 写前重读比对)。已有 `reflector.confirmed` 的提案不碰
  * (其存量绑定不变,且已是 `self_confirmed`);已有有效 `host_recorded` 的提案报 `already`。
@@ -117,7 +118,11 @@ async function planOne(deps: HostRecordDeps, l: LoadedProposal, write: boolean):
       ? { row: { id: p.id, status: 'already' }, loaded: l }
       : { row: { id: p.id, status: 'unresolved', why: 'existing_record_invalid' }, loaded: l };
   }
-  // 会话与窗口:提案自带的指针优先;否则按 run_id 的时间戳定位
+  // 会话与窗口:提案自带的指针优先;否则按 run_id 的时间戳定位。两条路径都要绑定:被读会话在 [run 时间戳, +10 分钟] 内
+  // 须有宿主写的工具结果行含 `run=<id>`(提案没存 digest id,只能用 ingest 输出的 run id)
+  const t = runIdTimeMs(p.reflector.run_id);
+  if (t === undefined) return skip('run_id_unparsable');
+  const anchorWindow: HostWindow = { fromMs: t, toMs: t + BACKFILL_LOCATE_AFTER_MS };
   let sessionId: string;
   let window: HostWindow;
   const ptr = p.reflector.host_session;
@@ -125,12 +130,8 @@ async function planOne(deps: HostRecordDeps, l: LoadedProposal, write: boolean):
     sessionId = ptr.session_id;
     window = { fromMs: Date.parse(ptr.window_from), toMs: Date.parse(ptr.window_to) };
   } else {
-    const t = runIdTimeMs(p.reflector.run_id);
-    if (t === undefined) return skip('run_id_unparsable');
     const found: HostDiscoverResult = await Promise.resolve()
-      .then(() =>
-        deps.discover(p.reflector.run_id, { fromMs: t, toMs: t + BACKFILL_LOCATE_AFTER_MS }),
-      )
+      .then(() => deps.discover(p.reflector.run_id, anchorWindow))
       .catch((): HostDiscoverResult => ({ ok: false, why: 'io_error' }));
     if (!found.ok)
       return { row: { id: p.id, status: 'unresolved', why: `locate_${found.why}` }, loaded: l };
@@ -140,6 +141,7 @@ async function planOne(deps: HostRecordDeps, l: LoadedProposal, write: boolean):
   const plan = await planHostRecord({
     sessionId,
     window,
+    anchor: { kind: 'run_id', id: p.reflector.run_id, window: anchorWindow },
     read: deps.read,
     now: deps.now(),
     kitVersion: deps.kitVersion,

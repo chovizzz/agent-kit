@@ -390,7 +390,7 @@ export async function runIngest(input: IngestInput, deps: IngestDeps): Promise<I
     provenance: 'session_declared',
   };
   // JV-1:宿主会话记录。窗口 = 从 digest 签发前 1 分钟(签发它的那条 assistant 消息的时间戳可能略早于 `created_at`)到现在;
-  // 会话 id 只是指针(来自调用方环境),厂商证据来自宿主文件的内容,见 `src/host/claude-session.ts`
+  // 会话 id 只是查找线索(来自调用方环境),要绑定到该会话还须窗口内有宿主写的、含 digest id 的工具结果行;厂商证据来自宿主文件的模型字段,见 `src/host/claude-session.ts`
   const hostSessionId = agent === 'claude' ? deps.host?.sessionId() : undefined;
   const hostFromMs = Date.parse(record.created_at) - HOST_WINDOW_SLACK_MS;
   const hostPlan =
@@ -401,6 +401,12 @@ export async function runIngest(input: IngestInput, deps: IngestDeps): Promise<I
       ? await planHostRecord({
           sessionId: hostSessionId,
           window: { fromMs: hostFromMs, toMs: now.getTime() },
+          // 绑定:被读会话在同一窗口内须有宿主写的工具结果行含本次 digest id(环境变量指向别的会话 → 找不到 → 只留指针)
+          anchor: {
+            kind: 'digest_id',
+            id: record.digest_id,
+            window: { fromMs: hostFromMs, toMs: now.getTime() },
+          },
           read: deps.host.read,
           now,
           kitVersion: deps.kitVersion ?? KIT_VERSION,
