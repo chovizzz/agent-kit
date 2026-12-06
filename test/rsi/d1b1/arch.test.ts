@@ -32,7 +32,7 @@ export function openCallModes(text: string): string[] {
 }
 
 describe('D1b-1 架构钉子', () => {
-  it('openPersonalRepo 的生产调用方与模式:assemble-personal = [complete_only];commit.ts = [read, read];其余文件无调用', async () => {
+  it('openPersonalRepo 的生产调用方与模式:assemble-personal = [complete_only];commit.ts = [read, read, read](D3a 加 commitPersonalRewrite);purge-port.ts = [read](D3a);其余文件无调用', async () => {
     const found: Record<string, string[]> = {};
     for (const f of await srcFiles(path.join(ROOT, 'src'))) {
       const modes = openCallModes(await readText(f));
@@ -40,7 +40,8 @@ describe('D1b-1 架构钉子', () => {
     }
     expect(found).toEqual({
       'src/rsi/assemble-personal.ts': ['complete_only'],
-      'src/rsi/personal/commit.ts': ['read', 'read'],
+      'src/rsi/personal/commit.ts': ['read', 'read', 'read'],
+      'src/rsi/personal/purge-port.ts': ['read'],
     });
   });
 

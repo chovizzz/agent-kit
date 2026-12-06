@@ -538,7 +538,7 @@ export const V1_ASM_D1B1_RESULTS: readonly V1AsmD1b1Result[] = [
     killedBy: [
       'C2 生产装配(真 worker) 私有仓库未建:S1 / S2 全程无故障,growth open,个人锁已释放,不建 .git',
       'C2 生产装配(真 worker) s1_never_resumes_bootstrap_without_authorization — bootstrap journal(planned / initialized)→ S1 不续建仓,incomplete{bootstrap_pending};.git 不出现、journal 字节不变',
-      'D1b-1 架构钉子 openPersonalRepo 的生产调用方与模式:assemble-personal = [complete_only];commit.ts = [read, read];其余文件无调用',
+      'D1b-1 架构钉子 openPersonalRepo 的生产调用方与模式:assemble-personal = [complete_only];commit.ts = [read, read, read](D3a 加 commitPersonalRewrite);purge-port.ts = [read](D3a);其余文件无调用',
     ],
     restored: true,
   },
@@ -658,7 +658,7 @@ export const V1_ASM_D1B1_RESULTS: readonly V1AsmD1b1Result[] = [
     failed: 4,
     skipped: 0,
     killedBy: [
-      'D1b-1 架构钉子 openPersonalRepo 的生产调用方与模式:assemble-personal = [complete_only];commit.ts = [read, read];其余文件无调用',
+      'D1b-1 架构钉子 openPersonalRepo 的生产调用方与模式:assemble-personal = [complete_only];commit.ts = [read, read, read](D3a 加 commitPersonalRewrite);purge-port.ts = [read](D3a);其余文件无调用',
       'read 模式:bootstrap 类 journal 一律不动 read_mode_never_touches_bootstrap_journal_committed — bootstrap_pending;commitPersonal / readPersonalFiles = invalid{bootstrap_pending};bootstrap 相关零写',
       'read 模式:bootstrap 类 journal 一律不动 read_mode_never_touches_bootstrap_journal_recorded — bootstrap_pending;commitPersonal / readPersonalFiles = invalid{bootstrap_pending};bootstrap 相关零写',
       '命令路径(personalRepoStore,repoDeps 与 assemble-write 同形:无任何开关) write_path_never_resumes_bootstrap_committed — readAll / commit 遇 bootstrap journal = invalid{bootstrap_pending};零步骤点,journal 与仓库状态不变',
@@ -670,7 +670,7 @@ export const V1_ASM_D1B1_RESULTS: readonly V1AsmD1b1Result[] = [
     failed: 11,
     skipped: 0,
     killedBy: [
-      'D1b-1 架构钉子 openPersonalRepo 的生产调用方与模式:assemble-personal = [complete_only];commit.ts = [read, read];其余文件无调用',
+      'D1b-1 架构钉子 openPersonalRepo 的生产调用方与模式:assemble-personal = [complete_only];commit.ts = [read, read, read](D3a 加 commitPersonalRewrite);purge-port.ts = [read](D3a);其余文件无调用',
       'read 模式:bootstrap 类 journal 一律不动 read_mode_never_touches_bootstrap_journal_planned_missing — bootstrap_pending;commitPersonal / readPersonalFiles = invalid{bootstrap_pending};bootstrap 相关零写',
       'read 模式:bootstrap 类 journal 一律不动 read_mode_never_touches_bootstrap_journal_planned_empty — bootstrap_pending;commitPersonal / readPersonalFiles = invalid{bootstrap_pending};bootstrap 相关零写',
       'read 模式:bootstrap 类 journal 一律不动 read_mode_never_touches_bootstrap_journal_planned_after_init — bootstrap_pending;commitPersonal / readPersonalFiles = invalid{bootstrap_pending};bootstrap 相关零写',
