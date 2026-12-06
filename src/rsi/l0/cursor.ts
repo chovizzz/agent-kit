@@ -71,13 +71,13 @@ export function planEpoch(prev: RsiCursor | null, fingerprint: string, nowIso: s
   };
 }
 
+// W0-39:`dev` 不参与(游标落盘、跨重启比较;macOS 重启后 `dev` 会变而文件没变)。`Entry.dev` 仍写入、不再比较
 export const isUnchanged = (e: Entry | undefined, f: SessionFile, epoch: number): boolean =>
   e !== undefined &&
   e.epoch === epoch &&
   e.agent === f.agent &&
   e.size === f.size &&
   e.mtime_ms === f.mtimeMs &&
-  e.dev === f.dev &&
   e.ino === f.ino;
 
 export interface ScanPlan {

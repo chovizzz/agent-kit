@@ -56,13 +56,13 @@ export function judgeSession(
 
 /**
  * R20-16.4 `session_policy_fp` = sha256(canonical JSON:`[rsi.session]` 规范化后的值、`[rsi] agents`、排除项集合的哈希、overlay 有无与内容 sha256、
- * `[rsi] repo` 的 `(dev, ino)`)。会话授权不是 `ok` 时没有「规范化后的值」:此时规范化值取 `null`(调用方本来也不会走到发 digest)。
+ * `[rsi] repo` 的 `ino`;W0-39:`dev` 不参与——它落在 digest 记录里跨重启比较,macOS 重启后 `dev` 会变)。会话授权不是 `ok` 时没有「规范化后的值」:此时规范化值取 `null`(调用方本来也不会走到发 digest)。
  * 排除项哈希 / overlay sha256 / agents 复用 `buildRsiPolicy`(同一份归一化,不另写一套)。
  */
 export async function sessionPolicyFp(
   config: RsiConfigOn,
   session: RsiSession | null,
-  repoDevIno: { dev: number; ino: number },
+  repoDevIno: { ino: number },
 ): Promise<string> {
   const policy = await buildRsiPolicy(config);
   const doc = {
@@ -78,7 +78,7 @@ export async function sessionPolicyFp(
     rsi_agents: policy.agents,
     exclude_hashes: policy.exclude_hashes,
     overlay: policy.overlay_sha256,
-    repo: repoDevIno,
+    repo: { ino: repoDevIno.ino },
   };
   return createHash('sha256').update(canonicalJson(doc)).digest('hex');
 }

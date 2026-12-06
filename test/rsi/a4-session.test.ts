@@ -122,6 +122,11 @@ describe('R20-16.4 session_policy_fp', () => {
     expect(await fp(cfg(good), { dev: 1, ino: 3 })).not.toBe(base);
     expect(await fp(cfg(good))).toBe(base); // 确定性
   });
+  it('W0-39 session_policy_fp 只有 dev 变(重启换号)指纹不变;ino 变或 dev 与 ino 同变仍变', async () => {
+    const base = await fp(cfg(good));
+    expect(await fp(cfg(good), { dev: 99, ino: 2 })).toBe(base);
+    expect(await fp(cfg(good), { dev: 99, ino: 3 })).not.toBe(base);
+  });
 });
 
 describe('分层失败(R20-16.1 / R20-16.22):会话授权的任何非 ok 都只禁用会话授权,[rsi] 配置与状态机照常', () => {

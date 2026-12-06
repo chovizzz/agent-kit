@@ -10,7 +10,7 @@
  *  - **不提供 `consumers`**(账的消费方归 D):`rsi veto` 因此不报完整成功。
  * **工厂创建不写盘、不建目录、不取锁**(只做 `owner_repo_fp` 的 realpath / stat 只读解析);其余 I/O 在端口方法被调用时才发生。
  */
-import { ownerRepoFingerprint, personalHome } from './personal/home-state.js';
+import { ownerRepoFingerprints, personalHome } from './personal/home-state.js';
 import type { IoContext } from '../io/paths.js';
 import { acquireLock as acquireSyncLock, ApplyError, type ApplyEnv } from '../sync/apply.js';
 import {
@@ -128,10 +128,12 @@ function syncLockAcquirer(env: ApplyEnv): () => Promise<AcquiredLock> {
 export async function assembleWriteAdapters(d: AssembleWriteDeps): Promise<WriteAdapters> {
   const phase = d.phase ?? RSI_AUTO_PHASE;
   const h = personalHome(d.io, d.home);
-  const ownerFp = await ownerRepoFingerprint(d.repoPath);
+  const ownerFps = await ownerRepoFingerprints(d.repoPath);
+  const ownerFp = ownerFps.current;
   const repoDeps: PersonalRepoDeps = {
     h,
     ownerRepoFp: ownerFp,
+    ownerRepoFpLegacy: ownerFps.legacy,
     now: d.now,
     ...(d.onRepoStep !== undefined ? { onStep: d.onRepoStep } : {}),
   };

@@ -1,0 +1,159 @@
+/**
+ * FIX-4 必杀变异(owner_repo_fp / session_policy_fp / L0 游标文件条目不再比较磁盘设备号 `dev`;contracts W0-39)。
+ * 执行方式同 D3b:验证机私有检出里 cp 备份 → 按锚点替换(每个锚点在对应文件里**恰好出现一次**)→ 跑 `tests` → 失败集合非空、全部命中 `expectRed`、
+ * `mustKill` 每项至少命中一个、没有 skipped → cp 还原并逐文件 sha256 核对。**不用 git checkout / stash 还原**。
+ * `expectRed` 是杀手测试名里的字面子串;结果由主代理执行变异后回填 `V1_FIX4_RESULTS`(实装块不执行变异,故留空)。锚点是 prettier 之后的文本。
+ */
+export interface Edit {
+  file: string;
+  anchor: string;
+  replacement: string;
+}
+
+export interface V1Fix4Mutation {
+  id: string;
+  clause: string;
+  edits: readonly Edit[];
+  /** 相对 `test/` */
+  tests: readonly string[];
+  expectRed: readonly string[];
+  mustKill: readonly string[];
+}
+
+export interface V1Fix4Result {
+  id: string;
+  failed: number;
+  skipped: number;
+  killedBy: readonly string[];
+  restored: boolean;
+}
+
+const HS = 'src/rsi/personal/home-state.ts';
+const RC = 'src/rsi/personal/repo-check.ts';
+const CM = 'src/rsi/personal/commit.ts';
+const SS = 'src/rsi/session.ts';
+const CU = 'src/rsi/l0/cursor.ts';
+const T_OWNER = 'rsi/personal/repo-owner-fp-dev.test.ts';
+const T_SESSION = 'rsi/a4-session.test.ts';
+const T_CURSOR = 'rsi/l0-cursor-budget-binding.test.ts';
+
+export const V1_FIX4_MUTATIONS: readonly V1Fix4Mutation[] = [
+  {
+    id: 'owner_fp_current_has_dev',
+    clause: 'W0-39 第 1 条:新指纹不含 `dev`(写入值恢复成旧算法 = 重启后误判 ④)',
+    edits: [
+      {
+        file: HS,
+        anchor: 'current: ownerRepoFpOf(real, st.ino),',
+        replacement: 'current: legacyOwnerRepoFpOf(real, st.dev, st.ino),',
+      },
+    ],
+    tests: [T_OWNER],
+    expectRed: ['W0-39 指纹函数'],
+    mustKill: ['W0-39 指纹函数'],
+  },
+  {
+    id: 'owner_legacy_rejected',
+    clause: 'W0-39 第 2 条:存量旧值记录(当前 dev 未变)仍被接受',
+    edits: [
+      {
+        file: RC,
+        anchor: '(legacyOwnerFp === undefined || record.owner_repo_fp !== legacyOwnerFp)',
+        replacement: 'true',
+      },
+    ],
+    tests: [T_OWNER],
+    expectRed: ['W0-39 旧值记录且当前 dev 未变'],
+    mustKill: ['W0-39 旧值记录且当前 dev 未变'],
+  },
+  {
+    id: 'owner_gate_open',
+    clause: 'W0-39 第 3 条:属主门不放宽(真换目录 / 旧值已失配 / 无旧值时仍判 ④)',
+    edits: [
+      {
+        file: RC,
+        anchor: '    record.owner_repo_fp !== currentOwnerFp &&',
+        replacement: '    false &&',
+      },
+    ],
+    tests: [T_OWNER],
+    expectRed: [
+      'W0-39 旧值记录 + 记录之后 dev 已变',
+      'W0-39 真换目录仍判 ④',
+      'W0-39 没有注入旧值时旧值记录不被接受',
+    ],
+    mustKill: ['W0-39 真换目录仍判 ④'],
+  },
+  {
+    id: 'owner_no_upgrade_write',
+    clause: 'W0-39 第 2 条:旧值记录在 ① 路径的同一次写入里升级成新值',
+    edits: [
+      {
+        file: CM,
+        anchor: '            owner_repo_fp: deps.ownerRepoFp,',
+        replacement: '            owner_repo_fp: hd.value.owner_repo_fp,',
+      },
+    ],
+    tests: [T_OWNER],
+    expectRed: ['W0-39 旧值记录且当前 dev 未变'],
+    mustKill: ['W0-39 旧值记录且当前 dev 未变'],
+  },
+  {
+    id: 'session_fp_has_dev',
+    clause: 'W0-39 第 4 条:`session_policy_fp` 不含 `dev`',
+    edits: [
+      {
+        file: SS,
+        anchor: '    repo: { ino: repoDevIno.ino },',
+        replacement: '    repo: repoDevIno,',
+      },
+    ],
+    tests: [T_SESSION],
+    expectRed: ['W0-39 session_policy_fp 只有 dev 变'],
+    mustKill: ['W0-39 session_policy_fp 只有 dev 变'],
+  },
+  {
+    id: 'session_fp_ino_dropped',
+    clause: 'W0-39 第 4 条:`ino` 仍参与 `session_policy_fp`(真换目录仍变)',
+    edits: [
+      {
+        file: SS,
+        anchor: '    repo: { ino: repoDevIno.ino },',
+        replacement: '    repo: {},',
+      },
+    ],
+    tests: [T_SESSION],
+    expectRed: ['W0-39 session_policy_fp 只有 dev 变', 'R20-16.4 session_policy_fp'],
+    mustKill: ['W0-39 session_policy_fp 只有 dev 变'],
+  },
+  {
+    id: 'cursor_dev_compared',
+    clause: 'W0-39 第 5 条:游标文件条目的「未改动」不比较 `dev`',
+    edits: [
+      {
+        file: CU,
+        anchor: '  e.ino === f.ino;',
+        replacement: '  e.dev === f.dev && e.ino === f.ino;',
+      },
+    ],
+    tests: [T_CURSOR],
+    expectRed: ['W0-39 dev 不参与'],
+    mustKill: ['W0-39 dev 不参与'],
+  },
+  {
+    id: 'cursor_ino_ignored',
+    clause: 'W0-39 第 5 条:`ino` 不同(文件被换)仍算改动',
+    edits: [
+      {
+        file: CU,
+        anchor: '  e.ino === f.ino;',
+        replacement: '  true;',
+      },
+    ],
+    tests: [T_CURSOR],
+    expectRed: ['W0-39 dev 不参与'],
+    mustKill: ['W0-39 dev 不参与'],
+  },
+];
+
+export const V1_FIX4_RESULTS: readonly V1Fix4Result[] = [];

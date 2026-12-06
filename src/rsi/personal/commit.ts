@@ -67,6 +67,8 @@ export interface PersonalRepoDeps {
   h: PersonalHome;
   /** 当前 `[rsi] repo` 的 `owner_repo_fp`(`ownerRepoFingerprint`) */
   ownerRepoFp: string;
+  /** W0-39:`legacy` = 旧算法(含 `dev`)按当前 `dev` 算出的值;只用于比较存量 `head.json`,不写入 */
+  ownerRepoFpLegacy?: string;
   now?: () => Date;
   /** 测试注入:当前 uid(结构校验的属主判定) */
   uid?: number;
@@ -378,18 +380,19 @@ export async function openPersonalRepo(
   if (hd.kind !== 'ok') {
     return invalid(hd.kind === 'absent' ? 'record_missing' : `head_${hd.why}`);
   }
-  const sit = await classifyRepo(c.git, hd.value, deps.ownerRepoFp);
+  const sit = await classifyRepo(c.git, hd.value, deps.ownerRepoFp, deps.ownerRepoFpLegacy);
   switch (sit.situation) {
     case 1:
-      if (sit.head !== hd.value.head) {
+      if (sit.head !== hd.value.head || hd.value.owner_repo_fp !== deps.ownerRepoFp) {
         // 情形①:`记录..HEAD` 只新增了文件 → 接受并更新记录
+        // W0-39:记录里是旧算法值(此刻与当前 realpath、dev、ino 全等)→ 同一次写入把它升级成新算法值,别等重启后判 ④
         await assertLocks(c);
         await writeHead(
           deps.h,
           PersonalHeadSchema.parse({
             schema_version: 1,
             head: sit.head,
-            owner_repo_fp: hd.value.owner_repo_fp,
+            owner_repo_fp: deps.ownerRepoFp,
           }),
         );
       }
@@ -796,7 +799,7 @@ export async function inspectPersonalRepo(deps: PersonalRepoDeps): Promise<Inspe
   const s = await checkRepoStructure(deps.h, git, deps.uid === undefined ? {} : { uid: deps.uid });
   if (!s.ok) return { kind: 'invalid', why: s.why };
   try {
-    const situation = await classifyRepo(git, hd.value, deps.ownerRepoFp);
+    const situation = await classifyRepo(git, hd.value, deps.ownerRepoFp, deps.ownerRepoFpLegacy);
     return { kind: 'ok', situation, record: hd.value, head: revParse(git, 'HEAD^{commit}') };
   } catch (e) {
     if (e instanceof PersonalGitError) return { kind: 'invalid', why: 'git_read_failed' };
