@@ -384,10 +384,12 @@ async function advancePurge(
     promotesTainted: 0,
   };
   const kset = new Set(j.keys);
+  // 普通阶段推进走受检入口(转换表 + `stale_prev`);直接 `writePurgeJournal` 只留给初始化 / salvage / 旧 journal 兼容
   const setPhase = async (next: PurgePhase): Promise<void> => {
     await deps.beforeWrite?.(next);
+    const prev = j;
     j = { ...j, phase: next };
-    await writePurgeJournal(ctx, lock, j, hooks);
+    await writePurgeTransition(ctx, lock, prev, j, hooks);
   };
   // done:不重做任何前序阶段(R5)
   if (rank(j.phase) < rank('tainted')) {

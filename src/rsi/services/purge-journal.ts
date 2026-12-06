@@ -216,6 +216,19 @@ export function purgeTransitionProblem(prev: PurgeShape, next: PurgeShape): stri
   if (next.phase === 'personal_rewritten' && !personalSettled(next.personal)) {
     return 'personal_unsettled';
   }
+  // 阶段只能逐级前进:唯一的跳级是无 `personal` 键的 journal(无私有仓库)从 `tainted` 直接到 `signals_rewritten`(不经 `personal_rewritten`)
+  const step = rankOf(next.phase) - rankOf(prev.phase);
+  if (
+    step > 1 &&
+    !(
+      step === 2 &&
+      prev.phase === 'tainted' &&
+      next.phase === 'signals_rewritten' &&
+      next.personal === undefined
+    )
+  ) {
+    return 'phase_skip';
+  }
   return null;
 }
 

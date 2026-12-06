@@ -56,7 +56,11 @@ import { isTerminalLifecycle } from './transition-table.js';
 
 /** R7 的收尾端口:删 F 的工作副本(`.state/rsi/candidates/<id>.json`,含证据与签名)与已完成的回滚 journal;`pending` = 还有在途事务(暂态,下一轮再来) */
 export interface PurgeCleanup {
-  finalize(ids: readonly string[], held: { rsi: RsiLockHandle }): Promise<'done' | 'pending'>;
+  /** 每个删除写点之前必须复核 `held` 里的两把锁(`assertHeld`;丢锁的 `RsiLockError('lock_lost')` / `PERSONAL_LOCK_LOST` 原样上抛,该写点不执行) */
+  finalize(
+    ids: readonly string[],
+    held: { rsi: RsiLockHandle; personal: PersonalLockHandle },
+  ): Promise<'done' | 'pending'>;
 }
 
 /** 报告项(本实现只通过观察者往外给;不进 journal) */
@@ -152,6 +156,12 @@ function nonTerminal(git: ClosedGit, head: string, ids: readonly string[]): stri
 }
 
 const MAX_RETRY = 3;
+
+/** 每个写点(R5 清理、R7 删除、CAS)之前复核两把锁;丢锁的错误原样上抛(`advance` 只把历史 / git 类错误转成停留) */
+async function assertLocks(locks: PersonalLocks): Promise<void> {
+  await locks.personal.assertHeld();
+  if (locks.rsi !== undefined) await locks.rsi.assertHeld();
+}
 
 export function createPersonalPurgePort(d: PurgePortDeps): PersonalPurgePort {
   return {
@@ -256,7 +266,8 @@ async function edge(
   }
 
   // E1 的回边记录:并集取新值,`plan_gen + 1`,`old_head = 当前 HEAD`,整体回 R2
-  const replan = (from: Active, newer: PurgeFrozenSet): PersonalAdvance => {
+  // `atHead`:新计划的 `old_head`,由调用方显式给出(E2 必须是本轮现读且已验证的 tip,不是入口时的 HEAD)
+  const replan: Replan = (from, newer, atHead) => {
     const union = frozenUnion(from.frozen, newer);
     if (!frozenWithinMax(union)) return stay('frozen_set_too_large'); // 并集可能比任何一代都大:不截断
     return {
@@ -267,7 +278,7 @@ async function edge(
         plan_gen: from.plan_gen + 1,
         taint_runs_sha256: taintHash,
         frozen: union,
-        old_head: head,
+        old_head: atHead,
         target_tip: null,
       },
     };
@@ -278,13 +289,13 @@ async function edge(
     if (head !== rec.old_head) {
       // T2:HEAD 是第三个值;只有 `old_head` 的后代才能并入重规划
       if (!isAncestor(git, rec.old_head, head)) return stay('personal_repo_diverged');
-      return replan(rec, discover(git, [head], a.taintRuns, rec.frozen).frozen);
+      return replan(rec, discover(git, [head], a.taintRuns, rec.frozen).frozen, head);
     }
     checkRewritable(git);
     const disc = discover(git, [head], a.taintRuns, rec.frozen);
     // T1(F′ 比 F 多)/ T3(taint 目标集合变了)
     if (!frozenCovers(rec.frozen, disc.frozen) || taintHash !== rec.taint_runs_sha256) {
-      return replan(rec, disc.frozen);
+      return replan(rec, disc.frozen, head);
     }
     const plan = rebuild(git, head, rec.frozen);
     return { kind: 'edge', next: { ...rec, state: 'planned_rewrite', target_tip: plan.targetTip } };
@@ -292,11 +303,13 @@ async function edge(
 
   if (rec.state === 'planned_rewrite') return planned(a, rec, git, head, deps, locks, replan);
 
-  if (rec.state === 'rewritten') return rewritten(d, a, rec, git, head, replan);
+  if (rec.state === 'rewritten') return rewritten(d, a, rec, git, locks, replan);
 
   // verified → cleaned(R7)
-  return verifiedStep(d, a, rec, git, head);
+  return verifiedStep(d, a, rec, git, head, lock);
 }
+
+type Replan = (from: Active, newer: PurgeFrozenSet, atHead: string) => PersonalAdvance;
 
 /** planned_rewrite → rewritten(R4:CAS;崩溃后重入走交接判定) */
 async function planned(
@@ -306,7 +319,7 @@ async function planned(
   head: string,
   deps: PersonalRepoDeps,
   locks: PersonalLocks,
-  replan: (from: Active, newer: PurgeFrozenSet) => PersonalAdvance,
+  replan: Replan,
 ): Promise<PersonalAdvance> {
   const taintHash = runsHash(a.taintRuns);
   // 交接判定(`openPersonalRepo` 已先 `recoverCommitJournal`):`= target_tip` 或为其后代 → 那次 CAS 已发生;`target_tip` 是 R3 新建对象,
@@ -317,7 +330,7 @@ async function planned(
   if (head !== rec.old_head) {
     // 第三个值:`old_head` 的后代(期间别的写者提交)→ T2 / E1;其余 = 分叉
     if (!isAncestor(git, rec.old_head, head)) return stay('personal_repo_diverged');
-    return replan(rec, discover(git, [head], a.taintRuns, rec.frozen).frozen);
+    return replan(rec, discover(git, [head], a.taintRuns, rec.frozen).frozen, head);
   }
   // CAS 之前独立复核 `target_tip` 确实是 `rebuild(old_head, frozen)` 的确定性结果(不信盘上记录自述;悬空对象被清走时这一步同时把它重建出来)
   const again = rebuild(git, rec.old_head, rec.frozen);
@@ -355,7 +368,7 @@ async function planned(
       if (denial.code === 'plan_mismatch') return stay('personal_record_invalid');
       // T4:新成员 / 成员非终态 / taint 变化 → E1,整体回 R2(重新发现的 F′ 取并集)
       const disc = discover(git, [rec.old_head], a.taintRuns, rec.frozen);
-      return replan(rec, disc.frozen);
+      return replan(rec, disc.frozen, rec.old_head);
     }
     case 'cas_failed':
       return stay('journal_recovery_diverged');
@@ -370,34 +383,39 @@ async function planned(
   }
 }
 
-/** rewritten → verified(R5 清理 + R6 判据 a–e,同一份快照;快照变化重做,≤3 次) */
-function rewritten(
+/**
+ * rewritten → verified(R5 清理 + R6 判据 a–e,同一份快照;快照变化重做,≤3 次)。
+ * **每一轮**(含重试轮)先复核两把锁,再**现读** tip 做 R0(无额外引用 / 线性)与祖先判定,最后才 R5 清理——入口时的 HEAD 只代表入口那一刻,
+ * 不能授权之后的破坏性清理(`reflog expire` / `gc --prune`);E2 的 `old_head` 也取这一份已验证的现读 tip。
+ */
+async function rewritten(
   d: PurgePortDeps,
   a: AdvanceArgs,
   rec: Extract<Active, { state: 'rewritten' }>,
   git: ClosedGit,
-  head: string,
-  replan: (from: Active, newer: PurgeFrozenSet) => PersonalAdvance,
-): PersonalAdvance {
-  if (head !== rec.target_tip && !isAncestor(git, rec.target_tip, head)) {
-    return stay('diverged_after_rewrite'); // 不动用户引用,不自动接受基线
-  }
-  checkRewritable(git); // R0 再核:破坏性清理(`reflog expire --all`)之前不得有别的引用(否则会清掉用户其它分支的 reflog)
+  locks: PersonalLocks,
+  replan: Replan,
+): Promise<PersonalAdvance> {
   let lastPresent = false;
   for (let i = 0; i < MAX_RETRY; i++) {
+    await assertLocks(locks); // R5 写点之前;与下面的读、清理之间没有异步间隙
+    const tip = checkRewritable(git); // R0:清理之前不得有别的引用(否则会清掉用户其它分支的 reflog);返回现读的 tip
+    if (tip !== rec.target_tip && !isAncestor(git, rec.target_tip, tip)) {
+      return stay('diverged_after_rewrite'); // 不动用户引用,不自动接受基线
+    }
     cleanup(git); // R5(幂等)
     const s1 = takeSnapshot(git);
     const c = checkCriteria(git, s1, rec.frozen, a.taintRuns);
     if (c.kind === 'reintroduced') {
-      // E2:HEAD 是 target_tip 的后代(上面已核)→ 以当前 HEAD 为 old_head 回 R2
-      return replan(rec, discover(git, [head], a.taintRuns, rec.frozen).frozen);
+      // E2:`tip` 是 `target_tip` 的后代(上面已核)→ 以它为 old_head 回 R2
+      return replan(rec, discover(git, [tip], a.taintRuns, rec.frozen).frozen, tip);
     }
     d.onInfo?.({ sharedBlobRetained: c.shared });
     const present = stillPresent(git, rec.frozen.oids, new Set(c.shared.map((x) => x.oid)));
     const s2 = takeSnapshot(git);
     if (!snapshotsEqual(s1, s2)) {
       lastPresent = false;
-      continue; // 快照变化:丢弃本次结果,重做 R5 + R6
+      continue; // 快照变化:丢弃本次结果,重做 R0 + R5 + R6
     }
     if (present.length > 0) {
       lastPresent = true;
@@ -415,6 +433,7 @@ async function verifiedStep(
   rec: Extract<Active, { state: 'verified' }>,
   git: ClosedGit,
   head: string,
+  lock: PersonalLockHandle,
 ): Promise<PersonalAdvance> {
   // 同一份捕获的快照:摘要与 `verified` 逐项比较、判据 a–e 都针对它,最后再取一次确认未变(跨快照拼不出 `cleaned` 证明)
   const verifiedOk = (): boolean => {
@@ -454,7 +473,7 @@ async function verifiedStep(
   }
   // 完成门槛:判据 a–e 与摘要同一份快照复核——失败走同一代 `verified → rewritten`(旧 blob 可能在不改任何引用的情况下被写回成悬空对象)
   if (!verifiedOk()) return back;
-  const r = await d.cleanup.finalize(rec.frozen.ids, a.held);
+  const r = await d.cleanup.finalize(rec.frozen.ids, { rsi: a.held.rsi, personal: lock });
   if (r === 'pending') return stay('rollback_pending');
   if (!verifiedOk()) return back;
   return { kind: 'edge', next: { ...rec, state: 'cleaned' } };

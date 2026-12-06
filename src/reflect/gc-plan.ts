@@ -128,7 +128,25 @@ async function referenceCorpus(io: IoContext): Promise<string[]> {
     if (typeof home !== 'string' || !path.isAbsolute(home)) {
       return scanFail('HOME 无法确定');
     }
-    await walk(path.join(home, ...PERSONAL_REPO_REL.split('/'), 'lifecycle'), 0);
+    // 从受信根(HOME)逐级核对祖先:任何一级是符号链接 / 非目录 / 读不出都失败(悬空链接对末级 lstat 只会看到 ENOENT,会被误当作「没有语料」);
+    // 只有某一级明确 ENOENT 才算「没有私有仓库」
+    let cur = home;
+    let present = true;
+    for (const part of PERSONAL_REPO_REL.split('/')) {
+      cur = path.join(cur, part);
+      let st;
+      try {
+        st = await lstat(cur);
+      } catch (e) {
+        if ((e as { code?: string }).code === 'ENOENT') {
+          present = false;
+          break;
+        }
+        return scanFail('私有仓库路径无法读取');
+      }
+      if (!st.isDirectory() || st.isSymbolicLink()) return scanFail('私有仓库路径不是真实目录');
+    }
+    if (present) await walk(path.join(cur, 'lifecycle'), 0);
   } catch (e) {
     if (e instanceof ReflectGcError) throw e;
     throw new ReflectGcError('GC_REFERENCE_SCAN_FAILED', '读取引用来源失败');

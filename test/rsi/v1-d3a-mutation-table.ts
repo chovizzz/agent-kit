@@ -10,7 +10,10 @@
  *  ②`checkRewritable` 的合并提交检查:`rebuild` 里还有一道同名检查(冗余);③交接判定 `head === rec.target_tip` 与其后的祖先判定在 `head === target_tip` 时互为冗余;
  *  ④CAS 前钩子里的 `new_member` / `member_not_terminal` / `taint_changed` 复核:钩子对 `old_head` 的历史重新发现,old_head 固定,所以这些分支只在规划期之后 old_head 之内出现新内容时触发——
  *    实际由 T1/T2 的 reduced 步重新发现(用例 manual_commit_before_cas)覆盖,钩子是纵深防御,未做单点变异;
- *  ⑤`assemble-purge.ts` 的 `finalize`(删候选工作副本 / 已完成的回滚 journal)没有单测级变异,由 `inject.test.ts` 钉住注入点,行为在端到端装配用例里观察。
+ *  ⑤`assemble-purge.ts` 的 `finalize`(删候选工作副本 / 已完成的回滚 journal):生产装配的删除边界与写点丢锁由 `finalize-assembly.test.ts` 钉住(变异 finalize_*),注入点由 `inject.test.ts` 钉住;
+ *  ⑥验收 1 的补充不变量见表尾(R5 每轮现读 tip / 锁、`update-ref -d --no-deref`、快照含 reflog 旧侧、gc 祖先逐级、外层阶段受检推进、`commitPersonalRewrite` 别名导入);未做单点变异的:
+ *    · `writePurgeTransition` 的 `assertHeld` 与 `writePurgeJournal` 内的 `assertLockBelongs` 互为冗余,journal 持久化写点丢锁用 `engine-phase-writer.test.ts` 的遍历用例钉住行为,不做单点变异;
+ *    · `gc-plan.ts` 祖先 lstat 的「非 ENOENT 读错误」分支,没有可移植的用例造出(权限类错误依赖运行身份),只有符号链接 / 非目录 / ENOENT 三类被钉住。
  */
 export interface Edit {
   file: string;
@@ -50,6 +53,7 @@ const PG = 'src/rsi/personal/purge-git.ts';
 const CM = 'src/rsi/personal/commit.ts';
 const CT = 'src/contracts/rsi.ts';
 const GC = 'src/reflect/gc-plan.ts';
+const AP = 'src/rsi/assemble-purge.ts';
 
 const JT = 'rsi/purge-personal/journal-transition.test.ts';
 const ET = 'rsi/purge-personal/engine.test.ts';
@@ -63,6 +67,13 @@ const RGP = 'rsi/purge-personal/rewrite-git-physical.test.ts'; // 出口 / 入�
 const RC = 'rsi/purge-personal/rewrite-commit.test.ts';
 const CG = 'rsi/purge-personal/criteria-git.test.ts';
 const GP = 'reflect/gc-personal.test.ts';
+const GA = 'reflect/gc-personal-ancestors.test.ts';
+const FT = 'rsi/purge-personal/rewrite-git-fresh-tip.test.ts'; // R5 每轮现读 tip / 伪引用不解引用
+const LL = 'rsi/purge-personal/lock-lost.test.ts'; // 各写点丢锁
+const FA = 'rsi/purge-personal/finalize-assembly.test.ts'; // 生产 finalize 的删除边界与丢锁
+const EPW = 'rsi/purge-personal/engine-phase-writer.test.ts'; // 外层阶段受检推进
+const CRS = 'rsi/purge-personal/criteria-reflog-sides.test.ts'; // 快照含 reflog 旧侧
+const ARCH = 'rsi/d1b2/growth-sinks-arch.test.ts';
 
 const D_EDGE = 'transition writer:唯一转换表';
 const D_OWN = 'writePurgeTransition:真实写盘与所有权';
@@ -441,10 +452,21 @@ export const V1_D3A_MUTATIONS: readonly V1D3AMutation[] = [
   {
     id: 'extra_ref_before_cleanup_ignored',
     clause: 'R0 在破坏性清理(reflog expire --all)之前再核(extra_ref_after_cas_blocks_cleanup)',
-    edits: [swap(PP, 'checkRewritable(git); // R0 再核:破坏性清理', '// R0 再核:破坏性清理')],
-    tests: [RGC],
-    expectRed: ['extra_ref_after_cas_blocks_cleanup', 'CAS 与清理前的再核'],
-    mustKill: ['extra_ref_after_cas_blocks_cleanup'],
+    // 验收 1 高 1:R0 现在每一轮(含重试轮)都在循环内做,并返回现读的 tip;去掉它 = 清理前不核引用集合
+    edits: [
+      swap(
+        PP,
+        'const tip = checkRewritable(git); // R0:清理之前',
+        "const tip = revParse(git, 'refs/heads/rsi^{commit}') as string; // R0:清理之前",
+      ),
+    ],
+    tests: [RGC, FT],
+    expectRed: [
+      'extra_ref_after_cas_blocks_cleanup',
+      'rewritten_retry_round_redoes_r0',
+      'CAS 与清理前的再核',
+    ],
+    mustKill: ['extra_ref_after_cas_blocks_cleanup', 'rewritten_retry_round_redoes_r0'],
   },
   {
     id: 'physical_gate_dropped',
@@ -586,9 +608,7 @@ export const V1_D3A_MUTATIONS: readonly V1D3AMutation[] = [
   {
     id: 'gc_personal_walk_removed',
     clause: 'gc 引用语料含私有仓库权威记录(gc_keeps_run_referenced_by_personal_lifecycle)',
-    edits: [
-      swap(GC, "await walk(path.join(home, ...PERSONAL_REPO_REL.split('/'), 'lifecycle'), 0);", ''),
-    ],
+    edits: [swap(GC, "if (present) await walk(path.join(cur, 'lifecycle'), 0);", '')],
     tests: [GP],
     expectRed: [
       'gc_keeps_run_referenced_by_personal_lifecycle',
@@ -607,6 +627,252 @@ export const V1_D3A_MUTATIONS: readonly V1D3AMutation[] = [
     tests: [GP],
     expectRed: ['HOME 不是绝对路径', D_GC],
     mustKill: ['HOME 不是绝对路径'],
+  },
+  // ---- 验收 1(2026-12-05 主代理验收,aebb258):R5 每轮现读 tip / 锁、不解引用、快照旧侧、gc 祖先、阶段受检推进、别名导入 ----
+  {
+    id: 'r5_retry_skips_r0',
+    clause: '快照变化重试的第 2 轮重新做 R0(新增引用 → extra_refs,不清掉新分支的 reflog)',
+    edits: [
+      swap(
+        PP,
+        'const tip = checkRewritable(git); // R0:清理之前',
+        "const tip = i === 0 ? checkRewritable(git) : (revParse(git, 'refs/heads/rsi^{commit}') as string); // R0:清理之前",
+      ),
+    ],
+    tests: [FT],
+    expectRed: ['rewritten_retry_round_redoes_r0'],
+    mustKill: ['rewritten_retry_round_redoes_r0'],
+  },
+  {
+    id: 'diverged_after_rewrite_inner_accepted',
+    // rewritten() 内每轮对**现读 tip** 的祖先判定(入口 postCas 那条由 diverged_after_rewrite_accepted 钉住);「入口 ready 但非后代」只有这一处能拦
+    clause: '每轮清理前现读 tip 必须是 target_tip 或其后代,否则 diverged_after_rewrite 且不清理',
+    edits: [
+      swap(
+        PP,
+        'if (tip !== rec.target_tip && !isAncestor(git, rec.target_tip, tip)) {',
+        'if (false) {',
+      ),
+    ],
+    tests: [FT, RGE2],
+    expectRed: [
+      'rewritten_entry_ready_but_not_descendant',
+      'rewritten_moved_ref_after_entry_no_cleanup',
+    ],
+    mustKill: [
+      'rewritten_entry_ready_but_not_descendant',
+      'rewritten_moved_ref_after_entry_no_cleanup',
+    ],
+  },
+  {
+    id: 'e2_old_head_stale',
+    clause: 'E2 的 old_head 取本轮现读且已验证的 tip(不是入口 HEAD / target_tip)',
+    edits: [
+      swap(
+        PP,
+        'return replan(rec, discover(git, [tip], a.taintRuns, rec.frozen).frozen, tip);',
+        'return replan(rec, discover(git, [tip], a.taintRuns, rec.frozen).frozen, rec.target_tip);',
+      ),
+    ],
+    tests: [FT, RGE2],
+    expectRed: ['rewritten_e2_old_head_is_fresh_tip', D_E2],
+    mustKill: ['rewritten_e2_old_head_is_fresh_tip'],
+  },
+  {
+    id: 'r5_lock_assert_dropped',
+    clause: 'R5 清理写点之前复核两把锁(每一轮)',
+    edits: [
+      swap(PP, 'await assertLocks(locks); // R5 写点之前;与下面的读、清理之间没有异步间隙', ''),
+    ],
+    tests: [LL],
+    expectRed: ['r5_lock_lost_rsi', 'r5_lock_lost_personal'],
+    mustKill: ['r5_lock_lost_rsi', 'r5_lock_lost_personal'],
+  },
+  {
+    id: 'r5_personal_assert_dropped',
+    clause: 'R5 写点前复核 personal 锁',
+    edits: [swap(PP, 'await locks.personal.assertHeld();', '')],
+    tests: [LL],
+    expectRed: ['r5_lock_lost_personal'],
+    mustKill: ['r5_lock_lost_personal'],
+  },
+  {
+    id: 'r5_rsi_assert_dropped',
+    clause: 'R5 写点前复核 rsi 锁',
+    edits: [swap(PP, 'if (locks.rsi !== undefined) await locks.rsi.assertHeld();', '')],
+    tests: [LL],
+    expectRed: ['r5_lock_lost_rsi'],
+    mustKill: ['r5_lock_lost_rsi'],
+  },
+  {
+    id: 'lock_lost_swallowed',
+    clause: '丢锁(RsiLockError lock_lost)原样上抛,不得降级成 stay',
+    edits: [
+      swap(
+        PP,
+        "if (e instanceof PersonalGitError) return stay('history_unclassifiable');\n        throw e;",
+        "if (e instanceof PersonalGitError) return stay('history_unclassifiable');\n        if (e instanceof RsiLockError) return stay('lock_busy');\n        throw e;",
+      ),
+    ],
+    tests: [LL],
+    expectRed: [
+      'cas_lock_lost_rsi',
+      'cas_lock_lost_personal',
+      'r5_lock_lost_rsi',
+      'r5_lock_lost_personal',
+      'finalize_lock_lost_propagates',
+    ],
+    mustKill: ['cas_lock_lost_rsi', 'r5_lock_lost_rsi', 'finalize_lock_lost_propagates'],
+  },
+  {
+    id: 'cas_post_hook_lock_unchecked',
+    clause: 'CAS:beforeRefUpdate 钩子(async 现读)之后到 update-ref 之间再复核锁',
+    edits: [
+      swap(CM, 'await assertLocks(ctx); // 钩子是 async 现读:它之后到 update-ref 之间不得丢锁', ''),
+    ],
+    tests: [LL],
+    expectRed: ['cas_lock_lost_rsi', 'cas_lock_lost_personal'],
+    mustKill: ['cas_lock_lost_rsi', 'cas_lock_lost_personal'],
+  },
+  {
+    id: 'finalize_personal_lock_not_passed',
+    clause: 'R7:端口把真实的 personal 锁句柄交给 finalize',
+    edits: [
+      swap(
+        PP,
+        '{ rsi: a.held.rsi, personal: lock }',
+        '{ rsi: a.held.rsi, personal: { assertHeld: async () => undefined } as never }',
+      ),
+    ],
+    tests: [LL],
+    expectRed: ['finalize_receives_both_real_handles'],
+    mustKill: ['finalize_receives_both_real_handles'],
+  },
+  {
+    id: 'finalize_candidate_delete_unasserted',
+    clause: 'R7 删候选工作副本之前复核两把锁',
+    edits: [swap(AP, 'await assertBoth(held); // 每个删除写点之前:丢锁 → 原样上抛,该文件不删', '')],
+    tests: [FA],
+    expectRed: [
+      'finalize_lost_before_first_copy',
+      'finalize_lost_between_copies',
+      'finalize_lost_before_txn_remove',
+      'finalize_personal_lock_alone_is_enough',
+    ],
+    mustKill: ['finalize_lost_before_first_copy', 'finalize_lost_between_copies'],
+  },
+  {
+    id: 'finalize_txn_delete_unasserted',
+    clause: 'R7 删已完成回滚 journal 之前复核两把锁(list / read 有异步间隙)',
+    edits: [swap(AP, 'await assertBoth(held); // list / read 都有异步间隙:删之前再复核', '')],
+    tests: [FA],
+    expectRed: ['finalize_lost_before_txn_remove'],
+    mustKill: ['finalize_lost_before_txn_remove'],
+  },
+  {
+    id: 'finalize_personal_unchecked',
+    clause: 'R7 的删除写点复核 personal 锁(不只 rsi 锁)',
+    edits: [swap(AP, 'await held.personal.assertHeld();', '')],
+    tests: [FA],
+    expectRed: ['finalize_personal_lock_alone_is_enough'],
+    mustKill: ['finalize_personal_lock_alone_is_enough'],
+  },
+  {
+    id: 'finalize_deletes_non_f_txns',
+    clause: 'R7 只删 F 的回滚 journal(非 F 的已完成 journal 保留)',
+    edits: [swap(AP, 'if (!want.has(t.value.candidate_id)) continue;', '')],
+    tests: [FA],
+    expectRed: ['finalize_deletes_only_f_copies_and_completed_txns'],
+    mustKill: ['finalize_deletes_only_f_copies_and_completed_txns'],
+  },
+  {
+    id: 'finalize_deletes_incomplete_txns',
+    clause: 'R7 只删已完成(rollback_complete)的回滚 journal;未完成 = pending,不删',
+    edits: [swap(AP, "if (t.value.phase === 'rollback_complete') {", 'if (true) {')],
+    tests: [FA],
+    expectRed: ['finalize_deletes_only_f_copies_and_completed_txns'],
+    mustKill: ['finalize_deletes_only_f_copies_and_completed_txns'],
+  },
+  {
+    id: 'cleanup_update_ref_derefs',
+    clause: 'R5 删伪引用不解引用(符号 ORIG_HEAD → refs/heads/rsi 不得删掉真分支)',
+    edits: [
+      swap(
+        PG,
+        "git.run(['update-ref', '-d', '--no-deref', ref])",
+        "git.run(['update-ref', '-d', ref])",
+      ),
+    ],
+    tests: [FT],
+    expectRed: ['cleanup_symref_orig_head_keeps_branch'],
+    mustKill: ['cleanup_symref_orig_head_keeps_branch'],
+  },
+  {
+    id: 'snapshot_roots_new_side_only',
+    clause: 'R6 快照根集合含 reflog 条目两侧(旧侧可达的含 F 提交不得漏检)',
+    edits: [swap(PG, 'for (const h of sides) roots.add(h);', '')],
+    tests: [CRS],
+    expectRed: ['snapshot_roots_include_reflog_old_side'],
+    mustKill: ['snapshot_roots_include_reflog_old_side'],
+  },
+  {
+    id: 'gc_ancestor_symlink_ignored',
+    clause: 'gc 私有语料路径的祖先逐级核对:符号链接(含悬空)/ 非目录 → GC_REFERENCE_SCAN_FAILED',
+    edits: [
+      swap(
+        GC,
+        "if (!st.isDirectory() || st.isSymbolicLink()) return scanFail('私有仓库路径不是真实目录');",
+        '',
+      ),
+    ],
+    tests: [GA],
+    expectRed: ['gc_personal_ancestor_not_real_dir_deletes_nothing'],
+    mustKill: ['gc_personal_ancestor_not_real_dir_deletes_nothing'],
+  },
+  {
+    id: 'gc_ancestor_enoent_as_failure',
+    clause: 'gc 私有语料路径的祖先明确 ENOENT = 没有私有仓库(不是失败;对照)',
+    edits: [swap(GC, 'present = false;', "return scanFail('私有仓库路径不存在');")],
+    tests: [GA, GP],
+    expectRed: ['gc_personal_ancestor_enoent_is_no_corpus', '对照:无私有仓库(ENOENT)'],
+    mustKill: ['gc_personal_ancestor_enoent_is_no_corpus'],
+  },
+  {
+    id: 'phase_skip_allowed',
+    clause:
+      'transition writer 拒绝外层阶段向前跳级(唯一例外 tainted → signals_rewritten 且无 personal 键)',
+    edits: [swap(PJ, "return 'phase_skip';", 'return null;')],
+    tests: [EPW],
+    expectRed: ['phase_forward_skip_rejected'],
+    mustKill: ['phase_forward_skip_rejected'],
+  },
+  {
+    id: 'engine_set_phase_unchecked',
+    clause: '引擎的外层阶段推进经受检入口(stale_prev),不直接 writePurgeJournal',
+    edits: [
+      swap(
+        PE,
+        'await writePurgeTransition(ctx, lock, prev, j, hooks);',
+        'await writePurgeJournal(ctx, lock, j, hooks);',
+      ),
+    ],
+    tests: [EPW],
+    expectRed: ['engine_set_phase_is_checked_writer'],
+    mustKill: ['engine_set_phase_is_checked_writer'],
+  },
+  {
+    id: 'rewrite_writer_alias_import',
+    clause: '唯一改写写者:src/rsi/** 不得有 commitPersonalRewrite 的具名 import 别名(架构门)',
+    edits: [
+      swap(
+        PG,
+        "import { createHash } from 'node:crypto';",
+        "import { createHash } from 'node:crypto';\nimport { commitPersonalRewrite as rewriteAlias } from './commit.js';\nexport const rewriteAliasProbe = rewriteAlias;",
+      ),
+    ],
+    tests: [ARCH],
+    expectRed: ['D3a:改写写者 commitPersonalRewrite'],
+    mustKill: ['D3a:改写写者 commitPersonalRewrite'],
   },
 ];
 
@@ -935,15 +1201,6 @@ export const V1_D3A_RESULTS: readonly V1D3AResult[] = [
     restored: true,
   },
   {
-    id: 'extra_ref_before_cleanup_ignored',
-    failed: 1,
-    skipped: 0,
-    killedBy: [
-      'CAS 与清理前的再核 extra_ref_after_cas_blocks_cleanup:CAS 之后出现别的分支 → 先 extra_refs,不清它的 reflog(破坏性清理之前再核 R0)',
-    ],
-    restored: true,
-  },
-  {
     id: 'physical_gate_dropped',
     failed: 1,
     skipped: 0,
@@ -1057,17 +1314,6 @@ export const V1_D3A_RESULTS: readonly V1D3AResult[] = [
     skipped: 0,
     killedBy: [
       'commitPersonalRewrite 的运行时断言 targetTree 与 targetTip 的真实树不符 → invalid(不信调用方自述)',
-    ],
-    restored: true,
-  },
-  {
-    id: 'gc_personal_walk_removed',
-    failed: 3,
-    skipped: 0,
-    killedBy: [
-      'gc 引用语料含私有仓库记录 gc_keeps_run_referenced_by_personal_lifecycle:私有记录的 source_proposal.run_id 引用的 run 保留(reason=referenced),未引用的照删',
-      'gc 引用语料含私有仓库记录 gc_personal_corpus_unreadable_deletes_nothing:lifecycle 是符号链接 / 含非常规条目 / 不是目录 → 退出 3 GC_REFERENCE_SCAN_FAILED,一个都不删',
-      'gc 引用语料含私有仓库记录 损坏的(非 JSON)私有记录文本里出现 run_id 仍算引用(超集,宁可少删)',
     ],
     restored: true,
   },

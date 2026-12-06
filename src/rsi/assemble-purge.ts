@@ -30,8 +30,14 @@ export interface AssemblePurgeOpts {
 
 const CANDIDATE_ID_RE = /^ra_[0-9a-f]{12}$/;
 
+const assertBoth = async (held: Parameters<PurgeCleanup['finalize']>[1]): Promise<void> => {
+  await held.personal.assertHeld();
+  await held.rsi.assertHeld();
+};
+
 /** R7:删 F 的工作副本(`.state/rsi/candidates/<id>.json`,含证据与签名)与已完成的回滚 journal;保留凭据 / 审计行 / effects 账(是保护本身,删了等于放行) */
-function makeCleanup(sctx: RsiServiceCtx, h: PersonalHome): PurgeCleanup {
+/** (导出只给测试:生产路径经 `makePersonalPurgePort` 注入;测试用它驱动真实删除边界) */
+export function makeCleanup(sctx: RsiServiceCtx, h: PersonalHome): PurgeCleanup {
   return {
     async finalize(ids, held) {
       const r = await rsiDirReadonly(sctx.io);
@@ -40,7 +46,7 @@ function makeCleanup(sctx: RsiServiceCtx, h: PersonalHome): PurgeCleanup {
         for (const id of ids) {
           if (!CANDIDATE_ID_RE.test(id)) throw new RsiLockError('internal'); // 不信 journal:id 形状不对 → 不拼路径
           const file = path.join(r.dir, 'candidates', `${id}.json`);
-          await held.rsi.assertHeld();
+          await assertBoth(held); // 每个删除写点之前:丢锁 → 原样上抛,该文件不删
           await remove(sctx.io, file);
         }
       }
@@ -55,8 +61,10 @@ function makeCleanup(sctx: RsiServiceCtx, h: PersonalHome): PurgeCleanup {
           continue;
         }
         if (!want.has(t.value.candidate_id)) continue;
-        if (t.value.phase === 'rollback_complete') await txns.remove(tid);
-        else pending = true;
+        if (t.value.phase === 'rollback_complete') {
+          await assertBoth(held); // list / read 都有异步间隙:删之前再复核
+          await txns.remove(tid);
+        } else pending = true;
       }
       return pending ? 'pending' : 'done';
     },

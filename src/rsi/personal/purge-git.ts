@@ -461,7 +461,8 @@ const PSEUDO_REFS = ['ORIG_HEAD', 'FETCH_HEAD', 'MERGE_HEAD', 'CHERRY_PICK_HEAD'
  */
 export function cleanup(git: ClosedGit): void {
   for (const ref of PSEUDO_REFS) {
-    const r = git.run(['update-ref', '-d', ref]);
+    // `--no-deref`:伪引用可能是指向 `refs/heads/rsi` 的符号引用(用户自己的 git 操作可造出);默认会解引用并删掉真分支
+    const r = git.run(['update-ref', '-d', '--no-deref', ref]);
     if (r.status !== 0) {
       // 本来就不存在(退出码 0 的 git 版本居多;个别版本报错)——只在 ref 仍可解析时才算失败
       if (revParse(git, ref) !== null) throw new PersonalGitError('update-ref -d', r);
@@ -480,7 +481,7 @@ export interface HistorySnapshot {
   tip: string;
   refs_sha256: string;
   reflog_sha256: string;
-  /** tip ∪ 所有 ref 指向的 oid ∪ reflog 中出现的全部 oid(去重升序) */
+  /** tip ∪ 所有 ref 指向的 oid ∪ reflog 条目**两侧**(旧 / 新)的全部 oid(去重升序) */
   roots: string[];
 }
 
@@ -502,6 +503,8 @@ export function snapshotRecord(s: HistorySnapshot): {
 /**
  * `tip` = `refs/heads/rsi` 的 oid;`refs_sha256` = `for-each-ref` 全部输出的摘要;`reflog_sha256` = 所有 ref(含 `HEAD`)的 reflog **完整条目内容**
  * (序号 / 新 oid / 说明)的摘要——不是条目数:条目替换 / 过期后补入也会改变摘要。
+ * reflog 的**旧侧**(`git log -g` 只显示新侧)经 `rev-list --no-walk --reflog <tip>`(git 把每条 reflog 的旧、新两个 oid 都当起点;已被清掉的对象只给警告)纳入根集合(进 `roots_sha256`);
+ * 命令里恒带 `<tip>`:reflog 全空时不带显式修订,rev-list 会报用法错(退出 129)。
  */
 export function takeSnapshot(git: ClosedGit): HistorySnapshot {
   const tip = revParse(git, 'refs/heads/rsi^{commit}');
@@ -527,6 +530,12 @@ export function takeSnapshot(git: ClosedGit): HistorySnapshot {
       if (/^[0-9a-f]{40}$/.test(h)) roots.add(h);
     }
   }
+  const sides = gitMust(git, 'rev-list', ['rev-list', '--no-walk', '--reflog', tip], {
+    readOnly: true,
+  })
+    .split('\n')
+    .filter((x) => /^[0-9a-f]{40}$/.test(x));
+  for (const h of sides) roots.add(h);
   return {
     tip,
     refs_sha256: sha256(refsOut),

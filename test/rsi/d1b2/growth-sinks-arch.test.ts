@@ -666,6 +666,22 @@ function enclosingFn(n: ts.Node, sf: ts.SourceFile): string {
   }
   return '<top>';
 }
+/** `commitPersonalRewrite` 的「非直接调用」出现(当值 / 再导出 / 具名 import 别名 `{ commitPersonalRewrite as x }`);声明、不改名的 import、直接调用不算 */
+function rewriteWriterRefs(sf: ts.SourceFile): ts.Identifier[] {
+  const out: ts.Identifier[] = [];
+  for (const n of findAll(sf, ts.isIdentifier)) {
+    if (n.text !== 'commitPersonalRewrite') continue;
+    const par = n.parent;
+    if (ts.isFunctionDeclaration(par)) continue;
+    if (ts.isImportSpecifier(par)) {
+      if (par.propertyName === n) out.push(n); // 原名在 propertyName 上 = 改了名
+      continue;
+    }
+    if (ts.isCallExpression(par) && par.expression === n) continue;
+    out.push(n);
+  }
+  return out;
+}
 /** 文件里的增影响写出口:写 / 删 canary.json 与 canary-admission.json、带 beforeRefUpdate 的提交 */
 export function writeExits(file: string, text: string): WriteExit[] {
   const sf = parse(file, text);
@@ -978,6 +994,24 @@ describe('④ 权威写出口反查:调用者 ⊆ 登记汇点 ∪ 精确白名�
     expect(removalSpecProblems(calls[0] as ts.CallExpression, rem)).toEqual([]);
   });
 
+  it('D3a:改写写者的别名检测有效(反向对照):具名 import 别名 / 当值传递 / 再导出各被登记,不改名的 import 与直接调用不登记', () => {
+    const refsIn = (text: string): number => rewriteWriterRefs(parse('probe.ts', text)).length;
+    expect(
+      refsIn("import { commitPersonalRewrite } from './commit.js';\ncommitPersonalRewrite(1);\n"),
+    ).toBe(0);
+    expect(
+      refsIn(
+        "import { commitPersonalRewrite as rw } from './commit.js';\nfunction f() { return rw(1); }\n",
+      ),
+    ).toBeGreaterThan(0);
+    expect(
+      refsIn(
+        "import { commitPersonalRewrite } from './commit.js';\nconst g = commitPersonalRewrite;\n",
+      ),
+    ).toBeGreaterThan(0);
+    expect(refsIn("export { commitPersonalRewrite } from './commit.js';\n")).toBeGreaterThan(0);
+  });
+
   it('D3a:改写写者 commitPersonalRewrite——src/rsi/** 里只有 purge-port.ts:planned 调用;不得别名 / 当值传递;类型上只收 kind=purge_rewrite 且必带 beforeRefUpdate;调用点的 beforeRefUpdate 是内联复核钩子', async () => {
     // 理由登记:减影响类(只重写历史、不新增任何 lifecycle 内容),仅 `kind:'purge_rewrite'`,必带钩子(CAS 前复核 F 与计划仍成立)
     const callers: string[] = [];
@@ -994,14 +1028,8 @@ describe('④ 权威写出口反查:调用者 ⊆ 登记汇点 ∪ 精确白名�
             : null;
         if (name === 'commitPersonalRewrite') callers.push(`${rel(f)}:${enclosingFn(c, sf)}`);
       }
-      // 任何不是「直接调用」的出现(别名 / 当值 / 再导出)都登记为引用;声明本身与 import 说明符不算
-      for (const n of findAll(sf, ts.isIdentifier)) {
-        if (n.text !== 'commitPersonalRewrite') continue;
-        const par = n.parent;
-        if (ts.isImportSpecifier(par) || ts.isFunctionDeclaration(par)) continue;
-        if (ts.isCallExpression(par) && par.expression === n) continue;
-        refs.push(`${rel(f)}:${enclosingFn(n, sf)}`);
-      }
+      // 任何不是「直接调用」的出现(别名 / 当值 / 再导出)都登记为引用;声明本身与不改名的 import 说明符不算
+      for (const n of rewriteWriterRefs(sf)) refs.push(`${rel(f)}:${enclosingFn(n, sf)}`);
     }
     expect(callers).toEqual(['src/rsi/personal/purge-port.ts:planned']);
     expect(refs).toEqual([]);
