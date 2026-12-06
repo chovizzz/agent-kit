@@ -1,5 +1,5 @@
 /**
- * D3a 第 11 轮验收评审高 2 与中「E2 不可修复别名空转」(失败用例,W0-33 第 9 条②④):reflog-only 提交写到冻结路径的 blob 在 tip 里仍有别名。
+ * D3a 第 11 轮验收评审高 2 与中「E2 不可修复别名空转」(先于修复写成的真 git 失败用例,修复后全绿;W0-33 第 9 条②④):reflog-only 提交写到冻结路径的 blob 在 tip 里仍有别名。
  */
 import { describe, expect, it } from 'vitest';
 import type { PurgeInfo } from '../../../src/rsi/personal/purge-port.js';
@@ -63,7 +63,7 @@ describe('高 2:reflog-only 提交写到冻结路径的 blob,tip 里仍有别名
     );
     const fin = await drive(realPort(w), rw.rec);
     expect(fin.rec?.state, '不得完成').not.toBe('cleaned');
-    expect(fin.stay).not.toBeNull();
+    expect(fin.stay?.code).toBe('history_unclassifiable');
     expect(pathsAtTip(w), 'K 的记录原样保留').toContain(`lifecycle/${K}.json`);
   });
 });
@@ -78,9 +78,9 @@ describe('中:E2 不可修复的别名不空转', () => {
       git(w, ['rev-parse', `${tipOf(w)}:lifecycle/${K}.json`]),
     );
     const r = await driveBounded(w, null, 24);
-    expect(r.stay, '应固定停留(现状:一直换代)').not.toBeNull();
+    expect(r.stay, '应固定停留(不得一直换代)').not.toBeNull();
     expect(Math.max(...r.gens), 'plan_gen 停在进入 rewritten 时的值').toBe(1);
-    expect(r.stay?.code).not.toBe('history_unstable');
+    expect(r.stay?.code).toBe('history_unclassifiable');
     const again = await step(realPort(w), r.rec);
     expect(again).toMatchObject({ kind: 'stay', code: r.stay?.code });
     expect(pathsAtTip(w)).toContain(`lifecycle/${K}.json`);

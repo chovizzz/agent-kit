@@ -116,7 +116,7 @@ describe('E2 换代沿用旧冻结路径', () => {
 
   // 契约 W0-33 第 9 条②订正(owner 诊断决定 2,2026-12-06):补扫不再排除 tip 里仍活着的 OID——「tip 里活着」不能代替共享分类。
   // 本用例原断言「不换代、照常走到 verified」正是被订正的行为(别名是另一个候选的合法 lifecycle 记录,契约明令不允许的共享别名被判为完成),改为新口径;
-  // 新口径的完整对照见 retro-red.test.ts(reflog_only_blob_alive_at_*)。
+  // 新口径的完整对照见 retro-live-alias.test.ts(reflog_only_blob_alive_at_*)。
   it('reflog_only_copy_of_live_blob_replans:reflog-only 提交把 tip 里仍活着的 blob(保留候选的记录)写到冻结路径 → 并入 F(换代,old_head=现读 tip),随后因不可修复别名固定停留,不走到 verified', async () => {
     const w = await makeWorld('lin-live-');
     await seedHistory(w);

@@ -140,4 +140,29 @@ describe('discover 沿用旧一代的 content_sha256;变空的父目录仍消失
     expect(c, '前提:该提交仍在').not.toBe('');
     expect(git(w, ['ls-tree', c, 'pitfalls'])).toBe('');
   });
+
+  it('lifecycle_subtree_entry_unclassifiable:lifecycle/ 下出现(空)子树条目 → 扫描 history_unclassifiable(fail-closed)', async () => {
+    const w = await makeWorld('rc-lt-');
+    await seedHistory(w);
+    const empty = EMPTY_TREE(w);
+    const lc = git(w, ['rev-parse', `${tipOf(w)}:lifecycle`]);
+    const ents = git(w, ['ls-tree', lc]);
+    const lcTree = git(w, ['mktree'], { input: `${ents}\n040000 tree ${empty}\tsub\n` });
+    const rootEnts = git(w, ['ls-tree', tipOf(w)])
+      .split('\n')
+      .filter((l) => !l.endsWith('\tlifecycle'));
+    const root = git(w, ['mktree'], {
+      input: `${rootEnts.join('\n')}\n040000 tree ${lcTree}\tlifecycle\n`,
+    });
+    const d = git(w, ['commit-tree', root, '-p', tipOf(w), '-m', 'lifecycle subtree']);
+    await resetAndSync(w, d);
+    let err: unknown = null;
+    try {
+      await withGit(w, (g) => discover(g, [tipOf(w)], [BAD_RUN]));
+    } catch (e) {
+      err = e;
+    }
+    expect(err).toBeInstanceOf(PurgeHistoryError);
+    expect((err as PurgeHistoryError).code).toBe('history_unclassifiable');
+  });
 });

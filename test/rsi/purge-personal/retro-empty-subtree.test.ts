@@ -1,5 +1,5 @@
 /**
- * D3a 第 11 轮验收评审中「空子树」(失败用例,W0-33 第 9 条⑤):冻结空子树拒绝、无关空子树保留。
+ * D3a 第 11 轮验收评审中「空子树」(先于修复写成的真 git 失败用例,修复后全绿;W0-33 第 9 条⑤):冻结空子树拒绝、无关空子树保留。
  */
 import { describe, expect, it } from 'vitest';
 import { openPersonalRepo } from '../../../src/rsi/personal/commit.js';
@@ -49,11 +49,10 @@ describe('中:空 git 子树', () => {
 
   it('frozen_empty_subtree_rejected:空子树恰是冻结路径 → history_unclassifiable,refs 不动', async () => {
     const w = await makeWorld('rr-es1-');
-    let d = '';
     await seedHistory(w);
     const empty = EMPTY_TREE(w);
     const pit = git(w, ['mktree'], { input: `040000 tree ${empty}\t${X}.md\n` });
-    d = commitWithRootEntries(w, tipOf(w), [`040000 tree ${pit}\tpitfalls`], 'empty frozen');
+    const d = commitWithRootEntries(w, tipOf(w), [`040000 tree ${pit}\tpitfalls`], 'empty frozen');
     git(w, ['reset', '--hard', d]);
     await syncBaseline(w);
     await commitFiles(w, [{ path: 'rules/after.md', content: 'after\n' }]);

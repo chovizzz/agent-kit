@@ -1,5 +1,5 @@
 /**
- * D3a 第 11 轮验收评审中 1(失败用例,W0-33 第 9 条③):消息含候选 id 的旧提交被 .keep pack 留住。
+ * D3a 第 11 轮验收评审中 1(先于修复写成的真 git 失败用例,修复后全绿;W0-33 第 9 条③):消息含候选 id 的旧提交被 .keep pack 留住。
  */
 import { describe, expect, it } from 'vitest';
 import { git, gitRaw, makeWorld, slowTests, writeUserFile } from '../personal/repo-helpers.js';

@@ -1207,6 +1207,20 @@ export const V1_D3A_MUTATIONS: readonly V1D3AMutation[] = [
     mustKill: ['emptied_parent_dir_still_vanishes'],
   },
   {
+    id: 'lifecycle_tree_entry_accepted',
+    clause: '第 9 条⑤:lifecycle/ 下出现任何子树条目(含空树)→ 扫描 history_unclassifiable',
+    edits: [
+      swap(
+        PG,
+        "`lifecycle/` 下不许有任何子树\n        if (e.path.startsWith('lifecycle/')) {",
+        '`lifecycle/` 下不许有任何子树\n        if (false) {',
+      ),
+    ],
+    tests: [RCR],
+    expectRed: ['lifecycle_subtree_entry_unclassifiable', 'discover 沿用旧一代的 content_sha256'],
+    mustKill: ['lifecycle_subtree_entry_unclassifiable'],
+  },
+  {
     id: 'assemble_purge_imported_outside_entries',
     clause:
       '注入门:src/** 全量反查 assemble-purge 的调用方(任何新增调用方 = 红,不只看四个入口的闭包)',
