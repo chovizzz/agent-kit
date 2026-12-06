@@ -7123,6 +7123,16 @@ W9a(判官裁决的纯判定、读端口适配器、`rsi show` 段订正)落地�
 4. **创建审计直连**:`appendKeyed` 生产工厂——区域已 `stamped` / `source_committed` 且每行 `at` = 区域 stamp 时走 `first{region}`,否则走 `replay`(`source = entry:<id>:<idem_key>`);缺键 `audit_key_missing`、键冲突 `audit_key_conflict`;无键 `append` 恒抛。
 5. **FactsProvider 生产读适配器**:账读(`store/effects-ledger-reader.ts`)、HEAD 原子文件读(经受限只读 git 端口;不存在 = `null`,其余读失败 = 抛)、污染输入(`missing` / `unreadable` / `invalid` 一律抛);`holdFacts()` 恒两个 `unavailable` 码并记 `triggers_partial`(日志失败不影响判定)。
 
+#### W0-37 JV-1:厂商只由 kit 实际调用的模型推出,停用人工键入厂商(2026-12-05;订正 R20-18.1 / 18.5 / 18.6 / 18.11、取代 N4 手填部分;R20-16.20、R20-18.17、R20-18.21)
+
+**状态**:owner 2026-12-04 原话:「以后不用自己填 根据模型判断就行了」。保留冻结原文(R20-18 与 N4i-n 一字不改),以已授权的订正明确覆盖下列条款;未列出的条款不变。**只收紧、不放行**:不新增任何放行路径,不放宽任何既有判据。无迁移、无 schema 变更。编号 37 固定(36 由并行块占用,合并时排序)。
+
+1. **厂商的唯一来源**:提案侧与评审侧的厂商一律由 **kit 实际调用的模型 id** 经 `deriveVendor`(`src/contracts/vendor.ts`,冻结的厂商表)推出——反思器取 `reflect --run-llm` 交给后端的 `backend` / `provider` / `model`,评审取 `judge --run-llm` **最后一跳**实际交给后端的 `model`(`vendorEvidence` 对记录里的 `vendor` 自报值一律复算,不符 → `REFLECTOR_VENDOR_MISMATCH` / `JUDGE_VENDOR_UNPROVEN`)。记录里的 `vendor` 字符串、`session_declared` 的 `backend` / `model: undeclared`、`declared.*` 都是**自报,只作参考,不是放行依据**;自报与实际模型不符时以实际模型为准。覆盖层 `vendor_overrides` 追加的模型族推出的厂商仍不是证据(`isCrossVendor` 要求两侧都是 `BUILTIN_VENDORS`),推不出 / `unknown` / 覆盖层家族 = 不可证明跨厂商 → fail-closed(只收紧、不放行,口径不变)。
+2. **停用人工键入**(订正 R20-18.5 / 18.6 / 18.11 的 `--write` 部分):`judge --ingest - --run <id> --write`(含 `--replace`)与 `judge --confirm-reflector … --write` 在参数校验通过后**一律**退出 2,`JUDGE_USAGE reason=manual_vendor_retired`;先于打开控制终端、读 stdin、读任何文件 / 配置、取锁,零写入,会话 agent 与用户都不再被要求键入厂商名。参数错误的既有优先级不变(`unknown_arg` > `mode_conflict` > `missing:--run` > `write_required` > `bad_run` 先于本码)。`--ingest` **干跑**(只读预检)不变,输出里的 `reflector_confirm=required` 只是历史字段名,不再指向可执行的确认动作。新子码登记为 `JUDGE_USAGE_REASONS_W037`(`src/contracts/judge-ingest.ts`),**不并入** R20-18.22 表逐行对拍的原枚举。工厂选项 `legacyTtyWrite`(仅旧 N4 写入流的单测注入)不得在 `src/` 其它位置设置,生产入口 `command` 与 `src/cli.ts` 路由恒停用(`test/judge/ingest/jv1-retired.test.ts` 钉住)。
+3. **会话自报的提案 / 裁决**:`reflector.provenance = session_declared` 的提案与 `judge --ingest` 的裁决,kit 没有调用过任何模型,**没有可证明的来源**;从本条起不再有任何新增 `reflector.confirmed` / `judge.provenance = session_confirmed` 的写入路径。后果(如实登记):新到的会话提案不能通过 `judge --run-llm`(`JUDGE_VENDOR_UNKNOWN`,退出 3)与晋升判据;要进入晋升,须改走 `reflect --run-llm`(kit 实际调用)重新产出。
+4. **存量兼容(只读)**:已按 R20-18 写入的 `reflector.confirmed` 与 `judge.provenance = session_confirmed` 记录:schema、`path-guard`、`vendorEvidence`、`judge-signal`、展示面继续按 R20-18 原口径**读取与判定**(不迁移、不改写、不删除,`self_confirmed` 层级与固定标签保留);本订正**不再新写**。两者的 binding 是无密钥哈希,不可能区分「当年用户键入」与「手写伪造」,故只能整体沿用或整体撤销:**本条选择沿用**(只读),不放宽也不额外收紧;若 owner 要求存量自报一律不认,另立一块(改层级、改夹具,牵动 W0-27 / W0-31),不在 JV-1。
+5. **验收**:`test/contracts/jv1-vendor-source.test.ts`(自报与实际模型不符以实际模型为准、同族不放行、unknown 不放行、会话提案无来源即 `none`、存量只读)、`test/judge/ingest/jv1-retired.test.ts`(两条写入路径与生产出口停用、`legacyTtyWrite` 不外泄);变异表 `test/rsi/v1-jv1-mutation-table.ts`(结果由主代理回填)。既有 N4 写入流单测经 `legacyTtyWrite: true` 保持有效,N4 变异表不变。
+
 #### W0 订正的合法 / 错误示例
 
 (各 schema 的带标记示例紧随其后,由 `test/contracts/examples.test.ts` 自动覆盖。)

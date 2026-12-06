@@ -89,6 +89,7 @@ async function harness(input: string[] = []): Promise<Harness> {
     async run(argv, stdin = { text: '', tooLarge: false }, ttyOpen = true, stdinIsTty = false) {
       const port = ttyOpen ? tty : Object.assign(Object.create(tty), { open: () => undefined });
       const cmd = createJudgeIngestCommand({
+        legacyTtyWrite: true, // JV-1:旧 N4 写入流的单测显式启用;生产入口恒停用(jv1-retired.test.ts)
         tty: port,
         stdinIsTty: () => stdinIsTty,
         redactor,

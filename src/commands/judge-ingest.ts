@@ -14,7 +14,9 @@ import { ExitCode } from '../contracts/exit-codes.js';
 import {
   JUDGE_INGEST_CODES,
   MAX_INGEST_INPUT_BYTES,
+  JUDGE_USAGE_RETIRED_REASON,
   type JudgeUsageReason,
+  type JudgeUsageReasonW037,
 } from '../contracts/judge-ingest.js';
 import { RunIdSchema } from '../contracts/common.js';
 import { KIT_VERSION } from '../contracts/meta.js';
@@ -47,6 +49,11 @@ import { resolveReadStdin } from './types.js';
 import type { CommandContext, CommandDef } from './types.js';
 
 export interface JudgeIngestCommandDeps extends RsiLockWiring {
+  /**
+   * JV-1(W0-37):`--write`(裁判侧 / 反思器侧「用户在 TTY 键入厂商名」)已停用,默认一律拒绝(`JUDGE_USAGE reason=manual_vendor_retired`,先于打开终端)。
+   * **只有旧 N4 写入流的单测经工厂注入 `true`**;生产入口(下面的 `command` 与 `src/cli.ts` 路由)永远不设,`test/judge/ingest/jv1-retired.test.ts` 钉住。
+   */
+  legacyTtyWrite?: boolean;
   /** 控制终端端口;缺省 = 真实 `/dev/tty`(测试注入假终端) */
   tty?: TtyPort;
   /** stdin 是不是 TTY;缺省读 `process.stdin.isTTY` */
@@ -164,7 +171,7 @@ export function parseIngestArgs(argv: readonly string[]): Parsed {
   return out;
 }
 
-function usage(ctx: CommandContext, reason: JudgeUsageReason): number {
+function usage(ctx: CommandContext, reason: JudgeUsageReason | JudgeUsageReasonW037): number {
   ctx.stderr(`${JUDGE_INGEST_CODES.usage} reason=${reason}\n`);
   return ExitCode.USAGE;
 }
@@ -269,17 +276,17 @@ export function createJudgeIngestCommand(deps: JudgeIngestCommandDeps = {}): Com
   const tty = deps.tty ?? REAL_TTY_PORT;
   const def: CommandDef = {
     name: 'judge',
-    summary: '裁判:接收会话 agent 的评审(--ingest)/ 补做反思器侧人工确认(--confirm-reflector)',
+    summary: '裁判:预检会话 agent 的评审 payload(--ingest 干跑);人工键入厂商的写入已停用(JV-1)',
     phase: 'P1',
     ownerBlock: 'P1',
     flags: [
       {
         name: '--ingest -',
-        description: '从 stdin 接收会话 agent 交来的裁决(JSON;干跑可在无 TTY 下预检)',
+        description: '从 stdin 预检会话 agent 交来的裁决(JSON;只读干跑;`--write` 已停用)',
       },
-      { name: '--confirm-reflector', description: '补做反思器侧人工确认(须 --write)' },
+      { name: '--confirm-reflector', description: '已停用(JV-1):厂商只由 kit 实际调用的模型推出' },
       { name: '--run <run_id>', description: '.state/reflect/<run_id>/;必填' },
-      { name: '--write', description: '真写:需要控制终端,在那里当场键入厂商名确认' },
+      { name: '--write', description: '已停用(JV-1):不再有人工键入厂商的写入,恒退出 2' },
       {
         name: '--replace',
         description: '只与 --ingest --write 同用:替换既有的自报裁决(不得替换 spawned 裁决)',
@@ -292,6 +299,9 @@ export function createJudgeIngestCommand(deps: JudgeIngestCommandDeps = {}): Com
       if (a.error !== undefined) return usage(ctx, a.error);
       const mode = a.mode as 'ingest' | 'confirm_reflector';
       const runId = a.run as string;
+
+      // JV-1(W0-37):人工键入厂商的写入路径停用。先于打开终端 / 读 stdin / 读任何文件;零写入、不碰终端
+      if (a.write && deps.legacyTtyWrite !== true) return usage(ctx, JUDGE_USAGE_RETIRED_REASON);
 
       // TTY 门(仅 --write):先于隐私闸与一切文件 / 配置读取,含 stdin、暂存区、[rsi] 配置
       let handle: TtyHandle | undefined;

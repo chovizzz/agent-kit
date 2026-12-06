@@ -7,6 +7,7 @@ import { judgeBindingSha256, reflectorBindingSha256 } from './judge-binding.js';
  * 例外:N4 的人工确认路径(§20.18)只产生 `self_confirmed` 层级,不进入 `proven`——它是用户在本机 TTY 亲手键入的自报,
  * 不是 kit 的证明;`vendorEvidence`(本文件)是仅有的证据函数,C5 / G3 / promote / judge 都只调用它。
  * 改本表 = 契约变更。推导不出 = `unknown`;任一边 `unknown` 即「无法证明不同厂商」,不放行。
+ * JV-1(contracts W0-37,2026-12-05):厂商只由 kit **实际调用的模型 id** 经 `deriveVendor` 推出;自报字符串只作参考;人工键入的写入路径已停用,上述 `self_confirmed` 仅作存量记录的只读兼容。
  */
 
 export const VENDOR_BACKENDS = ['claude', 'codex', 'pi'] as const;
