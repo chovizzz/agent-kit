@@ -125,6 +125,55 @@ export function assertOnlyIngestKeysChanged(
   }
 }
 
+/**
+ * JV-1(W0-37):`judge --record-host` 的写原语。**只许改 `reflector.host_session` / `reflector.host_recorded` 两个键**(追加或替换),
+ * 提案的其余一切(含 `judge`、`reflector` 的其它字段与 `confirmed`)改动即抛 {@link JudgeStateError}。
+ */
+export function applyHostFields(
+  raw: Readonly<Record<string, unknown>>,
+  fields: { host_session?: unknown; host_recorded?: unknown },
+): Record<string, unknown> {
+  const r = raw['reflector'];
+  if (typeof r !== 'object' || r === null || Array.isArray(r)) return bad('提案缺 reflector');
+  const next: Record<string, unknown> = {
+    ...raw,
+    reflector: {
+      ...(r as Record<string, unknown>),
+      ...(fields.host_session !== undefined ? { host_session: fields.host_session } : {}),
+      ...(fields.host_recorded !== undefined ? { host_recorded: fields.host_recorded } : {}),
+    },
+  };
+  assertOnlyHostKeysChanged(raw, next);
+  return next;
+}
+
+/** 不变量:`applyHostFields` 之外,提案的任何字段都不变(含 `reflector` 里 `host_*` 以外的字段) */
+export function assertOnlyHostKeysChanged(
+  before: Readonly<Record<string, unknown>>,
+  after: Readonly<Record<string, unknown>>,
+): void {
+  const keys = new Set([...Object.keys(before), ...Object.keys(after)]);
+  for (const k of keys) {
+    if (k === 'reflector') {
+      const strip = (o: unknown): string => {
+        if (typeof o !== 'object' || o === null || Array.isArray(o)) {
+          return bad('更新会改动 reflector 以外的结构');
+        }
+        const { host_session: _s, host_recorded: _r, ...rest } = o as Record<string, unknown>;
+        void _s;
+        void _r;
+        return JSON.stringify(rest);
+      };
+      if (strip(before[k]) !== strip(after[k]))
+        bad('更新会改动 reflector.host_* 以外的 reflector 字段');
+      continue;
+    }
+    if (JSON.stringify(before[k]) !== JSON.stringify(after[k])) {
+      bad('更新会改动 reflector.host_* 以外的字段');
+    }
+  }
+}
+
 /** 序列化并做 yaml 往返比对;不一致抛 JudgeStateError。调用前预检也用它。 */
 export function serializeProposal(next: Readonly<Record<string, unknown>>): string {
   const text = stringify(next, { lineWidth: 0 });

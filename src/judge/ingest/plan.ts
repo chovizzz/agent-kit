@@ -32,7 +32,7 @@ export interface PlanEntry {
   readonly existing: ExistingJudge;
   readonly reflectorTier: VendorTier;
   readonly reflectorVendor: string;
-  /** `layer = team` ∧ `reflector.provenance = session_declared` ∧ 无有效 `reflector.confirmed` */
+  /** `layer = team` ∧ `reflector.provenance = session_declared` ∧ 反思器侧无任何有效证据(既无 `host_recorded` 也无有效 `confirmed`) */
   readonly needsReflectorConfirm: boolean;
 }
 
@@ -89,9 +89,7 @@ function entryOf(
     reflectorTier: side.tier,
     reflectorVendor: side.vendor,
     needsReflectorConfirm:
-      p.layer === 'team' &&
-      p.reflector.provenance === 'session_declared' &&
-      side.tier !== 'self_confirmed',
+      p.layer === 'team' && p.reflector.provenance === 'session_declared' && side.tier === 'none',
   };
 }
 
@@ -114,7 +112,7 @@ export function buildPlan(i: PlanInput): PlanResult {
     const candidates = i.loaded.filter(
       (l) =>
         l.proposal.reflector.provenance === 'session_declared' &&
-        reflectorEvidence(l.proposal).side.tier !== 'self_confirmed',
+        reflectorEvidence(l.proposal).side.tier === 'none',
     );
     const wanted =
       i.proposalFilter.length === 0

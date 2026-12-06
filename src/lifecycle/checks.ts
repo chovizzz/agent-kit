@@ -119,6 +119,18 @@ export function redactionFields(atom: AtomLike, proposal: Proposal): TextField[]
     { path: 'reflector.model', text: proposal.reflector.model },
     { path: 'reflector.run_id', text: proposal.reflector.run_id },
   );
+  // JV-1(W0-37):宿主记录里的模型串 / 会话 id 是外部写入的自由文本,同样过 pass2
+  const rh = proposal.reflector.host_recorded;
+  if (rh !== undefined) {
+    out.push(
+      { path: 'reflector.host_recorded.vendor', text: rh.vendor },
+      { path: 'reflector.host_recorded.session_id', text: rh.session_id },
+      { path: 'reflector.host_recorded.kit_version', text: rh.kit_version },
+    );
+    rh.models.forEach((m, i) =>
+      out.push({ path: `reflector.host_recorded.models[${i}]`, text: m }),
+    );
+  }
   // N4(R20-18.19 ⑤):用户键入值与声明值是新的自由文本通道,不得绕过 pass2
   const rc = proposal.reflector.confirmed;
   if (rc !== undefined) {
@@ -424,6 +436,7 @@ export const C5_REASONS = [
   'STUB_PROPOSAL',
   'REFLECTOR_SESSION_DECLARED',
   'REFLECTOR_CONFIRM_INVALID',
+  'REFLECTOR_HOST_RECORD_INVALID',
   'REFLECTOR_BACKEND_MISSING',
   'REFLECTOR_VENDOR_MISMATCH',
   'VENDOR_OVERRIDES_INVALID',
@@ -455,6 +468,8 @@ export function checkC5(input: C5Input): CheckResult {
         return 'reflector.provenance';
       case 'REFLECTOR_CONFIRM_INVALID':
         return 'reflector.confirmed';
+      case 'REFLECTOR_HOST_RECORD_INVALID':
+        return 'reflector.host_recorded';
       case 'REFLECTOR_BACKEND_MISSING':
         return 'reflector.backend';
       case 'REFLECTOR_VENDOR_MISMATCH':

@@ -45,6 +45,7 @@ import { statusOf, viewAtom } from './view.js';
  *    RULE_HASH_MISMATCH RESCAN_DIRTY REDACTION_RESIDUAL PROPOSAL_MISMATCH FIXED_FIELDS
  *    JUDGE_PROVIDER_MISMATCH JUDGE_LAST_HOP_NOT_OK JUDGE_VENDOR_UNPROVEN VENDOR_OVERRIDES_INVALID(后四个是 C5 评审记录检查的原因码,经 judgeChecks 以本前缀输出)
  *    N4(docs/contracts.md §20.18):REFLECTOR_CONFIRM_INVALID(反思器侧人工确认缺 / 无效,`reflector.confirmed` 经 `vendorEvidence` 判)
+ *    JV-1(W0-37):REFLECTOR_HOST_RECORD_INVALID(`reflector.host_recorded` 无效:指针 / 厂商 / 模型 / binding 任一不成立,同样经 `vendorEvidence`)
  *    JUDGE_CONFIRM_INVALID(`session_confirmed` 裁决的确认无效)——两者与 NOT_CROSS_VENDOR 等一样直接取自 `vendorEvidence` 的结果,
  *    CI 与本地 `checkC5` 同一实现;`C5_CI_CODES` 登记 C5 每个 reason 对应的本文件码(穷尽性测试钉住,新增 reason 不接 CI → 红)
  *  T2:SIGNATURE_MISSING CONFIG_UNREADABLE ADVISORY_SINCE_UNKNOWN TEXT_SINCE_UNKNOWN ATTEST_INVALID ATTEST_RUN_ID_SHAPE
@@ -751,6 +752,7 @@ export const C5_CI_CODES: Readonly<Record<string, string>> = Object.freeze({
   STUB_PROPOSAL: 'REFLECTOR_STUB',
   REFLECTOR_SESSION_DECLARED: 'REFLECTOR_SESSION_DECLARED',
   REFLECTOR_CONFIRM_INVALID: 'REFLECTOR_CONFIRM_INVALID',
+  REFLECTOR_HOST_RECORD_INVALID: 'REFLECTOR_HOST_RECORD_INVALID',
   REFLECTOR_BACKEND_MISSING: 'REFLECTOR_UNVERIFIABLE',
   REFLECTOR_VENDOR_MISMATCH: 'REFLECTOR_UNVERIFIABLE',
   VENDOR_OVERRIDES_INVALID: c5Code('VENDOR_OVERRIDES_INVALID'),
@@ -770,6 +772,8 @@ const ISSUE_MESSAGES: Readonly<Record<string, string>> = Object.freeze({
     '会话自报来源的提案且无有效人工确认,厂商不可证明,不得凭跨厂商证明晋升',
   REFLECTOR_CONFIRM_INVALID:
     'reflector.confirmed 无效(厂商 / 模型 / 合理性 / binding_sha256 任一不成立)',
+  REFLECTOR_HOST_RECORD_INVALID:
+    'reflector.host_recorded 无效(会话指针 / 厂商 / 模型 / 合理性 / binding_sha256 任一不成立)',
   JUDGE_CONFIRM_INVALID:
     'session_confirmed 裁决的确认无效(declared / 合理性 / binding_sha256 任一不成立)',
   VENDOR_NOT_CROSS: '裁判与反思器的厂商不可证明不同',
@@ -837,12 +841,15 @@ export function judgeChecks(a: AtomCtx, pr: Proposal): Diagnostic[] {
   if (r.stub === true) once('REFLECTOR_STUB', '假 LLM(stub)产出的提案不得晋升');
   // R20-16.20 ①(N4 订正:无有效人工确认时):会话自报来源(ingest)的提案,厂商不可证明,不得凭跨厂商证明晋升;确认无效另有 REFLECTOR_CONFIRM_INVALID
   for (const i of reflectorSide.filter(
-    (x) => x.code === 'REFLECTOR_SESSION_DECLARED' || x.code === 'REFLECTOR_CONFIRM_INVALID',
+    (x) =>
+      x.code === 'REFLECTOR_SESSION_DECLARED' ||
+      x.code === 'REFLECTOR_CONFIRM_INVALID' ||
+      x.code === 'REFLECTOR_HOST_RECORD_INVALID',
   )) {
     issue(i);
   }
-  // 压制(R20-18.19 ①):反思器侧 self_confirmed 时,`REFLECTOR_UNVERIFIABLE`(对 A4 写的 vendor=unknown / provider=session 必然命中)一律不发
-  if (ev.reflector.tier !== 'self_confirmed') {
+  // 压制(R20-18.19 ①;JV-1 加 host_recorded):反思器侧 self_confirmed / host_recorded 时,`REFLECTOR_UNVERIFIABLE`(对 A4 写的 vendor=unknown / provider=session 必然命中)一律不发
+  if (ev.reflector.tier !== 'self_confirmed' && ev.reflector.tier !== 'host_recorded') {
     // R20-16.20 ②:`vendor = unknown` 或复算 = unknown 一律不可验证;CI 多一道严格等式(不归一化),只会更严
     const derived =
       r.backend === undefined
