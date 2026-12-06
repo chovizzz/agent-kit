@@ -297,6 +297,22 @@ describe('W0-36:重启后设备号 dev 变化不再判 U(取代 R20-4.3 的 (dev
     const gone = probe({ devIno: async () => null });
     expect((await run(entries, cfg(), gone)).byKey.get(K(1))).toBe('U');
   });
+
+  it('multi_root_only_latest_root_judged:多根项目只按最近一次见到的根判定(W0-36 第 5 条)', async () => {
+    // 旧根 /w/old 被换过(ino 不同),最近根 /w/new 只有 dev 变 → P:被换的旧根不拖累归属
+    const two: [string, Root[]][] = [
+      [K(1), [root('/w/old', '2026-10-01'), root('/w/new', '2026-10-23')]],
+    ];
+    const oldSwapped = probe({
+      devIno: async (q) => ({ dev: 16777230, ino: q === '/w/old' ? inoOf(q) + 1 : inoOf(q) }),
+    });
+    expect((await run(two, cfg(), oldSwapped)).byKey.get(K(1))).toBe('P');
+    // 反过来:最近根被换(ino 不同),旧根完好 → U(不会退回旧根求 P)
+    const newSwapped = probe({
+      devIno: async (q) => ({ dev: 16777230, ino: q === '/w/new' ? inoOf(q) + 1 : inoOf(q) }),
+    });
+    expect((await run(two, cfg(), newSwapped)).byKey.get(K(1))).toBe('U');
+  });
 });
 
 describe('basename 取 canonical 之后的(R20-4.4)与别名 / 符号链接路径(真实文件系统)', () => {
