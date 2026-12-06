@@ -10,7 +10,7 @@ import {
   RSI_ASSEMBLY_CAPS,
   RSI_PRODUCTION_WIRED_CAPS,
 } from '../../../src/contracts/rsi-phase-caps.js';
-import { readTextSync } from '../../../src/io/read-fs.js';
+import { readDir, readTextSync } from '../../../src/io/read-fs.js';
 import { ROOT, closureOf } from '../closure-util.js';
 
 const read = (rel: string): string => readTextSync(path.join(ROOT, rel));
@@ -22,6 +22,42 @@ function importsOf(rel: string): string[] {
   const visit = (n: ts.Node): void => {
     if (ts.isImportDeclaration(n) && ts.isStringLiteralLike(n.moduleSpecifier)) {
       out.push(n.moduleSpecifier.text);
+    }
+    ts.forEachChild(n, visit);
+  };
+  visit(sf(rel));
+  return out;
+}
+
+/** `src/**` 下全部 .ts 文件(相对路径,升序)——调用方反查不依赖任何入口闭包 */
+async function allSrcFiles(rel = 'src'): Promise<string[]> {
+  const out: string[] = [];
+  for (const e of await readDir(path.join(ROOT, rel))) {
+    const r = `${rel}/${e.name}`;
+    if (e.isDirectory) out.push(...(await allSrcFiles(r)));
+    else if (e.name.endsWith('.ts')) out.push(r);
+  }
+  return out.sort();
+}
+
+/** 全部模块说明符:import / export-from / 动态 import("…") */
+function specsOf(rel: string): string[] {
+  const out: string[] = [];
+  const visit = (n: ts.Node): void => {
+    if (
+      (ts.isImportDeclaration(n) || ts.isExportDeclaration(n)) &&
+      n.moduleSpecifier !== undefined &&
+      ts.isStringLiteralLike(n.moduleSpecifier)
+    ) {
+      out.push(n.moduleSpecifier.text);
+    }
+    if (
+      ts.isCallExpression(n) &&
+      n.expression.kind === ts.SyntaxKind.ImportKeyword &&
+      n.arguments[0] !== undefined &&
+      ts.isStringLiteralLike(n.arguments[0])
+    ) {
+      out.push(n.arguments[0].text);
     }
     ts.forEachChild(n, visit);
   };
@@ -69,17 +105,11 @@ describe('purge_callers_inject_personal_port', () => {
     expect(read('src/rsi/tick.ts')).not.toMatch(/personalPurgePortFactory/);
   });
 
-  it('谁 import assemble-purge:恰为 worker-entry.ts 与 purge.ts(新增调用方 = 红)', () => {
-    const all = closureOf(
-      ['src/rsi/worker-entry.ts', 'src/rsi/purge.ts', 'src/rsi/tick.ts', 'src/rsi/worker.ts'],
-      {
-        includeTypes: true,
-      },
+  it('谁 import assemble-purge(src/** 全量反查,不看入口闭包):恰为 worker-entry.ts 与 purge.ts(任何新增调用方 = 红)', async () => {
+    const importers = (await allSrcFiles()).filter((f) =>
+      specsOf(f).some((s) => /(^|\/)assemble-purge(\.js)?$/.test(s)),
     );
-    const importers = [...all.files].filter((f) =>
-      importsOf(f).some((s) => /(^|\/)assemble-purge(\.js)?$/.test(s)),
-    );
-    expect(importers.sort()).toEqual(['src/rsi/purge.ts', 'src/rsi/worker-entry.ts']);
+    expect(importers).toEqual(['src/rsi/purge.ts', 'src/rsi/worker-entry.ts']);
   });
 
   it('tick / worker / purge-engine 的闭包(含类型)不含 assemble-purge / purge-port / purge-git / home-fs / personal/commit(正向对照:worker-entry 的闭包含它们)', () => {
@@ -88,6 +118,7 @@ describe('purge_callers_inject_personal_port', () => {
       'src/rsi/personal/purge-port.ts',
       'src/rsi/personal/purge-git.ts',
       'src/rsi/personal/commit.ts',
+      'src/io/home-fs.ts',
     ];
     for (const e of ['src/rsi/tick.ts', 'src/rsi/worker.ts', 'src/rsi/services/purge-engine.ts']) {
       const c = closureOf([e], { includeTypes: true });

@@ -68,16 +68,23 @@ export interface TreeEntry {
   path: string;
 }
 
-/** `ls-tree -r -z --full-tree`(只列叶子;`-r` 不含目录条目) */
+/**
+ * `ls-tree -r -z --full-tree`(默认只列叶子);`withTrees` = 加 `-t`,把目录条目(`type = 'tree'`,含显式空子树)也列出来——
+ * 只用叶子重建 / 判定,空子树就「看不见」(W0-33 第 9 条⑤)。
+ */
 export function treeEntries(
   git: ClosedGit,
   commit: string,
   /** 只读查询(不重建)可跳过无法无损表示的路径:它们不可能等于任何(合法 UTF-8 的)冻结路径 */
   skipLossyPaths = false,
+  withTrees = false,
 ): TreeEntry[] {
-  const out = gitMust(git, 'ls-tree', ['ls-tree', '-r', '-z', '--full-tree', commit], {
-    readOnly: true,
-  });
+  const out = gitMust(
+    git,
+    'ls-tree',
+    ['ls-tree', '-r', ...(withTrees ? ['-t'] : []), '-z', '--full-tree', commit],
+    { readOnly: true },
+  );
   const res: TreeEntry[] = [];
   for (const ent of out.split('\0').filter((x) => x !== '')) {
     const tab = ent.indexOf('\t');
@@ -197,8 +204,15 @@ function scan(git: ClosedGit, roots: readonly string[]): Scan {
   const unknown = new Set<string>();
   for (const c of commits) {
     const set = new Set<string>();
-    for (const e of treeEntries(git, c.oid)) {
+    for (const e of treeEntries(git, c.oid, false, true)) {
       set.add(e.path);
+      if (e.type === 'tree') {
+        // 目录条目只进「路径集合」(判据 b);不是叶子:不进 pathOids / oids。`lifecycle/` 下不许有任何子树
+        if (e.path.startsWith('lifecycle/')) {
+          throw new PurgeHistoryError('history_unclassifiable', 'lifecycle_entry');
+        }
+        continue;
+      }
       let s = pathOids.get(e.path);
       if (s === undefined) pathOids.set(e.path, (s = new Set()));
       s.add(e.oid);
@@ -238,14 +252,18 @@ export function discover(
   git: ClosedGit,
   roots: readonly string[],
   taintRuns: readonly string[],
-  keep: Pick<PurgeFrozenSet, 'ids' | 'paths'> = { ids: [], paths: [] },
+  keep: Pick<PurgeFrozenSet, 'ids' | 'paths'> & Partial<Pick<PurgeFrozenSet, 'shas'>> = {
+    ids: [],
+    paths: [],
+  },
 ): Discovery {
   const s = scan(git, roots);
   const ids = membersOf(s, new Set(taintRuns));
   for (const id of keep.ids) ids.add(id);
   // 旧一代冻结路径一并沿用:记录本身已被改写掉后,只靠记录版本重建不出它的 target_paths,后继提交写到这些路径上的新 blob 也必须进 oids(判据 e)
   const paths = new Set<string>(keep.paths);
-  const shas = new Set<string>();
+  // 旧一代的 content_sha256 一并沿用:记录被改写移除后,只靠本轮发现的记录版本拿不到它们(提交消息标识要用合并后的 ids / shas 判)
+  const shas = new Set<string>(keep.shas ?? []);
   for (const v of s.versions) {
     if (!ids.has(v.id)) continue;
     for (const p of v.paths) paths.add(p);
@@ -257,6 +275,8 @@ export function discover(
   }
   const oids = new Set<string>();
   for (const p of paths) for (const o of s.pathOids.get(p) ?? []) oids.add(o);
+  // 对象库声明(W0-33 第 9 条③):消息含 F 标识的原提交也要物理清除,它们的 OID 同样进 oids(判据 e);提交没有路径别名,判据 c 不给共享豁免
+  for (const o of markerCommits(git, roots, { ids, shas })) oids.add(o);
   const frozen: PurgeFrozenSet = {
     ids: uniqSorted(ids),
     paths: uniqSorted(paths),
@@ -276,6 +296,42 @@ export function discover(
     provenanceUnknown: uniqSorted([...s.unknown].filter((id) => !ids.has(id))),
     commits: s.commits.length,
   };
+}
+
+/** 消息含 F 标识(id / content_sha256)的提交 OID(`roots` 可达的全部提交;升序去重)。F 的标识为空 → 不跑 git */
+export function markerCommits(
+  git: ClosedGit,
+  roots: readonly string[],
+  f: { ids: Iterable<string>; shas: Iterable<string> },
+): string[] {
+  const marks = { ids: [...f.ids], shas: [...f.shas] };
+  if (roots.length === 0 || (marks.ids.length === 0 && marks.shas.length === 0)) return [];
+  // `%H NUL %B NUL`(tformat 另给每条一个换行,落在下一个哈希前面,取值时 trim)
+  const out = gitMust(git, 'log', ['log', '--stdin', '--format=%H%x00%B%x00'], {
+    input: `${roots.join('\n')}\n`,
+    readOnly: true,
+  });
+  const parts = out.split('\0');
+  const res = new Set<string>();
+  for (let i = 0; i + 1 < parts.length; i += 2) {
+    const oid = (parts[i] as string).trim();
+    if (!/^[0-9a-f]{40}$/.test(oid)) throw new PurgeHistoryError('history_unclassifiable', 'log');
+    if (messageHasMarker(parts[i + 1] as string, marks)) res.add(oid);
+  }
+  return uniqSorted(res);
+}
+
+/**
+ * R5 前补扫(消息侧):`roots`(含 reflog 两侧)可达的提交里,消息含 F 标识、却不在 `frozen.oids` 里的提交 OID。
+ * 只被 reflog 持有的这类提交,R5 清掉 reflog 之后再没有东西能把它与 F 关联起来(被 `.keep` pack 留住时判据 e 不会去问它)。
+ */
+export function uncoveredMarkerCommits(
+  git: ClosedGit,
+  roots: readonly string[],
+  frozen: PurgeFrozenSet,
+): string[] {
+  const have = new Set(frozen.oids);
+  return markerCommits(git, roots, frozen).filter((o) => !have.has(o));
 }
 
 /** `a ⊆ b`(F 只增不减的比较;T1 判定 F′ ≠ F 即「F′ 有 F 没有的成员」) */
@@ -327,25 +383,37 @@ function underFrozenPath(path: string, drop: ReadonlySet<string>): boolean {
 interface DirNode {
   leaves: Map<string, { mode: string; type: string; oid: string }>;
   dirs: Map<string, DirNode>;
+  /** 原树里这个目录条目本来就是空树(`ls-tree -t` 列出它却没有任何子条目):没有叶子也要写回;因删除 F 路径而变空的目录不带此标记 */
+  keepEmpty: boolean;
+}
+
+const newDir = (): DirNode => ({ leaves: new Map(), dirs: new Map(), keepEmpty: false });
+
+function dirOf(root: DirNode, segs: readonly string[]): DirNode {
+  let node = root;
+  for (const seg of segs) {
+    let next = node.dirs.get(seg);
+    if (next === undefined) node.dirs.set(seg, (next = newDir()));
+    node = next;
+  }
+  return node;
 }
 
 function insertEntry(root: DirNode, e: TreeEntry): void {
   const segs = e.path.split('/');
-  let node = root;
-  for (const seg of segs.slice(0, -1)) {
-    let next = node.dirs.get(seg);
-    if (next === undefined) node.dirs.set(seg, (next = { leaves: new Map(), dirs: new Map() }));
-    node = next;
-  }
-  node.leaves.set(segs[segs.length - 1] as string, { mode: e.mode, type: e.type, oid: e.oid });
+  dirOf(root, segs.slice(0, -1)).leaves.set(segs[segs.length - 1] as string, {
+    mode: e.mode,
+    type: e.type,
+    oid: e.oid,
+  });
 }
 
-/** 写各层 tree(`mktree -z --missing`:gitlink 的对象不在库里);空目录不写;返回根树 oid */
+/** 写各层 tree(`mktree -z --missing`:gitlink 的对象不在库里);因删除而变空的目录不写,原本就是空树的目录写回;返回根树 oid */
 function writeNode(git: ClosedGit, node: DirNode): string {
   const ents: string[] = [];
   for (const [name, l] of node.leaves) ents.push(`${l.mode} ${l.type} ${l.oid}\t${name}\0`);
   for (const [name, child] of node.dirs) {
-    if (child.leaves.size === 0 && child.dirs.size === 0) continue;
+    if (child.leaves.size === 0 && child.dirs.size === 0 && !child.keepEmpty) continue;
     ents.push(`040000 tree ${writeNode(git, child)}\t${name}\0`);
   }
   return gitMust(git, 'mktree', ['mktree', '-z', '--missing'], { input: ents.join('') });
@@ -426,10 +494,22 @@ export function rebuild(git: ClosedGit, oldHead: string, f: PurgeFrozenSet): Rew
   let tipTree = '';
   for (const oid of chain) {
     const rc = readCommit(git, oid);
-    const root: DirNode = { leaves: new Map(), dirs: new Map() };
-    for (const e of treeEntries(git, oid)) {
+    const root = newDir();
+    const ents = treeEntries(git, oid, false, true);
+    const hasChild = new Set<string>();
+    for (const e of ents)
+      for (let i = e.path.indexOf('/'); i >= 0; i = e.path.indexOf('/', i + 1))
+        hasChild.add(e.path.slice(0, i));
+    for (const e of ents) {
+      // 冻结路径在这个提交里是目录(其下有文件,或本身是空子树):契约只授权删除候选文件,不授权删子树 → fail-closed
+      if (e.type === 'tree') {
+        if (drop.has(e.path) || underFrozenPath(e.path, drop))
+          throw new PurgeHistoryError('history_unclassifiable', 'frozen_path_is_dir');
+        // 原本就是空树的条目(无关路径)原样保留;非空目录由它的叶子重建
+        if (!hasChild.has(e.path)) dirOf(root, e.path.split('/')).keepEmpty = true;
+        continue;
+      }
       if (drop.has(e.path)) continue;
-      // 冻结路径在这个提交里是目录(其下有文件):契约只授权删除候选文件,不授权删子树 → fail-closed
       if (underFrozenPath(e.path, drop))
         throw new PurgeHistoryError('history_unclassifiable', 'frozen_path_is_dir');
       insertEntry(root, e);
@@ -560,27 +640,24 @@ export const snapshotsEqual = (a: HistorySnapshot, b: HistorySnapshot): boolean 
   a.roots.every((r, i) => r === b.roots[i]);
 
 /**
- * 冻结路径在 `roots`(含 reflog 两侧)可达的**全部**提交里出现过的 blob OID 中,不在 `frozen.oids` 里、且**不在 `tip` 的树里**的那些(升序)。
+ * 冻结路径在 `roots`(含 reflog 两侧)可达的**全部**提交里出现过的 blob OID 中,不在 `frozen.oids` 里的那些(升序)。
  * R5 清掉 reflog 之前调用:只被 reflog 引用的后继提交若在冻结路径上写过新对象,清理之后就没有任何东西能再把该路径与该 OID 关联起来,
- * 对象因 `.keep` pack 等原因留存时判据 e 也不会去问它。只读树、只取 blob、不解析记录、跳过无法无损表示的路径(清理会清掉的垃圾不应因此卡住);
- * 已在 `tip` 树里的 OID 是活的(由判据 c 与 `shared` 管,并入 F 只会让 E2 在同一 tip 上原地空转)。冻结路径为空 → 不扫描。
+ * 对象因 `.keep` pack 等原因留存时判据 e 也不会去问它。只读树、只取 blob、不解析记录、跳过无法无损表示的路径(清理会清掉的垃圾不应因此卡住)。
+ * **不排除 tip 树里仍活着的 OID**(W0-33 第 9 条②):「tip 里活着」不能代替共享分类,别名是共享还是不可修复由判据 c 判;
+ * 并入 F 之后下一轮不再命中,不会空转。冻结路径为空 → 不扫描。
  */
 export function uncoveredFrozenPathOids(
   git: ClosedGit,
   roots: readonly string[],
   frozen: PurgeFrozenSet,
-  tip: string,
 ): string[] {
   if (frozen.paths.length === 0) return [];
   const drop = new Set(frozen.paths);
   const have = new Set(frozen.oids);
-  const live = new Set(treeEntries(git, tip, true).map((e) => e.oid));
   const extra = new Set<string>();
   for (const c of listCommits(git, roots)) {
     for (const e of treeEntries(git, c.oid, true)) {
-      if (e.type === 'blob' && drop.has(e.path) && !have.has(e.oid) && !live.has(e.oid)) {
-        extra.add(e.oid);
-      }
+      if (e.type === 'blob' && drop.has(e.path) && !have.has(e.oid)) extra.add(e.oid);
     }
   }
   return uniqSorted(extra);
@@ -588,8 +665,13 @@ export function uncoveredFrozenPathOids(
 
 export type CriteriaResult =
   | { kind: 'ok'; shared: { oid: string; path: string }[] }
-  /** 判据 a–d 失败:F 的内容标识在当前历史再现(调用方:HEAD 是 `target_tip` 后代 → E2;否则停留) */
-  | { kind: 'reintroduced'; why: 'record' | 'path' | 'object' | 'message' };
+  /**
+   * 判据 a–d 失败:F 的内容标识在当前历史再现(调用方:HEAD 是 `target_tip` 后代 → E2;否则停留)。
+   * `unrepairable`:F 的 blob 仍经**非 F 的 `lifecycle/` 路径**可达(改写只删 F 路径,删不掉它)——E2 换代不会有进展,调用方固定停留(W0-33 第 9 条④)
+   */
+  | { kind: 'reintroduced'; why: 'record' | 'path' | 'object' | 'message'; unrepairable?: true };
+
+const isLifecyclePath = (p: string): boolean => p === 'lifecycle' || p.startsWith('lifecycle/');
 
 /**
  * 判据 a–d(对**捕获的 `roots[]`**显式检查,不用实时 `--all` / `--reflog`,所以必然针对同一份固定根集合):
@@ -613,11 +695,6 @@ export function checkCriteria(
     }
   }
   const drop = new Set(f.paths);
-  for (const set of s.pathsByCommit.values()) {
-    for (const p of set) {
-      if (drop.has(p) || underFrozenPath(p, drop)) return { kind: 'reintroduced', why: 'path' };
-    }
-  }
   const objs = gitMust(git, 'rev-list', ['rev-list', '--objects', '--stdin'], {
     input: `${snap.roots.join('\n')}\n`,
     readOnly: true,
@@ -635,20 +712,37 @@ export function checkCriteria(
     }
   }
   const shared: { oid: string; path: string }[] = [];
+  let objectBack = false;
   for (const line of objs.split('\n').filter((x) => x !== '')) {
     const sp = line.indexOf(' ');
     const oid = sp < 0 ? line : line.slice(0, sp);
     if (!frozenOids.has(oid)) continue;
     const names = aliases.get(oid);
-    // 可达却没有任何精确路径别名(不应发生)→ 不猜,按再现处理
-    if (names === undefined) return { kind: 'reintroduced', why: 'object' };
+    if (names === undefined) {
+      // 没有任何路径别名:只可能是消息含 F 标识的原提交(提交没有路径,不适用共享豁免;可修复:重建会整条脱敏);其它类型 → 不猜
+      const t = gitMust(git, 'cat-file', ['cat-file', '-t', oid], { readOnly: true }).trim();
+      if (t !== 'commit') throw new PurgeHistoryError('history_unclassifiable', 'oid_type');
+      objectBack = true;
+      continue;
+    }
+    // 不可修复优先(W0-33 第 9 条④):经非 F 的 lifecycle 路径可达,E2 换代删不掉它
     for (const p of names) {
-      if (drop.has(p) || p === 'lifecycle' || p.startsWith('lifecycle/')) {
-        return { kind: 'reintroduced', why: 'object' };
+      if (isLifecyclePath(p) && !drop.has(p)) {
+        return { kind: 'reintroduced', why: 'object', unrepairable: true };
       }
+    }
+    if ([...names].some((p) => drop.has(p))) {
+      objectBack = true;
+      continue;
     }
     for (const p of [...names].sort()) shared.push({ oid, path: p });
   }
+  for (const set of s.pathsByCommit.values()) {
+    for (const p of set) {
+      if (drop.has(p) || underFrozenPath(p, drop)) return { kind: 'reintroduced', why: 'path' };
+    }
+  }
+  if (objectBack) return { kind: 'reintroduced', why: 'object' };
   const msgs = gitMust(git, 'log', ['log', '--stdin', '--format=%B%x00'], {
     input: `${snap.roots.join('\n')}\n`,
     readOnly: true,
@@ -657,6 +751,20 @@ export function checkCriteria(
     if (messageHasMarker(m, f)) return { kind: 'reintroduced', why: 'message' };
   }
   return { kind: 'ok', shared };
+}
+
+/**
+ * 候选 `id` 在 `head` 可达历史里**离 `head` 最近**的存在版本的 blob OID(没有任何版本 → `null`)。
+ * R2 / CAS 前复核用:`head` 树里缺记录时,不能直接当作「已到终态」——只有记录在历史里一个版本也没有(前一代改写已移除)才放行。
+ */
+export function latestRecordBlob(git: ClosedGit, head: string, id: string): string | null {
+  const path = `lifecycle/${id}.json`;
+  const out = gitMust(git, 'rev-list', ['rev-list', head, '--', path], { readOnly: true });
+  for (const c of out.split('\n').filter((x) => x !== '')) {
+    const blob = revParse(git, `${c}:${path}`);
+    if (blob !== null) return blob;
+  }
+  return null;
 }
 
 /** 判据 e:R5 之后,`oids`(`shared` 之外)逐个 `cat-file --batch-check` 必须 missing;返回仍存在的 oid(空 = 通过) */

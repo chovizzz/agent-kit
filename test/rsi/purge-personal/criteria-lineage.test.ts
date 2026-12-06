@@ -114,7 +114,10 @@ describe('E2 换代沿用旧冻结路径', () => {
     expect(objectExists(w, newOid)).toBe(false);
   });
 
-  it('reflog_only_copy_of_live_blob_does_not_replan:reflog-only 提交把 tip 里仍活着的 blob(保留候选的记录)写到冻结路径 → 不并入 F、不原地换代,照常走到 verified', async () => {
+  // 契约 W0-33 第 9 条②订正(owner 诊断决定 2,2026-12-06):补扫不再排除 tip 里仍活着的 OID——「tip 里活着」不能代替共享分类。
+  // 本用例原断言「不换代、照常走到 verified」正是被订正的行为(别名是另一个候选的合法 lifecycle 记录,契约明令不允许的共享别名被判为完成),改为新口径;
+  // 新口径的完整对照见 retro-red.test.ts(reflog_only_blob_alive_at_*)。
+  it('reflog_only_copy_of_live_blob_replans:reflog-only 提交把 tip 里仍活着的 blob(保留候选的记录)写到冻结路径 → 并入 F(换代,old_head=现读 tip),随后因不可修复别名固定停留,不走到 verified', async () => {
     const w = await makeWorld('lin-live-');
     await seedHistory(w);
     const port = realPort(w);
@@ -128,35 +131,38 @@ describe('E2 换代沿用旧冻结路径', () => {
     );
     await resetAndSync(w, target);
     const next = await step(port, rw.rec);
-    expect(next).toMatchObject({ kind: 'edge', next: { state: 'verified' } });
+    if (next.kind !== 'edge' || next.next.state !== 'frozen')
+      throw new Error(`应回 frozen:${JSON.stringify(next)}`);
+    expect(next.next.frozen.oids).toContain(blobOid(w, `${keptRecord}\n`));
+    expect(next.next.old_head).toBe(target);
+    const fin = await drive(port, next.next);
+    expect(fin.rec?.state).not.toBe('cleaned');
+    expect(fin.stay?.code).toBe('history_unclassifiable');
+    expect(pathsAtTip(w)).toContain(`lifecycle/${K}.json`);
   });
 
-  it('uncovered_scan_skips_gitlinks_lossy_paths_and_empty_frozen:只取 blob、跳过无法无损表示的路径、已在 tip 的 OID 不算、冻结路径为空时不跑任何 git', () => {
+  it('uncovered_scan_skips_gitlinks_lossy_paths_and_empty_frozen:只取 blob、跳过无法无损表示的路径、tip 里仍活着的 OID 也算(第 9 条②)、冻结路径为空时不跑任何 git', () => {
     const o = (c: string): string => c.repeat(40);
-    const tip = o('9');
     const other = o('8');
     const calls: string[] = [];
     const fake = {
       run: (args: readonly string[]) => {
         calls.push(args[0] as string);
         if (args[0] === 'rev-list') return { status: 0, stdout: `${other}\n`, stderr: '' };
-        const rows =
-          args[args.length - 1] === tip
-            ? [`100644 blob ${o('2')}\trules/a.md`]
-            : [
-                `100644 blob ${o('1')}\trules/a.md`,
-                `100644 blob ${o('2')}\trules/a.md`,
-                `160000 commit ${o('3')}\trules/a.md`,
-                `100644 blob ${o('4')}\tru\uFFFDle.md`,
-                `100644 blob ${o('5')}\trules/other.md`,
-              ];
+        const rows = [
+          `100644 blob ${o('1')}\trules/a.md`,
+          `100644 blob ${o('2')}\trules/a.md`,
+          `160000 commit ${o('3')}\trules/a.md`,
+          `100644 blob ${o('4')}\tru\uFFFDle.md`,
+          `100644 blob ${o('5')}\trules/other.md`,
+        ];
         return { status: 0, stdout: `${rows.join('\0')}\0`, stderr: '' };
       },
     } as unknown as ClosedGit;
     const frozen = { ids: [], paths: ['rules/a.md'], oids: [], shas: [] };
-    expect(uncoveredFrozenPathOids(fake, [other], frozen, tip)).toEqual([o('1')]);
+    expect(uncoveredFrozenPathOids(fake, [other], frozen)).toEqual([o('1'), o('2')]);
     calls.length = 0;
-    expect(uncoveredFrozenPathOids(fake, [other], { ...frozen, paths: [] }, tip)).toEqual([]);
+    expect(uncoveredFrozenPathOids(fake, [other], { ...frozen, paths: [] })).toEqual([]);
     expect(calls).toEqual([]);
   });
 

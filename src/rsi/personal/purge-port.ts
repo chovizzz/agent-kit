@@ -43,6 +43,7 @@ import {
   frozenCovers,
   frozenUnion,
   frozenWithinMax,
+  latestRecordBlob,
   PersonalGitError,
   PurgeHistoryError,
   rebuild,
@@ -51,6 +52,7 @@ import {
   stillPresent,
   takeSnapshot,
   uncoveredFrozenPathOids,
+  uncoveredMarkerCommits,
 } from './purge-git.js';
 import { revParse, gitMust, type ClosedGit } from './repo-check.js';
 import { isTerminalLifecycle } from './transition-table.js';
@@ -95,7 +97,8 @@ const HINTS: Readonly<Record<PurgeStayCode, string>> = Object.freeze({
   extra_refs:
     '私有仓库里有 refs/heads/rsi 以外的引用(分支 / stash / 标签);不会删你的引用,清理后重试 rsi purge --resume',
   history_not_linear: '私有仓库历史含合并提交,无法自动改写;人工处理后重试',
-  history_unclassifiable: '私有仓库历史里有无法解析的候选记录或无法逐字复制的提交;人工处理后重试',
+  history_unclassifiable:
+    '私有仓库历史里有无法解析的候选记录、无法逐字复制的提交、冻结路径上的目录条目或无法自动消除的共享对象别名;人工处理后重试',
   history_unstable: '私有仓库历史在清理期间持续变化;停止写入后重试 rsi purge --resume',
   gc_incomplete: '旧对象在垃圾回收后仍然存在;检查 git gc 是否被占用后重试 rsi purge --resume',
   frozen_set_too_large: '需清除的候选 / 路径 / 对象数量超过上限;不会截断,需人工分批处理',
@@ -133,11 +136,15 @@ function isAncestor(git: ClosedGit, anc: string, desc: string): boolean {
   throw new PersonalGitError('merge-base --is-ancestor', r);
 }
 
-/** R2 的校验:F 里每个候选在 `head` 的树里读到的权威记录必须是终态(记录已不存在 = 已无存活副本,算通过);返回仍非终态的 id */
+/**
+ * R2 的校验:F 里每个候选在 `head` 的树里读到的权威记录必须是终态;返回仍非终态的 id。
+ * `head` 树里缺记录**不等于**已到终态(W0-33 第 9 条①):只有该 id 在 `head` 可达历史里一个版本也没有(前一代改写已移除)才放行,
+ * 否则取离 `head` 最近的存在版本判终态——只在 tip 删记录、候选文件仍在的历史不会因此被改写。
+ */
 function nonTerminal(git: ClosedGit, head: string, ids: readonly string[]): string[] {
   const pending: string[] = [];
   for (const id of ids) {
-    const blob = revParse(git, `${head}:lifecycle/${id}.json`);
+    const blob = revParse(git, `${head}:lifecycle/${id}.json`) ?? latestRecordBlob(git, head, id);
     if (blob === null) continue;
     let rec: PersonalLifecycleRecord;
     try {
@@ -405,7 +412,11 @@ async function rewritten(
       return stay('diverged_after_rewrite'); // 不动用户引用,不自动接受基线
     }
     // R5 清掉 reflog 之前:只被 reflog 引用的后继提交若在冻结路径上写过新对象,其 OID 必须先并入 F(换代)再清理,否则判据 e 永远不会去问它
-    const extra = uncoveredFrozenPathOids(git, takeSnapshot(git).roots, rec.frozen, tip);
+    const roots = takeSnapshot(git).roots;
+    const extra = [
+      ...uncoveredFrozenPathOids(git, roots, rec.frozen),
+      ...uncoveredMarkerCommits(git, roots, rec.frozen),
+    ];
     if (extra.length > 0) {
       return replan(rec, { ids: [], paths: [], oids: extra, shas: [] }, tip);
     }
@@ -423,6 +434,8 @@ async function rewritten(
         lastPresent = false;
         continue;
       }
+      // 不可修复的别名(F 的 blob 经非 F 的 lifecycle 路径可达):E2 换代删不掉它,同一 tip 上固定停留,不涨 plan_gen、不扩大删除(W0-33 第 9 条④)
+      if (c.unrepairable === true) return stay('history_unclassifiable');
       return replan(rec, discover(git, [tip], a.taintRuns, rec.frozen).frozen, tip);
     }
     d.onInfo?.({ sharedBlobRetained: c.shared });
