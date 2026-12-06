@@ -6,7 +6,7 @@ import * as path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { exists, readText } from '../../src/io/read-fs.js';
 import { ROOT } from './closure-util.js';
-import { V1_FIX2_MUTATIONS, V1_FIX2_RESULTS } from './v1-d3b-mutation-table.js';
+import { V1_FIX2_MUTATIONS, V1_FIX2_RESULTS } from './v1-fix2-mutation-table.js';
 
 const countOf = (text: string, needle: string): number => text.split(needle).length - 1;
 
