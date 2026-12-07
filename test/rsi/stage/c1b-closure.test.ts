@@ -10,7 +10,7 @@
 import * as path from 'node:path';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
-import { existsSync, readTextSync } from '../../../src/io/read-fs.js';
+import { existsSync, readDir, readTextSync } from '../../../src/io/read-fs.js';
 import { assembleWorkerStage } from '../../../src/rsi/assemble-worker.js';
 import { ROOT, closureOf, identHits } from '../closure-util.js';
 
@@ -225,11 +225,26 @@ describe('D3d:全闭包(含增长装配根)的调用点收敛', () => {
     );
     expect(hits).toEqual([GROWTH_ROOT]);
   });
-  it('变更面:增长装配根只被 assemble-worker.ts 静态 import(src 下其余文件不引用)', () => {
+  it('变更面:增长装配根只被 assemble-worker.ts 引入(扫描 src 下全部 .ts 与仓库根 cli.ts,含动态 import / require 形式,不限于闭包)', async () => {
+    const walk = async (dir: string, out: string[] = []): Promise<string[]> => {
+      for (const e of await readDir(path.join(ROOT, dir))) {
+        const rel = `${dir}/${e.name}`;
+        if (e.isDirectory) await walk(rel, out);
+        else if (e.isFile && rel.endsWith('.ts')) out.push(rel);
+      }
+      return out;
+    };
+    const files = [
+      ...(await walk('src')),
+      ...(existsSync(path.join(ROOT, 'cli.ts')) ? ['cli.ts'] : []),
+    ];
+    expect(files.length, '递归扫描必须真的看到文件').toBeGreaterThan(50);
+    // 前提:入口闭包确实含增长装配根(否则「只被入口引入」没有意义)
     const c = closureOf(['src/rsi/worker-entry.ts', 'src/cli.ts', 'cli.ts', 'src/rsi/worker.ts']);
     expect(c.files.has(GROWTH_ROOT)).toBe(true);
-    const direct = [...c.files].filter((f) =>
-      /from\s+['"][^'"]*assemble-growth(?:\.js)?['"]/.test(readTextSync(path.join(ROOT, f))),
+    // 任何把 `assemble-growth` 当模块说明符的字面量(静态 import / export from / 动态 import() / require)都算引入方
+    const direct = files.filter((f) =>
+      /['"][^'"\n]*assemble-growth(?:\.js)?['"]/.test(readTextSync(path.join(ROOT, f))),
     );
     expect(direct).toEqual([ENTRY]);
   });

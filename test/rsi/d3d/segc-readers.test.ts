@@ -202,12 +202,37 @@ describe('budget 收集器', () => {
     expect(b).toMatchObject({ renderLevelOk: true, profile: 'medium', pairedRetirement: false });
     expect(() => validatedQuotaTargets(b.targets)).not.toThrow();
   });
-  it('常驻自动原子按分类、按目标单位累加', async () => {
+  it('footprint_hand_computed:独立手算的行数 / UTF-8 字节数(多行、非 ASCII、已带结尾换行、空段)', async () => {
+    // 手算(规则:每段补一个结尾换行再计;已带 \n 的不重复补):
+    //  title 'ab' → 1 行 / 2+1=3 字节;do 'x\ny' → 2 行 / 3+1=4;why '理由' → 1 行 / 6+1=7(每个汉字 3 字节);
+    //  verify 'ok\n' → 1 行 / 3(已带换行,不补)。合计 5 行 / 17 字节。
+    expect(footprintOf({ title: 'ab', do: 'x\ny', why: '理由', verify: 'ok\n' })).toEqual({
+      lines: 5,
+      bytes: 17,
+    });
+    // 空段:'' 补换行后算 1 行 / 1 字节(四段全空 = 4 行 / 4 字节)
+    expect(footprintOf({ title: '', do: '', why: '', verify: '' })).toEqual({ lines: 4, bytes: 4 });
+    // 经收集器:add 取手算常量(不经 footprintOf)
+    const hand = {
+      ...draft,
+      atom: {
+        ...draft.atom,
+        fm: { ...draft.atom.fm, title: 'ab' },
+        body: { ...draft.atom.body, do: 'x\ny', why: '理由', verify: 'ok\n' },
+      },
+    } as typeof draft;
+    const b = await mk()(hand);
+    expect(b.targets.map((t) => [t.target, t.add])).toEqual([
+      ['claude', 5],
+      ['pi', 17],
+      ['codex', 17],
+    ]);
+  });
+  it('常驻自动原子按分类、按目标单位累加(期望值手算:t / a\nb / w / v = 1+2+1+1 = 5 行,2+4+2+2 = 10 字节;两条 = 10 行 / 20 字节)', async () => {
     const r = { category: 'pitfall', title: 't', do: 'a\nb', why: 'w', verify: 'v' } as const;
     const b = await mk({ residents: async () => [r, r] })(draft);
-    const f = footprintOf(r);
-    expect(b.targets[0]).toMatchObject({ used: { rule: 0, pitfall: 2 * f.lines, skill: 0 } });
-    expect(b.targets[1]).toMatchObject({ used: { rule: 0, pitfall: 2 * f.bytes, skill: 0 } });
+    expect(b.targets[0]).toMatchObject({ used: { rule: 0, pitfall: 10, skill: 0 } });
+    expect(b.targets[1]).toMatchObject({ used: { rule: 0, pitfall: 20, skill: 0 } });
   });
   it('level 非 ok → renderLevelOk 假;缺 / 多 / 重复目标 → 抛', async () => {
     expect(
