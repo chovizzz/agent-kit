@@ -46,9 +46,12 @@ import {
 } from './personal/stage/fallback.js';
 import { runEnforceLadder, type S0Ports, type S0StateKind } from './personal/stage/ladder.js';
 import { createPersonalStage } from './personal/stage/personal-stage.js';
+import type { BothRound } from './personal/stage/round.js';
+import { makeGrowthStep } from './assemble-growth.js';
 import {
-  makeBothPorts,
+  makeRoundAssembly,
   makeSafetyPort,
+  type RoundAssembly,
   type PersonalToolkit,
   type StepsAssemblyDeps,
 } from './assemble-personal.js';
@@ -334,9 +337,16 @@ export function assembleWorkerStage(d: AssembleWorkerDeps = {}): PersonalStage {
     // D3d:near 来源的受限只读 git(生产缺省;`resolveWiredGitPath` 只在 `gitdir_tight` 为真时解析)
     git: { path: () => resolveWiredGitPath(), spawn: productionGitSpawn },
   };
+  /** 回合 → 该回合的装配产物(`both` 登记,S3 取用) */
+  const assemblies = new WeakMap<BothRound, RoundAssembly>();
   return createPersonalStage({
     steps: {
-      both: (ctx, round, budget) => makeBothPorts(ctx, round, budget, sd),
+      both: (ctx, round, budget) => {
+        const ra = makeRoundAssembly(ctx, round, budget, sd);
+        assemblies.set(round, ra);
+        return ra.ports;
+      },
+      growth: makeGrowthStep({ phase, wired, sd, assemblies }),
       rsiOnly: (ctx, round) =>
         makeSafetyPort({ sctx: ctx.sctx, lock: ctx.lock, now: ctx.now }, sd, round),
       flags: (ctx) => readFlags(ctx.sctx.io),

@@ -16,9 +16,13 @@ export interface RoundFacts {
   recordRescanDone(roundId: string): void;
   /** S2P 的 `scanner.scan` 结论:`unavailable`、或有被判污染者(`pending`)、或 `ok` */
   recordScan(roundId: string, v: ScanVerdict): void;
+  /** S1 恢复步未完成 / 失败 / 抛错之后调用(G5 屏障读它:本轮恢复未完成 = 不增影响) */
+  recordRecoveryIncomplete(roundId: string): void;
   /** 本轮重扫证据(`roundId` 为 `null` = 没做) */
   rescan(): { readonly roundId: string | null };
   scan(): { readonly roundId: string | null; readonly verdict: ScanVerdict | null };
+  /** 本轮恢复是否有未完成项(`roundId` 为 `null` = 没有记录) */
+  recoveryIncomplete(): { readonly roundId: string | null };
 }
 
 const need = (roundId: unknown): string => {
@@ -30,7 +34,12 @@ export function newRoundFacts(): RoundFacts {
   let rescanRound: string | null = null;
   let scanRound: string | null = null;
   let verdict: ScanVerdict | null = null;
+  let recoveryRound: string | null = null;
   return {
+    recordRecoveryIncomplete(roundId: string): void {
+      recoveryRound = need(roundId);
+    },
+    recoveryIncomplete: () => ({ roundId: recoveryRound }),
     recordRescanDone(roundId: string): void {
       rescanRound = need(roundId);
     },

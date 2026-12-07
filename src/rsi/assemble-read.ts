@@ -41,6 +41,7 @@ import type {
 import type { BreakerMarkerPort } from './personal/breaker.js';
 import type { PersonalLifecycleRecord } from '../contracts/rsi-personal.js';
 import { makeShadowObserver } from './personal/shadow-observe.js';
+import type { ShadowObserver } from './personal/shadow-count.js';
 import { makeReadySinceRecovery } from './personal/shadow-facts.js';
 import { RsiCountsSchema } from '../contracts/rsi.js';
 import { classifierFor, readRsiFixed } from './services/attribution.js';
@@ -78,6 +79,10 @@ export interface ReadAdapters {
   presets: PresetSource;
   readySince: ReadySinceRecovery;
   analysis: AnalysisSource;
+  /** 与 shadow 计数同一个观测端口(D3d:`GateContextReader.replay` 的数据源) */
+  observer: ShadowObserver;
+  /** 与 staged / shadow 同一个归属分类器(P / X / U) */
+  classify(projectKey: string): Promise<'P' | 'X' | 'U'>;
 }
 
 /** 惰性 `recorded`:第一次调用时才解析 git 路径;解析不到 → 与 `unwiredRecordedRead` 同一行为 */
@@ -149,6 +154,8 @@ export function assembleReadAdapters(d: AssembleReadDeps): ReadAdapters {
     signals: makeSignalLookup({ io: d.io }),
     presets: makePresetSource({ payload: d.payload }),
     readySince: makeReadySinceRecovery(observer),
+    observer,
+    classify,
     analysis: makeAnalysisSource({
       io: d.io,
       rsiDir: d.rsiDir,

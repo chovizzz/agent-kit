@@ -1,0 +1,458 @@
+/**
+ * §21 V1 装配块 D3d——S3(增影响阶段)的**生产装配**:`StepDeps` 的生产构造 + 13 个增影响读口的事实源 + bootstrap / 创建的授权接线。
+ * 照 `assemble-personal.ts`:本文件是装配层;`stage/growth.ts`(授权)、`growth/*`(claim / 读口 / bootstrap / CreationExtra)、`candidate-step.ts`(`runPersonalStep`)与各读适配器(`personal/facts/*`)经端口注入。
+ * 只被 `assemble-worker.ts` import(`cli.ts` / `src/cli.ts` 经动态 `import()` 加载 worker-entry 才进闭包;`test/rsi/stage/c1-inert.test.ts` 钉住入口集合)。
+ *
+ * **没有测试缝**:相位 / 能力集合(`phase` / `wired`)就是 `assembleWorkerStage` 的同一份(ED1 只靠这两个缝);git 出口取生产值;`NEAR_ALGO` 不可注入(`near_fp_producer` 仍假)。
+ *
+ * 包装粒度(W0-40第 6 条):S3 的叶子写端口**逐方法**各包一层 `round.writeAdapter`——`store.commit` / `working.put` / `marks.write` → `candidate_record`,
+ * `audit.appendKeyed` / `appendObservation` → `audit_append`;整个 `runPersonalStep` 不包。`claim` 与提交之间没有被包装的写。判官叶子(`ra.ports.s2.judge`,自带一层 `rollback_transition` 包装,叶子用 `kit.rd` 的**未包装**实例)与 S3 的包装实例各自独立,不嵌套。
+ * 终态效果(黑名单 / 墓碑 / 冷却)不经 `StepDeps.effects`(恒空操作):`runPersonalStep` 之后用 S1 同一个 `recoverTerminalEffects`(带键、幂等,`effects` 包装)按记录落地。
+ */
+import * as path from 'node:path';
+import { RsiProjectIndexSchema } from '../contracts/rsi.js';
+import { loadPayload, resolvePayloadRoot } from '../sync/payload-load.js';
+import { lintRepo } from '../atoms/lint.js';
+import { hasErrors } from '../contracts/diagnostics.js';
+import { mergeAtoms } from '../merge/merge.js';
+import { prepareBudgetInputsWith } from '../budget/prepare.js';
+import { resolveAutoConfig } from './auto-config.js';
+import { readIndex, readRsiFixed } from './services/attribution.js';
+import { buildRsiPolicy } from './config.js';
+import { rsiRedactor } from './redactor.js';
+import { readPurgeJournal } from './services/purge-journal.js';
+import { parseRsiStateDoc, loadRepoIdentity, rsiStateOf } from './state.js';
+import { rsiDirReadonly } from './lock-read.js';
+import { CANARY_FILES } from './canary/files.js';
+import { RsiLockError } from './lock-error.js';
+import { assembleReadAdapters, type ReadAdapters } from './assemble-read.js';
+import {
+  fullRsiHandle,
+  homeOf,
+  makeEntrySeal,
+  makeEnvReader,
+  makeTaintFacts,
+  present,
+  type RoundAssembly,
+  type StepsAssemblyDeps,
+} from './assemble-personal.js';
+import { personalHome } from './personal/home-state.js';
+import { openPersonalRepo } from './personal/commit.js';
+import { runPersonalStep, type StepDeps } from './personal/candidate-step.js';
+import type { AuthoritativeStore, JudgeStepHook } from './personal/candidate-ports.js';
+import { recoverTerminalEffects } from './personal/effects-recover.js';
+import { makeBudgetCollector } from './personal/facts/budget-collector.js';
+import { makeSignalClassifier } from './personal/facts/classifier-reader.js';
+import { makeExistingCollector, type KitAtomRow } from './personal/facts/existing-collector.js';
+import { makeGateContextReader } from './personal/facts/gate-context-reader.js';
+import { makeHeadAtomReader } from './personal/facts/head-atom-reader.js';
+import { makePolicyReader } from './personal/facts/policy-reader.js';
+import { makeProductionFactsProvider } from './personal/facts/production-facts.js';
+import { makeRenderLevels } from './personal/facts/render-levels.js';
+import { makeTaintInputsReader } from './personal/facts/taint-inputs-reader.js';
+import { makeFingerprint } from './personal/fp/exact-fp.js';
+import { makeFpKeyPort } from './personal/fp/fp-key.js';
+import { makeNearFpProducer, makeNearHasher } from './personal/fp/near-algo.js';
+import { makeNearFpCapabilitySource } from './personal/fp/near-capability.js';
+import { makeBootstrapAuth } from './personal/growth/bootstrap-auth.js';
+import { makeGrowthClaim, D3D_GROWTH_STAGE } from './personal/growth/claim.js';
+import { makeCreationExtra } from './personal/growth/creation-extra-real.js';
+import { makeGrowthReaders } from './personal/growth/readers.js';
+import { PersonalLockLost, isRsiLockLost } from './personal/stage/errors.js';
+import type { BothRound } from './personal/stage/round.js';
+import type { PersonalCtx } from './personal/stage/types.js';
+import type { GrowthStepFn, GrowthStepReport } from './personal/steps/steps-types.js';
+import { makeMarksStore } from './store/marks-store.js';
+import { makeEffectsLedgerReader } from './store/effects-ledger-reader.js';
+import { makeCreationAuditSink, trackRegions } from './store/creation-audit-sink.js';
+import { safeStoreFs } from './store/fs-port.js';
+import { RsiFailClosedError } from './types.js';
+import { homeRevocationReader } from './personal/rollback-ports.js';
+import type { DedupeTarget } from '../reflect/dedupe.js';
+
+export interface GrowthAssemblyDeps {
+  /** 与 `assembleWorkerStage` 的 `eligible()` 同一份 */
+  readonly phase: number;
+  readonly wired: ReadonlySet<string>;
+  readonly sd: StepsAssemblyDeps;
+  /** 回合 → 该回合的装配产物(`both()` 登记,S3 取用;缺 = fail-closed) */
+  readonly assemblies: WeakMap<BothRound, RoundAssembly>;
+}
+
+const deniedReport = (code: string, op = 'growth'): GrowthStepReport => ({
+  halted: null,
+  created: [],
+  denied: [{ op, code }],
+  effectsFailed: [],
+});
+
+const isLockish = (e: unknown): boolean =>
+  isRsiLockLost(e) || e instanceof PersonalLockLost || e instanceof RsiLockError;
+
+/** 暂停 / 标志 / 标记的细分现读(`state()` 与 `externalVeto()` 共用;读不出 → `valid: false`,按暂停处理) */
+async function readPauseDetail(
+  ctx: PersonalCtx,
+): Promise<{ valid: boolean; marker: boolean; autoPause: boolean; flags: boolean }> {
+  const io = ctx.sctx.io;
+  try {
+    const r = await readRsiFixed(io, 'state.json');
+    let autoPause = false;
+    let flags = false;
+    if (r.kind === 'ok') {
+      const doc = parseRsiStateDoc(r.bytes);
+      if (doc.kind !== 'ok') return { valid: false, marker: true, autoPause: true, flags: true };
+      const ap = doc.state.auto_pause;
+      autoPause = ap !== undefined && ap.reasons.length > 0;
+      flags = ap !== undefined && (ap.diverged || ap.owner_changed);
+    }
+    const dir = await rsiDirReadonly(io);
+    if (dir.kind === 'unsafe') return { valid: false, marker: true, autoPause: true, flags: true };
+    const marker =
+      dir.kind === 'ok' &&
+      ((await present(path.join(dir.dir, CANARY_FILES.pause))) ||
+        (await present(path.join(dir.dir, CANARY_FILES.pauseBreaker))));
+    return { valid: true, marker, autoPause, flags };
+  } catch (e) {
+    if (isLockish(e)) throw e;
+    return { valid: false, marker: true, autoPause: true, flags: true };
+  }
+}
+
+export function makeGrowthStep(d: GrowthAssemblyDeps): GrowthStepFn {
+  return async ({ ctx, round, l0DueNow, s0Clean }): Promise<GrowthStepReport> => {
+    const ra = d.assemblies.get(round);
+    if (ra === undefined) return deniedReport('round_assembly_missing');
+    const cfg = ctx.sctx.config;
+    if (cfg.status !== 'on') return deniedReport('config_off');
+    const io = ctx.sctx.io;
+    const c = { sctx: ctx.sctx, lock: ctx.lock, now: ctx.now };
+
+    // S3 步首:fp.key 首建(失败 = 本步不创建;非失锁错误不上抛)
+    const fpKey = makeFpKeyPort({ io });
+    try {
+      await fpKey.ensure({ rsi: fullRsiHandle(ctx.lock) });
+    } catch (e) {
+      if (isLockish(e)) throw e;
+      return deniedReport('fp_key_unavailable', 'fp_key');
+    }
+    const keyRead = await fpKey.read();
+    if (keyRead.kind !== 'ok') return deniedReport('fp_key_unavailable', 'fp_key');
+    const key = keyRead.key;
+
+    const k = await ra.kit();
+    const held = k.locks.personal;
+    const rsiDirRes = await rsiDirReadonly(io);
+    if (rsiDirRes.kind !== 'ok') return deniedReport('state_dir_unsafe');
+    const rsiDir = rsiDirRes.dir;
+    const home = homeOf(io);
+    const h = personalHome(io, home);
+
+    // ---- 读适配器(只读;与 A 段 / shadow 同一份) ----
+    let payload: Promise<Awaited<ReturnType<typeof loadPayload>>> | undefined;
+    const reads: ReadAdapters = assembleReadAdapters({
+      io,
+      home,
+      rsiDir,
+      gitDir: path.join(h.repoDir, '.git'),
+      cfg,
+      redactor: await rsiRedactor(cfg),
+      gitPath: d.sd.git?.path ?? (async () => null),
+      gitSpawn:
+        d.sd.git?.spawn ??
+        (() => {
+          throw new RsiLockError('internal');
+        }),
+      payload: () =>
+        (payload ??= (async () => loadPayload(await resolvePayloadRoot(io.hostEnv, io.tmpDir)))()),
+    });
+
+    // ---- 闸事实源(收集器的真实来源) ----
+    const headAtoms = makeHeadAtomReader({ home: reads.home, recorded: reads.recorded });
+    const kitRows = async (): Promise<readonly KitAtomRow[]> => {
+      const lint = await lintRepo(io.repoRoot);
+      const merged = mergeAtoms(lint.atoms);
+      if (hasErrors(merged.diagnostics)) throw new RsiFailClosedError('internal');
+      return merged.atoms.map(({ atom }) => ({
+        id: atom.fm.id,
+        title: atom.fm.title,
+        layer: atom.fm.layer,
+        do: atom.body.do,
+        why: atom.body.why,
+        status: atom.fm.status,
+        signature:
+          atom.fm.signature === undefined
+            ? undefined
+            : { type: atom.fm.signature.type, pattern: atom.fm.signature.pattern },
+        strength: atom.fm.strength,
+        org: atom.sourcePath.startsWith('rules/org/'),
+      }));
+    };
+    const records = async () => {
+      const all = await k.auth.readAll();
+      if (all.kind !== 'ok') throw new RsiFailClosedError('internal');
+      return all.value;
+    };
+    const existing = makeExistingCollector({
+      kitAtoms: kitRows,
+      frameworkSkillIds: async () => [
+        'agent-kit-rsi',
+        'agent-kit-capability',
+        ...(await reads.presets.presets()).map((p) => p.id),
+      ],
+      // V1 没有 stable 候选(无法产生);若出现 = 未支持的状态 → 抛(fail-closed,不给空集合)
+      stableCandidates: async (): Promise<readonly DedupeTarget[]> => {
+        if ((await records()).some((r) => r.lifecycle === 'stable')) {
+          throw new RsiFailClosedError('internal');
+        }
+        return [];
+      },
+      indexProjectNames: async () => {
+        const idx = await readIndex(io);
+        if (idx.kind !== 'ok') throw new RsiFailClosedError('internal');
+        const parsed = RsiProjectIndexSchema.parse(idx.index);
+        return parsed.entries.flatMap((e) => e.roots.map((r) => path.basename(r.path)));
+      },
+      excludeNames: () => cfg.excludeNames,
+    });
+    const budget = makeBudgetCollector({
+      profile: async () => {
+        const a = resolveAutoConfig(cfg);
+        if (a.status !== 'ok') throw new RsiFailClosedError('internal');
+        return a.profile;
+      },
+      renderLevels: makeRenderLevels({
+        inputs: async () => {
+          const p = await prepareBudgetInputsWith(io.repoRoot, () => undefined);
+          if (p.inputs === undefined) throw new RsiFailClosedError('internal');
+          return { config: p.inputs.config, files: p.inputs.rendered.files };
+        },
+      }),
+      // V1 无占用渲染预算的候选(canary / adopted / stable 都不会出现);出现 = 未支持 → 抛
+      residents: async () => {
+        if (
+          (await records()).some(
+            (r) =>
+              r.deploy.claude !== 'none' || r.deploy.pi !== 'none' || r.deploy.codex !== 'none',
+          )
+        ) {
+          throw new RsiFailClosedError('internal');
+        }
+        return [];
+      },
+    });
+    const redactor = await rsiRedactor(cfg);
+    const classifyKey = reads.classify;
+    const confirmedNow = async (): Promise<boolean> => {
+      const r = await readRsiFixed(io, 'state.json');
+      const doc = parseRsiStateDoc(r.kind === 'ok' ? r.bytes : null);
+      const stop = await present(path.join(rsiDir, 'STOP'));
+      const identity = await loadRepoIdentity(cfg, await buildRsiPolicy(cfg));
+      return rsiStateOf({ config: cfg, stopPresent: stop, doc, identity }).state === 'confirmed';
+    };
+
+    const producer = makeNearFpProducer(key);
+    const facts = makeProductionFactsProvider({
+      readers: {
+        staged: reads.staged,
+        signals: reads.signals,
+        presets: reads.presets,
+        head: headAtoms,
+        ledger: makeEffectsLedgerReader({ fs: safeStoreFs(io, rsiDir), clock: ctx.now }),
+        classifier: makeSignalClassifier({ classifyKey }),
+        taint: makeTaintInputsReader(makeTaintFacts(io)),
+        policy: makePolicyReader({
+          autoConfig: () => resolveAutoConfig(cfg),
+          confirmed: confirmedNow,
+        }),
+        context: makeGateContextReader({
+          existing,
+          budget,
+          observer: reads.observer,
+          pass2: async (t) => (await redactor.pass2(t)) as { clean: boolean },
+          now: ctx.now,
+        }),
+      },
+      fingerprint: makeFingerprint(key),
+      now: ctx.now,
+      near: {
+        capability: makeNearFpCapabilitySource({ producer, fpKey }),
+        hasher: makeNearHasher(key),
+      },
+    });
+
+    // ---- 增影响读口 ----
+    const readers = makeGrowthReaders({
+      phase: d.phase,
+      wired: d.wired,
+      roundFacts: ra.roundFacts,
+      l0Due: l0DueNow,
+      s0Clean,
+      config: async () => {
+        const a = resolveAutoConfig(cfg);
+        return {
+          trusted: true,
+          autoEnabled: a.status === 'ok' && a.enabled,
+          confirmed: await confirmedNow(),
+        };
+      },
+      state: async () => {
+        const p = await readPauseDetail(ctx);
+        return { valid: p.valid, paused: p.marker || p.autoPause, flags: p.flags };
+      },
+      repo: async () =>
+        (await k.auth.readAll()).kind === 'ok' ? { ok: true } : { ok: false, code: 'repo' },
+      barrier: async () => {
+        const rec = ra.roundFacts.recoveryIncomplete();
+        if (rec.roundId === round.id) return { ok: false, code: 'recovery_incomplete' };
+        const txn = await reads.home.txnNames();
+        if (txn.kind !== 'ok') return { ok: false, code: 'recovery_incomplete' };
+        if (txn.names.length > 0) return { ok: false, code: 'recovery_incomplete' };
+        const rv = await k.rd.revocations.read();
+        if (rv.kind !== 'ok') return { ok: false, code: 'reconcile_incomplete' };
+        try {
+          await makeEffectsLedgerReader({ fs: safeStoreFs(io, rsiDir), clock: ctx.now }).read();
+        } catch (e) {
+          if (isLockish(e)) throw e;
+          return { ok: false, code: 'store_unreadable' };
+        }
+        return { ok: true };
+      },
+      purgeJournalPresent: async () => {
+        const j = await readPurgeJournal(io);
+        if (j.state === 'present') return true;
+        if (j.state === 'absent') return false;
+        throw new RsiFailClosedError('internal');
+      },
+      judge: {
+        slot: ra.judgeGrowth,
+        readRecord: async (id) => {
+          const r = await k.auth.read(id);
+          if (r.kind === 'ok') return r.record;
+          if (r.kind === 'missing') return null;
+          throw new RsiFailClosedError('internal');
+        },
+      },
+      extra: makeCreationExtra({
+        purgeJournal: async () => (await readPurgeJournal(io)).state,
+        fpKey,
+      }),
+      externalVeto: async () => {
+        const p = await readPauseDetail(ctx);
+        if (!p.valid) return { vetoed: true, why: 'marker' };
+        if (p.marker) return { vetoed: true, why: 'marker' };
+        if (p.autoPause) return { vetoed: true, why: 'auto_pause' };
+        if (p.flags) return { vetoed: true, why: 'flags' };
+        return { vetoed: false };
+      },
+      locks: async () => {
+        await ctx.lock.assertHeld();
+        await held.assertHeld();
+      },
+    });
+
+    // ---- bootstrap:仓库不存在 ∧ 有暂存提案才建(增长由提案驱动;无提案不建仓) ----
+    const first = await k.auth.readAll();
+    const report: {
+      halted: GrowthStepReport['halted'];
+      created: string[];
+      denied: { op: string; code: string }[];
+      effectsFailed: string[];
+    } = {
+      halted: null,
+      created: [],
+      denied: [],
+      effectsFailed: [],
+    };
+    if (first.kind === 'absent') {
+      if ((await reads.staged.list()).length === 0) return report;
+      const auth = makeBootstrapAuth({ round, readers, stage: D3D_GROWTH_STAGE });
+      let opened;
+      try {
+        opened = await openPersonalRepo(k.repoDeps, k.locks, { mode: 'bootstrap', auth });
+      } finally {
+        // 期间有持久写:空写使 `gen` 前进(旧 pass 失效);`bootstrap` 不属脏类
+        await round.writeAdapter('bootstrap', async () => undefined)();
+      }
+      if (opened.kind !== 'ready') {
+        report.denied.push({
+          op: 'bootstrap',
+          code:
+            opened.kind === 'bootstrap_denied' ? `bootstrap_denied:${opened.step}` : opened.kind,
+        });
+        return report;
+      }
+    }
+
+    // ---- 个人步(创建 → 闸 → shadow):叶子写端口逐方法包装 ----
+    const store: AuthoritativeStore = {
+      readAll: () => k.auth.readAll(),
+      read: (id) => k.auth.read(id),
+      commit: round.writeAdapter('candidate_record', (spec) => k.auth.commit(spec)),
+    };
+    const working = {
+      list: () => k.working.list(),
+      put: round.writeAdapter('candidate_record', (wc) => k.working.put(wc)),
+    };
+    const marksLeaf = makeMarksStore({ fs: safeStoreFs(io, rsiDir), held: [ctx.lock, held] });
+    const marks = {
+      read: () => marksLeaf.read(),
+      write: round.writeAdapter('candidate_record', (m) => marksLeaf.write(m)),
+    };
+    const regions = trackRegions(() => k.store.seal.open(k.personalCap));
+    const auditLeaf = makeCreationAuditSink({ appender: k.store.appender, regions });
+    const audit = {
+      append: (lines: Parameters<typeof auditLeaf.append>[0]) => auditLeaf.append(lines),
+      appendKeyed: round.writeAdapter('audit_append', (items: never) =>
+        (auditLeaf.appendKeyed as (i: never) => Promise<void | 'deferred'>)(items),
+      ),
+      appendObservation: round.writeAdapter('audit_append', (row: never) =>
+        (auditLeaf.appendObservation as (r: never) => Promise<void>)(row),
+      ),
+    } as StepDeps['audit'];
+    const stepDeps: StepDeps = {
+      store,
+      working,
+      revocations: homeRevocationReader(h),
+      audit,
+      effects: { apply: async () => undefined },
+      env: makeEnvReader(c, d.phase),
+      now: ctx.now,
+      seal: makeEntrySeal(() => regions.open(), k.layers),
+      growth: makeGrowthClaim({ round, readers, stage: D3D_GROWTH_STAGE }),
+      staged: reads.staged,
+      signals: reads.signals,
+      presets: reads.presets,
+      facts,
+      marks,
+      fingerprint: makeFingerprint(key),
+      locks: { rsi: ctx.lock, personal: held },
+      judge: ra.ports.s2.judge as JudgeStepHook,
+    };
+    const out = await runPersonalStep(stepDeps);
+    report.halted = out.halted;
+    report.created = [...out.created];
+    report.denied.push(...out.growthDenied.map((g) => ({ op: g.op, code: g.code })));
+    report.effectsFailed = [...out.effectsFailed];
+    if (out.breaker !== null) {
+      // 熔断码经 S2 的同一个 trip 端口(`trip` 包装;置脏 → 之后的 `settleSafety` 使本轮 unsettled)
+      await ra.ports.s2.reduce.tripAndMute([out.breaker]);
+      report.denied.push({ op: 'breaker', code: out.breaker });
+    }
+    // 终态效果落地:按记录带键幂等(与 S1 同一函数);失败 = 记 effectsFailed,下一轮 S1 再补
+    if (out.transitions.length > 0) {
+      const land = round.writeAdapter('effects', () =>
+        recoverTerminalEffects({ store: k.auth, effects: k.rd.keyedEffects }),
+      );
+      try {
+        const r = await land();
+        if (r.skipped !== null || r.failed.length > 0 || r.deferred.length > 0) {
+          report.effectsFailed.push('terminal_effects_incomplete');
+        }
+      } catch (e) {
+        if (isLockish(e)) throw e;
+        report.effectsFailed.push('terminal_effects_threw');
+      }
+    }
+    return report;
+  };
+}
