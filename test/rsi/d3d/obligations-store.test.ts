@@ -3,7 +3,7 @@
  *  - `deferred_batch_head_gone_stays_deferred`(① 接受并登记):冻结后 HEAD 里原子文件不在 → 批次仍 deferred,账零写入,只延后不错写;文件回来后同键落地;
  *  - `landed_batch_near_unavailable_reports_deferred_ledger_unchanged`(② 接受并登记):已落地的批次在 near 不可用时报 deferred(近似判定先于存储端同键幂等),账逐字节不变;
  *  - `legacy_empty_near_batch_replay_with_ready_near_outcome_pinned`(③):旧 `near_fp=[]` 已落地的同键批次,在 near 就绪后重放:**不得报 applied**、账里那一项仍是 `[]`(不被悄悄改写);
- *    实际分支(`failed:effects_key_conflict` 或 `already`)在断言里穷举并要求恰一个;生产无存量(此前无创建调用方);
+ *    实际结果钉死 = `failed[{id, why=effects_key_conflict}]`、`already` 空(applied 键带旧批指纹 → 同键异内容);生产无存量(此前无创建调用方);
  *  - `veto_defers_then_lands_after_freeze_seam`:**生产装配的唯一构造点 `makeNearSourceFor`**(真私有 git 仓库 + 真只读 git 适配器)+ 独立于 ED1 的测试缝 `algo`:
  *    冻结前否决批次 deferred(账零写入),冻结后 `recoverTerminalEffects` 落地带真 near_fp 的黑名单项;
  *  - `creation_audit_first_then_settle_replay_single_line`:源提交 → first(区域 stamp)→ 结算 replay,审计恰一行,待办被清。
@@ -124,7 +124,7 @@ describe('W0-35 残余 ①②③(接受并登记的行为被钉住)', () => {
     expect(canonicalJson(await s.ledger())).toBe(before);
   });
 
-  it('legacy_empty_near_batch_replay_with_ready_near_outcome_pinned:旧 near_fp=[] 同键批次在 near 就绪后重放:不 applied、账里仍是 [](不被改写);分支穷举恰一个', async () => {
+  it('legacy_empty_near_batch_replay_with_ready_near_outcome_pinned:旧 near_fp=[] 同键批次在 near 就绪后重放:不 applied、账里仍是 [](不被改写);实际结果钉死 = failed{id:ID_A, effects_key_conflict}', async () => {
     const s = await setup();
     s.store.put(s.terminal(ID_A));
     // 旧行为:`near_fp = []` 落地(READY_EMPTY 替身 = D3c 之前的夹具口径)
@@ -139,9 +139,12 @@ describe('W0-35 残余 ①②③(接受并登记的行为被钉住)', () => {
     const r1 = await recoverTerminalEffects({ store: s.store, effects: s.sinkWith(s.real) });
     expect(r1.applied).toEqual([]);
     expect(r1.deferred).toEqual([]);
-    // 实际行为只能是:同键异内容 → 失败(effects_key_conflict),或按账内已有项视为已满足(already);二者恰一
-    expect(r1.failed.length + r1.already.length).toBe(1);
-    if (r1.failed.length === 1) expect(r1.failed[0]?.why).toMatch(/key_conflict|conflict/);
+    // 钉住的实际行为(契约第 10 条③):账里的 applied 键带旧批指纹(near_fp=[]),新批 near_fp 非空 → 同键异内容 = effects_key_conflict;
+    // 该批整体失败、零写入(下面账字节不变);不是 already(键未满足),也不是 deferred。
+    expect(r1.already).toEqual([]);
+    expect(r1.failed).toHaveLength(1);
+    expect(r1.failed[0]?.id).toBe(ID_A);
+    expect(r1.failed[0]?.why).toMatch(/^rsi store: effects_key_conflict: key:/);
     expect(canonicalJson(await s.ledger())).toBe(before);
     expect((await s.ledger()).blacklist[0]?.near_fp).toEqual([]);
   });

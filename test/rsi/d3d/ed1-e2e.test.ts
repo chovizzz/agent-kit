@@ -27,6 +27,8 @@ import { TEST_KEY } from '../d1a/d1a-fixture.js';
 import { exists, readBytes, readText, readTextSync } from '../../../src/io/read-fs.js';
 import { mkdirp, remove, writeFile } from '../../../src/io/safe-fs.js';
 import { RSI_AUDIT_FILE } from '../../../src/contracts/rsi-store.js';
+import { RsiPurgeJournalSchema } from '../../../src/contracts/rsi.js';
+import { canonicalJson } from '../../../src/io/canonical-json.js';
 import {
   ATOM_ID,
   T1,
@@ -127,6 +129,9 @@ describe('ED1 端到端(真 git)', () => {
       '第 1 轮不应创建候选(repo 刚建,S2P 未扫描 → G6 taint_unavailable)',
     ).toEqual([]);
 
+    // 未在此直接观察的中间事实及其承担证明的组件测试(ED1 只证端到端结果,不重复):
+    //  - bootstrap `init` / `cas` 各取得一枚新 pass:`segb-claim.test.ts`(claim 对 bootstrap 授权与 pass 计数)+ `obligations-ast.test.ts` 的装配门;
+    //  - 第 1 轮不创建确切来自 G6 `taint_unavailable`:`segc-readers.test.ts`(taint 读口)与 `review-fixes.test.ts`;此处只断言结果(无候选、仓库已建)。
     // ---- 第 2 轮:推进 7 小时(L0 再次到期)----
     const r2 = await runRound(e, T2);
     expect(r2.outcome, '第 2 轮 worker 应正常结束').toBe('ok');
@@ -139,6 +144,7 @@ describe('ED1 端到端(真 git)', () => {
       lifecycle: string;
       transitions: { at: string; reason: string; to: string }[];
       target_paths: string[];
+      creation_audit_pending?: unknown;
     };
     expect(
       rec.lifecycle,
@@ -158,6 +164,11 @@ describe('ED1 端到端(真 git)', () => {
     );
     expect(created, '创建审计行应恰一条').toHaveLength(1);
     expect(created[0]?.['at'], '审计行的 at = 记录创建条目的 at').toBe(rec.transitions[0]?.at);
+    // 结算闭合:真实 git 权威记录里的创建审计待办已清除(删键,不写 null / false)
+    expect(
+      Object.prototype.hasOwnProperty.call(rec, 'creation_audit_pending'),
+      '审计已落盘 → 权威记录的 creation_audit_pending 应已删键(结算提交)',
+    ).toBe(false);
 
     // 第 3 轮(同一世界再来一次):不重复创建、不重复审计
     const r3 = await runRound(e, T2 + 7 * 60 * 60 * 1000);
@@ -242,6 +253,39 @@ describe('ED1 端到端(真 git)', () => {
     expect(
       lifecycleFiles(e),
       '撤走 journal 后应创建恰一个候选(证明上一轮拒绝来自 journal)',
+    ).toHaveLength(1);
+  });
+
+  it('E1-e creation_refused_during_active_purge:合法、活动中的 purge journal(schema 通过,phase=planned)→ 第 2 轮不创建且 journal 字节不变;撤走后第 3 轮创建', async () => {
+    const e = await makeEd1World('ed1-e-purge-live-');
+    const r1 = await runRound(e, T1);
+    expect(r1.rounds[0]?.faults).toEqual([]);
+    expect(await exists(path.join(repoDirOf(e), '.git')), '前置:第 1 轮已建仓').toBe(true);
+    const journal = path.join(e.w.s.rsi, 'purge-journal.json');
+    const live = {
+      schema_version: 1,
+      created_at: '2026-10-26T00:00:00.000Z',
+      mode: 'purge',
+      phase: 'planned',
+      keys: ['p_0123456789abcdef'],
+      taint_targets: { runs: [], promotes: [] },
+    } as const;
+    // 前置:这个 journal 是合法的(不是靠「不可解析」被拒;与损坏 journal 用例成对:两侧拒绝码不同——present = purge,invalid = creation_unready)
+    expect(RsiPurgeJournalSchema.safeParse(live).success, '夹具 journal 必须过 schema').toBe(true);
+    const bytes = canonicalJson(live);
+    await writeFile(e.w.s.f.fx, journal, bytes, { mode: 0o600 });
+    const r2 = await runRound(e, T2);
+    expect(r2.rounds).toHaveLength(1);
+    expect(noCandidates(e), '活动 purge journal 在场下创建被拒').toEqual([]);
+    expect(
+      await readText(journal),
+      'journal 在拒绝期间保持在场且未被改动(状态维持到创建边界)',
+    ).toBe(bytes);
+    await remove(e.w.s.f.fx, journal);
+    await runRound(e, T2 + 7 * 60 * 60 * 1000);
+    expect(
+      lifecycleFiles(e),
+      '撤走 journal 后应创建恰一个候选(证明上一轮拒绝来自活动 journal)',
     ).toHaveLength(1);
   });
 
