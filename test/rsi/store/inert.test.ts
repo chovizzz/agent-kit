@@ -86,6 +86,32 @@ describe('生产惰性(B1a)', () => {
     }
   });
 
+  it('第三个组合根独立有效:只留 assemble-growth.ts(另两根置空)时,闭包仍含它直接引入的存储核模块', () => {
+    const only = closureOf(WRITE_SIDE_ENTRIES, {
+      includeTypes: false,
+      virtual: { [WRITE_ROOT]: 'export {};', [PERSONAL_ROOT]: 'export {};' },
+    });
+    expect(only.files.has(GROWTH_ROOT)).toBe(true);
+    const stores = storeFiles(only.files);
+    for (const m of [
+      'src/rsi/store/marks-store.ts',
+      'src/rsi/store/creation-audit-sink.ts',
+      'src/rsi/store/effects-ledger-reader.ts',
+      'src/rsi/store/fs-port.ts',
+    ])
+      expect(stores, m).toContain(m);
+    // 对照:再把第三根也置空 → 这些模块全部消失(它们确实是经 GROWTH_ROOT 到达的,不是别的路径)
+    const none = closureOf(WRITE_SIDE_ENTRIES, {
+      includeTypes: false,
+      virtual: {
+        [WRITE_ROOT]: 'export {};',
+        [PERSONAL_ROOT]: 'export {};',
+        [GROWTH_ROOT]: 'export {};',
+      },
+    });
+    expect(storeFiles(none.files)).toEqual([]);
+  });
+
   it('正向对照:虚拟入口 import 装配函数时,闭包含存储核(检查有效)', () => {
     const c = closureOf(['src/rsi/inert-probe.ts'], {
       virtual: {
