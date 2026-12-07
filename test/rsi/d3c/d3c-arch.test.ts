@@ -2,7 +2,7 @@
  * D3c 架构门:
  *  ① `user_veto_port_sole_caller_is_effects_adapter`(B2-4 前提落地,W0-35第 3 条):`src/rsi/**` 里 `.veto(...)` 的调用者 ⊆ `effects-adapter.ts`(AST;正向对照:虚拟文件违规时扫描器必须报出);
  *  ② 惰性:本块新增的工厂文件**不在任何生产入口闭包里**(含装配根 `assemble-write` / `assemble-personal` / `assemble-worker` / `worker-entry`;两种口径)——接线归 D3d,届时在此登记;
- *     **D3d 迁移(W0-40;等价迁移,不放宽)**:接线后改为 ②a 装配根(`ASSEMBLY_ROOTS`)在 `closureOf` 的 `virtual` 里换成空模块,七个工厂**仍零**(原严格语义);
+ *     **D3d 迁移(W0-40;等价迁移,不放宽)**:接线后改为 ②a 两个真正 import 工厂的装配根(`IMPORTING_ROOTS` = assemble-near / assemble-growth)在 `closureOf` 的 `virtual` 里换成空模块,七个工厂**仍零**(原严格语义);
  *     ②b 不切时按入口精确登记:`near-source` / `head-atom-reader` 只经 `assemble-near` 到达(命令路径入口与 `assemble-write` / `assemble-personal`),其余五个工厂只经 `assemble-growth` 到达,
  *     只出现在 worker 入口链(`cli.ts` / `src/cli.ts` / `assemble-worker` / `worker-entry`);其余入口一个都不许含;每个登记项都确实被到达(检查非空转);
  *  ③ `effects-adapter.ts` 的闭包(含类型)不含 `fp/` 与 `facts/`(适配器只依赖 `near-port.ts`);
@@ -53,8 +53,10 @@ const ASSEMBLY_ROOTS = [
   'src/rsi/assemble-near.ts',
   'src/rsi/worker-entry.ts',
 ];
+/** 只切**真正 import fp/ facts/ 的两个装配根**(其余装配根里的任何新增 import 仍被闭包看见,不被切口藏住) */
+const IMPORTING_ROOTS = ['src/rsi/assemble-near.ts', 'src/rsi/assemble-growth.ts'];
 const stubRoots = (): Record<string, string> =>
-  Object.fromEntries(ASSEMBLY_ROOTS.map((f) => [f, 'export {};']));
+  Object.fromEntries(IMPORTING_ROOTS.map((f) => [f, 'export {};']));
 const NEAR_PAIR = [
   'src/rsi/personal/fp/near-source.ts',
   'src/rsi/personal/facts/head-atom-reader.ts',
@@ -252,7 +254,7 @@ describe('D3c 架构门', () => {
       expect(evil(code), code).toEqual([]);
   });
 
-  it('②a 惰性:新工厂文件存在(自检);装配根换成空模块后,任何生产入口闭包(运行时与含类型两种口径)都不含它们;无非字面量 import', () => {
+  it('②a 惰性:新工厂文件存在(自检);两个 import 工厂的装配根换成空模块后,任何生产入口闭包(运行时与含类型两种口径)都不含它们;无非字面量 import', () => {
     for (const f of NEW_FILES) expect(existsSync(path.join(ROOT, f)), f).toBe(true);
     expect(ENTRIES.length).toBeGreaterThanOrEqual(12);
     for (const r of ASSEMBLY_ROOTS) expect(existsSync(path.join(ROOT, r)), r).toBe(true);

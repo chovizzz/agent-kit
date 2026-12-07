@@ -1036,14 +1036,14 @@ describe('④ 权威写出口反查:调用者 ⊆ 登记汇点 ∪ 精确白名�
     const real = readTextSync(path.join(ROOT, 'src/rsi/assemble-growth.ts'));
     expect(problems('src/rsi/assemble-growth.ts', real)).toEqual([]);
     const good =
-      "const f = (r: R, k: K) => ({ commit: r.writeAdapter('candidate_record', (spec) => k.auth.commit(spec)) });";
+      "const f = (round: R, k: K) => ({ commit: round.writeAdapter('candidate_record', (spec) => k.auth.commit(spec)) });";
     expect(problems('v.ts', good)).toEqual([]);
     for (const bad of [
-      "const f = (r: R, k: K) => ({ commit: r.writeAdapter('candidate_record', (spec) => k.auth.commit({ ...spec, beforeRefUpdate: undefined })) });",
-      "const f = (r: R, k: K) => ({ commit: r.writeAdapter('candidate_record', (spec) => k.auth.commit({ ...spec })) });",
-      "const f = (r: R, k: K) => ({ commit: r.writeAdapter('candidate_record', (spec) => k.auth.commit(other)) });",
-      'const f = (r: R, k: K) => ({ commit: (spec: S) => k.auth.commit(spec) });',
-      "const f = (r: R, k: K) => ({ commit: r.writeAdapter('effects', (spec) => k.auth.commit(spec)) });",
+      "const f = (round: R, k: K) => ({ commit: round.writeAdapter('candidate_record', (spec) => k.auth.commit({ ...spec, beforeRefUpdate: undefined })) });",
+      "const f = (round: R, k: K) => ({ commit: round.writeAdapter('candidate_record', (spec) => k.auth.commit({ ...spec })) });",
+      "const f = (round: R, k: K) => ({ commit: round.writeAdapter('candidate_record', (spec) => k.auth.commit(other)) });",
+      'const f = (round: R, k: K) => ({ commit: (spec: S) => k.auth.commit(spec) });',
+      "const f = (round: R, k: K) => ({ commit: round.writeAdapter('effects', (spec) => k.auth.commit(spec)) });",
       'const f = (k: K, a: S, b: S) => [k.auth.commit(a), k.auth.commit(b)];',
     ])
       expect(problems('v.ts', bad), bad).not.toEqual([]);

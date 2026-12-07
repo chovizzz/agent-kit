@@ -9,6 +9,7 @@ import { makeFactsProvider } from '../../../src/rsi/personal/facts/facts-provide
 import { makeGateContextReader } from '../../../src/rsi/personal/facts/gate-context-reader.js';
 import { PitfallUnwiredError } from '../../../src/rsi/personal/gate-types.js';
 import { g3, runGates } from '../../../src/rsi/personal/gates.js';
+import { recoverTerminalEffects } from '../../../src/rsi/personal/effects-recover.js';
 import { terminalEffectsOf } from '../../../src/rsi/personal/terminal-effects.js';
 import { runPersonalStep } from '../../../src/rsi/personal/candidate-step.js';
 import { fingerprintOf, makeWorld, readersOf } from '../d1a/facts-world.js';
@@ -205,6 +206,42 @@ describe('pitfall_unwired:无墓碑、无冷却(主代理 2026-12-07 第二轮�
     const rec = w.store.records.get(pitId);
     expect(rec).toBeDefined();
     expect(terminalEffectsOf(rec as NonNullable<typeof rec>)).toEqual([]);
+  });
+  it('生产落地路径(recoverTerminalEffects,assemble-growth 与 S1 同调):pitfall_unwired 终态 → 报告全空、不调落地端口、重跑幂等;对照:别的闸红终态仍落一批墓碑', async () => {
+    const { w, pitId } = setup();
+    await runPersonalStep(w.d);
+    const calls: string[] = [];
+    const sink = {
+      applyOnce: async (key: string, effects: readonly { type: string }[]) => {
+        calls.push(`${key}:${effects.map((e) => e.type).join('+')}`);
+        return 'applied' as const;
+      },
+    };
+    const store = { readAll: async () => w.store.readAll() };
+    for (let i = 0; i < 2; i++) {
+      const r = await recoverTerminalEffects({ store, effects: sink });
+      expect(r.applied, `run ${i}`).toEqual([]);
+      expect(r.already).toEqual([]);
+      expect(r.deferred).toEqual([]);
+      expect(r.failed).toEqual([]);
+      expect(r.skipped).toBeNull();
+    }
+    expect(calls).toEqual([]);
+    // 对照:同一条记录若是别的闸红终态,批次含 write_tombstone(检查有效)
+    const rec = w.store.records.get(pitId);
+    expect(rec).toBeDefined();
+    const other = {
+      ...(rec as NonNullable<typeof rec>),
+      transitions: (rec as NonNullable<typeof rec>).transitions.map((t) =>
+        t.dim === 'lifecycle' && t.to === 'rejected' ? { ...t, reason: 'g3_sessions' } : t,
+      ),
+    };
+    await recoverTerminalEffects({
+      store: { readAll: async () => ({ kind: 'ok', value: [other] }) as never },
+      effects: sink,
+    });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toContain('write_tombstone');
   });
   it('负向对照:别的闸红(g3_sessions)仍写墓碑(只豁免能力未接通)', async () => {
     const { w, pitId } = setup();

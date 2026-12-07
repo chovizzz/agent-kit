@@ -4,7 +4,7 @@
  *  ② 仓库里没有任何**别的**源文件 import 它们(没有 re-export 偷渡;正则扫描只是补充,完整性论证靠 ① 与「闭包内无非字面量 import / require」);
  * **D3d 迁移(W0-40;仅等价迁移或收紧,不放宽)**:D3d 起两处**装配根**(`assemble-near.ts` 经 `assemble-write.ts` / `assemble-personal.ts`;`assemble-growth.ts` 经 `assemble-worker.ts` / `worker-entry.ts`)
  * 合法地 import fp/ 与 facts/,所以 ①② 的原句改为两层:
- *  ①a 把装配根(ASSEMBLY_ROOTS)在 `closureOf` 的 `virtual` 里换成空模块后,闭包**仍零** fp/ 与 facts/ 文件(= 原严格语义:装配根之外没有任何路径能到新模块;切断装配根只会删掉经它们到达的边,不会让别的路径变宽);
+ *  ①a 把两个真正 import fp/ facts/ 的装配根(`assemble-near.ts`、`assemble-growth.ts`;`IMPORTING_ROOTS`)在 `closureOf` 的 `virtual` 里换成空模块后,闭包**仍零** fp/ 与 facts/ 文件(= 原严格语义:装配根之外没有任何路径能到新模块;只切这两个文件:其余装配根(`assemble-write` / `assemble-personal` / `assemble-worker` / `worker-entry`)里任何新增的 fp/ facts/ import 仍被闭包看见 = 红);
  *  ①b 不切时,每个入口闭包里的 fp/ facts/ 文件集合 ⊆ 该入口类的**显式清单**(只有近似来源链 / 只有 worker 入口才有增长链;其余入口仍零),且清单里的文件确实被到达(正向,检查非空转);
  *  ②' 仓库里 import fp/ 或 facts/ 的**非新目录**源文件恰为 {assemble-near.ts, assemble-growth.ts}(其余仍零)。
  *  ③ 新模块自身的运行时闭包不含增影响汇点(`grantCanary` / `stepAdmission` / `applyEvent` / 提交 / 建仓)与 near 草案之外的语料工具;
@@ -43,8 +43,10 @@ const ASSEMBLY_ROOTS = [
   'src/rsi/worker-entry.ts',
 ];
 const ALLOWED_IMPORTERS = ['src/rsi/assemble-growth.ts', 'src/rsi/assemble-near.ts'];
+/** 只切**真正 import fp/ facts/ 的两个装配根**(其余装配根里的任何新增 import 仍被闭包看见,不被切口藏住) */
+const IMPORTING_ROOTS = ['src/rsi/assemble-near.ts', 'src/rsi/assemble-growth.ts'];
 const stubRoots = (): Record<string, string> =>
-  Object.fromEntries(ASSEMBLY_ROOTS.map((f) => [f, 'export {};']));
+  Object.fromEntries(IMPORTING_ROOTS.map((f) => [f, 'export {};']));
 const P = 'src/rsi/personal/';
 /** 近似来源链(assemble-near):命令路径与 worker 路径都含 */
 const NEAR_CHAIN = [
@@ -109,7 +111,7 @@ describe('生产惰性(D1a)', () => {
     for (const f of NEW_ENTRY_FILES) expect(existsSync(path.join(ROOT, f)), f).toBe(true);
   });
 
-  it('①a 装配根换成空模块后,生产入口闭包(运行时与含类型两种口径)仍不含 fp/ 与 facts/ 下的任何文件', () => {
+  it('①a 两个 import fp/ facts/ 的装配根换成空模块后,生产入口闭包(运行时与含类型两种口径)仍不含 fp/ 与 facts/ 下的任何文件', () => {
     for (const includeTypes of [false, true]) {
       const c = closureOf(ENTRIES, { includeTypes, virtual: stubRoots() });
       expect([...c.files].filter(isNew), `includeTypes=${includeTypes}`).toEqual([]);
