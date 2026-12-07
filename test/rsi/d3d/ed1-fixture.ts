@@ -40,7 +40,7 @@ export interface Ed1World {
 }
 
 // 真实合法的 kit.toml(过 `KitConfigSchema`):`prepareBudgetInputsWith` 要 kit.name / version、agents.enabled、channels 与三个 [budget.<agent>]
-const KIT_TOML = `[kit]
+export const KIT_TOML = `[kit]
 name = "ed1-kit"
 version = "0.0.1"
 
@@ -216,12 +216,10 @@ export async function runRound(
   return { rounds, outcome: r.kind === 'ran' ? r.outcome : r.kind };
 }
 
-// ---------- 真私有仓库的只读观察(测试自己的 git,不是被测的封闭执行) ----------
+// ---------- 真私有仓库的只读观察(测试自己的 git;经 runSync,其 env 白名单只许 GIT_* / HOME / LANG…,不许传 PATH) ----------
 const GIT_ENV = {
-  PATH: '/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin',
   GIT_CONFIG_GLOBAL: '/dev/null',
   GIT_CONFIG_SYSTEM: '/dev/null',
-  HOME: '/nonexistent',
 };
 export const repoDirOf = (e: Ed1World): string =>
   path.join(e.home, ...PERSONAL_REPO_REL.split('/'));
@@ -232,26 +230,19 @@ export function gitIn(e: Ed1World, args: readonly string[]): string {
   if (r.status !== 0) throw new Error(`git ${args.join(' ')} 失败:${r.status} ${r.stderr}`);
   return r.stdout.replace(/\n$/, '');
 }
-/** HEAD 树里的 lifecycle 记录文件名(`lifecycle/<id>.json`);仓库不存在 → null */
+/**
+ * HEAD 树里的 lifecycle 记录文件名(`lifecycle/<id>.json`)。仓库尚无提交(HEAD 未生) → null;
+ * HEAD 已存在时 `ls-tree` 失败**抛错**(不把读失败当成「没有记录」)。
+ */
 export function lifecycleFiles(e: Ed1World): string[] | null {
   try {
-    return gitIn(e, ['ls-tree', '-r', '--name-only', 'HEAD'])
-      .split('\n')
-      .filter((n) => n.startsWith('lifecycle/'));
-  } catch (err) {
-    // DIAG-TEMP
-    const t = (a: string[]): string => {
-      try {
-        return gitIn(e, a);
-      } catch (x) {
-        return `ERR ${String(x)}`;
-      }
-    };
-    process.stderr.write(
-      `LCDIAG ${String(err)}\nHEADREF ${t(['symbolic-ref', 'HEAD'])}\nREFS ${t(['for-each-ref'])}\nLOG ${t(['log', '--all', '--oneline'])}\n`,
-    );
+    gitIn(e, ['rev-parse', '--verify', '-q', 'HEAD']);
+  } catch {
     return null;
   }
+  return gitIn(e, ['ls-tree', '-r', '--name-only', 'HEAD'])
+    .split('\n')
+    .filter((n) => n.startsWith('lifecycle/'));
 }
 export function recordOf(e: Ed1World, file: string): Record<string, unknown> {
   return JSON.parse(gitIn(e, ['show', `HEAD:${file}`])) as Record<string, unknown>;

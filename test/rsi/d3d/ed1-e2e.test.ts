@@ -24,8 +24,8 @@ import { NEAR_ALGO, makeNearFpProducer } from '../../../src/rsi/personal/fp/near
 import { makeNearFpCapabilitySource } from '../../../src/rsi/personal/fp/near-capability.js';
 import { ROOT } from '../closure-util.js';
 import { TEST_KEY } from '../d1a/d1a-fixture.js';
-import { exists, readText, readTextSync } from '../../../src/io/read-fs.js';
-import { writeFile } from '../../../src/io/safe-fs.js';
+import { exists, readBytes, readText, readTextSync } from '../../../src/io/read-fs.js';
+import { remove, writeFile } from '../../../src/io/safe-fs.js';
 import { RSI_AUDIT_FILE } from '../../../src/contracts/rsi-store.js';
 import {
   ATOM_ID,
@@ -201,42 +201,84 @@ describe('ED1 端到端(真 git)', () => {
     expect((recordOf(e, file) as { lifecycle: string }).lifecycle).toBe('proposed');
   });
 
-  it('E1-e creation_refused_while_paused:暂停标记在场 → 第 2 轮不创建(建仓照常的轮次之后加标记)', async () => {
+  // E1-e 的拒绝证据 = 「被控变量」:拒绝期间(第 2 轮)HEAD 树里没有候选(读成功且为空,不是 git 失败),
+  // 撤销同一个变量后(第 3 轮)同一世界创建出恰一个候选 —— 说明第 2 轮的无创建正是该变量造成的,而不是别的失败。
+  // (拒绝码本身在 S3 报告里、不进 `PersonalRound`(C1a 冻结面),装配可观测面只有结果。)
+  const noCandidates = (e: Ed1World): string[] => lifecycleFiles(e) ?? [];
+
+  it('E1-e creation_refused_while_paused:暂停标记在场 → 第 2 轮不创建;撤标记后第 3 轮创建', async () => {
     const e = await makeEd1World('ed1-e-pause-');
     const r1 = await runRound(e, T1);
     expect(r1.rounds[0]?.faults).toEqual([]);
     expect(await exists(path.join(repoDirOf(e), '.git')), '前置:第 1 轮已建仓').toBe(true);
     // 暂停标记(canary.pause 文件;与 `CANARY_FILES.pause` 同名)
     const { CANARY_FILES } = await import('../../../src/rsi/canary/files.js');
-    await writeFile(e.w.s.f.fx, path.join(e.w.s.rsi, CANARY_FILES.pause), '1\n', { mode: 0o600 });
+    const marker = path.join(e.w.s.rsi, CANARY_FILES.pause);
+    await writeFile(e.w.s.f.fx, marker, '1\n', { mode: 0o600 });
     const r2 = await runRound(e, T2);
     expect(r2.rounds).toHaveLength(1);
-    expect(lifecycleFiles(e) ?? [], '暂停下创建被拒').toEqual([]);
+    expect(noCandidates(e), '暂停下创建被拒').toEqual([]);
+    await remove(e.w.s.f.fx, marker);
+    await runRound(e, T2 + 7 * 60 * 60 * 1000);
+    expect(
+      lifecycleFiles(e),
+      '撤销暂停后同一世界应创建恰一个候选(证明上一轮拒绝来自暂停)',
+    ).toHaveLength(1);
   });
 
-  it('E1-e creation_refused_during_purge:purge journal 在场(此处为不可解析 journal,按 creation_unready 同样拒绝)→ 第 2 轮不创建', async () => {
+  it('E1-e creation_refused_during_purge:purge journal 在场(此处为不可解析 journal,按 creation_unready 同样拒绝)→ 第 2 轮不创建;撤走后第 3 轮创建', async () => {
     const e = await makeEd1World('ed1-e-purge-');
     const r1 = await runRound(e, T1);
     expect(r1.rounds[0]?.faults).toEqual([]);
     expect(await exists(path.join(repoDirOf(e), '.git')), '前置:第 1 轮已建仓').toBe(true);
-    await writeFile(e.w.s.f.fx, path.join(e.w.s.rsi, 'purge-journal.json'), '{}\n', {
-      mode: 0o600,
-    });
+    const journal = path.join(e.w.s.rsi, 'purge-journal.json');
+    await writeFile(e.w.s.f.fx, journal, '{}\n', { mode: 0o600 });
     const r2 = await runRound(e, T2);
     expect(r2.rounds).toHaveLength(1);
-    expect(lifecycleFiles(e) ?? [], 'purge journal 在场下创建被拒').toEqual([]);
+    expect(noCandidates(e), 'purge journal 在场下创建被拒').toEqual([]);
+    await remove(e.w.s.f.fx, journal);
+    await runRound(e, T2 + 7 * 60 * 60 * 1000);
+    expect(
+      lifecycleFiles(e),
+      '撤走 journal 后应创建恰一个候选(证明上一轮拒绝来自 journal)',
+    ).toHaveLength(1);
   });
 
-  it('E1-e creation_denied_fp_key_corrupt:fp.key 损坏 → 第 2 轮不创建', async () => {
+  it('E1-e creation_denied_fp_key_corrupt:fp.key 损坏 → 第 2 轮不创建;还原后第 3 轮创建', async () => {
     const e = await makeEd1World('ed1-e-key-');
     const r1 = await runRound(e, T1);
     expect(r1.rounds[0]?.faults).toEqual([]);
     expect(await exists(path.join(repoDirOf(e), '.git')), '前置:第 1 轮已建仓').toBe(true);
-    await writeFile(e.w.s.f.fx, path.join(e.w.s.rsi, 'fp.key'), 'not-a-key', {
-      mode: 0o600,
-    });
+    const keyFile = path.join(e.w.s.rsi, 'fp.key');
+    const original = await readBytes(keyFile);
+    await writeFile(e.w.s.f.fx, keyFile, 'not-a-key', { mode: 0o600 });
     const r2 = await runRound(e, T2);
     expect(r2.rounds).toHaveLength(1);
-    expect(lifecycleFiles(e) ?? [], 'fp.key 损坏下创建被拒').toEqual([]);
+    expect(noCandidates(e), 'fp.key 损坏下创建被拒').toEqual([]);
+    await remove(e.w.s.f.fx, keyFile);
+    await writeFile(e.w.s.f.fx, keyFile, original, { mode: 0o600 });
+    await runRound(e, T2 + 7 * 60 * 60 * 1000);
+    expect(
+      lifecycleFiles(e),
+      '还原 fp.key 后应创建恰一个候选(证明上一轮拒绝来自 key 损坏)',
+    ).toHaveLength(1);
+  });
+
+  it('lint_error_fail_closed:kit 仓库有 lint error(rules/ 下散落文件)→ 闸不放行(无 shadow);修复后同一世界放行', async () => {
+    const e = await makeEd1World('ed1-lint-');
+    const r1 = await runRound(e, T1);
+    expect(r1.rounds[0]?.faults).toEqual([]);
+    const stray = path.join(e.w.s.f.repo, 'rules', 'stray.md');
+    await writeFile(e.w.s.f.fx, stray, 'x\n', { mode: 0o644 });
+    await runRound(e, T2);
+    const lifeOf = (): string[] =>
+      (lifecycleFiles(e) ?? []).map((f) => (recordOf(e, f) as { lifecycle: string }).lifecycle);
+    expect(
+      lifeOf().filter((l) => l !== 'proposed'),
+      'lint error 下任何候选都不得越过 proposed(闸读口 fail-closed → gate_internal)',
+    ).toEqual([]);
+    await remove(e.w.s.f.fx, stray);
+    await runRound(e, T2 + 7 * 60 * 60 * 1000);
+    expect(lifeOf(), '修复后同一世界应放行进入 shadow').toEqual(['shadow']);
   });
 });

@@ -10,7 +10,7 @@
 import type { IoContext } from '../io/paths.js';
 import { makeHeadAtomReader } from './personal/facts/head-atom-reader.js';
 import { makeFpKeyPort } from './personal/fp/fp-key.js';
-import type { FpKeyPort, NearAlgo, NearFpProducer } from './personal/fp/fp-ports.js';
+import type { FpKeyPort, FpKeyRead, NearAlgo, NearFpProducer } from './personal/fp/fp-ports.js';
 import { makeNearFpProducer } from './personal/fp/near-algo.js';
 import { makeNearFpCapabilitySource } from './personal/fp/near-capability.js';
 import { makeNearFpSource } from './personal/fp/near-source.js';
@@ -59,32 +59,40 @@ export function makeNearSourceFor(d: NearSourceDeps): NearFpSource {
     home: makeHomeReadPort(d.home),
     recorded: lazyRecordedOf(d),
   });
-  // 产生方的 key 只在一次 `forVeto` 期间由闭包持有;能力判定只看「产生方在场 + key 状态 + 算法冻结」
-  const box: { key: Uint8Array | null } = { key: null };
-  const producer: NearFpProducer = {
-    compute(text: string): readonly string[] {
-      if (box.key === null) throw new Error('near producer: key not loaded');
-      return makeNearFpProducer(box.key).compute(text);
-    },
-  };
-  const capability = makeNearFpCapabilitySource({
-    producer,
-    fpKey,
-    ...(d.algo !== undefined ? { algo: d.algo } : {}),
-  });
-  const inner = makeNearFpSource({ capability, producer, headAtoms });
+  // 每次 `forVeto` 恰读一次 `fp.key`:能力快照与产生方用的 key 绑定在同一次读(不会出现「快照 ready、哈希用另一份 key」的 TOCTOU);
+  // 每次调用各建一套闭包(调用结束即丢,key 不跨调用、并发调用互不串)。
   return {
     async forVeto(rec) {
+      let read: { ok: true; value: FpKeyRead } | { ok: false };
       try {
-        const k = await fpKey.read();
-        box.key = k.kind === 'ok' ? k.key : null;
+        read = { ok: true, value: await fpKey.read() };
       } catch {
-        box.key = null; // 能力快照会再读一次并判 `key_read_failed` / `key_unavailable`
+        read = { ok: false };
       }
+      let key: Uint8Array | null = read.ok && read.value.kind === 'ok' ? read.value.key : null;
+      const bound: FpKeyPort = {
+        // 回放同一次读的结果(读抛错 → 再抛 → 能力 key_read_failed)
+        read: async () => {
+          if (!read.ok) throw new Error('near key read failed');
+          return read.value;
+        },
+        ensure: (h) => fpKey.ensure(h),
+      };
+      const producer: NearFpProducer = {
+        compute(text: string): readonly string[] {
+          if (key === null) throw new Error('near producer: key not loaded');
+          return makeNearFpProducer(key).compute(text);
+        },
+      };
+      const capability = makeNearFpCapabilitySource({
+        producer,
+        fpKey: bound,
+        ...(d.algo !== undefined ? { algo: d.algo } : {}),
+      });
       try {
-        return await inner.forVeto(rec);
+        return await makeNearFpSource({ capability, producer, headAtoms }).forVeto(rec);
       } finally {
-        box.key = null;
+        key = null;
       }
     },
   };

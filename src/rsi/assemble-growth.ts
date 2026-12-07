@@ -119,12 +119,7 @@ async function readPauseDetail(
 }
 
 export function makeGrowthStep(d: GrowthAssemblyDeps): GrowthStepFn {
-  const innerStep: GrowthStepFn = async ({
-    ctx,
-    round,
-    l0DueNow,
-    s0Clean,
-  }): Promise<GrowthStepReport> => {
+  return async ({ ctx, round, l0DueNow, s0Clean }): Promise<GrowthStepReport> => {
     const ra = d.assemblies.get(round);
     if (ra === undefined) return deniedReport('round_assembly_missing');
     const cfg = ctx.sctx.config;
@@ -175,6 +170,10 @@ export function makeGrowthStep(d: GrowthAssemblyDeps): GrowthStepFn {
     const headAtoms = makeHeadAtomReader({ home: reads.home, recorded: reads.recorded });
     const kitRows = async (): Promise<readonly KitAtomRow[]> => {
       const lint = await lintRepo(io.repoRoot);
+      // lintRepo 自身的 error(CODEOWNERS 缺失 / schema / 脱敏扫描出错)也 fail-closed
+      if (hasErrors(lint.diagnostics) || lint.scanErrors > 0) {
+        throw new RsiFailClosedError('internal', 'kit rows lint error');
+      }
       const merged = mergeAtoms(lint.atoms);
       if (hasErrors(merged.diagnostics)) throw new RsiFailClosedError('internal');
       return merged.atoms.map(({ atom }) => ({
@@ -227,7 +226,9 @@ export function makeGrowthStep(d: GrowthAssemblyDeps): GrowthStepFn {
       },
       renderLevels: makeRenderLevels({
         inputs: async () => {
-          const p = await prepareBudgetInputsWith(io.repoRoot, () => undefined);
+          const p = await prepareBudgetInputsWith(io.repoRoot, () => undefined, undefined, {
+            strictLint: true,
+          });
           if (p.inputs === undefined) {
             // 仍 fail-closed;失败类别与诊断码带进 cause,不再被吞
             const codes = p.diagnostics.map((x) => x.code).join(',');
@@ -467,16 +468,5 @@ export function makeGrowthStep(d: GrowthAssemblyDeps): GrowthStepFn {
       }
     }
     return report;
-  };
-  // DIAG-TEMP
-  return async (i) => {
-    try {
-      const r = await innerStep(i);
-      process.stderr.write(`GROWTHDIAG ${JSON.stringify(r)}\n`);
-      return r;
-    } catch (e) {
-      process.stderr.write(`GROWTHDIAG threw ${String(e)}\n`);
-      throw e;
-    }
   };
 }

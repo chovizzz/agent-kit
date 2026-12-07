@@ -77,10 +77,15 @@ export async function prepareBudgetInputsWith(
   repoRoot: string,
   stdout: (t: string) => void,
   renderOverride?: BudgetRender,
+  /**
+   * 严格 lint:lintRepo 自身有 error / 脱敏扫描出错即失败(failure='lint')。
+   * 只给 RSI 读边界用(fail-closed);CLI check / probe 不传,行为不变。
+   */
+  opts: { strictLint?: boolean } = {},
 ): Promise<{
   inputs?: BudgetInputs;
   diagnostics: Diagnostic[];
-  failure?: 'config' | 'repo' | 'render' | 'duplicate';
+  failure?: 'config' | 'repo' | 'render' | 'duplicate' | 'lint';
 }> {
   const loaded = loadConfig(repoRoot);
   if (loaded.config === undefined) return { diagnostics: loaded.diagnostics, failure: 'config' };
@@ -100,6 +105,9 @@ export async function prepareBudgetInputsWith(
         },
       ],
     };
+  }
+  if (opts.strictLint === true && (hasErrors(lint.diagnostics) || lint.scanErrors > 0)) {
+    return { failure: 'lint', diagnostics: lint.diagnostics };
   }
   const merged = mergeAtoms(lint.atoms);
   if (hasErrors(merged.diagnostics)) {

@@ -462,7 +462,8 @@ export const V1_D3D_MUTATIONS: readonly V1D3DMutation[] = [
       ),
     ],
     tests: ['rsi/d1a/inert.test.ts'],
-    expectRed: ['①b 不切装配根'],
+    // 同一处越界 import 同时使 ①a(只切两个导入根,assemble-write 仍到达 fp/)、①b、②'(扫描器见到非根源文件)变红
+    expectRed: ['①a', '①b 不切装配根', "②'"],
     mustKill: ['①b 不切装配根'],
   },
   {
@@ -607,6 +608,54 @@ export const V1_D3D_MUTATIONS: readonly V1D3DMutation[] = [
     // 去掉收紧点①:umask 022 下建仓得到 0755 的 `.git`,结构校验(git_dir_mode)或末尾 0700 断言红
     expectRed: ['umask_x_purge_rewrite_git_dir_stays_0700'],
     mustKill: ['umask_x_purge_rewrite_git_dir_stays_0700'],
+  },
+  {
+    id: 'prepare_strict_lint_dropped',
+    clause:
+      '验收评审高 1:RSI 读边界对 lintRepo 自身的 error fail-closed(strictLint → failure=lint)',
+    edits: [
+      swap(
+        'src/budget/prepare.ts',
+        'if (opts.strictLint === true && (',
+        'if (false as boolean && (',
+      ),
+    ],
+    tests: ['rsi/d3d/prepare-strict-lint.test.ts'],
+    expectRed: ['prepare_strict_lint'],
+    mustKill: ['prepare_strict_lint'],
+  },
+  {
+    id: 'rsi_lint_error_ignored',
+    clause: '验收评审高 1:RSI 路径(kitRows 与预算输入)对 lint error fail-closed;闸不放行',
+    edits: [
+      swap(
+        'src/budget/prepare.ts',
+        'if (opts.strictLint === true && (',
+        'if (false as boolean && (',
+      ),
+      swap(
+        'src/rsi/assemble-growth.ts',
+        'if (hasErrors(lint.diagnostics) || lint.scanErrors > 0) {',
+        'if (false as boolean) {',
+      ),
+    ],
+    tests: ['rsi/d3d/ed1-e2e.test.ts'],
+    expectRed: ['lint_error_fail_closed'],
+    mustKill: ['lint_error_fail_closed'],
+  },
+  {
+    id: 'near_forveto_key_read_twice',
+    clause: '验收评审中 3:near forVeto 对 fp.key 只读一次,能力快照与哈希 key 绑定同一次读',
+    edits: [
+      swap(
+        'src/rsi/assemble-near.ts',
+        "        read: async () => {\n          if (!read.ok) throw new Error('near key read failed');\n          return read.value;\n        },",
+        '        read: () => fpKey.read(),',
+      ),
+    ],
+    tests: ['rsi/d3d/near-key-bind.test.ts'],
+    expectRed: ['near_forveto_key_single_read'],
+    mustKill: ['near_forveto_key_single_read'],
   },
 ];
 
