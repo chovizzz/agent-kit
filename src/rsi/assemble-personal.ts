@@ -48,6 +48,8 @@ import { personalRepoStore } from './personal/candidate-repo.js';
 import { openPersonalRepo, type PersonalLocks, type PersonalRepoDeps } from './personal/commit.js';
 import { newLayerRecorder } from './personal/effects-layers.js';
 import { legacyKeyedEffects } from './personal/effects-adapter.js';
+import { makeNearSourceFor } from './assemble-near.js';
+import type { GitSpawn } from './personal/read/git-readonly.js';
 import { keyedAuditSink, recoverTerminalEffects } from './personal/effects-recover.js';
 import { isSealedInterval, type EntrySeal } from './personal/entry-stamp.js';
 import { onAnalysisOutcome } from './personal/harm-chain.js';
@@ -146,6 +148,11 @@ export interface StepsAssemblyDeps {
   readonly toolkit: PersonalToolkit;
   /** 本轮取到的**原始**个人锁句柄(取锁闭包捕获;`HeldPersonal` 包装不外泄) */
   rawPersonal(): PersonalLockHandle | null;
+  /**
+   * 受限只读 git 的出口(near 来源的 HEAD 原子读用;生产 = `resolveWiredGitPath` + `productionGitSpawn`,由 `assembleWorkerStage` 注入)。
+   * 缺省(单测里的字面量)= 未装配:`near` 仍传,读 `unreadable` → 含黑名单的批次 deferred(绝不回落 `[]`)。
+   */
+  readonly git?: { path(): Promise<string | null>; spawn: GitSpawn };
   /**
    * W9b 注入点(测试 / 特殊装配用):给了就用它;**缺省 = 生产实现**(`makeJudgeReduceSlot`,读端口现算归属,见 `makeBothPorts`)。
    * 想要「判决不可用」的行为,注入一个报告 `unavailable: true` 的槽。
@@ -503,6 +510,18 @@ export function makeBothPorts(
       userVeto: store.userVeto,
       store: auth,
       recorder: layers,
+      // D3d(W0-40第 10 条):near 来源的唯一构造点(S1 的终态效果恢复在这里重放延后的否决批次)
+      near: makeNearSourceFor({
+        io,
+        home: homeOf(io),
+        gitDir: path.join(h.repoDir, '.git'),
+        gitPath: deps.git?.path ?? (async () => null),
+        gitSpawn:
+          deps.git?.spawn ??
+          (() => {
+            throw new RsiLockError('internal');
+          }),
+      }),
     });
     const revocations = homeRevocationReader(h);
     const working = makeWorkingStore(io, ctx.lock, rsiDir);

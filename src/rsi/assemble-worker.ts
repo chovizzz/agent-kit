@@ -60,6 +60,8 @@ import type {
   PersonalRound,
   PersonalStage,
 } from './personal/stage/types.js';
+import { resolveWiredGitPath } from './auto/git-path.js';
+import { productionGitSpawn } from './auto/deps.js';
 import { readRsiFixed } from './services/attribution.js';
 import { commitUnderLockWith } from './services/commit.js';
 import { readStateForWrite, writeStateFile } from './services/fixed-write.js';
@@ -325,7 +327,13 @@ export function assembleWorkerStage(d: AssembleWorkerDeps = {}): PersonalStage {
         stateKind: () => readStateKind(c.sctx.io),
       }),
   };
-  const sd: StepsAssemblyDeps = { phase, toolkit, rawPersonal: () => rawPersonal.current };
+  const sd: StepsAssemblyDeps = {
+    phase,
+    toolkit,
+    rawPersonal: () => rawPersonal.current,
+    // D3d:near 来源的受限只读 git(生产缺省;`resolveWiredGitPath` 只在 `gitdir_tight` 为真时解析)
+    git: { path: () => resolveWiredGitPath(), spawn: productionGitSpawn },
+  };
   return createPersonalStage({
     steps: {
       both: (ctx, round, budget) => makeBothPorts(ctx, round, budget, sd),
