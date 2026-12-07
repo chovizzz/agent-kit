@@ -25,7 +25,7 @@ import { makeNearFpCapabilitySource } from '../../../src/rsi/personal/fp/near-ca
 import { ROOT } from '../closure-util.js';
 import { TEST_KEY } from '../d1a/d1a-fixture.js';
 import { exists, readBytes, readText, readTextSync } from '../../../src/io/read-fs.js';
-import { remove, writeFile } from '../../../src/io/safe-fs.js';
+import { mkdirp, remove, writeFile } from '../../../src/io/safe-fs.js';
 import { RSI_AUDIT_FILE } from '../../../src/contracts/rsi-store.js';
 import {
   ATOM_ID,
@@ -270,6 +270,7 @@ describe('ED1 端到端(真 git)', () => {
     const r1 = await runRound(e, T1);
     expect(r1.rounds[0]?.faults).toEqual([]);
     const stray = path.join(e.w.s.f.repo, 'rules', 'stray.md');
+    await mkdirp(e.w.s.f.fx, path.dirname(stray), 0o755);
     await writeFile(e.w.s.f.fx, stray, 'x\n', { mode: 0o644 });
     await runRound(e, T2);
     const lifeOf = (): string[] =>

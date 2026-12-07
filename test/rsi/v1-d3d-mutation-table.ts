@@ -448,7 +448,8 @@ export const V1_D3D_MUTATIONS: readonly V1D3DMutation[] = [
       ),
     ],
     tests: ['rsi/d1b2/growth-sinks-arch.test.ts'],
-    expectRed: ['S3 透传壳的形状与钩子数据流'],
+    // 同名扫描也红是因果内的:壳里的 commit 调用被改成「构造新 spec」后,写出口反查认不出原登记形状(第 2 轮 m3 offTarget 核因后登记)
+    expectRed: ['S3 透传壳的形状与钩子数据流', '同名扫描与写出口覆盖扫描'],
     mustKill: ['S3 透传壳的形状与钩子数据流'],
   },
   {
@@ -478,7 +479,8 @@ export const V1_D3D_MUTATIONS: readonly V1D3DMutation[] = [
       ),
     ],
     tests: ['rsi/stage/c1b-closure.test.ts'],
-    expectRed: ['装配入口的运行时闭包:无增影响符号'],
+    // 「全闭包调用点收敛」同红是因果内的:同一个 runPersonalStep 符号出现在非登记文件(第 2 轮 m3 offTarget 核因后登记)
+    expectRed: ['装配入口的运行时闭包:无增影响符号', '全闭包(含增长装配根)的调用点收敛'],
     mustKill: ['装配入口的运行时闭包:无增影响符号'],
   },
 

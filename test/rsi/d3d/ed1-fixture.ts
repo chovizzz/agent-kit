@@ -93,6 +93,8 @@ export async function makeEd1World(prefix: string, opts: Ed1Opts = {}): Promise<
       kind: 'tool_result_failed',
       ts: `${day}T08:00:00Z`,
       text: `bash failed ${n}`,
+      // 失败信号带工具名 -> 候选签名为 tool:Bash,G6 回放按「Bash 失败后重试」命中(见下方观测会话);无工具名则签名退化成 lesson,6 个会话一个都不命中(g6_too_few)
+      badTool: 'Bash',
     }),
     project_key: w.keys.cur,
   });

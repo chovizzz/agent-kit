@@ -14,9 +14,11 @@ import ts from 'typescript';
 import { describe, expect, it, vi } from 'vitest';
 import { existsSync, readDir, readTextSync } from '../../../src/io/read-fs.js';
 import { PRODUCTION_CAPABILITY_TABLE } from '../../../src/rsi/assemble-worker.js';
+import { SLOW_TEST_TIMEOUT_MS } from '../../../vitest.config.js';
 import { ROOT, closureOf } from '../closure-util.js';
 
-vi.setConfig({ testTimeout: 120_000 });
+// 逐入口起算整张闭包;验证机并发高负载时 120s 不够(第 2 轮 t2 超时),只放宽时限,断言不变
+vi.setConfig({ testTimeout: SLOW_TEST_TIMEOUT_MS });
 
 const NEW_FILES = [
   'src/rsi/personal/fp/near-source.ts',

@@ -17,9 +17,11 @@ import ts from 'typescript';
 import { describe, expect, it, vi } from 'vitest';
 import { RSI_AUTO_PHASE } from '../../../src/contracts/rsi.js';
 import { existsSync, readDir, readTextSync } from '../../../src/io/read-fs.js';
+import { SLOW_TEST_TIMEOUT_MS } from '../../../vitest.config.js';
 import { ROOT, closureOf, fsWriteUses } from '../closure-util.js';
 
-vi.setConfig({ testTimeout: 120_000 });
+// 逐入口起算整张闭包;验证机并发高负载时 120s 不够(第 2 轮 t2 超时),只放宽时限,断言不变
+vi.setConfig({ testTimeout: SLOW_TEST_TIMEOUT_MS });
 
 const STAGE_DIR = 'src/rsi/personal/stage/';
 /** 本块的全部新模块(冻结清单;`stage/` 目录新增文件必须同步登记——下面的自检会对照真实目录) */
