@@ -9,7 +9,7 @@
  */
 import type { BeforeRefUpdate, GrowthClaimOp, GrowthClaimPort } from '../candidate-ports.js';
 import { BeforeRefUpdateDenied } from '../commit.js';
-import { StaleGrowth } from '../stage/errors.js';
+import { PersonalLockLost, StaleGrowth } from '../stage/errors.js';
 import {
   checkGrowthVeto,
   evaluateGrowth,
@@ -44,7 +44,11 @@ export function makeGrowthClaim(d: {
       if (cand !== null) return { ok: false, code: 'claim_bad_request' };
       const req: GrowthReq = { op: 'candidate_create' };
       const verdict = await evaluateGrowth(d.round, req, d.readers, d.stage);
-      if (!isGrowthPass(verdict)) return { ok: false, code: verdict.code };
+      if (!isGrowthPass(verdict)) {
+        // 个人锁丢失不是普通拒绝(普通拒绝只停本步、回合级继续):原样抛出,让阶段运行器结束个人轮(同 `makeBootstrapAuth`);rsi 失锁已由 `evaluateGrowth` 上抛
+        if (verdict.code === 'lock_lost') throw new PersonalLockLost();
+        return { ok: false, code: verdict.code };
+      }
       const gop = opOfReq(req);
       try {
         await checkGrowthVeto(verdict, d.round, gop, d.readers);

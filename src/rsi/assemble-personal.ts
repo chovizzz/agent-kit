@@ -120,7 +120,7 @@ import { createTaintScanner } from './personal/steps/taint-scan.js';
 import { classifierFor, readRsiFixed } from './services/attribution.js';
 import { readPurgeJournal } from './services/purge-journal.js';
 import { isStagingId, listStaging, probeStagingDir, readMark } from './services/staging.js';
-import { taintNewlyExcludedWith } from './services/taint.js';
+import { taintNewlyExcludedReportWith } from './services/taint.js';
 import { parseRsiStateDoc } from './state.js';
 import { compactorOf } from './store/compactor.js';
 import { createReconcileSource } from './store/reconcile-source.js';
@@ -491,6 +491,24 @@ export function makeEntrySeal(
 }
 
 /** 一个回合的装配产物:S1 / S2 / 压缩端口 + S3 复用的同一份 kit / 回合事实 / 判官评估器 */
+/**
+ * 重扫端口(G6 的证据来源;W0-40 第 12 条):**只有完整扫描才算 `done` 并记证据**。
+ * `scanComplete=false`(项目索引缺失 / 损坏,算不出 X)= 没扫 → `incomplete`,不记 `rescanDone`(G6 读 `roundFacts`,不自行断言);扫描抛错 = 本轮没做,不记。
+ */
+export function makeExcludeRescan(d: {
+  readonly scan: () => Promise<{ readonly scanComplete: boolean }>;
+  readonly recordDone: () => void;
+}): ExcludeRescan {
+  return {
+    rescan: async (): Promise<StepOutcome> => {
+      const r = await d.scan();
+      if (r.scanComplete !== true) return { kind: 'incomplete', why: 'project_index_unavailable' };
+      d.recordDone();
+      return { kind: 'done' };
+    },
+  };
+}
+
 export interface RoundAssembly {
   readonly ports: BothPorts;
   /** 惰性、回合内唯一的 kit(S3 与 S1 / S2 共用同一个存储核实例) */
@@ -499,6 +517,8 @@ export interface RoundAssembly {
   readonly roundFacts: RoundFacts;
   /** G8 读端的判官增影响槽(现读现算;与 S2P 的减影响槽同一个评估器) */
   readonly judgeGrowth: JudgeGrowthSlot;
+  /** 本回合的端口预算(S2 与 S3 共用同一份;S3 的熔断调度与 S2 的 `tripAndMute` 同计费) */
+  readonly budget: RoundBudget;
 }
 
 export function makeBothPorts(
@@ -1012,18 +1032,13 @@ export function makeRoundAssembly(
       };
     },
   };
-  const rescanWrite = round.writeAdapter('effects', async (): Promise<StepOutcome> => {
-    await taintNewlyExcludedWith(ctx.sctx, fullRsiHandle(ctx.lock), { source: 'exclude' });
-    return { kind: 'done' };
+  const rescanWrite = round.writeAdapter('effects', async (): Promise<{ scanComplete: boolean }> =>
+    taintNewlyExcludedReportWith(ctx.sctx, fullRsiHandle(ctx.lock), { source: 'exclude' }),
+  );
+  const rescan = makeExcludeRescan({
+    scan: rescanWrite,
+    recordDone: () => roundFacts.recordRescanDone(round.id),
   });
-  /** 重扫证据由装配记录:只有 `done` 才记(抛错 / 非 done = 本轮没做;G6 读 `roundFacts`,不自行断言) */
-  const rescan: ExcludeRescan = {
-    rescan: async (): Promise<StepOutcome> => {
-      const o = await rescanWrite();
-      if (o.kind === 'done') roundFacts.recordRescanDone(round.id);
-      return o;
-    },
-  };
   const compactor: Compactor = {
     compact: round.writeAdapter('compaction', async () => {
       const k = await kit();
@@ -1111,6 +1126,7 @@ export function makeRoundAssembly(
     kit,
     roundFacts,
     judgeGrowth: makeJudgeGrowthSlot({ evaluate: judgeEvaluate }),
+    budget,
   };
 }
 

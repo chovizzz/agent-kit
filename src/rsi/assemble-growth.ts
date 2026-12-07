@@ -63,7 +63,10 @@ import type { BothRound } from './personal/stage/round.js';
 import type { PersonalCtx } from './personal/stage/types.js';
 import type { GrowthStepFn, GrowthStepReport } from './personal/steps/steps-types.js';
 import { makeMarksStore } from './store/marks-store.js';
-import { makeEffectsLedgerReader } from './store/effects-ledger-reader.js';
+import {
+  makeAuditReadabilityProbe,
+  makeEffectsLedgerReader,
+} from './store/effects-ledger-reader.js';
 import { makeCreationAuditSink, trackRegions } from './store/creation-audit-sink.js';
 import { safeStoreFs } from './store/fs-port.js';
 import { RsiFailClosedError } from './types.js';
@@ -88,6 +91,24 @@ const deniedReport = (code: string, op = 'growth'): GrowthStepReport => ({
 
 const isLockish = (e: unknown): boolean =>
   isRsiLockLost(e) || e instanceof PersonalLockLost || e instanceof RsiLockError;
+
+/**
+ * G5 的 store 可读性(W0-40 第 5 条:容量归后续块,**可读性**不延期):账与审计都得读得出——创建提交之后才发现审计不可读,权威记录已落,撤不回。
+ * 任一读抛错 = `store_unreadable`(从不当空);失锁类错误原样上抛(不是读失败)。
+ */
+export async function storeReadableBarrier(
+  reads: readonly (() => Promise<unknown>)[],
+): Promise<{ ok: true } | { ok: false; code: 'store_unreadable' }> {
+  for (const read of reads) {
+    try {
+      await read();
+    } catch (e) {
+      if (isLockish(e)) throw e;
+      return { ok: false, code: 'store_unreadable' };
+    }
+  }
+  return { ok: true };
+}
 
 /** 暂停 / 标志 / 标记的细分现读(`state()` 与 `externalVeto()` 共用;读不出 → `valid: false`,按暂停处理) */
 async function readPauseDetail(
@@ -322,13 +343,11 @@ export function makeGrowthStep(d: GrowthAssemblyDeps): GrowthStepFn {
         if (txn.names.length > 0) return { ok: false, code: 'recovery_incomplete' };
         const rv = await k.rd.revocations.read();
         if (rv.kind !== 'ok') return { ok: false, code: 'reconcile_incomplete' };
-        try {
-          await makeEffectsLedgerReader({ fs: safeStoreFs(io, rsiDir), clock: ctx.now }).read();
-        } catch (e) {
-          if (isLockish(e)) throw e;
-          return { ok: false, code: 'store_unreadable' };
-        }
-        return { ok: true };
+        const storeFs = safeStoreFs(io, rsiDir);
+        return storeReadableBarrier([
+          () => makeEffectsLedgerReader({ fs: storeFs, clock: ctx.now }).read(),
+          () => makeAuditReadabilityProbe({ fs: storeFs, clock: ctx.now }).probe(),
+        ]);
       },
       purgeJournalPresent: async () => {
         const j = await readPurgeJournal(io);
@@ -447,10 +466,23 @@ export function makeGrowthStep(d: GrowthAssemblyDeps): GrowthStepFn {
     report.created = [...out.created];
     report.denied.push(...out.growthDenied.map((g) => ({ op: g.op, code: g.code })));
     report.effectsFailed = [...out.effectsFailed];
+    // 已知失锁:之后不再调度任何写端口(熔断 / 终态效果落地都不做);下一轮 S1 按记录补。个人锁 / rsi 锁的归属由阶段运行器据 `halted` 解析
+    if (out.halted === 'lock_lost') return report;
     if (out.breaker !== null) {
-      // 熔断码经 S2 的同一个 trip 端口(`trip` 包装;置脏 → 之后的 `settleSafety` 使本轮 unsettled)
-      await ra.ports.s2.reduce.tripAndMute([out.breaker]);
-      report.denied.push({ op: 'breaker', code: out.breaker });
+      // 熔断与 S2 的 `evaluate_triggers` 合并后的那一次 trip **共用每轮预算**(持两锁轮上限 1):S2 已用掉 = 不再调(记拒绝,不抛、不绕预算);
+      // 端口返回的 `TripResult` 必须检查:静音 `unreliable` = 没静下来,记 effectsFailed(端口抛错原样上抛,由阶段运行器记故障)
+      const budget = ra.budget;
+      if (budget.used('tripAndMute') >= budget.limit('tripAndMute')) {
+        report.denied.push({ op: 'breaker', code: 'breaker_budget_spent' });
+        report.effectsFailed.push(`breaker_not_tripped:${out.breaker}:budget_spent`);
+      } else {
+        budget.charge('tripAndMute');
+        const tr = await ra.ports.s2.reduce.tripAndMute([out.breaker]);
+        report.denied.push({ op: 'breaker', code: out.breaker });
+        if (tr.mute === 'unreliable') {
+          report.effectsFailed.push(`breaker_mute_unreliable:${out.breaker}`);
+        }
+      }
     }
     // 终态效果落地:按记录带键幂等(与 S1 同一函数);失败 = 记 effectsFailed,下一轮 S1 再补
     if (out.transitions.length > 0) {

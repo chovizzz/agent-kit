@@ -116,6 +116,14 @@ export interface TaintScanOutcome {
   promotesMarked: number;
 }
 
+/**
+ * 带「扫描是否完整」的结果(D3d W0-40 第 12 条;G6 重扫证据用):`scanComplete=false` = 没能判定哪些暂存 run 命中排除(项目索引缺失 / 损坏 → 算不出 X),
+ * 此时零命中**不是**「完整扫描零命中」,调用方不得把它当作重扫完成。`purge` 来源(按 journal 已记下的集合)与 `[rsi]` 缺失(没有排除可言)恒为完整。
+ */
+export interface TaintScanReport extends TaintScanOutcome {
+  scanComplete: boolean;
+}
+
 /** 新 taint 的来源:`exclude` = 按当前配置与索引现算已排除的 key;`purge` = 按 journal 里**已记下**的目标集合(不重新推导) */
 export type TaintScanSource = { source: 'exclude' } | { source: 'purge'; journal: RsiPurgeJournal };
 
