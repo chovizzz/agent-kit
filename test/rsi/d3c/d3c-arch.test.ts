@@ -2,6 +2,9 @@
  * D3c 架构门:
  *  ① `user_veto_port_sole_caller_is_effects_adapter`(B2-4 前提落地,W0-35第 3 条):`src/rsi/**` 里 `.veto(...)` 的调用者 ⊆ `effects-adapter.ts`(AST;正向对照:虚拟文件违规时扫描器必须报出);
  *  ② 惰性:本块新增的工厂文件**不在任何生产入口闭包里**(含装配根 `assemble-write` / `assemble-personal` / `assemble-worker` / `worker-entry`;两种口径)——接线归 D3d,届时在此登记;
+ *     **D3d 迁移(W0-40;等价迁移,不放宽)**:接线后改为 ②a 装配根(`ASSEMBLY_ROOTS`)在 `closureOf` 的 `virtual` 里换成空模块,七个工厂**仍零**(原严格语义);
+ *     ②b 不切时按入口精确登记:`near-source` / `head-atom-reader` 只经 `assemble-near` 到达(命令路径入口与 `assemble-write` / `assemble-personal`),其余五个工厂只经 `assemble-growth` 到达,
+ *     只出现在 worker 入口链(`cli.ts` / `src/cli.ts` / `assemble-worker` / `worker-entry`);其余入口一个都不许含;每个登记项都确实被到达(检查非空转);
  *  ③ `effects-adapter.ts` 的闭包(含类型)不含 `fp/` 与 `facts/`(适配器只依赖 `near-port.ts`);
  *  ④ 新工厂自身的运行时闭包不含增影响汇点(与 d1a 的 ③ 同口径),`near_draft_compute_not_in_production_closure`(语料工具不在闭包);
  *  ⑤ 本块不置真任何能力键:`PRODUCTION_CAPABILITY_TABLE` 为真的键恰为 `taint_scan` / `worker_safety_skeleton` 加 D3b 的 `gitdir_tight` / `gitpath_wired`、D3a 的 `purge_personal_rewrite`(`near_fp_producer` 仍假,置真归 D3-nf)。
@@ -41,6 +44,37 @@ const ENTRIES = [
   'src/rsi/assemble-worker.ts',
   'src/rsi/worker-entry.ts',
 ].filter((f) => existsSync(path.join(ROOT, f)));
+/** D3d 装配根(与 d1a/inert.test.ts 同一清单) */
+const ASSEMBLY_ROOTS = [
+  'src/rsi/assemble-write.ts',
+  'src/rsi/assemble-personal.ts',
+  'src/rsi/assemble-worker.ts',
+  'src/rsi/assemble-growth.ts',
+  'src/rsi/assemble-near.ts',
+  'src/rsi/worker-entry.ts',
+];
+const stubRoots = (): Record<string, string> =>
+  Object.fromEntries(ASSEMBLY_ROOTS.map((f) => [f, 'export {};']));
+const NEAR_PAIR = [
+  'src/rsi/personal/fp/near-source.ts',
+  'src/rsi/personal/facts/head-atom-reader.ts',
+];
+const GROWTH_ONLY = NEW_FILES.filter((f) => !NEAR_PAIR.includes(f));
+/** 近似来源链入口:命令路径 + 两个装配根(assemble-personal 经 assemble-near) */
+const NEAR_CHAIN_ENTRIES = [
+  'src/commands/rsi.ts',
+  'src/rsi/auto/commands.ts',
+  'src/rsi/auto/deps-write.ts',
+  'src/rsi/assemble-write.ts',
+  'src/rsi/assemble-personal.ts',
+];
+/** worker 入口链:唯一含增长链(assemble-growth)的入口 */
+const WORKER_CHAIN_ENTRIES = [
+  'cli.ts',
+  'src/cli.ts',
+  'src/rsi/assemble-worker.ts',
+  'src/rsi/worker-entry.ts',
+];
 const GROWTH_SINKS = [
   'src/rsi/canary/canary-writer.ts',
   'src/rsi/canary/admission-write.ts',
@@ -218,11 +252,12 @@ describe('D3c 架构门', () => {
       expect(evil(code), code).toEqual([]);
   });
 
-  it('惰性:新工厂文件存在(自检);不在任何生产入口 / 装配根的闭包里(运行时与含类型两种口径);无非字面量 import', () => {
+  it('②a 惰性:新工厂文件存在(自检);装配根换成空模块后,任何生产入口闭包(运行时与含类型两种口径)都不含它们;无非字面量 import', () => {
     for (const f of NEW_FILES) expect(existsSync(path.join(ROOT, f)), f).toBe(true);
     expect(ENTRIES.length).toBeGreaterThanOrEqual(12);
+    for (const r of ASSEMBLY_ROOTS) expect(existsSync(path.join(ROOT, r)), r).toBe(true);
     for (const includeTypes of [false, true]) {
-      const c = closureOf(ENTRIES, { includeTypes });
+      const c = closureOf(ENTRIES, { includeTypes, virtual: stubRoots() });
       expect(c.files.size).toBeGreaterThan(50);
       expect(
         NEW_FILES.filter((f) => c.files.has(f)),
@@ -230,6 +265,22 @@ describe('D3c 架构门', () => {
       ).toEqual([]);
       // 非字面量 import() / require() 不会把目标加入 c.files,只记进 c.dynamic:入口侧也必须为空,否则惰性门可被绕过
       expect(closureViolations(c), `includeTypes=${includeTypes}`).toEqual([]);
+    }
+  });
+
+  it('②b 不切装配根:每个入口闭包里的七个工厂恰为该入口类的登记集合(多一个即红;登记的都被到达)', () => {
+    for (const includeTypes of [false, true]) {
+      for (const entry of ENTRIES) {
+        const c = closureOf([entry], { includeTypes });
+        expect(closureViolations(c), entry).toEqual([]);
+        const got = NEW_FILES.filter((f) => c.files.has(f)).sort();
+        const want = WORKER_CHAIN_ENTRIES.includes(entry)
+          ? [...NEAR_PAIR, ...GROWTH_ONLY]
+          : NEAR_CHAIN_ENTRIES.includes(entry)
+            ? NEAR_PAIR
+            : [];
+        expect(got, `${entry} includeTypes=${includeTypes}`).toEqual([...want].sort());
+      }
     }
   });
 
