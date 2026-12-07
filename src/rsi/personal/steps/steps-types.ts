@@ -2,6 +2,7 @@
  * §21 V1 装配块 C2——S1 / S2 / 污染 / 压缩调度的**窄端口类型与常量**(C v2 §11.1;不改 C1a 冻结的 `stage/ports.ts` / `stage/taint-types.ts`,只在它们之上加)。
  * 只有类型与常量,无 I/O。生产实现在 `src/rsi/assemble-personal.ts`(唯一拿真实写出口的装配层);本目录其余文件是纯编排,经这些端口注入。
  */
+import type { StepHalt } from '../candidate-ports.js';
 import type { PersonalFault } from '../stage/errors.js';
 import type { JudgeReduceSlot } from '../judge-slot.js';
 import type {
@@ -11,7 +12,9 @@ import type {
   SafetyPort,
   StepOutcome,
 } from '../stage/ports.js';
+import type { BothRound } from '../stage/round.js';
 import type { TaintCandidate, TaintScanner } from '../stage/taint-types.js';
+import type { PersonalCtx } from '../stage/types.js';
 
 /**
  * `RoundBudget` 的 `startRollback` 上限(C1b 把它留给 C2;契约里没有对应常量,故落在这里并有测试钉住)。
@@ -100,3 +103,24 @@ export const faultOfOutcome = (step: string, o: StepOutcome): PersonalFault | nu
       return { code: 'step_halted', detail: tagOf(`${step}_failed:${o.why}`) };
   }
 };
+
+/**
+ * S3(增影响阶段)的入口与报告(D3d;W0-40第 2 条)。**只有 `GrowthAccess` 为 `open` 时才被调用**(`personal_busy` / `personal_fault` / `update_busy` / `lock_lost` 一律不进);
+ * `PersonalRound`(C1a 冻结面)**不加字段**:结果只经返回值给装配层 / 日志,`halted` 由个人步按 `classifyHalt` 处置。
+ */
+export interface GrowthStepInput {
+  readonly ctx: PersonalCtx;
+  readonly round: BothRound;
+  /** 本轮 L0 是否到期(G9 / G6 的输入) */
+  readonly l0DueNow: boolean;
+  /** 本轮 S0 是否干净(`false` → G3 `safety_fault`) */
+  readonly s0Clean: boolean;
+}
+export interface GrowthStepReport {
+  /** 非 `null` = 步骤被中止(完整性类);个人步据 `classifyHalt` 使本轮未决 */
+  readonly halted: StepHalt | null;
+  readonly created: readonly string[];
+  readonly denied: readonly { readonly op: string; readonly code: string }[];
+  readonly effectsFailed: readonly string[];
+}
+export type GrowthStepFn = (input: GrowthStepInput) => Promise<GrowthStepReport>;
