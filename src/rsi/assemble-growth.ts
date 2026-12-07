@@ -409,7 +409,8 @@ export function makeGrowthStep(d: GrowthAssemblyDeps): GrowthStepFn {
         (auditLeaf.appendObservation as (r: never) => Promise<void>)(row),
       ),
     } as StepDeps['audit'];
-    const stepDeps: StepDeps = {
+    // W9b:`judge` 在 S3 装配里**必传**(类型上把可选的 `StepDeps.judge` 收紧为必传;`step_deps_literal_has_judge` 的 AST 门钉住)
+    const stepDeps: StepDeps & { readonly judge: JudgeStepHook } = {
       store,
       working,
       revocations: homeRevocationReader(h),
