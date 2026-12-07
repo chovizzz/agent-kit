@@ -11,7 +11,7 @@
 import * as path from 'node:path';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
-import { readTextSync } from '../../../src/io/read-fs.js';
+import { readDir, readTextSync } from '../../../src/io/read-fs.js';
 import { ROOT } from '../closure-util.js';
 
 const parse = (file: string, text: string): ts.SourceFile =>
@@ -82,13 +82,17 @@ export function nearWiringProblems(file: string, text: string): string[] {
 describe('near_wired_both_assembly_points', () => {
   it('legacyKeyedEffects 的生产调用点恰为两处,各自恰一次调用;每处 near 来自 makeNearSourceFor 且不带测试缝', async () => {
     const found: string[] = [];
-    const files = [
-      ...NEAR_SITES,
-      'src/rsi/assemble-growth.ts',
-      'src/rsi/assemble-worker.ts',
-      'src/rsi/assemble-purge.ts',
-      'src/rsi/auto/deps-write.ts',
-    ];
+    // 递归扫 src/rsi/** 全部 .ts(含 personal/ auto/ 等子目录),不靠硬编码清单
+    const walk = async (dir: string, out: string[] = []): Promise<string[]> => {
+      for (const e of await readDir(path.join(ROOT, dir))) {
+        const rel = `${dir}/${e.name}`;
+        if (e.isDirectory) await walk(rel, out);
+        else if (e.isFile && rel.endsWith('.ts')) out.push(rel);
+      }
+      return out;
+    };
+    const files = (await walk('src/rsi')).filter((f) => read(f).includes('legacyKeyedEffects'));
+    expect(files.length, '递归扫描必须真的看到文件').toBeGreaterThan(0);
     for (const f of files) {
       const sf = parse(f, read(f));
       const n = all(sf, isCall).filter((c) => calleeText(c, sf) === 'legacyKeyedEffects').length;

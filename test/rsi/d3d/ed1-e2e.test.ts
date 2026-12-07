@@ -19,8 +19,9 @@ import { PRODUCTION_CAPABILITY_TABLE } from '../../../src/rsi/assemble-worker.js
 import type { FpKeyPort } from '../../../src/rsi/personal/fp/fp-ports.js';
 import { NEAR_ALGO, makeNearFpProducer } from '../../../src/rsi/personal/fp/near-algo.js';
 import { makeNearFpCapabilitySource } from '../../../src/rsi/personal/fp/near-capability.js';
+import { ROOT } from '../closure-util.js';
 import { TEST_KEY } from '../d1a/d1a-fixture.js';
-import { exists, readText } from '../../../src/io/read-fs.js';
+import { exists, readText, readTextSync } from '../../../src/io/read-fs.js';
 import { writeFile } from '../../../src/io/safe-fs.js';
 import { RSI_AUDIT_FILE } from '../../../src/contracts/rsi-store.js';
 import {
@@ -61,8 +62,13 @@ describe('ED1 能力面(E1-b / E1-c)', () => {
       fpKey,
     }).snapshot();
     expect(snap.state).toBe('algo_unfrozen');
-    // 来源的依赖面只有 producer / fpKey / algo(测试缝 algo 不属于 ED1 的两个缝)
-    expect(Object.keys({ producer: 1, fpKey: 1, algo: 1 })).not.toContain('wired');
+    // 生产装配里,能力来源的构造实参不含 wired / phase(能力与 wired 缝无关):读真源码,不是手写字面量
+    for (const f of ['src/rsi/assemble-near.ts', 'src/rsi/assemble-growth.ts']) {
+      const text = readTextSync(path.join(ROOT, f));
+      const m = /makeNearFpCapabilitySource\(\{([^}]*)\}\)/.exec(text);
+      expect(m, `${f} 应有 makeNearFpCapabilitySource({...}) 调用`).not.toBeNull();
+      expect(m?.[1] ?? '', f).not.toMatch(/wired|phase|algo/);
+    }
   });
 
   it('E1-c:D3 拥有的键在真实表里为真;其余键真假集合精确等于列表', () => {
@@ -136,6 +142,10 @@ describe('ED1 端到端(真 git)', () => {
       `候选应经 闸 → gates_passed 进入 shadow;转移:${JSON.stringify(rec.transitions)}`,
     ).toBe('shadow');
     expect(rec.transitions[0]?.reason, '首条转移 = 创建(ingested)').toBe('ingested');
+    expect(
+      rec.transitions.some((t) => t.reason === 'gates_passed' && t.to === 'shadow'),
+      `应含经 claim 写入的 gates_passed → shadow 转移:${JSON.stringify(rec.transitions)}`,
+    ).toBe(true);
     expect(file).toBe(`lifecycle/${rec.id}.json`);
     expect(rec.target_paths[0], '候选目标路径含原子 id').toContain(ATOM_ID);
 
@@ -169,6 +179,17 @@ describe('ED1 端到端(真 git)', () => {
     const r2 = await runRound(e, T2);
     expect(r2.rounds).toHaveLength(1);
     expect(lifecycleFiles(e) ?? [], '暂停下创建被拒').toEqual([]);
+  });
+
+  it('E1-e creation_refused_during_purge:purge journal 在场(此处为不可解析 journal,按 creation_unready 同样拒绝)→ 第 2 轮不创建', async () => {
+    const e = await makeEd1World('ed1-e-purge-');
+    await runRound(e, T1);
+    await writeFile(e.w.s.f.fx, path.join(e.w.s.rsi, 'purge-journal.json'), '{}\n', {
+      mode: 0o600,
+    });
+    const r2 = await runRound(e, T2);
+    expect(r2.rounds).toHaveLength(1);
+    expect(lifecycleFiles(e) ?? [], 'purge journal 在场下创建被拒').toEqual([]);
   });
 
   it('E1-e creation_denied_fp_key_corrupt:fp.key 损坏 → 第 2 轮不创建', async () => {
