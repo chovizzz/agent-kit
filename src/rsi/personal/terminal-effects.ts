@@ -80,6 +80,19 @@ function protectionAudit(
   };
 }
 
+/**
+ * 「能力未接通」的拒绝(`pitfall_unwired`,W0-40 第 14 条):拒绝的是装配缺口而非内容,所以**不写墓碑、不起冷却**
+ * (写墓碑会让接通后的同内容被 `g4_tombstone` 永久拒)。判据只看终态记录:`rejected` ∧ 终态理由 `rejected_gate` ∧ 进入 `rejected` 的那条 lifecycle 条目 `reason === 'pitfall_unwired'`。
+ */
+export const NOT_CONTENT_REJECTION_REASONS: readonly string[] = ['pitfall_unwired'];
+function rejectedForUnwiredCapability(rec: PersonalLifecycleRecord): boolean {
+  if (rec.lifecycle !== 'rejected' || rec.terminal_reason !== 'rejected_gate') return false;
+  const entry = [...rec.transitions]
+    .reverse()
+    .find((e) => e.dim === 'lifecycle' && e.to === 'rejected');
+  return entry?.reason !== undefined && NOT_CONTENT_REJECTION_REASONS.includes(entry.reason);
+}
+
 /** E2:终态记录的效果批次;非终态返回空。纯函数,只读记录 */
 export function terminalEffectsOf(rec: PersonalLifecycleRecord): TransitionEffect[] {
   if (!isTerminalLifecycle(rec.lifecycle)) return [];
@@ -88,6 +101,8 @@ export function terminalEffectsOf(rec: PersonalLifecycleRecord): TransitionEffec
   if (tr === 'vetoed') {
     out.push({ type: 'blacklist_veto', id: rec.id, content_sha256: rec.content_sha256 });
   }
+  // 能力未接通的拒绝:无墓碑、无冷却(见 rejectedForUnwiredCapability);其余终态照旧
+  if (rejectedForUnwiredCapability(rec)) return out;
   out.push({
     type: 'write_tombstone',
     id: rec.id,

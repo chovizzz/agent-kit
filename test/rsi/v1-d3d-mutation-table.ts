@@ -197,6 +197,37 @@ export const V1_D3D_MUTATIONS: readonly V1D3DMutation[] = [
     mustKill: ['踩坑候选 + unwired'],
   },
   {
+    id: 'unwired_rejection_writes_tombstone',
+    clause: 'W0-40 第 14 条:pitfall_unwired 终态不写墓碑、不起冷却(能力缺口不是内容被否)',
+    edits: [
+      swap(
+        'src/rsi/personal/terminal-effects.ts',
+        'if (rejectedForUnwiredCapability(rec)) return out;',
+        'if (false as boolean) return out;',
+      ),
+    ],
+    tests: [PIT],
+    expectRed: [
+      'pitfall_unwired_rejection_writes_no_tombstone_no_cooldown',
+      'terminalEffectsOf(恢复路径同源)',
+    ],
+    mustKill: ['pitfall_unwired_rejection_writes_no_tombstone_no_cooldown'],
+  },
+  {
+    id: 'unwired_exemption_covers_all_gate_reds',
+    clause: 'W0-40 第 14 条:豁免只限 pitfall_unwired,其它闸红仍写墓碑',
+    edits: [
+      swap(
+        'src/rsi/personal/terminal-effects.ts',
+        'return entry?.reason !== undefined && NOT_CONTENT_REJECTION_REASONS.includes(entry.reason);',
+        'return entry?.reason !== undefined;',
+      ),
+    ],
+    tests: [PIT],
+    expectRed: ['负向对照:别的闸红(g3_sessions)仍写墓碑'],
+    mustKill: ['负向对照:别的闸红(g3_sessions)仍写墓碑'],
+  },
+  {
     id: 'provider_unwired_catch_removed',
     clause: 'W0-40 第 14 条:未接通 = unwired,不是读失败(不进 gate_internal)',
     edits: [

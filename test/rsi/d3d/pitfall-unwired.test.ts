@@ -9,6 +9,7 @@ import { makeFactsProvider } from '../../../src/rsi/personal/facts/facts-provide
 import { makeGateContextReader } from '../../../src/rsi/personal/facts/gate-context-reader.js';
 import { PitfallUnwiredError } from '../../../src/rsi/personal/gate-types.js';
 import { g3, runGates } from '../../../src/rsi/personal/gates.js';
+import { terminalEffectsOf } from '../../../src/rsi/personal/terminal-effects.js';
 import { runPersonalStep } from '../../../src/rsi/personal/candidate-step.js';
 import { fingerprintOf, makeWorld, readersOf } from '../d1a/facts-world.js';
 import {
@@ -167,5 +168,56 @@ describe('个人步:pitfall 被拒,不熔断,同轮 rule 候选照常', () => {
     w.stagedList = [staged()];
     w.gateFacts.fn = async () => null;
     expect((await runPersonalStep(w.d)).breaker).toBe('gate_internal');
+  });
+});
+
+describe('pitfall_unwired:无墓碑、无冷却(主代理 2026-12-07 第二轮裁定第 1 条;W0-40 第 14 条)', () => {
+  const pitSignals = [
+    toolSignal(11, '2026-11-01', 11, { tool_name: 'Git' }),
+    toolSignal(12, '2026-11-02', 12, { tool_name: 'Git' }),
+  ];
+  const pitOpts = {
+    ...PIT,
+    atomId: 'pnpm-test-pitfall',
+    proposalId: '2026-11-05-002',
+    signals: pitSignals,
+  };
+  const setup = () => {
+    const w = world3();
+    w.signals = [...DEFAULT_SIGNALS, ...pitSignals];
+    w.stagedList = [staged(pitOpts)];
+    const pitId = draftOf(pitOpts).id;
+    w.gateFacts.fn = async () =>
+      gateFactsNoBusy(draftOf(pitOpts), { failureTriggerHits: 'unwired' });
+    return { w, pitId };
+  };
+  it('pitfall_unwired_rejection_writes_no_tombstone_no_cooldown', async () => {
+    const { w, pitId } = setup();
+    const r = await runPersonalStep(w.d);
+    expect(r.breaker).toBeNull();
+    expect(w.store.records.get(pitId)?.lifecycle).toBe('rejected');
+    expect(w.effects.filter((e) => e.type === 'write_tombstone')).toEqual([]);
+    expect(w.effects.filter((e) => e.type === 'start_cooldown')).toEqual([]);
+  });
+  it('terminalEffectsOf(恢复路径同源):该终态记录不含 write_tombstone / start_cooldown', async () => {
+    const { w, pitId } = setup();
+    await runPersonalStep(w.d);
+    const rec = w.store.records.get(pitId);
+    expect(rec).toBeDefined();
+    expect(terminalEffectsOf(rec as NonNullable<typeof rec>)).toEqual([]);
+  });
+  it('负向对照:别的闸红(g3_sessions)仍写墓碑(只豁免能力未接通)', async () => {
+    const { w, pitId } = setup();
+    const f0 = gateFactsNoBusy(draftOf(pitOpts));
+    w.gateFacts.fn = async () => ({
+      ...f0,
+      evidence: (f0.evidence ?? []).slice(0, 1),
+      failureTriggerHits: 'unwired' as const,
+    });
+    await runPersonalStep(w.d);
+    const rec = w.store.records.get(pitId);
+    expect(rec?.lifecycle).toBe('rejected');
+    expect(rec?.transitions.at(-1)?.reason).toBe('g3_sessions');
+    expect(w.effects.filter((e) => e.type === 'write_tombstone')).toHaveLength(1);
   });
 });
