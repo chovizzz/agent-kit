@@ -44,8 +44,8 @@ describe('near_forveto_key_single_read(能力快照与哈希 key 同一次读)',
     const { calls, src } = sourceWith([OK, { kind: 'absent' }]);
     const v = await src.forVeto(rec);
     expect(calls()).toBe(1);
-    expect(v.kind).toBe('deferred');
-    if (v.kind === 'deferred') expect(v.why).not.toMatch(/^capability_/); // 越过能力判定,停在读 HEAD
+    // 越过能力判定(不是 capability_*),确切停在读 HEAD:gitPath = null → head_unreadable(夹具声明的唯一预期原因)
+    expect(v).toEqual({ kind: 'deferred', why: 'head_unreadable' });
   });
 
   it('第一次读 absent、(假想的)第二次读 ok:只读一次,按 absent 拒绝(capability_key_unavailable)', async () => {
