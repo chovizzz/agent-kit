@@ -12,7 +12,8 @@ import * as path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { PersonalLifecycleRecord } from '../../../src/contracts/rsi-personal.js';
 import { canonicalJson } from '../../../src/io/canonical-json.js';
-import { makeNearSourceFor } from '../../../src/rsi/assemble-near.js';
+import { lazyRecordedOf, makeNearSourceFor } from '../../../src/rsi/assemble-near.js';
+import { makeHomeReadPort } from '../../../src/rsi/personal/read/home-reads.js';
 import { productionGitSpawn } from '../../../src/rsi/auto/deps.js';
 import { resolveGitPath } from '../../../src/rsi/auto/git-path.js';
 import { settleCreationAudits } from '../../../src/rsi/personal/creation-audit-settle.js';
@@ -208,11 +209,18 @@ describe('veto_defers_then_lands_after_freeze_seam(生产构造点 makeNearSourc
     expect(led1.blacklist).toEqual([]);
 
     algo.frozen = true; // 测试缝:生产不传 algo
+    const dbgHead = await makeHomeReadPort(rw.home).head();
+    const dbgTree = await lazyRecordedOf({
+      gitPath: async () => gitPath,
+      gitSpawn: productionGitSpawn,
+      gitDir: path.join(rw.h.repoDir, '.git'),
+    }).listTree(dbgHead.kind === 'ok' ? (JSON.parse(dbgHead.text) as { head: string }).head : 'x');
+    const dbg = JSON.stringify({ relPath, head: dbgHead, tree: dbgTree });
     const r2 = await recoverTerminalEffects({ store, effects: sink });
     expect(r2.failed, JSON.stringify(r2)).toEqual([]);
     expect(
       r2.applied,
-      `冻结后(真 git 读到 HEAD 原子文件):${JSON.stringify(r2)} near=${JSON.stringify(await near.forVeto(vetoed))}`,
+      `冻结后(真 git 读到 HEAD 原子文件):${dbg} ${JSON.stringify(r2)} near=${JSON.stringify(await near.forVeto(vetoed))}`,
     ).toEqual([ID_A]);
     const led2 = await sw.backend.readLedger();
     expect(led2.blacklist).toHaveLength(1);

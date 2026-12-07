@@ -25,7 +25,6 @@ import { commitSnapshot } from '../../../src/rsi/snapshot.js';
 import { withLock } from '../services-fixture.js';
 import { sig } from '../../fixtures/reflect/world.js';
 import { staged as stagedProposal } from '../personal/w3-fixture.js';
-import { writePayloadFixture } from '../../sync/world.js';
 
 export const T1 = Date.parse('2026-11-10T12:00:00.000Z');
 /** 第二个 L0 到期轮:距上次 ≥ 6 小时 */
@@ -71,19 +70,8 @@ export async function makeEd1World(prefix: string, opts: Ed1Opts = {}): Promise<
   const s = w.s;
   await put(s, path.join(s.f.repo, 'kit.toml'), KIT_TOML, 0o644);
 
-  // 包内 payload(预置技能来源 `PresetSource` 读它;开发仓库里 `payload/` 是构建产物、不进 git,验证机上不存在):
-  // 用 KIT_TMP 之内的假包根 + 现有的 `KIT_PAYLOAD_DIR` 覆盖机制(生产代码路径不变,不是新测试缝)
-  const payloadRoot = path.join(s.f.repo, '.ed1-pkg');
-  await writePayloadFixture({ io: s.io, payloadRoot }, [
-    {
-      agent: 'claude',
-      path: '.claude/skills/ed1-preset-unrelated/SKILL.md',
-      content:
-        '---\nname: ed1-preset-unrelated\ndescription: 夹具预置技能,主题与候选无关\n---\n\n夹具预置技能正文:只讲咖啡冲泡的步骤,与本世界的候选无关。\n',
-      kind: 'skill',
-    },
-  ]);
-  w.env['KIT_PAYLOAD_DIR'] = payloadRoot;
+  // 前置(不是夹具能造的):`PresetSource` 经 `loadPayload(resolvePayloadRoot(io.hostEnv, …))` 读**包根**的 `payload/` 与 `integrity.json`(构建产物,不进 git);
+  // `hostEnv` 不带 `KIT_PAYLOAD_DIR`(生产如此),所以本世界必须有真构建的 payload:验证机在跑 ED1 之前执行 `tsc -p tsconfig.build.json && node scripts/build-payload.mjs`(steps 里写明)。
 
   // 证据信号(两个会话、两天;项目归属 = 采集中 cur)
   const mk = (n: number, day: string): ReturnType<typeof sig> => ({
