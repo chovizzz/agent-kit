@@ -39,6 +39,7 @@ async function guarded<T>(fn: () => Promise<T>): Promise<T | null> {
     return await fn();
   } catch (e) {
     if (e instanceof RsiLockError) throw e;
+    process.stderr.write(`FACTSDIAG guarded-catch ${e instanceof Error ? e.stack : String(e)}\n`); // DIAG-TEMP
     return null;
   }
 }
@@ -60,22 +61,22 @@ export function makeFactsProvider(d: FactsProviderDeps): FactsProviderD1a {
     wc: CandidateWorkingCopy,
   ): Promise<{ sp: StagedProposal; signals: Signal[]; runId: string } | null> {
     const auth = rec.source_proposal;
-    if (auth === null || auth === undefined) return null;
-    if (wc.id !== rec.id) return null;
-    if (wc.source.run_id !== auth.run_id || wc.source.proposal_id !== auth.proposal_id) return null;
+    if (auth === null || auth === undefined) { process.stderr.write('FACTSDIAG null#1\n'); return null; } // DIAG-TEMP
+    if (wc.id !== rec.id) { process.stderr.write('FACTSDIAG null#2\n'); return null; } // DIAG-TEMP
+    if (wc.source.run_id !== auth.run_id || wc.source.proposal_id !== auth.proposal_id) { process.stderr.write('FACTSDIAG null#3\n'); return null; } // DIAG-TEMP
     return guarded(async () => {
       const hits = (await r.staged.list()).filter(
         (s) => s.runId === auth.run_id && s.proposal.id === auth.proposal_id,
       );
       const sp = hits[0];
-      if (hits.length !== 1 || sp === undefined) return null;
-      if (!stagedMatchesRecord(sp, rec)) return null;
+      if (hits.length !== 1 || sp === undefined) { process.stderr.write('FACTSDIAG null#4\n'); return null; } // DIAG-TEMP
+      if (!stagedMatchesRecord(sp, rec)) { process.stderr.write('FACTSDIAG null#5\n'); return null; } // DIAG-TEMP
       const asked = sp.proposal.evidence.map((e) => e.sig);
       const signals = await r.signals.getMany(asked);
       const allowed = new Set(asked);
       const seen = new Set<string>();
       for (const s of signals) {
-        if (!allowed.has(s.sig_id) || seen.has(s.sig_id)) return null;
+        if (!allowed.has(s.sig_id) || seen.has(s.sig_id)) { process.stderr.write('FACTSDIAG null#6\n'); return null; } // DIAG-TEMP
         seen.add(s.sig_id);
       }
       return { sp, signals, runId: auth.run_id };
@@ -104,13 +105,13 @@ export function makeFactsProvider(d: FactsProviderDeps): FactsProviderD1a {
     wc: CandidateWorkingCopy,
   ): Promise<GateOut | null> {
     const src = await source(rec, wc);
-    if (src === null) return null;
+    if (src === null) { process.stderr.write('FACTSDIAG null#7\n'); return null; } // DIAG-TEMP
     // 草稿构建会调用注入的 fingerprint(可能抛错 / 返回非法值):同属读失败,一并受 guarded 保护(锁丢失仍原样抛)
     return guarded(async () => {
       const dr = buildDraft(src.sp, src.signals, { fingerprint: d.fingerprint });
-      if (dr.kind !== 'draft') return null;
+      if (dr.kind !== 'draft') { process.stderr.write('FACTSDIAG null#8\n'); return null; } // DIAG-TEMP
       const draft: CandidateDraft = dr.draft;
-      if (draft.id !== rec.id || draft.contentSha256 !== rec.content_sha256) return null;
+      if (draft.id !== rec.id || draft.contentSha256 !== rec.content_sha256) { process.stderr.write('FACTSDIAG null#9\n'); return null; } // DIAG-TEMP
       const verdictOf = await verdicts(src.signals);
       const trigger = draft.atom.fm.trigger;
       const ledger = await r.ledger.read();
