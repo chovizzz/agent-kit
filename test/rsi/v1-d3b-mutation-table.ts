@@ -383,7 +383,13 @@ export const V1_D3B_MUTATIONS: readonly V1D3BMutation[] = [
   {
     id: 'wired_set_drops_gitpath',
     clause: 'W0-34 第 4 条:生产集合含 gitpath_wired(与表逐项一致)',
-    edits: [swap(CAPS, "  'gitdir_tight',\n  'gitpath_wired',\n]);", "  'gitdir_tight',\n]);")],
+    edits: [
+      swap(
+        CAPS,
+        "  'gitpath_wired',\n  // D3d(W0-40第 7 条):`assemble-growth.ts` 注入",
+        '  // D3d(W0-40第 7 条):`assemble-growth.ts` 注入',
+      ),
+    ],
     tests: [T_CAPS, T_WIRED, T_GATE],
     expectRed: [
       'production_capability_table_matches_delivered',

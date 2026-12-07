@@ -333,8 +333,9 @@ export const V1_ASM_C2_MUTATIONS: readonly V1AsmC2Mutation[] = [
       {
         file: 'src/rsi/personal/stage/personal-stage.ts',
         anchor:
-          "            markRoundUnsettled(open.round, 'safety_not_settled');\n            if (c.kind === 'end_personal_round') lockLost = true;",
-        replacement: "            if (c.kind === 'end_personal_round') lockLost = true;",
+          "            markRoundUnsettled(open.round, 'safety_not_settled');\n            if (c.kind === 'end_personal_round') lockLost = true;\n            else faults.push(c.fault);\n          }\n          if (sr !== null) {",
+        replacement:
+          "            if (c.kind === 'end_personal_round') lockLost = true;\n            else faults.push(c.fault);\n          }\n          if (sr !== null) {",
       },
     ],
     tests: ['rsi/c2/c2-run-steps.test.ts'],

@@ -1265,8 +1265,8 @@ export const V1_ASM_B1B_MUTATIONS: readonly V1AsmB1bMutation[] = [
     edits: [
       swap(
         'src/contracts/rsi-phase-caps.ts',
-        "  'gitpath_wired',\n]);",
-        "  'gitpath_wired',\n  ...RSI_ASSEMBLY_CAPS,\n]);",
+        "  'creation_ready_real',\n]);",
+        "  'creation_ready_real',\n  ...RSI_ASSEMBLY_CAPS,\n]);",
       ),
     ],
     tests: ['rsi/store/b1b-gate.test.ts'],
