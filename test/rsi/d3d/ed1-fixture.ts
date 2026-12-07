@@ -238,7 +238,18 @@ export function lifecycleFiles(e: Ed1World): string[] | null {
     return gitIn(e, ['ls-tree', '-r', '--name-only', 'HEAD'])
       .split('\n')
       .filter((n) => n.startsWith('lifecycle/'));
-  } catch {
+  } catch (err) {
+    // DIAG-TEMP
+    const t = (a: string[]): string => {
+      try {
+        return gitIn(e, a);
+      } catch (x) {
+        return `ERR ${String(x)}`;
+      }
+    };
+    process.stderr.write(
+      `LCDIAG ${String(err)}\nHEADREF ${t(['symbolic-ref', 'HEAD'])}\nREFS ${t(['for-each-ref'])}\nLOG ${t(['log', '--all', '--oneline'])}\n`,
+    );
     return null;
   }
 }

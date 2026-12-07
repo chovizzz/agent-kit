@@ -119,7 +119,12 @@ async function readPauseDetail(
 }
 
 export function makeGrowthStep(d: GrowthAssemblyDeps): GrowthStepFn {
-  return async ({ ctx, round, l0DueNow, s0Clean }): Promise<GrowthStepReport> => {
+  const innerStep: GrowthStepFn = async ({
+    ctx,
+    round,
+    l0DueNow,
+    s0Clean,
+  }): Promise<GrowthStepReport> => {
     const ra = d.assemblies.get(round);
     if (ra === undefined) return deniedReport('round_assembly_missing');
     const cfg = ctx.sctx.config;
@@ -462,5 +467,16 @@ export function makeGrowthStep(d: GrowthAssemblyDeps): GrowthStepFn {
       }
     }
     return report;
+  };
+  // DIAG-TEMP
+  return async (i) => {
+    try {
+      const r = await innerStep(i);
+      process.stderr.write(`GROWTHDIAG ${JSON.stringify(r)}\n`);
+      return r;
+    } catch (e) {
+      process.stderr.write(`GROWTHDIAG threw ${String(e)}\n`);
+      throw e;
+    }
   };
 }

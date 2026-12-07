@@ -39,6 +39,7 @@ async function guarded<T>(fn: () => Promise<T>): Promise<T | null> {
     return await fn();
   } catch (e) {
     if (e instanceof RsiLockError) throw e;
+    process.stderr.write(`FACTSDIAG ${e instanceof Error ? e.stack : String(e)} cause=${String((e as Error).cause)}\n`); // DIAG-TEMP
     return null;
   }
 }
