@@ -32,13 +32,15 @@ export function openCallModes(text: string): string[] {
 }
 
 describe('D1b-1 架构钉子', () => {
-  it('openPersonalRepo 的生产调用方与模式:assemble-personal = [complete_only];commit.ts = [read, read, read](D3a 加 commitPersonalRewrite);purge-port.ts = [read](D3a);其余文件无调用', async () => {
+  it('openPersonalRepo 的生产调用方与模式:assemble-personal = [complete_only];commit.ts = [read, read, read](D3a 加 commitPersonalRewrite);assemble-growth.ts = [bootstrap](D3d);purge-port.ts = [read](D3a);其余文件无调用', async () => {
     const found: Record<string, string[]> = {};
     for (const f of await srcFiles(path.join(ROOT, 'src'))) {
       const modes = openCallModes(await readText(f));
       if (modes.length > 0) found[path.relative(ROOT, f)] = modes;
     }
     expect(found).toEqual({
+      // D3d(W0-40):S3 的 bootstrap 授权入口;调用点收敛由 `stage/c1b-closure` 另钉(只许 assemble-growth.ts)
+      'src/rsi/assemble-growth.ts': ['bootstrap'],
       'src/rsi/assemble-personal.ts': ['complete_only'],
       'src/rsi/personal/commit.ts': ['read', 'read', 'read'],
       'src/rsi/personal/purge-port.ts': ['read'],

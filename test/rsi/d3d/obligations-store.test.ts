@@ -191,17 +191,16 @@ describe('veto_defers_then_lands_after_freeze_seam(生产构造点 makeNearSourc
       recorder: newLayerRecorder(),
       near,
     });
-    store.put(
-      rec('rejected', {
-        id: ID_A,
-        content_sha256: head.sha256,
-        terminal_reason: 'vetoed',
-        transitions: [
-          entry(1, 'proposed', '2026-10-01T00:00:00.000Z'),
-          entry(2, 'rejected', AT_TERMINAL),
-        ],
-      }),
-    );
+    const vetoed = rec('rejected', {
+      id: ID_A,
+      content_sha256: head.sha256,
+      terminal_reason: 'vetoed',
+      transitions: [
+        entry(1, 'proposed', '2026-10-01T00:00:00.000Z'),
+        entry(2, 'rejected', AT_TERMINAL),
+      ],
+    });
+    store.put(vetoed);
     const r1 = await recoverTerminalEffects({ store, effects: sink });
     expect(r1.deferred, '冻结前').toEqual([ID_A]);
     const led1 = await sw.backend.readLedger();
@@ -211,7 +210,10 @@ describe('veto_defers_then_lands_after_freeze_seam(生产构造点 makeNearSourc
     algo.frozen = true; // 测试缝:生产不传 algo
     const r2 = await recoverTerminalEffects({ store, effects: sink });
     expect(r2.failed, JSON.stringify(r2)).toEqual([]);
-    expect(r2.applied, '冻结后(真 git 读到 HEAD 原子文件)').toEqual([ID_A]);
+    expect(
+      r2.applied,
+      `冻结后(真 git 读到 HEAD 原子文件):${JSON.stringify(r2)} near=${JSON.stringify(await near.forVeto(vetoed))}`,
+    ).toEqual([ID_A]);
     const led2 = await sw.backend.readLedger();
     expect(led2.blacklist).toHaveLength(1);
     expect(led2.blacklist[0]?.near_fp).toEqual(nearSketch(TEST_KEY, head.body));

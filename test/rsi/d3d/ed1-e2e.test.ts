@@ -6,8 +6,11 @@
  *  E1-c D3 拥有的能力键在真实表里为真,其余键的真假集合精确等于列表;
  *  E1-e 暂停下创建被拒;purge journal 在场被拒;fp.key 损坏被拒(同一世界在建仓之后、创建之前改状态)。
  * **中间事实逐步断言并带说明**(这是第一次真机跑的验收用例:一次运行要能定位卡在哪一步)。
- * 未覆盖(列「问题」):E1-d(判官信号 → `growthDenied{judge_blocked}`,S3 报告不进 `PersonalRound`,经装配可观测面只能断言「候选停在 proposed」;另见 `personal/judge-step-hook.test.ts` 的纯编排用例)、
- *  E1-f(umask × purge 改写 `.git` 0700;D3a 的真 git 改写夹具另有用例 `purge-personal/`,本块未接入 ED1 世界)。
+ *  E1-d judge_blocked_candidate_stays_proposed_e2e:判官读端口读不出来源提案(提案 yaml 超过判官读端口的 64 KiB 上限、创建侧读取不设此上限)→ G8 `judge_indeterminate`
+ *       → 候选照常创建但**停在 `proposed`**(不进 shadow;之后各轮同样,判官仍读不出),创建审计仍恰一条;对照 = E1-a(同一世界,提案不超限 → shadow)。
+ *       说明:`growthDenied{judge_blocked}` 在 S3 报告里、不进 `PersonalRound`(C1a 冻结面),装配可观测面只有「候选停在 proposed」;`growthDenied` 的记录另见 `personal/judge-step-hook.test.ts`。
+ *       真 `reject` / `injection` 信号在生产装配里由 ④b 的 `judge.run` 减影响转移为 `rejected`(W9b),不会「停在 proposed」——那是另一条路径,不属本用例。
+ *  E1-f 见 `umask-purge-rewrite.test.ts`(umask × D3a 真 git 改写 `.git` 0700;复用 D3a 的真 git 夹具与真 `createPersonalPurgePort`,不经 ED1 世界的 worker 轮次:purge 改写由前台命令 / 后台续做点驱动,不在 S3)。
  */
 import * as path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -168,6 +171,36 @@ describe('ED1 端到端(真 git)', () => {
     expect(gitIn(e, ['rev-parse', '--verify', 'HEAD'])).toMatch(/^[0-9a-f]{40}$/);
   });
 
+  it('E1-d judge_blocked_candidate_stays_proposed_e2e:判官读不出来源提案 → 候选创建后停在 proposed,不进 shadow(之后各轮同样)', async () => {
+    const e = await makeEd1World('ed1-d-', { oversizedProposal: true });
+    const r1 = await runRound(e, T1);
+    expect(r1.rounds[0]?.faults, `第 1 轮故障:${JSON.stringify(r1.rounds[0]?.faults)}`).toEqual([]);
+    expect(await exists(path.join(repoDirOf(e), '.git')), '前置:第 1 轮已建仓').toBe(true);
+    const r2 = await runRound(e, T2);
+    expect(r2.rounds[0]?.faults, `第 2 轮故障:${JSON.stringify(r2.rounds[0]?.faults)}`).toEqual([]);
+    const files = lifecycleFiles(e);
+    expect(files, '候选照常创建(创建不受 G8 约束):应恰一个记录').toHaveLength(1);
+    const file = (files as string[])[0] as string;
+    const rec = recordOf(e, file) as {
+      id: string;
+      lifecycle: string;
+      transitions: { reason: string; to: string }[];
+    };
+    expect(
+      rec.lifecycle,
+      `判官未放行 → 停在 proposed;转移:${JSON.stringify(rec.transitions)}`,
+    ).toBe('proposed');
+    expect(rec.transitions.map((t) => t.reason)).toEqual(['ingested']);
+    expect(
+      (await auditRows(e)).filter((r) => r['id'] === rec.id && r['reason'] === 'ingested'),
+      '创建审计恰一条',
+    ).toHaveLength(1);
+    // 再过一轮:仍读不出 → 仍停在 proposed(被拦的候选每步重新评估,不因时间流逝而放行)
+    const r3 = await runRound(e, T2 + 7 * 60 * 60 * 1000);
+    expect(r3.outcome).toBe('ok');
+    expect((recordOf(e, file) as { lifecycle: string }).lifecycle).toBe('proposed');
+  });
+
   it('E1-e creation_refused_while_paused:暂停标记在场 → 第 2 轮不创建(建仓照常的轮次之后加标记)', async () => {
     const e = await makeEd1World('ed1-e-pause-');
     const r1 = await runRound(e, T1);
@@ -183,7 +216,9 @@ describe('ED1 端到端(真 git)', () => {
 
   it('E1-e creation_refused_during_purge:purge journal 在场(此处为不可解析 journal,按 creation_unready 同样拒绝)→ 第 2 轮不创建', async () => {
     const e = await makeEd1World('ed1-e-purge-');
-    await runRound(e, T1);
+    const r1 = await runRound(e, T1);
+    expect(r1.rounds[0]?.faults).toEqual([]);
+    expect(await exists(path.join(repoDirOf(e), '.git')), '前置:第 1 轮已建仓').toBe(true);
     await writeFile(e.w.s.f.fx, path.join(e.w.s.rsi, 'purge-journal.json'), '{}\n', {
       mode: 0o600,
     });
@@ -194,7 +229,9 @@ describe('ED1 端到端(真 git)', () => {
 
   it('E1-e creation_denied_fp_key_corrupt:fp.key 损坏 → 第 2 轮不创建', async () => {
     const e = await makeEd1World('ed1-e-key-');
-    await runRound(e, T1);
+    const r1 = await runRound(e, T1);
+    expect(r1.rounds[0]?.faults).toEqual([]);
+    expect(await exists(path.join(repoDirOf(e), '.git')), '前置:第 1 轮已建仓').toBe(true);
     await writeFile(e.w.s.f.fx, path.join(e.w.s.rsi, 'fp.key'), 'not-a-key', {
       mode: 0o600,
     });

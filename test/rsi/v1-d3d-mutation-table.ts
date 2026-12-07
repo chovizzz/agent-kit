@@ -92,7 +92,8 @@ export const V1_D3D_MUTATIONS: readonly V1D3DMutation[] = [
       swap(`${F}/policy-reader.ts`, "enabled: a.status === 'ok' && a.enabled,", 'enabled: true,'),
     ],
     tests: [SEGC],
-    expectRed: ['invalid / absent'],
+    // 同一变异的第二个杀手:enabled 假 / 未确认各自为假(首轮 d3d1-m1 实测:两条都红,expectRed 漏列第二条)
+    expectRed: ['invalid / absent', 'enabled 假 / 未确认各自为假'],
     mustKill: ['invalid / absent'],
   },
   {
@@ -196,7 +197,13 @@ export const V1_D3D_MUTATIONS: readonly V1D3DMutation[] = [
       ),
     ],
     tests: [PIT],
-    expectRed: ['pitfall_unwired_rejected_no_breaker', '踩坑候选 + unwired'],
+    // 去掉 G3 的 unwired 红后踩坑候选不再被拒,依赖该拒绝的两条「无墓碑 / 无冷却」用例随之红(首轮 d3d1-m1 实测):同一因果链,不是无关失败
+    expectRed: [
+      'pitfall_unwired_rejected_no_breaker',
+      '踩坑候选 + unwired',
+      'pitfall_unwired_rejection_writes_no_tombstone_no_cooldown',
+      '生产落地路径(recoverTerminalEffects,assemble-growth 与 S1 同调)',
+    ],
     mustKill: ['踩坑候选 + unwired'],
   },
   {
@@ -213,6 +220,8 @@ export const V1_D3D_MUTATIONS: readonly V1D3DMutation[] = [
     expectRed: [
       'pitfall_unwired_rejection_writes_no_tombstone_no_cooldown',
       'terminalEffectsOf(恢复路径同源)',
+      // 落地路径用例同样断言「pitfall_unwired 终态 → 报告全空」(首轮 d3d1-m1 实测:一并红)
+      '生产落地路径(recoverTerminalEffects,assemble-growth 与 S1 同调)',
     ],
     mustKill: ['pitfall_unwired_rejection_writes_no_tombstone_no_cooldown'],
   },
@@ -227,7 +236,11 @@ export const V1_D3D_MUTATIONS: readonly V1D3DMutation[] = [
       ),
     ],
     tests: [PIT],
-    expectRed: ['负向对照:别的闸红(g3_sessions)仍写墓碑'],
+    // 豁免扩到所有闸红后,落地路径用例的「pitfall 无墓碑」也红(首轮 d3d1-m1 实测)
+    expectRed: [
+      '负向对照:别的闸红(g3_sessions)仍写墓碑',
+      '生产落地路径(recoverTerminalEffects,assemble-growth 与 S1 同调)',
+    ],
     mustKill: ['负向对照:别的闸红(g3_sessions)仍写墓碑'],
   },
   {
@@ -479,7 +492,11 @@ export const V1_D3D_MUTATIONS: readonly V1D3DMutation[] = [
       ),
     ],
     tests: ['rsi/d3d/segb-claim.test.ts'],
-    expectRed: ['外部否决 → claim 拒绝 stale:vetoed'],
+    // 不做 checkGrowthVeto 时 pass 没有 `vetoClearAtGen`,`requireGrowth` 拒绝消费:放行用例的钩子调用同样红(首轮 d3d1-m2 实测;growth.ts PassRecord.vetoClearAtGen)
+    expectRed: [
+      '外部否决 → claim 拒绝 stale:vetoed',
+      'candidate_create 放行:返回钩子,钩子调用成功',
+    ],
     mustKill: ['外部否决 → claim 拒绝 stale:vetoed'],
   },
   {
@@ -553,8 +570,43 @@ export const V1_D3D_MUTATIONS: readonly V1D3DMutation[] = [
       ),
     ],
     tests: ['rsi/d3d/segb-stage.test.ts'],
-    expectRed: ['s3_judge_dirty_write_marks_round_unsettled'],
+    // 去掉 S3 之后的 settleSafety:「S3 内脏写、此前没扫过 → 扫尾恰一次并收敛」也红(首轮 d3d1-m2 实测:同一语句的两面)
+    expectRed: [
+      's3_judge_dirty_write_marks_round_unsettled',
+      'S3 内脏写、此前没扫过 → 扫尾恰一次并收敛',
+    ],
     mustKill: ['s3_judge_dirty_write_marks_round_unsettled'],
+  },
+  {
+    id: 'ed1_judge_blocked_ignored',
+    clause:
+      'W0-40 第 11 条 E1-d:判官未放行 → green 不转移,候选停在 proposed(G8 读端不可用 = 不增影响)',
+    edits: [
+      swap(
+        'src/rsi/personal/candidate-step.ts',
+        "if (outcome.kind === 'green' && judgeBlocked.has(rec.id)) {",
+        'if (false as boolean) {',
+      ),
+    ],
+    tests: ['rsi/d3d/ed1-e2e.test.ts'],
+    expectRed: ['judge_blocked_candidate_stays_proposed_e2e'],
+    mustKill: ['judge_blocked_candidate_stays_proposed_e2e'],
+  },
+  {
+    id: 'ed1_umask_no_tighten_after_init',
+    clause:
+      'W0-34 × D3a / W0-40 第 11 条 E1-f:`git init` 之后收紧 `.git`;改写之后 `.git` 仍 0700(umask 022 下去掉收紧点① → 红)',
+    edits: [
+      swap(
+        'src/rsi/personal/commit-journal.ts',
+        '      await tightenGitDir(c); // 收紧点①:`git init` 之后、写 initialized 之前\n',
+        '',
+      ),
+    ],
+    tests: ['rsi/d3d/umask-purge-rewrite.test.ts'],
+    // 去掉收紧点①:umask 022 下建仓得到 0755 的 `.git`,结构校验(git_dir_mode)或末尾 0700 断言红
+    expectRed: ['umask_x_purge_rewrite_git_dir_stays_0700'],
+    mustKill: ['umask_x_purge_rewrite_git_dir_stays_0700'],
   },
 ];
 

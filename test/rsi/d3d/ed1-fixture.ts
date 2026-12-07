@@ -25,6 +25,7 @@ import { commitSnapshot } from '../../../src/rsi/snapshot.js';
 import { withLock } from '../services-fixture.js';
 import { sig } from '../../fixtures/reflect/world.js';
 import { staged as stagedProposal } from '../personal/w3-fixture.js';
+import { writePayloadFixture } from '../../sync/world.js';
 
 export const T1 = Date.parse('2026-11-10T12:00:00.000Z');
 /** 第二个 L0 到期轮:距上次 ≥ 6 小时 */
@@ -54,13 +55,35 @@ max_bytes = 200000
 limit_source = "documented"
 `;
 
-export async function makeEd1World(prefix: string): Promise<Ed1World> {
+export interface Ed1Opts {
+  /**
+   * E1-d:把暂存提案 yaml 撑到超过判官读端口的 64 KiB 上限(`JUDGE_SOURCE_MAX_BYTES`),而创建侧读取(`loadRunEntries`)不设此上限:
+   * 判官读端口对「采集中」的 run 读不出提案 = `unreadable` → G8 `judge_indeterminate`(真生产路径,不是测试缝)。
+   */
+  oversizedProposal?: boolean;
+}
+
+export async function makeEd1World(prefix: string, opts: Ed1Opts = {}): Promise<Ed1World> {
   const w = await makeA4World(prefix, {
     noSignals: true,
     rsiExtra: '\n[rsi.auto]\nenabled = true\nprofile = "lite"\n',
   });
   const s = w.s;
   await put(s, path.join(s.f.repo, 'kit.toml'), KIT_TOML, 0o644);
+
+  // 包内 payload(预置技能来源 `PresetSource` 读它;开发仓库里 `payload/` 是构建产物、不进 git,验证机上不存在):
+  // 用 KIT_TMP 之内的假包根 + 现有的 `KIT_PAYLOAD_DIR` 覆盖机制(生产代码路径不变,不是新测试缝)
+  const payloadRoot = path.join(s.f.repo, '.ed1-pkg');
+  await writePayloadFixture({ io: s.io, payloadRoot }, [
+    {
+      agent: 'claude',
+      path: '.claude/skills/ed1-preset-unrelated/SKILL.md',
+      content:
+        '---\nname: ed1-preset-unrelated\ndescription: 夹具预置技能,主题与候选无关\n---\n\n夹具预置技能正文:只讲咖啡冲泡的步骤,与本世界的候选无关。\n',
+      kind: 'skill',
+    },
+  ]);
+  w.env['KIT_PAYLOAD_DIR'] = payloadRoot;
 
   // 证据信号(两个会话、两天;项目归属 = 采集中 cur)
   const mk = (n: number, day: string): ReturnType<typeof sig> => ({
@@ -88,7 +111,12 @@ export async function makeEd1World(prefix: string): Promise<Ed1World> {
   await put(
     s,
     path.join(dir, 'proposals', `${sp.proposal.id}.yaml`),
-    stringify(sp.proposal, { lineWidth: 0 }),
+    stringify(
+      opts.oversizedProposal === true
+        ? { ...sp.proposal, rationale: `${sp.proposal.rationale} ${'pad '.repeat(17_000)}` }
+        : sp.proposal,
+      { lineWidth: 0 },
+    ),
     0o644,
   );
   await put(s, path.join(dir, 'rules', 'personal', `${ATOM_ID}.md`), sp.ruleText, 0o644);
