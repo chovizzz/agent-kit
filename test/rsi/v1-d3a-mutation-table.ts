@@ -1281,11 +1281,12 @@ export const V1_D3A_MUTATIONS: readonly V1D3AMutation[] = [
   {
     // CAS 前钩子里的同一复核是纵深防御(规划期之后 old_head 固定,R2 已按同一口径放行 / 拦下),不做单点变异
     id: 'after_rewrite_flag_always_true',
-    clause: '第 9 条①(第 13 轮收紧):「已发生过改写」的前提取自 plan_gen > 1,不是恒真',
+    clause:
+      '第 9 条①(第 13 轮收紧;W0-40第 8 条改取 rewritten_once):「已发生过改写」的前提取自 journal 的 rewritten_once,不是恒真',
     edits: [
       swap(
         PP,
-        'nonTerminal(git, head, rec.frozen.ids, rec.plan_gen > 1)',
+        'nonTerminal(git, head, rec.frozen.ids, rec.rewritten_once === true)',
         'nonTerminal(git, head, rec.frozen.ids, true)',
       ),
     ],

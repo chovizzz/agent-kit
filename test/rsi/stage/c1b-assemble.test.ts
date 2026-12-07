@@ -52,7 +52,11 @@ describe('production_capability_table_matches_delivered', () => {
     expect([...RSI_ASSEMBLY_CAPS]).toContain('gitdir_tight');
     expect([...RSI_ASSEMBLY_CAPS]).toContain('gitpath_wired');
     expect([...RSI_ASSEMBLY_CAPS]).toContain('purge_personal_rewrite');
-    expect(RSI_ASSEMBLY_CAPS.length).toBe(15);
+    // D3d(W0-40第 7 条)加三键;各在注入它的提交里置真(pin 完整键列表:新增 / 删除一键 = 红)
+    for (const k of ['facts_provider_complete', 'fp_key', 'creation_ready_real'] as const) {
+      expect([...RSI_ASSEMBLY_CAPS]).toContain(k);
+    }
+    expect(RSI_ASSEMBLY_CAPS.length).toBe(18);
     for (const k of RSI_ASSEMBLY_CAPS)
       expect(PRODUCTION_CAPABILITY_TABLE[k], k).toBe(DELIVERED.has(k));
     expect([...wiredFromTable()].sort()).toEqual([

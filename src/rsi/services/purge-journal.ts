@@ -128,7 +128,10 @@ export function personalEdgeProblem(
 ): string | null {
   if (prev === undefined) {
     if (next.state === 'absent') return null;
-    return next.state === 'frozen' && next.plan_gen === 1 ? null : 'illegal_edge';
+    // 第 1 代的起点:没有任何 CAS 发生过(`rewritten_once` 不得出现)
+    return next.state === 'frozen' && next.plan_gen === 1 && next.rewritten_once === undefined
+      ? null
+      : 'illegal_edge';
   }
   if (prev.state === 'cleaned' || prev.state === 'absent') return 'illegal_edge'; // 终态不再有边
   if (next.op_id !== prev.op_id) return 'op_id_change';
@@ -153,38 +156,54 @@ export function personalEdgeProblem(
     if (!frozenGrows(a, b)) return 'frozen_shrink';
     return null;
   };
-  switch (`${a.state}>${b.state}`) {
-    case 'frozen>reduced':
-      return keep();
-    case 'reduced>planned_rewrite':
-      return keep();
-    case 'planned_rewrite>rewritten':
-      return keep() ?? (a.target_tip === (b.target_tip as string) ? null : 'target_tip_change');
-    case 'rewritten>verified': {
-      const k = keep();
-      return k ?? (a.target_tip === (b.target_tip as string) ? null : 'target_tip_change');
+  /**
+   * `rewritten_once`(W0-40第 8 条)单调:真不能变成缺;从缺变真**只许**在 `planned_rewrite → rewritten` 边(CAS 已发生);
+   * 其余边(含 E1 / E2 回边)继承原值。`rewritten` / `verified` / `cleaned` 为真由解析器静态保证。
+   */
+  const flag = (): string | null => {
+    const at = a.rewritten_once === true;
+    const bt = b.rewritten_once === true;
+    if (at && !bt) return 'rewritten_once_regress';
+    if (!at && bt && !(a.state === 'planned_rewrite' && b.state === 'rewritten')) {
+      return 'rewritten_once_set_off_cas_edge';
     }
-    case 'verified>cleaned': {
-      const k = keep();
-      if (k !== null) return k;
-      if (a.state !== 'verified' || b.state !== 'cleaned') return 'illegal_edge';
-      return same(a.verified, b.verified) && a.target_tip === b.target_tip
-        ? null
-        : 'verified_change';
+    return null;
+  };
+  const edge = (): string | null => {
+    switch (`${a.state}>${b.state}`) {
+      case 'frozen>reduced':
+        return keep();
+      case 'reduced>planned_rewrite':
+        return keep();
+      case 'planned_rewrite>rewritten':
+        return keep() ?? (a.target_tip === (b.target_tip as string) ? null : 'target_tip_change');
+      case 'rewritten>verified': {
+        const k = keep();
+        return k ?? (a.target_tip === (b.target_tip as string) ? null : 'target_tip_change');
+      }
+      case 'verified>cleaned': {
+        const k = keep();
+        if (k !== null) return k;
+        if (a.state !== 'verified' || b.state !== 'cleaned') return 'illegal_edge';
+        return same(a.verified, b.verified) && a.target_tip === b.target_tip
+          ? null
+          : 'verified_change';
+      }
+      case 'verified>rewritten': {
+        // 物理对象仍在(判据 e)→ 回 R5 重试:同一 plan_gen、同一 target_tip
+        const k = keep();
+        return k ?? (a.target_tip === (b.target_tip as string) ? null : 'target_tip_change');
+      }
+      case 'reduced>frozen':
+      case 'planned_rewrite>frozen':
+      case 'rewritten>frozen':
+      case 'verified>frozen':
+        return replan();
+      default:
+        return 'illegal_edge';
     }
-    case 'verified>rewritten': {
-      // 物理对象仍在(判据 e)→ 回 R5 重试:同一 plan_gen、同一 target_tip
-      const k = keep();
-      return k ?? (a.target_tip === (b.target_tip as string) ? null : 'target_tip_change');
-    }
-    case 'reduced>frozen':
-    case 'planned_rewrite>frozen':
-    case 'rewritten>frozen':
-    case 'verified>frozen':
-      return replan();
-    default:
-      return 'illegal_edge';
-  }
+  };
+  return edge() ?? flag();
 }
 
 /** 整份 journal 的单步转换检查(纯函数) */
