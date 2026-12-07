@@ -166,22 +166,97 @@ describe('marks_store_assembled_with_both_locks', () => {
 // ---------------------------------------------------------------------------
 // step_deps_literal_has_judge / s3_judge_run_not_nested_in_any_write_adapter
 // ---------------------------------------------------------------------------
+/** 联合 / undefined / any / unknown / null 之类放宽类型:必传属性不许出现 */
+function isLooseType(t: ts.TypeNode): boolean {
+  if (ts.isUnionTypeNode(t) || ts.isParenthesizedTypeNode(t)) return true;
+  return (
+    t.kind === ts.SyntaxKind.UndefinedKeyword ||
+    t.kind === ts.SyntaxKind.AnyKeyword ||
+    t.kind === ts.SyntaxKind.UnknownKeyword ||
+    t.kind === ts.SyntaxKind.NeverKeyword ||
+    t.kind === ts.SyntaxKind.VoidKeyword ||
+    (ts.isLiteralTypeNode(t) && t.literal.kind === ts.SyntaxKind.NullKeyword)
+  );
+}
+const typeRefName = (t: ts.TypeNode): string | undefined =>
+  ts.isTypeReferenceNode(t) && ts.isIdentifier(t.typeName) ? t.typeName.text : undefined;
+
+/** 属性签名 `prop` 恰一个、必选(无 `?`)且类型恰为 `want` 引用(非联合、非 any / undefined) */
+function requiredPropProblem(
+  members: readonly ts.TypeElement[],
+  prop: string,
+  want: string,
+  where: string,
+): string | undefined {
+  const m = members.filter(
+    (e): e is ts.PropertySignature =>
+      ts.isPropertySignature(e) && ts.isIdentifier(e.name) && e.name.text === prop,
+  );
+  const sig = m[0];
+  if (m.length !== 1 || sig === undefined) return `${where}:没有恰一个 ${prop} 属性签名`;
+  if (sig.questionToken !== undefined) return `${where}:${prop} 是可选属性(?:)`;
+  if (sig.type === undefined) return `${where}:${prop} 没有类型`;
+  if (isLooseType(sig.type)) return `${where}:${prop} 类型含联合 / undefined / any`;
+  if (typeRefName(sig.type) !== want) return `${where}:${prop} 类型不是 ${want}`;
+  return undefined;
+}
+
+/** 上游:`S2Ports.judge` 必选(`ra.ports.s2.judge` 因此不可能是 undefined) */
+export function s2PortsJudgeProblems(file: string, text: string): string[] {
+  const sf = parse(file, text);
+  const itf = all(sf, ts.isInterfaceDeclaration).find((d) => d.name.text === 'S2Ports');
+  if (itf === undefined) return [`${file}:没有 S2Ports 接口`];
+  const p = requiredPropProblem(itf.members, 'judge', 'JudgeReduceSlot', `${file}:S2Ports`);
+  return p === undefined ? [] : [p];
+}
+
 export function stepDepsProblems(file: string, text: string): string[] {
   const sf = parse(file, text);
-  const decl = all(sf, ts.isVariableDeclaration).find(
+  const decls = all(sf, ts.isVariableDeclaration).filter(
     (d) => ts.isIdentifier(d.name) && d.name.text === 'stepDeps',
   );
-  if (decl === undefined) return [`${file}:没有 stepDeps 声明`];
+  const decl = decls[0];
+  if (decls.length !== 1 || decl === undefined)
+    return [`${file}:stepDeps 声明数 ${decls.length} ≠ 1`];
   const out: string[] = [];
-  const ty = decl.type?.getText(sf) ?? '';
-  if (!/\bjudge\b/.test(ty)) out.push(`${file}:stepDeps 的类型没有把 judge 标为必传`);
+  // 类型:`StepDeps & { readonly judge: JudgeStepHook }`(交叉;含 StepDeps 引用;字面量成员的 judge 必选且类型精确)
+  const ty = decl.type;
+  if (ty === undefined || !ts.isIntersectionTypeNode(ty)) {
+    out.push(`${file}:stepDeps 的类型不是 StepDeps & { judge: JudgeStepHook }(交叉类型)`);
+  } else {
+    if (!ty.types.some((t) => typeRefName(t) === 'StepDeps'))
+      out.push(`${file}:stepDeps 的交叉类型不含 StepDeps`);
+    const lits = ty.types.filter(ts.isTypeLiteralNode);
+    const first = lits[0];
+    if (lits.length !== 1 || first === undefined)
+      out.push(`${file}:stepDeps 交叉类型的字面量成员数 ${lits.length} ≠ 1`);
+    else {
+      const p = requiredPropProblem(first.members, 'judge', 'JudgeStepHook', `${file}:stepDeps`);
+      if (p !== undefined) out.push(p);
+    }
+  }
   const lit = decl.initializer;
   if (lit === undefined || !ts.isObjectLiteralExpression(lit))
     return [...out, `${file}:stepDeps 不是对象字面量`];
-  const j = propOf(lit, 'judge');
-  if (j === undefined || !ts.isPropertyAssignment(j)) out.push(`${file}:stepDeps 字面量缺 judge`);
-  else if (!/^ra\.ports\.s2\.judge\b/.test(j.initializer.getText(sf)))
-    out.push(`${file}:judge 不取判官端口 ra.ports.s2.judge`);
+  if (lit.properties.some((p) => ts.isSpreadAssignment(p)))
+    out.push(`${file}:stepDeps 字面量含展开(可能覆盖 judge)`);
+  const js = lit.properties.filter(
+    (p) => p.name !== undefined && ts.isIdentifier(p.name) && p.name.text === 'judge',
+  );
+  const j = js[0];
+  if (js.length !== 1 || j === undefined || !ts.isPropertyAssignment(j))
+    out.push(`${file}:stepDeps 字面量没有恰一个 judge 属性赋值`);
+  else {
+    let init: ts.Expression = j.initializer;
+    // 允许一层 `as JudgeStepHook`(类型必须恰为 JudgeStepHook,不是 any / 联合)
+    if (ts.isAsExpression(init)) {
+      if (typeRefName(init.type) !== 'JudgeStepHook')
+        out.push(`${file}:judge 的类型断言不是 JudgeStepHook`);
+      init = init.expression;
+    }
+    if (init.getText(sf) !== 'ra.ports.s2.judge')
+      out.push(`${file}:judge 不取判官端口 ra.ports.s2.judge`);
+  }
   return out;
 }
 
@@ -214,17 +289,38 @@ describe('step_deps_literal_has_judge', () => {
       stepDepsProblems('src/rsi/assemble-growth.ts', read('src/rsi/assemble-growth.ts')),
     ).toEqual([]);
   });
-  it('正向对照:缺类型约束 / 缺 judge / 取错来源 都被报出', () => {
-    const ok =
-      'const stepDeps: StepDeps & { readonly judge: J } = { store, judge: ra.ports.s2.judge };';
+  it('正向对照:可选 / 联合 / 非交叉 / 缺 judge / 取错来源 / 展开 / any 断言 都被报出', () => {
+    const t = 'StepDeps & { readonly judge: JudgeStepHook }';
+    const ok = `const stepDeps: ${t} = { store, judge: ra.ports.s2.judge as JudgeStepHook };`;
     expect(stepDepsProblems('v.ts', ok)).toEqual([]);
     for (const b of [
       'const stepDeps: StepDeps = { store, judge: ra.ports.s2.judge };',
-      'const stepDeps: StepDeps & { readonly judge: J } = { store };',
-      'const stepDeps: StepDeps & { readonly judge: J } = { store, judge: undefined };',
-      'const stepDeps: StepDeps & { readonly judge: J } = { store, judge: other.judge };',
+      'const stepDeps: StepDeps & { readonly judge?: JudgeStepHook } = { store, judge: ra.ports.s2.judge };',
+      'const stepDeps: StepDeps & { readonly judge: JudgeStepHook | undefined } = { store, judge: ra.ports.s2.judge };',
+      'const stepDeps: StepDeps & { readonly judge: any } = { store, judge: ra.ports.s2.judge };',
+      'const stepDeps: StepDeps & { readonly judge: Other } = { store, judge: ra.ports.s2.judge };',
+      'const stepDeps: StepDeps & { readonly other: JudgeStepHook } = { store, judge: ra.ports.s2.judge };',
+      'const stepDeps: { readonly judge: JudgeStepHook } = { store, judge: ra.ports.s2.judge };',
+      `const stepDeps: ${t} = { store };`,
+      `const stepDeps: ${t} = { store, judge: undefined };`,
+      `const stepDeps: ${t} = { store, judge: other.judge };`,
+      `const stepDeps: ${t} = { store, judge: ra.ports.s2.judge, ...more };`,
+      `const stepDeps: ${t} = { store, judge: ra.ports.s2.judge as any };`,
+      `const stepDeps: ${t} = { store, judge: ra.ports.s2.judge as JudgeStepHook | undefined };`,
     ]) {
       expect(stepDepsProblems('v.ts', b), b).not.toEqual([]);
+    }
+  });
+  it('上游:S2Ports.judge 必选(真实源码);可选 / 联合 / 缺失变体被报出', () => {
+    expect(
+      s2PortsJudgeProblems('steps-types.ts', read('src/rsi/personal/steps/steps-types.ts')),
+    ).toEqual([]);
+    for (const b of [
+      'interface S2Ports { readonly judge?: JudgeReduceSlot }',
+      'interface S2Ports { readonly judge: JudgeReduceSlot | undefined }',
+      'interface S2Ports { readonly other: JudgeReduceSlot }',
+    ]) {
+      expect(s2PortsJudgeProblems('v.ts', b), b).not.toEqual([]);
     }
   });
 });
@@ -260,26 +356,92 @@ export function g8Problems(readers: string, assembly: string): string[] {
   const rs = parse('readers.ts', readers);
   const calls = all(rs, isCall).filter((c) => calleeText(c, rs) === 'checkJudgeGrowth');
   if (calls.length !== 1) out.push(`readers:checkJudgeGrowth 调用数 ${calls.length} ≠ 1`);
+  const call = calls[0];
+  if (call !== undefined) {
+    // 数据流:槽 = `src.judge.slot`;记录 = 同一方法里 `const rec = await src.judge.readRecord(..)`;
+    // 调用结果直接是 `judge` 读口的返回值(`return checkJudgeGrowth(..)`,不经改写);其它 return 一律拒绝形状
+    if (call.arguments[0]?.getText(rs) !== 'src.judge.slot')
+      out.push('readers:checkJudgeGrowth 的槽参数不是 src.judge.slot');
+    const ret = call.parent;
+    if (!ts.isReturnStatement(ret)) {
+      out.push('readers:checkJudgeGrowth 的结果没有被直接 return');
+    } else {
+      let fn: ts.Node | undefined = ret.parent;
+      while (fn !== undefined && !ts.isFunctionLike(fn)) fn = fn.parent;
+      if (
+        fn === undefined ||
+        !ts.isMethodDeclaration(fn) ||
+        !ts.isIdentifier(fn.name) ||
+        fn.name.text !== 'judge'
+      ) {
+        out.push('readers:checkJudgeGrowth 不在 GrowthReaders.judge 方法里');
+      } else {
+        const recArg = call.arguments[1];
+        const recDecl = all(fn, ts.isVariableDeclaration).find(
+          (d) =>
+            ts.isIdentifier(d.name) && recArg !== undefined && d.name.text === recArg.getText(rs),
+        );
+        const init = recDecl?.initializer;
+        if (init === undefined || !/^await src\.judge\.readRecord\(/.test(init.getText(rs)))
+          out.push('readers:checkJudgeGrowth 的记录参数不是 await src.judge.readRecord(..) 的结果');
+        for (const r of all(fn, ts.isReturnStatement).filter((x) => x !== ret)) {
+          const e = r.expression;
+          if (
+            e === undefined ||
+            !ts.isObjectLiteralExpression(e) ||
+            !/\bok:\s*false\b/.test(e.getText(rs))
+          )
+            out.push(`readers:judge 方法有非拒绝的其它 return:${r.getText(rs)}`);
+        }
+      }
+    }
+  }
   const as = parse('assemble-growth.ts', assembly);
-  const slot = all(as, ts.isPropertyAssignment).find(
+  const slots = all(as, ts.isPropertyAssignment).filter(
     (p) => ts.isIdentifier(p.name) && p.name.text === 'slot',
   );
-  if (slot === undefined || slot.initializer.getText(as) !== 'ra.judgeGrowth')
+  const slot = slots[0];
+  if (slots.length !== 1 || slot === undefined)
+    out.push(`assemble-growth:slot 赋值数 ${slots.length} ≠ 1`);
+  else if (slot.initializer.getText(as) !== 'ra.judgeGrowth')
     out.push('assemble-growth:judge 读口的 slot 不取 ra.judgeGrowth');
+  else {
+    const owner = slot.parent.parent;
+    if (
+      !ts.isPropertyAssignment(owner) ||
+      !ts.isIdentifier(owner.name) ||
+      owner.name.text !== 'judge'
+    )
+      out.push('assemble-growth:slot 不在 judge 读口来源里');
+  }
   return out;
 }
 
 describe('g8_reader_uses_checkJudgeGrowth', () => {
-  it('G8 读端调 checkJudgeGrowth 恰一次;装配把 ra.judgeGrowth 作槽传入', () => {
+  it('G8 读端调 checkJudgeGrowth 恰一次且数据流成立;装配把 ra.judgeGrowth 作槽传入', () => {
     expect(
       g8Problems(read('src/rsi/personal/growth/readers.ts'), read('src/rsi/assemble-growth.ts')),
     ).toEqual([]);
   });
-  it('正向对照:不调 / 槽取错 都被报出', () => {
-    const okR = 'export const f = (s, r) => checkJudgeGrowth(s, r);';
+  it('正向对照:不调 / 槽取错 / 记录取错 / 结果被改写 / 其它分支放行 / 位置错 都被报出', () => {
+    const okR =
+      'const m = { async judge(_r, req) { const rec = await src.judge.readRecord(req.cand.id); if (rec === null) return { ok: false, code: "x" }; return checkJudgeGrowth(src.judge.slot, rec); } };';
     const okA = 'const x = { judge: { slot: ra.judgeGrowth } };';
     expect(g8Problems(okR, okA)).toEqual([]);
-    expect(g8Problems('export const f = () => true;', okA)).not.toEqual([]);
+    for (const bad of [
+      'export const f = () => true;',
+      okR.replace('src.judge.slot', 'other.slot'),
+      okR.replace('await src.judge.readRecord(req.cand.id)', 'fake'),
+      okR.replace(
+        'return checkJudgeGrowth(src.judge.slot, rec);',
+        'const v = checkJudgeGrowth(src.judge.slot, rec); return { ok: true };',
+      ),
+      okR.replace('return { ok: false, code: "x" }', 'return { ok: true }'),
+      okR.replace('async judge(', 'async other('),
+    ]) {
+      expect(g8Problems(bad, okA), bad).not.toEqual([]);
+    }
     expect(g8Problems(okR, 'const x = { judge: { slot: other } };')).not.toEqual([]);
+    expect(g8Problems(okR, 'const x = { other: { slot: ra.judgeGrowth } };')).not.toEqual([]);
   });
 });
