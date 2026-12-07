@@ -25,6 +25,7 @@ import {
   resumeTaint,
   resumeTaintWith,
   taintNewlyExcluded,
+  taintNewlyExcludedReportWith,
   taintNewlyExcludedWith,
 } from '../../src/rsi/services/taint.js';
 import {
@@ -194,6 +195,37 @@ describe('taintNewlyExcluded(exclude)', () => {
       (await withLock(s, (l) => taintNewlyExcluded(s.ctx, l, { source: 'exclude' }))).runsMarked,
     ).toBe(0);
     expect(await allText(runDirOf(s, 'run-x'))).toContain(EXCERPT_MARK);
+  });
+
+  it('scan_complete(D3d G6):索引缺失 / 损坏 → scanComplete=false(零命中不等于完整扫描);索引可读 → true', async () => {
+    const s = await makeSvc('taint-complete-', {
+      extraToml: (f) => `exclude_dirs = [${JSON.stringify(projPath(f, 'projA'))}]\n`,
+    });
+    const rootA = await makeRoot(s, 'projA');
+    await addSignals(s, [{ id: SIG_A, key: KEY_A }]);
+    await ensureRsiDir(s);
+    await stageRun(s, 'run-x', [SIG_A]);
+    const scan = (): ReturnType<typeof taintNewlyExcludedReportWith> =>
+      withLock(s, (l) => taintNewlyExcludedReportWith(s.ctx, l, { source: 'exclude' }));
+    expect(await scan(), '索引缺失').toEqual({
+      runsMarked: 0,
+      promotesMarked: 0,
+      scanComplete: false,
+    });
+    await put(s, path.join(s.rsi, 'projects.json'), '{not json');
+    expect((await scan()).scanComplete, '索引损坏').toBe(false);
+    expect(await allText(runDirOf(s, 'run-x')), '没扫 = 没清').toContain(EXCERPT_MARK);
+    await writeIndex(s, [{ key: KEY_A, root: rootA }]);
+    await writeCountsRaw(s, countsDoc());
+    expect(await scan(), '索引可读:完整扫描,命中被标').toEqual({
+      runsMarked: 1,
+      promotesMarked: 0,
+      scanComplete: true,
+    });
+    // 既有入口的返回形状不变(不带 scanComplete)
+    expect(
+      await withLock(s, (l) => taintNewlyExcludedWith(s.ctx, l, { source: 'exclude' })),
+    ).toEqual({ runsMarked: 0, promotesMarked: 0 });
   });
 
   it('配置不可用:exclude_invalid 抛 fail-closed;配置被关(disabled)= 零结果', async () => {

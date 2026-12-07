@@ -659,6 +659,106 @@ export const V1_D3D_MUTATIONS: readonly V1D3DMutation[] = [
     expectRed: ['near_forveto_key_single_read'],
     mustKill: ['near_forveto_key_single_read'],
   },
+  {
+    id: 'rescan_ignores_incomplete_scan',
+    clause: '验收评审高 1(W0-40 第 12 条):重扫未完整(项目索引不可用)不得记 rescanDone',
+    edits: [
+      swap(
+        'src/rsi/assemble-personal.ts',
+        "if (r.scanComplete !== true) return { kind: 'incomplete', why: 'project_index_unavailable' };",
+        'void r;',
+      ),
+    ],
+    tests: ['rsi/d3d/review-fixes.test.ts'],
+    expectRed: ['未完整扫描(项目索引不可用)', 'scanComplete 不是严格 true'],
+    mustKill: ['未完整扫描(项目索引不可用)'],
+  },
+  {
+    id: 'taint_index_bad_reported_complete',
+    clause: '验收评审高 1:索引缺失 / 损坏时扫描报告必须 scanComplete=false',
+    edits: [
+      swap(
+        'src/rsi/services/taint.ts',
+        "if (index.kind !== 'ok') return { ids: [], complete: false };",
+        "if (index.kind !== 'ok') return { ids: [], complete: true };",
+      ),
+    ],
+    tests: ['rsi/taint.test.ts'],
+    expectRed: ['scan_complete(D3d G6)'],
+    mustKill: ['scan_complete(D3d G6)'],
+  },
+  {
+    id: 'claim_personal_lock_lost_as_denial',
+    clause: '验收评审高 2:claim 的个人失锁交回阶段运行器(抛 PersonalLockLost),不降成普通拒绝',
+    edits: [
+      swap(
+        'src/rsi/personal/growth/claim.ts',
+        "if (verdict.code === 'lock_lost') throw new PersonalLockLost();",
+        'void PersonalLockLost;',
+      ),
+    ],
+    tests: ['rsi/d3d/review-fixes.test.ts'],
+    expectRed: ['makeGrowthClaim 个人失锁'],
+    mustKill: ['makeGrowthClaim 个人失锁'],
+  },
+  {
+    id: 's3_aftermath_writes_after_lock_lost',
+    clause: '验收评审高 2:已知失锁后不再调度熔断 / 终态效果落地',
+    edits: [swap(GROWTH, "if (out.halted === 'lock_lost') return;", 'void 0;')],
+    tests: ['rsi/d3d/review-fixes.test.ts'],
+    expectRed: ['已知失锁'],
+    mustKill: ['已知失锁'],
+  },
+  {
+    id: 's3_breaker_bypasses_round_budget',
+    clause: '验收评审中 4:S3 的熔断与 S2 的 trip 共用每轮预算',
+    edits: [
+      swap(
+        GROWTH,
+        "if (a.budget.used('tripAndMute') >= a.budget.limit('tripAndMute')) {",
+        'if (false as boolean) {',
+      ),
+    ],
+    tests: ['rsi/d3d/review-fixes.test.ts'],
+    expectRed: ['S2 已用掉每轮 tripAndMute 预算'],
+    mustKill: ['S2 已用掉每轮 tripAndMute 预算'],
+  },
+  {
+    id: 's3_breaker_ignores_unreliable_mute',
+    clause: '验收评审中 4:trip 返回静音不可靠要记录',
+    edits: [swap(GROWTH, "if (tr.mute === 'unreliable')", 'if (false as boolean)')],
+    tests: ['rsi/d3d/review-fixes.test.ts'],
+    expectRed: ['静音不可靠'],
+    mustKill: ['静音不可靠'],
+  },
+  {
+    id: 'g5_barrier_drops_audit_probe',
+    clause: '验收评审中 3:G5 的 store 可读性含审计',
+    edits: [
+      swap(
+        GROWTH,
+        '          () => makeAuditReadabilityProbe({ fs: storeFs, clock: ctx.now }).probe(),\n',
+        '',
+      ),
+    ],
+    tests: ['rsi/d3d/review-fixes.test.ts'],
+    expectRed: ['G5 barrier 的装配'],
+    mustKill: ['G5 barrier 的装配'],
+  },
+  {
+    id: 'audit_probe_swallows_unreadable',
+    clause: '验收评审中 3:审计探针不可读必抛,不当空',
+    edits: [
+      swap(
+        'src/rsi/store/effects-ledger-reader.ts',
+        '(await loadAuditState(backend)).cls.rows.length,',
+        '(await loadAuditState(backend).catch(() => ({ cls: { rows: [] } }))).cls.rows.length,',
+      ),
+    ],
+    tests: ['rsi/d3d/review-fixes.test.ts'],
+    expectRed: ['makeAuditReadabilityProbe'],
+    mustKill: ['坏行 → 抛 StoreError'],
+  },
 ];
 
 /** 主代理执行变异后回填;实装块留空 */

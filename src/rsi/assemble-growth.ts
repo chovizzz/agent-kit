@@ -38,7 +38,7 @@ import {
 } from './assemble-personal.js';
 import { personalHome } from './personal/home-state.js';
 import { openPersonalRepo } from './personal/commit.js';
-import { runPersonalStep, type StepDeps } from './personal/candidate-step.js';
+import { runPersonalStep, type StepDeps, type StepResult } from './personal/candidate-step.js';
 import type { AuthoritativeStore, JudgeStepHook } from './personal/candidate-ports.js';
 import { recoverTerminalEffects } from './personal/effects-recover.js';
 import { makeBudgetCollector } from './personal/facts/budget-collector.js';
@@ -60,6 +60,7 @@ import { makeCreationExtra } from './personal/growth/creation-extra-real.js';
 import { makeGrowthReaders } from './personal/growth/readers.js';
 import { PersonalLockLost, isRsiLockLost } from './personal/stage/errors.js';
 import type { BothRound } from './personal/stage/round.js';
+import type { RoundBudget } from './personal/stage/settle.js';
 import type { PersonalCtx } from './personal/stage/types.js';
 import type { GrowthStepFn, GrowthStepReport } from './personal/steps/steps-types.js';
 import { makeMarksStore } from './store/marks-store.js';
@@ -108,6 +109,50 @@ export async function storeReadableBarrier(
     }
   }
   return { ok: true };
+}
+
+export interface S3AftermathDeps {
+  readonly out: Pick<StepResult, 'halted' | 'breaker' | 'transitions'>;
+  readonly report: {
+    denied: { op: string; code: string }[];
+    effectsFailed: string[];
+  };
+  readonly budget: Pick<RoundBudget, 'used' | 'limit' | 'charge'>;
+  readonly trip: (
+    reasons: readonly [NonNullable<StepResult['breaker']>],
+  ) => Promise<{ mute: string }>;
+  /** 终态效果落地;返回「是否不完整」;抛错由本函数记 `terminal_effects_threw`(失锁类上抛) */
+  readonly land: () => Promise<boolean>;
+}
+
+/**
+ * `runPersonalStep` 之后的写调度(熔断 / 终态效果落地)——**已知失锁就一个写端口都不再调度**(下一轮 S1 按记录补);
+ * 熔断与 S2 的那一次 trip 共用每轮预算(持两锁轮上限 1):S2 已用掉 = 不再调(记拒绝,不抛、不绕预算);静音 `unreliable` = 没静下来,记 effectsFailed。
+ */
+export async function s3Aftermath(a: S3AftermathDeps): Promise<void> {
+  const { out, report } = a;
+  if (out.halted === 'lock_lost') return;
+  if (out.breaker !== null) {
+    if (a.budget.used('tripAndMute') >= a.budget.limit('tripAndMute')) {
+      report.denied.push({ op: 'breaker', code: 'breaker_budget_spent' });
+      report.effectsFailed.push(`breaker_not_tripped:${out.breaker}:budget_spent`);
+    } else {
+      a.budget.charge('tripAndMute');
+      const tr = await a.trip([out.breaker]);
+      report.denied.push({ op: 'breaker', code: out.breaker });
+      if (tr.mute === 'unreliable')
+        report.effectsFailed.push(`breaker_mute_unreliable:${out.breaker}`);
+    }
+  }
+  // 终态效果落地:按记录带键幂等(与 S1 同一函数);失败 = 记 effectsFailed,下一轮 S1 再补
+  if (out.transitions.length > 0) {
+    try {
+      if (await a.land()) report.effectsFailed.push('terminal_effects_incomplete');
+    } catch (e) {
+      if (isLockish(e)) throw e;
+      report.effectsFailed.push('terminal_effects_threw');
+    }
+  }
 }
 
 /** 暂停 / 标志 / 标记的细分现读(`state()` 与 `externalVeto()` 共用;读不出 → `valid: false`,按暂停处理) */
@@ -466,39 +511,19 @@ export function makeGrowthStep(d: GrowthAssemblyDeps): GrowthStepFn {
     report.created = [...out.created];
     report.denied.push(...out.growthDenied.map((g) => ({ op: g.op, code: g.code })));
     report.effectsFailed = [...out.effectsFailed];
-    // 已知失锁:之后不再调度任何写端口(熔断 / 终态效果落地都不做);下一轮 S1 按记录补。个人锁 / rsi 锁的归属由阶段运行器据 `halted` 解析
-    if (out.halted === 'lock_lost') return report;
-    if (out.breaker !== null) {
-      // 熔断与 S2 的 `evaluate_triggers` 合并后的那一次 trip **共用每轮预算**(持两锁轮上限 1):S2 已用掉 = 不再调(记拒绝,不抛、不绕预算);
-      // 端口返回的 `TripResult` 必须检查:静音 `unreliable` = 没静下来,记 effectsFailed(端口抛错原样上抛,由阶段运行器记故障)
-      const budget = ra.budget;
-      if (budget.used('tripAndMute') >= budget.limit('tripAndMute')) {
-        report.denied.push({ op: 'breaker', code: 'breaker_budget_spent' });
-        report.effectsFailed.push(`breaker_not_tripped:${out.breaker}:budget_spent`);
-      } else {
-        budget.charge('tripAndMute');
-        const tr = await ra.ports.s2.reduce.tripAndMute([out.breaker]);
-        report.denied.push({ op: 'breaker', code: out.breaker });
-        if (tr.mute === 'unreliable') {
-          report.effectsFailed.push(`breaker_mute_unreliable:${out.breaker}`);
-        }
-      }
-    }
-    // 终态效果落地:按记录带键幂等(与 S1 同一函数);失败 = 记 effectsFailed,下一轮 S1 再补
-    if (out.transitions.length > 0) {
-      const land = round.writeAdapter('effects', () =>
-        recoverTerminalEffects({ store: k.auth, effects: k.rd.keyedEffects }),
-      );
-      try {
+    await s3Aftermath({
+      out,
+      report,
+      budget: ra.budget,
+      trip: (reasons) => ra.ports.s2.reduce.tripAndMute(reasons),
+      land: async () => {
+        const land = round.writeAdapter('effects', () =>
+          recoverTerminalEffects({ store: k.auth, effects: k.rd.keyedEffects }),
+        );
         const r = await land();
-        if (r.skipped !== null || r.failed.length > 0 || r.deferred.length > 0) {
-          report.effectsFailed.push('terminal_effects_incomplete');
-        }
-      } catch (e) {
-        if (isLockish(e)) throw e;
-        report.effectsFailed.push('terminal_effects_threw');
-      }
-    }
+        return r.skipped !== null || r.failed.length > 0 || r.deferred.length > 0;
+      },
+    });
     return report;
   };
 }
