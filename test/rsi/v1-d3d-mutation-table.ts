@@ -378,7 +378,7 @@ export const V1_D3D_MUTATIONS: readonly V1D3DMutation[] = [
     edits: [
       swap(
         'src/rsi/assemble-near.ts',
-        'return makeNearFpProducer(box.key).compute(text);',
+        'return makeNearFpProducer(key).compute(text);',
         'return [];',
       ),
     ],
