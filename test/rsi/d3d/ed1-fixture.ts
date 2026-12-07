@@ -2,7 +2,7 @@
  * ED1 夹具(D3d;W0-40 第 11 条):真 `assembleWorkerStage`(**仅两个测试缝** `phase = 1`、`wired = RSI_ASSEMBLY_CAPS`)+ 真 `RsiStore` + 真 git + 假 HOME。
  * 世界 = `makeA4World`(假 HOME / 三个项目根 / 与盐一致的 `projects.json` / 已确认状态 / 快照清单)+ 本文件补齐:
  *  - `[rsi.auto] enabled = true`(`resolveAutoConfig` ok 且 enabled);
- *  - `kit.toml` 配齐 claude / pi / codex 三个 `[budget.<agent>]`(`renderLevels` 的前提,缺任一 → 闸 internal);
+ *  - 合法 `kit.toml`(过 `KitConfigSchema`:kit / agents / channels)且配齐 claude / pi / codex 三个 `[budget.<agent>]`(`renderLevels` 的前提,缺任一 → 闸 internal);
  *  - 一个暂存 run(rule 类提案:`kind = practice`、`volatility = stable`,不涉踩坑)+ `counts.json.staged` 登记;证据信号写进信号库,项目归属 = 采集中(P);
  *  - ≥ 4 个观测会话(假 HOME 的 claude 根,cwd = 采集中项目根):其中 2 个含「同名工具失败后重试」(命中 `signature = tool:Bash`),命中率落在 G6 的 2..50%;
  *  - 候选文本不含夹具项目目录名(G4 `project_name` 检查)。
@@ -39,7 +39,18 @@ export interface Ed1World {
   evidenceSigs: string[];
 }
 
+// 真实合法的 kit.toml(过 `KitConfigSchema`):`prepareBudgetInputsWith` 要 kit.name / version、agents.enabled、channels 与三个 [budget.<agent>]
 const KIT_TOML = `[kit]
+name = "ed1-kit"
+version = "0.0.1"
+
+[agents]
+enabled = ["claude", "pi", "codex"]
+
+[channels.canary.members]
+
+[budget]
+enforce = "block"
 
 [budget.claude]
 max_bytes = 200000

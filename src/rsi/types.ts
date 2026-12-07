@@ -50,8 +50,12 @@ export interface RsiSubcommand {
 export class RsiFailClosedError extends Error {
   readonly code = 'RSI_FAIL_CLOSED';
   readonly exit: ExitCodeValue = ExitCode.FAIL_CLOSED;
-  constructor(readonly reason: RsiFailClosedReason) {
-    super(`rsi: fail-closed ${reason}`);
+  /** `detail` 只进 `cause`(可观测性),不进 message / toStable()(稳定码面不变) */
+  constructor(
+    readonly reason: RsiFailClosedReason,
+    detail?: string,
+  ) {
+    super(`rsi: fail-closed ${reason}`, detail === undefined ? undefined : { cause: detail });
   }
   toStable(): { code: 'RSI_FAIL_CLOSED'; reason: RsiFailClosedReason; exit: ExitCodeValue } {
     return { code: this.code, reason: this.reason, exit: this.exit };

@@ -119,7 +119,7 @@ async function readPauseDetail(
 }
 
 export function makeGrowthStep(d: GrowthAssemblyDeps): GrowthStepFn {
-  const innerStep: GrowthStepFn = async ({ ctx, round, l0DueNow, s0Clean }): Promise<GrowthStepReport> => {
+  return async ({ ctx, round, l0DueNow, s0Clean }): Promise<GrowthStepReport> => {
     const ra = d.assemblies.get(round);
     if (ra === undefined) return deniedReport('round_assembly_missing');
     const cfg = ctx.sctx.config;
@@ -223,7 +223,14 @@ export function makeGrowthStep(d: GrowthAssemblyDeps): GrowthStepFn {
       renderLevels: makeRenderLevels({
         inputs: async () => {
           const p = await prepareBudgetInputsWith(io.repoRoot, () => undefined);
-          if (p.inputs === undefined) throw new RsiFailClosedError('internal');
+          if (p.inputs === undefined) {
+            // 仍 fail-closed;失败类别与诊断码带进 cause,不再被吞
+            const codes = p.diagnostics.map((x) => x.code).join(',');
+            throw new RsiFailClosedError(
+              'internal',
+              `budget inputs ${p.failure ?? 'merge'}: ${codes}`,
+            );
+          }
           return { config: p.inputs.config, files: p.inputs.rendered.files };
         },
       }),
@@ -455,16 +462,5 @@ export function makeGrowthStep(d: GrowthAssemblyDeps): GrowthStepFn {
       }
     }
     return report;
-  };
-  // DIAG-TEMP
-  return async (i) => {
-    try {
-      const r = await innerStep(i);
-      process.stderr.write(`GROWTHDIAG ${JSON.stringify(r)}\n`);
-      return r;
-    } catch (e) {
-      process.stderr.write(`GROWTHDIAG threw ${String(e)}\n`);
-      throw e;
-    }
   };
 }
