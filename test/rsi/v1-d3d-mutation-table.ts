@@ -225,6 +225,20 @@ export const V1_D3D_MUTATIONS: readonly V1D3DMutation[] = [
     mustKill: ['读口抛别的错误 → 整体 null'],
   },
   {
+    id: 'render_levels_keeps_foreign_agents',
+    clause: 'W0-40 第 13 条④:renderLevels 只取 claude / pi / codex 三行',
+    edits: [
+      swap(
+        `${F}/render-levels.ts`,
+        'if (!REQUIRED.has(t.agent)) continue;',
+        'if (false as boolean) continue;',
+      ),
+    ],
+    tests: ['rsi/d3d/render-levels.test.ts'],
+    expectRed: ['其它 agent 的行(kimi)被滤掉'],
+    mustKill: ['其它 agent 的行(kimi)被滤掉'],
+  },
+  {
     id: 'pass2_non_boolean_accepted',
     clause: 'W0-40 第 13 条⑥:pass2 clean 非布尔抛',
     edits: [
