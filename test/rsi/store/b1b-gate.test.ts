@@ -40,6 +40,9 @@ describe('RSI_PHASE_REQUIRES(相位 → 必备能力)', () => {
   it('生产惰性:相位常量 0、生产装配只注入已交付的 worker_safety_skeleton / taint_scan / gitdir_tight / gitpath_wired(D3b);当前相位无缺口(提相位前恒成立)', () => {
     expect(RSI_AUTO_PHASE).toBe(0);
     expect([...RSI_PRODUCTION_WIRED_CAPS].sort()).toEqual([
+      'creation_ready_real',
+      'facts_provider_complete',
+      'fp_key',
       'gitdir_tight',
       'gitpath_wired',
       'purge_personal_rewrite',

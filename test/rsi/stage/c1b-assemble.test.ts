@@ -47,6 +47,10 @@ describe('production_capability_table_matches_delivered', () => {
       'gitdir_tight',
       'gitpath_wired',
       'purge_personal_rewrite',
+      // D3d(W0-40第 7 条):`assemble-growth.ts` 注入的三个键,在注入它们的提交里置真
+      'facts_provider_complete',
+      'fp_key',
+      'creation_ready_real',
     ]);
     // pin 住完整键列表(新增键必须在此显式登记;D3b 加 gitdir_tight / gitpath_wired,D3a 加 purge_personal_rewrite)
     expect([...RSI_ASSEMBLY_CAPS]).toContain('gitdir_tight');
@@ -60,6 +64,9 @@ describe('production_capability_table_matches_delivered', () => {
     for (const k of RSI_ASSEMBLY_CAPS)
       expect(PRODUCTION_CAPABILITY_TABLE[k], k).toBe(DELIVERED.has(k));
     expect([...wiredFromTable()].sort()).toEqual([
+      'creation_ready_real',
+      'facts_provider_complete',
+      'fp_key',
       'gitdir_tight',
       'gitpath_wired',
       'purge_personal_rewrite',

@@ -284,6 +284,10 @@ describe('D3c 架构门', () => {
         .map(([k]) => k)
         .sort(),
     ).toEqual([
+      // D3d(W0-40第 7 条)迁移:`assemble-growth.ts` 注入后三键置真(依据:契约把置真绑定到注入它的提交);其余真假集合不变
+      'creation_ready_real',
+      'facts_provider_complete',
+      'fp_key',
       'gitdir_tight',
       'gitpath_wired',
       'purge_personal_rewrite',

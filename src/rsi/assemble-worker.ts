@@ -108,9 +108,10 @@ export const PRODUCTION_CAPABILITY_TABLE: Readonly<Record<RsiAssemblyCap, boolea
     // D3a:purge 改写端口由 `assemble-purge.ts` 经 `worker-entry.ts`(后台 worker 续做点)与 `purge.ts` 的 `subcommand`(前台命令)注入;`test/rsi/purge-personal/inject.test.ts` 钉住注入点
     purge_personal_rewrite: true,
     // D3d(W0-40第 7 条):各在注入它的提交里置真
-    facts_provider_complete: false,
-    fp_key: false,
-    creation_ready_real: false,
+    // 由 `assemble-growth.ts` 注入:FactsProvider 生产读适配器(`StepDeps.facts`)/ `FpKeyPort`(S3 步首 `ensure`、`read()` 进指纹)/ 真 `CreationExtra`(`readers.extra`)
+    facts_provider_complete: true,
+    fp_key: true,
+    creation_ready_real: true,
   },
 );
 

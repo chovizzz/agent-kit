@@ -61,6 +61,10 @@ export const RSI_PRODUCTION_WIRED_CAPS: ReadonlySet<RsiAssemblyCap> = new Set<Rs
   'taint_scan',
   'gitdir_tight',
   'gitpath_wired',
+  // D3d(W0-40第 7 条):`assemble-growth.ts` 注入 FactsProvider 生产读适配器 / `FpKeyPort` / 真 `CreationExtra`
+  'facts_provider_complete',
+  'fp_key',
+  'creation_ready_real',
 ]);
 
 /** 相位 `phase`(整数下标)尚缺的能力(按 `RSI_ASSEMBLY_CAPS` 顺序;越界 / 非整数相位 = 要求全部,默认拒绝) */

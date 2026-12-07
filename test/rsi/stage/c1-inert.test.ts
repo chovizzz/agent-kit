@@ -55,6 +55,8 @@ const WIRED_ENTRIES = [
 const RUNTIME_WIRED: readonly string[] = [
   'errors.ts',
   'fallback.ts',
+  // D3d:`assemble-growth.ts`(S3 装配)经 assemble-worker 引入 growth.ts(增影响授权);只在接线入口档,严格档仍零
+  'growth.ts',
   'ladder.ts',
   'lock-identity.ts',
   'personal-stage.ts',
@@ -164,22 +166,19 @@ describe('生产惰性(C1a)', () => {
     expect(c.files.has('src/rsi/personal/stage/fallback.ts')).toBe(true);
   });
 
-  it('正向对照:接线入口若多拉 growth.ts,白名单检查必红(settle / monitoring / residual / judge-slot 自 C2 起在白名单内,不再算多拉)', () => {
+  it('正向对照:接线入口若多拉白名单外的 stage 模块(ports.ts 只许类型档),白名单检查必红;growth.ts 自 D3d 起在运行时白名单内(严格档仍零,由上面的严格入口检查钉住)', () => {
     const c = closureOf(['src/rsi/inert-probe-wired.ts'], {
       includeTypes: false,
       virtual: {
         'src/rsi/inert-probe-wired.ts':
-          "import { evaluateGrowth } from './personal/stage/growth.js';\nimport { UNAVAILABLE_JUDGE } from './personal/judge-slot.js';\nexport const x = [evaluateGrowth, UNAVAILABLE_JUDGE];",
+          "import { x as p } from './personal/stage/ports.js';\nimport { UNAVAILABLE_JUDGE } from './personal/judge-slot.js';\nexport const y = [p, UNAVAILABLE_JUDGE];",
       },
     });
     const extra = [...c.files].filter(isNew).filter((f) => !RUNTIME_WIRED.includes(f));
-    // 白名单外的新模块恰好是增影响授权 growth.ts(必红);judge-slot.ts 已在白名单内(其调用点由 c1b-closure 收敛)
-    expect(extra).toEqual(expect.arrayContaining(['src/rsi/personal/stage/growth.ts']));
+    expect(extra).toEqual(expect.arrayContaining(['src/rsi/personal/stage/ports.ts']));
     expect(extra).not.toContain('src/rsi/personal/judge-slot.ts');
-    for (const ok of ['settle.ts', 'monitoring.ts', 'residual.ts'])
-      expect(RUNTIME_WIRED).toContain(`${STAGE_DIR}${ok}`);
-    expect(RUNTIME_WIRED).toContain('src/rsi/personal/judge-slot.ts');
-    expect(RUNTIME_WIRED).not.toContain(`${STAGE_DIR}growth.ts`);
+    expect(RUNTIME_WIRED).toContain(`${STAGE_DIR}growth.ts`);
+    expect(TYPE_ONLY_WIRED).toContain(`${STAGE_DIR}ports.ts`);
   });
 
   it('正向对照:虚拟入口 import 授权模块 / 判决槽时,同一检查报出', () => {

@@ -42,6 +42,8 @@ const WRITE_ROOT = 'src/rsi/assemble-write.ts';
  * `READ_SIDE_ENTRIES` 里的 `worker.ts` 只 import 类型叶子端口,仍断言闭包不含存储核。
  */
 const PERSONAL_ROOT = 'src/rsi/assemble-personal.ts';
+/** D3d:S3 装配(经 assemble-worker 引入;带进 marks-store / creation-audit-sink / effects-ledger-reader 等存储核模块)是第三个组合根 */
+const GROWTH_ROOT = 'src/rsi/assemble-growth.ts';
 
 const storeFiles = (files: Iterable<string>): string[] =>
   [...files].filter((f) => f.startsWith('src/rsi/store/') || f === 'src/contracts/rsi-store.ts');
@@ -59,20 +61,25 @@ describe('生产惰性(B1a)', () => {
   });
 
   it('写侧入口只经 assemble-write.ts / assemble-personal.ts 到达存储核(两个组合根换成空模块后闭包不含存储核);两个组合根各自确实带进存储核', () => {
-    const virtual = { [WRITE_ROOT]: 'export {};', [PERSONAL_ROOT]: 'export {};' };
+    const virtual = {
+      [WRITE_ROOT]: 'export {};',
+      [PERSONAL_ROOT]: 'export {};',
+      [GROWTH_ROOT]: 'export {};',
+    };
     const cut = closureOf(WRITE_SIDE_ENTRIES, { includeTypes: false, virtual });
     expect(storeFiles(cut.files)).toEqual([]);
     expect(cut.unresolved).toEqual([]);
     const real = closureOf(WRITE_SIDE_ENTRIES, { includeTypes: false });
     expect(real.files.has(WRITE_ROOT)).toBe(true);
     expect(real.files.has(PERSONAL_ROOT)).toBe(true);
+    expect(real.files.has(GROWTH_ROOT)).toBe(true);
     expect(storeFiles(real.files)).toContain('src/rsi/store/store.ts');
     // 正向对照:只空掉其中一个组合根时,另一个仍把存储核带进来(两条路径各自独立有效,检查不是空转)
     for (const keep of [WRITE_ROOT, PERSONAL_ROOT]) {
       const other = keep === WRITE_ROOT ? PERSONAL_ROOT : WRITE_ROOT;
       const half = closureOf(WRITE_SIDE_ENTRIES, {
         includeTypes: false,
-        virtual: { [other]: 'export {};' },
+        virtual: { [other]: 'export {};', [GROWTH_ROOT]: 'export {};' },
       });
       expect(half.files.has(keep)).toBe(true);
       expect(storeFiles(half.files)).toContain('src/rsi/store/store.ts');
