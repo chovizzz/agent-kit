@@ -1434,6 +1434,161 @@ export const V1_D3A_RESULTS: readonly V1D3AResult[] = [
     restored: true,
   },
   {
+    id: 'extra_refs_ignored',
+    failed: 3,
+    skipped: 0,
+    killedBy: [
+      'CAS 与清理前的再核 extra_ref_after_plan_blocks_cas:R3 与 CAS 之间出现别的引用 → extra_refs,rsi 引用不动',
+      'CAS 与清理前的再核 extra_ref_after_cas_blocks_cleanup:CAS 之后出现别的分支 → 先 extra_refs,不清它的 reflog(破坏性清理之前再核 R0)',
+      '前提不满足 → 需人处置类 stay,历史与引用逐字不动 extra_refs:有 refs/heads/rsi 以外的引用(标签)→ stay,不删用户引用',
+    ],
+    restored: true,
+  },
+  {
+    id: 'message_not_redacted',
+    failed: 4,
+    skipped: 0,
+    killedBy: [
+      '主路径:改写 + 清理 完整驱动 → cleaned;判据 a–e 成立;保留候选与无关文件完好;旧对象物理消失',
+      '主路径:改写 + 清理 作者 / 提交者 / 日期逐字保留:保留提交的身份信息在改写后不变',
+      '主路径:改写 + 清理 unknown_provenance:缺 source_proposal 的候选不纳入 F,只作为报告项给观察者',
+      '终态与不存在 SHA_X 只作为内容摘要出现于记录;消息里含 content_sha256 的提交整条被替换(判据 d 的 sha 分支)',
+    ],
+    restored: true,
+  },
+  {
+    id: 'f_paths_kept',
+    failed: 10,
+    skipped: 0,
+    killedBy: [
+      'E1:规划期间出现新写入 manual_commit_before_cas:planned_rewrite 之后别的写者提交了新成员 → 回 frozen(plan_gen+1,frozen 并集),最终新成员也被清除',
+      'E1:规划期间出现新写入 用户在清理前提交了无关内容:被并入后保留(提交不丢),F 路径仍清除',
+      'E1:规划期间出现新写入 LATE_RUN 与 KEEP_RUN 不在 taint 集合内的候选不被误删',
+      'E2 / 物理清理 rewritten 之后新提交重新引入 F 路径 → 判据失败走 E2:回 frozen(plan_gen+1),再次改写后清除',
+      'E2 / 物理清理 rewritten 之后新提交以相同字节重新引入 F 路径(oid 已在 F 内,补扫不命中)→ 判据 b 失败走 E2:回 frozen(plan_gen+1),再次改写后清除',
+      'E2 / 物理清理 verified 之后快照变化(新增 reflog / 引用)→ 回 rewritten(旧证明失效),再次验证后 cleaned',
+      '主路径:改写 + 清理 完整驱动 → cleaned;判据 a–e 成立;保留候选与无关文件完好;旧对象物理消失',
+      '主路径:改写 + 清理 作者 / 提交者 / 日期逐字保留:保留提交的身份信息在改写后不变',
+      '主路径:改写 + 清理 unknown_provenance:缺 source_proposal 的候选不纳入 F,只作为报告项给观察者',
+      '终态与不存在 SHA_X 只作为内容摘要出现于记录;消息里含 content_sha256 的提交整条被替换(判据 d 的 sha 分支)',
+    ],
+    restored: true,
+  },
+  {
+    id: 'author_not_verbatim',
+    failed: 2,
+    skipped: 0,
+    killedBy: [
+      '主路径:改写 + 清理 作者 / 提交者 / 日期逐字保留:保留提交的身份信息在改写后不变',
+      '主路径:改写 + 清理 无命中的 taint run(F 为空)→ 不改历史:target_tip 与旧 tip 逐字相同,CAS 免做,仍走完到 cleaned',
+    ],
+    restored: true,
+  },
+  {
+    id: 'cleanup_gc_dropped',
+    failed: 8,
+    skipped: 0,
+    killedBy: [
+      'E1:规划期间出现新写入 manual_commit_before_cas:planned_rewrite 之后别的写者提交了新成员 → 回 frozen(plan_gen+1,frozen 并集),最终新成员也被清除',
+      'E1:规划期间出现新写入 用户在清理前提交了无关内容:被并入后保留(提交不丢),F 路径仍清除',
+      'E1:规划期间出现新写入 LATE_RUN 与 KEEP_RUN 不在 taint 集合内的候选不被误删',
+      'E2 / 物理清理 rewritten 之后新提交重新引入 F 路径 → 判据失败走 E2:回 frozen(plan_gen+1),再次改写后清除',
+      'E2 / 物理清理 rewritten 之后新提交以相同字节重新引入 F 路径(oid 已在 F 内,补扫不命中)→ 判据 b 失败走 E2:回 frozen(plan_gen+1),再次改写后清除',
+      'E2 / 物理清理 verified 之后快照变化(新增 reflog / 引用)→ 回 rewritten(旧证明失效),再次验证后 cleaned',
+      '主路径:改写 + 清理 完整驱动 → cleaned;判据 a–e 成立;保留候选与无关文件完好;旧对象物理消失',
+      '主路径:改写 + 清理 unknown_provenance:缺 source_proposal 的候选不纳入 F,只作为报告项给观察者',
+    ],
+    restored: true,
+  },
+  {
+    id: 'cleanup_reflog_kept',
+    failed: 10,
+    skipped: 0,
+    killedBy: [
+      'E1:规划期间出现新写入 manual_commit_before_cas:planned_rewrite 之后别的写者提交了新成员 → 回 frozen(plan_gen+1,frozen 并集),最终新成员也被清除',
+      'E1:规划期间出现新写入 用户在清理前提交了无关内容:被并入后保留(提交不丢),F 路径仍清除',
+      'E1:规划期间出现新写入 LATE_RUN 与 KEEP_RUN 不在 taint 集合内的候选不被误删',
+      'E2 / 物理清理 rewritten 之后新提交重新引入 F 路径 → 判据失败走 E2:回 frozen(plan_gen+1),再次改写后清除',
+      'E2 / 物理清理 rewritten 之后新提交以相同字节重新引入 F 路径(oid 已在 F 内,补扫不命中)→ 判据 b 失败走 E2:回 frozen(plan_gen+1),再次改写后清除',
+      'E2 / 物理清理 verified 之后快照变化(新增 reflog / 引用)→ 回 rewritten(旧证明失效),再次验证后 cleaned',
+      '主路径:改写 + 清理 完整驱动 → cleaned;判据 a–e 成立;保留候选与无关文件完好;旧对象物理消失',
+      '主路径:改写 + 清理 作者 / 提交者 / 日期逐字保留:保留提交的身份信息在改写后不变',
+      '主路径:改写 + 清理 unknown_provenance:缺 source_proposal 的候选不纳入 F,只作为报告项给观察者',
+      '终态与不存在 SHA_X 只作为内容摘要出现于记录;消息里含 content_sha256 的提交整条被替换(判据 d 的 sha 分支)',
+    ],
+    restored: true,
+  },
+  {
+    id: 'still_present_blind',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      '判据 e 与快照 stillPresent:松散的不可达对象仍在 → 报出;列入 shared → 不报;不存在 → 不报',
+    ],
+    restored: true,
+  },
+  {
+    id: 'criteria_path_dropped',
+    failed: 1,
+    skipped: 0,
+    killedBy: ['判据 a–d 改写之后 F 路径 / F 的 id 出现在提交消息里 → 分别报 path / message'],
+    restored: true,
+  },
+  {
+    id: 'criteria_message_dropped',
+    failed: 1,
+    skipped: 0,
+    killedBy: ['判据 a–d 改写之后 F 路径 / F 的 id 出现在提交消息里 → 分别报 path / message'],
+    restored: true,
+  },
+  {
+    id: 'shared_blob_as_failure',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      '判据 a–d shared_blob_listed_not_failed:F 的 blob 经非 F、非 lifecycle 路径仍可达 → 逐条列出,不算失败;经 F 路径可达 → object',
+    ],
+    restored: true,
+  },
+  {
+    id: 'nonterminal_ignored',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      'rollback_pending:F 里有候选尚未到终态 F 的成员在权威记录里还是非终态(proposed)→ 暂态 stay rollback_pending,历史不动;转终态后再推进即通过',
+    ],
+    restored: true,
+  },
+  {
+    id: 'reintroduced_ignored',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      'E2 / 物理清理 rewritten 之后新提交以相同字节重新引入 F 路径(oid 已在 F 内,补扫不命中)→ 判据 b 失败走 E2:回 frozen(plan_gen+1),再次改写后清除',
+    ],
+    restored: true,
+  },
+  {
+    id: 'diverged_after_rewrite_accepted',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      'E2 / 物理清理 diverged_after_rewrite:rewritten 之后 HEAD 被 reset 到旧历史 → stay,不动引用',
+    ],
+    restored: true,
+  },
+  {
+    id: 'replan_plan_gen_const',
+    failed: 3,
+    skipped: 0,
+    killedBy: [
+      'E1:规划期间出现新写入 manual_commit_before_cas:planned_rewrite 之后别的写者提交了新成员 → 回 frozen(plan_gen+1,frozen 并集),最终新成员也被清除',
+      'E2 / 物理清理 rewritten 之后新提交重新引入 F 路径 → 判据失败走 E2:回 frozen(plan_gen+1),再次改写后清除',
+      'E2 / 物理清理 rewritten 之后新提交以相同字节重新引入 F 路径(oid 已在 F 内,补扫不命中)→ 判据 b 失败走 E2:回 frozen(plan_gen+1),再次改写后清除',
+    ],
+    restored: true,
+  },
+  {
     id: 'legacy_phase_gate_dropped',
     failed: 2,
     skipped: 0,
@@ -1444,11 +1599,141 @@ export const V1_D3A_RESULTS: readonly V1D3AResult[] = [
     restored: true,
   },
   {
+    id: 'rebuild_equality_unchecked',
+    failed: 2,
+    skipped: 0,
+    killedBy: [
+      'CAS 与清理前的再核 forged_target_tip_rejected_before_cas:planned_rewrite 记录的 target_tip 被换成别的真实提交 → personal_record_invalid,引用 / 工作树不动',
+      'CAS 与清理前的再核 forged_target_tip_same_tree_rejected_before_cas:同一棵树、不同提交 OID 的目标也不通过(独立于树校验)',
+    ],
+    restored: true,
+  },
+  {
+    id: 'recheck_not_consulted',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      'CAS 与清理前的再核 real_port_recheck_false_blocks_cas:计划在 CAS 前失效(recheck 为假)→ 不改引用、不返回 rewritten',
+    ],
+    restored: true,
+  },
+  {
+    id: 'extra_ref_after_plan_ignored',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      'CAS 与清理前的再核 extra_ref_after_plan_blocks_cas:R3 与 CAS 之间出现别的引用 → extra_refs,rsi 引用不动',
+    ],
+    restored: true,
+  },
+  {
+    id: 'extra_ref_before_cleanup_ignored',
+    failed: 2,
+    skipped: 0,
+    killedBy: [
+      'CAS 与清理前的再核 extra_ref_after_cas_blocks_cleanup:CAS 之后出现别的分支 → 先 extra_refs,不清它的 reflog(破坏性清理之前再核 R0)',
+      'R5 每一轮用现读的 tip 授权(验收 1 高 1) rewritten_retry_round_redoes_r0:快照变化重试的第 2 轮重新做 R0 —— 期间出现别的分支 → extra_refs,新分支的 reflog 与悬空对象原样',
+    ],
+    restored: true,
+  },
+  {
+    id: 'physical_gate_dropped',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      'CAS 与清理前的再核 verified_gate_rechecks_physical_objects:verified 之后只把旧 blob 写回成悬空对象(引用 / reflog 摘要都不变)→ 不得 cleaned,回 rewritten,再清后才完成',
+    ],
+    restored: true,
+  },
+  {
+    id: 'alias_names_dropped',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      '判据 a–d shared_blob_listed_not_failed:F 的 blob 经非 F、非 lifecycle 路径仍可达 → 逐条列出,不算失败;经 F 路径可达 → object',
+    ],
+    restored: true,
+  },
+  {
+    id: 'discover_prior_paths_dropped',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      'E2 换代沿用旧冻结路径 discover_keeps_prior_paths:keep.paths 里的路径即使当前历史没有任何记录引用它,也收集其全部 blob OID',
+    ],
+    restored: true,
+  },
+  {
+    id: 'r5_reflog_only_oids_unchecked',
+    failed: 2,
+    skipped: 0,
+    killedBy: [
+      'E2 换代沿用旧冻结路径 reflog_only_successor_blob_enters_oids_before_cleanup:后继提交只被 reflog 引用(分支已回到 target_tip)时,其冻结路径上的新 blob 也在 R5 清掉 reflog 之前并入 F(换代),不直接进 verified',
+      'E2 换代沿用旧冻结路径 reflog_only_copy_of_live_blob_replans:reflog-only 提交把 tip 里仍活着的 blob(保留候选的记录)写到冻结路径 → 并入 F(换代,old_head=现读 tip),随后因不可修复别名固定停留,不走到 verified',
+    ],
+    restored: true,
+  },
+  {
+    id: 'reflog_only_scan_not_lenient',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      'E2 换代沿用旧冻结路径 uncovered_scan_skips_gitlinks_lossy_paths_and_empty_frozen:只取 blob、跳过无法无损表示的路径、tip 里仍活着的 OID 也算(第 9 条②)、冻结路径为空时不跑任何 git',
+    ],
+    restored: true,
+  },
+  {
+    id: 'reflog_only_scan_takes_gitlinks',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      'E2 换代沿用旧冻结路径 uncovered_scan_skips_gitlinks_lossy_paths_and_empty_frozen:只取 blob、跳过无法无损表示的路径、tip 里仍活着的 OID 也算(第 9 条②)、冻结路径为空时不跑任何 git',
+    ],
+    restored: true,
+  },
+  {
+    id: 'rev_list_display_name_trusted',
+    failed: 2,
+    skipped: 0,
+    killedBy: [
+      '共享别名不解析有损显示名 shared_alias_with_newline_path_not_reintroduced:保留路径名含换行(截断后恰是 F 路径)→ 不误判 reintroduced,shared 列出精确路径',
+      '共享别名不解析有损显示名 shared_alias_with_leading_newline_path:保留路径以换行开头(显示名为空)→ 同样不误判',
+    ],
+    restored: true,
+  },
+  {
     id: 'done_unsettled_schema_dropped',
     failed: 1,
     skipped: 0,
     killedBy: [
       'parser:单份文档的静态有效性 done_with_unsettled_personal_rejected:done 阶段的 personal 只能是 cleaned | absent;旧版没有 personal 的 done 仍合法',
+    ],
+    restored: true,
+  },
+  {
+    id: 'physical_gate_exit_dropped',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      'CAS 与清理前的再核 verified_gate_rechecks_physical_objects_after_finalize:finalize 期间旧 blob 被写回成悬空对象(引用 / reflog 摘要不变)→ 出口复核发现,回 rewritten',
+    ],
+    restored: true,
+  },
+  {
+    id: 'non_utf8_path_accepted',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      '路径无法无损重建 non_utf8_path_unclassifiable:ls-tree 的路径含替换字符(原字节不是合法 UTF-8)→ history_unclassifiable,不改名重建',
+    ],
+    restored: true,
+  },
+  {
+    id: 'record_id_path_cache_hit_unchecked',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      'CAS 与清理前的再核 record_blob_at_other_lifecycle_path_unclassifiable:同一记录 blob 出现在别的 lifecycle 路径(blob 缓存命中)→ history_unclassifiable,不猜',
     ],
     restored: true,
   },
@@ -1467,6 +1752,24 @@ export const V1_D3A_RESULTS: readonly V1D3AResult[] = [
     skipped: 0,
     killedBy: [
       'parser:单份文档的静态有效性 personal_rewritten_requires_settled_personal:本版新增的阶段,parser 也要求 personal 为 cleaned | absent(续做读端不得绕过转换写端)',
+    ],
+    restored: true,
+  },
+  {
+    id: 'frozen_dir_path_deleted',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      '冻结路径是目录 frozen_path_is_dir_unclassifiable:冻结路径 rules/<id>.md 在某个提交里是目录(其下有文件)→ history_unclassifiable,不删子树、不宣告完成',
+    ],
+    restored: true,
+  },
+  {
+    id: 'frozen_union_unbounded',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      '冻结集上限(并集构造回边时复核) frozen_union_overflow_detected:并集任一维度超上限 → frozenWithinMax 为假(不截断);恰在上限 → 真',
     ],
     restored: true,
   },
@@ -1516,12 +1819,99 @@ export const V1_D3A_RESULTS: readonly V1D3AResult[] = [
     restored: true,
   },
   {
+    id: 'r5_retry_skips_r0',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      'R5 每一轮用现读的 tip 授权(验收 1 高 1) rewritten_retry_round_redoes_r0:快照变化重试的第 2 轮重新做 R0 —— 期间出现别的分支 → extra_refs,新分支的 reflog 与悬空对象原样',
+    ],
+    restored: true,
+  },
+  {
+    id: 'diverged_after_rewrite_inner_accepted',
+    failed: 2,
+    skipped: 0,
+    killedBy: [
+      'R5 每一轮用现读的 tip 授权(验收 1 高 1) rewritten_moved_ref_after_entry_no_cleanup:入口 ready 之后 rsi 被移到另一条线性历史 → 下一轮 diverged_after_rewrite;不再清理(悬空对象与新增 reflog 原样)',
+      'R5 每一轮用现读的 tip 授权(验收 1 高 1) rewritten_entry_ready_but_not_descendant:入口 ready(head.json 同步、工作树干净)而 HEAD 不是 target_tip 的后代 → diverged_after_rewrite;refs / reflog / 悬空对象原样',
+    ],
+    restored: true,
+  },
+  {
+    id: 'e2_old_head_stale',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      'R5 每一轮用现读的 tip 授权(验收 1 高 1) rewritten_e2_old_head_is_fresh_tip_same_bytes:第 1 轮之后 rsi 前进到以相同字节重新引入 F 路径的后代提交(补扫不命中)→ 判据失败走 E2 回 frozen,old_head 是现读 tip',
+    ],
+    restored: true,
+  },
+  {
+    id: 'prescan_replan_old_head_stale',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      'R5 每一轮用现读的 tip 授权(验收 1 高 1) rewritten_e2_old_head_is_fresh_tip:第 1 轮之后 rsi 前进到重新引入 F 的后代提交 → E2 回 frozen,old_head 是这份现读 tip(不是入口时的 HEAD)',
+    ],
+    restored: true,
+  },
+  {
+    id: 'r5_lock_assert_dropped',
+    failed: 2,
+    skipped: 0,
+    killedBy: [
+      'R5 写点丢锁(重试轮) r5_lock_lost_rsi:第 1 轮之后丢 rsi 锁、快照变化进入第 2 轮 → 第 2 轮清理之前 lock_lost 上抛,不再 expire / prune',
+      'R5 写点丢锁(重试轮) r5_lock_lost_personal:第 1 轮之后丢 personal 锁、快照变化进入第 2 轮 → 第 2 轮清理之前 lock_lost 上抛,不再 expire / prune',
+    ],
+    restored: true,
+  },
+  {
+    id: 'r5_personal_assert_dropped',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      'R5 写点丢锁(重试轮) r5_lock_lost_personal:第 1 轮之后丢 personal 锁、快照变化进入第 2 轮 → 第 2 轮清理之前 lock_lost 上抛,不再 expire / prune',
+    ],
+    restored: true,
+  },
+  {
+    id: 'r5_rsi_assert_dropped',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      'R5 写点丢锁(重试轮) r5_lock_lost_rsi:第 1 轮之后丢 rsi 锁、快照变化进入第 2 轮 → 第 2 轮清理之前 lock_lost 上抛,不再 expire / prune',
+    ],
+    restored: true,
+  },
+  {
+    id: 'lock_lost_swallowed',
+    failed: 5,
+    skipped: 0,
+    killedBy: [
+      'CAS 写点丢锁 cas_lock_lost_rsi:CAS 前钩子执行期间丢 rsi 锁 → lock_lost 原样上抛(不是 stay),引用不动',
+      'CAS 写点丢锁 cas_lock_lost_personal:CAS 前钩子执行期间丢 personal 锁 → lock_lost 原样上抛(不是 stay),引用不动',
+      'R5 写点丢锁(重试轮) r5_lock_lost_rsi:第 1 轮之后丢 rsi 锁、快照变化进入第 2 轮 → 第 2 轮清理之前 lock_lost 上抛,不再 expire / prune',
+      'R5 写点丢锁(重试轮) r5_lock_lost_personal:第 1 轮之后丢 personal 锁、快照变化进入第 2 轮 → 第 2 轮清理之前 lock_lost 上抛,不再 expire / prune',
+      'R7 写点丢锁 finalize_lock_lost_propagates:finalize 内丢锁 → 原样上抛(不是 stay),不进 cleaned,历史不动',
+    ],
+    restored: true,
+  },
+  {
     id: 'cas_post_hook_lock_unchecked',
     failed: 2,
     skipped: 0,
     killedBy: [
       'CAS 写点丢锁 cas_lock_lost_rsi:CAS 前钩子执行期间丢 rsi 锁 → lock_lost 原样上抛(不是 stay),引用不动',
       'CAS 写点丢锁 cas_lock_lost_personal:CAS 前钩子执行期间丢 personal 锁 → lock_lost 原样上抛(不是 stay),引用不动',
+    ],
+    restored: true,
+  },
+  {
+    id: 'finalize_personal_lock_not_passed',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      'R7 写点丢锁 finalize_receives_both_real_handles:端口把两把真句柄交给 finalize(personal 句柄的 assertHeld 受同一把锁约束)',
     ],
     restored: true,
   },
@@ -1592,6 +1982,24 @@ export const V1_D3A_RESULTS: readonly V1D3AResult[] = [
     restored: true,
   },
   {
+    id: 'cleanup_update_ref_derefs',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      'R5 删伪引用不解引用(验收 1 高 2) cleanup_symref_orig_head_keeps_branch:ORIG_HEAD 是指向 refs/heads/rsi 的符号引用 → 清理后 ORIG_HEAD 没了,rsi 分支与 tip 仍在,完成到 cleaned',
+    ],
+    restored: true,
+  },
+  {
+    id: 'snapshot_roots_new_side_only',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      'R6 快照的根集合含 reflog 旧侧 snapshot_roots_include_reflog_old_side:含 F 路径的提交 Z 只在某条 reflog 的旧侧 → roots 含 Z,判据报 reintroduced(path),roots 摘要随之变化',
+    ],
+    restored: true,
+  },
+  {
     id: 'gc_ancestor_symlink_ignored',
     failed: 1,
     skipped: 0,
@@ -1625,6 +2033,198 @@ export const V1_D3A_RESULTS: readonly V1D3AResult[] = [
     skipped: 0,
     killedBy: [
       '外层阶段推进:transition writer 拒绝向前跳级 engine_set_phase_is_checked_writer:引擎推进外层阶段前盘上 journal 被换掉 → PurgeTransitionError(stale_prev),不覆盖别人的内容,阶段不前进',
+    ],
+    restored: true,
+  },
+  {
+    id: 'rewrite_writer_alias_import',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      '④ 权威写出口反查:调用者 ⊆ 登记汇点 ∪ 精确白名单(不看钩子、不看拼写) D3a:改写写者 commitPersonalRewrite——src/rsi/** 里只有 purge-port.ts:planned 调用;不得别名 / 当值传递;类型上只收 kind=purge_rewrite 且必带 beforeRefUpdate;调用点的 beforeRefUpdate 是内联复核钩子',
+    ],
+    restored: true,
+  },
+  {
+    id: 'missing_record_as_terminal',
+    failed: 2,
+    skipped: 0,
+    killedBy: [
+      '高 1:权威记录缺失不是「已到终态」的证明 missing_record_with_nonterminal_history_not_rewritten:历史里最后一个版本非终态,tip 只删了记录(候选文件仍在,基线已重定)→ rollback_pending,refs 不动',
+      '高 1:权威记录缺失不是「已到终态」的证明 missing_record_with_terminal_history_proceeds:历史里最近的版本是终态,tip 只删了记录(基线已重定)→ 照常改写完成(对照:回溯历史不是一律拦截)',
+    ],
+    restored: true,
+  },
+  {
+    id: 'latest_record_picks_oldest',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      '高 1:权威记录缺失不是「已到终态」的证明 missing_record_with_nonterminal_history_not_rewritten:历史里最后一个版本非终态,tip 只删了记录(候选文件仍在,基线已重定)→ rollback_pending,refs 不动',
+    ],
+    restored: true,
+  },
+  {
+    id: 'reflog_only_live_blob_excluded',
+    failed: 3,
+    skipped: 0,
+    killedBy: [
+      'E2 换代沿用旧冻结路径 reflog_only_copy_of_live_blob_replans:reflog-only 提交把 tip 里仍活着的 blob(保留候选的记录)写到冻结路径 → 并入 F(换代,old_head=现读 tip),随后因不可修复别名固定停留,不走到 verified',
+      '高 2:reflog-only 提交写到冻结路径的 blob,tip 里仍有别名 reflog_only_blob_alive_at_ordinary_path_reported_shared:别名在普通保留路径 → 完成,sharedBlobRetained 列出该 oid 与路径',
+      '高 2:reflog-only 提交写到冻结路径的 blob,tip 里仍有别名 reflog_only_blob_alive_at_lifecycle_path_not_completed:别名是另一个候选的合法 lifecycle 记录 → 不得宣告完成',
+    ],
+    restored: true,
+  },
+  {
+    id: 'unrepairable_alias_replans',
+    failed: 3,
+    skipped: 0,
+    killedBy: [
+      'E2 换代沿用旧冻结路径 reflog_only_copy_of_live_blob_replans:reflog-only 提交把 tip 里仍活着的 blob(保留候选的记录)写到冻结路径 → 并入 F(换代,old_head=现读 tip),随后因不可修复别名固定停留,不走到 verified',
+      '高 2:reflog-only 提交写到冻结路径的 blob,tip 里仍有别名 reflog_only_blob_alive_at_lifecycle_path_not_completed:别名是另一个候选的合法 lifecycle 记录 → 不得宣告完成',
+      '中:E2 不可修复的别名不空转 e2_unrepairable_lifecycle_alias_stays_without_new_generation:待清除候选的规则路径上放着 K 的合法记录字节 → 固定停留,plan_gen 不再上涨,K 的记录保留',
+    ],
+    restored: true,
+  },
+  {
+    id: 'lifecycle_alias_misclassified',
+    failed: 2,
+    skipped: 0,
+    killedBy: [
+      '高 2:reflog-only 提交写到冻结路径的 blob,tip 里仍有别名 reflog_only_blob_alive_at_lifecycle_path_not_completed:别名是另一个候选的合法 lifecycle 记录 → 不得宣告完成',
+      '中:E2 不可修复的别名不空转 e2_unrepairable_lifecycle_alias_stays_without_new_generation:待清除候选的规则路径上放着 K 的合法记录字节 → 固定停留,plan_gen 不再上涨,K 的记录保留',
+    ],
+    restored: true,
+  },
+  {
+    id: 'marker_commit_oids_not_frozen',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      '中:旧提交消息经 .keep pack 留存 redacted_commit_kept_by_keep_pack_after_reflog_expired_is_gc_incomplete:改写之后 reflog 已被清空(旧提交不再被任何 root 持有)、旧提交被 .keep pack 留住 → 仍 gc_incomplete(R1 冻结的提交 OID 是唯一防线)',
+    ],
+    restored: true,
+  },
+  {
+    id: 'prescan_marker_commits_dropped',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      'R5 前补扫:reflog-only 的消息含 F 标识的提交 reflog_only_marker_commit_kept_by_keep_pack_is_gc_incomplete:改写之后只被 reflog 持有、消息含 F 的 id 的提交被 .keep pack 留住 → 并入 F(换代),物理仍在 → gc_incomplete',
+    ],
+    restored: true,
+  },
+  {
+    id: 'discover_prior_shas_dropped',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      'discover 沿用旧一代的 content_sha256;变空的父目录仍消失 discover_keeps_prior_shas_for_marker_commits:记录已被改写移除后,消息只含旧 sha 的后继提交仍被识别(并入 oids)',
+    ],
+    restored: true,
+  },
+  {
+    id: 'commit_oid_type_unchecked',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      '判据 c 对 commit OID / 判据 b 对目录条目 alias_less_non_commit_oid_is_unclassifiable:F.oids 里既无路径别名又不是 commit(这里是根 tree)→ history_unclassifiable,不猜',
+    ],
+    restored: true,
+  },
+  {
+    id: 'commit_oid_ignored_by_criteria_c',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      '判据 c 对 commit OID / 判据 b 对目录条目 commit_oid_reachable_is_reintroduced_object_not_shared:F.oids 里的 commit OID 仍可达 → reintroduced(object)(可修复,无 unrepairable 标记),不进共享分类',
+    ],
+    restored: true,
+  },
+  {
+    id: 'scan_tree_entries_dropped',
+    failed: 2,
+    skipped: 0,
+    killedBy: [
+      '判据 c 对 commit OID / 判据 b 对目录条目 criteria_b_sees_empty_tree_on_frozen_path:改写之后后继提交把冻结路径写成空子树 → reintroduced(path)',
+      'discover 沿用旧一代的 content_sha256;变空的父目录仍消失 lifecycle_subtree_entry_unclassifiable:lifecycle/ 下出现(空)子树条目 → 扫描 history_unclassifiable(fail-closed)',
+    ],
+    restored: true,
+  },
+  {
+    id: 'rebuild_trees_not_listed',
+    failed: 3,
+    skipped: 0,
+    killedBy: [
+      '中:空 git 子树 frozen_empty_subtree_rejected:空子树恰是冻结路径 → history_unclassifiable,refs 不动',
+      '中:空 git 子树 unrelated_empty_subtree_preserved:无关路径上的空子树改写后原样保留(逐提交)',
+      '中:空 git 子树 rebuild_direct_empty_subtrees:直测 rebuild()——冻结空子树抛 history_unclassifiable;无关空子树保留',
+    ],
+    restored: true,
+  },
+  {
+    id: 'frozen_tree_entry_unchecked',
+    failed: 2,
+    skipped: 0,
+    killedBy: [
+      '中:空 git 子树 frozen_empty_subtree_rejected:空子树恰是冻结路径 → history_unclassifiable,refs 不动',
+      '中:空 git 子树 rebuild_direct_empty_subtrees:直测 rebuild()——冻结空子树抛 history_unclassifiable;无关空子树保留',
+    ],
+    restored: true,
+  },
+  {
+    id: 'empty_tree_not_kept',
+    failed: 2,
+    skipped: 0,
+    killedBy: [
+      '中:空 git 子树 unrelated_empty_subtree_preserved:无关路径上的空子树改写后原样保留(逐提交)',
+      '中:空 git 子树 rebuild_direct_empty_subtrees:直测 rebuild()——冻结空子树抛 history_unclassifiable;无关空子树保留',
+    ],
+    restored: true,
+  },
+  {
+    id: 'emptied_parent_kept',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      'discover 沿用旧一代的 content_sha256;变空的父目录仍消失 emptied_parent_dir_still_vanishes:因删除 F 路径而变空的父目录改写后消失(区别于原本就是空树的条目)',
+    ],
+    restored: true,
+  },
+  {
+    id: 'lifecycle_tree_entry_accepted',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      'discover 沿用旧一代的 content_sha256;变空的父目录仍消失 lifecycle_subtree_entry_unclassifiable:lifecycle/ 下出现(空)子树条目 → 扫描 history_unclassifiable(fail-closed)',
+    ],
+    restored: true,
+  },
+  {
+    id: 'assemble_purge_imported_outside_entries',
+    failed: 2,
+    skipped: 0,
+    killedBy: [
+      'purge_callers_inject_personal_port 谁 import assemble-purge(src/** 全量反查,不看入口闭包):恰为 worker-entry.ts 与 purge.ts(任何新增调用方 = 红)',
+      'purge_callers_inject_personal_port tick / worker / purge-engine 的闭包(含类型)不含 assemble-purge / purge-port / purge-git / home-fs / personal/commit(正向对照:worker-entry 的闭包含它们)',
+    ],
+    restored: true,
+  },
+  {
+    id: 'record_never_seen_accepted',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      '高 1:权威记录缺失不是「已到终态」的证明 first_generation_record_never_in_history_stays:第一代、尚未发生任何改写、F 里的候选记录在 head 可达历史里从未出现 → history_unclassifiable,refs 不动(「历史里没有」只在前一代改写之后才是「已被移除」的证明)',
+    ],
+    restored: true,
+  },
+  {
+    id: 'after_rewrite_flag_always_true',
+    failed: 1,
+    skipped: 0,
+    killedBy: [
+      '高 1:权威记录缺失不是「已到终态」的证明 first_generation_record_never_in_history_stays:第一代、尚未发生任何改写、F 里的候选记录在 head 可达历史里从未出现 → history_unclassifiable,refs 不动(「历史里没有」只在前一代改写之后才是「已被移除」的证明)',
     ],
     restored: true,
   },
