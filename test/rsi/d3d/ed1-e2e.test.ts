@@ -203,6 +203,7 @@ describe('ED1 端到端(真 git)', () => {
 
   // E1-e 的拒绝证据 = 「被控变量」:拒绝期间(第 2 轮)HEAD 树里没有候选(读成功且为空,不是 git 失败),
   // 撤销同一个变量后(第 3 轮)同一世界创建出恰一个候选 —— 说明第 2 轮的无创建正是该变量造成的,而不是别的失败。
+  // `noCandidates`:lifecycleFiles 对读失败抛错,仅「已验证 HEAD 未生」才为 null → 空;
   // (拒绝码本身在 S3 报告里、不进 `PersonalRound`(C1a 冻结面),装配可观测面只有结果。)
   const noCandidates = (e: Ed1World): string[] => lifecycleFiles(e) ?? [];
 

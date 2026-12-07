@@ -231,13 +231,15 @@ export function gitIn(e: Ed1World, args: readonly string[]): string {
   return r.stdout.replace(/\n$/, '');
 }
 /**
- * HEAD 树里的 lifecycle 记录文件名(`lifecycle/<id>.json`)。仓库尚无提交(HEAD 未生) → null;
- * HEAD 已存在时 `ls-tree` 失败**抛错**(不把读失败当成「没有记录」)。
+ * HEAD 树里的 lifecycle 记录文件名(`lifecycle/<id>.json`)。**已验证**仓库可读且尚无提交(HEAD 未生、无任何 ref) → null;
+ * 其余读失败一律**抛错**(不把读失败当成「没有记录」)。
  */
 export function lifecycleFiles(e: Ed1World): string[] | null {
   try {
     gitIn(e, ['rev-parse', '--verify', '-q', 'HEAD']);
   } catch {
+    // HEAD 不可解析:只有「仓库可读且没有任何 ref(HEAD 未生)」才算「尚无提交」;`for-each-ref` 失败 / 有 ref 却无 HEAD → 抛(读失败不得折叠成空)
+    if (gitIn(e, ['for-each-ref']) !== '') throw new Error('仓库有 ref 但 HEAD 不可解析');
     return null;
   }
   return gitIn(e, ['ls-tree', '-r', '--name-only', 'HEAD'])
