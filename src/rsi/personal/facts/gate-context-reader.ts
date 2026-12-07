@@ -1,0 +1,49 @@
+/**
+ * `GateContextReader` 的生产组合(D3d Seg C;W0-40 第 9 条):五法各由一个窄来源给值,本文件只做组合与 fail-closed 收敛,不含默认值。
+ *  - `existing` / `budget`:见 `existing-collector.ts` / `budget-collector.ts`;
+ *  - `pass2Clean(text)` = 当前脱敏器第二遍 `clean`(来源注入;非布尔 → 抛);
+ *  - `replay(sig)` = 观测端口(`ShadowObserver`,与 shadow 计数同一份「有观测会话」口径)读近 30 个 UTC 日(今天及前 29 天,`VIEW_LAST_DAYS` 同口径)的会话与信号,
+ *    再用 `countShadow` 的同一个命中判定:`hitSessions = hits`,`totalSessions = sessions`;
+ *  - `failureTriggerHits`:**本块不实现**(已知未接通能力,另立块 D3e):恒抛 `GateUnavailableError` → 踩坑候选在闸处 `internal`(fail-closed,不创建);rule 类候选不调用本法(`facts-provider` 只对 pitfall 调)。
+ * `RsiLockError` 原样传播(本文件不 catch)。
+ */
+import { GateUnavailableError, type GateExisting } from '../gate-types.js';
+import type { GateBudget, CandidateDraft, ClusterSignature } from '../gate-types.js';
+import { countShadow, type ShadowObserver } from '../shadow-count.js';
+import { VIEW_LAST_DAYS } from '../view-build.js';
+import type { GateContextReader } from './facts-ports.js';
+
+export interface GateContextSources {
+  existing(): Promise<Omit<GateExisting, 'presets'>>;
+  budget(draft: CandidateDraft): Promise<GateBudget>;
+  observer: ShadowObserver;
+  pass2(text: string): Promise<{ clean: boolean }>;
+  now(): Date;
+}
+
+/** 近 30 个 UTC 日窗口的起点(今天及前 29 天的 00:00Z) */
+export function replaySinceIso(now: Date): string {
+  const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  d.setUTCDate(d.getUTCDate() - (VIEW_LAST_DAYS - 1));
+  return d.toISOString();
+}
+
+export function makeGateContextReader(s: GateContextSources): GateContextReader {
+  return {
+    failureTriggerHits: async () => {
+      throw new GateUnavailableError('failureTriggerHits');
+    },
+    existing: () => s.existing(),
+    budget: (draft) => s.budget(draft),
+    async replay(sig: ClusterSignature) {
+      const obs = await s.observer.observe(replaySinceIso(s.now()));
+      const c = countShadow(sig, obs);
+      return { hitSessions: c.hits, totalSessions: c.sessions };
+    },
+    async pass2Clean(text) {
+      const r = await s.pass2(text);
+      if (typeof r?.clean !== 'boolean') throw new Error('pass2: clean not boolean');
+      return r.clean;
+    },
+  };
+}

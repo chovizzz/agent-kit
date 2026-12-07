@@ -1,0 +1,319 @@
+/**
+ * D3d Seg C:classifier / policy / gate-context(existing / budget / replay / pass2Clean / failureTriggerHits)生产读适配器。期望值手写;来源是假件,假件遵守同一契约(读失败 = 抛错,不返回放行默认值)。
+ */
+import { describe, expect, it } from 'vitest';
+import type { RsiAutoConfig } from '../../../src/rsi/auto-config.js';
+import { RsiLockError } from '../../../src/rsi/lock-error.js';
+import {
+  makeBudgetCollector,
+  footprintOf,
+} from '../../../src/rsi/personal/facts/budget-collector.js';
+import { makeSignalClassifier } from '../../../src/rsi/personal/facts/classifier-reader.js';
+import { makeExistingCollector } from '../../../src/rsi/personal/facts/existing-collector.js';
+import {
+  makeGateContextReader,
+  replaySinceIso,
+} from '../../../src/rsi/personal/facts/gate-context-reader.js';
+import { makePolicyReader } from '../../../src/rsi/personal/facts/policy-reader.js';
+import { countShadow } from '../../../src/rsi/personal/shadow-count.js';
+import { GateUnavailableError } from '../../../src/rsi/personal/gate-types.js';
+import { runGates, validatedQuotaTargets } from '../../../src/rsi/personal/gates.js';
+import { NOW, draftOf, goodFacts, toolSignal } from '../personal/w3-fixture.js';
+
+const sig = toolSignal(1, '2026-11-01', 1);
+
+describe('classifier 读适配器', () => {
+  const mk = (c: unknown) => makeSignalClassifier({ classifyKey: async () => c as 'P' });
+  it('P / X / U 映射', async () => {
+    expect(await mk('P').classify(sig)).toEqual({ excluded: false, attribution: 'collecting' });
+    expect(await mk('X').classify(sig)).toEqual({ excluded: true, attribution: 'other' });
+    expect(await mk('U').classify(sig)).toEqual({ excluded: false, attribution: 'unknown' });
+  });
+  it('classifier_unknown_class_throws:P/X/U 以外 → 抛,不当作任何一类', async () => {
+    await expect(mk('Z').classify(sig)).rejects.toThrow('bad_class');
+  });
+  it('读失败与失锁原样抛(不包裹)', async () => {
+    const lock = new RsiLockError('internal');
+    const c = makeSignalClassifier({
+      classifyKey: async () => {
+        throw lock;
+      },
+    });
+    await expect(c.classify(sig)).rejects.toBe(lock);
+  });
+  it('用 project_key 分类', async () => {
+    const seen: string[] = [];
+    await makeSignalClassifier({
+      classifyKey: async (k) => {
+        seen.push(k);
+        return 'P';
+      },
+    }).classify(sig);
+    expect(seen).toEqual(['proj']);
+  });
+});
+
+describe('policy 读适配器', () => {
+  const ok = (enabled: boolean): RsiAutoConfig => ({
+    status: 'ok',
+    enabled,
+    profile: 'medium',
+    profile_effective: 'lite',
+    exec: 'off',
+  });
+  it('ok ∧ enabled ∧ confirmed → 全真', async () => {
+    const r = makePolicyReader({ autoConfig: () => ok(true), confirmed: async () => true });
+    expect(await r.read()).toEqual({ config_valid: true, enabled: true, authorized: true });
+  });
+  it('invalid / absent → config_valid 假且 enabled 假', async () => {
+    for (const status of ['invalid', 'absent'] as const) {
+      const r = makePolicyReader({ autoConfig: () => ({ status }), confirmed: async () => true });
+      expect(await r.read()).toEqual({ config_valid: false, enabled: false, authorized: true });
+    }
+  });
+  it('enabled 假 / 未确认各自为假', async () => {
+    const r = makePolicyReader({ autoConfig: () => ok(false), confirmed: async () => false });
+    expect(await r.read()).toEqual({ config_valid: true, enabled: false, authorized: false });
+  });
+  it('policy_confirmed_non_boolean_throws;读失败抛', async () => {
+    await expect(
+      makePolicyReader({
+        autoConfig: () => ok(true),
+        confirmed: async () => 'yes' as unknown as boolean,
+      }).read(),
+    ).rejects.toThrow();
+    await expect(
+      makePolicyReader({
+        autoConfig: () => ok(true),
+        confirmed: async () => {
+          throw new Error('io');
+        },
+      }).read(),
+    ).rejects.toThrow('io');
+  });
+});
+
+describe('existing 收集器', () => {
+  const row = (id: string, over: Record<string, unknown> = {}) => ({
+    id,
+    title: id,
+    layer: 'core',
+    do: `do ${id}`,
+    why: `why ${id}`,
+    strength: 'should',
+    org: false,
+    ...over,
+  });
+  const src = (rows: unknown[], over: Record<string, unknown> = {}) => ({
+    kitAtoms: async () => rows as never,
+    frameworkSkillIds: async () => ['agent-kit-rsi', 'commit-checklist'],
+    stableCandidates: async () => [],
+    indexProjectNames: async () => ['zeta', 'alpha'],
+    excludeNames: () => ['alpha', 'secret'],
+    ...over,
+  });
+  it('枚举:安全类 = must;框架 id = 框架技能 ∪ 预置 ∪ org;项目名去重排序', async () => {
+    const e = await makeExistingCollector(
+      src([row('a', { strength: 'must' }), row('b', { org: true }), row('c')]),
+    )();
+    expect([...e.safetyAtomIds]).toEqual(['a']);
+    expect([...e.frameworkIds].sort()).toEqual(['agent-kit-rsi', 'b', 'commit-checklist']);
+    expect(e.atoms.map((a) => a.id)).toEqual(['a', 'b', 'c']);
+    expect(e.projectNames).toEqual(['alpha', 'secret', 'zeta']);
+    expect('presets' in e).toBe(false);
+  });
+  it('空库 = 算出来的空集合', async () => {
+    const e = await makeExistingCollector(
+      src([], { indexProjectNames: async () => [], excludeNames: () => [] }),
+    )();
+    expect(e.atoms).toEqual([]);
+    expect(e.projectNames).toEqual([]);
+  });
+  it('existing_duplicate_id_throws;形状不对抛', async () => {
+    await expect(makeExistingCollector(src([row('a'), row('a')]))()).rejects.toThrow(
+      'duplicate_atom_id',
+    );
+    await expect(makeExistingCollector(src([row('a', { do: 1 })]))()).rejects.toThrow('atom_shape');
+    await expect(
+      makeExistingCollector(
+        src([], { stableCandidates: async () => [{ id: '', do: '', why: '' }] }),
+      )(),
+    ).rejects.toThrow('stable_shape');
+  });
+  it('来源读失败原样抛,不返回空集合', async () => {
+    const lock = new RsiLockError('internal');
+    await expect(
+      makeExistingCollector(
+        src([], {
+          kitAtoms: async () => {
+            throw lock;
+          },
+        }),
+      )(),
+    ).rejects.toBe(lock);
+  });
+});
+
+describe('budget 收集器', () => {
+  const levels = (l: string = 'ok') => [
+    { target: 'claude', level: l },
+    { target: 'pi', level: 'ok' },
+    { target: 'codex', level: 'ok' },
+  ];
+  const mk = (over: Record<string, unknown> = {}) =>
+    makeBudgetCollector({
+      profile: async () => 'medium',
+      renderLevels: async () => levels() as never,
+      residents: async () => [],
+      ...over,
+    });
+  const draft = draftOf();
+  it('空家目录:used 全 0(算出来的),add = footprint,单位 / 总量由固定表派生', async () => {
+    const b = await mk()(draft);
+    const f = footprintOf({
+      title: draft.atom.fm.title,
+      do: draft.atom.body.do,
+      why: draft.atom.body.why,
+      verify: draft.atom.body.verify,
+    });
+    expect(b.targets).toEqual([
+      {
+        target: 'claude',
+        unit: 'lines',
+        total: 200,
+        used: { rule: 0, pitfall: 0, skill: 0 },
+        add: f.lines,
+      },
+      {
+        target: 'pi',
+        unit: 'bytes',
+        total: 16384,
+        used: { rule: 0, pitfall: 0, skill: 0 },
+        add: f.bytes,
+      },
+      {
+        target: 'codex',
+        unit: 'bytes',
+        total: 16384,
+        used: { rule: 0, pitfall: 0, skill: 0 },
+        add: f.bytes,
+      },
+    ]);
+    expect(b).toMatchObject({ renderLevelOk: true, profile: 'medium', pairedRetirement: false });
+    expect(() => validatedQuotaTargets(b.targets)).not.toThrow();
+  });
+  it('常驻自动原子按分类、按目标单位累加', async () => {
+    const r = { category: 'pitfall', title: 't', do: 'a\nb', why: 'w', verify: 'v' } as const;
+    const b = await mk({ residents: async () => [r, r] })(draft);
+    const f = footprintOf(r);
+    expect(b.targets[0]).toMatchObject({ used: { rule: 0, pitfall: 2 * f.lines, skill: 0 } });
+    expect(b.targets[1]).toMatchObject({ used: { rule: 0, pitfall: 2 * f.bytes, skill: 0 } });
+  });
+  it('level 非 ok → renderLevelOk 假;缺 / 多 / 重复目标 → 抛', async () => {
+    expect(
+      (await mk({ renderLevels: async () => levels('near') as never })(draft)).renderLevelOk,
+    ).toBe(false);
+    for (const bad of [
+      [
+        { target: 'claude', level: 'ok' },
+        { target: 'pi', level: 'ok' },
+      ],
+      [...levels(), { target: 'x', level: 'ok' }],
+      [...levels(), { target: 'pi', level: 'ok' }],
+    ]) {
+      await expect(mk({ renderLevels: async () => bad as never })(draft)).rejects.toThrow();
+    }
+  });
+  it('budget_bad_profile_or_category_throws', async () => {
+    await expect(mk({ profile: async () => 'x' as never })(draft)).rejects.toThrow('profile');
+    await expect(
+      mk({
+        residents: async () => [{ category: 'x', title: '', do: '', why: '', verify: '' }] as never,
+      })(draft),
+    ).rejects.toThrow('resident_category');
+  });
+  it('常驻占用逼近配额 → 闸 g5_quota(pairedRetirement 恒假)', async () => {
+    const big = {
+      category: 'rule',
+      title: 't',
+      do: 'x'.repeat(1700),
+      why: 'w',
+      verify: 'v',
+    } as const;
+    const b = await mk({ residents: async () => [big, big] })(draft);
+    expect(runGates({ ...goodFacts(draft), budget: b })).toMatchObject({ kind: 'red', gate: 'g5' });
+  });
+});
+
+describe('gate-context 组合', () => {
+  const base = {
+    existing: async () => ({
+      atoms: [],
+      stableCandidates: [],
+      frameworkIds: new Set<string>(),
+      safetyAtomIds: new Set<string>(),
+      projectNames: [],
+    }),
+    budget: async () => {
+      throw new Error('unused');
+    },
+    observer: {
+      observe: async () => ({ sessions: [], signals: [] }),
+    },
+    pass2: async () => ({ clean: true }),
+    now: () => NOW,
+  };
+  it('failureTriggerHits 恒抛 GateUnavailableError(pitfall 在闸处 fail-closed)', async () => {
+    await expect(makeGateContextReader(base).failureTriggerHits('x')).rejects.toBeInstanceOf(
+      GateUnavailableError,
+    );
+  });
+  it('replay_window_is_30_utc_days_inclusive_today', () => {
+    expect(replaySinceIso(NOW)).toBe('2026-10-12T00:00:00.000Z');
+  });
+  it('replay:窗口起点传给观测端口,命中 / 总会话数取 countShadow', async () => {
+    const asked: string[] = [];
+    const sessions = [1, 2, 3, 4].map((n) => ({
+      session_ref: `s_${n.toString(16).padStart(16, '0')}`,
+      ts: '2026-11-01T00:00:00Z',
+    }));
+    const signals = [1, 2].map((n) => ({
+      ...toolSignal(n, '2026-11-01', n),
+      tool_name: 'Bash',
+      tool_error_class: 'not_found',
+    }));
+    const r = makeGateContextReader({
+      ...base,
+      observer: {
+        observe: async (since: string) => {
+          asked.push(since);
+          return { sessions, signals: signals as never };
+        },
+      },
+    });
+    const out = await r.replay({ kind: 'tool', tool_name: 'Bash' } as never);
+    expect(asked).toEqual(['2026-10-12T00:00:00.000Z']);
+    expect(out.totalSessions).toBe(4);
+    const expected = countShadow({ kind: 'tool', tool_name: 'Bash' } as never, {
+      sessions,
+      signals: signals as never,
+    });
+    expect(out).toEqual({ hitSessions: expected.hits, totalSessions: expected.sessions });
+  });
+  it('replay 读失败抛(不返回 0 / 0)', async () => {
+    const r = makeGateContextReader({
+      ...base,
+      observer: {
+        observe: async () => {
+          throw new Error('io');
+        },
+      },
+    });
+    await expect(r.replay({ kind: 'tool', tool_name: 'Bash' } as never)).rejects.toThrow('io');
+  });
+  it('pass2Clean_non_boolean_throws', async () => {
+    const r = makeGateContextReader({ ...base, pass2: async () => ({ clean: 1 as never }) });
+    await expect(r.pass2Clean('x')).rejects.toThrow();
+    expect(await makeGateContextReader(base).pass2Clean('x')).toBe(true);
+  });
+});

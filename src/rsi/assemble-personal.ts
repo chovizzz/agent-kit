@@ -30,6 +30,7 @@ import { writeRsiFileAtomic } from './canary/atomic-write.js';
 import { reconcileCaches } from './canary/canary-reconcile.js';
 import { CANARY_FILES } from './canary/files.js';
 import { readCanaryDoc } from './canary/permit-read.js';
+import { buildRsiPolicy, policyFingerprint } from './config.js';
 import { RsiLockError } from './lock-error.js';
 import type { RsiLockHandle } from './lock.js';
 import { RSI_DIR_OWNER, RSI_FILE_OWNER, rsiDirReadonly } from './lock-read.js';
@@ -53,6 +54,7 @@ import { onAnalysisOutcome } from './personal/harm-chain.js';
 import { ownerRepoFingerprints, personalHome } from './personal/home-state.js';
 import { makeJudgeEvaluate, makeJudgeReduceSlot } from './personal/judge-reduce.js';
 import type { JudgeReduceReport, JudgeReduceSlot } from './personal/judge-slot.js';
+import { readEntryGen } from './personal/read/entry-gen-read.js';
 import { makeProposalJudgeSource, type JudgeAttribution } from './personal/read/judge-source.js';
 import type { PersonalLockHandle } from './personal/personal-lock.js';
 import {
@@ -270,18 +272,22 @@ async function readPauseFacts(io: IoContext): Promise<PauseFacts> {
   return { kind: 'ok', paused };
 }
 
-/** 步骤的环境事实:相位、自动环是否生效、是否暂停(读不出 = 按暂停);`marks` 只服务 D 的 `runPersonalStep`,C2 给常量 */
+/** 步骤的环境事实:相位、自动环是否生效、是否暂停(读不出 = 按暂停);`marks` 服务 `runPersonalStep`(W0-40 第 6 条:真实来源,取代 C2 的常量) */
 export function makeEnvReader(c: RsiRef, phase: number): EnvReader {
   return {
     async read(): Promise<StepEnv> {
       const effective = isAutoLoopEffective(true, resolveAutoConfig(c.sctx.config), phase);
       const p = await readPauseFacts(c.sctx.io);
       const paused = p.kind === 'ok' ? p.paused : true;
+      // W0-40 第 6 条:marks 的真实来源。`resetGen` ← entry-gen.json(读不出 = 抛,fail-closed,不当作 0);`policyFp` ← 当前策略指纹(`[rsi]` 不可用 = '')
+      const cfg = c.sctx.config;
+      const policyFp = cfg.status === 'on' ? policyFingerprint(await buildRsiPolicy(cfg)) : '';
+      const resetGen = await readEntryGen(c.sctx.io);
       return {
         phase,
         autoLoopEffective: effective,
         autoPaused: paused,
-        marks: { enabled: effective, paused, policyFp: '', resetGen: 0 },
+        marks: { enabled: effective, paused, policyFp, resetGen },
       };
     },
   };

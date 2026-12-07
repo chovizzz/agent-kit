@@ -1,0 +1,235 @@
+/**
+ * §21 V1 D3d 必杀变异(S3 / claim / 读口 / 生产事实适配器 / 创建审计混批 / ED1 / 追加义务;W0-40)。
+ * 执行方式同 D3c(`v1-d3c-mutation-table.ts`):验证机私有检出里 cp 备份 → 按锚点替换(每个锚点在对应文件里**恰好出现一次**,prettier 之后的文本)→ 跑 `tests` →
+ * 失败集合非空、全部命中 `expectRed`、`mustKill` 每项至少命中一个、没有 skipped → cp 还原并逐文件 sha256 核对。`expectRed` 是测试名里的字面子串。
+ * 结果由主代理执行变异后回填 `V1_D3D_RESULTS`(D3d 实装块不执行变异,故留空)。
+ */
+export interface Edit {
+  file: string;
+  anchor: string;
+  replacement: string;
+}
+
+export interface V1D3DMutation {
+  id: string;
+  /** 契约条款 / 该不变量 */
+  clause: string;
+  edits: readonly Edit[];
+  /** 相对 `test/` */
+  tests: readonly string[];
+  expectRed: readonly string[];
+  mustKill: readonly string[];
+}
+
+export interface V1D3DResult {
+  id: string;
+  failed: number;
+  skipped: number;
+  killedBy: readonly string[];
+  restored: boolean;
+}
+
+const swap = (file: string, anchor: string, replacement: string): Edit => ({
+  file,
+  anchor,
+  replacement,
+});
+
+const SEGC = 'rsi/d3d/segc-readers.test.ts';
+const F = 'src/rsi/personal/facts';
+
+export const V1_D3D_MUTATIONS: readonly V1D3DMutation[] = [
+  {
+    id: 'audit_batch_mixed_check_removed',
+    clause: 'W0-40 第 13 条⑨ / W0-35 残余:创建审计批内行必须同一候选,否则 audit_batch_mixed',
+    edits: [
+      swap(
+        'src/rsi/store/creation-audit-sink.ts',
+        'if (lines.some((l) => l.id !== head.id))',
+        'if (false as boolean)',
+      ),
+    ],
+    tests: ['rsi/d3c/creation-audit-sink.test.ts'],
+    expectRed: ['audit_mixed_batch_refused'],
+    mustKill: ['audit_mixed_batch_refused'],
+  },
+  {
+    id: 'classifier_x_not_excluded',
+    clause: 'W0-40 第 13 条①:X(命中排除)→ excluded=true',
+    edits: [
+      swap(
+        `${F}/classifier-reader.ts`,
+        "return { excluded: true, attribution: 'other' };",
+        "return { excluded: false, attribution: 'other' };",
+      ),
+    ],
+    tests: [SEGC],
+    expectRed: ['P / X / U 映射'],
+    mustKill: ['P / X / U 映射'],
+  },
+  {
+    id: 'classifier_unknown_class_collecting',
+    clause: 'W0-40 第 13 条①:P/X/U 以外的值抛,不当作任何一类',
+    edits: [
+      swap(
+        `${F}/classifier-reader.ts`,
+        "throw new ClassifierReadError('bad_class');",
+        "return { excluded: false, attribution: 'collecting' };",
+      ),
+    ],
+    tests: [SEGC],
+    expectRed: ['classifier_unknown_class_throws'],
+    mustKill: ['classifier_unknown_class_throws'],
+  },
+  {
+    id: 'policy_enabled_ignores_status',
+    clause: 'W0-40 第 13 条②:非 ok 配置 enabled 恒假',
+    edits: [
+      swap(`${F}/policy-reader.ts`, "enabled: a.status === 'ok' && a.enabled,", 'enabled: true,'),
+    ],
+    tests: [SEGC],
+    expectRed: ['invalid / absent'],
+    mustKill: ['invalid / absent'],
+  },
+  {
+    id: 'policy_config_valid_always_true',
+    clause: 'W0-40 第 13 条②:config_valid = auto 解析为 ok',
+    edits: [
+      swap(`${F}/policy-reader.ts`, "config_valid: a.status === 'ok',", 'config_valid: true,'),
+    ],
+    tests: [SEGC],
+    expectRed: ['invalid / absent'],
+    mustKill: ['invalid / absent'],
+  },
+  {
+    id: 'existing_duplicate_id_allowed',
+    clause: 'W0-40 第 13 条③:同 id 重复抛',
+    edits: [
+      swap(
+        `${F}/existing-collector.ts`,
+        "if (seen.has(r.id)) throw new ExistingCollectError('duplicate_atom_id');",
+        "if (false as boolean) throw new ExistingCollectError('duplicate_atom_id');",
+      ),
+    ],
+    tests: [SEGC],
+    expectRed: ['existing_duplicate_id_throws'],
+    mustKill: ['existing_duplicate_id_throws'],
+  },
+  {
+    id: 'existing_safety_inverted',
+    clause: 'W0-40 第 13 条③:安全类 = strength=must',
+    edits: [
+      swap(
+        `${F}/existing-collector.ts`,
+        "if (r.strength === 'must') safety.add(r.id);",
+        "if (r.strength !== 'must') safety.add(r.id);",
+      ),
+    ],
+    tests: [SEGC],
+    expectRed: ['枚举:安全类 = must'],
+    mustKill: ['枚举:安全类 = must'],
+  },
+  {
+    id: 'budget_paired_retirement_true',
+    clause: 'W0-40 第 13 条④:pairedRetirement 恒假(V1 无配对退役)',
+    edits: [swap(`${F}/budget-collector.ts`, 'pairedRetirement: false', 'pairedRetirement: true')],
+    tests: [SEGC],
+    expectRed: ['空家目录:used 全 0', '常驻占用逼近配额'],
+    mustKill: ['空家目录:used 全 0'],
+  },
+  {
+    id: 'budget_used_ignored',
+    clause: 'W0-40 第 13 条④:used = 常驻自动原子占用',
+    edits: [
+      swap(
+        `${F}/budget-collector.ts`,
+        "used[r.category] += fixed.unit === 'lines' ? f.lines : f.bytes;",
+        'used[r.category] += 0 * f.lines;',
+      ),
+    ],
+    tests: [SEGC],
+    expectRed: ['常驻自动原子按分类', '常驻占用逼近配额'],
+    mustKill: ['常驻自动原子按分类'],
+  },
+  {
+    id: 'budget_near_counts_as_ok',
+    clause: 'W0-40 第 13 条④:renderLevelOk 要求各目标 level=ok',
+    edits: [
+      swap(
+        `${F}/budget-collector.ts`,
+        "QUOTA_REQUIRED_TARGETS.every((t) => lv.get(t) === 'ok')",
+        "QUOTA_REQUIRED_TARGETS.every((t) => lv.get(t) !== 'over')",
+      ),
+    ],
+    tests: [SEGC],
+    expectRed: ['level 非 ok'],
+    mustKill: ['level 非 ok'],
+  },
+  {
+    id: 'replay_window_off_by_one',
+    clause: 'W0-40 第 13 条⑤:近 30 个 UTC 日 = 今天及前 29 天',
+    edits: [swap(`${F}/gate-context-reader.ts`, '(VIEW_LAST_DAYS - 1)', 'VIEW_LAST_DAYS')],
+    tests: [SEGC],
+    expectRed: ['replay_window_is_30_utc_days_inclusive_today', 'replay:窗口起点传给观测端口'],
+    mustKill: ['replay_window_is_30_utc_days_inclusive_today'],
+  },
+  {
+    id: 'failure_trigger_hits_returns_zero',
+    clause: 'W0-40 第 13 条⑦:failureTriggerHits 未接通 = 抛(pitfall 处 fail-closed)',
+    edits: [
+      swap(
+        `${F}/gate-context-reader.ts`,
+        "throw new GateUnavailableError('failureTriggerHits');",
+        'return 0;',
+      ),
+    ],
+    tests: [SEGC],
+    expectRed: ['failureTriggerHits 恒抛'],
+    mustKill: ['failureTriggerHits 恒抛'],
+  },
+  {
+    id: 'pass2_non_boolean_accepted',
+    clause: 'W0-40 第 13 条⑥:pass2 clean 非布尔抛',
+    edits: [
+      swap(
+        `${F}/gate-context-reader.ts`,
+        "if (typeof r?.clean !== 'boolean') throw new Error('pass2: clean not boolean');",
+        "if (false as boolean) throw new Error('pass2: clean not boolean');",
+      ),
+    ],
+    tests: [SEGC],
+    expectRed: ['pass2Clean_non_boolean_throws'],
+    mustKill: ['pass2Clean_non_boolean_throws'],
+  },
+  {
+    id: 'entry_gen_missing_throws',
+    clause: 'W0-40 第 13 条⑧:entry-gen.json 缺失 = 0',
+    edits: [
+      swap(
+        'src/rsi/personal/read/entry-gen-read.ts',
+        "if (r.kind === 'missing') return 0;",
+        "if (r.kind === 'missing') throw new RsiFailClosedError('state_invalid');",
+      ),
+    ],
+    tests: ['rsi/d3d/segc-entry-gen.test.ts'],
+    expectRed: ['缺失 = 0;合法 = gen'],
+    mustKill: ['缺失 = 0;合法 = gen'],
+  },
+  {
+    id: 'entry_gen_invalid_as_zero',
+    clause: 'W0-40 第 13 条⑧:不合规 = 抛,不当 0',
+    edits: [
+      swap(
+        'src/rsi/personal/read/entry-gen-read.ts',
+        "if (!p.success) throw new RsiFailClosedError('state_invalid');",
+        'if (!p.success) return 0;',
+      ),
+    ],
+    tests: ['rsi/d3d/segc-entry-gen.test.ts'],
+    expectRed: ['entry_gen_invalid_throws'],
+    mustKill: ['entry_gen_invalid_throws'],
+  },
+];
+
+/** 主代理执行变异后回填;实装块留空 */
+export const V1_D3D_RESULTS: readonly V1D3DResult[] = [];
