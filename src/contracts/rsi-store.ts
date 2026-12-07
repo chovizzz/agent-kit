@@ -170,6 +170,8 @@ export const RSI_STORE_CAUSES = Object.freeze({
   audit_dup_key: 'audit_invalid',
   audit_key_conflict: 'audit_invalid',
   audit_key_missing: 'audit_invalid',
+  /** D3d(W0-40):创建审计批内行不是同一候选(单来源批次;不再用首行来源套全批) */
+  audit_batch_mixed: 'audit_invalid',
   audit_full: 'audit_full',
   clock_regressed: 'audit_invalid',
   sealed_interval: 'audit_invalid',

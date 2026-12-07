@@ -11,6 +11,7 @@
  *    状态已是 `stamped` / `source_committed` 而取戳仍抛(区域自相矛盾,如 `stamp_mismatch`)= 原样传播,**不降级为 replay**(那会绕过 `first` 的区域检查)。
  * 同一行的键以 `item.idem_key` 为准;行里已带的键与之不一致 → `audit_key_conflict`(同 `apply-once.ts` 的审计效果)、缺键 → `audit_key_missing`;零写入。
  * `append`(无键)一律抛 `audit_key_missing`(与 `keyedAuditSink` 同:无键行不参与键去重);`appendObservation` 原样走追加器(其规则:无键、非转移、非保护标记行)。
+ * **单来源批次(D3d,W0-40;订正 D3c 残余)**:批内各行必须是**同一候选**(`line.id` 全等),否则 `audit_batch_mixed`、零写入——来源(`first` / `replay`)只由首行判定,混批会把别的候选的行套上不属于它的来源。
  * 返回值:`appended` / `already` / `compacted` 都视为「已耐久」→ 正常返回(不返回 `'deferred'`:存储核要么落地要么抛);抛错原样传播(`sealed_interval` 由调用方按 `isSealedInterval` 识别)。
  */
 import type { RsiAuditLine } from '../../contracts/rsi-personal.js';
@@ -76,12 +77,14 @@ export function makeCreationAuditSink(d: CreationAuditSinkDeps): AuditSink {
     async appendKeyed(items): Promise<void> {
       const lines = keyedLines(items);
       if (lines.length === 0) return;
+      const head = lines[0] as RsiAuditLine;
+      if (lines.some((l) => l.id !== head.id))
+        throw new StoreError('audit_batch_mixed', 'creation_audit');
       const st = stampOf();
       if (st !== null && lines.every((l) => l.at === st.at)) {
         await d.appender.appendKeyed(lines, { kind: 'first', region: st.region });
         return;
       }
-      const head = lines[0] as RsiAuditLine;
       const source: SourceLocator = { kind: 'entry', ref: `${head.id}:${head.idem_key as string}` };
       await d.appender.appendKeyed(lines, { kind: 'replay', source });
     },
