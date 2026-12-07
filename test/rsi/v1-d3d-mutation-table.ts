@@ -467,6 +467,95 @@ export const V1_D3D_MUTATIONS: readonly V1D3DMutation[] = [
     expectRed: ['装配入口的运行时闭包:无增影响符号'],
     mustKill: ['装配入口的运行时闭包:无增影响符号'],
   },
+
+  {
+    id: 'claim_skips_veto_check',
+    clause: 'W0-40 第 1 条:claim 内 evaluateGrowth 之后必须 checkGrowthVeto(外部否决 → stale)',
+    edits: [
+      swap(
+        'src/rsi/personal/growth/claim.ts',
+        'await checkGrowthVeto(verdict, d.round, gop, d.readers);',
+        'await Promise.resolve();',
+      ),
+    ],
+    tests: ['rsi/d3d/segb-claim.test.ts'],
+    expectRed: ['外部否决 → claim 拒绝 stale:vetoed'],
+    mustKill: ['外部否决 → claim 拒绝 stale:vetoed'],
+  },
+  {
+    id: 'claim_hook_skips_require_growth',
+    clause: 'W0-40 第 1 条:返回的钩子在提交点 requireGrowth(pass 当场消费;期间有被包装的写 → 拒)',
+    edits: [
+      swap(
+        'src/rsi/personal/growth/claim.ts',
+        'requireGrowth(verdict, d.round, gop);',
+        'void verdict;',
+      ),
+    ],
+    tests: ['rsi/d3d/segb-claim.test.ts'],
+    expectRed: [
+      'claim 与钩子之间有被包装的写 → 钩子 StaleGrowth 转成 BeforeRefUpdateDenied',
+      '钩子再调 = BeforeRefUpdateDenied',
+    ],
+    mustKill: ['claim 与钩子之间有被包装的写 → 钩子 StaleGrowth 转成 BeforeRefUpdateDenied'],
+  },
+  {
+    id: 'claim_stage_ops_includes_shadow_to_canary',
+    clause:
+      'W0-40 第 1 条:GrowthStage.ops 恰为 {bootstrap, candidate_create}(其余 op → growth_unwired)',
+    edits: [
+      swap(
+        'src/rsi/personal/growth/claim.ts',
+        "new Set(['bootstrap', 'candidate_create'] as const)",
+        "new Set(['bootstrap', 'candidate_create', 'shadow_to_canary'] as never)",
+      ),
+    ],
+    tests: ['rsi/d3d/segb-claim.test.ts'],
+    expectRed: ['stage.ops 恰为'],
+    mustKill: ['stage.ops 恰为'],
+  },
+  {
+    id: 'claim_accepts_shadow_to_canary',
+    clause: 'W0-40 第 1 条:shadow_to_canary / deploy_inject → growth_unwired(零读口调用)',
+    edits: [
+      swap(
+        'src/rsi/personal/growth/claim.ts',
+        "if (op !== 'candidate_create') return { ok: false, code: 'growth_unwired' };",
+        "if (false as boolean) return { ok: false, code: 'growth_unwired' };",
+      ),
+    ],
+    tests: ['rsi/d3d/segb-claim.test.ts'],
+    expectRed: ['shadow_to_canary / deploy_inject → growth_unwired'],
+    mustKill: ['shadow_to_canary / deploy_inject → growth_unwired'],
+  },
+  {
+    id: 's3_runs_under_update_busy',
+    clause: 'W0-40 第 2 条:S3 只在 growthAccessOf = open 时运行(update_busy / 忙 / 故障不运行)',
+    edits: [
+      swap(
+        'src/rsi/personal/stage/personal-stage.ts',
+        "growthAccessOf(open, { updateBusy: ctx.updateBusy, lockLost }).kind === 'open'",
+        'true',
+      ),
+    ],
+    tests: ['rsi/d3d/segb-stage.test.ts'],
+    expectRed: ['update_busy → S3 不调用'],
+    mustKill: ['update_busy → S3 不调用'],
+  },
+  {
+    id: 's3_settle_after_growth_dropped',
+    clause: 'W0-40 第 2 条 / 计划 §7 #4:S3 之后再调一次 settleSafety(S3 内脏写 → 本轮 unsettled)',
+    edits: [
+      swap(
+        'src/rsi/personal/stage/personal-stage.ts',
+        'if (!lockLost) await settleSafety(s3Ref.round, s3Ref.safety, s3Ref.budget);',
+        '',
+      ),
+    ],
+    tests: ['rsi/d3d/segb-stage.test.ts'],
+    expectRed: ['s3_judge_dirty_write_marks_round_unsettled'],
+    mustKill: ['s3_judge_dirty_write_marks_round_unsettled'],
+  },
 ];
 
 /** 主代理执行变异后回填;实装块留空 */
