@@ -109,7 +109,7 @@ export interface GateFacts {
   draft: CandidateDraft;
   evidence: readonly GateEvidenceItem[] | null;
   /** 踩坑:`trigger` 在历史失败信号里的命中次数;非踩坑可传 0 */
-  failureTriggerHits: number | null;
+  failureTriggerHits: number | 'unwired' | null;
   /** 当前文本的脱敏第二遍结果(`pass2.clean`) */
   pass2Clean: boolean | null;
   existing: GateExisting | null;
@@ -148,6 +148,17 @@ export class GateUnavailableError extends Error {
   readonly code = 'RSI_GATE_UNAVAILABLE';
   constructor(readonly fact: string) {
     super(`gate fact unavailable: ${fact}`);
+  }
+}
+
+/**
+ * 踩坑 trigger 命中读口未接通(D3d / W0-40 第 14 条):读口抛它,事实层把 `failureTriggerHits` 记为 `'unwired'`,G3 对该候选给确定性红 `pitfall_unwired`。
+ * 与 {@link GateUnavailableError} 刻意不是子类:它不是「读失败」,不进 `gate_internal` 熔断。
+ */
+export class PitfallUnwiredError extends Error {
+  readonly code = 'RSI_PITFALL_UNWIRED';
+  constructor() {
+    super('pitfall trigger-hit reader is not wired');
   }
 }
 

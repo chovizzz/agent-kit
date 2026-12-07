@@ -16,7 +16,7 @@ import {
 } from '../../../src/rsi/personal/facts/gate-context-reader.js';
 import { makePolicyReader } from '../../../src/rsi/personal/facts/policy-reader.js';
 import { countShadow } from '../../../src/rsi/personal/shadow-count.js';
-import { GateUnavailableError } from '../../../src/rsi/personal/gate-types.js';
+import { PitfallUnwiredError } from '../../../src/rsi/personal/gate-types.js';
 import { runGates, validatedQuotaTargets } from '../../../src/rsi/personal/gates.js';
 import { NOW, draftOf, goodFacts, toolSignal } from '../personal/w3-fixture.js';
 
@@ -263,9 +263,9 @@ describe('gate-context 组合', () => {
     pass2: async () => ({ clean: true }),
     now: () => NOW,
   };
-  it('failureTriggerHits 恒抛 GateUnavailableError(pitfall 在闸处 fail-closed)', async () => {
+  it('failureTriggerHits 恒抛 PitfallUnwiredError(闸对 pitfall 给确定性红 pitfall_unwired;W0-40 第 14 条,见 pitfall-unwired.test.ts)', async () => {
     await expect(makeGateContextReader(base).failureTriggerHits('x')).rejects.toBeInstanceOf(
-      GateUnavailableError,
+      PitfallUnwiredError,
     );
   });
   it('replay_window_is_30_utc_days_inclusive_today', () => {

@@ -36,6 +36,7 @@ const swap = (file: string, anchor: string, replacement: string): Edit => ({
 });
 
 const SEGC = 'rsi/d3d/segc-readers.test.ts';
+const PIT = 'rsi/d3d/pitfall-unwired.test.ts';
 const F = 'src/rsi/personal/facts';
 
 export const V1_D3D_MUTATIONS: readonly V1D3DMutation[] = [
@@ -176,16 +177,52 @@ export const V1_D3D_MUTATIONS: readonly V1D3DMutation[] = [
   {
     id: 'failure_trigger_hits_returns_zero',
     clause: 'W0-40 第 13 条⑦:failureTriggerHits 未接通 = 抛(pitfall 处 fail-closed)',
-    edits: [
-      swap(
-        `${F}/gate-context-reader.ts`,
-        "throw new GateUnavailableError('failureTriggerHits');",
-        'return 0;',
-      ),
-    ],
+    edits: [swap(`${F}/gate-context-reader.ts`, 'throw new PitfallUnwiredError();', 'return 0;')],
     tests: [SEGC],
     expectRed: ['failureTriggerHits 恒抛'],
     mustKill: ['failureTriggerHits 恒抛'],
+  },
+  {
+    id: 'g3_unwired_check_removed',
+    clause: 'W0-40 第 14 条:G3 对 unwired 踩坑候选给确定性红 pitfall_unwired',
+    edits: [
+      swap(
+        'src/rsi/personal/gates.ts',
+        "if (hits === 'unwired') return red('pitfall_unwired');",
+        "if (hits === 'unwired') return null;",
+      ),
+    ],
+    tests: [PIT],
+    expectRed: ['pitfall_unwired_rejected_no_breaker', '踩坑候选 + unwired'],
+    mustKill: ['踩坑候选 + unwired'],
+  },
+  {
+    id: 'provider_unwired_catch_removed',
+    clause: 'W0-40 第 14 条:未接通 = unwired,不是读失败(不进 gate_internal)',
+    edits: [
+      swap(
+        `${F}/facts-provider.ts`,
+        'if (e instanceof PitfallUnwiredError) return',
+        'if (false as boolean) return',
+      ),
+    ],
+    tests: [PIT],
+    expectRed: ['facts-provider:读口抛 PitfallUnwiredError'],
+    mustKill: ['facts-provider:读口抛 PitfallUnwiredError'],
+  },
+  {
+    id: 'provider_swallows_every_trigger_error_as_unwired',
+    clause: 'W0-40 第 14 条:只有 PitfallUnwiredError 才记 unwired,其它读失败仍 null → internal',
+    edits: [
+      swap(
+        `${F}/facts-provider.ts`,
+        'if (e instanceof PitfallUnwiredError) return',
+        'if (e instanceof Error) return',
+      ),
+    ],
+    tests: [PIT],
+    expectRed: ['读口抛别的错误 → 整体 null'],
+    mustKill: ['读口抛别的错误 → 整体 null'],
   },
   {
     id: 'pass2_non_boolean_accepted',

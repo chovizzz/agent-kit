@@ -4,10 +4,10 @@
  *  - `pass2Clean(text)` = 当前脱敏器第二遍 `clean`(来源注入;非布尔 → 抛);
  *  - `replay(sig)` = 观测端口(`ShadowObserver`,与 shadow 计数同一份「有观测会话」口径)读近 30 个 UTC 日(今天及前 29 天,`VIEW_LAST_DAYS` 同口径)的会话与信号,
  *    再用 `countShadow` 的同一个命中判定:`hitSessions = hits`,`totalSessions = sessions`;
- *  - `failureTriggerHits`:**本块不实现**(已知未接通能力,另立块 D3e):恒抛 `GateUnavailableError` → 踩坑候选在闸处 `internal`(fail-closed,不创建);rule 类候选不调用本法(`facts-provider` 只对 pitfall 调)。
+ *  - `failureTriggerHits`:**本块不实现**(已知未接通能力,另立块 D3e):恒抛 `PitfallUnwiredError` → 事实层记 `'unwired'` → G3 对踩坑候选给确定性红 `pitfall_unwired`(只拒该候选,**不是** internal、不进 `gate_internal` 熔断;W0-40 第 14 条);rule 类候选不调用本法(`facts-provider` 只对 pitfall 调)。
  * `RsiLockError` 原样传播(本文件不 catch)。
  */
-import { GateUnavailableError, type GateExisting } from '../gate-types.js';
+import { PitfallUnwiredError, type GateExisting } from '../gate-types.js';
 import type { GateBudget, CandidateDraft, ClusterSignature } from '../gate-types.js';
 import { countShadow, type ShadowObserver } from '../shadow-count.js';
 import { VIEW_LAST_DAYS } from '../view-build.js';
@@ -31,7 +31,7 @@ export function replaySinceIso(now: Date): string {
 export function makeGateContextReader(s: GateContextSources): GateContextReader {
   return {
     failureTriggerHits: async () => {
-      throw new GateUnavailableError('failureTriggerHits');
+      throw new PitfallUnwiredError();
     },
     existing: () => s.existing(),
     budget: (draft) => s.budget(draft),

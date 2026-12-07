@@ -1531,6 +1531,8 @@ export const RSI_GATE_REASONS = Object.freeze([
   'g8_worse',
   'g8_dominated',
   'g8_timeout',
+  /** D3d(W0-40 第 14 条):踩坑候选的「历史失败触发命中」读口未接通(D3e),闸对踩坑候选的确定性拒绝;不是读失败,不进熔断 */
+  'pitfall_unwired',
 ] as const);
 /** G0 原因码 = `g0_` + ingest 拒绝子码(A4-1:封闭集合即 {@link RSI_INGEST_REJECT_REASONS}) */
 export const rsiG0Reasons = (): string[] => RSI_INGEST_REJECT_REASONS.map((r) => `g0_${r}`);
