@@ -89,6 +89,17 @@ describe('私有仓库唯一 git 出口:真实源码扫描', () => {
     expect(stray).toEqual([]);
   });
 
+  it('D3a:purge 的 git 全经注入的 ClosedGit——purge-git.ts / purge-port.ts / assemble-purge.ts 不是第四个 git 出口(白名单仍恰为三个文件)', async () => {
+    expect(ALLOWED).toHaveLength(3);
+    for (const f of [
+      'src/rsi/personal/purge-git.ts',
+      'src/rsi/personal/purge-port.ts',
+      'src/rsi/assemble-purge.ts',
+    ]) {
+      expect(importsRunSync(f, await readText(path.join(REPO_ROOT, f))), f).toBe(false);
+    }
+  });
+
   it('扫描器自检:命名导入 / 命名空间 / re-export / 动态 import 都会被认出;仅类型导入不算', () => {
     const t = (code: string): boolean => importsRunSync('x.ts', code);
     expect(t("import { runSync } from '../io/exec.js';")).toBe(true);

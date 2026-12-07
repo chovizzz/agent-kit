@@ -574,6 +574,67 @@ async function verifyOwnJournal(
   return { kind: 'clean' };
 }
 
+/**
+ * 提交的后半段(`objects_written` 已落盘之后):`beforeRefUpdate` → `update-ref` CAS → `ref_updated` → 工作树同步 → `worktree_synced` → `recorded` → `head.json` → 删 journal。
+ * `commitPersonal`(普通前向提交)与 `commitPersonalRewrite`(purge 改写)共用:两者只在「新提交对象从哪来」上不同(`commit-tree -p oldHead` / 预先重建的 `target_tip`)。
+ */
+async function driveCommit(
+  ctx: OpCtx,
+  start: PersonalCommitJournal,
+  x: {
+    oldHead: string;
+    newCommit: string;
+    targetTree: string;
+    beforeRefUpdate: TreeSpec['beforeRefUpdate'];
+  },
+): Promise<CommitResult> {
+  const { git } = ctx;
+  const { oldHead, targetTree } = x;
+  const commit = x.newCommit;
+  let j = start;
+  await ctx.onStep?.('before:update-ref');
+  await assertLocks(ctx); // update-ref 之前复核锁(lock_lost 时立即停止)
+  if (x.beforeRefUpdate !== undefined) {
+    try {
+      await x.beforeRefUpdate();
+    } catch (e) {
+      if (!(e instanceof BeforeRefUpdateDenied)) throw e;
+      const d = await discardOwnJournal(ctx, j, oldHead);
+      if (d.kind === 'ref_moved') {
+        return {
+          status: 'deferred',
+          reason: 'personal_repo_diverged',
+          why: REF_MOVED_AFTER_DENIED,
+        };
+      }
+      if (d.kind === 'journal_unverified') {
+        return { status: 'invalid', why: d.why, breaker: PERSONAL_REPO_INVALID };
+      }
+      return { status: 'denied', code: e.code };
+    }
+    await assertLocks(ctx); // 钩子是 async 现读:它之后到 update-ref 之间不得丢锁
+  }
+  const upd = git.run(['update-ref', 'refs/heads/rsi', commit, oldHead]);
+  if (upd.status !== 0) {
+    const actual = revParse(git, 'refs/heads/rsi');
+    if (actual !== oldHead) return { status: 'cas_failed', expected: oldHead, actual };
+    throw new PersonalGitError('update-ref', upd);
+  }
+  await ctx.onStep?.('after:update-ref');
+  j = await writePhase(ctx, j, { phase: 'ref_updated' });
+
+  await ctx.onStep?.('before:read-tree');
+  await assertLocks(ctx);
+  if (!syncWorktree(git, oldHead, commit)) {
+    // git 拒绝覆盖与目标冲突的未提交改动:用户改动原样保留,journal 留在 ref_updated,按 diverged 处理
+    return { status: 'deferred', reason: 'personal_repo_diverged', why: 'worktree_sync_refused' };
+  }
+  await ctx.onStep?.('after:read-tree');
+  j = await writePhase(ctx, j, { phase: 'worktree_synced' });
+  await recordHeadAndFinish(ctx, await writePhase(ctx, j, { phase: 'recorded' }));
+  return { status: 'committed', commit, tree: targetTree };
+}
+
 export async function commitPersonal(
   deps: PersonalRepoDeps,
   locks: PersonalLocks,
@@ -624,47 +685,101 @@ export async function commitPersonal(
   ]);
   j = await writePhase(ctx, j, { phase: 'objects_written', new_commit: commit });
 
-  await ctx.onStep?.('before:update-ref');
-  await assertLocks(ctx); // update-ref 之前复核锁(lock_lost 时立即停止)
-  if (spec.beforeRefUpdate !== undefined) {
-    try {
-      await spec.beforeRefUpdate();
-    } catch (e) {
-      if (!(e instanceof BeforeRefUpdateDenied)) throw e;
-      const d = await discardOwnJournal(ctx, j, oldHead);
-      if (d.kind === 'ref_moved') {
-        return {
-          status: 'deferred',
-          reason: 'personal_repo_diverged',
-          why: REF_MOVED_AFTER_DENIED,
-        };
-      }
-      if (d.kind === 'journal_unverified') {
-        return { status: 'invalid', why: d.why, breaker: PERSONAL_REPO_INVALID };
-      }
-      return { status: 'denied', code: e.code };
-    }
-    await assertLocks(ctx); // 钩子是 async 现读:它之后到 update-ref 之间不得丢锁
-  }
-  const upd = git.run(['update-ref', 'refs/heads/rsi', commit, oldHead]);
-  if (upd.status !== 0) {
-    const actual = revParse(git, 'refs/heads/rsi');
-    if (actual !== oldHead) return { status: 'cas_failed', expected: oldHead, actual };
-    throw new PersonalGitError('update-ref', upd);
-  }
-  await ctx.onStep?.('after:update-ref');
-  j = await writePhase(ctx, j, { phase: 'ref_updated' });
+  return driveCommit(ctx, j, {
+    oldHead,
+    newCommit: commit,
+    targetTree,
+    beforeRefUpdate: spec.beforeRefUpdate,
+  });
+}
 
-  await ctx.onStep?.('before:read-tree');
-  await assertLocks(ctx);
-  if (!syncWorktree(git, oldHead, commit)) {
-    // git 拒绝覆盖与目标冲突的未提交改动:用户改动原样保留,journal 留在 ref_updated,按 diverged 处理
-    return { status: 'deferred', reason: 'personal_repo_diverged', why: 'worktree_sync_refused' };
+// ---------------------------------------------------------------------------
+// commitPersonalRewrite(W0-33第 2 条:purge 改写提交例外)
+// ---------------------------------------------------------------------------
+
+export interface RewriteSpec {
+  /** 运行时断言恒为 `'purge_rewrite'`(类型上也只有这一个字面量):改写不是通用写入口 */
+  kind: 'purge_rewrite';
+  /** `sha256('purge_rewrite', op_id, plan_gen, old_head, target_tree)` 前 16 位(`plan_gen` 入 id:旧计划的残留 commit journal 不会被当成新计划的提交) */
+  txnId: string;
+  /** 只描述(取前 64):journal 的 `candidate_ids` 上限 */
+  candidateIds: readonly string[];
+  oldHead: string;
+  /** R3 预先重建的新提交:**不是** `oldHead` 的后代(改写),本函数不调 `commit-tree` */
+  targetTip: string;
+  targetTree: string;
+  /** CAS 前的最终复核(必填:减影响类改写也要在最后一次锁复核之后、`update-ref` 之前重新核对冻结集 / 终态 / 凭据 / 计划代号) */
+  beforeRefUpdate: () => Promise<void>;
+}
+
+/**
+ * purge 改写的提交:与 `commitPersonal` 同一个五 phase journal、同一个 `driveCommit`(CAS → 工作树同步 → 记录),恢复也是同一个 `recoverCommitJournal`
+ * (`decideRecovery` 只比较 ref / 索引 / 工作树与 journal 的 `old_head` / `new_commit`,**与祖先关系无关**,所以对改写原样适用)。
+ * 区别只有两点:①不调 `commit-tree`——新提交 `targetTip` 由 R3 预先重建,这里只核对它存在且 `targetTip^{tree} === targetTree`;②`update-ref` 的新值不是 `oldHead` 的后代。
+ * 调用方必须持 `personal/lock` 与 `rsi/lock`(改写只发生在 purge 事务内)。`oldHead` 与当前已接受 HEAD 不一致 → `cas_failed`,零写入。
+ */
+export async function commitPersonalRewrite(
+  deps: PersonalRepoDeps,
+  locks: PersonalLocks,
+  spec: RewriteSpec,
+): Promise<CommitResult> {
+  // 运行时形状校验(跨信任边界:调用方可能是 JS / 强转)
+  if ((spec as { kind?: unknown }).kind !== 'purge_rewrite') {
+    throw new TreeSpecError('commitPersonalRewrite 只接受 kind=purge_rewrite');
   }
-  await ctx.onStep?.('after:read-tree');
-  j = await writePhase(ctx, j, { phase: 'worktree_synced' });
-  await recordHeadAndFinish(ctx, await writePhase(ctx, j, { phase: 'recorded' }));
-  return { status: 'committed', commit, tree: targetTree };
+  if (!/^[0-9a-f]{16}$/.test(spec.txnId)) throw new TreeSpecError('txnId 必须是 16 位十六进制');
+  for (const sha of [spec.oldHead, spec.targetTip, spec.targetTree]) {
+    if (!/^[0-9a-f]{40}$/.test(sha))
+      throw new TreeSpecError('oldHead / targetTip / targetTree 必须是 40 位十六进制');
+  }
+  if (typeof spec.beforeRefUpdate !== 'function') {
+    throw new TreeSpecError('commitPersonalRewrite 必须带 beforeRefUpdate');
+  }
+  if (locks.rsi === undefined) throw new TreeSpecError('commitPersonalRewrite 必须持 rsi/lock');
+  const open = await openPersonalRepo(deps, locks, { mode: 'read' });
+  if (open.kind === 'absent') return { status: 'absent' };
+  if (open.kind === 'invalid') return { status: 'invalid', why: open.why, breaker: open.breaker };
+  if (open.kind === 'bootstrap_pending' || open.kind === 'bootstrap_denied') {
+    return { status: 'invalid', why: open.kind, breaker: PERSONAL_REPO_INVALID };
+  }
+  if (open.kind === 'deferred') {
+    return { status: 'deferred', reason: open.reason, why: open.why };
+  }
+  const { ctx, head } = open;
+  const { git } = ctx;
+  if (head !== spec.oldHead) return { status: 'cas_failed', expected: spec.oldHead, actual: head };
+
+  await assertLocks(ctx);
+  // 新提交对象必须已存在且其树正是计划里的目标树(不信调用方自述,读真实对象库)
+  if (revParse(git, `${spec.targetTip}^{commit}`) !== spec.targetTip) {
+    return { status: 'invalid', why: 'rewrite_target_missing', breaker: PERSONAL_REPO_INVALID };
+  }
+  if (revParse(git, `${spec.targetTip}^{tree}`) !== spec.targetTree) {
+    return { status: 'invalid', why: 'rewrite_tree_mismatch', breaker: PERSONAL_REPO_INVALID };
+  }
+  let j = await writePhase(
+    ctx,
+    {
+      schema_version: 1,
+      txn_id: spec.txnId,
+      kind: spec.kind,
+      candidate_ids: spec.candidateIds.slice(0, 64),
+      ref: 'refs/heads/rsi',
+      old_head: spec.oldHead,
+      target_tree: spec.targetTree,
+      new_commit: null,
+      phase: 'planned',
+      at: ctx.now().toISOString(),
+    },
+    { phase: 'planned' },
+  );
+  j = await writePhase(ctx, j, { phase: 'objects_written', new_commit: spec.targetTip });
+  return driveCommit(ctx, j, {
+    oldHead: spec.oldHead,
+    newCommit: spec.targetTip,
+    targetTree: spec.targetTree,
+    beforeRefUpdate: spec.beforeRefUpdate,
+  });
 }
 
 // ---------------------------------------------------------------------------

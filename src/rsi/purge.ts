@@ -23,6 +23,8 @@ import { resolveIsTty } from '../commands/types.js';
 import { ExitCode } from '../contracts/exit-codes.js';
 import { canonicalJson } from '../io/canonical-json.js';
 import { SaltError, readSaltFile, type SaltRead } from '../signals/salt-read.js';
+import { personalPurgePortFactory } from './assemble-purge.js';
+import type { PurgeInfo } from './personal/purge-port.js';
 import { failExit } from './exit.js';
 import type { LockGateOptions } from './gate.js';
 import { makeGate } from './l0/commit.js';
@@ -34,9 +36,11 @@ import { hooksFromGate } from './services/fixed-write.js';
 import { observeRsi } from './services/observe.js';
 import { openRsiIo, type OpenRsiIoDeps } from './services/open.js';
 import {
+  PurgeStayError,
   resumePurgeUnderLock,
   runPurgeUnderLock,
   salvageInvalidJournal,
+  type PersonalPurgePortFactory,
   type PurgeDeps,
   type PurgeResult,
 } from './services/purge-engine.js';
@@ -70,6 +74,11 @@ export interface RsiPurgeDeps {
   beforePhase?: PurgeDeps['beforeWrite'];
   /** 锁内、复检之前(演练「拿锁之后改配置」) */
   afterLock?: () => Promise<void> | void;
+  /**
+   * 私有仓库改写端口(W0-33;必注入项:`subcommand.run` 注入真实现,测试注入替身)。缺省 = 引擎的纯 fs 探测:无私有仓库照旧通过,
+   * 有仓库而无端口 → 暂态 `personal_unwired`(本命令以 exit 3 报告,journal 原样,可 `--resume`)。
+   */
+  personal?: PersonalPurgePortFactory;
 }
 
 /** 固定说明(R20-3.8.2):不含路径 / key */
@@ -284,6 +293,7 @@ async function writeRun(
       const pdeps: PurgeDeps = {
         hooks,
         ...(deps.beforePhase !== undefined ? { beforeWrite: deps.beforePhase } : {}),
+        ...(deps.personal !== undefined ? { personal: deps.personal(lctx) } : {}),
       };
       if (mode.kind === 'resume') {
         if (jr.state === 'absent') return { kind: 'refused', reason: 'no_journal' };
@@ -334,6 +344,8 @@ async function writeRun(
     case 'empty':
       return emitReport(ctx, sctx, zeroReport('write'), json, [NOTE_OUT_OF_SCOPE]);
     case 'purged': {
+      const stay = out.result.personal;
+      if (stay !== undefined) return stayExit(ctx, stay);
       const rep = reportOf(out.result);
       return emitReport(
         ctx,
@@ -353,6 +365,13 @@ async function writeRun(
       return emitReport(ctx, sctx, rep, json, [NOTE_SALVAGE]);
     }
   }
+}
+
+/** 私有仓库改写未完成(暂态或需人处置):exit 3,固定文案的 `stay` 码与 `hint`;journal 原样,可 `rsi purge --resume` */
+function stayExit(ctx: RsiEarlyContext, stay: { code: string; hint: string }): number {
+  ctx.stderr(`RSI_FAIL_CLOSED reason=purge_incomplete stay=${stay.code}\n`);
+  ctx.stderr(`RSI_HINT ${stay.hint}\n`);
+  return ExitCode.FAIL_CLOSED;
 }
 
 export async function runPurge(ctx: RsiEarlyContext, deps: RsiPurgeDeps = {}): Promise<number> {
@@ -392,12 +411,35 @@ export async function runPurge(ctx: RsiEarlyContext, deps: RsiPurgeDeps = {}): P
       ctx.stderr(`RSI_FAIL_CLOSED reason=${e.reason}\n`);
       return e.exit;
     }
+    if (e instanceof PurgeStayError) return stayExit(ctx, e.stay);
     return failExit(ctx.stderr, e);
   }
+}
+
+/** 报告项(`provenance_unknown` / `shared_blob_retained`)的前台输出:每项只报一次;id 须过候选 id 形状,路径以 JSON 字符串转义(不信仓库里的字节) */
+export function purgeInfoReporter(stderr: (t: string) => void): (i: PurgeInfo) => void {
+  const seen = new Set<string>();
+  const once = (line: string): void => {
+    if (seen.has(line)) return;
+    seen.add(line);
+    stderr(`${line}\n`);
+  };
+  return (i) => {
+    for (const id of i.provenanceUnknown ?? []) {
+      if (/^ra_[0-9a-f]{12}$/.test(id)) once(`RSI_INFO provenance_unknown id=${id}`);
+    }
+    for (const b of i.sharedBlobRetained ?? []) {
+      once(`RSI_INFO shared_blob_retained path=${JSON.stringify(b.path)}`);
+    }
+  };
 }
 
 export const subcommand: RsiSubcommand = {
   name: 'purge',
   owner: 'B5',
-  run: (ctx) => runPurge(ctx),
+  // 部署组装处:前台命令注入真实私有仓库改写端口(`tick` 明确不注入);报告项经 stderr 输出
+  run: (ctx) =>
+    runPurge(ctx, {
+      personal: personalPurgePortFactory({ onInfo: purgeInfoReporter(ctx.stderr) }),
+    }),
 };

@@ -630,10 +630,14 @@ export const RsiCursorSchema = z.strictObject({
 });
 export type RsiCursor = z.infer<typeof RsiCursorSchema>;
 
-/** purge journal 的五个阶段(R20-3.8.4) */
+/**
+ * purge journal 的阶段(R20-3.8.4;W0-33第 1 条在 `tainted` 与 `signals_rewritten` 之间追加 `personal_rewritten`)。
+ * 续做判据对私有仓库看 `personal.state`,**不看**阶段下标:无 `personal` 键的旧 journal(停在 `signals_rewritten` / `indexed`)在 `done` 之前补跑。
+ */
 export const RSI_PURGE_PHASES = Object.freeze([
   'planned',
   'tainted',
+  'personal_rewritten',
   'signals_rewritten',
   'indexed',
   'done',
@@ -641,6 +645,112 @@ export const RSI_PURGE_PHASES = Object.freeze([
 
 /** salvage 形态的三个阶段(R20-A2 B5 Q-A:journal 不合规时的可重入出路;阶段表见 B5 方案 §0.5 R1) */
 export const RSI_SALVAGE_PHASES = Object.freeze(['planned', 'tainted', 'done'] as const);
+
+// ---------------------------------------------------------------------------
+// W0-33第 1 条:purge journal 的 `personal` 子对象(私有仓库历史改写 R0–R7 的持久状态)
+// ---------------------------------------------------------------------------
+/** 冻结集规模上限(超限 → `purge_incomplete frozen_set_too_large`,不截断;整份 journal 仍受 8 MiB 上限) */
+export const RSI_PURGE_FROZEN_MAX = Object.freeze({
+  ids: 1000,
+  paths: 8000,
+  oids: 20000,
+  shas: 4000,
+} as const);
+
+/**
+ * 私有仓库改写的相位(唯一转换表见 `services/purge-journal.ts` 的 `writePurgeTransition`):
+ * `pending`(无 `personal` 键)→ `frozen` → `reduced` → `planned_rewrite` → `rewritten`(CAS 已发生,非完成)→ `verified` → `cleaned`;私有仓库不存在 → `absent`。
+ */
+export const RSI_PERSONAL_PURGE_STATES = Object.freeze([
+  'frozen',
+  'reduced',
+  'planned_rewrite',
+  'rewritten',
+  'verified',
+  'cleaned',
+  'absent',
+] as const);
+export type PersonalPurgePhase = (typeof RSI_PERSONAL_PURGE_STATES)[number];
+
+// 注意:`RsiCandidateIdSchema` 定义在本文件更靠后的位置(模块求值顺序),这里用同一个正则的本地副本;`purge-journal` 的契约测试钉住两者接受集一致
+const PurgeFrozenIdSchema = z.string().regex(/^ra_[0-9a-f]{12}$/);
+const GitOidSchema = z.string().regex(/^[0-9a-f]{40}$/);
+const OpIdSchema = z.string().regex(/^[0-9a-f]{16}$/);
+const RepoRelPathSchema = z
+  .string()
+  .min(1)
+  .max(256)
+  .refine(
+    (p) =>
+      !p.startsWith('/') &&
+      !p.includes('\0') &&
+      !p.includes('\\') &&
+      p.split('/').every((seg) => seg !== '' && seg !== '.' && seg !== '..'),
+    '相对路径,段非空且不得为 . / ..',
+  );
+
+/** 冻结集 F:候选 id、它们在**全部历史版本**里的路径、以及冻结时记下的 blob / 记录 oid(R5 之后旧对象已不存在,完成判据 e 只能靠这份持久清单) */
+const PurgeFrozenSetSchema = z.strictObject({
+  ids: z
+    .array(PurgeFrozenIdSchema)
+    .max(RSI_PURGE_FROZEN_MAX.ids)
+    .refine(sortedUnique, '升序且不重复'),
+  paths: z
+    .array(RepoRelPathSchema)
+    .max(RSI_PURGE_FROZEN_MAX.paths)
+    .refine(sortedUnique, '升序且不重复'),
+  oids: z.array(GitOidSchema).max(RSI_PURGE_FROZEN_MAX.oids).refine(sortedUnique, '升序且不重复'),
+  /**
+   * F 的各候选记录的 `content_sha256`(D3a 追加:完成判据 d「保留提交消息不含 F 的 id 或 content_sha256」在 R5 之后无法再从已删除的记录读出它们,所以必须持久)。
+   */
+  shas: z.array(Sha256Schema).max(RSI_PURGE_FROZEN_MAX.shas).refine(sortedUnique, '升序且不重复'),
+});
+export type PurgeFrozenSet = z.infer<typeof PurgeFrozenSetSchema>;
+
+/** `takeSnapshot()` 的持久形:`roots[]` 只存摘要(入口 / 出口按同一函数重算后逐项比较) */
+const PurgeSnapshotRecordSchema = z.strictObject({
+  tip: GitOidSchema,
+  refs_sha256: Sha256Schema,
+  reflog_sha256: Sha256Schema,
+  roots_sha256: Sha256Schema,
+});
+export type PurgeSnapshotRecord = z.infer<typeof PurgeSnapshotRecordSchema>;
+
+const activeCommon = {
+  op_id: OpIdSchema,
+  plan_gen: z.number().int().min(1).max(1_000_000),
+  taint_runs_sha256: Sha256Schema,
+  frozen: PurgeFrozenSetSchema,
+  old_head: GitOidSchema,
+};
+/**
+ * `PersonalPurgeRecord`:按 `state` 可辨识的联合。`target_tip !== null ⇒ state ∈ {planned_rewrite..cleaned}` 与 `verified` 只在 `verified | cleaned` 出现,
+ * 都由联合的形状本身表达(单文档静态有效性);前后关系(合法边、`plan_gen` 只增、`frozen` 只增不减、所有权)归 `writePurgeTransition`。
+ */
+export const PersonalPurgeRecordSchema = z.discriminatedUnion('state', [
+  z.strictObject({ state: z.literal('absent'), op_id: OpIdSchema }),
+  z.strictObject({ state: z.literal('frozen'), ...activeCommon, target_tip: z.null() }),
+  z.strictObject({ state: z.literal('reduced'), ...activeCommon, target_tip: z.null() }),
+  z.strictObject({
+    state: z.literal('planned_rewrite'),
+    ...activeCommon,
+    target_tip: GitOidSchema,
+  }),
+  z.strictObject({ state: z.literal('rewritten'), ...activeCommon, target_tip: GitOidSchema }),
+  z.strictObject({
+    state: z.literal('verified'),
+    ...activeCommon,
+    target_tip: GitOidSchema,
+    verified: PurgeSnapshotRecordSchema,
+  }),
+  z.strictObject({
+    state: z.literal('cleaned'),
+    ...activeCommon,
+    target_tip: GitOidSchema,
+    verified: PurgeSnapshotRecordSchema,
+  }),
+]);
+export type PersonalPurgeRecord = z.infer<typeof PersonalPurgeRecordSchema>;
 
 const PurgeTaintTargetsSchema = z.strictObject({
   runs: z.array(RunIdSchema).refine(sortedUnique, '升序且不重复'),
@@ -665,14 +775,52 @@ export const RsiPurgeJournalSchema = z.preprocess(
       ? { ...(v as Record<string, unknown>), mode: 'purge' }
       : v,
   z.discriminatedUnion('mode', [
-    z.strictObject({
-      schema_version: z.literal(1),
-      created_at: IsoTimestampSchema,
-      mode: z.literal('purge'),
-      phase: z.enum(RSI_PURGE_PHASES),
-      keys: z.array(RsiProjectKeySchema).min(1).refine(sortedUnique, '升序且不重复'),
-      taint_targets: PurgeTaintTargetsSchema,
-    }),
+    z
+      .strictObject({
+        schema_version: z.literal(1),
+        created_at: IsoTimestampSchema,
+        mode: z.literal('purge'),
+        phase: z.enum(RSI_PURGE_PHASES),
+        keys: z.array(RsiProjectKeySchema).min(1).refine(sortedUnique, '升序且不重复'),
+        taint_targets: PurgeTaintTargetsSchema,
+        /** W0-33 第 1 条:私有仓库改写的持久状态;缺省 = `pending`(旧 journal / 尚无私有仓库)。salvage 形态**不带**(见下) */
+        personal: PersonalPurgeRecordSchema.optional(),
+      })
+      .superRefine((j, ctx) => {
+        // 静态有效性:`personal` 只在 `tainted` 之后才可能存在(`planned` 阶段还没有 R1)
+        if (j.personal !== undefined && j.phase === 'planned') {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['personal'],
+            message: 'planned 阶段不得带 personal',
+          });
+        }
+        // `personal_rewritten` 是本版新增的阶段:进入它的前提就是 personal 已 settled(cleaned | absent),parser 也要求(续做读端不得绕过转换写端)
+        if (
+          j.phase === 'personal_rewritten' &&
+          (j.personal === undefined ||
+            (j.personal.state !== 'cleaned' && j.personal.state !== 'absent'))
+        ) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['personal'],
+            message: 'personal_rewritten 阶段的 personal 必须是 cleaned | absent',
+          });
+        }
+        // `done` 之后不再有续做入口:带着未完成的 personal 落 `done` 会让改写被静默跳过(旧版合法的 `done` 没有 personal)
+        if (
+          j.phase === 'done' &&
+          j.personal !== undefined &&
+          j.personal.state !== 'cleaned' &&
+          j.personal.state !== 'absent'
+        ) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['personal'],
+            message: 'done 阶段的 personal 必须是 cleaned | absent',
+          });
+        }
+      }),
     z.strictObject({
       schema_version: z.literal(1),
       created_at: IsoTimestampSchema,

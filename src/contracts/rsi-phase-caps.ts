@@ -26,6 +26,8 @@ export const RSI_ASSEMBLY_CAPS = Object.freeze([
   // D3b(W0-34):私有仓库 `.git` 0700 的写侧收紧点已装配;只读 git 路径(`resolveGitPath`)接进生产缺省(只在前者为真时)
   'gitdir_tight',
   'gitpath_wired',
+  // D3a(W0-33第 5 条):purge 改写私有仓库历史的端口(`PersonalPurgePort`)在 worker 续做点与 `rsi purge` 命令的生产装配里确实注入(`assemble-purge.ts`)
+  'purge_personal_rewrite',
 ] as const);
 export type RsiAssemblyCap = (typeof RSI_ASSEMBLY_CAPS)[number];
 
@@ -45,11 +47,12 @@ export const RSI_PHASE_REQUIRES: Readonly<Record<RsiAutoPhaseName, readonly RsiA
   });
 
 /**
- * 生产装配实际注入的能力(B1b = 空集;B2 / C / D 各自在真装配里追加)。C2 起 = `worker_safety_skeleton`、`taint_scan`,D3b 起加 `gitdir_tight`、`gitpath_wired`
+ * 生产装配实际注入的能力(B1b = 空集;B2 / C / D 各自在真装配里追加)。C2 起 = `worker_safety_skeleton`、`taint_scan`,D3b 起加 `gitdir_tight`、`gitpath_wired`,D3a 起加 `purge_personal_rewrite`
  * (`assemble-worker.ts` 的 `PRODUCTION_CAPABILITY_TABLE` 与本集合逐项核对);其余能力仍缺,提相位 PR 仍必红。
  */
 export const RSI_PRODUCTION_WIRED_CAPS: ReadonlySet<RsiAssemblyCap> = new Set<RsiAssemblyCap>([
   'worker_safety_skeleton',
+  'purge_personal_rewrite',
   'taint_scan',
   'gitdir_tight',
   'gitpath_wired',

@@ -4,7 +4,7 @@
  *  ② 惰性:本块新增的工厂文件**不在任何生产入口闭包里**(含装配根 `assemble-write` / `assemble-personal` / `assemble-worker` / `worker-entry`;两种口径)——接线归 D3d,届时在此登记;
  *  ③ `effects-adapter.ts` 的闭包(含类型)不含 `fp/` 与 `facts/`(适配器只依赖 `near-port.ts`);
  *  ④ 新工厂自身的运行时闭包不含增影响汇点(与 d1a 的 ③ 同口径),`near_draft_compute_not_in_production_closure`(语料工具不在闭包);
- *  ⑤ 本块不置真任何能力键:`PRODUCTION_CAPABILITY_TABLE` 为真的键恰为 `taint_scan` / `worker_safety_skeleton` 加 D3b 的 `gitdir_tight` / `gitpath_wired`(`near_fp_producer` 仍假,置真归 D3-nf)。
+ *  ⑤ 本块不置真任何能力键:`PRODUCTION_CAPABILITY_TABLE` 为真的键恰为 `taint_scan` / `worker_safety_skeleton` 加 D3b 的 `gitdir_tight` / `gitpath_wired`、D3a 的 `purge_personal_rewrite`(`near_fp_producer` 仍假,置真归 D3-nf)。
  */
 import * as path from 'node:path';
 import ts from 'typescript';
@@ -277,13 +277,19 @@ describe('D3c 架构门', () => {
     }
   });
 
-  it('不置真任何能力键:生产能力表为真的键恰为 taint_scan / worker_safety_skeleton 加 D3b 的 gitdir_tight / gitpath_wired(near_fp_producer 仍假)', () => {
+  it('不置真任何能力键:生产能力表为真的键恰为 taint_scan / worker_safety_skeleton 加 D3b 的 gitdir_tight / gitpath_wired、D3a 的 purge_personal_rewrite(near_fp_producer 仍假)', () => {
     expect(
       Object.entries(PRODUCTION_CAPABILITY_TABLE)
         .filter(([, v]) => v)
         .map(([k]) => k)
         .sort(),
-    ).toEqual(['gitdir_tight', 'gitpath_wired', 'taint_scan', 'worker_safety_skeleton']);
+    ).toEqual([
+      'gitdir_tight',
+      'gitpath_wired',
+      'purge_personal_rewrite',
+      'taint_scan',
+      'worker_safety_skeleton',
+    ]);
     expect(PRODUCTION_CAPABILITY_TABLE.near_fp_producer).toBe(false);
   });
 });

@@ -40,7 +40,10 @@ describe('RsiPurgeJournal 判别联合', () => {
     expect(r.success).toBe(true);
     expect(r.success && r.data.mode).toBe('purge');
     expect(ok({ ...oldPurge, mode: 'purge' })).toBe(true);
-    for (const phase of RSI_PURGE_PHASES) expect(ok({ ...oldPurge, phase }), phase).toBe(true);
+    // W0-33 第 1 条:`personal_rewritten` 阶段要求 personal 已 settled(cleaned | absent);老文件没有 personal,在该阶段不合规
+    for (const phase of RSI_PURGE_PHASES) {
+      expect(ok({ ...oldPurge, phase }), phase).toBe(phase !== 'personal_rewritten');
+    }
   });
 
   it('salvage 合法:三个阶段、keys 为空、taint_targets 可为全部 run / promote', () => {
