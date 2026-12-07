@@ -38,6 +38,9 @@ const swap = (file: string, anchor: string, replacement: string): Edit => ({
 const SEGC = 'rsi/d3d/segc-readers.test.ts';
 const PIT = 'rsi/d3d/pitfall-unwired.test.ts';
 const F = 'src/rsi/personal/facts';
+const GROWTH = 'src/rsi/assemble-growth.ts';
+const OBL_AST = 'rsi/d3d/obligations-ast.test.ts';
+const STORE = 'rsi/d3d/obligations-store.test.ts';
 
 export const V1_D3D_MUTATIONS: readonly V1D3DMutation[] = [
   {
@@ -310,6 +313,159 @@ export const V1_D3D_MUTATIONS: readonly V1D3DMutation[] = [
     tests: ['rsi/d3d/segc-entry-gen.test.ts'],
     expectRed: ['entry_gen_invalid_throws'],
     mustKill: ['entry_gen_invalid_throws'],
+  },
+
+  {
+    id: 'near_dropped_at_write_assembly_point',
+    clause:
+      'W0-40 第 10 条 / D3c 追加义务:命令路径的 legacyKeyedEffects 传 near(makeNearSourceFor)',
+    edits: [
+      swap(
+        'src/rsi/assemble-write.ts',
+        'near: makeNearSourceFor({',
+        'unusedNear: makeNearSourceFor({',
+      ),
+    ],
+    tests: [OBL_AST],
+    expectRed: ['near_wired_both_assembly_points'],
+    mustKill: ['near_wired_both_assembly_points'],
+  },
+  {
+    id: 'near_dropped_at_personal_assembly_point',
+    clause:
+      'W0-40 第 10 条 / D3c 追加义务:worker 路径(assemble-personal)的 legacyKeyedEffects 传 near',
+    edits: [
+      swap(
+        'src/rsi/assemble-personal.ts',
+        'near: makeNearSourceFor({',
+        'unusedNear: makeNearSourceFor({',
+      ),
+    ],
+    tests: [OBL_AST],
+    expectRed: ['near_wired_both_assembly_points'],
+    mustKill: ['near_wired_both_assembly_points'],
+  },
+  {
+    id: 'near_production_passes_algo_seam',
+    clause: 'W0-40 第 10 条:生产装配点不传 algo(没有生产测试缝)',
+    edits: [
+      swap(
+        'src/rsi/assemble-personal.ts',
+        "gitDir: path.join(h.repoDir, '.git'),",
+        "gitDir: path.join(h.repoDir, '.git'),\n        algo: undefined,",
+      ),
+    ],
+    tests: [OBL_AST],
+    expectRed: ['near_wired_both_assembly_points'],
+    mustKill: ['near_wired_both_assembly_points'],
+  },
+  {
+    id: 'near_producer_returns_empty',
+    clause: 'D3c 追加义务:冻结后否决批次落地带真 near_fp(不是 [])',
+    edits: [
+      swap(
+        'src/rsi/assemble-near.ts',
+        'return makeNearFpProducer(box.key).compute(text);',
+        'return [];',
+      ),
+    ],
+    tests: [STORE],
+    expectRed: ['veto_defers_then_lands_after_freeze_seam'],
+    mustKill: ['veto_defers_then_lands_after_freeze_seam'],
+  },
+  {
+    id: 'marks_store_drops_personal_lock',
+    clause: 'W0-35 残余 ④:MarksStore 装配传 [rsi 锁, 个人锁] 两把',
+    edits: [swap(GROWTH, 'held: [ctx.lock, held]', 'held: [ctx.lock]')],
+    tests: [OBL_AST],
+    expectRed: ['marks_store_assembled_with_both_locks'],
+    mustKill: ['marks_store_assembled_with_both_locks'],
+  },
+  {
+    id: 'step_deps_judge_missing',
+    clause: 'W9b:S3 的 StepDeps 必传 judge',
+    edits: [
+      swap(
+        GROWTH,
+        'judge: ra.ports.s2.judge as JudgeStepHook,',
+        'judge: undefined as unknown as JudgeStepHook,',
+      ),
+    ],
+    tests: [OBL_AST],
+    expectRed: ['step_deps_literal_has_judge'],
+    mustKill: ['step_deps_literal_has_judge'],
+  },
+  {
+    id: 's3_whole_step_wrapped_in_write_adapter',
+    clause: 'W9b / W0-40 第 4 条:整个 runPersonalStep 不包 writeAdapter(判官自带一层,不嵌套)',
+    edits: [
+      swap(
+        GROWTH,
+        'const out = await runPersonalStep(stepDeps);',
+        "const out = await round.writeAdapter('candidate_record', () => runPersonalStep(stepDeps))();",
+      ),
+    ],
+    tests: [OBL_AST],
+    expectRed: ['s3_judge_run_not_nested_in_any_write_adapter'],
+    mustKill: ['s3_judge_run_not_nested_in_any_write_adapter'],
+  },
+  {
+    id: 'g8_reader_skips_check_judge_growth',
+    clause: 'W9b:G8 读端经 checkJudgeGrowth(槽)',
+    edits: [
+      swap(
+        'src/rsi/personal/growth/readers.ts',
+        'return checkJudgeGrowth(src.judge.slot, rec);',
+        'return (() => ({ ok: true }) as never)();',
+      ),
+    ],
+    tests: [OBL_AST],
+    expectRed: ['g8_reader_uses_checkJudgeGrowth'],
+    mustKill: ['g8_reader_uses_checkJudgeGrowth'],
+  },
+  {
+    id: 'store_commit_shell_alters_spec',
+    clause:
+      'W0-40 第 4 条 / growth-sinks 层④:S3 的 store.commit 透传壳原样转发整份 spec(含 beforeRefUpdate)',
+    edits: [
+      swap(
+        GROWTH,
+        '(spec) => k.auth.commit(spec)',
+        '(spec) => k.auth.commit({ ...spec, beforeRefUpdate: undefined })',
+      ),
+    ],
+    tests: ['rsi/d1b2/growth-sinks-arch.test.ts'],
+    expectRed: ['S3 透传壳的形状与钩子数据流'],
+    mustKill: ['S3 透传壳的形状与钩子数据流'],
+  },
+  {
+    id: 'arch_inert_growth_chain_imported_by_command_path',
+    clause: 'D3d 迁移:命令路径入口闭包不得含增长链(fp/exact-fp 只许经 worker 入口到达)',
+    edits: [
+      swap(
+        'src/rsi/assemble-write.ts',
+        "import { makeNearSourceFor } from './assemble-near.js';",
+        "import { makeNearSourceFor } from './assemble-near.js';\nimport { makeFingerprint as __probeFp } from './personal/fp/exact-fp.js';\nexport const __probe = __probeFp;",
+      ),
+    ],
+    tests: ['rsi/d1a/inert.test.ts'],
+    expectRed: ['①b 不切装配根'],
+    mustKill: ['①b 不切装配根'],
+  },
+  {
+    id: 'arch_closure_growth_symbol_in_personal_assembly',
+    clause:
+      'D3d 迁移:切开增长装配根后,装配入口闭包仍无增影响符号(runPersonalStep 只许在增长装配根)',
+    edits: [
+      swap(
+        'src/rsi/assemble-personal.ts',
+        "import { openPersonalRepo, type PersonalLocks, type PersonalRepoDeps } from './personal/commit.js';",
+        "import { openPersonalRepo, type PersonalLocks, type PersonalRepoDeps } from './personal/commit.js';\nimport { runPersonalStep as __rps } from './personal/candidate-step.js';\nexport const __rpsProbe = __rps;",
+      ),
+    ],
+    tests: ['rsi/stage/c1b-closure.test.ts'],
+    expectRed: ['装配入口的运行时闭包:无增影响符号'],
+    mustKill: ['装配入口的运行时闭包:无增影响符号'],
   },
 ];
 
