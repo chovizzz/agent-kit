@@ -72,6 +72,33 @@ describe('makeGrowthClaim 个人失锁', () => {
     });
     await expect(claim.claim('candidate_create', null)).rejects.toBeInstanceOf(PersonalLockLost);
   });
+
+  it('成对对照(同一世界、同一 claim,只改 locks 读口):放行 → ok;失个人锁 → 抛;别的读口拒绝(config 未开)→ 返回 {ok:false},不抛', async () => {
+    const mk = async (over: Parameters<typeof readers>[0]) => {
+      const w = await openBoth();
+      return makeGrowthClaim({ round: w.round, readers: readers(over), stage: D3D_GROWTH_STAGE });
+    };
+    // 对照:全部放行
+    const pass = await (await mk({})).claim('candidate_create', null);
+    expect(pass.ok).toBe(true);
+    // 实验:仅 locks 失个人锁
+    await expect(
+      (
+        await mk({
+          locks: async () => {
+            throw new PersonalLockLost();
+          },
+        })
+      ).claim('candidate_create', null),
+    ).rejects.toBeInstanceOf(PersonalLockLost);
+    // 普通拒绝不被误当失锁(失锁短路只对 lock_lost)
+    const denied = await (
+      await mk({
+        config: async () => ({ trusted: true, autoEnabled: false, confirmed: true }),
+      })
+    ).claim('candidate_create', null);
+    expect(denied.ok).toBe(false);
+  });
 });
 
 const mkAfter = (
@@ -129,18 +156,27 @@ describe('s3Aftermath(S3 之后的写调度)', () => {
     expect(t.report.denied).toEqual([{ op: 'breaker', code: 'gate_internal' }]);
   });
 
-  it('S2 已用掉每轮 tripAndMute 预算 → 不再调 trip、不 charge,记 breaker_budget_spent', async () => {
-    const t = mkAfter({ breaker: 'gate_internal', used: 1 });
-    await s3Aftermath(t.deps);
-    expect(t.calls).toEqual([]);
-    expect(t.report.denied).toEqual([{ op: 'breaker', code: 'breaker_budget_spent' }]);
-    expect(t.report.effectsFailed).toEqual(['breaker_not_tripped:gate_internal:budget_spent']);
+  it('成对对照(同一熔断码、无转移,只改本轮已用预算):used=0 → charge + trip;used=1(S2 已用掉)→ 不 charge、不 trip,记 breaker_budget_spent', async () => {
+    const fresh = mkAfter({ breaker: 'gate_internal', used: 0 });
+    await s3Aftermath(fresh.deps);
+    expect(fresh.calls).toEqual(['charge', 'trip']);
+    expect(fresh.report.denied).toEqual([{ op: 'breaker', code: 'gate_internal' }]);
+    expect(fresh.report.effectsFailed).toEqual([]);
+    const spent = mkAfter({ breaker: 'gate_internal', used: 1 });
+    await s3Aftermath(spent.deps);
+    expect(spent.calls).toEqual([]);
+    expect(spent.report.denied).toEqual([{ op: 'breaker', code: 'breaker_budget_spent' }]);
+    expect(spent.report.effectsFailed).toEqual(['breaker_not_tripped:gate_internal:budget_spent']);
   });
 
-  it('trip 返回静音不可靠(不抛)→ 记 effectsFailed,不是只记 breaker 码', async () => {
-    const t = mkAfter({ breaker: 'gate_internal', mute: 'unreliable' });
-    await s3Aftermath(t.deps);
-    expect(t.report.effectsFailed).toEqual(['breaker_mute_unreliable:gate_internal']);
+  it('成对对照(同一熔断码,只改 trip 返回):muted → effectsFailed 空;unreliable(不抛)→ 记 breaker_mute_unreliable,不是只记 breaker 码', async () => {
+    const ok = mkAfter({ breaker: 'gate_internal', mute: 'muted' });
+    await s3Aftermath(ok.deps);
+    expect(ok.report.effectsFailed).toEqual([]);
+    const bad = mkAfter({ breaker: 'gate_internal', mute: 'unreliable' });
+    await s3Aftermath(bad.deps);
+    expect(bad.report.effectsFailed).toEqual(['breaker_mute_unreliable:gate_internal']);
+    expect(bad.report.denied).toEqual(ok.report.denied);
   });
 
   it('无熔断码 → 不 charge 不 trip;无转移 → 不 land', async () => {
