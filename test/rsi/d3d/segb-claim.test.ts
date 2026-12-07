@@ -110,8 +110,7 @@ describe('makeGrowthClaim', () => {
       }),
       stage: D3D_GROWTH_STAGE,
     });
-    const r = await claim.claim('candidate_create', null);
-    expect(r.ok).toBe(false);
+    expect(await claim.claim('candidate_create', null)).toEqual({ ok: false, code: 'paused' });
   });
 
   it('rsi 失锁(locks 读口抛 lock_lost)原样传播,不被吞成拒绝', async () => {

@@ -5,6 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import { RsiLockError } from '../../../src/rsi/lock-error.js';
 import type { PersonalLockHandle } from '../../../src/rsi/personal/personal-lock.js';
+import { PersonalLockLost } from '../../../src/rsi/personal/stage/errors.js';
 import type { S0Ports } from '../../../src/rsi/personal/stage/ladder.js';
 import { createPersonalStage } from '../../../src/rsi/personal/stage/personal-stage.js';
 import type {
@@ -21,6 +22,7 @@ import { UNAVAILABLE_JUDGE } from '../../../src/rsi/personal/judge-slot.js';
 import { PERSONAL_NONCE, RSI_NONCE, asRaw, fakeLock } from '../stage/c1-fixture.js';
 
 const DONE: StepOutcome = { kind: 'done' };
+const s3Log = (log: readonly string[]): string[] => log.filter((x) => x.startsWith('s3'));
 const REPORT = { halted: null, created: [], denied: [], effectsFailed: [] } as const;
 
 const ctxOf = (updateBusy = false): PersonalCtx =>
@@ -40,6 +42,8 @@ interface Sc {
   s2Dirty?: boolean;
   /** 扫尾核验结果 */
   verifyOk?: boolean;
+  /** `recoverRepo` 抛个人失锁 */
+  repoLost?: boolean;
 }
 function mk(sc: Sc = {}) {
   const log: string[] = [];
@@ -94,7 +98,10 @@ function mk(sc: Sc = {}) {
         };
         return {
           recovery: {
-            recoverRepo: async () => ({ kind: 'absent' }),
+            recoverRepo: async () => {
+              if (sc.repoLost) throw new PersonalLockLost();
+              return { kind: 'absent' };
+            },
             setFlagAndMute: async () => DONE,
             resumeRollbacks: async () => DONE,
             recoverTerminalEffects: async () => DONE,
@@ -130,7 +137,7 @@ describe('S3 钩子的进入条件', () => {
       },
     });
     const r = await stage.run(ctxOf());
-    expect(log).toEqual(['s3:released=0']);
+    expect(s3Log(log)).toEqual(['s3:released=0']);
     expect(seen).toEqual({ round: round(), l0: true, clean: true });
     expect(r.faults).toEqual([]);
     expect(personal.releases).toBe(1);
@@ -139,7 +146,7 @@ describe('S3 钩子的进入条件', () => {
   it('personal_busy(试锁忙)→ S3 不调用', async () => {
     const { stage, log } = mk({ acquire: () => Promise.reject(new RsiLockError('locked')) });
     const r = await stage.run(ctxOf());
-    expect(log).toEqual([]);
+    expect(s3Log(log)).toEqual([]);
     expect(r.growth).toEqual({ kind: 'denied', code: 'personal_busy' });
   });
 
@@ -148,21 +155,29 @@ describe('S3 钩子的进入条件', () => {
       acquire: () => Promise.reject(new RsiLockError('state_dir_unsafe')),
     });
     await stage.run(ctxOf());
-    expect(log).toEqual([]);
+    expect(s3Log(log)).toEqual([]);
   });
 
   it('update_busy → S3 不调用', async () => {
     const { stage, log } = mk();
     const r = await stage.run(ctxOf(true));
-    expect(log).toEqual([]);
+    expect(s3Log(log)).toEqual([]);
     expect(r.growth).toEqual({ kind: 'denied', code: 'update_busy' });
   });
 
   it('不给 growth = 现行为(无 S3)', async () => {
     const { stage, log } = mk({ growth: null });
     const r = await stage.run(ctxOf());
-    expect(log).toEqual([]);
+    expect(s3Log(log)).toEqual([]);
     expect(r.faults).toEqual([]);
+  });
+});
+
+describe('S1 / S2 结束个人轮时不进 S3', () => {
+  it('S1 恢复仓库抛个人失锁(recoverRepo)→ S3 不调用', async () => {
+    const { stage, log } = mk({ repoLost: true });
+    await stage.run(ctxOf());
+    expect(s3Log(log)).toEqual([]);
   });
 });
 
