@@ -325,6 +325,40 @@ describe('gate-context 组合', () => {
     });
     expect(out).toEqual({ hitSessions: expected.hits, totalSessions: expected.sessions });
   });
+  it('replay_hit_positive_hand_counted:一个完整重试会话命中、一个只失败不重试的会话不命中、一个无信号会话 → 手算 hitSessions=1 / totalSessions=3(不经 countShadow)', async () => {
+    const mkSig = (n: number, session: number, idx: number, over: Record<string, unknown>) =>
+      ({
+        ...toolSignal(n, '2026-11-01', session),
+        event_index: idx,
+        ...over,
+      }) as never;
+    const sessions = [1, 2, 3].map((n) => ({
+      session_ref: `s_${n.toString(16).padStart(16, '0')}`,
+      ts: '2026-11-01T00:00:00Z',
+    }));
+    const signals = [
+      // 会话 1:Bash 调用 → 失败(not_found)→ 同名 Bash 重试 = 命中
+      mkSig(1, 1, 0, { event_kind: 'tool_call', tool_name: 'Bash', tool_error_class: undefined }),
+      mkSig(2, 1, 1, { event_kind: 'tool_result_failed', tool_name: undefined }),
+      mkSig(3, 1, 2, { event_kind: 'tool_call', tool_name: 'Bash', tool_error_class: undefined }),
+      // 会话 2:只有调用与失败、没有重试 = 不命中
+      mkSig(4, 2, 0, { event_kind: 'tool_call', tool_name: 'Bash', tool_error_class: undefined }),
+      mkSig(5, 2, 1, { event_kind: 'tool_result_failed', tool_name: undefined }),
+    ];
+    const r = makeGateContextReader({
+      ...base,
+      observer: { observe: async () => ({ sessions, signals }) },
+    });
+    expect(await r.replay({ kind: 'tool', tool_name: 'Bash' } as never)).toEqual({
+      hitSessions: 1,
+      totalSessions: 3,
+    });
+    // 对照:签名换成别的工具 → 同一世界零命中(命中确由签名决定)
+    expect(await r.replay({ kind: 'tool', tool_name: 'Edit' } as never)).toEqual({
+      hitSessions: 0,
+      totalSessions: 3,
+    });
+  });
   it('replay 读失败抛(不返回 0 / 0)', async () => {
     const r = makeGateContextReader({
       ...base,

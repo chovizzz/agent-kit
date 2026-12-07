@@ -34,8 +34,14 @@ const propOf = (
   name: string,
 ): ts.ObjectLiteralElementLike | undefined =>
   o.properties.find((p) => p.name !== undefined && ts.isIdentifier(p.name) && p.name.text === name);
+/** 属性名:标识符 / 字符串字面量 / 数字字面量取字面值;计算属性名记 `<computed>`(静态不可确定,调用方当违规) */
 const propNames = (o: ts.ObjectLiteralExpression): string[] =>
-  o.properties.map((p) => (p.name !== undefined && ts.isIdentifier(p.name) ? p.name.text : '?'));
+  o.properties.map((p) =>
+    p.name !== undefined &&
+    (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name) || ts.isNumericLiteral(p.name))
+      ? p.name.text
+      : '<computed>',
+  );
 
 // ---------------------------------------------------------------------------
 // near_wired_both_assembly_points
@@ -55,6 +61,11 @@ export function nearWiringProblems(file: string, text: string): string[] {
       out.push(`${file}:legacyKeyedEffects 实参不是对象字面量`);
       continue;
     }
+    // 外层:`near` 恰一个且不被展开覆盖(后出现的 `...x` 可能带 near)
+    if (arg.properties.some((p) => ts.isSpreadAssignment(p)))
+      out.push(`${file}:legacyKeyedEffects 实参含展开(可能覆盖 near)`);
+    if (propNames(arg).filter((n) => n === 'near').length !== 1)
+      out.push(`${file}:legacyKeyedEffects 的 near 不是恰一个`);
     const near = propOf(arg, 'near');
     if (near === undefined || !ts.isPropertyAssignment(near)) {
       out.push(`${file}:legacyKeyedEffects 缺 near`);
@@ -72,6 +83,7 @@ export function nearWiringProblems(file: string, text: string): string[] {
     }
     for (const n of propNames(lit)) {
       if (NEAR_SEAMS.includes(n)) out.push(`${file}:生产装配传了测试缝 ${n}`);
+      if (n === '<computed>') out.push(`${file}:makeNearSourceFor 实参含无法静态确定的键`);
     }
     // 展开(`...x`)可能带进缝:一律不许
     if (lit.properties.some((p) => ts.isSpreadAssignment(p))) out.push(`${file}:实参含展开`);
@@ -113,6 +125,11 @@ describe('near_wired_both_assembly_points', () => {
       'const k = legacyKeyedEffects({ sink, store, near: makeNearSourceFor({ io, fpKey }) });',
       'const k = legacyKeyedEffects({ sink, store, near: makeNearSourceFor({ io, ...extra }) });',
       'const k = legacyKeyedEffects(args);',
+      "const k = legacyKeyedEffects({ sink, store, near: makeNearSourceFor({ io, 'algo': a }) });",
+      "const k = legacyKeyedEffects({ sink, store, near: makeNearSourceFor({ io, 'fpKey': k }) });",
+      'const k = legacyKeyedEffects({ sink, store, near: makeNearSourceFor({ io, [key]: v }) });',
+      'const k = legacyKeyedEffects({ sink, store, near: makeNearSourceFor({ io }), ...more });',
+      'const k = legacyKeyedEffects({ sink, store, near: makeNearSourceFor({ io }), near: other });',
     ];
     for (const b of bad) expect(nearWiringProblems('v.ts', b), b).not.toEqual([]);
   });

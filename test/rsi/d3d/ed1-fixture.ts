@@ -225,22 +225,28 @@ const GIT_ENV = {
 };
 export const repoDirOf = (e: Ed1World): string =>
   path.join(e.home, ...PERSONAL_REPO_REL.split('/'));
-export function gitIn(e: Ed1World, args: readonly string[]): string {
-  const r = runSync(e.w.s.io, 'git', ['--git-dir', path.join(repoDirOf(e), '.git'), ...args], {
+function gitRaw(e: Ed1World, args: readonly string[]): ReturnType<typeof runSync> {
+  return runSync(e.w.s.io, 'git', ['--git-dir', path.join(repoDirOf(e), '.git'), ...args], {
     env: GIT_ENV,
   });
+}
+export function gitIn(e: Ed1World, args: readonly string[]): string {
+  const r = gitRaw(e, args);
   if (r.status !== 0) throw new Error(`git ${args.join(' ')} 失败:${r.status} ${r.stderr}`);
   return r.stdout.replace(/\n$/, '');
 }
 /**
- * HEAD 树里的 lifecycle 记录文件名(`lifecycle/<id>.json`)。**已验证**仓库可读且尚无提交(HEAD 未生、无任何 ref) → null;
- * 其余读失败一律**抛错**(不把读失败当成「没有记录」)。
+ * HEAD 树里的 lifecycle 记录文件名(`lifecycle/<id>.json`)。只有**明确识别出的未出生分支**才返回 null:
+ * `rev-parse --verify -q HEAD` 以退出码 1 且 stderr 为空失败(= HEAD 引用的分支不存在),`symbolic-ref HEAD` 可读为 `refs/heads/*`,且 `for-each-ref` 成功并为空。
+ * 其余任何失败(退出码 ≠ 0 / 1、有 stderr、symbolic-ref 失败、for-each-ref 失败或非空)一律**抛错**(读失败不得折叠成「没有记录」)。
  */
 export function lifecycleFiles(e: Ed1World): string[] | null {
-  try {
-    gitIn(e, ['rev-parse', '--verify', '-q', 'HEAD']);
-  } catch {
-    // HEAD 不可解析:只有「仓库可读且没有任何 ref(HEAD 未生)」才算「尚无提交」;`for-each-ref` 失败 / 有 ref 却无 HEAD → 抛(读失败不得折叠成空)
+  const head = gitRaw(e, ['rev-parse', '--verify', '-q', 'HEAD']);
+  if (head.status !== 0) {
+    if (head.status !== 1 || head.stderr !== '')
+      throw new Error(`git rev-parse HEAD 读失败(非未出生分支):${head.status} ${head.stderr}`);
+    if (!/^refs\/heads\//.test(gitIn(e, ['symbolic-ref', '-q', 'HEAD'])))
+      throw new Error('HEAD 不是指向分支的符号引用');
     if (gitIn(e, ['for-each-ref']) !== '') throw new Error('仓库有 ref 但 HEAD 不可解析');
     return null;
   }

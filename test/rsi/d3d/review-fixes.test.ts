@@ -73,7 +73,7 @@ describe('makeGrowthClaim 个人失锁', () => {
     await expect(claim.claim('candidate_create', null)).rejects.toBeInstanceOf(PersonalLockLost);
   });
 
-  it('成对对照(同一世界、同一 claim,只改 locks 读口):放行 → ok;失个人锁 → 抛;别的读口拒绝(config 未开)→ 返回 {ok:false},不抛', async () => {
+  it('成对对照(同构世界、同一 claim 工厂,只改读口):放行 → ok;失个人锁 → 抛;别的读口拒绝(config 未开)→ 返回 {ok:false},不抛', async () => {
     const mk = async (over: Parameters<typeof readers>[0]) => {
       const w = await openBoth();
       return makeGrowthClaim({ round: w.round, readers: readers(over), stage: D3D_GROWTH_STAGE });

@@ -29,6 +29,7 @@ import { mkdirp, remove, writeFile } from '../../../src/io/safe-fs.js';
 import { RSI_AUDIT_FILE } from '../../../src/contracts/rsi-store.js';
 import { RsiPurgeJournalSchema } from '../../../src/contracts/rsi.js';
 import { canonicalJson } from '../../../src/io/canonical-json.js';
+import { readPurgeJournal } from '../../../src/rsi/services/purge-journal.js';
 import {
   ATOM_ID,
   T1,
@@ -130,8 +131,9 @@ describe('ED1 端到端(真 git)', () => {
     ).toEqual([]);
 
     // 未在此直接观察的中间事实及其承担证明的组件测试(ED1 只证端到端结果,不重复):
-    //  - bootstrap `init` / `cas` 各取得一枚新 pass:`segb-claim.test.ts`(claim 对 bootstrap 授权与 pass 计数)+ `obligations-ast.test.ts` 的装配门;
-    //  - 第 1 轮不创建确切来自 G6 `taint_unavailable`:`segc-readers.test.ts`(taint 读口)与 `review-fixes.test.ts`;此处只断言结果(无候选、仓库已建)。
+    //  - bootstrap `init` / `cas` 各取得一枚新 pass:`segb-claim.test.ts`「每个边界新 pass」「bootstrap_pass_not_accepted_as_create」;
+    //  - 第 1 轮不创建确切来自 G6 `taint_unavailable`:`segb-claim.test.ts` 的 scan 只加严用例(unavailable > pending > ok)与读口装配(`makeGrowthReaders.taint` 在本仓库无独立组件测试 → 此处只断言结果:无候选、仓库已建;该读口映射见 `obligations-ast` 装配门);
+    //  - 创建审计待办的结算在创建当轮(S3 ④a)完成:下面第 2 轮后即断言审计恰一条且待办删键。
     // ---- 第 2 轮:推进 7 小时(L0 再次到期)----
     const r2 = await runRound(e, T2);
     expect(r2.outcome, '第 2 轮 worker 应正常结束').toBe('ok');
@@ -218,6 +220,15 @@ describe('ED1 端到端(真 git)', () => {
   // (拒绝码本身在 S3 报告里、不进 `PersonalRound`(C1a 冻结面),装配可观测面只有结果。)
   const noCandidates = (e: Ed1World): string[] => lifecycleFiles(e) ?? [];
 
+  it('lifecycleFiles_read_failure_throws:仓库不存在 / 不可读(git 退出 128)→ 抛错,不折叠成「没有候选」(null / 空)', async () => {
+    const e = await makeEd1World('ed1-obs-');
+    // 第 1 轮之前:私有仓库目录不存在 → git 读失败(128)≠ 未出生分支
+    expect(() => lifecycleFiles(e)).toThrow(/读失败|失败/);
+    // 对照:第 1 轮建仓后,HEAD 未生(尚无提交)是被明确识别的合法状态 → null 或空,不抛
+    await runRound(e, T1);
+    expect(() => lifecycleFiles(e)).not.toThrow();
+  });
+
   it('E1-e creation_refused_while_paused:暂停标记在场 → 第 2 轮不创建;撤标记后第 3 轮创建', async () => {
     const e = await makeEd1World('ed1-e-pause-');
     const r1 = await runRound(e, T1);
@@ -274,7 +285,13 @@ describe('ED1 端到端(真 git)', () => {
     expect(RsiPurgeJournalSchema.safeParse(live).success, '夹具 journal 必须过 schema').toBe(true);
     const bytes = canonicalJson(live);
     await writeFile(e.w.s.f.fx, journal, bytes, { mode: 0o600 });
+    // 生产读口(`readPurgeJournal`,与装配同一函数)读到的是 `present`,不是 invalid / unreadable(区别于损坏 journal 用例)
+    expect((await readPurgeJournal(e.w.s.io)).state, '写入后:生产读口应判 present').toBe('present');
     const r2 = await runRound(e, T2);
+    expect(
+      (await readPurgeJournal(e.w.s.io)).state,
+      '拒绝轮之后 journal 仍判 present(状态维持到创建边界)',
+    ).toBe('present');
     expect(r2.rounds).toHaveLength(1);
     expect(noCandidates(e), '活动 purge journal 在场下创建被拒').toEqual([]);
     expect(
