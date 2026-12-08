@@ -1,5 +1,6 @@
 import * as path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
+import { SLOW_TEST_TIMEOUT_MS } from '../../../vitest.config.js';
 import { exists, readBytes, readText } from '../../../src/io/read-fs.js';
 import { remove, writeFile } from '../../../src/io/safe-fs.js';
 import { openPersonalRepo } from '../../../src/rsi/personal/commit.js';
@@ -23,7 +24,7 @@ import {
   type Ed1World,
 } from './ed1-fixture.js';
 
-vi.setConfig({ testTimeout: 180_000, hookTimeout: 180_000 });
+vi.setConfig({ testTimeout: SLOW_TEST_TIMEOUT_MS, hookTimeout: SLOW_TEST_TIMEOUT_MS });
 
 /**
  * 高 1(W0-40 第 17 条):合法 bootstrap journal(`planned` / `initialized`)残留 → 下一轮 S3 续做到完成(不折叠成 invalid)。

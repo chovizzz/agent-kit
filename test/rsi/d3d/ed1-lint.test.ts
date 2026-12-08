@@ -3,12 +3,13 @@
  */
 import * as path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
+import { SLOW_TEST_TIMEOUT_MS } from '../../../vitest.config.js';
 import { CANARY_FILES } from '../../../src/rsi/canary/files.js';
 import { exists } from '../../../src/io/read-fs.js';
 import { mkdirp, remove, writeFile } from '../../../src/io/safe-fs.js';
 import { T1, T2, lifecycleFiles, makeEd1World, recordOf, runRound } from './ed1-fixture.js';
 
-vi.setConfig({ testTimeout: 180_000, hookTimeout: 180_000 });
+vi.setConfig({ testTimeout: SLOW_TEST_TIMEOUT_MS, hookTimeout: SLOW_TEST_TIMEOUT_MS });
 
 describe('ED1 lint(真 git)', () => {
   it('lint_error_fail_closed:kit 仓库有 lint error(rules/ 下散落文件)→ 闸内部错误 = gate_internal 熔断(B 标记落盘),候选停在 proposed;撤 lint error 后熔断仍锁存(不自愈);对照世界(无 stray)进 shadow', async () => {

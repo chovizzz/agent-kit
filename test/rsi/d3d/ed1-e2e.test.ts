@@ -15,6 +15,7 @@
  */
 import * as path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
+import { SLOW_TEST_TIMEOUT_MS } from '../../../vitest.config.js';
 import {
   RSI_ASSEMBLY_CAPS,
   RSI_PRODUCTION_WIRED_CAPS,
@@ -44,7 +45,7 @@ import {
   type Ed1World,
 } from './ed1-fixture.js';
 
-vi.setConfig({ testTimeout: 180_000, hookTimeout: 180_000 });
+vi.setConfig({ testTimeout: SLOW_TEST_TIMEOUT_MS, hookTimeout: SLOW_TEST_TIMEOUT_MS });
 
 const D3_OWNED_TRUE_KEYS = ['creation_ready_real', 'facts_provider_complete', 'fp_key'] as const;
 

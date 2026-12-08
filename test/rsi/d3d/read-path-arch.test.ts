@@ -236,19 +236,33 @@ export function growthAssemblyReadProblems(file: string, text: string): string[]
       out.push(`k.auth 不是 .commit 的接收者(会写的读入口不许出现在 S3 装配里):${p.getText(sf)}`);
       continue;
     }
+    // 必须在某个 `writeAdapter(...)` 调用的**回调体内**(该调用的某个实参本身就是函数表达式,commit 在函数体里延迟执行);
+    // 写在实参表达式里(如逗号表达式)会在包装器看到之前就执行,不算包装
+    let child: ts.Node = p;
     let a: ts.Node | undefined = p.parent;
+    let inFn = false;
     let wrapped = false;
     while (a !== undefined) {
+      if (ts.isArrowFunction(a) || ts.isFunctionExpression(a)) inFn = true;
       if (ts.isCallExpression(a) && /writeAdapter$/.test(a.expression.getText(sf))) {
-        wrapped = true;
+        wrapped =
+          inFn &&
+          a.arguments.some(
+            (arg) => arg === child && (ts.isArrowFunction(arg) || ts.isFunctionExpression(arg)),
+          );
         break;
       }
+      child = a;
       a = a.parent;
     }
     if (!wrapped) out.push(`k.auth.commit 出现在 writeAdapter 之外:${p.getText(sf)}`);
   }
-  for (const c of all(sf, (x) => ts.isCallExpression(x)) as ts.CallExpression[]) {
-    if (c.expression.getText(sf) !== 'openPersonalRepo') continue;
+  const opens = (all(sf, (x) => ts.isCallExpression(x)) as ts.CallExpression[]).filter(
+    (c) => c.expression.getText(sf) === 'openPersonalRepo',
+  );
+  if (opens.length > 1)
+    out.push(`openPersonalRepo 调用点只许一处(文件头约定),实际 ${opens.length} 处`);
+  for (const c of opens) {
     const o = c.arguments[2];
     const ok =
       o !== undefined &&
@@ -261,6 +275,10 @@ export function growthAssemblyReadProblems(file: string, text: string): string[]
           p.initializer.text === 'bootstrap',
       );
     if (!ok) out.push('openPersonalRepo 只许 { mode: "bootstrap" }(读模式会写)');
+    // 展开(`...opts`)可能覆盖 mode,无法静态排除 → 报红
+    else if (o.properties.some((p) => ts.isSpreadAssignment(p))) {
+      out.push('openPersonalRepo 的选项对象含展开(可能覆盖 mode),不许');
+    }
   }
   return out;
 }
@@ -395,6 +413,21 @@ describe('读路径零写(架构门)', () => {
       ).toBe(true);
     });
 
+    it('writeAdapter 门:commit 在实参表达式里提前执行(不在回调体内)→ 红;回调体内 → 放行', () => {
+      const early =
+        "const c = round.writeAdapter('candidate_record', (k.auth.commit(spec), async () => undefined));";
+      expect(problemsOf(early).some((x) => x.includes('出现在 writeAdapter 之外'))).toBe(true);
+      const inBody = "const c = round.writeAdapter('candidate_record', (s) => k.auth.commit(s));";
+      expect(problemsOf(inBody)).toEqual([]);
+    });
+    it('openPersonalRepo 门:选项含展开 / 第二个调用点 → 红', () => {
+      const spread = "await openPersonalRepo(d, l, { mode: 'bootstrap', ...opts });";
+      expect(problemsOf(spread).some((x) => x.includes('含展开'))).toBe(true);
+      const two =
+        "await openPersonalRepo(d, l, { mode: 'bootstrap', auth }); await openPersonalRepo(d, l, { mode: 'bootstrap', auth });";
+      expect(problemsOf(two).some((x) => x.includes('只许一处'))).toBe(true);
+      expect(problemsOf("await openPersonalRepo(d, l, { mode: 'bootstrap', auth });")).toEqual([]);
+    });
     it('放行对照:读 k 的其它成员(点 / 解构)、auth 只作 writeAdapter 内 .commit 的接收者(点 / 下标)', () => {
       expect(
         problemsOf(

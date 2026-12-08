@@ -491,6 +491,20 @@ describe('失败语义:逐候选继续的只有枚举集合;丢锁 / 完整性 /
     expect(h.w.store.commits).toEqual([]);
   });
 
+  it('judge_store_bootstrap_pending_skips_not_halts:合法 bootstrap journal 在场(invalid{bootstrap_pending})→ 不 halt、零评估、零转移;对照:同一世界 why 换成真损坏 → halted repo_invalid', async () => {
+    const pending = harness3([{ id: A, lifecycle: 'proposed', link: LINK_A }]);
+    pending.w.store.mode = 'invalid';
+    pending.w.store.invalidWhy = 'bootstrap_pending';
+    const rep = await pending.run({ '2026-11-05-001': reject() });
+    expect(rep.halted).toBeNull();
+    expect(rep.evaluated).toBe(0);
+    expect(rep.transitioned).toEqual([]);
+    expect(pending.w.store.commits).toEqual([]);
+    const broken = harness3([{ id: A, lifecycle: 'proposed', link: LINK_A }]);
+    broken.w.store.mode = 'invalid';
+    expect((await broken.run({ '2026-11-05-001': reject() })).halted).toBe('repo_invalid');
+  });
+
   it('judge_integrity_failure_halts_not_per_candidate:提交失败(commit_failed)→ halted,停步;之后的候选不评估且报 judge_indeterminate', async () => {
     const h = harness3([
       { id: A, lifecycle: 'proposed', link: LINK_A },

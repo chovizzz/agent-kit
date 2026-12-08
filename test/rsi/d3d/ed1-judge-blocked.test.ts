@@ -3,6 +3,7 @@
  */
 import * as path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
+import { SLOW_TEST_TIMEOUT_MS } from '../../../vitest.config.js';
 import { RSI_AUDIT_FILE } from '../../../src/contracts/rsi-store.js';
 import { exists, readText } from '../../../src/io/read-fs.js';
 import {
@@ -16,7 +17,7 @@ import {
   type Ed1World,
 } from './ed1-fixture.js';
 
-vi.setConfig({ testTimeout: 180_000, hookTimeout: 180_000 });
+vi.setConfig({ testTimeout: SLOW_TEST_TIMEOUT_MS, hookTimeout: SLOW_TEST_TIMEOUT_MS });
 
 async function auditRows(e: Ed1World): Promise<Record<string, unknown>[]> {
   const file = path.join(e.w.s.rsi, RSI_AUDIT_FILE);

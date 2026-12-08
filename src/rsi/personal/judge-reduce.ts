@@ -206,6 +206,9 @@ export function makeJudgeReduceSlot(deps: JudgeReduceDeps): JudgeReduceSlot {
         if (mustRethrow(e)) throw e;
         return halt('repo_invalid');
       }
+      // 合法的 bootstrap journal 在场(`invalid{bootstrap_pending}`:建仓被中断、尚未建成)不是仓库损坏:还没有任何候选可评估,本步跳过、不 halt
+      // (halt `repo_invalid` 会使本轮 unsettled,进而否决 S3 的续做授权);其余 `invalid` 仍 halt
+      if (all.kind === 'invalid' && all.why === 'bootstrap_pending') return finish();
       if (all.kind !== 'ok') {
         return halt(
           all.kind === 'absent'

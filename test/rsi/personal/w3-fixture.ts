@@ -225,6 +225,8 @@ export class MemStore implements AuthoritativeStore {
   files = new Map<string, string>();
   commits: TreeSpec[] = [];
   mode: RepoRead<never>['kind'] | 'ok' = 'ok';
+  /** `mode = 'invalid'` 时 `readAll` 报的 `why`(缺省 `candidate_invalid`;`bootstrap_pending` = 合法 bootstrap journal 在场) */
+  invalidWhy = 'candidate_invalid';
   /** 让 `read(id)` 返回与 `readAll` 不同的状态(模拟权威记录在列表之后变了) */
   readOverride = new Map<string, PersonalLifecycleRecord>();
   readAllCount = 0;
@@ -245,7 +247,7 @@ export class MemStore implements AuthoritativeStore {
     if (this.mode === 'absent') return { kind: 'absent' };
     if (this.mode === 'deferred')
       return { kind: 'deferred', reason: 'personal_repo_diverged', why: 'x' };
-    if (this.mode === 'invalid') return { kind: 'invalid', why: 'candidate_invalid' };
+    if (this.mode === 'invalid') return { kind: 'invalid', why: this.invalidWhy };
     return {
       kind: 'ok',
       head: this.head,
