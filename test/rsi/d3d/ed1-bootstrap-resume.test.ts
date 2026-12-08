@@ -1,6 +1,7 @@
 import * as path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { exists, readText } from '../../../src/io/read-fs.js';
+import { exists, readBytes, readText } from '../../../src/io/read-fs.js';
+import { remove, writeFile } from '../../../src/io/safe-fs.js';
 import { openPersonalRepo } from '../../../src/rsi/personal/commit.js';
 import {
   ownerRepoFingerprints,
@@ -8,6 +9,7 @@ import {
   statePath,
 } from '../../../src/rsi/personal/home-state.js';
 import { acquirePersonalLock } from '../../../src/rsi/personal/personal-lock.js';
+import { countsDoc, SALT_FP } from '../services-fixture.js';
 import {
   T1,
   T2,
@@ -83,6 +85,35 @@ describe('ED1 bootstrap 续做(高 1)', () => {
       const files = lifecycleFiles(e) ?? [];
       expect(files, '第 2 轮应创建恰一个候选').toHaveLength(1);
       expect((recordOf(e, files[0] as string) as { lifecycle: string }).lifecycle).toBe('shadow');
+    },
+  );
+
+  it.each(['planned', 'initialized'] as const)(
+    'bootstrap_not_resumed_without_staged_proposals(%s):journal 残留但当轮没有暂存提案 → 不续做(journal 字节不变、head.json 不出现);同一世界恢复暂存提案后下一轮续做完成(只改暂存提案一个变量)',
+    async (phase) => {
+      const e = await makeEd1World(`ed1-boot-nostaged-${phase}-`);
+      const journal = await interrupt(e, phase);
+      const counts = path.join(e.w.s.rsi, 'counts.json');
+      const original = await readBytes(counts);
+      await remove(e.w.s.f.fx, counts);
+      await writeFile(
+        e.w.s.f.fx,
+        counts,
+        `${JSON.stringify(countsDoc(SALT_FP, { staged: [] }))}\n`,
+        { mode: 0o600 },
+      );
+      const before = await readText(journal);
+      const headJson = statePath(personalHome(e.w.s.io, e.home), 'head.json');
+      await runRound(e, T1);
+      expect(await exists(journal), '无暂存提案:journal 仍在').toBe(true);
+      expect(await readText(journal), 'journal 字节不变').toBe(before);
+      expect(await exists(headJson), 'head.json 不出现').toBe(false);
+      // 恢复暂存提案(唯一变量)→ 下一轮续做完成
+      await remove(e.w.s.f.fx, counts);
+      await writeFile(e.w.s.f.fx, counts, original, { mode: 0o600 });
+      await runRound(e, T2);
+      expect(await exists(journal), '有暂存提案:续做完成,journal 清除').toBe(false);
+      expect(await exists(headJson), 'head.json 已记录').toBe(true);
     },
   );
 });

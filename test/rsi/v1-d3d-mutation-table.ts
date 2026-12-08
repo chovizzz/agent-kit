@@ -595,7 +595,7 @@ export const V1_D3D_MUTATIONS: readonly V1D3DMutation[] = [
         'if (false as boolean) {',
       ),
     ],
-    tests: ['rsi/d3d/ed1-e2e.test.ts'],
+    tests: ['rsi/d3d/ed1-judge-blocked.test.ts'],
     expectRed: ['judge_blocked_candidate_stays_proposed_e2e'],
     mustKill: ['judge_blocked_candidate_stays_proposed_e2e'],
   },
@@ -645,7 +645,7 @@ export const V1_D3D_MUTATIONS: readonly V1D3DMutation[] = [
         'if (false as boolean) {',
       ),
     ],
-    tests: ['rsi/d3d/ed1-e2e.test.ts'],
+    tests: ['rsi/d3d/ed1-lint.test.ts'],
     expectRed: ['lint_error_fail_closed'],
     mustKill: ['lint_error_fail_closed'],
   },
@@ -977,6 +977,49 @@ export const V1_D3D_MUTATIONS: readonly V1D3DMutation[] = [
     tests: [SEGC],
     expectRed: ['replay_window_both_bounds'],
     mustKill: ['replay_window_both_bounds'],
+  },
+  {
+    id: 's2_reconcile_canary_halts_on_bootstrap_pending',
+    clause:
+      'W0-40 第 17 条②:S2 读到 invalid{bootstrap_pending} 只跳过,不 halt repo_invalid(否则本轮 unsettled 否决续做授权)',
+    edits: [
+      swap(
+        'src/rsi/assemble-personal.ts',
+        "if (all.kind === 'invalid') return repoInvalidOutcome(all.why);",
+        "if (all.kind === 'invalid') return haltOutcome('repo_invalid');",
+      ),
+    ],
+    tests: ['rsi/d3d/ed1-bootstrap-resume.test.ts'],
+    expectRed: ['bootstrap_resumed_by_s3_after_interrupt'],
+    mustKill: ['bootstrap_resumed_by_s3_after_interrupt'],
+  },
+  {
+    id: 's2_reconcile_reduce_halts_on_bootstrap_pending',
+    clause: 'W0-40 第 17 条②:同上(reconcileReduce 读口)',
+    edits: [
+      swap(
+        'src/rsi/assemble-personal.ts',
+        "          ? repoInvalidOutcome(all.why)\n          : { kind: 'skipped', why: `repo_${all.kind}` };",
+        "          ? haltOutcome('repo_invalid')\n          : { kind: 'skipped', why: `repo_${all.kind}` };",
+      ),
+    ],
+    tests: ['rsi/d3d/ed1-bootstrap-resume.test.ts'],
+    expectRed: ['bootstrap_resumed_by_s3_after_interrupt'],
+    mustKill: ['bootstrap_resumed_by_s3_after_interrupt'],
+  },
+  {
+    id: 's3_resume_without_staged_proposals',
+    clause: 'W0-40 第 17 条②:续做与首次建仓同口径,当轮无暂存提案不动',
+    edits: [
+      swap(
+        'src/rsi/assemble-growth.ts',
+        'if ((await reads.staged.list()).length === 0) return report;',
+        'if (!resume && (await reads.staged.list()).length === 0) return report;',
+      ),
+    ],
+    tests: ['rsi/d3d/ed1-bootstrap-resume.test.ts'],
+    expectRed: ['bootstrap_not_resumed_without_staged_proposals'],
+    mustKill: ['bootstrap_not_resumed_without_staged_proposals'],
   },
 ];
 

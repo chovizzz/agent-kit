@@ -203,6 +203,14 @@ export const homeOf = (io: IoContext): string => {
   return home;
 };
 const haltOutcome = (h: string): StepOutcome => ({ kind: 'incomplete', why: `${HALT_PREFIX}${h}` });
+/**
+ * 权威副本读 `invalid` 的步骤结局:合法的 bootstrap journal 在场(`why = 'bootstrap_pending'`:建仓被中断、尚未建成)**不是**仓库损坏——
+ * 该步跳过(S1 已报 `incomplete{bootstrap_pending}`),不 halt(halt `repo_invalid` 会使本轮 unsettled,进而否决 S3 的续做授权);其余 `invalid` 仍 halt。
+ */
+const repoInvalidOutcome = (why: string): StepOutcome =>
+  why === 'bootstrap_pending'
+    ? { kind: 'skipped', why: 'repo_bootstrap_pending' }
+    : haltOutcome('repo_invalid');
 const isoZ = (d: Date): string => `${d.toISOString().slice(0, 19)}Z`;
 
 function outcomeOfRollback(o: RollbackOutcome): StepOutcome {
@@ -723,7 +731,7 @@ export function makeRoundAssembly(
       const all = await k.auth.readAll();
       if (all.kind === 'absent') return { kind: 'skipped', why: 'repo_absent' };
       if (all.kind === 'deferred') return { kind: 'skipped', why: 'repo_deferred' };
-      if (all.kind === 'invalid') return haltOutcome('repo_invalid');
+      if (all.kind === 'invalid') return repoInvalidOutcome(all.why);
       let unmappable = false;
       for (const line of rv.lines) {
         const rec = all.value.find(
@@ -933,7 +941,7 @@ export function makeRoundAssembly(
       const all = await k.auth.readAll();
       if (all.kind !== 'ok')
         return all.kind === 'invalid'
-          ? haltOutcome('repo_invalid')
+          ? repoInvalidOutcome(all.why)
           : { kind: 'skipped', why: `repo_${all.kind}` };
       const working = new Map((await k.working.list()).map((w) => [w.id, w]));
       const ro: RunnerOut = { halted: null, breaker: null, effectsFailed: [], transitions: [] };

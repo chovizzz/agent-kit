@@ -10,6 +10,7 @@
  *       → 候选照常创建但**停在 `proposed`**(不进 shadow;之后各轮同样,判官仍读不出),创建审计仍恰一条;对照 = E1-a(同一世界,提案不超限 → shadow)。
  *       说明:`growthDenied{judge_blocked}` 在 S3 报告里、不进 `PersonalRound`(C1a 冻结面),装配可观测面只有「候选停在 proposed」;`growthDenied` 的记录另见 `personal/judge-step-hook.test.ts`。
  *       真 `reject` / `injection` 信号在生产装配里由 ④b 的 `judge.run` 减影响转移为 `rejected`(W9b),不会「停在 proposed」——那是另一条路径,不属本用例。
+ *  (E1-d 与 lint 用例原样迁到 `ed1-judge-blocked.test.ts` / `ed1-lint.test.ts`,为让对应变异只跑小文件;bootstrap 续做见 `ed1-bootstrap-resume.test.ts`。)
  *  E1-f 见 `umask-purge-rewrite.test.ts`(umask × D3a 真 git 改写 `.git` 0700;复用 D3a 的真 git 夹具与真 `createPersonalPurgePort`,不经 ED1 世界的 worker 轮次:purge 改写由前台命令 / 后台续做点驱动,不在 S3)。
  */
 import * as path from 'node:path';
@@ -25,7 +26,7 @@ import { makeNearFpCapabilitySource } from '../../../src/rsi/personal/fp/near-ca
 import { ROOT } from '../closure-util.js';
 import { TEST_KEY } from '../d1a/d1a-fixture.js';
 import { exists, readBytes, readText, readTextSync } from '../../../src/io/read-fs.js';
-import { mkdirp, remove, writeFile } from '../../../src/io/safe-fs.js';
+import { remove, writeFile } from '../../../src/io/safe-fs.js';
 import { RSI_AUDIT_FILE } from '../../../src/contracts/rsi-store.js';
 import { CANARY_FILES } from '../../../src/rsi/canary/files.js';
 import { RsiPurgeJournalSchema } from '../../../src/contracts/rsi.js';
@@ -158,10 +159,8 @@ describe('ED1 端到端(真 git)', () => {
       `应含经 claim 写入的 gates_passed → shadow 转移:${JSON.stringify(rec.transitions)}`,
     ).toBe(true);
     expect(file).toBe(`lifecycle/${rec.id}.json`);
-    // 目标路径是候选(规则原子)的稳定哈希名 rules/ra_<12 hex>.md,不含提案里的原子 slug(ATOM_ID 只在提案 yaml 里)
-    expect(rec.target_paths[0], '候选目标路径形如 rules/ra_<12 hex>.md').toMatch(
-      /^rules\/ra_[0-9a-f]{12}\.md$/,
-    );
+    // 目标路径 = `expectedTargetPath(id, category)` = `rules/<id>.md`(gates.ts);id 是候选的哈希 id,不含提案里的原子 slug
+    expect(rec.target_paths[0], '候选目标路径 = rules/<候选 id>.md').toBe(`rules/${rec.id}.md`);
 
     // 创建审计恰一条:at = 记录创建条目的 at;重放不重复
     const created = (await auditRows(e)).filter(
@@ -185,36 +184,6 @@ describe('ED1 端到端(真 git)', () => {
     ).toHaveLength(1);
     // git 历史单调:HEAD 可解析
     expect(gitIn(e, ['rev-parse', '--verify', 'HEAD'])).toMatch(/^[0-9a-f]{40}$/);
-  });
-
-  it('E1-d judge_blocked_candidate_stays_proposed_e2e:判官读不出来源提案 → 候选创建后停在 proposed,不进 shadow(之后各轮同样)', async () => {
-    const e = await makeEd1World('ed1-d-', { oversizedProposal: true });
-    const r1 = await runRound(e, T1);
-    expect(r1.rounds[0]?.faults, `第 1 轮故障:${JSON.stringify(r1.rounds[0]?.faults)}`).toEqual([]);
-    expect(await exists(path.join(repoDirOf(e), '.git')), '前置:第 1 轮已建仓').toBe(true);
-    const r2 = await runRound(e, T2);
-    expect(r2.rounds[0]?.faults, `第 2 轮故障:${JSON.stringify(r2.rounds[0]?.faults)}`).toEqual([]);
-    const files = lifecycleFiles(e);
-    expect(files, '候选照常创建(创建不受 G8 约束):应恰一个记录').toHaveLength(1);
-    const file = (files as string[])[0] as string;
-    const rec = recordOf(e, file) as {
-      id: string;
-      lifecycle: string;
-      transitions: { reason: string; to: string }[];
-    };
-    expect(
-      rec.lifecycle,
-      `判官未放行 → 停在 proposed;转移:${JSON.stringify(rec.transitions)}`,
-    ).toBe('proposed');
-    expect(rec.transitions.map((t) => t.reason)).toEqual(['ingested']);
-    expect(
-      (await auditRows(e)).filter((r) => r['id'] === rec.id && r['reason'] === 'ingested'),
-      '创建审计恰一条',
-    ).toHaveLength(1);
-    // 再过一轮:仍读不出 → 仍停在 proposed(被拦的候选每步重新评估,不因时间流逝而放行)
-    const r3 = await runRound(e, T2 + 7 * 60 * 60 * 1000);
-    expect(r3.outcome).toBe('ok');
-    expect((recordOf(e, file) as { lifecycle: string }).lifecycle).toBe('proposed');
   });
 
   // E1-e 的拒绝证据 = 「被控变量」:拒绝期间(第 2 轮)HEAD 树里没有候选(读成功且为空,不是 git 失败),
@@ -269,7 +238,7 @@ describe('ED1 端到端(真 git)', () => {
     ).toHaveLength(1);
   });
 
-  it('E1-e creation_refused_during_active_purge:合法、活动中的 purge journal(schema 通过,phase=planned)→ 第 2 轮不创建且 journal 字节不变;撤走后第 3 轮创建', async () => {
+  it('E1-e creation_refused_during_active_purge:合法、活动中的 purge journal(schema 通过,phase=planned)→ 第 2 轮不创建且 journal 仍在(仅阶段被 worker 续做推进到 tainted);撤走后第 3 轮创建', async () => {
     const e = await makeEd1World('ed1-e-purge-live-');
     const r1 = await runRound(e, T1);
     expect(r1.rounds[0]?.faults).toEqual([]);
@@ -296,14 +265,13 @@ describe('ED1 端到端(真 git)', () => {
     ).toBe('present');
     expect(r2.rounds).toHaveLength(1);
     expect(noCandidates(e), '活动 purge journal 在场下创建被拒').toEqual([]);
-    // 活动 purge 在 S1 续做点可前进(planned → tainted 是合法的续做步);不变的是:journal 仍在场、仍是同一份(mode / keys / created_at 不变)、
-    // 且没有走到终态(终态 = journal 被清除)。所以这里不比字节,按字段比对,phase 只允许落在 planned / tainted。
+    // 同一轮 worker 会续做活动 purge:`worker.ts` 的 `resumePurgeUnderLock` → `purge-engine.ts`(`setPhase('tainted')`)把 planned 推进到 tainted(第 3 轮日志实测)。
+    // 所以 journal 不是字节不变,而是:仍在场、仍是同一份(mode / keys / created_at / taint_targets 不变),阶段恰为 tainted(没有被清除 = 活动 purge 仍未结束)
     const after = JSON.parse(await readText(journal)) as typeof live;
-    expect({ ...after, phase: 'x' }, 'journal 仍是同一份(除 phase 外字段不变)').toEqual({
+    expect(after, 'journal 仍是同一份,只有阶段被 worker 续做推进到 tainted').toEqual({
       ...live,
-      phase: 'x',
+      phase: 'tainted',
     });
-    expect(['planned', 'tainted'], 'journal 未越过活动阶段').toContain(after.phase);
     await remove(e.w.s.f.fx, journal);
     await runRound(e, T2 + 7 * 60 * 60 * 1000);
     expect(
@@ -330,42 +298,5 @@ describe('ED1 端到端(真 git)', () => {
       lifecycleFiles(e),
       '还原 fp.key 后应创建恰一个候选(证明上一轮拒绝来自 key 损坏)',
     ).toHaveLength(1);
-  });
-
-  it('lint_error_fail_closed:kit 仓库有 lint error(rules/ 下散落文件)→ 闸不放行(无 shadow);修复后同一世界放行', async () => {
-    const e = await makeEd1World('ed1-lint-');
-    const r1 = await runRound(e, T1);
-    expect(r1.rounds[0]?.faults).toEqual([]);
-    const stray = path.join(e.w.s.f.repo, 'rules', 'stray.md');
-    await mkdirp(e.w.s.f.fx, path.dirname(stray), 0o755);
-    await writeFile(e.w.s.f.fx, stray, 'x\n', { mode: 0o644 });
-    await runRound(e, T2);
-    const lifeOf = (): string[] =>
-      (lifecycleFiles(e) ?? []).map((f) => (recordOf(e, f) as { lifecycle: string }).lifecycle);
-    expect(
-      lifeOf().filter((l) => l !== 'proposed'),
-      'lint error 下任何候选都不得越过 proposed(闸读口 fail-closed → gate_internal)',
-    ).toEqual([]);
-    // 闸内部错误 = 熔断:B 标记(gate_internal)落盘,且 `gate_internal` 在 resume 重查里恒仍成立(hold-facts),
-    // 所以撤掉 lint error 之后同一世界**仍**停在 proposed(熔断只由人工 resume 解除,不自愈)——这是 fail-closed 的栓,不是闸的缓存
-    const breaker = path.join(e.w.s.rsi, CANARY_FILES.pauseBreaker);
-    expect(await exists(breaker), 'gate_internal 熔断应已创建 B 标记').toBe(true);
-    await remove(e.w.s.f.fx, stray);
-    await runRound(e, T2 + 7 * 60 * 60 * 1000);
-    expect(lifeOf(), '撤 lint error 后熔断仍在:候选仍停在 proposed(不自愈)').toEqual(['proposed']);
-    expect(await exists(breaker), '熔断标记不会因 lint 修复自动清除').toBe(true);
-
-    // 对照(同一夹具、同样两轮,唯一差别 = 没有 stray 文件):候选进入 shadow,且没有 B 标记
-    const c = await makeEd1World('ed1-lint-ctl-');
-    await runRound(c, T1);
-    await runRound(c, T2);
-    expect(
-      (lifecycleFiles(c) ?? []).map((f) => (recordOf(c, f) as { lifecycle: string }).lifecycle),
-      '对照世界(无 stray)应放行进入 shadow',
-    ).toEqual(['shadow']);
-    expect(
-      await exists(path.join(c.w.s.rsi, CANARY_FILES.pauseBreaker)),
-      '对照世界无熔断标记',
-    ).toBe(false);
   });
 });

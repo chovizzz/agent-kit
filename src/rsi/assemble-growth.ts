@@ -447,10 +447,10 @@ export function makeGrowthStep(d: GrowthAssemblyDeps): GrowthStepFn {
       effectsFailed: [],
     };
     // 合法 bootstrap journal(planned / initialized 等)在场 = 先前被中断的建仓:续做(`recoverBootstrap` 各边界仍经 auth 新 pass),不折叠成 invalid;
-    // 续做不要求当轮有暂存提案(journal 即先前提案驱动的建仓证据;授权仍由读口当场判定);首次建仓才要求有暂存提案
+    // 续做与首次建仓同口径:增长由提案驱动,当轮没有暂存提案就不动(journal 原样保留,待有提案时续做;授权仍由读口当场判定)
     const resume = first.kind === 'bootstrap_pending';
     if (first.kind === 'absent' || resume) {
-      if (!resume && (await reads.staged.list()).length === 0) return report;
+      if ((await reads.staged.list()).length === 0) return report;
       const auth = makeBootstrapAuth({ round, readers, stage: D3D_GROWTH_STAGE });
       let opened;
       try {
