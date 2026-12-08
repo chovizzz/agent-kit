@@ -2,7 +2,7 @@
  * D3d 高 2(W0-40 第 17 条)架构门:**读路径零写**。只读源码,不跑装配(行为证明见 `test/rsi/personal/pure-read.test.ts`:整个世界快照前后相等):
  *  - `readPersonalFilesPure`(commit.ts)的函数体不引用任何写 / 恢复 / 收紧 / 建目录符号,且每个 `gitMust` 调用都带 `readOnly: true`;
  *  - `personalRepoPureReader`(candidate-repo.ts)不引用 `commitPersonal` / `readPersonalFiles` / `openPersonalRepo`(它没有写出口);
- *  - S3 装配(`assemble-growth.ts`)里:`k.auth`(会写的 `personalRepoStore`)只许出现在 `.commit`(叶子写端口)或 `writeAdapter(...)` 的实参里;
+ *  - S3 装配(`assemble-growth.ts`)里:`k.auth`(会写的 `personalRepoStore`)只许作为 `.commit`(叶子写端口)的接收者且在 `writeAdapter(...)` 实参里;其余(含传给 `recoverTerminalEffects` 当 store)不许;
  *    `openPersonalRepo` 只有 `{ mode: 'bootstrap' }` 一处;不引用 `readPersonalFiles` / `personalRepoStore`。
  * 每条都有正向对照(虚拟违规源码必须被同一检查报出)。
  */
@@ -117,8 +117,12 @@ export function growthAssemblyReadProblems(file: string, text: string): string[]
     (x) => ts.isPropertyAccessExpression(x) && x.getText(sf) === 'k.auth',
   ) as ts.PropertyAccessExpression[]) {
     const p = n.parent;
-    if (ts.isPropertyAccessExpression(p) && p.name.text === 'commit') continue;
-    let a: ts.Node | undefined = n.parent;
+    // `k.auth` 只许作为 `.commit` 的接收者,且该调用在某个 `writeAdapter(...)` 实参里;其余(含传给 `recoverTerminalEffects` 当 store)一律不许
+    if (!(ts.isPropertyAccessExpression(p) && p.name.text === 'commit')) {
+      out.push(`k.auth 不是 .commit 的接收者(会写的读入口不许出现在 S3 装配里):${p.getText(sf)}`);
+      continue;
+    }
+    let a: ts.Node | undefined = p.parent;
     let wrapped = false;
     while (a !== undefined) {
       if (ts.isCallExpression(a) && /writeAdapter$/.test(a.expression.getText(sf))) {
@@ -127,7 +131,7 @@ export function growthAssemblyReadProblems(file: string, text: string): string[]
       }
       a = a.parent;
     }
-    if (!wrapped) out.push(`k.auth 出现在 writeAdapter 之外且不是 .commit:${p.getText(sf)}`);
+    if (!wrapped) out.push(`k.auth.commit 出现在 writeAdapter 之外:${p.getText(sf)}`);
   }
   for (const c of all(sf, (x) => ts.isCallExpression(x)) as ts.CallExpression[]) {
     if (c.expression.getText(sf) !== 'openPersonalRepo') continue;
@@ -205,11 +209,18 @@ describe('读路径零写(架构门)', () => {
       const s = personalRepoStore(d, l);`;
     const out = growthAssemblyReadProblems('x.ts', bad);
     expect(out).toContain('S3 装配引用了 personalRepoStore');
-    expect(out.some((p) => p.startsWith('k.auth 出现在 writeAdapter 之外'))).toBe(true);
+    expect(out.some((p) => p.startsWith('k.auth 不是 .commit 的接收者'))).toBe(true);
     expect(out).toContain('openPersonalRepo 只许 { mode: "bootstrap" }(读模式会写)');
     const ok = `const c = round.writeAdapter('candidate_record', (s) => k.auth.commit(s));
-      const l = round.writeAdapter('effects', () => recoverTerminalEffects({ store: k.auth }));
       await openPersonalRepo(d, l, { mode: 'bootstrap', auth });`;
+    const unwrapped = `const c = (s) => k.auth.commit(s);`;
+    expect(growthAssemblyReadProblems('x.ts', unwrapped)).toEqual([
+      'k.auth.commit 出现在 writeAdapter 之外:k.auth.commit',
+    ]);
+    const asStore = `const l = round.writeAdapter('effects', () => recoverTerminalEffects({ store: k.auth }));`;
+    expect(growthAssemblyReadProblems('x.ts', asStore)).toEqual([
+      'k.auth 不是 .commit 的接收者(会写的读入口不许出现在 S3 装配里):store: k.auth',
+    ]);
     expect(growthAssemblyReadProblems('x.ts', ok)).toEqual([]);
   });
 

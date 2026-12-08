@@ -942,8 +942,8 @@ export const V1_D3D_MUTATIONS: readonly V1D3DMutation[] = [
     edits: [
       swap(
         `${F}/gate-context-reader.ts`,
-        'return Number.isFinite(t) && t <= w.untilMs;',
-        'return Number.isFinite(t);',
+        'return Number.isFinite(t) && t > w.sinceExclusiveMs && t <= w.untilMs;',
+        'return Number.isFinite(t) && t > w.sinceExclusiveMs;',
       ),
     ],
     tests: [SEGC],
@@ -956,12 +956,26 @@ export const V1_D3D_MUTATIONS: readonly V1D3DMutation[] = [
     edits: [
       swap(
         `${F}/gate-context-reader.ts`,
-        'sinceExclusiveIso: new Date(Date.parse(replaySinceIso(now)) - 1).toISOString(),',
-        'sinceExclusiveIso: replaySinceIso(now),',
+        'const sinceExclusiveMs = Date.parse(replaySinceIso(now)) - 1;',
+        'const sinceExclusiveMs = Date.parse(replaySinceIso(now));',
       ),
     ],
     tests: [SEGC],
     expectRed: ['replay:窗口起点传给观测端口', 'replay_window_both_bounds'],
+    mustKill: ['replay_window_both_bounds'],
+  },
+  {
+    id: 'replay_window_trusts_observer_lower_bound',
+    clause: 'W0-40 第 17 条⑥:replay 自己也剔除早于起点的会话(不信任观测端口的下界)',
+    edits: [
+      swap(
+        `${F}/gate-context-reader.ts`,
+        'return Number.isFinite(t) && t > w.sinceExclusiveMs && t <= w.untilMs;',
+        'return Number.isFinite(t) && t <= w.untilMs;',
+      ),
+    ],
+    tests: [SEGC],
+    expectRed: ['replay_window_both_bounds'],
     mustKill: ['replay_window_both_bounds'],
   },
 ];

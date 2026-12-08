@@ -32,9 +32,15 @@ export function replaySinceIso(now: Date): string {
  * replay 窗口 = [起日 00:00Z(含), now(含)]:观测端口的下界是严格大于,所以传「起点前 1 毫秒」让恰为 00:00Z 的会话入窗;
  * 上界 = 现在:ts 晚于 now(未来日期 / 时钟漂移的会话)一律剔除,不进命中数也不进分母(D3d 低 6;shadow 的计数口径不变,只在 replay 落实日历窗口)。
  */
-export function replayWindow(now: Date): { sinceExclusiveIso: string; untilMs: number } {
+export function replayWindow(now: Date): {
+  sinceExclusiveIso: string;
+  sinceExclusiveMs: number;
+  untilMs: number;
+} {
+  const sinceExclusiveMs = Date.parse(replaySinceIso(now)) - 1;
   return {
-    sinceExclusiveIso: new Date(Date.parse(replaySinceIso(now)) - 1).toISOString(),
+    sinceExclusiveIso: new Date(sinceExclusiveMs).toISOString(),
+    sinceExclusiveMs,
     untilMs: now.getTime(),
   };
 }
@@ -54,7 +60,7 @@ export function makeGateContextReader(s: GateContextSources): GateContextReader 
         ...raw,
         sessions: raw.sessions.filter((x) => {
           const t = Date.parse(x.ts);
-          return Number.isFinite(t) && t <= w.untilMs;
+          return Number.isFinite(t) && t > w.sinceExclusiveMs && t <= w.untilMs;
         }),
       };
       const c = countShadow(sig, obs);

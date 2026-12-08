@@ -530,7 +530,7 @@ export function makeGrowthStep(d: GrowthAssemblyDeps): GrowthStepFn {
       trip: (reasons) => ra.ports.s2.reduce.tripAndMute(reasons),
       land: async () => {
         const land = round.writeAdapter('effects', () =>
-          recoverTerminalEffects({ store: k.auth, effects: k.rd.keyedEffects }),
+          recoverTerminalEffects({ store, effects: k.rd.keyedEffects }),
         );
         const r = await land();
         return r.skipped !== null || r.failed.length > 0 || r.deferred.length > 0;

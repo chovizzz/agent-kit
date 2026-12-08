@@ -356,6 +356,17 @@ describe('gate-context 组合', () => {
     }).replay(sig);
     expect(withOutside).toEqual({ hitSessions: 0, totalSessions: 2 });
     expect(without).toEqual(withOutside);
+    // 防御:观测端口若不遵守「严格晚于 since」(返回了起点之前的会话),replay 自己也剔除
+    const lax = await makeGateContextReader({
+      ...base,
+      observer: {
+        observe: async () => ({
+          sessions: [...inside, ...outside],
+          signals: [] as never,
+        }),
+      },
+    }).replay(sig);
+    expect(lax, '不信任观测端口的下界').toEqual({ hitSessions: 0, totalSessions: 2 });
   });
   it('replay_hit_positive_hand_counted:一个完整重试会话命中、一个只失败不重试的会话不命中、一个无信号会话 → 手算 hitSessions=1 / totalSessions=3(不经 countShadow)', async () => {
     const mkSig = (n: number, session: number, idx: number, over: Record<string, unknown>) =>
