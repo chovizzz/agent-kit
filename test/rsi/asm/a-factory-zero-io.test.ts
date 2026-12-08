@@ -81,6 +81,7 @@ describe('工厂创建与 import 不读盘、不起子进程', () => {
         'analysis',
         'breaker',
         'classify',
+        'classifyFresh',
         'home',
         'observer',
         'peekRecord',

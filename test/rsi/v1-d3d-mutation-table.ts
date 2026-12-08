@@ -175,7 +175,11 @@ export const V1_D3D_MUTATIONS: readonly V1D3DMutation[] = [
     clause: 'W0-40 第 13 条⑤:近 30 个 UTC 日 = 今天及前 29 天',
     edits: [swap(`${F}/gate-context-reader.ts`, '(VIEW_LAST_DAYS - 1)', 'VIEW_LAST_DAYS')],
     tests: [SEGC],
-    expectRed: ['replay_window_is_30_utc_days_inclusive_today', 'replay:窗口起点传给观测端口'],
+    expectRed: [
+      'replay_window_is_30_utc_days_inclusive_today',
+      'replay:窗口起点传给观测端口',
+      'replay_window_both_bounds',
+    ],
     mustKill: ['replay_window_is_30_utc_days_inclusive_today'],
   },
   {
@@ -758,6 +762,207 @@ export const V1_D3D_MUTATIONS: readonly V1D3DMutation[] = [
     tests: ['rsi/d3d/review-fixes.test.ts'],
     expectRed: ['坏行 → 抛 StoreError'],
     mustKill: ['坏行 → 抛 StoreError'],
+  },
+  // ---- 2cd4162 评审(owner 拍板「全部修完再验收」):纯读入口 / bootstrap 续做 / G6 缺项 / 渲染档位 / 不缓存 / replay 上界 ----
+  {
+    id: 'pure_read_writes_head_json',
+    clause: 'W0-40 第 17 条①:纯读入口不写 head.json(情形①不推进记录)',
+    edits: [
+      swap(
+        'src/rsi/personal/commit.ts',
+        '    await assertLockHandles(locks);\n    const files: { path: string; content: string }[] = [];\n    for (const b of readBaseTree(git, sit.head)) {',
+        '    await writeHead(deps.h, { schema_version: 1, head: sit.head, owner_repo_fp: deps.ownerRepoFp });\n    const files: { path: string; content: string }[] = [];\n    for (const b of readBaseTree(git, sit.head)) {',
+      ),
+    ],
+    tests: ['rsi/personal/pure-read.test.ts', 'rsi/d3d/read-path-arch.test.ts'],
+    expectRed: [
+      '正常仓库 → ok',
+      'HEAD 比 head.json 记录新',
+      'readPersonalFilesPure_has_no_write_symbols',
+    ],
+    mustKill: ['HEAD 比 head.json 记录新', 'readPersonalFilesPure_has_no_write_symbols'],
+  },
+  {
+    id: 'pure_read_creates_empty_dir',
+    clause: 'W0-40 第 17 条①:纯读入口不建任何目录(封闭 git 的空目录只引用路径)',
+    edits: [
+      swap(
+        'src/rsi/personal/commit.ts',
+        '  await assertLockHandles(locks);\n  const bad = (why: string): ReadFilesResult => ({',
+        '  await assertLockHandles(locks);\n  await ensureEmptyDir(deps.h);\n  const bad = (why: string): ReadFilesResult => ({',
+      ),
+    ],
+    tests: ['rsi/personal/pure-read.test.ts', 'rsi/d3d/read-path-arch.test.ts'],
+    expectRed: [
+      '仓库从未建过',
+      '合法 bootstrap journal(崩溃于',
+      'readPersonalFilesPure_has_no_write_symbols',
+    ],
+    mustKill: ['仓库从未建过', 'readPersonalFilesPure_has_no_write_symbols'],
+  },
+  {
+    id: 'pure_read_folds_bootstrap_pending',
+    clause: 'W0-40 第 17 条②:合法 bootstrap journal 不折叠成 invalid(S3 才能续做)',
+    edits: [
+      swap(
+        'src/rsi/personal/commit.ts',
+        "      ? { status: 'bootstrap_pending', phase: jr.value.phase }",
+        "      ? bad('bootstrap_pending')",
+      ),
+    ],
+    tests: ['rsi/personal/pure-read.test.ts'],
+    expectRed: ['合法 bootstrap journal(崩溃于'],
+    mustKill: ['合法 bootstrap journal(崩溃于'],
+  },
+  {
+    id: 's3_ignores_bootstrap_pending',
+    clause: 'W0-40 第 17 条②:bootstrap journal 残留 → S3 续做到完成',
+    edits: [
+      swap(
+        'src/rsi/assemble-growth.ts',
+        "const resume = first.kind === 'bootstrap_pending';",
+        'const resume = false;',
+      ),
+    ],
+    tests: ['rsi/d3d/ed1-e2e.test.ts'],
+    expectRed: ['bootstrap_resumed_by_s3_after_interrupt'],
+    mustKill: ['bootstrap_resumed_by_s3_after_interrupt'],
+  },
+  {
+    id: 's3_first_read_via_writing_store',
+    clause: 'W0-40 第 17 条①:S3 的建仓判定读只走纯读读口',
+    edits: [
+      swap(
+        'src/rsi/assemble-growth.ts',
+        'const first = await k.pure.readAll();',
+        'const first = await k.auth.readAll();',
+      ),
+    ],
+    tests: ['rsi/d3d/read-path-arch.test.ts'],
+    expectRed: ['s3_assembly_reads_only_via_pure_reader'],
+    mustKill: ['s3_assembly_reads_only_via_pure_reader'],
+  },
+  {
+    id: 's3_g4_repo_reader_via_writing_store',
+    clause: 'W0-40 第 17 条①:G4 读口(repo)只走纯读读口',
+    edits: [
+      swap(
+        'src/rsi/assemble-growth.ts',
+        "(await k.pure.readAll()).kind === 'ok' ? { ok: true }",
+        "(await k.auth.readAll()).kind === 'ok' ? { ok: true }",
+      ),
+    ],
+    tests: ['rsi/d3d/read-path-arch.test.ts'],
+    expectRed: ['s3_assembly_reads_only_via_pure_reader'],
+    mustKill: ['s3_assembly_reads_only_via_pure_reader'],
+  },
+  {
+    id: 'taint_missing_sig_key_reported_complete',
+    clause: 'W0-40 第 17 条③:证据 sig 查不到 project_key → scanComplete=false',
+    edits: [
+      swap(
+        'src/rsi/services/taint.ts',
+        '        complete = false;\n        continue;\n',
+        '        continue;\n',
+      ),
+    ],
+    tests: ['rsi/taint.test.ts'],
+    expectRed: ['scan_complete_missing_sig_key'],
+    mustKill: ['scan_complete_missing_sig_key'],
+  },
+  {
+    id: 'taint_second_index_read',
+    clause: 'W0-40 第 17 条③:预检与分类器用同一份索引快照',
+    edits: [
+      swap(
+        'src/rsi/services/taint.ts',
+        'classifierFor(ctx.io, cfg, index)',
+        'classifierFor(ctx.io, cfg)',
+      ),
+    ],
+    tests: ['rsi/taint.test.ts'],
+    expectRed: ['scan_single_index_snapshot'],
+    mustKill: ['scan_single_index_snapshot'],
+  },
+  {
+    id: 'render_levels_ignores_enabled',
+    clause: 'W0-40 第 17 条④:渲染档位只算启用的 agent',
+    edits: [
+      swap(`${F}/render-levels.ts`, 'if (!enabledSet.has(t.agent)) continue;', 'void enabledSet;'),
+    ],
+    tests: ['rsi/d3d/render-levels.test.ts'],
+    expectRed: ['必需目标有 [budget.<agent>] 但未启用'],
+    mustKill: ['必需目标有 [budget.<agent>] 但未启用'],
+  },
+  {
+    id: 'gate_classify_memoized',
+    clause: 'W0-40 第 17 条⑤:闸的分类器不缓存',
+    edits: [
+      swap(
+        'src/rsi/assemble-growth.ts',
+        'const classifyKey = reads.classifyFresh;',
+        'const classifyKey = reads.classify;',
+      ),
+    ],
+    tests: ['rsi/d3d/read-path-arch.test.ts'],
+    expectRed: ['gate_classification_is_unmemoized'],
+    mustKill: ['gate_classification_is_unmemoized'],
+  },
+  {
+    id: 'replay_observer_memoized',
+    clause: 'W0-40 第 17 条⑤:replay 观测端口不缓存分类',
+    edits: [
+      swap(
+        'src/rsi/assemble-read.ts',
+        'const observer = observerOf(classifyFresh);',
+        'const observer = observerOf(classify);',
+      ),
+    ],
+    tests: ['rsi/d3d/read-path-arch.test.ts'],
+    expectRed: ['gate_classification_is_unmemoized'],
+    mustKill: ['gate_classification_is_unmemoized'],
+  },
+  {
+    id: 'classify_fresh_is_memoized',
+    clause: 'W0-40 第 17 条⑤:classifyFresh 每次现读(行为)',
+    edits: [
+      swap(
+        'src/rsi/assemble-read.ts',
+        '    (await classifierFor(d.io, d.cfg))(k);',
+        '    (await (classifier ??= classifierFor(d.io, d.cfg)))(k);',
+      ),
+    ],
+    tests: ['rsi/d3d/classify-fresh.test.ts'],
+    expectRed: ['classify_fresh_rereads_index_each_call'],
+    mustKill: ['classify_fresh_rereads_index_each_call'],
+  },
+  {
+    id: 'replay_window_no_upper_bound',
+    clause: 'W0-40 第 17 条⑥:replay 窗口有上界(晚于 now 的会话不计)',
+    edits: [
+      swap(
+        `${F}/gate-context-reader.ts`,
+        'return Number.isFinite(t) && t <= w.untilMs;',
+        'return Number.isFinite(t);',
+      ),
+    ],
+    tests: [SEGC],
+    expectRed: ['replay_window_both_bounds'],
+    mustKill: ['replay_window_both_bounds'],
+  },
+  {
+    id: 'replay_window_strict_lower_bound',
+    clause: 'W0-40 第 17 条⑥:replay 起点(含)00:00:00.000Z 的会话入窗',
+    edits: [
+      swap(
+        `${F}/gate-context-reader.ts`,
+        'sinceExclusiveIso: new Date(Date.parse(replaySinceIso(now)) - 1).toISOString(),',
+        'sinceExclusiveIso: replaySinceIso(now),',
+      ),
+    ],
+    tests: [SEGC],
+    expectRed: ['replay:窗口起点传给观测端口', 'replay_window_both_bounds'],
+    mustKill: ['replay_window_both_bounds'],
   },
 ];
 

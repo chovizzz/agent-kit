@@ -317,13 +317,45 @@ describe('gate-context 组合', () => {
       },
     });
     const out = await r.replay({ kind: 'tool', tool_name: 'Bash' } as never);
-    expect(asked).toEqual(['2026-10-12T00:00:00.000Z']);
+    // 观测端口的下界是严格大于:传起点前 1 毫秒,恰为起点 00:00:00.000Z 的会话才入窗(手写常量)
+    expect(asked).toEqual(['2026-10-11T23:59:59.999Z']);
     expect(out.totalSessions).toBe(4);
     const expected = countShadow({ kind: 'tool', tool_name: 'Bash' } as never, {
       sessions,
       signals: signals as never,
     });
     expect(out).toEqual({ hitSessions: expected.hits, totalSessions: expected.sessions });
+  });
+  it('replay_window_both_bounds:起点(含)与现在(含)之内计入;起点前 1 毫秒、晚于现在 1 毫秒、未来日期的会话不计(分母与命中都不含);对照:同一观测去掉越界会话结果不变', async () => {
+    const t = (iso: string, n: number) => ({
+      session_ref: `s_${n.toString(16).padStart(16, '0')}`,
+      ts: iso,
+    });
+    const nowMs = NOW.getTime();
+    const inside = [t('2026-10-12T00:00:00.000Z', 1), t(NOW.toISOString(), 2)];
+    const outside = [
+      t('2026-10-11T23:59:59.999Z', 3),
+      t(new Date(nowMs + 1).toISOString(), 4),
+      t('2027-01-01T00:00:00.000Z', 5),
+    ];
+    // 假观测端口遵守真端口的契约:只给严格晚于 `since` 的会话
+    const observerOf = (all: typeof inside) => ({
+      observe: async (since: string) => ({
+        sessions: all.filter((x) => Date.parse(x.ts) > Date.parse(since)),
+        signals: [] as never,
+      }),
+    });
+    const sig = { kind: 'tool', tool_name: 'Bash' } as never;
+    const withOutside = await makeGateContextReader({
+      ...base,
+      observer: observerOf([...inside, ...outside]),
+    }).replay(sig);
+    const without = await makeGateContextReader({
+      ...base,
+      observer: observerOf(inside),
+    }).replay(sig);
+    expect(withOutside).toEqual({ hitSessions: 0, totalSessions: 2 });
+    expect(without).toEqual(withOutside);
   });
   it('replay_hit_positive_hand_counted:一个完整重试会话命中、一个只失败不重试的会话不命中、一个无信号会话 → 手算 hitSessions=1 / totalSessions=3(不经 countShadow)', async () => {
     const mkSig = (n: number, session: number, idx: number, over: Record<string, unknown>) =>

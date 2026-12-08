@@ -61,7 +61,7 @@ describe('renderLevels ← 真实 computeBudget', () => {
     const b = await collector(async () => ({
       config: { budget: config },
       files,
-      enabled: ENABLED,
+      enabled: [...ENABLED, 'kimi'],
     }))(draftOf());
     expect(b.renderLevelOk).toBe(true);
   });

@@ -17,6 +17,8 @@ import {
   writeFile,
 } from '../../src/io/safe-fs.js';
 import { RsiLockError } from '../../src/rsi/lock.js';
+import { classifierFor } from '../../src/rsi/services/attribution.js';
+import { ROOT } from './closure-util.js';
 import { RsiStagingBlockedError } from '../../src/rsi/services/staging.js';
 import { RsiFailClosedError } from '../../src/rsi/types.js';
 import {
@@ -226,6 +228,53 @@ describe('taintNewlyExcluded(exclude)', () => {
     expect(
       await withLock(s, (l) => taintNewlyExcludedWith(s.ctx, l, { source: 'exclude' })),
     ).toEqual({ runsMarked: 0, promotesMarked: 0 });
+  });
+
+  it('scan_complete_missing_sig_key(中 3):证据 sig 在信号库里查不到 project_key → scanComplete=false(已命中的 run 仍被标);补上该信号后同一世界 → true(只改信号一个变量)', async () => {
+    const s = await makeSvc('taint-missing-key-', {
+      extraToml: (f) => `exclude_dirs = [${JSON.stringify(projPath(f, 'projA'))}]\n`,
+    });
+    const rootA = await makeRoot(s, 'projA');
+    const rootB = await makeRoot(s, 'projB');
+    await addSignals(s, [{ id: SIG_A, key: KEY_A }]); // SIG_B 的信号缺失
+    await writeIndex(s, [
+      { key: KEY_A, root: rootA },
+      { key: KEY_B, root: rootB },
+    ]);
+    await writeCountsRaw(s, countsDoc());
+    await stageRun(s, 'run-x', [SIG_A]);
+    await stageRun(s, 'run-y', [SIG_B]);
+    const scan = (): ReturnType<typeof taintNewlyExcludedReportWith> =>
+      withLock(s, (l) => taintNewlyExcludedReportWith(s.ctx, l, { source: 'exclude' }));
+    expect(await scan(), '缺项:不完整;命中的 run-x 仍被标').toEqual({
+      runsMarked: 1,
+      promotesMarked: 0,
+      scanComplete: false,
+    });
+    await addSignals(s, [{ id: SIG_B, key: KEY_B }], '202610');
+    expect(await scan(), '补上 SIG_B 的信号:完整(run-x 已标过,不重复)').toEqual({
+      runsMarked: 0,
+      promotesMarked: 0,
+      scanComplete: true,
+    });
+  });
+
+  it('scan_single_index_snapshot(中 3):扫描里「预检」与「分类器」用同一份索引快照(源码形状 + classifierFor 守快照参数)', async () => {
+    const src = await readText(path.join(ROOT, 'src/rsi/services/taint.ts'));
+    const body = src.slice(src.indexOf('async function findExcludedRuns'));
+    expect(body.match(/readIndex\(/g)?.length, 'findExcludedRuns 只读一次索引').toBe(1);
+    expect(body).toContain('classifierFor(ctx.io, cfg, index)');
+    // classifierFor 确实用传入的快照:磁盘上索引可读、快照给 bad → 全部 U;不传快照 → 现读
+    const s = await makeSvc('taint-snap-', {
+      extraToml: (f) => `exclude_dirs = [${JSON.stringify(projPath(f, 'projA'))}]\n`,
+    });
+    const rootA = await makeRoot(s, 'projA');
+    await writeIndex(s, [{ key: KEY_A, root: rootA }]);
+    await writeCountsRaw(s, countsDoc());
+    const live = await classifierFor(s.io, s.cfg);
+    const pinned = await classifierFor(s.io, s.cfg, { kind: 'bad' });
+    expect(await live(KEY_A), '对照:不传快照 = 现读索引').toBe('X');
+    expect(await pinned(KEY_A), '传入快照 = 用快照(bad → U),不再读第二次').toBe('U');
   });
 
   it('配置不可用:exclude_invalid 抛 fail-closed;配置被关(disabled)= 零结果', async () => {
