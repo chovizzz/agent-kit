@@ -111,6 +111,40 @@ export async function storeReadableBarrier(
   return { ok: true };
 }
 
+/**
+ * 「先开、后无条件推进 `gen`」的收尾:`open` 抛错时**原始错误优先上抛**;`advance` 自己也抛(例如此刻失锁)时,
+ * 清理错误不得顶替原始错误——只挂在原始错误对象的 `cleanupError`(不可枚举)上留痕。`open` 成功时 `advance` 的错误照常上抛。
+ * `advance` 恰好调用一次(两条路径一致)。
+ */
+export async function openThenAdvance<T>(
+  open: () => Promise<T>,
+  advance: () => Promise<void>,
+): Promise<T> {
+  let result: T;
+  try {
+    result = await open();
+  } catch (original) {
+    try {
+      await advance();
+    } catch (cleanup) {
+      if (typeof original === 'object' && original !== null) {
+        try {
+          Object.defineProperty(original, 'cleanupError', {
+            value: cleanup,
+            enumerable: false,
+            configurable: true,
+          });
+        } catch {
+          // 冻结 / 不可扩展的错误对象:留不下痕迹也不改变上抛的是原始错误
+        }
+      }
+    }
+    throw original;
+  }
+  await advance();
+  return result;
+}
+
 export interface S3AftermathDeps {
   readonly out: Pick<StepResult, 'halted' | 'breaker' | 'transitions'>;
   readonly report: {
@@ -452,13 +486,13 @@ export function makeGrowthStep(d: GrowthAssemblyDeps): GrowthStepFn {
     if (first.kind === 'absent' || resume) {
       if ((await reads.staged.list()).length === 0) return report;
       const auth = makeBootstrapAuth({ round, readers, stage: D3D_GROWTH_STAGE });
-      let opened;
-      try {
-        opened = await openPersonalRepo(k.repoDeps, k.locks, { mode: 'bootstrap', auth });
-      } finally {
-        // 期间有持久写:空写使 `gen` 前进(旧 pass 失效);`bootstrap` 不属脏类
-        await round.writeAdapter('bootstrap', async () => undefined)();
-      }
+      // 期间有持久写:无论成败,空写使 `gen` 前进(旧 pass 失效);`bootstrap` 不属脏类。open 的原始错误优先于推进失败(见 openThenAdvance)
+      const opened = await openThenAdvance(
+        () => openPersonalRepo(k.repoDeps, k.locks, { mode: 'bootstrap', auth }),
+        async () => {
+          await round.writeAdapter('bootstrap', async () => undefined)();
+        },
+      );
       if (opened.kind !== 'ready') {
         report.denied.push({
           op: 'bootstrap',

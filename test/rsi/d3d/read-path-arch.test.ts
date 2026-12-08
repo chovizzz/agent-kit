@@ -26,6 +26,113 @@ function all(root: ts.Node, pred: (n: ts.Node) => boolean): ts.Node[] {
   return out;
 }
 
+export interface RootUse {
+  readonly key: string;
+  /** 代表 `root.key` 的节点:属性访问 / 下标访问 / 解构元素 */
+  readonly node: ts.Node;
+}
+
+const isWrapper = (n: ts.Node): boolean =>
+  ts.isParenthesizedExpression(n) ||
+  ts.isNonNullExpression(n) ||
+  ts.isAsExpression(n) ||
+  ts.isSatisfiesExpression(n) ||
+  ts.isTypeAssertionExpression(n);
+
+/** 标识符是声明 / 属性名 / 类型位置(不是对变量的取值) */
+function isNonValueIdentifier(id: ts.Identifier): boolean {
+  const p = id.parent;
+  return (
+    (ts.isPropertyAccessExpression(p) && p.name === id) ||
+    (ts.isPropertyAssignment(p) && p.name === id) ||
+    (ts.isVariableDeclaration(p) && p.name === id) ||
+    (ts.isBindingElement(p) && (p.name === id || p.propertyName === id)) ||
+    (ts.isParameter(p) && p.name === id) ||
+    ((ts.isPropertySignature(p) ||
+      ts.isMethodSignature(p) ||
+      ts.isMethodDeclaration(p) ||
+      ts.isPropertyDeclaration(p) ||
+      ts.isFunctionDeclaration(p)) &&
+      p.name === id) ||
+    ts.isTypeReferenceNode(p) ||
+    ts.isQualifiedName(p) ||
+    ts.isImportSpecifier(p) ||
+    ts.isExportSpecifier(p)
+  );
+}
+
+/**
+ * 按 AST 收集 `root`(及其别名 `const a = root`、括号 / as / 非空断言包裹)的成员使用:
+ *  - 点访问 `root.x`、字面量键下标 `root['x']`、解构 `const { x } = root`(含改名、字面量计算键)都计入 `uses`;
+ *  - 计算键(非字面量)的下标、数组解构、rest(`...r`)、整体外泄(传参 / 展开 / 放进对象或数组 / 赋值 / 返回)计入 `leaks`——这些写法都能绕过按成员名的检查。
+ * 作用域 = 调用方给的子树(同名参数在别处不受影响)。
+ */
+export function rootUses(
+  sf: ts.SourceFile,
+  scope: ts.Node,
+  root: string,
+): { uses: RootUse[]; leaks: string[] } {
+  const aliases = new Set([root]);
+  let uses: RootUse[] = [];
+  let leaks: string[] = [];
+  for (let changed = true; changed;) {
+    changed = false;
+    uses = [];
+    leaks = [];
+    for (const id of all(
+      scope,
+      (x) => ts.isIdentifier(x) && aliases.has(x.text),
+    ) as ts.Identifier[]) {
+      if (isNonValueIdentifier(id)) continue;
+      let cur: ts.Node = id;
+      while (isWrapper(cur.parent)) cur = cur.parent;
+      const par = cur.parent;
+      if (ts.isPropertyAccessExpression(par) && par.expression === cur) {
+        uses.push({ key: par.name.text, node: par });
+      } else if (ts.isElementAccessExpression(par) && par.expression === cur) {
+        const a = par.argumentExpression;
+        if (ts.isStringLiteral(a) || ts.isNoSubstitutionTemplateLiteral(a)) {
+          uses.push({ key: a.text, node: par });
+        } else {
+          leaks.push(`${root} 的计算属性访问(键不是字面量):${par.getText(sf)}`);
+        }
+      } else if (ts.isVariableDeclaration(par) && par.initializer === cur) {
+        if (ts.isIdentifier(par.name)) {
+          if (!aliases.has(par.name.text)) {
+            aliases.add(par.name.text);
+            changed = true;
+          }
+        } else if (ts.isObjectBindingPattern(par.name)) {
+          for (const el of par.name.elements) {
+            if (el.dotDotDotToken !== undefined) {
+              leaks.push(`${root} 被 rest 解构(整体外泄):${par.getText(sf)}`);
+              continue;
+            }
+            const pn = el.propertyName;
+            if (pn !== undefined && ts.isComputedPropertyName(pn)) {
+              const e = pn.expression;
+              if (ts.isStringLiteral(e) || ts.isNoSubstitutionTemplateLiteral(e)) {
+                uses.push({ key: e.text, node: el });
+              } else leaks.push(`${root} 的解构计算键(不是字面量):${par.getText(sf)}`);
+            } else {
+              const nm = pn ?? el.name;
+              uses.push({
+                key: ts.isIdentifier(nm) || ts.isStringLiteral(nm) ? nm.text : '?',
+                node: el,
+              });
+            }
+          }
+        } else {
+          leaks.push(`${root} 被数组解构:${par.getText(sf)}`);
+        }
+      } else {
+        leaks.push(`${root} 整体外泄(传参 / 展开 / 赋值 / 放进字面量):${par.getText(sf)}`);
+      }
+    }
+  }
+  return { uses, leaks };
+}
+
 const WRITE_SYMBOLS: ReadonlySet<string> = new Set([
   'openPersonalRepo',
   'makeCtx',
@@ -112,13 +219,20 @@ export function growthAssemblyReadProblems(file: string, text: string): string[]
       out.push(`S3 装配引用了 ${i.text}`);
     }
   }
-  for (const n of all(
-    sf,
-    (x) => ts.isPropertyAccessExpression(x) && x.getText(sf) === 'k.auth',
-  ) as ts.PropertyAccessExpression[]) {
-    const p = n.parent;
-    // `k.auth` 只许作为 `.commit` 的接收者,且该调用在某个 `writeAdapter(...)` 实参里;其余(含传给 `recoverTerminalEffects` 当 store)一律不许
-    if (!(ts.isPropertyAccessExpression(p) && p.name.text === 'commit')) {
+  // 按 AST 找 `k`(及其别名)上的 `auth` 访问:点访问 / 字面量键的下标访问 / 解构都算;计算键、rest、整体外泄(传参、展开、赋值给对象 / 数组)直接报
+  const kUses = rootUses(sf, fnBody(sf, 'makeGrowthStep') ?? sf, 'k');
+  out.push(...kUses.leaks);
+  for (const u of kUses.uses.filter((x) => x.key === 'auth')) {
+    const p = u.node.parent;
+    // `k.auth` 只许作为 `.commit` 的接收者,且该调用在某个 `writeAdapter(...)` 实参里;其余(含传给 `recoverTerminalEffects` 当 store、解构出来、起别名)一律不许
+    const isCommitRecv =
+      (ts.isPropertyAccessExpression(p) && p.expression === u.node && p.name.text === 'commit') ||
+      (ts.isElementAccessExpression(p) &&
+        p.expression === u.node &&
+        (ts.isStringLiteral(p.argumentExpression) ||
+          ts.isNoSubstitutionTemplateLiteral(p.argumentExpression)) &&
+        p.argumentExpression.text === 'commit');
+    if (!isCommitRecv) {
       out.push(`k.auth 不是 .commit 的接收者(会写的读入口不许出现在 S3 装配里):${p.getText(sf)}`);
       continue;
     }
@@ -153,13 +267,9 @@ export function growthAssemblyReadProblems(file: string, text: string): string[]
 
 export function gateClassifyProblems(growth: string, read: string): string[] {
   const sf = parse('assemble-growth.ts', growth);
-  const names = (
-    all(
-      sf,
-      (x) => ts.isPropertyAccessExpression(x) && x.expression.getText(sf) === 'reads',
-    ) as ts.PropertyAccessExpression[]
-  ).map((x) => x.name.text);
-  const out: string[] = [];
+  const r = rootUses(sf, fnBody(sf, 'makeGrowthStep') ?? sf, 'reads');
+  const names = r.uses.map((x) => x.key);
+  const out: string[] = [...r.leaks];
   if (names.includes('classify')) out.push('S3 装配使用了带记忆的 reads.classify');
   if (!names.includes('classifyFresh')) out.push('S3 装配没有用 reads.classifyFresh');
   if (!/const observer = observerOf\(classifyFresh\);/.test(read)) {
@@ -222,6 +332,99 @@ describe('读路径零写(架构门)', () => {
       'k.auth 不是 .commit 的接收者(会写的读入口不许出现在 S3 装配里):store: k.auth',
     ]);
     expect(growthAssemblyReadProblems('x.ts', ok)).toEqual([]);
+  });
+
+  describe('绕过写法反例(每种都必须让门变红;按 AST,不按字面)', () => {
+    const wrap = (body: string): string =>
+      `export function makeGrowthStep(d) { return async (ctx) => { const k = await ra.kit(); ${body} }; }`;
+    const problemsOf = (body: string): string[] => growthAssemblyReadProblems('x.ts', wrap(body));
+    it.each([
+      [
+        '解构:const { auth } = k',
+        'const { auth } = k; await auth.readAll();',
+        'k.auth 不是 .commit 的接收者',
+      ],
+      [
+        '解构改名:const { auth: a } = k',
+        'const { auth: a } = k; await a.readAll();',
+        'k.auth 不是 .commit 的接收者',
+      ],
+      [
+        '解构计算字面量键:const { ["auth"]: a } = k',
+        "const { ['auth']: a } = k; await a.readAll();",
+        'k.auth 不是 .commit 的接收者',
+      ],
+      [
+        '别名:const kk = k; kk.auth.readAll()',
+        'const kk = k; await kk.auth.readAll();',
+        'k.auth 不是 .commit 的接收者',
+      ],
+      [
+        '别名链 + 括号 / as:const kk = (k as any)',
+        'const kk = (k as any); const k3 = kk; await k3.auth.readAll();',
+        'k.auth 不是 .commit 的接收者',
+      ],
+      [
+        '字面量下标:k["auth"].readAll()',
+        "await k['auth'].readAll();",
+        'k.auth 不是 .commit 的接收者',
+      ],
+      [
+        '下标 commit 也要在 writeAdapter 里:k["auth"]["commit"]',
+        "const c = (s) => k['auth']['commit'](s);",
+        'k.auth.commit 出现在 writeAdapter 之外',
+      ],
+      ['计算键下标:k[name]', "const n = 'au' + 'th'; await k[n].readAll();", 'k 的计算属性访问'],
+      ['拼接键下标:k["a"+"uth"]', "await k['a' + 'uth'].readAll();", 'k 的计算属性访问'],
+      ['解构计算键:const { [n]: a } = k', 'const { [n]: a } = k;', 'k 的解构计算键'],
+      [
+        'rest 解构:const { ...r } = k',
+        'const { ...r } = k; await r.auth.readAll();',
+        'k 被 rest 解构',
+      ],
+      ['数组解构:const [a] = k', 'const [a] = k;', 'k 被数组解构'],
+      ['整体传参:use(k)', 'use(k);', 'k 整体外泄'],
+      ['展开:{ ...k }', 'const o = { ...k }; await o.auth.readAll();', 'k 整体外泄'],
+      ['放进对象字面量:{ k }', 'const o = { k }; await o.k.auth.readAll();', 'k 整体外泄'],
+      ['赋值:holder.k = k', 'holder.k = k;', 'k 整体外泄'],
+    ])('%s', (_name, body, expected) => {
+      const out = problemsOf(body);
+      expect(
+        out.some((p) => p.includes(expected)),
+        JSON.stringify(out),
+      ).toBe(true);
+    });
+
+    it('放行对照:读 k 的其它成员(点 / 解构)、auth 只作 writeAdapter 内 .commit 的接收者(点 / 下标)', () => {
+      expect(
+        problemsOf(
+          `const { pure, repoDeps } = k; const x = k.locks; await pure.readAll(); use(repoDeps, x);
+          const a = round.writeAdapter('candidate_record', (s) => k.auth.commit(s));
+          const b = round.writeAdapter('candidate_record', (s) => k['auth']['commit'](s));`,
+        ),
+      ).toEqual([]);
+    });
+    it('作用域:makeGrowthStep 之外同名的 k 不受影响', () => {
+      const src = `function other(k) { return k.auth.readAll(); }\nexport function makeGrowthStep(d) { return async () => { const k = 1; return k.pure; }; }`;
+      expect(growthAssemblyReadProblems('x.ts', src)).toEqual([]);
+    });
+
+    it('reads.classify 的绕过写法同样被门拦下:解构 / 别名 / 字面量下标 / 计算键', () => {
+      const wrapR = (body: string): string =>
+        `export function makeGrowthStep(d) { return async () => { const reads = assemble(); ${body} }; }`;
+      const read = 'const observer = observerOf(classifyFresh);';
+      const ok = gateClassifyProblems(wrapR('const f = reads.classifyFresh;'), read);
+      expect(ok).toEqual([]);
+      for (const body of [
+        'const f = reads.classifyFresh; const { classify } = reads;',
+        'const f = reads.classifyFresh; const r2 = reads; const c = r2.classify;',
+        "const f = reads.classifyFresh; const c = reads['classify'];",
+        'const f = reads.classifyFresh; const c = reads[name];',
+        'const f = reads.classifyFresh; use(reads);',
+      ]) {
+        expect(gateClassifyProblems(wrapR(body), read), body).not.toEqual([]);
+      }
+    });
   });
 
   it('gate_classification_is_unmemoized(W0-40 第 13 条「不缓存」;第 17 条⑤):闸分类与 replay 观测端口走 classifyFresh', () => {

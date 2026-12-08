@@ -19,6 +19,7 @@ import {
   recordOf,
   repoDirOf,
   runRound,
+  withRealHome,
   type Ed1World,
 } from './ed1-fixture.js';
 
@@ -30,7 +31,13 @@ vi.setConfig({ testTimeout: 180_000, hookTimeout: 180_000 });
  * 然后跑真 worker 一轮:S1 的 `complete_only` 不续做这两个阶段,续做只能来自 S3(经 auth 新 pass)。
  */
 describe('ED1 bootstrap 续做(高 1)', () => {
-  const interrupt = async (e: Ed1World, phase: 'planned' | 'initialized'): Promise<string> => {
+  // 造状态直接走库入口,写出口要求 HOME 与「真实 HOME」一致(与 runRound 同样经 withRealHome),否则 acquirePersonalLock 报 write_denied(BAD_HOME)
+  const interrupt = (e: Ed1World, phase: 'planned' | 'initialized'): Promise<string> =>
+    withRealHome(e.home, () => interruptUnderHome(e, phase));
+  const interruptUnderHome = async (
+    e: Ed1World,
+    phase: 'planned' | 'initialized',
+  ): Promise<string> => {
     const h = personalHome(e.w.s.io, e.home);
     const fps = await ownerRepoFingerprints(e.w.s.f.repo);
     const lock = await acquirePersonalLock(h);

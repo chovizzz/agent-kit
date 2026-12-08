@@ -12,7 +12,16 @@ import { lstat } from '../../../src/io/read-fs.js';
 import { checkRepoStructure, createClosedGit } from '../../../src/rsi/personal/repo-check.js';
 import { ensureEmptyDir } from '../../../src/rsi/personal/home-state.js';
 import { underUmask } from '../../helpers/umask.js';
-import { makeWorld, NOW, slowTests, type World } from '../personal/repo-helpers.js';
+import { openPersonalRepo } from '../../../src/rsi/personal/commit.js';
+import {
+  BOOT_OPTS,
+  makeWorld,
+  NOW,
+  repoDeps,
+  slowTests,
+  withLock,
+  type World,
+} from '../personal/repo-helpers.js';
 import { allPaths, drive, realPort, seedHistory, tipOf, X } from '../purge-personal/git-fixture.js';
 
 slowTests();
@@ -42,6 +51,28 @@ describe('umask_x_purge_rewrite_git_dir_stays_0700', () => {
       expect(await checkRepoStructure(w.h, closed)).toEqual({ ok: true });
     },
   );
+
+  it('git_dir_0700_at_initialized_journal:umask 022 下建仓,写 initialized journal 的那一刻 `.git` 已是 0700(收紧点①:`git init` 之后、写 initialized 之前;不靠后续体检补)', async () => {
+    const w = await makeWorld('ed1f-umask-init-');
+    const seen: number[] = [];
+    await underUmask(0o022, () =>
+      withLock(w, async (locks) => {
+        const open = await openPersonalRepo(
+          {
+            ...repoDeps(w),
+            onStep: async (step) => {
+              if (step === 'journal:initialized') seen.push(await modeOf(gitDirOf(w)));
+            },
+          },
+          locks,
+          BOOT_OPTS,
+        );
+        expect(open.kind).toBe('ready');
+      }),
+    );
+    expect(seen, 'initialized 步骤点恰到一次').toHaveLength(1);
+    expect((seen[0] ?? -1) & 0o777, '该刻 .git 必须已收紧到 0700').toBe(0o700);
+  });
 
   it('umask 0277(属主无写位):fail-closed——改写完成则 .git 0700,停留 / 抛错则不留下对组 / 其他人开放的 .git', async () => {
     const w = await makeWorld('ed1f-umask-277-');

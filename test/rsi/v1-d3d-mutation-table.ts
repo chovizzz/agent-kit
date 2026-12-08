@@ -611,9 +611,10 @@ export const V1_D3D_MUTATIONS: readonly V1D3DMutation[] = [
       ),
     ],
     tests: ['rsi/d3d/umask-purge-rewrite.test.ts'],
-    // 去掉收紧点①:umask 022 下建仓得到 0755 的 `.git`,结构校验(git_dir_mode)或末尾 0700 断言红
-    expectRed: ['umask_x_purge_rewrite_git_dir_stays_0700'],
-    mustKill: ['umask_x_purge_rewrite_git_dir_stays_0700'],
+    // 去掉收紧点①:终态不变(收紧点③的体检在 initialized 之后仍会收紧),所以只能在「写 initialized journal」的步骤点观察到 0755:
+    // 第 5 轮订正(原 expectRed 指向终态断言,该断言对此变异恒绿);见 umask-purge-rewrite.test.ts git_dir_0700_at_initialized_journal
+    expectRed: ['git_dir_0700_at_initialized_journal'],
+    mustKill: ['git_dir_0700_at_initialized_journal'],
   },
   {
     id: 'prepare_strict_lint_dropped',

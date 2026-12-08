@@ -9,6 +9,7 @@
 import { ESLint } from 'eslint';
 import * as path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { SLOW_TEST_TIMEOUT_MS } from '../../../vitest.config.js';
 import { REPO_ROOT } from '../../helpers/tmp.js';
 import { closureOf, externalSpecs, identHits, importersOf } from '../closure-util.js';
 
@@ -179,38 +180,43 @@ describe('拆分后的再导出兼容性:原模块再导出的就是读侧模块
 });
 
 describe('eslint:读侧组合根 / 只读适配器 import 写出口即红;未登记文件同样代码不红(负对照)', () => {
-  it('safe-fs / exec / 锁 / 含写出口的原模块:读根文件红,放行文件(原写侧模块、测试)不红', async () => {
-    const eslint = new ESLint({ cwd: REPO_ROOT });
-    const lintAs = async (code: string, rel: string) => {
-      const [res] = await eslint.lintText(code, { filePath: path.join(REPO_ROOT, rel) });
-      return (res?.messages ?? []).filter((m) => m.ruleId?.startsWith('no-restricted'));
-    };
-    const bad = [
-      "import { writeFile } from '../io/safe-fs.js';\nexport const w = writeFile;\n",
-      "import { runSync } from '../io/exec.js';\nexport const w = runSync;\n",
-      "import { acquireRsiLock } from './lock.js';\nexport const w = acquireRsiLock;\n",
-      "import { acquireRsiLock } from '../rsi/lock.js';\nexport const w = acquireRsiLock;\n",
-      "import { appendLedgerLine } from './canary/ledger.js';\nexport const w = appendLedgerLine;\n",
-      "import { appendLedgerLine } from '../rsi/canary/ledger.js';\nexport const w = appendLedgerLine;\n",
-      "import { writeProposal } from '../judge/store.js';\nexport const w = writeProposal;\n",
-      "import { commitPersonal } from './personal/commit.js';\nexport const w = commitPersonal;\n",
-    ];
-    for (const code of bad) {
-      expect((await lintAs(code, 'src/rsi/assemble-read.ts')).length, code).toBeGreaterThan(0);
-      expect((await lintAs(code, 'src/rsi/analysis/source-ports.ts')).length, code).toBeGreaterThan(
-        0,
-      );
-    }
-    // 对照:合规的读侧 import 不红
-    const good =
-      "import { readLedger } from './canary/ledger-read.js';\nexport const r = readLedger;\n";
-    expect(await lintAs(good, 'src/rsi/assemble-read.ts')).toEqual([]);
-    // 负对照:同一段写出口 import 放在未登记的写侧文件里不被这条新规则拦(它们本来就是授权的写出口使用方)
-    const safeFs = bad[0] as string;
-    expect(
-      (await lintAs(safeFs, 'src/rsi/canary/ledger.ts')).filter((m) =>
-        m.message.includes('装配块 A 段'),
-      ),
-    ).toEqual([]);
-  }, 120_000);
+  it(
+    'safe-fs / exec / 锁 / 含写出口的原模块:读根文件红,放行文件(原写侧模块、测试)不红',
+    async () => {
+      const eslint = new ESLint({ cwd: REPO_ROOT });
+      const lintAs = async (code: string, rel: string) => {
+        const [res] = await eslint.lintText(code, { filePath: path.join(REPO_ROOT, rel) });
+        return (res?.messages ?? []).filter((m) => m.ruleId?.startsWith('no-restricted'));
+      };
+      const bad = [
+        "import { writeFile } from '../io/safe-fs.js';\nexport const w = writeFile;\n",
+        "import { runSync } from '../io/exec.js';\nexport const w = runSync;\n",
+        "import { acquireRsiLock } from './lock.js';\nexport const w = acquireRsiLock;\n",
+        "import { acquireRsiLock } from '../rsi/lock.js';\nexport const w = acquireRsiLock;\n",
+        "import { appendLedgerLine } from './canary/ledger.js';\nexport const w = appendLedgerLine;\n",
+        "import { appendLedgerLine } from '../rsi/canary/ledger.js';\nexport const w = appendLedgerLine;\n",
+        "import { writeProposal } from '../judge/store.js';\nexport const w = writeProposal;\n",
+        "import { commitPersonal } from './personal/commit.js';\nexport const w = commitPersonal;\n",
+      ];
+      for (const code of bad) {
+        expect((await lintAs(code, 'src/rsi/assemble-read.ts')).length, code).toBeGreaterThan(0);
+        expect(
+          (await lintAs(code, 'src/rsi/analysis/source-ports.ts')).length,
+          code,
+        ).toBeGreaterThan(0);
+      }
+      // 对照:合规的读侧 import 不红
+      const good =
+        "import { readLedger } from './canary/ledger-read.js';\nexport const r = readLedger;\n";
+      expect(await lintAs(good, 'src/rsi/assemble-read.ts')).toEqual([]);
+      // 负对照:同一段写出口 import 放在未登记的写侧文件里不被这条新规则拦(它们本来就是授权的写出口使用方)
+      const safeFs = bad[0] as string;
+      expect(
+        (await lintAs(safeFs, 'src/rsi/canary/ledger.ts')).filter((m) =>
+          m.message.includes('装配块 A 段'),
+        ),
+      ).toEqual([]);
+    },
+    SLOW_TEST_TIMEOUT_MS,
+  );
 });

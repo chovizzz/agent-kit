@@ -9,6 +9,7 @@
 import { ESLint } from 'eslint';
 import * as path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { SLOW_TEST_TIMEOUT_MS } from '../../../vitest.config.js';
 import { readDir, readText } from '../../../src/io/read-fs.js';
 import { runAutoFamily } from '../../../src/rsi/auto/entry.js';
 import { mkdirp, writeFile } from '../../../src/io/safe-fs.js';
@@ -173,48 +174,52 @@ describe('③ ④ 静态:业务读侧的 import 闭包(运行时依赖与含类�
     expect(identHits(c, ['runGitClosed']).length).toBeGreaterThan(0);
   });
 
-  it('`runGitClosed` 在 src/rsi/** 内只有 deps.ts 引用(AST 级扫描 + 真实 eslint 夹具:其它路径 import 即红,deps.ts 放行)', async () => {
-    const files: string[] = [];
-    const walk = async (rel: string): Promise<void> => {
-      for (const e of await readDir(path.join(REPO_ROOT, rel))) {
-        const r = `${rel}/${e.name}`;
-        if (e.isDirectory) await walk(r);
-        else if (e.isFile && r.endsWith('.ts')) files.push(r);
+  it(
+    '`runGitClosed` 在 src/rsi/** 内只有 deps.ts 引用(AST 级扫描 + 真实 eslint 夹具:其它路径 import 即红,deps.ts 放行)',
+    async () => {
+      const files: string[] = [];
+      const walk = async (rel: string): Promise<void> => {
+        for (const e of await readDir(path.join(REPO_ROOT, rel))) {
+          const r = `${rel}/${e.name}`;
+          if (e.isDirectory) await walk(r);
+          else if (e.isFile && r.endsWith('.ts')) files.push(r);
+        }
+      };
+      await walk('src/rsi');
+      const importing: string[] = [];
+      for (const f of files) {
+        const src = await readText(path.join(REPO_ROOT, f));
+        if (/import\s*(type\s*)?\{[^}]*\brunGitClosed\b[^}]*\}\s*from/.test(src)) importing.push(f);
+        if (/export\s*\{[^}]*\brunGitClosed\b[^}]*\}\s*from/.test(src))
+          importing.push(`${f}(re-export)`);
       }
-    };
-    await walk('src/rsi');
-    const importing: string[] = [];
-    for (const f of files) {
-      const src = await readText(path.join(REPO_ROOT, f));
-      if (/import\s*(type\s*)?\{[^}]*\brunGitClosed\b[^}]*\}\s*from/.test(src)) importing.push(f);
-      if (/export\s*\{[^}]*\brunGitClosed\b[^}]*\}\s*from/.test(src))
-        importing.push(`${f}(re-export)`);
-    }
-    expect(importing).toEqual(['src/rsi/auto/deps.ts']);
+      expect(importing).toEqual(['src/rsi/auto/deps.ts']);
 
-    const eslint = new ESLint({ cwd: REPO_ROOT });
-    const lintAs = async (code: string, rel: string) => {
-      const [res] = await eslint.lintText(code, { filePath: path.join(REPO_ROOT, rel) });
-      return (res?.messages ?? []).filter((m) => m.ruleId?.startsWith('no-restricted'));
-    };
-    const NAMED =
-      "import { runGitClosed } from '../../io/exec.js';\nexport const r = runGitClosed;\n";
-    expect(await lintAs(NAMED, 'src/rsi/auto/deps.ts')).toEqual([]);
-    // 两个出口的授权互不相通:deps.ts 不得 import runSync;既有三个 git 文件不得 import runGitClosed
-    const SYNC = "import { runSync } from '../../io/exec.js';\nexport const r = runSync;\n";
-    expect((await lintAs(SYNC, 'src/rsi/auto/deps.ts')).length).toBeGreaterThan(0);
-    for (const f of ['commit.ts', 'commit-journal.ts', 'repo-check.ts']) {
-      expect((await lintAs(NAMED, `src/rsi/personal/${f}`)).length, f).toBeGreaterThan(0);
-    }
-    for (const bad of [
-      'src/rsi/auto/read/status.ts',
-      'src/rsi/personal/read/x.ts',
-      'src/rsi/auto/exit-map.ts',
-      'src/rsi/worker.ts',
-    ]) {
-      expect((await lintAs(NAMED, bad)).length, bad).toBeGreaterThan(0);
-    }
-  }, 120_000);
+      const eslint = new ESLint({ cwd: REPO_ROOT });
+      const lintAs = async (code: string, rel: string) => {
+        const [res] = await eslint.lintText(code, { filePath: path.join(REPO_ROOT, rel) });
+        return (res?.messages ?? []).filter((m) => m.ruleId?.startsWith('no-restricted'));
+      };
+      const NAMED =
+        "import { runGitClosed } from '../../io/exec.js';\nexport const r = runGitClosed;\n";
+      expect(await lintAs(NAMED, 'src/rsi/auto/deps.ts')).toEqual([]);
+      // 两个出口的授权互不相通:deps.ts 不得 import runSync;既有三个 git 文件不得 import runGitClosed
+      const SYNC = "import { runSync } from '../../io/exec.js';\nexport const r = runSync;\n";
+      expect((await lintAs(SYNC, 'src/rsi/auto/deps.ts')).length).toBeGreaterThan(0);
+      for (const f of ['commit.ts', 'commit-journal.ts', 'repo-check.ts']) {
+        expect((await lintAs(NAMED, `src/rsi/personal/${f}`)).length, f).toBeGreaterThan(0);
+      }
+      for (const bad of [
+        'src/rsi/auto/read/status.ts',
+        'src/rsi/personal/read/x.ts',
+        'src/rsi/auto/exit-map.ts',
+        'src/rsi/worker.ts',
+      ]) {
+        expect((await lintAs(NAMED, bad)).length, bad).toBeGreaterThan(0);
+      }
+    },
+    SLOW_TEST_TIMEOUT_MS,
+  );
 });
 
 describe('① 运行期:生产只读端口 + 假 HOME(写调用审计外部累计 + 目录树前后相同)', () => {

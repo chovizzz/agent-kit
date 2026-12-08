@@ -5,6 +5,7 @@
  */
 import * as path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { SLOW_TEST_TIMEOUT_MS } from '../../vitest.config.js';
 import { canonicalJson } from '../../src/io/canonical-json.js';
 import { exists, lstat, readBytes, readText } from '../../src/io/read-fs.js';
 import {
@@ -334,122 +335,130 @@ describe('动作顺序固定(R20-4.7):标记先落盘,再清摘录,最后删 app
 });
 
 describe('崩溃注入:每个写边界崩一次,重跑幂等(R20-4.7 续做)', () => {
-  it('taintNewlyExcluded 在第 k 个写点崩溃 → resumeTaint 后带标记的目录全清;再跑 taintNewlyExcluded 终态与不崩溃的基线逐文件一致;再 resume 无事可做', async () => {
-    // 基线:不崩溃的终态,同时记录全部写点名
-    const base = await world('taint-base-');
-    const hits: string[] = [];
-    await withLock(base, (l) =>
-      taintNewlyExcludedWith(
-        base.ctx,
-        l,
-        { source: 'exclude' },
-        { point: (n) => void hits.push(n) },
-      ),
-    );
-    expect(hits.length).toBeGreaterThan(20);
-    for (const name of [
-      'mark:run:run-x',
-      'mark:promote:promo-x',
-      'tmp-write:run-x/proposals/2026-10-26-001.yaml',
-      'rename:run-x/proposals/2026-10-26-001.yaml',
-      'remove:run-x/apply.patch',
-      'remove:promote/promo-x/promote.patch',
-    ]) {
-      expect(hits, name).toContain(`before:${name}`);
-      expect(hits, name).toContain(`after:${name}`);
-    }
-    const baseRun = (await listFiles(runDirOf(base, 'run-x'))).join('\n');
-    const baseText = await allText(runDirOf(base, 'run-x'));
-
-    for (let k = 1; k <= hits.length; k++) {
-      const s = await world(`taint-crash-${k}-`);
-      let n = 0;
-      await expect(
-        withLock(s, (l) =>
-          taintNewlyExcludedWith(
-            s.ctx,
-            l,
-            { source: 'exclude' },
-            {
-              point: (name) => {
-                if (++n === k) throw new CrashError(name);
-              },
-            },
-          ),
+  it(
+    'taintNewlyExcluded 在第 k 个写点崩溃 → resumeTaint 后带标记的目录全清;再跑 taintNewlyExcluded 终态与不崩溃的基线逐文件一致;再 resume 无事可做',
+    async () => {
+      // 基线:不崩溃的终态,同时记录全部写点名
+      const base = await world('taint-base-');
+      const hits: string[] = [];
+      await withLock(base, (l) =>
+        taintNewlyExcludedWith(
+          base.ctx,
+          l,
+          { source: 'exclude' },
+          { point: (n) => void hits.push(n) },
         ),
-        `crash #${k} ${hits[k - 1]}`,
-      ).rejects.toBeInstanceOf(CrashError);
-      // 新锁句柄、新 ctx 重跑:续做
-      await withLock(s, (l) => resumeTaint(s.ctx, l));
-      for (const [kind, id] of [
-        ['reflect', 'run-x'],
-        ['promote', 'promo-x'],
-      ] as const) {
-        const dir = path.join(s.state, kind, id);
-        if (await exists(path.join(dir, 'TAINTED'))) {
-          expect(await allText(dir), `crash #${k} ${hits[k - 1]}:${kind}/${id}`).not.toContain(
-            EXCERPT_MARK,
-          );
-          expect((await listFiles(dir)).filter((x) => /patch|pr-body/.test(x))).toEqual([]);
-        }
-      }
-      // 重新发现并完成
-      await withLock(s, (l) => taintNewlyExcluded(s.ctx, l, { source: 'exclude' }));
-      await expectTaintedClean(s, 'reflect', 'run-x');
-      await expectTaintedClean(s, 'promote', 'promo-x');
-      expect((await listFiles(runDirOf(s, 'run-x'))).join('\n'), `#${k}`).toBe(baseRun);
-      expect(await allText(runDirOf(s, 'run-x')).then((t) => t.replace(/"at": "[^"]+"/g, ''))).toBe(
-        baseText.replace(/"at": "[^"]+"/g, ''),
       );
-      const again = await withLock(s, (l) => resumeTaint(s.ctx, l));
-      expect(again.runsCompleted + again.promotesCompleted, `#${k} 幂等`).toBe(0);
-      // 对照:未命中的 run 永远没被碰
-      expect(await allText(runDirOf(s, 'run-ok'))).toContain(EXCERPT_MARK);
-    }
-  }, 120_000);
+      expect(hits.length).toBeGreaterThan(20);
+      for (const name of [
+        'mark:run:run-x',
+        'mark:promote:promo-x',
+        'tmp-write:run-x/proposals/2026-10-26-001.yaml',
+        'rename:run-x/proposals/2026-10-26-001.yaml',
+        'remove:run-x/apply.patch',
+        'remove:promote/promo-x/promote.patch',
+      ]) {
+        expect(hits, name).toContain(`before:${name}`);
+        expect(hits, name).toContain(`after:${name}`);
+      }
+      const baseRun = (await listFiles(runDirOf(base, 'run-x'))).join('\n');
+      const baseText = await allText(runDirOf(base, 'run-x'));
 
-  it('丢锁注入:每个 before: 写点让锁失效 → 抛 lock_lost,且该点及其后零写入(写审计条数不再增加)', async () => {
-    const base = await world('taint-lock-base-');
-    const marks: { name: string; writes: number }[] = [];
-    await withLock(base, (l) =>
-      taintNewlyExcludedWith(
-        base.ctx,
-        l,
-        { source: 'exclude' },
-        {
-          point: (n) =>
-            void (n.startsWith('before:') && marks.push({ name: n, writes: base.audit.length })),
-        },
-      ),
-    );
-    expect(marks.length).toBeGreaterThan(10);
-    for (const [i, m] of marks.entries()) {
-      const s = await world(`taint-lost-${i}-`);
-      const lockFile = path.join(s.rsi, 'lock');
-      let n = 0;
-      let at = -1;
-      await expect(
-        withLock(s, (l) =>
-          taintNewlyExcludedWith(
-            s.ctx,
-            l,
-            { source: 'exclude' },
-            {
-              point: async (name) => {
-                if (!name.startsWith('before:') || ++n !== i + 1) return;
-                at = s.audit.length;
-                await (await import('../../src/io/safe-fs.js')).remove(s.f.fx, lockFile);
+      for (let k = 1; k <= hits.length; k++) {
+        const s = await world(`taint-crash-${k}-`);
+        let n = 0;
+        await expect(
+          withLock(s, (l) =>
+            taintNewlyExcludedWith(
+              s.ctx,
+              l,
+              { source: 'exclude' },
+              {
+                point: (name) => {
+                  if (++n === k) throw new CrashError(name);
+                },
               },
-            },
+            ),
           ),
+          `crash #${k} ${hits[k - 1]}`,
+        ).rejects.toBeInstanceOf(CrashError);
+        // 新锁句柄、新 ctx 重跑:续做
+        await withLock(s, (l) => resumeTaint(s.ctx, l));
+        for (const [kind, id] of [
+          ['reflect', 'run-x'],
+          ['promote', 'promo-x'],
+        ] as const) {
+          const dir = path.join(s.state, kind, id);
+          if (await exists(path.join(dir, 'TAINTED'))) {
+            expect(await allText(dir), `crash #${k} ${hits[k - 1]}:${kind}/${id}`).not.toContain(
+              EXCERPT_MARK,
+            );
+            expect((await listFiles(dir)).filter((x) => /patch|pr-body/.test(x))).toEqual([]);
+          }
+        }
+        // 重新发现并完成
+        await withLock(s, (l) => taintNewlyExcluded(s.ctx, l, { source: 'exclude' }));
+        await expectTaintedClean(s, 'reflect', 'run-x');
+        await expectTaintedClean(s, 'promote', 'promo-x');
+        expect((await listFiles(runDirOf(s, 'run-x'))).join('\n'), `#${k}`).toBe(baseRun);
+        expect(
+          await allText(runDirOf(s, 'run-x')).then((t) => t.replace(/"at": "[^"]+"/g, '')),
+        ).toBe(baseText.replace(/"at": "[^"]+"/g, ''));
+        const again = await withLock(s, (l) => resumeTaint(s.ctx, l));
+        expect(again.runsCompleted + again.promotesCompleted, `#${k} 幂等`).toBe(0);
+        // 对照:未命中的 run 永远没被碰
+        expect(await allText(runDirOf(s, 'run-ok'))).toContain(EXCERPT_MARK);
+      }
+    },
+    SLOW_TEST_TIMEOUT_MS,
+  );
+
+  it(
+    '丢锁注入:每个 before: 写点让锁失效 → 抛 lock_lost,且该点及其后零写入(写审计条数不再增加)',
+    async () => {
+      const base = await world('taint-lock-base-');
+      const marks: { name: string; writes: number }[] = [];
+      await withLock(base, (l) =>
+        taintNewlyExcludedWith(
+          base.ctx,
+          l,
+          { source: 'exclude' },
+          {
+            point: (n) =>
+              void (n.startsWith('before:') && marks.push({ name: n, writes: base.audit.length })),
+          },
         ),
-        `丢锁于 ${m.name}`,
-      ).rejects.toMatchObject({ kind: 'lock_lost' });
-      // 钩子触发时与基线同一写入进度;抛出之后审计条数不得再增长(没有任何写点越过 assertHeld)
-      expect(at, m.name).toBe(m.writes);
-      expect(s.audit.length, `${m.name} 之后不得再写`).toBe(at);
-    }
-  }, 120_000);
+      );
+      expect(marks.length).toBeGreaterThan(10);
+      for (const [i, m] of marks.entries()) {
+        const s = await world(`taint-lost-${i}-`);
+        const lockFile = path.join(s.rsi, 'lock');
+        let n = 0;
+        let at = -1;
+        await expect(
+          withLock(s, (l) =>
+            taintNewlyExcludedWith(
+              s.ctx,
+              l,
+              { source: 'exclude' },
+              {
+                point: async (name) => {
+                  if (!name.startsWith('before:') || ++n !== i + 1) return;
+                  at = s.audit.length;
+                  await (await import('../../src/io/safe-fs.js')).remove(s.f.fx, lockFile);
+                },
+              },
+            ),
+          ),
+          `丢锁于 ${m.name}`,
+        ).rejects.toMatchObject({ kind: 'lock_lost' });
+        // 钩子触发时与基线同一写入进度;抛出之后审计条数不得再增长(没有任何写点越过 assertHeld)
+        expect(at, m.name).toBe(m.writes);
+        expect(s.audit.length, `${m.name} 之后不得再写`).toBe(at);
+      }
+    },
+    SLOW_TEST_TIMEOUT_MS,
+  );
 });
 
 describe('resumeTaint', () => {
@@ -597,53 +606,64 @@ describe('resumeTaint', () => {
     expect(await allText(`${reflect}-real`)).toContain(EXCERPT_MARK);
   });
 
-  it('异常的 proposals/<id>.yaml(符号链接 / 同名目录)用占位保住编号:每个写点各崩一次,重跑后原名仍在、为空、无摘录', async () => {
-    const setup = async (prefix: string): Promise<Svc> => {
-      const s = await world(prefix);
-      const run = runDirOf(s, 'run-x');
-      const sentinel = path.join(s.f.repo, 'sentinel.txt');
-      await put(s, sentinel, `${EXCERPT_MARK}-sentinel`);
-      await remove(s.f.fx, path.join(run, 'proposals', '2026-10-26-001.yaml'));
-      await symlink(s.f.fx, sentinel, path.join(run, 'proposals', '2026-10-26-001.yaml'));
-      await remove(s.f.fx, path.join(run, 'proposals', '2026-10-26-002.yaml'));
-      await put(s, path.join(run, 'proposals', '2026-10-26-002.yaml', 'inner.txt'), EXCERPT_MARK);
-      await put(
-        s,
-        path.join(run, 'TAINTED'),
-        canonicalJson({ reason: 'exclude', at: '2026-10-26T00:00:00.000Z' }),
-      );
-      return s;
-    };
-    const base = await setup('resume-placeholder-base-');
-    const hits: string[] = [];
-    await withLock(base, (l) => resumeTaintWith(base.ctx, l, { point: (n) => void hits.push(n) }));
-    expect(hits.length).toBeGreaterThan(8);
-    for (let k = 1; k <= hits.length; k++) {
-      const s = await setup(`resume-placeholder-${k}-`);
-      let n = 0;
-      await expect(
-        withLock(s, (l) =>
-          resumeTaintWith(s.ctx, l, {
-            point: () => {
-              if (++n === k) throw new CrashError('x');
-            },
-          }),
-        ),
-      ).rejects.toBeInstanceOf(CrashError);
-      await withLock(s, (l) => resumeTaint(s.ctx, l));
-      const dir = path.join(runDirOf(s, 'run-x'), 'proposals');
-      for (const name of ['2026-10-26-001.yaml', '2026-10-26-002.yaml']) {
-        const st = await lstat(path.join(dir, name));
-        expect(st.isFile() && !st.isSymbolicLink(), `#${k} ${name} 是普通文件(编号保住)`).toBe(
-          true,
+  it(
+    '异常的 proposals/<id>.yaml(符号链接 / 同名目录)用占位保住编号:每个写点各崩一次,重跑后原名仍在、为空、无摘录',
+    async () => {
+      const setup = async (prefix: string): Promise<Svc> => {
+        const s = await world(prefix);
+        const run = runDirOf(s, 'run-x');
+        const sentinel = path.join(s.f.repo, 'sentinel.txt');
+        await put(s, sentinel, `${EXCERPT_MARK}-sentinel`);
+        await remove(s.f.fx, path.join(run, 'proposals', '2026-10-26-001.yaml'));
+        await symlink(s.f.fx, sentinel, path.join(run, 'proposals', '2026-10-26-001.yaml'));
+        await remove(s.f.fx, path.join(run, 'proposals', '2026-10-26-002.yaml'));
+        await put(s, path.join(run, 'proposals', '2026-10-26-002.yaml', 'inner.txt'), EXCERPT_MARK);
+        await put(
+          s,
+          path.join(run, 'TAINTED'),
+          canonicalJson({ reason: 'exclude', at: '2026-10-26T00:00:00.000Z' }),
         );
-        expect(st.size, `#${k} ${name} 为空`).toBe(0);
+        return s;
+      };
+      const base = await setup('resume-placeholder-base-');
+      const hits: string[] = [];
+      await withLock(base, (l) =>
+        resumeTaintWith(base.ctx, l, { point: (n) => void hits.push(n) }),
+      );
+      expect(hits.length).toBeGreaterThan(8);
+      for (let k = 1; k <= hits.length; k++) {
+        const s = await setup(`resume-placeholder-${k}-`);
+        let n = 0;
+        await expect(
+          withLock(s, (l) =>
+            resumeTaintWith(s.ctx, l, {
+              point: () => {
+                if (++n === k) throw new CrashError('x');
+              },
+            }),
+          ),
+        ).rejects.toBeInstanceOf(CrashError);
+        await withLock(s, (l) => resumeTaint(s.ctx, l));
+        const dir = path.join(runDirOf(s, 'run-x'), 'proposals');
+        for (const name of ['2026-10-26-001.yaml', '2026-10-26-002.yaml']) {
+          const st = await lstat(path.join(dir, name));
+          expect(st.isFile() && !st.isSymbolicLink(), `#${k} ${name} 是普通文件(编号保住)`).toBe(
+            true,
+          );
+          expect(st.size, `#${k} ${name} 为空`).toBe(0);
+        }
+        expect(await listFiles(dir), `#${k}`).toEqual([
+          '2026-10-26-001.yaml',
+          '2026-10-26-002.yaml',
+        ]);
+        expect(await allText(runDirOf(s, 'run-x')), `#${k}`).not.toContain(EXCERPT_MARK);
+        expect(await readText(path.join(s.f.repo, 'sentinel.txt'))).toBe(
+          `${EXCERPT_MARK}-sentinel`,
+        );
       }
-      expect(await listFiles(dir), `#${k}`).toEqual(['2026-10-26-001.yaml', '2026-10-26-002.yaml']);
-      expect(await allText(runDirOf(s, 'run-x')), `#${k}`).not.toContain(EXCERPT_MARK);
-      expect(await readText(path.join(s.f.repo, 'sentinel.txt'))).toBe(`${EXCERPT_MARK}-sentinel`);
-    }
-  }, 120_000);
+    },
+    SLOW_TEST_TIMEOUT_MS,
+  );
 
   it('阻断状态:硬链接 / 根外符号链接 / 悬空符号链接 → staging_unsafe_entry;标记保留,预检先于任何清理(整棵树与其它已标记目录都原封不动),外部目标不动', async () => {
     const kinds = {
@@ -729,44 +749,56 @@ describe('resumeTaint', () => {
     expect(await exists(path.join(run, 'apply.patch'))).toBe(true);
   });
 
-  it('R20-6.7 目录数上限:5001 个 promote / 5001 个 run 目录 → staging_too_large,且发生在任何标记 / 清理之前(已标记的 run 仍带摘录)', async () => {
-    for (const which of ['promote', 'run'] as const) {
-      const s = await world(`count-${which}-`);
+  it(
+    'R20-6.7 目录数上限:5001 个 promote / 5001 个 run 目录 → staging_too_large,且发生在任何标记 / 清理之前(已标记的 run 仍带摘录)',
+    async () => {
+      for (const which of ['promote', 'run'] as const) {
+        const s = await world(`count-${which}-`);
+        await put(
+          s,
+          path.join(runDirOf(s, 'run-x'), 'TAINTED'),
+          canonicalJson({ reason: 'exclude', at: '2026-10-26T00:00:00.000Z' }),
+        );
+        const root = path.join(s.state, which === 'run' ? 'reflect' : 'promote');
+        for (let i = 0; i < 4999; i++)
+          await mkdirp(s.f.fx, path.join(root, `d${String(i).padStart(5, '0')}`), 0o700);
+        const writesBefore = s.audit.length;
+        await expect(
+          withLock(s, (l) => resumeTaint(s.ctx, l)),
+          which,
+        ).rejects.toMatchObject({ reason: 'staging_too_large' });
+        await expect(
+          withLock(s, (l) => taintNewlyExcluded(s.ctx, l, { source: 'exclude' })),
+          which,
+        ).rejects.toMatchObject({ reason: 'staging_too_large' });
+        expect(await allText(runDirOf(s, 'run-x')), `${which}:没清理`).toContain(EXCERPT_MARK);
+        expect(lockOnly(s.audit.slice(writesBefore))).toEqual([]);
+      }
+    },
+    SLOW_TEST_TIMEOUT_MS,
+  );
+
+  it(
+    'R20-6.7 边界:恰好 5000 个 promote 目录放行(上限是严格的 > 5000)',
+    async () => {
+      const s = await world('count-boundary-');
       await put(
         s,
         path.join(runDirOf(s, 'run-x'), 'TAINTED'),
         canonicalJson({ reason: 'exclude', at: '2026-10-26T00:00:00.000Z' }),
       );
-      const root = path.join(s.state, which === 'run' ? 'reflect' : 'promote');
-      for (let i = 0; i < 4999; i++)
-        await mkdirp(s.f.fx, path.join(root, `d${String(i).padStart(5, '0')}`), 0o700);
-      const writesBefore = s.audit.length;
-      await expect(
-        withLock(s, (l) => resumeTaint(s.ctx, l)),
-        which,
-      ).rejects.toMatchObject({ reason: 'staging_too_large' });
-      await expect(
-        withLock(s, (l) => taintNewlyExcluded(s.ctx, l, { source: 'exclude' })),
-        which,
-      ).rejects.toMatchObject({ reason: 'staging_too_large' });
-      expect(await allText(runDirOf(s, 'run-x')), `${which}:没清理`).toContain(EXCERPT_MARK);
-      expect(lockOnly(s.audit.slice(writesBefore))).toEqual([]);
-    }
-  }, 180_000);
-
-  it('R20-6.7 边界:恰好 5000 个 promote 目录放行(上限是严格的 > 5000)', async () => {
-    const s = await world('count-boundary-');
-    await put(
-      s,
-      path.join(runDirOf(s, 'run-x'), 'TAINTED'),
-      canonicalJson({ reason: 'exclude', at: '2026-10-26T00:00:00.000Z' }),
-    );
-    for (let i = 0; i < 4998; i++)
-      await mkdirp(s.f.fx, path.join(s.state, 'promote', `d${String(i).padStart(5, '0')}`), 0o700);
-    // world 里已有 promo-x、promo-ok:共 5000
-    await withLock(s, (l) => resumeTaint(s.ctx, l));
-    expect(await allText(runDirOf(s, 'run-x'))).not.toContain(EXCERPT_MARK);
-  }, 120_000);
+      for (let i = 0; i < 4998; i++)
+        await mkdirp(
+          s.f.fx,
+          path.join(s.state, 'promote', `d${String(i).padStart(5, '0')}`),
+          0o700,
+        );
+      // world 里已有 promo-x、promo-ok:共 5000
+      await withLock(s, (l) => resumeTaint(s.ctx, l));
+      expect(await allText(runDirOf(s, 'run-x'))).not.toContain(EXCERPT_MARK);
+    },
+    SLOW_TEST_TIMEOUT_MS,
+  );
 
   it('purge journal:对 taint_targets 补标记(reason=purge)并清理,不改 journal;journalResumedFrom = 阶段', async () => {
     const s = await world('resume-journal-');
