@@ -1,6 +1,6 @@
 /**
  * D3d(验收评审中 3):`makeNearSourceFor` 的 `forVeto` 对 `fp.key` 只读一次,能力快照与实际哈希用的 key 绑定在同一次读
- * (不出现「快照 ready、哈希用另一份 key」的 TOCTOU)。无真 git:gitPath = null,走到读 HEAD 即 `deferred(head_unreadable)`。
+ * (不出现「快照 ready、哈希用另一份 key」的 TOCTOU)。无真 git:gitPath = null,走到读 HEAD 即 `deferred(head_absent)`(home 不存在)。
  */
 import { describe, expect, it } from 'vitest';
 import { makeNearSourceFor } from '../../../src/rsi/assemble-near.js';
@@ -44,8 +44,9 @@ describe('near_forveto_key_single_read(能力快照与哈希 key 同一次读)',
     const { calls, src } = sourceWith([OK, { kind: 'absent' }]);
     const v = await src.forVeto(rec);
     expect(calls()).toBe(1);
-    // 越过能力判定(不是 capability_*),确切停在读 HEAD:gitPath = null → head_unreadable(夹具声明的唯一预期原因)
-    expect(v).toEqual({ kind: 'deferred', why: 'head_unreadable' });
+    // 越过能力判定(不是 capability_*),确切停在读 HEAD:夹具 home 不存在 → head.json absent → 读 HEAD 得 null → head_absent(夹具声明的唯一预期原因;
+    // 不会走到 git,所以 gitPath = null 不起作用)
+    expect(v).toEqual({ kind: 'deferred', why: 'head_absent' });
   });
 
   it('第一次读 absent、(假想的)第二次读 ok:只读一次,按 absent 拒绝(capability_key_unavailable)', async () => {

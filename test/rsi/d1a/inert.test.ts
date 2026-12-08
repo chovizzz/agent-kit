@@ -16,9 +16,10 @@ import * as path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { RSI_AUTO_PHASE } from '../../../src/contracts/rsi.js';
 import { existsSync, readDir, readTextSync } from '../../../src/io/read-fs.js';
+import { SLOW_TEST_TIMEOUT_MS } from '../../../vitest.config.js';
 import { ROOT, closureOf } from '../closure-util.js';
 
-vi.setConfig({ testTimeout: 120_000 });
+vi.setConfig({ testTimeout: SLOW_TEST_TIMEOUT_MS });
 
 const ENTRIES = [
   'cli.ts',

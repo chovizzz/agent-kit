@@ -756,7 +756,7 @@ export const V1_D3D_MUTATIONS: readonly V1D3DMutation[] = [
       ),
     ],
     tests: ['rsi/d3d/review-fixes.test.ts'],
-    expectRed: ['makeAuditReadabilityProbe'],
+    expectRed: ['坏行 → 抛 StoreError'],
     mustKill: ['坏行 → 抛 StoreError'],
   },
 ];
