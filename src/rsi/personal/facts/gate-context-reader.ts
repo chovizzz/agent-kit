@@ -28,6 +28,17 @@ export function replaySinceIso(now: Date): string {
   return d.toISOString();
 }
 
+/**
+ * replay 窗口 = [起日 00:00Z(含), now(含)]:观测端口的下界是严格大于,所以传「起点前 1 毫秒」让恰为 00:00Z 的会话入窗;
+ * 上界 = 现在:ts 晚于 now(未来日期 / 时钟漂移的会话)一律剔除,不进命中数也不进分母(D3d 低 6;shadow 的计数口径不变,只在 replay 落实日历窗口)。
+ */
+export function replayWindow(now: Date): { sinceExclusiveIso: string; untilMs: number } {
+  return {
+    sinceExclusiveIso: new Date(Date.parse(replaySinceIso(now)) - 1).toISOString(),
+    untilMs: now.getTime(),
+  };
+}
+
 export function makeGateContextReader(s: GateContextSources): GateContextReader {
   return {
     failureTriggerHits: async () => {
@@ -36,7 +47,16 @@ export function makeGateContextReader(s: GateContextSources): GateContextReader 
     existing: () => s.existing(),
     budget: (draft) => s.budget(draft),
     async replay(sig: ClusterSignature) {
-      const obs = await s.observer.observe(replaySinceIso(s.now()));
+      const now = s.now();
+      const w = replayWindow(now);
+      const raw = await s.observer.observe(w.sinceExclusiveIso);
+      const obs = {
+        ...raw,
+        sessions: raw.sessions.filter((x) => {
+          const t = Date.parse(x.ts);
+          return Number.isFinite(t) && t <= w.untilMs;
+        }),
+      };
       const c = countShadow(sig, obs);
       return { hitSessions: c.hits, totalSessions: c.sessions };
     },

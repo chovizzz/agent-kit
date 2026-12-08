@@ -83,6 +83,11 @@ export interface ReadAdapters {
   observer: ShadowObserver;
   /** 与 staged / shadow 同一个归属分类器(P / X / U) */
   classify(projectKey: string): Promise<'P' | 'X' | 'U'>;
+  /**
+   * 闸用的**无记忆**分类入口(W0-40 第 13 条「不缓存」;D3d 中 5):每次调用现读索引与盐指纹、新建分类器、只判这一个 key,不复用任何先前的判定
+   * (暂存列表早先判出的 P 不会被候选闸 / replay 在项目根变化后继续沿用)。`classify` 保留实例内记忆,只给同一轮内允许复用快照的调用方。
+   */
+  classifyFresh(projectKey: string): Promise<'P' | 'X' | 'U'>;
 }
 
 /** 惰性 `recorded`:第一次调用时才解析 git 路径;解析不到 → 与 `unwiredRecordedRead` 同一行为 */
@@ -111,26 +116,32 @@ export function assembleReadAdapters(d: AssembleReadDeps): ReadAdapters {
   let classifier: Promise<(k: string) => Promise<'P' | 'X' | 'U'>> | undefined;
   const classify = async (k: string): Promise<'P' | 'X' | 'U'> =>
     (await (classifier ??= classifierFor(d.io, d.cfg)))(k);
+  const classifyFresh = async (k: string): Promise<'P' | 'X' | 'U'> =>
+    (await classifierFor(d.io, d.cfg))(k);
 
   const readState = async (): Promise<Uint8Array | null> => {
     const r = await readRsiFixed(d.io, 'state.json');
     return r.kind === 'ok' ? r.bytes : null;
   };
 
-  const observer = makeShadowObserver({
-    io: d.io,
-    classify,
-    redactor: d.redactor,
-    async ledgerMarkers() {
-      const l = await readLedger(d.rsiDir);
-      if (l.kind === 'invalid') throw new Error('ledger invalid');
-      const out = new Set<string>();
-      if (l.kind === 'ok') {
-        for (const x of l.lines) if (x.kind === 'assign' && x.marker !== null) out.add(x.marker);
-      }
-      return out;
-    },
-  });
+  const observerOf = (classifyWith: (k: string) => Promise<'P' | 'X' | 'U'>): ShadowObserver =>
+    makeShadowObserver({
+      io: d.io,
+      classify: classifyWith,
+      redactor: d.redactor,
+      async ledgerMarkers() {
+        const l = await readLedger(d.rsiDir);
+        if (l.kind === 'invalid') throw new Error('ledger invalid');
+        const out = new Set<string>();
+        if (l.kind === 'ok') {
+          for (const x of l.lines) if (x.kind === 'assign' && x.marker !== null) out.add(x.marker);
+        }
+        return out;
+      },
+    });
+  // shadow 恢复(readySince)沿用实例内记忆的分类器;闸的 replay(`observer`)用无记忆分类(W0-40 第 13 条:项目根在轮内变化时不沿用先前判定)
+  const readySinceObserver = observerOf(classify);
+  const observer = observerOf(classifyFresh);
 
   return {
     home,
@@ -153,9 +164,10 @@ export function assembleReadAdapters(d: AssembleReadDeps): ReadAdapters {
     }),
     signals: makeSignalLookup({ io: d.io }),
     presets: makePresetSource({ payload: d.payload }),
-    readySince: makeReadySinceRecovery(observer),
+    readySince: makeReadySinceRecovery(readySinceObserver),
     observer,
     classify,
+    classifyFresh,
     analysis: makeAnalysisSource({
       io: d.io,
       rsiDir: d.rsiDir,

@@ -44,7 +44,11 @@ import {
   type TriggerFacts,
 } from './personal/breaker.js';
 import type { EnvReader, StepEnv, WorkingStore } from './personal/candidate-ports.js';
-import { personalRepoStore } from './personal/candidate-repo.js';
+import {
+  personalRepoPureReader,
+  personalRepoStore,
+  type PureRecordsReader,
+} from './personal/candidate-repo.js';
 import { openPersonalRepo, type PersonalLocks, type PersonalRepoDeps } from './personal/commit.js';
 import { newLayerRecorder } from './personal/effects-layers.js';
 import { legacyKeyedEffects } from './personal/effects-adapter.js';
@@ -450,6 +454,8 @@ export interface Kit {
   /** 本回合的三层效果记录器(封存拒绝等记在这里) */
   readonly layers: ReturnType<typeof newLayerRecorder>;
   readonly auth: ReturnType<typeof personalRepoStore>;
+  /** 纯读读口(W0-40 第 17 条):闸 / 增影响读口的事实源,零写;不含 `commit` */
+  readonly pure: PureRecordsReader;
   readonly repoDeps: PersonalRepoDeps;
   readonly locks: PersonalLocks;
   readonly store: RsiStore;
@@ -575,6 +581,7 @@ export function makeRoundAssembly(
       clock: ctx.now,
     });
     const auth = personalRepoStore(repoDeps, locks);
+    const pure = personalRepoPureReader(repoDeps, locks);
     const layers = newLayerRecorder();
     const keyedEffects = legacyKeyedEffects({
       sink: store.sink,
@@ -632,6 +639,7 @@ export function makeRoundAssembly(
       personalCap,
       layers,
       auth,
+      pure,
       repoDeps,
       locks,
       store,

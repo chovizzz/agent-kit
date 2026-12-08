@@ -332,7 +332,8 @@ async function findExcludedRuns(
   const index = await readIndex(ctx.io);
   // 索引不可用 = 算不出 X:零命中但**未完整扫描**(归属闸另管 U;G6 重扫证据据此不记 done)
   if (index.kind !== 'ok') return { ids: [], complete: false };
-  const classify = await classifierFor(ctx.io, cfg);
+  // 与上面的预检用同一份索引快照(不再读第二次:第二次读到 bad 会把全部 key 判 U,仍记 done)
+  const classify = await classifierFor(ctx.io, cfg, index);
   const evidence = new Map<string, Set<string>>();
   const needed = new Set<string>();
   for (const id of await listStaging(ctx.io, 'run')) {
@@ -344,14 +345,23 @@ async function findExcludedRuns(
   }
   const keys = await loadSigKeys(ctx.io, needed);
   const hits: string[] = [];
+  // 证据 sig 在信号库里查不到 project_key = 无法判断它是否属于 X(被轮转 / 被清理 / 从未落盘):不跳过当作「不命中」,整轮标记**未完整扫描**
+  // (G6 重扫证据据此不记 done;已命中的仍照常标记——命中是肯定证据,缺项只影响「没有更多命中」的结论)
+  let complete = true;
   for (const [id, sigs] of [...evidence].sort((a, b) => (a[0] < b[0] ? -1 : 1))) {
+    let hit = false;
     for (const s of sigs) {
       const key = keys.get(s);
-      if (key !== undefined && (await classify(key)) === 'X') {
-        hits.push(id);
+      if (key === undefined) {
+        complete = false;
+        continue;
+      }
+      if ((await classify(key)) === 'X') {
+        hit = true;
         break;
       }
     }
+    if (hit) hits.push(id);
   }
-  return { ids: hits, complete: true };
+  return { ids: hits, complete };
 }

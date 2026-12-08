@@ -9,6 +9,7 @@ import { draftOf } from '../personal/w3-fixture.js';
 import { ascii, cfg, out } from '../../budget/helpers.js';
 
 const T = (max: number) => ({ max_bytes: max, limit_source: 'documented' });
+const ENABLED = ['claude', 'pi', 'codex'] as const;
 const allThree = cfg({ claude: T(1000), pi: T(1000), codex: T(1000) });
 
 const collector = (
@@ -27,7 +28,11 @@ describe('renderLevels ← 真实 computeBudget', () => {
       out('pi', 'p.md', ascii(10)),
       out('codex', 'AGENTS.md', ascii(10)),
     ];
-    const b = await collector(async () => ({ config: { budget: allThree }, files }))(draftOf());
+    const b = await collector(async () => ({
+      config: { budget: allThree },
+      files,
+      enabled: ENABLED,
+    }))(draftOf());
     expect(b.renderLevelOk).toBe(true);
   });
   it('任一目标 near / over → renderLevelOk = false(负向)', async () => {
@@ -37,7 +42,11 @@ describe('renderLevels ← 真实 computeBudget', () => {
         out('pi', 'p.md', ascii(n)),
         out('codex', 'AGENTS.md', ascii(10)),
       ];
-      const b = await collector(async () => ({ config: { budget: allThree }, files }))(draftOf());
+      const b = await collector(async () => ({
+        config: { budget: allThree },
+        files,
+        enabled: ENABLED,
+      }))(draftOf());
       expect(b.renderLevelOk, `n=${n}`).toBe(false);
     }
   });
@@ -49,7 +58,11 @@ describe('renderLevels ← 真实 computeBudget', () => {
       out('codex', 'c.md', ascii(1)),
       out('kimi', 'd.md', ascii(1)),
     ];
-    const b = await collector(async () => ({ config: { budget: config }, files }))(draftOf());
+    const b = await collector(async () => ({
+      config: { budget: config },
+      files,
+      enabled: ENABLED,
+    }))(draftOf());
     expect(b.renderLevelOk).toBe(true);
   });
   it('kit.toml 缺某个必需目标的 [budget.<agent>] → 收集器抛 missing(不给默认档位;ED1 夹具必须配齐三个)', async () => {
@@ -60,8 +73,19 @@ describe('renderLevels ← 真实 computeBudget', () => {
       out('codex', 'c.md', ascii(1)),
     ];
     await expect(
-      collector(async () => ({ config: { budget: config }, files }))(draftOf()),
+      collector(async () => ({ config: { budget: config }, files, enabled: ENABLED }))(draftOf()),
     ).rejects.toThrow(/missing:codex/);
+  });
+  it('必需目标有 [budget.<agent>] 但未启用(没被渲染)→ 收集器抛 missing,不把零占用的 ok 行当真;对照:同一世界启用后放行(只改 enabled 一个变量)', async () => {
+    const files = [
+      out('claude', 'a.md', ascii(1)),
+      out('pi', 'b.md', ascii(1)),
+      // codex 未启用:没有产物
+    ];
+    const run = (enabled: readonly string[]) =>
+      collector(async () => ({ config: { budget: allThree }, files, enabled }))(draftOf());
+    await expect(run(['claude', 'pi'])).rejects.toThrow(/missing:codex/);
+    expect((await run(['claude', 'pi', 'codex'])).renderLevelOk).toBe(true);
   });
   it('inputs 读失败 → 原样抛(不返回默认档位)', async () => {
     await expect(

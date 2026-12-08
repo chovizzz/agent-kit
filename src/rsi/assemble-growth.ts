@@ -258,7 +258,7 @@ export function makeGrowthStep(d: GrowthAssemblyDeps): GrowthStepFn {
       }));
     };
     const records = async () => {
-      const all = await k.auth.readAll();
+      const all = await k.pure.readAll();
       if (all.kind !== 'ok') throw new RsiFailClosedError('internal');
       return all.value;
     };
@@ -303,7 +303,11 @@ export function makeGrowthStep(d: GrowthAssemblyDeps): GrowthStepFn {
               `budget inputs ${p.failure ?? 'merge'}: ${codes}`,
             );
           }
-          return { config: p.inputs.config, files: p.inputs.rendered.files };
+          return {
+            config: p.inputs.config,
+            files: p.inputs.rendered.files,
+            enabled: p.inputs.config.agents.enabled,
+          };
         },
       }),
       // V1 无占用渲染预算的候选(canary / adopted / stable 都不会出现);出现 = 未支持 → 抛
@@ -320,7 +324,8 @@ export function makeGrowthStep(d: GrowthAssemblyDeps): GrowthStepFn {
       },
     });
     const redactor = await rsiRedactor(cfg);
-    const classifyKey = reads.classify;
+    // 闸的分类走无记忆入口(W0-40 第 13 条;不复用暂存列表等先前的判定)
+    const classifyKey = reads.classifyFresh;
     const confirmedNow = async (): Promise<boolean> => {
       const r = await readRsiFixed(io, 'state.json');
       const doc = parseRsiStateDoc(r.kind === 'ok' ? r.bytes : null);
@@ -379,7 +384,7 @@ export function makeGrowthStep(d: GrowthAssemblyDeps): GrowthStepFn {
         return { valid: p.valid, paused: p.marker || p.autoPause, flags: p.flags };
       },
       repo: async () =>
-        (await k.auth.readAll()).kind === 'ok' ? { ok: true } : { ok: false, code: 'repo' },
+        (await k.pure.readAll()).kind === 'ok' ? { ok: true } : { ok: false, code: 'repo' },
       barrier: async () => {
         const rec = ra.roundFacts.recoveryIncomplete();
         if (rec.roundId === round.id) return { ok: false, code: 'recovery_incomplete' };
@@ -403,7 +408,7 @@ export function makeGrowthStep(d: GrowthAssemblyDeps): GrowthStepFn {
       judge: {
         slot: ra.judgeGrowth,
         readRecord: async (id) => {
-          const r = await k.auth.read(id);
+          const r = await k.pure.read(id);
           if (r.kind === 'ok') return r.record;
           if (r.kind === 'missing') return null;
           throw new RsiFailClosedError('internal');
@@ -428,7 +433,8 @@ export function makeGrowthStep(d: GrowthAssemblyDeps): GrowthStepFn {
     });
 
     // ---- bootstrap:仓库不存在 ∧ 有暂存提案才建(增长由提案驱动;无提案不建仓) ----
-    const first = await k.auth.readAll();
+    // 读路径零写(W0-40 第 17 条):判定「是否需要建仓 / 续做」只走纯读读口;写副作用只经 `openPersonalRepo`(bootstrap)与被包装的叶子写端口
+    const first = await k.pure.readAll();
     const report: {
       halted: GrowthStepReport['halted'];
       created: string[];
@@ -440,8 +446,11 @@ export function makeGrowthStep(d: GrowthAssemblyDeps): GrowthStepFn {
       denied: [],
       effectsFailed: [],
     };
-    if (first.kind === 'absent') {
-      if ((await reads.staged.list()).length === 0) return report;
+    // 合法 bootstrap journal(planned / initialized 等)在场 = 先前被中断的建仓:续做(`recoverBootstrap` 各边界仍经 auth 新 pass),不折叠成 invalid;
+    // 续做不要求当轮有暂存提案(journal 即先前提案驱动的建仓证据;授权仍由读口当场判定);首次建仓才要求有暂存提案
+    const resume = first.kind === 'bootstrap_pending';
+    if (first.kind === 'absent' || resume) {
+      if (!resume && (await reads.staged.list()).length === 0) return report;
       const auth = makeBootstrapAuth({ round, readers, stage: D3D_GROWTH_STAGE });
       let opened;
       try {
@@ -462,8 +471,11 @@ export function makeGrowthStep(d: GrowthAssemblyDeps): GrowthStepFn {
 
     // ---- 个人步(创建 → 闸 → shadow):叶子写端口逐方法包装 ----
     const store: AuthoritativeStore = {
-      readAll: () => k.auth.readAll(),
-      read: (id) => k.auth.read(id),
+      readAll: async () => {
+        const r = await k.pure.readAll();
+        return r.kind === 'bootstrap_pending' ? { kind: 'invalid', why: 'bootstrap_pending' } : r;
+      },
+      read: (id) => k.pure.read(id),
       commit: round.writeAdapter('candidate_record', (spec) => k.auth.commit(spec)),
     };
     const working = {
