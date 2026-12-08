@@ -996,7 +996,11 @@ export const V1_D3D_MUTATIONS: readonly V1D3DMutation[] = [
       ),
     ],
     tests: ['rsi/d3d/ed1-bootstrap-resume.test.ts'],
-    expectRed: ['bootstrap_resumed_by_s3_after_interrupt'],
+    // 同 s2_reconcile_reduce_halts_on_bootstrap_pending:「无暂存提案不续做」后半段依赖续做,同红是因果内的(第 6 轮主代理裁定)
+    expectRed: [
+      'bootstrap_resumed_by_s3_after_interrupt',
+      'bootstrap_not_resumed_without_staged_proposals',
+    ],
     mustKill: ['bootstrap_resumed_by_s3_after_interrupt'],
   },
   {
