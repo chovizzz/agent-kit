@@ -28,13 +28,6 @@ import { exists, readBytes, readText, readTextSync } from '../../../src/io/read-
 import { mkdirp, remove, writeFile } from '../../../src/io/safe-fs.js';
 import { RSI_AUDIT_FILE } from '../../../src/contracts/rsi-store.js';
 import { CANARY_FILES } from '../../../src/rsi/canary/files.js';
-import { openPersonalRepo } from '../../../src/rsi/personal/commit.js';
-import {
-  ownerRepoFingerprints,
-  personalHome,
-  statePath,
-} from '../../../src/rsi/personal/home-state.js';
-import { acquirePersonalLock } from '../../../src/rsi/personal/personal-lock.js';
 import { RsiPurgeJournalSchema } from '../../../src/contracts/rsi.js';
 import { canonicalJson } from '../../../src/io/canonical-json.js';
 import { readPurgeJournal } from '../../../src/rsi/services/purge-journal.js';
@@ -375,69 +368,4 @@ describe('ED1 端到端(真 git)', () => {
       '对照世界无熔断标记',
     ).toBe(false);
   });
-});
-
-/**
- * 高 1(W0-40 第 17 条):合法 bootstrap journal(`planned` / `initialized`)残留 → 下一轮 S3 续做到完成(不折叠成 invalid)。
- * 夹具:同一世界里先用库入口造出「中断于该阶段」的真实状态(`openPersonalRepo({mode:'bootstrap'})` + 在 `journal:<phase>` 步骤点注入崩溃;授权端口放行,只为造状态),
- * 然后跑真 worker 一轮:S1 的 `complete_only` 不续做这两个阶段,续做只能来自 S3(经 auth 新 pass)。
- */
-describe('ED1 bootstrap 续做(高 1)', () => {
-  const interrupt = async (e: Ed1World, phase: 'planned' | 'initialized'): Promise<string> => {
-    const h = personalHome(e.w.s.io, e.home);
-    const fps = await ownerRepoFingerprints(e.w.s.f.repo);
-    const lock = await acquirePersonalLock(h);
-    try {
-      await expect(
-        openPersonalRepo(
-          {
-            h,
-            ownerRepoFp: fps.current,
-            ownerRepoFpLegacy: fps.legacy,
-            now: () => new Date(T1),
-            onStep: (step) => {
-              if (step === `journal:${phase}`) throw new Error(`injected_crash_${phase}`);
-            },
-          },
-          { personal: lock },
-          { mode: 'bootstrap', auth: { authorize: async () => undefined } },
-        ),
-      ).rejects.toThrow(`injected_crash_${phase}`);
-    } finally {
-      await lock.release();
-    }
-    return statePath(h, 'commit-journal.json');
-  };
-
-  it.each(['planned', 'initialized'] as const)(
-    'bootstrap_resumed_by_s3_after_interrupt(%s):journal 残留 → 第 1 轮 S3 续做:仓库建成、journal 清除、head.json 记录;第 2 轮照常创建进入 shadow',
-    async (phase) => {
-      const e = await makeEd1World(`ed1-boot-${phase}-`);
-      const journal = await interrupt(e, phase);
-      expect(await exists(journal), '前置:journal 残留').toBe(true);
-      expect(
-        (JSON.parse(await readText(journal)) as { kind: string; phase: string }).phase,
-        '前置:journal 停在目标阶段',
-      ).toBe(phase);
-      const r1 = await runRound(e, T1);
-      expect(r1.outcome).toBe('ok');
-      expect(r1.rounds).toHaveLength(1);
-      expect(
-        await exists(journal),
-        `S3 应已续做并清除 journal;第 1 轮故障:${JSON.stringify(r1.rounds[0]?.faults)}`,
-      ).toBe(false);
-      expect(await exists(path.join(repoDirOf(e), '.git')), '仓库已建成').toBe(true);
-      expect(
-        await exists(path.join(statePath(personalHome(e.w.s.io, e.home), 'head.json'))),
-        'head.json 已记录',
-      ).toBe(true);
-      expect(gitIn(e, ['rev-parse', '--verify', 'HEAD^{commit}'])).toMatch(/^[0-9a-f]{40}$/);
-      // 续做这一轮同样不创建(G6 taint_unavailable:S2P 重扫在建仓之后才可能完成);下一轮 L0 到期照常创建 → shadow
-      expect(lifecycleFiles(e) ?? [], '续做轮不创建').toEqual([]);
-      await runRound(e, T2);
-      const files = lifecycleFiles(e) ?? [];
-      expect(files, '第 2 轮应创建恰一个候选').toHaveLength(1);
-      expect((recordOf(e, files[0] as string) as { lifecycle: string }).lifecycle).toBe('shadow');
-    },
-  );
 });

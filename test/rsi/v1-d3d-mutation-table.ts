@@ -824,7 +824,7 @@ export const V1_D3D_MUTATIONS: readonly V1D3DMutation[] = [
         'const resume = false;',
       ),
     ],
-    tests: ['rsi/d3d/ed1-e2e.test.ts'],
+    tests: ['rsi/d3d/ed1-bootstrap-resume.test.ts'],
     expectRed: ['bootstrap_resumed_by_s3_after_interrupt'],
     mustKill: ['bootstrap_resumed_by_s3_after_interrupt'],
   },
