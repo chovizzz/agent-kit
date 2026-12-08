@@ -419,6 +419,10 @@ describe('读路径零写(架构门)', () => {
       expect(problemsOf(early).some((x) => x.includes('出现在 writeAdapter 之外'))).toBe(true);
       const inBody = "const c = round.writeAdapter('candidate_record', (s) => k.auth.commit(s));";
       expect(problemsOf(inBody)).toEqual([]);
+      // 回调被别的函数转包(writeAdapter 的实参是 wrap(...) 调用而不是函数本身):延迟执行与否无法静态确定 → 红
+      const wrapped =
+        "const c = round.writeAdapter('candidate_record', wrap((s) => k.auth.commit(s)));";
+      expect(problemsOf(wrapped).some((x) => x.includes('出现在 writeAdapter 之外'))).toBe(true);
     });
     it('openPersonalRepo 门:选项含展开 / 第二个调用点 → 红', () => {
       const spread = "await openPersonalRepo(d, l, { mode: 'bootstrap', ...opts });";

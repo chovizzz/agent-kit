@@ -22,6 +22,13 @@ export interface BuildDeps {
 }
 export const buildDeps: BuildDeps = {};
 
+/**
+ * lint 里 evidence 脱敏复扫(pass2)的每条时间预算。缺省 50ms 是挂钟时间:冷启动(正则 JIT)叠加宿主高负载就会超限,
+ * 超时按 fail-closed 记 `ATOM_EVIDENCE_REDACTION_RESIDUAL`(scanner_error / scan_timeout),同一份输入的构建结果因机器负载而异。
+ * 与 reflect / rsi 的复扫同值(5s):预算只防死循环,不是性能判据;真超限仍然 fail-closed。
+ */
+export const BUILD_REDACT_TIMEOUT_MS = 5000;
+
 function defaultRender(input: RenderInput, enabled: readonly string[]): RenderOutput {
   const registry = createRegistry(defaultRegistry.list().filter((a) => enabled.includes(a.agent)));
   return renderAll(input, registry);
@@ -66,7 +73,7 @@ export async function runPipeline(input: PipelineInput): Promise<PipelineOutcome
       redactor:
         lintDeps.redactor ??
         createRedactor(
-          { sensitive_words: overlay?.sensitive_words ?? [] },
+          { sensitive_words: overlay?.sensitive_words ?? [], timeout_ms: BUILD_REDACT_TIMEOUT_MS },
           { internalDomains: overlay?.internal_domains ?? [] },
         ),
       budget: { enforce: config.budget.enforce, atom_max_bytes: config.budget.atom_max_bytes },

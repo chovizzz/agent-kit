@@ -41,6 +41,7 @@ const F = 'src/rsi/personal/facts';
 const GROWTH = 'src/rsi/assemble-growth.ts';
 const OBL_AST = 'rsi/d3d/obligations-ast.test.ts';
 const STORE = 'rsi/d3d/obligations-store.test.ts';
+const ARCH_READ = 'test/rsi/d3d/read-path-arch.test.ts';
 
 export const V1_D3D_MUTATIONS: readonly V1D3DMutation[] = [
   {
@@ -826,7 +827,11 @@ export const V1_D3D_MUTATIONS: readonly V1D3DMutation[] = [
       ),
     ],
     tests: ['rsi/d3d/ed1-bootstrap-resume.test.ts'],
-    expectRed: ['bootstrap_resumed_by_s3_after_interrupt'],
+    // 「无暂存提案不续做」用例的后半段(恢复暂存提案后下一轮续做完成)依赖续做,变异体让续做不发生 → 同红是因果内的(第 5 轮 m14a / m14d offTarget 核因后登记)
+    expectRed: [
+      'bootstrap_resumed_by_s3_after_interrupt',
+      'bootstrap_not_resumed_without_staged_proposals',
+    ],
     mustKill: ['bootstrap_resumed_by_s3_after_interrupt'],
   },
   {
@@ -1005,7 +1010,11 @@ export const V1_D3D_MUTATIONS: readonly V1D3DMutation[] = [
       ),
     ],
     tests: ['rsi/d3d/ed1-bootstrap-resume.test.ts'],
-    expectRed: ['bootstrap_resumed_by_s3_after_interrupt'],
+    // 「无暂存提案不续做」用例的后半段(恢复暂存提案后下一轮续做完成)依赖续做,变异体让续做不发生 → 同红是因果内的(第 5 轮 m14a / m14d offTarget 核因后登记)
+    expectRed: [
+      'bootstrap_resumed_by_s3_after_interrupt',
+      'bootstrap_not_resumed_without_staged_proposals',
+    ],
     mustKill: ['bootstrap_resumed_by_s3_after_interrupt'],
   },
   {
@@ -1021,6 +1030,153 @@ export const V1_D3D_MUTATIONS: readonly V1D3DMutation[] = [
     tests: ['rsi/d3d/ed1-bootstrap-resume.test.ts'],
     expectRed: ['bootstrap_not_resumed_without_staged_proposals'],
     mustKill: ['bootstrap_not_resumed_without_staged_proposals'],
+  },
+  {
+    id: 'open_then_advance_cleanup_error_replaces_original',
+    clause:
+      'W0-40 第 18 条:建仓收尾 openThenAdvance——open 抛错时清理(advance)的错误不得顶替原始错误',
+    edits: [swap(GROWTH, '} catch (cleanup) {', '} catch (cleanup) {\n      throw cleanup;')],
+    tests: ['rsi/d3d/bootstrap-open-advance.test.ts'],
+    expectRed: [
+      'open 抛错且 advance 也抛',
+      '原始错误是 RsiLockError',
+      '原始抛出物是非对象',
+      '原始错误对象被冻结',
+    ],
+    mustKill: ['open 抛错且 advance 也抛', '原始错误是 RsiLockError'],
+  },
+  {
+    id: 'open_then_advance_no_advance_when_open_throws',
+    clause:
+      'W0-40 第 18 条:open 抛错路径也必须恰好推进一次 gen(旧 pass 失效),不得因抛错跳过 advance',
+    edits: [swap(GROWTH, '  } catch (original) {', '  } catch (original) {\n    throw original;')],
+    tests: ['rsi/d3d/bootstrap-open-advance.test.ts'],
+    expectRed: ['open 抛错、advance 正常', 'open 抛错且 advance 也抛'],
+    mustKill: ['open 抛错、advance 正常'],
+  },
+  {
+    id: 'arch_rootuses_alias_branch_removed',
+    clause: 'W0-40 第 18 条:读路径门按 AST 跟踪别名(const kk = k; kk.auth…)',
+    edits: [swap(ARCH_READ, 'if (!aliases.has(par.name.text)) {', 'if (false as boolean) {')],
+    tests: ['rsi/d3d/read-path-arch.test.ts'],
+    // 别名绕过反例红;`reads.classify` 的绕过反例里含 `const r2 = reads` 别名,同红是因果内的
+    expectRed: ['别名:const kk = k', '别名链 + 括号 / as', 'reads.classify 的绕过写法同样被门拦下'],
+    mustKill: ['别名:const kk = k', '别名链 + 括号 / as'],
+  },
+  {
+    id: 'arch_rootuses_destructure_branch_removed',
+    clause: 'W0-40 第 18 条:读路径门按 AST 拦解构(含改名 / 计算键 / rest)',
+    edits: [
+      swap(
+        ARCH_READ,
+        'for (const el of par.name.elements) {',
+        'for (const el of [] as ts.BindingElement[]) {',
+      ),
+    ],
+    tests: ['rsi/d3d/read-path-arch.test.ts'],
+    expectRed: [
+      '解构:const',
+      '解构改名',
+      '解构计算字面量键',
+      '解构计算键',
+      'rest 解构',
+      'reads.classify 的绕过写法同样被门拦下',
+    ],
+    mustKill: ['解构:const', '解构改名', 'rest 解构'],
+  },
+  {
+    id: 'arch_write_adapter_callback_check_removed',
+    clause:
+      'W0-40 第 18 条:k.auth.commit 必须在 writeAdapter 的回调实参体内(经别的函数转包的回调不算)',
+    // 注:`inFn` 条件在该检查里是冗余的(沿父链走到 writeAdapter 调用时,若 child 是函数实参,路径上必已经过该函数 → inFn 恒真),去掉它是等价变异、杀不掉,故改打真正承重的「实参本身是函数」条件
+    edits: [
+      swap(
+        ARCH_READ,
+        '(arg) => arg === child && (ts.isArrowFunction(arg) || ts.isFunctionExpression(arg)),',
+        '(arg) => arg === child,',
+      ),
+    ],
+    tests: ['rsi/d3d/read-path-arch.test.ts'],
+    expectRed: ['writeAdapter 门'],
+    mustKill: ['writeAdapter 门'],
+  },
+  {
+    id: 'judge_reduce_bootstrap_pending_not_skipped',
+    clause:
+      'W0-40 第 17 条②:judge-reduce 读到 invalid{bootstrap_pending} 只跳过,不 halt repo_invalid',
+    edits: [
+      swap(
+        'src/rsi/personal/judge-reduce.ts',
+        "if (all.kind === 'invalid' && all.why === 'bootstrap_pending') return finish();",
+        "if ((false as boolean) && all.kind === 'invalid' && all.why === 'bootstrap_pending') return finish();",
+      ),
+    ],
+    tests: ['rsi/personal/judge-reduce.test.ts', 'rsi/d3d/ed1-bootstrap-resume.test.ts'],
+    expectRed: [
+      'judge_store_bootstrap_pending_skips_not_halts',
+      'bootstrap_resumed_by_s3_after_interrupt',
+      'bootstrap_not_resumed_without_staged_proposals',
+    ],
+    mustKill: ['judge_store_bootstrap_pending_skips_not_halts'],
+  },
+  {
+    id: 'arch_open_personal_repo_spread_gate_removed',
+    clause: 'W0-40 第 18 条:S3 装配的 openPersonalRepo 选项对象含展开(可能覆盖 mode)→ 门红',
+    edits: [
+      swap(
+        ARCH_READ,
+        'else if (o.properties.some((p) => ts.isSpreadAssignment(p))) {',
+        'else if (false as boolean) {',
+      ),
+    ],
+    tests: ['rsi/d3d/read-path-arch.test.ts'],
+    expectRed: ['openPersonalRepo 门'],
+    mustKill: ['openPersonalRepo 门'],
+  },
+  {
+    id: 'arch_open_personal_repo_second_call_gate_removed',
+    clause: 'W0-40 第 18 条:S3 装配的 openPersonalRepo 调用点只许一处',
+    edits: [swap(ARCH_READ, 'if (opens.length > 1)', 'if (opens.length > 99)')],
+    tests: ['rsi/d3d/read-path-arch.test.ts'],
+    expectRed: ['openPersonalRepo 门'],
+    mustKill: ['openPersonalRepo 门'],
+  },
+  {
+    id: 'arch_open_scan_only_await_calls',
+    clause:
+      'D1b-1 钉子:openPersonalRepo 调用点扫描认任何位置的调用(回调里的也算),不只认 await 直接调用',
+    edits: [
+      swap(
+        'test/rsi/d1b1/arch.test.ts',
+        'if (ts.isCallExpression(n)) {',
+        'if (ts.isCallExpression(n) && ts.isAwaitExpression(n.parent)) {',
+      ),
+    ],
+    tests: ['rsi/d1b1/arch.test.ts'],
+    expectRed: ['openPersonalRepo 的生产调用方与模式', '回调里的调用', '去掉 mode'],
+    mustKill: ['openPersonalRepo 的生产调用方与模式', '回调里的调用'],
+  },
+  {
+    id: 'arch_open_scan_missing_mode_not_flagged',
+    clause: 'D1b-1 钉子:缺 mode 的调用点必须被扫成 ?(不得默认成某个合法模式)',
+    edits: [swap('test/rsi/d1b1/arch.test.ts', "let mode = '?';", "let mode = 'read';")],
+    tests: ['rsi/d1b1/arch.test.ts'],
+    expectRed: ['缺 mode 的调用点', '去掉 mode'],
+    mustKill: ['去掉 mode'],
+  },
+  {
+    id: 'build_redact_budget_back_to_default_50ms',
+    clause: 'build 管线 evidence 脱敏复扫的预算不得是缺省 50ms 挂钟(随负载变结果;D3d r5 m14c 根因)',
+    edits: [
+      swap(
+        'src/build/pipeline.ts',
+        '{ sensitive_words: overlay?.sensitive_words ?? [], timeout_ms: BUILD_REDACT_TIMEOUT_MS },',
+        '{ sensitive_words: overlay?.sensitive_words ?? [] },',
+      ),
+    ],
+    tests: ['build/pipeline-redact-budget.test.ts'],
+    expectRed: ['pipeline_redact_budget_is_not_load_sensitive'],
+    mustKill: ['pipeline_redact_budget_is_not_load_sensitive'],
   },
 ];
 
