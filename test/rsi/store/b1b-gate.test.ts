@@ -7,6 +7,7 @@
  */
 import * as path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
+import { SLOW_TEST_TIMEOUT_MS } from '../../../vitest.config.js';
 import { RSI_AUTO_PHASE, RSI_AUTO_PHASE_ORDER, phaseIndex } from '../../../src/contracts/rsi.js';
 import {
   PhaseCapsMissingError,
@@ -23,7 +24,7 @@ import { ROOT, closureOf } from '../closure-util.js';
 import { emptyLedger } from './b1b-fixture.js';
 import { ID, SHA, meta, veto } from './store-fixture.js';
 
-vi.setConfig({ testTimeout: 120_000 });
+vi.setConfig({ testTimeout: SLOW_TEST_TIMEOUT_MS });
 
 const V1A = phaseIndex('V1a');
 
