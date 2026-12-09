@@ -5,7 +5,14 @@ import type { Scanner } from '../../src/scan/scanner.js';
 import { openSealed, verifySnapshot } from '../../src/source/snapshot.js';
 import type { StructuredRedactor } from '../../src/source/redact-structured.js';
 import { sha256Canonical, sha256Hex } from '../../src/util/hash.js';
-import { DATA_DIR, FAKE_AWS_KEY, FAKE_GH_TOKEN, allDataText, makeWorld } from '../helpers/world.js';
+import {
+  DATA_DIR,
+  FAKE_AWS_KEY,
+  FAKE_GH_TOKEN,
+  allDataText,
+  fakeAwsKey,
+  makeWorld,
+} from '../helpers/world.js';
 import type { World } from '../helpers/world.js';
 
 async function codeOf(p: Promise<unknown>): Promise<string> {
@@ -544,7 +551,7 @@ describe('T3.10 脱敏后结构复核:能解析但结构变了也拒(M-SCAN-STRU
       format: 'csv',
       csv: { delimiter: ',', header: true, key_column: 'id' },
     });
-    const key2 = ['AK', 'IA', 'ZYXWVUTSRQPONMLK'].join('');
+    const key2 = fakeAwsKey('ZYXWVUTSRQPONMLK');
     w.mem.writeFile('/c/c/a.csv', `id,note\n${FAKE_AWS_KEY},first note\n${key2},second note\n`);
     const snap = await w.freeze();
     expect(snap.manifest.rejected).toEqual([{ path: 'c/a.csv', reason: 'duplicate_business_key' }]);

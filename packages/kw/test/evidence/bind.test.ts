@@ -3,7 +3,7 @@ import { MAX_QUOTE_CHARS, MAX_VALUE_CHARS, MIN_QUOTE_CHARS } from '../../src/evi
 import { VERIFIER_REJECT_CODES } from '../../src/evidence/codes.js';
 import type { EvidenceLocator } from '../../src/ports/types.js';
 import { sha256Hex } from '../../src/util/hash.js';
-import { FAKE_AWS_KEY } from '../helpers/world.js';
+import { FAKE_AWS_KEY, fakeAwsKey } from '../helpers/world.js';
 import type { World } from '../helpers/world.js';
 import { buildPipe, issuedRecord } from '../helpers/pipe.js';
 import type { Pipe } from '../helpers/pipe.js';
@@ -592,7 +592,7 @@ describe('CSV 证据', () => {
   });
   it('T3.3 两条记录展示键各被脱敏成同一占位:实体键 r:<file_id>:#<record_index>,互不相等,证据 locator 不同', async () => {
     const k1 = FAKE_AWS_KEY;
-    const k2 = ['AK', 'IA', 'QRSTUVWXYZ012345'].join('');
+    const k2 = fakeAwsKey('QRSTUVWXYZ012345');
     const p = await buildPipe((w) => {
       w.addSource('c', '/c/c', {
         include: ['*.csv'],

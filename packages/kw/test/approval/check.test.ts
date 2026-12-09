@@ -4,7 +4,7 @@ import type { Destination } from '../../src/approval/check.js';
 import type { Approval } from '../../src/config/types.js';
 import { KwError } from '../../src/ports/errors.js';
 
-// 带 userinfo 的端点运行时拼装:源码里不出现 `https://主机@主机` 字面量(A10 全量脱敏扫描)。
+// 带 userinfo 的端点运行时拼装:源码里不出现「协议://用户信息@主机」形态的字面量(A10 全量脱敏扫描)。
 const USERINFO_ENDPOINT = ['https://gw.example.test', 'evil.test'].join('@');
 const NOW = new Date('2026-06-01T00:00:00Z');
 const ok: Approval = {

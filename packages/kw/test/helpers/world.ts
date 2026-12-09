@@ -11,8 +11,13 @@ export const SNAP_DATE = '2026-06-01';
 export const DATA_DIR = '/home/u/.kw/demo';
 
 /** 合成敏感标记:运行时拼接,不以字面量入库(公开仓库的推送保护 / 扫描不应被夹具触发)。 */
-export const FAKE_AWS_KEY = ['AK', 'IA', 'ABCDEFGHIJKLMNOP'].join('');
-export const FAKE_GH_TOKEN = ['gh', 'p_', 'a1B2c3D4', 'e5F6g7H8', 'i9J0k1L2', 'm3N4o5P6', 'q7R8'].join('');
+const AWS_PREFIX = String.fromCharCode(0x41, 0x4b, 0x49, 0x41);
+export const fakeAwsKey = (tail: string): string => `${AWS_PREFIX}${tail}`;
+export const FAKE_AWS_KEY = fakeAwsKey('ABCDEFGHIJKLMNOP');
+const GH_PREFIX = String.fromCharCode(0x67, 0x68, 0x70, 0x5f);
+export const FAKE_GH_TOKEN = [GH_PREFIX, 'a1B2c3D4', 'e5F6g7H8', 'i9J0k1L2', 'm3N4o5P6', 'q7R8'].join(
+  '',
+);
 
 export type SrcOpts = Partial<
   Omit<ValidatedSource, 'id' | 'root' | 'rootIdentity' | 'category' | 'allowed'>
