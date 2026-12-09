@@ -31,6 +31,7 @@ export class MemFs implements FsPort {
   readonly root: MNode;
   private readonly fds = new Map<number, { node: MNode; pos: number; write: boolean }>();
   private nextFd = 3;
+  private dirHandles = 0;
 
   constructor(readonly uid = 1000) {
     this.root = this.mk('dir', 0o755, 0);
@@ -101,6 +102,10 @@ export class MemFs implements FsPort {
   }
 
   // ---- 测试辅助 ----
+  /** 当前仍未关闭的句柄数(文件 fd + 目录句柄):用于断言「不泄漏」。 */
+  openHandleCount(): number {
+    return this.fds.size + this.dirHandles;
+  }
   mkdirp(p: string, mode = 0o755): void {
     let cur = this.root;
     for (const c of this.comps(p)) {
@@ -213,11 +218,17 @@ export class MemFs implements FsPort {
     if (r.node.kind === 'symlink') throw new Error('ELOOP');
     if (r.node.kind !== 'dir') throw new Error('ENOTDIR');
     const n = r.node;
+    this.dirHandles++;
+    let closed = false;
     return {
       identity: `1:${n.id}`,
       readdir: async (): Promise<DirEntryLite[]> =>
         [...n.children.entries()].map(([name, c]) => ({ name, kind: c.kind })),
-      close: async (): Promise<void> => undefined,
+      close: async (): Promise<void> => {
+        if (closed) return;
+        closed = true;
+        this.dirHandles--;
+      },
     };
   }
   async open(p: string, mode: OpenMode, perm = 0o600): Promise<number> {

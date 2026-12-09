@@ -236,6 +236,21 @@ describe('取代边(第 6 步):失败只丢弃边', () => {
     expect(bad.kind === 'issued' && bad.notes.supersede_edge_rejected).toBe(true);
     expect(ok.kind === 'issued' && ok.notes.supersede_edge_rejected).toBe(false);
   });
+  it('取代边 target_value 受 MAX_VALUE_CHARS 限制:恰好上限通过,超一个字符丢弃边(主声明照常)', async () => {
+    const p = await buildPipe(mdWorld);
+    const c = p.chunkOf('docs/a.md', 0);
+    const atLimit = await p.verify(c, {
+      quote: 'status of Alpha',
+      supersedes: { target_value: 'v'.repeat(MAX_VALUE_CHARS), quote: 'status of Alpha' },
+    });
+    expect(issuedRecord(atLimit).claim.supersedes?.target_value).toHaveLength(MAX_VALUE_CHARS);
+    const over = await p.verify(c, {
+      quote: 'status of Alpha',
+      supersedes: { target_value: 'v'.repeat(MAX_VALUE_CHARS + 1), quote: 'status of Alpha' },
+    });
+    expect(issuedRecord(over).claim.supersedes).toBeUndefined();
+    expect(over.kind === 'issued' && over.notes.supersede_edge_rejected).toBe(true);
+  });
 });
 
 /* ---------------- 结构化(JSON / CSV) ---------------- */

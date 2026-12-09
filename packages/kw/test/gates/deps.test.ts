@@ -56,6 +56,14 @@ describe('依赖闸检查器本身(负例:违规样本必须被发现)', () => {
       bad('merge/x.ts', "import { createAuthenticator } from '../evidence/auth.js';"),
     ).toHaveLength(1);
   });
+  it('merge/ render/ chunk/ 引 fs/ 实现(含相对路径与动态 import)', () => {
+    expect(bad('merge/x.ts', "import { NodeFs } from '../fs/node-fs.js';")).toHaveLength(1);
+    expect(bad('chunk/x.ts', "import { readSmallFile } from '../fs/util.js';")).toHaveLength(1);
+    expect(bad('render/x.ts', "const m = await import('../fs/recording-fs.js');")).toHaveLength(1);
+    // 同名但不是 fs/ 目录的路径不误报
+    expect(bad('merge/x.ts', "import { x } from '../ports/fs.js';")).toEqual([]);
+    expect(bad('source/x.ts', "import { readSmallFile } from '../fs/util.js';")).toEqual([]);
+  });
   it('adapters/* 引 budget / approval;业务模块引 fs 驱动;任何模块引 http', () => {
     expect(bad('adapters/gateway.ts', "import { reserve } from '../budget/gate.js';")).toHaveLength(
       1,

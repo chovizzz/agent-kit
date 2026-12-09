@@ -412,6 +412,37 @@ describe('判定请求与失败路径', () => {
     expect((await p.verify(c, { quote: '草案:拟改为 B' })).kind).toBe('gap');
     expect((await p.verify(c, { quote: '即日起启用' })).kind).toBe('issued');
   });
+  it('judgeFromScript:先匹配先得(顺序决定结果);拒绝分支返回 failed 且原因逐字', async () => {
+    const req = (quote: string): Parameters<FakeSupportJudge['judge']>[0] => ({
+      chunk_text: 'x',
+      quote,
+      fields: { statement: 's' },
+    });
+    const ab = judgeFromScript({
+      rules: [
+        { quote_contains: 'AB', verdicts: { statement: 'unsupported' } },
+        { quote_contains: 'A', fail: 'policy_refusal' },
+      ],
+    });
+    // 同时命中两条:先出现的 verdicts 规则生效,fail 规则不生效
+    expect(await ab.judge(req('xABx'))).toEqual({
+      kind: 'ok',
+      verdicts: { statement: 'unsupported' },
+    });
+    // 顺序对调:fail 先命中
+    const ba = judgeFromScript({
+      rules: [
+        { quote_contains: 'A', fail: 'policy_refusal' },
+        { quote_contains: 'AB', verdicts: { statement: 'unsupported' } },
+      ],
+    });
+    expect(await ba.judge(req('xABx'))).toEqual({ kind: 'failed', cause: 'policy_refusal' });
+    // 无规则命中:default
+    expect(await ab.judge(req('zzz'))).toEqual({
+      kind: 'ok',
+      verdicts: { statement: 'supported' },
+    });
+  });
   it('签发后的记录:v=1、record_id 稳定、MAC 可被同一把密钥验证、verdicts 原样带入', async () => {
     const p = await buildPipe(docs);
     const c = p.chunkOf('docs/a.md');

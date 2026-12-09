@@ -104,6 +104,20 @@ describe('T2.3 / T2.4 恰好核对', () => {
     w.mem.writeFile(`${snap.dir}/stray.txt`, 'x');
     expect(await codeOf(verifySnapshot(snap.dir, w.rec))).toBe('E_SNAPSHOT_EXTRA_FILE');
   });
+  it('B6 顶层类型错误:private/ 或 files/ 是文件、MANIFEST.json 是目录 -> E_SNAPSHOT_MISMATCH', async () => {
+    for (const [name, asDir] of [
+      ['private', false],
+      ['files', false],
+      ['MANIFEST.json', true],
+    ] as const) {
+      const w = twoFiles();
+      const snap = await w.freeze();
+      w.mem.removeTree(`${snap.dir}/${name}`);
+      if (asDir) w.mem.mkdirp(`${snap.dir}/${name}`);
+      else w.mem.writeFile(`${snap.dir}/${name}`, 'x');
+      expect(await codeOf(verifySnapshot(snap.dir, w.rec)), name).toBe('E_SNAPSHOT_MISMATCH');
+    }
+  });
   it('少一个文件 -> E_SNAPSHOT_MISSING_FILE', async () => {
     const w = twoFiles();
     const snap = await w.freeze();
@@ -210,8 +224,10 @@ describe('T2.7 扫描脱敏(redact)', () => {
     expect(frozen).not.toContain(FAKE_AWS_KEY);
     expect(frozen).not.toContain(FAKE_GH_TOKEN);
     expect(frozen).toContain('[REDACTED:aws_key]');
+    expect(frozen).toContain('[REDACTED:gh_token]');
     const red = snap.manifest.files[0]?.redactions ?? [];
     expect(red.find((r) => r.rule === 'aws_key')?.count).toBeGreaterThanOrEqual(1);
+    expect(red.find((r) => r.rule === 'gh_token')?.count).toBeGreaterThanOrEqual(1);
     expect(allDataText(w.mem)).not.toContain(FAKE_AWS_KEY);
   });
   it('多行命中(PEM)替换为同样行数的占位行,换行符保留', async () => {
@@ -238,6 +254,10 @@ describe('T2.7 扫描脱敏(redact)', () => {
     w.mem.writeFile('/c/docs/b.md', '# B\nclean body content line\n');
     const snap = await w.freeze();
     expect(snap.manifest.rejected).toEqual([{ path: 'docs/a.md', reason: 'scan_blocked' }]);
+    // 只拒命中的文件:干净文件仍在冻结集里,被拒文件不在
+    expect(snap.manifest.files.map((f) => f.path)).toEqual(['docs/b.md']);
+    expect(w.mem.exists(`${snap.dir}/files/docs/b.md`)).toBe(true);
+    expect(w.mem.exists(`${snap.dir}/files/docs/a.md`)).toBe(false);
   });
   it('文件逻辑路径命中 -> path_sensitive;非法 UTF-8 -> file_invalid_utf8;超大 -> skipped', async () => {
     const w = makeWorld();

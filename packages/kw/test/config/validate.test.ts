@@ -426,6 +426,36 @@ describe('第 1 块策略规则(退出码 3)', () => {
     c.egress.approvals = [ap('extract'), ap('verify')];
     expect(() => requireRealApprovals(c, NOW, 'acct', 'none:')).not.toThrow();
   });
+  it('X3 错误码跟随 checkApproval:无任何审批 -> E_APPROVAL_MISSING;有审批但目的地不符 -> E_APPROVAL_DESTINATION', async () => {
+    const e = cfgEnv();
+    const c = await e.validate(BASE_YAML);
+    const NOW = new Date('2026-06-01T00:00:00Z');
+    const codeOfCall = (): string => {
+      try {
+        requireRealApprovals(c, NOW, 'acct', 'none:');
+      } catch (err) {
+        if (err instanceof KwError) return err.code;
+        throw err;
+      }
+      return 'NO_ERROR';
+    };
+    c.egress.approvals = [];
+    expect(codeOfCall()).toBe('E_APPROVAL_MISSING');
+    c.egress.approvals = [
+      {
+        id: 'x',
+        purpose: 'extract',
+        adapter: 'fake',
+        endpoint: 'none:',
+        account: 'other-account',
+        categories: ['docs'],
+        expires_at: '2026-12-01T00:00:00Z',
+        approved_by: 'x',
+        approved_on: '2026-05-01',
+      },
+    ];
+    expect(codeOfCall()).toBe('E_APPROVAL_DESTINATION');
+  });
 });
 
 describe('退出码映射表', () => {

@@ -81,6 +81,12 @@ describe('PathGuard 规则', () => {
     mem.symlink('/home/u/inner', '/home/u/alias');
     await expect(guard.checkOutput('/home/u/alias/p')).resolves.toBe('/home/u/inner/p');
   });
+  it('B6 悬空符号链接(目标不存在)-> E_PATH_SYMLINK,而不是泄漏 ENOENT 类错误', async () => {
+    const { mem, guard } = setup();
+    mem.symlink('/nowhere/at/all', '/home/u/dangle');
+    expect(await codeOf(guard.checkOutput('/home/u/dangle'))).toBe('E_PATH_SYMLINK');
+    expect(await codeOf(guard.checkOutput('/home/u/dangle/p'))).toBe('E_PATH_SYMLINK');
+  });
   it('规则 4:data_dir 与 sources root 互相包含 -> E_PATH_OVERLAP', () => {
     expect(overlapCode(() => assertNoOverlap('/a/b', ['/a'], 'data_dir'))).toBe('E_PATH_OVERLAP');
     expect(overlapCode(() => assertNoOverlap('/a', ['/a/b'], 'data_dir'))).toBe('E_PATH_OVERLAP');
@@ -97,7 +103,39 @@ describe('PathGuard 规则', () => {
     const { mem, guard } = setup();
     await guard.createPrivateDir('/home/u/.kw/p/staged');
     expect(mem.modeOf('/home/u/.kw/p/staged')).toBe(0o700);
+    // 中间新建的父目录同样 0700
+    expect(mem.modeOf('/home/u/.kw')).toBe(0o700);
+    expect(mem.modeOf('/home/u/.kw/p')).toBe(0o700);
     expect(isInside('/home/u/.kw/p', '/home/u')).toBe(true);
+  });
+  it('A2 createPrivateDir 用 checkOutput 的 real 建目录:符号链接祖先指向 0777 无 sticky 目录 -> E_PATH_PERMS', async () => {
+    const { mem, guard } = setup();
+    mem.mkdirp('/home/u/inner', 0o777);
+    mem.symlink('/home/u/inner', '/home/u/alias');
+    expect(await codeOf(guard.createPrivateDir('/home/u/alias/p'))).toBe('E_PATH_PERMS');
+  });
+  it('A2 createPrivateDir 经树内符号链接:目录建在真实路径下', async () => {
+    const { mem, guard } = setup();
+    mem.mkdirp('/home/u/inner', 0o700);
+    mem.symlink('/home/u/inner', '/home/u/alias');
+    await guard.createPrivateDir('/home/u/alias/p');
+    expect(mem.modeOf('/home/u/inner/p')).toBe(0o700);
+  });
+  it('A2 checkDirPerms:符号链接祖先先 resolve 再按真实目录检查(0777 -> E_PATH_PERMS;0700 放行)', async () => {
+    const { mem, guard } = setup();
+    mem.mkdirp('/home/u/wide', 0o777);
+    mem.mkdirp('/home/u/wide/store', 0o700);
+    mem.symlink('/home/u/wide', '/home/u/link-wide');
+    expect(await codeOf(guard.checkDirPerms('/home/u/link-wide/store'))).toBe('E_PATH_PERMS');
+    mem.mkdirp('/home/u/tight', 0o700);
+    mem.mkdirp('/home/u/tight/store', 0o700);
+    mem.symlink('/home/u/tight', '/home/u/link-tight');
+    await expect(guard.checkDirPerms('/home/u/link-tight/store')).resolves.toBeUndefined();
+  });
+  it('A2 checkDirPerms:悬空符号链接祖先 fail closed(E_PATH_SYMLINK)', async () => {
+    const { mem, guard } = setup();
+    mem.symlink('/nowhere', '/home/u/dangle');
+    expect(await codeOf(guard.checkDirPerms('/home/u/dangle/store'))).toBe('E_PATH_SYMLINK');
   });
 });
 
