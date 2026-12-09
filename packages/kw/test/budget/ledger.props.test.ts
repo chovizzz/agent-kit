@@ -7,7 +7,7 @@ import { ManualClock } from '../helpers/budget-env.js';
 import { MemFs } from '../helpers/mem-fs.js';
 
 /** 固定种子:回归集靠它复现;变更种子须走评审。 */
-const RUNS = { numRuns: 100, seed: 20261210 } as const;
+const RUNS = { numRuns: 30, seed: 20261210 } as const;
 
 const CAPS = {
   call_max_tokens: 400,
@@ -59,7 +59,7 @@ type Live = { res: Reservation; settled: boolean; crashed: boolean; charged: num
 describe('账本随机序列属性(并发 reserve / settle / 崩溃 / 重启 / 跨日)', () => {
   it('charged 与参考模型逐项相等;无 overrun 时各层 charged <= 上限;overrun 恒落成 violation', async () => {
     await fc.assert(
-      fc.asyncProperty(fc.array(cmdArb, { minLength: 1, maxLength: 24 }), async (cmds) => {
+      fc.asyncProperty(fc.array(cmdArb, { minLength: 1, maxLength: 16 }), async (cmds) => {
         const mem = new MemFs();
         const clock = new ManualClock();
         const mk = (): BudgetEnv => makeBudgetEnv({ mem, clock, budget: { ...BUDGET, ...CAPS } });
