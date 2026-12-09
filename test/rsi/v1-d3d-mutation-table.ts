@@ -765,7 +765,8 @@ export const V1_D3D_MUTATIONS: readonly V1D3DMutation[] = [
       ),
     ],
     tests: ['rsi/d3d/review-fixes.test.ts'],
-    expectRed: ['坏行 → 抛 StoreError'],
+    // R7-4 的装配真执行用例(审计坏行 → store_unreadable)依赖探针抛错,探针吞错时同红是因果内的(第 7 轮主代理裁定)
+    expectRed: ['坏行 → 抛 StoreError', 'G5 barrier 的装配'],
     mustKill: ['坏行 → 抛 StoreError'],
   },
   // ---- 2cd4162 评审(owner 拍板「全部修完再验收」):纯读入口 / bootstrap 续做 / G6 缺项 / 渲染档位 / 不缓存 / replay 上界 ----
