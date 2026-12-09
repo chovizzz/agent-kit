@@ -320,7 +320,7 @@ openAuthorized(s, relComponents[0..n-1]):
 ```
 
 - `files` 按 `path`（UTF-8 字节序）排序；`path` 为相对**逻辑根名**（`<source_id>/<rel>`）的 POSIX 路径。**不存源绝对路径、不存 `source_sha256`**（后者只在私有 `D/staged/<id>/private/source-hashes.json`，不进 releases，用于改名检测，§8.4）。
-- **解析参数绑定（修订新增，1b 实现；1a 清单尚无此字段）**：`sources[]` 每项增加 `parse` 对象，记录该源在**封存时**生效的结构化解析参数，仅含适用于该源 `format` 的键：csv 源 `{delimiter, header, key_column?, duplicate_key}`，json 源 `{records_pointer, key_pointer?, duplicate_key}`（键名与 §1.4 一致；缺省值按解析后的实际值写入，不写「缺省」占位）；markdown / text 源不带 `parse`。`parse` 属 `sources[]` 内容，随 `manifest_sha256` 一起被覆盖。**Chunker、EvidenceVerifier 与 `--rebuild` 的结构化解析一律只读清单里的 `parse`，不读当前配置**——因此「同一封存快照 + 同一字节」得到的 `record_index` / 实体键 / 定位恒定，不随配置漂移（§12.2）。这是对 `Manifest` 的只增不改（1b 须同步放宽 `verifySnapshot` 对 `sources[]` 形状的检查）；缺 `parse` 的 json / csv 源（1a 产物）在 `--rebuild` 时拒绝 `E_SNAPSHOT_MISMATCH`。
+- **解析参数绑定（修订新增，1b 实现；1a 清单尚无此字段）**：`sources[]` 每项增加 `parse` 对象，记录该源在**封存时**生效的结构化解析参数，仅含适用于该源 `format` 的键：csv 源 `{delimiter, header, key_column?, duplicate_key}`，json 源 `{records_pointer, key_pointer?, duplicate_key}`（键名与 §1.4 一致；缺省值按解析后的实际值写入，不写「缺省」占位）；markdown / text 源不带 `parse`。`parse` 属 `sources[]` 内容，随 `manifest_sha256` 一起被覆盖。**Chunker、EvidenceVerifier 与 `--rebuild` 的结构化解析一律只读清单里的 `parse`，不读当前配置**——三处共用**单一具名 helper `parseParamsOf(manifest, sourceId)`**（`src/source/parse-params.ts`，变异锚点 M-REBUILD-PARSE 只落在这一个函数；调用方不得自行读配置里的同名参数）——因此「同一封存快照 + 同一字节」得到的 `record_index` / 实体键 / 定位恒定，不随配置漂移（§12.2）。这是对 `Manifest` 的只增不改（1a 的 `verifySnapshot` 对 `sources[]` 没有逐项形状检查，故无「放宽」可言；1b 在 `verifySnapshot` 里**新增** `sources[].parse` 的形状校验：存在时必须与该源 `format` 匹配、键集合恰好等于上述集合、类型正确，否则 `E_SNAPSHOT_MISMATCH`；**缺失**由下条 helper 在读取处拒绝，不在 `verifySnapshot` 里拒——1a 产物仍可被核对与只读使用）；缺 `parse` 的 json / csv 源（1a 产物）在 `--rebuild` 时拒绝 `E_SNAPSHOT_MISMATCH`。
 - `snapshot_id` 中的 8 位 = `manifest_sha256[0:8]`，故 `manifest_sha256` 必须先于 `snapshot_id` 计算：**计算时 `snapshot_id` 字段置为 `"g<generation>-"`+占位**，最终 id 回填并**不**参与 `manifest_sha256`（`manifest_sha256` 覆盖除 `snapshot_id` 与自身外的全部字段）。
 - **恰好核对**（`verifySnapshot(dir)`，在 Chunker 入口、Verifier 入口、Publisher 入口**各调一次**，Publisher 在存放端对 `releases/` 内的产物清单做同构核对）：目录内文件集合 == `files[].path` 集合（多一个、少一个都拒：`E_SNAPSHOT_EXTRA_FILE` / `E_SNAPSHOT_MISSING_FILE`）；每个文件 `sha256 == frozen_sha256`、`bytes` 相等；`manifest_sha256` 复算相等；目录内除 `MANIFEST.json`、`private/` 外不得有符号链接或非常规文件。任何不符 → `E_SNAPSHOT_MISMATCH`（退出码 6），**不降级、不自动修复**。
 - **核对与使用绑定到同一份字节**：「入口各调一次」只能发现两阶段之间的持久篡改，不能证明「核对后另一次打开」读到同一份字节。因此 `SealedSnapshot` 只暴露 `readVerified(path): Promise<Uint8Array>`——**读取时**计算摘要并与清单比对，返回的缓冲区即是供解析 / 切块 / 签发使用的唯一字节来源（消费者不得自行 `open` 冻结文件）；缓冲区在流水线内以不可变视图传递。`verifySnapshot` 保留为封存后与各入口的整体核对。
@@ -569,7 +569,7 @@ interface ModelAdapter {
 
 ### 6.3 `ApprovalGate` 与传输
 
-**责任归属唯一**：审批由 `ModelPipeline` 负责——每次（含每次重试）发送前调用 `ApprovalGate.authorize(dest, categories, purpose, now) → SendAuthorization | Denied`，`dest` 取自**配置解析出的实际将连接的 origin**；`SendAuthorization` 是不可变凭证 `{destination, categories, purpose, nonce, mac}`，随 `ModelRequest.auth` 传给适配器。适配器传输层**只能**连接 `auth.destination`，并且：**禁止自动跟随重定向**（传输配置 `redirect: 'error'`；遇 3xx 返回 `protocol_error: redirect_blocked`，不跟随；重定向目的地要被使用必须由配置显式改为新 origin 并重新审批）；没有有效 `auth` 的 `call` → `protocol_error: no_authorization`（不发送）。构建开始前另有一次（对配置的目的地与全部类别）。两次核对是**两个独立边界**：(a) `E_APPROVAL_DESTINATION` 在构建前抛出，此时适配器从未被构造；(b) 发送前的 `Denied` 使 `ModelPipeline` 返回 `denied(approval)`，适配器 `call` **未被调用**。**适配器没有任何修改预算或审批的权限**：二者经构造函数注入的只读端口，适配器代码中禁止出现对 `budget` / `approvals` 配置的写入或绕过路径（评审与 lint 规则：适配器模块不得 import `config` 写接口）。
+**责任归属唯一**：审批由 `ModelPipeline` 负责——每次（含每次重试）发送前调用 `ApprovalGate.authorize(dest, categories, purpose, now) → SendAuthorization | ApprovalDenied`，`dest` 取自**配置解析出的实际将连接的 origin**；`SendAuthorization` 是不可变凭证 `{destination, categories, purpose, nonce, mac}`，随 `ModelRequest.auth` 传给适配器。**`mac` = HMAC-SHA256(`gate_key`, 规范 JSON(`{destination, categories, purpose, nonce}`))**，`gate_key` 为进程内随机 32 字节，由组合根创建、只注入 `ApprovalGate`（签出）；**验证方 = 适配器传输层**，经构造函数注入只读端口 `AuthVerifier = Pick<ApprovalSigner, 'verify'>`（与 `RecordVerifier` 同构：适配器类型上拿不到签出端，也拿不到 `gate_key`）；`mac` 不符的 `call` → `protocol_error: no_authorization`（不发送）。适配器传输层**只能**连接 `auth.destination`，并且：**禁止自动跟随重定向**（传输配置 `redirect: 'error'`；遇 3xx 返回 `protocol_error: redirect_blocked`，不跟随；重定向目的地要被使用必须由配置显式改为新 origin 并重新审批）；没有有效 `auth` 的 `call` → `protocol_error: no_authorization`（不发送）。构建开始前另有一次（对配置的目的地与全部类别）。两次核对是**两个独立边界**：(a) `E_APPROVAL_DESTINATION` 在构建前抛出，此时适配器从未被构造；(b) 发送前的 `ApprovalDenied` 使 `ModelPipeline` 返回 `denied(approval)`，适配器 `call` **未被调用**。**适配器没有任何修改预算或审批的权限**：二者经构造函数注入的只读端口，适配器代码中禁止出现对 `budget` / `approvals` 配置的写入或绕过路径（评审与 lint 规则：适配器模块不得 import `config` 写接口）。
 
 ### 6.4 `claude-cli`（第 2 块实现，本块只定验收）
 
@@ -1132,7 +1132,7 @@ interface ReleaseHandle {
 | 白名单与隐私 | M-WL-COMPONENT、-SYMLINK-DIR、-RECHECK、-REGULAR、-CATEGORY、-DOTFILE、M-SCAN-*、M-APPROVAL-SEND | `source/matchAuthorized`、`source/openAuthorized`、`scan/*`、`approval/check` | T1.x、T2.6、T2.7、T7.11 |
 | 新增（评审后） | M-PATH-LEAF、M-SCAN-NAMES、M-CFG-FIXTURE、M-JUDGE-ENTITY、M-JUDGE-EFFECTIVE、M-JUDGE-SUPTARGET、M-READ-ELIGIBLE、M-COMMIT-UNKNOWN、M-APPROVAL-BUILD、M-VERDICT-PHASE | `paths/guard`、`source/scan`、`config/validate`、`evidence/issue`、`publish/ReleaseReader.open`、`publish/commit`、`approval/authorize`、`budget/verdict` | T0.1–T0.3、T4.7–T4.10、T6.9、T6.10、T7.11a、T7.12 |
 | 其余 | M-LOC-*、M-HEDGE、M-MERGE-MAC、M-PUB-ORDER、M-READER-PIN、M-STORE-CORRUPT、M-RECOVER、M-SAMEFS、M-READ-VERIFY | 对应具名函数 | T3.x、T4.4、T4.5、T6.x |
-| 新增（契约修订） | M-READ-ANCHOR、M-READ-FACT、M-REBUILD-PARSE | `publish/ReleaseReader.open`、`publish/ReleaseReader.readFact`、`source/` 与 `chunk/` 的清单参数读取 | T6.11、T6.12、T3.12 |
+| 新增（契约修订） | M-READ-ANCHOR、M-READ-FACT、M-REBUILD-PARSE | `publish/ReleaseReader.open`、`publish/ReleaseReader.readFact`、`source/parse-params.ts: parseParamsOf`（Chunker / Verifier / `--rebuild` 共用）| T6.11、T6.12、T3.12 |
 
 ### 13.3 v3 三条必过用例的位置
 
@@ -1224,6 +1224,8 @@ export interface ApprovalGate {
   // 发送前签出凭证（§6.3 边界 (b)，只有 ModelPipeline 调用，每次发送含每次重试都调一次）。内部以 check 为准，通过才签出
   authorize(dest: Destination, categories: string[], purpose: Purpose, now: Date): SendAuthorization | ApprovalDenied;
 }
+export interface ApprovalSigner { verify(a: SendAuthorization): boolean }           // 验证 auth.mac（§6.3）；签出端只在 ApprovalGate 内
+export type AuthVerifier = Pick<ApprovalSigner, 'verify'>;                           // 适配器传输层的构造参数类型：拿不到签出端与 gate_key
 export interface BudgetGate {
   reserve(r: ReserveRequest): Promise<Reservation | Denied>;
   settle(res: Reservation, outcome: ModelResult | { kind: 'aborted' }): Promise<void>;
