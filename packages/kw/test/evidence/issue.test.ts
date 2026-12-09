@@ -3,6 +3,7 @@ import { createAuthenticator } from '../../src/evidence/auth.js';
 import { FakeSupportJudge, judgeFromScript } from '../../src/evidence/judge.js';
 import { HEDGE_EN, HEDGE_ZH, isHedgedText } from '../../src/evidence/hedge.js';
 import { assertVerdictCoverage, buildJudgeRequest } from '../../src/evidence/issue.js';
+import type { VerifyOutcome } from '../../src/evidence/verifier.js';
 import { createMerger, MERGER_RULES_VERSION } from '../../src/merge/merger.js';
 import type {
   FieldName,
@@ -59,7 +60,11 @@ describe('T4.1 / T4.2 语义判定:真引文假结论', () => {
       value_norm: 'done',
       reason: 'statement_or_value',
     });
-    expect(mergeOne(p, [])).toEqual([]); // 没有被签发的记录 => 没有事实
+    // Merger 收到的记录集不含它:把全部结果里的已签发记录喂给 Merger,没有事实
+    const outcomes: VerifyOutcome[] = [o];
+    const records = outcomes.flatMap((x) => (x.kind === 'issued' ? [x.record] : []));
+    expect(records).toEqual([]);
+    expect(mergeOne(p, records)).toEqual([]);
   });
   it.each(['unsupported', 'partial'] as const)('T4.2 value=%s:整条丢弃', async (v) => {
     const p = await buildPipe(docs, { judge: judgeWith({ value: v }) });

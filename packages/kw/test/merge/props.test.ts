@@ -158,7 +158,7 @@ describe('PM4–PM6, PM9, PM14 结构性质', () => {
       RUNS,
     );
   });
-  it('PM5 current 的前提:存在 eff 记录;lost=∅;权威 ≥ 事实内所有非 superseded 的 F 行;不是被有效边取代的组', () => {
+  it('PM5 current 的前提:存在 eff 记录;lost=∅;权威 ≥ 事实内所有非 superseded 的 F 行(「不是被取代的组」由 PM9 与差分用例覆盖)', () => {
     fc.assert(
       fc.property(envArb, (env) => {
         const recs = build(env.specs);
@@ -173,7 +173,6 @@ describe('PM4–PM6, PM9, PM14 结构性质', () => {
               if (o.status === 'superseded' || o.reason === 'hedged') continue;
               expect(row.max_authority).toBeGreaterThanOrEqual(o.max_authority);
             }
-            expect(row.superseded_by).toBeUndefined();
           }
         }
       }),

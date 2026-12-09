@@ -86,6 +86,7 @@ describe('kw init(§12.1)', () => {
     const e = env();
     const first = await runInit({ name: 'demo', fixture: true, force: false }, e.deps);
     e.mem.overwrite(first.path, 'user edited\n');
+    expect((await codeOf(runInit({ name: 'demo', fixture: true, force: false }, e.deps))).code).toBe('E_INIT_TARGET_EXISTS');
     expect(await exitOf(runInit({ name: 'demo', fixture: true, force: false }, e.deps))).toBe(2);
     expect(e.mem.readText(first.path)).toBe('user edited\n');
     await runInit({ name: 'demo', fixture: false, force: true }, e.deps);
@@ -144,7 +145,7 @@ describe('kw init(§12.1)', () => {
         e.deps,
       ),
     );
-    expect(['E_PATH_IN_TOOL_REPO', 'E_PATH_SYMLINK']).toContain(r.code);
+    expect(r.code).toBe('E_PATH_SYMLINK'); // 链接指向父目录之外:先于「工具仓库树」判定被拒
     expect(e.mem.exists('/repo/examples/kw.yaml')).toBe(false);
   });
   it('已有输出目录权限过宽(0755)-> E_PATH_PERMS(退出码 3),不写文件', async () => {

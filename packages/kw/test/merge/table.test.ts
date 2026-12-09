@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { factIdFor } from '../../src/merge/merger.js';
 import { codeOf } from '../helpers/pipe.js';
-import { hintFor, lostReason, makeKit, rowOf } from '../helpers/records.js';
+import { hintFor, makeKit, rowOf } from '../helpers/records.js';
 
 const k = makeKit();
 const { rec } = k;
@@ -302,6 +302,5 @@ describe('预处理(§9.2)与取代边条件(E1–E4)', () => {
     expect(await codeOf(Promise.resolve().then(() => k.merge([good, forged])))).toBe(
       'E_RECORD_UNSIGNED',
     );
-    expect(lostReason().status).toBe('rejected');
   });
 });

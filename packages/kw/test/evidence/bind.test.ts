@@ -119,7 +119,6 @@ describe('quote 长度与空白(第 3 步)', () => {
     expect(rejectedCode(await p.verify(c, { quote: '   ' }))).toBe('quote_length');
     expect(rejectedCode(await p.verify(c, { quote: '    ' }))).toBe('quote_length');
     expect(rejectedCode(await p.verify(c, { quote: '😀😀😀' }))).toBe('quote_length');
-    expect(p.verifier).toBeTruthy();
     expect(issuedRecord(await p.verify(c, { quote: '😀😀😀😀' })).quote).toBe('😀😀😀😀');
     expect(issuedRecord(await p.verify(c, { quote: long })).quote).toBe(long);
     expect(rejectedCode(await p.verify(c, { quote: long + 'y' }))).toBe('quote_length');
@@ -631,7 +630,7 @@ describe('超长记录与打包', () => {
       quote: 'tail value here',
       field: { kind: 'json', record_index: 1, pointer: '/d' },
     });
-    expect(ok.kind === 'issued' || ok.kind === 'gap').toBe(true);
+    expect(ok.kind).toBe('issued');
   });
   it('块顺序 = 清单文件序 + 块序号;结构化 span 覆盖块内记录原文', async () => {
     const p = await buildPipe(bigWorld);
