@@ -1,0 +1,109 @@
+import type { SettleOutcome, SettleReason, LedgerState, ResRec } from './types.js';
+
+/**
+ * 记账的纯函数(CONTRACT §7.2–§7.5)。每个被「移除」的检查各占一个具名函数(§13.0),
+ * 函数首行带 MUTATION-ANCHOR;每个锚点都有直接调用该函数的单测。
+ */
+
+/** (build_id, call_id, attempt) 幂等键。重试 = 新 attempt = 新预留(M-BUDGET-RETRY:变异后重试复用首次预留)。 */
+export function attemptKey(buildId: string, callId: string, attempt: number): string {
+  // MUTATION-ANCHOR: M-BUDGET-RETRY
+  return `${buildId}\0${callId}\0${attempt}`;
+}
+
+/** 本地日(按 IANA 时区),`YYYY-MM-DD`。 */
+export function localDay(now: Date, timezone: string): string {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: timezone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(now);
+  const g = (t: string): string => parts.find((p) => p.type === t)?.value ?? '';
+  return `${g('year')}-${g('month')}-${g('day')}`;
+}
+
+/** 日界(§7.5):`day = max(本地日(now), 账本末次 day)`——时钟回拨不倒退,防止回拨重置额度。 */
+export function dayOf(now: Date, timezone: string, lastDay: string | null): string {
+  // MUTATION-ANCHOR: M-BUDGET-DAY
+  const local = localDay(now, timezone);
+  return lastDay !== null && lastDay > local ? lastDay : local;
+}
+
+/** 崩溃遗留 / 未结算预留按全额计入(没有「回收」操作;M-BUDGET-CRASH:变异后按 0 计)。 */
+export function unsettledCharge(reservedTokens: number): number {
+  // MUTATION-ANCHOR: M-BUDGET-CRASH
+  return reservedTokens;
+}
+
+export function chargedOf(r: ResRec): number {
+  return r.settle !== undefined ? r.settle.charged : unsettledCharge(r.reserve.tokens);
+}
+
+/** 构建层已计额:该构建全部已结算额 + 未结算预留全额(M-BUDGET-RESERVE:变异后只计已结算,先调用后记账式的超卖)。 */
+export function buildCharged(state: LedgerState, buildId: string): number {
+  // MUTATION-ANCHOR: M-BUDGET-RESERVE
+  let n = 0;
+  for (const r of state.res.values()) if (r.reserve.build_id === buildId) n += chargedOf(r);
+  return n;
+}
+
+/** 每日层已计额:当日(预留所属日)全部构建(含其他进程、崩溃遗留)的已结算额 + 未结算预留全额。 */
+export function dailyCharged(state: LedgerState, day: string): number {
+  let n = 0;
+  for (const r of state.res.values()) if (r.reserve.day === day) n += chargedOf(r);
+  return n;
+}
+
+/** 当前未过期的未结算预留数(过期后不占并发名额,但仍占 token 额度)。 */
+export function activeReservations(state: LedgerState, nowMs: number): number {
+  let n = 0;
+  for (const r of state.res.values())
+    if (r.settle === undefined && Date.parse(r.reserve.deadline) > nowMs) n++;
+  return n;
+}
+
+/** 超时 / 中止:不释放,charged = reserved(M-BUDGET-TIMEOUT:变异后返还预留)。 */
+export function timeoutCharge(reserved: number): number {
+  // MUTATION-ANCHOR: M-BUDGET-TIMEOUT
+  return reserved;
+}
+
+/** 用量未知:保守记账,按预留全额(M-BUDGET-UNKNOWN:变异后按 0 计)。 */
+export function unknownCharge(reserved: number): number {
+  // MUTATION-ANCHOR: M-BUDGET-UNKNOWN
+  return reserved;
+}
+
+/** 超额检测:实际用量 > 预留额即违规(M-BUDGET-OVERRUN:变异后永不判超额)。 */
+export function exceedsReservation(actual: number, reserved: number): boolean {
+  // MUTATION-ANCHOR: M-BUDGET-OVERRUN
+  return actual > reserved;
+}
+
+export type SettleCalc = {
+  charged: number;
+  reason: SettleReason;
+  actual?: { in: number; out: number };
+};
+
+/** 由结果算出结算额(§7.3):未知 / 超时 / 中止 -> 预留全额;已知用量 -> 实际用量(超额则 overrun 且仍按实际计)。 */
+export function settleCalc(reserved: number, outcome: SettleOutcome): SettleCalc {
+  if (outcome.kind === 'aborted') {
+    return { charged: timeoutCharge(reserved), reason: 'timeout_full' };
+  }
+  if (outcome.kind === 'usage_unknown') {
+    return { charged: unknownCharge(reserved), reason: 'unknown_full' };
+  }
+  if (outcome.usage.kind === 'unknown') {
+    if (outcome.kind === 'retryable' && outcome.cause === 'timeout') {
+      return { charged: timeoutCharge(reserved), reason: 'timeout_full' };
+    }
+    return { charged: unknownCharge(reserved), reason: 'unknown_full' };
+  }
+  const actual = { in: outcome.usage.input_tokens, out: outcome.usage.output_tokens };
+  const sum = actual.in + actual.out;
+  return exceedsReservation(sum, reserved)
+    ? { charged: sum, reason: 'overrun', actual }
+    : { charged: sum, reason: 'exact', actual };
+}

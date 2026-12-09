@@ -1,0 +1,275 @@
+import { describe, expect, it } from 'vitest';
+import { createApprovalGate } from '../../src/approval/gate.js';
+import { checkDispatch } from '../../src/adapters/dispatch.js';
+import { FakeModelAdapter, parseFakeScript } from '../../src/adapters/fake.js';
+import { createTransportAdapter, interpretStatus } from '../../src/adapters/transport.js';
+import type { Transport } from '../../src/adapters/transport.js';
+import { createVoucherIssuer, consumeOnce } from '../../src/budget/voucher.js';
+import type { DispatchVoucher, ModelRequest, SendAuthorization } from '../../src/ports/model.js';
+import { KwError } from '../../src/ports/errors.js';
+import { FAKE_DEST, allApprovals, approvalFor, makeModelEnv, scriptOf } from '../helpers/model-env.js';
+import { ManualClock, tick } from '../helpers/budget-env.js';
+
+const NOW = new Date('2026-06-01T08:00:00Z');
+const gate = createApprovalGate({ approvals: allApprovals() });
+const auth = (): SendAuthorization => {
+  const a = gate.authorize(FAKE_DEST, ['docs'], 'extract', NOW);
+  if ('kind' in a) throw new Error('denied');
+  return a;
+};
+const voucher = (): DispatchVoucher => {
+  const st = { used: false };
+  return { id: 'v', consume: () => consumeOnce(st, () => undefined) };
+};
+const req = (over: Partial<ModelRequest> = {}): ModelRequest => ({
+  purpose: 'extract',
+  system: 's',
+  user: 'u'.repeat(40),
+  max_output_tokens: 10,
+  call_id: 'c',
+  auth: auth(),
+  voucher: voucher(),
+  ...over,
+});
+const sig = (): AbortSignal => new AbortController().signal;
+
+describe('ApprovalGate.authorize / verify(§6.3)', () => {
+  it('通过才签出凭证:endpoint 规范化,mac 可验;篡改任一字段 mac 失效', () => {
+    const a = gate.authorize({ adapter: 'fake', endpoint: 'NONE:', account: 'acct' }, ['docs'], 'extract', NOW);
+    if ('kind' in a) throw new Error('denied');
+    expect(a.destination.endpoint).toBe('none:');
+    expect(gate.verify(a)).toBe(true);
+    expect(gate.verify({ ...a, purpose: 'verify' })).toBe(false);
+    expect(gate.verify({ ...a, categories: ['docs', 'x'] })).toBe(false);
+    expect(gate.verify({ ...a, destination: { ...a.destination, account: 'other' } })).toBe(false);
+    expect(gate.verify({ ...a, nonce: 'other' })).toBe(false);
+    expect(gate.verify({ ...a, mac: 'zz' })).toBe(false);
+    // 另一个进程的 gate_key 签不出本进程认的凭证
+    const other = createApprovalGate({ approvals: allApprovals() });
+    expect(other.verify(a)).toBe(false);
+  });
+  it('拒绝:无审批 -> E_APPROVAL_MISSING;目的地不符 / 过期 / 缺用途 -> E_APPROVAL_DESTINATION', () => {
+    const none = createApprovalGate({ approvals: [] });
+    expect(none.authorize(FAKE_DEST, ['docs'], 'extract', NOW)).toEqual({
+      kind: 'denied',
+      layer: 'approval',
+      code: 'E_APPROVAL_MISSING',
+    });
+    expect(gate.authorize({ ...FAKE_DEST, account: 'other' }, ['docs'], 'extract', NOW)).toMatchObject({
+      kind: 'denied',
+      code: 'E_APPROVAL_DESTINATION',
+    });
+    expect(gate.authorize(FAKE_DEST, ['docs'], 'extract', new Date('2027-02-01T00:00:00Z'))).toMatchObject({
+      code: 'E_APPROVAL_DESTINATION',
+    });
+    const onlyExtract = createApprovalGate({ approvals: [approvalFor('extract')] });
+    expect(onlyExtract.authorize(FAKE_DEST, ['docs'], 'curate', NOW)).toMatchObject({
+      code: 'E_APPROVAL_DESTINATION',
+    });
+  });
+});
+
+describe('voucher(§7.3)', () => {
+  it('consumeOnce:第一次 ok,之后 reused 并通知', () => {
+    const st = { used: false };
+    let n = 0;
+    expect(consumeOnce(st, () => n++)).toBe('ok');
+    expect(consumeOnce(st, () => n++)).toBe('reused');
+    expect(consumeOnce(st, () => n++)).toBe('reused');
+    expect(n).toBe(2);
+  });
+  it('issuer:同键签发返回同一对象(消费状态共享);不同 attempt / tokens 是不同凭证', () => {
+    const iss = createVoucherIssuer(new Uint8Array(32), () => undefined);
+    const a = iss.issue('b', 'c', 1, 100);
+    expect(iss.issue('b', 'c', 1, 100)).toBe(a);
+    expect(iss.issue('b', 'c', 2, 100).id).not.toBe(a.id);
+    expect(iss.issue('b', 'c', 1, 101).id).not.toBe(a.id);
+    expect(a.id).toMatch(/^[0-9a-f]{64}$/);
+  });
+});
+
+describe('checkDispatch(M-BUDGET-NOVOUCHER 的函数级见证)', () => {
+  it('无 voucher / 重复消费 / 无授权 / mac 不符 -> 拒绝且上报;全部有效 -> null', () => {
+    const seen: string[] = [];
+    const report = (k: string): void => void seen.push(k);
+    expect(checkDispatch({ auth: auth() }, gate, report)).toMatchObject({ code: 'no_voucher' });
+    const v = voucher();
+    const a = auth();
+    expect(checkDispatch({ voucher: v, auth: a }, gate, report)).toBeNull();
+    expect(checkDispatch({ voucher: v, auth: a }, gate, report)).toMatchObject({ code: 'voucher_reused' });
+    expect(checkDispatch({ voucher: voucher() }, gate, report)).toMatchObject({ code: 'no_authorization' });
+    expect(checkDispatch({ voucher: voucher(), auth: { ...a, nonce: 'x' } }, gate, report)).toMatchObject({
+      code: 'no_authorization',
+    });
+    expect(seen).toEqual(['no_voucher', 'voucher_reused', 'no_authorization', 'no_authorization']);
+  });
+});
+
+describe('FakeModelAdapter(§6.5)', () => {
+  const mk = (script: ReturnType<typeof scriptOf>, extra = {}) =>
+    new FakeModelAdapter({ script, verifier: gate, ...extra });
+
+  it('steps 按调用顺序逐步消耗,用尽后重复最后一步;同 call_id 重复调用也步进', async () => {
+    const f = mk(scriptOf({ ok: { text: 'one' } }, { policy_refusal: { code: 'p' } }));
+    const kinds: string[] = [];
+    for (let i = 0; i < 3; i++) kinds.push((await f.call(req({ call_id: 'same' }), sig())).kind);
+    expect(kinds).toEqual(['ok', 'policy_refusal', 'policy_refusal']);
+  });
+  it('match 先匹配先得;无匹配 -> protocol_error no_script_match(fail-closed)', async () => {
+    const f = mk({
+      responses: [
+        { match: { purpose: 'verify' }, steps: [{ ok: { text: 'v' } }] },
+        { match: { user_contains: 'needle' }, steps: [{ ok: { text: 'n' } }] },
+      ],
+    });
+    expect(await f.call(req({ purpose: 'verify' }), sig())).toMatchObject({ kind: 'ok', text: 'v' });
+    expect(await f.call(req({ user: 'a needle b' }), sig())).toMatchObject({ kind: 'ok', text: 'n' });
+    expect(await f.call(req({ user: 'nothing' }), sig())).toMatchObject({
+      kind: 'protocol_error',
+      code: 'no_script_match',
+    });
+  });
+  it('usage 缺省为精确 ceil(bytes/4);inputUpperBound = UTF-8 字节数', async () => {
+    const f = mk(scriptOf({ ok: { text: 'abcdefghi' } })); // 9 字节 -> 3
+    const r = await f.call(req({ system: 'ss', user: '你' }), sig()); // 2 + 3 = 5 字节 -> 2
+    expect(r).toMatchObject({ usage: { kind: 'exact', input_tokens: 2, output_tokens: 3 } });
+    expect(f.inputUpperBound({ system: 'ss', user: '你' })).toBe(5);
+  });
+  it('五种结果形状都能由脚本给出', async () => {
+    const f = mk(
+      scriptOf(
+        { ok: { text: 't' } },
+        { policy_refusal: { code: 'p' } },
+        { retryable: { cause: 'rate_limit', retry_after_ms: 5 } },
+        { protocol_error: { code: 'bad' } },
+        { usage_unknown: { text: 'x' } },
+      ),
+    );
+    const kinds: string[] = [];
+    for (let i = 0; i < 5; i++) kinds.push((await f.call(req(), sig())).kind);
+    expect(kinds).toEqual(['ok', 'policy_refusal', 'retryable', 'protocol_error', 'usage_unknown']);
+  });
+  it('hang 只在 AbortSignal 触发时以 retryable timeout(usage unknown)返回', async () => {
+    const f = mk(scriptOf({ hang: true }));
+    const ac = new AbortController();
+    let done = false;
+    const p = f.call(req(), ac.signal).then((r) => {
+      done = true;
+      return r;
+    });
+    await tick();
+    expect(done).toBe(false);
+    ac.abort();
+    expect(await p).toEqual({ kind: 'retryable', cause: 'timeout', usage: { kind: 'unknown' } });
+  });
+  it('delay_ms 走可注入的虚拟时钟(测试不真等)', async () => {
+    const waits: number[] = [];
+    const f = mk(scriptOf({ delay_ms: 5000, ok: { text: 'late' } }), {
+      sleep: async (ms: number) => void waits.push(ms),
+    });
+    expect(await f.call(req(), sig())).toMatchObject({ kind: 'ok', text: 'late' });
+    expect(waits).toEqual([5000]);
+  });
+  it('没有 voucher / 授权:不发送(calls 不增加)', async () => {
+    const f = mk(scriptOf({ ok: { text: 't' } }));
+    expect(await f.call({ ...req(), voucher: undefined } as never, sig())).toMatchObject({ code: 'no_voucher' });
+    expect(await f.call({ ...req(), auth: undefined } as never, sig())).toMatchObject({ code: 'no_authorization' });
+    expect(f.calls).toBe(0);
+  });
+  it('purpose=verify 且脚本无匹配:由注入的判定器应答(声明式 judge_script 的落点)', async () => {
+    const e = makeModelEnv({
+      script: { responses: [] },
+      judge: { judge: async () => ({ kind: 'ok', verdicts: { entity: 'supported' } }) },
+    });
+    const r = await e.call('{"chunk_text":"","quote":"","fields":{}}', { purpose: 'verify' });
+    expect(r).toMatchObject({ kind: 'ok', text: '{"verdicts":{"entity":"supported"}}' });
+  });
+});
+
+describe('parseFakeScript:脚本是文件输入,严格校验', () => {
+  it.each([
+    ['非对象', 5],
+    ['未知顶层键', { responses: [], extra: 1 }],
+    ['steps 为空', { responses: [{ match: {}, steps: [] }] }],
+    ['未知 step 键', { responses: [{ match: {}, steps: [{ nope: 1 }] }] }],
+    ['match 未知键', { responses: [{ match: { x: 1 }, steps: [{ hang: true }] }] }],
+    ['purpose 非法', { responses: [{ match: { purpose: 'storage' }, steps: [{ hang: true }] }] }],
+  ])('%s -> E_CONFIG', (_n, v) => {
+    expect(() => parseFakeScript(v)).toThrow(KwError);
+  });
+  it('合法脚本通过', () => {
+    expect(
+      parseFakeScript({ responses: [{ match: { purpose: 'extract' }, steps: [{ ok: { text: 'x' } }] }] }).responses,
+    ).toHaveLength(1);
+  });
+});
+
+describe('T7.11b 发送前核对与禁重定向', () => {
+  it('(a) 构建前通过后目的地被改为 B:denied(approval),适配器未调用,零外发', async () => {
+    const e = makeModelEnv({ script: scriptOf({ ok: { text: 't' } }) });
+    expect((await e.call('hi')).kind).toBe('ok');
+    const calls = e.adapter.calls;
+    e.dest.current = { ...FAKE_DEST, endpoint: 'https://b.example:443' };
+    expect(await e.call('hi')).toEqual({ kind: 'denied', layer: 'approval' });
+    expect(e.adapter.calls).toBe(calls);
+  });
+  it('(a) 每次重试都再核一次:首发后目的地被改,重试 denied(approval),不再发送', async () => {
+    const e = makeModelEnv({ script: scriptOf({ retryable: { cause: 'rate_limit' } }), maxAttempts: 3 });
+    const p = e.call('hi');
+    await tick();
+    e.dest.current = { ...FAKE_DEST, account: 'someone-else' };
+    expect(await p).toEqual({ kind: 'denied', layer: 'approval' });
+    expect(e.adapter.calls).toBe(1);
+  });
+  it('(b) 已批准的 A 返回 3xx 指向 B:A 收到请求,B 零请求零字节,适配器返回 redirect_blocked', async () => {
+    const seen: Record<string, number> = {};
+    const transport: Transport = {
+      async post(origin) {
+        seen[origin] = (seen[origin] ?? 0) + 1;
+        return origin === 'https://a.example:443'
+          ? { status: 302, body: JSON.stringify({ location: 'https://b.example:443' }) }
+          : { status: 200, body: '{"text":"leaked"}' };
+      },
+    };
+    const approvals = createApprovalGate({
+      approvals: [approvalFor('extract', { adapter: 'gw', endpoint: 'https://a.example:443', account: 'acct' })],
+    });
+    const adapter = createTransportAdapter({ id: 'gw', bound: 'enforced', transport, verifier: approvals });
+    const a = approvals.authorize({ adapter: 'gw', endpoint: 'https://a.example', account: 'acct' }, ['docs'], 'extract', NOW);
+    if ('kind' in a) throw new Error('denied');
+    const r = await adapter.call(req({ auth: a }), sig());
+    expect(r).toMatchObject({ kind: 'protocol_error', code: 'redirect_blocked' });
+    expect(seen).toEqual({ 'https://a.example:443': 1 });
+  });
+  it('interpretStatus(M-REDIRECT-BLOCK 的函数级见证):3xx 全部不跟随', () => {
+    for (const s of [301, 302, 303, 307, 308])
+      expect(interpretStatus(s, '')).toMatchObject({ kind: 'protocol_error', code: 'redirect_blocked' });
+    expect(interpretStatus(200, '{"text":"x","usage":{"input":1,"output":2}}')).toEqual({
+      kind: 'ok',
+      text: 'x',
+      usage: { kind: 'exact', input_tokens: 1, output_tokens: 2 },
+    });
+    expect(interpretStatus(429, '')).toMatchObject({ kind: 'retryable', cause: 'rate_limit' });
+    expect(interpretStatus(503, '')).toMatchObject({ kind: 'retryable', cause: 'server_error' });
+    expect(interpretStatus(404, '')).toMatchObject({ kind: 'protocol_error', code: 'http_404' });
+    expect(interpretStatus(200, 'not json')).toMatchObject({ code: 'bad_response' });
+  });
+  it('传输适配器同样要求 voucher 与有效授权(无则不发送)', async () => {
+    let posts = 0;
+    const adapter = createTransportAdapter({
+      id: 'gw',
+      bound: 'enforced',
+      transport: { post: async () => (posts++, { status: 200, body: '{"text":"x"}' }) },
+      verifier: gate,
+    });
+    expect(await adapter.call({ ...req(), voucher: undefined } as never, sig())).toMatchObject({ code: 'no_voucher' });
+    expect(await adapter.call(req({ auth: { ...auth(), nonce: 'forged' } }), sig())).toMatchObject({
+      code: 'no_authorization',
+    });
+    expect(posts).toBe(0);
+    expect(await adapter.call(req(), sig())).toMatchObject({ kind: 'ok' });
+    expect(posts).toBe(1);
+  });
+});
+
+void ManualClock;
