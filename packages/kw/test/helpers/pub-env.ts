@@ -8,7 +8,7 @@ import type { Manifest } from '../../src/ports/types.js';
 import type { RenderedRelease, ReleaseJson } from '../../src/render/types.js';
 import { canonicalJson, sha256Hex, utf8 } from '../../src/util/hash.js';
 import { MemFs } from './mem-fs.js';
-import { clock, makeWorld } from './world.js';
+import { makeWorld } from './world.js';
 import type { World } from './world.js';
 
 export const STORE = '/home/u/.kw/demo/store';
@@ -92,6 +92,9 @@ export type PubEnv = {
 
 export function makePubEnv(): PubEnv {
   const w = makeWorld();
+  // 可推进的时钟:锁等待的 sleep 推进它,超时判定才会到达(固定时钟会让等锁死循环)。
+  let nowMs = Date.parse('2026-06-01T08:00:00Z');
+  const clock = { now: () => new Date(nowMs) };
   const mem = w.mem;
   w.addSource('docs', '/c/docs');
   mem.writeFile('/c/docs/a.md', '# A\nfirst file body line here\n');
@@ -126,7 +129,9 @@ export function makePubEnv(): PubEnv {
         host: 'h',
         pid,
         isPidAlive: o.alive ?? (() => true),
-        sleep: async () => undefined,
+        sleep: async (ms: number) => {
+          nowMs += ms;
+        },
         newNonce: () => `p${pid}n${n++}`,
         lockTimeoutMs: 50,
         budget: env.budget,

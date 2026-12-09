@@ -24,6 +24,9 @@ function stub(mod: object, names: readonly string[]): void {
   }
 }
 
+// 真子进程用例(T6.3 / T7.5)的唯一口子:桩装上之前留存原始 spawn,只经 test/helpers/real-process.ts 取用(src/** 够不到,见 offline.test.ts 负例)。
+(globalThis as Record<symbol, unknown>)[Symbol.for('kw.test.realSpawn')] = childProcess.spawn;
+
 stub(net, ['connect', 'createConnection', 'createServer']);
 stub(http, ['request', 'get', 'createServer']);
 stub(https, ['request', 'get', 'createServer']);

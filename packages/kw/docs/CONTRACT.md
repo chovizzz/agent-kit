@@ -651,8 +651,8 @@ settle(reservation, result):
 | `deadline` | reserve：并发占位到期时间 |
 | `charged`, `reason` | settle：`exact` / `unknown_full` / `overrun` / `timeout_full` |
 | `actual` | settle：`{in,out}`（若已知） |
-| `layer` | deny：`call`/`build`/`daily`/`concurrency`/`ledger` |
-| `outcome` | build_close：`published` / `vetoed` / `stopped` / `failed` |
+| `layer` | deny：`call`/`build`/`daily`/`concurrency`/`ledger`/`sealed`（封口后的 reserve，§7.6） |
+| `outcome` | build_close：`published` / `vetoed` / `stopped` / `failed` / `sealed`（`verdict` 的封口行，§7.6） |
 
 - **互斥**：`D/ledger/ledger.lock`，用 §0 的 `OwnedLock`；临界区只做「replay → 判定 → 追加 → fsync」，持锁不调用模型、不做网络。等待锁超时 10s → `deny(layer: ledger)`（**fail-closed，宁可不调用**）。
 - **replay**：全量重放并校验 `seq` 连续与哈希链（可缓存「偏移 + 末行哈希」增量重放，但缓存失配即全量）。**末行不以 `\n` 结尾**（崩溃撕裂）：只可能是一次 reserve 尚未成功落盘（先落账后调用，故无调用发生）或 settle 撕裂（预留保持未结算 → 全额计入，安全）；处理（可重入的修复协议，持锁）：① 把撕裂尾部字节复制到 `usage.jsonl.torn-<ts>` 并 `fsync`（已存在同内容的 torn 文件则复用）；② 对 `usage.jsonl` 做 `ftruncate` 到最后一个完整行末并 `fsync`；③ 继续。任一步崩溃后重入：torn 文件已存在且尾部仍在 → 从 ② 继续；尾部已不在 → 无事。已确认（带 `\n` 的完整）行永不被删除或改写（账本**不删除已确认行**，只可能截去未确认的撕裂尾部）；测试在 ①②之间各注入一次崩溃，断言已确认 reserve 不丢、后续可重放。**非末行损坏或哈希链断裂** → `E_LEDGER_CORRUPT`，拒绝一切调用与发布（退出码 4），不自动修复。
@@ -943,6 +943,8 @@ loop:
 `LocalPointerStore.compareAndSet`（**持 `S/.lock`**）：① 重新读 `current`，与 `expect` 比较，不符返回 `{ok:false, actual}`；② 追加 journal `{"t":"intent","commit_seq":n,"release_id":…,"generation":…,"revision":…,"release_sha256":…}`（`done` / `abort` 同样携带完整元组） 并 fsync；③ 写 `S/current.tmp-<nonce>` 并 fsync；④ **期望 `absent`**：`link(tmp, current)`（目标已存在则 `EEXIST` → 视为条件失败，回滚 intent 为 `abort`）后 `unlink(tmp)`；**期望 `commit_seq`**：`rename(tmp, current)`（同一文件系统内原子）；⑤ fsync `S/` 目录；⑥ 追加 journal `{"t":"done",…}` 并 fsync。**禁止**任何不经 ①–⑥ 的 `current` 写入（无条件 `rename`/`writeFile` 是变异锚点 M-UNCOND-CURRENT）。
 **线性化点** = 步骤 ④（`link` / `rename` 使新 `current` 可见）。线性化点**之前**的任何失败 → ABORTED 且 `current` 字节不变；**之后**的失败（⑤⑥、回读、`build_close`、返回途中）一律按 `committed_unconfirmed` 对外表达，**禁止**返回「失败且指针不变」。**原子前置条件**：`compareAndSet` 的参数含 `{expect, next, require_hwm_lt: key(next)}`，三者（期望指针、历史高水位、待提交版本已验证标记）在**同一次持锁临界区**内一起检查：`current` 与 `expect` 不符 → 条件失败；`key(next) ≤ max(current, journal.done 高水位)` → `REJECTED_STALE`；`expect = absent` 但 journal 中存在任何 `done`（历史提交）→ `E_STORE_CORRUPT`（指针缺失不得当首次创建）；`next` 指向的 `releases/<id>` 必须已通过 VERIFIED。Publisher 提交循环里的 `read()`/`highWaterMark()` 只是建议性预检。暂存目录的 `OWNER` 文件**不放进暂存目录内**，写在同级 `S/.tmp-<nonce>.owner`，因此不会污染 `RELEASE.json` 的「恰好文件集合」。
 
+**1b 实现的端口补全（只增不改）**：`compareAndSet(expect, next, proof)` 增第三参数 `proof`（`verifyPrefix` 签发的 VERIFIED 证明，`release_id` / `release_sha256` 必须与 `next` 一致，否则 `E_INTERNAL`）；锁内 `REJECTED_STALE` 以抛 `E_STALE_REJECTED` 表达；线性化点之后的失败抛 `PostLinearizationError`，由 Publisher 经 `afterCommitPoint` 统一归为 `committed_unconfirmed`；`PublishRequest = {rendered, snapshotDir, buildId, incomplete, backend}`，`PublishOutcome = committed | committed_unconfirmed | rejected_stale | aborted{code}`（其余失败不抛，以 `aborted` + 错误码返回，退出码由码表映射）；Publisher PRECHECK 自己调用 `budget.verdict`（只依赖 `verdict` / `closeBuild` 两个窄动作）；新增码 `E_BUDGET_VETO`(4)、`E_BUILD_INCOMPLETE`(5)、`E_RENDER_INCONSISTENT`(5)、`E_PAGE_UNKNOWN`(7)、`E_FACT_UNKNOWN`(7)。`compareAndSet` 持锁后先执行与 `repair()` 相同的残局收拾（回收崩溃持有者后），再做原子前置条件检查。
+
 **同文件系统要求**：`current.tmp-*` 与 `current` 同目录；`.tmp-<nonce>` 与 `releases/` 同一挂载点——启动时校验 `S` 下 `st_dev` 一致，不同则 `E_STORE_FS`（拒绝，不退化为拷贝）。
 
 ### 11.5 崩溃恢复：`inspect()`（只读）与 `repair()`（改写）分开
@@ -1011,8 +1013,8 @@ interface ReleaseHandle {
 | 1 | 未预期内部错误（不发布） |
 | 2 | 配置无效 / 一半配置 / 密钥字面量 / YAML 特性 / `E_SOURCE_OVERLAP` / `E_PATH_OVERLAP` / 参数错误 |
 | 3 | 策略拒绝：审批缺失或目的地不符、夹具条件不满足、适配器 / 后端本块不可用、实验适配器、无上界适配器、PathGuard、权限 |
-| 4 | 预算：拒绝预留导致停机、否决发布、账本损坏、估算超限 |
-| 5 | 构建不完整：失败率超阈、策略拒绝连续停机、渲染失败（悬空链接 / 超大单元）、文件拒收率超阈 |
+| 4 | 预算：拒绝预留导致停机、否决发布（`E_BUDGET_VETO`）、账本损坏、估算超限 |
+| 5 | 构建不完整：失败率超阈、策略拒绝连续停机、渲染失败（悬空链接 / 超大单元 / 产物自检不符 `E_RENDER_INCONSISTENT`）、构建报告带不完整标记（`E_BUILD_INCOMPLETE`）、文件拒收率超阈 |
 | 6 | 完整性：快照未封存 / 清单不符 / 多文件 / 竞态 / 扫描失败 |
 | 7 | 发布：`E_COMMIT_UNKNOWN`、`REJECTED_STALE`、`E_STORE_CORRUPT`、`E_RELEASE_EXISTS`、`E_CAS_EXHAUSTED`、锁超时 |
 | 8 | 另一个构建持有 `build.lock` |
@@ -1127,11 +1129,13 @@ interface ReleaseHandle {
 | 合并器把「已取代」当现行 | M-MERGE-SUPERSEDED | `merge/classifyRows`（R1 行） | 判定表单例 + PM5、PM9 |
 | 真引文假结论 | M-JUDGE-SKIP、M-JUDGE-DATE、M-JUDGE-COVER | `evidence/issue` | T4.1–T4.3、T4.6 |
 | 丢源仍报现行 | M-LOST、M-HINT、M-RENAME | `merge/computeLostSources`、`merge/rejectedHints` | T5.1–T5.4、PM6、PM11 |
-| 旧快照覆盖新版 | M-UNCOND-CURRENT、M-STALE-CHECK | `publish/LocalPointerStore.compareAndSet`、`publish/commitLoop` | T6.2、T6.3 |
+| 旧快照覆盖新版 | M-UNCOND-CURRENT、M-STALE-CHECK | `publish/store.ts: expectHolds`（compareAndSet 内）、`publish/order.ts: staleCheck`（commitLoop 与 compareAndSet 共用） | T6.2、T6.3 |
 | 预算超限仍继续 | M-BUDGET-RESERVE、-TIMEOUT、-RETRY、-OVERRUN、-CRASH、-DAY、-UNKNOWN、-BYPASS、M-LEDGER-LOCK、M-LEDGER-CHAIN | `budget/BudgetGate.reserve`/`settle`/`verdict`、`budget/Ledger` | T7.1–T7.10 |
 | 白名单与隐私 | M-WL-COMPONENT、-SYMLINK-DIR、-RECHECK、-REGULAR、-CATEGORY、-DOTFILE、M-SCAN-*、M-APPROVAL-SEND | `source/matchAuthorized`、`source/openAuthorized`、`scan/*`、`approval/check` | T1.x、T2.6、T2.7、T7.11 |
 | 新增（评审后） | M-PATH-LEAF、M-SCAN-NAMES、M-CFG-FIXTURE、M-JUDGE-ENTITY、M-JUDGE-EFFECTIVE、M-JUDGE-SUPTARGET、M-READ-ELIGIBLE、M-COMMIT-UNKNOWN、M-APPROVAL-BUILD、M-VERDICT-PHASE | `paths/guard`、`source/scan`、`config/validate`、`evidence/issue`、`publish/ReleaseReader.open`、`publish/commit`、`approval/authorize`、`budget/verdict` | T0.1–T0.3、T4.7–T4.10、T6.9、T6.10、T7.11a、T7.12 |
 | 其余 | M-LOC-*、M-HEDGE、M-MERGE-MAC、M-PUB-ORDER、M-READER-PIN、M-STORE-CORRUPT、M-RECOVER、M-SAMEFS、M-READ-VERIFY | 对应具名函数 | T3.x、T4.4、T4.5、T6.x |
+| 新增（1b 实现阶段，主代理 2026-12-10 拍板） | M-BUDGET-NOVOUCHER、M-REDIRECT-BLOCK、M-RENDER-LINKS、M-RENDER-PAGINATE | `budget/BudgetGate`（无 voucher 的派发拒绝）、`adapters/transport`（重定向拦截）、`render/check.ts: checkLinks`、`render/renderer`（分页） | 见各自单测（T7.x 旁证、`test/render/render.test.ts`、`test/adapters`） |
+| 1b Publisher 锚点（具名函数，一个一个） | M-UNCOND-CURRENT、M-STALE-CHECK、M-STORE-CORRUPT、M-RECOVER、M-SAMEFS、M-COMMIT-UNKNOWN、M-PUB-ORDER、M-READ-ELIGIBLE、M-READ-VERIFY、M-READ-ANCHOR、M-READ-FACT、M-READER-PIN | `publish/store.ts: expectHolds`（CAS 期望比较，M-UNCOND-CURRENT）、`publish/order.ts: staleCheck`（commitLoop 预检与锁内复核共用，M-STALE-CHECK）、`publish/state.ts: assertConsistent`（repair 与 compareAndSet 锁内共用，M-STORE-CORRUPT）、`publish/recover.ts: resolveIntent`（M-RECOVER）、`publish/samefs.ts: assertSameFs`（M-SAMEFS）、`publish/commit.ts: afterCommitPoint`（M-COMMIT-UNKNOWN）、`publish/verify.ts: verifyPrefix`（M-PUB-ORDER）、`publish/reader.ts: isEligible`（M-READ-ELIGIBLE）、`verifyPageBytes`（M-READ-VERIFY）、`matchesAnchor`（M-READ-ANCHOR）、`verifyFactsBytes`（M-READ-FACT）、`pinnedReleaseId`（M-READER-PIN） | T6.1（篡改见证 M-PUB-ORDER）、T6.2、T6.3（`test/publish/store.test.ts`：CAS 见证与高水位见证分开）、T6.4–T6.12 |
 | 新增（契约修订） | M-READ-ANCHOR、M-READ-FACT、M-REBUILD-PARSE | `publish/ReleaseReader.open`、`publish/ReleaseReader.readFact`、`source/parse-params.ts: parseParamsOf`（Chunker / Verifier / `--rebuild` 共用）| T6.11、T6.12、T3.12 |
 
 ### 13.3 v3 三条必过用例的位置

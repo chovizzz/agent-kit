@@ -39,4 +39,8 @@ describe('断网断言:打桩确实生效(否则「全套仍绿」不证明任�
     );
     expect(hit).toEqual([]);
   });
+  it('原始 spawn 的留存口子只出现在测试基建:src/ 与 test/ 中仅 setup/offline.ts 与 helpers/real-process.ts 提到它', async () => {
+    const { srcFiles } = await import('./helpers/deps.js');
+    expect(srcFiles().filter((f) => f.text.includes('kw.test.realSpawn'))).toEqual([]);
+  });
 });
