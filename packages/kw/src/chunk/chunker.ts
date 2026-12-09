@@ -29,10 +29,12 @@ export function createChunker(deps: { fs: FsPort; sources: readonly ChunkSourceC
       const m = snap.manifest;
       for (const f of m.files) {
         const src = byId.get(f.source_id);
-        if (!src) throw new KwError('E_INTERNAL', { reason: 'unknown_source', source: f.source_id });
+        if (!src)
+          throw new KwError('E_INTERNAL', { reason: 'unknown_source', source: f.source_id });
         const bytes = await snap.readVerified(f.path);
         try {
-          for (const c of chunkFile(m.snapshot_id, f.path, f.frozen_sha256, f.format, bytes, src)) yield c;
+          for (const c of chunkFile(m.snapshot_id, f.path, f.frozen_sha256, f.format, bytes, src))
+            yield c;
         } catch (e) {
           if (e instanceof ParseReject) {
             yield { kind: 'file_rejected', file: f.path, reason: e.reason };
@@ -45,12 +47,7 @@ export function createChunker(deps: { fs: FsPort; sources: readonly ChunkSourceC
   };
 }
 
-function ids(
-  snapshotId: string,
-  file: string,
-  fileSha: string,
-  locator: unknown,
-): string {
+function ids(snapshotId: string, file: string, fileSha: string, locator: unknown): string {
   return sha256Hex(`${snapshotId}\0${file}\0${fileSha}\0${canonicalJson(locator)}`).slice(0, 32);
 }
 
@@ -89,7 +86,8 @@ export function chunkFile(
     csv: src.csv,
     json: src.json,
   };
-  const hasKeyConfig = format === 'json' ? cfg.json.key_pointer !== undefined : cfg.csv.key_column !== undefined;
+  const hasKeyConfig =
+    format === 'json' ? cfg.json.key_pointer !== undefined : cfg.csv.key_column !== undefined;
   const parsed = parseStructured(bytes, cfg);
   return packRecords(parsed, file, cfg.format, cfg, hasKeyConfig).map((d) => {
     const fieldsOut = d.fields;

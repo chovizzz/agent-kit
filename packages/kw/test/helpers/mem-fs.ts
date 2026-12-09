@@ -1,4 +1,11 @@
-import type { DirEntryLite, DirHandle, FsKind, FsPort, OpenMode, StatLite } from '../../src/ports/fs.js';
+import type {
+  DirEntryLite,
+  DirHandle,
+  FsKind,
+  FsPort,
+  OpenMode,
+  StatLite,
+} from '../../src/ports/fs.js';
 import { FsExistsError, FsNotFoundError } from '../../src/ports/fs.js';
 
 type MNode = {
@@ -149,12 +156,12 @@ export class MemFs implements FsPort {
       return false;
     }
   }
-  read(p: string): Uint8Array {
+  readBytes(p: string): Uint8Array {
     const n = this.resolve(p, true).node;
     return n.data.slice();
   }
   readText(p: string): string {
-    return new TextDecoder().decode(this.read(p));
+    return new TextDecoder().decode(this.readBytes(p));
   }
   /** 就地改一个字节(不改 mtime 之外的任何东西),用来模拟封存后篡改。 */
   flipByte(p: string, at = 0): void {
@@ -295,7 +302,8 @@ export class MemFs implements FsPort {
   }
   async rmdir(p: string): Promise<void> {
     const r = this.resolve(p, false);
-    if (r.node.kind !== 'dir' || r.node.children.size > 0 || !r.parent) throw new Error('ENOTEMPTY');
+    if (r.node.kind !== 'dir' || r.node.children.size > 0 || !r.parent)
+      throw new Error('ENOTEMPTY');
     r.parent.children.delete(r.name);
   }
   async chmod(p: string, mode: number): Promise<void> {

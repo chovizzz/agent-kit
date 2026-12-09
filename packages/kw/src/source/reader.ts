@@ -154,7 +154,11 @@ async function ensureDirs(fs: FsPort, path: string): Promise<void> {
   }
 }
 
-async function freeze(cfg: ValidatedConfig, gen: number, deps: FreezeDeps): Promise<SealedSnapshot> {
+async function freeze(
+  cfg: ValidatedConfig,
+  gen: number,
+  deps: FreezeDeps,
+): Promise<SealedSnapshot> {
   const { fs, clock } = deps;
   let scanner: Scanner;
   try {
@@ -235,7 +239,10 @@ async function freeze(cfg: ValidatedConfig, gen: number, deps: FreezeDeps): Prom
   const privateObj: Record<string, string> = {};
   for (const a of accepted) privateObj[a.entry.path] = a.sourceSha;
   const privateBytes = utf8(canonicalJson(privateObj));
-  const created = clock.now().toISOString().replace(/\.\d{3}Z$/, 'Z');
+  const created = clock
+    .now()
+    .toISOString()
+    .replace(/\.\d{3}Z$/, 'Z');
 
   const manifest: Manifest = buildManifest({
     generation: gen,
@@ -259,6 +266,10 @@ async function freeze(cfg: ValidatedConfig, gen: number, deps: FreezeDeps): Prom
   const stagedRoot = `${cfg.paths.data_dir}/staged`;
   await ensureDirs(fs, stagedRoot);
   const files = new Map(accepted.map((a) => [a.entry.path, a.frozen]));
-  const final = await sealSnapshot(fs, stagedRoot, { manifest, files, privateHashes: privateBytes });
+  const final = await sealSnapshot(fs, stagedRoot, {
+    manifest,
+    files,
+    privateHashes: privateBytes,
+  });
   return openSealed(final, fs);
 }

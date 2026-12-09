@@ -71,14 +71,26 @@ describe('E_CONFIG:形状 / 未知键 / 类型 / 越界(退出码 2)', () => {
     ['重复键', patch('version: 1', 'version: 1\nversion: 1')],
     ['include 缺失(必须显式)', patch("    include: ['**/*.md']\n", '')],
     ['entity_types 为空', patch('    task:\n      attributes: [status, owner]\n', '')],
-    ['X7 max_output_tokens > call_max_tokens', patch('  budget:', '  params:\n    max_output_tokens: 99999\n  budget:')],
-    ['X6 allow_categories 含无源类别', patch('allow_categories: [docs]', 'allow_categories: [docs, ghost]')],
+    [
+      'X7 max_output_tokens > call_max_tokens',
+      patch('  budget:', '  params:\n    max_output_tokens: 99999\n  budget:'),
+    ],
+    [
+      'X6 allow_categories 含无源类别',
+      patch('allow_categories: [docs]', 'allow_categories: [docs, ghost]'),
+    ],
     ['源 root 不是已存在目录', patch('root: /repo/examples/synthetic', 'root: /nope')],
     ['源 root 过宽(家目录)', patch('root: /repo/examples/synthetic', 'root: /home/u')],
     ['glob 含 ..', patch("['**/*.md']", "['../x.md']")],
     ['预算顺序倒置', patch('build_max_tokens: 200000', 'build_max_tokens: 100')],
     ['非法时区', patch('max_concurrency: 4', 'max_concurrency: 4\n    timezone: Mars/Base')],
-    ['危险正则(嵌套量词)', patch('attributes: [status, owner]', 'key:\n        pattern: "(a+)+$"\n      attributes: [status, owner]')],
+    [
+      '危险正则(嵌套量词)',
+      patch(
+        'attributes: [status, owner]',
+        'key:\n        pattern: "(a+)+$"\n      attributes: [status, owner]',
+      ),
+    ],
   ])('%s', async (_n, y) => {
     const e = cfgEnv();
     const r = await codeOf(e.validate(y));
@@ -101,7 +113,10 @@ describe('E_CONFIG_YAML_FEATURE / E_CONFIG_SECRET_LITERAL / E_CONFIG_SYMLINK', (
   it('锚点 / 别名 / 合并键 / 自定义标签 -> E_CONFIG_YAML_FEATURE', async () => {
     const e = cfgEnv();
     const anchor = patch('language: zh', 'language: &l zh');
-    const alias = BASE_YAML.replace('category: docs', 'category: &c docs').replace('allow_categories: [docs]', 'allow_categories: [*c]');
+    const alias = BASE_YAML.replace('category: docs', 'category: &c docs').replace(
+      'allow_categories: [docs]',
+      'allow_categories: [*c]',
+    );
     const merge = patch('paths:\n  data_dir: /home/u/.kw/demo', 'paths:\n  <<: {data_dir: /x}');
     const tag = patch('language: zh', 'language: !!str zh');
     for (const y of [anchor, alias, merge, tag]) {
@@ -126,8 +141,20 @@ describe('E_CONFIG_YAML_FEATURE / E_CONFIG_SECRET_LITERAL / E_CONFIG_SYMLINK', (
   });
   it('follow_symlinks: true -> E_CONFIG_SYMLINK;false 通过', async () => {
     const e = cfgEnv();
-    expect((await codeOf(e.validate(patch("    format: markdown\n", "    format: markdown\n    follow_symlinks: true\n")))).code).toBe('E_CONFIG_SYMLINK');
-    await expect(e.validate(patch("    format: markdown\n", "    format: markdown\n    follow_symlinks: false\n"))).resolves.toBeTruthy();
+    expect(
+      (
+        await codeOf(
+          e.validate(
+            patch('    format: markdown\n', '    format: markdown\n    follow_symlinks: true\n'),
+          ),
+        )
+      ).code,
+    ).toBe('E_CONFIG_SYMLINK');
+    await expect(
+      e.validate(
+        patch('    format: markdown\n', '    format: markdown\n    follow_symlinks: false\n'),
+      ),
+    ).resolves.toBeTruthy();
   });
 });
 
@@ -143,25 +170,64 @@ describe('一半配置(十条,退出码 2,E_CONFIG_HALF,消息列缺失键路径
     await half(patch(/budget:[\s\S]*$/.exec(BASE_YAML)?.[0] as string, ''), 'model.budget');
   });
   it('2 gateway / claude-api 缺 endpoint_env / api_key_env / models.*', async () => {
-    await half(patch('adapter: fake\n  fake:\n    script: /repo/examples/synthetic/fake-script.json', 'adapter: gateway\n  api_key_env: K\n  models: {extract: a, verify: b, curate: c}'), 'model.endpoint_env');
-    await half(patch('adapter: fake\n  fake:\n    script: /repo/examples/synthetic/fake-script.json', 'adapter: claude-api\n  endpoint_env: E\n  api_key_env: K\n  models: {extract: a}'), 'model.models.verify');
+    await half(
+      patch(
+        'adapter: fake\n  fake:\n    script: /repo/examples/synthetic/fake-script.json',
+        'adapter: gateway\n  api_key_env: K\n  models: {extract: a, verify: b, curate: c}',
+      ),
+      'model.endpoint_env',
+    );
+    await half(
+      patch(
+        'adapter: fake\n  fake:\n    script: /repo/examples/synthetic/fake-script.json',
+        'adapter: claude-api\n  endpoint_env: E\n  api_key_env: K\n  models: {extract: a}',
+      ),
+      'model.models.verify',
+    );
   });
   it('3 adapter: fake 缺 fake.script', async () => {
-    await half(patch('  fake:\n    script: /repo/examples/synthetic/fake-script.json\n', ''), 'model.fake.script');
+    await half(
+      patch('  fake:\n    script: /repo/examples/synthetic/fake-script.json\n', ''),
+      'model.fake.script',
+    );
   });
   it('4 csv.* 出现在非 csv 源 / csv.header=false 却给字符串 key_column', async () => {
-    await half(patch("    format: markdown\n", "    format: markdown\n    csv: {delimiter: ';'}\n"), 'sources[0]');
-    await half(patch("    format: markdown\n", "    format: csv\n    csv: {header: false, key_column: name}\n"), 'csv.header');
+    await half(
+      patch('    format: markdown\n', "    format: markdown\n    csv: {delimiter: ';'}\n"),
+      'sources[0]',
+    );
+    await half(
+      patch(
+        '    format: markdown\n',
+        '    format: csv\n    csv: {header: false, key_column: name}\n',
+      ),
+      'csv.header',
+    );
   });
   it('5 storage ssh 缺 host / dir / approval_id;cloudflare 缺任一', async () => {
     await half(BASE_YAML + 'storage:\n  backend: ssh\n  ssh: {host: h}\n', 'storage.ssh.dir');
-    await half(BASE_YAML + 'storage:\n  backend: cloudflare\n  cloudflare: {bucket: b}\n', 'storage.cloudflare.worker_name');
+    await half(
+      BASE_YAML + 'storage:\n  backend: cloudflare\n  cloudflare: {bucket: b}\n',
+      'storage.cloudflare.worker_name',
+    );
   });
   it('6 Approval 缺任一必填字段', async () => {
-    await half(patch('allow_categories: [docs]', 'allow_categories: [docs]\n  approvals:\n    - id: a1\n      purpose: extract'), 'egress.approvals[0].adapter');
+    await half(
+      patch(
+        'allow_categories: [docs]',
+        'allow_categories: [docs]\n  approvals:\n    - id: a1\n      purpose: extract',
+      ),
+      'egress.approvals[0].adapter',
+    );
   });
   it('7 entropy.enabled=true 缺 min_len 或 bits_per_char', async () => {
-    await half(patch('allow_categories: [docs]', 'allow_categories: [docs]\n  scan:\n    entropy: {enabled: true, min_len: 10}'), 'bits_per_char');
+    await half(
+      patch(
+        'allow_categories: [docs]',
+        'allow_categories: [docs]\n  scan:\n    entropy: {enabled: true, min_len: 10}',
+      ),
+      'bits_per_char',
+    );
   });
   it('8 eval 出现但缺 questions 或 thresholds', async () => {
     await half(BASE_YAML + 'eval:\n  questions: q.json\n', 'eval.thresholds');
@@ -170,8 +236,14 @@ describe('一半配置(十条,退出码 2,E_CONFIG_HALF,消息列缺失键路径
     await half(BASE_YAML + 'serve:\n  remote: {token_env: T}\n', 'serve.remote.project_scope');
   });
   it('10 scope.kind=fixed 缺 value;path_segment 缺 index', async () => {
-    await half(patch("    format: markdown\n", "    format: markdown\n    scope: {kind: fixed}\n"), 'scope.value');
-    await half(patch("    format: markdown\n", "    format: markdown\n    scope: {kind: path_segment}\n"), 'scope.index');
+    await half(
+      patch('    format: markdown\n', '    format: markdown\n    scope: {kind: fixed}\n'),
+      'scope.value',
+    );
+    await half(
+      patch('    format: markdown\n', '    format: markdown\n    scope: {kind: path_segment}\n'),
+      'scope.index',
+    );
   });
   it('lost_ack 缺字段 -> E_CONFIG_HALF', async () => {
     await half(BASE_YAML + 'lost_ack:\n  - {fact_id: f1}\n', 'lost_ack[0]');
@@ -181,14 +253,25 @@ describe('一半配置(十条,退出码 2,E_CONFIG_HALF,消息列缺失键路径
 describe('路径规则进入配置校验(退出码 2 / 3)', () => {
   it('E_PATH_OVERLAP:data_dir 与 sources root 互相包含;storage.local.root 位于 root 内(X8)', async () => {
     const e = cfgEnv();
-    expect((await codeOf(e.validate(patch('data_dir: /home/u/.kw/demo', 'data_dir: /repo/examples/synthetic/data')))).code).toBe('E_PATH_OVERLAP');
+    expect(
+      (
+        await codeOf(
+          e.validate(
+            patch('data_dir: /home/u/.kw/demo', 'data_dir: /repo/examples/synthetic/data'),
+          ),
+        )
+      ).code,
+    ).toBe('E_PATH_OVERLAP');
     const y = BASE_YAML + 'storage:\n  local:\n    root: /repo/examples/synthetic/store\n';
     expect((await codeOf(e.validate(y))).code).toBe('E_PATH_OVERLAP');
     expect(exitCodeOf('E_PATH_OVERLAP')).toBe(2);
   });
   it('E_PATH_IN_TOOL_REPO:data_dir 位于工具仓库树内(无豁免,即使 allow_inside_git)', async () => {
     const e = cfgEnv();
-    const y = patch('data_dir: /home/u/.kw/demo', 'data_dir: /repo/out/data\n  allow_inside_git: true');
+    const y = patch(
+      'data_dir: /home/u/.kw/demo',
+      'data_dir: /repo/out/data\n  allow_inside_git: true',
+    );
     const r = await codeOf(e.validate(y));
     expect(r.code).toBe('E_PATH_IN_TOOL_REPO');
     expect(exitCodeOf('E_PATH_IN_TOOL_REPO')).toBe(3);
@@ -198,7 +281,11 @@ describe('路径规则进入配置校验(退出码 2 / 3)', () => {
     e.mem.mkdirp('/work/proj/.git');
     const y = patch('data_dir: /home/u/.kw/demo', 'data_dir: /work/proj/data');
     expect((await codeOf(e.validate(y))).code).toBe('E_PATH_IN_GIT_TREE');
-    await expect(e.validate(patch('data_dir: /home/u/.kw/demo', 'data_dir: /work/proj/data\n  allow_inside_git: true'))).resolves.toBeTruthy();
+    await expect(
+      e.validate(
+        patch('data_dir: /home/u/.kw/demo', 'data_dir: /work/proj/data\n  allow_inside_git: true'),
+      ),
+    ).resolves.toBeTruthy();
   });
 });
 
@@ -216,7 +303,10 @@ describe('第 1 块策略规则(退出码 3)', () => {
       expires_at: "2026-12-01T00:00:00Z"
       approved_by: someone
       approved_on: "2026-05-30"`;
-    const real = patch('corpus: fixture', 'corpus: real').replace('allow_categories: [docs]', `allow_categories: [docs]${approval}`);
+    const real = patch('corpus: fixture', 'corpus: real').replace(
+      'allow_categories: [docs]',
+      `allow_categories: [docs]${approval}`,
+    );
     const r = await codeOf(e.validate(real));
     expect(r.code).toBe('E_CORPUS_REAL_UNAVAILABLE');
     expect(exitCodeOf(r.code as KwErrorCode)).toBe(3);
@@ -226,7 +316,10 @@ describe('第 1 块策略规则(退出码 3)', () => {
   it('T0.3 fixture 但 fake.script 在 fixture root 之外 -> E_FIXTURE_CONDITION', async () => {
     const e = cfgEnv();
     e.mem.writeFile('/data/corpus/script.json', '{}');
-    const y = patch('script: /repo/examples/synthetic/fake-script.json', 'script: /data/corpus/script.json');
+    const y = patch(
+      'script: /repo/examples/synthetic/fake-script.json',
+      'script: /data/corpus/script.json',
+    );
     const r = await codeOf(e.validate(y));
     expect(r.code).toBe('E_FIXTURE_CONDITION');
     expect(r.detail['reason']).toBe('script_outside_fixture_roots');
@@ -240,7 +333,10 @@ describe('第 1 块策略规则(退出码 3)', () => {
     const e2 = cfgEnv();
     e2.mem.writeFile('/data/corpus/.kw-fixture', 'synthetic\n');
     e2.mem.writeFile('/data/corpus/s.json', '{}');
-    const y = patch('root: /repo/examples/synthetic', 'root: /data/corpus').replace('/repo/examples/synthetic/fake-script.json', '/data/corpus/s.json');
+    const y = patch('root: /repo/examples/synthetic', 'root: /data/corpus').replace(
+      '/repo/examples/synthetic/fake-script.json',
+      '/data/corpus/s.json',
+    );
     expect((await codeOf(e2.validate(y))).detail['reason']).toBe('root_outside_tool_repo');
   });
   it('X1:标记与脚本是外链 -> E_FIXTURE_CONDITION 且外部对象未被读取', async () => {
@@ -263,15 +359,24 @@ describe('第 1 块策略规则(退出码 3)', () => {
     const e = cfgEnv();
     e.mem.writeFile('/data/corpus/sub/s.json', '{}');
     e.mem.symlink('/data/corpus/sub', '/repo/examples/synthetic/linked');
-    const y = patch('script: /repo/examples/synthetic/fake-script.json', 'script: /repo/examples/synthetic/linked/s.json');
+    const y = patch(
+      'script: /repo/examples/synthetic/fake-script.json',
+      'script: /repo/examples/synthetic/linked/s.json',
+    );
     expect((await codeOf(e.validate(y))).code).toBe('E_FIXTURE_CONDITION');
     expect(e.rec.touching('/data/corpus').filter((x) => x.op === 'open')).toEqual([]);
   });
   it('适配器第 1 块不可用 -> E_ADAPTER_UNAVAILABLE;claude-cli + real -> E_ADAPTER_EXPERIMENTAL', async () => {
     const e = cfgEnv();
-    const gw = patch('adapter: fake\n  fake:\n    script: /repo/examples/synthetic/fake-script.json', 'adapter: gateway\n  endpoint_env: E\n  api_key_env: K\n  models: {extract: a, verify: b, curate: c}');
+    const gw = patch(
+      'adapter: fake\n  fake:\n    script: /repo/examples/synthetic/fake-script.json',
+      'adapter: gateway\n  endpoint_env: E\n  api_key_env: K\n  models: {extract: a, verify: b, curate: c}',
+    );
     expect((await codeOf(e.validate(gw))).code).toBe('E_ADAPTER_UNAVAILABLE');
-    const cli = patch('corpus: fixture', 'corpus: real').replace('adapter: fake\n  fake:\n    script: /repo/examples/synthetic/fake-script.json', 'adapter: claude-cli\n  endpoint_env: E\n  api_key_env: K\n  models: {extract: a, verify: b, curate: c}');
+    const cli = patch('corpus: fixture', 'corpus: real').replace(
+      'adapter: fake\n  fake:\n    script: /repo/examples/synthetic/fake-script.json',
+      'adapter: claude-cli\n  endpoint_env: E\n  api_key_env: K\n  models: {extract: a, verify: b, curate: c}',
+    );
     expect((await codeOf(e.validate(cli))).code).toBe('E_ADAPTER_EXPERIMENTAL');
   });
   it('X5:storage.backend 非 local -> E_BACKEND_UNAVAILABLE(形状缺项则退出码 2)', async () => {
@@ -285,8 +390,15 @@ describe('第 1 块策略规则(退出码 3)', () => {
     const NOW = new Date('2026-06-01T00:00:00Z');
     expect(() => requireRealApprovals(c, NOW, 'acct', 'none:')).toThrow(KwError);
     const ap = (purpose: 'extract' | 'verify'): (typeof c.egress.approvals)[number] => ({
-      id: purpose, purpose, adapter: 'fake', endpoint: 'none:', account: 'acct', categories: ['docs'],
-      expires_at: '2026-12-01T00:00:00Z', approved_by: 'x', approved_on: '2026-05-01',
+      id: purpose,
+      purpose,
+      adapter: 'fake',
+      endpoint: 'none:',
+      account: 'acct',
+      categories: ['docs'],
+      expires_at: '2026-12-01T00:00:00Z',
+      approved_by: 'x',
+      approved_on: '2026-05-01',
     });
     c.egress.approvals = [ap('extract')];
     expect(() => requireRealApprovals(c, NOW, 'acct', 'none:')).toThrow(KwError);
@@ -304,14 +416,33 @@ describe('退出码映射表', () => {
     }
   });
   it.each([
-    ['E_CONFIG', 2], ['E_CONFIG_HALF', 2], ['E_CONFIG_SECRET_LITERAL', 2], ['E_CONFIG_YAML_FEATURE', 2],
-    ['E_CONFIG_SYMLINK', 2], ['E_SOURCE_OVERLAP', 2], ['E_PATH_OVERLAP', 2],
-    ['E_CORPUS_REAL_UNAVAILABLE', 3], ['E_FIXTURE_CONDITION', 3], ['E_APPROVAL_MISSING', 3],
-    ['E_APPROVAL_DESTINATION', 3], ['E_PATH_IN_TOOL_REPO', 3], ['E_PATH_IN_GIT_TREE', 3],
-    ['E_PATH_PERMS', 3], ['E_PATH_LEAF', 3], ['E_ADAPTER_UNAVAILABLE', 3], ['E_BACKEND_UNAVAILABLE', 3],
-    ['E_SNAPSHOT_UNSEALED', 6], ['E_SNAPSHOT_MISMATCH', 6], ['E_SNAPSHOT_EXTRA_FILE', 6],
-    ['E_SNAPSHOT_MISSING_FILE', 6], ['E_RACE', 6], ['E_SCAN_FAILED', 6],
-    ['E_STORE_CORRUPT', 7], ['E_COMMIT_UNKNOWN', 7], ['E_BUILD_LOCKED', 8], ['E_LEDGER_CORRUPT', 4],
+    ['E_CONFIG', 2],
+    ['E_CONFIG_HALF', 2],
+    ['E_CONFIG_SECRET_LITERAL', 2],
+    ['E_CONFIG_YAML_FEATURE', 2],
+    ['E_CONFIG_SYMLINK', 2],
+    ['E_SOURCE_OVERLAP', 2],
+    ['E_PATH_OVERLAP', 2],
+    ['E_CORPUS_REAL_UNAVAILABLE', 3],
+    ['E_FIXTURE_CONDITION', 3],
+    ['E_APPROVAL_MISSING', 3],
+    ['E_APPROVAL_DESTINATION', 3],
+    ['E_PATH_IN_TOOL_REPO', 3],
+    ['E_PATH_IN_GIT_TREE', 3],
+    ['E_PATH_PERMS', 3],
+    ['E_PATH_LEAF', 3],
+    ['E_ADAPTER_UNAVAILABLE', 3],
+    ['E_BACKEND_UNAVAILABLE', 3],
+    ['E_SNAPSHOT_UNSEALED', 6],
+    ['E_SNAPSHOT_MISMATCH', 6],
+    ['E_SNAPSHOT_EXTRA_FILE', 6],
+    ['E_SNAPSHOT_MISSING_FILE', 6],
+    ['E_RACE', 6],
+    ['E_SCAN_FAILED', 6],
+    ['E_STORE_CORRUPT', 7],
+    ['E_COMMIT_UNKNOWN', 7],
+    ['E_BUILD_LOCKED', 8],
+    ['E_LEDGER_CORRUPT', 4],
   ] as const)('%s -> %i', (code, exit) => {
     expect(exitCodeOf(code)).toBe(exit);
     expect(new KwError(code).exitCode).toBe(exit);

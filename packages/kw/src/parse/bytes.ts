@@ -41,7 +41,7 @@ export function cpToUnit(s: string, cp: number): number {
 }
 export function unitToCp(s: string, unit: number): number {
   let cp = 0;
-  for (let u = 0; u < unit && u < s.length; ) {
+  for (let u = 0; u < unit && u < s.length;) {
     const c = s.charCodeAt(u);
     u += c >= 0xd800 && c <= 0xdbff && u + 1 < s.length ? 2 : 1;
     cp++;

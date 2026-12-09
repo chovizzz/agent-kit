@@ -1,13 +1,6 @@
 import * as nodeFs from 'node:fs';
 import { constants as C } from 'node:fs';
-import type {
-  DirEntryLite,
-  DirHandle,
-  FsKind,
-  FsPort,
-  OpenMode,
-  StatLite,
-} from '../ports/fs.js';
+import type { DirEntryLite, DirHandle, FsKind, FsPort, OpenMode, StatLite } from '../ports/fs.js';
 import { FsExistsError, FsNotFoundError } from '../ports/fs.js';
 
 const fsp = nodeFs.promises;

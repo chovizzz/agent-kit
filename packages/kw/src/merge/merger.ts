@@ -31,16 +31,26 @@ const effOf = (c: IssuedRecord, snapshotDate: string): boolean =>
   c.has_effective_statement &&
   (c.claim.effective_date === undefined || c.claim.effective_date <= snapshotDate);
 
-function buildGroup(value_norm: string, recs: IssuedRecord[], supporting: IssuedRecord[], snapshotDate: string): Group {
+function buildGroup(
+  value_norm: string,
+  recs: IssuedRecord[],
+  supporting: IssuedRecord[],
+  snapshotDate: string,
+): Group {
   const effs = recs.filter((c) => effOf(c, snapshotDate));
   const explicit = effs.length > 0;
   const future = recs.some(
-    (c) => c.has_effective_statement && c.claim.effective_date !== undefined && c.claim.effective_date > snapshotDate,
+    (c) =>
+      c.has_effective_statement &&
+      c.claim.effective_date !== undefined &&
+      c.claim.effective_date > snapshotDate,
   );
   // 组权威由一条具体记录承载:explicit 时只算已生效记录(防止拼出不存在的授权)
   const carriers = explicit ? effs : recs;
   const A = Math.max(...carriers.map((c) => c.authority));
-  const dates = carriers.map((c) => c.claim.effective_date).filter((d): d is string => d !== undefined);
+  const dates = carriers
+    .map((c) => c.claim.effective_date)
+    .filter((d): d is string => d !== undefined);
   const D = dates.length === 0 ? undefined : dates.reduce((a, b) => (a >= b ? a : b));
   return { value_norm, recs, supporting, explicit, future, A, D };
 }
@@ -76,7 +86,11 @@ export function computeEdges(
         bump('edge_authority_lower');
         continue;
       }
-      if (c.claim.effective_date !== undefined && w.D !== undefined && c.claim.effective_date < w.D) {
+      if (
+        c.claim.effective_date !== undefined &&
+        w.D !== undefined &&
+        c.claim.effective_date < w.D
+      ) {
         bump('edge_date_inverted');
         continue;
       }
@@ -152,20 +166,33 @@ export function classifyRows(ctx: ClassifyCtx): Map<string, Classified> {
     );
   for (const g of ctx.groups.values()) {
     const v = g.value_norm;
-    if (ctx.S.has(v)) out.set(v, { status: 'superseded', reason: 'superseded' }); // R1
-    else if (g.A < Astar) out.set(v, { status: 'unconfirmed', reason: 'outranked', dissent: true }); // R2
-    else if (ctx.cycles.has(v)) out.set(v, { status: 'conflict', reason: 'supersede_cycle' }); // R3
-    else if (T.length >= 2) out.set(v, { status: 'conflict', reason: 'same_authority_disagreement' }); // R4
-    else if (!g.explicit && g.future) out.set(v, { status: 'unconfirmed', reason: 'future_effective' }); // R5
-    else if (!g.explicit) out.set(v, { status: 'unconfirmed', reason: 'no_effective_statement' }); // R6
-    else if (lostNonEmpty) out.set(v, { status: 'unconfirmed', reason: 'lost_source' }); // R7
-    else if (shadow(g)) out.set(v, { status: 'unconfirmed', reason: 'shadowed_by_unverified' }); // R8
+    if (ctx.S.has(v))
+      out.set(v, { status: 'superseded', reason: 'superseded' }); // R1
+    else if (g.A < Astar)
+      out.set(v, { status: 'unconfirmed', reason: 'outranked', dissent: true }); // R2
+    else if (ctx.cycles.has(v))
+      out.set(v, { status: 'conflict', reason: 'supersede_cycle' }); // R3
+    else if (T.length >= 2)
+      out.set(v, { status: 'conflict', reason: 'same_authority_disagreement' }); // R4
+    else if (!g.explicit && g.future)
+      out.set(v, { status: 'unconfirmed', reason: 'future_effective' }); // R5
+    else if (!g.explicit)
+      out.set(v, { status: 'unconfirmed', reason: 'no_effective_statement' }); // R6
+    else if (lostNonEmpty)
+      out.set(v, { status: 'unconfirmed', reason: 'lost_source' }); // R7
+    else if (shadow(g))
+      out.set(v, { status: 'unconfirmed', reason: 'shadowed_by_unverified' }); // R8
     else out.set(v, { status: 'current', reason: 'current' }); // R9
   }
   return out;
 }
 
-const STATE_ORDER: Record<Status, number> = { current: 0, conflict: 1, unconfirmed: 2, superseded: 3 };
+const STATE_ORDER: Record<Status, number> = {
+  current: 0,
+  conflict: 1,
+  unconfirmed: 2,
+  superseded: 3,
+};
 
 function rowIdOf(factId: string, valueNorm: string): string {
   return sha256Hex(`${factId}\0${valueNorm}`).slice(0, 12);
@@ -178,13 +205,18 @@ function evidenceOf(recs: IssuedRecord[]): ValueRow['evidence'] {
 }
 
 function pickValue(recs: IssuedRecord[]): string {
-  const best = [...recs].sort((a, b) => b.authority - a.authority || (a.record_id < b.record_id ? -1 : 1))[0];
+  const best = [...recs].sort(
+    (a, b) => b.authority - a.authority || (a.record_id < b.record_id ? -1 : 1),
+  )[0];
   return (best as IssuedRecord).claim.value;
 }
 
 export function factIdFor(project: string, r: IssuedRecord): string {
   const c = r.claim;
-  return 'f-' + sha256Canonical([project, c.entity_type, c.entity_key, c.attribute, c.scope]).slice(0, 24);
+  return (
+    'f-' +
+    sha256Canonical([project, c.entity_type, c.entity_key, c.attribute, c.scope]).slice(0, 24)
+  );
 }
 
 function cmp(a: string, b: string): number {
@@ -215,7 +247,10 @@ function mergeFact(
   }
   const groups = new Map<string, Group>();
   for (const k of [...byNorm.keys()].sort(cmp)) {
-    groups.set(k, buildGroup(k, byNorm.get(k) as IssuedRecord[], hByNorm.get(k) ?? [], input.snapshot_date));
+    groups.set(
+      k,
+      buildGroup(k, byNorm.get(k) as IssuedRecord[], hByNorm.get(k) ?? [], input.snapshot_date),
+    );
   }
   // P4–P6
   const edges = computeEdges(groups, hedged, input.snapshot_date, edgeRejections);
@@ -243,7 +278,11 @@ function mergeFact(
       status: c.status,
       reason: c.reason,
       ...(c.status === 'superseded'
-        ? { superseded_by: (supersededBy.get(g.value_norm) ?? []).map((v) => rowIdOf(factId, v)).sort(cmp) }
+        ? {
+            superseded_by: (supersededBy.get(g.value_norm) ?? [])
+              .map((v) => rowIdOf(factId, v))
+              .sort(cmp),
+          }
         : {}),
       record_ids: g.recs.map((r) => r.record_id).sort(cmp),
       evidence: evidenceOf(all),
@@ -271,7 +310,9 @@ function mergeFact(
   }
   rows.sort(
     (a, b) =>
-      STATE_ORDER[a.status] - STATE_ORDER[b.status] || b.max_authority - a.max_authority || cmp(a.value_norm, b.value_norm),
+      STATE_ORDER[a.status] - STATE_ORDER[b.status] ||
+      b.max_authority - a.max_authority ||
+      cmp(a.value_norm, b.value_norm),
   );
   const outcome: Fact['outcome'] = rows.some((r) => r.status === 'current')
     ? 'current'
@@ -323,7 +364,10 @@ export function createMerger(auth: Pick<RecordAuthenticator, 'verify'>): Merger 
   };
 }
 
-export function assertSigned(records: IssuedRecord[], auth: Pick<RecordAuthenticator, 'verify'>): void {
+export function assertSigned(
+  records: IssuedRecord[],
+  auth: Pick<RecordAuthenticator, 'verify'>,
+): void {
   // MUTATION-ANCHOR: M-MERGE-MAC
   for (const r of records) {
     if (!auth.verify(r)) throw new KwError('E_RECORD_UNSIGNED', { record_id: String(r.record_id) });

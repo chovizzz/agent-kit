@@ -84,7 +84,11 @@ export function matchGlob(pattern: readonly string[], comps: readonly string[]):
       r =
         rec(i + 1, j) ||
         (j < comps.length && !(comps[j] as string).startsWith('.') && rec(i, j + 1));
-    } else r = j < comps.length && matchComponent(pattern[i] as string, comps[j] as string) && rec(i + 1, j + 1);
+    } else
+      r =
+        j < comps.length &&
+        matchComponent(pattern[i] as string, comps[j] as string) &&
+        rec(i + 1, j + 1);
     memo.set(key, r);
     return r;
   };
@@ -102,9 +106,7 @@ export function prefixMayMatch(pattern: readonly string[], dirComps: readonly st
     if (j === dirComps.length) r = i < pattern.length;
     else if (i === pattern.length) r = false;
     else if (pattern[i] === '**') {
-      r =
-        rec(i + 1, j) ||
-        (!(dirComps[j] as string).startsWith('.') && rec(i, j + 1));
+      r = rec(i + 1, j) || (!(dirComps[j] as string).startsWith('.') && rec(i, j + 1));
     } else r = matchComponent(pattern[i] as string, dirComps[j] as string) && rec(i + 1, j + 1);
     memo.set(key, r);
     return r;

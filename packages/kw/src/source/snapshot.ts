@@ -56,7 +56,11 @@ async function ensureDir(fs: FsPort, path: string, mode: number): Promise<void> 
 }
 
 /** 封存 = 把 `.partial` 目录整体重命名为最终名(之前权限已封好)。§3.4 */
-export async function sealSnapshot(fs: FsPort, stagedRoot: string, p: SealPayload): Promise<string> {
+export async function sealSnapshot(
+  fs: FsPort,
+  stagedRoot: string,
+  p: SealPayload,
+): Promise<string> {
   // MUTATION-ANCHOR: M-SNAP-SEAL
   const id = p.manifest.snapshot_id;
   const partial = `${stagedRoot}/${id}.partial`;
@@ -95,7 +99,11 @@ export async function sealSnapshot(fs: FsPort, stagedRoot: string, p: SealPayloa
   return final;
 }
 
-async function readChecked(fs: FsPort, path: string, what: 'manifest' | 'file'): Promise<Uint8Array> {
+async function readChecked(
+  fs: FsPort,
+  path: string,
+  what: 'manifest' | 'file',
+): Promise<Uint8Array> {
   let st;
   try {
     st = await fs.lstat(path);
@@ -109,7 +117,8 @@ async function readChecked(fs: FsPort, path: string, what: 'manifest' | 'file'):
   const fd = await fs.open(path, 'read');
   try {
     const fst = await fs.fstat(fd);
-    if (identityOf(fst) !== identityOf(st)) throw new KwError('E_SNAPSHOT_MISMATCH', { reason: 'identity' });
+    if (identityOf(fst) !== identityOf(st))
+      throw new KwError('E_SNAPSHOT_MISMATCH', { reason: 'identity' });
     const parts: Uint8Array[] = [];
     let total = 0;
     for (;;) {
@@ -193,13 +202,15 @@ export async function verifySnapshot(dir: string, fs: FsPort): Promise<Manifest>
   } catch {
     throw new KwError('E_SNAPSHOT_MISMATCH', { reason: 'manifest_unparsable' });
   }
-  if (!isManifestShape(parsed)) throw new KwError('E_SNAPSHOT_MISMATCH', { reason: 'manifest_shape' });
+  if (!isManifestShape(parsed))
+    throw new KwError('E_SNAPSHOT_MISMATCH', { reason: 'manifest_shape' });
   const m = parsed;
   const { snapshot_id: _sid, manifest_sha256: _msha, ...rest } = m;
   void _sid;
   void _msha;
   const digest = sha256Canonical(rest);
-  if (digest !== m.manifest_sha256) throw new KwError('E_SNAPSHOT_MISMATCH', { reason: 'manifest_sha' });
+  if (digest !== m.manifest_sha256)
+    throw new KwError('E_SNAPSHOT_MISMATCH', { reason: 'manifest_sha' });
   if (m.snapshot_id !== snapshotIdOf(m.generation, digest)) {
     throw new KwError('E_SNAPSHOT_MISMATCH', { reason: 'snapshot_id' });
   }
@@ -212,17 +223,20 @@ export async function verifySnapshot(dir: string, fs: FsPort): Promise<Manifest>
       throw new KwError('E_SNAPSHOT_EXTRA_FILE', { path: name });
     }
   }
-  if (!top.has('files') || !top.has('private')) throw new KwError('E_SNAPSHOT_MISSING_FILE', { path: 'top' });
+  if (!top.has('files') || !top.has('private'))
+    throw new KwError('E_SNAPSHOT_MISSING_FILE', { path: 'top' });
 
   // private/ 恰好一个文件
   const priv = await walkTree(fs, `${dir}/private`);
-  if (priv.bad.length > 0 || priv.dirs.length > 0) throw new KwError('E_SNAPSHOT_EXTRA_FILE', { path: 'private' });
+  if (priv.bad.length > 0 || priv.dirs.length > 0)
+    throw new KwError('E_SNAPSHOT_EXTRA_FILE', { path: 'private' });
   if (priv.files.length === 0) throw new KwError('E_SNAPSHOT_MISSING_FILE', { path: 'private' });
   if (priv.files.length !== 1 || priv.files[0] !== PRIVATE_HASHES) {
     throw new KwError('E_SNAPSHOT_EXTRA_FILE', { path: 'private' });
   }
   const privBytes = await readChecked(fs, `${dir}/private/${PRIVATE_HASHES}`, 'file');
-  if (sha256Hex(privBytes) !== m.private_sha256) throw new KwError('E_SNAPSHOT_MISMATCH', { reason: 'private_sha' });
+  if (sha256Hex(privBytes) !== m.private_sha256)
+    throw new KwError('E_SNAPSHOT_MISMATCH', { reason: 'private_sha' });
 
   // files/ exact-set
   const tree = await walkTree(fs, `${dir}/files`);
@@ -236,7 +250,8 @@ export async function verifySnapshot(dir: string, fs: FsPort): Promise<Manifest>
     const parts = f.split('/');
     for (let i = 1; i < parts.length; i++) ancestors.add(parts.slice(0, i).join('/'));
   }
-  for (const d of tree.dirs) if (!ancestors.has(d)) throw new KwError('E_SNAPSHOT_EXTRA_FILE', { path: d + '/' });
+  for (const d of tree.dirs)
+    if (!ancestors.has(d)) throw new KwError('E_SNAPSHOT_EXTRA_FILE', { path: d + '/' });
 
   for (const f of m.files) {
     const bytes = await readChecked(fs, `${dir}/files/${f.path}`, 'file');

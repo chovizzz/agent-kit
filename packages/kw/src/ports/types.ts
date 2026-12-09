@@ -10,9 +10,7 @@ export type FieldRef =
   | { kind: 'csv'; record_index: number; column: number };
 
 export type ScopeRule =
-  | { kind: 'none' }
-  | { kind: 'fixed'; value: string }
-  | { kind: 'path_segment'; index: number };
+  { kind: 'none' } | { kind: 'fixed'; value: string } | { kind: 'path_segment'; index: number };
 
 export type ManifestFile = {
   path: string;

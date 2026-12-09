@@ -30,7 +30,8 @@ export function fieldKey(f: FieldRef): string {
   return f.kind === 'json' ? `j:${f.record_index}:${f.pointer}` : `c:${f.record_index}:${f.column}`;
 }
 
-const esc = (v: string): string => v.replace(/\\/g, '\\\\').replace(/\r/g, '\\r').replace(/\n/g, '\\n');
+const esc = (v: string): string =>
+  v.replace(/\\/g, '\\\\').replace(/\r/g, '\\r').replace(/\n/g, '\\n');
 
 export type ParsedStruct = {
   records: StructRecord[];
@@ -61,7 +62,11 @@ export function parseStructured(bytes: Uint8Array, cfg: StructCfg): ParsedStruct
         record_index,
         display,
         { start: node.start, end: node.end },
-        leaves.map((l) => ({ group: groupOfPointer(l.pointer), text: `${l.pointer}: ${esc(l.decoded)}`, leaf: l })),
+        leaves.map((l) => ({
+          group: groupOfPointer(l.pointer),
+          text: `${l.pointer}: ${esc(l.decoded)}`,
+          leaf: l,
+        })),
         (l: JsonLeaf) => ({ kind: 'json', record_index, pointer: l.pointer }),
       );
     });
@@ -85,7 +90,10 @@ export function parseStructured(bytes: Uint8Array, cfg: StructCfg): ParsedStruct
     const first = fields[0];
     const last = fields[fields.length - 1];
     const span = { start: first?.start ?? 0, end: last?.end ?? 0 };
-    const display = keyCol !== undefined && (fields[keyCol]?.value.length ?? 0) > 0 ? fields[keyCol]?.value : undefined;
+    const display =
+      keyCol !== undefined && (fields[keyCol]?.value.length ?? 0) > 0
+        ? fields[keyCol]?.value
+        : undefined;
     const leaves = fields.map((f, col) => ({
       group: String(col),
       text: `${header ? (header[col] as string) : ''}[${col}]: ${esc(f.value)}`,
@@ -204,7 +212,8 @@ export function entityKeyOfRecord(
   const fileId = sha256Hex(file);
   if (isRedactedText(r.display_key)) return `r:${fileId}:#${r.record_index}`;
   const k = normalizeKey(r.display_key);
-  if (dups.has(k) && cfg.duplicate_key === 'disambiguate') return `d:${fileId}:${k}#${r.record_index}`;
+  if (dups.has(k) && cfg.duplicate_key === 'disambiguate')
+    return `d:${fileId}:${k}#${r.record_index}`;
   return `k:${k}`;
 }
 
@@ -219,12 +228,20 @@ export function packRecords(
   const drafts: StructChunkDraft[] = [];
   let cur: StructRecord[] = [];
   let curLen = 0;
-  const infoOf = (r: StructRecord, text: string, suffix = ''): { info: RecordInfo; block: SourceBlock } => {
+  const infoOf = (
+    r: StructRecord,
+    text: string,
+    suffix = '',
+  ): { info: RecordInfo; block: SourceBlock } => {
     const stable = recordStableKey(r, parsed.duplicateKeys) + suffix;
     const id = sha256Hex(`${file}\0${stable}`).slice(0, 32);
     const ek = entityKeyOfRecord(r, file, parsed.duplicateKeys, cfg, hasKeyConfig);
     return {
-      info: { record_index: r.record_index, source_block_id: id, ...(ek !== undefined ? { entity_key: ek } : {}) },
+      info: {
+        record_index: r.record_index,
+        source_block_id: id,
+        ...(ek !== undefined ? { entity_key: ek } : {}),
+      },
       block: {
         source_block_id: id,
         stable_key: stable,
@@ -248,7 +265,9 @@ export function packRecords(
       fields: cur.flatMap((r) => r.fields),
       partial: false,
       locator: { kind, first: first.record_index, last: last.record_index },
-      ...(cur.length === 1 && first.display_key !== undefined ? { record_key: first.display_key } : {}),
+      ...(cur.length === 1 && first.display_key !== undefined
+        ? { record_key: first.display_key }
+        : {}),
     });
     cur = [];
     curLen = 0;

@@ -90,18 +90,27 @@ export async function issue(b: BoundEvidence, deps: IssueDeps): Promise<IssueOut
   // 1. 归属:实体与属性任一非 supported -> 整条丢弃(防止「真引文挂错实体 / 属性」)
   // MUTATION-ANCHOR: M-JUDGE-ENTITY
   if (v.entity !== SUPPORTED || v.attribute !== SUPPORTED) {
-    return { kind: 'gap', code: 'semantic_unsupported', hint: hintOf(b, deps.project, 'entity_or_attribute') };
+    return {
+      kind: 'gap',
+      code: 'semantic_unsupported',
+      hint: hintOf(b, deps.project, 'entity_or_attribute'),
+    };
   }
   // 2. 陈述与值
   if (v.statement !== SUPPORTED || v.value !== SUPPORTED) {
-    return { kind: 'gap', code: 'semantic_unsupported', hint: hintOf(b, deps.project, 'statement_or_value') };
+    return {
+      kind: 'gap',
+      code: 'semantic_unsupported',
+      hint: hintOf(b, deps.project, 'statement_or_value'),
+    };
   }
   // 3. 生效:仅当候选声明了生效语义且判定器核实
   // MUTATION-ANCHOR: M-JUDGE-EFFECTIVE
   const hasEffective = b.effective_claimed && v.effective === SUPPORTED;
   // 4. 日期:缺失或非 supported -> 只去掉日期,不影响 has_effective_statement
   // MUTATION-ANCHOR: M-JUDGE-DATE
-  const date = b.effective_date !== undefined && v.effective_date === SUPPORTED ? b.effective_date : undefined;
+  const date =
+    b.effective_date !== undefined && v.effective_date === SUPPORTED ? b.effective_date : undefined;
   // 5. 作用域:非 supported 回退源的 scope 规则值(此处 b.scope 已含回退,故需区分候选自带的值)
   // 6. 取代目标
   // MUTATION-ANCHOR: M-JUDGE-SUPTARGET
@@ -121,7 +130,12 @@ export async function issue(b: BoundEvidence, deps: IssueDeps): Promise<IssueOut
     statement_type: b.statement_type,
     ...(date !== undefined ? { effective_date: date } : {}),
     ...(keepEdge && b.supersedes
-      ? { supersedes: { target_value_norm: b.supersedes.target_value_norm, evidence: b.supersedes.evidence } }
+      ? {
+          supersedes: {
+            target_value_norm: b.supersedes.target_value_norm,
+            evidence: b.supersedes.evidence,
+          },
+        }
       : {}),
   };
   const record_id = sha256Canonical({

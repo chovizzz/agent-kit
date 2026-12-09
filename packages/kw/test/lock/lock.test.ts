@@ -5,7 +5,12 @@ import { acquireOwnedLock } from '../../src/lock/owned-lock.js';
 import type { OwnedLockOptions } from '../../src/lock/owned-lock.js';
 import { MemFs } from '../helpers/mem-fs.js';
 
-function env(): { mem: MemFs; tick: (ms: number) => void; clock: Clock; mk: (o: Partial<OwnedLockOptions> & { pid: number }) => OwnedLockOptions } {
+function env(): {
+  mem: MemFs;
+  tick: (ms: number) => void;
+  clock: Clock;
+  mk: (o: Partial<OwnedLockOptions> & { pid: number }) => OwnedLockOptions;
+} {
   const mem = new MemFs();
   mem.mkdirp('/s');
   let t = Date.parse('2026-06-01T00:00:00Z');
@@ -60,7 +65,9 @@ describe('OwnedLock(§0)', () => {
     const e = env();
     await acquireOwnedLock(e.mk({ pid: 10 }));
     e.tick(10 * 60 * 60 * 1000); // 十小时
-    expect(await codeOf(acquireOwnedLock(e.mk({ pid: 11, isPidAlive: () => true })))).toBe('E_LOCK_TIMEOUT');
+    expect(await codeOf(acquireOwnedLock(e.mk({ pid: 11, isPidAlive: () => true })))).toBe(
+      'E_LOCK_TIMEOUT',
+    );
     expect((JSON.parse(e.mem.readText('/s/.lock')) as { pid: number }).pid).toBe(10);
   });
   it('持有者已死(同主机 pid 不存在)才回收', async () => {
@@ -73,7 +80,9 @@ describe('OwnedLock(§0)', () => {
   it('不同主机的持有者即使 pid 不存在也不回收', async () => {
     const e = env();
     await acquireOwnedLock(e.mk({ pid: 10, host: 'other' }));
-    expect(await codeOf(acquireOwnedLock(e.mk({ pid: 11, isPidAlive: () => false })))).toBe('E_LOCK_TIMEOUT');
+    expect(await codeOf(acquireOwnedLock(e.mk({ pid: 11, isPidAlive: () => false })))).toBe(
+      'E_LOCK_TIMEOUT',
+    );
   });
   it('无法解析 owner(旧崩溃遗留 / 人工损坏)-> E_LOCK_UNCLASSIFIED,不回收', async () => {
     const e = env();
@@ -115,7 +124,11 @@ describe('OwnedLock(§0)', () => {
     const e = env();
     const h = await acquireOwnedLock(e.mk({ pid: 10 }));
     e.mem.removeTree('/s/.lock');
-    e.mem.writeFile('/s/.lock', JSON.stringify({ pid: 99, host: 'h1', nonce: 'other', ts: 'x' }), 0o600);
+    e.mem.writeFile(
+      '/s/.lock',
+      JSON.stringify({ pid: 99, host: 'h1', nonce: 'other', ts: 'x' }),
+      0o600,
+    );
     expect(await codeOf(h.assertHeld())).toBe('E_LOCK_LOST');
   });
 });

@@ -23,7 +23,10 @@ export type World = {
   rec: RecordingFs;
   cfg: ValidatedConfig;
   addSource(id: string, root: string, opts?: SrcOpts): ValidatedSource;
-  freeze(gen?: number, deps?: Partial<FreezeDeps>): ReturnType<ReturnType<typeof createSourceReader>['freeze']>;
+  freeze(
+    gen?: number,
+    deps?: Partial<FreezeDeps>,
+  ): ReturnType<ReturnType<typeof createSourceReader>['freeze']>;
 };
 
 export function baseConfig(): ValidatedConfig {

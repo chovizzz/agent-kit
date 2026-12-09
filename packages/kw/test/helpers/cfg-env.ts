@@ -6,7 +6,11 @@ import { MemFs } from './mem-fs.js';
 
 export const NOW = new Date('2026-06-01T08:00:00Z');
 
-export type CfgEnv = { mem: MemFs; rec: RecordingFs; validate: (yaml: string) => Promise<ValidatedConfig> };
+export type CfgEnv = {
+  mem: MemFs;
+  rec: RecordingFs;
+  validate: (yaml: string) => Promise<ValidatedConfig>;
+};
 
 export function cfgEnv(): CfgEnv {
   const mem = new MemFs(1000);
@@ -68,7 +72,9 @@ export function patch(from: string, to: string, base = BASE_YAML): string {
   return base.replace(from, to);
 }
 
-export async function codeOf(p: Promise<unknown>): Promise<{ code: string; detail: Record<string, unknown> }> {
+export async function codeOf(
+  p: Promise<unknown>,
+): Promise<{ code: string; detail: Record<string, unknown> }> {
   try {
     await p;
   } catch (e) {

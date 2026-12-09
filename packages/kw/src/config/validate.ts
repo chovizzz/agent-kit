@@ -25,12 +25,12 @@ export type ValidateDeps = {
 
 type Obj = Record<string, unknown>;
 
-const bad = (path: string, reason: string): never => {
+function bad(path: string, reason: string): never {
   throw new KwError('E_CONFIG', { path, reason });
-};
-const half = (missing: string[]): never => {
+}
+function half(missing: string[]): never {
   throw new KwError('E_CONFIG_HALF', { missing: missing.join(',') });
-};
+}
 
 function isObj(v: unknown): v is Obj {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -219,14 +219,19 @@ function validateSource(raw: unknown, i: number): RawSource {
   for (const g of [...include, ...exclude]) if (!isValidGlob(g)) bad(`${p}.include`, 'bad_glob');
   const format = asStr(o['format'], `${p}.format`) as Format;
   if (!['markdown', 'text', 'json', 'csv'].includes(format)) bad(`${p}.format`, 'bad_enum');
-  const authority = o['authority'] === undefined ? 50 : asInt(o['authority'], `${p}.authority`, 0, 100);
+  const authority =
+    o['authority'] === undefined ? 50 : asInt(o['authority'], `${p}.authority`, 0, 100);
   const scope = validateScope(o['scope'], `${p}.scope`);
   if (o['follow_symlinks'] !== undefined) {
-    if (o['follow_symlinks'] !== false) throw new KwError('E_CONFIG_SYMLINK', { path: `${p}.follow_symlinks` });
+    if (o['follow_symlinks'] !== false)
+      throw new KwError('E_CONFIG_SYMLINK', { path: `${p}.follow_symlinks` });
   }
   const max_file_bytes =
-    o['max_file_bytes'] === undefined ? 1_048_576 : asInt(o['max_file_bytes'], `${p}.max_file_bytes`, 1);
-  const dup = o['duplicate_key'] === undefined ? 'reject' : asStr(o['duplicate_key'], `${p}.duplicate_key`);
+    o['max_file_bytes'] === undefined
+      ? 1_048_576
+      : asInt(o['max_file_bytes'], `${p}.max_file_bytes`, 1);
+  const dup =
+    o['duplicate_key'] === undefined ? 'reject' : asStr(o['duplicate_key'], `${p}.duplicate_key`);
   if (dup !== 'reject' && dup !== 'disambiguate') bad(`${p}.duplicate_key`, 'bad_enum');
 
   // csv.* / json.* 只能出现在对应格式的源上(一半配置第 4 条)
@@ -236,7 +241,8 @@ function validateSource(raw: unknown, i: number): RawSource {
   if (o['csv'] !== undefined) {
     const c = asObj(o['csv'], `${p}.csv`);
     noUnknown(c, `${p}.csv`, ['delimiter', 'header', 'key_column']);
-    const delimiter = c['delimiter'] === undefined ? ',' : asStr(c['delimiter'], `${p}.csv.delimiter`);
+    const delimiter =
+      c['delimiter'] === undefined ? ',' : asStr(c['delimiter'], `${p}.csv.delimiter`);
     if (delimiter.length !== 1 || delimiter === '"' || delimiter === '\r' || delimiter === '\n') {
       bad(`${p}.csv.delimiter`, 'bad_delimiter');
     }
@@ -256,7 +262,8 @@ function validateSource(raw: unknown, i: number): RawSource {
     const j = asObj(o['json'], `${p}.json`);
     noUnknown(j, `${p}.json`, ['records_pointer', 'key_pointer']);
     const rp = j['records_pointer'];
-    if (rp !== undefined && typeof rp !== 'string') bad(`${p}.json.records_pointer`, 'not_a_string');
+    if (rp !== undefined && typeof rp !== 'string')
+      bad(`${p}.json.records_pointer`, 'not_a_string');
     const kp = j['key_pointer'];
     if (kp !== undefined && typeof kp !== 'string') bad(`${p}.json.key_pointer`, 'not_a_string');
     json = {
@@ -301,7 +308,8 @@ function validateApproval(raw: unknown, i: number, now: Date): Approval {
   const missing = APPROVAL_FIELDS.filter((f) => o[f] === undefined).map((f) => `${p}.${f}`);
   if (missing.length > 0) half(missing);
   const purpose = asStr(o['purpose'], `${p}.purpose`) as Approval['purpose'];
-  if (!['extract', 'verify', 'curate', 'storage', 'export'].includes(purpose)) bad(`${p}.purpose`, 'bad_enum');
+  if (!['extract', 'verify', 'curate', 'storage', 'export'].includes(purpose))
+    bad(`${p}.purpose`, 'bad_enum');
   const endpoint = asStr(o['endpoint'], `${p}.endpoint`);
   if (normalizeOrigin(endpoint) === null) bad(`${p}.endpoint`, 'bad_origin');
   const expires = asStr(o['expires_at'], `${p}.expires_at`);
@@ -330,7 +338,8 @@ function validateScan(raw: unknown): ValidatedConfig['egress']['scan'] {
   if (o['entropy'] !== undefined) {
     const e = asObj(o['entropy'], `${p}.entropy`);
     noUnknown(e, `${p}.entropy`, ['enabled', 'min_len', 'bits_per_char']);
-    const enabled = e['enabled'] === undefined ? true : asBool(e['enabled'], `${p}.entropy.enabled`);
+    const enabled =
+      e['enabled'] === undefined ? true : asBool(e['enabled'], `${p}.entropy.enabled`);
     if (enabled) {
       const missing = (['min_len', 'bits_per_char'] as const)
         .filter((k) => e[k] === undefined)
@@ -339,21 +348,26 @@ function validateScan(raw: unknown): ValidatedConfig['egress']['scan'] {
     }
     entropy = {
       enabled,
-      min_len: e['min_len'] === undefined ? entropy.min_len : asInt(e['min_len'], `${p}.entropy.min_len`, 1),
+      min_len:
+        e['min_len'] === undefined
+          ? entropy.min_len
+          : asInt(e['min_len'], `${p}.entropy.min_len`, 1),
       bits_per_char:
         e['bits_per_char'] === undefined
           ? entropy.bits_per_char
           : asNum(e['bits_per_char'], `${p}.entropy.bits_per_char`, 0, 8),
     };
   }
-  const custom_regex = o['custom_regex'] === undefined ? [] : strList(o['custom_regex'], `${p}.custom_regex`);
+  const custom_regex =
+    o['custom_regex'] === undefined ? [] : strList(o['custom_regex'], `${p}.custom_regex`);
   custom_regex.forEach((r, i) => compileSafeRegex(r, `${p}.custom_regex[${i}]`, 'gu'));
   const onHit = o['on_hit'] === undefined ? 'redact' : asStr(o['on_hit'], `${p}.on_hit`);
   if (onHit !== 'redact' && onHit !== 'block') bad(`${p}.on_hit`, 'bad_enum');
   return {
     builtin: o['builtin'] === undefined ? true : asBool(o['builtin'], `${p}.builtin`),
     entropy,
-    custom_terms: o['custom_terms'] === undefined ? [] : strList(o['custom_terms'], `${p}.custom_terms`),
+    custom_terms:
+      o['custom_terms'] === undefined ? [] : strList(o['custom_terms'], `${p}.custom_terms`),
     custom_regex,
     on_hit: onHit,
   };
@@ -361,10 +375,29 @@ function validateScan(raw: unknown): ValidatedConfig['egress']['scan'] {
 
 function validateBudget(raw: unknown): ValidatedConfig['model']['budget'] {
   const p = 'model.budget';
-  if (raw === undefined) return half([`${p}.call_max_tokens`, `${p}.build_max_tokens`, `${p}.daily_max_tokens`, `${p}.max_concurrency`]);
+  if (raw === undefined)
+    return half([
+      `${p}.call_max_tokens`,
+      `${p}.build_max_tokens`,
+      `${p}.daily_max_tokens`,
+      `${p}.max_concurrency`,
+    ]);
   const o = asObj(raw, p);
-  noUnknown(o, p, ['call_max_tokens', 'build_max_tokens', 'daily_max_tokens', 'max_concurrency', 'timezone', 'unit', 'price_per_mtok']);
-  const need = ['call_max_tokens', 'build_max_tokens', 'daily_max_tokens', 'max_concurrency'] as const;
+  noUnknown(o, p, [
+    'call_max_tokens',
+    'build_max_tokens',
+    'daily_max_tokens',
+    'max_concurrency',
+    'timezone',
+    'unit',
+    'price_per_mtok',
+  ]);
+  const need = [
+    'call_max_tokens',
+    'build_max_tokens',
+    'daily_max_tokens',
+    'max_concurrency',
+  ] as const;
   const missing = need.filter((k) => o[k] === undefined).map((k) => `${p}.${k}`);
   if (missing.length > 0) half(missing);
   const call = asInt(o['call_max_tokens'], `${p}.call_max_tokens`, 1);
@@ -425,7 +458,18 @@ const FIXTURE_MARKER = '.kw-fixture';
 export async function validateConfig(text: string, deps: ValidateDeps): Promise<ValidatedConfig> {
   const top = parseStrictYaml(text);
   scanSecretLiterals(top);
-  noUnknown(top, '', ['version', 'project', 'paths', 'sources', 'egress', 'model', 'storage', 'serve', 'lost_ack', 'eval']);
+  noUnknown(top, '', [
+    'version',
+    'project',
+    'paths',
+    'sources',
+    'egress',
+    'model',
+    'storage',
+    'serve',
+    'lost_ack',
+    'eval',
+  ]);
   for (const req of ['version', 'project', 'sources', 'egress', 'model'] as const) {
     if (top[req] === undefined) bad(req, 'required');
   }
@@ -446,11 +490,16 @@ export async function validateConfig(text: string, deps: ValidateDeps): Promise<
   const pa = top['paths'] === undefined ? {} : asObj(top['paths'], 'paths');
   noUnknown(pa, 'paths', ['data_dir', 'allow_inside_git']);
   const data_dir = expandPath(
-    pa['data_dir'] === undefined ? `${deps.homeDir}/.kw/${name}` : asStr(pa['data_dir'], 'paths.data_dir'),
+    pa['data_dir'] === undefined
+      ? `${deps.homeDir}/.kw/${name}`
+      : asStr(pa['data_dir'], 'paths.data_dir'),
     deps,
     'paths.data_dir',
   );
-  const allow_inside_git = pa['allow_inside_git'] === undefined ? false : asBool(pa['allow_inside_git'], 'paths.allow_inside_git');
+  const allow_inside_git =
+    pa['allow_inside_git'] === undefined
+      ? false
+      : asBool(pa['allow_inside_git'], 'paths.allow_inside_git');
 
   // sources
   const rawSources = asList(top['sources'], 'sources', 1, 64).map((s, i) => validateSource(s, i));
@@ -469,9 +518,14 @@ export async function validateConfig(text: string, deps: ValidateDeps): Promise<
     eg['statement_types'] === undefined
       ? [...STATEMENT_TYPES]
       : strList(eg['statement_types'], 'egress.statement_types');
-  for (const t of statement_types) if (!(STATEMENT_TYPES as readonly string[]).includes(t)) bad('egress.statement_types', 'bad_enum');
+  for (const t of statement_types)
+    if (!(STATEMENT_TYPES as readonly string[]).includes(t))
+      bad('egress.statement_types', 'bad_enum');
   const scan = validateScan(eg['scan']);
-  const approvals = eg['approvals'] === undefined ? [] : asList(eg['approvals'], 'egress.approvals').map((a, i) => validateApproval(a, i, deps.now));
+  const approvals =
+    eg['approvals'] === undefined
+      ? []
+      : asList(eg['approvals'], 'egress.approvals').map((a, i) => validateApproval(a, i, deps.now));
   const apIds = new Set<string>();
   for (const a of approvals) {
     if (apIds.has(a.id)) bad('egress.approvals', 'duplicate_id');
@@ -480,22 +534,49 @@ export async function validateConfig(text: string, deps: ValidateDeps): Promise<
 
   // model
   const mo = asObj(top['model'], 'model');
-  noUnknown(mo, 'model', ['adapter', 'endpoint_env', 'api_key_env', 'models', 'params', 'timeout', 'retry', 'failure', 'budget', 'fake']);
+  noUnknown(mo, 'model', [
+    'adapter',
+    'endpoint_env',
+    'api_key_env',
+    'models',
+    'params',
+    'timeout',
+    'retry',
+    'failure',
+    'budget',
+    'fake',
+  ]);
   const adapter = mo['adapter'] === undefined ? 'gateway' : asStr(mo['adapter'], 'model.adapter');
-  if (!['gateway', 'claude-api', 'claude-cli', 'fake'].includes(adapter)) bad('model.adapter', 'bad_enum');
+  if (!['gateway', 'claude-api', 'claude-cli', 'fake'].includes(adapter))
+    bad('model.adapter', 'bad_enum');
   const budget = validateBudget(mo['budget']);
   const params = mo['params'] === undefined ? {} : asObj(mo['params'], 'model.params');
   noUnknown(params, 'model.params', ['temperature', 'max_output_tokens']);
-  const max_output_tokens = params['max_output_tokens'] === undefined ? 2048 : asInt(params['max_output_tokens'], 'model.params.max_output_tokens', 1);
-  const temperature = params['temperature'] === undefined ? 0 : asNum(params['temperature'], 'model.params.temperature', 0, 1);
+  const max_output_tokens =
+    params['max_output_tokens'] === undefined
+      ? 2048
+      : asInt(params['max_output_tokens'], 'model.params.max_output_tokens', 1);
+  const temperature =
+    params['temperature'] === undefined
+      ? 0
+      : asNum(params['temperature'], 'model.params.temperature', 0, 1);
   const timeout_ms = mo['timeout'] === undefined ? 120_000 : asDur(mo['timeout'], 'model.timeout');
   const retry = mo['retry'] === undefined ? {} : asObj(mo['retry'], 'model.retry');
   noUnknown(retry, 'model.retry', ['max_attempts']);
-  const max_attempts = retry['max_attempts'] === undefined ? 3 : asInt(retry['max_attempts'], 'model.retry.max_attempts', 1, 5);
+  const max_attempts =
+    retry['max_attempts'] === undefined
+      ? 3
+      : asInt(retry['max_attempts'], 'model.retry.max_attempts', 1, 5);
   const failure = mo['failure'] === undefined ? {} : asObj(mo['failure'], 'model.failure');
   noUnknown(failure, 'model.failure', ['max_rate', 'policy_stop_streak']);
-  const max_rate = failure['max_rate'] === undefined ? 0.1 : asNum(failure['max_rate'], 'model.failure.max_rate', 0, 1);
-  const policy_stop_streak = failure['policy_stop_streak'] === undefined ? 3 : asInt(failure['policy_stop_streak'], 'model.failure.policy_stop_streak', 1);
+  const max_rate =
+    failure['max_rate'] === undefined
+      ? 0.1
+      : asNum(failure['max_rate'], 'model.failure.max_rate', 0, 1);
+  const policy_stop_streak =
+    failure['policy_stop_streak'] === undefined
+      ? 3
+      : asInt(failure['policy_stop_streak'], 'model.failure.policy_stop_streak', 1);
 
   let endpoint_env: string | undefined;
   let api_key_env: string | undefined;
@@ -505,11 +586,16 @@ export async function validateConfig(text: string, deps: ValidateDeps): Promise<
     if (mo['endpoint_env'] === undefined) missing.push('model.endpoint_env');
     if (mo['api_key_env'] === undefined) missing.push('model.api_key_env');
     const mm = mo['models'] === undefined ? {} : asObj(mo['models'], 'model.models');
-    for (const k of ['extract', 'verify', 'curate']) if (mm[k] === undefined) missing.push(`model.models.${k}`);
+    for (const k of ['extract', 'verify', 'curate'])
+      if (mm[k] === undefined) missing.push(`model.models.${k}`);
     if (missing.length > 0) half(missing);
     endpoint_env = asStr(mo['endpoint_env'], 'model.endpoint_env', /^[A-Z_][A-Z0-9_]*$/);
     api_key_env = asStr(mo['api_key_env'], 'model.api_key_env', /^[A-Z_][A-Z0-9_]*$/);
-    models = { extract: asStr(mm['extract'], 'model.models.extract'), verify: asStr(mm['verify'], 'model.models.verify'), curate: asStr(mm['curate'], 'model.models.curate') };
+    models = {
+      extract: asStr(mm['extract'], 'model.models.extract'),
+      verify: asStr(mm['verify'], 'model.models.verify'),
+      curate: asStr(mm['curate'], 'model.models.curate'),
+    };
   }
   let fakeRaw: { script: string; judge_script?: string } | undefined;
   if (adapter === 'fake') {
@@ -518,7 +604,15 @@ export async function validateConfig(text: string, deps: ValidateDeps): Promise<
     if (f['script'] === undefined) half(['model.fake.script']);
     fakeRaw = {
       script: expandPath(asStr(f['script'], 'model.fake.script'), deps, 'model.fake.script'),
-      ...(f['judge_script'] !== undefined ? { judge_script: expandPath(asStr(f['judge_script'], 'model.fake.judge_script'), deps, 'model.fake.judge_script') } : {}),
+      ...(f['judge_script'] !== undefined
+        ? {
+            judge_script: expandPath(
+              asStr(f['judge_script'], 'model.fake.judge_script'),
+              deps,
+              'model.fake.judge_script',
+            ),
+          }
+        : {}),
     };
   } else if (mo['fake'] !== undefined) bad('model.fake', 'only_for_fake');
 
@@ -529,16 +623,29 @@ export async function validateConfig(text: string, deps: ValidateDeps): Promise<
   if (!['local', 'ssh', 'cloudflare'].includes(backend)) bad('storage.backend', 'bad_enum');
   const loc = st['local'] === undefined ? {} : asObj(st['local'], 'storage.local');
   noUnknown(loc, 'storage.local', ['root', 'keep_releases']);
-  const storeRoot = expandPath(loc['root'] === undefined ? `${data_dir}/store` : asStr(loc['root'], 'storage.local.root'), deps, 'storage.local.root');
-  const keep_releases = loc['keep_releases'] === undefined ? 5 : asInt(loc['keep_releases'], 'storage.local.keep_releases', 1);
+  const storeRoot = expandPath(
+    loc['root'] === undefined ? `${data_dir}/store` : asStr(loc['root'], 'storage.local.root'),
+    deps,
+    'storage.local.root',
+  );
+  const keep_releases =
+    loc['keep_releases'] === undefined
+      ? 5
+      : asInt(loc['keep_releases'], 'storage.local.keep_releases', 1);
   let ssh: ValidatedConfig['storage']['ssh'];
   let cloudflare: ValidatedConfig['storage']['cloudflare'];
   if (backend === 'ssh') {
     const s = st['ssh'] === undefined ? {} : asObj(st['ssh'], 'storage.ssh');
     noUnknown(s, 'storage.ssh', ['host', 'dir', 'approval_id']);
-    const missing = ['host', 'dir', 'approval_id'].filter((k) => s[k] === undefined).map((k) => `storage.ssh.${k}`);
+    const missing = ['host', 'dir', 'approval_id']
+      .filter((k) => s[k] === undefined)
+      .map((k) => `storage.ssh.${k}`);
     if (missing.length > 0) half(missing);
-    ssh = { host: asStr(s['host'], 'storage.ssh.host'), dir: asStr(s['dir'], 'storage.ssh.dir'), approval_id: asStr(s['approval_id'], 'storage.ssh.approval_id') };
+    ssh = {
+      host: asStr(s['host'], 'storage.ssh.host'),
+      dir: asStr(s['dir'], 'storage.ssh.dir'),
+      approval_id: asStr(s['approval_id'], 'storage.ssh.approval_id'),
+    };
   } else if (st['ssh'] !== undefined) bad('storage.ssh', 'backend_mismatch');
   if (backend === 'cloudflare') {
     const s = st['cloudflare'] === undefined ? {} : asObj(st['cloudflare'], 'storage.cloudflare');
@@ -564,26 +671,50 @@ export async function validateConfig(text: string, deps: ValidateDeps): Promise<
   if (sv['remote'] !== undefined) {
     const r = asObj(sv['remote'], 'serve.remote');
     noUnknown(r, 'serve.remote', ['token_env', 'project_scope']);
-    const missing = ['token_env', 'project_scope'].filter((k) => r[k] === undefined).map((k) => `serve.remote.${k}`);
+    const missing = ['token_env', 'project_scope']
+      .filter((k) => r[k] === undefined)
+      .map((k) => `serve.remote.${k}`);
     if (missing.length > 0) half(missing);
-    remote = { token_env: asStr(r['token_env'], 'serve.remote.token_env'), project_scope: asStr(r['project_scope'], 'serve.remote.project_scope') };
+    remote = {
+      token_env: asStr(r['token_env'], 'serve.remote.token_env'),
+      project_scope: asStr(r['project_scope'], 'serve.remote.project_scope'),
+    };
   }
-  const lost_ack = top['lost_ack'] === undefined ? [] : asList(top['lost_ack'], 'lost_ack').map((x, i) => {
-    const p = `lost_ack[${i}]`;
-    const o = asObj(x, p);
-    noUnknown(o, p, ['fact_id', 'block_id', 'release_id', 'by', 'on']);
-    const missing = ['fact_id', 'block_id', 'release_id', 'by', 'on'].filter((k) => o[k] === undefined).map((k) => `${p}.${k}`);
-    if (missing.length > 0) half(missing);
-    return { fact_id: asStr(o['fact_id'], `${p}.fact_id`), block_id: asStr(o['block_id'], `${p}.block_id`), release_id: asStr(o['release_id'], `${p}.release_id`), by: asStr(o['by'], `${p}.by`), on: asStr(o['on'], `${p}.on`) };
-  });
+  const lost_ack =
+    top['lost_ack'] === undefined
+      ? []
+      : asList(top['lost_ack'], 'lost_ack').map((x, i) => {
+          const p = `lost_ack[${i}]`;
+          const o = asObj(x, p);
+          noUnknown(o, p, ['fact_id', 'block_id', 'release_id', 'by', 'on']);
+          const missing = ['fact_id', 'block_id', 'release_id', 'by', 'on']
+            .filter((k) => o[k] === undefined)
+            .map((k) => `${p}.${k}`);
+          if (missing.length > 0) half(missing);
+          return {
+            fact_id: asStr(o['fact_id'], `${p}.fact_id`),
+            block_id: asStr(o['block_id'], `${p}.block_id`),
+            release_id: asStr(o['release_id'], `${p}.release_id`),
+            by: asStr(o['by'], `${p}.by`),
+            on: asStr(o['on'], `${p}.on`),
+          };
+        });
   let evalCfg: ValidatedConfig['eval'];
   if (top['eval'] !== undefined) {
     const e = asObj(top['eval'], 'eval');
     noUnknown(e, 'eval', ['questions', 'baseline', 'thresholds']);
-    const missing = ['questions', 'thresholds'].filter((k) => e[k] === undefined).map((k) => `eval.${k}`);
+    const missing = ['questions', 'thresholds']
+      .filter((k) => e[k] === undefined)
+      .map((k) => `eval.${k}`);
     if (missing.length > 0) half(missing);
     const th = asObj(e['thresholds'], 'eval.thresholds');
-    const need = ['answer_rate_min', 'wrong_current_max', 'should_refuse_answered_max', 'conflict_missed_max', 'citation_support_min'];
+    const need = [
+      'answer_rate_min',
+      'wrong_current_max',
+      'should_refuse_answered_max',
+      'conflict_missed_max',
+      'citation_support_min',
+    ];
     noUnknown(th, 'eval.thresholds', need);
     const miss2 = need.filter((k) => th[k] === undefined).map((k) => `eval.thresholds.${k}`);
     if (miss2.length > 0) half(miss2);
@@ -595,13 +726,20 @@ export async function validateConfig(text: string, deps: ValidateDeps): Promise<
   }
 
   // ---- 跨字段规则(退出码 2 一组)----
-  if (max_output_tokens > budget.call_max_tokens) bad('model.params.max_output_tokens', 'X7_exceeds_call_max');
+  if (max_output_tokens > budget.call_max_tokens)
+    bad('model.params.max_output_tokens', 'X7_exceeds_call_max');
   for (const c of allow_categories) {
-    if (!rawSources.some((s) => s.cfg.category === c)) bad('egress.allow_categories', 'X6_no_source_for_category');
+    if (!rawSources.some((s) => s.cfg.category === c))
+      bad('egress.allow_categories', 'X6_no_source_for_category');
   }
 
   // 源根:必须是已存在目录;不得是 / 或家目录;不得与另一源 root 相等
-  const guard = new PathGuard({ fs: deps.fs, uid: deps.uid, toolRepoRoot: deps.toolRepoRoot, allowInsideGit: allow_inside_git });
+  const guard = new PathGuard({
+    fs: deps.fs,
+    uid: deps.uid,
+    toolRepoRoot: deps.toolRepoRoot,
+    allowInsideGit: allow_inside_git,
+  });
   const sources: ValidatedSource[] = [];
   const realRoots: string[] = [];
   for (let i = 0; i < rawSources.length; i++) {
@@ -644,7 +782,8 @@ export async function validateConfig(text: string, deps: ValidateDeps): Promise<
   if (adapter !== 'fake') throw new KwError('E_ADAPTER_UNAVAILABLE', { adapter });
   assertCorpusRealRule(corpus);
   let fake: ValidatedConfig['model']['fake'];
-  if (corpus === 'fixture') fake = await checkFixtureConditions(deps.fs, sources, fakeRaw, deps.toolRepoRoot);
+  if (corpus === 'fixture')
+    fake = await checkFixtureConditions(deps.fs, sources, fakeRaw, deps.toolRepoRoot);
 
   const hints = { source_not_allowed: sources.filter((s) => !s.allowed).map((s) => s.id) };
   return {
@@ -653,7 +792,12 @@ export async function validateConfig(text: string, deps: ValidateDeps): Promise<
     project: { name, language, corpus, entity_types },
     paths: { data_dir: realData, allow_inside_git },
     sources,
-    egress: { allow_categories, statement_types: statement_types as ValidatedConfig['egress']['statement_types'], scan, approvals },
+    egress: {
+      allow_categories,
+      statement_types: statement_types as ValidatedConfig['egress']['statement_types'],
+      scan,
+      approvals,
+    },
     model: {
       adapter: adapter as ValidatedConfig['model']['adapter'],
       ...(endpoint_env !== undefined ? { endpoint_env } : {}),
@@ -666,8 +810,17 @@ export async function validateConfig(text: string, deps: ValidateDeps): Promise<
       budget,
       ...(fake ? { fake } : {}),
     },
-    storage: { backend: 'local', local: { root: realStore, keep_releases }, ...(ssh ? { ssh } : {}), ...(cloudflare ? { cloudflare } : {}) },
-    serve: { skill: sv['skill'] === undefined ? true : asBool(sv['skill'], 'serve.skill'), mcp: { stdio: mcp['stdio'] === undefined ? true : asBool(mcp['stdio'], 'serve.mcp.stdio') }, ...(remote ? { remote } : {}) },
+    storage: {
+      backend: 'local',
+      local: { root: realStore, keep_releases },
+      ...(ssh ? { ssh } : {}),
+      ...(cloudflare ? { cloudflare } : {}),
+    },
+    serve: {
+      skill: sv['skill'] === undefined ? true : asBool(sv['skill'], 'serve.skill'),
+      mcp: { stdio: mcp['stdio'] === undefined ? true : asBool(mcp['stdio'], 'serve.mcp.stdio') },
+      ...(remote ? { remote } : {}),
+    },
     lost_ack,
     ...(evalCfg ? { eval: evalCfg } : {}),
     hints,
@@ -681,9 +834,20 @@ export function assertCorpusRealRule(corpus: 'real' | 'fixture'): void {
 }
 
 /** X3(第 2 块起生效):corpus: real 需要覆盖 extract / verify 的有效审批。1a 提供判定函数与负例。 */
-export function requireRealApprovals(cfg: Pick<ValidatedConfig, 'egress' | 'model'>, now: Date, account: string, endpoint: string): void {
+export function requireRealApprovals(
+  cfg: Pick<ValidatedConfig, 'egress' | 'model'>,
+  now: Date,
+  account: string,
+  endpoint: string,
+): void {
   for (const purpose of ['extract', 'verify'] as const) {
-    const r = checkApproval(cfg.egress.approvals, { adapter: cfg.model.adapter, endpoint, account }, cfg.egress.allow_categories, purpose, now);
+    const r = checkApproval(
+      cfg.egress.approvals,
+      { adapter: cfg.model.adapter, endpoint, account },
+      cfg.egress.allow_categories,
+      purpose,
+      now,
+    );
     if (!r.ok) throw new KwError('E_APPROVAL_MISSING', { purpose });
   }
 }
@@ -707,7 +871,8 @@ export async function checkFixtureConditions(
   for (const s of sources) {
     if (!inTool(s.root)) fail('root_outside_tool_repo');
     const marker = await openUnderRoot(fs, s.root, s.rootIdentity, [FIXTURE_MARKER], 64);
-    if (marker === null || new TextDecoder().decode(marker) !== 'synthetic\n') fail('marker_missing');
+    if (marker === null || new TextDecoder().decode(marker) !== 'synthetic\n')
+      fail('marker_missing');
   }
   const readScript = async (path: string): Promise<void> => {
     for (const s of sources) {

@@ -44,7 +44,8 @@ export const redactStructuredFields: StructuredRedactor = (bytes, parsed, cfg, s
       splices.push({
         start: v.start,
         end: v.end,
-        replacement: cfg.format === 'json' ? JSON.stringify(ph) : csvQuoteIfNeeded(ph, cfg.csv.delimiter),
+        replacement:
+          cfg.format === 'json' ? JSON.stringify(ph) : csvQuoteIfNeeded(ph, cfg.csv.delimiter),
       });
     }
   }

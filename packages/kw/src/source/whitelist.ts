@@ -97,7 +97,9 @@ export async function enumerateSource(
       if (dh.identity !== identityOf(st) || (expectId !== null && dh.identity !== expectId)) {
         throw new KwError('E_RACE', { source: src.id, phase: 'opendir' });
       }
-      const entries = (await dh.readdir()).slice().sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+      const entries = (await dh.readdir())
+        .slice()
+        .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
       for (const e of entries) {
         const c = [...comps, e.name];
         if (e.kind === 'dir') {
@@ -120,7 +122,8 @@ async function lstatOrRace(fs: FsPort, p: string): Promise<StatLite> {
   try {
     return await fs.lstat(p);
   } catch (e) {
-    if (e instanceof Error && e.name === 'FsNotFoundError') throw new KwError('E_RACE', { phase: 'vanished' });
+    if (e instanceof Error && e.name === 'FsNotFoundError')
+      throw new KwError('E_RACE', { phase: 'vanished' });
     throw e;
   }
 }

@@ -36,8 +36,7 @@ export function regexStructureProblem(src: string): string | null {
     if (c === ')') {
       const hadQuant = stack.pop() ?? false;
       const next = src[i + 1];
-      const groupQuantified =
-        next === '*' || next === '+' || next === '?' || next === '{';
+      const groupQuantified = next === '*' || next === '+' || next === '?' || next === '{';
       if (hadQuant && groupQuantified && next !== '?') return 'nested_quantifier';
       if (hadQuant && stack.length > 0) stack[stack.length - 1] = true;
       continue;

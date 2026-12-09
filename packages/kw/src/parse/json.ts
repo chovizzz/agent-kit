@@ -260,7 +260,14 @@ export function jsonLeaves(node: JNode, base = ''): JsonLeaf[] {
         evidenceOk: n.value.length > 0,
       });
     } else if (n.t === 'null') {
-      out.push({ pointer: ptr, kind: 'null', decoded: 'null', start: n.start, end: n.end, evidenceOk: false });
+      out.push({
+        pointer: ptr,
+        kind: 'null',
+        decoded: 'null',
+        start: n.start,
+        end: n.end,
+        evidenceOk: false,
+      });
     } else {
       out.push({
         pointer: ptr,

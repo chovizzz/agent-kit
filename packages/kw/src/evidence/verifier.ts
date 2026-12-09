@@ -41,7 +41,10 @@ export function createEvidenceVerifier(deps: VerifierDeps): EvidenceVerifier {
   const { cfg } = deps;
   const keyPatterns = new Map<string, RegExp>();
   for (const [name, et] of Object.entries(cfg.project.entity_types)) {
-    keyPatterns.set(name, compileSafeRegex(et.key.pattern, `project.entity_types.${name}.key.pattern`, 'u'));
+    keyPatterns.set(
+      name,
+      compileSafeRegex(et.key.pattern, `project.entity_types.${name}.key.pattern`, 'u'),
+    );
   }
   const srcById = new Map(cfg.sources.map((s) => [s.id, s]));
   const fileCache = new Map<string, BindFile>();
@@ -93,7 +96,13 @@ export function createEvidenceVerifier(deps: VerifierDeps): EvidenceVerifier {
           const idn = resolveIdentity(c, chunk, ctx);
           if (idn.ok) {
             hint = {
-              fact_id: factIdOf(cfg.project.name, c.entity_type, idn.entityKey, c.attribute, c.scope ?? file.scope),
+              fact_id: factIdOf(
+                cfg.project.name,
+                c.entity_type,
+                idn.entityKey,
+                c.attribute,
+                c.scope ?? file.scope,
+              ),
               authority: file.authority,
               ...(c.effective_date !== undefined ? { effective_date: c.effective_date } : {}),
               value_norm: normalizeText(c.value),

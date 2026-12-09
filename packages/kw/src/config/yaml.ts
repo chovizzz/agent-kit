@@ -18,7 +18,9 @@ export function parseStrictYaml(text: string): Record<string, unknown> {
   if (doc.errors.length > 0) {
     const codes = doc.errors.map((e) => e.code);
     if (codes.includes('DUPLICATE_KEY')) throw new KwError('E_CONFIG', { reason: 'duplicate_key' });
-    if (codes.some((c) => c === 'ALIAS_PROPS' || c === 'BAD_ALIAS' || c === 'RESOURCE_EXHAUSTION')) {
+    if (
+      codes.some((c) => c === 'ALIAS_PROPS' || c === 'BAD_ALIAS' || c === 'RESOURCE_EXHAUSTION')
+    ) {
       throw new KwError('E_CONFIG_YAML_FEATURE', { reason: 'alias' });
     }
     throw new KwError('E_CONFIG', { reason: 'yaml_syntax' });
@@ -36,7 +38,8 @@ export function parseStrictYaml(text: string): Record<string, unknown> {
     Pair(_k, pair) {
       const key = pair.key as { value?: unknown } | null;
       if (key && key.value === '<<') feature = 'merge_key';
-      if (key && typeof key.value === 'string' && FORBIDDEN_KEYS.has(key.value)) feature = 'forbidden_key';
+      if (key && typeof key.value === 'string' && FORBIDDEN_KEYS.has(key.value))
+        feature = 'forbidden_key';
     },
   });
   if (feature !== null) throw new KwError('E_CONFIG_YAML_FEATURE', { reason: feature });

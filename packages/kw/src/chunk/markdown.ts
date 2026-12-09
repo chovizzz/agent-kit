@@ -53,7 +53,11 @@ function fenceMask(text: string, lines: Line[]): boolean[] {
 }
 
 function headingText(rest: string): string {
-  return rest.trim().replace(/[ \t]+#+[ \t]*$/, '').replace(/^#+[ \t]*$/, '').trim();
+  return rest
+    .trim()
+    .replace(/[ \t]+#+[ \t]*$/, '')
+    .replace(/^#+[ \t]*$/, '')
+    .trim();
 }
 
 /** 按 ATX 标题切(§4.2)。`withHeadings=false`(text 格式):整个文件是一个无标题文档。 */
@@ -80,7 +84,8 @@ export function mdBlocks(text: string, withHeadings: boolean): MdBlock[] {
       flush(l.start);
       first = false;
       const level = (m[1] as string).length;
-      while (stack.length > 0 && (stack[stack.length - 1] as { level: number }).level >= level) stack.pop();
+      while (stack.length > 0 && (stack[stack.length - 1] as { level: number }).level >= level)
+        stack.pop();
       stack.push({ level, text: headingText(m[2] as string) });
       curHeadings = stack.map((s) => s.text);
       curStart = l.start;
@@ -128,7 +133,12 @@ function splitOversize(text: string, start: number, end: number): Array<[number,
       j++;
       if (sub.slice(l.start, l.contentEnd).trim().length === 0) {
         // 空行:并入后继续吞后续空行
-        while (j < lines.length && !mask[j] && sub.slice((lines[j] as Line).start, (lines[j] as Line).contentEnd).trim().length === 0) j++;
+        while (
+          j < lines.length &&
+          !mask[j] &&
+          sub.slice((lines[j] as Line).start, (lines[j] as Line).contentEnd).trim().length === 0
+        )
+          j++;
         break;
       }
     }

@@ -1,11 +1,11 @@
 import type {
   FactId,
   IssuedRecord,
-  LostAck,
   LostReason,
   Manifest,
   SourceBlock,
 } from '../ports/types.js';
+import type { LostAck } from '../config/types.js';
 import { sha256Hex } from '../util/hash.js';
 import { factIdFor, MERGER_RULES_VERSION } from './merger.js';
 
@@ -55,10 +55,12 @@ export function diffManifests(
     candidates.set(d, h === undefined ? [] : added.filter((a) => curSourceHashes[a] === h));
   }
   const targetCount = new Map<string, number>();
-  for (const l of candidates.values()) if (l.length === 1) targetCount.set(l[0] as string, (targetCount.get(l[0] as string) ?? 0) + 1);
+  for (const l of candidates.values())
+    if (l.length === 1) targetCount.set(l[0] as string, (targetCount.get(l[0] as string) ?? 0) + 1);
   const renamed_paths = new Map<string, string>();
   for (const [d, l] of candidates) {
-    if (l.length === 1 && targetCount.get(l[0] as string) === 1) renamed_paths.set(d, l[0] as string);
+    if (l.length === 1 && targetCount.get(l[0] as string) === 1)
+      renamed_paths.set(d, l[0] as string);
   }
   return {
     renamed_paths,
@@ -72,7 +74,10 @@ export function blockIdOf(file: string, stableKey: string): string {
 }
 
 /** 旧块 id -> 新路径下相同 stable_key 的新块 id(只含被识别为改名的文件的块)。 */
-export function renamedBlockMap(prev: ContribIndex, renamedPaths: Map<string, string>): Map<string, string> {
+export function renamedBlockMap(
+  prev: ContribIndex,
+  renamedPaths: Map<string, string>,
+): Map<string, string> {
   const m = new Map<string, string>();
   for (const k of Object.values(prev.keys)) {
     for (const b of [...k.blocks, ...k.tombstones]) {
@@ -136,7 +141,10 @@ export function computeLostSources(input: LostInput): Map<FactId, LostReason[]> 
     }
   }
 
-  const statusOf = (blockId: string, file: string): { status: 'ok' | 'failed' | 'refused' | 'rejected' | 'deleted'; sha?: string } => {
+  const statusOf = (
+    blockId: string,
+    file: string,
+  ): { status: 'ok' | 'failed' | 'refused' | 'rejected' | 'deleted'; sha?: string } => {
     const st = input.cur.get(blockId);
     if (st) return { status: st.status, sha: st.text_sha256 };
     if (input.rejectedFiles.has(file)) return { status: 'rejected' };
@@ -197,11 +205,19 @@ export function computeLostSources(input: LostInput): Map<FactId, LostReason[]> 
             (r.claim.effective_date !== undefined && r.claim.effective_date >= t.latest_date)),
       );
       const byAck = input.ack.some(
-        (a) => a.fact_id === factId && a.block_id === id && input.prevReleaseId !== null && a.release_id === input.prevReleaseId,
+        (a) =>
+          a.fact_id === factId &&
+          a.block_id === id &&
+          input.prevReleaseId !== null &&
+          a.release_id === input.prevReleaseId,
       );
       if (byEvidence || byAck) keep.delete(id);
     }
-    if (keep.size > 0) out.set(factId, [...keep.values()].sort((a, b) => cmp(a.id, b.id)));
+    if (keep.size > 0)
+      out.set(
+        factId,
+        [...keep.values()].sort((a, b) => cmp(a.id, b.id)),
+      );
   }
   return out;
 }
@@ -214,7 +230,8 @@ export function buildContrib(
   project: string,
 ): ContribIndex {
   const keys: ContribIndex['keys'] = {};
-  const get = (k: string): ContribIndex['keys'][string] => (keys[k] ??= { blocks: [], tombstones: [] });
+  const get = (k: string): ContribIndex['keys'][string] =>
+    (keys[k] ??= { blocks: [], tombstones: [] });
   const acc = new Map<string, ContribBlock>();
   for (const r of records) {
     const k = factIdFor(project, r);

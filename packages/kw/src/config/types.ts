@@ -39,7 +39,13 @@ export type Approval = {
   approved_on: string;
 };
 
-export type LostAck = { fact_id: string; block_id: string; release_id: string; by: string; on: string };
+export type LostAck = {
+  fact_id: string;
+  block_id: string;
+  release_id: string;
+  by: string;
+  on: string;
+};
 
 export type BudgetCfg = {
   call_max_tokens: number;
@@ -92,7 +98,11 @@ export type ValidatedConfig = {
       approval_id: string;
     };
   };
-  serve: { skill: boolean; mcp: { stdio: boolean }; remote?: { token_env: string; project_scope: string } };
+  serve: {
+    skill: boolean;
+    mcp: { stdio: boolean };
+    remote?: { token_env: string; project_scope: string };
+  };
   lost_ack: LostAck[];
   eval?: { questions: string; baseline: 'grep'; thresholds: Record<string, number> };
   /** 校验结果附带的提示(不是错误):T1.5 的 `source_not_allowed`。 */

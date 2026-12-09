@@ -81,7 +81,8 @@ export class PathGuard {
   /** 输出目标检查:工具仓库树(无豁免)、git 树、重叠。返回 realpath 化的目标。 */
   async checkOutput(target: string): Promise<string> {
     const real = await this.resolveTarget(target);
-    if (isInside(real, this.o.toolRepoRoot)) throw new KwError('E_PATH_IN_TOOL_REPO', { path: target });
+    if (isInside(real, this.o.toolRepoRoot))
+      throw new KwError('E_PATH_IN_TOOL_REPO', { path: target });
     if (!this.o.allowInsideGit) {
       const parts = comps(real);
       for (let n = parts.length; n >= 0; n--) {

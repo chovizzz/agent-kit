@@ -40,7 +40,8 @@ export function parseCsv(bytes: Uint8Array, delimiter: string): CsvDoc {
         }
         if (i < n) {
           const c = s[i] as string;
-          if (c !== delimiter && c !== '\n' && c !== '\r') throw new ParseReject('csv_quote_garbage');
+          if (c !== delimiter && c !== '\n' && c !== '\r')
+            throw new ParseReject('csv_quote_garbage');
         }
       } else {
         while (i < n) {

@@ -151,7 +151,8 @@ describe('T2.5 封存即「最终名目录重命名」', () => {
     it(`复制第 k 个文件后注入失败(${which}):留下 .partial,无最终名目录与 MANIFEST,后续拒绝`, async () => {
       const w = makeWorld();
       w.addSource('docs', '/c/docs');
-      for (const n of ['a', 'b', 'c']) w.mem.writeFile(`/c/docs/${n}.md`, `# ${n}\nbody content of file ${n} line\n`);
+      for (const n of ['a', 'b', 'c'])
+        w.mem.writeFile(`/c/docs/${n}.md`, `# ${n}\nbody content of file ${n} line\n`);
       const k = which === 'first' ? 1 : which === 'middle' ? 2 : 3;
       let count = 0;
       w.rec.setHook(async (ev) => {
@@ -168,7 +169,9 @@ describe('T2.5 封存即「最终名目录重命名」', () => {
       expect(w.mem.exists(`${partial.replace(/\.partial$/, '')}`)).toBe(false);
       expect(w.mem.exists(`${partial}/MANIFEST.json`)).toBe(false);
       expect(await codeOf(openSealed(partial, w.rec))).toBe('E_SNAPSHOT_UNSEALED');
-      expect(await codeOf(openSealed(partial.replace(/\.partial$/, ''), w.rec))).toBe('E_SNAPSHOT_UNSEALED');
+      expect(await codeOf(openSealed(partial.replace(/\.partial$/, ''), w.rec))).toBe(
+        'E_SNAPSHOT_UNSEALED',
+      );
     });
   }
 });
@@ -198,7 +201,10 @@ describe('T2.7 扫描脱敏(redact)', () => {
   it('冻结文件不含密钥串;redactions 计数 ≥ 1;错误输出不含原值', async () => {
     const w = makeWorld();
     w.addSource('docs', '/c/docs');
-    w.mem.writeFile('/c/docs/a.md', `# A\nkey is ${FAKE_AWS_KEY} here\nand token ${FAKE_GH_TOKEN} end\n`);
+    w.mem.writeFile(
+      '/c/docs/a.md',
+      `# A\nkey is ${FAKE_AWS_KEY} here\nand token ${FAKE_GH_TOKEN} end\n`,
+    );
     const snap = await w.freeze();
     const frozen = w.mem.readText(`${snap.dir}/files/docs/a.md`);
     expect(frozen).not.toContain(FAKE_AWS_KEY);
@@ -211,7 +217,12 @@ describe('T2.7 扫描脱敏(redact)', () => {
   it('多行命中(PEM)替换为同样行数的占位行,换行符保留', async () => {
     const w = makeWorld();
     w.addSource('docs', '/c/docs');
-    const pem = ['-----BEGIN PRIVATE KEY-----', 'AAAAAAAA', 'BBBBBBBB', '-----END PRIVATE KEY-----'].join('\r\n');
+    const pem = [
+      '-----BEGIN PRIVATE KEY-----',
+      'AAAAAAAA',
+      'BBBBBBBB',
+      '-----END PRIVATE KEY-----',
+    ].join('\r\n');
     w.mem.writeFile('/c/docs/a.md', `# A\r\nbefore\r\n${pem}\r\nafter\r\n`);
     const snap = await w.freeze();
     const frozen = w.mem.readText(`${snap.dir}/files/docs/a.md`);
@@ -264,13 +275,15 @@ describe('T3.10 脱敏后结构复核', () => {
     const w = makeWorld();
     w.addSource('c', '/c/c', { include: ['*.csv'], format: 'csv' });
     w.mem.writeFile('/c/c/a.csv', `id,note\n1,${FAKE_AWS_KEY}\n2,plain note\n`);
-    const buggy: StructuredRedactor = (bytes) => ({
+    const buggy: StructuredRedactor = () => ({
       kind: 'redacted',
       bytes: new TextEncoder().encode('id,note\n1,[REDACTED:aws_key],extra\n2,plain note\n'),
       redactions: new Map([['aws_key', 1]]),
     });
     const snap = await w.freeze(1, { redactStructured: buggy });
-    expect(snap.manifest.rejected).toEqual([{ path: 'c/a.csv', reason: 'redaction_broke_structure' }]);
+    expect(snap.manifest.rejected).toEqual([
+      { path: 'c/a.csv', reason: 'redaction_broke_structure' },
+    ]);
     expect(snap.manifest.files).toEqual([]);
   });
   it('真实脱敏器:按字段替换,其余字节原样,结构不变', async () => {
@@ -291,8 +304,12 @@ describe('范围与作用域', () => {
     w.mem.writeFile('/c/docs/teamA/a.md', '# a\nbody content for team a\n');
     w.mem.writeFile('/c/docs/top.md', '# t\ntop level body content\n');
     const snap = await w.freeze();
-    expect(snap.manifest.files.map((f) => [f.path, f.scope])).toEqual([['docs/teamA/a.md', 'teamA']]);
-    expect(snap.manifest.rejected).toEqual([{ path: 'docs/top.md', reason: 'scope_segment_missing' }]);
+    expect(snap.manifest.files.map((f) => [f.path, f.scope])).toEqual([
+      ['docs/teamA/a.md', 'teamA'],
+    ]);
+    expect(snap.manifest.rejected).toEqual([
+      { path: 'docs/top.md', reason: 'scope_segment_missing' },
+    ]);
   });
   it('两个源命中同一文件 -> E_SOURCE_OVERLAP,拒绝启动', async () => {
     const w = makeWorld();

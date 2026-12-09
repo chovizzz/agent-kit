@@ -1,5 +1,12 @@
 import { KwError } from '../ports/errors.js';
-import type { FieldName, JudgeFailure, JudgeRequest, JudgeResult, SupportJudge, Verdict } from '../ports/types.js';
+import type {
+  FieldName,
+  JudgeFailure,
+  JudgeRequest,
+  JudgeResult,
+  SupportJudge,
+  Verdict,
+} from '../ports/types.js';
 
 export type FakeJudgeRule =
   | { match: (req: JudgeRequest) => boolean; verdicts: Partial<Record<FieldName, Verdict>> }
@@ -23,7 +30,9 @@ export type JudgeScript = {
 export class FakeSupportJudge implements SupportJudge {
   private readonly dflt: Verdict;
   constructor(
-    private readonly opts: { rules: FakeJudgeRule[]; default?: Verdict; strict?: boolean } = { rules: [] },
+    private readonly opts: { rules: FakeJudgeRule[]; default?: Verdict; strict?: boolean } = {
+      rules: [],
+    },
   ) {
     this.dflt = opts.default ?? 'supported';
   }
@@ -52,9 +61,13 @@ export function judgeFromScript(script: JudgeScript): FakeSupportJudge {
   const rules: FakeJudgeRule[] = script.rules.map((r) => {
     const match = (req: JudgeRequest): boolean =>
       (r.quote_contains === undefined || req.quote.includes(r.quote_contains)) &&
-      (r.statement_contains === undefined || (req.fields.statement ?? '').includes(r.statement_contains));
+      (r.statement_contains === undefined ||
+        (req.fields.statement ?? '').includes(r.statement_contains));
     if (r.fail !== undefined) return { match, fail: r.fail };
     return { match, verdicts: r.verdicts ?? {} };
   });
-  return new FakeSupportJudge({ rules, ...(script.default !== undefined ? { default: script.default } : {}) });
+  return new FakeSupportJudge({
+    rules,
+    ...(script.default !== undefined ? { default: script.default } : {}),
+  });
 }

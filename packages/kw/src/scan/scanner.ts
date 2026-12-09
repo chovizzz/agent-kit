@@ -18,7 +18,10 @@ export type ScanConfig = {
 /** 内置规则表(版本化:随契约版本)。 */
 export const BUILTIN_RULES_VERSION = 1;
 const BUILTIN: Array<{ id: string; re: RegExp }> = [
-  { id: 'pem_block', re: /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g },
+  {
+    id: 'pem_block',
+    re: /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g,
+  },
   { id: 'aws_key', re: /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g },
   { id: 'gh_token', re: /\bgh[pousr]_[A-Za-z0-9]{36,}\b/g },
   { id: 'slack_token', re: /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/g },

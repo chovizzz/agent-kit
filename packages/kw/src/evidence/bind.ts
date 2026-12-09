@@ -2,7 +2,14 @@ import type { EntityTypeCfg } from '../config/types.js';
 import { fieldKey } from '../chunk/structured.js';
 import type { ParsedStruct } from '../chunk/structured.js';
 import { byteTable, unitToCp } from '../parse/bytes.js';
-import type { Candidate, Chunk, EvidenceLocator, EvidenceRef, FieldRef, Span } from '../ports/types.js';
+import type {
+  Candidate,
+  Chunk,
+  EvidenceLocator,
+  EvidenceRef,
+  FieldRef,
+  Span,
+} from '../ports/types.js';
 import { cpLength, decodeStrict, sha256Canonical, sha256Hex } from '../util/hash.js';
 import { normalizeKey, normalizeText } from '../util/norm.js';
 import type { VerifierRejectCode } from './codes.js';
@@ -44,15 +51,19 @@ export type BoundEvidence = {
   authority: number;
   effective_date?: string;
   effective_claimed: boolean;
-  supersedes?: { target_value: string; target_value_norm: string; evidence: EvidenceRef; quote: string };
+  supersedes?: {
+    target_value: string;
+    target_value_norm: string;
+    evidence: EvidenceRef;
+    quote: string;
+  };
   /** 取代边在出处校验阶段被丢弃(第 6 步)。 */
   supersede_edge_rejected: boolean;
   chunk_text: string;
 };
 
 export type BindResult =
-  | { ok: true; bound: BoundEvidence }
-  | { ok: false; code: VerifierRejectCode; chunk_id: string };
+  { ok: true; bound: BoundEvidence } | { ok: false; code: VerifierRejectCode; chunk_id: string };
 
 type Domain = { text: string; locate: (idx: number, len: number) => EvidenceLocator };
 
@@ -73,7 +84,11 @@ export function mdDomain(chunk: Chunk, file: BindFile): Domain {
 }
 
 /** json/csv 的搜索域:字段**解码值**,不是原始 token 文本(§5.2 / T3.4、T3.5)。表头与键名不在域内(T3.8)。 */
-export function fieldDomain(chunk: Chunk, file: BindFile, field: FieldRef | undefined): Domain | null {
+export function fieldDomain(
+  chunk: Chunk,
+  file: BindFile,
+  field: FieldRef | undefined,
+): Domain | null {
   // MUTATION-ANCHOR: M-VER-DECODED
   if (!field || !file.parsed) return null;
   if (chunk.format === 'json' ? field.kind !== 'json' : field.kind !== 'csv') return null;
@@ -88,8 +103,20 @@ export function fieldDomain(chunk: Chunk, file: BindFile, field: FieldRef | unde
     locate: (idx, len) => {
       const dec = { start: unitToCp(text, idx), end: unitToCp(text, idx + len) };
       return field.kind === 'json'
-        ? { kind: 'json', record_index: field.record_index, pointer: field.pointer, value_span: span, dec }
-        : { kind: 'csv', record_index: field.record_index, column: field.column, value_span: span, dec };
+        ? {
+            kind: 'json',
+            record_index: field.record_index,
+            pointer: field.pointer,
+            value_span: span,
+            dec,
+          }
+        : {
+            kind: 'csv',
+            record_index: field.record_index,
+            column: field.column,
+            value_span: span,
+            dec,
+          };
     },
   };
 }
@@ -107,7 +134,8 @@ const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[
 
 function quoteProblem(quote: string): VerifierRejectCode | null {
   const n = cpLength(quote);
-  if (n < MIN_QUOTE_CHARS || n > MAX_QUOTE_CHARS || quote.trim().length === 0) return 'quote_length';
+  if (n < MIN_QUOTE_CHARS || n > MAX_QUOTE_CHARS || quote.trim().length === 0)
+    return 'quote_length';
   return null;
 }
 
@@ -213,7 +241,11 @@ export function bindEvidence(
   file: BindFile | undefined,
   ctx: BindContext,
 ): BindResult {
-  const fail = (code: VerifierRejectCode): BindResult => ({ ok: false, code, chunk_id: c.chunk_id });
+  const fail = (code: VerifierRejectCode): BindResult => ({
+    ok: false,
+    code,
+    chunk_id: c.chunk_id,
+  });
   if (!chunk || !file || chunk.file !== file.path) return fail('unknown_chunk');
 
   const main = bindQuote(chunk, file, c.field, c.quote);
@@ -224,9 +256,12 @@ export function bindEvidence(
   if (!idn.ok) return fail(idn.code);
   const entityKey = idn.entityKey;
   if (!ctx.statement_types.includes(c.statement_type)) return fail('statement_type_not_allowed');
-  if (c.effective_date !== undefined && !realDate(c.effective_date)) return fail('bad_effective_date');
-  if (c.value.trim().length === 0 || cpLength(c.value) > MAX_VALUE_CHARS) return fail('value_invalid');
-  if (c.statement.trim().length === 0 || cpLength(c.statement) > MAX_VALUE_CHARS) return fail('statement_invalid');
+  if (c.effective_date !== undefined && !realDate(c.effective_date))
+    return fail('bad_effective_date');
+  if (c.value.trim().length === 0 || cpLength(c.value) > MAX_VALUE_CHARS)
+    return fail('value_invalid');
+  if (c.statement.trim().length === 0 || cpLength(c.statement) > MAX_VALUE_CHARS)
+    return fail('statement_invalid');
 
   const blockId = findRecordBlock(chunk, c.field);
   const evidence = refOf(ctx, chunk, file, blockId, main.locator, c.quote);
@@ -242,7 +277,14 @@ export function bindEvidence(
       supersedes = {
         target_value: c.supersedes.target_value,
         target_value_norm: normalizeText(c.supersedes.target_value),
-        evidence: refOf(ctx, chunk, file, findRecordBlock(chunk, sf), sb.locator, c.supersedes.quote),
+        evidence: refOf(
+          ctx,
+          chunk,
+          file,
+          findRecordBlock(chunk, sf),
+          sb.locator,
+          c.supersedes.quote,
+        ),
         quote: c.supersedes.quote,
       };
     }
