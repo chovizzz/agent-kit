@@ -67,7 +67,9 @@ describe('NodeFs.opendir:枚举绑定到已核对身份的目录(§3.3)', () => 
     mkdirSync(join(root, 'real'));
     symlinkSync(join(root, 'real'), join(root, 'ln'));
     const fs = new NodeFs();
-    await expect(fs.opendir(join(root, 'ln'))).rejects.toThrow();
+    await expect(fs.opendir(join(root, 'ln'))).rejects.toMatchObject({
+      code: expect.stringMatching(/^(ELOOP|ENOTDIR)$/),
+    });
   });
 });
 
@@ -79,7 +81,9 @@ describe('NodeFs.fsyncDir:O_NOFOLLOW 且错误映射', () => {
   it('符号链接目录 -> 拒绝(不跟随)', async () => {
     mkdirSync(join(root, 'real'));
     symlinkSync(join(root, 'real'), join(root, 'ln'));
-    await expect(new NodeFs().fsyncDir(join(root, 'ln'))).rejects.toThrow();
+    await expect(new NodeFs().fsyncDir(join(root, 'ln'))).rejects.toMatchObject({
+      code: expect.stringMatching(/^(ELOOP|ENOTDIR)$/),
+    });
   });
   it('不存在 -> FsNotFoundError(与其他操作同一错误语义)', async () => {
     await expect(new NodeFs().fsyncDir(join(root, 'nope'))).rejects.toBeInstanceOf(FsNotFoundError);

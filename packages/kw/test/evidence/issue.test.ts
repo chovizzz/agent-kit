@@ -399,7 +399,7 @@ describe('判定请求与失败路径', () => {
     });
     expect(await p.verify(p.chunkOf('docs/a.md'), { quote: '即日起启用' })).toMatchObject(expected);
   });
-  it('fake.judge_script 声明式规则:quote_contains 命中,先匹配先得;default 生效', async () => {
+  it('fake.judge_script 声明式规则:quote_contains 命中;default 生效', async () => {
     const j = judgeFromScript({
       rules: [
         { quote_contains: '草案', verdicts: { statement: 'unsupported' } },

@@ -229,6 +229,7 @@ describe('T2.7 扫描脱敏(redact)', () => {
     expect(red.find((r) => r.rule === 'aws_key')?.count).toBeGreaterThanOrEqual(1);
     expect(red.find((r) => r.rule === 'gh_token')?.count).toBeGreaterThanOrEqual(1);
     expect(allDataText(w.mem)).not.toContain(FAKE_AWS_KEY);
+    expect(allDataText(w.mem)).not.toContain(FAKE_GH_TOKEN);
   });
   it('多行命中(PEM)替换为同样行数的占位行,换行符保留', async () => {
     const w = makeWorld();
