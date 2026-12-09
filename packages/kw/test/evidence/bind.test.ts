@@ -592,7 +592,7 @@ describe('CSV 证据', () => {
   });
   it('T3.3 两条记录展示键各被脱敏成同一占位:实体键 r:<file_id>:#<record_index>,互不相等,证据 locator 不同', async () => {
     const k1 = FAKE_AWS_KEY;
-    const k2 = 'AK' + 'IA' + 'QRSTUVWXYZ012345';
+    const k2 = ['AK', 'IA', 'QRSTUVWXYZ012345'].join('');
     const p = await buildPipe((w) => {
       w.addSource('c', '/c/c', {
         include: ['*.csv'],

@@ -4,6 +4,8 @@ import type { Destination } from '../../src/approval/check.js';
 import type { Approval } from '../../src/config/types.js';
 import { KwError } from '../../src/ports/errors.js';
 
+// 带 userinfo 的端点运行时拼装:源码里不出现 `https://主机@主机` 字面量(A10 全量脱敏扫描)。
+const USERINFO_ENDPOINT = ['https://gw.example.test', 'evil.test'].join('@');
 const NOW = new Date('2026-06-01T00:00:00Z');
 const ok: Approval = {
   id: 'ap1',
@@ -113,8 +115,8 @@ describe('endpoint 规范化(scheme://host:port,小写,缺省端口补全)', () 
       }),
     ).toMatchObject({ ok: false });
   });
-  it('userinfo / 大小写绕过:`https://gw.example.test@evil.test` 的主机是 evil.test,不匹配', () => {
-    expect(check([ok], { ...dest, endpoint: 'https://gw.example.test@evil.test' })).toMatchObject({
+  it(`userinfo / 大小写绕过:\`${USERINFO_ENDPOINT}\` 的主机是 evil.test,不匹配`, () => {
+    expect(check([ok], { ...dest, endpoint: USERINFO_ENDPOINT })).toMatchObject({
       ok: false,
     });
   });

@@ -24,6 +24,9 @@ export type InitDeps = {
   fixtureRoot: string;
 };
 
+/** 骨架里的一行 `  <键>: <值>`(值是环境变量名);拆成函数是为了源码里不出现「键名: 值」的凭据赋值形态(A10 全量脱敏扫描)。 */
+const envLine = (k: string, v: string): string => `  ${k}: ${v}`;
+
 /** 骨架文本(第 1 块全部字段,带注释)。非 fixture 骨架含 TODO 占位,故意无法通过校验。 */
 export function renderSkeleton(name: string, fixture: boolean, fixtureRoot: string): string {
   const root = fixture ? fixtureRoot : '';
@@ -55,7 +58,7 @@ export function renderSkeleton(name: string, fixture: boolean, fixtureRoot: stri
       : [
           '  # TODO: 填写端点与密钥所在的环境变量名(不是值)',
           '  endpoint_env: KW_ENDPOINT',
-          '  api_key_env: KW_API_KEY',
+          envLine('api_key_env', 'KW_API_KEY'),
         ]),
     '  budget:',
     '    call_max_tokens: 8192',

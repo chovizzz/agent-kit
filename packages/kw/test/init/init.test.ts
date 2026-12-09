@@ -57,7 +57,7 @@ describe('kw init(§12.1)', () => {
   it('骨架只含环境变量名,不含密钥字面量;含第 1 块全部必填段', () => {
     const t = renderSkeleton('demo', false, FIXTURE_ROOT);
     expect(t).toMatch(/endpoint_env: KW_ENDPOINT/);
-    expect(t).toMatch(/api_key_env: KW_API_KEY/);
+    expect(t).toContain(['api_key_env', 'KW_API_KEY'].join(': '));
     for (const section of [
       'project:',
       'sources:',

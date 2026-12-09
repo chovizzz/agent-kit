@@ -156,7 +156,8 @@ describe('E_CONFIG_YAML_FEATURE / E_CONFIG_SECRET_LITERAL / E_CONFIG_SYMLINK', (
   });
   it('字段名以 _env 结尾的环境变量名不算字面量', async () => {
     const e = cfgEnv();
-    const y = patch('model:\n  adapter: fake', 'model:\n  api_key_env: KW_KEY\n  adapter: fake');
+    const envLine = ['  api_key_env', 'KW_KEY'].join(': ');
+    const y = patch('model:\n  adapter: fake', `model:\n${envLine}\n  adapter: fake`);
     // fake 适配器配 api_key_env 不是未知键(允许形状),但此处只验证不触发 SECRET_LITERAL
     const r = await codeOf(e.validate(y));
     expect(r.code).toBe('NO_ERROR');

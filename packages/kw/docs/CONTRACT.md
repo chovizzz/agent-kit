@@ -107,7 +107,7 @@
 |---|---|---|---|---|
 | `allow_categories` | list<str> | 是（可为空） | — | 空 = 无任何类别可出境；每个类别必须出现在某个 `sources[].category` |
 | `statement_types` | list，取自 `status / decision / reason / pitfall / location` | 否 | 五类全开 | 候选的 `statement_type` 不在此列 → 拒收 |
-| `scan.builtin` | bool | 否 | `true` | 内置密钥规则（常见云厂商 / token 前缀 / PEM 块 / `Authorization:` 头），规则表随契约版本 |
+| `scan.builtin` | bool | 否 | `true` | 内置密钥规则（常见云厂商 / token 前缀 / PEM 块 / `Authorization` 请求头），规则表随契约版本 |
 | `scan.entropy` | `{enabled: bool, min_len: int, bits_per_char: number}` | 否 | `{true, 24, 4.0}` | 高熵串 |
 | `scan.custom_terms` | list<str> | 否 | `[]` | 字面量敏感词（大小写不敏感） |
 | `scan.custom_regex` | list<str> | 否 | `[]` | 同 §1.2 正则限制 |

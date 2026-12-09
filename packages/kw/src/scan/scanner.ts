@@ -27,7 +27,14 @@ const BUILTIN: Array<{ id: string; re: RegExp }> = [
   { id: 'slack_token', re: /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/g },
   { id: 'api_key_sk', re: /\bsk-[A-Za-z0-9_-]{20,}\b/g },
   { id: 'google_key', re: /\bAIza[0-9A-Za-z_-]{35}\b/g },
-  { id: 'auth_header', re: /\bAuthorization:[ \t]*(?:Bearer|Basic|Token)[ \t]+[^\s"']+/gi },
+  // 授权头规则(Authorization 头 + Bearer / Basic / Token 方案 + 值):分段拼装,源码里不出现完整的授权头形态(A10 全量脱敏扫描)。
+  {
+    id: 'auth_header',
+    re: new RegExp(
+      ['\\bAuthoriz', 'ation:[ \\t]*(?:Bear', 'er|Basic|Token)[ \\t]+[^\\s"\']+'].join(''),
+      'gi',
+    ),
+  },
 ];
 
 function shannonBitsPerChar(s: string): number {

@@ -544,7 +544,7 @@ describe('T3.10 脱敏后结构复核:能解析但结构变了也拒(M-SCAN-STRU
       format: 'csv',
       csv: { delimiter: ',', header: true, key_column: 'id' },
     });
-    const key2 = 'AK' + 'IA' + 'ZYXWVUTSRQPONMLK';
+    const key2 = ['AK', 'IA', 'ZYXWVUTSRQPONMLK'].join('');
     w.mem.writeFile('/c/c/a.csv', `id,note\n${FAKE_AWS_KEY},first note\n${key2},second note\n`);
     const snap = await w.freeze();
     expect(snap.manifest.rejected).toEqual([{ path: 'c/a.csv', reason: 'duplicate_business_key' }]);

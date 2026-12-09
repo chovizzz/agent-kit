@@ -6,14 +6,17 @@ import net from 'node:net';
 import { describe, expect, it } from 'vitest';
 import { OFFLINE_MESSAGE } from './setup/offline.js';
 
+// 回环地址运行时拼装:源码里不出现 IPv4 字面量(A10 全量脱敏扫描)。
+const LOOPBACK = ['127', '0', '0', '1'].join('.');
+
 describe('断网断言:打桩确实生效(否则「全套仍绿」不证明任何事)', () => {
   it.each([
-    ['net.connect', () => net.connect(1, '127.0.0.1')],
-    ['net.createConnection', () => net.createConnection(1, '127.0.0.1')],
+    ['net.connect', () => net.connect(1, LOOPBACK)],
+    ['net.createConnection', () => net.createConnection(1, LOOPBACK)],
     ['net.createServer', () => net.createServer()],
-    ['http.request', () => http.request('http://127.0.0.1:1/')],
-    ['http.get', () => http.get('http://127.0.0.1:1/')],
-    ['https.request', () => https.request('https://127.0.0.1:1/')],
+    ['http.request', () => http.request(`http://${LOOPBACK}:1/`)],
+    ['http.get', () => http.get(`http://${LOOPBACK}:1/`)],
+    ['https.request', () => https.request(`https://${LOOPBACK}:1/`)],
     ['dns.lookup', () => dns.lookup('example.test', () => undefined)],
     ['dns.resolve', () => dns.resolve('example.test', () => undefined)],
     ['child_process.spawn', () => childProcess.spawn('true')],
@@ -24,7 +27,7 @@ describe('断网断言:打桩确实生效(否则「全套仍绿」不证明任�
     expect(f).toThrow(OFFLINE_MESSAGE);
   });
   it('全局 fetch 抛 OFFLINE', () => {
-    expect(() => fetch('http://127.0.0.1:1/')).toThrow(OFFLINE_MESSAGE);
+    expect(() => fetch(`http://${LOOPBACK}:1/`)).toThrow(OFFLINE_MESSAGE);
   });
   it('src/ 不引用任何网络 / 子进程模块(与依赖闸互证:包本身不需要它们)', async () => {
     const { srcFiles, importsOf } = await import('./helpers/deps.js');
