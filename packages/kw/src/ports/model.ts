@@ -1,11 +1,10 @@
-import type { Destination, Purpose } from '../approval/check.js';
-
 /**
  * 模型调用相关端口与类型(CONTRACT §6 / §7 / §14.1)。1b 新增文件,不改 1a 冻结类型。
  * 本文件只含类型,零运行时依赖。
  */
 
-export type { Destination, Purpose };
+export type Purpose = 'extract' | 'verify' | 'curate' | 'storage' | 'export';
+export type Destination = { adapter: string; endpoint: string; account: string };
 export type ModelPurpose = 'extract' | 'verify' | 'curate';
 
 export type Usage =

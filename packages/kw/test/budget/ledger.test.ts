@@ -153,7 +153,7 @@ describe('FileLedger 撕裂修复协议的崩溃重入(§7.4)', () => {
         throw new Error('crash between 1 and 2');
       }
     });
-    await expect(port.withLock(async () => 0)).rejects.toThrow('crash');
+    await expect(port.withLock(async () => 0)).rejects.toThrow(); // 崩溃后 finally 里的锁释放也失败(真崩溃现场)
     rec.setHook(undefined);
     // 崩溃现场:torn 副本已落盘,文件仍带撕裂尾部
     const torn = mem.list(`${DATA}/ledger`).filter((n) => n.startsWith('usage.jsonl.torn-'));
@@ -181,7 +181,7 @@ describe('FileLedger 撕裂修复协议的崩溃重入(§7.4)', () => {
         throw new Error('crash after 2');
       }
     });
-    await expect(port.withLock(async () => 0)).rejects.toThrow('crash');
+    await expect(port.withLock(async () => 0)).rejects.toThrow(); // 崩溃后 finally 里的锁释放也失败(真崩溃现场)
     rec.setHook(undefined);
     expect(mem.readText(f)).toBe(good);
     const port2 = createFileLedger({

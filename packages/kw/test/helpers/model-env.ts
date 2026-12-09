@@ -44,6 +44,8 @@ export function makeModelEnv(
     approvals?: Approval[];
     maxAttempts?: number;
     judge?: ConstructorParameters<typeof FakeModelAdapter>[0]['judge'];
+    /** 适配器 delay_ms 步骤的虚拟休眠(缺省立即返回);测试可给一个由自己放行的 Promise。 */
+    hold?: Promise<void>;
   },
 ): ModelEnv {
   const env = makeBudgetEnv(o);
@@ -52,6 +54,7 @@ export function makeModelEnv(
     script: o.script,
     verifier: approvals,
     ...(o.judge ? { judge: o.judge } : {}),
+    ...(o.hold ? { sleep: () => o.hold as Promise<void> } : {}),
   });
   const dest = { current: FAKE_DEST };
   const pipeline = createModelPipeline({

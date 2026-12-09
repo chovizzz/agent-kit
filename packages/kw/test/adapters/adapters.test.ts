@@ -214,10 +214,14 @@ describe('T7.11b 发送前核对与禁重定向', () => {
     expect(e.adapter.calls).toBe(calls);
   });
   it('(a) 每次重试都再核一次:首发后目的地被改,重试 denied(approval),不再发送', async () => {
-    const e = makeModelEnv({ script: scriptOf({ retryable: { cause: 'rate_limit' } }), maxAttempts: 3 });
+    const e = makeModelEnv({
+      script: scriptOf({ retryable: { cause: 'rate_limit', retry_after_ms: 1000 } }),
+      maxAttempts: 3,
+    });
     const p = e.call('hi');
-    await tick();
+    await tick(); // 首发完成,管线在 retry_after 休眠
     e.dest.current = { ...FAKE_DEST, account: 'someone-else' };
+    await e.sched.advance(1000);
     expect(await p).toEqual({ kind: 'denied', layer: 'approval' });
     expect(e.adapter.calls).toBe(1);
   });

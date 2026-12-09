@@ -1,5 +1,5 @@
-import type { JudgeRequest, SupportJudge, Usage } from '../ports/types.js';
-import type { AuthVerifier, ModelAdapter, ModelRequest, ModelResult } from '../ports/model.js';
+import type { JudgeRequest, SupportJudge } from '../ports/types.js';
+import type { AuthVerifier, ModelAdapter, ModelRequest, ModelResult, Usage } from '../ports/model.js';
 import { KwError } from '../ports/errors.js';
 import { canonicalJson } from '../util/hash.js';
 import { checkDispatch } from './dispatch.js';

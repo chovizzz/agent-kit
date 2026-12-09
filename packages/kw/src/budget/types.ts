@@ -68,6 +68,7 @@ export interface LedgerPort {
 }
 
 export type Reservation = {
+  kind: 'reserved';
   build_id: string;
   call_id: string;
   attempt: number;

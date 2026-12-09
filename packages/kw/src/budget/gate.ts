@@ -80,6 +80,7 @@ export function createBudgetGate(d: BudgetGateDeps): BudgetGate {
   };
 
   const toReservation = (r: LedgerRow & { t: 'reserve' }): Reservation => ({
+    kind: 'reserved',
     build_id: r.build_id,
     call_id: r.call_id,
     attempt: r.attempt,

@@ -26,8 +26,22 @@ const OK = scriptOf({ ok: { text: OK_TEXT, usage: { kind: 'exact', input_tokens:
 
 describe('T7.1 原子预留:两个并发调用各需 800,build_max=1000', () => {
   it('恰有一个预留成功,另一个 Denied(build),适配器只被调用一次', async () => {
-    const e = makeModelEnv({ script: OK, budget: { build_max_tokens: 1000 } });
-    const [a, b] = await Promise.all([e.call('x'.repeat(700)), e.call('y'.repeat(700))]);
+    // 第一个调用在适配器里被 hold 住(尚未结算),第二个预留时它仍占着 800
+    let release!: () => void;
+    const hold = new Promise<void>((r) => {
+      release = r;
+    });
+    const e = makeModelEnv({
+      script: scriptOf({ delay_ms: 1, ok: { text: OK_TEXT, usage: { kind: 'exact', input_tokens: 10, output_tokens: 5 } } }),
+      budget: { build_max_tokens: 1000 },
+      hold,
+    });
+    const pa = e.call('x'.repeat(700));
+    const pb = e.call('y'.repeat(700));
+    await tick();
+    await tick();
+    release();
+    const [a, b] = await Promise.all([pa, pb]);
     const kinds = [a.kind, b.kind].sort();
     expect(kinds).toEqual(['denied', 'ok']);
     const denied = [a, b].find((r) => r.kind === 'denied');
@@ -198,15 +212,15 @@ describe('T7.6 崩溃遗留全额计入', () => {
     const clock = new ManualClock();
     const budget = { daily_max_tokens: 1000, build_max_tokens: 1000 };
     const first = makeBudgetEnv({ mem, clock, pid: 100, budget });
-    const r1 = await first.gate.reserve(rr(800, { build_id: 'b-dead', call_id: 'c1' }));
+    const r1 = await first.gate.reserve(rr(600, { build_id: 'b-dead', call_id: 'c1' }));
     expect('tokens' in r1).toBe(true);
     // 重启:全新的 gate 实例(不同 pid),没有进程内状态
     const second = makeBudgetEnv({ mem, clock, pid: 101, budget });
-    expect(await second.gate.reserve(rr(300, { build_id: 'b-new', call_id: 'c2' }))).toEqual({
+    expect(await second.gate.reserve(rr(500, { build_id: 'b-new', call_id: 'c2' }))).toEqual({
       kind: 'denied',
       layer: 'daily',
     });
-    const ok = await second.gate.reserve(rr(100, { build_id: 'b-ok', call_id: 'c3' }));
+    const ok = await second.gate.reserve(rr(300, { build_id: 'b-ok', call_id: 'c3' }));
     expect('tokens' in ok).toBe(true);
     if (!('tokens' in ok)) throw new Error('unreachable');
     await second.gate.settle(ok, { kind: 'ok', text: '', usage: { kind: 'exact', input_tokens: 10, output_tokens: 5 } });
