@@ -1,0 +1,34 @@
+import childProcess from 'node:child_process';
+import dns from 'node:dns';
+import http from 'node:http';
+import https from 'node:https';
+import net from 'node:net';
+import { describe, expect, it } from 'vitest';
+import { OFFLINE_MESSAGE } from './setup/offline.js';
+
+describe('断网断言:打桩确实生效(否则「全套仍绿」不证明任何事)', () => {
+  it.each([
+    ['net.connect', () => net.connect(1, '127.0.0.1')],
+    ['net.createConnection', () => net.createConnection(1, '127.0.0.1')],
+    ['net.createServer', () => net.createServer()],
+    ['http.request', () => http.request('http://127.0.0.1:1/')],
+    ['http.get', () => http.get('http://127.0.0.1:1/')],
+    ['https.request', () => https.request('https://127.0.0.1:1/')],
+    ['dns.lookup', () => dns.lookup('example.test', () => undefined)],
+    ['dns.resolve', () => dns.resolve('example.test', () => undefined)],
+    ['child_process.spawn', () => childProcess.spawn('true')],
+    ['child_process.execSync', () => childProcess.execSync('true')],
+    ['child_process.execFile', () => childProcess.execFile('true', () => undefined)],
+    ['child_process.fork', () => childProcess.fork('x.js')],
+  ])('%s 抛 OFFLINE', (_n, f) => {
+    expect(f).toThrow(OFFLINE_MESSAGE);
+  });
+  it('全局 fetch 抛 OFFLINE', () => {
+    expect(() => fetch('http://127.0.0.1:1/')).toThrow(OFFLINE_MESSAGE);
+  });
+  it('src/ 不引用任何网络 / 子进程模块(与依赖闸互证:包本身不需要它们)', async () => {
+    const { srcFiles, importsOf } = await import('./helpers/deps.js');
+    const hit = srcFiles().flatMap((f) => importsOf(f.text).filter((s) => /^(node:)?(net|http|https|dns|child_process|tls|dgram)$/.test(s)));
+    expect(hit).toEqual([]);
+  });
+});
