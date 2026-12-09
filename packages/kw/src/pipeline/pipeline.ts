@@ -1,0 +1,392 @@
+import type { ValidatedConfig } from '../config/types.js';
+import { mkdirs, readSmallFile, writeNewFile } from '../fs/util.js';
+import { acquireOwnedLock } from '../lock/owned-lock.js';
+import type { OwnedLockOptions } from '../lock/owned-lock.js';
+import type { EvidenceVerifier } from '../evidence/verifier.js';
+import { buildContrib, computeLostSources, diffManifests } from '../merge/lost.js';
+import type { BlockState, ContribIndex } from '../merge/lost.js';
+import { MERGER_RULES_VERSION } from '../merge/merger.js';
+import type { BudgetGate } from '../budget/gate.js';
+import { KwError } from '../ports/errors.js';
+import type { KwErrorCode } from '../ports/errors.js';
+import type { Clock, FsPort } from '../ports/fs.js';
+import type { DenyLayer } from '../ports/model.js';
+import type { SealedSnapshot } from '../ports/snapshot.js';
+import type {
+  Candidate,
+  CandidateSource,
+  Chunk,
+  ChunkStatus,
+  FileRejection,
+  IssuedRecord,
+  Manifest,
+  Merger,
+  RejectedHint,
+  SourceBlock,
+} from '../ports/types.js';
+import type { GenerationAllocator } from '../alloc/generation.js';
+import type { RevisionAllocator } from '../alloc/revision.js';
+import { createChunker } from '../chunk/chunker.js';
+import { parseParamsDrift } from '../source/parse-params.js';
+import type { SourceReader } from '../source/reader.js';
+import { openSealed, verifySnapshot } from '../source/snapshot.js';
+import { render, summarize } from '../render/renderer.js';
+import type { Curator, GapReport } from '../render/types.js';
+import type { Publisher, ReleaseReader } from '../publish/types.js';
+import { canonicalJson, utf8 } from '../util/hash.js';
+
+export type PipelineDeps = {
+  cfg: ValidatedConfig;
+  fs: FsPort;
+  clock: Clock;
+  buildId: string;
+  budget: Pick<BudgetGate, 'openBuild' | 'closeBuild' | 'usage'>;
+  source: SourceReader;
+  generations: GenerationAllocator;
+  revisions: RevisionAllocator;
+  publisher: Publisher;
+  /** 读上一版 contrib.json(只读;没有 current -> 首次构建)。 */
+  previous: ReleaseReader;
+  extractor: CandidateSource;
+  verifier: EvidenceVerifier;
+  merger: Merger;
+  curator: Curator;
+  /** 本构建内 ModelPipeline 的拒绝层(抽取 / 判定 / 整理三处共同的观察口)。 */
+  denials: { extract: () => readonly DenyLayer[] };
+  /** 构建锁(D/state/build.lock,等待 0)的环境注入。 */
+  lock: Omit<OwnedLockOptions, 'fs' | 'clock' | 'path' | 'timeoutMs'>;
+};
+
+export type BuildOptions = {
+  /** `--rebuild <snapshot_id>`:复用已封存快照,分配新修订号。 */
+  rebuildSnapshotId?: string;
+};
+
+export type BuildSummary = {
+  release_id: string;
+  snapshot_id: string;
+  counts: { facts: number; current: number; conflict: number; unconfirmed: number; superseded: number };
+  gaps: Record<string, number>;
+  planned_chunks: number;
+  failed_chunks: number;
+  rejected_files: number;
+  parse_params_drift: number;
+  usage: { build_charged: number; day_charged: number; build_max: number; daily_max: number };
+};
+
+const SNAPSHOT_ID_RE = /^g\d{8}-[0-9a-f]{8}$/;
+const cmp = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+
+export function stagedDir(cfg: ValidatedConfig, snapshotId: string): string {
+  return `${cfg.paths.data_dir}/staged/${snapshotId}`;
+}
+
+async function readJson(fs: FsPort, path: string): Promise<unknown | null> {
+  let b: Uint8Array | null;
+  try {
+    b = await readSmallFile(fs, path);
+  } catch {
+    return null;
+  }
+  if (b === null) return null;
+  try {
+    return JSON.parse(new TextDecoder().decode(b));
+  } catch {
+    return null;
+  }
+}
+
+/** 上一版的 contrib 与清单(用于丢源判定);任何一项读不到 -> 按首次构建 / 无改名处理(保守:改名当删除)。 */
+async function loadPrevious(d: PipelineDeps): Promise<{
+  contrib: ContribIndex | null;
+  releaseId: string | null;
+  snapshotId: string | null;
+}> {
+  let h;
+  try {
+    h = await d.previous.open();
+  } catch (e) {
+    if (e instanceof KwError && e.code === 'E_RELEASE_UNPUBLISHED') return { contrib: null, releaseId: null, snapshotId: null };
+    throw e;
+  }
+  try {
+    const page = await h.readPage('contrib.json');
+    const j = JSON.parse(page.text) as ContribIndex;
+    if (typeof j !== 'object' || j === null || typeof j.keys !== 'object' || j.keys === null) {
+      throw new KwError('E_RELEASE_TAMPERED', { reason: 'contrib_shape' });
+    }
+    const id = h.release_id;
+    const at = id.lastIndexOf('.r');
+    return { contrib: j, releaseId: id, snapshotId: at < 0 ? null : id.slice(0, at) };
+  } finally {
+    await h.close();
+  }
+}
+
+async function loadHashes(fs: FsPort, dir: string): Promise<Record<string, string>> {
+  const j = await readJson(fs, `${dir}/private/source-hashes.json`);
+  return typeof j === 'object' && j !== null && !Array.isArray(j) ? (j as Record<string, string>) : {};
+}
+
+type Collected = {
+  chunks: Chunk[];
+  fileRejections: FileRejection[];
+};
+
+async function collect(d: PipelineDeps, snap: SealedSnapshot): Promise<Collected> {
+  const chunker = createChunker({ fs: d.fs });
+  const out: Collected = { chunks: [], fileRejections: [] };
+  for await (const c of chunker.chunk(snap)) {
+    if ('kind' in c && c.kind === 'file_rejected') out.fileRejections.push(c);
+    else out.chunks.push(c as Chunk);
+  }
+  return out;
+}
+
+function exitOnPublish(o: Awaited<ReturnType<Publisher['publish']>>): string {
+  switch (o.kind) {
+    case 'committed':
+      return o.release_id;
+    case 'committed_unconfirmed':
+      throw new KwError('E_COMMIT_UNKNOWN', { release_id: o.release_id });
+    case 'rejected_stale':
+      throw new KwError('E_STALE_REJECTED', { release_id: o.release_id });
+    case 'aborted':
+      throw new KwError(o.code as KwErrorCode, { release_id: o.release_id });
+  }
+}
+
+/**
+ * Pipeline(§8.1,单写者):配置校验与审批核对由组合根在构造本对象前完成;这里按序执行
+ * 分配代际 -> 快照闸 -> 切块 -> 抽取 -> 出处校验 / 判定 -> 丢源 -> 合并 -> 渲染 -> 发布。任一阶段失败后续不执行,`current` 不变。
+ */
+export async function runBuild(d: PipelineDeps, opts: BuildOptions = {}): Promise<BuildSummary> {
+  const cfg = d.cfg;
+  const D = cfg.paths.data_dir;
+  const events: Array<Record<string, string | number>> = [];
+  const ev = (name: string, extra: Record<string, string | number> = {}): void => {
+    events.push({ ev: name, ...extra });
+  };
+  await mkdirs(d.fs, `${D}/state`);
+  let lock;
+  try {
+    lock = await acquireOwnedLock({ ...d.lock, fs: d.fs, clock: d.clock, path: `${D}/state/build.lock`, timeoutMs: 0 });
+  } catch (e) {
+    if (e instanceof KwError && e.code === 'E_LOCK_TIMEOUT') throw new KwError('E_BUILD_LOCKED');
+    throw e;
+  }
+  try {
+    const summary = await execute(d, opts, ev);
+    ev('end', { code: 'OK', release_id: summary.release_id, ...flatCounts(summary) });
+    return summary;
+  } catch (e) {
+    ev('end', { code: e instanceof KwError ? e.code : 'E_INTERNAL' });
+    throw e;
+  } finally {
+    await writeLog(d, events);
+    await lock.release();
+  }
+}
+
+function flatCounts(s: BuildSummary): Record<string, number> {
+  const o: Record<string, number> = {
+    facts: s.counts.facts,
+    current: s.counts.current,
+    conflict: s.counts.conflict,
+    unconfirmed: s.counts.unconfirmed,
+    superseded: s.counts.superseded,
+    planned_chunks: s.planned_chunks,
+    failed_chunks: s.failed_chunks,
+    parse_params_drift: s.parse_params_drift,
+  };
+  for (const [k, v] of Object.entries(s.gaps)) o[`gap_${k}`] = v;
+  return o;
+}
+
+/** 构建日志:只存阶段、计数、code、id;不存原值 / 引文 / 请求体(§2)。写日志失败不改变构建结果。 */
+async function writeLog(d: PipelineDeps, events: Array<Record<string, string | number>>): Promise<void> {
+  try {
+    const dir = `${d.cfg.paths.data_dir}/logs`;
+    await mkdirs(d.fs, dir);
+    await writeNewFile(d.fs, `${dir}/build-${d.buildId}.jsonl`, utf8(events.map((e) => canonicalJson({ ...e, build_id: d.buildId })).join('\n') + '\n'));
+  } catch {
+    /* 日志是尽力而为 */
+  }
+}
+
+async function execute(
+  d: PipelineDeps,
+  opts: BuildOptions,
+  ev: (name: string, extra?: Record<string, string | number>) => void,
+): Promise<BuildSummary> {
+  const cfg = d.cfg;
+  await d.budget.openBuild(d.buildId);
+
+  // 2. 代际 -> 快照闸
+  let snap: SealedSnapshot;
+  if (opts.rebuildSnapshotId !== undefined) {
+    if (!SNAPSHOT_ID_RE.test(opts.rebuildSnapshotId)) throw new KwError('E_CONFIG', { path: 'rebuild', reason: 'snapshot_id' });
+    snap = await openSealed(stagedDir(cfg, opts.rebuildSnapshotId), d.fs);
+    if (snap.manifest.snapshot_id !== opts.rebuildSnapshotId) throw new KwError('E_SNAPSHOT_MISMATCH', { reason: 'snapshot_id' });
+  } else {
+    const gen = await d.generations.allocate();
+    snap = await d.source.freeze(cfg, gen);
+  }
+  const manifest: Manifest = snap.manifest;
+  ev('snapshot', { snapshot_id: manifest.snapshot_id, files: manifest.files.length, rejected: manifest.rejected.length, skipped: manifest.skipped.length });
+  const revision = await d.revisions.allocate(manifest.generation);
+  const releaseId = `${manifest.snapshot_id}.r${String(revision).padStart(3, '0')}`;
+  const drift = opts.rebuildSnapshotId !== undefined ? parseParamsDrift(manifest, cfg.sources).length : 0;
+
+  // 3. 切块
+  const { chunks, fileRejections } = await collect(d, snap);
+  ev('chunk', { planned_chunks: chunks.length, file_rejected: fileRejections.length });
+
+  // 4. 抽取(§8.3:策略拒绝连续 N 块停机;抽取阶段被拒 -> 停机退出码 4;未处理的块按 failed)
+  const status = new Map<string, ChunkStatus>();
+  const candidates = new Map<string, Candidate[]>();
+  let streak = 0;
+  let stop: 'none' | 'policy' | 'denied' = 'none';
+  for (const c of chunks) {
+    if (stop !== 'none') {
+      status.set(c.chunk_id, 'failed');
+      continue;
+    }
+    const r = await d.extractor.extract(c);
+    if (r.kind === 'ok') {
+      status.set(c.chunk_id, 'ok');
+      candidates.set(c.chunk_id, r.candidates);
+      streak = 0;
+    } else if (r.kind === 'refused') {
+      status.set(c.chunk_id, 'refused');
+      streak++;
+      if (streak >= cfg.model.failure.policy_stop_streak) stop = 'policy';
+    } else {
+      status.set(c.chunk_id, 'failed');
+      streak = 0;
+      if (r.cause === 'budget_denied' && d.denials.extract().length > 0) stop = 'denied';
+    }
+  }
+  const failed = chunks.filter((c) => status.get(c.chunk_id) === 'failed').length;
+  ev('extract', { failed_chunks: failed, stop });
+  if (stop === 'denied') {
+    await d.budget.closeBuild(d.buildId, 'stopped');
+    throw new KwError('E_BUDGET_VETO', { reason: 'denied_in_extract' });
+  }
+  const authorized = manifest.files.length + manifest.rejected.length + manifest.skipped.length;
+  const rejectedFiles = new Set<string>([
+    ...manifest.rejected.map((r) => r.path),
+    ...manifest.skipped.map((r) => r.path),
+    ...fileRejections.map((r) => r.file),
+  ]);
+  const fileRate = authorized === 0 ? 0 : rejectedFiles.size / authorized;
+  const extractRate = chunks.length === 0 ? 0 : failed / chunks.length;
+  if (stop === 'policy' || extractRate > cfg.model.failure.max_rate || fileRate > cfg.model.failure.max_rate) {
+    await d.budget.closeBuild(d.buildId, 'stopped');
+    throw new KwError('E_BUILD_INCOMPLETE', { stop, failed_chunks: failed, planned_chunks: chunks.length, rejected_files: rejectedFiles.size });
+  }
+
+  // 5. 出处校验 -> 语义判定 -> 签发
+  const records: IssuedRecord[] = [];
+  const hints: RejectedHint[] = [];
+  const gapCounts: Record<string, number> = {};
+  const gapBlocks: Record<string, Set<string>> = {};
+  const gap = (code: string, c: Chunk): void => {
+    gapCounts[code] = (gapCounts[code] ?? 0) + 1;
+    (gapBlocks[code] ??= new Set()).add(c.source_block_id);
+  };
+  for (const c of chunks) {
+    if (status.get(c.chunk_id) !== 'ok') continue;
+    for (const cand of candidates.get(c.chunk_id) ?? []) {
+      const o = await d.verifier.verify(cand, c, snap);
+      if (o.kind === 'issued') records.push(o.record);
+      else if (o.kind === 'judge_failed') gap('judge_failed', c);
+      else {
+        gap(o.code, c);
+        if (o.hint) hints.push(o.hint);
+      }
+    }
+  }
+  ev('verify', { issued: records.length, hints: hints.length });
+
+  // 6. 丢源 -> 合并
+  const prev = await loadPrevious(d);
+  let renamed = new Map<string, string>();
+  if (prev.snapshotId !== null && prev.snapshotId !== manifest.snapshot_id) {
+    try {
+      const pdir = stagedDir(cfg, prev.snapshotId);
+      const pm = await verifySnapshot(pdir, d.fs);
+      renamed = diffManifests(pm, manifest, await loadHashes(d.fs, pdir), await loadHashes(d.fs, snap.dir)).renamed_paths;
+    } catch (e) {
+      if (!(e instanceof KwError)) throw e; // 上一版快照不可用:保守按删除处理(不判改名)
+    }
+  }
+  const cur = new Map<string, BlockState>();
+  const curBlocks = new Map<string, SourceBlock & { file: string }>();
+  for (const c of chunks) {
+    const st = status.get(c.chunk_id);
+    for (const b of c.blocks) {
+      cur.set(b.source_block_id, { status: st === 'ok' ? 'ok' : st === 'refused' ? 'refused' : 'failed', text_sha256: b.text_sha256 });
+      curBlocks.set(b.source_block_id, { ...b, file: c.file });
+    }
+  }
+  const lost = computeLostSources({
+    prev: prev.contrib,
+    prevReleaseId: prev.releaseId,
+    cur,
+    rejectedFiles,
+    renamed,
+    ack: cfg.lost_ack,
+    issued: records,
+    curBlocks,
+    snapshot_date: manifest.created_at.slice(0, 10),
+    sinceRelease: releaseId,
+    project: cfg.project.name,
+  });
+  const merged = d.merger.merge({
+    records,
+    lost,
+    hints,
+    snapshot_date: manifest.created_at.slice(0, 10),
+    rules_version: MERGER_RULES_VERSION,
+    project: cfg.project.name,
+  });
+  ev('merge', { facts: merged.facts.length });
+
+  // 7. 渲染
+  const curatorIds = await d.curator.order(merged.facts.map(summarize));
+  const gaps: GapReport = {
+    counts: gapCounts,
+    block_ids: Object.fromEntries(Object.entries(gapBlocks).map(([k, v]) => [k, [...v].sort(cmp)])),
+  };
+  const rendered = render(merged.facts, {
+    project: cfg.project.name,
+    language: cfg.project.language,
+    snapshot: manifest,
+    release_id: releaseId,
+    revision,
+    merger_version: MERGER_RULES_VERSION,
+    curator_ids: curatorIds,
+    contrib: buildContrib(records, curBlocks, lost, cfg.project.name),
+    gaps,
+  });
+  ev('render', { files: rendered.files.length });
+
+  // 8. 发布(Publisher PRECHECK 自己调用 verdict,不信任这里的任何结论)
+  const published = exitOnPublish(
+    await d.publisher.publish({ rendered, snapshotDir: snap.dir, buildId: d.buildId, incomplete: false, backend: cfg.storage.backend }),
+  );
+  const u = await d.budget.usage(d.buildId);
+  return {
+    release_id: published,
+    snapshot_id: manifest.snapshot_id,
+    counts: rendered.release.counts,
+    gaps: gapCounts,
+    planned_chunks: chunks.length,
+    failed_chunks: failed,
+    rejected_files: rejectedFiles.size,
+    parse_params_drift: drift,
+    usage: { build_charged: u.build_charged, day_charged: u.day_charged, build_max: u.build_max, daily_max: u.daily_max },
+  };
+}
+

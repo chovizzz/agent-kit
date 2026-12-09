@@ -19,6 +19,7 @@ export function cfgEnv(): CfgEnv {
   mem.writeFile('/repo/examples/synthetic/.kw-fixture', 'synthetic\n');
   mem.writeFile('/repo/examples/synthetic/fake-script.json', '{"entries":[]}');
   mem.writeFile('/repo/examples/synthetic/judge.json', '{"rules":[]}');
+  mem.writeFile('/repo/examples/synthetic/judge-script.json', '{"rules":[]}');
   mem.writeFile('/repo/examples/synthetic/a.md', '# a\n');
   mem.mkdirp('/data/corpus');
   const rec = new RecordingFs(mem);

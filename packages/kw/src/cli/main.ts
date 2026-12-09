@@ -1,0 +1,88 @@
+import { mkdirs } from '../fs/util.js';
+import { runInit } from '../init/init.js';
+import { estimateBuild } from '../pipeline/estimate.js';
+import { runBuild } from '../pipeline/pipeline.js';
+import { KwError } from '../ports/errors.js';
+import type { ValidatedConfig } from '../config/types.js';
+import { canonicalJson } from '../util/hash.js';
+import { parseArgs } from './args.js';
+import type { Command } from './args.js';
+import { approveAndConstruct, guardOf, sourceReaderOf, wirePipeline } from './compose.js';
+import type { CliHost } from './host.js';
+import { loadConfig, statusOf } from './status.js';
+
+/** `kw status` 在「配置有效而尚无已发布版本」时的退出码(§12.3)。 */
+export const EXIT_NO_RELEASE = 9;
+
+function emit(host: CliHost, json: boolean, fields: Record<string, unknown>): void {
+  if (json) {
+    host.stdout(canonicalJson(fields) + '\n');
+    return;
+  }
+  for (const [k, v] of Object.entries(fields)) {
+    host.stdout(`${k}: ${typeof v === 'object' && v !== null ? canonicalJson(v) : String(v)}\n`);
+  }
+}
+
+async function cmdBuild(host: CliHost, cfg: ValidatedConfig, c: Extract<Command, { cmd: 'build' }>, json: boolean): Promise<number> {
+  // 步骤 1:审批核对先于适配器构造;失败即停(适配器工厂未被调用)
+  const approved = await approveAndConstruct(cfg, host);
+  if (c.estimate) {
+    const est = await estimateBuild({ cfg, fs: host.fs, clock: host.clock, source: sourceReaderOf(host, true), adapter: approved.adapter });
+    emit(host, json, { estimate: est.total, extract_tokens: est.extract_tokens, verify_tokens: est.verify_tokens, curate_tokens: est.curate_tokens, chunks: est.chunks, over: est.over });
+    // 超过构建或每日上限 -> 4;单次调用上界超限只报告(逐调用预留以实际输入为准)
+    return est.over.build || est.over.daily ? 4 : 0;
+  }
+  const guard = guardOf(cfg, host);
+  await guard.createPrivateDir(cfg.paths.data_dir);
+  await guard.createPrivateDir(cfg.storage.local.root);
+  await mkdirs(host.fs, `${cfg.paths.data_dir}/ledger`);
+  const stamp = host.clock.now().toISOString().replace(/\D/g, '').slice(0, 14);
+  const buildId = `b${stamp}-${host.proc.newNonce()}`;
+  const { deps } = wirePipeline(cfg, host, approved, buildId);
+  const s = await runBuild(deps, c.rebuild !== undefined ? { rebuildSnapshotId: c.rebuild } : {});
+  emit(host, json, {
+    release_id: s.release_id,
+    facts: s.counts,
+    gaps: s.gaps,
+    usage: { build: s.usage.build_charged, today: s.usage.day_charged, build_max: s.usage.build_max, daily_max: s.usage.daily_max },
+    parse_params_drift: s.parse_params_drift,
+  });
+  return 0;
+}
+
+/** CLI 入口:返回退出码(§12);所有环境经 `host` 注入,本函数不读 process。 */
+export async function runCli(argv: readonly string[], host: CliHost): Promise<number> {
+  try {
+    const p = parseArgs(argv);
+    const c = p.command;
+    switch (c.cmd) {
+      case 'init': {
+        const out = c.out !== undefined && !c.out.startsWith('/') ? `${host.cwd}/${c.out}` : c.out;
+        const r = await runInit(
+          { name: c.name ?? '', ...(out !== undefined ? { out } : {}), fixture: c.fixture, force: c.force },
+          { fs: host.fs, homeDir: host.homeDir, toolRepoRoot: host.toolRepoRoot, uid: host.uid, fixtureRoot: host.fixtureRoot },
+        );
+        emit(host, p.json, { written: r.path });
+        return 0;
+      }
+      case 'build':
+        return await cmdBuild(host, await loadConfig(host, p.config), c, p.json);
+      case 'status': {
+        const r = await statusOf(host, await loadConfig(host, p.config));
+        emit(host, p.json, r.fields);
+        return r.exit === 9 ? EXIT_NO_RELEASE : r.exit;
+      }
+      case 'eval':
+      case 'export':
+        throw new KwError('E_REFUSED', { reason: 'not_implemented_in_block_1', command: c.cmd });
+    }
+  } catch (e) {
+    if (e instanceof KwError) {
+      host.stderr(`error: ${e.code} ${canonicalJson(e.detail)}\n`);
+      return e.exitCode;
+    }
+    host.stderr('error: E_INTERNAL {}\n');
+    return 1;
+  }
+}

@@ -1,0 +1,75 @@
+import { estimatePlan } from '../budget/gate.js';
+import { dailyCharged, dayOf } from '../budget/accounting.js';
+import { replayText } from '../budget/ledger-core.js';
+import type { CallPlan, Estimate } from '../budget/types.js';
+import { chunkFile } from '../chunk/chunker.js';
+import type { ValidatedConfig } from '../config/types.js';
+import { readSmallFile } from '../fs/util.js';
+import { CURATE_SYSTEM } from '../model/curate.js';
+import { CANDIDATES_PER_CHUNK_MAX, EXTRACT_SYSTEM, extractUser } from '../model/extract.js';
+import { JUDGE_SYSTEM, VERIFY_OUTPUT_CAP } from '../model/judge.js';
+import { ParseReject } from '../parse/errors.js';
+import { KwError } from '../ports/errors.js';
+import type { Clock, FsPort } from '../ports/fs.js';
+import type { ModelAdapter } from '../ports/model.js';
+import { parseParamsOf } from '../source/parse-params.js';
+import type { SourceReader } from '../source/reader.js';
+
+/** §7.7:每个引文上限 1000 字(≤ 4000 字节),核对请求含块文本 + 2 个引文 + 字段 JSON 开销。 */
+const QUOTE_BYTES_MAX = 4000;
+const JSON_OVERHEAD = 2048;
+/** 每事实摘要行 ≤ 200 字(≤ 800 字节,§7.7)。 */
+const SUMMARY_BYTES_MAX = 800;
+
+const bytes = (s: string): number => new TextEncoder().encode(s).length;
+
+export type EstimateDeps = {
+  cfg: ValidatedConfig;
+  fs: FsPort;
+  clock: Clock;
+  /** 必须是 dryRun 的 SourceReader(不写 D/ 下任何文件)。 */
+  source: SourceReader;
+  adapter: Pick<ModelAdapter, 'inputUpperBound'>;
+};
+
+/** 只读账本得到「今日已计」;不取锁、不创建文件(estimate 不写 D/ 下任何东西)。 */
+export async function todayChargedReadOnly(d: Pick<EstimateDeps, 'cfg' | 'fs' | 'clock'>): Promise<number> {
+  const b = await readSmallFile(d.fs, `${d.cfg.paths.data_dir}/ledger/usage.jsonl`).catch(() => null);
+  if (b === null) return 0;
+  const st = replayText(new TextDecoder().decode(b)).state;
+  return dailyCharged(st, dayOf(d.clock.now(), d.cfg.model.budget.timezone, st.lastDay));
+}
+
+/** `kw build --estimate`(§7.7):枚举 / 授权 / 打开 / 扫描 / 切块的 dry-run + 保守上界;不写快照、不分配代际。 */
+export async function estimateBuild(d: EstimateDeps): Promise<Estimate & { chunks: number }> {
+  const snap = await d.source.freeze(d.cfg, 0);
+  const m = snap.manifest;
+  const plan: CallPlan[] = [];
+  let chunks = 0;
+  const out = d.cfg.model.params.max_output_tokens;
+  for (const f of m.files) {
+    const b = await snap.readVerified(f.path);
+    let cs;
+    try {
+      cs = chunkFile(m.snapshot_id, f.path, f.frozen_sha256, f.format, b, parseParamsOf(m, f.source_id));
+    } catch (e) {
+      if (e instanceof ParseReject) continue;
+      throw e;
+    }
+    for (const c of cs) {
+      chunks++;
+      plan.push({ purpose: 'extract', input_upper: d.adapter.inputUpperBound({ system: EXTRACT_SYSTEM, user: extractUser(c) }), output_cap: out });
+      const judgeUser = 'x'.repeat(bytes(c.text) + 2 * QUOTE_BYTES_MAX + JSON_OVERHEAD);
+      const one = d.adapter.inputUpperBound({ system: JUDGE_SYSTEM, user: judgeUser });
+      for (let i = 0; i < CANDIDATES_PER_CHUNK_MAX; i++) plan.push({ purpose: 'verify', input_upper: one, output_cap: VERIFY_OUTPUT_CAP });
+    }
+  }
+  plan.push({
+    purpose: 'curate',
+    input_upper: d.adapter.inputUpperBound({ system: CURATE_SYSTEM, user: 'x'.repeat(chunks * CANDIDATES_PER_CHUNK_MAX * SUMMARY_BYTES_MAX + JSON_OVERHEAD) }),
+    output_cap: out,
+  });
+  const est = estimatePlan(plan, d.cfg.model.budget, await todayChargedReadOnly(d));
+  if (!Number.isFinite(est.total)) throw new KwError('E_INTERNAL', { reason: 'estimate' });
+  return { ...est, chunks };
+}

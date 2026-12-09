@@ -1,0 +1,41 @@
+import type { AuthVerifier, ModelAdapter, Scheduler } from '../ports/model.js';
+import type { Clock, FsPort } from '../ports/fs.js';
+import type { ValidatedConfig } from '../config/types.js';
+import type { FakeScript } from '../adapters/fake.js';
+import type { SupportJudge } from '../ports/types.js';
+
+/** 适配器工厂(测试接缝:T7.11a 用计数工厂断言审批不符时「从未被调用」)。 */
+export type AdapterFactory = (a: {
+  cfg: ValidatedConfig;
+  verifier: AuthVerifier;
+  script: FakeScript;
+  judge?: SupportJudge;
+}) => ModelAdapter;
+
+/**
+ * 进程环境(§14.2:cli 是组合根,唯一读环境变量 / argv / 时钟 / 进程身份的层)。
+ * 真实值由 `cli/bin.ts` 装配;测试注入内存实现,这样每个退出码都能直接触发。
+ */
+export type CliHost = {
+  fs: FsPort;
+  clock: Clock;
+  env: Readonly<Record<string, string | undefined>>;
+  cwd: string;
+  homeDir: string;
+  uid: number;
+  /** 工具仓库树根(PathGuard 规则 2)。 */
+  toolRepoRoot: string;
+  /** `examples/synthetic/` 的绝对路径(`kw init --fixture` 骨架指向它)。 */
+  fixtureRoot: string;
+  stdout(text: string): void;
+  stderr(text: string): void;
+  proc: {
+    pid: number;
+    host: string;
+    isPidAlive(pid: number): boolean;
+    sleep(ms: number): Promise<void>;
+    newNonce(): string;
+  };
+  scheduler: Scheduler;
+  adapterFactory?: AdapterFactory;
+};

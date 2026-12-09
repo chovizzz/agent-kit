@@ -40,7 +40,7 @@ export function renderSkeleton(name: string, fixture: boolean, fixtureRoot: stri
     `  corpus: ${fixture ? 'fixture' : 'real'}`,
     '  entity_types:',
     '    task:',
-    '      attributes: [status, owner]',
+    `      attributes: [${fixture ? 'status, owner, deadline' : 'status, owner'}]`,
     'sources:',
     '  - id: docs',
     '    category: docs',
@@ -48,13 +48,33 @@ export function renderSkeleton(name: string, fixture: boolean, fixtureRoot: stri
     "    include: ['**/*.md']",
     '    format: markdown',
     '    authority: 50',
+    ...(fixture
+      ? [
+          '  - id: records',
+          '    category: docs',
+          `    root: ${JSON.stringify(root)}`,
+          "    include: ['records/*.json']",
+          '    format: json',
+          '    authority: 50',
+          '  - id: tables',
+          '    category: docs',
+          `    root: ${JSON.stringify(root)}`,
+          "    include: ['tables/*.csv']",
+          '    format: csv',
+          '    authority: 50',
+        ]
+      : []),
     'egress:',
     '  allow_categories: [docs]',
     '  approvals: []',
     'model:',
     `  adapter: ${fixture ? 'fake' : 'gateway'}`,
     ...(fixture
-      ? ['  fake:', `    script: ${JSON.stringify(fixtureRoot + '/fake-script.json')}`]
+      ? [
+          '  fake:',
+          `    script: ${JSON.stringify(fixtureRoot + '/fake-script.json')}`,
+          `    judge_script: ${JSON.stringify(fixtureRoot + '/judge-script.json')}`,
+        ]
       : [
           '  # TODO: 填写端点与密钥所在的环境变量名(不是值)',
           '  endpoint_env: KW_ENDPOINT',

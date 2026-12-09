@@ -24,6 +24,11 @@ export type FreezeDeps = {
   scanner?: Scanner;
   /** 缺省按字段脱敏;测试可注入「有 bug 的」实现(T3.10)。 */
   redactStructured?: StructuredRedactor;
+  /**
+   * `kw build --estimate`(§7.7):走完枚举 / 授权 / 打开 / 扫描,但**不写任何文件、不封存**,返回内存快照
+   * (`dir` 为占位,不可交给要读盘的消费者)。只增不改:缺省 false 时行为与 1a 完全一致。
+   */
+  dryRun?: boolean;
 };
 
 export interface SourceReader {
@@ -181,6 +186,19 @@ async function ensureDirs(fs: FsPort, path: string): Promise<void> {
   }
 }
 
+/** dry-run 的内存快照:字节就是刚扫描脱敏过的那一份,不落盘。 */
+function memorySnapshot(manifest: Manifest, files: Map<string, Uint8Array>): SealedSnapshot {
+  return {
+    dir: '(dry-run)',
+    manifest,
+    async readVerified(path: string): Promise<Uint8Array> {
+      const b = files.get(path);
+      if (b === undefined) throw new KwError('E_SNAPSHOT_MISSING_FILE', { path });
+      return b;
+    },
+  };
+}
+
 async function freeze(
   cfg: ValidatedConfig,
   gen: number,
@@ -291,9 +309,10 @@ async function freeze(
     skipped,
     rejected,
   });
+  const files = new Map(accepted.map((a) => [a.entry.path, a.frozen]));
+  if (deps.dryRun === true) return memorySnapshot(manifest, files);
   const stagedRoot = `${cfg.paths.data_dir}/staged`;
   await ensureDirs(fs, stagedRoot);
-  const files = new Map(accepted.map((a) => [a.entry.path, a.frozen]));
   const final = await sealSnapshot(fs, stagedRoot, {
     manifest,
     files,

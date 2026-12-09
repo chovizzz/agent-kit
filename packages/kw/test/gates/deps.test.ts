@@ -19,9 +19,9 @@ describe('依赖闸(§14.2):扫描 src/ 的真实 import', () => {
       .map((f) => f.rel);
     expect(users).toEqual(['fs/node-fs.ts']);
   });
-  it('配置只在组合根读取:src/ 不读 process.env / process.argv(1a 无 cli 层)', () => {
+  it('配置只在组合根读取:src/ 里只有 cli/bin.ts 读 process.env / process.argv(§14.2:cli 是组合根;不经 index.ts 转口)', () => {
     const hits = files.filter((f) => /\bprocess\.(env|argv)\b/.test(f.text)).map((f) => f.rel);
-    expect(hits).toEqual([]);
+    expect(hits).toEqual(['cli/bin.ts']);
   });
   it('只有 evidence/ 能签发(`.sign(` 调用 / createAuthenticator 引用):其余模块只拿 verify 或类型', () => {
     const signers = files.filter((f) => /\.sign\(/.test(f.text)).map((f) => f.rel);
@@ -29,7 +29,9 @@ describe('依赖闸(§14.2):扫描 src/ 的真实 import', () => {
     const makers = files
       .filter((f) => importsOf(f.text).some((s) => /evidence\/auth/.test(s)))
       .map((f) => f.rel);
-    expect(makers.every((r) => r.startsWith('evidence/') || r === 'index.ts')).toBe(true);
+    // 只有 evidence/ 与组合根 cli/compose.ts 可创建签发端(§14.2「只有 cli/ 与测试可创建 RecordAuthenticator 的签发端」)
+    expect(makers.every((r) => r.startsWith('evidence/') || r === 'index.ts' || r === 'cli/compose.ts')).toBe(true);
+    expect(makers).toContain('cli/compose.ts');
   });
   it('端口层零运行时依赖:ports/ 只 import 本目录与类型', () => {
     for (const f of files.filter((x) => x.rel.startsWith('ports/'))) {
@@ -39,6 +41,39 @@ describe('依赖闸(§14.2):扫描 src/ 的真实 import', () => {
         importsOf(f.text).filter((s) => !s.startsWith('./')),
         f.rel,
       ).toEqual([]);
+    }
+  });
+});
+
+describe('依赖闸扩展:publish/ pipeline/ eval/(1b 新目录)', () => {
+  const files = srcFiles();
+  it('扫描不是空转:publish/ pipeline/ eval/ cli/ 都有文件', () => {
+    for (const d of ['publish/', 'pipeline/', 'eval/', 'cli/'])
+      expect(files.filter((f) => f.rel.startsWith(d)).length, d).toBeGreaterThan(0);
+  });
+  it('publish/ 零违规:只经 FsPort;预算只取类型;不碰模型 / 审批 / 证据 / 合并 / 流水线 / cli', () => {
+    const v = files.filter((f) => f.rel.startsWith('publish/')).flatMap((f) => violationsOf(f.rel, importsOf(f.text)));
+    expect(v).toEqual([]);
+  });
+  it('负例:publish/ 引 adapters / approval / model / budget 实现 / node:fs;pipeline/ 引 cli / adapters / fs 驱动', () => {
+    const bad = (rel: string, code: string): string[] => violationsOf(rel, importsOf(code));
+    expect(bad('publish/x.ts', "import { x } from '../adapters/fake.js';")).toHaveLength(1);
+    expect(bad('publish/x.ts', "import { x } from '../approval/gate.js';")).toHaveLength(1);
+    expect(bad('publish/x.ts', "import { x } from '../model/pipeline.js';")).toHaveLength(1);
+    expect(bad('publish/x.ts', "import { x } from '../budget/gate.js';")).toHaveLength(1);
+    expect(bad('publish/x.ts', "import type { B } from '../budget/types.js';")).toEqual([]);
+    expect(bad('publish/x.ts', "import fs from 'node:fs';")).toHaveLength(1);
+    expect(bad('pipeline/x.ts', "import { runCli } from '../cli/main.js';")).toHaveLength(1);
+    expect(bad('pipeline/x.ts', "import { NodeFs } from '../fs/node-fs.js';")).toHaveLength(1);
+    expect(bad('pipeline/x.ts', "import { x } from '../adapters/fake.js';")).toHaveLength(1);
+    expect(bad('pipeline/x.ts', "import { x } from '../ports/fs.js';")).toEqual([]);
+    expect(bad('eval/x.ts', "import { x } from '../budget/gate.js';")).toHaveLength(1);
+    expect(bad('eval/x.ts', "import { x } from '../publish/publisher.js';")).toHaveLength(1);
+    expect(bad('eval/x.ts', "import type { R } from '../publish/types.js';")).toEqual([]);
+  });
+  it('adapters/ 与 render/ 不依赖 publish / cli / pipeline(单向:组合根在最上)', () => {
+    for (const f of files.filter((x) => /^(adapters|render|merge|chunk|evidence)\//.test(x.rel))) {
+      for (const s of importsOf(f.text)) expect(/(^|\/)(cli|pipeline)(\/|$)/.test(s), `${f.rel} -> ${s}`).toBe(false);
     }
   });
 });

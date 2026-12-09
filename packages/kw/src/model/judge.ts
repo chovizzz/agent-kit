@@ -2,7 +2,10 @@ import type { DenyLayer, ModelPipeline } from '../ports/model.js';
 import type { FieldName, JudgeRequest, JudgeResult, SupportJudge, Verdict } from '../ports/types.js';
 import { canonicalJson, sha256Hex } from '../util/hash.js';
 
-const SYSTEM = [
+/** 判定输出只是几个枚举值的 JSON:输出上界固定为小值(估算与真实调用共用)。 */
+export const VERIFY_OUTPUT_CAP = 512;
+
+export const JUDGE_SYSTEM = [
   'kw verify v1. Judge whether the quote supports each field. Return JSON only:',
   '{"verdicts":{"<field>":"supported"|"unsupported"|"partial"}} covering every requested field.',
 ].join('\n');
@@ -37,7 +40,7 @@ export function createModelSupportJudge(d: ModelJudgeDeps): SupportJudge & { den
       const r = await d.pipeline.call(
         {
           purpose: 'verify',
-          system: SYSTEM,
+          system: JUDGE_SYSTEM,
           user,
           max_output_tokens: d.maxOutputTokens,
           call_id: `v-${sha256Hex(user).slice(0, 24)}`,

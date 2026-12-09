@@ -6,12 +6,18 @@ export const EXTRACT_PROMPT_VERSION = 'kw-extract-1';
 /** 每块候选数上界(§7.7 candidates_per_chunk_max)。 */
 export const CANDIDATES_PER_CHUNK_MAX = 8;
 
-const SYSTEM = [
+export const EXTRACT_SYSTEM = [
   `kw extract v1. Read the block and return JSON only: {"candidates":[...]}.`,
   'Each candidate: quote (verbatim), statement_type, entity_type, entity_key, attribute, value, statement,',
   'optional scope, effective_claimed, effective_date (YYYY-MM-DD), supersedes {target_value, quote}, field.',
   'Do not declare paths, hashes or byte ranges.',
 ].join('\n');
+
+/** 抽取请求的 user 部分(估算与真实调用共用同一份模板,保证上界不低于实际)。 */
+export function extractUser(chunk: Pick<Chunk, 'chunk_id' | 'file' | 'format' | 'text'>): string {
+  const header = `chunk_id: ${chunk.chunk_id}\nfile: ${chunk.file}\nformat: ${chunk.format}\n`;
+  return `${header}---\n${chunk.text}`;
+}
 
 export type ExtractStats = {
   /** 预算 / 审批拒绝的层(出现任一即「denied_in_extract」,构建停机退出码 4)。 */
@@ -136,12 +142,11 @@ export function createModelCandidateSource(
   return {
     stats,
     async extract(chunk): Promise<ExtractResult> {
-      const header = `chunk_id: ${chunk.chunk_id}\nfile: ${chunk.file}\nformat: ${chunk.format}\n`;
       const r = await d.pipeline.call(
         {
           purpose: 'extract',
-          system: SYSTEM,
-          user: `${header}---\n${chunk.text}`,
+          system: EXTRACT_SYSTEM,
+          user: extractUser(chunk),
           max_output_tokens: d.maxOutputTokens,
           call_id: `x-${sha256Hex(chunk.chunk_id).slice(0, 24)}`,
         },
