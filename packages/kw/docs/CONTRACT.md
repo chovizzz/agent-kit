@@ -681,7 +681,7 @@ settle(reservation, result):
 
 ### 7.7 估算
 
-`estimate(chunks) → {extract_tokens, verify_tokens, curate_tokens, total, over: {call, build, daily}}`：**保守上界**，不是点估计。输入 = 经 SourceReader **dry-run** 得到的已授权、已扫描、已脱敏的内存字节（`--estimate` 走完枚举 / 授权 / 打开 / 扫描 / 切块，**不写快照、不分配代际、不写任何 `D/` 下文件**，只读账本）。每块：抽取一次 = `inputUpperBound(提示模板上界 + 块文本) + max_output_tokens`；核对每候选一次，候选数上界 `candidates_per_chunk_max = 8`，每次输入上界 = `提示模板上界 + 块文本 + 2×quote 上限(1000 字)`，输出 = `max_output_tokens`；整理一次，输入 = 全部事实摘要行（每事实 ≤ 200 字）上界。`total > build_max_tokens` → `kw build --estimate` 退出码 4。
+`estimate(chunks) → {extract_tokens, verify_tokens, curate_tokens, total, over: {call, build, daily}}`：**保守上界**，不是点估计。输入 = 经 SourceReader **dry-run** 得到的已授权、已扫描、已脱敏的内存字节（`--estimate` 走完枚举 / 授权 / 打开 / 扫描 / 切块，**不写快照、不分配代际、不写任何 `D/` 下文件**，只读账本）。每块：抽取一次 = `inputUpperBound(提示模板上界 + 块文本) + max_output_tokens`；核对每候选一次，候选数上界 `candidates_per_chunk_max = 8`，每次输入上界 = `提示模板上界 + 块文本 + 2×quote 上限(1000 字)`，输出 = `max_output_tokens`；整理一次，输入 = 全部事实摘要行（每事实 ≤ 200 字）上界。**单次调用预留量只有一个来源**（`model/reservation.ts: reservationOf`）：`ModelPipeline` 每次 reserve 与本估算的每个单次值都经它产出；核对 / 整理两类调用在估算时无真实请求，改用字段上界填满的保守上界请求，并经**与真实调用相同的序列化函数**计量。同一请求在估算与 reserve 处的数值必然相等（有用例）。`total > build_max_tokens` → `kw build --estimate` 退出码 4。
 
 ---
 
@@ -1148,6 +1148,8 @@ interface ReleaseHandle {
 - 题集 `examples/synthetic/questions.json`（**冻结**：文件摘要写入 `examples/synthetic/QUESTIONS.sha256`，测试先核对）：约 12 题，每题 `{id, question, expect: {kind: 'answer'|'refuse'|'conflict', fact_key?, value?}}`。
 - **确定性「答题器」**（不是模型）：只经 `ReleaseReader` 从 wiki 取页 / 事实，按 `fact_key` 查表，按状态产出 `answer|refuse|conflict`；`BaselineReader` 对原文做固定 grep 并读文件。二者都通过**计数读取字符数**的包装器（含索引、工具结果、回源）。
 - **失败分类函数** `classifyAnswer(expect, actual)`：`wrong_current`（答了现行但值不对）、`should_refuse_answered`、`conflict_missed`（应报冲突却给了单值）、`key_fact_dropped`（事实不在 wiki）、`citation_unsupported`（引用的证据区间重解析后不含声明值）；**必须有负例**：向 wiki 注入「现行=旧值」（篡改 `facts.json`）→ 分类出 `wrong_current` 且题集门槛判红。
+- **契约外新增一类 `kind_mismatch`**（答案种类与期望种类不符，且不属于上列任一类的兜底；门槛 0，比契约的分项门槛更严）；`key_fact_dropped` 与 `citation_unsupported` 的门槛同为 0。
+- **`fact_key` 约定**：`<entity_type>/<显示键>/<attribute>`（例 `task/Alpha/status`）；答题器按 `k:` + 规范化(显示键) 匹配 `facts.json` 中事实的 `entity.key`，取默认作用域；多个作用域时取 `fact_id` 最小者。
 - 验收（本块）：合成题集全部通过分项门槛（`wrong_current=0`、`should_refuse_answered ≤ 1`、`conflict_missed ≤ 1`）；读入字数在合成语料上**如实记录**，不设「下降一个数量级」的硬门槛（语料太小，该判据留到第 4 块真题集）；篡改注入的负例必须红。
 
 ---
