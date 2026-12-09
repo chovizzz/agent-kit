@@ -82,7 +82,10 @@ describe('policy 读适配器', () => {
       [false, true],
       [false, false],
     ] as const) {
-      const r = makePolicyReader({ autoConfig: () => ok(enabled), confirmed: async () => confirmed });
+      const r = makePolicyReader({
+        autoConfig: () => ok(enabled),
+        confirmed: async () => confirmed,
+      });
       expect(await r.read(), `enabled=${enabled} confirmed=${confirmed}`).toEqual({
         config_valid: true,
         enabled,
@@ -410,7 +413,11 @@ describe('gate-context 组合', () => {
         { event_kind: 'tool_call', tool_name: 'Bash', tool_error_class: undefined },
         { event_kind: 'tool_result_failed', tool_name: undefined },
         { event_kind: 'tool_call', tool_name: 'Bash', tool_error_class: undefined },
-      ].map((over, idx) => ({ ...toolSignal(++k, '2026-11-01', session), event_index: idx, ...over }));
+      ].map((over, idx) => ({
+        ...toolSignal(++k, '2026-11-01', session),
+        event_index: idx,
+        ...over,
+      }));
     const signals = [1, 3, 4, 5].flatMap(retry) as never;
     const sig = { kind: 'tool', tool_name: 'Bash' } as never;
     // 宽松端口(不守下界,也给出窗外会话)覆盖下界与上界两侧
@@ -482,7 +489,9 @@ describe('gate-context 组合', () => {
     expect(await makeGateContextReader(base).pass2Clean('x')).toBe(true);
     // R8-4:假值独立验证(类型校验后恒返 true 的实现会被杀)
     expect(
-      await makeGateContextReader({ ...base, pass2: async () => ({ clean: false }) }).pass2Clean('x'),
+      await makeGateContextReader({ ...base, pass2: async () => ({ clean: false }) }).pass2Clean(
+        'x',
+      ),
     ).toBe(false);
   });
 });

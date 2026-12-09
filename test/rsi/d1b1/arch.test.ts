@@ -109,7 +109,7 @@ describe('D1b-1 架构钉子', () => {
     ].join('\n');
     expect(openCallModes(src)).toEqual(['bootstrap', 'read', 'complete_only']);
   });
-  it('后置展开 / 计算键 / 带引号属性名(R5-3):`{ mode: "bootstrap", ...opts }` 与 `[\'mode\']` 覆盖 → ?;`{ ...opts, mode }` 字面量在后 → 生效;带引号的 `\'mode\'` 与裸属性等价', () => {
+  it("后置展开 / 计算键 / 带引号属性名(R5-3):`{ mode: \"bootstrap\", ...opts }` 与 `['mode']` 覆盖 → ?;`{ ...opts, mode }` 字面量在后 → 生效;带引号的 `'mode'` 与裸属性等价", () => {
     expect(
       openCallModes(
         [

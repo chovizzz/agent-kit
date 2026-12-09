@@ -34,11 +34,7 @@ async function putKit(e: Ed1World, rel: string, text: string): Promise<void> {
   await writeFile(e.w.s.f.fx, abs, text, { mode: 0o644 });
 }
 
-async function world(
-  prefix: string,
-  atom: string,
-  kitToml: string = KIT_TOML,
-): Promise<Ed1World> {
+async function world(prefix: string, atom: string, kitToml: string = KIT_TOML): Promise<Ed1World> {
   const e = await makeEd1World(prefix);
   await putKit(e, 'kit.toml', kitToml);
   await putKit(e, 'CODEOWNERS', OWNER_LINE);
@@ -66,7 +62,9 @@ async function expectBlocked(e: Ed1World, why: string): Promise<void> {
 
 async function expectPasses(e: Ed1World, why: string): Promise<void> {
   expect(lifeOf(e), `${why}:对照世界进 shadow`).toEqual(['shadow']);
-  expect(await exists(path.join(e.w.s.rsi, CANARY_FILES.pauseBreaker)), `${why}:无熔断`).toBe(false);
+  expect(await exists(path.join(e.w.s.rsi, CANARY_FILES.pauseBreaker)), `${why}:无熔断`).toBe(
+    false,
+  );
 }
 
 describe('ED1 lint 复扫与硬预算(R2-1)', () => {

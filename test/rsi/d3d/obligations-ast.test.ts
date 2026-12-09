@@ -458,7 +458,8 @@ export function g8Problems(readers: string, assembly: string): string[] {
             !ts.isObjectLiteralExpression(e) ||
             e.properties.some(
               (q) =>
-                ts.isSpreadAssignment(q) || (q.name !== undefined && ts.isComputedPropertyName(q.name)),
+                ts.isSpreadAssignment(q) ||
+                (q.name !== undefined && ts.isComputedPropertyName(q.name)),
             ) ||
             okProps.length !== 1 ||
             only === undefined ||

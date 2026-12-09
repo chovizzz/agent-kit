@@ -1078,9 +1078,7 @@ describe('④ 权威写出口反查:调用者 ⊆ 登记汇点 ∪ 精确白名�
     expect(problems('src/rsi/assemble-growth.ts', real)).toEqual([]);
     const shell = (w: string): string =>
       `const f = (round: R, k: K) => { const store = { commit: ${w} }; const stepDeps = { store }; return stepDeps; };`;
-    const good = shell(
-      "round.writeAdapter('candidate_record', (spec) => k.auth.commit(spec))",
-    );
+    const good = shell("round.writeAdapter('candidate_record', (spec) => k.auth.commit(spec))");
     expect(problems('v.ts', good)).toEqual([]);
     for (const bad of [
       shell(

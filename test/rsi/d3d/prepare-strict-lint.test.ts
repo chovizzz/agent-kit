@@ -4,13 +4,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { prepareBudgetInputsWith } from '../../../src/budget/prepare.js';
-import {
-  GOOD_ATOM,
-  makeRepo,
-  OWNER_LINE,
-  STUB_MARKER,
-  stubRedactor,
-} from '../../atoms/helpers.js';
+import { GOOD_ATOM, makeRepo, OWNER_LINE, STUB_MARKER, stubRedactor } from '../../atoms/helpers.js';
 import { KIT_TOML } from './ed1-fixture.js';
 
 describe('prepare_strict_lint(lint error 在 RSI 路径 fail-closed)', () => {
@@ -67,6 +61,9 @@ describe('prepare_strict_lint(lint error 在 RSI 路径 fail-closed)', () => {
     expect(o.diagnostics.map((x) => x.code)).toContain('ATOM_BODY_TOO_LARGE');
     const warnToml = KIT_TOML.replace('enforce = "block"', 'enforce = "warn"');
     const warn = await makeRepo({ ...base, 'kit.toml': warnToml, 'rules/team/good-atom.md': big });
-    expect((await run(warn.root, true)).inputs, 'enforce=warn:超限只是 warn(只改配置一个变量)').toBeDefined();
+    expect(
+      (await run(warn.root, true)).inputs,
+      'enforce=warn:超限只是 warn(只改配置一个变量)',
+    ).toBeDefined();
   });
 });

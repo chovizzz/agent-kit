@@ -405,7 +405,8 @@ describe('R5-1 装配根的入边登记', () => {
       }
     };
     await walk('src');
-    if (existsSync(path.join(ROOT, 'cli.ts'))) files['cli.ts'] = readTextSync(path.join(ROOT, 'cli.ts'));
+    if (existsSync(path.join(ROOT, 'cli.ts')))
+      files['cli.ts'] = readTextSync(path.join(ROOT, 'cli.ts'));
     expect(Object.keys(files).length, '递归扫描必须真的看到文件').toBeGreaterThan(50);
     expect(importersIn(files, NEAR)).toEqual([
       'src/rsi/assemble-personal.ts',
@@ -418,9 +419,11 @@ describe('R5-1 装配根的入边登记', () => {
       'src/rsi/assemble-worker.ts': "import { makeGrowthStep } from './assemble-growth.js';",
       'src/cli.ts': "import { makeGrowthStep } from './rsi/assemble-growth.js';",
       'src/commands/x.ts': "export const load = () => import('../rsi/assemble-growth.js');",
-      'src/commands/y.ts': "declare const require: (m: string) => unknown;\nrequire('../rsi/assemble-near.js');",
+      'src/commands/y.ts':
+        "declare const require: (m: string) => unknown;\nrequire('../rsi/assemble-near.js');",
       'src/commands/z.ts': "export { makeNearSourceFor } from '../rsi/assemble-near.js';",
-      'src/commands/ok.ts': "// import './rsi/assemble-growth.js'\nexport const s = './rsi/assemble-growth.js';",
+      'src/commands/ok.ts':
+        "// import './rsi/assemble-growth.js'\nexport const s = './rsi/assemble-growth.js';",
     };
     expect(importersIn(files, 'src/rsi/assemble-growth.ts')).toEqual([
       'src/cli.ts',

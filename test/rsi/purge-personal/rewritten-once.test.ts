@@ -175,7 +175,10 @@ describe('rewritten_once:交接 vs 真 CAS(R3-2,口径 D)', () => {
       recheck: async () => (recheckA++, true),
     });
     expect(recheckA, '三值相等:没有交接,走了 CAS 前复核(= 真做了一次 CAS)').toBe(1);
-    expect(outA).toMatchObject({ kind: 'edge', next: { state: 'rewritten', rewritten_once: true } });
+    expect(outA).toMatchObject({
+      kind: 'edge',
+      next: { state: 'rewritten', rewritten_once: true },
+    });
     expect(tipOf(a), '值相同的 CAS 不改引用').toBe(pa.old_head);
 
     // B:真改写 → CAS 之后崩溃(journal 还停在 planned_rewrite)重入
@@ -185,14 +188,20 @@ describe('rewritten_once:交接 vs 真 CAS(R3-2,口径 D)', () => {
     const pb = plB.rec as unknown as Pl;
     expect(pb.target_tip).not.toBe(pb.old_head);
     const first = await step(realPort(b), plB.rec);
-    expect(first).toMatchObject({ kind: 'edge', next: { state: 'rewritten', rewritten_once: true } });
+    expect(first).toMatchObject({
+      kind: 'edge',
+      next: { state: 'rewritten', rewritten_once: true },
+    });
     expect(tipOf(b), '前提:CAS 已落盘').toBe(pb.target_tip);
     let recheckB = 0;
     const again = await step(realPort(b), plB.rec, [BAD_RUN], {
       recheck: async () => (recheckB++, true),
     });
     expect(recheckB, '重入:交接,不再做 CAS').toBe(0);
-    expect(again).toMatchObject({ kind: 'edge', next: { state: 'rewritten', rewritten_once: true } });
+    expect(again).toMatchObject({
+      kind: 'edge',
+      next: { state: 'rewritten', rewritten_once: true },
+    });
   });
 });
 
@@ -209,9 +218,13 @@ describe('rewritten_once:走真实换代边(R8-1)', () => {
       { path: `lifecycle/${Z}.json`, content: recordJson(Z, BAD_RUN, 'f'.repeat(64)) },
     ]);
     const e1 = await step(port, planned.rec);
-    if (e1.kind !== 'edge' || e1.next.state !== 'frozen') throw new Error(`应回 frozen:${JSON.stringify(e1)}`);
+    if (e1.kind !== 'edge' || e1.next.state !== 'frozen')
+      throw new Error(`应回 frozen:${JSON.stringify(e1)}`);
     expect((e1.next as unknown as Rec).plan_gen, '真实换代').toBe(2);
-    expect((e1.next as unknown as Rec).rewritten_once, 'E1 发生在 CAS 之前:产出的下一代不带标志').toBeUndefined();
+    expect(
+      (e1.next as unknown as Rec).rewritten_once,
+      'E1 发生在 CAS 之前:产出的下一代不带标志',
+    ).toBeUndefined();
     await resetAndSync(w, c1);
     expect(pathsAtTip(w)).not.toContain(`lifecycle/${X}.json`);
     const before = refsOf(w);
@@ -220,7 +233,10 @@ describe('rewritten_once:走真实换代边(R8-1)', () => {
     expect(out).toMatchObject({ kind: 'stay', code: 'history_unclassifiable' });
     // 对照(只改标志一个变量):同一记录带标志 → 记录缺失被当作前一代改写所致,放行
     const withFlag = { ...(e1.next as object), rewritten_once: true as const } as typeof e1.next;
-    expect(await step(realPort(w), withFlag)).toMatchObject({ kind: 'edge', next: { state: 'reduced' } });
+    expect(await step(realPort(w), withFlag)).toMatchObject({
+      kind: 'edge',
+      next: { state: 'reduced' },
+    });
   });
 
   it('real_e2_generation_keeps_flag_and_proceeds:真实 E2(rewritten 之后重新引入冻结路径,经生产端口换代)产出的下一代带标志,凭它进 R2(记录已被前一代改写移除);对照:去掉标志 → history_unclassifiable', async () => {
@@ -232,15 +248,24 @@ describe('rewritten_once:走真实换代边(R8-1)', () => {
     expect((rw.rec as unknown as Rec).rewritten_once, '前提:CAS 已发生').toBe(true);
     await commitFiles(w, [{ path: `rules/${X}.md`, content: 'SECRET-AGAIN\n' }]);
     const e2 = await step(port, rw.rec);
-    if (e2.kind !== 'edge' || e2.next.state !== 'frozen') throw new Error(`应回 frozen:${JSON.stringify(e2)}`);
+    if (e2.kind !== 'edge' || e2.next.state !== 'frozen')
+      throw new Error(`应回 frozen:${JSON.stringify(e2)}`);
     expect((e2.next as unknown as Rec).plan_gen).toBe((rw.rec as unknown as Rec).plan_gen + 1);
-    expect((e2.next as unknown as Rec).rewritten_once, 'E2 回边继承真(生产端口产出,不是手填)').toBe(true);
+    expect((e2.next as unknown as Rec).rewritten_once, 'E2 回边继承真(生产端口产出,不是手填)').toBe(
+      true,
+    );
     const before = refsOf(w);
     const stripped = { ...(e2.next as Record<string, unknown>) };
     delete stripped['rewritten_once'];
     const bad = await step(realPort(w), stripped as unknown as typeof e2.next);
-    expect(bad, '对照:没有标志 → 记录缺失无法解释').toMatchObject({ kind: 'stay', code: 'history_unclassifiable' });
+    expect(bad, '对照:没有标志 → 记录缺失无法解释').toMatchObject({
+      kind: 'stay',
+      code: 'history_unclassifiable',
+    });
     expect(refsOf(w), '对照不改引用').toBe(before);
-    expect(await step(realPort(w), e2.next)).toMatchObject({ kind: 'edge', next: { state: 'reduced', rewritten_once: true } });
+    expect(await step(realPort(w), e2.next)).toMatchObject({
+      kind: 'edge',
+      next: { state: 'reduced', rewritten_once: true },
+    });
   });
 });

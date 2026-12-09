@@ -232,20 +232,23 @@ describe('storeReadableBarrier(G5 的 store 可读性)', () => {
   });
 });
 
-describe.each<FsKind>(['mem', 'real'])('G5 barrier 的装配(真执行装配组合 productionStoreBarrier;%s)', (kind) => {
-  // R7-4:不是「源码里出现了探针工厂名」,而是装配组合真的执行探针:账读保持合法不变,只改审计内容一个变量
-  const run = (w: Awaited<ReturnType<typeof makeWorld>>) =>
-    productionStoreBarrier({ fs: w.fs, clock: () => new Date(w.clock.iso) });
+describe.each<FsKind>(['mem', 'real'])(
+  'G5 barrier 的装配(真执行装配组合 productionStoreBarrier;%s)',
+  (kind) => {
+    // R7-4:不是「源码里出现了探针工厂名」,而是装配组合真的执行探针:账读保持合法不变,只改审计内容一个变量
+    const run = (w: Awaited<ReturnType<typeof makeWorld>>) =>
+      productionStoreBarrier({ fs: w.fs, clock: () => new Date(w.clock.iso) });
 
-  it('审计缺失 / 空 → ok;审计坏行(账不变)→ store_unreadable;撤回坏内容后同世界再放行', async () => {
-    const w = await makeWorld(kind);
-    expect(await run(w), '对照:审计缺失').toEqual({ ok: true });
-    await seed(w, RSI_AUDIT_FILE, 'not json\n');
-    expect(await run(w), '审计坏行').toEqual({ ok: false, code: 'store_unreadable' });
-    await seed(w, RSI_AUDIT_FILE, '');
-    expect(await run(w), '撤回坏内容').toEqual({ ok: true });
-  });
-});
+    it('审计缺失 / 空 → ok;审计坏行(账不变)→ store_unreadable;撤回坏内容后同世界再放行', async () => {
+      const w = await makeWorld(kind);
+      expect(await run(w), '对照:审计缺失').toEqual({ ok: true });
+      await seed(w, RSI_AUDIT_FILE, 'not json\n');
+      expect(await run(w), '审计坏行').toEqual({ ok: false, code: 'store_unreadable' });
+      await seed(w, RSI_AUDIT_FILE, '');
+      expect(await run(w), '撤回坏内容').toEqual({ ok: true });
+    });
+  },
+);
 
 describe.each<FsKind>(['mem', 'real'])('makeAuditReadabilityProbe(%s)', (kind) => {
   const probeOf = (w: Awaited<ReturnType<typeof makeWorld>>) =>

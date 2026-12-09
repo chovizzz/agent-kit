@@ -197,7 +197,12 @@ function literalPropIs(o: ts.Expression | undefined, key: string, want: ts.Synta
   if (o.properties.some((p) => ts.isSpreadAssignment(p) || keyName(p) === null)) return false;
   const hits = o.properties.filter((p) => keyName(p) === key);
   const only = hits[0];
-  return hits.length === 1 && only !== undefined && ts.isPropertyAssignment(only) && only.initializer.kind === want;
+  return (
+    hits.length === 1 &&
+    only !== undefined &&
+    ts.isPropertyAssignment(only) &&
+    only.initializer.kind === want
+  );
 }
 
 function fnBody(sf: ts.SourceFile, name: string): ts.Node | null {
@@ -229,7 +234,8 @@ export function pureReadProblems(file: string, text: string): string[] {
     }
   }
   for (const i of all(body, (x) => ts.isIdentifier(x)) as ts.Identifier[]) {
-    if (i.text === 'gitMust' && !callees.has(i)) out.push('gitMust 被别名 / 外传(不是直接调用目标)');
+    if (i.text === 'gitMust' && !callees.has(i))
+      out.push('gitMust 被别名 / 外传(不是直接调用目标)');
   }
   return out;
 }
@@ -402,8 +408,7 @@ describe('读路径零写(架构门)', () => {
     expect(fromParam).toHaveLength(1);
     const others = all(
       body as ts.Node,
-      (n) =>
-        ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.name.text === 'round',
+      (n) => ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.name.text === 'round',
     );
     expect(others, '没有同名局部变量遮蔽').toHaveLength(0);
   });

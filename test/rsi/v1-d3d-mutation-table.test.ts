@@ -23,7 +23,8 @@ export function resultProblems(
   if (r.skipped !== 0) out.push('skipped 必须为 0');
   if (!r.restored) out.push('未还原');
   for (const n of r.killedBy) {
-    if (!m.expectRed.some((f) => f !== '' && n.includes(f))) out.push(`失败名未命中 expectRed:${n}`);
+    if (!m.expectRed.some((f) => f !== '' && n.includes(f)))
+      out.push(`失败名未命中 expectRed:${n}`);
   }
   for (const k of m.mustKill) {
     if (!r.killedBy.some((n) => n.includes(k))) out.push(`mustKill 无命中:${k}`);
@@ -56,10 +57,17 @@ describe('D3d 变异表', () => {
       mustKill: ['alpha 用例'],
       expectRed: ['alpha 用例', 'beta 用例'],
     };
-    const ok = { failed: 2, skipped: 0, restored: true, killedBy: ['alpha 用例(含后缀)', 'beta 用例'] };
+    const ok = {
+      failed: 2,
+      skipped: 0,
+      restored: true,
+      killedBy: ['alpha 用例(含后缀)', 'beta 用例'],
+    };
     expect(resultProblems(m, ok)).toEqual([]);
     // 一条预期失败 + 一条无关失败
-    expect(resultProblems(m, { ...ok, killedBy: ['alpha 用例', '完全无关的用例'] })).not.toEqual([]);
+    expect(resultProblems(m, { ...ok, killedBy: ['alpha 用例', '完全无关的用例'] })).not.toEqual(
+      [],
+    );
     // 空名(`''.includes(k)` 为假,但旧的反向匹配 `k.includes(n)` 对空名恒真)
     expect(resultProblems(m, { ...ok, killedBy: ['alpha 用例', ''] })).not.toEqual([]);
     expect(resultProblems(m, { ...ok, killedBy: [''] })).not.toEqual([]);

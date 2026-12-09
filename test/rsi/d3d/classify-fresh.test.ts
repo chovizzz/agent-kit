@@ -83,6 +83,8 @@ describe('classifyFresh:无记忆', () => {
       { key: KEY_A, root: await makeRoot(s, 'projA2') },
       { key: KEY_B, root: rootB },
     ]);
-    expect((await a.observer.observe(SINCE)).sessions, '阶段 2:索引变了 → P → 计入').toHaveLength(1);
+    expect((await a.observer.observe(SINCE)).sessions, '阶段 2:索引变了 → P → 计入').toHaveLength(
+      1,
+    );
   });
 });
