@@ -37,7 +37,7 @@ describe('GenerationAllocator(§11.2)', () => {
     mem.writeFile('/d/state/generation.json', '{not json', 0o600);
     await expect(mk(mem).allocate()).rejects.toMatchObject({ code: 'E_STATE_CORRUPT' });
     mem.overwrite('/d/state/generation.json', '{"last":-1}');
-    await expect(mk(mem).allocate()).rejects.toBeInstanceOf(KwError);
+    await expect(mk(mem).allocate()).rejects.toMatchObject({ code: 'E_STATE_CORRUPT' });
     expect(mem.readText('/d/state/generation.json')).toBe('{"last":-1}');
   });
   it('代际上界:last 超出安全整数(或 last+1 不可安全表示)-> E_STATE_CORRUPT,旧状态字节不变,不返回重复代际', async () => {
@@ -51,7 +51,7 @@ describe('GenerationAllocator(§11.2)', () => {
     ok.writeFile('/d/state/generation.json', '{"last":9007199254740989}', 0o600);
     expect(await mk(ok).allocate()).toBe(9007199254740990);
   });
-  it('分配器持锁期间并发分配失败(构建锁 0s 即败),锁释放后无残留', async () => {
+  it('分配完成后锁已释放(无 .lock 残留)', async () => {
     const mem = new MemFs();
     mem.mkdirp('/d');
     await mk(mem).allocate();

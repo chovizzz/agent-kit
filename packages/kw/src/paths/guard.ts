@@ -45,11 +45,19 @@ export async function findToolRepoRoot(fs: FsPort, startDir: string): Promise<st
  * PathGuard(CONTRACT §1.3):每次写入前与加载配置时各检查一次。
  * 目标路径 = 最近的已存在祖先的 realpath + 不存在的尾部;符号链接祖先指向树外 -> 拒绝。
  */
+/** 路径必须是绝对且规范的(无 `.` / `..` 段、无相对前缀):否则字符串级的包含判定可被绕过,fail closed。 */
+export function assertCanonicalAbs(p: string): void {
+  if (!p.startsWith('/') || p.split('/').some((c) => c === '.' || c === '..')) {
+    throw new KwError('E_CONFIG', { path: 'path', reason: 'path_not_canonical' });
+  }
+}
+
 export class PathGuard {
   constructor(private readonly o: GuardOptions) {}
 
   /** 解析输出目标:返回 realpath 化的绝对路径(尾部保持字面)。 */
   async resolveTarget(target: string): Promise<string> {
+    assertCanonicalAbs(target);
     const parts = comps(target);
     let existing = parts.length;
     let st: StatLite | null = null;
@@ -101,6 +109,7 @@ export class PathGuard {
 
   /** 输出目录的权限检查:已存在目录权限更宽(组 / 其他可访问)-> E_PATH_PERMS;祖先不得对组 / 其他可写(sticky 除外)。 */
   async checkDirPerms(dir: string): Promise<void> {
+    assertCanonicalAbs(dir);
     let st: StatLite | null = null;
     try {
       st = await this.o.fs.lstat(dir);
@@ -132,6 +141,7 @@ export class PathGuard {
    */
   async checkLeaf(path: string): Promise<void> {
     // MUTATION-ANCHOR: M-PATH-LEAF
+    assertCanonicalAbs(path);
     let st: StatLite;
     try {
       st = await this.o.fs.lstat(path);

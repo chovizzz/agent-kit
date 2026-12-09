@@ -100,3 +100,19 @@ describe('PathGuard 规则', () => {
     expect(isInside('/home/u/.kw/p', '/home/u')).toBe(true);
   });
 });
+
+describe('非规范路径一律拒绝(fail closed)', () => {
+  it('相对路径 / . / .. 段 -> E_CONFIG,不做字符串级包含判定', async () => {
+    const { guard } = setup();
+    for (const p of ['foo/bar', '/a/../repo/out', '/a/./b', '/repo/x/../../repo/y', '']) {
+      expect(await codeOf(guard.checkOutput(p)), p).toBe('E_CONFIG');
+      expect(await codeOf(guard.checkLeaf(p)), p).toBe('E_CONFIG');
+      expect(await codeOf(guard.checkDirPerms(p)), p).toBe('E_CONFIG');
+    }
+  });
+  it('经不存在的中间段绕回工具仓库树的 `..` 写法被拒,而不是放行', async () => {
+    const { mem, guard } = setup();
+    mem.mkdirp('/a');
+    expect(await codeOf(guard.checkOutput('/a/missing/../../repo/out'))).toBe('E_CONFIG');
+  });
+});
