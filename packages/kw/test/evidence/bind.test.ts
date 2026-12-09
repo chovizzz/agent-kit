@@ -160,6 +160,13 @@ describe('第 7 步:字段校验(封闭码表逐个覆盖)', () => {
     });
     expect(o.kind).toBe('issued');
   });
+  it('继承属性不是实体类型:`constructor` / `__proto__` / `toString` -> unknown_entity_type(不抛 TypeError)', async () => {
+    const p = await buildPipe(mdWorld);
+    for (const t of ['constructor', '__proto__', 'toString', 'hasOwnProperty']) {
+      const o = await p.verify(p.chunkOf('docs/a.md', 0), { quote: 'status of Alpha', entity_type: t });
+      expect(rejectedCode(o), t).toBe('unknown_entity_type');
+    }
+  });
   it('unknown_chunk:块 id 不存在于当前快照(chunk 为 undefined)', async () => {
     const p = await buildPipe(mdWorld);
     const o = await p.verifier.verify(
@@ -585,8 +592,9 @@ describe('CSV 证据', () => {
   });
 });
 
+const big = 'w'.repeat(3000);
+
 describe('超长记录与打包', () => {
-  const big = 'w'.repeat(2500);
   const bigWorld = (w: World): void => {
     w.addSource('j', '/c/j', {
       include: ['*.json'],
@@ -631,6 +639,40 @@ describe('超长记录与打包', () => {
       field: { kind: 'json', record_index: 1, pointer: '/d' },
     });
     expect(ok.kind).toBe('issued');
+  });
+  it('单条超长记录按顶层字段分组:可整体容纳的顶层字段不被拆开;单个顶层字段下的叶子同块', async () => {
+    const p = await buildPipe((w) => {
+      w.addSource('j', '/c/j', { include: ['*.json'], format: 'json', json: { records_pointer: '', key_pointer: '/id' } });
+      w.mem.writeFile(
+        '/c/j/a.json',
+        JSON.stringify([{ id: 'G', a: { x: big.slice(0, 2000), y: big.slice(0, 500) }, b: big.slice(0, 2900), c: big.slice(0, 2900) }]),
+      );
+    });
+    const partial = p.chunks.filter((c) => c.partial);
+    expect(partial.length).toBeGreaterThanOrEqual(2);
+    const ptrs = partial.map((c) => (c.fields ?? []).map((f) => (f.kind === 'json' ? f.pointer.split('/')[1] : '')));
+    for (const g of ptrs) {
+      // 同一块里 a 的两个叶子要么都在要么都不在
+      const nA = g.filter((x) => x === 'a').length;
+      expect([0, 2]).toContain(nA);
+    }
+  });
+  it('展示键 `a#p0` 的普通记录与键 `a` 的第 0 个 partial 块:source_block_id 不碰撞', async () => {
+    const p = await buildPipe((w) => {
+      w.addSource('j', '/c/j', { include: ['*.json'], format: 'json', json: { records_pointer: '', key_pointer: '/id' } });
+      w.mem.writeFile(
+        '/c/j/a.json',
+        JSON.stringify([
+          { id: 'a', f1: big.slice(0, 2900), f2: big.slice(0, 2900), f3: big.slice(0, 2900) },
+          { id: 'a#p0', f1: 'short value here' },
+        ]),
+      );
+    });
+    const ids = p.chunks.flatMap((c) => c.blocks.map((b) => b.source_block_id));
+    expect(new Set(ids).size).toBe(ids.length);
+    const keys = p.chunks.flatMap((c) => c.blocks.map((b) => b.stable_key));
+    expect(keys).toContain('key:a%23p0');
+    expect(keys).toContain('key:a#p0');
   });
   it('块顺序 = 清单文件序 + 块序号;结构化 span 覆盖块内记录原文', async () => {
     const p = await buildPipe(bigWorld);

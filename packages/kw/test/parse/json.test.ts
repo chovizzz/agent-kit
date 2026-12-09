@@ -104,3 +104,11 @@ describe('记录划分', () => {
     expect(got).toBe(code);
   });
 });
+
+describe('长数字', () => {
+  it('超过 400 字符的合法数字完整解析(无隐含上限)', () => {
+    const n = '1' + '0'.repeat(600);
+    const leaf = jsonLeaves(parseJson(utf8(`{"n":${n}}`)).root)[0];
+    expect(leaf?.decoded).toBe(n);
+  });
+});

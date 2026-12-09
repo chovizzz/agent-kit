@@ -75,11 +75,25 @@ export class RecordingFs implements FsPort {
   async open(p: string, mode: OpenMode, perm?: number): Promise<number> {
     const ev: FsEvent = { op: 'open', path: p };
     this.events.push(ev);
-    const fd = await this.around('open', p, () => this.inner.open(p, mode, perm));
-    this.fdPath.set(fd, p);
-    const st = await this.inner.fstat(fd);
-    ev.identity = `${st.dev}:${st.ino}`;
-    return fd;
+    // 身份在「after」钩子之前入账:钩子注入失败时,已发生的 open 仍可被「未打开外部对象」断言看到
+    let opened: number | undefined;
+    try {
+      return await this.around('open', p, async () => {
+        const fd = await this.inner.open(p, mode, perm);
+        opened = fd;
+        this.fdPath.set(fd, p);
+        const st = await this.inner.fstat(fd);
+        ev.identity = `${st.dev}:${st.ino}`;
+        return fd;
+      });
+    } catch (e) {
+      if (opened !== undefined) {
+        // 调用方拿不到这个句柄:关掉,避免泄漏
+        this.fdPath.delete(opened);
+        await this.inner.close(opened).catch(() => undefined);
+      }
+      throw e;
+    }
   }
   fstat(fd: number): Promise<StatLite> {
     const p = this.fdPath.get(fd) ?? `fd:${fd}`;
@@ -88,10 +102,13 @@ export class RecordingFs implements FsPort {
   }
   async read(fd: number, len: number): Promise<Uint8Array> {
     const p = this.fdPath.get(fd) ?? `fd:${fd}`;
-    const r = await this.around('read', p, () => this.inner.read(fd, len));
-    this.bytesRead += r.length;
-    this.events.push({ op: 'read', path: p, bytes: r.length });
-    return r;
+    // 字节数在「after」钩子之前入账(同 open)
+    return this.around('read', p, async () => {
+      const r = await this.inner.read(fd, len);
+      this.bytesRead += r.length;
+      this.events.push({ op: 'read', path: p, bytes: r.length });
+      return r;
+    });
   }
   async close(fd: number): Promise<void> {
     const p = this.fdPath.get(fd) ?? `fd:${fd}`;

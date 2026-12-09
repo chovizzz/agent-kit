@@ -194,6 +194,8 @@ export type LostReason = {
   authority: number;
   latest_date: string | null;
   since_release: string;
+  /** 1a 新增:块的稳定键,使墓碑在文件改名后仍能映射到新块 id(§8.4 改名映射)。 */
+  stable_key?: string;
 };
 
 export type FactId = string;

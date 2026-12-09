@@ -319,3 +319,20 @@ describe('范围与作用域', () => {
     expect(await codeOf(w.freeze())).toBe('E_SOURCE_OVERLAP');
   });
 });
+
+describe('Chunker 入口绑定:传入的快照对象必须就是磁盘上通过核对的那一份', () => {
+  it('合法目录 + 另一份清单的句柄 -> E_SNAPSHOT_MISMATCH,零块输出', async () => {
+    const w = twoFiles();
+    const snap = await w.freeze();
+    const forged = { ...snap, manifest: { ...snap.manifest, manifest_sha256: 'f'.repeat(64) } };
+    const chunker = createChunker({ fs: w.rec, sources: w.cfg.sources });
+    const out: unknown[] = [];
+    const code = await codeOf(
+      (async () => {
+        for await (const c of chunker.chunk(forged)) out.push(c);
+      })(),
+    );
+    expect(code).toBe('E_SNAPSHOT_MISMATCH');
+    expect(out).toEqual([]);
+  });
+});

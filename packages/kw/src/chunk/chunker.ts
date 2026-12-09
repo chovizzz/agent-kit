@@ -25,8 +25,12 @@ export function createChunker(deps: { fs: FsPort; sources: readonly ChunkSourceC
   const byId = new Map(deps.sources.map((s) => [s.id, s]));
   return {
     async *chunk(snap: SealedSnapshot): AsyncGenerator<Chunk | FileRejection> {
-      await verifySnapshot(snap.dir, deps.fs);
+      const onDisk = await verifySnapshot(snap.dir, deps.fs);
       const m = snap.manifest;
+      // 传入的快照对象必须就是磁盘上通过核对的那一份(清单摘要一致),否则 fail closed
+      if (onDisk.manifest_sha256 !== m.manifest_sha256 || onDisk.snapshot_id !== m.snapshot_id) {
+        throw new KwError('E_SNAPSHOT_MISMATCH', { reason: 'handle_manifest' });
+      }
       for (const f of m.files) {
         const src = byId.get(f.source_id);
         if (!src)

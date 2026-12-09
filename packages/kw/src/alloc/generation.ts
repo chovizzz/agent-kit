@@ -47,7 +47,7 @@ export function createGenerationAllocator(d: AllocatorDeps): GenerationAllocator
             throw new KwError('E_STATE_CORRUPT', { file: 'generation.json' });
           }
           const n = (j as { last?: unknown } | null)?.last;
-          if (typeof n !== 'number' || !Number.isInteger(n) || n < 0) {
+          if (typeof n !== 'number' || !Number.isSafeInteger(n) || n < 0 || !Number.isSafeInteger(n + 1)) {
             throw new KwError('E_STATE_CORRUPT', { file: 'generation.json' });
           }
           last = n;

@@ -195,7 +195,8 @@ export type StructChunkDraft = {
 export function recordStableKey(r: StructRecord, dups: Set<string>): string {
   if (r.display_key !== undefined && !isRedactedText(r.display_key)) {
     const k = normalizeKey(r.display_key);
-    if (!dups.has(k)) return `key:${k}`;
+    // `%` 与 `#` 转义:否则展示键 `a#p0` 与键 `a` 的第 0 个 partial 块得到相同的稳定键
+    if (!dups.has(k)) return `key:${k.replace(/%/g, '%25').replace(/#/g, '%23')}`;
   }
   return `idx:${r.record_index}`;
 }
@@ -287,11 +288,31 @@ export function packRecords(
         g = [];
         gl = cpLength(renderRecord(r, []));
       };
+      // 先按顶层字段(group)成单元,单元整体进同一块;单元自己超限才按行拆(行本身超限无合法切法,原样成块)
+      const units: StructRecord['lines'][] = [];
       for (const ln of r.lines) {
+        const last = units[units.length - 1];
+        if (last && last[0]?.group === ln.group) last.push(ln);
+        else units.push([ln]);
+      }
+      const base = cpLength(renderRecord(r, []));
+      const add = (ln: StructRecord['lines'][number]): void => {
         const ll = cpLength(ln.text) + 3;
         if (g.length > 0 && gl + ll > MAX_CHUNK_CHARS) pushG();
         g.push(ln);
         gl += ll;
+      };
+      for (const unit of units) {
+        const ul = unit.reduce((n, l) => n + cpLength(l.text) + 3, 0);
+        if (base + ul <= MAX_CHUNK_CHARS) {
+          if (g.length > 0 && gl + ul > MAX_CHUNK_CHARS) pushG();
+          g.push(...unit);
+          gl += ul;
+        } else {
+          pushG();
+          for (const ln of unit) add(ln);
+          pushG();
+        }
       }
       pushG();
       groups.forEach((grp, seq) => {

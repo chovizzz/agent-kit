@@ -76,6 +76,7 @@ const SECRET_NAME = /key|token|secret|password/i;
 const SECRET_NAME_EXEMPT = new Set([
   'key_column',
   'key_pointer',
+  'duplicate_key', // 枚举值 reject / disambiguate,不是凭据
   // 预算字段(§1.6)是数量不是凭据;名字里的 tokens 指 LLM token 数。
   'call_max_tokens',
   'build_max_tokens',

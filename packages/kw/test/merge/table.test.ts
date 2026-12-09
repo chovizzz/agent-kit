@@ -295,6 +295,22 @@ describe('预处理(§9.2)与取代边条件(E1–E4)', () => {
     }
     expect(after.rows.some((r) => r.status === 'current')).toBe(false);
   });
+  it('R7 先于 R8:同时有丢源与影子提示 -> lost_source(规则自上而下取第一条)', () => {
+    const rs = [rec({ value: 'x', date: '2026-01-01' })];
+    const f = k.fact(rs, { lost: k.lostFor(rs), hints: [hintFor(rs[0]!)] });
+    expect(rowOf(f, 'x')).toEqual({ status: 'unconfirmed', reason: 'lost_source' });
+    expect(f.flags.shadowed).toBe(false);
+  });
+  it('P0:同 record_id 但内容不同的两条合法签发记录 -> 结果与输入顺序无关(规范 JSON 最小者胜出,确定性)', () => {
+    const a = rec({ value: 'x', eff: true });
+    // 同一证据与声明、不同的生效标记:record_id 相同(契约 §5.5 的 record_id 不含生效状态)
+    const { mac: _m, ...rest } = a;
+    void _m;
+    const b = k.auth.sign({ ...rest, has_effective_statement: false });
+    expect(b.record_id).toBe(a.record_id);
+    expect(k.merge([a, b])).toEqual(k.merge([b, a]));
+    expect(k.merge([a, b, a, b])).toEqual(k.merge([a, b]));
+  });
   it('空输入 -> 无事实;未签发记录 -> E_RECORD_UNSIGNED(整次失败,不跳过)', async () => {
     expect(k.merge([]).facts).toEqual([]);
     const good = rec({ value: 'x' });

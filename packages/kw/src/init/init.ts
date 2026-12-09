@@ -32,7 +32,7 @@ export function renderSkeleton(name: string, fixture: boolean, fixtureRoot: stri
     '# kw 配置骨架(第 1 块)。配置里只写环境变量名,不写密钥。',
     'version: 1',
     'project:',
-    `  name: ${name}`,
+    `  name: ${JSON.stringify(name)}`,
     '  language: zh',
     `  corpus: ${fixture ? 'fixture' : 'real'}`,
     '  entity_types:',
@@ -89,6 +89,7 @@ export async function runInit(opts: InitOptions, deps: InitDeps): Promise<{ path
   if (exists && !opts.force) throw new KwError('E_INIT_TARGET_EXISTS');
   if (exists) {
     await guard.checkLeaf(target);
+    await guard.checkDirPerms(dir); // 先于删除:权限不合规时旧配置原样保留
     await deps.fs.unlink(target);
   }
   await mkdirs(deps.fs, dir, 0o700);

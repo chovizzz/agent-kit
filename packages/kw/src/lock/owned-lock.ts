@@ -80,20 +80,21 @@ export async function acquireOwnedLock(o: OwnedLockOptions): Promise<LockHandle>
 
     const cur = await readOwner(o.fs, o.path);
     if (cur !== null && cur.host === o.host && !o.isPidAlive(cur.pid)) {
-      await reclaim(o, reclaimDir, cur.nonce);
-      continue;
+      if (await reclaim(o, reclaimDir, cur.nonce)) continue;
+      // 回收目录被别的回收者占着:不空转,走下面的截止时间与退避
     }
     if (o.clock.now().getTime() >= deadline) throw new KwError('E_LOCK_TIMEOUT', { path: o.path });
     await o.sleep(25);
   }
 }
 
-async function reclaim(o: OwnedLockOptions, reclaimDir: string, staleNonce: string): Promise<void> {
+/** 返回 false = 别的回收者正在回收(调用方须遵守超时与退避)。 */
+async function reclaim(o: OwnedLockOptions, reclaimDir: string, staleNonce: string): Promise<boolean> {
   if (o.onStaleRead) await o.onStaleRead(staleNonce);
   try {
     await o.fs.mkdir(reclaimDir, 0o700);
   } catch (e) {
-    if (e instanceof FsExistsError) return; // 别的回收者在做;外层重试
+    if (e instanceof FsExistsError) return false; // 别的回收者在做
     throw e;
   }
   try {
@@ -106,6 +107,7 @@ async function reclaim(o: OwnedLockOptions, reclaimDir: string, staleNonce: stri
   } finally {
     await o.fs.rmdir(reclaimDir);
   }
+  return true;
 }
 
 function handleFor(o: OwnedLockOptions, nonce: string): LockHandle {

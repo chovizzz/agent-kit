@@ -15,7 +15,7 @@ export const JSON_MAX_DEPTH = 64;
 
 export type JsonDoc = { root: JNode; text: string; table: Uint32Array };
 
-const NUM_RE = /^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?/;
+const NUM_RE = /-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?/y;
 
 export function parseJson(bytes: Uint8Array): JsonDoc {
   const { text, table } = decodeWithTable(bytes);
@@ -174,7 +174,8 @@ export function parseJson(bytes: Uint8Array): JsonDoc {
         return { t: lit, start: table[start] as number, end: table[i] as number, raw: lit };
       }
     }
-    const m = NUM_RE.exec(s.slice(i, i + 400));
+    NUM_RE.lastIndex = i;
+    const m = NUM_RE.exec(s);
     if (!m) return bad();
     i += m[0].length;
     const nx = s[i];

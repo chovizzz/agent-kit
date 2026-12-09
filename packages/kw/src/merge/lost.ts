@@ -162,6 +162,7 @@ export function computeLostSources(input: LostInput): Map<FactId, LostReason[]> 
           authority: b.authority,
           latest_date: b.latest_date,
           since_release: input.sinceRelease,
+          stable_key: b.stable_key,
         });
         continue;
       }
@@ -174,6 +175,7 @@ export function computeLostSources(input: LostInput): Map<FactId, LostReason[]> 
         authority: b.authority,
         latest_date: b.latest_date,
         since_release: input.sinceRelease,
+        stable_key: b.stable_key,
       }); // 2. 文本未变却不再产出
     }
     for (const t of entry.tombstones) {

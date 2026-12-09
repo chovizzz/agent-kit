@@ -165,3 +165,21 @@ describe('kw init(§12.1)', () => {
     expect(e.rec.ops('open').every((ev) => ev.path === '/home/u/.kw/demo/kw.yaml')).toBe(true);
   });
 });
+
+describe('kw init 追加', () => {
+  it('--force 时父目录权限不合规:旧配置原样保留(先检查后删除)', async () => {
+    const e = env();
+    const first = await runInit({ name: 'demo', fixture: true, force: false }, e.deps);
+    e.mem.overwrite(first.path, 'keep me\n');
+    e.mem.setMode('/home/u/.kw/demo', 0o755);
+    expect((await codeOf(runInit({ name: 'demo', fixture: true, force: true }, e.deps))).code).toBe('E_PATH_PERMS');
+    expect(e.mem.readText(first.path)).toBe('keep me\n');
+  });
+  it('项目名带引号序列化:`true` / `123` 这类合法名解析回来仍是字符串', async () => {
+    const e = env();
+    for (const name of ['true', '123', 'null']) {
+      const t = renderSkeleton(name, true, FIXTURE_ROOT);
+      expect(t).toContain(`name: "${name}"`);
+    }
+  });
+});
