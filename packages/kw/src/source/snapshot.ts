@@ -219,7 +219,7 @@ export async function verifySnapshot(dir: string, fs: FsPort): Promise<Manifest>
 
   // 顶层 exact-set
   // MUTATION-ANCHOR: M-SNAP-EXTRA
-  for (const name of top) {
+  for (const name of top.keys()) {
     if (name !== MANIFEST && name !== 'files' && name !== 'private') {
       throw new KwError('E_SNAPSHOT_EXTRA_FILE', { path: name });
     }
