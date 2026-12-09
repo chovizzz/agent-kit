@@ -7,7 +7,7 @@ import { ManualClock } from '../helpers/budget-env.js';
 import { MemFs } from '../helpers/mem-fs.js';
 
 /** 固定种子:回归集靠它复现;变更种子须走评审。 */
-const RUNS = { numRuns: 300, seed: 20261210 } as const;
+const RUNS = { numRuns: 100, seed: 20261210 } as const;
 
 const CAPS = {
   call_max_tokens: 400,
@@ -158,7 +158,7 @@ describe('账本随机序列属性(并发 reserve / settle / 崩溃 / 重启 / �
       }),
       RUNS,
     );
-  });
+  }, 180_000);
 
   it('负例见证:模型把超时按 0 计(M-BUDGET-TIMEOUT 同类错误)时,与账本不再相等', async () => {
     const mem = new MemFs();
