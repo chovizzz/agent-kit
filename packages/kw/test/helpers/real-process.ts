@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import ts from 'typescript';
 import { PKG_ROOT } from './deps.js';
 
@@ -37,9 +38,14 @@ export function transpileSrc(outDir: string): string {
   return join(outDir, 'src');
 }
 
+/** 子进程断网桩(与测试进程同一份实现);runNode 无条件带 `--import` 它,调用方不能选择不带。 */
+export const OFFLINE_PRELOAD = join(PKG_ROOT, 'test', 'setup', 'offline-preload.mjs');
+
 export function runNode(script: string, args: string[]): Promise<{ code: number | null; out: string; err: string }> {
   return new Promise((resolve) => {
-    const c = realSpawn()(process.execPath, [script, ...args], { stdio: ['ignore', 'pipe', 'pipe'] });
+    const c = realSpawn()(process.execPath, ['--import', pathToFileURL(OFFLINE_PRELOAD).href, script, ...args], {
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
     let out = '';
     let err = '';
     c.stdout?.on('data', (d: Buffer) => (out += d.toString()));

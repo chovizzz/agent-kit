@@ -3,8 +3,21 @@ import dns from 'node:dns';
 import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { PKG_ROOT } from './helpers/deps.js';
+import { runNode } from './helpers/real-process.js';
 import { OFFLINE_MESSAGE } from './setup/offline.js';
+
+// 留存口子的符号名运行时拼装:本文件自己不能含它的字面量(否则 test/ 扫描会命中自己)。
+const REAL_SPAWN_KEY = ['kw', 'test', 'realSpawn'].join('.');
+function testFiles(dir: string): string[] {
+  return readdirSync(dir).flatMap((n) => {
+    const p = join(dir, n);
+    return statSync(p).isDirectory() ? testFiles(p) : /\.(ts|mjs)$/.test(n) ? [p] : [];
+  });
+}
 
 // 回环地址运行时拼装:源码里不出现 IPv4 字面量(A10 全量脱敏扫描)。
 const LOOPBACK = ['127', '0', '0', '1'].join('.');
@@ -39,8 +52,22 @@ describe('断网断言:打桩确实生效(否则「全套仍绿」不证明任�
     );
     expect(hit).toEqual([]);
   });
-  it('原始 spawn 的留存口子只出现在测试基建:src/ 与 test/ 中仅 setup/offline.ts 与 helpers/real-process.ts 提到它', async () => {
+  it('原始 spawn 的留存口子:src/ 里没有人提到它(src 够不到)', async () => {
     const { srcFiles } = await import('./helpers/deps.js');
-    expect(srcFiles().filter((f) => f.text.includes('kw.test.realSpawn'))).toEqual([]);
+    expect(srcFiles().filter((f) => f.text.includes(REAL_SPAWN_KEY))).toEqual([]);
+  });
+  it('原始 spawn 的留存口子:test/ 里只有 setup/offline.ts 与 helpers/real-process.ts 提到它', () => {
+    const hits = testFiles(join(PKG_ROOT, 'test'))
+      .filter((f) => readFileSync(f, 'utf8').includes(REAL_SPAWN_KEY))
+      .map((f) => f.slice(PKG_ROOT.length + 1))
+      .sort();
+    expect(hits).toEqual(['test/helpers/real-process.ts', 'test/setup/offline.ts']);
+  });
+  it('真子进程里同样断网:net.connect / child_process.spawn / fetch 同步抛 OFFLINE(runNode 无条件带 --import 桩)', async () => {
+    const r = await runNode(join(PKG_ROOT, 'test', 'publish', 'child', 'probe-offline.mjs'), [LOOPBACK]);
+    expect(r.code).toBe(0);
+    const j = JSON.parse(r.out.trim()) as Record<string, string>;
+    for (const k of ['net.connect', 'child_process.spawn', 'fetch']) expect(j[k], k).toContain(OFFLINE_MESSAGE);
+    expect(j['preloaded']).toBe('yes');
   });
 });

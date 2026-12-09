@@ -1129,14 +1129,14 @@ interface ReleaseHandle {
 | 合并器把「已取代」当现行 | M-MERGE-SUPERSEDED | `merge/classifyRows`（R1 行） | 判定表单例 + PM5、PM9 |
 | 真引文假结论 | M-JUDGE-SKIP、M-JUDGE-DATE、M-JUDGE-COVER | `evidence/issue` | T4.1–T4.3、T4.6 |
 | 丢源仍报现行 | M-LOST、M-HINT、M-RENAME | `merge/computeLostSources`、`merge/rejectedHints` | T5.1–T5.4、PM6、PM11 |
-| 旧快照覆盖新版 | M-UNCOND-CURRENT、M-STALE-CHECK | `publish/store.ts: expectHolds`（compareAndSet 内）、`publish/order.ts: staleCheck`（commitLoop 与 compareAndSet 共用） | T6.2、T6.3 |
+| 旧快照覆盖新版 | M-UNCOND-CURRENT、M-STALE-CHECK | 位置见下方「1b Publisher 锚点」行（同一 ID 只在那一行有位置） | T6.2、T6.3 |
 | 预算超限仍继续 | M-BUDGET-RESERVE、-TIMEOUT、-RETRY、-OVERRUN、-CRASH、-DAY、-UNKNOWN、-BYPASS、M-LEDGER-LOCK、M-LEDGER-CHAIN | `budget/BudgetGate.reserve`/`settle`/`verdict`、`budget/Ledger` | T7.1–T7.10 |
-| 白名单与隐私 | M-WL-COMPONENT、-SYMLINK-DIR、-RECHECK、-REGULAR、-CATEGORY、-DOTFILE、M-SCAN-*、M-APPROVAL-SEND | `source/matchAuthorized`、`source/openAuthorized`、`scan/*`、`approval/check` | T1.x、T2.6、T2.7、T7.11 |
-| 新增（评审后） | M-PATH-LEAF、M-SCAN-NAMES、M-CFG-FIXTURE、M-JUDGE-ENTITY、M-JUDGE-EFFECTIVE、M-JUDGE-SUPTARGET、M-READ-ELIGIBLE、M-COMMIT-UNKNOWN、M-APPROVAL-BUILD、M-VERDICT-PHASE | `paths/guard`、`source/scan`、`config/validate`、`evidence/issue`、`publish/ReleaseReader.open`、`publish/commit`、`approval/authorize`、`budget/verdict` | T0.1–T0.3、T4.7–T4.10、T6.9、T6.10、T7.11a、T7.12 |
-| 其余 | M-LOC-*、M-HEDGE、M-MERGE-MAC、M-PUB-ORDER、M-READER-PIN、M-STORE-CORRUPT、M-RECOVER、M-SAMEFS、M-READ-VERIFY | 对应具名函数 | T3.x、T4.4、T4.5、T6.x |
+| 白名单与隐私 | M-WL-COMPONENT、-SYMLINK-DIR、-RECHECK、-REGULAR、-CATEGORY、-DOTFILE、M-SCAN-*、M-APPROVAL-SEND | `source/matchAuthorized`、`source/openAuthorized`、`scan/*`、`approval/gate.ts: authorizeSend`（M-APPROVAL-SEND） | T1.x、T2.6、T2.7、T7.11 |
+| 新增（评审后） | M-PATH-LEAF、M-SCAN-NAMES、M-CFG-FIXTURE、M-JUDGE-ENTITY、M-JUDGE-EFFECTIVE、M-JUDGE-SUPTARGET、M-APPROVAL-BUILD、M-VERDICT-PHASE（M-READ-ELIGIBLE、M-COMMIT-UNKNOWN 的位置在「1b Publisher 锚点」行） | `paths/guard`、`source/scan`、`config/validate`、`evidence/issue`、`approval/gate.ts: assertBuildApproval`（M-APPROVAL-BUILD）、`budget/gate.ts: deniedPhaseCount`（M-VERDICT-PHASE） | T0.1–T0.3、T4.7–T4.10、T6.9、T6.10、T7.11a、T7.12 |
+| 其余 | M-LOC-*、M-HEDGE、M-MERGE-MAC（Publisher 相关 ID 的位置见「1b Publisher 锚点」行） | 对应具名函数 | T3.x、T4.4、T4.5 |
 | 新增（1b 实现阶段，主代理 2026-12-10 拍板） | M-BUDGET-NOVOUCHER、M-REDIRECT-BLOCK、M-RENDER-LINKS、M-RENDER-PAGINATE | `budget/BudgetGate`（无 voucher 的派发拒绝）、`adapters/transport`（重定向拦截）、`render/check.ts: checkLinks`、`render/renderer`（分页） | 见各自单测（T7.x 旁证、`test/render/render.test.ts`、`test/adapters`） |
 | 1b Publisher 锚点（具名函数，一个一个） | M-UNCOND-CURRENT、M-STALE-CHECK、M-STORE-CORRUPT、M-RECOVER、M-SAMEFS、M-COMMIT-UNKNOWN、M-PUB-ORDER、M-READ-ELIGIBLE、M-READ-VERIFY、M-READ-ANCHOR、M-READ-FACT、M-READER-PIN | `publish/store.ts: expectHolds`（CAS 期望比较，M-UNCOND-CURRENT）、`publish/order.ts: staleCheck`（commitLoop 预检与锁内复核共用，M-STALE-CHECK）、`publish/state.ts: assertConsistent`（repair 与 compareAndSet 锁内共用，M-STORE-CORRUPT）、`publish/recover.ts: resolveIntent`（M-RECOVER）、`publish/samefs.ts: assertSameFs`（M-SAMEFS）、`publish/commit.ts: afterCommitPoint`（M-COMMIT-UNKNOWN）、`publish/verify.ts: verifyPrefix`（M-PUB-ORDER）、`publish/reader.ts: isEligible`（M-READ-ELIGIBLE）、`verifyPageBytes`（M-READ-VERIFY）、`matchesAnchor`（M-READ-ANCHOR）、`verifyFactsBytes`（M-READ-FACT）、`pinnedReleaseId`（M-READER-PIN） | T6.1（篡改见证 M-PUB-ORDER）、T6.2、T6.3（`test/publish/store.test.ts`：CAS 见证与高水位见证分开）、T6.4–T6.12 |
-| 新增（契约修订） | M-READ-ANCHOR、M-READ-FACT、M-REBUILD-PARSE | `publish/ReleaseReader.open`、`publish/ReleaseReader.readFact`、`source/parse-params.ts: parseParamsOf`（Chunker / Verifier / `--rebuild` 共用）| T6.11、T6.12、T3.12 |
+| 新增（契约修订） | M-REBUILD-PARSE（M-READ-ANCHOR、M-READ-FACT 的位置在「1b Publisher 锚点」行） | `source/parse-params.ts: parseParamsOf`（Chunker / Verifier / `--rebuild` 共用）| T6.11、T6.12、T3.12 |
 
 ### 13.3 v3 三条必过用例的位置
 
