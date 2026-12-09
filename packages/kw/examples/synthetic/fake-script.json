@@ -1,0 +1,133 @@
+{
+  "responses": [
+    {
+      "match": {
+        "purpose": "extract",
+        "user_contains": "file: docs/alpha.md"
+      },
+      "steps": [
+        {
+          "ok": {
+            "text": "{\"candidates\":[{\"quote\":\"Alpha status: in-progress since the kickoff.\",\"statement_type\":\"status\",\"entity_type\":\"task\",\"entity_key\":\"Alpha\",\"attribute\":\"status\",\"value\":\"in-progress\",\"statement\":\"Alpha is in progress\",\"effective_claimed\":true},{\"quote\":\"Alpha owner: Dana leads Alpha.\",\"statement_type\":\"status\",\"entity_type\":\"task\",\"entity_key\":\"Alpha\",\"attribute\":\"owner\",\"value\":\"Dana\",\"statement\":\"Dana owns Alpha\",\"effective_claimed\":true}]}"
+          }
+        }
+      ]
+    },
+    {
+      "match": {
+        "purpose": "extract",
+        "user_contains": "file: docs/beta-a.md"
+      },
+      "steps": [
+        {
+          "ok": {
+            "text": "{\"candidates\":[{\"quote\":\"Beta status: shipped last week.\",\"statement_type\":\"status\",\"entity_type\":\"task\",\"entity_key\":\"Beta\",\"attribute\":\"status\",\"value\":\"shipped\",\"statement\":\"Beta has shipped\",\"effective_claimed\":true}]}"
+          }
+        }
+      ]
+    },
+    {
+      "match": {
+        "purpose": "extract",
+        "user_contains": "file: docs/beta-b.md"
+      },
+      "steps": [
+        {
+          "ok": {
+            "text": "{\"candidates\":[{\"quote\":\"Beta status: blocked on review.\",\"statement_type\":\"status\",\"entity_type\":\"task\",\"entity_key\":\"Beta\",\"attribute\":\"status\",\"value\":\"blocked\",\"statement\":\"Beta is blocked\",\"effective_claimed\":true}]}"
+          }
+        }
+      ]
+    },
+    {
+      "match": {
+        "purpose": "extract",
+        "user_contains": "file: docs/gamma-old.md"
+      },
+      "steps": [
+        {
+          "ok": {
+            "text": "{\"candidates\":[{\"quote\":\"Gamma owner: Erin owns Gamma.\",\"statement_type\":\"status\",\"entity_type\":\"task\",\"entity_key\":\"Gamma\",\"attribute\":\"owner\",\"value\":\"Erin\",\"statement\":\"Erin owns Gamma\",\"effective_claimed\":true}]}"
+          }
+        }
+      ]
+    },
+    {
+      "match": {
+        "purpose": "extract",
+        "user_contains": "file: docs/gamma-new.md"
+      },
+      "steps": [
+        {
+          "ok": {
+            "text": "{\"candidates\":[{\"quote\":\"Frank took over from Erin on 2026-03-01.\",\"statement_type\":\"status\",\"entity_type\":\"task\",\"entity_key\":\"Gamma\",\"attribute\":\"owner\",\"value\":\"Frank\",\"statement\":\"Frank took over Gamma\",\"effective_claimed\":true,\"effective_date\":\"2026-03-01\",\"supersedes\":{\"target_value\":\"Erin\",\"quote\":\"from Erin\"}}]}"
+          }
+        }
+      ]
+    },
+    {
+      "match": {
+        "purpose": "extract",
+        "user_contains": "file: docs/delta.md"
+      },
+      "steps": [
+        {
+          "ok": {
+            "text": "{\"candidates\":[{\"quote\":\"Delta deadline 草案: 2026-09-30\",\"statement_type\":\"status\",\"entity_type\":\"task\",\"entity_key\":\"Delta\",\"attribute\":\"deadline\",\"value\":\"2026-09-30\",\"statement\":\"Delta deadline is set\",\"effective_claimed\":true}]}"
+          }
+        }
+      ]
+    },
+    {
+      "match": {
+        "purpose": "extract",
+        "user_contains": "file: records/tasks.json"
+      },
+      "steps": [
+        {
+          "ok": {
+            "text": "{\"candidates\":[{\"quote\":\"released\",\"statement_type\":\"status\",\"entity_type\":\"task\",\"entity_key\":\"Zeta\",\"attribute\":\"status\",\"value\":\"released\",\"statement\":\"Zeta is released\",\"effective_claimed\":true,\"field\":{\"kind\":\"json\",\"record_index\":0,\"pointer\":\"/status\"}}]}"
+          }
+        }
+      ]
+    },
+    {
+      "match": {
+        "purpose": "extract",
+        "user_contains": "file: records/owners.json"
+      },
+      "steps": [
+        {
+          "ok": {
+            "text": "{\"candidates\":[{\"quote\":\"Harold\",\"statement_type\":\"status\",\"entity_type\":\"task\",\"entity_key\":\"Eta\",\"attribute\":\"owner\",\"value\":\"Harold\",\"statement\":\"Harold owns Eta\",\"effective_claimed\":true,\"field\":{\"kind\":\"json\",\"record_index\":0,\"pointer\":\"/owner\"}}]}"
+          }
+        }
+      ]
+    },
+    {
+      "match": {
+        "purpose": "extract",
+        "user_contains": "file: tables/deadlines.csv"
+      },
+      "steps": [
+        {
+          "ok": {
+            "text": "{\"candidates\":[{\"quote\":\"2026-12-01\",\"statement_type\":\"status\",\"entity_type\":\"task\",\"entity_key\":\"Zeta\",\"attribute\":\"deadline\",\"value\":\"2026-12-01\",\"statement\":\"Zeta is due\",\"effective_claimed\":true,\"field\":{\"kind\":\"csv\",\"record_index\":0,\"column\":1}}]}"
+          }
+        }
+      ]
+    },
+    {
+      "match": {
+        "purpose": "curate"
+      },
+      "steps": [
+        {
+          "ok": {
+            "text": "{\"order\":[]}"
+          }
+        }
+      ]
+    }
+  ]
+}

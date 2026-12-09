@@ -32,6 +32,7 @@ export const EXIT_CODE_OF = {
   E_PATH_LEAF: 3,
   E_PATH_SYMLINK: 3,
   E_REFUSED: 3,
+  E_EVAL_QUESTIONS_DIGEST: 3, // 1b 新增:冻结题集摘要不符 / 形状非法(eval 拒绝运行)
   // 4:预算(1b 实现,码先冻结)
   E_LEDGER_CORRUPT: 4,
   E_LEDGER_CONFLICT: 4,

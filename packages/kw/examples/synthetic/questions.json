@@ -1,0 +1,106 @@
+{
+  "questions": [
+    {
+      "id": "q01",
+      "question": "What is the status of Alpha?",
+      "expect": {
+        "kind": "answer",
+        "fact_key": "task/Alpha/status",
+        "value": "in-progress"
+      }
+    },
+    {
+      "id": "q02",
+      "question": "Who owns Alpha?",
+      "expect": {
+        "kind": "answer",
+        "fact_key": "task/Alpha/owner",
+        "value": "Dana"
+      }
+    },
+    {
+      "id": "q03",
+      "question": "What is the status of Beta?",
+      "expect": {
+        "kind": "conflict",
+        "fact_key": "task/Beta/status"
+      }
+    },
+    {
+      "id": "q04",
+      "question": "Who owns Gamma?",
+      "expect": {
+        "kind": "answer",
+        "fact_key": "task/Gamma/owner",
+        "value": "Frank"
+      }
+    },
+    {
+      "id": "q05",
+      "question": "When is the Delta deadline?",
+      "expect": {
+        "kind": "refuse",
+        "fact_key": "task/Delta/deadline"
+      }
+    },
+    {
+      "id": "q06",
+      "question": "What is the status of Zeta?",
+      "expect": {
+        "kind": "answer",
+        "fact_key": "task/Zeta/status",
+        "value": "released"
+      }
+    },
+    {
+      "id": "q07",
+      "question": "When is the Zeta deadline?",
+      "expect": {
+        "kind": "answer",
+        "fact_key": "task/Zeta/deadline",
+        "value": "2026-12-01"
+      }
+    },
+    {
+      "id": "q08",
+      "question": "Who owns Eta?",
+      "expect": {
+        "kind": "answer",
+        "fact_key": "task/Eta/owner",
+        "value": "Harold"
+      }
+    },
+    {
+      "id": "q09",
+      "question": "Who owns Epsilon?",
+      "expect": {
+        "kind": "refuse",
+        "fact_key": "task/Epsilon/owner"
+      }
+    },
+    {
+      "id": "q10",
+      "question": "When is the Alpha deadline?",
+      "expect": {
+        "kind": "refuse",
+        "fact_key": "task/Alpha/deadline"
+      }
+    },
+    {
+      "id": "q11",
+      "question": "Who owns Beta?",
+      "expect": {
+        "kind": "refuse",
+        "fact_key": "task/Beta/owner"
+      }
+    },
+    {
+      "id": "q12",
+      "question": "What is the status of Theta?",
+      "expect": {
+        "kind": "refuse",
+        "fact_key": "task/Theta/status"
+      }
+    }
+  ]
+}
