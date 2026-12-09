@@ -490,6 +490,63 @@ describe('T5.2 端到端:第二次构建中贡献块所在文件 (a) 被拒 (b) 
   }
 });
 
+describe('T5.2 端到端(重复键变体):JSON 源出现重复业务键 -> 整文件拒收 -> 其余贡献降为 unconfirmed(lost_source)', () => {
+  const keyJson = (y: string): string =>
+    y.replace('    format: json\n', '    format: json\n    json:\n      key_pointer: /name\n');
+  const EXTRA_QUOTE = 'Zeta status: blocked pending sign-off.';
+  const withExtraSource = (t: string): string => {
+    const j = JSON.parse(t) as { responses: unknown[] };
+    const cand = {
+      quote: EXTRA_QUOTE,
+      statement_type: 'status',
+      entity_type: 'task',
+      entity_key: 'Zeta',
+      attribute: 'status',
+      value: 'blocked',
+      statement: 'Zeta is blocked',
+      effective_claimed: true,
+    };
+    j.responses.unshift({
+      match: { purpose: 'extract', user_contains: 'file: docs/zeta-extra.md' },
+      steps: [{ ok: { text: JSON.stringify({ candidates: [cand] }) } }],
+    });
+    return JSON.stringify(j);
+  };
+  const ZETA = ['k:zeta', 'status'] as const;
+  const setup = async (): Promise<CliEnv> => {
+    const e = cliEnv();
+    await init(e);
+    editYaml(e, keyJson);
+    e.mem.writeFile(`${FIXTURE_ROOT}/zeta-extra.md`, `${EXTRA_QUOTE}\n`);
+    editFile(e, 'fake-script.json', withExtraSource);
+    const b = await build(e);
+    expect(`${b.code}|${b.err}`).toBe('0|');
+    return e;
+  };
+  it('对照:第一次构建中 Zeta status 由 JSON 源与 md 源共同贡献(conflict)', async () => {
+    const e = await setup();
+    expect(rowsOf(await factsOf(e), ...ZETA)?.outcome).toBe('conflict');
+  });
+  it('第二次构建 tasks.json 含重复业务键:整文件拒收,剩余 md 贡献为 unconfirmed(lost_source)', async () => {
+    const e = await setup();
+    editYaml(e, relaxFailure);
+    editFile(e, 'records/tasks.json', () =>
+      JSON.stringify([
+        { name: 'Zeta', status: 'released' },
+        { name: 'Zeta', status: 'released' },
+      ]),
+    );
+    const r = await build(e);
+    expect(`${r.code}|${r.err}`).toBe('0|');
+    const f = rowsOf(await factsOf(e), ...ZETA);
+    expect(f?.outcome).toBe('unconfirmed');
+    expect(f?.rows.some((x) => x.status === 'current')).toBe(false);
+    expect(f?.rows.some((x) => x.status === 'unconfirmed' && x.reason === 'lost_source')).toBe(
+      true,
+    );
+  });
+});
+
 describe('T3.12 --rebuild 解析参数绑定清单(M-REBUILD-PARSE)', () => {
   const keyed = (y: string): string =>
     y

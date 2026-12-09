@@ -1064,7 +1064,7 @@ interface ReleaseHandle {
 | T2.2 | 2 | 扫描后、写冻结前，源文件被替换为含另一内容（`RecordingFs` 钩子）；冻结用的字节必须仍是**已扫描的那份**（读一次） | 「读一次，扫描 / 冻结 / 摘要同一份字节」（M-SNAP-READONCE：改为第二次从源路径读取） | `staged` 中文件摘要 = 扫描时字节的摘要；换入内容不出现；或检测到 identity 变化 → `E_RACE` | 1a |
 | T2.3 | 2 | 封存后 `staged/<id>/files/` 多出 `extra.md` | 恰好核对：多文件（M-SNAP-EXTRA） | `E_SNAPSHOT_EXTRA_FILE`；Publisher 入口同样拒（1b 再验） | 1a |
 | T2.4 | 2 | 封存后少一个文件 / `MANIFEST.json` 摘要被篡改 | 恰好核对（M-SNAP-VERIFY） | `E_SNAPSHOT_MISSING_FILE` / `E_SNAPSHOT_MISMATCH` | 1a |
-| T2.5 | 2 | 复制第 k 个文件后注入失败（同步中断），k 取首 / 中 / 末 | 封存即「最终名目录重命名」（M-SNAP-SEAL：改为边写边在最终名下建目录） | 存在 `*.partial/`、**不存在**最终名目录与 `MANIFEST.json`；`Pipeline` 拒绝（`E_SNAPSHOT_UNSEALED`）；1b 追加断言：`current` 不变，退出码 6 | 1a / 1b |
+| T2.5 | 2 | 复制第 k 个文件后注入失败（同步中断），k 取首 / 中 / 末 | 封存即「最终名目录重命名」（M-SNAP-SEAL：改为边写边在最终名下建目录） | 存在 `*.partial/`、**不存在**最终名目录与 `MANIFEST.json`；`Pipeline` 拒绝（`E_SNAPSHOT_UNSEALED`）；1b 追加断言（两步）：注入失败的那次 `build` 退出 1（非 `KwError`），`current` 不变；随后对该未封存快照 `--rebuild` 退出 6（`E_SNAPSHOT_UNSEALED`），`current` 仍不变 | 1a / 1b |
 | T2.6 | 2 | 扫描器抛错 / 规则文件损坏 | 扫描失败即停（M-SCAN-FAILCLOSED） | `E_SCAN_FAILED`，退出码 6，无任何冻结输出 | 1a |
 | T2.7 | 2 | 文件含合成密钥串（`AKIA…` 假值），`on_hit: redact` | 扫描脱敏（M-SCAN-REDACT） | 冻结文件中**不含**该串；`redactions[]` 计数 ≥ 1；日志与错误输出不含原值 | 1a |
 | T3.1 | 3 | CSV 两行展示键相同，`duplicate_key: reject` | 重复键规则（M-LOC-DUPKEY） | 文件 `rejected: duplicate_business_key`，**零事实**；`disambiguate` 时实体键带 `#<record_index>` 且两条证据区间不同 | 1a |
