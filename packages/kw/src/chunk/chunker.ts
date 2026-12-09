@@ -5,6 +5,7 @@ import type { SealedSnapshot } from '../ports/snapshot.js';
 import type { Chunk, FileRejection, Format } from '../ports/types.js';
 import { ParseReject } from '../parse/errors.js';
 import { decodeWithTable } from '../parse/bytes.js';
+import { parseParamsOf } from '../source/parse-params.js';
 import { verifySnapshot } from '../source/snapshot.js';
 import { canonicalJson, sha256Hex } from '../util/hash.js';
 import { mdBlocks } from './markdown.js';
@@ -21,8 +22,11 @@ export interface Chunker {
 }
 
 /** 块序 = 清单中文件序 + 块序号(§6.2)。入口先 verifySnapshot。 */
-export function createChunker(deps: { fs: FsPort; sources: readonly ChunkSourceCfg[] }): Chunker {
-  const byId = new Map(deps.sources.map((s) => [s.id, s]));
+export function createChunker(deps: {
+  fs: FsPort;
+  /** 兼容旧调用方;解析参数一律取清单 sources[].parse(parseParamsOf),不读这里的配置。 */
+  sources?: readonly ChunkSourceCfg[];
+}): Chunker {
   return {
     async *chunk(snap: SealedSnapshot): AsyncGenerator<Chunk | FileRejection> {
       const onDisk = await verifySnapshot(snap.dir, deps.fs);
@@ -32,9 +36,7 @@ export function createChunker(deps: { fs: FsPort; sources: readonly ChunkSourceC
         throw new KwError('E_SNAPSHOT_MISMATCH', { reason: 'handle_manifest' });
       }
       for (const f of m.files) {
-        const src = byId.get(f.source_id);
-        if (!src)
-          throw new KwError('E_INTERNAL', { reason: 'unknown_source', source: f.source_id });
+        const src = parseParamsOf(m, f.source_id);
         const bytes = await snap.readVerified(f.path);
         try {
           for (const c of chunkFile(m.snapshot_id, f.path, f.frozen_sha256, f.format, bytes, src))

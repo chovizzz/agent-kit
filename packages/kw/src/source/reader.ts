@@ -5,7 +5,7 @@ import { KwError } from '../ports/errors.js';
 import type { Clock, FsPort } from '../ports/fs.js';
 import { FsExistsError } from '../ports/fs.js';
 import type { SealedSnapshot } from '../ports/snapshot.js';
-import type { Manifest, ManifestFile } from '../ports/types.js';
+import type { Manifest, ManifestFile, ManifestParse } from '../ports/types.js';
 import { ParseReject } from '../parse/errors.js';
 import { createScanner, redactText, scanOrFail } from '../scan/scanner.js';
 import type { Scanner } from '../scan/scanner.js';
@@ -62,6 +62,30 @@ function scopeOf(s: ValidatedSource, rel: string[]): string | null {
 
 function cmpBytes(a: string, b: string): number {
   return Buffer.compare(Buffer.from(a), Buffer.from(b));
+}
+
+/** 封存时生效的解析参数(缺省值按实际值写入,不写占位);markdown / text 源不带 parse(§3.5)。 */
+function parseOf(s: ValidatedSource): { parse?: ManifestParse } {
+  if (s.format === 'csv') {
+    return {
+      parse: {
+        delimiter: s.csv.delimiter,
+        header: s.csv.header,
+        ...(s.csv.key_column !== undefined ? { key_column: s.csv.key_column } : {}),
+        duplicate_key: s.duplicate_key,
+      },
+    };
+  }
+  if (s.format === 'json') {
+    return {
+      parse: {
+        records_pointer: s.json.records_pointer,
+        ...(s.json.key_pointer !== undefined ? { key_pointer: s.json.key_pointer } : {}),
+        duplicate_key: s.duplicate_key,
+      },
+    };
+  }
+  return {};
 }
 
 function structCfgOf(s: ValidatedSource): StructCfg {
@@ -260,6 +284,7 @@ async function freeze(
         authority: s.authority,
         format: s.format,
         scope_rule: s.scope,
+        ...parseOf(s),
       })),
     files: accepted.map((a) => a.entry),
     private_sha256: sha256Hex(privateBytes),

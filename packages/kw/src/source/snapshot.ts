@@ -4,6 +4,7 @@ import { FsExistsError, FsNotFoundError, identityOf } from '../ports/fs.js';
 import type { SealedSnapshot } from '../ports/snapshot.js';
 import type { Manifest } from '../ports/types.js';
 import { canonicalJson, sha256Canonical, sha256Hex, utf8 } from '../util/hash.js';
+import { isParseShapeOk } from './parse-params.js';
 
 const MANIFEST = 'MANIFEST.json';
 const PRIVATE_HASHES = 'source-hashes.json';
@@ -164,6 +165,18 @@ async function walkTree(fs: FsPort, root: string): Promise<Tree> {
   return t;
 }
 
+/** sources[].parse 的形状校验(1b 新增):存在时必须与该源 format 匹配;缺失不在此拒(1a 产物仍可核对,由 parseParamsOf 在读取处拒)。 */
+function sourcesParseShapeOk(m: Manifest): boolean {
+  const srcs: unknown = m.sources;
+  if (!Array.isArray(srcs)) return false;
+  return srcs.every((s: unknown) => {
+    if (typeof s !== 'object' || s === null) return false;
+    const o = s as { format?: unknown; parse?: unknown };
+    if (o.parse === undefined) return true;
+    return isParseShapeOk(o.format as Manifest['sources'][number]['format'], o.parse);
+  });
+}
+
 function isManifestShape(m: unknown): m is Manifest {
   if (typeof m !== 'object' || m === null) return false;
   const o = m as Record<string, unknown>;
@@ -205,6 +218,7 @@ export async function verifySnapshot(dir: string, fs: FsPort): Promise<Manifest>
   if (!isManifestShape(parsed))
     throw new KwError('E_SNAPSHOT_MISMATCH', { reason: 'manifest_shape' });
   const m = parsed;
+  if (!sourcesParseShapeOk(m)) throw new KwError('E_SNAPSHOT_MISMATCH', { reason: 'parse_shape' });
   const { snapshot_id: _sid, manifest_sha256: _msha, ...rest } = m;
   void _sid;
   void _msha;

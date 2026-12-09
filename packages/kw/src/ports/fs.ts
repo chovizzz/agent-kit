@@ -39,7 +39,10 @@ export interface DirHandle {
   close(): Promise<void>;
 }
 
-export type OpenMode = 'read' | 'create_excl';
+/**
+ * append(1b 新增,只增不改):O_WRONLY|O_APPEND|O_NOFOLLOW,**不创建**;文件不存在抛 FsNotFoundError。账本 / journal 追加用。
+ */
+export type OpenMode = 'read' | 'create_excl' | 'append';
 
 export class FsExistsError extends Error {
   constructor(readonly path: string) {
@@ -64,6 +67,8 @@ export interface FsPort {
   close(fd: number): Promise<void>;
   write(fd: number, data: Uint8Array): Promise<void>;
   fsync(fd: number): Promise<void>;
+  /** 1b 新增:把句柄对应文件截断到 len 字节(账本撕裂尾部修复;句柄须以 append 打开)。 */
+  ftruncate(fd: number, len: number): Promise<void>;
   rename(from: string, to: string): Promise<void>;
   link(from: string, to: string): Promise<void>; // 目标已存在抛 FsExistsError
   unlink(p: string): Promise<void>;
