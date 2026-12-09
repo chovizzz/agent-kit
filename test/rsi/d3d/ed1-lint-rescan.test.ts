@@ -13,6 +13,7 @@ import { makeBreakerMarkerReader } from '../../../src/rsi/canary/pause-marker-re
 import { exists } from '../../../src/io/read-fs.js';
 import { mkdirp, writeFile } from '../../../src/io/safe-fs.js';
 import { GOOD_ATOM, OWNER_LINE } from '../../atoms/helpers.js';
+import { fakeSk } from '../../redact/helpers.js';
 import {
   KIT_TOML,
   T1,
@@ -26,7 +27,8 @@ import {
 
 vi.setConfig({ testTimeout: SLOW_TEST_TIMEOUT_MS, hookTimeout: SLOW_TEST_TIMEOUT_MS });
 
-const SECRET = 'sk-abcdefghijklmnop1234567890xyz';
+// 假秘密运行时拼装(A10 全仓扫描不豁免测试夹具;约定见 test/redact/helpers.ts)
+const SECRET = fakeSk();
 
 async function putKit(e: Ed1World, rel: string, text: string): Promise<void> {
   const abs = path.join(e.w.s.f.repo, rel);
