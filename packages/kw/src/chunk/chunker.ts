@@ -1,0 +1,115 @@
+import type { ValidatedSource } from '../config/types.js';
+import { KwError } from '../ports/errors.js';
+import type { FsPort } from '../ports/fs.js';
+import type { SealedSnapshot } from '../ports/snapshot.js';
+import type { Chunk, FileRejection, Format } from '../ports/types.js';
+import { ParseReject } from '../parse/errors.js';
+import { decodeWithTable } from '../parse/bytes.js';
+import { verifySnapshot } from '../source/snapshot.js';
+import { canonicalJson, sha256Hex } from '../util/hash.js';
+import { mdBlocks } from './markdown.js';
+import { packRecords, parseStructured } from './structured.js';
+import type { StructCfg } from './structured.js';
+
+export type ChunkSourceCfg = Pick<
+  ValidatedSource,
+  'id' | 'format' | 'duplicate_key' | 'csv' | 'json'
+>;
+
+export interface Chunker {
+  chunk(snap: SealedSnapshot): AsyncIterable<Chunk | FileRejection>;
+}
+
+/** 块序 = 清单中文件序 + 块序号(§6.2)。入口先 verifySnapshot。 */
+export function createChunker(deps: { fs: FsPort; sources: readonly ChunkSourceCfg[] }): Chunker {
+  const byId = new Map(deps.sources.map((s) => [s.id, s]));
+  return {
+    async *chunk(snap: SealedSnapshot): AsyncGenerator<Chunk | FileRejection> {
+      await verifySnapshot(snap.dir, deps.fs);
+      const m = snap.manifest;
+      for (const f of m.files) {
+        const src = byId.get(f.source_id);
+        if (!src) throw new KwError('E_INTERNAL', { reason: 'unknown_source', source: f.source_id });
+        const bytes = await snap.readVerified(f.path);
+        try {
+          for (const c of chunkFile(m.snapshot_id, f.path, f.frozen_sha256, f.format, bytes, src)) yield c;
+        } catch (e) {
+          if (e instanceof ParseReject) {
+            yield { kind: 'file_rejected', file: f.path, reason: e.reason };
+            continue;
+          }
+          throw e;
+        }
+      }
+    },
+  };
+}
+
+function ids(
+  snapshotId: string,
+  file: string,
+  fileSha: string,
+  locator: unknown,
+): string {
+  return sha256Hex(`${snapshotId}\0${file}\0${fileSha}\0${canonicalJson(locator)}`).slice(0, 32);
+}
+
+export function chunkFile(
+  snapshotId: string,
+  file: string,
+  fileSha: string,
+  format: Format,
+  bytes: Uint8Array,
+  src: ChunkSourceCfg,
+): Chunk[] {
+  if (format === 'markdown' || format === 'text') {
+    const { text, table } = decodeWithTable(bytes);
+    return mdBlocks(text, format === 'markdown').map((b) => {
+      const stable =
+        `${b.headings.join('\x1f')}#${b.occurrence}` + (b.sub !== undefined ? `.${b.sub}` : '');
+      const blockId = sha256Hex(`${file}\0${stable}`).slice(0, 32);
+      const body = text.slice(b.start, b.end);
+      const span = { start: table[b.start] as number, end: table[b.end] as number };
+      return {
+        chunk_id: ids(snapshotId, file, fileSha, { kind: 'md', start: span.start, end: span.end }),
+        source_block_id: blockId,
+        file,
+        file_sha256: fileSha,
+        format,
+        span,
+        text: body,
+        context: { headings: b.headings },
+        blocks: [{ source_block_id: blockId, stable_key: stable, text_sha256: sha256Hex(body) }],
+      };
+    });
+  }
+  const cfg: StructCfg = {
+    format: format as 'json' | 'csv',
+    duplicate_key: src.duplicate_key,
+    csv: src.csv,
+    json: src.json,
+  };
+  const hasKeyConfig = format === 'json' ? cfg.json.key_pointer !== undefined : cfg.csv.key_column !== undefined;
+  const parsed = parseStructured(bytes, cfg);
+  return packRecords(parsed, file, cfg.format, cfg, hasKeyConfig).map((d) => {
+    const fieldsOut = d.fields;
+    const first = d.blocks[0];
+    return {
+      chunk_id: ids(snapshotId, file, fileSha, { ...d.locator }),
+      source_block_id: (first as { source_block_id: string }).source_block_id,
+      file,
+      file_sha256: fileSha,
+      format,
+      span: d.span,
+      text: d.text,
+      context: {
+        ...(parsed.header ? { header: parsed.header } : {}),
+        ...(d.record_key !== undefined ? { record_key: d.record_key } : {}),
+      },
+      ...(d.partial ? { partial: true } : {}),
+      fields: fieldsOut,
+      blocks: d.blocks,
+      records: d.records,
+    };
+  });
+}

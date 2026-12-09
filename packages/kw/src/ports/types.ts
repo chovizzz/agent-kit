@@ -1,0 +1,269 @@
+/** 1a 冻结的数据类型(ROADMAP「1a → 1b 冻结线」)。1b 只能新增字段,不能改义。 */
+
+export type Span = { start: number; end: number }; // 冻结文件字节区间,半开
+
+export type Format = 'markdown' | 'text' | 'json' | 'csv';
+export type StatementType = 'status' | 'decision' | 'reason' | 'pitfall' | 'location';
+
+export type FieldRef =
+  | { kind: 'json'; record_index: number; pointer: string }
+  | { kind: 'csv'; record_index: number; column: number };
+
+export type ScopeRule =
+  | { kind: 'none' }
+  | { kind: 'fixed'; value: string }
+  | { kind: 'path_segment'; index: number };
+
+export type ManifestFile = {
+  path: string;
+  source_id: string;
+  frozen_sha256: string;
+  bytes: number;
+  format: Format;
+  authority: number;
+  scope: string;
+  redactions: Array<{ rule: string; count: number }>;
+};
+
+export type Manifest = {
+  kw_contract: 1;
+  snapshot_id: string;
+  generation: number;
+  created_at: string;
+  project: string;
+  corpus: 'real' | 'fixture';
+  sources: Array<{
+    id: string;
+    category: string;
+    authority: number;
+    format: Format;
+    scope_rule: ScopeRule;
+  }>;
+  files: ManifestFile[];
+  private_sha256: string;
+  skipped: Array<{ path: string; reason: string }>;
+  rejected: Array<{ path: string; reason: string }>;
+  manifest_sha256: string;
+};
+
+/** 块内一个「贡献单元」:contrib.json 与丢源判定按它计(结构化块按记录,Markdown 按块)。 */
+export type SourceBlock = {
+  source_block_id: string;
+  /** 块的稳定键(§8.4);改名映射据此在新路径下重算块 id。 */
+  stable_key: string;
+  text_sha256: string;
+  record_index?: number;
+};
+
+export type RecordInfo = {
+  record_index: number;
+  source_block_id: string;
+  /** 代码依据展示键配置派生的实体键(含 k:/d:/r: 命名空间);无展示键配置时缺省。 */
+  entity_key?: string;
+};
+
+export type Chunk = {
+  chunk_id: string;
+  source_block_id: string;
+  file: string;
+  file_sha256: string;
+  format: Format;
+  span: Span;
+  text: string;
+  context: { headings?: string[]; header?: string[]; record_key?: string };
+  partial?: boolean;
+  fields?: FieldRef[];
+  /** 本块的贡献单元(结构化:每条记录一个;md:一个)。 */
+  blocks: SourceBlock[];
+  /** 结构化块:块内记录信息(含代码派生的实体键)。 */
+  records?: RecordInfo[];
+};
+
+export type FileRejection = { kind: 'file_rejected'; file: string; reason: string };
+
+export type Candidate = {
+  chunk_id: string;
+  field?: FieldRef;
+  quote: string;
+  statement_type: StatementType;
+  entity_type: string;
+  entity_key: string;
+  attribute: string;
+  value: string;
+  statement: string;
+  scope?: string;
+  effective_claimed?: boolean;
+  effective_date?: string;
+  supersedes?: { target_value: string; quote: string; field?: FieldRef };
+};
+
+export type ChunkStatus = 'ok' | 'failed' | 'refused' | 'rejected' | 'deleted';
+
+export type ExtractResult =
+  | { kind: 'ok'; candidates: Candidate[] }
+  | { kind: 'refused' }
+  | { kind: 'failed'; cause: 'retries_exhausted' | 'protocol_error' | 'budget_denied' };
+
+export interface CandidateSource {
+  extract(chunk: Chunk): Promise<ExtractResult>;
+}
+
+export type EvidenceLocator =
+  | { kind: 'md'; start: number; end: number }
+  | { kind: 'json'; record_index: number; pointer: string; value_span: Span; dec: Span }
+  | { kind: 'csv'; record_index: number; column: number; value_span: Span; dec: Span };
+
+export type EvidenceRef = {
+  snapshot_id: string;
+  file: string;
+  file_sha256: string;
+  chunk_id: string;
+  source_block_id: string;
+  locator: EvidenceLocator;
+  quote_sha256: string;
+  evidence_id: string;
+};
+
+export type FieldName =
+  | 'entity'
+  | 'attribute'
+  | 'statement'
+  | 'value'
+  | 'effective'
+  | 'effective_date'
+  | 'scope'
+  | 'supersedes_target';
+export type Verdict = 'supported' | 'unsupported' | 'partial';
+
+export type JudgeRequest = {
+  chunk_text: string;
+  quote: string;
+  fields: Partial<Record<FieldName, string>>;
+};
+export type JudgeFailure = 'retryable' | 'policy_refusal' | 'protocol_error' | 'usage_unknown';
+export type JudgeResult =
+  | { kind: 'ok'; verdicts: Partial<Record<FieldName, Verdict>> }
+  | { kind: 'failed'; cause: JudgeFailure };
+
+export interface SupportJudge {
+  judge(req: JudgeRequest): Promise<JudgeResult>;
+}
+
+export type IssuedRecord = {
+  v: 1;
+  record_id: string;
+  evidence: EvidenceRef;
+  quote: string;
+  claim: {
+    entity_type: string;
+    entity_key: string;
+    attribute: string;
+    scope: string;
+    value: string;
+    value_norm: string;
+    statement: string;
+    statement_type: StatementType;
+    effective_date?: string;
+    supersedes?: { target_value_norm: string; evidence: EvidenceRef };
+  };
+  authority: number;
+  hedged: boolean;
+  has_effective_statement: boolean;
+  verdicts: Partial<Record<FieldName, Verdict>>;
+  mac: string;
+};
+
+export interface RecordAuthenticator {
+  sign(r: Omit<IssuedRecord, 'mac'>): IssuedRecord;
+  verify(r: IssuedRecord): boolean;
+}
+
+export type RejectedHint = {
+  fact_id: string;
+  authority: number;
+  effective_date?: string;
+  value_norm: string;
+  reason: string;
+};
+
+export type LostStatus = 'rejected' | 'failed' | 'refused' | 'deleted' | 'extract_dropped';
+
+/** 墓碑(contrib.json 的 tombstones 项,也是 Merger 的 LostReason)。`file` 是 1a 新增字段(逻辑路径)。 */
+export type LostReason = {
+  id: string;
+  file: string;
+  status: LostStatus;
+  authority: number;
+  latest_date: string | null;
+  since_release: string;
+};
+
+export type FactId = string;
+export type ReasonCode =
+  | 'current'
+  | 'superseded'
+  | 'outranked'
+  | 'supersede_cycle'
+  | 'same_authority_disagreement'
+  | 'future_effective'
+  | 'no_effective_statement'
+  | 'lost_source'
+  | 'shadowed_by_unverified'
+  | 'hedged';
+
+export type Status = 'current' | 'superseded' | 'conflict' | 'unconfirmed';
+
+export type ValueRow = {
+  row_id: string;
+  value: string;
+  value_norm: string;
+  status: Status;
+  reason: ReasonCode;
+  superseded_by?: string[];
+  record_ids: string[];
+  evidence: Array<{ record_id: string; ref: EvidenceRef; quote: string }>;
+  max_evidence_authority: number;
+  max_authority: number;
+  latest_date?: string;
+};
+
+export type Fact = {
+  fact_id: FactId;
+  entity_type: string;
+  entity_key: string;
+  attribute: string;
+  scope: string;
+  outcome: 'current' | 'conflict' | 'unconfirmed';
+  rows: ValueRow[];
+  flags: { lost: LostReason[]; shadowed: boolean; dissent: boolean };
+};
+
+export type MergeInput = {
+  records: IssuedRecord[];
+  lost: Map<FactId, LostReason[]>;
+  hints: RejectedHint[];
+  snapshot_date: string;
+  rules_version: string;
+  /** fact_id 派生所需的项目名(契约 §9.1 `fact_id` 含 project)。 */
+  project: string;
+};
+
+export type MergeResult = {
+  facts: Fact[];
+  /** 被忽略的取代边计数(edge_not_effective / edge_unresolved / ...)。 */
+  edge_rejections: Record<string, number>;
+};
+
+export interface Merger {
+  merge(input: MergeInput): MergeResult;
+}
+
+/** 构建报告计数(1b Pipeline 汇总;1a 只定形状)。 */
+export type BuildReport = {
+  authorized_files: number;
+  rejected_files: number;
+  skipped_files: number;
+  chunks: number;
+  failed_chunks: number;
+  gaps: Record<string, number>;
+};
