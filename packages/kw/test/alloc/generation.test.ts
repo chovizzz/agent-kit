@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import { createGenerationAllocator } from '../../src/alloc/generation.js';
-import { KwError } from '../../src/ports/errors.js';
 import { MemFs } from '../helpers/mem-fs.js';
 import { clock } from '../helpers/world.js';
 
@@ -41,7 +40,13 @@ describe('GenerationAllocator(§11.2)', () => {
     expect(mem.readText('/d/state/generation.json')).toBe('{"last":-1}');
   });
   it('代际上界:last 超出安全整数(或 last+1 不可安全表示)-> E_STATE_CORRUPT,旧状态字节不变,不返回重复代际', async () => {
-    for (const bad of ['{"last":9007199254740992}', '{"last":9007199254740991}', '{"last":1.5}', '{"last":"7"}', '{}']) {
+    for (const bad of [
+      '{"last":9007199254740992}',
+      '{"last":9007199254740991}',
+      '{"last":1.5}',
+      '{"last":"7"}',
+      '{}',
+    ]) {
       const mem = new MemFs();
       mem.writeFile('/d/state/generation.json', bad, 0o600);
       await expect(mk(mem).allocate()).rejects.toMatchObject({ code: 'E_STATE_CORRUPT' });

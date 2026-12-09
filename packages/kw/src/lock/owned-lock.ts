@@ -89,7 +89,11 @@ export async function acquireOwnedLock(o: OwnedLockOptions): Promise<LockHandle>
 }
 
 /** 返回 false = 别的回收者正在回收(调用方须遵守超时与退避)。 */
-async function reclaim(o: OwnedLockOptions, reclaimDir: string, staleNonce: string): Promise<boolean> {
+async function reclaim(
+  o: OwnedLockOptions,
+  reclaimDir: string,
+  staleNonce: string,
+): Promise<boolean> {
   if (o.onStaleRead) await o.onStaleRead(staleNonce);
   try {
     await o.fs.mkdir(reclaimDir, 0o700);

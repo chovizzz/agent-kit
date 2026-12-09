@@ -163,7 +163,10 @@ describe('第 7 步:字段校验(封闭码表逐个覆盖)', () => {
   it('继承属性不是实体类型:`constructor` / `__proto__` / `toString` -> unknown_entity_type(不抛 TypeError)', async () => {
     const p = await buildPipe(mdWorld);
     for (const t of ['constructor', '__proto__', 'toString', 'hasOwnProperty']) {
-      const o = await p.verify(p.chunkOf('docs/a.md', 0), { quote: 'status of Alpha', entity_type: t });
+      const o = await p.verify(p.chunkOf('docs/a.md', 0), {
+        quote: 'status of Alpha',
+        entity_type: t,
+      });
       expect(rejectedCode(o), t).toBe('unknown_entity_type');
     }
   });
@@ -258,7 +261,9 @@ describe('JSON 证据:校验对象是解码值(T3.4)', () => {
       w.mem.writeFile('/c/j/a.json', '[{"a":1,"a":2}]');
       w.mem.writeFile('/c/j/ok.json', '[{"a":"fine value"}]');
     });
-    expect(p.snap.manifest.rejected).toEqual([{ path: 'j/a.json', reason: 'json_duplicate_member' }]);
+    expect(p.snap.manifest.rejected).toEqual([
+      { path: 'j/a.json', reason: 'json_duplicate_member' },
+    ]);
     expect(p.chunks.every((c) => c.file === 'j/ok.json')).toBe(true);
     expect(p.snap.manifest.files.map((f) => f.path)).toEqual(['j/ok.json']);
   });
@@ -642,15 +647,28 @@ describe('超长记录与打包', () => {
   });
   it('单条超长记录按顶层字段分组:可整体容纳的顶层字段不被拆开;单个顶层字段下的叶子同块', async () => {
     const p = await buildPipe((w) => {
-      w.addSource('j', '/c/j', { include: ['*.json'], format: 'json', json: { records_pointer: '', key_pointer: '/id' } });
+      w.addSource('j', '/c/j', {
+        include: ['*.json'],
+        format: 'json',
+        json: { records_pointer: '', key_pointer: '/id' },
+      });
       w.mem.writeFile(
         '/c/j/a.json',
-        JSON.stringify([{ id: 'G', a: { x: big.slice(0, 2000), y: big.slice(0, 500) }, b: big.slice(0, 2900), c: big.slice(0, 2900) }]),
+        JSON.stringify([
+          {
+            id: 'G',
+            a: { x: big.slice(0, 2000), y: big.slice(0, 500) },
+            b: big.slice(0, 2900),
+            c: big.slice(0, 2900),
+          },
+        ]),
       );
     });
     const partial = p.chunks.filter((c) => c.partial);
     expect(partial.length).toBeGreaterThanOrEqual(2);
-    const ptrs = partial.map((c) => (c.fields ?? []).map((f) => (f.kind === 'json' ? f.pointer.split('/')[1] : '')));
+    const ptrs = partial.map((c) =>
+      (c.fields ?? []).map((f) => (f.kind === 'json' ? f.pointer.split('/')[1] : '')),
+    );
     for (const g of ptrs) {
       // 同一块里 a 的两个叶子要么都在要么都不在
       const nA = g.filter((x) => x === 'a').length;
@@ -659,7 +677,11 @@ describe('超长记录与打包', () => {
   });
   it('展示键 `a#p0` 的普通记录与键 `a` 的第 0 个 partial 块:source_block_id 不碰撞', async () => {
     const p = await buildPipe((w) => {
-      w.addSource('j', '/c/j', { include: ['*.json'], format: 'json', json: { records_pointer: '', key_pointer: '/id' } });
+      w.addSource('j', '/c/j', {
+        include: ['*.json'],
+        format: 'json',
+        json: { records_pointer: '', key_pointer: '/id' },
+      });
       w.mem.writeFile(
         '/c/j/a.json',
         JSON.stringify([

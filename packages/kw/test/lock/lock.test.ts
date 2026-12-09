@@ -136,9 +136,15 @@ describe('OwnedLock(§0)', () => {
 describe('回收目录被占用时不空转', () => {
   it('陈旧锁 + 已有 .reclaim 目录:受总超时约束,抛 E_LOCK_TIMEOUT', async () => {
     const e = env();
-    e.mem.writeFile('/s/.lock', JSON.stringify({ host: 'h1', nonce: 'dead', pid: 9, ts: '2026-06-01T00:00:00.000Z' }), 0o600);
+    e.mem.writeFile(
+      '/s/.lock',
+      JSON.stringify({ host: 'h1', nonce: 'dead', pid: 9, ts: '2026-06-01T00:00:00.000Z' }),
+      0o600,
+    );
     e.mem.mkdirp('/s/.lock.reclaim', 0o700);
-    const r = await codeOf(acquireOwnedLock(e.mk({ pid: 1, isPidAlive: () => false, timeoutMs: 100 })));
+    const r = await codeOf(
+      acquireOwnedLock(e.mk({ pid: 1, isPidAlive: () => false, timeoutMs: 100 })),
+    );
     expect(r).toBe('E_LOCK_TIMEOUT');
   });
 });

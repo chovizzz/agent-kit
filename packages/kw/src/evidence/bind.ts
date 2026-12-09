@@ -214,7 +214,9 @@ export function resolveIdentity(
   ctx: BindContext,
 ): { ok: true; entityKey: string } | { ok: false; code: VerifierRejectCode } {
   // 只认自有键:`constructor` / `__proto__` 之类继承属性不是实体类型
-  const et = Object.hasOwn(ctx.entity_types, c.entity_type) ? ctx.entity_types[c.entity_type] : undefined;
+  const et = Object.hasOwn(ctx.entity_types, c.entity_type)
+    ? ctx.entity_types[c.entity_type]
+    : undefined;
   if (!et) return { ok: false, code: 'unknown_entity_type' };
   if (!et.attributes.includes(c.attribute)) return { ok: false, code: 'unknown_attribute' };
   const derived =

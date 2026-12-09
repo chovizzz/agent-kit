@@ -431,10 +431,17 @@ describe('T5.3 改名映射(M-RENAME)', () => {
 describe('墓碑携带 stable_key(丢失 -> 改名 -> 恢复)', () => {
   it('被拒绝产生的墓碑保存块的稳定键;下一版改名后墓碑 id 映射到新路径下的块', () => {
     const { factId } = prevIndex();
-    const tomb = computeLostSources(input({ rejectedFiles: new Set([FA]), cur: undefined })).get(factId)?.[0];
+    const tomb = computeLostSources(input({ rejectedFiles: new Set([FA]), cur: undefined })).get(
+      factId,
+    )?.[0];
     expect(tomb?.stable_key).toBe('s1');
     const { y } = recs();
-    const prev2 = buildContrib([y], blocksOf({ file: FY, key: 's1', sha: hY }), new Map([[factId, [tomb as NonNullable<typeof tomb>]]]), PROJECT);
+    const prev2 = buildContrib(
+      [y],
+      blocksOf({ file: FY, key: 's1', sha: hY }),
+      new Map([[factId, [tomb as NonNullable<typeof tomb>]]]),
+      PROJECT,
+    );
     const m = renamedBlockMap(prev2, new Map([[FA, 'docs/b.md']]));
     expect(m.get(bid(FA, 's1'))).toBe(bid('docs/b.md', 's1'));
   });

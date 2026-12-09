@@ -135,10 +135,16 @@ describe('E_CONFIG_YAML_FEATURE / E_CONFIG_SECRET_LITERAL / E_CONFIG_SYMLINK', (
   it('显式 duplicate_key(reject / disambiguate)不是密钥字面量:经 YAML 入口校验通过并落入配置;非法值 E_CONFIG', async () => {
     const e = cfgEnv();
     for (const v of ['reject', 'disambiguate'] as const) {
-      const cfg = await e.validate(patch('    format: markdown\n', `    format: markdown\n    duplicate_key: ${v}\n`));
+      const cfg = await e.validate(
+        patch('    format: markdown\n', `    format: markdown\n    duplicate_key: ${v}\n`),
+      );
       expect(cfg.sources[0]?.duplicate_key).toBe(v);
     }
-    const r = await codeOf(e.validate(patch('    format: markdown\n', '    format: markdown\n    duplicate_key: merge\n')));
+    const r = await codeOf(
+      e.validate(
+        patch('    format: markdown\n', '    format: markdown\n    duplicate_key: merge\n'),
+      ),
+    );
     expect(r.code).toBe('E_CONFIG');
   });
   it('预算字段(*_max_tokens)是数量不是凭据:不触发;改名成别的 *token* 字段仍触发', async () => {
