@@ -260,7 +260,7 @@ describe('taintNewlyExcluded(exclude)', () => {
     });
   });
 
-  it('scan_complete_order_independent(R9-2):同一 run 内「命中 X 的 sig」与「查不到的 sig」无论谁在前,run 都被标且 scanComplete=false;补上缺项后同一世界 → true', async () => {
+  it('scan_complete_order_independent(R9-2):同一 run 内「命中 X 的 sig」与「查不到的 sig」无论谁在前,run 都被标且 scanComplete=false', async () => {
     for (const order of ['hit_first', 'missing_first'] as const) {
       const s = await makeSvc(`taint-order-${order}-`, {
         extraToml: (f) => `exclude_dirs = [${JSON.stringify(projPath(f, 'projA'))}]\n`,

@@ -65,6 +65,13 @@ describe('D3d 变异表', () => {
     expect(resultProblems(m, { ...ok, killedBy: [''] })).not.toEqual([]);
     // 截断名:mustKill 不得靠「mustKill 包含结果名」满足
     expect(resultProblems(m, { ...ok, killedBy: ['alpha'] })).not.toEqual([]);
+    // mustKill 的匹配方向独立钉住:失败名 `alpha` 满足 expectRed 片段 `alpha`,但不包含 mustKill 片段 `alpha 用例` → 只报 mustKill 未命中
+    expect(
+      resultProblems(
+        { mustKill: ['alpha 用例'], expectRed: ['alpha'] },
+        { ...ok, killedBy: ['alpha'] },
+      ),
+    ).toEqual(['mustKill 无命中:alpha 用例']);
     // 漏掉 mustKill
     expect(resultProblems(m, { ...ok, killedBy: ['beta 用例'] })).not.toEqual([]);
     expect(resultProblems(m, { ...ok, restored: false })).not.toEqual([]);
