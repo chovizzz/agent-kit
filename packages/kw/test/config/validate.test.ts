@@ -152,7 +152,7 @@ describe('E_CONFIG_YAML_FEATURE / E_CONFIG_SECRET_LITERAL / E_CONFIG_SYMLINK', (
     const y = patch('model:\n  adapter: fake', 'model:\n  api_key_env: KW_KEY\n  adapter: fake');
     // fake 适配器配 api_key_env 不是未知键(允许形状),但此处只验证不触发 SECRET_LITERAL
     const r = await codeOf(e.validate(y));
-    expect(r.code).not.toBe('E_CONFIG_SECRET_LITERAL');
+    expect(r.code).toBe('NO_ERROR');
   });
   it('follow_symlinks: true -> E_CONFIG_SYMLINK;false 通过', async () => {
     const e = cfgEnv();

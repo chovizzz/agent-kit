@@ -82,9 +82,9 @@ describe('PathGuard 规则', () => {
     await expect(guard.checkOutput('/home/u/alias/p')).resolves.toBe('/home/u/inner/p');
   });
   it('规则 4:data_dir 与 sources root 互相包含 -> E_PATH_OVERLAP', () => {
-    expect(() => assertNoOverlap('/a/b', ['/a'], 'data_dir')).toThrow(KwError);
-    expect(() => assertNoOverlap('/a', ['/a/b'], 'data_dir')).toThrow(KwError);
-    expect(() => assertNoOverlap('/a', ['/a'], 'data_dir')).toThrow(KwError);
+    expect(overlapCode(() => assertNoOverlap('/a/b', ['/a'], 'data_dir'))).toBe('E_PATH_OVERLAP');
+    expect(overlapCode(() => assertNoOverlap('/a', ['/a/b'], 'data_dir'))).toBe('E_PATH_OVERLAP');
+    expect(overlapCode(() => assertNoOverlap('/a', ['/a'], 'data_dir'))).toBe('E_PATH_OVERLAP');
     expect(() => assertNoOverlap('/ab', ['/a'], 'data_dir')).not.toThrow();
   });
   it('findToolRepoRoot:向上找第一个含 .git 的目录;找不到则为起点', async () => {
@@ -116,3 +116,12 @@ describe('非规范路径一律拒绝(fail closed)', () => {
     expect(await codeOf(guard.checkOutput('/a/missing/../../repo/out'))).toBe('E_CONFIG');
   });
 });
+
+function overlapCode(f: () => void): string {
+  try {
+    f();
+  } catch (e) {
+    return e instanceof KwError ? e.code : 'OTHER';
+  }
+  return 'NO_ERROR';
+}
