@@ -40,13 +40,13 @@ export function expectHolds(expect: Expect, actual: Pointer | null): boolean {
 
 const isNat = (n: unknown): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0;
 
-function assertNextShape(next: Pointer, cur: Pointer | null, proof: VerifiedRelease): void {
+function assertNextShape(next: Pointer, cur: Pointer | null | undefined, proof: VerifiedRelease): void {
   if (
     next.v !== 1 ||
     !isNat(next.generation) ||
     !isNat(next.revision) ||
     !/^[0-9a-f]{64}$/.test(next.release_sha256) ||
-    next.commit_seq !== (cur?.commit_seq ?? 0) + 1
+    (cur !== undefined && next.commit_seq !== (cur?.commit_seq ?? 0) + 1)
   ) {
     throw new KwError('E_INTERNAL', { reason: 'next_pointer_shape' });
   }
@@ -81,8 +81,9 @@ export function createLocalPointerStore(d: StoreDeps): PointerStore {
           const st = await loadState(d.fs, l, { checkRelease: true });
           assertConsistent(st, { allowPending: false, checkRelease: true });
           const cur = st.pointer;
-          assertNextShape(next, cur, proof);
+          assertNextShape(next, undefined, proof);
           if (!expectHolds(expect, cur)) return { ok: false, actual: cur };
+          assertNextShape(next, cur, proof);
           const floor = maxKey(cur === null ? null : keyOf(cur), st.hwm);
           if (staleCheck(keyOf(next), floor)) {
             throw new KwError('E_STALE_REJECTED', { generation: next.generation, revision: next.revision });

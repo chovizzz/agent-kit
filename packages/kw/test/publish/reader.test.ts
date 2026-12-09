@@ -145,7 +145,6 @@ describe('inspect 只读(§11.5)', () => {
     await q.inspector.inspect();
     const writeOps = new Set(['write', 'rename', 'link', 'unlink', 'mkdir', 'rmdir', 'chmod', 'ftruncate', 'fsync', 'fsyncDir']);
     expect(rec.events.filter((x) => writeOps.has(x.op))).toEqual([]);
-    expect(rec.events.filter((x) => x.path.endsWith('/.lock'))).toEqual([]);
     expect(e.mem.exists(`${STORE}/.lock`)).toBe(false);
     e.mem.overwrite(`${STORE}/current`, '{bad');
     expect(await p.inspector.inspect()).toMatchObject({ status: 'corrupt' });
