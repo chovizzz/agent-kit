@@ -16,6 +16,36 @@ export const JUDGE_SYSTEM = [
   '{"verdicts":{"<field>":"supported"|"unsupported"|"partial"}} covering every requested field.',
 ].join('\n');
 
+/** 判定请求的 user 部分(估算与真实调用共用)。 */
+export const judgeUser = (req: JudgeRequest): string => canonicalJson(req);
+
+/** §5.4 / §7.7 字段长度上界(字节):value / statement ≤ 400 字(≤ 1600 字节);实体 / 属性 / 作用域为短键。 */
+const LONG_FIELD_BYTES = 1600;
+const KEY_FIELD_BYTES = 256;
+/** 引文上限 1000 字(≤ 4000 字节,§7.7),且引文是块文本的子串。 */
+const QUOTE_BYTES_MAX = 4000;
+
+/** 对块文本 `chunkText` 的保守上界判定请求(估算用;经真实序列化 {@link judgeUser} 计量)。 */
+export function worstCaseJudgeRequest(chunkText: string): JudgeRequest {
+  const chunkBytes = new TextEncoder().encode(chunkText).length;
+  const long = 'x'.repeat(LONG_FIELD_BYTES);
+  const key = 'x'.repeat(KEY_FIELD_BYTES);
+  return {
+    chunk_text: chunkText,
+    quote: 'x'.repeat(Math.min(chunkBytes, QUOTE_BYTES_MAX)),
+    fields: {
+      entity: key,
+      attribute: key,
+      statement: long,
+      value: long,
+      effective: long,
+      effective_date: '2026-01-01',
+      scope: key,
+      supersedes_target: long,
+    },
+  };
+}
+
 const FIELDS: readonly FieldName[] = [
   'entity',
   'attribute',
@@ -42,7 +72,7 @@ export function createModelSupportJudge(d: ModelJudgeDeps): SupportJudge & { den
   return {
     denied,
     async judge(req: JudgeRequest): Promise<JudgeResult> {
-      const user = canonicalJson(req);
+      const user = judgeUser(req);
       const r = await d.pipeline.call(
         {
           purpose: 'verify',

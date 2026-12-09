@@ -1,6 +1,7 @@
 import { authorizeSend } from '../approval/gate.js';
 import type { BudgetGate } from '../budget/gate.js';
 import type { Clock } from '../ports/fs.js';
+import { reservationOf } from './reservation.js';
 import type {
   ApprovalGate,
   Destination,
@@ -54,8 +55,7 @@ export function createModelPipeline(d: ModelPipelineDeps): ModelPipeline {
           call_id: req.call_id,
           attempt,
           purpose: req.purpose,
-          input_upper: d.adapter.inputUpperBound({ system: req.system, user: req.user }),
-          output_cap: req.max_output_tokens,
+          ...reservationOf(d.adapter, req, req.max_output_tokens),
         });
         if (resv.kind === 'denied') return { kind: 'denied', layer: resv.layer };
 

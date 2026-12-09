@@ -5,23 +5,32 @@ import type { CallPlan, Estimate } from '../budget/types.js';
 import { chunkFile } from '../chunk/chunker.js';
 import type { ValidatedConfig } from '../config/types.js';
 import { readSmallFile } from '../fs/util.js';
-import { CURATE_SYSTEM } from '../model/curate.js';
+import { CURATE_SYSTEM, curateUser } from '../model/curate.js';
 import { CANDIDATES_PER_CHUNK_MAX, EXTRACT_SYSTEM, extractUser } from '../model/extract.js';
-import { JUDGE_SYSTEM, VERIFY_OUTPUT_CAP } from '../model/judge.js';
+import {
+  JUDGE_SYSTEM,
+  VERIFY_OUTPUT_CAP,
+  judgeUser,
+  worstCaseJudgeRequest,
+} from '../model/judge.js';
+import { reservationOf } from '../model/reservation.js';
 import { ParseReject } from '../parse/errors.js';
 import { KwError } from '../ports/errors.js';
 import type { Clock, FsPort } from '../ports/fs.js';
 import type { ModelAdapter } from '../ports/model.js';
 import { parseParamsOf } from '../source/parse-params.js';
 import type { SourceReader } from '../source/reader.js';
+import type { FactSummary } from '../render/types.js';
 
-/** §7.7:每个引文上限 1000 字(≤ 4000 字节),核对请求含块文本 + 2 个引文 + 字段 JSON 开销。 */
-const QUOTE_BYTES_MAX = 4000;
-const JSON_OVERHEAD = 2048;
-/** 每事实摘要行 ≤ 200 字(≤ 800 字节,§7.7)。 */
-const SUMMARY_BYTES_MAX = 800;
-
-const bytes = (s: string): number => new TextEncoder().encode(s).length;
+/** 每事实摘要行 ≤ 800 字节(§7.7:≤ 200 字);各字段取上界填满后由真实序列化计量。 */
+const worstSummary = (): FactSummary => ({
+  fact_id: 'x'.repeat(80) as FactSummary['fact_id'],
+  entity_type: 'x'.repeat(64),
+  entity_key: 'x'.repeat(256),
+  attribute: 'x'.repeat(64),
+  scope: 'x'.repeat(256),
+  outcome: 'unconfirmed' as FactSummary['outcome'],
+});
 
 export type EstimateDeps = {
   cfg: ValidatedConfig;
@@ -71,22 +80,20 @@ export async function estimateBuild(d: EstimateDeps): Promise<Estimate & { chunk
       chunks++;
       plan.push({
         purpose: 'extract',
-        input_upper: d.adapter.inputUpperBound({ system: EXTRACT_SYSTEM, user: extractUser(c) }),
-        output_cap: out,
+        ...reservationOf(d.adapter, { system: EXTRACT_SYSTEM, user: extractUser(c) }, out),
       });
-      const judgeUser = 'x'.repeat(bytes(c.text) + 2 * QUOTE_BYTES_MAX + JSON_OVERHEAD);
-      const one = d.adapter.inputUpperBound({ system: JUDGE_SYSTEM, user: judgeUser });
-      for (let i = 0; i < CANDIDATES_PER_CHUNK_MAX; i++)
-        plan.push({ purpose: 'verify', input_upper: one, output_cap: VERIFY_OUTPUT_CAP });
+      const one = reservationOf(
+        d.adapter,
+        { system: JUDGE_SYSTEM, user: judgeUser(worstCaseJudgeRequest(c.text)) },
+        VERIFY_OUTPUT_CAP,
+      );
+      for (let i = 0; i < CANDIDATES_PER_CHUNK_MAX; i++) plan.push({ purpose: 'verify', ...one });
     }
   }
+  const summaries = Array.from({ length: chunks * CANDIDATES_PER_CHUNK_MAX }, worstSummary);
   plan.push({
     purpose: 'curate',
-    input_upper: d.adapter.inputUpperBound({
-      system: CURATE_SYSTEM,
-      user: 'x'.repeat(chunks * CANDIDATES_PER_CHUNK_MAX * SUMMARY_BYTES_MAX + JSON_OVERHEAD),
-    }),
-    output_cap: out,
+    ...reservationOf(d.adapter, { system: CURATE_SYSTEM, user: curateUser(summaries) }, out),
   });
   const est = estimatePlan(plan, d.cfg.model.budget, await todayChargedReadOnly(d));
   if (!Number.isFinite(est.total)) throw new KwError('E_INTERNAL', { reason: 'estimate' });

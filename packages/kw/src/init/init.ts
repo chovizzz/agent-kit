@@ -81,9 +81,10 @@ export function renderSkeleton(name: string, fixture: boolean, fixtureRoot: stri
           envLine('api_key_env', 'KW_API_KEY'),
         ]),
     '  budget:',
-    '    call_max_tokens: 8192',
-    '    build_max_tokens: 200000',
-    '    daily_max_tokens: 1000000',
+    // 夹具:--estimate 取保守上界(核对请求按字段上界、每块 8 个候选),上限放宽到保守上界之上
+    `    call_max_tokens: ${fixture ? 65536 : 8192}`,
+    `    build_max_tokens: ${fixture ? 4000000 : 200000}`,
+    `    daily_max_tokens: ${fixture ? 20000000 : 1000000}`,
     '    max_concurrency: 4',
     '    timezone: UTC',
     '',
