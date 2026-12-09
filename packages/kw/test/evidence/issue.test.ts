@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { createAuthenticator } from '../../src/evidence/auth.js';
 import { FakeSupportJudge, judgeFromScript } from '../../src/evidence/judge.js';
 import { HEDGE_EN, HEDGE_ZH, isHedgedText } from '../../src/evidence/hedge.js';
-import { assertVerdictCoverage, buildJudgeRequest } from '../../src/evidence/issue.js';
+import { assertVerdictCoverage, buildJudgeRequest, factIdOf } from '../../src/evidence/issue.js';
 import type { VerifyOutcome } from '../../src/evidence/verifier.js';
 import { createMerger, MERGER_RULES_VERSION } from '../../src/merge/merger.js';
 import type {
@@ -455,5 +455,60 @@ describe('判定请求与失败路径', () => {
     expect(p.auth.verify(a)).toBe(true);
     expect(a.verdicts.entity).toBe('supported');
     expect(a.claim.entity_key).toBe('k:alpha');
+  });
+});
+
+describe('M-JUDGE-EFFECTIVE / M-HEDGE / M-HINT 补充负例', () => {
+  it('候选未声明生效、判定器却多报 effective=supported:has_effective_statement 仍为 false', async () => {
+    const overReport: SupportJudge = {
+      async judge(req: JudgeRequest): Promise<JudgeResult> {
+        const verdicts: Partial<Record<FieldName, Verdict>> = {};
+        for (const k of Object.keys(req.fields) as FieldName[]) verdicts[k] = 'supported';
+        verdicts.effective = 'supported';
+        return { kind: 'ok', verdicts };
+      },
+    };
+    const p = await buildPipe(docs, { judge: overReport });
+    const c = p.chunkOf('docs/a.md');
+    const unclaimed = issuedRecord(await p.verify(c, { quote: '即日起启用' }));
+    expect(unclaimed.has_effective_statement).toBe(false);
+    // 正向控制:声明了生效且被核实 -> true
+    const claimed = issuedRecord(
+      await p.verify(c, { quote: '即日起启用', effective_claimed: true }),
+    );
+    expect(claimed.has_effective_statement).toBe(true);
+  });
+  it('en 词表有左边界:词出现在别的单词 / 标识符末尾不命中,独立出现才命中', () => {
+    for (const t of ['we cannot go', 'a snot here', 'Tomay', 'foo_not set', 'v2may']) {
+      expect(isHedgedText(t, 'en'), t).toBe(false);
+    }
+    for (const t of ['do not go', '(may) change', 'x-not-y']) {
+      expect(isHedgedText(t, 'en'), t).toBe(true);
+    }
+  });
+  it('quote_ambiguous 同样产生 RejectedHint(键可确定时),reason 为 quote_ambiguous', async () => {
+    const p = await buildPipe((w) => {
+      w.addSource('hi', '/c/hi', { authority: 90 });
+      w.mem.writeFile('/c/hi/a.md', '# Alpha\nthe same words twice, the same words again\n');
+    });
+    const o = await p.verify(p.chunkOf('hi/a.md'), { quote: 'the same words' });
+    expect(o).toMatchObject({ kind: 'rejected', code: 'quote_ambiguous' });
+    expect(o.kind === 'rejected' ? o.hint : undefined).toMatchObject({
+      authority: 90,
+      value_norm: 'done',
+      reason: 'quote_ambiguous',
+    });
+  });
+  it('RejectedHint 的 fact_id 用候选自带的 scope,缺省才回退到源的 scope 规则值', async () => {
+    const p = await buildPipe((w) => {
+      w.addSource('hi', '/c/hi', { authority: 90 });
+      w.mem.writeFile('/c/hi/a.md', '# Alpha\nbody text here\n');
+    });
+    const c = p.chunkOf('hi/a.md');
+    const withScope = await p.verify(c, { quote: 'not there at all', scope: 'prod' });
+    const noScope = await p.verify(c, { quote: 'not there at all' });
+    const idOf = (scope: string): string => factIdOf('demo', 'task', 'k:alpha', 'status', scope);
+    expect(withScope.kind === 'rejected' ? withScope.hint?.fact_id : undefined).toBe(idOf('prod'));
+    expect(noScope.kind === 'rejected' ? noScope.hint?.fact_id : undefined).toBe(idOf('*'));
   });
 });

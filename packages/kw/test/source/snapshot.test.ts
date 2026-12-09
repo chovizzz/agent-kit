@@ -357,3 +357,197 @@ describe('Chunker 入口绑定:传入的快照对象必须就是磁盘上通过�
     expect(out).toEqual([]);
   });
 });
+
+async function errOf(
+  p: Promise<unknown>,
+): Promise<{ code: string; detail: Record<string, unknown> }> {
+  try {
+    await p;
+  } catch (e) {
+    if (e instanceof KwError) return { code: e.code, detail: e.detail };
+    throw e;
+  }
+  return { code: 'NO_ERROR', detail: {} };
+}
+
+const STAGED = `${DATA_DIR}/staged`;
+
+describe('M-SNAP-SEAL 封存权限与落盘顺序(T2.5)', () => {
+  it('封存后:所有目录 0500;MANIFEST.json、private 文件、各冻结文件 0400', async () => {
+    const w = twoFiles();
+    const snap = await w.freeze();
+    for (const d of ['', '/files', '/files/docs', '/private']) {
+      expect(w.mem.modeOf(`${snap.dir}${d}`), `dir ${d}`).toBe(0o500);
+    }
+    for (const f of [
+      '/MANIFEST.json',
+      '/private/source-hashes.json',
+      '/files/docs/a.md',
+      '/files/docs/b.md',
+    ]) {
+      expect(w.mem.modeOf(`${snap.dir}${f}`), `file ${f}`).toBe(0o400);
+    }
+  });
+  it('目录封存与 fsync 都是子先父后(files/docs 先于 files 先于 .partial 根)', async () => {
+    const w = twoFiles();
+    const snap = await w.freeze();
+    const partial = `${STAGED}/${snap.manifest.snapshot_id}.partial`;
+    for (const op of ['chmod', 'fsyncDir']) {
+      const paths = w.rec.ops(op).map((e) => e.path);
+      const at = (rel: string): number => paths.indexOf(`${partial}${rel}`);
+      expect(at('/files/docs'), `${op} files/docs`).toBeGreaterThanOrEqual(0);
+      expect(at('/files/docs'), `${op}: 子目录先于父目录`).toBeLessThan(at('/files'));
+      expect(at('/files'), `${op}: files 先于根`).toBeLessThan(at(''));
+      expect(at('/private'), `${op}: private 先于根`).toBeLessThan(at(''));
+    }
+  });
+  it('rename 之后对 staged 根做 fsyncDir(使最终名目录项落盘)', async () => {
+    const w = twoFiles();
+    await w.freeze();
+    const ev = w.rec.events;
+    const ren = ev.findIndex((e) => e.op === 'rename');
+    expect(ren).toBeGreaterThanOrEqual(0);
+    const syncs = ev.flatMap((e, i) => (e.op === 'fsyncDir' && e.path === STAGED ? [i] : []));
+    expect(syncs).toHaveLength(1);
+    expect(syncs[0] as number).toBeGreaterThan(ren);
+  });
+});
+
+describe('verifySnapshot 防篡改负例:每条一个篡改、断言具体错误码(fail-closed)', () => {
+  it('目录名与 snapshot_id 不符(整个快照被改名)-> E_SNAPSHOT_MISMATCH / dir_name', async () => {
+    const w = twoFiles();
+    const snap = await w.freeze();
+    const moved = `${STAGED}/g00000001-deadbeef`;
+    await w.mem.rename(snap.dir, moved);
+    const r = await errOf(verifySnapshot(moved, w.rec));
+    expect(r.code).toBe('E_SNAPSHOT_MISMATCH');
+    expect(r.detail['reason']).toBe('dir_name');
+  });
+  it('.partial 目录即使内容完整也拒绝 -> E_SNAPSHOT_UNSEALED', async () => {
+    const w = twoFiles();
+    const snap = await w.freeze();
+    const partial = `${snap.dir}.partial`;
+    await w.mem.rename(snap.dir, partial);
+    expect((await errOf(verifySnapshot(partial, w.rec))).code).toBe('E_SNAPSHOT_UNSEALED');
+  });
+  it('private/source-hashes.json 被改 1 字节 -> E_SNAPSHOT_MISMATCH / private_sha', async () => {
+    const w = twoFiles();
+    const snap = await w.freeze();
+    w.mem.flipByte(`${snap.dir}/private/source-hashes.json`, 2);
+    const r = await errOf(verifySnapshot(snap.dir, w.rec));
+    expect(r.code).toBe('E_SNAPSHOT_MISMATCH');
+    expect(r.detail['reason']).toBe('private_sha');
+  });
+  it('冻结文件改 1 字节 / 追加字节:verifySnapshot 自己就拒(不靠切块时的 readVerified)', async () => {
+    const w = twoFiles();
+    const snap = await w.freeze();
+    w.mem.flipByte(`${snap.dir}/files/docs/a.md`, 3);
+    const r = await errOf(verifySnapshot(snap.dir, w.rec));
+    expect(r.code).toBe('E_SNAPSHOT_MISMATCH');
+    expect(r.detail['path']).toBe('docs/a.md');
+    const w2 = twoFiles();
+    const s2 = await w2.freeze();
+    w2.mem.overwrite(
+      `${s2.dir}/files/docs/b.md`,
+      w2.mem.readText(`${s2.dir}/files/docs/b.md`) + 'x',
+    );
+    const r2 = await errOf(verifySnapshot(s2.dir, w2.rec));
+    expect(r2.code).toBe('E_SNAPSHOT_MISMATCH');
+    expect(r2.detail['path']).toBe('docs/b.md');
+  });
+  it('快照根不是目录(常规文件 / 符号链接)-> E_SNAPSHOT_MISMATCH / root_not_dir', async () => {
+    const w = twoFiles();
+    const snap = await w.freeze();
+    const real = `${STAGED}/real-copy`;
+    await w.mem.rename(snap.dir, real);
+    w.mem.symlink(real, snap.dir);
+    const viaLink = await errOf(verifySnapshot(snap.dir, w.rec));
+    expect(viaLink.code).toBe('E_SNAPSHOT_MISMATCH');
+    expect(viaLink.detail['reason']).toBe('root_not_dir');
+    w.mem.removeTree(snap.dir);
+    w.mem.writeFile(snap.dir, 'not a directory');
+    const asFile = await errOf(verifySnapshot(snap.dir, w.rec));
+    expect(asFile.code).toBe('E_SNAPSHOT_MISMATCH');
+    expect(asFile.detail['reason']).toBe('root_not_dir');
+  });
+  it('清单列出的文件缺失:读任何冻结文件字节之前就以 E_SNAPSHOT_MISSING_FILE(带路径)拒绝', async () => {
+    const w = twoFiles();
+    const snap = await w.freeze();
+    w.mem.removeTree(`${snap.dir}/files/docs/b.md`);
+    w.rec.clear();
+    const r = await errOf(verifySnapshot(snap.dir, w.rec));
+    expect(r.code).toBe('E_SNAPSHOT_MISSING_FILE');
+    expect(r.detail['path']).toBe('docs/b.md');
+    // 集合核对先于逐文件读:a.md 没有被打开读取
+    expect(w.rec.ops('open').filter((e) => e.path.includes('/files/'))).toEqual([]);
+  });
+  it('顶层缺 files/ 或 private/ -> E_SNAPSHOT_MISSING_FILE(而不是类型错误)', async () => {
+    for (const name of ['files', 'private']) {
+      const w = twoFiles();
+      const snap = await w.freeze();
+      w.mem.removeTree(`${snap.dir}/${name}`);
+      const r = await errOf(verifySnapshot(snap.dir, w.rec));
+      expect(r.code, name).toBe('E_SNAPSHOT_MISSING_FILE');
+      expect(r.detail['path'], name).toBe('top');
+    }
+  });
+});
+
+describe('T2.7 on_hit=block 对结构化文件同样整文件拒收(M-SCAN-REDACT)', () => {
+  it('csv 与 json 字段命中 -> scan_blocked,干净文件仍冻结', async () => {
+    const w = makeWorld();
+    w.cfg.egress.scan.on_hit = 'block';
+    w.addSource('v', '/c/v', { include: ['*.csv'], format: 'csv' });
+    w.addSource('j', '/c/j', { include: ['*.json'], format: 'json' });
+    w.mem.writeFile('/c/v/bad.csv', `id,note\n1,${FAKE_AWS_KEY}\n`);
+    w.mem.writeFile('/c/v/ok.csv', 'id,note\n1,plain note here\n');
+    w.mem.writeFile('/c/j/bad.json', `[{"note":"${FAKE_AWS_KEY}"}]`);
+    w.mem.writeFile('/c/j/ok.json', '[{"note":"plain note here"}]');
+    const snap = await w.freeze();
+    expect(snap.manifest.rejected).toEqual([
+      { path: 'j/bad.json', reason: 'scan_blocked' },
+      { path: 'v/bad.csv', reason: 'scan_blocked' },
+    ]);
+    expect(snap.manifest.files.map((f) => f.path)).toEqual(['j/ok.json', 'v/ok.csv']);
+    expect(allDataText(w.mem)).not.toContain(FAKE_AWS_KEY);
+  });
+});
+
+describe('T3.10 脱敏后结构复核:能解析但结构变了也拒(M-SCAN-STRUCT)', () => {
+  const enc = (s: string): Uint8Array => new TextEncoder().encode(s);
+  const original = `id,note\n1,${FAKE_AWS_KEY}\n2,plain note\n`;
+  const cases: Array<[string, string]> = [
+    ['丢了一条记录', 'id,note\n1,[REDACTED:aws_key]\n'],
+    ['表头被改名', 'id,body\n1,[REDACTED:aws_key]\n2,plain note\n'],
+  ];
+  for (const [label, out] of cases) {
+    it(`脱敏器 bug(${label},产物仍可解析)-> redaction_broke_structure`, async () => {
+      const w = makeWorld();
+      w.addSource('c', '/c/c', { include: ['*.csv'], format: 'csv' });
+      w.mem.writeFile('/c/c/a.csv', original);
+      const buggy: StructuredRedactor = () => ({
+        kind: 'redacted',
+        bytes: enc(out),
+        redactions: new Map([['aws_key', 1]]),
+      });
+      const snap = await w.freeze(1, { redactStructured: buggy });
+      expect(snap.manifest.rejected).toEqual([
+        { path: 'c/a.csv', reason: 'redaction_broke_structure' },
+      ]);
+      expect(snap.manifest.files).toEqual([]);
+    });
+  }
+  it('展示键重复按脱敏后的值判定:两个不同密钥做键,脱敏后同为占位 -> duplicate_business_key', async () => {
+    const w = makeWorld();
+    w.addSource('c', '/c/c', {
+      include: ['*.csv'],
+      format: 'csv',
+      csv: { delimiter: ',', header: true, key_column: 'id' },
+    });
+    const key2 = 'AK' + 'IA' + 'ZYXWVUTSRQPONMLK';
+    w.mem.writeFile('/c/c/a.csv', `id,note\n${FAKE_AWS_KEY},first note\n${key2},second note\n`);
+    const snap = await w.freeze();
+    expect(snap.manifest.rejected).toEqual([{ path: 'c/a.csv', reason: 'duplicate_business_key' }]);
+    expect(snap.manifest.files).toEqual([]);
+  });
+});

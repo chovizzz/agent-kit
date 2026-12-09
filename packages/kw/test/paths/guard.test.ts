@@ -38,6 +38,52 @@ describe('T0.1 叶子检查(M-PATH-LEAF)', () => {
     }
     expect(rec.ops('open')).toEqual([]);
   });
+  it('非常规文件(目录 / 符号链接 / fifo)即使属主与权限位合规也拒,reason 为对象类型', async () => {
+    const { mem, rec, guard } = setup();
+    mem.mkdirp('/home/u/l', 0o700);
+    mem.mkdirp('/home/u/l/dir.jsonl', 0o600);
+    mem.symlink('/home/u/l/target', '/home/u/l/link.jsonl');
+    mem.setMode('/home/u/l/link.jsonl', 0o600);
+    mem.mkfifo('/home/u/l/fifo.jsonl');
+    mem.setMode('/home/u/l/fifo.jsonl', 0o600);
+    for (const [n, kind] of [
+      ['dir', 'dir'],
+      ['link', 'symlink'],
+      ['fifo', 'fifo'],
+    ] as const) {
+      const err = await guard.checkLeaf(`/home/u/l/${n}.jsonl`).catch((e: unknown) => e);
+      expect(err, n).toBeInstanceOf(KwError);
+      expect((err as KwError).code, n).toBe('E_PATH_LEAF');
+      expect((err as KwError).detail['reason'], n).toBe(kind);
+    }
+    expect(rec.ops('open')).toEqual([]);
+  });
+  it('权限位逐位核对:属主执行位 / 组任何位 / 其他任何位都拒(mode 不宽于 0600)', async () => {
+    const { mem, guard } = setup();
+    mem.mkdirp('/home/u/m', 0o700);
+    const modes: Array<[number, boolean]> = [
+      [0o600, true],
+      [0o400, true],
+      [0o200, true],
+      [0o700, false], // 仅属主执行位
+      [0o610, false], // 组执行
+      [0o660, false], // 组读写(其他无权限)
+      [0o640, false], // 组只读
+      [0o601, false], // 其他执行
+      [0o606, false], // 其他读写
+    ];
+    for (const [mode, ok] of modes) {
+      const p = `/home/u/m/f${mode.toString(8)}.jsonl`;
+      mem.writeFile(p, 'x', mode);
+      const err = await guard.checkLeaf(p).catch((e: unknown) => e);
+      if (ok) expect(err, mode.toString(8)).toBeUndefined();
+      else {
+        expect(err, mode.toString(8)).toBeInstanceOf(KwError);
+        expect((err as KwError).code).toBe('E_PATH_LEAF');
+        expect((err as KwError).detail['reason']).toBe('mode');
+      }
+    }
+  });
   it('正向控制:0600 本人常规文件与不存在的叶子通过', async () => {
     const { mem, guard } = setup();
     mem.writeFile('/home/u/ok.jsonl', 'x', 0o600);

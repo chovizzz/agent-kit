@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { requireRealApprovals } from '../../src/config/validate.js';
+import type { ValidatedSource } from '../../src/config/types.js';
+import { checkFixtureConditions, requireRealApprovals } from '../../src/config/validate.js';
 import { EXIT_CODE_OF, KwError, exitCodeOf } from '../../src/ports/errors.js';
 import type { KwErrorCode } from '../../src/ports/errors.js';
 import { BASE_YAML, cfgEnv, codeOf, patch } from '../helpers/cfg-env.js';
@@ -386,6 +387,69 @@ describe('第 1 块策略规则(退出码 3)', () => {
     );
     expect((await codeOf(e.validate(y))).code).toBe('E_FIXTURE_CONDITION');
     expect(e.rec.touching('/data/corpus').filter((x) => x.op === 'open')).toEqual([]);
+  });
+  it('X1:没有 fake 脚本配置 -> E_FIXTURE_CONDITION / no_fake_script(而不是解引用空值崩溃)', async () => {
+    const e = cfgEnv();
+    const r = await codeOf(checkFixtureConditions(e.rec, [], undefined, '/repo'));
+    expect(r.code).toBe('E_FIXTURE_CONDITION');
+    expect(r.detail['reason']).toBe('no_fake_script');
+  });
+  it('X1:源根按路径组件判断是否在工具仓库内(/repo2 不是 /repo 的子树)', async () => {
+    const e = cfgEnv();
+    e.mem.writeFile('/repo2/syn/.kw-fixture', 'synthetic\n');
+    e.mem.writeFile('/repo2/syn/s.json', '{}');
+    const src = [
+      { root: '/repo2/syn', rootIdentity: e.mem.identity('/repo2/syn', true) },
+    ] as unknown as ValidatedSource[];
+    const r = await codeOf(
+      checkFixtureConditions(e.rec, src, { script: '/repo2/syn/s.json' }, '/repo'),
+    );
+    expect(r.code).toBe('E_FIXTURE_CONDITION');
+    expect(r.detail['reason']).toBe('root_outside_tool_repo');
+  });
+  it('X1:脚本路径按组件判断是否在源根内(synthetic-other 不在 synthetic 内),judge_script 同样', async () => {
+    const e = cfgEnv();
+    e.mem.writeFile('/repo/examples/synthetic-other/x.json', '{}');
+    // 若按字符串前缀(无分隔符)误判为根内,会截成 other/x.json 去读这个文件
+    e.mem.writeFile('/repo/examples/synthetic/other/x.json', '{}');
+    const script = 'script: /repo/examples/synthetic/fake-script.json';
+    const r1 = await codeOf(
+      e.validate(patch(script, 'script: /repo/examples/synthetic-other/x.json')),
+    );
+    expect(r1.code).toBe('E_FIXTURE_CONDITION');
+    expect(r1.detail['reason']).toBe('script_outside_fixture_roots');
+    const r2 = await codeOf(
+      e.validate(
+        patch(script, `${script}\n    judge_script: /repo/examples/synthetic-other/x.json`),
+      ),
+    );
+    expect(r2.code).toBe('E_FIXTURE_CONDITION');
+    expect(r2.detail['reason']).toBe('script_outside_fixture_roots');
+  });
+  it('X1:judge_script 与 script 一样受检:根外 / 不是 JSON / 不是对象都拒', async () => {
+    const script = 'script: /repo/examples/synthetic/fake-script.json';
+    const withJudge = (path: string): string =>
+      patch(script, `${script}\n    judge_script: ${path}`);
+    const e = cfgEnv();
+    e.mem.writeFile('/data/corpus/j.json', '{}');
+    const outside = await codeOf(e.validate(withJudge('/data/corpus/j.json')));
+    expect(outside.code).toBe('E_FIXTURE_CONDITION');
+    expect(outside.detail['reason']).toBe('script_outside_fixture_roots');
+    e.mem.writeFile('/repo/examples/synthetic/bad.json', 'not json');
+    const bad = await codeOf(e.validate(withJudge('/repo/examples/synthetic/bad.json')));
+    expect(bad.code).toBe('E_FIXTURE_CONDITION');
+    expect(bad.detail['reason']).toBe('script_not_json');
+    for (const body of ['5', 'null', '"text"']) {
+      e.mem.writeFile('/repo/examples/synthetic/scalar.json', body);
+      const asJudge = await codeOf(e.validate(withJudge('/repo/examples/synthetic/scalar.json')));
+      expect(asJudge.code, body).toBe('E_FIXTURE_CONDITION');
+      expect(asJudge.detail['reason'], body).toBe('script_not_object');
+      const asScript = await codeOf(
+        e.validate(patch(script, 'script: /repo/examples/synthetic/scalar.json')),
+      );
+      expect(asScript.code, body).toBe('E_FIXTURE_CONDITION');
+      expect(asScript.detail['reason'], body).toBe('script_not_object');
+    }
   });
   it('适配器第 1 块不可用 -> E_ADAPTER_UNAVAILABLE;claude-cli + real -> E_ADAPTER_EXPERIMENTAL', async () => {
     const e = cfgEnv();

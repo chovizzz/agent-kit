@@ -291,6 +291,64 @@ describe('墓碑解除:仅 (a) 块恢复 (b) 同等或更强的新证据 (c) los
     });
     expect(computeLostSources(rejected({ issued: [recs().y, notEff] })).size).toBe(1);
   });
+  it('(b) 新证据必须未 hedged:同权威但 hedged 的记录不清除墓碑', () => {
+    const hedgedNew = kit.rec({
+      value: 'hi',
+      authority: 90,
+      hedged: true,
+      block: blockSpec('docs/new.md', 's1'),
+      n: 7,
+    });
+    expect(computeLostSources(rejected({ issued: [recs().y, hedgedNew] })).size).toBe(1);
+    // 正向控制:同一条记录不 hedged 时清除
+    const plain = kit.rec({
+      value: 'hi',
+      authority: 90,
+      block: blockSpec('docs/new.md', 's1'),
+      n: 7,
+    });
+    expect(computeLostSources(rejected({ issued: [recs().y, plain] })).size).toBe(0);
+  });
+  it('M-LOST 墓碑延续:块状态变化时按本次状态更新(rejected -> failed / deleted),仍 ok 才沿用旧状态', () => {
+    const { prev } = prevIndex();
+    const { y } = recs();
+    const withTomb = buildContrib(
+      [y],
+      blocksOf({ file: FY, key: 's1', sha: hY }),
+      computeLostSources({ ...rejected(), prev }),
+      PROJECT,
+    );
+    const statusAfter = (over: Over): string | undefined =>
+      [...computeLostSources(input({ prev: withTomb, ...over })).values()][0]?.[0]?.status;
+    expect(statusAfter({ rejectedFiles: new Set([FA]), cur: undefined })).toBe('rejected');
+    expect(
+      statusAfter({
+        cur: [
+          [bid(FA, 's1'), { status: 'failed', text_sha256: hA }],
+          [bid(FY, 's1'), { status: 'ok', text_sha256: hY }],
+        ],
+      }),
+    ).toBe('failed');
+    expect(
+      statusAfter({
+        cur: [
+          [bid(FA, 's1'), { status: 'refused', text_sha256: hA }],
+          [bid(FY, 's1'), { status: 'ok', text_sha256: hY }],
+        ],
+      }),
+    ).toBe('refused');
+    // 文件既不在本次构建里、也不在拒收集合里:deleted
+    expect(statusAfter({})).toBe('deleted');
+    // 块本次是 ok 但没有产出该键:墓碑沿用上次的状态(rejected),不被改写成 ok
+    expect(
+      statusAfter({
+        cur: [
+          [bid(FA, 's1'), { status: 'ok', text_sha256: hA }],
+          [bid(FY, 's1'), { status: 'ok', text_sha256: hY }],
+        ],
+      }),
+    ).toBe('rejected');
+  });
   it('(c) lost_ack:绑定 fact_id、块与上一版 release_id;任何一项不符都不清除', () => {
     const { factId } = prevIndex();
     const ack = (o: Partial<{ fact_id: string; block_id: string; release_id: string }> = {}) => [

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { KwError } from '../../src/ports/errors.js';
-import { categoryAllowed, matchAuthorized } from '../../src/source/whitelist.js';
+import type { StatLite } from '../../src/ports/fs.js';
+import { categoryAllowed, checkDirLevel, matchAuthorized } from '../../src/source/whitelist.js';
 import { matchComponent, matchGlob, prefixMayMatch, splitGlob } from '../../src/source/glob.js';
 import { allDataText, makeWorld } from '../helpers/world.js';
 
@@ -161,5 +162,41 @@ describe('T1.6 点文件规则', () => {
     expect(snap.manifest.files.map((f) => f.path)).toEqual(['docs/a.md']);
     expect(w.rec.touching('/c/docs/.env')).toEqual([]);
     expect(w.rec.touching('/c/docs/.hidden')).toEqual([]);
+  });
+});
+
+describe('补充负例:根自身 / 空白名单 / 逐级目录类型 / 点文件与通配', () => {
+  it('根自身不授权:即使 include 是 `**`(可匹配零组件)', () => {
+    const all = { root: '/c/docs', include: ['**'], exclude: [] as string[] };
+    expect(matchAuthorized(all, '/c/docs')).toEqual({ ok: false });
+    expect(matchAuthorized(all, '/c/docs/a')).toEqual({ ok: true, rel: ['a'] });
+  });
+  it('allow_categories 为空 = 没有任何类别被授权(fail closed)', () => {
+    expect(categoryAllowed([], 'docs')).toBe(false);
+    expect(categoryAllowed([], '')).toBe(false);
+  });
+  it('checkDirLevel:符号链接 E_SYMLINK;非目录(文件 / fifo / 其他)E_NOT_DIR;目录通过', () => {
+    const st = (kind: StatLite['kind']): StatLite => ({
+      dev: '1',
+      ino: '2',
+      kind,
+      mode: 0o755,
+      uid: 1000,
+      size: 0,
+      mtimeNs: 0n,
+    });
+    expect(checkDirLevel(st('symlink'))).toBe('E_SYMLINK');
+    for (const k of ['file', 'fifo', 'socket', 'device', 'other'] as const) {
+      expect(checkDirLevel(st(k)), k).toBe('E_NOT_DIR');
+    }
+    expect(checkDirLevel(st('dir'))).toBeNull();
+  });
+  it('点文件规则对任何以非点开头的 glob 组件成立(不只是单独的 `*`)', () => {
+    for (const pat of ['*.md', '*', '?env', '[.]env', '*env']) {
+      expect(matchComponent(pat, '.env'), pat).toBe(false);
+    }
+    expect(matchComponent('*.md', '.hidden.md')).toBe(false);
+    expect(matchComponent('.*.md', '.hidden.md')).toBe(true);
+    expect(matchComponent('*.md', 'shown.md')).toBe(true);
   });
 });
