@@ -56,6 +56,14 @@ jobs:
           chmod 700 "$KIT_TMP"
           pnpm run test
 
+      # packages/kw 是独立工作区包(不进主包发布):根 tsc / vitest 的 include 不覆盖它,所以这里单独跑;
+      # lint / format 由下面根的 `eslint .` / `prettier --check .` 覆盖。
+      - name: kw typecheck
+        run: pnpm --filter @chovizzz/kw run typecheck
+
+      - name: kw tests
+        run: pnpm --filter @chovizzz/kw run test
+
       - name: Lint
         run: pnpm run lint
 

@@ -9,3 +9,7 @@ payload/
 integrity.json
 # 真实外部夹具(sigstore TUF 缓存 / npmjs attestations):保持逐字节原样
 test/update/fixtures/
+
+# kw:合成夹具含故意写坏的 JSON/CSV/YAML,保持逐字节原样;契约文档(CONTRACT 等)是规范性文本,表格与行宽不交给 prettier 重排
+packages/kw/test/fixtures/
+packages/kw/docs/

@@ -1,0 +1,110 @@
+import type { Format, ScopeRule } from '../ports/types.js';
+import type { ScanConfig } from '../scan/scanner.js';
+
+/** ValidatedConfig:配置校验器的输出。1a 冻结;1b 只能新增字段(CONTRACT §1,ROADMAP 冻结线)。 */
+
+export type EntityTypeCfg = {
+  label: string;
+  key: { pattern: string; normalize: 'none' | 'trim_casefold' };
+  attributes: string[];
+};
+
+export type ValidatedSource = {
+  id: string;
+  category: string;
+  root: string; // realpath 后的绝对路径
+  rootIdentity: string; // dev:ino
+  include: string[];
+  exclude: string[];
+  format: Format;
+  authority: number;
+  scope: ScopeRule;
+  max_file_bytes: number;
+  csv: { delimiter: string; header: boolean; key_column?: string | number };
+  json: { records_pointer: string; key_pointer?: string };
+  duplicate_key: 'reject' | 'disambiguate';
+  /** category ∈ egress.allow_categories;否则该源不会被读取(T1.5)。 */
+  allowed: boolean;
+};
+
+export type Approval = {
+  id: string;
+  purpose: 'extract' | 'verify' | 'curate' | 'storage' | 'export';
+  adapter: string;
+  endpoint: string;
+  account: string;
+  categories: string[];
+  expires_at: string;
+  approved_by: string;
+  approved_on: string;
+};
+
+export type LostAck = {
+  fact_id: string;
+  block_id: string;
+  release_id: string;
+  by: string;
+  on: string;
+};
+
+export type BudgetCfg = {
+  call_max_tokens: number;
+  build_max_tokens: number;
+  daily_max_tokens: number;
+  max_concurrency: number;
+  timezone: string;
+  unit: 'tokens';
+  price_per_mtok?: { input: number; output: number };
+};
+
+export type ValidatedConfig = {
+  kw_contract: 1;
+  version: 1;
+  project: {
+    name: string;
+    language: 'zh' | 'en';
+    corpus: 'real' | 'fixture';
+    entity_types: Record<string, EntityTypeCfg>;
+  };
+  paths: { data_dir: string; allow_inside_git: boolean };
+  sources: ValidatedSource[];
+  egress: {
+    allow_categories: string[];
+    statement_types: Array<'status' | 'decision' | 'reason' | 'pitfall' | 'location'>;
+    scan: ScanConfig & { on_hit: 'redact' | 'block' };
+    approvals: Approval[];
+  };
+  model: {
+    adapter: 'gateway' | 'claude-api' | 'claude-cli' | 'fake';
+    endpoint_env?: string;
+    api_key_env?: string;
+    models?: { extract: string; verify: string; curate: string };
+    params: { temperature: number; max_output_tokens: number };
+    timeout_ms: number;
+    retry: { max_attempts: number };
+    failure: { max_rate: number; policy_stop_streak: number };
+    budget: BudgetCfg;
+    fake?: { script: string; judge_script?: string };
+  };
+  storage: {
+    backend: 'local' | 'ssh' | 'cloudflare';
+    local: { root: string; keep_releases: number };
+    ssh?: { host: string; dir: string; approval_id: string };
+    cloudflare?: {
+      account_id_env: string;
+      bucket: string;
+      worker_name: string;
+      token_env: string;
+      approval_id: string;
+    };
+  };
+  serve: {
+    skill: boolean;
+    mcp: { stdio: boolean };
+    remote?: { token_env: string; project_scope: string };
+  };
+  lost_ack: LostAck[];
+  eval?: { questions: string; baseline: 'grep'; thresholds: Record<string, number> };
+  /** 校验结果附带的提示(不是错误):T1.5 的 `source_not_allowed`。 */
+  hints: { source_not_allowed: string[] };
+};

@@ -1,0 +1,326 @@
+import type {
+  DirEntryLite,
+  DirHandle,
+  FsKind,
+  FsPort,
+  OpenMode,
+  StatLite,
+} from '../../src/ports/fs.js';
+import { FsExistsError, FsNotFoundError } from '../../src/ports/fs.js';
+
+type MNode = {
+  id: number;
+  kind: FsKind;
+  mode: number;
+  uid: number;
+  mtime: bigint;
+  data: Uint8Array;
+  children: Map<string, MNode>;
+  target: string;
+};
+
+type Resolved = { node: MNode; parent: MNode | null; name: string; real: string[] };
+
+/**
+ * 内存文件系统:语义贴近 POSIX(中间符号链接被跟随、lstat 不跟随末级、open(read) 拒绝末级链接)。
+ * 只在测试里用:T0/T1/T2 全跑在它上面,避免 /tmp 权限与平台差异;NodeFs 另有一份契约套件。
+ */
+export class MemFs implements FsPort {
+  private nextId = 1;
+  private clock = 1n;
+  readonly root: MNode;
+  private readonly fds = new Map<number, { node: MNode; pos: number; write: boolean }>();
+  private nextFd = 3;
+  private dirHandles = 0;
+
+  constructor(readonly uid = 1000) {
+    this.root = this.mk('dir', 0o755, 0);
+  }
+
+  private mk(kind: FsKind, mode: number, uid: number): MNode {
+    return {
+      id: this.nextId++,
+      kind,
+      mode,
+      uid,
+      mtime: this.clock++,
+      data: new Uint8Array(0),
+      children: new Map(),
+      target: '',
+    };
+  }
+
+  private comps(p: string): string[] {
+    if (!p.startsWith('/')) throw new Error(`MemFs: path must be absolute: ${p}`);
+    return p.split('/').filter((c) => c.length > 0);
+  }
+
+  private resolve(p: string, followLast: boolean, hops = { n: 0 }): Resolved {
+    const parts = this.comps(p);
+    let cur = this.root;
+    let parent: MNode | null = null;
+    let real: string[] = [];
+    for (let i = 0; i < parts.length; i++) {
+      const name = parts[i] as string;
+      if (cur.kind !== 'dir') throw new FsNotFoundError(p);
+      if (name === '.') continue;
+      if (name === '..') {
+        real = real.slice(0, -1);
+        cur = this.resolve('/' + real.join('/'), true, hops).node;
+        continue;
+      }
+      const child = cur.children.get(name);
+      if (!child) throw new FsNotFoundError(p);
+      const last = i === parts.length - 1;
+      if (child.kind === 'symlink' && (!last || followLast)) {
+        if (++hops.n > 40) throw new Error('ELOOP');
+        const tgt = child.target.startsWith('/')
+          ? child.target
+          : '/' + [...real, child.target].join('/');
+        const rest = parts.slice(i + 1);
+        const joined = tgt + (rest.length ? '/' + rest.join('/') : '');
+        return this.resolve(joined, followLast, hops);
+      }
+      parent = cur;
+      cur = child;
+      real = [...real, name];
+      if (last) return { node: cur, parent, name, real };
+    }
+    return { node: cur, parent, name: real[real.length - 1] ?? '', real };
+  }
+
+  private lite(n: MNode): StatLite {
+    return {
+      dev: '1',
+      ino: String(n.id),
+      kind: n.kind,
+      mode: n.mode,
+      uid: n.uid,
+      size: n.kind === 'file' ? n.data.length : 0,
+      mtimeNs: n.mtime,
+    };
+  }
+
+  // ---- 测试辅助 ----
+  /** 当前仍未关闭的句柄数(文件 fd + 目录句柄):用于断言「不泄漏」。 */
+  openHandleCount(): number {
+    return this.fds.size + this.dirHandles;
+  }
+  mkdirp(p: string, mode = 0o755): void {
+    let cur = this.root;
+    for (const c of this.comps(p)) {
+      let ch = cur.children.get(c);
+      if (!ch) {
+        ch = this.mk('dir', mode, this.uid);
+        cur.children.set(c, ch);
+      }
+      if (ch.kind === 'symlink') ch = this.resolve(p, true).node;
+      cur = ch;
+    }
+  }
+  writeFile(p: string, data: Uint8Array | string, mode = 0o644): void {
+    const parts = this.comps(p);
+    const name = parts.pop() as string;
+    this.mkdirp('/' + parts.join('/'));
+    const dir = this.resolve('/' + parts.join('/'), true).node;
+    const n = this.mk('file', mode, this.uid);
+    n.data = typeof data === 'string' ? new TextEncoder().encode(data) : data.slice();
+    dir.children.set(name, n);
+  }
+  symlink(target: string, p: string): void {
+    const parts = this.comps(p);
+    const name = parts.pop() as string;
+    this.mkdirp('/' + parts.join('/'));
+    const dir = this.resolve('/' + parts.join('/'), true).node;
+    const n = this.mk('symlink', 0o777, this.uid);
+    n.target = target;
+    dir.children.set(name, n);
+  }
+  mkfifo(p: string): void {
+    const parts = this.comps(p);
+    const name = parts.pop() as string;
+    this.mkdirp('/' + parts.join('/'));
+    const dir = this.resolve('/' + parts.join('/'), true).node;
+    dir.children.set(name, this.mk('fifo', 0o644, this.uid));
+  }
+  setMode(p: string, mode: number): void {
+    this.resolve(p, false).node.mode = mode;
+  }
+  setUid(p: string, uid: number): void {
+    this.resolve(p, false).node.uid = uid;
+  }
+  removeTree(p: string): void {
+    const r = this.resolve(p, false);
+    r.parent?.children.delete(r.name);
+  }
+  exists(p: string): boolean {
+    try {
+      this.resolve(p, false);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  readBytes(p: string): Uint8Array {
+    const n = this.resolve(p, true).node;
+    return n.data.slice();
+  }
+  readText(p: string): string {
+    return new TextDecoder().decode(this.readBytes(p));
+  }
+  /** 就地改一个字节(不改 mtime 之外的任何东西),用来模拟封存后篡改。 */
+  flipByte(p: string, at = 0): void {
+    const n = this.resolve(p, true).node;
+    const d = n.data.slice();
+    d[at] = ((d[at] ?? 0) ^ 0xff) & 0xff;
+    n.data = d;
+    n.mtime = this.clock++;
+  }
+  overwrite(p: string, data: Uint8Array | string): void {
+    const n = this.resolve(p, true).node;
+    n.data = typeof data === 'string' ? new TextEncoder().encode(data) : data.slice();
+    n.mtime = this.clock++;
+  }
+  list(p: string): string[] {
+    const n = this.resolve(p, true).node;
+    return [...n.children.keys()].sort();
+  }
+  /** 递归列出所有文件(相对 p),含目录名带尾斜杠。 */
+  walk(p: string): string[] {
+    const out: string[] = [];
+    const rec = (n: MNode, prefix: string): void => {
+      for (const [k, v] of [...n.children.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1))) {
+        if (v.kind === 'dir') {
+          out.push(prefix + k + '/');
+          rec(v, prefix + k + '/');
+        } else out.push(prefix + k);
+      }
+    };
+    rec(this.resolve(p, true).node, '');
+    return out;
+  }
+  identity(p: string, follow = false): string {
+    return `1:${this.resolve(p, follow).node.id}`;
+  }
+  modeOf(p: string): number {
+    return this.resolve(p, false).node.mode;
+  }
+
+  // ---- FsPort ----
+  async lstat(p: string): Promise<StatLite> {
+    return this.lite(this.resolve(p, false).node);
+  }
+  async realpath(p: string): Promise<string> {
+    return '/' + this.resolve(p, true).real.join('/');
+  }
+  async opendir(p: string): Promise<DirHandle> {
+    const r = this.resolve(p, false);
+    if (r.node.kind === 'symlink') throw new Error('ELOOP');
+    if (r.node.kind !== 'dir') throw new Error('ENOTDIR');
+    const n = r.node;
+    this.dirHandles++;
+    let closed = false;
+    return {
+      identity: `1:${n.id}`,
+      readdir: async (): Promise<DirEntryLite[]> =>
+        [...n.children.entries()].map(([name, c]) => ({ name, kind: c.kind })),
+      close: async (): Promise<void> => {
+        if (closed) return;
+        closed = true;
+        this.dirHandles--;
+      },
+    };
+  }
+  async open(p: string, mode: OpenMode, perm = 0o600): Promise<number> {
+    if (mode === 'read') {
+      const r = this.resolve(p, false);
+      if (r.node.kind === 'symlink') throw new Error('ELOOP');
+      const fd = this.nextFd++;
+      this.fds.set(fd, { node: r.node, pos: 0, write: false });
+      return fd;
+    }
+    const parts = this.comps(p);
+    const name = parts.pop() as string;
+    const dir = this.resolve('/' + parts.join('/'), true).node;
+    if (dir.children.has(name)) throw new FsExistsError(p);
+    const n = this.mk('file', perm, this.uid);
+    dir.children.set(name, n);
+    const fd = this.nextFd++;
+    this.fds.set(fd, { node: n, pos: 0, write: true });
+    return fd;
+  }
+  private fdEnt(fd: number): { node: MNode; pos: number; write: boolean } {
+    const e = this.fds.get(fd);
+    if (!e) throw new Error(`bad fd ${fd}`);
+    return e;
+  }
+  async fstat(fd: number): Promise<StatLite> {
+    return this.lite(this.fdEnt(fd).node);
+  }
+  async read(fd: number, len: number): Promise<Uint8Array> {
+    const e = this.fdEnt(fd);
+    if (e.node.kind !== 'file') throw new Error('EISDIR/ENXIO');
+    const out = e.node.data.slice(e.pos, e.pos + len);
+    e.pos += out.length;
+    return out;
+  }
+  async close(fd: number): Promise<void> {
+    this.fds.delete(fd);
+  }
+  async write(fd: number, data: Uint8Array): Promise<void> {
+    const e = this.fdEnt(fd);
+    if (!e.write) throw new Error('EBADF');
+    const nd = new Uint8Array(e.node.data.length + data.length);
+    nd.set(e.node.data, 0);
+    nd.set(data, e.node.data.length);
+    e.node.data = nd;
+    e.node.mtime = this.clock++;
+  }
+  async fsync(fd: number): Promise<void> {
+    this.fdEnt(fd);
+  }
+  async rename(from: string, to: string): Promise<void> {
+    const src = this.resolve(from, false);
+    if (!src.parent) throw new Error('EINVAL');
+    const parts = this.comps(to);
+    const name = parts.pop() as string;
+    const dstDir = this.resolve('/' + parts.join('/'), true).node;
+    const existing = dstDir.children.get(name);
+    if (existing && existing.kind === 'dir' && existing.children.size > 0)
+      throw new Error('ENOTEMPTY');
+    src.parent.children.delete(src.name);
+    dstDir.children.set(name, src.node);
+  }
+  async link(from: string, to: string): Promise<void> {
+    const src = this.resolve(from, false).node;
+    const parts = this.comps(to);
+    const name = parts.pop() as string;
+    const dstDir = this.resolve('/' + parts.join('/'), true).node;
+    if (dstDir.children.has(name)) throw new FsExistsError(to);
+    dstDir.children.set(name, src);
+  }
+  async unlink(p: string): Promise<void> {
+    const r = this.resolve(p, false);
+    if (r.node.kind === 'dir' || !r.parent) throw new Error('EISDIR');
+    r.parent.children.delete(r.name);
+  }
+  async mkdir(p: string, mode: number): Promise<void> {
+    const parts = this.comps(p);
+    const name = parts.pop() as string;
+    const dir = this.resolve('/' + parts.join('/'), true).node;
+    if (dir.children.has(name)) throw new FsExistsError(p);
+    dir.children.set(name, this.mk('dir', mode, this.uid));
+  }
+  async rmdir(p: string): Promise<void> {
+    const r = this.resolve(p, false);
+    if (r.node.kind !== 'dir' || r.node.children.size > 0 || !r.parent)
+      throw new Error('ENOTEMPTY');
+    r.parent.children.delete(r.name);
+  }
+  async chmod(p: string, mode: number): Promise<void> {
+    this.resolve(p, true).node.mode = mode;
+  }
+  async fsyncDir(p: string): Promise<void> {
+    this.resolve(p, true);
+  }
+}
