@@ -520,6 +520,22 @@ describe('CSV 证据', () => {
       ),
     ).toBe('bad_field');
   });
+  it('字段引用的 kind 必须与块格式一致:csv 块里 kind 非 csv 的字段(即使 record / column 命中)-> bad_field', async () => {
+    const p = await buildPipe((w) => {
+      w.addSource('c', '/c/c', { include: ['*.csv'], format: 'csv' });
+      w.mem.writeFile('/c/c/a.csv', 'id,status\n1,done now\n');
+    });
+    const c = p.chunkOf('c/a.csv');
+    // 正向控制:kind 正确时同一位置的引文通过
+    issuedRecord(
+      await p.verify(c, { quote: 'done', field: { kind: 'csv', record_index: 0, column: 1 } }),
+    );
+    // fieldKey 把「非 json」都归到 csv 键空间,所以只有显式的 kind 核对能拒掉它
+    const forged = { kind: 'bogus', record_index: 0, column: 1 } as never;
+    expect(rejectedCode(await p.verify(c, { quote: 'done', field: forged }))).toBe('bad_field');
+    const asJson = { kind: 'json', record_index: 0, pointer: '/1' } as never;
+    expect(rejectedCode(await p.verify(c, { quote: 'done', field: asJson }))).toBe('bad_field');
+  });
   it('T3.9 同一字段值中引文出现两次 -> quote_ambiguous', async () => {
     const p = await buildPipe((w) => {
       w.addSource('c', '/c/c', { include: ['*.csv'], format: 'csv' });
