@@ -142,7 +142,9 @@ describe('账本随机序列属性(并发 reserve / settle / 崩溃 / 重启 / �
           if (u.build_charged !== (byBuild.get(b) ?? 0))
             failures.push(`build ${b}: ledger ${u.build_charged} != model ${byBuild.get(b) ?? 0}`);
           if (u.day_charged !== (byDay.get(u.day) ?? 0))
-            failures.push(`day ${u.day}: ledger ${u.day_charged} != model ${byDay.get(u.day) ?? 0}`);
+            failures.push(
+              `day ${u.day}: ledger ${u.day_charged} != model ${byDay.get(u.day) ?? 0}`,
+            );
           const v = await env.gate.verdict(b);
           const hasOverrun = v.violations.some((x) => x.code === 'overrun');
           if (overrunBuilds.has(b) && !hasOverrun) failures.push(`overrun lost in ${b}`);

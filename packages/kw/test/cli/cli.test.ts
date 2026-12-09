@@ -13,7 +13,10 @@ async function init(e: CliEnv): Promise<void> {
   const r = await e.run(['init', '--name', 'demo', '--fixture']);
   expect(`${r.code}|${r.err}`).toBe('0|');
 }
-async function build(e: CliEnv, ...extra: string[]): Promise<{ code: number; out: string; err: string }> {
+async function build(
+  e: CliEnv,
+  ...extra: string[]
+): Promise<{ code: number; out: string; err: string }> {
   return e.run(['build', '--config', CONFIG, ...extra]);
 }
 /** init + 一次成功构建。 */
@@ -40,18 +43,21 @@ function treeBytes(e: CliEnv, dir: string): string[] {
   return e.mem
     .walk(dir)
     .filter((p) => !p.endsWith('/'))
-    .map(
-      (p) => `${p}=${Buffer.from(e.mem.readBytes(`${dir}/${p}`)).toString('hex')}`,
-    );
+    .map((p) => `${p}=${Buffer.from(e.mem.readBytes(`${dir}/${p}`)).toString('hex')}`);
 }
 const relaxFailure = (y: string): string =>
   y.replace('model:\n', 'model:\n  failure:\n    max_rate: 1\n    policy_stop_streak: 99\n');
 const factsOf = async (e: CliEnv): Promise<Record<string, FactRecord>> => {
   const h = await (await e.reader()).open();
-  return (JSON.parse((await h.readPage('facts.json')).text) as { facts: Record<string, FactRecord> })
-    .facts;
+  return (
+    JSON.parse((await h.readPage('facts.json')).text) as { facts: Record<string, FactRecord> }
+  ).facts;
 };
-const rowsOf = (facts: Record<string, FactRecord>, key: string, attr: string): FactRecord | undefined =>
+const rowsOf = (
+  facts: Record<string, FactRecord>,
+  key: string,
+  attr: string,
+): FactRecord | undefined =>
   Object.values(facts).find((f) => f.entity.key === key && f.attribute === attr);
 
 class BoomAdapter extends FakeModelAdapter {
@@ -120,8 +126,7 @@ describe('§12 每个退出码一条触发;非 0 退出 current 字节不变(E_C
       name: 'build 1:未预期内部错误(适配器抛非 KwError)',
       code: 1,
       setup: (e) => {
-        e.host.adapterFactory = (a) =>
-          new BoomAdapter({ script: a.script, verifier: a.verifier });
+        e.host.adapterFactory = (a) => new BoomAdapter({ script: a.script, verifier: a.verifier });
       },
     },
     {
@@ -262,7 +267,8 @@ describe('--estimate 与 status 零写(§7.7 / §12.3)', () => {
   it('status 与 --estimate 不产生任何变更类文件操作,且整棵树字节不变', async () => {
     const e = await baseline();
     editYaml(e, (y) => y); // 配置字节固定
-    const snapshot = (): string => e.mem.walk('/').join('\n') + '\n' + treeBytes(e, '/home').join('\n');
+    const snapshot = (): string =>
+      e.mem.walk('/').join('\n') + '\n' + treeBytes(e, '/home').join('\n');
     const before = snapshot();
     const ff = new FaultFs(e.mem);
     e.host.fs = ff;
@@ -270,7 +276,9 @@ describe('--estimate 与 status 零写(§7.7 / §12.3)', () => {
     expect(st.code).toBe(0);
     const est = await build(e, '--estimate', '--json');
     expect(`${est.code}|${est.err}`).toBe('0|');
-    expect(JSON.parse(est.out)).toMatchObject({ over: { call: false, build: false, daily: false } });
+    expect(JSON.parse(est.out)).toMatchObject({
+      over: { call: false, build: false, daily: false },
+    });
     expect(ff.count).toBe(0);
     expect(ff.trace).toEqual([]);
     expect(snapshot()).toBe(before);
@@ -290,7 +298,9 @@ describe('--estimate 与 status 零写(§7.7 / §12.3)', () => {
 });
 
 describe('T7.11a 构建前审批核对:适配器未被构造(M-APPROVAL-BUILD)', () => {
-  const approval = (o: Record<string, unknown> = {}): ValidatedConfig['egress']['approvals'][number] =>
+  const approval = (
+    o: Record<string, unknown> = {},
+  ): ValidatedConfig['egress']['approvals'][number] =>
     ({
       id: 'a1',
       purpose: 'extract',
@@ -370,14 +380,19 @@ describe('T7.11a 构建前审批核对:适配器未被构造(M-APPROVAL-BUILD)',
     const cfg = await e.cfg();
     const now = e.host.clock.now();
     expect(builtinFixtureApprovals(cfg, now)).toHaveLength(3);
-    expect(builtinFixtureApprovals({ ...cfg, project: { ...cfg.project, corpus: 'real' } }, now)).toEqual([]);
+    expect(
+      builtinFixtureApprovals({ ...cfg, project: { ...cfg.project, corpus: 'real' } }, now),
+    ).toEqual([]);
     expect(
       builtinFixtureApprovals({ ...cfg, model: { ...cfg.model, adapter: 'gateway' } }, now),
     ).toEqual([]);
     const c = counting(e);
     expect(
       await codeOfAsync(
-        approveAndConstruct({ ...cfg, model: { ...cfg.model, adapter: 'gateway' } } as never, e.host),
+        approveAndConstruct(
+          { ...cfg, model: { ...cfg.model, adapter: 'gateway' } } as never,
+          e.host,
+        ),
       ),
     ).toBe('E_ADAPTER_UNAVAILABLE');
     expect(c.n).toBe(0);
@@ -427,14 +442,16 @@ describe('T5.2 端到端:第二次构建中贡献块所在文件 (a) 被拒 (b) 
   // Beta status 由 beta-a(shipped)与 beta-b(blocked)两个文件共同贡献;丢 beta-b 后,剩下的 shipped 因「曾有来源丢失」降为 unconfirmed(R7)
   const BETA = ['k:beta', 'status'] as const;
   const BETA_B = 'beta-b.md';
-  const scriptFor = (file: string, step: Record<string, unknown>) => (t: string): string => {
-    const j = JSON.parse(t) as { responses: unknown[] };
-    j.responses.unshift({
-      match: { purpose: 'extract', user_contains: `file: docs/${file}` },
-      steps: [step],
-    });
-    return JSON.stringify(j);
-  };
+  const scriptFor =
+    (file: string, step: Record<string, unknown>) =>
+    (t: string): string => {
+      const j = JSON.parse(t) as { responses: unknown[] };
+      j.responses.unshift({
+        match: { purpose: 'extract', user_contains: `file: docs/${file}` },
+        steps: [step],
+      });
+      return JSON.stringify(j);
+    };
   const cases: Array<[string, (e: CliEnv) => void]> = [
     [
       '(a) 被拒(文件无效 UTF-8,整文件拒收)',
@@ -443,11 +460,13 @@ describe('T5.2 端到端:第二次构建中贡献块所在文件 (a) 被拒 (b) 
     ['(b) 被删', (e) => e.mem.removeTree(`${FIXTURE_ROOT}/${BETA_B}`)],
     [
       '(c) 抽取失败(协议错误)',
-      (e) => editFile(e, 'fake-script.json', scriptFor(BETA_B, { protocol_error: { code: 'bad' } })),
+      (e) =>
+        editFile(e, 'fake-script.json', scriptFor(BETA_B, { protocol_error: { code: 'bad' } })),
     ],
     [
       '(d) 策略拒绝',
-      (e) => editFile(e, 'fake-script.json', scriptFor(BETA_B, { policy_refusal: { code: 'refused' } })),
+      (e) =>
+        editFile(e, 'fake-script.json', scriptFor(BETA_B, { policy_refusal: { code: 'refused' } })),
     ],
   ];
   it('对照:第一次构建中 Beta status 是同权威冲突(conflict),两个文件都在贡献', async () => {
@@ -464,7 +483,9 @@ describe('T5.2 端到端:第二次构建中贡献块所在文件 (a) 被拒 (b) 
       const f = rowsOf(await factsOf(e), ...BETA);
       expect(f?.outcome).toBe('unconfirmed');
       expect(f?.rows.some((x) => x.status === 'current')).toBe(false);
-      expect(f?.rows.some((x) => x.status === 'unconfirmed' && x.reason === 'lost_source')).toBe(true);
+      expect(f?.rows.some((x) => x.status === 'unconfirmed' && x.reason === 'lost_source')).toBe(
+        true,
+      );
     });
   }
 });
@@ -494,11 +515,15 @@ describe('T3.12 --rebuild 解析参数绑定清单(M-REBUILD-PARSE)', () => {
       }
     ).snapshot_id;
     editYaml(e, (y) =>
-      y.replace('key_column: name', 'key_column: deadline').replace('key_pointer: /name', 'key_pointer: /status'),
+      y
+        .replace('key_column: name', 'key_column: deadline')
+        .replace('key_pointer: /name', 'key_pointer: /status'),
     );
     const r = await build(e, '--rebuild', snap, '--json');
     expect(`${r.code}|${r.err}`).toBe('0|');
-    expect((JSON.parse(r.out) as { parse_params_drift: number }).parse_params_drift).toBeGreaterThan(0);
+    expect(
+      (JSON.parse(r.out) as { parse_params_drift: number }).parse_params_drift,
+    ).toBeGreaterThan(0);
     expect(stable(await factsOf(e))).toBe(stable(first));
   });
 
@@ -541,7 +566,12 @@ describe('隐私扫描(ROADMAP 放行线 7):合成敏感标记不出现在工具
       const r = await e.run(argv);
       outs.push(r.out, r.err);
     }
-    const markers = [FAKE_AWS_KEY, FAKE_GH_TOKEN, FAKE_AWS_KEY.slice(0, 12), FAKE_GH_TOKEN.slice(0, 20)];
+    const markers = [
+      FAKE_AWS_KEY,
+      FAKE_GH_TOKEN,
+      FAKE_AWS_KEY.slice(0, 12),
+      FAKE_GH_TOKEN.slice(0, 20),
+    ];
     const hits: string[] = [];
     for (const [i, o] of outs.entries())
       for (const m of markers) if (o.includes(m)) hits.push(`output#${i}:${m.slice(0, 6)}`);

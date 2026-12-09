@@ -15,7 +15,14 @@ import { createModelPipeline } from '../../src/model/pipeline.js';
 import { reservationOf } from '../../src/model/reservation.js';
 import type { ModelPipeline, PipelineResult } from '../../src/ports/model.js';
 import type { Chunk, JudgeRequest } from '../../src/ports/types.js';
-import { allApprovals, approvalFor, FAKE_DEST, makeModelEnv, OK_TEXT, scriptOf } from '../helpers/model-env.js';
+import {
+  allApprovals,
+  approvalFor,
+  FAKE_DEST,
+  makeModelEnv,
+  OK_TEXT,
+  scriptOf,
+} from '../helpers/model-env.js';
 import { ManualClock, ManualScheduler, tick } from '../helpers/budget-env.js';
 
 const stats = (): ExtractStats => ({
@@ -103,7 +110,10 @@ describe('ModelPipeline:重试 / 审批拒绝 / 超时(§6.2)', () => {
 describe('估算与 reserve 共用同一个单次预留量函数(§7.7)', () => {
   it('同一请求:reservationOf 的值 == ModelPipeline 向 BudgetGate 提交的预留量', async () => {
     const approvals = createApprovalGate({ approvals: allApprovals() });
-    const adapter = new FakeModelAdapter({ script: scriptOf({ ok: { text: '{}' } }), verifier: approvals });
+    const adapter = new FakeModelAdapter({
+      script: scriptOf({ ok: { text: '{}' } }),
+      verifier: approvals,
+    });
     const asked: Array<{ input_upper: number; output_cap: number }> = [];
     const clock = new ManualClock();
     const pipeline = createModelPipeline({
@@ -125,10 +135,18 @@ describe('估算与 reserve 共用同一个单次预留量函数(§7.7)', () => 
     const jreq = worstCaseJudgeRequest('块文本 chunk');
     const user = judgeUser(jreq);
     await pipeline.call(
-      { purpose: 'verify', system: JUDGE_SYSTEM, user, max_output_tokens: VERIFY_OUTPUT_CAP, call_id: 'c1' },
+      {
+        purpose: 'verify',
+        system: JUDGE_SYSTEM,
+        user,
+        max_output_tokens: VERIFY_OUTPUT_CAP,
+        call_id: 'c1',
+      },
       { buildId: 'b', categories: ['docs'] },
     );
-    expect(asked).toEqual([reservationOf(adapter, { system: JUDGE_SYSTEM, user }, VERIFY_OUTPUT_CAP)]);
+    expect(asked).toEqual([
+      reservationOf(adapter, { system: JUDGE_SYSTEM, user }, VERIFY_OUTPUT_CAP),
+    ]);
   });
 
   it('保守上界请求不小于任何真实 buildJudgeRequest 的序列化(字段取上界)', () => {
@@ -203,17 +221,22 @@ describe('createModelCandidateSource 结果映射', () => {
     });
   });
   it('policy_refusal -> refused;retryable -> retries_exhausted;denied -> budget_denied 且记层', async () => {
-    expect(await run({ kind: 'policy_refusal', code: 'x', usage: usage })).toEqual({ kind: 'refused' });
-    expect(
-      await run({ kind: 'retryable', cause: 'network', usage: usage }),
-    ).toEqual({ kind: 'failed', cause: 'retries_exhausted' });
+    expect(await run({ kind: 'policy_refusal', code: 'x', usage: usage })).toEqual({
+      kind: 'refused',
+    });
+    expect(await run({ kind: 'retryable', cause: 'network', usage: usage })).toEqual({
+      kind: 'failed',
+      cause: 'retries_exhausted',
+    });
     expect(await run({ kind: 'denied', layer: 'daily' })).toEqual({
       kind: 'failed',
       cause: 'budget_denied',
     });
   });
   it('usage_unknown 带文本仍解析;无文本 -> protocol_error', async () => {
-    expect(await run({ kind: 'usage_unknown', text: wrap(cand()), cause: 'x' })).toMatchObject({ kind: 'ok' });
+    expect(await run({ kind: 'usage_unknown', text: wrap(cand()), cause: 'x' })).toMatchObject({
+      kind: 'ok',
+    });
     expect(await run({ kind: 'usage_unknown', cause: 'x' })).toEqual({
       kind: 'failed',
       cause: 'protocol_error',
@@ -247,10 +270,15 @@ describe('判定器:parseVerdicts / covered', () => {
   });
 
   it('答案缺请求中的字段 -> protocol_error(不流到 issue 抛 E_JUDGE_INCOMPLETE)', async () => {
-    expect(await judge(ok({ entity: 'supported' }))).toEqual({ kind: 'failed', cause: 'protocol_error' });
+    expect(await judge(ok({ entity: 'supported' }))).toEqual({
+      kind: 'failed',
+      cause: 'protocol_error',
+    });
   });
   it('覆盖全部字段 -> ok;多答的字段允许', async () => {
-    expect(await judge(ok({ entity: 'supported', value: 'partial', scope: 'supported' }))).toMatchObject({
+    expect(
+      await judge(ok({ entity: 'supported', value: 'partial', scope: 'supported' })),
+    ).toMatchObject({
       kind: 'ok',
     });
   });
