@@ -30,8 +30,8 @@ async function cmdBuild(host: CliHost, cfg: ValidatedConfig, c: Extract<Command,
   if (c.estimate) {
     const est = await estimateBuild({ cfg, fs: host.fs, clock: host.clock, source: sourceReaderOf(host, true), adapter: approved.adapter });
     emit(host, json, { estimate: est.total, extract_tokens: est.extract_tokens, verify_tokens: est.verify_tokens, curate_tokens: est.curate_tokens, chunks: est.chunks, over: est.over });
-    // 超过构建或每日上限 -> 4;单次调用上界超限只报告(逐调用预留以实际输入为准)
-    return est.over.build || est.over.daily ? 4 : 0;
+    // 构建/每日/单次调用任一上限超限 -> 4(fail-closed:构建时该调用必被 Denied(call))
+    return est.over.build || est.over.daily || est.over.call ? 4 : 0;
   }
   const guard = guardOf(cfg, host);
   await guard.createPrivateDir(cfg.paths.data_dir);

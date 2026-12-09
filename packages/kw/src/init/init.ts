@@ -52,14 +52,14 @@ export function renderSkeleton(name: string, fixture: boolean, fixtureRoot: stri
       ? [
           '  - id: records',
           '    category: docs',
-          `    root: ${JSON.stringify(root)}`,
-          "    include: ['records/*.json']",
+          `    root: ${JSON.stringify(root + '/records')}`,
+          "    include: ['*.json']",
           '    format: json',
           '    authority: 50',
           '  - id: tables',
           '    category: docs',
-          `    root: ${JSON.stringify(root)}`,
-          "    include: ['tables/*.csv']",
+          `    root: ${JSON.stringify(root + '/tables')}`,
+          "    include: ['*.csv']",
           '    format: csv',
           '    authority: 50',
         ]

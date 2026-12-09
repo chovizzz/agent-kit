@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join, resolve, sep } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { REPO_ROOT, PKG_ROOT, listTs } from '../helpers/deps.js';
 
@@ -60,10 +60,13 @@ describe('主包不受影响:kw 是独立工作区包,不进主包发布面', ()
     }
     for (const f of listTs(join(PKG_ROOT, 'src'))) {
       const t = readFileSync(f, 'utf8');
-      expect(
-        /from\s+['"](\.\.\/)+(src|adapters|cli)\b|agent-kit/.test(t.replace(/\/\/.*$/gm, '')),
-        f,
-      ).toBe(false);
+      const code = t.replace(/\/\/.*$/gm, '');
+      expect(/agent-kit/.test(code), f).toBe(false);
+      // 相对 import 解析后必须仍在 kw 包的 src/ 内(kw 自己的 src/adapters/ 与主包的 adapters/ 同名,不能按名字判)
+      for (const m of code.matchAll(/from\s+['"](\.[^'"]*)['"]/g)) {
+        const target = resolve(dirname(f), m[1] as string);
+        expect(target.startsWith(join(PKG_ROOT, 'src') + sep), `${f} -> ${m[1]}`).toBe(true);
+      }
     }
   });
   it('kw 的生产依赖只有 yaml(版本钉死);fast-check 是 devDependency', () => {

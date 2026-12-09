@@ -1013,7 +1013,7 @@ interface ReleaseHandle {
 | 1 | 未预期内部错误（不发布） |
 | 2 | 配置无效 / 一半配置 / 密钥字面量 / YAML 特性 / `E_SOURCE_OVERLAP` / `E_PATH_OVERLAP` / 参数错误 |
 | 3 | 策略拒绝：审批缺失或目的地不符、夹具条件不满足、适配器 / 后端本块不可用、实验适配器、无上界适配器、PathGuard、权限 |
-| 4 | 预算：拒绝预留导致停机、否决发布（`E_BUDGET_VETO`）、账本损坏、估算超限 |
+| 4 | 预算：拒绝预留导致停机、否决发布（`E_BUDGET_VETO`）、账本损坏、`--estimate` 的构建/每日/单次调用任一上限超限 |
 | 5 | 构建不完整：失败率超阈、策略拒绝连续停机、渲染失败（悬空链接 / 超大单元 / 产物自检不符 `E_RENDER_INCONSISTENT`）、构建报告带不完整标记（`E_BUILD_INCOMPLETE`）、文件拒收率超阈 |
 | 6 | 完整性：快照未封存 / 清单不符 / 多文件 / 竞态 / 扫描失败 |
 | 7 | 发布：`E_COMMIT_UNKNOWN`、`REJECTED_STALE`、`E_STORE_CORRUPT`、`E_RELEASE_EXISTS`、`E_CAS_EXHAUSTED`、锁超时 |
