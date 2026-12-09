@@ -8,7 +8,8 @@ export type Json = null | boolean | number | string | Json[] | { [k: string]: Js
 
 /**
  * 规范 JSON(CONTRACT §0):键按 UTF-16 码元序排序、无多余空白。
- * `undefined` 成员被省略(与 JSON.stringify 一致);数组里的 undefined 视为编程错误。
+ * 对象里值为 `undefined` 的成员被省略(与 JSON.stringify 一致);数组里的 `undefined` 序列化为 `null`;
+ * 非有限数字 / 函数 / symbol / bigint 抛 TypeError。数字按 JSON.stringify 输出。
  */
 export function canonicalJson(v: unknown): string {
   if (v === null) return 'null';

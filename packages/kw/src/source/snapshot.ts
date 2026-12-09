@@ -1,5 +1,5 @@
 import { KwError } from '../ports/errors.js';
-import type { FsPort } from '../ports/fs.js';
+import type { FsKind, FsPort } from '../ports/fs.js';
 import { FsExistsError, FsNotFoundError, identityOf } from '../ports/fs.js';
 import type { SealedSnapshot } from '../ports/snapshot.js';
 import type { Manifest } from '../ports/types.js';
@@ -226,6 +226,9 @@ export async function verifySnapshot(dir: string, fs: FsPort): Promise<Manifest>
   }
   if (!top.has('files') || !top.has('private'))
     throw new KwError('E_SNAPSHOT_MISSING_FILE', { path: 'top' });
+  // 顶层对象类型:MANIFEST.json 必须是常规文件,files/ private/ 必须是目录
+  if (top.get(MANIFEST) !== 'file' || top.get('files') !== 'dir' || top.get('private') !== 'dir')
+    throw new KwError('E_SNAPSHOT_MISMATCH', { reason: 'top_kind' });
 
   // private/ 恰好一个文件
   const priv = await walkTree(fs, `${dir}/private`);
@@ -263,10 +266,10 @@ export async function verifySnapshot(dir: string, fs: FsPort): Promise<Manifest>
   return m;
 }
 
-async function walkTopLevel(fs: FsPort, dir: string): Promise<Set<string>> {
+async function walkTopLevel(fs: FsPort, dir: string): Promise<Map<string, FsKind>> {
   const dh = await fs.opendir(dir);
   try {
-    return new Set((await dh.readdir()).map((e) => e.name));
+    return new Map((await dh.readdir()).map((e) => [e.name, e.kind] as const));
   } finally {
     await dh.close();
   }

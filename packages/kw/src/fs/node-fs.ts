@@ -1,5 +1,6 @@
 import * as nodeFs from 'node:fs';
 import { constants as C } from 'node:fs';
+import { KwError } from '../ports/errors.js';
 import type { DirEntryLite, DirHandle, FsKind, FsPort, OpenMode, StatLite } from '../ports/fs.js';
 import { FsExistsError, FsNotFoundError } from '../ports/fs.js';
 
@@ -77,11 +78,33 @@ export class NodeFs implements FsPort {
     } catch (e) {
       throw mapErr(e, p);
     }
-    const st = toLite(await h.stat({ bigint: true }));
+    let st: StatLite;
+    try {
+      st = toLite(await h.stat({ bigint: true }));
+    } catch (e) {
+      await h.close().catch(() => undefined); // 拿不到身份的句柄调用方也拿不到:关掉,不泄漏
+      throw e;
+    }
+    const identity = `${st.dev}:${st.ino}`;
+    // Node 没有 fdopendir:枚举只能按路径重读。前后各对路径 lstat(不跟随)核对仍是同一目录对象;
+    // 路径被换成符号链接 / 另一目录 -> E_RACE,且已读到的条目被丢弃,不返回给调用方。
+    const assertSame = async (): Promise<void> => {
+      let cur: StatLite;
+      try {
+        cur = toLite(await fsp.lstat(p, { bigint: true }));
+      } catch (e) {
+        if (errCode(e) === 'ENOENT') throw new KwError('E_RACE', { phase: 'opendir_vanished' });
+        throw e;
+      }
+      if (cur.kind !== 'dir' || `${cur.dev}:${cur.ino}` !== identity)
+        throw new KwError('E_RACE', { phase: 'opendir_swapped' });
+    };
     return {
-      identity: `${st.dev}:${st.ino}`,
+      identity,
       readdir: async (): Promise<DirEntryLite[]> => {
+        await assertSame();
         const ents = await fsp.readdir(p, { withFileTypes: true });
+        await assertSame();
         return ents.map((d) => ({ name: d.name, kind: kindOfDirent(d) }));
       },
       close: async (): Promise<void> => {
@@ -174,7 +197,12 @@ export class NodeFs implements FsPort {
     }
   }
   async fsyncDir(p: string): Promise<void> {
-    const h = await fsp.open(p, C.O_RDONLY | C.O_DIRECTORY);
+    let h: nodeFs.promises.FileHandle;
+    try {
+      h = await fsp.open(p, C.O_RDONLY | C.O_DIRECTORY | C.O_NOFOLLOW);
+    } catch (e) {
+      throw mapErr(e, p);
+    }
     try {
       await h.sync();
     } finally {

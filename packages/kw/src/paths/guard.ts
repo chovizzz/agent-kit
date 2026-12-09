@@ -77,7 +77,14 @@ export class PathGuard {
       const p = join(parts.slice(0, i));
       const s = await this.o.fs.lstat(p);
       if (s.kind === 'symlink') {
-        const real = await this.o.fs.realpath(p);
+        let real: string;
+        try {
+          real = await this.o.fs.realpath(p);
+        } catch (e) {
+          // 悬空符号链接(目标不存在):无法证明指向树内 -> fail closed
+          if (e instanceof FsNotFoundError) throw new KwError('E_PATH_SYMLINK', { path: p });
+          throw e;
+        }
         const parent = join(parts.slice(0, i - 1));
         if (!isInside(real, parent)) throw new KwError('E_PATH_SYMLINK', { path: p });
       }
@@ -108,8 +115,10 @@ export class PathGuard {
   }
 
   /** 输出目录的权限检查:已存在目录权限更宽(组 / 其他可访问)-> E_PATH_PERMS;祖先不得对组 / 其他可写(sticky 除外)。 */
-  async checkDirPerms(dir: string): Promise<void> {
-    assertCanonicalAbs(dir);
+  async checkDirPerms(input: string): Promise<void> {
+    assertCanonicalAbs(input);
+    // 符号链接祖先先 resolve:权限按真实目录检查(悬空 / 指向树外 -> E_PATH_SYMLINK,不跳过)
+    const dir = await this.resolveTarget(input);
     let st: StatLite | null = null;
     try {
       st = await this.o.fs.lstat(dir);
@@ -156,8 +165,9 @@ export class PathGuard {
 
   /** 创建私有目录(mode 0700),逐级创建缺失的部分。 */
   async createPrivateDir(dir: string): Promise<void> {
-    await this.checkOutput(dir);
-    const parts = comps(dir);
+    // 用 checkOutput 返回的 real 建目录与复核,而不是调用方给的字面路径(符号链接祖先在 real 里已展开)
+    const real = await this.checkOutput(dir);
+    const parts = comps(real);
     let cur = '';
     for (const p of parts) {
       cur += '/' + p;
@@ -168,7 +178,7 @@ export class PathGuard {
         await this.o.fs.mkdir(cur, 0o700);
       }
     }
-    await this.checkDirPerms(dir);
+    await this.checkDirPerms(real);
   }
 }
 

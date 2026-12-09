@@ -66,6 +66,8 @@ export function violationsOf(rel: string, specs: readonly string[]): string[] {
       if (/(^|\/)(budget|publish|adapters)(\/|$)/.test(s))
         v.push(`${rel}: ${top}/ 不得 import ${s}`);
     }
+    if (['merge', 'render', 'chunk'].includes(top) && /(^|\/)fs\//.test(s))
+      v.push(`${rel}: ${top}/ 不得 import fs/ 实现 ${s}`);
     if (top === 'merge' && /(^|\/)evidence\/(auth|issue|verifier)/.test(s))
       v.push(`${rel}: merge/ 只持 verify(类型),不得 import 签发实现 ${s}`);
     if (top === 'adapters' && /(^|\/)(budget|approval)(\/|$)/.test(s))

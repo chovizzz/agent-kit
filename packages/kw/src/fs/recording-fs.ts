@@ -61,16 +61,26 @@ export class RecordingFs implements FsPort {
   async opendir(p: string): Promise<DirHandle> {
     const ev: FsEvent = { op: 'opendir', path: p };
     this.events.push(ev);
-    const h = await this.around('opendir', p, () => this.inner.opendir(p));
-    ev.identity = h.identity;
-    return {
-      identity: h.identity,
-      readdir: async () => {
-        this.events.push({ op: 'readdir', path: p, identity: h.identity });
-        return this.around('readdir', p, () => h.readdir());
-      },
-      close: () => h.close(),
-    };
+    // 身份在「after」钩子之前入账;钩子注入失败时关掉调用方拿不到的句柄(与 open 对齐)
+    let opened: DirHandle | undefined;
+    try {
+      return await this.around('opendir', p, async () => {
+        const h = await this.inner.opendir(p);
+        opened = h;
+        ev.identity = h.identity;
+        return {
+          identity: h.identity,
+          readdir: async () => {
+            this.events.push({ op: 'readdir', path: p, identity: h.identity });
+            return this.around('readdir', p, () => h.readdir());
+          },
+          close: () => h.close(),
+        };
+      });
+    } catch (e) {
+      if (opened !== undefined) await opened.close().catch(() => undefined);
+      throw e;
+    }
   }
   async open(p: string, mode: OpenMode, perm?: number): Promise<number> {
     const ev: FsEvent = { op: 'open', path: p };

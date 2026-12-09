@@ -1,4 +1,4 @@
-import { checkApproval, normalizeOrigin } from '../approval/check.js';
+import { assertApproved, normalizeOrigin } from '../approval/check.js';
 import { KwError } from '../ports/errors.js';
 import type { FsPort } from '../ports/fs.js';
 import { identityOf } from '../ports/fs.js';
@@ -850,14 +850,13 @@ export function requireRealApprovals(
   endpoint: string,
 ): void {
   for (const purpose of ['extract', 'verify'] as const) {
-    const r = checkApproval(
+    assertApproved(
       cfg.egress.approvals,
       { adapter: cfg.model.adapter, endpoint, account },
       cfg.egress.allow_categories,
       purpose,
       now,
     );
-    if (!r.ok) throw new KwError('E_APPROVAL_MISSING', { purpose });
   }
 }
 

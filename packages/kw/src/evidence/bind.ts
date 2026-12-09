@@ -275,7 +275,12 @@ export function bindEvidence(
   if (c.supersedes) {
     const sf = c.supersedes.field ?? c.field;
     const sb = bindQuote(chunk, file, sf, c.supersedes.quote);
-    if (!sb.ok || c.supersedes.target_value.trim().length === 0) edgeRejected = true;
+    if (
+      !sb.ok ||
+      c.supersedes.target_value.trim().length === 0 ||
+      cpLength(c.supersedes.target_value) > MAX_VALUE_CHARS
+    )
+      edgeRejected = true;
     else {
       supersedes = {
         target_value: c.supersedes.target_value,
