@@ -49,7 +49,7 @@ const noClock = (): Date => {
   throw new StoreError('stamp_mismatch', 'region_not_stamped');
 };
 
-export function makeCreationAuditSink(d: CreationAuditSinkDeps): AuditSink {
+export function makeCreationAuditSink(d: CreationAuditSinkDeps): Required<AuditSink> {
   /** 当前区域已 stamp 的时刻(没有可用区域 / 区域未 stamp = `null`) */
   const stampOf = (): { region: SealRegion; at: string } | null => {
     const region = d.regions.current();

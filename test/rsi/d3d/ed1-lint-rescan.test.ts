@@ -42,6 +42,8 @@ async function world(
   const e = await makeEd1World(prefix);
   await putKit(e, 'kit.toml', kitToml);
   await putKit(e, 'CODEOWNERS', OWNER_LINE);
+  // verifier.ref(`cases/x/`)必须真存在,否则 lint 自己就有 `ATOM_VERIFIER_REF_MISSING` error:对照世界会被无关原因熔断,各「熔断」断言也会空转通过
+  await putKit(e, 'cases/x/case.yaml', 'name: x\n');
   await putKit(e, 'rules/team/good-atom.md', atom);
   return e;
 }

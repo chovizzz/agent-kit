@@ -62,12 +62,13 @@ async function setup() {
     producer,
     headAtoms: { read: async () => headState.text },
   });
-  // `applyOnce` 的调用计数:「账不变」既要字节不变,也要没有发起写入(R6-4)
+  // 账类批次(`terminal:` / `veto:` 键)的 `applyOnce` 调用计数:「账不变」既要字节不变,也要没有向账发起写入(R6-4);
+  // `audit:` 键的审计行落地同样经 `applyOnce`(与账无关,恢复每轮都会按键重放一次),不计入
   const applyCalls = { n: 0 };
   const countingSink: typeof sw.store.sink = {
     ...sw.store.sink,
     applyOnce: (...a: Parameters<typeof sw.store.sink.applyOnce>) => {
-      applyCalls.n++;
+      if (!a[0].startsWith('audit:')) applyCalls.n++;
       return sw.store.sink.applyOnce(...a);
     },
   };
@@ -246,8 +247,12 @@ describe('veto_defers_then_lands_after_freeze_seam(生产构造点 makeNearSourc
     expect(led2.blacklist).toHaveLength(1);
     expect(led2.blacklist[0]?.near_fp).toEqual(nearSketch(TEST_KEY, head.body));
     expect(keyReads.n, '冻结后落地这一次恢复里 fp.key 只读一次').toBe(1);
+    // 第三次恢复:key 读数归零(第一次读 = 同一把 TEST_KEY),同键同内容 → already;
+    // 若不归零,第二次读返回 OTHER_KEY,near_fp 变了 = 同键异内容(effects_key_conflict),那是 R6-3 夹具自己制造的差异,不是 already 的被测行为
+    keyReads.n = 0;
     const r3 = await recoverTerminalEffects({ store, effects: sink });
     expect(r3.already).toEqual([ID_A]);
+    expect(r3.failed).toEqual([]);
   });
 });
 
