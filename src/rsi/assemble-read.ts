@@ -124,10 +124,12 @@ export function assembleReadAdapters(d: AssembleReadDeps): ReadAdapters {
     return r.kind === 'ok' ? r.bytes : null;
   };
 
-  const observerOf = (classifyWith: (k: string) => Promise<'P' | 'X' | 'U'>): ShadowObserver =>
+  const observerOf = (
+    classifierWith: () => Promise<(k: string) => Promise<'P' | 'X' | 'U'>>,
+  ): ShadowObserver =>
     makeShadowObserver({
       io: d.io,
-      classify: classifyWith,
+      classifier: classifierWith,
       redactor: d.redactor,
       async ledgerMarkers() {
         const l = await readLedger(d.rsiDir);
@@ -140,8 +142,9 @@ export function assembleReadAdapters(d: AssembleReadDeps): ReadAdapters {
       },
     });
   // shadow 恢复(readySince)沿用实例内记忆的分类器;闸的 replay(`observer`)用无记忆分类(W0-40 第 13 条:项目根在轮内变化时不沿用先前判定)
-  const readySinceObserver = observerOf(classify);
-  const observer = observerOf(classifyFresh);
+  // 闸的 replay:每次 `observe()`(= 一次 replay)现建一个分类器、读一次索引,该次内全部会话共用;下一次 replay 才重读(R1-1)
+  const readySinceObserver = observerOf(async () => classify);
+  const observer = observerOf(() => classifierFor(d.io, d.cfg));
 
   return {
     home,

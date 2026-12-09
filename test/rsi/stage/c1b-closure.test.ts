@@ -165,13 +165,14 @@ const fullViolations = (c: ReturnType<typeof closureOf>): string[] =>
   });
 
 /** 文件里 `{ mode: 'bootstrap' }` 形的对象字面量属性(AST;类型位置的 `mode: 'bootstrap'` 与注释不算) */
-function bootstrapModeLiterals(file: string, source: string): string[] {
+export function bootstrapModeLiterals(file: string, source: string): string[] {
   const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
   const out: string[] = [];
   const visit = (n: ts.Node): void => {
     if (
       ts.isPropertyAssignment(n) &&
-      ts.isIdentifier(n.name) &&
+      // 裸属性名与带引号的属性名运行时等价(`{ 'mode': 'bootstrap' }`)
+      (ts.isIdentifier(n.name) || ts.isStringLiteral(n.name)) &&
       n.name.text === 'mode' &&
       ts.isStringLiteralLike(n.initializer) &&
       n.initializer.text === 'bootstrap'
@@ -184,6 +185,13 @@ function bootstrapModeLiterals(file: string, source: string): string[] {
 }
 
 describe('D3d:全闭包(含增长装配根)的调用点收敛', () => {
+  it('bootstrap 模式字面量扫描(R8-3):裸属性名与带引号属性名都被扫到(正向对照);类型位置 / 其它模式不算', () => {
+    expect(bootstrapModeLiterals('a.ts', "f({ mode: 'bootstrap' });")).toEqual(['a.ts']);
+    expect(bootstrapModeLiterals('a.ts', "f({ 'mode': 'bootstrap' });")).toEqual(['a.ts']);
+    expect(bootstrapModeLiterals('a.ts', 'f({ "mode": `bootstrap` });')).toEqual(['a.ts']);
+    expect(bootstrapModeLiterals('a.ts', "f({ mode: 'read' });")).toEqual([]);
+    expect(bootstrapModeLiterals('a.ts', "type T = { mode: 'bootstrap' };")).toEqual([]);
+  });
   it('增影响符号只出现在登记文件;canary 写者 / 汇点登记表模块不在闭包(运行时与类型两种口径)', () => {
     for (const includeTypes of [false, true]) {
       const c = closureOf([ENTRY], { includeTypes });

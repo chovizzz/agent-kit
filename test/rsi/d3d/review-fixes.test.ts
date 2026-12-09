@@ -5,13 +5,14 @@
  *  - 中 3 `storeReadableBarrier` / `makeAuditReadabilityProbe`:账与审计都读得出;
  *  - 中 4 `s3Aftermath` 的熔断与每轮预算、静音不可靠的记录。
  */
-import * as path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { readTextSync } from '../../../src/io/read-fs.js';
-import { ROOT } from '../closure-util.js';
 import { RSI_AUDIT_FILE } from '../../../src/contracts/rsi-store.js';
 import { makeExcludeRescan } from '../../../src/rsi/assemble-personal.js';
-import { s3Aftermath, storeReadableBarrier } from '../../../src/rsi/assemble-growth.js';
+import {
+  productionStoreBarrier,
+  s3Aftermath,
+  storeReadableBarrier,
+} from '../../../src/rsi/assemble-growth.js';
 import { RsiLockError } from '../../../src/rsi/lock-error.js';
 import { D3D_GROWTH_STAGE, makeGrowthClaim } from '../../../src/rsi/personal/growth/claim.js';
 import { PersonalLockLost } from '../../../src/rsi/personal/stage/errors.js';
@@ -231,15 +232,18 @@ describe('storeReadableBarrier(G5 的 store 可读性)', () => {
   });
 });
 
-describe('G5 barrier 的装配(源码形状)', () => {
-  it('assemble-growth 的 barrier 读口列表同时含账读与审计探针(缺一即红)', () => {
-    const text = readTextSync(path.join(ROOT, 'src/rsi/assemble-growth.ts'));
-    const m = /storeReadableBarrier\(\[([\s\S]*?)\]\)/.exec(text);
-    expect(m, 'barrier 调用').not.toBeNull();
-    const body = m?.[1] ?? '';
-    expect(body).toContain('makeEffectsLedgerReader');
-    expect(body).toContain('makeAuditReadabilityProbe');
-    expect(body.match(/=>/g)?.length, '恰两个读口').toBe(2);
+describe.each<FsKind>(['mem', 'real'])('G5 barrier 的装配(真执行装配组合 productionStoreBarrier;%s)', (kind) => {
+  // R7-4:不是「源码里出现了探针工厂名」,而是装配组合真的执行探针:账读保持合法不变,只改审计内容一个变量
+  const run = (w: Awaited<ReturnType<typeof makeWorld>>) =>
+    productionStoreBarrier({ fs: w.fs, clock: () => new Date(w.clock.iso) });
+
+  it('审计缺失 / 空 → ok;审计坏行(账不变)→ store_unreadable;撤回坏内容后同世界再放行', async () => {
+    const w = await makeWorld(kind);
+    expect(await run(w), '对照:审计缺失').toEqual({ ok: true });
+    await seed(w, RSI_AUDIT_FILE, 'not json\n');
+    expect(await run(w), '审计坏行').toEqual({ ok: false, code: 'store_unreadable' });
+    await seed(w, RSI_AUDIT_FILE, '');
+    expect(await run(w), '撤回坏内容').toEqual({ ok: true });
   });
 });
 

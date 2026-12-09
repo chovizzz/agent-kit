@@ -342,8 +342,15 @@ async function planned(
 ): Promise<PersonalAdvance> {
   const taintHash = runsHash(a.taintRuns);
   // 交接判定(`openPersonalRepo` 已先 `recoverCommitJournal`):`= target_tip` 或为其后代 → 那次 CAS 已发生;`target_tip` 是 R3 新建对象,
-  // 不可能是 `old_head` 的祖先,所以该判据不会把分叉误当已提交。`target_tip === old_head`(改写后与原历史逐字相同)时没有 CAS 可做,也走这一支
-  if (head === rec.target_tip || (head !== rec.old_head && isAncestor(git, rec.target_tip, head))) {
+  // 不可能是 `old_head` 的祖先,所以该判据不会把分叉误当已提交。
+  // `rewritten_once` = 「已发生过 CAS」(W0-40第 8 条):`target_tip === old_head`(改写后与原历史逐字相同)时 `head === target_tip` 无法区分「CAS 已做」与「尚未做」,
+  // 交接不能证明任何 CAS——**不走交接**,落到下面照常做一次真 CAS(`update-ref target old` 在值相同时是一次有效的比较并交换),由 `committed` 分支置真;
+  // 此时 `head` 若是 `old_head` 的后代(期间别的写者提交)走 replan,其余为分叉
+  const noopRewrite = rec.target_tip === rec.old_head;
+  if (
+    !noopRewrite &&
+    (head === rec.target_tip || (head !== rec.old_head && isAncestor(git, rec.target_tip, head)))
+  ) {
     return { kind: 'edge', next: { ...rec, state: 'rewritten', rewritten_once: true as const } };
   }
   if (head !== rec.old_head) {

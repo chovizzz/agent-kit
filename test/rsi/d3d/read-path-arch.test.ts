@@ -161,6 +161,45 @@ const WRITE_SYMBOLS: ReadonlySet<string> = new Set([
   'unlink',
 ]);
 
+/** 去掉括号 / 非空断言 / as / 类型断言 / satisfies 包裹:`(gitMust)(…)`、`(round as X).writeAdapter` 与裸写法同判 */
+function unwrap(e: ts.Expression): ts.Expression {
+  let cur = e;
+  while (
+    ts.isParenthesizedExpression(cur) ||
+    ts.isNonNullExpression(cur) ||
+    ts.isAsExpression(cur) ||
+    ts.isTypeAssertionExpression(cur) ||
+    ts.isSatisfiesExpression(cur)
+  ) {
+    cur = cur.expression;
+  }
+  return cur;
+}
+
+/** 调用目标的规范文本:去包裹后,成员访问的接收者也去包裹(`(round as any).writeAdapter` → `round.writeAdapter`) */
+function calleeKey(e: ts.Expression, sf: ts.SourceFile): string {
+  const c = unwrap(e);
+  return ts.isPropertyAccessExpression(c)
+    ? `${calleeKey(c.expression, sf)}.${c.name.text}`
+    : c.getText(sf);
+}
+
+/** 选项对象里的属性名(标识符 / 字符串字面量);计算键 → null(静态上不能证明不是它) */
+function keyName(p: ts.ObjectLiteralElementLike): string | null | undefined {
+  if (ts.isSpreadAssignment(p)) return undefined;
+  if (ts.isComputedPropertyName(p.name)) return null;
+  return ts.isIdentifier(p.name) || ts.isStringLiteral(p.name) ? p.name.text : undefined;
+}
+
+/** 对象字面量里 `key` 的最终取值能否静态证明 = `want`:无展开、无计算键、恰一个同名属性且为 want */
+function literalPropIs(o: ts.Expression | undefined, key: string, want: ts.SyntaxKind): boolean {
+  if (o === undefined || !ts.isObjectLiteralExpression(o)) return false;
+  if (o.properties.some((p) => ts.isSpreadAssignment(p) || keyName(p) === null)) return false;
+  const hits = o.properties.filter((p) => keyName(p) === key);
+  const only = hits[0];
+  return hits.length === 1 && only !== undefined && ts.isPropertyAssignment(only) && only.initializer.kind === want;
+}
+
 function fnBody(sf: ts.SourceFile, name: string): ts.Node | null {
   const fn = all(
     sf,
@@ -178,19 +217,19 @@ export function pureReadProblems(file: string, text: string): string[] {
     const t = (n as ts.Identifier).text;
     if (WRITE_SYMBOLS.has(t)) out.push(`纯读入口引用了写 / 恢复符号 ${t}`);
   }
+  // `gitMust` 只许作为被直接调用的目标(去括号 / as 之后);别名、传参、放进对象都无法证明实参里有 readOnly
+  const callees = new Set<ts.Node>();
   for (const c of all(body, (x) => ts.isCallExpression(x)) as ts.CallExpression[]) {
-    if (c.expression.getText(sf) !== 'gitMust') continue;
-    const opt = c.arguments[3];
-    const ok =
-      opt !== undefined &&
-      ts.isObjectLiteralExpression(opt) &&
-      opt.properties.some(
-        (p) =>
-          ts.isPropertyAssignment(p) &&
-          p.name.getText(sf) === 'readOnly' &&
-          p.initializer.kind === ts.SyntaxKind.TrueKeyword,
-      );
-    if (!ok) out.push('gitMust 调用缺 { readOnly: true }');
+    const callee = unwrap(c.expression);
+    if (callee.getText(sf) !== 'gitMust') continue;
+    callees.add(callee);
+    // 实参 `{ readOnly: true }` 必须静态可证:无后置展开 / 计算键 / 重复键(调用**实际收到**的值,不是源码里出现过这个词)
+    if (!literalPropIs(c.arguments[3], 'readOnly', ts.SyntaxKind.TrueKeyword)) {
+      out.push('gitMust 调用缺 { readOnly: true }');
+    }
+  }
+  for (const i of all(body, (x) => ts.isIdentifier(x)) as ts.Identifier[]) {
+    if (i.text === 'gitMust' && !callees.has(i)) out.push('gitMust 被别名 / 外传(不是直接调用目标)');
   }
   return out;
 }
@@ -244,7 +283,8 @@ export function growthAssemblyReadProblems(file: string, text: string): string[]
     let wrapped = false;
     while (a !== undefined) {
       if (ts.isArrowFunction(a) || ts.isFunctionExpression(a)) inFn = true;
-      if (ts.isCallExpression(a) && /writeAdapter$/.test(a.expression.getText(sf))) {
+      // 包装器必须是 `round.writeAdapter(...)` 本身(去括号 / as 后);`otherWriteAdapter(...)`、别名都不算
+      if (ts.isCallExpression(a) && calleeKey(a.expression, sf) === 'round.writeAdapter') {
         wrapped =
           inFn &&
           a.arguments.some(
@@ -258,26 +298,40 @@ export function growthAssemblyReadProblems(file: string, text: string): string[]
     if (!wrapped) out.push(`k.auth.commit 出现在 writeAdapter 之外:${p.getText(sf)}`);
   }
   const opens = (all(sf, (x) => ts.isCallExpression(x)) as ts.CallExpression[]).filter(
-    (c) => c.expression.getText(sf) === 'openPersonalRepo',
+    (c) => unwrap(c.expression).getText(sf) === 'openPersonalRepo',
   );
+  // `openPersonalRepo` 只许作为被直接调用的目标(import 说明符除外):别名(`const open = openPersonalRepo`)、传参、对象成员都会让调用点统计失效
+  const openCallees = new Set<ts.Node>(opens.map((c) => unwrap(c.expression)));
+  for (const i of all(sf, (x) => ts.isIdentifier(x)) as ts.Identifier[]) {
+    if (i.text !== 'openPersonalRepo' || openCallees.has(i)) continue;
+    if (ts.isImportSpecifier(i.parent)) continue;
+    out.push('openPersonalRepo 被别名 / 外传(不是直接调用目标)');
+  }
   if (opens.length > 1)
     out.push(`openPersonalRepo 调用点只许一处(文件头约定),实际 ${opens.length} 处`);
   for (const c of opens) {
     const o = c.arguments[2];
-    const ok =
+    const modeLit =
       o !== undefined &&
       ts.isObjectLiteralExpression(o) &&
       o.properties.some(
         (p) =>
           ts.isPropertyAssignment(p) &&
-          p.name.getText(sf) === 'mode' &&
+          keyName(p) === 'mode' &&
           ts.isStringLiteral(p.initializer) &&
           p.initializer.text === 'bootstrap',
       );
-    if (!ok) out.push('openPersonalRepo 只许 { mode: "bootstrap" }(读模式会写)');
+    if (!modeLit) out.push('openPersonalRepo 只许 { mode: "bootstrap" }(读模式会写)');
     // 展开(`...opts`)可能覆盖 mode,无法静态排除 → 报红
     else if (o.properties.some((p) => ts.isSpreadAssignment(p))) {
       out.push('openPersonalRepo 的选项对象含展开(可能覆盖 mode),不许');
+    }
+    // 计算键 / 重复 mode(后者覆盖前者)同样无法静态证明
+    else if (
+      o.properties.some((p) => keyName(p) === null) ||
+      o.properties.filter((p) => keyName(p) === 'mode').length !== 1
+    ) {
+      out.push('openPersonalRepo 的选项对象含计算键或重复 mode(可能覆盖),不许');
     }
   }
   return out;
@@ -290,7 +344,8 @@ export function gateClassifyProblems(growth: string, read: string): string[] {
   const out: string[] = [...r.leaks];
   if (names.includes('classify')) out.push('S3 装配使用了带记忆的 reads.classify');
   if (!names.includes('classifyFresh')) out.push('S3 装配没有用 reads.classifyFresh');
-  if (!/const observer = observerOf\(classifyFresh\);/.test(read)) {
+  // 形状钉子(次要;行为证明见 classify-fresh.test.ts 的 replay_observer_unmemoized_across_calls 与 shadow-observe-snapshot.test.ts)
+  if (!/const observer = observerOf\(\(\) => classifierFor\(d\.io, d\.cfg\)\);/.test(read)) {
     out.push('replay 观测端口没有用无记忆分类');
   }
   return out;
@@ -330,6 +385,27 @@ describe('读路径零写(架构门)', () => {
     expect(
       growthAssemblyReadProblems('assemble-growth.ts', read('src/rsi/assemble-growth.ts')),
     ).toEqual([]);
+  });
+  it('writeAdapter 门认的 `round` 是 makeGrowthStep 步函数形参里解构出的实际回合(不是同名局部变量)', () => {
+    const sf = parse('assemble-growth.ts', read('src/rsi/assemble-growth.ts'));
+    const body = fnBody(sf, 'makeGrowthStep');
+    expect(body).not.toBeNull();
+    const fromParam = all(
+      body as ts.Node,
+      (n) =>
+        ts.isBindingElement(n) &&
+        ts.isIdentifier(n.name) &&
+        n.name.text === 'round' &&
+        ts.isObjectBindingPattern(n.parent) &&
+        ts.isParameter(n.parent.parent),
+    );
+    expect(fromParam).toHaveLength(1);
+    const others = all(
+      body as ts.Node,
+      (n) =>
+        ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.name.text === 'round',
+    );
+    expect(others, '没有同名局部变量遮蔽').toHaveLength(0);
   });
   it('正向对照:S3 装配里 k.auth.readAll() / openPersonalRepo 读模式 / personalRepoStore 会被报出;写端口包装内的 k.auth 与 .commit 放行', () => {
     const bad = `const a = await k.auth.readAll();
@@ -432,6 +508,47 @@ describe('读路径零写(架构门)', () => {
       expect(problemsOf(two).some((x) => x.includes('只许一处'))).toBe(true);
       expect(problemsOf("await openPersonalRepo(d, l, { mode: 'bootstrap', auth });")).toEqual([]);
     });
+    it('绑定实际调用(R7-2):包装器换成 otherWriteAdapter / 别名 writeAdapter → 红;openPersonalRepo 别名 / 传参 → 红(即使仍保留原 bootstrap 调用);括号 / as 包裹的真调用仍放行', () => {
+      const other = "const c = otherWriteAdapter('candidate_record', (s) => k.auth.commit(s));";
+      expect(problemsOf(other).some((x) => x.includes('出现在 writeAdapter 之外'))).toBe(true);
+      const alias =
+        "const w = round.writeAdapter; const c = w('candidate_record', (s) => k.auth.commit(s));";
+      expect(problemsOf(alias).some((x) => x.includes('出现在 writeAdapter 之外'))).toBe(true);
+      const openAlias =
+        "const open = openPersonalRepo; await open(d, l, { mode: 'read' }); await openPersonalRepo(d, l, { mode: 'bootstrap', auth });";
+      expect(problemsOf(openAlias).some((x) => x.includes('被别名 / 外传'))).toBe(true);
+      const openArg =
+        "await run(openPersonalRepo, d, l, { mode: 'read' }); await openPersonalRepo(d, l, { mode: 'bootstrap', auth });";
+      expect(problemsOf(openArg).some((x) => x.includes('被别名 / 外传'))).toBe(true);
+      const paren = "await (openPersonalRepo)(d, l, { mode: 'bootstrap', auth });";
+      expect(problemsOf(paren)).toEqual([]);
+      const parenWrap =
+        "const c = (round as any).writeAdapter('candidate_record', (s) => k.auth.commit(s));";
+      expect(problemsOf(parenWrap)).toEqual([]);
+      // 重复 mode(后者覆盖):不许
+      const dup = "await openPersonalRepo(d, l, { mode: 'bootstrap', mode: 'read', auth });";
+      expect(problemsOf(dup).length).toBeGreaterThan(0);
+    });
+    it('纯读门绑定实际收到的值(R7-1):后置展开覆盖 readOnly / 计算键 / 重复键 / 括号包裹的调用目标 / gitMust 别名 → 红;合规写法放行', () => {
+      const mk = (call: string): string =>
+        `export async function readPersonalFilesPure(deps) { ${call} }`;
+      const ok = mk("return gitMust(git, 'cat-file', ['cat-file'], { readOnly: true });");
+      expect(pureReadProblems('x.ts', ok)).toEqual([]);
+      for (const bad of [
+        "return gitMust(git, 'cat-file', ['cat-file'], { readOnly: true, ...opts });",
+        "return gitMust(git, 'cat-file', ['cat-file'], { readOnly: true, [k]: false });",
+        "return gitMust(git, 'cat-file', ['cat-file'], { readOnly: true, readOnly: false });",
+        "return (gitMust)(git, 'cat-file', ['cat-file']);",
+        "return (gitMust as any)(git, 'cat-file', ['cat-file'], { readOnly: false });",
+        "const g = gitMust; return g(git, 'cat-file', ['cat-file']);",
+      ]) {
+        expect(pureReadProblems('x.ts', mk(bad)), bad).not.toEqual([]);
+      }
+      // 括号包裹但带合规选项:放行(不是一刀切拒绝括号)
+      expect(
+        pureReadProblems('x.ts', mk("return (gitMust)(git, 'c', ['c'], { readOnly: true });")),
+      ).toEqual([]);
+    });
     it('放行对照:读 k 的其它成员(点 / 解构)、auth 只作 writeAdapter 内 .commit 的接收者(点 / 下标)', () => {
       expect(
         problemsOf(
@@ -449,7 +566,7 @@ describe('读路径零写(架构门)', () => {
     it('reads.classify 的绕过写法同样被门拦下:解构 / 别名 / 字面量下标 / 计算键', () => {
       const wrapR = (body: string): string =>
         `export function makeGrowthStep(d) { return async () => { const reads = assemble(); ${body} }; }`;
-      const read = 'const observer = observerOf(classifyFresh);';
+      const read = 'const observer = observerOf(() => classifierFor(d.io, d.cfg));';
       const ok = gateClassifyProblems(wrapR('const f = reads.classifyFresh;'), read);
       expect(ok).toEqual([]);
       for (const body of [
@@ -473,7 +590,7 @@ describe('读路径零写(架构门)', () => {
     expect(
       gateClassifyProblems(
         'const classifyKey = reads.classify;',
-        'const observer = observerOf(classify);',
+        'const observer = observerOf(async () => classify);',
       ),
     ).toEqual([
       'S3 装配使用了带记忆的 reads.classify',

@@ -15,7 +15,7 @@ import { loadPayload, resolvePayloadRoot } from '../sync/payload-load.js';
 import { lintRepo } from '../atoms/lint.js';
 import { hasErrors } from '../contracts/diagnostics.js';
 import { mergeAtoms } from '../merge/merge.js';
-import { prepareBudgetInputsWith } from '../budget/prepare.js';
+import { loadKitConfig, prepareBudgetInputsWith, strictLintOptions } from '../budget/prepare.js';
 import { resolveAutoConfig } from './auto-config.js';
 import { readIndex, readRsiFixed } from './services/attribution.js';
 import { buildRsiPolicy } from './config.js';
@@ -111,6 +111,17 @@ export async function storeReadableBarrier(
   return { ok: true };
 }
 
+/** G5 barrier 的 store 读口(生产组合):账读 + 审计探针,都经 `storeReadableBarrier`(导出供装配路径的行为测试执行) */
+export function productionStoreBarrier(d: {
+  fs: ReturnType<typeof safeStoreFs>;
+  clock: () => Date;
+}): Promise<{ ok: true } | { ok: false; code: 'store_unreadable' }> {
+  return storeReadableBarrier([
+    () => makeEffectsLedgerReader({ fs: d.fs, clock: d.clock }).read(),
+    () => makeAuditReadabilityProbe({ fs: d.fs, clock: d.clock }).probe(),
+  ]);
+}
+
 /**
  * 「先开、后无条件推进 `gen`」的收尾:`open` 抛错时**原始错误优先上抛**;`advance` 自己也抛(例如此刻失锁)时,
  * 清理错误不得顶替原始错误——只挂在原始错误对象的 `cleanupError`(不可枚举)上留痕。`open` 成功时 `advance` 的错误照常上抛。
@@ -190,21 +201,21 @@ export async function s3Aftermath(a: S3AftermathDeps): Promise<void> {
 }
 
 /** 暂停 / 标志 / 标记的细分现读(`state()` 与 `externalVeto()` 共用;读不出 → `valid: false`,按暂停处理) */
-async function readPauseDetail(
-  ctx: PersonalCtx,
+export async function readPauseDetail(
+  ctx: Pick<PersonalCtx, 'sctx'>,
 ): Promise<{ valid: boolean; marker: boolean; autoPause: boolean; flags: boolean }> {
   const io = ctx.sctx.io;
   try {
     const r = await readRsiFixed(io, 'state.json');
-    let autoPause = false;
-    let flags = false;
-    if (r.kind === 'ok') {
-      const doc = parseRsiStateDoc(r.bytes);
-      if (doc.kind !== 'ok') return { valid: false, marker: true, autoPause: true, flags: true };
-      const ap = doc.state.auto_pause;
-      autoPause = ap !== undefined && ap.reasons.length > 0;
-      flags = ap !== undefined && (ap.diverged || ap.owner_changed);
-    }
+    // state.json 缺失 = 暂停状态不可知,fail-closed(与「读不出 / 不合规」同处理)。
+    // 不存在「还没写」的合法初态:`state()` 与 `externalVeto()` 只在 S3 内被调用,而 S3 的前置 `confirmed` 要求 state.json 已有合法确认记录;
+    // 确认读通过之后文件消失(外部删除)正是这里要拦的情形
+    if (r.kind !== 'ok') return { valid: false, marker: true, autoPause: true, flags: true };
+    const doc = parseRsiStateDoc(r.bytes);
+    if (doc.kind !== 'ok') return { valid: false, marker: true, autoPause: true, flags: true };
+    const ap = doc.state.auto_pause;
+    const autoPause = ap !== undefined && ap.reasons.length > 0;
+    const flags = ap !== undefined && (ap.diverged || ap.owner_changed);
     const dir = await rsiDirReadonly(io);
     if (dir.kind === 'unsafe') return { valid: false, marker: true, autoPause: true, flags: true };
     const marker =
@@ -216,6 +227,20 @@ async function readPauseDetail(
     if (isLockish(e)) throw e;
     return { valid: false, marker: true, autoPause: true, flags: true };
   }
+}
+
+/** 外部否决的现读(每次调用重读 state.json / 标记文件;读不出 / 缺失 = 否决) */
+export function externalVetoOf(
+  ctx: Pick<PersonalCtx, 'sctx'>,
+): () => Promise<{ vetoed: true; why: 'marker' | 'auto_pause' | 'flags' } | { vetoed: false }> {
+  return async () => {
+    const p = await readPauseDetail(ctx);
+    if (!p.valid) return { vetoed: true, why: 'marker' };
+    if (p.marker) return { vetoed: true, why: 'marker' };
+    if (p.autoPause) return { vetoed: true, why: 'auto_pause' };
+    if (p.flags) return { vetoed: true, why: 'flags' };
+    return { vetoed: false };
+  };
 }
 
 export function makeGrowthStep(d: GrowthAssemblyDeps): GrowthStepFn {
@@ -247,6 +272,9 @@ export function makeGrowthStep(d: GrowthAssemblyDeps): GrowthStepFn {
     const home = homeOf(io);
     const h = personalHome(io, home);
 
+    // 脱敏器:读适配器、闸的 pass2 与 RSI 读边界的 lint 复扫共用同一个实例(显式预算 `RSI_REDACT_TIMEOUT_MS`)
+    const redactor = await rsiRedactor(cfg);
+
     // ---- 读适配器(只读;与 A 段 / shadow 同一份) ----
     let payload: Promise<Awaited<ReturnType<typeof loadPayload>>> | undefined;
     const reads: ReadAdapters = assembleReadAdapters({
@@ -255,7 +283,7 @@ export function makeGrowthStep(d: GrowthAssemblyDeps): GrowthStepFn {
       rsiDir,
       gitDir: path.join(h.repoDir, '.git'),
       cfg,
-      redactor: await rsiRedactor(cfg),
+      redactor,
       gitPath: d.sd.git?.path ?? (async () => null),
       gitSpawn:
         d.sd.git?.spawn ??
@@ -269,7 +297,12 @@ export function makeGrowthStep(d: GrowthAssemblyDeps): GrowthStepFn {
     // ---- 闸事实源(收集器的真实来源) ----
     const headAtoms = makeHeadAtomReader({ home: reads.home, recorded: reads.recorded });
     const kitRows = async (): Promise<readonly KitAtomRow[]> => {
-      const lint = await lintRepo(io.repoRoot);
+      // kit.toml 读不出 / 不合规 → fail-closed(不退回 warn 预算);复扫与预算上限按显式策略执行(见 `strictLintOptions`)
+      const kitCfg = loadKitConfig(io.repoRoot);
+      if (kitCfg.config === undefined) {
+        throw new RsiFailClosedError('internal', 'kit rows: kit.toml unavailable');
+      }
+      const lint = await lintRepo(io.repoRoot, strictLintOptions(kitCfg.config, redactor));
       // lintRepo 自身的 error(CODEOWNERS 缺失 / schema / 脱敏扫描出错)也 fail-closed
       if (hasErrors(lint.diagnostics) || lint.scanErrors > 0) {
         throw new RsiFailClosedError('internal', 'kit rows lint error');
@@ -328,6 +361,7 @@ export function makeGrowthStep(d: GrowthAssemblyDeps): GrowthStepFn {
         inputs: async () => {
           const p = await prepareBudgetInputsWith(io.repoRoot, () => undefined, undefined, {
             strictLint: true,
+            redactor,
           });
           if (p.inputs === undefined) {
             // 仍 fail-closed;失败类别与诊断码带进 cause,不再被吞
@@ -357,7 +391,6 @@ export function makeGrowthStep(d: GrowthAssemblyDeps): GrowthStepFn {
         return [];
       },
     });
-    const redactor = await rsiRedactor(cfg);
     // 闸的分类走无记忆入口(W0-40 第 13 条;不复用暂存列表等先前的判定)
     const classifyKey = reads.classifyFresh;
     const confirmedNow = async (): Promise<boolean> => {
@@ -427,11 +460,7 @@ export function makeGrowthStep(d: GrowthAssemblyDeps): GrowthStepFn {
         if (txn.names.length > 0) return { ok: false, code: 'recovery_incomplete' };
         const rv = await k.rd.revocations.read();
         if (rv.kind !== 'ok') return { ok: false, code: 'reconcile_incomplete' };
-        const storeFs = safeStoreFs(io, rsiDir);
-        return storeReadableBarrier([
-          () => makeEffectsLedgerReader({ fs: storeFs, clock: ctx.now }).read(),
-          () => makeAuditReadabilityProbe({ fs: storeFs, clock: ctx.now }).probe(),
-        ]);
+        return productionStoreBarrier({ fs: safeStoreFs(io, rsiDir), clock: ctx.now });
       },
       purgeJournalPresent: async () => {
         const j = await readPurgeJournal(io);
@@ -452,14 +481,7 @@ export function makeGrowthStep(d: GrowthAssemblyDeps): GrowthStepFn {
         purgeJournal: async () => (await readPurgeJournal(io)).state,
         fpKey,
       }),
-      externalVeto: async () => {
-        const p = await readPauseDetail(ctx);
-        if (!p.valid) return { vetoed: true, why: 'marker' };
-        if (p.marker) return { vetoed: true, why: 'marker' };
-        if (p.autoPause) return { vetoed: true, why: 'auto_pause' };
-        if (p.flags) return { vetoed: true, why: 'flags' };
-        return { vetoed: false };
-      },
+      externalVeto: externalVetoOf(ctx),
       locks: async () => {
         await ctx.lock.assertHeld();
         await held.assertHeld();
@@ -523,15 +545,19 @@ export function makeGrowthStep(d: GrowthAssemblyDeps): GrowthStepFn {
     };
     const regions = trackRegions(() => k.store.seal.open(k.personalCap));
     const auditLeaf = makeCreationAuditSink({ appender: k.store.appender, regions });
+    // 保留叶子方法的参数与返回类型,由 `satisfies` 对 `StepDeps['audit']` 做编译期校验(端口形状漂移会在此处报错,不靠 `never` / `as` 抹平)
     const audit = {
       append: (lines: Parameters<typeof auditLeaf.append>[0]) => auditLeaf.append(lines),
-      appendKeyed: round.writeAdapter('audit_append', (items: never) =>
-        (auditLeaf.appendKeyed as (i: never) => Promise<void | 'deferred'>)(items),
+      appendKeyed: round.writeAdapter(
+        'audit_append',
+        (items: Parameters<typeof auditLeaf.appendKeyed>[0]) => auditLeaf.appendKeyed(items),
       ),
-      appendObservation: round.writeAdapter('audit_append', (row: never) =>
-        (auditLeaf.appendObservation as (r: never) => Promise<void>)(row),
+      appendObservation: round.writeAdapter(
+        'audit_append',
+        (row: Parameters<typeof auditLeaf.appendObservation>[0]) =>
+          auditLeaf.appendObservation(row),
       ),
-    } as StepDeps['audit'];
+    } satisfies StepDeps['audit'];
     // W9b:`judge` 在 S3 装配里**必传**(类型上把可选的 `StepDeps.judge` 收紧为必传;`step_deps_literal_has_judge` 的 AST 门钉住)
     const stepDeps: StepDeps & { readonly judge: JudgeStepHook } = {
       store,

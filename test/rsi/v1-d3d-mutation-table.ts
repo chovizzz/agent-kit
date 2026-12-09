@@ -743,7 +743,7 @@ export const V1_D3D_MUTATIONS: readonly V1D3DMutation[] = [
     edits: [
       swap(
         GROWTH,
-        '          () => makeAuditReadabilityProbe({ fs: storeFs, clock: ctx.now }).probe(),\n',
+        '    () => makeAuditReadabilityProbe({ fs: d.fs, clock: d.clock }).probe(),\n',
         '',
       ),
     ],
@@ -920,8 +920,8 @@ export const V1_D3D_MUTATIONS: readonly V1D3DMutation[] = [
     edits: [
       swap(
         'src/rsi/assemble-read.ts',
-        'const observer = observerOf(classifyFresh);',
-        'const observer = observerOf(classify);',
+        'const observer = observerOf(() => classifierFor(d.io, d.cfg));',
+        'const observer = observerOf(async () => classify);',
       ),
     ],
     tests: ['rsi/d3d/read-path-arch.test.ts'],

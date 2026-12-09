@@ -5,6 +5,7 @@ import * as path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { SLOW_TEST_TIMEOUT_MS } from '../../../vitest.config.js';
 import { CANARY_FILES } from '../../../src/rsi/canary/files.js';
+import { makeBreakerMarkerReader } from '../../../src/rsi/canary/pause-marker-read.js';
 import { exists } from '../../../src/io/read-fs.js';
 import { mkdirp, remove, writeFile } from '../../../src/io/safe-fs.js';
 import { T1, T2, lifecycleFiles, makeEd1World, recordOf, runRound } from './ed1-fixture.js';
@@ -26,10 +27,16 @@ describe('ED1 lint(真 git)', () => {
       lifeOf().filter((l) => l !== 'proposed'),
       'lint error 下任何候选都不得越过 proposed(闸读口 fail-closed → gate_internal)',
     ).toEqual([]);
+    // 第二轮确实创建了候选(`[]` 也满足上面的过滤,不能证明闸被执行过)
+    expect(lifeOf(), '第二轮已创建一个停在 proposed 的候选').toEqual(['proposed']);
     // 闸内部错误 = 熔断:B 标记(gate_internal)落盘,且 `gate_internal` 在 resume 重查里恒仍成立(hold-facts),
     // 所以撤掉 lint error 之后同一世界**仍**停在 proposed(熔断只由人工 resume 解除,不自愈)——这是 fail-closed 的栓,不是闸的缓存
     const breaker = path.join(e.w.s.rsi, CANARY_FILES.pauseBreaker);
     expect(await exists(breaker), 'gate_internal 熔断应已创建 B 标记').toBe(true);
+    expect(
+      await makeBreakerMarkerReader(e.w.s.rsi).read(),
+      'B 标记的熔断原因 = gate_internal(不是别的原因造成的熔断)',
+    ).toMatchObject({ by: 'breaker', reason: 'gate_internal' });
     await remove(e.w.s.f.fx, stray);
     await runRound(e, T2 + 7 * 60 * 60 * 1000);
     expect(lifeOf(), '撤 lint error 后熔断仍在:候选仍停在 proposed(不自愈)').toEqual(['proposed']);

@@ -260,6 +260,26 @@ describe('taintNewlyExcluded(exclude)', () => {
     });
   });
 
+  it('scan_complete_order_independent(R9-2):同一 run 内「命中 X 的 sig」与「查不到的 sig」无论谁在前,run 都被标且 scanComplete=false;补上缺项后同一世界 → true', async () => {
+    for (const order of ['hit_first', 'missing_first'] as const) {
+      const s = await makeSvc(`taint-order-${order}-`, {
+        extraToml: (f) => `exclude_dirs = [${JSON.stringify(projPath(f, 'projA'))}]\n`,
+      });
+      const rootA = await makeRoot(s, 'projA');
+      await addSignals(s, [{ id: SIG_A, key: KEY_A }]); // SIG_B 的信号缺失
+      await writeIndex(s, [{ key: KEY_A, root: rootA }]);
+      await writeCountsRaw(s, countsDoc());
+      await stageRun(s, 'run-x', order === 'hit_first' ? [SIG_A, SIG_B] : [SIG_B, SIG_A]);
+      const scan = (): ReturnType<typeof taintNewlyExcludedReportWith> =>
+        withLock(s, (l) => taintNewlyExcludedReportWith(s.ctx, l, { source: 'exclude' }));
+      expect(await scan(), `${order}:run 被标且不完整`).toEqual({
+        runsMarked: 1,
+        promotesMarked: 0,
+        scanComplete: false,
+      });
+    }
+  });
+
   it('scan_single_index_snapshot(中 3):扫描里「预检」与「分类器」用同一份索引快照(源码形状 + classifierFor 守快照参数)', async () => {
     const src = await readText(path.join(ROOT, 'src/rsi/services/taint.ts'));
     const body = src.slice(src.indexOf('async function findExcludedRuns'));

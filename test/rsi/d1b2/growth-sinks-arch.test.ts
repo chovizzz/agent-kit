@@ -1028,6 +1028,47 @@ describe('④ 权威写出口反查:调用者 ⊆ 登记汇点 ∪ 精确白名�
         (wrap.arguments[0] as ts.StringLiteral).text !== 'candidate_record'
       )
         out.push("壳必须是 round.writeAdapter('candidate_record', …) 的第二个实参");
+      // 绑定到**实际的 store.commit**(R5-2):接收者恰为 `k.auth`;壳是 `const store = { commit: <壳> }` 的 `commit` 属性值;
+      // 该 `store` 作为同名简写属性进入 StepDeps 字面量(壳不能是闲置的局部值,而实际 store.commit 另接别的函数)
+      if (
+        !ts.isPropertyAccessExpression(call.expression) ||
+        call.expression.expression.getText(sf) !== 'k.auth'
+      )
+        out.push('commit 的接收者必须恰为 k.auth');
+      const prop = wrap.parent;
+      if (
+        !ts.isPropertyAssignment(prop) ||
+        !ts.isIdentifier(prop.name) ||
+        prop.name.text !== 'commit' ||
+        prop.initializer !== wrap
+      ) {
+        out.push('壳必须是 store 对象字面量的 commit 属性值');
+      } else {
+        const obj = prop.parent;
+        const decl = ts.isObjectLiteralExpression(obj) ? obj.parent : undefined;
+        if (
+          decl === undefined ||
+          !ts.isVariableDeclaration(decl) ||
+          decl.initializer !== obj ||
+          !ts.isIdentifier(decl.name) ||
+          decl.name.text !== 'store' ||
+          obj.properties.filter(
+            (q) => ts.isPropertyAssignment(q) && q.name.getText(sf) === 'commit',
+          ).length !== 1 ||
+          obj.properties.some((q) => ts.isSpreadAssignment(q))
+        )
+          out.push('commit 壳所在的对象必须是 `const store = { … }`(commit 恰一个、无展开)');
+        else if (
+          findAll(sf, ts.isShorthandPropertyAssignment).filter(
+            (q) =>
+              q.name.text === 'store' &&
+              ts.isVariableDeclaration(q.parent.parent) &&
+              ts.isIdentifier(q.parent.parent.name) &&
+              q.parent.parent.name.text === 'stepDeps',
+          ).length !== 1
+        )
+          out.push('store 必须以同名简写属性恰一次进入 `const stepDeps = { … }` 字面量');
+      }
       // 钩子数据流:源码里没有任何对 beforeRefUpdate 的改写 / 构造(钩子只在 runPersonalStep 内由 claim 得到)
       if (findAll(sf, ts.isIdentifier).some((i) => i.text === 'beforeRefUpdate'))
         out.push('assemble-growth 不得出现 beforeRefUpdate(丢 / 改 / 自造钩子)');
@@ -1035,16 +1076,27 @@ describe('④ 权威写出口反查:调用者 ⊆ 登记汇点 ∪ 精确白名�
     };
     const real = readTextSync(path.join(ROOT, 'src/rsi/assemble-growth.ts'));
     expect(problems('src/rsi/assemble-growth.ts', real)).toEqual([]);
-    const good =
-      "const f = (round: R, k: K) => ({ commit: round.writeAdapter('candidate_record', (spec) => k.auth.commit(spec)) });";
+    const shell = (w: string): string =>
+      `const f = (round: R, k: K) => { const store = { commit: ${w} }; const stepDeps = { store }; return stepDeps; };`;
+    const good = shell(
+      "round.writeAdapter('candidate_record', (spec) => k.auth.commit(spec))",
+    );
     expect(problems('v.ts', good)).toEqual([]);
     for (const bad of [
-      "const f = (round: R, k: K) => ({ commit: round.writeAdapter('candidate_record', (spec) => k.auth.commit({ ...spec, beforeRefUpdate: undefined })) });",
-      "const f = (round: R, k: K) => ({ commit: round.writeAdapter('candidate_record', (spec) => k.auth.commit({ ...spec })) });",
-      "const f = (round: R, k: K) => ({ commit: round.writeAdapter('candidate_record', (spec) => k.auth.commit(other)) });",
-      'const f = (round: R, k: K) => ({ commit: (spec: S) => k.auth.commit(spec) });',
-      "const f = (round: R, k: K) => ({ commit: round.writeAdapter('effects', (spec) => k.auth.commit(spec)) });",
+      shell(
+        "round.writeAdapter('candidate_record', (spec) => k.auth.commit({ ...spec, beforeRefUpdate: undefined }))",
+      ),
+      shell("round.writeAdapter('candidate_record', (spec) => k.auth.commit({ ...spec }))"),
+      shell("round.writeAdapter('candidate_record', (spec) => k.auth.commit(other))"),
+      shell('(spec: S) => k.auth.commit(spec)'),
+      shell("round.writeAdapter('effects', (spec) => k.auth.commit(spec))"),
       'const f = (k: K, a: S, b: S) => [k.auth.commit(a), k.auth.commit(b)];',
+      // R5-2:接收者不是 k.auth / 壳闲置、实际 store.commit 另接别的函数 / store 没有进 StepDeps
+      shell("round.writeAdapter('candidate_record', (spec) => other.auth.commit(spec))"),
+      shell("round.writeAdapter('candidate_record', (spec) => k.working.commit(spec))"),
+      "const f = (round: R, k: K) => { const unused = round.writeAdapter('candidate_record', (spec) => k.auth.commit(spec)); const store = { commit: other }; const stepDeps = { store }; return stepDeps; };",
+      "const f = (round: R, k: K) => { const store = { commit: round.writeAdapter('candidate_record', (spec) => k.auth.commit(spec)) }; const stepDeps = { store: other }; return stepDeps; };",
+      "const f = (round: R, k: K) => { const store = { commit: round.writeAdapter('candidate_record', (spec) => k.auth.commit(spec)), ...more }; const stepDeps = { store }; return stepDeps; };",
     ])
       expect(problems('v.ts', bad), bad).not.toEqual([]);
   });

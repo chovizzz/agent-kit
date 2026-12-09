@@ -352,3 +352,84 @@ describe('D3c 架构门', () => {
     expect(PRODUCTION_CAPABILITY_TABLE.near_fp_producer).toBe(false);
   });
 });
+
+// ---------------------------------------------------------------------------
+// 增长链只经登记的入边接线(R5-1):②a 把两个装配根换成空模块后比较「闭包集合」,会被「保留原链、另加一条直连 import」藏住
+// (不切时增长文件本来就可达,集合不变;切根时新边同样被空模块遮住)。所以另钉**入边**:谁 import 这两个装配根,按 AST 精确登记。
+// ---------------------------------------------------------------------------
+/** 文件里解析到仓库内某个 `.ts` 的全部模块说明符(静态 import / export from / import() 与 require() 的字面量;AST,注释 / 字符串内容不算) */
+export function resolvedSpecs(file: string, source: string): string[] {
+  const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  const out: string[] = [];
+  const add = (spec: string): void => {
+    if (spec.startsWith('.')) {
+      out.push(path.posix.join(path.posix.dirname(file), spec).replace(/\.js$/, '.ts'));
+    }
+  };
+  const visit = (n: ts.Node): void => {
+    if (
+      (ts.isImportDeclaration(n) || ts.isExportDeclaration(n)) &&
+      n.moduleSpecifier !== undefined &&
+      ts.isStringLiteralLike(n.moduleSpecifier)
+    ) {
+      add(n.moduleSpecifier.text);
+    } else if (ts.isCallExpression(n)) {
+      const a = n.arguments[0];
+      const isLoad =
+        n.expression.kind === ts.SyntaxKind.ImportKeyword ||
+        (ts.isIdentifier(n.expression) && n.expression.text === 'require');
+      if (isLoad && a !== undefined && ts.isStringLiteralLike(a)) add(a.text);
+    }
+    ts.forEachChild(n, visit);
+  };
+  visit(sf);
+  return out;
+}
+
+const importersIn = (files: Record<string, string>, target: string): string[] =>
+  Object.entries(files)
+    .filter(([f, text]) => resolvedSpecs(f, text).includes(target))
+    .map(([f]) => f)
+    .sort();
+
+describe('R5-1 装配根的入边登记', () => {
+  const NEAR = 'src/rsi/assemble-near.ts';
+  const GROWTH = 'src/rsi/assemble-growth.ts';
+  it('assemble-near 只被 assemble-write / assemble-personal 引入;assemble-growth 只被 assemble-worker 引入(src 下全部 .ts;含 cli.ts 同级入口)', async () => {
+    const files: Record<string, string> = {};
+    const walk = async (dir: string): Promise<void> => {
+      for (const e of await readDir(path.join(ROOT, dir))) {
+        const rel = `${dir}/${e.name}`;
+        if (e.isDirectory) await walk(rel);
+        else if (e.isFile && rel.endsWith('.ts')) files[rel] = readTextSync(path.join(ROOT, rel));
+      }
+    };
+    await walk('src');
+    if (existsSync(path.join(ROOT, 'cli.ts'))) files['cli.ts'] = readTextSync(path.join(ROOT, 'cli.ts'));
+    expect(Object.keys(files).length, '递归扫描必须真的看到文件').toBeGreaterThan(50);
+    expect(importersIn(files, NEAR)).toEqual([
+      'src/rsi/assemble-personal.ts',
+      'src/rsi/assemble-write.ts',
+    ]);
+    expect(importersIn(files, GROWTH)).toEqual(['src/rsi/assemble-worker.ts']);
+  });
+  it('负对照:保留原链、另在 cli.ts / 命令文件里直连这两个装配根(静态 / 动态 / require / export from)→ 入边扫描报出;注释与字符串里的名字不算', () => {
+    const files: Record<string, string> = {
+      'src/rsi/assemble-worker.ts': "import { makeGrowthStep } from './assemble-growth.js';",
+      'src/cli.ts': "import { makeGrowthStep } from './rsi/assemble-growth.js';",
+      'src/commands/x.ts': "export const load = () => import('../rsi/assemble-growth.js');",
+      'src/commands/y.ts': "declare const require: (m: string) => unknown;\nrequire('../rsi/assemble-near.js');",
+      'src/commands/z.ts': "export { makeNearSourceFor } from '../rsi/assemble-near.js';",
+      'src/commands/ok.ts': "// import './rsi/assemble-growth.js'\nexport const s = './rsi/assemble-growth.js';",
+    };
+    expect(importersIn(files, 'src/rsi/assemble-growth.ts')).toEqual([
+      'src/cli.ts',
+      'src/commands/x.ts',
+      'src/rsi/assemble-worker.ts',
+    ]);
+    expect(importersIn(files, 'src/rsi/assemble-near.ts')).toEqual([
+      'src/commands/y.ts',
+      'src/commands/z.ts',
+    ]);
+  });
+});

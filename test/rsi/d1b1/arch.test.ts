@@ -38,15 +38,30 @@ export function openCallModes(text: string): string[] {
         const o = n.arguments[2];
         let mode = '?';
         if (o !== undefined && ts.isObjectLiteralExpression(o)) {
+          // 逐属性按「后者覆盖前者」求值:后置展开 / 计算键 / 简写 / 方法都可能改写 mode → 一律回到 '?'(静态上不能证明模式);之后再出现的字面量 mode 重新生效
           for (const p of o.properties) {
-            if (
-              ts.isPropertyAssignment(p) &&
-              ts.isIdentifier(p.name) &&
-              p.name.text === 'mode' &&
-              (ts.isStringLiteral(p.initializer) ||
-                ts.isNoSubstitutionTemplateLiteral(p.initializer))
+            if (ts.isSpreadAssignment(p)) {
+              mode = '?';
+            } else if (ts.isPropertyAssignment(p)) {
+              if (ts.isComputedPropertyName(p.name)) {
+                mode = '?';
+              } else if (
+                (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name)) &&
+                p.name.text === 'mode'
+              ) {
+                mode =
+                  ts.isStringLiteral(p.initializer) ||
+                  ts.isNoSubstitutionTemplateLiteral(p.initializer)
+                    ? p.initializer.text
+                    : '?';
+              }
+            } else if (ts.isComputedPropertyName(p.name)) {
+              mode = '?';
+            } else if (
+              (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name)) &&
+              p.name.text === 'mode'
             ) {
-              mode = p.initializer.text;
+              mode = '?'; // 简写 `{ mode }` / 方法 / 访问器:值不是字面量
             }
           }
         }
@@ -93,6 +108,19 @@ describe('D1b-1 架构钉子', () => {
       "const q = ns.openPersonalRepo(d, l, { mode: 'complete_only' });",
     ].join('\n');
     expect(openCallModes(src)).toEqual(['bootstrap', 'read', 'complete_only']);
+  });
+  it('后置展开 / 计算键 / 带引号属性名(R5-3):`{ mode: "bootstrap", ...opts }` 与 `[\'mode\']` 覆盖 → ?;`{ ...opts, mode }` 字面量在后 → 生效;带引号的 `\'mode\'` 与裸属性等价', () => {
+    expect(
+      openCallModes(
+        [
+          "await openPersonalRepo(d, l, { mode: 'bootstrap', ...opts });",
+          "await openPersonalRepo(d, l, { mode: 'bootstrap', ['mode']: x });",
+          "await openPersonalRepo(d, l, { ...opts, mode: 'read' });",
+          "await openPersonalRepo(d, l, { 'mode': 'bootstrap', auth });",
+          "await openPersonalRepo(d, l, { mode: 'bootstrap', mode });",
+        ].join('\n'),
+      ),
+    ).toEqual(['?', '?', 'read', 'bootstrap', '?']);
   });
   it('反向对照:去掉 mode(或 mode 不是字符串字面量、选项不是对象字面量)的调用被扫成 ?', () => {
     expect(

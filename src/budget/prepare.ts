@@ -5,11 +5,12 @@
  */
 import * as path from 'node:path';
 import { parse as parseToml } from 'smol-toml';
-import { lintRepo } from '../atoms/lint.js';
+import { lintRepo, type LintOptions } from '../atoms/lint.js';
 import { KitConfigSchema } from '../contracts/config.js';
 import type { KitConfig } from '../contracts/config.js';
 import { hasErrors, zodIssuesToDiagnostics } from '../contracts/diagnostics.js';
 import type { Diagnostic } from '../contracts/diagnostics.js';
+import type { Redactor } from '../contracts/redact.js';
 import type { RenderInput, RenderOutput } from '../contracts/render.js';
 import { existsSync, readTextSync } from '../io/read-fs.js';
 import { findDuplicateAtomIds } from '../build/manifest.js';
@@ -28,7 +29,8 @@ function defaultRender(input: RenderInput, enabled: KitConfig['agents']['enabled
   return renderAll(input, registry);
 }
 
-function loadConfig(root: string): { config?: KitConfig; diagnostics: Diagnostic[] } {
+/** kit.toml 的装载(RSI 的 kitRows 与预算输入共用;读不出 / 不合规 = 无 config + 诊断) */
+export function loadKitConfig(root: string): { config?: KitConfig; diagnostics: Diagnostic[] } {
   const file = path.join(root, 'kit.toml');
   if (!existsSync(file)) {
     return {
@@ -62,6 +64,23 @@ function loadConfig(root: string): { config?: KitConfig; diagnostics: Diagnostic
   return { config: res.data, diagnostics: [] };
 }
 
+/**
+ * RSI 读边界的**显式** lint 策略(两个消费点共用:预算输入的 strictLint 路径与 `kitRows`):
+ *  - `redactor` 必传:kit 库 evidence 的脱敏复扫真执行(缺省 lintRepo 会跳过复扫、只记 warning);redactor 自带显式时间预算(`rsiRedactor` 的 `RSI_REDACT_TIMEOUT_MS`),
+ *    超时按未通过(`ATOM_EVIDENCE_REDACTION_RESIDUAL`)= lint error,调用方 fail-closed;
+ *  - `budget` 取 kit.toml 的 `[budget]`(`enforce = "block"` 时超限原子是 error;缺省会退成 warn)。
+ * CLI(`check` / `probe`)不用本函数,行为不变。
+ */
+export function strictLintOptions(
+  config: KitConfig,
+  redactor: Pick<Redactor, 'pass2'>,
+): LintOptions {
+  return {
+    redactor,
+    budget: { enforce: config.budget.enforce, atom_max_bytes: config.budget.atom_max_bytes },
+  };
+}
+
 export interface BudgetInputs {
   config: KitConfig;
   rendered: RenderOutput;
@@ -81,18 +100,21 @@ export async function prepareBudgetInputsWith(
    * 严格 lint:lintRepo 自身有 error / 脱敏扫描出错即失败(failure='lint')。
    * 只给 RSI 读边界用(fail-closed);CLI check / probe 不传,行为不变。
    */
-  opts: { strictLint?: boolean } = {},
+  opts: { strictLint?: false } | { strictLint: true; redactor: Pick<Redactor, 'pass2'> } = {},
 ): Promise<{
   inputs?: BudgetInputs;
   diagnostics: Diagnostic[];
   failure?: 'config' | 'repo' | 'render' | 'duplicate' | 'lint';
 }> {
-  const loaded = loadConfig(repoRoot);
+  const loaded = loadKitConfig(repoRoot);
   if (loaded.config === undefined) return { diagnostics: loaded.diagnostics, failure: 'config' };
   const config = loaded.config;
   let lint;
   try {
-    lint = await lintRepo(repoRoot);
+    lint = await lintRepo(
+      repoRoot,
+      opts.strictLint === true ? strictLintOptions(config, opts.redactor) : {},
+    );
   } catch (e) {
     return {
       failure: 'repo',

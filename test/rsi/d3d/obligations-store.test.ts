@@ -62,8 +62,17 @@ async function setup() {
     producer,
     headAtoms: { read: async () => headState.text },
   });
+  // `applyOnce` 的调用计数:「账不变」既要字节不变,也要没有发起写入(R6-4)
+  const applyCalls = { n: 0 };
+  const countingSink: typeof sw.store.sink = {
+    ...sw.store.sink,
+    applyOnce: (...a: Parameters<typeof sw.store.sink.applyOnce>) => {
+      applyCalls.n++;
+      return sw.store.sink.applyOnce(...a);
+    },
+  };
   const sinkWith = (near: NearFpSource) =>
-    legacyKeyedEffects({ sink: sw.store.sink, store, recorder: newLayerRecorder(), near });
+    legacyKeyedEffects({ sink: countingSink, store, recorder: newLayerRecorder(), near });
   const terminal = (id: string): PersonalLifecycleRecord =>
     rec('rejected', {
       id,
@@ -83,6 +92,9 @@ async function setup() {
     terminal,
     sketch: nearSketch(TEST_KEY, head.body),
     ledger: () => sw.backend.readLedger(),
+    /** 账文件的原始字节(不经解析 / 规范化:内容等价但字节变动的重写也会被发现) */
+    ledgerRaw: async () => (await sw.bytes(FILES.effects))?.toString('base64') ?? null,
+    applyCalls,
   };
 }
 
@@ -116,12 +128,17 @@ describe('W0-35 残余 ①②③(接受并登记的行为被钉住)', () => {
     const r1 = await recoverTerminalEffects({ store: s.store, effects: sink });
     expect(r1.applied).toEqual([ID_A]);
     const before = canonicalJson(await s.ledger());
+    const rawBefore = await s.ledgerRaw();
+    expect(rawBefore, '前提:账文件已落盘').not.toBeNull();
+    const callsBefore = s.applyCalls.n;
     s.headState.text = null;
     const r2 = await recoverTerminalEffects({ store: s.store, effects: sink });
     expect(r2.deferred).toEqual([ID_A]);
     expect(r2.already).toEqual([]);
     expect(r2.applied).toEqual([]);
     expect(canonicalJson(await s.ledger())).toBe(before);
+    expect(await s.ledgerRaw(), '账文件原始字节逐字节不变').toBe(rawBefore);
+    expect(s.applyCalls.n, 'near 不可用时没有向存储端发起写入').toBe(callsBefore);
   });
 
   it('legacy_empty_near_batch_replay_with_ready_near_outcome_pinned:旧 near_fp=[] 同键批次在 near 就绪后重放:不 applied、账里仍是 [](不被改写);实际结果钉死 = failed{id:ID_A, effects_key_conflict}', async () => {
@@ -135,6 +152,7 @@ describe('W0-35 残余 ①②③(接受并登记的行为被钉住)', () => {
     expect(r0.applied).toEqual([ID_A]);
     expect((await s.ledger()).blacklist[0]?.near_fp).toEqual([]);
     const before = canonicalJson(await s.ledger());
+    const rawBefore = await s.ledgerRaw();
     // 现在 near 就绪(真来源,冻结):同键批次重放
     const r1 = await recoverTerminalEffects({ store: s.store, effects: s.sinkWith(s.real) });
     expect(r1.applied).toEqual([]);
@@ -146,6 +164,7 @@ describe('W0-35 残余 ①②③(接受并登记的行为被钉住)', () => {
     expect(r1.failed[0]?.id).toBe(ID_A);
     expect(r1.failed[0]?.why).toMatch(/^rsi store: effects_key_conflict: key:/);
     expect(canonicalJson(await s.ledger())).toBe(before);
+    expect(await s.ledgerRaw(), '同键冲突整批失败:账文件原始字节逐字节不变').toBe(rawBefore);
     expect((await s.ledger()).blacklist[0]?.near_fp).toEqual([]);
   });
 });
@@ -175,8 +194,15 @@ describe('veto_defers_then_lands_after_freeze_seam(生产构造点 makeNearSourc
     const sw = await makeStoreWorld('mem');
     const store = new MemStore();
     const algo = { version: 'rsi-near-v1', frozen: false, threshold: 0.5 };
+    // R6-3:同一次执行里验证「能力快照与哈希用同一把 key」——每个阶段内第一次读返回 TEST_KEY、其后每次读返回**另一把** key;
+    // 若实现在一次 forVeto 里读了第二次,落账的 near_fp 就会按另一把 key 算,与下面的 nearSketch(TEST_KEY, …) 不等
+    const OTHER_KEY = Uint8Array.from(TEST_KEY, (b) => (b + 1) & 0xff);
+    const keyReads = { n: 0 };
     const fpKey: FpKeyPort = {
-      read: async () => ({ kind: 'ok', key: Uint8Array.from(TEST_KEY) }),
+      read: async () => ({
+        kind: 'ok',
+        key: keyReads.n++ === 0 ? Uint8Array.from(TEST_KEY) : OTHER_KEY,
+      }),
       ensure: async () => 'exists',
     };
     const near = makeNearSourceFor({
@@ -212,12 +238,14 @@ describe('veto_defers_then_lands_after_freeze_seam(生产构造点 makeNearSourc
     expect(led1.blacklist).toEqual([]);
 
     algo.frozen = true; // 测试缝:生产不传 algo
+    keyReads.n = 0; // 冻结后阶段:第一次读 = TEST_KEY,其后 = OTHER_KEY
     const r2 = await recoverTerminalEffects({ store, effects: sink });
     expect(r2.failed, JSON.stringify(r2)).toEqual([]);
     expect(r2.applied, `冻结后(真 git 读到 HEAD 原子文件):${JSON.stringify(r2)}`).toEqual([ID_A]);
     const led2 = await sw.backend.readLedger();
     expect(led2.blacklist).toHaveLength(1);
     expect(led2.blacklist[0]?.near_fp).toEqual(nearSketch(TEST_KEY, head.body));
+    expect(keyReads.n, '冻结后落地这一次恢复里 fp.key 只读一次').toBe(1);
     const r3 = await recoverTerminalEffects({ store, effects: sink });
     expect(r3.already).toEqual([ID_A]);
   });

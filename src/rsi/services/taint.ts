@@ -356,10 +356,8 @@ async function findExcludedRuns(
         complete = false;
         continue;
       }
-      if ((await classify(key)) === 'X') {
-        hit = true;
-        break;
-      }
+      // 命中后不提前退出:同一 run 里排在后面的缺项仍要记 incomplete(完整性与证据遍历顺序无关)
+      if (!hit && (await classify(key)) === 'X') hit = true;
     }
     if (hit) hits.push(id);
   }

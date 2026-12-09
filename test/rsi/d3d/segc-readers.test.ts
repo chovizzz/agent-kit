@@ -75,6 +75,21 @@ describe('policy 读适配器', () => {
     const r = makePolicyReader({ autoConfig: () => ok(false), confirmed: async () => false });
     expect(await r.read()).toEqual({ config_valid: true, enabled: false, authorized: false });
   });
+  it('policy_flags_independent(R8-4):enabled 与 confirmed 的四种交叉各自独立映射到 enabled / authorized(不是互相接错)', async () => {
+    for (const [enabled, confirmed] of [
+      [true, true],
+      [true, false],
+      [false, true],
+      [false, false],
+    ] as const) {
+      const r = makePolicyReader({ autoConfig: () => ok(enabled), confirmed: async () => confirmed });
+      expect(await r.read(), `enabled=${enabled} confirmed=${confirmed}`).toEqual({
+        config_valid: true,
+        enabled,
+        authorized: confirmed,
+      });
+    }
+  });
   it('policy_confirmed_non_boolean_throws;读失败抛', async () => {
     await expect(
       makePolicyReader({
@@ -139,6 +154,14 @@ describe('existing 收集器', () => {
         src([], { stableCandidates: async () => [{ id: '', do: '', why: '' }] }),
       )(),
     ).rejects.toThrow('stable_shape');
+  });
+  it('existing_duplicate_stable_id_throws(R3-3):稳定候选同 id 出现两次 → 抛;单条对照成功', async () => {
+    const one = { id: 's1', do: 'd', why: 'w' };
+    const ok = await makeExistingCollector(src([], { stableCandidates: async () => [one] }))();
+    expect(ok.stableCandidates.map((t) => t.id)).toEqual(['s1']);
+    await expect(
+      makeExistingCollector(src([], { stableCandidates: async () => [one, { ...one }] }))(),
+    ).rejects.toThrow('duplicate_stable_id');
   });
   it('来源读失败原样抛,不返回空集合', async () => {
     const lock = new RsiLockError('internal');
@@ -368,6 +391,46 @@ describe('gate-context 组合', () => {
     }).replay(sig);
     expect(lax, '不信任观测端口的下界').toEqual({ hitSessions: 0, totalSessions: 2 });
   });
+  it('replay_window_bounds_apply_to_hits_too(R8-2):越界会话各自带「完整重试」命中证据——窗内的 1 个会话命中,窗外的 3 个(起点前 / 晚于现在 / 未来日期)虽有命中证据也不计入命中数;手算 hitSessions=1 / totalSessions=2', async () => {
+    const t = (iso: string, n: number) => ({
+      session_ref: `s_${n.toString(16).padStart(16, '0')}`,
+      ts: iso,
+    });
+    const nowMs = NOW.getTime();
+    const sessions = [
+      t('2026-10-12T00:00:00.000Z', 1), // 窗内(含起点):有命中证据
+      t(NOW.toISOString(), 2), // 窗内(含现在):无信号 = 不命中
+      t('2026-10-11T23:59:59.999Z', 3), // 起点前 1ms:有命中证据
+      t(new Date(nowMs + 1).toISOString(), 4), // 晚于现在 1ms:有命中证据
+      t('2027-01-01T00:00:00.000Z', 5), // 未来日期:有命中证据
+    ];
+    let k = 0;
+    const retry = (session: number) =>
+      [
+        { event_kind: 'tool_call', tool_name: 'Bash', tool_error_class: undefined },
+        { event_kind: 'tool_result_failed', tool_name: undefined },
+        { event_kind: 'tool_call', tool_name: 'Bash', tool_error_class: undefined },
+      ].map((over, idx) => ({ ...toolSignal(++k, '2026-11-01', session), event_index: idx, ...over }));
+    const signals = [1, 3, 4, 5].flatMap(retry) as never;
+    const sig = { kind: 'tool', tool_name: 'Bash' } as never;
+    // 宽松端口(不守下界,也给出窗外会话)覆盖下界与上界两侧
+    const lax = await makeGateContextReader({
+      ...base,
+      observer: { observe: async () => ({ sessions, signals }) },
+    }).replay(sig);
+    expect(lax).toEqual({ hitSessions: 1, totalSessions: 2 });
+    // 严格端口(只给严格晚于 since 的会话):下界之外的会话已被端口剔除,上界仍由 replay 自己守
+    const strict = await makeGateContextReader({
+      ...base,
+      observer: {
+        observe: async (since: string) => ({
+          sessions: sessions.filter((x) => Date.parse(x.ts) > Date.parse(since)),
+          signals,
+        }),
+      },
+    }).replay(sig);
+    expect(strict).toEqual({ hitSessions: 1, totalSessions: 2 });
+  });
   it('replay_hit_positive_hand_counted:一个完整重试会话命中、一个只失败不重试的会话不命中、一个无信号会话 → 手算 hitSessions=1 / totalSessions=3(不经 countShadow)', async () => {
     const mkSig = (n: number, session: number, idx: number, over: Record<string, unknown>) =>
       ({
@@ -417,5 +480,9 @@ describe('gate-context 组合', () => {
     const r = makeGateContextReader({ ...base, pass2: async () => ({ clean: 1 as never }) });
     await expect(r.pass2Clean('x')).rejects.toThrow();
     expect(await makeGateContextReader(base).pass2Clean('x')).toBe(true);
+    // R8-4:假值独立验证(类型校验后恒返 true 的实现会被杀)
+    expect(
+      await makeGateContextReader({ ...base, pass2: async () => ({ clean: false }) }).pass2Clean('x'),
+    ).toBe(false);
   });
 });

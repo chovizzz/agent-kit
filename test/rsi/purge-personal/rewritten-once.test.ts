@@ -10,12 +10,15 @@ import { makeWorld, slowTests } from '../personal/repo-helpers.js';
 import {
   BAD_RUN,
   X,
+  commitFiles,
+  recordJson,
   drive,
   pathsAtTip,
   realPort,
   refsOf,
   seedHistory,
   step,
+  tipOf,
 } from './git-fixture.js';
 import { resetAndSync } from './retro-fixture.js';
 import {
@@ -152,5 +155,92 @@ describe('rewritten_once:真 git', () => {
     >);
     expect(refsOf(w)).toBe(before);
     expect(out.kind).toBe('edge');
+  });
+});
+
+describe('rewritten_once:交接 vs 真 CAS(R3-2,口径 D)', () => {
+  type Pl = { target_tip: string; old_head: string; rewritten_once?: true };
+  it('handoff_only_after_real_cas:三值相等(target_tip = old_head = HEAD)不走交接——照做一次真 CAS(recheck 被调用)才置真;对照:真 CAS 后崩溃重入(HEAD = target_tip ≠ old_head)走交接,不再做 CAS(recheck 未调用)且置真', async () => {
+    // A:无命中 taint run → F 为空 → target_tip 与旧 tip 逐字相同
+    const a = await makeWorld('ro-noop-');
+    await seedHistory(a);
+    const plA = await drive(realPort(a), null, ['run-nothing'], 'planned_rewrite');
+    const pa = plA.rec as unknown as Pl;
+    expect(plA.rec?.state).toBe('planned_rewrite');
+    expect(pa.rewritten_once, 'R3 跑过 ≠ 已发生 CAS').toBeUndefined();
+    expect(pa.target_tip, '前提:三值相等').toBe(pa.old_head);
+    expect(tipOf(a)).toBe(pa.old_head);
+    let recheckA = 0;
+    const outA = await step(realPort(a), plA.rec, ['run-nothing'], {
+      recheck: async () => (recheckA++, true),
+    });
+    expect(recheckA, '三值相等:没有交接,走了 CAS 前复核(= 真做了一次 CAS)').toBe(1);
+    expect(outA).toMatchObject({ kind: 'edge', next: { state: 'rewritten', rewritten_once: true } });
+    expect(tipOf(a), '值相同的 CAS 不改引用').toBe(pa.old_head);
+
+    // B:真改写 → CAS 之后崩溃(journal 还停在 planned_rewrite)重入
+    const b = await makeWorld('ro-crash-');
+    await seedHistory(b);
+    const plB = await drive(realPort(b), null, [BAD_RUN], 'planned_rewrite');
+    const pb = plB.rec as unknown as Pl;
+    expect(pb.target_tip).not.toBe(pb.old_head);
+    const first = await step(realPort(b), plB.rec);
+    expect(first).toMatchObject({ kind: 'edge', next: { state: 'rewritten', rewritten_once: true } });
+    expect(tipOf(b), '前提:CAS 已落盘').toBe(pb.target_tip);
+    let recheckB = 0;
+    const again = await step(realPort(b), plB.rec, [BAD_RUN], {
+      recheck: async () => (recheckB++, true),
+    });
+    expect(recheckB, '重入:交接,不再做 CAS').toBe(0);
+    expect(again).toMatchObject({ kind: 'edge', next: { state: 'rewritten', rewritten_once: true } });
+  });
+});
+
+describe('rewritten_once:走真实换代边(R8-1)', () => {
+  type Rec = { plan_gen: number; rewritten_once?: true };
+  it('real_e1_generation_has_no_flag_then_reset_unclassifiable:真实 E1(planned_rewrite 之后出现新成员,经生产端口换代)产出的下一代不带标志;之后外部重置历史 → history_unclassifiable,refs 不动;对照:同一记录补上标志 → 放行', async () => {
+    const w = await makeWorld('ro-real-e1-');
+    const { c1 } = await seedHistory(w);
+    const port = realPort(w);
+    const planned = await drive(port, null, [BAD_RUN], 'planned_rewrite');
+    expect(planned.rec?.state).toBe('planned_rewrite');
+    const Z = 'ra_e5e5e5e5e5e5';
+    await commitFiles(w, [
+      { path: `lifecycle/${Z}.json`, content: recordJson(Z, BAD_RUN, 'f'.repeat(64)) },
+    ]);
+    const e1 = await step(port, planned.rec);
+    if (e1.kind !== 'edge' || e1.next.state !== 'frozen') throw new Error(`应回 frozen:${JSON.stringify(e1)}`);
+    expect((e1.next as unknown as Rec).plan_gen, '真实换代').toBe(2);
+    expect((e1.next as unknown as Rec).rewritten_once, 'E1 发生在 CAS 之前:产出的下一代不带标志').toBeUndefined();
+    await resetAndSync(w, c1);
+    expect(pathsAtTip(w)).not.toContain(`lifecycle/${X}.json`);
+    const before = refsOf(w);
+    const out = await step(realPort(w), e1.next);
+    expect(refsOf(w), '不得改写').toBe(before);
+    expect(out).toMatchObject({ kind: 'stay', code: 'history_unclassifiable' });
+    // 对照(只改标志一个变量):同一记录带标志 → 记录缺失被当作前一代改写所致,放行
+    const withFlag = { ...(e1.next as object), rewritten_once: true as const } as typeof e1.next;
+    expect(await step(realPort(w), withFlag)).toMatchObject({ kind: 'edge', next: { state: 'reduced' } });
+  });
+
+  it('real_e2_generation_keeps_flag_and_proceeds:真实 E2(rewritten 之后重新引入冻结路径,经生产端口换代)产出的下一代带标志,凭它进 R2(记录已被前一代改写移除);对照:去掉标志 → history_unclassifiable', async () => {
+    const w = await makeWorld('ro-real-e2-');
+    await seedHistory(w);
+    const port = realPort(w);
+    const rw = await drive(port, null, [BAD_RUN], 'rewritten');
+    expect(rw.rec?.state).toBe('rewritten');
+    expect((rw.rec as unknown as Rec).rewritten_once, '前提:CAS 已发生').toBe(true);
+    await commitFiles(w, [{ path: `rules/${X}.md`, content: 'SECRET-AGAIN\n' }]);
+    const e2 = await step(port, rw.rec);
+    if (e2.kind !== 'edge' || e2.next.state !== 'frozen') throw new Error(`应回 frozen:${JSON.stringify(e2)}`);
+    expect((e2.next as unknown as Rec).plan_gen).toBe((rw.rec as unknown as Rec).plan_gen + 1);
+    expect((e2.next as unknown as Rec).rewritten_once, 'E2 回边继承真(生产端口产出,不是手填)').toBe(true);
+    const before = refsOf(w);
+    const stripped = { ...(e2.next as Record<string, unknown>) };
+    delete stripped['rewritten_once'];
+    const bad = await step(realPort(w), stripped as unknown as typeof e2.next);
+    expect(bad, '对照:没有标志 → 记录缺失无法解释').toMatchObject({ kind: 'stay', code: 'history_unclassifiable' });
+    expect(refsOf(w), '对照不改引用').toBe(before);
+    expect(await step(realPort(w), e2.next)).toMatchObject({ kind: 'edge', next: { state: 'reduced', rewritten_once: true } });
   });
 });

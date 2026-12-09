@@ -79,10 +79,14 @@ export function makeExistingCollector(
       framework.add(id);
     }
     const stable = [...(await s.stableCandidates())];
+    const stableIds = new Set<string>();
     for (const t of stable) {
       if (!isStr(t.id) || typeof t.do !== 'string' || typeof t.why !== 'string') {
         throw new ExistingCollectError('stable_shape');
       }
+      // 稳定候选列表内同 id 重复即抛(W0-40 第 13 条③;不要求与 kit 原子 / 框架 id 的并集互斥)
+      if (stableIds.has(t.id)) throw new ExistingCollectError('duplicate_stable_id');
+      stableIds.add(t.id);
     }
     const names = new Set<string>();
     for (const n of [...(await s.indexProjectNames()), ...s.excludeNames()]) {

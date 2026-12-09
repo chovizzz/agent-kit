@@ -145,6 +145,18 @@ export function marksLockProblems(file: string, text: string): string[] {
   const lit = (calls[0] as ts.CallExpression).arguments[0];
   if (lit === undefined || !ts.isObjectLiteralExpression(lit))
     return [`${file}:实参不是对象字面量`];
+  // 与 near 检查同口径(R6-2):后置展开 / 计算键 / 重复键都可能把 `held` 覆盖成单锁,实参本身必须没有这些
+  const guard: string[] = [];
+  if (lit.properties.some((p) => ts.isSpreadAssignment(p))) {
+    guard.push(`${file}:makeMarksStore 实参含展开(可能覆盖 held)`);
+  }
+  if (propNames(lit).includes('<computed>')) {
+    guard.push(`${file}:makeMarksStore 实参含无法静态确定的键(可能覆盖 held)`);
+  }
+  if (propNames(lit).filter((n) => n === 'held').length > 1) {
+    guard.push(`${file}:makeMarksStore 的 held 重复(后者覆盖前者)`);
+  }
+  if (guard.length > 0) return guard;
   const held = propOf(lit, 'held');
   if (held === undefined || !ts.isPropertyAssignment(held)) return [`${file}:缺 held`];
   if (!ts.isArrayLiteralExpression(held.initializer)) return [`${file}:held 不是数组字面量`];
@@ -176,6 +188,19 @@ describe('marks_store_assembled_with_both_locks', () => {
       '[]',
     ]) {
       expect(marksLockProblems('v.ts', mk(b)), b).not.toEqual([]);
+    }
+  });
+  it('后置覆盖反例(R6-2):后置展开 / 计算键 / 重复 held / 字符串键的第二个 held 都被报出;单一 held 的合规写法对照不报', () => {
+    expect(
+      marksLockProblems('v.ts', 'const m = makeMarksStore({ fs, held: [ctx.lock, held] });'),
+    ).toEqual([]);
+    for (const b of [
+      'const m = makeMarksStore({ fs, held: [ctx.lock, held], ...overrides });',
+      'const m = makeMarksStore({ fs, held: [ctx.lock, held], [k]: [ctx.lock] });',
+      'const m = makeMarksStore({ fs, held: [ctx.lock, held], held: [ctx.lock] });',
+      "const m = makeMarksStore({ fs, held: [ctx.lock, held], 'held': [ctx.lock] });",
+    ]) {
+      expect(marksLockProblems('v.ts', b), b).not.toEqual([]);
     }
   });
 });
@@ -398,15 +423,47 @@ export function g8Problems(readers: string, assembly: string): string[] {
           (d) =>
             ts.isIdentifier(d.name) && recArg !== undefined && d.name.text === recArg.getText(rs),
         );
+        // 记录读取:`await src.judge.readRecord(<第 2 形参>.cand.id)`——实参必须是**当前候选**的 id(R6-1:换成别的候选 id 不得通过)
         const init = recDecl?.initializer;
-        if (init === undefined || !/^await src\.judge\.readRecord\(/.test(init.getText(rs)))
-          out.push('readers:checkJudgeGrowth 的记录参数不是 await src.judge.readRecord(..) 的结果');
+        const reqName = fn.parameters[1]?.name.getText(rs);
+        const readCall =
+          init !== undefined && ts.isAwaitExpression(init) && ts.isCallExpression(init.expression)
+            ? init.expression
+            : undefined;
+        if (
+          readCall === undefined ||
+          reqName === undefined ||
+          calleeText(readCall, rs) !== 'src.judge.readRecord' ||
+          readCall.arguments.length !== 1 ||
+          readCall.arguments[0]?.getText(rs) !== `${reqName}.cand.id`
+        )
+          out.push(
+            'readers:checkJudgeGrowth 的记录参数不是 await src.judge.readRecord(<req>.cand.id) 的结果',
+          );
+        // 其它 return:必须是对象字面量,且**顶层** `ok` 恰为 `false`(不是嵌套在 detail 里、不含展开 / 重复键 / 计算键)
         for (const r of all(fn, ts.isReturnStatement).filter((x) => x !== ret)) {
           const e = r.expression;
+          const okProps =
+            e !== undefined && ts.isObjectLiteralExpression(e)
+              ? e.properties.filter(
+                  (q) =>
+                    ts.isPropertyAssignment(q) &&
+                    (ts.isIdentifier(q.name) || ts.isStringLiteral(q.name)) &&
+                    q.name.text === 'ok',
+                )
+              : [];
+          const only = okProps[0];
           if (
             e === undefined ||
             !ts.isObjectLiteralExpression(e) ||
-            !/\bok:\s*false\b/.test(e.getText(rs))
+            e.properties.some(
+              (q) =>
+                ts.isSpreadAssignment(q) || (q.name !== undefined && ts.isComputedPropertyName(q.name)),
+            ) ||
+            okProps.length !== 1 ||
+            only === undefined ||
+            !ts.isPropertyAssignment(only) ||
+            only.initializer.kind !== ts.SyntaxKind.FalseKeyword
           )
             out.push(`readers:judge 方法有非拒绝的其它 return:${r.getText(rs)}`);
         }
@@ -455,6 +512,11 @@ describe('g8_reader_uses_checkJudgeGrowth', () => {
       ),
       okR.replace('return { ok: false, code: "x" }', 'return { ok: true }'),
       okR.replace('async judge(', 'async other('),
+      // R6-1:读取参数换成别的候选 id;`ok: false` 只出现在嵌套对象里 / 顶层 ok 为 true;展开覆盖
+      okR.replace('req.cand.id', 'other.id'),
+      okR.replace('return { ok: false, code: "x" }', 'return { ok: true, detail: { ok: false } }'),
+      okR.replace('return { ok: false, code: "x" }', 'return { ok: false, ...more, code: "x" }'),
+      okR.replace('return { ok: false, code: "x" }', 'return { code: "x", detail: { ok: false } }'),
     ]) {
       expect(g8Problems(bad, okA), bad).not.toEqual([]);
     }
