@@ -28,7 +28,11 @@ describe('断网断言:打桩确实生效(否则「全套仍绿」不证明任�
   });
   it('src/ 不引用任何网络 / 子进程模块(与依赖闸互证:包本身不需要它们)', async () => {
     const { srcFiles, importsOf } = await import('./helpers/deps.js');
-    const hit = srcFiles().flatMap((f) => importsOf(f.text).filter((s) => /^(node:)?(net|http|https|dns|child_process|tls|dgram)$/.test(s)));
+    const hit = srcFiles().flatMap((f) =>
+      importsOf(f.text).filter((s) =>
+        /^(node:)?(net|http|https|dns|child_process|tls|dgram)$/.test(s),
+      ),
+    );
     expect(hit).toEqual([]);
   });
 });

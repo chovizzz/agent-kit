@@ -83,7 +83,9 @@ describe('区间保留', () => {
 
 describe('记录划分', () => {
   it('根数组 / records_pointer 指向数组 / 根对象单记录', () => {
-    expect(jsonRecords(parseJson(utf8('[{"a":1},{"a":2}]')).root, '').map((r) => r.record_index)).toEqual([0, 1]);
+    expect(
+      jsonRecords(parseJson(utf8('[{"a":1},{"a":2}]')).root, '').map((r) => r.record_index),
+    ).toEqual([0, 1]);
     expect(jsonRecords(parseJson(utf8('{"items":[{"a":1}]}')).root, '/items')).toHaveLength(1);
     expect(jsonRecords(parseJson(utf8('{"a":1}')).root, '')).toHaveLength(1);
   });

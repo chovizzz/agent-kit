@@ -91,6 +91,7 @@ export function createEvidenceVerifier(deps: VerifierDeps): EvidenceVerifier {
       const r = bindEvidence(c, chunk, file, ctx);
       if (!r.ok) {
         let hint: RejectedHint | undefined;
+        // MUTATION-ANCHOR: M-HINT
         if ((r.code === 'quote_not_found' || r.code === 'quote_ambiguous') && chunk && file) {
           // 键可确定(实体类型 / 键 / 属性通过,作用域恒可确定)时产生 RejectedHint
           const idn = resolveIdentity(c, chunk, ctx);

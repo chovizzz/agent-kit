@@ -11,7 +11,10 @@ describe('判定表 R1–R9 / H1:每行一个手写单例 + 一个负例(§9.3)'
     const f = k.fact([rec({ value: 'done' })]);
     expect(f.outcome).toBe('current');
     expect(rowOf(f, 'done')).toEqual({ status: 'current', reason: 'current' });
-    expect(rowOf(k.fact([rec({ value: 'done', eff: false })]), 'done')).toEqual({ status: 'unconfirmed', reason: 'no_effective_statement' });
+    expect(rowOf(k.fact([rec({ value: 'done', eff: false })]), 'done')).toEqual({
+      status: 'unconfirmed',
+      reason: 'no_effective_statement',
+    });
   });
 
   it('R1 superseded:新值(权威 ≥ 且已生效)取代旧值,superseded_by 指向取代者行;旧值保留一行', () => {
@@ -24,7 +27,10 @@ describe('判定表 R1–R9 / H1:每行一个手写单例 + 一个负例(§9.3)'
     expect(f.outcome).toBe('current');
   });
   it('R1 负例:取代者权威低于被取代者 -> 边无效(edge_authority_lower),旧值不是 superseded', () => {
-    const r = k.merge([rec({ value: 'v1', authority: 90 }), rec({ value: 'v2', authority: 50, supersedes: 'v1', n: 1 })]);
+    const r = k.merge([
+      rec({ value: 'v1', authority: 90 }),
+      rec({ value: 'v2', authority: 50, supersedes: 'v1', n: 1 }),
+    ]);
     const f = r.facts[0];
     expect(rowOf(f!, 'v1')).toEqual({ status: 'current', reason: 'current' });
     expect(rowOf(f!, 'v2')).toEqual({ status: 'unconfirmed', reason: 'outranked' });
@@ -42,7 +48,10 @@ describe('判定表 R1–R9 / H1:每行一个手写单例 + 一个负例(§9.3)'
   });
 
   it('R3 supersede_cycle:同权威 A↔B 互相取代 -> 两行 conflict;负例:单向取代不成环', () => {
-    const f = k.fact([rec({ value: 'a', supersedes: 'b' }), rec({ value: 'b', supersedes: 'a', n: 1 })]);
+    const f = k.fact([
+      rec({ value: 'a', supersedes: 'b' }),
+      rec({ value: 'b', supersedes: 'a', n: 1 }),
+    ]);
     expect(rowOf(f, 'a')).toEqual({ status: 'conflict', reason: 'supersede_cycle' });
     expect(rowOf(f, 'b')).toEqual({ status: 'conflict', reason: 'supersede_cycle' });
     expect(f.outcome).toBe('conflict');
@@ -81,7 +90,10 @@ describe('判定表 R1–R9 / H1:每行一个手写单例 + 一个负例(§9.3)'
   });
 
   it('R4 same_authority_disagreement:同权威不同值 -> 两行 conflict;仅日期先后不构成取代(负例:日期不同仍冲突)', () => {
-    const f = k.fact([rec({ value: 'x', date: '2026-01-01' }), rec({ value: 'y', date: '2026-05-01' })]);
+    const f = k.fact([
+      rec({ value: 'x', date: '2026-01-01' }),
+      rec({ value: 'y', date: '2026-05-01' }),
+    ]);
     expect(rowOf(f, 'x')).toEqual({ status: 'conflict', reason: 'same_authority_disagreement' });
     expect(rowOf(f, 'y')).toEqual({ status: 'conflict', reason: 'same_authority_disagreement' });
     expect(f.outcome).toBe('conflict');
@@ -92,11 +104,16 @@ describe('判定表 R1–R9 / H1:每行一个手写单例 + 一个负例(§9.3)'
   });
 
   it('R5 future_effective:生效日期晚于快照日期 -> unconfirmed;负例:日期 == 快照日期 -> current', () => {
-    expect(rowOf(k.fact([rec({ value: 'x', date: '2026-06-02' })]), 'x')).toEqual({ status: 'unconfirmed', reason: 'future_effective' });
+    expect(rowOf(k.fact([rec({ value: 'x', date: '2026-06-02' })]), 'x')).toEqual({
+      status: 'unconfirmed',
+      reason: 'future_effective',
+    });
     expect(rowOf(k.fact([rec({ value: 'x', date: '2026-06-01' })]), 'x')?.status).toBe('current');
   });
   it('R6 no_effective_statement:无生效陈述;负例:有生效陈述且无日期 -> current', () => {
-    expect(rowOf(k.fact([rec({ value: 'x', eff: false })]), 'x')?.reason).toBe('no_effective_statement');
+    expect(rowOf(k.fact([rec({ value: 'x', eff: false })]), 'x')?.reason).toBe(
+      'no_effective_statement',
+    );
     expect(rowOf(k.fact([rec({ value: 'x', eff: true })]), 'x')?.reason).toBe('current');
   });
 
@@ -122,13 +139,20 @@ describe('判定表 R1–R9 / H1:每行一个手写单例 + 一个负例(§9.3)'
   it('R8 shadowed_by_unverified(T5.1):更高权威的候选被校验拒收 -> 不是 current;负例:同值提示 / 更低权威 / 更旧日期的提示不影响', () => {
     const base = [rec({ value: 'old', authority: 50, date: '2026-01-01' })];
     const h = (o: Parameters<typeof hintFor>[1]) => k.fact(base, { hints: [hintFor(base[0]!, o)] });
-    expect(rowOf(h({ authority: 90 }), 'old')).toEqual({ status: 'unconfirmed', reason: 'shadowed_by_unverified' });
+    expect(rowOf(h({ authority: 90 }), 'old')).toEqual({
+      status: 'unconfirmed',
+      reason: 'shadowed_by_unverified',
+    });
     expect(h({ authority: 90 }).flags.shadowed).toBe(true);
     expect(rowOf(h({ authority: 50 }), 'old')?.reason).toBe('shadowed_by_unverified'); // 同权威且不更旧
     expect(rowOf(h({ authority: 90, value_norm: 'old' }), 'old')?.status).toBe('current'); // 同值
     expect(rowOf(h({ authority: 10 }), 'old')?.status).toBe('current'); // 更低权威
-    expect(rowOf(h({ authority: 90, effective_date: '2025-01-01' }), 'old')?.status).toBe('current'); // 更旧
-    expect(rowOf(h({ authority: 90, effective_date: '2026-01-01' }), 'old')?.reason).toBe('shadowed_by_unverified'); // 同日期不算更旧
+    expect(rowOf(h({ authority: 90, effective_date: '2025-01-01' }), 'old')?.status).toBe(
+      'current',
+    ); // 更旧
+    expect(rowOf(h({ authority: 90, effective_date: '2026-01-01' }), 'old')?.reason).toBe(
+      'shadowed_by_unverified',
+    ); // 同日期不算更旧
     // 其他事实的提示不影响
     const other = k.fact(base, { hints: [{ ...hintFor(base[0]!), fact_id: 'f-other' }] });
     expect(rowOf(other, 'old')?.status).toBe('current');
@@ -157,11 +181,17 @@ describe('预处理(§9.2)与取代边条件(E1–E4)', () => {
     expect(f.rows).toHaveLength(1);
     expect(f.rows[0]?.value_norm).toBe('done now');
     expect(f.rows[0]?.record_ids).toHaveLength(2);
-    const earliest = [a, rec({ value: ' ｄone now ', n: 1 })].sort((x, y) => (x.record_id < y.record_id ? -1 : 1))[0];
+    const earliest = [a, rec({ value: ' ｄone now ', n: 1 })].sort((x, y) =>
+      x.record_id < y.record_id ? -1 : 1,
+    )[0];
     expect(f.rows[0]?.value).toBe(earliest?.claim.value); // 最高权威、最早 record_id 的原文
   });
   it('fact_id 由 (项目, 类型, 规范化键, 属性, 作用域) 定:不同属性 / 作用域各自成事实', () => {
-    const rs = [rec({ value: 'x' }), rec({ value: 'x', attribute: 'owner' }), rec({ value: 'x', scope: 'prod' })];
+    const rs = [
+      rec({ value: 'x' }),
+      rec({ value: 'x', attribute: 'owner' }),
+      rec({ value: 'x', scope: 'prod' }),
+    ];
     const r = k.merge(rs);
     expect(r.facts).toHaveLength(3);
     expect(new Set(r.facts.map((f) => f.fact_id)).size).toBe(3);
@@ -169,27 +199,46 @@ describe('预处理(§9.2)与取代边条件(E1–E4)', () => {
     expect(r.facts.every((f) => /^f-[0-9a-f]{24}$/.test(f.fact_id))).toBe(true);
   });
   it('E1 取代者未生效 -> edge_not_effective;E2 目标不存在 / 自指 -> edge_unresolved;E4 日期倒置 -> edge_date_inverted', () => {
-    const e1 = k.merge([rec({ value: 'v1' }), rec({ value: 'v2', eff: false, supersedes: 'v1', n: 1 })]);
+    const e1 = k.merge([
+      rec({ value: 'v1' }),
+      rec({ value: 'v2', eff: false, supersedes: 'v1', n: 1 }),
+    ]);
     expect(e1.edge_rejections).toEqual({ edge_not_effective: 1 });
     // 边无效后两值同权威 -> R4(R4 先于 R5/R6:未生效提及与已生效值同权威也是冲突,冻结的保守取舍)
     expect(rowOf(e1.facts[0]!, 'v1')?.reason).toBe('same_authority_disagreement');
-    const e2 = k.merge([rec({ value: 'v1', supersedes: 'ghost' }), rec({ value: 'v3', supersedes: 'v3', n: 1 })]);
+    const e2 = k.merge([
+      rec({ value: 'v1', supersedes: 'ghost' }),
+      rec({ value: 'v3', supersedes: 'v3', n: 1 }),
+    ]);
     expect(e2.edge_rejections).toEqual({ edge_unresolved: 2 });
-    const e4 = k.merge([rec({ value: 'v1', date: '2026-05-01' }), rec({ value: 'v2', date: '2026-04-01', supersedes: 'v1', n: 1 })]);
+    const e4 = k.merge([
+      rec({ value: 'v1', date: '2026-05-01' }),
+      rec({ value: 'v2', date: '2026-04-01', supersedes: 'v1', n: 1 }),
+    ]);
     expect(e4.edge_rejections).toEqual({ edge_date_inverted: 1 });
     expect(rowOf(e4.facts[0]!, 'v1')?.status).toBe('conflict'); // 无有效取代 + 同权威 -> R4
     // 正向控制:日期不倒置则边有效
-    const ok = k.merge([rec({ value: 'v1', date: '2026-04-01' }), rec({ value: 'v2', date: '2026-05-01', supersedes: 'v1', n: 1 })]);
+    const ok = k.merge([
+      rec({ value: 'v1', date: '2026-04-01' }),
+      rec({ value: 'v2', date: '2026-05-01', supersedes: 'v1', n: 1 }),
+    ]);
     expect(ok.edge_rejections).toEqual({});
     expect(rowOf(ok.facts[0]!, 'v1')?.status).toBe('superseded');
   });
   it('H 桶记录永不产生取代边(计 edge_not_effective)', () => {
-    const r = k.merge([rec({ value: 'v1' }), rec({ value: 'v2', hedged: true, supersedes: 'v1', n: 1 })]);
+    const r = k.merge([
+      rec({ value: 'v1' }),
+      rec({ value: 'v2', hedged: true, supersedes: 'v1', n: 1 }),
+    ]);
     expect(r.edge_rejections).toEqual({ edge_not_effective: 1 });
     expect(rowOf(r.facts[0]!, 'v1')?.status).toBe('current');
   });
   it('PM14 组权威由已生效记录承载:权威 90 未生效 + 权威 10 已生效 -> A(g)=10,不得越过权威 50 的已生效他值', () => {
-    const rs = [rec({ value: 'g', authority: 90, eff: false }), rec({ value: 'g', authority: 10, n: 1 }), rec({ value: 'h', authority: 50, n: 2 })];
+    const rs = [
+      rec({ value: 'g', authority: 90, eff: false }),
+      rec({ value: 'g', authority: 10, n: 1 }),
+      rec({ value: 'h', authority: 50, n: 2 }),
+    ];
     const f = k.fact(rs);
     expect(f.rows.find((r) => r.value_norm === 'g')?.max_authority).toBe(10);
     expect(f.rows.find((r) => r.value_norm === 'g')?.max_evidence_authority).toBe(90);
@@ -197,12 +246,19 @@ describe('预处理(§9.2)与取代边条件(E1–E4)', () => {
     expect(rowOf(f, 'g')).toEqual({ status: 'unconfirmed', reason: 'outranked' });
   });
   it('高权威「未生效提及」压住低权威现行值(保守取舍,冻结):A(g) 在 ¬explicit 时取全部记录最大值', () => {
-    const f = k.fact([rec({ value: 'hi', authority: 90, eff: false }), rec({ value: 'lo', authority: 50, n: 1 })]);
+    const f = k.fact([
+      rec({ value: 'hi', authority: 90, eff: false }),
+      rec({ value: 'lo', authority: 50, n: 1 }),
+    ]);
     expect(rowOf(f, 'hi')?.reason).toBe('no_effective_statement');
     expect(rowOf(f, 'lo')).toEqual({ status: 'unconfirmed', reason: 'outranked' });
   });
   it('未来生效的高权威记录不抬高组权威(explicit 时只算已生效)', () => {
-    const f = k.fact([rec({ value: 'g', authority: 90, date: '2026-12-01' }), rec({ value: 'g', authority: 10, n: 1 }), rec({ value: 'h', authority: 50, n: 2 })]);
+    const f = k.fact([
+      rec({ value: 'g', authority: 90, date: '2026-12-01' }),
+      rec({ value: 'g', authority: 10, n: 1 }),
+      rec({ value: 'h', authority: 50, n: 2 }),
+    ]);
     expect(rowOf(f, 'h')?.status).toBe('current');
     expect(rowOf(f, 'g')?.reason).toBe('outranked');
   });
@@ -225,14 +281,17 @@ describe('预处理(§9.2)与取代边条件(E1–E4)', () => {
     const r1 = rec({ value: 'x' });
     const f = k.fact([r1]);
     expect(f.rows[0]?.row_id).toMatch(/^[0-9a-f]{12}$/);
-    expect(f.rows[0]?.evidence).toEqual([{ record_id: r1.record_id, ref: r1.evidence, quote: r1.quote }]);
+    expect(f.rows[0]?.evidence).toEqual([
+      { record_id: r1.record_id, ref: r1.evidence, quote: r1.quote },
+    ]);
   });
   it('lost 与 hints 只降级:对同一输入追加丢源后没有任何行变成 current(单例)', () => {
     const rs = [rec({ value: 'a', date: '2026-01-01' }), rec({ value: 'b', authority: 10, n: 1 })];
     const before = k.fact(rs);
     const after = k.fact(rs, { lost: k.lostFor(rs), hints: [hintFor(rs[0]!)] });
     for (const row of after.rows) {
-      if (row.status === 'current') expect(before.rows.find((x) => x.row_id === row.row_id)?.status).toBe('current');
+      if (row.status === 'current')
+        expect(before.rows.find((x) => x.row_id === row.row_id)?.status).toBe('current');
     }
     expect(after.rows.some((r) => r.status === 'current')).toBe(false);
   });
@@ -240,7 +299,9 @@ describe('预处理(§9.2)与取代边条件(E1–E4)', () => {
     expect(k.merge([]).facts).toEqual([]);
     const good = rec({ value: 'x' });
     const forged = { ...good, authority: 99 };
-    expect(await codeOf(Promise.resolve().then(() => k.merge([good, forged])))).toBe('E_RECORD_UNSIGNED');
+    expect(await codeOf(Promise.resolve().then(() => k.merge([good, forged])))).toBe(
+      'E_RECORD_UNSIGNED',
+    );
     expect(lostReason().status).toBe('rejected');
   });
 });

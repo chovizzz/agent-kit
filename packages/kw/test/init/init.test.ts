@@ -8,7 +8,13 @@ const FIXTURE_ROOT = '/repo/examples/synthetic';
 
 function env() {
   const e = cfgEnv();
-  const deps: InitDeps = { fs: e.rec, homeDir: '/home/u', toolRepoRoot: '/repo', uid: 1000, fixtureRoot: FIXTURE_ROOT };
+  const deps: InitDeps = {
+    fs: e.rec,
+    homeDir: '/home/u',
+    toolRepoRoot: '/repo',
+    uid: 1000,
+    fixtureRoot: FIXTURE_ROOT,
+  };
   return { ...e, deps };
 }
 
@@ -52,7 +58,16 @@ describe('kw init(§12.1)', () => {
     const t = renderSkeleton('demo', false, FIXTURE_ROOT);
     expect(t).toMatch(/endpoint_env: KW_ENDPOINT/);
     expect(t).toMatch(/api_key_env: KW_API_KEY/);
-    for (const section of ['project:', 'sources:', 'egress:', 'model:', 'budget:', 'call_max_tokens', 'build_max_tokens', 'daily_max_tokens']) {
+    for (const section of [
+      'project:',
+      'sources:',
+      'egress:',
+      'model:',
+      'budget:',
+      'call_max_tokens',
+      'build_max_tokens',
+      'daily_max_tokens',
+    ]) {
       expect(t).toContain(section);
     }
     expect(t).not.toMatch(/(sk-|Bearer|password:)/i);
@@ -61,7 +76,9 @@ describe('kw init(§12.1)', () => {
     for (const name of ['', 'Bad Name', 'a/b', '-x', 'UPPER', '..', 'x'.repeat(64)]) {
       const e = env();
       expect(await exitOf(runInit({ name, fixture: true, force: false }, e.deps))).toBe(2);
-      expect((await codeOf(runInit({ name, fixture: true, force: false }, e.deps))).code).toBe('E_INIT_NAME');
+      expect((await codeOf(runInit({ name, fixture: true, force: false }, e.deps))).code).toBe(
+        'E_INIT_NAME',
+      );
       expect(e.mem.exists('/home/u/.kw')).toBe(false);
     }
   });
@@ -95,9 +112,25 @@ describe('kw init(§12.1)', () => {
   it('--out 位于工具仓库树 -> E_PATH_IN_TOOL_REPO(退出码 3);位于 git 树 -> E_PATH_IN_GIT_TREE(退出码 3);均未写入', async () => {
     const e = env();
     e.mem.mkdirp('/work/proj/.git');
-    expect(await exitOf(runInit({ name: 'demo', out: '/repo/sub/kw.yaml', fixture: true, force: false }, e.deps))).toBe(3);
-    expect((await codeOf(runInit({ name: 'demo', out: '/repo/sub/kw.yaml', fixture: true, force: false }, e.deps))).code).toBe('E_PATH_IN_TOOL_REPO');
-    expect((await codeOf(runInit({ name: 'demo', out: '/work/proj/kw.yaml', fixture: true, force: false }, e.deps))).code).toBe('E_PATH_IN_GIT_TREE');
+    expect(
+      await exitOf(
+        runInit({ name: 'demo', out: '/repo/sub/kw.yaml', fixture: true, force: false }, e.deps),
+      ),
+    ).toBe(3);
+    expect(
+      (
+        await codeOf(
+          runInit({ name: 'demo', out: '/repo/sub/kw.yaml', fixture: true, force: false }, e.deps),
+        )
+      ).code,
+    ).toBe('E_PATH_IN_TOOL_REPO');
+    expect(
+      (
+        await codeOf(
+          runInit({ name: 'demo', out: '/work/proj/kw.yaml', fixture: true, force: false }, e.deps),
+        )
+      ).code,
+    ).toBe('E_PATH_IN_GIT_TREE');
     expect(e.mem.exists('/repo/sub')).toBe(false);
     expect(e.mem.exists('/work/proj/kw.yaml')).toBe(false);
   });
@@ -105,14 +138,21 @@ describe('kw init(§12.1)', () => {
     const e = env();
     e.mem.mkdirp('/home/u/links');
     e.mem.symlink('/repo/examples', '/home/u/links/inrepo');
-    const r = await codeOf(runInit({ name: 'demo', out: '/home/u/links/inrepo/kw.yaml', fixture: true, force: false }, e.deps));
+    const r = await codeOf(
+      runInit(
+        { name: 'demo', out: '/home/u/links/inrepo/kw.yaml', fixture: true, force: false },
+        e.deps,
+      ),
+    );
     expect(['E_PATH_IN_TOOL_REPO', 'E_PATH_SYMLINK']).toContain(r.code);
     expect(e.mem.exists('/repo/examples/kw.yaml')).toBe(false);
   });
   it('已有输出目录权限过宽(0755)-> E_PATH_PERMS(退出码 3),不写文件', async () => {
     const e = env();
     e.mem.mkdirp('/home/u/.kw/demo', 0o755);
-    expect((await codeOf(runInit({ name: 'demo', fixture: true, force: false }, e.deps))).code).toBe('E_PATH_PERMS');
+    expect(
+      (await codeOf(runInit({ name: 'demo', fixture: true, force: false }, e.deps))).code,
+    ).toBe('E_PATH_PERMS');
     expect(e.mem.exists('/home/u/.kw/demo/kw.yaml')).toBe(false);
   });
   it('不联网、不读语料:只触碰输出路径;fixture 根(语料)下没有任何文件操作', async () => {

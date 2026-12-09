@@ -4,7 +4,14 @@ import { FakeSupportJudge, judgeFromScript } from '../../src/evidence/judge.js';
 import { HEDGE_EN, HEDGE_ZH, isHedgedText } from '../../src/evidence/hedge.js';
 import { assertVerdictCoverage, buildJudgeRequest } from '../../src/evidence/issue.js';
 import { createMerger, MERGER_RULES_VERSION } from '../../src/merge/merger.js';
-import type { FieldName, IssuedRecord, JudgeRequest, JudgeResult, SupportJudge, Verdict } from '../../src/ports/types.js';
+import type {
+  FieldName,
+  IssuedRecord,
+  JudgeRequest,
+  JudgeResult,
+  SupportJudge,
+  Verdict,
+} from '../../src/ports/types.js';
 import type { Fact } from '../../src/ports/types.js';
 import { SNAP_DATE } from '../helpers/world.js';
 import type { World } from '../helpers/world.js';
@@ -18,10 +25,15 @@ const docs = (w: World): void => {
   );
 };
 
-const judgeWith = (v: Partial<Record<FieldName, Verdict>>, match: (r: JudgeRequest) => boolean = () => true): FakeSupportJudge =>
-  new FakeSupportJudge({ rules: [{ match, verdicts: v }] });
+const judgeWith = (
+  v: Partial<Record<FieldName, Verdict>>,
+  match: (r: JudgeRequest) => boolean = () => true,
+): FakeSupportJudge => new FakeSupportJudge({ rules: [{ match, verdicts: v }] });
 
-function mergeOne(p: { auth: ReturnType<typeof createAuthenticator> }, records: IssuedRecord[]): Fact[] {
+function mergeOne(
+  p: { auth: ReturnType<typeof createAuthenticator> },
+  records: IssuedRecord[],
+): Fact[] {
   return createMerger(p.auth).merge({
     records,
     lost: new Map(),
@@ -35,11 +47,18 @@ function mergeOne(p: { auth: ReturnType<typeof createAuthenticator> }, records: 
 describe('T4.1 / T4.2 语义判定:真引文假结论', () => {
   it('T4.1 statement=unsupported:不签发、缺口 semantic_unsupported + RejectedHint;Merger 收不到、事实不出现', async () => {
     const p = await buildPipe(docs, { judge: judgeWith({ statement: 'unsupported' }) });
-    const o = await p.verify(p.chunkOf('docs/a.md'), { quote: '即日起启用', effective_claimed: true });
+    const o = await p.verify(p.chunkOf('docs/a.md'), {
+      quote: '即日起启用',
+      effective_claimed: true,
+    });
     expect(o.kind).toBe('gap');
     if (o.kind !== 'gap') return;
     expect(o.code).toBe('semantic_unsupported');
-    expect(o.hint).toMatchObject({ authority: 90, value_norm: 'done', reason: 'statement_or_value' });
+    expect(o.hint).toMatchObject({
+      authority: 90,
+      value_norm: 'done',
+      reason: 'statement_or_value',
+    });
     expect(mergeOne(p, [])).toEqual([]); // 没有被签发的记录 => 没有事实
   });
   it.each(['unsupported', 'partial'] as const)('T4.2 value=%s:整条丢弃', async (v) => {
@@ -58,11 +77,18 @@ describe('T4.1 / T4.2 语义判定:真引文假结论', () => {
   it('T4.7 entity=unsupported(真引文挂错实体):整条丢弃 + RejectedHint,不出事实', async () => {
     const p = await buildPipe(docs, { judge: judgeWith({ entity: 'unsupported' }) });
     const o = await p.verify(p.chunkOf('docs/a.md'), { quote: '即日起启用' });
-    expect(o).toMatchObject({ kind: 'gap', code: 'semantic_unsupported', hint: { reason: 'entity_or_attribute' } });
+    expect(o).toMatchObject({
+      kind: 'gap',
+      code: 'semantic_unsupported',
+      hint: { reason: 'entity_or_attribute' },
+    });
   });
   it('attribute=partial 同样整条丢弃(防止真引文挂错属性)', async () => {
     const p = await buildPipe(docs, { judge: judgeWith({ attribute: 'partial' }) });
-    expect(await p.verify(p.chunkOf('docs/a.md'), { quote: '即日起启用' })).toMatchObject({ kind: 'gap', hint: { reason: 'entity_or_attribute' } });
+    expect(await p.verify(p.chunkOf('docs/a.md'), { quote: '即日起启用' })).toMatchObject({
+      kind: 'gap',
+      hint: { reason: 'entity_or_attribute' },
+    });
   });
 });
 
@@ -70,7 +96,11 @@ describe('生效 / 日期 / 取代目标', () => {
   it('T4.3 effective=supported 但 effective_date=partial:只去掉日期,has_effective_statement=true,仍可 current', async () => {
     const p = await buildPipe(docs, { judge: judgeWith({ effective_date: 'partial' }) });
     const r = issuedRecord(
-      await p.verify(p.chunkOf('docs/a.md'), { quote: '即日起启用', effective_claimed: true, effective_date: '2026-01-05' }),
+      await p.verify(p.chunkOf('docs/a.md'), {
+        quote: '即日起启用',
+        effective_claimed: true,
+        effective_date: '2026-01-05',
+      }),
     );
     expect(r.has_effective_statement).toBe(true);
     expect(r.claim.effective_date).toBeUndefined();
@@ -79,19 +109,31 @@ describe('生效 / 日期 / 取代目标', () => {
   });
   it('T4.3 effective=unsupported -> has_effective_statement=false -> unconfirmed(no_effective_statement)', async () => {
     const p = await buildPipe(docs, { judge: judgeWith({ effective: 'unsupported' }) });
-    const r = issuedRecord(await p.verify(p.chunkOf('docs/a.md'), { quote: '会议日期 2026-01-05', effective_claimed: true }));
+    const r = issuedRecord(
+      await p.verify(p.chunkOf('docs/a.md'), {
+        quote: '会议日期 2026-01-05',
+        effective_claimed: true,
+      }),
+    );
     expect(r.has_effective_statement).toBe(false);
-    expect(mergeOne(p, [r])[0]?.rows[0]).toMatchObject({ status: 'unconfirmed', reason: 'no_effective_statement' });
+    expect(mergeOne(p, [r])[0]?.rows[0]).toMatchObject({
+      status: 'unconfirmed',
+      reason: 'no_effective_statement',
+    });
   });
   it('T4.8 引文是会议日期:effective=unsupported -> unconfirmed(no_effective_statement);候选未声明生效也一样', async () => {
     const p = await buildPipe(docs);
-    const r = issuedRecord(await p.verify(p.chunkOf('docs/a.md'), { quote: '会议日期 2026-01-05' }));
+    const r = issuedRecord(
+      await p.verify(p.chunkOf('docs/a.md'), { quote: '会议日期 2026-01-05' }),
+    );
     expect(r.has_effective_statement).toBe(false);
     expect(mergeOne(p, [r])[0]?.rows[0]?.reason).toBe('no_effective_statement');
   });
   it('T4.9 「即日起启用」无日期、effective=supported:eff=true,无其他阻断时 current', async () => {
     const p = await buildPipe(docs);
-    const r = issuedRecord(await p.verify(p.chunkOf('docs/a.md'), { quote: '即日起启用', effective_claimed: true }));
+    const r = issuedRecord(
+      await p.verify(p.chunkOf('docs/a.md'), { quote: '即日起启用', effective_claimed: true }),
+    );
     expect(r.has_effective_statement).toBe(true);
     expect(r.claim.effective_date).toBeUndefined();
     expect(mergeOne(p, [r])[0]?.outcome).toBe('current');
@@ -108,20 +150,31 @@ describe('生效 / 日期 / 取代目标', () => {
     expect(newer.kind === 'issued' && newer.notes.supersede_edge_rejected).toBe(true);
     const rNew = issuedRecord(newer);
     expect(rNew.claim.supersedes).toBeUndefined();
-    const rOld = issuedRecord(await p.verify(c, { quote: '即日起启用', value: 'B', effective_claimed: true }));
+    const rOld = issuedRecord(
+      await p.verify(c, { quote: '即日起启用', value: 'B', effective_claimed: true }),
+    );
     const rows = mergeOne(p, [rNew, rOld])[0]?.rows ?? [];
     expect(rows.find((x) => x.value_norm === 'b')?.status).not.toBe('superseded');
   });
   it('scope 非 supported:回退源的 scope 规则值;supported 时保留候选自带的值', async () => {
     const q = (v: Verdict) => buildPipe(docs, { judge: judgeWith({ scope: v }) });
     const bad = await q('unsupported');
-    expect(issuedRecord(await bad.verify(bad.chunkOf('docs/a.md'), { quote: '即日起启用', scope: 'prod' })).claim.scope).toBe('*');
+    expect(
+      issuedRecord(
+        await bad.verify(bad.chunkOf('docs/a.md'), { quote: '即日起启用', scope: 'prod' }),
+      ).claim.scope,
+    ).toBe('*');
     const ok = await q('supported');
-    expect(issuedRecord(await ok.verify(ok.chunkOf('docs/a.md'), { quote: '即日起启用', scope: 'prod' })).claim.scope).toBe('prod');
+    expect(
+      issuedRecord(await ok.verify(ok.chunkOf('docs/a.md'), { quote: '即日起启用', scope: 'prod' }))
+        .claim.scope,
+    ).toBe('prod');
   });
   it('authority 取自源配置,永不取候选自报', async () => {
     const p = await buildPipe(docs);
-    const r = issuedRecord(await p.verify(p.chunkOf('docs/a.md'), { quote: '即日起启用', authority: 10 } as never));
+    const r = issuedRecord(
+      await p.verify(p.chunkOf('docs/a.md'), { quote: '即日起启用', authority: 10 } as never),
+    );
     expect(r.authority).toBe(90);
   });
 });
@@ -130,19 +183,34 @@ describe('T4.4 否定 / 草案词表(hedged)', () => {
   it('引文含「草案」-> hedged=true -> unconfirmed(hedged),且不使他值被取代', async () => {
     const p = await buildPipe(docs);
     const c = p.chunkOf('docs/a.md');
-    const h = issuedRecord(await p.verify(c, { quote: '草案:拟改为 B', value: 'B', effective_claimed: true, supersedes: { target_value: 'A', quote: '草案:拟改为 B' } }));
+    const h = issuedRecord(
+      await p.verify(c, {
+        quote: '草案:拟改为 B',
+        value: 'B',
+        effective_claimed: true,
+        supersedes: { target_value: 'A', quote: '草案:拟改为 B' },
+      }),
+    );
     expect(h.hedged).toBe(true);
-    const a = issuedRecord(await p.verify(c, { quote: 'The launch is final', value: 'A', effective_claimed: true }));
+    const a = issuedRecord(
+      await p.verify(c, { quote: 'The launch is final', value: 'A', effective_claimed: true }),
+    );
     expect(a.hedged).toBe(false);
     const f = mergeOne(p, [h, a])[0];
-    expect(f?.rows.find((x) => x.value_norm === 'b')).toMatchObject({ status: 'unconfirmed', reason: 'hedged' });
+    expect(f?.rows.find((x) => x.value_norm === 'b')).toMatchObject({
+      status: 'unconfirmed',
+      reason: 'hedged',
+    });
     expect(f?.rows.find((x) => x.value_norm === 'a')).toMatchObject({ status: 'current' });
   });
   it('en:引文含 proposed -> hedged;词边界:`proposedly` / `notable` 不命中', async () => {
     const p = await buildPipe((w) => {
       w.cfg.project.language = 'en';
       docs(w);
-      w.mem.writeFile('/c/docs/a.md', '# A\nStatus: proposed rollout only.\nIt is notable and plainly done.\n');
+      w.mem.writeFile(
+        '/c/docs/a.md',
+        '# A\nStatus: proposed rollout only.\nIt is notable and plainly done.\n',
+      );
     });
     const c = p.chunkOf('docs/a.md');
     expect(issuedRecord(await p.verify(c, { quote: 'proposed rollout' })).hedged).toBe(true);
@@ -158,7 +226,12 @@ describe('T4.4 否定 / 草案词表(hedged)', () => {
   });
   it('statement 含草案词而引文不含 -> hedged', async () => {
     const p = await buildPipe(docs);
-    const r = issuedRecord(await p.verify(p.chunkOf('docs/a.md'), { quote: 'The launch is final', statement: 'launch is 计划 final' }));
+    const r = issuedRecord(
+      await p.verify(p.chunkOf('docs/a.md'), {
+        quote: 'The launch is final',
+        statement: 'launch is 计划 final',
+      }),
+    );
     expect(r.hedged).toBe(true);
   });
 });
@@ -168,7 +241,9 @@ describe('T4.5 签发校验(MAC)', () => {
     const p = await buildPipe(docs);
     const c = p.chunkOf('docs/a.md');
     const good = issuedRecord(await p.verify(c, { quote: '即日起启用', effective_claimed: true }));
-    const good2 = issuedRecord(await p.verify(c, { quote: 'The launch is final', value: 'other', effective_claimed: true }));
+    const good2 = issuedRecord(
+      await p.verify(c, { quote: 'The launch is final', value: 'other', effective_claimed: true }),
+    );
     expect(mergeOne(p, [good, good2])).toHaveLength(1);
     const flip = good.mac.startsWith('0') ? '1' : '0';
     const badMac = { ...good, mac: flip + good.mac.slice(1) };
@@ -180,7 +255,9 @@ describe('T4.5 签发校验(MAC)', () => {
     const noMac = { ...good } as Partial<IssuedRecord>;
     delete noMac.mac;
     for (const bad of [badMac, tampered, foreign, handmade, noMac as IssuedRecord]) {
-      expect(await codeOf(Promise.resolve().then(() => mergeOne(p, [good2, bad])))).toBe('E_RECORD_UNSIGNED');
+      expect(await codeOf(Promise.resolve().then(() => mergeOne(p, [good2, bad])))).toBe(
+        'E_RECORD_UNSIGNED',
+      );
     }
     // 密钥隔离:另一把密钥的 verify 也拒绝本记录
     expect(createAuthenticator().verify(good)).toBe(false);
@@ -199,20 +276,50 @@ describe('T4.6 判定器契约(覆盖全部字段;fake 与真判定器同样被�
   };
   it('verdicts 缺字段 -> E_JUDGE_INCOMPLETE(自写判定器)', async () => {
     const p = await buildPipe(docs, { judge: incomplete });
-    expect(await codeOf(p.verify(p.chunkOf('docs/a.md'), { quote: '即日起启用' }))).toBe('E_JUDGE_INCOMPLETE');
+    expect(await codeOf(p.verify(p.chunkOf('docs/a.md'), { quote: '即日起启用' }))).toBe(
+      'E_JUDGE_INCOMPLETE',
+    );
   });
   it('strict 的 fake:规则没覆盖全部请求字段 -> E_JUDGE_INCOMPLETE;非 strict 的 fake 用 default 补全(声明在案)', async () => {
-    const strict = new FakeSupportJudge({ rules: [{ match: () => true, verdicts: { entity: 'supported' } }], strict: true });
-    await expect(strict.judge({ chunk_text: 'c', quote: 'qqqq', fields: { entity: 'e', attribute: 'a' } })).rejects.toMatchObject({ code: 'E_JUDGE_INCOMPLETE' });
-    const lax = new FakeSupportJudge({ rules: [{ match: () => true, verdicts: { entity: 'unsupported' } }], default: 'partial' });
-    const r = await lax.judge({ chunk_text: 'c', quote: 'qqqq', fields: { entity: 'e', attribute: 'a' } });
+    const strict = new FakeSupportJudge({
+      rules: [{ match: () => true, verdicts: { entity: 'supported' } }],
+      strict: true,
+    });
+    await expect(
+      strict.judge({ chunk_text: 'c', quote: 'qqqq', fields: { entity: 'e', attribute: 'a' } }),
+    ).rejects.toMatchObject({ code: 'E_JUDGE_INCOMPLETE' });
+    const lax = new FakeSupportJudge({
+      rules: [{ match: () => true, verdicts: { entity: 'unsupported' } }],
+      default: 'partial',
+    });
+    const r = await lax.judge({
+      chunk_text: 'c',
+      quote: 'qqqq',
+      fields: { entity: 'e', attribute: 'a' },
+    });
     expect(r).toEqual({ kind: 'ok', verdicts: { entity: 'unsupported', attribute: 'partial' } });
   });
   it('assertVerdictCoverage 直接单测:缺任一请求字段即抛', () => {
-    const req: JudgeRequest = { chunk_text: 'c', quote: 'qqqq', fields: { entity: 'e', attribute: 'a', value: 'v' } };
-    expect(() => assertVerdictCoverage(req, { kind: 'ok', verdicts: { entity: 'supported', attribute: 'supported', value: 'supported' } })).not.toThrow();
-    expect(() => assertVerdictCoverage(req, { kind: 'ok', verdicts: { entity: 'supported', attribute: 'supported' } })).toThrow(/E_JUDGE_INCOMPLETE/);
-    expect(() => assertVerdictCoverage(req, { kind: 'ok', verdicts: {} })).toThrow(/E_JUDGE_INCOMPLETE/);
+    const req: JudgeRequest = {
+      chunk_text: 'c',
+      quote: 'qqqq',
+      fields: { entity: 'e', attribute: 'a', value: 'v' },
+    };
+    expect(() =>
+      assertVerdictCoverage(req, {
+        kind: 'ok',
+        verdicts: { entity: 'supported', attribute: 'supported', value: 'supported' },
+      }),
+    ).not.toThrow();
+    expect(() =>
+      assertVerdictCoverage(req, {
+        kind: 'ok',
+        verdicts: { entity: 'supported', attribute: 'supported' },
+      }),
+    ).toThrow(/E_JUDGE_INCOMPLETE/);
+    expect(() => assertVerdictCoverage(req, { kind: 'ok', verdicts: {} })).toThrow(
+      /E_JUDGE_INCOMPLETE/,
+    );
   });
 });
 
@@ -222,7 +329,12 @@ describe('判定请求与失败路径', () => {
     const spy: SupportJudge = {
       async judge(req) {
         seen.push(req);
-        return { kind: 'ok', verdicts: Object.fromEntries(Object.keys(req.fields).map((k) => [k, 'supported'])) as never };
+        return {
+          kind: 'ok',
+          verdicts: Object.fromEntries(
+            Object.keys(req.fields).map((k) => [k, 'supported']),
+          ) as never,
+        };
       },
     };
     const p = await buildPipe(docs, { judge: spy });
@@ -235,14 +347,41 @@ describe('判定请求与失败路径', () => {
       scope: 'prod',
       supersedes: { target_value: 'old', quote: '即日起启用' },
     });
-    expect(Object.keys(seen[0]?.fields ?? {}).sort()).toEqual(['attribute', 'entity', 'statement', 'value']);
-    expect(Object.keys(seen[1]?.fields ?? {}).sort()).toEqual(
-      ['attribute', 'effective', 'effective_date', 'entity', 'scope', 'statement', 'supersedes_target', 'value'],
-    );
+    expect(Object.keys(seen[0]?.fields ?? {}).sort()).toEqual([
+      'attribute',
+      'entity',
+      'statement',
+      'value',
+    ]);
+    expect(Object.keys(seen[1]?.fields ?? {}).sort()).toEqual([
+      'attribute',
+      'effective',
+      'effective_date',
+      'entity',
+      'scope',
+      'statement',
+      'supersedes_target',
+      'value',
+    ]);
     expect(seen[0]?.chunk_text).toBe(c.text);
     expect(seen[0]?.fields.entity).toBe('task:k:alpha');
-    const direct = buildJudgeRequest({ entity_type: 't', entity_key: 'k', attribute: 'a', statement: 's', value: 'v', effective_claimed: false, scope_claimed: false, quote: 'q', chunk_text: 'x' } as unknown as Parameters<typeof buildJudgeRequest>[0]);
-    expect(Object.keys(direct.fields).sort()).toEqual(['attribute', 'entity', 'statement', 'value']);
+    const direct = buildJudgeRequest({
+      entity_type: 't',
+      entity_key: 'k',
+      attribute: 'a',
+      statement: 's',
+      value: 'v',
+      effective_claimed: false,
+      scope_claimed: false,
+      quote: 'q',
+      chunk_text: 'x',
+    } as unknown as Parameters<typeof buildJudgeRequest>[0]);
+    expect(Object.keys(direct.fields).sort()).toEqual([
+      'attribute',
+      'entity',
+      'statement',
+      'value',
+    ]);
   });
   it.each([
     ['policy_refusal', { kind: 'gap', code: 'judge_refused' }],
@@ -250,11 +389,19 @@ describe('判定请求与失败路径', () => {
     ['protocol_error', { kind: 'judge_failed', cause: 'protocol_error' }],
     ['usage_unknown', { kind: 'judge_failed', cause: 'usage_unknown' }],
   ] as const)('判定器 failed(%s)的处理', async (cause, expected) => {
-    const p = await buildPipe(docs, { judge: new FakeSupportJudge({ rules: [{ match: () => true, fail: cause }] }) });
+    const p = await buildPipe(docs, {
+      judge: new FakeSupportJudge({ rules: [{ match: () => true, fail: cause }] }),
+    });
     expect(await p.verify(p.chunkOf('docs/a.md'), { quote: '即日起启用' })).toMatchObject(expected);
   });
   it('fake.judge_script 声明式规则:quote_contains 命中,先匹配先得;default 生效', async () => {
-    const j = judgeFromScript({ rules: [{ quote_contains: '草案', verdicts: { statement: 'unsupported' } }, { quote_contains: '拒绝', fail: 'policy_refusal' }], default: 'supported' });
+    const j = judgeFromScript({
+      rules: [
+        { quote_contains: '草案', verdicts: { statement: 'unsupported' } },
+        { quote_contains: '拒绝', fail: 'policy_refusal' },
+      ],
+      default: 'supported',
+    });
     const p = await buildPipe(docs, { judge: j });
     const c = p.chunkOf('docs/a.md');
     expect((await p.verify(c, { quote: '草案:拟改为 B' })).kind).toBe('gap');

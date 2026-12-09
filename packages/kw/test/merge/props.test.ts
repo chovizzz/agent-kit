@@ -1,7 +1,13 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { factIdFor } from '../../src/merge/merger.js';
-import type { Fact, IssuedRecord, LostReason, MergeInput, RejectedHint } from '../../src/ports/types.js';
+import type {
+  Fact,
+  IssuedRecord,
+  LostReason,
+  MergeInput,
+  RejectedHint,
+} from '../../src/ports/types.js';
 import { codeOf } from '../helpers/pipe.js';
 import { PROJECT, SNAPSHOT_DATE, lostReason, makeKit } from '../helpers/records.js';
 import type { RecSpec } from '../helpers/records.js';
@@ -28,8 +34,10 @@ const specArb = fc.record({
 type Spec = Omit<RecSpec, 'n'>;
 const specsArb = fc.array(specArb, { maxLength: 12 });
 
-const stripUndef = (s: Spec): Spec => Object.fromEntries(Object.entries(s).filter(([, v]) => v !== undefined)) as Spec;
-const build = (specs: Spec[]): IssuedRecord[] => specs.map((s, n) => kit.rec({ ...stripUndef(s), n }));
+const stripUndef = (s: Spec): Spec =>
+  Object.fromEntries(Object.entries(s).filter(([, v]) => v !== undefined)) as Spec;
+const build = (specs: Spec[]): IssuedRecord[] =>
+  specs.map((s, n) => kit.rec({ ...stripUndef(s), n }));
 
 const hintArb = fc.record({
   key: fc.constantFrom(...KEYS),
@@ -42,7 +50,11 @@ const lostArb = fc.subarray([...KEYS]);
 
 type Hint = { key: string; authority: number; value_norm: string; date: string | undefined };
 type Env = { specs: Spec[]; hints: Hint[]; lostKeys: string[] };
-const envArb: fc.Arbitrary<Env> = fc.record({ specs: specsArb, hints: hintsArb, lostKeys: lostArb });
+const envArb: fc.Arbitrary<Env> = fc.record({
+  specs: specsArb,
+  hints: hintsArb,
+  lostKeys: lostArb,
+});
 
 function factIdOfKey(key: string): string {
   return factIdFor(PROJECT, kit.rec({ value: 'a', key }));
@@ -62,11 +74,17 @@ function inputOf(env: Env, records: IssuedRecord[]): Partial<MergeInput> {
 }
 
 const effOf = (r: IssuedRecord): boolean =>
-  r.has_effective_statement && (r.claim.effective_date === undefined || r.claim.effective_date <= SNAPSHOT_DATE);
+  r.has_effective_statement &&
+  (r.claim.effective_date === undefined || r.claim.effective_date <= SNAPSHOT_DATE);
 
-const byFact = (facts: Fact[], key: string): Fact | undefined => facts.find((f) => f.entity_key === `k:${key}`);
+const byFact = (facts: Fact[], key: string): Fact | undefined =>
+  facts.find((f) => f.entity_key === `k:${key}`);
 const statusMap = (facts: Fact[]): Map<string, string> =>
-  new Map(facts.flatMap((f) => f.rows.map((r) => [`${f.fact_id}/${r.row_id}`, `${r.status}/${r.reason}`] as const)));
+  new Map(
+    facts.flatMap((f) =>
+      f.rows.map((r) => [`${f.fact_id}/${r.row_id}`, `${r.status}/${r.reason}`] as const),
+    ),
+  );
 
 describe('PM1 全函数', () => {
   it('任意合法输入不抛错;每个值组恰有一行;每行状态 ∈ 四值', () => {
@@ -83,7 +101,8 @@ describe('PM1 全函数', () => {
           }
           const norms = new Set(mine.map((r) => r.claim.value_norm));
           expect(f?.rows.map((r) => r.value_norm).sort()).toEqual([...norms].sort());
-          for (const row of f?.rows ?? []) expect(['current', 'superseded', 'conflict', 'unconfirmed']).toContain(row.status);
+          for (const row of f?.rows ?? [])
+            expect(['current', 'superseded', 'conflict', 'unconfirmed']).toContain(row.status);
         }
       }),
       RUNS,
@@ -109,7 +128,9 @@ describe('PM2 顺序无关 / PM3 幂等去重', () => {
       fc.property(envArb, fc.nat(12), (env, cut) => {
         const recs = build(env.specs);
         const inp = inputOf(env, recs);
-        expect(kit.merge([...recs, ...recs.slice(0, cut), ...recs], inp)).toEqual(kit.merge(recs, inp));
+        expect(kit.merge([...recs, ...recs.slice(0, cut), ...recs], inp)).toEqual(
+          kit.merge(recs, inp),
+        );
       }),
       RUNS,
     );
@@ -125,7 +146,13 @@ describe('PM4–PM6, PM9, PM14 结构性质', () => {
           const cur = f.rows.filter((r) => r.status === 'current');
           expect(cur.length).toBeLessThanOrEqual(1);
           if (cur.length === 1) expect(f.rows.some((r) => r.status === 'conflict')).toBe(false);
-          expect(f.outcome).toBe(cur.length ? 'current' : f.rows.some((r) => r.status === 'conflict') ? 'conflict' : 'unconfirmed');
+          expect(f.outcome).toBe(
+            cur.length
+              ? 'current'
+              : f.rows.some((r) => r.status === 'conflict')
+                ? 'conflict'
+                : 'unconfirmed',
+          );
         }
       }),
       RUNS,
@@ -160,7 +187,8 @@ describe('PM4–PM6, PM9, PM14 结构性质', () => {
         const inp = inputOf(env, recs);
         const out = kit.merge(recs, inp);
         for (const f of out.facts) {
-          if (inp.lost?.has(f.fact_id)) expect(f.rows.some((r) => r.status === 'current')).toBe(false);
+          if (inp.lost?.has(f.fact_id))
+            expect(f.rows.some((r) => r.status === 'current')).toBe(false);
         }
       }),
       RUNS,
@@ -209,7 +237,9 @@ describe('PM4–PM6, PM9, PM14 结构性质', () => {
         const recs = build(env.specs);
         for (const f of kit.merge(recs, inputOf(env, recs)).facts) {
           for (const row of f.rows.filter((r) => r.status === 'current')) {
-            const effAuth = recs.filter((r) => row.record_ids.includes(r.record_id) && effOf(r)).map((r) => r.authority);
+            const effAuth = recs
+              .filter((r) => row.record_ids.includes(r.record_id) && effOf(r))
+              .map((r) => r.authority);
             expect(effAuth).toContain(row.max_authority);
             expect(row.max_authority).toBe(Math.max(...effAuth));
           }
@@ -219,7 +249,11 @@ describe('PM4–PM6, PM9, PM14 结构性质', () => {
     );
   });
   it('PM14 构造:权威 90 未生效 + 权威 10 已生效的组 A(g)=10,不得越过权威 50 的已生效他值', () => {
-    const rs = [kit.rec({ value: 'g', authority: 90, eff: false }), kit.rec({ value: 'g', authority: 10, n: 1 }), kit.rec({ value: 'h', authority: 50, n: 2 })];
+    const rs = [
+      kit.rec({ value: 'g', authority: 90, eff: false }),
+      kit.rec({ value: 'g', authority: 10, n: 1 }),
+      kit.rec({ value: 'h', authority: 50, n: 2 }),
+    ];
     const f = kit.fact(rs);
     expect(f.rows.find((r) => r.value_norm === 'h')?.status).toBe('current');
   });
@@ -288,7 +322,8 @@ describe('PM7 hedged 惰性 / PM10 权威单调 / PM11 提示单调', () => {
         const before = statusMap(kit.merge(recs, inputOf(env, recs)).facts);
         const more = inputOf({ ...env, lostKeys: [...KEYS] }, recs);
         const after = statusMap(kit.merge(recs, more).facts);
-        for (const [k, v] of after) if (v.startsWith('current/')) expect(before.get(k)?.startsWith('current/')).toBe(true);
+        for (const [k, v] of after)
+          if (v.startsWith('current/')) expect(before.get(k)?.startsWith('current/')).toBe(true);
       }),
       RUNS,
     );
@@ -298,19 +333,26 @@ describe('PM7 hedged 惰性 / PM10 权威单调 / PM11 提示单调', () => {
 describe('PM12 未签发拒收(负例)', () => {
   it('任一记录的 mac 被改动 / 内容被改动 -> E_RECORD_UNSIGNED', async () => {
     await fc.assert(
-      fc.asyncProperty(specsArb.filter((a) => a.length > 0), fc.nat(), fc.constantFrom('mac', 'authority', 'value'), async (specs, at, what) => {
-        const recs = build(specs);
-        const i = at % recs.length;
-        const r = recs[i] as IssuedRecord;
-        const bad: IssuedRecord =
-          what === 'mac'
-            ? { ...r, mac: (r.mac.startsWith('0') ? '1' : '0') + r.mac.slice(1) }
-            : what === 'authority'
-              ? { ...r, authority: r.authority === 10 ? 50 : 10 }
-              : { ...r, claim: { ...r.claim, value: r.claim.value + 'x' } };
-        const mixed = recs.map((x, j) => (j === i ? bad : x));
-        expect(await codeOf(Promise.resolve().then(() => kit.merge(mixed)))).toBe('E_RECORD_UNSIGNED');
-      }),
+      fc.asyncProperty(
+        specsArb.filter((a) => a.length > 0),
+        fc.nat(),
+        fc.constantFrom('mac', 'authority', 'value'),
+        async (specs, at, what) => {
+          const recs = build(specs);
+          const i = at % recs.length;
+          const r = recs[i] as IssuedRecord;
+          const bad: IssuedRecord =
+            what === 'mac'
+              ? { ...r, mac: (r.mac.startsWith('0') ? '1' : '0') + r.mac.slice(1) }
+              : what === 'authority'
+                ? { ...r, authority: r.authority === 10 ? 50 : 10 }
+                : { ...r, claim: { ...r.claim, value: r.claim.value + 'x' } };
+          const mixed = recs.map((x, j) => (j === i ? bad : x));
+          expect(await codeOf(Promise.resolve().then(() => kit.merge(mixed)))).toBe(
+            'E_RECORD_UNSIGNED',
+          );
+        },
+      ),
       RUNS,
     );
   });
@@ -319,31 +361,41 @@ describe('PM12 未签发拒收(负例)', () => {
 describe('PM13 环', () => {
   it('同权威 A↔B 互相取代 => 两行 conflict(supersede_cycle),发出边不使第三组被取代;加更高权威已生效 C => C current、A/B unconfirmed(outranked) 且 dissent,PM4 仍成立', () => {
     fc.assert(
-      fc.property(fc.constantFrom(10, 50, 90), fc.constantFrom(...DATES), fc.boolean(), (auth, date, withThird) => {
-        const dateSpec = date === undefined ? {} : { date };
-        const rs = [
-          kit.rec({ value: 'a', supersedes: 'b', authority: auth, ...dateSpec }),
-          kit.rec({ value: 'b', supersedes: 'a', authority: auth, n: 1, ...dateSpec }),
-          ...(withThird ? [kit.rec({ value: 'd', authority: auth, n: 2 })] : []),
-        ];
-        const cyc = kit.fact(rs);
-        const future = date !== undefined && date > SNAPSHOT_DATE;
-        if (!future) {
-          expect(cyc.rows.find((r) => r.value_norm === 'a')?.reason).toBe('supersede_cycle');
-          expect(cyc.rows.find((r) => r.value_norm === 'b')?.reason).toBe('supersede_cycle');
-          expect(cyc.rows.find((r) => r.value_norm === 'd')?.status ?? 'conflict').not.toBe('superseded');
-        }
-        if (auth < 90) {
-          const c = kit.rec({ value: 'c', authority: 90, n: 9 });
-          const f = kit.fact([...rs, c]);
-          expect(f.rows.find((r) => r.value_norm === 'c')?.status).toBe('current');
-          for (const v of ['a', 'b'])
-            expect(f.rows.find((r) => r.value_norm === v)).toMatchObject({ status: 'unconfirmed', reason: 'outranked' });
-          expect(f.flags.dissent).toBe(true);
-          expect(f.rows.filter((r) => r.status === 'current').length).toBe(1);
-          expect(f.rows.some((r) => r.status === 'conflict')).toBe(false);
-        }
-      }),
+      fc.property(
+        fc.constantFrom(10, 50, 90),
+        fc.constantFrom(...DATES),
+        fc.boolean(),
+        (auth, date, withThird) => {
+          const dateSpec = date === undefined ? {} : { date };
+          const rs = [
+            kit.rec({ value: 'a', supersedes: 'b', authority: auth, ...dateSpec }),
+            kit.rec({ value: 'b', supersedes: 'a', authority: auth, n: 1, ...dateSpec }),
+            ...(withThird ? [kit.rec({ value: 'd', authority: auth, n: 2 })] : []),
+          ];
+          const cyc = kit.fact(rs);
+          const future = date !== undefined && date > SNAPSHOT_DATE;
+          if (!future) {
+            expect(cyc.rows.find((r) => r.value_norm === 'a')?.reason).toBe('supersede_cycle');
+            expect(cyc.rows.find((r) => r.value_norm === 'b')?.reason).toBe('supersede_cycle');
+            expect(cyc.rows.find((r) => r.value_norm === 'd')?.status ?? 'conflict').not.toBe(
+              'superseded',
+            );
+          }
+          if (auth < 90) {
+            const c = kit.rec({ value: 'c', authority: 90, n: 9 });
+            const f = kit.fact([...rs, c]);
+            expect(f.rows.find((r) => r.value_norm === 'c')?.status).toBe('current');
+            for (const v of ['a', 'b'])
+              expect(f.rows.find((r) => r.value_norm === v)).toMatchObject({
+                status: 'unconfirmed',
+                reason: 'outranked',
+              });
+            expect(f.flags.dissent).toBe(true);
+            expect(f.rows.filter((r) => r.status === 'current').length).toBe(1);
+            expect(f.rows.some((r) => r.status === 'conflict')).toBe(false);
+          }
+        },
+      ),
       RUNS,
     );
   });
@@ -353,23 +405,41 @@ describe('PM13 环', () => {
 
 type Oracle = Map<string, string>; // value_norm -> status/reason(单事实)
 
-function oracle(recs: IssuedRecord[], lost: boolean, hints: Array<{ authority: number; value_norm: string; date?: string | undefined }>): Oracle {
+function oracle(
+  recs: IssuedRecord[],
+  lost: boolean,
+  hints: Array<{ authority: number; value_norm: string; date?: string | undefined }>,
+): Oracle {
   const out: Oracle = new Map();
   const F = recs.filter((r) => !r.hedged);
   const H = recs.filter((r) => r.hedged);
   const norms = [...new Set(F.map((r) => r.claim.value_norm))].sort();
-  type G = { n: string; A: number; D: string | undefined; explicit: boolean; future: boolean; recs: IssuedRecord[] };
+  type G = {
+    n: string;
+    A: number;
+    D: string | undefined;
+    explicit: boolean;
+    future: boolean;
+    recs: IssuedRecord[];
+  };
   const gs: G[] = norms.map((n) => {
     const rs = F.filter((r) => r.claim.value_norm === n);
     const effs = rs.filter(effOf);
     const carriers = effs.length > 0 ? effs : rs;
-    const ds = carriers.map((r) => r.claim.effective_date).filter((d): d is string => d !== undefined);
+    const ds = carriers
+      .map((r) => r.claim.effective_date)
+      .filter((d): d is string => d !== undefined);
     return {
       n,
       A: Math.max(...carriers.map((r) => r.authority)),
       D: ds.length ? ds.sort().at(-1) : undefined,
       explicit: effs.length > 0,
-      future: rs.some((r) => r.has_effective_statement && r.claim.effective_date !== undefined && r.claim.effective_date > SNAPSHOT_DATE),
+      future: rs.some(
+        (r) =>
+          r.has_effective_statement &&
+          r.claim.effective_date !== undefined &&
+          r.claim.effective_date > SNAPSHOT_DATE,
+      ),
       recs: rs,
     };
   });
@@ -382,7 +452,8 @@ function oracle(recs: IssuedRecord[], lost: boolean, hints: Array<{ authority: n
       const w = g(t);
       if (!w || w.n === x.n) continue;
       if (r.authority < w.A) continue;
-      if (r.claim.effective_date !== undefined && w.D !== undefined && r.claim.effective_date < w.D) continue;
+      if (r.claim.effective_date !== undefined && w.D !== undefined && r.claim.effective_date < w.D)
+        continue;
       edge.add(`${x.n}>${w.n}`);
     }
   }
@@ -411,19 +482,26 @@ function oracle(recs: IssuedRecord[], lost: boolean, hints: Array<{ authority: n
   const Astar = Math.max(...pool.map((x) => x.A));
   const T = pool.filter((x) => x.A === Astar);
   for (const x of gs) {
-    const shadow = hints.some((h) => h.value_norm !== x.n && h.authority >= x.A && !(h.date !== undefined && x.D !== undefined && h.date < x.D));
+    const shadow = hints.some(
+      (h) =>
+        h.value_norm !== x.n &&
+        h.authority >= x.A &&
+        !(h.date !== undefined && x.D !== undefined && h.date < x.D),
+    );
     let v: string;
     if (S.has(x.n)) v = 'superseded/superseded';
     else if (x.A < Astar) v = 'unconfirmed/outranked';
     else if (inCycle(x.n)) v = 'conflict/supersede_cycle';
     else if (T.length >= 2) v = 'conflict/same_authority_disagreement';
-    else if (!x.explicit) v = x.future ? 'unconfirmed/future_effective' : 'unconfirmed/no_effective_statement';
+    else if (!x.explicit)
+      v = x.future ? 'unconfirmed/future_effective' : 'unconfirmed/no_effective_statement';
     else if (lost) v = 'unconfirmed/lost_source';
     else if (shadow) v = 'unconfirmed/shadowed_by_unverified';
     else v = 'current/current';
     out.set(x.n, v);
   }
-  for (const r of H) if (!out.has(r.claim.value_norm)) out.set(r.claim.value_norm, 'unconfirmed/hedged');
+  for (const r of H)
+    if (!out.has(r.claim.value_norm)) out.set(r.claim.value_norm, 'unconfirmed/hedged');
   return out;
 }
 
@@ -441,7 +519,9 @@ describe('差分:Merger 与独立参考实现逐行一致(覆盖 R1–R9、H1 �
           const want = oracle(
             mine,
             env.lostKeys.includes(key),
-            env.hints.filter((h) => h.key === key).map((h) => ({ authority: h.authority, value_norm: h.value_norm, date: h.date })),
+            env.hints
+              .filter((h) => h.key === key)
+              .map((h) => ({ authority: h.authority, value_norm: h.value_norm, date: h.date })),
           );
           const f = byFact(out.facts, key) as Fact;
           const got = new Map(f.rows.map((r) => [r.value_norm, `${r.status}/${r.reason}`]));
@@ -453,9 +533,17 @@ describe('差分:Merger 与独立参考实现逐行一致(覆盖 R1–R9、H1 �
     );
     // 生成器本身要能到达全表(否则「覆盖全表」是空话):每条规则至少被随机命中过一次
     for (const need of [
-      'superseded/superseded', 'unconfirmed/outranked', 'conflict/supersede_cycle', 'conflict/same_authority_disagreement',
-      'unconfirmed/future_effective', 'unconfirmed/no_effective_statement', 'unconfirmed/lost_source',
-      'unconfirmed/shadowed_by_unverified', 'current/current', 'unconfirmed/hedged',
-    ]) expect(seenRules.has(need), need).toBe(true);
+      'superseded/superseded',
+      'unconfirmed/outranked',
+      'conflict/supersede_cycle',
+      'conflict/same_authority_disagreement',
+      'unconfirmed/future_effective',
+      'unconfirmed/no_effective_statement',
+      'unconfirmed/lost_source',
+      'unconfirmed/shadowed_by_unverified',
+      'current/current',
+      'unconfirmed/hedged',
+    ])
+      expect(seenRules.has(need), need).toBe(true);
   });
 });

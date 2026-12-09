@@ -121,6 +121,7 @@ export function parseJson(bytes: Uint8Array): JsonDoc {
           ws();
           if (s[i] !== '"') return bad();
           const k = parseString();
+          // MUTATION-ANCHOR: M-LOC-JSONDUP
           if (seen.has(k.value)) throw new ParseReject('json_duplicate_member');
           seen.add(k.value);
           ws();

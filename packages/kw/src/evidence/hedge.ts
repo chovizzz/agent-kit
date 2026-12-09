@@ -37,6 +37,7 @@ const EN_RE = new RegExp(
 );
 
 export function isHedgedText(text: string, language: 'zh' | 'en'): boolean {
+  // MUTATION-ANCHOR: M-HEDGE
   if (language === 'zh') return HEDGE_ZH.some((w) => text.includes(w));
   return EN_RE.test(text);
 }

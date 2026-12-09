@@ -55,7 +55,8 @@ describe('超长再切(> 6000 字)', () => {
     const t = `# T\n${body}`;
     const bs = mdBlocks(t, true);
     expect(bs.length).toBeGreaterThanOrEqual(2);
-    for (const b of bs) expect(cpLength(t.slice(b.start, b.end))).toBeLessThanOrEqual(MAX_CHUNK_CHARS);
+    for (const b of bs)
+      expect(cpLength(t.slice(b.start, b.end))).toBeLessThanOrEqual(MAX_CHUNK_CHARS);
     expect(bs.map((b) => t.slice(b.start, b.end)).join('')).toBe(t);
     expect(bs.map((b) => b.sub)).toEqual(bs.map((_, i) => i));
     expect(new Set(bs.map((b) => b.occurrence))).toEqual(new Set([0]));
@@ -67,10 +68,13 @@ describe('超长再切(> 6000 字)', () => {
     for (const b of bs) {
       const s = t.slice(b.start, b.end);
       expect(cpLength(s)).toBeLessThanOrEqual(MAX_CHUNK_CHARS);
-      expect(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(s)).toBe(false);
+      expect(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(s)).toBe(
+        false,
+      );
     }
     expect(bs.map((b) => t.slice(b.start, b.end)).join('')).toBe(t);
-    const lines = Array.from({ length: 400 }, (_, i) => `line ${i} ${'x'.repeat(30)}`).join('\n') + '\n';
+    const lines =
+      Array.from({ length: 400 }, (_, i) => `line ${i} ${'x'.repeat(30)}`).join('\n') + '\n';
     const bl = mdBlocks(`# T\n${lines}`, true);
     expect(bl.length).toBeGreaterThanOrEqual(2);
   });
@@ -125,7 +129,8 @@ describe('经快照切块:字节区间与块 id', () => {
       w.mem.writeFile('/c/docs/a.md', '# A\r\nline one\r\n# B\r\nline two\r\n');
     });
     const bytes = await p.snap.readVerified('docs/a.md');
-    for (const c of p.chunks) expect(new TextDecoder().decode(bytes.subarray(c.span.start, c.span.end))).toBe(c.text);
+    for (const c of p.chunks)
+      expect(new TextDecoder().decode(bytes.subarray(c.span.start, c.span.end))).toBe(c.text);
     expect(p.chunks[0]?.text).toBe('# A\r\nline one\r\n');
   });
   it('非 UTF-8 文件在快照阶段被拒收,不会到切块(读取层已验证)', async () => {

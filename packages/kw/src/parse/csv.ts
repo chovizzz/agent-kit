@@ -91,15 +91,18 @@ export function csvTable(doc: CsvDoc, hasHeader: boolean): CsvTable {
   const first = rows[0] as CsvField[];
   const columns = first.length;
   if (hasHeader) {
+    // MUTATION-ANCHOR: M-LOC-HEADER
     header = first;
     body = rows.slice(1);
     const names = new Set<string>();
     for (const h of header) {
       if (h.value.length === 0) throw new ParseReject('csv_empty_header');
+      // MUTATION-ANCHOR: M-LOC-DUPHEADER
       if (names.has(h.value)) throw new ParseReject('csv_duplicate_header');
       names.add(h.value);
     }
   }
+  // MUTATION-ANCHOR: M-LOC-MULTILINE
   const records = body.map((fields, record_index) => {
     if (fields.length !== columns) throw new ParseReject('csv_ragged_row');
     return { record_index, fields };

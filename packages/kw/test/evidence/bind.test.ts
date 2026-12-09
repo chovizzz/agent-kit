@@ -69,12 +69,16 @@ describe('md 逐字校验与定位(§5.2)', () => {
   });
   it('T3.9 同一块内引文出现两次 -> quote_ambiguous;重叠出现也算两次', async () => {
     const p = await buildPipe(mdWorld);
-    expect(rejectedCode(await p.verify(p.chunkOf('docs/a.md', 1), { quote: 'open' }))).toBe('quote_ambiguous');
+    expect(rejectedCode(await p.verify(p.chunkOf('docs/a.md', 1), { quote: 'open' }))).toBe(
+      'quote_ambiguous',
+    );
     const q = await buildPipe((w) => {
       w.addSource('docs', '/c/docs');
       w.mem.writeFile('/c/docs/o.md', '# T\naaaaa\n');
     });
-    expect(rejectedCode(await q.verify(q.chunkOf('docs/o.md'), { quote: 'aaaa' }))).toBe('quote_ambiguous');
+    expect(rejectedCode(await q.verify(q.chunkOf('docs/o.md'), { quote: 'aaaa' }))).toBe(
+      'quote_ambiguous',
+    );
   });
   it('逐字:不做大小写 / 空白 / 换行 / Unicode 规范化', async () => {
     const p = await buildPipe((w) => {
@@ -86,7 +90,9 @@ describe('md 逐字校验与定位(§5.2)', () => {
     expect(rejectedCode(await p.verify(c, { quote: 'hello  world' }))).toBe('quote_not_found');
     expect(rejectedCode(await p.verify(c, { quote: 'Hello World' }))).toBe('quote_not_found');
     expect(rejectedCode(await p.verify(c, { quote: 'two\n\u00e9clair' }))).toBe('quote_not_found'); // 文件里是 CRLF
-    expect(issuedRecord(await p.verify(c, { quote: 'two\r\n\u00e9clair' })).quote).toBe('two\r\n\u00e9clair');
+    expect(issuedRecord(await p.verify(c, { quote: 'two\r\n\u00e9clair' })).quote).toBe(
+      'two\r\n\u00e9clair',
+    );
     expect(rejectedCode(await p.verify(c, { quote: 'e\u0301clair' }))).toBe('quote_not_found');
   });
   it('模型声明的区间 / 路径 / 哈希被忽略:证据身份由代码重算', async () => {
@@ -134,7 +140,11 @@ describe('第 7 步:字段校验(封闭码表逐个覆盖)', () => {
     ['value_invalid(空白)', { value: '   ' }, 'value_invalid'],
     ['value_invalid(过长)', { value: 'v'.repeat(MAX_VALUE_CHARS + 1) }, 'value_invalid'],
     ['statement_invalid(空白)', { statement: ' ' }, 'statement_invalid'],
-    ['statement_invalid(过长)', { statement: 's'.repeat(MAX_VALUE_CHARS + 1) }, 'statement_invalid'],
+    [
+      'statement_invalid(过长)',
+      { statement: 's'.repeat(MAX_VALUE_CHARS + 1) },
+      'statement_invalid',
+    ],
   ];
   it.each(cases)('%s', async (_n, over, code) => {
     const p = await buildPipe(mdWorld);
@@ -154,7 +164,16 @@ describe('第 7 步:字段校验(封闭码表逐个覆盖)', () => {
   it('unknown_chunk:块 id 不存在于当前快照(chunk 为 undefined)', async () => {
     const p = await buildPipe(mdWorld);
     const o = await p.verifier.verify(
-      { chunk_id: 'nope', quote: 'status of Alpha', statement_type: 'status', entity_type: 'task', entity_key: 'A', attribute: 'status', value: 'v', statement: 's' },
+      {
+        chunk_id: 'nope',
+        quote: 'status of Alpha',
+        statement_type: 'status',
+        entity_type: 'task',
+        entity_key: 'A',
+        attribute: 'status',
+        value: 'v',
+        statement: 's',
+      },
       undefined,
       p.snap,
     );
@@ -162,9 +181,19 @@ describe('第 7 步:字段校验(封闭码表逐个覆盖)', () => {
   });
   it('封闭码表:每个 reject code 在本文件或 structured 用例里至少触发一次(覆盖清单与枚举同步)', () => {
     const covered = new Set([
-      'unknown_chunk', 'bad_field', 'quote_length', 'quote_not_found', 'quote_ambiguous',
-      'unknown_entity_type', 'unknown_attribute', 'bad_entity_key', 'reserved_key_prefix',
-      'statement_type_not_allowed', 'bad_effective_date', 'value_invalid', 'statement_invalid',
+      'unknown_chunk',
+      'bad_field',
+      'quote_length',
+      'quote_not_found',
+      'quote_ambiguous',
+      'unknown_entity_type',
+      'unknown_attribute',
+      'bad_entity_key',
+      'reserved_key_prefix',
+      'statement_type_not_allowed',
+      'bad_effective_date',
+      'value_invalid',
+      'statement_invalid',
       'derived_text_sensitive',
     ]);
     expect([...covered].sort()).toEqual([...VERIFIER_REJECT_CODES].sort());
@@ -183,10 +212,16 @@ describe('取代边(第 6 步):失败只丢弃边', () => {
   it('取代引文找不到 -> 主声明照常签发,取代边丢弃并计数 supersede_edge_rejected', async () => {
     const p = await buildPipe(mdWorld);
     const c = p.chunkOf('docs/a.md', 0);
-    const ok = await p.verify(c, { quote: 'status of Alpha', supersedes: { target_value: 'open', quote: 'status of Alpha' } });
+    const ok = await p.verify(c, {
+      quote: 'status of Alpha',
+      supersedes: { target_value: 'open', quote: 'status of Alpha' },
+    });
     const good = issuedRecord(ok);
     expect(good.claim.supersedes?.target_value_norm).toBe('open');
-    const bad = await p.verify(c, { quote: 'status of Alpha', supersedes: { target_value: 'open', quote: 'not in this block' } });
+    const bad = await p.verify(c, {
+      quote: 'status of Alpha',
+      supersedes: { target_value: 'open', quote: 'not in this block' },
+    });
     const r = issuedRecord(bad);
     expect(r.claim.supersedes).toBeUndefined();
     expect(bad.kind === 'issued' && bad.notes.supersede_edge_rejected).toBe(true);
@@ -215,7 +250,10 @@ describe('JSON 证据:校验对象是解码值(T3.4)', () => {
     const p = await buildPipe(jsonWorld);
     const c = p.chunkOf('j/a.json');
     const r = issuedRecord(
-      await p.verify(c, { quote: '中文测试', field: { kind: 'json', record_index: 0, pointer: '/status' } }),
+      await p.verify(c, {
+        quote: '中文测试',
+        field: { kind: 'json', record_index: 0, pointer: '/status' },
+      }),
     );
     const loc = r.evidence.locator as Extract<EvidenceLocator, { kind: 'json' }>;
     expect(loc.value_span.end - loc.value_span.start).toBe(26);
@@ -223,19 +261,27 @@ describe('JSON 证据:校验对象是解码值(T3.4)', () => {
     expect(loc.pointer).toBe('/status');
     expect(loc.record_index).toBe(0);
     const bytes = await p.snap.readVerified('j/a.json');
-    expect(dec.decode(bytes.subarray(loc.value_span.start, loc.value_span.end))).toBe('"\\u4e2d\\u6587\\u6d4b\\u8bd5"');
+    expect(dec.decode(bytes.subarray(loc.value_span.start, loc.value_span.end))).toBe(
+      '"\\u4e2d\\u6587\\u6d4b\\u8bd5"',
+    );
   });
   it('T3.4 字面转义文本(原文里的反斜杠序列)-> quote_not_found', async () => {
     const p = await buildPipe(jsonWorld);
     const c = p.chunkOf('j/a.json');
-    const o = await p.verify(c, { quote: '\\u4e2d\\u6587', field: { kind: 'json', record_index: 0, pointer: '/status' } });
+    const o = await p.verify(c, {
+      quote: '\\u4e2d\\u6587',
+      field: { kind: 'json', record_index: 0, pointer: '/status' },
+    });
     expect(rejectedCode(o)).toBe('quote_not_found');
   });
   it('T3.4 代理对转义:标量区间(dec)与字节区间(value_span)分别断言', async () => {
     const p = await buildPipe(jsonWorld);
     const c = p.chunkOf('j/a.json');
     const r = issuedRecord(
-      await p.verify(c, { quote: 'b😀cd', field: { kind: 'json', record_index: 0, pointer: '/note' } }),
+      await p.verify(c, {
+        quote: 'b😀cd',
+        field: { kind: 'json', record_index: 0, pointer: '/note' },
+      }),
     );
     const loc = r.evidence.locator as Extract<EvidenceLocator, { kind: 'json' }>;
     expect(loc.dec).toEqual({ start: 1, end: 5 }); // a b 😀 c d:标量下标,不是 UTF-16 码元
@@ -247,45 +293,91 @@ describe('JSON 证据:校验对象是解码值(T3.4)', () => {
       w.mem.writeFile('/c/j/a.json', '[{"count":12345,"ratio":1.50,"flag":true}]');
     });
     const c = p.chunkOf('j/a.json');
-    expect(issuedRecord(await p.verify(c, { quote: '12345', field: { kind: 'json', record_index: 0, pointer: '/count' } })).quote).toBe('12345');
-    expect(issuedRecord(await p.verify(c, { quote: '1.50', field: { kind: 'json', record_index: 0, pointer: '/ratio' } })).quote).toBe('1.50');
-    expect(issuedRecord(await p.verify(c, { quote: 'true', field: { kind: 'json', record_index: 0, pointer: '/flag' } })).quote).toBe('true');
+    expect(
+      issuedRecord(
+        await p.verify(c, {
+          quote: '12345',
+          field: { kind: 'json', record_index: 0, pointer: '/count' },
+        }),
+      ).quote,
+    ).toBe('12345');
+    expect(
+      issuedRecord(
+        await p.verify(c, {
+          quote: '1.50',
+          field: { kind: 'json', record_index: 0, pointer: '/ratio' },
+        }),
+      ).quote,
+    ).toBe('1.50');
+    expect(
+      issuedRecord(
+        await p.verify(c, {
+          quote: 'true',
+          field: { kind: 'json', record_index: 0, pointer: '/flag' },
+        }),
+      ).quote,
+    ).toBe('true');
   });
   it('bad_field:缺 field / 种类不符 / null / 空串 / 不存在的指针 / 非标量 / 不在块内的记录', async () => {
     const p = await buildPipe(jsonWorld);
     const c = p.chunkOf('j/a.json');
-    const f = (pointer: string, record_index = 0) => ({ kind: 'json' as const, record_index, pointer });
+    const f = (pointer: string, record_index = 0) => ({
+      kind: 'json' as const,
+      record_index,
+      pointer,
+    });
     const q = { quote: 'same same' };
     expect(rejectedCode(await p.verify(c, { ...q }))).toBe('bad_field');
-    expect(rejectedCode(await p.verify(c, { ...q, field: { kind: 'csv', record_index: 1, column: 0 } }))).toBe('bad_field');
+    expect(
+      rejectedCode(await p.verify(c, { ...q, field: { kind: 'csv', record_index: 1, column: 0 } })),
+    ).toBe('bad_field');
     expect(rejectedCode(await p.verify(c, { quote: 'null', field: f('/nul') }))).toBe('bad_field');
     expect(rejectedCode(await p.verify(c, { quote: 'xxxx', field: f('/e') }))).toBe('bad_field');
     expect(rejectedCode(await p.verify(c, { ...q, field: f('/missing', 1) }))).toBe('bad_field');
     expect(rejectedCode(await p.verify(c, { ...q, field: f('', 1) }))).toBe('bad_field');
     expect(rejectedCode(await p.verify(c, { ...q, field: f('/status', 9) }))).toBe('bad_field');
     // 正向控制:同一引文放在正确字段通过
-    expect(issuedRecord(await p.verify(c, { ...q, field: f('/status', 1) })).quote).toBe('same same');
+    expect(issuedRecord(await p.verify(c, { ...q, field: f('/status', 1) })).quote).toBe(
+      'same same',
+    );
   });
   it('键名不是证据:引文等于成员名 `status` -> quote_not_found', async () => {
     const p = await buildPipe(jsonWorld);
     const c = p.chunkOf('j/a.json');
-    const o = await p.verify(c, { quote: 'status', field: { kind: 'json', record_index: 1, pointer: '/status' } });
+    const o = await p.verify(c, {
+      quote: 'status',
+      field: { kind: 'json', record_index: 1, pointer: '/status' },
+    });
     expect(rejectedCode(o)).toBe('quote_not_found');
   });
   it('实体键由代码依据展示键派生:模型给的键被忽略;d:/r: 前缀也不触发 reserved_key_prefix', async () => {
     const p = await buildPipe(jsonWorld);
     const c = p.chunkOf('j/a.json');
     const f = { kind: 'json' as const, record_index: 1, pointer: '/status' };
-    const r = issuedRecord(await p.verify(c, { quote: 'same same', field: f, entity_key: 'Totally-Other' }));
+    const r = issuedRecord(
+      await p.verify(c, { quote: 'same same', field: f, entity_key: 'Totally-Other' }),
+    );
     expect(r.claim.entity_key).toBe('k:t2');
-    const r2 = issuedRecord(await p.verify(c, { quote: 'same same', field: f, entity_key: 'd:x:y#1' }));
+    const r2 = issuedRecord(
+      await p.verify(c, { quote: 'same same', field: f, entity_key: 'd:x:y#1' }),
+    );
     expect(r2.claim.entity_key).toBe('k:t2');
   });
   it('evidence 的 source_block_id 是记录级(同块两条记录各自不同)', async () => {
     const p = await buildPipe(jsonWorld);
     const c = p.chunkOf('j/a.json');
-    const a = issuedRecord(await p.verify(c, { quote: '中文测试', field: { kind: 'json', record_index: 0, pointer: '/status' } }));
-    const b = issuedRecord(await p.verify(c, { quote: 'same same', field: { kind: 'json', record_index: 1, pointer: '/status' } }));
+    const a = issuedRecord(
+      await p.verify(c, {
+        quote: '中文测试',
+        field: { kind: 'json', record_index: 0, pointer: '/status' },
+      }),
+    );
+    const b = issuedRecord(
+      await p.verify(c, {
+        quote: 'same same',
+        field: { kind: 'json', record_index: 1, pointer: '/status' },
+      }),
+    );
     expect(a.evidence.source_block_id).not.toBe(b.evidence.source_block_id);
     expect(a.evidence.chunk_id).toBe(b.evidence.chunk_id);
   });
@@ -314,9 +406,13 @@ describe('CSV 证据', () => {
     const r = issuedRecord(await p.verify(c, { quote: 'a "b" c', field: f }));
     const loc = r.evidence.locator as Extract<EvidenceLocator, { kind: 'csv' }>;
     const bytes = await p.snap.readVerified('c/a.csv');
-    expect(dec.decode(bytes.subarray(loc.value_span.start, loc.value_span.end))).toBe('"a ""b"" c"');
+    expect(dec.decode(bytes.subarray(loc.value_span.start, loc.value_span.end))).toBe(
+      '"a ""b"" c"',
+    );
     expect(loc.dec).toEqual({ start: 0, end: 7 });
-    expect(rejectedCode(await p.verify(c, { quote: 'a ""b"" c', field: f }))).toBe('quote_not_found');
+    expect(rejectedCode(await p.verify(c, { quote: 'a ""b"" c', field: f }))).toBe(
+      'quote_not_found',
+    );
   });
   it('T3.6 跨行字段(CRLF):record_index 以记录计;引文在跨行字段内通过,不会命中下一记录的同值', async () => {
     const p = await buildPipe(csvWorld);
@@ -325,12 +421,18 @@ describe('CSV 证据', () => {
     const r = issuedRecord(await p.verify(c, { quote: 'line two', field: rec1 }));
     expect((r.evidence.locator as { record_index: number }).record_index).toBe(1);
     // 第 3 条记录(record_index=2,文本行号 5)同样含 `line two`,各自独立命中
-    const r3 = issuedRecord(await p.verify(c, { quote: 'line two', field: { kind: 'csv', record_index: 2, column: 2 } }));
+    const r3 = issuedRecord(
+      await p.verify(c, { quote: 'line two', field: { kind: 'csv', record_index: 2, column: 2 } }),
+    );
     expect((r3.evidence.locator as { record_index: number }).record_index).toBe(2);
     expect(r.evidence.evidence_id).not.toBe(r3.evidence.evidence_id);
     // 引文跨越换行本身(CRLF)是逐字匹配
-    expect(issuedRecord(await p.verify(c, { quote: 'one\r\nline', field: rec1 })).quote).toBe('one\r\nline');
-    expect(rejectedCode(await p.verify(c, { quote: 'one\nline', field: rec1 }))).toBe('quote_not_found');
+    expect(issuedRecord(await p.verify(c, { quote: 'one\r\nline', field: rec1 })).quote).toBe(
+      'one\r\nline',
+    );
+    expect(rejectedCode(await p.verify(c, { quote: 'one\nline', field: rec1 }))).toBe(
+      'quote_not_found',
+    );
   });
   it('T3.6 跨行字段(LF)同样按记录计序', async () => {
     const p = await buildPipe((w) => {
@@ -338,7 +440,9 @@ describe('CSV 证据', () => {
       w.mem.writeFile('/c/c/a.csv', 'a,b\n1,"x\ny\nz"\n2,w w w w\n');
     });
     const c = p.chunkOf('c/a.csv');
-    const r = issuedRecord(await p.verify(c, { quote: 'w w w w', field: { kind: 'csv', record_index: 1, column: 1 } }));
+    const r = issuedRecord(
+      await p.verify(c, { quote: 'w w w w', field: { kind: 'csv', record_index: 1, column: 1 } }),
+    );
     expect((r.evidence.locator as { record_index: number }).record_index).toBe(1);
   });
   it('T3.6 同一文件混用 CRLF 与 LF -> 文件拒收 csv_mixed_eol(快照阶段)', async () => {
@@ -363,10 +467,22 @@ describe('CSV 证据', () => {
       w.mem.writeFile('/c/c/a.csv', 'id,status\n1,done now\n');
     });
     const c = p.chunkOf('c/a.csv');
-    expect(rejectedCode(await p.verify(c, { quote: 'status', field: { kind: 'csv', record_index: 0, column: 1 } }))).toBe('quote_not_found');
+    expect(
+      rejectedCode(
+        await p.verify(c, { quote: 'status', field: { kind: 'csv', record_index: 0, column: 1 } }),
+      ),
+    ).toBe('quote_not_found');
     // 表头行不是记录:record_index -1 / 不存在的列都是 bad_field
-    expect(rejectedCode(await p.verify(c, { quote: 'status', field: { kind: 'csv', record_index: -1, column: 1 } }))).toBe('bad_field');
-    expect(rejectedCode(await p.verify(c, { quote: 'status', field: { kind: 'csv', record_index: 0, column: 9 } }))).toBe('bad_field');
+    expect(
+      rejectedCode(
+        await p.verify(c, { quote: 'status', field: { kind: 'csv', record_index: -1, column: 1 } }),
+      ),
+    ).toBe('bad_field');
+    expect(
+      rejectedCode(
+        await p.verify(c, { quote: 'status', field: { kind: 'csv', record_index: 0, column: 9 } }),
+      ),
+    ).toBe('bad_field');
   });
   it('T3.9 同一字段值中引文出现两次 -> quote_ambiguous', async () => {
     const p = await buildPipe((w) => {
@@ -374,14 +490,24 @@ describe('CSV 证据', () => {
       w.mem.writeFile('/c/c/a.csv', 'id,note\n1,abcd and abcd\n');
     });
     const c = p.chunkOf('c/a.csv');
-    expect(rejectedCode(await p.verify(c, { quote: 'abcd', field: { kind: 'csv', record_index: 0, column: 1 } }))).toBe('quote_ambiguous');
+    expect(
+      rejectedCode(
+        await p.verify(c, { quote: 'abcd', field: { kind: 'csv', record_index: 0, column: 1 } }),
+      ),
+    ).toBe('quote_ambiguous');
   });
   it('T3.1 重复展示键:reject(缺省)-> 文件拒收 duplicate_business_key,零块零事实', async () => {
     const p = await buildPipe((w) => {
-      w.addSource('c', '/c/c', { include: ['*.csv'], format: 'csv', csv: { delimiter: ',', header: true, key_column: 'id' } });
+      w.addSource('c', '/c/c', {
+        include: ['*.csv'],
+        format: 'csv',
+        csv: { delimiter: ',', header: true, key_column: 'id' },
+      });
       w.mem.writeFile('/c/c/a.csv', 'id,note\nK1,first note\nK1,second note\nK2,other\n');
     });
-    expect(p.snap.manifest.rejected).toEqual([{ path: 'c/a.csv', reason: 'duplicate_business_key' }]);
+    expect(p.snap.manifest.rejected).toEqual([
+      { path: 'c/a.csv', reason: 'duplicate_business_key' },
+    ]);
     expect(p.chunks).toEqual([]);
   });
   it('T3.1 disambiguate:两条记录保留,实体键带 #record_index,证据区间不同', async () => {
@@ -395,8 +521,18 @@ describe('CSV 证据', () => {
       w.mem.writeFile('/c/c/a.csv', 'id,note\nK1,first note\nK1,second note\n');
     });
     const c = q.chunkOf('c/a.csv');
-    const a = issuedRecord(await q.verify(c, { quote: 'first note', field: { kind: 'csv', record_index: 0, column: 1 } }));
-    const b = issuedRecord(await q.verify(c, { quote: 'second note', field: { kind: 'csv', record_index: 1, column: 1 } }));
+    const a = issuedRecord(
+      await q.verify(c, {
+        quote: 'first note',
+        field: { kind: 'csv', record_index: 0, column: 1 },
+      }),
+    );
+    const b = issuedRecord(
+      await q.verify(c, {
+        quote: 'second note',
+        field: { kind: 'csv', record_index: 1, column: 1 },
+      }),
+    );
     const fileId = sha256Hex('c/a.csv');
     expect(a.claim.entity_key).toBe(`d:${fileId}:k1#0`);
     expect(b.claim.entity_key).toBe(`d:${fileId}:k1#1`);
@@ -416,8 +552,18 @@ describe('CSV 证据', () => {
     });
     expect(p.snap.manifest.files[0]?.redactions).toEqual([{ rule: 'aws_key', count: 2 }]);
     const c = p.chunkOf('c/a.csv');
-    const a = issuedRecord(await p.verify(c, { quote: 'first note', field: { kind: 'csv', record_index: 0, column: 1 } }));
-    const b = issuedRecord(await p.verify(c, { quote: 'second note', field: { kind: 'csv', record_index: 1, column: 1 } }));
+    const a = issuedRecord(
+      await p.verify(c, {
+        quote: 'first note',
+        field: { kind: 'csv', record_index: 0, column: 1 },
+      }),
+    );
+    const b = issuedRecord(
+      await p.verify(c, {
+        quote: 'second note',
+        field: { kind: 'csv', record_index: 1, column: 1 },
+      }),
+    );
     const fileId = sha256Hex('c/a.csv');
     expect(a.claim.entity_key).toBe(`r:${fileId}:#0`);
     expect(b.claim.entity_key).toBe(`r:${fileId}:#1`);
@@ -433,7 +579,11 @@ describe('CSV 证据', () => {
 describe('超长记录与打包', () => {
   const big = 'w'.repeat(2500);
   const bigWorld = (w: World): void => {
-    w.addSource('j', '/c/j', { include: ['*.json'], format: 'json', json: { records_pointer: '', key_pointer: '/id' } });
+    w.addSource('j', '/c/j', {
+      include: ['*.json'],
+      format: 'json',
+      json: { records_pointer: '', key_pointer: '/id' },
+    });
     w.mem.writeFile(
       '/c/j/a.json',
       JSON.stringify([
@@ -467,7 +617,10 @@ describe('超长记录与打包', () => {
     expect(lastField).toBeDefined();
     const o = await p.verify(first, { quote: 'tail value here', field: lastField });
     expect(rejectedCode(o)).toBe('bad_field');
-    const ok = await p.verify(last, { quote: 'tail value here', field: { kind: 'json', record_index: 1, pointer: '/d' } });
+    const ok = await p.verify(last, {
+      quote: 'tail value here',
+      field: { kind: 'json', record_index: 1, pointer: '/d' },
+    });
     expect(ok.kind === 'issued' || ok.kind === 'gap').toBe(true);
   });
   it('块顺序 = 清单文件序 + 块序号;结构化 span 覆盖块内记录原文', async () => {

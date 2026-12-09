@@ -28,6 +28,7 @@ function csvQuoteIfNeeded(v: string, delimiter: string): string {
  * 其余字节原样不动。禁止整文件正则改写。成员名 / 表头名命中 -> 整个文件拒收。
  */
 export const redactStructuredFields: StructuredRedactor = (bytes, parsed, cfg, scan, onHit) => {
+  // MUTATION-ANCHOR: M-SCAN-NAMES
   for (const name of parsed.names) {
     if (scan(name).length > 0) return { kind: 'rejected', reason: 'structure_name_sensitive' };
   }

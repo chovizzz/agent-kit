@@ -16,10 +16,18 @@ const ok: Approval = {
   approved_by: 'owner',
   approved_on: '2026-05-30',
 };
-const dest: Destination = { adapter: 'gateway', endpoint: 'https://gw.example.test:443', account: 'team-a' };
+const dest: Destination = {
+  adapter: 'gateway',
+  endpoint: 'https://gw.example.test:443',
+  account: 'team-a',
+};
 
-const check = (a: Approval[], d: Destination = dest, cats = ['docs'], purpose: Approval['purpose'] = 'extract') =>
-  checkApproval(a, d, cats, purpose, NOW);
+const check = (
+  a: Approval[],
+  d: Destination = dest,
+  cats = ['docs'],
+  purpose: Approval['purpose'] = 'extract',
+) => checkApproval(a, d, cats, purpose, NOW);
 
 describe('ApprovalGate.check 纯判定(§1.5):六项条件缺一不可', () => {
   it('正向控制:全部条件满足 -> ok,返回审批 id', () => {
@@ -28,7 +36,10 @@ describe('ApprovalGate.check 纯判定(§1.5):六项条件缺一不可', () => {
   });
   it('没有任何审批记录 -> E_APPROVAL_MISSING;有记录但无一满足 -> E_APPROVAL_DESTINATION', () => {
     expect(check([])).toEqual({ ok: false, code: 'E_APPROVAL_MISSING' });
-    expect(check([{ ...ok, account: 'other' }])).toEqual({ ok: false, code: 'E_APPROVAL_DESTINATION' });
+    expect(check([{ ...ok, account: 'other' }])).toEqual({
+      ok: false,
+      code: 'E_APPROVAL_DESTINATION',
+    });
   });
   it.each([
     ['purpose 不符', { purpose: 'verify' as const }],
@@ -45,15 +56,29 @@ describe('ApprovalGate.check 纯判定(§1.5):六项条件缺一不可', () => {
     expect(check([{ ...ok, ...over }])).toEqual({ ok: false, code: 'E_APPROVAL_DESTINATION' });
   });
   it('批准 A 改投 B:目的地改为另一端点 -> 拒绝', () => {
-    expect(check([ok], { ...dest, endpoint: 'https://b.example.test' })).toMatchObject({ ok: false });
+    expect(check([ok], { ...dest, endpoint: 'https://b.example.test' })).toMatchObject({
+      ok: false,
+    });
   });
   it('storage / export 单独授权:模型类用途的审批不覆盖 storage(purpose 相等判定)', () => {
     const storage: Destination = { adapter: 'local', endpoint: 'file:', account: 'team-a' };
     expect(check([ok], storage, ['docs'], 'storage')).toMatchObject({ ok: false });
-    expect(check([{ ...ok, purpose: 'storage', adapter: 'local', endpoint: 'file:' }], storage, ['docs'], 'storage')).toMatchObject({ ok: true });
+    expect(
+      check(
+        [{ ...ok, purpose: 'storage', adapter: 'local', endpoint: 'file:' }],
+        storage,
+        ['docs'],
+        'storage',
+      ),
+    ).toMatchObject({ ok: true });
   });
   it('多条审批:任一满足即通过(先匹配先得);过期的不抵消有效的', () => {
-    expect(check([{ ...ok, id: 'old', expires_at: '2020-01-01T00:00:00Z' }, { ...ok, id: 'new' }])).toEqual({ ok: true, approval_id: 'new' });
+    expect(
+      check([
+        { ...ok, id: 'old', expires_at: '2020-01-01T00:00:00Z' },
+        { ...ok, id: 'new' },
+      ]),
+    ).toEqual({ ok: true, approval_id: 'new' });
   });
   it('请求类别为空集:任一有效审批覆盖(空集被覆盖),但无审批仍 MISSING', () => {
     expect(check([ok], dest, [])).toMatchObject({ ok: true });
@@ -71,21 +96,36 @@ describe('endpoint 规范化(scheme://host:port,小写,缺省端口补全)', () 
   ])('%s -> %s', (i, o) => {
     expect(normalizeOrigin(i)).toBe(o);
   });
-  it.each(['ftp://x.test', 'not a url', '', 'gw.example.test', 'javascript:alert(1)'])('不可接受的端点 %j -> null', (i) => {
-    expect(normalizeOrigin(i)).toBeNull();
-  });
+  it.each(['ftp://x.test', 'not a url', '', 'gw.example.test', 'javascript:alert(1)'])(
+    '不可接受的端点 %j -> null',
+    (i) => {
+      expect(normalizeOrigin(i)).toBeNull();
+    },
+  );
   it('目的地端点不可解析 -> 不匹配任何审批(拒绝而非放行)', () => {
-    expect(check([ok], { ...dest, endpoint: 'ftp://gw.example.test' })).toMatchObject({ ok: false });
-    expect(check([{ ...ok, endpoint: 'ftp://gw.example.test' }], { ...dest, endpoint: 'ftp://gw.example.test' })).toMatchObject({ ok: false });
+    expect(check([ok], { ...dest, endpoint: 'ftp://gw.example.test' })).toMatchObject({
+      ok: false,
+    });
+    expect(
+      check([{ ...ok, endpoint: 'ftp://gw.example.test' }], {
+        ...dest,
+        endpoint: 'ftp://gw.example.test',
+      }),
+    ).toMatchObject({ ok: false });
   });
   it('userinfo / 大小写绕过:`https://gw.example.test@evil.test` 的主机是 evil.test,不匹配', () => {
-    expect(check([ok], { ...dest, endpoint: 'https://gw.example.test@evil.test' })).toMatchObject({ ok: false });
+    expect(check([ok], { ...dest, endpoint: 'https://gw.example.test@evil.test' })).toMatchObject({
+      ok: false,
+    });
   });
 });
 
 describe('assertApproved 抛 KwError(退出码 3)', () => {
   it('缺审批 / 目的地不符分别抛对应码,错误只带用途不带端点值', () => {
-    for (const [a, code] of [[[], 'E_APPROVAL_MISSING'], [[{ ...ok, account: 'x' }], 'E_APPROVAL_DESTINATION']] as const) {
+    for (const [a, code] of [
+      [[], 'E_APPROVAL_MISSING'],
+      [[{ ...ok, account: 'x' }], 'E_APPROVAL_DESTINATION'],
+    ] as const) {
       try {
         assertApproved(a as unknown as Approval[], dest, ['docs'], 'extract', NOW);
         throw new Error('should throw');

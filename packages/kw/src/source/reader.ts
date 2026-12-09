@@ -97,6 +97,7 @@ function processContent(
     if (onHit === 'block') return { ok: false, reason: 'scan_blocked' };
     const counts = new Map<string, number>();
     for (const h of hits) counts.set(h.rule, (counts.get(h.rule) ?? 0) + 1);
+    // MUTATION-ANCHOR: M-SCAN-REDACT
     return { ok: true, frozen: { bytes: utf8(redactText(text, hits)), redactions: counts } };
   }
   const cfg = structCfgOf(s);
@@ -114,6 +115,7 @@ function processContent(
     } catch {
       return { ok: false, reason: 'redaction_broke_structure' };
     }
+    // MUTATION-ANCHOR: M-SCAN-STRUCT
     if (structureSignature(after) !== structureSignature(parsed)) {
       return { ok: false, reason: 'redaction_broke_structure' };
     }
@@ -131,6 +133,7 @@ function finishStructured(
   redactions: Map<string, number>,
 ): { ok: true; frozen: Frozen } | { ok: false; reason: string } {
   // 展示键重复:按脱敏后的值比较;reject(缺省)-> 整个文件拒收(§4.5)
+  // MUTATION-ANCHOR: M-LOC-DUPKEY
   if (cfg.duplicate_key === 'reject' && parsed.duplicateKeys.size > 0) {
     return { ok: false, reason: 'duplicate_business_key' };
   }

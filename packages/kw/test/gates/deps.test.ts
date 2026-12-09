@@ -14,7 +14,9 @@ describe('依赖闸(§14.2):扫描 src/ 的真实 import', () => {
     expect(all).toEqual([]);
   });
   it('node:fs 的使用者恰为 fs/node-fs.ts(业务模块不直接 import 驱动)', () => {
-    const users = files.filter((f) => importsOf(f.text).some((s) => /^(node:)?fs(\/promises)?$/.test(s))).map((f) => f.rel);
+    const users = files
+      .filter((f) => importsOf(f.text).some((s) => /^(node:)?fs(\/promises)?$/.test(s)))
+      .map((f) => f.rel);
     expect(users).toEqual(['fs/node-fs.ts']);
   });
   it('配置只在组合根读取:src/ 不读 process.env / process.argv(1a 无 cli 层)', () => {
@@ -31,8 +33,12 @@ describe('依赖闸(§14.2):扫描 src/ 的真实 import', () => {
   });
   it('端口层零运行时依赖:ports/ 只 import 本目录与类型', () => {
     for (const f of files.filter((x) => x.rel.startsWith('ports/'))) {
-      for (const s of importsOf(f.text)) expect(s.startsWith('.') || s.startsWith('node:'), `${f.rel} -> ${s}`).toBe(true);
-      expect(importsOf(f.text).filter((s) => !s.startsWith('./')), f.rel).toEqual([]);
+      for (const s of importsOf(f.text))
+        expect(s.startsWith('.') || s.startsWith('node:'), `${f.rel} -> ${s}`).toBe(true);
+      expect(
+        importsOf(f.text).filter((s) => !s.startsWith('./')),
+        f.rel,
+      ).toEqual([]);
     }
   });
 });
@@ -46,17 +52,33 @@ describe('依赖闸检查器本身(负例:违规样本必须被发现)', () => {
     expect(bad('merge/x.ts', "import { gate } from '../budget/gate.js';")).toHaveLength(1);
     expect(bad('chunk/x.ts', "const m = await import('../publish/commit.js');")).toHaveLength(1);
     expect(bad('merge/x.ts', "export * from '../adapters/fake.js';")).toHaveLength(1);
-    expect(bad('merge/x.ts', "import { createAuthenticator } from '../evidence/auth.js';")).toHaveLength(1);
+    expect(
+      bad('merge/x.ts', "import { createAuthenticator } from '../evidence/auth.js';"),
+    ).toHaveLength(1);
   });
   it('adapters/* 引 budget / approval;业务模块引 fs 驱动;任何模块引 http', () => {
-    expect(bad('adapters/gateway.ts', "import { reserve } from '../budget/gate.js';")).toHaveLength(1);
-    expect(bad('adapters/gateway.ts', "import { check } from '../approval/check.js';")).toHaveLength(1);
+    expect(bad('adapters/gateway.ts', "import { reserve } from '../budget/gate.js';")).toHaveLength(
+      1,
+    );
+    expect(
+      bad('adapters/gateway.ts', "import { check } from '../approval/check.js';"),
+    ).toHaveLength(1);
     expect(bad('source/reader.ts', "import { readFileSync } from 'node:fs';")).toHaveLength(1);
     expect(bad('evidence/x.ts', "import https from 'node:https';")).toHaveLength(1);
   });
   it('正向控制:合法 import 不报;注释里的示例不触发;多行 import 能解析', () => {
-    expect(bad('merge/x.ts', "import type { Fact } from '../ports/types.js';\nimport { sha256Hex } from '../util/hash.js';")).toEqual([]);
-    expect(bad('merge/x.ts', "// import fs from 'node:fs'\n/* import net from 'node:net' */\nconst a = 1;")).toEqual([]);
+    expect(
+      bad(
+        'merge/x.ts',
+        "import type { Fact } from '../ports/types.js';\nimport { sha256Hex } from '../util/hash.js';",
+      ),
+    ).toEqual([]);
+    expect(
+      bad(
+        'merge/x.ts',
+        "// import fs from 'node:fs'\n/* import net from 'node:net' */\nconst a = 1;",
+      ),
+    ).toEqual([]);
     expect(importsOf("import {\n  a,\n  b,\n} from '../x.js';")).toEqual(['../x.js']);
     expect(bad('fs/node-fs.ts', "import { promises } from 'node:fs';")).toEqual([]);
   });

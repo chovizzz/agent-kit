@@ -210,6 +210,7 @@ export function entityKeyOfRecord(
 ): string | undefined {
   if (!hasKeyConfig || r.display_key === undefined) return undefined;
   const fileId = sha256Hex(file);
+  // MUTATION-ANCHOR: M-LOC-REDKEY
   if (isRedactedText(r.display_key)) return `r:${fileId}:#${r.record_index}`;
   const k = normalizeKey(r.display_key);
   if (dups.has(k) && cfg.duplicate_key === 'disambiguate')

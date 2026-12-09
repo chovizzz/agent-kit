@@ -5,7 +5,13 @@ import { createEvidenceVerifier } from '../../src/evidence/verifier.js';
 import type { EvidenceVerifier, VerifyOutcome } from '../../src/evidence/verifier.js';
 import { KwError } from '../../src/ports/errors.js';
 import type { SealedSnapshot } from '../../src/ports/snapshot.js';
-import type { Candidate, Chunk, FileRejection, RecordAuthenticator, SupportJudge } from '../../src/ports/types.js';
+import type {
+  Candidate,
+  Chunk,
+  FileRejection,
+  RecordAuthenticator,
+  SupportJudge,
+} from '../../src/ports/types.js';
 import { createScanner } from '../../src/scan/scanner.js';
 import { makeWorld } from './world.js';
 import type { World } from './world.js';
@@ -67,7 +73,11 @@ export async function buildPipe(
       return c;
     },
     verify(chunk, over) {
-      return verifier.verify({ ...DEFAULT_CANDIDATE, chunk_id: chunk.chunk_id, ...over }, chunk, snap);
+      return verifier.verify(
+        { ...DEFAULT_CANDIDATE, chunk_id: chunk.chunk_id, ...over },
+        chunk,
+        snap,
+      );
     },
   };
 }
@@ -83,6 +93,7 @@ export async function codeOf(p: Promise<unknown>): Promise<string> {
 }
 
 export function issuedRecord(o: VerifyOutcome) {
-  if (o.kind !== 'issued') throw new Error(`expected issued, got ${o.kind}:${'code' in o ? o.code : ''}`);
+  if (o.kind !== 'issued')
+    throw new Error(`expected issued, got ${o.kind}:${'code' in o ? o.code : ''}`);
   return o.record;
 }

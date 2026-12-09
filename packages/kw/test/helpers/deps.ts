@@ -30,12 +30,28 @@ export function listTs(dir: string): string[] {
 }
 
 export function srcFiles(): Array<{ rel: string; text: string }> {
-  return listTs(SRC_ROOT).map((p) => ({ rel: relative(SRC_ROOT, p), text: readFileSync(p, 'utf8') }));
+  return listTs(SRC_ROOT).map((p) => ({
+    rel: relative(SRC_ROOT, p),
+    text: readFileSync(p, 'utf8'),
+  }));
 }
 
 const strip = (s: string): string => s.replace(/^node:/, '');
 const FS_MODS = new Set(['fs', 'fs/promises']);
-const NET_MODS = new Set(['net', 'http', 'https', 'http2', 'dns', 'dns/promises', 'tls', 'dgram', 'child_process', 'worker_threads', 'cluster', 'vm']);
+const NET_MODS = new Set([
+  'net',
+  'http',
+  'https',
+  'http2',
+  'dns',
+  'dns/promises',
+  'tls',
+  'dgram',
+  'child_process',
+  'worker_threads',
+  'cluster',
+  'vm',
+]);
 
 /** 违规说明符(§14.2)。`rel` 为相对 src/ 的路径。返回人读的违规描述列表。 */
 export function violationsOf(rel: string, specs: readonly string[]): string[] {
@@ -44,12 +60,16 @@ export function violationsOf(rel: string, specs: readonly string[]): string[] {
   for (const s of specs) {
     const bare = strip(s);
     if (NET_MODS.has(bare)) v.push(`${rel}: 禁止 import ${s}(网络 / 子进程 / 线程)`);
-    if (FS_MODS.has(bare) && rel !== 'fs/node-fs.ts') v.push(`${rel}: node:fs 只允许 FsPort 的 Node 实现(fs/node-fs.ts)`);
+    if (FS_MODS.has(bare) && rel !== 'fs/node-fs.ts')
+      v.push(`${rel}: node:fs 只允许 FsPort 的 Node 实现(fs/node-fs.ts)`);
     if (['merge', 'render', 'chunk'].includes(top)) {
-      if (/(^|\/)(budget|publish|adapters)(\/|$)/.test(s)) v.push(`${rel}: ${top}/ 不得 import ${s}`);
+      if (/(^|\/)(budget|publish|adapters)(\/|$)/.test(s))
+        v.push(`${rel}: ${top}/ 不得 import ${s}`);
     }
-    if (top === 'merge' && /(^|\/)evidence\/(auth|issue|verifier)/.test(s)) v.push(`${rel}: merge/ 只持 verify(类型),不得 import 签发实现 ${s}`);
-    if (top === 'adapters' && /(^|\/)(budget|approval)(\/|$)/.test(s)) v.push(`${rel}: adapters/ 不得 import ${s}`);
+    if (top === 'merge' && /(^|\/)evidence\/(auth|issue|verifier)/.test(s))
+      v.push(`${rel}: merge/ 只持 verify(类型),不得 import 签发实现 ${s}`);
+    if (top === 'adapters' && /(^|\/)(budget|approval)(\/|$)/.test(s))
+      v.push(`${rel}: adapters/ 不得 import ${s}`);
   }
   return v;
 }

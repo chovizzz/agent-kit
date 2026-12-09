@@ -218,6 +218,7 @@ export async function verifySnapshot(dir: string, fs: FsPort): Promise<Manifest>
   if (base !== m.snapshot_id) throw new KwError('E_SNAPSHOT_MISMATCH', { reason: 'dir_name' });
 
   // 顶层 exact-set
+  // MUTATION-ANCHOR: M-SNAP-EXTRA
   for (const name of top) {
     if (name !== MANIFEST && name !== 'files' && name !== 'private') {
       throw new KwError('E_SNAPSHOT_EXTRA_FILE', { path: name });
