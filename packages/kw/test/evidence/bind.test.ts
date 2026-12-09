@@ -243,7 +243,7 @@ describe('取代边(第 6 步):失败只丢弃边', () => {
       quote: 'status of Alpha',
       supersedes: { target_value: 'v'.repeat(MAX_VALUE_CHARS), quote: 'status of Alpha' },
     });
-    expect(issuedRecord(atLimit).claim.supersedes?.target_value).toHaveLength(MAX_VALUE_CHARS);
+    expect(issuedRecord(atLimit).claim.supersedes?.target_value_norm).toHaveLength(MAX_VALUE_CHARS);
     const over = await p.verify(c, {
       quote: 'status of Alpha',
       supersedes: { target_value: 'v'.repeat(MAX_VALUE_CHARS + 1), quote: 'status of Alpha' },
