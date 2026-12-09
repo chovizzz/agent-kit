@@ -308,9 +308,9 @@ describe('证据折叠、整理器与缺口', () => {
     const k3 = facts.find((f) => f.entity_key === 'k:k3')!;
     expect(c).not.toContain(k3.fact_id);
     const g = text(r, 'gaps.md');
-    expect(g).toContain('semantic_unsupported: 2');
+    expect(g).toContain('semantic\\_unsupported: 2');
     expect(g).toContain('`b1`');
-    expect(g).toContain('quote_not_found: 1');
+    expect(g).toContain('quote\\_not\\_found: 1');
   });
   it('en 语言页面:文案切换', () => {
     const r = render(factsOf([{ value: 'a' }]), ctxOf({ language: 'en' }));
