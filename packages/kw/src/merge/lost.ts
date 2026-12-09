@@ -1,10 +1,4 @@
-import type {
-  FactId,
-  IssuedRecord,
-  LostReason,
-  Manifest,
-  SourceBlock,
-} from '../ports/types.js';
+import type { FactId, IssuedRecord, LostReason, Manifest, SourceBlock } from '../ports/types.js';
 import type { LostAck } from '../config/types.js';
 import { sha256Hex } from '../util/hash.js';
 import { factIdFor, MERGER_RULES_VERSION } from './merger.js';

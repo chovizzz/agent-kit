@@ -73,7 +73,15 @@ function strList(v: unknown, path: string, min = 0, max = Infinity): string[] {
 
 const SECRET_NAME = /key|token|secret|password/i;
 /** 不是密钥的结构字段(名字里含 key 但值是列名 / 指针)。 */
-const SECRET_NAME_EXEMPT = new Set(['key_column', 'key_pointer']);
+const SECRET_NAME_EXEMPT = new Set([
+  'key_column',
+  'key_pointer',
+  // 预算字段(§1.6)是数量不是凭据;名字里的 tokens 指 LLM token 数。
+  'call_max_tokens',
+  'build_max_tokens',
+  'daily_max_tokens',
+  'max_output_tokens',
+]);
 
 /** 配置里出现名字含 key / token / secret / password 且值是字面量(字段名不以 _env 结尾)即拒绝。 */
 export function scanSecretLiterals(v: unknown, path = ''): void {

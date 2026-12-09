@@ -132,6 +132,12 @@ describe('E_CONFIG_YAML_FEATURE / E_CONFIG_SECRET_LITERAL / E_CONFIG_SYMLINK', (
       expect(JSON.stringify(r.detail)).not.toContain('literal-value-xyz');
     }
   });
+  it('预算字段(*_max_tokens)是数量不是凭据:不触发;改名成别的 *token* 字段仍触发', async () => {
+    const e = cfgEnv();
+    expect((await codeOf(e.validate(BASE_YAML))).code).not.toBe('E_CONFIG_SECRET_LITERAL');
+    const y = patch('    max_concurrency: 4', '    max_concurrency: 4\n    max_tokens: 4');
+    expect((await codeOf(e.validate(y))).code).toBe('E_CONFIG_SECRET_LITERAL');
+  });
   it('字段名以 _env 结尾的环境变量名不算字面量', async () => {
     const e = cfgEnv();
     const y = patch('model:\n  adapter: fake', 'model:\n  api_key_env: KW_KEY\n  adapter: fake');
