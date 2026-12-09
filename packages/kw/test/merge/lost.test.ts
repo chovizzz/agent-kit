@@ -43,7 +43,9 @@ function prevIndex(): { prev: ContribIndex; factId: string } {
   return { prev, factId: factIdFor(PROJECT, a) };
 }
 
-function input(over: Partial<LostInput> & { cur?: Array<[string, BlockState]> }): LostInput {
+type Over = Omit<Partial<LostInput>, 'cur'> & { cur?: Array<[string, BlockState]> | undefined };
+
+function input(over: Over): LostInput {
   const { prev } = prevIndex();
   const { y } = recs();
   const { cur, ...rest } = over;
@@ -80,7 +82,7 @@ describe('T5.2 丢源输入:第二次构建中贡献块所在文件 (a)被拒 (b
     ['(c) 抽取失败', { cur: [[bid(FA, 's1'), { status: 'failed', text_sha256: hA }], [bid(FY, 's1'), { status: 'ok', text_sha256: hY }]] as Array<[string, BlockState]> }, 'failed'],
     ['(d) 策略拒绝', { cur: [[bid(FA, 's1'), { status: 'refused', text_sha256: hA }], [bid(FY, 's1'), { status: 'ok', text_sha256: hY }]] as Array<[string, BlockState]> }, 'refused'],
   ])('%s -> 墓碑 %s -> 低权威旧值不是 current:unconfirmed(lost_source)', (_n, over, status) => {
-    const { lost, row } = loRow(input(over as Partial<LostInput>));
+    const { lost, row } = loRow(input(over as Over));
     const { factId } = prevIndex();
     expect(lost.get(factId)?.map((t) => [t.id, t.status, t.authority, t.since_release])).toEqual([[bid(FA, 's1'), status, 90, 'rel-2']]);
     expect(row).toEqual({ status: 'unconfirmed', reason: 'lost_source' });
@@ -117,7 +119,7 @@ describe('§8.4 规则 2–4', () => {
 });
 
 describe('墓碑解除:仅 (a) 块恢复 (b) 同等或更强的新证据 (c) lost_ack;没有基于时间 / 次数的自动解除', () => {
-  const rejected = (extra: Partial<LostInput> = {}): LostInput => input({ rejectedFiles: new Set([FA]), cur: undefined, ...extra });
+  const rejected = (extra: Over = {}): LostInput => input({ rejectedFiles: new Set([FA]), cur: undefined, ...extra });
   it('墓碑持续:输入不变连续三次构建,旧低权威值始终不 current(把上一次的 contrib 当 prev 再算)', () => {
     let prev = prevIndex().prev;
     const { y } = recs();

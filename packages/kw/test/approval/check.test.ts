@@ -87,7 +87,7 @@ describe('assertApproved 抛 KwError(退出码 3)', () => {
   it('缺审批 / 目的地不符分别抛对应码,错误只带用途不带端点值', () => {
     for (const [a, code] of [[[], 'E_APPROVAL_MISSING'], [[{ ...ok, account: 'x' }], 'E_APPROVAL_DESTINATION']] as const) {
       try {
-        assertApproved(a as Approval[], dest, ['docs'], 'extract', NOW);
+        assertApproved(a as unknown as Approval[], dest, ['docs'], 'extract', NOW);
         throw new Error('should throw');
       } catch (e) {
         expect(e).toBeInstanceOf(KwError);

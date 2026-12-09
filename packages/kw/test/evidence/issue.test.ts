@@ -241,7 +241,7 @@ describe('判定请求与失败路径', () => {
     );
     expect(seen[0]?.chunk_text).toBe(c.text);
     expect(seen[0]?.fields.entity).toBe('task:k:alpha');
-    const direct = buildJudgeRequest({ ...({} as never), entity_type: 't', entity_key: 'k', attribute: 'a', statement: 's', value: 'v', effective_claimed: false, scope_claimed: false, quote: 'q', chunk_text: 'x' });
+    const direct = buildJudgeRequest({ entity_type: 't', entity_key: 'k', attribute: 'a', statement: 's', value: 'v', effective_claimed: false, scope_claimed: false, quote: 'q', chunk_text: 'x' } as unknown as Parameters<typeof buildJudgeRequest>[0]);
     expect(Object.keys(direct.fields).sort()).toEqual(['attribute', 'entity', 'statement', 'value']);
   });
   it.each([

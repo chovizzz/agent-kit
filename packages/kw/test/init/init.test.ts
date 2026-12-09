@@ -74,16 +74,23 @@ describe('kw init(§12.1)', () => {
     await runInit({ name: 'demo', fixture: false, force: true }, e.deps);
     expect(e.mem.readText(first.path)).toContain('TODO');
   });
-  it('--force 也过叶子检查:已有目标是符号链接 -> E_PATH_LEAF(退出码 3),链接目标不被改动', async () => {
+  it('--force 也过叶子检查:已有目标是符号链接 -> 指向外部 E_PATH_SYMLINK / 指向同目录 E_PATH_LEAF(均退出码 3),链接目标不被改动', async () => {
     const e = env();
     await runInit({ name: 'demo', fixture: true, force: false }, e.deps);
     e.mem.writeFile('/home/u/elsewhere.txt', 'precious', 0o600);
     e.mem.removeTree('/home/u/.kw/demo/kw.yaml');
     e.mem.symlink('/home/u/elsewhere.txt', '/home/u/.kw/demo/kw.yaml');
-    const r = await codeOf(runInit({ name: 'demo', fixture: true, force: true }, e.deps));
-    expect(r.code).toBe('E_PATH_LEAF');
-    expect(new KwError('E_PATH_LEAF').exitCode).toBe(3);
+    const out = await codeOf(runInit({ name: 'demo', fixture: true, force: true }, e.deps));
+    expect(out.code).toBe('E_PATH_SYMLINK');
     expect(e.mem.readText('/home/u/elsewhere.txt')).toBe('precious');
+    e.mem.removeTree('/home/u/.kw/demo/kw.yaml');
+    e.mem.writeFile('/home/u/.kw/demo/real.txt', 'precious2', 0o600);
+    e.mem.symlink('/home/u/.kw/demo/real.txt', '/home/u/.kw/demo/kw.yaml');
+    const inner = await codeOf(runInit({ name: 'demo', fixture: true, force: true }, e.deps));
+    expect(inner.code).toBe('E_PATH_LEAF');
+    expect(e.mem.readText('/home/u/.kw/demo/real.txt')).toBe('precious2');
+    expect(new KwError('E_PATH_LEAF').exitCode).toBe(3);
+    expect(new KwError('E_PATH_SYMLINK').exitCode).toBe(3);
   });
   it('--out 位于工具仓库树 -> E_PATH_IN_TOOL_REPO(退出码 3);位于 git 树 -> E_PATH_IN_GIT_TREE(退出码 3);均未写入', async () => {
     const e = env();

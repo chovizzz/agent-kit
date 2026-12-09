@@ -146,7 +146,7 @@ describe('PM4–PM6, PM9, PM14 结构性质', () => {
               if (o.status === 'superseded' || o.reason === 'hedged') continue;
               expect(row.max_authority).toBeGreaterThanOrEqual(o.max_authority);
             }
-            expect(f.rows.some((o) => o.superseded_by?.includes(row.row_id))).toBe(false);
+            expect(row.superseded_by).toBeUndefined();
           }
         }
       }),

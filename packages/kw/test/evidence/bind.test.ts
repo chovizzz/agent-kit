@@ -85,7 +85,8 @@ describe('md 逐字校验与定位(§5.2)', () => {
     expect(issuedRecord(await p.verify(c, { quote: 'Hello  World' })).quote).toBe('Hello  World');
     expect(rejectedCode(await p.verify(c, { quote: 'hello  world' }))).toBe('quote_not_found');
     expect(rejectedCode(await p.verify(c, { quote: 'Hello World' }))).toBe('quote_not_found');
-    expect(rejectedCode(await p.verify(c, { quote: 'World\nline' }))).toBe('quote_not_found');
+    expect(rejectedCode(await p.verify(c, { quote: 'two\n\u00e9clair' }))).toBe('quote_not_found'); // 文件里是 CRLF
+    expect(issuedRecord(await p.verify(c, { quote: 'two\r\n\u00e9clair' })).quote).toBe('two\r\n\u00e9clair');
     expect(rejectedCode(await p.verify(c, { quote: 'e\u0301clair' }))).toBe('quote_not_found');
   });
   it('模型声明的区间 / 路径 / 哈希被忽略:证据身份由代码重算', async () => {
