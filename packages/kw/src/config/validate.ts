@@ -888,12 +888,14 @@ export async function checkFixtureConditions(
         const rel = path.slice(s.root.length + 1).split('/');
         const bytes = await openUnderRoot(fs, s.root, s.rootIdentity, rel);
         if (bytes === null) return fail('script_unreadable');
+        let j: unknown;
         try {
-          const j: unknown = JSON.parse(new TextDecoder().decode(bytes));
-          if (typeof j !== 'object' || j === null) return fail('script_not_object');
+          j = JSON.parse(new TextDecoder().decode(bytes));
         } catch {
           return fail('script_not_json');
         }
+        // 放在 try 之外:否则这里抛出的 KwError 会被上面的 catch 吞掉并改写成 script_not_json
+        if (typeof j !== 'object' || j === null) return fail('script_not_object');
         return;
       }
     }
