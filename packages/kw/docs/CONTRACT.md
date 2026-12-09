@@ -980,7 +980,7 @@ interface ReleaseHandle {
 ```
 
 - **读取资格**：`open()` 缺省取 `current`；显式 `release_id` 必须是**已提交历史**——journal 中存在该 release 的 `done` 行，或它就是 `current` 指向的版本（覆盖 C3：`current` 已换而 `done` 未写时以 `current` 为准）。`PREFIX_WRITTEN` 之后未提交的目录、`REJECTED_STALE` 孤儿、`.quarantine-*` 一律 `E_RELEASE_UNPUBLISHED`。
-- **信任锚与读时完整性（修订新增）**：提交元组 `{release_id, generation, revision, release_sha256}`（来自 journal 的 `done` 行或 `current`）是信任锚。`open` 读 `RELEASE.json` 后须核对：其 `release_sha256` 字段与**自身复算值**相等，**且**与信任锚里的 `release_sha256` 相等（只自洽不够：页面与清单被一起重写后仍自洽，但与信任锚不符 → `E_RELEASE_TAMPERED`）；显式 `release_id` 取该版本 `done` 行的元组。`readPage` 与 `readFact` **都**只解析「刚按 `RELEASE.json.files` 摘要校验通过的那一份字节」（`readFact` 校验并解析 `facts.json`，不得跳过校验或另读一次）；打开之后单独改动 `facts.json` 再 `readFact` → `E_RELEASE_TAMPERED`，不返回任何事实。
+- **信任锚与读时完整性（修订新增）**：提交元组 `{release_id, generation, revision, release_sha256}`（来自 journal 的 `done` 行或 `current`）是信任锚。`open` 读 `RELEASE.json` 后须核对：其 `release_sha256` 字段与**自身复算值**相等，**且**与信任锚里的 `release_sha256` 相等（只自洽不够：页面与清单被一起重写后仍自洽，但与信任锚不符 → `E_RELEASE_TAMPERED`）；显式 `release_id` 取该版本 `done` 行的元组（C3：`done` 未写而它就是 `current` 指向的版本时，取 `current` 的元组）。`readPage` 与 `readFact` **都**只解析「刚按 `RELEASE.json.files` 摘要校验通过的那一份字节」（`readFact` 校验并解析 `facts.json`，不得跳过校验或另读一次）；打开之后单独改动 `facts.json` 再 `readFact` → `E_RELEASE_TAMPERED`，不返回任何事实。
 - `open` 先写**租约**（`S/leases/<release_id>/<nonce>`，内容 `{pid, host, expires_at: now+10min}`），再读 `RELEASE.json` 并校验；之后**不再读 `current`**；每次 `readPage` 按 `RELEASE.json.files` 的摘要校验页面（不符 `E_RELEASE_TAMPERED`）；版本目录缺失 → `E_RELEASE_GONE`，**报错不换版**。租约每 60s 续期，`close` 删除。
 - 留存规则（本块**不删除任何版本**，规则供后续 GC 实现与测试）：版本可被回收当且仅当：不是 `current`；不在最新 `keep_releases` 个之内；无未过期租约。
 - 读者读到一半、`current` 被切换或同快照被重建：读者继续读已打开的版本，字节不变（版本目录不可改写 + 校验）。
