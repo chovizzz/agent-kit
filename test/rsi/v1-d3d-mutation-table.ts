@@ -94,7 +94,8 @@ export const V1_D3D_MUTATIONS: readonly V1D3DMutation[] = [
     ],
     tests: [SEGC],
     // 同一变异的第二个杀手:enabled 假 / 未确认各自为假(首轮 d3d1-m1 实测:两条都红,expectRed 漏列第二条)
-    expectRed: ['invalid / absent', 'enabled 假 / 未确认各自为假'],
+    // 第 7 轮 R8-4 新增 policy_flags_independent(合法配置下 enabled=false 的交叉格)也会红:只加不改
+    expectRed: ['invalid / absent', 'enabled 假 / 未确认各自为假', 'policy_flags_independent'],
     mustKill: ['invalid / absent'],
   },
   {
@@ -180,6 +181,8 @@ export const V1_D3D_MUTATIONS: readonly V1D3DMutation[] = [
       'replay_window_is_30_utc_days_inclusive_today',
       'replay:窗口起点传给观测端口',
       'replay_window_both_bounds',
+      // 第 7 轮 R8-2:起点前 1ms 的会话进窗 → 命中数变 2
+      'replay_window_bounds_apply_to_hits_too',
     ],
     mustKill: ['replay_window_is_30_utc_days_inclusive_today'],
   },
@@ -873,7 +876,8 @@ export const V1_D3D_MUTATIONS: readonly V1D3DMutation[] = [
       ),
     ],
     tests: ['rsi/taint.test.ts'],
-    expectRed: ['scan_complete_missing_sig_key'],
+    // 第 7 轮 R9-2 scan_complete_order_independent 两种顺序都含缺项,去掉 complete=false 后同样红:只加不改
+    expectRed: ['scan_complete_missing_sig_key', 'scan_complete_order_independent'],
     mustKill: ['scan_complete_missing_sig_key'],
   },
   {
@@ -953,7 +957,8 @@ export const V1_D3D_MUTATIONS: readonly V1D3DMutation[] = [
       ),
     ],
     tests: [SEGC],
-    expectRed: ['replay_window_both_bounds'],
+    // 第 7 轮 R8-2:晚于现在 1ms / 未来日期的会话带命中证据,去掉上界后命中数变 3
+    expectRed: ['replay_window_both_bounds', 'replay_window_bounds_apply_to_hits_too'],
     mustKill: ['replay_window_both_bounds'],
   },
   {
@@ -967,7 +972,12 @@ export const V1_D3D_MUTATIONS: readonly V1D3DMutation[] = [
       ),
     ],
     tests: [SEGC],
-    expectRed: ['replay:窗口起点传给观测端口', 'replay_window_both_bounds'],
+    // 第 7 轮 R8-2:恰在起点的会话(含命中证据)被踢掉 → 命中数变 0
+    expectRed: [
+      'replay:窗口起点传给观测端口',
+      'replay_window_both_bounds',
+      'replay_window_bounds_apply_to_hits_too',
+    ],
     mustKill: ['replay_window_both_bounds'],
   },
   {
@@ -981,7 +991,8 @@ export const V1_D3D_MUTATIONS: readonly V1D3DMutation[] = [
       ),
     ],
     tests: [SEGC],
-    expectRed: ['replay_window_both_bounds'],
+    // 第 7 轮 R8-2:宽松端口给出的起点前会话不再被 replay 自己剔除 → 命中数变 2
+    expectRed: ['replay_window_both_bounds', 'replay_window_bounds_apply_to_hits_too'],
     mustKill: ['replay_window_both_bounds'],
   },
   {
@@ -1218,7 +1229,7 @@ export const V1_D3D_MUTATIONS: readonly V1D3DMutation[] = [
   {
     id: 'purge_handoff_without_real_cas',
     clause:
-      'W0-40 第 8 / 19 条(R3-2):target_tip = old_head(F 为空)时不走交接——照做一次真 CAS,rewritten_once 只在真 CAS 之后置真',
+      'W0-40 第 8 / 19 条(R3-2):target_tip = old_head(F 为空)时不走交接——落到 CAS 前复核(recheck)与提交路径;杀手只证伪「误走交接」,不单独证明 update-ref 被执行(同值 CAS 不改 tip)',
     // 注:`!noopRewrite &&` 去掉与本条同效;改打 noopRewrite 的判定本身(恒假 = 回到第 6 轮「三值相等也走交接」)
     edits: [
       swap(
