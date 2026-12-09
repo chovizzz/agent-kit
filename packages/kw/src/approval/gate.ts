@@ -40,7 +40,8 @@ export function createApprovalGate(d: ApprovalGateDeps): ApprovalGate {
       const r = checkApproval(d.approvals, dest, categories, purpose, now);
       if (!r.ok) return { kind: 'denied', layer: 'approval', code: r.code };
       const origin = normalizeOrigin(dest.endpoint);
-      if (origin === null) return { kind: 'denied', layer: 'approval', code: 'E_APPROVAL_DESTINATION' };
+      if (origin === null)
+        return { kind: 'denied', layer: 'approval', code: 'E_APPROVAL_DESTINATION' };
       const body: Omit<SendAuthorization, 'mac'> = {
         destination: { adapter: dest.adapter, endpoint: origin, account: dest.account },
         categories: [...categories],

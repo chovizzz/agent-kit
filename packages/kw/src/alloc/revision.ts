@@ -20,7 +20,8 @@ export function createRevisionAllocator(d: RevisionDeps): RevisionAllocator {
   const file = `${d.stateDir}/revisions.json`;
   return {
     async allocate(generation: number): Promise<number> {
-      if (!Number.isSafeInteger(generation) || generation < 0) throw new KwError('E_INTERNAL', { reason: 'generation' });
+      if (!Number.isSafeInteger(generation) || generation < 0)
+        throw new KwError('E_INTERNAL', { reason: 'generation' });
       await mkdirs(d.fs, d.stateDir);
       const lock = await acquireOwnedLock({
         ...d.lock,
@@ -45,7 +46,8 @@ export function createRevisionAllocator(d: RevisionDeps): RevisionAllocator {
           }
           if (j === null || typeof j !== 'object' || Array.isArray(j)) throw corrupt();
           for (const [k, v] of Object.entries(j as Record<string, unknown>)) {
-            if (!/^\d+$/.test(k) || typeof v !== 'number' || !Number.isSafeInteger(v) || v < 0) throw corrupt();
+            if (!/^\d+$/.test(k) || typeof v !== 'number' || !Number.isSafeInteger(v) || v < 0)
+              throw corrupt();
           }
           map = j as Record<string, number>;
         }

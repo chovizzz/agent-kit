@@ -68,7 +68,9 @@ export function isParseShapeOk(format: Format, parse: unknown): boolean {
     if (typeof o['delimiter'] !== 'string' || o['delimiter'].length === 0) return false;
     if (typeof o['header'] !== 'boolean') return false;
     const k = o['key_column'];
-    return k === undefined || typeof k === 'string' || (typeof k === 'number' && Number.isInteger(k));
+    return (
+      k === undefined || typeof k === 'string' || (typeof k === 'number' && Number.isInteger(k))
+    );
   }
   if (typeof o['records_pointer'] !== 'string') return false;
   const k = o['key_pointer'];

@@ -35,9 +35,19 @@ const MAX_RETRY_AFTER_MS = 60_000;
 export function createModelPipeline(d: ModelPipelineDeps): ModelPipeline {
   return {
     async call(req, ctx): Promise<PipelineResult> {
-      let last: ModelResult = { kind: 'protocol_error', code: 'no_attempt', usage: { kind: 'unknown' } };
+      let last: ModelResult = {
+        kind: 'protocol_error',
+        code: 'no_attempt',
+        usage: { kind: 'unknown' },
+      };
       for (let attempt = 1; attempt <= d.maxAttempts; attempt++) {
-        const auth = authorizeSend(d.approvals, d.resolveDestination(), ctx.categories, req.purpose, d.clock.now());
+        const auth = authorizeSend(
+          d.approvals,
+          d.resolveDestination(),
+          ctx.categories,
+          req.purpose,
+          d.clock.now(),
+        );
         if ('kind' in auth) return { kind: 'denied', layer: 'approval' }; // 适配器 call 未被调用,零外发
         const resv = await d.budget.reserve({
           build_id: ctx.buildId,

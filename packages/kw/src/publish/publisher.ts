@@ -79,7 +79,8 @@ export function createPublisher(d: PublisherDeps): Publisher {
 
   async function precheck(req: PublishRequest): Promise<void> {
     const rel = req.rendered.release;
-    if (!isSafeId(rel.release_id)) throw new KwError('E_RENDER_INCONSISTENT', { reason: 'release_id' });
+    if (!isSafeId(rel.release_id))
+      throw new KwError('E_RENDER_INCONSISTENT', { reason: 'release_id' });
     // ① 快照闸(T2.3 / T2.5:未封存 / 多文件 / 清单不符在发布入口同样被拒)
     const manifest = await verifySnapshot(req.snapshotDir, d.fs);
     if (manifest.snapshot_id !== rel.snapshot_id || manifest.generation !== rel.generation) {
@@ -87,29 +88,39 @@ export function createPublisher(d: PublisherDeps): Publisher {
     }
     // ② 否决发布:由 Publisher 自己调用 verdict(不信任调用方传入的结论)
     const v = await d.budget.verdict(req.buildId);
-    if (!v.ok) throw new KwError('E_BUDGET_VETO', { violations: v.violations.map((x) => x.code).join(',') });
+    if (!v.ok)
+      throw new KwError('E_BUDGET_VETO', { violations: v.violations.map((x) => x.code).join(',') });
     // ③ 构建报告无「不完整」标记
     if (req.incomplete) throw new KwError('E_BUILD_INCOMPLETE');
     // ④ 渲染产物自洽
     checkRendered(req.rendered);
     // ⑤ 链接核对(对最终页面文本重新解析)
     const pages = new Map<string, string>();
-    for (const f of req.rendered.files) if (f.path.endsWith('.md')) pages.set(f.path, new TextDecoder().decode(f.bytes));
+    for (const f of req.rendered.files)
+      if (f.path.endsWith('.md')) pages.set(f.path, new TextDecoder().decode(f.bytes));
     checkLinks(pages);
     // ⑥ storage 用途审批:local 豁免;其余本块不可用
-    if (req.backend !== 'local') throw new KwError('E_BACKEND_UNAVAILABLE', { backend: req.backend });
+    if (req.backend !== 'local')
+      throw new KwError('E_BACKEND_UNAVAILABLE', { backend: req.backend });
     // ⑦ repair() 已完成(§11.5)
     await repair();
   }
 
-  async function stage(req: PublishRequest, st: { tmp: string | null; owner: string | null }): Promise<void> {
+  async function stage(
+    req: PublishRequest,
+    st: { tmp: string | null; owner: string | null },
+  ): Promise<void> {
     await mkdirs(d.fs, l.releases);
     const nonce = d.newNonce();
     const tmp = `${l.root}/.tmp-${nonce}`;
     const owner = `${tmp}.owner`;
     const ownerTmp = `${l.root}/.ownertmp-${nonce}`;
     // owner 先于暂存目录创建,用 link 原子出现(内容完整才可见)
-    await writeNewFile(d.fs, ownerTmp, utf8(canonicalJson({ pid: d.pid, host: d.host, ts: d.clock.now().toISOString() })));
+    await writeNewFile(
+      d.fs,
+      ownerTmp,
+      utf8(canonicalJson({ pid: d.pid, host: d.host, ts: d.clock.now().toISOString() })),
+    );
     st.owner = owner;
     await d.fs.link(ownerTmp, owner);
     await d.fs.unlink(ownerTmp);
@@ -135,7 +146,11 @@ export function createPublisher(d: PublisherDeps): Publisher {
   async function publish(req: PublishRequest): Promise<PublishOutcome> {
     const rel = req.rendered.release;
     const id = rel.release_id;
-    const st: { tmp: string | null; owner: string | null; moved: boolean } = { tmp: null, owner: null, moved: false };
+    const st: { tmp: string | null; owner: string | null; moved: boolean } = {
+      tmp: null,
+      owner: null,
+      moved: false,
+    };
     const abort = async (e: unknown): Promise<PublishOutcome> => {
       const code = codeOf(e);
       if (st.tmp !== null) {
@@ -146,7 +161,9 @@ export function createPublisher(d: PublisherDeps): Publisher {
         const o = st.owner;
         await best(() => d.fs.unlink(o));
       }
-      await best(() => d.budget.closeBuild(req.buildId, code === 'E_BUDGET_VETO' ? 'vetoed' : 'failed'));
+      await best(() =>
+        d.budget.closeBuild(req.buildId, code === 'E_BUDGET_VETO' ? 'vetoed' : 'failed'),
+      );
       return { kind: 'aborted', release_id: id, code };
     };
     try {
@@ -191,7 +208,13 @@ export function createPublisher(d: PublisherDeps): Publisher {
     try {
       const r = await commitLoop(
         store,
-        { v: 1, release_id: id, generation: rel.generation, revision: rel.revision, release_sha256: rel.release_sha256 },
+        {
+          v: 1,
+          release_id: id,
+          generation: rel.generation,
+          revision: rel.revision,
+          release_sha256: rel.release_sha256,
+        },
         proof,
       );
       if (r.kind === 'stale') {
@@ -209,7 +232,8 @@ export function createPublisher(d: PublisherDeps): Publisher {
     try {
       const back = await store.read();
       if (back === null || back.commit_seq < pointer.commit_seq) throw new Error('readback');
-      if (back.commit_seq === pointer.commit_seq && canonicalJson(back) !== canonicalJson(pointer)) throw new Error('readback');
+      if (back.commit_seq === pointer.commit_seq && canonicalJson(back) !== canonicalJson(pointer))
+        throw new Error('readback');
       await d.budget.closeBuild(req.buildId, 'published');
     } catch (e) {
       return afterCommitPoint(id, e);
@@ -219,4 +243,3 @@ export function createPublisher(d: PublisherDeps): Publisher {
 
   return { publish, repair };
 }
-

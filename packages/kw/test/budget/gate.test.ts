@@ -17,12 +17,16 @@ const rr = (n: number, o: Partial<ReserveRequest> = {}): ReserveRequest => ({
   output_cap: 100,
   ...o,
 });
-const rows = (e: { mem: MemFs; ledgerPath: string }) => replayText(e.mem.readText(e.ledgerPath)).state.rows;
-const reserveRows = (e: { mem: MemFs; ledgerPath: string }) => rows(e).filter((r) => r.t === 'reserve');
+const rows = (e: { mem: MemFs; ledgerPath: string }) =>
+  replayText(e.mem.readText(e.ledgerPath)).state.rows;
+const reserveRows = (e: { mem: MemFs; ledgerPath: string }) =>
+  rows(e).filter((r) => r.t === 'reserve');
 const settleRows = (e: { mem: MemFs; ledgerPath: string }) =>
   rows(e).flatMap((r) => (r.t === 'settle' ? [r] : []));
 
-const OK = scriptOf({ ok: { text: OK_TEXT, usage: { kind: 'exact', input_tokens: 10, output_tokens: 5 } } });
+const OK = scriptOf({
+  ok: { text: OK_TEXT, usage: { kind: 'exact', input_tokens: 10, output_tokens: 5 } },
+});
 
 describe('T7.1 原子预留:两个并发调用各需 800,build_max=1000', () => {
   it('恰有一个预留成功,另一个 Denied(build),适配器只被调用一次', async () => {
@@ -32,7 +36,10 @@ describe('T7.1 原子预留:两个并发调用各需 800,build_max=1000', () => 
       release = r;
     });
     const e = makeModelEnv({
-      script: scriptOf({ delay_ms: 1, ok: { text: OK_TEXT, usage: { kind: 'exact', input_tokens: 10, output_tokens: 5 } } }),
+      script: scriptOf({
+        delay_ms: 1,
+        ok: { text: OK_TEXT, usage: { kind: 'exact', input_tokens: 10, output_tokens: 5 } },
+      }),
       budget: { build_max_tokens: 1000 },
       hold,
     });
@@ -64,7 +71,11 @@ describe('T7.1 原子预留:两个并发调用各需 800,build_max=1000', () => 
 
 describe('T7.2 超时不释放', () => {
   it('hang -> 超时:charged=reserved(timeout_full);紧接着同量级预留被拒', async () => {
-    const e = makeModelEnv({ script: scriptOf({ hang: true }), budget: { build_max_tokens: 1000 }, maxAttempts: 1 });
+    const e = makeModelEnv({
+      script: scriptOf({ hang: true }),
+      budget: { build_max_tokens: 1000 },
+      maxAttempts: 1,
+    });
     const p = e.call('x'.repeat(700));
     await tick();
     await tick();
@@ -74,7 +85,10 @@ describe('T7.2 超时不释放', () => {
     const s = settleRows(e);
     expect(s).toHaveLength(1);
     expect(s[0]).toMatchObject({ charged: 800, reason: 'timeout_full' });
-    expect(await e.gate.reserve(rr(800, { call_id: 'next' }))).toEqual({ kind: 'denied', layer: 'build' });
+    expect(await e.gate.reserve(rr(800, { call_id: 'next' }))).toEqual({
+      kind: 'denied',
+      layer: 'build',
+    });
   });
 });
 
@@ -103,7 +117,9 @@ describe('T7.3 重试计入', () => {
 describe('T7.4 超额检测', () => {
   it('fake 报告 usage > 预留:settle.reason=overrun;verdict ∋ overrun', async () => {
     const e = makeModelEnv({
-      script: scriptOf({ ok: { text: OK_TEXT, usage: { kind: 'exact', input_tokens: 900, output_tokens: 200 } } }),
+      script: scriptOf({
+        ok: { text: OK_TEXT, usage: { kind: 'exact', input_tokens: 900, output_tokens: 200 } },
+      }),
     });
     const r = await e.call('x'.repeat(700));
     expect(r.kind).toBe('ok');
@@ -115,7 +131,9 @@ describe('T7.4 超额检测', () => {
   it('分项超额:合计未超预留,但输出超过 output_cap -> over_cap_component', async () => {
     const e = makeModelEnv({
       // 预留 = 700 + 100;实际 in=100,out=300(合计 400 <= 800,但 out > output_cap=100)
-      script: scriptOf({ ok: { text: OK_TEXT, usage: { kind: 'exact', input_tokens: 100, output_tokens: 300 } } }),
+      script: scriptOf({
+        ok: { text: OK_TEXT, usage: { kind: 'exact', input_tokens: 100, output_tokens: 300 } },
+      }),
     });
     await e.call('x'.repeat(700));
     expect(settleRows(e)[0]).toMatchObject({ reason: 'exact', charged: 400 });
@@ -135,8 +153,18 @@ describe('T7.5 跨进程账本', () => {
   it('两个「进程」共享 data_dir,每日上限只够其一:第二个 Denied(daily),合计 charged ≤ daily_max', async () => {
     const mem = new MemFs();
     const clock = new ManualClock();
-    const a = makeBudgetEnv({ mem, clock, pid: 100, budget: { daily_max_tokens: 1000, build_max_tokens: 1000 } });
-    const b = makeBudgetEnv({ mem, clock, pid: 200, budget: { daily_max_tokens: 1000, build_max_tokens: 1000 } });
+    const a = makeBudgetEnv({
+      mem,
+      clock,
+      pid: 100,
+      budget: { daily_max_tokens: 1000, build_max_tokens: 1000 },
+    });
+    const b = makeBudgetEnv({
+      mem,
+      clock,
+      pid: 200,
+      budget: { daily_max_tokens: 1000, build_max_tokens: 1000 },
+    });
     const ra = await a.gate.reserve(rr(600, { build_id: 'b-A' }));
     const rb = await b.gate.reserve(rr(600, { build_id: 'b-B' }));
     expect('tokens' in ra).toBe(true);
@@ -223,7 +251,11 @@ describe('T7.6 崩溃遗留全额计入', () => {
     const ok = await second.gate.reserve(rr(300, { build_id: 'b-ok', call_id: 'c3' }));
     expect('tokens' in ok).toBe(true);
     if (!('tokens' in ok)) throw new Error('unreachable');
-    await second.gate.settle(ok, { kind: 'ok', text: '', usage: { kind: 'exact', input_tokens: 10, output_tokens: 5 } });
+    await second.gate.settle(ok, {
+      kind: 'ok',
+      text: '',
+      usage: { kind: 'exact', input_tokens: 10, output_tokens: 5 },
+    });
     expect(await second.gate.verdict('b-ok')).toEqual({ ok: true, violations: [] });
     const dead = await second.gate.verdict('b-dead');
     expect(dead.ok).toBe(false);
@@ -239,7 +271,11 @@ describe('T7.7 日归属与时钟回拨', () => {
     if (!('tokens' in r)) throw new Error('denied');
     expect(r.day).toBe('2026-06-01');
     clock.advance(2 * 60_000);
-    await e.gate.settle(r, { kind: 'ok', text: '', usage: { kind: 'exact', input_tokens: 700, output_tokens: 50 } });
+    await e.gate.settle(r, {
+      kind: 'ok',
+      text: '',
+      usage: { kind: 'exact', input_tokens: 700, output_tokens: 50 },
+    });
     const next = await e.gate.reserve(rr(800, { call_id: 'next-day' }));
     expect('tokens' in next && next.day).toBe('2026-06-02');
     const u = await e.gate.usage('b-1');
@@ -339,20 +375,28 @@ describe('T7.10 账本校验', () => {
     expect(r.kind).toBe('ok');
     expect(rows(e).length).toBeGreaterThan(before);
     expect(rows(e).filter((x) => x.t === 'reserve')).toHaveLength(2);
-    expect(e.mem.list('/home/u/.kw/demo/ledger').some((n) => n.startsWith('usage.jsonl.torn-'))).toBe(true);
+    expect(
+      e.mem.list('/home/u/.kw/demo/ledger').some((n) => n.startsWith('usage.jsonl.torn-')),
+    ).toBe(true);
   });
 });
 
 describe('T7.12 非抽取阶段的拒绝同样否决发布', () => {
-  it.each(['verify', 'curate'] as const)('%s 阶段预算被拒 -> verdict 含 denied_phase,ok=false', async (purpose) => {
-    const e = makeModelEnv({ script: OK, budget: { build_max_tokens: 500, call_max_tokens: 400 } });
-    const r = await e.call('x'.repeat(700), { purpose });
-    expect(r).toEqual({ kind: 'denied', layer: 'call' });
-    expect(e.adapter.calls).toBe(0);
-    const v = await e.gate.verdict('b-1');
-    expect(v.ok).toBe(false);
-    expect(v.violations.map((x) => x.code)).toContain('denied_phase');
-  });
+  it.each(['verify', 'curate'] as const)(
+    '%s 阶段预算被拒 -> verdict 含 denied_phase,ok=false',
+    async (purpose) => {
+      const e = makeModelEnv({
+        script: OK,
+        budget: { build_max_tokens: 500, call_max_tokens: 400 },
+      });
+      const r = await e.call('x'.repeat(700), { purpose });
+      expect(r).toEqual({ kind: 'denied', layer: 'call' });
+      expect(e.adapter.calls).toBe(0);
+      const v = await e.gate.verdict('b-1');
+      expect(v.ok).toBe(false);
+      expect(v.violations.map((x) => x.code)).toContain('denied_phase');
+    },
+  );
 });
 
 describe('封口(§7.6)与幂等', () => {
@@ -378,14 +422,22 @@ describe('封口(§7.6)与幂等', () => {
     const e = makeBudgetEnv();
     const r = await e.gate.reserve(rr(300, { call_id: 'idem' }));
     if (!('tokens' in r)) throw new Error('denied');
-    const out = { kind: 'ok', text: '', usage: { kind: 'exact', input_tokens: 10, output_tokens: 5 } } as const;
+    const out = {
+      kind: 'ok',
+      text: '',
+      usage: { kind: 'exact', input_tokens: 10, output_tokens: 5 },
+    } as const;
     await e.gate.settle(r, out);
     const n = rows(e).length;
     await e.gate.settle(r, out);
     expect(rows(e)).toHaveLength(n);
     expect(
       await codeOf(
-        e.gate.settle(r, { kind: 'ok', text: '', usage: { kind: 'exact', input_tokens: 99, output_tokens: 5 } }),
+        e.gate.settle(r, {
+          kind: 'ok',
+          text: '',
+          usage: { kind: 'exact', input_tokens: 99, output_tokens: 5 },
+        }),
       ),
     ).toBe('E_LEDGER_CONFLICT');
   });
@@ -401,7 +453,11 @@ describe('封口(§7.6)与幂等', () => {
 
 describe('并发饱和 = 排队,不是违规(§7.3)', () => {
   it('max_concurrency=1:第二个调用 FIFO 排队,第一个结算后继续,最终都成功且无 deny', async () => {
-    const e = makeModelEnv({ script: scriptOf({ hang: true }, { ok: { text: OK_TEXT } }), budget: { max_concurrency: 1 }, maxAttempts: 2 });
+    const e = makeModelEnv({
+      script: scriptOf({ hang: true }, { ok: { text: OK_TEXT } }),
+      budget: { max_concurrency: 1 },
+      maxAttempts: 2,
+    });
     const p1 = e.call('a'.repeat(100), { id: 'c1' });
     await tick();
     await tick();
@@ -418,9 +474,23 @@ describe('并发饱和 = 排队,不是违规(§7.3)', () => {
   it('等待超时才 Denied(concurrency),并记 deny 行(计入 denied_phase)', async () => {
     const mem = new MemFs();
     const clock = new ManualClock();
-    const a = makeBudgetEnv({ mem, clock, pid: 100, budget: { max_concurrency: 1 }, timeoutMs: 600_000 });
-    const b = makeBudgetEnv({ mem, clock, pid: 200, budget: { max_concurrency: 1 }, timeoutMs: 1_000 });
-    expect('tokens' in (await a.gate.reserve(rr(100, { build_id: 'b-A', call_id: 'occupy' })))).toBe(true);
+    const a = makeBudgetEnv({
+      mem,
+      clock,
+      pid: 100,
+      budget: { max_concurrency: 1 },
+      timeoutMs: 600_000,
+    });
+    const b = makeBudgetEnv({
+      mem,
+      clock,
+      pid: 200,
+      budget: { max_concurrency: 1 },
+      timeoutMs: 1_000,
+    });
+    expect(
+      'tokens' in (await a.gate.reserve(rr(100, { build_id: 'b-A', call_id: 'occupy' }))),
+    ).toBe(true);
     const pb = b.gate.reserve(rr(100, { build_id: 'b-B', call_id: 'wait' }));
     await tick();
     await b.sched.advance(1_000);

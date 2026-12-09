@@ -20,20 +20,47 @@ describe('真子进程(NodeFs + 临时目录)', () => {
     const root = join(base, 'store');
     mkdirSync(join(root, 'releases'), { recursive: true, mode: 0o700 });
     chmodSync(root, 0o700);
-    for (const [id, c] of [['r7', 'a'], ['r8', 'b'], ['r9', 'c']] as const) {
+    for (const [id, c] of [
+      ['r7', 'a'],
+      ['r8', 'b'],
+      ['r9', 'c'],
+    ] as const) {
       mkdirSync(join(root, 'releases', id), { mode: 0o700 });
-      writeFileSync(join(root, 'releases', id, 'RELEASE.json'), JSON.stringify({ release_sha256: sha(c) }));
+      writeFileSync(
+        join(root, 'releases', id, 'RELEASE.json'),
+        JSON.stringify({ release_sha256: sha(c) }),
+      );
     }
     const fs = new NodeFs();
     const store = createLocalPointerStore({
-      fs, root, clock: { now: () => new Date() }, host: 'real', pid: process.pid, isPidAlive: () => true,
-      sleep: async () => undefined, newNonce: () => `parent-${Math.random().toString(36).slice(2)}`, lockTimeoutMs: 20000,
+      fs,
+      root,
+      clock: { now: () => new Date() },
+      host: 'real',
+      pid: process.pid,
+      isPidAlive: () => true,
+      sleep: async () => undefined,
+      newNonce: () => `parent-${Math.random().toString(36).slice(2)}`,
+      lockTimeoutMs: 20000,
     });
-    const proof = (id: string, c: string): VerifiedRelease => ({ release_id: id, release_sha256: sha(c) }) as unknown as VerifiedRelease;
-    await store.compareAndSet({ absent: true }, { v: 1, release_id: 'r7', generation: 7, revision: 0, release_sha256: sha('a'), commit_seq: 1 }, proof('r7', 'a'));
+    const proof = (id: string, c: string): VerifiedRelease =>
+      ({ release_id: id, release_sha256: sha(c) }) as unknown as VerifiedRelease;
+    await store.compareAndSet(
+      { absent: true },
+      {
+        v: 1,
+        release_id: 'r7',
+        generation: 7,
+        revision: 0,
+        release_sha256: sha('a'),
+        commit_seq: 1,
+      },
+      proof('r7', 'a'),
+    );
     const start = join(base, 'go');
     const script = join(import.meta.dirname, 'child', 'cas-child.mjs');
-    const mk = (id: string, gen: number, c: string) => runNode(script, [src, JSON.stringify({ root, id, gen, sha: sha(c), start })]);
+    const mk = (id: string, gen: number, c: string) =>
+      runNode(script, [src, JSON.stringify({ root, id, gen, sha: sha(c), start })]);
     const p8 = mk('r8', 8, 'b');
     const p9 = mk('r9', 9, 'c');
     writeFileSync(start, '');
@@ -42,11 +69,17 @@ describe('真子进程(NodeFs + 临时目录)', () => {
     const k8 = (JSON.parse(o8.out) as { kind: string }).kind;
     expect((JSON.parse(o9.out) as { kind: string }).kind).toBe('ok');
     expect(['ok', 'stale']).toContain(k8);
-    const rows = readFileSync(join(root, 'journal.jsonl'), 'utf8').split('\n').filter((x) => x !== '').map((x) => JSON.parse(x) as { t: string; commit_seq: number; generation: number });
+    const rows = readFileSync(join(root, 'journal.jsonl'), 'utf8')
+      .split('\n')
+      .filter((x) => x !== '')
+      .map((x) => JSON.parse(x) as { t: string; commit_seq: number; generation: number });
     const dones = rows.filter((r) => r.t === 'done');
     dones.forEach((d, i) => expect(d.commit_seq).toBe(i + 1));
     expect(dones.map((d) => d.generation)).toEqual(k8 === 'ok' ? [7, 8, 9] : [7, 9]);
-    expect(JSON.parse(readFileSync(join(root, 'current'), 'utf8'))).toMatchObject({ release_id: 'r9', generation: 9 });
+    expect(JSON.parse(readFileSync(join(root, 'current'), 'utf8'))).toMatchObject({
+      release_id: 'r9',
+      generation: 9,
+    });
     expect(existsSync(join(root, '.lock'))).toBe(false);
   });
 
@@ -57,18 +90,36 @@ describe('真子进程(NodeFs + 临时目录)', () => {
     const dir = join(base, 'ledger');
     mkdirSync(dir, { mode: 0o700 });
     const start = join(base, 'go');
-    const budget = { call_max_tokens: 1000, build_max_tokens: 1000, daily_max_tokens: 1000, max_concurrency: 4, timezone: 'UTC', unit: 'tokens' };
+    const budget = {
+      call_max_tokens: 1000,
+      build_max_tokens: 1000,
+      daily_max_tokens: 1000,
+      max_concurrency: 4,
+      timezone: 'UTC',
+      unit: 'tokens',
+    };
     const script = join(import.meta.dirname, 'child', 'ledger-child.mjs');
-    const mk = (b: string) => runNode(script, [src, JSON.stringify({ dir, start, budget, build: b, now: '2026-06-01T08:00:00Z' })]);
+    const mk = (b: string) =>
+      runNode(script, [
+        src,
+        JSON.stringify({ dir, start, budget, build: b, now: '2026-06-01T08:00:00Z' }),
+      ]);
     const pa = mk('b-A');
     const pb = mk('b-B');
     writeFileSync(start, '');
     const res = await Promise.all([pa, pb]);
-    expect(res.map((r) => r.code), res.map((r) => r.err).join()).toEqual([0, 0]);
+    expect(
+      res.map((r) => r.code),
+      res.map((r) => r.err).join(),
+    ).toEqual([0, 0]);
     const outs = res.map((r) => JSON.parse(r.out) as { kind: string; layer?: string });
     expect(outs.filter((o) => o.kind === 'reserved')).toHaveLength(1);
     expect(outs.filter((o) => o.kind === 'denied')).toEqual([{ kind: 'denied', layer: 'daily' }]);
-    const reserved = readFileSync(join(dir, 'usage.jsonl'), 'utf8').split('\n').filter((x) => x !== '').map((x) => JSON.parse(x) as { t: string; tokens?: number }).filter((r) => r.t === 'reserve');
+    const reserved = readFileSync(join(dir, 'usage.jsonl'), 'utf8')
+      .split('\n')
+      .filter((x) => x !== '')
+      .map((x) => JSON.parse(x) as { t: string; tokens?: number })
+      .filter((r) => r.t === 'reserve');
     expect(reserved.reduce((n, r) => n + (r.tokens ?? 0), 0)).toBeLessThanOrEqual(1000);
   });
 });

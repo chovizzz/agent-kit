@@ -30,7 +30,9 @@ describe('依赖闸(§14.2):扫描 src/ 的真实 import', () => {
       .filter((f) => importsOf(f.text).some((s) => /evidence\/auth/.test(s)))
       .map((f) => f.rel);
     // 只有 evidence/ 与组合根 cli/compose.ts 可创建签发端(§14.2「只有 cli/ 与测试可创建 RecordAuthenticator 的签发端」)
-    expect(makers.every((r) => r.startsWith('evidence/') || r === 'index.ts' || r === 'cli/compose.ts')).toBe(true);
+    expect(
+      makers.every((r) => r.startsWith('evidence/') || r === 'index.ts' || r === 'cli/compose.ts'),
+    ).toBe(true);
     expect(makers).toContain('cli/compose.ts');
   });
   it('端口层零运行时依赖:ports/ 只 import 本目录与类型', () => {
@@ -52,7 +54,9 @@ describe('依赖闸扩展:publish/ pipeline/ eval/(1b 新目录)', () => {
       expect(files.filter((f) => f.rel.startsWith(d)).length, d).toBeGreaterThan(0);
   });
   it('publish/ 零违规:只经 FsPort;预算只取类型;不碰模型 / 审批 / 证据 / 合并 / 流水线 / cli', () => {
-    const v = files.filter((f) => f.rel.startsWith('publish/')).flatMap((f) => violationsOf(f.rel, importsOf(f.text)));
+    const v = files
+      .filter((f) => f.rel.startsWith('publish/'))
+      .flatMap((f) => violationsOf(f.rel, importsOf(f.text)));
     expect(v).toEqual([]);
   });
   it('负例:publish/ 引 adapters / approval / model / budget 实现 / node:fs;pipeline/ 引 cli / adapters / fs 驱动', () => {
@@ -73,7 +77,8 @@ describe('依赖闸扩展:publish/ pipeline/ eval/(1b 新目录)', () => {
   });
   it('adapters/ 与 render/ 不依赖 publish / cli / pipeline(单向:组合根在最上)', () => {
     for (const f of files.filter((x) => /^(adapters|render|merge|chunk|evidence)\//.test(x.rel))) {
-      for (const s of importsOf(f.text)) expect(/(^|\/)(cli|pipeline)(\/|$)/.test(s), `${f.rel} -> ${s}`).toBe(false);
+      for (const s of importsOf(f.text))
+        expect(/(^|\/)(cli|pipeline)(\/|$)/.test(s), `${f.rel} -> ${s}`).toBe(false);
     }
   });
 });

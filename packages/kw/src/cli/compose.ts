@@ -75,7 +75,12 @@ export const categoriesOf = (cfg: Pick<ValidatedConfig, 'sources'>): string[] =>
 async function readFixtureJson(cfg: ValidatedConfig, fs: FsPort, path: string): Promise<unknown> {
   for (const s of cfg.sources) {
     if (!path.startsWith(s.root + '/')) continue;
-    const b = await openUnderRoot(fs, s.root, s.rootIdentity, path.slice(s.root.length + 1).split('/'));
+    const b = await openUnderRoot(
+      fs,
+      s.root,
+      s.rootIdentity,
+      path.slice(s.root.length + 1).split('/'),
+    );
     if (b === null) break;
     return JSON.parse(new TextDecoder().decode(b));
   }
@@ -91,7 +96,11 @@ function parseJudgeScript(v: unknown): JudgeScript {
 }
 
 const defaultFactory: AdapterFactory = (a) =>
-  new FakeModelAdapter({ script: a.script, verifier: a.verifier, ...(a.judge ? { judge: a.judge } : {}) });
+  new FakeModelAdapter({
+    script: a.script,
+    verifier: a.verifier,
+    ...(a.judge ? { judge: a.judge } : {}),
+  });
 
 export type Approved = {
   gate: ApprovalGate;
@@ -104,10 +113,14 @@ export type Approved = {
  * 构建前一次核对(§6.3 边界 (a))之后才构造适配器:适配器 / 后端不可用、审批缺失或目的地不符 -> 抛错,工厂**未被调用**(T7.11a)。
  */
 export async function approveAndConstruct(cfg: ValidatedConfig, host: CliHost): Promise<Approved> {
-  if (cfg.model.adapter !== 'fake') throw new KwError('E_ADAPTER_UNAVAILABLE', { adapter: cfg.model.adapter });
-  if (cfg.storage.backend !== 'local') throw new KwError('E_BACKEND_UNAVAILABLE', { backend: cfg.storage.backend });
+  if (cfg.model.adapter !== 'fake')
+    throw new KwError('E_ADAPTER_UNAVAILABLE', { adapter: cfg.model.adapter });
+  if (cfg.storage.backend !== 'local')
+    throw new KwError('E_BACKEND_UNAVAILABLE', { backend: cfg.storage.backend });
   const now = host.clock.now();
-  const gate = createApprovalGate({ approvals: [...cfg.egress.approvals, ...builtinFixtureApprovals(cfg, now)] });
+  const gate = createApprovalGate({
+    approvals: [...cfg.egress.approvals, ...builtinFixtureApprovals(cfg, now)],
+  });
   const dest = destinationOf(cfg);
   const categories = categoriesOf(cfg);
   assertBuildApproval(gate, dest, categories, PURPOSES, now);
@@ -115,7 +128,9 @@ export async function approveAndConstruct(cfg: ValidatedConfig, host: CliHost): 
   if (fake === undefined) throw new KwError('E_FIXTURE_CONDITION', { reason: 'no_fake_script' });
   const script: FakeScript = parseFakeScript(await readFixtureJson(cfg, host.fs, fake.script));
   const judge: SupportJudge | undefined =
-    fake.judge_script === undefined ? undefined : judgeFromScript(parseJudgeScript(await readFixtureJson(cfg, host.fs, fake.judge_script)));
+    fake.judge_script === undefined
+      ? undefined
+      : judgeFromScript(parseJudgeScript(await readFixtureJson(cfg, host.fs, fake.judge_script)));
   const make = host.adapterFactory ?? defaultFactory;
   const adapter = make({ cfg, verifier: gate, script, ...(judge ? { judge } : {}) });
   return { gate, adapter, dest, categories };
@@ -161,22 +176,47 @@ export function storeEnv(host: CliHost): {
 }
 
 export function guardOf(cfg: ValidatedConfig, host: CliHost): PathGuard {
-  return new PathGuard({ fs: host.fs, uid: host.uid, toolRepoRoot: host.toolRepoRoot, allowInsideGit: cfg.paths.allow_inside_git });
+  return new PathGuard({
+    fs: host.fs,
+    uid: host.uid,
+    toolRepoRoot: host.toolRepoRoot,
+    allowInsideGit: cfg.paths.allow_inside_git,
+  });
 }
 
-export function sourceReaderOf(host: CliHost, dryRun: boolean): ReturnType<typeof createSourceReader> {
+export function sourceReaderOf(
+  host: CliHost,
+  dryRun: boolean,
+): ReturnType<typeof createSourceReader> {
   return createSourceReader({ fs: host.fs, clock: host.clock, ...(dryRun ? { dryRun } : {}) });
 }
 
 /** 装配一次构建的全部依赖(只在组合根 new 具体实现;签发端只交给 Verifier,Merger 只拿 verify)。 */
-export function wirePipeline(cfg: ValidatedConfig, host: CliHost, a: Approved, buildId: string): { deps: PipelineDeps; budget: BudgetGate } {
+export function wirePipeline(
+  cfg: ValidatedConfig,
+  host: CliHost,
+  a: Approved,
+  buildId: string,
+): { deps: PipelineDeps; budget: BudgetGate } {
   const D = cfg.paths.data_dir;
   const S = cfg.storage.local.root;
   const env = storeEnv(host);
-  const lockEnv = { host: env.host, pid: env.pid, isPidAlive: env.isPidAlive, sleep: env.sleep, newNonce: env.newNonce };
+  const lockEnv = {
+    host: env.host,
+    pid: env.pid,
+    isPidAlive: env.isPidAlive,
+    sleep: env.sleep,
+    newNonce: env.newNonce,
+  };
   const guard = guardOf(cfg, host);
   const budget = createBudgetGate({
-    ledger: createFileLedger({ fs: host.fs, clock: host.clock, dir: `${D}/ledger`, lock: lockEnv, checkLeaf: (p) => guard.checkLeaf(p) }),
+    ledger: createFileLedger({
+      fs: host.fs,
+      clock: host.clock,
+      dir: `${D}/ledger`,
+      lock: lockEnv,
+      checkLeaf: (p) => guard.checkLeaf(p),
+    }),
     clock: host.clock,
     budget: cfg.model.budget,
     timeoutMs: cfg.model.timeout_ms,
@@ -194,11 +234,27 @@ export function wirePipeline(cfg: ValidatedConfig, host: CliHost, a: Approved, b
     timeoutMs: cfg.model.timeout_ms,
     maxAttempts: cfg.model.retry.max_attempts,
   });
-  const categoryOf = (file: string): string => cfg.sources.find((s) => s.id === file.split('/')[0])?.category ?? '';
-  const extractor = createModelCandidateSource({ pipeline: model, buildId, categoryOf, maxOutputTokens: cfg.model.params.max_output_tokens });
-  const judge = createModelSupportJudge({ pipeline: model, buildId, categories: a.categories, maxOutputTokens: VERIFY_OUTPUT_CAP });
+  const categoryOf = (file: string): string =>
+    cfg.sources.find((s) => s.id === file.split('/')[0])?.category ?? '';
+  const extractor = createModelCandidateSource({
+    pipeline: model,
+    buildId,
+    categoryOf,
+    maxOutputTokens: cfg.model.params.max_output_tokens,
+  });
+  const judge = createModelSupportJudge({
+    pipeline: model,
+    buildId,
+    categories: a.categories,
+    maxOutputTokens: VERIFY_OUTPUT_CAP,
+  });
   const auth = createAuthenticator();
-  const alloc = { fs: host.fs, stateDir: `${D}/state`, lock: { ...lockEnv, clock: host.clock }, newNonce: env.newNonce };
+  const alloc = {
+    fs: host.fs,
+    stateDir: `${D}/state`,
+    lock: { ...lockEnv, clock: host.clock },
+    newNonce: env.newNonce,
+  };
   const deps: PipelineDeps = {
     cfg,
     fs: host.fs,
@@ -209,11 +265,24 @@ export function wirePipeline(cfg: ValidatedConfig, host: CliHost, a: Approved, b
     generations: createGenerationAllocator(alloc),
     revisions: createRevisionAllocator(alloc),
     publisher: createPublisher({ ...env, fs: host.fs, root: S, budget }),
-    previous: createReleaseReader({ fs: host.fs, root: S, clock: host.clock, host: env.host, pid: env.pid, newNonce: env.newNonce, timer: timerOf(host) }),
+    previous: createReleaseReader({
+      fs: host.fs,
+      root: S,
+      clock: host.clock,
+      host: env.host,
+      pid: env.pid,
+      newNonce: env.newNonce,
+      timer: timerOf(host),
+    }),
     extractor,
     verifier: createEvidenceVerifier({ cfg, judge, auth, scanner: createScanner(cfg.egress.scan) }),
     merger: createMerger(auth),
-    curator: createModelCurator({ pipeline: model, buildId, categories: a.categories, maxOutputTokens: cfg.model.params.max_output_tokens }),
+    curator: createModelCurator({
+      pipeline: model,
+      buildId,
+      categories: a.categories,
+      maxOutputTokens: cfg.model.params.max_output_tokens,
+    }),
     denials: { extract: () => extractor.stats.denied },
     lock: lockEnv,
   };

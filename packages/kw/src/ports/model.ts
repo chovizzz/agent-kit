@@ -8,8 +8,7 @@ export type Destination = { adapter: string; endpoint: string; account: string }
 export type ModelPurpose = 'extract' | 'verify' | 'curate';
 
 export type Usage =
-  | { kind: 'exact'; input_tokens: number; output_tokens: number }
-  | { kind: 'unknown' };
+  { kind: 'exact'; input_tokens: number; output_tokens: number } | { kind: 'unknown' };
 
 /** 一次性派发凭证(§7.3):由 BudgetGate 在 reserve 成功时签出,适配器在 call 入口 consume()。 */
 export type DispatchVoucher = {
@@ -89,17 +88,14 @@ export interface ModelAdapter {
 export type UnauthorizedModelRequest = Omit<ModelRequest, 'auth' | 'voucher'>;
 
 export type DenyLayer =
-  | 'approval'
-  | 'call'
-  | 'build'
-  | 'daily'
-  | 'concurrency'
-  | 'ledger'
-  | 'sealed';
+  'approval' | 'call' | 'build' | 'daily' | 'concurrency' | 'ledger' | 'sealed';
 export type PipelineResult = ModelResult | { kind: 'denied'; layer: DenyLayer };
 
 export interface ModelPipeline {
-  call(req: UnauthorizedModelRequest, ctx: { buildId: string; categories: string[] }): Promise<PipelineResult>;
+  call(
+    req: UnauthorizedModelRequest,
+    ctx: { buildId: string; categories: string[] },
+  ): Promise<PipelineResult>;
 }
 
 /** 可注入的定时器 / 休眠(测试用虚拟时间,不真等)。 */

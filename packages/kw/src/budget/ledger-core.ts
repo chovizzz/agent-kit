@@ -7,7 +7,14 @@ import type { LedgerEntry, LedgerRow, LedgerState, ResRec } from './types.js';
 export const ZERO_HASH = '0'.repeat(64);
 
 export function emptyState(): LedgerState {
-  return { lastSeq: 0, lastHash: ZERO_HASH, rows: [], res: new Map(), closed: new Set(), lastDay: null };
+  return {
+    lastSeq: 0,
+    lastHash: ZERO_HASH,
+    rows: [],
+    res: new Map(),
+    closed: new Set(),
+    lastDay: null,
+  };
 }
 
 /** 一行的原始字节 = 规范 JSON(不含结尾换行)的 UTF-8;下一行的 prev 是它的 sha256(§7.4 哈希链)。 */
@@ -19,7 +26,11 @@ const corrupt = (reason: string, seq?: number): KwError =>
   new KwError('E_LEDGER_CORRUPT', seq === undefined ? { reason } : { reason, seq });
 
 /** 哈希链与序号连续性核对(§7.4;M-LEDGER-CHAIN:变异后不再核对 prev,改一行不被发现)。 */
-export function verifyLink(row: { seq: number; prev: string }, expectSeq: number, prevHash: string): void {
+export function verifyLink(
+  row: { seq: number; prev: string },
+  expectSeq: number,
+  prevHash: string,
+): void {
   // MUTATION-ANCHOR: M-LEDGER-CHAIN
   if (row.seq !== expectSeq) throw corrupt('seq_gap', expectSeq);
   if (row.prev !== prevHash) throw corrupt('chain_broken', expectSeq);

@@ -33,8 +33,12 @@ export type EstimateDeps = {
 };
 
 /** 只读账本得到「今日已计」;不取锁、不创建文件(estimate 不写 D/ 下任何东西)。 */
-export async function todayChargedReadOnly(d: Pick<EstimateDeps, 'cfg' | 'fs' | 'clock'>): Promise<number> {
-  const b = await readSmallFile(d.fs, `${d.cfg.paths.data_dir}/ledger/usage.jsonl`).catch(() => null);
+export async function todayChargedReadOnly(
+  d: Pick<EstimateDeps, 'cfg' | 'fs' | 'clock'>,
+): Promise<number> {
+  const b = await readSmallFile(d.fs, `${d.cfg.paths.data_dir}/ledger/usage.jsonl`).catch(
+    () => null,
+  );
   if (b === null) return 0;
   const st = replayText(new TextDecoder().decode(b)).state;
   return dailyCharged(st, dayOf(d.clock.now(), d.cfg.model.budget.timezone, st.lastDay));
@@ -51,22 +55,37 @@ export async function estimateBuild(d: EstimateDeps): Promise<Estimate & { chunk
     const b = await snap.readVerified(f.path);
     let cs;
     try {
-      cs = chunkFile(m.snapshot_id, f.path, f.frozen_sha256, f.format, b, parseParamsOf(m, f.source_id));
+      cs = chunkFile(
+        m.snapshot_id,
+        f.path,
+        f.frozen_sha256,
+        f.format,
+        b,
+        parseParamsOf(m, f.source_id),
+      );
     } catch (e) {
       if (e instanceof ParseReject) continue;
       throw e;
     }
     for (const c of cs) {
       chunks++;
-      plan.push({ purpose: 'extract', input_upper: d.adapter.inputUpperBound({ system: EXTRACT_SYSTEM, user: extractUser(c) }), output_cap: out });
+      plan.push({
+        purpose: 'extract',
+        input_upper: d.adapter.inputUpperBound({ system: EXTRACT_SYSTEM, user: extractUser(c) }),
+        output_cap: out,
+      });
       const judgeUser = 'x'.repeat(bytes(c.text) + 2 * QUOTE_BYTES_MAX + JSON_OVERHEAD);
       const one = d.adapter.inputUpperBound({ system: JUDGE_SYSTEM, user: judgeUser });
-      for (let i = 0; i < CANDIDATES_PER_CHUNK_MAX; i++) plan.push({ purpose: 'verify', input_upper: one, output_cap: VERIFY_OUTPUT_CAP });
+      for (let i = 0; i < CANDIDATES_PER_CHUNK_MAX; i++)
+        plan.push({ purpose: 'verify', input_upper: one, output_cap: VERIFY_OUTPUT_CAP });
     }
   }
   plan.push({
     purpose: 'curate',
-    input_upper: d.adapter.inputUpperBound({ system: CURATE_SYSTEM, user: 'x'.repeat(chunks * CANDIDATES_PER_CHUNK_MAX * SUMMARY_BYTES_MAX + JSON_OVERHEAD) }),
+    input_upper: d.adapter.inputUpperBound({
+      system: CURATE_SYSTEM,
+      user: 'x'.repeat(chunks * CANDIDATES_PER_CHUNK_MAX * SUMMARY_BYTES_MAX + JSON_OVERHEAD),
+    }),
     output_cap: out,
   });
   const est = estimatePlan(plan, d.cfg.model.budget, await todayChargedReadOnly(d));

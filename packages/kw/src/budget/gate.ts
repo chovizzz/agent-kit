@@ -182,7 +182,12 @@ export function createBudgetGate(d: BudgetGateDeps): BudgetGate {
           const last = await tryReserve(r).catch(() => ({ kind: 'busy' }) as Try);
           if (last.kind !== 'busy') return last as Reservation | Denied;
           await d.ledger.withLock(async (tx) => {
-            await tx.append({ t: 'deny', build_id: r.build_id, layer: 'concurrency', purpose: r.purpose });
+            await tx.append({
+              t: 'deny',
+              build_id: r.build_id,
+              layer: 'concurrency',
+              purpose: r.purpose,
+            });
           });
           return { kind: 'denied', layer: 'concurrency' };
         }
@@ -222,7 +227,12 @@ export function createBudgetGate(d: BudgetGateDeps): BudgetGate {
         return await d.ledger.withLock(async (tx) => {
           const flushed = pending.get(buildId) ?? 0;
           if (flushed > 0) {
-            await tx.append({ t: 'violation', build_id: buildId, code: 'double_dispatch', count: flushed });
+            await tx.append({
+              t: 'violation',
+              build_id: buildId,
+              code: 'double_dispatch',
+              count: flushed,
+            });
             pending.delete(buildId);
           }
           const st = tx.replay();
@@ -230,7 +240,12 @@ export function createBudgetGate(d: BudgetGateDeps): BudgetGate {
           if (!st.closed.has(buildId)) {
             for (const v of violations) {
               if (v.code !== 'double_dispatch')
-                await tx.append({ t: 'violation', build_id: buildId, code: v.code, count: v.count });
+                await tx.append({
+                  t: 'violation',
+                  build_id: buildId,
+                  code: v.code,
+                  count: v.count,
+                });
             }
             await tx.append({ t: 'build_close', build_id: buildId, outcome: 'sealed' });
           }
@@ -326,7 +341,8 @@ export function computeViolations(st: LedgerState, buildId: string, b: BudgetCfg
     }
   }
   for (const r of st.rows)
-    if (r.t === 'violation' && r.build_id === buildId && r.code === 'double_dispatch') dbl += r.count;
+    if (r.t === 'violation' && r.build_id === buildId && r.code === 'double_dispatch')
+      dbl += r.count;
   add('overrun', overrun);
   add('over_cap_component', comp);
   add('unsettled', unsettled);

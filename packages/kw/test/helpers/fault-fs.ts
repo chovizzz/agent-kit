@@ -13,7 +13,20 @@ export class InjectedIoError extends Error {
   }
 }
 
-const MUTATING = new Set(['open:create_excl', 'open:append', 'write', 'fsync', 'ftruncate', 'rename', 'link', 'unlink', 'mkdir', 'rmdir', 'chmod', 'fsyncDir']);
+const MUTATING = new Set([
+  'open:create_excl',
+  'open:append',
+  'write',
+  'fsync',
+  'ftruncate',
+  'rename',
+  'link',
+  'unlink',
+  'mkdir',
+  'rmdir',
+  'chmod',
+  'fsyncDir',
+]);
 
 /**
  * 故障注入包装(两种模式,不可混用):

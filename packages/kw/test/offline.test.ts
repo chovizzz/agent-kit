@@ -64,10 +64,13 @@ describe('断网断言:打桩确实生效(否则「全套仍绿」不证明任�
     expect(hits).toEqual(['test/helpers/real-process.ts', 'test/setup/offline.ts']);
   });
   it('真子进程里同样断网:net.connect / child_process.spawn / fetch 同步抛 OFFLINE(runNode 无条件带 --import 桩)', async () => {
-    const r = await runNode(join(PKG_ROOT, 'test', 'publish', 'child', 'probe-offline.mjs'), [LOOPBACK]);
+    const r = await runNode(join(PKG_ROOT, 'test', 'publish', 'child', 'probe-offline.mjs'), [
+      LOOPBACK,
+    ]);
     expect(r.code).toBe(0);
     const j = JSON.parse(r.out.trim()) as Record<string, string>;
-    for (const k of ['net.connect', 'child_process.spawn', 'fetch']) expect(j[k], k).toContain(OFFLINE_MESSAGE);
+    for (const k of ['net.connect', 'child_process.spawn', 'fetch'])
+      expect(j[k], k).toContain(OFFLINE_MESSAGE);
     expect(j['preloaded']).toBe('yes');
   });
 });

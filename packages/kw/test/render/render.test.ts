@@ -52,7 +52,10 @@ describe('确定性(§10.1)', () => {
     const a = render(facts, ctxOf());
     const b = render([...facts].reverse(), ctxOf());
     expect(paths(a)).toEqual(paths(b));
-    for (const f of a.files) expect(Buffer.from(f.bytes).equals(Buffer.from(b.files.find((x) => x.path === f.path)!.bytes))).toBe(true);
+    for (const f of a.files)
+      expect(
+        Buffer.from(f.bytes).equals(Buffer.from(b.files.find((x) => x.path === f.path)!.bytes)),
+      ).toBe(true);
   });
   it('页面不含构建时间,只含快照 created_at;换行均为 \\n', () => {
     const r = render(factsOf(specs), ctxOf());
@@ -64,7 +67,15 @@ describe('确定性(§10.1)', () => {
   });
   it('文件清单:index / SKILL / conflicts / gaps / facts / contrib / RELEASE / 实体页', () => {
     const p = paths(render(factsOf(specs), ctxOf()));
-    for (const must of ['index.md', 'SKILL.md', 'conflicts.md', 'gaps.md', 'facts.json', 'contrib.json', 'RELEASE.json'])
+    for (const must of [
+      'index.md',
+      'SKILL.md',
+      'conflicts.md',
+      'gaps.md',
+      'facts.json',
+      'contrib.json',
+      'RELEASE.json',
+    ])
       expect(p).toContain(must);
     expect(p.filter((x) => x.startsWith('entities/task/'))).toHaveLength(2);
     expect([...p]).toEqual([...p].sort());
@@ -75,7 +86,9 @@ describe('RELEASE.json(§10.2)', () => {
   it('files 列出除自身外全部文件、按 path 排序;摘要与 release_sha256 可复算', () => {
     const r = render(factsOf([{ value: 'done' }]), ctxOf());
     const rel = JSON.parse(text(r, 'RELEASE.json')) as typeof r.release;
-    expect(rel.files.map((f) => f.path)).toEqual(r.files.map((f) => f.path).filter((p) => p !== 'RELEASE.json'));
+    expect(rel.files.map((f) => f.path)).toEqual(
+      r.files.map((f) => f.path).filter((p) => p !== 'RELEASE.json'),
+    );
     for (const f of rel.files) {
       const body = r.files.find((x) => x.path === f.path)!.bytes;
       expect(f.sha256).toBe(sha256Hex(body));
@@ -83,8 +96,19 @@ describe('RELEASE.json(§10.2)', () => {
     }
     const { release_sha256, ...rest } = rel;
     expect(release_sha256).toBe(sha256Hex(canonicalJson(rest)));
-    expect(rel).toMatchObject({ kw_contract: 1, snapshot_id: MANIFEST.snapshot_id, generation: 1, revision: 0 });
-    expect(rel.counts).toEqual({ facts: 1, current: 1, conflict: 0, unconfirmed: 0, superseded: 0 });
+    expect(rel).toMatchObject({
+      kw_contract: 1,
+      snapshot_id: MANIFEST.snapshot_id,
+      generation: 1,
+      revision: 0,
+    });
+    expect(rel.counts).toEqual({
+      facts: 1,
+      current: 1,
+      conflict: 0,
+      unconfirmed: 0,
+      superseded: 0,
+    });
   });
 });
 
@@ -98,7 +122,10 @@ describe('输出转义与锚点(§10.3)', () => {
       for (const a of s.anchors) expect(a).toMatch(/^f-[0-9a-f]{24}$/);
       for (const l of s.links) expect(l.target.startsWith('http')).toBe(false);
     }
-    const page = text(r, paths(r).find((p) => p.startsWith('entities/'))!);
+    const page = text(
+      r,
+      paths(r).find((p) => p.startsWith('entities/'))!,
+    );
     // 值所在表格行:除分隔符外没有未转义的 |
     const row = page.split('\n').find((l) => l.startsWith('| x'))!;
     expect(row.replace(/\\\|/g, '').split('|').length).toBe(5); // 3 列 -> 首尾空 + 3 段
@@ -107,7 +134,9 @@ describe('输出转义与锚点(§10.3)', () => {
     expect(page).toContain(`quote ${evil} 0`);
   });
   it('esc:每个特殊字符前加反斜杠,换行换成 ⏎', () => {
-    expect(esc('a|b\\c`d<e>f[g]h(i)j*k_l#m')).toBe('a\\|b\\\\c\\`d\\<e\\>f\\[g\\]h\\(i\\)j\\*k\\_l\\#m');
+    expect(esc('a|b\\c`d<e>f[g]h(i)j*k_l#m')).toBe(
+      'a\\|b\\\\c\\`d\\<e\\>f\\[g\\]h\\(i\\)j\\*k\\_l\\#m',
+    );
     expect(esc('a\nb\r\nc')).toBe('a ⏎ b ⏎ c');
   });
   it('围栏反引号数 = 引文中最长反引号序列 + 1,且 ≥ 3', () => {
@@ -120,7 +149,10 @@ describe('输出转义与锚点(§10.3)', () => {
     const q = 'before\n```\n[l](gone.md#nope) <a id="f-dup"></a>\n```\nafter';
     const f = factsOf([{ value: q }]);
     const r = render(f, ctxOf()); // 不得因引文里的伪链接抛 E_RENDER_DANGLING_LINK
-    const page = text(r, paths(r).find((p) => p.startsWith('entities/'))!);
+    const page = text(
+      r,
+      paths(r).find((p) => p.startsWith('entities/'))!,
+    );
     expect(page).toContain('````\nquote ' + q);
     expect(scanPage(page).anchors).toHaveLength(1);
   });
@@ -198,7 +230,8 @@ describe('slug(§10.2)', () => {
       { type: 't', key: 'b' },
       { type: 'u', key: 'c' },
     ];
-    const weak = (t: string, k: string, n: number): string => (n === 8 ? 'same' : `${k}-${n}`) + (t === 'u' ? '' : '');
+    const weak = (t: string, k: string, n: number): string =>
+      (n === 8 ? 'same' : `${k}-${n}`) + (t === 'u' ? '' : '');
     const out = assignSlugs(ents, weak);
     expect(out).toEqual(['a-16', 'b-16', 'same']); // 同类型下撞了的两个加长;另一类型的同名不算碰撞
     expect(() => assignSlugs(ents, () => 'always')).toThrow(KwError);
@@ -217,7 +250,11 @@ describe('slug(§10.2)', () => {
 
 describe('单页 ≤ 100 KB 的拆分(§10.4)', () => {
   const bigSpecs = (n: number): RecSpec[] =>
-    Array.from({ length: n }, (_, i) => ({ value: `v${i} ` + 'z'.repeat(900), key: 'alpha', attribute: `a${String(i).padStart(3, '0')}` }));
+    Array.from({ length: n }, (_, i) => ({
+      value: `v${i} ` + 'z'.repeat(900),
+      key: 'alpha',
+      attribute: `a${String(i).padStart(3, '0')}`,
+    }));
   it('超出则开新页:每页 ≤ MAX_PAGE_BYTES,页首尾有上一页 / 下一页,index 列出全部分页,facts.json 的 page 指向所在分页', () => {
     const facts = factsOf(bigSpecs(160));
     const r = render(facts, ctxOf());
@@ -229,12 +266,17 @@ describe('单页 ≤ 100 KB 的拆分(§10.4)', () => {
       expect(text(r, p).length).toBeLessThan(MAX_PAGE_BYTES);
       expect(Buffer.byteLength(text(r, p))).toBeLessThanOrEqual(MAX_PAGE_BYTES);
     }
-    const p1 = text(r, entityPages.find((p) => !p.includes('.p'))!);
+    const p1 = text(
+      r,
+      entityPages.find((p) => !p.includes('.p'))!,
+    );
     expect(p1).toContain('第 1 /');
     expect(p1).toMatch(/\[下一页\]\(.+\.p2\.md\)/);
     const idx = text(r, 'index.md');
     for (const p of entityPages) expect(idx).toContain(p.split('/').pop()!);
-    const fj = JSON.parse(text(r, 'facts.json')) as { facts: Record<string, { page: string; anchor: string }> };
+    const fj = JSON.parse(text(r, 'facts.json')) as {
+      facts: Record<string, { page: string; anchor: string }>;
+    };
     for (const f of facts) {
       const rec = fj.facts[f.fact_id]!;
       expect(text(r, rec.page)).toContain(`<a id="${rec.anchor}"></a>`);
@@ -261,25 +303,42 @@ describe('单页 ≤ 100 KB 的拆分(§10.4)', () => {
     const pages = paginate('p.md', '# h', [unit, unit, unit, unit], 'zh');
     expect(pages.map((p) => p.count)).toEqual([3, 1]); // 3 × 30000 + 页眉 < 100 KB − 2 KB;4 个超
     expect(pages.map((p) => p.path)).toEqual(['p.md', 'p.p2.md']);
-    for (const p of pages) expect(Buffer.byteLength(p.text)).toBeLessThanOrEqual(MAX_PAGE_BYTES - NAV_RESERVE + NAV_RESERVE);
-    expect(() => paginate('p.md', '# h', ['u'.repeat(MAX_PAGE_BYTES - NAV_RESERVE)], 'zh')).toThrow(KwError);
+    for (const p of pages)
+      expect(Buffer.byteLength(p.text)).toBeLessThanOrEqual(
+        MAX_PAGE_BYTES - NAV_RESERVE + NAV_RESERVE,
+      );
+    expect(() => paginate('p.md', '# h', ['u'.repeat(MAX_PAGE_BYTES - NAV_RESERVE)], 'zh')).toThrow(
+      KwError,
+    );
   });
 });
 
 describe('证据折叠、整理器与缺口', () => {
   it('每行证据数上限 20:超出折叠为「另 N 条」,facts.json 全量保留', () => {
-    const specs: RecSpec[] = Array.from({ length: 25 }, (_, n) => ({ value: 'same', n, key: 'alpha' }));
+    const specs: RecSpec[] = Array.from({ length: 25 }, (_, n) => ({
+      value: 'same',
+      n,
+      key: 'alpha',
+    }));
     const facts = factsOf(specs);
     const r = render(facts, ctxOf());
-    const page = text(r, paths(r).find((p) => p.startsWith('entities/'))!);
+    const page = text(
+      r,
+      paths(r).find((p) => p.startsWith('entities/'))!,
+    );
     expect((page.match(/^- 行 /gm) ?? []).length).toBe(21); // 20 条证据 + 1 条折叠说明
     expect(page).toContain('另 5 条');
     expect(r.notes.evidence_folded).toBe(5);
-    const fj = JSON.parse(text(r, 'facts.json')) as { facts: Record<string, { rows: Array<{ evidence: unknown[] }> }> };
+    const fj = JSON.parse(text(r, 'facts.json')) as {
+      facts: Record<string, { rows: Array<{ evidence: unknown[] }> }>;
+    };
     expect(Object.values(fj.facts)[0]!.rows[0]!.evidence).toHaveLength(25);
   });
   it('整理器只能返回 fact_id:未知 id 丢弃并计数 curator_unknown_id;已知的进「重点事实」', () => {
-    const facts = factsOf([{ value: 'a', key: 'k1' }, { value: 'b', key: 'k2' }]);
+    const facts = factsOf([
+      { value: 'a', key: 'k1' },
+      { value: 'b', key: 'k2' },
+    ]);
     const known = facts[0]!.fact_id;
     const r = render(facts, ctxOf({ curator_ids: ['f-nope', known, known, '<script>'] }));
     expect(r.notes.curator_unknown_id).toBe(2);
@@ -299,7 +358,12 @@ describe('证据折叠、整理器与缺口', () => {
     ]);
     const r = render(
       facts,
-      ctxOf({ gaps: { counts: { semantic_unsupported: 2, quote_not_found: 1 }, block_ids: { semantic_unsupported: ['b1', 'b2'] } } }),
+      ctxOf({
+        gaps: {
+          counts: { semantic_unsupported: 2, quote_not_found: 1 },
+          block_ids: { semantic_unsupported: ['b1', 'b2'] },
+        },
+      }),
     );
     const c = text(r, 'conflicts.md');
     const conflictFacts = facts.filter((f) => f.outcome === 'conflict' || f.flags.dissent);

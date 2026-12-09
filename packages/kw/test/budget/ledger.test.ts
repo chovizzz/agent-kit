@@ -27,7 +27,12 @@ function fileHarness(): Harness {
   const mem = new MemFs();
   mem.mkdirp(`${DATA}/ledger`, 0o700);
   const clock = new ManualClock();
-  const port = createFileLedger({ fs: mem, clock, dir: `${DATA}/ledger`, lock: lockOptsFor(clock, 1) });
+  const port = createFileLedger({
+    fs: mem,
+    clock,
+    dir: `${DATA}/ledger`,
+    lock: lockOptsFor(clock, 1),
+  });
   const f = `${DATA}/ledger/usage.jsonl`;
   return {
     name: 'FileLedger',
@@ -56,7 +61,10 @@ for (const [name, mk] of [
         await tx.append(reserveEntry('c1'));
         await tx.append(reserveEntry('c2'));
       });
-      const lines = h.text().split('\n').filter((l) => l !== '');
+      const lines = h
+        .text()
+        .split('\n')
+        .filter((l) => l !== '');
       const [a, b] = lines.map((l) => JSON.parse(l) as { seq: number; prev: string });
       expect(a).toMatchObject({ seq: 1, prev: ZERO_HASH });
       expect(b).toMatchObject({ seq: 2, prev: hashOfLine(lines[0] as string) });
@@ -75,7 +83,12 @@ for (const [name, mk] of [
       // 改中间行的内容(重新规范化后链断裂)
       const row = JSON.parse(lines[1] as string) as Record<string, unknown>;
       row['tokens'] = 1;
-      const tampered = [lines[0], JSON.stringify(Object.fromEntries(Object.entries(row).sort())), lines[2], ''].join('\n');
+      const tampered = [
+        lines[0],
+        JSON.stringify(Object.fromEntries(Object.entries(row).sort())),
+        lines[2],
+        '',
+      ].join('\n');
       h.setText(tampered);
       expect(await codeOf(h.port.withLock(async () => 0))).toBe('E_LEDGER_CORRUPT');
       // 删掉中间一行(seq 缺口)
@@ -132,7 +145,12 @@ describe('FileLedger 撕裂修复协议的崩溃重入(§7.4)', () => {
     mem.mkdirp(`${DATA}/ledger`, 0o700);
     const clock = new ManualClock();
     const rec = new RecordingFs(mem);
-    const port = createFileLedger({ fs: rec, clock, dir: `${DATA}/ledger`, lock: lockOptsFor(clock, 1) });
+    const port = createFileLedger({
+      fs: rec,
+      clock,
+      dir: `${DATA}/ledger`,
+      lock: lockOptsFor(clock, 1),
+    });
     await port.withLock(async (tx) => {
       await tx.append(reserveEntry('c1'));
       await tx.append(reserveEntry('c2'));
@@ -169,7 +187,9 @@ describe('FileLedger 撕裂修复协议的崩溃重入(§7.4)', () => {
     const n = await port2.withLock(async (tx) => tx.replay().rows.length);
     expect(n).toBe(2);
     expect(mem.readText(f)).toBe(good);
-    expect(mem.list(`${DATA}/ledger`).filter((x) => x.startsWith('usage.jsonl.torn-'))).toHaveLength(1);
+    expect(
+      mem.list(`${DATA}/ledger`).filter((x) => x.startsWith('usage.jsonl.torn-')),
+    ).toHaveLength(1);
   });
   it('② 之后崩溃:尾部已不在,重入无事', async () => {
     const { mem, rec, port, f, good, clock } = await setup();

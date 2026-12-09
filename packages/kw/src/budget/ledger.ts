@@ -39,7 +39,9 @@ export function createFileLedger(d: FileLedgerDeps): LedgerPort {
     const dh = await d.fs.opendir(d.dir);
     let existing: string[];
     try {
-      existing = (await dh.readdir()).filter((e) => e.name.startsWith('usage.jsonl.torn-')).map((e) => e.name);
+      existing = (await dh.readdir())
+        .filter((e) => e.name.startsWith('usage.jsonl.torn-'))
+        .map((e) => e.name);
     } finally {
       await dh.close();
     }
@@ -93,7 +95,8 @@ export function createFileLedger(d: FileLedgerDeps): LedgerPort {
         if (r.tornTail !== '') {
           await repairTorn(r.tornTail, r.goodBytes);
           r = replayText(await readText());
-          if (r.tornTail !== '') throw new KwError('E_LEDGER_CORRUPT', { reason: 'torn_repair_failed' });
+          if (r.tornTail !== '')
+            throw new KwError('E_LEDGER_CORRUPT', { reason: 'torn_repair_failed' });
         }
         const state: LedgerState = r.state;
         let exists = (await readSmallFile(d.fs, file)) !== null;
@@ -110,7 +113,8 @@ export function createFileLedger(d: FileLedgerDeps): LedgerPort {
               try {
                 fd = await d.fs.open(file, 'append');
               } catch (e) {
-                if (e instanceof FsNotFoundError) throw new KwError('E_LEDGER_CORRUPT', { reason: 'file_vanished' });
+                if (e instanceof FsNotFoundError)
+                  throw new KwError('E_LEDGER_CORRUPT', { reason: 'file_vanished' });
                 throw e;
               }
             }

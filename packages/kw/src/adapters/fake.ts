@@ -1,5 +1,11 @@
 import type { JudgeRequest, SupportJudge } from '../ports/types.js';
-import type { AuthVerifier, ModelAdapter, ModelRequest, ModelResult, Usage } from '../ports/model.js';
+import type {
+  AuthVerifier,
+  ModelAdapter,
+  ModelRequest,
+  ModelResult,
+  Usage,
+} from '../ports/model.js';
 import { KwError } from '../ports/errors.js';
 import { canonicalJson } from '../util/hash.js';
 import { checkDispatch } from './dispatch.js';
@@ -19,7 +25,11 @@ export type FakeStep = {
   delay_ms?: number;
   hang?: true;
 };
-export type FakeMatch = { purpose?: ModelRequest['purpose']; user_contains?: string; chunk_ids?: string[] };
+export type FakeMatch = {
+  purpose?: ModelRequest['purpose'];
+  user_contains?: string;
+  chunk_ids?: string[];
+};
 export type FakeScript = { responses: Array<{ match: FakeMatch; steps: FakeStep[] }> };
 
 const STEP_KEYS = [
@@ -40,23 +50,34 @@ export function parseFakeScript(v: unknown): FakeScript {
   if (!isObj(v) || Object.keys(v).some((k) => k !== 'responses') || !Array.isArray(v['responses']))
     throw bad('responses');
   const responses = (v['responses'] as unknown[]).map((r, i) => {
-    if (!isObj(r) || Object.keys(r).some((k) => k !== 'match' && k !== 'steps')) throw bad(`responses[${i}]`);
+    if (!isObj(r) || Object.keys(r).some((k) => k !== 'match' && k !== 'steps'))
+      throw bad(`responses[${i}]`);
     const m = r['match'];
-    if (!isObj(m) || Object.keys(m).some((k) => !['purpose', 'user_contains', 'chunk_ids'].includes(k)))
+    if (
+      !isObj(m) ||
+      Object.keys(m).some((k) => !['purpose', 'user_contains', 'chunk_ids'].includes(k))
+    )
       throw bad(`responses[${i}].match`);
-    if (m['purpose'] !== undefined && !['extract', 'verify', 'curate'].includes(m['purpose'] as string))
+    if (
+      m['purpose'] !== undefined &&
+      !['extract', 'verify', 'curate'].includes(m['purpose'] as string)
+    )
       throw bad(`responses[${i}].match.purpose`);
     if (m['user_contains'] !== undefined && typeof m['user_contains'] !== 'string')
       throw bad(`responses[${i}].match.user_contains`);
     if (
       m['chunk_ids'] !== undefined &&
-      !(Array.isArray(m['chunk_ids']) && (m['chunk_ids'] as unknown[]).every((x) => typeof x === 'string'))
+      !(
+        Array.isArray(m['chunk_ids']) &&
+        (m['chunk_ids'] as unknown[]).every((x) => typeof x === 'string')
+      )
     )
       throw bad(`responses[${i}].match.chunk_ids`);
     const steps = r['steps'];
     if (!Array.isArray(steps) || steps.length === 0) throw bad(`responses[${i}].steps`);
     for (const [j, s] of (steps as unknown[]).entries()) {
-      if (!isObj(s) || Object.keys(s).some((k) => !STEP_KEYS.includes(k))) throw bad(`responses[${i}].steps[${j}]`);
+      if (!isObj(s) || Object.keys(s).some((k) => !STEP_KEYS.includes(k)))
+        throw bad(`responses[${i}].steps[${j}]`);
     }
     return { match: m as FakeMatch, steps: steps as FakeStep[] };
   });
@@ -164,9 +185,15 @@ export class FakeModelAdapter implements ModelAdapter {
     const inB = bytes(req.system) + bytes(req.user);
     if (r.kind === 'failed') {
       if (r.cause === 'policy_refusal')
-        return { kind: 'policy_refusal', code: 'judge_refused', usage: { kind: 'exact', input_tokens: ceilDiv4(inB), output_tokens: 0 } };
-      if (r.cause === 'retryable') return { kind: 'retryable', cause: 'server_error', usage: { kind: 'unknown' } };
-      if (r.cause === 'usage_unknown') return { kind: 'usage_unknown', cause: 'judge_usage_unknown' };
+        return {
+          kind: 'policy_refusal',
+          code: 'judge_refused',
+          usage: { kind: 'exact', input_tokens: ceilDiv4(inB), output_tokens: 0 },
+        };
+      if (r.cause === 'retryable')
+        return { kind: 'retryable', cause: 'server_error', usage: { kind: 'unknown' } };
+      if (r.cause === 'usage_unknown')
+        return { kind: 'usage_unknown', cause: 'judge_usage_unknown' };
       return { kind: 'protocol_error', code: 'judge_protocol_error', usage: { kind: 'unknown' } };
     }
     const text = canonicalJson({ verdicts: r.verdicts });

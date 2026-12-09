@@ -37,7 +37,9 @@ type FactsIndex = { facts: Record<string, FactRecord> };
 
 function parseFactKey(k: string): { type: string; key: string; attr: string } | null {
   const parts = k.split('/');
-  return parts.length === 3 ? { type: parts[0] as string, key: parts[1] as string, attr: parts[2] as string } : null;
+  return parts.length === 3
+    ? { type: parts[0] as string, key: parts[1] as string, attr: parts[2] as string }
+    : null;
 }
 
 const dec = new TextDecoder();
@@ -49,7 +51,9 @@ async function citationHolds(
   bytes: SnapshotBytes,
 ): Promise<boolean> {
   const file = ev['file'];
-  const loc = ev['locator'] as { kind?: string; start?: number; end?: number; value_span?: { start: number; end: number } } | undefined;
+  const loc = ev['locator'] as
+    | { kind?: string; start?: number; end?: number; value_span?: { start: number; end: number } }
+    | undefined;
   if (typeof file !== 'string' || loc === undefined) return false;
   const b = await bytes(file);
   if (b === null) return false;
@@ -63,7 +67,11 @@ async function citationHolds(
  * 确定性答题器(不是模型):按 `fact_key`(`<type>/<显示键>/<attribute>`)查 facts.json,
  * 取到事实后经 `readFact` 读记录,按行状态产出 answer | refuse | conflict。
  */
-export async function answerFromWiki(view: WikiView, q: Question, bytes: SnapshotBytes): Promise<Actual> {
+export async function answerFromWiki(
+  view: WikiView,
+  q: Question,
+  bytes: SnapshotBytes,
+): Promise<Actual> {
   const fk = q.expect.fact_key === undefined ? null : parseFactKey(q.expect.fact_key);
   if (fk === null) return { kind: 'refuse', factPresent: false };
   const idx = JSON.parse((await view.readPage('facts.json')).text) as FactsIndex;

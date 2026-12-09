@@ -26,7 +26,8 @@ export function checkRendered(r: RenderedRelease): void {
   for (const p of byPath.keys()) if (dirs.has(p)) throw inconsistent('file_dir_clash');
   const rel = r.release;
   const listed = new Set(rel.files.map((f) => f.path));
-  if (listed.size !== rel.files.length || listed.has('RELEASE.json')) throw inconsistent('files_dup');
+  if (listed.size !== rel.files.length || listed.has('RELEASE.json'))
+    throw inconsistent('files_dup');
   if (listed.size + 1 !== byPath.size) throw inconsistent('file_set');
   for (const e of rel.files) {
     const b = byPath.get(e.path);
@@ -34,10 +35,16 @@ export function checkRendered(r: RenderedRelease): void {
     if (b.length !== e.bytes || sha256Hex(b) !== e.sha256) throw inconsistent('file_digest');
   }
   if (recomputeReleaseSha(rel) !== rel.release_sha256) throw inconsistent('release_sha256');
-  if (new TextDecoder().decode(relBytes) !== canonicalJson(rel)) throw inconsistent('release_json_bytes');
+  if (new TextDecoder().decode(relBytes) !== canonicalJson(rel))
+    throw inconsistent('release_json_bytes');
 }
 
-async function walk(fs: FsPort, root: string, rel: string, out: Map<string, 'file' | 'dir'>): Promise<void> {
+async function walk(
+  fs: FsPort,
+  root: string,
+  rel: string,
+  out: Map<string, 'file' | 'dir'>,
+): Promise<void> {
   const dh = await fs.opendir(rel === '' ? root : `${root}/${rel}`);
   let ents;
   try {
@@ -80,10 +87,12 @@ export async function verifyPrefix(
   }
   const want = new Set<string>(['RELEASE.json', ...disk.files.map((f) => f.path)]);
   const gotFiles = new Set([...found].filter(([, k]) => k === 'file').map(([p]) => p));
-  if (gotFiles.size !== want.size || [...want].some((p) => !gotFiles.has(p))) throw tampered('file_set');
+  if (gotFiles.size !== want.size || [...want].some((p) => !gotFiles.has(p)))
+    throw tampered('file_set');
   for (const e of disk.files) {
     const b = await readSmallFile(fs, `${dir}/${e.path}`);
-    if (b === null || b.length !== e.bytes || sha256Hex(b) !== e.sha256) throw tampered('file_digest');
+    if (b === null || b.length !== e.bytes || sha256Hex(b) !== e.sha256)
+      throw tampered('file_digest');
   }
   return mkVerified(disk.release_id, disk.release_sha256);
 }

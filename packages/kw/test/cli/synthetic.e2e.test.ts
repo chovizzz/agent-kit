@@ -12,9 +12,12 @@ const text = (rel: string): string => new TextDecoder().decode(ex.get(rel) as Ui
 const questions = parseQuestions(ex.get('questions.json') as Uint8Array, text('QUESTIONS.sha256'));
 
 /** 逻辑路径 `<源 id>/<相对路径>` -> 冻结文件(语料无脱敏,冻结字节 = 原字节)。 */
-const bytesOf: SnapshotBytes = async (file) => ex.get(file.startsWith('docs/') ? file.slice(5) : file) ?? null;
+const bytesOf: SnapshotBytes = async (file) =>
+  ex.get(file.startsWith('docs/') ? file.slice(5) : file) ?? null;
 const corpus = new Map<string, string>(
-  [...ex.keys()].filter((k) => /\.(md|json|csv)$/.test(k) && !/^(questions|fake-script|judge-script)/.test(k)).map((k) => [k, text(k)]),
+  [...ex.keys()]
+    .filter((k) => /\.(md|json|csv)$/.test(k) && !/^(questions|fake-script|judge-script)/.test(k))
+    .map((k) => [k, text(k)]),
 );
 
 async function built(): Promise<{ e: CliEnv; view: WikiView & { release_id: string } }> {
@@ -27,13 +30,20 @@ async function built(): Promise<{ e: CliEnv; view: WikiView & { release_id: stri
 }
 
 const rowsOf = (f: FactRecord): string =>
-  f.rows.map((r) => `${r.status}:${r.value}`).sort().join(',');
+  f.rows
+    .map((r) => `${r.status}:${r.value}`)
+    .sort()
+    .join(',');
 
 describe('合成语料端到端:init --fixture -> build -> 事实表 -> 题集门槛(§13.4)', () => {
   it('发布的 facts.json 恰是期望事实表(逐键、逐行状态与值)', async () => {
     const { view } = await built();
-    const idx = JSON.parse((await view.readPage('facts.json')).text) as { facts: Record<string, FactRecord> };
-    const got = Object.values(idx.facts).map((f) => `${f.entity.key}/${f.attribute}=${f.outcome}[${rowsOf(f)}]`).sort();
+    const idx = JSON.parse((await view.readPage('facts.json')).text) as {
+      facts: Record<string, FactRecord>;
+    };
+    const got = Object.values(idx.facts)
+      .map((f) => `${f.entity.key}/${f.attribute}=${f.outcome}[${rowsOf(f)}]`)
+      .sort();
     const want = [
       'k:alpha/owner=current[current:Dana]',
       'k:alpha/status=current[current:in-progress]',
@@ -44,14 +54,19 @@ describe('合成语料端到端:init --fixture -> build -> 事实表 -> 题集�
       'k:zeta/deadline=current[current:2026-12-01]',
       'k:zeta/status=current[current:released]',
     ];
-    const diff = [...got.filter((l) => !want.includes(l)).map((l) => `+${l}`), ...want.filter((l) => !got.includes(l)).map((l) => `-${l}`)];
+    const diff = [
+      ...got.filter((l) => !want.includes(l)).map((l) => `+${l}`),
+      ...want.filter((l) => !got.includes(l)).map((l) => `-${l}`),
+    ];
     expect(diff.join(' ; ')).toBe('');
   });
 
   it('题集全部通过分项门槛;读入字数如实记录(wiki 与基线)', async () => {
     const { view } = await built();
     const rep = await runEval(view, questions, corpus, bytesOf);
-    const bad = rep.results.filter((r) => r.failure !== null).map((r) => `${r.id}:${String(r.failure)}`);
+    const bad = rep.results
+      .filter((r) => r.failure !== null)
+      .map((r) => `${r.id}:${String(r.failure)}`);
     expect(bad.join(' ; ')).toBe('');
     expect(rep.passed).toBe(true);
     expect(questions).toHaveLength(12);

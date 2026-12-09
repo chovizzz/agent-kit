@@ -74,15 +74,25 @@ export function violationsOf(rel: string, specs: readonly string[]): string[] {
       v.push(`${rel}: adapters/ 不得 import ${s}`);
     // publish/ 只依赖 FsPort / 端口 / 渲染产物类型 / 预算的类型(verdict 与 closeBuild 以窄端口注入);不得碰模型、审批、证据、合并、流水线、cli
     if (top === 'publish') {
-      if (/(^|\/)(adapters|approval|model|evidence|merge|chunk|pipeline|cli|eval|candidates)(\/|$)/.test(s))
+      if (
+        /(^|\/)(adapters|approval|model|evidence|merge|chunk|pipeline|cli|eval|candidates)(\/|$)/.test(
+          s,
+        )
+      )
         v.push(`${rel}: publish/ 不得 import ${s}`);
-      if (/(^|\/)budget\/(?!types(\.js)?$)/.test(s)) v.push(`${rel}: publish/ 只可 import budget/types(窄端口注入),不得 import ${s}`);
+      if (/(^|\/)budget\/(?!types(\.js)?$)/.test(s))
+        v.push(`${rel}: publish/ 只可 import budget/types(窄端口注入),不得 import ${s}`);
     }
     // pipeline/ 只编排端口与纯函数:不得 import cli(组合根在它之上)、具体适配器与 fs 驱动
     if (top === 'pipeline' && /(^|\/)(cli|adapters)(\/|$)|(^|\/)fs\/(node-fs|recording-fs)/.test(s))
       v.push(`${rel}: pipeline/ 不得 import ${s}`);
     // eval/ 只经 ReleaseReader 读 wiki:不得 import cli / pipeline / publish 实现 / 预算 / 适配器
-    if (top === 'eval' && /(^|\/)(cli|pipeline|budget|adapters|approval|model|publish\/(publisher|store|commit|recover|journal|tmp|state))(\/|$|\.)/.test(s))
+    if (
+      top === 'eval' &&
+      /(^|\/)(cli|pipeline|budget|adapters|approval|model|publish\/(publisher|store|commit|recover|journal|tmp|state))(\/|$|\.)/.test(
+        s,
+      )
+    )
       v.push(`${rel}: eval/ 不得 import ${s}`);
   }
   return v;

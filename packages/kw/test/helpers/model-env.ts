@@ -34,7 +34,10 @@ export const scriptOf = (...steps: FakeScript['responses'][number]['steps']): Fa
 export type ModelEnv = BudgetEnv & {
   adapter: FakeModelAdapter;
   dest: { current: Destination };
-  call(user: string, o?: { purpose?: ModelPurpose; id?: string; out?: number; build?: string }): Promise<PipelineResult>;
+  call(
+    user: string,
+    o?: { purpose?: ModelPurpose; id?: string; out?: number; build?: string },
+  ): Promise<PipelineResult>;
 };
 
 /** 预留额 = system 字节 + user 字节 + output_cap;`call('x'.repeat(700), {out:100})` 预留 800。 */

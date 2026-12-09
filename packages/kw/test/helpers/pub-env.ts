@@ -2,7 +2,14 @@ import type { BudgetVerdict, BuildOutcome } from '../../src/budget/types.js';
 import { createInspector, createPublisher } from '../../src/publish/publisher.js';
 import type { PublisherDeps } from '../../src/publish/publisher.js';
 import { createReleaseReader } from '../../src/publish/reader.js';
-import type { Inspector, Publisher, PublishBudget, PublishOutcome, PublishRequest, ReleaseReader } from '../../src/publish/types.js';
+import type {
+  Inspector,
+  Publisher,
+  PublishBudget,
+  PublishOutcome,
+  PublishRequest,
+  ReleaseReader,
+} from '../../src/publish/types.js';
 import type { FsPort } from '../../src/ports/fs.js';
 import type { Manifest } from '../../src/ports/types.js';
 import type { RenderedRelease, ReleaseJson } from '../../src/render/types.js';
@@ -29,13 +36,25 @@ export function buildRelease(o: {
     'entities/task/a-1111.md': `# task a\n<a id="f-1"></a>\nvalue ${o.salt ?? 'v'}\n`,
     'facts.json': canonicalJson({
       release_id: id,
-      facts: { 'f-1': { page: 'entities/task/a-1111.md', anchor: 'f-1', entity: { type: 'task', key: 'a' }, attribute: 'status', scope: '', outcome: 'current', rows: [] } },
+      facts: {
+        'f-1': {
+          page: 'entities/task/a-1111.md',
+          anchor: 'f-1',
+          entity: { type: 'task', key: 'a' },
+          attribute: 'status',
+          scope: '',
+          outcome: 'current',
+          rows: [],
+        },
+      },
     }),
     'contrib.json': canonicalJson({ files: {} }),
     ...(o.extra ?? {}),
   };
   const bodies = new Map(Object.entries(pages).map(([k, v]) => [k, utf8(v)] as const));
-  const files = [...bodies.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(([path, b]) => ({ path, sha256: sha256Hex(b), bytes: b.length }));
+  const files = [...bodies.entries()]
+    .sort((a, b) => (a[0] < b[0] ? -1 : 1))
+    .map(([path, b]) => ({ path, sha256: sha256Hex(b), bytes: b.length }));
   const body: Omit<ReleaseJson, 'release_sha256'> = {
     kw_contract: 1,
     release_id: id,
@@ -51,7 +70,9 @@ export function buildRelease(o: {
   const release: ReleaseJson = { ...body, release_sha256: sha256Hex(canonicalJson(body)) };
   bodies.set('RELEASE.json', utf8(canonicalJson(release)));
   return {
-    files: [...bodies.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(([path, bytes]) => ({ path, bytes })),
+    files: [...bodies.entries()]
+      .sort((a, b) => (a[0] < b[0] ? -1 : 1))
+      .map(([path, bytes]) => ({ path, bytes })),
     release,
     notes: { curator_unknown_id: 0, evidence_folded: 0 },
     factPages: new Map(),
@@ -79,10 +100,23 @@ export type PubEnv = {
   budget: FakeBudget;
   /** 某代际的已封存快照(同代际复用,即「同快照重建」)。 */
   snap(gen: number): Promise<{ dir: string; manifest: Manifest }>;
-  release(gen: number, rev: number, o?: { salt?: string; id?: string }): Promise<{ rendered: RenderedRelease; dir: string }>;
-  req(gen: number, rev: number, o?: { salt?: string; id?: string; buildId?: string }): Promise<PublishRequest>;
+  release(
+    gen: number,
+    rev: number,
+    o?: { salt?: string; id?: string },
+  ): Promise<{ rendered: RenderedRelease; dir: string }>;
+  req(
+    gen: number,
+    rev: number,
+    o?: { salt?: string; id?: string; buildId?: string },
+  ): Promise<PublishRequest>;
   /** 一个「进程」:独立 pid / nonce 序列,共享同一个文件系统。 */
-  proc(o?: { pid?: number; fs?: FsPort; alive?: (pid: number) => boolean; store?: PublisherDeps['store'] }): {
+  proc(o?: {
+    pid?: number;
+    fs?: FsPort;
+    alive?: (pid: number) => boolean;
+    store?: PublisherDeps['store'];
+  }): {
     pub: Publisher;
     inspector: Inspector;
     reader: (timer?: { every: (ms: number, fn: () => void) => () => void }) => ReleaseReader;
@@ -113,11 +147,20 @@ export function makePubEnv(): PubEnv {
     },
     async release(gen, rev, o) {
       const s = await env.snap(gen);
-      return { rendered: buildRelease({ generation: gen, revision: rev, manifest: s.manifest, ...o }), dir: s.dir };
+      return {
+        rendered: buildRelease({ generation: gen, revision: rev, manifest: s.manifest, ...o }),
+        dir: s.dir,
+      };
     },
     async req(gen, rev, o) {
       const r = await env.release(gen, rev, o);
-      return { rendered: r.rendered, snapshotDir: r.dir, buildId: o?.buildId ?? `b-${gen}-${rev}`, incomplete: false, backend: 'local' };
+      return {
+        rendered: r.rendered,
+        snapshotDir: r.dir,
+        buildId: o?.buildId ?? `b-${gen}-${rev}`,
+        incomplete: false,
+        backend: 'local',
+      };
     },
     proc(o = {}) {
       const pid = o.pid ?? 100;
@@ -158,8 +201,11 @@ export function makePubEnv(): PubEnv {
 }
 
 export const kindOf = (o: PublishOutcome): string => o.kind;
-export const currentText = (mem: MemFs): string | null => (mem.exists(`${STORE}/current`) ? mem.readText(`${STORE}/current`) : null);
-export const journalRows = (mem: MemFs): Array<{ t: string; commit_seq: number; release_id: string }> =>
+export const currentText = (mem: MemFs): string | null =>
+  mem.exists(`${STORE}/current`) ? mem.readText(`${STORE}/current`) : null;
+export const journalRows = (
+  mem: MemFs,
+): Array<{ t: string; commit_seq: number; release_id: string }> =>
   mem.exists(`${STORE}/journal.jsonl`)
     ? mem
         .readText(`${STORE}/journal.jsonl`)

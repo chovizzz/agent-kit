@@ -1,5 +1,11 @@
 import type { DenyLayer, ModelPipeline } from '../ports/model.js';
-import type { FieldName, JudgeRequest, JudgeResult, SupportJudge, Verdict } from '../ports/types.js';
+import type {
+  FieldName,
+  JudgeRequest,
+  JudgeResult,
+  SupportJudge,
+  Verdict,
+} from '../ports/types.js';
 import { canonicalJson, sha256Hex } from '../util/hash.js';
 
 /** 判定输出只是几个枚举值的 JSON:输出上界固定为小值(估算与真实调用共用)。 */

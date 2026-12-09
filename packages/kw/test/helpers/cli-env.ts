@@ -37,7 +37,9 @@ export type CliEnv = {
 };
 
 /** 内存里的 CLI 宿主:examples 读进 MemFs;时钟固定在 2026-06-01(晚于语料里的生效日期)。 */
-export function cliEnv(o: { host?: Partial<CliHost>; examples?: Map<string, Uint8Array> } = {}): CliEnv {
+export function cliEnv(
+  o: { host?: Partial<CliHost>; examples?: Map<string, Uint8Array> } = {},
+): CliEnv {
   const mem = new MemFs(1000);
   mem.mkdirp(HOME, 0o755);
   mem.mkdirp(`${REPO}/.git`);

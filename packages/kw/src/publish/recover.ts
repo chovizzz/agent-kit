@@ -22,7 +22,9 @@ async function healTornJournal(env: RecoverEnv, l: Layout): Promise<boolean> {
   const dh = await env.fs.opendir(l.root);
   let names: string[];
   try {
-    names = (await dh.readdir()).map((e) => e.name).filter((n) => n.startsWith('journal.jsonl.torn-'));
+    names = (await dh.readdir())
+      .map((e) => e.name)
+      .filter((n) => n.startsWith('journal.jsonl.torn-'));
   } finally {
     await dh.close();
   }
@@ -35,7 +37,11 @@ async function healTornJournal(env: RecoverEnv, l: Layout): Promise<boolean> {
     const stamp = env.clock.now().toISOString().replace(/[-:.]/g, '');
     for (let i = 0; ; i++) {
       try {
-        await writeNewFile(env.fs, `${l.root}/journal.jsonl.torn-${stamp}${i === 0 ? '' : `-${i}`}`, utf8(j.torn));
+        await writeNewFile(
+          env.fs,
+          `${l.root}/journal.jsonl.torn-${stamp}${i === 0 ? '' : `-${i}`}`,
+          utf8(j.torn),
+        );
         break;
       } catch (e) {
         if (!(e instanceof FsExistsError)) throw e;
@@ -91,7 +97,8 @@ export async function repairLocked(env: RecoverEnv): Promise<RepairReport> {
     await removeTree(env.fs, `${l.root}/${it.name}`);
     removed.push(it.name);
   }
-  if (torn || intent !== 'none' || currentTmps.length > 0 || removed.length > 0) await env.fs.fsyncDir(l.root);
+  if (torn || intent !== 'none' || currentTmps.length > 0 || removed.length > 0)
+    await env.fs.fsyncDir(l.root);
   return {
     torn_journal_moved: torn,
     intent_resolved: intent,
@@ -133,9 +140,12 @@ export async function inspectStore(env: RecoverEnv): Promise<InspectReport> {
     const st = await loadState(env.fs, l, { checkRelease: true });
     base.current = st.pointer;
     base.torn_journal = st.journal.torn !== '';
-    if (st.pending !== null) base.pending = st.pointer !== null && tupleEq(st.pointer, st.pending) ? 'c3' : 'c2';
+    if (st.pending !== null)
+      base.pending = st.pointer !== null && tupleEq(st.pointer, st.pending) ? 'c3' : 'c2';
     assertConsistent(st, { allowPending: true, checkRelease: true });
-    const committed = new Set<string>(st.journal.rows.filter((r) => r.t === 'done').map((r) => r.release_id));
+    const committed = new Set<string>(
+      st.journal.rows.filter((r) => r.t === 'done').map((r) => r.release_id),
+    );
     if (st.pointer !== null) committed.add(st.pointer.release_id);
     const rel = await listDir(env.fs, l.releases);
     base.quarantined = rel.filter((n) => n.startsWith('.quarantine-'));

@@ -2,7 +2,8 @@ import { isKwError } from '../ports/errors.js';
 import { keyOf, staleCheck } from './order.js';
 import type { Pointer, PointerStore, PublishOutcome, VerifiedRelease } from './types.js';
 
-export type CommitResult = { kind: 'ok'; pointer: Pointer } | { kind: 'stale' } | { kind: 'exhausted' };
+export type CommitResult =
+  { kind: 'ok'; pointer: Pointer } | { kind: 'stale' } | { kind: 'exhausted' };
 
 export const MAX_CAS_TRIES = 5;
 
@@ -23,7 +24,11 @@ export async function commitLoop(
     }
     const pointer: Pointer = { ...next, commit_seq: (cur?.commit_seq ?? 0) + 1 };
     try {
-      const r = await store.compareAndSet(cur === null ? { absent: true } : { commit_seq: cur.commit_seq }, pointer, proof);
+      const r = await store.compareAndSet(
+        cur === null ? { absent: true } : { commit_seq: cur.commit_seq },
+        pointer,
+        proof,
+      );
       if (r.ok) return { kind: 'ok', pointer };
     } catch (e) {
       if (isKwError(e, 'E_STALE_REJECTED')) return { kind: 'stale' };

@@ -24,12 +24,30 @@ function emit(host: CliHost, json: boolean, fields: Record<string, unknown>): vo
   }
 }
 
-async function cmdBuild(host: CliHost, cfg: ValidatedConfig, c: Extract<Command, { cmd: 'build' }>, json: boolean): Promise<number> {
+async function cmdBuild(
+  host: CliHost,
+  cfg: ValidatedConfig,
+  c: Extract<Command, { cmd: 'build' }>,
+  json: boolean,
+): Promise<number> {
   // 步骤 1:审批核对先于适配器构造;失败即停(适配器工厂未被调用)
   const approved = await approveAndConstruct(cfg, host);
   if (c.estimate) {
-    const est = await estimateBuild({ cfg, fs: host.fs, clock: host.clock, source: sourceReaderOf(host, true), adapter: approved.adapter });
-    emit(host, json, { estimate: est.total, extract_tokens: est.extract_tokens, verify_tokens: est.verify_tokens, curate_tokens: est.curate_tokens, chunks: est.chunks, over: est.over });
+    const est = await estimateBuild({
+      cfg,
+      fs: host.fs,
+      clock: host.clock,
+      source: sourceReaderOf(host, true),
+      adapter: approved.adapter,
+    });
+    emit(host, json, {
+      estimate: est.total,
+      extract_tokens: est.extract_tokens,
+      verify_tokens: est.verify_tokens,
+      curate_tokens: est.curate_tokens,
+      chunks: est.chunks,
+      over: est.over,
+    });
     // 构建/每日/单次调用任一上限超限 -> 4(fail-closed:构建时该调用必被 Denied(call))
     return est.over.build || est.over.daily || est.over.call ? 4 : 0;
   }
@@ -45,7 +63,12 @@ async function cmdBuild(host: CliHost, cfg: ValidatedConfig, c: Extract<Command,
     release_id: s.release_id,
     facts: s.counts,
     gaps: s.gaps,
-    usage: { build: s.usage.build_charged, today: s.usage.day_charged, build_max: s.usage.build_max, daily_max: s.usage.daily_max },
+    usage: {
+      build: s.usage.build_charged,
+      today: s.usage.day_charged,
+      build_max: s.usage.build_max,
+      daily_max: s.usage.daily_max,
+    },
     parse_params_drift: s.parse_params_drift,
   });
   return 0;
@@ -60,8 +83,19 @@ export async function runCli(argv: readonly string[], host: CliHost): Promise<nu
       case 'init': {
         const out = c.out !== undefined && !c.out.startsWith('/') ? `${host.cwd}/${c.out}` : c.out;
         const r = await runInit(
-          { name: c.name ?? '', ...(out !== undefined ? { out } : {}), fixture: c.fixture, force: c.force },
-          { fs: host.fs, homeDir: host.homeDir, toolRepoRoot: host.toolRepoRoot, uid: host.uid, fixtureRoot: host.fixtureRoot },
+          {
+            name: c.name ?? '',
+            ...(out !== undefined ? { out } : {}),
+            fixture: c.fixture,
+            force: c.force,
+          },
+          {
+            fs: host.fs,
+            homeDir: host.homeDir,
+            toolRepoRoot: host.toolRepoRoot,
+            uid: host.uid,
+            fixtureRoot: host.fixtureRoot,
+          },
         );
         emit(host, p.json, { written: r.path });
         return 0;

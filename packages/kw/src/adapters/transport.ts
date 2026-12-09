@@ -25,7 +25,8 @@ export function interpretStatus(status: number, body: string): ModelResult {
   if (status >= 300 && status < 400)
     return { kind: 'protocol_error', code: 'redirect_blocked', usage: { kind: 'unknown' } };
   if (status === 429) return { kind: 'retryable', cause: 'rate_limit', usage: { kind: 'unknown' } };
-  if (status >= 500) return { kind: 'retryable', cause: 'server_error', usage: { kind: 'unknown' } };
+  if (status >= 500)
+    return { kind: 'retryable', cause: 'server_error', usage: { kind: 'unknown' } };
   if (status < 200 || status >= 300)
     return { kind: 'protocol_error', code: `http_${status}`, usage: { kind: 'unknown' } };
   try {
@@ -58,7 +59,11 @@ export function createTransportAdapter(d: TransportAdapterDeps): ModelAdapter {
       try {
         const r = await d.transport.post(
           req.auth.destination.endpoint,
-          JSON.stringify({ system: req.system, user: req.user, max_output_tokens: req.max_output_tokens }),
+          JSON.stringify({
+            system: req.system,
+            user: req.user,
+            max_output_tokens: req.max_output_tokens,
+          }),
           signal,
         );
         return interpretStatus(r.status, r.body);

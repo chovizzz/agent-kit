@@ -32,7 +32,8 @@ function variant(r: IssuedRecord, flip: number): IssuedRecord {
   return kit.auth.sign({
     ...rest,
     authority: flip % 2 === 0 ? 90 : rest.authority,
-    has_effective_statement: flip % 3 === 0 ? !rest.has_effective_statement : rest.has_effective_statement,
+    has_effective_statement:
+      flip % 3 === 0 ? !rest.has_effective_statement : rest.has_effective_statement,
     hedged: flip % 5 === 0 ? !rest.hedged : rest.hedged,
     claim: {
       ...rest.claim,

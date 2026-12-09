@@ -50,7 +50,13 @@ export type ReleaseJson = {
   merger_version: string;
   renderer_version: string;
   files: ReleaseFileEntry[];
-  counts: { facts: number; current: number; conflict: number; unconfirmed: number; superseded: number };
+  counts: {
+    facts: number;
+    current: number;
+    conflict: number;
+    unconfirmed: number;
+    superseded: number;
+  };
   release_sha256: string;
 };
 

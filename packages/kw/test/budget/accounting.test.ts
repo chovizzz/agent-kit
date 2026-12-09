@@ -14,7 +14,9 @@ import { emptyState } from '../../src/budget/ledger-core.js';
 import type { LedgerRow, LedgerState } from '../../src/budget/types.js';
 
 /** 每个 §13.2 记账锚点的函数级见证:直接调用被变异函数的单测(§13.0)。 */
-function stateWith(...reserves: Array<{ build: string; day: string; tokens: number; settled?: number }>): LedgerState {
+function stateWith(
+  ...reserves: Array<{ build: string; day: string; tokens: number; settled?: number }>
+): LedgerState {
   const st = emptyState();
   reserves.forEach((r, i) => {
     const reserve = {
@@ -101,24 +103,38 @@ describe('记账纯函数(锚点见证)', () => {
   });
 
   it('settleCalc:各结果种类的结算额与 reason(§7.3)', () => {
-    expect(settleCalc(1000, { kind: 'aborted' })).toEqual({ charged: 1000, reason: 'timeout_full' });
+    expect(settleCalc(1000, { kind: 'aborted' })).toEqual({
+      charged: 1000,
+      reason: 'timeout_full',
+    });
     expect(settleCalc(1000, { kind: 'usage_unknown', cause: 'x' })).toEqual({
       charged: 1000,
       reason: 'unknown_full',
     });
     expect(
-      settleCalc(1000, { kind: 'ok', text: '', usage: { kind: 'exact', input_tokens: 300, output_tokens: 100 } }),
+      settleCalc(1000, {
+        kind: 'ok',
+        text: '',
+        usage: { kind: 'exact', input_tokens: 300, output_tokens: 100 },
+      }),
     ).toEqual({ charged: 400, reason: 'exact', actual: { in: 300, out: 100 } });
     expect(
-      settleCalc(1000, { kind: 'ok', text: '', usage: { kind: 'exact', input_tokens: 900, output_tokens: 200 } }),
+      settleCalc(1000, {
+        kind: 'ok',
+        text: '',
+        usage: { kind: 'exact', input_tokens: 900, output_tokens: 200 },
+      }),
     ).toEqual({ charged: 1100, reason: 'overrun', actual: { in: 900, out: 200 } });
     expect(
       settleCalc(1000, { kind: 'retryable', cause: 'timeout', usage: { kind: 'unknown' } }).reason,
     ).toBe('timeout_full');
     expect(
-      settleCalc(1000, { kind: 'retryable', cause: 'rate_limit', usage: { kind: 'unknown' } }).reason,
+      settleCalc(1000, { kind: 'retryable', cause: 'rate_limit', usage: { kind: 'unknown' } })
+        .reason,
     ).toBe('unknown_full');
-    expect(settleCalc(1000, { kind: 'protocol_error', code: 'x', usage: { kind: 'unknown' } })).toEqual({
+    expect(
+      settleCalc(1000, { kind: 'protocol_error', code: 'x', usage: { kind: 'unknown' } }),
+    ).toEqual({
       charged: 1000,
       reason: 'unknown_full',
     });

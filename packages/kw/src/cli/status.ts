@@ -14,7 +14,10 @@ export const DEFENSE_SCOPE =
 export const APPROVAL_NOTE =
   'Approvals are an audit record, not a technical proof of what the vendor retains.';
 
-export async function loadConfig(host: CliHost, flag: string | undefined): Promise<ValidatedConfig> {
+export async function loadConfig(
+  host: CliHost,
+  flag: string | undefined,
+): Promise<ValidatedConfig> {
   const path = flag ?? host.env['KW_CONFIG'] ?? `${host.cwd}/kw.yaml`;
   const abs = path.startsWith('/') ? path : `${host.cwd}/${path}`;
   let bytes: Uint8Array | null;
@@ -34,7 +37,11 @@ export async function loadConfig(host: CliHost, flag: string | undefined): Promi
   });
 }
 
-async function gapCountsOf(host: CliHost, cfg: ValidatedConfig, releaseId: string): Promise<Record<string, number>> {
+async function gapCountsOf(
+  host: CliHost,
+  cfg: ValidatedConfig,
+  releaseId: string,
+): Promise<Record<string, number>> {
   const dir = `${cfg.paths.data_dir}/logs`;
   let names: string[];
   try {
@@ -57,7 +64,8 @@ async function gapCountsOf(host: CliHost, cfg: ValidatedConfig, releaseId: strin
         const o = JSON.parse(line) as Record<string, unknown>;
         if (o['ev'] === 'end' && o['release_id'] === releaseId) {
           const out: Record<string, number> = {};
-          for (const [k, v] of Object.entries(o)) if (k.startsWith('gap_') && typeof v === 'number') out[k.slice(4)] = v;
+          for (const [k, v] of Object.entries(o))
+            if (k.startsWith('gap_') && typeof v === 'number') out[k.slice(4)] = v;
           return out;
         }
       } catch {
@@ -86,13 +94,18 @@ export async function statusOf(host: CliHost, cfg: ValidatedConfig): Promise<Sta
     defense_scope: DEFENSE_SCOPE,
     approval_note: APPROVAL_NOTE,
   };
-  if (rep.status === 'corrupt') return { exit: 7, fields: { ...fields, store: 'corrupt', code: 'E_STORE_CORRUPT' } };
+  if (rep.status === 'corrupt')
+    return { exit: 7, fields: { ...fields, store: 'corrupt', code: 'E_STORE_CORRUPT' } };
   if (rep.current === null) return { exit: 9, fields: { ...fields, release: 'none' } };
   const c = rep.current;
-  const bytes = await readSmallFile(host.fs, `${S}/releases/${c.release_id}/RELEASE.json`).catch(() => null);
-  if (bytes === null) return { exit: 7, fields: { ...fields, store: 'corrupt', code: 'E_STORE_CORRUPT' } };
+  const bytes = await readSmallFile(host.fs, `${S}/releases/${c.release_id}/RELEASE.json`).catch(
+    () => null,
+  );
+  if (bytes === null)
+    return { exit: 7, fields: { ...fields, store: 'corrupt', code: 'E_STORE_CORRUPT' } };
   const rel = parseReleaseJson(bytes);
-  if (recomputeReleaseSha(rel) !== c.release_sha256) throw new KwError('E_RELEASE_TAMPERED', { release_id: c.release_id });
+  if (recomputeReleaseSha(rel) !== c.release_sha256)
+    throw new KwError('E_RELEASE_TAMPERED', { release_id: c.release_id });
   return {
     exit: 0,
     fields: {

@@ -3,7 +3,8 @@ import type { ReleaseJson } from '../render/types.js';
 import { canonicalJson, sha256Hex } from '../util/hash.js';
 
 const SHA = /^[0-9a-f]{64}$/;
-const isNat = (n: unknown): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0;
+const isNat = (n: unknown): n is number =>
+  typeof n === 'number' && Number.isSafeInteger(n) && n >= 0;
 const tampered = (reason: string): KwError => new KwError('E_RELEASE_TAMPERED', { reason });
 
 /** 相对路径只允许非空、非 `.` / `..` 的段,无反斜杠 / NUL / 前导斜杠(逻辑 id,禁止路径逃逸)。 */
@@ -58,7 +59,9 @@ export function parseReleaseJson(bytes: Uint8Array): ReleaseJson {
   if (
     c === null ||
     typeof c !== 'object' ||
-    !(['facts', 'current', 'conflict', 'unconfirmed', 'superseded'] as const).every((k) => isNat(c[k]))
+    !(['facts', 'current', 'conflict', 'unconfirmed', 'superseded'] as const).every((k) =>
+      isNat(c[k]),
+    )
   ) {
     throw tampered('release_json_counts');
   }

@@ -11,14 +11,36 @@ async function setup() {
   // g8 / g9 的版本目录(已落盘的完整版本),但都未提交
   for (const g of [8, 9, 6]) {
     const rq = await e.req(g, 0);
-    const pub2 = e.proc({ store: { read: async () => null, highWaterMark: async () => null, compareAndSet: async () => ({ ok: false, actual: null }) } });
+    const pub2 = e.proc({
+      store: {
+        read: async () => null,
+        highWaterMark: async () => null,
+        compareAndSet: async () => ({ ok: false, actual: null }),
+      },
+    });
     await pub2.pub.publish(rq); // 以永远条件失败的存储走到 CAS_EXHAUSTED:版本目录已写好
   }
   const store = createLocalPointerStore(p.deps);
-  const ptr = async (g: number): Promise<{ next: Omit<Pointer, 'commit_seq'>; proof: VerifiedRelease }> => {
-    const rel = JSON.parse(e.mem.readText(`${STORE}/releases/r-g${g}-v0/RELEASE.json`)) as { release_sha256: string };
-    const next = { v: 1 as const, release_id: `r-g${g}-v0`, generation: g, revision: 0, release_sha256: rel.release_sha256 };
-    return { next, proof: { release_id: next.release_id, release_sha256: next.release_sha256 } as unknown as VerifiedRelease };
+  const ptr = async (
+    g: number,
+  ): Promise<{ next: Omit<Pointer, 'commit_seq'>; proof: VerifiedRelease }> => {
+    const rel = JSON.parse(e.mem.readText(`${STORE}/releases/r-g${g}-v0/RELEASE.json`)) as {
+      release_sha256: string;
+    };
+    const next = {
+      v: 1 as const,
+      release_id: `r-g${g}-v0`,
+      generation: g,
+      revision: 0,
+      release_sha256: rel.release_sha256,
+    };
+    return {
+      next,
+      proof: {
+        release_id: next.release_id,
+        release_sha256: next.release_sha256,
+      } as unknown as VerifiedRelease,
+    };
   };
   return { e, store, ptr };
 }
@@ -29,9 +51,19 @@ describe('LocalPointerStore.compareAndSet', () => {
     const cur = (await store.read()) as Pointer;
     const g8 = await ptr(8);
     const g9 = await ptr(9);
-    expect(await store.compareAndSet({ commit_seq: cur.commit_seq }, { ...g8.next, commit_seq: cur.commit_seq + 1 }, g8.proof)).toEqual({ ok: true });
+    expect(
+      await store.compareAndSet(
+        { commit_seq: cur.commit_seq },
+        { ...g8.next, commit_seq: cur.commit_seq + 1 },
+        g8.proof,
+      ),
+    ).toEqual({ ok: true });
     const bytes = currentText(e.mem);
-    const r = await store.compareAndSet({ commit_seq: cur.commit_seq }, { ...g9.next, commit_seq: cur.commit_seq + 1 }, g9.proof);
+    const r = await store.compareAndSet(
+      { commit_seq: cur.commit_seq },
+      { ...g9.next, commit_seq: cur.commit_seq + 1 },
+      g9.proof,
+    );
     expect(r).toMatchObject({ ok: false, actual: { release_id: 'r-g8-v0' } });
     expect(currentText(e.mem)).toBe(bytes);
   });
@@ -40,19 +72,33 @@ describe('LocalPointerStore.compareAndSet', () => {
     const { e, store, ptr } = await setup();
     const cur = (await store.read()) as Pointer;
     const g9 = await ptr(9);
-    await store.compareAndSet({ commit_seq: cur.commit_seq }, { ...g9.next, commit_seq: cur.commit_seq + 1 }, g9.proof);
+    await store.compareAndSet(
+      { commit_seq: cur.commit_seq },
+      { ...g9.next, commit_seq: cur.commit_seq + 1 },
+      g9.proof,
+    );
     const bytes = currentText(e.mem);
     const g8 = await ptr(8);
-    await expect(store.compareAndSet({ commit_seq: cur.commit_seq + 1 }, { ...g8.next, commit_seq: cur.commit_seq + 2 }, g8.proof)).rejects.toMatchObject({ code: 'E_STALE_REJECTED' });
+    await expect(
+      store.compareAndSet(
+        { commit_seq: cur.commit_seq + 1 },
+        { ...g8.next, commit_seq: cur.commit_seq + 2 },
+        g8.proof,
+      ),
+    ).rejects.toMatchObject({ code: 'E_STALE_REJECTED' });
     expect(currentText(e.mem)).toBe(bytes);
-    expect(journalRows(e.mem).filter((r) => r.t === 'intent' && r.release_id === 'r-g8-v0')).toEqual([]);
+    expect(
+      journalRows(e.mem).filter((r) => r.t === 'intent' && r.release_id === 'r-g8-v0'),
+    ).toEqual([]);
   });
 
   it('期望 absent 但 journal 有 done -> E_STORE_CORRUPT(指针缺失不得当首次创建)', async () => {
     const { e, store, ptr } = await setup();
     e.mem.removeTree(`${STORE}/current`);
     const g9 = await ptr(9);
-    await expect(store.compareAndSet({ absent: true }, { ...g9.next, commit_seq: 2 }, g9.proof)).rejects.toMatchObject({ code: 'E_STORE_CORRUPT' });
+    await expect(
+      store.compareAndSet({ absent: true }, { ...g9.next, commit_seq: 2 }, g9.proof),
+    ).rejects.toMatchObject({ code: 'E_STORE_CORRUPT' });
     expect(e.mem.exists(`${STORE}/current`)).toBe(false);
   });
 
@@ -65,9 +111,25 @@ describe('LocalPointerStore.compareAndSet', () => {
     const store = createLocalPointerStore(p.deps);
     const ok = await p.pub.publish(rq);
     expect(ok.kind).toBe('committed');
-    const rel = JSON.parse(e.mem.readText(`${STORE}/releases/r-g1-v0/RELEASE.json`)) as { release_sha256: string };
-    const proof = { release_id: 'r-g1-v0', release_sha256: rel.release_sha256 } as unknown as VerifiedRelease;
-    const r = await store.compareAndSet({ absent: true }, { v: 1, release_id: 'r-g1-v0', generation: 1, revision: 0, release_sha256: rel.release_sha256, commit_seq: 1 }, proof);
+    const rel = JSON.parse(e.mem.readText(`${STORE}/releases/r-g1-v0/RELEASE.json`)) as {
+      release_sha256: string;
+    };
+    const proof = {
+      release_id: 'r-g1-v0',
+      release_sha256: rel.release_sha256,
+    } as unknown as VerifiedRelease;
+    const r = await store.compareAndSet(
+      { absent: true },
+      {
+        v: 1,
+        release_id: 'r-g1-v0',
+        generation: 1,
+        revision: 0,
+        release_sha256: rel.release_sha256,
+        commit_seq: 1,
+      },
+      proof,
+    );
     expect(r).toMatchObject({ ok: false, actual: { commit_seq: 1 } });
   });
 
@@ -76,20 +138,43 @@ describe('LocalPointerStore.compareAndSet', () => {
     const cur = (await store.read()) as Pointer;
     const g8 = await ptr(8);
     const j = e.mem.readText(`${STORE}/journal.jsonl`);
-    await expect(store.compareAndSet({ commit_seq: cur.commit_seq }, { ...g8.next, commit_seq: 99 }, g8.proof)).rejects.toMatchObject({ code: 'E_INTERNAL' });
+    await expect(
+      store.compareAndSet({ commit_seq: cur.commit_seq }, { ...g8.next, commit_seq: 99 }, g8.proof),
+    ).rejects.toMatchObject({ code: 'E_INTERNAL' });
     const g9 = await ptr(9);
-    await expect(store.compareAndSet({ commit_seq: cur.commit_seq }, { ...g8.next, commit_seq: cur.commit_seq + 1 }, g9.proof)).rejects.toMatchObject({ code: 'E_INTERNAL' });
+    await expect(
+      store.compareAndSet(
+        { commit_seq: cur.commit_seq },
+        { ...g8.next, commit_seq: cur.commit_seq + 1 },
+        g9.proof,
+      ),
+    ).rejects.toMatchObject({ code: 'E_INTERNAL' });
     expect(e.mem.readText(`${STORE}/journal.jsonl`)).toBe(j);
   });
 
   it('锁:持锁者活着时第二个提交者 E_LOCK_TIMEOUT;死亡持锁者被回收且其残局(C3)先被 repair', async () => {
     const { e, store, ptr } = await setup();
     const cur = (await store.read()) as Pointer;
-    e.mem.writeFile(`${STORE}/.lock`, JSON.stringify({ pid: 4242, host: 'h', nonce: 'zz', ts: 'x' }));
+    e.mem.writeFile(
+      `${STORE}/.lock`,
+      JSON.stringify({ pid: 4242, host: 'h', nonce: 'zz', ts: 'x' }),
+    );
     const g8 = await ptr(8);
-    await expect(store.compareAndSet({ commit_seq: cur.commit_seq }, { ...g8.next, commit_seq: cur.commit_seq + 1 }, g8.proof)).rejects.toMatchObject({ code: 'E_LOCK_TIMEOUT' });
+    await expect(
+      store.compareAndSet(
+        { commit_seq: cur.commit_seq },
+        { ...g8.next, commit_seq: cur.commit_seq + 1 },
+        g8.proof,
+      ),
+    ).rejects.toMatchObject({ code: 'E_LOCK_TIMEOUT' });
     const dead = createLocalPointerStore(e.proc({ pid: 5, alive: (pid) => pid !== 4242 }).deps);
-    await expect(dead.compareAndSet({ commit_seq: cur.commit_seq }, { ...g8.next, commit_seq: cur.commit_seq + 1 }, g8.proof)).resolves.toEqual({ ok: true });
+    await expect(
+      dead.compareAndSet(
+        { commit_seq: cur.commit_seq },
+        { ...g8.next, commit_seq: cur.commit_seq + 1 },
+        g8.proof,
+      ),
+    ).resolves.toEqual({ ok: true });
   });
 
   it('highWaterMark:取 journal done 与 current 的最大值;从未提交为 null', async () => {
@@ -112,10 +197,23 @@ describe('RevisionAllocator(§11.2)', () => {
         fs: e.mem,
         stateDir: '/d/state',
         newNonce: () => `x${++n}`,
-        lock: { clock: { now: () => new Date(0) }, host: 'h', pid: 1, isPidAlive: () => true, sleep: async () => undefined, newNonce: () => `l${++n}`, timeoutMs: 0 },
+        lock: {
+          clock: { now: () => new Date(0) },
+          host: 'h',
+          pid: 1,
+          isPidAlive: () => true,
+          sleep: async () => undefined,
+          newNonce: () => `l${++n}`,
+          timeoutMs: 0,
+        },
       });
     const a = mk();
-    expect([await a.allocate(4), await a.allocate(4), await a.allocate(5), await mk().allocate(4)]).toEqual([0, 1, 0, 2]);
+    expect([
+      await a.allocate(4),
+      await a.allocate(4),
+      await a.allocate(5),
+      await mk().allocate(4),
+    ]).toEqual([0, 1, 0, 2]);
     expect(JSON.parse(e.mem.readText('/d/state/revisions.json'))).toEqual({ '4': 2, '5': 0 });
     e.mem.overwrite('/d/state/revisions.json', '{oops');
     await expect(mk().allocate(4)).rejects.toMatchObject({ code: 'E_STATE_CORRUPT' });

@@ -16,7 +16,12 @@ export const THRESHOLDS: Readonly<Record<FailureClass, number>> = {
 };
 
 export type EvalReport = {
-  results: Array<{ id: string; failure: FailureClass | null; wiki_chars: number; baseline_chars: number }>;
+  results: Array<{
+    id: string;
+    failure: FailureClass | null;
+    wiki_chars: number;
+    baseline_chars: number;
+  }>;
   counts: Record<FailureClass, number>;
   wiki_chars: number;
   baseline_chars: number;
@@ -32,14 +37,22 @@ export async function runEval(
   corpus: CorpusView,
   bytes: SnapshotBytes,
 ): Promise<EvalReport> {
-  const counts = Object.fromEntries(FAILURE_CLASSES.map((c) => [c, 0])) as Record<FailureClass, number>;
+  const counts = Object.fromEntries(FAILURE_CLASSES.map((c) => [c, 0])) as Record<
+    FailureClass,
+    number
+  >;
   const results: EvalReport['results'] = [];
   for (const q of questions) {
     const cv = countingView(view);
     const actual = await answerFromWiki(cv.view, q, bytes);
     const failure = classifyAnswer(q.expect, actual);
     if (failure !== null) counts[failure]++;
-    results.push({ id: q.id, failure, wiki_chars: cv.chars(), baseline_chars: baselineRead(corpus, q).chars });
+    results.push({
+      id: q.id,
+      failure,
+      wiki_chars: cv.chars(),
+      baseline_chars: baselineRead(corpus, q).chars,
+    });
   }
   const breached = FAILURE_CLASSES.filter((c) => counts[c] > THRESHOLDS[c]);
   return {

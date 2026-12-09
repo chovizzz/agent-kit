@@ -33,10 +33,18 @@ const isObj = (x: unknown): x is Record<string, unknown> =>
 function parseField(v: unknown): FieldRef | null | undefined {
   if (v === undefined) return undefined;
   if (!isObj(v)) return null;
-  if (v['kind'] === 'json' && Number.isInteger(v['record_index']) && typeof v['pointer'] === 'string')
+  if (
+    v['kind'] === 'json' &&
+    Number.isInteger(v['record_index']) &&
+    typeof v['pointer'] === 'string'
+  )
     return { kind: 'json', record_index: v['record_index'] as number, pointer: v['pointer'] };
   if (v['kind'] === 'csv' && Number.isInteger(v['record_index']) && Number.isInteger(v['column']))
-    return { kind: 'csv', record_index: v['record_index'] as number, column: v['column'] as number };
+    return {
+      kind: 'csv',
+      record_index: v['record_index'] as number,
+      column: v['column'] as number,
+    };
   return null;
 }
 
@@ -56,7 +64,8 @@ export function parseCandidates(
   const out: Candidate[] = [];
   for (const raw of j['candidates'] as unknown[]) {
     if (!isObj(raw)) return null;
-    const str = (k: string): string | null => (typeof raw[k] === 'string' ? (raw[k] as string) : null);
+    const str = (k: string): string | null =>
+      typeof raw[k] === 'string' ? (raw[k] as string) : null;
     const quote = str('quote');
     const st = str('statement_type');
     const et = str('entity_type');
@@ -103,7 +112,11 @@ export function parseCandidates(
     }
     const sup = raw['supersedes'];
     if (sup !== undefined) {
-      if (!isObj(sup) || typeof sup['target_value'] !== 'string' || typeof sup['quote'] !== 'string')
+      if (
+        !isObj(sup) ||
+        typeof sup['target_value'] !== 'string' ||
+        typeof sup['quote'] !== 'string'
+      )
         return null;
       const sf = parseField(sup['field']);
       if (sf === null) return null;
@@ -134,7 +147,11 @@ export type ModelCandidateSourceDeps = {
 export function createModelCandidateSource(
   d: ModelCandidateSourceDeps,
 ): CandidateSource & { stats: ExtractStats } {
-  const stats: ExtractStats = { denied: [], model_declared_span_ignored: 0, candidates_truncated: 0 };
+  const stats: ExtractStats = {
+    denied: [],
+    model_declared_span_ignored: 0,
+    candidates_truncated: 0,
+  };
   const fromText = (text: string, chunk: Chunk): ExtractResult => {
     const c = parseCandidates(text, chunk.chunk_id, stats);
     return c === null ? { kind: 'failed', cause: 'protocol_error' } : { kind: 'ok', candidates: c };

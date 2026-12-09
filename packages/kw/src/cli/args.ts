@@ -64,7 +64,11 @@ export function parseArgs(argv: readonly string[]): Parsed {
       take('--rebuild', true);
       take('--estimate', false);
       const r = flags.get('--rebuild');
-      return done({ cmd: 'build', rebuild: typeof r === 'string' ? r : undefined, estimate: flags.has('--estimate') });
+      return done({
+        cmd: 'build',
+        rebuild: typeof r === 'string' ? r : undefined,
+        estimate: flags.has('--estimate'),
+      });
     }
     case 'status':
     case 'eval':

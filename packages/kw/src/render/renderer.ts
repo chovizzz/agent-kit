@@ -3,12 +3,7 @@ import type { EvidenceRef, Fact, FactId, ReasonCode, ValueRow } from '../ports/t
 import { canonicalJson, sha256Hex, utf8 } from '../util/hash.js';
 import { checkLinks } from './check.js';
 import { esc, fenced, link, slugOf, utf8Len } from './text.js';
-import {
-  EVIDENCE_PER_ROW_MAX,
-  MAX_PAGE_BYTES,
-  NAV_RESERVE,
-  RENDERER_VERSION,
-} from './types.js';
+import { EVIDENCE_PER_ROW_MAX, MAX_PAGE_BYTES, NAV_RESERVE, RENDERER_VERSION } from './types.js';
 import type {
   FactRecord,
   FactsJson,
@@ -61,7 +56,12 @@ const T = {
     },
   },
   en: {
-    status: { current: 'current', superseded: 'superseded', conflict: 'conflict', unconfirmed: 'unconfirmed' },
+    status: {
+      current: 'current',
+      superseded: 'superseded',
+      conflict: 'conflict',
+      unconfirmed: 'unconfirmed',
+    },
     outcome: { current: 'current', conflict: 'conflict', unconfirmed: 'unconfirmed' },
     reason: {
       current: 'explicit effective statement, no higher-authority dissent',
@@ -139,7 +139,8 @@ export function assignSlugs(
   });
   for (const idxs of byPath.values()) {
     if (idxs.length < 2) continue;
-    for (const i of idxs) out[i] = slugFn((ents[i] as { type: string }).type, (ents[i] as { key: string }).key, 16);
+    for (const i of idxs)
+      out[i] = slugFn((ents[i] as { type: string }).type, (ents[i] as { key: string }).key, 16);
   }
   const seen = new Set<string>();
   out.forEach((s, i) => {
@@ -192,7 +193,14 @@ export function paginate(base: string, header: string, units: string[], lang: La
     }
     const navText = nav.join('\n');
     const body = g.join('\n');
-    const text = [header, ...(navText ? [navText] : []), '', body, ...(navText ? ['', navText] : []), ''].join('\n');
+    const text = [
+      header,
+      ...(navText ? [navText] : []),
+      '',
+      body,
+      ...(navText ? ['', navText] : []),
+      '',
+    ].join('\n');
     const out = { path: me, text, first, count: g.length };
     first += g.length;
     return out;
@@ -238,7 +246,9 @@ function factBlock(f: Fact, lang: Lang, notes: { evidence_folded: number }): str
     if (r.evidence.length > shown.length) {
       notes.evidence_folded += r.evidence.length - shown.length;
       out.push('');
-      out.push(`- ${h.row} \`${r.row_id}\` · ${h.more.replace('{n}', String(r.evidence.length - shown.length))}`);
+      out.push(
+        `- ${h.row} \`${r.row_id}\` · ${h.more.replace('{n}', String(r.evidence.length - shown.length))}`,
+      );
     }
   }
   out.push('');
@@ -320,11 +330,18 @@ export function render(facts: Fact[], ctx: RenderContext): RenderedRelease {
 
   for (const e of ents) {
     const base = `entities/${e.type}/${e.slug}.md`;
-    const header = [`# ${esc(e.type)} / ${esc(displayKey(e.key))}`, '', `${h.snapshot}: ${ctx.snapshot.created_at} · release \`${ctx.release_id}\``].join('\n');
+    const header = [
+      `# ${esc(e.type)} / ${esc(displayKey(e.key))}`,
+      '',
+      `${h.snapshot}: ${ctx.snapshot.created_at} · release \`${ctx.release_id}\``,
+    ].join('\n');
     // 每个事实块是一个不可再拆的单元;块里已含各自的锚点
     const units = e.facts.map((f) => factBlock(f, lang, notes));
     const built = paginate(base, header, units, lang);
-    entPages.set(e.type + '\0' + e.key, built.map((b) => b.path));
+    entPages.set(
+      e.type + '\0' + e.key,
+      built.map((b) => b.path),
+    );
     for (const b of built) {
       pages.set(b.path, b.text);
       for (const f of e.facts.slice(b.first, b.first + b.count))
@@ -340,7 +357,9 @@ export function render(facts: Fact[], ctx: RenderContext): RenderedRelease {
     const lines = [`## ${h.key_facts}`];
     for (const id of curated.slice(0, 50)) {
       const f = facts.find((x) => x.fact_id === id) as Fact;
-      lines.push(`- ${link('index.md', `${displayKey(f.entity_key)} · ${f.attribute}`, fl(id).page, fl(id).anchor)}`);
+      lines.push(
+        `- ${link('index.md', `${displayKey(f.entity_key)} · ${f.attribute}`, fl(id).page, fl(id).anchor)}`,
+      );
     }
     lines.push('');
     idxUnits.push(lines.join('\n'));
@@ -370,7 +389,12 @@ export function render(facts: Fact[], ctx: RenderContext): RenderedRelease {
     .filter((f) => f.outcome === 'conflict' || f.flags.dissent)
     .sort((a, b) => cmp(a.fact_id, b.fact_id));
   const cols = h.conflict_cols;
-  const cHeader = [`# ${h.conflicts}`, '', `| ${cols[0]} | ${cols[1]} | ${cols[2]} |`, '|---|---|---|'].join('\n');
+  const cHeader = [
+    `# ${h.conflicts}`,
+    '',
+    `| ${cols[0]} | ${cols[1]} | ${cols[2]} |`,
+    '|---|---|---|',
+  ].join('\n');
   const cUnits = cf.map((f) => {
     const rowsText = f.rows.map((r) => `${r.value} (${T[lang].status[r.status]})`).join('; ');
     return `| ${esc(`${displayKey(f.entity_key)} · ${f.attribute} · ${f.scope}`)} | ${esc(rowsText.slice(0, 300))} | ${link('conflicts.md', f.fact_id, fl(f.fact_id).page, fl(f.fact_id).anchor)} |`;
@@ -391,7 +415,9 @@ export function render(facts: Fact[], ctx: RenderContext): RenderedRelease {
     );
   }
   for (const reason of GAP_REASONS) {
-    const hit = facts.filter((f) => f.rows.some((r) => r.reason === reason)).sort((a, b) => cmp(a.fact_id, b.fact_id));
+    const hit = facts
+      .filter((f) => f.rows.some((r) => r.reason === reason))
+      .sort((a, b) => cmp(a.fact_id, b.fact_id));
     hit.forEach((f, i) => {
       const line = `- ${link('gaps.md', `${displayKey(f.entity_key)} · ${f.attribute}`, fl(f.fact_id).page, fl(f.fact_id).anchor)}`;
       gUnits.push(i === 0 ? `## ${reason} (${hit.length})\n${line}` : line);

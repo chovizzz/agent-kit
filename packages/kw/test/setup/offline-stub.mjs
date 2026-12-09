@@ -28,8 +28,24 @@ export function installOfflineStubs() {
   stub(net, ['connect', 'createConnection', 'createServer']);
   stub(http, ['request', 'get', 'createServer']);
   stub(https, ['request', 'get', 'createServer']);
-  stub(dns, ['lookup', 'lookupService', 'resolve', 'resolve4', 'resolve6', 'resolveAny', 'reverse']);
-  stub(childProcess, ['spawn', 'spawnSync', 'exec', 'execSync', 'execFile', 'execFileSync', 'fork']);
+  stub(dns, [
+    'lookup',
+    'lookupService',
+    'resolve',
+    'resolve4',
+    'resolve6',
+    'resolveAny',
+    'reverse',
+  ]);
+  stub(childProcess, [
+    'spawn',
+    'spawnSync',
+    'exec',
+    'execSync',
+    'execFile',
+    'execFileSync',
+    'fork',
+  ]);
   globalThis.fetch = () => {
     throw new Error(`${OFFLINE_MESSAGE} (fetch)`);
   };

@@ -14,13 +14,25 @@ describe('Publisher 状态机:正向', () => {
     const out = await p.pub.publish(await e.req(1, 0));
     expect(out).toMatchObject({ kind: 'committed', release_id: 'r-g1-v0' });
     const cur = JSON.parse(currentText(e.mem) as string) as Record<string, unknown>;
-    expect(cur).toMatchObject({ v: 1, release_id: 'r-g1-v0', generation: 1, revision: 0, commit_seq: 1 });
+    expect(cur).toMatchObject({
+      v: 1,
+      release_id: 'r-g1-v0',
+      generation: 1,
+      revision: 0,
+      commit_seq: 1,
+    });
     expect(journalRows(e.mem).map((r) => r.t)).toEqual(['intent', 'done']);
     expect(e.mem.modeOf(`${STORE}/releases/r-g1-v0`)).toBe(0o555);
     expect(e.mem.modeOf(`${STORE}/releases/r-g1-v0/index.md`)).toBe(0o444);
     expect(e.budget.closed.at(-1)).toMatchObject({ outcome: 'published' });
-    expect(e.mem.list(STORE).filter((n) => n.startsWith('.tmp-') || n.startsWith('current.tmp-'))).toEqual([]);
-    expect(await p.inspector.inspect()).toMatchObject({ status: 'ok', pending: 'none', orphan_releases: [] });
+    expect(
+      e.mem.list(STORE).filter((n) => n.startsWith('.tmp-') || n.startsWith('current.tmp-')),
+    ).toEqual([]);
+    expect(await p.inspector.inspect()).toMatchObject({
+      status: 'ok',
+      pending: 'none',
+      orphan_releases: [],
+    });
   });
 
   it('连续发布:commit_seq 严格递增;同快照重建(同代际、更高修订)允许且不覆盖旧修订目录', async () => {
@@ -31,7 +43,11 @@ describe('Publisher 状态机:正向', () => {
     const o2 = await p.pub.publish(await e.req(1, 1, { salt: 'rebuilt' }));
     const o3 = await p.pub.publish(await e.req(2, 0));
     expect([o2.kind, o3.kind]).toEqual(['committed', 'committed']);
-    expect(journalRows(e.mem).filter((r) => r.t === 'done').map((r) => r.commit_seq)).toEqual([1, 2, 3]);
+    expect(
+      journalRows(e.mem)
+        .filter((r) => r.t === 'done')
+        .map((r) => r.commit_seq),
+    ).toEqual([1, 2, 3]);
     expect(e.mem.readText(`${STORE}/releases/r-g1-v0/index.md`)).toBe(before);
     expect(e.mem.exists(`${STORE}/releases/r-g1-v1`)).toBe(true);
   });
@@ -64,7 +80,9 @@ describe('PRECHECK(§11.3 ①–⑦)与 T2.3 / T2.5 的发布侧断言', () => {
     const e = makePubEnv();
     const p = e.proc();
     const r = await e.req(1, 0);
-    expect(codeOf(await p.pub.publish({ ...r, snapshotDir: `${r.snapshotDir}.partial` }))).toBe('E_SNAPSHOT_UNSEALED');
+    expect(codeOf(await p.pub.publish({ ...r, snapshotDir: `${r.snapshotDir}.partial` }))).toBe(
+      'E_SNAPSHOT_UNSEALED',
+    );
     expect(currentText(e.mem)).toBeNull();
   });
   it('发布与快照不符(snapshot_id) -> E_SNAPSHOT_MISMATCH', async () => {
@@ -72,7 +90,9 @@ describe('PRECHECK(§11.3 ①–⑦)与 T2.3 / T2.5 的发布侧断言', () => {
     const p = e.proc();
     const a = await e.req(1, 0);
     const b = await e.req(2, 0);
-    expect(codeOf(await p.pub.publish({ ...a, snapshotDir: b.snapshotDir }))).toBe('E_SNAPSHOT_MISMATCH');
+    expect(codeOf(await p.pub.publish({ ...a, snapshotDir: b.snapshotDir }))).toBe(
+      'E_SNAPSHOT_MISMATCH',
+    );
   });
   it('否决发布:verdict 不 ok -> E_BUDGET_VETO,build_close(vetoed);verdict 由 Publisher 自己调用', async () => {
     const e = makePubEnv();
@@ -86,17 +106,31 @@ describe('PRECHECK(§11.3 ①–⑦)与 T2.3 / T2.5 的发布侧断言', () => {
   it('构建不完整标记 -> E_BUILD_INCOMPLETE;非 local 后端 -> E_BACKEND_UNAVAILABLE', async () => {
     const e = makePubEnv();
     const p = e.proc();
-    expect(codeOf(await p.pub.publish({ ...(await e.req(1, 0)), incomplete: true }))).toBe('E_BUILD_INCOMPLETE');
-    expect(codeOf(await p.pub.publish({ ...(await e.req(1, 0)), backend: 'ssh' }))).toBe('E_BACKEND_UNAVAILABLE');
+    expect(codeOf(await p.pub.publish({ ...(await e.req(1, 0)), incomplete: true }))).toBe(
+      'E_BUILD_INCOMPLETE',
+    );
+    expect(codeOf(await p.pub.publish({ ...(await e.req(1, 0)), backend: 'ssh' }))).toBe(
+      'E_BACKEND_UNAVAILABLE',
+    );
   });
   it('渲染产物不自洽(多一个未列出文件 / 摘要不符 / 悬空链接)-> 拒绝', async () => {
     const e = makePubEnv();
     const p = e.proc();
     const a = await e.req(1, 0);
-    const extra = { ...a, rendered: { ...a.rendered, files: [...a.rendered.files, { path: 'zz.md', bytes: new Uint8Array([65]) }] } };
+    const extra = {
+      ...a,
+      rendered: {
+        ...a.rendered,
+        files: [...a.rendered.files, { path: 'zz.md', bytes: new Uint8Array([65]) }],
+      },
+    };
     expect(codeOf(await p.pub.publish(extra))).toBe('E_RENDER_INCONSISTENT');
-    const files = a.rendered.files.map((f) => (f.path === 'index.md' ? { ...f, bytes: new Uint8Array([66]) } : f));
-    expect(codeOf(await p.pub.publish({ ...a, rendered: { ...a.rendered, files } }))).toBe('E_RENDER_INCONSISTENT');
+    const files = a.rendered.files.map((f) =>
+      f.path === 'index.md' ? { ...f, bytes: new Uint8Array([66]) } : f,
+    );
+    expect(codeOf(await p.pub.publish({ ...a, rendered: { ...a.rendered, files } }))).toBe(
+      'E_RENDER_INCONSISTENT',
+    );
     const dangling = await e.req(1, 0, { id: 'r-dang' });
     const idx = dangling.rendered.files.findIndex((f) => f.path === 'index.md');
     // 链接核对作用于最终页面文本;这里用自洽改写后的发布验证它也在 PRECHECK 里
@@ -146,14 +180,20 @@ describe('T6.1 提交前任一点失败 / 杀进程:current 字节不变', () =>
     const f = new FaultFs(e.mem);
     f.before = async (op, path) => {
       // 版本目录 rename 之后、VERIFIED 之前:改一个页面(清单文件 RELEASE.json 不动)
-      if (op === 'fsyncDir' && path === `${STORE}/releases` && e.mem.exists(`${STORE}/releases/r-g2-v0/index.md`)) {
+      if (
+        op === 'fsyncDir' &&
+        path === `${STORE}/releases` &&
+        e.mem.exists(`${STORE}/releases/r-g2-v0/index.md`)
+      ) {
         e.mem.overwrite(`${STORE}/releases/r-g2-v0/index.md`, 'tampered');
       }
     };
     const out = await e.proc({ fs: f, pid: 200 }).pub.publish(await e.req(2, 0));
     expect(out).toMatchObject({ kind: 'aborted', code: 'E_RELEASE_TAMPERED' });
     expect(currentText(e.mem)).toBe(before);
-    expect(e.mem.list(`${STORE}/releases`).some((n) => n.startsWith('.quarantine-r-g2-v0-'))).toBe(true);
+    expect(e.mem.list(`${STORE}/releases`).some((n) => n.startsWith('.quarantine-r-g2-v0-'))).toBe(
+      true,
+    );
     expect(e.mem.exists(`${STORE}/releases/r-g2-v0`)).toBe(false);
   });
 });
@@ -171,7 +211,9 @@ describe('T6.2 / T6.3 回退拒绝与 CAS(经 publish 的一侧)', () => {
     expect((await p.inspector.inspect()).orphan_releases).toEqual(['r-g4-v0']);
     // 同代际更低修订同样拒
     await p.pub.publish(await e.req(5, 1));
-    expect((await p.pub.publish(await e.req(5, 0, { id: 'r-again', salt: 'x' }))).kind).toBe('rejected_stale');
+    expect((await p.pub.publish(await e.req(5, 0, { id: 'r-again', salt: 'x' }))).kind).toBe(
+      'rejected_stale',
+    );
   });
 
   it('提交循环:两个发布者读到同一旧指针后另一者先提交 -> 本者重读重比,低版本被拒 / 高版本以新 expect 提交', async () => {
@@ -237,14 +279,28 @@ describe('T6.5 current 被删 / 被写坏', () => {
     await p.pub.publish(await e.req(1, 0));
     e.mem.overwrite(`${STORE}/current`, '{not json');
     expect(codeOf(await p.pub.publish(await e.req(2, 0)))).toBe('E_STORE_CORRUPT');
-    const good = JSON.parse(e.mem.readText(`${STORE}/journal.jsonl`).split('\n')[1] as string) as Record<string, unknown>;
-    e.mem.overwrite(`${STORE}/current`, JSON.stringify({ v: 1, release_id: good['release_id'], generation: 1, revision: 0, release_sha256: 'a'.repeat(64), commit_seq: 1 }));
+    const good = JSON.parse(
+      e.mem.readText(`${STORE}/journal.jsonl`).split('\n')[1] as string,
+    ) as Record<string, unknown>;
+    e.mem.overwrite(
+      `${STORE}/current`,
+      JSON.stringify({
+        v: 1,
+        release_id: good['release_id'],
+        generation: 1,
+        revision: 0,
+        release_sha256: 'a'.repeat(64),
+        commit_seq: 1,
+      }),
+    );
     expect(codeOf(await p.pub.publish(await e.req(2, 0)))).toBe('E_STORE_CORRUPT');
   });
 });
 
 describe('T6.6 崩溃点 C2 / C3 重启后 repair()', () => {
-  async function crashWhen(pred: (op: string, path: string, e: ReturnType<typeof makePubEnv>) => boolean) {
+  async function crashWhen(
+    pred: (op: string, path: string, e: ReturnType<typeof makePubEnv>) => boolean,
+  ) {
     const e = makePubEnv();
     await e.proc().pub.publish(await e.req(1, 0));
     const before = currentText(e.mem);
@@ -254,7 +310,8 @@ describe('T6.6 崩溃点 C2 / C3 重启后 repair()', () => {
     expect(f.dead).toBe(true);
     return { e, before };
   }
-  const restart = (e: ReturnType<typeof makePubEnv>) => e.proc({ pid: 300, alive: (pid) => pid !== 200 });
+  const restart = (e: ReturnType<typeof makePubEnv>) =>
+    e.proc({ pid: 300, alive: (pid) => pid !== 200 });
 
   it('C2:intent 已写、current 未换 -> repair 追加 abort,current 不变,删 current.tmp-*,可继续发布', async () => {
     const { e, before } = await crashWhen((op, p) => op === 'rename' && p.includes('current.tmp-'));
@@ -270,19 +327,28 @@ describe('T6.6 崩溃点 C2 / C3 重启后 repair()', () => {
   });
 
   it('C3:current 已换、done 未写 -> repair 追加 done,current 指向新版;inspect 先报 c3;之后可继续发布', async () => {
-    const { e } = await crashWhen((op, p, env) => op === 'fsyncDir' && p === STORE && (currentText(env.mem) ?? '').includes('r-g2-v0'));
+    const { e } = await crashWhen(
+      (op, p, env) =>
+        op === 'fsyncDir' && p === STORE && (currentText(env.mem) ?? '').includes('r-g2-v0'),
+    );
     const p2 = restart(e);
     const ins = await p2.inspector.inspect();
     expect(ins).toMatchObject({ status: 'ok', pending: 'c3' });
     expect(ins.current?.release_id).toBe('r-g2-v0');
     expect((await p2.pub.repair()).intent_resolved).toBe('done');
     expect(journalRows(e.mem).at(-1)).toMatchObject({ t: 'done', release_id: 'r-g2-v0' });
-    expect(JSON.parse(currentText(e.mem) as string)).toMatchObject({ release_id: 'r-g2-v0', commit_seq: 2 });
+    expect(JSON.parse(currentText(e.mem) as string)).toMatchObject({
+      release_id: 'r-g2-v0',
+      commit_seq: 2,
+    });
     expect((await p2.pub.publish(await e.req(3, 0))).kind).toBe('committed');
   });
 
   it('C3 任一字段不符 -> E_STORE_CORRUPT(不按 release_id 猜)', async () => {
-    const { e } = await crashWhen((op, p, env) => op === 'fsyncDir' && p === STORE && (currentText(env.mem) ?? '').includes('r-g2-v0'));
+    const { e } = await crashWhen(
+      (op, p, env) =>
+        op === 'fsyncDir' && p === STORE && (currentText(env.mem) ?? '').includes('r-g2-v0'),
+    );
     const cur = JSON.parse(currentText(e.mem) as string) as Record<string, unknown>;
     cur['release_sha256'] = 'b'.repeat(64);
     e.mem.overwrite(`${STORE}/current`, JSON.stringify(cur));
@@ -298,7 +364,9 @@ describe('T6.6 崩溃点 C2 / C3 重启后 repair()', () => {
     const rep = await p2.pub.repair();
     expect(rep.tmp_removed.length).toBe(2);
     expect(e.mem.exists(`${STORE}/.tmp-stray`)).toBe(true); // owner 缺失:不删
-    expect((await p2.inspector.inspect()).tmp).toEqual([{ name: '.tmp-stray', cls: 'unclassified' }]);
+    expect((await p2.inspector.inspect()).tmp).toEqual([
+      { name: '.tmp-stray', cls: 'unclassified' },
+    ]);
   });
 
   it('C5:journal 末行撕裂 -> 移到 journal.jsonl.torn-*,按上一条 intent 判定;可重入', async () => {
@@ -309,7 +377,8 @@ describe('T6.6 崩溃点 C2 / C3 重启后 repair()', () => {
     // 撕裂写 intent:第 N 个变更操作是 journal 的 write
     let nth = 0;
     f.before = (op, p) => {
-      if (op === 'write' && p === `${STORE}/journal.jsonl` && ++nth === 1) f.crashAt(f.count - 1, true);
+      if (op === 'write' && p === `${STORE}/journal.jsonl` && ++nth === 1)
+        f.crashAt(f.count - 1, true);
     };
     await e.proc({ fs: f, pid: 200 }).pub.publish(await e.req(2, 0));
     expect(f.dead).toBe(true);
@@ -326,29 +395,48 @@ describe('T6.6 崩溃点 C2 / C3 重启后 repair()', () => {
 });
 
 describe('T6.10 线性化点之后的失败 -> committed_unconfirmed(M-COMMIT-UNKNOWN)', () => {
-  async function failAfterCommitPoint(pred: (op: string, path: string, linearized: boolean) => boolean) {
+  async function failAfterCommitPoint(
+    pred: (op: string, path: string, linearized: boolean) => boolean,
+  ) {
     const e = makePubEnv();
     await e.proc().pub.publish(await e.req(1, 0));
     const f = new FaultFs(e.mem);
-    f.failWhen((op, path) => pred(op, path, journalRows(e.mem).at(-1)?.t === 'intent' && JSON.parse(currentText(e.mem) as string).release_id === 'r-g2-v0'));
+    f.failWhen((op, path) =>
+      pred(
+        op,
+        path,
+        journalRows(e.mem).at(-1)?.t === 'intent' &&
+          JSON.parse(currentText(e.mem) as string).release_id === 'r-g2-v0',
+      ),
+    );
     const p = e.proc({ fs: f, pid: 200 });
     const out = await p.pub.publish(await e.req(2, 0));
     return { e, out, p };
   }
   it.each([
-    ['fsync 目录', (op: string, path: string, lin: boolean) => lin && op === 'fsyncDir' && path === STORE],
-    ['写 done', (op: string, path: string, lin: boolean) => lin && op === 'write' && path === `${STORE}/journal.jsonl`],
-  ])('注入「%s」失败:返回 committed_unconfirmed,inspect 与 current 一致,不得是「指针不变」', async (_n, pred) => {
-    const { e, out, p } = await failAfterCommitPoint(pred);
-    expect(out).toEqual({ kind: 'committed_unconfirmed', release_id: 'r-g2-v0' });
-    expect(JSON.parse(currentText(e.mem) as string)).toMatchObject({ release_id: 'r-g2-v0' });
-    const ins = await p.inspector.inspect();
-    expect(ins.current?.release_id).toBe('r-g2-v0');
-    expect(ins.pending).toBe('c3');
-    const q = e.proc({ pid: 300 });
-    expect((await q.pub.repair()).intent_resolved).toBe('done');
-    expect(journalRows(e.mem).at(-1)).toMatchObject({ t: 'done', release_id: 'r-g2-v0' });
-  });
+    [
+      'fsync 目录',
+      (op: string, path: string, lin: boolean) => lin && op === 'fsyncDir' && path === STORE,
+    ],
+    [
+      '写 done',
+      (op: string, path: string, lin: boolean) =>
+        lin && op === 'write' && path === `${STORE}/journal.jsonl`,
+    ],
+  ])(
+    '注入「%s」失败:返回 committed_unconfirmed,inspect 与 current 一致,不得是「指针不变」',
+    async (_n, pred) => {
+      const { e, out, p } = await failAfterCommitPoint(pred);
+      expect(out).toEqual({ kind: 'committed_unconfirmed', release_id: 'r-g2-v0' });
+      expect(JSON.parse(currentText(e.mem) as string)).toMatchObject({ release_id: 'r-g2-v0' });
+      const ins = await p.inspector.inspect();
+      expect(ins.current?.release_id).toBe('r-g2-v0');
+      expect(ins.pending).toBe('c3');
+      const q = e.proc({ pid: 300 });
+      expect((await q.pub.repair()).intent_resolved).toBe('done');
+      expect(journalRows(e.mem).at(-1)).toMatchObject({ t: 'done', release_id: 'r-g2-v0' });
+    },
+  );
   it('build_close 失败 -> committed_unconfirmed(回读之后)', async () => {
     const e = makePubEnv();
     e.budget.failClose = true;

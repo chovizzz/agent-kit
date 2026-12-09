@@ -105,11 +105,13 @@ export function createReleaseReader(d: ReaderDeps): ReleaseReader {
       assertConsistent(st, { allowPending: true, checkRelease: false });
       let id: string;
       if (opts?.release_id === undefined) {
-        if (st.pointer === null) throw new KwError('E_RELEASE_UNPUBLISHED', { reason: 'no_current' });
+        if (st.pointer === null)
+          throw new KwError('E_RELEASE_UNPUBLISHED', { reason: 'no_current' });
         id = st.pointer.release_id;
       } else {
         id = opts.release_id;
-        if (!isSafeId(id) || !isEligible(id, st)) throw new KwError('E_RELEASE_UNPUBLISHED', { release_id: id });
+        if (!isSafeId(id) || !isEligible(id, st))
+          throw new KwError('E_RELEASE_UNPUBLISHED', { release_id: id });
       }
       const anchor = anchorFor(id, st);
       if (anchor === null) throw tampered('no_anchor');
@@ -119,7 +121,13 @@ export function createReleaseReader(d: ReaderDeps): ReleaseReader {
       await mkdirs(d.fs, leaseDir);
       const leaseName = `${leaseDir}/${d.newNonce()}`;
       const lease = (): Uint8Array =>
-        utf8(canonicalJson({ pid: d.pid, host: d.host, expires_at: new Date(d.clock.now().getTime() + LEASE_TTL_MS).toISOString() }));
+        utf8(
+          canonicalJson({
+            pid: d.pid,
+            host: d.host,
+            expires_at: new Date(d.clock.now().getTime() + LEASE_TTL_MS).toISOString(),
+          }),
+        );
       await writeNewFile(d.fs, leaseName, lease());
       const dropLease = async (): Promise<void> => {
         try {
@@ -158,7 +166,8 @@ export function createReleaseReader(d: ReaderDeps): ReleaseReader {
 
       const bytesOf = async (logical: string, kind: 'page' | 'facts'): Promise<Uint8Array> => {
         const entry = files.get(logical);
-        if (entry === undefined) throw new KwError(kind === 'page' ? 'E_PAGE_UNKNOWN' : 'E_FACT_UNKNOWN');
+        if (entry === undefined)
+          throw new KwError(kind === 'page' ? 'E_PAGE_UNKNOWN' : 'E_FACT_UNKNOWN');
         const dirId = await pinnedReleaseId(pinned, readCurrent);
         const b = await readRegular(`${l.release(dirId)}/${entry.path}`);
         if (kind === 'page') verifyPageBytes(entry, b);
@@ -189,7 +198,13 @@ export function createReleaseReader(d: ReaderDeps): ReleaseReader {
             throw tampered('facts_json_unparsable');
           }
           const o = j as { release_id?: unknown; facts?: unknown } | null;
-          if (o === null || typeof o !== 'object' || o.release_id !== id || o.facts === null || typeof o.facts !== 'object') {
+          if (
+            o === null ||
+            typeof o !== 'object' ||
+            o.release_id !== id ||
+            o.facts === null ||
+            typeof o.facts !== 'object'
+          ) {
             throw tampered('facts_json_shape');
           }
           const facts = o.facts as Record<string, FactRecord>;

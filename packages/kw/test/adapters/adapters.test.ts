@@ -7,7 +7,13 @@ import type { Transport } from '../../src/adapters/transport.js';
 import { createVoucherIssuer, consumeOnce } from '../../src/budget/voucher.js';
 import type { DispatchVoucher, ModelRequest, SendAuthorization } from '../../src/ports/model.js';
 import { KwError } from '../../src/ports/errors.js';
-import { FAKE_DEST, allApprovals, approvalFor, makeModelEnv, scriptOf } from '../helpers/model-env.js';
+import {
+  FAKE_DEST,
+  allApprovals,
+  approvalFor,
+  makeModelEnv,
+  scriptOf,
+} from '../helpers/model-env.js';
 import { ManualClock, tick } from '../helpers/budget-env.js';
 
 const NOW = new Date('2026-06-01T08:00:00Z');
@@ -35,7 +41,12 @@ const sig = (): AbortSignal => new AbortController().signal;
 
 describe('ApprovalGate.authorize / verify(§6.3)', () => {
   it('通过才签出凭证:endpoint 规范化,mac 可验;篡改任一字段 mac 失效', () => {
-    const a = gate.authorize({ adapter: 'fake', endpoint: 'NONE:', account: 'acct' }, ['docs'], 'extract', NOW);
+    const a = gate.authorize(
+      { adapter: 'fake', endpoint: 'NONE:', account: 'acct' },
+      ['docs'],
+      'extract',
+      NOW,
+    );
     if ('kind' in a) throw new Error('denied');
     expect(a.destination.endpoint).toBe('none:');
     expect(gate.verify(a)).toBe(true);
@@ -55,11 +66,15 @@ describe('ApprovalGate.authorize / verify(§6.3)', () => {
       layer: 'approval',
       code: 'E_APPROVAL_MISSING',
     });
-    expect(gate.authorize({ ...FAKE_DEST, account: 'other' }, ['docs'], 'extract', NOW)).toMatchObject({
+    expect(
+      gate.authorize({ ...FAKE_DEST, account: 'other' }, ['docs'], 'extract', NOW),
+    ).toMatchObject({
       kind: 'denied',
       code: 'E_APPROVAL_DESTINATION',
     });
-    expect(gate.authorize(FAKE_DEST, ['docs'], 'extract', new Date('2027-02-01T00:00:00Z'))).toMatchObject({
+    expect(
+      gate.authorize(FAKE_DEST, ['docs'], 'extract', new Date('2027-02-01T00:00:00Z')),
+    ).toMatchObject({
       code: 'E_APPROVAL_DESTINATION',
     });
     const onlyExtract = createApprovalGate({ approvals: [approvalFor('extract')] });
@@ -96,9 +111,15 @@ describe('checkDispatch(M-BUDGET-NOVOUCHER 的函数级见证)', () => {
     const v = voucher();
     const a = auth();
     expect(checkDispatch({ voucher: v, auth: a }, gate, report)).toBeNull();
-    expect(checkDispatch({ voucher: v, auth: a }, gate, report)).toMatchObject({ code: 'voucher_reused' });
-    expect(checkDispatch({ voucher: voucher() }, gate, report)).toMatchObject({ code: 'no_authorization' });
-    expect(checkDispatch({ voucher: voucher(), auth: { ...a, nonce: 'x' } }, gate, report)).toMatchObject({
+    expect(checkDispatch({ voucher: v, auth: a }, gate, report)).toMatchObject({
+      code: 'voucher_reused',
+    });
+    expect(checkDispatch({ voucher: voucher() }, gate, report)).toMatchObject({
+      code: 'no_authorization',
+    });
+    expect(
+      checkDispatch({ voucher: voucher(), auth: { ...a, nonce: 'x' } }, gate, report),
+    ).toMatchObject({
       code: 'no_authorization',
     });
     expect(seen).toEqual(['no_voucher', 'voucher_reused', 'no_authorization', 'no_authorization']);
@@ -122,8 +143,14 @@ describe('FakeModelAdapter(§6.5)', () => {
         { match: { user_contains: 'needle' }, steps: [{ ok: { text: 'n' } }] },
       ],
     });
-    expect(await f.call(req({ purpose: 'verify' }), sig())).toMatchObject({ kind: 'ok', text: 'v' });
-    expect(await f.call(req({ user: 'a needle b' }), sig())).toMatchObject({ kind: 'ok', text: 'n' });
+    expect(await f.call(req({ purpose: 'verify' }), sig())).toMatchObject({
+      kind: 'ok',
+      text: 'v',
+    });
+    expect(await f.call(req({ user: 'a needle b' }), sig())).toMatchObject({
+      kind: 'ok',
+      text: 'n',
+    });
     expect(await f.call(req({ user: 'nothing' }), sig())).toMatchObject({
       kind: 'protocol_error',
       code: 'no_script_match',
@@ -172,8 +199,12 @@ describe('FakeModelAdapter(§6.5)', () => {
   });
   it('没有 voucher / 授权:不发送(calls 不增加)', async () => {
     const f = mk(scriptOf({ ok: { text: 't' } }));
-    expect(await f.call({ ...req(), voucher: undefined } as never, sig())).toMatchObject({ code: 'no_voucher' });
-    expect(await f.call({ ...req(), auth: undefined } as never, sig())).toMatchObject({ code: 'no_authorization' });
+    expect(await f.call({ ...req(), voucher: undefined } as never, sig())).toMatchObject({
+      code: 'no_voucher',
+    });
+    expect(await f.call({ ...req(), auth: undefined } as never, sig())).toMatchObject({
+      code: 'no_authorization',
+    });
     expect(f.calls).toBe(0);
   });
   it('purpose=verify 且脚本无匹配:由注入的判定器应答(声明式 judge_script 的落点)', async () => {
@@ -199,7 +230,9 @@ describe('parseFakeScript:脚本是文件输入,严格校验', () => {
   });
   it('合法脚本通过', () => {
     expect(
-      parseFakeScript({ responses: [{ match: { purpose: 'extract' }, steps: [{ ok: { text: 'x' } }] }] }).responses,
+      parseFakeScript({
+        responses: [{ match: { purpose: 'extract' }, steps: [{ ok: { text: 'x' } }] }],
+      }).responses,
     ).toHaveLength(1);
   });
 });
@@ -236,10 +269,26 @@ describe('T7.11b 发送前核对与禁重定向', () => {
       },
     };
     const approvals = createApprovalGate({
-      approvals: [approvalFor('extract', { adapter: 'gw', endpoint: 'https://a.example:443', account: 'acct' })],
+      approvals: [
+        approvalFor('extract', {
+          adapter: 'gw',
+          endpoint: 'https://a.example:443',
+          account: 'acct',
+        }),
+      ],
     });
-    const adapter = createTransportAdapter({ id: 'gw', bound: 'enforced', transport, verifier: approvals });
-    const a = approvals.authorize({ adapter: 'gw', endpoint: 'https://a.example', account: 'acct' }, ['docs'], 'extract', NOW);
+    const adapter = createTransportAdapter({
+      id: 'gw',
+      bound: 'enforced',
+      transport,
+      verifier: approvals,
+    });
+    const a = approvals.authorize(
+      { adapter: 'gw', endpoint: 'https://a.example', account: 'acct' },
+      ['docs'],
+      'extract',
+      NOW,
+    );
     if ('kind' in a) throw new Error('denied');
     const r = await adapter.call(req({ auth: a }), sig());
     expect(r).toMatchObject({ kind: 'protocol_error', code: 'redirect_blocked' });
@@ -247,7 +296,10 @@ describe('T7.11b 发送前核对与禁重定向', () => {
   });
   it('interpretStatus(M-REDIRECT-BLOCK 的函数级见证):3xx 全部不跟随', () => {
     for (const s of [301, 302, 303, 307, 308])
-      expect(interpretStatus(s, '')).toMatchObject({ kind: 'protocol_error', code: 'redirect_blocked' });
+      expect(interpretStatus(s, '')).toMatchObject({
+        kind: 'protocol_error',
+        code: 'redirect_blocked',
+      });
     expect(interpretStatus(200, '{"text":"x","usage":{"input":1,"output":2}}')).toEqual({
       kind: 'ok',
       text: 'x',
@@ -266,7 +318,9 @@ describe('T7.11b 发送前核对与禁重定向', () => {
       transport: { post: async () => (posts++, { status: 200, body: '{"text":"x"}' }) },
       verifier: gate,
     });
-    expect(await adapter.call({ ...req(), voucher: undefined } as never, sig())).toMatchObject({ code: 'no_voucher' });
+    expect(await adapter.call({ ...req(), voucher: undefined } as never, sig())).toMatchObject({
+      code: 'no_voucher',
+    });
     expect(await adapter.call(req({ auth: { ...auth(), nonce: 'forged' } }), sig())).toMatchObject({
       code: 'no_authorization',
     });

@@ -20,7 +20,9 @@ describe('ReleaseReader.open / readPage / readFact', () => {
     const page = await h.readPage('index.md');
     expect(page.release_id).toBe('r-g1-v0');
     expect(page.text).toBe(e.mem.readText(`${rel('r-g1-v0')}/index.md`));
-    const facts = JSON.parse(e.mem.readText(`${rel('r-g1-v0')}/facts.json`)) as { facts: Record<string, unknown> };
+    const facts = JSON.parse(e.mem.readText(`${rel('r-g1-v0')}/facts.json`)) as {
+      facts: Record<string, unknown>;
+    };
     expect(await h.readFact('f-1')).toEqual(facts.facts['f-1']);
     await expect(h.readPage('../current')).rejects.toMatchObject({ code: 'E_PAGE_UNKNOWN' });
     await expect(h.readPage('/etc/passwd')).rejects.toMatchObject({ code: 'E_PAGE_UNKNOWN' });
@@ -58,13 +60,20 @@ describe('ReleaseReader.open / readPage / readFact', () => {
     const dir = rel('r-g1-v0');
     const newIndex = utf8('# forged\n');
     e.mem.overwrite(`${dir}/index.md`, newIndex);
-    const old = JSON.parse(e.mem.readText(`${dir}/RELEASE.json`)) as { files: Array<{ path: string; sha256: string; bytes: number }>; release_sha256?: string };
-    const files = old.files.map((f) => (f.path === 'index.md' ? { ...f, sha256: sha256Hex(newIndex), bytes: newIndex.length } : f));
+    const old = JSON.parse(e.mem.readText(`${dir}/RELEASE.json`)) as {
+      files: Array<{ path: string; sha256: string; bytes: number }>;
+      release_sha256?: string;
+    };
+    const files = old.files.map((f) =>
+      f.path === 'index.md' ? { ...f, sha256: sha256Hex(newIndex), bytes: newIndex.length } : f,
+    );
     const { release_sha256: _x, ...body } = { ...old, files };
     void _x;
     const forged = { ...body, release_sha256: sha256Hex(canonicalJson(body)) };
     e.mem.overwrite(`${dir}/RELEASE.json`, canonicalJson(forged));
-    await expect(p.reader().open({ release_id: 'r-g1-v0' })).rejects.toMatchObject({ code: 'E_RELEASE_TAMPERED' });
+    await expect(p.reader().open({ release_id: 'r-g1-v0' })).rejects.toMatchObject({
+      code: 'E_RELEASE_TAMPERED',
+    });
     const ok = await p.reader().open({ release_id: 'r-g2-v0' });
     expect(ok.release_id).toBe('r-g2-v0');
     expect(e.mem.list(`${STORE}/leases/r-g1-v0`)).toHaveLength(0); // 失败的 open 不留租约
@@ -74,7 +83,10 @@ describe('ReleaseReader.open / readPage / readFact', () => {
     const { e, p } = await published();
     const h = await p.reader().open();
     await expect(h.readFact('f-1')).resolves.toBeTruthy();
-    e.mem.overwrite(`${rel('r-g1-v0')}/facts.json`, canonicalJson({ release_id: 'r-g1-v0', facts: { 'f-1': { forged: true } } }));
+    e.mem.overwrite(
+      `${rel('r-g1-v0')}/facts.json`,
+      canonicalJson({ release_id: 'r-g1-v0', facts: { 'f-1': { forged: true } } }),
+    );
     await expect(h.readFact('f-1')).rejects.toMatchObject({ code: 'E_RELEASE_TAMPERED' });
   });
 
@@ -93,13 +105,26 @@ describe('T6.9 读取资格(M-READ-ELIGIBLE)', () => {
     // (b) 孤儿:g4 被拒但目录在
     expect((await p.pub.publish(await e.req(4, 0))).kind).toBe('rejected_stale');
     // (a) 未提交:CAS 永远失败的存储走到 CAS_EXHAUSTED,目录已落盘
-    const stuck = e.proc({ store: { read: async () => null, highWaterMark: async () => null, compareAndSet: async () => ({ ok: false, actual: null }) } });
+    const stuck = e.proc({
+      store: {
+        read: async () => null,
+        highWaterMark: async () => null,
+        compareAndSet: async () => ({ ok: false, actual: null }),
+      },
+    });
     expect((await stuck.pub.publish(await e.req(6, 0))).kind).toBe('aborted');
     expect(e.mem.exists(rel('r-g6-v0'))).toBe(true);
-    for (const id of ['r-g4-v0', 'r-g6-v0']) await expect(p.reader().open({ release_id: id })).rejects.toMatchObject({ code: 'E_RELEASE_UNPUBLISHED' });
+    for (const id of ['r-g4-v0', 'r-g6-v0'])
+      await expect(p.reader().open({ release_id: id })).rejects.toMatchObject({
+        code: 'E_RELEASE_UNPUBLISHED',
+      });
     e.mem.mkdirp(`${STORE}/releases/.quarantine-x-1`);
-    await expect(p.reader().open({ release_id: '.quarantine-x-1' })).rejects.toMatchObject({ code: 'E_RELEASE_UNPUBLISHED' });
-    await expect(p.reader().open({ release_id: '../x' })).rejects.toMatchObject({ code: 'E_RELEASE_UNPUBLISHED' });
+    await expect(p.reader().open({ release_id: '.quarantine-x-1' })).rejects.toMatchObject({
+      code: 'E_RELEASE_UNPUBLISHED',
+    });
+    await expect(p.reader().open({ release_id: '../x' })).rejects.toMatchObject({
+      code: 'E_RELEASE_UNPUBLISHED',
+    });
     expect((await p.reader().open({ release_id: 'r-g1-v0' })).release_id).toBe('r-g1-v0'); // (c)
   });
   it('C3(current 已换而 done 未写):显式 open 该版本取 current 的元组,成功', async () => {
@@ -111,7 +136,9 @@ describe('T6.9 读取资格(M-READ-ELIGIBLE)', () => {
   });
   it('从未发布 -> E_RELEASE_UNPUBLISHED;current 被删而 journal 有 done -> E_STORE_CORRUPT', async () => {
     const e0 = makePubEnv();
-    await expect(e0.proc().reader().open()).rejects.toMatchObject({ code: 'E_RELEASE_UNPUBLISHED' });
+    await expect(e0.proc().reader().open()).rejects.toMatchObject({
+      code: 'E_RELEASE_UNPUBLISHED',
+    });
     const { e, p } = await published();
     e.mem.removeTree(`${STORE}/current`);
     await expect(p.reader().open()).rejects.toMatchObject({ code: 'E_STORE_CORRUPT' });
@@ -121,7 +148,13 @@ describe('T6.9 读取资格(M-READ-ELIGIBLE)', () => {
 describe('T6.4 读者固定版本(M-READER-PIN)', () => {
   it('读者读到一半,同快照重建发布 X.r1 并切 current;读者后续页面字节与摘要不变,release_id 仍为 X;X 目录无任何文件被改', async () => {
     const { e, p } = await published();
-    const dirFiles = (): Record<string, string> => Object.fromEntries(e.mem.walk(rel('r-g1-v0')).filter((n) => !n.endsWith('/')).map((n) => [n, sha256Hex(e.mem.readBytes(`${rel('r-g1-v0')}/${n}`))]));
+    const dirFiles = (): Record<string, string> =>
+      Object.fromEntries(
+        e.mem
+          .walk(rel('r-g1-v0'))
+          .filter((n) => !n.endsWith('/'))
+          .map((n) => [n, sha256Hex(e.mem.readBytes(`${rel('r-g1-v0')}/${n}`))]),
+      );
     const before = dirFiles();
     const h = await p.reader().open();
     const first = await h.readPage('index.md');
@@ -143,7 +176,18 @@ describe('inspect 只读(§11.5)', () => {
     const rec = new RecordingFs(e.mem);
     const q = e.proc({ fs: rec });
     await q.inspector.inspect();
-    const writeOps = new Set(['write', 'rename', 'link', 'unlink', 'mkdir', 'rmdir', 'chmod', 'ftruncate', 'fsync', 'fsyncDir']);
+    const writeOps = new Set([
+      'write',
+      'rename',
+      'link',
+      'unlink',
+      'mkdir',
+      'rmdir',
+      'chmod',
+      'ftruncate',
+      'fsync',
+      'fsyncDir',
+    ]);
     expect(rec.events.filter((x) => writeOps.has(x.op))).toEqual([]);
     expect(e.mem.exists(`${STORE}/.lock`)).toBe(false);
     e.mem.overwrite(`${STORE}/current`, '{bad');
@@ -160,7 +204,10 @@ describe('inspect 只读(§11.5)', () => {
     const r = await q.inspector.inspect();
     expect(r.orphan_releases).toEqual(['r-orph']);
     expect(r.quarantined).toEqual(['.quarantine-a-1']);
-    expect(r.tmp).toEqual([{ name: '.tmp-n1', cls: 'dead' }, { name: '.tmp-n1.owner', cls: 'dead' }]);
+    expect(r.tmp).toEqual([
+      { name: '.tmp-n1', cls: 'dead' },
+      { name: '.tmp-n1.owner', cls: 'dead' },
+    ]);
     expect(r.stale_lock).toBe(true);
   });
 });

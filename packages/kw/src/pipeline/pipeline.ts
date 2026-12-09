@@ -65,7 +65,13 @@ export type BuildOptions = {
 export type BuildSummary = {
   release_id: string;
   snapshot_id: string;
-  counts: { facts: number; current: number; conflict: number; unconfirmed: number; superseded: number };
+  counts: {
+    facts: number;
+    current: number;
+    conflict: number;
+    unconfirmed: number;
+    superseded: number;
+  };
   gaps: Record<string, number>;
   planned_chunks: number;
   failed_chunks: number;
@@ -106,7 +112,8 @@ async function loadPrevious(d: PipelineDeps): Promise<{
   try {
     h = await d.previous.open();
   } catch (e) {
-    if (e instanceof KwError && e.code === 'E_RELEASE_UNPUBLISHED') return { contrib: null, releaseId: null, snapshotId: null };
+    if (e instanceof KwError && e.code === 'E_RELEASE_UNPUBLISHED')
+      return { contrib: null, releaseId: null, snapshotId: null };
     throw e;
   }
   try {
@@ -125,7 +132,9 @@ async function loadPrevious(d: PipelineDeps): Promise<{
 
 async function loadHashes(fs: FsPort, dir: string): Promise<Record<string, string>> {
   const j = await readJson(fs, `${dir}/private/source-hashes.json`);
-  return typeof j === 'object' && j !== null && !Array.isArray(j) ? (j as Record<string, string>) : {};
+  return typeof j === 'object' && j !== null && !Array.isArray(j)
+    ? (j as Record<string, string>)
+    : {};
 }
 
 type Collected = {
@@ -170,7 +179,13 @@ export async function runBuild(d: PipelineDeps, opts: BuildOptions = {}): Promis
   await mkdirs(d.fs, `${D}/state`);
   let lock;
   try {
-    lock = await acquireOwnedLock({ ...d.lock, fs: d.fs, clock: d.clock, path: `${D}/state/build.lock`, timeoutMs: 0 });
+    lock = await acquireOwnedLock({
+      ...d.lock,
+      fs: d.fs,
+      clock: d.clock,
+      path: `${D}/state/build.lock`,
+      timeoutMs: 0,
+    });
   } catch (e) {
     if (e instanceof KwError && e.code === 'E_LOCK_TIMEOUT') throw new KwError('E_BUILD_LOCKED');
     throw e;
@@ -204,11 +219,18 @@ function flatCounts(s: BuildSummary): Record<string, number> {
 }
 
 /** 构建日志:只存阶段、计数、code、id;不存原值 / 引文 / 请求体(§2)。写日志失败不改变构建结果。 */
-async function writeLog(d: PipelineDeps, events: Array<Record<string, string | number>>): Promise<void> {
+async function writeLog(
+  d: PipelineDeps,
+  events: Array<Record<string, string | number>>,
+): Promise<void> {
   try {
     const dir = `${d.cfg.paths.data_dir}/logs`;
     await mkdirs(d.fs, dir);
-    await writeNewFile(d.fs, `${dir}/build-${d.buildId}.jsonl`, utf8(events.map((e) => canonicalJson({ ...e, build_id: d.buildId })).join('\n') + '\n'));
+    await writeNewFile(
+      d.fs,
+      `${dir}/build-${d.buildId}.jsonl`,
+      utf8(events.map((e) => canonicalJson({ ...e, build_id: d.buildId })).join('\n') + '\n'),
+    );
   } catch {
     /* 日志是尽力而为 */
   }
@@ -225,18 +247,26 @@ async function execute(
   // 2. 代际 -> 快照闸
   let snap: SealedSnapshot;
   if (opts.rebuildSnapshotId !== undefined) {
-    if (!SNAPSHOT_ID_RE.test(opts.rebuildSnapshotId)) throw new KwError('E_CONFIG', { path: 'rebuild', reason: 'snapshot_id' });
+    if (!SNAPSHOT_ID_RE.test(opts.rebuildSnapshotId))
+      throw new KwError('E_CONFIG', { path: 'rebuild', reason: 'snapshot_id' });
     snap = await openSealed(stagedDir(cfg, opts.rebuildSnapshotId), d.fs);
-    if (snap.manifest.snapshot_id !== opts.rebuildSnapshotId) throw new KwError('E_SNAPSHOT_MISMATCH', { reason: 'snapshot_id' });
+    if (snap.manifest.snapshot_id !== opts.rebuildSnapshotId)
+      throw new KwError('E_SNAPSHOT_MISMATCH', { reason: 'snapshot_id' });
   } else {
     const gen = await d.generations.allocate();
     snap = await d.source.freeze(cfg, gen);
   }
   const manifest: Manifest = snap.manifest;
-  ev('snapshot', { snapshot_id: manifest.snapshot_id, files: manifest.files.length, rejected: manifest.rejected.length, skipped: manifest.skipped.length });
+  ev('snapshot', {
+    snapshot_id: manifest.snapshot_id,
+    files: manifest.files.length,
+    rejected: manifest.rejected.length,
+    skipped: manifest.skipped.length,
+  });
   const revision = await d.revisions.allocate(manifest.generation);
   const releaseId = `${manifest.snapshot_id}.r${String(revision).padStart(3, '0')}`;
-  const drift = opts.rebuildSnapshotId !== undefined ? parseParamsDrift(manifest, cfg.sources).length : 0;
+  const drift =
+    opts.rebuildSnapshotId !== undefined ? parseParamsDrift(manifest, cfg.sources).length : 0;
 
   // 3. 切块
   const { chunks, fileRejections } = await collect(d, snap);
@@ -281,9 +311,18 @@ async function execute(
   ]);
   const fileRate = authorized === 0 ? 0 : rejectedFiles.size / authorized;
   const extractRate = chunks.length === 0 ? 0 : failed / chunks.length;
-  if (stop === 'policy' || extractRate > cfg.model.failure.max_rate || fileRate > cfg.model.failure.max_rate) {
+  if (
+    stop === 'policy' ||
+    extractRate > cfg.model.failure.max_rate ||
+    fileRate > cfg.model.failure.max_rate
+  ) {
     await d.budget.closeBuild(d.buildId, 'stopped');
-    throw new KwError('E_BUILD_INCOMPLETE', { stop, failed_chunks: failed, planned_chunks: chunks.length, rejected_files: rejectedFiles.size });
+    throw new KwError('E_BUILD_INCOMPLETE', {
+      stop,
+      failed_chunks: failed,
+      planned_chunks: chunks.length,
+      rejected_files: rejectedFiles.size,
+    });
   }
 
   // 5. 出处校验 -> 语义判定 -> 签发
@@ -316,7 +355,12 @@ async function execute(
     try {
       const pdir = stagedDir(cfg, prev.snapshotId);
       const pm = await verifySnapshot(pdir, d.fs);
-      renamed = diffManifests(pm, manifest, await loadHashes(d.fs, pdir), await loadHashes(d.fs, snap.dir)).renamed_paths;
+      renamed = diffManifests(
+        pm,
+        manifest,
+        await loadHashes(d.fs, pdir),
+        await loadHashes(d.fs, snap.dir),
+      ).renamed_paths;
     } catch (e) {
       if (!(e instanceof KwError)) throw e; // 上一版快照不可用:保守按删除处理(不判改名)
     }
@@ -326,7 +370,10 @@ async function execute(
   for (const c of chunks) {
     const st = status.get(c.chunk_id);
     for (const b of c.blocks) {
-      cur.set(b.source_block_id, { status: st === 'ok' ? 'ok' : st === 'refused' ? 'refused' : 'failed', text_sha256: b.text_sha256 });
+      cur.set(b.source_block_id, {
+        status: st === 'ok' ? 'ok' : st === 'refused' ? 'refused' : 'failed',
+        text_sha256: b.text_sha256,
+      });
       curBlocks.set(b.source_block_id, { ...b, file: c.file });
     }
   }
@@ -374,7 +421,13 @@ async function execute(
 
   // 8. 发布(Publisher PRECHECK 自己调用 verdict,不信任这里的任何结论)
   const published = exitOnPublish(
-    await d.publisher.publish({ rendered, snapshotDir: snap.dir, buildId: d.buildId, incomplete: false, backend: cfg.storage.backend }),
+    await d.publisher.publish({
+      rendered,
+      snapshotDir: snap.dir,
+      buildId: d.buildId,
+      incomplete: false,
+      backend: cfg.storage.backend,
+    }),
   );
   const u = await d.budget.usage(d.buildId);
   return {
@@ -386,7 +439,11 @@ async function execute(
     failed_chunks: failed,
     rejected_files: rejectedFiles.size,
     parse_params_drift: drift,
-    usage: { build_charged: u.build_charged, day_charged: u.day_charged, build_max: u.build_max, daily_max: u.daily_max },
+    usage: {
+      build_charged: u.build_charged,
+      day_charged: u.day_charged,
+      build_max: u.build_max,
+      daily_max: u.daily_max,
+    },
   };
 }
-

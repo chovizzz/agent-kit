@@ -6,7 +6,11 @@ import type { StoreEnv, TmpClass } from './types.js';
 
 export type TmpArtifact = { name: string; kind: 'dir' | 'file'; nonce: string; cls: TmpClass };
 
-async function ownerClass(fs: FsPort, path: string, env: Pick<StoreEnv, 'host' | 'isPidAlive'>): Promise<TmpClass> {
+async function ownerClass(
+  fs: FsPort,
+  path: string,
+  env: Pick<StoreEnv, 'host' | 'isPidAlive'>,
+): Promise<TmpClass> {
   let bytes: Uint8Array | null;
   try {
     bytes = await readSmallFile(fs, path);

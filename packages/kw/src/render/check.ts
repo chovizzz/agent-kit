@@ -53,7 +53,8 @@ export function checkLinks(pages: ReadonlyMap<string, string>): void {
     scans.set(path, s);
     for (const a of s.anchors) {
       const prior = seen.get(a);
-      if (prior !== undefined) throw new KwError('E_RENDER_DANGLING_LINK', { reason: 'duplicate_anchor', page: path });
+      if (prior !== undefined)
+        throw new KwError('E_RENDER_DANGLING_LINK', { reason: 'duplicate_anchor', page: path });
       seen.set(a, path);
     }
   }

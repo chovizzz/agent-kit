@@ -68,7 +68,10 @@ export async function loadState(
   const journal = parseJournal(jb);
   const lastDone = lastDoneOf(journal.rows);
   const pending = pendingOf(journal.rows);
-  const hwm = maxKey(lastDone === null ? null : keyOf(lastDone), pointer === null ? null : keyOf(pointer));
+  const hwm = maxKey(
+    lastDone === null ? null : keyOf(lastDone),
+    pointer === null ? null : keyOf(pointer),
+  );
   const pointerRelease =
     opts.checkRelease && pointer !== null ? await checkPointerRelease(fs, l, pointer) : null;
   return { pointer, journal, lastDone, pending, hwm, pointerRelease };
@@ -91,7 +94,10 @@ export function assertConsistent(
   if (st.pending !== null && !opts.allowPending) throw corrupt('journal_pending');
   const viaPending = st.pending !== null && tupleEq(st.pointer, st.pending);
   const expected = viaPending ? st.pending : st.lastDone;
-  if (expected === null || !tupleEq(st.pointer, expected)) throw corrupt('pointer_journal_mismatch');
-  if (st.lastDone !== null && cmpKey(st.pointer, st.lastDone) < 0) throw corrupt('pointer_below_hwm');
-  if (opts.checkRelease && st.pointerRelease !== 'ok') throw corrupt(`release_${st.pointerRelease ?? 'unchecked'}`);
+  if (expected === null || !tupleEq(st.pointer, expected))
+    throw corrupt('pointer_journal_mismatch');
+  if (st.lastDone !== null && cmpKey(st.pointer, st.lastDone) < 0)
+    throw corrupt('pointer_below_hwm');
+  if (opts.checkRelease && st.pointerRelease !== 'ok')
+    throw corrupt(`release_${st.pointerRelease ?? 'unchecked'}`);
 }

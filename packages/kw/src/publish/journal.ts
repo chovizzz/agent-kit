@@ -8,7 +8,8 @@ import type { JournalRow, Pointer } from './types.js';
 
 const corrupt = (reason: string): KwError => new KwError('E_STORE_CORRUPT', { reason });
 const SHA = /^[0-9a-f]{64}$/;
-const isNat = (n: unknown): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0;
+const isNat = (n: unknown): n is number =>
+  typeof n === 'number' && Number.isSafeInteger(n) && n >= 0;
 
 export function parsePointer(bytes: Uint8Array): Pointer {
   let j: unknown;
@@ -44,7 +45,10 @@ export function parsePointer(bytes: Uint8Array): Pointer {
 
 export const pointerBytes = (p: Pointer): Uint8Array => utf8(canonicalJson(p) + '\n');
 
-export function tupleEq(a: Omit<JournalRow, 't'> | Pointer, b: Omit<JournalRow, 't'> | Pointer): boolean {
+export function tupleEq(
+  a: Omit<JournalRow, 't'> | Pointer,
+  b: Omit<JournalRow, 't'> | Pointer,
+): boolean {
   return (
     a.release_id === b.release_id &&
     a.generation === b.generation &&
@@ -149,7 +153,12 @@ export const pendingOf = (rows: JournalRow[]): JournalRow | null => {
 };
 
 /** 追加一行并 fsync(调用方持 S/.lock);首次创建时 fsync 目录。 */
-export async function appendRow(fs: FsPort, root: string, path: string, row: JournalRow): Promise<void> {
+export async function appendRow(
+  fs: FsPort,
+  root: string,
+  path: string,
+  row: JournalRow,
+): Promise<void> {
   const line = utf8(canonicalJson(row) + '\n');
   let existed = true;
   try {

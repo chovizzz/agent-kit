@@ -11,7 +11,16 @@ import { keyOf, maxKey, staleCheck } from './order.js';
 import { repairLocked } from './recover.js';
 import type { RecoverEnv } from './recover.js';
 import { assertConsistent, loadState, readPointer } from './state.js';
-import type { CasResult, Expect, JournalRow, Key, Pointer, PointerStore, StoreEnv, VerifiedRelease } from './types.js';
+import type {
+  CasResult,
+  Expect,
+  JournalRow,
+  Key,
+  Pointer,
+  PointerStore,
+  StoreEnv,
+  VerifiedRelease,
+} from './types.js';
 import { PostLinearizationError } from './types.js';
 
 export type StoreDeps = StoreEnv & { fs: FsPort; root: string };
@@ -38,9 +47,14 @@ export function expectHolds(expect: Expect, actual: Pointer | null): boolean {
   return actual !== null && actual.commit_seq === expect.commit_seq;
 }
 
-const isNat = (n: unknown): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0;
+const isNat = (n: unknown): n is number =>
+  typeof n === 'number' && Number.isSafeInteger(n) && n >= 0;
 
-function assertNextShape(next: Pointer, cur: Pointer | null | undefined, proof: VerifiedRelease): void {
+function assertNextShape(
+  next: Pointer,
+  cur: Pointer | null | undefined,
+  proof: VerifiedRelease,
+): void {
   if (
     next.v !== 1 ||
     !isNat(next.generation) ||
@@ -86,7 +100,10 @@ export function createLocalPointerStore(d: StoreDeps): PointerStore {
           assertNextShape(next, cur, proof);
           const floor = maxKey(cur === null ? null : keyOf(cur), st.hwm);
           if (staleCheck(keyOf(next), floor)) {
-            throw new KwError('E_STALE_REJECTED', { generation: next.generation, revision: next.revision });
+            throw new KwError('E_STALE_REJECTED', {
+              generation: next.generation,
+              revision: next.revision,
+            });
           }
           const intent: JournalRow = { t: 'intent', ...rowTuple(next) };
           await appendRow(d.fs, l.root, l.journal, intent);
