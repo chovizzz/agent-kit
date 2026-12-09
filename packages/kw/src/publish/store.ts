@@ -129,6 +129,7 @@ export function createLocalPointerStore(d: StoreDeps): PointerStore {
         await appendRow(d.fs, l.root, l.journal, { t: 'done', ...rowTuple(next) });
         await lock.release();
       } catch (e) {
+        await bestEffort(() => lock.release());
         throw new PostLinearizationError(e);
       }
       return result;

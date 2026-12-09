@@ -1,0 +1,164 @@
+import type { BudgetVerdict, BuildOutcome } from '../../src/budget/types.js';
+import { createInspector, createPublisher } from '../../src/publish/publisher.js';
+import type { PublisherDeps } from '../../src/publish/publisher.js';
+import { createReleaseReader } from '../../src/publish/reader.js';
+import type { Inspector, Publisher, PublishBudget, PublishOutcome, PublishRequest, ReleaseReader } from '../../src/publish/types.js';
+import type { FsPort } from '../../src/ports/fs.js';
+import type { Manifest } from '../../src/ports/types.js';
+import type { RenderedRelease, ReleaseJson } from '../../src/render/types.js';
+import { canonicalJson, sha256Hex, utf8 } from '../../src/util/hash.js';
+import { MemFs } from './mem-fs.js';
+import { clock, makeWorld } from './world.js';
+import type { World } from './world.js';
+
+export const STORE = '/home/u/.kw/demo/store';
+
+/** 按 §10.2 的算法造一个自洽的 RenderedRelease(不经 Renderer,发布侧测试只关心字节与清单)。 */
+export function buildRelease(o: {
+  generation: number;
+  revision: number;
+  manifest: Manifest;
+  id?: string;
+  salt?: string;
+  extra?: Record<string, string>;
+}): RenderedRelease {
+  const id = o.id ?? `r-g${o.generation}-v${o.revision}`;
+  const pages: Record<string, string> = {
+    'index.md': `# index ${id}\n${o.salt ?? ''}\n`,
+    'SKILL.md': `# skill ${id}\n`,
+    'entities/task/a-1111.md': `# task a\n<a id="f-1"></a>\nvalue ${o.salt ?? 'v'}\n`,
+    'facts.json': canonicalJson({
+      release_id: id,
+      facts: { 'f-1': { page: 'entities/task/a-1111.md', anchor: 'f-1', entity: { type: 'task', key: 'a' }, attribute: 'status', scope: '', outcome: 'current', rows: [] } },
+    }),
+    'contrib.json': canonicalJson({ files: {} }),
+    ...(o.extra ?? {}),
+  };
+  const bodies = new Map(Object.entries(pages).map(([k, v]) => [k, utf8(v)] as const));
+  const files = [...bodies.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(([path, b]) => ({ path, sha256: sha256Hex(b), bytes: b.length }));
+  const body: Omit<ReleaseJson, 'release_sha256'> = {
+    kw_contract: 1,
+    release_id: id,
+    snapshot_id: o.manifest.snapshot_id,
+    generation: o.generation,
+    revision: o.revision,
+    snapshot_created_at: o.manifest.created_at,
+    merger_version: 'm-test',
+    renderer_version: 'kw-render-1',
+    files,
+    counts: { facts: 1, current: 1, conflict: 0, unconfirmed: 0, superseded: 0 },
+  };
+  const release: ReleaseJson = { ...body, release_sha256: sha256Hex(canonicalJson(body)) };
+  bodies.set('RELEASE.json', utf8(canonicalJson(release)));
+  return {
+    files: [...bodies.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(([path, bytes]) => ({ path, bytes })),
+    release,
+    notes: { curator_unknown_id: 0, evidence_folded: 0 },
+    factPages: new Map(),
+  };
+}
+
+export class FakeBudget implements PublishBudget {
+  closed: Array<{ id: string; outcome: BuildOutcome }> = [];
+  verdicts: string[] = [];
+  next: BudgetVerdict = { ok: true, violations: [] };
+  failClose = false;
+  async verdict(id: string): Promise<BudgetVerdict> {
+    this.verdicts.push(id);
+    return this.next;
+  }
+  async closeBuild(id: string, outcome: BuildOutcome): Promise<void> {
+    if (this.failClose) throw new Error('build_close failed');
+    this.closed.push({ id, outcome });
+  }
+}
+
+export type PubEnv = {
+  mem: MemFs;
+  world: World;
+  budget: FakeBudget;
+  /** 某代际的已封存快照(同代际复用,即「同快照重建」)。 */
+  snap(gen: number): Promise<{ dir: string; manifest: Manifest }>;
+  release(gen: number, rev: number, o?: { salt?: string; id?: string }): Promise<{ rendered: RenderedRelease; dir: string }>;
+  req(gen: number, rev: number, o?: { salt?: string; id?: string; buildId?: string }): Promise<PublishRequest>;
+  /** 一个「进程」:独立 pid / nonce 序列,共享同一个文件系统。 */
+  proc(o?: { pid?: number; fs?: FsPort; alive?: (pid: number) => boolean; store?: PublisherDeps['store'] }): {
+    pub: Publisher;
+    inspector: Inspector;
+    reader: (timer?: { every: (ms: number, fn: () => void) => () => void }) => ReleaseReader;
+    deps: PublisherDeps;
+  };
+};
+
+export function makePubEnv(): PubEnv {
+  const w = makeWorld();
+  const mem = w.mem;
+  w.addSource('docs', '/c/docs');
+  mem.writeFile('/c/docs/a.md', '# A\nfirst file body line here\n');
+  const snaps = new Map<number, { dir: string; manifest: Manifest }>();
+  const env: PubEnv = {
+    mem,
+    world: w,
+    budget: new FakeBudget(),
+    async snap(gen) {
+      const hit = snaps.get(gen);
+      if (hit) return hit;
+      const s = await w.freeze(gen);
+      const v = { dir: s.dir, manifest: s.manifest };
+      snaps.set(gen, v);
+      return v;
+    },
+    async release(gen, rev, o) {
+      const s = await env.snap(gen);
+      return { rendered: buildRelease({ generation: gen, revision: rev, manifest: s.manifest, ...o }), dir: s.dir };
+    },
+    async req(gen, rev, o) {
+      const r = await env.release(gen, rev, o);
+      return { rendered: r.rendered, snapshotDir: r.dir, buildId: o?.buildId ?? `b-${gen}-${rev}`, incomplete: false, backend: 'local' };
+    },
+    proc(o = {}) {
+      const pid = o.pid ?? 100;
+      let n = 0;
+      const deps: PublisherDeps = {
+        fs: o.fs ?? mem,
+        root: STORE,
+        clock,
+        host: 'h',
+        pid,
+        isPidAlive: o.alive ?? (() => true),
+        sleep: async () => undefined,
+        newNonce: () => `p${pid}n${n++}`,
+        lockTimeoutMs: 50,
+        budget: env.budget,
+        ...(o.store ? { store: o.store } : {}),
+      };
+      return {
+        deps,
+        pub: createPublisher(deps),
+        inspector: createInspector(deps),
+        reader: (timer) =>
+          createReleaseReader({
+            fs: o.fs ?? mem,
+            root: STORE,
+            clock,
+            host: 'h',
+            pid,
+            newNonce: deps.newNonce,
+            timer: timer ?? { every: () => () => undefined },
+          }),
+      };
+    },
+  };
+  return env;
+}
+
+export const kindOf = (o: PublishOutcome): string => o.kind;
+export const currentText = (mem: MemFs): string | null => (mem.exists(`${STORE}/current`) ? mem.readText(`${STORE}/current`) : null);
+export const journalRows = (mem: MemFs): Array<{ t: string; commit_seq: number; release_id: string }> =>
+  mem.exists(`${STORE}/journal.jsonl`)
+    ? mem
+        .readText(`${STORE}/journal.jsonl`)
+        .split('\n')
+        .filter((x) => x !== '')
+        .map((x) => JSON.parse(x) as { t: string; commit_seq: number; release_id: string })
+    : [];

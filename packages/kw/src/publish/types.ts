@@ -49,7 +49,7 @@ export interface PointerStore {
 
 /** 线性化点(`link` / `rename` 使新 current 可见)之后的任何失败。 */
 export class PostLinearizationError extends Error {
-  constructor(readonly cause: unknown) {
+  constructor(override readonly cause: unknown) {
     super('POST_LINEARIZATION');
     this.name = 'PostLinearizationError';
   }
