@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { join, relative, resolve } from 'node:path';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 
 export const PKG_ROOT = resolve(import.meta.dirname, '../..');
 export const SRC_ROOT = join(PKG_ROOT, 'src');
@@ -94,6 +94,21 @@ export function violationsOf(rel: string, specs: readonly string[]): string[] {
       )
     )
       v.push(`${rel}: eval/ 不得 import ${s}`);
+  }
+  return v;
+}
+
+/**
+ * kw 源码对主包的单向隔离判定(纯函数,供隔离测试与它的负例共用):
+ * 不得出现 agent-kit 字样;相对 import 解析后必须仍落在 kw 的 src/ 内。
+ */
+export function isolationViolationsOf(file: string, text: string): string[] {
+  const code = text.replace(/\/\/.*$/gm, '');
+  const v: string[] = [];
+  if (/agent-kit/.test(code)) v.push(`${file}: names agent-kit`);
+  for (const m of code.matchAll(/from\s+['"](\.[^'"]*)['"]/g)) {
+    const target = resolve(dirname(file), m[1] as string);
+    if (!target.startsWith(SRC_ROOT + sep)) v.push(`${file} -> ${m[1] as string}`);
   }
   return v;
 }
