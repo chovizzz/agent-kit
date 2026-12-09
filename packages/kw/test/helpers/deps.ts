@@ -1,0 +1,77 @@
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { join, relative, resolve } from 'node:path';
+
+export const PKG_ROOT = resolve(import.meta.dirname, '../..');
+export const SRC_ROOT = join(PKG_ROOT, 'src');
+export const REPO_ROOT = resolve(PKG_ROOT, '../..');
+
+const SPEC_RE =
+  /\b(?:import|export)\b[^'"`;]*?\bfrom\s*['"]([^'"]+)['"]|\bimport\s*\(\s*['"]([^'"]+)['"]\s*\)|\bimport\s*['"]([^'"]+)['"]|\brequire\s*\(\s*['"]([^'"]+)['"]\s*\)/g;
+
+/** 抽取一个源文件的全部模块说明符(静态 / 动态 import、export-from、require)。先去掉注释,避免注释里的示例触发。 */
+export function importsOf(source: string): string[] {
+  const stripped = source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
+  const out: string[] = [];
+  for (const m of stripped.matchAll(SPEC_RE)) {
+    const s = m[1] ?? m[2] ?? m[3] ?? m[4];
+    if (s !== undefined) out.push(s);
+  }
+  return out;
+}
+
+export function listTs(dir: string): string[] {
+  const out: string[] = [];
+  for (const name of readdirSync(dir)) {
+    const p = join(dir, name);
+    if (statSync(p).isDirectory()) out.push(...listTs(p));
+    else if (name.endsWith('.ts')) out.push(p);
+  }
+  return out.sort();
+}
+
+export function srcFiles(): Array<{ rel: string; text: string }> {
+  return listTs(SRC_ROOT).map((p) => ({
+    rel: relative(SRC_ROOT, p),
+    text: readFileSync(p, 'utf8'),
+  }));
+}
+
+const strip = (s: string): string => s.replace(/^node:/, '');
+const FS_MODS = new Set(['fs', 'fs/promises']);
+const NET_MODS = new Set([
+  'net',
+  'http',
+  'https',
+  'http2',
+  'dns',
+  'dns/promises',
+  'tls',
+  'dgram',
+  'child_process',
+  'worker_threads',
+  'cluster',
+  'vm',
+]);
+
+/** 违规说明符(§14.2)。`rel` 为相对 src/ 的路径。返回人读的违规描述列表。 */
+export function violationsOf(rel: string, specs: readonly string[]): string[] {
+  const top = rel.split('/')[0] ?? '';
+  const v: string[] = [];
+  for (const s of specs) {
+    const bare = strip(s);
+    if (NET_MODS.has(bare)) v.push(`${rel}: 禁止 import ${s}(网络 / 子进程 / 线程)`);
+    if (FS_MODS.has(bare) && rel !== 'fs/node-fs.ts')
+      v.push(`${rel}: node:fs 只允许 FsPort 的 Node 实现(fs/node-fs.ts)`);
+    if (['merge', 'render', 'chunk'].includes(top)) {
+      if (/(^|\/)(budget|publish|adapters)(\/|$)/.test(s))
+        v.push(`${rel}: ${top}/ 不得 import ${s}`);
+    }
+    if (['merge', 'render', 'chunk'].includes(top) && /(^|\/)fs\//.test(s))
+      v.push(`${rel}: ${top}/ 不得 import fs/ 实现 ${s}`);
+    if (top === 'merge' && /(^|\/)evidence\/(auth|issue|verifier)/.test(s))
+      v.push(`${rel}: merge/ 只持 verify(类型),不得 import 签发实现 ${s}`);
+    if (top === 'adapters' && /(^|\/)(budget|approval)(\/|$)/.test(s))
+      v.push(`${rel}: adapters/ 不得 import ${s}`);
+  }
+  return v;
+}
