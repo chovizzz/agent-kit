@@ -40,7 +40,8 @@ describe('prepare_strict_lint(lint error 在 RSI 路径 fail-closed)', () => {
         undefined,
         strict ? { strictLint: true, redactor: stubRedactor } : {},
       );
-    const base = { 'kit.toml': KIT_TOML, CODEOWNERS: OWNER_LINE };
+    // cases/x/case.yaml:GOOD_ATOM 的 verifier.ref 必须真存在,否则 lint 自带 ATOM_VERIFIER_REF_MISSING error,对照仓库会因无关原因失败、其余 failure=lint 断言空转
+    const base = { 'kit.toml': KIT_TOML, CODEOWNERS: OWNER_LINE, 'cases/x/case.yaml': 'name: x\n' };
     const clean = await makeRepo({ ...base, 'rules/team/good-atom.md': GOOD_ATOM });
     expect((await run(clean.root, true)).inputs, '对照:干净').toBeDefined();
 
