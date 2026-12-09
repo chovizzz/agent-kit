@@ -103,12 +103,12 @@ export type PubEnv = {
   release(
     gen: number,
     rev: number,
-    o?: { salt?: string; id?: string },
+    o?: { salt?: string; id?: string; extra?: Record<string, string> },
   ): Promise<{ rendered: RenderedRelease; dir: string }>;
   req(
     gen: number,
     rev: number,
-    o?: { salt?: string; id?: string; buildId?: string },
+    o?: { salt?: string; id?: string; buildId?: string; extra?: Record<string, string> },
   ): Promise<PublishRequest>;
   /** 一个「进程」:独立 pid / nonce 序列,共享同一个文件系统。 */
   proc(o?: {

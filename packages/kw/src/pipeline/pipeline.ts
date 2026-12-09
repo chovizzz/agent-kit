@@ -52,7 +52,12 @@ export type PipelineDeps = {
   merger: Merger;
   curator: Curator;
   /** 本构建内 ModelPipeline 的拒绝层(抽取 / 判定 / 整理三处共同的观察口)。 */
-  denials: { extract: () => readonly DenyLayer[] };
+  /** 各阶段被拒的层。verify / curate 阶段的审批拒绝不经 BudgetGate(审批在预留之前),须由 Pipeline 自己据此否决发布。 */
+  denials: {
+    extract: () => readonly DenyLayer[];
+    verify: () => readonly DenyLayer[];
+    curate: () => readonly DenyLayer[];
+  };
   /** 构建锁(D/state/build.lock,等待 0)的环境注入。 */
   lock: Omit<OwnedLockOptions, 'fs' | 'clock' | 'path' | 'timeoutMs'>;
 };
@@ -236,6 +241,20 @@ async function writeLog(
   }
 }
 
+/**
+ * verify / curate 阶段的审批拒绝(§7.12):审批在预留之前判定,BudgetGate 并不知情,
+ * 退化为 gap / 空序后构建本会继续发布;此处据 denials 否决(预算层的拒绝由 verdict 的 denied_phase 否决)。
+ */
+async function vetoApprovalDenials(d: PipelineDeps): Promise<void> {
+  const phase = (['verify', 'curate'] as const).find((p) =>
+    // MUTATION-ANCHOR: M-VETO-APPROVAL-PHASE
+    d.denials[p]().includes('approval'),
+  );
+  if (phase === undefined) return;
+  await d.budget.closeBuild(d.buildId, 'stopped');
+  throw new KwError('E_BUDGET_VETO', { reason: `approval_denied_in_${phase}` });
+}
+
 async function execute(
   d: PipelineDeps,
   opts: BuildOptions,
@@ -402,6 +421,7 @@ async function execute(
 
   // 7. 渲染
   const curatorIds = await d.curator.order(merged.facts.map(summarize));
+  await vetoApprovalDenials(d);
   const gaps: GapReport = {
     counts: gapCounts,
     block_ids: Object.fromEntries(Object.entries(gapBlocks).map(([k, v]) => [k, [...v].sort(cmp)])),

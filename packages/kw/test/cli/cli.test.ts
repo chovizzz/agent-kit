@@ -438,6 +438,71 @@ describe('T2.5 端到端:封存中途失败(首 / 中 / 末)-> 留 *.partial,拒
   }
 });
 
+describe('账本只读读取 fail-closed:usage.jsonl 不可读(非常规文件)时 --estimate / status 不得当作 0', () => {
+  it('--estimate 与 status 都不退 0', async () => {
+    const e = await baseline();
+    const p = `${await dataDir(e)}/ledger/usage.jsonl`;
+    e.mem.removeTree(p);
+    e.mem.mkdirp(p);
+    expect((await e.run(['build', '--config', CONFIG, '--estimate'])).code).not.toBe(0);
+    expect((await e.run(['status', '--config', CONFIG])).code).not.toBe(0);
+  });
+});
+
+describe('T7.12 端到端:verify / curate 阶段的审批拒绝同样否决发布(M-VETO-APPROVAL-PHASE)', () => {
+  /** 包一层适配器:统计各用途调用数;第 n 次 extract 返回后把时钟拨过审批有效期(内置审批 1 天)。 */
+  const instrument = (e: CliEnv, expireAfterExtract: number | null): { extract: number } => {
+    const c = { extract: 0 };
+    let offset = 0;
+    e.host.clock = { now: () => new Date(Date.parse('2026-06-01T08:00:00Z') + offset) };
+    e.host.adapterFactory = (a) => {
+      const inner = new FakeModelAdapter({
+        script: a.script,
+        verifier: a.verifier,
+        ...(a.judge ? { judge: a.judge } : {}),
+      });
+      return {
+        id: inner.id,
+        bound: inner.bound,
+        inputUpperBound: (r) => inner.inputUpperBound(r),
+        async call(req, signal) {
+          const res = await inner.call(req, signal);
+          if (req.purpose === 'extract') {
+            c.extract++;
+            if (c.extract === expireAfterExtract) offset = 2 * 24 * 3600 * 1000;
+          }
+          return res;
+        },
+      };
+    };
+    return c;
+  };
+
+  it('对照:审批未过期,同一语料构建成功(退 0)', async () => {
+    const e = cliEnv();
+    await init(e);
+    const c = instrument(e, null);
+    const r = await build(e);
+    expect(`${r.code}|${r.err}`).toBe('0|');
+    expect(c.extract).toBeGreaterThan(0);
+  });
+
+  it('抽取全部完成后审批过期:verify / curate 被拒 -> 退 4 E_BUDGET_VETO,current 不变(未发布)', async () => {
+    const probe = cliEnv();
+    await init(probe);
+    const n = instrument(probe, null);
+    expect((await build(probe)).code).toBe(0);
+
+    const e = cliEnv();
+    await init(e);
+    instrument(e, n.extract);
+    const before = await currentOf(e);
+    const r = await build(e);
+    expect(`${r.code}|${r.err.split(' ')[1]}`).toBe('4|E_BUDGET_VETO');
+    expect(await currentOf(e)).toBe(before);
+  });
+});
+
 describe('T5.2 端到端:第二次构建中贡献块所在文件 (a) 被拒 (b) 被删 (c) 抽取失败 (d) 策略拒绝 -> unconfirmed(lost_source)', () => {
   // Beta status 由 beta-a(shipped)与 beta-b(blocked)两个文件共同贡献;丢 beta-b 后,剩下的 shipped 因「曾有来源丢失」降为 unconfirmed(R7)
   const BETA = ['k:beta', 'status'] as const;
@@ -598,7 +663,7 @@ describe('T3.12 --rebuild 解析参数绑定清单(M-REBUILD-PARSE)', () => {
     const before = await currentOf(e);
     const r = await build(e, '--rebuild', snap);
     expect(r.code).toBe(6);
-    expect(r.err).toMatch(/E_SNAPSHOT_(MISMATCH|UNSEALED)/);
+    expect(r.err.split(' ')[1]).toBe('E_SNAPSHOT_MISMATCH');
     expect(await currentOf(e)).toBe(before);
   });
 });

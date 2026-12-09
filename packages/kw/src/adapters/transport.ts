@@ -33,8 +33,10 @@ export function interpretStatus(status: number, body: string): ModelResult {
     const j = JSON.parse(body) as { text?: unknown; usage?: { input?: unknown; output?: unknown } };
     if (typeof j.text !== 'string') throw new Error('shape');
     const u = j.usage;
+    // 信任边界:负数 / 小数 / 超安全整数的计量一律当作 unknown(账本按预留全额保守计入),不得抵消累计
+    const count = (x: unknown): x is number => Number.isSafeInteger(x) && (x as number) >= 0;
     const usage =
-      u && typeof u.input === 'number' && typeof u.output === 'number'
+      u && count(u.input) && count(u.output)
         ? ({ kind: 'exact', input_tokens: u.input, output_tokens: u.output } as const)
         : ({ kind: 'unknown' } as const);
     return { kind: 'ok', text: j.text, usage };

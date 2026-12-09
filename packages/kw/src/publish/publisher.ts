@@ -146,10 +146,9 @@ export function createPublisher(d: PublisherDeps): Publisher {
   async function publish(req: PublishRequest): Promise<PublishOutcome> {
     const rel = req.rendered.release;
     const id = rel.release_id;
-    const st: { tmp: string | null; owner: string | null; moved: boolean } = {
+    const st: { tmp: string | null; owner: string | null } = {
       tmp: null,
       owner: null,
-      moved: false,
     };
     const abort = async (e: unknown): Promise<PublishOutcome> => {
       const code = codeOf(e);
@@ -181,7 +180,6 @@ export function createPublisher(d: PublisherDeps): Publisher {
         if (await exists(d.fs, dst)) throw new KwError('E_RELEASE_EXISTS', { release_id: id });
         await d.fs.rename(st.tmp as string, dst);
         st.tmp = null;
-        st.moved = true;
         await d.fs.fsyncDir(l.releases);
         await d.fs.fsyncDir(l.root);
       } finally {

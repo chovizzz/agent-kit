@@ -14,7 +14,7 @@ import {
   makeModelEnv,
   scriptOf,
 } from '../helpers/model-env.js';
-import { ManualClock, tick } from '../helpers/budget-env.js';
+import { tick } from '../helpers/budget-env.js';
 
 const NOW = new Date('2026-06-01T08:00:00Z');
 const gate = createApprovalGate({ approvals: allApprovals() });
@@ -310,6 +310,23 @@ describe('T7.11b 发送前核对与禁重定向', () => {
     expect(interpretStatus(404, '')).toMatchObject({ kind: 'protocol_error', code: 'http_404' });
     expect(interpretStatus(200, 'not json')).toMatchObject({ code: 'bad_response' });
   });
+  it('interpretStatus 信任边界:usage 为负数 / 小数 / 超安全整数 / 非数字 -> unknown(保守全额记账),不得当作 exact', () => {
+    for (const u of [
+      '{"input":-100,"output":0}',
+      '{"input":1,"output":-1}',
+      '{"input":1.5,"output":2}',
+      '{"input":9007199254740993,"output":2}',
+      '{"input":"1","output":2}',
+    ])
+      expect(interpretStatus(200, `{"text":"x","usage":${u}}`)).toEqual({
+        kind: 'ok',
+        text: 'x',
+        usage: { kind: 'unknown' },
+      });
+    expect(interpretStatus(200, '{"text":"x","usage":{"input":0,"output":0}}')).toMatchObject({
+      usage: { kind: 'exact', input_tokens: 0, output_tokens: 0 },
+    });
+  });
   it('传输适配器同样要求 voucher 与有效授权(无则不发送)', async () => {
     let posts = 0;
     const adapter = createTransportAdapter({
@@ -330,4 +347,3 @@ describe('T7.11b 发送前核对与禁重定向', () => {
   });
 });
 
-void ManualClock;

@@ -1134,7 +1134,7 @@ interface ReleaseHandle {
 | 白名单与隐私 | M-WL-COMPONENT、-SYMLINK-DIR、-RECHECK、-REGULAR、-CATEGORY、-DOTFILE、M-SCAN-*、M-APPROVAL-SEND | `source/matchAuthorized`、`source/openAuthorized`、`scan/*`、`approval/gate.ts: authorizeSend`（M-APPROVAL-SEND） | T1.x、T2.6、T2.7、T7.11 |
 | 新增（评审后） | M-PATH-LEAF、M-SCAN-NAMES、M-CFG-FIXTURE、M-JUDGE-ENTITY、M-JUDGE-EFFECTIVE、M-JUDGE-SUPTARGET、M-APPROVAL-BUILD、M-VERDICT-PHASE（M-READ-ELIGIBLE、M-COMMIT-UNKNOWN 的位置在「1b Publisher 锚点」行） | `paths/guard`、`source/scan`、`config/validate`、`evidence/issue`、`approval/gate.ts: assertBuildApproval`（M-APPROVAL-BUILD）、`budget/gate.ts: deniedPhaseCount`（M-VERDICT-PHASE） | T0.1–T0.3、T4.7–T4.10、T6.9、T6.10、T7.11a、T7.12 |
 | 其余 | M-LOC-*、M-HEDGE、M-MERGE-MAC（Publisher 相关 ID 的位置见「1b Publisher 锚点」行） | 对应具名函数 | T3.x、T4.4、T4.5 |
-| 新增（1b 实现阶段，主代理 2026-12-10 拍板） | M-BUDGET-NOVOUCHER、M-REDIRECT-BLOCK、M-RENDER-LINKS、M-RENDER-PAGINATE | `budget/BudgetGate`（无 voucher 的派发拒绝）、`adapters/transport`（重定向拦截）、`render/check.ts: checkLinks`、`render/renderer`（分页） | 见各自单测（T7.x 旁证、`test/render/render.test.ts`、`test/adapters`） |
+| 新增（1b 实现阶段，主代理 2026-12-10 拍板） | M-VETO-APPROVAL-PHASE、M-BUDGET-NOVOUCHER、M-REDIRECT-BLOCK、M-RENDER-LINKS、M-RENDER-PAGINATE | `pipeline/pipeline.ts: vetoApprovalDenials`（verify / curate 阶段审批拒绝否决）、`adapters/dispatch.ts: checkDispatch`（无 voucher 的派发拒绝）、`adapters/transport`（重定向拦截）、`render/check.ts: checkLinks`、`render/renderer`（分页） | 见各自单测（T7.x 旁证、`test/render/render.test.ts`、`test/adapters`） |
 | 1b Publisher 锚点（具名函数，一个一个） | M-UNCOND-CURRENT、M-STALE-CHECK、M-STORE-CORRUPT、M-RECOVER、M-SAMEFS、M-COMMIT-UNKNOWN、M-PUB-ORDER、M-READ-ELIGIBLE、M-READ-VERIFY、M-READ-ANCHOR、M-READ-FACT、M-READER-PIN | `publish/store.ts: expectHolds`（CAS 期望比较，M-UNCOND-CURRENT）、`publish/order.ts: staleCheck`（commitLoop 预检与锁内复核共用，M-STALE-CHECK）、`publish/state.ts: assertConsistent`（repair 与 compareAndSet 锁内共用，M-STORE-CORRUPT）、`publish/recover.ts: resolveIntent`（M-RECOVER）、`publish/samefs.ts: assertSameFs`（M-SAMEFS）、`publish/commit.ts: afterCommitPoint`（M-COMMIT-UNKNOWN）、`publish/verify.ts: verifyPrefix`（M-PUB-ORDER）、`publish/reader.ts: isEligible`（M-READ-ELIGIBLE）、`verifyPageBytes`（M-READ-VERIFY）、`matchesAnchor`（M-READ-ANCHOR）、`verifyFactsBytes`（M-READ-FACT）、`pinnedReleaseId`（M-READER-PIN） | T6.1（篡改见证 M-PUB-ORDER）、T6.2、T6.3（`test/publish/store.test.ts`：CAS 见证与高水位见证分开）、T6.4–T6.12 |
 | 新增（契约修订） | M-REBUILD-PARSE（M-READ-ANCHOR、M-READ-FACT 的位置在「1b Publisher 锚点」行） | `source/parse-params.ts: parseParamsOf`（Chunker / Verifier / `--rebuild` 共用）| T6.11、T6.12、T3.12 |
 
@@ -1144,7 +1144,7 @@ interface ReleaseHandle {
 
 ### 13.4 小型冻结合成题集（1b；验证计量与失败分类，不验证真模型）
 
-- 合成语料 `examples/synthetic/`：约 6 个文件（md ×3、json ×2、csv ×1），含：一个明确现行值、一个被明确取代的值、一个同权威冲突、一个只有草案的值、一个无来源可答的空白点。语料文件与 `.kw-fixture` 标记入库。
+- 合成语料 `examples/synthetic/`：9 个文件（md ×6、json ×2、csv ×1），含：一个明确现行值、一个被明确取代的值、一个同权威冲突、一个只有草案的值、一个无来源可答的空白点。语料文件与 `.kw-fixture` 标记入库。
 - 题集 `examples/synthetic/questions.json`（**冻结**：文件摘要写入 `examples/synthetic/QUESTIONS.sha256`，测试先核对）：约 12 题，每题 `{id, question, expect: {kind: 'answer'|'refuse'|'conflict', fact_key?, value?}}`。
 - **确定性「答题器」**（不是模型）：只经 `ReleaseReader` 从 wiki 取页 / 事实，按 `fact_key` 查表，按状态产出 `answer|refuse|conflict`；`BaselineReader` 对原文做固定 grep 并读文件。二者都通过**计数读取字符数**的包装器（含索引、工具结果、回源）。
 - **失败分类函数** `classifyAnswer(expect, actual)`：`wrong_current`（答了现行但值不对）、`should_refuse_answered`、`conflict_missed`（应报冲突却给了单值）、`key_fact_dropped`（事实不在 wiki）、`citation_unsupported`（引用的证据区间重解析后不含声明值）；**必须有负例**：向 wiki 注入「现行=旧值」（篡改 `facts.json`）→ 分类出 `wrong_current` 且题集门槛判红。

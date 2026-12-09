@@ -255,6 +255,12 @@ export function wirePipeline(
     lock: { ...lockEnv, clock: host.clock },
     newNonce: env.newNonce,
   };
+  const curator = createModelCurator({
+    pipeline: model,
+    buildId,
+    categories: a.categories,
+    maxOutputTokens: cfg.model.params.max_output_tokens,
+  });
   const deps: PipelineDeps = {
     cfg,
     fs: host.fs,
@@ -277,13 +283,12 @@ export function wirePipeline(
     extractor,
     verifier: createEvidenceVerifier({ cfg, judge, auth, scanner: createScanner(cfg.egress.scan) }),
     merger: createMerger(auth),
-    curator: createModelCurator({
-      pipeline: model,
-      buildId,
-      categories: a.categories,
-      maxOutputTokens: cfg.model.params.max_output_tokens,
-    }),
-    denials: { extract: () => extractor.stats.denied },
+    curator,
+    denials: {
+      extract: () => extractor.stats.denied,
+      verify: () => judge.denied,
+      curate: () => curator.denied,
+    },
     lock: lockEnv,
   };
   return { deps, budget };

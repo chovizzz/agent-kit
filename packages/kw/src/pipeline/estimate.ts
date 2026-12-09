@@ -45,9 +45,8 @@ export type EstimateDeps = {
 export async function todayChargedReadOnly(
   d: Pick<EstimateDeps, 'cfg' | 'fs' | 'clock'>,
 ): Promise<number> {
-  const b = await readSmallFile(d.fs, `${d.cfg.paths.data_dir}/ledger/usage.jsonl`).catch(
-    () => null,
-  );
+  // 只有「文件不存在」才是 0;符号链接 / 非常规文件 / 超限 / I/O 错误一律上抛(fail-closed,不把未知当作额度充足)
+  const b = await readSmallFile(d.fs, `${d.cfg.paths.data_dir}/ledger/usage.jsonl`);
   if (b === null) return 0;
   const st = replayText(new TextDecoder().decode(b)).state;
   return dailyCharged(st, dayOf(d.clock.now(), d.cfg.model.budget.timezone, st.lastDay));

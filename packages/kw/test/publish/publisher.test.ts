@@ -131,10 +131,12 @@ describe('PRECHECK(§11.3 ①–⑦)与 T2.3 / T2.5 的发布侧断言', () => {
     expect(codeOf(await p.pub.publish({ ...a, rendered: { ...a.rendered, files } }))).toBe(
       'E_RENDER_INCONSISTENT',
     );
-    const dangling = await e.req(1, 0, { id: 'r-dang' });
-    const idx = dangling.rendered.files.findIndex((f) => f.path === 'index.md');
-    // 链接核对作用于最终页面文本;这里用自洽改写后的发布验证它也在 PRECHECK 里
-    expect(idx).toBeGreaterThanOrEqual(0);
+    // 自洽(清单 / 摘要都对)但含悬空链接的产物:只有 PRECHECK ⑤ 的链接核对能拦下
+    const dangling = await e.req(1, 0, {
+      id: 'r-dang',
+      extra: { 'dangling.md': '# d\n[x](missing.md)\n' },
+    });
+    expect(codeOf(await p.pub.publish(dangling))).toBe('E_RENDER_DANGLING_LINK');
   });
 });
 

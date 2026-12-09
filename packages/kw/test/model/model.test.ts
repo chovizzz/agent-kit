@@ -228,10 +228,14 @@ describe('createModelCandidateSource 结果映射', () => {
       kind: 'failed',
       cause: 'retries_exhausted',
     });
-    expect(await run({ kind: 'denied', layer: 'daily' })).toEqual({
-      kind: 'failed',
-      cause: 'budget_denied',
+    const src = createModelCandidateSource({
+      pipeline: stubPipeline({ kind: 'denied', layer: 'daily' }),
+      buildId: 'b',
+      categoryOf: () => 'docs',
+      maxOutputTokens: 10,
     });
+    expect(await src.extract(chunk)).toEqual({ kind: 'failed', cause: 'budget_denied' });
+    expect(src.stats.denied).toEqual(['daily']);
   });
   it('usage_unknown 带文本仍解析;无文本 -> protocol_error', async () => {
     expect(await run({ kind: 'usage_unknown', text: wrap(cand()), cause: 'x' })).toMatchObject({
