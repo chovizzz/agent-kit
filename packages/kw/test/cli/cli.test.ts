@@ -9,8 +9,6 @@ import { cliEnv, CONFIG, FIXTURE_ROOT, REPO } from '../helpers/cli-env.js';
 import type { CliEnv } from '../helpers/cli-env.js';
 import { FAKE_AWS_KEY, FAKE_GH_TOKEN } from '../helpers/world.js';
 
-const utf8 = (s: string): Uint8Array => new TextEncoder().encode(s);
-
 async function init(e: CliEnv): Promise<void> {
   const r = await e.run(['init', '--name', 'demo', '--fixture']);
   expect(`${r.code}|${r.err}`).toBe('0|');
@@ -195,12 +193,14 @@ describe('§12 每个退出码一条触发;非 0 退出 current 字节不变(E_C
     it(c.name, async () => {
       cur.argv = [];
       const e = await baseline();
-      const before = await currentOf(e);
+      const cp = `${await store(e)}/current`;
+      const raw = (): string | null => (e.mem.exists(cp) ? e.mem.readText(cp) : null);
       await c.setup(e);
+      const before = raw(); // 「现场」在 setup 之后取:build 7 的 setup 本身改写了 current
       const r = await build(e, ...cur.argv);
       expect(r.code).toBe(c.code);
       expect(r.err.split(' ')[1] ?? '').toBe(c.err ?? 'E_INTERNAL');
-      expect(await currentOf(e)).toBe(before);
+      expect(raw()).toBe(before);
     });
   }
 
@@ -424,41 +424,35 @@ describe('T2.5 端到端:封存中途失败(首 / 中 / 末)-> 留 *.partial,拒
 });
 
 describe('T5.2 端到端:第二次构建中贡献块所在文件 (a) 被拒 (b) 被删 (c) 抽取失败 (d) 策略拒绝 -> unconfirmed(lost_source)', () => {
-  const ZETA = ['k:zeta', 'deadline'] as const;
+  // Beta status 由 beta-a(shipped)与 beta-b(blocked)两个文件共同贡献;丢 beta-b 后,剩下的 shipped 因「曾有来源丢失」降为 unconfirmed(R7)
+  const BETA = ['k:beta', 'status'] as const;
+  const BETA_B = 'beta-b.md';
+  const scriptFor = (file: string, step: Record<string, unknown>) => (t: string): string => {
+    const j = JSON.parse(t) as { responses: unknown[] };
+    j.responses.unshift({
+      match: { purpose: 'extract', user_contains: `file: docs/${file}` },
+      steps: [step],
+    });
+    return JSON.stringify(j);
+  };
   const cases: Array<[string, (e: CliEnv) => void]> = [
     [
-      '(a) 被拒(CSV 表头重复键,整文件拒收)',
-      (e) => editFile(e, 'tables/deadlines.csv', () => 'name,name\nZeta,2026-12-01\n'),
+      '(a) 被拒(文件无效 UTF-8,整文件拒收)',
+      (e) => e.mem.overwrite(`${FIXTURE_ROOT}/${BETA_B}`, new Uint8Array([0xff, 0xfe, 0xfd, 0x0a])),
     ],
-    ['(b) 被删', (e) => e.mem.removeTree(`${FIXTURE_ROOT}/tables/deadlines.csv`)],
+    ['(b) 被删', (e) => e.mem.removeTree(`${FIXTURE_ROOT}/${BETA_B}`)],
     [
       '(c) 抽取失败(协议错误)',
-      (e) =>
-        editFile(e, 'fake-script.json', (t) => {
-          const j = JSON.parse(t) as { responses: unknown[] };
-          j.responses.unshift({
-            match: { purpose: 'extract', user_contains: 'file: tables/deadlines.csv' },
-            steps: [{ protocol_error: { code: 'bad' } }],
-          });
-          return JSON.stringify(j);
-        }),
+      (e) => editFile(e, 'fake-script.json', scriptFor(BETA_B, { protocol_error: { code: 'bad' } })),
     ],
     [
       '(d) 策略拒绝',
-      (e) =>
-        editFile(e, 'fake-script.json', (t) => {
-          const j = JSON.parse(t) as { responses: unknown[] };
-          j.responses.unshift({
-            match: { purpose: 'extract', user_contains: 'file: tables/deadlines.csv' },
-            steps: [{ policy_refusal: { code: 'refused' } }],
-          });
-          return JSON.stringify(j);
-        }),
+      (e) => editFile(e, 'fake-script.json', scriptFor(BETA_B, { policy_refusal: { code: 'refused' } })),
     ],
   ];
-  it('对照:第一次构建中 Zeta deadline 是 current', async () => {
+  it('对照:第一次构建中 Beta status 是同权威冲突(conflict),两个文件都在贡献', async () => {
     const e = await baseline();
-    expect(rowsOf(await factsOf(e), ...ZETA)?.outcome).toBe('current');
+    expect(rowsOf(await factsOf(e), ...BETA)?.outcome).toBe('conflict');
   });
   for (const [name, mutate] of cases) {
     it(name, async () => {
@@ -467,8 +461,9 @@ describe('T5.2 端到端:第二次构建中贡献块所在文件 (a) 被拒 (b) 
       mutate(e);
       const r = await build(e);
       expect(`${r.code}|${r.err}`).toBe('0|');
-      const f = rowsOf(await factsOf(e), ...ZETA);
+      const f = rowsOf(await factsOf(e), ...BETA);
       expect(f?.outcome).toBe('unconfirmed');
+      expect(f?.rows.some((x) => x.status === 'current')).toBe(false);
       expect(f?.rows.some((x) => x.status === 'unconfirmed' && x.reason === 'lost_source')).toBe(true);
     });
   }
