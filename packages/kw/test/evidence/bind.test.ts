@@ -246,6 +246,16 @@ const jsonWorld = (w: World): void => {
 };
 
 describe('JSON 证据:校验对象是解码值(T3.4)', () => {
+  it('T3.2 JSON {"a":1,"a":2} -> 文件拒收 json_duplicate_member,零块(因此零事实)', async () => {
+    const p = await buildPipe((w) => {
+      w.addSource('j', '/c/j', { include: ['*.json'], format: 'json' });
+      w.mem.writeFile('/c/j/a.json', '[{"a":1,"a":2}]');
+      w.mem.writeFile('/c/j/ok.json', '[{"a":"fine value"}]');
+    });
+    expect(p.snap.manifest.rejected).toEqual([{ path: 'j/a.json', reason: 'json_duplicate_member' }]);
+    expect(p.chunks.every((c) => c.file === 'j/ok.json')).toBe(true);
+    expect(p.snap.manifest.files.map((f) => f.path)).toEqual(['j/ok.json']);
+  });
   it('T3.4 引文 `中文测试` 通过:value_span 覆盖 26 字节 token,dec 为 4 个标量', async () => {
     const p = await buildPipe(jsonWorld);
     const c = p.chunkOf('j/a.json');
