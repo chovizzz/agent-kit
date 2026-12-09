@@ -75,7 +75,7 @@ const SECRET_NAME = /key|token|secret|password/i;
 /** 不是密钥的结构字段(名字里含 key 但值是列名 / 指针)。 */
 const SECRET_NAME_EXEMPT = new Set(['key_column', 'key_pointer']);
 
-/** 配置里出现名为 *key*/*token*/*secret*/*password* 且值是字面量(非 *_env)即拒绝。 */
+/** 配置里出现名字含 key / token / secret / password 且值是字面量(字段名不以 _env 结尾)即拒绝。 */
 export function scanSecretLiterals(v: unknown, path = ''): void {
   if (Array.isArray(v)) {
     v.forEach((x, i) => scanSecretLiterals(x, `${path}[${i}]`));

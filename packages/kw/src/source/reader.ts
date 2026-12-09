@@ -8,12 +8,13 @@ import type { SealedSnapshot } from '../ports/snapshot.js';
 import type { Manifest, ManifestFile } from '../ports/types.js';
 import { ParseReject } from '../parse/errors.js';
 import { createScanner, redactText, scanOrFail } from '../scan/scanner.js';
-import type { ScanHit, Scanner } from '../scan/scanner.js';
+import type { Scanner } from '../scan/scanner.js';
 import { canonicalJson, decodeStrict, sha256Hex, utf8 } from '../util/hash.js';
 import { buildManifest, openSealed, sealSnapshot } from './snapshot.js';
 import { redactStructuredFields, structureSignature } from './redact-structured.js';
 import type { StructuredRedactor } from './redact-structured.js';
 import { categoryAllowed, enumerateSource, matchAuthorized, openAuthorized } from './whitelist.js';
+import type { OpenResult } from './whitelist.js';
 import type { WlSource } from './whitelist.js';
 
 export type FreezeDeps = {
@@ -31,6 +32,12 @@ export interface SourceReader {
 
 export function createSourceReader(deps: FreezeDeps): SourceReader {
   return { freeze: (cfg, gen) => freeze(cfg, gen, deps) };
+}
+
+/** 每个文件读且仅读一次:所得字节同时用于扫描、写冻结文件、计算摘要;禁止扫描后再次从源路径读取(§3.3)。 */
+async function readOnce(fs: FsPort, wl: WlSource, rel: string[]): Promise<OpenResult> {
+  // MUTATION-ANCHOR: M-SNAP-READONCE
+  return openAuthorized(fs, wl, rel);
 }
 
 function toWl(s: ValidatedSource): WlSource {
@@ -165,6 +172,7 @@ async function freeze(cfg: ValidatedConfig, gen: number, deps: FreezeDeps): Prom
   };
   const accepted: Acc[] = [];
   const skipped: Array<{ path: string; reason: string }> = [];
+  const claimed = new Set<string>();
   const rejected: Array<{ path: string; reason: string }> = [];
 
   for (const s of cfg.sources) {
@@ -178,7 +186,10 @@ async function freeze(cfg: ValidatedConfig, gen: number, deps: FreezeDeps): Prom
       const abs = `${s.root}/${rel.join('/')}`;
       // 授权判定的唯一出口:再按组件匹配一次(纵深),不通过就既不 lstat 也不 open
       if (!matchAuthorized(s, abs).ok) continue;
-      const opened = await openAuthorized(fs, wl, rel);
+      // 多个源命中同一文件 = 配置错误(拒绝启动,不按先后偷偷取一个)
+      if (claimed.has(abs)) throw new KwError('E_SOURCE_OVERLAP', { source: s.id });
+      claimed.add(abs);
+      const opened = await readOnce(fs, wl, rel);
       if (opened.kind === 'skipped') {
         skipped.push({ path: logical, reason: opened.reason });
         continue;
