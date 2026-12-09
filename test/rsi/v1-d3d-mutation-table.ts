@@ -1182,6 +1182,141 @@ export const V1_D3D_MUTATIONS: readonly V1D3DMutation[] = [
     expectRed: ['pipeline_redact_budget_is_not_load_sensitive'],
     mustKill: ['pipeline_redact_budget_is_not_load_sensitive'],
   },
+  // ---- 第 7 轮(验收评审清单 R1-1 / R2-1 / R2-2 / R3-1 / R3-2 / R3-3 / R7-3):新代码点的变异(第 19 位出条目;只加不改既有条目) ----
+  {
+    id: 'taint_scan_breaks_after_first_hit',
+    clause:
+      'W0-40 第 19 条(R3-1):G6 重扫的 scanComplete 与证据遍历顺序无关——同一 run 内命中 X 之后排在后面的缺项仍记 incomplete',
+    // 注:去掉 `!hit &&` 是等价变异(命中后重复分类只是把 hit 再置真,结果不变),故改回旧行为「命中即 break」——这才是承重的语义
+    edits: [
+      swap(
+        'src/rsi/services/taint.ts',
+        "if (!hit && (await classify(key)) === 'X') hit = true;",
+        "if ((await classify(key)) === 'X') { hit = true; break; }",
+      ),
+    ],
+    tests: ['rsi/taint.test.ts'],
+    // hit_first 一轮得 scanComplete=true(缺项没被看到)→ 只有该用例红;其余 taint 用例在旧行为下本来就绿(旧代码即此形状)
+    expectRed: ['scan_complete_order_independent'],
+    mustKill: ['scan_complete_order_independent'],
+  },
+  {
+    id: 'pause_detail_missing_state_json_valid',
+    clause:
+      'W0-40 第 19 条(R2-2):state.json 缺失 = 暂停状态不可知,readPauseDetail 返回 valid:false、外部否决 = vetoed(确认读之后文件被删必须拦住)',
+    edits: [
+      swap(
+        GROWTH,
+        "if (r.kind !== 'ok') return { valid: false, marker: true, autoPause: true, flags: true };",
+        "if (r.kind !== 'ok') return { valid: true, marker: false, autoPause: false, flags: false };",
+      ),
+    ],
+    tests: ['rsi/d3d/pause-detail.test.ts'],
+    expectRed: ['external_veto_state_json_removed_after_confirm'],
+    mustKill: ['external_veto_state_json_removed_after_confirm'],
+  },
+  {
+    id: 'purge_handoff_without_real_cas',
+    clause:
+      'W0-40 第 8 / 19 条(R3-2):target_tip = old_head(F 为空)时不走交接——照做一次真 CAS,rewritten_once 只在真 CAS 之后置真',
+    // 注:`!noopRewrite &&` 去掉与本条同效;改打 noopRewrite 的判定本身(恒假 = 回到第 6 轮「三值相等也走交接」)
+    edits: [
+      swap(
+        'src/rsi/personal/purge-port.ts',
+        'const noopRewrite = rec.target_tip === rec.old_head;',
+        'const noopRewrite = false as boolean;',
+      ),
+    ],
+    tests: ['rsi/purge-personal/rewritten-once.test.ts'],
+    // 只有三值相等的那一个用例受影响(recheck 调用数 0 ≠ 1);其余用例都是 target_tip ≠ old_head 的真改写,noopRewrite 本来就是假
+    expectRed: ['handoff_only_after_real_cas'],
+    mustKill: ['handoff_only_after_real_cas'],
+  },
+  {
+    id: 'shadow_observe_classifier_per_session',
+    clause:
+      'W0-40 第 17⑤ / 18②(R1-1):一次 observe()(= 一次 replay)只建一次分类器、读一次索引快照,全部会话共用',
+    edits: [
+      swap(
+        'src/rsi/personal/shadow-observe.ts',
+        'const classify = await d.classifier();',
+        'const classify = async (k: string) => (await d.classifier())(k);',
+      ),
+    ],
+    tests: ['rsi/d3d/shadow-observe-snapshot.test.ts'],
+    // 逐会话现建:第一个用例得到 2 个会话 + 工厂调用数 ≠ 1(同一个 it 内红);「对照(逐会话旧口径)」用例本身就用逐会话工厂,变异不改它的结果,保持绿
+    expectRed: ['replay_single_snapshot_per_observe'],
+    mustKill: ['replay_single_snapshot_per_observe'],
+  },
+  {
+    id: 'replay_observer_memoized_across_calls_behavior',
+    clause:
+      'W0-40 第 17 条⑤(R7-3,行为级):闸的 replay 观测端口跨 observe() 调用不记忆分类器(与 replay_observer_memoized 同一改动,换成行为杀手)',
+    // 与既有条目 replay_observer_memoized 同一处替换(那条只有形状门作杀手);本条补行为级杀手,不改动既有条目
+    edits: [
+      swap(
+        'src/rsi/assemble-read.ts',
+        'const observer = observerOf(() => classifierFor(d.io, d.cfg));',
+        'const observer = observerOf(async () => classify);',
+      ),
+    ],
+    tests: ['rsi/d3d/classify-fresh.test.ts'],
+    // 变异只动 observer;同文件另一个用例只用 classify / classifyFresh,不经 observer → 保持绿
+    expectRed: ['replay_observer_unmemoized_across_calls'],
+    mustKill: ['replay_observer_unmemoized_across_calls'],
+  },
+  {
+    id: 'prepare_strict_lint_options_dropped',
+    clause:
+      'W0-40 第 19 条(R2-1):预算输入的 strictLint 路径传 redactor 复扫与 kit.toml 预算(丢掉 = 证据残留与 block 预算超限都被放过)',
+    edits: [
+      swap(
+        'src/budget/prepare.ts',
+        'opts.strictLint === true ? strictLintOptions(config, opts.redactor) : {}',
+        '{}',
+      ),
+    ],
+    tests: ['rsi/d3d/prepare-strict-lint.test.ts'],
+    // 同文件另两个用例:干净仓库 / ATOM_PATH_LAYOUT 的 lint error 在无 redactor 的 lintRepo 下照样成立 → 保持绿。
+    // 注意:ED1 的 ed1-lint-rescan 两条**不是**本条杀手——ED1 里 kitRows 路径(见下一条)独立复扫,单点丢掉任一路径另一路仍熔断(互为冗余)
+    expectRed: ['strict_lint_rescans_evidence_and_enforces_budget'],
+    mustKill: ['strict_lint_rescans_evidence_and_enforces_budget'],
+  },
+  {
+    id: 'rsi_read_boundary_lint_unstrict_both_paths',
+    clause:
+      'W0-40 第 19 条(R2-1,ED1 层):RSI 读边界(kitRows 与预算输入)的 lint 复扫与 block 预算真执行;两条路径互为冗余,故联合变异才能在 ED1 层杀出',
+    // 两处同时去严格:单去 prepare 或单去 kitRows,另一路径仍会令闸 gate_internal(两条路径都读同一个 lintRepo 严格选项),ED1 用例不会红 → 单点是等价于 ED1 的变异,不单列
+    edits: [
+      swap(
+        'src/budget/prepare.ts',
+        'opts.strictLint === true ? strictLintOptions(config, opts.redactor) : {}',
+        '{}',
+      ),
+      swap(
+        GROWTH,
+        'const lint = await lintRepo(io.repoRoot, strictLintOptions(kitCfg.config, redactor));',
+        'const lint = await lintRepo(io.repoRoot);',
+      ),
+    ],
+    tests: ['rsi/d3d/ed1-lint-rescan.test.ts'],
+    expectRed: ['rsi_lint_rescans_kit_evidence', 'rsi_lint_enforces_budget_block'],
+    mustKill: ['rsi_lint_rescans_kit_evidence', 'rsi_lint_enforces_budget_block'],
+  },
+  {
+    id: 'existing_duplicate_stable_id_not_thrown',
+    clause: 'W0-40 第 13 条③ / 第 19 条(R3-3):稳定候选列表内同 id 重复即抛 duplicate_stable_id',
+    edits: [
+      swap(
+        'src/rsi/personal/facts/existing-collector.ts',
+        'if (stableIds.has(t.id))',
+        'if (false as boolean)',
+      ),
+    ],
+    tests: ['rsi/d3d/segc-readers.test.ts'],
+    expectRed: ['existing_duplicate_stable_id_throws'],
+    mustKill: ['existing_duplicate_stable_id_throws'],
+  },
 ];
 
 /** 主代理执行变异后回填;实装块留空 */
