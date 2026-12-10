@@ -89,6 +89,9 @@ export async function resolveIntent(
   else if (st.pointer === null || st.pointer.release_id !== p.release_id) t = 'abort';
   else throw new KwError('E_STORE_CORRUPT', { reason: 'intent_partial_match' });
   const row: JournalRow = { ...p, t };
+  // C3(KW1h #11):done 之前先 fsync current 的目录项,与正常提交的 ⑤→⑥ 同序;fsync 失败则不写 done
+  // MUTATION-ANCHOR: M-C3-FSYNC-ORDER
+  if (t === 'done') await env.fs.fsyncDir(env.root);
   await appendRow(env.fs, l.root, l.journal, row);
   return t;
 }

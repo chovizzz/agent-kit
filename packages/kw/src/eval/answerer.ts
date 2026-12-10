@@ -1,4 +1,6 @@
 import type { FactRecord } from '../render/types.js';
+import { KwError } from '../ports/errors.js';
+import { factsMapOf, parseFactRecord } from '../util/facts-shape.js';
 import { normalizeKey } from '../util/norm.js';
 import type { Actual, Question } from './classify.js';
 
@@ -34,6 +36,20 @@ export function countingView(inner: WikiView): CountingView {
 }
 
 type FactsIndex = { facts: Record<string, FactRecord> };
+
+/** 答题器与 Reader 共用同一份形状校验(KW1h R4#5):索引 / 记录形状不符 -> E_RELEASE_TAMPERED,不当 TypeError 崩溃。 */
+function parseFactsIndex(text: string): FactsIndex {
+  let j: unknown;
+  try {
+    j = JSON.parse(text);
+  } catch {
+    throw new KwError('E_RELEASE_TAMPERED', { reason: 'facts_json_unparsable' });
+  }
+  const raw = factsMapOf((j as { facts?: unknown } | null)?.facts);
+  const facts: Record<string, FactRecord> = {};
+  for (const [k, v] of Object.entries(raw)) facts[k] = parseFactRecord(v);
+  return { facts };
+}
 
 function parseFactKey(k: string): { type: string; key: string; attr: string } | null {
   const parts = k.split('/');
@@ -74,7 +90,7 @@ export async function answerFromWiki(
 ): Promise<Actual> {
   const fk = q.expect.fact_key === undefined ? null : parseFactKey(q.expect.fact_key);
   if (fk === null) return { kind: 'refuse', factPresent: false };
-  const idx = JSON.parse((await view.readPage('facts.json')).text) as FactsIndex;
+  const idx = parseFactsIndex((await view.readPage('facts.json')).text);
   const want = `k:${normalizeKey(fk.key)}`;
   const ids = Object.keys(idx.facts)
     .filter((id) => {

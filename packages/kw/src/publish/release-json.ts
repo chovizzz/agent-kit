@@ -1,5 +1,6 @@
 import { KwError } from '../ports/errors.js';
 import type { ReleaseJson } from '../render/types.js';
+import type { Anchor } from './types.js';
 import { canonicalJson, sha256Hex } from '../util/hash.js';
 
 const SHA = /^[0-9a-f]{64}$/;
@@ -87,4 +88,15 @@ export function recomputeReleaseSha(rel: ReleaseJson): string {
   const { release_sha256: _drop, ...body } = rel;
   void _drop;
   return sha256Hex(canonicalJson(body));
+}
+
+/** 与信任锚逐字段核对(只自洽不够:页面与清单被一起重写后仍自洽,但与信任锚不符)。Reader / X1 / CAS 共用这一个比较。 */
+export function matchesAnchor(rel: ReleaseJson, a: Anchor): boolean {
+  // MUTATION-ANCHOR: M-READ-ANCHOR
+  return (
+    rel.release_id === a.release_id &&
+    rel.generation === a.generation &&
+    rel.revision === a.revision &&
+    rel.release_sha256 === a.release_sha256
+  );
 }

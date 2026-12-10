@@ -3,14 +3,35 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { NodeFs } from '../../src/fs/node-fs.js';
 import { createLocalPointerStore } from '../../src/publish/store.js';
-import type { VerifiedRelease } from '../../src/publish/types.js';
+import { parseReleaseJson } from '../../src/publish/release-json.js';
+import { verifyPrefix } from '../../src/publish/verify.js';
+import type { ReleaseJson } from '../../src/render/types.js';
+import { canonicalJson, sha256Hex } from '../../src/util/hash.js';
 import { runNode, tmpRoot, transpileSrc } from '../helpers/real-process.js';
 
 const roots: string[] = [];
 afterAll(() => {
   for (const r of roots) rmSync(r, { recursive: true, force: true });
 });
-const sha = (c: string): string => c.repeat(64);
+/** 最小但自洽的真版本目录(files 为空;RELEASE.json 按正文复算摘要)——证明由真 verifyPrefix 签发(KW1h #10)。 */
+function writeRelease(root: string, id: string, gen: number): ReleaseJson {
+  const body = {
+    kw_contract: 1,
+    release_id: id,
+    snapshot_id: 's',
+    generation: gen,
+    revision: 0,
+    snapshot_created_at: '2026-06-01T00:00:00.000Z',
+    merger_version: 'm',
+    renderer_version: 'r',
+    files: [],
+    counts: { facts: 0, current: 0, conflict: 0, unconfirmed: 0, superseded: 0 },
+  };
+  const rel = { ...body, release_sha256: sha256Hex(canonicalJson(body)) } as ReleaseJson;
+  mkdirSync(join(root, 'releases', id), { mode: 0o700 });
+  writeFileSync(join(root, 'releases', id, 'RELEASE.json'), canonicalJson(rel));
+  return rel;
+}
 
 describe('真子进程(NodeFs + 临时目录)', () => {
   it('T6.3 真进程:两个子进程并发提交 g8 / g9,提交序列严格单调,最终 current = g9', async () => {
@@ -20,17 +41,13 @@ describe('真子进程(NodeFs + 临时目录)', () => {
     const root = join(base, 'store');
     mkdirSync(join(root, 'releases'), { recursive: true, mode: 0o700 });
     chmodSync(root, 0o700);
-    for (const [id, c] of [
-      ['r7', 'a'],
-      ['r8', 'b'],
-      ['r9', 'c'],
-    ] as const) {
-      mkdirSync(join(root, 'releases', id), { mode: 0o700 });
-      writeFileSync(
-        join(root, 'releases', id, 'RELEASE.json'),
-        JSON.stringify({ release_sha256: sha(c) }),
-      );
-    }
+    const rels = new Map<string, ReleaseJson>();
+    for (const [id, g] of [
+      ['r7', 7],
+      ['r8', 8],
+      ['r9', 9],
+    ] as const)
+      rels.set(id, writeRelease(root, id, g));
     const fs = new NodeFs();
     const store = createLocalPointerStore({
       fs,
@@ -43,8 +60,7 @@ describe('真子进程(NodeFs + 临时目录)', () => {
       newNonce: () => `parent-${Math.random().toString(36).slice(2)}`,
       lockTimeoutMs: 20000,
     });
-    const proof = (id: string, c: string): VerifiedRelease =>
-      ({ release_id: id, release_sha256: sha(c) }) as unknown as VerifiedRelease;
+    const r7 = rels.get('r7') as ReleaseJson;
     await store.compareAndSet(
       { absent: true },
       {
@@ -52,17 +68,20 @@ describe('真子进程(NodeFs + 临时目录)', () => {
         release_id: 'r7',
         generation: 7,
         revision: 0,
-        release_sha256: sha('a'),
+        release_sha256: r7.release_sha256,
         commit_seq: 1,
       },
-      proof('r7', 'a'),
+      await verifyPrefix(fs, join(root, 'releases', 'r7'), r7),
     );
     const start = join(base, 'go');
     const script = join(import.meta.dirname, 'child', 'cas-child.mjs');
-    const mk = (id: string, gen: number, c: string) =>
-      runNode(script, [src, JSON.stringify({ root, id, gen, sha: sha(c), start })]);
-    const p8 = mk('r8', 8, 'b');
-    const p9 = mk('r9', 9, 'c');
+    const mk = (id: string, gen: number) =>
+      runNode(script, [
+        src,
+        JSON.stringify({ root, id, gen, sha: (rels.get(id) as ReleaseJson).release_sha256, start }),
+      ]);
+    const p8 = mk('r8', 8);
+    const p9 = mk('r9', 9);
     writeFileSync(start, '');
     const [o8, o9] = await Promise.all([p8, p9]);
     expect([o8.code, o9.code], o8.err + o9.err).toEqual([0, 0]);

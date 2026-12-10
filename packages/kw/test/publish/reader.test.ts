@@ -294,28 +294,48 @@ describe('assertConsistent(M-STORE-CORRUPT 的函数级见证):每条一致性�
   });
 });
 
-describe('loadState 的版本清单核对:RELEASE.json 的 release_sha256 必须与指针一致', () => {
-  async function pointerRelease(releaseJson: string | null): Promise<string | null> {
+describe('loadState 的版本清单核对:RELEASE.json 按正文复算,并与指针元组逐字段一致(KW1h #12)', () => {
+  const goodRelease = (o: Partial<ReleaseJson> = {}): ReleaseJson => {
+    const { release_sha256: _d, ...body } = {
+      kw_contract: 1,
+      release_id: 'r1',
+      snapshot_id: 's',
+      generation: 1,
+      revision: 0,
+      snapshot_created_at: '2026-06-01T00:00:00Z',
+      merger_version: 'm',
+      renderer_version: 'r',
+      files: [],
+      counts: { facts: 0, current: 0, conflict: 0, unconfirmed: 0, superseded: 0 },
+      release_sha256: '',
+      ...o,
+    } as ReleaseJson;
+    void _d;
+    return { ...body, release_sha256: sha256Hex(canonicalJson(body)) } as ReleaseJson;
+  };
+  async function pointerRelease(releaseJson: string | null, sha: string): Promise<string | null> {
     const mem = new MemFs();
     const l = layout('/s');
-    const p = ptr(1, 'r1', 1, 0);
+    const p = ptr(1, 'r1', 1, 0, sha);
     mem.writeFile(l.current, pointerBytes(p));
     mem.writeFile(
       l.journal,
-      canonicalJson(row('intent', 1, 'r1', 1, 0)) +
+      canonicalJson(row('intent', 1, 'r1', 1, 0, sha)) +
         '\n' +
-        canonicalJson(row('done', 1, 'r1', 1, 0)) +
+        canonicalJson(row('done', 1, 'r1', 1, 0, sha)) +
         '\n',
     );
     if (releaseJson !== null) mem.writeFile(`${l.release('r1')}/RELEASE.json`, releaseJson);
     else mem.mkdirp(l.release('r1'));
     return (await loadState(mem, l, { checkRelease: true })).pointerRelease;
   }
-  it('摘要一致 -> ok;摘要不同 / 不可解析 -> mismatch;文件缺失 -> missing', async () => {
-    expect(await pointerRelease(JSON.stringify({ release_sha256: SHA_A }))).toBe('ok');
-    expect(await pointerRelease(JSON.stringify({ release_sha256: SHA_B }))).toBe('mismatch');
-    expect(await pointerRelease('not json')).toBe('mismatch');
-    expect(await pointerRelease(null)).toBe('missing');
+  it('复算一致且元组一致 -> ok;摘要不同 / 不可解析 -> mismatch;文件缺失 -> missing', async () => {
+    const good = goodRelease();
+    expect(await pointerRelease(canonicalJson(good), good.release_sha256)).toBe('ok');
+    expect(await pointerRelease(canonicalJson(good), SHA_B)).toBe('mismatch');
+    expect(await pointerRelease('not json', SHA_A)).toBe('mismatch');
+    expect(await pointerRelease(JSON.stringify({ release_sha256: SHA_A }), SHA_A)).toBe('mismatch'); // 只有摘要字段不再算数
+    expect(await pointerRelease(null, SHA_A)).toBe('missing');
   });
 });
 

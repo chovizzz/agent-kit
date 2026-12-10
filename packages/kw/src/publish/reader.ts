@@ -4,9 +4,10 @@ import type { FsPort } from '../ports/fs.js';
 import { FsNotFoundError } from '../ports/fs.js';
 import type { FactRecord, ReleaseFileEntry, ReleaseJson } from '../render/types.js';
 import { canonicalJson, sha256Hex, utf8 } from '../util/hash.js';
+import { factsMapOf, parseFactRecord } from '../util/facts-shape.js';
 import { isSafeId, layout } from './layout.js';
 import type { Layout } from './layout.js';
-import { parseReleaseJson, recomputeReleaseSha } from './release-json.js';
+import { matchesAnchor, parseReleaseJson, recomputeReleaseSha } from './release-json.js';
 import { assertConsistent, loadState } from './state.js';
 import type { StoreState } from './state.js';
 import type { Anchor, Pointer, ReleaseHandle, ReleaseReader, StoreEnv, Timer } from './types.js';
@@ -46,16 +47,7 @@ export function anchorFor(id: string, st: StoreState): Anchor | null {
   return null;
 }
 
-/** 与信任锚逐字段核对(只自洽不够:页面与清单被一起重写后仍自洽,但与信任锚不符)。 */
-export function matchesAnchor(rel: ReleaseJson, a: Anchor): boolean {
-  // MUTATION-ANCHOR: M-READ-ANCHOR
-  return (
-    rel.release_id === a.release_id &&
-    rel.generation === a.generation &&
-    rel.revision === a.revision &&
-    rel.release_sha256 === a.release_sha256
-  );
-}
+export { matchesAnchor };
 
 /** readPage 的读时摘要校验。 */
 export function verifyPageBytes(e: ReleaseFileEntry, bytes: Uint8Array): void {
@@ -151,18 +143,29 @@ export function createReleaseReader(d: ReaderDeps): ReleaseReader {
       const files = new Map<string, ReleaseFileEntry>(release.files.map((f) => [f.path, f]));
       const pinned = id;
       let n = 0;
+      let closed = false;
+      let renewing: Promise<void> | null = null;
       const stop = d.timer.every(LEASE_RENEW_MS, () => {
+        // 串行化:上一次续期未完成不再起新的;close 之后不再续期(否则 rename 会把已删除的租约复活)
+        if (closed || renewing !== null) return;
         const tmp = `${leaseName}.r${n++}`;
-        void (async (): Promise<void> => {
+        renewing = (async (): Promise<void> => {
           try {
             await writeNewFile(d.fs, tmp, lease());
             await d.fs.rename(tmp, leaseName);
           } catch {
-            /* 续期失败:租约自然过期,不影响读 */
+            /* 续期失败:租约自然过期,不影响读;清掉临时文件 */
+            try {
+              await d.fs.unlink(tmp);
+            } catch {
+              /* 临时文件已不存在 */
+            }
+          } finally {
+            renewing = null;
           }
         })();
       });
-      let closed = false;
+      let closing: Promise<void> | null = null;
 
       const bytesOf = async (logical: string, kind: 'page' | 'facts'): Promise<Uint8Array> => {
         const entry = files.get(logical);
@@ -207,15 +210,19 @@ export function createReleaseReader(d: ReaderDeps): ReleaseReader {
           ) {
             throw tampered('facts_json_shape');
           }
-          const facts = o.facts as Record<string, FactRecord>;
+          const facts = factsMapOf(o.facts);
           if (!Object.hasOwn(facts, fact_id)) throw new KwError('E_FACT_UNKNOWN');
-          return facts[fact_id] as FactRecord;
+          return parseFactRecord(facts[fact_id]);
         },
-        async close(): Promise<void> {
-          if (closed) return;
-          closed = true;
-          stop();
-          await dropLease();
+        close(): Promise<void> {
+          // 并发 close 共用同一个 Promise;先停定时器,等在途续期落定,再删租约
+          closing ??= (async (): Promise<void> => {
+            closed = true;
+            stop();
+            if (renewing !== null) await renewing;
+            await dropLease();
+          })();
+          return closing;
         },
       };
     },

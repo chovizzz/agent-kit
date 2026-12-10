@@ -77,6 +77,7 @@ function parseRow(line: string): JournalRow {
   } catch {
     throw corrupt('journal_unparsable');
   }
+  if (o === null || typeof o !== 'object' || Array.isArray(o)) throw corrupt('journal_row_shape');
   const t = o['t'];
   if (
     (t !== 'intent' && t !== 'done' && t !== 'abort') ||
