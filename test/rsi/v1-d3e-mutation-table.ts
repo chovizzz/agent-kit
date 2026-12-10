@@ -5,7 +5,7 @@
  * 结果由主代理执行变异后回填(D3e 实装块不执行变异)。
  *
  * 不在本表的点(如实记录):读口不另做返回值整数校验(计数来自 `Set.size`,不可能非法;防线在 G3,见 `g3_count_guard_removed`);
- * 性质测试(fast-check)依赖根 devDependency(主代理 PR #110),合入后补一条「命中数与信号顺序 / 分块无关」的变异。
+ * 性质测试(fast-check,`failure-trigger-hits.props.test.ts`)的变异见 `hits_depends_on_arrival_order`。
  */
 import type { Edit, V1D3DMutation } from './v1-d3d-mutation-table.js';
 
@@ -20,6 +20,7 @@ const COUNT = 'src/rsi/personal/shadow-count.ts';
 const GATES = 'src/rsi/personal/gates.ts';
 const PROV = 'src/rsi/personal/facts/facts-provider.ts';
 const T_HITS = 'rsi/d3e/failure-trigger-hits.test.ts';
+const T_PROPS = 'rsi/d3e/failure-trigger-hits.props.test.ts';
 const T_GATES = 'rsi/personal/w3-gates.test.ts';
 const T_PROV = 'rsi/d1a/facts-provider.test.ts';
 
@@ -163,5 +164,19 @@ export const V1_D3E_MUTATIONS: readonly V1D3DMutation[] = [
     tests: [T_PROV],
     expectRed: ['规则类别:不查失败触发'],
     mustKill: ['规则类别:不查失败触发'],
+  },
+  {
+    id: 'hits_depends_on_arrival_order',
+    clause: 'W0-42 第 3 条:命中数与信号到达顺序 / 分块无关(性质)',
+    edits: [
+      swap(
+        COUNT,
+        'for (const h of signatureHitSignals(signature, list)) ids.add(h.sig_id);',
+        'for (const h of signatureHitSignals(signature, list.slice(0, 6))) ids.add(h.sig_id);',
+      ),
+    ],
+    tests: [T_PROPS],
+    expectRed: ['(a) 命中数 = Σ 单会话命中数'],
+    mustKill: ['(a) 命中数 = Σ 单会话命中数'],
   },
 ];
