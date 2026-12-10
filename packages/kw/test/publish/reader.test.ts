@@ -252,6 +252,13 @@ describe('assertConsistent(M-STORE-CORRUPT 的函数级见证):每条一致性�
       'NO_ERROR',
     );
   });
+  it('指针缺失、journal 只有未决 intent(首次发布中途崩溃)且不允许 pending -> journal_pending,不得放行;允许时通过', () => {
+    const st = stateOf({ pending: row('intent', 1, 'r1', 1, 0) });
+    expect(reasonOf(() => assertConsistent(st, strict))).toBe('E_STORE_CORRUPT:journal_pending');
+    expect(reasonOf(() => assertConsistent(st, { ...strict, allowPending: true }))).toBe(
+      'NO_ERROR',
+    );
+  });
   it('指针与 journal 元组不符(同键不同摘要;或有指针却无任何 journal 记录)-> pointer_journal_mismatch', () => {
     expect(
       reasonOf(() =>
