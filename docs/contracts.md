@@ -5666,6 +5666,8 @@ agent-kit judge --confirm-reflector --run <run_id> [--proposal <id>]… --write 
 
 > **冻结后订正 W0-32(AUD,2026-12-04)**:上表 `PersonalLifecycleRecord` 再追加可选键 `creation_audit_pending: {at, idem_key}`(创建审计的独立待办;随创建那次源提交持久化,审计行落地后由结算删键;缺失 = 没有待办,清除 = 删键不写 `null`;与窗口头部创建条目同在时必须全等)。正文见 §21.24 W0-32。
 
+> **订正见 W0-43(2026-12-10)**:上表 `PersonalLifecycleRecord` 再追加可选键 `evidence_sha256`(候选证据摘要;创建时写入、之后不可变;缺失 = 旧版记录,不参与增影响)。
+
 | 字段                  | 类型 / 取值                                                                                                                                                                   |
 | --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `schema_version`      | `1`                                                                                                                                                                           |
@@ -7077,6 +7079,8 @@ W9a(判官裁决的纯判定、读端口适配器、`rsi show` 段订正)落地�
 8. **`CreationExtra`**(`personal/creation-extra.ts`):`candidate_create` 的 `extra` 位端口,默认 `REFUSING_CREATION_EXTRA` 恒返回 `creation_unready`;真实现归 D3。
 9. **不在本块**:`claim` 的真实现(D2)、`appendKeyed(first{region})` 的生产直连与 `MarksStore` 生产适配器(D3)、候选创建时给权威记录持久化证据摘要(D1a 验收遗留,记录 schema 加字段,未定归属)。
 
+> **订正见 W0-43(2026-12-10)**:第 9 条「候选创建时给权威记录持久化证据摘要(未定归属)」由 **W0-43 第 1–4 条**落地(归 D2 S1-a)。
+>
 > **订正(D3d,2026-12-06)**:第 1 条与第 9 条「`claim` 的真实现(D2)」、第 8 条「`CreationExtra` 真实现归 D3」由 **W0-40 第 1、4 条**订正:`claim` 骨架与 `CreationExtra` 真实现归 D3d(订正见 W0-40)。
 >
 > **订正(AUD,2026-12-04)**:本节第 6 条「截断边界」(截断创建条目前先确认创建审计)与其「已知代价」**由 W0-32 取代**(创建审计改为随记录持久化的独立待办,截断不再需要确认);第 7 条精确白名单追加一个只减影响的写者(`settleCreationAudits`),见 W0-32 第 7 条。其余条目不变。
@@ -7261,6 +7265,22 @@ W9a(判官裁决的纯判定、读端口适配器、`rsi show` 段订正)落地�
 5. **`pitfall_unwired` 保留**:`RSI_GATE_REASONS` 枚举项、`PitfallUnwiredError`、`failureTriggerHits = 'unwired'` 的 G3 红、`facts-provider` 对该错误类的映射与终态效果豁免(不写墓碑 / 冷却)全部保留——历史上已以该码落终态的记录恢复仍走同一判定;接通后生产路径不再产生该码。已以 `pitfall_unwired` 终态的候选不复活;新 run 重提同内容得新候选 id,走真读口。
 6. **`g3_trigger` 是内容拒绝**:沿用 `gate_red` → `rejected` 写墓碑与冷却(与 `g3_sessions` / `g3_days` 同);只有 `pitfall_unwired` 豁免。
 7. **已知残余**:同一次 `gateFacts` 内 `replay` 与 `failureTriggerHits` 各读一次观测(不缓存,同 W0-40 第 17 条口径:不跨调用复用快照);每个踩坑候选在任何闸之前急切读取。
+
+#### W0-43 D2:候选证据摘要入权威记录,增影响入口统一改用授权令牌(2026-12-10;订正 W0-30 第 9 条、`facts-provider.ts` 的「已知缺口」;主代理 2026-12-10 裁定 1–4;承 W0-29、W0-30、W0-40)
+
+**状态**:编号为占位(合并前 `git grep "W0-4[3-9]" origin/*` 再核)。本条随 D2 分三段落地,**各条标生效子块**(S1-a / S1-b / S1-c;先例 W0-28):**S1-a** 只增加记录字段与比对,**生产零行为变化**(`RSI_AUTO_PHASE` 恒 0,个人步不被调用,生产至今没有任何候选记录);S1-b / S1-c 的条款在对应块落地前**不生效**。已发布条款原文不改,在原处加「订正见 W0-43」。无迁移(私有仓库文件 + git,非数据库)。
+
+1. **【S1-a】记录增 `evidence_sha256`(可选,`Sha256Schema`)**:`PersonalLifecycleRecord` 追加可选键 `evidence_sha256`;**创建时写入、之后不可变**(任何转移的输出与输入逐字节相同:有则同值,无则仍无)。值 = `sha256(canonicalJson(L))`,`L` = 来源提案 `evidence` 数组各条的 `{sig, excerpt}`(不含 `project_key`),按 `(sig, excerpt)` 的 UTF-16 码元序**二级排序**;重复条目保留。纯函数 `evidenceDigestOf`(`src/rsi/personal/evidence-digest.ts`)是唯一来源。
+2. **【S1-a】缺失语义 = 旧版记录 = 不参与增影响;不回填**(主代理裁定 3;相位恒 0,无存量):缺失时记录与本字段出现之前逐字节相同。`PersonalLifecycleRecordSchema` 是 `strictObject`,**老 reader 读到带新键的记录按 strict 失败**——即既有的整仓 fail-closed(同 W0-32 `creation_audit_pending` 先例);生产无存量记录,故无兼容窗口问题。
+3. **【S1-a】比对口径**:`FactsProvider.source` 在 `stagedMatchesRecord`(只管规则文件)之外,对**带摘要的记录**重算暂存提案证据摘要,不等 → 整体 `null`(既有语义:闸走 internal / 推进清零排队)。这堵上 W0-30 第 9 条与 `facts-provider.ts` 记载的缺口:「规则文件不变、仅把暂存提案的证据换成另一份且聚类签名相同」现可识别。
+4. **【S1-a】无摘要记录的分流**:`source` **不**因缺摘要而拒(否则减影响 / 回滚读被旧记录卡死);**增影响类**(`shadow_to_canary` / `grant` / `deploy_inject`)的读口改用 `growthEvidenceTrusted(sp, rec)`(摘要存在且重算相等),缺失 = 不可信 = 拒。判据与比对在 S1-a 落地;读口接线属 S1-b(此前这些 op 在 `claim` 恒 `growth_unwired`,不会被执行)。
+5. **【S1-b】op 扩展**:`GrowthClaimPort.claim` 去掉硬编码的 `op !== 'candidate_create'`,统一交 `evaluateGrowth` 按注入的 `GrowthStage.ops` 判 `growth_unwired`;`D3D_GROWTH_OPS` 逐项加 `shadow_to_canary`、`deploy_inject`、`grant`、`admission`,每加一项配「未装配的其它 op 仍 `growth_unwired`(零读口调用)」用例。`admission` 读口在 W10b 前恒 `wired:false`(`grant` / `admission` 在中间态恒拒)。
+6. **【S1-b】汇点提交前复核**:`grantCanary` / `stepAdmission` 在 tmp 写完并 fsync 之后、rename 之前调**强制传入**的复核回调(窄类型 `PreRenameGuard`;`round` 经闭包捕获):现读权威记录 `{id, content_sha256, lifecycle}`、purge journal、W9 `checkJudgeGrowth`、外部否决、`requireGrowth(pass, round, op)`(**消耗 pass**,成败都作废);任一失败丢弃 tmp、返回 `refused{growth_denied:<code>}`(与既有 refused 分支同形,不新增分支)。`stepAdmission` 无候选无 judge,单设 `admissionBeforeRename`。
+7. **【S1-c】`canary_pending_grant` = 派生态,不存盘**:记录 `lifecycle=canary` ∧ 无匹配的 `canary.json`(无文件或候选 id / sha 不符);订正 R21-4.4 对「记录 = canary 而无 canary.json」的隐含不允许;占评估名额;90 日到期走既有回滚;**不补发**,每轮重新 `evaluateGrowth({op:'grant', cand})` + 新 pass。
+8. **【S1-c】授予顺序**(主代理裁定 2):同轮先 `grantCanary`(写 `canary.json`)、再提交 `deploy_inject`(记录 `deploy_none_to_injected`)。grant 落盘后 deploy 失败的中间态由下一轮**只补** `deploy_inject`,消费侧 hint 现读兜底(不依赖记录 deploy 维度);均不得凭旧 journal 复活授权。须有该中间态的确定性崩溃点用例与变异锚点。
+9. **【S1-c】闭包门订正登记**(主代理裁定 4):授予汇点模块首次进入 worker 生产闭包。**只**在本条逐项登记放行项,精确到「文件:装配函数」;每处放行配负向用例(再多一个汇点 / 调用方即红);`stage/growth.ts` 冻结面不动;改到的检查面逐条写理由。登记表:(S1-c 落地时填写;S1-a / S1-b 不放行任何新引用。)
+10. **fail-closed 清单**:pass 缺 / 伪 / 非本回合 / 非本 op / 非本候选 / 已用过 / 锁已释放 → `growth_denied`,零写入;ops 未装配 → `growth_unwired`(先于任何其它码、零读口调用);reader 读失败 / 端口缺失 / 返回非法值 → 拒(沿用 `evaluateGrowth` 既有口径,不新增「读失败放行」);记录无摘要 → 增影响拒;授予之后的撤销不靠令牌(消费侧现读,已接受残余);写后复核**不做**(主代理裁定 1:D v4 §3.5 自述只缩窗口、不作依据)。
+11. **不变**:不改 `RSI_AUTO_PHASE`(恒 0);不新增能力键(`growth_guard` / `admission_writer` / `judge_source` 由提相位 PR 追加,本条只保证「缺则拒」)。
 
 #### W0 订正的合法 / 错误示例
 

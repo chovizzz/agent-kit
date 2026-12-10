@@ -188,6 +188,11 @@ export const PersonalLifecycleRecordSchema = z
     /** W0-2:创建时写入、之后不可变;缺失 = 旧版记录(不参与 G6 / shadow) */
     cluster_signature: RsiClusterSignatureSchema.optional(),
     /**
+     * W0-43:候选证据摘要(`sha256(canonicalJson(按 (sig, excerpt) 升序的 {sig, excerpt} 列表))`);创建时写入、之后不可变;
+     * 缺失 = 旧版记录 = 不参与增影响(与本字段出现之前的记录逐字节相同)。
+     */
+    evidence_sha256: Sha256Schema.optional(),
+    /**
      * W0-32:创建审计的独立待办(创建那次源提交一起持久化,不受 256 条窗口影响;审计行落地后由结算删键)。
      * 缺失 = 没有待办(与本字段出现之前的记录逐字节相同;清除 = 删键,不写 null)。内容恰为创建条目的 `at` 与 `idem_key`(其余字段是常量,审计行由它确定性派生)。
      */
