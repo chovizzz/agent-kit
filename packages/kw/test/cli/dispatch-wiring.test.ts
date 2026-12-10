@@ -46,6 +46,13 @@ describe('KW1h #1 默认装配:onBypass 与认领端口经延迟绑定接到 Bud
   it('真 compose 端到端:一次无 voucher 的派发 -> 退 4 E_BUDGET_VETO,账本 double_dispatch 恰 1', async () => {
     const e = cliEnv();
     expect((await e.run(['init', '--name', 'demo', '--fixture'])).code).toBe(0);
+    // 一次抽取失败不得先于预算否决把构建停掉:放宽失败率闸,让 verdict 的 double_dispatch 成为唯一否决原因
+    e.mem.overwrite(
+      CONFIG,
+      e.mem
+        .readText(CONFIG)
+        .replace('model:\n', 'model:\n  failure:\n    max_rate: 1\n    policy_stop_streak: 99\n'),
+    );
     let stripped = false;
     e.host.adapterFactory = (a) => {
       const x = a as unknown as { vouchers?: unknown; onBypass?: unknown };

@@ -126,7 +126,13 @@ describe('§12 每个退出码一条触发;非 0 退出 current 字节不变(E_C
       name: 'build 1:未预期内部错误(适配器抛非 KwError)',
       code: 1,
       setup: (e) => {
-        e.host.adapterFactory = (a) => new BoomAdapter({ script: a.script, verifier: a.verifier });
+        e.host.adapterFactory = (a) =>
+          new BoomAdapter({
+            script: a.script,
+            verifier: a.verifier,
+            vouchers: a.vouchers,
+            onBypass: a.onBypass,
+          });
       },
     },
     {
@@ -329,7 +335,12 @@ describe('T7.11a 构建前审批核对:适配器未被构造(M-APPROVAL-BUILD)',
     const c = { n: 0 };
     e.host.adapterFactory = (a) => {
       c.n++;
-      return new FakeModelAdapter({ script: a.script, verifier: a.verifier });
+      return new FakeModelAdapter({
+        script: a.script,
+        verifier: a.verifier,
+        vouchers: a.vouchers,
+        onBypass: a.onBypass,
+      });
     };
     return c;
   };
@@ -463,6 +474,8 @@ describe('T7.12 端到端:verify / curate 阶段的审批拒绝同样否决发�
       const inner = new FakeModelAdapter({
         script: a.script,
         verifier: a.verifier,
+        vouchers: a.vouchers,
+        onBypass: a.onBypass,
         ...(a.judge ? { judge: a.judge } : {}),
       });
       return {

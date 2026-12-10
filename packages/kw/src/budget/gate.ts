@@ -1,7 +1,7 @@
 import type { BudgetCfg } from '../config/types.js';
 import { KwError } from '../ports/errors.js';
 import type { Clock } from '../ports/fs.js';
-import type { DenyLayer, Scheduler } from '../ports/model.js';
+import type { DenyLayer, Scheduler, VoucherClaimer } from '../ports/model.js';
 import {
   activeReservations,
   attemptKey,
@@ -60,6 +60,8 @@ export interface BudgetGate {
   estimate(plan: CallPlan[], todayCharged?: number): Estimate;
   /** 适配器侧发现的旁路(无 voucher / 重复消费):进程内累计,在 verdict 的锁内落账为 violation(double_dispatch)。 */
   reportBypass(buildId: string): void;
+  /** 适配器侧认领 voucher 的窄端口(KW1h #1):按对象身份认领本 Gate 签发的凭证,并核 call_id 与请求大小。 */
+  claimVoucher: VoucherClaimer['claim'];
 }
 
 /**
@@ -90,7 +92,14 @@ export function createBudgetGate(d: BudgetGateDeps): BudgetGate {
     output_cap: r.output_cap,
     day: r.day,
     deadline: r.deadline,
-    voucher: vouchers.issue(r.build_id, r.call_id, r.attempt, r.tokens),
+    voucher: vouchers.issue(
+      r.build_id,
+      r.call_id,
+      r.attempt,
+      r.tokens,
+      r.input_upper,
+      r.output_cap,
+    ),
   });
 
   type Try = Reservation | Denied | { kind: 'busy' };
@@ -235,7 +244,10 @@ export function createBudgetGate(d: BudgetGateDeps): BudgetGate {
               code: 'double_dispatch',
               count: flushed,
             });
-            pending.delete(buildId);
+            // 读取时的值已落账;await 期间新到的上报不得丢:只减去已落账数(KW1h #2 评审)
+            const left = (pending.get(buildId) ?? 0) - flushed;
+            if (left > 0) pending.set(buildId, left);
+            else pending.delete(buildId);
           }
           const st = tx.replay();
           const violations = computeViolations(st, buildId, d.budget);
@@ -285,6 +297,7 @@ export function createBudgetGate(d: BudgetGateDeps): BudgetGate {
     },
 
     reportBypass,
+    claimVoucher: (v, x) => vouchers.claim(v, x),
   };
 }
 

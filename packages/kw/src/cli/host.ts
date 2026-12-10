@@ -1,4 +1,5 @@
-import type { AuthVerifier, ModelAdapter, Scheduler } from '../ports/model.js';
+import type { AuthVerifier, ModelAdapter, Scheduler, VoucherClaimer } from '../ports/model.js';
+import type { BypassReport } from '../adapters/dispatch.js';
 import type { Clock, FsPort } from '../ports/fs.js';
 import type { ValidatedConfig } from '../config/types.js';
 import type { FakeScript } from '../adapters/fake.js';
@@ -7,7 +8,11 @@ import type { SupportJudge } from '../ports/types.js';
 /** 适配器工厂(测试接缝:T7.11a 用计数工厂断言审批不符时「从未被调用」)。 */
 export type AdapterFactory = (a: {
   cfg: ValidatedConfig;
+  /** 只含 verify 的运行时窄端口(拿不到 authorize / check)。 */
   verifier: AuthVerifier;
+  /** voucher 认领端口(绑定前一律 forged);旁路上报只计无 voucher / 无授权。 */
+  vouchers: VoucherClaimer;
+  onBypass: BypassReport;
   script: FakeScript;
   judge?: SupportJudge;
   /** 脚本 delay_ms 的休眠(走 host.scheduler;signal 触发即返回)。 */

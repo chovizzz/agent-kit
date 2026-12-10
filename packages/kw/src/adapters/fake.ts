@@ -5,6 +5,7 @@ import type {
   ModelRequest,
   ModelResult,
   Usage,
+  VoucherClaimer,
 } from '../ports/model.js';
 import { KwError } from '../ports/errors.js';
 import { canonicalJson } from '../util/hash.js';
@@ -148,6 +149,8 @@ export function parseFakeScript(v: unknown): FakeScript {
 export type FakeAdapterDeps = {
   script: FakeScript;
   verifier: AuthVerifier;
+  /** voucher 认领端口(KW1h #1):必传,缺失则任何派发都被拒。 */
+  vouchers: VoucherClaimer;
   onBypass?: BypassReport;
   /** purpose=verify 且脚本无匹配时,由判定器应答(声明式 judge_script 的落点)。 */
   judge?: SupportJudge;
@@ -183,7 +186,13 @@ export class FakeModelAdapter implements ModelAdapter {
   }
 
   async call(req: ModelRequest, signal: AbortSignal): Promise<ModelResult> {
-    const refused = checkDispatch(req, this.d.verifier, this.d.onBypass);
+    const refused = checkDispatch(req, {
+      adapterId: this.id,
+      verifier: this.d.verifier,
+      vouchers: this.d.vouchers,
+      inputUpperBound: (r) => this.inputUpperBound(r),
+      onBypass: this.d.onBypass,
+    });
     if (refused) return refused;
     this.calls++;
     const idx = this.d.script.responses.findIndex((r) => matches(r.match, req));

@@ -1,4 +1,10 @@
-import type { AuthVerifier, ModelAdapter, ModelRequest, ModelResult } from '../ports/model.js';
+import type {
+  AuthVerifier,
+  ModelAdapter,
+  ModelRequest,
+  ModelResult,
+  VoucherClaimer,
+} from '../ports/model.js';
 import { checkDispatch } from './dispatch.js';
 import type { BypassReport } from './dispatch.js';
 
@@ -16,6 +22,7 @@ export type TransportAdapterDeps = {
   bound: 'enforced' | 'none';
   transport: Transport;
   verifier: AuthVerifier;
+  vouchers: VoucherClaimer;
   onBypass?: BypassReport;
 };
 
@@ -50,13 +57,20 @@ export function interpretStatus(status: number, body: string): ModelResult {
  * 没有 voucher / 无效授权 -> 不发送(与 fake 同一套 checkDispatch)。
  */
 export function createTransportAdapter(d: TransportAdapterDeps): ModelAdapter {
+  const inputUpperBound = (r: Pick<ModelRequest, 'system' | 'user'>): number =>
+    new TextEncoder().encode(r.system).length + new TextEncoder().encode(r.user).length;
   return {
     id: d.id,
     bound: d.bound,
-    inputUpperBound: (r) =>
-      new TextEncoder().encode(r.system).length + new TextEncoder().encode(r.user).length,
+    inputUpperBound,
     async call(req: ModelRequest, signal: AbortSignal): Promise<ModelResult> {
-      const refused = checkDispatch(req, d.verifier, d.onBypass);
+      const refused = checkDispatch(req, {
+        adapterId: d.id,
+        verifier: d.verifier,
+        vouchers: d.vouchers,
+        inputUpperBound,
+        onBypass: d.onBypass,
+      });
       if (refused) return refused;
       try {
         const r = await d.transport.post(

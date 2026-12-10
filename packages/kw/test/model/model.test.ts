@@ -113,6 +113,7 @@ describe('估算与 reserve 共用同一个单次预留量函数(§7.7)', () => 
     const adapter = new FakeModelAdapter({
       script: scriptOf({ ok: { text: '{}' } }),
       verifier: approvals,
+      vouchers: { claim: () => 'forged' }, // 本用例的预算桩恒拒,适配器不会被调用
     });
     const asked: Array<{ input_upper: number; output_cap: number }> = [];
     const clock = new ManualClock();

@@ -4,7 +4,8 @@
  */
 import { FakeModelAdapter, parseFakeScript } from '../adapters/fake.js';
 import type { FakeScript } from '../adapters/fake.js';
-import { assertBuildApproval, createApprovalGate } from '../approval/gate.js';
+import { assertBuildApproval, createApprovalGate, createAuthVerifier } from '../approval/gate.js';
+import type { BypassReport } from '../adapters/dispatch.js';
 import { createBudgetGate } from '../budget/gate.js';
 import type { BudgetGate } from '../budget/gate.js';
 import { createFileLedger } from '../budget/ledger.js';
@@ -26,7 +27,13 @@ import { createReleaseReader } from '../publish/reader.js';
 import type { Timer } from '../publish/types.js';
 import { KwError } from '../ports/errors.js';
 import type { FsPort } from '../ports/fs.js';
-import type { ApprovalGate, Destination, ModelAdapter, ModelPurpose } from '../ports/model.js';
+import type {
+  ApprovalGate,
+  Destination,
+  ModelAdapter,
+  ModelPurpose,
+  VoucherClaimer,
+} from '../ports/model.js';
 import type { SupportJudge } from '../ports/types.js';
 import type { PipelineDeps } from '../pipeline/pipeline.js';
 import { createScanner } from '../scan/scanner.js';
@@ -94,6 +101,8 @@ const defaultFactory: AdapterFactory = (a) =>
   new FakeModelAdapter({
     script: a.script,
     verifier: a.verifier,
+    vouchers: a.vouchers,
+    onBypass: a.onBypass,
     sleep: a.sleep,
     ...(a.judge ? { judge: a.judge } : {}),
   });
@@ -111,8 +120,42 @@ function abortableSleep(
   });
 }
 
+/**
+ * 适配器侧派发端口的延迟绑定(KW1h #1):适配器在 BudgetGate 之前构造,所以认领端口与旁路上报先交一个壳,
+ * `bind` 时再接到 Gate。未绑定时认领一律 `forged`(无从认领即拒);绑定前的旁路上报累计后在 bind 时 flush。
+ * `voucher_reused` 不在此计:Gate 在认领时已自己计一次(只在一处计数,不双计)。
+ */
+export type DispatchWiring = {
+  vouchers: VoucherClaimer;
+  onBypass: BypassReport;
+  bind(budget: Pick<BudgetGate, 'reportBypass' | 'claimVoucher'>, buildId: string): void;
+};
+
+export function createDispatchWiring(): DispatchWiring {
+  let bound: { budget: Pick<BudgetGate, 'reportBypass' | 'claimVoucher'>; buildId: string } | null =
+    null;
+  let early = 0;
+  return {
+    vouchers: {
+      claim: (v, x) => (bound ? bound.budget.claimVoucher(v, x) : 'forged'),
+    },
+    onBypass: (kind) => {
+      // MUTATION-ANCHOR: M-BYPASS-WIRE
+      if (kind === 'voucher_reused') return;
+      if (bound) bound.budget.reportBypass(bound.buildId);
+      else early++;
+    },
+    bind(budget, buildId): void {
+      if (bound) throw new KwError('E_INTERNAL', { reason: 'dispatch_wiring_rebound' });
+      bound = { budget, buildId };
+      for (; early > 0; early--) budget.reportBypass(buildId);
+    },
+  };
+}
+
 export type Approved = {
   gate: ApprovalGate;
+  dispatch: DispatchWiring;
   adapter: ModelAdapter;
   dest: Destination;
   categories: string[];
@@ -141,14 +184,18 @@ export async function approveAndConstruct(cfg: ValidatedConfig, host: CliHost): 
       ? undefined
       : judgeFromScript(parseJudgeScript(await readFixtureJson(cfg, host.fs, fake.judge_script)));
   const make = host.adapterFactory ?? defaultFactory;
+  const dispatch = createDispatchWiring();
   const adapter = make({
     cfg,
-    verifier: gate,
+    // 适配器只拿 verify(运行时隔离,不是类型收窄):拿不到 authorize / check
+    verifier: createAuthVerifier(gate),
+    vouchers: dispatch.vouchers,
+    onBypass: dispatch.onBypass,
     script,
     sleep: (ms, signal) => abortableSleep(host.scheduler, ms, signal),
     ...(judge ? { judge } : {}),
   });
-  return { gate, adapter, dest, categories };
+  return { gate, dispatch, adapter, dest, categories };
 }
 
 export function timerOf(host: Pick<CliHost, 'scheduler'>): Timer {
@@ -239,6 +286,7 @@ export function wirePipeline(
     adapterBound: a.adapter.bound,
     scheduler: host.scheduler,
   });
+  a.dispatch.bind(budget, buildId);
   const model = createModelPipeline({
     budget,
     approvals: a.gate,
@@ -297,7 +345,7 @@ export function wirePipeline(
     }),
     extractor,
     verifier: createEvidenceVerifier({ cfg, judge, auth, scanner: createScanner(cfg.egress.scan) }),
-    merger: createMerger(auth),
+    merger: createMerger({ verify: (r) => auth.verify(r) }),
     curator,
     denials: {
       extract: () => extractor.stats.denied,

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { authorizeSend, createApprovalGate } from '../../src/approval/gate.js';
 import { checkDispatch } from '../../src/adapters/dispatch.js';
+import type { DispatchDeps } from '../../src/adapters/dispatch.js';
 import { FakeModelAdapter, parseFakeScript } from '../../src/adapters/fake.js';
 import { createTransportAdapter, interpretStatus } from '../../src/adapters/transport.js';
 import type { Transport } from '../../src/adapters/transport.js';
@@ -23,10 +24,26 @@ const auth = (): SendAuthorization => {
   if ('kind' in a) throw new Error('denied');
   return a;
 };
-const voucher = (): DispatchVoucher => {
-  const st = { used: false };
-  return { id: 'v', consume: () => consumeOnce(st, () => undefined) };
-};
+// 经真 issuer 签发(KW1h #1:适配器只认 Gate 签发的 voucher 对象);额度放宽,绑定语义见 dispatch-bind.test.ts
+const issuer0 = createVoucherIssuer(new Uint8Array(32), () => undefined);
+let attemptNo = 0;
+const voucher = (callId = 'c'): DispatchVoucher =>
+  issuer0.issue('b', callId, attemptNo++, 2000, 1000, 1000);
+const deps = (over: Partial<DispatchDeps> = {}): DispatchDeps => ({
+  adapterId: 'fake',
+  verifier: gate,
+  vouchers: issuer0,
+  inputUpperBound: () => 41,
+  ...over,
+});
+const R = (x: Partial<ModelRequest>): Partial<ModelRequest> => ({
+  purpose: 'extract',
+  call_id: 'c',
+  system: 's',
+  user: 'u'.repeat(40),
+  max_output_tokens: 10,
+  ...x,
+});
 const req = (over: Partial<ModelRequest> = {}): ModelRequest => ({
   purpose: 'extract',
   system: 's',
@@ -129,10 +146,10 @@ describe('voucher(§7.3)', () => {
   });
   it('issuer:同键签发返回同一对象(消费状态共享);不同 attempt / tokens 是不同凭证', () => {
     const iss = createVoucherIssuer(new Uint8Array(32), () => undefined);
-    const a = iss.issue('b', 'c', 1, 100);
-    expect(iss.issue('b', 'c', 1, 100)).toBe(a);
-    expect(iss.issue('b', 'c', 2, 100).id).not.toBe(a.id);
-    expect(iss.issue('b', 'c', 1, 101).id).not.toBe(a.id);
+    const a = iss.issue('b', 'c', 1, 100, 60, 40);
+    expect(iss.issue('b', 'c', 1, 100, 60, 40)).toBe(a);
+    expect(iss.issue('b', 'c', 2, 100, 60, 40).id).not.toBe(a.id);
+    expect(iss.issue('b', 'c', 1, 101, 61, 40).id).not.toBe(a.id);
     expect(a.id).toMatch(/^[0-9a-f]{64}$/);
   });
 });
@@ -141,18 +158,23 @@ describe('checkDispatch(M-BUDGET-NOVOUCHER 的函数级见证)', () => {
   it('无 voucher / 重复消费 / 无授权 / mac 不符 -> 拒绝且上报;全部有效 -> null', () => {
     const seen: string[] = [];
     const report = (k: string): void => void seen.push(k);
-    expect(checkDispatch({ auth: auth() }, gate, report)).toMatchObject({ code: 'no_voucher' });
+    expect(checkDispatch(R({ auth: auth() }), deps({ onBypass: report }))).toMatchObject({
+      code: 'no_voucher',
+    });
     const v = voucher();
     const a = auth();
-    expect(checkDispatch({ voucher: v, auth: a }, gate, report)).toBeNull();
-    expect(checkDispatch({ voucher: v, auth: a }, gate, report)).toMatchObject({
+    expect(checkDispatch(R({ voucher: v, auth: a }), deps({ onBypass: report }))).toBeNull();
+    expect(checkDispatch(R({ voucher: v, auth: a }), deps({ onBypass: report }))).toMatchObject({
       code: 'voucher_reused',
     });
-    expect(checkDispatch({ voucher: voucher() }, gate, report)).toMatchObject({
+    expect(checkDispatch(R({ voucher: voucher() }), deps({ onBypass: report }))).toMatchObject({
       code: 'no_authorization',
     });
     expect(
-      checkDispatch({ voucher: voucher(), auth: { ...a, nonce: 'x' } }, gate, report),
+      checkDispatch(
+        R({ voucher: voucher(), auth: { ...a, nonce: 'x' } }),
+        deps({ onBypass: report }),
+      ),
     ).toMatchObject({
       code: 'no_authorization',
     });
@@ -162,17 +184,19 @@ describe('checkDispatch(M-BUDGET-NOVOUCHER 的函数级见证)', () => {
     const seen: string[] = [];
     const report = (k: string): void => void seen.push(k);
     // @ts-expect-error verifier 是必传端口,不能缺省(缺省即「无从验证而放行」的 fail-open)
-    expect(() => checkDispatch({ voucher: voucher(), auth: auth() }, undefined, report)).toThrow();
+    expect(() => checkDispatch(R({ voucher: voucher(), auth: auth() }), undefined)).toThrow();
     // @ts-expect-error 构造 FakeModelAdapter 同样必须给 verifier
     void new FakeModelAdapter({ script: scriptOf({ ok: { text: '{}' } }) });
     expect(
-      checkDispatch({ voucher: voucher(), auth: { ...auth(), mac: '0'.repeat(64) } }, gate, report),
+      checkDispatch(
+        R({ voucher: voucher(), auth: { ...auth(), mac: '0'.repeat(64) } }),
+        deps({ onBypass: report }),
+      ),
     ).toMatchObject({ code: 'no_authorization' });
     expect(
       checkDispatch(
-        { voucher: voucher(), auth: null as unknown as SendAuthorization },
-        gate,
-        report,
+        R({ voucher: voucher(), auth: null as unknown as SendAuthorization }),
+        deps({ onBypass: report }),
       ),
     ).toMatchObject({ code: 'no_authorization' });
     expect(seen).toEqual(['no_authorization', 'no_authorization']);
@@ -192,9 +216,8 @@ describe('checkDispatch(M-BUDGET-NOVOUCHER 的函数级见证)', () => {
       },
     } as unknown as typeof gate;
     const r = checkDispatch(
-      { voucher: voucher(), auth: bad as unknown as SendAuthorization },
-      permissive,
-      (k) => void seen.push(k),
+      R({ voucher: voucher(), auth: bad as unknown as SendAuthorization }),
+      deps({ verifier: permissive, onBypass: (k) => void seen.push(k) }),
     );
     expect(r).toEqual({
       kind: 'protocol_error',
@@ -212,14 +235,16 @@ describe('checkDispatch(M-BUDGET-NOVOUCHER 的函数级见证)', () => {
         return true;
       },
     } as unknown as typeof gate;
-    expect(checkDispatch({ voucher: voucher(), auth: auth() }, permissive, undefined)).toBeNull();
+    expect(
+      checkDispatch(R({ voucher: voucher(), auth: auth() }), deps({ verifier: permissive })),
+    ).toBeNull();
     expect(verifyCalls).toBe(1);
   });
 });
 
 describe('FakeModelAdapter(§6.5)', () => {
   const mk = (script: ReturnType<typeof scriptOf>, extra = {}) =>
-    new FakeModelAdapter({ script, verifier: gate, ...extra });
+    new FakeModelAdapter({ script, verifier: gate, vouchers: issuer0, ...extra });
 
   it('steps 按调用顺序逐步消耗,用尽后重复最后一步;同 call_id 重复调用也步进', async () => {
     const f = mk(scriptOf({ ok: { text: 'one' } }, { policy_refusal: { code: 'p' } }));
@@ -373,6 +398,7 @@ describe('T7.11b 发送前核对与禁重定向', () => {
       bound: 'enforced',
       transport,
       verifier: approvals,
+      vouchers: issuer0,
     });
     const a = approvals.authorize(
       { adapter: 'gw', endpoint: 'https://a.example', account: 'acct' },
@@ -424,10 +450,11 @@ describe('T7.11b 发送前核对与禁重定向', () => {
   it('传输适配器同样要求 voucher 与有效授权(无则不发送)', async () => {
     let posts = 0;
     const adapter = createTransportAdapter({
-      id: 'gw',
+      id: 'fake', // 默认授权签给 fake 适配器的目的地;适配器 id 必须与授权的 destination.adapter 一致
       bound: 'enforced',
       transport: { post: async () => (posts++, { status: 200, body: '{"text":"x"}' }) },
       verifier: gate,
+      vouchers: issuer0,
     });
     expect(await adapter.call({ ...req(), voucher: undefined } as never, sig())).toMatchObject({
       code: 'no_voucher',

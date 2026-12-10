@@ -24,7 +24,12 @@ describe('KW1h #3 CLI 装配:delay_ms 经 host.scheduler 真等待,不静默失�
     let got: FactoryArgs | undefined;
     e.host.adapterFactory = (a) => {
       got = a;
-      return new FakeModelAdapter({ script: a.script, verifier: a.verifier });
+      return new FakeModelAdapter({
+        script: a.script,
+        verifier: a.verifier,
+        vouchers: a.vouchers,
+        onBypass: a.onBypass,
+      });
     };
     await approveAndConstruct(await e.cfg(), e.host);
     expect(got?.sleep).toBeTypeOf('function');

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { FakeModelAdapter, parseFakeScript } from '../../src/adapters/fake.js';
 import type { FakeScript } from '../../src/adapters/fake.js';
 import { KwError } from '../../src/ports/errors.js';
-import type { AuthVerifier } from '../../src/ports/model.js';
+import type { AuthVerifier, VoucherClaimer } from '../../src/ports/model.js';
 
 const one = (step: unknown): unknown => ({ responses: [{ match: {}, steps: [step] }] });
 const codeOf = (fn: () => unknown): string => {
@@ -72,15 +72,18 @@ describe('KW1h #3 parseFakeScript 逐步深验(M-FAKE-SCRIPT-DEEP):脚本是信�
 
 describe('KW1h #3 delay_ms 不得静默失效', () => {
   const verifier = {} as AuthVerifier;
+  const vouchers = { claim: () => 'forged' } as const as VoucherClaimer;
   const script: FakeScript = {
     responses: [{ match: {}, steps: [{ delay_ms: 5, ok: { text: 'x' } }] }],
   };
   it('脚本含 delay_ms 而适配器没有 sleep -> 构造即 E_CONFIG(fail-closed,不跳过等待)', () => {
-    expect(codeOf(() => new FakeModelAdapter({ script, verifier }))).toBe('E_CONFIG:fake_script');
+    expect(codeOf(() => new FakeModelAdapter({ script, verifier, vouchers }))).toBe(
+      'E_CONFIG:fake_script',
+    );
   });
   it('有 sleep 则构造通过', () => {
     expect(
-      () => new FakeModelAdapter({ script, verifier, sleep: async () => undefined }),
+      () => new FakeModelAdapter({ script, verifier, vouchers, sleep: async () => undefined }),
     ).not.toThrow();
   });
 });

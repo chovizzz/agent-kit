@@ -1,6 +1,11 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { Approval } from '../config/types.js';
-import type { ApprovalDenied, ApprovalGate, SendAuthorization } from '../ports/model.js';
+import type {
+  ApprovalDenied,
+  ApprovalGate,
+  AuthVerifier,
+  SendAuthorization,
+} from '../ports/model.js';
 import { canonicalJson } from '../util/hash.js';
 import { checkApproval, normalizeOrigin } from './check.js';
 import type { Destination, Purpose } from './check.js';
@@ -12,6 +17,33 @@ export type ApprovalGateDeps = {
   gateKey?: Uint8Array;
   newNonce?: () => string;
 };
+
+const isStr = (x: unknown): x is string => typeof x === 'string';
+
+/** 信任边界:验证端先核形状,再算 mac(categories 必为 string[]、destination 三字段必为 string)。 */
+function wellFormed(a: SendAuthorization): boolean {
+  const d = a.destination as unknown;
+  if (typeof d !== 'object' || d === null) return false;
+  const dd = d as Record<string, unknown>;
+  return (
+    isStr(dd['adapter']) &&
+    isStr(dd['endpoint']) &&
+    isStr(dd['account']) &&
+    Array.isArray(a.categories) &&
+    a.categories.every(isStr) &&
+    isStr(a.purpose) &&
+    isStr(a.nonce)
+  );
+}
+
+/**
+ * 适配器 / Merger 拿到的验证端:运行时只含 `verify` 的冻结闭包对象(KW1h #2;M-VERIFIER-NARROW)。
+ * 类型上的 `Pick<>` 不隔离运行时——把整个 gate 交出去,持有者仍可 `authorize`。
+ */
+export function createAuthVerifier(gate: AuthVerifier): AuthVerifier {
+  // MUTATION-ANCHOR: M-VERIFIER-NARROW
+  return Object.freeze({ verify: (a: SendAuthorization): boolean => gate.verify(a) });
+}
 
 /**
  * ApprovalGate(CONTRACT §1.5 / §6.3):`check` 为纯判定(1a 的 checkApproval);`authorize` 以 check 为准,
@@ -48,11 +80,19 @@ export function createApprovalGate(d: ApprovalGateDeps): ApprovalGate {
         purpose,
         nonce: newNonce(),
       };
-      return Object.freeze({ ...body, mac: macOf(body) });
+      // 深冻结:destination 与 categories 同样不可改(契约「不可变」不只冻外层)
+      return Object.freeze({
+        destination: Object.freeze(body.destination),
+        categories: Object.freeze(body.categories),
+        purpose: body.purpose,
+        nonce: body.nonce,
+        mac: macOf(body),
+      });
     },
     verify(a: SendAuthorization): boolean {
       if (typeof a !== 'object' || a === null || typeof a.mac !== 'string') return false;
       if (!/^[0-9a-f]{64}$/.test(a.mac)) return false;
+      if (!wellFormed(a)) return false;
       const { mac, ...rest } = a;
       let want: Buffer;
       try {
