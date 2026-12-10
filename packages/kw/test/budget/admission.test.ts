@@ -77,15 +77,37 @@ describe('KW1h Q2 已结算 / 他进程签发的预留:幂等返回不变,但凭
 });
 
 describe('KW1h #7 并发准入:严格 FIFO,now 在锁内读,只吞 E_LEDGER_BUSY', () => {
-  it('max_concurrency=1:B、C 先排队,A 结算瞬间到达的 D 不得插队 -> 顺序 B,C,D', async () => {
+  it('max_concurrency=1:B、C 先排队,A 结算落账的瞬间到达的 D 不得插队 -> 顺序 B,C,D', async () => {
     const e = makeBudgetEnv({ budget: { max_concurrency: 1 } });
-    const a = await reserved(e, 'A');
+    // 确定性交错:A 的结算事务一结束(wake 之前),同步发起 D 的 reserve
+    let onSettled: (() => void) | null = null;
+    const lw: LedgerPort = {
+      ...e.ledger,
+      withLock: async (f) => {
+        const out = await e.ledger.withLock(f);
+        const go = onSettled;
+        onSettled = null;
+        go?.();
+        return out;
+      },
+    };
+    const gate = createBudgetGate({
+      ledger: lw,
+      clock: e.clock,
+      budget: { ...BUDGET, max_concurrency: 1 },
+      timeoutMs: 120_000,
+      corpus: 'fixture',
+      adapterBound: 'enforced',
+      scheduler: e.sched,
+    });
+    const first = await gate.reserve(rr('A'));
+    if (first.kind !== 'reserved') throw new Error('denied A');
     const order: string[] = [];
     const run = (id: string): Promise<void> =>
-      e.gate.reserve(rr(id)).then(async (r) => {
+      gate.reserve(rr(id)).then(async (r) => {
         if (r.kind !== 'reserved') throw new Error(`denied ${id}`);
         order.push(id);
-        await e.gate.settle(r, { kind: 'aborted' });
+        await gate.settle(r, { kind: 'aborted' });
       });
     const pb = run('B');
     await tick();
@@ -93,9 +115,12 @@ describe('KW1h #7 并发准入:严格 FIFO,now 在锁内读,只吞 E_LEDGER_BUSY
     const pc = run('C');
     await tick();
     await tick();
-    const sa = e.gate.settle(a, { kind: 'aborted' });
-    const pd = run('D');
-    await Promise.all([sa, pb, pc, pd]);
+    let pd: Promise<void> = Promise.resolve();
+    onSettled = () => {
+      pd = run('D');
+    };
+    await gate.settle(first, { kind: 'aborted' });
+    await Promise.all([pb, pc, pd]);
     expect(order).toEqual(['B', 'C', 'D']);
   });
   it('now 在持锁后才读:锁等待期间跨午夜,预留的 day / deadline 以持锁时刻为准', async () => {
@@ -130,7 +155,10 @@ describe('KW1h #7 并发准入:严格 FIFO,now 在锁内读,只吞 E_LEDGER_BUSY
     const flaky: LedgerPort = {
       ...e.ledger,
       withLock: (f) => {
-        if (boom) throw new KwError('E_LEDGER_CORRUPT', { reason: 'test' });
+        if (boom) {
+          boom = false; // 只让「超时后的最后核对」这一次失败;之后的写入正常,这样吞错会表现为记 deny(concurrency)
+          throw new KwError('E_LEDGER_CORRUPT', { reason: 'test' });
+        }
         return e.ledger.withLock(f);
       },
     };
