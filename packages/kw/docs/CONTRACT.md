@@ -1222,7 +1222,9 @@ export type RecordVerifier = Pick<RecordAuthenticator, 'verify'>;   // Merger �
 export interface ModelAdapter { /* §6.1 */ }
 export type Purpose = 'extract' | 'verify' | 'curate' | 'storage' | 'export';   // §1.5
 export type Destination = { adapter: string; endpoint: string; account: string };   // endpoint 比对前先规范化为 scheme://host:port
-export type SendAuthorization = { destination: Destination; categories: string[]; purpose: Purpose; nonce: string; mac: string };  // §6.3，不可变
+// §6.3，不可变
+export type SendAuthorization =
+  { destination: Destination; categories: string[]; purpose: Purpose; nonce: string; mac: string };
 export type ApprovalDenied = { kind: 'denied'; layer: 'approval'; code: 'E_APPROVAL_DESTINATION' | 'E_APPROVAL_MISSING' };
 export interface ApprovalGate {
   // 纯判定（1a 已实现：approval/check.ts）。用于构建前核对（§6.3 边界 (a)，由组合根 / Pipeline 在构建开始前调用）
