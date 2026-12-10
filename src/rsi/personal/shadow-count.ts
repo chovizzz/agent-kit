@@ -63,22 +63,44 @@ export function shadowEnteredAt(rec: Pick<PersonalLifecycleRecord, 'transitions'
   return null;
 }
 
-/** 一个会话的信号是否命中签名 */
+/**
+ * 命中签名的「命中信号」:tool 签名 = 失败后重试对里的**重试调用**(模式在它出现时才完成),lesson 签名 = 命中的教训信号。
+ * (自 `analysis/measures.ts` 下沉到此:shadow 命中、G6 回放、G3 踩坑 trigger 命中与资格同一份判定,W0-2。)
+ */
+export function signatureHitSignals(
+  signature: ClusterSignature,
+  signals: readonly LoadedSignal[],
+): LoadedSignal[] {
+  const cls = classifySignals(signals);
+  if (signature.kind === 'tool') {
+    return cls.retryPairs
+      .filter(
+        (p) =>
+          p.tool === signature.tool_name &&
+          (signature.tool_error_class === undefined ||
+            p.failure.tool_error_class === signature.tool_error_class),
+      )
+      .map((p) => p.retry);
+  }
+  const rep = new Set(signature.rep_tokens);
+  return cls.lessons.filter(
+    (l) => jaccard(tokenSet(l.excerpt_redacted), rep) >= RSI_LESSON_JACCARD,
+  );
+}
+
+export function signatureHitCount(
+  signature: ClusterSignature,
+  signals: readonly LoadedSignal[],
+): number {
+  return signatureHitSignals(signature, signals).length;
+}
+
+/** 一个会话的信号是否命中签名(有命中 ⇔ 命中信号数 > 0) */
 export function sessionHitsSignature(
   signature: ClusterSignature,
   signals: readonly LoadedSignal[],
 ): boolean {
-  const cls = classifySignals(signals);
-  if (signature.kind === 'tool') {
-    return cls.retryPairs.some(
-      (p) =>
-        p.tool === signature.tool_name &&
-        (signature.tool_error_class === undefined ||
-          p.failure.tool_error_class === signature.tool_error_class),
-    );
-  }
-  const rep = new Set(signature.rep_tokens);
-  return cls.lessons.some((l) => jaccard(tokenSet(l.excerpt_redacted), rep) >= RSI_LESSON_JACCARD);
+  return signatureHitSignals(signature, signals).length > 0;
 }
 
 interface PerSession {
@@ -125,4 +147,27 @@ export function firstReadyDay(signature: ClusterSignature, obs: ShadowObservatio
     }
   }
   return null;
+}
+
+/**
+ * G3 踩坑 trigger 的命中数(W0-42):观测内「有观测会话」(按 `session_ref` 去重)里命中签名的**命中信号数**;
+ * 同一信号记录(`sig_id`)重复出现只计一次。信号只取属于这些会话的(会话资格由观测端口判定,与 G6 同人群)。
+ */
+export function countSignatureHitEvents(
+  signature: ClusterSignature,
+  obs: ShadowObservation,
+): number {
+  const wanted = new Set(obs.sessions.map((s) => s.session_ref));
+  const bySession = new Map<string, LoadedSignal[]>();
+  for (const s of obs.signals) {
+    if (!wanted.has(s.session_ref)) continue;
+    const l = bySession.get(s.session_ref);
+    if (l === undefined) bySession.set(s.session_ref, [s]);
+    else l.push(s);
+  }
+  const ids = new Set<string>();
+  for (const list of bySession.values()) {
+    for (const h of signatureHitSignals(signature, list)) ids.add(h.sig_id);
+  }
+  return ids.size;
 }

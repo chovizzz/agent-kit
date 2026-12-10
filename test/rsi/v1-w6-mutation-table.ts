@@ -986,7 +986,9 @@ export const V1_W6_MUTATIONS: readonly V1W6Mutation[] = [
   {
     id: 'hit_signal_is_failure',
     clause: 'W6b R21-6.7:tool 签名的命中信号是重试调用(变异:取失败信号)',
-    edits: [swap(MEAS, '.map((p) => p.retry);', '.map((p) => p.failure);')],
+    edits: [
+      swap('src/rsi/personal/shadow-count.ts', '.map((p) => p.retry);', '.map((p) => p.failure);'),
+    ],
     tests: [T_MEAS],
     expectRed: ['W6b tool 签名的命中信号'],
     mustKill: ['W6b tool 签名的命中信号'],
