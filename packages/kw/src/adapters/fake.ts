@@ -43,6 +43,69 @@ const STEP_KEYS = [
 ];
 const bad = (path: string): KwError => new KwError('E_CONFIG', { path, reason: 'fake_script' });
 
+const isObjR = (x: unknown): x is Record<string, unknown> =>
+  typeof x === 'object' && x !== null && !Array.isArray(x);
+const isNat = (x: unknown): x is number =>
+  typeof x === 'number' && Number.isSafeInteger(x) && x >= 0;
+const RESULT_KEYS = ['ok', 'policy_refusal', 'retryable', 'protocol_error', 'usage_unknown'];
+const CAUSES = ['timeout', 'rate_limit', 'server_error', 'network'];
+
+/** usage:`{kind:'unknown'}` 或 `{kind:'exact', input_tokens, output_tokens}`(均为非负安全整数;正数超额是合法脚本,§6.5)。 */
+function checkUsage(u: unknown, path: string): void {
+  if (!isObjR(u)) throw bad(path);
+  if (u['kind'] === 'unknown') {
+    if (Object.keys(u).length !== 1) throw bad(path);
+    return;
+  }
+  if (
+    u['kind'] !== 'exact' ||
+    Object.keys(u).some((k) => !['kind', 'input_tokens', 'output_tokens'].includes(k)) ||
+    !isNat(u['input_tokens']) ||
+    !isNat(u['output_tokens'])
+  )
+    throw bad(path);
+}
+
+/** 单步逐键深验(M-FAKE-SCRIPT-DEEP):result 键恰好一个(或仅 hang),delay_ms 非负整数,各分支字段类型 / 枚举。 */
+function parseStep(s: unknown, path: string): void {
+  if (!isObjR(s) || Object.keys(s).some((k) => !STEP_KEYS.includes(k))) throw bad(path);
+  const results = Object.keys(s).filter((k) => RESULT_KEYS.includes(k));
+  const hang = s['hang'];
+  if (hang !== undefined && hang !== true) throw bad(`${path}.hang`);
+  if (results.length + (hang === true ? 1 : 0) !== 1) throw bad(path);
+  if (s['delay_ms'] !== undefined && !isNat(s['delay_ms'])) throw bad(`${path}.delay_ms`);
+  const exactKeys = (o: unknown, allowed: string[], p: string): Record<string, unknown> => {
+    if (!isObjR(o) || Object.keys(o).some((k) => !allowed.includes(k))) throw bad(p);
+    return o;
+  };
+  if (s['ok'] !== undefined) {
+    const o = exactKeys(s['ok'], ['text', 'usage'], `${path}.ok`);
+    if (typeof o['text'] !== 'string') throw bad(`${path}.ok.text`);
+    if (o['usage'] !== undefined) checkUsage(o['usage'], `${path}.ok.usage`);
+  }
+  if (s['policy_refusal'] !== undefined) {
+    const o = exactKeys(s['policy_refusal'], ['code'], `${path}.policy_refusal`);
+    if (typeof o['code'] !== 'string') throw bad(`${path}.policy_refusal.code`);
+  }
+  if (s['protocol_error'] !== undefined) {
+    const o = exactKeys(s['protocol_error'], ['code'], `${path}.protocol_error`);
+    if (typeof o['code'] !== 'string') throw bad(`${path}.protocol_error.code`);
+  }
+  if (s['usage_unknown'] !== undefined) {
+    const o = exactKeys(s['usage_unknown'], ['text'], `${path}.usage_unknown`);
+    if (o['text'] !== undefined && typeof o['text'] !== 'string')
+      throw bad(`${path}.usage_unknown.text`);
+  }
+  if (s['retryable'] !== undefined) {
+    const o = exactKeys(s['retryable'], ['cause', 'retry_after_ms', 'usage'], `${path}.retryable`);
+    if (typeof o['cause'] !== 'string' || !CAUSES.includes(o['cause']))
+      throw bad(`${path}.retryable.cause`);
+    if (o['retry_after_ms'] !== undefined && !isNat(o['retry_after_ms']))
+      throw bad(`${path}.retryable.retry_after_ms`);
+    if (o['usage'] !== undefined) checkUsage(o['usage'], `${path}.retryable.usage`);
+  }
+}
+
 /** fake 脚本是文件输入(信任边界):运行时严格校验形状与未知键。 */
 export function parseFakeScript(v: unknown): FakeScript {
   const isObj = (x: unknown): x is Record<string, unknown> =>
@@ -75,10 +138,8 @@ export function parseFakeScript(v: unknown): FakeScript {
       throw bad(`responses[${i}].match.chunk_ids`);
     const steps = r['steps'];
     if (!Array.isArray(steps) || steps.length === 0) throw bad(`responses[${i}].steps`);
-    for (const [j, s] of (steps as unknown[]).entries()) {
-      if (!isObj(s) || Object.keys(s).some((k) => !STEP_KEYS.includes(k)))
-        throw bad(`responses[${i}].steps[${j}]`);
-    }
+    for (const [j, s] of (steps as unknown[]).entries())
+      parseStep(s, `responses[${i}].steps[${j}]`);
     return { match: m as FakeMatch, steps: steps as FakeStep[] };
   });
   return { responses };
@@ -108,6 +169,12 @@ export class FakeModelAdapter implements ModelAdapter {
   private readonly counters: number[];
 
   constructor(private readonly d: FakeAdapterDeps) {
+    // fail-closed:脚本要求等待却没有 sleep,不静默跳过(KW1h #3)
+    if (
+      d.sleep === undefined &&
+      d.script.responses.some((r) => r.steps.some((s) => s.delay_ms !== undefined))
+    )
+      throw bad('delay_ms');
     this.counters = d.script.responses.map(() => 0);
   }
 

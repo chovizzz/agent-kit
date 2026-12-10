@@ -1,6 +1,6 @@
 import { estimatePlan } from '../budget/gate.js';
 import { dailyCharged, dayOf } from '../budget/accounting.js';
-import { replayText } from '../budget/ledger-core.js';
+import { replayBytes } from '../budget/ledger-core.js';
 import type { CallPlan, Estimate } from '../budget/types.js';
 import { chunkFile } from '../chunk/chunker.js';
 import type { ValidatedConfig } from '../config/types.js';
@@ -48,7 +48,7 @@ export async function todayChargedReadOnly(
   // 只有「文件不存在」才是 0;符号链接 / 非常规文件 / 超限 / I/O 错误一律上抛(fail-closed,不把未知当作额度充足)
   const b = await readSmallFile(d.fs, `${d.cfg.paths.data_dir}/ledger/usage.jsonl`);
   if (b === null) return 0;
-  const st = replayText(new TextDecoder().decode(b)).state;
+  const st = replayBytes(b).state;
   return dailyCharged(st, dayOf(d.clock.now(), d.cfg.model.budget.timezone, st.lastDay));
 }
 

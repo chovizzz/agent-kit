@@ -34,11 +34,15 @@ describe('KW1h #5 journal 解码顺序:字节层切分后只严格解码完整�
   it('完整部分含非法 UTF-8 -> E_STORE_CORRUPT journal_utf8', () => {
     const b = enc.encode(row('intent', 1)).slice();
     b[3] = 0xff;
-    expect(() => parseJournal(b)).toThrowError(expect.objectContaining({ code: 'E_STORE_CORRUPT' }));
+    expect(() => parseJournal(b)).toThrowError(
+      expect.objectContaining({ code: 'E_STORE_CORRUPT' }),
+    );
   });
   it('文件头 BOM:不被吞掉,按损坏处理(goodBytes 不漂移)', () => {
     const b = cat(new Uint8Array([0xef, 0xbb, 0xbf]), enc.encode(row('intent', 1)));
-    expect(() => parseJournal(b)).toThrowError(expect.objectContaining({ code: 'E_STORE_CORRUPT' }));
+    expect(() => parseJournal(b)).toThrowError(
+      expect.objectContaining({ code: 'E_STORE_CORRUPT' }),
+    );
   });
   it('纯 ASCII 撕裂尾:行为不变', () => {
     const complete = enc.encode(row('intent', 1));

@@ -57,7 +57,8 @@ export function makeModelEnv(
     script: o.script,
     verifier: approvals,
     ...(o.judge ? { judge: o.judge } : {}),
-    ...(o.hold ? { sleep: () => o.hold as Promise<void> } : {}),
+    // KW1h:脚本含 delay_ms 而无 sleep 会被适配器构造拒绝;缺省给立即返回的虚拟休眠
+    sleep: o.hold ? () => o.hold as Promise<void> : async () => undefined,
   });
   const dest = { current: FAKE_DEST };
   const pipeline = createModelPipeline({

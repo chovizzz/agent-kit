@@ -2,7 +2,8 @@ import { readSmallFile, writeNewFile } from '../fs/util.js';
 import { KwError } from '../ports/errors.js';
 import type { FsPort } from '../ports/fs.js';
 import { FsExistsError } from '../ports/fs.js';
-import { canonicalJson, utf8 } from '../util/hash.js';
+import { splitComplete } from '../util/bytes.js';
+import { canonicalJson, decodeStrict, utf8 } from '../util/hash.js';
 import { cmpKey } from './order.js';
 import type { JournalRow, Pointer } from './types.js';
 
@@ -60,8 +61,10 @@ export function tupleEq(
 
 export type Journal = {
   rows: JournalRow[];
-  /** 末行无 `\n` 的撕裂尾部(无则 '')。 */
+  /** 末行无 `\n` 的撕裂尾部(无则 '';尾部可能是半个 UTF-8 字符,此串仅作显示,备份 / 比对用 tornBytes)。 */
   torn: string;
+  /** 撕裂尾部原始字节(KW1h #5)。 */
+  tornBytes?: Uint8Array;
   /** 最后一个完整行(含 `\n`)之前的字节数。 */
   goodBytes: number;
   exists: boolean;
@@ -101,15 +104,15 @@ function parseRow(line: string): JournalRow {
 /** 解析 + 文法校验:intent 之后只能是同元组的 done / abort(或末行未决);done 的 commit_seq 连续、提交序严格递增。 */
 export function parseJournal(bytes: Uint8Array | null): Journal {
   if (bytes === null) return { rows: [], torn: '', goodBytes: 0, exists: false };
-  let text: string;
+  // 字节层切分(KW1h #5):先找最后一个 0x0A,只对完整部分严格解码;BOM 保留(解析失败即 CORRUPT),偏移取字节数
+  const { complete: completeBytes, tail } = splitComplete(bytes);
+  let complete: string;
   try {
-    text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    complete = decodeStrict(completeBytes);
   } catch {
     throw corrupt('journal_utf8');
   }
-  const cut = text.lastIndexOf('\n');
-  const complete = cut < 0 ? '' : text.slice(0, cut + 1);
-  const torn = text.slice(cut + 1);
+  const torn = tail.length === 0 ? '' : new TextDecoder().decode(tail);
   const rows = complete === '' ? [] : complete.slice(0, -1).split('\n').map(parseRow);
   let pending: JournalRow | null = null;
   let lastDone: JournalRow | null = null;
@@ -127,7 +130,7 @@ export function parseJournal(bytes: Uint8Array | null): Journal {
       }
     }
   }
-  return { rows, torn, goodBytes: utf8(complete).length, exists: true };
+  return { rows, torn, tornBytes: tail, goodBytes: completeBytes.length, exists: true };
 }
 
 export async function readJournal(fs: FsPort, path: string): Promise<Journal> {

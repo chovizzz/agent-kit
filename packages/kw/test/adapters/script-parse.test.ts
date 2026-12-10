@@ -9,7 +9,8 @@ const codeOf = (fn: () => unknown): string => {
   try {
     fn();
   } catch (e) {
-    if (e instanceof KwError) return `${e.code}:${String((e.detail as { reason?: string })?.reason)}`;
+    if (e instanceof KwError)
+      return `${e.code}:${String((e.detail as { reason?: string })?.reason)}`;
     return 'other';
   }
   return 'none';
@@ -17,8 +18,14 @@ const codeOf = (fn: () => unknown): string => {
 
 describe('KW1h #3 parseFakeScript 逐步深验(M-FAKE-SCRIPT-DEEP):脚本是信任边界', () => {
   it.each([
-    ['ok.usage 负 input', { ok: { text: 'x', usage: { kind: 'exact', input_tokens: -5, output_tokens: 1 } } }],
-    ['ok.usage 小数', { ok: { text: 'x', usage: { kind: 'exact', input_tokens: 1.5, output_tokens: 1 } } }],
+    [
+      'ok.usage 负 input',
+      { ok: { text: 'x', usage: { kind: 'exact', input_tokens: -5, output_tokens: 1 } } },
+    ],
+    [
+      'ok.usage 小数',
+      { ok: { text: 'x', usage: { kind: 'exact', input_tokens: 1.5, output_tokens: 1 } } },
+    ],
     ['ok.usage 缺 output', { ok: { text: 'x', usage: { kind: 'exact', input_tokens: 1 } } }],
     ['ok.usage 未知 kind', { ok: { text: 'x', usage: { kind: 'big' } } }],
     ['ok.text 非串', { ok: { text: 5 } }],
@@ -27,7 +34,15 @@ describe('KW1h #3 parseFakeScript 逐步深验(M-FAKE-SCRIPT-DEEP):脚本是信�
     ['两个 result 键', { ok: { text: 'x' }, hang: true }],
     ['policy_refusal.code 非串', { policy_refusal: { code: 1 } }],
     ['retryable.cause 非枚举', { retryable: { cause: 'meteor' } }],
-    ['retryable.usage 负', { retryable: { cause: 'timeout', usage: { kind: 'exact', input_tokens: 0, output_tokens: -1 } } }],
+    [
+      'retryable.usage 负',
+      {
+        retryable: {
+          cause: 'timeout',
+          usage: { kind: 'exact', input_tokens: 0, output_tokens: -1 },
+        },
+      },
+    ],
     ['retryable.retry_after_ms 负', { retryable: { cause: 'timeout', retry_after_ms: -1 } }],
     ['protocol_error.code 缺', { protocol_error: {} }],
     ['usage_unknown.text 非串', { usage_unknown: { text: 1 } }],
@@ -48,7 +63,9 @@ describe('KW1h #3 parseFakeScript 逐步深验(M-FAKE-SCRIPT-DEEP):脚本是信�
     expect(() => parseFakeScript(one({ delay_ms: 5, ok: { text: 'x' } }))).not.toThrow();
     expect(() => parseFakeScript(one({ hang: true }))).not.toThrow();
     expect(() =>
-      parseFakeScript(one({ retryable: { cause: 'rate_limit', retry_after_ms: 10, usage: { kind: 'unknown' } } })),
+      parseFakeScript(
+        one({ retryable: { cause: 'rate_limit', retry_after_ms: 10, usage: { kind: 'unknown' } } }),
+      ),
     ).not.toThrow();
   });
 });

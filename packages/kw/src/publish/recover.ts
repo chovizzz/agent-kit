@@ -2,6 +2,7 @@ import { readSmallFile, writeNewFile } from '../fs/util.js';
 import { KwError } from '../ports/errors.js';
 import type { FsPort } from '../ports/fs.js';
 import { FsExistsError, FsNotFoundError } from '../ports/fs.js';
+import { bytesEqual } from '../util/bytes.js';
 import { utf8 } from '../util/hash.js';
 import { appendRow, readJournal, tupleEq } from './journal.js';
 import { layout } from './layout.js';
@@ -18,7 +19,8 @@ const dec = new TextDecoder();
 /** C5:撕裂行复制到 `journal.jsonl.torn-<ts>`(同内容已存在则复用),再 ftruncate 到最后完整行末;可重入。 */
 async function healTornJournal(env: RecoverEnv, l: Layout): Promise<boolean> {
   const j = await readJournal(env.fs, l.journal);
-  if (j.torn === '') return false;
+  const tornBytes = j.tornBytes ?? utf8(j.torn);
+  if (tornBytes.length === 0) return false;
   const dh = await env.fs.opendir(l.root);
   let names: string[];
   try {
@@ -28,19 +30,28 @@ async function healTornJournal(env: RecoverEnv, l: Layout): Promise<boolean> {
   } finally {
     await dh.close();
   }
-  let have = false;
+  let have: string | null = null;
   for (const n of names) {
     const b = await readSmallFile(env.fs, `${l.root}/${n}`);
-    if (b !== null && dec.decode(b) === j.torn) have = true;
+    if (b !== null && bytesEqual(b, tornBytes)) have = n;
   }
-  if (!have) {
+  if (have !== null) {
+    // 复用备份:不假定上轮已落盘,先 fsync 备份文件与目录项
+    const bf = await env.fs.open(`${l.root}/${have}`, 'append');
+    try {
+      await env.fs.fsync(bf);
+    } finally {
+      await env.fs.close(bf);
+    }
+    await env.fs.fsyncDir(l.root);
+  } else {
     const stamp = env.clock.now().toISOString().replace(/[-:.]/g, '');
     for (let i = 0; ; i++) {
       try {
         await writeNewFile(
           env.fs,
           `${l.root}/journal.jsonl.torn-${stamp}${i === 0 ? '' : `-${i}`}`,
-          utf8(j.torn),
+          tornBytes,
         );
         break;
       } catch (e) {

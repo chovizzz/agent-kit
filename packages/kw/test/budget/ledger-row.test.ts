@@ -100,10 +100,7 @@ describe('KW1h #4 写入端同一套校验:非法条目不落盘', () => {
       'settle charged NaN',
       { ...(SETTLE as object), charged: Number.NaN } as unknown as LedgerEntry,
     ],
-    [
-      'settle 无 reserve',
-      { ...(SETTLE as object), call_id: 'zzz' } as unknown as LedgerEntry,
-    ],
+    ['settle 无 reserve', { ...(SETTLE as object), call_id: 'zzz' } as unknown as LedgerEntry],
   ];
   const mk = () => {
     const mem = new MemFs();

@@ -112,9 +112,11 @@ export function createBudgetGate(d: BudgetGateDeps): BudgetGate {
         await tx.append({ t: 'deny', build_id: r.build_id, layer, purpose: r.purpose });
         return { kind: 'denied', layer };
       };
-      if (n > d.budget.call_max_tokens) return deny('call');
-      if (buildCharged(st, r.build_id) + n > d.budget.build_max_tokens) return deny('build');
-      if (dailyCharged(st, day) + n > d.budget.daily_max_tokens) return deny('daily');
+      // 比较一律写成「!(x <= max) 即拒」:NaN 不会让上限悄悄失效(KW1h #4 第二道;M-LEDGER-NAN-GUARD)
+      // MUTATION-ANCHOR: M-LEDGER-NAN-GUARD
+      if (!(n <= d.budget.call_max_tokens)) return deny('call');
+      if (!(buildCharged(st, r.build_id) + n <= d.budget.build_max_tokens)) return deny('build');
+      if (!(dailyCharged(st, day) + n <= d.budget.daily_max_tokens)) return deny('daily');
       if (activeReservations(st, now.getTime()) >= d.budget.max_concurrency)
         return { kind: 'busy' }; // 排队,不是违规;等待超时才记 deny(concurrency)
       const deadline = new Date(now.getTime() + d.timeoutMs).toISOString();

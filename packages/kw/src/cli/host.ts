@@ -10,6 +10,8 @@ export type AdapterFactory = (a: {
   verifier: AuthVerifier;
   script: FakeScript;
   judge?: SupportJudge;
+  /** 脚本 delay_ms 的休眠(走 host.scheduler;signal 触发即返回)。 */
+  sleep: (ms: number, signal: AbortSignal) => Promise<void>;
 }) => ModelAdapter;
 
 /**

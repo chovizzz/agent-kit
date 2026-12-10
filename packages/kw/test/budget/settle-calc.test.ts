@@ -14,10 +14,7 @@ describe('KW1h #3 settleCalc 净化(M-SETTLE-USAGE-VALID):任何适配器都碰�
     ['Infinity', { kind: 'exact', input_tokens: Number.POSITIVE_INFINITY, output_tokens: 3 }],
     ['字符串', { kind: 'exact', input_tokens: '5', output_tokens: 3 }],
     ['缺 output', { kind: 'exact', input_tokens: 5 }],
-    [
-      '和溢出安全整数',
-      { kind: 'exact', input_tokens: Number.MAX_SAFE_INTEGER, output_tokens: 5 },
-    ],
+    ['和溢出安全整数', { kind: 'exact', input_tokens: Number.MAX_SAFE_INTEGER, output_tokens: 5 }],
     ['未知 kind', { kind: 'weird' }],
     ['缺失 usage', undefined],
     ['null usage', null],

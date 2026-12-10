@@ -12,8 +12,7 @@ import type { Approval, ValidatedConfig } from '../config/types.js';
 import { openUnderRoot } from '../config/validate.js';
 import { createEvidenceVerifier } from '../evidence/verifier.js';
 import { createAuthenticator } from '../evidence/auth.js';
-import { judgeFromScript } from '../evidence/judge.js';
-import type { JudgeScript } from '../evidence/judge.js';
+import { judgeFromScript, parseJudgeScript } from '../evidence/judge.js';
 import { createMerger } from '../merge/merger.js';
 import { createModelCurator } from '../model/curate.js';
 import { createModelCandidateSource } from '../model/extract.js';
@@ -82,25 +81,35 @@ async function readFixtureJson(cfg: ValidatedConfig, fs: FsPort, path: string): 
       path.slice(s.root.length + 1).split('/'),
     );
     if (b === null) break;
-    return JSON.parse(new TextDecoder().decode(b));
+    try {
+      return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(b));
+    } catch {
+      throw new KwError('E_CONFIG', { path, reason: 'script_json' }); // 脚本是文件输入:语法 / 编码错误按配置错误处理
+    }
   }
   throw new KwError('E_FIXTURE_CONDITION', { reason: 'script_unreadable' });
-}
-
-function parseJudgeScript(v: unknown): JudgeScript {
-  const o = v as { rules?: unknown; default?: unknown } | null;
-  if (typeof o !== 'object' || o === null || !Array.isArray(o.rules)) {
-    throw new KwError('E_CONFIG', { path: 'model.fake.judge_script', reason: 'shape' });
-  }
-  return o as JudgeScript;
 }
 
 const defaultFactory: AdapterFactory = (a) =>
   new FakeModelAdapter({
     script: a.script,
     verifier: a.verifier,
+    sleep: a.sleep,
     ...(a.judge ? { judge: a.judge } : {}),
   });
+
+/** 虚拟 / 真实调度器上的可中止休眠:到期或 signal 触发即返回(delay_ms 不得静默失效)。 */
+function abortableSleep(
+  sch: Pick<CliHost['scheduler'], 'sleep'>,
+  ms: number,
+  signal: AbortSignal,
+): Promise<void> {
+  if (signal.aborted) return Promise.resolve();
+  return new Promise<void>((res) => {
+    signal.addEventListener('abort', () => res(), { once: true });
+    void sch.sleep(ms).then(res, res);
+  });
+}
 
 export type Approved = {
   gate: ApprovalGate;
@@ -132,7 +141,13 @@ export async function approveAndConstruct(cfg: ValidatedConfig, host: CliHost): 
       ? undefined
       : judgeFromScript(parseJudgeScript(await readFixtureJson(cfg, host.fs, fake.judge_script)));
   const make = host.adapterFactory ?? defaultFactory;
-  const adapter = make({ cfg, verifier: gate, script, ...(judge ? { judge } : {}) });
+  const adapter = make({
+    cfg,
+    verifier: gate,
+    script,
+    sleep: (ms, signal) => abortableSleep(host.scheduler, ms, signal),
+    ...(judge ? { judge } : {}),
+  });
   return { gate, adapter, dest, categories };
 }
 
