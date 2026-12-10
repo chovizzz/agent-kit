@@ -749,9 +749,7 @@ describe('隐私扫描(ROADMAP 放行线 7):合成敏感标记不出现在工具
     await init(e);
     // 植入文件让 --estimate 的单次调用估算超过默认 call_max_tokens(estimate 保守:超限即退 4,
     // 见 main.ts);把单次上限放宽到仍低于 build 上限,使 estimate / build 都真正成功
-    editYaml(e, (y) =>
-      relaxFailure(y).replace(/call_max_tokens: \d+/, 'call_max_tokens: 1000000'),
-    );
+    editYaml(e, (y) => relaxFailure(y).replace(/call_max_tokens: \d+/, 'call_max_tokens: 1000000'));
     const planted = `${FIXTURE_ROOT}/docs-secret.md`;
     e.mem.writeFile(
       planted,
