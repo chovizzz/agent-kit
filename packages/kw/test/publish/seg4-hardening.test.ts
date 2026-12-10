@@ -271,21 +271,26 @@ describe('R4#5 readFact 形状(摘要自洽且已提交的 facts.json)', () => {
     expect((await p.pub.publish(req)).kind).toBe('committed');
     return { e, p };
   }
+  const GOOD = {
+    page: 'p',
+    anchor: 'a',
+    entity: { type: 't', key: 'k' },
+    attribute: 'a',
+    scope: '',
+    outcome: 'current',
+    rows: [],
+  };
+  const ROW = { row_id: 'x', status: 'current', reason: '', value: 'v', evidence: [] };
   it.each([
     ['记录为 null', { 'f-1': null }],
-    [
-      'facts 是数组',
-      [{ entity: { type: 't', key: 'k' }, attribute: 'a', outcome: 'current', rows: [] }],
-    ],
-    ['记录缺 entity', { 'f-1': { attribute: 'a', outcome: 'current', rows: [] } }],
-    [
-      'outcome 非法',
-      { 'f-1': { entity: { type: 't', key: 'k' }, attribute: 'a', outcome: 'x', rows: [] } },
-    ],
-    [
-      'rows 不是数组',
-      { 'f-1': { entity: { type: 't', key: 'k' }, attribute: 'a', outcome: 'current', rows: {} } },
-    ],
+    ['facts 是数组', [GOOD]],
+    ['记录缺 entity', { 'f-1': { ...GOOD, entity: undefined } }],
+    ['outcome 非法', { 'f-1': { ...GOOD, outcome: 'x' } }],
+    ['rows 不是数组', { 'f-1': { ...GOOD, rows: {} } }],
+    ['缺 page', { 'f-1': { ...GOOD, page: undefined } }],
+    ['缺 scope', { 'f-1': { ...GOOD, scope: undefined } }],
+    ['行缺 row_id', { 'f-1': { ...GOOD, rows: [{ ...ROW, row_id: undefined }] } }],
+    ['行 evidence 含非对象', { 'f-1': { ...GOOD, rows: [{ ...ROW, evidence: [null] }] } }],
   ])('%s -> E_RELEASE_TAMPERED(fact_shape),不返回 null', async (_n, facts) => {
     const { p } = await withFacts(facts);
     const h = await p.reader().open();
@@ -295,16 +300,8 @@ describe('R4#5 readFact 形状(摘要自洽且已提交的 facts.json)', () => {
       detail: { reason: 'fact_shape' },
     });
   });
-  it('对照:形状正确的记录照常返回', async () => {
-    const good = {
-      page: 'p',
-      anchor: 'a',
-      entity: { type: 't', key: 'k' },
-      attribute: 'a',
-      scope: '',
-      outcome: 'current',
-      rows: [],
-    };
+  it('对照:形状正确的记录(含一行)照常返回', async () => {
+    const good = { ...GOOD, rows: [ROW] };
     const { p } = await withFacts({ 'f-1': good });
     const h = await p.reader().open();
     await expect(h.readFact('f-1')).resolves.toEqual(good);
@@ -382,5 +379,29 @@ describe('租约续期竞态(R4 小项 / R8 小项)', () => {
     ticks[0]?.();
     await flush();
     expect(e.mem.list(leaseDir)).toHaveLength(0);
+  });
+});
+
+describe('#10 另一个 FsPort 上签发的证明(同路径串)不能绕过锁内复算', () => {
+  it('目标存储里没有该版本 -> E_RELEASE_TAMPERED(cas_release_missing),不写 intent', async () => {
+    const { e, prove } = await setup();
+    const g8 = await prove(8); // 证明在 e.mem 上签发
+    const other = makePubEnv(); // 另一份存储(同样的根路径串),只发布了 g7
+    await other.proc().pub.publish(await other.req(7, 0));
+    const store = createLocalPointerStore(other.proc().deps);
+    const cur = (await store.read()) as Pointer;
+    const j = other.mem.readText(`${STORE}/journal.jsonl`);
+    await expect(
+      store.compareAndSet(
+        { commit_seq: cur.commit_seq },
+        { ...g8.next, commit_seq: cur.commit_seq + 1 },
+        g8.proof,
+      ),
+    ).rejects.toMatchObject({
+      code: 'E_RELEASE_TAMPERED',
+      detail: { reason: 'cas_release_missing' },
+    });
+    expect(other.mem.readText(`${STORE}/journal.jsonl`)).toBe(j);
+    expect(e.mem.exists(STORE)).toBe(true);
   });
 });

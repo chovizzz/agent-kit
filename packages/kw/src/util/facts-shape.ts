@@ -15,15 +15,15 @@ export function parseFactRecord(v: unknown): FactRecord {
   if (!isObj(v)) throw tampered();
   const e = v['entity'];
   if (!isObj(e) || typeof e['type'] !== 'string' || typeof e['key'] !== 'string') throw tampered();
-  if (typeof v['attribute'] !== 'string') throw tampered();
+  if (['page', 'anchor', 'attribute', 'scope'].some((k) => typeof v[k] !== 'string'))
+    throw tampered();
   if (typeof v['outcome'] !== 'string' || !OUTCOMES.has(v['outcome'])) throw tampered();
   const rows = v['rows'];
   if (!Array.isArray(rows)) throw tampered();
   for (const r of rows) {
     if (
       !isObj(r) ||
-      typeof r['status'] !== 'string' ||
-      typeof r['value'] !== 'string' ||
+      ['row_id', 'status', 'reason', 'value'].some((k) => typeof r[k] !== 'string') ||
       !Array.isArray(r['evidence']) ||
       !r['evidence'].every(isObj)
     )

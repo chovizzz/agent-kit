@@ -7,7 +7,7 @@ import type { Layout } from './layout.js';
 import { lastDoneOf, parseJournal, parsePointer, pendingOf, tupleEq } from './journal.js';
 import type { Journal } from './journal.js';
 import { cmpKey, keyOf, maxKey } from './order.js';
-import { matchesAnchor, parseReleaseJson, recomputeReleaseSha } from './release-json.js';
+import { parseReleaseJson, recomputeReleaseSha, sameReleaseTuple } from './release-json.js';
 import type { Anchor, JournalRow, Key, Pointer } from './types.js';
 
 const corrupt = (reason: string): KwError => new KwError('E_STORE_CORRUPT', { reason });
@@ -53,7 +53,7 @@ export async function checkReleaseTuple(fs: FsPort, l: Layout, t: Anchor): Promi
     const rel = parseReleaseJson(bytes);
     // MUTATION-ANCHOR: M-X1-RECOMPUTE
     if (recomputeReleaseSha(rel) !== rel.release_sha256) return 'mismatch';
-    return matchesAnchor(rel, t) ? 'ok' : 'mismatch';
+    return sameReleaseTuple(rel, t) ? 'ok' : 'mismatch';
   } catch {
     return 'mismatch';
   }

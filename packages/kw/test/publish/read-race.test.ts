@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { readSmallFile } from '../../src/fs/util.js';
+import { acquireOwnedLock } from '../../src/lock/owned-lock.js';
 import { isKwError } from '../../src/ports/errors.js';
 import type { FsPort } from '../../src/ports/fs.js';
 import { layout } from '../../src/publish/layout.js';
@@ -85,5 +86,36 @@ describe('无锁读取与 rename 覆盖的交错(KW1h Seg4)', () => {
     await expect(readPointer(mem, l)).rejects.toSatisfy((e: unknown) =>
       isKwError(e, 'E_STORE_CORRUPT'),
     );
+  });
+});
+
+describe('锁文件读取与对方 release / 重新加锁的交错(readOwner 经 readSmallFile)', () => {
+  it('持锁者在 lstat 与 open 之间解锁 -> 重试后读到「无锁」,本方取得锁,而不是 E_LOCK_UNCLASSIFIED', async () => {
+    const mem = new MemFs();
+    mem.mkdirp(ROOT);
+    const lock = `${ROOT}/.lock`;
+    mem.writeFile(lock, JSON.stringify({ pid: 4242, host: 'h', nonce: 'other', ts: 'x' }));
+    let n = 0;
+    const fs = Object.create(mem) as FsPort;
+    (fs as { open: FsPort['open'] }).open = async (p, m, perm) => {
+      if (p === lock && m === 'read' && n++ === 0) await mem.unlink(lock);
+      return mem.open(p, m, perm);
+    };
+    let now = 0;
+    const h = await acquireOwnedLock({
+      fs,
+      clock: { now: () => new Date(now) },
+      path: lock,
+      host: 'h',
+      pid: 1,
+      timeoutMs: 1000,
+      isPidAlive: () => true,
+      sleep: async (ms) => {
+        now += ms;
+      },
+      newNonce: () => `n${++now}`,
+    });
+    expect(h.nonce).toMatch(/^n/);
+    expect(n).toBeGreaterThan(0);
   });
 });

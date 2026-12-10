@@ -101,6 +101,61 @@ describe('真子进程(NodeFs + 临时目录)', () => {
     expect(existsSync(join(root, '.lock'))).toBe(false);
   });
 
+  it('T6.3b 真进程:读者进程无锁循环 read / highWaterMark,同时写者连续 rename 覆盖 current:读者从不见 E_STORE_CORRUPT(KW1h readSmallFile 重试的真盘见证)', async () => {
+    const base = tmpRoot('kw-t63b-');
+    roots.push(base);
+    const src = transpileSrc(join(base, 'dist'));
+    const root = join(base, 'store');
+    mkdirSync(join(root, 'releases'), { recursive: true, mode: 0o700 });
+    chmodSync(root, 0o700);
+    const N = 120;
+    const rels: ReleaseJson[] = [];
+    for (let i = 1; i <= N; i++) rels.push(writeRelease(root, `r${i}`, i));
+    const store = createLocalPointerStore({
+      fs: new NodeFs(),
+      root,
+      clock: { now: () => new Date() },
+      host: 'real',
+      pid: process.pid,
+      isPidAlive: () => true,
+      sleep: async () => undefined,
+      newNonce: () => `w-${Math.random().toString(36).slice(2)}`,
+      lockTimeoutMs: 20000,
+    });
+    const ready = join(base, 'ready');
+    const stop = join(base, 'stop');
+    const reader = runNode(join(import.meta.dirname, 'child', 'read-child.mjs'), [
+      src,
+      JSON.stringify({ root, ready, stop }),
+    ]);
+    const fs = new NodeFs();
+    const commit = async (i: number, expectSeq: number | null): Promise<void> => {
+      const rel = rels[i - 1] as ReleaseJson;
+      const r = await store.compareAndSet(
+        expectSeq === null ? { absent: true } : { commit_seq: expectSeq },
+        {
+          v: 1,
+          release_id: rel.release_id,
+          generation: rel.generation,
+          revision: 0,
+          release_sha256: rel.release_sha256,
+          commit_seq: i,
+        },
+        await verifyPrefix(fs, join(root, 'releases', rel.release_id), rel),
+      );
+      expect(r).toEqual({ ok: true });
+    };
+    await commit(1, null);
+    for (let t = 0; !existsSync(ready) && t < 2000; t++) await new Promise((r) => setTimeout(r, 5));
+    for (let i = 2; i <= N; i++) await commit(i, i - 1);
+    writeFileSync(stop, '');
+    const out = await reader;
+    expect(out.code, out.err).toBe(0);
+    const res = JSON.parse(out.out) as { reads: number; nbad: number; bad: string[] };
+    expect(res.bad).toEqual([]);
+    expect(res.reads).toBeGreaterThan(0);
+  }, 90_000);
+
   it('T7.5 真进程:两个进程共享 data_dir,每日上限只够其一:合计 charged ≤ daily_max,第二个 Denied(daily)', async () => {
     const base = tmpRoot('kw-t75-');
     roots.push(base);

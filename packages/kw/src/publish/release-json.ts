@@ -90,9 +90,8 @@ export function recomputeReleaseSha(rel: ReleaseJson): string {
   return sha256Hex(canonicalJson(body));
 }
 
-/** 与信任锚逐字段核对(只自洽不够:页面与清单被一起重写后仍自洽,但与信任锚不符)。Reader / X1 / CAS 共用这一个比较。 */
-export function matchesAnchor(rel: ReleaseJson, a: Anchor): boolean {
-  // MUTATION-ANCHOR: M-READ-ANCHOR
+/** 清单与元组(信任锚 / 指针 / CAS 的 next)逐字段相等:Reader、X1、CAS 锁内复算共用这一个比较。 */
+export function sameReleaseTuple(rel: ReleaseJson, a: Anchor): boolean {
   return (
     rel.release_id === a.release_id &&
     rel.generation === a.generation &&

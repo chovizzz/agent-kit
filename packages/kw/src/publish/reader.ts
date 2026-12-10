@@ -7,7 +7,7 @@ import { canonicalJson, sha256Hex, utf8 } from '../util/hash.js';
 import { factsMapOf, parseFactRecord } from '../util/facts-shape.js';
 import { isSafeId, layout } from './layout.js';
 import type { Layout } from './layout.js';
-import { matchesAnchor, parseReleaseJson, recomputeReleaseSha } from './release-json.js';
+import { parseReleaseJson, recomputeReleaseSha, sameReleaseTuple } from './release-json.js';
 import { assertConsistent, loadState } from './state.js';
 import type { StoreState } from './state.js';
 import type { Anchor, Pointer, ReleaseHandle, ReleaseReader, StoreEnv, Timer } from './types.js';
@@ -47,7 +47,11 @@ export function anchorFor(id: string, st: StoreState): Anchor | null {
   return null;
 }
 
-export { matchesAnchor };
+/** 与信任锚逐字段核对(只自洽不够:页面与清单被一起重写后仍自洽,但与信任锚不符)。 */
+export function matchesAnchor(rel: ReleaseJson, a: Anchor): boolean {
+  // MUTATION-ANCHOR: M-READ-ANCHOR
+  return sameReleaseTuple(rel, a);
+}
 
 /** readPage 的读时摘要校验。 */
 export function verifyPageBytes(e: ReleaseFileEntry, bytes: Uint8Array): void {
