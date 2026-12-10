@@ -46,7 +46,7 @@ function world() {
     verifier: approvals,
     vouchers,
     onBypass: (k) => void seen.push(k),
-  } as never);
+  });
   const issue = async (
     callId = 'c',
     inUpper = IN_UPPER,
