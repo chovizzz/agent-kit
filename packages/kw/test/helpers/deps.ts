@@ -53,13 +53,35 @@ const NET_MODS = new Set([
   'vm',
 ]);
 
+/**
+ * KW2 裁定 3:断网 / 依赖闸的文件级窄例外(键 = 相对 src/ 的精确路径,子目录同名文件不继承)。
+ * 禁止集不变,只放行这两个驱动文件各自需要的模块;任何新增条目都是对检查面的改动,须经验收逐条核。
+ */
+export const NET_ALLOW: Readonly<Record<string, readonly string[]>> = {
+  'adapters/http-transport.ts': ['http', 'https'],
+  'adapters/cli-runner.ts': ['child_process'],
+};
+const netAllowed = (rel: string, bare: string): boolean =>
+  Object.prototype.hasOwnProperty.call(NET_ALLOW, rel) && (NET_ALLOW[rel] ?? []).includes(bare);
+
+/** 断网源码断言(offline.test.ts):src/ 里引用网络 / 子进程模块的文件(扣除 NET_ALLOW 的精确例外)。 */
+export function netImportHits(files: ReadonlyArray<{ rel: string; text: string }>): string[] {
+  return files.flatMap((f) =>
+    importsOf(f.text)
+      .filter((s) => /^(node:)?(net|http|https|dns|child_process|tls|dgram)$/.test(s))
+      .filter((s) => !netAllowed(f.rel, strip(s)))
+      .map((s) => `${f.rel}: ${s}`),
+  );
+}
+
 /** 违规说明符(§14.2)。`rel` 为相对 src/ 的路径。返回人读的违规描述列表。 */
 export function violationsOf(rel: string, specs: readonly string[]): string[] {
   const top = rel.split('/')[0] ?? '';
   const v: string[] = [];
   for (const s of specs) {
     const bare = strip(s);
-    if (NET_MODS.has(bare)) v.push(`${rel}: 禁止 import ${s}(网络 / 子进程 / 线程)`);
+    if (NET_MODS.has(bare) && !netAllowed(rel, bare))
+      v.push(`${rel}: 禁止 import ${s}(网络 / 子进程 / 线程)`);
     if (FS_MODS.has(bare) && rel !== 'fs/node-fs.ts')
       v.push(`${rel}: node:fs 只允许 FsPort 的 Node 实现(fs/node-fs.ts)`);
     if (['merge', 'render', 'chunk'].includes(top)) {

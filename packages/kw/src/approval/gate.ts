@@ -7,7 +7,8 @@ import type {
   SendAuthorization,
 } from '../ports/model.js';
 import { canonicalJson } from '../util/hash.js';
-import { checkApproval, normalizeOrigin } from './check.js';
+import { checkApproval } from './check.js';
+import { normalizeEndpoint } from '../util/endpoint.js';
 import type { Destination, Purpose } from './check.js';
 import { KwError } from '../ports/errors.js';
 
@@ -47,7 +48,7 @@ export function createAuthVerifier(gate: AuthVerifier): AuthVerifier {
 
 /**
  * ApprovalGate(CONTRACT §1.5 / §6.3):`check` 为纯判定(1a 的 checkApproval);`authorize` 以 check 为准,
- * 通过才签出不可变的发送凭证 `{destination, categories, purpose, nonce, mac}`,destination.endpoint 为规范化 origin。
+ * 通过才签出不可变的发送凭证 `{destination, categories, purpose, nonce, mac}`,destination.endpoint 为规范化 origin + base_path。
  * `verify` 是只读验证端(适配器经 AuthVerifier 拿到它,拿不到 authorize / gate_key)。
  */
 export function createApprovalGate(d: ApprovalGateDeps): ApprovalGate {
@@ -71,11 +72,11 @@ export function createApprovalGate(d: ApprovalGateDeps): ApprovalGate {
     authorize(dest, categories, purpose, now): SendAuthorization | ApprovalDenied {
       const r = checkApproval(d.approvals, dest, categories, purpose, now);
       if (!r.ok) return { kind: 'denied', layer: 'approval', code: r.code };
-      const origin = normalizeOrigin(dest.endpoint);
-      if (origin === null)
+      const bound = normalizeEndpoint(dest.endpoint);
+      if (bound === null)
         return { kind: 'denied', layer: 'approval', code: 'E_APPROVAL_DESTINATION' };
       const body: Omit<SendAuthorization, 'mac'> = {
-        destination: { adapter: dest.adapter, endpoint: origin, account: dest.account },
+        destination: { adapter: dest.adapter, endpoint: bound, account: dest.account },
         categories: [...categories],
         purpose,
         nonce: newNonce(),

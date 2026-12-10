@@ -1,4 +1,4 @@
-import { assertApproved, normalizeOrigin } from '../approval/check.js';
+import { assertApproved } from '../approval/check.js';
 import { KwError } from '../ports/errors.js';
 import type { FsPort } from '../ports/fs.js';
 import { identityOf } from '../ports/fs.js';
@@ -7,6 +7,7 @@ import { DEFAULT_SCAN } from '../scan/scanner.js';
 import { isValidGlob } from '../source/glob.js';
 import { openAuthorized } from '../source/whitelist.js';
 import type { WlSource } from '../source/whitelist.js';
+import { normalizeEndpoint } from '../util/endpoint.js';
 import { compileSafeRegex } from '../util/regex.js';
 import type { Approval, EntityTypeCfg, ValidatedConfig, ValidatedSource } from './types.js';
 import { parseStrictYaml } from './yaml.js';
@@ -108,6 +109,8 @@ export function scanSecretLiterals(v: unknown, path = ''): void {
   }
 }
 
+/** 审批 account 是非密标识:字母数字开头,≤ 64,只含 . _ -(不含 / 空白)。 */
+const ACCOUNT_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const DUR_RE = /^(\d+)(s|m|h)$/;
 function asDur(v: unknown, path: string): number {
   const s = asStr(v, path);
@@ -323,7 +326,8 @@ function validateApproval(raw: unknown, i: number, now: Date): Approval {
   if (!['extract', 'verify', 'curate', 'storage', 'export'].includes(purpose))
     bad(`${p}.purpose`, 'bad_enum');
   const endpoint = asStr(o['endpoint'], `${p}.endpoint`);
-  if (normalizeOrigin(endpoint) === null) bad(`${p}.endpoint`, 'bad_origin');
+  // 审批绑定 = origin + base_path(KW2 裁定 9);userinfo / query / 歧义路径在这里就拒
+  if (normalizeEndpoint(endpoint) === null) bad(`${p}.endpoint`, 'bad_origin');
   const expires = asStr(o['expires_at'], `${p}.expires_at`);
   const t = Date.parse(expires);
   if (Number.isNaN(t) || !/^\d{4}-\d{2}-\d{2}T/.test(expires)) bad(`${p}.expires_at`, 'bad_time');
@@ -550,6 +554,7 @@ export async function validateConfig(text: string, deps: ValidateDeps): Promise<
     'adapter',
     'endpoint_env',
     'api_key_env',
+    'account',
     'models',
     'params',
     'timeout',
@@ -593,22 +598,25 @@ export async function validateConfig(text: string, deps: ValidateDeps): Promise<
   let endpoint_env: string | undefined;
   let api_key_env: string | undefined;
   let models: { extract: string; verify: string; curate: string } | undefined;
+  let account: string | undefined;
   if (adapter === 'gateway' || adapter === 'claude-api') {
     const missing: string[] = [];
     if (mo['endpoint_env'] === undefined) missing.push('model.endpoint_env');
     if (mo['api_key_env'] === undefined) missing.push('model.api_key_env');
+    if (mo['account'] === undefined) missing.push('model.account');
     const mm = mo['models'] === undefined ? {} : asObj(mo['models'], 'model.models');
     for (const k of ['extract', 'verify', 'curate'])
       if (mm[k] === undefined) missing.push(`model.models.${k}`);
     if (missing.length > 0) half(missing);
     endpoint_env = asStr(mo['endpoint_env'], 'model.endpoint_env', /^[A-Z_][A-Z0-9_]*$/);
     api_key_env = str(mo['api_key_env'], 'model.api_key_env', /^[A-Z_][A-Z0-9_]*$/);
+    account = asStr(mo['account'], 'model.account', ACCOUNT_RE);
     models = {
       extract: asStr(mm['extract'], 'model.models.extract'),
       verify: asStr(mm['verify'], 'model.models.verify'),
       curate: asStr(mm['curate'], 'model.models.curate'),
     };
-  }
+  } else if (mo['account'] !== undefined) bad('model.account', 'not_for_adapter');
   let fakeRaw: { script: string; judge_script?: string } | undefined;
   if (adapter === 'fake') {
     const f = mo['fake'] === undefined ? {} : asObj(mo['fake'], 'model.fake');
@@ -791,11 +799,22 @@ export async function validateConfig(text: string, deps: ValidateDeps): Promise<
   // ---- 第 1 块策略规则(退出码 3 一组)。顺序:X5 → X4 → 适配器可用 → X2 → X1 ----
   if (backend !== 'local') throw new KwError('E_BACKEND_UNAVAILABLE', { backend });
   if (adapter === 'claude-cli' && corpus === 'real') throw new KwError('E_ADAPTER_EXPERIMENTAL');
-  if (adapter !== 'fake') throw new KwError('E_ADAPTER_UNAVAILABLE', { adapter });
+  // KW2:gateway / claude-api 可运行;claude-cli 在第 6 段(S2.6)前仍不可用
+  if (adapter === 'claude-cli') throw new KwError('E_ADAPTER_UNAVAILABLE', { adapter });
   assertCorpusRealRule(corpus);
   let fake: ValidatedConfig['model']['fake'];
-  if (corpus === 'fixture')
-    fake = await checkFixtureConditions(deps.fs, sources, fakeRaw, deps.toolRepoRoot);
+  if (corpus === 'fixture') {
+    if (adapter === 'fake') {
+      fake = await checkFixtureConditions(deps.fs, sources, fakeRaw, deps.toolRepoRoot);
+    } else {
+      // §16.1 X1 订正:非 fake 的夹具语料仍须全部源根带标记,另须显式审批(内置夹具审批不对非 fake 生效)
+      await checkFixtureMarkers(deps.fs, sources, deps.toolRepoRoot);
+      requireExplicitFixtureApprovals(
+        { adapter, account: account as string, categories: allow_categories, approvals },
+        deps.now,
+      );
+    }
+  }
 
   const hints = { source_not_allowed: sources.filter((s) => !s.allowed).map((s) => s.id) };
   return {
@@ -814,6 +833,7 @@ export async function validateConfig(text: string, deps: ValidateDeps): Promise<
       adapter: adapter as ValidatedConfig['model']['adapter'],
       ...(endpoint_env !== undefined ? { endpoint_env } : {}),
       ...(api_key_env !== undefined ? { api_key_env } : {}),
+      ...(account !== undefined ? { account } : {}),
       ...(models ? { models } : {}),
       params: { temperature, max_output_tokens },
       timeout_ms,
@@ -864,6 +884,27 @@ export function requireRealApprovals(
 }
 
 /**
+ * X1 的标记部分(fake 与非 fake 共用):每个源根在工具仓库树内且带 `.kw-fixture` 标记(经 openUnderRoot 受限打开)。
+ */
+export async function checkFixtureMarkers(
+  fs: FsPort,
+  sources: readonly ValidatedSource[],
+  toolRepoRoot: string,
+): Promise<void> {
+  const fail = (reason: string): never => {
+    throw new KwError('E_FIXTURE_CONDITION', { reason });
+  };
+  // MUTATION-ANCHOR: M-CFG-FIXTURE-MARKER
+  const inTool = (p: string): boolean => p === toolRepoRoot || p.startsWith(toolRepoRoot + '/');
+  for (const s of sources) {
+    if (!inTool(s.root)) fail('root_outside_tool_repo');
+    const marker = await openUnderRoot(fs, s.root, s.rootIdentity, [FIXTURE_MARKER], 64);
+    if (marker === null || new TextDecoder().decode(marker) !== 'synthetic\n')
+      fail('marker_missing');
+  }
+}
+
+/**
  * X1:夹具资格同时覆盖语料与脚本。标记与 fake.script / judge_script 都经 openUnderRoot 读取(同一受限打开算法),
  * 叶子或父目录是外链 -> E_FIXTURE_CONDITION 且外部对象未被读取。
  */
@@ -878,13 +919,7 @@ export async function checkFixtureConditions(
     throw new KwError('E_FIXTURE_CONDITION', { reason });
   };
   if (!fake) return fail('no_fake_script');
-  const inTool = (p: string): boolean => p === toolRepoRoot || p.startsWith(toolRepoRoot + '/');
-  for (const s of sources) {
-    if (!inTool(s.root)) fail('root_outside_tool_repo');
-    const marker = await openUnderRoot(fs, s.root, s.rootIdentity, [FIXTURE_MARKER], 64);
-    if (marker === null || new TextDecoder().decode(marker) !== 'synthetic\n')
-      fail('marker_missing');
-  }
+  await checkFixtureMarkers(fs, sources, toolRepoRoot);
   const readScript = async (path: string): Promise<void> => {
     for (const s of sources) {
       if (path.startsWith(s.root + '/')) {
@@ -907,4 +942,34 @@ export async function checkFixtureConditions(
   await readScript(fake.script);
   if (fake.judge_script !== undefined) await readScript(fake.judge_script);
   return fake;
+}
+
+/**
+ * §16.1:非 fake 适配器 + fixture 语料,`egress.approvals` 必须**显式**覆盖 extract / verify / curate
+ * (adapter、account、全部将发送类别、未过期)。端点绑定(origin + base_path)在组合根解析出实际目的地后核对
+ * (构建前 `assertBuildApproval`、发送前 `authorize`),这里没有 env 可读,只做存在性预检。
+ * 没有任何审批 -> E_APPROVAL_MISSING;有审批但不覆盖 -> E_APPROVAL_DESTINATION(与 checkApproval 同口径)。
+ */
+export function requireExplicitFixtureApprovals(
+  a: {
+    adapter: string;
+    account: string;
+    categories: readonly string[];
+    approvals: readonly Approval[];
+  },
+  now: Date,
+): void {
+  // MUTATION-ANCHOR: M-CFG-EXPLICIT-APPROVAL
+  if (a.approvals.length === 0) throw new KwError('E_APPROVAL_MISSING', { purpose: 'extract' });
+  for (const purpose of ['extract', 'verify', 'curate'] as const) {
+    const covered = a.approvals.some(
+      (x) =>
+        x.purpose === purpose &&
+        x.adapter === a.adapter &&
+        x.account === a.account &&
+        a.categories.every((c) => x.categories.includes(c)) &&
+        now.getTime() < Date.parse(x.expires_at),
+    );
+    if (!covered) throw new KwError('E_APPROVAL_DESTINATION', { purpose });
+  }
 }

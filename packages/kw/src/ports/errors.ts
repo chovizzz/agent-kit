@@ -25,6 +25,7 @@ export const EXIT_CODE_OF = {
   E_ADAPTER_UNAVAILABLE: 3,
   E_ADAPTER_EXPERIMENTAL: 3,
   E_ADAPTER_NO_BOUND: 3,
+  E_ADAPTER_CREDENTIAL: 3, // KW2 新增:api_key_env 变量未设或值为空(构建前拒绝,适配器 / 传输未构造)
   E_BACKEND_UNAVAILABLE: 3,
   E_PATH_IN_TOOL_REPO: 3,
   E_PATH_IN_GIT_TREE: 3,

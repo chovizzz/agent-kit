@@ -78,6 +78,8 @@ export type ValidatedConfig = {
     adapter: 'gateway' | 'claude-api' | 'claude-cli' | 'fake';
     endpoint_env?: string;
     api_key_env?: string;
+    /** KW2:审批 account 的唯一来源(非密标识);gateway / claude-api 必填。 */
+    account?: string;
     models?: { extract: string; verify: string; curate: string };
     params: { temperature: number; max_output_tokens: number };
     timeout_ms: number;
