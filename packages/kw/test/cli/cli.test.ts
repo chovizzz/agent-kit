@@ -126,7 +126,13 @@ describe('§12 每个退出码一条触发;非 0 退出 current 字节不变(E_C
       name: 'build 1:未预期内部错误(适配器抛非 KwError)',
       code: 1,
       setup: (e) => {
-        e.host.adapterFactory = (a) => new BoomAdapter({ script: a.script, verifier: a.verifier });
+        e.host.adapterFactory = (a) =>
+          new BoomAdapter({
+            script: a.script,
+            verifier: a.verifier,
+            vouchers: a.vouchers,
+            onBypass: a.onBypass,
+          });
       },
     },
     {
@@ -329,7 +335,12 @@ describe('T7.11a 构建前审批核对:适配器未被构造(M-APPROVAL-BUILD)',
     const c = { n: 0 };
     e.host.adapterFactory = (a) => {
       c.n++;
-      return new FakeModelAdapter({ script: a.script, verifier: a.verifier });
+      return new FakeModelAdapter({
+        script: a.script,
+        verifier: a.verifier,
+        vouchers: a.vouchers,
+        onBypass: a.onBypass,
+      });
     };
     return c;
   };
@@ -449,6 +460,19 @@ describe('账本只读读取 fail-closed:usage.jsonl 不可读(非常规文件)�
   });
 });
 
+describe('账本只读读取按严格解码(G-ESTIMATE-DECODER):以 BOM 开头的账本 -> --estimate / status 退 4,不当 0 额度', () => {
+  it('BOM 前缀的 usage.jsonl:E_LEDGER_CORRUPT 退出码 4', async () => {
+    const e = await baseline();
+    const p = `${await dataDir(e)}/ledger/usage.jsonl`;
+    const body = new TextEncoder().encode(e.mem.readText(p));
+    e.mem.overwrite(p, Uint8Array.from([0xef, 0xbb, 0xbf, ...body]));
+    const est = await e.run(['build', '--config', CONFIG, '--estimate']);
+    expect(`${est.code}|${est.err.split(' ')[1]}`).toBe('4|E_LEDGER_CORRUPT');
+    const st = await e.run(['status', '--config', CONFIG]);
+    expect(`${st.code}|${st.err.split(' ')[1]}`).toBe('4|E_LEDGER_CORRUPT');
+  });
+});
+
 describe('T7.12 端到端:verify / curate 阶段的审批拒绝同样否决发布(M-VETO-APPROVAL-PHASE)', () => {
   /** 包一层适配器:统计各用途调用数;第 n 次 <purpose>(缺省 extract)返回后把时钟拨过审批有效期(内置审批 1 天)。 */
   const instrument = (
@@ -463,6 +487,8 @@ describe('T7.12 端到端:verify / curate 阶段的审批拒绝同样否决发�
       const inner = new FakeModelAdapter({
         script: a.script,
         verifier: a.verifier,
+        vouchers: a.vouchers,
+        onBypass: a.onBypass,
         ...(a.judge ? { judge: a.judge } : {}),
       });
       return {

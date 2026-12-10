@@ -13,6 +13,7 @@ export const VERIFIER_REJECT_CODES = [
   'bad_effective_date',
   'value_invalid',
   'statement_invalid',
+  'field_too_long',
   'derived_text_sensitive',
 ] as const;
 export type VerifierRejectCode = (typeof VERIFIER_REJECT_CODES)[number];

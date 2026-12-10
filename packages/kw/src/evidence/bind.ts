@@ -10,13 +10,28 @@ import type {
   FieldRef,
   Span,
 } from '../ports/types.js';
-import { cpLength, decodeStrict, sha256Canonical, sha256Hex } from '../util/hash.js';
+import { cpLength, decodeStrict, jsonBytes, sha256Canonical, sha256Hex } from '../util/hash.js';
 import { normalizeKey, normalizeText } from '../util/norm.js';
 import type { VerifierRejectCode } from './codes.js';
 
 export const MIN_QUOTE_CHARS = 4;
 export const MAX_QUOTE_CHARS = 1000;
 export const MAX_VALUE_CHARS = 400;
+/**
+ * 判定请求 / 整理摘要里各字段的运行时上限(KW1h #9)。单位是**序列化字节**(规范 JSON 字符串内容的 UTF-8 长度,
+ * 含转义;util/hash.ts jsonBytes):控制字符在 JSON 里占 6 字节,按字符数设限证明不了「请求字节 <= 估算上界」。
+ * 估算的保守上界(model/judge.ts worstCaseJudgeRequest、pipeline/estimate.ts worstSummary)与这张表同源;
+ * 超限候选在绑定阶段整条拒收,因此上界可证明。合法字符不被禁止,只受字节预算约束。
+ */
+export const MAX_ENTITY_TYPE_BYTES = 64;
+/** 绑定后的实体键(含 k: 命名空间前缀)。 */
+export const MAX_KEY_BYTES = 256;
+export const MAX_ATTRIBUTE_BYTES = 64;
+export const MAX_SCOPE_BYTES = 256;
+/** value / statement(effective 取 statement)/ 取代目标值。 */
+export const MAX_LONG_BYTES = 1600;
+/** 引文(判定请求里的 quote)。 */
+export const MAX_QUOTE_BYTES = 4000;
 
 export type BindFile = {
   path: string;
@@ -134,7 +149,13 @@ const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[
 
 function quoteProblem(quote: string): VerifierRejectCode | null {
   const n = cpLength(quote);
-  if (n < MIN_QUOTE_CHARS || n > MAX_QUOTE_CHARS || quote.trim().length === 0)
+  // MUTATION-ANCHOR: M-QUOTE-BYTES
+  if (
+    n < MIN_QUOTE_CHARS ||
+    n > MAX_QUOTE_CHARS ||
+    quote.trim().length === 0 ||
+    jsonBytes(quote) > MAX_QUOTE_BYTES
+  )
     return 'quote_length';
   return null;
 }
@@ -258,12 +279,28 @@ export function bindEvidence(
   const idn = resolveIdentity(c, chunk, ctx);
   if (!idn.ok) return fail(idn.code);
   const entityKey = idn.entityKey;
+  // MUTATION-ANCHOR: M-FIELD-CAPS
+  if (
+    jsonBytes(c.entity_type) > MAX_ENTITY_TYPE_BYTES ||
+    jsonBytes(c.attribute) > MAX_ATTRIBUTE_BYTES ||
+    jsonBytes(entityKey) > MAX_KEY_BYTES ||
+    jsonBytes(c.scope ?? file.scope) > MAX_SCOPE_BYTES
+  )
+    return fail('field_too_long');
   if (!ctx.statement_types.includes(c.statement_type)) return fail('statement_type_not_allowed');
   if (c.effective_date !== undefined && !realDate(c.effective_date))
     return fail('bad_effective_date');
-  if (c.value.trim().length === 0 || cpLength(c.value) > MAX_VALUE_CHARS)
+  if (
+    c.value.trim().length === 0 ||
+    cpLength(c.value) > MAX_VALUE_CHARS ||
+    jsonBytes(c.value) > MAX_LONG_BYTES
+  )
     return fail('value_invalid');
-  if (c.statement.trim().length === 0 || cpLength(c.statement) > MAX_VALUE_CHARS)
+  if (
+    c.statement.trim().length === 0 ||
+    cpLength(c.statement) > MAX_VALUE_CHARS ||
+    jsonBytes(c.statement) > MAX_LONG_BYTES
+  )
     return fail('statement_invalid');
 
   const blockId = findRecordBlock(chunk, c.field);
@@ -278,7 +315,8 @@ export function bindEvidence(
     if (
       !sb.ok ||
       c.supersedes.target_value.trim().length === 0 ||
-      cpLength(c.supersedes.target_value) > MAX_VALUE_CHARS
+      cpLength(c.supersedes.target_value) > MAX_VALUE_CHARS ||
+      jsonBytes(c.supersedes.target_value) > MAX_LONG_BYTES
     )
       edgeRejected = true;
     else {

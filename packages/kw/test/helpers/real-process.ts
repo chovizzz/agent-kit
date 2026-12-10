@@ -1,4 +1,3 @@
-import { spawn } from 'node:child_process';
 import {
   mkdirSync,
   mkdtempSync,
@@ -11,14 +10,8 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import ts from 'typescript';
+import { realSpawn } from '../setup/real-spawn.js';
 import { PKG_ROOT } from './deps.js';
-
-type Spawn = typeof spawn;
-const realSpawn = (): Spawn => {
-  const f = (globalThis as Record<symbol, unknown>)[Symbol.for('kw.test.realSpawn')];
-  if (typeof f !== 'function') throw new Error('real spawn unavailable');
-  return f as Spawn;
-};
 
 /** 临时目录:KIT_TMP 优先,否则 os.tmpdir()。 */
 export const tmpRoot = (prefix: string): string =>
@@ -58,7 +51,7 @@ export function runNode(
   args: string[],
 ): Promise<{ code: number | null; out: string; err: string }> {
   return new Promise((resolve) => {
-    const c = realSpawn()(
+    const c = realSpawn(
       process.execPath,
       ['--import', pathToFileURL(OFFLINE_PRELOAD).href, script, ...args],
       {

@@ -54,11 +54,8 @@ describe('合成语料端到端:init --fixture -> build -> 事实表 -> 题集�
       'k:zeta/deadline=current[current:2026-12-01]',
       'k:zeta/status=current[current:released]',
     ];
-    const diff = [
-      ...got.filter((l) => !want.includes(l)).map((l) => `+${l}`),
-      ...want.filter((l) => !got.includes(l)).map((l) => `-${l}`),
-    ];
-    expect(diff.join(' ; ')).toBe('');
+    // 多重集相等(旧写法只比成员关系,重复事实 / 重复行看不见;KW1h 评审小项)
+    expect(got).toEqual([...want].sort());
   });
 
   it('题集全部通过分项门槛;读入字数如实记录(wiki 与基线)', async () => {

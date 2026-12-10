@@ -106,9 +106,11 @@ export function isolationViolationsOf(file: string, text: string): string[] {
   const code = text.replace(/\/\/.*$/gm, '');
   const v: string[] = [];
   if (/agent-kit/.test(code)) v.push(`${file}: names agent-kit`);
-  for (const m of code.matchAll(/from\s+['"](\.[^'"]*)['"]/g)) {
-    const target = resolve(dirname(file), m[1] as string);
-    if (!target.startsWith(SRC_ROOT + sep)) v.push(`${file} -> ${m[1] as string}`);
+  // 静态 / 动态 import、副作用 import、export-from、require 一并核对(与依赖闸共用 importsOf)
+  for (const spec of importsOf(text)) {
+    if (!spec.startsWith('.')) continue;
+    const target = resolve(dirname(file), spec);
+    if (!target.startsWith(SRC_ROOT + sep)) v.push(`${file} -> ${spec}`);
   }
   return v;
 }

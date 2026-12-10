@@ -62,8 +62,35 @@ async function walk(
   }
 }
 
-function mkVerified(release_id: string, release_sha256: string): VerifiedRelease {
-  return { release_id, release_sha256 } as unknown as VerifiedRelease;
+/** 证明的私有元数据(KW1h #10):只有 verifyPrefix 能登记;compareAndSet 据此核对「证明属于哪个目标」。 */
+export type ProofMeta = Readonly<{
+  dir: string;
+  release_id: string;
+  release_sha256: string;
+  generation: number;
+  revision: number;
+}>;
+const issued = new WeakMap<object, ProofMeta>();
+
+/** 取证明的签发元数据;不是 verifyPrefix 签发的对象(含手工强转)-> undefined。 */
+export function proofMetaOf(proof: VerifiedRelease): ProofMeta | undefined {
+  // MUTATION-ANCHOR: M-PROOF-ISSUED
+  return typeof proof === 'object' && proof !== null ? issued.get(proof) : undefined;
+}
+
+function mkVerified(dir: string, rel: ReleaseJson): VerifiedRelease {
+  const proof = Object.freeze({
+    release_id: rel.release_id,
+    release_sha256: rel.release_sha256,
+  }) as unknown as VerifiedRelease;
+  issued.set(proof, {
+    dir,
+    release_id: rel.release_id,
+    release_sha256: rel.release_sha256,
+    generation: rel.generation,
+    revision: rel.revision,
+  });
+  return proof;
 }
 
 /**
@@ -94,7 +121,7 @@ export async function verifyPrefix(
     if (b === null || b.length !== e.bytes || sha256Hex(b) !== e.sha256)
       throw tampered('file_digest');
   }
-  return mkVerified(disk.release_id, disk.release_sha256);
+  return mkVerified(dir, disk);
 }
 
 /** 版本目录设只读:文件 0444,目录自下而上 0555(根目录最后)。 */

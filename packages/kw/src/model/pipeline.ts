@@ -14,7 +14,8 @@ import type {
 
 export type ModelPipelineDeps = {
   budget: Pick<BudgetGate, 'reserve' | 'settle'>;
-  approvals: Pick<ApprovalGate, 'authorize'>;
+  /** check:reserve 之前的纯预检(拒则零落账);authorize:reserve 之后、实际发送前签出(KW1h Q7)。 */
+  approvals: Pick<ApprovalGate, 'check' | 'authorize'>;
   adapter: ModelAdapter;
   clock: Clock;
   scheduler: Scheduler;
@@ -42,14 +43,15 @@ export function createModelPipeline(d: ModelPipelineDeps): ModelPipeline {
         usage: { kind: 'unknown' },
       };
       for (let attempt = 1; attempt <= d.maxAttempts; attempt++) {
-        const auth = authorizeSend(
-          d.approvals,
+        // 预检(纯判定,不签凭证):审批已不符就不必占预算,零落账、零外发
+        // MUTATION-ANCHOR: M-APPROVAL-PRECHECK
+        const pre = d.approvals.check(
           d.resolveDestination(),
           ctx.categories,
           req.purpose,
           d.clock.now(),
         );
-        if ('kind' in auth) return { kind: 'denied', layer: 'approval' }; // 适配器 call 未被调用,零外发
+        if (!pre.ok) return { kind: 'denied', layer: 'approval' };
         const resv = await d.budget.reserve({
           build_id: ctx.buildId,
           call_id: req.call_id,
@@ -58,6 +60,22 @@ export function createModelPipeline(d: ModelPipelineDeps): ModelPipeline {
           ...reservationOf(d.adapter, req, req.max_output_tokens),
         });
         if (resv.kind === 'denied') return { kind: 'denied', layer: resv.layer };
+        // 授权在 reserve 之后、实际发送前签:reserve 可能排队很久,目的地 / 时钟都重新现取(KW1h Q7)
+        const auth = authorizeSend(
+          d.approvals,
+          d.resolveDestination(),
+          ctx.categories,
+          req.purpose,
+          d.clock.now(),
+        );
+        if ('kind' in auth) {
+          // 晚拒:未发送;预留按全额保守结算,不进入重试
+          await d.budget.settle(resv, {
+            kind: 'usage_unknown',
+            cause: 'approval_denied_after_reserve',
+          });
+          return { kind: 'denied', layer: 'approval' };
+        }
 
         const ac = new AbortController();
         const cancel = d.scheduler.after(d.timeoutMs, () => ac.abort());

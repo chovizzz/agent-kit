@@ -45,6 +45,14 @@ export function utf8(s: string): Uint8Array {
   return enc.encode(s);
 }
 
+/**
+ * 字符串经规范 JSON 序列化后的内容字节数(UTF-8,含转义,不含两侧引号)。
+ * 控制字符展开为 `\u00XX`(6 字节)、`"` `\` 为 2 字节:判定请求 / 整理摘要的字段上限按它计量(KW1h #9)。
+ */
+export function jsonBytes(s: string): number {
+  return enc.encode(JSON.stringify(s)).length - 2;
+}
+
 /** 严格 UTF-8 解码(保留 BOM 为 U+FEFF);非法序列抛 TypeError。 */
 const strictDecoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 export function decodeStrict(bytes: Uint8Array): string {
