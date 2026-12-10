@@ -177,6 +177,44 @@ describe('checkDispatch(M-BUDGET-NOVOUCHER 的函数级见证)', () => {
     ).toMatchObject({ code: 'no_authorization' });
     expect(seen).toEqual(['no_authorization', 'no_authorization']);
   });
+  // M-DISPATCH-VERIFIER-REQUIRED:真 gate 对缺失授权本就返回 false,与「先判缺失」结果相同,
+  // 故用「什么都认」的验证端:只有 checkDispatch 自己先拒缺失授权,才会得到精确的 no_authorization。
+  it.each([
+    ['undefined', undefined],
+    ['null', null],
+  ])('验证端在场且放行一切时,auth=%s 仍被拒为 no_authorization(不调用 verify)', (_n, bad) => {
+    const seen: string[] = [];
+    let verifyCalls = 0;
+    const permissive = {
+      verify: (): boolean => {
+        verifyCalls++;
+        return true;
+      },
+    } as unknown as typeof gate;
+    const r = checkDispatch(
+      { voucher: voucher(), auth: bad as unknown as SendAuthorization },
+      permissive,
+      (k) => void seen.push(k),
+    );
+    expect(r).toEqual({
+      kind: 'protocol_error',
+      code: 'no_authorization',
+      usage: { kind: 'unknown' },
+    });
+    expect(seen).toEqual(['no_authorization']);
+    expect(verifyCalls).toBe(0);
+  });
+  it('对照:同一放行一切的验证端 + 有授权对象 -> 放行(null),verify 恰被调用一次', () => {
+    let verifyCalls = 0;
+    const permissive = {
+      verify: (): boolean => {
+        verifyCalls++;
+        return true;
+      },
+    } as unknown as typeof gate;
+    expect(checkDispatch({ voucher: voucher(), auth: auth() }, permissive, undefined)).toBeNull();
+    expect(verifyCalls).toBe(1);
+  });
 });
 
 describe('FakeModelAdapter(§6.5)', () => {

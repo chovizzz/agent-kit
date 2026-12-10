@@ -747,7 +747,11 @@ describe('隐私扫描(ROADMAP 放行线 7):合成敏感标记不出现在工具
   it('语料含合成密钥标记:构建后整棵内存树(除植入的那一个源文件)与全部输出零命中', async () => {
     const e = cliEnv();
     await init(e);
-    editYaml(e, relaxFailure);
+    // 植入文件让 --estimate 的单次调用估算超过默认 call_max_tokens(estimate 保守:超限即退 4,
+    // 见 main.ts);把单次上限放宽到仍低于 build 上限,使 estimate / build 都真正成功
+    editYaml(e, (y) =>
+      relaxFailure(y).replace(/call_max_tokens: \d+/, 'call_max_tokens: 1000000'),
+    );
     const planted = `${FIXTURE_ROOT}/docs-secret.md`;
     e.mem.writeFile(
       planted,
@@ -765,6 +769,17 @@ describe('隐私扫描(ROADMAP 放行线 7):合成敏感标记不出现在工具
       expect(`${argv[0]}|${r.code}|${r.err}`).toBe(`${argv[0]}|0|`);
       outs.push(r.out, r.err);
     }
+    // 发布产物必须真的存在,并且下面的整树扫描覆盖到它(否则「零命中」可能是空转)
+    const relDir = `${await store(e)}/releases/${await releaseIdOf(e)}`;
+    const published = e.mem.walk(relDir).filter((x) => !x.endsWith('/'));
+    expect(published.length).toBeGreaterThan(0);
+    const scanned = new Set(
+      e.mem
+        .walk('/')
+        .filter((x) => !x.endsWith('/'))
+        .map((x) => `/${x}`),
+    );
+    for (const f of published) expect(scanned.has(`${relDir}/${f}`)).toBe(true);
     const markers = [
       FAKE_AWS_KEY,
       FAKE_GH_TOKEN,
