@@ -248,8 +248,8 @@ describe('#12 X1:指针指向的版本清单做全量复算', () => {
   });
   // G-X1-TUPLE:清单自洽(release_sha256 已按新正文重算)但与指针元组不符 —— 只有元组比较能拦
   it.each([
-    ['generation 与指针不符', { generation: 5 }],
-    ['release_id 与指针目录不符', { release_id: 'r-other' }],
+    ['generation 与指针不符', { generation: 5 } as Record<string, unknown>],
+    ['release_id 与指针目录不符', { release_id: 'r-other' } as Record<string, unknown>],
   ])('清单自洽但%s -> inspect=corrupt(release_mismatch);CAS 拒绝', async (_n, patch) => {
     const { e, p } = await mutated((o) => {
       const { release_sha256: _drop, ...body } = { ...o, ...patch };

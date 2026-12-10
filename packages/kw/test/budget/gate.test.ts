@@ -513,7 +513,7 @@ describe('verdict 落账期间新到的旁路上报不丢(M-VERDICT-PENDING-DELT
     const clock = new ManualClock();
     const inner = createMemoryLedger(clock);
     let injected = false;
-    let gate: ReturnType<typeof createBudgetGate> | undefined;
+    const ref: { gate?: ReturnType<typeof createBudgetGate> } = {};
     const ledger: LedgerPort = {
       withLock: (fn) =>
         inner.withLock((tx) =>
@@ -523,13 +523,13 @@ describe('verdict 落账期间新到的旁路上报不丢(M-VERDICT-PENDING-DELT
               await tx.append(e);
               if (e.t === 'violation' && e.code === 'double_dispatch' && !injected) {
                 injected = true;
-                gate?.reportBypass('b-1'); // 落账期间新到的上报
+                ref.gate?.reportBypass('b-1'); // 落账期间新到的上报
               }
             },
           }),
         ),
     };
-    gate = createBudgetGate({
+    const gate = createBudgetGate({
       ledger,
       clock,
       budget: BUDGET,
@@ -538,6 +538,7 @@ describe('verdict 落账期间新到的旁路上报不丢(M-VERDICT-PENDING-DELT
       adapterBound: 'enforced',
       scheduler: new ManualScheduler(clock),
     });
+    ref.gate = gate;
     gate.reportBypass('b-1');
     const v1 = await gate.verdict('b-1');
     expect(injected).toBe(true);

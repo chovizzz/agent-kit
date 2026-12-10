@@ -98,7 +98,7 @@ describe('KW1h r2 默认工厂装配(G-DEFAULT-FACTORY-ONBYPASS / G-DISPATCH-REB
     const a = await compose.approveAndConstruct(await e.cfg(), e.host);
     const counted: string[] = [];
     a.dispatch.bind(
-      { reportBypass: (b) => void counted.push(b), claimVoucher: () => 'ok' } as never,
+      { reportBypass: (b: string) => void counted.push(b), claimVoucher: () => 'ok' } as never,
       'b-7',
     );
     const r = await a.adapter.call(
@@ -130,11 +130,12 @@ describe('KW1h r2 默认工厂装配(G-DEFAULT-FACTORY-ONBYPASS / G-DISPATCH-REB
     async (_n, bytes) => {
       const e = cliEnv();
       expect((await e.run(['init', '--name', 'demo', '--fixture'])).code).toBe(0);
+      const cfg = await e.cfg(); // 先取配置(配置校验也可能读脚本),再损坏脚本
       const p = `${FIXTURE_ROOT}/fake-script.json`;
       e.mem.overwrite(p, bytes);
       let err: unknown;
       try {
-        await compose.approveAndConstruct(await e.cfg(), e.host);
+        await compose.approveAndConstruct(cfg, e.host);
       } catch (x) {
         err = x;
       }
