@@ -22,6 +22,20 @@ export type VoucherIssuer = VoucherClaimer & {
     inputUpper: number,
     outputCap: number,
   ): DispatchVoucher;
+  /**
+   * 幂等 reserve 命中既有预留时取凭证:本 issuer 签发过则返回同一对象;否则预留来自别的进程 / 别的 issuer(重放所得),
+   * 不重签可用凭证,而是给一张**已作废**的(认领 -> reused),以免重启后对同一预留再派发一次(KW1h #6 / Q2)。
+   */
+  reissue(
+    buildId: string,
+    callId: string,
+    attempt: number,
+    tokens: number,
+    inputUpper: number,
+    outputCap: number,
+  ): DispatchVoucher;
+  /** 预留结算后作废其凭证(静默:不计 violation;之后再认领才算 reused)。 */
+  retire(buildId: string, callId: string, attempt: number, tokens: number): void;
 };
 
 type Issued = {
@@ -44,21 +58,44 @@ export function createVoucherIssuer(
 ): VoucherIssuer {
   const issued = new Map<string, DispatchVoucher>();
   const byObject = new WeakMap<object, Issued>();
+  const idOf = (buildId: string, callId: string, attempt: number, tokens: number): string =>
+    createHmac('sha256', gateKey).update(`${buildId}|${callId}|${attempt}|${tokens}`).digest('hex');
+  const mint = (
+    id: string,
+    buildId: string,
+    callId: string,
+    inputUpper: number,
+    outputCap: number,
+    used: boolean,
+  ): DispatchVoucher => {
+    const st = { used };
+    const v: DispatchVoucher = Object.freeze({
+      id,
+      consume: (): 'ok' | 'reused' => consumeOnce(st, () => onReuse(buildId)),
+    });
+    issued.set(id, v);
+    byObject.set(v, { buildId, callId, inputUpper, outputCap, st });
+    return v;
+  };
   return {
     issue(buildId, callId, attempt, tokens, inputUpper, outputCap): DispatchVoucher {
-      const id = createHmac('sha256', gateKey)
-        .update(`${buildId}|${callId}|${attempt}|${tokens}`)
-        .digest('hex');
+      const id = idOf(buildId, callId, attempt, tokens);
       const hit = issued.get(id);
       if (hit) return hit;
-      const st = { used: false };
-      const v: DispatchVoucher = Object.freeze({
-        id,
-        consume: (): 'ok' | 'reused' => consumeOnce(st, () => onReuse(buildId)),
-      });
-      issued.set(id, v);
-      byObject.set(v, { buildId, callId, inputUpper, outputCap, st });
-      return v;
+      return mint(id, buildId, callId, inputUpper, outputCap, false);
+    },
+    reissue(buildId, callId, attempt, tokens, inputUpper, outputCap): DispatchVoucher {
+      const id = idOf(buildId, callId, attempt, tokens);
+      const hit = issued.get(id);
+      if (hit) return hit;
+      // MUTATION-ANCHOR: M-VOUCHER-FOREIGN-SPENT
+      return mint(id, buildId, callId, inputUpper, outputCap, true);
+    },
+    retire(buildId, callId, attempt, tokens): void {
+      const v = issued.get(idOf(buildId, callId, attempt, tokens));
+      const m = v ? byObject.get(v) : undefined;
+      // MUTATION-ANCHOR: M-VOUCHER-RETIRE
+      if (m) m.st.used = true;
     },
     claim(v, x): 'ok' | 'reused' | 'forged' | 'mismatch' {
       // MUTATION-ANCHOR: M-VOUCHER-ORIGIN

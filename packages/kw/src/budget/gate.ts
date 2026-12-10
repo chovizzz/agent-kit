@@ -76,12 +76,29 @@ export function createBudgetGate(d: BudgetGateDeps): BudgetGate {
   };
   const vouchers = createVoucherIssuer(key, reportBypass);
   const waiters: Array<() => void> = [];
+  // 进程内严格 FIFO 的准入「回合」:同一时刻只有队首在准入,其余按到达序排队;队首结束(成功 / 拒绝 / 超时 / 出错)才交棒(KW1h #7)
+  const turns: Array<() => void> = [];
+  let turnBusy = false;
+  const acquireTurn = (): Promise<void> => {
+    if (!turnBusy) {
+      turnBusy = true;
+      return Promise.resolve();
+    }
+    return new Promise<void>((res) => turns.push(res));
+  };
+  const releaseTurn = (): void => {
+    const next = turns.shift();
+    if (next) next();
+    else turnBusy = false;
+  };
+  let freed = 0; // 每次结算 +1:唤醒不丢通知(等待者在判定 busy 与登记等待之间错过的结算,由版本号补上)
   const wake = (): void => {
+    freed++;
     const w = waiters.shift();
     if (w) w();
   };
 
-  const toReservation = (r: LedgerRow & { t: 'reserve' }): Reservation => ({
+  const toReservation = (r: LedgerRow & { t: 'reserve' }, fresh: boolean): Reservation => ({
     kind: 'reserved',
     build_id: r.build_id,
     call_id: r.call_id,
@@ -92,7 +109,7 @@ export function createBudgetGate(d: BudgetGateDeps): BudgetGate {
     output_cap: r.output_cap,
     day: r.day,
     deadline: r.deadline,
-    voucher: vouchers.issue(
+    voucher: (fresh ? vouchers.issue : vouchers.reissue)(
       r.build_id,
       r.call_id,
       r.attempt,
@@ -105,16 +122,21 @@ export function createBudgetGate(d: BudgetGateDeps): BudgetGate {
   type Try = Reservation | Denied | { kind: 'busy' };
 
   async function tryReserve(r: ReserveRequest): Promise<Try> {
-    const now = d.clock.now();
     return d.ledger.withLock(async (tx: LedgerTx): Promise<Try> => {
+      // now 在持锁之后才读:锁等待不得缩短占位,也不得把跨午夜的预留记到前一天(KW1h #7;M-NOW-IN-LOCK)
+      // MUTATION-ANCHOR: M-NOW-IN-LOCK
+      const now = d.clock.now();
       const st = tx.replay();
-      const existing = st.res.get(attemptKey(r.build_id, r.call_id, r.attempt));
-      if (existing) return toReservation(existing.reserve); // 幂等:同一 voucher
+      // 封口先于幂等(§7.6 优先于 §7.3):封口后任何 reserve 一律 Denied(sealed),同键重试也不例外(KW1h #6)
+      // MUTATION-ANCHOR: M-SEAL-BEFORE-IDEMPOTENT
       if (st.closed.has(r.build_id)) {
         await tx.append({ t: 'deny', build_id: r.build_id, layer: 'sealed', purpose: r.purpose });
         await tx.append({ t: 'violation', build_id: r.build_id, code: 'denied_phase', count: 1 });
         return { kind: 'denied', layer: 'sealed' };
       }
+      const existing = st.res.get(attemptKey(r.build_id, r.call_id, r.attempt));
+      // 幂等:本 issuer 签发过则同一 voucher;已结算 / 他进程签发的预留给已作废的凭证(不可再派发,Q2)
+      if (existing) return toReservation(existing.reserve, false);
       const n = r.input_upper + r.output_cap;
       const day = dayOf(now, d.budget.timezone, st.lastDay);
       const deny = async (layer: DenyLayer): Promise<Denied> => {
@@ -142,7 +164,7 @@ export function createBudgetGate(d: BudgetGateDeps): BudgetGate {
         deadline,
       });
       const row = tx.replay().res.get(attemptKey(r.build_id, r.call_id, r.attempt));
-      return toReservation((row as NonNullable<typeof row>).reserve);
+      return toReservation((row as NonNullable<typeof row>).reserve, true);
     });
   }
 
@@ -165,6 +187,41 @@ export function createBudgetGate(d: BudgetGateDeps): BudgetGate {
       waiters.push(onWake);
     });
 
+  const tryOnce = async (r: ReserveRequest): Promise<Try> => {
+    try {
+      return await tryReserve(r);
+    } catch (e) {
+      if (e instanceof KwError && e.code === 'E_LEDGER_BUSY')
+        return { kind: 'denied', layer: 'ledger' }; // fail-closed:宁可不调用
+      throw e; // 其余(E_LEDGER_CORRUPT 等)上抛,不得吞成 busy 再记 deny(concurrency)
+    }
+  };
+
+  async function admit(r: ReserveRequest, startMs: number): Promise<Reservation | Denied> {
+    for (;;) {
+      const seen = freed;
+      const t = await tryOnce(r);
+      if (t.kind !== 'busy') return t as Reservation | Denied;
+      if (freed !== seen) continue; // 判定期间有预留结算:直接重判,不等唤醒
+      const left = d.timeoutMs - (d.clock.now().getTime() - startMs);
+      const woke = left > 0 ? await waitForSlot(left) : false;
+      if (!woke) {
+        // 等待超时:最后核一次,仍满才记 deny(concurrency)
+        const last = await tryOnce(r);
+        if (last.kind !== 'busy') return last as Reservation | Denied;
+        await d.ledger.withLock(async (tx) => {
+          await tx.append({
+            t: 'deny',
+            build_id: r.build_id,
+            layer: 'concurrency',
+            purpose: r.purpose,
+          });
+        });
+        return { kind: 'denied', layer: 'concurrency' };
+      }
+    }
+  }
+
   return {
     async openBuild(buildId): Promise<void> {
       await d.ledger.withLock(async (tx) => {
@@ -175,33 +232,13 @@ export function createBudgetGate(d: BudgetGateDeps): BudgetGate {
 
     async reserve(r): Promise<Reservation | Denied> {
       if (d.adapterBound === 'none' && d.corpus === 'real') throw new KwError('E_ADAPTER_NO_BOUND');
-      const startMs = d.clock.now().getTime();
-      for (;;) {
-        let t: Try;
-        try {
-          t = await tryReserve(r);
-        } catch (e) {
-          if (e instanceof KwError && e.code === 'E_LEDGER_BUSY')
-            return { kind: 'denied', layer: 'ledger' }; // fail-closed:宁可不调用
-          throw e;
-        }
-        if (t.kind !== 'busy') return t as Reservation | Denied;
-        const left = d.timeoutMs - (d.clock.now().getTime() - startMs);
-        const woke = left > 0 ? await waitForSlot(left) : false;
-        if (!woke) {
-          // 等待超时:最后核一次,仍满才记 deny(concurrency)
-          const last = await tryReserve(r).catch(() => ({ kind: 'busy' }) as Try);
-          if (last.kind !== 'busy') return last as Reservation | Denied;
-          await d.ledger.withLock(async (tx) => {
-            await tx.append({
-              t: 'deny',
-              build_id: r.build_id,
-              layer: 'concurrency',
-              purpose: r.purpose,
-            });
-          });
-          return { kind: 'denied', layer: 'concurrency' };
-        }
+      const startMs = d.clock.now().getTime(); // 总时限从入队时计(含排队等回合)
+      // MUTATION-ANCHOR: M-FIFO-HEAD-ONLY
+      await acquireTurn();
+      try {
+        return await admit(r, startMs);
+      } finally {
+        releaseTurn();
       }
     },
 
@@ -230,6 +267,8 @@ export function createBudgetGate(d: BudgetGateDeps): BudgetGate {
           ...(calc.actual ? { actual: calc.actual } : {}),
         });
       });
+      // 已结算的预留其凭证作废:未派发即结算(如晚拒授权)也不得再被认领(KW1h #6 / Q2)
+      vouchers.retire(res.build_id, res.call_id, res.attempt, res.tokens);
       wake();
     },
 
