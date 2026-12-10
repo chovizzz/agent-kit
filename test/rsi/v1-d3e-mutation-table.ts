@@ -174,7 +174,7 @@ export const V1_D3E_MUTATIONS: readonly V1D3DMutation[] = [
     expectRed: [
       '规则类别:不查失败触发',
       // 契约套件(facts-contract.ts)经套件名字面量命中:规则类候选也读读口 → 默认世界 / 正向对照用例的读口世界不再是手写期望
-      'FactsProvider 契约:真组合层(makeFactsProvider over 内存读端口)',
+      '真组合层(makeFactsProvider over 内存读端口)',
       'gateFacts:注入的 fingerprint 依赖失败',
     ],
     mustKill: ['规则类别:不查失败触发'],
