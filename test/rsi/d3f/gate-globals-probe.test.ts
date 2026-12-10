@@ -17,6 +17,9 @@ import {
   type ProbeCode,
 } from '../../../src/rsi/personal/gate-probe.js';
 
+import { makeRepo, stubRedactor } from '../../atoms/helpers.js';
+import { KIT_TOML } from '../d3d/ed1-fixture.js';
+
 const okInputs = (): GateGlobalInputs => ({
   kitRows: async () => [],
   budgetProfile: async () => 'lite',
@@ -188,6 +191,14 @@ describe('makeGateGlobalInputs', () => {
   it('kitRows 单点:kit.toml 缺失 → 抛(直测 kitRows 严格路径,不经 ED1 联合变异)', async () => {
     const g = makeGateGlobalInputs(depsOf().d);
     await expect(g.kitRows()).rejects.toThrow();
+  });
+  it('kitRows 单点(lint error 分支,最小夹具):kit.toml 合法、仅 rules/ 下多一个散落文件(ATOM_PATH_LAYOUT)→ 抛;只删这个文件的对照 → 读成功(只差一个变量)', async () => {
+    const dirty = await makeRepo({ 'kit.toml': KIT_TOML, 'rules/stray.md': 'x\n' });
+    const gd = makeGateGlobalInputs(depsOf({ repoRoot: dirty.root, redactor: stubRedactor }).d);
+    await expect(gd.kitRows()).rejects.toThrow('kit rows lint error');
+    const clean = await makeRepo({ 'kit.toml': KIT_TOML });
+    const gc = makeGateGlobalInputs(depsOf({ repoRoot: clean.root, redactor: stubRedactor }).d);
+    expect(await gc.kitRows()).toEqual([]);
   });
   it('kitRows 单点正向对照:本仓库根(lint 干净)读成功', async () => {
     const root = path.resolve(import.meta.dirname, '../../..');
