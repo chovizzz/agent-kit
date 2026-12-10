@@ -108,7 +108,7 @@ export interface GateReplay {
 export interface GateFacts {
   draft: CandidateDraft;
   evidence: readonly GateEvidenceItem[] | null;
-  /** 踩坑:`trigger` 在历史失败信号里的命中次数;非踩坑可传 0 */
+  /** 踩坑:候选 cluster_signature 在近 30 个 UTC 日历史信号上的命中信号数(W0-42);非踩坑可传 0 */
   failureTriggerHits: number | 'unwired' | null;
   /** 当前文本的脱敏第二遍结果(`pass2.clean`) */
   pass2Clean: boolean | null;
