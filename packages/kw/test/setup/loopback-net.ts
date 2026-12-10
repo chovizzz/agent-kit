@@ -72,7 +72,7 @@ net.Socket.prototype.connect = function (this: net.Socket, ...args: unknown[]) {
   const host = connectHost(args);
   if (typeof host !== 'string' || !isLoopbackHost(host))
     deny(
-      `connect: non-loopback; shape=${Array.isArray(args[0]) ? 'array' : typeof args[0]}/${typeof host}/${typeof host === 'string' ? host : ''}`,
+      `connect: non-loopback; shape=${Array.isArray(args[0]) ? 'array' : typeof args[0]}/${typeof host}/${typeof host === 'string' ? host : ''}/${JSON.stringify(args, (_k, v) => (typeof v === 'function' ? 'fn' : v))}`,
     );
   return (keep.socketConnect as (...a: unknown[]) => net.Socket).apply(this, args);
 } as typeof net.Socket.prototype.connect;
