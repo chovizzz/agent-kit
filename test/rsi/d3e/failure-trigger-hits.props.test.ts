@@ -96,7 +96,7 @@ describe('failureTriggerHits 性质:命中数与到达顺序 / 分块 / 重复�
           const all = per.flat();
           const total = hits(sig, obsOf(all, spec.length));
           const bySession = per.reduce(
-            (acc, list, i) =>
+            (acc, list) =>
               acc + hits(sig, { sessions: obsOf([], spec.length).sessions, signals: list }),
             0,
           );
