@@ -163,6 +163,8 @@ describe('真子进程(NodeFs + 临时目录)', () => {
     const dir = join(base, 'ledger');
     mkdirSync(dir, { mode: 0o700 });
     const start = join(base, 'go');
+    const hs = join(base, 'hs');
+    mkdirSync(hs);
     const budget = {
       call_max_tokens: 1000,
       build_max_tokens: 1000,
@@ -172,27 +174,57 @@ describe('真子进程(NodeFs + 临时目录)', () => {
       unit: 'tokens',
     };
     const script = join(import.meta.dirname, 'child', 'ledger-child.mjs');
-    const mk = (b: string) =>
+    const mk = (id: string, other: string) =>
       runNode(script, [
         src,
-        JSON.stringify({ dir, start, budget, build: b, now: '2026-06-01T08:00:00Z' }),
+        JSON.stringify({
+          dir,
+          start,
+          budget,
+          build: `b-${id}`,
+          now: '2026-06-01T08:00:00Z',
+          hs,
+          id,
+          other,
+          waitMs: 2500,
+        }),
       ]);
-    const pa = mk('b-A');
-    const pb = mk('b-B');
+    const pa = mk('A', 'B');
+    const pb = mk('B', 'A');
+    // 握手:两个子进程都已构造完毕(ready)才放行,保证二者在同一窗口竞争账本锁
+    for (
+      let t = 0;
+      t < 4000 && !(existsSync(join(hs, 'ready-A')) && existsSync(join(hs, 'ready-B')));
+      t++
+    )
+      await new Promise((r) => setTimeout(r, 5));
+    expect(existsSync(join(hs, 'ready-A')) && existsSync(join(hs, 'ready-B'))).toBe(true);
     writeFileSync(start, '');
     const res = await Promise.all([pa, pb]);
     expect(
       res.map((r) => r.code),
       res.map((r) => r.err).join(),
     ).toEqual([0, 0]);
-    const outs = res.map((r) => JSON.parse(r.out) as { kind: string; layer?: string });
-    expect(outs.filter((o) => o.kind === 'reserved')).toHaveLength(1);
-    expect(outs.filter((o) => o.kind === 'denied')).toEqual([{ kind: 'denied', layer: 'daily' }]);
+    const outs = res.map(
+      (r) =>
+        JSON.parse(r.out) as {
+          r: { kind: string; layer?: string };
+          hs: { hit: boolean; timedOut: boolean };
+        },
+    );
+    // 交错见证:两个进程都走到了临界区内的握手点;恰一个在临界区里等满了超时(对方被锁挡在外面)。
+    // 去掉账本锁(M-LEDGER-LOCK):两者同时在临界区内、互相看见,无人超时,且各自按旧状态放行 -> 本断言与下面的超额断言都红。
+    expect(outs.map((o) => o.hs.hit)).toEqual([true, true]);
+    expect(outs.filter((o) => o.hs.timedOut)).toHaveLength(1);
+    expect(outs.filter((o) => o.r.kind === 'reserved')).toHaveLength(1);
+    expect(outs.filter((o) => o.r.kind === 'denied').map((o) => o.r)).toEqual([
+      { kind: 'denied', layer: 'daily' },
+    ]);
     const reserved = readFileSync(join(dir, 'usage.jsonl'), 'utf8')
       .split('\n')
       .filter((x) => x !== '')
       .map((x) => JSON.parse(x) as { t: string; tokens?: number })
       .filter((r) => r.t === 'reserve');
     expect(reserved.reduce((n, r) => n + (r.tokens ?? 0), 0)).toBeLessThanOrEqual(1000);
-  });
+  }, 60_000);
 });

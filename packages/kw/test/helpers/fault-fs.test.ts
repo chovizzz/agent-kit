@@ -52,10 +52,9 @@ describe('FaultFs before 钩子抛错', () => {
       throw new Error('swallowed');
     };
     await ff.mkdir('/d/x', 0o700).catch(() => undefined); // 业务 catch 吞掉
-    expect(() => ff.assertNoHookError()).toThrow(FaultHookError);
-    expect(() => assertNoPendingHookErrors()).toThrow(/hook/i);
-    drainHookErrors();
+    expect(() => assertNoPendingHookErrors()).toThrow(/hook/i); // 全局 afterEach 调的就是它(同时清空待查表)
     expect(() => assertNoPendingHookErrors()).not.toThrow();
+    expect(() => ff.assertNoHookError()).toThrow(FaultHookError); // 实例上仍可查
   });
 
   it('对照:钩子正常返回 -> 操作照常执行,无残留错误', async () => {

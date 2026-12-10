@@ -62,7 +62,7 @@ describe('断网断言:打桩确实生效(否则「全套仍绿」不证明任�
     const { srcFiles } = await import('./helpers/deps.js');
     expect(srcFiles().filter((f) => /real-spawn|realSpawn/.test(f.text))).toEqual([]);
     const hits = testFiles(join(PKG_ROOT, 'test'))
-      .filter((f) => /setup\/real-spawn(\.js)?['"]/.test(readFileSync(f, 'utf8')))
+      .filter((f) => /real-spawn(\.js)?['"]/.test(readFileSync(f, 'utf8')))
       .map((f) => f.slice(PKG_ROOT.length + 1))
       .sort();
     expect(hits).toEqual(['test/helpers/real-process.ts', 'test/setup/offline.ts']);
