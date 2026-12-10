@@ -203,6 +203,7 @@ describe('第 7 步:字段校验(封闭码表逐个覆盖)', () => {
       'bad_effective_date',
       'value_invalid',
       'statement_invalid',
+      'field_too_long', // test/evidence/bind-caps.test.ts
       'derived_text_sensitive',
     ]);
     expect([...covered].sort()).toEqual([...VERIFIER_REJECT_CODES].sort());

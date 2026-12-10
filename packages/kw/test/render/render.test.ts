@@ -226,6 +226,11 @@ describe('链接核对 L2(M-RENDER-LINKS)', () => {
     expect(relPath('entities/t/a.md', 'index.md')).toBe('../../index.md');
     expect(relPath('entities/t/a.md', 'entities/t/a.p2.md')).toBe('a.p2.md');
   });
+  it('relPath 回归(KW1h 评审小项):共同目录前缀不丢,目标更深时保留下级路径', () => {
+    expect(relPath('a/x.md', 'a/b/y.md')).toBe('b/y.md');
+    expect(relPath('a/b/x.md', 'a/y.md')).toBe('../y.md');
+    expect(relPath('a/x.md', 'b/y.md')).toBe('../b/y.md');
+  });
 });
 
 describe('slug(§10.2)', () => {
