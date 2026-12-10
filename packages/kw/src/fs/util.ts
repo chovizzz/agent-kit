@@ -2,37 +2,56 @@ import { identityOf } from '../ports/fs.js';
 import type { FsPort } from '../ports/fs.js';
 import { FsExistsError, FsNotFoundError } from '../ports/fs.js';
 
-/** 读一个小的常规文件(lstat 非链接 + open + fstat 身份核对);不存在返回 null;非常规文件抛 Error('not_regular')。 */
+/** lstat 与 open 之间文件被并发换掉(rename 覆盖 / 解锁后重新加锁)的重试上限;超出仍抛 identity_changed(持续翻转按不可信处理)。 */
+export const READ_RACE_RETRIES = 8;
+
+/**
+ * 读一个小的常规文件(lstat 非链接 + open + fstat 身份核对);不存在返回 null;非常规文件抛 Error('not_regular')。
+ * KW1h Seg4:lstat 与 open 之间被并发替换(identity_changed)或被删除属合法并发(current 靠 rename 覆盖、锁文件靠 unlink / link),
+ * 整体重做 lstat + open + fstat(每轮都重新做类型与身份核对,安全闸不放宽),有界重试;不是损坏。
+ */
 export async function readSmallFile(fs: FsPort, path: string): Promise<Uint8Array | null> {
-  let st;
-  try {
-    st = await fs.lstat(path);
-  } catch (e) {
-    if (e instanceof FsNotFoundError) return null;
-    throw e;
-  }
-  if (st.kind !== 'file') throw new Error('not_regular');
-  const fd = await fs.open(path, 'read');
-  try {
-    const fst = await fs.fstat(fd);
-    if (identityOf(fst) !== identityOf(st)) throw new Error('identity_changed');
-    const parts: Uint8Array[] = [];
-    let n = 0;
-    for (;;) {
-      const b = await fs.read(fd, 65536);
-      if (b.length === 0) break;
-      parts.push(b);
-      n += b.length;
+  for (let attempt = 0; ; attempt++) {
+    let st;
+    try {
+      st = await fs.lstat(path);
+    } catch (e) {
+      if (e instanceof FsNotFoundError) return null;
+      throw e;
     }
-    const out = new Uint8Array(n);
-    let off = 0;
-    for (const b of parts) {
-      out.set(b, off);
-      off += b.length;
+    if (st.kind !== 'file') throw new Error('not_regular');
+    let fd: number;
+    try {
+      fd = await fs.open(path, 'read');
+    } catch (e) {
+      // MUTATION-ANCHOR: M-READ-RACE-RETRY
+      if (e instanceof FsNotFoundError && attempt < READ_RACE_RETRIES) continue;
+      throw e;
     }
-    return out;
-  } finally {
-    await fs.close(fd);
+    try {
+      const fst = await fs.fstat(fd);
+      if (identityOf(fst) !== identityOf(st)) {
+        if (attempt < READ_RACE_RETRIES) continue;
+        throw new Error('identity_changed');
+      }
+      const parts: Uint8Array[] = [];
+      let n = 0;
+      for (;;) {
+        const b = await fs.read(fd, 65536);
+        if (b.length === 0) break;
+        parts.push(b);
+        n += b.length;
+      }
+      const out = new Uint8Array(n);
+      let off = 0;
+      for (const b of parts) {
+        out.set(b, off);
+        off += b.length;
+      }
+      return out;
+    } finally {
+      await fs.close(fd);
+    }
   }
 }
 
