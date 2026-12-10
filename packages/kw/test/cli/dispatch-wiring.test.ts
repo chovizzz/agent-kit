@@ -78,7 +78,7 @@ describe('KW1h #1 默认装配:onBypass 与认领端口经延迟绑定接到 Bud
     };
     const r = await e.run(['build', '--config', CONFIG]);
     expect(`${r.code}|${r.err.split(' ')[1]}`).toBe('4|E_BUDGET_VETO');
-    expect(r.err.replace(/"release_id":"[^"]*",?/, '')).toContain('double_dispatch');
+    // 违规明细不进 stderr(E_BUDGET_VETO 详情为空),以账本为准
     const ledger = `${(await e.cfg()).paths.data_dir}/ledger/usage.jsonl`;
     const dd = e.mem
       .readText(ledger)
