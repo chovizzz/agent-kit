@@ -1298,9 +1298,9 @@ export const V1_D3D_MUTATIONS: readonly V1D3DMutation[] = [
         '{}',
       ),
       swap(
-        GROWTH,
-        'const lint = await lintRepo(io.repoRoot, strictLintOptions(kitCfg.config, redactor));',
-        'const lint = await lintRepo(io.repoRoot);',
+        'src/rsi/personal/facts/gate-globals.ts',
+        'const lint = await lintRepo(d.repoRoot, strictLintOptions(kitCfg.config, d.redactor));',
+        'const lint = await lintRepo(d.repoRoot);',
       ),
     ],
     tests: ['rsi/d3d/ed1-lint-rescan.test.ts'],
