@@ -179,39 +179,35 @@ describe('#11 C3 恢复:先 fsync current 目录项,再写 done', () => {
   });
 
   it('CAS 接管死亡持有者:先补写 done,再写自己的 intent(交接序)', async () => {
-    const e = await c3();
-    const store = createLocalPointerStore(e.proc({ pid: 300, alive: (pid) => pid !== 200 }).deps);
-    e.mem.writeFile(
-      `${STORE}/.lock`,
-      JSON.stringify({ pid: 200, host: 'h', nonce: 'dead', ts: 'x' }),
+    const { e, p, prove } = await setup();
+    const g8 = await prove(8);
+    const g9 = await prove(9);
+    const cur = (await createLocalPointerStore(p.deps).read()) as Pointer;
+    // pid 100 提交 g8,在 fsync 目录(线性化之后、done 之前)被杀:current 已换、done 未写、锁仍在
+    const f = new FaultFs(e.mem);
+    f.crashWhen(
+      (op, path) =>
+        op === 'fsyncDir' && path === STORE && (currentText(e.mem) ?? '').includes('r-g8-v0'),
     );
-    // 现场:current=g2(C3)。再发布 g3 的版本目录(不提交),随后由 CAS 接管
-    const e2pub = e.proc({
-      store: {
-        read: async () => null,
-        highWaterMark: async () => null,
-        compareAndSet: async () => ({ ok: false, actual: null }),
-      },
-    });
-    await e2pub.pub.publish(await e.req(3, 0));
-    const dir = rel('r-g3-v0');
-    const rj = parseReleaseJson(utf8(e.mem.readText(`${dir}/RELEASE.json`)));
-    const proof = await verifyPrefix(e.mem, dir, rj);
-    const cur = (await store.read()) as Pointer;
-    await store.compareAndSet(
-      { commit_seq: cur.commit_seq },
-      {
-        v: 1,
-        release_id: rj.release_id,
-        generation: 3,
-        revision: 0,
-        release_sha256: rj.release_sha256,
-        commit_seq: cur.commit_seq + 1,
-      },
-      proof,
-    );
+    await expect(
+      createLocalPointerStore({ ...p.deps, fs: f }).compareAndSet(
+        { commit_seq: cur.commit_seq },
+        { ...g8.next, commit_seq: cur.commit_seq + 1 },
+        g8.proof,
+      ),
+    ).rejects.toBeTruthy();
+    expect(journalRows(e.mem).at(-1)).toMatchObject({ t: 'intent', release_id: 'r-g8-v0' });
+    const q = e.proc({ pid: 300, alive: (pid) => pid !== 100 });
+    const store = createLocalPointerStore(q.deps);
+    await expect(
+      store.compareAndSet(
+        { commit_seq: cur.commit_seq + 1 },
+        { ...g9.next, commit_seq: cur.commit_seq + 2 },
+        g9.proof,
+      ),
+    ).resolves.toEqual({ ok: true });
     const rows = journalRows(e.mem).map((r) => `${r.t}:${r.release_id}`);
-    expect(rows.slice(-3)).toEqual(['done:r-g2-v0', 'intent:r-g3-v0', 'done:r-g3-v0']);
+    expect(rows.slice(-3)).toEqual(['done:r-g8-v0', 'intent:r-g9-v0', 'done:r-g9-v0']);
   });
 });
 

@@ -3,7 +3,6 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { NodeFs } from '../../src/fs/node-fs.js';
 import { createLocalPointerStore } from '../../src/publish/store.js';
-import { parseReleaseJson } from '../../src/publish/release-json.js';
 import { verifyPrefix } from '../../src/publish/verify.js';
 import type { ReleaseJson } from '../../src/render/types.js';
 import { canonicalJson, sha256Hex } from '../../src/util/hash.js';
