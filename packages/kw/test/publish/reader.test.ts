@@ -1,7 +1,21 @@
 import { describe, expect, it } from 'vitest';
 import { canonicalJson, sha256Hex, utf8 } from '../../src/util/hash.js';
 import { RecordingFs } from '../../src/fs/recording-fs.js';
+import { pointerBytes } from '../../src/publish/journal.js';
+import { layout } from '../../src/publish/layout.js';
+import {
+  isEligible,
+  matchesAnchor,
+  verifyFactsBytes,
+  verifyPageBytes,
+} from '../../src/publish/reader.js';
+import { assertConsistent, loadState } from '../../src/publish/state.js';
+import type { StoreState } from '../../src/publish/state.js';
+import type { JournalRow, Pointer } from '../../src/publish/types.js';
+import type { ReleaseFileEntry, ReleaseJson } from '../../src/render/types.js';
+import { MemFs } from '../helpers/mem-fs.js';
 import { STORE, makePubEnv } from '../helpers/pub-env.js';
+import { SHA_A, SHA_B, ptr, reasonOf, row, stateOf } from '../helpers/pub-units.js';
 
 const rel = (id: string): string => `${STORE}/releases/${id}`;
 
@@ -209,5 +223,148 @@ describe('inspect 只读(§11.5)', () => {
       { name: '.tmp-n1.owner', cls: 'dead' },
     ]);
     expect(r.stale_lock).toBe(true);
+  });
+});
+
+describe('assertConsistent(M-STORE-CORRUPT 的函数级见证):每条一致性检查各有独立的拒绝理由', () => {
+  const done5 = row('done', 5, 'r5', 5, 0);
+  const base = (): Partial<StoreState> => ({
+    pointer: ptr(5, 'r5', 5, 0),
+    lastDone: done5,
+    pointerRelease: 'ok',
+  });
+  const strict = { allowPending: false, checkRelease: true };
+
+  it('正向控制:指针 == 最后一个 done、版本核对 ok -> 通过;无指针无历史 -> 通过', () => {
+    expect(reasonOf(() => assertConsistent(stateOf(base()), strict))).toBe('NO_ERROR');
+    expect(reasonOf(() => assertConsistent(stateOf({}), strict))).toBe('NO_ERROR');
+  });
+  it('指针缺失但 journal 有 done -> pointer_missing_with_history', () => {
+    expect(reasonOf(() => assertConsistent(stateOf({ lastDone: done5 }), strict))).toBe(
+      'E_STORE_CORRUPT:pointer_missing_with_history',
+    );
+  });
+  it('journal 末尾有未决 intent 且不允许 pending -> journal_pending;允许时通过', () => {
+    const pending = row('intent', 6, 'r6', 6, 0);
+    const st = stateOf({ ...base(), pending });
+    expect(reasonOf(() => assertConsistent(st, strict))).toBe('E_STORE_CORRUPT:journal_pending');
+    expect(reasonOf(() => assertConsistent(st, { ...strict, allowPending: true }))).toBe(
+      'NO_ERROR',
+    );
+  });
+  it('指针与 journal 元组不符(同键不同摘要;或有指针却无任何 journal 记录)-> pointer_journal_mismatch', () => {
+    expect(
+      reasonOf(() =>
+        assertConsistent(stateOf({ ...base(), pointer: ptr(5, 'r5', 5, 0, SHA_B) }), strict),
+      ),
+    ).toBe('E_STORE_CORRUPT:pointer_journal_mismatch');
+    expect(
+      reasonOf(() =>
+        assertConsistent(stateOf({ pointer: ptr(1, 'r1', 1, 0), pointerRelease: 'ok' }), strict),
+      ),
+    ).toBe('E_STORE_CORRUPT:pointer_journal_mismatch');
+  });
+  it('指针按未决 intent 对得上,但提交序低于最后一个 done -> pointer_below_hwm', () => {
+    const pending = row('intent', 6, 'r4', 4, 0); // 回退的 intent
+    const st = stateOf({ ...base(), pointer: ptr(6, 'r4', 4, 0), pending });
+    expect(reasonOf(() => assertConsistent(st, { allowPending: true, checkRelease: true }))).toBe(
+      'E_STORE_CORRUPT:pointer_below_hwm',
+    );
+  });
+  it('版本目录核对非 ok(mismatch / missing / 未核对)-> release_<x>;checkRelease=false 时不查', () => {
+    for (const rel of ['mismatch', 'missing', null] as const)
+      expect(
+        reasonOf(() => assertConsistent(stateOf({ ...base(), pointerRelease: rel }), strict)),
+      ).toBe(`E_STORE_CORRUPT:release_${rel ?? 'unchecked'}`);
+    expect(
+      reasonOf(() =>
+        assertConsistent(stateOf({ ...base(), pointerRelease: 'mismatch' }), {
+          allowPending: false,
+          checkRelease: false,
+        }),
+      ),
+    ).toBe('NO_ERROR');
+  });
+});
+
+describe('loadState 的版本清单核对:RELEASE.json 的 release_sha256 必须与指针一致', () => {
+  async function pointerRelease(releaseJson: string | null): Promise<string | null> {
+    const mem = new MemFs();
+    const l = layout('/s');
+    const p = ptr(1, 'r1', 1, 0);
+    mem.writeFile(l.current, pointerBytes(p));
+    mem.writeFile(
+      l.journal,
+      canonicalJson(row('intent', 1, 'r1', 1, 0)) +
+        '\n' +
+        canonicalJson(row('done', 1, 'r1', 1, 0)) +
+        '\n',
+    );
+    if (releaseJson !== null) mem.writeFile(`${l.release('r1')}/RELEASE.json`, releaseJson);
+    else mem.mkdirp(l.release('r1'));
+    return (await loadState(mem, l, { checkRelease: true })).pointerRelease;
+  }
+  it('摘要一致 -> ok;摘要不同 / 不可解析 -> mismatch;文件缺失 -> missing', async () => {
+    expect(await pointerRelease(JSON.stringify({ release_sha256: SHA_A }))).toBe('ok');
+    expect(await pointerRelease(JSON.stringify({ release_sha256: SHA_B }))).toBe('mismatch');
+    expect(await pointerRelease('not json')).toBe('mismatch');
+    expect(await pointerRelease(null)).toBe('missing');
+  });
+});
+
+describe('读取侧的纯校验(M-READ-ANCHOR / M-READ-VERIFY / M-READ-FACT / M-READ-ELIGIBLE)', () => {
+  const relOf = (o: Partial<ReleaseJson> = {}): ReleaseJson =>
+    ({
+      release_id: 'r1',
+      generation: 1,
+      revision: 2,
+      release_sha256: SHA_A,
+      ...o,
+    }) as unknown as ReleaseJson;
+  const anchor = { release_id: 'r1', generation: 1, revision: 2, release_sha256: SHA_A };
+
+  it('matchesAnchor:四个字段逐一核对,任一不符都拒绝', () => {
+    expect(matchesAnchor(relOf(), anchor)).toBe(true);
+    expect(matchesAnchor(relOf({ release_id: 'r9' }), anchor)).toBe(false);
+    expect(matchesAnchor(relOf({ generation: 9 }), anchor)).toBe(false);
+    expect(matchesAnchor(relOf({ revision: 9 }), anchor)).toBe(false);
+    expect(matchesAnchor(relOf({ release_sha256: SHA_B }), anchor)).toBe(false);
+  });
+
+  const bytes = new TextEncoder().encode('hello page');
+  const entry = (o: Partial<ReleaseFileEntry> = {}): ReleaseFileEntry => ({
+    path: 'p.md',
+    sha256: sha256Hex(bytes),
+    bytes: bytes.length,
+    ...o,
+  });
+  for (const [name, fn, reason] of [
+    ['verifyPageBytes', verifyPageBytes, 'page_digest'],
+    ['verifyFactsBytes', verifyFactsBytes, 'facts_digest'],
+  ] as const) {
+    it(`${name}:字节数与摘要两项都必须相等(同长度改内容 / 摘要对但字节数声明错,各自都拒绝)`, () => {
+      expect(reasonOf(() => fn(entry(), bytes))).toBe('NO_ERROR');
+      const sameLen = new TextEncoder().encode('hellO page');
+      expect(sameLen.length).toBe(bytes.length);
+      expect(reasonOf(() => fn(entry(), sameLen))).toBe(`E_RELEASE_TAMPERED:${reason}`);
+      expect(reasonOf(() => fn(entry({ bytes: bytes.length + 1 }), bytes))).toBe(
+        `E_RELEASE_TAMPERED:${reason}`,
+      );
+      expect(reasonOf(() => fn(entry(), new Uint8Array([...bytes, 1])))).toBe(
+        `E_RELEASE_TAMPERED:${reason}`,
+      );
+    });
+  }
+
+  it('isEligible:只有 done 行或 current 指向的版本才可读;intent / abort 行不算已提交历史', () => {
+    const st = (rows: JournalRow[], pointer: Pointer | null): StoreState =>
+      stateOf({ journal: { rows, torn: '', goodBytes: 0, exists: true }, pointer });
+    expect(isEligible('r7', st([row('done', 1, 'r7', 1, 0)], null))).toBe(true);
+    expect(isEligible('r7', st([], ptr(1, 'r7', 1, 0)))).toBe(true);
+    expect(isEligible('r7', st([row('intent', 1, 'r7', 1, 0)], null))).toBe(false);
+    expect(
+      isEligible('r7', st([row('intent', 1, 'r7', 1, 0), row('abort', 1, 'r7', 1, 0)], null)),
+    ).toBe(false);
+    expect(isEligible('r7', st([row('done', 1, 'r1', 1, 0)], ptr(1, 'r1', 1, 0)))).toBe(false);
   });
 });

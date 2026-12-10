@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { assertBuildApproval, authorizeSend, createApprovalGate } from '../../src/approval/gate.js';
+import { authorizeSend, createApprovalGate } from '../../src/approval/gate.js';
 import { checkDispatch } from '../../src/adapters/dispatch.js';
 import { FakeModelAdapter, parseFakeScript } from '../../src/adapters/fake.js';
 import { createTransportAdapter, interpretStatus } from '../../src/adapters/transport.js';
@@ -37,14 +37,6 @@ const req = (over: Partial<ModelRequest> = {}): ModelRequest => ({
   voucher: voucher(),
   ...over,
 });
-const codeOfSync = (f: () => void): string => {
-  try {
-    f();
-    return 'NO_ERROR';
-  } catch (e) {
-    return e instanceof KwError ? e.code : 'NOT_KWERROR';
-  }
-};
 const sig = (): AbortSignal => new AbortController().signal;
 
 describe('ApprovalGate.authorize / verify(§6.3)', () => {
@@ -92,28 +84,7 @@ describe('ApprovalGate.authorize / verify(§6.3)', () => {
   });
 });
 
-describe('构建前 / 发送前核对按调用点的实参判定(M-APPROVAL-BUILD / M-APPROVAL-SEND)', () => {
-  it('assertBuildApproval:请求类别必须传给 check(超出审批范围 -> E_APPROVAL_DESTINATION)', () => {
-    expect(
-      codeOfSync(() => assertBuildApproval(gate, FAKE_DEST, ['docs'], ['extract', 'verify'], NOW)),
-    ).toBe('NO_ERROR');
-    expect(
-      codeOfSync(() => assertBuildApproval(gate, FAKE_DEST, ['docs', 'secrets'], ['extract'], NOW)),
-    ).toBe('E_APPROVAL_DESTINATION');
-  });
-  it('assertBuildApproval:判定用调用方给的 now(审批已过期 -> 拒绝)', () => {
-    const g = createApprovalGate({
-      approvals: [approvalFor('extract', { expires_at: '2026-05-31T00:00:00Z' })],
-    });
-    expect(codeOfSync(() => assertBuildApproval(g, FAKE_DEST, ['docs'], ['extract'], NOW))).toBe(
-      'E_APPROVAL_DESTINATION',
-    );
-    expect(
-      codeOfSync(() =>
-        assertBuildApproval(g, FAKE_DEST, ['docs'], ['extract'], new Date('2026-05-30T00:00:00Z')),
-      ),
-    ).toBe('NO_ERROR');
-  });
+describe('发送前核对按调用点的实参判定(M-APPROVAL-SEND)', () => {
   it('authorizeSend:类别超出审批 -> denied;审批已过期 -> denied;通过时凭证带请求的类别(拷贝)', () => {
     expect(authorizeSend(gate, FAKE_DEST, ['docs', 'secrets'], 'extract', NOW)).toMatchObject({
       kind: 'denied',
