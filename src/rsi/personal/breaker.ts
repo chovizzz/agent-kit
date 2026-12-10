@@ -4,8 +4,8 @@
  *    (引擎的回滚行 / 执行器都不读它);`lifecycle` 不变,解除后恢复注入。
  *  - 码表 `RSI_AUTO_PAUSE_REASONS`(写进 `state.json.auto_pause.reasons`,可同时存在多个);**按期过滤**:`RSI_AUTO_PAUSE_REASON_PHASE` 晚于当前相位的码(V2 的 `apply_failed`、V6b 的 `isolation_unverified`)本期不发。
  *  - 自动解除(worker 持锁重查条件):`budget_high_legacy` / `cost_high_legacy` / `no_observation` / `isolation_unverified`;其余只能 `rsi auto resume`(人工)解除,
- *    条件仍成立的码保留并报 `RSI_AUTO_RESUME_BLOCKED reason=<码>`(R21-10.4)。`rollback_storm` / `gate_internal` 的 resume 重查
- *    `gate_internal`、`apply_failed`、`personal_repo_invalid`、`budget_high_legacy` 四项。
+ *    条件仍成立的码保留并报 `RSI_AUTO_RESUME_BLOCKED reason=<码>`(R21-10.4)。`rollback_storm` 的 resume 重查
+ *    `gate_internal`、`apply_failed`、`personal_repo_invalid`、`budget_high_legacy` 四项;`gate_internal`(W0-41)只重查 `gate_internal`(闸全局读口探针)与 `personal_repo_invalid`。
  *  - `personal_repo_diverged` / `personal_owner_changed` 不是熔断码(R21-10.3):单独的 `diverged` / `owner_changed` 标志,`resume` 不动它们(用 `rebase-baseline` 或回到记录提交解除),但同样只阻挡增加影响。
  *  - 「30 个 UTC 日内」「7 个 UTC 日内」按 W0-16 的日期差口径:`今天 − 事件日 < N`(含今天,今天往前 N−1 天)。
  * **两个标记文件,各有唯一写者(W0-21)**:`AUTO_PAUSE`(U)只归用户命令;`AUTO_PAUSE_BREAKER`(B)只归 worker。worker 对 U 只有存在性读取({@link UserMarkerRead},类型上无写 / 删),
@@ -62,11 +62,16 @@ const RESUME_RECHECK_FOUR: readonly RsiAutoPauseReason[] = Object.freeze([
   'personal_repo_invalid',
   'budget_high_legacy',
 ]);
+const GATE_INTERNAL_RECHECK: readonly RsiAutoPauseReason[] = Object.freeze([
+  'gate_internal',
+  'personal_repo_invalid',
+]);
 export const RSI_RESUME_RECHECK: Readonly<
   Record<RsiAutoPauseReason, readonly RsiAutoPauseReason[]>
 > = Object.freeze({
   rollback_storm: RESUME_RECHECK_FOUR,
-  gate_internal: RESUME_RECHECK_FOUR,
+  // W0-41:`gate_internal` 只重查自己(闸全局读口探针)与仓库有效性;`apply_failed`(V2,V1 不发)/ `budget_high_legacy`(V1 无读口)不再卡死它。`rollback_storm` 仍重查原四项(不放宽)
+  gate_internal: GATE_INTERNAL_RECHECK,
   apply_failed: Object.freeze(['apply_failed'] as const),
   personal_repo_invalid: Object.freeze(['personal_repo_invalid'] as const),
   budget_high_legacy: Object.freeze([]),

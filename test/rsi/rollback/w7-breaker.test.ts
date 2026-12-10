@@ -181,25 +181,43 @@ describe('R21-10.4 自动解除与 resume 的区分', () => {
     expect(r.state).toEqual(S(['budget_high_legacy'], { diverged: true, owner_changed: true }));
     expect(r.blocked).toEqual([]);
   });
-  it('resume:rollback_storm / gate_internal 重查四项,任一仍成立 → 保留并报 blocked(reason = 仍成立的码);都不成立 → 清除', () => {
-    for (const code of ['rollback_storm', 'gate_internal'] as const) {
-      for (const holding of [
-        'gate_internal',
-        'apply_failed',
-        'personal_repo_invalid',
-        'budget_high_legacy',
-      ] as const) {
-        const r = resume(S([code]), (c) => c === holding);
-        expect(r.cleared, `${code}/${holding}`).toEqual([]);
-        expect(r.blocked, `${code}/${holding}`).toEqual([{ code, reason: holding }]);
-        expect(r.state.reasons).toEqual([code]);
-      }
-      expect(resume(S([code]), () => false).cleared).toEqual([code]);
+  it('resume:rollback_storm 重查四项,任一仍成立 → 保留并报 blocked(reason = 仍成立的码);都不成立 → 清除', () => {
+    for (const holding of [
+      'gate_internal',
+      'apply_failed',
+      'personal_repo_invalid',
+      'budget_high_legacy',
+    ] as const) {
+      const r = resume(S(['rollback_storm']), (c) => c === holding);
+      expect(r.cleared, `rollback_storm/${holding}`).toEqual([]);
+      expect(r.blocked, `rollback_storm/${holding}`).toEqual([
+        { code: 'rollback_storm', reason: holding },
+      ]);
+      expect(r.state.reasons).toEqual(['rollback_storm']);
     }
+    expect(resume(S(['rollback_storm']), () => false).cleared).toEqual(['rollback_storm']);
     // 不在四项内的码仍成立不阻挡 rollback_storm
     expect(resume(S(['rollback_storm']), (c) => c === 'no_observation').cleared).toEqual([
       'rollback_storm',
     ]);
+  });
+  it('W0-41:gate_internal 只重查自己(闸全局读口探针)与 personal_repo_invalid;apply_failed / budget_high_legacy 不再阻挡它,rollback_storm 的列不受影响', () => {
+    expect(RSI_RESUME_RECHECK.gate_internal).toEqual(['gate_internal', 'personal_repo_invalid']);
+    expect(RSI_RESUME_RECHECK.rollback_storm).toEqual([
+      'gate_internal',
+      'apply_failed',
+      'personal_repo_invalid',
+      'budget_high_legacy',
+    ]);
+    for (const holding of ['gate_internal', 'personal_repo_invalid'] as const) {
+      const r = resume(S(['gate_internal']), (c) => c === holding);
+      expect(r.cleared).toEqual([]);
+      expect(r.blocked).toEqual([{ code: 'gate_internal', reason: holding }]);
+    }
+    for (const holding of ['apply_failed', 'budget_high_legacy'] as const) {
+      expect(resume(S(['gate_internal']), (c) => c === holding).cleared).toEqual(['gate_internal']);
+    }
+    expect(resume(S(['gate_internal']), () => false).cleared).toEqual(['gate_internal']);
   });
   it('resume:apply_failed / personal_repo_invalid 重查自己;其余人工码无条件可清', () => {
     expect(
@@ -492,8 +510,8 @@ describe('落地:先写 B 标记(AUTO_PAUSE_BREAKER)、再写状态、后置 can
     r.marker.value = { by: 'breaker', reason: 'gate_internal', at: AT0, id: ID0 };
     await applyResume(
       r.d,
-      resume(r.state.value, (c) => c === 'budget_high_legacy'),
-    ); // gate_internal 重查 budget_high_legacy 仍成立 → 被阻塞,没有码被清
+      resume(r.state.value, (c) => c === 'gate_internal'),
+    ); // gate_internal 重查自己仍成立 → 被阻塞,没有码被清
     expect(r.state.value.released_marker_id).toBeUndefined();
     r.state.value = S(['no_observation', 'budget_high_legacy']);
     await applyAutoRelease(

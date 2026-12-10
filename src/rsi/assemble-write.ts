@@ -37,6 +37,9 @@ import { legacyKeyedEffects } from './personal/effects-adapter.js';
 import { makeNearSourceFor } from './assemble-near.js';
 import { newLayerRecorder, type LayerRecorder } from './personal/effects-layers.js';
 import { makeHoldFacts } from './personal/hold-facts.js';
+import { probeGateForResume } from './assemble-gate-probe.js';
+import type { RsiConfigOn } from './config.js';
+import { RsiFailClosedError } from './types.js';
 import { acquirePersonalLock } from './personal/personal-lock.js';
 import { makeRebasePort } from './personal/rebase-port.js';
 import { makeHomeReadPort } from './personal/read/home-reads.js';
@@ -72,6 +75,11 @@ export interface AssembleWriteDeps {
   now: () => Date;
   /** 存储核的时钟(UTC 日:冷却裁剪 / 水位线 I1);缺省 = `now`。测试用它与 `now`(条目取时)分开,演练「锁外预取的旧时刻 / 时钟回拨」 */
   storeClock?: () => Date;
+  /**
+   * `[rsi]` 已开启时的配置(`resume` 对 `gate_internal` 的重查探针需要它:脱敏器 / `[rsi.auto]` 档位)。
+   * 缺省 = 探针未接线 → 重查 fail-closed(`probe=unwired`),`gate_internal` 照旧不可解除。
+   */
+  cfg?: RsiConfigOn;
   /** 相位(缺省 `RSI_AUTO_PHASE`;测试注入,生产不传) */
   phase?: number;
   /** git 绝对路径解析(调用时才执行;缺省 / `null` = 未装配,锁外预读恒 `invalid`) */
@@ -313,6 +321,22 @@ export async function assembleWriteAdapters(d: AssembleWriteDeps): Promise<Write
       holds: makeHoldFacts({
         // 直接用保留 absent / invalid / ok 的检视结果:从未建仓(absent)不是「仓库无效」(`rebase.classify()` 会把 absent 折成 invalid,不能复用)
         repoInvalid: async () => (await inspectPersonalRepo(repoDeps)).kind === 'invalid',
+        // W0-41:`gate_internal` 的重查 = 闸全局读口的同一份输入(`GateGlobalInputs`)逐项重读;只读,不拿额外锁
+        gateProbe: () =>
+          probeGateForResume({
+            io: d.io,
+            now: d.now,
+            ...(d.cfg !== undefined ? { cfg: d.cfg } : {}),
+            rsiDir,
+            // 持锁期内经权威读口(与 worker 的 `pure.readAll` 同一份记录语义;不经 git 路径装配状态):从未建仓 = 没有候选 = `[]`,其余非 ok = 读不出
+            records: async () => {
+              const held = await assertInsideLocks(locks, false);
+              const r = await personalRepoStore(repoDeps, personalLocksOf(held)).readAll();
+              if (r.kind === 'absent') return [];
+              if (r.kind !== 'ok') throw new RsiFailClosedError('internal');
+              return r.value;
+            },
+          }),
       }),
       breaker: {
         read: async () => {

@@ -78,7 +78,7 @@ export async function runResume(
       // ② 一次快照(`lstat` 非 ENOENT 失败 → 抛错 → 退 3,U 不动)
       const uTok = await um.snapshot();
       const s0 = await ports.pauseState.read();
-      const holds = await ports.holds.snapshot();
+      const { holds, why } = await ports.holds.snapshot();
       // ③ 计算:人工码按 R21-10.2 重查;自动解除码**条件已不成立**的在本次一并清(R21-10.4);U 存在时历史遗留的 `user_paused` 无条件清
       const r = computeResume(s0, (c) => holds.has(c));
       const rel = autoRelease(r.state, (c) => stillHolds(c, holds));
@@ -125,11 +125,14 @@ export async function runResume(
       if (u1 !== 'none') remaining.add('user_paused');
       const ordered = orderBlocked(remaining);
       const bPending = b1 !== null;
+      const probeWhy = remaining.has('gate_internal') ? why.get('gate_internal') : undefined;
       const userFlag = uOut === 'changed' ? 'changed=yes' : 'new=yes';
       const lines = ordered.map((code) => {
         const extra: string[] = [];
         if ((RSI_AUTO_RELEASE_REASONS as ReadonlySet<string>).has(code))
           extra.push('auto_release=yes');
+        // W0-41:`gate_internal` 仍成立的可诊断原因(封闭探针码;只在重查给出时带)
+        if (code === 'gate_internal' && probeWhy !== undefined) extra.push(`probe=${probeWhy}`);
         if (code === 'personal_repo_diverged' || code === 'personal_owner_changed') {
           extra.push('hint=rsi_auto_rebase-baseline');
         }
@@ -155,6 +158,7 @@ export async function runResume(
             ...canonicalJson({
               cleared,
               remaining: ordered,
+              ...(probeWhy !== undefined ? { probe: probeWhy } : {}),
               user_marker: u1 === 'none' ? 'absent' : 'present',
               breaker_marker: bPending ? 'pending' : 'absent',
               paused,

@@ -236,6 +236,8 @@ export interface WriteFx {
   /** 跨端口的发生顺序 */
   events: string[];
   holds: Set<RsiAutoPauseReason>;
+  /** `HoldFacts` 快照的可诊断原因(V1:只有 gate_internal 的探针码) */
+  holdWhy: Map<RsiAutoPauseReason, string>;
   breaker: { marker: PauseMarker | null };
   rsiOn: { value: boolean };
   lifts: string[];
@@ -263,6 +265,7 @@ export function makeFx(w7: World7 = world7()): WriteFx {
   const sink = new FakeKeyedSink();
   const rebase = new FakeRebase();
   const holds = new Set<RsiAutoPauseReason>();
+  const holdWhy = new Map<RsiAutoPauseReason, string>();
   const breaker: WriteFx['breaker'] = { marker: null };
   const rsiOn = { value: true };
   const lifts: string[] = [];
@@ -290,7 +293,7 @@ export function makeFx(w7: World7 = world7()): WriteFx {
     userMarker: async () => user,
     breaker: breakerPort,
     pauseState: pause,
-    holds: { snapshot: async () => new Set(holds) },
+    holds: { snapshot: async () => ({ holds: new Set(holds), why: new Map(holdWhy) }) },
     marks,
     rollbackDeps: (held) => ({ ...w7.d, locks: { personal: held.personal }, keyedEffects: sink }),
     clearDeps: (held) => ({
@@ -337,6 +340,7 @@ export function makeFx(w7: World7 = world7()): WriteFx {
     w7,
     events,
     holds,
+    holdWhy,
     breaker,
     rsiOn,
     lifts,

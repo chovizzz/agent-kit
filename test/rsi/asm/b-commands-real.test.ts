@@ -336,20 +336,21 @@ describe('HoldFacts 装配级(评审第 1 轮 ③):absent 与 invalid 分开', (
   it('从未建仓 → 快照不含 personal_repo_invalid;对照:head.json 损坏 → 含', async () => {
     const w = await makeWorld('b2-holds-absent-');
     const a = await adaptersOf(w, () => CLOCK);
-    const absent = await a.ports.holds?.snapshot();
+    const absent = (await a.ports.holds?.snapshot())?.holds;
     expect(absent?.has('personal_repo_invalid')).toBe(false);
-    // 没有数据源的三类仍恒成立(已定口径,不因仓库状态改变)
+    // 没有数据源的两类仍恒成立(已定口径,不因仓库状态改变);gate_internal 由探针决定:装配未给 cfg → 探针未接线 → 仍成立(fail-closed)
     expect([...(absent ?? [])].sort()).toEqual([
       'apply_failed',
       'budget_high_legacy',
       'gate_internal',
     ]);
+    expect((await a.ports.holds?.snapshot())?.why.get('gate_internal')).toBe('unwired');
 
     const w2 = await makeWorld('b2-holds-bad-');
     await seed(w2, rec('shadow'));
     const a2 = await adaptersOf(w2, () => CLOCK);
-    expect((await a2.ports.holds?.snapshot())?.has('personal_repo_invalid')).toBe(false); // 合法仓库对照
+    expect((await a2.ports.holds?.snapshot())?.holds.has('personal_repo_invalid')).toBe(false); // 合法仓库对照
     await writeFile(w2.io, statePath(w2.h, PERSONAL_STATE_FILES.head), 'not json');
-    expect((await a2.ports.holds?.snapshot())?.has('personal_repo_invalid')).toBe(true);
+    expect((await a2.ports.holds?.snapshot())?.holds.has('personal_repo_invalid')).toBe(true);
   });
 });

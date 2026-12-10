@@ -1,0 +1,198 @@
+/**
+ * D3f / W0-41:`GateGlobalInputs` 与 `probeGateGlobals`。
+ * 探针:每个全局读口各一条失败路径 → 对应封闭码;全过才 ok;畸形值 / 超时 / 失锁;fast-check:任何非 ok 路径都不得得到 `{ok:true}`。
+ */
+import * as path from 'node:path';
+import { describe, expect, it } from 'vitest';
+import fc from 'fast-check';
+import type { PersonalLifecycleRecord } from '../../../src/contracts/rsi-personal.js';
+import { RsiLockError } from '../../../src/rsi/lock-error.js';
+import {
+  makeGateGlobalInputs,
+  type GateGlobalInputs,
+} from '../../../src/rsi/personal/facts/gate-globals.js';
+import {
+  GATE_PROBE_CODES,
+  probeGateGlobals,
+  type ProbeCode,
+} from '../../../src/rsi/personal/gate-probe.js';
+
+const okInputs = (): GateGlobalInputs => ({
+  kitRows: async () => [],
+  budgetProfile: async () => 'lite',
+  renderInputs: async () =>
+    ({ config: {}, files: [], enabled: [] }) as unknown as Awaited<
+      ReturnType<GateGlobalInputs['renderInputs']>
+    >,
+  indexProjectNames: async () => [],
+  frameworkSkillIds: async () => [],
+  stableCandidates: async () => [],
+  residents: async () => [],
+  ledger: async () => ({}),
+});
+
+type Member = keyof GateGlobalInputs;
+const FAILS: readonly (readonly [Member, ProbeCode])[] = [
+  ['kitRows', 'kit_rows'],
+  ['budgetProfile', 'budget_profile'],
+  ['renderInputs', 'budget_inputs'],
+  ['indexProjectNames', 'index_unreadable'],
+  ['frameworkSkillIds', 'presets_unreadable'],
+  ['stableCandidates', 'records_unreadable'],
+  ['residents', 'records_unreadable'],
+  ['ledger', 'ledger_unreadable'],
+];
+
+describe('probeGateGlobals', () => {
+  it('全部成员读成功 → ok(对照)', async () => {
+    expect(await probeGateGlobals(okInputs())).toEqual({ ok: true });
+  });
+  it.each(FAILS)('成员 %s 抛错 → {ok:false, code:%s}(其余成员都好,单点)', async (m, code) => {
+    const g = { ...okInputs(), [m]: async () => Promise.reject(new Error('x /abs/path')) };
+    expect(await probeGateGlobals(g)).toEqual({ ok: false, code });
+  });
+  it.each(FAILS)('成员 %s 返回 undefined / null → 同码(畸形值不放行)', async (m, code) => {
+    for (const bad of [undefined, null]) {
+      const g = { ...okInputs(), [m]: async () => bad } as unknown as GateGlobalInputs;
+      expect(await probeGateGlobals(g)).toEqual({ ok: false, code });
+    }
+  });
+  it('列表型成员返回非数组 → 同码', async () => {
+    for (const [m, code] of FAILS.filter(([x]) =>
+      [
+        'kitRows',
+        'indexProjectNames',
+        'frameworkSkillIds',
+        'stableCandidates',
+        'residents',
+      ].includes(x),
+    )) {
+      const g = { ...okInputs(), [m]: async () => ({}) } as unknown as GateGlobalInputs;
+      expect(await probeGateGlobals(g)).toEqual({ ok: false, code });
+    }
+  });
+  it('超时 → probe_timeout;迟到的拒绝不成为 unhandledRejection', async () => {
+    const g = {
+      ...okInputs(),
+      kitRows: () =>
+        new Promise<never>((_, rej) => {
+          setTimeout(() => rej(new Error('late')), 60);
+        }),
+    };
+    expect(await probeGateGlobals(g, { timeoutMs: 15 })).toEqual({
+      ok: false,
+      code: 'probe_timeout',
+    });
+    await new Promise((r) => setTimeout(r, 120));
+  });
+  it('永不返回的成员 → probe_timeout', async () => {
+    const g = { ...okInputs(), ledger: () => new Promise<never>(() => undefined) };
+    expect(await probeGateGlobals(g, { timeoutMs: 15 })).toEqual({
+      ok: false,
+      code: 'probe_timeout',
+    });
+  });
+  it('失锁类错误原样上抛(不折成探针码)', async () => {
+    const g = {
+      ...okInputs(),
+      indexProjectNames: async () => {
+        throw new RsiLockError('lock_lost');
+      },
+    };
+    await expect(probeGateGlobals(g)).rejects.toBeInstanceOf(RsiLockError);
+  });
+  it('不变量(fast-check):任一成员以任意方式失败 / 返回畸形值,结果都不是 ok,且码在封闭集合内', async () => {
+    const members = FAILS.map(([m]) => m);
+    const bad = fc.oneof(
+      fc.constant(async () => {
+        throw new Error('e');
+      }),
+      fc.constant(async () => {
+        throw 'not an error';
+      }),
+      fc.constant(async () => undefined),
+      fc.constant(async () => null),
+      fc.constant(async () => 42),
+    );
+    await fc.assert(
+      fc.asyncProperty(fc.constantFrom(...members), bad, async (m, b) => {
+        const g = { ...okInputs(), [m]: b } as unknown as GateGlobalInputs;
+        // 返回 42 的 `any` 型成员(budgetProfile / renderInputs / ledger)不是「畸形」:非 undefined / null 即读成功
+        const r = await probeGateGlobals(g);
+        const anyShaped =
+          ['budgetProfile', 'renderInputs', 'ledger'].includes(m) &&
+          (await b().catch(() => 'threw')) === 42;
+        if (anyShaped) return r.ok === true;
+        return !r.ok && (GATE_PROBE_CODES as readonly string[]).includes(r.code);
+      }),
+      { numRuns: 60 },
+    );
+  });
+});
+
+const rec = (lifecycle: string, deploy = 'none'): PersonalLifecycleRecord =>
+  ({
+    lifecycle,
+    deploy: { claude: deploy, pi: 'none', codex: 'none' },
+  }) as unknown as PersonalLifecycleRecord;
+
+const depsOf = (over: Partial<Parameters<typeof makeGateGlobalInputs>[0]> = {}) => {
+  const calls: string[] = [];
+  const mark =
+    <T>(n: string, v: T) =>
+    async (): Promise<T> => {
+      calls.push(n);
+      return v;
+    };
+  const d: Parameters<typeof makeGateGlobalInputs>[0] = {
+    repoRoot: path.join('/nonexistent-d3f-root', 'x'),
+    redactor: { pass2: async () => ({ clean: true }) } as never,
+    autoProfile: () => {
+      calls.push('profile');
+      return 'lite';
+    },
+    readIndex: mark('index', { kind: 'bad' as const }),
+    presetIds: mark('presets', ['p1']),
+    records: mark('records', [rec('shadow')]),
+    ledger: mark('ledger', {}),
+    ...over,
+  };
+  return { d, calls };
+};
+
+describe('makeGateGlobalInputs', () => {
+  it('惰性:构造不调用任何读口(W0-40 第 19 条①:只在到达闸时才读 / 复扫)', () => {
+    const { d, calls } = depsOf();
+    makeGateGlobalInputs(d);
+    expect(calls).toEqual([]);
+  });
+  it('stable 候选 / 占用渲染预算的候选出现 → 抛;V1 合法记录(shadow、deploy 全 none)→ 空集合(对照)', async () => {
+    const ok = makeGateGlobalInputs(depsOf().d);
+    expect(await ok.stableCandidates()).toEqual([]);
+    expect(await ok.residents()).toEqual([]);
+    const stable = makeGateGlobalInputs(depsOf({ records: async () => [rec('stable')] }).d);
+    await expect(stable.stableCandidates()).rejects.toThrow();
+    const dep = makeGateGlobalInputs(depsOf({ records: async () => [rec('shadow', 'full')] }).d);
+    await expect(dep.residents()).rejects.toThrow();
+  });
+  it('档位不可用 → 抛;预置技能 id 在框架技能之后;索引 bad → 抛', async () => {
+    const g = makeGateGlobalInputs(depsOf({ autoProfile: () => null }).d);
+    await expect(g.budgetProfile()).rejects.toThrow();
+    expect(await makeGateGlobalInputs(depsOf().d).frameworkSkillIds()).toEqual([
+      'agent-kit-rsi',
+      'agent-kit-capability',
+      'p1',
+    ]);
+    await expect(makeGateGlobalInputs(depsOf().d).indexProjectNames()).rejects.toThrow();
+  });
+  it('kitRows 单点:kit.toml 缺失 → 抛(直测 kitRows 严格路径,不经 ED1 联合变异)', async () => {
+    const g = makeGateGlobalInputs(depsOf().d);
+    await expect(g.kitRows()).rejects.toThrow();
+  });
+  it('kitRows 单点正向对照:本仓库根(lint 干净)读成功', async () => {
+    const root = path.resolve(import.meta.dirname, '../../..');
+    const g = makeGateGlobalInputs(depsOf({ repoRoot: root }).d);
+    const rows = await g.kitRows();
+    expect(Array.isArray(rows)).toBe(true);
+  }, 120_000);
+});
