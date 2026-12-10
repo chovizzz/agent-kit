@@ -15,6 +15,7 @@ import { makeWriteHandlers } from '../../../src/rsi/auto/write/index.js';
 import type { WritePorts } from '../../../src/rsi/auto/write/ports.js';
 import { CANARY_FILES } from '../../../src/rsi/canary/files.js';
 import { makeUserMarkerPort } from '../../../src/rsi/canary/pause-marker.js';
+import { loadRsiConfig } from '../../../src/rsi/config.js';
 import { rsiDir } from '../../../src/rsi/rsi-dir.js';
 import type { RsiEarlyContext } from '../../../src/rsi/types.js';
 import {
@@ -37,11 +38,14 @@ const lifeOf = (e: Ed1World): string[] =>
 async function resume(e: Ed1World, nowMs: number, withCfg = true) {
   const s = e.w.s;
   const now = (): Date => new Date(nowMs);
+  // 与生产同口径:命令入口重新读 `[rsi]` 配置(夹具的 `s.cfg` 取自写入 `[rsi.auto]` 之前)
+  const cfg = await loadRsiConfig({ home: e.home });
+  if (cfg.status !== 'on') throw new Error(`rsi config off (${cfg.reason})`);
   const a = await assembleWriteAdapters({
     io: s.io,
     home: e.home,
-    repoPath: s.cfg.repo,
-    ...(withCfg ? { cfg: s.cfg } : {}),
+    repoPath: cfg.repo,
+    ...(withCfg ? { cfg } : {}),
     env: e.w.env,
     now,
     phase: 2,
