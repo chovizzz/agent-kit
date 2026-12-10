@@ -96,6 +96,8 @@ describe('字段上限(field_too_long)', () => {
     // 667 个 VT = 4002 字节 > 4000;666 个 = 3996
     expect(MAX_QUOTE_BYTES).toBe(4000);
     expect(code(await p.verify(c, { quote: VT.repeat(667) + ' marker' }))).toBe('quote_length');
-    expect((await p.verify(c, { quote: VT.repeat(666) + ' marker' })).kind).toBe('issued');
+    expect(code(await p.verify(c, { quote: VT.repeat(666) + ' marker' }))).toBe(
+      'NOT_REJECTED:issued',
+    );
   });
 });
