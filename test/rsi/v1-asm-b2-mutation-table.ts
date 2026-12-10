@@ -356,13 +356,13 @@ export const V1_ASM_B2_MUTATIONS: readonly V1AsmB2Mutation[] = [
     edits: [
       {
         file: 'src/rsi/personal/hold-facts.ts',
-        anchor: 'const out = new Set<RsiAutoPauseReason>(HOLDS_WITHOUT_SOURCE);',
-        replacement: 'const out = new Set<RsiAutoPauseReason>();',
+        anchor: 'const holds = new Set<RsiAutoPauseReason>(HOLDS_WITHOUT_SOURCE);',
+        replacement: 'const holds = new Set<RsiAutoPauseReason>();',
       },
     ],
     tests: ['rsi/asm/b-hold-facts.test.ts'],
-    expectRed: ['没有数据源的三个码恒在快照里'],
-    mustKill: ['没有数据源的三个码恒在快照里'],
+    expectRed: ['没有数据源的两个码恒在快照里'],
+    mustKill: ['没有数据源的两个码恒在快照里'],
   },
   {
     id: 'store_not_registered',
@@ -789,7 +789,9 @@ export const V1_ASM_B2_RESULTS: readonly V1AsmB2Result[] = [
     id: 'hold_snapshot_empty',
     failed: 1,
     skipped: 0,
-    killedBy: ['HoldFacts 没有数据源的三个码恒在快照里;仓库合法时 personal_repo_invalid 不在'],
+    killedBy: [
+      'HoldFacts 没有数据源的两个码恒在快照里;仓库合法且探针 ok 时 personal_repo_invalid / gate_internal 都不在',
+    ],
     restored: true,
   },
   {

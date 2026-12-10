@@ -53,6 +53,7 @@ export async function productionWritePorts(
       io,
       home: homeReal,
       repoPath: cfg.repo,
+      cfg,
       env,
       now,
       phase: opts.phase ?? RSI_AUTO_PHASE,

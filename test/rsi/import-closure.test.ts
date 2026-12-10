@@ -59,6 +59,8 @@ const REAL_ENTRY_CANDIDATES: readonly string[] = [
   // D3d(W0-40;add-only):S3 增长装配根与近似来源装配根(闭包经 lint / merge / render / payload-load / budget 纯读;零网络、无 llm-exec、无启动器)
   'src/rsi/assemble-growth.ts',
   'src/rsi/assemble-near.ts',
+  // D3f(W0-41;add-only):命令路径的 gate_internal 重查探针装配(只读;闭包同样零网络 / 无 llm-exec / 无启动器)
+  'src/rsi/assemble-gate-probe.ts',
   // A3:根入口加载的零网络钩子入口、顺带调度(启动器经动态 import 调用它,但它自身闭包必须零网络)
   'src/rsi/hook-entry.ts',
   'src/rsi/kit-schedule.ts',

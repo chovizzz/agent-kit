@@ -53,10 +53,16 @@ const ASSEMBLY_ROOTS = [
   'src/rsi/assemble-worker.ts',
   'src/rsi/assemble-growth.ts',
   'src/rsi/assemble-near.ts',
+  'src/rsi/assemble-gate-probe.ts',
   'src/rsi/worker-entry.ts',
 ];
-/** 只切**真正 import fp/ facts/ 的两个装配根**(其余装配根里的任何新增 import 仍被闭包看见,不被切口藏住) */
-const IMPORTING_ROOTS = ['src/rsi/assemble-near.ts', 'src/rsi/assemble-growth.ts'];
+/** 只切**真正 import fp/ facts/ 的三个装配根**(其余装配根里的任何新增 import 仍被闭包看见,不被切口藏住) */
+// D3f(W0-41):`assemble-gate-probe.ts`(命令路径的 gate_internal 重查探针装配,只被 assemble-write 引入;只读账与闸全局读口)是第三个装配根
+const IMPORTING_ROOTS = [
+  'src/rsi/assemble-near.ts',
+  'src/rsi/assemble-growth.ts',
+  'src/rsi/assemble-gate-probe.ts',
+];
 const stubRoots = (): Record<string, string> =>
   Object.fromEntries(IMPORTING_ROOTS.map((f) => [f, 'export {};']));
 const NEAR_PAIR = [
@@ -413,6 +419,10 @@ describe('R5-1 装配根的入边登记', () => {
       'src/rsi/assemble-write.ts',
     ]);
     expect(importersIn(files, GROWTH)).toEqual(['src/rsi/assemble-worker.ts']);
+    // D3f(W0-41):命令路径的重查探针装配只被 assemble-write 引入
+    expect(importersIn(files, 'src/rsi/assemble-gate-probe.ts')).toEqual([
+      'src/rsi/assemble-write.ts',
+    ]);
   });
   it('负对照:保留原链、另在 cli.ts / 命令文件里直连这两个装配根(静态 / 动态 / require / export from)→ 入边扫描报出;注释与字符串里的名字不算', () => {
     const files: Record<string, string> = {

@@ -38,9 +38,16 @@ export interface EntryMarks {
   bump(): Promise<number>;
 }
 
-/** 自动解除 / 人工解除前重查:当前条件仍成立的码(`gate_internal`、`apply_failed`、`personal_repo_invalid`、`budget_high_legacy`) */
+/**
+ * 自动解除 / 人工解除前重查:**一次快照**给出当前条件仍成立的码(`gate_internal`、`apply_failed`、`personal_repo_invalid`、`budget_high_legacy`)与每个码的可诊断原因 `why`
+ * (V1 只有 `gate_internal` 带:封闭探针码,W0-41;不含路径 / 错误文本)。单次快照,避免「先判后问」的 TOCTOU。
+ */
+export interface HoldSnapshot {
+  readonly holds: ReadonlySet<RsiAutoPauseReason>;
+  readonly why: ReadonlyMap<RsiAutoPauseReason, string>;
+}
 export interface HoldFacts {
-  snapshot(): Promise<ReadonlySet<RsiAutoPauseReason>>;
+  snapshot(): Promise<HoldSnapshot>;
 }
 
 /** 黑名单解除(`rsi veto --lift`;只解除指纹黑名单,候选记录不动) */

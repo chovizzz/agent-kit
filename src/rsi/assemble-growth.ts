@@ -10,12 +10,7 @@
  * 终态效果(黑名单 / 墓碑 / 冷却)不经 `StepDeps.effects`(恒空操作):`runPersonalStep` 之后用 S1 同一个 `recoverTerminalEffects`(带键、幂等,`effects` 包装)按记录落地。
  */
 import * as path from 'node:path';
-import { RsiProjectIndexSchema } from '../contracts/rsi.js';
 import { loadPayload, resolvePayloadRoot } from '../sync/payload-load.js';
-import { lintRepo } from '../atoms/lint.js';
-import { hasErrors } from '../contracts/diagnostics.js';
-import { mergeAtoms } from '../merge/merge.js';
-import { loadKitConfig, prepareBudgetInputsWith, strictLintOptions } from '../budget/prepare.js';
 import { resolveAutoConfig } from './auto-config.js';
 import { readIndex, readRsiFixed } from './services/attribution.js';
 import { buildRsiPolicy } from './config.js';
@@ -43,7 +38,8 @@ import type { AuthoritativeStore, JudgeStepHook } from './personal/candidate-por
 import { recoverTerminalEffects } from './personal/effects-recover.js';
 import { makeBudgetCollector } from './personal/facts/budget-collector.js';
 import { makeSignalClassifier } from './personal/facts/classifier-reader.js';
-import { makeExistingCollector, type KitAtomRow } from './personal/facts/existing-collector.js';
+import { makeExistingCollector } from './personal/facts/existing-collector.js';
+import { makeGateGlobalInputs } from './personal/facts/gate-globals.js';
 import { makeGateContextReader } from './personal/facts/gate-context-reader.js';
 import { makeHeadAtomReader } from './personal/facts/head-atom-reader.js';
 import { makePolicyReader } from './personal/facts/policy-reader.js';
@@ -72,7 +68,6 @@ import { makeCreationAuditSink, trackRegions } from './store/creation-audit-sink
 import { safeStoreFs } from './store/fs-port.js';
 import { RsiFailClosedError } from './types.js';
 import { homeRevocationReader } from './personal/rollback-ports.js';
-import type { DedupeTarget } from '../reflect/dedupe.js';
 
 export interface GrowthAssemblyDeps {
   /** 与 `assembleWorkerStage` 的 `eligible()` 同一份 */
@@ -296,100 +291,36 @@ export function makeGrowthStep(d: GrowthAssemblyDeps): GrowthStepFn {
 
     // ---- 闸事实源(收集器的真实来源) ----
     const headAtoms = makeHeadAtomReader({ home: reads.home, recorded: reads.recorded });
-    const kitRows = async (): Promise<readonly KitAtomRow[]> => {
-      // kit.toml 读不出 / 不合规 → fail-closed(不退回 warn 预算);复扫与预算上限按显式策略执行(见 `strictLintOptions`)
-      const kitCfg = loadKitConfig(io.repoRoot);
-      if (kitCfg.config === undefined) {
-        throw new RsiFailClosedError('internal', 'kit rows: kit.toml unavailable');
-      }
-      const lint = await lintRepo(io.repoRoot, strictLintOptions(kitCfg.config, redactor));
-      // lintRepo 自身的 error(CODEOWNERS 缺失 / schema / 脱敏扫描出错)也 fail-closed
-      if (hasErrors(lint.diagnostics) || lint.scanErrors > 0) {
-        throw new RsiFailClosedError('internal', 'kit rows lint error');
-      }
-      const merged = mergeAtoms(lint.atoms);
-      if (hasErrors(merged.diagnostics)) throw new RsiFailClosedError('internal');
-      return merged.atoms.map(({ atom }) => ({
-        id: atom.fm.id,
-        title: atom.fm.title,
-        layer: atom.fm.layer,
-        do: atom.body.do,
-        why: atom.body.why,
-        status: atom.fm.status,
-        signature:
-          atom.fm.signature === undefined
-            ? undefined
-            : { type: atom.fm.signature.type, pattern: atom.fm.signature.pattern },
-        strength: atom.fm.strength,
-        org: atom.sourcePath.startsWith('rules/org/'),
-      }));
-    };
     const records = async () => {
       const all = await k.pure.readAll();
       if (all.kind !== 'ok') throw new RsiFailClosedError('internal');
       return all.value;
     };
+    // 闸的全局输入:收集器与 `rsi auto resume` 对 gate_internal 的重查探针共用同一份(W0-41;全部惰性)
+    const ledgerReader = makeEffectsLedgerReader({ fs: safeStoreFs(io, rsiDir), clock: ctx.now });
+    const gg = makeGateGlobalInputs({
+      repoRoot: io.repoRoot,
+      redactor,
+      autoProfile: () => {
+        const a = resolveAutoConfig(cfg);
+        return a.status === 'ok' ? a.profile : null;
+      },
+      readIndex: () => readIndex(io),
+      presetIds: async () => (await reads.presets.presets()).map((p) => p.id),
+      records,
+      ledger: () => ledgerReader.read(),
+    });
     const existing = makeExistingCollector({
-      kitAtoms: kitRows,
-      frameworkSkillIds: async () => [
-        'agent-kit-rsi',
-        'agent-kit-capability',
-        ...(await reads.presets.presets()).map((p) => p.id),
-      ],
-      // V1 没有 stable 候选(无法产生);若出现 = 未支持的状态 → 抛(fail-closed,不给空集合)
-      stableCandidates: async (): Promise<readonly DedupeTarget[]> => {
-        if ((await records()).some((r) => r.lifecycle === 'stable')) {
-          throw new RsiFailClosedError('internal');
-        }
-        return [];
-      },
-      indexProjectNames: async () => {
-        const idx = await readIndex(io);
-        if (idx.kind !== 'ok') throw new RsiFailClosedError('internal');
-        const parsed = RsiProjectIndexSchema.parse(idx.index);
-        return parsed.entries.flatMap((e) => e.roots.map((r) => path.basename(r.path)));
-      },
+      kitAtoms: gg.kitRows,
+      frameworkSkillIds: gg.frameworkSkillIds,
+      stableCandidates: gg.stableCandidates,
+      indexProjectNames: gg.indexProjectNames,
       excludeNames: () => cfg.excludeNames,
     });
     const budget = makeBudgetCollector({
-      profile: async () => {
-        const a = resolveAutoConfig(cfg);
-        if (a.status !== 'ok') throw new RsiFailClosedError('internal');
-        return a.profile;
-      },
-      renderLevels: makeRenderLevels({
-        inputs: async () => {
-          const p = await prepareBudgetInputsWith(io.repoRoot, () => undefined, undefined, {
-            strictLint: true,
-            redactor,
-          });
-          if (p.inputs === undefined) {
-            // 仍 fail-closed;失败类别与诊断码带进 cause,不再被吞
-            const codes = p.diagnostics.map((x) => x.code).join(',');
-            throw new RsiFailClosedError(
-              'internal',
-              `budget inputs ${p.failure ?? 'merge'}: ${codes}`,
-            );
-          }
-          return {
-            config: p.inputs.config,
-            files: p.inputs.rendered.files,
-            enabled: p.inputs.config.agents.enabled,
-          };
-        },
-      }),
-      // V1 无占用渲染预算的候选(canary / adopted / stable 都不会出现);出现 = 未支持 → 抛
-      residents: async () => {
-        if (
-          (await records()).some(
-            (r) =>
-              r.deploy.claude !== 'none' || r.deploy.pi !== 'none' || r.deploy.codex !== 'none',
-          )
-        ) {
-          throw new RsiFailClosedError('internal');
-        }
-        return [];
-      },
+      profile: gg.budgetProfile,
+      renderLevels: makeRenderLevels({ inputs: gg.renderInputs }),
+      residents: gg.residents,
     });
     // 闸的分类走无记忆入口(W0-40 第 13 条;不复用暂存列表等先前的判定)
     const classifyKey = reads.classifyFresh;
@@ -408,7 +339,7 @@ export function makeGrowthStep(d: GrowthAssemblyDeps): GrowthStepFn {
         signals: reads.signals,
         presets: reads.presets,
         head: headAtoms,
-        ledger: makeEffectsLedgerReader({ fs: safeStoreFs(io, rsiDir), clock: ctx.now }),
+        ledger: ledgerReader,
         classifier: makeSignalClassifier({ classifyKey }),
         taint: makeTaintInputsReader(makeTaintFacts(io)),
         policy: makePolicyReader({

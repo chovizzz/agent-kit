@@ -41,11 +41,21 @@ const ASSEMBLY_ROOTS = [
   'src/rsi/assemble-worker.ts',
   'src/rsi/assemble-growth.ts',
   'src/rsi/assemble-near.ts',
+  'src/rsi/assemble-gate-probe.ts',
   'src/rsi/worker-entry.ts',
 ];
-const ALLOWED_IMPORTERS = ['src/rsi/assemble-growth.ts', 'src/rsi/assemble-near.ts'];
-/** 只切**真正 import fp/ facts/ 的两个装配根**(其余装配根里的任何新增 import 仍被闭包看见,不被切口藏住) */
-const IMPORTING_ROOTS = ['src/rsi/assemble-near.ts', 'src/rsi/assemble-growth.ts'];
+// D3f(W0-41):`assemble-gate-probe.ts`(命令路径的 gate_internal 重查探针装配,只被 assemble-write 引入)是第三个合法的 facts/ 引入点,只引 `facts/gate-globals.ts`
+const ALLOWED_IMPORTERS = [
+  'src/rsi/assemble-growth.ts',
+  'src/rsi/assemble-near.ts',
+  'src/rsi/assemble-gate-probe.ts',
+];
+/** 只切**真正 import fp/ facts/ 的三个装配根**(其余装配根里的任何新增 import 仍被闭包看见,不被切口藏住) */
+const IMPORTING_ROOTS = [
+  'src/rsi/assemble-near.ts',
+  'src/rsi/assemble-growth.ts',
+  'src/rsi/assemble-gate-probe.ts',
+];
 const stubRoots = (): Record<string, string> =>
   Object.fromEntries(IMPORTING_ROOTS.map((f) => [f, 'export {};']));
 const P = 'src/rsi/personal/';
@@ -59,6 +69,13 @@ const NEAR_CHAIN = [
   `${P}fp/near-source.ts`,
 ];
 const NEAR_CHAIN_TYPES = [`${P}facts/facts-ports.ts`, `${P}fp/fp-ports.ts`];
+/** 重查探针链(assemble-gate-probe;命令路径与 worker 路径都含):运行时只有 gate-globals;含类型口径另带它 `import type` 的三个收集器模块 */
+const PROBE_CHAIN = [`${P}facts/gate-globals.ts`];
+const PROBE_CHAIN_TYPES = [
+  `${P}facts/budget-collector.ts`,
+  `${P}facts/existing-collector.ts`,
+  `${P}facts/render-levels.ts`,
+];
 /** 增长链(assemble-growth):只许经 worker 入口到达 */
 const GROWTH_CHAIN = [
   `${P}facts/budget-collector.ts`,
@@ -79,8 +96,12 @@ const NEAR_ENTRIES = [
 ];
 const WORKER_ENTRIES = ['cli.ts', 'src/cli.ts'];
 const allowedFor = (entry: string, includeTypes: boolean): string[] => {
-  const near = [...NEAR_CHAIN, ...(includeTypes ? NEAR_CHAIN_TYPES : [])];
-  if (WORKER_ENTRIES.includes(entry)) return [...near, ...GROWTH_CHAIN];
+  const near = [
+    ...NEAR_CHAIN,
+    ...PROBE_CHAIN,
+    ...(includeTypes ? [...NEAR_CHAIN_TYPES, ...PROBE_CHAIN_TYPES] : []),
+  ];
+  if (WORKER_ENTRIES.includes(entry)) return [...new Set([...near, ...GROWTH_CHAIN])];
   if (NEAR_ENTRIES.includes(entry)) return near;
   return [];
 };
@@ -174,7 +195,7 @@ describe('生产惰性(D1a)', () => {
     expect([...c.files].filter(isNew)).toEqual([]);
   });
 
-  it("②' 除装配根 {assemble-near, assemble-growth} 外没有别的源文件 import fp/ 或 facts/(含 re-export / 动态 import);正向对照:扫描器能识别", async () => {
+  it("②' 除装配根 {assemble-near, assemble-growth, assemble-gate-probe} 外没有别的源文件 import fp/ 或 facts/(含 re-export / 动态 import);正向对照:扫描器能识别", async () => {
     const SPEC =
       /(?:from|import)\s*\(?\s*['"]([^'"]*\/personal\/(?:fp|facts)\/[^'"]*|\.\/(?:fp|facts)\/[^'"]*)['"]/;
     const offenders = (files: Record<string, string>): string[] =>
@@ -197,7 +218,7 @@ describe('生产惰性(D1a)', () => {
     }
     expect(Object.keys(files).length).toBeGreaterThan(300);
     expect(offenders(files)).toEqual([]);
-    // 白名单里的两个文件确实在 import(清单不是摆设);白名单之外的同样写法被识别
+    // 白名单里的三个文件确实在 import(清单不是摆设);白名单之外的同样写法被识别
     for (const f of ALLOWED_IMPORTERS) expect(SPEC.test(files[f] ?? ''), f).toBe(true);
     expect(
       offenders({
