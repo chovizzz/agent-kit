@@ -87,7 +87,13 @@ export type SettleCalc = {
   actual?: { in: number; out: number };
 };
 
-/** 由结果算出结算额(§7.3):未知 / 超时 / 中止 -> 预留全额;已知用量 -> 实际用量(超额则 overrun 且仍按实际计)。 */
+const isTokenCount = (n: unknown): n is number =>
+  typeof n === 'number' && Number.isSafeInteger(n) && n >= 0;
+
+/**
+ * 由结果算出结算额(§7.3):未知 / 超时 / 中止 -> 预留全额;已知用量 -> 实际用量(超额则 overrun 且仍按实际计)。
+ * KW1h #3:exact 用量必须是非负安全整数且和不溢出,否则降级为 unknown_full(无论适配器是谁,负 / NaN charged 都进不了账本)。
+ */
 export function settleCalc(reserved: number, outcome: SettleOutcome): SettleCalc {
   if (outcome.kind === 'aborted') {
     return { charged: timeoutCharge(reserved), reason: 'timeout_full' };
@@ -95,13 +101,24 @@ export function settleCalc(reserved: number, outcome: SettleOutcome): SettleCalc
   if (outcome.kind === 'usage_unknown') {
     return { charged: unknownCharge(reserved), reason: 'unknown_full' };
   }
-  if (outcome.usage.kind === 'unknown') {
+  const usage = (outcome as { usage?: unknown }).usage as
+    { kind?: unknown; input_tokens?: unknown; output_tokens?: unknown } | null | undefined;
+  // MUTATION-ANCHOR: M-SETTLE-USAGE-VALID
+  const valid =
+    typeof usage === 'object' &&
+    usage !== null &&
+    usage.kind === 'exact' &&
+    isTokenCount(usage.input_tokens) &&
+    isTokenCount(usage.output_tokens) &&
+    Number.isSafeInteger(usage.input_tokens + usage.output_tokens);
+  if (!valid) {
     if (outcome.kind === 'retryable' && outcome.cause === 'timeout') {
       return { charged: timeoutCharge(reserved), reason: 'timeout_full' };
     }
     return { charged: unknownCharge(reserved), reason: 'unknown_full' };
   }
-  const actual = { in: outcome.usage.input_tokens, out: outcome.usage.output_tokens };
+  const u = usage as { input_tokens: number; output_tokens: number };
+  const actual = { in: u.input_tokens, out: u.output_tokens };
   const sum = actual.in + actual.out;
   return exceedsReservation(sum, reserved)
     ? { charged: sum, reason: 'overrun', actual }

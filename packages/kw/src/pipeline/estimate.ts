@@ -1,6 +1,6 @@
 import { estimatePlan } from '../budget/gate.js';
 import { dailyCharged, dayOf } from '../budget/accounting.js';
-import { replayText } from '../budget/ledger-core.js';
+import { replayBytes } from '../budget/ledger-core.js';
 import type { CallPlan, Estimate } from '../budget/types.js';
 import { chunkFile } from '../chunk/chunker.js';
 import type { ValidatedConfig } from '../config/types.js';
@@ -14,6 +14,12 @@ import {
   worstCaseJudgeRequest,
 } from '../model/judge.js';
 import { reservationOf } from '../model/reservation.js';
+import {
+  MAX_ATTRIBUTE_BYTES,
+  MAX_ENTITY_TYPE_BYTES,
+  MAX_KEY_BYTES,
+  MAX_SCOPE_BYTES,
+} from '../evidence/bind.js';
 import { ParseReject } from '../parse/errors.js';
 import { KwError } from '../ports/errors.js';
 import type { Clock, FsPort } from '../ports/fs.js';
@@ -22,13 +28,16 @@ import { parseParamsOf } from '../source/parse-params.js';
 import type { SourceReader } from '../source/reader.js';
 import type { FactSummary } from '../render/types.js';
 
-/** 每事实摘要行 ≤ 800 字节(§7.7:≤ 200 字);各字段取上界填满后由真实序列化计量。 */
-const worstSummary = (): FactSummary => ({
+/**
+ * 每事实摘要行的保守上界(§7.7:≤ 200 字):各字段取绑定阶段的序列化字节上限(evidence/bind.ts 同源常量)填满,
+ * 由真实序列化计量;fact_id 为 `f-` + 24 个十六进制字符,上界取 80。
+ */
+export const worstSummary = (): FactSummary => ({
   fact_id: 'x'.repeat(80) as FactSummary['fact_id'],
-  entity_type: 'x'.repeat(64),
-  entity_key: 'x'.repeat(256),
-  attribute: 'x'.repeat(64),
-  scope: 'x'.repeat(256),
+  entity_type: 'x'.repeat(MAX_ENTITY_TYPE_BYTES),
+  entity_key: 'x'.repeat(MAX_KEY_BYTES),
+  attribute: 'x'.repeat(MAX_ATTRIBUTE_BYTES),
+  scope: 'x'.repeat(MAX_SCOPE_BYTES),
   outcome: 'unconfirmed' as FactSummary['outcome'],
 });
 
@@ -48,7 +57,7 @@ export async function todayChargedReadOnly(
   // 只有「文件不存在」才是 0;符号链接 / 非常规文件 / 超限 / I/O 错误一律上抛(fail-closed,不把未知当作额度充足)
   const b = await readSmallFile(d.fs, `${d.cfg.paths.data_dir}/ledger/usage.jsonl`);
   if (b === null) return 0;
-  const st = replayText(new TextDecoder().decode(b)).state;
+  const st = replayBytes(b).state;
   return dailyCharged(st, dayOf(d.clock.now(), d.cfg.model.budget.timezone, st.lastDay));
 }
 

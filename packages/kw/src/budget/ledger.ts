@@ -4,8 +4,9 @@ import { readSmallFile, writeNewFile } from '../fs/util.js';
 import { KwError } from '../ports/errors.js';
 import type { Clock, FsPort } from '../ports/fs.js';
 import { FsExistsError, FsNotFoundError } from '../ports/fs.js';
+import { bytesEqual } from '../util/bytes.js';
 import { utf8 } from '../util/hash.js';
-import { absorb, replayText, stampRow } from './ledger-core.js';
+import { absorb, replayBytes, replayText, stampRow } from './ledger-core.js';
 import type { LedgerEntry, LedgerPort, LedgerState, LedgerTx } from './types.js';
 
 export type FileLedgerDeps = {
@@ -18,8 +19,6 @@ export type FileLedgerDeps = {
   checkLeaf?: (path: string) => Promise<void>;
 };
 
-const dec = new TextDecoder();
-
 /**
  * 账本的文件实现(§7.4):`D/ledger/usage.jsonl` 追加式 + `ledger.lock`(OwnedLock,等待 10s 超时 -> E_LEDGER_BUSY)。
  * 持锁期间:replay -> 判定 -> 追加 -> fsync;每次追加前复核持有者(围栏)。
@@ -28,13 +27,10 @@ const dec = new TextDecoder();
 export function createFileLedger(d: FileLedgerDeps): LedgerPort {
   const file = `${d.dir}/usage.jsonl`;
 
-  const readText = async (): Promise<string> => {
-    const b = await readSmallFile(d.fs, file);
-    return b === null ? '' : dec.decode(b);
-  };
+  const readBytes = async (): Promise<Uint8Array> =>
+    (await readSmallFile(d.fs, file)) ?? new Uint8Array(0);
 
-  async function repairTorn(tail: string, goodBytes: number): Promise<void> {
-    const tailBytes = utf8(tail);
+  async function repairTorn(tailBytes: Uint8Array, goodBytes: number): Promise<void> {
     // ① 复制撕裂尾部(已存在同内容的 torn 文件则复用)
     const dh = await d.fs.opendir(d.dir);
     let existing: string[];
@@ -45,12 +41,21 @@ export function createFileLedger(d: FileLedgerDeps): LedgerPort {
     } finally {
       await dh.close();
     }
-    let have = false;
+    let have: string | null = null;
     for (const name of existing) {
       const b = await readSmallFile(d.fs, `${d.dir}/${name}`);
-      if (b !== null && dec.decode(b) === tail) have = true;
+      if (b !== null && bytesEqual(b, tailBytes)) have = name;
     }
-    if (!have) {
+    if (have !== null) {
+      // 复用上轮留下的备份:不假定它已落盘——先对备份文件与目录项 fsync,再截断原文件
+      const bf = await d.fs.open(`${d.dir}/${have}`, 'append');
+      try {
+        await d.fs.fsync(bf);
+      } finally {
+        await d.fs.close(bf);
+      }
+      await d.fs.fsyncDir(d.dir);
+    } else {
       const stamp = d.clock.now().toISOString().replace(/[-:.]/g, '');
       let n = 0;
       for (;;) {
@@ -91,11 +96,11 @@ export function createFileLedger(d: FileLedgerDeps): LedgerPort {
         throw e;
       });
       try {
-        let r = replayText(await readText());
-        if (r.tornTail !== '') {
-          await repairTorn(r.tornTail, r.goodBytes);
-          r = replayText(await readText());
-          if (r.tornTail !== '')
+        let r = replayBytes(await readBytes());
+        if (r.tornBytes.length > 0) {
+          await repairTorn(r.tornBytes, r.goodBytes);
+          r = replayBytes(await readBytes());
+          if (r.tornBytes.length > 0)
             throw new KwError('E_LEDGER_CORRUPT', { reason: 'torn_repair_failed' });
         }
         const state: LedgerState = r.state;

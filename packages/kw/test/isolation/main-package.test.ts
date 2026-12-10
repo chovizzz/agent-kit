@@ -77,6 +77,21 @@ describe('主包不受影响:kw 是独立工作区包,不进主包发布面', ()
       isolationViolationsOf(f, "// agent-kit only in a comment\nimport { a } from './b.js';"),
     ).toEqual([]);
   });
+  it('隔离判定覆盖动态 import / 副作用 import / require / 多行 export-from(KW1h 评审小项):指向 src 之外(含 test/**)一律判红', () => {
+    const f = join(PKG_ROOT, 'src', 'cli', 'x.ts');
+    const out = [
+      "const m = await import('../../test/helpers/real-process.js');",
+      "import '../../test/setup/offline.js';",
+      "const r = require('../../../cli.js');",
+      "export {\n  a,\n  b,\n} from '../../../../src/index.js';",
+      "const lazy = () => import( '../../../adapters/x.js' );",
+    ];
+    for (const t of out) expect(isolationViolationsOf(f, t), t).toHaveLength(1);
+    // 注释里的示例与 src 内的相对 import 不误伤
+    expect(
+      isolationViolationsOf(f, "// import('../../test/x.js')\nawait import('./y.js');"),
+    ).toEqual([]);
+  });
   it('kw 的生产依赖只有 yaml(版本钉死);fast-check 是 devDependency', () => {
     expect(Object.keys((kw['dependencies'] ?? {}) as object)).toEqual(['yaml']);
     expect(Object.keys((kw['devDependencies'] ?? {}) as object)).toContain('fast-check');

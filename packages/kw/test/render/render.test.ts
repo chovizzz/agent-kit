@@ -221,10 +221,83 @@ describe('链接核对 L2(M-RENDER-LINKS)', () => {
     ]);
     expect(() => checkLinks(m)).not.toThrow();
   });
+  it('带标题的链接 [x](b.md "t") 也被核对(旧正则遇空格整条丢失 = fail-open;KW1h Seg7)', () => {
+    const pages = (link: string) =>
+      new Map([
+        ['a.md', link],
+        ['b.md', '<a id="y"></a>'],
+      ]);
+    for (const ok of [
+      '[x](b.md "t")',
+      "[x](b.md#y 'single')",
+      '[x](b.md#y "t") and [z](b.md)',
+      '[x](<b.md> "t")',
+      '[x](b.md (paren title))',
+      '[x]( b.md  "spaced" )',
+    ])
+      expect(() => checkLinks(pages(ok)), ok).not.toThrow();
+    for (const [bad, reason] of [
+      ['[x](nope.md "t")', 'missing_page'],
+      ["[x](b.md#zz 'single')", 'missing_anchor'],
+      ['[x](b.md#y "t") [q](nope.md "u")', 'missing_page'],
+      ['[x](<nope.md> "t")', 'missing_page'],
+    ] as const) {
+      let err: unknown;
+      try {
+        checkLinks(pages(bad));
+      } catch (e) {
+        err = e;
+      }
+      expect((err as KwError | undefined)?.code, bad).toBe('E_RENDER_DANGLING_LINK');
+      expect((err as KwError).detail, bad).toMatchObject({ reason });
+    }
+  });
+  it('无法解析的 `](`(未闭合标题 / 缺右括号 / 无前导 [ )一律拒绝(fail-closed);围栏与转义文本不误伤', () => {
+    const one = (text: string) => new Map([['a.md', text]]);
+    for (const bad of [
+      '[x](b.md "unterminated)',
+      '[x](b.md "t"',
+      '[x](b.md "t" extra)',
+      '[x](b.md extra)',
+      'orphan](b.md)',
+      '[x](<b.md "t")',
+    ]) {
+      let err: unknown;
+      try {
+        checkLinks(one(bad));
+      } catch (e) {
+        err = e;
+      }
+      expect((err as KwError | undefined)?.code, bad).toBe('E_RENDER_DANGLING_LINK');
+      expect((err as KwError).detail, bad).toMatchObject({ reason: 'unparsable_link' });
+    }
+    // 围栏里的是数据;esc() 输出的 \[ \] \( \) 不构成链接
+    expect(() => checkLinks(one('```\n[x](a b "c)\n```'))).not.toThrow();
+    expect(() => checkLinks(one(esc('[x](a.md "t")')))).not.toThrow();
+  });
+  it('尖括号目标后紧贴标题(无空白隔开)-> unparsable_link', () => {
+    let err: unknown;
+    try {
+      checkLinks(new Map([['a.md', '[x](<b.md>"t")']]));
+    } catch (e) {
+      err = e;
+    }
+    expect((err as KwError | undefined)?.code).toBe('E_RENDER_DANGLING_LINK');
+    expect((err as KwError).detail).toMatchObject({ reason: 'unparsable_link' });
+  });
+  it('scanPage:带标题的链接解析出目标与锚点,标题不进目标', () => {
+    expect(scanPage('[x](b.md#y "t")').links).toEqual([{ target: 'b.md', anchor: 'y' }]);
+    expect(scanPage("[x](#a1 't')").links).toEqual([{ target: '', anchor: 'a1' }]);
+  });
   it('relPath', () => {
     expect(relPath('index.md', 'entities/t/a.md')).toBe('entities/t/a.md');
     expect(relPath('entities/t/a.md', 'index.md')).toBe('../../index.md');
     expect(relPath('entities/t/a.md', 'entities/t/a.p2.md')).toBe('a.p2.md');
+  });
+  it('relPath 回归(KW1h 评审小项):共同目录前缀不丢,目标更深时保留下级路径', () => {
+    expect(relPath('a/x.md', 'a/b/y.md')).toBe('b/y.md');
+    expect(relPath('a/b/x.md', 'a/y.md')).toBe('../y.md');
+    expect(relPath('a/x.md', 'b/y.md')).toBe('../b/y.md');
   });
 });
 

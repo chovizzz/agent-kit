@@ -17,6 +17,16 @@ export type DispatchVoucher = {
   consume(): 'ok' | 'reused';
 };
 
+/** 认领一张 voucher 时适配器带上的「本次请求」要素:请求受预留约束(KW1h #1)。 */
+export type VoucherClaimRequest = { call_id: string; input_upper: number; output_cap: number };
+/**
+ * 适配器侧的 voucher 认领端口(窄):由 BudgetGate 实现,按**对象身份**认领自己签发的 voucher,
+ * 不读 voucher 自带的函数。`ok` 才可派发;`reused` = 已被消费;`forged` = 不是本 Gate 签发;`mismatch` = call_id / 额度与请求不符。
+ */
+export interface VoucherClaimer {
+  claim(v: DispatchVoucher, x: VoucherClaimRequest): 'ok' | 'reused' | 'forged' | 'mismatch';
+}
+
 /** 发送授权凭证(§6.3,不可变):由 ApprovalGate.authorize 签出,随 ModelRequest.auth 传给适配器。 */
 export type SendAuthorization = {
   readonly destination: Destination;

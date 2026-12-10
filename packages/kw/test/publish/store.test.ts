@@ -6,7 +6,7 @@ import { MAX_CAS_TRIES, commitLoop } from '../../src/publish/commit.js';
 import { layout } from '../../src/publish/layout.js';
 import { cmpKey, maxKey, staleCheck } from '../../src/publish/order.js';
 import { resolveIntent } from '../../src/publish/recover.js';
-import { recomputeReleaseSha } from '../../src/publish/release-json.js';
+import { parseReleaseJson, recomputeReleaseSha } from '../../src/publish/release-json.js';
 import { assertSameFs } from '../../src/publish/samefs.js';
 import { verifyPrefix } from '../../src/publish/verify.js';
 import type { ReleaseJson } from '../../src/render/types.js';
@@ -39,23 +39,17 @@ async function setup() {
   const ptr = async (
     g: number,
   ): Promise<{ next: Omit<Pointer, 'commit_seq'>; proof: VerifiedRelease }> => {
-    const rel = JSON.parse(e.mem.readText(`${STORE}/releases/r-g${g}-v0/RELEASE.json`)) as {
-      release_sha256: string;
-    };
+    const dir = `${STORE}/releases/r-g${g}-v0`;
+    const rel = parseReleaseJson(utf8(e.mem.readText(`${dir}/RELEASE.json`)));
     const next = {
       v: 1 as const,
-      release_id: `r-g${g}-v0`,
-      generation: g,
-      revision: 0,
+      release_id: rel.release_id,
+      generation: rel.generation,
+      revision: rel.revision,
       release_sha256: rel.release_sha256,
     };
-    return {
-      next,
-      proof: {
-        release_id: next.release_id,
-        release_sha256: next.release_sha256,
-      } as unknown as VerifiedRelease,
-    };
+    // KW1h #10:证明只能由 verifyPrefix 签发(不再手工强转)
+    return { next, proof: await verifyPrefix(e.mem, dir, rel) };
   };
   return { e, store, ptr };
 }
@@ -126,20 +120,15 @@ describe('LocalPointerStore.compareAndSet', () => {
     const store = createLocalPointerStore(p.deps);
     const ok = await p.pub.publish(rq);
     expect(ok.kind).toBe('committed');
-    const rel = JSON.parse(e.mem.readText(`${STORE}/releases/r-g1-v0/RELEASE.json`)) as {
-      release_sha256: string;
-    };
-    const proof = {
-      release_id: 'r-g1-v0',
-      release_sha256: rel.release_sha256,
-    } as unknown as VerifiedRelease;
+    const rel = parseReleaseJson(utf8(e.mem.readText(`${STORE}/releases/r-g1-v0/RELEASE.json`)));
+    const proof = await verifyPrefix(e.mem, `${STORE}/releases/r-g1-v0`, rel);
     const r = await store.compareAndSet(
       { absent: true },
       {
         v: 1,
         release_id: 'r-g1-v0',
-        generation: 1,
-        revision: 0,
+        generation: rel.generation,
+        revision: rel.revision,
         release_sha256: rel.release_sha256,
         commit_seq: 1,
       },

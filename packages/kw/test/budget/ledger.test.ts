@@ -225,6 +225,40 @@ describe('FileLedger 撕裂修复协议的崩溃重入(§7.4)', () => {
       mem.list(`${DATA}/ledger`).filter((x) => x.startsWith('usage.jsonl.torn-')),
     ).toHaveLength(1);
   });
+  it('崩溃重入复用 torn 备份:先 fsync 备份文件、再 fsyncDir,之后才截断 usage.jsonl(G-LEDGER-TORN-REUSE-FSYNC)', async () => {
+    const { mem, rec, port, clock } = await setup();
+    let dead = false;
+    rec.setHook(async (ev) => {
+      if (dead) throw new Error('crash (dead)');
+      if (ev.phase === 'before' && ev.op === 'ftruncate') {
+        dead = true;
+        throw new Error('crash between 1 and 2');
+      }
+    });
+    await expect(port.withLock(async () => 0)).rejects.toThrow();
+    rec.setHook(undefined);
+    expect(
+      mem.list(`${DATA}/ledger`).filter((n) => n.startsWith('usage.jsonl.torn-')),
+    ).toHaveLength(1);
+    const port2 = createFileLedger({
+      fs: rec,
+      clock,
+      dir: `${DATA}/ledger`,
+      lock: { ...lockOptsFor(clock, 2), isPidAlive: () => false },
+    });
+    rec.clear();
+    await port2.withLock(async () => 0);
+    const ev = rec.events;
+    const iTrunc = ev.findIndex((x) => x.op === 'ftruncate');
+    expect(iTrunc).toBeGreaterThan(0);
+    const iSync = ev.findIndex((x) => x.op === 'fsync' && /usage\.jsonl\.torn-/.test(x.path));
+    const iDir = ev.findIndex(
+      (x, i) => i > iSync && x.op === 'fsyncDir' && x.path === `${DATA}/ledger`,
+    );
+    expect(iSync).toBeGreaterThanOrEqual(0);
+    expect(iSync).toBeLessThan(iDir);
+    expect(iDir).toBeLessThan(iTrunc);
+  });
   it('② 之后崩溃:尾部已不在,重入无事', async () => {
     const { mem, rec, port, f, good, clock } = await setup();
     let dead = false;

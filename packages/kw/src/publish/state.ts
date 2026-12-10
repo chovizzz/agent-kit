@@ -7,7 +7,8 @@ import type { Layout } from './layout.js';
 import { lastDoneOf, parseJournal, parsePointer, pendingOf, tupleEq } from './journal.js';
 import type { Journal } from './journal.js';
 import { cmpKey, keyOf, maxKey } from './order.js';
-import type { JournalRow, Key, Pointer } from './types.js';
+import { parseReleaseJson, recomputeReleaseSha, sameReleaseTuple } from './release-json.js';
+import type { Anchor, JournalRow, Key, Pointer } from './types.js';
 
 const corrupt = (reason: string): KwError => new KwError('E_STORE_CORRUPT', { reason });
 
@@ -34,20 +35,25 @@ export type StoreState = {
   pointerRelease: PointerRelease | null;
 };
 
-/** 版本清单的轻量核对:RELEASE.json 存在且其 release_sha256 字段与指针一致(完整校验在 VERIFIED / ReleaseReader)。 */
-async function checkPointerRelease(fs: FsPort, l: Layout, p: Pointer): Promise<PointerRelease> {
-  if (!isSafeId(p.release_id)) return 'mismatch';
+/**
+ * 版本清单核对(X1 / CAS 共用;KW1h #12):RELEASE.json 存在、可解析,`release_sha256` 按清单正文**复算**相等,
+ * 且 (release_id, generation, revision, release_sha256) 与给定元组(指针 / 信任锚)逐字段相等。不重读页面(保持轻量)。
+ */
+export async function checkReleaseTuple(fs: FsPort, l: Layout, t: Anchor): Promise<PointerRelease> {
+  if (!isSafeId(t.release_id)) return 'mismatch';
   let bytes: Uint8Array | null;
   try {
-    bytes = await readSmallFile(fs, `${l.release(p.release_id)}/RELEASE.json`);
+    bytes = await readSmallFile(fs, `${l.release(t.release_id)}/RELEASE.json`);
   } catch (e) {
     if (e instanceof FsNotFoundError) return 'missing';
     return 'mismatch';
   }
   if (bytes === null) return 'missing';
   try {
-    const j = JSON.parse(new TextDecoder().decode(bytes)) as { release_sha256?: unknown };
-    return j.release_sha256 === p.release_sha256 ? 'ok' : 'mismatch';
+    const rel = parseReleaseJson(bytes);
+    // MUTATION-ANCHOR: M-X1-RECOMPUTE
+    if (recomputeReleaseSha(rel) !== rel.release_sha256) return 'mismatch';
+    return sameReleaseTuple(rel, t) ? 'ok' : 'mismatch';
   } catch {
     return 'mismatch';
   }
@@ -73,7 +79,7 @@ export async function loadState(
     pointer === null ? null : keyOf(pointer),
   );
   const pointerRelease =
-    opts.checkRelease && pointer !== null ? await checkPointerRelease(fs, l, pointer) : null;
+    opts.checkRelease && pointer !== null ? await checkReleaseTuple(fs, l, pointer) : null;
   return { pointer, journal, lastDone, pending, hwm, pointerRelease };
 }
 

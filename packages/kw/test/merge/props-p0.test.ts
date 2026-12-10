@@ -58,9 +58,11 @@ describe('PM2b 同 record_id 不同内容:换序结果相同(P0)', () => {
           }
           const all = [...base, ...vars];
           const shuffled = all
-            .map((r, i) => ({ r, k: rnd[i] as number }))
-            .sort((a, b) => a.k - b.k)
+            .map((r, i) => ({ r, i, k: rnd[i] as number }))
+            .sort((a, b) => a.k - b.k || a.i - b.i) // 键可重复:以下标破平,排列确定、可复现
             .map((x) => x.r);
+          expect(shuffled).toHaveLength(all.length); // 是 all 的一个排列(不丢不重)
+          expect(new Set(shuffled).size).toBe(all.length);
           expect(kit.merge(shuffled)).toEqual(kit.merge(all));
           expect(kit.merge([...vars, ...base])).toEqual(kit.merge(all));
         },

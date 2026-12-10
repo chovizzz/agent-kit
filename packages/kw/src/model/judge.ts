@@ -6,7 +6,15 @@ import type {
   SupportJudge,
   Verdict,
 } from '../ports/types.js';
-import { canonicalJson, sha256Hex } from '../util/hash.js';
+import {
+  MAX_ATTRIBUTE_BYTES,
+  MAX_ENTITY_TYPE_BYTES,
+  MAX_KEY_BYTES,
+  MAX_LONG_BYTES,
+  MAX_QUOTE_BYTES,
+  MAX_SCOPE_BYTES,
+} from '../evidence/bind.js';
+import { canonicalJson, jsonBytes, sha256Hex } from '../util/hash.js';
 
 /** 判定输出只是几个枚举值的 JSON:输出上界固定为小值(估算与真实调用共用)。 */
 export const VERIFY_OUTPUT_CAP = 512;
@@ -19,28 +27,28 @@ export const JUDGE_SYSTEM = [
 /** 判定请求的 user 部分(估算与真实调用共用)。 */
 export const judgeUser = (req: JudgeRequest): string => canonicalJson(req);
 
-/** §5.4 / §7.7 字段长度上界(字节):value / statement ≤ 400 字(≤ 1600 字节);实体 / 属性 / 作用域为短键。 */
-const LONG_FIELD_BYTES = 1600;
-const KEY_FIELD_BYTES = 256;
-/** 引文上限 1000 字(≤ 4000 字节,§7.7),且引文是块文本的子串。 */
-const QUOTE_BYTES_MAX = 4000;
-
-/** 对块文本 `chunkText` 的保守上界判定请求(估算用;经真实序列化 {@link judgeUser} 计量)。 */
+/**
+ * 对块文本 `chunkText` 的保守上界判定请求(估算用;经真实序列化 {@link judgeUser} 计量)。
+ * 各字段取绑定阶段的序列化字节上限(evidence/bind.ts 同源常量;超限候选已被拒收),
+ * 因此任何通过绑定的候选所构造的请求,发送字节都不超过它(转义膨胀已计入上限的度量,不需要再放大)。
+ * 引文是块文本里的字段值(md:块的子串;json / csv:字段解码值,块文本里的呈现只会更长),
+ * 故其序列化字节不超过块文本的序列化字节,并受 MAX_QUOTE_BYTES 限制。
+ */
 export function worstCaseJudgeRequest(chunkText: string): JudgeRequest {
-  const chunkBytes = new TextEncoder().encode(chunkText).length;
-  const long = 'x'.repeat(LONG_FIELD_BYTES);
-  const key = 'x'.repeat(KEY_FIELD_BYTES);
+  const x = (bytes: number): string => 'x'.repeat(bytes);
+  const long = x(MAX_LONG_BYTES);
   return {
     chunk_text: chunkText,
-    quote: 'x'.repeat(Math.min(chunkBytes, QUOTE_BYTES_MAX)),
+    quote: x(Math.min(jsonBytes(chunkText), MAX_QUOTE_BYTES)),
     fields: {
-      entity: key,
-      attribute: key,
+      // 实体字段 = `<类型>:<绑定后的键>`
+      entity: x(MAX_ENTITY_TYPE_BYTES + 1 + MAX_KEY_BYTES),
+      attribute: x(MAX_ATTRIBUTE_BYTES),
       statement: long,
       value: long,
-      effective: long,
-      effective_date: '2026-01-01',
-      scope: key,
+      effective: long, // effective 取 statement 的值(issue.ts buildJudgeRequest)
+      effective_date: '2026-01-01', // 绑定阶段已校验为真实日期(10 字节)
+      scope: x(MAX_SCOPE_BYTES),
       supersedes_target: long,
     },
   };

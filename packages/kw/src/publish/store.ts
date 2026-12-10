@@ -10,7 +10,7 @@ import type { Layout } from './layout.js';
 import { keyOf, maxKey, staleCheck } from './order.js';
 import { repairLocked } from './recover.js';
 import type { RecoverEnv } from './recover.js';
-import { assertConsistent, loadState, readPointer } from './state.js';
+import { assertConsistent, checkReleaseTuple, loadState, readPointer } from './state.js';
 import type {
   CasResult,
   Expect,
@@ -22,6 +22,7 @@ import type {
   VerifiedRelease,
 } from './types.js';
 import { PostLinearizationError } from './types.js';
+import { proofMetaOf } from './verify.js';
 
 export type StoreDeps = StoreEnv & { fs: FsPort; root: string };
 
@@ -54,6 +55,7 @@ function assertNextShape(
   next: Pointer,
   cur: Pointer | null | undefined,
   proof: VerifiedRelease,
+  l: Layout,
 ): void {
   if (
     next.v !== 1 ||
@@ -67,6 +69,19 @@ function assertNextShape(
   // §11.4:next 指向的版本必须已通过 VERIFIED
   if (proof.release_id !== next.release_id || proof.release_sha256 !== next.release_sha256) {
     throw new KwError('E_INTERNAL', { reason: 'proof_mismatch' });
+  }
+  // KW1h #10:证明必须是 verifyPrefix 签发的,且绑定本存储根下 next 的版本目录与 (generation, revision)
+  const meta = proofMetaOf(proof);
+  if (meta === undefined) throw new KwError('E_INTERNAL', { reason: 'proof_unissued' });
+  // MUTATION-ANCHOR: M-PROOF-BIND-DIR
+  if (
+    meta.dir !== l.release(next.release_id) ||
+    meta.release_id !== next.release_id ||
+    meta.release_sha256 !== next.release_sha256 ||
+    meta.generation !== next.generation ||
+    meta.revision !== next.revision
+  ) {
+    throw new KwError('E_INTERNAL', { reason: 'proof_unbound' });
   }
 }
 
@@ -85,6 +100,7 @@ export function createLocalPointerStore(d: StoreDeps): PointerStore {
     },
 
     async compareAndSet(expect, next, proof): Promise<CasResult> {
+      assertNextShape(next, undefined, proof, l); // 与存储状态无关的前置校验:不取锁、不碰盘
       const lock = await acquireStoreLock(d);
       const mark: { linearized: boolean; tmp: string | null } = { linearized: false, tmp: null };
       let result: CasResult;
@@ -95,9 +111,8 @@ export function createLocalPointerStore(d: StoreDeps): PointerStore {
           const st = await loadState(d.fs, l, { checkRelease: true });
           assertConsistent(st, { allowPending: false, checkRelease: true });
           const cur = st.pointer;
-          assertNextShape(next, undefined, proof);
           if (!expectHolds(expect, cur)) return { ok: false, actual: cur };
-          assertNextShape(next, cur, proof);
+          assertNextShape(next, cur, proof, l);
           const floor = maxKey(cur === null ? null : keyOf(cur), st.hwm);
           if (staleCheck(keyOf(next), floor)) {
             throw new KwError('E_STALE_REJECTED', {
@@ -105,6 +120,9 @@ export function createLocalPointerStore(d: StoreDeps): PointerStore {
               revision: next.revision,
             });
           }
+          // Q8:锁内对 next 的 RELEASE.json 复算一次(验证→提交窗口内被换走则拒绝,不写 intent)
+          const nx = await checkReleaseTuple(d.fs, l, next);
+          if (nx !== 'ok') throw new KwError('E_RELEASE_TAMPERED', { reason: `cas_release_${nx}` });
           const intent: JournalRow = { t: 'intent', ...rowTuple(next) };
           await appendRow(d.fs, l.root, l.journal, intent);
           const t = `${l.root}/current.tmp-${d.newNonce()}`;
