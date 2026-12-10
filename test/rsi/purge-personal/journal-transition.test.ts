@@ -154,8 +154,10 @@ describe('transition writer:唯一转换表(纯判定)', () => {
     expect(edge(reduced(), frozen({ plan_gen: 2, frozen: F2, old_head: OLD2 }))).toBeNull();
     expect(edge(planned(), frozen({ plan_gen: 2, frozen: F2, old_head: OLD2 }))).toBeNull();
     // E2:rewritten / verified → frozen
-    expect(edge(rewritten(), frozen({ plan_gen: 2, frozen: F2, old_head: OLD2 }))).toBeNull();
-    expect(edge(verified(), frozen({ plan_gen: 2, frozen: F2, old_head: OLD2 }))).toBeNull();
+    // E2 回边继承 `rewritten_once = true`(W0-40第 8 条)
+    const e2 = { plan_gen: 2, frozen: F2, old_head: OLD2, rewritten_once: true as const };
+    expect(edge(rewritten(), frozen(e2))).toBeNull();
+    expect(edge(verified(), frozen(e2))).toBeNull();
     // 物理对象仍在(判据 e)→ verified → rewritten(同一 plan_gen)
     expect(edge(verified(), rewritten())).toBeNull();
     // CAS 之前私有仓库消失

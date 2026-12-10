@@ -40,7 +40,8 @@ vi.mock('../../../src/rsi/personal/effects-adapter.js', async (orig) => {
   return {
     ...m,
     legacyKeyedEffects: (d: Parameters<typeof m.legacyKeyedEffects>[0]) =>
-      m.legacyKeyedEffects({ near: READY_EMPTY, ...d }),
+      // D3d:生产装配现在自带 near(`makeNearSourceFor`,算法未冻结 → 恒 deferred);本文件验落账链路,所以测试侧**替换**为恒 ready 的替身
+      m.legacyKeyedEffects({ ...d, near: READY_EMPTY }),
   };
 });
 

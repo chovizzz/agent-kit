@@ -223,6 +223,7 @@ export function g3(f: GateFacts): GateVerdict {
   if (new Set(sigs.map((s) => s.day)).size < GATE_MIN_EVIDENCE_DAYS) return red('g3_days');
   if (f.draft.category === 'pitfall') {
     const hits = need(f.failureTriggerHits, 'failureTriggerHits');
+    if (hits === 'unwired') return red('pitfall_unwired');
     if (f.draft.atom.fm.trigger === undefined || hits < GATE_MIN_TRIGGER_HITS) {
       return red('g3_trigger');
     }

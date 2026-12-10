@@ -28,6 +28,11 @@ export const RSI_ASSEMBLY_CAPS = Object.freeze([
   'gitpath_wired',
   // D3a(W0-33第 5 条):purge 改写私有仓库历史的端口(`PersonalPurgePort`)在 worker 续做点与 `rsi purge` 命令的生产装配里确实注入(`assemble-purge.ts`)
   'purge_personal_rewrite',
+  // D3d(W0-40第 7 条):FactsProvider 的生产读适配器(账 / HEAD / 污染 / 分类 / 策略 / 闸上下文)全部经 `assemble-growth.ts` 注入 `StepDeps`;
+  // `FpKeyPort.ensure` 在 S3 步首调用且 `fp.key` 经 `read()` 进入指纹;`CreationExtra` / `BootstrapAuth` 真实现在生产装配里注入(创建不再恒拒)。三者各在注入它的提交里置真。
+  'facts_provider_complete',
+  'fp_key',
+  'creation_ready_real',
 ] as const);
 export type RsiAssemblyCap = (typeof RSI_ASSEMBLY_CAPS)[number];
 
@@ -56,6 +61,10 @@ export const RSI_PRODUCTION_WIRED_CAPS: ReadonlySet<RsiAssemblyCap> = new Set<Rs
   'taint_scan',
   'gitdir_tight',
   'gitpath_wired',
+  // D3d(W0-40第 7 条):`assemble-growth.ts` 注入 FactsProvider 生产读适配器 / `FpKeyPort` / 真 `CreationExtra`
+  'facts_provider_complete',
+  'fp_key',
+  'creation_ready_real',
 ]);
 
 /** 相位 `phase`(整数下标)尚缺的能力(按 `RSI_ASSEMBLY_CAPS` 顺序;越界 / 非整数相位 = 要求全部,默认拒绝) */

@@ -10,11 +10,19 @@
 import * as path from 'node:path';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
-import { existsSync, readTextSync } from '../../../src/io/read-fs.js';
+import { existsSync, readDir, readTextSync } from '../../../src/io/read-fs.js';
 import { assembleWorkerStage } from '../../../src/rsi/assemble-worker.js';
 import { ROOT, closureOf, identHits } from '../closure-util.js';
 
 const ENTRY = 'src/rsi/assemble-worker.ts';
+/**
+ * **D3d 迁移(W0-40;等价迁移 + 收紧,不放宽)**:D3d 起 `assemble-worker.ts` 静态 import 唯一的增长装配根 `assemble-growth.ts`(S3 / `runPersonalStep` / bootstrap / claim)。
+ * 原有三条「闭包无增影响符号与模块」「类型闭包无增长授权」「C2 调用点收敛」改为在**切开增长装配根**(`virtual` 把它换成空模块)的闭包上断言——原严格语义不变:
+ * 装配入口 / 其余装配根(`assemble-personal` 等)没有任何别的路径通往增影响汇点;另加「全闭包」一档(`FULL_*`):增影响符号只许出现在登记的文件里(增长装配根 + 各符号的定义 / 既有使用方),
+ * `grantCanary` / `hasSinkPass` / `GROWTH_SINKS` 与 canary 写者模块仍然**整体禁入**,`openPersonalRepo({mode:'bootstrap'})` 只许出现在增长装配根。
+ */
+const GROWTH_ROOT = 'src/rsi/assemble-growth.ts';
+const cutGrowth = (): Record<string, string> => ({ [GROWTH_ROOT]: 'export {};' });
 
 /**
  * **C2 订正(W0-29 / C v1 §2「写能力边界」口径)**:C1b 的守卫把 `openPersonalRepo` / `writeRevocation` / `bootstrapRepo` 与 commit.ts / commit-journal.ts / revoke-write.ts /
@@ -65,7 +73,7 @@ const callSiteViolations = (c: ReturnType<typeof closureOf>): string[] =>
 
 describe('c_closure_has_no_growth_symbols', () => {
   it('装配入口的运行时闭包:无增影响符号、无增影响模块', () => {
-    const c = closureOf([ENTRY], { includeTypes: false });
+    const c = closureOf([ENTRY], { includeTypes: false, virtual: cutGrowth() });
     expect(c.unresolved).toEqual([]);
     expect(c.files.size).toBeGreaterThan(30);
     expect(identHits(c, GROWTH_SINK_SYMBOLS)).toEqual([]);
@@ -73,14 +81,14 @@ describe('c_closure_has_no_growth_symbols', () => {
   });
 
   it('类型闭包同样无增影响符号(`evaluateGrowth` 等不会经类型导入混进来)', () => {
-    const c = closureOf([ENTRY], { includeTypes: true });
+    const c = closureOf([ENTRY], { includeTypes: true, virtual: cutGrowth() });
     expect(identHits(c, ['evaluateGrowth', 'requireGrowth', 'checkGrowthVeto'])).toEqual([]);
     expect([...c.files].filter((f) => f.endsWith('stage/growth.ts'))).toEqual([]);
   });
 
   it('C2:写能力符号的调用点收敛(运行时闭包与类型闭包);新增调用点必红', () => {
     for (const includeTypes of [false, true]) {
-      const c = closureOf([ENTRY], { includeTypes });
+      const c = closureOf([ENTRY], { includeTypes, virtual: cutGrowth() });
       expect(callSiteViolations(c), `includeTypes=${includeTypes}`).toEqual([]);
     }
     // 正向对照:虚拟文件里多一个 `openPersonalRepo` 调用点 → 报出
@@ -114,6 +122,139 @@ describe('c_closure_has_no_growth_symbols', () => {
     expect(w).toMatch(/export \{ muteCanary, removeCanary \} from '\.\/canary-mute\.js'/);
     const m = closureOf(['src/rsi/canary/canary-mute.ts']);
     expect([...m.files].filter((f) => f.endsWith('canary-writer.ts'))).toEqual([]);
+  });
+});
+
+/** 全闭包一档:增影响符号 → 允许出现的文件(增长装配根 + 定义 / 既有使用方);空数组 = 整体禁入 */
+const FULL_SITES: Readonly<Record<string, readonly string[]>> = {
+  ...CALL_SITES,
+  openPersonalRepo: [...(CALL_SITES.openPersonalRepo ?? []), GROWTH_ROOT],
+  checkJudgeGrowth: [...(CALL_SITES.checkJudgeGrowth ?? []), 'src/rsi/personal/growth/readers.ts'],
+  runPersonalStep: [GROWTH_ROOT, 'src/rsi/personal/candidate-step.ts'],
+  makeGrowthClaim: [GROWTH_ROOT, 'src/rsi/personal/growth/claim.ts'],
+  makeBootstrapAuth: [GROWTH_ROOT, 'src/rsi/personal/growth/bootstrap-auth.ts'],
+  evaluateGrowth: [
+    'src/rsi/personal/growth/bootstrap-auth.ts',
+    'src/rsi/personal/growth/claim.ts',
+    'src/rsi/personal/stage/growth.ts',
+  ],
+  requireGrowth: [
+    'src/rsi/personal/growth/bootstrap-auth.ts',
+    'src/rsi/personal/growth/claim.ts',
+    'src/rsi/personal/stage/growth.ts',
+  ],
+  checkGrowthVeto: [
+    'src/rsi/personal/growth/bootstrap-auth.ts',
+    'src/rsi/personal/growth/claim.ts',
+    'src/rsi/personal/stage/growth.ts',
+  ],
+  // 整体禁入(全闭包里也不许出现):授予入口、汇点登记表
+  grantCanary: [],
+  hasSinkPass: [],
+  GROWTH_SINKS: [],
+};
+const FULL_BANNED_MODULES = [
+  'src/rsi/canary/canary-writer.ts',
+  'src/rsi/canary/admission-write.ts',
+  'src/rsi/canary/growth-sinks.ts',
+].filter((f) => existsSync(path.join(ROOT, f)));
+const fullViolations = (c: ReturnType<typeof closureOf>): string[] =>
+  identHits(c, Object.keys(FULL_SITES)).filter((h) => {
+    const i = h.lastIndexOf(':');
+    return !(FULL_SITES[h.slice(i + 1)] ?? []).includes(h.slice(0, i));
+  });
+
+/** 文件里 `{ mode: 'bootstrap' }` 形的对象字面量属性(AST;类型位置的 `mode: 'bootstrap'` 与注释不算) */
+export function bootstrapModeLiterals(file: string, source: string): string[] {
+  const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  const out: string[] = [];
+  const visit = (n: ts.Node): void => {
+    if (
+      ts.isPropertyAssignment(n) &&
+      // 裸属性名与带引号的属性名运行时等价(`{ 'mode': 'bootstrap' }`)
+      (ts.isIdentifier(n.name) || ts.isStringLiteral(n.name)) &&
+      n.name.text === 'mode' &&
+      ts.isStringLiteralLike(n.initializer) &&
+      n.initializer.text === 'bootstrap'
+    )
+      out.push(file);
+    ts.forEachChild(n, visit);
+  };
+  visit(sf);
+  return out;
+}
+
+describe('D3d:全闭包(含增长装配根)的调用点收敛', () => {
+  it('bootstrap 模式字面量扫描(R8-3):裸属性名与带引号属性名都被扫到(正向对照);类型位置 / 其它模式不算', () => {
+    expect(bootstrapModeLiterals('a.ts', "f({ mode: 'bootstrap' });")).toEqual(['a.ts']);
+    expect(bootstrapModeLiterals('a.ts', "f({ 'mode': 'bootstrap' });")).toEqual(['a.ts']);
+    expect(bootstrapModeLiterals('a.ts', 'f({ "mode": `bootstrap` });')).toEqual(['a.ts']);
+    expect(bootstrapModeLiterals('a.ts', "f({ mode: 'read' });")).toEqual([]);
+    expect(bootstrapModeLiterals('a.ts', "type T = { mode: 'bootstrap' };")).toEqual([]);
+  });
+  it('增影响符号只出现在登记文件;canary 写者 / 汇点登记表模块不在闭包(运行时与类型两种口径)', () => {
+    for (const includeTypes of [false, true]) {
+      const c = closureOf([ENTRY], { includeTypes });
+      expect(c.unresolved).toEqual([]);
+      expect(c.files.has(GROWTH_ROOT), '自检:增长装配根在全闭包里').toBe(true);
+      expect(fullViolations(c), `includeTypes=${includeTypes}`).toEqual([]);
+      expect([...c.files].filter((f) => FULL_BANNED_MODULES.includes(f))).toEqual([]);
+      // 登记项不是摆设:增长符号确实在登记的装配根里出现
+      expect(identHits(c, ['runPersonalStep', 'makeGrowthClaim', 'makeBootstrapAuth'])).toEqual(
+        expect.arrayContaining([
+          `${GROWTH_ROOT}:runPersonalStep`,
+          `${GROWTH_ROOT}:makeGrowthClaim`,
+          `${GROWTH_ROOT}:makeBootstrapAuth`,
+        ]),
+      );
+    }
+  });
+  it('正向对照:装配入口之外的虚拟文件多一个 runPersonalStep / makeGrowthClaim / bootstrap 调用点 → 同一检查报出', () => {
+    const c = closureOf(['src/rsi/probe-sites.ts'], {
+      virtual: {
+        'src/rsi/probe-sites.ts':
+          "import { runPersonalStep } from './personal/candidate-step.js';\nimport { makeGrowthClaim } from './personal/growth/claim.js';\nexport const x = [runPersonalStep, makeGrowthClaim];",
+      },
+    });
+    expect(fullViolations(c)).toEqual(
+      expect.arrayContaining([
+        'src/rsi/probe-sites.ts:makeGrowthClaim',
+        'src/rsi/probe-sites.ts:runPersonalStep',
+      ]),
+    );
+    expect(bootstrapModeLiterals('v.ts', "o({ mode: 'bootstrap', auth })")).toEqual(['v.ts']);
+    expect(bootstrapModeLiterals('v.ts', "type T = { readonly mode: 'bootstrap' };")).toEqual([]);
+    expect(bootstrapModeLiterals('v.ts', "// o({ mode: 'bootstrap' })")).toEqual([]);
+  });
+  it('openPersonalRepo({ mode: "bootstrap" }) 的调用点只在增长装配根(全闭包扫描)', () => {
+    const c = closureOf([ENTRY], { includeTypes: true });
+    const hits = [...c.files].flatMap((f) =>
+      bootstrapModeLiterals(f, readTextSync(path.join(ROOT, f))),
+    );
+    expect(hits).toEqual([GROWTH_ROOT]);
+  });
+  it('变更面:增长装配根只被 assemble-worker.ts 引入(扫描 src 下全部 .ts 与仓库根 cli.ts,含动态 import / require 形式,不限于闭包)', async () => {
+    const walk = async (dir: string, out: string[] = []): Promise<string[]> => {
+      for (const e of await readDir(path.join(ROOT, dir))) {
+        const rel = `${dir}/${e.name}`;
+        if (e.isDirectory) await walk(rel, out);
+        else if (e.isFile && rel.endsWith('.ts')) out.push(rel);
+      }
+      return out;
+    };
+    const files = [
+      ...(await walk('src')),
+      ...(existsSync(path.join(ROOT, 'cli.ts')) ? ['cli.ts'] : []),
+    ];
+    expect(files.length, '递归扫描必须真的看到文件').toBeGreaterThan(50);
+    // 前提:入口闭包确实含增长装配根(否则「只被入口引入」没有意义)
+    const c = closureOf(['src/rsi/worker-entry.ts', 'src/cli.ts', 'cli.ts', 'src/rsi/worker.ts']);
+    expect(c.files.has(GROWTH_ROOT)).toBe(true);
+    // 任何把 `assemble-growth` 当模块说明符的字面量(静态 import / export from / 动态 import() / require)都算引入方
+    const direct = files.filter((f) =>
+      /['"][^'"\n]*assemble-growth(?:\.js)?['"]/.test(readTextSync(path.join(ROOT, f))),
+    );
+    expect(direct).toEqual([ENTRY]);
   });
 });
 

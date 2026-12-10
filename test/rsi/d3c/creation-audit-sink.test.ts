@@ -135,6 +135,23 @@ describe.each(KINDS)('创建审计直连(%s)', (kind) => {
     region.close();
   });
 
+  it('audit_mixed_batch_refused:批内行属不同候选 → audit_batch_mixed,零写入;区域不被消耗(D3d W0-40)', async () => {
+    const w = await makeWorld(kind);
+    const { tracker, sink } = wiring(w);
+    const region = await tracker.open();
+    const at = region.stampFirst(() => new Date(AT1));
+    const e = await rejects(
+      sink.appendKeyed?.([
+        { line: trow(K1, at), idem_key: K1 },
+        { line: trow(K2, at, { id: 'cand-other' }), idem_key: K2 },
+      ]) ?? Promise.resolve(),
+    );
+    expect((e as StoreError).code).toBe('audit_batch_mixed');
+    expect(await w.bytes(FILES.audit)).toBeNull();
+    expect(region.state).toBe('stamped');
+    region.close();
+  });
+
   it('区域已打开但尚未 stamp(state = open):不走 first,走 replay', async () => {
     const w = await makeWorld(kind);
     const { tracker, sink } = wiring(w);

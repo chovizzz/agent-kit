@@ -46,9 +46,12 @@ import {
 } from './personal/stage/fallback.js';
 import { runEnforceLadder, type S0Ports, type S0StateKind } from './personal/stage/ladder.js';
 import { createPersonalStage } from './personal/stage/personal-stage.js';
+import type { BothRound } from './personal/stage/round.js';
+import { makeGrowthStep } from './assemble-growth.js';
 import {
-  makeBothPorts,
+  makeRoundAssembly,
   makeSafetyPort,
+  type RoundAssembly,
   type PersonalToolkit,
   type StepsAssemblyDeps,
 } from './assemble-personal.js';
@@ -60,6 +63,8 @@ import type {
   PersonalRound,
   PersonalStage,
 } from './personal/stage/types.js';
+import { resolveWiredGitPath } from './auto/git-path.js';
+import { productionGitSpawn } from './auto/deps.js';
 import { readRsiFixed } from './services/attribution.js';
 import { commitUnderLockWith } from './services/commit.js';
 import { readStateForWrite, writeStateFile } from './services/fixed-write.js';
@@ -102,6 +107,11 @@ export const PRODUCTION_CAPABILITY_TABLE: Readonly<Record<RsiAssemblyCap, boolea
     gitpath_wired: true,
     // D3a:purge 改写端口由 `assemble-purge.ts` 经 `worker-entry.ts`(后台 worker 续做点)与 `purge.ts` 的 `subcommand`(前台命令)注入;`test/rsi/purge-personal/inject.test.ts` 钉住注入点
     purge_personal_rewrite: true,
+    // D3d(W0-40第 7 条):各在注入它的提交里置真
+    // 由 `assemble-growth.ts` 注入:FactsProvider 生产读适配器(`StepDeps.facts`)/ `FpKeyPort`(S3 步首 `ensure`、`read()` 进指纹)/ 真 `CreationExtra`(`readers.extra`)
+    facts_provider_complete: true,
+    fp_key: true,
+    creation_ready_real: true,
   },
 );
 
@@ -321,10 +331,23 @@ export function assembleWorkerStage(d: AssembleWorkerDeps = {}): PersonalStage {
         stateKind: () => readStateKind(c.sctx.io),
       }),
   };
-  const sd: StepsAssemblyDeps = { phase, toolkit, rawPersonal: () => rawPersonal.current };
+  const sd: StepsAssemblyDeps = {
+    phase,
+    toolkit,
+    rawPersonal: () => rawPersonal.current,
+    // D3d:near 来源的受限只读 git(生产缺省;`resolveWiredGitPath` 只在 `gitdir_tight` 为真时解析)
+    git: { path: () => resolveWiredGitPath(), spawn: productionGitSpawn },
+  };
+  /** 回合 → 该回合的装配产物(`both` 登记,S3 取用) */
+  const assemblies = new WeakMap<BothRound, RoundAssembly>();
   return createPersonalStage({
     steps: {
-      both: (ctx, round, budget) => makeBothPorts(ctx, round, budget, sd),
+      both: (ctx, round, budget) => {
+        const ra = makeRoundAssembly(ctx, round, budget, sd);
+        assemblies.set(round, ra);
+        return ra.ports;
+      },
+      growth: makeGrowthStep({ phase, wired, sd, assemblies }),
       rsiOnly: (ctx, round) =>
         makeSafetyPort({ sctx: ctx.sctx, lock: ctx.lock, now: ctx.now }, sd, round),
       flags: (ctx) => readFlags(ctx.sctx.io),

@@ -9,9 +9,10 @@ import * as path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { RSI_AUTO_PHASE } from '../../../src/contracts/rsi.js';
 import { existsSync, readDir, readTextSync } from '../../../src/io/read-fs.js';
+import { SLOW_TEST_TIMEOUT_MS } from '../../../vitest.config.js';
 import { ROOT, closureOf } from '../closure-util.js';
 
-vi.setConfig({ testTimeout: 120_000 });
+vi.setConfig({ testTimeout: SLOW_TEST_TIMEOUT_MS });
 
 /**
  * B2 改动(依据:设计稿 v3 §D.8「B 合并时在 B2 PR 内由 `inert_at_phase0_<entry>` 逐项重证」):写命令装配(`deps-write.ts` → `src/rsi/assemble-write.ts`)现在接入存储核,
@@ -42,6 +43,8 @@ const WRITE_ROOT = 'src/rsi/assemble-write.ts';
  * `READ_SIDE_ENTRIES` 里的 `worker.ts` 只 import 类型叶子端口,仍断言闭包不含存储核。
  */
 const PERSONAL_ROOT = 'src/rsi/assemble-personal.ts';
+/** D3d:S3 装配(经 assemble-worker 引入;带进 marks-store / creation-audit-sink / effects-ledger-reader 等存储核模块)是第三个组合根 */
+const GROWTH_ROOT = 'src/rsi/assemble-growth.ts';
 
 const storeFiles = (files: Iterable<string>): string[] =>
   [...files].filter((f) => f.startsWith('src/rsi/store/') || f === 'src/contracts/rsi-store.ts');
@@ -59,24 +62,55 @@ describe('生产惰性(B1a)', () => {
   });
 
   it('写侧入口只经 assemble-write.ts / assemble-personal.ts 到达存储核(两个组合根换成空模块后闭包不含存储核);两个组合根各自确实带进存储核', () => {
-    const virtual = { [WRITE_ROOT]: 'export {};', [PERSONAL_ROOT]: 'export {};' };
+    const virtual = {
+      [WRITE_ROOT]: 'export {};',
+      [PERSONAL_ROOT]: 'export {};',
+      [GROWTH_ROOT]: 'export {};',
+    };
     const cut = closureOf(WRITE_SIDE_ENTRIES, { includeTypes: false, virtual });
     expect(storeFiles(cut.files)).toEqual([]);
     expect(cut.unresolved).toEqual([]);
     const real = closureOf(WRITE_SIDE_ENTRIES, { includeTypes: false });
     expect(real.files.has(WRITE_ROOT)).toBe(true);
     expect(real.files.has(PERSONAL_ROOT)).toBe(true);
+    expect(real.files.has(GROWTH_ROOT)).toBe(true);
     expect(storeFiles(real.files)).toContain('src/rsi/store/store.ts');
     // 正向对照:只空掉其中一个组合根时,另一个仍把存储核带进来(两条路径各自独立有效,检查不是空转)
     for (const keep of [WRITE_ROOT, PERSONAL_ROOT]) {
       const other = keep === WRITE_ROOT ? PERSONAL_ROOT : WRITE_ROOT;
       const half = closureOf(WRITE_SIDE_ENTRIES, {
         includeTypes: false,
-        virtual: { [other]: 'export {};' },
+        virtual: { [other]: 'export {};', [GROWTH_ROOT]: 'export {};' },
       });
       expect(half.files.has(keep)).toBe(true);
       expect(storeFiles(half.files)).toContain('src/rsi/store/store.ts');
     }
+  });
+
+  it('第三个组合根独立有效:只留 assemble-growth.ts(另两根置空)时,闭包仍含它直接引入的存储核模块', () => {
+    const only = closureOf(WRITE_SIDE_ENTRIES, {
+      includeTypes: false,
+      virtual: { [WRITE_ROOT]: 'export {};', [PERSONAL_ROOT]: 'export {};' },
+    });
+    expect(only.files.has(GROWTH_ROOT)).toBe(true);
+    const stores = storeFiles(only.files);
+    for (const m of [
+      'src/rsi/store/marks-store.ts',
+      'src/rsi/store/creation-audit-sink.ts',
+      'src/rsi/store/effects-ledger-reader.ts',
+      'src/rsi/store/fs-port.ts',
+    ])
+      expect(stores, m).toContain(m);
+    // 对照:再把第三根也置空 → 这些模块全部消失(它们确实是经 GROWTH_ROOT 到达的,不是别的路径)
+    const none = closureOf(WRITE_SIDE_ENTRIES, {
+      includeTypes: false,
+      virtual: {
+        [WRITE_ROOT]: 'export {};',
+        [PERSONAL_ROOT]: 'export {};',
+        [GROWTH_ROOT]: 'export {};',
+      },
+    });
+    expect(storeFiles(none.files)).toEqual([]);
   });
 
   it('正向对照:虚拟入口 import 装配函数时,闭包含存储核(检查有效)', () => {

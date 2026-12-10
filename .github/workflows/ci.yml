@@ -49,6 +49,10 @@ jobs:
       - name: Build
         run: pnpm run build
 
+      # 端到端用例(ED1)经 PresetSource 读包根的 payload/ 与 integrity.json(构建产物,不进 git),测试前必须先生成。
+      - name: Build payload
+        run: pnpm run build:payload
+
       - name: Test
         # 测试需要仓库外的 KIT_TMP(假二进制/临时仓库放这里);本机由人手设置,CI 在这里建
         run: |

@@ -34,6 +34,7 @@ import { personalRepoStore } from './personal/candidate-repo.js';
 import type { PersonalLocks } from './personal/commit.js';
 import { isSealedInterval, type EntrySeal } from './personal/entry-stamp.js';
 import { legacyKeyedEffects } from './personal/effects-adapter.js';
+import { makeNearSourceFor } from './assemble-near.js';
 import { newLayerRecorder, type LayerRecorder } from './personal/effects-layers.js';
 import { makeHoldFacts } from './personal/hold-facts.js';
 import { acquirePersonalLock } from './personal/personal-lock.js';
@@ -221,6 +222,18 @@ export async function assembleWriteAdapters(d: AssembleWriteDeps): Promise<Write
       userVeto: store.userVeto,
       store: auth,
       recorder: layers,
+      // D3d(W0-40第 10 条):near 来源的唯一构造点;git 未装配 = 读 unreadable → 含黑名单的批次 deferred(绝不回落 `[]`)
+      near: makeNearSourceFor({
+        io: d.io,
+        home: d.home,
+        gitDir: `${h.repoDir}/.git`,
+        gitPath: d.gitPath ?? (async () => null),
+        gitSpawn:
+          d.gitSpawn ??
+          (() => {
+            throw new RsiLockError('internal');
+          }),
+      }),
     });
     const revocations = homeRevocationReader(h);
     return {

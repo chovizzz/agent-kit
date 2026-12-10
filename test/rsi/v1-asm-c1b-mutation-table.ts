@@ -374,7 +374,7 @@ export const V1_ASM_C1B_MUTATIONS: readonly V1AsmC1bMutation[] = [
   {
     id: 'rsi_assert_before_return_dropped',
     clause: '返回前显式复核 rsi 锁(不靠 release 暴露失锁)',
-    edits: [swap(PSTAGE, '        await ctx.lock.assertHeld();\n', '')],
+    edits: [swap(PSTAGE, '\n        await ctx.lock.assertHeld();\n', '\n')],
     tests: [T_PSTAGE],
     expectRed: ['返回前复核 rsi 锁', ...D_PSTAGE],
     mustKill: ['返回前复核 rsi 锁'],

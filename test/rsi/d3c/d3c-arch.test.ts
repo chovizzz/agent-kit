@@ -2,6 +2,9 @@
  * D3c 架构门:
  *  ① `user_veto_port_sole_caller_is_effects_adapter`(B2-4 前提落地,W0-35第 3 条):`src/rsi/**` 里 `.veto(...)` 的调用者 ⊆ `effects-adapter.ts`(AST;正向对照:虚拟文件违规时扫描器必须报出);
  *  ② 惰性:本块新增的工厂文件**不在任何生产入口闭包里**(含装配根 `assemble-write` / `assemble-personal` / `assemble-worker` / `worker-entry`;两种口径)——接线归 D3d,届时在此登记;
+ *     **D3d 迁移(W0-40;等价迁移,不放宽)**:接线后改为 ②a 两个真正 import 工厂的装配根(`IMPORTING_ROOTS` = assemble-near / assemble-growth)在 `closureOf` 的 `virtual` 里换成空模块,七个工厂**仍零**(原严格语义);
+ *     ②b 不切时按入口精确登记:`near-source` / `head-atom-reader` 只经 `assemble-near` 到达(命令路径入口与 `assemble-write` / `assemble-personal`),其余五个工厂只经 `assemble-growth` 到达,
+ *     只出现在 worker 入口链(`cli.ts` / `src/cli.ts` / `assemble-worker` / `worker-entry`);其余入口一个都不许含;每个登记项都确实被到达(检查非空转);
  *  ③ `effects-adapter.ts` 的闭包(含类型)不含 `fp/` 与 `facts/`(适配器只依赖 `near-port.ts`);
  *  ④ 新工厂自身的运行时闭包不含增影响汇点(与 d1a 的 ③ 同口径),`near_draft_compute_not_in_production_closure`(语料工具不在闭包);
  *  ⑤ 本块不置真任何能力键:`PRODUCTION_CAPABILITY_TABLE` 为真的键恰为 `taint_scan` / `worker_safety_skeleton` 加 D3b 的 `gitdir_tight` / `gitpath_wired`、D3a 的 `purge_personal_rewrite`(`near_fp_producer` 仍假,置真归 D3-nf)。
@@ -11,9 +14,11 @@ import ts from 'typescript';
 import { describe, expect, it, vi } from 'vitest';
 import { existsSync, readDir, readTextSync } from '../../../src/io/read-fs.js';
 import { PRODUCTION_CAPABILITY_TABLE } from '../../../src/rsi/assemble-worker.js';
+import { SLOW_TEST_TIMEOUT_MS } from '../../../vitest.config.js';
 import { ROOT, closureOf } from '../closure-util.js';
 
-vi.setConfig({ testTimeout: 120_000 });
+// 逐入口起算整张闭包;验证机并发高负载时 120s 不够(第 2 轮 t2 超时),只放宽时限,断言不变
+vi.setConfig({ testTimeout: SLOW_TEST_TIMEOUT_MS });
 
 const NEW_FILES = [
   'src/rsi/personal/fp/near-source.ts',
@@ -41,6 +46,39 @@ const ENTRIES = [
   'src/rsi/assemble-worker.ts',
   'src/rsi/worker-entry.ts',
 ].filter((f) => existsSync(path.join(ROOT, f)));
+/** D3d 装配根(与 d1a/inert.test.ts 同一清单) */
+const ASSEMBLY_ROOTS = [
+  'src/rsi/assemble-write.ts',
+  'src/rsi/assemble-personal.ts',
+  'src/rsi/assemble-worker.ts',
+  'src/rsi/assemble-growth.ts',
+  'src/rsi/assemble-near.ts',
+  'src/rsi/worker-entry.ts',
+];
+/** 只切**真正 import fp/ facts/ 的两个装配根**(其余装配根里的任何新增 import 仍被闭包看见,不被切口藏住) */
+const IMPORTING_ROOTS = ['src/rsi/assemble-near.ts', 'src/rsi/assemble-growth.ts'];
+const stubRoots = (): Record<string, string> =>
+  Object.fromEntries(IMPORTING_ROOTS.map((f) => [f, 'export {};']));
+const NEAR_PAIR = [
+  'src/rsi/personal/fp/near-source.ts',
+  'src/rsi/personal/facts/head-atom-reader.ts',
+];
+const GROWTH_ONLY = NEW_FILES.filter((f) => !NEAR_PAIR.includes(f));
+/** 近似来源链入口:命令路径 + 两个装配根(assemble-personal 经 assemble-near) */
+const NEAR_CHAIN_ENTRIES = [
+  'src/commands/rsi.ts',
+  'src/rsi/auto/commands.ts',
+  'src/rsi/auto/deps-write.ts',
+  'src/rsi/assemble-write.ts',
+  'src/rsi/assemble-personal.ts',
+];
+/** worker 入口链:唯一含增长链(assemble-growth)的入口 */
+const WORKER_CHAIN_ENTRIES = [
+  'cli.ts',
+  'src/cli.ts',
+  'src/rsi/assemble-worker.ts',
+  'src/rsi/worker-entry.ts',
+];
 const GROWTH_SINKS = [
   'src/rsi/canary/canary-writer.ts',
   'src/rsi/canary/admission-write.ts',
@@ -218,11 +256,12 @@ describe('D3c 架构门', () => {
       expect(evil(code), code).toEqual([]);
   });
 
-  it('惰性:新工厂文件存在(自检);不在任何生产入口 / 装配根的闭包里(运行时与含类型两种口径);无非字面量 import', () => {
+  it('②a 惰性:新工厂文件存在(自检);两个 import 工厂的装配根换成空模块后,任何生产入口闭包(运行时与含类型两种口径)都不含它们;无非字面量 import', () => {
     for (const f of NEW_FILES) expect(existsSync(path.join(ROOT, f)), f).toBe(true);
     expect(ENTRIES.length).toBeGreaterThanOrEqual(12);
+    for (const r of ASSEMBLY_ROOTS) expect(existsSync(path.join(ROOT, r)), r).toBe(true);
     for (const includeTypes of [false, true]) {
-      const c = closureOf(ENTRIES, { includeTypes });
+      const c = closureOf(ENTRIES, { includeTypes, virtual: stubRoots() });
       expect(c.files.size).toBeGreaterThan(50);
       expect(
         NEW_FILES.filter((f) => c.files.has(f)),
@@ -230,6 +269,22 @@ describe('D3c 架构门', () => {
       ).toEqual([]);
       // 非字面量 import() / require() 不会把目标加入 c.files,只记进 c.dynamic:入口侧也必须为空,否则惰性门可被绕过
       expect(closureViolations(c), `includeTypes=${includeTypes}`).toEqual([]);
+    }
+  });
+
+  it('②b 不切装配根:每个入口闭包里的七个工厂恰为该入口类的登记集合(多一个即红;登记的都被到达)', () => {
+    for (const includeTypes of [false, true]) {
+      for (const entry of ENTRIES) {
+        const c = closureOf([entry], { includeTypes });
+        expect(closureViolations(c), entry).toEqual([]);
+        const got = NEW_FILES.filter((f) => c.files.has(f)).sort();
+        const want = WORKER_CHAIN_ENTRIES.includes(entry)
+          ? [...NEAR_PAIR, ...GROWTH_ONLY]
+          : NEAR_CHAIN_ENTRIES.includes(entry)
+            ? NEAR_PAIR
+            : [];
+        expect(got, `${entry} includeTypes=${includeTypes}`).toEqual([...want].sort());
+      }
     }
   });
 
@@ -284,6 +339,10 @@ describe('D3c 架构门', () => {
         .map(([k]) => k)
         .sort(),
     ).toEqual([
+      // D3d(W0-40第 7 条)迁移:`assemble-growth.ts` 注入后三键置真(依据:契约把置真绑定到注入它的提交);其余真假集合不变
+      'creation_ready_real',
+      'facts_provider_complete',
+      'fp_key',
       'gitdir_tight',
       'gitpath_wired',
       'purge_personal_rewrite',
@@ -291,5 +350,89 @@ describe('D3c 架构门', () => {
       'worker_safety_skeleton',
     ]);
     expect(PRODUCTION_CAPABILITY_TABLE.near_fp_producer).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 增长链只经登记的入边接线(R5-1):②a 把两个装配根换成空模块后比较「闭包集合」,会被「保留原链、另加一条直连 import」藏住
+// (不切时增长文件本来就可达,集合不变;切根时新边同样被空模块遮住)。所以另钉**入边**:谁 import 这两个装配根,按 AST 精确登记。
+// ---------------------------------------------------------------------------
+/** 文件里解析到仓库内某个 `.ts` 的全部模块说明符(静态 import / export from / import() 与 require() 的字面量;AST,注释 / 字符串内容不算) */
+export function resolvedSpecs(file: string, source: string): string[] {
+  const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  const out: string[] = [];
+  const add = (spec: string): void => {
+    if (spec.startsWith('.')) {
+      out.push(path.posix.join(path.posix.dirname(file), spec).replace(/\.js$/, '.ts'));
+    }
+  };
+  const visit = (n: ts.Node): void => {
+    if (
+      (ts.isImportDeclaration(n) || ts.isExportDeclaration(n)) &&
+      n.moduleSpecifier !== undefined &&
+      ts.isStringLiteralLike(n.moduleSpecifier)
+    ) {
+      add(n.moduleSpecifier.text);
+    } else if (ts.isCallExpression(n)) {
+      const a = n.arguments[0];
+      const isLoad =
+        n.expression.kind === ts.SyntaxKind.ImportKeyword ||
+        (ts.isIdentifier(n.expression) && n.expression.text === 'require');
+      if (isLoad && a !== undefined && ts.isStringLiteralLike(a)) add(a.text);
+    }
+    ts.forEachChild(n, visit);
+  };
+  visit(sf);
+  return out;
+}
+
+const importersIn = (files: Record<string, string>, target: string): string[] =>
+  Object.entries(files)
+    .filter(([f, text]) => resolvedSpecs(f, text).includes(target))
+    .map(([f]) => f)
+    .sort();
+
+describe('R5-1 装配根的入边登记', () => {
+  const NEAR = 'src/rsi/assemble-near.ts';
+  const GROWTH = 'src/rsi/assemble-growth.ts';
+  it('assemble-near 只被 assemble-write / assemble-personal 引入;assemble-growth 只被 assemble-worker 引入(src 下全部 .ts;含 cli.ts 同级入口)', async () => {
+    const files: Record<string, string> = {};
+    const walk = async (dir: string): Promise<void> => {
+      for (const e of await readDir(path.join(ROOT, dir))) {
+        const rel = `${dir}/${e.name}`;
+        if (e.isDirectory) await walk(rel);
+        else if (e.isFile && rel.endsWith('.ts')) files[rel] = readTextSync(path.join(ROOT, rel));
+      }
+    };
+    await walk('src');
+    if (existsSync(path.join(ROOT, 'cli.ts')))
+      files['cli.ts'] = readTextSync(path.join(ROOT, 'cli.ts'));
+    expect(Object.keys(files).length, '递归扫描必须真的看到文件').toBeGreaterThan(50);
+    expect(importersIn(files, NEAR)).toEqual([
+      'src/rsi/assemble-personal.ts',
+      'src/rsi/assemble-write.ts',
+    ]);
+    expect(importersIn(files, GROWTH)).toEqual(['src/rsi/assemble-worker.ts']);
+  });
+  it('负对照:保留原链、另在 cli.ts / 命令文件里直连这两个装配根(静态 / 动态 / require / export from)→ 入边扫描报出;注释与字符串里的名字不算', () => {
+    const files: Record<string, string> = {
+      'src/rsi/assemble-worker.ts': "import { makeGrowthStep } from './assemble-growth.js';",
+      'src/cli.ts': "import { makeGrowthStep } from './rsi/assemble-growth.js';",
+      'src/commands/x.ts': "export const load = () => import('../rsi/assemble-growth.js');",
+      'src/commands/y.ts':
+        "declare const require: (m: string) => unknown;\nrequire('../rsi/assemble-near.js');",
+      'src/commands/z.ts': "export { makeNearSourceFor } from '../rsi/assemble-near.js';",
+      'src/commands/ok.ts':
+        "// import './rsi/assemble-growth.js'\nexport const s = './rsi/assemble-growth.js';",
+    };
+    expect(importersIn(files, 'src/rsi/assemble-growth.ts')).toEqual([
+      'src/cli.ts',
+      'src/commands/x.ts',
+      'src/rsi/assemble-worker.ts',
+    ]);
+    expect(importersIn(files, 'src/rsi/assemble-near.ts')).toEqual([
+      'src/commands/y.ts',
+      'src/commands/z.ts',
+    ]);
   });
 });

@@ -830,6 +830,86 @@ export async function readPersonalFiles(
   }
 }
 
+export type PureReadResult =
+  | ReadFilesResult
+  /** 合法的 bootstrap journal 在场(`phase` = journal 的阶段);**不读文件**,由持授权的 S3 经 `openPersonalRepo({mode:'bootstrap'})` 续做 */
+  | { status: 'bootstrap_pending'; phase: string };
+
+/**
+ * **纯读**入口(W0-40 第 17 条;D3d 高 2):闸 / 增影响读口的事实源只许走本入口,不许走 `readPersonalFiles`(它经 `openPersonalRepo({mode:'read'})`,会建空目录、收紧 `.git`、
+ * 恢复普通提交 journal、更新 `head.json`——这些都是**写**,绕过 `writeAdapter` 与写代数)。本函数的零写保证:
+ *  - 不建任何目录(封闭 git 配置的空目录只引用路径,不创建;不调 `makeCtx` / `ensureEmptyDir`)、不收紧 `.git`(`.git` 过宽 → 结构校验报 `invalid`,不修)、不收尾半完成 journal、
+ *    不恢复 / 丢弃任何 journal、不写 `head.json`(情形①下接受 HEAD 增量,但**不**把它记进 `head.json`);全部 git 调用只读(`GIT_OPTIONAL_LOCKS=0`,`ls-tree` / `cat-file`);
+ *  - journal 在场:合法 bootstrap journal → `bootstrap_pending{phase}`(不折叠成 invalid,供 S3 续做);普通提交 journal / 不合规 journal → `invalid`(要先恢复,恢复由 S1 的写入口做)。
+ * 判定(absent / invalid / deferred / ok)与 `openPersonalRepo` 同源:`checkRepoStructure` + `classifyRepo`。调用方必须持 `personal/lock`(只复核,不写)。
+ */
+export async function readPersonalFilesPure(
+  deps: PersonalRepoDeps,
+  locks: PersonalLocks,
+  dirs: readonly string[],
+): Promise<PureReadResult> {
+  await assertLockHandles(locks);
+  const bad = (why: string): ReadFilesResult => ({
+    status: 'invalid',
+    why,
+    breaker: PERSONAL_REPO_INVALID,
+  });
+  const jr = await readJournal(deps.h);
+  if (jr.kind === 'invalid') return bad(`journal_${jr.why}`);
+  if (jr.kind === 'ok') {
+    return jr.value.kind === 'bootstrap'
+      ? { status: 'bootstrap_pending', phase: jr.value.phase }
+      : bad('journal_pending');
+  }
+  const hd = await readHead(deps.h);
+  if (hd.kind === 'absent') {
+    return (await probeFirstTime(deps.h)) === 'first'
+      ? { status: 'absent' }
+      : bad('record_missing');
+  }
+  if (hd.kind === 'invalid') return bad(`head_${hd.why}`);
+  const now = deps.now ?? ((): Date => new Date());
+  const git = createClosedGit(deps.h, statePath(deps.h, PERSONAL_STATE_FILES.emptyDir), now);
+  try {
+    const s = await checkRepoStructure(
+      deps.h,
+      git,
+      deps.uid === undefined ? {} : { uid: deps.uid },
+    );
+    if (!s.ok) return bad(s.why);
+    const sit = await classifyRepo(git, hd.value, deps.ownerRepoFp, deps.ownerRepoFpLegacy);
+    switch (sit.situation) {
+      case 2:
+        return {
+          status: 'deferred',
+          reason: 'personal_repo_diverged',
+          why: sit.why,
+        };
+      case 3:
+        return bad(sit.why);
+      case 4:
+        return { status: 'deferred', reason: 'personal_owner_changed', why: 'owner_repo_fp' };
+      case 1:
+        break;
+    }
+    await assertLockHandles(locks);
+    const files: { path: string; content: string }[] = [];
+    for (const b of readBaseTree(git, sit.head)) {
+      if (!dirs.some((d) => b.path.startsWith(`${d}/`))) continue;
+      files.push({
+        path: b.path,
+        content: gitMust(git, 'cat-file', ['cat-file', 'blob', b.sha], { readOnly: true }),
+      });
+    }
+    return { status: 'ok', head: sit.head, files };
+  } catch (e) {
+    if (e instanceof PersonalGitError || (e instanceof Error && !('code' in e))) {
+      return bad('git_read_failed');
+    }
+    throw e;
+  }
+}
+
 /**
  * 只读:读 `head.json` 记录的那个提交的树里某些顶层目录下的文件(R21-9.3a / R21-9.5:人工分叉 / 属主变化下,缩减入口仍要能列出候选并写撤销凭据)。
  * 与 `readPersonalFiles` 的区别:**不做** R21-3.5 判定(也不更新 `head.json`、不恢复 journal),只做结构校验(R21-3.4)与记录提交存在性检查,

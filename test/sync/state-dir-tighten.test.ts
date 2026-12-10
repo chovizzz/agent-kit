@@ -147,8 +147,11 @@ describe('sync:状态目录收紧到 0700', () => {
     const dir = path.join(w.home, STATE_PREFIX);
     await safe.mkdirp(w.io, dir, 0o755);
     await safe.chmod(w.io, dir, 0o755);
-    // 没有 payload => 未执行(4),整次不写
-    const r = await w.run(['--write'], { env: { KIT_PAYLOAD_DIR: path.join(w.dir, 'nope') } });
+    // 没有 payload => 未执行(4),整次不写。覆盖目录必须真实存在(且为空):不存在的路径解析失败会被忽略、
+    // 回落到包根,而包根在 CI 里已构建出 payload(build:payload),前提就不成立了。
+    const empty = path.join(w.dir, 'nope');
+    await safe.mkdirp(w.io, empty, 0o700);
+    const r = await w.run(['--write'], { env: { KIT_PAYLOAD_DIR: empty } });
     expect(r.code).not.toBe(ExitCode.OK);
     expect(await modeOf(dir)).toBe(0o755);
   });

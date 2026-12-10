@@ -50,8 +50,12 @@ export interface RsiSubcommand {
 export class RsiFailClosedError extends Error {
   readonly code = 'RSI_FAIL_CLOSED';
   readonly exit: ExitCodeValue = ExitCode.FAIL_CLOSED;
-  constructor(readonly reason: RsiFailClosedReason) {
-    super(`rsi: fail-closed ${reason}`);
+  /** `detail` 只进 `cause`(可观测性),不进 message / toStable()(稳定码面不变) */
+  constructor(
+    readonly reason: RsiFailClosedReason,
+    detail?: string,
+  ) {
+    super(`rsi: fail-closed ${reason}`, detail === undefined ? undefined : { cause: detail });
   }
   toStable(): { code: 'RSI_FAIL_CLOSED'; reason: RsiFailClosedReason; exit: ExitCodeValue } {
     return { code: this.code, reason: this.reason, exit: this.exit };
@@ -110,6 +114,14 @@ export interface TaintScanOutcome {
   /** 本次新创建 `TAINTED` 并清理完成的暂存 run / promote 产物个数 */
   runsMarked: number;
   promotesMarked: number;
+}
+
+/**
+ * 带「扫描是否完整」的结果(D3d W0-40 第 12 条;G6 重扫证据用):`scanComplete=false` = 没能判定哪些暂存 run 命中排除(项目索引缺失 / 损坏 → 算不出 X),
+ * 此时零命中**不是**「完整扫描零命中」,调用方不得把它当作重扫完成。`purge` 来源(按 journal 已记下的集合)与 `[rsi]` 缺失(没有排除可言)恒为完整。
+ */
+export interface TaintScanReport extends TaintScanOutcome {
+  scanComplete: boolean;
 }
 
 /** 新 taint 的来源:`exclude` = 按当前配置与索引现算已排除的 key;`purge` = 按 journal 里**已记下**的目标集合(不重新推导) */

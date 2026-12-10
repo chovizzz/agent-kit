@@ -722,7 +722,14 @@ const activeCommon = {
   taint_runs_sha256: Sha256Schema,
   frozen: PurgeFrozenSetSchema,
   old_head: GitOidSchema,
+  /**
+   * D3d 追加(W0-40第 8 条;add-only 可选键):**已发生过 CAS**(`planned_rewrite → rewritten` 边)——不是「R3 跑过」。缺失 = 没有(清除 = 删键,不写 `false`)。
+   * `rewritten` / `verified` / `cleaned` 三态必须为 `true`(下面逐态覆盖);E1 回边继承原值、E2 回边继承 `true`(转换合法性归 transition writer)。
+   * 用途:R2 / CAS 前复核的「记录缺失」只有在该键为真时才可能是前一代改写移除的(此前用 `plan_gen > 1` 代理,E1 换代也会误放行)。
+   */
+  rewritten_once: z.literal(true).optional(),
 };
+const casDone = { rewritten_once: z.literal(true) };
 /**
  * `PersonalPurgeRecord`:按 `state` 可辨识的联合。`target_tip !== null ⇒ state ∈ {planned_rewrite..cleaned}` 与 `verified` 只在 `verified | cleaned` 出现,
  * 都由联合的形状本身表达(单文档静态有效性);前后关系(合法边、`plan_gen` 只增、`frozen` 只增不减、所有权)归 `writePurgeTransition`。
@@ -736,16 +743,23 @@ export const PersonalPurgeRecordSchema = z.discriminatedUnion('state', [
     ...activeCommon,
     target_tip: GitOidSchema,
   }),
-  z.strictObject({ state: z.literal('rewritten'), ...activeCommon, target_tip: GitOidSchema }),
+  z.strictObject({
+    state: z.literal('rewritten'),
+    ...activeCommon,
+    ...casDone,
+    target_tip: GitOidSchema,
+  }),
   z.strictObject({
     state: z.literal('verified'),
     ...activeCommon,
+    ...casDone,
     target_tip: GitOidSchema,
     verified: PurgeSnapshotRecordSchema,
   }),
   z.strictObject({
     state: z.literal('cleaned'),
     ...activeCommon,
+    ...casDone,
     target_tip: GitOidSchema,
     verified: PurgeSnapshotRecordSchema,
   }),
@@ -1517,6 +1531,8 @@ export const RSI_GATE_REASONS = Object.freeze([
   'g8_worse',
   'g8_dominated',
   'g8_timeout',
+  /** D3d(W0-40 第 14 条):踩坑候选的「历史失败触发命中」读口未接通(D3e),闸对踩坑候选的确定性拒绝;不是读失败,不进熔断 */
+  'pitfall_unwired',
 ] as const);
 /** G0 原因码 = `g0_` + ingest 拒绝子码(A4-1:封闭集合即 {@link RSI_INGEST_REJECT_REASONS}) */
 export const rsiG0Reasons = (): string[] => RSI_INGEST_REJECT_REASONS.map((r) => `g0_${r}`);
