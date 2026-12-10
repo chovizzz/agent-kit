@@ -2,7 +2,12 @@ import { describe, expect, it } from 'vitest';
 import { createApprovalGate } from '../../src/approval/gate.js';
 import { FakeModelAdapter } from '../../src/adapters/fake.js';
 import { createTransportAdapter } from '../../src/adapters/transport.js';
-import type { DispatchVoucher, ModelRequest, SendAuthorization } from '../../src/ports/model.js';
+import type {
+  DispatchVoucher,
+  ModelRequest,
+  SendAuthorization,
+  VoucherClaimRequest,
+} from '../../src/ports/model.js';
 import { FAKE_DEST, approvalFor, scriptOf } from '../helpers/model-env.js';
 import { makeBudgetEnv } from '../helpers/budget-env.js';
 
@@ -159,13 +164,16 @@ describe('voucher 来源:按 Gate 签发的对象身份认领(#1)', () => {
   it('传输适配器同一闸:自造 voucher -> 零 post', async () => {
     let posts = 0;
     const w = world();
+    const vouchers = {
+      claim: (v: DispatchVoucher, x: VoucherClaimRequest) => w.env.gate.claimVoucher(v, x),
+    };
     const t = createTransportAdapter({
       id: 'fake',
       bound: 'enforced',
       transport: { post: async () => (posts++, { status: 200, body: '{"text":"x"}' }) },
       verifier: approvals,
-      vouchers: { claim: () => 'ok' as const },
-    } as never);
+      vouchers,
+    });
     const forged = { id: 'x', consume: () => 'ok' as const };
     expect(await t.call(w.req(forged), sig())).toMatchObject({ code: 'no_voucher' });
     expect(posts).toBe(0);

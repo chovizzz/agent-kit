@@ -19,8 +19,8 @@ import { tick } from '../helpers/budget-env.js';
 
 const NOW = new Date('2026-06-01T08:00:00Z');
 const gate = createApprovalGate({ approvals: allApprovals() });
-const auth = (): SendAuthorization => {
-  const a = gate.authorize(FAKE_DEST, ['docs'], 'extract', NOW);
+const auth = (purpose: 'extract' | 'verify' | 'curate' = 'extract'): SendAuthorization => {
+  const a = gate.authorize(FAKE_DEST, ['docs'], purpose, NOW);
   if ('kind' in a) throw new Error('denied');
   return a;
 };
@@ -50,8 +50,9 @@ const req = (over: Partial<ModelRequest> = {}): ModelRequest => ({
   user: 'u'.repeat(40),
   max_output_tokens: 10,
   call_id: 'c',
-  auth: auth(),
-  voucher: voucher(),
+  // 授权与 voucher 都随本次请求的 purpose / call_id 签出(绑定语义:KW1h #1/#2)
+  auth: auth(over.purpose ?? 'extract'),
+  voucher: voucher(over.call_id ?? 'c'),
   ...over,
 });
 const sig = (): AbortSignal => new AbortController().signal;
