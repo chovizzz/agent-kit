@@ -59,6 +59,7 @@ export function makeGateGlobalInputs(d: GateGlobalDeps): GateGlobalInputs {
         throw new RsiFailClosedError('internal', 'kit rows: kit.toml unavailable');
       }
       const lint = await lintRepo(d.repoRoot, strictLintOptions(kitCfg.config, d.redactor));
+      // `scanErrors > 0` 必伴随 error 级 ATOM_EVIDENCE_SCAN_ERROR 诊断(lint.ts 同处累加),故与 hasErrors 等价;保留作纵深(与 prepare.ts 的严格口径逐字一致)
       if (hasErrors(lint.diagnostics) || lint.scanErrors > 0) {
         throw new RsiFailClosedError('internal', 'kit rows lint error');
       }

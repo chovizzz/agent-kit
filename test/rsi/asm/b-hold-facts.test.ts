@@ -5,7 +5,8 @@
 import { describe, expect, it } from 'vitest';
 import { HOLDS_WITHOUT_SOURCE, makeHoldFacts } from '../../../src/rsi/personal/hold-facts.js';
 import { RsiLockError } from '../../../src/rsi/lock-error.js';
-import type { ProbeResult } from '../../../src/rsi/personal/gate-probe.js';
+import { PersonalLockLost } from '../../../src/rsi/personal/stage/errors.js';
+import { isLockish, type ProbeResult } from '../../../src/rsi/personal/gate-probe.js';
 
 const OK: () => Promise<ProbeResult> = async () => ({ ok: true });
 
@@ -70,4 +71,57 @@ describe('HoldFacts', () => {
       }).snapshot(),
     ).rejects.toBeInstanceOf(RsiLockError);
   });
+});
+
+const LOCKISH: readonly (readonly [string, () => unknown])[] = [
+  ['RsiLockError(locked)', () => new RsiLockError('locked')],
+  ['RsiLockError(locked_over_ttl)', () => new RsiLockError('locked_over_ttl')],
+  ['RsiLockError(lock_lost)', () => new RsiLockError('lock_lost')],
+  ['RsiLockError(state_dir_unsafe)', () => new RsiLockError('state_dir_unsafe')],
+  ['RsiLockError(write_denied)', () => new RsiLockError('write_denied')],
+  ['RsiLockError(internal)', () => new RsiLockError('internal')],
+  ['PersonalLockLost', () => new PersonalLockLost()],
+];
+const NOT_LOCKISH: readonly (readonly [string, unknown])[] = [
+  ['普通 Error', new Error('x')],
+  ['带别的 code 的对象', { code: 'OTHER' }],
+  ['null', null],
+  ['字符串', 'PERSONAL_LOCK_LOST'],
+];
+
+describe('失锁类判定(isLockish)逐类:任一类被吞 = 把「锁丢了」误报成可解除 / 仍成立', () => {
+  it.each(LOCKISH)('%s 是失锁类;repoInvalid 与 gateProbe 两处都原样上抛', async (_n, mk) => {
+    expect(isLockish(mk())).toBe(true);
+    const e = mk();
+    await expect(
+      makeHoldFacts({
+        repoInvalid: async () => {
+          throw e;
+        },
+        gateProbe: OK,
+      }).snapshot(),
+    ).rejects.toBe(e);
+    const e2 = mk();
+    await expect(
+      makeHoldFacts({
+        repoInvalid: async () => false,
+        gateProbe: async () => {
+          throw e2;
+        },
+      }).snapshot(),
+    ).rejects.toBe(e2);
+  });
+  it.each(NOT_LOCKISH)(
+    '%s 不是失锁类:repoInvalid 抛它 → 折成 personal_repo_invalid 仍成立(不上抛)',
+    async (_n, v) => {
+      expect(isLockish(v)).toBe(false);
+      const s = await makeHoldFacts({
+        repoInvalid: async () => {
+          throw v;
+        },
+        gateProbe: OK,
+      }).snapshot();
+      expect(s.holds.has('personal_repo_invalid')).toBe(true);
+    },
+  );
 });

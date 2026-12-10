@@ -3,6 +3,7 @@
  * 将来谁给它们接上触发 / 读口,本测试红:必须同时把它们加回 `RSI_RESUME_RECHECK.gate_internal`(并改契约 W0-41 第 2 条)后,再更新本文件的白名单。
  */
 import * as path from 'node:path';
+import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 import {
   RSI_AUTO_PAUSE_REASON_PHASE,
@@ -23,12 +24,38 @@ async function walk(d: string): Promise<string[]> {
   return out;
 }
 const rel = (f: string): string => path.relative(SRC, f).split(path.sep).join('/');
+/** 只数**代码里的字符串字面量**(AST):注释 / 文档里提到码名不算触发点(那会让守卫对文字敏感而不是对接线敏感) */
+function hasLiteral(text: string, code: string): boolean {
+  const sf = ts.createSourceFile('x.ts', text, ts.ScriptTarget.Latest, true);
+  let found = false;
+  const visit = (n: ts.Node): void => {
+    if (found) return;
+    if ((ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n)) && n.text === code) {
+      found = true;
+      return;
+    }
+    ts.forEachChild(n, visit);
+  };
+  visit(sf);
+  return found;
+}
 async function mentions(code: string): Promise<string[]> {
   const hits: string[] = [];
-  for (const f of await walk(SRC))
-    if ((await readText(f)).match(new RegExp(`['"\`]${code}['"\`]`)) !== null) hits.push(rel(f));
+  for (const f of await walk(SRC)) if (hasLiteral(await readText(f), code)) hits.push(rel(f));
   return hits.sort();
 }
+
+describe('字面量扫描自检', () => {
+  it('只认代码里的字符串字面量:注释里的码名不算,反引号 / 双引号 / 单引号字面量都算', () => {
+    expect(
+      hasLiteral("// 'apply_failed'\n/** `apply_failed` */ const a = 1;", 'apply_failed'),
+    ).toBe(false);
+    expect(hasLiteral("const a = 'apply_failed';", 'apply_failed')).toBe(true);
+    expect(hasLiteral('const a = "apply_failed";', 'apply_failed')).toBe(true);
+    expect(hasLiteral('const a = `apply_failed`;', 'apply_failed')).toBe(true);
+    expect(hasLiteral("const a = 'apply_failed_x';", 'apply_failed')).toBe(false);
+  });
+});
 
 describe('V1 下 apply_failed / budget_high_legacy 无触发方', () => {
   it('apply_failed:V2 码,按期过滤(本期 tripBreaker 不发);源码里只出现在契约枚举、breaker、hold-facts', async () => {

@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 import fc from 'fast-check';
 import type { PersonalLifecycleRecord } from '../../../src/contracts/rsi-personal.js';
 import { RsiLockError } from '../../../src/rsi/lock-error.js';
+import { RsiFailClosedError } from '../../../src/rsi/types.js';
 import {
   makeGateGlobalInputs,
   type GateGlobalInputs,
@@ -150,10 +151,15 @@ describe('probeGateGlobals', () => {
   });
 });
 
-const rec = (lifecycle: string, deploy = 'none'): PersonalLifecycleRecord =>
+type Agent = 'claude' | 'pi' | 'codex';
+const rec = (
+  lifecycle: string,
+  deploy = 'none',
+  agent: Agent = 'claude',
+): PersonalLifecycleRecord =>
   ({
     lifecycle,
-    deploy: { claude: deploy, pi: 'none', codex: 'none' },
+    deploy: { claude: 'none', pi: 'none', codex: 'none', [agent]: deploy },
   }) as unknown as PersonalLifecycleRecord;
 
 const depsOf = (over: Partial<Parameters<typeof makeGateGlobalInputs>[0]> = {}) => {
@@ -195,6 +201,28 @@ describe('makeGateGlobalInputs', () => {
     const dep = makeGateGlobalInputs(depsOf({ records: async () => [rec('shadow', 'full')] }).d);
     await expect(dep.residents()).rejects.toThrow();
   });
+  it.each(['claude', 'pi', 'codex'] as const)(
+    '占用渲染预算逐项:只有 %s 一项 deploy 非 none → residents 抛 RSI_FAIL_CLOSED(其余两项 none);其余项不得掩盖这一项',
+    async (agent) => {
+      const g = makeGateGlobalInputs(
+        depsOf({ records: async () => [rec('shadow', 'full', agent)] }).d,
+      );
+      await expect(g.residents()).rejects.toMatchObject({
+        code: 'RSI_FAIL_CLOSED',
+        reason: 'internal',
+      });
+      // 同一份记录对 stableCandidates 不构成致因(只看 lifecycle)
+      expect(await g.stableCandidates()).toEqual([]);
+    },
+  );
+  it('stable 候选的致因是 RSI_FAIL_CLOSED/internal,且与 deploy 无关', async () => {
+    const g = makeGateGlobalInputs(depsOf({ records: async () => [rec('stable')] }).d);
+    await expect(g.stableCandidates()).rejects.toMatchObject({
+      code: 'RSI_FAIL_CLOSED',
+      reason: 'internal',
+    });
+    expect(await g.residents()).toEqual([]);
+  });
   it('档位不可用 → 抛;预置技能 id 在框架技能之后;索引 bad → 抛', async () => {
     const g = makeGateGlobalInputs(depsOf({ autoProfile: () => null }).d);
     await expect(g.budgetProfile()).rejects.toThrow();
@@ -207,7 +235,33 @@ describe('makeGateGlobalInputs', () => {
   });
   it('kitRows 单点:kit.toml 缺失 → 抛(直测 kitRows 严格路径,不经 ED1 联合变异)', async () => {
     const g = makeGateGlobalInputs(depsOf().d);
-    await expect(g.kitRows()).rejects.toThrow();
+    // 断言具体原因(不能只 rejects.toThrow:`config` 为 undefined 时若不先判,后续解引用的 TypeError 也会过)
+    const err = await g.kitRows().then(
+      () => undefined,
+      (e: unknown) => e,
+    );
+    expect(err).toBeInstanceOf(RsiFailClosedError);
+    expect((err as RsiFailClosedError).reason).toBe('internal');
+    expect((err as RsiFailClosedError).cause).toBe('kit rows: kit.toml unavailable');
+  });
+  it('kitRows 单点(合并分支):lint 通过、仅 overrides 指向不存在的 id(MERGE_TARGET_MISSING)→ 抛 RSI_FAIL_CLOSED(无 cause:不是 kit.toml / lint 分支);去掉 overrides 的对照 → 读成功', async () => {
+    const base = { 'kit.toml': KIT_TOML, CODEOWNERS: OWNER_LINE, 'cases/x/case.yaml': 'name: x\n' };
+    const withGhost = GOOD_ATOM.replace(
+      'status: proposed\n',
+      'status: proposed\noverrides:\n  - ghost-atom\n',
+    );
+    expect(withGhost).not.toBe(GOOD_ATOM);
+    const bad = await makeRepo({ ...base, 'rules/team/good-atom.md': withGhost });
+    const gb = makeGateGlobalInputs(depsOf({ repoRoot: bad.root, redactor: stubRedactor }).d);
+    const err = await gb.kitRows().then(
+      () => undefined,
+      (e: unknown) => e,
+    );
+    expect(err).toBeInstanceOf(RsiFailClosedError);
+    expect((err as RsiFailClosedError).cause).toBeUndefined();
+    const ok = await makeRepo({ ...base, 'rules/team/good-atom.md': GOOD_ATOM });
+    const go = makeGateGlobalInputs(depsOf({ repoRoot: ok.root, redactor: stubRedactor }).d);
+    expect(await go.kitRows()).toHaveLength(1);
   });
   it('kitRows 单点(lint error 分支,最小夹具):kit.toml 合法、仅 rules/ 下多一个散落文件(ATOM_PATH_LAYOUT)→ 抛(cause = lint error 分支);只删这个文件的对照 → 读成功(只差一个变量)', async () => {
     const base = { 'kit.toml': KIT_TOML, CODEOWNERS: OWNER_LINE, 'cases/x/case.yaml': 'name: x\n' };

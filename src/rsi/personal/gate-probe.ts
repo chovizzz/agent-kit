@@ -7,7 +7,7 @@
  * - 探针通过**不**授予任何候选通过(闸仍是每个候选的唯一放行点),也不保证下一轮不再熔断(候选相关致因不在这里)。
  */
 import { RsiLockError } from '../lock-error.js';
-import { PersonalLockLost, isRsiLockLost } from './stage/errors.js';
+import { PERSONAL_LOCK_LOST_CODE } from './commit-reasons.js';
 
 /** 探针只关心「读不读得出、形状对不对」,不关心内容:所有成员都是惰性异步读 */
 export interface GateProbeSource {
@@ -40,8 +40,12 @@ export type ProbeResult = { ok: true } | { ok: false; code: ProbeCode };
 /** 整体时限:显式常量,远大于单摘录复扫预算(`RSI_REDACT_TIMEOUT_MS` = 5s)的若干倍;超时 = 仍成立 */
 export const GATE_PROBE_TIMEOUT_MS = 60_000;
 
+/**
+ * 失锁类错误(原样上抛,不折成探针码):任何 `RsiLockError`(含 rsi 锁 `lock_lost`),或个人锁丢失(按 `code` 判,与 `candidate-step` 同法;
+ * 不 import `stage/errors.ts`——它在严格入口闭包外,`c1-inert` 钉住;`b-hold-facts.test.ts` 用真 `PersonalLockLost` 实例钉住)。
+ */
 export const isLockish = (e: unknown): boolean =>
-  isRsiLockLost(e) || e instanceof PersonalLockLost || e instanceof RsiLockError;
+  e instanceof RsiLockError || (e as { code?: unknown } | null)?.code === PERSONAL_LOCK_LOST_CODE;
 
 type Step = readonly [ProbeCode, () => Promise<unknown>, 'array' | 'any'];
 
