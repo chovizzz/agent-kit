@@ -93,11 +93,9 @@ describe('字段上限(field_too_long)', () => {
   it('引文序列化超 MAX_QUOTE_BYTES -> quote_length(字符数在 1000 内也会超)', async () => {
     const p = await buildPipe(world);
     const c = p.chunkOf('docs/a.md', 1);
-    // 667 个 VT = 4002 字节 > 4000;666 个 = 3996
+    // ' marker' 占 7 字节:666 个 VT = 3996 + 7 = 4003 > 4000;665 个 = 3990 + 7 = 3997
     expect(MAX_QUOTE_BYTES).toBe(4000);
-    expect(code(await p.verify(c, { quote: VT.repeat(667) + ' marker' }))).toBe('quote_length');
-    expect(code(await p.verify(c, { quote: VT.repeat(666) + ' marker' }))).toBe(
-      'NOT_REJECTED:issued',
-    );
+    expect(code(await p.verify(c, { quote: VT.repeat(666) + ' marker' }))).toBe('quote_length');
+    expect((await p.verify(c, { quote: VT.repeat(665) + ' marker' })).kind).toBe('issued');
   });
 });
