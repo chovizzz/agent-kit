@@ -50,7 +50,7 @@ const ALLOWED_IMPORTERS = [
   'src/rsi/assemble-near.ts',
   'src/rsi/assemble-gate-probe.ts',
 ];
-/** 只切**真正 import fp/ facts/ 的两个装配根**(其余装配根里的任何新增 import 仍被闭包看见,不被切口藏住) */
+/** 只切**真正 import fp/ facts/ 的三个装配根**(其余装配根里的任何新增 import 仍被闭包看见,不被切口藏住) */
 const IMPORTING_ROOTS = [
   'src/rsi/assemble-near.ts',
   'src/rsi/assemble-growth.ts',

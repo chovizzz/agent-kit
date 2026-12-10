@@ -56,7 +56,7 @@ const ASSEMBLY_ROOTS = [
   'src/rsi/assemble-gate-probe.ts',
   'src/rsi/worker-entry.ts',
 ];
-/** 只切**真正 import fp/ facts/ 的两个装配根**(其余装配根里的任何新增 import 仍被闭包看见,不被切口藏住) */
+/** 只切**真正 import fp/ facts/ 的三个装配根**(其余装配根里的任何新增 import 仍被闭包看见,不被切口藏住) */
 // D3f(W0-41):`assemble-gate-probe.ts`(命令路径的 gate_internal 重查探针装配,只被 assemble-write 引入;只读账与闸全局读口)是第三个装配根
 const IMPORTING_ROOTS = [
   'src/rsi/assemble-near.ts',
