@@ -10,7 +10,7 @@ import { PKG_ROOT } from './helpers/deps.js';
 import { runNode } from './helpers/real-process.js';
 import { OFFLINE_MESSAGE } from './setup/offline.js';
 
-// 留存口子的符号名运行时拼装:本文件自己不能含它的字面量(否则 test/ 扫描会命中自己)。
+// 旧版全局槽的符号名运行时拼装:断言它已不存在。
 const REAL_SPAWN_KEY = ['kw', 'test', 'realSpawn'].join('.');
 function testFiles(dir: string): string[] {
   return readdirSync(dir).flatMap((n) => {
@@ -52,13 +52,17 @@ describe('断网断言:打桩确实生效(否则「全套仍绿」不证明任�
     );
     expect(hit).toEqual([]);
   });
-  it('原始 spawn 的留存口子:src/ 里没有人提到它(src 够不到)', async () => {
-    const { srcFiles } = await import('./helpers/deps.js');
-    expect(srcFiles().filter((f) => f.text.includes(REAL_SPAWN_KEY))).toEqual([]);
+  it('原始 spawn 不放进 globalThis 共享槽(同 worker 内的 src/** 读不到;KW1h #14)', () => {
+    expect((globalThis as Record<symbol, unknown>)[Symbol.for(REAL_SPAWN_KEY)]).toBeUndefined();
+    expect(
+      Object.getOwnPropertySymbols(globalThis).filter((s) => /spawn/i.test(s.description ?? '')),
+    ).toEqual([]);
   });
-  it('原始 spawn 的留存口子:test/ 里只有 setup/offline.ts 与 helpers/real-process.ts 提到它', () => {
+  it('原始 spawn 只经模块导出(test/setup/real-spawn.ts):src/ 不提它,test/ 里只有 helpers/real-process.ts 与 setup/offline.ts 引用它', async () => {
+    const { srcFiles } = await import('./helpers/deps.js');
+    expect(srcFiles().filter((f) => /real-spawn|realSpawn/.test(f.text))).toEqual([]);
     const hits = testFiles(join(PKG_ROOT, 'test'))
-      .filter((f) => readFileSync(f, 'utf8').includes(REAL_SPAWN_KEY))
+      .filter((f) => /setup\/real-spawn(\.js)?['"]/.test(readFileSync(f, 'utf8')))
       .map((f) => f.slice(PKG_ROOT.length + 1))
       .sort();
     expect(hits).toEqual(['test/helpers/real-process.ts', 'test/setup/offline.ts']);
