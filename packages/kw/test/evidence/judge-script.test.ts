@@ -42,6 +42,14 @@ describe('KW1h #3 parseJudgeScript 校验(M-JUDGE-SCRIPT-KEYS)', () => {
     ['catch_all 非 true', { rules: [{ catch_all: false, verdicts: {} }] }],
     ['catch_all 与匹配键共存', { rules: [{ catch_all: true, quote_contains: 'a', verdicts: {} }] }],
     ['空串匹配键', { rules: [{ quote_contains: '', verdicts: {} }] }],
+    [
+      'verdicts 键是原型链属性(toString)',
+      { rules: [{ quote_contains: 'a', verdicts: { toString: 'supported' } }] },
+    ],
+    [
+      'verdicts 键是 constructor',
+      { rules: [{ quote_contains: 'a', verdicts: { constructor: 'supported' } }] },
+    ],
     ['verdicts 键非字段', { rules: [{ quote_contains: 'a', verdicts: { nope: 'supported' } }] }],
     ['verdict 值非枚举', { rules: [{ quote_contains: 'a', verdicts: { statement: 'maybe' } }] }],
     ['fail 非枚举', { rules: [{ quote_contains: 'a', fail: 'meteor' }] }],

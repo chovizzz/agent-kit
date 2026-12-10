@@ -39,7 +39,12 @@ export function checkDispatch(
   }
   const a = req.auth;
   // MUTATION-ANCHOR: M-DISPATCH-VERIFIER-REQUIRED
-  if (a === undefined || a === null || !d.verifier.verify(a)) {
+  if (
+    a === undefined ||
+    a === null ||
+    typeof d.verifier?.verify !== 'function' ||
+    !d.verifier.verify(a)
+  ) {
     report?.('no_authorization');
     return refuse('no_authorization');
   }

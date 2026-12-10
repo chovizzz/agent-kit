@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createApprovalGate } from '../../src/approval/gate.js';
 import { FakeModelAdapter } from '../../src/adapters/fake.js';
+import { checkDispatch } from '../../src/adapters/dispatch.js';
 import { createTransportAdapter } from '../../src/adapters/transport.js';
 import type {
   DispatchVoucher,
@@ -160,6 +161,20 @@ describe('voucher 来源:按 Gate 签发的对象身份认领(#1)', () => {
     expect(await w.adapter.call(w.req(v), sig())).toMatchObject({ kind: 'ok' });
     expect(await w.adapter.call(w.req(v), sig())).toMatchObject({ code: 'voucher_reused' });
     expect(w.adapter.calls).toBe(1);
+    const vd = await w.env.gate.verdict('b-1');
+    expect(vd.violations.filter((x) => x.code === 'double_dispatch')).toEqual([
+      { code: 'double_dispatch', count: 1 },
+    ]);
+  });
+  it('verifier 运行时缺失(绕过类型)-> no_authorization,不抛 TypeError,零发送', async () => {
+    const w = world();
+    const v = await w.issue();
+    const r = checkDispatch(w.req(v), {
+      adapterId: 'fake',
+      vouchers: { claim: () => 'ok' },
+      inputUpperBound: () => IN_UPPER,
+    } as never);
+    expect(r).toMatchObject({ kind: 'protocol_error', code: 'no_authorization' });
   });
   it('传输适配器同一闸:自造 voucher -> 零 post', async () => {
     let posts = 0;
@@ -211,5 +226,9 @@ describe('授权绑定与消费顺序(#1 consume 最后 / #2 绑定)', () => {
     const again = await w.adapter.call(w.req(v), sig());
     expect(again).toMatchObject({ kind: 'protocol_error', code: 'voucher_reused' });
     expect(w.adapter.calls).toBe(1);
+    expect((await w.env.gate.verdict('b-1')).violations).toContainEqual({
+      code: 'double_dispatch',
+      count: 1,
+    });
   });
 });

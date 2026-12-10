@@ -86,7 +86,7 @@ export function parseJudgeScript(v: unknown): JudgeScript {
       const vd = r['verdicts'];
       if (!isObjJ(vd)) throw badScript(`${rp}.verdicts`);
       for (const [k, x] of Object.entries(vd))
-        if (!(k in FIELD_SET) || typeof x !== 'string' || !VERDICT_SET.includes(x))
+        if (!Object.hasOwn(FIELD_SET, k) || typeof x !== 'string' || !VERDICT_SET.includes(x))
           throw badScript(`${rp}.verdicts`);
     }
     if (hasF && (typeof r['fail'] !== 'string' || !FAIL_SET.includes(r['fail'])))
