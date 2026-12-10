@@ -167,6 +167,81 @@ describe('T2.3 / T2.4 恰好核对', () => {
   });
 });
 
+describe('清单 sources[].parse:封存时按实际配置写入;形状非法在 manifest 摘要之前被拒(reason=parse_shape)', () => {
+  function structured(): World {
+    const w = makeWorld();
+    w.addSource('tab', '/c/tab', {
+      format: 'csv',
+      include: ['**/*.csv'],
+      csv: { delimiter: ';', header: false, key_column: 1 },
+      duplicate_key: 'disambiguate',
+    });
+    w.addSource('js', '/c/js', {
+      format: 'json',
+      include: ['**/*.json'],
+      json: { records_pointer: '/items', key_pointer: '/id' },
+    });
+    w.mem.writeFile('/c/tab/a.csv', 'x;y\n1;2\n');
+    w.mem.writeFile('/c/js/a.json', '{"items":[{"id":"k1","v":"a"}]}');
+    return w;
+  }
+  it('封存写入的 parse 与配置逐项相同(delimiter / header / key_column / records_pointer / key_pointer / duplicate_key)', async () => {
+    const snap = await structured().freeze();
+    const byId = Object.fromEntries(snap.manifest.sources.map((x) => [x.id, x.parse]));
+    expect(byId['tab']).toEqual({
+      delimiter: ';',
+      header: false,
+      key_column: 1,
+      duplicate_key: 'disambiguate',
+    });
+    expect(byId['js']).toEqual({
+      records_pointer: '/items',
+      key_pointer: '/id',
+      duplicate_key: 'reject',
+    });
+  });
+  it('清单里 parse 形状非法(空分隔符 / 未知键 / 缺 duplicate_key / 类型错)-> E_SNAPSHOT_MISMATCH 且 reason=parse_shape', async () => {
+    const bad: Array<[string, string, Record<string, unknown>]> = [
+      ['tab', '空分隔符', { delimiter: '', header: true, duplicate_key: 'reject' }],
+      ['tab', '未知键', { delimiter: ';', header: true, duplicate_key: 'reject', extra: 1 }],
+      ['js', '缺 duplicate_key', { records_pointer: '' }],
+      ['js', 'records_pointer 非字符串', { records_pointer: 3, duplicate_key: 'reject' }],
+    ];
+    for (const [id, name, parse] of bad) {
+      const w = structured();
+      const snap = await w.freeze();
+      const p = `${snap.dir}/MANIFEST.json`;
+      const m = JSON.parse(w.mem.readText(p)) as { sources: Array<Record<string, unknown>> };
+      (m.sources.find((x) => x['id'] === id) as Record<string, unknown>)['parse'] = parse;
+      w.mem.overwrite(p, JSON.stringify(m));
+      let detail: unknown;
+      let code = 'NO_ERROR';
+      try {
+        await verifySnapshot(snap.dir, w.rec);
+      } catch (e) {
+        if (!(e instanceof KwError)) throw e;
+        code = e.code;
+        detail = e.detail;
+      }
+      expect(`${name}|${code}|${JSON.stringify(detail)}`).toBe(
+        `${name}|E_SNAPSHOT_MISMATCH|{"reason":"parse_shape"}`,
+      );
+    }
+  });
+  it('markdown 源不带 parse:带了 parse 的 markdown 源 -> parse_shape', async () => {
+    const w = twoFiles();
+    const snap = await w.freeze();
+    const p = `${snap.dir}/MANIFEST.json`;
+    const m = JSON.parse(w.mem.readText(p)) as { sources: Array<Record<string, unknown>> };
+    (m.sources[0] as Record<string, unknown>)['parse'] = { duplicate_key: 'reject' };
+    w.mem.overwrite(p, JSON.stringify(m));
+    await expect(verifySnapshot(snap.dir, w.rec)).rejects.toMatchObject({
+      code: 'E_SNAPSHOT_MISMATCH',
+      detail: { reason: 'parse_shape' },
+    });
+  });
+});
+
 describe('T2.5 封存即「最终名目录重命名」', () => {
   for (const which of ['first', 'middle', 'last'] as const) {
     it(`复制第 k 个文件后注入失败(${which}):留下 .partial,无最终名目录与 MANIFEST,后续拒绝`, async () => {

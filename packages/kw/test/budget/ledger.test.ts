@@ -131,6 +131,40 @@ for (const [name, mk] of [
   });
 }
 
+describe('FileLedger 围栏(M-LEDGER-LOCK):追加前锁已被别人换走 -> E_LOCK_LOST,账本文件字节不变', () => {
+  it('持锁期间锁文件换主后再 append 被拒', async () => {
+    const mem = new MemFs();
+    mem.mkdirp(`${DATA}/ledger`, 0o700);
+    const clock = new ManualClock();
+    const port = createFileLedger({
+      fs: mem,
+      clock,
+      dir: `${DATA}/ledger`,
+      lock: lockOptsFor(clock, 1),
+    });
+    const f = `${DATA}/ledger/usage.jsonl`;
+    await port.withLock(async (tx) => {
+      await tx.append(reserveEntry('c1'));
+    });
+    const before = mem.readText(f);
+    expect(
+      await codeOf(
+        port.withLock(async (tx) => {
+          const lock = `${DATA}/ledger/ledger.lock`;
+          mem.removeTree(lock);
+          mem.writeFile(
+            lock,
+            JSON.stringify({ pid: 99, host: 'h', nonce: 'thief', ts: 'x' }),
+            0o600,
+          );
+          await tx.append(reserveEntry('c2'));
+        }),
+      ),
+    ).toBe('E_LOCK_LOST');
+    expect(mem.readText(f)).toBe(before);
+  });
+});
+
 describe('verifyLink(M-LEDGER-CHAIN 的函数级见证)', () => {
   it('seq 不连续 / prev 不符 -> E_LEDGER_CORRUPT;正确则通过', () => {
     expect(() => verifyLink({ seq: 1, prev: ZERO_HASH }, 1, ZERO_HASH)).not.toThrow();

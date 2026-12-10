@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createApprovalGate } from '../../src/approval/gate.js';
+import { assertBuildApproval, authorizeSend, createApprovalGate } from '../../src/approval/gate.js';
 import { checkDispatch } from '../../src/adapters/dispatch.js';
 import { FakeModelAdapter, parseFakeScript } from '../../src/adapters/fake.js';
 import { createTransportAdapter, interpretStatus } from '../../src/adapters/transport.js';
@@ -37,6 +37,14 @@ const req = (over: Partial<ModelRequest> = {}): ModelRequest => ({
   voucher: voucher(),
   ...over,
 });
+const codeOfSync = (f: () => void): string => {
+  try {
+    f();
+    return 'NO_ERROR';
+  } catch (e) {
+    return e instanceof KwError ? e.code : 'NOT_KWERROR';
+  }
+};
 const sig = (): AbortSignal => new AbortController().signal;
 
 describe('ApprovalGate.authorize / verify(§6.3)', () => {
@@ -84,6 +92,61 @@ describe('ApprovalGate.authorize / verify(§6.3)', () => {
   });
 });
 
+describe('构建前 / 发送前核对按调用点的实参判定(M-APPROVAL-BUILD / M-APPROVAL-SEND)', () => {
+  it('assertBuildApproval:请求类别必须传给 check(超出审批范围 -> E_APPROVAL_DESTINATION)', () => {
+    expect(
+      codeOfSync(() => assertBuildApproval(gate, FAKE_DEST, ['docs'], ['extract', 'verify'], NOW)),
+    ).toBe('NO_ERROR');
+    expect(
+      codeOfSync(() => assertBuildApproval(gate, FAKE_DEST, ['docs', 'secrets'], ['extract'], NOW)),
+    ).toBe('E_APPROVAL_DESTINATION');
+  });
+  it('assertBuildApproval:判定用调用方给的 now(审批已过期 -> 拒绝)', () => {
+    const g = createApprovalGate({
+      approvals: [approvalFor('extract', { expires_at: '2026-05-31T00:00:00Z' })],
+    });
+    expect(codeOfSync(() => assertBuildApproval(g, FAKE_DEST, ['docs'], ['extract'], NOW))).toBe(
+      'E_APPROVAL_DESTINATION',
+    );
+    expect(
+      codeOfSync(() =>
+        assertBuildApproval(g, FAKE_DEST, ['docs'], ['extract'], new Date('2026-05-30T00:00:00Z')),
+      ),
+    ).toBe('NO_ERROR');
+  });
+  it('authorizeSend:类别超出审批 -> denied;审批已过期 -> denied;通过时凭证带请求的类别(拷贝)', () => {
+    expect(authorizeSend(gate, FAKE_DEST, ['docs', 'secrets'], 'extract', NOW)).toMatchObject({
+      kind: 'denied',
+      code: 'E_APPROVAL_DESTINATION',
+    });
+    const g = createApprovalGate({
+      approvals: [approvalFor('extract', { expires_at: '2026-05-31T00:00:00Z' })],
+    });
+    expect(authorizeSend(g, FAKE_DEST, ['docs'], 'extract', NOW)).toMatchObject({
+      kind: 'denied',
+      code: 'E_APPROVAL_DESTINATION',
+    });
+    const cats = ['docs'];
+    const a = authorizeSend(gate, FAKE_DEST, cats, 'extract', NOW);
+    if ('kind' in a) throw new Error('denied');
+    expect(a.categories).toEqual(['docs']);
+    expect(a.categories).not.toBe(cats);
+  });
+  it('authorize 签出的凭证类别 == 请求类别(不得被清空),且 mac 覆盖类别', () => {
+    const a = gate.authorize(FAKE_DEST, ['docs'], 'extract', NOW);
+    if ('kind' in a) throw new Error('denied');
+    expect(a.categories).toEqual(['docs']);
+    expect(gate.verify({ ...a, categories: [] })).toBe(false);
+  });
+  it('verify:mac 必须是 64 位小写十六进制(同一 mac 的大写形式不被接受)', () => {
+    const a = gate.authorize(FAKE_DEST, ['docs'], 'extract', NOW);
+    if ('kind' in a) throw new Error('denied');
+    expect(gate.verify(a)).toBe(true);
+    expect(gate.verify({ ...a, mac: a.mac.toUpperCase() })).toBe(false);
+    expect(gate.verify({ ...a, mac: a.mac.slice(0, 62) })).toBe(false);
+  });
+});
+
 describe('voucher(§7.3)', () => {
   it('consumeOnce:第一次 ok,之后 reused 并通知', () => {
     const st = { used: false };
@@ -123,6 +186,23 @@ describe('checkDispatch(M-BUDGET-NOVOUCHER 的函数级见证)', () => {
       code: 'no_authorization',
     });
     expect(seen).toEqual(['no_voucher', 'voucher_reused', 'no_authorization', 'no_authorization']);
+  });
+  it('没有验证端时,缺授权(undefined / null)同样拒绝:不得因「无从验证」而放行', () => {
+    const seen: string[] = [];
+    const report = (k: string): void => void seen.push(k);
+    expect(checkDispatch({ voucher: voucher() }, undefined, report)).toMatchObject({
+      code: 'no_authorization',
+    });
+    expect(
+      checkDispatch(
+        { voucher: voucher(), auth: null as unknown as SendAuthorization },
+        undefined,
+        report,
+      ),
+    ).toMatchObject({ code: 'no_authorization' });
+    expect(seen).toEqual(['no_authorization', 'no_authorization']);
+    // 对照:有授权、无验证端 -> 放行(验证端可选的既有语义)
+    expect(checkDispatch({ voucher: voucher(), auth: auth() }, undefined, report)).toBeNull();
   });
 });
 
@@ -295,11 +375,14 @@ describe('T7.11b 发送前核对与禁重定向', () => {
     expect(seen).toEqual({ 'https://a.example:443': 1 });
   });
   it('interpretStatus(M-REDIRECT-BLOCK 的函数级见证):3xx 全部不跟随', () => {
-    for (const s of [301, 302, 303, 307, 308])
+    for (const s of [300, 301, 302, 303, 307, 308, 399])
       expect(interpretStatus(s, '')).toMatchObject({
         kind: 'protocol_error',
         code: 'redirect_blocked',
       });
+    // 边界另一侧:299 走成功路径(此处 body 非 JSON -> bad_response),400 是普通 http_400
+    expect(interpretStatus(299, 'x')).toMatchObject({ code: 'bad_response' });
+    expect(interpretStatus(400, '')).toMatchObject({ code: 'http_400' });
     expect(interpretStatus(200, '{"text":"x","usage":{"input":1,"output":2}}')).toEqual({
       kind: 'ok',
       text: 'x',
@@ -346,4 +429,3 @@ describe('T7.11b 发送前核对与禁重定向', () => {
     expect(posts).toBe(1);
   });
 });
-

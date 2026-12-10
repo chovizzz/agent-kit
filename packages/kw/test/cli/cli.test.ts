@@ -450,9 +450,13 @@ describe('账本只读读取 fail-closed:usage.jsonl 不可读(非常规文件)�
 });
 
 describe('T7.12 端到端:verify / curate 阶段的审批拒绝同样否决发布(M-VETO-APPROVAL-PHASE)', () => {
-  /** 包一层适配器:统计各用途调用数;第 n 次 extract 返回后把时钟拨过审批有效期(内置审批 1 天)。 */
-  const instrument = (e: CliEnv, expireAfterExtract: number | null): { extract: number } => {
-    const c = { extract: 0 };
+  /** 包一层适配器:统计各用途调用数;第 n 次 <purpose>(缺省 extract)返回后把时钟拨过审批有效期(内置审批 1 天)。 */
+  const instrument = (
+    e: CliEnv,
+    expireAfterExtract: number | null,
+    purpose = 'extract',
+  ): { extract: number; verify: number; curate: number } => {
+    const c = { extract: 0, verify: 0, curate: 0 };
     let offset = 0;
     e.host.clock = { now: () => new Date(Date.parse('2026-06-01T08:00:00Z') + offset) };
     e.host.adapterFactory = (a) => {
@@ -467,9 +471,10 @@ describe('T7.12 端到端:verify / curate 阶段的审批拒绝同样否决发�
         inputUpperBound: (r) => inner.inputUpperBound(r),
         async call(req, signal) {
           const res = await inner.call(req, signal);
-          if (req.purpose === 'extract') {
-            c.extract++;
-            if (c.extract === expireAfterExtract) offset = 2 * 24 * 3600 * 1000;
+          if (req.purpose === 'extract' || req.purpose === 'verify' || req.purpose === 'curate') {
+            c[req.purpose]++;
+            if (req.purpose === purpose && c[purpose] === expireAfterExtract)
+              offset = 2 * 24 * 3600 * 1000;
           }
           return res;
         },
@@ -500,6 +505,52 @@ describe('T7.12 端到端:verify / curate 阶段的审批拒绝同样否决发�
     const r = await build(e);
     expect(`${r.code}|${r.err.split(' ')[1]}`).toBe('4|E_BUDGET_VETO');
     expect(await currentOf(e)).toBe(before);
+  });
+
+  it('只在 curate 阶段被拒(verify 全部完成后审批过期)-> 退 4,current 不变(单阶段不得漏否决)', async () => {
+    const probe = cliEnv();
+    await init(probe);
+    const n = instrument(probe, null);
+    expect((await build(probe)).code).toBe(0);
+    expect(n.verify).toBeGreaterThan(0);
+    expect(n.curate).toBeGreaterThan(0);
+
+    const e = cliEnv();
+    await init(e);
+    const c = instrument(e, n.verify, 'verify');
+    const before = await currentOf(e);
+    const r = await build(e);
+    expect(`${r.code}|${r.err.split(' ')[1]}`).toBe('4|E_BUDGET_VETO');
+    expect(r.err).toContain('approval_denied_in_curate');
+    expect(c.verify).toBe(n.verify);
+    expect(await currentOf(e)).toBe(before);
+  });
+
+  it('只在 verify 阶段被拒(抽取全部完成后审批过期)-> 退 4 且原因是 verify', async () => {
+    const probe = cliEnv();
+    await init(probe);
+    const n = instrument(probe, null);
+    expect((await build(probe)).code).toBe(0);
+    const e = cliEnv();
+    await init(e);
+    instrument(e, n.extract);
+    const r = await build(e);
+    expect(`${r.code}|${r.err.split(' ')[1]}`).toBe('4|E_BUDGET_VETO');
+    expect(r.err).toContain('approval_denied_in_verify');
+  });
+
+  it('否决后账本里本次构建以 stopped 收口(不留未关闭的构建)', async () => {
+    const probe = cliEnv();
+    await init(probe);
+    const n = instrument(probe, null);
+    expect((await build(probe)).code).toBe(0);
+    const e = cliEnv();
+    await init(e);
+    instrument(e, n.extract);
+    const ledger = `${await dataDir(e)}/ledger/usage.jsonl`;
+    expect(e.mem.exists(ledger) ? e.mem.readText(ledger) : '').not.toContain('"stopped"');
+    expect((await build(e)).code).toBe(4);
+    expect(e.mem.readText(ledger)).toContain('"outcome":"stopped"');
   });
 });
 
@@ -640,6 +691,30 @@ describe('T3.12 --rebuild 解析参数绑定清单(M-REBUILD-PARSE)', () => {
       y
         .replace('key_column: name', 'key_column: deadline')
         .replace('key_pointer: /name', 'key_pointer: /status'),
+    );
+    const r = await build(e, '--rebuild', snap, '--json');
+    expect(`${r.code}|${r.err}`).toBe('0|');
+    expect(
+      (JSON.parse(r.out) as { parse_params_drift: number }).parse_params_drift,
+    ).toBeGreaterThan(0);
+    expect(stable(await factsOf(e))).toBe(stable(first));
+  });
+
+  it('改配置里的 delimiter / header / records_pointer(字节不变)后 --rebuild:证据复核仍按清单解析,事实逐一相同', async () => {
+    const e = cliEnv();
+    await init(e);
+    editYaml(e, keyed);
+    expect((await build(e)).code).toBe(0);
+    const first = await factsOf(e);
+    const snap = (
+      JSON.parse((await e.run(['status', '--config', CONFIG, '--json'])).out) as {
+        snapshot_id: string;
+      }
+    ).snapshot_id;
+    editYaml(e, (y) =>
+      y
+        .replace('key_column: name', 'key_column: 0\n      delimiter: ";"\n      header: false')
+        .replace('key_pointer: /name', 'key_pointer: /name\n      records_pointer: /nope'),
     );
     const r = await build(e, '--rebuild', snap, '--json');
     expect(`${r.code}|${r.err}`).toBe('0|');

@@ -201,6 +201,19 @@ describe('链接核对 L2(M-RENDER-LINKS)', () => {
       expect((err as KwError).exitCode).toBe(5);
     }
   });
+  it('同页锚点链接 [x](#a) 解析到本页(目标为空串不得按相对路径解析成目录)', () => {
+    const ok = new Map([['entities/t/a.md', '<a id="a1"></a>\n[here](#a1)']]);
+    expect(() => checkLinks(ok)).not.toThrow();
+    const bad = new Map([['entities/t/a.md', '<a id="a1"></a>\n[here](#zz)']]);
+    expect(() => checkLinks(bad)).toThrow(KwError);
+  });
+  it('只核对 .md 页面:非 .md 文件(如 facts.json)里长得像链接 / 锚点的文本不参与', () => {
+    const m = new Map([
+      ['index.md', '<a id="dup"></a>'],
+      ['facts.json', '[x](nope.md) <a id="dup"></a>'],
+    ]);
+    expect(() => checkLinks(m)).not.toThrow();
+  });
   it('围栏内的链接 / 锚点不参与核对;相对路径按页面所在目录解析', () => {
     const m = new Map([
       ['entities/t/a.md', '[idx](../../index.md#top)\n```\n[bad](none.md)\n```'],
@@ -310,6 +323,40 @@ describe('单页 ≤ 100 KB 的拆分(§10.4)', () => {
     expect(() => paginate('p.md', '# h', ['u'.repeat(MAX_PAGE_BYTES - NAV_RESERVE)], 'zh')).toThrow(
       KwError,
     );
+  });
+  // 边界用例:页眉 '# h' 占 3 字节 + 1 个换行 = HEAD;每个单元占 字节数 + 1
+  const LIMIT = MAX_PAGE_BYTES - NAV_RESERVE;
+  const HEAD = 4;
+  it('paginate 边界:累计 + 下一个单元恰好 == 上限 -> 仍在同一页;超 1 字节 -> 开新页', () => {
+    const first = 'a'.repeat(50_000 - 1); // n1 = 50000
+    const fits = 'b'.repeat(LIMIT - HEAD - 50_000 - 1); // HEAD + n1 + n2 == LIMIT
+    expect(paginate('p.md', '# h', [first, fits], 'zh').map((p) => p.count)).toEqual([2]);
+    expect(paginate('p.md', '# h', [first, fits + 'b'], 'zh').map((p) => p.count)).toEqual([1, 1]);
+  });
+  it('paginate 边界:单个单元 页眉 + 单元 == 上限 -> 可装(单页);再多 1 字节 -> E_RENDER_OVERSIZE_UNIT', () => {
+    const exact = 'u'.repeat(LIMIT - HEAD - 1);
+    expect(paginate('p.md', '# h', [exact], 'zh').map((p) => p.count)).toEqual([1]);
+    expect(() => paginate('p.md', '# h', [exact + 'u'], 'zh')).toThrow(KwError);
+  });
+  it('paginate 按 UTF-8 字节计长而非字符数:多字节单元在字符数口径下本可同页,字节口径下必须分页', () => {
+    const cjk = '汉'.repeat(16_000); // 48000 字节 / 16000 字符
+    expect(paginate('p.md', '# h', [cjk, cjk, cjk], 'zh').map((p) => p.count)).toEqual([2, 1]);
+  });
+  it('paginate 开新页后累计重置为页眉长度:后继单元继续装入新页,不是每页一个', () => {
+    const unit = 'u'.repeat(30_000);
+    expect(
+      paginate('p.md', '# h', [unit, unit, unit, unit, unit], 'zh').map((p) => p.count),
+    ).toEqual([3, 2]);
+  });
+  it('paginate 导航:第 2 页带「上一页」指向第 1 页,第 1 页没有;末页没有「下一页」', () => {
+    const unit = 'u'.repeat(30_000);
+    const pages = paginate('p.md', '# h', [unit, unit, unit, unit, unit], 'zh');
+    const [p1, p2] = pages as [(typeof pages)[number], (typeof pages)[number]];
+    expect(p1.text).toContain('[下一页](p.p2.md)');
+    expect(p1.text).not.toContain('上一页');
+    expect(p2.text).toContain('[上一页](p.md)');
+    expect(p2.text).not.toContain('下一页');
+    expect(p2.text).toContain('第 2 / 2 页');
   });
 });
 

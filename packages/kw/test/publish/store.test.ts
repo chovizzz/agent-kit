@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { RecordingFs } from '../../src/fs/recording-fs.js';
 import { createLocalPointerStore } from '../../src/publish/store.js';
 import type { Pointer, VerifiedRelease } from '../../src/publish/types.js';
 import { STORE, currentText, journalRows, makePubEnv } from '../helpers/pub-env.js';
@@ -175,6 +176,34 @@ describe('LocalPointerStore.compareAndSet', () => {
         g8.proof,
       ),
     ).resolves.toEqual({ ok: true });
+  });
+
+  it('围栏:写 current 之前锁已被别人换走 -> E_LOCK_LOST,current 字节不变(不得带着失效的锁线性化)', async () => {
+    const { e, ptr } = await setup();
+    const rec = new RecordingFs(e.mem);
+    const store = createLocalPointerStore(e.proc({ fs: rec }).deps);
+    const cur = (await store.read()) as Pointer;
+    const before = currentText(e.mem);
+    rec.setHook((ev) => {
+      if (ev.phase === 'after' && ev.op === 'close' && ev.path.includes('current.tmp-')) {
+        e.mem.removeTree(`${STORE}/.lock`);
+        e.mem.writeFile(
+          `${STORE}/.lock`,
+          JSON.stringify({ pid: 99, host: 'h', nonce: 'thief', ts: 'x' }),
+          0o600,
+        );
+      }
+      return Promise.resolve();
+    });
+    const g8 = await ptr(8);
+    await expect(
+      store.compareAndSet(
+        { commit_seq: cur.commit_seq },
+        { ...g8.next, commit_seq: cur.commit_seq + 1 },
+        g8.proof,
+      ),
+    ).rejects.toMatchObject({ code: 'E_LOCK_LOST' });
+    expect(currentText(e.mem)).toBe(before);
   });
 
   it('highWaterMark:取 journal done 与 current 的最大值;从未提交为 null', async () => {
