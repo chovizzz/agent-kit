@@ -789,7 +789,9 @@ export const V1_ASM_B2_RESULTS: readonly V1AsmB2Result[] = [
     id: 'hold_snapshot_empty',
     failed: 1,
     skipped: 0,
-    killedBy: ['HoldFacts 没有数据源的两个码恒在快照里;仓库合法且探针 ok 时 personal_repo_invalid / gate_internal 都不在'],
+    killedBy: [
+      'HoldFacts 没有数据源的两个码恒在快照里;仓库合法且探针 ok 时 personal_repo_invalid / gate_internal 都不在',
+    ],
     restored: true,
   },
   {
