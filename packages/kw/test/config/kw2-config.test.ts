@@ -131,10 +131,13 @@ describe('KW2 配置:非 fake 的 fixture 必须有显式审批(内置夹具审�
 describe('KW2 配置:claude-cli 在第 6 段前仍不可用', () => {
   it('claude-cli + fixture -> E_ADAPTER_UNAVAILABLE;claude-cli + real -> E_ADAPTER_EXPERIMENTAL(X4 在前)', async () => {
     const e = cfgEnv();
-    expect((await codeOf(e.validate(gwYaml({ model: gwModel('claude-cli') })))).code).toBe(
+    expect((await codeOf(e.validate(gwYaml({ model: gwModel('claude-cli', '') })))).code).toBe(
       'E_ADAPTER_UNAVAILABLE',
     );
-    const y = gwYaml({ model: gwModel('claude-cli') }).replace('corpus: fixture', 'corpus: real');
+    const y = gwYaml({ model: gwModel('claude-cli', '') }).replace(
+      'corpus: fixture',
+      'corpus: real',
+    );
     expect((await codeOf(e.validate(y))).code).toBe('E_ADAPTER_EXPERIMENTAL');
   });
 });
