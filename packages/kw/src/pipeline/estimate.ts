@@ -15,10 +15,10 @@ import {
 } from '../model/judge.js';
 import { reservationOf } from '../model/reservation.js';
 import {
-  MAX_ATTRIBUTE_CHARS,
-  MAX_ENTITY_TYPE_CHARS,
-  MAX_KEY_CHARS,
-  MAX_SCOPE_CHARS,
+  MAX_ATTRIBUTE_BYTES,
+  MAX_ENTITY_TYPE_BYTES,
+  MAX_KEY_BYTES,
+  MAX_SCOPE_BYTES,
 } from '../evidence/bind.js';
 import { ParseReject } from '../parse/errors.js';
 import { KwError } from '../ports/errors.js';
@@ -29,15 +29,15 @@ import type { SourceReader } from '../source/reader.js';
 import type { FactSummary } from '../render/types.js';
 
 /**
- * 每事实摘要行的保守上界:各字段取绑定阶段的运行时上限(evidence/bind.ts 同源常量),按最坏转义填充
- * (控制字符 6 字节 / code point);fact_id 为 `f-` + 24 个十六进制字符,上界取 80。
+ * 每事实摘要行的保守上界(§7.7:≤ 200 字):各字段取绑定阶段的序列化字节上限(evidence/bind.ts 同源常量)填满,
+ * 由真实序列化计量;fact_id 为 `f-` + 24 个十六进制字符,上界取 80。
  */
 export const worstSummary = (): FactSummary => ({
   fact_id: 'x'.repeat(80) as FactSummary['fact_id'],
-  entity_type: '\u0001'.repeat(MAX_ENTITY_TYPE_CHARS),
-  entity_key: '\u0001'.repeat(MAX_KEY_CHARS),
-  attribute: '\u0001'.repeat(MAX_ATTRIBUTE_CHARS),
-  scope: '\u0001'.repeat(MAX_SCOPE_CHARS),
+  entity_type: 'x'.repeat(MAX_ENTITY_TYPE_BYTES),
+  entity_key: 'x'.repeat(MAX_KEY_BYTES),
+  attribute: 'x'.repeat(MAX_ATTRIBUTE_BYTES),
+  scope: 'x'.repeat(MAX_SCOPE_BYTES),
   outcome: 'unconfirmed' as FactSummary['outcome'],
 });
 
@@ -92,7 +92,7 @@ export async function estimateBuild(d: EstimateDeps): Promise<Estimate & { chunk
       });
       const one = reservationOf(
         d.adapter,
-        { system: JUDGE_SYSTEM, user: judgeUser(worstCaseJudgeRequest(c.text, c.format)) },
+        { system: JUDGE_SYSTEM, user: judgeUser(worstCaseJudgeRequest(c.text)) },
         VERIFY_OUTPUT_CAP,
       );
       for (let i = 0; i < CANDIDATES_PER_CHUNK_MAX; i++) plan.push({ purpose: 'verify', ...one });

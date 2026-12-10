@@ -1,24 +1,43 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import {
-  MAX_ATTRIBUTE_CHARS,
-  MAX_ENTITY_TYPE_CHARS,
-  MAX_KEY_CHARS,
-  MAX_QUOTE_CHARS,
-  MAX_SCOPE_CHARS,
+  MAX_ATTRIBUTE_BYTES,
+  MAX_ENTITY_TYPE_BYTES,
+  MAX_KEY_BYTES,
+  MAX_LONG_BYTES,
+  MAX_QUOTE_BYTES,
+  MAX_SCOPE_BYTES,
   MAX_VALUE_CHARS,
+  MAX_QUOTE_CHARS,
 } from '../../src/evidence/bind.js';
-import { buildJudgeRequest } from '../../src/evidence/issue.js';
 import type { BoundEvidence } from '../../src/evidence/bind.js';
-import { curateUser, CURATE_SYSTEM } from '../../src/model/curate.js';
+import { buildJudgeRequest } from '../../src/evidence/issue.js';
+import { CURATE_SYSTEM, curateUser } from '../../src/model/curate.js';
 import { JUDGE_SYSTEM, judgeUser, worstCaseJudgeRequest } from '../../src/model/judge.js';
 import { worstSummary } from '../../src/pipeline/estimate.js';
 import type { FactSummary } from '../../src/render/types.js';
+import { jsonBytes } from '../../src/util/hash.js';
 
-/** KW1h #9:估算上界必须覆盖「按运行时字段上限构造的最坏真实请求」的发送字节(含 JSON 转义膨胀)。 */
+/**
+ * KW1h #9:估算上界必须覆盖「通过绑定的任何候选所构造的判定请求」的发送字节。
+ * 字段上限按**序列化字节**设(bind.ts 的 MAX_*_BYTES;控制字符 6 字节 / 个),估算与之同源。
+ */
 const enc = new TextEncoder();
 const bytes = (s: string): number => enc.encode(s).length;
-const CTRL = '\u0001'; // JSON 序列化为 \u0001:6 字节 / code point,是单字符最坏膨胀
+const CTRL = '\u0001'; // 序列化为 \u0001:6 字节
+
+/** 取 s 的最长 code point 前缀,使其序列化字节 <= cap(模拟「恰好通过上限」的最坏输入)。 */
+function fit(s: string, cap: number): string {
+  let out = '';
+  let n = 0;
+  for (const ch of Array.from(s)) {
+    const b = jsonBytes(ch);
+    if (n + b > cap) break;
+    out += ch;
+    n += b;
+  }
+  return out;
+}
 
 const boundOf = (
   o: Partial<BoundEvidence> & { quote: string; chunk_text: string },
@@ -41,66 +60,59 @@ const boundOf = (
     ...o,
   }) as unknown as BoundEvidence;
 
-/** 全字段取运行时上限、全是控制字符的真实请求(最大序列化膨胀)。 */
+/** 全字段恰在字节上限、全是控制字符(最大转义膨胀)的真实请求。 */
 function maxedReal(chunk: string) {
-  const long = CTRL.repeat(MAX_VALUE_CHARS);
+  const long = fit(CTRL.repeat(MAX_VALUE_CHARS), MAX_LONG_BYTES);
   return buildJudgeRequest(
     boundOf({
       chunk_text: chunk,
-      quote: CTRL.repeat(Math.min(MAX_QUOTE_CHARS, Array.from(chunk).length)),
-      entity_type: CTRL.repeat(MAX_ENTITY_TYPE_CHARS),
-      entity_key: CTRL.repeat(MAX_KEY_CHARS),
-      attribute: CTRL.repeat(MAX_ATTRIBUTE_CHARS),
+      quote: fit(CTRL.repeat(MAX_QUOTE_CHARS), Math.min(MAX_QUOTE_BYTES, jsonBytes(chunk))),
+      entity_type: fit(CTRL.repeat(99), MAX_ENTITY_TYPE_BYTES),
+      entity_key: fit(CTRL.repeat(999), MAX_KEY_BYTES),
+      attribute: fit(CTRL.repeat(99), MAX_ATTRIBUTE_BYTES),
       statement: long,
       value: long,
       effective_claimed: true,
       effective_date: '2026-01-01',
-      scope: CTRL.repeat(MAX_SCOPE_CHARS),
+      scope: fit(CTRL.repeat(999), MAX_SCOPE_BYTES),
       scope_claimed: true,
       supersedes: { target_value: long } as BoundEvidence['supersedes'],
     }),
   );
 }
 
+const total = (req: ReturnType<typeof buildJudgeRequest>): number =>
+  bytes(JUDGE_SYSTEM) + bytes(judgeUser(req));
+
 describe('worstCaseJudgeRequest 覆盖实际发送字节', () => {
-  it('全字段取上限的控制字符请求(md:引文是块的子串)不超过保守上界', () => {
+  it('全字段恰在字节上限的控制字符请求不超过保守上界(旧上界按字符数 x 填充,6 字节转义会超)', () => {
     const chunk = CTRL.repeat(1500) + ' tail';
-    const real = bytes(JUDGE_SYSTEM) + bytes(judgeUser(maxedReal(chunk)));
-    const worst = bytes(JUDGE_SYSTEM) + bytes(judgeUser(worstCaseJudgeRequest(chunk, 'markdown')));
-    expect(worst).toBeGreaterThanOrEqual(real);
+    expect(total(worstCaseJudgeRequest(chunk))).toBeGreaterThanOrEqual(total(maxedReal(chunk)));
   });
-  it('json / csv:引文来自解码域,不是块文本子串 -> 取引文上限,仍覆盖', () => {
-    const chunk = 'a: b'; // 渲染块很短,但解码值里可有 1000 个字符的引文
-    const real = bytes(judgeUser(maxedRealStructured(chunk)));
-    const worst = bytes(judgeUser(worstCaseJudgeRequest(chunk, 'json')));
-    expect(worst).toBeGreaterThanOrEqual(real);
-    expect(bytes(judgeUser(worstCaseJudgeRequest(chunk, 'csv')))).toBeGreaterThanOrEqual(real);
+  it('块文本含转义(换行 / 控制字符)时,引文取块的序列化字节而非原始字节', () => {
+    const chunk = '\n'.repeat(900) + 'status of Alpha'; // 原始 915 字节,序列化 1815
+    const w = worstCaseJudgeRequest(chunk);
+    expect(w.quote.length).toBe(Math.min(jsonBytes(chunk), MAX_QUOTE_BYTES));
+    expect(total(w)).toBeGreaterThanOrEqual(total(maxedReal(chunk)));
   });
-  it('缺省格式(调用方未传)按最保守处理 = 结构化口径', () => {
-    const chunk = 'a: b';
-    expect(bytes(judgeUser(worstCaseJudgeRequest(chunk)))).toBeGreaterThanOrEqual(
-      bytes(judgeUser(maxedRealStructured(chunk))),
+  it('属性:随机字段(任意 UTF-16,含控制字符 / 孤立代理项 / 引号反斜杠)按字节上限截取后,请求不超过上界', () => {
+    const str = fc.oneof(
+      fc.string({ unit: 'binary', maxLength: 600 }),
+      fc.string({ unit: 'grapheme', maxLength: 300 }),
+      fc.constant(CTRL.repeat(600)),
+      fc.constant('"\\\n'.repeat(300)),
     );
-  });
-  it('属性:随机合法字段(任意 UTF-16,含控制字符 / 孤立代理项 / 引号反斜杠)的请求不超过上界', () => {
-    const str = (cap: number): fc.Arbitrary<string> =>
-      fc.oneof(
-        fc.string({ unit: 'binary', maxLength: cap }),
-        fc.string({ unit: 'grapheme', maxLength: Math.max(1, cap >> 2) }),
-        fc.constant(CTRL.repeat(cap)),
-        fc.constant('"\\'.repeat(cap >> 1)),
-      );
     fc.assert(
       fc.property(
-        str(3000),
+        fc.string({ unit: 'binary', maxLength: 3000 }),
         fc.record({
-          t: str(MAX_ENTITY_TYPE_CHARS),
-          k: str(MAX_KEY_CHARS),
-          a: str(MAX_ATTRIBUTE_CHARS),
-          st: str(MAX_VALUE_CHARS),
-          v: str(MAX_VALUE_CHARS),
-          sc: str(MAX_SCOPE_CHARS),
-          tv: str(MAX_VALUE_CHARS),
+          t: str,
+          k: str,
+          a: str,
+          st: str,
+          v: str,
+          sc: str,
+          tv: str,
           eff: fc.boolean(),
           start: fc.nat(2000),
           len: fc.nat(MAX_QUOTE_CHARS),
@@ -108,23 +120,25 @@ describe('worstCaseJudgeRequest 覆盖实际发送字节', () => {
         (chunk, f) => {
           const cp = Array.from(chunk);
           const s = Math.min(f.start, cp.length);
-          const quote = cp.slice(s, s + f.len).join('');
+          const quote = fit(cp.slice(s, s + f.len).join(''), MAX_QUOTE_BYTES);
           const r = buildJudgeRequest(
             boundOf({
               chunk_text: chunk,
               quote,
-              entity_type: f.t,
-              entity_key: f.k,
-              attribute: f.a,
-              statement: f.st,
-              value: f.v,
+              entity_type: fit(f.t, MAX_ENTITY_TYPE_BYTES),
+              entity_key: fit(f.k, MAX_KEY_BYTES),
+              attribute: fit(f.a, MAX_ATTRIBUTE_BYTES),
+              statement: fit(f.st, MAX_LONG_BYTES),
+              value: fit(f.v, MAX_LONG_BYTES),
               effective_claimed: f.eff,
-              scope: f.sc,
+              scope: fit(f.sc, MAX_SCOPE_BYTES),
               scope_claimed: true,
-              supersedes: { target_value: f.tv } as BoundEvidence['supersedes'],
+              supersedes: {
+                target_value: fit(f.tv, MAX_LONG_BYTES),
+              } as BoundEvidence['supersedes'],
             }),
           );
-          return bytes(judgeUser(r)) <= bytes(judgeUser(worstCaseJudgeRequest(chunk, 'markdown')));
+          return total(r) <= total(worstCaseJudgeRequest(chunk));
         },
       ),
       { numRuns: 200, seed: 20261211 },
@@ -132,21 +146,14 @@ describe('worstCaseJudgeRequest 覆盖实际发送字节', () => {
   });
 });
 
-function maxedRealStructured(chunk: string) {
-  return {
-    ...maxedReal(chunk),
-    quote: CTRL.repeat(MAX_QUOTE_CHARS),
-  };
-}
-
 describe('整理器摘要上界(worstSummary)覆盖字段上限', () => {
-  it('控制字符填满各字段的摘要不超过 worstSummary 的序列化', () => {
+  it('控制字符按字节上限填满各字段的摘要不超过 worstSummary 的序列化', () => {
     const real: FactSummary = {
       fact_id: ('f-' + 'a'.repeat(24)) as FactSummary['fact_id'],
-      entity_type: CTRL.repeat(MAX_ENTITY_TYPE_CHARS),
-      entity_key: CTRL.repeat(MAX_KEY_CHARS),
-      attribute: CTRL.repeat(MAX_ATTRIBUTE_CHARS),
-      scope: CTRL.repeat(MAX_SCOPE_CHARS),
+      entity_type: fit(CTRL.repeat(99), MAX_ENTITY_TYPE_BYTES),
+      entity_key: fit(CTRL.repeat(999), MAX_KEY_BYTES),
+      attribute: fit(CTRL.repeat(99), MAX_ATTRIBUTE_BYTES),
+      scope: fit(CTRL.repeat(999), MAX_SCOPE_BYTES),
       outcome: 'conflict',
     };
     expect(bytes(CURATE_SYSTEM) + bytes(curateUser([real]))).toBeLessThanOrEqual(
