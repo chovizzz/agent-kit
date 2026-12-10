@@ -28,12 +28,14 @@ describe('适配器在超时之后才 reject', () => {
     const env = makeBudgetEnv({ budget: { max_concurrency: 4 } });
     const real = createApprovalGate({ approvals: allApprovals() });
     let rejectLate!: (e: Error) => void;
+    let called = false;
     const adapter: ModelAdapter = {
       id: 'fake',
       bound: 'enforced',
       inputUpperBound: () => 100,
       call: () =>
         new Promise((_res, rej) => {
+          called = true;
           rejectLate = rej;
         }),
     } as never;
@@ -51,6 +53,9 @@ describe('适配器在超时之后才 reject', () => {
       { purpose: 'extract', system: '', user: 'x', max_output_tokens: 50, call_id: 'c1' },
       { buildId: 'b-1', categories: ['docs'] },
     );
+    // 先等预留 / 授权走完、适配器真被调用(超时定时器此时才登记),再推进虚拟时钟
+    for (let i = 0; i < 200 && !called; i++) await new Promise((res) => setImmediate(res));
+    expect(called).toBe(true);
     await env.sched.advance(1500);
     const r = await p;
     expect(r).toMatchObject({ kind: 'retryable', cause: 'timeout' });

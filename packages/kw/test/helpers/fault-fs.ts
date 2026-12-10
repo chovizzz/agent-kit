@@ -17,7 +17,7 @@ export class InjectedIoError extends Error {
 export class FaultHookError extends Error {
   constructor(
     readonly at: number,
-    readonly cause: unknown,
+    override readonly cause: unknown,
   ) {
     super(`HOOK@${at}: ${cause instanceof Error ? cause.message : String(cause)}`);
     this.name = 'FaultHookError';
