@@ -71,8 +71,8 @@ describe('KW1h Q2 已结算 / 他进程签发的预留:幂等返回不变,但凭
     await reserved(a, 'k'); // 进程 A 预留后崩溃,未结算
     const b = makeBudgetEnv({ mem, pid: 101, clock: a.clock });
     const rb = await b.gate.reserve(rr('k'));
-    expect(rb.kind).toBe('reserved');
-    expect(b.gate.claimVoucher((rb as { voucher: never }).voucher, claimOf('k'))).toBe('reused');
+    if (rb.kind !== 'reserved') throw new Error('expected reserved');
+    expect(b.gate.claimVoucher(rb.voucher, claimOf('k'))).toBe('reused');
   });
 });
 
