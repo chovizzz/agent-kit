@@ -1,12 +1,21 @@
 import type { DenyLayer, ModelPipeline } from '../ports/model.js';
 import type {
   FieldName,
+  Format,
   JudgeRequest,
   JudgeResult,
   SupportJudge,
   Verdict,
 } from '../ports/types.js';
-import { canonicalJson, sha256Hex } from '../util/hash.js';
+import {
+  MAX_ATTRIBUTE_CHARS,
+  MAX_ENTITY_TYPE_CHARS,
+  MAX_KEY_CHARS,
+  MAX_QUOTE_CHARS,
+  MAX_SCOPE_CHARS,
+  MAX_VALUE_CHARS,
+} from '../evidence/bind.js';
+import { canonicalJson, cpLength, sha256Hex } from '../util/hash.js';
 
 /** 判定输出只是几个枚举值的 JSON:输出上界固定为小值(估算与真实调用共用)。 */
 export const VERIFY_OUTPUT_CAP = 512;
@@ -19,28 +28,36 @@ export const JUDGE_SYSTEM = [
 /** 判定请求的 user 部分(估算与真实调用共用)。 */
 export const judgeUser = (req: JudgeRequest): string => canonicalJson(req);
 
-/** §5.4 / §7.7 字段长度上界(字节):value / statement ≤ 400 字(≤ 1600 字节);实体 / 属性 / 作用域为短键。 */
-const LONG_FIELD_BYTES = 1600;
-const KEY_FIELD_BYTES = 256;
-/** 引文上限 1000 字(≤ 4000 字节,§7.7),且引文是块文本的子串。 */
-const QUOTE_BYTES_MAX = 4000;
+/**
+ * 保守上界的填充字符:控制字符在规范 JSON 里展开为 `\u00XX`(6 字节 / code point),是单字符的最坏膨胀
+ * (`"` `\` 为 2 字节;BMP 非 ASCII ≤ 3 字节;代理对 4 字节;孤立代理项同样 6 字节)。
+ */
+const WORST_CHAR = '\u0001';
+const worstOf = (cps: number): string => WORST_CHAR.repeat(cps);
 
-/** 对块文本 `chunkText` 的保守上界判定请求(估算用;经真实序列化 {@link judgeUser} 计量)。 */
-export function worstCaseJudgeRequest(chunkText: string): JudgeRequest {
-  const chunkBytes = new TextEncoder().encode(chunkText).length;
-  const long = 'x'.repeat(LONG_FIELD_BYTES);
-  const key = 'x'.repeat(KEY_FIELD_BYTES);
+/**
+ * 对块文本 `chunkText` 的保守上界判定请求(估算用;经真实序列化 {@link judgeUser} 计量)。
+ * 各字段取绑定阶段的运行时上限(evidence/bind.ts 同源常量;超限候选已被拒收),并按最坏转义填充,
+ * 因此任何通过绑定的候选所构造的请求,发送字节都不超过它。
+ * 引文:md / text 的引文是块文本的子串(<= 块 code point 数);json / csv 的引文取自解码值域,块文本不设界,取引文上限。
+ * `format` 缺省按结构化口径(最保守)。
+ */
+export function worstCaseJudgeRequest(chunkText: string, format?: Format): JudgeRequest {
+  const substring = format === 'markdown' || format === 'text';
+  const quoteCps = substring ? Math.min(MAX_QUOTE_CHARS, cpLength(chunkText)) : MAX_QUOTE_CHARS;
+  const long = worstOf(MAX_VALUE_CHARS);
   return {
     chunk_text: chunkText,
-    quote: 'x'.repeat(Math.min(chunkBytes, QUOTE_BYTES_MAX)),
+    quote: worstOf(quoteCps),
     fields: {
-      entity: key,
-      attribute: key,
+      // 实体字段 = `<类型>:<绑定后的键>`
+      entity: worstOf(MAX_ENTITY_TYPE_CHARS + 1 + MAX_KEY_CHARS),
+      attribute: worstOf(MAX_ATTRIBUTE_CHARS),
       statement: long,
       value: long,
-      effective: long,
-      effective_date: '2026-01-01',
-      scope: key,
+      effective: long, // effective 取 statement 的值(issue.ts buildJudgeRequest)
+      effective_date: '2026-01-01', // 绑定阶段已校验为真实日期(10 字节)
+      scope: worstOf(MAX_SCOPE_CHARS),
       supersedes_target: long,
     },
   };

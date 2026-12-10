@@ -17,6 +17,16 @@ import type { VerifierRejectCode } from './codes.js';
 export const MIN_QUOTE_CHARS = 4;
 export const MAX_QUOTE_CHARS = 1000;
 export const MAX_VALUE_CHARS = 400;
+/**
+ * 判定请求 / 整理摘要里各字段的运行时上限(code point 数;KW1h #9)。
+ * 估算的保守上界(model/judge.ts worstCaseJudgeRequest、pipeline/estimate.ts worstSummary)与这张表同源:
+ * 超限候选在绑定阶段整条拒收(field_too_long),因此「实际发送字节 <= 估算上界」可证明。
+ */
+export const MAX_ENTITY_TYPE_CHARS = 64;
+/** 绑定后的实体键(含 k: 命名空间前缀)。 */
+export const MAX_KEY_CHARS = 256;
+export const MAX_ATTRIBUTE_CHARS = 64;
+export const MAX_SCOPE_CHARS = 256;
 
 export type BindFile = {
   path: string;
@@ -258,6 +268,14 @@ export function bindEvidence(
   const idn = resolveIdentity(c, chunk, ctx);
   if (!idn.ok) return fail(idn.code);
   const entityKey = idn.entityKey;
+  // MUTATION-ANCHOR: M-FIELD-CAPS
+  if (
+    cpLength(c.entity_type) > MAX_ENTITY_TYPE_CHARS ||
+    cpLength(c.attribute) > MAX_ATTRIBUTE_CHARS ||
+    cpLength(entityKey) > MAX_KEY_CHARS ||
+    cpLength(c.scope ?? file.scope) > MAX_SCOPE_CHARS
+  )
+    return fail('field_too_long');
   if (!ctx.statement_types.includes(c.statement_type)) return fail('statement_type_not_allowed');
   if (c.effective_date !== undefined && !realDate(c.effective_date))
     return fail('bad_effective_date');
