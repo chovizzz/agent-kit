@@ -59,13 +59,14 @@ syncBuiltinESMExports();
 const deny = (what: string): never => {
   throw new Error(`${OFFLINE_MESSAGE} (${what})`);
 };
+const absent = (x: unknown): boolean => x === undefined || x === null;
 const isObj = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null;
 
 function connectHost(args: unknown[]): unknown {
   // net 内部以归一化数组 [options, cb] 调用 Socket.connect;也可能是 (options) / (port, host) / (path)
   const a0 = Array.isArray(args[0]) ? (args[0] as unknown[])[0] : args[0];
   // http 的 options 里 path 是 null(不是 undefined):null / undefined 都表示没有 unix path
-  if (isObj(a0)) return a0['path'] == null ? a0['host'] : undefined; // eslint-disable-line eqeqeq
+  if (isObj(a0)) return absent(a0['path']) ? a0['host'] : undefined;
   if (typeof a0 === 'number' || (typeof a0 === 'string' && /^\d+$/.test(a0))) return args[1];
   return undefined; // 字符串 path(unix socket)等
 }
@@ -78,8 +79,7 @@ net.Socket.prototype.connect = function (this: net.Socket, ...args: unknown[]) {
 net.Server.prototype.listen = function (this: net.Server, ...args: unknown[]) {
   const a0 = args[0];
   let host: unknown;
-  if (isObj(a0))
-    host = a0['port'] !== undefined && a0['path'] == null ? a0['host'] : undefined; // eslint-disable-line eqeqeq
+  if (isObj(a0)) host = a0['port'] !== undefined && absent(a0['path']) ? a0['host'] : undefined;
   else if (typeof a0 === 'number' || (typeof a0 === 'string' && /^\d+$/.test(a0))) host = args[1];
   if (typeof host !== 'string' || !isLoopbackHost(host)) deny('listen: non-loopback');
   return (keep.serverListen as (...a: unknown[]) => net.Server).apply(this, args);
