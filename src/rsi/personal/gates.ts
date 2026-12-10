@@ -224,7 +224,11 @@ export function g3(f: GateFacts): GateVerdict {
   if (f.draft.category === 'pitfall') {
     const hits = need(f.failureTriggerHits, 'failureTriggerHits');
     if (hits === 'unwired') return red('pitfall_unwired');
-    if (f.draft.atom.fm.trigger === undefined || hits < GATE_MIN_TRIGGER_HITS) {
+    if (!Number.isSafeInteger(hits) || hits < 0) {
+      throw new GateUnavailableError('g3 failureTriggerHits not a count');
+    }
+    const trigger = f.draft.atom.fm.trigger;
+    if (trigger === undefined || trigger.trim() === '' || hits < GATE_MIN_TRIGGER_HITS) {
       return red('g3_trigger');
     }
   }

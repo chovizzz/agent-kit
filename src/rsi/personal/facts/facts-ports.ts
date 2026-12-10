@@ -60,8 +60,8 @@ export interface PolicyReader {
 
 /** 闸所需、本块不做真适配器的事实(透传;读失败 → `null`) */
 export interface GateContextReader {
-  /** 踩坑 `trigger` 在历史失败信号里的命中次数 */
-  failureTriggerHits(trigger: string): Promise<number>;
+  /** 踩坑候选的签名(W0-2)在近 30 个 UTC 日历史信号上的命中信号数(W0-42);自由文本 trigger 不入参 */
+  failureTriggerHits(signature: ClusterSignature): Promise<number>;
   existing(): Promise<Omit<GateExisting, 'presets'>>;
   budget(draft: CandidateDraft): Promise<GateBudget>;
   replay(sig: ClusterSignature): Promise<GateReplay>;

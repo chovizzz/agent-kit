@@ -13,7 +13,12 @@ import type {
 } from '../../../contracts/rsi-personal.js';
 import type { Signal } from '../../../contracts/signal.js';
 import { buildDraft, type StagedProposal } from '../candidate-source.js';
-import { PitfallUnwiredError, type CandidateDraft, type GateFacts } from '../gate-types.js';
+import {
+  PitfallUnwiredError,
+  type CandidateDraft,
+  type ClusterSignature,
+  type GateFacts,
+} from '../gate-types.js';
 import type { PromoteBase } from '../transition-table.js';
 import {
   blacklistedOf,
@@ -83,9 +88,9 @@ export function makeFactsProvider(d: FactsProviderDeps): FactsProviderD1a {
   }
 
   /** 读口显式声明「未接通」→ `'unwired'`(闸给确定性红 `pitfall_unwired`);其余读失败照旧上抛(`guarded` → null → internal) */
-  async function triggerHits(trigger: string): Promise<number | 'unwired'> {
+  async function triggerHits(signature: ClusterSignature): Promise<number | 'unwired'> {
     try {
-      return await r.context.failureTriggerHits(trigger);
+      return await r.context.failureTriggerHits(signature);
     } catch (e) {
       if (e instanceof PitfallUnwiredError) return 'unwired';
       throw e;
@@ -118,7 +123,9 @@ export function makeFactsProvider(d: FactsProviderDeps): FactsProviderD1a {
         draft,
         evidence: evidenceItemsOf(src.sp.proposal, src.signals, verdictOf),
         failureTriggerHits:
-          draft.category === 'pitfall' && trigger !== undefined ? await triggerHits(trigger) : 0,
+          draft.category === 'pitfall' && trigger !== undefined
+            ? await triggerHits(draft.clusterSignature)
+            : 0,
         pass2Clean: await r.context.pass2Clean(draft.content),
         existing: { ...(await r.context.existing()), presets: await r.presets.presets() },
         tombstoned: tombstonedOf(ledger, draft.id),

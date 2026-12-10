@@ -65,7 +65,7 @@ export interface FactsWorld {
   verdicts: Map<string, { excluded: boolean; attribution: 'collecting' | 'other' | 'unknown' }>;
   policy: { config_valid: boolean; enabled: boolean; authorized: boolean };
   /** 记录端口被调用的痕迹(用于「没调用不该调的端口」断言) */
-  calls: { triggers: string[]; signalAsks: string[][]; runTaintAsks: string[] };
+  calls: { triggers: unknown[]; signalAsks: string[][]; runTaintAsks: string[] };
 }
 
 export const fingerprintOf = makeFingerprint(TEST_KEY);
@@ -164,9 +164,9 @@ export function readersOf(w: FactsWorld, failure: Failure = null): FactsReaders 
       },
     },
     context: {
-      failureTriggerHits: async (trigger) => {
+      failureTriggerHits: async (signature) => {
         boom('context');
-        w.calls.triggers.push(trigger);
+        w.calls.triggers.push(signature);
         return 3;
       },
       existing: async () => {

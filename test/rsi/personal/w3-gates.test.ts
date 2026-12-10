@@ -171,6 +171,20 @@ describe('G3 证据', () => {
     expect(g3({ ...goodFacts(pitfall()), failureTriggerHits: 1 })).toEqual(red('g3_trigger'));
     expect(() => g3({ ...goodFacts(pitfall()), failureTriggerHits: null })).toThrow();
   });
+  it('踩坑 trigger 命中 = 2 恰好过;NaN / 负数 / 小数 / Infinity → 抛(fail-closed,不放行)', () => {
+    expect(g3({ ...goodFacts(pitfall()), failureTriggerHits: 2 })).toBeNull();
+    for (const bad of [Number.NaN, -1, 2.5, Infinity]) {
+      expect(() => g3({ ...goodFacts(pitfall()), failureTriggerHits: bad })).toThrow();
+    }
+  });
+  it('踩坑 trigger 全空白(trim 后为空)→ g3_trigger,即使命中数足够(W0-42)', () => {
+    const d = pitfall();
+    const blank: CandidateDraft = {
+      ...d,
+      atom: { ...d.atom, fm: { ...d.atom.fm, trigger: '  \t ' } },
+    };
+    expect(g3({ ...goodFacts(blank), failureTriggerHits: 99 })).toEqual(red('g3_trigger'));
+  });
   it('证据不全属「采集中」 → g3_attribution', () => {
     expect(g3(patchSignals(goodFacts(), (i) => (i === 0 ? { attribution: 'other' } : {})))).toEqual(
       red('g3_attribution'),

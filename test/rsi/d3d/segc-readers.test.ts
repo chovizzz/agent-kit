@@ -16,7 +16,6 @@ import {
 } from '../../../src/rsi/personal/facts/gate-context-reader.js';
 import { makePolicyReader } from '../../../src/rsi/personal/facts/policy-reader.js';
 import { countShadow } from '../../../src/rsi/personal/shadow-count.js';
-import { PitfallUnwiredError } from '../../../src/rsi/personal/gate-types.js';
 import { runGates, validatedQuotaTargets } from '../../../src/rsi/personal/gates.js';
 import { NOW, draftOf, goodFacts, toolSignal } from '../personal/w3-fixture.js';
 
@@ -314,10 +313,10 @@ describe('gate-context 组合', () => {
     pass2: async () => ({ clean: true }),
     now: () => NOW,
   };
-  it('failureTriggerHits 恒抛 PitfallUnwiredError(闸对 pitfall 给确定性红 pitfall_unwired;W0-40 第 14 条,见 pitfall-unwired.test.ts)', async () => {
-    await expect(makeGateContextReader(base).failureTriggerHits('x')).rejects.toBeInstanceOf(
-      PitfallUnwiredError,
-    );
+  it('failureTriggerHits 不再抛 PitfallUnwiredError:空观测 = 0 命中(真命中口径见 test/rsi/d3e/failure-trigger-hits.test.ts)', async () => {
+    await expect(
+      makeGateContextReader(base).failureTriggerHits({ kind: 'tool', tool_name: 'Bash' }),
+    ).resolves.toBe(0);
   });
   it('replay_window_is_30_utc_days_inclusive_today', () => {
     expect(replaySinceIso(NOW)).toBe('2026-10-12T00:00:00.000Z');

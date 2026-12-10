@@ -313,12 +313,12 @@ describe('gateFacts 的类别与透传', () => {
     expect(g?.failureTriggerHits).toBe(0);
     expect(w.calls.triggers).toEqual([]);
   });
-  it('踩坑类别:以原子 trigger 查端口,结果透传', async () => {
+  it('踩坑类别:以候选的 cluster_signature(不是自由文本 trigger)查端口,结果透传', async () => {
     const w = makeWorld({ kind: 'fact', volatility: 'volatile', trigger: 'pnpm test' });
     expect(w.draft.category).toBe('pitfall');
     const g = await realOf(w).gateFacts(w.rec, w.wc);
     expect(g?.failureTriggerHits).toBe(3);
-    expect(w.calls.triggers).toEqual(['pnpm test']);
+    expect(w.calls.triggers).toEqual([w.draft.clusterSignature]);
   });
   it('证据信号缺失 → 对应条目 signal = null(闸据此判 evidence_stale),整体不是 null', async () => {
     const w = makeWorld();

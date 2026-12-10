@@ -53,7 +53,7 @@ describe('G3:failureTriggerHits = unwired', () => {
 });
 
 describe('读口与事实层', () => {
-  it('生产 GateContextReader.failureTriggerHits 抛 PitfallUnwiredError(不是 GateUnavailableError)', async () => {
+  it('D3e:生产 GateContextReader.failureTriggerHits 不再抛 PitfallUnwiredError(W0-42;读口已接通)', async () => {
     const reader = makeGateContextReader({
       existing: async () => {
         throw new Error('unused');
@@ -65,7 +65,7 @@ describe('读口与事实层', () => {
       pass2: async () => ({ clean: true }),
       now: () => NOW,
     });
-    await expect(reader.failureTriggerHits('x')).rejects.toBeInstanceOf(PitfallUnwiredError);
+    await expect(reader.failureTriggerHits({ kind: 'tool', tool_name: 'Bash' })).resolves.toBe(0);
   });
   it('facts-provider:读口抛 PitfallUnwiredError → failureTriggerHits = unwired(非 null)', async () => {
     const w = makeWorld(PIT);

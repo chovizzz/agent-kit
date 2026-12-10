@@ -9,12 +9,11 @@
  *    残余:信号读取下限处被截断的重试配对(原调用 / 失败在下限之前、重试在下限之后)配不成对,只会少判资格,不会多判。
  * 信号里没有 `event_kind` / `event_index` 的旧行没有结构,不参与计数(与 reflect 的 unknown 排除一致)。
  */
-import { RSI_LESSON_JACCARD } from '../../contracts/rsi.js';
 import type { Signal } from '../../contracts/signal.js';
 import { classifySignals } from '../../reflect/classify.js';
-import { jaccard, tokenSet } from '../../reflect/text.js';
 import type { LoadedSignal } from '../../reflect/types.js';
 import type { ClusterSignature } from '../personal/gate-types.js';
+import { signatureHitCount, signatureHitSignals } from '../personal/shadow-count.js';
 import type { SessionMeasures } from './assemble.js';
 import { ELIGIBILITY_DAYS } from './types.js';
 
@@ -23,37 +22,7 @@ export function toLoaded(s: Signal): LoadedSignal | null {
   return { ...s, event_kind: s.event_kind, event_index: s.event_index };
 }
 
-/**
- * 命中签名的「命中信号」:tool 签名 = 失败后重试对里的**重试调用**(模式在它出现时才完成),lesson 签名 = 命中的教训信号。
- * 资格(R21-6.7)按命中信号自己的 `ts` 归时,不按它所在会话的开始时刻。
- */
-export function signatureHitSignals(
-  signature: ClusterSignature,
-  signals: readonly LoadedSignal[],
-): LoadedSignal[] {
-  const cls = classifySignals(signals);
-  if (signature.kind === 'tool') {
-    return cls.retryPairs
-      .filter(
-        (p) =>
-          p.tool === signature.tool_name &&
-          (signature.tool_error_class === undefined ||
-            p.failure.tool_error_class === signature.tool_error_class),
-      )
-      .map((p) => p.retry);
-  }
-  const rep = new Set(signature.rep_tokens);
-  return cls.lessons.filter(
-    (l) => jaccard(tokenSet(l.excerpt_redacted), rep) >= RSI_LESSON_JACCARD,
-  );
-}
-
-export function signatureHitCount(
-  signature: ClusterSignature,
-  signals: readonly LoadedSignal[],
-): number {
-  return signatureHitSignals(signature, signals).length;
-}
+export { signatureHitCount, signatureHitSignals };
 
 export function sessionMeasures(
   signature: ClusterSignature,

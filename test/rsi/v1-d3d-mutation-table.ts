@@ -187,14 +187,6 @@ export const V1_D3D_MUTATIONS: readonly V1D3DMutation[] = [
     mustKill: ['replay_window_is_30_utc_days_inclusive_today'],
   },
   {
-    id: 'failure_trigger_hits_returns_zero',
-    clause: 'W0-40 第 13 条⑦:failureTriggerHits 未接通 = 抛(pitfall 处 fail-closed)',
-    edits: [swap(`${F}/gate-context-reader.ts`, 'throw new PitfallUnwiredError();', 'return 0;')],
-    tests: [SEGC],
-    expectRed: ['failureTriggerHits 恒抛'],
-    mustKill: ['failureTriggerHits 恒抛'],
-  },
-  {
     id: 'g3_unwired_check_removed',
     clause: 'W0-40 第 14 条:G3 对 unwired 踩坑候选给确定性红 pitfall_unwired',
     edits: [
