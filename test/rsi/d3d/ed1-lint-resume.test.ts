@@ -24,6 +24,7 @@ import {
   makeEd1World,
   recordOf,
   runRound,
+  withRealHome,
   type Ed1World,
 } from './ed1-fixture.js';
 
@@ -64,10 +65,13 @@ async function resume(e: Ed1World, nowMs: number, withCfg = true) {
     isTty: true,
     readLine: async () => undefined,
   } as RsiEarlyContext;
-  const code = await runAutoFamily('auto', ctx, {
-    phase: 2,
-    write: makeWriteHandlers(async () => ports),
-  });
+  // 个人锁的 HOME 写闸读 `KIT_REAL_HOME_OVERRIDE`(与 worker 同样要在假 HOME 下跑)
+  const code = await withRealHome(e.home, () =>
+    runAutoFamily('auto', ctx, {
+      phase: 2,
+      write: makeWriteHandlers(async () => ports),
+    }),
+  );
   return { code, out, err };
 }
 
