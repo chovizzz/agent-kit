@@ -149,3 +149,30 @@ describe('md:字节区间(语义不变)', () => {
     expect(await holds(f, { kind: 'md', ...s }, 'open')).toBe(false);
   });
 });
+
+describe('value_span 末端越过文件末尾(subarray 会静默截断成「恰好是 token」)-> 不成立(M-CITE-DECODED/6)', () => {
+  it('md:区间 end 越过 EOF,截断后的尾部含声明值也不成立', async () => {
+    const f = 'The status is done.';
+    const start = span(f, 'done').start;
+    expect(await holds(f, { kind: 'md', start, end: start + 500 }, 'done')).toBe(false);
+    // 对照:end 恰在文件内则成立
+    expect(await holds(f, { kind: 'md', start, end: start + 4 }, 'done')).toBe(true);
+  });
+  it('json:token 位于文件末尾,end 越过 EOF 不成立(对照:精确 end 成立)', async () => {
+    const f = '"abcdef"';
+    const ok = { kind: 'json', record_index: 0, pointer: '', dec: { start: 0, end: 4 } };
+    expect(await holds(f, { ...ok, value_span: { start: 0, end: f.length } }, 'abcd')).toBe(true);
+    expect(await holds(f, { ...ok, value_span: { start: 0, end: f.length + 1 } }, 'abcd')).toBe(
+      false,
+    );
+  });
+  it('csv:末字段位于文件末尾,end 越过 EOF 不成立(对照:精确 end 成立)', async () => {
+    const f = 'x,abcdef';
+    const s0 = span(f, 'abcdef').start;
+    const ok = { kind: 'csv', record_index: 0, column: 1, dec: { start: 0, end: 4 } };
+    expect(await holds(f, { ...ok, value_span: { start: s0, end: f.length } }, 'abcd')).toBe(true);
+    expect(await holds(f, { ...ok, value_span: { start: s0, end: f.length + 3 } }, 'abcd')).toBe(
+      false,
+    );
+  });
+});

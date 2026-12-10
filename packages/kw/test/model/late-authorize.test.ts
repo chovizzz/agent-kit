@@ -8,11 +8,12 @@ import { FAKE_DEST, allApprovals, scriptOf } from '../helpers/model-env.js';
 import { makeBudgetEnv } from '../helpers/budget-env.js';
 
 /** KW1h Q7:授权在 reserve 之后、实际发送前签;晚拒 -> 不发送、预留全额结算、denied(approval)、不进入重试。 */
-function world(flip: 'dest' | 'clock' | 'none') {
+function world(flip: 'dest' | 'clock' | 'none' | 'transient') {
   const env = makeBudgetEnv({ budget: { max_concurrency: 4 } });
   const real = createApprovalGate({ approvals: allApprovals() });
   const dest: { current: Destination } = { current: FAKE_DEST };
   let checks = 0;
+  let resolves = 0;
   const approvals = {
     check: (...a: Parameters<typeof real.check>) => {
       checks++;
@@ -41,7 +42,13 @@ function world(flip: 'dest' | 'clock' | 'none') {
     adapter,
     clock: env.clock,
     scheduler: env.sched,
-    resolveDestination: () => dest.current,
+    // transient:只有第 2 次取目的地(= 第 1 次尝试 reserve 之后的 authorize)看到变化;其后的预检全部通过
+    resolveDestination: () =>
+      flip === 'transient'
+        ? ++resolves === 2
+          ? { ...FAKE_DEST, account: 'moved' }
+          : FAKE_DEST
+        : dest.current,
     timeoutMs: 120_000,
     maxAttempts: 3,
   } as never);
@@ -77,6 +84,17 @@ describe('Q7 晚拒:reserve 之后的 authorize 失败', () => {
     expect(await w.call()).toEqual({ kind: 'denied', layer: 'approval' });
     expect(w.adapter.calls).toBe(0);
     expect(w.rows().filter((r) => r.t === 'settle')).toHaveLength(1);
+  });
+  it('晚拒后不进入重试:即使下一次尝试的预检会通过(目的地只在 authorize 时变化一次)', async () => {
+    const w = world('transient');
+    expect(await w.call()).toEqual({ kind: 'denied', layer: 'approval' });
+    expect(w.adapter.calls).toBe(0);
+    expect(w.checks()).toBe(1); // 只预检过一次:没有第 2 次尝试
+    const rows = w.rows();
+    expect(rows.filter((r) => r.t === 'reserve')).toHaveLength(1);
+    expect(rows.flatMap((r) => (r.t === 'settle' ? [r] : []))).toMatchObject([
+      { reason: 'unknown_full', charged: 150 },
+    ]);
   });
   it('对照:无变化 -> 正常发送,账本一次 reserve', async () => {
     const w = world('none');

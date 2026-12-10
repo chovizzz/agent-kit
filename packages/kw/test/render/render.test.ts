@@ -275,6 +275,16 @@ describe('链接核对 L2(M-RENDER-LINKS)', () => {
     expect(() => checkLinks(one('```\n[x](a b "c)\n```'))).not.toThrow();
     expect(() => checkLinks(one(esc('[x](a.md "t")')))).not.toThrow();
   });
+  it('尖括号目标后紧贴标题(无空白隔开)-> unparsable_link', () => {
+    let err: unknown;
+    try {
+      checkLinks(new Map([['a.md', '[x](<b.md>"t")']]));
+    } catch (e) {
+      err = e;
+    }
+    expect((err as KwError | undefined)?.code).toBe('E_RENDER_DANGLING_LINK');
+    expect((err as KwError).detail).toMatchObject({ reason: 'unparsable_link' });
+  });
   it('scanPage:带标题的链接解析出目标与锚点,标题不进目标', () => {
     expect(scanPage('[x](b.md#y "t")').links).toEqual([{ target: 'b.md', anchor: 'y' }]);
     expect(scanPage("[x](#a1 't')").links).toEqual([{ target: '', anchor: 'a1' }]);

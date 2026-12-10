@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { buildCharged, dailyCharged } from '../../src/budget/accounting.js';
 import { createFileLedger, createMemoryLedger } from '../../src/budget/ledger.js';
 import { replayText } from '../../src/budget/ledger-core.js';
-import type { LedgerEntry } from '../../src/budget/types.js';
+import { validateRow } from '../../src/budget/ledger-row.js';
+import type { LedgerEntry, LedgerRow } from '../../src/budget/types.js';
 import { KwError } from '../../src/ports/errors.js';
 import { DATA, ManualClock, lockOptsFor } from '../helpers/budget-env.js';
 import { RESERVE, SETTLE, chainText } from '../helpers/ledger-chain.js';
@@ -137,6 +138,175 @@ describe('KW1h #4 写入端同一套校验:非法条目不落盘', () => {
     await expect(
       m.withLock(async (tx) => tx.append(RESERVE as unknown as LedgerEntry)),
     ).rejects.toBeInstanceOf(KwError);
+    expect(m.text()).toBe(before);
+  });
+});
+
+/** 取 KwError 的 code / detail.reason / detail.cause / detail.seq(非 KwError 时 code 带 other: 前缀)。 */
+function info(fn: () => unknown): {
+  code?: string;
+  reason?: unknown;
+  cause?: unknown;
+  seq?: unknown;
+} {
+  try {
+    fn();
+  } catch (e) {
+    if (!(e instanceof KwError)) return { code: `other:${String(e)}` };
+    return {
+      code: e.code,
+      reason: e.detail['reason'],
+      cause: e.detail['cause'],
+      seq: e.detail['seq'],
+    };
+  }
+  return {};
+}
+const stamp = { seq: 2, prev: 'a'.repeat(64), ts: '2026-06-01T08:00:00.000Z' };
+const settleRow = (o: Record<string, unknown>): LedgerRow =>
+  ({ ...SETTLE, ...stamp, ...o }) as unknown as LedgerRow;
+const appendInfo = async (
+  m: ReturnType<typeof createMemoryLedger>,
+  entry: Record<string, unknown>,
+): Promise<ReturnType<typeof info>> => {
+  try {
+    await m.withLock(async (tx) => tx.append(entry as unknown as LedgerEntry));
+  } catch (e) {
+    return info(() => {
+      throw e;
+    });
+  }
+  return {};
+};
+const dropUndef = (o: Record<string, unknown>): Record<string, unknown> => {
+  const c = { ...o };
+  for (const k of Object.keys(c)) if (c[k] === undefined) delete c[k];
+  return c;
+};
+
+describe('KW1h r2 #4 settle 字段:逐项由「唯一拒它的那条检查」拦下(断言 reason 与 seq)', () => {
+  // M-LEDGER-ROW-VALIDATE/2:缺 charged 在管线里被下游同 reason 拦下(exact/overrun 被 sum!==charged,full 被 charged!==tokens),
+  // 两条路径 reason 同为 row_settle_charged,管线级等价;单元级直接调 validateRow 才能见证该行检查本身。
+  it('validateRow 单元:缺 charged 的 settle(unknown_full,无 actual)-> row_settle_charged@seq', () => {
+    const row = settleRow({ reason: 'unknown_full' });
+    delete (row as unknown as Record<string, unknown>)['charged'];
+    delete (row as unknown as Record<string, unknown>)['actual'];
+    expect(info(() => validateRow(row))).toMatchObject({
+      code: 'E_LEDGER_CORRUPT',
+      reason: 'row_settle_charged',
+      seq: 2,
+    });
+  });
+  it.each([
+    ['exact', { reason: 'exact' }],
+    ['overrun', { reason: 'overrun', actual: { in: 100, out: 50 } }],
+    ['unknown_full', { reason: 'unknown_full', actual: undefined }],
+    ['timeout_full', { reason: 'timeout_full', actual: undefined }],
+  ])('重放端:缺 charged 的 settle(%s)-> E_LEDGER_CORRUPT row_settle_charged seq=2', (_n, patch) => {
+    const row = dropUndef({ ...without(SETTLE, 'charged'), ...patch });
+    expect(info(() => replayText(chainText([RESERVE, row])))).toMatchObject({
+      code: 'E_LEDGER_CORRUPT',
+      reason: 'row_settle_charged',
+      seq: 2,
+    });
+  });
+  it.each([
+    ['exact', { reason: 'exact' }],
+    ['unknown_full', { reason: 'unknown_full', actual: undefined }],
+  ])(
+    '写入端:缺 charged 的 settle(%s)-> E_INTERNAL ledger_entry_invalid(cause row_settle_charged)且字节不变',
+    async (_n, patch) => {
+      const m = createMemoryLedger(new ManualClock());
+      await m.withLock(async (tx) => tx.append(RESERVE as unknown as LedgerEntry));
+      const before = m.text();
+      const got = await appendInfo(m, dropUndef({ ...without(SETTLE, 'charged'), ...patch }));
+      expect(got).toMatchObject({
+        code: 'E_INTERNAL',
+        reason: 'ledger_entry_invalid',
+        cause: 'row_settle_charged',
+      });
+      expect(m.text()).toBe(before);
+    },
+  );
+
+  // M-LEDGER-ROW-VALIDATE/5:actual 与 reason 一致性(此前负例都被 charged/sum 检查先拦)
+  it.each([
+    [
+      'timeout_full 带自洽的 actual(in+out=charged=tokens)',
+      { reason: 'timeout_full', charged: 100, actual: { in: 90, out: 10 } },
+    ],
+    [
+      'unknown_full 带自洽的 actual(in+out=charged=tokens)',
+      { reason: 'unknown_full', charged: 100, actual: { in: 90, out: 10 } },
+    ],
+  ])('settle %s -> row_settle_actual', (_n, patch) => {
+    expect(info(() => replayText(chainText([RESERVE, { ...SETTLE, ...patch }])))).toMatchObject({
+      code: 'E_LEDGER_CORRUPT',
+      reason: 'row_settle_actual',
+      seq: 2,
+    });
+  });
+  it.each([
+    ['exact 缺 actual', { reason: 'exact', charged: 50 }],
+    ['overrun 缺 actual', { reason: 'overrun', charged: 150 }],
+  ])('settle %s -> row_settle_actual', (_n, patch) => {
+    expect(
+      info(() => replayText(chainText([RESERVE, { ...without(SETTLE, 'actual'), ...patch }]))),
+    ).toMatchObject({ code: 'E_LEDGER_CORRUPT', reason: 'row_settle_actual', seq: 2 });
+  });
+
+  // M-LEDGER-ROW-VALIDATE/13:unknown_full / timeout_full 的 charged 必须 = reserve.tokens(此前负例带 actual 被一致性检查先拦)
+  it.each([['unknown_full'], ['timeout_full']])(
+    'settle %s 无 actual 但 charged != reserve.tokens -> row_settle_charged',
+    (reason) => {
+      const row = { ...without(SETTLE, 'actual'), reason, charged: 50 };
+      expect(info(() => replayText(chainText([RESERVE, row])))).toMatchObject({
+        code: 'E_LEDGER_CORRUPT',
+        reason: 'row_settle_charged',
+        seq: 2,
+      });
+    },
+  );
+  it('settle unknown_full 无 actual 且 charged = reserve.tokens -> 通过(对照)', () => {
+    const row = { ...without(SETTLE, 'actual'), reason: 'unknown_full', charged: 100 };
+    expect(replayText(chainText([RESERVE, row])).state.rows).toHaveLength(2);
+  });
+
+  // M-LEDGER-ROW-VALIDATE/14:reason 枚举(此前负例带 actual 被一致性检查先拦)
+  it('settle reason 非枚举且无 actual -> row_settle_reason', () => {
+    const row = { ...without(SETTLE, 'actual'), reason: 'weird', charged: 100 };
+    expect(info(() => replayText(chainText([RESERVE, row])))).toMatchObject({
+      code: 'E_LEDGER_CORRUPT',
+      reason: 'row_settle_reason',
+      seq: 2,
+    });
+  });
+  it('settle reason 缺失 -> row_settle_reason', () => {
+    const row = without(without(SETTLE, 'actual'), 'reason');
+    expect(info(() => replayText(chainText([RESERVE, row])))).toMatchObject({
+      reason: 'row_settle_reason',
+    });
+  });
+});
+
+describe('KW1h r2 #4 状态转移:重复 settle(G-LEDGER-DOUBLE-SETTLE)', () => {
+  it('重放:同一 attempt 两条 settle -> E_LEDGER_CORRUPT double_settle seq=3', () => {
+    expect(info(() => replayText(chainText([RESERVE, SETTLE, SETTLE])))).toMatchObject({
+      code: 'E_LEDGER_CORRUPT',
+      reason: 'double_settle',
+      seq: 3,
+    });
+  });
+  it('写入端:第二条 settle 被拒(E_INTERNAL cause double_settle)且字节不变', async () => {
+    const m = createMemoryLedger(new ManualClock());
+    await m.withLock(async (tx) => tx.append(RESERVE as unknown as LedgerEntry));
+    await m.withLock(async (tx) => tx.append(SETTLE as unknown as LedgerEntry));
+    const before = m.text();
+    expect(await appendInfo(m, SETTLE)).toMatchObject({
+      code: 'E_INTERNAL',
+      reason: 'ledger_entry_invalid',
+      cause: 'double_settle',
+    });
     expect(m.text()).toBe(before);
   });
 });

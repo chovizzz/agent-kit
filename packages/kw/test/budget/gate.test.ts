@@ -1,8 +1,16 @@
 import { describe, expect, it } from 'vitest';
+import { createBudgetGate } from '../../src/budget/gate.js';
+import { createMemoryLedger } from '../../src/budget/ledger.js';
 import { replayText } from '../../src/budget/ledger-core.js';
-import type { ReserveRequest } from '../../src/budget/types.js';
+import type { LedgerPort, ReserveRequest } from '../../src/budget/types.js';
 import { KwError } from '../../src/ports/errors.js';
-import { ManualClock, makeBudgetEnv, tick } from '../helpers/budget-env.js';
+import {
+  BUDGET,
+  ManualClock,
+  ManualScheduler,
+  makeBudgetEnv,
+  tick,
+} from '../helpers/budget-env.js';
 import { MemFs } from '../helpers/mem-fs.js';
 import { OK_TEXT, makeModelEnv, scriptOf } from '../helpers/model-env.js';
 import { codeOf } from '../helpers/pipe.js';
@@ -497,5 +505,62 @@ describe('并发饱和 = 排队,不是违规(§7.3)', () => {
     expect(await pb).toEqual({ kind: 'denied', layer: 'concurrency' });
     const v = await b.gate.verdict('b-B');
     expect(v.violations.map((x) => x.code)).toContain('denied_phase');
+  });
+});
+
+describe('verdict 落账期间新到的旁路上报不丢(M-VERDICT-PENDING-DELTA/1)', () => {
+  it('落账 double_dispatch 的 append 期间又到一次 reportBypass -> 第二次 verdict 累计 2(而非 1)', async () => {
+    const clock = new ManualClock();
+    const inner = createMemoryLedger(clock);
+    let injected = false;
+    let gate: ReturnType<typeof createBudgetGate> | undefined;
+    const ledger: LedgerPort = {
+      withLock: (fn) =>
+        inner.withLock((tx) =>
+          fn({
+            replay: () => tx.replay(),
+            append: async (e) => {
+              await tx.append(e);
+              if (e.t === 'violation' && e.code === 'double_dispatch' && !injected) {
+                injected = true;
+                gate?.reportBypass('b-1'); // 落账期间新到的上报
+              }
+            },
+          }),
+        ),
+    };
+    gate = createBudgetGate({
+      ledger,
+      clock,
+      budget: BUDGET,
+      timeoutMs: 120_000,
+      corpus: 'fixture',
+      adapterBound: 'enforced',
+      scheduler: new ManualScheduler(clock),
+    });
+    gate.reportBypass('b-1');
+    const v1 = await gate.verdict('b-1');
+    expect(injected).toBe(true);
+    expect(v1.violations).toContainEqual({ code: 'double_dispatch', count: 1 });
+    const v2 = await gate.verdict('b-1');
+    expect(v2.violations).toContainEqual({ code: 'double_dispatch', count: 2 });
+    const dd = replayText(inner.text()).state.rows.flatMap((r) =>
+      r.t === 'violation' && r.code === 'double_dispatch' ? [r.count] : [],
+    );
+    expect(dd).toEqual([1, 1]);
+  });
+});
+
+describe('reserve 请求自带非有限数:拒绝而非落非法行(M-LEDGER-NAN-GUARD)', () => {
+  it.each([
+    ['input_upper NaN', { input_upper: Number.NaN, output_cap: 10 }],
+    ['output_cap NaN', { input_upper: 10, output_cap: Number.NaN }],
+  ])('%s -> denied(call);账本零 reserve 行,有 deny(call) 行', async (_n, patch) => {
+    const e = makeBudgetEnv();
+    const r = await e.gate.reserve(rr(100, patch));
+    expect(r).toEqual({ kind: 'denied', layer: 'call' });
+    const all = rows(e);
+    expect(all.filter((x) => x.t === 'reserve')).toHaveLength(0);
+    expect(all.filter((x) => x.t === 'deny')).toMatchObject([{ layer: 'call' }]);
   });
 });

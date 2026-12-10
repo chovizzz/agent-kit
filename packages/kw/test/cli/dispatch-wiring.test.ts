@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { FakeModelAdapter } from '../../src/adapters/fake.js';
 import * as compose from '../../src/cli/compose.js';
-import { cliEnv, CONFIG } from '../helpers/cli-env.js';
+import { KwError } from '../../src/ports/errors.js';
+import { cliEnv, CONFIG, FIXTURE_ROOT } from '../helpers/cli-env.js';
 
 type Wiring = {
   vouchers: { claim(v: unknown, x: unknown): string };
@@ -87,4 +88,59 @@ describe('KW1h #1 默认装配:onBypass 与认领端口经延迟绑定接到 Bud
       .map((l) => (JSON.parse(l) as { count: number }).count);
     expect(dd).toEqual([1]);
   });
+});
+
+describe('KW1h r2 默认工厂装配(G-DEFAULT-FACTORY-ONBYPASS / G-DISPATCH-REBOUND / G-SCRIPT-JSON)', () => {
+  it('默认工厂造出的适配器:无 voucher 的派发经 onBypass 上报到绑定的 Gate(上报 1 次)', async () => {
+    const e = cliEnv();
+    expect((await e.run(['init', '--name', 'demo', '--fixture'])).code).toBe(0);
+    expect(e.host.adapterFactory).toBeUndefined(); // 确实走默认工厂
+    const a = await compose.approveAndConstruct(await e.cfg(), e.host);
+    const counted: string[] = [];
+    a.dispatch.bind(
+      { reportBypass: (b) => void counted.push(b), claimVoucher: () => 'ok' } as never,
+      'b-7',
+    );
+    const r = await a.adapter.call(
+      { purpose: 'extract', system: '', user: 'u', max_output_tokens: 1, call_id: 'c' } as never,
+      new AbortController().signal,
+    );
+    expect(r).toMatchObject({ kind: 'protocol_error', code: 'no_voucher' });
+    expect(counted).toEqual(['b-7']);
+  });
+  it('同一 wiring 重复 bind -> E_INTERNAL dispatch_wiring_rebound', () => {
+    const w = compose.createDispatchWiring();
+    const budget = { reportBypass: () => undefined, claimVoucher: () => 'ok' } as never;
+    w.bind(budget, 'b-1');
+    let err: unknown;
+    try {
+      w.bind(budget, 'b-2');
+    } catch (x) {
+      err = x;
+    }
+    expect(err).toBeInstanceOf(KwError);
+    expect((err as KwError).code).toBe('E_INTERNAL');
+    expect((err as KwError).detail).toMatchObject({ reason: 'dispatch_wiring_rebound' });
+  });
+  it.each([
+    ['非法 JSON', new TextEncoder().encode('{not json')],
+    ['非 UTF-8', Uint8Array.from([0x7b, 0xff, 0xfe, 0x7d])],
+  ])(
+    'fake-script.json 是%s -> E_CONFIG detail.reason=script_json(不是原样 SyntaxError)',
+    async (_n, bytes) => {
+      const e = cliEnv();
+      expect((await e.run(['init', '--name', 'demo', '--fixture'])).code).toBe(0);
+      const p = `${FIXTURE_ROOT}/fake-script.json`;
+      e.mem.overwrite(p, bytes);
+      let err: unknown;
+      try {
+        await compose.approveAndConstruct(await e.cfg(), e.host);
+      } catch (x) {
+        err = x;
+      }
+      expect(err).toBeInstanceOf(KwError);
+      expect((err as KwError).code).toBe('E_CONFIG');
+      expect((err as KwError).detail).toMatchObject({ path: p, reason: 'script_json' });
+    },
+  );
 });

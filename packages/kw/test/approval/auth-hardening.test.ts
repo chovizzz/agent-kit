@@ -50,4 +50,19 @@ describe('KW1h #2 授权凭证深冻结与形状校验', () => {
     for (const b of bad) expect(gate.verify(b as SendAuthorization)).toBe(false);
     expect(gate.verify(a)).toBe(true);
   });
+  // G-AUTH-WELLFORMED:wellFormed 是纵深防御;去掉它后 macOf 的规范 JSON 与任何已签出凭证都不同(类型编进规范文本),
+  // 会令 canonicalJson 抛 TypeError 的输入由 verify 内的 try/catch 兜成 false。此处钉住「不抛、返回 false」。
+  it('verify 对不可规范化的凭证(BigInt / 函数 / 循环)返回 false 而不抛', () => {
+    const a = issue();
+    const cyc: Record<string, unknown> = {};
+    cyc['self'] = cyc;
+    const bad: unknown[] = [
+      { ...a, categories: [1n] },
+      { ...a, destination: { ...a.destination, adapter: () => 'x' } },
+      { ...a, destination: cyc },
+      { ...a, nonce: 1n },
+    ];
+    for (const b of bad) expect(() => gate.verify(b as SendAuthorization)).not.toThrow();
+    for (const b of bad) expect(gate.verify(b as SendAuthorization)).toBe(false);
+  });
 });

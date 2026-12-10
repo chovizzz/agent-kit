@@ -460,6 +460,17 @@ describe('账本只读读取 fail-closed:usage.jsonl 不可读(非常规文件)�
   });
 });
 
+describe('账本只读读取按严格解码(G-ESTIMATE-DECODER):以 BOM 开头的账本 -> --estimate / status 退 4,不当 0 额度', () => {
+  it('BOM 前缀的 usage.jsonl:E_LEDGER_CORRUPT 退出码 4', async () => {
+    const e = await baseline();
+    const p = `${await dataDir(e)}/ledger/usage.jsonl`;
+    const body = new TextEncoder().encode(e.mem.readText(p));
+    e.mem.overwrite(p, Uint8Array.from([0xef, 0xbb, 0xbf, ...body]));
+    expect((await e.run(['build', '--config', CONFIG, '--estimate'])).code).toBe(4);
+    expect((await e.run(['status', '--config', CONFIG])).code).toBe(4);
+  });
+});
+
 describe('T7.12 端到端:verify / curate 阶段的审批拒绝同样否决发布(M-VETO-APPROVAL-PHASE)', () => {
   /** 包一层适配器:统计各用途调用数;第 n 次 <purpose>(缺省 extract)返回后把时钟拨过审批有效期(内置审批 1 天)。 */
   const instrument = (

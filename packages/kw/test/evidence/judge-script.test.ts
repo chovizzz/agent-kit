@@ -39,6 +39,15 @@ describe('KW1h #3 parseJudgeScript 校验(M-JUDGE-SCRIPT-KEYS)', () => {
       },
     ],
     ['无匹配键、末位但没有 catch_all', { rules: [{ verdicts: { statement: 'unsupported' } }] }],
+    [
+      'catch_all 非末位(无匹配键,后面还有规则)',
+      {
+        rules: [
+          { catch_all: true, verdicts: {} },
+          { quote_contains: 'a', verdicts: {} },
+        ],
+      },
+    ],
     ['catch_all 非 true', { rules: [{ catch_all: false, verdicts: {} }] }],
     ['catch_all 与匹配键共存', { rules: [{ catch_all: true, quote_contains: 'a', verdicts: {} }] }],
     ['空串匹配键', { rules: [{ quote_contains: '', verdicts: {} }] }],

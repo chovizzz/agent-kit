@@ -123,6 +123,43 @@ describe('KW1h #7 并发准入:严格 FIFO,now 在锁内读,只吞 E_LEDGER_BUSY
     await Promise.all([pb, pc, pd]);
     expect(order).toEqual(['B', 'C', 'D']);
   });
+  it('判 busy 与登记等待之间有预留结算:不丢通知,B 不等超时即获准(G-ADMIT-FREED)', async () => {
+    const e = makeBudgetEnv({ budget: { max_concurrency: 1 } });
+    let armed = false;
+    let hook: (() => Promise<void>) | null = null;
+    const lw: LedgerPort = {
+      ...e.ledger,
+      withLock: async (f) => {
+        const out = await e.ledger.withLock(f);
+        if (armed && hook) {
+          armed = false;
+          await hook(); // B 的判定(busy)已出结果、尚未登记等待:此刻 A 结算(wake 时无人登记)
+        }
+        return out;
+      },
+    };
+    const gate = createBudgetGate({
+      ledger: lw,
+      clock: e.clock,
+      budget: { ...BUDGET, max_concurrency: 1 },
+      timeoutMs: 120_000,
+      corpus: 'fixture',
+      adapterBound: 'enforced',
+      scheduler: e.sched,
+    });
+    const a = await gate.reserve(rr('A'));
+    if (a.kind !== 'reserved') throw new Error('denied A');
+    hook = () => gate.settle(a, { kind: 'aborted' });
+    armed = true;
+    let got: string | undefined;
+    const pb = gate.reserve(rr('B')).then((r) => {
+      got = r.kind;
+    });
+    for (let i = 0; i < 20; i++) await tick(); // 不推进虚拟时钟:超时路径不会触发
+    expect(got).toBe('reserved');
+    await pb;
+    expect(rowsOf(e).filter((x) => x.t === 'deny')).toHaveLength(0);
+  });
   it('now 在持锁后才读:锁等待期间跨午夜,预留的 day / deadline 以持锁时刻为准', async () => {
     const e = makeBudgetEnv();
     e.clock.set('2026-06-01T23:59:59Z');

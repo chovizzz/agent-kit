@@ -10,7 +10,7 @@ import { assertConsistent, loadState } from '../../src/publish/state.js';
 import { createLocalPointerStore } from '../../src/publish/store.js';
 import type { Pointer, VerifiedRelease } from '../../src/publish/types.js';
 import { verifyPrefix } from '../../src/publish/verify.js';
-import { canonicalJson, utf8 } from '../../src/util/hash.js';
+import { canonicalJson, sha256Hex, utf8 } from '../../src/util/hash.js';
 import { FaultFs } from '../helpers/fault-fs.js';
 import { STORE, currentText, journalRows, makePubEnv } from '../helpers/pub-env.js';
 
@@ -246,6 +246,22 @@ describe('#12 X1:指针指向的版本清单做全量复算', () => {
     const out = await p.pub.publish(await e.req(2, 0));
     expect(out.kind).toBe('aborted');
   });
+  // G-X1-TUPLE:清单自洽(release_sha256 已按新正文重算)但与指针元组不符 —— 只有元组比较能拦
+  it.each([
+    ['generation 与指针不符', { generation: 5 }],
+    ['release_id 与指针目录不符', { release_id: 'r-other' }],
+  ])('清单自洽但%s -> inspect=corrupt(release_mismatch);CAS 拒绝', async (_n, patch) => {
+    const { e, p } = await mutated((o) => {
+      const { release_sha256: _drop, ...body } = { ...o, ...patch };
+      void _drop;
+      return { ...body, release_sha256: sha256Hex(canonicalJson(body)) };
+    });
+    expect(await p.inspector.inspect()).toMatchObject({
+      status: 'corrupt',
+      corrupt_reason: 'release_mismatch',
+    });
+    expect((await p.pub.publish(await e.req(2, 0))).kind).toBe('aborted');
+  });
 });
 
 describe('journal parseRow:行为 null / 非对象 -> E_STORE_CORRUPT,不是裸 TypeError', () => {
@@ -373,6 +389,35 @@ describe('租约续期竞态(R4 小项 / R8 小项)', () => {
     expect(e0.mem.list(leaseDir)).toHaveLength(0);
   });
 
+  it('续期串行:上一次续期的 rename 尚在途时再到的 tick 不再起新续期(只发生一次 rename)', async () => {
+    const e0 = makePubEnv();
+    await e0.proc().pub.publish(await e0.req(1, 0));
+    const rec = new RecordingFs(e0.mem);
+    const pr = e0.proc({ fs: rec });
+    const ticks: Array<() => void> = [];
+    const h = await pr.reader({ every: (_ms, fn) => (ticks.push(fn), () => undefined) }).open();
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let renames = 0;
+    rec.setHook(async (ev) => {
+      if (ev.phase === 'before' && ev.op === 'rename' && ev.path.includes('leases')) {
+        renames++;
+        await gate;
+      }
+    });
+    ticks[0]?.();
+    await flush();
+    ticks[0]?.(); // 第一次续期的 rename 仍挂着
+    await flush();
+    ticks[0]?.();
+    await flush();
+    expect(renames).toBe(1);
+    release();
+    await h.close();
+    expect(renames).toBe(1);
+    expect(e0.mem.list(leaseDir)).toHaveLength(0);
+  });
+
   it('close 之后到来的续期 tick 不再写任何文件', async () => {
     const { e, ticks, h } = await opened();
     await h.close();
@@ -403,5 +448,43 @@ describe('#10 另一个 FsPort 上签发的证明(同路径串)不能绕过锁�
     });
     expect(other.mem.readText(`${STORE}/journal.jsonl`)).toBe(j);
     expect(e.mem.exists(STORE)).toBe(true);
+  });
+});
+
+describe('C5 崩溃重入复用 torn 备份:先 fsync 备份与目录项,再截断 journal(G-JOURNAL-TORN-REUSE-FSYNC)', () => {
+  it('第二次 repair 的操作序:fsync(torn 备份) < fsyncDir(root) < ftruncate(journal)', async () => {
+    const e = makePubEnv();
+    await e.proc().pub.publish(await e.req(1, 0));
+    // 撕裂写 intent(进程 200 死在 journal 的第一次 write 中途)
+    const f = new FaultFs(e.mem);
+    let nth = 0;
+    f.before = (op, p) => {
+      if (op === 'write' && p === `${STORE}/journal.jsonl` && ++nth === 1)
+        f.crashAt(f.count - 1, true);
+    };
+    await e.proc({ fs: f, pid: 200 }).pub.publish(await e.req(2, 0));
+    expect(f.dead).toBe(true);
+    // 第一次 repair(进程 300):torn 备份已落盘,在 journal 的 ftruncate 处崩溃
+    const f1 = new FaultFs(e.mem);
+    f1.crashWhen((op, p) => op === 'ftruncate' && p === `${STORE}/journal.jsonl`);
+    await expect(
+      e.proc({ fs: f1, pid: 300, alive: (pid) => pid !== 200 }).pub.repair(),
+    ).rejects.toBeTruthy();
+    expect(f1.dead).toBe(true);
+    expect(e.mem.list(STORE).filter((n) => n.startsWith('journal.jsonl.torn-'))).toHaveLength(1);
+    // 第二次 repair(进程 301):复用备份
+    const f2 = new FaultFs(e.mem);
+    const rep = await e
+      .proc({ fs: f2, pid: 301, alive: (pid) => pid !== 200 && pid !== 300 })
+      .pub.repair();
+    expect(rep.torn_journal_moved).toBe(true);
+    expect(e.mem.list(STORE).filter((n) => n.startsWith('journal.jsonl.torn-'))).toHaveLength(1);
+    const tr = f2.trace;
+    const iTrunc = tr.findIndex((t) => t.op === 'ftruncate' && t.path === `${STORE}/journal.jsonl`);
+    const iSync = tr.findIndex((t) => t.op === 'fsync' && /journal\.jsonl\.torn-/.test(t.path));
+    const iDir = tr.findIndex((t, i) => i > iSync && t.op === 'fsyncDir' && t.path === STORE);
+    expect(iSync).toBeGreaterThanOrEqual(0);
+    expect(iSync).toBeLessThan(iDir);
+    expect(iDir).toBeLessThan(iTrunc);
   });
 });

@@ -28,6 +28,10 @@ describe('KW1h #3 parseFakeScript 逐步深验(M-FAKE-SCRIPT-DEEP):脚本是信�
     ],
     ['ok.usage 缺 output', { ok: { text: 'x', usage: { kind: 'exact', input_tokens: 1 } } }],
     ['ok.usage 未知 kind', { ok: { text: 'x', usage: { kind: 'big' } } }],
+    [
+      'ok.usage 未知 kind 但带合法 token 字段',
+      { ok: { text: 'x', usage: { kind: 'big', input_tokens: 1, output_tokens: 1 } } },
+    ],
     ['ok.text 非串', { ok: { text: 5 } }],
     ['ok 非对象', { ok: 'x' }],
     ['ok 未知键', { ok: { text: 'x', extra: 1 } }],

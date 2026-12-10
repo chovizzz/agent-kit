@@ -16,6 +16,7 @@ describe('KW1h #3 settleCalc 净化(M-SETTLE-USAGE-VALID):任何适配器都碰�
     ['缺 output', { kind: 'exact', input_tokens: 5 }],
     ['和溢出安全整数', { kind: 'exact', input_tokens: Number.MAX_SAFE_INTEGER, output_tokens: 5 }],
     ['未知 kind', { kind: 'weird' }],
+    ['未知 kind 但带合法 token 字段', { kind: 'weird', input_tokens: 1, output_tokens: 1 }],
     ['缺失 usage', undefined],
     ['null usage', null],
   ])('exact usage 非法(%s)-> 按预留全额 unknown_full', (_n, usage) => {

@@ -161,3 +161,25 @@ describe('整理器摘要上界(worstSummary)覆盖字段上限', () => {
     );
   });
 });
+
+describe('worstSummary 逐字段不小于对应字节上限(M-SUMMARY-UPPER/3)', () => {
+  it.each([
+    ['entity_type', MAX_ENTITY_TYPE_BYTES],
+    ['entity_key', MAX_KEY_BYTES],
+    ['attribute', MAX_ATTRIBUTE_BYTES],
+    ['scope', MAX_SCOPE_BYTES],
+  ] as const)('%s 字段取满 MAX 字节', (field, max) => {
+    expect(bytes(worstSummary()[field])).toBeGreaterThanOrEqual(max);
+  });
+  it('ASCII 填满各字段(无转义放大)的摘要不超过 worstSummary 的序列化(不靠 fact_id / outcome 余量)', () => {
+    const real: FactSummary = {
+      fact_id: ('f-' + 'a'.repeat(24)) as FactSummary['fact_id'],
+      entity_type: 'x'.repeat(MAX_ENTITY_TYPE_BYTES),
+      entity_key: 'x'.repeat(MAX_KEY_BYTES),
+      attribute: 'x'.repeat(MAX_ATTRIBUTE_BYTES),
+      scope: 'x'.repeat(MAX_SCOPE_BYTES),
+      outcome: 'conflict',
+    };
+    expect(bytes(curateUser([real]))).toBeLessThanOrEqual(bytes(curateUser([worstSummary()])));
+  });
+});
