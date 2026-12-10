@@ -1,0 +1,143 @@
+import type { BudgetVerdict, BuildOutcome } from '../budget/types.js';
+import type { KwErrorCode } from '../ports/errors.js';
+import type { Clock } from '../ports/fs.js';
+import type { RenderedRelease, FactRecord } from '../render/types.js';
+
+/** `S/current` 的内容(§11.1,规范 JSON)。 */
+export type Pointer = {
+  v: 1;
+  release_id: string;
+  generation: number;
+  revision: number;
+  release_sha256: string;
+  commit_seq: number;
+};
+
+/** 提交序键(§11.2):字典序 (generation, revision),唯一排序依据。 */
+export type Key = { generation: number; revision: number };
+
+export type Expect = { absent: true } | { commit_seq: number };
+export type CasResult = { ok: true } | { ok: false; actual: Pointer | null };
+
+/** journal 行(§11.4):意图 / 完成 / 放弃,都携带完整元组。 */
+export type JournalRow = {
+  t: 'intent' | 'done' | 'abort';
+  commit_seq: number;
+  release_id: string;
+  generation: number;
+  revision: number;
+  release_sha256: string;
+};
+
+declare const verifiedBrand: unique symbol;
+/** VERIFIED 通过的证明(只有 `publish/verify.ts: verifyPrefix` 能签发;§11.4:next 指向的版本必须已通过 VERIFIED)。 */
+export type VerifiedRelease = {
+  readonly [verifiedBrand]: true;
+  readonly release_id: string;
+  readonly release_sha256: string;
+};
+
+/**
+ * 端口补全(相对 §11.4 草案):compareAndSet 增第三参数 `proof`;锁内 REJECTED_STALE 以抛 `E_STALE_REJECTED` 表达;
+ * 线性化点之后的失败抛 `PostLinearizationError`(由 Publisher 归为 committed_unconfirmed)。
+ */
+export interface PointerStore {
+  read(): Promise<Pointer | null>;
+  compareAndSet(expect: Expect, next: Pointer, proof: VerifiedRelease): Promise<CasResult>;
+  highWaterMark(): Promise<Key | null>;
+}
+
+/** 线性化点(`link` / `rename` 使新 current 可见)之后的任何失败。 */
+export class PostLinearizationError extends Error {
+  constructor(override readonly cause: unknown) {
+    super('POST_LINEARIZATION');
+    this.name = 'PostLinearizationError';
+  }
+}
+
+/** Publisher 只需要预算的两个窄动作(接口隔离)。 */
+export interface PublishBudget {
+  verdict(buildId: string): Promise<BudgetVerdict>;
+  closeBuild(buildId: string, outcome: BuildOutcome): Promise<void>;
+}
+
+export type PublishRequest = {
+  rendered: RenderedRelease;
+  /** 已封存快照目录(`staged/<id>`);入口 verifySnapshot。 */
+  snapshotDir: string;
+  buildId: string;
+  /** 构建报告的「不完整」标记(§8.3)。 */
+  incomplete: boolean;
+  /** 本块只有 local;其余 -> E_BACKEND_UNAVAILABLE。 */
+  backend: 'local' | 'ssh' | 'cloudflare';
+};
+
+export type PublishOutcome =
+  | { kind: 'committed'; release_id: string; pointer: Pointer }
+  | { kind: 'committed_unconfirmed'; release_id: string }
+  | { kind: 'rejected_stale'; release_id: string; code: 'E_STALE_REJECTED' }
+  | { kind: 'aborted'; release_id: string; code: KwErrorCode };
+
+export interface Publisher {
+  publish(req: PublishRequest): Promise<PublishOutcome>;
+  /** 持锁修复(§11.5);只有 Publisher 能调用,`status` 拿不到。 */
+  repair(): Promise<RepairReport>;
+}
+
+export type RepairReport = {
+  torn_journal_moved: boolean;
+  intent_resolved: 'none' | 'done' | 'abort';
+  current_tmp_removed: number;
+  tmp_removed: string[];
+};
+
+export type TmpClass = 'dead' | 'live' | 'unclassified';
+export type InspectReport = {
+  status: 'ok' | 'corrupt';
+  corrupt_reason?: string;
+  current: Pointer | null;
+  /** journal 未决项:无 / C2(intent 未生效)/ C3(current 已换而 done 未写)。 */
+  pending: 'none' | 'c2' | 'c3';
+  torn_journal: boolean;
+  orphan_releases: string[];
+  quarantined: string[];
+  tmp: Array<{ name: string; cls: TmpClass }>;
+  stale_lock: boolean;
+  lock_unclassified: boolean;
+};
+
+export interface Inspector {
+  /** 只读:不持锁、不改任何东西(§11.5)。 */
+  inspect(): Promise<InspectReport>;
+}
+
+export type Anchor = {
+  release_id: string;
+  generation: number;
+  revision: number;
+  release_sha256: string;
+};
+
+export interface ReleaseHandle {
+  readonly release_id: string;
+  readonly snapshot_created_at: string;
+  readPage(logical_id: string): Promise<{ text: string; release_id: string }>;
+  readFact(fact_id: string): Promise<FactRecord>;
+  close(): Promise<void>;
+}
+export interface ReleaseReader {
+  open(opts?: { release_id?: string }): Promise<ReleaseHandle>;
+}
+
+export type Timer = { every(ms: number, fn: () => void): () => void };
+
+/** 存储端共用的注入点(时钟 / 身份 / 随机数 / 休眠都由部署处装配,业务代码不直接取)。 */
+export type StoreEnv = {
+  clock: Clock;
+  host: string;
+  pid: number;
+  isPidAlive: (pid: number) => boolean;
+  sleep: (ms: number) => Promise<void>;
+  newNonce: () => string;
+  lockTimeoutMs?: number;
+};

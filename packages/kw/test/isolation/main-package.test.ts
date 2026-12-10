@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { REPO_ROOT, PKG_ROOT, listTs } from '../helpers/deps.js';
+import { REPO_ROOT, PKG_ROOT, isolationViolationsOf, listTs } from '../helpers/deps.js';
 
 const readJson = (p: string): Record<string, unknown> =>
   JSON.parse(readFileSync(p, 'utf8')) as Record<string, unknown>;
@@ -59,12 +59,23 @@ describe('主包不受影响:kw 是独立工作区包,不进主包发布面', ()
       expect(/packages\/kw|@chovizzz\/kw/.test(t), f).toBe(false);
     }
     for (const f of listTs(join(PKG_ROOT, 'src'))) {
-      const t = readFileSync(f, 'utf8');
-      expect(
-        /from\s+['"](\.\.\/)+(src|adapters|cli)\b|agent-kit/.test(t.replace(/\/\/.*$/gm, '')),
-        f,
-      ).toBe(false);
+      expect(isolationViolationsOf(f, readFileSync(f, 'utf8')), f).toEqual([]);
     }
+  });
+  it('隔离判定不空转:越界相对 import / agent-kit 字样 / 指向主包 adapters 的相对路径都判红;kw 自己的 src/adapters 不误伤', () => {
+    const f = join(PKG_ROOT, 'src', 'cli', 'x.ts');
+    expect(isolationViolationsOf(f, "import { a } from '../../../../src/index.js';")).toHaveLength(
+      1,
+    );
+    expect(isolationViolationsOf(f, "import { a } from '../../../../adapters/x.js';")).toHaveLength(
+      1,
+    );
+    expect(isolationViolationsOf(f, "export * from '../../../cli.js';")).toHaveLength(1);
+    expect(isolationViolationsOf(f, "const x = 'agent-kit';")).toHaveLength(1);
+    expect(isolationViolationsOf(f, "import { a } from '../adapters/fake.js';")).toEqual([]);
+    expect(
+      isolationViolationsOf(f, "// agent-kit only in a comment\nimport { a } from './b.js';"),
+    ).toEqual([]);
   });
   it('kw 的生产依赖只有 yaml(版本钉死);fast-check 是 devDependency', () => {
     expect(Object.keys((kw['dependencies'] ?? {}) as object)).toEqual(['yaml']);

@@ -5,7 +5,7 @@ import { KwError } from '../ports/errors.js';
 import type { Clock, FsPort } from '../ports/fs.js';
 import { FsExistsError } from '../ports/fs.js';
 import type { SealedSnapshot } from '../ports/snapshot.js';
-import type { Manifest, ManifestFile } from '../ports/types.js';
+import type { Manifest, ManifestFile, ManifestParse } from '../ports/types.js';
 import { ParseReject } from '../parse/errors.js';
 import { createScanner, redactText, scanOrFail } from '../scan/scanner.js';
 import type { Scanner } from '../scan/scanner.js';
@@ -24,6 +24,11 @@ export type FreezeDeps = {
   scanner?: Scanner;
   /** 缺省按字段脱敏;测试可注入「有 bug 的」实现(T3.10)。 */
   redactStructured?: StructuredRedactor;
+  /**
+   * `kw build --estimate`(§7.7):走完枚举 / 授权 / 打开 / 扫描,但**不写任何文件、不封存**,返回内存快照
+   * (`dir` 为占位,不可交给要读盘的消费者)。只增不改:缺省 false 时行为与 1a 完全一致。
+   */
+  dryRun?: boolean;
 };
 
 export interface SourceReader {
@@ -62,6 +67,30 @@ function scopeOf(s: ValidatedSource, rel: string[]): string | null {
 
 function cmpBytes(a: string, b: string): number {
   return Buffer.compare(Buffer.from(a), Buffer.from(b));
+}
+
+/** 封存时生效的解析参数(缺省值按实际值写入,不写占位);markdown / text 源不带 parse(§3.5)。 */
+function parseOf(s: ValidatedSource): { parse?: ManifestParse } {
+  if (s.format === 'csv') {
+    return {
+      parse: {
+        delimiter: s.csv.delimiter,
+        header: s.csv.header,
+        ...(s.csv.key_column !== undefined ? { key_column: s.csv.key_column } : {}),
+        duplicate_key: s.duplicate_key,
+      },
+    };
+  }
+  if (s.format === 'json') {
+    return {
+      parse: {
+        records_pointer: s.json.records_pointer,
+        ...(s.json.key_pointer !== undefined ? { key_pointer: s.json.key_pointer } : {}),
+        duplicate_key: s.duplicate_key,
+      },
+    };
+  }
+  return {};
 }
 
 function structCfgOf(s: ValidatedSource): StructCfg {
@@ -155,6 +184,19 @@ async function ensureDirs(fs: FsPort, path: string): Promise<void> {
       }
     }
   }
+}
+
+/** dry-run 的内存快照:字节就是刚扫描脱敏过的那一份,不落盘。 */
+function memorySnapshot(manifest: Manifest, files: Map<string, Uint8Array>): SealedSnapshot {
+  return {
+    dir: '(dry-run)',
+    manifest,
+    async readVerified(path: string): Promise<Uint8Array> {
+      const b = files.get(path);
+      if (b === undefined) throw new KwError('E_SNAPSHOT_MISSING_FILE', { path });
+      return b;
+    },
+  };
 }
 
 async function freeze(
@@ -260,15 +302,17 @@ async function freeze(
         authority: s.authority,
         format: s.format,
         scope_rule: s.scope,
+        ...parseOf(s),
       })),
     files: accepted.map((a) => a.entry),
     private_sha256: sha256Hex(privateBytes),
     skipped,
     rejected,
   });
+  const files = new Map(accepted.map((a) => [a.entry.path, a.frozen]));
+  if (deps.dryRun === true) return memorySnapshot(manifest, files);
   const stagedRoot = `${cfg.paths.data_dir}/staged`;
   await ensureDirs(fs, stagedRoot);
-  const files = new Map(accepted.map((a) => [a.entry.path, a.frozen]));
   const final = await sealSnapshot(fs, stagedRoot, {
     manifest,
     files,

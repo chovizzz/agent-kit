@@ -32,14 +32,18 @@ export const EXIT_CODE_OF = {
   E_PATH_LEAF: 3,
   E_PATH_SYMLINK: 3,
   E_REFUSED: 3,
+  E_EVAL_QUESTIONS_DIGEST: 3, // 1b 新增:冻结题集摘要不符 / 形状非法(eval 拒绝运行)
   // 4:预算(1b 实现,码先冻结)
   E_LEDGER_CORRUPT: 4,
   E_LEDGER_CONFLICT: 4,
   E_LEDGER_BUSY: 4,
+  E_BUDGET_VETO: 4, // 1b 新增:Publisher PRECHECK ② verdict 否决
   // 5:构建不完整(1b)
   E_RENDER_DANGLING_LINK: 5,
   E_RENDER_OVERSIZE_UNIT: 5,
   E_RENDER_SLUG_COLLISION: 5,
+  E_RENDER_INCONSISTENT: 5, // 1b 新增:渲染产物自检不符(PRECHECK ④)
+  E_BUILD_INCOMPLETE: 5, // 1b 新增:构建报告带「不完整」标记(PRECHECK ③)
   // 6:完整性
   E_SNAPSHOT_UNSEALED: 6,
   E_SNAPSHOT_MISMATCH: 6,
@@ -57,6 +61,8 @@ export const EXIT_CODE_OF = {
   E_RELEASE_UNPUBLISHED: 7,
   E_RELEASE_TAMPERED: 7,
   E_RELEASE_GONE: 7,
+  E_PAGE_UNKNOWN: 7, // 1b 新增:readPage 逻辑 id 不在 RELEASE.json.files
+  E_FACT_UNKNOWN: 7, // 1b 新增:readFact 事实 id 不存在
   E_STATE_CORRUPT: 7,
   E_LOCK_FS: 7,
   E_LOCK_UNCLASSIFIED: 7,

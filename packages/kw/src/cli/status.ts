@@ -1,0 +1,122 @@
+import { validateConfig } from '../config/validate.js';
+import type { ValidatedConfig } from '../config/types.js';
+import { readSmallFile } from '../fs/util.js';
+import { todayChargedReadOnly } from '../pipeline/estimate.js';
+import { parseReleaseJson, recomputeReleaseSha } from '../publish/release-json.js';
+import { createInspector } from '../publish/publisher.js';
+import { KwError } from '../ports/errors.js';
+import { FsNotFoundError } from '../ports/fs.js';
+import { storeEnv } from './compose.js';
+import type { CliHost } from './host.js';
+
+export const DEFENSE_SCOPE =
+  'Defense scope: kw reads only whitelisted paths with component-level matching, freezes a scanned and redacted copy, and refuses symlinks, special files and races. It is not a sandbox against a malicious local user, and approvals are records, not technical proof of vendor retention.';
+export const APPROVAL_NOTE =
+  'Approvals are an audit record, not a technical proof of what the vendor retains.';
+
+export async function loadConfig(
+  host: CliHost,
+  flag: string | undefined,
+): Promise<ValidatedConfig> {
+  const path = flag ?? host.env['KW_CONFIG'] ?? `${host.cwd}/kw.yaml`;
+  const abs = path.startsWith('/') ? path : `${host.cwd}/${path}`;
+  let bytes: Uint8Array | null;
+  try {
+    bytes = await readSmallFile(host.fs, abs);
+  } catch {
+    throw new KwError('E_CONFIG', { path: 'config', reason: 'unreadable' });
+  }
+  if (bytes === null) throw new KwError('E_CONFIG', { path: 'config', reason: 'not_found' });
+  return validateConfig(new TextDecoder().decode(bytes), {
+    fs: host.fs,
+    configDir: abs.slice(0, abs.lastIndexOf('/')) || '/',
+    homeDir: host.homeDir,
+    toolRepoRoot: host.toolRepoRoot,
+    uid: host.uid,
+    now: host.clock.now(),
+  });
+}
+
+async function gapCountsOf(
+  host: CliHost,
+  cfg: ValidatedConfig,
+  releaseId: string,
+): Promise<Record<string, number>> {
+  const dir = `${cfg.paths.data_dir}/logs`;
+  let names: string[];
+  try {
+    const dh = await host.fs.opendir(dir);
+    try {
+      names = (await dh.readdir()).map((e) => e.name).filter((n) => /^build-.*\.jsonl$/.test(n));
+    } finally {
+      await dh.close();
+    }
+  } catch (e) {
+    if (e instanceof FsNotFoundError) return {};
+    throw e;
+  }
+  for (const n of names.sort().reverse().slice(0, 50)) {
+    const b = await readSmallFile(host.fs, `${dir}/${n}`).catch(() => null);
+    if (b === null) continue;
+    for (const line of new TextDecoder().decode(b).split('\n')) {
+      if (line === '') continue;
+      try {
+        const o = JSON.parse(line) as Record<string, unknown>;
+        if (o['ev'] === 'end' && o['release_id'] === releaseId) {
+          const out: Record<string, number> = {};
+          for (const [k, v] of Object.entries(o))
+            if (k.startsWith('gap_') && typeof v === 'number') out[k.slice(4)] = v;
+          return out;
+        }
+      } catch {
+        /* 日志行损坏:跳过 */
+      }
+    }
+  }
+  return {};
+}
+
+export type StatusReport = { exit: 0 | 7 | 9; fields: Record<string, unknown> };
+
+/** `kw status`(§12.3):只读;不取锁、不改任何东西;配置无效在 loadConfig 处以 E_CONFIG(2)抛出。 */
+export async function statusOf(host: CliHost, cfg: ValidatedConfig): Promise<StatusReport> {
+  const S = cfg.storage.local.root;
+  const rep = await createInspector({ ...storeEnv(host), fs: host.fs, root: S }).inspect();
+  const fields: Record<string, unknown> = {
+    config: 'valid',
+    source_not_allowed: cfg.hints.source_not_allowed,
+    usage_today: await todayChargedReadOnly({ cfg, fs: host.fs, clock: host.clock }),
+    usage_daily_max: cfg.model.budget.daily_max_tokens,
+    orphan_releases: rep.orphan_releases.length,
+    tmp_leftovers: rep.tmp.length,
+    journal_pending: rep.pending,
+    stale_lock: rep.stale_lock,
+    defense_scope: DEFENSE_SCOPE,
+    approval_note: APPROVAL_NOTE,
+  };
+  if (rep.status === 'corrupt')
+    return { exit: 7, fields: { ...fields, store: 'corrupt', code: 'E_STORE_CORRUPT' } };
+  if (rep.current === null) return { exit: 9, fields: { ...fields, release: 'none' } };
+  const c = rep.current;
+  const bytes = await readSmallFile(host.fs, `${S}/releases/${c.release_id}/RELEASE.json`).catch(
+    () => null,
+  );
+  if (bytes === null)
+    return { exit: 7, fields: { ...fields, store: 'corrupt', code: 'E_STORE_CORRUPT' } };
+  const rel = parseReleaseJson(bytes);
+  if (recomputeReleaseSha(rel) !== c.release_sha256)
+    throw new KwError('E_RELEASE_TAMPERED', { release_id: c.release_id });
+  return {
+    exit: 0,
+    fields: {
+      ...fields,
+      release_id: c.release_id,
+      snapshot_id: rel.snapshot_id,
+      generation: c.generation,
+      revision: c.revision,
+      snapshot_created_at: rel.snapshot_created_at,
+      counts: rel.counts,
+      gaps: await gapCountsOf(host, cfg, c.release_id),
+    },
+  };
+}

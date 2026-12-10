@@ -136,6 +136,11 @@ export class RecordingFs implements FsPort {
     this.events.push({ op: 'fsync', path: p });
     return this.around('fsync', p, () => this.inner.fsync(fd));
   }
+  ftruncate(fd: number, len: number): Promise<void> {
+    const p = this.fdPath.get(fd) ?? `fd:${fd}`;
+    this.events.push({ op: 'ftruncate', path: p, bytes: len });
+    return this.around('ftruncate', p, () => this.inner.ftruncate(fd, len));
+  }
   rename(from: string, to: string): Promise<void> {
     this.events.push({ op: 'rename', path: from });
     return this.around('rename', from, () => this.inner.rename(from, to));

@@ -20,3 +20,8 @@ export { computeLostSources, diffManifests, buildContrib } from './merge/lost.js
 export { createGenerationAllocator } from './alloc/generation.js';
 export { runInit } from './init/init.js';
 export { ScriptedCandidateSource } from './candidates/scripted.js';
+export { createRevisionAllocator } from './alloc/revision.js';
+export { createPublisher, createInspector } from './publish/publisher.js';
+export { createLocalPointerStore } from './publish/store.js';
+export { createReleaseReader } from './publish/reader.js';
+export type * from './publish/types.js';

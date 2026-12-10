@@ -1,0 +1,106 @@
+/**
+ * 模型调用相关端口与类型(CONTRACT §6 / §7 / §14.1)。1b 新增文件,不改 1a 冻结类型。
+ * 本文件只含类型,零运行时依赖。
+ */
+
+export type Purpose = 'extract' | 'verify' | 'curate' | 'storage' | 'export';
+export type Destination = { adapter: string; endpoint: string; account: string };
+export type ModelPurpose = 'extract' | 'verify' | 'curate';
+
+export type Usage =
+  { kind: 'exact'; input_tokens: number; output_tokens: number } | { kind: 'unknown' };
+
+/** 一次性派发凭证(§7.3):由 BudgetGate 在 reserve 成功时签出,适配器在 call 入口 consume()。 */
+export type DispatchVoucher = {
+  readonly id: string;
+  /** 第一次 'ok',之后 'reused'(并由 Gate 记 violation(double_dispatch))。 */
+  consume(): 'ok' | 'reused';
+};
+
+/** 发送授权凭证(§6.3,不可变):由 ApprovalGate.authorize 签出,随 ModelRequest.auth 传给适配器。 */
+export type SendAuthorization = {
+  readonly destination: Destination;
+  readonly categories: readonly string[];
+  readonly purpose: Purpose;
+  readonly nonce: string;
+  readonly mac: string;
+};
+
+export type ApprovalDenied = {
+  kind: 'denied';
+  layer: 'approval';
+  code: 'E_APPROVAL_DESTINATION' | 'E_APPROVAL_MISSING';
+};
+
+export interface ApprovalSigner {
+  verify(a: SendAuthorization): boolean;
+}
+/** 适配器传输层的构造参数类型:拿不到签出端与 gate_key(接口隔离)。 */
+export type AuthVerifier = Pick<ApprovalSigner, 'verify'>;
+
+export interface ApprovalGate extends ApprovalSigner {
+  /** 纯判定(构建前核对,§6.3 边界 (a))。 */
+  check(
+    dest: Destination,
+    categories: string[],
+    purpose: Purpose,
+    now: Date,
+  ): { ok: true; approval_id: string } | { ok: false; code: ApprovalDenied['code'] };
+  /** 发送前签出凭证(§6.3 边界 (b),每次发送含每次重试各调一次)。 */
+  authorize(
+    dest: Destination,
+    categories: string[],
+    purpose: Purpose,
+    now: Date,
+  ): SendAuthorization | ApprovalDenied;
+}
+
+export type ModelRequest = {
+  purpose: ModelPurpose;
+  system: string;
+  user: string;
+  max_output_tokens: number;
+  call_id: string;
+  auth: SendAuthorization;
+  voucher: DispatchVoucher;
+};
+
+export type ModelResult =
+  | { kind: 'ok'; text: string; usage: Usage }
+  | { kind: 'policy_refusal'; code: string; usage: Usage }
+  | {
+      kind: 'retryable';
+      cause: 'timeout' | 'rate_limit' | 'server_error' | 'network';
+      retry_after_ms?: number;
+      usage: Usage;
+    }
+  | { kind: 'protocol_error'; code: string; usage: Usage }
+  | { kind: 'usage_unknown'; text?: string; cause: string };
+
+export interface ModelAdapter {
+  readonly id: string;
+  readonly bound: 'enforced' | 'none';
+  inputUpperBound(req: Pick<ModelRequest, 'system' | 'user'>): number;
+  call(req: ModelRequest, signal: AbortSignal): Promise<ModelResult>;
+}
+
+/** 调用方只给「未授权请求」:auth 与 voucher 由 Pipeline 内部签出,类型上构造不出。 */
+export type UnauthorizedModelRequest = Omit<ModelRequest, 'auth' | 'voucher'>;
+
+export type DenyLayer =
+  'approval' | 'call' | 'build' | 'daily' | 'concurrency' | 'ledger' | 'sealed';
+export type PipelineResult = ModelResult | { kind: 'denied'; layer: DenyLayer };
+
+export interface ModelPipeline {
+  call(
+    req: UnauthorizedModelRequest,
+    ctx: { buildId: string; categories: string[] },
+  ): Promise<PipelineResult>;
+}
+
+/** 可注入的定时器 / 休眠(测试用虚拟时间,不真等)。 */
+export interface Scheduler {
+  /** 到期调用 fn;返回取消函数。 */
+  after(ms: number, fn: () => void): () => void;
+  sleep(ms: number): Promise<void>;
+}

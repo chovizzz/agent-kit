@@ -19,7 +19,11 @@ export function cfgEnv(): CfgEnv {
   mem.writeFile('/repo/examples/synthetic/.kw-fixture', 'synthetic\n');
   mem.writeFile('/repo/examples/synthetic/fake-script.json', '{"entries":[]}');
   mem.writeFile('/repo/examples/synthetic/judge.json', '{"rules":[]}');
+  mem.writeFile('/repo/examples/synthetic/judge-script.json', '{"rules":[]}');
   mem.writeFile('/repo/examples/synthetic/a.md', '# a\n');
+  // 夹具骨架的 records / tables 源各有独立根(配置校验拒绝重复根),每个根都要有标记
+  mem.writeFile('/repo/examples/synthetic/records/.kw-fixture', 'synthetic\n');
+  mem.writeFile('/repo/examples/synthetic/tables/.kw-fixture', 'synthetic\n');
   mem.mkdirp('/data/corpus');
   const rec = new RecordingFs(mem);
   return {

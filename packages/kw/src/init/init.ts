@@ -40,7 +40,7 @@ export function renderSkeleton(name: string, fixture: boolean, fixtureRoot: stri
     `  corpus: ${fixture ? 'fixture' : 'real'}`,
     '  entity_types:',
     '    task:',
-    '      attributes: [status, owner]',
+    `      attributes: [${fixture ? 'status, owner, deadline' : 'status, owner'}]`,
     'sources:',
     '  - id: docs',
     '    category: docs',
@@ -48,22 +48,43 @@ export function renderSkeleton(name: string, fixture: boolean, fixtureRoot: stri
     "    include: ['**/*.md']",
     '    format: markdown',
     '    authority: 50',
+    ...(fixture
+      ? [
+          '  - id: records',
+          '    category: docs',
+          `    root: ${JSON.stringify(root + '/records')}`,
+          "    include: ['*.json']",
+          '    format: json',
+          '    authority: 50',
+          '  - id: tables',
+          '    category: docs',
+          `    root: ${JSON.stringify(root + '/tables')}`,
+          "    include: ['*.csv']",
+          '    format: csv',
+          '    authority: 50',
+        ]
+      : []),
     'egress:',
     '  allow_categories: [docs]',
     '  approvals: []',
     'model:',
     `  adapter: ${fixture ? 'fake' : 'gateway'}`,
     ...(fixture
-      ? ['  fake:', `    script: ${JSON.stringify(fixtureRoot + '/fake-script.json')}`]
+      ? [
+          '  fake:',
+          `    script: ${JSON.stringify(fixtureRoot + '/fake-script.json')}`,
+          `    judge_script: ${JSON.stringify(fixtureRoot + '/judge-script.json')}`,
+        ]
       : [
           '  # TODO: 填写端点与密钥所在的环境变量名(不是值)',
           '  endpoint_env: KW_ENDPOINT',
           envLine('api_key_env', 'KW_API_KEY'),
         ]),
     '  budget:',
-    '    call_max_tokens: 8192',
-    '    build_max_tokens: 200000',
-    '    daily_max_tokens: 1000000',
+    // 夹具:--estimate 取保守上界(核对请求按字段上界、每块 8 个候选),上限放宽到保守上界之上
+    `    call_max_tokens: ${fixture ? 65536 : 8192}`,
+    `    build_max_tokens: ${fixture ? 4000000 : 200000}`,
+    `    daily_max_tokens: ${fixture ? 20000000 : 1000000}`,
     '    max_concurrency: 4',
     '    timezone: UTC',
     '',

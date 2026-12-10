@@ -116,7 +116,9 @@ export class NodeFs implements FsPort {
     const flags =
       mode === 'read'
         ? C.O_RDONLY | C.O_NOFOLLOW | C.O_NONBLOCK
-        : C.O_WRONLY | C.O_CREAT | C.O_EXCL | C.O_NOFOLLOW;
+        : mode === 'append'
+          ? C.O_WRONLY | C.O_APPEND | C.O_NOFOLLOW
+          : C.O_WRONLY | C.O_CREAT | C.O_EXCL | C.O_NOFOLLOW;
     try {
       const h = await fsp.open(p, flags, perm);
       this.fds.set(h.fd, h);
@@ -152,6 +154,9 @@ export class NodeFs implements FsPort {
   }
   async fsync(fd: number): Promise<void> {
     await this.fh(fd).sync();
+  }
+  async ftruncate(fd: number, len: number): Promise<void> {
+    await this.fh(fd).truncate(len);
   }
   async rename(from: string, to: string): Promise<void> {
     try {

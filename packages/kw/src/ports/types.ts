@@ -23,6 +23,20 @@ export type ManifestFile = {
   redactions: Array<{ rule: string; count: number }>;
 };
 
+/** 封存时生效的结构化解析参数(§3.5,1b 新增;只增不改)。csv 源与 json 源各自一种形状。 */
+export type ManifestParseCsv = {
+  delimiter: string;
+  header: boolean;
+  key_column?: string | number;
+  duplicate_key: 'reject' | 'disambiguate';
+};
+export type ManifestParseJson = {
+  records_pointer: string;
+  key_pointer?: string;
+  duplicate_key: 'reject' | 'disambiguate';
+};
+export type ManifestParse = ManifestParseCsv | ManifestParseJson;
+
 export type Manifest = {
   kw_contract: 1;
   snapshot_id: string;
@@ -36,6 +50,8 @@ export type Manifest = {
     authority: number;
     format: Format;
     scope_rule: ScopeRule;
+    /** 1b 新增:仅 json / csv 源带。缺失 = 1a 产物,读取处(parseParamsOf)拒绝。 */
+    parse?: ManifestParse;
   }>;
   files: ManifestFile[];
   private_sha256: string;

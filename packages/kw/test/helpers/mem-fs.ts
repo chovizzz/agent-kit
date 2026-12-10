@@ -239,6 +239,14 @@ export class MemFs implements FsPort {
       this.fds.set(fd, { node: r.node, pos: 0, write: false });
       return fd;
     }
+    if (mode === 'append') {
+      const r = this.resolve(p, false);
+      if (r.node.kind === 'symlink') throw new Error('ELOOP');
+      if (r.node.kind !== 'file') throw new Error('EISDIR/ENXIO');
+      const fd = this.nextFd++;
+      this.fds.set(fd, { node: r.node, pos: 0, write: true });
+      return fd;
+    }
     const parts = this.comps(p);
     const name = parts.pop() as string;
     const dir = this.resolve('/' + parts.join('/'), true).node;
@@ -278,6 +286,12 @@ export class MemFs implements FsPort {
   }
   async fsync(fd: number): Promise<void> {
     this.fdEnt(fd);
+  }
+  async ftruncate(fd: number, len: number): Promise<void> {
+    const e = this.fdEnt(fd);
+    if (!e.write) throw new Error('EBADF');
+    e.node.data = e.node.data.slice(0, len);
+    e.node.mtime = this.clock++;
   }
   async rename(from: string, to: string): Promise<void> {
     const src = this.resolve(from, false);

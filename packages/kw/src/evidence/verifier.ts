@@ -1,5 +1,4 @@
 import { parseStructured } from '../chunk/structured.js';
-import type { StructCfg } from '../chunk/structured.js';
 import type { ValidatedConfig } from '../config/types.js';
 import type { SealedSnapshot } from '../ports/snapshot.js';
 import type {
@@ -10,6 +9,7 @@ import type {
   RejectedHint,
   SupportJudge,
 } from '../ports/types.js';
+import { parseParamsOf } from '../source/parse-params.js';
 import { scanOrFail } from '../scan/scanner.js';
 import type { Scanner } from '../scan/scanner.js';
 import { compileSafeRegex } from '../util/regex.js';
@@ -46,7 +46,6 @@ export function createEvidenceVerifier(deps: VerifierDeps): EvidenceVerifier {
       compileSafeRegex(et.key.pattern, `project.entity_types.${name}.key.pattern`, 'u'),
     );
   }
-  const srcById = new Map(cfg.sources.map((s) => [s.id, s]));
   const fileCache = new Map<string, BindFile>();
 
   const loadFile = async (snap: SealedSnapshot, path: string): Promise<BindFile | undefined> => {
@@ -56,16 +55,16 @@ export function createEvidenceVerifier(deps: VerifierDeps): EvidenceVerifier {
     const entry = snap.manifest.files.find((f) => f.path === path);
     if (!entry) return undefined;
     const bytes = await snap.readVerified(path);
-    const src = srcById.get(entry.source_id);
     let parsed: BindFile['parsed'];
-    if ((entry.format === 'json' || entry.format === 'csv') && src) {
-      const sc: StructCfg = {
+    if (entry.format === 'json' || entry.format === 'csv') {
+      // 解析参数只读清单(M-REBUILD-PARSE 的单一 helper),与 Chunker 一致
+      const pp = parseParamsOf(snap.manifest, entry.source_id);
+      parsed = parseStructured(bytes, {
         format: entry.format,
-        duplicate_key: src.duplicate_key,
-        csv: src.csv,
-        json: src.json,
-      };
-      parsed = parseStructured(bytes, sc);
+        duplicate_key: pp.duplicate_key,
+        csv: pp.csv,
+        json: pp.json,
+      });
     }
     const f: BindFile = {
       path,
