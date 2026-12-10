@@ -7,6 +7,7 @@
  * dns / 子进程 / fetch 仍是桩。注意 http Agent 在加载时就捕获了 net.createConnection,所以闸不能只包 net.connect。
  * 本文件先于桩安装留存原函数(模块体在 import 求值之后、installOfflineStubs 之前执行)。
  */
+import dns from 'node:dns';
 import http from 'node:http';
 import https from 'node:https';
 import { syncBuiltinESMExports } from 'node:module';
@@ -24,6 +25,7 @@ const keep = {
   httpsRequest: https.request,
   httpsGet: https.get,
   httpsCreateServer: https.createServer,
+  dnsLookup: dns.lookup,
   socketConnect: net.Socket.prototype.connect,
   serverListen: net.Server.prototype.listen,
 };
@@ -43,6 +45,15 @@ httpX['createServer'] = keep.httpCreateServer;
 httpsX['request'] = keep.httpsRequest;
 httpsX['get'] = keep.httpsGet;
 httpsX['createServer'] = keep.httpsCreateServer;
+syncBuiltinESMExports();
+
+// net.Server.listen(port, host) 对 host 一律走 dns.lookup(IP 字面量由 dns.lookup 自己短路,不触网)。
+// 只放行回环 IP 字面量;任何主机名(含 localhost)仍抛 OFFLINE——所以这不是 DNS。
+const dnsX = dns as unknown as Record<string, unknown>;
+dnsX['lookup'] = (hostname: unknown, ...rest: unknown[]) => {
+  if (typeof hostname !== 'string' || !isLoopbackHost(hostname)) deny('lookup');
+  return (keep.dnsLookup as (...a: unknown[]) => unknown)(hostname, ...rest);
+};
 syncBuiltinESMExports();
 
 const deny = (what: string): never => {

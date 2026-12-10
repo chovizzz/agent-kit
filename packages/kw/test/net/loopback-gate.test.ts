@@ -85,6 +85,14 @@ describe('net project:非回环一律抛 OFFLINE', () => {
     expect(() => net.createServer().listen({ port: 0 })).toThrow(OFFLINE_MESSAGE);
     expect(() => http.createServer().listen(0, DOC)).toThrow(OFFLINE_MESSAGE);
   });
+  it('dns.lookup:回环 IP 字面量短路放行(listen 依赖它,不触网);主机名 / 非回环字面量仍抛', async () => {
+    const addr = await new Promise<string>((resolve, reject) =>
+      dns.lookup(LOOP, (e, a) => (e ? reject(e) : resolve(a))),
+    );
+    expect(addr).toBe(LOOP);
+    expect(() => dns.lookup('localhost', () => undefined)).toThrow(OFFLINE_MESSAGE);
+    expect(() => dns.lookup(DOC, () => undefined)).toThrow(OFFLINE_MESSAGE);
+  });
   it('dns / 子进程 / fetch 在 net project 里仍被打桩', () => {
     expect(() => dns.lookup('example.test', () => undefined)).toThrow(OFFLINE_MESSAGE);
     expect(() => childProcess.spawn('true')).toThrow(OFFLINE_MESSAGE);
