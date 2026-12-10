@@ -7248,7 +7248,7 @@ W9a(判官裁决的纯判定、读端口适配器、`rsi show` 段订正)落地�
 3. **探针语义(fail-closed)**:只有所有成员都读成功且返回合法形状才是 `{ok:true}`;任一抛错 / 超时(`GATE_PROBE_TIMEOUT_MS`)/ 返回 `undefined` / `null` / 非数组的列表 / 命令路径缺 `cfg`(`unwired`)= `{ok:false, code}`,`code` 取封闭集合 `kit_rows` / `budget_profile` / `budget_inputs` / `index_unreadable` / `presets_unreadable` / `records_unreadable` / `ledger_unreadable` / `unwired` / `probe_timeout` / `probe_error`;**不含路径与错误文本**(详情只在内部错误的 `cause`)。失锁类错误原样上抛,不折成探针码。超时后迟到的拒绝被吞(超时本身已是「仍成立」)。探针只读、幂等。
 4. **`HoldFacts.snapshot()` 返回 `{holds, why}`**(单次快照):`why` 在 V1 只给 `gate_internal` 仍成立时的探针码(`personal_repo_invalid` 单独成立时无 `why`)。`resume` 对仍被挡的 `gate_internal` 输出 `RSI_AUTO_RESUME_BLOCKED reason=gate_internal probe=<码>`,`--json` 顶层追加可选键 `probe`(只在被挡且有探针码时出现;`remaining` 仍是码数组)。不新增命令、不新增旗标。
 5. **探针通过 ≠ 保证不再熔断**:探针只覆盖与候选无关的全局读口;候选相关致因(暂存提案 / 信号与记录不一致、`buildDraft`、分类、`pass2`、回放观测等)不在探针内,放行后下一轮 S3 若仍遇到会**再次** `gate_internal` 熔断(fail-closed 方向,代价是一次空转)。探针通过也**不授予任何候选通过**:闸仍是每个候选的唯一放行点。
-6. **命令路径装配**:`assembleWriteAdapters` 的 `cfg`(`[rsi]` 开启时的 `RsiConfigOn`)缺省 = 探针未接线 → `probe=unwired`,`gate_internal` 照旧不可解除;权威记录经持锁期内的 `personalRepoStore(...).readAll()`(从未建仓 = 没有候选)。
+6. **命令路径装配**:`assembleWriteAdapters` 的 `cfg`(`[rsi]` 开启时的 `RsiConfigOn`)缺省 = 探针未接线 → `probe=unwired`,`gate_internal` 照旧不可解除;权威记录经持锁期内的**纯读口** `personalRepoPureReader(...).readAll()`(不建目录、不收尾 journal、不写 `head.json`;从未建仓 = 没有候选;`bootstrap_pending` 等非 ok = 读不出)。
 
 #### W0-42 D3e:踩坑候选的失败触发命中读口(2026-12-10;订正 W0-40 第 13 条⑦ / 第 14 条;主代理 2026-12-10 裁定 Q1–Q7;承 W0-2、R21-3.10、G3 行)
 

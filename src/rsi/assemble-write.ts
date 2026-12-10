@@ -30,7 +30,7 @@ import { acquireRsiLock } from './lock.js';
 import { rsiDirReadonly, type RsiLockDeps } from './lock-read.js';
 import { makeCacheCleanup } from './personal/cache-cleanup.js';
 import { inspectPersonalRepo, type PersonalRepoDeps, type StepHook } from './personal/commit.js';
-import { personalRepoStore } from './personal/candidate-repo.js';
+import { personalRepoPureReader, personalRepoStore } from './personal/candidate-repo.js';
 import type { PersonalLocks } from './personal/commit.js';
 import { isSealedInterval, type EntrySeal } from './personal/entry-stamp.js';
 import { legacyKeyedEffects } from './personal/effects-adapter.js';
@@ -331,7 +331,7 @@ export async function assembleWriteAdapters(d: AssembleWriteDeps): Promise<Write
             // 持锁期内经权威读口(与 worker 的 `pure.readAll` 同一份记录语义;不经 git 路径装配状态):从未建仓 = 没有候选 = `[]`,其余非 ok = 读不出
             records: async () => {
               const held = await assertInsideLocks(locks, false);
-              const r = await personalRepoStore(repoDeps, personalLocksOf(held)).readAll();
+              const r = await personalRepoPureReader(repoDeps, personalLocksOf(held)).readAll();
               if (r.kind === 'absent') return [];
               if (r.kind !== 'ok') throw new RsiFailClosedError('internal');
               return r.value;
