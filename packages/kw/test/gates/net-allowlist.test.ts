@@ -1,0 +1,77 @@
+import { describe, expect, it } from 'vitest';
+import { importsOf, netImportHits, violationsOf } from '../helpers/deps.js';
+
+/**
+ * KW2 裁定 3:断网 / 依赖闸的文件级窄例外。禁止集不变;只放行
+ *   adapters/http-transport.ts -> node:http / node:https
+ *   adapters/cli-runner.ts     -> node:child_process
+ * 每条例外配负例:别的文件引同样的模块仍红;例外文件引例外之外的网络 / 子进程模块仍红(交叉)。
+ */
+const bad = (rel: string, code: string): string[] => violationsOf(rel, importsOf(code));
+
+describe('依赖闸:http 传输文件的窄例外', () => {
+  it('adapters/http-transport.ts 可引 node:http / node:https(两种写法)', () => {
+    expect(bad('adapters/http-transport.ts', "import http from 'node:http';")).toEqual([]);
+    expect(bad('adapters/http-transport.ts', "import https from 'https';")).toEqual([]);
+  });
+  it('负例:同目录其他文件引 http / https 仍红', () => {
+    for (const rel of [
+      'adapters/http-adapter.ts',
+      'adapters/fake.ts',
+      'adapters/http-transport2.ts',
+    ])
+      expect(bad(rel, "import http from 'node:http';"), rel).toHaveLength(1);
+    expect(bad('cli/compose.ts', "import https from 'node:https';")).toHaveLength(1);
+    expect(bad('evidence/x.ts', "import http from 'node:http';")).toHaveLength(1);
+  });
+  it('负例(交叉):http-transport.ts 引 child_process / net / tls / dns / http2 / dgram 仍红', () => {
+    for (const m of ['child_process', 'net', 'tls', 'dns', 'http2', 'dgram', 'worker_threads'])
+      expect(bad('adapters/http-transport.ts', `import x from 'node:${m}';`), m).toHaveLength(1);
+  });
+  it('负例:子目录同名文件不继承例外', () => {
+    expect(bad('adapters/sub/http-transport.ts', "import http from 'node:http';")).toHaveLength(1);
+  });
+});
+
+describe('依赖闸:cli-runner 的窄例外', () => {
+  it('adapters/cli-runner.ts 可引 node:child_process', () => {
+    expect(bad('adapters/cli-runner.ts', "import cp from 'node:child_process';")).toEqual([]);
+    expect(bad('adapters/cli-runner.ts', "const c = require('child_process');")).toEqual([]);
+  });
+  it('负例:其他文件引 child_process 仍红(含 http-transport.ts)', () => {
+    for (const rel of ['adapters/claude-cli.ts', 'adapters/http-transport.ts', 'cli/compose.ts'])
+      expect(bad(rel, "import cp from 'node:child_process';"), rel).toHaveLength(1);
+  });
+  it('负例(交叉):cli-runner.ts 引 http / https / net / tls / dns 仍红', () => {
+    for (const m of ['http', 'https', 'net', 'tls', 'dns', 'dgram'])
+      expect(bad('adapters/cli-runner.ts', `import x from 'node:${m}';`), m).toHaveLength(1);
+  });
+  it('例外不放宽其他规则:这两个文件引 budget / approval 仍红', () => {
+    expect(bad('adapters/http-transport.ts', "import x from '../budget/gate.js';")).toHaveLength(1);
+    expect(bad('adapters/cli-runner.ts', "import x from '../approval/check.js';")).toHaveLength(1);
+  });
+});
+
+describe('断网源码断言(offline.test.ts 同源)的例外判定 netImportHits', () => {
+  const f = (rel: string, text: string): { rel: string; text: string } => ({ rel, text });
+  it('例外文件内的允许模块不计;其余全部计入', () => {
+    expect(
+      netImportHits([
+        f(
+          'adapters/http-transport.ts',
+          "import http from 'node:http';\nimport https from 'node:https';",
+        ),
+        f('adapters/cli-runner.ts', "import cp from 'node:child_process';"),
+      ]),
+    ).toEqual([]);
+    expect(netImportHits([f('adapters/x.ts', "import http from 'node:http';")])).toEqual([
+      'adapters/x.ts: node:http',
+    ]);
+    expect(netImportHits([f('adapters/http-transport.ts', "import net from 'node:net';")])).toEqual(
+      ['adapters/http-transport.ts: node:net'],
+    );
+    expect(netImportHits([f('adapters/cli-runner.ts', "import h from 'node:https';")])).toEqual([
+      'adapters/cli-runner.ts: node:https',
+    ]);
+  });
+});
