@@ -310,3 +310,19 @@ describe('KW1h r2 #4 状态转移:重复 settle(G-LEDGER-DOUBLE-SETTLE)', () => 
     expect(m.text()).toBe(before);
   });
 });
+
+describe('KW1h r2 #4 写入端拒绝的具体错误:E_INTERNAL ledger_entry_invalid + cause', () => {
+  it.each([
+    ['reserve tokens 不等于分项和', { ...RESERVE, tokens: 1 }, 'row_reserve_tokens'],
+    ['settle charged NaN', { ...SETTLE, charged: Number.NaN }, 'row_settle_charged'],
+    ['settle 无 reserve', { ...SETTLE, call_id: 'zzz' }, 'settle_without_reserve'],
+  ])('%s -> cause %s', async (_n, entry, cause) => {
+    const m = createMemoryLedger(new ManualClock());
+    await m.withLock(async (tx) => tx.append(RESERVE as unknown as LedgerEntry));
+    expect(await appendInfo(m, entry)).toMatchObject({
+      code: 'E_INTERNAL',
+      reason: 'ledger_entry_invalid',
+      cause,
+    });
+  });
+});

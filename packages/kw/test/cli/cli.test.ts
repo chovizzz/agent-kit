@@ -466,8 +466,10 @@ describe('账本只读读取按严格解码(G-ESTIMATE-DECODER):以 BOM 开头�
     const p = `${await dataDir(e)}/ledger/usage.jsonl`;
     const body = new TextEncoder().encode(e.mem.readText(p));
     e.mem.overwrite(p, Uint8Array.from([0xef, 0xbb, 0xbf, ...body]));
-    expect((await e.run(['build', '--config', CONFIG, '--estimate'])).code).toBe(4);
-    expect((await e.run(['status', '--config', CONFIG])).code).toBe(4);
+    const est = await e.run(['build', '--config', CONFIG, '--estimate']);
+    expect(`${est.code}|${est.err.split(' ')[1]}`).toBe('4|E_LEDGER_CORRUPT');
+    const st = await e.run(['status', '--config', CONFIG]);
+    expect(`${st.code}|${st.err.split(' ')[1]}`).toBe('4|E_LEDGER_CORRUPT');
   });
 });
 
