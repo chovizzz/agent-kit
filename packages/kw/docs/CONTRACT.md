@@ -1137,6 +1137,7 @@ interface ReleaseHandle {
 | 新增（1b 实现阶段，主代理 2026-12-10 拍板） | M-VETO-APPROVAL-PHASE、M-BUDGET-NOVOUCHER、M-REDIRECT-BLOCK、M-RENDER-LINKS、M-RENDER-PAGINATE | `pipeline/pipeline.ts: vetoApprovalDenials`（verify / curate 阶段审批拒绝否决）、`adapters/dispatch.ts: checkDispatch`（无 voucher 的派发拒绝）、`adapters/transport`（重定向拦截）、`render/check.ts: checkLinks`、`render/renderer`（分页） | 见各自单测（T7.x 旁证、`test/render/render.test.ts`、`test/adapters`） |
 | 1b Publisher 锚点（具名函数，一个一个） | M-UNCOND-CURRENT、M-STALE-CHECK、M-STORE-CORRUPT、M-RECOVER、M-SAMEFS、M-COMMIT-UNKNOWN、M-PUB-ORDER、M-READ-ELIGIBLE、M-READ-VERIFY、M-READ-ANCHOR、M-READ-FACT、M-READER-PIN | `publish/store.ts: expectHolds`（CAS 期望比较，M-UNCOND-CURRENT）、`publish/order.ts: staleCheck`（commitLoop 预检与锁内复核共用，M-STALE-CHECK）、`publish/state.ts: assertConsistent`（repair 与 compareAndSet 锁内共用，M-STORE-CORRUPT）、`publish/recover.ts: resolveIntent`（M-RECOVER）、`publish/samefs.ts: assertSameFs`（M-SAMEFS）、`publish/commit.ts: afterCommitPoint`（M-COMMIT-UNKNOWN）、`publish/verify.ts: verifyPrefix`（M-PUB-ORDER）、`publish/reader.ts: isEligible`（M-READ-ELIGIBLE）、`verifyPageBytes`（M-READ-VERIFY）、`matchesAnchor`（M-READ-ANCHOR）、`verifyFactsBytes`（M-READ-FACT）、`pinnedReleaseId`（M-READER-PIN） | T6.1（篡改见证 M-PUB-ORDER）、T6.2、T6.3（`test/publish/store.test.ts`：CAS 见证与高水位见证分开）、T6.4–T6.12 |
 | 新增（契约修订） | M-REBUILD-PARSE（M-READ-ANCHOR、M-READ-FACT 的位置在「1b Publisher 锚点」行） | `source/parse-params.ts: parseParamsOf`（Chunker / Verifier / `--rebuild` 共用）| T6.11、T6.12、T3.12 |
+| 新增（KW1h 加固） | M-SETTLE-USAGE-VALID、M-FAKE-SCRIPT-DEEP、M-JUDGE-SCRIPT-KEYS、M-LEDGER-ROW-VALIDATE、M-LEDGER-NAN-GUARD、M-DECODE-IGNORE-BOM、M-TORN-BYTE-SPLIT、M-DISPATCH-VERIFIER-REQUIRED、M-AUTH-PURPOSE-BIND、M-AUTH-ADAPTER-BIND、M-DISPATCH-CONSUME-LAST、M-VOUCHER-ORIGIN、M-VOUCHER-CALLID、M-VERIFIER-NARROW、M-BYPASS-WIRE、M-APPROVAL-PRECHECK、M-SEAL-BEFORE-IDEMPOTENT、M-NOW-IN-LOCK、M-FIFO-HEAD-ONLY、M-VOUCHER-FOREIGN-SPENT、M-VOUCHER-RETIRE、M-READ-RACE-RETRY、M-PROOF-ISSUED、M-PROOF-BIND-DIR、M-C3-FSYNC-ORDER、M-X1-RECOMPUTE、M-FACT-SHAPE、M-CITE-DECODED、M-FIELD-CAPS、M-QUOTE-BYTES | 位置与变异法见 §15 各条与 `kw_1h.md` 锚点表；`budget/accounting.ts: settleCalc`、`adapters/fake.ts`、`evidence/judge.ts: parseJudgeScript`、`budget/ledger-row.ts: validateRow`、`budget/gate.ts`、`budget/ledger-core.ts: replayBytes`、`adapters/dispatch.ts: checkDispatch`、`budget/voucher.ts`、`approval/gate.ts`、`cli/compose.ts`、`model/pipeline.ts`、`fs/util.ts: readSmallFile`、`publish/{verify,store,recover,state}.ts`、`util/facts-shape.ts`、`eval/answerer.ts`、`evidence/bind.ts` | 见 §15 各条列出的见证测试；T7.5 现带交错握手（§15.7） |
 
 ### 13.3 v3 三条必过用例的位置
 
@@ -1291,3 +1292,74 @@ adapters/fake、adapters/gateway… ─▶ ports 的 ModelAdapter（不得 impor
 - L：`FakeModelAdapter` / `FakeSupportJudge` / `MemoryLedger` / `RecordingFs` 与真实实现同一契约（§5.4、§6.5、§14.1）。
 - I：`Merger` 只持 `verify`；`ReleaseReader` 与 `Publisher` 分开；适配器拿不到预算与审批的写端口。
 - D：业务依赖 `ports/*`；具体实现只在 `cli/` 组合根注入。
+
+---
+
+## 15. KW1h 加固订正（只增不改）
+
+状态：KW1h（预算 / 审批 / 发布的 fail-closed 加固）新增。**本节只追加**：上文已发布条目的原文不改，需要改变语义之处以「订正见 KW1h §15.n」登记在此，实现与测试以本节为准。条目按被订正的章节组织；见证测试路径相对 `packages/kw/`。
+
+### 15.1 §5.4 / §6.5 脚本是文件输入（信任边界）
+
+- `FakeModelAdapter` 脚本与判定器脚本按**信任边界**校验：非法 JSON / 非 UTF-8 / 形状错误一律 `E_CONFIG{reason:'script_json'|'judge_script'}`。`fake` 脚本逐步深验：每步恰一种结果键；`ok.usage` 的 `input_tokens` / `output_tokens` 须为非负安全整数，`kind` 只能是 `exact | unknown`；`delay_ms` 为非负有限整数，**脚本含 `delay_ms` 而装配方没有注入 `sleep` → 构造即 `E_CONFIG`**（不再静默跳过延迟）。超额（正数大于预留）脚本仍合法（§6.5）。
+- 判定器脚本 `rules[]`：键 ⊂ `{quote_contains, statement_contains, verdicts, fail, catch_all}`；**无匹配键的规则只允许出现在末位且显式 `catch_all:true`**，否则 `E_CONFIG`；`verdicts` 键 ∈ 字段集、值 ∈ `supported|unsupported|partial`；`fail` 与 `verdicts` 共存、空串匹配键均拒。
+- **订正（相对 §5.4「缺字段 → E_JUDGE_INCOMPLETE」）**：脚本判定器**命中规则但 `verdicts` 缺少请求字段**时，缺的字段补 `unsupported`（fail-closed），不抛 `E_JUDGE_INCOMPLETE`（抛错会让缺字段的脚本变成崩构建的手段；`FakeSupportJudge` 新增 `opts.missingInRule`）。真判定器（`ModelSupportJudge`）缺字段仍按协议错误处理，不变。
+- `AdapterFactory` 入参新增必填 `sleep`（CLI 工厂注入 `host.scheduler.sleep`，可被 abort 竞速）、`vouchers`、`onBypass`（见 §15.3）。
+- 见证：`test/adapters/script-parse.test.ts`、`test/evidence/judge-script.test.ts`、`test/cli/script-wiring.test.ts`。锚点 M-FAKE-SCRIPT-DEEP、M-JUDGE-SCRIPT-KEYS。
+
+### 15.2 §7.3 / §7.4 账本：数值闭环与字节层撕裂修复
+
+- **settle 净化（§7.3）**：`settleCalc` 对 `exact` usage 要求 `input/output` 为非负安全整数且其和为安全整数；否则按 `unknown_full`（charged = 预留全额）结算。未知 `usage.kind`、缺失 usage 同。任何适配器都碰不到负 `charged` / `NaN`。
+- **行校验（§7.4）**：新增 `validateRow`，**写入端（stampRow 之前）与重放端共用**：每个 `t` 的必填字段类型 / 枚举 / 非负安全整数；`tokens === input_upper + output_cap`；`day` 为真实 `YYYY-MM-DD`；`ts` 为 ISO 毫秒 UTC；`prev` 为 64 位十六进制；**额外未知字段一律拒**；settle 与其 reserve 一致（exact → `charged = in + out ≤ tokens`；overrun → `> tokens`；unknown_full / timeout_full → `= tokens`）；状态转移（重复 reserve、无 reserve 的 settle）。写入端非法条目 → `E_INTERNAL{reason:'ledger_entry_invalid'}` 且**不落盘**（不是 `E_LEDGER_CORRUPT`：错在调用方，账本无辜）；重放端非法 → `E_LEDGER_CORRUPT{reason:'row_<t>_<field>',seq}`。**影响**：不合规的旧账本（仅 1b 之前的合成夹具存在）升级后变 `E_LEDGER_CORRUPT`，即否决（fail-closed，符合 §7.4「非末行损坏」）。准入比较改为 `!(x <= max)` 即拒，NaN 不再豁免（第二道）。
+- **撕裂修复（§7.4）**：账本与 journal 一律在**字节层**找最后一个 `0x0A` 切分（`util/bytes.ts splitComplete`），完整部分用 `fatal:true, ignoreBOM:true` 严格解码（BOM 保留为 U+FEFF → JSON 解析失败 → CORRUPT，不被吞），`goodBytes` 取字节偏移；撕裂尾部**备份原字节**，比对用字节相等；**复用已有备份前先 fsync 备份文件与其目录**（不假定上一轮已同步，C5）。`estimate.ts todayChargedReadOnly` 与账本共用同一重放函数。journal 尾部撕裂恰在多字节字符中间时走 C5，而不是报 `journal_utf8`。
+- 见证：`test/budget/{settle-calc,ledger-row,ledger-torn-bytes}.test.ts`、`test/publish/journal-bytes.test.ts`。锚点 M-SETTLE-USAGE-VALID、M-LEDGER-ROW-VALIDATE、M-LEDGER-NAN-GUARD、M-DECODE-IGNORE-BOM、M-TORN-BYTE-SPLIT。
+
+### 15.3 §6.3 / §7.3 派发：凭证来源与审批绑定
+
+- **voucher 由 Gate 认领（补充 §7.3）**：适配器 `checkDispatch` 不再信 voucher 对象自带的 `consume`：认领端按**对象身份**（`WeakMap`）登记，核 `call_id`、`input_upper`、`output_cap`（请求内容受预留约束）；自造 / 克隆 / 别 Gate 签发的对象 → `protocol_error: no_voucher`；额度或 call_id 不符 → 新响应码 `protocol_error: voucher_mismatch`。`DispatchVoucher` 类型未改（仍含 `consume()`，与认领共享 used 标记）。
+- **派发顺序（订正 §6.3 的叙述顺序）**：voucher 在场 → 校验 `auth`（`verify`）→ `auth.purpose === req.purpose` → `auth.destination.adapter === 适配器 id` → **最后**才认领 voucher。因此无授权 / 用错场合的调用**不烧掉**合法 voucher。校验端口缺失（`verifier` / `vouchers`）一律拒，无法构造出「不核对」的适配器（`FakeAdapterDeps` / `TransportAdapterDeps` 新增必填 `vouchers`）。
+- **AuthVerifier 运行时隔离**：组合根传给适配器与 Merger 的是 `createAuthVerifier(gate)` 返回的**只含 `verify` 的冻结对象**（`'authorize' in v === false`）；`authorize` 返回值**深冻结**（`destination`、`categories`）；`verify` 先校验各字段形状再复算 mac。
+- **bypass 接线**：`approveAndConstruct` 返回 `Approved.dispatch`，`vouchers` / `onBypass` 在 `wirePipeline` 建出 `BudgetGate` 后延迟绑定；绑定之前 `claim` 一律 `forged`。`double_dispatch` 只在 Gate 一处计数（compose 层不对 `voucher_reused` 重复计）。verdict 的 `pending` 以读取时的值落账，delete 改为减去已落账数。
+- **Q7 订正（授权时点）**：审批在 `reserve` 之前仍做一次**纯 check 预检**（不签凭证；审批已不符 → 账本零预留，原有断言不变），**`reserve` 成功之后、实际发送之前再 `authorize`**（目的地 / 时钟取此刻）；晚拒 → **不发送**，该预留按全额结算（`unknown_full`），返回 `denied(approval)`，不重试。
+- 见证：`test/adapters/dispatch-bind.test.ts`、`test/approval/auth-hardening.test.ts`、`test/model/late-authorize.test.ts`、`test/cli/dispatch-wiring.test.ts`。锚点 M-DISPATCH-VERIFIER-REQUIRED、M-AUTH-PURPOSE-BIND、M-AUTH-ADAPTER-BIND、M-DISPATCH-CONSUME-LAST、M-VOUCHER-ORIGIN、M-VOUCHER-CALLID、M-VERIFIER-NARROW、M-BYPASS-WIRE、M-APPROVAL-PRECHECK、M-BUDGET-NOVOUCHER。
+
+### 15.4 §7.2 / §7.3 / §7.6 准入
+
+- **封口先于幂等（订正 §7.3「重复 reserve 返回原预留」的次序）**：封口检查移到幂等命中**之前**；封口后同键 reserve 也是 `denied(sealed)` + deny + violation，不再返回 `reserved`。
+- **已结算 / 他进程预留的凭证作废（Q2，不收窄为 CONFLICT）**：judge / extract / curate 的 `call_id` 由请求摘要导出，相同请求的合法重复会撞同一 `(call_id, attempt)`，故 §7.3 的「重复 reserve 返回原预留」**保持**；但对**已结算**或**重放所得（他进程）**的预留，返回的 voucher 是已作废的（认领即 `reused`，记 `double_dispatch`）；`settle` 之后（含晚拒授权那条）`retire` 对应凭证。
+- **并发准入（§7.3「进程内 FIFO」落实）**：同一 Gate 实例内严格 FIFO「回合」——同一时刻只有队首准入，总时限从入队计；`now`（deadline / day / 活跃数共用）在**持锁回调内**读取；超时后最后核对 `tryOnce`，只把 `E_LEDGER_BUSY` 映射为 `denied(ledger)`，其余错误（含 `E_LEDGER_CORRUPT`）上抛，不再吞成 busy；`freed` 版本号补「判 busy 与登记等待之间的结算」丢通知。跨进程**不保证** FIFO。
+- **closeBuild 语义（核查结论，不是缺陷）**：封口（verdict 的 `sealed`）与终态（`published | failed | vetoed | stopped`）是两类 `build_close` 行；封口后追加终态行合法，之后 reserve 仍 `denied(sealed)`；`closeBuild` 先于 verdict 时 verdict 不重复写封口行（违规只在返回值里）。见证 `test/budget/close-build.test.ts`。
+- **adapter.call 迟到 reject（核查结论，不是缺陷）**：超时后 `Promise.race` 已给适配器 promise 挂处理器，迟到的 reject 不成为 `unhandledRejection`；预留按 `timeout_full` 结算，返回值不受影响。见证 `test/model/late-reject.test.ts`。
+- 见证：`test/budget/admission.test.ts`。锚点 M-SEAL-BEFORE-IDEMPOTENT、M-NOW-IN-LOCK、M-FIFO-HEAD-ONLY、M-VOUCHER-FOREIGN-SPENT、M-VOUCHER-RETIRE。
+
+### 15.5 §11 发布：读取竞态、证明绑定、恢复顺序
+
+- **`readSmallFile` 有界重试（订正「并发替换立即失败」）**：无锁读者与写者的 `rename` 交错时，`lstat` 见旧 inode、`open` 见新 inode，旧实现抛 `identity_changed` 并被映射为 `E_STORE_CORRUPT{pointer_not_regular}`（真盘压力用例 10/10 复现）。现对 `identity_changed` 与「lstat 之后 open 报不存在」整体重做，**每轮仍 lstat + open + fstat，类型 / 身份闸不放宽**，上限 `READ_RACE_RETRIES = 8`，超限仍抛；目录等非常规对象仍立即失败。锁文件的 `readOwner` 同受益。
+- **CAS 证明绑定（补充 §11.4「1b 端口补全」）**：`verifyPrefix` 签出的证明登记**私有元数据**（`dir / release_id / sha / generation / revision`，`WeakMap`）；`compareAndSet` 在**取锁前**核「签发过（否则 `E_INTERNAL{reason:'proof_unissued'}`）」与「绑本根 `releases/<id>` 且元组与 `next` 一致（否则 `proof_unbound`）」，**锁内对 `next` 的 `RELEASE.json` 复算一次**（`checkReleaseTuple`；缺失 / 不符 → `E_RELEASE_TAMPERED{reason:'cas_release_missing'|'cas_release_mismatch'}`），失败**不写 intent**。证明不绑定 `FsPort` 身份（由锁内复算兜底）；复算之后到 `rename` 之间被换属 §11.1 外部写入的残余窗口，不在防御范围。证明对象不跨进程：真进程 CAS 的子进程在子进程里自取证明。
+- **C3 恢复顺序（订正 §11.4 ⑤⑥ 在恢复路径上的次序）**：`resolveIntent` 判 `done` 时**先 `fsyncDir(root)` 再追加 `done`**（与正常提交同序；`fsyncDir` 失败则不写 `done`）。fault-fs 的 trace 只证调用序，不证掉电后磁盘态。
+- **X1 全量复算**：`checkReleaseTuple` 取代只比自报摘要的 `checkPointerRelease`：`parseReleaseJson` + `recomputeReleaseSha` + `release_id / generation / revision / release_sha256` 与指针一致，与 Reader 共用清单解析 / 摘要 / 元组（`release-json.ts sameReleaseTuple`）；journal 行非对象 → `E_STORE_CORRUPT{reason:'journal_row_shape'}`。
+- **readFact 形状**：摘要正确 ≠ 类型正确；`facts.json` 须 `facts` 为非数组对象、每条记录形状完整，否则 `E_RELEASE_TAMPERED{reason:'fact_shape'}`；Reader 与评测答题器共用 `util/facts-shape.ts`。
+- **租约**：续期串行；`close` 共用一个 Promise 并等在途续期、此后不再续期；续期失败清临时文件。
+- 见证：`test/publish/{read-race,seg4-hardening,store,reader}.test.ts`、`test/publish/real-process.test.ts`（T6.3b）。锚点 M-READ-RACE-RETRY、M-PROOF-ISSUED、M-PROOF-BIND-DIR、M-C3-FSYNC-ORDER、M-X1-RECOMPUTE、M-FACT-SHAPE。
+
+### 15.6 §5.2 / §7.7 / §13.4 估算与评测
+
+- **§13.4 `citation_unsupported` 不收紧**：「区间含声明值」的子串语义不变；订正的是**域**：json / csv 的 `value_span` 是原始 token，答题器先按格式还原为解码值（复用 `parse/json.ts`、`parse/csv.ts`），再按 `dec`（解码值上的 code point 区间，须为 `0 ≤ start < end ≤ 长度` 的整数）取引文后核对；locator 形状不符（未知 `kind`、缺 `value_span`、区间越界）一律不成立。原实现在原始 token 上比对，会误拒含转义的真实解码值、误过转义序列文本。见证 `test/eval/answerer-citation.test.ts`；锚点 M-CITE-DECODED。
+- **§5.2 绑定新增字段字节上限（新拒收码 `field_too_long`）**：判定请求 / 整理摘要里的字段按**序列化字节**（规范 JSON 字符串内容的 UTF-8 长度，含转义；控制字符 6 字节）设限：`entity_type ≤ 64`、绑定后实体键（含 `k:` 前缀）`≤ 256`、`attribute ≤ 64`、`scope`（含源规则值）`≤ 256` → 超限整条拒收 `field_too_long`；`value` / `statement` / 取代目标值 `≤ 1600`（超限分别 `value_invalid` / `statement_invalid` / 只丢弃取代边；原 400 code point 上限保留）；引文序列化 `≤ 4000`（超限 `quote_length`，原 1000 code point 上限保留）。合法字符（含控制字符）不被禁止，只受字节预算约束。`VERIFIER_REJECT_CODES` 增 `field_too_long`（封闭码表只增）。
+- **§7.7 估算上界由此可证**：`worstCaseJudgeRequest` / `worstSummary` 与上表**同源常量**（`evidence/bind.ts MAX_*_BYTES`）：实体字段取 `64 + 1 + 256`，属性 64，引文取 `min(块文本序列化字节, 4000)`（json / csv 的引文是字段解码值，块文本里的呈现只会更长，故同样成立），其余同旧值。属性测试：随机字段（任意 UTF-16、控制字符、孤立代理项）按上限截取后构造的真实请求，发送字节不超过上界（`test/model/judge-bound.test.ts`）。ASCII 下与旧上界相比：实体 256→321、属性 256→64、引文口径改为序列化字节；§7.7 公式不变。**`--estimate` 是上限（ceiling），不是点估计**：649000 对 5876 的差距来自 §7.7 每块固定 8 次判定且每次按全字段填满、且不含重试；不新增 `expected_typical` 输出。锚点 M-FIELD-CAPS、M-QUOTE-BYTES。
+
+### 15.7 §13 测试证明力
+
+- **T7.5（真进程）现带交错握手**：子进程在**临界区内**（持锁、已重放旧状态、第一次追加之前）写 `inside-<id>` 并最长等 `waitMs` 看对方的文件；父进程等两个 `ready-*` 才放行。有锁：恰一个子进程在临界区里等满超时、另一个此时才进得来；去掉账本锁（M-LEDGER-LOCK）：两者同时在临界区内互相看见、无人超时，且各自按旧状态放行 → 「恰一个超时」与「合计 charged ≤ daily_max」都变红。T6.3 的「立即写 go」不能当 CAS 同读证据，只证最终序列。
+- **原始 spawn 不进 `globalThis`**：`test/setup/real-spawn.ts` 以模块导出留存，只有 `test/helpers/real-process.ts` 与 `test/setup/offline.ts` 引用；`src/**` 引用 `test/**` 由隔离闸拒绝，隔离闸（`isolationViolationsOf`）现覆盖动态 `import()`、副作用 `import`、`require`、多行 `export … from`。这是 lint 级依赖门，不是运行时沙箱。
+- **FaultFs `before` 钩子抛错**：包成 `FaultHookError`（保留 `cause`）、置 `dead`（该操作未执行）、登记到全局待查表，`test/setup/fault-hooks.ts` 的 `afterEach` 让该用例变红（业务代码 catch 吞掉也逃不掉）；`before` 只对变更类操作触发，读间隙注入需另设读钩子。
+- 小项：e2e 事实表比较改 `toEqual`（多重集相等）；`props-p0` 的排列键用下标破平并断言是排列；`ledger-child` 改自然退出；`relPath` 回归用例固定共同前缀行为。
+
+### 15.8 §10.3 链接核对 L2
+
+- 重新解析最终页面时，内联链接按 `[文本](目标 [标题])` 解析：目标为 `<…>` 或不含空白 / `)` 的连续字符，可选标题 `"…"` / `'…'` / `(…)`（与目标间有空白）。**带标题的链接现在也参与核对**（旧正则遇空格整条丢失 = fail-open）。围栏内不参与；`esc()` 转义后的 `\[ \] \( \)` 不构成链接。
+- **任何无法解析的 `](`（未闭合标题、缺右括号、无前导 `[`、标题后有多余内容）→ `E_RENDER_DANGLING_LINK{reason:'unparsable_link'}`**（fail-closed，退出码 5）。渲染器输出的页面里 `](` 只来自链接构造器（正文值经 `esc()` 转义），因此不会误伤。见证 `test/render/render.test.ts`；锚点 M-RENDER-LINKS。
+
+### 15.9 已知未处理（交 fixit）
+
+verdict 封口后到达的旁路上报（`double_dispatch` 等）仍无处落账；`E_BUDGET_VETO` 的 stderr 详情为空（违规明细只在账本）；评审第 4 份重要 4（无锁混读误报 CORRUPT 的只读路径有界重试）与重要 7（冲突页表格被空行打断、`slice(0,300)` 丢冲突值）按主代理裁定进 fixit，本块未做。
