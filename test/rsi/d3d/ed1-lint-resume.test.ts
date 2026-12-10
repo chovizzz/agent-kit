@@ -92,7 +92,7 @@ describe('ED1 lint × rsi auto resume(真 git + 真装配)', () => {
 
     // 负向:lint 仍坏 → 保持锁存,输出 probe 码(kit_rows),state 字节不变、B 不动
     const bad = await resume(e, T2 + 60_000);
-    expect(bad.code).toBe(1);
+    expect(bad.code, `${bad.err}${bad.out}`).toBe(1);
     expect(bad.err).toContain('RSI_AUTO_RESUME_BLOCKED reason=gate_internal probe=kit_rows');
     expect(await stateOf(e), 'lint 仍坏:state 字节不变(锁存)').toBe(locked);
     expect(await exists(breaker), 'lint 仍坏:B 不动').toBe(true);
@@ -121,7 +121,7 @@ describe('ED1 lint × rsi auto resume(真 git + 真装配)', () => {
     await remove(e.w.s.f.fx, stray);
     const locked = await stateOf(e);
     const r = await resume(e, T2 + 60_000, false);
-    expect(r.code).toBe(1);
+    expect(r.code, `${r.err}${r.out}`).toBe(1);
     expect(r.err).toContain('probe=unwired');
     expect(await stateOf(e)).toBe(locked);
   });

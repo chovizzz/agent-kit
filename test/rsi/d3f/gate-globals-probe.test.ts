@@ -17,7 +17,7 @@ import {
   type ProbeCode,
 } from '../../../src/rsi/personal/gate-probe.js';
 
-import { makeRepo, stubRedactor } from '../../atoms/helpers.js';
+import { GOOD_ATOM, makeRepo, OWNER_LINE, stubRedactor } from '../../atoms/helpers.js';
 import { KIT_TOML } from '../d3d/ed1-fixture.js';
 
 const okInputs = (): GateGlobalInputs => ({
@@ -87,6 +87,23 @@ describe('probeGateGlobals', () => {
       code: 'probe_timeout',
     });
     await new Promise((r) => setTimeout(r, 120));
+  });
+  it('超时后不再启动后续读口(迟到的步骤收尾后不继续读盘 / 扫 lint)', async () => {
+    let later = 0;
+    const g = {
+      ...okInputs(),
+      kitRows: () => new Promise<never[]>((r) => setTimeout(() => r([]), 60)),
+      budgetProfile: async () => {
+        later += 1;
+        return 'lite' as const;
+      },
+    };
+    expect(await probeGateGlobals(g, { timeoutMs: 15 })).toEqual({
+      ok: false,
+      code: 'probe_timeout',
+    });
+    await new Promise((r) => setTimeout(r, 150));
+    expect(later).toBe(0);
   });
   it('永不返回的成员 → probe_timeout', async () => {
     const g = { ...okInputs(), ledger: () => new Promise<never>(() => undefined) };
@@ -192,18 +209,27 @@ describe('makeGateGlobalInputs', () => {
     const g = makeGateGlobalInputs(depsOf().d);
     await expect(g.kitRows()).rejects.toThrow();
   });
-  it('kitRows 单点(lint error 分支,最小夹具):kit.toml 合法、仅 rules/ 下多一个散落文件(ATOM_PATH_LAYOUT)→ 抛;只删这个文件的对照 → 读成功(只差一个变量)', async () => {
-    const dirty = await makeRepo({ 'kit.toml': KIT_TOML, 'rules/stray.md': 'x\n' });
+  it('kitRows 单点(lint error 分支,最小夹具):kit.toml 合法、仅 rules/ 下多一个散落文件(ATOM_PATH_LAYOUT)→ 抛(cause = lint error 分支);只删这个文件的对照 → 读成功(只差一个变量)', async () => {
+    const base = { 'kit.toml': KIT_TOML, CODEOWNERS: OWNER_LINE, 'cases/x/case.yaml': 'name: x\n' };
+    const dirty = await makeRepo({
+      ...base,
+      'rules/team/good-atom.md': GOOD_ATOM,
+      'rules/stray.md': 'x\n',
+    });
     const gd = makeGateGlobalInputs(depsOf({ repoRoot: dirty.root, redactor: stubRedactor }).d);
-    await expect(gd.kitRows()).rejects.toThrow('kit rows lint error');
-    const clean = await makeRepo({ 'kit.toml': KIT_TOML });
+    const err = await gd.kitRows().then(
+      () => undefined,
+      (e: unknown) => e as { cause?: unknown },
+    );
+    expect(err, 'lint error → 抛').toBeDefined();
+    expect(err?.cause, '抛在 lint error 分支(不是 kit.toml / 合并分支)').toBe(
+      'kit rows lint error',
+    );
+    const clean = await makeRepo({ ...base, 'rules/team/good-atom.md': GOOD_ATOM });
     const gc = makeGateGlobalInputs(depsOf({ repoRoot: clean.root, redactor: stubRedactor }).d);
-    expect(await gc.kitRows()).toEqual([]);
+    expect(
+      (await gc.kitRows()).map((r) => r.id),
+      '对照:干净仓库读出该原子',
+    ).toHaveLength(1);
   });
-  it('kitRows 单点正向对照:本仓库根(lint 干净)读成功', async () => {
-    const root = path.resolve(import.meta.dirname, '../../..');
-    const g = makeGateGlobalInputs(depsOf({ repoRoot: root }).d);
-    const rows = await g.kitRows();
-    expect(Array.isArray(rows)).toBe(true);
-  }, 120_000);
 });

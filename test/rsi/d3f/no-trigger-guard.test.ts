@@ -25,7 +25,8 @@ async function walk(d: string): Promise<string[]> {
 const rel = (f: string): string => path.relative(SRC, f).split(path.sep).join('/');
 async function mentions(code: string): Promise<string[]> {
   const hits: string[] = [];
-  for (const f of await walk(SRC)) if ((await readText(f)).includes(`'${code}'`)) hits.push(rel(f));
+  for (const f of await walk(SRC))
+    if ((await readText(f)).match(new RegExp(`['"\`]${code}['"\`]`)) !== null) hits.push(rel(f));
   return hits.sort();
 }
 

@@ -59,8 +59,11 @@ export async function probeGateGlobals(
     ['records_unreadable', () => g.residents(), 'array'],
     ['ledger_unreadable', () => g.ledger(), 'any'],
   ];
+  // 超时后不再启动后续读口(迟到的当前步骤仍会收尾,但不会继续扫后面的 lint / 读盘)
+  let timedOut = false;
   const run = async (): Promise<ProbeResult> => {
     for (const [code, fn, shape] of steps) {
+      if (timedOut) return { ok: false, code: 'probe_timeout' };
       let v: unknown;
       try {
         v = await fn();
@@ -76,10 +79,10 @@ export async function probeGateGlobals(
   };
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<ProbeResult>((resolve) => {
-    timer = setTimeout(
-      () => resolve({ ok: false, code: 'probe_timeout' }),
-      opts.timeoutMs ?? GATE_PROBE_TIMEOUT_MS,
-    );
+    timer = setTimeout(() => {
+      timedOut = true;
+      resolve({ ok: false, code: 'probe_timeout' });
+    }, opts.timeoutMs ?? GATE_PROBE_TIMEOUT_MS);
   });
   const running = run();
   // 超时后迟到的拒绝不得成为 unhandledRejection(超时本身已是「仍成立」)
