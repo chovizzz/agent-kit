@@ -14,7 +14,7 @@ import {
   evaluateGrowth,
   isGrowthPass,
 } from '../../../src/rsi/personal/stage/growth.js';
-import { ROOT, closureOf } from '../closure-util.js';
+import { ROOT, closureOf, identHits } from '../closure-util.js';
 import { STAGE_ALL, openBoth, readers } from '../stage/c1-fixture.js';
 
 describe('d1_creation_always_refused_with_reason', () => {
@@ -61,10 +61,18 @@ describe('d1_creation_always_refused_with_reason', () => {
     }
   });
 
-  it('creation-extra.ts 不在 worker / 严格入口闭包里(只有 D3 的 readers 装配会引用它);文件只 import type', () => {
+  it('creation-extra.ts 不在 worker / 严格入口的**运行时**闭包里;恒拒默认 REFUSING_CREATION_EXTRA 不被任何生产装配引用(D3d 的真实现只 import type 端口);文件只 import type', () => {
     for (const entry of ['src/rsi/assemble-worker.ts', 'src/rsi/personal/candidate-step.ts']) {
-      const c = closureOf([entry], { includeTypes: true });
-      expect(c.files.has('src/rsi/personal/creation-extra.ts'), entry).toBe(false);
+      const rt = closureOf([entry]);
+      expect(rt.files.has('src/rsi/personal/creation-extra.ts'), entry).toBe(false);
+      // 含类型口径(D3d 订正):端口类型经真实现(growth/creation-extra-real.ts、growth/readers.ts)可达,但恒拒默认值的标识符不得出现在定义文件之外
+      const withTypes = closureOf([entry], { includeTypes: true });
+      expect(
+        identHits(withTypes, ['REFUSING_CREATION_EXTRA']).filter(
+          (h) => !h.startsWith('src/rsi/personal/creation-extra.ts:'),
+        ),
+        entry,
+      ).toEqual([]);
     }
     const src = readTextSync(path.join(ROOT, 'src/rsi/personal/creation-extra.ts'));
     expect(src).toMatch(/import type \{ CheckResult \}/);

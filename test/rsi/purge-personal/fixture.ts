@@ -35,14 +35,21 @@ export const F2: PurgeFrozenSet = {
 };
 
 type Active = Exclude<PersonalPurgeRecord, { state: 'absent' }>;
-const common = (o: { plan_gen?: number; frozen?: PurgeFrozenSet; old_head?: string } = {}) => ({
+type Common = {
+  plan_gen?: number;
+  frozen?: PurgeFrozenSet;
+  old_head?: string;
+  /** W0-40第 8 条:已发生过 CAS(只有 frozen / reduced / planned_rewrite 可选带;rewritten / verified / cleaned 恒带) */
+  rewritten_once?: true;
+};
+const common = (o: Common = {}) => ({
   op_id: OP,
   plan_gen: o.plan_gen ?? 1,
   taint_runs_sha256: SHA,
   frozen: o.frozen ?? F1,
   old_head: o.old_head ?? OLD,
+  ...(o.rewritten_once === true ? { rewritten_once: true as const } : {}),
 });
-type Common = { plan_gen?: number; frozen?: PurgeFrozenSet; old_head?: string };
 
 export const frozen = (o: Common = {}): Active => ({
   state: 'frozen',
@@ -62,18 +69,21 @@ export const planned = (o: Common = {}): Active => ({
 export const rewritten = (o: Common = {}): Active => ({
   state: 'rewritten',
   ...common(o),
+  rewritten_once: true as const,
   target_tip: TIP,
 });
 export const SNAP = { tip: TIP, refs_sha256: SHA, reflog_sha256: SHA, roots_sha256: SHA } as const;
 export const verified = (o: Common = {}): Active => ({
   state: 'verified',
   ...common(o),
+  rewritten_once: true as const,
   target_tip: TIP,
   verified: { ...SNAP },
 });
 export const cleaned = (o: Common = {}): Active => ({
   state: 'cleaned',
   ...common(o),
+  rewritten_once: true as const,
   target_tip: TIP,
   verified: { ...SNAP },
 });

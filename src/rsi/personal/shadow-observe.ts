@@ -20,8 +20,12 @@ import type { ShadowObservation, ShadowObserver } from './shadow-count.js';
 
 export interface ShadowObserverDeps {
   io: IoContext;
-  /** 当前配置下的归属分类:`P` = 采集中(`classifierFor(io, cfg)` 的结果) */
-  classify(projectKey: string): Promise<'P' | 'X' | 'U'>;
+  /**
+   * 当前配置下的归属分类器工厂:`P` = 采集中。**每次 `observe()` 只调用一次**,该次观测内全部会话共用这一个分类器(= 同一份索引快照);
+   * 跨 `observe()` 调用是否重读由工厂决定(闸的 replay 传「每次现建」的工厂,W0-40 第 13 / 17 条;shadow 恢复可传实例内记忆的分类器)。
+   * 不能按会话逐次现读:中途换了排除项会拼出任一快照都不会给的计数(D3d 第 7 轮 R1-1)。
+   */
+  classifier(): Promise<(projectKey: string) => Promise<'P' | 'X' | 'U'>>;
   redactor: Pick<Redactor, 'pass2'>;
   /** 分组账里出现过的标记(assign 行 `marker` 非空);账读不了 → 抛错 */
   ledgerMarkers(): Promise<ReadonlySet<string>>;
@@ -52,10 +56,11 @@ export function makeShadowObserver(d: ShadowObserverDeps): ShadowObserver {
   return {
     async observe(sinceIso: string): Promise<ShadowObservation> {
       const stats = await loadStats(d.io, sinceIso);
+      const classify = await d.classifier();
       let markers: ReadonlySet<string> | undefined;
       const sessions: { session_ref: string; ts: string }[] = [];
       for (const s of stats) {
-        if ((await d.classify(s.project_key)) !== 'P') continue;
+        if ((await classify(s.project_key)) !== 'P') continue;
         const kind = classifyMarkerRetrieval(s.rsi_markers);
         if (kind === 'multi_marker') continue;
         if (kind === 'ok') {

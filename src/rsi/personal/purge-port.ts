@@ -138,7 +138,7 @@ function isAncestor(git: ClosedGit, anc: string, desc: string): boolean {
 
 /**
  * R2 的校验:F 里每个候选在 `head` 的树里读到的权威记录必须是终态;返回仍非终态的 id。
- * `head` 树里缺记录**不等于**已到终态(W0-33 第 9 条①):只有该 id 在 `head` 可达历史里一个版本也没有、**且此前换过代**(`afterRewrite`,即 `plan_gen > 1`:
+ * `head` 树里缺记录**不等于**已到终态(W0-33 第 9 条①):只有该 id 在 `head` 可达历史里一个版本也没有、**且此前换过代**(`afterRewrite`,即 journal 的 `rewritten_once === true`——**已发生过 CAS**,不是 `plan_gen > 1`:E1 换代发生在 CAS 之前,不证明任何改写发生过;W0-40第 8 条:
  * 第 1 代之后才可能发生过改写,记录因此被前一代改写移除)才放行,否则取离 `head` 最近的存在版本判终态——只在 tip 删记录、候选文件仍在的历史不会因此被改写。
  * 第 1 代里「历史从未出现」不是「已被移除」的证明(F 在 R1 取自当时的历史,之后被外部重置 / 重定基线才会出现):fail-closed `history_unclassifiable`。
  */
@@ -277,7 +277,7 @@ async function edge(
 
   if (rec.state === 'frozen') {
     // ---- frozen → reduced(R2 的校验:F 全终态;凭据与回滚由既有 taint 管线在 P 步写)----
-    const pending = nonTerminal(git, head, rec.frozen.ids, rec.plan_gen > 1);
+    const pending = nonTerminal(git, head, rec.frozen.ids, rec.rewritten_once === true);
     if (pending.length > 0) return stay('rollback_pending');
     return { kind: 'edge', next: { ...rec, state: 'reduced', target_tip: null } };
   }
@@ -297,6 +297,8 @@ async function edge(
         frozen: union,
         old_head: atHead,
         target_tip: null,
+        // E1 继承原值、E2 继承 `true`(W0-40第 8 条):换代本身不证明发生过 CAS
+        ...(from.rewritten_once === true ? { rewritten_once: true as const } : {}),
       },
     };
   };
@@ -340,9 +342,16 @@ async function planned(
 ): Promise<PersonalAdvance> {
   const taintHash = runsHash(a.taintRuns);
   // 交接判定(`openPersonalRepo` 已先 `recoverCommitJournal`):`= target_tip` 或为其后代 → 那次 CAS 已发生;`target_tip` 是 R3 新建对象,
-  // 不可能是 `old_head` 的祖先,所以该判据不会把分叉误当已提交。`target_tip === old_head`(改写后与原历史逐字相同)时没有 CAS 可做,也走这一支
-  if (head === rec.target_tip || (head !== rec.old_head && isAncestor(git, rec.target_tip, head))) {
-    return { kind: 'edge', next: { ...rec, state: 'rewritten' } };
+  // 不可能是 `old_head` 的祖先,所以该判据不会把分叉误当已提交。
+  // `rewritten_once` = 「已发生过 CAS」(W0-40第 8 条):`target_tip === old_head`(改写后与原历史逐字相同)时 `head === target_tip` 无法区分「CAS 已做」与「尚未做」,
+  // 交接不能证明任何 CAS——**不走交接**,落到下面照常做一次真 CAS(`update-ref target old` 在值相同时是一次有效的比较并交换),由 `committed` 分支置真;
+  // 此时 `head` 若是 `old_head` 的后代(期间别的写者提交)走 replan,其余为分叉
+  const noopRewrite = rec.target_tip === rec.old_head;
+  if (
+    !noopRewrite &&
+    (head === rec.target_tip || (head !== rec.old_head && isAncestor(git, rec.target_tip, head)))
+  ) {
+    return { kind: 'edge', next: { ...rec, state: 'rewritten', rewritten_once: true as const } };
   }
   if (head !== rec.old_head) {
     // 第三个值:`old_head` 的后代(期间别的写者提交)→ T2 / E1;其余 = 分叉
@@ -368,7 +377,9 @@ async function planned(
         checkRewritable(git); // R0 再核:CAS 与 R3 之间不得出现别的引用(`PurgeHistoryError` 原样传播 → 停留,引用不动)
         const disc = discover(git, [rec.old_head], a.taintRuns, rec.frozen);
         if (!frozenCovers(rec.frozen, disc.frozen)) throw new BeforeRefUpdateDenied('new_member');
-        if (nonTerminal(git, rec.old_head, rec.frozen.ids, rec.plan_gen > 1).length > 0) {
+        if (
+          nonTerminal(git, rec.old_head, rec.frozen.ids, rec.rewritten_once === true).length > 0
+        ) {
           throw new BeforeRefUpdateDenied('member_not_terminal');
         }
         if (taintHash !== rec.taint_runs_sha256) throw new BeforeRefUpdateDenied('taint_changed');
@@ -380,7 +391,7 @@ async function planned(
   });
   switch (r.status) {
     case 'committed':
-      return { kind: 'edge', next: { ...rec, state: 'rewritten' } };
+      return { kind: 'edge', next: { ...rec, state: 'rewritten', rewritten_once: true as const } };
     case 'denied': {
       if (denial.code === 'plan_mismatch') return stay('personal_record_invalid');
       // T4:新成员 / 成员非终态 / taint 变化 → E1,整体回 R2(重新发现的 F′ 取并集)
@@ -503,6 +514,7 @@ async function verifiedStep(
       frozen: rec.frozen,
       old_head: rec.old_head,
       target_tip: rec.target_tip,
+      rewritten_once: true as const,
     },
   };
   if (head !== rec.target_tip && !isAncestor(git, rec.target_tip, head)) {

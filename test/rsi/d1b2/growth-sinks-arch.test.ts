@@ -895,6 +895,8 @@ export function commitPersonalImports(file: string, text: string): { alias: bool
  *  - `candidate-step.ts:runPersonalStep`:创建提交(钩子数据流另验);
  *  - `candidate-apply.ts:applyIn`:`applyEvent` 的内部实现,只被 `applyEvent` 调用(下面反查),钩子只来自 `applyEvent` 的 claim(减影响事件无钩子);
  *  精确白名单(不是增影响汇点):
+ *  - `assemble-growth.ts:makeGrowthStep`(D3d,W0-40 第 4 条;**精确白名单新增一项**):S3 的 `store.commit` **透传壳**——`round.writeAdapter('candidate_record', (spec) => k.auth.commit(spec))`,
+ *    原样转发整份 spec(含 `beforeRefUpdate`),自己不构造提交、不丢不改钩子(形状另验:下面「S3 透传壳的形状与钩子数据流」);提交的钩子仍只来自 `runPersonalStep` 里 claim 得到的那个;
  *  - `candidate-repo.ts:personalRepoStore`:`AuthoritativeStore.commit` 的适配器,原样转发调用方的 spec(含钩子,下面验实参就是 `spec`),自己不构造提交;
  *  - `creation-audit-settle.ts:settleCreationAudits`(W0-32,AUD;**W0-30 第 7 条精确白名单的修订**):创建审计待办的结算,删掉记录里的 `creation_audit_pending` 一个可选键;
  *    不动 lifecycle / deploy / rollback、不带钩子、只用新鲜读的记录(形状另验:下面「待办结算写者的形状」),只收紧;
@@ -906,6 +908,7 @@ const AUTH_EXITS_ALLOWED: readonly string[] = [
   'src/rsi/personal/candidate-apply.ts:applyIn:commit',
   'src/rsi/personal/creation-audit-settle.ts:settleCreationAudits:commit',
   'src/rsi/personal/candidate-repo.ts:personalRepoStore:commit_personal',
+  'src/rsi/assemble-growth.ts:makeGrowthStep:commit',
   'src/rsi/personal/rollback-repo.ts:personalRepoRemoval:commit_personal',
   'src/rsi/store/apply-once.ts:createKeyedEffectSink:commit',
   'src/rsi/store/apply-once.ts:createLedgerRecovery:commit',
@@ -992,6 +995,108 @@ describe('④ 权威写出口反查:调用者 ⊆ 登记汇点 ∪ 精确白名�
     );
     expect(calls).toHaveLength(1);
     expect(removalSpecProblems(calls[0] as ts.CallExpression, rem)).toEqual([]);
+  });
+
+  it('S3 透传壳的形状与钩子数据流(D3d):assemble-growth 里唯一的 commit 调用是 writeAdapter 包装壳里「原样转发壳参数」;改成构造 / 丢弃 / 改写 spec 即红(正向对照)', () => {
+    const problems = (file: string, text: string): string[] => {
+      const sf = parse(file, text);
+      const calls = findAll(sf, isCall).filter(
+        (c) => ts.isPropertyAccessExpression(c.expression) && c.expression.name.text === 'commit',
+      );
+      if (calls.length !== 1) return [`commit 调用数 ${calls.length} ≠ 1`];
+      const call = calls[0] as ts.CallExpression;
+      const out: string[] = [];
+      const arrow = call.parent;
+      if (!ts.isArrowFunction(arrow) || arrow.body !== call) return ['commit 不是箭头壳的表达式体'];
+      const param = arrow.parameters[0];
+      if (arrow.parameters.length !== 1 || param === undefined || !ts.isIdentifier(param.name))
+        out.push('壳必须恰有一个标识符形参');
+      const arg = call.arguments[0];
+      if (
+        call.arguments.length !== 1 ||
+        arg === undefined ||
+        !ts.isIdentifier(arg) ||
+        arg.text !== (param?.name as ts.Identifier | undefined)?.text
+      )
+        out.push('commit 的实参必须恰为壳形参(原样转发,不构造 / 不展开 / 不改写)');
+      const wrap = arrow.parent;
+      if (
+        !ts.isCallExpression(wrap) ||
+        wrap.arguments[1] !== arrow ||
+        wrap.expression.getText(sf) !== 'round.writeAdapter' ||
+        !ts.isStringLiteralLike(wrap.arguments[0] as ts.Node) ||
+        (wrap.arguments[0] as ts.StringLiteral).text !== 'candidate_record'
+      )
+        out.push("壳必须是 round.writeAdapter('candidate_record', …) 的第二个实参");
+      // 绑定到**实际的 store.commit**(R5-2):接收者恰为 `k.auth`;壳是 `const store = { commit: <壳> }` 的 `commit` 属性值;
+      // 该 `store` 作为同名简写属性进入 StepDeps 字面量(壳不能是闲置的局部值,而实际 store.commit 另接别的函数)
+      if (
+        !ts.isPropertyAccessExpression(call.expression) ||
+        call.expression.expression.getText(sf) !== 'k.auth'
+      )
+        out.push('commit 的接收者必须恰为 k.auth');
+      const prop = wrap.parent;
+      if (
+        !ts.isPropertyAssignment(prop) ||
+        !ts.isIdentifier(prop.name) ||
+        prop.name.text !== 'commit' ||
+        prop.initializer !== wrap
+      ) {
+        out.push('壳必须是 store 对象字面量的 commit 属性值');
+      } else {
+        const obj = prop.parent;
+        const decl = ts.isObjectLiteralExpression(obj) ? obj.parent : undefined;
+        if (
+          decl === undefined ||
+          !ts.isVariableDeclaration(decl) ||
+          decl.initializer !== obj ||
+          !ts.isIdentifier(decl.name) ||
+          decl.name.text !== 'store' ||
+          obj.properties.filter(
+            (q) => ts.isPropertyAssignment(q) && q.name.getText(sf) === 'commit',
+          ).length !== 1 ||
+          obj.properties.some((q) => ts.isSpreadAssignment(q))
+        )
+          out.push('commit 壳所在的对象必须是 `const store = { … }`(commit 恰一个、无展开)');
+        else if (
+          findAll(sf, ts.isShorthandPropertyAssignment).filter(
+            (q) =>
+              q.name.text === 'store' &&
+              ts.isVariableDeclaration(q.parent.parent) &&
+              ts.isIdentifier(q.parent.parent.name) &&
+              q.parent.parent.name.text === 'stepDeps',
+          ).length !== 1
+        )
+          out.push('store 必须以同名简写属性恰一次进入 `const stepDeps = { … }` 字面量');
+      }
+      // 钩子数据流:源码里没有任何对 beforeRefUpdate 的改写 / 构造(钩子只在 runPersonalStep 内由 claim 得到)
+      if (findAll(sf, ts.isIdentifier).some((i) => i.text === 'beforeRefUpdate'))
+        out.push('assemble-growth 不得出现 beforeRefUpdate(丢 / 改 / 自造钩子)');
+      return out;
+    };
+    const real = readTextSync(path.join(ROOT, 'src/rsi/assemble-growth.ts'));
+    expect(problems('src/rsi/assemble-growth.ts', real)).toEqual([]);
+    const shell = (w: string): string =>
+      `const f = (round: R, k: K) => { const store = { commit: ${w} }; const stepDeps = { store }; return stepDeps; };`;
+    const good = shell("round.writeAdapter('candidate_record', (spec) => k.auth.commit(spec))");
+    expect(problems('v.ts', good)).toEqual([]);
+    for (const bad of [
+      shell(
+        "round.writeAdapter('candidate_record', (spec) => k.auth.commit({ ...spec, beforeRefUpdate: undefined }))",
+      ),
+      shell("round.writeAdapter('candidate_record', (spec) => k.auth.commit({ ...spec }))"),
+      shell("round.writeAdapter('candidate_record', (spec) => k.auth.commit(other))"),
+      shell('(spec: S) => k.auth.commit(spec)'),
+      shell("round.writeAdapter('effects', (spec) => k.auth.commit(spec))"),
+      'const f = (k: K, a: S, b: S) => [k.auth.commit(a), k.auth.commit(b)];',
+      // R5-2:接收者不是 k.auth / 壳闲置、实际 store.commit 另接别的函数 / store 没有进 StepDeps
+      shell("round.writeAdapter('candidate_record', (spec) => other.auth.commit(spec))"),
+      shell("round.writeAdapter('candidate_record', (spec) => k.working.commit(spec))"),
+      "const f = (round: R, k: K) => { const unused = round.writeAdapter('candidate_record', (spec) => k.auth.commit(spec)); const store = { commit: other }; const stepDeps = { store }; return stepDeps; };",
+      "const f = (round: R, k: K) => { const store = { commit: round.writeAdapter('candidate_record', (spec) => k.auth.commit(spec)) }; const stepDeps = { store: other }; return stepDeps; };",
+      "const f = (round: R, k: K) => { const store = { commit: round.writeAdapter('candidate_record', (spec) => k.auth.commit(spec)), ...more }; const stepDeps = { store }; return stepDeps; };",
+    ])
+      expect(problems('v.ts', bad), bad).not.toEqual([]);
   });
 
   it('D3a:改写写者的别名检测有效(反向对照):具名 import 别名 / 当值传递 / 再导出各被登记,不改名的 import 与直接调用不登记', () => {

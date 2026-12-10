@@ -1030,7 +1030,7 @@ export const V1_W5_MUTATIONS: readonly V1W5Mutation[] = [
   {
     id: 'shadow-observe-excluded-project-counted',
     clause: 'R21-1.7 ②:属「采集中」项目(X / U 不计)',
-    edits: [off(SOBS, "if ((await d.classify(s.project_key)) !== 'P') continue;")],
+    edits: [off(SOBS, "if ((await classify(s.project_key)) !== 'P') continue;")],
     tests: [T_SHADOW],
     expectRed: ['「有观测会话」资格'],
     mustKill: ['「有观测会话」资格'],

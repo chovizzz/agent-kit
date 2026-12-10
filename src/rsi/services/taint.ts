@@ -27,6 +27,7 @@ import {
   type RsiServiceCtx,
   type TaintResumeOutcome,
   type TaintScanOutcome,
+  type TaintScanReport,
   type TaintScanSource,
 } from '../types.js';
 import { classifierFor, loadSigKeys, readIndex } from './attribution.js';
@@ -270,6 +271,17 @@ export async function taintNewlyExcludedWith(
   source: TaintScanSource,
   hooks: ServiceHooks = {},
 ): Promise<TaintScanOutcome> {
+  const r = await taintNewlyExcludedReportWith(ctx, lock, source, hooks);
+  return { runsMarked: r.runsMarked, promotesMarked: r.promotesMarked };
+}
+
+/** 同 {@link taintNewlyExcludedWith},另报「扫描是否完整」(`TaintScanReport`);既有调用点不变,只有 G6 重扫证据的装配用本函数 */
+export async function taintNewlyExcludedReportWith(
+  ctx: RsiServiceCtx,
+  lock: RsiLockHandle,
+  source: TaintScanSource,
+  hooks: ServiceHooks = {},
+): Promise<TaintScanReport> {
   await assertLockBelongs(ctx, lock);
   await assertStagingCounts(ctx.io);
   const w = new Writer(ctx.io, lock, hooks);
@@ -280,6 +292,7 @@ export async function taintNewlyExcludedWith(
   }
   const fresh: Target[] = [];
   let journalPromotes: readonly string[] = [];
+  let scanComplete = true;
   if (source.source === 'purge') {
     journalPromotes = source.journal.taint_targets.promotes;
     for (const id of source.journal.taint_targets.runs) {
@@ -290,7 +303,9 @@ export async function taintNewlyExcludedWith(
       fresh.push({ kind: 'run', id, reason: 'purge' });
     }
   } else {
-    for (const id of await findExcludedRuns(ctx, tainted)) {
+    const found = await findExcludedRuns(ctx, tainted);
+    scanComplete = found.complete;
+    for (const id of found.ids) {
       tainted.set(id, 'exclude');
       fresh.push({ kind: 'run', id, reason: 'exclude' });
     }
@@ -299,24 +314,26 @@ export async function taintNewlyExcludedWith(
     (t) => t.reason !== null,
   );
   const done = await execute(w, [...fresh, ...promotes], nowOf(ctx));
-  return { runsMarked: done.runsCreated, promotesMarked: done.promotesCreated };
+  return { runsMarked: done.runsCreated, promotesMarked: done.promotesCreated, scanComplete };
 }
 
 /** 只读:命中 X 的、还没标记的 run id(升序) */
 async function findExcludedRuns(
   ctx: RsiServiceCtx,
   tainted: ReadonlyMap<string, TaintReason>,
-): Promise<string[]> {
+): Promise<{ ids: string[]; complete: boolean }> {
   const cfg = await loadRsiConfig({ home: ctx.io.hostEnv['HOME'] });
   if (cfg.status === 'off') {
     const g = privacyGate(cfg);
     if (g.kind === 'deny') throw new RsiFailClosedError(g.reason);
-    return []; // 没有 [rsi]:没有排除可言
+    return { ids: [], complete: true }; // 没有 [rsi]:没有排除可言
   }
   if (cfg.block !== null) throw new RsiFailClosedError(cfg.block);
   const index = await readIndex(ctx.io);
-  if (index.kind !== 'ok') return [];
-  const classify = await classifierFor(ctx.io, cfg);
+  // 索引不可用 = 算不出 X:零命中但**未完整扫描**(归属闸另管 U;G6 重扫证据据此不记 done)
+  if (index.kind !== 'ok') return { ids: [], complete: false };
+  // 与上面的预检用同一份索引快照(不再读第二次:第二次读到 bad 会把全部 key 判 U,仍记 done)
+  const classify = await classifierFor(ctx.io, cfg, index);
   const evidence = new Map<string, Set<string>>();
   const needed = new Set<string>();
   for (const id of await listStaging(ctx.io, 'run')) {
@@ -328,14 +345,21 @@ async function findExcludedRuns(
   }
   const keys = await loadSigKeys(ctx.io, needed);
   const hits: string[] = [];
+  // 证据 sig 在信号库里查不到 project_key = 无法判断它是否属于 X(被轮转 / 被清理 / 从未落盘):不跳过当作「不命中」,整轮标记**未完整扫描**
+  // (G6 重扫证据据此不记 done;已命中的仍照常标记——命中是肯定证据,缺项只影响「没有更多命中」的结论)
+  let complete = true;
   for (const [id, sigs] of [...evidence].sort((a, b) => (a[0] < b[0] ? -1 : 1))) {
+    let hit = false;
     for (const s of sigs) {
       const key = keys.get(s);
-      if (key !== undefined && (await classify(key)) === 'X') {
-        hits.push(id);
-        break;
+      if (key === undefined) {
+        complete = false;
+        continue;
       }
+      // 命中后不提前退出:同一 run 里排在后面的缺项仍要记 incomplete(完整性与证据遍历顺序无关)
+      if (!hit && (await classify(key)) === 'X') hit = true;
     }
+    if (hit) hits.push(id);
   }
-  return hits;
+  return { ids: hits, complete };
 }

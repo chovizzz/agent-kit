@@ -7,11 +7,12 @@
 import * as path from 'node:path';
 import ts from 'typescript';
 import { describe, expect, it, vi } from 'vitest';
+import { SLOW_TEST_TIMEOUT_MS } from '../../../vitest.config.js';
 import { readDir, readTextSync } from '../../../src/io/read-fs.js';
 import { ROOT } from '../closure-util.js';
 
 // 全仓 AST 扫描在负载高的验证机上较慢
-vi.setConfig({ testTimeout: 120_000 });
+vi.setConfig({ testTimeout: SLOW_TEST_TIMEOUT_MS });
 
 const INTERNAL = ['rsi/store/ledger-merge', 'rsi/store/backend', 'rsi/store/compaction-port'];
 const ALLOWED_PREFIXES = ['src/rsi/store/', 'test/rsi/store/'];

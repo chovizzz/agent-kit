@@ -177,7 +177,10 @@ describe('W9a 判官裁决判定:来源与读失败的取值表', () => {
           late = resolve;
         }),
     );
-    const s = await evaluateJudgeSignal(LINK, src, env, { budgetMs: 20 });
+    // 读永不返回,超时一定发生;预算只需大于「进入 read 之前」的调度抖动。原先 20ms 在高负载验证机上
+    // 会在调用 read 之前就耗尽(走 remaining<=0 分支,sig 未赋值)——那条分支由下一个用例单独覆盖。
+    const s = await evaluateJudgeSignal(LINK, src, env, { budgetMs: 500 });
+    expect(sig, 'read 应在预算内被调用').toBeDefined();
     expect(pick(s as JudgeNone)).toEqual({
       reason: 'unreadable',
       display: 'invalid',
@@ -203,6 +206,22 @@ describe('W9a 判官裁决判定:来源与读失败的取值表', () => {
       { budgetMs: 2000 },
     );
     expect(quick.kind).toBe('signal');
+  });
+
+  it('进入读之前预算已耗尽 → unreadable(timeout),不调用 read', async () => {
+    let calls = 0;
+    const src = fakeSource(() => {
+      calls++;
+      return okRead(sessionJudged({ verdict: 'reject' }));
+    });
+    const s = await evaluateJudgeSignal(LINK, src, env, { budgetMs: 0 });
+    expect(pick(s as JudgeNone)).toEqual({
+      reason: 'unreadable',
+      display: 'invalid',
+      growth: 'indeterminate',
+      why: 'timeout',
+    });
+    expect(calls).toBe(0);
   });
 });
 

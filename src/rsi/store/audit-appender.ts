@@ -40,7 +40,9 @@ export interface AuditState {
 }
 
 /** 读审计文件 + 水位线:坏行 / 重复键 / 压缩不受支持 = 抛(fail-closed);撕裂尾不抛(`cls.kind === 'torn_tail'`) */
-export async function loadAuditState(port: AuditAppendPort): Promise<AuditState> {
+export async function loadAuditState(
+  port: Pick<AuditAppendPort, 'readAudit' | 'readWatermark'>,
+): Promise<AuditState> {
   const read = await port.readAudit();
   const cls =
     read.kind === 'missing'

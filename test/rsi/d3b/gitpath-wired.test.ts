@@ -67,8 +67,8 @@ describe('能力键', () => {
       expect(PRODUCTION_CAPABILITY_TABLE[k]).toBe(true);
       expect(RSI_PRODUCTION_WIRED_CAPS.has(k)).toBe(true);
     }
-    // fp_key 不在本块(调用点归 D3d):不得被顺手加进来
-    expect([...RSI_ASSEMBLY_CAPS]).not.toContain('fp_key');
+    // fp_key 不在 D3b(调用点归 D3d):D3b 合并时不得出现;D3d(W0-40第 7 条)作为独立键加入,真假由 c1b-assemble 的 pin 列表钉住
+    expect([...RSI_ASSEMBLY_CAPS].filter((k) => k === 'fp_key')).toEqual(['fp_key']);
   });
 });
 

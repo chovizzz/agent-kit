@@ -254,7 +254,8 @@ export const V1_W0_MUTATIONS: readonly V1W0Mutation[] = [
       },
     ],
     tests: [W0],
-    expectRed: ['正向:treat / control / 各 excluded 原因 / 探针行'],
+    // W0e(#73)之后的 `W0-18 探针行绑定代号与票号` 用例也用 reason='admission_probe' 构造探针行:枚举漏掉它时同样红(首轮 d3d1-o6 实测;与 D3d 改动无关,是旧表漏更新)
+    expectRed: ['正向:treat / control / 各 excluded 原因 / 探针行', 'W0-18 探针行绑定代号与票号'],
     mustKill: ['正向:treat / control / 各 excluded 原因 / 探针行'],
   },
   {

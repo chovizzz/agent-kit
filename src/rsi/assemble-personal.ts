@@ -30,6 +30,7 @@ import { writeRsiFileAtomic } from './canary/atomic-write.js';
 import { reconcileCaches } from './canary/canary-reconcile.js';
 import { CANARY_FILES } from './canary/files.js';
 import { readCanaryDoc } from './canary/permit-read.js';
+import { buildRsiPolicy, policyFingerprint } from './config.js';
 import { RsiLockError } from './lock-error.js';
 import type { RsiLockHandle } from './lock.js';
 import { RSI_DIR_OWNER, RSI_FILE_OWNER, rsiDirReadonly } from './lock-read.js';
@@ -43,16 +44,23 @@ import {
   type TriggerFacts,
 } from './personal/breaker.js';
 import type { EnvReader, StepEnv, WorkingStore } from './personal/candidate-ports.js';
-import { personalRepoStore } from './personal/candidate-repo.js';
+import {
+  personalRepoPureReader,
+  personalRepoStore,
+  type PureRecordsReader,
+} from './personal/candidate-repo.js';
 import { openPersonalRepo, type PersonalLocks, type PersonalRepoDeps } from './personal/commit.js';
 import { newLayerRecorder } from './personal/effects-layers.js';
 import { legacyKeyedEffects } from './personal/effects-adapter.js';
+import { makeNearSourceFor } from './assemble-near.js';
+import type { GitSpawn } from './personal/read/git-readonly.js';
 import { keyedAuditSink, recoverTerminalEffects } from './personal/effects-recover.js';
 import { isSealedInterval, type EntrySeal } from './personal/entry-stamp.js';
 import { onAnalysisOutcome } from './personal/harm-chain.js';
 import { ownerRepoFingerprints, personalHome } from './personal/home-state.js';
 import { makeJudgeEvaluate, makeJudgeReduceSlot } from './personal/judge-reduce.js';
-import type { JudgeReduceReport, JudgeReduceSlot } from './personal/judge-slot.js';
+import type { JudgeGrowthSlot, JudgeReduceReport, JudgeReduceSlot } from './personal/judge-slot.js';
+import { readEntryGen } from './personal/read/entry-gen-read.js';
 import { makeProposalJudgeSource, type JudgeAttribution } from './personal/read/judge-source.js';
 import type { PersonalLockHandle } from './personal/personal-lock.js';
 import {
@@ -116,12 +124,14 @@ import { createTaintScanner } from './personal/steps/taint-scan.js';
 import { classifierFor, readRsiFixed } from './services/attribution.js';
 import { readPurgeJournal } from './services/purge-journal.js';
 import { isStagingId, listStaging, probeStagingDir, readMark } from './services/staging.js';
-import { taintNewlyExcludedWith } from './services/taint.js';
+import { taintNewlyExcludedReportWith } from './services/taint.js';
 import { parseRsiStateDoc } from './state.js';
 import { compactorOf } from './store/compactor.js';
 import { createReconcileSource } from './store/reconcile-source.js';
 import { safeStoreFs } from './store/fs-port.js';
-import type { LockCap } from './store/ports.js';
+import type { LockCap, SealRegion } from './store/ports.js';
+import { newRoundFacts, type RoundFacts } from './personal/growth/round-facts.js';
+import { makeJudgeGrowthSlot } from './personal/judge-reduce.js';
 import { assembleRsiStore, type RsiStore } from './store/store.js';
 import { RsiFailClosedError, type RsiServiceCtx } from './types.js';
 
@@ -144,6 +154,11 @@ export interface StepsAssemblyDeps {
   readonly toolkit: PersonalToolkit;
   /** 本轮取到的**原始**个人锁句柄(取锁闭包捕获;`HeldPersonal` 包装不外泄) */
   rawPersonal(): PersonalLockHandle | null;
+  /**
+   * 受限只读 git 的出口(near 来源的 HEAD 原子读用;生产 = `resolveWiredGitPath` + `productionGitSpawn`,由 `assembleWorkerStage` 注入)。
+   * 缺省(单测里的字面量)= 未装配:`near` 仍传,读 `unreadable` → 含黑名单的批次 deferred(绝不回落 `[]`)。
+   */
+  readonly git?: { path(): Promise<string | null>; spawn: GitSpawn };
   /**
    * W9b 注入点(测试 / 特殊装配用):给了就用它;**缺省 = 生产实现**(`makeJudgeReduceSlot`,读端口现算归属,见 `makeBothPorts`)。
    * 想要「判决不可用」的行为,注入一个报告 `unavailable: true` 的槽。
@@ -173,7 +188,7 @@ async function needRsiDir(io: IoContext): Promise<string> {
   if (d === null) throw new RsiLockError('state_dir_unsafe');
   return d;
 }
-async function present(file: string): Promise<boolean> {
+export async function present(file: string): Promise<boolean> {
   try {
     await lstat(file);
     return true;
@@ -182,12 +197,20 @@ async function present(file: string): Promise<boolean> {
     throw e;
   }
 }
-const homeOf = (io: IoContext): string => {
+export const homeOf = (io: IoContext): string => {
   const home = io.hostEnv['HOME'];
   if (home === undefined || !path.isAbsolute(home)) throw new RsiLockError('internal');
   return home;
 };
 const haltOutcome = (h: string): StepOutcome => ({ kind: 'incomplete', why: `${HALT_PREFIX}${h}` });
+/**
+ * 权威副本读 `invalid` 的步骤结局:合法的 bootstrap journal 在场(`why = 'bootstrap_pending'`:建仓被中断、尚未建成)**不是**仓库损坏——
+ * 该步跳过(S1 已报 `incomplete{bootstrap_pending}`),不 halt(halt `repo_invalid` 会使本轮 unsettled,进而否决 S3 的续做授权);其余 `invalid` 仍 halt。
+ */
+const repoInvalidOutcome = (why: string): StepOutcome =>
+  why === 'bootstrap_pending'
+    ? { kind: 'skipped', why: 'repo_bootstrap_pending' }
+    : haltOutcome('repo_invalid');
 const isoZ = (d: Date): string => `${d.toISOString().slice(0, 19)}Z`;
 
 function outcomeOfRollback(o: RollbackOutcome): StepOutcome {
@@ -197,7 +220,7 @@ function outcomeOfRollback(o: RollbackOutcome): StepOutcome {
 }
 
 /** worker 传入的真实 rsi 锁句柄(`HeldRsi` 只声明了 nonce / assertHeld;taint 续做要完整句柄):不是完整句柄 = fail-closed */
-function fullRsiHandle(lock: PersonalCtx['lock']): RsiLockHandle {
+export function fullRsiHandle(lock: PersonalCtx['lock']): RsiLockHandle {
   const h = lock as Partial<RsiLockHandle>;
   if (typeof h.path !== 'string' || typeof h.release !== 'function') {
     throw new RsiFailClosedError('internal');
@@ -247,7 +270,7 @@ export function makeWorkingStore(
 
 type PauseFacts =
   { readonly kind: 'ok'; readonly paused: boolean } | { readonly kind: 'unreadable' };
-async function readPauseFacts(io: IoContext): Promise<PauseFacts> {
+export async function readPauseFacts(io: IoContext): Promise<PauseFacts> {
   let paused = false;
   try {
     const r = await readRsiFixed(io, 'state.json');
@@ -270,18 +293,22 @@ async function readPauseFacts(io: IoContext): Promise<PauseFacts> {
   return { kind: 'ok', paused };
 }
 
-/** 步骤的环境事实:相位、自动环是否生效、是否暂停(读不出 = 按暂停);`marks` 只服务 D 的 `runPersonalStep`,C2 给常量 */
+/** 步骤的环境事实:相位、自动环是否生效、是否暂停(读不出 = 按暂停);`marks` 服务 `runPersonalStep`(W0-40 第 6 条:真实来源,取代 C2 的常量) */
 export function makeEnvReader(c: RsiRef, phase: number): EnvReader {
   return {
     async read(): Promise<StepEnv> {
       const effective = isAutoLoopEffective(true, resolveAutoConfig(c.sctx.config), phase);
       const p = await readPauseFacts(c.sctx.io);
       const paused = p.kind === 'ok' ? p.paused : true;
+      // W0-40 第 6 条:marks 的真实来源。`resetGen` ← entry-gen.json(读不出 = 抛,fail-closed,不当作 0);`policyFp` ← 当前策略指纹(`[rsi]` 不可用 = '')
+      const cfg = c.sctx.config;
+      const policyFp = cfg.status === 'on' ? policyFingerprint(await buildRsiPolicy(cfg)) : '';
+      const resetGen = await readEntryGen(c.sctx.io);
       return {
         phase,
         autoLoopEffective: effective,
         autoPaused: paused,
-        marks: { enabled: effective, paused, policyFp: '', resetGen: 0 },
+        marks: { enabled: effective, paused, policyFp, resetGen },
       };
     },
   };
@@ -428,9 +455,15 @@ async function observationFacts(
 // ---------------------------------------------------------------------------
 // 持两锁的端口束
 // ---------------------------------------------------------------------------
-interface Kit {
+export interface Kit {
   readonly rd: RollbackDeps;
+  /** 个人锁的委托壳(存储核要真实 `LockCap`;S3 的封存区域追踪器与审计汇点用同一个) */
+  readonly personalCap: LockCap;
+  /** 本回合的三层效果记录器(封存拒绝等记在这里) */
+  readonly layers: ReturnType<typeof newLayerRecorder>;
   readonly auth: ReturnType<typeof personalRepoStore>;
+  /** 纯读读口(W0-40 第 17 条):闸 / 增影响读口的事实源,零写;不含 `commit` */
+  readonly pure: PureRecordsReader;
   readonly repoDeps: PersonalRepoDeps;
   readonly locks: PersonalLocks;
   readonly store: RsiStore;
@@ -447,12 +480,77 @@ const memo = <T>(f: () => Promise<T>): (() => Promise<T>) => {
   return () => (p ??= f());
 };
 
+/** 封存区域的入口适配(S1 / S2 的 `rd.seal` 与 S3 的追踪区域共用;封存拒绝记进 `layers.sealed`) */
+export function makeEntrySeal(
+  open: () => Promise<SealRegion>,
+  layers: Pick<ReturnType<typeof newLayerRecorder>, 'sealed'>,
+): EntrySeal {
+  return {
+    open: async () => {
+      const region = await open();
+      return {
+        stampFirst: (now) => {
+          try {
+            return region.stampFirst(now);
+          } catch (e) {
+            if (isSealedInterval(e)) layers.sealed({ cause: 'sealed_interval' });
+            throw e;
+          }
+        },
+        markSourceCommitted: () => region.markSourceCommitted(),
+        close: () => region.close(),
+      };
+    },
+  };
+}
+
+/** 一个回合的装配产物:S1 / S2 / 压缩端口 + S3 复用的同一份 kit / 回合事实 / 判官评估器 */
+/**
+ * 重扫端口(G6 的证据来源;W0-40 第 12 条):**只有完整扫描才算 `done` 并记证据**。
+ * `scanComplete=false`(项目索引缺失 / 损坏,算不出 X)= 没扫 → `incomplete`,不记 `rescanDone`(G6 读 `roundFacts`,不自行断言);扫描抛错 = 本轮没做,不记。
+ */
+export function makeExcludeRescan(d: {
+  readonly scan: () => Promise<{ readonly scanComplete: boolean }>;
+  readonly recordDone: () => void;
+}): ExcludeRescan {
+  return {
+    rescan: async (): Promise<StepOutcome> => {
+      const r = await d.scan();
+      if (r.scanComplete !== true) return { kind: 'incomplete', why: 'project_index_unavailable' };
+      d.recordDone();
+      return { kind: 'done' };
+    },
+  };
+}
+
+export interface RoundAssembly {
+  readonly ports: BothPorts;
+  /** 惰性、回合内唯一的 kit(S3 与 S1 / S2 共用同一个存储核实例) */
+  readonly kit: () => Promise<Kit>;
+  /** S2P 记录的重扫 / 污染扫描 / 恢复证据(per-round;读口只读) */
+  readonly roundFacts: RoundFacts;
+  /** G8 读端的判官增影响槽(现读现算;与 S2P 的减影响槽同一个评估器) */
+  readonly judgeGrowth: JudgeGrowthSlot;
+  /** 本回合的端口预算(S2 与 S3 共用同一份;S3 的熔断调度与 S2 的 `tripAndMute` 同计费) */
+  readonly budget: RoundBudget;
+}
+
 export function makeBothPorts(
   ctx: PersonalCtx,
   round: BothRound,
   budget: RoundBudget,
   deps: StepsAssemblyDeps,
 ): BothPorts {
+  return makeRoundAssembly(ctx, round, budget, deps).ports;
+}
+
+export function makeRoundAssembly(
+  ctx: PersonalCtx,
+  round: BothRound,
+  budget: RoundBudget,
+  deps: StepsAssemblyDeps,
+): RoundAssembly {
+  const roundFacts = newRoundFacts();
   const c: RsiRef = { sctx: ctx.sctx, lock: ctx.lock, now: ctx.now };
   const io = ctx.sctx.io;
   const phase = deps.phase;
@@ -491,12 +589,25 @@ export function makeBothPorts(
       clock: ctx.now,
     });
     const auth = personalRepoStore(repoDeps, locks);
+    const pure = personalRepoPureReader(repoDeps, locks);
     const layers = newLayerRecorder();
     const keyedEffects = legacyKeyedEffects({
       sink: store.sink,
       userVeto: store.userVeto,
       store: auth,
       recorder: layers,
+      // D3d(W0-40第 10 条):near 来源的唯一构造点(S1 的终态效果恢复在这里重放延后的否决批次)
+      near: makeNearSourceFor({
+        io,
+        home: homeOf(io),
+        gitDir: path.join(h.repoDir, '.git'),
+        gitPath: deps.git?.path ?? (async () => null),
+        gitSpawn:
+          deps.git?.spawn ??
+          (() => {
+            throw new RsiLockError('internal');
+          }),
+      }),
     });
     const revocations = homeRevocationReader(h);
     const working = makeWorkingStore(io, ctx.lock, rsiDir);
@@ -512,23 +623,7 @@ export function makeBothPorts(
         return 'cleaned';
       },
     };
-    const seal: EntrySeal = {
-      open: async () => {
-        const region = await store.seal.open(personalCap);
-        return {
-          stampFirst: (now) => {
-            try {
-              return region.stampFirst(now);
-            } catch (e) {
-              if (isSealedInterval(e)) layers.sealed({ cause: 'sealed_interval' });
-              throw e;
-            }
-          },
-          markSourceCommitted: () => region.markSourceCommitted(),
-          close: () => region.close(),
-        };
-      },
-    };
+    const seal: EntrySeal = makeEntrySeal(() => store.seal.open(personalCap), layers);
     const rd: RollbackDeps = {
       store: auth,
       working,
@@ -549,7 +644,10 @@ export function makeBothPorts(
     };
     return {
       rd,
+      personalCap,
+      layers,
       auth,
+      pure,
       repoDeps,
       locks,
       store,
@@ -633,7 +731,7 @@ export function makeBothPorts(
       const all = await k.auth.readAll();
       if (all.kind === 'absent') return { kind: 'skipped', why: 'repo_absent' };
       if (all.kind === 'deferred') return { kind: 'skipped', why: 'repo_deferred' };
-      if (all.kind === 'invalid') return haltOutcome('repo_invalid');
+      if (all.kind === 'invalid') return repoInvalidOutcome(all.why);
       let unmappable = false;
       for (const line of rv.lines) {
         const rec = all.value.find(
@@ -660,12 +758,38 @@ export function makeBothPorts(
     },
   );
 
+  /** S1 恢复步的结果记进回合事实(G5 屏障读它):未完成 / 失败 / 抛错都记「恢复未完成」;`done` / `skipped` 不记 */
+  const noted = <A extends unknown[], R>(
+    f: (...a: A) => Promise<R>,
+    incomplete: (r: R) => boolean,
+  ): ((...a: A) => Promise<R>) => {
+    return async (...a: A): Promise<R> => {
+      let o: R;
+      try {
+        o = await f(...a);
+      } catch (e) {
+        roundFacts.recordRecoveryIncomplete(round.id);
+        throw e;
+      }
+      if (incomplete(o)) roundFacts.recordRecoveryIncomplete(round.id);
+      return o;
+    };
+  };
+  const outcomeIncomplete = (o: StepOutcome): boolean =>
+    o.kind === 'incomplete' || o.kind === 'failed';
   const recovery: RecoveryPort = {
-    recoverRepo: () => recoverRepo(),
-    setFlagAndMute: (f) => setFlags(f),
-    resumeRollbacks: () => resume(),
-    recoverTerminalEffects: () => effects(),
-    reconcileRevocations: () => reconcileCanary(),
+    recoverRepo: noted(
+      () => recoverRepo(),
+      (r) =>
+        r.kind === 'invalid' ||
+        r.kind === 'deferred' ||
+        r.kind === 'incomplete' ||
+        (r.kind === 'judged' && r.judgement !== 'at_record'),
+    ),
+    setFlagAndMute: noted((f) => setFlags(f), outcomeIncomplete),
+    resumeRollbacks: noted(() => resume(), outcomeIncomplete),
+    recoverTerminalEffects: noted(() => effects(), outcomeIncomplete),
+    reconcileRevocations: noted(() => reconcileCanary(), outcomeIncomplete),
   };
 
   // ---------- S2P ----------
@@ -817,7 +941,7 @@ export function makeBothPorts(
       const all = await k.auth.readAll();
       if (all.kind !== 'ok')
         return all.kind === 'invalid'
-          ? haltOutcome('repo_invalid')
+          ? repoInvalidOutcome(all.why)
           : { kind: 'skipped', why: `repo_${all.kind}` };
       const working = new Map((await k.working.list()).map((w) => [w.id, w]));
       const ro: RunnerOut = { halted: null, breaker: null, effectsFailed: [], transitions: [] };
@@ -924,12 +1048,13 @@ export function makeBothPorts(
       };
     },
   };
-  const rescan: ExcludeRescan = {
-    rescan: round.writeAdapter('effects', async (): Promise<StepOutcome> => {
-      await taintNewlyExcludedWith(ctx.sctx, fullRsiHandle(ctx.lock), { source: 'exclude' });
-      return { kind: 'done' };
-    }),
-  };
+  const rescanWrite = round.writeAdapter('effects', async (): Promise<{ scanComplete: boolean }> =>
+    taintNewlyExcludedReportWith(ctx.sctx, fullRsiHandle(ctx.lock), { source: 'exclude' }),
+  );
+  const rescan = makeExcludeRescan({
+    scan: rescanWrite,
+    recordDone: () => roundFacts.recordRescanDone(round.id),
+  });
   const compactor: Compactor = {
     compact: round.writeAdapter('compaction', async () => {
       const k = await kit();
@@ -987,15 +1112,38 @@ export function makeBothPorts(
     },
   );
 
+  const taintScanner = createTaintScanner(makeTaintFacts(io));
+  /** 污染扫描证据由装配记录:`unavailable` 或有被判污染 / 来源不明者 → `pending`;其余 `ok`;抛错 = 不记(G6 视为 `unavailable`) */
+  const scanner: BothPorts['s2']['scanner'] = {
+    scan: async (r, cands) => {
+      const res = await taintScanner.scan(r, cands);
+      roundFacts.recordScan(
+        round.id,
+        res.kind === 'unavailable'
+          ? 'unavailable'
+          : res.tainted.length > 0 || res.unknown.length > 0
+            ? 'pending'
+            : 'ok',
+      );
+      return res;
+    },
+  };
+
   const s2: BothPorts['s2'] = {
     reduce,
     safety,
-    scanner: createTaintScanner(makeTaintFacts(io)),
+    scanner,
     candidates,
     rescan,
     judge: deps.judge ?? { run: (a) => judgeReduce(a) },
   };
-  return { recovery, s2, compactor };
+  return {
+    ports: { recovery, s2, compactor },
+    kit,
+    roundFacts,
+    judgeGrowth: makeJudgeGrowthSlot({ evaluate: judgeEvaluate }),
+    budget,
+  };
 }
 
 function canaryStartOf(rec: PersonalLifecycleRecord): string | null {

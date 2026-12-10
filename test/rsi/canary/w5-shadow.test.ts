@@ -392,7 +392,7 @@ describe('真实来源适配器(会话计数库 + 信号库)', () => {
     );
     const obs = makeShadowObserver({
       io: w.io,
-      classify: async (k) => (k === 'p_excl' ? 'X' : 'P'),
+      classifier: async () => async (k) => (k === 'p_excl' ? 'X' : 'P'),
       redactor: { pass2: () => ({ clean: true, hits: [] }) },
       ledgerMarkers: async () => new Set([M1]),
     });
@@ -410,7 +410,7 @@ describe('真实来源适配器(会话计数库 + 信号库)', () => {
     );
     const obs = makeShadowObserver({
       io: w.io,
-      classify: async () => 'P',
+      classifier: async () => async () => 'P',
       redactor: { pass2: () => ({ clean: true, hits: [] }) },
       ledgerMarkers: async () => {
         throw new Error('ledger invalid');
@@ -428,7 +428,7 @@ describe('真实来源适配器(会话计数库 + 信号库)', () => {
     );
     const obs = makeShadowObserver({
       io: w.io,
-      classify: async () => 'P',
+      classifier: async () => async () => 'P',
       redactor: { pass2: () => ({ clean: true, hits: [] }) },
       ledgerMarkers: async () => new Set(),
     });
@@ -438,7 +438,7 @@ describe('真实来源适配器(会话计数库 + 信号库)', () => {
     const w = await setup('w5-observe-bad-', ['{"session_ref":"x"}'], []);
     const obs = makeShadowObserver({
       io: w.io,
-      classify: async () => 'P',
+      classifier: async () => async () => 'P',
       redactor: { pass2: () => ({ clean: true, hits: [] }) },
       ledgerMarkers: async () => new Set(),
     });

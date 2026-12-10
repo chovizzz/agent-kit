@@ -14,7 +14,7 @@
  *
  * `safetyFallback(ctx)`:`runFallbackLadder`,永不抛(含 rsi 失锁 → `aborted`)。`eligible()`:纯判定,抛错 = 不进(fail-closed)。
  */
-import { classify, isRsiLockLost, resolveLockLoss } from './errors.js';
+import { classify, classifyHalt, isRsiLockLost, resolveLockLoss } from './errors.js';
 import type { PersonalFault } from './errors.js';
 import { runEnforceLadder, runFallbackLadder, type S0Ports } from './ladder.js';
 import { attemptPersonal } from './lock-identity.js';
@@ -26,7 +26,7 @@ import {
   type BothRound,
   type RsiOnlyRound,
 } from './round.js';
-import { createRoundBudget, type RoundBudget } from './settle.js';
+import { createRoundBudget, settleSafety, type RoundBudget } from './settle.js';
 import {
   bothBudgetOf,
   runBothSteps,
@@ -35,6 +35,7 @@ import {
   type StepsResult,
 } from '../steps/run-steps.js';
 import type { S1Flags } from '../steps/s1-recover.js';
+import { tagOf, type GrowthStepFn } from '../steps/steps-types.js';
 import type {
   FallbackCtx,
   FallbackReport,
@@ -63,6 +64,11 @@ export interface PersonalStageDeps {
     rsiOnly(ctx: PersonalCtx, round: RsiOnlyRound, budget: RoundBudget): SafetyPort;
     /** 读盘上最终的两个标志(给 `PersonalRound.flags`);读不出 = `null`(按未知处理,不臆测) */
     flags?(ctx: PersonalCtx): Promise<S1Flags | null>;
+    /**
+     * **D3d(W0-40第 2 条;可选,缺省 = 现行为)**:S3(增影响阶段)。在 `runBothSteps` 之后、末次 rsi 锁复核之前、个人锁释放之前运行;
+     * **只在 `growthAccessOf(...)` 为 `open`(且 S1 / S2 没有结束个人轮)时调用**;抛错经 `classify`(rsi 失锁原样上抛、个人失锁结束个人轮、其余记 `faults`)。
+     */
+    growth?: GrowthStepFn;
   };
 }
 
@@ -144,17 +150,21 @@ export function createPersonalStage(deps: PersonalStageDeps): PersonalStage {
 
         // ---- C2:S2R → S1 → 压缩 → S2P → 扫尾(忙 / 故障:S2R → T_rsi → 扫尾) ----
         let flags: S1Flags = { diverged: false, owner_changed: false };
+        /** S3 的前置:本轮持两锁、S1 / S2 完整跑完(没有结束个人轮);带上本轮的端口与预算(S3 之后的 `settleSafety` 用) */
+        let s3Ref: { round: BothRound; safety: SafetyPort; budget: RoundBudget } | null = null;
         if (deps.steps !== undefined && !lockLost) {
           let sr: StepsResult | null = null;
           try {
             if (open.kind === 'both') {
               const budget = bothBudgetOf(open.round);
+              const ports = deps.steps.both(ctx, open.round, budget);
               sr = await runBothSteps({
-                ports: deps.steps.both(ctx, open.round, budget),
+                ports,
                 round: open.round,
                 budget,
                 l0DueNow,
               });
+              if (!sr.ended) s3Ref = { round: open.round, safety: ports.s2.safety, budget };
             } else {
               const budget = createRoundBudget(open.round);
               sr = await runRsiOnlySteps({
@@ -189,6 +199,40 @@ export function createPersonalStage(deps: PersonalStageDeps): PersonalStage {
             if (f !== null) flags = f;
           } catch (e) {
             if (isRsiLockLost(e)) throw e;
+          }
+        }
+
+        // ---- D3d:S3(增影响阶段;可选)----
+        const growthStep = deps.steps?.growth;
+        if (
+          growthStep !== undefined &&
+          s3Ref !== null &&
+          !lockLost &&
+          growthAccessOf(open, { updateBusy: ctx.updateBusy, lockLost }).kind === 'open'
+        ) {
+          try {
+            const rep = await growthStep({ ctx, round: s3Ref.round, l0DueNow, s0Clean });
+            if (rep.halted !== null) {
+              const h = classifyHalt(rep.halted);
+              if (h.kind === 'stop_step_unsettled') {
+                markRoundUnsettled(open.round, `step_integrity:${h.cause}`);
+              } else if (h.kind === 'lock_lost_unresolved') {
+                markRoundUnsettled(open.round, 'lock_loss_unresolved');
+                lockLost = true;
+                if (held !== null && (await resolveLockLoss(ctx.lock, held)) === 'rsi') {
+                  await ctx.lock.assertHeld();
+                }
+              }
+              faults.push({ code: 'step_halted', detail: tagOf(`s3_halt:${rep.halted}`) });
+            }
+            // S3 的写(如判官的减影响写)可能置脏而此后没有第二次扫尾:`settleSafety` 按既有语义(已扫过且其后出现新脏写 → 本轮 unsettled、不重扫)
+            if (!lockLost) await settleSafety(s3Ref.round, s3Ref.safety, s3Ref.budget);
+          } catch (e) {
+            const c = classify(e);
+            if (c.kind === 'rethrow') throw e;
+            markRoundUnsettled(open.round, 'safety_not_settled');
+            if (c.kind === 'end_personal_round') lockLost = true;
+            else faults.push(c.fault);
           }
         }
 

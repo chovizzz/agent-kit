@@ -155,8 +155,10 @@ export type KeyClass = Attribution;
 export async function classifierFor(
   io: IoContext,
   cfg: Pick<RsiConfigOn, 'excludeDirs' | 'excludeNames'>,
+  /** 调用方已读过的索引快照(预检与分类同一份;不再读第二次)。缺省 = 现读 */
+  snapshot?: IndexRead,
 ): Promise<(key: string) => Promise<KeyClass>> {
-  const index = await readIndex(io);
+  const index = snapshot ?? (await readIndex(io));
   const saltFp = await readCountsSaltFp(io);
   const a = await createAttributor({
     config: cfg as RsiConfigOn,
