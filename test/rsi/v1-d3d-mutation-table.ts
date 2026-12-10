@@ -637,7 +637,7 @@ export const V1_D3D_MUTATIONS: readonly V1D3DMutation[] = [
         'if (false as boolean && (',
       ),
       swap(
-        'src/rsi/assemble-growth.ts',
+        'src/rsi/personal/facts/gate-globals.ts',
         'if (hasErrors(lint.diagnostics) || lint.scanErrors > 0) {',
         'if (false as boolean) {',
       ),

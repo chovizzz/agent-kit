@@ -726,11 +726,12 @@ export const V1_W7_MUTATIONS: readonly V1W7Mutation[] = [
     ],
     tests: [T_BR],
     expectRed: [
-      'resume:rollback_storm / gate_internal 重查四项',
+      'resume:rollback_storm 重查四项',
+      'W0-41:gate_internal 只重查自己',
       'resume:apply_failed / personal_repo_invalid 重查自己;其余人工码无条件可清',
       'W0-21:resume 不据 state 里的 user_paused 清码(判据是 U 存在,命令层处理);清掉熔断码且只剩 user_paused → 仍通知 worker 路径删 B;没清则不',
     ],
-    mustKill: ['resume:rollback_storm / gate_internal 重查四项'],
+    mustKill: ['resume:rollback_storm 重查四项'],
   },
   {
     id: 'trip_no_write',
@@ -2899,7 +2900,7 @@ export const V1_W7_RESULTS: readonly V1W7Result[] = [
     failed: 3,
     skipped: 0,
     killedBy: [
-      'R21-10.4 自动解除与 resume 的区分 resume:rollback_storm / gate_internal 重查四项,任一仍成立 → 保留并报 blocked(reason = 仍成立的码);都不成立 → 清除',
+      'R21-10.4 自动解除与 resume 的区分 resume:rollback_storm 重查四项,任一仍成立 → 保留并报 blocked(reason = 仍成立的码);都不成立 → 清除',
       'R21-10.4 自动解除与 resume 的区分 resume:apply_failed / personal_repo_invalid 重查自己;其余人工码无条件可清',
       'R21-10.4 自动解除与 resume 的区分 W0-21:resume 不据 state 里的 user_paused 清码(判据是 U 存在,命令层处理);清掉熔断码且只剩 user_paused → 仍通知 worker 路径删 B;没清则不',
     ],

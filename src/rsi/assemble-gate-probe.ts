@@ -16,8 +16,8 @@ import type { PersonalLifecycleRecord } from '../contracts/rsi-personal.js';
 import { makeGateGlobalInputs } from './personal/facts/gate-globals.js';
 import { probeGateGlobals, type ProbeResult } from './personal/gate-probe.js';
 import { makePresetSource } from './personal/read/step-sources.js';
-import { makeEffectsLedgerReader } from './store/effects-ledger-reader.js';
 import { safeStoreFs } from './store/fs-port.js';
+import { readLedgerSnapshot } from './store/ledger-snapshot.js';
 import { RsiFailClosedError } from './types.js';
 
 export interface GateProbeForResumeDeps {
@@ -52,7 +52,7 @@ export async function probeGateForResume(d: GateProbeForResumeDeps): Promise<Pro
     ledger: async () => {
       const dir = await d.rsiDir();
       if (dir === null) throw new RsiFailClosedError('internal');
-      return makeEffectsLedgerReader({ fs: safeStoreFs(d.io, dir), clock: d.now }).read();
+      return readLedgerSnapshot(safeStoreFs(d.io, dir), d.now);
     },
   });
   return probeGateGlobals(gg);
