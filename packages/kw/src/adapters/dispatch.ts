@@ -9,12 +9,12 @@ const refuse = (code: string): ModelResult => ({ kind: 'protocol_error', code, u
 /**
  * 适配器 `call` 入口的发送前检查(§6.3 / §7.3),任一不符都**不发送**:
  *  - 没有 voucher -> `protocol_error: no_voucher`;第二次消费同一 voucher -> `voucher_reused`;
- *  - 没有有效发送授权(缺失或 mac 不符)-> `no_authorization`。
+ *  - 没有有效发送授权(缺失或 mac 不符)-> `no_authorization`;verifier 是必传端口(类型层不接受缺省),无从验证即无授权。
  * M-BUDGET-NOVOUCHER(1b 新增锚点):变异后放行无 voucher 的裸调用。
  */
 export function checkDispatch(
   req: Partial<Pick<ModelRequest, 'voucher' | 'auth'>>,
-  verifier: AuthVerifier | undefined,
+  verifier: AuthVerifier,
   report: BypassReport | undefined,
 ): ModelResult | null {
   // MUTATION-ANCHOR: M-BUDGET-NOVOUCHER
@@ -28,7 +28,8 @@ export function checkDispatch(
     return refuse('voucher_reused');
   }
   const a = req.auth;
-  if (a === undefined || a === null || (verifier !== undefined && !verifier.verify(a))) {
+  // MUTATION-ANCHOR: M-DISPATCH-VERIFIER-REQUIRED
+  if (a === undefined || a === null || !verifier.verify(a)) {
     report?.('no_authorization');
     return refuse('no_authorization');
   }

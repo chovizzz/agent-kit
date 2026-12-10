@@ -87,11 +87,12 @@ export function assertConsistent(
   opts: { allowPending: boolean; checkRelease: boolean },
 ): void {
   // MUTATION-ANCHOR: M-STORE-CORRUPT
+  // pending 先于「指针缺失」判定:首次发布中途崩溃(无指针、只有 intent)在 compareAndSet 里同样不得放行
+  if (st.pending !== null && !opts.allowPending) throw corrupt('journal_pending');
   if (st.pointer === null) {
     if (st.lastDone !== null) throw corrupt('pointer_missing_with_history');
     return;
   }
-  if (st.pending !== null && !opts.allowPending) throw corrupt('journal_pending');
   const viaPending = st.pending !== null && tupleEq(st.pointer, st.pending);
   const expected = viaPending ? st.pending : st.lastDone;
   if (expected === null || !tupleEq(st.pointer, expected))

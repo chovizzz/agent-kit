@@ -761,6 +761,8 @@ describe('隐私扫描(ROADMAP 放行线 7):合成敏感标记不出现在工具
       ['build', '--config', CONFIG, '--json'],
     ]) {
       const r = await e.run(argv);
+      // 每次 run 都得真的成功:否则「零命中」可能只是命令提前失败、什么都没输出
+      expect(`${argv[0]}|${r.code}|${r.err}`).toBe(`${argv[0]}|0|`);
       outs.push(r.out, r.err);
     }
     const markers = [

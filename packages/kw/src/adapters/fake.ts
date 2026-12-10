@@ -86,7 +86,7 @@ export function parseFakeScript(v: unknown): FakeScript {
 
 export type FakeAdapterDeps = {
   script: FakeScript;
-  verifier?: AuthVerifier;
+  verifier: AuthVerifier;
   onBypass?: BypassReport;
   /** purpose=verify 且脚本无匹配时,由判定器应答(声明式 judge_script 的落点)。 */
   judge?: SupportJudge;

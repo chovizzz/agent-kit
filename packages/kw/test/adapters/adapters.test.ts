@@ -158,22 +158,24 @@ describe('checkDispatch(M-BUDGET-NOVOUCHER 的函数级见证)', () => {
     });
     expect(seen).toEqual(['no_voucher', 'voucher_reused', 'no_authorization', 'no_authorization']);
   });
-  it('没有验证端时,缺授权(undefined / null)同样拒绝:不得因「无从验证」而放行', () => {
+  it('verifier 必传:类型层不接受缺省;授权 mac 不符 -> no_authorization', () => {
     const seen: string[] = [];
     const report = (k: string): void => void seen.push(k);
-    expect(checkDispatch({ voucher: voucher() }, undefined, report)).toMatchObject({
-      code: 'no_authorization',
-    });
+    // @ts-expect-error verifier 是必传端口,不能缺省(缺省即「无从验证而放行」的 fail-open)
+    expect(() => checkDispatch({ voucher: voucher(), auth: auth() }, undefined, report)).toThrow();
+    // @ts-expect-error 构造 FakeModelAdapter 同样必须给 verifier
+    void new FakeModelAdapter({ script: scriptOf({ ok: { text: '{}' } }) });
+    expect(
+      checkDispatch({ voucher: voucher(), auth: { ...auth(), mac: '0'.repeat(64) } }, gate, report),
+    ).toMatchObject({ code: 'no_authorization' });
     expect(
       checkDispatch(
         { voucher: voucher(), auth: null as unknown as SendAuthorization },
-        undefined,
+        gate,
         report,
       ),
     ).toMatchObject({ code: 'no_authorization' });
     expect(seen).toEqual(['no_authorization', 'no_authorization']);
-    // 对照:有授权、无验证端 -> 放行(验证端可选的既有语义)
-    expect(checkDispatch({ voucher: voucher(), auth: auth() }, undefined, report)).toBeNull();
   });
 });
 

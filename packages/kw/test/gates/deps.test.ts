@@ -78,7 +78,7 @@ describe('依赖闸扩展:publish/ pipeline/ eval/(1b 新目录)', () => {
   it('adapters/ 与 render/ 不依赖 publish / cli / pipeline(单向:组合根在最上)', () => {
     for (const f of files.filter((x) => /^(adapters|render|merge|chunk|evidence)\//.test(x.rel))) {
       for (const s of importsOf(f.text))
-        expect(/(^|\/)(cli|pipeline)(\/|$)/.test(s), `${f.rel} -> ${s}`).toBe(false);
+        expect(/(^|\/)(publish|cli|pipeline)(\/|$)/.test(s), `${f.rel} -> ${s}`).toBe(false);
     }
   });
 });

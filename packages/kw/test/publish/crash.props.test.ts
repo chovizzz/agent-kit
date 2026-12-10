@@ -49,6 +49,8 @@ describe('故障注入属性:任意崩溃点(含撕裂写)之后', () => {
           const f = new FaultFs(e.mem);
           f.crashAt(k, tear);
           await e.proc({ fs: f, pid: 200 }).pub.publish(await attempt(e, kind));
+          // 崩溃点 k < n 必然被命中:进程确实死了(否则属性在空转)
+          expect(f.dead).toBe(true);
           // 重启:新进程,旧 pid 已死
           const p2 = e.proc({ pid: 300, alive: (pid) => pid !== 200 });
           await p2.pub.repair();
@@ -96,7 +98,7 @@ describe('故障注入属性:任意崩溃点(含撕裂写)之后', () => {
           const out = await p2.pub.publish(await e.req(3, 0));
           expect(out.kind).toBe('committed');
         }),
-        { numRuns: 120 },
+        { numRuns: 120, seed: 20261209 },
       );
     },
   );
@@ -117,7 +119,7 @@ describe('故障注入属性:I/O 失败(进程继续)', () => {
         if (out.kind === 'aborted' || out.kind === 'rejected_stale') expect(cur).toBe(before);
         else expect(JSON.parse(cur as string).release_id).toBe('r-g2-v0');
       }),
-      { numRuns: 60 },
+      { numRuns: 60, seed: 20261210 },
     );
   });
 });
