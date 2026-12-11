@@ -36,7 +36,8 @@ const items = fc.array(item, { minLength: 1, maxLength: 6 });
 
 /** 不带摘要的旧版记录(去掉键,不写 undefined) */
 const legacyOf = (r: PersonalLifecycleRecord): PersonalLifecycleRecord => {
-  const { evidence_sha256: _drop, ...rest } = r;
+  const rest: Partial<PersonalLifecycleRecord> = { ...r };
+  delete rest.evidence_sha256;
   return PersonalLifecycleRecordSchema.parse(rest);
 };
 
