@@ -582,13 +582,15 @@ export function makeRoundAssembly(
         ? { canAttachReleaseGate: raw.canAttachReleaseGate.bind(raw) }
         : {}),
     };
+    // 权威记录读口先于存储核建好:`reconcile` 要读它(水位线之下 replay 的权威事件取回;缺省 = `sealed_unknown_event`,所以必须注入)。读不出 / 记录不合规一律抛(不以空集通过)
+    const auth = personalRepoStore(repoDeps, locks);
     const store = assembleRsiStore({
       fs: safeStoreFs(io, rsiDir),
       rsi: fullRsiHandle(ctx.lock), // 与 taint 续做同口径:不是完整句柄 = fail-closed(不靠转型蒙混)
       personal: personalCap,
       clock: ctx.now,
+      reconcile: createReconcileSource({ records: auth }),
     });
-    const auth = personalRepoStore(repoDeps, locks);
     const pure = personalRepoPureReader(repoDeps, locks);
     const layers = newLayerRecorder();
     const keyedEffects = legacyKeyedEffects({

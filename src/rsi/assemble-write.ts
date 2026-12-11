@@ -60,6 +60,7 @@ import {
 import { keyedAuditSink } from './personal/effects-recover.js';
 import type { ClearDeps } from './personal/clear.js';
 import { PortNotWired } from './personal/rollback-ports.js';
+import { createReconcileSource } from './store/reconcile-source.js';
 import { assembleRsiStore, type RsiStore } from './store/store.js';
 import { safeStoreFs } from './store/fs-port.js';
 import type { LockCap } from './store/ports.js';
@@ -168,6 +169,11 @@ export async function assembleWriteAdapters(d: AssembleWriteDeps): Promise<Write
     personal: () => acquirePersonalLock(h, d.lock ?? {}),
     sync: syncLockAcquirer(syncEnv),
   };
+  const personalLocksOf = (held: HeldLocks): PersonalLocks => ({
+    personal: held.personal,
+    ...(held.rsi !== null ? { rsi: held.rsi } : {}),
+  });
+
   const locks = makeCommandLocks(acquirers, {
     async around(set, held, run) {
       if (set.rsi !== null) {
@@ -181,16 +187,15 @@ export async function assembleWriteAdapters(d: AssembleWriteDeps): Promise<Write
           rsi: set.rsi,
           personal: set.personal,
           clock: d.storeClock ?? d.now,
+          // 水位线之下 replay 的权威事件取回(缺省 = `sealed_unknown_event`):读本次持有的同一份权威记录(`personalRepoStore`,持个人锁读);读不出 / 记录不合规一律抛,不以空集通过
+          reconcile: createReconcileSource({
+            records: personalRepoStore(repoDeps, personalLocksOf(held)),
+          }),
         });
         storeByHeld.set(held, store);
       }
       return run();
     },
-  });
-
-  const personalLocksOf = (held: HeldLocks): PersonalLocks => ({
-    personal: held.personal,
-    ...(held.rsi !== null ? { rsi: held.rsi } : {}),
   });
 
   const sealOf = (store: RsiStore, held: HeldLocks): EntrySeal => ({

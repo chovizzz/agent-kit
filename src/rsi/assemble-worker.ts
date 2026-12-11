@@ -87,13 +87,16 @@ import type {
  *  - `taint_scan`:S1 / S2P / 污染扫描 / 压缩调度的真实现(C2;`makeBothPorts` 注入);
  *  - `gitdir_tight`(D3b):私有仓库 `.git` 0700 的写侧三处收紧点(bootstrap 的 init 之后 / planned+非空目录 / `openPersonalRepo` 体检)与 `git_dir_mode` 结构校验已装配;
  *  - `gitpath_wired`(D3b):命令面生产组装的只读 git 路径缺省 = `resolveWiredGitPath()`(只在 `gitdir_tight` 为真时解析);
+ *  - `effects_ledger_write` / `audit_appender` / `audit_compaction`(CAP-B,W0-46 占位):两处生产装配(命令 `assemble-write.ts` / worker `assemble-personal.ts`)的存储核都已注入,
+ *    且带 `reconcile`(水位线之下 replay 的权威事件取回 = 同一份权威记录的 `createReconcileSource`);账 / 追加器 / 压缩器真被副作用路径调用,证据见 `test/rsi/capb/capb-wiring.test.ts`;
  *  - 其余(审计补扫 / 恢复扫描 / 增长存储守卫 / 全产生者盖戳 / 账消费 / 近似指纹产生方)在 D 及之后,全部为假 → 相位提升 PR 在齐全前必红。
  */
 export const PRODUCTION_CAPABILITY_TABLE: Readonly<Record<RsiAssemblyCap, boolean>> = Object.freeze(
   {
-    effects_ledger_write: false,
-    audit_appender: false,
-    audit_compaction: false,
+    // CAP-B(W0-46 占位):存储核三件套在两处装配点真接线(`reconcile` 已注入;调用计数验收见 `capb/capb-wiring.test.ts`)
+    effects_ledger_write: true,
+    audit_appender: true,
+    audit_compaction: true,
     worker_safety_skeleton: true,
     audit_sweep: false,
     recovery_scan: false,

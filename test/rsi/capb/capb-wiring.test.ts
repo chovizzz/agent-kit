@@ -202,7 +202,8 @@ function callBlocks(src: string, name: string): string[] {
     from = j + 1;
   }
 }
-const RECONCILE_RE = /\breconcile:\s*createReconcileSource\(\{\s*records:\s*[A-Za-z_.]*auth\b/;
+const RECONCILE_RE =
+  /\breconcile:\s*createReconcileSource\(\{\s*records:\s*(?:[A-Za-z_.]*auth\b|personalRepoStore\()/;
 const hasReconcile = (block: string): boolean => RECONCILE_RE.test(block);
 
 describe('CAP-B B:assembleRsiStore 的两处生产调用点都注入 reconcile(fail-closed:缺省 = sealed_unknown_event)', () => {
@@ -213,6 +214,15 @@ describe('CAP-B B:assembleRsiStore 的两处生产调用点都注入 reconcile(f
     expect(
       hasReconcile('assembleRsiStore({ reconcile: createReconcileSource({ records: auth }), fs })'),
     ).toBe(true);
+    expect(
+      hasReconcile(
+        'assembleRsiStore({ reconcile: createReconcileSource({ records: personalRepoStore(d, l) }) })',
+      ),
+    ).toBe(true);
+    // 对账源读的不是权威记录(假读口)= 红
+    expect(
+      hasReconcile('assembleRsiStore({ reconcile: createReconcileSource({ records: fakeRecords }) })'),
+    ).toBe(false);
   });
 
   it.each(['src/rsi/assemble-personal.ts', 'src/rsi/assemble-write.ts'])(

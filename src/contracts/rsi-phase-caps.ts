@@ -52,7 +52,8 @@ export const RSI_PHASE_REQUIRES: Readonly<Record<RsiAutoPhaseName, readonly RsiA
   });
 
 /**
- * 生产装配实际注入的能力(B1b = 空集;B2 / C / D 各自在真装配里追加)。C2 起 = `worker_safety_skeleton`、`taint_scan`,D3b 起加 `gitdir_tight`、`gitpath_wired`,D3a 起加 `purge_personal_rewrite`
+ * 生产装配实际注入的能力(B1b = 空集;B2 / C / D 各自在真装配里追加)。C2 起 = `worker_safety_skeleton`、`taint_scan`,D3b 起加 `gitdir_tight`、`gitpath_wired`,D3a 起加 `purge_personal_rewrite`,
+ * CAP-B(W0-46 占位)起加 `effects_ledger_write`、`audit_appender`、`audit_compaction`
  * (`assemble-worker.ts` 的 `PRODUCTION_CAPABILITY_TABLE` 与本集合逐项核对);其余能力仍缺,提相位 PR 仍必红。
  */
 export const RSI_PRODUCTION_WIRED_CAPS: ReadonlySet<RsiAssemblyCap> = new Set<RsiAssemblyCap>([
@@ -65,6 +66,10 @@ export const RSI_PRODUCTION_WIRED_CAPS: ReadonlySet<RsiAssemblyCap> = new Set<Rs
   'facts_provider_complete',
   'fp_key',
   'creation_ready_real',
+  // CAP-B(W0-46 占位):存储核三件套在两处生产装配里真接线(`reconcile` 已注入)
+  'effects_ledger_write',
+  'audit_appender',
+  'audit_compaction',
 ]);
 
 /** 相位 `phase`(整数下标)尚缺的能力(按 `RSI_ASSEMBLY_CAPS` 顺序;越界 / 非整数相位 = 要求全部,默认拒绝) */

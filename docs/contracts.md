@@ -7262,6 +7262,17 @@ W9a(判官裁决的纯判定、读端口适配器、`rsi show` 段订正)落地�
 6. **`g3_trigger` 是内容拒绝**:沿用 `gate_red` → `rejected` 写墓碑与冷却(与 `g3_sessions` / `g3_days` 同);只有 `pitfall_unwired` 豁免。
 7. **已知残余**:同一次 `gateFacts` 内 `replay` 与 `failureTriggerHits` 各读一次观测(不缓存,同 W0-40 第 17 条口径:不跨调用复用快照);每个踩坑候选在任何闸之前急切读取。
 
+#### W0-46 CAP-B:存储核三件套翻真与 `reconcile` 注入(2026-12-10;编号是占位,以合并顺序定号;承 W0-26 第 6 / 7 / 9 / 16 条、W0-40 第 7 条;主代理 2026-12-10 裁定 Q-e)
+
+只增不改:已发布条款原文不动。本条把 W0-26 / B 系列已交付但「无人认领翻真」的三个能力键落成机械判据,并补上两处装配点缺的 `reconcile` 注入。
+
+1. **三键口径**:`effects_ledger_write`(账端口 `sink` / `userVeto` / `recovery` 由生产装配注入,且被副作用路径调用)、`audit_appender`(`appender` 被创建审计直连 / 带键审计出口调用)、`audit_compaction`(压缩器经 `compactorOf` 取同一次装配的三件套,并带真对账源)在 `PRODUCTION_CAPABILITY_TABLE` 与 `RSI_PRODUCTION_WIRED_CAPS` 里置真,二者仍逐项一致。置真的证据不是表本身,而是 `test/rsi/capb/capb-wiring.test.ts` 的真装配调用计数(命令路 `assembleWriteAdapters` + worker 路 `assembleWorkerStage`,真 `RsiStore`、真私有仓库)。
+2. **`reconcile` 注入(两处装配点,fail-closed)**:`assemble-personal.ts`(worker)与 `assemble-write.ts`(命令)的 `assembleRsiStore({...})` 都传 `reconcile = createReconcileSource({ records: <同一份权威记录读口> })`,读口取该装配里的 `personalRepoStore`(持个人锁读)。缺省 = `sealed_unknown_event` 的那条缝不再留在生产里:水位线之下的 replay 仅当权威记录派生出的行与待写行逐字段相等才 `compacted`(零写入);键不在记录里 / 字段不等 = `sealed_unknown_event`;**权威记录读不出 / 不合规 = 抛 `store_io` / `state_invalid`,不以空集通过**,零写入。`RsiStoreDeps.reconcile` 仍是可选形参(B1a 冻结面不变),必填性由测试(两处生产调用块都带 `reconcile`)钉住,不由类型钉住。
+3. **范围边界**:`reconcile.resolve` 只对账**审计行**(转移条目行、创建待办行、终态保护标记行);账批次(墓碑 / 冷却 / 黑名单)的 replay 不经 `resolve`(W0-26 第 9 条:账按键与水位线裁剪处理)。水位线之后的转移是否「最终有唯一 keyed 明细行」(派生扫描补行)不在本条,归 `audit_sweep` 块,该键仍假。
+4. **消费方未接线仍 fail-closed**:`effects_ledger_write` 翻真**不以**消费方(digest 冷却适配器、命令侧 `consumers`)就绪为前提;`rsi veto` 在 `consumers` 未提供时照旧报 `consumer=unwired` 退 1(W0-26 / B2 现行语义,属 fail-closed 方向,不因本条改变)。
+5. **相位提升仍必红**:`RSI_PHASE_REQUIRES.V1a` 仍要求全集;本条后缺口 = `audit_sweep` / `recovery_scan` / `growth_storage_guard` / `seal_stamp_all_producers` / `ledger_consume_ingest` / `ledger_consume_g4` / `near_fp_producer`,`RSI_AUTO_PHASE` 仍为 0。
+6. **钉表迁移(等价更新,不放宽)**:`c1b-assemble` 的 DELIVERED 与两处 wired 精确列表、`b1b-gate` 的生产集合精确列表、`d3c-arch` / `ed1-e2e` 的「真键集合」精确列表,各按「该键已真接线」把三键并入(精确相等断言形状不变);`b1b-gate` 里「缺口含 `effects_ledger_write`」换成「缺口含仍假的 `audit_sweep` 且不含三键」,缺口集合的精确相等断言原样保留。
+
 #### W0 订正的合法 / 错误示例
 
 (各 schema 的带标记示例紧随其后,由 `test/contracts/examples.test.ts` 自动覆盖。)
