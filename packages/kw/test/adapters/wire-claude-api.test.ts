@@ -10,7 +10,7 @@ runWireSuite(claudeVendor);
 describe('claude-api 专属', () => {
   it('固定 anthropic-version 头(文档要求必带)', () => {
     const w = claudeApiCodec.encode(
-      { system: 's', user: 'u', max_output_tokens: 5, call_id: 'c' },
+      { system: 's', user: 'u', max_output_tokens: 5 },
       { model: 'm', temperature: 0 },
     );
     expect(w.headers['anthropic-version']).toBe('2023-06-01');

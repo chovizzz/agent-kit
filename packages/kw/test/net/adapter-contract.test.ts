@@ -26,6 +26,7 @@ const fakeHarness: Harness = {
   name: 'fake',
   emitsUsageUnknownKind: true,
   overhead: 0,
+  preAbortZeroReach: false,
   async open(a): Promise<Session> {
     const gate = createApprovalGate({ approvals: allApprovals() });
     const issuer = createVoucherIssuer(new Uint8Array(32), () => undefined);
@@ -64,6 +65,7 @@ function httpHarness(kind: Kind): Harness {
     name: `${kind}@stub`,
     emitsUsageUnknownKind: false,
     overhead: 1024,
+    preAbortZeroReach: true,
     async open(a): Promise<Session> {
       const v = (await import('../helpers/http-adapter-env.js')).VENDORS[kind];
       const step: Record<Arrange, unknown> = {

@@ -90,7 +90,7 @@ export async function makeHttpEnv(
         max_output_tokens: 64,
         call_id: callId,
         auth: a,
-        voucher: issuer.issue('b', callId, n++, 10 ** 9, 10 ** 9, 10 ** 6),
+        voucher: issuer.issue('b', callId, n++, 10 ** 12, 10 ** 12, 10 ** 12),
         ...over,
       };
     },

@@ -34,6 +34,8 @@ export type Harness = {
   emitsUsageUnknownKind: boolean;
   /** 真适配器的 inputUpperBound 比 fake 多出 WIRE_OVERHEAD。 */
   overhead: number;
+  /** 预先 aborted 时后端是否保证零触达:真适配器 true;fake 先步进脚本再看 signal(§6.5 既有语义),为 false。 */
+  preAbortZeroReach: boolean;
 };
 
 const bytes = (s: string): number => new TextEncoder().encode(s).length;
@@ -115,7 +117,7 @@ export function runAdapterContract(h: Harness): void {
       ac.abort();
       const r = await s.adapter.call(s.request(), ac.signal);
       expect(r).toMatchObject({ kind: 'retryable', cause: 'timeout' });
-      expect(s.reached()).toBe(0);
+      if (h.preAbortZeroReach) expect(s.reached()).toBe(0);
     });
 
     it('C1.4 飞行中 abort:返回 retryable{timeout},真适配器的连接被销毁(桩 closedEarly=1)', async () => {
