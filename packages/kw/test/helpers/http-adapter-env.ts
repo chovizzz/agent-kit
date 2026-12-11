@@ -76,7 +76,12 @@ export async function makeHttpEnv(
     req(over = {}) {
       const purpose = over.purpose ?? 'extract';
       const callId = over.call_id ?? `call-${n}`;
-      const a = gate.authorize({ adapter: kind, endpoint, account: 'acct' }, ['docs'], purpose, NOW);
+      const a = gate.authorize(
+        { adapter: kind, endpoint, account: 'acct' },
+        ['docs'],
+        purpose,
+        NOW,
+      );
       if ('kind' in a) throw new Error('denied');
       return {
         purpose,

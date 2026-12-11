@@ -38,7 +38,11 @@ export type Vendor = {
 };
 
 const enc = (s: string): Uint8Array => new TextEncoder().encode(s);
-const json = (status: number, body: unknown, headers: Record<string, string> = {}): WireResponse => ({
+const json = (
+  status: number,
+  body: unknown,
+  headers: Record<string, string> = {},
+): WireResponse => ({
   status,
   headers,
   body: enc(JSON.stringify(body)),
@@ -146,7 +150,9 @@ export function runWireSuite(v: Vendor): void {
         });
       });
       it('M-WIRE-POLICY-STRUCT:只认结构化字段,正文里出现 policy / refusal / content_filter 字样不误判', () => {
-        const r = dec(json(200, v.ok('this policy refusal content_filter is only text', v.usage(1, 1))));
+        const r = dec(
+          json(200, v.ok('this policy refusal content_filter is only text', v.usage(1, 1))),
+        );
         expect(r.kind).toBe('ok');
         const e = dec(raw(400, '{"error":{"message":"violates policy","type":"policy_refusal"}}'));
         expect(e).toEqual({ kind: 'protocol_error', code: 'http_400', usage: UNK });
@@ -188,7 +194,16 @@ export function runWireSuite(v: Vendor): void {
         expect(dec(raw(429, '{}', { 'retry-after': '0' }))).toMatchObject({ retry_after_ms: 0 });
       });
       it('M-HTTP-RETRYAFTER:负 / 小数 / 日期 / 超大 / 空白 / 十六进制 / 缺失 -> 无 retry_after_ms', () => {
-        for (const h of ['-1', '1.5', 'Wed, 21 Oct 2026 07:28:00 GMT', '99999999999', ' 2', '0x10', '1e3', '']) {
+        for (const h of [
+          '-1',
+          '1.5',
+          'Wed, 21 Oct 2026 07:28:00 GMT',
+          '99999999999',
+          ' 2',
+          '0x10',
+          '1e3',
+          '',
+        ]) {
           const r = dec(raw(429, '{}', { 'retry-after': h }));
           expect(r, h).toEqual({ kind: 'retryable', cause: 'rate_limit', usage: UNK });
         }
@@ -237,7 +252,17 @@ export function runWireSuite(v: Vendor): void {
       });
       it('非 JSON / 空体 / NaN 字面量 / 顶层非对象 / 形状不符 -> bad_response', () => {
         const nan = JSON.stringify(v.ok('t', v.usage(1, 2))).replace('"usage"', '"x":NaN,"usage"');
-        for (const b of ['', 'not json', nan, '[]', 'null', '"s"', '123', '{}', '{"choices":[],"content":[]}'])
+        for (const b of [
+          '',
+          'not json',
+          nan,
+          '[]',
+          'null',
+          '"s"',
+          '123',
+          '{}',
+          '{"choices":[],"content":[]}',
+        ])
           expect(dec(raw(200, b)), b).toEqual({
             kind: 'protocol_error',
             code: 'bad_response',
@@ -256,7 +281,10 @@ export function runWireSuite(v: Vendor): void {
         fc.assert(
           fc.property(
             fc.integer({ min: -5, max: 700 }),
-            fc.oneof(fc.uint8Array({ maxLength: 200 }), fc.json().map((s) => enc(s))),
+            fc.oneof(
+              fc.uint8Array({ maxLength: 200 }),
+              fc.json().map((s) => enc(s)),
+            ),
             fc.dictionary(fc.constantFrom('retry-after', 'location', 'content-type'), fc.string()),
             (status, body, headers) => {
               const r = dec({ status, headers, body });

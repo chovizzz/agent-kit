@@ -57,7 +57,10 @@ export function runAdapterContract(h: Harness): void {
         ['ok', (r) => expect(r.kind).toBe('ok')],
         ['policy_refusal', (r) => expect(r.kind).toBe('policy_refusal')],
         ['rate_limit', (r) => expect(r).toMatchObject({ kind: 'retryable', cause: 'rate_limit' })],
-        ['server_error', (r) => expect(r).toMatchObject({ kind: 'retryable', cause: 'server_error' })],
+        [
+          'server_error',
+          (r) => expect(r).toMatchObject({ kind: 'retryable', cause: 'server_error' }),
+        ],
         ['network', (r) => expect(r).toMatchObject({ kind: 'retryable', cause: 'network' })],
         ['protocol_error', (r) => expect(r.kind).toBe('protocol_error')],
       ];
@@ -72,7 +75,11 @@ export function runAdapterContract(h: Harness): void {
     it('C1.1 usage_unknown 种类:fake 可达;真适配器按 16.3 改走 ok{usage:unknown}(结算同为全额),不产出该种类', async () => {
       const s = await open('garbage');
       const r = await s.adapter.call(s.request(), never());
-      expect(h.emitsUsageUnknownKind ? ['usage_unknown', 'ok', 'protocol_error'] : ['ok', 'protocol_error']).toContain(r.kind);
+      expect(
+        h.emitsUsageUnknownKind
+          ? ['usage_unknown', 'ok', 'protocol_error']
+          : ['ok', 'protocol_error'],
+      ).toContain(r.kind);
       if (!h.emitsUsageUnknownKind) expect(r.kind).not.toBe('usage_unknown');
     });
 
@@ -81,7 +88,9 @@ export function runAdapterContract(h: Harness): void {
       const a = s.adapter;
       expect(a.bound).toBe('enforced');
       const r = { system: 'S é', user: 'u中'.repeat(10) };
-      expect(a.inputUpperBound(r)).toBeGreaterThanOrEqual(bytes(r.system) + bytes(r.user) + h.overhead);
+      expect(a.inputUpperBound(r)).toBeGreaterThanOrEqual(
+        bytes(r.system) + bytes(r.user) + h.overhead,
+      );
       let prev = -1;
       for (const n of [0, 1, 2, 10, 1000]) {
         const v = a.inputUpperBound({ system: 's', user: 'x'.repeat(n) });
@@ -118,7 +127,8 @@ export function runAdapterContract(h: Harness): void {
       expect(await p).toMatchObject({ kind: 'retryable', cause: 'timeout' });
       if (s.closedEarly) {
         const t0 = Date.now();
-        while (s.closedEarly() < 1 && Date.now() - t0 < 2000) await new Promise((r) => setTimeout(r, 10));
+        while (s.closedEarly() < 1 && Date.now() - t0 < 2000)
+          await new Promise((r) => setTimeout(r, 10));
         expect(s.closedEarly()).toBe(1);
       }
     });
@@ -135,7 +145,10 @@ export function runAdapterContract(h: Harness): void {
       const good = s.request();
       const noVoucher = { ...good, voucher: undefined } as unknown as ModelRequest;
       const noAuth = { ...good, auth: undefined } as unknown as ModelRequest;
-      const wrongPurpose = { ...s.request({ purpose: 'extract' }), purpose: 'verify' } as ModelRequest;
+      const wrongPurpose = {
+        ...s.request({ purpose: 'extract' }),
+        purpose: 'verify',
+      } as ModelRequest;
       for (const r of [noVoucher, noAuth, wrongPurpose]) {
         const out = await s.adapter.call(r, never());
         expect(out).toMatchObject({ kind: 'protocol_error', usage: UNK });
@@ -147,7 +160,10 @@ export function runAdapterContract(h: Harness): void {
       const s = await open('ok');
       const r = s.request();
       expect((await s.adapter.call(r, never())).kind).toBe('ok');
-      expect(await s.adapter.call(r, never())).toMatchObject({ kind: 'protocol_error', code: 'voucher_reused' });
+      expect(await s.adapter.call(r, never())).toMatchObject({
+        kind: 'protocol_error',
+        code: 'voucher_reused',
+      });
       expect(s.reached()).toBe(1);
     });
   });

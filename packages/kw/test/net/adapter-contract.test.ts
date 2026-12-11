@@ -68,7 +68,9 @@ function httpHarness(kind: Kind): Harness {
       const v = (await import('../helpers/http-adapter-env.js')).VENDORS[kind];
       const step: Record<Arrange, unknown> = {
         ok: { respond: { status: 200, body: JSON.stringify(v.ok('T', v.usage(1, 1))) } },
-        policy_refusal: { respond: { status: 200, body: JSON.stringify(v.refusal(v.usage(5, 0))) } },
+        policy_refusal: {
+          respond: { status: 200, body: JSON.stringify(v.refusal(v.usage(5, 0))) },
+        },
         rate_limit: { respond: { status: 429, headers: { 'retry-after': '1' }, body: '{}' } },
         server_error: { respond: { status: 503, body: '{}' } },
         network: { respond: { status: 200, reset: true } },

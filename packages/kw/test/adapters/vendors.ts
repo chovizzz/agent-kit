@@ -60,8 +60,6 @@ export const gatewayVendor: Vendor = {
   },
 };
 
-
-
 /**
  * claude-api = Anthropic Messages API。字段来源(官方文档,2026-12-10 核对):
  *  - POST /v1/messages;头 x-api-key、anthropic-version、content-type;请求 model / max_tokens / system / messages / temperature / stream。
@@ -110,7 +108,8 @@ export const claudeVendor: Vendor = {
       system?: string;
       messages: Array<{ role: string; content: string }>;
     };
-    if (o.messages.length !== 1 || o.messages[0]?.role !== 'user') throw new Error('messages 形状不符');
+    if (o.messages.length !== 1 || o.messages[0]?.role !== 'user')
+      throw new Error('messages 形状不符');
     return {
       system: o.system,
       user: (o.messages[0] as { content: string }).content,
@@ -120,4 +119,3 @@ export const claudeVendor: Vendor = {
     };
   },
 };
-
