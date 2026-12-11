@@ -1,0 +1,454 @@
+/**
+ * CAP-B(0→1 前置 P1;契约 W0-46 占位号):`effects_ledger_write` / `audit_appender` / `audit_compaction` 三键翻真的验收。
+ *
+ * 能力表是手写布尔,所以「翻真」的证据不是表,而是:
+ *  A 表与契约集合一致且三键为真,相位提升的缺口里不再含它们(其余未接线键仍缺);
+ *  B 两处生产装配点(worker 的 `assemble-personal.ts` / 命令的 `assemble-write.ts`)的 `assembleRsiStore({...})` 都带 `reconcile`(水位线之下 replay 的权威事件取回),
+ *    且它读的是同一份权威记录(`personalRepoStore`);缺省 = `sealed_unknown_event` 的那条缝不再留在生产里(有负例:不带 reconcile 的调用块被判红);
+ *  C 命令路:真 `assembleWriteAdapters` + 真私有 git 仓库 + 真存储核:水位线之下的 replay 经权威记录对账(命中 = `compacted` 零写入;键不在 / 字段不等 = `sealed_unknown_event`;记录读不出 = `store_io`,零写入);
+ *    账端口经 `rollbackDeps().keyedEffects` 真落墓碑(调用计数 ≥ 1);
+ *  D worker 路:真 `assembleWorkerStage`(ED1 世界,仅 phase / wired 两个测试缝)+ 真存储核:压缩器被真调用且带真对账源;
+ *    终态记录的审计行在水位线之下被 replay → 经权威记录对账(`compacted`),没有 `sealed_unknown_event`;墓碑真落账;创建审计经真追加器落盘。
+ * 调用计数用 `vi.mock` 包住 `assembleRsiStore` / `compactorOf`(委托真实现,不替换行为;`recovery` / `held` / `registry` 保持同一对象,压缩装配校验要求同一次装配的三件套)。
+ * 这里没有为生产加任何测试缝。
+ */
+import * as path from 'node:path';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { SLOW_TEST_TIMEOUT_MS } from '../../../vitest.config.js';
+import {
+  RSI_ASSEMBLY_CAPS,
+  RSI_PRODUCTION_WIRED_CAPS,
+  missingPhaseCaps,
+} from '../../../src/contracts/rsi-phase-caps.js';
+import type { PersonalLifecycleRecord } from '../../../src/contracts/rsi-personal.js';
+import { RSI_AUDIT_FILE } from '../../../src/contracts/rsi-store.js';
+import { canonicalJson } from '../../../src/io/canonical-json.js';
+import { exists, existsSync, readText, readTextSync, realpath } from '../../../src/io/read-fs.js';
+import { createExclusive, mkdirp, writeFile } from '../../../src/io/safe-fs.js';
+import { PRODUCTION_CAPABILITY_TABLE, wiredFromTable } from '../../../src/rsi/assemble-worker.js';
+import { assembleWriteAdapters } from '../../../src/rsi/assemble-write.js';
+import { commitPersonal, openPersonalRepo } from '../../../src/rsi/personal/commit.js';
+import { acquirePersonalLock } from '../../../src/rsi/personal/personal-lock.js';
+import { ownerRepoFingerprints, personalHome } from '../../../src/rsi/personal/home-state.js';
+import {
+  terminalEffectKey,
+  terminalEffectsOf,
+} from '../../../src/rsi/personal/terminal-effects.js';
+import { auditOf } from '../../../src/rsi/personal/transition.js';
+import { StoreError } from '../../../src/rsi/store/errors.js';
+import { ROOT } from '../closure-util.js';
+import {
+  T1,
+  T2,
+  makeEd1World,
+  repoDirOf,
+  runRound,
+  withRealHome,
+  type Ed1World,
+} from '../d3d/ed1-fixture.js';
+import { ID, entry, rec } from '../personal/transition-fixture.js';
+import {
+  BOOT_OPTS,
+  makeWorld,
+  repoDeps,
+  slowTests,
+  withLock,
+  type World,
+} from '../personal/repo-helpers.js';
+
+// ---------------------------------------------------------------------------
+// 调用探针(委托真实现;只计数 / 记录结果)
+// ---------------------------------------------------------------------------
+const probe = vi.hoisted(() => ({
+  assembled: [] as { hasReconcile: boolean }[],
+  calls: new Map<string, number>(),
+  sinkOutcomes: [] as string[],
+  compactors: [] as { hasSource: boolean }[],
+  compactResults: [] as string[],
+  reset(): void {
+    this.assembled.length = 0;
+    this.calls.clear();
+    this.sinkOutcomes.length = 0;
+    this.compactors.length = 0;
+    this.compactResults.length = 0;
+  },
+  bump(name: string): void {
+    this.calls.set(name, (this.calls.get(name) ?? 0) + 1);
+  },
+  count(name: string): number {
+    return this.calls.get(name) ?? 0;
+  },
+}));
+
+vi.mock('../../../src/rsi/store/store.js', async (orig) => {
+  const m = await orig<typeof import('../../../src/rsi/store/store.js')>();
+  const wrap = <T extends object>(prefix: string, obj: T): T => {
+    const out: Record<string, unknown> = { ...obj };
+    for (const [k, v] of Object.entries(obj)) {
+      if (typeof v !== 'function') continue;
+      out[k] = (...a: unknown[]): unknown => {
+        probe.bump(`${prefix}.${k}`);
+        return (v as (...x: unknown[]) => unknown).apply(obj, a);
+      };
+    }
+    return out as T;
+  };
+  return {
+    ...m,
+    assembleRsiStore: (deps: Parameters<typeof m.assembleRsiStore>[0]) => {
+      probe.assembled.push({ hasReconcile: deps.reconcile !== undefined });
+      const s = m.assembleRsiStore(deps);
+      const sink = {
+        applyOnce: async (...a: Parameters<typeof s.sink.applyOnce>) => {
+          probe.bump('sink.applyOnce');
+          try {
+            const r = await s.sink.applyOnce(...a);
+            probe.sinkOutcomes.push(`ok:${r.ledger}/${r.audit}`);
+            return r;
+          } catch (e) {
+            probe.sinkOutcomes.push(`err:${(e as { code?: string }).code ?? 'unknown'}`);
+            throw e;
+          }
+        },
+      };
+      // held / registry / recovery 保持同一对象(`compactorOf` 要求三件套取自同一次装配)
+      return {
+        ...s,
+        sink,
+        userVeto: wrap('userVeto', s.userVeto),
+        appender: wrap('appender', s.appender),
+      };
+    },
+  };
+});
+
+vi.mock('../../../src/rsi/store/compactor.js', async (orig) => {
+  const m = await orig<typeof import('../../../src/rsi/store/compactor.js')>();
+  return {
+    ...m,
+    compactorOf: (...a: Parameters<typeof m.compactorOf>) => {
+      probe.compactors.push({ hasSource: a[1]?.source !== undefined });
+      const c = m.compactorOf(...a);
+      return {
+        ...c,
+        compact: async (...x: Parameters<typeof c.compact>) => {
+          probe.bump('compactor.compact');
+          const r = await c.compact(...x);
+          probe.compactResults.push(r.kind);
+          return r;
+        },
+      };
+    },
+  };
+});
+
+vi.setConfig({ testTimeout: SLOW_TEST_TIMEOUT_MS, hookTimeout: SLOW_TEST_TIMEOUT_MS });
+slowTests();
+
+beforeEach(() => probe.reset());
+
+const THREE = ['effects_ledger_write', 'audit_appender', 'audit_compaction'] as const;
+
+// ---------------------------------------------------------------------------
+// A 表与契约集合
+// ---------------------------------------------------------------------------
+describe('CAP-B A:三键在表与契约集合里为真,缺口里不再含它们', () => {
+  it('capb_three_caps_true_in_table_and_contract_set:表、契约生产集合、wiredFromTable 三者逐项一致且含三键', () => {
+    for (const k of THREE) {
+      expect(RSI_ASSEMBLY_CAPS, k).toContain(k);
+      expect(PRODUCTION_CAPABILITY_TABLE[k], k).toBe(true);
+      expect(RSI_PRODUCTION_WIRED_CAPS.has(k), k).toBe(true);
+      expect(wiredFromTable().has(k), k).toBe(true);
+    }
+    expect([...wiredFromTable()].sort()).toEqual([...RSI_PRODUCTION_WIRED_CAPS].sort());
+  });
+
+  it('capb_phase_gap_excludes_three_but_keeps_unwired:相位提升缺口不含三键;仍含未接线的键(提相位 PR 仍必红)', () => {
+    const missing = missingPhaseCaps(1);
+    for (const k of THREE) expect(missing, k).not.toContain(k);
+    for (const k of [
+      'audit_sweep',
+      'recovery_scan',
+      'growth_storage_guard',
+      'near_fp_producer',
+    ] as const) {
+      expect(missing, k).toContain(k);
+      expect(PRODUCTION_CAPABILITY_TABLE[k], k).toBe(false);
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// B 两处装配点都带 reconcile(静态;带负例)
+// ---------------------------------------------------------------------------
+/** 取 `name({ ... })` 的调用实参块(括号配平);找不到 = null */
+function callBlocks(src: string, name: string): string[] {
+  const out: string[] = [];
+  let from = 0;
+  for (;;) {
+    const i = src.indexOf(`${name}({`, from);
+    if (i < 0) return out;
+    let depth = 0;
+    let j = i + name.length;
+    for (; j < src.length; j++) {
+      const c = src[j];
+      if (c === '(' || c === '{') depth++;
+      else if (c === ')' || c === '}') {
+        depth--;
+        if (depth === 0) break;
+      }
+    }
+    out.push(src.slice(i, j + 1));
+    from = j + 1;
+  }
+}
+const RECONCILE_RE = /\breconcile:\s*createReconcileSource\(\{\s*records:\s*[A-Za-z_.]*auth\b/;
+const hasReconcile = (block: string): boolean => RECONCILE_RE.test(block);
+
+describe('CAP-B B:assembleRsiStore 的两处生产调用点都注入 reconcile(fail-closed:缺省 = sealed_unknown_event)', () => {
+  it('capb_reconcile_checker_negative:不带 reconcile / 带别的来源的调用块被判红(检查器本身不是恒真)', () => {
+    expect(hasReconcile('assembleRsiStore({ fs, rsi, personal, clock })')).toBe(false);
+    expect(hasReconcile('assembleRsiStore({ reconcile: undefined, fs })')).toBe(false);
+    expect(hasReconcile('assembleRsiStore({ reconcile: fakeResolver })')).toBe(false);
+    expect(
+      hasReconcile('assembleRsiStore({ reconcile: createReconcileSource({ records: auth }), fs })'),
+    ).toBe(true);
+  });
+
+  it.each(['src/rsi/assemble-personal.ts', 'src/rsi/assemble-write.ts'])(
+    'capb_reconcile_injected_at_both_assembly_points %s:恰一个 assembleRsiStore 调用块,带 reconcile = 真对账源(records = 同一份权威记录读口)',
+    (f) => {
+      const src = readTextSync(path.join(ROOT, f));
+      const blocks = callBlocks(src, 'assembleRsiStore');
+      expect(blocks, f).toHaveLength(1);
+      expect(hasReconcile(blocks[0] as string), f).toBe(true);
+      // 对账源读的权威记录就是该装配里造的 personalRepoStore(同一读口,不是另一份拷贝)
+      expect(src, f).toContain('personalRepoStore(');
+    },
+  );
+
+  it('capb_personal_auth_built_before_store:worker 装配里权威记录读口先于存储核建好(reconcile 引用它)', () => {
+    const src = readTextSync(path.join(ROOT, 'src/rsi/assemble-personal.ts'));
+    const authAt = src.indexOf('const auth = personalRepoStore(repoDeps, locks);');
+    const storeAt = src.indexOf('assembleRsiStore({');
+    expect(authAt).toBeGreaterThan(-1);
+    expect(storeAt).toBeGreaterThan(-1);
+    expect(authAt).toBeLessThan(storeAt);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// C 命令路
+// ---------------------------------------------------------------------------
+const CLOCK = new Date('2026-11-10T12:00:00.000Z');
+
+async function seed(w: World, r: PersonalLifecycleRecord): Promise<void> {
+  await withLock(w, async (locks) => {
+    const open = await openPersonalRepo(repoDeps(w), locks, BOOT_OPTS);
+    if (open.kind !== 'ready') throw new Error(`bootstrap:${JSON.stringify(open)}`);
+    const res = await commitPersonal(repoDeps(w), locks, {
+      kind: 'transition',
+      txnId: '1'.padEnd(16, '0'),
+      candidateIds: [r.id],
+      upserts: [{ path: `lifecycle/${r.id}.json`, content: canonicalJson(r) }],
+    });
+    if (res.status !== 'committed') throw new Error(`seed:${JSON.stringify(res)}`);
+  });
+}
+
+const rsiDirOf = async (w: World): Promise<string> => {
+  try {
+    return path.join(await realpath(w.io.stateDir), 'rsi');
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return path.join(w.io.stateDir, 'rsi');
+    throw e;
+  }
+};
+
+/** 把压缩水位线推到 `through`(与 `b-commands-real` 的封存时钟用例同一份文件形状) */
+async function sealThrough(w: World, through: string): Promise<void> {
+  await mkdirp(w.io, w.io.stateDir, 0o700);
+  const dir = await rsiDirOf(w);
+  await mkdirp(w.io, dir, 0o700);
+  await createExclusive(
+    w.io,
+    path.join(dir, 'audit-compaction.json'),
+    canonicalJson({ schema_version: 1, gen: 1, through, months: {} }),
+    0o600,
+  );
+}
+
+async function adaptersOf(w: World) {
+  return assembleWriteAdapters({
+    io: w.io,
+    home: w.home,
+    repoPath: w.rsiRepo,
+    env: { KIT_TMP: w.dir },
+    now: () => CLOCK,
+    phase: 2,
+  });
+}
+
+const REPLAY = (key: string) =>
+  ({ kind: 'replay', source: { kind: 'entry', ref: `${ID}:${key}` } }) as const;
+
+describe('CAP-B C:命令路(真装配 + 真私有仓库)', () => {
+  it('capb_cmd_replay_under_watermark_reconciled_via_authoritative_records:命中权威事件 = compacted 且零写入;键不在 / 字段不等 = sealed_unknown_event 且零写入', async () => {
+    const w = await makeWorld('capb-cmd-replay-');
+    const r = rec('shadow');
+    await seed(w, r);
+    await sealThrough(w, '2026-11-09');
+    const e0 = r.transitions[0] as PersonalLifecycleRecord['transitions'][number];
+    // 行与键取自生产的派生函数(对账源 `derivedOf` 用同一个 `auditOf`),不手写字段
+    const row = { ...auditOf(e0, ID), idem_key: e0.idem_key };
+    const a = await adaptersOf(w);
+    await a.locks.withLocks('rsi_personal_sync', async (held) => {
+      const s = a.storeOf(held);
+      if (s === undefined) throw new Error('存储核未装配');
+      expect(await s.appender.appendKeyed([row], REPLAY(e0.idem_key))).toEqual(['compacted']);
+      // 键不在权威记录里
+      const ghost = { ...row, idem_key: 'f'.repeat(16) };
+      await expect(s.appender.appendKeyed([ghost], REPLAY(ghost.idem_key))).rejects.toMatchObject({
+        code: 'sealed_unknown_event',
+      });
+      // 同键但字段不等
+      const forged = { ...row, reason: 'forged' };
+      await expect(s.appender.appendKeyed([forged], REPLAY(e0.idem_key))).rejects.toMatchObject({
+        code: 'sealed_unknown_event',
+      });
+    });
+    expect(existsSync(path.join(await rsiDirOf(w), RSI_AUDIT_FILE))).toBe(false);
+    expect(probe.assembled.length).toBeGreaterThan(0);
+    expect(probe.assembled.every((x) => x.hasReconcile)).toBe(true);
+    expect(probe.count('appender.appendKeyed')).toBeGreaterThanOrEqual(3);
+  });
+
+  it('capb_cmd_reconcile_fail_closed_when_records_unreadable:权威记录读不出(仓库未建)→ 抛 store_io,不是 compacted / appended;零写入', async () => {
+    const w = await makeWorld('capb-cmd-unreadable-');
+    await sealThrough(w, '2026-11-09');
+    const r = rec('shadow');
+    const e0 = r.transitions[0] as PersonalLifecycleRecord['transitions'][number];
+    const row = { ...auditOf(e0, ID), idem_key: e0.idem_key };
+    const a = await adaptersOf(w);
+    let caught: unknown;
+    await a.locks.withLocks('rsi_personal_sync', async (held) => {
+      const s = a.storeOf(held);
+      if (s === undefined) throw new Error('存储核未装配');
+      try {
+        await s.appender.appendKeyed([row], REPLAY(e0.idem_key));
+      } catch (e) {
+        caught = e;
+      }
+    });
+    expect(caught).toBeInstanceOf(StoreError);
+    expect((caught as StoreError).code).toBe('store_io');
+    expect(existsSync(path.join(await rsiDirOf(w), RSI_AUDIT_FILE))).toBe(false);
+  });
+
+  it('capb_cmd_ledger_port_called_and_landed:keyedEffects.applyOnce 经真 sink 落墓碑(调用计数 ≥ 1,账文件里有该候选)', async () => {
+    const w = await makeWorld('capb-cmd-ledger-');
+    const r = rec('rejected', {
+      transitions: [entry(1), { ...entry(2, 'rejected', '2026-11-10T08:00:00Z'), from: 'shadow' }],
+    });
+    await seed(w, r);
+    const a = await adaptersOf(w);
+    const effects = terminalEffectsOf(r);
+    expect(effects.some((e) => e.type === 'write_tombstone')).toBe(true);
+    expect(effects.some((e) => e.type === 'blacklist_veto')).toBe(false);
+    await a.locks.withLocks('rsi_personal_sync', async (held) => {
+      const d = a.ports.rollbackDeps?.(held);
+      expect(await d?.keyedEffects.applyOnce(terminalEffectKey(r), effects)).toBe('applied');
+    });
+    expect(probe.count('sink.applyOnce')).toBeGreaterThanOrEqual(1);
+    const ledger = JSON.parse(await readText(path.join(await rsiDirOf(w), 'effects.json'))) as {
+      tombstones: { id: string }[];
+    };
+    expect(ledger.tombstones.map((t) => t.id)).toEqual([ID]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// D worker 路(ED1 世界:真 assembleWorkerStage + 真存储核 + 真 git)
+// ---------------------------------------------------------------------------
+async function seedWorkerRecord(e: Ed1World, r: PersonalLifecycleRecord): Promise<void> {
+  await withRealHome(e.home, async () => {
+    const h = personalHome(e.w.s.io, e.home);
+    const fps = await ownerRepoFingerprints(e.w.s.f.repo);
+    const deps = {
+      h,
+      ownerRepoFp: fps.current,
+      ownerRepoFpLegacy: fps.legacy,
+      now: () => new Date(T1),
+    };
+    const lock = await acquirePersonalLock(h);
+    try {
+      const locks = { personal: lock };
+      const open = await openPersonalRepo(deps, locks, { mode: 'read' });
+      if (open.kind !== 'ready') throw new Error(`open:${JSON.stringify(open)}`);
+      const res = await commitPersonal(deps, locks, {
+        kind: 'transition',
+        txnId: '2'.padEnd(16, '0'),
+        candidateIds: [r.id],
+        upserts: [{ path: `lifecycle/${r.id}.json`, content: canonicalJson(r) }],
+      });
+      if (res.status !== 'committed') throw new Error(`seed:${JSON.stringify(res)}`);
+    } finally {
+      await lock.release();
+    }
+  });
+}
+
+describe('CAP-B D:worker 路(真 assembleWorkerStage + 真存储核)', () => {
+  it('capb_worker_creation_audit_through_real_appender_and_compactor_wired:创建审计经真追加器落盘;压缩器被真调用且带真对账源;每次装配都带 reconcile', async () => {
+    const e = await makeEd1World('capb-w-');
+    expect((await runRound(e, T1)).outcome).toBe('ok');
+    expect((await runRound(e, T2)).outcome).toBe('ok');
+    expect(probe.assembled.length).toBeGreaterThan(0);
+    expect(probe.assembled.every((x) => x.hasReconcile)).toBe(true);
+    expect(probe.count('appender.appendKeyed')).toBeGreaterThanOrEqual(1);
+    const audit = path.join(e.w.s.rsi, RSI_AUDIT_FILE);
+    expect(await exists(audit)).toBe(true);
+    const auditRows = (await readText(audit)).split('\n').filter((l) => l !== '');
+    expect(auditRows.length).toBeGreaterThanOrEqual(1);
+    expect(probe.compactors.length).toBeGreaterThanOrEqual(1);
+    expect(probe.compactors.every((c) => c.hasSource)).toBe(true);
+    expect(probe.count('compactor.compact')).toBeGreaterThanOrEqual(1);
+  });
+
+  it('capb_worker_terminal_recovery_replays_under_watermark_via_authoritative_records:终态记录的墓碑真落账,其审计行在水位线之下 replay = compacted(没有 sealed_unknown_event)', async () => {
+    const e = await makeEd1World('capb-w-term-');
+    expect((await runRound(e, T1)).outcome).toBe('ok');
+    expect(await exists(path.join(repoDirOf(e), '.git')), '前置:第 1 轮已建仓').toBe(true);
+    const r = rec('expired', {
+      terminal_reason: 'auto_expired',
+      transitions: [
+        entry(1, 'proposed', '2026-10-01T00:00:00Z'),
+        {
+          dim: 'lifecycle',
+          from: 'shadow',
+          to: 'expired',
+          at: '2026-10-05T00:00:00Z',
+          reason: 'limit_reached',
+          idem_key: '0000000000000002',
+        },
+      ],
+    });
+    await seedWorkerRecord(e, r);
+    // 压缩已把水位线推到 2026-11-09(行在 10-05,落在封存区间内)
+    await writeFile(
+      e.w.s.f.fx,
+      path.join(e.w.s.rsi, 'audit-compaction.json'),
+      canonicalJson({ schema_version: 1, gen: 1, through: '2026-11-09', months: {} }),
+      { mode: 0o600 },
+    );
+    probe.reset();
+    expect((await runRound(e, T2)).outcome).toBe('ok');
+    const ledger = JSON.parse(await readText(path.join(e.w.s.rsi, 'effects.json'))) as {
+      tombstones: { id: string }[];
+    };
+    expect(ledger.tombstones.map((t) => t.id)).toContain(r.id);
+    expect(probe.count('sink.applyOnce')).toBeGreaterThanOrEqual(1);
+    expect(probe.sinkOutcomes.filter((o) => o === 'err:sealed_unknown_event')).toEqual([]);
+    expect(probe.sinkOutcomes.some((o) => o.endsWith('/compacted'))).toBe(true);
+  });
+});

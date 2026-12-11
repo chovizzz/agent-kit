@@ -86,6 +86,10 @@ describe('ED1 能力面(E1-b / E1-c)', () => {
       .sort();
     expect(trueKeys).toEqual(
       [
+        // CAP-B(W0-46 占位):三个存储核键(不属 D3,精确集合里显式登记)
+        'audit_appender',
+        'audit_compaction',
+        'effects_ledger_write',
         'creation_ready_real',
         'facts_provider_complete',
         'fp_key',
