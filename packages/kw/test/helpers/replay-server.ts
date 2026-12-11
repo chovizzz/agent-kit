@@ -154,6 +154,8 @@ export type RequestRecord = {
   bodyLength: number;
   /** 凭据头是否等于期望值;未配置 expectCred 时为 null。 */
   credOk: boolean | null;
+  /** 只含调用方在 `captureHeaders` 里点名的(非密)头的值,如 x-kw-call-id;缺省为空对象。 */
+  captured: Record<string, string>;
 };
 
 export type ReplayServer = {
@@ -174,7 +176,7 @@ const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms
 
 export async function startReplayServer(
   cassette: Cassette,
-  opts: { expectCred?: { name: string; value: string } } = {},
+  opts: { expectCred?: { name: string; value: string }; captureHeaders?: string[] } = {},
 ): Promise<ReplayServer> {
   const steps = cassette.steps;
   const open = new Set<Socket>();
@@ -210,6 +212,12 @@ export async function startReplayServer(
         bodySha256: createHash('sha256').update(body).digest('hex'),
         bodyLength: body.length,
         credOk: opts.expectCred ? credHeader === opts.expectCred.value : null,
+        captured: Object.fromEntries(
+          (opts.captureHeaders ?? []).flatMap((h) => {
+            const v = req.headers[h.toLowerCase()];
+            return typeof v === 'string' ? [[h.toLowerCase(), v]] : [];
+          }),
+        ),
       });
       if (!matches(step.expect, req, body)) {
         state.mismatch++;
