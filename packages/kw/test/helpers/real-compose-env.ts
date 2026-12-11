@@ -106,7 +106,13 @@ export async function composeReal(
   (cli.host as { env: unknown }).env = env;
   const cfg = await realCfg(cli, kind, o.approvalEndpoint ?? endpoint);
   const approved = await approveAndConstruct(cfg, cli.host);
-  const budget = makeBudgetEnv({ corpus: 'fixture', ...o.budget });
+  // 缺省额度够放下真适配器的预留(含 1024 字节线上开销);各用例按需收紧
+  const roomy = { call_max_tokens: 10 ** 6, build_max_tokens: 10 ** 7, daily_max_tokens: 10 ** 8 };
+  const budget = makeBudgetEnv({
+    corpus: 'fixture',
+    ...o.budget,
+    budget: { ...roomy, ...o.budget?.budget },
+  });
   approved.dispatch.bind(budget.gate, 'b-1');
   const pipeline = createModelPipeline({
     budget: budget.gate,
