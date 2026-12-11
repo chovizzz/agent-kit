@@ -3,6 +3,8 @@
  * 夹具 + fake 的内置审批只在这里产生,且要求 `corpus: fixture` 与 `adapter: fake` 同时成立。
  */
 import { FakeModelAdapter, parseFakeScript } from '../adapters/fake.js';
+import { createHttpTransport } from '../adapters/http-transport.js';
+import { httpAdapterFactories } from '../adapters/registry.js';
 import type { FakeScript } from '../adapters/fake.js';
 import { assertBuildApproval, createApprovalGate, createAuthVerifier } from '../approval/gate.js';
 import type { BypassReport } from '../adapters/dispatch.js';
@@ -35,6 +37,7 @@ import type {
   VoucherClaimer,
 } from '../ports/model.js';
 import type { SupportJudge } from '../ports/types.js';
+import { isLoopbackHost, normalizeEndpoint, splitEndpoint } from '../util/endpoint.js';
 import type { PipelineDeps } from '../pipeline/pipeline.js';
 import { createScanner } from '../scan/scanner.js';
 import { createSourceReader } from '../source/reader.js';
@@ -158,17 +161,93 @@ export type Approved = {
   dispatch: DispatchWiring;
   adapter: ModelAdapter;
   dest: Destination;
+  /** 每次发送前现取(不缓存):fake 恒为内置目的地;真适配器每次从 env 重新解析。 */
+  resolveDestination: () => Destination;
   categories: string[];
 };
+
+/** env 里的端点(完整 URL)规范化为「origin + base_path」;缺失 / 不可规范化 / 非 http(s) -> null。 */
+function endpointFromEnv(
+  cfg: Pick<ValidatedConfig, 'model'>,
+  host: Pick<CliHost, 'env'>,
+): string | null {
+  const name = cfg.model.endpoint_env;
+  const raw = name === undefined ? undefined : host.env[name];
+  if (raw === undefined || raw === '') return null;
+  const n = normalizeEndpoint(raw);
+  return n !== null && splitEndpoint(n) !== null ? n : null;
+}
+
+/** 真适配器(gateway / claude-api)的装配:端点 / 传输安全 -> 构建前审批 -> 凭据 -> 才构造 transport 与适配器。 */
+function constructHttp(
+  cfg: ValidatedConfig,
+  host: CliHost,
+  adapter: 'gateway' | 'claude-api',
+): Approved {
+  const m = cfg.model;
+  if (
+    m.endpoint_env === undefined ||
+    m.api_key_env === undefined ||
+    m.account === undefined ||
+    m.models === undefined
+  )
+    throw new KwError('E_CONFIG_HALF', { path: 'model' });
+  const endpoint = endpointFromEnv(cfg, host);
+  if (endpoint === null)
+    throw new KwError('E_CONFIG', { path: 'model.endpoint_env', reason: 'bad_endpoint' });
+  const ep = splitEndpoint(endpoint) as NonNullable<ReturnType<typeof splitEndpoint>>;
+  // 非回环 http 一律拒;回环 http 只给 corpus: fixture 的录放桩(§16.2)
+  const loopbackOk = cfg.project.corpus === 'fixture' && isLoopbackHost(ep.hostname);
+  // MUTATION-ANCHOR: M-HTTP-INSECURE-CONFIG
+  if (ep.scheme === 'http' && !loopbackOk)
+    throw new KwError('E_CONFIG', { path: 'model.endpoint_env', reason: 'insecure_origin' });
+  const now = host.clock.now();
+  const gate = createApprovalGate({ approvals: [...cfg.egress.approvals] });
+  const account = m.account;
+  const dest: Destination = { adapter, endpoint, account };
+  const categories = categoriesOf(cfg);
+  // MUTATION-ANCHOR: M-APPROVAL-BUILD-HTTP
+  assertBuildApproval(gate, dest, categories, PURPOSES, now);
+  const keyName = m.api_key_env;
+  // MUTATION-ANCHOR: M-CRED-MISSING
+  const present = host.env[keyName];
+  if (present === undefined || present === '')
+    throw new KwError('E_ADAPTER_CREDENTIAL', { path: 'model.api_key_env' });
+  const transport = (host.httpTransportFactory ?? ((o) => createHttpTransport(o)))({
+    allowLoopbackHttp: cfg.project.corpus === 'fixture',
+  });
+  const dispatch = createDispatchWiring();
+  const factory = host.httpAdapterFactories?.[adapter] ?? httpAdapterFactories[adapter];
+  const built = factory({
+    models: m.models,
+    temperature: m.params.temperature,
+    verifier: createAuthVerifier(gate),
+    vouchers: dispatch.vouchers,
+    onBypass: dispatch.onBypass,
+    transport,
+    // 发送瞬间现取;不缓存、不进日志
+    secret: () => host.env[keyName] ?? '',
+  });
+  return {
+    gate,
+    dispatch,
+    adapter: built,
+    dest,
+    resolveDestination: () => ({ adapter, endpoint: endpointFromEnv(cfg, host) ?? '', account }),
+    categories,
+  };
+}
 
 /**
  * 构建前一次核对(§6.3 边界 (a))之后才构造适配器:适配器 / 后端不可用、审批缺失或目的地不符 -> 抛错,工厂**未被调用**(T7.11a)。
  */
 export async function approveAndConstruct(cfg: ValidatedConfig, host: CliHost): Promise<Approved> {
-  if (cfg.model.adapter !== 'fake')
-    throw new KwError('E_ADAPTER_UNAVAILABLE', { adapter: cfg.model.adapter });
   if (cfg.storage.backend !== 'local')
     throw new KwError('E_BACKEND_UNAVAILABLE', { backend: cfg.storage.backend });
+  if (cfg.model.adapter === 'gateway' || cfg.model.adapter === 'claude-api')
+    return constructHttp(cfg, host, cfg.model.adapter);
+  if (cfg.model.adapter !== 'fake')
+    throw new KwError('E_ADAPTER_UNAVAILABLE', { adapter: cfg.model.adapter });
   const now = host.clock.now();
   const gate = createApprovalGate({
     approvals: [...cfg.egress.approvals, ...builtinFixtureApprovals(cfg, now)],
@@ -195,7 +274,7 @@ export async function approveAndConstruct(cfg: ValidatedConfig, host: CliHost): 
     sleep: (ms, signal) => abortableSleep(host.scheduler, ms, signal),
     ...(judge ? { judge } : {}),
   });
-  return { gate, dispatch, adapter, dest, categories };
+  return { gate, dispatch, adapter, dest, resolveDestination: () => dest, categories };
 }
 
 export function timerOf(host: Pick<CliHost, 'scheduler'>): Timer {
@@ -293,7 +372,7 @@ export function wirePipeline(
     adapter: a.adapter,
     clock: host.clock,
     scheduler: host.scheduler,
-    resolveDestination: () => a.dest,
+    resolveDestination: a.resolveDestination,
     timeoutMs: cfg.model.timeout_ms,
     maxAttempts: cfg.model.retry.max_attempts,
   });

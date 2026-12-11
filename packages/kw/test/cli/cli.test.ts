@@ -405,7 +405,7 @@ describe('T7.11a 构建前审批核对:适配器未被构造(M-APPROVAL-BUILD)',
           e.host,
         ),
       ),
-    ).toBe('E_ADAPTER_UNAVAILABLE');
+    ).toBe('E_CONFIG_HALF'); // KW2 S2.3:gateway 已可运行,fake 配置缺 endpoint_env / account 等 = 一半配置;内置审批仍不对非 fake 生效,fake 工厂未被调用
     expect(c.n).toBe(0);
   });
 });

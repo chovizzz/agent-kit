@@ -1449,3 +1449,9 @@ verdict 封口后到达的旁路上报（`double_dispatch` 等）仍无处落账
 
 - 错误码：`E_ADAPTER_CREDENTIAL`（3）。
 - 锚点（并入 §13.2「KW2」行）：M-CFG-FIXTURE-MARKER、M-CFG-EXPLICIT-APPROVAL（本段）；其余锚点随各分段登记（`kw_2.md` 锚点表）。
+
+### 16.11 实现订正（S2.2 / S2.3；只增，不改 16.1–16.10）
+
+- **16.4 输入上界的实现口径**：`inputUpperBound = jsonBytes(system) + jsonBytes(user) + jsonBytes(最长模型名) + 1024`，其中 `jsonBytes(s)` 是 `JSON.stringify(s)`（含引号与转义膨胀）的 UTF-8 字节数。它不小于 16.4 写的「utf8(system)+utf8(user)+1024」，并且对任意输入不小于线上请求体字节数（裁定 6：估算 ≥ 线上字节；转义膨胀与长模型名都计入；契约测试含控制字符 / 引号 / 代理对 / 300 字节模型名）。预留只会更保守（fail-closed）。
+- **供应商编解码（S2.2）**：`wire_version` 依据官方文档（OpenAI Chat Completions；Anthropic Messages / stop reasons），2026-12 核对。拒绝只认结构化字段（gateway：`message.refusal` 非空串 / `finish_reason: content_filter`；claude-api：`stop_reason: refusal`）；`length` / `max_tokens` / `model_context_window_exceeded` → `truncated_output`；其余未列停止原因 → `unexpected_finish`；非 UTF-8 → `bad_encoding`；非 JSON（含 `NaN` 字面量）/ 形状不符 → `bad_response`。`Retry-After` 只对 429 有意义，仅接受 ≤ 86400 的非负十进制整数秒。
+- **组合根装配（S2.3）**：端点变量缺失 / 不可规范化 → `E_CONFIG{reason:'bad_endpoint'}`；非回环 `http:`（及真语料下的回环 `http:`）→ `E_CONFIG{reason:'insecure_origin'}`；随后构建前审批核对（`E_APPROVAL_DESTINATION` / `E_APPROVAL_MISSING`）；随后 `api_key_env` 缺失 / 空 → `E_ADAPTER_CREDENTIAL`；以上任一失败时 transport 与适配器工厂均未被构造。`resolveDestination` 每次发送前从 env 现取，端点变量之后被删 / 改 → 审批不符 → `denied(approval)`，零外发。

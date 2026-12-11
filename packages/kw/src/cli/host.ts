@@ -4,6 +4,8 @@ import type { Clock, FsPort } from '../ports/fs.js';
 import type { ValidatedConfig } from '../config/types.js';
 import type { FakeScript } from '../adapters/fake.js';
 import type { SupportJudge } from '../ports/types.js';
+import type { HttpTransport } from '../ports/http.js';
+import type { HttpAdapterFactory, HttpAdapterId } from '../adapters/registry.js';
 
 /** 适配器工厂(测试接缝:T7.11a 用计数工厂断言审批不符时「从未被调用」)。 */
 export type AdapterFactory = (a: {
@@ -45,4 +47,7 @@ export type CliHost = {
   };
   scheduler: Scheduler;
   adapterFactory?: AdapterFactory;
+  /** 测试接缝(T7.11a 的「构造前拒绝」对真适配器同样适用:审批不符时二者都不得被调用)。缺省 = 真传输 / 注册表。 */
+  httpTransportFactory?: (o: { allowLoopbackHttp: boolean }) => HttpTransport;
+  httpAdapterFactories?: Partial<Record<HttpAdapterId, HttpAdapterFactory>>;
 };
