@@ -1,0 +1,148 @@
+import { createHttpTransport } from '../../src/adapters/http-transport.js';
+import { httpAdapterFactories } from '../../src/adapters/registry.js';
+import type { HttpAdapterFactory } from '../../src/adapters/registry.js';
+import { replayText } from '../../src/budget/ledger-core.js';
+import type { ValidatedConfig } from '../../src/config/types.js';
+import { approveAndConstruct, categoriesOf } from '../../src/cli/compose.js';
+import type { Approved } from '../../src/cli/compose.js';
+import { createModelPipeline } from '../../src/model/pipeline.js';
+import type { HttpTransport } from '../../src/ports/http.js';
+import type { ModelPipeline } from '../../src/ports/model.js';
+import { makeBudgetEnv } from './budget-env.js';
+import type { BudgetEnv } from './budget-env.js';
+import { cliEnv } from './cli-env.js';
+import type { CliEnv } from './cli-env.js';
+import { KEY } from './http-adapter-env.js';
+import type { Kind } from './http-adapter-env.js';
+
+/** S2.3:经组合根(approveAndConstruct)装配真适配器,再接真 BudgetGate + ModelPipeline;env 可在构建前后被改(现取语义)。 */
+export type Counts = { transports: number; factories: number };
+
+export async function realCfg(
+  e: CliEnv,
+  kind: Kind,
+  endpoint: string,
+  over: { approvals?: ValidatedConfig['egress']['approvals']; corpus?: 'fixture' | 'real' } = {},
+): Promise<ValidatedConfig> {
+  const r = await e.run(['init', '--name', 'demo', '--fixture']);
+  if (r.code !== 0) throw new Error(`init failed: ${r.err}`);
+  const cfg = await e.cfg();
+  const cats = categoriesOf(cfg);
+  const approvals =
+    over.approvals ??
+    (['extract', 'verify', 'curate'] as const).map((purpose) => ({
+      id: `ap-${purpose}`,
+      purpose,
+      adapter: kind,
+      endpoint,
+      account: 'acct',
+      categories: cats,
+      expires_at: '2027-01-01T00:00:00Z',
+      approved_by: 'tester',
+      approved_on: '2026-05-01',
+    }));
+  const { fake: _fake, ...model } = cfg.model;
+  return {
+    ...cfg,
+    project: { ...cfg.project, corpus: over.corpus ?? 'fixture' },
+    egress: { ...cfg.egress, approvals: approvals as never },
+    model: {
+      ...model,
+      adapter: kind,
+      endpoint_env: 'KW_TEST_ENDPOINT',
+      api_key_env: 'KW_TEST_API_KEY',
+      account: 'acct',
+      models: { extract: 'm-x', verify: 'm-v', curate: 'm-c' },
+    },
+  };
+}
+
+export type RealCompose = {
+  cli: CliEnv;
+  env: Record<string, string | undefined>;
+  counts: Counts;
+  approved: Approved;
+  budget: BudgetEnv;
+  pipeline: ModelPipeline;
+  ledger(): ReturnType<typeof replayText>['state']['rows'];
+};
+
+export function installSeams(
+  cli: CliEnv,
+  kind: Kind,
+  counts: Counts,
+  transport?: HttpTransport,
+): void {
+  const host = cli.host as { httpTransportFactory?: unknown; httpAdapterFactories?: unknown };
+  host.httpTransportFactory = (o: { allowLoopbackHttp: boolean }): HttpTransport => {
+    counts.transports++;
+    return transport ?? createHttpTransport(o);
+  };
+  const real = httpAdapterFactories[kind];
+  const wrapped: HttpAdapterFactory = (d) => {
+    counts.factories++;
+    return real(d);
+  };
+  host.httpAdapterFactories = { [kind]: wrapped };
+}
+
+export async function composeReal(
+  kind: Kind,
+  endpoint: string,
+  o: {
+    approvalEndpoint?: string;
+    budget?: Parameters<typeof makeBudgetEnv>[0];
+    timeoutMs?: number;
+    maxAttempts?: number;
+  } = {},
+): Promise<RealCompose> {
+  const cli = cliEnv();
+  const counts: Counts = { transports: 0, factories: 0 };
+  installSeams(cli, kind, counts);
+  const env: Record<string, string | undefined> = {
+    KW_TEST_ENDPOINT: endpoint,
+    KW_TEST_API_KEY: KEY,
+  };
+  (cli.host as { env: unknown }).env = env;
+  const cfg = await realCfg(cli, kind, o.approvalEndpoint ?? endpoint);
+  const approved = await approveAndConstruct(cfg, cli.host);
+  const budget = makeBudgetEnv({ corpus: 'fixture', ...o.budget });
+  approved.dispatch.bind(budget.gate, 'b-1');
+  const pipeline = createModelPipeline({
+    budget: budget.gate,
+    approvals: approved.gate,
+    adapter: approved.adapter,
+    clock: budget.clock,
+    scheduler: budget.sched,
+    resolveDestination: approved.resolveDestination,
+    timeoutMs: o.timeoutMs ?? 120_000,
+    maxAttempts: o.maxAttempts ?? 3,
+  });
+  return {
+    cli,
+    env,
+    counts,
+    approved,
+    budget,
+    pipeline,
+    ledger: () =>
+      budget.mem.exists(budget.ledgerPath)
+        ? replayText(budget.mem.readText(budget.ledgerPath)).state.rows
+        : [],
+  };
+}
+
+export const callOf = (
+  c: RealCompose,
+  o: { id?: string; purpose?: 'extract' | 'verify' | 'curate'; user?: string; out?: number } = {},
+): ReturnType<ModelPipeline['call']> =>
+  c.pipeline.call(
+    {
+      purpose: o.purpose ?? 'extract',
+      system: '',
+      user: o.user ?? 'u',
+      max_output_tokens: o.out ?? 100,
+      call_id: o.id ?? 'c1',
+    },
+    { buildId: 'b-1', categories: c.approved.categories },
+  );
