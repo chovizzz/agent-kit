@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { FakeModelAdapter } from '../../src/adapters/fake.js';
 import { replayText } from '../../src/budget/ledger-core.js';
 import { cliEnv } from '../helpers/cli-env.js';
 import type { CliEnv } from '../helpers/cli-env.js';
@@ -19,6 +20,33 @@ async function dirs(e: CliEnv): Promise<{ eval: string; ledger: string }> {
 }
 const devFiles = (e: CliEnv, dir: string): string[] =>
   e.mem.exists(dir) ? e.mem.list(dir).filter((n) => /^estimate-deviation-.*\.json$/.test(n)) : [];
+
+/** 装计数工厂:包住默认 fake 适配器,数 `call` 被调用的次数(零调用必须由适配器侧见证,不能只靠零 settle 推断)。 */
+function countAdapterCalls(e: CliEnv): { n: number } {
+  const c = { n: 0 };
+  e.host.adapterFactory = (a) => {
+    const inner = new FakeModelAdapter({
+      script: a.script,
+      verifier: a.verifier,
+      vouchers: a.vouchers,
+      onBypass: a.onBypass,
+      sleep: a.sleep,
+      ...(a.judge ? { judge: a.judge } : {}),
+    });
+    return new Proxy(inner, {
+      get(t, k) {
+        if (k === 'call')
+          return (...x: Parameters<typeof t.call>) => {
+            c.n++;
+            return t.call(...x);
+          };
+        const v = Reflect.get(t, k, t) as unknown;
+        return typeof v === 'function' ? (v as (...y: unknown[]) => unknown).bind(t) : v;
+      },
+    });
+  };
+  return c;
+}
 
 describe('估算偏差报告', () => {
   it('C7.1 成功构建:报告存在、字段恰好六项、actual 等于账本 settle 之和(按用途独立重算)、stdout 带摘要与路径', async () => {
@@ -69,6 +97,7 @@ describe('估算偏差报告', () => {
   });
   it('C7.2 预算只够 0 次调用:抽取阶段耗尽 -> 退出码 4、current 不变、无新 release;报告照写且不盖掉原错误码', async () => {
     const e = cliEnv();
+    const calls = countAdapterCalls(e);
     await e.run(['init', '--name', 'demo', '--fixture']);
     const y = new TextDecoder()
       .decode(e.mem.readBytes(CONFIG))
@@ -76,6 +105,7 @@ describe('估算偏差报告', () => {
     e.mem.writeFile(CONFIG, new TextEncoder().encode(y));
     const r = await e.run(['--config', CONFIG, 'build']);
     expect(r.code).toBe(4);
+    expect(calls.n).toBe(0); // 适配器侧见证:预算耗尽时一次也没被调用
     const d = await dirs(e);
     const cfg = await e.cfg();
     expect(e.mem.exists(`${cfg.storage.local.root}/current`)).toBe(false);
@@ -87,8 +117,11 @@ describe('估算偏差报告', () => {
   });
   it('C7.2b 先成功构建一次,再把预算调到 0 次调用:退出码 4,零新 settle,current 字节与 releases 集合都不变(没有半发布)', async () => {
     const e = cliEnv();
+    const calls = countAdapterCalls(e);
     await e.run(['init', '--name', 'demo', '--fixture']);
     expect((await e.run(['--config', CONFIG, 'build'])).code).toBe(0);
+    expect(calls.n).toBeGreaterThan(0); // 正向对照:计数器确实能数到调用
+    calls.n = 0;
     const cfg = await e.cfg();
     const root = cfg.storage.local.root;
     const d = await dirs(e);
@@ -103,6 +136,7 @@ describe('估算偏差报告', () => {
     e.mem.writeFile(CONFIG, new TextEncoder().encode(y));
     const r = await e.run(['--config', CONFIG, 'build']);
     expect(r.code).toBe(4);
+    expect(calls.n).toBe(0);
     expect(settles()).toBe(before);
     expect(e.mem.readText(`${root}/current`)).toBe(cur);
     expect(e.mem.list(`${root}/releases`)).toEqual(rels);
