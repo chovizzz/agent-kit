@@ -94,7 +94,7 @@ const probe = vi.hoisted(() => ({
   /** 每次 `compact()` 期间 `authReads` 的增量(压缩源每个方法调用都重读 = 一次压缩 ≥ 3 次) */
   compactAuthReads: [] as number[],
   /** 每次 `reconcile.resolve` 的结局(`ok` / `err:<code>`)、after 钩子取到的值(如 .git 权限)与这次调用期间底层读口的真读次数 */
-  resolveSeen: [] as { outcome: string; after: number | null; reads: number }[],
+  resolveSeen: [] as { outcome: string; after: number | null; reads: number; note: string }[],
   /** 测试缝:`resolve` 之前 / 之后(同一调用栈内)执行;只在测试里设置,生产代码没有任何缝 */
   resolveHooks: {} as { before?: () => Promise<void>; after?: () => Promise<number> },
   /** 同一次装配的 `recovery.recoverThrough` 调用(原地 spy:同一对象,不破坏三件套同源校验) */
@@ -147,16 +147,23 @@ vi.mock('../../../src/rsi/store/store.js', async (orig) => {
                 resolve: async (...a: Parameters<typeof real.resolve>) => {
                   let reads0 = probe.pureReads;
                   let outcome = 'ok';
+                  let note = '';
                   try {
                     await probe.resolveHooks.before?.();
                     reads0 = probe.pureReads;
                     return await real.resolve(...a);
                   } catch (e) {
-                    outcome = `err:${(e as { code?: string }).code ?? (e as Error).message}`;
+                    outcome = `err:${(e as { code?: string }).code ?? 'unknown'}`;
+                    note = (e as Error).message;
                     throw e;
                   } finally {
                     const after = (await probe.resolveHooks.after?.()) ?? null;
-                    probe.resolveSeen.push({ outcome, after, reads: probe.pureReads - reads0 });
+                    probe.resolveSeen.push({
+                      outcome,
+                      after,
+                      reads: probe.pureReads - reads0,
+                      note,
+                    });
                   }
                 },
               },
