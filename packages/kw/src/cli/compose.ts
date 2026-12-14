@@ -35,7 +35,7 @@ import { createPublisher } from '../publish/publisher.js';
 import { createReleaseReader } from '../publish/reader.js';
 import type { Timer } from '../publish/types.js';
 import { KwError } from '../ports/errors.js';
-import { FsNotFoundError } from '../ports/fs.js';
+import { FsExistsError } from '../ports/fs.js';
 import type { FsPort } from '../ports/fs.js';
 import type {
   ApprovalGate,
@@ -295,17 +295,20 @@ async function constructCli(cfg: ValidatedConfig, host: CliHost): Promise<Approv
         reason: 'sandbox_reused',
       });
     prepared = true;
-    // 叶子必须是全新的:已存在(含预先放进去的东西)一律拒绝,不信任其内容为空
+    // 叶子必须是全新的:先受守卫地建好父目录,再对叶子做独占 mkdir(检查与创建是同一个原子操作);
+    // 已存在(含预先放进去的东西)一律拒绝,不信任其内容为空
+    await guard.createPrivateDir(`${cfg.paths.data_dir}/cli-sandbox`);
     try {
-      await host.fs.lstat(run);
-      throw new KwError('E_ADAPTER_UNAVAILABLE', {
-        adapter: 'claude-cli',
-        reason: 'sandbox_exists',
-      });
+      // MUTATION-ANCHOR: M-CLI-SANDBOX-EXCL
+      await host.fs.mkdir(run, 0o700);
     } catch (e) {
-      if (!(e instanceof FsNotFoundError)) throw e;
+      if (e instanceof FsExistsError)
+        throw new KwError('E_ADAPTER_UNAVAILABLE', {
+          adapter: 'claude-cli',
+          reason: 'sandbox_exists',
+        });
+      throw e;
     }
-    await guard.createPrivateDir(run);
     await guard.createPrivateDir(work);
     await guard.createPrivateDir(home);
   };

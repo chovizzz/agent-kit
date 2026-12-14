@@ -106,6 +106,34 @@ describe('claude-cli × CLI', () => {
     }
     await expect(x.prepare?.()).rejects.toMatchObject({ code: 'E_ADAPTER_UNAVAILABLE' });
   });
+  it('沙箱叶子独占创建:检查与创建之间有人抢先建了同名目录 -> sandbox_exists,不接纳其内容', async () => {
+    const a = await setup({ KW_CLI_KEY: KEY, KW_CLI_BIN: '/opt/claude-stub' });
+    const cfg = await a.cli.cfg();
+    const fs = a.cli.host.fs;
+    let planted = '';
+    const racy = new Proxy(fs, {
+      get(t, k) {
+        if (k === 'mkdir')
+          return async (p: string, m: number): Promise<void> => {
+            if (planted === '' && /\/run-[^/]+$/.test(p)) {
+              planted = p;
+              await t.mkdir(p, m);
+              a.cli.mem.writeFile(`${p}/planted`, new TextEncoder().encode('x'));
+            }
+            return t.mkdir(p, m);
+          };
+        const v = Reflect.get(t, k, t) as unknown;
+        return typeof v === 'function' ? (v as (...x: unknown[]) => unknown).bind(t) : v;
+      },
+    });
+    const x = await approveAndConstruct(cfg, { ...a.cli.host, fs: racy });
+    await expect(x.prepare?.()).rejects.toMatchObject({
+      code: 'E_ADAPTER_UNAVAILABLE',
+      detail: { reason: 'sandbox_exists' },
+    });
+    expect(planted).not.toBe('');
+    expect(a.cli.mem.list(planted)).toEqual(['planted']);
+  });
   it('eval-judge 拒绝 claude-cli(实验适配器的报告不是放行线 4 证据)', async () => {
     const a = await setup({ KW_CLI_KEY: KEY, KW_CLI_BIN: '/opt/claude-stub' });
     const r = await a.cli.run(['--config', CONFIG, 'eval-judge']);
