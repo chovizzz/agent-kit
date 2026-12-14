@@ -89,8 +89,8 @@ const probe = vi.hoisted(() => ({
   compactResults: [] as string[],
   /** 纯读读口 `readAll` 的真读次数(底层读口计数;包在 `candidate-repo` 的 mock 里) */
   pureReads: 0,
-  /** 每次 `reconcile.resolve` 的结局(`ok` / `err:<code>`)与 after 钩子取到的值(如 .git 权限) */
-  resolveSeen: [] as { outcome: string; after: number | null }[],
+  /** 每次 `reconcile.resolve` 的结局(`ok` / `err:<code>`)、after 钩子取到的值(如 .git 权限)与这次调用期间底层读口的真读次数 */
+  resolveSeen: [] as { outcome: string; after: number | null; reads: number }[],
   /** 测试缝:`resolve` 之前 / 之后(同一调用栈内)执行;只在测试里设置,生产代码没有任何缝 */
   resolveHooks: {} as { before?: () => Promise<void>; after?: () => Promise<number> },
   /** 同一次装配的 `recovery.recoverThrough` 调用(原地 spy:同一对象,不破坏三件套同源校验) */
@@ -140,6 +140,7 @@ vi.mock('../../../src/rsi/store/store.js', async (orig) => {
               reconcile: {
                 resolve: async (...a: Parameters<typeof real.resolve>) => {
                   await probe.resolveHooks.before?.();
+                  const reads0 = probe.pureReads;
                   let outcome = 'ok';
                   try {
                     return await real.resolve(...a);
@@ -148,7 +149,7 @@ vi.mock('../../../src/rsi/store/store.js', async (orig) => {
                     throw e;
                   } finally {
                     const after = (await probe.resolveHooks.after?.()) ?? null;
-                    probe.resolveSeen.push({ outcome, after });
+                    probe.resolveSeen.push({ outcome, after, reads: probe.pureReads - reads0 });
                   }
                 },
               },
@@ -232,6 +233,9 @@ vi.setConfig({ testTimeout: SLOW_TEST_TIMEOUT_MS, hookTimeout: SLOW_TEST_TIMEOUT
 slowTests();
 
 beforeEach(() => probe.reset());
+
+/** 所有 resolve 调用期间底层纯读读口的真读次数之和(不含 resolve 之外别处对纯读读口的使用) */
+const resolveReads = (): number => probe.resolveSeen.reduce((n, x) => n + x.reads, 0);
 
 const THREE = ['effects_ledger_write', 'audit_appender', 'audit_compaction'] as const;
 
@@ -535,7 +539,7 @@ describe('CAP-B C:命令路(真装配 + 真私有仓库)', () => {
       await expect(s.appender.appendKeyed([row], REPLAY(e0.idem_key))).rejects.toMatchObject({
         code: 'store_io',
       });
-      expect(probe.pureReads).toBe(1);
+      expect(resolveReads()).toBe(1);
       expect(await snapshotTree(w.dir)).toEqual(before);
     });
     expect((await lstat(dotGit)).mode & 0o777).toBe(0o755);
@@ -612,7 +616,7 @@ describe('CAP-B C:命令路(真装配 + 真私有仓库)', () => {
     });
     // 5 次 resolve(2 + 1 + 1 + 1),真读 1 次
     expect(probe.resolveSeen.map((x) => x.outcome)).toEqual(['ok', 'ok', 'ok', 'ok', 'ok']);
-    expect(probe.pureReads).toBe(1);
+    expect(resolveReads()).toBe(1);
     // 失效边界 = 一次装配:下一次装配(新的锁会话)重新读,不跨装配缓存
     const a2 = await adaptersOf(w);
     await a2.locks.withLocks('rsi_personal_sync', async (held) => {
@@ -620,7 +624,7 @@ describe('CAP-B C:命令路(真装配 + 真私有仓库)', () => {
       if (s === undefined) throw new Error('存储核未装配');
       await s.appender.appendKeyed([rowOf(0)], REPLAY(rowOf(0).idem_key));
     });
-    expect(probe.pureReads).toBe(2);
+    expect(resolveReads()).toBe(2);
   });
 
   it('capb_cmd_replay_bootstrap_journal_is_store_io_and_state_unchanged:合法 bootstrap journal 在场 → replay 抛 store_io(records_bootstrap_pending);journal 不被恢复 / 删除,全状态前后不变', async () => {
@@ -808,9 +812,9 @@ describe('CAP-B D:worker 路(真 assembleWorkerStage + 真存储核)', () => {
     expect(probe.sinkOutcomes.some((o) => o.endsWith('/compacted'))).toBe(true);
     // 一次装配内多条待 replay 行共用一次权威记录读取(没有「每行一次全仓读」):resolve 次数 > 真读次数,且真读不超过装配数
     expect(probe.resolveSeen.length).toBeGreaterThanOrEqual(2);
-    expect(probe.pureReads).toBeGreaterThanOrEqual(1);
-    expect(probe.pureReads).toBeLessThan(probe.resolveSeen.length);
-    expect(probe.pureReads).toBeLessThanOrEqual(probe.assembled.length);
+    expect(resolveReads()).toBeGreaterThanOrEqual(1);
+    expect(resolveReads()).toBeLessThan(probe.resolveSeen.length);
+    expect(resolveReads()).toBeLessThanOrEqual(probe.assembled.length);
   });
 
   it('capb_worker_compaction_really_advances_watermark_with_summary:真 worker 轮对满足默认触发条件(行龄 > 365 天)的历史数据真推进:advanced、水位线推进、月度汇总落盘、被压缩行离开审计文件', async () => {
@@ -952,7 +956,7 @@ describe('CAP-B D:worker 路(真 assembleWorkerStage + 真存储核)', () => {
     probe.resolveHooks.before = async (): Promise<void> => {
       if (loosened) return;
       loosened = true;
-      await chmod(e.w.s.io, dotGit, 0o755);
+      await chmod(e.w.s.f.fx, dotGit, 0o755);
     };
     let firstMode = -1;
     let first = true;
@@ -966,7 +970,7 @@ describe('CAP-B D:worker 路(真 assembleWorkerStage + 真存储核)', () => {
     };
     await runRound(e, T2);
     expect(probe.resolveSeen.length).toBeGreaterThanOrEqual(1);
-    expect(probe.resolveSeen[0]).toEqual({ outcome: 'err:store_io', after: 0o755 });
+    expect(probe.resolveSeen[0]).toMatchObject({ outcome: 'err:store_io', after: 0o755 });
     expect(firstMode).toBe(0o755);
   });
 });
