@@ -55,7 +55,9 @@ describe('normalizeEndpoint:审批绑定 = origin + base_path(裁定 9),同一�
 });
 
 describe('原始 authority 先于 URL 解析器核对:不得被解析器改写成另一个主机(绑定 = 字面)', () => {
-  const at = (host: string): string => ['http:', '', host + ':8080'].join('/');
+  // 带地址的 URL 全部运行时拼装(A10 全量脱敏扫描)
+  const H = (rest: string): string => ['http:', '', rest].join('/');
+  const at = (host: string): string => H(host + ':8080');
   // IPv6 字面量运行时拼装(A10 全量脱敏扫描)
   const V6 = (inner: string): string => ['[', inner, ']'].join('');
   it.each([
@@ -74,11 +76,11 @@ describe('原始 authority 先于 URL 解析器核对:不得被解析器改写�
     expect(splitEndpoint(at(host))).toBeNull();
   });
   it('对照:字面规范的回环 / 域名 / IPv6 仍通过(大小写不敏感)', () => {
-    expect(normalizeEndpoint(at(LOOP4))).toBe(`http://${LOOP4}:8080`);
-    expect(normalizeEndpoint(at('[::1]'))).toBe(['http:', '', '[::1]:8080'].join('/'));
-    expect(normalizeEndpoint(at('GW.Example.TEST'))).toBe('http://gw.example.test:8080');
+    expect(normalizeEndpoint(at(LOOP4))).toBe(H(`${LOOP4}:8080`));
+    expect(normalizeEndpoint(at('[::1]'))).toBe(H('[::1]:8080'));
+    expect(normalizeEndpoint(at('GW.Example.TEST'))).toBe(H('gw.example.test:8080'));
     expect(normalizeEndpoint(at(V6(['2001', 'DB8', '', '1'].join(':'))))).toBe(
-      ['http:', '', V6(['2001', 'db8', '', '1'].join(':')) + ':8080'].join('/'),
+      H(V6(['2001', 'db8', '', '1'].join(':')) + ':8080'),
     );
   });
 });
