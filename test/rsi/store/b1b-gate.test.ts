@@ -49,7 +49,9 @@ describe('RSI_PHASE_REQUIRES(相位 → 必备能力)', () => {
       'fp_key',
       'gitdir_tight',
       'gitpath_wired',
+      'growth_storage_guard',
       'purge_personal_rewrite',
+      'seal_stamp_all_producers',
       'taint_scan',
       'worker_safety_skeleton',
     ]);

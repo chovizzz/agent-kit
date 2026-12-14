@@ -95,7 +95,10 @@ describe('ED1 能力面(E1-b / E1-c)', () => {
         'fp_key',
         'gitdir_tight',
         'gitpath_wired',
+        // CAP-GS(W0-48 占位):余量守卫 + 全产生者盖戳(不属 D3,精确集合里显式登记)
+        'growth_storage_guard',
         'purge_personal_rewrite',
+        'seal_stamp_all_producers',
         'taint_scan',
         'worker_safety_skeleton',
       ].sort(),

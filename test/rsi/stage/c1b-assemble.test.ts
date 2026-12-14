@@ -55,6 +55,9 @@ describe('production_capability_table_matches_delivered', () => {
       'effects_ledger_write',
       'audit_appender',
       'audit_compaction',
+      // CAP-GS(W0-48 占位):余量守卫 + 全产生者盖戳(调用计数 / 全量档架构闸见 `capgs/`)
+      'growth_storage_guard',
+      'seal_stamp_all_producers',
     ]);
     // pin 住完整键列表(新增键必须在此显式登记;D3b 加 gitdir_tight / gitpath_wired,D3a 加 purge_personal_rewrite)
     expect([...RSI_ASSEMBLY_CAPS]).toContain('gitdir_tight');
@@ -76,7 +79,9 @@ describe('production_capability_table_matches_delivered', () => {
       'fp_key',
       'gitdir_tight',
       'gitpath_wired',
+      'growth_storage_guard',
       'purge_personal_rewrite',
+      'seal_stamp_all_producers',
       'taint_scan',
       'worker_safety_skeleton',
     ]);
@@ -95,7 +100,9 @@ describe('production_capability_table_matches_delivered', () => {
       'fp_key',
       'gitdir_tight',
       'gitpath_wired',
+      'growth_storage_guard',
       'purge_personal_rewrite',
+      'seal_stamp_all_producers',
       'taint_scan',
       'worker_safety_skeleton',
     ]);

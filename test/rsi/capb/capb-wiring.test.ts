@@ -285,7 +285,6 @@ describe('CAP-B A:三键在表与契约集合里为真,缺口里不再含它们'
     for (const k of [
       'audit_sweep',
       'recovery_scan',
-      'growth_storage_guard',
       'near_fp_producer',
     ] as const) {
       expect(missing, k).toContain(k);
