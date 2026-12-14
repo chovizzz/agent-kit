@@ -187,9 +187,9 @@ export async function assembleWriteAdapters(d: AssembleWriteDeps): Promise<Write
           rsi: set.rsi,
           personal: set.personal,
           clock: d.storeClock ?? d.now,
-          // 水位线之下 replay 的权威事件取回(缺省 = `sealed_unknown_event`):读本次持有的同一份权威记录(`personalRepoStore`,持个人锁读);读不出 / 记录不合规一律抛,不以空集通过
+          // 水位线之下 replay 的权威事件取回(缺省 = `sealed_unknown_event`):读本次持有的同一份权威记录(`personalRepoPureReader`,持个人锁的纯读:零写入);读不出 / 记录不合规一律抛,不以空集通过
           reconcile: createReconcileSource({
-            records: personalRepoStore(repoDeps, personalLocksOf(held)),
+            records: personalRepoPureReader(repoDeps, personalLocksOf(held)),
           }),
         });
         storeByHeld.set(held, store);
