@@ -15,7 +15,10 @@ import {
   type CanaryWriterDeps,
   type GrantInput,
 } from '../../../src/rsi/canary/canary-writer.js';
-import { stepAdmission, type AdmissionWriterDeps } from '../../../src/rsi/canary/admission-write.js';
+import {
+  stepAdmission,
+  type AdmissionWriterDeps,
+} from '../../../src/rsi/canary/admission-write.js';
 import type { AgentFacts } from '../../../src/rsi/canary/admission-plan.js';
 import type { RevocationRead } from '../../../src/rsi/personal/candidate-ports.js';
 import {
@@ -29,7 +32,7 @@ import {
 } from '../../../src/rsi/personal/stage/growth.js';
 import { PersonalLockLost, StaleGrowth } from '../../../src/rsi/personal/stage/errors.js';
 import { MemStore } from '../personal/w3-fixture.js';
-import { SHA as RSHA, rec } from '../personal/transition-fixture.js';
+import { rec } from '../personal/transition-fixture.js';
 import { STAGE_ALL, cand as candFixture, openBoth, readers } from '../stage/c1-fixture.js';
 import { BODY, CID, POLICY, REVOKE, SHA, T0, makeCanaryWorld } from '../canary/w5-fixture.js';
 
@@ -70,7 +73,10 @@ interface Rig {
   asserts: { rsi: () => Promise<void> };
   deps: CanaryWriterDeps;
   adm: AdmissionWriterDeps;
-  mint(op: GrowthReq['op'], candOver?: { id?: string; content_sha256?: string }): Promise<GrowthPass>;
+  mint(
+    op: GrowthReq['op'],
+    candOver?: { id?: string; content_sha256?: string },
+  ): Promise<GrowthPass>;
   grant(pass: GrowthPass): ReturnType<typeof grantCanary>;
 }
 
@@ -188,21 +194,51 @@ describe('grantCanary 提交前复核', () => {
   });
 
   const worlds: [string, (r: Rig) => void, string][] = [
-    ['外部否决(B / U / 凭据命中)', (r) => {
-      r.rd = Object.assign(r.rd, { externalVeto: async () => ({ vetoed: true as const, why: 'marker' as const }) });
-    }, 'growth_denied:stale:vetoed'],
-    ['记录已不是 canary(回滚中)', (r) => r.store.put(rec('rolling_back')), 'growth_denied:candidate_not_canary'],
-    ['记录内容已变', (r) => r.store.put(rec('canary', { content_sha256: 'e'.repeat(64) })), 'growth_denied:content_changed'],
+    [
+      '外部否决(B / U / 凭据命中)',
+      (r) => {
+        r.rd = Object.assign(r.rd, {
+          externalVeto: async () => ({ vetoed: true as const, why: 'marker' as const }),
+        });
+      },
+      'growth_denied:stale:vetoed',
+    ],
+    [
+      '记录已不是 canary(回滚中)',
+      (r) => r.store.put(rec('rolling_back')),
+      'growth_denied:candidate_not_canary',
+    ],
+    [
+      '记录内容已变',
+      (r) => r.store.put(rec('canary', { content_sha256: 'e'.repeat(64) })),
+      'growth_denied:content_changed',
+    ],
     ['记录不存在', (r) => r.store.records.clear(), 'growth_denied:candidate_not_canary'],
-    ['撤销凭据已列出该候选', (r) => {
-      r.revs.value = { kind: 'ok', lines: [REVOKE(CID, SHA)] };
-    }, 'growth_denied:revoked'],
-    ['purge journal 在场', (r) => {
-      r.rd = Object.assign(r.rd, { purge: async () => ({ capabilityReady: true, journalPresent: true }) });
-    }, 'growth_denied:purge'],
-    ['判官读口拒绝', (r) => {
-      r.rd = Object.assign(r.rd, { judge: async () => ({ ok: false as const, code: 'judge_unavailable' as const }) });
-    }, 'growth_denied:judge_unavailable'],
+    [
+      '撤销凭据已列出该候选',
+      (r) => {
+        r.revs.value = { kind: 'ok', lines: [REVOKE(CID, SHA)] };
+      },
+      'growth_denied:revoked',
+    ],
+    [
+      'purge journal 在场',
+      (r) => {
+        r.rd = Object.assign(r.rd, {
+          purge: async () => ({ capabilityReady: true, journalPresent: true }),
+        });
+      },
+      'growth_denied:purge',
+    ],
+    [
+      '判官读口拒绝',
+      (r) => {
+        r.rd = Object.assign(r.rd, {
+          judge: async () => ({ ok: false as const, code: 'judge_unavailable' as const }),
+        });
+      },
+      'growth_denied:judge_unavailable',
+    ],
   ];
   for (const [name, mutate, reason] of worlds) {
     it(`grant_recheck_between_tmp_and_rename_denies:${name} → refused(${reason}),canary.json 不变(无 / 旧字节)、tmp 已删、pass 已消耗`, async () => {
@@ -221,9 +257,15 @@ describe('grantCanary 提交前复核', () => {
   it('pass 绑定:别的 op 的 pass / 别的候选的 pass → refused(stale:op_mismatch);伪造 / null / 拒绝值 → growth_denied(零读写)', async () => {
     const r = await rig();
     const other = await r.mint('deploy_inject');
-    expect(await r.grant(other)).toEqual({ kind: 'refused', reason: 'growth_denied:stale:op_mismatch' });
+    expect(await r.grant(other)).toEqual({
+      kind: 'refused',
+      reason: 'growth_denied:stale:op_mismatch',
+    });
     const otherCand = await r.mint('grant', { id: 'ra_ffffffffffff' });
-    expect(await r.grant(otherCand)).toEqual({ kind: 'refused', reason: 'growth_denied:stale:op_mismatch' });
+    expect(await r.grant(otherCand)).toEqual({
+      kind: 'refused',
+      reason: 'growth_denied:stale:op_mismatch',
+    });
     const reads = r.store.readAllCount;
     for (const bad of [{ ...(await r.mint('grant')) }, null, { ok: false, code: 'phase' }, 1]) {
       expect(await r.grant(bad as never)).toEqual({ kind: 'refused', reason: 'growth_denied' });
@@ -237,7 +279,10 @@ describe('grantCanary 提交前复核', () => {
     const r = await rig();
     const pass = await r.mint('grant');
     await r.round.writeAdapter('candidate_record', async () => undefined)();
-    expect(await r.grant(pass)).toEqual({ kind: 'refused', reason: 'growth_denied:stale:gen_changed' });
+    expect(await r.grant(pass)).toEqual({
+      kind: 'refused',
+      reason: 'growth_denied:stale:gen_changed',
+    });
     expect(await bytes(target(r))).toBeNull();
     expect(await exists(tmpOf(r))).toBe(false);
   });
@@ -276,17 +321,23 @@ describe('grantCanary 提交前复核', () => {
   it('属性:复核时世界变化的任意子集 → 写入当且仅当子集为空;被拒时目标文件字节恒等于拒绝前,tmp 恒已删', async () => {
     const mutations: ((r: Rig) => void)[] = [
       (r) => {
-        r.rd = Object.assign(r.rd, { externalVeto: async () => ({ vetoed: true as const, why: 'marker' as const }) });
+        r.rd = Object.assign(r.rd, {
+          externalVeto: async () => ({ vetoed: true as const, why: 'marker' as const }),
+        });
       },
       (r) => r.store.put(rec('rolling_back')),
       (r) => {
         r.revs.value = { kind: 'ok', lines: [REVOKE(CID, SHA)] };
       },
       (r) => {
-        r.rd = Object.assign(r.rd, { purge: async () => ({ capabilityReady: true, journalPresent: true }) });
+        r.rd = Object.assign(r.rd, {
+          purge: async () => ({ capabilityReady: true, journalPresent: true }),
+        });
       },
       (r) => {
-        r.rd = Object.assign(r.rd, { judge: async () => ({ ok: false as const, code: 'judge_unavailable' as const }) });
+        r.rd = Object.assign(r.rd, {
+          judge: async () => ({ ok: false as const, code: 'judge_unavailable' as const }),
+        });
       },
     ];
     await fc.assert(
@@ -320,7 +371,10 @@ describe('grantCanary 复核回执与候选绑定(评审补强)', () => {
       async () => ({ kind: 'rechecked' as const }), // 伪造回执:没有登记
       async () => realReceipt, // 别的 pass 的真回执
     ]) {
-      const d = { ...r.deps, recheck: { grant: noop, admission: noop } } as unknown as CanaryWriterDeps;
+      const d = {
+        ...r.deps,
+        recheck: { grant: noop, admission: noop },
+      } as unknown as CanaryWriterDeps;
       const pass = await r.mint('grant');
       expect(await grantCanary(d, GRANT, pass)).toEqual({
         kind: 'refused',
@@ -355,7 +409,10 @@ describe('grantCanary 复核回执与候选绑定(评审补强)', () => {
     r.onGuard.fn = () => {
       r.revs.value = { kind: 'invalid', why: 'x' } as unknown as RevocationRead;
     };
-    expect(await r.grant(pass)).toEqual({ kind: 'refused', reason: 'growth_denied:recheck_unreadable' });
+    expect(await r.grant(pass)).toEqual({
+      kind: 'refused',
+      reason: 'growth_denied:recheck_unreadable',
+    });
     expect(await bytes(target(r))).toBe(before);
     expect(await exists(tmpOf(r))).toBe(false);
     expectConsumed(pass, r, GRANT_OP);
@@ -429,12 +486,24 @@ describe('stepAdmission 提交前复核(admissionBeforeRename:无候选、无判
   });
 
   const worlds: [string, (r: Rig) => void, string][] = [
-    ['外部否决', (r) => {
-      r.rd = Object.assign(r.rd, { externalVeto: async () => ({ vetoed: true as const, why: 'auto_pause' as const }) });
-    }, 'growth_denied:stale:vetoed'],
-    ['purge journal 在场', (r) => {
-      r.rd = Object.assign(r.rd, { purge: async () => ({ capabilityReady: true, journalPresent: true }) });
-    }, 'growth_denied:purge'],
+    [
+      '外部否决',
+      (r) => {
+        r.rd = Object.assign(r.rd, {
+          externalVeto: async () => ({ vetoed: true as const, why: 'auto_pause' as const }),
+        });
+      },
+      'growth_denied:stale:vetoed',
+    ],
+    [
+      'purge journal 在场',
+      (r) => {
+        r.rd = Object.assign(r.rd, {
+          purge: async () => ({ capabilityReady: true, journalPresent: true }),
+        });
+      },
+      'growth_denied:purge',
+    ],
   ];
   for (const [name, mutate, why] of worlds) {
     it(`admission_recheck_between_tmp_and_rename_denies:${name} → blocked(${why}),文件不存在、tmp 已删、pass 已消耗`, async () => {
@@ -466,6 +535,12 @@ describe('stepAdmission 提交前复核(admissionBeforeRename:无候选、无判
 
 // 编译期:复核端口是 deps 的必填字段(漏接 = 类型错误)
 // @ts-expect-error recheck 必填
-const _missing: CanaryWriterDeps = { io: null as never, rsiDir: '', locks: null as never, revocations: null as never, store: null as never, bodyOf: null as never };
+const _missing: CanaryWriterDeps = {
+  io: null as never,
+  rsiDir: '',
+  locks: null as never,
+  revocations: null as never,
+  store: null as never,
+  bodyOf: null as never,
+};
 void _missing;
-void RSHA;

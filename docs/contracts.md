@@ -7288,7 +7288,6 @@ W9a(判官裁决的纯判定、读端口适配器、`rsi show` 段订正)落地�
 16. **【S1-b】`beforeRename` 的强制方式**:`writeRsiFileAtomic` 新增第 6 个**可选**形参 `beforeRename`(缺省 = 现行为,只减影响写者不需要;传了不是函数 = 任何写之前抛错);**汇点必须传**——由 `test/rsi/d2b/sink-recheck-arch.test.ts` 的 AST 门钉住(`pass_param` 汇点的 `writeRsiFileAtomic` 恰 6 实参、第 6 个是函数表达式且经 `d.recheck.<方法>(pass, …)`、第二条语句核对端口形状;每项带正向对照)。`d1b2/growth-sinks-arch` 的写出口覆盖(按 `writeRsiFileAtomic` 调用名反查)不变。
 17. **【S1-b】闭包与检查面**:本块**不放行**任何新引用(第 9 条登记表仍空):`growth-recheck.ts` / `candidate-extra.ts` / `candidate-taint.ts` 不被任何 `assemble-*` 引用;`assemble-growth.ts` 只新增一个 type-only import 与 `D2B_GROWTH_STAGE` / `readRecord` 的注入。未改 `stage/growth.ts`、`c1-inert` / `c1b-closure` / `d1a/inert` 的白名单与入口集合。改到的既有测试夹具(只补必填字段 / 换成同回合的真 pass + 真复核端口,断言与用例名不变):`w5-writer` / `w5-admission` / `w7-clear` / `d1b2/sinks-pass` 经 `growth-fixture.ts` 的 `mintWithRecheck` / `UNUSED_RECHECK`。
 
-
 #### W0 订正的合法 / 错误示例
 
 (各 schema 的带标记示例紧随其后,由 `test/contracts/examples.test.ts` 自动覆盖。)

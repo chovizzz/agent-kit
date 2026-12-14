@@ -3,7 +3,10 @@
  * 增影响汇点(`grantCanary` / `stepAdmission`)的既有用例经它取 pass;强转对象 / `null` / 拒绝值只出现在负向用例里。
  */
 import type { PersonalLifecycleRecord } from '../../../src/contracts/rsi-personal.js';
-import { makeGrowthRecheck, type GrowthRecheckPort } from '../../../src/rsi/canary/growth-recheck.js';
+import {
+  makeGrowthRecheck,
+  type GrowthRecheckPort,
+} from '../../../src/rsi/canary/growth-recheck.js';
 import {
   evaluateGrowth,
   isGrowthPass,

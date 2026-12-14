@@ -101,7 +101,13 @@ describe('D2B_GROWTH_STAGE(逐项装配)', () => {
     expect(isGrowthPass(v)).toBe(true);
   });
 
-  for (const op of ['bootstrap', 'candidate_create', 'shadow_to_canary', 'deploy_inject', 'grant']) {
+  for (const op of [
+    'bootstrap',
+    'candidate_create',
+    'shadow_to_canary',
+    'deploy_inject',
+    'grant',
+  ]) {
     it(`growth_unwired_for_unlisted_op:去掉 ${op} → evaluateGrowth 返回 growth_unwired,零读口调用`, async () => {
       const w = await openBoth();
       const rd = readers();
@@ -231,7 +237,12 @@ describe('claim:候选类 op', () => {
       expect((await a.claim.claim(op, candOf(r0))).ok).toBe(true);
       expect(seen[0]).toMatchObject({
         op,
-        cand: { id: r0.id, content_sha256: r0.content_sha256, lifecycle: r0.lifecycle, source: SRC },
+        cand: {
+          id: r0.id,
+          content_sha256: r0.content_sha256,
+          lifecycle: r0.lifecycle,
+          source: SRC,
+        },
       });
       const b = await rig({ record: async () => recFor(op, { source_proposal: null }) });
       expect(await b.claim.claim(op, candOf(r0))).toEqual({ ok: false, code: 'source_unknown' });
@@ -271,7 +282,10 @@ describe('claim:候选类 op', () => {
         { barrier: async () => ({ ok: false as const, code: 'recovery_incomplete' as const }) },
       ],
       ['purge', { purge: async () => ({ capabilityReady: true, journalPresent: true }) }],
-      ['judge_unavailable', { judge: async () => ({ ok: false as const, code: 'judge_unavailable' as const }) }],
+      [
+        'judge_unavailable',
+        { judge: async () => ({ ok: false as const, code: 'judge_unavailable' as const }) },
+      ],
       ['throttled', { throttle: async () => ({ due: false }) }],
       [
         'admission',
@@ -420,9 +434,9 @@ describe('candidateExtra(near 能力 / purge / lifecycle / canary 对应)', () =
   });
 
   it('shadow_to_canary_denied_near_fp_not_ready:near 能力非 ready → near_fp_unavailable', async () => {
-    expect(await run({ ...okDeps, nearFpReady: async () => false }, cand('shadow_to_canary'))).toEqual(
-      { ok: false, code: 'near_fp_unavailable' },
-    );
+    expect(
+      await run({ ...okDeps, nearFpReady: async () => false }, cand('shadow_to_canary')),
+    ).toEqual({ ok: false, code: 'near_fp_unavailable' });
   });
 
   it('purge journal 在场 → purge;invalid / unreadable / 抛错 → creation_unready', async () => {
@@ -520,9 +534,13 @@ describe('candidateTaint(证据摘要 + 污染扫描)', () => {
     const mk = (s: TaintScanResult) => makeCandidateTaint({ ...base, scan: async () => s })(req());
     const c = { id: world.rec.id } as never;
     expect(await mk({ kind: 'ok', tainted: [c], unknown: [] })).toBe('tainted');
-    expect(await mk({ kind: 'ok', tainted: [], unknown: [{ id: world.rec.id, why: 'run_dir_missing' }] })).toBe(
-      'unknown',
-    );
+    expect(
+      await mk({
+        kind: 'ok',
+        tainted: [],
+        unknown: [{ id: world.rec.id, why: 'run_dir_missing' }],
+      }),
+    ).toBe('unknown');
     expect(await mk({ kind: 'unavailable', why: 'journal_invalid' })).toBe('unknown');
   });
 
@@ -554,7 +572,10 @@ describe('candidateTaint(证据摘要 + 污染扫描)', () => {
     const authoritative = world.rec.source_proposal;
     expect(authoritative).toBeTruthy();
     const seenSources: unknown[] = [];
-    const scan = async (c: { id: string; source?: { run_id: string } | null }): Promise<TaintScanResult> => {
+    const scan = async (c: {
+      id: string;
+      source?: { run_id: string } | null;
+    }): Promise<TaintScanResult> => {
       seenSources.push(c.source);
       const bad = c.source?.run_id === authoritative?.run_id;
       return { kind: 'ok', tainted: bad ? [{ id: c.id } as never] : [], unknown: [] };

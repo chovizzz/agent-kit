@@ -59,12 +59,15 @@ export function recheckProblems(sf: ts.SourceFile, name: string, method: string)
         const body = g.body.getText(sf);
         const stmts = ts.isBlock(g.body) ? g.body.statements : [];
         const first = stmts[0];
-        if (!new RegExp(`^const\\s+\\w+\\s*=\\s*await\\s+d\\.recheck\\.${method}\\(\\s*pass\\b`).test(
-          first?.getText(sf) ?? '',
-        )) {
+        if (
+          !new RegExp(`^const\\s+\\w+\\s*=\\s*await\\s+d\\.recheck\\.${method}\\(\\s*pass\\b`).test(
+            first?.getText(sf) ?? '',
+          )
+        ) {
           out.push(`${name}:复核回调的第一条语句不是无条件 await d.recheck.${method}(pass, …)`);
         }
-        if (!/isRecheckReceipt\(/.test(body)) out.push(`${name}:复核回调没有核对回执(isRecheckReceipt)`);
+        if (!/isRecheckReceipt\(/.test(body))
+          out.push(`${name}:复核回调没有核对回执(isRecheckReceipt)`);
         const ifs = (body.match(/\bif\s*\(/g) ?? []).length;
         if (ifs > 1) out.push(`${name}:复核回调里有多余的条件分支(只允许回执核对这一个 if)`);
       }
