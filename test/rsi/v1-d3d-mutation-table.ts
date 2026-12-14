@@ -540,13 +540,15 @@ export const V1_D3D_MUTATIONS: readonly V1D3DMutation[] = [
     edits: [
       swap(
         'src/rsi/personal/growth/claim.ts',
-        "if (op !== 'candidate_create') return { ok: false, code: 'growth_unwired' };",
-        "if (false as boolean) return { ok: false, code: 'growth_unwired' };",
+        // D2 S1-b:op 判定改由注入 stage 的装配核对短路(锚点随源码迁移,语义与期望红的用例不变)
+        "if (typeof op !== 'string' || !CLAIM_OPS.has(op) || !wires(d.stage, op)) {",
+        "if (typeof op !== 'string' || !CLAIM_OPS.has(op)) {",
       ),
     ],
-    tests: ['rsi/d3d/segb-claim.test.ts'],
-    expectRed: ['shadow_to_canary / deploy_inject → growth_unwired'],
-    mustKill: ['shadow_to_canary / deploy_inject → growth_unwired'],
+    // 只去掉「stage 已装配」子条件:未装配的 op 会先去读权威记录再被 evaluateGrowth 拒绝——d2b 用例钉住「先于 cand 校验与记录读、零读口调用」
+    tests: ['rsi/d2b/claim-ops.test.ts'],
+    expectRed: ['未装配(注入的 stage 不含它)→ growth_unwired,先于 cand 校验与记录读'],
+    mustKill: ['未装配(注入的 stage 不含它)→ growth_unwired,先于 cand 校验与记录读'],
   },
   {
     id: 's3_runs_under_update_busy',

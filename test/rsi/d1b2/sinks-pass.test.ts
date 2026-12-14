@@ -13,7 +13,7 @@ import type { RevocationRead } from '../../../src/rsi/personal/candidate-ports.j
 import type { GrowthPass } from '../../../src/rsi/personal/stage/growth.js';
 import { rec } from '../personal/transition-fixture.js';
 import { MemStore } from '../personal/w3-fixture.js';
-import { mintTestPass } from '../stage/growth-fixture.js';
+import { UNUSED_RECHECK, mintTestPass, mintWithRecheck } from '../stage/growth-fixture.js';
 import { BODY, CID, POLICY, SHA, makeCanaryWorld } from '../canary/w5-fixture.js';
 
 const GRANT = {
@@ -66,6 +66,7 @@ async function rig(): Promise<{ d: CanaryWriterDeps; c: Counts; rsiDir: string }
         c.body++;
         return BODY;
       },
+      recheck: UNUSED_RECHECK,
     },
   };
 }
@@ -124,7 +125,15 @@ describe('grantCanary:pass 是第一道门', () => {
 
   it('正向对照:真 pass → 与改前同一条授予路径(written),锁断言与读都发生', async () => {
     const r = await rig();
-    const res = await grantCanary(r.d, GRANT, await mintTestPass('grant'));
+    // D2 S1-b:rename 前经复核端口消耗 pass;pass 与端口同回合
+    const { pass, recheck } = await mintWithRecheck('grant', {
+      cand: { id: GRANT.candidate_id, content_sha256: GRANT.content_sha256 },
+      readRecord: async (id) => {
+        const all = await r.d.store.readAll();
+        return all.kind === 'ok' ? (all.value.find((x) => x.id === id) ?? null) : null;
+      },
+    });
+    const res = await grantCanary({ ...r.d, recheck }, GRANT, pass);
     expect(res.kind).toBe('written');
     expect(r.c.rsi).toBeGreaterThan(0);
     expect(r.c.readAll).toBeGreaterThan(0);
@@ -155,6 +164,7 @@ describe('stepAdmission:pass 是第一道门', () => {
           rsi: { assertHeld: async () => void asserts++ },
           personal: { assertHeld: async () => void asserts++ },
         },
+        recheck: UNUSED_RECHECK,
       };
       const res = await stepAdmission(d, inputs, p as unknown as GrowthPass);
       expect(res).toEqual({ kind: 'blocked', why: 'growth_denied' });
@@ -166,6 +176,7 @@ describe('stepAdmission:pass 是第一道门', () => {
   it('正向对照:真 pass → 进入原有路径(锁断言发生)', async () => {
     const r = await rig();
     let asserts = 0;
+    const { pass, recheck } = await mintWithRecheck('admission');
     const d = {
       io: r.d.io,
       rsiDir: r.rsiDir,
@@ -173,9 +184,10 @@ describe('stepAdmission:pass 是第一道门', () => {
         rsi: { assertHeld: async () => void asserts++ },
         personal: { assertHeld: async () => void asserts++ },
       },
+      recheck,
     };
     // 输入只为过类型:判定入参不在本用例的断言范围,锁断言发生在判定之前
-    await stepAdmission(d, inputs, await mintTestPass('admission')).catch(() => undefined);
+    await stepAdmission(d, inputs, pass).catch(() => undefined);
     expect(asserts).toBeGreaterThan(0);
   });
 });
