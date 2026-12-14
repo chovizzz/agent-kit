@@ -380,8 +380,13 @@ describe('grantCanary 复核回执与候选绑定(评审补强)', () => {
     expect((await r.grant(await r.mint('grant'))).kind).toBe('written');
     const before = await bytes(target(r));
     const other = await r.mint('grant');
-    const realReceipt = await r.deps.recheck.grant(other, { id: CID, content_sha256: SHA });
-    expect(isRecheckReceipt(realReceipt, other)).toBe(true);
+    // 别的 pass 的**未核销**真回执(票据是另一次提交的):必须因绑定不符被拒,而不是因已核销
+    const otherTicket = {};
+    const realReceipt = await r.deps.recheck.grant(
+      other,
+      { id: CID, content_sha256: SHA },
+      otherTicket,
+    );
     for (const noop of [
       async () => undefined,
       async () => ({ kind: 'rechecked' as const }), // 伪造回执:没有登记
@@ -417,6 +422,47 @@ describe('grantCanary 复核回执与候选绑定(评审补强)', () => {
     expect(res.doc.candidate_id).toBe(CID);
     expect(r.spy.cands).toEqual([{ id: CID, content_sha256: SHA }]);
     expect(n).toBe(1);
+  });
+
+  it('recheck_receipt_pre_issued_refused:提前为同一个 pass 签发、尚未核销的真回执,在世界变化之后被端口原样返回 → refused(recheck_unverified),目标字节不变、tmp 已删', async () => {
+    const r = await rig();
+    expect((await r.grant(await r.mint('grant'))).kind).toBe('written');
+    const before = await bytes(target(r));
+    const pass = await r.mint('grant');
+    const early = await r.deps.recheck.grant(pass, { id: CID, content_sha256: SHA }, {});
+    // 签发之后世界变化(现读会拒):旧回执若可被首次出示,就绕过了本次提交的现读
+    r.rd = Object.assign(r.rd, {
+      externalVeto: async () => ({ vetoed: true as const, why: 'marker' as const }),
+    });
+    const replay = async () => early;
+    const d = {
+      ...r.deps,
+      recheck: { grant: replay, admission: replay },
+    } as unknown as CanaryWriterDeps;
+    expect(await grantCanary(d, GRANT, pass)).toEqual({
+      kind: 'refused',
+      reason: 'growth_denied:recheck_unverified',
+    });
+    expect(await bytes(target(r))).toBe(before);
+    expect(await exists(tmpOf(r))).toBe(false);
+  });
+
+  it('复核拒绝之后、清理 tmp 之前失锁 → 失锁原样上抛(不降成 refused),不删 tmp、不 rename', async () => {
+    const r = await rig();
+    r.onGuard.fn = () => {
+      r.rd = Object.assign(r.rd, {
+        externalVeto: async () => ({ vetoed: true as const, why: 'marker' as const }),
+      });
+      let calls = 0;
+      r.asserts.rsi = async () => {
+        // 复核拒绝之前的断言(含守卫之后的)已走完;拒绝后的第一次断言报告失锁
+        calls++;
+        if (calls >= 1) throw new RsiLockError('lock_lost');
+      };
+    };
+    await expect(r.grant(await r.mint('grant'))).rejects.toThrow('lock_lost');
+    expect(await bytes(target(r))).toBeNull();
+    expect(await exists(tmpOf(r))).toBe(true);
   });
 
   it('回执一次性(recheck_receipt_replay_refused):同一个 pass 的旧回执被端口重放 → refused(recheck_unverified),不 rename', async () => {

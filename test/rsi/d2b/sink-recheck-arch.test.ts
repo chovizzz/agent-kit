@@ -25,6 +25,14 @@ function findFn(sf: ts.SourceFile, name: string): ts.FunctionDeclaration | undef
   return found;
 }
 
+/** 语句(或块的第一条语句)是 return / throw */
+const startsWithReturn = (st: ts.Statement): boolean =>
+  ts.isReturnStatement(st) ||
+  (ts.isBlock(st) && st.statements[0] !== undefined && ts.isReturnStatement(st.statements[0]));
+const startsWithThrow = (st: ts.Statement): boolean =>
+  ts.isThrowStatement(st) ||
+  (ts.isBlock(st) && st.statements[0] !== undefined && ts.isThrowStatement(st.statements[0]));
+
 /** 问题列表;空 = 合规 */
 export function recheckProblems(sf: ts.SourceFile, name: string, method: string): string[] {
   const fn = findFn(sf, name);
@@ -36,10 +44,8 @@ export function recheckProblems(sf: ts.SourceFile, name: string, method: string)
   if (
     second === undefined ||
     !ts.isIfStatement(second) ||
-    !new RegExp(`!recheckWired\\(\\s*d\\.recheck\\s*,\\s*'${method}'\\s*\\)`).test(
-      second.expression.getText(sf),
-    ) ||
-    !/\breturn\b/.test(second.thenStatement.getText(sf))
+    second.expression.getText(sf).replace(/\s+/g, '') !== `!recheckWired(d.recheck,'${method}')` ||
+    !startsWithReturn(second.thenStatement)
   ) {
     out.push(
       `${name}:第四条语句不是 recheckWired(d.recheck, '${method}') 的拒绝分支(须含 return)(${text.slice(0, 40)})`,
@@ -56,32 +62,38 @@ export function recheckProblems(sf: ts.SourceFile, name: string, method: string)
       } else if (!ts.isArrowFunction(g) && !ts.isFunctionExpression(g)) {
         out.push(`${name}:第 6 个实参不是函数表达式`);
       } else {
-        const body = g.body.getText(sf);
         const stmts = ts.isBlock(g.body) ? g.body.statements : [];
         const first = stmts[0];
-        if (
-          !new RegExp(`^const\\s+\\w+\\s*=\\s*await\\s+d\\.recheck\\.${method}\\(\\s*pass\\b`).test(
-            first?.getText(sf) ?? '',
-          )
-        ) {
-          out.push(`${name}:复核回调的第一条语句不是无条件 await d.recheck.${method}(pass, …)`);
-        }
-        if (!/isRecheckReceipt\(/.test(body))
-          out.push(`${name}:复核回调没有核对回执(isRecheckReceipt)`);
-        // 回调里恰好一个 if:回执核对,且 then 分支必须 throw(空分支 = 不拒绝)
-        const ifNodes: ts.IfStatement[] = [];
-        const find = (x: ts.Node): void => {
-          if (ts.isIfStatement(x)) ifNodes.push(x);
-          ts.forEachChild(x, find);
-        };
-        find(g.body);
-        if (ifNodes.length !== 1) {
-          out.push(`${name}:复核回调里的条件分支不是恰好一个(回执核对)`);
-        } else if (
-          !/!isRecheckReceipt\(/.test(ifNodes[0]!.expression.getText(sf)) ||
-          !/\bthrow\b/.test(ifNodes[0]!.thenStatement.getText(sf))
-        ) {
-          out.push(`${name}:回执核对分支不是 if (!isRecheckReceipt(…)) throw …`);
+        const m = new RegExp(
+          `^const\\s+(\\w+)\\s*=\\s*await\\s+d\\.recheck\\.${method}\\(\\s*pass\\b`,
+        ).exec(first?.getText(sf) ?? '');
+        const ticket = g.parameters[0]?.name.getText(sf);
+        if (m === null || ticket === undefined || g.parameters.length !== 1) {
+          out.push(
+            `${name}:复核回调须单形参(票据),且第一条语句是无条件 const x = await d.recheck.${method}(pass, …)`,
+          );
+        } else {
+          // 紧随其后:第二条语句 = if (!isRecheckReceipt(x, pass, 票据)) throw …;回调恰这两条语句
+          const second2 = stmts[1];
+          const want = `!isRecheckReceipt(${m[1]},pass,${ticket})`;
+          if (
+            stmts.length !== 2 ||
+            second2 === undefined ||
+            !ts.isIfStatement(second2) ||
+            second2.expression.getText(sf).replace(/\s+/g, '') !== want ||
+            !startsWithThrow(second2.thenStatement)
+          ) {
+            out.push(
+              `${name}:回执核对不是紧随复核调用的 if (!isRecheckReceipt(回执, pass, 票据)) throw …(回调恰两条语句)`,
+            );
+          }
+          if (
+            !new RegExp(`d\\.recheck\\.${method}\\([^)]*\\b${ticket}\\b`).test(
+              first?.getText(sf) ?? '',
+            )
+          ) {
+            out.push(`${name}:复核调用没有把本次票据传给端口`);
+          }
         }
       }
     }
@@ -115,29 +127,51 @@ describe('D2b 汇点提交前复核:AST 门', () => {
         `export async function f(d: D, g: G, pass: P) {\n if (!hasSinkPass(pass)) return 1;\n await d.locks.rsi.assertHeld();\n await d.locks.personal.assertHeld();\n ${body}\n}`,
       );
     const cb =
-      'async () => { const receipt = await d.recheck.grant(pass, c); if (!isRecheckReceipt(receipt, pass)) throw new E(); }';
+      'async (t) => { const receipt = await d.recheck.grant(pass, c, t); if (!isRecheckReceipt(receipt, pass, t)) throw new E(); }';
     const okBody = `if (!recheckWired(d.recheck, 'grant')) { return 2; } await writeRsiFileAtomic(d.io, d.dir, 'n', 't', [], ${cb});`;
     expect(recheckProblems(mk(okBody), 'f', 'grant')).toEqual([]);
     const cases: [string, string][] = [
       ['5 实参', okBody.replace(`, ${cb}`, '')],
       ['undefined', okBody.replace(cb, 'undefined')],
       ['非函数', okBody.replace(cb, 'guard')],
-      ['不经端口', okBody.replace('await d.recheck.grant(pass, c)', 'await Promise.resolve()')],
+      ['不经端口', okBody.replace('await d.recheck.grant(pass, c, t)', 'await Promise.resolve()')],
       ['空拒绝分支', okBody.replace('{ return 2; }', '{}')],
       [
         'if(false) 跳过',
         okBody.replace(
-          'const receipt = await d.recheck.grant(pass, c);',
-          'if (false) await d.recheck.grant(pass, c); const receipt = undefined;',
+          'const receipt = await d.recheck.grant(pass, c, t);',
+          'if (false) await d.recheck.grant(pass, c, t); const receipt = undefined;',
         ),
       ],
-      ['不核回执', okBody.replace('if (!isRecheckReceipt(receipt, pass)) throw new E();', '')],
+      ['不核回执', okBody.replace('if (!isRecheckReceipt(receipt, pass, t)) throw new E();', '')],
       [
         '回执核对分支为空',
         okBody.replace(
-          'if (!isRecheckReceipt(receipt, pass)) throw new E();',
-          'if (!isRecheckReceipt(receipt, pass)) {}',
+          'if (!isRecheckReceipt(receipt, pass, t)) throw new E();',
+          'if (!isRecheckReceipt(receipt, pass, t)) {}',
         ),
+      ],
+      [
+        'if(false && 拒绝条件)',
+        okBody.replace(
+          "if (!recheckWired(d.recheck, 'grant'))",
+          "if (false && !recheckWired(d.recheck, 'grant'))",
+        ),
+      ],
+      [
+        '复核后先 return 再核回执',
+        okBody.replace(
+          'if (!isRecheckReceipt(receipt, pass, t)) throw new E();',
+          'return; if (!isRecheckReceipt(receipt, pass, t)) throw new E();',
+        ),
+      ],
+      [
+        '核回执不带票据',
+        okBody.replace('isRecheckReceipt(receipt, pass, t)', 'isRecheckReceipt(receipt, pass)'),
+      ],
+      [
+        '不把票据传给端口',
+        okBody.replace('d.recheck.grant(pass, c, t)', 'd.recheck.grant(pass, c)'),
       ],
       ['缺端口核对', okBody.replace("if (!recheckWired(d.recheck, 'grant')) { return 2; } ", '')],
       ['核对在 await 之后', `await x(); ${okBody}`],

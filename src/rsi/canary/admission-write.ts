@@ -60,9 +60,10 @@ export async function stepAdmission(
       CANARY_FILES.admission,
       canonicalJson(doc),
       [d.locks.rsi, d.locks.personal],
-      async () => {
-        const receipt = await d.recheck.admission(pass);
-        if (!isRecheckReceipt(receipt, pass)) throw new PreRenameDenied('recheck_unverified');
+      async (ticket) => {
+        const receipt = await d.recheck.admission(pass, ticket);
+        if (!isRecheckReceipt(receipt, pass, ticket))
+          throw new PreRenameDenied('recheck_unverified');
       },
     );
   } catch (e) {

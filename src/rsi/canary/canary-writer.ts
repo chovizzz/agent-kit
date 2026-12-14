@@ -204,10 +204,11 @@ export async function grantCanary(
       CANARY_FILES.canary,
       canonicalJson(parsed.data),
       [d.locks.rsi, d.locks.personal],
-      async () => {
-        const receipt = await d.recheck.grant(pass, cand);
-        // 回执只有真复核函数在 `requireGrowth` 成功后才签发:空实现 / 提前返回 / 别的 pass 的回执 = 不 rename
-        if (!isRecheckReceipt(receipt, pass)) throw new PreRenameDenied('recheck_unverified');
+      async (ticket) => {
+        const receipt = await d.recheck.grant(pass, cand, ticket);
+        // 回执只有真复核函数在 `requireGrowth` 成功后才签发,且绑定 pass 与本次提交的票据:空实现 / 提前返回 / 别的 pass 或更早签发的回执 = 不 rename
+        if (!isRecheckReceipt(receipt, pass, ticket))
+          throw new PreRenameDenied('recheck_unverified');
       },
     );
   } catch (e) {

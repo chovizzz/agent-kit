@@ -15,8 +15,9 @@ export interface HeldLock {
 /**
  * 提交前复核回调(D2 S1-b;W0-43 第 6 条):在临时文件**写完之后、rename 之前**调用(`assertHeld` 之后)。拒绝 = 抛 {@link PreRenameDenied}:临时文件被丢弃、目标文件不动;
  * 抛别的错误(含失锁)原样传播(失锁后不再删 tmp:锁已不是我们的,残留由下一个持锁写者在入口清掉)。窄类型:不含 round / 读口(由调用方闭包捕获)。
+ * 每次调用交给回调一个**新建的票据**(tmp 写完之后才创建);复核回执须绑定它,更早签发的回执无法冒充本次提交的复核。
  */
-export type PreRenameGuard = () => Promise<void>;
+export type PreRenameGuard = (ticket: object) => Promise<void>;
 
 /** 提交前复核拒绝(带码);`writeRsiFileAtomic` 先删 tmp 再原样抛出(只有它;其它错误原样重抛、不删 tmp),汇点把它映射成各自的 refused / blocked 分支 */
 export class PreRenameDenied extends Error {
@@ -52,16 +53,17 @@ export async function writeRsiFileAtomic(
   await assertAll();
   if (beforeRename !== undefined) {
     try {
-      await beforeRename();
+      await beforeRename(Object.freeze({}));
     } catch (e) {
       // 只有复核**拒绝**(PreRenameDenied)才丢弃 tmp(删除前再复核一次锁,丢锁则不删);其它错误(含复核读口透传的个人 / rsi 失锁)原样重抛、不碰文件系统:
       // 锁已不是我们的或状态不明,残留 tmp 由下一个持锁写者入口清理
       if (e instanceof PreRenameDenied) {
+        // 删除前再复核一次锁:失锁**原样上抛**(交轮次运行器,不降成业务拒绝;不删 tmp)
+        await assertAll();
         try {
-          await assertAll();
           await remove(io, tmp);
         } catch {
-          /* 删不掉 / 已失锁:残留 tmp 由下一个持锁写者入口清理,原拒绝优先 */
+          /* 删不掉:残留 tmp 由下一个持锁写者入口清理,原拒绝优先 */
         }
       }
       throw e;
