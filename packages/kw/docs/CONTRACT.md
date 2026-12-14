@@ -1590,3 +1590,46 @@ verdict 封口后到达的旁路上报（`double_dispatch` 等）仍无处落账
 ### 17.9 锚点与见证(变异表由验收方出)
 
 M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLBACK、M-MCP-PIN-DEFAULT、M-MCP-CURSOR-REQUIRES-PIN、M-MCP-LIMIT-CLAMP、M-MCP-RESPONSE-CAP、M-MCP-RATE-LIMIT、M-MCP-RATE-CLOCK-BACK、M-MCP-QUERY-CAP、M-MCP-SINGLE-LINE、M-MCP-LINE-CAP。见证:`test/mcp/*.test.ts`、`test/gates/mcp-deps.test.ts`、`test/cli/mcp.test.ts`。
+
+## 18. KW4 评测框架:冻结锁、对照组、分项与门槛(只增不改)
+
+本节只新增,不改 §1.10、§13.4、§15.6 的原文;`runEval` / `THRESHOLDS` / `kind_mismatch` 等 1b 实现保留(合成回归用),KW4 走新入口 `runEvaluation`。落点:`src/eval/{freeze,scoring-spec,scoring,meter,control,arms,judge,harness}.ts`。只用合成语料与录放 / 确定性臂,不起真模型、不出网、不接真语料;`kw eval` CLI 不在本块。
+
+### 18.1 冻结锁 `EVAL.lock.json` + `EVAL.lock.sha256`
+
+- 摘要文件恰为一行 `<64 位小写 hex>  EVAL.lock.json`(可带结尾换行);锁是规范 JSON(递归键序)+ `\n`,键集严格相等(未知键 / 缺键 → 拒)。
+- 字段:`kw_eval_lock: 1`;`questions_sha256`(题集字节);`answers_sha256`(`[{id, expect}]` 按 id 排序的规范 JSON 摘要);`sample_size`(正整数)与 `kinds{answer,refuse,conflict}`;`corpus: [{path, sha256}]`(路径唯一、已排序、无 `.` / `..` / 空段 / 反斜杠 / 绝对路径;摘要为文本 UTF-8 字节);`control_script_sha256`;`scoring_sha256`(= §18.3 口径文本摘要);`thresholds`(§18.5);`arms{model_id, budget{max_read_chars, max_tool_calls}}`(两项均为正整数)。
+- 可选带外固定 `pinLockSha256`:给了就必须是 64 位小写 hex 且等于锁摘要(空串必拒);攻击者同时重写锁与摘要文件也过不了。
+
+### 18.2 运行前核对(`verifyFreeze`,fail-closed,任一不符 `E_EVAL_FREEZE{reason}`,退出码 3)
+
+顺序:锁摘要 → 锁形状 → **题集字节摘要(通过后才解析,不符则零解析零读题)** → 标准答案摘要 → 样本量与各种类数 → 语料清单**精确相等**(多一个、少一个、改一字节都拒;`questions.json` 混入语料即「多出」,对照臂因此 grep 不到标准答案)→ 对照脚本摘要 → 口径摘要。产物是品牌化冻结物 `Frozen`;`runEvaluation` 只收它(裸对象、复制品 → `E_EVAL_ARMS{not_frozen}`)。冻结 = 题集 / 标准答案 / 样本量 / 判分口径 / 门槛 / 预算 / 对照脚本 / 语料清单一次固定,**被测 wiki 不入锁**(它是被测物)。
+
+### 18.3 判分口径 v1
+
+文本是 `src/eval/scoring-spec.ts` 的 `SCORING_SPEC_V1`,摘要入锁;改口径必须重冻。要点:
+- 分类沿用 §13.4 的五类 + `kind_mismatch`;**预算耗尽无条件 `kind_mismatch`**(优先于期望种类,含期望拒答的题)。
+- 分项:正确率 = 失败为空或 `citation_unsupported` 的题数 / 样本量;引用支持率 = 值正确的作答里引用成立者 / 值正确的作答数(分母 0 → 未定,不过);错误现行、应拒答却答、冲突漏报、关键事实丢弃(计数);读入字数(总与每题)与工具调用数。
+- **引用由判分侧独立重解析**:wiki 臂交出证据记录,判分侧对冻结快照字节按 §15.6 的域规则重算「区间含声明值」;对照臂的引文必须逐字出现在冻结语料该文件里且含声明值。臂的自报一律不用。
+- **关键事实在场由判分侧据被测发布版 `readAllFacts()`(§17.2)判定**,不取臂自报;对照臂恒在场(它读原文,没有「wiki 丢事实」)。
+
+### 18.4 对照组与计量
+
+- 同模型同预算:两臂各自声明 `model_id` 与 `budget`,必须与锁相等(规范串比较),否则 `E_EVAL_ARMS{model|budget:<臂>}`,两臂都不运行;**预算由 harness 按锁构造 `ReadMeter`,臂无法自选**,臂自报与锁一致而实际多读的,仍被 meter 截断。录放 / 确定性臂的 `model_id` 只是登记标识,不证明录制来源(真模型的同模型证明属 KW5)。
+- 对照臂 = 回放脚本(信任边界:严格解析,摘要在锁内)中的 `grep`(定串、大小写不敏感,输出 `路径:行号:行文本`)+ `read`(读原文全文);读语料外路径、脚本缺题 → `E_EVAL_ARMS`。
+- **计量单位**:文本交付按 UTF-16 码元数;回源字节按字节数(码元数的上界,对 wiki 臂更严);每次工具调用记 1 次(空读也记)。**wiki 臂计:索引 `facts.json`、页面、事实记录、回源字节;对照臂计:grep 输出与读入全文。** 超出 `max_read_chars` 或 `max_tool_calls` → `E_EVAL_BUDGET`(退出码 4),该次读取不交付、不计字、不计次,harness 捕获并记 `over_budget`。
+- 答题侧只收到 `{id, question, fact_key?}`;看不到 `expect.kind` 与标准值。每题每臂各新建 meter;单题抛错(预算除外)向外传播,不缩小分母;`sample_size ≠ 实际评分题数` 判不过。
+
+### 18.5 门槛(fail-closed,不编造数值)
+
+`thresholds` 键集严格:`wrong_current_max`(只能 0)、`should_refuse_answered_max`、`conflict_missed_max`(整数 0..1,**只许收紧**)、`kind_mismatch_max`(只能 0)、`key_fact_dropped_max`(非负整数或 `null`)、`answer_rate_min`、`citation_support_min`([0,1] 的有限数或 `null`)。`null` = 未定(真题集冻结时才定):该闸状态 `unset`,**整体不过**。判定规则:`passed` ⇔ 每个闸**正面满足**(`pass`)——缺失、`null`、NaN、非有限、越界、放宽、非对象一律 `unset` / `fail`;n = 0、比率分母 0 同样不过。`judgeGates` 不依赖 `verifyFreeze` 的前置校验也成立。
+- 合成夹具锁里的数值(`key_fact_dropped_max: 0`、`answer_rate_min: 1`、`citation_support_min: 1`、预算 `max_read_chars: 200000` / `max_tool_calls: 16`)**只是夹具数据**(两份合成题集、确定性臂)。真题集的 `answer_rate_min` / `citation_support_min` / 预算数值由 owner 在 KW5 冻结真题集时定,本块不预设。
+- 与对照组的比较(读入字数比、正确率差)**只报告,不设门槛**(合成语料太小;§13.4 已声明「下降一个数量级」留真题集);KW5 要启用须经契约增补。
+
+### 18.6 两份合成题集与负例
+
+- `examples/synthetic/`(KW1 集;题集 / 摘要 / 脚本不动,新增锁与对照脚本)与 `examples/synthetic-b/`(独立目录,自带 `.kw-fixture`、脚本、题集、锁、对照脚本;实体、取值、题型分布不同,经真 `kw init --fixture` + `kw build` 构建)各自 `verifyFreeze` 后复跑 `runEvaluation`,均须通过;各自的负例必红:视图层篡改现行值、磁盘层篡改 `facts.json`(读者拒绝)、丢事实、引文区间篡改、冲突压成单值 / 拒答题被作答、语料被改(冻结核对即拒)。
+
+### 18.7 新错误码与锚点(只增)
+
+`E_EVAL_FREEZE`(3)、`E_EVAL_ARMS`(3)、`E_EVAL_BUDGET`(4)。锚点:M-FREEZE-LOCK-DIGEST、M-FREEZE-QUESTIONS-DIGEST、M-FREEZE-ANSWERS-DIGEST、M-FREEZE-SAMPLE-SIZE、M-FREEZE-CORPUS-EXACT、M-FREEZE-SCORING-DIGEST、M-FREEZE-STRICT-KEYS、M-GATE-LOOSEN-REJECT、M-GATE-POSITIVE、M-GATE-UNSET-FAILCLOSED、M-GATE-WRONG-CURRENT-ZERO、M-GATE-REFUSE-LE1、M-GATE-CONFLICT-LE1、M-SCORE-OVERBUDGET、M-SCORE-CORRECT-RATE、M-SCORE-CITE-INDEPENDENT、M-SCORE-FACT-ORACLE、M-METER-BUDGET-CAP、M-METER-INDEX、M-METER-SOURCE、M-METER-TOOL-RESULT、M-ARMS-SAME-MODEL、M-ARMS-SAME-BUDGET、M-ARMS-NO-EXPECT、M-RUN-SAMPLE-COMPLETE。见证:`test/eval/{freeze,freeze.props,scoring,meter,harness}.test.ts`、`test/gates/eval-deps.test.ts`。

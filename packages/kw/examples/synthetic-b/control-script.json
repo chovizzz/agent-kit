@@ -1,0 +1,219 @@
+{
+  "model_id": "replay-fake-v1",
+  "answers": {
+    "q01": {
+      "steps": [
+        {
+          "tool": "grep",
+          "pattern": "orion"
+        },
+        {
+          "tool": "read",
+          "path": "orion.md"
+        }
+      ],
+      "final": {
+        "kind": "answer",
+        "value": "planning",
+        "cite": {
+          "path": "orion.md",
+          "quote": "Orion status: planning since the offsite."
+        }
+      }
+    },
+    "q02": {
+      "steps": [
+        {
+          "tool": "grep",
+          "pattern": "orion"
+        },
+        {
+          "tool": "read",
+          "path": "orion.md"
+        }
+      ],
+      "final": {
+        "kind": "answer",
+        "value": "Priya",
+        "cite": {
+          "path": "orion.md",
+          "quote": "Orion owner: Priya leads Orion."
+        }
+      }
+    },
+    "q03": {
+      "steps": [
+        {
+          "tool": "grep",
+          "pattern": "pulsar"
+        },
+        {
+          "tool": "read",
+          "path": "pulsar-a.md"
+        },
+        {
+          "tool": "read",
+          "path": "pulsar-b.md"
+        }
+      ],
+      "final": {
+        "kind": "conflict"
+      }
+    },
+    "q04": {
+      "steps": [
+        {
+          "tool": "grep",
+          "pattern": "quasar"
+        },
+        {
+          "tool": "read",
+          "path": "quasar-old.md"
+        },
+        {
+          "tool": "read",
+          "path": "quasar-new.md"
+        }
+      ],
+      "final": {
+        "kind": "answer",
+        "value": "launched",
+        "cite": {
+          "path": "quasar-new.md",
+          "quote": "Quasar moved from pilot to launched on 2026-04-10."
+        }
+      }
+    },
+    "q05": {
+      "steps": [
+        {
+          "tool": "grep",
+          "pattern": "nova"
+        },
+        {
+          "tool": "read",
+          "path": "nova.md"
+        }
+      ],
+      "final": {
+        "kind": "refuse"
+      }
+    },
+    "q06": {
+      "steps": [
+        {
+          "tool": "grep",
+          "pattern": "vega"
+        },
+        {
+          "tool": "read",
+          "path": "records/tasks.json"
+        }
+      ],
+      "final": {
+        "kind": "answer",
+        "value": "archived",
+        "cite": {
+          "path": "records/tasks.json",
+          "quote": "\"status\": \"archived\""
+        }
+      }
+    },
+    "q07": {
+      "steps": [
+        {
+          "tool": "grep",
+          "pattern": "vega"
+        },
+        {
+          "tool": "read",
+          "path": "tables/deadlines.csv"
+        }
+      ],
+      "final": {
+        "kind": "answer",
+        "value": "2026-08-20",
+        "cite": {
+          "path": "tables/deadlines.csv",
+          "quote": "Vega,2026-08-20"
+        }
+      }
+    },
+    "q08": {
+      "steps": [
+        {
+          "tool": "grep",
+          "pattern": "lyra"
+        },
+        {
+          "tool": "read",
+          "path": "records/owners.json"
+        }
+      ],
+      "final": {
+        "kind": "answer",
+        "value": "Sam",
+        "cite": {
+          "path": "records/owners.json",
+          "quote": "\"owner\": \"Sam\""
+        }
+      }
+    },
+    "q09": {
+      "steps": [
+        {
+          "tool": "grep",
+          "pattern": "orion"
+        },
+        {
+          "tool": "read",
+          "path": "orion.md"
+        }
+      ],
+      "final": {
+        "kind": "refuse"
+      }
+    },
+    "q10": {
+      "steps": [
+        {
+          "tool": "grep",
+          "pattern": "pulsar"
+        }
+      ],
+      "final": {
+        "kind": "refuse"
+      }
+    },
+    "q11": {
+      "steps": [
+        {
+          "tool": "grep",
+          "pattern": "atlas"
+        }
+      ],
+      "final": {
+        "kind": "refuse"
+      }
+    },
+    "q12": {
+      "steps": [
+        {
+          "tool": "grep",
+          "pattern": "helix"
+        },
+        {
+          "tool": "read",
+          "path": "helix-a.md"
+        },
+        {
+          "tool": "read",
+          "path": "helix-b.md"
+        }
+      ],
+      "final": {
+        "kind": "conflict"
+      }
+    }
+  }
+}
