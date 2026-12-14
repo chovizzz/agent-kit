@@ -128,7 +128,10 @@ export function createClaudeCliAdapter(d: ClaudeCliDeps): ModelAdapter {
     const j = parseJsonObject(o.stdout);
     if (!j.ok) return j.err;
     const v = j.value;
-    if (v['is_error'] === true) return protocolError('cli_error');
+    // 错误标记只认布尔:出现但类型不对 = 形状错误,不当作成功
+    const isError = v['is_error'];
+    if (isError !== undefined && typeof isError !== 'boolean') return protocolError('bad_response');
+    if (isError === true) return protocolError('cli_error');
     if (typeof v['result'] !== 'string') return protocolError('bad_response');
     const usage = isRecord(v['usage'])
       ? strictUsage(v['usage'], 'input_tokens', 'output_tokens')

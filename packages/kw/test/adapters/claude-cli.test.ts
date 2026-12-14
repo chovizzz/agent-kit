@@ -193,6 +193,13 @@ describe('claude-cli:结果映射(逐条 fail-closed)与派发闸', () => {
       kind: 'protocol_error',
       code: 'cli_error',
     });
+    for (const bad of ['true', 1, null])
+      expect(
+        await run(() => exited(JSON.stringify({ is_error: bad, result: 'x' }))),
+        String(bad),
+      ).toMatchObject({ kind: 'protocol_error', code: 'bad_response' });
+    const notError = JSON.stringify({ is_error: false, result: 'x' });
+    expect(await run(() => exited(notError))).toMatchObject({ kind: 'ok' });
     expect(await run(() => exited('not json'))).toMatchObject({
       kind: 'protocol_error',
       code: 'bad_response',
