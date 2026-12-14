@@ -129,6 +129,9 @@ export function recheckProblems(sf: ts.SourceFile, name: string, method: string)
       );
       return;
     }
+    if (method === 'grant' && (ticket === 'scope' || receiptName === 'scope')) {
+      out.push(`${name}:回调形参 / 回执名遮蔽了写前固定的 scope`);
+    }
     if (!callOk)
       out.push(`${name}:复核调用的实参不是 (pass, ${method === 'grant' ? 'cand, ' : ''}本次票据)`);
     // 第二条语句 = if (!isRecheckReceipt(回执, pass, 票据, 作用域)) throw …;回调恰这两条语句
@@ -154,24 +157,20 @@ export function recheckProblems(sf: ts.SourceFile, name: string, method: string)
       }
     }
   };
-  const findScopeDecl = (root: ts.Node): ts.VariableDeclaration | undefined => {
-    let hit: ts.VariableDeclaration | undefined;
-    const v = (n: ts.Node): void => {
-      if (
-        hit === undefined &&
-        ts.isVariableDeclaration(n) &&
-        n.name.getText(sf) === 'scope' &&
-        n.initializer !== undefined &&
-        ts.isCallExpression(n.initializer) &&
-        n.initializer.expression.getText(sf) === 'grantScope'
-      ) {
-        hit = n;
-      }
-      ts.forEachChild(n, v);
-    };
-    v(root);
-    return hit;
-  };
+  /** 受检函数**顶层**语句里的 `const scope = grantScope(…)`(不接受 let / 嵌套块里的声明:嵌套声明支配不了写调用,let 可被重赋值) */
+  const findScopeDecl = (body: ts.Block): ts.VariableStatement | undefined =>
+    body.statements.find(
+      (st): st is ts.VariableStatement =>
+        ts.isVariableStatement(st) &&
+        (st.declarationList.flags & ts.NodeFlags.Const) !== 0 &&
+        st.declarationList.declarations.some(
+          (d) =>
+            d.name.getText(sf) === 'scope' &&
+            d.initializer !== undefined &&
+            ts.isCallExpression(d.initializer) &&
+            d.initializer.expression.getText(sf) === 'grantScope',
+        ),
+    );
   const insideFn = (n: ts.Node): boolean => {
     for (let p: ts.Node | undefined = n; p !== undefined; p = p.parent) if (p === fn) return true;
     return false;
@@ -280,6 +279,12 @@ describe('D2b 汇点提交前复核:AST 门', () => {
         '预期作用域在写调用之后才声明',
         `${okBody.replace('const scope = grantScope(c0); ', '')} const scope = grantScope(c0);`,
       ],
+      ['scope 是 let(调用期间可被重赋值)', okBody.replace('const scope =', 'let scope =')],
+      [
+        'scope 声明在嵌套块里',
+        okBody.replace('const scope = grantScope(c0);', 'if (g) { const scope = grantScope(c0); }'),
+      ],
+      ['回调形参遮蔽 scope', okBody.replace(/\bt\b/g, 'scope')],
       [
         '不把票据传给端口',
         okBody.replace('d.recheck.grant(pass, cand, t)', 'd.recheck.grant(pass, cand)'),
