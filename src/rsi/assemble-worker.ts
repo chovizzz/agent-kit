@@ -89,7 +89,8 @@ import type {
  *  - `gitpath_wired`(D3b):命令面生产组装的只读 git 路径缺省 = `resolveWiredGitPath()`(只在 `gitdir_tight` 为真时解析);
  *  - `effects_ledger_write` / `audit_appender` / `audit_compaction`(CAP-B,W0-46 占位):两处生产装配(命令 `assemble-write.ts` / worker `assemble-personal.ts`)的存储核都已注入,
  *    且带 `reconcile`(水位线之下 replay 的权威事件取回 = 同一份权威记录的 `createReconcileSource`);账 / 追加器 / 压缩器真被副作用路径调用,证据见 `test/rsi/capb/capb-wiring.test.ts`;
- *  - 其余(审计补扫 / 恢复扫描 / 增长存储守卫 / 全产生者盖戳 / 账消费 / 近似指纹产生方)在 D 及之后,全部为假 → 相位提升 PR 在齐全前必红。
+ *  - `ledger_consume_ingest` / `ledger_consume_g4`(CAP-LC,W0-49 占位):digest 生产入口注入冷却端口(读账)、命令装配提供 `consumers`(由这两键推导)、worker G4 读账;证据见 `test/rsi/capl/`;
+ *  - 其余(审计补扫 / 恢复扫描 / 增长存储守卫 / 全产生者盖戳 / 近似指纹产生方)在 D 及之后,全部为假 → 相位提升 PR 在齐全前必红。
  */
 export const PRODUCTION_CAPABILITY_TABLE: Readonly<Record<RsiAssemblyCap, boolean>> = Object.freeze(
   {
@@ -103,8 +104,9 @@ export const PRODUCTION_CAPABILITY_TABLE: Readonly<Record<RsiAssemblyCap, boolea
     taint_scan: true,
     growth_storage_guard: false,
     seal_stamp_all_producers: false,
-    ledger_consume_ingest: false,
-    ledger_consume_g4: false,
+    // CAP-LC(W0-49 占位):digest 冷却端口(`digest-wired.ts` ← `assemble-digest.ts`)与命令侧 `consumers`(`assemble-write.ts` 的 `consumersFor`)已真接线;worker G4 读账由 `assemble-growth.ts` 注入
+    ledger_consume_ingest: true,
+    ledger_consume_g4: true,
     near_fp_producer: false,
     gitdir_tight: true,
     gitpath_wired: true,

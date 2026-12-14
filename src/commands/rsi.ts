@@ -23,7 +23,7 @@ import {
   vetoSubcommand,
 } from '../rsi/auto/commands.js';
 import { subcommand as confirm } from '../rsi/confirm.js';
-import { subcommand as digest } from '../rsi/digest.js';
+import { subcommand as digest } from '../rsi/digest-wired.js';
 import { subcommand as dismiss } from '../rsi/dismiss.js';
 import { subcommand as hooks } from '../rsi/hooks/command.js';
 import { subcommand as hint } from '../rsi/hint.js';

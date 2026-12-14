@@ -7,7 +7,7 @@
  *  - 旧 `KeyedEffectSink` → 新端口:`legacyKeyedEffects`(映射规则见 `effects-adapter.ts`),完整三层信息记进 `layers`;封存拒绝经 `seal` 包装记进 `layers.sealed`;
  *  - `peekRecord(s)` / `recordedSha` 的**锁外读**用 A 段的只读适配器;**git 路径由部署组装(`auto/deps-write.ts`)传入 `resolveWiredGitPath`**(`gitPath` 缺省 / 解析不到 = 未装配 → 读恒 `invalid`;契约 W0-22 第 6 条前提由 W0-34 的 `.git` 0700 写侧收紧满足),
  *    所以相位提升后 `veto` / `rollback --to` 在锁外预读处仍 fail-closed(退 3),直到 D 合并;
- *  - **不提供 `consumers`**(账的消费方归 D):`rsi veto` 因此不报完整成功。
+ *  - `consumers`(CAP-LC,W0-49 占位)= `consumersFor(RSI_PRODUCTION_WIRED_CAPS)`:契约的生产已接线集合同时含 `ledger_consume_ingest` 与 `ledger_consume_g4` 才提供,否则缺省 = 未接线,`rsi veto` 不报完整成功(fail-closed)。
  * **工厂创建不写盘、不建目录、不取锁**(只做 `owner_repo_fp` 的 realpath / stat 只读解析);其余 I/O 在端口方法被调用时才发生。
  */
 import { ownerRepoFingerprints, personalHome } from './personal/home-state.js';
@@ -21,7 +21,8 @@ import {
   type LockAcquirers,
 } from './auto/write/command-locks.js';
 import { makePeekRecord, makePeekRecords } from './auto/read/peek.js';
-import type { HeldLocks, WritePorts } from './auto/write/ports.js';
+import type { HeldLocks, LedgerConsumers, WritePorts } from './auto/write/ports.js';
+import { RSI_PRODUCTION_WIRED_CAPS } from '../contracts/rsi-phase-caps.js';
 import { makeEntryMarks, makePauseStatePort, type RsiDirResolver } from './canary/state-port.js';
 import { makeBreakerMarkerReader } from './canary/pause-marker-read.js';
 import { RSI_AUTO_PHASE } from '../contracts/rsi.js';
@@ -94,6 +95,17 @@ export interface AssembleWriteDeps {
   onRepoStep?: StepHook;
 }
 
+/** 账的消费方凭据由契约能力集推导(不手写自报):两键同在才提供;缺省 = 未接线(`rsi veto` 退 1,`consumer=unwired`) */
+export function consumersFor(
+  wired: ReadonlySet<string> = RSI_PRODUCTION_WIRED_CAPS,
+): LedgerConsumers | undefined {
+  return wired.has('ledger_consume_ingest') && wired.has('ledger_consume_g4')
+    ? { ledgerRead: 'wired' }
+    : undefined;
+}
+
+export { assembleDigestCooldown } from './assemble-digest.js';
+
 export interface WriteAdapters {
   locks: CommandLockContext;
   layers: LayerRecorder;
@@ -111,6 +123,7 @@ export interface WriteAdapters {
     | 'vetoLift'
     | 'rebase'
     | 'layers'
+    | 'consumers'
   >;
   /** 本次持有对应的存储核(测试断言路由用;生产代码只经 `rollbackDeps` / `vetoLift` 使用) */
   storeOf(held: HeldLocks): RsiStore | undefined;
@@ -314,6 +327,8 @@ export async function assembleWriteAdapters(d: AssembleWriteDeps): Promise<Write
   const src = { home: makeHomeReadPort(d.home), recorded: lazyRecorded };
 
   const rebase = makeRebasePort({ repo: repoDeps, locks });
+  const consumers = consumersFor();
+  const consumersPort = consumers !== undefined ? { consumers } : {};
 
   return {
     locks,
@@ -322,6 +337,7 @@ export async function assembleWriteAdapters(d: AssembleWriteDeps): Promise<Write
     ports: {
       locks,
       layers,
+      ...consumersPort,
       pauseState: makePauseStatePort({ io: d.io, rsiDir, locks }),
       marks: makeEntryMarks({ io: d.io, rsiDir, locks }),
       holds: makeHoldFacts({

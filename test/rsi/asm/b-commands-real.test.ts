@@ -110,8 +110,10 @@ async function adaptersOf(w: World, now: () => Date, storeClock?: () => Date) {
 }
 
 function portsOf(w: World, a: Awaited<ReturnType<typeof adaptersOf>>, wired = false): WritePorts {
+  // CAP-LC(W0-49 占位):生产装配现在自带 `consumers`;「未接线」臂显式剥掉它(等价迁移:断言形状与 it 标题不变)
+  const { consumers: _wiredByAssembly, ...unwiredPorts } = a.ports;
   return {
-    ...a.ports,
+    ...unwiredPorts,
     config: async () => ({ rsiOn: true }),
     peekRecord: async (id) =>
       withLock(w, async (locks) => personalRepoStore(repoDeps(w), locks).read(id)),
@@ -160,6 +162,25 @@ describe('veto 命令级(真 git + 假 HOME + 真存储核)', () => {
     await seed(w2, rec('shadow'));
     const a2 = await adaptersOf(w2, () => CLOCK);
     expect((await run('veto', [ID], portsOf(w2, a2, true))).code).toBe(0);
+  });
+
+  it('CAP-LC(W0-49 占位):生产装配自带 consumers(不手写、不剥离)→ veto 退 0 且无 consumer=unwired;对照:同一夹具剥掉 consumers → 退 1', async () => {
+    const w = await makeWorld('capl-veto-');
+    await seed(w, rec('shadow'));
+    const a = await adaptersOf(w, () => CLOCK);
+    expect(a.ports.consumers).toEqual({ ledgerRead: 'wired' });
+    const real: WritePorts = { ...portsOf(w, a), consumers: a.ports.consumers };
+    const r = await run('veto', [ID], real);
+    expect(r.code).toBe(0);
+    expect(r.out).not.toContain('consumer=unwired');
+    expect((await recordOf(w)).lifecycle).toBe('rejected');
+
+    const w2 = await makeWorld('capl-veto-strip-');
+    await seed(w2, rec('shadow'));
+    const a2 = await adaptersOf(w2, () => CLOCK);
+    const r2 = await run('veto', [ID], portsOf(w2, a2));
+    expect(r2.code).toBe(1);
+    expect(r2.out).toContain(`veto: id=${ID} consumer=unwired`);
   });
 
   it('protective_veto_lands_under_sealed_clock:取时落在水位线之内 → 退 3 audit_invalid + 已提交待处理信息行;记录与 HEAD 不变,E1 黑名单已落;时钟恢复后重跑幂等完成', async () => {
