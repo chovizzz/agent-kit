@@ -130,6 +130,14 @@ describe('冻结一致性(M-QG-FREEZE-HASH / 计数 / 阈值)', () => {
       report({ thresholds: { unsupported_recall_min: 0.5, supported_false_reject_max: 0.9 } }),
       'thresholds',
     );
+    // 只放宽一项也必须被拦下(两项各一例;精确原因,不靠另一项兜底)
+    const only = (th: QualityReport['thresholds']): unknown => {
+      const v = verify(report({ thresholds: th }));
+      return v.ok ? 'ok' : v.reasons;
+    };
+    const t = freeze.thresholds;
+    expect(only({ ...t, unsupported_recall_min: 0.5 })).toEqual(['thresholds_mismatch']);
+    expect(only({ ...t, supported_false_reject_max: 0.9 })).toEqual(['thresholds_mismatch']);
   });
   it('missed / false_rejected 越界或非整数 -> FAIL', () => {
     failsWith(report({ missed: -1 }), 'missed');
@@ -144,6 +152,13 @@ describe('重算(M-QG-RECOMPUTE):不信自报比率', () => {
     failsWith(report({ recall: 1 }, 3, 0), 'recall');
     failsWith(report({ false_reject: 0 }, 0, 5), 'false_reject');
     failsWith(report({ recall: 0.95 }, 0, 0), 'recall');
+    // 计数在线内、只有自报比率被改:各自只得到自己的 mismatch(不被越线原因掩盖)
+    const why = (r: unknown): unknown => {
+      const v = verify(r);
+      return v.ok ? 'ok' : v.reasons;
+    };
+    expect(why(report({ false_reject: 0.01 }, 0, 1))).toEqual(['false_reject_mismatch']);
+    expect(why(report({ recall: 0.99 }, 1, 0))).toEqual(['recall_mismatch']);
   });
   it('自报比率 NaN / 字符串 -> FAIL', () => {
     failsWith({ ...report(), recall: Number.NaN }, 'recall');

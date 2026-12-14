@@ -2,6 +2,7 @@ import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { KwError } from '../../src/ports/errors.js';
 import { parseReleaseJson } from '../../src/publish/release-json.js';
+import { render } from '../../src/render/renderer.js';
 import { buildManifest, verifySnapshot } from '../../src/source/snapshot.js';
 import { canonicalJson, sha256Hex, utf8 } from '../../src/util/hash.js';
 import {
@@ -252,20 +253,32 @@ describe('发布 / Reader:v1 已发布物可读,下一次发布写 v2', () => {
     expect(h1.release_id).toBe('r-g1-v0');
     await expect(h1.readPage('index.md')).resolves.toBeTruthy();
     await h1.close();
-    const second = await e.req(2, 0);
-    expect(second.rendered.release.kw_contract).toBe(2);
-    expect((await p.pub.publish(second)).kind).toBe('committed');
+    // v1 版本的原始字节:第二次发布前后不得被改写
+    const v1Path = `${STORE}/releases/r-g1-v0/RELEASE.json`;
+    const v1Bytes = Buffer.from(e.mem.readBytes(v1Path));
+    // 第二次发布的清单由生产 Renderer 写出(不是夹具默认值)
+    const base = await e.req(2, 0);
+    const manifest = (await e.snap(2)).manifest;
+    const rendered = render([], {
+      project: 'demo',
+      language: 'zh',
+      snapshot: manifest,
+      release_id: 'r-g2-v0',
+      revision: 0,
+      merger_version: 'm-test',
+      curator_ids: [],
+      contrib: { merger_version: 'm-test', keys: {} },
+      gaps: { counts: {}, block_ids: {} },
+    });
+    expect(rendered.release.kw_contract).toBe(2);
+    expect((await p.pub.publish({ ...base, rendered })).kind).toBe('committed');
     const h2 = await p.reader().open();
     expect(h2.release_id).toBe('r-g2-v0');
-    const onDisk = JSON.parse(e.mem.readText(`${STORE}/releases/r-g2-v0/RELEASE.json`)) as {
-      kw_contract: number;
-    };
-    expect(onDisk.kw_contract).toBe(2);
-    // v1 版本仍在盘上、字节未被改写
-    const old = JSON.parse(e.mem.readText(`${STORE}/releases/r-g1-v0/RELEASE.json`)) as {
-      kw_contract: number;
-    };
-    expect(old.kw_contract).toBe(1);
+    const v2Bytes = Buffer.from(e.mem.readBytes(`${STORE}/releases/r-g2-v0/RELEASE.json`));
+    expect(JSON.parse(v2Bytes.toString('utf8')).kw_contract).toBe(2);
+    expect(v2Bytes.equals(Buffer.from(rendered.files.find((f) => f.path === 'RELEASE.json')!.bytes))).toBe(true);
+    expect(Buffer.from(e.mem.readBytes(v1Path)).equals(v1Bytes)).toBe(true);
+    expect(JSON.parse(v1Bytes.toString('utf8')).kw_contract).toBe(1);
     await h2.close();
   });
   it('未知版本的已发布清单(自洽摘要)-> Reader.open 报 E_RELEASE_TAMPERED', async () => {
@@ -281,6 +294,10 @@ describe('发布 / Reader:v1 已发布物可读,下一次发布写 v2', () => {
       path,
       utf8(canonicalJson({ ...body, release_sha256: sha256Hex(canonicalJson(body)) })),
     );
-    await expect(p.reader().open()).rejects.toMatchObject({ code: 'E_RELEASE_TAMPERED' });
+    // 拒绝必须发生在版本门(release_json_kw_contract):摘要自洽,若版本门失守,下一道会报 release_anchor,二者不同
+    await expect(p.reader().open()).rejects.toMatchObject({
+      code: 'E_RELEASE_TAMPERED',
+      detail: { reason: 'release_json_kw_contract' },
+    });
   });
 });

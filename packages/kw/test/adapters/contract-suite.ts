@@ -24,6 +24,8 @@ export type Session = {
   seenCallIds?(): string[];
   /** 客户端在响应完成前断开的次数;fake 没有线,undefined。 */
   closedEarly?(): number;
+  /** 凭据来源被取用的次数;fake 没有凭据,undefined。 */
+  secretCalls?(): number;
   close(): Promise<void>;
 };
 export type Harness = {
@@ -118,6 +120,8 @@ export function runAdapterContract(h: Harness): void {
       const r = await s.adapter.call(s.request(), ac.signal);
       expect(r).toMatchObject({ kind: 'retryable', cause: 'timeout' });
       if (h.preAbortZeroReach) expect(s.reached()).toBe(0);
+      // 适配器自己的预先 aborted 短路:凭据来源零调用(传输层同样会拒绝已中止信号,只靠这条才能把两层分开)
+      if (s.secretCalls) expect(s.secretCalls()).toBe(0);
     });
 
     it('C1.4 飞行中 abort:返回 retryable{timeout},真适配器的连接被销毁(桩 closedEarly=1)', async () => {

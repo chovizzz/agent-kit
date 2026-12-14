@@ -21,6 +21,16 @@ const digests = txt('PAIRS.sha256');
 const test = parsePairs(get('pairs.json'), freeze.pairs_sha256);
 const dev = parsePairs(get('dev.json'), freeze.dev_sha256);
 
+/** 抛出的 KwError 的 detail.reason(message 只带 code);没抛则 'no-throw'。 */
+const reasonOf = (f: () => unknown): unknown => {
+  try {
+    f();
+  } catch (e) {
+    return (e as { detail?: { reason?: unknown } }).detail?.reason;
+  }
+  return 'no-throw';
+};
+
 describe('冻结摘要(测试复算)', () => {
   it('FREEZE.json 的两个摘要 = 文件字节的 sha256 = PAIRS.sha256 里的行', () => {
     expect(sha256Hex(get('pairs.json'))).toBe(freeze.pairs_sha256);
@@ -60,6 +70,15 @@ describe('冻结摘要(测试复算)', () => {
       ),
     ).toThrow();
     expect(() => parseFreeze(enc({ ...j, thresholds: { unsupported_recall_min: 0.9 } }))).toThrow();
+    // 范围内但不是契约 §16.6 的放行线(0.9 / 0.2):只改 FREEZE.json 的阈值、不改对集,也必须拒绝
+    for (const th of [
+      { unsupported_recall_min: 0.5, supported_false_reject_max: 0.2 },
+      { unsupported_recall_min: 0.9, supported_false_reject_max: 0.5 },
+      { unsupported_recall_min: 0.5, supported_false_reject_max: 0.9 },
+    ])
+      expect(reasonOf(() => parseFreeze(enc({ ...j, thresholds: th })))).toBe(
+        'freeze_threshold_contract',
+      );
     expect(() => parseFreeze(enc({ ...j, pairs_sha256: 'x' }))).toThrow();
     expect(() => parseFreeze(new TextEncoder().encode('nope'))).toThrow();
   });

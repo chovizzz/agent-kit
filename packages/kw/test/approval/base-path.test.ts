@@ -56,6 +56,22 @@ describe('base_path 并入审批绑定(裁定 9):同 origin 换路径须再审�
   });
 });
 
+describe('歧义路径被拒不是因为「折叠后恰好与审批不同」:审批的就是折叠后的目标', () => {
+  it('先证明规范目标可获批,再证明会折叠到同一目标的歧义写法仍被拒', () => {
+    const cases: Array<[string, string]> = [
+      ['https://gw.example.test/v2', 'https://gw.example.test/v1/../v2'],
+      ['https://gw.example.test/v1/x', 'https://gw.example.test/v1//x'],
+      ['https://gw.example.test/v1/x', 'https://gw.example.test/v1/./x'],
+      ['https://gw.example.test/v1/x', 'https://gw.example.test/v1%2fx'],
+      ['https://gw.example.test/v1', 'https://gw.example.test/v1?x=1'],
+    ];
+    for (const [approved, ambiguous] of cases) {
+      expect(chk(approved, approved), approved).toMatchObject({ ok: true });
+      expect(chk(approved, ambiguous), ambiguous).toMatchObject({ ok: false });
+    }
+  });
+});
+
 describe('authorize / verify:凭证里的 endpoint 带 base_path 且被 MAC 覆盖', () => {
   const gate = createApprovalGate({ approvals: [ap('https://gw.example.test/v1')] });
   it('签出的 destination.endpoint = origin + base_path;verify 通过', () => {

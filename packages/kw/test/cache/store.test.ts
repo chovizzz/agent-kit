@@ -188,6 +188,37 @@ describe('C5.6 读回信任边界:任何不符 = corrupt(当未命中),不抛', 
     put(e, forge(KEY, good(), { pad: 'x'.repeat(2_000_000) }));
     expect(await e.cache.get(KEY, 'c')).toEqual({ kind: 'corrupt' });
   });
+  it('路径是指向「直接读取可命中的好条目」的符号链接 -> corrupt(不跟随)', async () => {
+    const e = env();
+    e.mem.mkdirp(`${DIR}/ab`, 0o700);
+    e.mem.writeFile(`${DIR}/real.json`, forge(KEY, good()), 0o600);
+    e.mem.symlink(`${DIR}/real.json`, pathOf(KEY));
+    // 对照:目标本身作为条目放在正确路径就是 hit
+    e.mem.mkdirp(`${DIR}/cd`, 0o700);
+    e.mem.writeFile(pathOf(OTHER), forge(OTHER, good()), 0o600);
+    expect((await e.cache.get(OTHER, 'c')).kind).toBe('hit');
+    expect(await e.cache.get(KEY, 'c')).toEqual({ kind: 'corrupt' });
+  });
+  it('读取中越界:lstat 报小、实际文件超上限 -> corrupt,且读到上限即停(合法 JSON + 尾部空白,删掉上限就会 hit)', async () => {
+    const e = env();
+    const text = forge(KEY, good()) + ' '.repeat(3_000_000);
+    put(e, text);
+    // 对照:同一份字节若不超限就是 hit(见下一条好条目对照的构造法);这里只让 lstat 说谎
+    const spy = Object.create(e.mem) as MemFs;
+    let bytesRead = 0;
+    spy.lstat = async (p: string) => {
+      const st = await e.mem.lstat(p);
+      return p === pathOf(KEY) ? { ...st, size: 10 } : st;
+    };
+    spy.fstat = async (fd: number) => ({ ...(await e.mem.fstat(fd)), size: 10 });
+    spy.read = async (fd: number, len: number) => {
+      const b = await e.mem.read(fd, len);
+      bytesRead += b.length;
+      return b;
+    };
+    expect(await e.mk(spy).get(KEY, 'c')).toEqual({ kind: 'corrupt' });
+    expect(bytesRead).toBeLessThanOrEqual(1_048_576 + 65_536);
+  });
   it('好条目对照:同样的构造法 + 正确摘要 -> hit(防止上面的红是构造错误)', async () => {
     const e = env();
     put(e, forge(KEY, good()));

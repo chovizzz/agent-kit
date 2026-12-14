@@ -87,6 +87,7 @@ function httpHarness(kind: Kind): Harness {
         reached: () => env.server.connections,
         seenCallIds: () => env.server.requests.map((r) => r.captured['x-kw-call-id'] ?? ''),
         closedEarly: () => env.server.closedEarly,
+        secretCalls: () => env.secretCalls(),
         close: () => env.close(),
       };
     },

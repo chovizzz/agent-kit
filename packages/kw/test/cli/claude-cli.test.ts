@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { approveAndConstruct } from '../../src/cli/compose.js';
 import type { ProcessRunner } from '../../src/ports/process.js';
 import { CONFIG, cliEnv } from '../helpers/cli-env.js';
 
@@ -75,6 +76,34 @@ describe('claude-cli × CLI', () => {
     expect(JSON.parse(r.out)).toMatchObject({ experimental: '实验,不得用于真语料验收' });
     expect(a.made.calls).toBe(0);
     expect(r.out + r.err).not.toContain(KEY);
+  });
+  it('build --estimate 不落盘:估算前后文件树完全一致(没有 cli-sandbox)', async () => {
+    const a = await setup({ KW_CLI_KEY: KEY, KW_CLI_BIN: '/opt/claude-stub' });
+    const tree = (): string[] => a.cli.mem.walk('/').sort();
+    const before = tree();
+    const r = await a.cli.run(['--config', CONFIG, 'build', '--estimate']);
+    expect(r.err).not.toContain('error');
+    expect(tree()).toEqual(before);
+    expect(tree().some((p) => p.includes('cli-sandbox'))).toBe(false);
+  });
+  it('沙箱目录:装配时不创建;prepare 才建,每次装配一个全新的私有空目录;同一目录不得二次 prepare', async () => {
+    const a = await setup({ KW_CLI_KEY: KEY, KW_CLI_BIN: '/opt/claude-stub' });
+    const cfg = await a.cli.cfg();
+    const root = `${cfg.paths.data_dir}/cli-sandbox`;
+    const x = await approveAndConstruct(cfg, a.cli.host);
+    const y = await approveAndConstruct(cfg, a.cli.host);
+    expect(a.cli.mem.exists(root)).toBe(false);
+    expect(typeof x.prepare).toBe('function');
+    await x.prepare?.();
+    await y.prepare?.();
+    const runs = a.cli.mem.list(root).sort();
+    expect(runs).toHaveLength(2);
+    for (const r of runs) {
+      expect(a.cli.mem.list(`${root}/${r}/work`)).toEqual([]);
+      expect(a.cli.mem.list(`${root}/${r}/home`)).toEqual([]);
+      expect((await a.cli.mem.lstat(`${root}/${r}`)).mode & 0o7777).toBe(0o700);
+    }
+    await expect(x.prepare?.()).rejects.toMatchObject({ code: 'E_ADAPTER_UNAVAILABLE' });
   });
   it('eval-judge 拒绝 claude-cli(实验适配器的报告不是放行线 4 证据)', async () => {
     const a = await setup({ KW_CLI_KEY: KEY, KW_CLI_BIN: '/opt/claude-stub' });

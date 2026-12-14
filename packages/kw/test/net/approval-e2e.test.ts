@@ -170,6 +170,33 @@ describe.each(['gateway', 'claude-api'] as const)('%s:审批 × 真装配', (kin
     }
   });
 
+  it('S1c 端点变量用歧义写法指向同一回环桩(缩写 / 十六进制 / 整数 / 百分号 / 尾点):E_CONFIG,未构造,桩零连接(解析器不得替审批改写主机)', async () => {
+    const A = await stub(kind);
+    const loop = ['127', '0', '0', '1'].join('.');
+    expect(A.origin).toContain(loop);
+    const aliases = [
+      ['127', '1'].join('.'),
+      ['0x7f', '0', '0', '1'].join('.'),
+      String(2130706433),
+      ['%31%32%37', '0', '0', '1'].join('.'),
+      `${loop}.`,
+      ['0177', '0', '0', '1'].join('.'),
+    ];
+    for (const alias of aliases) {
+      const cli = cliEnv();
+      const counts: Counts = { transports: 0, factories: 0 };
+      installSeams(cli, kind, counts);
+      (cli.host as { env: unknown }).env = {
+        KW_TEST_ENDPOINT: A.origin.replace(loop, alias),
+        KW_TEST_API_KEY: KEY,
+      };
+      const cfg = await realCfg(cli, kind, A.origin); // 审批的是规范形式
+      expect(await codeOf(approveAndConstruct(cfg, cli.host)), alias).toBe('E_CONFIG');
+      expect(counts, alias).toEqual({ transports: 0, factories: 0 });
+    }
+    silent(A);
+  });
+
   it('S2 凭据哨兵:错误消息 / 结果 / 账本 / 桩记录里都没有凭据值(M-SECRET-LEAK)', async () => {
     const A = await stub(kind, { respond: { status: 500, body: `{"echo":"${KEY}"}` } });
     const c = await composeReal(kind, A.origin, { maxAttempts: 1 });

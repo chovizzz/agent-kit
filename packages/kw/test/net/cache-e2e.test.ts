@@ -56,7 +56,7 @@ const chunk = (id: string, text = 'Alpha is done.'): Chunk =>
     blocks: [],
   }) as Chunk;
 
-async function wire(kind: Kind, endpoint: string, envEndpoint = endpoint) {
+async function wire(kind: Kind, endpoint: string, envEndpoint = endpoint, alsoApproved?: string) {
   const cli = cliEnv();
   const counts: Counts = { transports: 0, factories: 0 };
   installSeams(cli, kind, counts);
@@ -64,6 +64,20 @@ async function wire(kind: Kind, endpoint: string, envEndpoint = endpoint) {
   const base = await realCfg(cli, kind, endpoint);
   const cfg = {
     ...base,
+    egress: {
+      ...base.egress,
+      approvals:
+        alsoApproved === undefined
+          ? base.egress.approvals
+          : [
+              ...base.egress.approvals,
+              ...base.egress.approvals.map((a) => ({
+                ...a,
+                id: `${a.id}-also`,
+                endpoint: alsoApproved,
+              })),
+            ],
+    },
     model: {
       ...base.model,
       budget: {
@@ -126,6 +140,33 @@ describe.each(['gateway', 'claude-api'] as const)('%s:抽取缓存 × 真装配'
     expect(B.connections).toBe(0);
     expect(B.bytesIn).toBe(0);
     expect(w.stats().hits).toBe(0);
+  });
+
+  it('漂移:请求经已批准的 A 发出、响应期间 env 改投同样已批准的 B -> 条目落在 A 的键下,B 的同文本不命中(须真发给 B)', async () => {
+    const A = await stub(kind);
+    const B = await stub(kind);
+    const w = await wire(kind, A.origin, A.origin, B.origin);
+    // 发送瞬间(适配器现取凭据)把端点切到 B:此时请求已签给 A、已在发往 A
+    let armed = true;
+    Object.defineProperty(w.env, 'KW_TEST_API_KEY', {
+      configurable: true,
+      get() {
+        if (armed) {
+          armed = false;
+          w.env['KW_TEST_ENDPOINT'] = B.origin;
+        }
+        return KEY;
+      },
+    });
+    const r1 = await w.deps.extractor.extract(chunk('c-1'));
+    expect(r1.kind).toBe('ok');
+    expect(A.requests).toHaveLength(1);
+    expect(w.env['KW_TEST_ENDPOINT']).toBe(B.origin);
+    expect(w.stats()).toMatchObject({ writes: 1 });
+    const r2 = await w.deps.extractor.extract(chunk('c-2'));
+    expect(r2.kind).toBe('ok');
+    expect(w.stats().hits).toBe(0);
+    expect(B.requests).toHaveLength(1);
   });
 
   it('端点变量被删(目的地不可解析):绕过缓存(不读不写),管线拒绝,零外发', async () => {

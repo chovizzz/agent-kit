@@ -3,7 +3,7 @@ import { createFsCandidateCache } from '../../src/cache/candidate-cache.js';
 import { createCachedExtractor } from '../../src/cache/cached-extractor.js';
 import { createModelCandidateSource } from '../../src/model/extract.js';
 import { PathGuard } from '../../src/paths/guard.js';
-import type { ModelPipeline, PipelineResult, Usage } from '../../src/ports/model.js';
+import type { Destination, ModelPipeline, PipelineResult, Usage } from '../../src/ports/model.js';
 import type { Candidate, CandidateSource, Chunk, ExtractResult } from '../../src/ports/types.js';
 import { sha256Hex } from '../../src/util/hash.js';
 import { FaultFs } from '../helpers/fault-fs.js';
@@ -44,7 +44,13 @@ function files(mem: MemFs): string[] {
   return mem.exists(DIR) ? mem.walk(DIR).filter((p) => !p.endsWith('/')) : [];
 }
 
-function setup(over: { fault?: (ff: FaultFs) => void; keyOf?: (c: Chunk) => string | null } = {}) {
+function setup(
+  over: {
+    fault?: (ff: FaultFs) => void;
+    keyOf?: (c: Chunk) => string | null;
+    writeKeyOf?: (c: Chunk, sentTo: Destination | undefined) => string | null;
+  } = {},
+) {
   const mem = new MemFs();
   mem.mkdirp(D, 0o700);
   const guard = new PathGuard({ fs: mem, uid: 1000, toolRepoRoot: '/repo', allowInsideGit: false });
@@ -68,6 +74,7 @@ function setup(over: { fault?: (ff: FaultFs) => void; keyOf?: (c: Chunk) => stri
   const ex = createCachedExtractor({
     cache,
     keyOf: over.keyOf ?? ((c) => sha256Hex(c.text)),
+    ...(over.writeKeyOf ? { writeKeyOf: over.writeKeyOf } : {}),
     makeInner: (onExact) =>
       createModelCandidateSource({
         pipeline,
@@ -106,6 +113,45 @@ describe('C5.2 命中:不调模型、结果与首次一致、块 id 取当前', 
     const r = await s.ex.extract(chunkOf('c-1'));
     expect(r).toEqual({ kind: 'failed', cause: 'budget_denied' });
     expect(s.ex.stats.denied).toEqual(['build']);
+  });
+});
+
+describe('C5.2b 写入键取实际发送的目的地(sent_to),不在写时重新现取', () => {
+  const GW = ['https:', '', 'gw-a.example:443'].join('/');
+  const SENT: Destination = { adapter: 'gateway', endpoint: GW, account: 'acct' };
+  const writeKey = (c: Chunk, d: Destination | undefined): string | null =>
+    d === undefined ? null : sha256Hex(`${d.endpoint}\0${c.text}`);
+  it('管线结果带 sent_to -> 写入键由它派生(与读侧现取的键不同,条目仍落在发送目的地的键下)', async () => {
+    const seen: Array<Destination | undefined> = [];
+    const s = setup({
+      keyOf: (c) => sha256Hex(`current\0${c.text}`),
+      writeKeyOf: (c, d) => {
+        seen.push(d);
+        return writeKey(c, d);
+      },
+    });
+    s.set({ kind: 'ok', text: modelText(['q1']), usage: exact, sent_to: SENT });
+    await s.ex.extract(chunkOf('c-1'));
+    expect(seen).toEqual([SENT]);
+    const want = sha256Hex(`${GW}\0块文本`);
+    expect(files(s.mem)).toEqual([`${DIR}/${want.slice(0, 2)}/${want}.json`]);
+    // 读侧键(现取目的地)没有条目 -> 不命中、再调一次
+    await s.ex.extract(chunkOf('c-2'));
+    expect(s.calls).toHaveLength(2);
+    expect(s.ex.cacheStats.hits).toBe(0);
+  });
+  it('管线结果没有 sent_to -> writeKeyOf 收到 undefined,返回 null -> 不写(不回退到现取)', async () => {
+    const seen: Array<Destination | undefined> = [];
+    const s = setup({
+      writeKeyOf: (c, d) => {
+        seen.push(d);
+        return writeKey(c, d);
+      },
+    });
+    await s.ex.extract(chunkOf('c-1'));
+    expect(seen).toEqual([undefined]);
+    expect(files(s.mem)).toEqual([]);
+    expect(s.ex.cacheStats.writes).toBe(0);
   });
 });
 

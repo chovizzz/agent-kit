@@ -65,7 +65,12 @@ type Setup = { cli: CliEnv; counts: Counts; env: Record<string, string | undefin
 async function setup(
   kind: Kind,
   endpoint: string,
-  o: { cats?: string; env?: Record<string, string | undefined>; approvalEndpoint?: string } = {},
+  o: {
+    cats?: string;
+    env?: Record<string, string | undefined>;
+    approvalEndpoint?: string;
+    alsoApproved?: string;
+  } = {},
 ): Promise<Setup> {
   const cli = cliEnv();
   const c: Counts = { transports: 0, factories: 0 };
@@ -76,7 +81,12 @@ async function setup(
   const patched = yaml
     .replace(
       '  approvals: []\n',
-      ap(kind, o.approvalEndpoint ?? endpoint, o.cats ?? 'docs, synthetic-judge-eval'),
+      ap(kind, o.approvalEndpoint ?? endpoint, o.cats ?? 'docs, synthetic-judge-eval') +
+        (o.alsoApproved === undefined
+          ? ''
+          : ap(kind, o.alsoApproved, o.cats ?? 'docs, synthetic-judge-eval')
+              .replace('  approvals:\n', '')
+              .replace(/id: ap-/g, 'id: apb-')),
     )
     .replace(
       /  adapter: fake\n  fake:\n    script: [^\n]*\n    judge_script: [^\n]*\n/,
@@ -127,6 +137,28 @@ describe.each(['gateway', 'claude-api'] as const)('%s:kw eval-judge', (kind) => 
     expect(v.ok === false && v.reasons).toContain('endpoint_kind_not_remote');
     expect(rep.endpoint_origin_sha256).toBe(sha256Hex(A.origin));
     expect(r.out).toContain('accepted: false');
+  });
+
+  it('装配后 env 改投另一个同样已批准的端点:整次跑批固定在装配时批准的目的地(请求全到 A、B 零连接),报告来源哈希是 A 的', async () => {
+    const A = await stub(kind);
+    const B = await stub(kind);
+    const env: Record<string, string | undefined> = { KW_TEST_ENDPOINT: A.origin };
+    // 凭据在装配时的核对处被读一次:此刻起端点变量指向 B(此前端点已按 A 解析、已审批)
+    Object.defineProperty(env, 'KW_TEST_API_KEY', {
+      configurable: true,
+      get() {
+        env['KW_TEST_ENDPOINT'] = B.origin;
+        return KEY;
+      },
+    });
+    const w = await setup(kind, A.origin, { env, alsoApproved: B.origin });
+    const r = await w.cli.run(['--config', CONFIG, 'eval-judge']);
+    expect(codeOf(r.err)).toBe('E_EVAL_JUDGE_FAIL'); // 回环来源:报告被判 FAIL,与本用例要证的无关
+    expect(env['KW_TEST_ENDPOINT']).toBe(B.origin);
+    expect(A.requests).toHaveLength(pairs.length);
+    silent(B);
+    const { r: rep } = await reportOf(w.cli);
+    expect(rep.endpoint_origin_sha256).toBe(sha256Hex(A.origin));
   });
 
   it('报告 17 个键、不含 URL / 主机 / 凭据;tokens_charged 等于账本 settle 之和;文件 0600', async () => {
