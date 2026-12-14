@@ -1363,3 +1363,163 @@ adapters/fake、adapters/gateway… ─▶ ports 的 ModelAdapter（不得 impor
 ### 15.9 已知未处理（交 fixit）
 
 verdict 封口后到达的旁路上报（`double_dispatch` 等）仍无处落账；`E_BUDGET_VETO` 的 stderr 详情为空（违规明细只在账本）；评审第 4 份重要 4（无锁混读误报 CORRUPT 的只读路径有界重试）与重要 7（冲突页表格被空行打断、`slice(0,300)` 丢冲突值）按主代理裁定进 fixit，本块未做。
+
+## 16. KW2 真适配器与限额（只增不改）
+
+状态：KW2（真适配器、传输层、抽取缓存、语义判定质量门槛、估算偏差）新增。**本节只追加**：上文与 §15 的原文不改，需要订正之处以「订正见 §16.n」登记在此，实现与测试以本节为准。见证测试路径相对 `packages/kw/`。`kw_contract` 版本号是否 +1 由主代理决定（本节不改）。本节细则里凡写「落点：S2.x」的，在对应分段落地；分段未到的条目仍是契约，只是尚无实现。
+
+### 16.1 放行条件订正（相对 §1.6 / §1.7 的 X1 / X4 / X2）
+
+- **适配器可用性**：`gateway` / `claude-api` 自第 2 块起可运行；`claude-cli` 仍只在 `corpus: fixture` 下、以「实验」标记运行，落点 S2.6（此前 `E_ADAPTER_UNAVAILABLE`）；`claude-cli` + `corpus: real` 沿用 `E_ADAPTER_EXPERIMENTAL`（X4 在先）。
+- **X1 订正**：第 1 块的「`corpus: fixture` 要求 `fake` 适配器」改为「**fixture 语料 + 非 fake 适配器 + 显式审批**」。`fake.script` / `judge_script` 的文件条件只对 `adapter: fake` 适用；`adapter != fake` 的 fixture 另须：全部 `sources[*].root` 在工具仓库树内且带 `.kw-fixture` 标记（沿用，`checkFixtureMarkers`）；`egress.approvals` **显式**覆盖 `extract / verify / curate` 三个用途（adapter、`model.account`、全部将发送的类别、未过期；缺 → `E_APPROVAL_MISSING`（一条审批都没有）/ `E_APPROVAL_DESTINATION`（有但不覆盖））。**内置夹具审批（`builtinFixtureApprovals`）不对非 fake 适配器生效**（该函数的 fake 条件写成契约，并有负例）。端点绑定在组合根解析出实际目的地后核对（§16.2），配置校验期没有环境变量可读，只做存在性预检。
+- **X2 不变**：`corpus: real` 仍 `E_CORPUS_REAL_UNAVAILABLE`（含缺省值；真语料留给第 5 块）。校验顺序 X5 → X4 → 适配器可用 → X2 → X1 不变。
+- **跨块订正说明**：§1.6 第 1 块「适配器 != fake → `E_ADAPTER_UNAVAILABLE`」对 `gateway` / `claude-api` 不再成立；原先对「无 account 的 gateway 配置」的该码期望，现为 `E_CONFIG_HALF`（缺 `model.account`）。`approveAndConstruct` 在 S2.3 之前对非 fake 仍抛 `E_ADAPTER_UNAVAILABLE`（工厂未构造）。
+
+### 16.2 `model` 新增键与审批绑定（只增）
+
+| 键        | 类型 | 必填                          | 说明                                                                                                                                                                 |
+| --------- | ---- | ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `account` | str  | `gateway` / `claude-api` 时是 | 审批 `account` 的唯一来源；非密标识，`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`；缺 → `E_CONFIG_HALF`；对 `fake` / `claude-cli` 出现 → `E_CONFIG{reason:'not_for_adapter'}` |
+
+- `endpoint_env` 的值 = **完整 URL**（`scheme://host[:port][/base_path]`，scheme 为 http / https）。
+- **审批绑定 = origin + base_path（KW2 裁定 9，保守：同 origin 换路径须再审批）**。规范化只有一个函数 `util/endpoint.ts: normalizeEndpoint`，**审批比较、发送凭证的 MAC、线上请求路径、缓存键四处共用**：scheme / host 小写、补缺省端口、路径区分大小写、**去掉一个尾斜杠**、根路径等同无路径；输出 `scheme://host:port[/path]`。`Approval.endpoint` 与 `Destination.endpoint` 都用此形式比较（不增字段）；`SendAuthorization.destination.endpoint` 带 base_path 且被 MAC 覆盖。`normalizeOrigin`（只取 origin）保留，不用于审批比较。
+- **有歧义的输入一律拒**（`normalizeEndpoint` 返回 null；配置里的审批端点 → `E_CONFIG{reason:'bad_origin'}`；运行时目的地 → 不匹配任何审批）：userinfo、query、fragment、百分号（含编码的点段）、反斜杠、双斜杠、点段（`.` / `..`）、非 ASCII、空白与控制字符、非 http(s)。`none:` / `file:` 原样（夹具，不可连接）。
+- **回环**：只认解析后的 IP 字面量（严格点分十进制 `127.*`、`::1`）；`localhost`、缩写、十六进制 / 整数形式、IPv4 映射一律按**非回环**（`util/endpoint.ts: isLoopbackHost`）。
+- **非回环 `http:` 一律拒**（`E_CONFIG{reason:'insecure_origin'}`，落点 S2.3），传输层再核一次（`TransportError insecure_origin`，S2.1）；回环 `http:` 只在 `corpus: fixture` 允许（录放桩用）。
+- **代理**：传输层不读 `HTTP(S)_PROXY` / `NODE_USE_ENV_PROXY`；经代理即视为未批准目的地，故不支持（KW2 裁定 5）。
+- **凭据**：`api_key_env` 变量名存在但**值缺失或空** → `E_ADAPTER_CREDENTIAL`（新码，退出码 3，只增码表），在适配器 / 传输构造前、构建开始前抛出；凭据值只存在于 `SecretSource` 闭包与传输层发包瞬间的请求头，**不进**日志、错误消息、账本、缓存、录放桩记录。
+
+### 16.3 结果映射（两家共用判据，逐条 fail-closed：未列出的一律 `protocol_error`；落点 S2.2）
+
+| 线上情形                                                          | `ModelResult`                                                                                                                          |
+| ----------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| 2xx，体合法，`usage` 两项均为非负安全整数                         | `ok{usage:exact}`                                                                                                                      |
+| 2xx，体合法，`usage` 缺失 / 非法                                  | `ok{usage:unknown}`（`text` 照常交付，结算按预留全额 = `unknown_full`）；不用 `usage_unknown` 种类                                     |
+| 供应商声明的内容策略拒绝（只认结构化字段，不做子串判断）          | `policy_refusal{code, usage}`（不重试）                                                                                                |
+| 输出被截断（`finish_reason: length` / `stop_reason: max_tokens`） | `protocol_error: truncated_output`（usage 同样严格校验：合法带 exact，非法 / 缺失 unknown → 结算全额；不重试）                         |
+| 429                                                               | `retryable{rate_limit, retry_after_ms}`（`Retry-After` 仅接受非负整数秒，换算毫秒，管线再钳到 60s；其余形式不信，无 `retry_after_ms`） |
+| 5xx（含 529）                                                     | `retryable{server_error}`                                                                                                              |
+| 3xx                                                               | `protocol_error: redirect_blocked`（不重试；**不读 `Location`、不跟随**）                                                              |
+| 401 / 403（非策略拒绝）、其他 4xx                                 | `protocol_error: http_<status>`（不重试）                                                                                              |
+| 超时（AbortSignal）                                               | `retryable{timeout}`（连接已 `destroy`）                                                                                               |
+| 连接 / TLS 错误                                                   | `retryable{network}`                                                                                                                   |
+| 体超限、非 UTF-8、非 JSON、形状不符                               | `protocol_error`（`body_too_large` / `bad_encoding` / `bad_response`）                                                                 |
+
+- 响应体上限 = `min(4 MiB, 8 × max_output_tokens + 64 KiB)` 字节，**流式累计**，超限即 `destroy`。
+- 线上 `max_tokens` **恒等于** `req.max_output_tokens`（预留值的输出部分）。
+- `call_id` 幂等：适配器**无状态**，不按 `call_id` 去重、不缓存结果（同 §6.5「重复调用也走脚本步进」）；`call_id` 原样放入 `x-kw-call-id` 头；同一 `call_id` 的两次 `call` = 两次线上请求。
+- **传输端口**：`HttpTransport.post(endpoint, req, cred, signal)`：`endpoint` 取自 `req.auth.destination.endpoint`（唯一来源，传输层与适配器都不重读 env / 配置），传输层先 `splitEndpoint`、再把 base_path 拼在编解码给出的相对路径前；`cred` 与请求结构体分开，只在发包瞬间写入请求头。`TransportError.kind ∈ {network, aborted, body_too_large, insecure_origin, bad_request}`（`bad_request` = 端点或相对路径不可规范化，零连接）。Agent `keepAlive:false`、不读代理环境变量、不跟随重定向、abort → `destroy()`。
+
+### 16.4 输入上界（落点 S2.2）
+
+`inputUpperBound = utf8(system) + utf8(user) + WIRE_OVERHEAD_BYTES`，常量 **1024**（覆盖角色标记 / 对话模板开销；每 token ≥ 1 字节仍是依据；不开放配置）。契约套件断言「对任意 system / user，上界 ≥ 字节数 + 常量」；**并须有用例证明录放桩在其全部应答形态下，估算的输入上界 ≥ 线上实际发出的请求体字节数**（KW2 裁定 6）。供应商计量仍超预留 → 走既有 `overrun` → 否决发布（fail-closed），并在偏差报告里可见。
+
+### 16.5 抽取缓存（落点 S2.4）
+
+- 位置 `D/cache/extract/<key 前两位>/<key>.json`（受 PathGuard 约束，权限 0600，写入 = 临时文件 + 重命名）。
+- **键** = `sha256(canonicalJson({kind:'extract', chunk_text_sha256, chunker_version, prompt_version, contract_version, adapter, model, temperature, max_output_tokens, destination_sha256}))`，其中 **`destination_sha256 = sha256(normalizeEndpoint(解析出的 endpoint))`**（origin + base_path 的哈希；KW2 裁定 7：换网关或换路径即失效，保守）。**不含**账号 / 凭据。
+- **内容** = `{v:1, key, candidates: Candidate[], sha256}`：只存通过 `parseCandidates` 严格解析的候选；**不存**请求体（system / user）、响应原文、凭据、块全文。候选里的引文是语料子串，属高敏感（§2 已列）。
+- **只缓存 `ok`**：`policy_refusal` / 失败 / 协议错误 / 用量未知的结果不写缓存。
+- **读回 = 文件输入**：`sha256` 复核 + 重新过 `parseCandidates`；任何不符 = 未命中（计数 `cache_corrupt`），不抛、不信。
+- **命中**：不经 `ModelPipeline`（零 reserve、零账本行、零 adapter 调用、零线上请求）；候选交给下游，**证据按当前快照重绑**（`bindEvidence` + 判定照常）。
+- 威胁模型：不防有权写 `D/` 的本机进程（同 §3.6）；伪造候选仍要过重绑与语义判定。
+
+### 16.6 语义判定质量门槛（放行线 4；落点 S2.5）
+
+- **状态（KW2 裁定 4）**：本块标「**机制已验、真跑批待办**」；真网关与出境审批随第 5 块前的网关问题一并问 owner，**第 5 块前必须补**一份 `verifyQualityReport` 判 PASS 的真跑批报告。fake 判定器 / 回放桩来源的报告一律不算。
+- 冻结对集（合成，测前冻结）`examples/synthetic/judge-quality/`：`pairs.json`（测试集 48 对：unsupported 28、supported 20）、`dev.json`（开发集 16 对，提示词调优只许用它）、`FREEZE.json = {pairs_sha256, dev_sha256, thresholds, judge_prompt_version, frozen_at}`、`PAIRS.sha256`；测试复算摘要；两集的块文本 / 引文不相交；**对集提交先于真判定提示词提交**（git 序为证）。
+- 阈值（冻结）：对 unsupported 召回 ≥ 0.9；对 supported 误拒 ≤ 0.2。一对被判「不支持」= 该对任一被要求字段非 `supported`（`partial` 视同不支持）。
+- 报告 `D/eval/judge-quality-<run>.json`：`{adapter, model, endpoint_kind:'remote'|'loopback', endpoint_origin_sha256, prompt_version, wire_version, pairs_sha256, n_unsupported, n_supported, missed, false_rejected, recall, false_reject, thresholds, tokens_charged, run_at, verdict}`；`verifyQualityReport` 判 PASS 当且仅当 `adapter ∈ {gateway, claude-api}`、`endpoint_kind === 'remote'`、摘要与计数与冻结一致、比率由 `missed` / `false_rejected` **重算**且过线。`endpoint_kind` 由组合根按解析出的 origin 写入，**自报字段不可独证**：验收另核该报告所在提交与网关登记。
+- `kw eval-judge --config <path>`：真适配器经完整 `ModelPipeline`；对集发往真网关属出境，需 `egress.approvals` 显式覆盖；**缺 env / 缺审批 = 退出码 3，不是跳过**。
+
+### 16.7 偏差报告（放行线 7；落点 S2.7）
+
+`kw build` 结束写 `D/eval/estimate-deviation-<build_id>.json`：`{estimated:{extract,verify,curate,total}, actual:{…按用途的 charged}, ratio, overrun_count, unknown_count, cache_hits}`，只报告、无硬门槛（KW2 裁定 10：写 `D/eval/`）；stdout 打印一行摘要。抽取阶段预算耗尽 → 否决发布（既有 verdict 机制，`current` 不变）。
+
+### 16.8 claude-cli（实验；落点 S2.6）
+
+适配器标记 `experimental: true`，`kw status` 与构建摘要如实输出「实验，不得用于真语料验收」；`claude_cli_real_corpus_ready` 恒为 false，除非存在通过 `verifyCliAudit` 的审计证据文件（本块不产出）。隔离参数（固定并核验 `claude --version`、空工作目录、空 `HOME`、禁用工具 / 插件 / MCP、会话不持久化、并发缺省 1）经 `ProcessRunner` 端口组装；「诱导读取」测试用替身可执行文件，**只证明参数被传递，不证明真 CLI 不会读**。
+
+### 16.9 离线闸的窄化例外（KW2 裁定 3）
+
+- 禁止集不变。**文件级**例外只有两条：`adapters/http-transport.ts` → `node:http` / `node:https`；`adapters/cli-runner.ts` → `node:child_process`。键为相对 `src/` 的精确路径（子目录同名文件不继承），登记在 `test/helpers/deps.ts: NET_ALLOW`，依赖闸（`violationsOf`）与断网源码断言（`netImportHits`）共用。负例：别的文件引同样模块仍红；例外文件引例外之外的 net / tls / dns / 子进程仍红；例外文件仍受 `adapters/` 不得 import `budget` / `approval` 约束。
+- 测试进程：vitest 两个 project——`offline`（默认，严格断网，排除 `test/net/**`）与 `net`（只含 `test/net/**`，`setup/loopback-net.ts`）。net project 在所有 TCP 出口汇合点（`net.Socket.prototype.connect`、`net.Server.prototype.listen`）加闸：只许回环 IP 字面量，其余抛 OFFLINE；dns / 子进程 / fetch 仍打桩。
+
+### 16.10 新错误码与变异锚点（只增）
+
+- 错误码：`E_ADAPTER_CREDENTIAL`（3）。
+- 锚点（并入 §13.2「KW2」行）：M-CFG-FIXTURE-MARKER、M-CFG-EXPLICIT-APPROVAL（本段）；其余锚点随各分段登记（`kw_2.md` 锚点表）。
+
+### 16.11 实现订正（S2.2 / S2.3；只增，不改 16.1–16.10）
+
+- **16.4 输入上界的实现口径**：`inputUpperBound = jsonBytes(system) + jsonBytes(user) + jsonBytes(最长模型名) + 1024`，其中 `jsonBytes(s)` 是 `JSON.stringify(s)`（含引号与转义膨胀）的 UTF-8 字节数。它不小于 16.4 写的「utf8(system)+utf8(user)+1024」，并且对任意输入不小于线上请求体字节数（裁定 6：估算 ≥ 线上字节；转义膨胀与长模型名都计入；契约测试含控制字符 / 引号 / 代理对 / 300 字节模型名）。预留只会更保守（fail-closed）。
+- **供应商编解码（S2.2）**：`wire_version` 依据官方文档（OpenAI Chat Completions；Anthropic Messages / stop reasons），2026-12 核对。拒绝只认结构化字段（gateway：`message.refusal` 非空串 / `finish_reason: content_filter`；claude-api：`stop_reason: refusal`）；`length` / `max_tokens` / `model_context_window_exceeded` → `truncated_output`；其余未列停止原因 → `unexpected_finish`；非 UTF-8 → `bad_encoding`；非 JSON（含 `NaN` 字面量）/ 形状不符 → `bad_response`。`Retry-After` 只对 429 有意义，仅接受 ≤ 86400 的非负十进制整数秒。
+- **组合根装配（S2.3）**：端点变量缺失 / 不可规范化 → `E_CONFIG{reason:'bad_endpoint'}`；非回环 `http:`（及真语料下的回环 `http:`）→ `E_CONFIG{reason:'insecure_origin'}`；随后构建前审批核对（`E_APPROVAL_DESTINATION` / `E_APPROVAL_MISSING`）；随后 `api_key_env` 缺失 / 空 → `E_ADAPTER_CREDENTIAL`；以上任一失败时 transport 与适配器工厂均未被构造。`resolveDestination` 每次发送前从 env 现取，端点变量之后被删 / 改 → 审批不符 → `denied(approval)`，零外发。
+
+### 16.12 抽取缓存实现订正（S2.4；只增，不改 16.1–16.11）
+
+- **适用范围**：只在 `gateway` / `claude-api` 装配（组合根）；`fake` 不接缓存（其脚本步进与账本行数是既有用例的断言面）。`claude-cli` 随 S2.6 另定。
+- **键的实现口径**：`extractCacheKey` 只取 16.5 列出的九项（块文本 sha256、`chunker_version`、`prompt_version`、`contract_version`、`adapter`、模型名、`temperature`、`max_output_tokens`、`destination_sha256`），逐项显式取值，多传字段（账号 / 凭据 / 端点原文）不进键。`chunker_version` 与 `contract_version` 取自 `util/versions.ts` 的常量（`contract_version` 在 S2.8 切到 2 时旧键自然失效）。键不含 `file` / `format` / 块 id（块 id 含快照号，每次快照都变）；因此命中候选里的 `field`（记录序号 / 指针）与引文**必须**由下游按当前块重绑，错位 → `bindEvidence` 拒绝（测试 C5.3 钉住）。
+- **条目摘要**：`sha256 = sha256(canonicalJson({v:1, key, candidates}))`；条目 ≤ 1 MiB（读写同口径）。`candidates` **不含** `chunk_id`；读回时重过 `parseCandidates`（由它重盖当前块 id），并要求「解析结果（去掉 `chunk_id`）与存盘候选的规范 JSON 完全相等」——多余字段、带 `chunk_id`、超出每块上限 8 条等被解析器丢弃 / 改写的任何东西都使条目不可信（`corrupt`）。
+- **读回结果三态**：`hit` / `miss`（文件不存在）/ `corrupt`（形状、摘要、键、权限（属主与 0600，经 `PathGuard.checkLeaf`）、类型、体积任一不符，或读取抛错）。`corrupt` 当未命中并计 `cache_corrupt`，重新调用模型后覆盖写回（自愈）。`get` 永不抛。
+- **只缓存「ok + 用量精确 + 候选解析通过」**：未知用量（含 `ok{usage:unknown}` 与 `usage_unknown` 带文本）、拒绝、失败、协议错误、`denied` 一律不落盘。落盘由 `createModelCandidateSource` 的可选回调 `onExact` 触发，回调只在上述条件成立时被调用。
+- **写入**：先 `PathGuard.checkOutput(分片目录)`（落工具仓库树 / git 树 / 符号链接逃逸 → 拒），再 `mkdirs 0700`、`checkLeaf(目标)`（已有叶子须 0600 本人常规文件，不符不覆盖）、`tmp-<nonce>` + `O_EXCL 0600` + `rename` + `fsyncDir`。**写失败不影响抽取结果**：吞掉并计 `write_failed`。
+- **目的地现取**：键里的目的地每次 `extract` 从 `resolveDestination()` 现取；为空或不可规范化 → 绕过缓存（不读不写，计 `bypassed`），由管线按审批拒绝。
+- **统计出口**：`cacheStats = {hits, misses, corrupt, writes, write_failed, bypassed}`（S2.7 的偏差报告取 `hits`）；inner 的 `stats`（`denials` 读它）原样保留。
+- **新锚点**：M-CACHE-KEY-MODEL、M-CACHE-KEY-VERSIONS、M-CACHE-NO-BODY、M-CACHE-HIT-NOCALL、M-CACHE-REBIND、M-CACHE-ONLY-OK、M-CACHE-ONLY-OK-EXACT、M-CACHE-CORRUPT-MISS。
+
+### 16.13 `kw eval-judge` 实现订正（S2.5c；只增，不改 16.1–16.12）
+
+- 命令：`kw eval-judge --config <path>`（`--json` 同其他命令）。先读冻结对集（`examples/synthetic/judge-quality/` 的 `FREEZE.json`、`PAIRS.sha256`、`pairs.json`，三者互相核对；任何不符 → `E_EVAL_JUDGE_PAIRS`，**在构造适配器之前**），再构建前核对（审批 → 传输安全 → 凭据 → 才构造传输与适配器），然后经完整 `ModelPipeline`（预算 / 审批 / 账本全在）逐对判定。
+- 只允许 `gateway` / `claude-api`；`fake` / `claude-cli` → `E_ADAPTER_UNAVAILABLE`（fake 来源或实验适配器的报告不是放行线 4 证据）。
+- 审批范围：用途 `verify` × 类别 `synthetic-judge-eval`（`egress.approvals` 须显式覆盖；只有构建审批 → 退出码 3）。判定请求带的类别同口径。
+- 失败 ≠ 被拒：只有判定器返回 `ok` 的对才进「是否被拒」表；失败的对（协议错误 / 重试耗尽 / 策略拒绝 / 预算或审批拒绝）留空，`scorePairs` 按 fail-closed 记漏（unsupported）/ 误拒（supported）。
+- 报告 `D/eval/judge-quality-<run>.json`（0600，恰好 17 个键；不存 URL、凭据）；`verdict` 只按冻结阈值算；`endpoint_kind`（`loopback` / `remote`）由组合根按解析出的 origin 写入；`prompt_version` 取 `model/judge.ts: JUDGE_PROMPT_VERSION`，`wire_version` 取适配器的编解码常量。
+- 退出码：报告未通过 `verifyQualityReport`（阈值未过、来源为回环、自报与重算不符等）→ `E_EVAL_JUDGE_FAIL`（5，新码，只增）；stdout 先输出 `report_file / verdict / missed / false_rejected / recall / false_reject / tokens_charged / denied / accepted`。回环桩上跑出的报告必为 `accepted: false`（证明机制，不算放行线 4）。
+- 提示词：`JUDGE_PROMPT_VERSION = 'kw verify v1'`（= FREEZE 记录的版本）。**KW2 未经真模型调优**（无网关）；提示词文本由 `test/eval/judge-run.test.ts` 的文本摘要钉死（M-JUDGE-PROMPT-PIN）：改文本必须同时起新版本号并更新钉；`FREEZE.json` 不动。
+- 锚点：M-EVAL-FAIL-NOT-REJECT、M-JUDGE-PROMPT-PIN。
+
+### 16.14 claude-cli 实现订正（S2.6；只增）
+
+- 目的地固定（不可配置）：`adapter: claude-cli`、`endpoint: cli:claude`（不可连接的标记，`normalizeEndpoint` 原样接受，`splitEndpoint` 返回 null）、`account: local-cli`。审批须显式写这三项（fixture 语料；内置夹具审批不对它生效）。
+- 配置：`model.cli: {executable_env, version}`（仅 claude-cli；其余适配器带它 → `E_CONFIG`）、`model.api_key_env`、`model.models` 三者缺一 → `E_CONFIG_HALF`（X4 / X2 在先）；`endpoint_env` 对 claude-cli 无意义（被忽略）；`account` 仍 `not_for_adapter`。可执行文件路径取 `executable_env` 的值（须绝对路径，缺 → `E_ADAPTER_UNAVAILABLE`）；凭据缺 → `E_ADAPTER_CREDENTIAL`；都在构造 runner 之前。
+- 隔离（`adapters/claude-cli.ts`，经 `ProcessRunner` 端口）：固定旗标 `CLI_ISOLATION_ARGS`（`-p --output-format json --no-session-persistence --strict-mcp-config --mcp-config {"mcpServers":{}} --disable-slash-commands --tools ""`）、工作目录与 HOME 为 `D/cli-sandbox/{work,home}` 的空目录（PathGuard 创建）、环境白名单仅 `PATH / HOME / ANTHROPIC_API_KEY / CLAUDE_CODE_MAX_OUTPUT_TOKENS`、首次调用前 `--version` 首段必须等于配置的版本（否则 `protocol_error: cli_version_mismatch`，且不发请求）、user 文本只走 stdin（不进 argv）、stderr 丢弃。
+- **旗标集合未经官方文档逐项核实**（本块无网络）：以固定版本的 `claude --help` 为准，KW5 前真机核对；`cli-runner.ts` 的真 spawn 路径**未真机演练**（测试走注入替身）。
+- 恒实验：`CLAUDE_CLI_EXPERIMENTAL = true`；`kw status` 输出 `adapter_experimental: true`、`claude_cli_real_corpus_ready: false`、`experimental_note`；`kw build`（含 `--estimate`）摘要带 `experimental` 字段；`verifyCliAudit` 本块对任何输入返回 not ok（M-CLI-EXPERIMENTAL）。
+- 结果映射：用量两项均为非负安全整数才 exact，其余 unknown；`is_error` → `cli_error`；非 JSON / 形状不符 → `bad_response`；非零退出 → `cli_exit`；输出超限 → `body_too_large`；启动失败 → `cli_spawn`；中止 → `retryable{timeout}`；永不抛。
+- 锚点：M-CLI-EXPERIMENTAL、M-CLI-ISOLATION-ARGS（`CLI_ISOLATION_ARGS` 丢旗标 → `test/adapters/claude-cli.test.ts` 变红）。
+
+### 16.15 偏差报告实现订正（S2.7；只增）
+
+- `kw build` 结束（成功或失败）写 `D/eval/estimate-deviation-<build_id>.json`（0600，恰好六个键）；`estimated` 取构建前的 `--estimate` 同口径上界，`actual` 取账本里本构建 `settle.charged`（按对应 `reserve` 的用途归类，重试各计），`ratio = actual.total / estimated.total`（估算为 0 记 0，不出 NaN），`overrun_count` / `unknown_count` 取 `settle.reason`，`cache_hits` 取 `wirePipeline` 新增出口 `cacheStats()`（未装缓存 = 0）。
+- 失败路径（如抽取阶段预算耗尽 → `E_BUDGET_VETO` 退出码 4）同样写报告，写失败不盖掉原错误。stdout 增 `deviation_report`、`deviation_summary` 两个字段（`--json` 仍是单个 JSON）。估算取不到时不写报告（尽力而为，不影响构建）。
+- 锚点：M-DEV-REPORT（失败路径不写报告）、M-DEV-ACTUAL（`actual` 取账本 charged）。
+
+### 16.16 `kw_contract` 升到 2 的兼容策略（S2.8；只增，不改 16.1–16.15 与 §3.5 / §10.2 的原文）
+
+- 版本常量单一来源 `src/util/versions.ts`：`CONTRACT_VERSION = 2`（新写）、`READ_CONTRACT_VERSIONS = [1, 2]`（读侧）、`CONFIG_VERSION = 2`（配置）。上文 §3.5 / §10.2 等处示例里的 `"kw_contract": 1` 是 v1 的历史写法，读侧继续接受；新写一律为 2。
+- 新写：`MANIFEST.json`（`buildManifest`）与 `RELEASE.json`（Renderer）的 `kw_contract` 为 2；清单摘要与 `release_sha256` 照常覆盖该字段，因此 v1 / v2 文档摘要不同，已发布的 v1 物不被改写。
+- 读：快照清单与 `RELEASE.json` 的 `kw_contract` 只认数字 1 与 2（严格判定 `isReadableContractVersion`：0 / 3 / 字符串 "2" / 2.5 / null / 缺失 / 数组 / NaN 均拒）。快照 → `E_SNAPSHOT_MISMATCH{reason: manifest_shape}`；`RELEASE.json` → `E_RELEASE_TAMPERED{reason: release_json_kw_contract}`。读出值保持原样（不升级改写）；v1 与 v2 同内容读入后除 `kw_contract` 外逐字段相等。以 v1 为 current / previous 的下一次构建照常发布，新发布物写 2。
+- 配置：`kw.yaml` 的 `version` 只接受 2；为 1 → `E_CONFIG{path: version, reason: unsupported_v1_migrate_set_version_2}`（迁移 = 把 `version: 1` 改为 `version: 2`，其余字段无变化）；其余值 → `E_CONFIG{reason: must_be_2}`；缺失 → `E_CONFIG{reason: required}`。`kw init` 骨架写 `version: 2`。
+- 缓存键含 `contract_version`：升到 2 后旧（v1）抽取缓存条目自然失效（重新抽取一次，不是错误）。
+- 锚点：M-CONTRACT-READ-SET（读集合）、M-CONTRACT-WRITE-2（`buildManifest` 新写版本）、M-CONTRACT-CONFIG-ONLY-2（配置只接受 2）。见证：`test/contract/versions.test.ts`、`test/net/build-e2e.test.ts`（C7.3）。
+
+### 16.17 整分支自查订正（S2.8；只增，收紧 16.2 / 16.6 / 16.14 的边界）
+
+- 端点端口 0 一律拒（`normalizeEndpoint` 返回 null）：Node 的 `http(s).request` 把 0 当缺省端口回落到 80 / 443，会使审批绑定与实际连接目标不一致。
+- `verifyQualityReport` 增判：报告的 `prompt_version` 必须等于 `FREEZE.json` 的 `judge_prompt_version`（不等 → 原因 `prompt_version_mismatch`，PASS 条件之一）；`run_at` 与 `frozen_at` 按真实 UTC 日历校验（拒 `2026-99-99`、`2026-02-31`、`T:Z`、小时 > 23）。
+- 配置：`claude-cli` 半填 `model.cli`（只给 `executable_env` 或只给 `version`）与完全不写 `model.cli` 同一优先级——先过 X4（`corpus: real` → `E_ADAPTER_EXPERIMENTAL`），之后才以 `E_CONFIG_HALF` 点名缺项。
+- 锚点：M-QG-PROMPT-VERSION（`verifyQualityReport` 不比对 `prompt_version`）、M-ENDPOINT-PORT0（`normalizeEndpoint` 放行端口 0）。
+
+### 16.18 验收退回订正（S2 验收；只增，收紧 16.2 / 16.5 / 16.6 / 16.8 / 16.13 的边界，不改原文）
+
+- 缓存写入键取**实际发送的目的地**：`ModelPipeline.call` 的 `ok` 结果带 `sent_to`（该次成功尝试随请求签发的目的地）；抽取缓存的写入端只按 `sent_to` 派生键（`writeKeyOf`），缺失即不写，不回退到写时重新现取。读侧键仍每块现取。效果：响应等待期间端点变量被改投到另一个同样已批准的目的地，条目仍落在实际发送目的地的键下。
+- `kw eval-judge`：整次跑批的 `resolveDestination` 固定为装配时核准的目的地（`approveForJudgeEval`），报告的 `endpoint_kind` / `endpoint_origin_sha256` 与发送目的地同源；逐次发送前审批与时钟核对不变。缺端点变量（未设 / 空）= 缺 env = 退出码 3（`E_ADAPTER_UNAVAILABLE{reason: endpoint_env_missing}`）；非空但格式非法仍是 `E_CONFIG`（2）。
+- `claude-cli` 沙箱：`--estimate` 与装配 / 审批核对**不落盘**；沙箱目录为本次运行专用 `D/cli-sandbox/run-<nonce>/{work,home}`，在真正要跑之前（`Approved.prepare()`）由 PathGuard 创建；叶子已存在或同一装配二次 prepare 一律 `E_ADAPTER_UNAVAILABLE`（`sandbox_exists` / `sandbox_reused`）。不自动清理旧目录（FsPort 不增操作）。这只保证目录初始为空，不是真 CLI 的隔离证明（16.8 的「未真机演练」仍然成立）。
+- 子进程驱动：超限 / 中止先行返回后，迟到的 `data` / `close` 事件不再累计、不再 kill、不再按总量分配缓冲区（入口检查已结束）；已收集的块立即释放。
+- 抽取缓存读侧 1 MiB 上限是**流式硬上限**：`readSmallFile(fs, path, maxBytes)` 在已打开的 fd 上先查 `fstat.size`，读循环里按累计字节越限即停（`too_large` → 缓存记 `corrupt`）；不先整块读入再比较。
+- 端点主机必须是**字面规范形**：原始 authority 的主机（去端口、忽略大小写）须与 URL 解析结果逐字相同。百分号转义、`127.1` 一类缩写、十六进制 / 整数 / 前导零写法、IPv4 尾点、非规范 IPv6 一律 `normalizeEndpoint` → null，审批绑定与回环判定只看字面。
+- 判定质量放行线锁定契约值：`parseFreeze` 要求 `thresholds` 恰为 `unsupported_recall_min = 0.9` 与 `supported_false_reject_max = 0.2`（`CONTRACT_THRESHOLDS`），范围内但不同（只改 FREEZE.json 的阈值而对集摘要仍匹配）→ `E_EVAL_JUDGE_PAIRS{reason: freeze_threshold_contract}`。
+- `--rebuild` 不出估算偏差报告（估算只读当前源，与历史快照的实绩不是同一输入）。
+- 依赖闸：`cache/` 对 `model/` 只放行 `model/extract`（解析器）；`model/` 其余模块一律不得 import。
+- 锚点：M-QG-FREEZE-CONTRACT-THRESHOLDS（`parseFreeze` 不核契约阈值）、M-ENDPOINT-AUTHORITY-LITERAL（`normalizeEndpoint` 不核原始主机字面）。

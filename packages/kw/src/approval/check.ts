@@ -1,5 +1,6 @@
 import type { Approval } from '../config/types.js';
 import { KwError } from '../ports/errors.js';
+import { normalizeEndpoint } from '../util/endpoint.js';
 
 export type Destination = { adapter: string; endpoint: string; account: string };
 export type Purpose = Approval['purpose'];
@@ -25,7 +26,7 @@ export function normalizeOrigin(endpoint: string): string | null {
 
 /**
  * ApprovalGate.check(纯判定,CONTRACT §1.5):通过当且仅当存在一条 Approval 同时满足
- * purpose 相等、adapter 相等、endpoint 相等(规范化后逐字)、account 相等、categories ⊇ 请求类别、now < expires_at。
+ * purpose 相等、adapter 相等、endpoint 相等(origin + base_path,规范化后逐字;同 origin 换路径不等)、account 相等、categories ⊇ 请求类别、now < expires_at。
  * 没有任何审批记录 -> E_APPROVAL_MISSING;有记录但无一满足 -> E_APPROVAL_DESTINATION。
  */
 export function checkApproval(
@@ -37,9 +38,9 @@ export function checkApproval(
 ): ApprovalResult {
   // MUTATION-ANCHOR: M-APPROVAL-CHECK
   if (approvals.length === 0) return { ok: false, code: 'E_APPROVAL_MISSING' };
-  const want = normalizeOrigin(dest.endpoint);
+  const want = normalizeEndpoint(dest.endpoint);
   for (const a of approvals) {
-    const have = normalizeOrigin(a.endpoint);
+    const have = normalizeEndpoint(a.endpoint);
     if (a.purpose !== purpose) continue;
     if (a.adapter !== dest.adapter) continue;
     if (want === null || have === null || want !== have) continue;

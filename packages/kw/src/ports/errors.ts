@@ -25,6 +25,7 @@ export const EXIT_CODE_OF = {
   E_ADAPTER_UNAVAILABLE: 3,
   E_ADAPTER_EXPERIMENTAL: 3,
   E_ADAPTER_NO_BOUND: 3,
+  E_ADAPTER_CREDENTIAL: 3, // KW2 新增:api_key_env 变量未设或值为空(构建前拒绝,适配器 / 传输未构造)
   E_BACKEND_UNAVAILABLE: 3,
   E_PATH_IN_TOOL_REPO: 3,
   E_PATH_IN_GIT_TREE: 3,
@@ -33,12 +34,14 @@ export const EXIT_CODE_OF = {
   E_PATH_SYMLINK: 3,
   E_REFUSED: 3,
   E_EVAL_QUESTIONS_DIGEST: 3, // 1b 新增:冻结题集摘要不符 / 形状非法(eval 拒绝运行)
+  E_EVAL_JUDGE_PAIRS: 3, // KW2 S2.5 新增:判定质量对集 / FREEZE 摘要不符 / 形状非法(拒绝运行)
   // 4:预算(1b 实现,码先冻结)
   E_LEDGER_CORRUPT: 4,
   E_LEDGER_CONFLICT: 4,
   E_LEDGER_BUSY: 4,
   E_BUDGET_VETO: 4, // 1b 新增:Publisher PRECHECK ② verdict 否决
   // 5:构建不完整(1b)
+  E_EVAL_JUDGE_FAIL: 5, // KW2 S2.5c 新增:eval-judge 的报告未通过 verifyQualityReport(阈值 / 来源 / 一致性)
   E_RENDER_DANGLING_LINK: 5,
   E_RENDER_OVERSIZE_UNIT: 5,
   E_RENDER_SLUG_COLLISION: 5,

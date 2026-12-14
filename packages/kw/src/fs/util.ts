@@ -6,11 +6,15 @@ import { FsExistsError, FsNotFoundError } from '../ports/fs.js';
 export const READ_RACE_RETRIES = 8;
 
 /**
- * 读一个小的常规文件(lstat 非链接 + open + fstat 身份核对);不存在返回 null;非常规文件抛 Error('not_regular')。
+ * 读一个小的常规文件(lstat 非链接 + open + fstat 身份核对);不存在返回 null;非常规文件抛 Error('not_regular');给 `maxBytes` 时超出即抛 Error('too_large')(不整块读入)。
  * KW1h Seg4:lstat 与 open 之间被并发替换(identity_changed)或被删除属合法并发(current 靠 rename 覆盖、锁文件靠 unlink / link),
  * 整体重做 lstat + open + fstat(每轮都重新做类型与身份核对,安全闸不放宽),有界重试;不是损坏。
  */
-export async function readSmallFile(fs: FsPort, path: string): Promise<Uint8Array | null> {
+export async function readSmallFile(
+  fs: FsPort,
+  path: string,
+  maxBytes?: number,
+): Promise<Uint8Array | null> {
   for (let attempt = 0; ; attempt++) {
     let st;
     try {
@@ -34,13 +38,18 @@ export async function readSmallFile(fs: FsPort, path: string): Promise<Uint8Arra
         if (attempt < READ_RACE_RETRIES) continue;
         throw new Error('identity_changed');
       }
+      // 上限在已打开的 fd 上执行,并在读循环里按累计字节硬停(文件在检查之后变大也读不出上限之外)
+      if (maxBytes !== undefined && fst.size > maxBytes) throw new Error('too_large');
       const parts: Uint8Array[] = [];
       let n = 0;
       for (;;) {
-        const b = await fs.read(fd, 65536);
+        // 给上限时每次最多再要「剩余 + 1」字节:越界探测最多多读 1 字节,不是一整块
+        const want = maxBytes === undefined ? 65536 : Math.min(65536, maxBytes - n + 1);
+        const b = await fs.read(fd, want);
         if (b.length === 0) break;
-        parts.push(b);
         n += b.length;
+        if (maxBytes !== undefined && n > maxBytes) throw new Error('too_large');
+        parts.push(b);
       }
       const out = new Uint8Array(n);
       let off = 0;
