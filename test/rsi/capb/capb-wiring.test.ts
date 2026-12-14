@@ -27,7 +27,7 @@ import {
 } from '../../../src/contracts/rsi-phase-caps.js';
 import type { PersonalLifecycleRecord } from '../../../src/contracts/rsi-personal.js';
 import { RSI_AUDIT_COMPACTION_FILE, RSI_AUDIT_FILE } from '../../../src/contracts/rsi-store.js';
-import { canonicalJson } from '../../../src/io/canonical-json.js';
+import { canonicalJson, canonicalJsonLine } from '../../../src/io/canonical-json.js';
 import { exists, existsSync, readText, readTextSync, realpath } from '../../../src/io/read-fs.js';
 import { createExclusive, mkdirp, writeFile } from '../../../src/io/safe-fs.js';
 import { PRODUCTION_CAPABILITY_TABLE, wiredFromTable } from '../../../src/rsi/assemble-worker.js';
@@ -620,7 +620,7 @@ describe('CAP-B D:worker 路(真 assembleWorkerStage + 真存储核)', () => {
     await writeFile(
       e.w.s.f.fx,
       auditPath,
-      `${derived.map((d) => canonicalJson(d.row)).join('\n')}\n${existing}`,
+      `${derived.map((d) => canonicalJsonLine(d.row)).join('')}${existing}`,
       { mode: 0o600 },
     );
     probe.reset();
