@@ -101,7 +101,8 @@ describe('claude-cli × CLI', () => {
     for (const r of runs) {
       expect(a.cli.mem.list(`${root}/${r}/work`)).toEqual([]);
       expect(a.cli.mem.list(`${root}/${r}/home`)).toEqual([]);
-      expect((await a.cli.mem.lstat(`${root}/${r}`)).mode & 0o7777).toBe(0o700);
+      for (const d of ['', '/work', '/home'])
+        expect((await a.cli.mem.lstat(`${root}/${r}${d}`)).mode & 0o7777).toBe(0o700);
     }
     await expect(x.prepare?.()).rejects.toMatchObject({ code: 'E_ADAPTER_UNAVAILABLE' });
   });

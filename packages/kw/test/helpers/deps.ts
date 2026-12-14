@@ -104,6 +104,21 @@ export function violationsOf(rel: string, specs: readonly string[]): string[] {
         /(^|\/)model\/(?!extract(\.js)?$)/.test(s))
     )
       v.push(`${rel}: cache/ 不得 import ${s}`);
+    // cache/ 对相对路径引用另做正向允许列表(拒绝名单挡不住 ../fs/node-fs.js 这类具体驱动):同目录、ports、util、fs/util、paths/guard、model/extract
+    if (
+      top === 'cache' &&
+      s.startsWith('.') &&
+      !/^(\.\/|\.\.\/(ports\/|util\/|fs\/util(\.js)?$|paths\/guard(\.js)?$|model\/extract(\.js)?$))/.test(
+        s,
+      ) &&
+      // 已被上面的拒绝名单报过的不重复计
+      !/(^|\/)(adapters|budget|approval|cli|pipeline|publish|evidence|source|merge|render|chunk|config|eval|candidates|model)(\/|$)/.test(
+        s,
+      )
+    )
+      v.push(
+        `${rel}: cache/ 只可引 ports / util / fs/util / paths/guard / model/extract,不得 import ${s}`,
+      );
     // publish/ 只依赖 FsPort / 端口 / 渲染产物类型 / 预算的类型(verdict 与 closeBuild 以窄端口注入);不得碰模型、审批、证据、合并、流水线、cli
     if (top === 'publish') {
       if (

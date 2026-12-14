@@ -42,6 +42,19 @@ describe('cli-runner 超限 / 中止后的收尾', () => {
     child.emit('close', 0);
     expect(await p).toEqual({ kind: 'exited', code: 0, stdout: new Uint8Array([1, 2, 3]) });
   });
+  it('累计超限(每块单独都合法)-> output_too_large;恰好等于上限不算超限', async () => {
+    const a = mk();
+    const p = a.run(4);
+    a.child.stdout.emit('data', new Uint8Array(3));
+    a.child.stdout.emit('data', new Uint8Array(2));
+    expect(await p).toEqual({ kind: 'output_too_large' });
+    const b = mk();
+    const q = b.run(4);
+    b.child.stdout.emit('data', new Uint8Array(3));
+    b.child.stdout.emit('data', new Uint8Array(1));
+    b.child.emit('close', 0);
+    expect(await q).toMatchObject({ kind: 'exited', code: 0 });
+  });
   it('超限 -> output_too_large 并 SIGKILL;之后再来 data / close 不分配、不抛、结果不变', async () => {
     const { child, run } = mk();
     const p = run(4);
@@ -59,6 +72,7 @@ describe('cli-runner 超限 / 中止后的收尾', () => {
     child.stdout.emit('data', new Uint8Array(3));
     ac.abort();
     expect(await p).toEqual({ kind: 'aborted' });
+    expect(child.kills).toEqual(['SIGKILL']);
     expect(() => child.stdout.emit('data', HUGE)).not.toThrow();
     expect(() => child.emit('close', 0)).not.toThrow();
   });

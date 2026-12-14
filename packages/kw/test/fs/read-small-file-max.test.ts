@@ -20,15 +20,27 @@ describe('readSmallFile maxBytes', () => {
     const { mem } = mk(5_000_000);
     const spy = Object.create(mem) as MemFs;
     let got = 0;
+    const asked: number[] = [];
+    let closes = 0;
+    const realClose = mem.close.bind(mem);
+    spy.close = async (fd: number) => {
+      closes++;
+      return realClose(fd);
+    };
     // fstat 也说谎(文件在检查之后变大):只剩读循环里的累计检查能挡住
     spy.fstat = async (fd: number) => ({ ...(await mem.fstat(fd)), size: 10 });
     spy.read = async (fd: number, len: number) => {
+      asked.push(len);
       const b = await mem.read(fd, len);
       got += b.length;
       return b;
     };
     await expect(readSmallFile(spy, P, 70_000)).rejects.toThrow('too_large');
-    expect(got).toBeLessThanOrEqual(70_000 + 65_536);
+    // 实际读取量只比上限多 1 字节(探测),每次请求都不超过「剩余 + 1」,且读到的 fd 恰好关闭一次
+    expect(got).toBeLessThanOrEqual(70_001);
+    expect(asked.every((l) => l <= 65_536)).toBe(true);
+    expect(asked.at(-1)).toBeLessThanOrEqual(70_000 - (asked.length - 1) * 65_536 + 1);
+    expect(closes).toBe(1);
   });
   it('不传上限时行为不变(兼容既有调用)', async () => {
     const { mem } = mk(200_000);

@@ -108,6 +108,7 @@ export function createHttpTransport(opts: HttpTransportOptions = {}): HttpTransp
               const parts: Buffer[] = [];
               let total = 0;
               incoming.on('data', (c: Buffer) => {
+                if (settled) return; // 已失败 / 中止后迟到的分片:不累计、不持有
                 total += c.length;
                 if (total > max) return fail('body_too_large');
                 parts.push(c);

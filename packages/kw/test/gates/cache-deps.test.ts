@@ -47,6 +47,16 @@ describe('依赖闸:cache/', () => {
       bad('cache/cached-extractor.ts', "import type { X } from '../model/judge.js';"),
     ).toHaveLength(1);
   });
+  it('负例:cache/ 引具体驱动 / 未列入允许表的相对模块仍红(正向允许列表)', () => {
+    for (const s of [
+      '../fs/node-fs.js',
+      '../fs/recording-fs.js',
+      '../paths/other.js',
+      '../lock/owned-lock.js',
+    ])
+      expect(bad('cache/candidate-cache.ts', `import x from '${s}';`), s).toHaveLength(1);
+    expect(bad('cache/candidate-cache.ts', "import x from './key.js';")).toEqual([]);
+  });
   it('负例:cache/ 引 node:fs / http 仍红(只经 FsPort)', () => {
     expect(bad('cache/candidate-cache.ts', "import fs from 'node:fs';")).toHaveLength(1);
     expect(bad('cache/candidate-cache.ts', "import h from 'node:http';")).toHaveLength(1);

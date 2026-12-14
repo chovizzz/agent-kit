@@ -43,7 +43,9 @@ export async function readSmallFile(
       const parts: Uint8Array[] = [];
       let n = 0;
       for (;;) {
-        const b = await fs.read(fd, 65536);
+        // 给上限时每次最多再要「剩余 + 1」字节:越界探测最多多读 1 字节,不是一整块
+        const want = maxBytes === undefined ? 65536 : Math.min(65536, maxBytes - n + 1);
+        const b = await fs.read(fd, want);
         if (b.length === 0) break;
         n += b.length;
         if (maxBytes !== undefined && n > maxBytes) throw new Error('too_large');
