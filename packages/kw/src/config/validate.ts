@@ -7,6 +7,7 @@ import { DEFAULT_SCAN } from '../scan/scanner.js';
 import { isValidGlob } from '../source/glob.js';
 import { openAuthorized } from '../source/whitelist.js';
 import type { WlSource } from '../source/whitelist.js';
+import { CLI_ACCOUNT } from '../util/cli-dest.js';
 import { normalizeEndpoint } from '../util/endpoint.js';
 import { compileSafeRegex } from '../util/regex.js';
 import type { Approval, EntityTypeCfg, ValidatedConfig, ValidatedSource } from './types.js';
@@ -562,6 +563,7 @@ export async function validateConfig(text: string, deps: ValidateDeps): Promise<
     'failure',
     'budget',
     'fake',
+    'cli',
   ]);
   const adapter = mo['adapter'] === undefined ? 'gateway' : asStr(mo['adapter'], 'model.adapter');
   if (!['gateway', 'claude-api', 'claude-cli', 'fake'].includes(adapter))
@@ -617,6 +619,39 @@ export async function validateConfig(text: string, deps: ValidateDeps): Promise<
       curate: asStr(mm['curate'], 'model.models.curate'),
     };
   } else if (mo['account'] !== undefined) bad('model.account', 'not_for_adapter');
+  // claude-cli(恒实验):api_key_env / models / cli 的「缺」留到策略段(X4 在先),这里只做形状
+  let cli: { executable_env: string; version: string } | undefined;
+  if (adapter === 'claude-cli') {
+    if (mo['api_key_env'] !== undefined)
+      api_key_env = str(mo['api_key_env'], 'model.api_key_env', /^[A-Z_][A-Z0-9_]*$/);
+    if (mo['models'] !== undefined) {
+      const mm = asObj(mo['models'], 'model.models');
+      if (['extract', 'verify', 'curate'].every((k) => mm[k] !== undefined))
+        models = {
+          extract: asStr(mm['extract'], 'model.models.extract'),
+          verify: asStr(mm['verify'], 'model.models.verify'),
+          curate: asStr(mm['curate'], 'model.models.curate'),
+        };
+    }
+    if (mo['cli'] !== undefined) {
+      const c = asObj(mo['cli'], 'model.cli');
+      noUnknown(c, 'model.cli', ['executable_env', 'version']);
+      if (c['executable_env'] === undefined || c['version'] === undefined)
+        half(
+          ['model.cli.executable_env', 'model.cli.version'].filter(
+            (k) => c[k.slice(10)] === undefined,
+          ),
+        );
+      cli = {
+        executable_env: asStr(
+          c['executable_env'],
+          'model.cli.executable_env',
+          /^[A-Z_][A-Z0-9_]*$/,
+        ),
+        version: asStr(c['version'], 'model.cli.version', /^[0-9A-Za-z][0-9A-Za-z._+-]{0,63}$/),
+      };
+    }
+  } else if (mo['cli'] !== undefined) bad('model.cli', 'only_for_claude_cli');
   let fakeRaw: { script: string; judge_script?: string } | undefined;
   if (adapter === 'fake') {
     const f = mo['fake'] === undefined ? {} : asObj(mo['fake'], 'model.fake');
@@ -799,13 +834,25 @@ export async function validateConfig(text: string, deps: ValidateDeps): Promise<
   // ---- 第 1 块策略规则(退出码 3 一组)。顺序:X5 → X4 → 适配器可用 → X2 → X1 ----
   if (backend !== 'local') throw new KwError('E_BACKEND_UNAVAILABLE', { backend });
   if (adapter === 'claude-cli' && corpus === 'real') throw new KwError('E_ADAPTER_EXPERIMENTAL');
-  // KW2:gateway / claude-api 可运行;claude-cli 在第 6 段(S2.6)前仍不可用
-  if (adapter === 'claude-cli') throw new KwError('E_ADAPTER_UNAVAILABLE', { adapter });
   assertCorpusRealRule(corpus);
+  if (adapter === 'claude-cli') {
+    // KW2 S2.6:claude-cli 恒实验,只在 fixture + 显式审批下可运行;一半配置在此拒绝(X4 / X2 在先)
+    const missing: string[] = [];
+    if (api_key_env === undefined) missing.push('model.api_key_env');
+    if (models === undefined) missing.push('model.models');
+    if (cli === undefined) missing.push('model.cli');
+    if (missing.length > 0) half(missing);
+  }
   let fake: ValidatedConfig['model']['fake'];
   if (corpus === 'fixture') {
     if (adapter === 'fake') {
       fake = await checkFixtureConditions(deps.fs, sources, fakeRaw, deps.toolRepoRoot);
+    } else if (adapter === 'claude-cli') {
+      await checkFixtureMarkers(deps.fs, sources, deps.toolRepoRoot);
+      requireExplicitFixtureApprovals(
+        { adapter, account: CLI_ACCOUNT, categories: allow_categories, approvals },
+        deps.now,
+      );
     } else {
       // §16.1 X1 订正:非 fake 的夹具语料仍须全部源根带标记,另须显式审批(内置夹具审批不对非 fake 生效)
       await checkFixtureMarkers(deps.fs, sources, deps.toolRepoRoot);
@@ -835,6 +882,7 @@ export async function validateConfig(text: string, deps: ValidateDeps): Promise<
       ...(api_key_env !== undefined ? { api_key_env } : {}),
       ...(account !== undefined ? { account } : {}),
       ...(models ? { models } : {}),
+      ...(cli ? { cli } : {}),
       params: { temperature, max_output_tokens },
       timeout_ms,
       retry: { max_attempts },

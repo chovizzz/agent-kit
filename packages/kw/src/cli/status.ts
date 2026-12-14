@@ -1,3 +1,5 @@
+import { claudeCliRealCorpusReady } from '../adapters/cli-audit.js';
+import { CLAUDE_CLI_EXPERIMENTAL, EXPERIMENTAL_NOTE } from '../adapters/claude-cli.js';
 import { validateConfig } from '../config/validate.js';
 import type { ValidatedConfig } from '../config/types.js';
 import { readSmallFile } from '../fs/util.js';
@@ -76,6 +78,16 @@ async function gapCountsOf(
   return {};
 }
 
+/** claude-cli 恒实验:status / 构建摘要如实输出(其他适配器不带这些字段,既有输出不变)。 */
+export function experimentalFields(cfg: Pick<ValidatedConfig, 'model'>): Record<string, unknown> {
+  if (cfg.model.adapter !== 'claude-cli') return {};
+  return {
+    adapter_experimental: CLAUDE_CLI_EXPERIMENTAL,
+    claude_cli_real_corpus_ready: claudeCliRealCorpusReady(),
+    experimental_note: EXPERIMENTAL_NOTE,
+  };
+}
+
 export type StatusReport = { exit: 0 | 7 | 9; fields: Record<string, unknown> };
 
 /** `kw status`(§12.3):只读;不取锁、不改任何东西;配置无效在 loadConfig 处以 E_CONFIG(2)抛出。 */
@@ -93,6 +105,7 @@ export async function statusOf(host: CliHost, cfg: ValidatedConfig): Promise<Sta
     stale_lock: rep.stale_lock,
     defense_scope: DEFENSE_SCOPE,
     approval_note: APPROVAL_NOTE,
+    ...experimentalFields(cfg),
   };
   if (rep.status === 'corrupt')
     return { exit: 7, fields: { ...fields, store: 'corrupt', code: 'E_STORE_CORRUPT' } };

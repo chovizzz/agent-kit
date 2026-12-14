@@ -3,6 +3,8 @@
  * 夹具 + fake 的内置审批只在这里产生,且要求 `corpus: fixture` 与 `adapter: fake` 同时成立。
  */
 import { FakeModelAdapter, parseFakeScript } from '../adapters/fake.js';
+import { createClaudeCliAdapter } from '../adapters/claude-cli.js';
+import { createProcessRunner } from '../adapters/cli-runner.js';
 import { createHttpTransport } from '../adapters/http-transport.js';
 import { httpAdapterFactories } from '../adapters/registry.js';
 import type { FakeScript } from '../adapters/fake.js';
@@ -42,6 +44,7 @@ import type {
   VoucherClaimer,
 } from '../ports/model.js';
 import type { SupportJudge } from '../ports/types.js';
+import { CLI_ACCOUNT, CLI_ENDPOINT } from '../util/cli-dest.js';
 import { isLoopbackHost, normalizeEndpoint, splitEndpoint } from '../util/endpoint.js';
 import type { PipelineDeps } from '../pipeline/pipeline.js';
 import { createScanner } from '../scan/scanner.js';
@@ -251,6 +254,52 @@ function constructHttp(
 }
 
 /**
+ * claude-cli(恒实验,仅 fixture)的装配:构建前审批 -> 可执行文件 / 凭据 -> 隔离目录 -> 才构造 runner 与适配器。
+ * 目的地是固定常量(不读 env);子进程环境由适配器按白名单组装,这里只给 PATH 与凭据来源。
+ */
+async function constructCli(cfg: ValidatedConfig, host: CliHost): Promise<Approved> {
+  const m = cfg.model;
+  if (m.api_key_env === undefined || m.models === undefined || m.cli === undefined)
+    throw new KwError('E_CONFIG_HALF', { path: 'model' });
+  const gate = createApprovalGate({ approvals: [...cfg.egress.approvals] });
+  const dest: Destination = { adapter: 'claude-cli', endpoint: CLI_ENDPOINT, account: CLI_ACCOUNT };
+  const categories = categoriesOf(cfg);
+  assertBuildApproval(gate, dest, categories, PURPOSES, host.clock.now());
+  const exe = host.env[m.cli.executable_env];
+  if (exe === undefined || exe === '' || !exe.startsWith('/'))
+    throw new KwError('E_ADAPTER_UNAVAILABLE', {
+      adapter: 'claude-cli',
+      reason: 'executable_missing',
+    });
+  const keyName = m.api_key_env;
+  const present = host.env[keyName];
+  if (present === undefined || present === '')
+    throw new KwError('E_ADAPTER_CREDENTIAL', { path: 'model.api_key_env' });
+  // 隔离目录(空):在 data_dir 下由 PathGuard 创建,与语料根 / 真实 HOME 无关
+  const guard = guardOf(cfg, host);
+  const work = `${cfg.paths.data_dir}/cli-sandbox/work`;
+  const home = `${cfg.paths.data_dir}/cli-sandbox/home`;
+  await guard.createPrivateDir(work);
+  await guard.createPrivateDir(home);
+  const runner = (host.processRunnerFactory ?? createProcessRunner)();
+  const dispatch = createDispatchWiring();
+  const adapter = createClaudeCliAdapter({
+    models: m.models,
+    verifier: createAuthVerifier(gate),
+    vouchers: dispatch.vouchers,
+    onBypass: dispatch.onBypass,
+    runner,
+    executable: exe,
+    workDir: work,
+    homeDir: home,
+    pathEnv: host.env['PATH'] ?? '/usr/bin:/bin',
+    expectedVersion: m.cli.version,
+    secret: () => host.env[keyName] ?? '',
+  });
+  return { gate, dispatch, adapter, dest, resolveDestination: () => dest, categories };
+}
+
+/**
  * 构建前一次核对(§6.3 边界 (a))之后才构造适配器:适配器 / 后端不可用、审批缺失或目的地不符 -> 抛错,工厂**未被调用**(T7.11a)。
  */
 export async function approveAndConstruct(cfg: ValidatedConfig, host: CliHost): Promise<Approved> {
@@ -258,6 +307,7 @@ export async function approveAndConstruct(cfg: ValidatedConfig, host: CliHost): 
     throw new KwError('E_BACKEND_UNAVAILABLE', { backend: cfg.storage.backend });
   if (cfg.model.adapter === 'gateway' || cfg.model.adapter === 'claude-api')
     return constructHttp(cfg, host, cfg.model.adapter);
+  if (cfg.model.adapter === 'claude-cli') return constructCli(cfg, host);
   if (cfg.model.adapter !== 'fake')
     throw new KwError('E_ADAPTER_UNAVAILABLE', { adapter: cfg.model.adapter });
   const now = host.clock.now();

@@ -1,3 +1,4 @@
+import { EXPERIMENTAL_NOTE } from '../adapters/claude-cli.js';
 import { mkdirs } from '../fs/util.js';
 import { runInit } from '../init/init.js';
 import { estimateBuild } from '../pipeline/estimate.js';
@@ -48,6 +49,7 @@ async function cmdBuild(
       curate_tokens: est.curate_tokens,
       chunks: est.chunks,
       over: est.over,
+      ...(cfg.model.adapter === 'claude-cli' ? { experimental: EXPERIMENTAL_NOTE } : {}),
     });
     // 构建/每日/单次调用任一上限超限 -> 4(fail-closed:构建时该调用必被 Denied(call))
     return est.over.build || est.over.daily || est.over.call ? 4 : 0;
@@ -71,6 +73,7 @@ async function cmdBuild(
       daily_max: s.usage.daily_max,
     },
     parse_params_drift: s.parse_params_drift,
+    ...(cfg.model.adapter === 'claude-cli' ? { experimental: EXPERIMENTAL_NOTE } : {}),
   });
   return 0;
 }

@@ -81,6 +81,8 @@ export type ValidatedConfig = {
     /** KW2:审批 account 的唯一来源(非密标识);gateway / claude-api 必填。 */
     account?: string;
     models?: { extract: string; verify: string; curate: string };
+    /** KW2 S2.6:仅 claude-cli;可执行文件路径所在的环境变量名 + 固定版本(`claude --version` 首段必须等于它)。 */
+    cli?: { executable_env: string; version: string };
     params: { temperature: number; max_output_tokens: number };
     timeout_ms: number;
     retry: { max_attempts: number };

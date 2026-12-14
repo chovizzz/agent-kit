@@ -29,7 +29,8 @@ export function normalizeEndpoint(endpoint: string): string | null {
   if (typeof endpoint !== 'string') return null;
   const raw = endpoint; // 不 trim:首尾空白 / 换行是歧义输入,一律拒(调用方给的值须已规范)
   const low = raw.toLowerCase();
-  if (low === 'file:' || low === 'none:') return low;
+  // `cli:claude` = claude-cli 的审批目的地标记(不可连接;不是 URL,splitEndpoint 对它返回 null)
+  if (low === 'file:' || low === 'none:' || low === 'cli:claude') return low;
   if (BAD_CHAR.test(raw)) return null;
   const m = /^(https?):\/\/([^/?#\\]*)(.*)$/i.exec(raw);
   if (m === null) return null;
