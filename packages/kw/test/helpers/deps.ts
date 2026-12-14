@@ -144,6 +144,18 @@ export function violationsOf(rel: string, specs: readonly string[]): string[] {
       )
     )
       v.push(`${rel}: eval/ 不得 import ${s}`);
+    // mcp/(KW3):纯协议与校验逻辑,零运行时依赖——只可相对引用 mcp/ 自身、ports/、util/、render/types、publish/types;
+    // 任何 node: 内置模块与包说明符一律不得出现;相对路径先按导入者目录规范化再判(`./../fs/node-fs.js` 之类绕写同样拒)
+    if (top === 'mcp') {
+      if (!s.startsWith('.')) v.push(`${rel}: mcp/ 不得 import 内置模块或包 ${s}`);
+      else {
+        const target = posix.normalize(posix.join(posix.dirname(rel), s));
+        if (!/^(mcp\/|ports\/|util\/|render\/types(\.js)?$|publish\/types(\.js)?$)/.test(target))
+          v.push(
+            `${rel}: mcp/ 只可引 mcp / ports / util / render/types / publish/types,不得 import ${s}`,
+          );
+      }
+    }
   }
   return v;
 }
