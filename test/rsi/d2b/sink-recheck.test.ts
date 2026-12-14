@@ -11,7 +11,12 @@ import { exists, readText } from '../../../src/io/read-fs.js';
 import { remove } from '../../../src/io/safe-fs.js';
 import { writeRsiFileAtomic } from '../../../src/rsi/canary/atomic-write.js';
 import type { IoContext } from '../../../src/io/paths.js';
-import { makeGrowthRecheck, type RecheckReceipt } from '../../../src/rsi/canary/growth-recheck.js';
+import {
+  grantScope,
+  isRecheckReceipt,
+  makeGrowthRecheck,
+  type RecheckReceipt,
+} from '../../../src/rsi/canary/growth-recheck.js';
 import {
   grantCanary,
   type CanaryWriterDeps,
@@ -528,6 +533,74 @@ describe('grantCanary 复核回执与候选绑定(评审补强)', () => {
       reason: 'growth_denied:recheck_unverified',
     });
     expect(await bytes(target(r))).toBe(first);
+    expect(await exists(tmpOf(r))).toBe(false);
+  });
+
+  it('recheck_receipt_pass_bound_only:票据、作用域都对,只有 pass 不同(端口用另一个未用 pass 做了真复核并返回其回执)→ refused(recheck_unverified),不 rename、tmp 已删', async () => {
+    const r = await rig();
+    const pass = await r.mint('grant');
+    const donor = await r.mint('grant'); // 同回合、同候选、同样合格;端口用它做真复核,回执绑定 donor
+    const forward = async (_p: GrowthPass, c: { id: string; content_sha256: string }, t: object) =>
+      r.deps.recheck.grant(donor, c, t);
+    const d = {
+      ...r.deps,
+      recheck: { grant: forward, admission: forward },
+    } as unknown as CanaryWriterDeps;
+    expect(await grantCanary(d, GRANT, pass)).toEqual({
+      kind: 'refused',
+      reason: 'growth_denied:recheck_unverified',
+    });
+    expect(await bytes(target(r))).toBeNull();
+    expect(await exists(tmpOf(r))).toBe(false);
+  });
+
+  it('recheck_receipt_single_use_direct:同一回执(同 pass / 同票据 / 同作用域)核对第二次 = false(经汇点无法构造:每次提交的票据都是新的,故直测核对函数)', async () => {
+    const r = await rig();
+    const pass = await r.mint('grant');
+    const ticket = Object.freeze({});
+    const c = { id: CID, content_sha256: SHA };
+    const receipt = await r.deps.recheck.grant(pass, c, ticket);
+    const scope = grantScope(c);
+    expect(isRecheckReceipt(receipt, pass, ticket, scope)).toBe(true);
+    expect(isRecheckReceipt(receipt, pass, ticket, scope)).toBe(false);
+  });
+
+  it('recheck_ticket_fresh_per_submission:两次提交拿到的票据不同;用第一次提交的票据为第二个 pass 提前签发的未核销回执,在第二次提交被拒(recheck_unverified)', async () => {
+    const r = await rig();
+    const c = { id: CID, content_sha256: SHA };
+    const seen: object[] = [];
+    const spyPort = async (p: GrowthPass, cc: typeof c, t: object) => {
+      seen.push(t);
+      return r.deps.recheck.grant(p, cc, t);
+    };
+    const d1 = {
+      ...r.deps,
+      recheck: { grant: spyPort, admission: spyPort },
+    } as unknown as CanaryWriterDeps;
+    expect((await grantCanary(d1, GRANT, await r.mint('grant'))).kind).toBe('written');
+    const before = await bytes(target(r));
+    expect(seen).toHaveLength(1);
+    const pass2 = await r.mint('grant');
+    // 用第一次提交的票据提前签发(未核销)的真回执;之后世界变化(现读会拒)
+    const early = await r.deps.recheck.grant(pass2, c, seen[0] as object);
+    r.rd = Object.assign(r.rd, {
+      externalVeto: async () => ({ vetoed: true as const, why: 'marker' as const }),
+    });
+    const replay = async (_p: GrowthPass, _c: typeof c, t: object) => {
+      seen.push(t);
+      return early;
+    };
+    const d2 = {
+      ...r.deps,
+      recheck: { grant: replay, admission: replay },
+    } as unknown as CanaryWriterDeps;
+    expect(await grantCanary(d2, GRANT, pass2)).toEqual({
+      kind: 'refused',
+      reason: 'growth_denied:recheck_unverified',
+    });
+    expect(seen).toHaveLength(2);
+    expect(seen[1]).not.toBe(seen[0]);
+    expect(await bytes(target(r))).toBe(before);
     expect(await exists(tmpOf(r))).toBe(false);
   });
 
