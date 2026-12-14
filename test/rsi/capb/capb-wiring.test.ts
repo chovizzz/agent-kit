@@ -16,7 +16,6 @@
  * 这里没有为生产加任何测试缝。
  */
 import { createHash } from 'node:crypto';
-import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { SLOW_TEST_TIMEOUT_MS } from '../../../vitest.config.js';
@@ -28,8 +27,17 @@ import {
 import type { PersonalLifecycleRecord } from '../../../src/contracts/rsi-personal.js';
 import { RSI_AUDIT_COMPACTION_FILE, RSI_AUDIT_FILE } from '../../../src/contracts/rsi-store.js';
 import { canonicalJson, canonicalJsonLine } from '../../../src/io/canonical-json.js';
-import { exists, existsSync, readText, readTextSync, realpath } from '../../../src/io/read-fs.js';
-import { createExclusive, mkdirp, writeFile } from '../../../src/io/safe-fs.js';
+import {
+  exists,
+  existsSync,
+  lstat,
+  readBytes,
+  readDir,
+  readText,
+  readTextSync,
+  realpath,
+} from '../../../src/io/read-fs.js';
+import { chmod, createExclusive, mkdirp, writeFile } from '../../../src/io/safe-fs.js';
 import { PRODUCTION_CAPABILITY_TABLE, wiredFromTable } from '../../../src/rsi/assemble-worker.js';
 import { assembleWriteAdapters } from '../../../src/rsi/assemble-write.js';
 import { commitPersonal, openPersonalRepo } from '../../../src/rsi/personal/commit.js';
@@ -324,25 +332,26 @@ async function adaptersOf(w: World) {
   });
 }
 
-/** 目录树全状态快照(相对路径 + 类型 + 权限 + 内容 sha256 / 链接目标);不含 mtime */
-function snapshotTree(root: string): string[] {
+/** 目录树全状态快照(相对路径 + 类型 + 权限 + 内容 sha256;不含 mtime;只经 read-fs) */
+async function snapshotTree(root: string): Promise<string[]> {
   const out: string[] = [];
-  const walk = (dir: string): void => {
-    for (const name of fs.readdirSync(dir).sort()) {
-      const p = path.join(dir, name);
-      const st = fs.lstatSync(p);
+  const walk = async (dir: string): Promise<void> => {
+    for (const e of await readDir(dir)) {
+      const p = path.join(dir, e.name);
+      const st = await lstat(p);
       const rel = path.relative(root, p);
       const mode = (st.mode & 0o7777).toString(8);
-      if (st.isSymbolicLink()) out.push(`${rel} L ${mode} ${fs.readlinkSync(p)}`);
-      else if (st.isDirectory()) {
+      if (e.isSymbolicLink) out.push(`${rel} L ${mode}`);
+      else if (e.isDirectory) {
         out.push(`${rel} D ${mode}`);
-        walk(p);
-      } else if (st.isFile()) {
-        out.push(`${rel} F ${mode} ${createHash('sha256').update(fs.readFileSync(p)).digest('hex')}`);
+        await walk(p);
+      } else if (e.isFile) {
+        const bytes = await readBytes(p);
+        out.push(`${rel} F ${mode} ${createHash('sha256').update(bytes).digest('hex')}`);
       } else out.push(`${rel} O ${mode}`);
     }
   };
-  walk(root);
+  await walk(root);
   return out;
 }
 
@@ -413,7 +422,7 @@ describe('CAP-B C:命令路(真装配 + 真私有仓库)', () => {
     await a.locks.withLocks('rsi_personal_sync', async (held) => {
       const s = a.storeOf(held);
       if (s === undefined) throw new Error('存储核未装配');
-      const before = snapshotTree(w.dir);
+      const before = await snapshotTree(w.dir);
       expect(before.some((l) => l.startsWith(`${path.relative(w.dir, w.h.repoDir)}/.git `))).toBe(
         true,
       );
@@ -425,7 +434,7 @@ describe('CAP-B C:命令路(真装配 + 真私有仓库)', () => {
       await expect(
         s.appender.appendKeyed([{ ...row, reason: 'forged' }], REPLAY(e0.idem_key)),
       ).rejects.toMatchObject({ code: 'sealed_unknown_event' });
-      expect(snapshotTree(w.dir)).toEqual(before);
+      expect(await snapshotTree(w.dir)).toEqual(before);
     });
   });
 
@@ -435,20 +444,20 @@ describe('CAP-B C:命令路(真装配 + 真私有仓库)', () => {
     await seed(w, r);
     await sealThrough(w, '2026-11-09');
     const dotGit = path.join(w.h.repoDir, '.git');
-    fs.chmodSync(dotGit, 0o755);
+    await chmod(w.io, dotGit, 0o755);
     const e0 = r.transitions[0] as PersonalLifecycleRecord['transitions'][number];
     const row = { ...auditOf(e0, ID), idem_key: e0.idem_key };
     const a = await adaptersOf(w);
     await a.locks.withLocks('rsi_personal_sync', async (held) => {
       const s = a.storeOf(held);
       if (s === undefined) throw new Error('存储核未装配');
-      const before = snapshotTree(w.dir);
+      const before = await snapshotTree(w.dir);
       await expect(s.appender.appendKeyed([row], REPLAY(e0.idem_key))).rejects.toMatchObject({
         code: 'store_io',
       });
-      expect(snapshotTree(w.dir)).toEqual(before);
+      expect(await snapshotTree(w.dir)).toEqual(before);
     });
-    expect(fs.statSync(dotGit).mode & 0o777).toBe(0o755);
+    expect((await lstat(dotGit)).mode & 0o777).toBe(0o755);
   });
 
   it('capb_cmd_replay_bad_repo_record_is_store_io:仓库里有不合规的 lifecycle 记录(坏 JSON)→ 实际码 = store_io(读口折成 invalid,不是 state_invalid),零写入', async () => {
@@ -472,7 +481,7 @@ describe('CAP-B C:命令路(真装配 + 真私有仓库)', () => {
     await a.locks.withLocks('rsi_personal_sync', async (held) => {
       const s = a.storeOf(held);
       if (s === undefined) throw new Error('存储核未装配');
-      const before = snapshotTree(w.dir);
+      const before = await snapshotTree(w.dir);
       let caught: unknown;
       try {
         await s.appender.appendKeyed([row], REPLAY(e0.idem_key));
@@ -481,7 +490,7 @@ describe('CAP-B C:命令路(真装配 + 真私有仓库)', () => {
       }
       expect(caught).toBeInstanceOf(StoreError);
       expect((caught as StoreError).code).toBe('store_io');
-      expect(snapshotTree(w.dir)).toEqual(before);
+      expect(await snapshotTree(w.dir)).toEqual(before);
     });
   });
 
