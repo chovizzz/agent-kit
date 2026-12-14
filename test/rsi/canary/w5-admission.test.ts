@@ -15,7 +15,7 @@ import {
   stepAdmission as stepAdmissionWithPass,
   type AdmissionWriterDeps,
 } from '../../../src/rsi/canary/admission-write.js';
-import { mintTestPass } from '../stage/growth-fixture.js';
+import { mintWithRecheck } from '../stage/growth-fixture.js';
 import {
   buildMarkerView,
   postAdmissionMultiMarker,
@@ -471,10 +471,13 @@ describe('canary-admission.json 的唯一写入方', () => {
   const held = { assertHeld: async (): Promise<void> => undefined };
   /** D1b-2:`stepAdmission` 要真 pass(`mintTestPass` 走真 `evaluateGrowth`);既有用例经本包装取 pass,用例名与断言不变。缺 / 伪 pass 见 `d1b2/sinks-pass.test.ts` */
   const stepAdmission = async (
-    d: AdmissionWriterDeps,
+    d: Omit<AdmissionWriterDeps, 'recheck'>,
     i: Omit<AdmissionPlanInput, 'current'>,
-  ): ReturnType<typeof stepAdmissionWithPass> =>
-    stepAdmissionWithPass(d, i, await mintTestPass('admission'));
+  ): ReturnType<typeof stepAdmissionWithPass> => {
+    // D2 S1-b:同回合的真 pass + 真复核端口(admission 复核无候选、无判官)
+    const { pass, recheck } = await mintWithRecheck('admission');
+    return stepAdmissionWithPass({ ...d, recheck }, i, pass);
+  };
   const inputs = (): Omit<AdmissionPlanInput, 'current'> => ({
     now: NOW,
     autoLoopEffective: true,

@@ -23,7 +23,13 @@ import { evaluationSlotOccupied } from '../personal/transition-table.js';
 import { isTerminalLifecycle } from '../personal/transition-table.js';
 import { readLedger } from './ledger.js';
 import { revocationRefOf } from './files.js';
-import { writeRsiFileAtomic, type HeldLock } from './atomic-write.js';
+import { PreRenameDenied, writeRsiFileAtomic, type HeldLock } from './atomic-write.js';
+import {
+  grantScope,
+  isRecheckReceipt,
+  recheckWired,
+  type GrowthRecheckPort,
+} from './growth-recheck.js';
 import { canaryDocProblem } from './canary-doc.js';
 import { CANARY_FILES, sha12Of } from './files.js';
 import { readCanaryDoc } from './permit-read.js';
@@ -51,6 +57,11 @@ export interface CanaryWriterDeps {
    * 在两把锁内、核对完权威记录之后调用;返回 `null` 或抛错 = 拿不到 → 拒绝授予。
    */
   bodyOf(rec: PersonalLifecycleRecord): Promise<string | null>;
+  /**
+   * 提交前复核端口(D2 S1-b;W0-43 第 6 条;必填):tmp 写完之后、rename 之前由本函数**强制**传给 `writeRsiFileAtomic`。每回合在装配处现建(绑定本回合的 round 与读口)。
+   * 缺 / 畸形 → 在任何读写之前 `refused{growth_denied:recheck_unwired}`。
+   */
+  recheck: GrowthRecheckPort;
 }
 
 export type GrantRefusal =
@@ -64,6 +75,8 @@ export type GrantRefusal =
   | 'body_unavailable'
   /** 缺 / 伪 `GrowthPass`(D1b-2:函数第一条语句,先于锁断言与任何读写) */
   | 'growth_denied'
+  /** 提交前复核拒绝(D2 S1-b):`growth_denied:<码>`(码见 `growth-recheck.ts`;`stale:<原因>` 为 `StaleGrowth`);与既有 refused 分支同形 */
+  | `growth_denied:${string}`
   | `doc_invalid:${string}`;
 
 export type GrantResult =
@@ -118,16 +131,22 @@ export async function reconcileBarrier(
 export { reconcileCaches } from './canary-reconcile.js';
 
 /**
- * 授予影响。**增影响汇点**(`GROWTH_SINKS`):`pass` 必填、非可选;第一条语句检查其存在与品牌(D1b-2 只验这一层,真实性 / op 绑定 / 一次性归 D2 的 `requireGrowth`),缺 / 伪 → `growth_denied`,零写入。
+ * 授予影响。**增影响汇点**(`GROWTH_SINKS`):`pass` 必填、非可选;第一条语句检查其存在与品牌(D1b-2 只验这一层,真实性 / op 绑定 / 一次性归 D2 的 `requireGrowth`),缺 / 伪 → `growth_denied`,零写入。D2 S1-b:rename 之前另有强制的提交前复核(`deps.recheck`,见 `growth-recheck.ts`),拒绝 → `growth_denied:<码>`,tmp 已删、目标文件不动。
  */
 export async function grantCanary(
   d: CanaryWriterDeps,
-  g: GrantInput,
+  g0: GrantInput,
   pass: GrowthPass,
 ): Promise<GrantResult> {
   if (!hasSinkPass(pass)) return { kind: 'refused', reason: 'growth_denied' };
   await d.locks.rsi.assertHeld();
   await d.locks.personal.assertHeld();
+  // 复核端口漏接 = 拒绝(先于任何数据读写 / 写 tmp;不读它的返回值,只核形状)
+  if (!recheckWired(d.recheck, 'grant')) {
+    return { kind: 'refused', reason: 'growth_denied:recheck_unwired' };
+  }
+  // 入口把调用方输入快照一次(展开只读每个自有属性一次):带 getter 的输入不能在前置读 / 文档 / 复核之间给出不同的候选
+  const g: GrantInput = { ...g0 };
   // ① 对账先于授予:持锁重读撤销凭据
   const rv = await d.revocations.read();
   if (rv.kind !== 'ok') return { kind: 'refused', reason: 'revocations_invalid' };
@@ -177,11 +196,35 @@ export async function grantCanary(
   if (!parsed.success) return { kind: 'refused', reason: 'doc_invalid:schema' };
   const problem = canaryDocProblem(parsed.data);
   if (problem !== null) return { kind: 'refused', reason: `doc_invalid:${problem}` };
-  // ⑤ 写(写点前复核两把锁)
-  await writeRsiFileAtomic(d.io, d.rsiDir, CANARY_FILES.canary, canonicalJson(parsed.data), [
-    d.locks.rsi,
-    d.locks.personal,
-  ]);
+  // ⑤ 写(写点前复核两把锁;rename 之前**强制**经复核端口:现读记录 / 凭据 / purge / 判官 / 外部否决 + 消耗 pass)
+  // 复核的候选身份取自**已校验、即将落盘的文档**(不再读调用方的 `g`:带 getter 的输入不能让写下的候选与被复核消耗的 pass 分叉)
+  // 身份快照与预期回执作用域**在调用端口之前**固定:端口拿到的是冻结副本,改写它既无效也不影响验收用的作用域
+  const scope = grantScope({
+    id: parsed.data.candidate_id,
+    content_sha256: parsed.data.content_sha256,
+  });
+  const cand = Object.freeze({
+    id: parsed.data.candidate_id,
+    content_sha256: parsed.data.content_sha256,
+  });
+  try {
+    await writeRsiFileAtomic(
+      d.io,
+      d.rsiDir,
+      CANARY_FILES.canary,
+      canonicalJson(parsed.data),
+      [d.locks.rsi, d.locks.personal],
+      async (ticket) => {
+        const receipt = await d.recheck.grant(pass, cand, ticket);
+        // 回执只有真复核函数在 `requireGrowth` 成功后才签发,且绑定 pass 与本次提交的票据:空实现 / 提前返回 / 别的 pass 或更早签发的回执 = 不 rename
+        if (!isRecheckReceipt(receipt, pass, ticket, scope))
+          throw new PreRenameDenied('recheck_unverified');
+      },
+    );
+  } catch (e) {
+    if (e instanceof PreRenameDenied) return { kind: 'refused', reason: `growth_denied:${e.code}` };
+    throw e;
+  }
   return { kind: 'written', doc: parsed.data };
 }
 
