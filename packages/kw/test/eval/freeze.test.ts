@@ -173,6 +173,19 @@ describe.each(SETS)('冻结锁(KW4 放行线 1):%s', (name) => {
     ).toMatch(/^keys:thresholds/);
   });
 
+  it('负:锁不是规范 JSON + 结尾换行(缩进排版 / 缺结尾换行)-> lock_not_canonical(摘要同步重算也拒)', () => {
+    const text = dec.decode(s.inputs.lockBytes);
+    for (const t of [JSON.stringify(JSON.parse(text), null, 2) + '\n', text.slice(0, -1)]) {
+      const lockBytes = utf8(t);
+      const i = {
+        ...s.inputs,
+        lockBytes,
+        lockDigestFile: `${sha256Hex(lockBytes)}  EVAL.lock.json\n`,
+      };
+      expect(reasonOf(() => verifyFreeze(i))).toBe('lock_not_canonical');
+    }
+  });
+
   it('门槛位 fail-closed:放宽 / 越界 / 非有限 / 非整数 / 缺失 一律拒;null(未定)可入锁', () => {
     const th = (f: (t: Record<string, unknown>) => void): FreezeInputs =>
       relock(s.inputs, (l) => f(l['thresholds'] as Record<string, unknown>));

@@ -114,7 +114,7 @@ describe.each(SETS)('评测框架 e2e(放行线 2 / 3 / 4 / 5):%s', (name) => {
         model_id: frozen.lock.arms.model_id,
         budget: frozen.lock.arms.budget,
         run: async () => ({ kind: 'refuse' }),
-      } as Arm,
+      },
     });
     expect(r.wiki.score.counts.key_fact_dropped).toBe(frozen.lock.kinds.answer);
   });

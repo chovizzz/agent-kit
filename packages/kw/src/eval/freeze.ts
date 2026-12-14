@@ -151,12 +151,16 @@ function parseThresholds(t: unknown): Thresholds {
 
 function parseLock(bytes: Uint8Array): FreezeLock {
   let j: unknown;
+  let text = '';
   try {
-    j = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+    text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    j = JSON.parse(text);
   } catch {
     return bad('lock_not_json');
   }
   if (!isObj(j)) return bad('lock_shape');
+  // 锁必须是规范 JSON + 结尾换行(§18.1):非规范排版 / 缺结尾换行一律拒
+  if (canonicalJson(j) + '\n' !== text) return bad('lock_not_canonical');
   exactKeys(
     j,
     [

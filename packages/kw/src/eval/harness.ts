@@ -30,7 +30,7 @@ export type EvaluationReport = {
   control: ArmReport;
   /** 只对 wiki 臂判门槛;对照臂只作比较。 */
   verdict: { passed: boolean; gates: Gate[] };
-  /** 只报告、不设门槛(CONTRACT §18.7)。 */
+  /** 只报告、不设门槛(CONTRACT §18.5)。 */
   comparison: { chars_ratio: number | null; correct_rate_delta: number | null };
 };
 
