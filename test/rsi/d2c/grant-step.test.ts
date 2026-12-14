@@ -1,0 +1,370 @@
+/**
+ * D2 S1-c(W0-43 第 20、21 条):授予子步 `runGrantStep` 的状态机 / 属性测试。端口是假件(模型世界),遵守与生产端口同一契约:读失败 = 抛错或 `unreadable`,
+ * 写失败 = `refused` 或抛错,pass 一次性(世界记账,复用即 `pass_reused` 抛错)。集成(真 `grantCanary` / 真复核 / 真 `applyEvent`)见 `ed2-ed7.test.ts`。
+ * 不变量:每轮新 guard(无跨轮缓存 pass)、崩溃点恢复收敛且不重复写、先 grant 后 deploy、无匹配 canary.json 零 deploy、失锁原样传播、halt 立即中止。
+ */
+import fc from 'fast-check';
+import { describe, expect, it } from 'vitest';
+import type { PersonalLifecycleRecord } from '../../../src/contracts/rsi-personal.js';
+import {
+  runGrantStep,
+  type GrantStepPorts,
+  type GrantStepReport,
+} from '../../../src/rsi/personal/growth/grant-step.js';
+import { PersonalLockLost } from '../../../src/rsi/personal/stage/errors.js';
+import { ID, SHA, rec } from '../personal/transition-fixture.js';
+
+class Crash extends Error {}
+type Pass = { readonly n: number };
+type Plan = { readonly agents_inject: readonly string[] };
+type Fault =
+  | 'mint_veto'
+  | 'grant_before_write'
+  | 'grant_after_write'
+  | 'deploy_before_commit'
+  | 'deploy_after_commit'
+  | null;
+
+interface Model {
+  canary: { agents: readonly string[] } | null;
+  deploy: { claude: 'none' | 'injected'; pi: 'none' | 'injected' };
+  log: string[];
+  mints: number;
+  grants: number;
+  deploys: number;
+  discards: number;
+  usedPass: Set<number>;
+  passSeq: number;
+  /** 本轮注入的故障(每轮开始前由测试设置) */
+  fault: Fault;
+  vetoed: boolean;
+  plan: Plan | null;
+  agents: readonly string[];
+  lifecycle: PersonalLifecycleRecord['lifecycle'];
+  canaryRead: 'ok' | 'unreadable';
+  calls: string[];
+  deployResult: 'ok' | 'denied' | 'halt';
+}
+
+const newModel = (o: Partial<Model> = {}): Model => ({
+  canary: null,
+  deploy: { claude: 'none', pi: 'none' },
+  log: [],
+  mints: 0,
+  grants: 0,
+  deploys: 0,
+  discards: 0,
+  usedPass: new Set(),
+  passSeq: 0,
+  fault: null,
+  vetoed: false,
+  plan: { agents_inject: ['claude', 'pi'] },
+  agents: ['claude', 'pi'],
+  lifecycle: 'canary',
+  canaryRead: 'ok',
+  calls: [],
+  deployResult: 'ok',
+  ...o,
+});
+
+const recOf = (m: Model): PersonalLifecycleRecord =>
+  rec(m.lifecycle, { deploy: { ...m.deploy, codex: 'none' } });
+
+function portsOf(m: Model): GrantStepPorts<Pass, Plan> {
+  return {
+    async readAll() {
+      m.calls.push('readAll');
+      return { kind: 'ok', value: [recOf(m)] };
+    },
+    async readCanary() {
+      m.calls.push('readCanary');
+      if (m.canaryRead === 'unreadable') return { kind: 'unreadable' };
+      return m.canary === null ? { kind: 'none' } : { kind: 'match', agents: m.canary.agents };
+    },
+    async mintGrant() {
+      m.calls.push('mint');
+      m.mints++;
+      if (m.vetoed || m.fault === 'mint_veto') return { ok: false, code: 'veto' };
+      const pass = { n: ++m.passSeq };
+      return {
+        ok: true,
+        pass,
+        discard: () => {
+          m.discards++;
+          m.usedPass.add(pass.n);
+        },
+      };
+    },
+    async plan() {
+      m.calls.push('plan');
+      return m.plan === null ? null : { agents_inject: m.agents };
+    },
+    async grant(_plan, pass) {
+      m.calls.push('grant');
+      if (m.usedPass.has(pass.n)) throw new Error('pass_reused');
+      m.usedPass.add(pass.n);
+      m.grants++;
+      if (m.fault === 'grant_before_write') throw new Crash('grant_before_write');
+      m.canary = { agents: m.agents };
+      m.log.push('grant');
+      if (m.fault === 'grant_after_write') throw new Crash('grant_after_write');
+      return { kind: 'written' };
+    },
+    async deploy(r, agent) {
+      m.calls.push(`deploy:${agent}`);
+      m.deploys++;
+      // 断言:交给 deploy 的记录是现读的(上一个 agent 的提交已体现),且 canary.json 此刻已匹配
+      if (r.deploy[agent] !== 'none') throw new Error('deploy_on_non_none');
+      if (m.canary === null) throw new Error('deploy_without_canary');
+      if (m.deployResult === 'halt') return { kind: 'halt', halt: 'repo_invalid' };
+      if (m.deployResult === 'denied') return { kind: 'denied', code: 'admission' };
+      if (m.fault === 'deploy_before_commit') throw new Crash('deploy_before_commit');
+      m.deploy[agent] = 'injected';
+      m.log.push(`deploy:${agent}`);
+      if (m.fault === 'deploy_after_commit') throw new Crash('deploy_after_commit');
+      return { kind: 'injected' };
+    },
+  };
+}
+
+const run = (m: Model): Promise<GrantStepReport> => runGrantStep(portsOf(m));
+const FAULTS: readonly Fault[] = [
+  'mint_veto',
+  'grant_before_write',
+  'grant_after_write',
+  'deploy_before_commit',
+  'deploy_after_commit',
+];
+const agentsArb = fc.constantFrom<readonly string[]>(['claude'], ['pi'], ['claude', 'pi']);
+const CLEAN_LOG = (agents: readonly string[]): string[] => [
+  'grant',
+  ...(['claude', 'pi'] as const).filter((a) => agents.includes(a)).map((a) => `deploy:${a}`),
+];
+
+describe('授予子步:无故障主路径与幂等', () => {
+  it('pending → mint → plan → grant → 逐 agent deploy;日志恰为 grant 先于各 deploy;收敛后再跑零 mint / grant / deploy', async () => {
+    await fc.assert(
+      fc.asyncProperty(agentsArb, async (agents) => {
+        const m = newModel({ agents });
+        const r = await run(m);
+        expect(r.granted).toEqual([ID]);
+        expect(m.log).toEqual(CLEAN_LOG(agents));
+        expect(r.denied).toEqual([]);
+        const before = { mints: m.mints, grants: m.grants, deploys: m.deploys };
+        const r2 = await run(m);
+        expect({ mints: m.mints, grants: m.grants, deploys: m.deploys }).toEqual(before);
+        expect(r2.granted).toEqual([]);
+        expect(r2.deployed).toEqual([]);
+      }),
+      { numRuns: 30 },
+    );
+  });
+
+  it('只处理 lifecycle=canary 的记录;shadow / rolled_back 等零端口写调用', async () => {
+    for (const lifecycle of ['shadow', 'proposed', 'rolled_back', 'rejected'] as const) {
+      const m = newModel({ lifecycle });
+      const r = await run(m);
+      expect(m.calls).toEqual(['readAll']);
+      expect(r).toMatchObject({ granted: [], deployed: [], denied: [], halted: null });
+    }
+  });
+});
+
+describe('每轮新 guard(canary_pending_grant 不补发)', () => {
+  it('pending_grant_requires_fresh_guard_each_round:随机逐轮否决序列——被否决轮零写入;首个未否决轮授予并 deploy;pass 全部唯一且只用一次', async () => {
+    await fc.assert(
+      fc.asyncProperty(fc.array(fc.boolean(), { minLength: 1, maxLength: 7 }), async (vetoes) => {
+        const m = newModel();
+        let converged = false;
+        for (const v of vetoes) {
+          m.vetoed = v;
+          const logLen = m.log.length;
+          const mintsBefore = m.mints;
+          await run(m);
+          if (v) {
+            expect(m.log.length, '被否决轮不得写').toBe(logLen);
+            expect(m.canary).toBeNull();
+          }
+          if (converged) expect(m.mints, '收敛后不再铸 pass').toBe(mintsBefore);
+          if (m.canary !== null && m.deploy.claude === 'injected' && m.deploy.pi === 'injected')
+            converged = true;
+        }
+        const firstOk = vetoes.findIndex((v) => !v);
+        expect(m.grants).toBe(firstOk === -1 ? 0 : 1);
+        expect(m.passSeq).toBe(firstOk === -1 ? 0 : 1);
+        // 每个铸出的 pass 至多被用一次(grant 内 pass_reused 会抛错;discard 也记入 usedPass)
+        expect(m.usedPass.size).toBeLessThanOrEqual(m.passSeq);
+      }),
+      { numRuns: 40 },
+    );
+  });
+
+  it('pending_grant_not_reissued_after_pause:暂停期间多轮零 grant;恢复后首轮新 pass 授予(无存盘 pass 可复活)', async () => {
+    const m = newModel({ vetoed: true });
+    for (let i = 0; i < 3; i++) await run(m);
+    expect(m.grants).toBe(0);
+    expect(m.passSeq).toBe(0);
+    m.vetoed = false;
+    await run(m);
+    expect(m.grants).toBe(1);
+    expect(m.passSeq).toBe(1);
+  });
+
+  it('mint 拒绝 → 记 denied(op grant)、零 plan / grant / deploy 调用', async () => {
+    const m = newModel({ vetoed: true });
+    const r = await run(m);
+    expect(r.denied).toEqual([{ op: 'grant', code: 'veto' }]);
+    expect(m.calls).toEqual(['readAll', 'readCanary', 'mint']);
+  });
+
+  it('plan 为 null(生产来源未接线):已铸 pass 当场作废(discard)、不调 grant、记 grant_plan_unavailable;负例对照:plan 有值则 grant 被调', async () => {
+    const m = newModel({ plan: null });
+    const r = await run(m);
+    expect(r.denied).toEqual([{ op: 'grant', code: 'grant_plan_unavailable' }]);
+    expect(m.discards).toBe(1);
+    expect(m.grants).toBe(0);
+    expect(m.calls).not.toContain('grant');
+    const ok = newModel();
+    await run(ok);
+    expect(ok.grants).toBe(1);
+    expect(ok.discards).toBe(0);
+  });
+
+  it('canary.json 读不出:拒绝,不 mint、不 grant(不把读失败当作 pending 去覆盖)', async () => {
+    const m = newModel({ canaryRead: 'unreadable' });
+    const r = await run(m);
+    expect(r.denied).toEqual([{ op: 'grant', code: 'canary_unreadable' }]);
+    expect(m.calls).toEqual(['readAll', 'readCanary']);
+  });
+});
+
+describe('崩溃点恢复(grant_crash_* / crash_between_grant_and_deploy_inject_resumes_deploy_only)', () => {
+  it('任一故障点 × agents:恢复轮收敛到与无故障相同的终态;grant 写与每个 deploy 提交各恰 1 次(恢复不重复写)', async () => {
+    await fc.assert(
+      fc.asyncProperty(fc.constantFrom(...FAULTS), agentsArb, async (fault, agents) => {
+        const m = newModel({ agents, fault });
+        await run(m); // 带故障的一轮(崩溃 = 本轮到此为止;模型里异常被子步记 denied)
+        m.fault = null;
+        for (let i = 0; i < 3; i++) await run(m);
+        expect(m.canary).not.toBeNull();
+        expect(m.log).toEqual(CLEAN_LOG(agents));
+        expect(m.deploy.claude).toBe(agents.includes('claude') ? 'injected' : 'none');
+        expect(m.deploy.pi).toBe(agents.includes('pi') ? 'injected' : 'none');
+      }),
+      { numRuns: 60 },
+    );
+  });
+
+  it('grant_crash_before_rename_nothing_written:grant 在写之前崩溃 → canary 未写、零 deploy;下一轮重铸新 pass 授予', async () => {
+    const m = newModel({ fault: 'grant_before_write' });
+    const r = await run(m);
+    expect(r.denied).toEqual([{ op: 'grant', code: 'grant_threw' }]);
+    expect(m.canary).toBeNull();
+    expect(m.deploys).toBe(0);
+    m.fault = null;
+    await run(m);
+    expect(m.passSeq).toBe(2);
+    expect(m.grants).toBe(2); // 第一次在写前崩溃(未写),第二次写入;canary 只落一次
+    expect(m.log.filter((x) => x === 'grant')).toHaveLength(1);
+  });
+
+  it('grant_crash_after_rename_consumer_reads_fresh / crash_between_grant_and_deploy_inject_resumes_deploy_only:写成功后崩溃 → 本轮零 deploy;下一轮 grant 调用 0 次、只补 deploy', async () => {
+    const m = newModel({ fault: 'grant_after_write' });
+    await run(m);
+    expect(m.canary).not.toBeNull(); // 消费侧现读即见 canary.json
+    expect(m.deploys).toBe(0);
+    const grantsBefore = m.grants;
+    const mintsBefore = m.mints;
+    m.fault = null;
+    const r = await run(m);
+    expect(m.grants).toBe(grantsBefore);
+    expect(m.mints).toBe(mintsBefore);
+    expect(r.deployed.map((d) => d.agent)).toEqual(['claude', 'pi']);
+  });
+
+  it('crash_after_pass_before_commit_no_commit:deploy 在提交前崩溃 → 记录未变;下一轮重新 deploy(新 claim),不复活旧授权', async () => {
+    const m = newModel({ fault: 'deploy_before_commit' });
+    const r = await run(m);
+    expect(r.denied).toEqual([{ op: 'deploy_inject', code: 'deploy_threw' }]);
+    expect(m.deploy).toEqual({ claude: 'none', pi: 'none' });
+    m.fault = null;
+    await run(m);
+    expect(m.deploy).toEqual({ claude: 'injected', pi: 'injected' });
+  });
+
+  it('deploy 提交后崩溃:下一轮现读见 injected,不再对该 agent 调 deploy(幂等)', async () => {
+    const m = newModel({ fault: 'deploy_after_commit' });
+    await run(m);
+    expect(m.deploy.claude).toBe('injected');
+    m.fault = null;
+    const dBefore = m.calls.filter((c) => c === 'deploy:claude').length;
+    await run(m);
+    expect(m.calls.filter((c) => c === 'deploy:claude').length).toBe(dBefore);
+    expect(m.deploy.pi).toBe('injected');
+  });
+});
+
+describe('顺序与拒绝传播', () => {
+  it('grant_before_deploy_order(属性):随机故障序列下,日志里任何 deploy 之前必有 grant;canary 缺失时 deploy 端口零调用', async () => {
+    await fc.assert(
+      fc.asyncProperty(
+        fc.array(fc.constantFrom<Fault>(...FAULTS, null), { minLength: 1, maxLength: 6 }),
+        async (faults) => {
+          const m = newModel();
+          for (const f of faults) {
+            m.fault = f;
+            await run(m);
+            const g = m.log.indexOf('grant');
+            for (const [i, e] of m.log.entries())
+              if (e.startsWith('deploy:')) expect(g !== -1 && g < i).toBe(true);
+          }
+        },
+      ),
+      { numRuns: 40 },
+    );
+  });
+
+  it('deploy 被拒(denied):记 denied,不再试同候选其余 agent;不回滚 canary.json(减影响由消费侧现读 / 既有回滚负责)', async () => {
+    const m = newModel({ deployResult: 'denied' });
+    const r = await run(m);
+    expect(r.denied).toEqual([{ op: 'deploy_inject', code: 'admission' }]);
+    expect(m.calls.filter((c) => c.startsWith('deploy:'))).toEqual(['deploy:claude']);
+    expect(m.canary).not.toBeNull();
+  });
+
+  it('deploy 返回 halt:立即中止整个子步并上报 halted,不再处理后续 agent', async () => {
+    const m = newModel({ deployResult: 'halt' });
+    const r = await run(m);
+    expect(r.halted).toBe('repo_invalid');
+    expect(m.calls.filter((c) => c.startsWith('deploy:'))).toEqual(['deploy:claude']);
+  });
+
+  it('records 读不出:拒绝且零后续端口调用', async () => {
+    const m = newModel();
+    const p = portsOf(m);
+    const r = await runGrantStep({ ...p, readAll: async () => ({ kind: 'unreadable' }) });
+    expect(r.denied).toEqual([{ op: 'grant', code: 'records_unreadable' }]);
+    expect(m.calls).toEqual([]);
+  });
+
+  it('失锁类错误原样传播,之后零端口调用(逐端口注入)', async () => {
+    for (const at of ['readAll', 'readCanary', 'mintGrant', 'plan', 'grant', 'deploy'] as const) {
+      const m = newModel();
+      const p = portsOf(m);
+      const lost = new PersonalLockLost();
+      const wrapped = {
+        ...p,
+        [at]: async () => {
+          m.calls.push(`LOST:${at}`);
+          throw lost;
+        },
+      } as GrantStepPorts<Pass, Plan>;
+      await expect(runGrantStep(wrapped), at).rejects.toBe(lost);
+      expect(m.calls[m.calls.length - 1], at).toBe(`LOST:${at}`);
+    }
+  });
+
+  it('SHA 夹具自检:记录 content_sha256 与 canary 对应用的候选一致(防夹具漂移)', () => {
+    expect(recOf(newModel()).content_sha256).toBe(SHA);
+  });
+});
