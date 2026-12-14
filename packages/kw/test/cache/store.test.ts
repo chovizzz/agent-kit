@@ -200,24 +200,36 @@ describe('C5.6 读回信任边界:任何不符 = corrupt(当未命中),不抛', 
     expect(await e.cache.get(KEY, 'c')).toEqual({ kind: 'corrupt' });
   });
   it('读取中越界:lstat 报小、实际文件超上限 -> corrupt,且读到上限即停(合法 JSON + 尾部空白,删掉上限就会 hit)', async () => {
+    const MAX = 1_048_576;
+    // 同一个 spy 工厂:lstat / fstat 都谎报 10 字节,并累计实际读到的字节
+    const spied = (e: ReturnType<typeof env>, target: string) => {
+      const spy = Object.create(e.mem) as MemFs;
+      const seen = { bytes: 0 };
+      spy.lstat = async (p: string) => {
+        const st = await e.mem.lstat(p);
+        return p === target ? { ...st, size: 10 } : st;
+      };
+      spy.fstat = async (fd: number) => ({ ...(await e.mem.fstat(fd)), size: 10 });
+      spy.read = async (fd: number, len: number) => {
+        const b = await e.mem.read(fd, len);
+        seen.bytes += b.length;
+        return b;
+      };
+      return { cache: e.mk(spy), seen };
+    };
+    // 对照:同一套 spy 下,合法小条目 -> hit,且 spy 确实数到了读取(证明下面的 corrupt 不是构造 / 前置拒绝造成的)
+    const ok = env();
+    put(ok, forge(KEY, good()));
+    const okSpy = spied(ok, pathOf(KEY));
+    expect((await okSpy.cache.get(KEY, 'c')).kind).toBe('hit');
+    expect(okSpy.seen.bytes).toBe(new TextEncoder().encode(forge(KEY, good())).length);
+    // 被测:同一份合法 JSON 后接 3MB 空白;唯一违规点是实际字节数越过上限
     const e = env();
-    const text = forge(KEY, good()) + ' '.repeat(3_000_000);
-    put(e, text);
-    // 对照:同一份字节若不超限就是 hit(见下一条好条目对照的构造法);这里只让 lstat 说谎
-    const spy = Object.create(e.mem) as MemFs;
-    let bytesRead = 0;
-    spy.lstat = async (p: string) => {
-      const st = await e.mem.lstat(p);
-      return p === pathOf(KEY) ? { ...st, size: 10 } : st;
-    };
-    spy.fstat = async (fd: number) => ({ ...(await e.mem.fstat(fd)), size: 10 });
-    spy.read = async (fd: number, len: number) => {
-      const b = await e.mem.read(fd, len);
-      bytesRead += b.length;
-      return b;
-    };
-    expect(await e.mk(spy).get(KEY, 'c')).toEqual({ kind: 'corrupt' });
-    expect(bytesRead).toBeLessThanOrEqual(1_048_576 + 65_536);
+    put(e, forge(KEY, good()) + ' '.repeat(3_000_000));
+    const spy = spied(e, pathOf(KEY));
+    expect(await spy.cache.get(KEY, 'c')).toEqual({ kind: 'corrupt' });
+    expect(spy.seen.bytes).toBeGreaterThan(MAX); // 真的读过了上限
+    expect(spy.seen.bytes).toBeLessThanOrEqual(MAX + 65_536); // 且至多多读一块
   });
   it('好条目对照:同样的构造法 + 正确摘要 -> hit(防止上面的红是构造错误)', async () => {
     const e = env();
