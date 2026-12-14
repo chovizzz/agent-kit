@@ -42,7 +42,12 @@ const seed = (w: A4World, text: string): Promise<void> =>
   put(w.s, path.join(w.s.rsi, 'effects.json'), text, 0o600);
 
 /** 世界时钟固定 2026-10-26;计数包装:每次 `cooldownFor` 与每次账读各计一次 */
-async function run(w: A4World, factory?: (io: Parameters<NonNullable<NonNullable<Parameters<typeof digestCmd>[2]>['cooldownFor']>>[0]) => CooldownPort) {
+async function run(
+  w: A4World,
+  factory?: (
+    io: Parameters<NonNullable<NonNullable<Parameters<typeof digestCmd>[2]>['cooldownFor']>>[0],
+  ) => CooldownPort,
+) {
   const reports: CooldownReport[] = [];
   const n = { factory: 0, reads: 0 };
   const r = await digestCmd(w, DIGEST_ARGS(), {
@@ -70,7 +75,9 @@ describe('I3 digest 生产入口读账过滤冷却簇', () => {
   it('路由闸:routeRsi(digest) 是 digest-wired 的 subcommand;源码把 assembleDigestCooldown 经 cooldownFor 交给 runDigest', () => {
     expect(routeRsi('digest', [])).toBe(wired);
     const src = readTextSync(path.join(ROOT, 'src/rsi/digest-wired.ts'));
-    expect(src).toMatch(/runDigest\(ctx,\s*\{\s*cooldownFor:\s*\(io\)\s*=>\s*assembleDigestCooldown\(io\)/);
+    expect(src).toMatch(
+      /runDigest\(ctx,\s*\{\s*cooldownFor:\s*\(io\)\s*=>\s*assembleDigestCooldown\(io\)/,
+    );
   });
 
   it('窗口内的冷却簇不进摘要(文本不出现、计入 clusters_dropped);另一簇照常;账读恰一次', async () => {
@@ -78,7 +85,12 @@ describe('I3 digest 生产入口读账过滤冷却簇', () => {
     await seed(
       w,
       ledgerText([
-        { cluster_id: clusterIdFor(w, L_TEST), kind: 'rejected_streak', days: 7, at: '2026-10-24T00:00:00.000Z' },
+        {
+          cluster_id: clusterIdFor(w, L_TEST),
+          kind: 'rejected_streak',
+          days: 7,
+          at: '2026-10-24T00:00:00.000Z',
+        },
       ]),
     );
     const { r, reports, n, d } = await run(w);
@@ -146,7 +158,10 @@ describe('I2 读不到 = 一个簇也不提(fail-closed)', () => {
     const w = await makeA4World('capl-dg-prio-');
     let called = 0;
     const r = await digestCmd(w, DIGEST_ARGS(), {
-      cooldown: { source: { activeClusterIds: async () => ({ kind: 'ok', active: new Set() }) }, clusterId: () => null },
+      cooldown: {
+        source: { activeClusterIds: async () => ({ kind: 'ok', active: new Set() }) },
+        clusterId: () => null,
+      },
       cooldownFor: () => {
         called++;
         throw new Error('不应被调用');

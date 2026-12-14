@@ -58,20 +58,18 @@ const iso = ms.map((n) => new Date(n).toISOString());
 const dayOf = ms.map((n) => new Date(n).toISOString().slice(0, 10));
 const idArb = fc.stringMatching(/^c_[0-9a-f]{8}$/);
 /** 同一账里 (cluster_id, kind) 唯一:id 取自去重集合,kind 固定一种 */
-const cdsArb = fc
-  .uniqueArray(idArb, { minLength: 0, maxLength: 12 })
-  .chain((ids) =>
-    fc.tuple(
-      ...ids.map((id) =>
-        fc.record({
-          cluster_id: fc.constant(id),
-          kind: fc.constantFrom(...RSI_COOLDOWN_KINDS),
-          days: fc.integer({ min: 1, max: 400 }),
-          at: iso,
-        }),
-      ),
+const cdsArb = fc.uniqueArray(idArb, { minLength: 0, maxLength: 12 }).chain((ids) =>
+  fc.tuple(
+    ...ids.map((id) =>
+      fc.record({
+        cluster_id: fc.constant(id),
+        kind: fc.constantFrom(...RSI_COOLDOWN_KINDS),
+        days: fc.integer({ min: 1, max: 400 }),
+        at: iso,
+      }),
     ),
-  ) as fc.Arbitrary<Cd[]>;
+  ),
+) as fc.Arbitrary<Cd[]>;
 
 describe('I1 窗口内恒拒、窗口外放行(适配器 × 过滤器)', () => {
   it('property:适配器集合成员 ⇔ cooldownActive;过滤器丢弃 ⇔ 成员(窗口内恒拒、窗口外放行)', async () => {
@@ -86,7 +84,10 @@ describe('I1 窗口内恒拒、窗口外放行(适配器 × 过滤器)', () => {
           );
         }
         // 过滤器侧:成员簇 → true(不提);非成员 → false(放行)
-        const port = { source: sourceOf(okFs(cds)), clusterId: (s: readonly { id: string }[]) => s[0]?.id ?? null };
+        const port = {
+          source: sourceOf(okFs(cds)),
+          clusterId: (s: readonly { id: string }[]) => s[0]?.id ?? null,
+        };
         const read = await readCooldown(port as never, new Date(`${today}T12:00:00.000Z`));
         const filter = makeCooldownFilter(port as never, read);
         for (const c of cds) {
@@ -116,17 +117,22 @@ describe('I1 窗口内恒拒、窗口外放行(适配器 × 过滤器)', () => {
 
   it('property 单调性:today 递增 → active 只收缩;每个簇至多一次 true → false,绝不 false → true', async () => {
     await fc.assert(
-      fc.asyncProperty(cdsArb, fc.array(dayOf, { minLength: 2, maxLength: 8 }), async (cds, days) => {
-        const sorted = [...new Set(days)].sort();
-        const src = sourceOf(okFs(cds));
-        let prev: ReadonlySet<string> | null = null;
-        for (const d of sorted) {
-          const r = await src.activeClusterIds(d);
-          if (r.kind !== 'ok') throw new Error('unexpected unavailable');
-          if (prev !== null) for (const id of r.active) expect(prev.has(id), `${id}@${d}`).toBe(true);
-          prev = r.active;
-        }
-      }),
+      fc.asyncProperty(
+        cdsArb,
+        fc.array(dayOf, { minLength: 2, maxLength: 8 }),
+        async (cds, days) => {
+          const sorted = [...new Set(days)].sort();
+          const src = sourceOf(okFs(cds));
+          let prev: ReadonlySet<string> | null = null;
+          for (const d of sorted) {
+            const r = await src.activeClusterIds(d);
+            if (r.kind !== 'ok') throw new Error('unexpected unavailable');
+            if (prev !== null)
+              for (const id of r.active) expect(prev.has(id), `${id}@${d}`).toBe(true);
+            prev = r.active;
+          }
+        },
+      ),
       { numRuns: 100 },
     );
   });
@@ -146,23 +152,26 @@ describe('I2 读不到 = 全拒(fail-closed);缺失 = 合法空集(对照)', () 
     ['状态目录不安全(fs 工厂抛错)', 'dir_throws'],
   ];
 
-  it.each(failures)('%s → unavailable(固定短码,不泄漏文本);过滤器对任意簇恒 true', async (_n, f) => {
-    const src = makeLedgerCooldownSource({
-      fs: async () => {
-        if (f === 'dir_throws') throw new Error('state_dir_unsafe /very/secret/path');
-        return f;
-      },
-    });
-    const r = await src.activeClusterIds('2026-11-10');
-    expect(r).toEqual({ kind: 'unavailable', why: 'ledger_unreadable' });
-    const port = { source: src, clusterId: (s: readonly { id: string }[]) => s[0]?.id ?? null };
-    const read = await readCooldown(port as never, new Date('2026-11-10T00:00:00Z'));
-    const filter = makeCooldownFilter(port as never, read);
-    await fc.assert(
-      fc.property(idArb, (id) => filter([{ id }] as never, [] as never) === true),
-      { numRuns: 50 },
-    );
-  });
+  it.each(failures)(
+    '%s → unavailable(固定短码,不泄漏文本);过滤器对任意簇恒 true',
+    async (_n, f) => {
+      const src = makeLedgerCooldownSource({
+        fs: async () => {
+          if (f === 'dir_throws') throw new Error('state_dir_unsafe /very/secret/path');
+          return f;
+        },
+      });
+      const r = await src.activeClusterIds('2026-11-10');
+      expect(r).toEqual({ kind: 'unavailable', why: 'ledger_unreadable' });
+      const port = { source: src, clusterId: (s: readonly { id: string }[]) => s[0]?.id ?? null };
+      const read = await readCooldown(port as never, new Date('2026-11-10T00:00:00Z'));
+      const filter = makeCooldownFilter(port as never, read);
+      await fc.assert(
+        fc.property(idArb, (id) => filter([{ id }] as never, [] as never) === true),
+        { numRuns: 50 },
+      );
+    },
+  );
 
   it('today 格式非法 → unavailable invalid_date(契约谓词不校验格式,这里先挡)', async () => {
     for (const bad of ['', '2026-1-1', '2026-11-10T00:00:00Z', 'x']) {

@@ -25,7 +25,8 @@ vi.setConfig({ testTimeout: SLOW_TEST_TIMEOUT_MS });
 
 const probe = vi.hoisted(() => ({ reads: 0 }));
 vi.mock('../../../src/rsi/store/effects-ledger-reader.js', async (importOriginal) => {
-  const real = await importOriginal<typeof import('../../../src/rsi/store/effects-ledger-reader.js')>();
+  const real =
+    await importOriginal<typeof import('../../../src/rsi/store/effects-ledger-reader.js')>();
   return {
     ...real,
     makeEffectsLedgerReader: (d: Parameters<typeof real.makeEffectsLedgerReader>[0]) => {

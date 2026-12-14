@@ -13,8 +13,7 @@ import type { StoreFs } from './fs-port.js';
 import { readLedgerSnapshot } from './ledger-snapshot.js';
 
 export type LedgerCooldownRead =
-  | { kind: 'ok'; active: ReadonlySet<string> }
-  | { kind: 'unavailable'; why: string };
+  { kind: 'ok'; active: ReadonlySet<string> } | { kind: 'unavailable'; why: string };
 
 export interface LedgerCooldownSource {
   activeClusterIds(todayUtc: string): Promise<LedgerCooldownRead>;
