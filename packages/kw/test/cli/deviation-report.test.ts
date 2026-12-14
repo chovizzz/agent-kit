@@ -85,4 +85,26 @@ describe('估算偏差报告', () => {
     expect(rep.actual.total).toBe(0);
     expect(rep.ratio).toBe(0);
   });
+  it('C7.2b 先成功构建一次,再把预算调到 0 次调用:退出码 4,零新 settle,current 字节与 releases 集合都不变(没有半发布)', async () => {
+    const e = cliEnv();
+    await e.run(['init', '--name', 'demo', '--fixture']);
+    expect((await e.run(['--config', CONFIG, 'build'])).code).toBe(0);
+    const cfg = await e.cfg();
+    const root = cfg.storage.local.root;
+    const d = await dirs(e);
+    const settles = (): number =>
+      replayText(e.mem.readText(d.ledger)).state.rows.filter((r) => r.t === 'settle').length;
+    const cur = e.mem.readText(`${root}/current`);
+    const rels = e.mem.list(`${root}/releases`);
+    const before = settles();
+    const y = new TextDecoder()
+      .decode(e.mem.readBytes(CONFIG))
+      .replace('call_max_tokens: 65536', 'call_max_tokens: 2048');
+    e.mem.writeFile(CONFIG, new TextEncoder().encode(y));
+    const r = await e.run(['--config', CONFIG, 'build']);
+    expect(r.code).toBe(4);
+    expect(settles()).toBe(before);
+    expect(e.mem.readText(`${root}/current`)).toBe(cur);
+    expect(e.mem.list(`${root}/releases`)).toEqual(rels);
+  });
 });

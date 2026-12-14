@@ -210,10 +210,14 @@ describe.each(['gateway', 'claude-api'] as const)('%s:审批 × 真装配', (kin
       KW_TEST_API_KEY: KEY,
     };
     const cfg = await realCfg(cli, kind, 'https://gw.example.invalid');
+    let thrown: unknown = null;
     try {
       await approveAndConstruct(cfg, cli.host);
     } catch (e) {
-      expect(String(e) + JSON.stringify((e as KwError).detail ?? {})).not.toContain(KEY);
+      thrown = e;
     }
+    // 必须真的拒绝(不抛 = 凭据哨兵断言被静默跳过)
+    expect(thrown).toBeInstanceOf(KwError);
+    expect(String(thrown) + JSON.stringify((thrown as KwError).detail ?? {})).not.toContain(KEY);
   });
 });

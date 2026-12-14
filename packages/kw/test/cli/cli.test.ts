@@ -95,6 +95,8 @@ describe('init -> build -> status(§12)', () => {
     expect(await releaseIdOf(e)).toBe(out.release_id);
     expect(treeBytes(e, `${S}/releases/${oldId}`)).toEqual(before);
     expect(out.parse_params_drift).toBe(0);
+    // 重建的估算只能取自选定快照;当前源的估算与历史快照的实绩不是同一输入,不出偏差报告
+    expect(out).not.toHaveProperty('deviation_report');
   });
 });
 

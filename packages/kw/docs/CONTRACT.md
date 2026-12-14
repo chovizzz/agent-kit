@@ -1510,3 +1510,16 @@ verdict 封口后到达的旁路上报（`double_dispatch` 等）仍无处落账
 - `verifyQualityReport` 增判：报告的 `prompt_version` 必须等于 `FREEZE.json` 的 `judge_prompt_version`（不等 → 原因 `prompt_version_mismatch`，PASS 条件之一）；`run_at` 与 `frozen_at` 按真实 UTC 日历校验（拒 `2026-99-99`、`2026-02-31`、`T:Z`、小时 > 23）。
 - 配置：`claude-cli` 半填 `model.cli`（只给 `executable_env` 或只给 `version`）与完全不写 `model.cli` 同一优先级——先过 X4（`corpus: real` → `E_ADAPTER_EXPERIMENTAL`），之后才以 `E_CONFIG_HALF` 点名缺项。
 - 锚点：M-QG-PROMPT-VERSION（`verifyQualityReport` 不比对 `prompt_version`）、M-ENDPOINT-PORT0（`normalizeEndpoint` 放行端口 0）。
+
+### 16.18 验收退回订正（S2 验收；只增，收紧 16.2 / 16.5 / 16.6 / 16.8 / 16.13 的边界，不改原文）
+
+- 缓存写入键取**实际发送的目的地**：`ModelPipeline.call` 的 `ok` 结果带 `sent_to`（该次成功尝试随请求签发的目的地）；抽取缓存的写入端只按 `sent_to` 派生键（`writeKeyOf`），缺失即不写，不回退到写时重新现取。读侧键仍每块现取。效果：响应等待期间端点变量被改投到另一个同样已批准的目的地，条目仍落在实际发送目的地的键下。
+- `kw eval-judge`：整次跑批的 `resolveDestination` 固定为装配时核准的目的地（`approveForJudgeEval`），报告的 `endpoint_kind` / `endpoint_origin_sha256` 与发送目的地同源；逐次发送前审批与时钟核对不变。缺端点变量（未设 / 空）= 缺 env = 退出码 3（`E_ADAPTER_UNAVAILABLE{reason: endpoint_env_missing}`）；非空但格式非法仍是 `E_CONFIG`（2）。
+- `claude-cli` 沙箱：`--estimate` 与装配 / 审批核对**不落盘**；沙箱目录为本次运行专用 `D/cli-sandbox/run-<nonce>/{work,home}`，在真正要跑之前（`Approved.prepare()`）由 PathGuard 创建；叶子已存在或同一装配二次 prepare 一律 `E_ADAPTER_UNAVAILABLE`（`sandbox_exists` / `sandbox_reused`）。不自动清理旧目录（FsPort 不增操作）。这只保证目录初始为空，不是真 CLI 的隔离证明（16.8 的「未真机演练」仍然成立）。
+- 子进程驱动：超限 / 中止先行返回后，迟到的 `data` / `close` 事件不再累计、不再 kill、不再按总量分配缓冲区（入口检查已结束）；已收集的块立即释放。
+- 抽取缓存读侧 1 MiB 上限是**流式硬上限**：`readSmallFile(fs, path, maxBytes)` 在已打开的 fd 上先查 `fstat.size`，读循环里按累计字节越限即停（`too_large` → 缓存记 `corrupt`）；不先整块读入再比较。
+- 端点主机必须是**字面规范形**：原始 authority 的主机（去端口、忽略大小写）须与 URL 解析结果逐字相同。百分号转义、`127.1` 一类缩写、十六进制 / 整数 / 前导零写法、IPv4 尾点、非规范 IPv6 一律 `normalizeEndpoint` → null，审批绑定与回环判定只看字面。
+- 判定质量放行线锁定契约值：`parseFreeze` 要求 `thresholds` 恰为 `unsupported_recall_min = 0.9` 与 `supported_false_reject_max = 0.2`（`CONTRACT_THRESHOLDS`），范围内但不同（只改 FREEZE.json 的阈值而对集摘要仍匹配）→ `E_EVAL_JUDGE_PAIRS{reason: freeze_threshold_contract}`。
+- `--rebuild` 不出估算偏差报告（估算只读当前源，与历史快照的实绩不是同一输入）。
+- 依赖闸：`cache/` 对 `model/` 只放行 `model/extract`（解析器）；`model/` 其余模块一律不得 import。
+- 锚点：M-QG-FREEZE-CONTRACT-THRESHOLDS（`parseFreeze` 不核契约阈值）、M-ENDPOINT-AUTHORITY-LITERAL（`normalizeEndpoint` 不核原始主机字面）。

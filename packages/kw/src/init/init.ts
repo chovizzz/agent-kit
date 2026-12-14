@@ -4,6 +4,7 @@ import type { FsPort } from '../ports/fs.js';
 import { FsNotFoundError } from '../ports/fs.js';
 import { PathGuard } from '../paths/guard.js';
 import { utf8 } from '../util/hash.js';
+import { CONFIG_VERSION } from '../util/versions.js';
 
 const NAME_RE = /^[a-z0-9][a-z0-9-]{0,62}$/;
 
@@ -33,7 +34,7 @@ export function renderSkeleton(name: string, fixture: boolean, fixtureRoot: stri
   const todo = fixture ? '' : '    # TODO: 填写你的语料根目录(必须是已存在目录)\n';
   return [
     '# kw 配置骨架(第 1 块)。配置里只写环境变量名,不写密钥。',
-    'version: 2',
+    `version: ${CONFIG_VERSION}`,
     'project:',
     `  name: ${JSON.stringify(name)}`,
     '  language: zh',

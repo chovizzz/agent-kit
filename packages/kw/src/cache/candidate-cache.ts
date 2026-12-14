@@ -53,9 +53,9 @@ export function createFsCandidateCache(d: FsCandidateCacheDeps): CandidateCache 
     }
     if (st.kind !== 'file' || st.size > CACHE_ENTRY_MAX_BYTES) return { kind: 'corrupt' };
     await d.guard.checkLeaf(path); // 属主 / 0600 / 非链接:不符抛 -> 外层记 corrupt
-    const bytes = await readSmallFile(d.fs, path);
+    // 上限在读循环里硬执行:越界抛 too_large(外层记 corrupt),不先整块读入再比较
+    const bytes = await readSmallFile(d.fs, path, CACHE_ENTRY_MAX_BYTES);
     if (bytes === null) return { kind: 'miss' };
-    if (bytes.length > CACHE_ENTRY_MAX_BYTES) return { kind: 'corrupt' };
     const j: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
     if (!isObj(j)) return { kind: 'corrupt' };
     if (Object.keys(j).sort().join() !== ENTRY_KEYS.join()) return { kind: 'corrupt' };

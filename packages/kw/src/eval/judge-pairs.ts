@@ -129,6 +129,12 @@ export function parsePairs(bytes: Uint8Array, expectedSha256: string): JudgePair
   });
 }
 
+/** 契约 §16.6 的放行线(冻结):召回 >= 0.9、误拒 <= 0.2。运行时核对,不只信 FREEZE.json。 */
+export const CONTRACT_THRESHOLDS = {
+  unsupported_recall_min: 0.9,
+  supported_false_reject_max: 0.2,
+} as const;
+
 /** 解析 FREEZE.json(文件输入:未知键 / 形状错误 / 阈值越界 -> 拒绝)。 */
 export function parseFreeze(bytes: Uint8Array): Freeze {
   let j: unknown;
@@ -153,6 +159,13 @@ export function parseFreeze(bytes: Uint8Array): Freeze {
   const f = t['supported_false_reject_max'];
   if (typeof r !== 'number' || typeof f !== 'number' || !(r > 0 && r <= 1) || !(f >= 0 && f < 1))
     return bad('freeze_threshold_range');
+  // 放行线以契约 §16.6 为准,不信冻结文件自带的数值:只改阈值不改对集,摘要仍然匹配
+  // MUTATION-ANCHOR: M-QG-FREEZE-CONTRACT-THRESHOLDS
+  if (
+    r !== CONTRACT_THRESHOLDS.unsupported_recall_min ||
+    f !== CONTRACT_THRESHOLDS.supported_false_reject_max
+  )
+    return bad('freeze_threshold_contract');
   const p = j['pairs_sha256'];
   const d = j['dev_sha256'];
   if (typeof p !== 'string' || !HEX64.test(p) || typeof d !== 'string' || !HEX64.test(d))

@@ -126,6 +126,14 @@ describe.each(KINDS)('%s 适配器 × 桩', (kind) => {
       kind: 'policy_refusal',
       usage: { kind: 'exact', input_tokens: 5 },
     });
+    // 未知 4xx(体里含 policy 字样)只是 protocol_error,不误判为策略拒绝
+    for (const s of [404, 409, 422]) {
+      const u = await mk(kind, { steps: [{ respond: { status: s, body: '{"error":"policy"}' } }] });
+      expect(await u.adapter.call(u.req(), sig())).toMatchObject({
+        kind: 'protocol_error',
+        code: `http_${s}`,
+      });
+    }
   });
 
   it('C2.5 用量缺失 / 非法 -> ok + unknown(文本照常);超额用量仍是 exact(账本层判 overrun)', async () => {

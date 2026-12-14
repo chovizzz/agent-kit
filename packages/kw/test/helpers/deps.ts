@@ -97,9 +97,11 @@ export function violationsOf(rel: string, specs: readonly string[]): string[] {
     // cache/(KW2 S2.4):只依赖端口、FsPort、纯函数与 model/extract 的解析器;不得碰适配器 / 预算 / 审批 / 组合根 / 流水线 / 发布 / 证据
     if (
       top === 'cache' &&
-      /(^|\/)(adapters|budget|approval|cli|pipeline|publish|evidence|source|merge|render|chunk|config|eval|candidates)(\/|$)/.test(
+      (/(^|\/)(adapters|budget|approval|cli|pipeline|publish|evidence|source|merge|render|chunk|config|eval|candidates)(\/|$)/.test(
         s,
-      )
+      ) ||
+        // model/ 只放行解析器(model/extract);管线 / 判定 / 整理 / 预留等其余模块一律不得碰
+        /(^|\/)model\/(?!extract(\.js)?$)/.test(s))
     )
       v.push(`${rel}: cache/ 不得 import ${s}`);
     // publish/ 只依赖 FsPort / 端口 / 渲染产物类型 / 预算的类型(verdict 与 closeBuild 以窄端口注入);不得碰模型、审批、证据、合并、流水线、cli

@@ -51,7 +51,10 @@ syncBuiltinESMExports();
 // 只放行回环 IP 字面量;任何主机名(含 localhost)仍抛 OFFLINE——所以这不是 DNS。
 const dnsX = dns as unknown as Record<string, unknown>;
 dnsX['lookup'] = (hostname: unknown, ...rest: unknown[]) => {
-  if (typeof hostname !== 'string' || !isLoopbackHost(hostname)) deny('lookup');
+  // 须同时是 Node 认得的 IP 字面量(isIP 才会被 dns.lookup 自己短路);带方括号的 `[::1]` 是 URL 写法,
+  // isIP 判 0,会被送去真解析,所以一律拒
+  if (typeof hostname !== 'string' || net.isIP(hostname) === 0 || !isLoopbackHost(hostname))
+    deny('lookup');
   return (keep.dnsLookup as (...a: unknown[]) => unknown)(hostname, ...rest);
 };
 syncBuiltinESMExports();
@@ -79,7 +82,16 @@ net.Socket.prototype.connect = function (this: net.Socket, ...args: unknown[]) {
 net.Server.prototype.listen = function (this: net.Server, ...args: unknown[]) {
   const a0 = args[0];
   let host: unknown;
-  if (isObj(a0)) host = a0['port'] !== undefined && absent(a0['path']) ? a0['host'] : undefined;
+  // 只接受明确的 TCP 参数形状:带 fd / 已有句柄时 Node 会优先走它们而不是 port / host 绑定,一律拒
+  if (isObj(a0))
+    host =
+      a0['port'] !== undefined &&
+      absent(a0['path']) &&
+      absent(a0['fd']) &&
+      absent(a0['handle']) &&
+      absent(a0['_handle'])
+        ? a0['host']
+        : undefined;
   else if (typeof a0 === 'number' || (typeof a0 === 'string' && /^\d+$/.test(a0))) host = args[1];
   if (typeof host !== 'string' || !isLoopbackHost(host)) deny('listen: non-loopback');
   return (keep.serverListen as (...a: unknown[]) => net.Server).apply(this, args);

@@ -234,6 +234,28 @@ describe.each(['gateway', 'claude-api'] as const)('%s:kw eval-judge', (kind) => 
     }
   });
 
+  it('缺端点变量(未设 / 空)-> 退出码 3(契约 §16.6:缺 env 不是配置语法错);非空但格式非法仍是 E_CONFIG 2;工厂 / 传输未构造,零连接', async () => {
+    for (const val of [undefined, '']) {
+      const A = await stub(kind);
+      const w = await setup(kind, A.origin, {
+        env: { KW_TEST_API_KEY: KEY, ...(val === undefined ? {} : { KW_TEST_ENDPOINT: val }) },
+      });
+      const r = await w.cli.run(['--config', CONFIG, 'eval-judge']);
+      expect(r.code).toBe(3);
+      expect(codeOf(r.err)).toBe('E_ADAPTER_UNAVAILABLE');
+      expect(w.counts).toEqual({ transports: 0, factories: 0 });
+      silent(A);
+    }
+    const B = await stub(kind);
+    const w = await setup(kind, B.origin, {
+      env: { KW_TEST_ENDPOINT: 'not a url', KW_TEST_API_KEY: KEY },
+    });
+    const r = await w.cli.run(['--config', CONFIG, 'eval-judge']);
+    expect(r.code).toBe(2);
+    expect(codeOf(r.err)).toBe('E_CONFIG');
+    silent(B);
+  });
+
   it('只有 build 审批(类别不含 synthetic-judge-eval)-> 退出码 3 E_APPROVAL_DESTINATION;工厂 / 传输未构造,零连接', async () => {
     const A = await stub(kind);
     const w = await setup(kind, A.origin, { cats: 'docs' });

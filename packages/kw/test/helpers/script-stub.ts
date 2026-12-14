@@ -52,9 +52,16 @@ export async function startScriptStub(kind: Kind, script: ScriptEntry[]): Promis
       st.byPurpose[purpose] = (st.byPurpose[purpose] ?? 0) + 1;
       let text: string | undefined;
       if (purpose === 'verify') {
-        const fields = Object.keys(
-          (JSON.parse(parsed.user) as { fields: Record<string, unknown> }).fields,
-        );
+        let fields: string[];
+        try {
+          const f = (JSON.parse(parsed.user) as { fields?: unknown }).fields;
+          if (typeof f !== 'object' || f === null || Array.isArray(f)) throw new Error('shape');
+          fields = Object.keys(f);
+        } catch {
+          // 请求形状回归:记 unmatched 并受控失败,不让异常逃出请求回调(否则掩盖真正的形状问题)
+          st.unmatched++;
+          return send(400, {});
+        }
         text = JSON.stringify({
           verdicts: Object.fromEntries(fields.map((f) => [f, 'supported'])),
         });

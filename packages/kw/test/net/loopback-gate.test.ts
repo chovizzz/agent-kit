@@ -84,6 +84,13 @@ describe('net project:非回环一律抛 OFFLINE', () => {
     expect(() => net.createServer().listen(0, ANY)).toThrow(OFFLINE_MESSAGE);
     expect(() => net.createServer().listen({ port: 0 })).toThrow(OFFLINE_MESSAGE);
     expect(() => http.createServer().listen(0, DOC)).toThrow(OFFLINE_MESSAGE);
+    // 回环 host 通过检查也不够:带 fd / 句柄时 Node 不按 host 绑定
+    expect(() => net.createServer().listen({ port: 0, host: LOOP, fd: 3 })).toThrow(
+      OFFLINE_MESSAGE,
+    );
+    expect(() => net.createServer().listen({ port: 0, host: LOOP, handle: {} })).toThrow(
+      OFFLINE_MESSAGE,
+    );
   });
   it('dns.lookup:回环 IP 字面量短路放行(listen 依赖它,不触网);主机名 / 非回环字面量仍抛', async () => {
     const addr = await new Promise<string>((resolve, reject) =>
@@ -91,6 +98,7 @@ describe('net project:非回环一律抛 OFFLINE', () => {
     );
     expect(addr).toBe(LOOP);
     expect(() => dns.lookup('localhost', () => undefined)).toThrow(OFFLINE_MESSAGE);
+    expect(() => dns.lookup('[::1]', () => undefined)).toThrow(OFFLINE_MESSAGE); // 带方括号不是 IP 字面量
     expect(() => dns.lookup(DOC, () => undefined)).toThrow(OFFLINE_MESSAGE);
   });
   it('dns / 子进程 / fetch 在 net project 里仍被打桩', () => {

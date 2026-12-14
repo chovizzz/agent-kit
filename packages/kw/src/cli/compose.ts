@@ -35,6 +35,7 @@ import { createPublisher } from '../publish/publisher.js';
 import { createReleaseReader } from '../publish/reader.js';
 import type { Timer } from '../publish/types.js';
 import { KwError } from '../ports/errors.js';
+import { FsNotFoundError } from '../ports/fs.js';
 import type { FsPort } from '../ports/fs.js';
 import type {
   ApprovalGate,
@@ -44,7 +45,7 @@ import type {
   ModelPurpose,
   VoucherClaimer,
 } from '../ports/model.js';
-import type { SupportJudge } from '../ports/types.js';
+import type { Chunk, SupportJudge } from '../ports/types.js';
 import { CLI_ACCOUNT, CLI_ENDPOINT } from '../util/cli-dest.js';
 import { isLoopbackHost, normalizeEndpoint, splitEndpoint } from '../util/endpoint.js';
 import type { PipelineDeps } from '../pipeline/pipeline.js';
@@ -173,6 +174,11 @@ export type Approved = {
   /** 每次发送前现取(不缓存):fake 恒为内置目的地;真适配器每次从 env 重新解析。 */
   resolveDestination: () => Destination;
   categories: string[];
+  /**
+   * 真正要跑(而不是只估算)之前调用一次的副作用准备;只有需要落盘的适配器才有(claude-cli:本次运行专用的沙箱目录)。
+   * `--estimate` 与审批 / 凭据核对不得调用它(估算只读)。
+   */
+  prepare?: () => Promise<void>;
 };
 
 /** env 里的端点(完整 URL)规范化为「origin + base_path」;缺失 / 不可规范化 / 非 http(s) -> null。 */
@@ -276,12 +282,33 @@ async function constructCli(cfg: ValidatedConfig, host: CliHost): Promise<Approv
   const present = host.env[keyName];
   if (present === undefined || present === '')
     throw new KwError('E_ADAPTER_CREDENTIAL', { path: 'model.api_key_env' });
-  // 隔离目录(空):在 data_dir 下由 PathGuard 创建,与语料根 / 真实 HOME 无关
+  // 隔离目录:本次运行专用(叶子名含 nonce),在 `prepare()` 里才由 PathGuard 创建;装配 / 估算不落盘
   const guard = guardOf(cfg, host);
-  const work = `${cfg.paths.data_dir}/cli-sandbox/work`;
-  const home = `${cfg.paths.data_dir}/cli-sandbox/home`;
-  await guard.createPrivateDir(work);
-  await guard.createPrivateDir(home);
+  const run = `${cfg.paths.data_dir}/cli-sandbox/run-${host.proc.newNonce()}`;
+  const work = `${run}/work`;
+  const home = `${run}/home`;
+  let prepared = false;
+  const prepare = async (): Promise<void> => {
+    if (prepared)
+      throw new KwError('E_ADAPTER_UNAVAILABLE', {
+        adapter: 'claude-cli',
+        reason: 'sandbox_reused',
+      });
+    prepared = true;
+    // 叶子必须是全新的:已存在(含预先放进去的东西)一律拒绝,不信任其内容为空
+    try {
+      await host.fs.lstat(run);
+      throw new KwError('E_ADAPTER_UNAVAILABLE', {
+        adapter: 'claude-cli',
+        reason: 'sandbox_exists',
+      });
+    } catch (e) {
+      if (!(e instanceof FsNotFoundError)) throw e;
+    }
+    await guard.createPrivateDir(run);
+    await guard.createPrivateDir(work);
+    await guard.createPrivateDir(home);
+  };
   const runner = (host.processRunnerFactory ?? createProcessRunner)();
   const dispatch = createDispatchWiring();
   const adapter = createClaudeCliAdapter({
@@ -297,7 +324,7 @@ async function constructCli(cfg: ValidatedConfig, host: CliHost): Promise<Approv
     expectedVersion: m.cli.version,
     secret: () => host.env[keyName] ?? '',
   });
-  return { gate, dispatch, adapter, dest, resolveDestination: () => dest, categories };
+  return { gate, dispatch, adapter, dest, resolveDestination: () => dest, categories, prepare };
 }
 
 /**
@@ -349,10 +376,20 @@ export function approveForJudgeEval(cfg: ValidatedConfig, host: CliHost): Approv
     throw new KwError('E_BACKEND_UNAVAILABLE', { backend: cfg.storage.backend });
   if (cfg.model.adapter !== 'gateway' && cfg.model.adapter !== 'claude-api')
     throw new KwError('E_ADAPTER_UNAVAILABLE', { adapter: cfg.model.adapter });
-  return constructHttp(cfg, host, cfg.model.adapter, {
+  // 缺端点变量 = 缺 env(契约 §16.6:退出码 3);非空但格式非法仍由 constructHttp 报 E_CONFIG
+  const epName = cfg.model.endpoint_env;
+  if (epName !== undefined && (host.env[epName] ?? '') === '')
+    throw new KwError('E_ADAPTER_UNAVAILABLE', {
+      adapter: cfg.model.adapter,
+      reason: 'endpoint_env_missing',
+    });
+  const a = constructHttp(cfg, host, cfg.model.adapter, {
     categories: [JUDGE_EVAL_CATEGORY],
     purposes: ['verify'],
   });
+  // 整次跑批固定在装配时核准的目的地:报告里的来源标记取自 `a.dest`,发送也必须只发往它
+  // (逐次发送前仍按审批与时钟重新核对;env 在跑批中被改投也不会让一次跑批混入两个来源)
+  return { ...a, resolveDestination: () => a.dest };
 }
 
 export function timerOf(host: Pick<CliHost, 'scheduler'>): Timer {
@@ -488,6 +525,16 @@ export function wirePipeline(
   // 抽取缓存只给真适配器(gateway / claude-api):fake 的脚本步进与账本行数是既有用例的断言面,不被缓存改变(CONTRACT 16.12)
   const realAdapter = cfg.model.adapter === 'gateway' || cfg.model.adapter === 'claude-api';
   const extractModel = cfg.model.models?.extract;
+  const extractKeyAt = (chunk: Chunk, endpoint: string): string | null =>
+    extractModel === undefined
+      ? null
+      : buildExtractKey(chunk, {
+          adapter: cfg.model.adapter,
+          model: extractModel,
+          temperature: cfg.model.params.temperature,
+          max_output_tokens: cfg.model.params.max_output_tokens,
+          endpoint,
+        });
   const extractor =
     realAdapter && extractModel !== undefined
       ? createCachedExtractor({
@@ -497,15 +544,11 @@ export function wirePipeline(
             guard,
             newNonce: env.newNonce,
           }),
-          // 目的地每次现取(与发送前审批同口径);不可解析 -> 绕过缓存,交给管线按审批拒绝
-          keyOf: (chunk) =>
-            buildExtractKey(chunk, {
-              adapter: cfg.model.adapter,
-              model: extractModel,
-              temperature: cfg.model.params.temperature,
-              max_output_tokens: cfg.model.params.max_output_tokens,
-              endpoint: a.resolveDestination().endpoint,
-            }),
+          // 读侧:目的地每次现取(与发送前审批同口径);不可解析 -> 绕过缓存,交给管线按审批拒绝
+          keyOf: (chunk) => extractKeyAt(chunk, a.resolveDestination().endpoint),
+          // 写侧:只认这次请求实际签发的目的地(管线结果带出),缺失 -> 不写;响应等待期间 env 改投不会让条目落到别处的键下
+          writeKeyOf: (chunk, sentTo) =>
+            sentTo === undefined ? null : extractKeyAt(chunk, sentTo.endpoint),
           makeInner: makeExtractor,
         })
       : makeExtractor();

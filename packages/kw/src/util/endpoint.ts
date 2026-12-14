@@ -22,7 +22,7 @@ export type SplitEndpoint = {
 
 /**
  * 规范化:`scheme://host:port` + 可选 base_path。小写 scheme / host,补全缺省端口;路径区分大小写、去掉**一个**尾斜杠、
- * 根路径等同无路径。含 userinfo / query / fragment / 百分号 / 反斜杠 / 双斜杠 / 点段 / 非 ASCII / 空白 -> null。
+ * 根路径等同无路径。主机必须是字面规范形(缩写 / 十六进制 / 整数 / 百分号 / 前导零 / 非规范 IPv6 -> null)。含 userinfo / query / fragment / 百分号 / 反斜杠 / 双斜杠 / 点段 / 非 ASCII / 空白 -> null。
  * `file:` / `none:` 原样(小写,夹具用,不可连接)。
  */
 export function normalizeEndpoint(endpoint: string): string | null {
@@ -45,6 +45,10 @@ export function normalizeEndpoint(endpoint: string): string | null {
     return null;
   }
   if (u.username !== '' || u.password !== '' || u.hostname === '') return null;
+  // 原始主机必须与解析器给出的主机逐字相同(忽略大小写):解析器会解码百分号转义、把 127.1 / 十六进制 / 整数 / 前导零写法
+  // 改写成规范 IPv4、压缩 IPv6;这些写法一律拒,审批与回环判定只看字面
+  // MUTATION-ANCHOR: M-ENDPOINT-AUTHORITY-LITERAL
+  if (authority.replace(/:\d*$/, '').toLowerCase() !== u.hostname) return null;
   // 端口 0 不是合法目的端口:Node 的 http(s).request 会把 0 当缺省回落到 80 / 443(审批绑定与实际连接不一致),一律拒
   // MUTATION-ANCHOR: M-ENDPOINT-PORT0
   if (u.port === '0') return null;

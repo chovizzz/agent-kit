@@ -265,7 +265,16 @@ export async function startReplayServer(
       });
       for (let n = 0; !closed && n < 200_000; n++) {
         if (!res.write(buf))
-          await new Promise<void>((ok) => res.once('drain', ok).once('close', ok));
+          await new Promise<void>((ok) => {
+            // 先到的一方触发后摘掉另一方:持续背压不累积监听器
+            const fin = (): void => {
+              res.off('drain', fin);
+              res.off('close', fin);
+              ok();
+            };
+            res.once('drain', fin);
+            res.once('close', fin);
+          });
         await sleep(r.chunks.interval_ms ?? 0);
       }
       if (!closed) res.end();

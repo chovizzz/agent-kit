@@ -55,6 +55,8 @@ async function cmdBuild(
     // 构建/每日/单次调用任一上限超限 -> 4(fail-closed:构建时该调用必被 Denied(call))
     return est.over.build || est.over.daily || est.over.call ? 4 : 0;
   }
+  // 真正要跑了才做有副作用的准备(claude-cli 的本次运行专用沙箱);--estimate 在上面已返回
+  await approved.prepare?.();
   const guard = guardOf(cfg, host);
   await guard.createPrivateDir(cfg.paths.data_dir);
   await guard.createPrivateDir(cfg.storage.local.root);
@@ -62,13 +64,17 @@ async function cmdBuild(
   const stamp = host.clock.now().toISOString().replace(/\D/g, '').slice(0, 14);
   const buildId = `b${stamp}-${host.proc.newNonce()}`;
   // 估算(上界)在构建前取一次;取不到则不写报告(报告是尽力而为,不影响构建)
-  const est = await estimateBuild({
-    cfg,
-    fs: host.fs,
-    clock: host.clock,
-    source: sourceReaderOf(host, true),
-    adapter: approved.adapter,
-  }).catch(() => null);
+  // --rebuild 复用历史快照:这里的估算只会读当前源,与账本里的实绩不是同一输入,所以不出报告
+  const est =
+    c.rebuild !== undefined
+      ? null
+      : await estimateBuild({
+          cfg,
+          fs: host.fs,
+          clock: host.clock,
+          source: sourceReaderOf(host, true),
+          adapter: approved.adapter,
+        }).catch(() => null);
   const { deps, cacheStats } = wirePipeline(cfg, host, approved, buildId);
   let s;
   try {

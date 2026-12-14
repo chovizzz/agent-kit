@@ -1,5 +1,6 @@
 import type { CandidateCache } from '../ports/cache.js';
 import type { OnExactCandidates } from '../model/extract.js';
+import type { Destination } from '../ports/model.js';
 import type { CandidateSource, Chunk, ExtractResult } from '../ports/types.js';
 
 export type CacheStats = {
@@ -16,8 +17,13 @@ export type CacheStats = {
 
 export type CachedExtractorDeps<S extends CandidateSource> = {
   cache: CandidateCache;
-  /** 每块现取(含目的地现取);null = 绕过缓存。 */
+  /** 读侧:每块现取(含目的地现取);null = 绕过缓存。 */
   keyOf: (chunk: Chunk) => string | null;
+  /**
+   * 写侧:键由**实际发送的目的地**(`sentTo`,管线结果带出)派生,不在写时重新现取;`sentTo` 缺失 / 键不可得 -> null = 不写。
+   * 缺省 = 读侧的 `keyOf`(只给不关心目的地的单元用例;组合根必须显式给)。
+   */
+  writeKeyOf?: (chunk: Chunk, sentTo: Destination | undefined) => string | null;
   /** inner 在 ok 且 usage 精确时调 `onExact`;其余结果(拒绝 / 失败 / 未知用量 / 协议错误)不得调用。 */
   makeInner: (onExact: OnExactCandidates) => S;
 };
@@ -44,8 +50,15 @@ export function createCachedExtractor<S extends CandidateSource>(
       return null;
     }
   };
-  const inner = d.makeInner(async (chunk, candidates) => {
-    const key = keyFor(chunk);
+  const writeKeyFor = (chunk: Chunk, sentTo: Destination | undefined): string | null => {
+    try {
+      return d.writeKeyOf ? d.writeKeyOf(chunk, sentTo) : d.keyOf(chunk);
+    } catch {
+      return null;
+    }
+  };
+  const inner = d.makeInner(async (chunk, candidates, sentTo) => {
+    const key = writeKeyFor(chunk, sentTo);
     if (key === null) return;
     try {
       // MUTATION-ANCHOR: M-CACHE-ONLY-OK(只有 inner 的 ok + 精确用量才会走到这里)
