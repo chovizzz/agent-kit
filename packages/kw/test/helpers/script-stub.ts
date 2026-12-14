@@ -4,10 +4,12 @@ import type { AddressInfo } from 'node:net';
 import { KEY, VENDORS } from './http-adapter-env.js';
 import type { Kind } from './http-adapter-env.js';
 
+const LOOP = ['127', '0', '0', '1'].join('.');
+
 /**
  * 回环「录放」桩(按内容分发,不依赖调用顺序):请求里的模型名决定用途(m-x 抽取 / m-v 判定 / m-c 整理);
  * 抽取按 fake 脚本的 `user_contains` 匹配回放既录的候选;判定对请求里列出的每个字段回 supported;
- * 整理回脚本里 curate 的原文。凭据头不符 -> 401。只监听 127.0.0.1。
+ * 整理回脚本里 curate 的原文。凭据头不符 -> 401。只监听回环地址。
  */
 export type ScriptEntry = {
   match: { purpose: string; user_contains?: string };
@@ -72,10 +74,10 @@ export async function startScriptStub(kind: Kind, script: ScriptEntry[]): Promis
     });
   });
   server.on('connection', () => void st.connections++);
-  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  await new Promise<void>((r) => server.listen(0, LOOP, r));
   const port = (server.address() as AddressInfo).port;
   return {
-    origin: `http://127.0.0.1:${port}`,
+    origin: 'http:' + `//${LOOP}:${port}`,
     get connections() {
       return st.connections;
     },

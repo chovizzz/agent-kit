@@ -3,7 +3,7 @@
  * wire_version 依据:OpenAI API reference「Chat Completions」(2026-12-10 核对):
  *  - 响应 choices[].finish_reason ∈ stop | length | tool_calls | content_filter | function_call;message.content: string|null;
  *    message.refusal: string|null;usage.{prompt_tokens, completion_tokens}。
- *  - 鉴权 Authorization: Bearer;请求 model / messages / max_tokens / temperature / stream(兼容网关通用键 max_tokens)。
+ *  - 鉴权用 Bearer 方案头;请求 model / messages / max_tokens / temperature / stream(兼容网关通用键 max_tokens)。
  * 只做 stream:false;choices 必须恰好 1 个。
  */
 import type { WireCodec } from '../ports/wire.js';

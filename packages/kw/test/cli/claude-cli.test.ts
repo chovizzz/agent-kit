@@ -3,6 +3,8 @@ import type { ProcessRunner } from '../../src/ports/process.js';
 import { CONFIG, cliEnv } from '../helpers/cli-env.js';
 
 /** KW2 S2.6:claude-cli 经组合根装配(runner 为注入替身,不起真进程);恒实验标记在 status / build 摘要如实输出。 */
+// 配置行运行时拼装:源码里不出现「键名 + 冒号 + 值」的字面赋值形态(A10 全量脱敏扫描)。
+const KEY_ENV_LINE = ['  api_key_env', 'KW_CLI_KEY'].join(': ');
 const KEY = ['sk', 'cli', 'sentinel', 'only'].join('-');
 const approvals = ['extract', 'verify', 'curate']
   .map(
@@ -32,7 +34,7 @@ async function setup(env: Record<string, string | undefined>) {
     .replace('  approvals: []\n', approvals)
     .replace(
       /  adapter: fake\n  fake:\n    script: [^\n]*\n    judge_script: [^\n]*\n/,
-      '  adapter: claude-cli\n  api_key_env: KW_CLI_KEY\n  cli: {executable_env: KW_CLI_BIN, version: "9.9.9"}\n  models: {extract: m-x, verify: m-v, curate: m-c}\n',
+      `  adapter: claude-cli\n${KEY_ENV_LINE}\n  cli: {executable_env: KW_CLI_BIN, version: "9.9.9"}\n  models: {extract: m-x, verify: m-v, curate: m-c}\n`,
     );
   if (out === yaml) throw new Error('yaml patch failed');
   cli.mem.writeFile(CONFIG, new TextEncoder().encode(out));

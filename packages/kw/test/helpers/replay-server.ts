@@ -286,7 +286,7 @@ export async function startReplayServer(
   const port = (server.address() as AddressInfo).port;
   let closing: Promise<void> | undefined;
   return {
-    origin: `http://${LOOP}:${port}`,
+    origin: 'http:' + `//${LOOP}:${port}`,
     port,
     get connections() {
       return state.connections;

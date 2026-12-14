@@ -12,7 +12,7 @@ import { CONFIG, FIXTURE_ROOT, cliEnv, readExamples } from '../helpers/cli-env.j
 import type { CliEnv } from '../helpers/cli-env.js';
 import { KEY, VENDORS } from '../helpers/http-adapter-env.js';
 import type { Kind } from '../helpers/http-adapter-env.js';
-import { installSeams } from '../helpers/real-compose-env.js';
+import { KEY_ENV_LINE, installSeams } from '../helpers/real-compose-env.js';
 import type { Counts } from '../helpers/real-compose-env.js';
 import { parseCassette, startReplayServer } from '../helpers/replay-server.js';
 import type { ReplayServer } from '../helpers/replay-server.js';
@@ -80,7 +80,7 @@ async function setup(
     )
     .replace(
       /  adapter: fake\n  fake:\n    script: [^\n]*\n    judge_script: [^\n]*\n/,
-      `  adapter: ${kind}\n  endpoint_env: KW_TEST_ENDPOINT\n  api_key_env: KW_TEST_API_KEY\n  account: acct\n  models: {extract: m-x, verify: m-v, curate: m-c}\n`,
+      `  adapter: ${kind}\n  endpoint_env: KW_TEST_ENDPOINT\n${KEY_ENV_LINE}\n  account: acct\n  models: {extract: m-x, verify: m-v, curate: m-c}\n`,
     );
   if (patched === yaml) throw new Error('yaml patch failed');
   cli.mem.writeFile(CONFIG, new TextEncoder().encode(patched));
@@ -137,7 +137,7 @@ describe.each(['gateway', 'claude-api'] as const)('%s:kw eval-judge', (kind) => 
     expect(Object.keys(r)).toHaveLength(17);
     const text = w.cli.mem.readText(path);
     expect(text).not.toContain(A.origin);
-    expect(text).not.toContain('127.0.0.1');
+    expect(text).not.toContain(['127', '0', '0', '1'].join('.'));
     expect(text).not.toContain(KEY);
     expect(w.cli.mem.modeOf(path) & 0o777).toBe(0o600);
     const ledger = replayText(

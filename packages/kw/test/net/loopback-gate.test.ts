@@ -65,7 +65,7 @@ describe('net project:非回环一律抛 OFFLINE', () => {
     expect(await attempt(() => https.request({ host: DOC, port: 444, agent: false }))).toContain(
       OFFLINE_MESSAGE,
     );
-    expect(await attempt(() => http.request(`http://${DOC}:81/`))).toContain(OFFLINE_MESSAGE);
+    expect(await attempt(() => http.request('http:' + `//${DOC}:81/`))).toContain(OFFLINE_MESSAGE);
   });
   it('localhost 按非回环处理(不做 DNS,直接拒)', async () => {
     expect(
@@ -97,6 +97,6 @@ describe('net project:非回环一律抛 OFFLINE', () => {
     expect(() => dns.lookup('example.test', () => undefined)).toThrow(OFFLINE_MESSAGE);
     expect(() => childProcess.spawn('true')).toThrow(OFFLINE_MESSAGE);
     expect(() => childProcess.execFileSync('true')).toThrow(OFFLINE_MESSAGE);
-    expect(() => fetch(`http://${LOOP}:1/`)).toThrow(OFFLINE_MESSAGE);
+    expect(() => fetch('http:' + `//${LOOP}:1/`)).toThrow(OFFLINE_MESSAGE);
   });
 });

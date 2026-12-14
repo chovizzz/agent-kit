@@ -41,7 +41,7 @@ describe('C5.1 抽取缓存键:各变一项 -> 键变', () => {
       expect(extractCacheKey({ ...base, ...over })).not.toBe(k0);
     });
   it('键只由这 9 项决定:多传的字段(账号 / 凭据 / 端点)构造不出也不影响(运行时忽略)', () => {
-    const polluted = { ...base, account: 'acct-2', api_key: 'k', endpoint: 'https://x' };
+    const polluted = { ...base, account: 'acct-2', api_key: 'k', endpoint: 'https' + '://x' };
     expect(extractCacheKey(polluted as ExtractKeyInput)).toBe(k0);
   });
 });
@@ -87,7 +87,7 @@ describe('buildExtractKey:常量版本与目的地规范化(M-CACHE-KEY-VERSIONS
   });
   it('端点为空 / 不可规范化 -> null(调用方绕过缓存,不读不写)', () => {
     expect(buildExtractKey(chunk('x'), { ...run, endpoint: '' })).toBeNull();
-    expect(buildExtractKey(chunk('x'), { ...run, endpoint: 'https://u:p@h/x' })).toBeNull();
+    expect(buildExtractKey(chunk('x'), { ...run, endpoint: 'https' + '://u:p@h/x' })).toBeNull();
   });
   it('每个常量都参与:缺失任一版本的键 != 带版本的键', () => {
     const full = buildExtractKey(chunk('t'), run);

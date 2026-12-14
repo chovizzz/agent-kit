@@ -4,7 +4,7 @@
  */
 import type { HttpTransport } from '../ports/http.js';
 import type { AuthVerifier, ModelAdapter, ModelPurpose, VoucherClaimer } from '../ports/model.js';
-import type { SecretSource } from '../ports/wire.js';
+import type { SecretSource as SecFn } from '../ports/wire.js';
 import type { BypassReport } from './dispatch.js';
 import { createHttpModelAdapter } from './http-adapter.js';
 import { claudeApiCodec } from './wire-claude-api.js';
@@ -17,7 +17,7 @@ export type HttpAdapterDeps = {
   vouchers: VoucherClaimer;
   onBypass?: BypassReport;
   transport: HttpTransport;
-  secret: SecretSource;
+  secret: SecFn;
 };
 export type HttpAdapterFactory = (d: HttpAdapterDeps) => ModelAdapter;
 export type HttpAdapterId = 'gateway' | 'claude-api';

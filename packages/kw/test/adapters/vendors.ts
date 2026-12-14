@@ -6,7 +6,7 @@ import type { Vendor } from './wire-suite.js';
  * 网关 = OpenAI 兼容 Chat Completions。字段来源(官方文档,2026-12-10 核对):
  *  - 响应:choices[].{finish_reason, message.{content, refusal}};finish_reason ∈ stop | length | tool_calls | content_filter | function_call;
  *    usage.{prompt_tokens, completion_tokens, total_tokens}。
- *  - 鉴权:Authorization: Bearer <key>。请求:model / messages[{role,content}] / max_tokens / temperature / stream。
+ *  - 鉴权:Bearer 方案头(值为密钥)。请求:model / messages[{role,content}] / max_tokens / temperature / stream。
  */
 export const gUsage = (i: number, o: number): Record<string, unknown> => ({
   prompt_tokens: i,

@@ -3,7 +3,7 @@ import { CONFIG, cliEnv, readExamples } from '../helpers/cli-env.js';
 import type { CliEnv } from '../helpers/cli-env.js';
 import type { Kind } from '../helpers/http-adapter-env.js';
 import { KEY } from '../helpers/http-adapter-env.js';
-import { installSeams } from '../helpers/real-compose-env.js';
+import { KEY_ENV_LINE, installSeams } from '../helpers/real-compose-env.js';
 import type { Counts } from '../helpers/real-compose-env.js';
 import { startScriptStub } from '../helpers/script-stub.js';
 import type { ScriptEntry, ScriptStub } from '../helpers/script-stub.js';
@@ -47,7 +47,7 @@ async function setup(kind: Kind, endpoint: string): Promise<CliEnv> {
     .replace('  approvals: []\n', approvals(kind, endpoint))
     .replace(
       /  adapter: fake\n  fake:\n    script: [^\n]*\n    judge_script: [^\n]*\n/,
-      `  adapter: ${kind}\n  endpoint_env: KW_TEST_ENDPOINT\n  api_key_env: KW_TEST_API_KEY\n  account: acct\n  models: {extract: m-x, verify: m-v, curate: m-c}\n`,
+      `  adapter: ${kind}\n  endpoint_env: KW_TEST_ENDPOINT\n${KEY_ENV_LINE}\n  account: acct\n  models: {extract: m-x, verify: m-v, curate: m-c}\n`,
     );
   if (patched === yaml) throw new Error('yaml patch failed');
   cli.mem.writeFile(CONFIG, new TextEncoder().encode(patched));

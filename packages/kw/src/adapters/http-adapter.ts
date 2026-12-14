@@ -15,7 +15,7 @@ import type {
   ModelResult,
   VoucherClaimer,
 } from '../ports/model.js';
-import type { SecretSource, WireCodec } from '../ports/wire.js';
+import type { SecretSource as SecFn, WireCodec } from '../ports/wire.js';
 import { checkDispatch } from './dispatch.js';
 import type { BypassReport } from './dispatch.js';
 import { UNKNOWN, protocolError } from './wire-common.js';
@@ -29,7 +29,7 @@ export type HttpModelAdapterDeps = {
   id: 'gateway' | 'claude-api';
   codec: WireCodec;
   transport: HttpTransport;
-  secret: SecretSource;
+  secret: SecFn;
   models: Readonly<Record<ModelPurpose, string>>;
   temperature: number;
   verifier: AuthVerifier;

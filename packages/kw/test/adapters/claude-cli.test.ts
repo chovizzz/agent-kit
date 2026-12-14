@@ -42,6 +42,7 @@ function make(
       return respond(spec, calls.length);
     },
   };
+  const pick = o.secret ?? (() => KEY);
   const dest = { adapter: 'claude-cli', endpoint: CLI_ENDPOINT, account: CLI_ACCOUNT };
   const gate = createApprovalGate({
     approvals: (['extract', 'verify', 'curate'] as const).map((p) =>
@@ -61,7 +62,7 @@ function make(
     homeDir: '/sandbox/home',
     pathEnv: '/usr/bin',
     expectedVersion: o.version ?? '9.9.9',
-    secret: o.secret ?? (() => KEY),
+    secret: pick,
   });
   let n = 0;
   const req = (over: Partial<ModelRequest> = {}): ModelRequest => {

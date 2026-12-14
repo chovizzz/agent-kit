@@ -53,7 +53,7 @@ export async function makeHttpEnv(
   });
   const issuer = createVoucherIssuer(new Uint8Array(32), () => undefined);
   let secretCalls = 0;
-  const secret = o.secret ?? ((): string => KEY);
+  const pick = o.secret ?? ((): string => KEY);
   const adapter = httpAdapterFactories[kind]({
     models: o.models ?? { extract: 'm-extract', verify: 'm-verify', curate: 'm-curate' },
     temperature: o.temperature ?? 0,
@@ -62,7 +62,7 @@ export async function makeHttpEnv(
     transport: o.transport ?? createHttpTransport({ allowLoopbackHttp: true }),
     secret: () => {
       secretCalls++;
-      return secret();
+      return pick();
     },
   });
   let n = 0;

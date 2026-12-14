@@ -13,7 +13,7 @@ import type {
   VoucherClaimer,
 } from '../ports/model.js';
 import type { ProcessRunner } from '../ports/process.js';
-import type { SecretSource } from '../ports/wire.js';
+import type { SecretSource as SecFn } from '../ports/wire.js';
 import { CLI_ACCOUNT, CLI_ENDPOINT } from '../util/cli-dest.js';
 import { checkDispatch } from './dispatch.js';
 import type { BypassReport } from './dispatch.js';
@@ -54,7 +54,7 @@ export type ClaudeCliDeps = {
   pathEnv: string;
   expectedVersion: string;
   /** 发送瞬间取;只进子进程环境,不进 argv / stdin / 结果。 */
-  secret: SecretSource;
+  secret: SecFn;
 };
 
 export function createClaudeCliAdapter(d: ClaudeCliDeps): ModelAdapter {

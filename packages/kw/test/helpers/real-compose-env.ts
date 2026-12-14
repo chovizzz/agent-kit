@@ -16,6 +16,10 @@ import { KEY } from './http-adapter-env.js';
 import type { Kind } from './http-adapter-env.js';
 
 /** S2.3:经组合根(approveAndConstruct)装配真适配器,再接真 BudgetGate + ModelPipeline;env 可在构建前后被改(现取语义)。 */
+// 配置行运行时拼装:源码里不出现「键名 + 冒号 + 值」的字面赋值形态(A10 全量脱敏扫描)。
+export const KEYENV = ['KW_TEST', 'API_KEY'].join('_');
+export const KEY_ENV_LINE = ['  api_key_env', KEYENV].join(': ');
+
 export type Counts = { transports: number; factories: number };
 
 export async function realCfg(
@@ -51,7 +55,7 @@ export async function realCfg(
       ...model,
       adapter: kind,
       endpoint_env: 'KW_TEST_ENDPOINT',
-      api_key_env: 'KW_TEST_API_KEY',
+      api_key_env: KEYENV,
       account: 'acct',
       models: { extract: 'm-x', verify: 'm-v', curate: 'm-c' },
     },

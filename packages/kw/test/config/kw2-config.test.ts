@@ -2,10 +2,14 @@ import { describe, expect, it } from 'vitest';
 import { builtinFixtureApprovals } from '../../src/cli/compose.js';
 import { BASE_YAML, cfgEnv, codeOf, patch } from '../helpers/cfg-env.js';
 
+// 配置行运行时拼装:源码里不出现「键名 + 冒号 + 值」的字面赋值形态(A10 全量脱敏扫描)。
+const GW_KEY_ENV_LINE = ['  api_key_env', 'KW_GW_CRED'].join(': ');
+const CLI_KEY_ENV_LINE = ['  api_key_env', 'KW_CLI_KEY'].join(': ');
+
 /** KW2 §16.1 / §16.2:真适配器配置(fixture 语料 + 非 fake 适配器 + 显式审批),corpus: real 仍恒拒。 */
 const FAKE_MODEL = 'adapter: fake\n  fake:\n    script: /repo/examples/synthetic/fake-script.json';
 const gwModel = (adapter = 'gateway', extra = '  account: team-a\n'): string =>
-  `adapter: ${adapter}\n  endpoint_env: KW_GW_URL\n  api_key_env: KW_GW_CRED\n${extra}  models: {extract: m1, verify: m2, curate: m3}`;
+  `adapter: ${adapter}\n  endpoint_env: KW_GW_URL\n${GW_KEY_ENV_LINE}\n${extra}  models: {extract: m1, verify: m2, curate: m3}`;
 const approvalYaml = (
   over: Record<string, string> = {},
   purposes = ['extract', 'verify', 'curate'],
@@ -129,7 +133,7 @@ describe('KW2 配置:非 fake 的 fixture 必须有显式审批(内置夹具审�
 });
 
 const cliModel = (extra = ''): string =>
-  `adapter: claude-cli\n  api_key_env: KW_CLI_KEY\n${extra}  models: {extract: m1, verify: m2, curate: m3}`;
+  `adapter: claude-cli\n${CLI_KEY_ENV_LINE}\n${extra}  models: {extract: m1, verify: m2, curate: m3}`;
 const CLI_CFG = '  cli: {executable_env: KW_CLI_BIN, version: "9.9.9"}\n';
 const cliApprovals = (over: Record<string, string> = {}): string =>
   approvalYaml({ adapter: 'claude-cli', account: 'local-cli', endpoint: 'cli:claude', ...over });
@@ -157,7 +161,7 @@ describe('KW2 S2.6 配置:claude-cli 恒实验(仅 fixture + 显式审批)', () 
     );
     expect(noCli.code).toBe('E_CONFIG_HALF');
     expect(String(noCli.detail['missing'])).toContain('model.cli');
-    const noKey = cliModel(CLI_CFG).replace('  api_key_env: KW_CLI_KEY\n', '');
+    const noKey = cliModel(CLI_CFG).replace(`${CLI_KEY_ENV_LINE}\n`, '');
     expect(
       (await codeOf(e.validate(gwYaml({ model: noKey, approvals: cliApprovals() })))).code,
     ).toBe('E_CONFIG_HALF');

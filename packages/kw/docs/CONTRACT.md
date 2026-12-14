@@ -1381,7 +1381,7 @@ verdict 封口后到达的旁路上报（`double_dispatch` 等）仍无处落账
 | --------- | ---- | ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `account` | str  | `gateway` / `claude-api` 时是 | 审批 `account` 的唯一来源；非密标识，`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`；缺 → `E_CONFIG_HALF`；对 `fake` / `claude-cli` 出现 → `E_CONFIG{reason:'not_for_adapter'}` |
 
-- `endpoint_env` 的值 = **完整 URL**（`https://host[:port][/base_path]`）。
+- `endpoint_env` 的值 = **完整 URL**（`scheme://host[:port][/base_path]`，scheme 为 http / https）。
 - **审批绑定 = origin + base_path（KW2 裁定 9，保守：同 origin 换路径须再审批）**。规范化只有一个函数 `util/endpoint.ts: normalizeEndpoint`，**审批比较、发送凭证的 MAC、线上请求路径、缓存键四处共用**：scheme / host 小写、补缺省端口、路径区分大小写、**去掉一个尾斜杠**、根路径等同无路径；输出 `scheme://host:port[/path]`。`Approval.endpoint` 与 `Destination.endpoint` 都用此形式比较（不增字段）；`SendAuthorization.destination.endpoint` 带 base_path 且被 MAC 覆盖。`normalizeOrigin`（只取 origin）保留，不用于审批比较。
 - **有歧义的输入一律拒**（`normalizeEndpoint` 返回 null；配置里的审批端点 → `E_CONFIG{reason:'bad_origin'}`；运行时目的地 → 不匹配任何审批）：userinfo、query、fragment、百分号（含编码的点段）、反斜杠、双斜杠、点段（`.` / `..`）、非 ASCII、空白与控制字符、非 http(s)。`none:` / `file:` 原样（夹具，不可连接）。
 - **回环**：只认解析后的 IP 字面量（严格点分十进制 `127.*`、`::1`）；`localhost`、缩写、十六进制 / 整数形式、IPv4 映射一律按**非回环**（`util/endpoint.ts: isLoopbackHost`）。

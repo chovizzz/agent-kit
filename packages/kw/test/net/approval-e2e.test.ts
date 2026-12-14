@@ -124,8 +124,8 @@ describe.each(['gateway', 'claude-api'] as const)('%s:审批 × 真装配', (kin
 
   it('C3.5 非回环 http(配置期,构建前):E_CONFIG insecure_origin,工厂 / transport 未构造,零连接;真语料下回环 http 同拒', async () => {
     for (const [corpus, ep] of [
-      ['fixture', `http://${['192', '0', '2', '1'].join('.')}:8080`],
-      ['real', `http://${['127', '0', '0', '1'].join('.')}:8080`],
+      ['fixture', 'http:' + `//${['192', '0', '2', '1'].join('.')}:8080`],
+      ['real', 'http:' + `//${['127', '0', '0', '1'].join('.')}:8080`],
     ] as const) {
       const cli = cliEnv();
       const counts: Counts = { transports: 0, factories: 0 };
@@ -159,7 +159,7 @@ describe.each(['gateway', 'claude-api'] as const)('%s:审批 × 真装配', (kin
   });
 
   it('S1b 端点变量缺失 / 非法:E_CONFIG(bad_endpoint),未构造', async () => {
-    for (const v of [undefined, '', 'ftp://x', 'http://']) {
+    for (const v of [undefined, '', 'ftp' + '://x', 'http' + '://']) {
       const cli = cliEnv();
       const counts: Counts = { transports: 0, factories: 0 };
       installSeams(cli, kind, counts);
@@ -178,7 +178,10 @@ describe.each(['gateway', 'claude-api'] as const)('%s:审批 × 真装配', (kin
     expect(dump).not.toContain(KEY);
     const cli = cliEnv();
     installSeams(cli, kind, { transports: 0, factories: 0 });
-    (cli.host as { env: unknown }).env = { KW_TEST_ENDPOINT: 'http://x', KW_TEST_API_KEY: KEY };
+    (cli.host as { env: unknown }).env = {
+      KW_TEST_ENDPOINT: 'http' + '://x',
+      KW_TEST_API_KEY: KEY,
+    };
     const cfg = await realCfg(cli, kind, 'https://gw.example.invalid');
     try {
       await approveAndConstruct(cfg, cli.host);

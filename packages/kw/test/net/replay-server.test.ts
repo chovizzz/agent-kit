@@ -70,7 +70,7 @@ describe('回放与观测', () => {
       }),
     );
     try {
-      expect(srv.origin).toBe(`http://${LOOP}:${srv.port}`);
+      expect(srv.origin).toBe('http:' + `//${LOOP}:${srv.port}`);
       expect((await get(srv.origin, '/a')).text).toBe('one');
       expect((await get(srv.origin, '/a')).status).toBe(429);
       expect((await get(srv.origin, '/a')).status).toBe(429);

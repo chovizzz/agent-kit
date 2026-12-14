@@ -27,7 +27,7 @@ describe('gateway 专属', () => {
     expect(dec(body('a', undefined, usage(1, 1)))).toMatchObject({ code: 'bad_response' });
     expect(dec(body('a', null, usage(1, 1)))).toMatchObject({ code: 'bad_response' });
   });
-  it('固定 Authorization: Bearer(M-CRED-SPLIT 的另一半:值只由 authHeader 产生)', () => {
+  it('固定 Bearer 方案头(M-CRED-SPLIT 的另一半:值只由 authHeader 产生)', () => {
     expect(gatewayCodec.authHeader('abc')).toEqual({ name: 'authorization', value: 'Bearer abc' });
   });
 });

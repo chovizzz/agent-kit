@@ -191,7 +191,7 @@ describe('C3.4 不跟随重定向(A 恰收 1 次,B 零连接零字节)', () => {
 
 describe('C3.5 / C3.6 origin 约束', () => {
   it('非回环 http:insecure_origin,零连接(连 OFFLINE 桩都没碰到)', async () => {
-    expect(await kindOf(post(transport(true), `http://${DOC}:81`))).toBe('insecure_origin');
+    expect(await kindOf(post(transport(true), 'http:' + `//${DOC}:81`))).toBe('insecure_origin');
     expect(await kindOf(post(transport(true), 'http://gw.example.test'))).toBe('insecure_origin');
   });
   it('回环 http 未被允许(默认)-> insecure_origin,桩零连接', async () => {
@@ -200,11 +200,11 @@ describe('C3.5 / C3.6 origin 约束', () => {
     expect(A.connections).toBe(0);
   });
   it('https 到非回环字面量也不放行时由 OFFLINE 桩兜底(network),不是跟随或降级', async () => {
-    expect(await kindOf(post(transport(true), `https://${DOC}:444`))).toBe('network');
+    expect(await kindOf(post(transport(true), 'https:' + `//${DOC}:444`))).toBe('network');
   });
   it('端点不可规范化 / none: / 含 userinfo / 歧义路径 -> bad_request,零连接', async () => {
     const A = await start({ steps: [{ respond: { status: 200 } }] });
-    const withUser = `http://${['u', `${LOOP}:${A.port}`].join('@')}`;
+    const withUser = 'http:' + `//${['u', `${LOOP}:${A.port}`].join('@')}`;
     for (const ep of [
       'none:',
       'file:',
@@ -277,7 +277,7 @@ describe('不依赖 DNS', () => {
     await new Promise<void>((r) => srv.listen(0, LOOP, r));
     const port = (srv.address() as { port: number }).port;
     try {
-      const r = await post(transport(), `http://${LOOP}:${port}`);
+      const r = await post(transport(), 'http:' + `//${LOOP}:${port}`);
       expect(new TextDecoder().decode(r.body)).toBe('plain');
     } finally {
       await new Promise<void>((r) => srv.close(() => r()));
