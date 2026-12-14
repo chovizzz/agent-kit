@@ -33,6 +33,20 @@ describe('依赖闸:cache/', () => {
     ])
       expect(bad('cache/cached-extractor.ts', `import x from '${s}';`), s).toHaveLength(1);
   });
+  it('负例:cache/ 只可引 model/extract(解析器);model/ 其余模块(管线 / 判定 / 整理 / 预留)仍红', () => {
+    for (const s of [
+      '../model/pipeline.js',
+      '../model/judge.js',
+      '../model/curate.js',
+      '../model/reservation.js',
+      '../model/extract-extra.js',
+      '../model/index.js',
+    ])
+      expect(bad('cache/candidate-cache.ts', `import x from '${s}';`), s).toHaveLength(1);
+    expect(
+      bad('cache/cached-extractor.ts', "import type { X } from '../model/judge.js';"),
+    ).toHaveLength(1);
+  });
   it('负例:cache/ 引 node:fs / http 仍红(只经 FsPort)', () => {
     expect(bad('cache/candidate-cache.ts', "import fs from 'node:fs';")).toHaveLength(1);
     expect(bad('cache/candidate-cache.ts', "import h from 'node:http';")).toHaveLength(1);
