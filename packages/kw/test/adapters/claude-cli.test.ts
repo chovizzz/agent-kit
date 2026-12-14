@@ -112,6 +112,20 @@ describe('claude-cli:隔离参数(M-CLI-ISOLATION-ARGS)与诱导读取', () => {
     const spec = e.calls.find((c) => !c.args.includes('--version')) as ProcessSpec;
     expect(spec.file).toBe('/opt/claude-stub');
     for (const f of CLI_ISOLATION_ARGS) expect(spec.args).toContain(f);
+    // 独立钉死隔离 argv 前缀(不依赖被测常量本身;删任一旗标 / 值,本断言与常量同时被要求更新)
+    expect(spec.args.slice(0, 9)).toEqual([
+      '-p',
+      '--output-format',
+      'json',
+      '--no-session-persistence',
+      '--strict-mcp-config',
+      '--mcp-config',
+      '{"mcpServers":{}}',
+      '--disable-slash-commands',
+      '--tools',
+    ]);
+    expect(spec.args[9]).toBe('');
+    expect(spec.args.slice(10, 12)).toEqual(['--model', 'm-x']);
     expect(spec.args).toContain('--no-session-persistence');
     expect(spec.args).toContain('--strict-mcp-config');
     expect(spec.args.join(' ')).toContain('--model m-x');

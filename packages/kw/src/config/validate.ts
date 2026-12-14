@@ -624,6 +624,7 @@ export async function validateConfig(text: string, deps: ValidateDeps): Promise<
   } else if (mo['account'] !== undefined) bad('model.account', 'not_for_adapter');
   // claude-cli(恒实验):api_key_env / models / cli 的「缺」留到策略段(X4 在先),这里只做形状
   let cli: { executable_env: string; version: string } | undefined;
+  let cliMissing: string[] = [];
   if (adapter === 'claude-cli') {
     if (mo['api_key_env'] !== undefined)
       api_key_env = str(mo['api_key_env'], 'model.api_key_env', /^[A-Z_][A-Z0-9_]*$/);
@@ -639,20 +640,19 @@ export async function validateConfig(text: string, deps: ValidateDeps): Promise<
     if (mo['cli'] !== undefined) {
       const c = asObj(mo['cli'], 'model.cli');
       noUnknown(c, 'model.cli', ['executable_env', 'version']);
-      if (c['executable_env'] === undefined || c['version'] === undefined)
-        half(
-          ['model.cli.executable_env', 'model.cli.version'].filter(
-            (k) => c[k.slice(10)] === undefined,
+      // 半填 model.cli:缺项推迟到策略段(X4 / X2 在先,与完全不写同一优先级)
+      cliMissing = ['model.cli.executable_env', 'model.cli.version'].filter(
+        (k) => c[k.slice(10)] === undefined,
+      );
+      if (cliMissing.length === 0)
+        cli = {
+          executable_env: asStr(
+            c['executable_env'],
+            'model.cli.executable_env',
+            /^[A-Z_][A-Z0-9_]*$/,
           ),
-        );
-      cli = {
-        executable_env: asStr(
-          c['executable_env'],
-          'model.cli.executable_env',
-          /^[A-Z_][A-Z0-9_]*$/,
-        ),
-        version: asStr(c['version'], 'model.cli.version', /^[0-9A-Za-z][0-9A-Za-z._+-]{0,63}$/),
-      };
+          version: asStr(c['version'], 'model.cli.version', /^[0-9A-Za-z][0-9A-Za-z._+-]{0,63}$/),
+        };
     }
   } else if (mo['cli'] !== undefined) bad('model.cli', 'only_for_claude_cli');
   let fakeRaw: { script: string; judge_script?: string } | undefined;
@@ -843,7 +843,7 @@ export async function validateConfig(text: string, deps: ValidateDeps): Promise<
     const missing: string[] = [];
     if (api_key_env === undefined) missing.push('model.api_key_env');
     if (models === undefined) missing.push('model.models');
-    if (cli === undefined) missing.push('model.cli');
+    if (cli === undefined) missing.push(...(cliMissing.length > 0 ? cliMissing : ['model.cli']));
     if (missing.length > 0) half(missing);
   }
   let fake: ValidatedConfig['model']['fake'];

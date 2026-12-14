@@ -45,6 +45,8 @@ export function normalizeEndpoint(endpoint: string): string | null {
     return null;
   }
   if (u.username !== '' || u.password !== '' || u.hostname === '') return null;
+  // 端口 0 不是合法目的端口:Node 的 http(s).request 会把 0 当缺省回落到 80 / 443(审批绑定与实际连接不一致),一律拒
+  if (u.port === '0') return null;
   const port = u.port !== '' ? u.port : scheme === 'https' ? '443' : '80';
   let path = '';
   if (rest !== '') {

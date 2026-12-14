@@ -24,6 +24,12 @@ describe('依赖闸:cache/', () => {
       '../pipeline/pipeline.js',
       '../publish/store.js',
       '../evidence/verifier.js',
+      '../source/snapshot.js',
+      '../merge/merger.js',
+      '../render/renderer.js',
+      '../chunk/chunker.js',
+      '../config/validate.js',
+      '../eval/judge-run.js',
     ])
       expect(bad('cache/cached-extractor.ts', `import x from '${s}';`), s).toHaveLength(1);
   });

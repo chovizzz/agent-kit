@@ -1,5 +1,6 @@
 import type { Freeze, JudgePair } from './judge-pairs.js';
 import { KwError } from '../ports/errors.js';
+import { isUtcTimestamp } from '../util/utc.js';
 
 /**
  * 语义判定质量报告的判定(CONTRACT §16.6)。纯函数,不调模型、不读文件。
@@ -101,12 +102,13 @@ export function verifyQualityReport(
   if (typeof r['endpoint_origin_sha256'] !== 'string' || !HEX64.test(r['endpoint_origin_sha256']))
     reasons.push('endpoint_origin_sha256_shape');
   if (!isNonNegInt(r['tokens_charged'])) reasons.push('tokens_charged_shape');
-  if (typeof r['run_at'] !== 'string' || !/^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/.test(r['run_at']))
-    reasons.push('run_at_shape');
+  if (typeof r['run_at'] !== 'string' || !isUtcTimestamp(r['run_at'])) reasons.push('run_at_shape');
   if (r['verdict'] !== 'PASS' && r['verdict'] !== 'FAIL') reasons.push('verdict_shape');
 
   // MUTATION-ANCHOR: M-QG-FREEZE-HASH(不核冻结摘要 / 计数 / 阈值)
   if (r['pairs_sha256'] !== freeze.pairs_sha256) reasons.push('pairs_sha256_mismatch');
+  // 报告必须出自冻结时登记的判定提示词版本(换提示词后旧报告不得复用)
+  if (r['prompt_version'] !== freeze.judge_prompt_version) reasons.push('prompt_version_mismatch');
   if (r['n_unsupported'] !== counts.n_unsupported) reasons.push('n_unsupported_mismatch');
   if (r['n_supported'] !== counts.n_supported) reasons.push('n_supported_mismatch');
   const th = r['thresholds'];

@@ -162,6 +162,18 @@ describe('KW2 S2.6 配置:claude-cli 恒实验(仅 fixture + 显式审批)', () 
       (await codeOf(e.validate(gwYaml({ model: noKey, approvals: cliApprovals() })))).code,
     ).toBe('E_CONFIG_HALF');
   });
+  it('半填 model.cli(只给 version):corpus: real -> 仍先报 E_ADAPTER_EXPERIMENTAL(与完全不写同一优先级);fixture -> E_CONFIG_HALF 并点名缺项', async () => {
+    const e = cfgEnv();
+    const half = cliModel('  cli: {version: "9.9.9"}\n');
+    const real = gwYaml({ model: half, approvals: cliApprovals() }).replace(
+      'corpus: fixture',
+      'corpus: real',
+    );
+    expect((await codeOf(e.validate(real))).code).toBe('E_ADAPTER_EXPERIMENTAL');
+    const fx = await codeOf(e.validate(gwYaml({ model: half, approvals: cliApprovals() })));
+    expect(fx.code).toBe('E_CONFIG_HALF');
+    expect(String(fx.detail['missing'])).toBe('model.cli.executable_env');
+  });
   it('没有显式审批 -> E_APPROVAL_MISSING;审批 account 不符 -> E_APPROVAL_DESTINATION;内置夹具审批不对 claude-cli 生效', async () => {
     const e = cfgEnv();
     const none = gwYaml({ model: cliModel(CLI_CFG), approvals: null });

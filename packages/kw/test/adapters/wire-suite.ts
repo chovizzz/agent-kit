@@ -192,6 +192,9 @@ export function runWireSuite(v: Vendor): void {
           usage: UNK,
         });
         expect(dec(raw(429, '{}', { 'retry-after': '0' }))).toMatchObject({ retry_after_ms: 0 });
+        expect(dec(raw(429, '{}', { 'retry-after': '86400' }))).toMatchObject({
+          retry_after_ms: 86_400_000,
+        });
       });
       it('M-HTTP-RETRYAFTER:负 / 小数 / 日期 / 超大 / 空白 / 十六进制 / 缺失 -> 无 retry_after_ms', () => {
         for (const h of [
@@ -199,6 +202,7 @@ export function runWireSuite(v: Vendor): void {
           '1.5',
           'Wed, 21 Oct 2026 07:28:00 GMT',
           '99999999999',
+          '86401',
           ' 2',
           '0x10',
           '1e3',

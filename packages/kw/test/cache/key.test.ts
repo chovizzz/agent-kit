@@ -6,7 +6,7 @@ import { EXTRACT_PROMPT_VERSION } from '../../src/model/extract.js';
 import { sha256Hex } from '../../src/util/hash.js';
 import type { Chunk } from '../../src/ports/types.js';
 
-/** C5.1:键由 10 项构成;各变一项 -> 键变;账号 / 凭据不在键里(构造不出)。 */
+/** C5.1:键由 10 项构成(固定判别 kind: 'extract' + 下面 9 项输入);各变一项 -> 键变;账号 / 凭据不在键里(构造不出)。 */
 const base: ExtractKeyInput = {
   chunk_text_sha256: sha256Hex('块文本'),
   chunker_version: 'ck-1',

@@ -1,6 +1,7 @@
 import { KwError } from '../ports/errors.js';
 import type { FieldName, Verdict } from '../ports/types.js';
 import { sha256Hex } from '../util/hash.js';
+import { isIsoDate } from '../util/utc.js';
 
 /**
  * 语义判定质量对集(CONTRACT §16.6):冻结的合成对集,先核摘要再解析,任何不符 fail-closed(`E_EVAL_JUDGE_PAIRS`)。
@@ -158,12 +159,7 @@ export function parseFreeze(bytes: Uint8Array): Freeze {
     return bad('freeze_digest');
   const v = j['judge_prompt_version'];
   const at = j['frozen_at'];
-  if (
-    typeof v !== 'string' ||
-    v === '' ||
-    typeof at !== 'string' ||
-    !/^\d{4}-\d{2}-\d{2}$/.test(at)
-  )
+  if (typeof v !== 'string' || v === '' || typeof at !== 'string' || !isIsoDate(at))
     return bad('freeze_meta');
   return {
     pairs_sha256: p,

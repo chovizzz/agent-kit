@@ -163,4 +163,16 @@ describe('形状(报告是文件输入)', () => {
     expect(verify({ ...report(), prompt_version: '' }).ok).toBe(false);
     expect(verify({ ...report(), run_at: 'yesterday' }).ok).toBe(false);
   });
+  it('提示词版本与冻结登记不一致 -> FAIL(旧版本报告不得复用)', () => {
+    failsWith(report({ prompt_version: 'kw verify v0' }), 'prompt_version_mismatch');
+  });
+  it.each([
+    '2026-99-99T00:00:00Z',
+    '2026-02-31T00:00:00Z',
+    '2026-12-13T:Z',
+    '2026-12-13T25:00:00Z',
+    '2026-12-13T08:00:00',
+  ])('非法 run_at %s -> FAIL', (t) => {
+    failsWith(report({ run_at: t }), 'run_at_shape');
+  });
 });

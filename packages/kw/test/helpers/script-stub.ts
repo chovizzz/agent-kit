@@ -38,7 +38,7 @@ export async function startScriptStub(kind: Kind, script: ScriptEntry[]): Promis
         res.writeHead(status, { 'content-type': 'application/json' });
         res.end(JSON.stringify(body));
       };
-      if (req.headers[want.name] !== want.value) return send(401, {});
+      if (req.headers[want.name.toLowerCase()] !== want.value) return send(401, {});
       let parsed;
       try {
         parsed = vendor.readReq(JSON.parse(Buffer.concat(parts).toString('utf8')));
@@ -89,9 +89,12 @@ export async function startScriptStub(kind: Kind, script: ScriptEntry[]): Promis
       return st.total;
     },
     close: () =>
-      new Promise<void>((r) => {
+      new Promise<void>((r, j) => {
         server.closeAllConnections();
-        server.close(() => r());
+        // 与 replay-server 同口径:关闭时有失配请求 = 桩没有按预期应答,不能被静默放过
+        server.close(() =>
+          st.unmatched > 0 ? j(new Error(`script-stub: ${st.unmatched} unmatched`)) : r(),
+        );
       }),
   };
 }

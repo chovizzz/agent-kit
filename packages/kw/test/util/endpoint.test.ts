@@ -20,6 +20,12 @@ describe('normalizeEndpoint:审批绑定 = origin + base_path(裁定 9),同一�
   ])('%s -> %s', (i, o) => {
     expect(normalizeEndpoint(i)).toBe(o);
   });
+  it('端口 0 拒绝(Node 会把 0 当缺省回落到 80 / 443,审批绑定与实际连接会不一致)', () => {
+    expect(normalizeEndpoint('https://h.test:0')).toBeNull();
+    expect(normalizeEndpoint('http://h.test:0/v1')).toBeNull();
+    expect(splitEndpoint('https://h.test:0')).toBeNull();
+    expect(normalizeEndpoint('https://h.test:1')).toBe('https://h.test:1');
+  });
   it('缺省端口补全、根路径与无路径等价;不同路径不等价', () => {
     expect(normalizeEndpoint('https://h.test')).toBe(normalizeEndpoint('https://h.test:443/'));
     expect(normalizeEndpoint('https://h.test/v1')).not.toBe(normalizeEndpoint('https://h.test/v2'));

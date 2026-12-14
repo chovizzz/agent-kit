@@ -98,7 +98,7 @@ describe('测试集与开发集不相交(防泄漏;M-QG-SET-LEAK)', () => {
     for (const sel of [
       (p: JudgePair) => norm(p.chunk_text),
       (p: JudgePair) => norm(p.quote),
-      (p: JudgePair) => p.fields.entity ?? '',
+      (p: JudgePair) => norm(p.fields.entity ?? ''),
     ]) {
       const a = new Set(test.map(sel));
       for (const d of dev) expect(a.has(sel(d)), `${d.id}`).toBe(false);
