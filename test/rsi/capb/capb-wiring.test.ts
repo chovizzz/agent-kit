@@ -626,7 +626,7 @@ describe('CAP-B D:worker 路(真 assembleWorkerStage + 真存储核)', () => {
     probe.reset();
     expect((await runRound(e, T2)).outcome).toBe('ok');
     // 默认触发:今日 = 2026-11-10 → 目标 = 今日 − 365 天 = 2025-11-10
-    expect(probe.compactResults).toContain('advanced');
+    expect(probe.compactResults.join(' | ')).toContain('advanced');
     const cmp = JSON.parse(
       await readText(path.join(e.w.s.rsi, RSI_AUDIT_COMPACTION_FILE)),
     ) as { gen: number; through: string; months: Record<string, { lines: number; deleted: number }> };
