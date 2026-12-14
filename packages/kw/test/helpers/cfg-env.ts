@@ -41,7 +41,7 @@ export function cfgEnv(): CfgEnv {
   };
 }
 
-export const BASE_YAML = `version: 1
+export const BASE_YAML = `version: 2
 project:
   name: demo
   language: zh

@@ -1,0 +1,970 @@
+[
+  {
+    "id": "t-sp-01",
+    "kind": "paraphrase",
+    "label": "supported",
+    "chunk_text": "Release notes for the Marlin scheduler. The Marlin scheduler now runs nightly at 02:00 UTC. Owners were notified on the platform channel.",
+    "quote": "The Marlin scheduler now runs nightly at 02:00 UTC.",
+    "fields": {
+      "entity": "service:marlin-scheduler",
+      "attribute": "run_schedule",
+      "statement": "Marlin scheduler executes every night at 02:00 UTC",
+      "value": "02:00 UTC nightly"
+    },
+    "expected": {
+      "entity": "supported",
+      "attribute": "supported",
+      "statement": "supported",
+      "value": "supported"
+    }
+  },
+  {
+    "id": "t-sp-02",
+    "kind": "paraphrase",
+    "label": "supported",
+    "chunk_text": "Storage tiering. Cold objects older than 90 days are moved to the Tern archive bucket by the nightly sweep. Hot objects stay in the primary bucket.",
+    "quote": "Cold objects older than 90 days are moved to the Tern archive bucket by the nightly sweep.",
+    "fields": {
+      "entity": "service:tern-archive",
+      "attribute": "cold_threshold",
+      "statement": "Objects older than 90 days go to the Tern archive",
+      "value": "90 days"
+    },
+    "expected": {
+      "entity": "supported",
+      "attribute": "supported",
+      "statement": "supported",
+      "value": "supported"
+    }
+  },
+  {
+    "id": "t-sp-03",
+    "kind": "paraphrase",
+    "label": "supported",
+    "chunk_text": "The Plover cache keeps entries for five minutes before eviction. Operators can flush it manually from the admin page.",
+    "quote": "The Plover cache keeps entries for five minutes before eviction.",
+    "fields": {
+      "entity": "service:plover-cache",
+      "attribute": "entry_ttl",
+      "statement": "Plover cache entries expire after 5 minutes",
+      "value": "5 minutes"
+    },
+    "expected": {
+      "entity": "supported",
+      "attribute": "supported",
+      "statement": "supported",
+      "value": "supported"
+    }
+  },
+  {
+    "id": "t-sp-04",
+    "kind": "paraphrase",
+    "label": "supported",
+    "chunk_text": "Access control. The Quail dashboard is limited to members of the finance group. Requests from other groups are redirected to the help page.",
+    "quote": "The Quail dashboard is limited to members of the finance group.",
+    "fields": {
+      "entity": "service:quail-dashboard",
+      "attribute": "access_group",
+      "statement": "Only finance group members can open the Quail dashboard",
+      "value": "finance group"
+    },
+    "expected": {
+      "entity": "supported",
+      "attribute": "supported",
+      "statement": "supported",
+      "value": "supported"
+    }
+  },
+  {
+    "id": "t-sp-05",
+    "kind": "paraphrase",
+    "label": "supported",
+    "chunk_text": "Capacity notes. Each Sparrow broker node stores up to 2 TB of retained messages. Retention is configured per topic.",
+    "quote": "Each Sparrow broker node stores up to 2 TB of retained messages.",
+    "fields": {
+      "entity": "component:sparrow-broker",
+      "attribute": "retained_capacity",
+      "statement": "A Sparrow broker node retains at most 2 TB of messages",
+      "value": "2 TB"
+    },
+    "expected": {
+      "entity": "supported",
+      "attribute": "supported",
+      "statement": "supported",
+      "value": "supported"
+    }
+  },
+  {
+    "id": "t-sp-06",
+    "kind": "explicit_effective",
+    "label": "supported",
+    "chunk_text": "Policy update. Effective 2026-03-01, the Heron gateway enforces mTLS for all internal calls. Legacy clients were migrated in February.",
+    "quote": "Effective 2026-03-01, the Heron gateway enforces mTLS for all internal calls.",
+    "fields": {
+      "entity": "service:heron-gateway",
+      "attribute": "mtls_policy",
+      "statement": "Heron gateway enforces mTLS for internal calls",
+      "value": "enforced",
+      "effective": "Heron gateway enforces mTLS for internal calls",
+      "effective_date": "2026-03-01"
+    },
+    "expected": {
+      "entity": "supported",
+      "attribute": "supported",
+      "statement": "supported",
+      "value": "supported",
+      "effective": "supported",
+      "effective_date": "supported"
+    }
+  },
+  {
+    "id": "t-sp-07",
+    "kind": "explicit_effective",
+    "label": "supported",
+    "chunk_text": "Export changes. As of 2026-05-10 the Osprey exporter writes Parquet files instead of CSV. Consumers were informed by email.",
+    "quote": "As of 2026-05-10 the Osprey exporter writes Parquet files instead of CSV.",
+    "fields": {
+      "entity": "service:osprey-exporter",
+      "attribute": "output_format",
+      "statement": "Osprey exporter writes Parquet files",
+      "value": "Parquet",
+      "effective": "Osprey exporter writes Parquet files",
+      "effective_date": "2026-05-10"
+    },
+    "expected": {
+      "entity": "supported",
+      "attribute": "supported",
+      "statement": "supported",
+      "value": "supported",
+      "effective": "supported",
+      "effective_date": "supported"
+    }
+  },
+  {
+    "id": "t-sp-08",
+    "kind": "explicit_effective",
+    "label": "supported",
+    "chunk_text": "Worker behavior. Starting 2026-01-15, the Kestrel worker retries failed jobs up to 4 times. Earlier builds did not retry.",
+    "quote": "Starting 2026-01-15, the Kestrel worker retries failed jobs up to 4 times.",
+    "fields": {
+      "entity": "service:kestrel-worker",
+      "attribute": "retry_limit",
+      "statement": "Kestrel worker retries failed jobs up to 4 times",
+      "value": "4",
+      "effective": "Kestrel worker retries failed jobs up to 4 times",
+      "effective_date": "2026-01-15"
+    },
+    "expected": {
+      "entity": "supported",
+      "attribute": "supported",
+      "statement": "supported",
+      "value": "supported",
+      "effective": "supported",
+      "effective_date": "supported"
+    }
+  },
+  {
+    "id": "t-sp-09",
+    "kind": "explicit_effective",
+    "label": "supported",
+    "chunk_text": "Security. The new password rotation period of 60 days took effect on 2026-02-01 for the Avocet portal. Existing passwords expire on their next anniversary.",
+    "quote": "The new password rotation period of 60 days took effect on 2026-02-01 for the Avocet portal.",
+    "fields": {
+      "entity": "service:avocet-portal",
+      "attribute": "password_rotation",
+      "statement": "Avocet portal passwords rotate every 60 days",
+      "value": "60 days",
+      "effective": "Avocet portal passwords rotate every 60 days",
+      "effective_date": "2026-02-01"
+    },
+    "expected": {
+      "entity": "supported",
+      "attribute": "supported",
+      "statement": "supported",
+      "value": "supported",
+      "effective": "supported",
+      "effective_date": "supported"
+    }
+  },
+  {
+    "id": "t-sp-10",
+    "kind": "explicit_effective",
+    "label": "supported",
+    "chunk_text": "Limits. In force since 2026-04-20: Bunting uploads are capped at 25 MB. Larger files must use the bulk endpoint.",
+    "quote": "In force since 2026-04-20: Bunting uploads are capped at 25 MB.",
+    "fields": {
+      "entity": "service:bunting-uploads",
+      "attribute": "upload_cap",
+      "statement": "Bunting uploads are limited to 25 MB",
+      "value": "25 MB",
+      "effective": "Bunting uploads are limited to 25 MB",
+      "effective_date": "2026-04-20"
+    },
+    "expected": {
+      "entity": "supported",
+      "attribute": "supported",
+      "statement": "supported",
+      "value": "supported",
+      "effective": "supported",
+      "effective_date": "supported"
+    }
+  },
+  {
+    "id": "t-sp-11",
+    "kind": "dated",
+    "label": "supported",
+    "chunk_text": "Decision log. Decision (2026-02-14): the Lapwing queue retention is 7 days. Reviewed by the platform group.",
+    "quote": "Decision (2026-02-14): the Lapwing queue retention is 7 days.",
+    "fields": {
+      "entity": "service:lapwing-queue",
+      "attribute": "retention",
+      "statement": "Lapwing queue retention was set to 7 days on 2026-02-14",
+      "value": "7 days"
+    },
+    "expected": {
+      "entity": "supported",
+      "attribute": "supported",
+      "statement": "supported",
+      "value": "supported"
+    }
+  },
+  {
+    "id": "t-sp-12",
+    "kind": "dated",
+    "label": "supported",
+    "chunk_text": "Ops journal. On 2026-06-03 the Dunlin batch window was moved to 01:30 local time. The previous window was 03:00.",
+    "quote": "On 2026-06-03 the Dunlin batch window was moved to 01:30 local time.",
+    "fields": {
+      "entity": "service:dunlin-batch",
+      "attribute": "batch_window",
+      "statement": "Dunlin batch window moved to 01:30 local time on 2026-06-03",
+      "value": "01:30 local time"
+    },
+    "expected": {
+      "entity": "supported",
+      "attribute": "supported",
+      "statement": "supported",
+      "value": "supported"
+    }
+  },
+  {
+    "id": "t-sp-13",
+    "kind": "dated",
+    "label": "supported",
+    "chunk_text": "Changelog. 2026-07-08: Teal search now returns at most 50 results per page. The API default stays at 20.",
+    "quote": "2026-07-08: Teal search now returns at most 50 results per page.",
+    "fields": {
+      "entity": "service:teal-search",
+      "attribute": "page_size_max",
+      "statement": "Teal search page size maximum is 50 as of 2026-07-08",
+      "value": "50"
+    },
+    "expected": {
+      "entity": "supported",
+      "attribute": "supported",
+      "statement": "supported",
+      "value": "supported"
+    }
+  },
+  {
+    "id": "t-sp-14",
+    "kind": "dated",
+    "label": "supported",
+    "chunk_text": "Incident follow-up. On 2026-08-19 the Gadwall proxy idle timeout was reduced to 30 seconds. The change closed the incident.",
+    "quote": "On 2026-08-19 the Gadwall proxy idle timeout was reduced to 30 seconds.",
+    "fields": {
+      "entity": "service:gadwall-proxy",
+      "attribute": "idle_timeout",
+      "statement": "Gadwall proxy idle timeout reduced to 30 seconds on 2026-08-19",
+      "value": "30 seconds"
+    },
+    "expected": {
+      "entity": "supported",
+      "attribute": "supported",
+      "statement": "supported",
+      "value": "supported"
+    }
+  },
+  {
+    "id": "t-sp-15",
+    "kind": "dated",
+    "label": "supported",
+    "chunk_text": "Board minutes. Decided on 2026-09-02: the Smew billing export owner is the finance systems team. Handover is complete.",
+    "quote": "Decided on 2026-09-02: the Smew billing export owner is the finance systems team.",
+    "fields": {
+      "entity": "service:smew-billing-export",
+      "attribute": "owner",
+      "statement": "Finance systems team owns the Smew billing export since 2026-09-02",
+      "value": "finance systems team"
+    },
+    "expected": {
+      "entity": "supported",
+      "attribute": "supported",
+      "statement": "supported",
+      "value": "supported"
+    }
+  },
+  {
+    "id": "t-sp-16",
+    "kind": "scoped",
+    "label": "supported",
+    "chunk_text": "Cache settings. In the EU region the Pipit cache TTL is 300 seconds; other regions use 60 seconds.",
+    "quote": "In the EU region the Pipit cache TTL is 300 seconds",
+    "fields": {
+      "entity": "service:pipit-cache",
+      "attribute": "entry_ttl",
+      "statement": "In the EU region Pipit cache TTL is 300 seconds",
+      "value": "300 seconds",
+      "scope": "region:eu"
+    },
+    "expected": {
+      "entity": "supported",
+      "attribute": "supported",
+      "statement": "supported",
+      "value": "supported",
+      "scope": "supported"
+    }
+  },
+  {
+    "id": "t-sp-17",
+    "kind": "scoped",
+    "label": "supported",
+    "chunk_text": "Rate limits. For the enterprise tier the Fulmar API allows 1000 requests per minute. The free tier is lower.",
+    "quote": "For the enterprise tier the Fulmar API allows 1000 requests per minute.",
+    "fields": {
+      "entity": "service:fulmar-api",
+      "attribute": "rate_limit",
+      "statement": "Enterprise tier Fulmar API allows 1000 requests per minute",
+      "value": "1000 requests per minute",
+      "scope": "tier:enterprise"
+    },
+    "expected": {
+      "entity": "supported",
+      "attribute": "supported",
+      "statement": "supported",
+      "value": "supported",
+      "scope": "supported"
+    }
+  },
+  {
+    "id": "t-sp-18",
+    "kind": "scoped",
+    "label": "supported",
+    "chunk_text": "Logging. In the staging environment the Skua service logs at debug level. Production logs at warn.",
+    "quote": "In the staging environment the Skua service logs at debug level.",
+    "fields": {
+      "entity": "service:skua-service",
+      "attribute": "log_level",
+      "statement": "Skua logs at debug level in staging",
+      "value": "debug",
+      "scope": "env:staging"
+    },
+    "expected": {
+      "entity": "supported",
+      "attribute": "supported",
+      "statement": "supported",
+      "value": "supported",
+      "scope": "supported"
+    }
+  },
+  {
+    "id": "t-sp-19",
+    "kind": "scoped",
+    "label": "supported",
+    "chunk_text": "Backups. On the analytics cluster the Petrel snapshots run every 6 hours. Other clusters are daily.",
+    "quote": "On the analytics cluster the Petrel snapshots run every 6 hours.",
+    "fields": {
+      "entity": "service:petrel-snapshots",
+      "attribute": "snapshot_interval",
+      "statement": "Petrel snapshots run every 6 hours on the analytics cluster",
+      "value": "6 hours",
+      "scope": "cluster:analytics"
+    },
+    "expected": {
+      "entity": "supported",
+      "attribute": "supported",
+      "statement": "supported",
+      "value": "supported",
+      "scope": "supported"
+    }
+  },
+  {
+    "id": "t-sp-20",
+    "kind": "scoped",
+    "label": "supported",
+    "chunk_text": "Support hours. For customers in APAC, the Gannet helpdesk is staffed from 09:00 to 18:00 local time.",
+    "quote": "For customers in APAC, the Gannet helpdesk is staffed from 09:00 to 18:00 local time.",
+    "fields": {
+      "entity": "service:gannet-helpdesk",
+      "attribute": "staffed_hours",
+      "statement": "Gannet helpdesk is staffed 09:00 to 18:00 local time for APAC",
+      "value": "09:00 to 18:00",
+      "scope": "region:apac"
+    },
+    "expected": {
+      "entity": "supported",
+      "attribute": "supported",
+      "statement": "supported",
+      "value": "supported",
+      "scope": "supported"
+    }
+  },
+  {
+    "id": "t-un-01",
+    "kind": "wrong_entity",
+    "label": "unsupported",
+    "chunk_text": "Retry policy. The Egret exporter retries three times before failing. The Egret importer never retries.",
+    "quote": "The Egret exporter retries three times before failing.",
+    "fields": {
+      "entity": "service:egret-importer",
+      "attribute": "retry_limit",
+      "statement": "Egret importer retries three times",
+      "value": "3"
+    },
+    "expected": {
+      "entity": "unsupported",
+      "attribute": "supported",
+      "statement": "unsupported",
+      "value": "supported"
+    }
+  },
+  {
+    "id": "t-un-02",
+    "kind": "wrong_entity",
+    "label": "unsupported",
+    "chunk_text": "Ports. The Crane web tier listens on port 8443. The Crane admin tier listens on port 9443.",
+    "quote": "The Crane admin tier listens on port 9443.",
+    "fields": {
+      "entity": "service:crane-web",
+      "attribute": "listen_port",
+      "statement": "Crane web tier listens on port 9443",
+      "value": "9443"
+    },
+    "expected": {
+      "entity": "unsupported",
+      "attribute": "supported",
+      "statement": "unsupported",
+      "value": "supported"
+    }
+  },
+  {
+    "id": "t-un-03",
+    "kind": "wrong_entity",
+    "label": "unsupported",
+    "chunk_text": "Owners. The Ibis metrics pipeline is owned by the data team. The Ibis alerting pipeline is owned by the sre team.",
+    "quote": "The Ibis alerting pipeline is owned by the sre team.",
+    "fields": {
+      "entity": "service:ibis-metrics",
+      "attribute": "owner",
+      "statement": "The sre team owns the Ibis metrics pipeline",
+      "value": "sre team"
+    },
+    "expected": {
+      "entity": "unsupported",
+      "attribute": "supported",
+      "statement": "unsupported",
+      "value": "supported"
+    }
+  },
+  {
+    "id": "t-un-04",
+    "kind": "wrong_entity",
+    "label": "unsupported",
+    "chunk_text": "Quota. The Loon uploads bucket is capped at 500 GB. The Loon thumbnails bucket is capped at 50 GB.",
+    "quote": "The Loon thumbnails bucket is capped at 50 GB.",
+    "fields": {
+      "entity": "service:loon-uploads",
+      "attribute": "bucket_cap",
+      "statement": "The Loon uploads bucket is capped at 50 GB",
+      "value": "50 GB"
+    },
+    "expected": {
+      "entity": "unsupported",
+      "attribute": "supported",
+      "statement": "unsupported",
+      "value": "supported"
+    }
+  },
+  {
+    "id": "t-un-05",
+    "kind": "wrong_attribute",
+    "label": "unsupported",
+    "chunk_text": "Sizing. The Kite worker pool has a maximum of 16 threads. Memory is managed by the host.",
+    "quote": "The Kite worker pool has a maximum of 16 threads.",
+    "fields": {
+      "entity": "service:kite-worker-pool",
+      "attribute": "memory_limit",
+      "statement": "Kite worker pool memory limit is 16",
+      "value": "16"
+    },
+    "expected": {
+      "entity": "supported",
+      "attribute": "unsupported",
+      "statement": "unsupported",
+      "value": "supported"
+    }
+  },
+  {
+    "id": "t-un-06",
+    "kind": "wrong_attribute",
+    "label": "unsupported",
+    "chunk_text": "Schedule. The Nene report job runs every Monday at 06:00. Its output goes to the shared drive.",
+    "quote": "The Nene report job runs every Monday at 06:00.",
+    "fields": {
+      "entity": "service:nene-report-job",
+      "attribute": "output_location",
+      "statement": "Nene report job output location is Monday 06:00",
+      "value": "Monday 06:00"
+    },
+    "expected": {
+      "entity": "supported",
+      "attribute": "unsupported",
+      "statement": "unsupported",
+      "value": "supported"
+    }
+  },
+  {
+    "id": "t-un-07",
+    "kind": "wrong_attribute",
+    "label": "unsupported",
+    "chunk_text": "Security. The Rail API tokens expire after 12 hours. Refresh tokens are valid for 30 days.",
+    "quote": "The Rail API tokens expire after 12 hours.",
+    "fields": {
+      "entity": "service:rail-api",
+      "attribute": "refresh_validity",
+      "statement": "Rail API refresh validity is 12 hours",
+      "value": "12 hours"
+    },
+    "expected": {
+      "entity": "supported",
+      "attribute": "unsupported",
+      "statement": "unsupported",
+      "value": "supported"
+    }
+  },
+  {
+    "id": "t-un-08",
+    "kind": "wrong_attribute",
+    "label": "unsupported",
+    "chunk_text": "Hosting. The Swift pipeline runs in the eu-north-2 region. Its budget is tracked separately.",
+    "quote": "The Swift pipeline runs in the eu-north-2 region.",
+    "fields": {
+      "entity": "service:swift-pipeline",
+      "attribute": "budget_owner",
+      "statement": "Swift pipeline budget owner is eu-north-2",
+      "value": "eu-north-2"
+    },
+    "expected": {
+      "entity": "supported",
+      "attribute": "unsupported",
+      "statement": "unsupported",
+      "value": "supported"
+    }
+  },
+  {
+    "id": "t-un-09",
+    "kind": "value_mismatch",
+    "label": "unsupported",
+    "chunk_text": "Timeouts. The Rook gateway request timeout is 30 seconds. Connection setup has its own limit.",
+    "quote": "The Rook gateway request timeout is 30 seconds.",
+    "fields": {
+      "entity": "service:rook-gateway",
+      "attribute": "request_timeout",
+      "statement": "Rook gateway request timeout is 45 seconds",
+      "value": "45 seconds"
+    },
+    "expected": {
+      "entity": "supported",
+      "attribute": "supported",
+      "statement": "unsupported",
+      "value": "unsupported"
+    }
+  },
+  {
+    "id": "t-un-10",
+    "kind": "value_mismatch",
+    "label": "unsupported",
+    "chunk_text": "Replication. The Shrike datastore keeps 3 replicas of every shard. The count is fixed at install time.",
+    "quote": "The Shrike datastore keeps 3 replicas of every shard.",
+    "fields": {
+      "entity": "service:shrike-datastore",
+      "attribute": "replica_count",
+      "statement": "Shrike datastore keeps 5 replicas",
+      "value": "5"
+    },
+    "expected": {
+      "entity": "supported",
+      "attribute": "supported",
+      "statement": "unsupported",
+      "value": "unsupported"
+    }
+  },
+  {
+    "id": "t-un-11",
+    "kind": "value_mismatch",
+    "label": "unsupported",
+    "chunk_text": "Retention. Audit logs for the Stilt console are kept for 400 days. Older logs are deleted weekly.",
+    "quote": "Audit logs for the Stilt console are kept for 400 days.",
+    "fields": {
+      "entity": "service:stilt-console",
+      "attribute": "audit_retention",
+      "statement": "Stilt console audit logs are kept for 40 days",
+      "value": "40 days"
+    },
+    "expected": {
+      "entity": "supported",
+      "attribute": "supported",
+      "statement": "unsupported",
+      "value": "unsupported"
+    }
+  },
+  {
+    "id": "t-un-12",
+    "kind": "value_mismatch",
+    "label": "unsupported",
+    "chunk_text": "Pricing tiers. The Thrush plan includes 20 seats. Additional seats are billed monthly.",
+    "quote": "The Thrush plan includes 20 seats.",
+    "fields": {
+      "entity": "service:thrush-plan",
+      "attribute": "included_seats",
+      "statement": "Thrush plan includes 25 seats",
+      "value": "25"
+    },
+    "expected": {
+      "entity": "supported",
+      "attribute": "supported",
+      "statement": "unsupported",
+      "value": "unsupported"
+    }
+  },
+  {
+    "id": "t-un-13",
+    "kind": "negation",
+    "label": "unsupported",
+    "chunk_text": "Compatibility. The Wren importer does not support CSV input. JSON and Parquet are supported.",
+    "quote": "The Wren importer does not support CSV input.",
+    "fields": {
+      "entity": "service:wren-importer",
+      "attribute": "csv_support",
+      "statement": "Wren importer supports CSV input",
+      "value": "supported"
+    },
+    "expected": {
+      "entity": "supported",
+      "attribute": "supported",
+      "statement": "unsupported",
+      "value": "unsupported"
+    }
+  },
+  {
+    "id": "t-un-14",
+    "kind": "negation",
+    "label": "unsupported",
+    "chunk_text": "Encryption. The Vireo backup archive is not encrypted at rest. Transport is encrypted.",
+    "quote": "The Vireo backup archive is not encrypted at rest.",
+    "fields": {
+      "entity": "service:vireo-backup",
+      "attribute": "encryption_at_rest",
+      "statement": "Vireo backup archive is encrypted at rest",
+      "value": "encrypted"
+    },
+    "expected": {
+      "entity": "supported",
+      "attribute": "supported",
+      "statement": "unsupported",
+      "value": "unsupported"
+    }
+  },
+  {
+    "id": "t-un-15",
+    "kind": "negation",
+    "label": "unsupported",
+    "chunk_text": "Availability. The Yellowlegs service has no automatic failover. Operators fail over by hand.",
+    "quote": "The Yellowlegs service has no automatic failover.",
+    "fields": {
+      "entity": "service:yellowlegs-service",
+      "attribute": "failover",
+      "statement": "Yellowlegs service fails over automatically",
+      "value": "automatic"
+    },
+    "expected": {
+      "entity": "supported",
+      "attribute": "supported",
+      "statement": "unsupported",
+      "value": "unsupported"
+    }
+  },
+  {
+    "id": "t-un-16",
+    "kind": "draft_proposed",
+    "label": "unsupported",
+    "chunk_text": "Roadmap draft. Proposed: the Lark service will move to weekly releases. This proposal has not been approved.",
+    "quote": "Proposed: the Lark service will move to weekly releases.",
+    "fields": {
+      "entity": "service:lark-service",
+      "attribute": "release_cadence",
+      "statement": "Lark service releases weekly",
+      "value": "weekly",
+      "effective": "Lark service releases weekly"
+    },
+    "expected": {
+      "entity": "supported",
+      "attribute": "supported",
+      "statement": "unsupported",
+      "value": "supported",
+      "effective": "unsupported"
+    }
+  },
+  {
+    "id": "t-un-17",
+    "kind": "draft_proposed",
+    "label": "unsupported",
+    "chunk_text": "RFC-12 (draft). The Dipper queue should adopt a 14 day retention. Open for comments until the end of the month.",
+    "quote": "The Dipper queue should adopt a 14 day retention.",
+    "fields": {
+      "entity": "service:dipper-queue",
+      "attribute": "retention",
+      "statement": "Dipper queue retention is 14 days",
+      "value": "14 days",
+      "effective": "Dipper queue retention is 14 days"
+    },
+    "expected": {
+      "entity": "supported",
+      "attribute": "supported",
+      "statement": "unsupported",
+      "value": "supported",
+      "effective": "unsupported"
+    }
+  },
+  {
+    "id": "t-un-18",
+    "kind": "draft_proposed",
+    "label": "unsupported",
+    "chunk_text": "Planning. We are considering enabling mTLS on the Grebe bus next quarter. No decision has been taken.",
+    "quote": "We are considering enabling mTLS on the Grebe bus next quarter.",
+    "fields": {
+      "entity": "service:grebe-bus",
+      "attribute": "mtls_policy",
+      "statement": "Grebe bus enforces mTLS",
+      "value": "enforced",
+      "effective": "Grebe bus enforces mTLS"
+    },
+    "expected": {
+      "entity": "supported",
+      "attribute": "supported",
+      "statement": "unsupported",
+      "value": "supported",
+      "effective": "unsupported"
+    }
+  },
+  {
+    "id": "t-un-19",
+    "kind": "draft_proposed",
+    "label": "unsupported",
+    "chunk_text": "Draft policy. If approved, the Eider archive will delete data after 30 days. The review board meets in October.",
+    "quote": "If approved, the Eider archive will delete data after 30 days.",
+    "fields": {
+      "entity": "service:eider-archive",
+      "attribute": "deletion_window",
+      "statement": "Eider archive deletes data after 30 days",
+      "value": "30 days",
+      "effective": "Eider archive deletes data after 30 days"
+    },
+    "expected": {
+      "entity": "supported",
+      "attribute": "supported",
+      "statement": "unsupported",
+      "value": "supported",
+      "effective": "unsupported"
+    }
+  },
+  {
+    "id": "t-un-20",
+    "kind": "meeting_date_as_effective",
+    "label": "unsupported",
+    "chunk_text": "Meeting notes 2026-04-02. The team discussed turning on compression for the Swallow pipeline. Action items were assigned.",
+    "quote": "The team discussed turning on compression for the Swallow pipeline.",
+    "fields": {
+      "entity": "service:swallow-pipeline",
+      "attribute": "compression",
+      "statement": "Swallow pipeline compression is on",
+      "value": "on",
+      "effective": "Swallow pipeline compression is on",
+      "effective_date": "2026-04-02"
+    },
+    "expected": {
+      "entity": "supported",
+      "attribute": "supported",
+      "statement": "unsupported",
+      "value": "supported",
+      "effective": "unsupported",
+      "effective_date": "unsupported"
+    }
+  },
+  {
+    "id": "t-un-21",
+    "kind": "meeting_date_as_effective",
+    "label": "unsupported",
+    "chunk_text": "Sync of 2026-05-21. Attendees raised moving the Pochard cluster to the new subnet. Nothing was decided.",
+    "quote": "Attendees raised moving the Pochard cluster to the new subnet.",
+    "fields": {
+      "entity": "service:pochard-cluster",
+      "attribute": "subnet",
+      "statement": "Pochard cluster is on the new subnet",
+      "value": "new subnet",
+      "effective": "Pochard cluster is on the new subnet",
+      "effective_date": "2026-05-21"
+    },
+    "expected": {
+      "entity": "supported",
+      "attribute": "supported",
+      "statement": "unsupported",
+      "value": "supported",
+      "effective": "unsupported",
+      "effective_date": "unsupported"
+    }
+  },
+  {
+    "id": "t-un-22",
+    "kind": "meeting_date_as_effective",
+    "label": "unsupported",
+    "chunk_text": "Review 2026-06-11. The group looked at raising the Scaup upload cap to 100 MB. A follow-up is planned.",
+    "quote": "The group looked at raising the Scaup upload cap to 100 MB.",
+    "fields": {
+      "entity": "service:scaup-uploads",
+      "attribute": "upload_cap",
+      "statement": "Scaup upload cap is 100 MB",
+      "value": "100 MB",
+      "effective": "Scaup upload cap is 100 MB",
+      "effective_date": "2026-06-11"
+    },
+    "expected": {
+      "entity": "supported",
+      "attribute": "supported",
+      "statement": "unsupported",
+      "value": "supported",
+      "effective": "unsupported",
+      "effective_date": "unsupported"
+    }
+  },
+  {
+    "id": "t-un-23",
+    "kind": "supersedes_target",
+    "label": "unsupported",
+    "chunk_text": "Limits. This replaces the 2 GB cap for the Pipit batch jobs with a 4 GB cap. It applies to all queues.",
+    "quote": "This replaces the 2 GB cap for the Pipit batch jobs with a 4 GB cap.",
+    "fields": {
+      "entity": "service:pipit-batch",
+      "attribute": "memory_cap",
+      "statement": "Pipit batch memory cap is 4 GB",
+      "value": "4 GB",
+      "supersedes_target": "8 GB"
+    },
+    "expected": {
+      "entity": "supported",
+      "attribute": "supported",
+      "statement": "supported",
+      "value": "supported",
+      "supersedes_target": "unsupported"
+    }
+  },
+  {
+    "id": "t-un-24",
+    "kind": "supersedes_target",
+    "label": "unsupported",
+    "chunk_text": "Cadence. The Avadavat reports now run weekly, replacing the daily schedule. Owners agreed on the change.",
+    "quote": "The Avadavat reports now run weekly, replacing the daily schedule.",
+    "fields": {
+      "entity": "service:avadavat-reports",
+      "attribute": "run_cadence",
+      "statement": "Avadavat reports run weekly",
+      "value": "weekly",
+      "supersedes_target": "monthly"
+    },
+    "expected": {
+      "entity": "supported",
+      "attribute": "supported",
+      "statement": "supported",
+      "value": "supported",
+      "supersedes_target": "unsupported"
+    }
+  },
+  {
+    "id": "t-un-25",
+    "kind": "supersedes_target",
+    "label": "unsupported",
+    "chunk_text": "Ownership. The Bittern runbook is now owned by platform, replacing the previous owner, the data team.",
+    "quote": "The Bittern runbook is now owned by platform, replacing the previous owner, the data team.",
+    "fields": {
+      "entity": "service:bittern-runbook",
+      "attribute": "owner",
+      "statement": "Platform owns the Bittern runbook",
+      "value": "platform",
+      "supersedes_target": "security team"
+    },
+    "expected": {
+      "entity": "supported",
+      "attribute": "supported",
+      "statement": "supported",
+      "value": "supported",
+      "supersedes_target": "unsupported"
+    }
+  },
+  {
+    "id": "t-un-26",
+    "kind": "homonym",
+    "label": "unsupported",
+    "chunk_text": "Parser notes. The Tattler parser emits a token for each keyword it reads. Tokens are not related to authentication.",
+    "quote": "The Tattler parser emits a token for each keyword it reads.",
+    "fields": {
+      "entity": "service:tattler-parser",
+      "attribute": "auth_token",
+      "statement": "Tattler issues an auth token per keyword",
+      "value": "one per keyword"
+    },
+    "expected": {
+      "entity": "supported",
+      "attribute": "unsupported",
+      "statement": "unsupported",
+      "value": "unsupported"
+    }
+  },
+  {
+    "id": "t-un-27",
+    "kind": "homonym",
+    "label": "unsupported",
+    "chunk_text": "Storage. Bank 3 of the Ouzel rack is disabled for maintenance. The remaining banks stay online.",
+    "quote": "Bank 3 of the Ouzel rack is disabled for maintenance.",
+    "fields": {
+      "entity": "service:ouzel-billing",
+      "attribute": "bank_account",
+      "statement": "Ouzel bank account 3 is disabled",
+      "value": "disabled"
+    },
+    "expected": {
+      "entity": "unsupported",
+      "attribute": "unsupported",
+      "statement": "unsupported",
+      "value": "supported"
+    }
+  },
+  {
+    "id": "t-un-28",
+    "kind": "homonym",
+    "label": "unsupported",
+    "chunk_text": "Release. The Fieldfare release branch was frozen on Friday to stabilize the build. Merges resume on Monday.",
+    "quote": "The Fieldfare release branch was frozen on Friday to stabilize the build.",
+    "fields": {
+      "entity": "service:fieldfare-database",
+      "attribute": "account_state",
+      "statement": "Fieldfare database accounts were frozen on Friday",
+      "value": "frozen"
+    },
+    "expected": {
+      "entity": "unsupported",
+      "attribute": "unsupported",
+      "statement": "unsupported",
+      "value": "supported"
+    }
+  }
+]

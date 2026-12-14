@@ -2,6 +2,7 @@ import { KwError } from '../ports/errors.js';
 import type { ReleaseJson } from '../render/types.js';
 import type { Anchor } from './types.js';
 import { canonicalJson, sha256Hex } from '../util/hash.js';
+import { isReadableContractVersion } from '../util/versions.js';
 
 const SHA = /^[0-9a-f]{64}$/;
 const isNat = (n: unknown): n is number =>
@@ -34,7 +35,8 @@ export function parseReleaseJson(bytes: Uint8Array): ReleaseJson {
     if (!isNat(v)) throw tampered(`release_json_${k}`);
     return v;
   };
-  if (o['kw_contract'] !== 1) throw tampered('release_json_kw_contract');
+  const contract = o['kw_contract'];
+  if (!isReadableContractVersion(contract)) throw tampered('release_json_kw_contract');
   const filesRaw = o['files'];
   if (!Array.isArray(filesRaw)) throw tampered('release_json_files');
   const seen = new Set<string>();
@@ -69,7 +71,7 @@ export function parseReleaseJson(bytes: Uint8Array): ReleaseJson {
   const sha = str('release_sha256');
   if (!SHA.test(sha)) throw tampered('release_json_release_sha256');
   return {
-    kw_contract: 1,
+    kw_contract: contract,
     release_id: str('release_id'),
     snapshot_id: str('snapshot_id'),
     generation: nat('generation'),

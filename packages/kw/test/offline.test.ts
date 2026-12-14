@@ -43,14 +43,9 @@ describe('断网断言:打桩确实生效(否则「全套仍绿」不证明任�
   it('全局 fetch 抛 OFFLINE', () => {
     expect(() => fetch(loopUrl('http'))).toThrow(OFFLINE_MESSAGE);
   });
-  it('src/ 不引用任何网络 / 子进程模块(与依赖闸互证:包本身不需要它们)', async () => {
-    const { srcFiles, importsOf } = await import('./helpers/deps.js');
-    const hit = srcFiles().flatMap((f) =>
-      importsOf(f.text).filter((s) =>
-        /^(node:)?(net|http|https|dns|child_process|tls|dgram)$/.test(s),
-      ),
-    );
-    expect(hit).toEqual([]);
+  it('src/ 不引用任何网络 / 子进程模块(与依赖闸互证:包本身不需要它们;KW2 裁定 3:仅 NET_ALLOW 的两个驱动文件各自的模块例外,负例见 gates/net-allowlist.test.ts)', async () => {
+    const { srcFiles, netImportHits } = await import('./helpers/deps.js');
+    expect(netImportHits(srcFiles())).toEqual([]);
   });
   it('原始 spawn 不放进 globalThis 共享槽(同 worker 内的 src/** 读不到;KW1h #14)', () => {
     expect((globalThis as Record<symbol, unknown>)[Symbol.for(REAL_SPAWN_KEY)]).toBeUndefined();

@@ -46,6 +46,8 @@ describe('production_capability_table_matches_delivered', () => {
       'taint_scan',
       'gitdir_tight',
       'gitpath_wired',
+      'ledger_consume_g4',
+      'ledger_consume_ingest',
       'purge_personal_rewrite',
       // D3d(W0-40第 7 条):`assemble-growth.ts` 注入的三个键,在注入它们的提交里置真
       'facts_provider_complete',
@@ -80,6 +82,8 @@ describe('production_capability_table_matches_delivered', () => {
       'fp_key',
       'gitdir_tight',
       'gitpath_wired',
+      'ledger_consume_g4',
+      'ledger_consume_ingest',
       'purge_personal_rewrite',
       'recovery_scan',
       'taint_scan',
@@ -89,8 +93,8 @@ describe('production_capability_table_matches_delivered', () => {
   });
 
   it('wiredFromTable 的变异对照:把某个键置真就会出现在集合里(表是读出能力的唯一来源)', () => {
-    // CAP-AS:`audit_sweep` 已真接线,对照改用仍为假的 `growth_storage_guard`(同一形状:把某个仍假的键置真就会出现)
-    const t = { ...PRODUCTION_CAPABILITY_TABLE, growth_storage_guard: true };
+    // CAP-AS:`audit_sweep` 已真接线,对照改用仍为假的 `near_fp_producer`(同一形状:把某个仍假的键置真就会出现;它在近似指纹块之前一直为假)
+    const t = { ...PRODUCTION_CAPABILITY_TABLE, near_fp_producer: true };
     expect([...wiredFromTable(t)].sort()).toEqual([
       'audit_appender',
       'audit_compaction',
@@ -101,7 +105,9 @@ describe('production_capability_table_matches_delivered', () => {
       'fp_key',
       'gitdir_tight',
       'gitpath_wired',
-      'growth_storage_guard',
+      'ledger_consume_g4',
+      'ledger_consume_ingest',
+      'near_fp_producer',
       'purge_personal_rewrite',
       'recovery_scan',
       'taint_scan',

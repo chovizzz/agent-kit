@@ -99,7 +99,13 @@ export type UnauthorizedModelRequest = Omit<ModelRequest, 'auth' | 'voucher'>;
 
 export type DenyLayer =
   'approval' | 'call' | 'build' | 'daily' | 'concurrency' | 'ledger' | 'sealed';
-export type PipelineResult = ModelResult | { kind: 'denied'; layer: DenyLayer };
+/**
+ * `ok` 额外带 `sent_to`:最后一次(成功的)尝试**实际签发**的目的地(= 随请求发出的授权凭证里的目的地)。
+ * 缓存写入端按它派生键,不在写时重新现取目的地(现取值在响应等待期间可能已被改投)。
+ */
+export type PipelineOk = Extract<ModelResult, { kind: 'ok' }> & { sent_to?: Destination };
+export type PipelineResult =
+  Exclude<ModelResult, { kind: 'ok' }> | PipelineOk | { kind: 'denied'; layer: DenyLayer };
 
 export interface ModelPipeline {
   call(

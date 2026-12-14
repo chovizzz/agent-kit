@@ -2,6 +2,7 @@ import { KwError } from '../ports/errors.js';
 import type { EvidenceRef, Fact, FactId, ReasonCode, ValueRow } from '../ports/types.js';
 import { canonicalJson, sha256Hex, utf8 } from '../util/hash.js';
 import { checkLinks } from './check.js';
+import { CONTRACT_VERSION } from '../util/versions.js';
 import { esc, fenced, link, slugOf, utf8Len } from './text.js';
 import { EVIDENCE_PER_ROW_MAX, MAX_PAGE_BYTES, NAV_RESERVE, RENDERER_VERSION } from './types.js';
 import type {
@@ -255,7 +256,7 @@ function factBlock(f: Fact, lang: Lang, notes: { evidence_folded: number }): str
   return out.join('\n');
 }
 
-function skillText(lang: Lang, releaseId: string, snapshotAt: string): string {
+export function skillText(lang: Lang, releaseId: string, snapshotAt: string): string {
   if (lang === 'zh')
     return [
       '# SKILL — 如何使用这份 wiki',
@@ -464,7 +465,7 @@ export function render(facts: Fact[], ctx: RenderContext): RenderedRelease {
     .sort((a, b) => cmp(a[0], b[0]))
     .map(([path, bytes]) => ({ path, sha256: sha256Hex(bytes), bytes: bytes.length }));
   const body: Omit<ReleaseJson, 'release_sha256'> = {
-    kw_contract: 1,
+    kw_contract: CONTRACT_VERSION,
     release_id: ctx.release_id,
     snapshot_id: ctx.snapshot.snapshot_id,
     generation: ctx.snapshot.generation,

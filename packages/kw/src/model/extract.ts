@@ -1,4 +1,4 @@
-import type { DenyLayer, ModelPipeline, ModelResult } from '../ports/model.js';
+import type { Destination, DenyLayer, ModelPipeline, ModelResult } from '../ports/model.js';
 import type { Candidate, CandidateSource, Chunk, ExtractResult, FieldRef } from '../ports/types.js';
 import { sha256Hex } from '../util/hash.js';
 
@@ -135,12 +135,22 @@ export function parseCandidates(
   return out;
 }
 
+/** 抽取成功且用量精确时的回调(抽取缓存落盘用);实现不得抛,返回即视为已处理。 */
+export type OnExactCandidates = (
+  chunk: Chunk,
+  candidates: Candidate[],
+  /** 本次请求实际签发的目的地(管线结果带出);缺失 = 不可判定,写入端须拒写。 */
+  sentTo: Destination | undefined,
+) => Promise<void>;
+
 export type ModelCandidateSourceDeps = {
   pipeline: ModelPipeline;
   buildId: string;
   /** 块所在源的类别(审批核对 categories)。 */
   categoryOf: (file: string) => string;
   maxOutputTokens: number;
+  /** 只在「ok + 用量精确 + 候选解析通过」时调用;未知用量 / 拒绝 / 失败 / 协议错误一律不调(C5.5)。 */
+  onExact?: OnExactCandidates;
 };
 
 /** 抽取的 `CandidateSource`(§14.1):经 ModelPipeline 调用;解析失败走 protocol_error 路径。 */
@@ -173,7 +183,11 @@ export function createModelCandidateSource(
         stats.denied.push(r.layer);
         return { kind: 'failed', cause: 'budget_denied' };
       }
-      return mapExtract(r, (t) => fromText(t, chunk));
+      const res = mapExtract(r, (t) => fromText(t, chunk));
+      // MUTATION-ANCHOR: M-CACHE-ONLY-OK-EXACT(未知用量也回调 -> 缓存收录了结算按全额的结果)
+      if (d.onExact && r.kind === 'ok' && r.usage.kind === 'exact' && res.kind === 'ok')
+        await d.onExact(chunk, res.candidates, r.sent_to);
+      return res;
     },
   };
 }

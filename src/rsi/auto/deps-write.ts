@@ -44,7 +44,7 @@ export async function productionWritePorts(
   const now = opts.now ?? ((): Date => new Date());
   const gitDir = path.join(getRealHome(env), ...PERSONAL_GIT_DIR_REL.split('/'));
   // `[rsi]` 可用时接入写侧组合根(B2):锁 / 状态端口 / 回滚与清理依赖 / 否决解除 / rebase;**工厂不读盘、不建目录、不取锁**。
-  // gitPath = `resolveWiredGitPath()`(W0-34:`.git` 0700 写侧收紧点已装配 = `gitdir_tight` 为真才解析;调用时才执行),spawn 出口同读侧;不提供 `consumers`(账的消费方归 D)
+  // gitPath = `resolveWiredGitPath()`(W0-34:`.git` 0700 写侧收紧点已装配 = `gitdir_tight` 为真才解析;调用时才执行),spawn 出口同读侧;`consumers` 由 `assembleWriteAdapters` 按契约能力集推导提供(CAP-LC,W0-49 占位;`[rsi]` 关闭 / 缩减入口不经此处,仍未接线)
   let assembled: Awaited<ReturnType<typeof assembleWriteAdapters>> | null = null;
   if (cfg.status === 'on' && io !== null) {
     const homeReal = await resolveAllowedHome(getRealHome(env), io.tmpDir, env);

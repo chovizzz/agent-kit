@@ -58,6 +58,9 @@ export const RSI_PHASE_REQUIRES: Readonly<Record<RsiAutoPhaseName, readonly RsiA
  */
 export const RSI_PRODUCTION_WIRED_CAPS: ReadonlySet<RsiAssemblyCap> = new Set<RsiAssemblyCap>([
   'worker_safety_skeleton',
+  // CAP-LC(W0-49 占位):账的消费方在生产里真接线(digest 冷却端口 + 命令侧 `consumers`;worker G4 读账已注入)
+  'ledger_consume_ingest',
+  'ledger_consume_g4',
   'purge_personal_rewrite',
   'taint_scan',
   'gitdir_tight',

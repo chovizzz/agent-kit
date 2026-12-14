@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { dirname, join, relative, resolve, sep } from 'node:path';
+import { dirname, join, posix, relative, resolve, sep } from 'node:path';
 
 export const PKG_ROOT = resolve(import.meta.dirname, '../..');
 export const SRC_ROOT = join(PKG_ROOT, 'src');
@@ -53,13 +53,35 @@ const NET_MODS = new Set([
   'vm',
 ]);
 
+/**
+ * KW2 裁定 3:断网 / 依赖闸的文件级窄例外(键 = 相对 src/ 的精确路径,子目录同名文件不继承)。
+ * 禁止集不变,只放行这两个驱动文件各自需要的模块;任何新增条目都是对检查面的改动,须经验收逐条核。
+ */
+export const NET_ALLOW: Readonly<Record<string, readonly string[]>> = {
+  'adapters/http-transport.ts': ['http', 'https'],
+  'adapters/cli-runner.ts': ['child_process'],
+};
+const netAllowed = (rel: string, bare: string): boolean =>
+  Object.prototype.hasOwnProperty.call(NET_ALLOW, rel) && (NET_ALLOW[rel] ?? []).includes(bare);
+
+/** 断网源码断言(offline.test.ts):src/ 里引用网络 / 子进程模块的文件(扣除 NET_ALLOW 的精确例外)。 */
+export function netImportHits(files: ReadonlyArray<{ rel: string; text: string }>): string[] {
+  return files.flatMap((f) =>
+    importsOf(f.text)
+      .filter((s) => /^(node:)?(net|http|https|dns|child_process|tls|dgram)$/.test(s))
+      .filter((s) => !netAllowed(f.rel, strip(s)))
+      .map((s) => `${f.rel}: ${s}`),
+  );
+}
+
 /** 违规说明符(§14.2)。`rel` 为相对 src/ 的路径。返回人读的违规描述列表。 */
 export function violationsOf(rel: string, specs: readonly string[]): string[] {
   const top = rel.split('/')[0] ?? '';
   const v: string[] = [];
   for (const s of specs) {
     const bare = strip(s);
-    if (NET_MODS.has(bare)) v.push(`${rel}: 禁止 import ${s}(网络 / 子进程 / 线程)`);
+    if (NET_MODS.has(bare) && !netAllowed(rel, bare))
+      v.push(`${rel}: 禁止 import ${s}(网络 / 子进程 / 线程)`);
     if (FS_MODS.has(bare) && rel !== 'fs/node-fs.ts')
       v.push(`${rel}: node:fs 只允许 FsPort 的 Node 实现(fs/node-fs.ts)`);
     if (['merge', 'render', 'chunk'].includes(top)) {
@@ -72,6 +94,34 @@ export function violationsOf(rel: string, specs: readonly string[]): string[] {
       v.push(`${rel}: merge/ 只持 verify(类型),不得 import 签发实现 ${s}`);
     if (top === 'adapters' && /(^|\/)(budget|approval)(\/|$)/.test(s))
       v.push(`${rel}: adapters/ 不得 import ${s}`);
+    // cache/(KW2 S2.4):只依赖端口、FsPort、纯函数与 model/extract 的解析器;不得碰适配器 / 预算 / 审批 / 组合根 / 流水线 / 发布 / 证据
+    if (
+      top === 'cache' &&
+      (/(^|\/)(adapters|budget|approval|cli|pipeline|publish|evidence|source|merge|render|chunk|config|eval|candidates)(\/|$)/.test(
+        s,
+      ) ||
+        // model/ 只放行解析器(model/extract);管线 / 判定 / 整理 / 预留等其余模块一律不得碰
+        /(^|\/)model\/(?!extract(\.js)?$)/.test(s))
+    )
+      v.push(`${rel}: cache/ 不得 import ${s}`);
+    // cache/ 对相对路径引用另做正向允许列表(拒绝名单挡不住 ../fs/node-fs.js 这类具体驱动):
+    // 先按导入者目录解析并规范化,再判目标(`./../fs/node-fs.js`、`../cache/../fs/node-fs.js` 与 `../fs/node-fs.js` 同等对待)。
+    // 允许:cache/ 自身、ports、util、fs/util、paths/guard、model/extract
+    if (top === 'cache' && s.startsWith('.')) {
+      const target = posix.normalize(posix.join(posix.dirname(rel), s));
+      if (
+        !/^(cache\/|ports\/|util\/|fs\/util(\.js)?$|paths\/guard(\.js)?$|model\/extract(\.js)?$)/.test(
+          target,
+        ) &&
+        // 已被上面的拒绝名单报过的不重复计
+        !/(^|\/)(adapters|budget|approval|cli|pipeline|publish|evidence|source|merge|render|chunk|config|eval|candidates|model)(\/|$)/.test(
+          s,
+        )
+      )
+        v.push(
+          `${rel}: cache/ 只可引 ports / util / fs/util / paths/guard / model/extract,不得 import ${s}(解析为 ${target})`,
+        );
+    }
     // publish/ 只依赖 FsPort / 端口 / 渲染产物类型 / 预算的类型(verdict 与 closeBuild 以窄端口注入);不得碰模型、审批、证据、合并、流水线、cli
     if (top === 'publish') {
       if (
@@ -94,6 +144,18 @@ export function violationsOf(rel: string, specs: readonly string[]): string[] {
       )
     )
       v.push(`${rel}: eval/ 不得 import ${s}`);
+    // mcp/(KW3):纯协议与校验逻辑,零运行时依赖——只可相对引用 mcp/ 自身、ports/、util/、render/types、publish/types;
+    // 任何 node: 内置模块与包说明符一律不得出现;相对路径先按导入者目录规范化再判(`./../fs/node-fs.js` 之类绕写同样拒)
+    if (top === 'mcp') {
+      if (!s.startsWith('.')) v.push(`${rel}: mcp/ 不得 import 内置模块或包 ${s}`);
+      else {
+        const target = posix.normalize(posix.join(posix.dirname(rel), s));
+        if (!/^(mcp\/|ports\/|util\/|render\/types(\.js)?$|publish\/types(\.js)?$)/.test(target))
+          v.push(
+            `${rel}: mcp/ 只可引 mcp / ports / util / render/types / publish/types,不得 import ${s}`,
+          );
+      }
+    }
   }
   return v;
 }

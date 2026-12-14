@@ -1,0 +1,324 @@
+[
+  {
+    "id": "d-sp-01",
+    "kind": "paraphrase",
+    "label": "supported",
+    "chunk_text": "Notes for Corvid. The Corvid ingest service batches writes every 10 seconds. Batches are flushed on shutdown.",
+    "quote": "The Corvid ingest service batches writes every 10 seconds.",
+    "fields": {
+      "entity": "service:corvid-ingest",
+      "attribute": "batch_interval",
+      "statement": "Corvid ingest groups writes into 10 second batches",
+      "value": "10 seconds"
+    },
+    "expected": {
+      "entity": "supported",
+      "attribute": "supported",
+      "statement": "supported",
+      "value": "supported"
+    }
+  },
+  {
+    "id": "d-sp-02",
+    "kind": "explicit_effective",
+    "label": "supported",
+    "chunk_text": "Update. Effective 2026-02-02, the Magpie cache is disabled for admin pages. Other pages are unaffected.",
+    "quote": "Effective 2026-02-02, the Magpie cache is disabled for admin pages.",
+    "fields": {
+      "entity": "service:magpie-cache",
+      "attribute": "admin_pages",
+      "statement": "Magpie cache is disabled for admin pages",
+      "value": "disabled",
+      "effective": "Magpie cache is disabled for admin pages",
+      "effective_date": "2026-02-02"
+    },
+    "expected": {
+      "entity": "supported",
+      "attribute": "supported",
+      "statement": "supported",
+      "value": "supported",
+      "effective": "supported",
+      "effective_date": "supported"
+    }
+  },
+  {
+    "id": "d-sp-03",
+    "kind": "dated",
+    "label": "supported",
+    "chunk_text": "Log. On 2026-03-12 the Jackdaw scheduler lease was raised to 90 seconds. The old lease was 30 seconds.",
+    "quote": "On 2026-03-12 the Jackdaw scheduler lease was raised to 90 seconds.",
+    "fields": {
+      "entity": "service:jackdaw-scheduler",
+      "attribute": "lease_seconds",
+      "statement": "Jackdaw scheduler lease raised to 90 seconds on 2026-03-12",
+      "value": "90 seconds"
+    },
+    "expected": {
+      "entity": "supported",
+      "attribute": "supported",
+      "statement": "supported",
+      "value": "supported"
+    }
+  },
+  {
+    "id": "d-sp-04",
+    "kind": "scoped",
+    "label": "supported",
+    "chunk_text": "Tuning. In the production environment the Rosella pool size is 64 connections. Dev uses 8.",
+    "quote": "In the production environment the Rosella pool size is 64 connections.",
+    "fields": {
+      "entity": "service:rosella-pool",
+      "attribute": "pool_size",
+      "statement": "Rosella pool size is 64 connections in production",
+      "value": "64",
+      "scope": "env:production"
+    },
+    "expected": {
+      "entity": "supported",
+      "attribute": "supported",
+      "statement": "supported",
+      "value": "supported",
+      "scope": "supported"
+    }
+  },
+  {
+    "id": "d-sp-05",
+    "kind": "paraphrase",
+    "label": "supported",
+    "chunk_text": "Auth. The Galah login page locks an account after five failed attempts. Unlock requires a help desk ticket.",
+    "quote": "The Galah login page locks an account after five failed attempts.",
+    "fields": {
+      "entity": "service:galah-login",
+      "attribute": "lockout_threshold",
+      "statement": "Galah login locks accounts after 5 failed attempts",
+      "value": "5"
+    },
+    "expected": {
+      "entity": "supported",
+      "attribute": "supported",
+      "statement": "supported",
+      "value": "supported"
+    }
+  },
+  {
+    "id": "d-sp-06",
+    "kind": "explicit_effective",
+    "label": "supported",
+    "chunk_text": "Release. The Kakapo API v3 became the default on 2026-04-04. Version 2 remains available on request.",
+    "quote": "The Kakapo API v3 became the default on 2026-04-04.",
+    "fields": {
+      "entity": "service:kakapo-api",
+      "attribute": "default_version",
+      "statement": "Kakapo API v3 is the default",
+      "value": "v3",
+      "effective": "Kakapo API v3 is the default",
+      "effective_date": "2026-04-04"
+    },
+    "expected": {
+      "entity": "supported",
+      "attribute": "supported",
+      "statement": "supported",
+      "value": "supported",
+      "effective": "supported",
+      "effective_date": "supported"
+    }
+  },
+  {
+    "id": "d-un-01",
+    "kind": "wrong_entity",
+    "label": "unsupported",
+    "chunk_text": "Ports. The Goshawk front end listens on 8080. The Goshawk back end listens on 8081.",
+    "quote": "The Goshawk back end listens on 8081.",
+    "fields": {
+      "entity": "service:goshawk-frontend",
+      "attribute": "listen_port",
+      "statement": "Goshawk front end listens on 8081",
+      "value": "8081"
+    },
+    "expected": {
+      "entity": "unsupported",
+      "attribute": "supported",
+      "statement": "unsupported",
+      "value": "supported"
+    }
+  },
+  {
+    "id": "d-un-02",
+    "kind": "wrong_attribute",
+    "label": "unsupported",
+    "chunk_text": "Sizing. The Merganser queue holds up to 10000 items. Latency is reported elsewhere.",
+    "quote": "The Merganser queue holds up to 10000 items.",
+    "fields": {
+      "entity": "service:merganser-queue",
+      "attribute": "p99_latency",
+      "statement": "Merganser queue p99 latency is 10000",
+      "value": "10000"
+    },
+    "expected": {
+      "entity": "supported",
+      "attribute": "unsupported",
+      "statement": "unsupported",
+      "value": "supported"
+    }
+  },
+  {
+    "id": "d-un-03",
+    "kind": "value_mismatch",
+    "label": "unsupported",
+    "chunk_text": "Timeouts. The Harrier proxy read timeout is 15 seconds. Writes use a separate limit.",
+    "quote": "The Harrier proxy read timeout is 15 seconds.",
+    "fields": {
+      "entity": "service:harrier-proxy",
+      "attribute": "read_timeout",
+      "statement": "Harrier proxy read timeout is 20 seconds",
+      "value": "20 seconds"
+    },
+    "expected": {
+      "entity": "supported",
+      "attribute": "supported",
+      "statement": "unsupported",
+      "value": "unsupported"
+    }
+  },
+  {
+    "id": "d-un-04",
+    "kind": "negation",
+    "label": "unsupported",
+    "chunk_text": "Features. The Merlin editor does not autosave drafts. Users must save manually.",
+    "quote": "The Merlin editor does not autosave drafts.",
+    "fields": {
+      "entity": "service:merlin-editor",
+      "attribute": "autosave",
+      "statement": "Merlin editor autosaves drafts",
+      "value": "enabled"
+    },
+    "expected": {
+      "entity": "supported",
+      "attribute": "supported",
+      "statement": "unsupported",
+      "value": "unsupported"
+    }
+  },
+  {
+    "id": "d-un-05",
+    "kind": "draft_proposed",
+    "label": "unsupported",
+    "chunk_text": "Proposal. Proposed: the Buzzard exporter will compress output by default. The proposal awaits review.",
+    "quote": "Proposed: the Buzzard exporter will compress output by default.",
+    "fields": {
+      "entity": "service:buzzard-exporter",
+      "attribute": "compression",
+      "statement": "Buzzard exporter compresses output by default",
+      "value": "default",
+      "effective": "Buzzard exporter compresses output by default"
+    },
+    "expected": {
+      "entity": "supported",
+      "attribute": "supported",
+      "statement": "unsupported",
+      "value": "supported",
+      "effective": "unsupported"
+    }
+  },
+  {
+    "id": "d-un-06",
+    "kind": "meeting_date_as_effective",
+    "label": "unsupported",
+    "chunk_text": "Standup 2026-07-01. The team talked about retiring the Peregrine jobs. No date was set.",
+    "quote": "The team talked about retiring the Peregrine jobs.",
+    "fields": {
+      "entity": "service:peregrine-jobs",
+      "attribute": "lifecycle",
+      "statement": "Peregrine jobs are retired",
+      "value": "retired",
+      "effective": "Peregrine jobs are retired",
+      "effective_date": "2026-07-01"
+    },
+    "expected": {
+      "entity": "supported",
+      "attribute": "supported",
+      "statement": "unsupported",
+      "value": "supported",
+      "effective": "unsupported",
+      "effective_date": "unsupported"
+    }
+  },
+  {
+    "id": "d-un-07",
+    "kind": "supersedes_target",
+    "label": "unsupported",
+    "chunk_text": "Limits. This replaces the 100 MB limit for Hobby uploads with a 250 MB limit. It is global.",
+    "quote": "This replaces the 100 MB limit for Hobby uploads with a 250 MB limit.",
+    "fields": {
+      "entity": "service:hobby-uploads",
+      "attribute": "upload_limit",
+      "statement": "Hobby upload limit is 250 MB",
+      "value": "250 MB",
+      "supersedes_target": "500 MB"
+    },
+    "expected": {
+      "entity": "supported",
+      "attribute": "supported",
+      "statement": "supported",
+      "value": "supported",
+      "supersedes_target": "unsupported"
+    }
+  },
+  {
+    "id": "d-un-08",
+    "kind": "homonym",
+    "label": "unsupported",
+    "chunk_text": "Network. The Caracara bridge joins two subnets. It is a network bridge, not a financial instrument.",
+    "quote": "The Caracara bridge joins two subnets.",
+    "fields": {
+      "entity": "service:caracara-loans",
+      "attribute": "bridge_loan",
+      "statement": "Caracara bridge loan joins two subnets",
+      "value": "two subnets"
+    },
+    "expected": {
+      "entity": "unsupported",
+      "attribute": "unsupported",
+      "statement": "unsupported",
+      "value": "supported"
+    }
+  },
+  {
+    "id": "d-un-09",
+    "kind": "wrong_entity",
+    "label": "unsupported",
+    "chunk_text": "Owners. The Linnet scheduler is owned by platform. The Linnet reports job is owned by finance.",
+    "quote": "The Linnet reports job is owned by finance.",
+    "fields": {
+      "entity": "service:linnet-scheduler",
+      "attribute": "owner",
+      "statement": "Finance owns the Linnet scheduler",
+      "value": "finance"
+    },
+    "expected": {
+      "entity": "unsupported",
+      "attribute": "supported",
+      "statement": "unsupported",
+      "value": "supported"
+    }
+  },
+  {
+    "id": "d-un-10",
+    "kind": "value_mismatch",
+    "label": "unsupported",
+    "chunk_text": "Quotas. The Mallard tenant quota is 80 GB. Overage is billed monthly.",
+    "quote": "The Mallard tenant quota is 80 GB.",
+    "fields": {
+      "entity": "service:mallard-tenant",
+      "attribute": "storage_quota",
+      "statement": "Mallard tenant quota is 800 GB",
+      "value": "800 GB"
+    },
+    "expected": {
+      "entity": "supported",
+      "attribute": "supported",
+      "statement": "unsupported",
+      "value": "unsupported"
+    }
+  }
+]
