@@ -95,6 +95,8 @@ describe('ED1 能力面(E1-b / E1-c)', () => {
         'fp_key',
         'gitdir_tight',
         'gitpath_wired',
+        'ledger_consume_g4',
+        'ledger_consume_ingest',
         'purge_personal_rewrite',
         'taint_scan',
         'worker_safety_skeleton',

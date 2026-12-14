@@ -432,6 +432,11 @@ export interface RunDigestDeps {
    * 注入后读不到冷却事实 → fail-closed:一个簇也不提。
    */
   cooldown?: CooldownPort;
+  /**
+   * 生产装配缝(CAP-LC):`digest` 在 `openRsiIo` 之后才有 `io`,冷却端口的生产适配器要用它;`deps.cooldown` 已给则以它为准。
+   * **抛错 = 已接线但读不到**(落成恒 `unavailable` 的哨兵端口,一个簇也不提),不得退回「未注入 = 不过滤」。
+   */
+  cooldownFor?: (io: IoContext) => CooldownPort;
   /** 测试 / 装配缝:本次冷却过滤的结构化结果(不进 digest 输出) */
   onCooldown?(report: CooldownReport): void;
 }
@@ -486,6 +491,24 @@ function openArgs(ctx: RsiEarlyContext, deps: RunDigestDeps): RsiEarlyContext {
   };
 }
 
+/** 把 `cooldownFor(io)` 解析进 `deps.cooldown`(已有 `cooldown` 优先);工厂抛错 → 哨兵端口(读恒失败 = fail-closed),不留 `undefined`(那等于未接线 = 放行) */
+function withCooldownFor(deps: RunDigestDeps, io: IoContext): RunDigestDeps {
+  if (deps.cooldown !== undefined || deps.cooldownFor === undefined) return deps;
+  try {
+    return { ...deps, cooldown: deps.cooldownFor(io) };
+  } catch {
+    const dead: CooldownPort = {
+      source: {
+        activeClusterIds: async () => {
+          throw new Error('cooldown_for_threw');
+        },
+      },
+      clusterId: () => null,
+    };
+    return { ...deps, cooldown: dead };
+  }
+}
+
 export async function runDigest(ctx: RsiEarlyContext, deps: RunDigestDeps = {}): Promise<number> {
   const parsed = parseDigestArgs(ctx.argv);
   if (!parsed.ok) return usage(ctx, parsed.reason);
@@ -511,6 +534,7 @@ async function digest(
   if (open.kind === 'off') return notRun(ctx, 'off');
   if (open.kind === 'usage') return usage(ctx, open.reason);
   const { io } = open.ctx;
+  deps = withCooldownFor(deps, io);
 
   // 开始时的事实
   const f0 = await observeSessionFacts(io, env, agent, today);

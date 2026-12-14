@@ -78,6 +78,8 @@ const REAL_ENTRY_CANDIDATES: readonly string[] = [
   'src/rsi/pending.ts',
   // A4:会话授权下的脱敏摘要入口
   'src/rsi/digest.ts',
+  // CAP-LC(W0-49 占位):digest 生产入口(冷却端口装配;闭包同样零网络 / 无 llm-exec / 无启动器)
+  'src/rsi/digest-wired.ts',
   // A5:`rsi session --print`(纯输出)与 `rsi hooks`(前台写 kit 钩子;闭包同样不得含 net / llm-exec / 启动器)
   'src/rsi/session-print.ts',
   'src/rsi/hooks/command.ts',
