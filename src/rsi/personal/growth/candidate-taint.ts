@@ -41,9 +41,18 @@ export function makeCandidateTaint(d: CandidateTaintDeps): (req: CandidateReq) =
         lifecycle: rec.lifecycle,
         source: rec.source_proposal,
       });
+      // 跨信任边界:结果形状先验证,畸形 = unknown(不能把不合法的结果当 clean)
       if (res.kind !== 'ok') return 'unknown';
-      if (res.unknown.some((u) => u.id === id)) return 'unknown';
-      if (res.tainted.some((t) => t.id === id)) return 'tainted';
+      const { unknown: unk, tainted: tnt } = res;
+      const shaped = (xs: unknown): xs is readonly { id: string }[] =>
+        Array.isArray(xs) &&
+        xs.every(
+          (x: unknown) =>
+            typeof x === 'object' && x !== null && typeof (x as { id?: unknown }).id === 'string',
+        );
+      if (!shaped(unk) || !shaped(tnt)) return 'unknown';
+      if (unk.some((u) => u.id === id)) return 'unknown';
+      if (tnt.some((t) => t.id === id)) return 'tainted';
       return 'clean';
     } catch (e) {
       if (isLockish(e)) throw e;

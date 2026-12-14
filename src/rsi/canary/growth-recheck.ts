@@ -39,7 +39,11 @@ export interface GrowthRecheckDeps {
 export interface RecheckReceipt {
   readonly kind: 'rechecked';
 }
-const receipts = new WeakMap<object, { pass: GrowthPass; ticket: object }>();
+const receipts = new WeakMap<object, { pass: GrowthPass; ticket: object; scope: string }>();
+/** 回执作用域:汇点用**自己手里的候选**独立构造,与端口实际复核的操作比对(端口误转发 / 复核了别的候选 = 不符) */
+export const grantScope = (c: { id: string; content_sha256: string }): string =>
+  JSON.stringify(['grant', c.id, c.content_sha256]);
+export const ADMISSION_SCOPE = JSON.stringify(['admission']);
 /**
  * 核对回执:**绑定 pass 与「本次提交的票据」**(票据由 `writeRsiFileAtomic` 在 tmp 写完之后、每次调用新建并交给回调),且**一次性**(核对通过即删除)。
  * 提前签发的回执(早先的复核、缓存)带的是别的票据 = 无效:堵「首次出示的旧回执绕过本次提交的现读」。
@@ -48,10 +52,11 @@ export function isRecheckReceipt(
   x: unknown,
   pass: GrowthPass,
   ticket: object,
+  scope: string,
 ): x is RecheckReceipt {
   if (typeof x !== 'object' || x === null) return false;
   const b = receipts.get(x);
-  if (b === undefined || b.pass !== pass || b.ticket !== ticket) return false;
+  if (b === undefined || b.pass !== pass || b.ticket !== ticket || b.scope !== scope) return false;
   receipts.delete(x);
   return true;
 }
@@ -90,6 +95,7 @@ export function makeGrowthRecheck(d: GrowthRecheckDeps): GrowthRecheckPort {
     pass: GrowthPass,
     op: GrowthOp,
     ticket: object,
+    scope: string,
     pre: () => Promise<string | null>,
   ): Promise<RecheckReceipt> {
     if (typeof ticket !== 'object' || ticket === null) {
@@ -117,7 +123,7 @@ export function makeGrowthRecheck(d: GrowthRecheckDeps): GrowthRecheckPort {
       throw e; // 失锁类等:作废后原样上抛
     }
     const receipt: RecheckReceipt = Object.freeze({ kind: 'rechecked' as const });
-    receipts.set(receipt, { pass, ticket });
+    receipts.set(receipt, { pass, ticket, scope });
     return receipt;
   }
 
@@ -132,7 +138,7 @@ export function makeGrowthRecheck(d: GrowthRecheckDeps): GrowthRecheckPort {
         cap: 'grant',
         cand: { id: cand.id, content_sha256: cand.content_sha256 },
       };
-      return settle(pass, op, ticket, async () => {
+      return settle(pass, op, ticket, grantScope(cand), async () => {
         const rec = await d.readRecord(cand.id);
         if (rec === null || rec.id !== cand.id || rec.lifecycle !== 'canary') {
           return 'candidate_not_canary';
@@ -159,7 +165,7 @@ export function makeGrowthRecheck(d: GrowthRecheckDeps): GrowthRecheckPort {
       });
     },
     async admission(pass, ticket): Promise<RecheckReceipt> {
-      return settle(pass, { cap: 'admission' }, ticket, purgeCode);
+      return settle(pass, { cap: 'admission' }, ticket, ADMISSION_SCOPE, purgeCode);
     },
   };
 }

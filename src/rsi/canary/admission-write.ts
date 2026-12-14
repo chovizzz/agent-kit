@@ -10,7 +10,12 @@ import { canonicalJson } from '../../io/canonical-json.js';
 import { CanaryAdmissionSchema } from '../../contracts/rsi-personal.js';
 import type { IoContext } from '../../io/paths.js';
 import { PreRenameDenied, writeRsiFileAtomic, type HeldLock } from './atomic-write.js';
-import { isRecheckReceipt, recheckWired, type GrowthRecheckPort } from './growth-recheck.js';
+import {
+  ADMISSION_SCOPE,
+  isRecheckReceipt,
+  recheckWired,
+  type GrowthRecheckPort,
+} from './growth-recheck.js';
 import { planAdmission, type AdmissionChange, type AdmissionPlanInput } from './admission-plan.js';
 import { CANARY_FILES } from './files.js';
 import { readAdmissionDoc } from './permit-read.js';
@@ -62,7 +67,7 @@ export async function stepAdmission(
       [d.locks.rsi, d.locks.personal],
       async (ticket) => {
         const receipt = await d.recheck.admission(pass, ticket);
-        if (!isRecheckReceipt(receipt, pass, ticket))
+        if (!isRecheckReceipt(receipt, pass, ticket, ADMISSION_SCOPE))
           throw new PreRenameDenied('recheck_unverified');
       },
     );

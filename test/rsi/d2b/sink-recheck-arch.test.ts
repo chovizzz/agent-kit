@@ -75,7 +75,8 @@ export function recheckProblems(sf: ts.SourceFile, name: string, method: string)
         } else {
           // 紧随其后:第二条语句 = if (!isRecheckReceipt(x, pass, 票据)) throw …;回调恰这两条语句
           const second2 = stmts[1];
-          const want = `!isRecheckReceipt(${m[1]},pass,${ticket})`;
+          const scope = method === 'grant' ? 'grantScope(cand)' : 'ADMISSION_SCOPE';
+          const want = `!isRecheckReceipt(${m[1]},pass,${ticket},${scope})`;
           if (
             stmts.length !== 2 ||
             second2 === undefined ||
@@ -127,7 +128,7 @@ describe('D2b 汇点提交前复核:AST 门', () => {
         `export async function f(d: D, g: G, pass: P) {\n if (!hasSinkPass(pass)) return 1;\n await d.locks.rsi.assertHeld();\n await d.locks.personal.assertHeld();\n ${body}\n}`,
       );
     const cb =
-      'async (t) => { const receipt = await d.recheck.grant(pass, c, t); if (!isRecheckReceipt(receipt, pass, t)) throw new E(); }';
+      'async (t) => { const receipt = await d.recheck.grant(pass, c, t); if (!isRecheckReceipt(receipt, pass, t, grantScope(cand))) throw new E(); }';
     const okBody = `if (!recheckWired(d.recheck, 'grant')) { return 2; } await writeRsiFileAtomic(d.io, d.dir, 'n', 't', [], ${cb});`;
     expect(recheckProblems(mk(okBody), 'f', 'grant')).toEqual([]);
     const cases: [string, string][] = [
@@ -143,12 +144,18 @@ describe('D2b 汇点提交前复核:AST 门', () => {
           'if (false) await d.recheck.grant(pass, c, t); const receipt = undefined;',
         ),
       ],
-      ['不核回执', okBody.replace('if (!isRecheckReceipt(receipt, pass, t)) throw new E();', '')],
+      [
+        '不核回执',
+        okBody.replace(
+          'if (!isRecheckReceipt(receipt, pass, t, grantScope(cand))) throw new E();',
+          '',
+        ),
+      ],
       [
         '回执核对分支为空',
         okBody.replace(
-          'if (!isRecheckReceipt(receipt, pass, t)) throw new E();',
-          'if (!isRecheckReceipt(receipt, pass, t)) {}',
+          'if (!isRecheckReceipt(receipt, pass, t, grantScope(cand))) throw new E();',
+          'if (!isRecheckReceipt(receipt, pass, t, grantScope(cand))) {}',
         ),
       ],
       [
@@ -161,14 +168,18 @@ describe('D2b 汇点提交前复核:AST 门', () => {
       [
         '复核后先 return 再核回执',
         okBody.replace(
-          'if (!isRecheckReceipt(receipt, pass, t)) throw new E();',
-          'return; if (!isRecheckReceipt(receipt, pass, t)) throw new E();',
+          'if (!isRecheckReceipt(receipt, pass, t, grantScope(cand))) throw new E();',
+          'return; if (!isRecheckReceipt(receipt, pass, t, grantScope(cand))) throw new E();',
         ),
       ],
       [
         '核回执不带票据',
-        okBody.replace('isRecheckReceipt(receipt, pass, t)', 'isRecheckReceipt(receipt, pass)'),
+        okBody.replace(
+          'isRecheckReceipt(receipt, pass, t, grantScope(cand))',
+          'isRecheckReceipt(receipt, pass, t)',
+        ),
       ],
+      ['核回执作用域不是汇点自己的候选', okBody.replace('grantScope(cand)', 'grantScope(other)')],
       [
         '不把票据传给端口',
         okBody.replace('d.recheck.grant(pass, c, t)', 'd.recheck.grant(pass, c)'),

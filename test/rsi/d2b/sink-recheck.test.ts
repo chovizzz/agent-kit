@@ -10,11 +10,7 @@ import { RsiLockError } from '../../../src/rsi/lock-error.js';
 import { exists, readText } from '../../../src/io/read-fs.js';
 import { remove } from '../../../src/io/safe-fs.js';
 import type { IoContext } from '../../../src/io/paths.js';
-import {
-  isRecheckReceipt,
-  makeGrowthRecheck,
-  type RecheckReceipt,
-} from '../../../src/rsi/canary/growth-recheck.js';
+import { makeGrowthRecheck, type RecheckReceipt } from '../../../src/rsi/canary/growth-recheck.js';
 import {
   grantCanary,
   type CanaryWriterDeps,
@@ -422,6 +418,22 @@ describe('grantCanary 复核回执与候选绑定(评审补强)', () => {
     expect(res.doc.candidate_id).toBe(CID);
     expect(r.spy.cands).toEqual([{ id: CID, content_sha256: SHA }]);
     expect(n).toBe(1);
+  });
+
+  it('recheck_receipt_scope_bound:端口误转发(复核了别的候选,回执绑定的是那个候选)→ 同 pass、同票据也 refused(recheck_unverified),不 rename', async () => {
+    const r = await rig();
+    const pass = await r.mint('grant');
+    const wrong = async (p: Parameters<typeof r.deps.recheck.grant>[0], _c: unknown, t: object) =>
+      r.deps.recheck.grant(p, { id: 'ra_eeeeeeeeeeee', content_sha256: SHA }, t);
+    const d = {
+      ...r.deps,
+      recheck: { grant: wrong, admission: wrong },
+    } as unknown as CanaryWriterDeps;
+    const res = await grantCanary(d, GRANT, pass);
+    // 复核错候选时现读先拒(candidate_not_canary):无论哪条拒绝,都不得写入
+    expect(res.kind).toBe('refused');
+    expect(await bytes(target(r))).toBeNull();
+    expect(await exists(tmpOf(r))).toBe(false);
   });
 
   it('recheck_receipt_pre_issued_refused:提前为同一个 pass 签发、尚未核销的真回执,在世界变化之后被端口原样返回 → refused(recheck_unverified),目标字节不变、tmp 已删', async () => {

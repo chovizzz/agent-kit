@@ -24,7 +24,12 @@ import { isTerminalLifecycle } from '../personal/transition-table.js';
 import { readLedger } from './ledger.js';
 import { revocationRefOf } from './files.js';
 import { PreRenameDenied, writeRsiFileAtomic, type HeldLock } from './atomic-write.js';
-import { isRecheckReceipt, recheckWired, type GrowthRecheckPort } from './growth-recheck.js';
+import {
+  grantScope,
+  isRecheckReceipt,
+  recheckWired,
+  type GrowthRecheckPort,
+} from './growth-recheck.js';
 import { canaryDocProblem } from './canary-doc.js';
 import { CANARY_FILES, sha12Of } from './files.js';
 import { readCanaryDoc } from './permit-read.js';
@@ -207,7 +212,7 @@ export async function grantCanary(
       async (ticket) => {
         const receipt = await d.recheck.grant(pass, cand, ticket);
         // 回执只有真复核函数在 `requireGrowth` 成功后才签发,且绑定 pass 与本次提交的票据:空实现 / 提前返回 / 别的 pass 或更早签发的回执 = 不 rename
-        if (!isRecheckReceipt(receipt, pass, ticket))
+        if (!isRecheckReceipt(receipt, pass, ticket, grantScope(cand)))
           throw new PreRenameDenied('recheck_unverified');
       },
     );

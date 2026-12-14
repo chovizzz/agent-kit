@@ -107,18 +107,12 @@ export function makeGrowthClaim(d: {
           return { ok: false, code: 'record_unreadable' };
         }
         if (rec === null) return { ok: false, code: 'candidate_absent' };
-        if (rec.id !== id || rec.content_sha256 !== sha) {
+        // 记录字段各只读一次:校验过的值就是授权用的值(getter / Proxy 不能让校验值与请求值分叉)
+        const { id: rid, content_sha256: rsha, lifecycle, source_proposal: source } = rec;
+        if (rid !== id || rsha !== sha) {
           return { ok: false, code: 'candidate_changed' };
         }
-        req = {
-          op,
-          cand: {
-            id: rec.id,
-            content_sha256: rec.content_sha256,
-            lifecycle: rec.lifecycle,
-            source: rec.source_proposal,
-          },
-        };
+        req = { op, cand: { id: rid, content_sha256: rsha, lifecycle, source } };
       }
       const verdict = await evaluateGrowth(d.round, req, d.readers, d.stage);
       if (!isGrowthPass(verdict)) {
