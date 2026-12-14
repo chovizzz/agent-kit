@@ -37,7 +37,15 @@ import { sweepDerivedAudits } from '../../../src/rsi/store/audit-sweep.js';
 import { createReconcileSource } from '../../../src/rsi/store/reconcile-source.js';
 import { StoreError } from '../../../src/rsi/store/errors.js';
 import { ROOT } from '../closure-util.js';
-import { T1, T2, makeEd1World, runRound, withRealHome, type Ed1World } from '../d3d/ed1-fixture.js';
+import {
+  T1,
+  T2,
+  lifecycleFiles,
+  makeEd1World,
+  runRound,
+  withRealHome,
+  type Ed1World,
+} from '../d3d/ed1-fixture.js';
 import { rec } from '../personal/transition-fixture.js';
 import {
   BOOT_OPTS,
