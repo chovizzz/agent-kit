@@ -129,6 +129,18 @@ export function parsePairs(bytes: Uint8Array, expectedSha256: string): JudgePair
   });
 }
 
+/** 契约 §16.6 冻结测试集的规模:unsupported 28、supported 20(质量门的分母不由输入文件决定)。 */
+export const CONTRACT_TEST_SET_SCALE = { unsupported: 28, supported: 20 } as const;
+
+/** 测试集必须恰为契约规模;自洽但缩水 / 倾斜的对集 -> E_EVAL_JUDGE_PAIRS(在构造适配器之前)。 */
+export function assertContractScale(pairs: readonly JudgePair[]): void {
+  const u = pairs.filter((p) => p.label === 'unsupported').length;
+  const s = pairs.length - u;
+  // MUTATION-ANCHOR: M-QG-PAIR-SCALE
+  if (u !== CONTRACT_TEST_SET_SCALE.unsupported || s !== CONTRACT_TEST_SET_SCALE.supported)
+    bad('pair_scale');
+}
+
 /** 契约 §16.6 的放行线(冻结):召回 >= 0.9、误拒 <= 0.2。运行时核对,不只信 FREEZE.json。 */
 export const CONTRACT_THRESHOLDS = {
   unsupported_recall_min: 0.9,

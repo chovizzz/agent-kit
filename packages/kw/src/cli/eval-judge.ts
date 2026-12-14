@@ -5,7 +5,7 @@
  */
 import { httpWireVersions } from '../adapters/registry.js';
 import { judgePairs, buildQualityReport } from '../eval/judge-run.js';
-import { digestOf, parseFreeze, parsePairs } from '../eval/judge-pairs.js';
+import { assertContractScale, digestOf, parseFreeze, parsePairs } from '../eval/judge-pairs.js';
 import type { Freeze, JudgePair } from '../eval/judge-pairs.js';
 import { verifyQualityReport } from '../eval/judge-quality.js';
 import type { QualityReport } from '../eval/judge-quality.js';
@@ -44,6 +44,7 @@ export async function loadFrozenPairs(
   const digests = new TextDecoder().decode(await readFrozen(host, 'PAIRS.sha256'));
   if (digestOf(digests, 'pairs.json') !== freeze.pairs_sha256) bad('digest_file_mismatch');
   const pairs = parsePairs(await readFrozen(host, 'pairs.json'), freeze.pairs_sha256);
+  assertContractScale(pairs);
   return { freeze, pairs };
 }
 
