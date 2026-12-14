@@ -13,7 +13,11 @@ import type { StagedProposal } from '../candidate-source.js';
 import { growthEvidenceTrusted } from '../facts/facts-pure.js';
 import { PersonalLockLost, isRsiLockLost } from '../stage/errors.js';
 import type { CandidateReq, TaintFact } from '../stage/growth.js';
-import type { TaintCandidate, TaintScanResult } from '../stage/taint-types.js';
+import {
+  TAINT_UNKNOWN_WHY,
+  type TaintCandidate,
+  type TaintScanResult,
+} from '../stage/taint-types.js';
 
 export interface CandidateTaintDeps {
   readRecord(id: string): Promise<PersonalLifecycleRecord | null>;
@@ -44,15 +48,19 @@ export function makeCandidateTaint(d: CandidateTaintDeps): (req: CandidateReq) =
       // 跨信任边界:结果形状先验证,畸形 = unknown(不能把不合法的结果当 clean)
       if (res.kind !== 'ok') return 'unknown';
       const { unknown: unk, tainted: tnt } = res;
-      const shaped = (xs: unknown): xs is readonly { id: string }[] =>
-        Array.isArray(xs) &&
-        xs.every(
-          (x: unknown) =>
-            typeof x === 'object' && x !== null && typeof (x as { id?: unknown }).id === 'string',
-        );
-      if (!shaped(unk) || !shaped(tnt)) return 'unknown';
-      if (unk.some((u) => u.id === id)) return 'unknown';
-      if (tnt.some((t) => t.id === id)) return 'tainted';
+      // 单候选扫描契约:条目只能是本候选;`unknown` 条目须带合法 `why`;任何不符(含别的候选的条目)= unknown,不当作 clean
+      const isObj = (x: unknown): x is Record<string, unknown> =>
+        typeof x === 'object' && x !== null;
+      if (!Array.isArray(unk) || !Array.isArray(tnt)) return 'unknown';
+      const whys: readonly unknown[] = TAINT_UNKNOWN_WHY;
+      for (const u of unk as unknown[]) {
+        if (!isObj(u) || u.id !== id || !whys.includes(u.why)) return 'unknown';
+      }
+      for (const t of tnt as unknown[]) {
+        if (!isObj(t) || t.id !== id) return 'unknown';
+      }
+      if (unk.length > 0) return 'unknown';
+      if (tnt.length > 0) return 'tainted';
       return 'clean';
     } catch (e) {
       if (isLockish(e)) throw e;

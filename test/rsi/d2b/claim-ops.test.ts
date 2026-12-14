@@ -196,6 +196,45 @@ describe('claim:候选类 op', () => {
       for (const t of [a, b, c, e]) expect(t.rd.calls).toEqual([]);
     });
 
+    it(`${op}:记录读口返回非法值(undefined / 非对象)或字段 getter 抛错 → record_unreadable(不抛、零读口);getter 抛个人失锁 → 原样抛出`, async () => {
+      const r0 = recFor(op);
+      const bad: unknown[] = [
+        undefined,
+        7,
+        'x',
+        {
+          ...r0,
+          get lifecycle(): never {
+            throw new Error('eio');
+          },
+        },
+        {
+          ...r0,
+          get source_proposal(): never {
+            throw new Error('eio');
+          },
+        },
+      ];
+      for (const b of bad) {
+        const t = await rig({ record: async () => b as PersonalLifecycleRecord });
+        expect(await t.claim.claim(op, candOf(r0))).toEqual({
+          ok: false,
+          code: 'record_unreadable',
+        });
+        expect(t.rd.calls).toEqual([]);
+      }
+      const lost = await rig({
+        record: async () =>
+          ({
+            ...r0,
+            get lifecycle(): never {
+              throw new PersonalLockLost();
+            },
+          }) as unknown as PersonalLifecycleRecord,
+      });
+      await expect(lost.claim.claim(op, candOf(r0))).rejects.toBeInstanceOf(PersonalLockLost);
+    });
+
     it(`${op}:记录读口抛个人失锁 → 原样抛出(不转成拒绝)`, async () => {
       const r0 = recFor(op);
       const t = await rig({
@@ -478,6 +517,30 @@ describe('生产读口(makeGrowthReaders)对候选类 op', () => {
     );
     await expect(rds.extra(w.round, { op: 'shadow_to_canary', cand })).rejects.toThrow('eio');
   });
+
+  it('candidateExtra 抛错 → 经 evaluateGrowth 收敛成 creation_unready(其余检查全绿含 G11);同请求 check 返回 ok:true 的对照 → 放行', async () => {
+    const cand = { id: 'x', content_sha256: SHA, lifecycle: 'shadow' as const, source: SRC };
+    const run = async (check: () => Promise<{ ok: true }>) => {
+      const w = await openBoth();
+      const rf = newRoundFacts();
+      rf.recordRescanDone(w.round.id);
+      rf.recordScan(w.round.id, 'ok');
+      const rds: GrowthReaders = {
+        ...makeGrowthReaders(
+          srcOf({ roundFacts: rf, candidateTaint: async () => 'clean', candidateExtra: { check } }),
+        ),
+        judge: async () => ({ ok: true }),
+        admission: async () => ({ wired: true, effective: true, versionsMatch: true }),
+      };
+      return evaluateGrowth(w.round, { op: 'shadow_to_canary', cand }, rds, D2B_GROWTH_STAGE);
+    };
+    expect(isGrowthPass(await run(async () => ({ ok: true })))).toBe(true);
+    expect(
+      await run(async () => {
+        throw new Error('eio');
+      }),
+    ).toEqual({ ok: false, code: 'creation_unready' });
+  });
 });
 
 describe('candidateExtra(near 能力 / purge / lifecycle / canary 对应)', () => {
@@ -625,6 +688,23 @@ describe('candidateTaint(证据摘要 + 污染扫描)', () => {
       expect(await mk({ kind: 'ok', tainted: bad, unknown: [] })).toBe('unknown');
       expect(await mk({ kind: 'ok', tainted: [], unknown: bad })).toBe('unknown');
     }
+    expect(await mk({ kind: 'ok', tainted: [], unknown: [] })).toBe('clean');
+  });
+
+  it('scan_entry_contract_enforced:单候选扫描的条目必须是本候选且形状完整——unknown 缺 / 非法 why、条目 id 不是本候选(unknown / tainted 两个列表)→ unknown,不当作 clean', async () => {
+    const mk = (s: unknown) =>
+      makeCandidateTaint({ ...base, scan: async () => s as TaintScanResult })(req());
+    const id = world.rec.id;
+    const other = 'ra_ffffffffffff';
+    expect(await mk({ kind: 'ok', tainted: [], unknown: [{ id: '' }] })).toBe('unknown');
+    expect(await mk({ kind: 'ok', tainted: [], unknown: [{ id }] })).toBe('unknown');
+    expect(await mk({ kind: 'ok', tainted: [], unknown: [{ id, why: 'nope' }] })).toBe('unknown');
+    expect(
+      await mk({ kind: 'ok', tainted: [], unknown: [{ id: other, why: 'run_dir_missing' }] }),
+    ).toBe('unknown');
+    expect(await mk({ kind: 'ok', tainted: [{ id: other }], unknown: [] })).toBe('unknown');
+    // 对照:合法条目仍按原义
+    expect(await mk({ kind: 'ok', tainted: [{ id }], unknown: [] })).toBe('tainted');
     expect(await mk({ kind: 'ok', tainted: [], unknown: [] })).toBe('clean');
   });
 

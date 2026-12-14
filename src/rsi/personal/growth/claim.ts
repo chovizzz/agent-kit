@@ -99,20 +99,36 @@ export function makeGrowthClaim(d: {
         }
         if (d.readRecord === undefined) return { ok: false, code: 'growth_unwired' };
         // 3. 权威记录现读:`lifecycle` / `source` 取自它(不取调用方),身份必须一致
-        let rec: PersonalLifecycleRecord | null;
+        // 记录读口返回值是跨信任边界的输入:非对象(undefined 等)或字段 getter 抛错都在同一错误边界内收敛成 `record_unreadable`(失锁类原样抛);各字段只读一次
+        let snap: {
+          rid: unknown;
+          rsha: unknown;
+          lifecycle: PersonalLifecycleRecord['lifecycle'];
+          source: PersonalLifecycleRecord['source_proposal'];
+        } | null = null;
         try {
-          rec = await d.readRecord(id);
+          const rec: unknown = await d.readRecord(id);
+          if (rec !== null) {
+            if (typeof rec !== 'object') throw new TypeError('record_not_object');
+            const r = rec as PersonalLifecycleRecord;
+            snap = {
+              rid: r.id,
+              rsha: r.content_sha256,
+              lifecycle: r.lifecycle,
+              source: r.source_proposal,
+            };
+          }
         } catch (e) {
           if (isLockish(e)) throw e;
           return { ok: false, code: 'record_unreadable' };
         }
-        if (rec === null) return { ok: false, code: 'candidate_absent' };
-        // 记录字段各只读一次:校验过的值就是授权用的值(getter / Proxy 不能让校验值与请求值分叉)
-        const { id: rid, content_sha256: rsha, lifecycle, source_proposal: source } = rec;
+        if (snap === null) return { ok: false, code: 'candidate_absent' };
+        // 校验过的值就是授权用的值(getter / Proxy 不能让校验值与请求值分叉)
+        const { rid, rsha, lifecycle, source } = snap;
         if (rid !== id || rsha !== sha) {
           return { ok: false, code: 'candidate_changed' };
         }
-        req = { op, cand: { id: rid, content_sha256: rsha, lifecycle, source } };
+        req = { op, cand: { id, content_sha256: sha, lifecycle, source } };
       }
       const verdict = await evaluateGrowth(d.round, req, d.readers, d.stage);
       if (!isGrowthPass(verdict)) {

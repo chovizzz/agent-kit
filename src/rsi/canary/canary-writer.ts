@@ -198,10 +198,15 @@ export async function grantCanary(
   if (problem !== null) return { kind: 'refused', reason: `doc_invalid:${problem}` };
   // ⑤ 写(写点前复核两把锁;rename 之前**强制**经复核端口:现读记录 / 凭据 / purge / 判官 / 外部否决 + 消耗 pass)
   // 复核的候选身份取自**已校验、即将落盘的文档**(不再读调用方的 `g`:带 getter 的输入不能让写下的候选与被复核消耗的 pass 分叉)
-  const cand = {
+  // 身份快照与预期回执作用域**在调用端口之前**固定:端口拿到的是冻结副本,改写它既无效也不影响验收用的作用域
+  const scope = grantScope({
     id: parsed.data.candidate_id,
     content_sha256: parsed.data.content_sha256,
-  };
+  });
+  const cand = Object.freeze({
+    id: parsed.data.candidate_id,
+    content_sha256: parsed.data.content_sha256,
+  });
   try {
     await writeRsiFileAtomic(
       d.io,
@@ -212,7 +217,7 @@ export async function grantCanary(
       async (ticket) => {
         const receipt = await d.recheck.grant(pass, cand, ticket);
         // 回执只有真复核函数在 `requireGrowth` 成功后才签发,且绑定 pass 与本次提交的票据:空实现 / 提前返回 / 别的 pass 或更早签发的回执 = 不 rename
-        if (!isRecheckReceipt(receipt, pass, ticket, grantScope(cand)))
+        if (!isRecheckReceipt(receipt, pass, ticket, scope))
           throw new PreRenameDenied('recheck_unverified');
       },
     );

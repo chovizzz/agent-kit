@@ -51,56 +51,148 @@ export function recheckProblems(sf: ts.SourceFile, name: string, method: string)
       `${name}:第四条语句不是 recheckWired(d.recheck, '${method}') 的拒绝分支(须含 return)(${text.slice(0, 40)})`,
     );
   }
-  // ② 全部 writeRsiFileAtomic 调用恰好 6 个实参,第 6 个是 async 函数,函数体 **无条件** await d.recheck.<method>(pass, …) 并用 isRecheckReceipt 核对回执
+  // ② 以**导入符号**为基准:`writeRsiFileAtomic` 的每一处引用都必须是「受检函数内、恰好 6 个实参、第 6 个是复核回调」的直接调用;
+  //    别名(const w = writeRsiFileAtomic)/ 作参数传递 / .call / 命名空间导入 / 受检函数外的调用 = 问题(否则合规直调之外还能留一条无复核的写路径)
+  const locals = new Set<string>();
+  let importDecls = 0;
+  for (const st of sf.statements) {
+    if (!ts.isImportDeclaration(st) || !ts.isStringLiteral(st.moduleSpecifier)) continue;
+    if (!/(^|\/)atomic-write\.js$/.test(st.moduleSpecifier.text)) continue;
+    const nb = st.importClause?.namedBindings;
+    if (nb === undefined) continue;
+    if (ts.isNamespaceImport(nb)) {
+      out.push(`${name}:命名空间导入 atomic-write(无法逐符号核对写出口)`);
+    } else {
+      for (const el of nb.elements) {
+        if ((el.propertyName ?? el.name).text === 'writeRsiFileAtomic') {
+          locals.add(el.name.text);
+          importDecls++;
+        }
+      }
+    }
+  }
+  if (importDecls === 0) out.push(`${name}:没有导入 writeRsiFileAtomic`);
   let calls = 0;
-  const visit = (n: ts.Node): void => {
-    if (ts.isCallExpression(n) && n.expression.getText(sf) === 'writeRsiFileAtomic') {
-      calls++;
-      const g = n.arguments[5];
-      if (n.arguments.length !== 6 || g === undefined) {
-        out.push(`${name}:writeRsiFileAtomic 未传第 6 个实参(提交前复核回调)`);
-      } else if (!ts.isArrowFunction(g) && !ts.isFunctionExpression(g)) {
-        out.push(`${name}:第 6 个实参不是函数表达式`);
-      } else {
-        const stmts = ts.isBlock(g.body) ? g.body.statements : [];
-        const first = stmts[0];
-        const m = new RegExp(
-          `^const\\s+(\\w+)\\s*=\\s*await\\s+d\\.recheck\\.${method}\\(\\s*pass\\b`,
-        ).exec(first?.getText(sf) ?? '');
-        const ticket = g.parameters[0]?.name.getText(sf);
-        if (m === null || ticket === undefined || g.parameters.length !== 1) {
-          out.push(
-            `${name}:复核回调须单形参(票据),且第一条语句是无条件 const x = await d.recheck.${method}(pass, …)`,
-          );
-        } else {
-          // 紧随其后:第二条语句 = if (!isRecheckReceipt(x, pass, 票据)) throw …;回调恰这两条语句
-          const second2 = stmts[1];
-          const scope = method === 'grant' ? 'grantScope(cand)' : 'ADMISSION_SCOPE';
-          const want = `!isRecheckReceipt(${m[1]},pass,${ticket},${scope})`;
+  const checkCall = (n: ts.CallExpression): void => {
+    calls++;
+    const g = n.arguments[5];
+    if (n.arguments.length !== 6 || g === undefined) {
+      out.push(`${name}:writeRsiFileAtomic 未传第 6 个实参(提交前复核回调)`);
+      return;
+    }
+    if (!ts.isArrowFunction(g) && !ts.isFunctionExpression(g)) {
+      out.push(`${name}:第 6 个实参不是函数表达式`);
+      return;
+    }
+    const stmts = ts.isBlock(g.body) ? g.body.statements : [];
+    const first = stmts[0];
+    // 第一条语句:const <回执> = await d.recheck.<method>(pass, [候选,] <票据>) —— 结构化核对实参(第 1 个是 pass,最后一个恰是回调形参)
+    const ticket = g.parameters[0]?.name.getText(sf);
+    let receiptName: string | undefined;
+    let callOk = false;
+    if (
+      first !== undefined &&
+      ts.isVariableStatement(first) &&
+      first.declarationList.declarations.length === 1
+    ) {
+      const decl = first.declarationList.declarations[0];
+      const init = decl?.initializer;
+      if (
+        decl !== undefined &&
+        ts.isIdentifier(decl.name) &&
+        init !== undefined &&
+        ts.isAwaitExpression(init)
+      ) {
+        const c = init.expression;
+        if (
+          ts.isCallExpression(c) &&
+          c.expression.getText(sf).replace(/\s+/g, '') === `d.recheck.${method}`
+        ) {
+          receiptName = decl.name.text;
+          const want = method === 'grant' ? 3 : 2;
+          const args = c.arguments;
           if (
-            stmts.length !== 2 ||
-            second2 === undefined ||
-            !ts.isIfStatement(second2) ||
-            second2.expression.getText(sf).replace(/\s+/g, '') !== want ||
-            !startsWithThrow(second2.thenStatement)
+            args.length === want &&
+            args[0]?.getText(sf) === 'pass' &&
+            ticket !== undefined &&
+            args[want - 1]?.getText(sf) === ticket &&
+            (method !== 'grant' || args[1]?.getText(sf) === 'cand')
           ) {
-            out.push(
-              `${name}:回执核对不是紧随复核调用的 if (!isRecheckReceipt(回执, pass, 票据)) throw …(回调恰两条语句)`,
-            );
-          }
-          if (
-            !new RegExp(`d\\.recheck\\.${method}\\([^)]*\\b${ticket}\\b`).test(
-              first?.getText(sf) ?? '',
-            )
-          ) {
-            out.push(`${name}:复核调用没有把本次票据传给端口`);
+            callOk = true;
           }
         }
       }
     }
-    ts.forEachChild(n, visit);
+    if (receiptName === undefined || ticket === undefined || g.parameters.length !== 1) {
+      out.push(
+        `${name}:复核回调须单形参(票据),且第一条语句是无条件 const x = await d.recheck.${method}(pass, …)`,
+      );
+      return;
+    }
+    if (!callOk)
+      out.push(`${name}:复核调用的实参不是 (pass, ${method === 'grant' ? 'cand, ' : ''}本次票据)`);
+    // 第二条语句 = if (!isRecheckReceipt(回执, pass, 票据, 作用域)) throw …;回调恰这两条语句
+    const second2 = stmts[1];
+    const scope = method === 'grant' ? 'scope' : 'ADMISSION_SCOPE';
+    const want = `!isRecheckReceipt(${receiptName},pass,${ticket},${scope})`;
+    if (
+      stmts.length !== 2 ||
+      second2 === undefined ||
+      !ts.isIfStatement(second2) ||
+      second2.expression.getText(sf).replace(/\s+/g, '') !== want ||
+      !startsWithThrow(second2.thenStatement)
+    ) {
+      out.push(
+        `${name}:回执核对不是紧随复核调用的 if (!isRecheckReceipt(回执, pass, 票据, 作用域)) throw …(回调恰两条语句)`,
+      );
+    }
+    // grant 的预期作用域须在写调用**之前**由汇点自己的候选固定(`const scope = grantScope(…)`;不能在端口返回后才由可能被端口改写的对象算出)
+    if (method === 'grant') {
+      const decl = fn.body === undefined ? undefined : findScopeDecl(fn.body);
+      if (decl === undefined || decl.getEnd() > n.getStart(sf)) {
+        out.push(`${name}:grant 的预期作用域不是写调用之前固定的 const scope = grantScope(…)`);
+      }
+    }
   };
-  visit(fn);
+  const findScopeDecl = (root: ts.Node): ts.VariableDeclaration | undefined => {
+    let hit: ts.VariableDeclaration | undefined;
+    const v = (n: ts.Node): void => {
+      if (
+        hit === undefined &&
+        ts.isVariableDeclaration(n) &&
+        n.name.getText(sf) === 'scope' &&
+        n.initializer !== undefined &&
+        ts.isCallExpression(n.initializer) &&
+        n.initializer.expression.getText(sf) === 'grantScope'
+      ) {
+        hit = n;
+      }
+      ts.forEachChild(n, v);
+    };
+    v(root);
+    return hit;
+  };
+  const insideFn = (n: ts.Node): boolean => {
+    for (let p: ts.Node | undefined = n; p !== undefined; p = p.parent) if (p === fn) return true;
+    return false;
+  };
+  const visitAll = (n: ts.Node): void => {
+    if (ts.isImportDeclaration(n)) return;
+    if (ts.isIdentifier(n) && locals.has(n.text)) {
+      const par = n.parent;
+      if (!ts.isCallExpression(par) || par.expression !== n) {
+        out.push(
+          `${name}:writeRsiFileAtomic 被引用但不是直接调用(别名 / 传参 / .call):${par.getText(sf).slice(0, 40)}`,
+        );
+      } else if (!insideFn(n)) {
+        out.push(`${name}:受检函数之外直接调用 writeRsiFileAtomic(无复核回调的写路径)`);
+      } else {
+        checkCall(par);
+      }
+    }
+    ts.forEachChild(n, visitAll);
+  };
+  visitAll(sf);
   if (calls === 0) out.push(`${name}:没有 writeRsiFileAtomic 调用`);
   return out;
 }
@@ -121,43 +213,47 @@ describe('D2b 汇点提交前复核:AST 门', () => {
     });
   }
 
-  it('正向对照:不传第 6 实参 / undefined / 非函数 / 回调不经端口 / 空拒绝分支 / if(false) 跳过 / 不核回执 / 回执核对分支为空 / 缺端口核对 → 都被报出', () => {
-    const mk = (body: string): ts.SourceFile =>
+  it('正向对照:不传第 6 实参 / undefined / 非函数 / 回调不经端口 / 空拒绝分支 / if(false) 跳过 / 不核回执 / 回执核对分支为空 / 缺端口核对 / 别名写与合规直调并存 等 → 都被报出', () => {
+    const IMPORT = "import { writeRsiFileAtomic } from './atomic-write.js';\n";
+    const mk = (body: string, imp = IMPORT, extra = ''): ts.SourceFile =>
       parse(
         'x.ts',
-        `export async function f(d: D, g: G, pass: P) {\n if (!hasSinkPass(pass)) return 1;\n await d.locks.rsi.assertHeld();\n await d.locks.personal.assertHeld();\n ${body}\n}`,
+        `${imp}export async function f(d: D, g: G, pass: P) {\n if (!hasSinkPass(pass)) return 1;\n await d.locks.rsi.assertHeld();\n await d.locks.personal.assertHeld();\n ${body}\n}\n${extra}`,
       );
     const cb =
-      'async (t) => { const receipt = await d.recheck.grant(pass, c, t); if (!isRecheckReceipt(receipt, pass, t, grantScope(cand))) throw new E(); }';
-    const okBody = `if (!recheckWired(d.recheck, 'grant')) { return 2; } await writeRsiFileAtomic(d.io, d.dir, 'n', 't', [], ${cb});`;
+      'async (t) => { const receipt = await d.recheck.grant(pass, cand, t); if (!isRecheckReceipt(receipt, pass, t, scope)) throw new E(); }';
+    const CHECK = 'if (!isRecheckReceipt(receipt, pass, t, scope)) throw new E();';
+    const okBody = `if (!recheckWired(d.recheck, 'grant')) { return 2; } const scope = grantScope(c0); const cand = Object.freeze(c0); await writeRsiFileAtomic(d.io, d.dir, 'n', 't', [], ${cb});`;
     expect(recheckProblems(mk(okBody), 'f', 'grant')).toEqual([]);
+    // 导入别名:按本地名核对,直调仍合规
+    expect(
+      recheckProblems(
+        mk(
+          okBody.replace('writeRsiFileAtomic(', 'w('),
+          "import { writeRsiFileAtomic as w } from './atomic-write.js';\n",
+        ),
+        'f',
+        'grant',
+      ),
+    ).toEqual([]);
     const cases: [string, string][] = [
       ['5 实参', okBody.replace(`, ${cb}`, '')],
       ['undefined', okBody.replace(cb, 'undefined')],
       ['非函数', okBody.replace(cb, 'guard')],
-      ['不经端口', okBody.replace('await d.recheck.grant(pass, c, t)', 'await Promise.resolve()')],
+      [
+        '不经端口',
+        okBody.replace('await d.recheck.grant(pass, cand, t)', 'await Promise.resolve()'),
+      ],
       ['空拒绝分支', okBody.replace('{ return 2; }', '{}')],
       [
         'if(false) 跳过',
         okBody.replace(
-          'const receipt = await d.recheck.grant(pass, c, t);',
-          'if (false) await d.recheck.grant(pass, c, t); const receipt = undefined;',
+          'const receipt = await d.recheck.grant(pass, cand, t);',
+          'if (false) await d.recheck.grant(pass, cand, t); const receipt = undefined;',
         ),
       ],
-      [
-        '不核回执',
-        okBody.replace(
-          'if (!isRecheckReceipt(receipt, pass, t, grantScope(cand))) throw new E();',
-          '',
-        ),
-      ],
-      [
-        '回执核对分支为空',
-        okBody.replace(
-          'if (!isRecheckReceipt(receipt, pass, t, grantScope(cand))) throw new E();',
-          'if (!isRecheckReceipt(receipt, pass, t, grantScope(cand))) {}',
-        ),
-      ],
+      ['不核回执', okBody.replace(CHECK, '')],
+      ['回执核对分支为空', okBody.replace('throw new E();', '{}')],
       [
         'if(false && 拒绝条件)',
         okBody.replace(
@@ -165,30 +261,68 @@ describe('D2b 汇点提交前复核:AST 门', () => {
           "if (false && !recheckWired(d.recheck, 'grant'))",
         ),
       ],
-      [
-        '复核后先 return 再核回执',
-        okBody.replace(
-          'if (!isRecheckReceipt(receipt, pass, t, grantScope(cand))) throw new E();',
-          'return; if (!isRecheckReceipt(receipt, pass, t, grantScope(cand))) throw new E();',
-        ),
-      ],
+      ['复核后先 return 再核回执', okBody.replace(CHECK, `return; ${CHECK}`)],
       [
         '核回执不带票据',
         okBody.replace(
-          'isRecheckReceipt(receipt, pass, t, grantScope(cand))',
+          'isRecheckReceipt(receipt, pass, t, scope)',
           'isRecheckReceipt(receipt, pass, t)',
         ),
       ],
-      ['核回执作用域不是汇点自己的候选', okBody.replace('grantScope(cand)', 'grantScope(other)')],
+      [
+        '核回执作用域在回调里由可变候选现算',
+        okBody.replace(
+          'isRecheckReceipt(receipt, pass, t, scope)',
+          'isRecheckReceipt(receipt, pass, t, grantScope(cand))',
+        ),
+      ],
+      [
+        '预期作用域在写调用之后才声明',
+        `${okBody.replace('const scope = grantScope(c0); ', '')} const scope = grantScope(c0);`,
+      ],
       [
         '不把票据传给端口',
-        okBody.replace('d.recheck.grant(pass, c, t)', 'd.recheck.grant(pass, c)'),
+        okBody.replace('d.recheck.grant(pass, cand, t)', 'd.recheck.grant(pass, cand)'),
+      ],
+      [
+        '票据放错位置',
+        okBody.replace('d.recheck.grant(pass, cand, t)', 'd.recheck.grant(pass, t, cand)'),
       ],
       ['缺端口核对', okBody.replace("if (!recheckWired(d.recheck, 'grant')) { return 2; } ", '')],
       ['核对在 await 之后', `await x(); ${okBody}`],
+      [
+        '合规直调与无复核别名写并存',
+        `${okBody} const w = writeRsiFileAtomic; await w(d.io, d.dir, 'n', 't', []);`,
+      ],
+      ['写函数作参数传递', `${okBody} await run(writeRsiFileAtomic);`],
+      ['.call 调用', `${okBody} await writeRsiFileAtomic.call(null, d.io, d.dir, 'n', 't', []);`],
+      [
+        '合规直调与第二处 5 实参直调并存',
+        `${okBody} await writeRsiFileAtomic(d.io, d.dir, 'n', 't', []);`,
+      ],
     ];
     for (const [name, body] of cases) {
       expect(recheckProblems(mk(body), 'f', 'grant').length, name).toBeGreaterThan(0);
     }
+    // 受检函数之外的直调(同文件另一函数写、无复核)
+    expect(
+      recheckProblems(
+        mk(
+          okBody,
+          IMPORT,
+          "export async function g(d: D) { await writeRsiFileAtomic(d.io, d.dir, 'n', 't', []); }",
+        ),
+        'f',
+        'grant',
+      ).length,
+      '受检函数外直调',
+    ).toBeGreaterThan(0);
+    // 命名空间导入 / 无导入
+    expect(
+      recheckProblems(mk(okBody, "import * as aw from './atomic-write.js';\n"), 'f', 'grant')
+        .length,
+      '命名空间导入',
+    ).toBeGreaterThan(0);
+    expect(recheckProblems(mk(okBody, ''), 'f', 'grant').length, '无导入').toBeGreaterThan(0);
   });
 });

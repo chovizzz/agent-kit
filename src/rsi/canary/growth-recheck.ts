@@ -65,7 +65,7 @@ export function isRecheckReceipt(
 export interface GrowthRecheckPort {
   grant(
     pass: GrowthPass,
-    cand: { id: string; content_sha256: string },
+    cand: { readonly id: string; readonly content_sha256: string },
     ticket: object,
   ): Promise<RecheckReceipt>;
   admission(pass: GrowthPass, ticket: object): Promise<RecheckReceipt>;
@@ -134,18 +134,18 @@ export function makeGrowthRecheck(d: GrowthRecheckDeps): GrowthRecheckPort {
 
   return {
     async grant(pass, cand, ticket): Promise<RecheckReceipt> {
-      const op: GrowthOp = {
-        cap: 'grant',
-        cand: { id: cand.id, content_sha256: cand.content_sha256 },
-      };
-      return settle(pass, op, ticket, grantScope(cand), async () => {
-        const rec = await d.readRecord(cand.id);
-        if (rec === null || rec.id !== cand.id || rec.lifecycle !== 'canary') {
+      // 候选身份只读一次(getter / Proxy 不能让现读、撤销查询、判官请求与回执作用域各看到不同的候选)
+      const id = cand.id;
+      const sha = cand.content_sha256;
+      const op: GrowthOp = { cap: 'grant', cand: { id, content_sha256: sha } };
+      return settle(pass, op, ticket, grantScope({ id, content_sha256: sha }), async () => {
+        const rec = await d.readRecord(id);
+        if (rec === null || rec.id !== id || rec.lifecycle !== 'canary') {
           return 'candidate_not_canary';
         }
-        if (rec.content_sha256 !== cand.content_sha256) return 'content_changed';
+        if (rec.content_sha256 !== sha) return 'content_changed';
         // 撤销读口只认严格布尔:`true` = 已列出;`false` = 未列出;其它(undefined / null / 假值)= 读口违约,拒绝而不是当作「未撤销」
-        const listed: unknown = await d.revoked(cand.id, cand.content_sha256);
+        const listed: unknown = await d.revoked(id, sha);
         if (listed === true) return 'revoked';
         if (listed !== false) return 'recheck_unreadable';
         const p = await purgeCode();

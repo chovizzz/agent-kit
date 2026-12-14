@@ -498,6 +498,88 @@ describe('grantCanary 复核回执与候选绑定(评审补强)', () => {
     expect(await exists(tmpOf(r))).toBe(false);
   });
 
+  it('recheck_receipt_scope_hash_only:同 id、仅 content_sha256 不同(端口复核了「同 id 另一内容」的合格记录,pass / 票据都对)→ refused(recheck_unverified),不 rename、tmp 已删', async () => {
+    const r = await rig();
+    const SHA2 = 'b'.repeat(64);
+    const other = makeGrowthRecheck({
+      round: r.round,
+      readers: r.rd,
+      readRecord: async (id) =>
+        id === CID ? rec('canary', { id: CID, content_sha256: SHA2 }) : null,
+      revoked: async () => false,
+    });
+    const pass = await r.mint('grant', { content_sha256: SHA2 });
+    const forward = async (p: GrowthPass, _c: unknown, t: object) =>
+      other.grant(p, { id: CID, content_sha256: SHA2 }, t);
+    const d = {
+      ...r.deps,
+      recheck: { grant: forward, admission: forward },
+    } as unknown as CanaryWriterDeps;
+    expect(await grantCanary(d, GRANT, pass)).toEqual({
+      kind: 'refused',
+      reason: 'growth_denied:recheck_unverified',
+    });
+    expect(await bytes(target(r))).toBeNull();
+    expect(await exists(tmpOf(r))).toBe(false);
+  });
+
+  it('recheck_scope_frozen_before_port:端口改写收到的候选再转发真复核(用另一候选的 pass)→ 汇点按调用前固定的身份验收,不 rename;端口收到的是冻结快照', async () => {
+    const r = await rig();
+    const other = makeGrowthRecheck({
+      round: r.round,
+      readers: r.rd,
+      readRecord: async (id) => (id === OTHER_CID ? rec('canary', { id: OTHER_CID }) : null),
+      revoked: async () => false,
+    });
+    const passB = await r.mint('grant', { id: OTHER_CID });
+    const frozen: boolean[] = [];
+    const mutating = async (
+      p: GrowthPass,
+      c: { id: string; content_sha256: string },
+      t: object,
+    ) => {
+      frozen.push(Object.isFrozen(c));
+      try {
+        c.id = OTHER_CID; // 冻结快照:改写无效(严格模式抛错,这里吞掉后照原样转发)
+      } catch {
+        /* expected */
+      }
+      return other.grant(p, { id: c.id, content_sha256: c.content_sha256 }, t);
+    };
+    const d = {
+      ...r.deps,
+      recheck: { grant: mutating, admission: mutating },
+    } as unknown as CanaryWriterDeps;
+    const res = await grantCanary(d, GRANT, passB);
+    expect(res.kind).toBe('refused');
+    expect(frozen).toEqual([true]);
+    expect(await bytes(target(r))).toBeNull();
+    expect(await exists(tmpOf(r))).toBe(false);
+  });
+
+  it('recheck_reads_identity_once:真复核入口对候选的每个字段恰读一次(getter 每次读换值),回执作用域 = 首次读到的身份', async () => {
+    const r = await rig();
+    const pass = await r.mint('grant');
+    let idReads = 0;
+    let shaReads = 0;
+    const flip = {
+      get id(): string {
+        idReads++;
+        return idReads === 1 ? CID : OTHER_CID;
+      },
+      get content_sha256(): string {
+        shaReads++;
+        return shaReads === 1 ? SHA : 'b'.repeat(64);
+      },
+    };
+    const ticket = Object.freeze({});
+    const receipt = await r.deps.recheck.grant(pass, flip, ticket);
+    expect([idReads, shaReads]).toEqual([1, 1]);
+    expect(
+      isRecheckReceipt(receipt, pass, ticket, grantScope({ id: CID, content_sha256: SHA })),
+    ).toBe(true);
+  });
+
   it('复核拒绝之后、清理 tmp 之前失锁 → 失锁原样上抛(不降成 refused),不删 tmp、不 rename', async () => {
     const r = await rig();
     r.onGuard.fn = () => {
@@ -723,6 +805,29 @@ describe('stepAdmission 提交前复核(admissionBeforeRename:无候选、无判
       expectConsumed(pass, r, { cap: 'admission' });
     });
   }
+
+  it('admission_receipt_required:端口方法存在且正常返回、但没有有效回执(空实现 / 伪造 / 同 pass 旧票据的真回执)→ blocked(growth_denied:recheck_unverified),不 rename、无 tmp', async () => {
+    const r = await rig();
+    const pass = await r.mint('admission');
+    // 同一个 pass 的未核销真回执,票据是更早的一次提交的
+    const old = await r.adm.recheck.admission(pass, {});
+    for (const bad of [
+      async () => undefined,
+      async () => ({ kind: 'rechecked' as const }), // 伪造:没有登记
+      async () => old, // 旧票据的真回执
+    ]) {
+      const d = {
+        ...r.adm,
+        recheck: { grant: bad, admission: bad },
+      } as unknown as AdmissionWriterDeps;
+      expect(await stepAdmission(d, ADM_INPUTS, pass)).toEqual({
+        kind: 'blocked',
+        why: 'growth_denied:recheck_unverified',
+      });
+      expect(await exists(admFile(r))).toBe(false);
+      expect(await exists(`${admFile(r)}.tmp`)).toBe(false);
+    }
+  });
 
   it('别的 op 的 pass(grant)→ blocked(stale:op_mismatch);复核端口缺 → blocked(recheck_unwired),零写', async () => {
     const r = await rig();
