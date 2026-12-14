@@ -8,6 +8,7 @@ import type { ValidatedConfig } from '../config/types.js';
 import { canonicalJson } from '../util/hash.js';
 import { parseArgs } from './args.js';
 import type { Command } from './args.js';
+import { summaryOf, writeDeviationReport } from './deviation-report.js';
 import { approveAndConstruct, guardOf, sourceReaderOf, wirePipeline } from './compose.js';
 import type { CliHost } from './host.js';
 import { cmdEvalJudge } from './eval-judge.js';
@@ -60,8 +61,28 @@ async function cmdBuild(
   await mkdirs(host.fs, `${cfg.paths.data_dir}/ledger`);
   const stamp = host.clock.now().toISOString().replace(/\D/g, '').slice(0, 14);
   const buildId = `b${stamp}-${host.proc.newNonce()}`;
-  const { deps } = wirePipeline(cfg, host, approved, buildId);
-  const s = await runBuild(deps, c.rebuild !== undefined ? { rebuildSnapshotId: c.rebuild } : {});
+  // 估算(上界)在构建前取一次;取不到则不写报告(报告是尽力而为,不影响构建)
+  const est = await estimateBuild({
+    cfg,
+    fs: host.fs,
+    clock: host.clock,
+    source: sourceReaderOf(host, true),
+    adapter: approved.adapter,
+  }).catch(() => null);
+  const { deps, cacheStats } = wirePipeline(cfg, host, approved, buildId);
+  let s;
+  try {
+    s = await runBuild(deps, c.rebuild !== undefined ? { rebuildSnapshotId: c.rebuild } : {});
+  } catch (e) {
+    // 失败路径也写报告(例如抽取阶段预算耗尽);写失败不得盖掉原错误
+    // MUTATION-ANCHOR: M-DEV-REPORT(失败路径不写报告)
+    if (est !== null) await writeDeviationReport(host, cfg, buildId, est, cacheStats()?.hits ?? 0);
+    throw e;
+  }
+  const dev =
+    est === null
+      ? null
+      : await writeDeviationReport(host, cfg, buildId, est, cacheStats()?.hits ?? 0);
   emit(host, json, {
     release_id: s.release_id,
     facts: s.counts,
@@ -73,6 +94,9 @@ async function cmdBuild(
       daily_max: s.usage.daily_max,
     },
     parse_params_drift: s.parse_params_drift,
+    ...(dev === null
+      ? {}
+      : { deviation_report: dev.path, deviation_summary: summaryOf(dev.report) }),
     ...(cfg.model.adapter === 'claude-cli' ? { experimental: EXPERIMENTAL_NOTE } : {}),
   });
   return 0;

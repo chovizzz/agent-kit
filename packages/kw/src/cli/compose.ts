@@ -23,6 +23,7 @@ import { createModelCurator } from '../model/curate.js';
 import { buildExtractKey } from '../cache/key.js';
 import { createFsCandidateCache } from '../cache/candidate-cache.js';
 import { createCachedExtractor } from '../cache/cached-extractor.js';
+import type { CacheStats } from '../cache/cached-extractor.js';
 import { createModelCandidateSource } from '../model/extract.js';
 import type { OnExactCandidates } from '../model/extract.js';
 import { createModelSupportJudge, VERIFY_OUTPUT_CAP } from '../model/judge.js';
@@ -461,7 +462,7 @@ export function wirePipeline(
   host: CliHost,
   a: Approved,
   buildId: string,
-): { deps: PipelineDeps; budget: BudgetGate } {
+): { deps: PipelineDeps; budget: BudgetGate; cacheStats: () => CacheStats | null } {
   const D = cfg.paths.data_dir;
   const S = cfg.storage.local.root;
   const env = storeEnv(host);
@@ -557,5 +558,10 @@ export function wirePipeline(
     },
     lock: lockEnv,
   };
-  return { deps, budget };
+  return {
+    deps,
+    budget,
+    // 偏差报告取 cache_hits:未装缓存(fake / claude-cli)= null
+    cacheStats: () => ('cacheStats' in extractor ? (extractor.cacheStats as CacheStats) : null),
+  };
 }

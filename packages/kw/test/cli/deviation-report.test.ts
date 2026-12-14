@@ -72,7 +72,7 @@ describe('估算偏差报告', () => {
     await e.run(['init', '--name', 'demo', '--fixture']);
     const y = new TextDecoder()
       .decode(e.mem.readBytes(CONFIG))
-      .replace('call_max_tokens: 65536', 'call_max_tokens: 1');
+      .replace('call_max_tokens: 65536', 'call_max_tokens: 2048');
     e.mem.writeFile(CONFIG, new TextEncoder().encode(y));
     const r = await e.run(['--config', CONFIG, 'build']);
     expect(r.code).toBe(4);
