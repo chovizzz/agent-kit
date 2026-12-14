@@ -66,7 +66,7 @@ describe('buildExtractKey:常量版本与目的地规范化(M-CACHE-KEY-VERSIONS
       model: 'm-x',
       temperature: 0,
       max_output_tokens: 512,
-      destination_sha256: sha256Hex('https://gw.example/v1'),
+      destination_sha256: sha256Hex('https://gw.example:443/v1'),
     });
     expect(buildExtractKey(chunk('块文本'), run)).toBe(want);
   });
@@ -100,7 +100,7 @@ describe('buildExtractKey:常量版本与目的地规范化(M-CACHE-KEY-VERSIONS
       model: 'm-x',
       temperature: 0,
       max_output_tokens: 512,
-      destination_sha256: sha256Hex('https://gw.example/v1'),
+      destination_sha256: sha256Hex('https://gw.example:443/v1'),
     });
     expect(noChunker).not.toBe(full);
     expect(CHUNKER_VERSION).not.toBe('');
