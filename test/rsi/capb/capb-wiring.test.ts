@@ -139,9 +139,14 @@ vi.mock('../../../src/rsi/store/compactor.js', async (orig) => {
         ...c,
         compact: async (...x: Parameters<typeof c.compact>) => {
           probe.bump('compactor.compact');
-          const r = await c.compact(...x);
-          probe.compactResults.push(r.kind);
-          return r;
+          try {
+            const r = await c.compact(...x);
+            probe.compactResults.push(r.kind);
+            return r;
+          } catch (e) {
+            probe.compactResults.push(`err:${(e as { code?: string }).code ?? 'unknown'}`);
+            throw e;
+          }
         },
       };
     },
