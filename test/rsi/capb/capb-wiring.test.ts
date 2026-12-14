@@ -89,6 +89,10 @@ const probe = vi.hoisted(() => ({
   compactResults: [] as string[],
   /** 纯读读口 `readAll` 的真读次数(底层读口计数;包在 `candidate-repo` 的 mock 里) */
   pureReads: 0,
+  /** 权威读口(`personalRepoStore`)`readAll` 的真读次数;压缩器的源读它 */
+  authReads: 0,
+  /** 每次 `compact()` 期间 `authReads` 的增量(压缩源每个方法调用都重读 = 一次压缩 ≥ 3 次) */
+  compactAuthReads: [] as number[],
   /** 每次 `reconcile.resolve` 的结局(`ok` / `err:<code>`)、after 钩子取到的值(如 .git 权限)与这次调用期间底层读口的真读次数 */
   resolveSeen: [] as { outcome: string; after: number | null; reads: number }[],
   /** 测试缝:`resolve` 之前 / 之后(同一调用栈内)执行;只在测试里设置,生产代码没有任何缝 */
@@ -97,6 +101,8 @@ const probe = vi.hoisted(() => ({
   recoveries: [] as { keys: string[]; states: string[] }[],
   reset(): void {
     this.pureReads = 0;
+    this.authReads = 0;
+    this.compactAuthReads.length = 0;
     this.resolveSeen.length = 0;
     this.resolveHooks = {};
     this.recoveries.length = 0;
@@ -139,13 +145,14 @@ vi.mock('../../../src/rsi/store/store.js', async (orig) => {
               ...deps,
               reconcile: {
                 resolve: async (...a: Parameters<typeof real.resolve>) => {
-                  await probe.resolveHooks.before?.();
-                  const reads0 = probe.pureReads;
+                  let reads0 = probe.pureReads;
                   let outcome = 'ok';
                   try {
+                    await probe.resolveHooks.before?.();
+                    reads0 = probe.pureReads;
                     return await real.resolve(...a);
                   } catch (e) {
-                    outcome = `err:${(e as { code?: string }).code ?? 'unknown'}`;
+                    outcome = `err:${(e as { code?: string }).code ?? (e as Error).message}`;
                     throw e;
                   } finally {
                     const after = (await probe.resolveHooks.after?.()) ?? null;
@@ -189,6 +196,16 @@ vi.mock('../../../src/rsi/personal/candidate-repo.js', async (orig) => {
   const m = await orig<typeof import('../../../src/rsi/personal/candidate-repo.js')>();
   return {
     ...m,
+    personalRepoStore: (...a: Parameters<typeof m.personalRepoStore>) => {
+      const r = m.personalRepoStore(...a);
+      return {
+        ...r,
+        readAll: async () => {
+          probe.authReads += 1;
+          return r.readAll();
+        },
+      };
+    },
     personalRepoPureReader: (...a: Parameters<typeof m.personalRepoPureReader>) => {
       const r = m.personalRepoPureReader(...a);
       return {
@@ -213,8 +230,10 @@ vi.mock('../../../src/rsi/store/compactor.js', async (orig) => {
         ...c,
         compact: async (...x: Parameters<typeof c.compact>) => {
           probe.bump('compactor.compact');
+          const auth0 = probe.authReads;
           try {
             const r = await c.compact(...x);
+            probe.compactAuthReads.push(probe.authReads - auth0);
             probe.compactResults.push(r.kind);
             return r;
           } catch (e) {
@@ -627,6 +646,35 @@ describe('CAP-B C:命令路(真装配 + 真私有仓库)', () => {
     expect(resolveReads()).toBe(2);
   });
 
+  it('capb_cmd_snapshot_pinned_within_command_and_dropped_across_commands:同一个 adapters 实例:第一次命令内读失败被固定(只真读一次);释放锁并修复仓库后的下一次命令重新读,成功(失败不跨命令)', async () => {
+    const w = await makeWorld('capb-cmd-invalidate-');
+    const r = rec('shadow');
+    await seed(w, r);
+    await sealThrough(w, '2026-11-09');
+    const dotGit = path.join(w.h.repoDir, '.git');
+    await chmod(w.io, dotGit, 0o755);
+    const e0 = r.transitions[0] as PersonalLifecycleRecord['transitions'][number];
+    const row = { ...auditOf(e0, ID), idem_key: e0.idem_key };
+    const a = await adaptersOf(w);
+    await a.locks.withLocks('rsi_personal_sync', async (held) => {
+      const s = a.storeOf(held);
+      if (s === undefined) throw new Error('存储核未装配');
+      for (let i = 0; i < 2; i++) {
+        await expect(s.appender.appendKeyed([row], REPLAY(e0.idem_key))).rejects.toMatchObject({
+          code: 'store_io',
+        });
+      }
+    });
+    expect(resolveReads(), '命令 1:两次 replay 只真读一次').toBe(1);
+    await chmod(w.io, dotGit, 0o700); // 修复
+    await a.locks.withLocks('rsi_personal_sync', async (held) => {
+      const s = a.storeOf(held);
+      if (s === undefined) throw new Error('存储核未装配');
+      expect(await s.appender.appendKeyed([row], REPLAY(e0.idem_key))).toEqual(['compacted']);
+    });
+    expect(resolveReads(), '命令 2:同一 adapters 实例重新读(没有跨命令的旧失败)').toBe(2);
+  });
+
   it('capb_cmd_replay_bootstrap_journal_is_store_io_and_state_unchanged:合法 bootstrap journal 在场 → replay 抛 store_io(records_bootstrap_pending);journal 不被恢复 / 删除,全状态前后不变', async () => {
     const w = await makeWorld('capb-cmd-bootj-');
     await expect(
@@ -910,6 +958,8 @@ describe('CAP-B D:worker 路(真 assembleWorkerStage + 真存储核)', () => {
     probe.reset();
     expect((await runRound(e, T2)).outcome).toBe('ok');
     expect(probe.compactResults.join(' | ')).toContain('advanced');
+    // 压缩源没有被包快照:一次推进压缩里 entries / batches / derived 三个读各自重读权威记录(≥ 3 次真读);包了快照只会有 1 次
+    expect(Math.max(...probe.compactAuthReads)).toBeGreaterThanOrEqual(3);
     const cmp = JSON.parse(await readText(path.join(e.w.s.rsi, RSI_AUDIT_COMPACTION_FILE))) as {
       through: string;
       months: Record<string, { lines: number; deleted: number; derived_missing: number }>;
@@ -968,8 +1018,8 @@ describe('CAP-B D:worker 路(真 assembleWorkerStage + 真存储核)', () => {
       }
       return mode;
     };
-    await runRound(e, T2);
-    expect(probe.resolveSeen.length).toBeGreaterThanOrEqual(1);
+    const out = await runRound(e, T2);
+    expect(probe.resolveSeen.length, `round=${out.outcome}`).toBeGreaterThanOrEqual(1);
     expect(probe.resolveSeen[0]).toMatchObject({ outcome: 'err:store_io', after: 0o755 });
     expect(firstMode).toBe(0o755);
   });
