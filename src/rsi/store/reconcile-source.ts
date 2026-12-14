@@ -196,7 +196,7 @@ export function createReconcileSource(deps: { records: RecordsPort }): Reconcile
       const records = deps.records;
       if (isSnapshotRecordsPort(records)) {
         const hit = (await records.pinned(() => buildIndex(records))).get(idemKey);
-        return hit === undefined ? null : { idem_key: hit.idem_key, row: { ...hit.row } };
+        return hit === undefined ? null : { idem_key: hit.idem_key, row: structuredClone(hit.row) };
       }
       for (const rec of await load(records)) {
         const hit = derivedOf(rec).find((d) => d.idem_key === idemKey);

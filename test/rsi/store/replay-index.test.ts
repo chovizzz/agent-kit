@@ -116,7 +116,7 @@ describe('replay 索引:语义', () => {
   it('first_hit_wins:同键出现在多条记录里,取按 id 排序后的第一条记录的行', async () => {
     const shared = hex16(0xee);
     const a = terminalRecord('ra_aaaaaaaaaaaa', SHA, [shared, hex16(0x01)]);
-    const z = terminalRecord('ra_zzzzzzzzzzzz', SHA, [shared, hex16(0x02)]);
+    const z = terminalRecord('ra_ffffffffffff', SHA, [shared, hex16(0x02)]);
     const src = createReconcileSource({ records: snapshotRecordsPort(fakeRecords([z, a])) });
     expect((await src.resolve(LOC, shared))?.row.id).toBe('ra_aaaaaaaaaaaa');
   });
