@@ -144,7 +144,9 @@ vi.mock('../../../src/rsi/store/compactor.js', async (orig) => {
             probe.compactResults.push(r.kind);
             return r;
           } catch (e) {
-            probe.compactResults.push(`err:${(e as { code?: string }).code ?? 'unknown'}`);
+            probe.compactResults.push(
+              `err:${(e as { code?: string }).code ?? 'unknown'}:${(e as Error).message}`,
+            );
             throw e;
           }
         },
