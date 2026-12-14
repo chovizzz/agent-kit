@@ -1455,3 +1455,15 @@ verdict 封口后到达的旁路上报（`double_dispatch` 等）仍无处落账
 - **16.4 输入上界的实现口径**：`inputUpperBound = jsonBytes(system) + jsonBytes(user) + jsonBytes(最长模型名) + 1024`，其中 `jsonBytes(s)` 是 `JSON.stringify(s)`（含引号与转义膨胀）的 UTF-8 字节数。它不小于 16.4 写的「utf8(system)+utf8(user)+1024」，并且对任意输入不小于线上请求体字节数（裁定 6：估算 ≥ 线上字节；转义膨胀与长模型名都计入；契约测试含控制字符 / 引号 / 代理对 / 300 字节模型名）。预留只会更保守（fail-closed）。
 - **供应商编解码（S2.2）**：`wire_version` 依据官方文档（OpenAI Chat Completions；Anthropic Messages / stop reasons），2026-12 核对。拒绝只认结构化字段（gateway：`message.refusal` 非空串 / `finish_reason: content_filter`；claude-api：`stop_reason: refusal`）；`length` / `max_tokens` / `model_context_window_exceeded` → `truncated_output`；其余未列停止原因 → `unexpected_finish`；非 UTF-8 → `bad_encoding`；非 JSON（含 `NaN` 字面量）/ 形状不符 → `bad_response`。`Retry-After` 只对 429 有意义，仅接受 ≤ 86400 的非负十进制整数秒。
 - **组合根装配（S2.3）**：端点变量缺失 / 不可规范化 → `E_CONFIG{reason:'bad_endpoint'}`；非回环 `http:`（及真语料下的回环 `http:`）→ `E_CONFIG{reason:'insecure_origin'}`；随后构建前审批核对（`E_APPROVAL_DESTINATION` / `E_APPROVAL_MISSING`）；随后 `api_key_env` 缺失 / 空 → `E_ADAPTER_CREDENTIAL`；以上任一失败时 transport 与适配器工厂均未被构造。`resolveDestination` 每次发送前从 env 现取，端点变量之后被删 / 改 → 审批不符 → `denied(approval)`，零外发。
+
+### 16.12 抽取缓存实现订正（S2.4；只增，不改 16.1–16.11）
+
+- **适用范围**：只在 `gateway` / `claude-api` 装配（组合根）；`fake` 不接缓存（其脚本步进与账本行数是既有用例的断言面）。`claude-cli` 随 S2.6 另定。
+- **键的实现口径**：`extractCacheKey` 只取 16.5 列出的九项（块文本 sha256、`chunker_version`、`prompt_version`、`contract_version`、`adapter`、模型名、`temperature`、`max_output_tokens`、`destination_sha256`），逐项显式取值，多传字段（账号 / 凭据 / 端点原文）不进键。`chunker_version` 与 `contract_version` 取自 `util/versions.ts` 的常量（`contract_version` 在 S2.8 切到 2 时旧键自然失效）。键不含 `file` / `format` / 块 id（块 id 含快照号，每次快照都变）；因此命中候选里的 `field`（记录序号 / 指针）与引文**必须**由下游按当前块重绑，错位 → `bindEvidence` 拒绝（测试 C5.3 钉住）。
+- **条目摘要**：`sha256 = sha256(canonicalJson({v:1, key, candidates}))`；条目 ≤ 1 MiB（读写同口径）。`candidates` **不含** `chunk_id`；读回时重过 `parseCandidates`（由它重盖当前块 id），并要求「解析结果（去掉 `chunk_id`）与存盘候选的规范 JSON 完全相等」——多余字段、带 `chunk_id`、超出每块上限 8 条等被解析器丢弃 / 改写的任何东西都使条目不可信（`corrupt`）。
+- **读回结果三态**：`hit` / `miss`（文件不存在）/ `corrupt`（形状、摘要、键、权限（属主与 0600，经 `PathGuard.checkLeaf`）、类型、体积任一不符，或读取抛错）。`corrupt` 当未命中并计 `cache_corrupt`，重新调用模型后覆盖写回（自愈）。`get` 永不抛。
+- **只缓存「ok + 用量精确 + 候选解析通过」**：未知用量（含 `ok{usage:unknown}` 与 `usage_unknown` 带文本）、拒绝、失败、协议错误、`denied` 一律不落盘。落盘由 `createModelCandidateSource` 的可选回调 `onExact` 触发，回调只在上述条件成立时被调用。
+- **写入**：先 `PathGuard.checkOutput(分片目录)`（落工具仓库树 / git 树 / 符号链接逃逸 → 拒），再 `mkdirs 0700`、`checkLeaf(目标)`（已有叶子须 0600 本人常规文件，不符不覆盖）、`tmp-<nonce>` + `O_EXCL 0600` + `rename` + `fsyncDir`。**写失败不影响抽取结果**：吞掉并计 `write_failed`。
+- **目的地现取**：键里的目的地每次 `extract` 从 `resolveDestination()` 现取；为空或不可规范化 → 绕过缓存（不读不写，计 `bypassed`），由管线按审批拒绝。
+- **统计出口**：`cacheStats = {hits, misses, corrupt, writes, write_failed, bypassed}`（S2.7 的偏差报告取 `hits`）；inner 的 `stats`（`denials` 读它）原样保留。
+- **新锚点**：M-CACHE-KEY-MODEL、M-CACHE-KEY-VERSIONS、M-CACHE-NO-BODY、M-CACHE-HIT-NOCALL、M-CACHE-REBIND、M-CACHE-ONLY-OK、M-CACHE-ONLY-OK-EXACT、M-CACHE-CORRUPT-MISS。

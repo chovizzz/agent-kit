@@ -18,7 +18,11 @@ import { createAuthenticator } from '../evidence/auth.js';
 import { judgeFromScript, parseJudgeScript } from '../evidence/judge.js';
 import { createMerger } from '../merge/merger.js';
 import { createModelCurator } from '../model/curate.js';
+import { buildExtractKey } from '../cache/key.js';
+import { createFsCandidateCache } from '../cache/candidate-cache.js';
+import { createCachedExtractor } from '../cache/cached-extractor.js';
 import { createModelCandidateSource } from '../model/extract.js';
+import type { OnExactCandidates } from '../model/extract.js';
 import { createModelSupportJudge, VERIFY_OUTPUT_CAP } from '../model/judge.js';
 import { createModelPipeline } from '../model/pipeline.js';
 import { createGenerationAllocator } from '../alloc/generation.js';
@@ -378,12 +382,38 @@ export function wirePipeline(
   });
   const categoryOf = (file: string): string =>
     cfg.sources.find((s) => s.id === file.split('/')[0])?.category ?? '';
-  const extractor = createModelCandidateSource({
-    pipeline: model,
-    buildId,
-    categoryOf,
-    maxOutputTokens: cfg.model.params.max_output_tokens,
-  });
+  const makeExtractor = (onExact?: OnExactCandidates) =>
+    createModelCandidateSource({
+      pipeline: model,
+      buildId,
+      categoryOf,
+      maxOutputTokens: cfg.model.params.max_output_tokens,
+      ...(onExact ? { onExact } : {}),
+    });
+  // 抽取缓存只给真适配器(gateway / claude-api):fake 的脚本步进与账本行数是既有用例的断言面,不被缓存改变(CONTRACT 16.12)
+  const realAdapter = cfg.model.adapter === 'gateway' || cfg.model.adapter === 'claude-api';
+  const extractModel = cfg.model.models?.extract;
+  const extractor =
+    realAdapter && extractModel !== undefined
+      ? createCachedExtractor({
+          cache: createFsCandidateCache({
+            fs: host.fs,
+            dir: `${D}/cache/extract`,
+            guard,
+            newNonce: env.newNonce,
+          }),
+          // 目的地每次现取(与发送前审批同口径);不可解析 -> 绕过缓存,交给管线按审批拒绝
+          keyOf: (chunk) =>
+            buildExtractKey(chunk, {
+              adapter: cfg.model.adapter,
+              model: extractModel,
+              temperature: cfg.model.params.temperature,
+              max_output_tokens: cfg.model.params.max_output_tokens,
+              endpoint: a.resolveDestination().endpoint,
+            }),
+          makeInner: makeExtractor,
+        })
+      : makeExtractor();
   const judge = createModelSupportJudge({
     pipeline: model,
     buildId,

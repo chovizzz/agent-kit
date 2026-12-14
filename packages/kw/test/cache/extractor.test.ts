@@ -44,13 +44,15 @@ function files(mem: MemFs): string[] {
   return mem.exists(DIR) ? mem.walk(DIR).filter((p) => !p.endsWith('/')) : [];
 }
 
-function setup(over: { fs?: MemFs | FaultFs; keyOf?: (c: Chunk) => string | null } = {}) {
+function setup(over: { fault?: (ff: FaultFs) => void; keyOf?: (c: Chunk) => string | null } = {}) {
   const mem = new MemFs();
   mem.mkdirp(D, 0o700);
   const guard = new PathGuard({ fs: mem, uid: 1000, toolRepoRoot: '/repo', allowInsideGit: false });
   let n = 0;
+  const ff = new FaultFs(mem);
+  over.fault?.(ff);
   const cache = createFsCandidateCache({
-    fs: over.fs ?? mem,
+    fs: ff,
     dir: DIR,
     guard,
     newNonce: () => `n${n++}`,
@@ -176,7 +178,6 @@ describe('C5.6 损坏条目 = 未命中并重新调用,不抛;自愈', () => {
     expect(s.ex.cacheStats.hits).toBe(1);
   });
   it('缓存实现自己抛错(违反端口)-> 装饰层兜住,按 corrupt 处理并调模型', async () => {
-    const s = setup();
     const ex = createCachedExtractor({
       cache: {
         get: () => Promise.reject(new Error('boom')),
@@ -194,17 +195,12 @@ describe('C5.6 损坏条目 = 未命中并重新调用,不抛;自愈', () => {
     });
     expect((await ex.extract(chunkOf('c'))).kind).toBe('ok');
     expect(ex.cacheStats).toMatchObject({ corrupt: 1, write_failed: 1 });
-    void s;
   });
 });
 
 describe('写失败 / 绕过', () => {
   it('写入失败(rename 抛 I/O 错)-> 抽取结果仍 ok,计 write_failed,最终路径无文件', async () => {
-    const mem = new MemFs();
-    const ff = new FaultFs(mem);
-    ff.failWhen((op) => op === 'rename');
-    const s = setup({ fs: ff });
-    void mem;
+    const s = setup({ fault: (ff) => ff.failWhen((op) => op === 'rename') });
     const r = await s.ex.extract(chunkOf('c-1'));
     expect(r.kind).toBe('ok');
     expect(s.ex.cacheStats).toMatchObject({ writes: 0, write_failed: 1 });
