@@ -6,7 +6,7 @@
  *  1 装配闸:凡带 `ApplyDeps` / `RollbackDeps` / `StepDeps` 类型标注的对象字面量构造点,顶层必须有 `seal`(含条件展开的透传);
  *    构造点集合精确登记;**无 seal 的例外恰一项:`src/rsi/personal/clear.ts:rd`**,且不得带 `growth`(无增影响端口 ⇒ 增影响事件恒 `unwired` 拒绝);
  *  2 产生者管线文件闸:`src/**` 里出现 `idem_key` / `dim: '` / `unsealedEntryTime` / `stampFirst` 记号的文件集合精确登记;登记文件的时钟调用数逐文件钉死;
- *    条目形对象字面量(同时有 `dim` 与 `at`)只许出现在登记的五个文件;
+ *    条目形对象字面量(同时有 `dim` 与 `at`)只许出现在登记的文件(5 个产生 / 派生文件 + 1 个 schema 定义);
  *  3 汇点调用点:`transition(` / `newRecord(` / `unsealedEntryTime(` 的调用点(按真实本地名解析别名 / 命名空间,引用与再导出也算)精确登记到「文件:函数」;
  *  4 取时来源数据流:汇点调用点的 `now` 标识符,在所在函数内所有赋值右值只能是 `stampFirst(...)` / `region === null ? unsealedEntryTime(...) : stampFirst(...)` /
  *    终态回退 `<记录条目>?.at ?? '<字面量>'`;任何别的右值(含时钟调用、普通标识符别名)= 红;
@@ -164,6 +164,8 @@ const CLOCK_EXEMPT: ReadonlySet<string> = new Set([
 ]);
 /** 条目形对象字面量(同时有 `dim` 与 `at` 属性)允许出现的文件 */
 export const ENTRY_SHAPED_ALLOWED: readonly string[] = [
+  // schema 定义(`z.strictObject({ dim, at, … })`),不是产生者
+  'src/contracts/rsi-personal.ts',
   'src/rsi/personal/candidate-record.ts',
   'src/rsi/personal/creation-audit.ts',
   'src/rsi/personal/terminal-effects.ts',
@@ -267,9 +269,15 @@ export function sinkSites(file: string, text: string, target: string, module: st
     ) {
       out.push({ fn: '<dynamic-import>', line: line(n) });
     }
-    if (ts.isIdentifier(n) && locals.has(n.text) && !ts.isImportSpecifier(n.parent) && !isNameOnly(n)) {
+    if (
+      ts.isIdentifier(n) &&
+      locals.has(n.text) &&
+      !ts.isImportSpecifier(n.parent) &&
+      !isNameOnly(n)
+    ) {
       const p = n.parent;
-      if (ts.isCallExpression(p) && p.expression === n) out.push({ fn: enclosingName(n), line: line(n) });
+      if (ts.isCallExpression(p) && p.expression === n)
+        out.push({ fn: enclosingName(n), line: line(n) });
       else out.push({ fn: '<ref>', line: line(n) });
     }
     if (
@@ -287,9 +295,21 @@ export function sinkSites(file: string, text: string, target: string, module: st
 }
 
 const SINKS = [
-  { target: 'transition', module: 'transition', allowed: ['src/rsi/personal/candidate-apply.ts:applyIn'] },
-  { target: 'newRecord', module: 'candidate-record', allowed: ['src/rsi/personal/candidate-step.ts:runPersonalStep'] },
-  { target: 'unsealedEntryTime', module: 'entry-stamp', allowed: ['src/rsi/personal/candidate-apply.ts:applyIn'] },
+  {
+    target: 'transition',
+    module: 'transition',
+    allowed: ['src/rsi/personal/candidate-apply.ts:applyIn'],
+  },
+  {
+    target: 'newRecord',
+    module: 'candidate-record',
+    allowed: ['src/rsi/personal/candidate-step.ts:runPersonalStep'],
+  },
+  {
+    target: 'unsealedEntryTime',
+    module: 'entry-stamp',
+    allowed: ['src/rsi/personal/candidate-apply.ts:applyIn'],
+  },
 ] as const;
 
 // ---------------------------------------------------------------------------
@@ -307,7 +327,9 @@ const isStampCall = (e: ts.Expression): boolean => {
 const isUnsealedCall = (e: ts.Expression): boolean => {
   const u = unwrap(e);
   return (
-    ts.isCallExpression(u) && ts.isIdentifier(u.expression) && u.expression.text === 'unsealedEntryTime'
+    ts.isCallExpression(u) &&
+    ts.isIdentifier(u.expression) &&
+    u.expression.text === 'unsealedEntryTime'
   );
 };
 function allowedNowRhs(rhs: ts.Expression, sf: ts.SourceFile): boolean {
@@ -323,7 +345,9 @@ function allowedNowRhs(rhs: ts.Expression, sf: ts.SourceFile): boolean {
   if (ts.isBinaryExpression(u) && u.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken) {
     const l = unwrap(u.left);
     return (
-      ts.isStringLiteral(unwrap(u.right)) && ts.isPropertyAccessExpression(l) && l.name.text === 'at'
+      ts.isStringLiteral(unwrap(u.right)) &&
+      ts.isPropertyAccessExpression(l) &&
+      l.name.text === 'at'
     );
   }
   return false;
@@ -416,7 +440,8 @@ export function nowSourceProblems(
     collect(body);
     if (rhss.length === 0) problems.push('now_has_no_source');
     for (const r of rhss) {
-      if (!allowedNowRhs(r, sf)) problems.push(`rhs_not_stamped:${squash(r.getText(sf)).slice(0, 60)}`);
+      if (!allowedNowRhs(r, sf))
+        problems.push(`rhs_not_stamped:${squash(r.getText(sf)).slice(0, 60)}`);
     }
     if (!rhss.some((r) => ts.isIdentifier(r) === false && containsStamp(r))) {
       problems.push('no_stamp_source');
@@ -439,7 +464,11 @@ function mentionsDepsType(t: ts.TypeNode | undefined): boolean {
   let hit = false;
   const visit = (n: ts.Node): void => {
     if (ts.isIndexedAccessTypeNode(n)) return; // `StepDeps['audit']` 取的是子端口类型,不是整套 deps
-    if (ts.isTypeReferenceNode(n) && ts.isIdentifier(n.typeName) && DEPS_TYPES.has(n.typeName.text)) {
+    if (
+      ts.isTypeReferenceNode(n) &&
+      ts.isIdentifier(n.typeName) &&
+      DEPS_TYPES.has(n.typeName.text)
+    ) {
       hit = true;
     }
     ts.forEachChild(n, visit);
@@ -572,7 +601,7 @@ export function inlineDepsProblems(file: string, text: string): string[] {
 // 测试
 // ===========================================================================
 describe('CAP-GS B 闸 2:产生者管线文件与时钟', () => {
-  it('pipeline_files_exactly_registered:含 idem_key / dim: \' / unsealedEntryTime / stampFirst 记号的文件集合 = 登记清单(新增 / 过期条目都红)', async () => {
+  it("pipeline_files_exactly_registered:含 idem_key / dim: ' / unsealedEntryTime / stampFirst 记号的文件集合 = 登记清单(新增 / 过期条目都红)", async () => {
     const src = await loadSrc();
     expect(src.length).toBeGreaterThan(200);
     const hits = src.filter((s) => PIPELINE_TOKEN.test(s.text)).map((s) => s.file);
@@ -597,9 +626,11 @@ describe('CAP-GS B 闸 2:产生者管线文件与时钟', () => {
     expect(clockLinesOutsideMethod('seal.ts', seal?.text ?? '', 'stampFirst')).toEqual([]);
   });
 
-  it('entry_shaped_literals_only_in_registered_files:同时有 dim 与 at 的对象字面量只出现在登记的 5 个文件', async () => {
+  it('entry_shaped_literals_only_in_registered_files:同时有 dim 与 at 的对象字面量只出现在登记的 6 个文件(其中 1 个是 schema 定义)', async () => {
     const src = await loadSrc();
-    const files = src.filter((s) => entryShapedLiteralLines(s.file, s.text).length > 0).map((s) => s.file);
+    const files = src
+      .filter((s) => entryShapedLiteralLines(s.file, s.text).length > 0)
+      .map((s) => s.file);
     for (const f of files) expect(ENTRY_SHAPED_ALLOWED, f).toContain(f);
     expect(files.length).toBeGreaterThanOrEqual(2); // 自检:检查器确实扫到了字面量
   });
@@ -608,12 +639,26 @@ describe('CAP-GS B 闸 2:产生者管线文件与时钟', () => {
     expect(PIPELINE_TOKEN.test("const r = { idem_key: 'k' };")).toBe(true);
     expect(PIPELINE_TOKEN.test('const t = region.stampFirst(now);')).toBe(true);
     expect(PIPELINE_TOKEN.test('const unrelated = 1;')).toBe(false);
-    expect(clockLines('x.ts', 'const a = d.now(); const b = new Date(); const c = Date.now();').length).toBe(3);
-    expect(clockLines('x.ts', 'const a = new Date(x); const b = { now: d.now }; // d.now()')).toEqual([]);
-    expect(clockLinesOutsideMethod('s.ts', 'class R { stampFirst(n) { return n(); } other() { return Date.now(); } }', 'stampFirst')).toEqual([1]);
+    expect(
+      clockLines('x.ts', 'const a = d.now(); const b = new Date(); const c = Date.now();').length,
+    ).toBe(3);
+    expect(
+      clockLines('x.ts', 'const a = new Date(x); const b = { now: d.now }; // d.now()'),
+    ).toEqual([]);
+    expect(
+      clockLinesOutsideMethod(
+        's.ts',
+        'class R { stampFirst(n) { return n(); } other() { return Date.now(); } }',
+        'stampFirst',
+      ),
+    ).toEqual([1]);
     expect(entryShapedLiteralLines('x.ts', 'const e = { dim, at: now };').length).toBe(1);
-    expect(entryShapedLiteralLines('x.ts', 'const e = { "dim": "lifecycle", at: x };').length).toBe(1);
-    expect(entryShapedLiteralLines('x.ts', 'const e = { dim: 1 }; const f = { at: 1 };')).toEqual([]);
+    expect(entryShapedLiteralLines('x.ts', 'const e = { "dim": "lifecycle", at: x };').length).toBe(
+      1,
+    );
+    expect(entryShapedLiteralLines('x.ts', 'const e = { dim: 1 }; const f = { at: 1 };')).toEqual(
+      [],
+    );
   });
 });
 
@@ -622,7 +667,9 @@ describe('CAP-GS B 闸 3 / 4:汇点调用点与取时来源', () => {
     const src = await loadSrc();
     for (const sk of SINKS) {
       const sites = src
-        .flatMap((s) => sinkSites(s.file, s.text, sk.target, sk.module).map((x) => `${s.file}:${x.fn}`))
+        .flatMap((s) =>
+          sinkSites(s.file, s.text, sk.target, sk.module).map((x) => `${s.file}:${x.fn}`),
+        )
         .sort();
       expect(sites, sk.target).toEqual([...sk.allowed]);
     }
@@ -630,26 +677,87 @@ describe('CAP-GS B 闸 3 / 4:汇点调用点与取时来源', () => {
 
   it('sink_site_checker_negative:别名导入 / 命名空间 / 引用 / 再导出 / 动态导入 / 别的函数里的调用都被报出', () => {
     const imp = "import { unsealedEntryTime as u } from './entry-stamp.js';";
-    expect(sinkSites('a.ts', `${imp} function f() { return u(d.now); }`, 'unsealedEntryTime', 'entry-stamp')).toEqual([{ fn: 'f', line: 1 }]);
-    expect(sinkSites('a.ts', `${imp} const g = u;`, 'unsealedEntryTime', 'entry-stamp').map((x) => x.fn)).toEqual(['<ref>']);
     expect(
-      sinkSites('a.ts', "import * as S from './entry-stamp.js'; const h = () => S.unsealedEntryTime(n);", 'unsealedEntryTime', 'entry-stamp').map((x) => x.fn),
+      sinkSites(
+        'a.ts',
+        `${imp} function f() { return u(d.now); }`,
+        'unsealedEntryTime',
+        'entry-stamp',
+      ),
+    ).toEqual([{ fn: 'f', line: 1 }]);
+    expect(
+      sinkSites('a.ts', `${imp} const g = u;`, 'unsealedEntryTime', 'entry-stamp').map((x) => x.fn),
+    ).toEqual(['<ref>']);
+    expect(
+      sinkSites(
+        'a.ts',
+        "import * as S from './entry-stamp.js'; const h = () => S.unsealedEntryTime(n);",
+        'unsealedEntryTime',
+        'entry-stamp',
+      ).map((x) => x.fn),
     ).toEqual(['h']);
-    expect(sinkSites('a.ts', "export { unsealedEntryTime } from './entry-stamp.js';", 'unsealedEntryTime', 'entry-stamp').map((x) => x.fn)).toEqual(['<re-export>']);
-    expect(sinkSites('a.ts', "export * from './entry-stamp.js';", 'unsealedEntryTime', 'entry-stamp').map((x) => x.fn)).toEqual(['<re-export>']);
-    expect(sinkSites('a.ts', "const m = await import('./entry-stamp.js');", 'unsealedEntryTime', 'entry-stamp').map((x) => x.fn)).toEqual(['<dynamic-import>']);
-    expect(sinkSites('a.ts', "import { other } from './entry-stamp.js'; other();", 'unsealedEntryTime', 'entry-stamp')).toEqual([]);
-    expect(sinkSites('a.ts', "import { transition } from './transition-table.js'; transition(1);", 'transition', 'transition')).toEqual([]);
+    expect(
+      sinkSites(
+        'a.ts',
+        "export { unsealedEntryTime } from './entry-stamp.js';",
+        'unsealedEntryTime',
+        'entry-stamp',
+      ).map((x) => x.fn),
+    ).toEqual(['<re-export>']);
+    expect(
+      sinkSites(
+        'a.ts',
+        "export * from './entry-stamp.js';",
+        'unsealedEntryTime',
+        'entry-stamp',
+      ).map((x) => x.fn),
+    ).toEqual(['<re-export>']);
+    expect(
+      sinkSites(
+        'a.ts',
+        "const m = await import('./entry-stamp.js');",
+        'unsealedEntryTime',
+        'entry-stamp',
+      ).map((x) => x.fn),
+    ).toEqual(['<dynamic-import>']);
+    expect(
+      sinkSites(
+        'a.ts',
+        "import { other } from './entry-stamp.js'; other();",
+        'unsealedEntryTime',
+        'entry-stamp',
+      ),
+    ).toEqual([]);
+    expect(
+      sinkSites(
+        'a.ts',
+        "import { transition } from './transition-table.js'; transition(1);",
+        'transition',
+        'transition',
+      ),
+    ).toEqual([]);
   });
 
   it('now_source_real_apply_in:applyIn 传给引擎的 now 只来自 stampFirst / 无封存条件 / 终态条目回退', () => {
     const f = 'src/rsi/personal/candidate-apply.ts';
-    expect(nowSourceProblems(f, readTextSync(path.join(ROOT, f)), { fn: 'applyIn', callee: 'transition', shape: 'ctx' })).toEqual([]);
+    expect(
+      nowSourceProblems(f, readTextSync(path.join(ROOT, f)), {
+        fn: 'applyIn',
+        callee: 'transition',
+        shape: 'ctx',
+      }),
+    ).toEqual([]);
   });
 
   it('now_source_real_create:runPersonalStep 里 newRecord 的 now 只来自 region.stampFirst', () => {
     const f = 'src/rsi/personal/candidate-step.ts';
-    expect(nowSourceProblems(f, readTextSync(path.join(ROOT, f)), { fn: 'runPersonalStep', callee: 'newRecord', shape: 'arg2' })).toEqual([]);
+    expect(
+      nowSourceProblems(f, readTextSync(path.join(ROOT, f)), {
+        fn: 'runPersonalStep',
+        callee: 'newRecord',
+        shape: 'arg2',
+      }),
+    ).toEqual([]);
   });
 
   it('now_source_checker_negative:时钟直取 / 别名 / 内联实参 / 无来源 / 条件形状不对 / 回退不是 .at ?? 字面量,各被报出', () => {
@@ -661,27 +769,66 @@ describe('CAP-GS B 闸 3 / 4:汇点调用点与取时来源', () => {
       'rhs_not_stamped:d.now().toISOString()',
       'no_stamp_source',
     ]);
-    expect(nowSourceProblems('v.ts', wrap('const t = d.now(); now = t;'), o).some((p) => p.startsWith('rhs_not_stamped'))).toBe(true);
-    expect(nowSourceProblems('v.ts', wrap('now = region.stampFirst(d.now);', 'newRecord(draft, d.now().toISOString(), x)'), o)).toEqual(['now_arg_not_identifier']);
-    expect(nowSourceProblems('v.ts', wrap('', 'newRecord(draft, now, x)'), o)).toEqual(['now_has_no_source', 'no_stamp_source']);
-    expect(nowSourceProblems('v.ts', wrap('now = region.stampFirst(d.now);', 'other(draft, now, x)'), o)).toEqual(['no_call:newRecord']);
-    expect(nowSourceProblems('v.ts', 'function other() {}', o)).toEqual(['no_function:runPersonalStep']);
+    expect(
+      nowSourceProblems('v.ts', wrap('const t = d.now(); now = t;'), o).some((p) =>
+        p.startsWith('rhs_not_stamped'),
+      ),
+    ).toBe(true);
+    expect(
+      nowSourceProblems(
+        'v.ts',
+        wrap('now = region.stampFirst(d.now);', 'newRecord(draft, d.now().toISOString(), x)'),
+        o,
+      ),
+    ).toEqual(['now_arg_not_identifier']);
+    expect(nowSourceProblems('v.ts', wrap('', 'newRecord(draft, now, x)'), o)).toEqual([
+      'now_has_no_source',
+      'no_stamp_source',
+    ]);
+    expect(
+      nowSourceProblems('v.ts', wrap('now = region.stampFirst(d.now);', 'other(draft, now, x)'), o),
+    ).toEqual(['no_call:newRecord']);
+    expect(nowSourceProblems('v.ts', 'function other() {}', o)).toEqual([
+      'no_function:runPersonalStep',
+    ]);
     const ctx = { fn: 'applyIn', callee: 'transition', shape: 'ctx' } as const;
     const apply = (rhs: string): string =>
       `function applyIn(d, rec, region) { let now; try { now = ${rhs}; } catch (e) {} const res = transition(rec, event, { phase, now }); }`;
-    expect(nowSourceProblems('v.ts', apply('region === null ? unsealedEntryTime(d.now) : region.stampFirst(d.now)'), ctx)).toEqual([]);
+    expect(
+      nowSourceProblems(
+        'v.ts',
+        apply('region === null ? unsealedEntryTime(d.now) : region.stampFirst(d.now)'),
+        ctx,
+      ),
+    ).toEqual([]);
     // 条件的真分支 / 条件本身不对:无封存取时只许出现在 `region === null` 的真分支
-    expect(nowSourceProblems('v.ts', apply('region !== null ? unsealedEntryTime(d.now) : region.stampFirst(d.now)'), ctx).length).toBeGreaterThan(0);
-    expect(nowSourceProblems('v.ts', apply('unsealedEntryTime(d.now)'), ctx).length).toBeGreaterThan(0);
-    expect(nowSourceProblems('v.ts', apply("rec.transitions[0]?.at ?? '1970-01-01T00:00:00.000Z'"), ctx)).toEqual(['no_stamp_source']);
-    expect(nowSourceProblems('v.ts', apply("rec.transitions[0]?.when ?? '1970'"), ctx).some((p) => p.startsWith('rhs_not_stamped'))).toBe(true);
+    expect(
+      nowSourceProblems(
+        'v.ts',
+        apply('region !== null ? unsealedEntryTime(d.now) : region.stampFirst(d.now)'),
+        ctx,
+      ).length,
+    ).toBeGreaterThan(0);
+    expect(
+      nowSourceProblems('v.ts', apply('unsealedEntryTime(d.now)'), ctx).length,
+    ).toBeGreaterThan(0);
+    expect(
+      nowSourceProblems('v.ts', apply("rec.transitions[0]?.at ?? '1970-01-01T00:00:00.000Z'"), ctx),
+    ).toEqual(['no_stamp_source']);
+    expect(
+      nowSourceProblems('v.ts', apply("rec.transitions[0]?.when ?? '1970'"), ctx).some((p) =>
+        p.startsWith('rhs_not_stamped'),
+      ),
+    ).toBe(true);
   });
 });
 
 describe('CAP-GS B 闸 1 / 5:装配构造点必带 seal(Q-b 例外恰一项)', () => {
   it('deps_sites_registered_and_sealed:构造点集合精确登记;无 seal 的只有 clear.ts:rd;它没有 growth 键', async () => {
     const src = await loadSrc();
-    const sites = src.filter((s) => s.file.startsWith('src/rsi/')).flatMap((s) => depsSites(s.file, s.text));
+    const sites = src
+      .filter((s) => s.file.startsWith('src/rsi/'))
+      .flatMap((s) => depsSites(s.file, s.text));
     expect(sites.map((x) => x.site).sort()).toEqual([...EXPECTED_DEPS_SITES].sort());
     expect(sites.filter((x) => !x.hasSeal).map((x) => x.site)).toEqual([...SEALLESS_EXCEPTIONS]);
     for (const x of sites.filter((s) => SEALLESS_EXCEPTIONS.includes(s.site))) {
@@ -696,16 +843,35 @@ describe('CAP-GS B 闸 1 / 5:装配构造点必带 seal(Q-b 例外恰一项)', (
 
   it('deps_site_checker_negative:漏传 seal / seal 为 undefined / 嵌套的 seal / 返回值漏传 / 例外含 growth,各自被报出;透传 / 交叉类型 / 简写不误报', () => {
     const one = (t: string): DepsSite[] => depsSites('v.ts', t);
-    expect(one('const d: RollbackDeps = { store };')).toEqual([{ site: 'v.ts:d', hasSeal: false, hasGrowth: false }]);
+    expect(one('const d: RollbackDeps = { store };')).toEqual([
+      { site: 'v.ts:d', hasSeal: false, hasGrowth: false },
+    ]);
     expect(one('const d: RollbackDeps = { store, seal };')[0]?.hasSeal).toBe(true);
     expect(one('const d: ApplyDeps = { store, seal: undefined };')[0]?.hasSeal).toBe(false);
     expect(one('const d: ApplyDeps = { store, inner: { seal } };')[0]?.hasSeal).toBe(false);
-    expect(one('const d: ApplyDeps = { store, ...(x.seal !== undefined ? { seal: x.seal } : {}) };')[0]?.hasSeal).toBe(true);
+    expect(
+      one('const d: ApplyDeps = { store, ...(x.seal !== undefined ? { seal: x.seal } : {}) };')[0]
+        ?.hasSeal,
+    ).toBe(true);
     expect(one('const d: ApplyDeps = { store, ...x };')[0]?.hasSeal).toBe(false);
-    expect(one('const d: StepDeps & { judge: J } = { seal: s, growth: g };')[0]).toEqual({ site: 'v.ts:d', hasSeal: true, hasGrowth: true });
-    expect(one('const f = (h: H): RollbackDeps => ({ seal });')[0]).toEqual({ site: 'v.ts:f', hasSeal: true, hasGrowth: false });
-    expect(one('const f = (h: H): RollbackDeps => { const x = 1; return { store }; };')[0]?.hasSeal).toBe(false);
-    expect(one('function g(): ApplyDeps { return { store }; }')[0]).toEqual({ site: 'v.ts:g', hasSeal: false, hasGrowth: false });
+    expect(one('const d: StepDeps & { judge: J } = { seal: s, growth: g };')[0]).toEqual({
+      site: 'v.ts:d',
+      hasSeal: true,
+      hasGrowth: true,
+    });
+    expect(one('const f = (h: H): RollbackDeps => ({ seal });')[0]).toEqual({
+      site: 'v.ts:f',
+      hasSeal: true,
+      hasGrowth: false,
+    });
+    expect(
+      one('const f = (h: H): RollbackDeps => { const x = 1; return { store }; };')[0]?.hasSeal,
+    ).toBe(false);
+    expect(one('function g(): ApplyDeps { return { store }; }')[0]).toEqual({
+      site: 'v.ts:g',
+      hasSeal: false,
+      hasGrowth: false,
+    });
     expect(one('const d: RollbackDeps = { growth: x };')[0]?.hasGrowth).toBe(true);
     // 不是整套 deps 的类型标注 / 参数标注 / 无标注:不算构造点
     expect(one("const a: StepDeps['audit'] = { append };")).toEqual([]);
@@ -713,13 +879,22 @@ describe('CAP-GS B 闸 1 / 5:装配构造点必带 seal(Q-b 例外恰一项)', (
     expect(one('const d = { store };')).toEqual([]);
     // 例外集合的校验函数:例外多一项 / 少一项都与登记不等
     const sealless = (xs: DepsSite[]): string[] => xs.filter((x) => !x.hasSeal).map((x) => x.site);
-    expect(sealless([...one('const d: RollbackDeps = { store };'), ...one('const e: ApplyDeps = { store };')])).not.toEqual(['v.ts:d']);
+    expect(
+      sealless([
+        ...one('const d: RollbackDeps = { store };'),
+        ...one('const e: ApplyDeps = { store };'),
+      ]),
+    ).not.toEqual(['v.ts:d']);
     expect(sealless(one('const d: RollbackDeps = { store, seal };'))).not.toEqual(['v.ts:d']);
   });
 
   it('inline_deps_checker_negative:内联字面量作第一实参被报出;变量传入不报', () => {
-    expect(inlineDepsProblems('v.ts', 'applyEvent({ store }, rec, ev);')).toEqual(['v.ts:applyEvent']);
-    expect(inlineDepsProblems('v.ts', 'await startRollback({ store } as RollbackDeps, req);')).toEqual(['v.ts:startRollback']);
+    expect(inlineDepsProblems('v.ts', 'applyEvent({ store }, rec, ev);')).toEqual([
+      'v.ts:applyEvent',
+    ]);
+    expect(
+      inlineDepsProblems('v.ts', 'await startRollback({ store } as RollbackDeps, req);'),
+    ).toEqual(['v.ts:startRollback']);
     expect(inlineDepsProblems('v.ts', 'applyEvent(ad, rec, ev); other({ a: 1 });')).toEqual([]);
   });
 });

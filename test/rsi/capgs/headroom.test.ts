@@ -29,7 +29,15 @@ import {
   type StorageUse,
 } from '../../../src/rsi/store/headroom.js';
 import { ROOT } from '../closure-util.js';
-import { FILES, hex16, jsonLine, makeWorld, seed, trow, type FsKind } from '../store/store-fixture.js';
+import {
+  FILES,
+  hex16,
+  jsonLine,
+  makeWorld,
+  seed,
+  trow,
+  type FsKind,
+} from '../store/store-fixture.js';
 
 // ---------------------------------------------------------------------------
 // 夹具
@@ -76,7 +84,10 @@ const tombs = (n: number): RsiEffectsLedger['tombstones'] =>
     reason: 'vetoed' as const,
     at: AT,
   }));
-const cools = (n: number, cluster = (i: number): string => `c${i}`): RsiEffectsLedger['cooldowns'] =>
+const cools = (
+  n: number,
+  cluster = (i: number): string => `c${i}`,
+): RsiEffectsLedger['cooldowns'] =>
   Array.from({ length: n }, (_, i) => ({
     cluster_id: cluster(i),
     kind: 'expired' as const,
@@ -126,22 +137,27 @@ describe('CAP-GS A:storageGuardVerdict(纯判定)', () => {
     for (const d of STORAGE_DIMS) expect(storageSoftLine(d), d).toBe(SOFT[d]);
   });
 
-  it.each(STORAGE_DIMS)('boundary_at_soft_line:%s 低一格放行、达到软线即拒绝(dims 恰为该维度)', (dim) => {
-    expect(storageGuardVerdict(ZERO)).toEqual({ ok: true });
-    expect(storageGuardVerdict({ ...ZERO, [dim]: AT_SOFT[dim] - 1 }), '软线下一格').toEqual({
-      ok: true,
-    });
-    expect(storageGuardVerdict({ ...ZERO, [dim]: AT_SOFT[dim] }), '刚好达到软线').toEqual({
-      ok: false,
-      code: 'store_full',
-      dims: [dim],
-    });
-  });
+  it.each(STORAGE_DIMS)(
+    'boundary_at_soft_line:%s 低一格放行、达到软线即拒绝(dims 恰为该维度)',
+    (dim) => {
+      expect(storageGuardVerdict(ZERO)).toEqual({ ok: true });
+      expect(storageGuardVerdict({ ...ZERO, [dim]: AT_SOFT[dim] - 1 }), '软线下一格').toEqual({
+        ok: true,
+      });
+      expect(storageGuardVerdict({ ...ZERO, [dim]: AT_SOFT[dim] }), '刚好达到软线').toEqual({
+        ok: false,
+        code: 'store_full',
+        dims: [dim],
+      });
+    },
+  );
 
   it('hard_line_also_blocked:到硬线(含更高的脏值)同样拒绝;不会因「已满」反而放行', () => {
     for (const d of STORAGE_DIMS) {
       expect(storageGuardVerdict({ ...ZERO, [d]: HARD[d] }), d).toMatchObject({ ok: false });
-      expect(storageGuardVerdict({ ...ZERO, [d]: HARD[d] + 1 }), `${d}+1`).toMatchObject({ ok: false });
+      expect(storageGuardVerdict({ ...ZERO, [d]: HARD[d] + 1 }), `${d}+1`).toMatchObject({
+        ok: false,
+      });
     }
   });
 
@@ -386,7 +402,9 @@ describe('CAP-GS A:守卫只接在 G5 barrier 上(静态)', () => {
 
   it('headroom_importer_checker_negative:别的文件引用(import / export-from / 动态 import)都被报出;无关说明符不报', () => {
     expect(headroomImporters('a.ts', "import { x } from './store/headroom.js';")).toEqual(['a.ts']);
-    expect(headroomImporters('a.ts', "export { x } from '../store/headroom.js';")).toEqual(['a.ts']);
+    expect(headroomImporters('a.ts', "export { x } from '../store/headroom.js';")).toEqual([
+      'a.ts',
+    ]);
     expect(headroomImporters('a.ts', "const m = await import('./headroom.js');")).toEqual(['a.ts']);
     expect(headroomImporters('a.ts', "import { x } from './store/other.js';")).toEqual([]);
   });
@@ -421,6 +439,8 @@ describe('CAP-GS A:守卫只接在 G5 barrier 上(静态)', () => {
         mk('const a = await productionStoreBarrier(d); await productionStorageGuard(d); return a;'),
       ),
     ).toEqual(['guard_result_not_returned']);
-    expect(barrierOrderProblems('x.ts', 'const r = { other: 1 };')).toEqual(['no_barrier_property']);
+    expect(barrierOrderProblems('x.ts', 'const r = { other: 1 };')).toEqual([
+      'no_barrier_property',
+    ]);
   });
 });

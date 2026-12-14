@@ -6,7 +6,7 @@
  *  - **封存区域**(`EntrySeal`):`applyEvent` 在持 personal 锁时开区域(读水位线 W 一次),**取值之后**校验 `utcDay(at) > W`,
  *    否则 `sealed_interval`(**源提交之前**拒绝,零写入);区域覆盖到本次落地(审计 / 效果)结束,由 `applyEvent` 在 `finally` 里关闭;
  *  - **无封存**({@link unsealedEntryTime}):只给没有 `.state` 访问权的缩减入口(`rsi auto clear`:只持 personal → sync 锁,R21-9.5 不访问仓库 `.state`)
- *    与既有单测;**生产命令装配必须给 `seal`**(`test/rsi/asm/b-routing.test.ts` 逐个入口断言)。缩减入口因此**不受 W 校验**——见交付汇报「问题」。
+ *    与既有单测;**生产命令装配必须给 `seal`**(`test/rsi/capgs/seal-stamp-full-arch.test.ts` 的装配闸:带 `ApplyDeps` / `RollbackDeps` / `StepDeps` 标注的构造点必带 `seal`,唯一例外 = `clear.ts:rd`,W0-48 第 4–5 条)。缩减入口因此**不受 W 校验**——见交付汇报「问题」。
  *
  * 本文件**不得在运行时 import 存储核**(`src/rsi/store/**`、`contracts/rsi-store.ts`):`candidate-apply.ts` 在 worker / `candidate-step.ts` 的闭包里,
  * 它们的运行时闭包不得含存储核(`test/rsi/store/inert.test.ts`)。区域形状用结构类型,错误识别用 `code` 字段。

@@ -282,11 +282,7 @@ describe('CAP-B A:三键在表与契约集合里为真,缺口里不再含它们'
   it('capb_phase_gap_excludes_three_but_keeps_unwired:相位提升缺口不含三键;仍含未接线的键(提相位 PR 仍必红)', () => {
     const missing = missingPhaseCaps(1);
     for (const k of THREE) expect(missing, k).not.toContain(k);
-    for (const k of [
-      'audit_sweep',
-      'recovery_scan',
-      'near_fp_producer',
-    ] as const) {
+    for (const k of ['audit_sweep', 'recovery_scan', 'near_fp_producer'] as const) {
       expect(missing, k).toContain(k);
       expect(PRODUCTION_CAPABILITY_TABLE[k], k).toBe(false);
     }

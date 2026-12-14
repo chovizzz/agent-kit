@@ -71,6 +71,7 @@ import {
 } from './store/effects-ledger-reader.js';
 import { makeCreationAuditSink, trackRegions } from './store/creation-audit-sink.js';
 import { safeStoreFs } from './store/fs-port.js';
+import { makeStorageHeadroomReader, storageGuardVerdict } from './store/headroom.js';
 import { RsiFailClosedError } from './types.js';
 import { homeRevocationReader } from './personal/rollback-ports.js';
 
@@ -120,6 +121,26 @@ export function productionStoreBarrier(d: {
     () => makeEffectsLedgerReader({ fs: d.fs, clock: d.clock }).read(),
     () => makeAuditReadabilityProbe({ fs: d.fs, clock: d.clock }).probe(),
   ]);
+}
+
+/**
+ * G5 的存储余量(`growth_storage_guard`;W0-26 第 4 条「软线 = 90%,只挡增影响」,契约 W0-48 占位):账三类计数 / 账字节 / 审计行数任一达到软线 = `store_full`。
+ * 读失败(账 / 审计读不出)= `store_unreadable`,从不当成余量充足;失锁类错误原样上抛。**只经 G5 barrier 进入**:保护写 / 压缩 / 终态效果 / 命令路都不读余量。
+ */
+export async function productionStorageGuard(d: {
+  fs: ReturnType<typeof safeStoreFs>;
+  clock: () => Date;
+}): Promise<{ ok: true } | { ok: false; code: 'store_unreadable' | 'store_full' }> {
+  let verdict: ReturnType<typeof storageGuardVerdict>;
+  try {
+    verdict = storageGuardVerdict(
+      await makeStorageHeadroomReader({ fs: d.fs, clock: d.clock }).read(),
+    );
+  } catch (e) {
+    if (isLockish(e)) throw e;
+    return { ok: false, code: 'store_unreadable' };
+  }
+  return verdict.ok ? { ok: true } : { ok: false, code: verdict.code };
 }
 
 /**
@@ -403,7 +424,12 @@ export function makeGrowthStep(d: GrowthAssemblyDeps): GrowthStepFn {
         if (txn.names.length > 0) return { ok: false, code: 'recovery_incomplete' };
         const rv = await k.rd.revocations.read();
         if (rv.kind !== 'ok') return { ok: false, code: 'reconcile_incomplete' };
-        return productionStoreBarrier({ fs: safeStoreFs(io, rsiDir), clock: ctx.now });
+        const readable = await productionStoreBarrier({
+          fs: safeStoreFs(io, rsiDir),
+          clock: ctx.now,
+        });
+        if (!readable.ok) return readable;
+        return productionStorageGuard({ fs: safeStoreFs(io, rsiDir), clock: ctx.now });
       },
       purgeJournalPresent: async () => {
         const j = await readPurgeJournal(io);
