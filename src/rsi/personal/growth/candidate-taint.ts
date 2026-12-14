@@ -13,11 +13,7 @@ import type { StagedProposal } from '../candidate-source.js';
 import { growthEvidenceTrusted } from '../facts/facts-pure.js';
 import { PersonalLockLost, isRsiLockLost } from '../stage/errors.js';
 import type { CandidateReq, TaintFact } from '../stage/growth.js';
-import {
-  TAINT_UNKNOWN_WHY,
-  type TaintCandidate,
-  type TaintScanResult,
-} from '../stage/taint-types.js';
+import type { TaintCandidate, TaintScanResult, TaintUnknownWhy } from '../stage/taint-types.js';
 
 export interface CandidateTaintDeps {
   readRecord(id: string): Promise<PersonalLifecycleRecord | null>;
@@ -25,6 +21,17 @@ export interface CandidateTaintDeps {
   readStaged(rec: PersonalLifecycleRecord): Promise<Pick<StagedProposal, 'proposal'> | null>;
   scan(cand: TaintCandidate): Promise<TaintScanResult>;
 }
+
+/**
+ * `unknown` 条目 why 的合法集。只取类型自 `stage/taint-types.ts`(闭包门:该模块不得进生产运行时闭包),所以这里本地列出;
+ * 下面两行类型断言保证与 `TaintUnknownWhy` 双向一致(漏列 / 多列都编译失败)。
+ */
+const UNKNOWN_WHY = ['source_missing', 'run_dir_missing', 'mark_unreadable'] as const;
+type _WhyCovered =
+  Exclude<TaintUnknownWhy, (typeof UNKNOWN_WHY)[number]> extends never ? true : never;
+type _WhyExact =
+  Exclude<(typeof UNKNOWN_WHY)[number], TaintUnknownWhy> extends never ? true : never;
+export const _whyChecks: [_WhyCovered, _WhyExact] = [true, true];
 
 type Verdict = NonNullable<TaintFact['candidate']>;
 const isLockish = (e: unknown): boolean => e instanceof PersonalLockLost || isRsiLockLost(e);
@@ -52,7 +59,7 @@ export function makeCandidateTaint(d: CandidateTaintDeps): (req: CandidateReq) =
       const isObj = (x: unknown): x is Record<string, unknown> =>
         typeof x === 'object' && x !== null;
       if (!Array.isArray(unk) || !Array.isArray(tnt)) return 'unknown';
-      const whys: readonly unknown[] = TAINT_UNKNOWN_WHY;
+      const whys: readonly unknown[] = UNKNOWN_WHY;
       for (const u of unk as unknown[]) {
         if (!isObj(u) || u.id !== id || !whys.includes(u.why)) return 'unknown';
       }
