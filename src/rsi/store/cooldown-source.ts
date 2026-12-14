@@ -9,6 +9,7 @@
  * 放在 `store/` 里是因为 `backend.ts` 只许本目录 import(`test/rsi/store/arch.test.ts`)。
  */
 import { cooldownActive } from '../../contracts/rsi-store.js';
+import { parseUtcDate } from '../auto/select-rollback.js';
 import type { StoreFs } from './fs-port.js';
 import { readLedgerSnapshot } from './ledger-snapshot.js';
 
@@ -26,12 +27,10 @@ export interface LedgerCooldownSourceDeps {
   clock?: () => Date;
 }
 
-const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
-
 export function makeLedgerCooldownSource(d: LedgerCooldownSourceDeps): LedgerCooldownSource {
   return {
     async activeClusterIds(todayUtc: string): Promise<LedgerCooldownRead> {
-      if (!DAY_RE.test(todayUtc)) return { kind: 'unavailable', why: 'invalid_date' };
+      if (parseUtcDate(todayUtc) === null) return { kind: 'unavailable', why: 'invalid_date' };
       try {
         const fs = await d.fs();
         if (fs === null) return { kind: 'ok', active: new Set<string>() };
