@@ -125,7 +125,7 @@
       "steps": [
         {
           "ok": {
-            "text": "{\"candidates\":[{\"quote\":\"Sam\",\"statement_type\":\"status\",\"entity_type\":\"task\",\"entity_key\":\"Lyra\",\"attribute\":\"owner\",\"value\":\"Sam\",\"statement\":\"Sam owns Lyra\",\"effective_claimed\":true,\"field\":{\"kind\":\"json\",\"record_index\":0,\"pointer\":\"/owner\"}}]}"
+            "text": "{\"candidates\":[{\"quote\":\"Samuel\",\"statement_type\":\"status\",\"entity_type\":\"task\",\"entity_key\":\"Lyra\",\"attribute\":\"owner\",\"value\":\"Samuel\",\"statement\":\"Sam owns Lyra\",\"effective_claimed\":true,\"field\":{\"kind\":\"json\",\"record_index\":0,\"pointer\":\"/owner\"}}]}"
           }
         }
       ]

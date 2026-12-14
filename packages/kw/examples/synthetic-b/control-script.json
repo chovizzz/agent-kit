@@ -152,10 +152,10 @@
       ],
       "final": {
         "kind": "answer",
-        "value": "Sam",
+        "value": "Samuel",
         "cite": {
           "path": "records/owners.json",
-          "quote": "\"owner\": \"Sam\""
+          "quote": "\"owner\": \"Samuel\""
         }
       }
     },

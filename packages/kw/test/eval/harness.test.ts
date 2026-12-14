@@ -77,7 +77,10 @@ describe.each(SETS)('评测框架 e2e(放行线 2 / 3 / 4 / 5):%s', (name) => {
   it('负②(磁盘层):发布版 facts.json 被改一字节 -> 读者拒绝(E_RELEASE_*),评测不出结果', async () => {
     const { e } = await buildEnv(s);
     const root = (await e.cfg()).storage.local.root;
-    const target = e.mem.walk(root).find((p) => p.endsWith('/facts.json'));
+    const target = e.mem
+      .walk(root)
+      .map((p) => (p.startsWith('/') ? p : `${root}/${p}`))
+      .find((p) => p.endsWith('/facts.json'));
     expect(target).toBeDefined();
     e.mem.flipByte(target as string, 3);
     const fresh = (await (await e.reader()).open()) as unknown as Release;

@@ -67,7 +67,7 @@
       "expect": {
         "kind": "answer",
         "fact_key": "task/Lyra/owner",
-        "value": "Sam"
+        "value": "Samuel"
       }
     },
     {
