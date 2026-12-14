@@ -276,7 +276,9 @@ describe('发布 / Reader:v1 已发布物可读,下一次发布写 v2', () => {
     expect(h2.release_id).toBe('r-g2-v0');
     const v2Bytes = Buffer.from(e.mem.readBytes(`${STORE}/releases/r-g2-v0/RELEASE.json`));
     expect(JSON.parse(v2Bytes.toString('utf8')).kw_contract).toBe(2);
-    expect(v2Bytes.equals(Buffer.from(rendered.files.find((f) => f.path === 'RELEASE.json')!.bytes))).toBe(true);
+    expect(
+      v2Bytes.equals(Buffer.from(rendered.files.find((f) => f.path === 'RELEASE.json')!.bytes)),
+    ).toBe(true);
     expect(Buffer.from(e.mem.readBytes(v1Path)).equals(v1Bytes)).toBe(true);
     expect(JSON.parse(v1Bytes.toString('utf8')).kw_contract).toBe(1);
     await h2.close();

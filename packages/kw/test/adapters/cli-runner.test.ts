@@ -22,7 +22,10 @@ const spec = (max: number): ProcessSpec => ({
   stdin: '',
   maxStdoutBytes: max,
 });
-const mk = (): { child: FakeChild; run: (max: number, s?: AbortSignal) => ReturnType<ReturnType<typeof createProcessRunner>['run']> } => {
+const mk = (): {
+  child: FakeChild;
+  run: (max: number, s?: AbortSignal) => ReturnType<ReturnType<typeof createProcessRunner>['run']>;
+} => {
   const child = new FakeChild();
   const spawnFn = (() => child) as unknown as SpawnFn;
   const r = createProcessRunner(spawnFn);

@@ -134,7 +134,7 @@ describe('C5.2b 写入键取实际发送的目的地(sent_to),不在写时重新
     await s.ex.extract(chunkOf('c-1'));
     expect(seen).toEqual([SENT]);
     const want = sha256Hex(`${GW}\0块文本`);
-    expect(files(s.mem)).toEqual([`${DIR}/${want.slice(0, 2)}/${want}.json`]);
+    expect(files(s.mem)).toEqual([`${want.slice(0, 2)}/${want}.json`]);
     // 读侧键(现取目的地)没有条目 -> 不命中、再调一次
     await s.ex.extract(chunkOf('c-2'));
     expect(s.calls).toHaveLength(2);
