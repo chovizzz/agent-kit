@@ -173,6 +173,16 @@ describe('I2 读不到 = 全拒(fail-closed);缺失 = 合法空集(对照)', () 
     },
   );
 
+  it.each(['2026-99-99', '2026-02-30', '2026-13-01'])(
+    'today 形状对但不是真实日历日(%s)→ unavailable invalid_date',
+    async (bad) => {
+      expect(await sourceOf(okFs([])).activeClusterIds(bad)).toEqual({
+        kind: 'unavailable',
+        why: 'invalid_date',
+      });
+    },
+  );
+
   it('today 格式非法 → unavailable invalid_date(契约谓词不校验格式,这里先挡)', async () => {
     for (const bad of ['', '2026-1-1', '2026-11-10T00:00:00Z', 'x']) {
       expect(await sourceOf(okFs([])).activeClusterIds(bad)).toEqual({
