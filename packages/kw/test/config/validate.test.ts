@@ -552,6 +552,7 @@ describe('退出码映射表', () => {
     ['E_ADAPTER_UNAVAILABLE', 3],
     ['E_ADAPTER_CREDENTIAL', 3],
     ['E_EVAL_JUDGE_PAIRS', 3],
+    ['E_EVAL_JUDGE_FAIL', 5],
     ['E_BACKEND_UNAVAILABLE', 3],
     ['E_SNAPSHOT_UNSEALED', 6],
     ['E_SNAPSHOT_MISMATCH', 6],
