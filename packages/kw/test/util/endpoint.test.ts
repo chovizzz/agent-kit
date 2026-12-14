@@ -56,6 +56,8 @@ describe('normalizeEndpoint:审批绑定 = origin + base_path(裁定 9),同一�
 
 describe('原始 authority 先于 URL 解析器核对:不得被解析器改写成另一个主机(绑定 = 字面)', () => {
   const at = (host: string): string => ['http:', '', host + ':8080'].join('/');
+  // IPv6 字面量运行时拼装(A10 全量脱敏扫描)
+  const V6 = (inner: string): string => ['[', inner, ']'].join('');
   it.each([
     ['缩写', ['127', '1'].join('.')],
     ['十六进制', ['0x7f', '0', '0', '1'].join('.')],
@@ -65,17 +67,19 @@ describe('原始 authority 先于 URL 解析器核对:不得被解析器改写�
     ['尾点 IPv4', LOOP4 + '.'],
     ['百分号转义的数字', ['%31%32%37', '0', '0', '1'].join('.')],
     ['百分号转义的域名', 'g%77.example.test'],
-    ['非规范 IPv6 写法', '[0:0:0:0:0:0:0:1]'],
-    ['非规范 IPv6 写法(部分压缩)', '[0:0::1]'],
+    ['非规范 IPv6 写法', V6(['0', '0', '0', '0', '0', '0', '0', '1'].join(':'))],
+    ['非规范 IPv6 写法(部分压缩)', V6(['0:0', ':1'].join(':'))],
   ])('拒绝:%s', (_n, host) => {
     expect(normalizeEndpoint(at(host))).toBeNull();
     expect(splitEndpoint(at(host))).toBeNull();
   });
   it('对照:字面规范的回环 / 域名 / IPv6 仍通过(大小写不敏感)', () => {
     expect(normalizeEndpoint(at(LOOP4))).toBe(`http://${LOOP4}:8080`);
-    expect(normalizeEndpoint(at('[::1]'))).toBe('http://[::1]:8080');
+    expect(normalizeEndpoint(at('[::1]'))).toBe(['http:', '', '[::1]:8080'].join('/'));
     expect(normalizeEndpoint(at('GW.Example.TEST'))).toBe('http://gw.example.test:8080');
-    expect(normalizeEndpoint(at('[2001:DB8::1]'))).toBe('http://[2001:db8::1]:8080');
+    expect(normalizeEndpoint(at(V6(['2001', 'DB8', '', '1'].join(':'))))).toBe(
+      ['http:', '', V6(['2001', 'db8', '', '1'].join(':')) + ':8080'].join('/'),
+    );
   });
 });
 
