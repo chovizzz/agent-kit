@@ -110,7 +110,9 @@ describe('快照清单:新写 2;读 1/2;未知版本 fail-closed', () => {
     const w = frozen();
     const snap = await w.freeze(3);
     expect(snap.manifest.kw_contract).toBe(2);
-    const m = buildManifest({ ...(snap.manifest as never) });
+    const { kw_contract: _k, snapshot_id: _i, manifest_sha256: _m, ...body } = snap.manifest;
+    void [_k, _i, _m];
+    const m = buildManifest(body);
     expect(m.kw_contract).toBe(2);
     await expect(verifySnapshot(snap.dir, w.rec)).resolves.toMatchObject({ kw_contract: 2 });
   });
@@ -272,7 +274,8 @@ describe('发布 / Reader:v1 已发布物可读,下一次发布写 v2', () => {
     await p.pub.publish(await e.req(1, 0));
     const path = `${STORE}/releases/r-g1-v0/RELEASE.json`;
     const cur = JSON.parse(e.mem.readText(path)) as Record<string, unknown>;
-    const { release_sha256: _d, ...body } = { ...cur, kw_contract: 3 };
+    const bumped: Record<string, unknown> = { ...cur, kw_contract: 3 };
+    const { release_sha256: _d, ...body } = bumped;
     void _d;
     e.mem.overwrite(
       path,
