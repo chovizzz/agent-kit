@@ -127,7 +127,8 @@ describe('门槛(放行线 4):逐项正面满足', () => {
       { ...TH, conflict_missed_max: Number.NaN },
       { ...TH, wrong_current_max: undefined },
     ];
-    for (const th of variants) expect(gate(clean, th).passed, JSON.stringify(th)).toBe(false);
+    for (const th of variants)
+      expect(judgeGates(th, clean, clean.n).passed, JSON.stringify(th)).toBe(false);
     const unset = gate(clean, { ...TH, answer_rate_min: null }).gates.find(
       (g) => g.name === 'answer_rate',
     );
