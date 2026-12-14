@@ -10,7 +10,7 @@
  *  - `batchesThrough(W)`:E2 = 终态记录的账类效果(键 `terminal:<id>:<sha>`,`event_at` = 终态 lifecycle 条目的 `at`,与 `protectionAudit` 同一取法);
  *    E1 = `rolling_back ∧ rollback.reason = vetoed` 的黑名单(键 `veto:<id>:<sha>`,`event_at` = 进入 `rolling_back` 的条目 `at`;该条目因截断丢失时取最早留存条目的 `at`,它是上界)。只含事件日 ≤ W 的批次
  *    (`recoverThrough` 对越界批次整个拒绝);
- *  - `resolve(locator, idem_key)`:重读记录,在全部派生行里按 `idem_key` 找(键里含候选 id,全局唯一);找不到 → `null`。locator 只校验种类,不信任其 `ref`。
+ *  - `resolve(locator, idem_key)`:重读记录(读口是单次装配快照时改走快照内只建一次的键索引,CAP-B2;压缩源不包快照,口径不变),在全部派生行里按 `idem_key` 找(键里含候选 id,全局唯一);找不到 → `null`。locator 只校验种类,不信任其 `ref`。
  * 读失败 / 记录不合规一律抛(`store_io` / `state_invalid`),**不得以空集通过**。
  */
 import {
@@ -27,6 +27,7 @@ import {
 import { isTerminalLifecycle } from '../personal/transition-table.js';
 import { auditOf } from '../personal/transition.js';
 import { StoreError } from './errors.js';
+import { isSnapshotRecordsPort } from './records-snapshot.js';
 import type {
   AuthoritativeEvent,
   DerivedRow,
@@ -120,6 +121,18 @@ const rollbackEnteredAt = (rec: PersonalLifecycleRecord): string | undefined =>
     ) ?? rec.transitions[0]
   )?.at;
 
+/**
+ * replay 键索引(CAP-B2):一次 `load`(读 + 逐条校验 + 排序)+ 一轮派生,按 `idem_key` 建表;**首条命中**:记录按 id 排序后先出现的行占位,后来的同键行不覆盖(与原逐条 `find` 同序)。
+ * 全量派生与原「命中即停」只在派生抛错时可区分,而 `derivedOf` 对已校验的记录是纯函数、不抛,所以结果序列与原版相同。
+ */
+async function buildIndex(port: RecordsPort): Promise<ReadonlyMap<string, DerivedRow>> {
+  const index = new Map<string, DerivedRow>();
+  for (const rec of await load(port)) {
+    for (const d of derivedOf(rec)) if (!index.has(d.idem_key)) index.set(d.idem_key, d);
+  }
+  return index;
+}
+
 export function createReconcileSource(deps: { records: RecordsPort }): ReconcileSource {
   return {
     async entriesThrough(W: UtcDay): Promise<readonly ReconcileEntry[]> {
@@ -179,7 +192,13 @@ export function createReconcileSource(deps: { records: RecordsPort }): Reconcile
     },
     async resolve(locator: SourceLocator, idemKey: string): Promise<AuthoritativeEvent | null> {
       if (!LOCATOR_KINDS.includes(locator.kind) || locator.ref === '') return null;
-      for (const rec of await load(deps.records)) {
+      // 包了单次装配快照的读口(replay 路径):键索引同快照一次装配只建一次(失败固定);未包的(压缩源)保持每次重读重校验
+      const records = deps.records;
+      if (isSnapshotRecordsPort(records)) {
+        const hit = (await records.pinned(() => buildIndex(records))).get(idemKey);
+        return hit === undefined ? null : { idem_key: hit.idem_key, row: structuredClone(hit.row) };
+      }
+      for (const rec of await load(records)) {
         const hit = derivedOf(rec).find((d) => d.idem_key === idemKey);
         if (hit !== undefined) return { idem_key: hit.idem_key, row: hit.row };
       }

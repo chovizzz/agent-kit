@@ -103,7 +103,8 @@ export function createModelPipeline(d: ModelPipelineDeps): ModelPipeline {
           await d.budget.settle(resv, got);
           last = got;
         }
-        if (last.kind !== 'retryable' || attempt >= d.maxAttempts) return last;
+        if (last.kind !== 'retryable' || attempt >= d.maxAttempts)
+          return last.kind === 'ok' ? { ...last, sent_to: auth.destination } : last;
         const wait = Math.min(last.retry_after_ms ?? 0, MAX_RETRY_AFTER_MS);
         if (wait > 0) await d.scheduler.sleep(wait);
       }

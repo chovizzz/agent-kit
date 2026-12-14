@@ -36,8 +36,8 @@ export type World = {
 
 export function baseConfig(): ValidatedConfig {
   return {
-    kw_contract: 1,
-    version: 1,
+    kw_contract: 2,
+    version: 2,
     project: {
       name: 'demo',
       language: 'zh',

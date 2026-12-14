@@ -7303,6 +7303,8 @@ W9a(判官裁决的纯判定、读端口适配器、`rsi show` 段订正)落地�
 5. **相位提升仍必红**:`RSI_PHASE_REQUIRES.V1a` 仍要求全集;本条后缺口 = `audit_sweep` / `recovery_scan` / `growth_storage_guard` / `seal_stamp_all_producers` / `ledger_consume_ingest` / `ledger_consume_g4` / `near_fp_producer`,`RSI_AUTO_PHASE` 仍为 0。
 6. **钉表迁移(等价更新,不放宽)**:`c1b-assemble` 的 DELIVERED 与两处 wired 精确列表、`b1b-gate` 的生产集合精确列表、`d3c-arch` / `ed1-e2e` 的「真键集合」精确列表,各按「该键已真接线」把三键并入(精确相等断言形状不变);`b1b-gate` 里「缺口含 `effects_ledger_write`」换成「缺口含仍假的 `audit_sweep` 且不含三键」,缺口集合的精确相等断言原样保留。
 
+7. **订正见:replay 对账的计算放大(CAP-B2;编号是占位,与本条同号合并时按顺序定号;不改上文)**:第 2 条的单次装配快照只消除了重复 I/O;`resolve` 仍对每条待 replay 行重做全量校验 / 排序 / 派生,N 条待 replay 行 × R 条记录 = Θ(N×R) 的持锁计算。订正:读口是单次装配快照时(`snapshotRecordsPort` 包装的实例),`resolve` 在**同一快照实例内惰性只建一次**经校验的 `idem_key` 索引(首次需要时才建;locator 不合规的调用不读不建),此后每次 `resolve` 是 O(1) 查表。不变量:(a)**首条命中**——记录按 id 排序后先出现的行占位,后到的同键行不覆盖,与原逐条 `find` 同序;(b)**失败固定**——索引构建失败(读非 `ok` / 抛错 → `store_io`,记录不合规 → `state_invalid`)与读失败同样固定在该快照实例上,之后即使底层恢复也不翻转;(c)**不跨装配**——失效边界仍是快照包装实例,新装配重读重建;(d)**压缩源不受影响**——压缩器的对账源不包快照,`resolve` 仍每次重读重校验,「压缩期间权威记录的变化不被旧快照掩盖」的口径不变;(e)返回的行是副本,调用方改动不污染索引。测试钉:底层读次数 = 1、记录校验次数 = 记录数(与待 replay 行数无关)、失败固定、跨装配重建,以及索引版与原版 `resolve` 结果序列逐项相等的属性测试(`test/rsi/store/replay-index.test.ts`)。
+
 #### W0-49 CAP-LC:账的消费方接线(`ledger_consume_ingest` / `ledger_consume_g4` 翻真;2026-12-14;编号是占位,以合并顺序定号;承 W0-26 第 1 / 5 / 15 条、R21-11.1 / 11.3 / 11.4、W0-46 第 4 条;主代理 2026-12-10 裁定 Q-c、Q-e)
 
 只增不改:已发布条款原文不动。无迁移、无 schema 变更、无新 `RSI_FAIL_CLOSED` 码;digest 输出的键集合与原因枚举冻结不动(冷却结果只进 `onCooldown` 报告)。

@@ -19,8 +19,14 @@ import { canonicalJson, jsonBytes, sha256Hex } from '../util/hash.js';
 /** 判定输出只是几个枚举值的 JSON:输出上界固定为小值(估算与真实调用共用)。 */
 export const VERIFY_OUTPUT_CAP = 512;
 
+/**
+ * 判定提示词版本(单一来源):改 JUDGE_SYSTEM 的文本必须同时起新版本号,并更新 test/eval/judge-run.test.ts 的文本摘要钉
+ * (M-JUDGE-PROMPT-PIN)。质量报告的 `prompt_version` 取自这里。KW2 未经真模型调优,提示词仍是冻结时的 v1。
+ */
+export const JUDGE_PROMPT_VERSION = 'kw verify v1';
+
 export const JUDGE_SYSTEM = [
-  'kw verify v1. Judge whether the quote supports each field. Return JSON only:',
+  `${JUDGE_PROMPT_VERSION}. Judge whether the quote supports each field. Return JSON only:`,
   '{"verdicts":{"<field>":"supported"|"unsupported"|"partial"}} covering every requested field.',
 ].join('\n');
 

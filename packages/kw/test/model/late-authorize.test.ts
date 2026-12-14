@@ -98,7 +98,10 @@ describe('Q7 晚拒:reserve 之后的 authorize 失败', () => {
   });
   it('对照:无变化 -> 正常发送,账本一次 reserve', async () => {
     const w = world('none');
-    expect(await w.call()).toMatchObject({ kind: 'ok' });
+    const r = await w.call();
+    expect(r).toMatchObject({ kind: 'ok' });
+    // 结果带「实际签发的目的地」:缓存写入端按它派生键,不在写时重新现取
+    expect(r).toMatchObject({ sent_to: FAKE_DEST });
     expect(w.adapter.calls).toBe(1);
   });
   it('预检仍在:预检即拒时零落账(不烧预算)', async () => {

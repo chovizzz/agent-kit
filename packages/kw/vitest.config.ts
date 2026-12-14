@@ -1,12 +1,35 @@
 import { defineConfig } from 'vitest/config';
 
+/**
+ * 两个 project(KW2 裁定 3):
+ * - offline(默认):严格断网,现有全部用例;排除 test/net/**。
+ * - net:只含 test/net/**,装 loopback-net(只放行回环 IP 字面量的连接 / 监听,dns / 子进程 / fetch 仍打桩)。
+ * 二者的 setupFiles 互斥:net project 不装 offline.ts(桩由 loopback-net.ts 自己装)。
+ */
 export default defineConfig({
   test: {
-    include: ['test/**/*.test.ts'],
-    exclude: ['test/fixtures/**', 'node_modules/**'],
     testTimeout: 20_000,
     hookTimeout: 20_000,
     allowOnly: false,
-    setupFiles: ['test/setup/offline.ts', 'test/setup/fault-hooks.ts'],
+    projects: [
+      {
+        extends: true,
+        test: {
+          name: 'offline',
+          include: ['test/**/*.test.ts'],
+          exclude: ['test/fixtures/**', 'node_modules/**', 'test/net/**'],
+          setupFiles: ['test/setup/offline.ts', 'test/setup/fault-hooks.ts'],
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: 'net',
+          include: ['test/net/**/*.test.ts'],
+          exclude: ['test/fixtures/**', 'node_modules/**'],
+          setupFiles: ['test/setup/loopback-net.ts', 'test/setup/fault-hooks.ts'],
+        },
+      },
+    ],
   },
 });
