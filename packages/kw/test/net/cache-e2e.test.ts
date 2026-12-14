@@ -75,6 +75,7 @@ async function wire(kind: Kind, endpoint: string, envEndpoint = endpoint) {
     },
   };
   const approved = await approveAndConstruct(cfg, cli.host);
+  cli.mem.mkdirp(`${cfg.paths.data_dir}/ledger`, 0o700); // 真构建由流水线建好;这里只绕过 runBuild
   const { deps } = wirePipeline(cfg, cli.host, approved, 'b-1');
   const env = (cli.host as { env: Record<string, string> }).env;
   return {
