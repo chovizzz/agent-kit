@@ -122,7 +122,7 @@ export function clockLinesOutsideMethod(file: string, text: string, method: stri
 // ---------------------------------------------------------------------------
 // 闸 2:产生者管线文件
 // ---------------------------------------------------------------------------
-export const PIPELINE_TOKEN = /idem_key|dim: '|unsealedEntryTime|stampFirst/;
+export const PIPELINE_MARKER_RE = /idem_key|dim: '|unsealedEntryTime|stampFirst/;
 /** 精确登记(28 个):含这些记号的文件 = 条目 / 带键审计 / 取时的相关文件。新增含记号的文件 = 红,必须先登记并说明取时来源 */
 export const ENTRY_PIPELINE_FILES: readonly string[] = [
   'src/contracts/rsi-personal.ts',
@@ -617,7 +617,7 @@ describe('CAP-GS B 闸 2:产生者管线文件与时钟', () => {
   it("pipeline_files_exactly_registered:含 idem_key / dim: ' / unsealedEntryTime / stampFirst 记号的文件集合 = 登记清单(新增 / 过期条目都红)", async () => {
     const src = await loadSrc();
     expect(src.length).toBeGreaterThan(200);
-    const hits = src.filter((s) => PIPELINE_TOKEN.test(s.text)).map((s) => s.file);
+    const hits = src.filter((s) => PIPELINE_MARKER_RE.test(s.text)).map((s) => s.file);
     expect(hits.sort()).toEqual([...ENTRY_PIPELINE_FILES].sort());
   });
 
@@ -649,9 +649,9 @@ describe('CAP-GS B 闸 2:产生者管线文件与时钟', () => {
   });
 
   it('pipeline_checkers_negative:虚拟违规源码被各自的检查器报出;合规写法不报', () => {
-    expect(PIPELINE_TOKEN.test("const r = { idem_key: 'k' };")).toBe(true);
-    expect(PIPELINE_TOKEN.test('const t = region.stampFirst(now);')).toBe(true);
-    expect(PIPELINE_TOKEN.test('const unrelated = 1;')).toBe(false);
+    expect(PIPELINE_MARKER_RE.test("const r = { idem_key: 'k' };")).toBe(true);
+    expect(PIPELINE_MARKER_RE.test('const t = region.stampFirst(now);')).toBe(true);
+    expect(PIPELINE_MARKER_RE.test('const unrelated = 1;')).toBe(false);
     expect(
       clockLines('x.ts', 'const a = d.now(); const b = new Date(); const c = Date.now();').length,
     ).toBe(3);
