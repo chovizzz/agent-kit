@@ -5,6 +5,7 @@ export type Command =
   | { cmd: 'build'; rebuild: string | undefined; estimate: boolean }
   | { cmd: 'status' }
   | { cmd: 'eval' }
+  | { cmd: 'eval-judge' }
   | { cmd: 'export' };
 
 export type Parsed = { config: string | undefined; json: boolean; command: Command };
@@ -72,6 +73,7 @@ export function parseArgs(argv: readonly string[]): Parsed {
     }
     case 'status':
     case 'eval':
+    case 'eval-judge':
     case 'export':
       return done({ cmd });
     default:

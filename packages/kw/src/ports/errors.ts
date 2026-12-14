@@ -41,6 +41,7 @@ export const EXIT_CODE_OF = {
   E_LEDGER_BUSY: 4,
   E_BUDGET_VETO: 4, // 1b 新增:Publisher PRECHECK ② verdict 否决
   // 5:构建不完整(1b)
+  E_EVAL_JUDGE_FAIL: 5, // KW2 S2.5c 新增:eval-judge 的报告未通过 verifyQualityReport(阈值 / 来源 / 一致性)
   E_RENDER_DANGLING_LINK: 5,
   E_RENDER_OVERSIZE_UNIT: 5,
   E_RENDER_SLUG_COLLISION: 5,

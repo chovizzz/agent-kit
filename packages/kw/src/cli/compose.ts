@@ -37,6 +37,7 @@ import type {
   ApprovalGate,
   Destination,
   ModelAdapter,
+  ModelPipeline,
   ModelPurpose,
   VoucherClaimer,
 } from '../ports/model.js';
@@ -182,11 +183,18 @@ function endpointFromEnv(
   return n !== null && splitEndpoint(n) !== null ? n : null;
 }
 
+/** 一次装配要求的审批范围:构建 = 三个用途 × 源类别;质量评测 = verify × 合成评测类别。 */
+type ApprovalScope = { categories: readonly string[]; purposes: readonly ModelPurpose[] };
+
+/** 判定质量评测的数据类别(CONTRACT §16.6):对集发往真网关属出境,需 egress.approvals 显式覆盖。 */
+export const JUDGE_EVAL_CATEGORY = 'synthetic-judge-eval';
+
 /** 真适配器(gateway / claude-api)的装配:端点 / 传输安全 -> 构建前审批 -> 凭据 -> 才构造 transport 与适配器。 */
 function constructHttp(
   cfg: ValidatedConfig,
   host: CliHost,
   adapter: 'gateway' | 'claude-api',
+  scope: ApprovalScope = { categories: categoriesOf(cfg), purposes: PURPOSES },
 ): Approved {
   const m = cfg.model;
   if (
@@ -209,9 +217,9 @@ function constructHttp(
   const gate = createApprovalGate({ approvals: [...cfg.egress.approvals] });
   const account = m.account;
   const dest: Destination = { adapter, endpoint, account };
-  const categories = categoriesOf(cfg);
+  const categories = [...scope.categories];
   // MUTATION-ANCHOR: M-APPROVAL-BUILD-HTTP
-  assertBuildApproval(gate, dest, categories, PURPOSES, now);
+  assertBuildApproval(gate, dest, categories, scope.purposes, now);
   const keyName = m.api_key_env;
   // MUTATION-ANCHOR: M-CRED-MISSING
   const present = host.env[keyName];
@@ -281,6 +289,21 @@ export async function approveAndConstruct(cfg: ValidatedConfig, host: CliHost): 
   return { gate, dispatch, adapter, dest, resolveDestination: () => dest, categories };
 }
 
+/**
+ * `kw eval-judge` 的构建前核对与装配:只允许真适配器(fake / claude-cli 的报告不是证据,直接拒绝);
+ * 审批范围 = verify × `synthetic-judge-eval`。凭据 / 审批 / 传输安全的顺序与规则同构建(constructHttp)。
+ */
+export function approveForJudgeEval(cfg: ValidatedConfig, host: CliHost): Approved {
+  if (cfg.storage.backend !== 'local')
+    throw new KwError('E_BACKEND_UNAVAILABLE', { backend: cfg.storage.backend });
+  if (cfg.model.adapter !== 'gateway' && cfg.model.adapter !== 'claude-api')
+    throw new KwError('E_ADAPTER_UNAVAILABLE', { adapter: cfg.model.adapter });
+  return constructHttp(cfg, host, cfg.model.adapter, {
+    categories: [JUDGE_EVAL_CATEGORY],
+    purposes: ['verify'],
+  });
+}
+
 export function timerOf(host: Pick<CliHost, 'scheduler'>): Timer {
   return {
     every(ms, fn) {
@@ -336,16 +359,16 @@ export function sourceReaderOf(
   return createSourceReader({ fs: host.fs, clock: host.clock, ...(dryRun ? { dryRun } : {}) });
 }
 
-/** 装配一次构建的全部依赖(只在组合根 new 具体实现;签发端只交给 Verifier,Merger 只拿 verify)。 */
-export function wirePipeline(
+/** 预算闸 + 模型管线(构建与质量评测共用;只在组合根 new 具体实现)。 */
+export function wireModel(
   cfg: ValidatedConfig,
   host: CliHost,
   a: Approved,
   buildId: string,
-): { deps: PipelineDeps; budget: BudgetGate } {
+): { budget: BudgetGate; model: ModelPipeline } {
   const D = cfg.paths.data_dir;
-  const S = cfg.storage.local.root;
   const env = storeEnv(host);
+  const guard = guardOf(cfg, host);
   const lockEnv = {
     host: env.host,
     pid: env.pid,
@@ -353,7 +376,6 @@ export function wirePipeline(
     sleep: env.sleep,
     newNonce: env.newNonce,
   };
-  const guard = guardOf(cfg, host);
   const budget = createBudgetGate({
     ledger: createFileLedger({
       fs: host.fs,
@@ -380,6 +402,28 @@ export function wirePipeline(
     timeoutMs: cfg.model.timeout_ms,
     maxAttempts: cfg.model.retry.max_attempts,
   });
+  return { budget, model };
+}
+
+/** 装配一次构建的全部依赖(只在组合根 new 具体实现;签发端只交给 Verifier,Merger 只拿 verify)。 */
+export function wirePipeline(
+  cfg: ValidatedConfig,
+  host: CliHost,
+  a: Approved,
+  buildId: string,
+): { deps: PipelineDeps; budget: BudgetGate } {
+  const D = cfg.paths.data_dir;
+  const S = cfg.storage.local.root;
+  const env = storeEnv(host);
+  const lockEnv = {
+    host: env.host,
+    pid: env.pid,
+    isPidAlive: env.isPidAlive,
+    sleep: env.sleep,
+    newNonce: env.newNonce,
+  };
+  const guard = guardOf(cfg, host);
+  const { budget, model } = wireModel(cfg, host, a, buildId);
   const categoryOf = (file: string): string =>
     cfg.sources.find((s) => s.id === file.split('/')[0])?.category ?? '';
   const makeExtractor = (onExact?: OnExactCandidates) =>

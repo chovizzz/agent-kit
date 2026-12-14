@@ -54,16 +54,36 @@ const report = async (j: SupportJudge, m: ReportMeta = meta) => {
 describe('judgePairs / buildQualityReport', () => {
   it('oracle:召回 1、误拒 0 -> 报告 PASS,且 verifyQualityReport 通过(远端来源)', async () => {
     const r = await report(oracle);
-    expect(r).toMatchObject({ missed: 0, false_rejected: 0, recall: 1, false_reject: 0, verdict: 'PASS' });
+    expect(r).toMatchObject({
+      missed: 0,
+      false_rejected: 0,
+      recall: 1,
+      false_reject: 0,
+      verdict: 'PASS',
+    });
     expect(verifyQualityReport(r, freeze, counts)).toEqual({ ok: true });
   });
   it('报告恰好 17 个键,值来自 meta / 冻结(不手写)', async () => {
     const r = await report(oracle);
     expect(Object.keys(r).sort()).toEqual(
       [
-        'adapter', 'model', 'endpoint_kind', 'endpoint_origin_sha256', 'prompt_version', 'wire_version',
-        'pairs_sha256', 'n_unsupported', 'n_supported', 'missed', 'false_rejected', 'recall',
-        'false_reject', 'thresholds', 'tokens_charged', 'run_at', 'verdict',
+        'adapter',
+        'model',
+        'endpoint_kind',
+        'endpoint_origin_sha256',
+        'prompt_version',
+        'wire_version',
+        'pairs_sha256',
+        'n_unsupported',
+        'n_supported',
+        'missed',
+        'false_rejected',
+        'recall',
+        'false_reject',
+        'thresholds',
+        'tokens_charged',
+        'run_at',
+        'verdict',
       ].sort(),
     );
     expect(r.pairs_sha256).toBe(freeze.pairs_sha256);
@@ -74,7 +94,11 @@ describe('judgePairs / buildQualityReport', () => {
     const a = await report(constant('supported'));
     expect(a).toMatchObject({ missed: counts.n_unsupported, recall: 0, verdict: 'FAIL' });
     const b = await report(constant('unsupported'));
-    expect(b).toMatchObject({ false_rejected: counts.n_supported, false_reject: 1, verdict: 'FAIL' });
+    expect(b).toMatchObject({
+      false_rejected: counts.n_supported,
+      false_reject: 1,
+      verdict: 'FAIL',
+    });
     for (const r of [a, b]) {
       const v = verifyQualityReport(r, freeze, counts);
       expect(v.ok).toBe(false);

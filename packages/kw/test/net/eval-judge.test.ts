@@ -33,7 +33,10 @@ const counts = {
 };
 
 type Answer = (p: JudgePair) => { status: number; verdicts: Record<string, string> };
-const oracleAnswer: Answer = (p) => ({ status: 200, verdicts: p.expected as Record<string, string> });
+const oracleAnswer: Answer = (p) => ({
+  status: 200,
+  verdicts: p.expected as Record<string, string>,
+});
 
 async function stub(kind: Kind, answer: Answer = oracleAnswer): Promise<ReplayServer> {
   const v = VENDORS[kind];
@@ -71,7 +74,10 @@ async function setup(
   if (r.code !== 0) throw new Error(r.err);
   const yaml = new TextDecoder().decode(cli.mem.readBytes(CONFIG));
   const patched = yaml
-    .replace('  approvals: []\n', ap(kind, o.approvalEndpoint ?? endpoint, o.cats ?? 'docs, synthetic-judge-eval'))
+    .replace(
+      '  approvals: []\n',
+      ap(kind, o.approvalEndpoint ?? endpoint, o.cats ?? 'docs, synthetic-judge-eval'),
+    )
     .replace(
       /  adapter: fake\n  fake:\n    script: [^\n]*\n    judge_script: [^\n]*\n/,
       `  adapter: ${kind}\n  endpoint_env: KW_TEST_ENDPOINT\n  api_key_env: KW_TEST_API_KEY\n  account: acct\n  models: {extract: m-x, verify: m-v, curate: m-c}\n`,
@@ -144,7 +150,9 @@ describe.each(['gateway', 'claude-api'] as const)('%s:kw eval-judge', (kind) => 
     expect(reserves).toHaveLength(pairs.length);
     expect(reserves.every((x) => x.t === 'reserve' && x.purpose === 'verify')).toBe(true);
     // 凭据哨兵不出现在账本 / stdout / stderr
-    expect(w.cli.mem.readText(`${(await w.cli.cfg()).paths.data_dir}/ledger/usage.jsonl`)).not.toContain(KEY);
+    expect(
+      w.cli.mem.readText(`${(await w.cli.cfg()).paths.data_dir}/ledger/usage.jsonl`),
+    ).not.toContain(KEY);
   });
 
   it('桩永远答「全部 supported」:召回 0 -> 报告 verdict FAIL、退出码 5', async () => {
@@ -156,7 +164,12 @@ describe.each(['gateway', 'claude-api'] as const)('%s:kw eval-judge', (kind) => 
     const r = await w.cli.run(['--config', CONFIG, 'eval-judge']);
     expect(r.code).toBe(5);
     const { r: rep } = await reportOf(w.cli);
-    expect(rep).toMatchObject({ missed: counts.n_unsupported, false_rejected: 0, recall: 0, verdict: 'FAIL' });
+    expect(rep).toMatchObject({
+      missed: counts.n_unsupported,
+      false_rejected: 0,
+      recall: 0,
+      verdict: 'FAIL',
+    });
   });
 
   it('桩全回 400(协议错误,不重试):失败 != 被拒 -> 全部记漏 / 误拒,verdict FAIL,绝不当作「全拒」得高召回', async () => {

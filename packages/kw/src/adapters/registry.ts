@@ -22,6 +22,12 @@ export type HttpAdapterDeps = {
 export type HttpAdapterFactory = (d: HttpAdapterDeps) => ModelAdapter;
 export type HttpAdapterId = 'gateway' | 'claude-api';
 
+/** 各适配器的线上协议版本(质量报告的 `wire_version` 取这里,不在别处手写)。 */
+export const httpWireVersions: Readonly<Record<HttpAdapterId, string>> = {
+  gateway: gatewayCodec.wire_version,
+  'claude-api': claudeApiCodec.wire_version,
+};
+
 export const httpAdapterFactories: Readonly<Record<HttpAdapterId, HttpAdapterFactory>> = {
   gateway: (d) => createHttpModelAdapter({ ...d, id: 'gateway', codec: gatewayCodec }),
   'claude-api': (d) => createHttpModelAdapter({ ...d, id: 'claude-api', codec: claudeApiCodec }),
