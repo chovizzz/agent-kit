@@ -89,7 +89,7 @@ describe('C5.2 命中:不调模型、结果与首次一致、块 id 取当前', 
     expect(r1.kind === 'ok' && r1.candidates.map((c) => c.chunk_id)).toEqual(['c-1']);
     expect(r2.kind === 'ok' && r2.candidates.map((c) => c.chunk_id)).toEqual(['c-2']);
     const strip = (r: ExtractResult): unknown =>
-      r.kind === 'ok' ? r.candidates.map(({ chunk_id: _x, ...c }) => c) : null;
+      r.kind === 'ok' ? r.candidates.map((c) => ({ ...c, chunk_id: undefined })) : null;
     expect(strip(r2)).toEqual(strip(r1));
     expect(s.ex.cacheStats).toMatchObject({ hits: 1, misses: 1, corrupt: 0, writes: 1 });
   });

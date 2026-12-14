@@ -24,8 +24,9 @@ const cand = (n: number, over: Partial<Candidate> = {}): Candidate => ({
   ...over,
 });
 const stripped = (c: Candidate): Omit<Candidate, 'chunk_id'> => {
-  const { chunk_id: _c, ...rest } = c;
-  return rest;
+  const rest: Record<string, unknown> = { ...c };
+  delete rest['chunk_id'];
+  return rest as Omit<Candidate, 'chunk_id'>;
 };
 
 function env(mem = new MemFs(), toolRepoRoot = '/repo') {

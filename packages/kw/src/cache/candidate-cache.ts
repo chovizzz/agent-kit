@@ -26,8 +26,9 @@ export type FsCandidateCacheDeps = {
 };
 
 const noChunkId = (c: Candidate): Omit<Candidate, 'chunk_id'> => {
-  const { chunk_id: _drop, ...rest } = c;
-  return rest;
+  const rest: Record<string, unknown> = { ...c };
+  delete rest['chunk_id'];
+  return rest as Omit<Candidate, 'chunk_id'>;
 };
 
 /**

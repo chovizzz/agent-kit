@@ -51,7 +51,8 @@ describe('冻结摘要(测试复算)', () => {
     const j = JSON.parse(txt('FREEZE.json')) as Record<string, unknown>;
     const enc = (o: unknown): Uint8Array => new TextEncoder().encode(JSON.stringify(o));
     expect(() => parseFreeze(enc({ ...j, extra: 1 }))).toThrow();
-    const { dev_sha256: _d, ...missing } = j;
+    const missing = { ...j };
+    delete missing['dev_sha256'];
     expect(() => parseFreeze(enc(missing))).toThrow();
     expect(() =>
       parseFreeze(
@@ -107,9 +108,11 @@ describe('测试集与开发集不相交(防泄漏;M-QG-SET-LEAK)', () => {
     for (const set of [test, dev])
       expect(new Set(set.map((p) => norm(p.chunk_text))).size).toBe(set.length);
   });
-  it('检测器自检:把一对开发集原样塞进测试集 -> 上面的判据能抓到(负例)', () => {
-    const leaked = [...test, dev[0] as JudgePair];
-    expect(new Set(leaked.map((p) => p.chunk_text)).size).toBeLessThan(leaked.length);
+  it('检测器自检:开发集混进一对测试集的块文本 -> 上面的相交判据抓得到(负例)', () => {
+    const a = new Set(test.map((p) => norm(p.chunk_text)));
+    const polluted = [...dev, test[0] as JudgePair];
+    expect(polluted.some((d) => a.has(norm(d.chunk_text)))).toBe(true);
+    expect(dev.some((d) => a.has(norm(d.chunk_text)))).toBe(false);
   });
 });
 
