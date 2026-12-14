@@ -12,13 +12,34 @@ export interface HeldLock {
   assertHeld(): Promise<void>;
 }
 
+/**
+ * 提交前复核回调(D2 S1-b;W0-43 第 6 条):在临时文件**写完之后、rename 之前**调用(`assertHeld` 之后)。拒绝 = 抛 {@link PreRenameDenied}:临时文件被丢弃、目标文件不动;
+ * 抛别的错误(含失锁)原样传播(失锁后不再删 tmp:锁已不是我们的,残留由下一个持锁写者在入口清掉)。窄类型:不含 round / 读口(由调用方闭包捕获)。
+ */
+export type PreRenameGuard = () => Promise<void>;
+
+/** 提交前复核拒绝(带码);`writeRsiFileAtomic` 先删 tmp 再原样抛出,汇点把它映射成各自的 refused / blocked 分支 */
+export class PreRenameDenied extends Error {
+  constructor(readonly code: string) {
+    super(`pre_rename_denied: ${code}`);
+  }
+}
+
+/**
+ * `beforeRename` 缺省 = 无复核(只减影响写者 / 非增影响文件);**增影响汇点(`GROWTH_SINKS`)必须传入**(`d2b/sink-recheck-arch.test.ts` 的 AST 门钉住),
+ * 传了但不是函数 = 在任何写之前抛错(fail-closed,不当成缺省)。
+ */
 export async function writeRsiFileAtomic(
   io: IoContext,
   rsiDir: string,
   name: string,
   text: string,
   held: readonly HeldLock[],
+  beforeRename?: PreRenameGuard,
 ): Promise<void> {
+  if (beforeRename !== undefined && typeof beforeRename !== 'function') {
+    throw new TypeError('before_rename_not_a_function');
+  }
   const dest = path.join(rsiDir, name);
   const tmp = `${dest}.tmp`;
   const assertAll = async (): Promise<void> => {
@@ -29,6 +50,21 @@ export async function writeRsiFileAtomic(
   await assertAll();
   await createExclusive(io, tmp, text, RSI_FILE_MODE);
   await assertAll();
+  if (beforeRename !== undefined) {
+    try {
+      await beforeRename();
+    } catch (e) {
+      // 复核拒绝 / 复核出错:丢弃 tmp(锁仍持有才删;失锁类错误来自 `assertHeld`,此处的错误不是它,但删除前再复核一次,丢锁则不删)
+      try {
+        await assertAll();
+        await remove(io, tmp);
+      } catch {
+        /* 删不掉 / 已失锁:残留 tmp 由下一个持锁写者入口清理,原错误优先 */
+      }
+      throw e;
+    }
+    await assertAll();
+  }
   await rename(io, tmp, dest); // 提交点
 }
 

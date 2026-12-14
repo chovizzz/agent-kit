@@ -18,7 +18,7 @@ import { writeFile } from '../../../src/io/safe-fs.js';
 import { revocationRefOf } from '../../../src/rsi/canary/files.js';
 import { appendStopLine } from '../../../src/rsi/canary/ledger.js';
 import { MemStore } from '../personal/w3-fixture.js';
-import { mintTestPass } from '../stage/growth-fixture.js';
+import { UNUSED_RECHECK, mintWithRecheck } from '../stage/growth-fixture.js';
 import { SHA as TSHA, entry, rec } from '../personal/transition-fixture.js';
 import {
   BODY,
@@ -36,7 +36,22 @@ import {
 const grantCanary = async (
   d: CanaryWriterDeps,
   g: GrantInput,
-): ReturnType<typeof grantCanaryWithPass> => grantCanaryWithPass(d, g, await mintTestPass('grant'));
+): ReturnType<typeof grantCanaryWithPass> => {
+  // D2 S1-b:汇点在 rename 前经复核端口消耗 pass;端口与 pass 同回合(`mintWithRecheck`),事实读口取自本用例自己的权威记录 / 凭据
+  const { pass, recheck } = await mintWithRecheck('grant', {
+    cand: { id: g.candidate_id, content_sha256: g.content_sha256 },
+    readRecord: async (id) => {
+      const all = await d.store.readAll();
+      if (all.kind !== 'ok') throw new Error('repo_unreadable');
+      return all.value.find((r) => r.id === id) ?? null;
+    },
+    revoked: async (id, sha) => {
+      const rv = await d.revocations.read();
+      return rv.kind === 'ok' && rv.lines.some((l) => l.candidate_id === id && l.content_sha256 === sha);
+    },
+  });
+  return grantCanaryWithPass({ ...d, recheck }, g, pass);
+};
 
 const GRANT: GrantInput = {
   candidate_id: CID,
@@ -85,6 +100,7 @@ async function rig(o: { rsiFailAt?: number; personalFailAt?: number } = {}): Pro
       revocations: { read: async () => revs.value },
       store,
       bodyOf: async () => body.value,
+      recheck: UNUSED_RECHECK,
     },
   };
 }

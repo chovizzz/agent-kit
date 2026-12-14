@@ -60,7 +60,7 @@ import {
   type World,
 } from '../personal/repo-helpers.js';
 import { BODY, POLICY, T0, adm, admitted, canaryDoc } from '../canary/w5-fixture.js';
-import { mintTestPass } from '../stage/growth-fixture.js';
+import { UNUSED_RECHECK, mintTestPass } from '../stage/growth-fixture.js';
 import { V1A, V1B } from './w7-fixture.js';
 
 slowTests();
@@ -293,6 +293,7 @@ describe('R21-9.5 验收③:并发 clear 与旧 worker 经 personal/lock 串行,
         revocations: homeRevocationReader(w.h),
         store,
         bodyOf: async () => BODY,
+        recheck: UNUSED_RECHECK, // 本用例在凭据层就被拒(先于提交前复核)
       },
       {
         candidate_id: ID,
