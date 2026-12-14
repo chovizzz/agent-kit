@@ -357,10 +357,12 @@ describe('D3c 架构门', () => {
       'fp_key',
       'gitdir_tight',
       'gitpath_wired',
+      'growth_storage_guard',
       'ledger_consume_g4',
       'ledger_consume_ingest',
       'purge_personal_rewrite',
       'recovery_scan',
+      'seal_stamp_all_producers',
       'taint_scan',
       'worker_safety_skeleton',
     ]);

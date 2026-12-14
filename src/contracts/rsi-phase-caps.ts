@@ -69,6 +69,9 @@ export const RSI_PRODUCTION_WIRED_CAPS: ReadonlySet<RsiAssemblyCap> = new Set<Rs
   'facts_provider_complete',
   'fp_key',
   'creation_ready_real',
+  // CAP-GS(W0-48 占位):G5 barrier 真读存储余量;条目事件日全产生者经封存区域取时(装配闸 + 组合验收)
+  'growth_storage_guard',
+  'seal_stamp_all_producers',
   // CAP-B(W0-46 占位):存储核三件套在两处生产装配里真接线(`reconcile` 已注入)
   'effects_ledger_write',
   'audit_appender',

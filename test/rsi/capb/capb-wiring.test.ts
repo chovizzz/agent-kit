@@ -298,7 +298,7 @@ describe('CAP-B A:三键在表与契约集合里为真,缺口里不再含它们'
     const missing = missingPhaseCaps(1);
     for (const k of THREE) expect(missing, k).not.toContain(k);
     // CAP-AS(W0-47 占位)起 `audit_sweep` / `recovery_scan` 已真接线(见 `capas/capas-wiring.test.ts`),不再在缺口里
-    for (const k of ['growth_storage_guard', 'near_fp_producer'] as const) {
+    for (const k of ['near_fp_producer'] as const) {
       expect(missing, k).toContain(k);
       expect(PRODUCTION_CAPABILITY_TABLE[k], k).toBe(false);
     }

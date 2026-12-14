@@ -57,6 +57,9 @@ describe('production_capability_table_matches_delivered', () => {
       'effects_ledger_write',
       'audit_appender',
       'audit_compaction',
+      // CAP-GS(W0-48 占位):余量守卫 + 全产生者盖戳(调用计数 / 全量档架构闸见 `capgs/`)
+      'growth_storage_guard',
+      'seal_stamp_all_producers',
       // CAP-AS(W0-47 占位):审计派生扫描(S1 第 6 步)与恢复扫描(= 终态效果恢复 + 审计派生扫描)真接线;调用计数验收见 `capas/capas-wiring.test.ts`
       'audit_sweep',
       'recovery_scan',
@@ -82,10 +85,12 @@ describe('production_capability_table_matches_delivered', () => {
       'fp_key',
       'gitdir_tight',
       'gitpath_wired',
+      'growth_storage_guard',
       'ledger_consume_g4',
       'ledger_consume_ingest',
       'purge_personal_rewrite',
       'recovery_scan',
+      'seal_stamp_all_producers',
       'taint_scan',
       'worker_safety_skeleton',
     ]);
@@ -105,11 +110,13 @@ describe('production_capability_table_matches_delivered', () => {
       'fp_key',
       'gitdir_tight',
       'gitpath_wired',
+      'growth_storage_guard',
       'ledger_consume_g4',
       'ledger_consume_ingest',
       'near_fp_producer',
       'purge_personal_rewrite',
       'recovery_scan',
+      'seal_stamp_all_producers',
       'taint_scan',
       'worker_safety_skeleton',
     ]);

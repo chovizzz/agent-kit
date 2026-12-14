@@ -92,7 +92,8 @@ import type {
  *  - `audit_sweep` / `recovery_scan`(CAP-AS,W0-47 占位):worker S1 第 6 步 `auditSweep`(`store/audit-sweep.ts`:权威记录 W 之后的转移条目对账审计文件、缺行按键补追加;保护标记行仍只随终态批次落)已注入 `BothPorts`;
  *    `recovery_scan` = S1 终态效果恢复(`recoverTerminalEffects`)+ 审计派生扫描,二者都被个人轮真调用(证据见 `test/rsi/capas/capas-wiring.test.ts`);
  *  - `ledger_consume_ingest` / `ledger_consume_g4`(CAP-LC,W0-49 占位):digest 生产入口注入冷却端口(读账)、命令装配提供 `consumers`(由这两键推导)、worker G4 读账;证据见 `test/rsi/capl/`;
- *  - 其余(增长存储守卫 / 全产生者盖戳 / 近似指纹产生方)在 D 及之后,全部为假 → 相位提升 PR 在齐全前必红。
+ *  - `growth_storage_guard` / `seal_stamp_all_producers`(CAP-GS,W0-48 占位):G5 barrier 在可读性之后真读余量(账 / 审计任一达软线 = `store_full`);条目事件日只经封存区域取时,`rsi auto clear` 的无封存取时是唯一白名单例外,证据见 `test/rsi/capgs/`;
+ *  - 其余(近似指纹产生方)在 D 及之后,为假 → 相位提升 PR 在齐全前必红。
  */
 export const PRODUCTION_CAPABILITY_TABLE: Readonly<Record<RsiAssemblyCap, boolean>> = Object.freeze(
   {
@@ -105,8 +106,9 @@ export const PRODUCTION_CAPABILITY_TABLE: Readonly<Record<RsiAssemblyCap, boolea
     audit_sweep: true,
     recovery_scan: true,
     taint_scan: true,
-    growth_storage_guard: false,
-    seal_stamp_all_producers: false,
+    // CAP-GS(W0-48 占位):余量守卫经 G5 barrier 真接线、全产生者盖戳的装配闸 + 组合验收(调用计数见 `store/capgs-wiring.test.ts`)
+    growth_storage_guard: true,
+    seal_stamp_all_producers: true,
     // CAP-LC(W0-49 占位):digest 冷却端口(`digest-wired.ts` ← `assemble-digest.ts`)与命令侧 `consumers`(`assemble-write.ts` 的 `consumersFor`)已真接线;worker G4 读账由 `assemble-growth.ts` 注入
     ledger_consume_ingest: true,
     ledger_consume_g4: true,

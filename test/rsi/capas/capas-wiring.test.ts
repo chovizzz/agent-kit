@@ -163,7 +163,8 @@ describe('CAP-AS A:两键在表与契约集合里为真,缺口里不再含它们
   it('capas_phase_gap_excludes_two_but_keeps_unwired:相位提升缺口不含两键;其余未接线键仍缺(提相位 PR 仍必红)', () => {
     const missing = missingPhaseCaps(1);
     for (const k of TWO) expect(missing, k).not.toContain(k);
-    for (const k of ['growth_storage_guard', 'near_fp_producer'] as const) {
+    // CAP-GS(W0-48 占位)起 `growth_storage_guard` 已真接线(见 `store/capgs-wiring.test.ts`),仍假的只剩 `near_fp_producer`
+    for (const k of ['near_fp_producer'] as const) {
       expect(missing, k).toContain(k);
       expect(PRODUCTION_CAPABILITY_TABLE[k], k).toBe(false);
     }

@@ -2,7 +2,7 @@
  * 装配块 B2:`entry_time_only_via_stamp` 架构测试 **B2 档**(设计稿 v3 §C.2 第 4 条、§F B2 ⑥)。
  * 规则:构造 lifecycle 条目事件日的位置(`candidate-apply.ts`、`src/rsi/auto/write/**`)里**不得调用时钟**——不得 `X.now()` / 裸 `now()` / `Date.now()` / 无参 `new Date()`;
  * 取时只经 `entry-stamp.ts`(`stampFirst(d.now)` 把 `d.now` 当**引用**传是允许的)。用 TS AST 判定调用(注释 / 字符串 / 引用不算),不用正则。
- * 全量档:D1b-2 起创建条目取时已改经 `stampFirst`(`candidate-step.ts` 创建分支),`seal_stamp_all_producers` 能力置真仍归 D3;这里**钉住**余下直接取时的数量(`full_tier_remaining_clock_calls_pinned`)并断言创建区间无直接取时:
+ * 全量档:D1b-2 起创建条目取时已改经 `stampFirst`(`candidate-step.ts` 创建分支),`seal_stamp_all_producers` 已由 CAP-GS(W0-48 占位)置真,全量档闸见 `capgs/seal-stamp-full-arch.test.ts`;这里**钉住**余下直接取时的数量(`full_tier_remaining_clock_calls_pinned`)并断言创建区间无直接取时:
  * C 改掉它时这条必须同步改,所以它是绊线,不是跳过。每条规则都有正向对照(虚拟违规源码必须被报出)与负向对照(合规写法不报)。
  * 另核 `rollback.ts` 的 `.now()` 取点全部是 journal / 凭据 / 阶段时间(不是审计事件日),条目一律经 `applyEvent`(统一出口)。
  */
