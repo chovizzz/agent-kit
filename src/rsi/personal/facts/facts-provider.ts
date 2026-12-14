@@ -28,6 +28,7 @@ import {
   evidenceValidOf,
   holdFactsLegacy,
   parseHead,
+  stagedEvidenceVerdict,
   stagedMatchesRecord,
   taintedOf,
   tombstonedOf,
@@ -57,8 +58,8 @@ export function makeFactsProvider(d: FactsProviderDeps): FactsProviderD1a {
    * 事实主体的唯一来源:**权威记录**的 `source_proposal`(创建时写入、不可变)。工作副本只是缓存,必须与记录逐项一致,
    * 否则整体 `null`(不让工作副本选择安全事实的主体)。同时核对:暂存区里恰好一份匹配、它的**规则文件**仍是创建时的那份(id / content_sha256)、
    * 信号端口只返回被请求的 sig(不得混入别的提案的证据)。
-   * **已知缺口(如实,须 owner 拍板)**:提案的**证据列表**(`proposal.evidence`)不在候选 id / content_sha256 里,权威记录也没存它的摘要(只有 `cluster_signature`),
-   * 所以「规则文件不变、仅把暂存提案的证据换成另一份且聚类签名相同」在 D1a 无法识别。彻底堵上需要创建时在记录里持久化证据摘要(记录 schema 加法 = 契约变更),不在 D1a 范围。
+   * **证据摘要(W0-43,原「已知缺口」的订正)**:记录创建时持久化 `evidence_sha256`(提案证据的 `{sig, excerpt}` 按序摘要,不可变);记录带摘要时,暂存提案的证据列表重算须相等,否则整体 `null`。
+   * 旧版记录(无摘要)不在此处拒,以免卡死减影响 / 回滚;增影响一侧由 `growthEvidenceTrusted`(摘要存在且相等)判,缺失 = 不可信。
    */
   async function source(
     rec: PersonalLifecycleRecord,
@@ -75,6 +76,8 @@ export function makeFactsProvider(d: FactsProviderDeps): FactsProviderD1a {
       const sp = hits[0];
       if (hits.length !== 1 || sp === undefined) return null;
       if (!stagedMatchesRecord(sp, rec)) return null;
+      // W0-43:记录有证据摘要 → 暂存提案证据必须重算相等(规则文件不变而证据被换 = 不是创建时那份)。无摘要(旧版记录)不在这里拒:减影响 / 回滚读不受影响,增影响由 `growthEvidenceTrusted` 在 S1-b 的读口拒
+      if (stagedEvidenceVerdict(sp, rec) === 'mismatch') return null;
       const asked = sp.proposal.evidence.map((e) => e.sig);
       const signals = await r.signals.getMany(asked);
       const allowed = new Set(asked);

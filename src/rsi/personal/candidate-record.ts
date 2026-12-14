@@ -15,6 +15,7 @@ import {
 import { canonicalJson } from '../../io/canonical-json.js';
 import type { TreeFile } from './commit.js';
 import type { CandidateDraft } from './gate-types.js';
+import { evidenceDigestOf } from './evidence-digest.js';
 import { idemKey } from './ids.js';
 import { utcDay } from './transition-table.js';
 import type { Signal } from '../../contracts/signal.js';
@@ -69,6 +70,8 @@ export function newRecord(
     overlaps_preset: overlapsPreset,
     source_proposal: { run_id: d.runId, proposal_id: d.proposalId },
     cluster_signature: d.clusterSignature,
+    // W0-43:证据摘要,创建时写入、之后不可变
+    evidence_sha256: evidenceDigestOf(d.proposal.evidence),
   });
 }
 

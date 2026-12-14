@@ -14,6 +14,7 @@ import { cooldownActive, utcDay } from '../../../contracts/rsi-store.js';
 import type { Signal } from '../../../contracts/signal.js';
 import { nearMatches, type NearHasher } from '../fp/near-algo.js';
 import { deriveClusterSignature, rewriteOrigin, type StagedProposal } from '../candidate-source.js';
+import { evidenceDigestVerdict, type EvidenceDigestVerdict } from '../evidence-digest.js';
 import { candidateId } from '../ids.js';
 import type { ClusterSignature, EvidenceAttribution, GateEvidenceItem } from '../gate-types.js';
 import type { HoldFacts } from './facts-ports.js';
@@ -36,7 +37,7 @@ export function parseHead(text: string, relPath: string): ParsedHead | null {
 }
 
 /**
- * 暂存提案的**规则文件**是否就是权威记录创建时的那一份(**不含证据列表**,见 `facts-provider.ts` 的已知缺口):按 `buildDraft` 同口径(改写 origin → 解析 → 正文 sha256)重算候选 id 与 content_sha256,
+ * 暂存提案的**规则文件**是否就是权威记录创建时的那一份(**不含证据列表**,证据列表由 {@link stagedEvidenceVerdict} 另判,W0-43):按 `buildDraft` 同口径(改写 origin → 解析 → 正文 sha256)重算候选 id 与 content_sha256,
  * 与记录的**不可变**字段比较。不依赖信号与指纹(所以 `promoteFacts` 也能用);解析不了 = 不匹配。
  */
 export function stagedMatchesRecord(
@@ -52,6 +53,23 @@ export function stagedMatchesRecord(
     candidateId(sp.runId, sp.proposal.id, stored.sha256) === rec.id
   );
 }
+
+/**
+ * W0-43:暂存提案的**证据列表**是否就是创建时那份(与 {@link stagedMatchesRecord} 互补:后者只管规则文件)。
+ * `absent` = 旧版记录无摘要:由调用方按用途裁决(增影响 fail-closed,其余不变)。
+ */
+export function stagedEvidenceVerdict(
+  sp: Pick<StagedProposal, 'proposal'>,
+  rec: { evidence_sha256?: string | undefined },
+): EvidenceDigestVerdict {
+  return evidenceDigestVerdict(rec, sp.proposal.evidence);
+}
+
+/** W0-43:增影响类读口的证据口径:记录必须带摘要且与暂存提案证据重算相等;缺摘要(旧版记录)= 不可信(fail-closed,不回填) */
+export const growthEvidenceTrusted = (
+  sp: Pick<StagedProposal, 'proposal'>,
+  rec: { evidence_sha256?: string | undefined },
+): boolean => stagedEvidenceVerdict(sp, rec) === 'match';
 
 export interface SignalVerdict {
   excluded: boolean;
