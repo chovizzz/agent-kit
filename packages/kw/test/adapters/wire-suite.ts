@@ -178,7 +178,12 @@ export function runWireSuite(v: Vendor): void {
         const b = dec(json(200, v.noText()));
         for (const r of [a, b]) {
           expect(r.kind).toBe('protocol_error');
-          expect((r as { usage: unknown }).usage).toEqual(UNK);
+          // 文本被拒绝,但夹具里严格合法的用量(1/1)必须带回,供预算按实际结算(验收第 2 轮 #1)
+          expect((r as { usage: unknown }).usage).toEqual({
+            kind: 'exact',
+            input_tokens: 1,
+            output_tokens: 1,
+          });
         }
       });
     });
