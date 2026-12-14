@@ -7308,10 +7308,18 @@ W9a(判官裁决的纯判定、读端口适配器、`rsi show` 段订正)落地�
 
 1. **「消费」义务的拆解(不收窄)**:W0-26 第 1 条「消费(ingest / G4 / 候选创建按 `fp_hmac` 与 `near_fp` 拒绝、拒复用墓碑)归 D」与 R21-11.4「墓碑 ingest 与 G4 拒复用」、R21-11.1「冷却聚类不进 digest」落成三处消费点:①**digest**:`runDigest` 在生产入口(`src/rsi/digest-wired.ts`,`commands/rsi.ts` 的子命令表登记它)经 `cooldownFor` 注入冷却端口,读 effects 账里「今天仍生效」的冷却聚类,命中的簇不进摘要(谓词只有一份:`cooldownActive`,`at + days == today` 放行);②**创建后的 G4 闸**:候选以 `ingested` 创建后,G4 读同一份账,`tombstoned` → `g4_tombstone`、`cooldownActive` → `g4_cooldown`(worker 读账由 `assemble-growth.ts` 注入,CAP-LC 补组合验收);③**黑名单**(`fp_hmac` / `near_fp` / `content_sha256` / `candidate_id`)只在 promote 判定(`promoteFacts.blacklisted` → `veto_blacklisted`)消费。
 2. **订正 W0-26 第 1 条字面(主代理裁定 Q-c)**:创建闸(G4)**不**查黑名单,黑名单的唯一消费点是 `promoteFacts.blacklisted`(D 设计 `asm-d-design` §4 原意);第 1 条「候选创建按 `fp_hmac` 与 `near_fp` 拒绝」读作「黑名单项在候选的 promote 判定被拒,创建本身不被黑名单阻断」。W0-26 第 1 条原处追加「订正见 W0-49」,原文不改。
-3. **两键口径**:`ledger_consume_ingest` = 第 1 条①(digest 生产入口注入冷却端口且读账,账读不出 → 一个簇也不提);`ledger_consume_g4` = 第 1 条②(worker G4 读账实例已注入)+ 命令侧 `consumers` 凭据由装配提供。二者在 `PRODUCTION_CAPABILITY_TABLE` 与 `RSI_PRODUCTION_WIRED_CAPS` 里置真(逐项一致)。置真的证据不是表本身:`test/rsi/capl/*`(digest 生产入口读真账 + 账读计数 + 路由闸;真 `assembleWorkerStage` 的 G4 冷却拒绝与对照;`consumers` 的推导)。
+3. **两键口径**:`ledger_consume_ingest` = 第 1 条①(digest 生产入口注入冷却端口且读账,账读不出 → 一个簇也不提);`ledger_consume_g4` = 第 1 条②(worker G4 读账实例已注入)+ 命令侧 `consumers` 凭据由装配提供。二者在 `PRODUCTION_CAPABILITY_TABLE` 与 `RSI_PRODUCTION_WIRED_CAPS` 里置真(逐项一致)。置真的证据不是表本身:`test/rsi/capl/*`(digest 生产入口读真账 + 账读计数 + 路由闸;真 `assembleWorkerStage` 的 G4 冷却拒绝、墓碑拒绝(墓碑 id 取自对照世界的候选,同夹具跨世界稳定)与对照;`consumers` 的推导)。
 4. **fail-closed**:①冷却读口读不出账(不安全 / 超限 / schema 不合规 / I/O / 任何抛错)或 `today` 格式非法 → 端口 `unavailable`,`digest` 一个簇也不提(输出 `no_clusters`,退出码照旧 0,原因只进报告);账文件缺失 / 状态目录缺失 = 合法空账(放行;相位 0 的生产现状,零行为变化);②`cooldownFor` 抛错 = 已接线但读不到(`source_threw`),不得退回「未注入 = 不过滤」;`deps.cooldown` 已给则以它为准;③`consumers` 由契约能力集推导(`consumersFor`:两键同在才提供),缺省 = 未接线,`rsi veto` 照旧退 1 并输出 `consumer=unwired`;`[rsi]` 关闭 / 缩减入口(`productionClearWritePorts`)不提供。
 5. **边界与残余**:近似指纹未冻结前(`near_fp_producer` 仍假,W0-35),含黑名单的批次仍整批 `deferred`;本条只保证 `rsi veto` 不再以 `unwired` 退 1,不保证真路径在 near 冻结前退 0。`clusterId` 的 lesson 类签名是 token 频次的函数,成员集合变化可能漏过滤(D4 登记的残余,不变;漏过滤不漏拒:G4 `cooldownActive` 仍拒该候选)。冷却读为无锁快照,不与写者互斥;digest 每次调用读一次,不跨调用缓存。
 6. **钉表迁移(等价更新,不放宽)**:`c1b-assemble` 的 DELIVERED 与 wired 精确列表、`b1b-gate` 的生产集合精确列表、`d3c-arch` / `ed1-e2e` 的真键精确列表各加这两键;`b-commands-real` / `veto-near-deferred` 的「未接线」对照臂改为显式剥离装配自带的 `consumers`(断言与 it 标题不变);`import-closure` 登记 `digest-wired.ts`(只增)。相位提升仍必红:缺口 = `audit_sweep` / `recovery_scan` / `growth_storage_guard` / `seal_stamp_all_producers` / `near_fp_producer`(以并行块合入后的集合为准)。
+
+7. **原义务 → 落点逐条映射(核对不收窄)**:
+   - W0-26 第 1 条 / R21-11.1「冷却聚类不进 digest(ingest 侧)」→ 第 1 条①:`digest-wired.ts` → `assembleDigestCooldown` → `store/cooldown-source.ts`;验收 `capl-cooldown-source`(窗口 / 单调 / fail-closed 属性)、`capl-digest-wired`(真 `runDigest` + 真账 + 路由闸)。
+   - W0-26 第 1 条 / R21-11.4「墓碑 ingest 与 G4 拒复用墓碑」→ 第 1 条②:创建后 G4 `g4_tombstone`(已有读账注入);验收 `capl-worker-g4` 墓碑臂(真 worker,账含该候选 id 墓碑 → `rejected` / `g4_tombstone`)。
+   - W0-26 第 1 条「冷却期内同聚类候选被拒(G4)」→ 第 1 条②:G4 `g4_cooldown`;验收 `capl-worker-g4` 冷却臂 + 到期当天放行对照 + 账读计数。
+   - W0-26 第 1 条「按 `fp_hmac` / `near_fp` 拒绝(候选创建)」→ 第 2 条订正:黑名单只在 promote 判定消费(`promoteFacts.blacklisted`),创建本身不被阻断;本块不改 promote 判定,既有测试原样,含黑名单批次的 near 残余见第 5 条。
+   - W0-26 第 5 条 / W0-46 第 4 条「命令侧消费凭据缺省 = unwired」→ 第 4 条③:`consumersFor` 由契约能力集推导,仅 `assembleWriteAdapters` 提供,缺省仍 `consumer=unwired` 退 1;验收 `capl-consumers`(属性 + 逐点负例)、`b-commands-real` CAP-LC 用例(提供 / 剥离对照)。
+   - W0-26 第 15 条③「消费者切换 = D 合并(ingest / G4 改读账)」→ 第 3 条:两键翻真并同步钉表;验收第 6 条列出的钉表等价更新与 `capl-consumers` I5。
 
 #### W0 订正的合法 / 错误示例
 
