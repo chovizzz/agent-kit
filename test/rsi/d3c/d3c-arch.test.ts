@@ -347,8 +347,10 @@ describe('D3c 架构门', () => {
     ).toEqual([
       // D3d(W0-40第 7 条)迁移:`assemble-growth.ts` 注入后三键置真(依据:契约把置真绑定到注入它的提交);其余真假集合不变
       // CAP-B(W0-46 占位):`audit_appender` / `audit_compaction` / `effects_ledger_write` 在两处装配点真接线后置真(`capb/capb-wiring.test.ts`)
+      // CAP-AS(W0-47 占位):`audit_sweep` / `recovery_scan` 在 S1 第 6 步 + 终态效果恢复真接线后置真(`capas/capas-wiring.test.ts`)
       'audit_appender',
       'audit_compaction',
+      'audit_sweep',
       'creation_ready_real',
       'effects_ledger_write',
       'facts_provider_complete',
@@ -356,7 +358,10 @@ describe('D3c 架构门', () => {
       'gitdir_tight',
       'gitpath_wired',
       'growth_storage_guard',
+      'ledger_consume_g4',
+      'ledger_consume_ingest',
       'purge_personal_rewrite',
+      'recovery_scan',
       'seal_stamp_all_producers',
       'taint_scan',
       'worker_safety_skeleton',

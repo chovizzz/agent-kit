@@ -67,9 +67,9 @@ describe('kw.yaml 校验:通过与缺省补全', () => {
 describe('E_CONFIG:形状 / 未知键 / 类型 / 越界(退出码 2)', () => {
   it.each([
     ['未知键(拼写错误)', patch('language: zh', 'langauge: zh')],
-    ['类型不符', patch('version: 1', 'version: "1"')],
+    ['类型不符', patch('version: 2', 'version: "2"')],
     ['值越界', patch('max_concurrency: 4', 'max_concurrency: 100')],
-    ['重复键', patch('version: 1', 'version: 1\nversion: 1')],
+    ['重复键', patch('version: 2', 'version: 2\nversion: 2')],
     ['include 缺失(必须显式)', patch("    include: ['**/*.md']\n", '')],
     ['entity_types 为空', patch('    task:\n      attributes: [status, owner]\n', '')],
     [
@@ -458,7 +458,9 @@ describe('第 1 块策略规则(退出码 3)', () => {
       'adapter: fake\n  fake:\n    script: /repo/examples/synthetic/fake-script.json',
       'adapter: gateway\n  endpoint_env: E\n  api_key_env: K\n  models: {extract: a, verify: b, curate: c}',
     );
-    expect((await codeOf(e.validate(gw))).code).toBe('E_ADAPTER_UNAVAILABLE');
+    // KW2 裁定 2:gateway 现为可运行适配器,缺 model.account 是一半配置(原期望 E_ADAPTER_UNAVAILABLE 由裁定 1/2 订正);
+    // 「适配器不可用」的见证换成claude-cli(恒实验,见 kw2-config.test.ts)。
+    expect((await codeOf(e.validate(gw))).code).toBe('E_CONFIG_HALF');
     const cli = patch('corpus: fixture', 'corpus: real').replace(
       'adapter: fake\n  fake:\n    script: /repo/examples/synthetic/fake-script.json',
       'adapter: claude-cli\n  endpoint_env: E\n  api_key_env: K\n  models: {extract: a, verify: b, curate: c}',
@@ -548,6 +550,9 @@ describe('退出码映射表', () => {
     ['E_PATH_PERMS', 3],
     ['E_PATH_LEAF', 3],
     ['E_ADAPTER_UNAVAILABLE', 3],
+    ['E_ADAPTER_CREDENTIAL', 3],
+    ['E_EVAL_JUDGE_PAIRS', 3],
+    ['E_EVAL_JUDGE_FAIL', 5],
     ['E_BACKEND_UNAVAILABLE', 3],
     ['E_SNAPSHOT_UNSEALED', 6],
     ['E_SNAPSHOT_MISMATCH', 6],

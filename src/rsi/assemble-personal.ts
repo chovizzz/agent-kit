@@ -126,7 +126,9 @@ import { readPurgeJournal } from './services/purge-journal.js';
 import { isStagingId, listStaging, probeStagingDir, readMark } from './services/staging.js';
 import { taintNewlyExcludedReportWith } from './services/taint.js';
 import { parseRsiStateDoc } from './state.js';
+import { sweepDerivedAudits } from './store/audit-sweep.js';
 import { compactorOf } from './store/compactor.js';
+import { StoreError } from './store/errors.js';
 import { createReconcileSource } from './store/reconcile-source.js';
 import { snapshotRecordsPort } from './store/records-snapshot.js';
 import { safeStoreFs } from './store/fs-port.js';
@@ -726,6 +728,30 @@ export function makeRoundAssembly(
     if (r.deferred.length > 0) return { kind: 'incomplete', why: 'effects_deferred' };
     return { kind: 'done' };
   });
+  /**
+   * 审计派生扫描(CAP-AS;W0-47 占位):S1 第 6 步。权威记录用纯读读口**新鲜读一次**(不走被固定的快照口:S1 前面的步骤可能刚改过记录),
+   * 把这一次读结果包成一次性读口给 `createReconcileSource`(派生行的唯一来源)。`audit_append` 写适配器单飞:内部只调叶子 appender,不嵌套别的适配器。
+   * 读阶段的 `StoreError`(权威记录 / 审计文件读不出、坏行)= 零写入 → `incomplete`(经 `noted` 记「恢复未完成」→ G5 屏障挡增影响);仓库未建 = 没有转移可扫 → `done`。
+   */
+  const auditSweep = round.writeAdapter('audit_append', async (): Promise<StepOutcome> => {
+    const k = await kit();
+    const read = await k.pure.readAll();
+    if (read.kind === 'absent') return { kind: 'done' };
+    if (read.kind !== 'ok') return { kind: 'incomplete', why: `audit_sweep_skipped:${read.kind}` };
+    try {
+      const r = await sweepDerivedAudits({
+        held: k.store.held,
+        appender: k.store.appender,
+        source: createReconcileSource({ records: { readAll: async () => read } }),
+      });
+      return r.failed.length > 0
+        ? { kind: 'incomplete', why: 'audit_sweep_failed' }
+        : { kind: 'done' };
+    } catch (e) {
+      if (e instanceof StoreError) return { kind: 'incomplete', why: `audit_sweep_read:${e.code}` };
+      throw e;
+    }
+  });
   /** canary 级凭据对账:凭据命中 canary 记录且无 journal → 启动 reconcile 回滚;终止事件不可由原因重建的(harm / judge / 到期类)→ 人工 */
   const reconcileCanary = round.writeAdapter(
     'rollback_transition',
@@ -1143,7 +1169,12 @@ export function makeRoundAssembly(
     judge: deps.judge ?? { run: (a) => judgeReduce(a) },
   };
   return {
-    ports: { recovery, s2, compactor },
+    ports: {
+      recovery,
+      auditSweep: { sweepAudits: noted(() => auditSweep(), outcomeIncomplete) },
+      s2,
+      compactor,
+    },
     kit,
     roundFacts,
     judgeGrowth: makeJudgeGrowthSlot({ evaluate: judgeEvaluate }),

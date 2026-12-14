@@ -3,6 +3,10 @@
  * 夹具 + fake 的内置审批只在这里产生,且要求 `corpus: fixture` 与 `adapter: fake` 同时成立。
  */
 import { FakeModelAdapter, parseFakeScript } from '../adapters/fake.js';
+import { createClaudeCliAdapter } from '../adapters/claude-cli.js';
+import { createProcessRunner } from '../adapters/cli-runner.js';
+import { createHttpTransport } from '../adapters/http-transport.js';
+import { httpAdapterFactories } from '../adapters/registry.js';
 import type { FakeScript } from '../adapters/fake.js';
 import { assertBuildApproval, createApprovalGate, createAuthVerifier } from '../approval/gate.js';
 import type { BypassReport } from '../adapters/dispatch.js';
@@ -16,7 +20,12 @@ import { createAuthenticator } from '../evidence/auth.js';
 import { judgeFromScript, parseJudgeScript } from '../evidence/judge.js';
 import { createMerger } from '../merge/merger.js';
 import { createModelCurator } from '../model/curate.js';
+import { buildExtractKey } from '../cache/key.js';
+import { createFsCandidateCache } from '../cache/candidate-cache.js';
+import { createCachedExtractor } from '../cache/cached-extractor.js';
+import type { CacheStats } from '../cache/cached-extractor.js';
 import { createModelCandidateSource } from '../model/extract.js';
+import type { OnExactCandidates } from '../model/extract.js';
 import { createModelSupportJudge, VERIFY_OUTPUT_CAP } from '../model/judge.js';
 import { createModelPipeline } from '../model/pipeline.js';
 import { createGenerationAllocator } from '../alloc/generation.js';
@@ -26,15 +35,19 @@ import { createPublisher } from '../publish/publisher.js';
 import { createReleaseReader } from '../publish/reader.js';
 import type { Timer } from '../publish/types.js';
 import { KwError } from '../ports/errors.js';
+import { FsExistsError } from '../ports/fs.js';
 import type { FsPort } from '../ports/fs.js';
 import type {
   ApprovalGate,
   Destination,
   ModelAdapter,
+  ModelPipeline,
   ModelPurpose,
   VoucherClaimer,
 } from '../ports/model.js';
-import type { SupportJudge } from '../ports/types.js';
+import type { Chunk, SupportJudge } from '../ports/types.js';
+import { CLI_ACCOUNT, CLI_ENDPOINT } from '../util/cli-dest.js';
+import { isLoopbackHost, normalizeEndpoint, splitEndpoint } from '../util/endpoint.js';
 import type { PipelineDeps } from '../pipeline/pipeline.js';
 import { createScanner } from '../scan/scanner.js';
 import { createSourceReader } from '../source/reader.js';
@@ -158,17 +171,176 @@ export type Approved = {
   dispatch: DispatchWiring;
   adapter: ModelAdapter;
   dest: Destination;
+  /** 每次发送前现取(不缓存):fake 恒为内置目的地;真适配器每次从 env 重新解析。 */
+  resolveDestination: () => Destination;
   categories: string[];
+  /**
+   * 真正要跑(而不是只估算)之前调用一次的副作用准备;只有需要落盘的适配器才有(claude-cli:本次运行专用的沙箱目录)。
+   * `--estimate` 与审批 / 凭据核对不得调用它(估算只读)。
+   */
+  prepare?: () => Promise<void>;
 };
+
+/** env 里的端点(完整 URL)规范化为「origin + base_path」;缺失 / 不可规范化 / 非 http(s) -> null。 */
+function endpointFromEnv(
+  cfg: Pick<ValidatedConfig, 'model'>,
+  host: Pick<CliHost, 'env'>,
+): string | null {
+  const name = cfg.model.endpoint_env;
+  const raw = name === undefined ? undefined : host.env[name];
+  if (raw === undefined || raw === '') return null;
+  const n = normalizeEndpoint(raw);
+  return n !== null && splitEndpoint(n) !== null ? n : null;
+}
+
+/** 一次装配要求的审批范围:构建 = 三个用途 × 源类别;质量评测 = verify × 合成评测类别。 */
+type ApprovalScope = { categories: readonly string[]; purposes: readonly ModelPurpose[] };
+
+/** 判定质量评测的数据类别(CONTRACT §16.6):对集发往真网关属出境,需 egress.approvals 显式覆盖。 */
+export const JUDGE_EVAL_CATEGORY = 'synthetic-judge-eval';
+
+/** 真适配器(gateway / claude-api)的装配:端点 / 传输安全 -> 构建前审批 -> 凭据 -> 才构造 transport 与适配器。 */
+function constructHttp(
+  cfg: ValidatedConfig,
+  host: CliHost,
+  adapter: 'gateway' | 'claude-api',
+  scope: ApprovalScope = { categories: categoriesOf(cfg), purposes: PURPOSES },
+): Approved {
+  const m = cfg.model;
+  if (
+    m.endpoint_env === undefined ||
+    m.api_key_env === undefined ||
+    m.account === undefined ||
+    m.models === undefined
+  )
+    throw new KwError('E_CONFIG_HALF', { path: 'model' });
+  const endpoint = endpointFromEnv(cfg, host);
+  if (endpoint === null)
+    throw new KwError('E_CONFIG', { path: 'model.endpoint_env', reason: 'bad_endpoint' });
+  const ep = splitEndpoint(endpoint) as NonNullable<ReturnType<typeof splitEndpoint>>;
+  // 非回环 http 一律拒;回环 http 只给 corpus: fixture 的录放桩(§16.2)
+  const loopbackOk = cfg.project.corpus === 'fixture' && isLoopbackHost(ep.hostname);
+  // MUTATION-ANCHOR: M-HTTP-INSECURE-CONFIG
+  if (ep.scheme === 'http' && !loopbackOk)
+    throw new KwError('E_CONFIG', { path: 'model.endpoint_env', reason: 'insecure_origin' });
+  const now = host.clock.now();
+  const gate = createApprovalGate({ approvals: [...cfg.egress.approvals] });
+  const account = m.account;
+  const dest: Destination = { adapter, endpoint, account };
+  const categories = [...scope.categories];
+  // MUTATION-ANCHOR: M-APPROVAL-BUILD-HTTP
+  assertBuildApproval(gate, dest, categories, scope.purposes, now);
+  const keyName = m.api_key_env;
+  // MUTATION-ANCHOR: M-CRED-MISSING
+  const present = host.env[keyName];
+  if (present === undefined || present === '')
+    throw new KwError('E_ADAPTER_CREDENTIAL', { path: 'model.api_key_env' });
+  const transport = (host.httpTransportFactory ?? ((o) => createHttpTransport(o)))({
+    allowLoopbackHttp: cfg.project.corpus === 'fixture',
+  });
+  const dispatch = createDispatchWiring();
+  const factory = host.httpAdapterFactories?.[adapter] ?? httpAdapterFactories[adapter];
+  const built = factory({
+    models: m.models,
+    temperature: m.params.temperature,
+    verifier: createAuthVerifier(gate),
+    vouchers: dispatch.vouchers,
+    onBypass: dispatch.onBypass,
+    transport,
+    // 发送瞬间现取;不缓存、不进日志
+    secret: () => host.env[keyName] ?? '',
+  });
+  return {
+    gate,
+    dispatch,
+    adapter: built,
+    dest,
+    resolveDestination: () => ({ adapter, endpoint: endpointFromEnv(cfg, host) ?? '', account }),
+    categories,
+  };
+}
+
+/**
+ * claude-cli(恒实验,仅 fixture)的装配:构建前审批 -> 可执行文件 / 凭据 -> 隔离目录 -> 才构造 runner 与适配器。
+ * 目的地是固定常量(不读 env);子进程环境由适配器按白名单组装,这里只给 PATH 与凭据来源。
+ */
+async function constructCli(cfg: ValidatedConfig, host: CliHost): Promise<Approved> {
+  const m = cfg.model;
+  if (m.api_key_env === undefined || m.models === undefined || m.cli === undefined)
+    throw new KwError('E_CONFIG_HALF', { path: 'model' });
+  const gate = createApprovalGate({ approvals: [...cfg.egress.approvals] });
+  const dest: Destination = { adapter: 'claude-cli', endpoint: CLI_ENDPOINT, account: CLI_ACCOUNT };
+  const categories = categoriesOf(cfg);
+  assertBuildApproval(gate, dest, categories, PURPOSES, host.clock.now());
+  const exe = host.env[m.cli.executable_env];
+  if (exe === undefined || exe === '' || !exe.startsWith('/'))
+    throw new KwError('E_ADAPTER_UNAVAILABLE', {
+      adapter: 'claude-cli',
+      reason: 'executable_missing',
+    });
+  const keyName = m.api_key_env;
+  const present = host.env[keyName];
+  if (present === undefined || present === '')
+    throw new KwError('E_ADAPTER_CREDENTIAL', { path: 'model.api_key_env' });
+  // 隔离目录:本次运行专用(叶子名含 nonce),在 `prepare()` 里才由 PathGuard 创建;装配 / 估算不落盘
+  const guard = guardOf(cfg, host);
+  const run = `${cfg.paths.data_dir}/cli-sandbox/run-${host.proc.newNonce()}`;
+  const work = `${run}/work`;
+  const home = `${run}/home`;
+  let prepared = false;
+  const prepare = async (): Promise<void> => {
+    if (prepared)
+      throw new KwError('E_ADAPTER_UNAVAILABLE', {
+        adapter: 'claude-cli',
+        reason: 'sandbox_reused',
+      });
+    prepared = true;
+    // 叶子必须是全新的:先受守卫地建好父目录,再对叶子做独占 mkdir(检查与创建是同一个原子操作);
+    // 已存在(含预先放进去的东西)一律拒绝,不信任其内容为空
+    await guard.createPrivateDir(`${cfg.paths.data_dir}/cli-sandbox`);
+    try {
+      // MUTATION-ANCHOR: M-CLI-SANDBOX-EXCL
+      await host.fs.mkdir(run, 0o700);
+    } catch (e) {
+      if (e instanceof FsExistsError)
+        throw new KwError('E_ADAPTER_UNAVAILABLE', {
+          adapter: 'claude-cli',
+          reason: 'sandbox_exists',
+        });
+      throw e;
+    }
+    await guard.createPrivateDir(work);
+    await guard.createPrivateDir(home);
+  };
+  const runner = (host.processRunnerFactory ?? createProcessRunner)();
+  const dispatch = createDispatchWiring();
+  const adapter = createClaudeCliAdapter({
+    models: m.models,
+    verifier: createAuthVerifier(gate),
+    vouchers: dispatch.vouchers,
+    onBypass: dispatch.onBypass,
+    runner,
+    executable: exe,
+    workDir: work,
+    homeDir: home,
+    pathEnv: host.env['PATH'] ?? '/usr/bin:/bin',
+    expectedVersion: m.cli.version,
+    secret: () => host.env[keyName] ?? '',
+  });
+  return { gate, dispatch, adapter, dest, resolveDestination: () => dest, categories, prepare };
+}
 
 /**
  * 构建前一次核对(§6.3 边界 (a))之后才构造适配器:适配器 / 后端不可用、审批缺失或目的地不符 -> 抛错,工厂**未被调用**(T7.11a)。
  */
 export async function approveAndConstruct(cfg: ValidatedConfig, host: CliHost): Promise<Approved> {
-  if (cfg.model.adapter !== 'fake')
-    throw new KwError('E_ADAPTER_UNAVAILABLE', { adapter: cfg.model.adapter });
   if (cfg.storage.backend !== 'local')
     throw new KwError('E_BACKEND_UNAVAILABLE', { backend: cfg.storage.backend });
+  if (cfg.model.adapter === 'gateway' || cfg.model.adapter === 'claude-api')
+    return constructHttp(cfg, host, cfg.model.adapter);
+  if (cfg.model.adapter === 'claude-cli') return constructCli(cfg, host);
+  if (cfg.model.adapter !== 'fake')
+    throw new KwError('E_ADAPTER_UNAVAILABLE', { adapter: cfg.model.adapter });
   const now = host.clock.now();
   const gate = createApprovalGate({
     approvals: [...cfg.egress.approvals, ...builtinFixtureApprovals(cfg, now)],
@@ -195,7 +367,32 @@ export async function approveAndConstruct(cfg: ValidatedConfig, host: CliHost): 
     sleep: (ms, signal) => abortableSleep(host.scheduler, ms, signal),
     ...(judge ? { judge } : {}),
   });
-  return { gate, dispatch, adapter, dest, categories };
+  return { gate, dispatch, adapter, dest, resolveDestination: () => dest, categories };
+}
+
+/**
+ * `kw eval-judge` 的构建前核对与装配:只允许真适配器(fake / claude-cli 的报告不是证据,直接拒绝);
+ * 审批范围 = verify × `synthetic-judge-eval`。凭据 / 审批 / 传输安全的顺序与规则同构建(constructHttp)。
+ */
+export function approveForJudgeEval(cfg: ValidatedConfig, host: CliHost): Approved {
+  if (cfg.storage.backend !== 'local')
+    throw new KwError('E_BACKEND_UNAVAILABLE', { backend: cfg.storage.backend });
+  if (cfg.model.adapter !== 'gateway' && cfg.model.adapter !== 'claude-api')
+    throw new KwError('E_ADAPTER_UNAVAILABLE', { adapter: cfg.model.adapter });
+  // 缺端点变量 = 缺 env(契约 §16.6:退出码 3);非空但格式非法仍由 constructHttp 报 E_CONFIG
+  const epName = cfg.model.endpoint_env;
+  if (epName !== undefined && (host.env[epName] ?? '') === '')
+    throw new KwError('E_ADAPTER_UNAVAILABLE', {
+      adapter: cfg.model.adapter,
+      reason: 'endpoint_env_missing',
+    });
+  const a = constructHttp(cfg, host, cfg.model.adapter, {
+    categories: [JUDGE_EVAL_CATEGORY],
+    purposes: ['verify'],
+  });
+  // 整次跑批固定在装配时核准的目的地:报告里的来源标记取自 `a.dest`,发送也必须只发往它
+  // (逐次发送前仍按审批与时钟重新核对;env 在跑批中被改投也不会让一次跑批混入两个来源)
+  return { ...a, resolveDestination: () => a.dest };
 }
 
 export function timerOf(host: Pick<CliHost, 'scheduler'>): Timer {
@@ -253,16 +450,16 @@ export function sourceReaderOf(
   return createSourceReader({ fs: host.fs, clock: host.clock, ...(dryRun ? { dryRun } : {}) });
 }
 
-/** 装配一次构建的全部依赖(只在组合根 new 具体实现;签发端只交给 Verifier,Merger 只拿 verify)。 */
-export function wirePipeline(
+/** 预算闸 + 模型管线(构建与质量评测共用;只在组合根 new 具体实现)。 */
+export function wireModel(
   cfg: ValidatedConfig,
   host: CliHost,
   a: Approved,
   buildId: string,
-): { deps: PipelineDeps; budget: BudgetGate } {
+): { budget: BudgetGate; model: ModelPipeline } {
   const D = cfg.paths.data_dir;
-  const S = cfg.storage.local.root;
   const env = storeEnv(host);
+  const guard = guardOf(cfg, host);
   const lockEnv = {
     host: env.host,
     pid: env.pid,
@@ -270,7 +467,6 @@ export function wirePipeline(
     sleep: env.sleep,
     newNonce: env.newNonce,
   };
-  const guard = guardOf(cfg, host);
   const budget = createBudgetGate({
     ledger: createFileLedger({
       fs: host.fs,
@@ -293,18 +489,72 @@ export function wirePipeline(
     adapter: a.adapter,
     clock: host.clock,
     scheduler: host.scheduler,
-    resolveDestination: () => a.dest,
+    resolveDestination: a.resolveDestination,
     timeoutMs: cfg.model.timeout_ms,
     maxAttempts: cfg.model.retry.max_attempts,
   });
+  return { budget, model };
+}
+
+/** 装配一次构建的全部依赖(只在组合根 new 具体实现;签发端只交给 Verifier,Merger 只拿 verify)。 */
+export function wirePipeline(
+  cfg: ValidatedConfig,
+  host: CliHost,
+  a: Approved,
+  buildId: string,
+): { deps: PipelineDeps; budget: BudgetGate; cacheStats: () => CacheStats | null } {
+  const D = cfg.paths.data_dir;
+  const S = cfg.storage.local.root;
+  const env = storeEnv(host);
+  const lockEnv = {
+    host: env.host,
+    pid: env.pid,
+    isPidAlive: env.isPidAlive,
+    sleep: env.sleep,
+    newNonce: env.newNonce,
+  };
+  const guard = guardOf(cfg, host);
+  const { budget, model } = wireModel(cfg, host, a, buildId);
   const categoryOf = (file: string): string =>
     cfg.sources.find((s) => s.id === file.split('/')[0])?.category ?? '';
-  const extractor = createModelCandidateSource({
-    pipeline: model,
-    buildId,
-    categoryOf,
-    maxOutputTokens: cfg.model.params.max_output_tokens,
-  });
+  const makeExtractor = (onExact?: OnExactCandidates) =>
+    createModelCandidateSource({
+      pipeline: model,
+      buildId,
+      categoryOf,
+      maxOutputTokens: cfg.model.params.max_output_tokens,
+      ...(onExact ? { onExact } : {}),
+    });
+  // 抽取缓存只给真适配器(gateway / claude-api):fake 的脚本步进与账本行数是既有用例的断言面,不被缓存改变(CONTRACT 16.12)
+  const realAdapter = cfg.model.adapter === 'gateway' || cfg.model.adapter === 'claude-api';
+  const extractModel = cfg.model.models?.extract;
+  const extractKeyAt = (chunk: Chunk, endpoint: string): string | null =>
+    extractModel === undefined
+      ? null
+      : buildExtractKey(chunk, {
+          adapter: cfg.model.adapter,
+          model: extractModel,
+          temperature: cfg.model.params.temperature,
+          max_output_tokens: cfg.model.params.max_output_tokens,
+          endpoint,
+        });
+  const extractor =
+    realAdapter && extractModel !== undefined
+      ? createCachedExtractor({
+          cache: createFsCandidateCache({
+            fs: host.fs,
+            dir: `${D}/cache/extract`,
+            guard,
+            newNonce: env.newNonce,
+          }),
+          // 读侧:目的地每次现取(与发送前审批同口径);不可解析 -> 绕过缓存,交给管线按审批拒绝
+          keyOf: (chunk) => extractKeyAt(chunk, a.resolveDestination().endpoint),
+          // 写侧:只认这次请求实际签发的目的地(管线结果带出),缺失 -> 不写;响应等待期间 env 改投不会让条目落到别处的键下
+          writeKeyOf: (chunk, sentTo) =>
+            sentTo === undefined ? null : extractKeyAt(chunk, sentTo.endpoint),
+          makeInner: makeExtractor,
+        })
+      : makeExtractor();
   const judge = createModelSupportJudge({
     pipeline: model,
     buildId,
@@ -354,5 +604,10 @@ export function wirePipeline(
     },
     lock: lockEnv,
   };
-  return { deps, budget };
+  return {
+    deps,
+    budget,
+    // 偏差报告取 cache_hits:未装缓存(fake / claude-cli)= null
+    cacheStats: () => ('cacheStats' in extractor ? (extractor.cacheStats as CacheStats) : null),
+  };
 }

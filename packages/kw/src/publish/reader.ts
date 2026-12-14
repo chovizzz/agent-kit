@@ -182,6 +182,29 @@ export function createReleaseReader(d: ReaderDeps): ReleaseReader {
         return b;
       };
 
+      /** facts.json:先按清单摘要校验字节,再解析(不重读);readFact / readAllFacts 共用。 */
+      const loadFacts = async (): Promise<Record<string, unknown>> => {
+        if (!files.has('facts.json')) throw tampered('no_facts_json');
+        const b = await bytesOf('facts.json', 'facts');
+        let j: unknown;
+        try {
+          j = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(b));
+        } catch {
+          throw tampered('facts_json_unparsable');
+        }
+        const o = j as { release_id?: unknown; facts?: unknown } | null;
+        if (
+          o === null ||
+          typeof o !== 'object' ||
+          o.release_id !== id ||
+          o.facts === null ||
+          typeof o.facts !== 'object'
+        ) {
+          throw tampered('facts_json_shape');
+        }
+        return factsMapOf(o.facts);
+      };
+
       return {
         release_id: id,
         snapshot_created_at: release.snapshot_created_at,
@@ -196,27 +219,18 @@ export function createReleaseReader(d: ReaderDeps): ReleaseReader {
           return { text, release_id: id };
         },
         async readFact(fact_id: string): Promise<FactRecord> {
-          if (!files.has('facts.json')) throw tampered('no_facts_json');
-          const b = await bytesOf('facts.json', 'facts');
-          let j: unknown;
-          try {
-            j = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(b));
-          } catch {
-            throw tampered('facts_json_unparsable');
-          }
-          const o = j as { release_id?: unknown; facts?: unknown } | null;
-          if (
-            o === null ||
-            typeof o !== 'object' ||
-            o.release_id !== id ||
-            o.facts === null ||
-            typeof o.facts !== 'object'
-          ) {
-            throw tampered('facts_json_shape');
-          }
-          const facts = factsMapOf(o.facts);
+          const facts = await loadFacts();
           if (!Object.hasOwn(facts, fact_id)) throw new KwError('E_FACT_UNKNOWN');
           return parseFactRecord(facts[fact_id]);
+        },
+        listFiles(): ReadonlyArray<{ path: string; bytes: number }> {
+          return release.files.map((f) => ({ path: f.path, bytes: f.bytes }));
+        },
+        async readAllFacts(): Promise<Record<string, FactRecord>> {
+          const facts = await loadFacts();
+          const out: Record<string, FactRecord> = {};
+          for (const k of Object.keys(facts)) out[k] = parseFactRecord(facts[k]);
+          return out;
         },
         close(): Promise<void> {
           // 并发 close 共用同一个 Promise;先停定时器,等在途续期落定,再删租约

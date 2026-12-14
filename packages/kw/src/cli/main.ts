@@ -1,3 +1,4 @@
+import { EXPERIMENTAL_NOTE } from '../adapters/claude-cli.js';
 import { mkdirs } from '../fs/util.js';
 import { runInit } from '../init/init.js';
 import { estimateBuild } from '../pipeline/estimate.js';
@@ -7,8 +8,11 @@ import type { ValidatedConfig } from '../config/types.js';
 import { canonicalJson } from '../util/hash.js';
 import { parseArgs } from './args.js';
 import type { Command } from './args.js';
+import { summaryOf, writeDeviationReport } from './deviation-report.js';
 import { approveAndConstruct, guardOf, sourceReaderOf, wirePipeline } from './compose.js';
 import type { CliHost } from './host.js';
+import { cmdEvalJudge } from './eval-judge.js';
+import { cmdMcp } from './mcp.js';
 import { loadConfig, statusOf } from './status.js';
 
 /** `kw status` 在「配置有效而尚无已发布版本」时的退出码(§12.3)。 */
@@ -47,18 +51,45 @@ async function cmdBuild(
       curate_tokens: est.curate_tokens,
       chunks: est.chunks,
       over: est.over,
+      ...(cfg.model.adapter === 'claude-cli' ? { experimental: EXPERIMENTAL_NOTE } : {}),
     });
     // 构建/每日/单次调用任一上限超限 -> 4(fail-closed:构建时该调用必被 Denied(call))
     return est.over.build || est.over.daily || est.over.call ? 4 : 0;
   }
+  // 真正要跑了才做有副作用的准备(claude-cli 的本次运行专用沙箱);--estimate 在上面已返回
+  await approved.prepare?.();
   const guard = guardOf(cfg, host);
   await guard.createPrivateDir(cfg.paths.data_dir);
   await guard.createPrivateDir(cfg.storage.local.root);
   await mkdirs(host.fs, `${cfg.paths.data_dir}/ledger`);
   const stamp = host.clock.now().toISOString().replace(/\D/g, '').slice(0, 14);
   const buildId = `b${stamp}-${host.proc.newNonce()}`;
-  const { deps } = wirePipeline(cfg, host, approved, buildId);
-  const s = await runBuild(deps, c.rebuild !== undefined ? { rebuildSnapshotId: c.rebuild } : {});
+  // 估算(上界)在构建前取一次;取不到则不写报告(报告是尽力而为,不影响构建)
+  // --rebuild 复用历史快照:这里的估算只会读当前源,与账本里的实绩不是同一输入,所以不出报告
+  const est =
+    c.rebuild !== undefined
+      ? null
+      : await estimateBuild({
+          cfg,
+          fs: host.fs,
+          clock: host.clock,
+          source: sourceReaderOf(host, true),
+          adapter: approved.adapter,
+        }).catch(() => null);
+  const { deps, cacheStats } = wirePipeline(cfg, host, approved, buildId);
+  let s;
+  try {
+    s = await runBuild(deps, c.rebuild !== undefined ? { rebuildSnapshotId: c.rebuild } : {});
+  } catch (e) {
+    // 失败路径也写报告(例如抽取阶段预算耗尽);写失败不得盖掉原错误
+    // MUTATION-ANCHOR: M-DEV-REPORT(失败路径不写报告)
+    if (est !== null) await writeDeviationReport(host, cfg, buildId, est, cacheStats()?.hits ?? 0);
+    throw e;
+  }
+  const dev =
+    est === null
+      ? null
+      : await writeDeviationReport(host, cfg, buildId, est, cacheStats()?.hits ?? 0);
   emit(host, json, {
     release_id: s.release_id,
     facts: s.counts,
@@ -70,6 +101,10 @@ async function cmdBuild(
       daily_max: s.usage.daily_max,
     },
     parse_params_drift: s.parse_params_drift,
+    ...(dev === null
+      ? {}
+      : { deviation_report: dev.path, deviation_summary: summaryOf(dev.report) }),
+    ...(cfg.model.adapter === 'claude-cli' ? { experimental: EXPERIMENTAL_NOTE } : {}),
   });
   return 0;
 }
@@ -107,6 +142,11 @@ export async function runCli(argv: readonly string[], host: CliHost): Promise<nu
         emit(host, p.json, r.fields);
         return r.exit === 9 ? EXIT_NO_RELEASE : r.exit;
       }
+      case 'mcp':
+        return await cmdMcp(host, await loadConfig(host, p.config), c.release);
+      case 'eval-judge':
+        await cmdEvalJudge(host, await loadConfig(host, p.config), (f) => emit(host, p.json, f));
+        return 0;
       case 'eval':
       case 'export':
         throw new KwError('E_REFUSED', { reason: 'not_implemented_in_block_1', command: c.cmd });

@@ -123,6 +123,10 @@ export interface ReleaseHandle {
   readonly snapshot_created_at: string;
   readPage(logical_id: string): Promise<{ text: string; release_id: string }>;
   readFact(fact_id: string): Promise<FactRecord>;
+  /** KW3 增量(CONTRACT §17.2):已验签 `RELEASE.json.files` 的 path / bytes(只读视图,不含摘要)。 */
+  listFiles(): ReadonlyArray<{ path: string; bytes: number }>;
+  /** KW3 增量(CONTRACT §17.2):校验 `facts.json` 摘要后解析并逐条 `parseFactRecord`;任一条不符 → E_RELEASE_TAMPERED。 */
+  readAllFacts(): Promise<Record<string, FactRecord>>;
   close(): Promise<void>;
 }
 export interface ReleaseReader {

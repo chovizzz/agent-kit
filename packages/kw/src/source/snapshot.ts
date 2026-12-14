@@ -4,6 +4,7 @@ import { FsExistsError, FsNotFoundError, identityOf } from '../ports/fs.js';
 import type { SealedSnapshot } from '../ports/snapshot.js';
 import type { Manifest } from '../ports/types.js';
 import { canonicalJson, sha256Canonical, sha256Hex, utf8 } from '../util/hash.js';
+import { CONTRACT_VERSION, isReadableContractVersion } from '../util/versions.js';
 import { isParseShapeOk } from './parse-params.js';
 
 const MANIFEST = 'MANIFEST.json';
@@ -25,7 +26,8 @@ export function snapshotIdOf(generation: number, manifestSha: string): string {
 export function buildManifest(
   body: Omit<Manifest, 'snapshot_id' | 'manifest_sha256' | 'kw_contract'>,
 ): Manifest {
-  const base = { kw_contract: 1 as const, ...body };
+  // MUTATION-ANCHOR: M-CONTRACT-WRITE-2
+  const base = { kw_contract: CONTRACT_VERSION, ...body };
   const sha = manifestDigest(base);
   return { ...base, snapshot_id: snapshotIdOf(body.generation, sha), manifest_sha256: sha };
 }
@@ -181,7 +183,7 @@ function isManifestShape(m: unknown): m is Manifest {
   if (typeof m !== 'object' || m === null) return false;
   const o = m as Record<string, unknown>;
   return (
-    o['kw_contract'] === 1 &&
+    isReadableContractVersion(o['kw_contract']) &&
     typeof o['snapshot_id'] === 'string' &&
     typeof o['generation'] === 'number' &&
     typeof o['manifest_sha256'] === 'string' &&

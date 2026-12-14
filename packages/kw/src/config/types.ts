@@ -58,8 +58,8 @@ export type BudgetCfg = {
 };
 
 export type ValidatedConfig = {
-  kw_contract: 1;
-  version: 1;
+  kw_contract: 2;
+  version: 2;
   project: {
     name: string;
     language: 'zh' | 'en';
@@ -78,7 +78,11 @@ export type ValidatedConfig = {
     adapter: 'gateway' | 'claude-api' | 'claude-cli' | 'fake';
     endpoint_env?: string;
     api_key_env?: string;
+    /** KW2:审批 account 的唯一来源(非密标识);gateway / claude-api 必填。 */
+    account?: string;
     models?: { extract: string; verify: string; curate: string };
+    /** KW2 S2.6:仅 claude-cli;可执行文件路径所在的环境变量名 + 固定版本(`claude --version` 首段必须等于它)。 */
+    cli?: { executable_env: string; version: string };
     params: { temperature: number; max_output_tokens: number };
     timeout_ms: number;
     retry: { max_attempts: number };

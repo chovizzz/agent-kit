@@ -99,7 +99,10 @@ const probe = vi.hoisted(() => ({
   resolveHooks: {} as { before?: () => Promise<void>; after?: () => Promise<number> },
   /** 同一次装配的 `recovery.recoverThrough` 调用(原地 spy:同一对象,不破坏三件套同源校验) */
   recoveries: [] as { keys: string[]; states: string[] }[],
+  /** CAP-AS 注入:含这些 idem_key 的 `appendKeyed` 抛 store_io(模拟审计派生扫描对该行追加失败;只在测试里设置) */
+  failKeys: new Set<string>(),
   reset(): void {
+    this.failKeys.clear();
     this.pureReads = 0;
     this.authReads = 0;
     this.compactAuthReads.length = 0;
@@ -193,7 +196,19 @@ vi.mock('../../../src/rsi/store/store.js', async (orig) => {
         ...s,
         sink,
         userVeto: wrap('userVeto', s.userVeto),
-        appender: wrap('appender', s.appender),
+        appender: (() => {
+          const w = wrap('appender', s.appender);
+          const inner = w.appendKeyed.bind(w);
+          return {
+            ...w,
+            appendKeyed: ((items: readonly { idem_key?: string }[], origin: never) => {
+              if (items.some((i) => i.idem_key !== undefined && probe.failKeys.has(i.idem_key))) {
+                return Promise.reject(Object.assign(new Error('injected'), { code: 'store_io' }));
+              }
+              return inner(items as never, origin);
+            }) as typeof w.appendKeyed,
+          };
+        })(),
       };
     },
   };
@@ -282,7 +297,8 @@ describe('CAP-B A:三键在表与契约集合里为真,缺口里不再含它们'
   it('capb_phase_gap_excludes_three_but_keeps_unwired:相位提升缺口不含三键;仍含未接线的键(提相位 PR 仍必红)', () => {
     const missing = missingPhaseCaps(1);
     for (const k of THREE) expect(missing, k).not.toContain(k);
-    for (const k of ['audit_sweep', 'recovery_scan', 'near_fp_producer'] as const) {
+    // CAP-AS(W0-47 占位)起 `audit_sweep` / `recovery_scan` 已真接线(见 `capas/capas-wiring.test.ts`),不再在缺口里
+    for (const k of ['near_fp_producer'] as const) {
       expect(missing, k).toContain(k);
       expect(PRODUCTION_CAPABILITY_TABLE[k], k).toBe(false);
     }
@@ -922,7 +938,7 @@ describe('CAP-B D:worker 路(真 assembleWorkerStage + 真存储核)', () => {
     expect(ledger.tombstones.map((t) => t.id)).toContain(r.id);
   });
 
-  it('capb_worker_compaction_counts_derived_missing_from_authoritative_source:只存在于权威记录、文件里没有的旧行(S1 不补写)→ 汇总 derived_missing = 1(空源 / 假源得 0)', async () => {
+  it('capb_worker_compaction_counts_derived_missing_from_authoritative_source:只存在于权威记录、文件里没有的旧行(CAP-AS 起 S1 的审计派生扫描会补它,所以这里注入「扫描对该键追加失败」)→ 汇总 derived_missing = 1(空源 / 假源得 0)', async () => {
     const e = await makeEd1World('capb-w-dmiss-');
     expect((await runRound(e, T1)).outcome).toBe('ok');
     const MID = '0000000000000003';
@@ -930,7 +946,7 @@ describe('CAP-B D:worker 路(真 assembleWorkerStage + 真存储核)', () => {
       terminal_reason: 'auto_expired',
       transitions: [
         entry(1, 'proposed', '2025-06-01T00:00:00Z'),
-        // 终态之前的中间转移:不是创建行、不在回滚路径的审计补做范围(auditItemsOf 从终态条目起),S1 不会补写它
+        // 终态之前的中间转移:不是创建行、不在回滚路径的审计补做范围(auditItemsOf 从终态条目起);CAP-AS 的派生扫描本会补它,下面注入追加失败使它在压缩时仍缺
         { ...entry(3, 'shadow', '2025-06-03T00:00:00Z'), idem_key: MID },
         {
           dim: 'lifecycle',
@@ -958,6 +974,7 @@ describe('CAP-B D:worker 路(真 assembleWorkerStage + 真存储核)', () => {
       { mode: 0o600 },
     );
     probe.reset();
+    probe.failKeys.add(MID);
     expect((await runRound(e, T2)).outcome).toBe('ok');
     expect(probe.compactResults.join(' | ')).toContain('advanced');
     // 压缩源没有被包快照:一次推进压缩里 entries / batches / derived 三个读各自重读权威记录(≥ 3 次真读);包了快照只会有 1 次
@@ -972,7 +989,7 @@ describe('CAP-B D:worker 路(真 assembleWorkerStage + 真存储核)', () => {
       deleted: inFile.length,
       lines: derived.length,
     });
-    // 中间转移行没有被 S1 之类补写进文件
+    // 中间转移行没有被补写进文件(扫描的追加被注入失败挡住)
     const left = (await readText(auditPath)).split('\n').filter((l) => l !== '');
     expect(left.some((l) => (JSON.parse(l) as { idem_key?: string }).idem_key === MID)).toBe(false);
   });

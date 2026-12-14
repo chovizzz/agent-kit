@@ -28,6 +28,8 @@ export function buildRelease(o: {
   id?: string;
   salt?: string;
   extra?: Record<string, string>;
+  /** 清单的 kw_contract:缺省 2(新写);1 用于「已发布的 v1 仍可读」的夹具。 */
+  contract?: 1 | 2;
 }): RenderedRelease {
   const id = o.id ?? `r-g${o.generation}-v${o.revision}`;
   const pages: Record<string, string> = {
@@ -56,7 +58,7 @@ export function buildRelease(o: {
     .sort((a, b) => (a[0] < b[0] ? -1 : 1))
     .map(([path, b]) => ({ path, sha256: sha256Hex(b), bytes: b.length }));
   const body: Omit<ReleaseJson, 'release_sha256'> = {
-    kw_contract: 1,
+    kw_contract: o.contract ?? 2,
     release_id: id,
     snapshot_id: o.manifest.snapshot_id,
     generation: o.generation,
@@ -103,12 +105,18 @@ export type PubEnv = {
   release(
     gen: number,
     rev: number,
-    o?: { salt?: string; id?: string; extra?: Record<string, string> },
+    o?: { salt?: string; id?: string; extra?: Record<string, string>; contract?: 1 | 2 },
   ): Promise<{ rendered: RenderedRelease; dir: string }>;
   req(
     gen: number,
     rev: number,
-    o?: { salt?: string; id?: string; buildId?: string; extra?: Record<string, string> },
+    o?: {
+      salt?: string;
+      id?: string;
+      buildId?: string;
+      extra?: Record<string, string>;
+      contract?: 1 | 2;
+    },
   ): Promise<PublishRequest>;
   /** 一个「进程」:独立 pid / nonce 序列,共享同一个文件系统。 */
   proc(o?: {
