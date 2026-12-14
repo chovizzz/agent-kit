@@ -1,0 +1,47 @@
+/**
+ * D2 S1-b(W0-43 第 4 条的读口接线):逐候选污染事实 `candidateTaint`(`GrowthReaderSources.candidateTaint` 的真实现;缺省 = `unknown`)。
+ * 顺序(首个不成立即 `unknown`,fail-closed;`unknown` 在 G6 = `source_unknown`,拒绝增影响):
+ *  1. 权威记录现读:缺 / `(id, sha)` 与请求不符 → `unknown`;
+ *  2. 暂存提案现读(经记录的 `source_proposal`):缺 → `unknown`;
+ *  3. **证据摘要口径**:`growthEvidenceTrusted(staged, rec)`——记录无摘要(旧版)或与暂存证据重算不等 → `unknown`(不调扫描器);
+ *  4. 污染扫描(只读):`unavailable` / 候选在 `unknown` 里 → `unknown`;在 `tainted` 里 → `tainted`;否则 `clean`。
+ * `conflict`(污染凭据与已有凭据冲突)本块不产出:事实源在 S2P 的凭据对账,不在候选读路径;缺省仍是拒绝方向(`unknown`),不会因缺它放行。
+ * 失锁类错误原样上抛,其余读失败 = `unknown`。事实源全部经注入的窄端口;本文件只依赖纯函数 `growthEvidenceTrusted`。
+ */
+import type { PersonalLifecycleRecord } from '../../../contracts/rsi-personal.js';
+import type { StagedProposal } from '../candidate-source.js';
+import { growthEvidenceTrusted } from '../facts/facts-pure.js';
+import { PersonalLockLost, isRsiLockLost } from '../stage/errors.js';
+import type { CandidateReq, TaintFact } from '../stage/growth.js';
+import type { TaintCandidate, TaintScanResult } from '../stage/taint-types.js';
+
+export interface CandidateTaintDeps {
+  readRecord(id: string): Promise<PersonalLifecycleRecord | null>;
+  /** 经记录的 `source_proposal` 读暂存提案;缺 = `null` */
+  readStaged(rec: PersonalLifecycleRecord): Promise<Pick<StagedProposal, 'proposal'> | null>;
+  scan(cand: TaintCandidate): Promise<TaintScanResult>;
+}
+
+type Verdict = NonNullable<TaintFact['candidate']>;
+const isLockish = (e: unknown): boolean => e instanceof PersonalLockLost || isRsiLockLost(e);
+
+export function makeCandidateTaint(d: CandidateTaintDeps): (req: CandidateReq) => Promise<Verdict> {
+  return async (req: CandidateReq): Promise<Verdict> => {
+    const { id, content_sha256: sha } = req.cand;
+    try {
+      const rec = await d.readRecord(id);
+      if (rec === null || rec.id !== id || rec.content_sha256 !== sha) return 'unknown';
+      const staged = await d.readStaged(rec);
+      if (staged === null) return 'unknown';
+      if (!growthEvidenceTrusted(staged, rec)) return 'unknown';
+      const res = await d.scan(req.cand);
+      if (res.kind !== 'ok') return 'unknown';
+      if (res.unknown.some((u) => u.id === id)) return 'unknown';
+      if (res.tainted.some((t) => t.id === id)) return 'tainted';
+      return 'clean';
+    } catch (e) {
+      if (isLockish(e)) throw e;
+      return 'unknown';
+    }
+  };
+}

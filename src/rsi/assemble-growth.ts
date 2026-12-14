@@ -10,6 +10,7 @@
  * 终态效果(黑名单 / 墓碑 / 冷却)不经 `StepDeps.effects`(恒空操作):`runPersonalStep` 之后用 S1 同一个 `recoverTerminalEffects`(带键、幂等,`effects` 包装)按记录落地。
  */
 import * as path from 'node:path';
+import type { PersonalLifecycleRecord } from '../contracts/rsi-personal.js';
 import { loadPayload, resolvePayloadRoot } from '../sync/payload-load.js';
 import { resolveAutoConfig } from './auto-config.js';
 import { readIndex, readRsiFixed } from './services/attribution.js';
@@ -51,7 +52,7 @@ import { makeFpKeyPort } from './personal/fp/fp-key.js';
 import { makeNearFpProducer, makeNearHasher } from './personal/fp/near-algo.js';
 import { makeNearFpCapabilitySource } from './personal/fp/near-capability.js';
 import { makeBootstrapAuth } from './personal/growth/bootstrap-auth.js';
-import { makeGrowthClaim, D3D_GROWTH_STAGE } from './personal/growth/claim.js';
+import { makeGrowthClaim, D2B_GROWTH_STAGE, D3D_GROWTH_STAGE } from './personal/growth/claim.js';
 import { makeCreationExtra } from './personal/growth/creation-extra-real.js';
 import { makeGrowthReaders } from './personal/growth/readers.js';
 import { PersonalLockLost, isRsiLockLost } from './personal/stage/errors.js';
@@ -363,6 +364,13 @@ export function makeGrowthStep(d: GrowthAssemblyDeps): GrowthStepFn {
     });
 
     // ---- 增影响读口 ----
+    // 权威记录现读(判官读口与候选类 claim 共用;读不出 = 抛错,不当作「无记录」放行)
+    const readRecord = async (id: string): Promise<PersonalLifecycleRecord | null> => {
+      const r = await k.pure.read(id);
+      if (r.kind === 'ok') return r.record;
+      if (r.kind === 'missing') return null;
+      throw new RsiFailClosedError('internal');
+    };
     const readers = makeGrowthReaders({
       phase: d.phase,
       wired: d.wired,
@@ -401,12 +409,7 @@ export function makeGrowthStep(d: GrowthAssemblyDeps): GrowthStepFn {
       },
       judge: {
         slot: ra.judgeGrowth,
-        readRecord: async (id) => {
-          const r = await k.pure.read(id);
-          if (r.kind === 'ok') return r.record;
-          if (r.kind === 'missing') return null;
-          throw new RsiFailClosedError('internal');
-        },
+        readRecord,
       },
       extra: makeCreationExtra({
         purgeJournal: async () => (await readPurgeJournal(io)).state,
@@ -499,7 +502,7 @@ export function makeGrowthStep(d: GrowthAssemblyDeps): GrowthStepFn {
       env: makeEnvReader(c, d.phase),
       now: ctx.now,
       seal: makeEntrySeal(() => regions.open(), k.layers),
-      growth: makeGrowthClaim({ round, readers, stage: D3D_GROWTH_STAGE }),
+      growth: makeGrowthClaim({ round, readers, stage: D2B_GROWTH_STAGE, readRecord }),
       staged: reads.staged,
       signals: reads.signals,
       presets: reads.presets,
