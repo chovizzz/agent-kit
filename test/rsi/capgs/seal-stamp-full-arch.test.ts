@@ -123,7 +123,7 @@ export function clockLinesOutsideMethod(file: string, text: string, method: stri
 // 闸 2:产生者管线文件
 // ---------------------------------------------------------------------------
 export const PIPELINE_TOKEN = /idem_key|dim: '|unsealedEntryTime|stampFirst/;
-/** 精确登记(27 个):含这些记号的文件 = 条目 / 带键审计 / 取时的相关文件。新增含记号的文件 = 红,必须先登记并说明取时来源 */
+/** 精确登记(28 个):含这些记号的文件 = 条目 / 带键审计 / 取时的相关文件。新增含记号的文件 = 红,必须先登记并说明取时来源 */
 export const ENTRY_PIPELINE_FILES: readonly string[] = [
   'src/contracts/rsi-personal.ts',
   'src/contracts/rsi-store.ts',
@@ -146,6 +146,8 @@ export const ENTRY_PIPELINE_FILES: readonly string[] = [
   'src/rsi/personal/transition.ts',
   'src/rsi/store/apply-once.ts',
   'src/rsi/store/audit-appender.ts',
+  // CAP-AS(W0-47)审计补扫:只读权威源派生的转移条目行、按键补追加,时间一律沿用派生行原有的 `at`(只读 `utcDay(r.row.at)` 与水位线比较),本文件零时钟调用、不构造条目
+  'src/rsi/store/audit-sweep.ts',
   'src/rsi/store/audit-classify.ts',
   'src/rsi/store/compact-plan.ts',
   'src/rsi/store/creation-audit-sink.ts',

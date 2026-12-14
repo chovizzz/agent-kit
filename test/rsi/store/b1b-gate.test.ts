@@ -68,9 +68,10 @@ describe('RSI_PHASE_REQUIRES(相位 → 必备能力)', () => {
   it('phase_raise_blocked_without_near_fp_producer:相位提到 V1a 而生产装配未注入能力 → 缺 near_fp_producer 等,assertPhaseCaps 抛 PhaseCapsMissingError', () => {
     const missing = missingPhaseCaps(V1A);
     expect(missing).toContain('near_fp_producer');
-    // CAP-B:`effects_ledger_write` 等三键已真接线、不再缺;CAP-AS:`audit_sweep` / `recovery_scan` 同样已真接线;换成仍未接线的键(缺口集合的精确相等断言保留在下一行,不放宽)
-    expect(missing).toContain('growth_storage_guard');
+    // CAP-B:`effects_ledger_write` 等三键已真接线、不再缺;CAP-AS:`audit_sweep` / `recovery_scan` 同样已真接线;CAP-GS(W0-48 占位):`growth_storage_guard` / `seal_stamp_all_producers` 同样已真接线(缺口集合的精确相等断言保留在下方,不放宽)
     for (const k of [
+      'growth_storage_guard',
+      'seal_stamp_all_producers',
       'effects_ledger_write',
       'audit_appender',
       'audit_compaction',
