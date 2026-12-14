@@ -526,8 +526,10 @@ describe('KW3 L3:引文 / 页面文本是数据,注入不改变工具行为', ()
         'f-inj': mkFact({ key: 'zzmarker', value: h, quote: h }),
         ...manyFacts(2),
       };
+      // 页面会过发布前的链接核对(真渲染器已转义,不会产出链接 / 锚点);含链接或锚点形态的文本只放进事实值与引文
+      const pageH = /\]\(|<a id=/.test(h) ? 'plain page text' : h;
       const { server, spy } = await setup({
-        'index.md': h,
+        'index.md': pageH,
         'facts.json': factsJson(R1, facts),
       });
       const baseline = (await callTool(server, 'kw_index', {})).line;
@@ -543,7 +545,7 @@ describe('KW3 L3:引文 / 页面文本是数据,注入不改变工具行为', ()
       expect(Object.keys(page.data).sort()).toEqual(
         ['data_notice', 'page_id', 'release_id', 'snapshot_created_at', 'text'].sort(),
       );
-      expect(page.data['text']).toBe(h);
+      expect(page.data['text']).toBe(pageH);
       expect(Object.keys(fact.data).sort()).toEqual(
         ['data_notice', 'fact', 'fact_id', 'release_id', 'snapshot_created_at', 'truncated'].sort(),
       );

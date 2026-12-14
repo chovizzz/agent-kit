@@ -11,7 +11,6 @@ const PAGE_STEM_RE = new RegExp(`^${SEG}(?:/${SEG}){0,3}$`);
 const FACT_RE = /^f-[A-Za-z0-9]{1,64}$/;
 const RELEASE_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const CURSOR_RE = /^(?:0|[1-9][0-9]{0,5})$/;
-// eslint-disable-next-line no-control-regex
 const CONTROL_RE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
 
 export function checkPageId(v: unknown): Checked<string> {

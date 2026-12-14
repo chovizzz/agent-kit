@@ -8,7 +8,7 @@ import {
   checkQuery,
   checkReleaseId,
 } from '../../src/mcp/ids.js';
-import { NON_LOGICAL_IDS } from '../helpers/mcp-env.js';
+import { NON_LOGICAL_IDS, relId } from '../helpers/mcp-env.js';
 
 describe('KW3 ids:逻辑 ID 文法(L1 第一道闸)', () => {
   it('正:登记形态的页面 id / 事实 id / 版本 id 通过', () => {
@@ -28,8 +28,11 @@ describe('KW3 ids:逻辑 ID 文法(L1 第一道闸)', () => {
   });
 
   it('负:路径穿越 / URL / 对象 key / 控制字符 / 全角 / 超长等一律拒(页面 id)', () => {
-    for (const s of [...NON_LOGICAL_IDS, 'a./b.md', 'a..b.md', 'x.md.md/', '.md', 'a/.md'])
+    // 「对象 key」形态 releases/<id>/index.md 文法上是合法的逻辑 id 形状,由「已登记集合」那一道拒(见 tools.test)
+    const grammarOnly = NON_LOGICAL_IDS.filter((s) => !s.startsWith('releases/'));
+    for (const s of [...grammarOnly, 'a./b.md', 'a..b.md', 'x.md.md/', '.md', 'a/.md'])
       expect(checkPageId(s).ok, JSON.stringify(s)).toBe(false);
+    expect(checkPageId(`releases/${relId(1)}/index.md`).ok).toBe(true);
   });
 
   it('负:非字符串输入(数字 / null / 对象 / 数组 / 布尔)一律拒', () => {
@@ -131,7 +134,6 @@ describe('KW3 ids 属性(fast-check)', () => {
       fc.property(fc.string({ unit: 'binary' }), (s) => {
         const r = checkPageId(s);
         if (!r.ok) return true;
-        // eslint-disable-next-line no-control-regex
         const hasBad = /[\\:%\u0000-\u001f\u007f]/.test(s);
         return (
           !s.includes('..') &&
