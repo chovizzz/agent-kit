@@ -1027,7 +1027,8 @@ describe('CAP-B D:worker 路(真 assembleWorkerStage + 真存储核)', () => {
     };
     const out = await runRound(e, T2);
     expect(probe.resolveSeen.length, `round=${out.outcome}`).toBeGreaterThanOrEqual(1);
-    expect(probe.resolveSeen[0]).toMatchObject({ outcome: 'err:store_io', after: 0o755 });
+    expect(probe.resolveSeen[0]?.outcome, probe.resolveSeen[0]?.note).toBe('err:store_io');
+    expect(probe.resolveSeen[0]?.after).toBe(0o755);
     expect(firstMode).toBe(0o755);
   });
 });
