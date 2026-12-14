@@ -39,22 +39,25 @@ export const claudeApiCodec: WireCodec = {
     if (!p.ok) return p.err;
     const stop = p.value['stop_reason'];
     const content = p.value['content'];
-    if (typeof stop !== 'string' || !Array.isArray(content)) return protocolError('bad_response');
+    // 文本是否可用与用量是否可信分别判定:用量独立严格校验,所有拒绝分支都带回(预算按实际结算,超额可见)
     const usage = strictUsage(p.value['usage'], 'input_tokens', 'output_tokens');
+    if (typeof stop !== 'string' || !Array.isArray(content))
+      return protocolError('bad_response', usage);
     // 只认结构化 stop_reason
     if (stop === 'refusal') return { kind: 'policy_refusal', code: 'refusal', usage };
     if (stop === 'max_tokens' || stop === 'model_context_window_exceeded')
       return protocolError('truncated_output', usage);
-    if (stop !== 'end_turn' && stop !== 'stop_sequence') return protocolError('unexpected_finish');
+    if (stop !== 'end_turn' && stop !== 'stop_sequence')
+      return protocolError('unexpected_finish', usage);
     let text = '';
     let n = 0;
     for (const b of content) {
       if (!isRecord(b) || b['type'] !== 'text' || typeof b['text'] !== 'string')
-        return protocolError('bad_response');
+        return protocolError('bad_response', usage);
       text += b['text'];
       n++;
     }
-    if (n === 0) return protocolError('bad_response');
+    if (n === 0) return protocolError('bad_response', usage);
     return { kind: 'ok', text, usage };
   },
 };

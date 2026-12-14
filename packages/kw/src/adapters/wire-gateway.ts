@@ -35,14 +35,15 @@ export const gatewayCodec: WireCodec = {
     if (st !== null) return st;
     const p = parseJsonObject(res.body);
     if (!p.ok) return p.err;
+    // 文本是否可用与用量是否可信分别判定:用量独立严格校验,所有拒绝分支都带回(预算按实际结算,超额可见)
+    const usage = strictUsage(p.value['usage'], 'prompt_tokens', 'completion_tokens');
     const choices = p.value['choices'];
     if (!Array.isArray(choices) || choices.length !== 1 || !isRecord(choices[0]))
-      return protocolError('bad_response');
+      return protocolError('bad_response', usage);
     const ch = choices[0];
     const msg = ch['message'];
     const finish = ch['finish_reason'];
-    if (!isRecord(msg) || typeof finish !== 'string') return protocolError('bad_response');
-    const usage = strictUsage(p.value['usage'], 'prompt_tokens', 'completion_tokens');
+    if (!isRecord(msg) || typeof finish !== 'string') return protocolError('bad_response', usage);
     const refusal = msg['refusal'];
     // 只认结构化字段:message.refusal 非空字符串 / finish_reason=content_filter
     if (typeof refusal === 'string' && refusal !== '')
@@ -50,8 +51,8 @@ export const gatewayCodec: WireCodec = {
     if (finish === 'content_filter')
       return { kind: 'policy_refusal', code: 'content_filter', usage };
     if (finish === 'length') return protocolError('truncated_output', usage);
-    if (finish !== 'stop') return protocolError('unexpected_finish');
-    if (typeof msg['content'] !== 'string') return protocolError('bad_response');
+    if (finish !== 'stop') return protocolError('unexpected_finish', usage);
+    if (typeof msg['content'] !== 'string') return protocolError('bad_response', usage);
     return { kind: 'ok', text: msg['content'], usage };
   },
 };
