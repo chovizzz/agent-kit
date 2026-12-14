@@ -4,7 +4,8 @@
  *
  *  1. 仓库 + journal 续做(`recoverRepo`;bootstrap 类 journal 由端口 `openPersonalRepo({mode:'complete_only'})` 处置,见 `repo-recover.ts`);
  *  2. 标志重算(W0-25):judged ① → 清 `diverged` / `owner_changed`;② → `diverged`;④ → `owner_changed`;③ / absent / incomplete / 抛错 → **不动**。有更新才调 `setFlagAndMute`(一次 state 写 + 紧随静音,预算 ≤1);写失败 → 故障,**不清标志**(宁可多停);
- *  3. `resumeRollbacks`;4. `recoverTerminalEffects`;5. `reconcileRevocations`(含 canary 级:凭据命中 canary 且无 journal → 启动 reconcile 回滚)。
+ *  3. `resumeRollbacks`;4. `recoverTerminalEffects`;5. `reconcileRevocations`(含 canary 级:凭据命中 canary 且无 journal → 启动 reconcile 回滚);
+ *  6. `audit_sweep`(CAP-AS:权威记录 W 之后的转移条目对账审计文件、缺行补追加;排在最后,前面各步的回滚审计行 / 终态批次先落,扫描补其余,去重靠同键;可选端口,缺省 = 不扫描)。
  * 仓库不可用(invalid)**不在 S1 里 trip**:熔断预算每轮 ≤1,由 S2P 第 5 步把 `personal_repo_invalid` 与其它触发码**合并成一次** `tripAndMute`(返回 `tripReasons`)。
  * 任何一项 `incomplete` 只进 `faults` / `incomplete`;是否拒绝增影响由 `evaluateGrowth` 现读(不读本报告)。
  */
@@ -13,7 +14,7 @@ import { classify, classifyHalt } from '../stage/errors.js';
 import type { PersonalFault } from '../stage/errors.js';
 import type { RecoveryPort, StepOutcome } from '../stage/ports.js';
 import type { RoundBudget } from '../stage/settle.js';
-import { faultOfOutcome, tagOf } from './steps-types.js';
+import { faultOfOutcome, tagOf, type AuditSweepPort } from './steps-types.js';
 import type { UnsettledReason } from '../stage/types.js';
 
 export interface S1Flags {
@@ -37,6 +38,7 @@ export const HALT_PREFIX = 'halt:';
 
 export async function runS1(p: {
   readonly recovery: RecoveryPort;
+  readonly auditSweep?: AuditSweepPort;
   readonly budget: RoundBudget;
 }): Promise<S1Result> {
   const faults: PersonalFault[] = [];
@@ -123,6 +125,9 @@ export async function runS1(p: {
     return done();
   }
   if (!ended) await guarded('reconcile_revocations', () => p.recovery.reconcileRevocations());
+  // 6. 审计派生扫描(CAP-AS;可选端口;独立 try:失败只进 faults)。放在最后:前面各步本轮新产生的转移 / 回滚审计行(含补做失败的)都在同一轮被对账,压缩随后看到的是补齐后的文件
+  const sweep = p.auditSweep;
+  if (!ended && sweep !== undefined) await guarded('audit_sweep', () => sweep.sweepAudits());
   return done();
 
   function done(): S1Result {
