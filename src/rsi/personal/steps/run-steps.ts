@@ -28,7 +28,7 @@ export interface StepsResult {
 /** 一个回合可用的端口(装配层在持两锁之后、按本轮的 round 现建;写端口已经 `round.writeAdapter` 包装) */
 export interface BothPorts {
   readonly recovery: RecoveryPort;
-  /** CAP-AS:S1 第 4b 步(审计派生扫描);缺省 = 不扫描(生产装配必须注入) */
+  /** CAP-AS:S1 第 6 步(最后一步;审计派生扫描);缺省 = 不扫描(生产装配必须注入) */
   readonly auditSweep?: AuditSweepPort;
   readonly s2: S2Ports;
   readonly compactor?: Compactor;

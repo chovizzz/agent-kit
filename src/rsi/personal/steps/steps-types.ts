@@ -72,7 +72,7 @@ export interface ExcludeRescan {
 }
 
 /**
- * 审计派生扫描端口(CAP-AS;W0-47 占位):S1 第 4b 步。窄端口,放在冻结的 `RecoveryPort` 之外(`stage/ports.ts` 是 C1a 冻结面,不加方法)。
+ * 审计派生扫描端口(CAP-AS;W0-47 占位):S1 第 6 步(最后一步)。窄端口,放在冻结的 `RecoveryPort` 之外(`stage/ports.ts` 是 C1a 冻结面,不加方法)。
  * 实现 = 装配层把权威记录里 W 之后的转移条目与审计文件对账、缺的按键补行(`store/audit-sweep.ts`);结果语义同 S1 其余步:`done` / `skipped` 无事,`incomplete` / `failed` 进 faults。
  */
 export interface AuditSweepPort {

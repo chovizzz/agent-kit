@@ -361,6 +361,8 @@ describe('CAP-AS C:worker 路(真 assembleWorkerStage + 真存储核 + 真私有
     // 全文件无重复键
     const keys = rows.map((r) => r.idem_key).filter((k) => k !== undefined);
     expect(new Set(keys).size).toBe(keys.length);
+    // 对照(扫描完整 → 不挡增影响):第 2 个 L0 到期轮照常创建候选(3 条种入记录 + 1 条新建)
+    expect(lifecycleFiles(e)).toHaveLength(4);
     // 恢复扫描的另一半:终态效果真落账(两个终态记录的墓碑)
     expect((await ledgerOf(e)).tombstones.map((t) => t.id)).toEqual(
       expect.arrayContaining([ID_R1, ID_R2, ID_R3]),
@@ -427,6 +429,8 @@ describe('CAP-AS C:worker 路(真 assembleWorkerStage + 真存储核 + 真私有
     expect(probe.reports[0]?.failed.map((f) => f.id)).toEqual([ID_R3]);
     const faults = res.rounds.flatMap((r) => r.faults.map((f) => f.detail ?? ''));
     expect(faults.some((x) => x.startsWith('audit_sweep_incomplete'))).toBe(true);
+    // 扫描未完成 → `noted` 记「恢复未完成」→ G5 屏障挡增影响:本轮不创建候选(只有两条种入记录;对照见上一条用例的 4)
+    expect(lifecycleFiles(e)).toHaveLength(2);
     const rows = await auditRows(e);
     for (const w of want.filter((x) => x.id === ID_R1)) {
       expect(rows.filter((r) => r.idem_key === w.idem_key)).toEqual([w]);
