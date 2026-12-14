@@ -95,7 +95,8 @@ const adaptersOf = (w: World) =>
 
 function portsOf(w: World, a: Awaited<ReturnType<typeof adaptersOf>>, wired = false): WritePorts {
   // CAP-LC(W0-49 占位):生产装配现在自带 `consumers`;「未接线」臂显式剥掉它(等价迁移:断言形状与 it 标题不变)
-  const { consumers: _wiredByAssembly, ...unwiredPorts } = a.ports;
+  const { consumers: wiredByAssembly, ...unwiredPorts } = a.ports;
+  void wiredByAssembly;
   return {
     ...unwiredPorts,
     config: async () => ({ rsiOn: true }),
