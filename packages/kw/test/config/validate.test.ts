@@ -459,7 +459,7 @@ describe('第 1 块策略规则(退出码 3)', () => {
       'adapter: gateway\n  endpoint_env: E\n  api_key_env: K\n  models: {extract: a, verify: b, curate: c}',
     );
     // KW2 裁定 2:gateway 现为可运行适配器,缺 model.account 是一半配置(原期望 E_ADAPTER_UNAVAILABLE 由裁定 1/2 订正);
-    // 「适配器不可用」的见证换成仍不可用的 claude-cli + fixture(见 kw2-config.test.ts)。
+    // 「适配器不可用」的见证换成claude-cli(恒实验,见 kw2-config.test.ts)。
     expect((await codeOf(e.validate(gw))).code).toBe('E_CONFIG_HALF');
     const cli = patch('corpus: fixture', 'corpus: real').replace(
       'adapter: fake\n  fake:\n    script: /repo/examples/synthetic/fake-script.json',

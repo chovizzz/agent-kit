@@ -1,0 +1,84 @@
+import { describe, expect, it } from 'vitest';
+import type { ProcessRunner } from '../../src/ports/process.js';
+import { CONFIG, cliEnv } from '../helpers/cli-env.js';
+
+/** KW2 S2.6:claude-cli 经组合根装配(runner 为注入替身,不起真进程);恒实验标记在 status / build 摘要如实输出。 */
+const KEY = ['sk', 'cli', 'sentinel', 'only'].join('-');
+const approvals = ['extract', 'verify', 'curate']
+  .map(
+    (p, i) =>
+      `${i === 0 ? '  approvals:\n' : ''}    - id: ap-${p}\n      purpose: ${p}\n      adapter: claude-cli\n      endpoint: 'cli:claude'\n      account: local-cli\n      categories: [docs]\n      expires_at: '2027-01-01T00:00:00Z'\n      approved_by: tester\n      approved_on: '2026-05-01'\n`,
+  )
+  .join('');
+
+async function setup(env: Record<string, string | undefined>) {
+  const cli = cliEnv();
+  const made = { runners: 0, calls: 0 };
+  const runner: ProcessRunner = {
+    run: async () => {
+      made.calls++;
+      return { kind: 'spawn_failed' };
+    },
+  };
+  (cli.host as { processRunnerFactory?: unknown }).processRunnerFactory = () => {
+    made.runners++;
+    return runner;
+  };
+  (cli.host as { env: unknown }).env = env;
+  const r = await cli.run(['init', '--name', 'demo', '--fixture']);
+  if (r.code !== 0) throw new Error(r.err);
+  const yaml = new TextDecoder().decode(cli.mem.readBytes(CONFIG));
+  const out = yaml
+    .replace('  approvals: []\n', approvals)
+    .replace(
+      /  adapter: fake\n  fake:\n    script: [^\n]*\n    judge_script: [^\n]*\n/,
+      '  adapter: claude-cli\n  api_key_env: KW_CLI_KEY\n  cli: {executable_env: KW_CLI_BIN, version: "9.9.9"}\n  models: {extract: m-x, verify: m-v, curate: m-c}\n',
+    );
+  if (out === yaml) throw new Error('yaml patch failed');
+  cli.mem.writeFile(CONFIG, new TextEncoder().encode(out));
+  return { cli, made };
+}
+const code = (err: string): string => /error: (E_[A-Z_]+)/.exec(err)?.[1] ?? 'none';
+
+describe('claude-cli × CLI', () => {
+  it('status:如实输出实验标记,真语料就绪恒 false', async () => {
+    const { cli } = await setup({});
+    const r = await cli.run(['--config', CONFIG, 'status']);
+    expect(r.out).toContain('adapter_experimental: true');
+    expect(r.out).toContain('claude_cli_real_corpus_ready: false');
+    expect(r.out).toContain('实验,不得用于真语料验收');
+  });
+  it('fake 的 status 不带实验字段(不改既有输出)', async () => {
+    const cli = cliEnv();
+    await cli.run(['init', '--name', 'demo', '--fixture']);
+    const r = await cli.run(['--config', CONFIG, 'status']);
+    expect(r.out).not.toContain('adapter_experimental');
+  });
+  it('build --estimate:缺可执行文件变量 -> E_ADAPTER_UNAVAILABLE;缺凭据 -> E_ADAPTER_CREDENTIAL;都在构造 runner 之前', async () => {
+    const a = await setup({ KW_CLI_KEY: KEY });
+    const r1 = await a.cli.run(['--config', CONFIG, 'build', '--estimate']);
+    expect(r1.code).toBe(3);
+    expect(code(r1.err)).toBe('E_ADAPTER_UNAVAILABLE');
+    expect(a.made).toEqual({ runners: 0, calls: 0 });
+    const b = await setup({ KW_CLI_BIN: '/opt/claude-stub' });
+    const r2 = await b.cli.run(['--config', CONFIG, 'build', '--estimate']);
+    expect(r2.code).toBe(3);
+    expect(code(r2.err)).toBe('E_ADAPTER_CREDENTIAL');
+    expect(b.made).toEqual({ runners: 0, calls: 0 });
+  });
+  it('build --estimate:变量齐全 -> 摘要带实验标记;估算不启动任何进程', async () => {
+    const a = await setup({ KW_CLI_KEY: KEY, KW_CLI_BIN: '/opt/claude-stub' });
+    const r = await a.cli.run(['--config', CONFIG, '--json', 'build', '--estimate']);
+    expect(r.err).not.toContain('error');
+    expect(JSON.parse(r.out)).toMatchObject({ experimental: '实验,不得用于真语料验收' });
+    expect(a.made.calls).toBe(0);
+    expect(r.out + r.err).not.toContain(KEY);
+  });
+  it('eval-judge 拒绝 claude-cli(实验适配器的报告不是放行线 4 证据)', async () => {
+    const a = await setup({ KW_CLI_KEY: KEY, KW_CLI_BIN: '/opt/claude-stub' });
+    const r = await a.cli.run(['--config', CONFIG, 'eval-judge']);
+    expect(r.code).toBe(3);
+    expect(code(r.err)).toBe('E_ADAPTER_UNAVAILABLE');
+    expect(a.made.runners).toBe(0);
+  });
+});

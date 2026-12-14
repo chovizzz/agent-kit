@@ -128,16 +128,66 @@ describe('KW2 配置:非 fake 的 fixture 必须有显式审批(内置夹具审�
   });
 });
 
-describe('KW2 配置:claude-cli 在第 6 段前仍不可用', () => {
-  it('claude-cli + fixture -> E_ADAPTER_UNAVAILABLE;claude-cli + real -> E_ADAPTER_EXPERIMENTAL(X4 在前)', async () => {
+const cliModel = (extra = ''): string =>
+  `adapter: claude-cli\n  api_key_env: KW_CLI_KEY\n${extra}  models: {extract: m1, verify: m2, curate: m3}`;
+const CLI_CFG = '  cli: {executable_env: KW_CLI_BIN, version: "9.9.9"}\n';
+const cliApprovals = (over: Record<string, string> = {}): string =>
+  approvalYaml({ adapter: 'claude-cli', account: 'local-cli', endpoint: 'cli:claude', ...over });
+
+describe('KW2 S2.6 配置:claude-cli 恒实验(仅 fixture + 显式审批)', () => {
+  it('claude-cli + fixture + model.cli + api_key_env + 显式审批 -> 通过;cli 段进 ValidatedConfig', async () => {
     const e = cfgEnv();
-    expect((await codeOf(e.validate(gwYaml({ model: gwModel('claude-cli', '') })))).code).toBe(
-      'E_ADAPTER_UNAVAILABLE',
-    );
-    const y = gwYaml({ model: gwModel('claude-cli', '') }).replace(
+    const c = await e.validate(gwYaml({ model: cliModel(CLI_CFG), approvals: cliApprovals() }));
+    expect(c.model.adapter).toBe('claude-cli');
+    expect(c.model.cli).toEqual({ executable_env: 'KW_CLI_BIN', version: '9.9.9' });
+    expect(c.model.account).toBeUndefined();
+  });
+  it('corpus: real -> E_ADAPTER_EXPERIMENTAL(X4 在前,即使审批齐全)', async () => {
+    const e = cfgEnv();
+    const y = gwYaml({ model: cliModel(CLI_CFG), approvals: cliApprovals() }).replace(
       'corpus: fixture',
       'corpus: real',
     );
     expect((await codeOf(e.validate(y))).code).toBe('E_ADAPTER_EXPERIMENTAL');
+  });
+  it('缺 model.cli / 缺 api_key_env -> E_CONFIG_HALF(一半配置)', async () => {
+    const e = cfgEnv();
+    const noCli = await codeOf(
+      e.validate(gwYaml({ model: cliModel(''), approvals: cliApprovals() })),
+    );
+    expect(noCli.code).toBe('E_CONFIG_HALF');
+    expect(String(noCli.detail['missing'])).toContain('model.cli');
+    const noKey = cliModel(CLI_CFG).replace('  api_key_env: KW_CLI_KEY\n', '');
+    expect(
+      (await codeOf(e.validate(gwYaml({ model: noKey, approvals: cliApprovals() })))).code,
+    ).toBe('E_CONFIG_HALF');
+  });
+  it('没有显式审批 -> E_APPROVAL_MISSING;审批 account 不符 -> E_APPROVAL_DESTINATION;内置夹具审批不对 claude-cli 生效', async () => {
+    const e = cfgEnv();
+    const none = gwYaml({ model: cliModel(CLI_CFG), approvals: null });
+    expect((await codeOf(e.validate(none))).code).toBe('E_APPROVAL_MISSING');
+    const wrong = gwYaml({
+      model: cliModel(CLI_CFG),
+      approvals: cliApprovals({ account: 'other' }),
+    });
+    expect((await codeOf(e.validate(wrong))).code).toBe('E_APPROVAL_DESTINATION');
+  });
+  it('model.cli 只对 claude-cli 有意义:gateway 带 cli -> E_CONFIG;cli 段未知键 / 版本为空 -> E_CONFIG', async () => {
+    const e = cfgEnv();
+    expect(
+      (
+        await codeOf(
+          e.validate(gwYaml({ model: gwModel('gateway', '  account: team-a\n' + CLI_CFG) })),
+        )
+      ).code,
+    ).toBe('E_CONFIG');
+    for (const bad of [
+      '  cli: {executable_env: KW_CLI_BIN, version: "9.9.9", x: 1}\n',
+      '  cli: {executable_env: KW_CLI_BIN, version: ""}\n',
+    ])
+      expect(
+        (await codeOf(e.validate(gwYaml({ model: cliModel(bad), approvals: cliApprovals() }))))
+          .code,
+      ).toBe('E_CONFIG');
   });
 });
