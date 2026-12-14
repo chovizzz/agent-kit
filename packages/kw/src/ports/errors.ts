@@ -35,7 +35,10 @@ export const EXIT_CODE_OF = {
   E_REFUSED: 3,
   E_EVAL_QUESTIONS_DIGEST: 3, // 1b 新增:冻结题集摘要不符 / 形状非法(eval 拒绝运行)
   E_EVAL_JUDGE_PAIRS: 3, // KW2 S2.5 新增:判定质量对集 / FREEZE 摘要不符 / 形状非法(拒绝运行)
+  E_EVAL_FREEZE: 3, // KW4 新增:评测冻结锁 / 题集 / 标准答案 / 语料 / 脚本 / 口径 / 门槛 / 预算任一不符或形状非法(拒绝运行)
+  E_EVAL_ARMS: 3, // KW4 新增:对照臂不公平(模型或预算与锁不符)/ 脚本缺题 / 越界读取(拒绝运行)
   // 4:预算(1b 实现,码先冻结)
+  E_EVAL_BUDGET: 4, // KW4 新增:评测读入预算耗尽(该次读取不交付;harness 内部捕获,记 over_budget)
   E_LEDGER_CORRUPT: 4,
   E_LEDGER_CONFLICT: 4,
   E_LEDGER_BUSY: 4,
