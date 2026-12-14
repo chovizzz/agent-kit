@@ -102,7 +102,7 @@ export const PRODUCTION_CAPABILITY_TABLE: Readonly<Record<RsiAssemblyCap, boolea
     audit_sweep: false,
     recovery_scan: false,
     taint_scan: true,
-    // CAP-GS(W0-48 占位):余量守卫经 G5 barrier 真接线、全产生者盖戳的装配闸 + 组合验收(调用计数见 `capgs/capgs-wiring.test.ts`)
+    // CAP-GS(W0-48 占位):余量守卫经 G5 barrier 真接线、全产生者盖戳的装配闸 + 组合验收(调用计数见 `store/capgs-wiring.test.ts`)
     growth_storage_guard: true,
     seal_stamp_all_producers: true,
     ledger_consume_ingest: false,

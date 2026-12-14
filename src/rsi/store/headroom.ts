@@ -6,7 +6,7 @@
  * 判定:任一维度用量**达到**软线(硬线 × {@link RSI_STORE_SOFT_RATIO})即拒绝增影响,码 = 既有的 `store_full`(`GrowthDeny` / `BarrierDeny` 已含,C1a 冻结面不动)。
  * 达到即拒(`>=`)而不是严格超过:契约只说「软线」、没写比较方向,取 fail-closed 方向;字节维度的软线是实数(7549747.2),所以 7549748 起拒。
  * 纯判定不读 op、不读相位——「只挡增影响」由消费点保证:守卫只经 G5 barrier(`assemble-growth.ts`)进入 `evaluateGrowth`,
- * 减影响 / 保护写 / 压缩 / 终态效果都不读余量(`test/rsi/capgs` 的静态闸钉住:`src/**` 里只有 `assemble-growth.ts` 引用本文件)。
+ * 减影响 / 保护写 / 压缩 / 终态效果都不读余量(`test/rsi/store/capgs-headroom.test.ts` 的静态闸钉住:`src/**` 里只有 `assemble-growth.ts` 引用本文件)。
  *
  * 读口放在 `store/`:`backend.ts` 只许本目录 import。读失败一律抛错,**不返回空用量冒充余量充足**;调用方把非失锁类错误映射为 `store_unreadable`。
  */

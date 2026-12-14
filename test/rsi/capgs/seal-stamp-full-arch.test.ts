@@ -15,9 +15,13 @@
  */
 import * as path from 'node:path';
 import ts from 'typescript';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { readDir, readTextSync } from '../../../src/io/read-fs.js';
+import { SLOW_TEST_TIMEOUT_MS } from '../../../vitest.config.js';
 import { ROOT } from '../closure-util.js';
+
+// 全树 AST 扫描;验证机高负载时默认 20s 不够,只放宽本文件时限,断言不变(同 d3c-arch)
+vi.setConfig({ testTimeout: SLOW_TEST_TIMEOUT_MS });
 
 const parse = (file: string, text: string): ts.SourceFile =>
   ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
