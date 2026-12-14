@@ -47,7 +47,8 @@ const grantCanary = async (
     },
     revoked: async (id, sha) => {
       const rv = await d.revocations.read();
-      return rv.kind === 'ok' && rv.lines.some((l) => l.candidate_id === id && l.content_sha256 === sha);
+      if (rv.kind !== 'ok') throw new Error('revocations_unreadable'); // 读不出 = 抛错(与真读口同一契约)
+      return rv.lines.some((l) => l.candidate_id === id && l.content_sha256 === sha);
     },
   });
   return grantCanaryWithPass({ ...d, recheck }, g, pass);

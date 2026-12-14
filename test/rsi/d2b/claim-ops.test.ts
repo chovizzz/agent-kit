@@ -172,7 +172,7 @@ describe('claim:候选类 op', () => {
       expect(t.reads).toEqual([]);
     });
 
-    it(`${op}:记录不存在 / sha 不符 / 读抛错 → 拒绝码(candidate_absent / candidate_changed / record_unreadable),零读口`, async () => {
+    it(`${op}:记录不存在 / sha 不符 / id 不符 / 读抛错 → 拒绝码(candidate_absent / candidate_changed / record_unreadable),零读口`, async () => {
       const r0 = recFor(op);
       const a = await rig({ record: async () => null });
       expect(await a.claim.claim(op, candOf(r0))).toEqual({ ok: false, code: 'candidate_absent' });
@@ -184,7 +184,10 @@ describe('claim:候选类 op', () => {
         },
       });
       expect(await c.claim.claim(op, candOf(r0))).toEqual({ ok: false, code: 'record_unreadable' });
-      for (const t of [a, b, c]) expect(t.rd.calls).toEqual([]);
+      // 同 sha、不同 id 的记录(读口违约 / 串位)也必须拒绝,不能为另一个候选返回钩子
+      const e = await rig({ record: async () => ({ ...r0, id: 'ra_ffffffffffff' }) });
+      expect(await e.claim.claim(op, candOf(r0))).toEqual({ ok: false, code: 'candidate_changed' });
+      for (const t of [a, b, c, e]) expect(t.rd.calls).toEqual([]);
     });
 
     it(`${op}:记录读口抛个人失锁 → 原样抛出(不转成拒绝)`, async () => {
@@ -545,6 +548,28 @@ describe('candidateTaint(证据摘要 + 污染扫描)', () => {
       'unknown',
     );
     expect(scans).toBe(0);
+  });
+
+  it('扫描输入取自现读的权威记录:请求里的 source 是干净 run、权威记录的 source 是被污染的 run → 判 tainted(证据核验与扫描同一来源)', async () => {
+    const authoritative = world.rec.source_proposal;
+    expect(authoritative).toBeTruthy();
+    const seenSources: unknown[] = [];
+    const scan = async (c: { id: string; source?: { run_id: string } | null }): Promise<TaintScanResult> => {
+      seenSources.push(c.source);
+      const bad = c.source?.run_id === authoritative?.run_id;
+      return { kind: 'ok', tainted: bad ? [{ id: c.id } as never] : [], unknown: [] };
+    };
+    const forged = {
+      op: 'shadow_to_canary',
+      cand: {
+        id: world.rec.id,
+        content_sha256: world.rec.content_sha256,
+        lifecycle: 'shadow',
+        source: { run_id: 'run-20990101T000000Z-zzz', proposal_id: 'p' },
+      },
+    } as never;
+    expect(await makeCandidateTaint({ ...base, scan })(forged)).toBe('tainted');
+    expect(seenSources).toEqual([authoritative]);
   });
 
   it('记录缺 / sha 不符 / 暂存提案缺 / 任一读抛错 → unknown;个人失锁原样抛', async () => {

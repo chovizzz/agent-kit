@@ -7,6 +7,7 @@ import * as path from 'node:path';
 import { RSI_FILE_MODE } from '../../contracts/rsi.js';
 import type { IoContext } from '../../io/paths.js';
 import { createExclusive, remove, rename } from '../../io/safe-fs.js';
+import { PersonalLockLost, isRsiLockLost } from '../personal/stage/errors.js';
 
 export interface HeldLock {
   assertHeld(): Promise<void>;
@@ -54,7 +55,9 @@ export async function writeRsiFileAtomic(
     try {
       await beforeRename();
     } catch (e) {
-      // 复核拒绝 / 复核出错:丢弃 tmp(锁仍持有才删;失锁类错误来自 `assertHeld`,此处的错误不是它,但删除前再复核一次,丢锁则不删)
+      // 失锁类错误(复核读口原样透传的个人 / rsi 失锁)立即原样重抛,不进清理分支:锁已不是我们的,残留 tmp 由下一个持锁写者入口清理
+      if (isRsiLockLost(e) || e instanceof PersonalLockLost) throw e;
+      // 其它复核拒绝 / 复核出错:丢弃 tmp(删除前再复核一次锁,丢锁则不删)
       try {
         await assertAll();
         await remove(io, tmp);

@@ -7,8 +7,9 @@ import fc from 'fast-check';
 import * as path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { RsiLockError } from '../../../src/rsi/lock-error.js';
+import { rm } from 'node:fs/promises';
 import { exists, readText } from '../../../src/io/read-fs.js';
-import { makeGrowthRecheck } from '../../../src/rsi/canary/growth-recheck.js';
+import { isRecheckReceipt, makeGrowthRecheck } from '../../../src/rsi/canary/growth-recheck.js';
 import {
   grantCanary,
   type CanaryWriterDeps,
@@ -21,11 +22,12 @@ import {
   evaluateGrowth,
   isGrowthPass,
   requireGrowth,
+  type GrowthOp,
   type GrowthPass,
   type GrowthReaders,
   type GrowthReq,
 } from '../../../src/rsi/personal/stage/growth.js';
-import { StaleGrowth } from '../../../src/rsi/personal/stage/errors.js';
+import { PersonalLockLost, StaleGrowth } from '../../../src/rsi/personal/stage/errors.js';
 import { MemStore } from '../personal/w3-fixture.js';
 import { SHA as RSHA, rec } from '../personal/transition-fixture.js';
 import { STAGE_ALL, cand as candFixture, openBoth, readers } from '../stage/c1-fixture.js';
@@ -89,9 +91,11 @@ async function rig(over: Partial<GrowthReaders> = {}): Promise<Rig> {
       if (a.kind !== 'ok') throw new Error('repo_unreadable');
       return a.value.find((r) => r.id === id) ?? null;
     },
-    revoked: async (id, sha) =>
-      revs.value.kind === 'ok' &&
-      revs.value.lines.some((l) => l.candidate_id === id && l.content_sha256 === sha),
+    revoked: async (id, sha) => {
+      // 与真读口同一契约:读不出 = 抛错(不是「未撤销」)
+      if (revs.value.kind !== 'ok') throw new Error('revocations_unreadable');
+      return revs.value.lines.some((l) => l.candidate_id === id && l.content_sha256 === sha);
+    },
   });
   const recheck = {
     grant: async (...a: Parameters<typeof real.grant>) => {
@@ -139,6 +143,19 @@ async function rig(over: Partial<GrowthReaders> = {}): Promise<Rig> {
     grant: (pass) => grantCanary(deps, GRANT, pass),
   };
 }
+
+/** pass 已被消耗:**第一次**探测就是 `already_used`(而不是别的原因——别的原因说明探测本身才作废了它) */
+const expectConsumed = (pass: GrowthPass, r: Rig, op: GrowthOp): void => {
+  let err: unknown;
+  try {
+    requireGrowth(pass, r.round, op);
+  } catch (e) {
+    err = e;
+  }
+  expect(err).toBeInstanceOf(StaleGrowth);
+  expect((err as StaleGrowth).reason).toBe('already_used');
+};
+const GRANT_OP: GrowthOp = { cap: 'grant', cand: { id: CID, content_sha256: SHA } };
 
 const target = (r: Rig): string => path.join(r.dir, 'canary.json');
 const tmpOf = (r: Rig): string => `${target(r)}.tmp`;
@@ -197,9 +214,7 @@ describe('grantCanary 提交前复核', () => {
       expect(await r.grant(pass)).toEqual({ kind: 'refused', reason });
       expect(await bytes(target(r))).toBe(before);
       expect(await exists(tmpOf(r))).toBe(false);
-      expect(() => requireGrowth(pass, r.round, { cap: 'grant', cand: { id: CID, content_sha256: SHA } })).toThrow(
-        StaleGrowth,
-      );
+      expectConsumed(pass, r, GRANT_OP);
     });
   }
 
@@ -292,10 +307,106 @@ describe('grantCanary 提交前复核', () => {
   });
 });
 
+describe('grantCanary 复核回执与候选绑定(评审补强)', () => {
+  it('recheck_receipt_required:端口方法存在且正常返回、但没做复核(空实现 / 返回别的 pass 的回执)→ refused(recheck_unverified),不 rename、tmp 已删', async () => {
+    const r = await rig();
+    expect((await r.grant(await r.mint('grant'))).kind).toBe('written');
+    const before = await bytes(target(r));
+    const other = await r.mint('grant');
+    const realReceipt = await r.deps.recheck.grant(other, { id: CID, content_sha256: SHA });
+    expect(isRecheckReceipt(realReceipt, other)).toBe(true);
+    for (const noop of [
+      async () => undefined,
+      async () => ({ kind: 'rechecked' as const }), // 伪造回执:没有登记
+      async () => realReceipt, // 别的 pass 的真回执
+    ]) {
+      const d = { ...r.deps, recheck: { grant: noop, admission: noop } } as unknown as CanaryWriterDeps;
+      const pass = await r.mint('grant');
+      expect(await grantCanary(d, GRANT, pass)).toEqual({
+        kind: 'refused',
+        reason: 'growth_denied:recheck_unverified',
+      });
+      expect(await bytes(target(r))).toBe(before);
+      expect(await exists(tmpOf(r))).toBe(false);
+    }
+  });
+
+  it('候选身份只取一次:带 getter 的输入先后给出 A / B → 写下的文档与被复核消耗的 pass 同一候选(要么 refused,要么文档 id 等于 pass 绑定的 id)', async () => {
+    const r = await rig();
+    r.store.put(rec('canary', { id: 'ra_ffffffffffff' }));
+    let n = 0;
+    const flip = {
+      ...GRANT,
+      get candidate_id(): string {
+        n++;
+        return n === 1 ? CID : 'ra_ffffffffffff';
+      },
+    };
+    const res = await grantCanary(r.deps, flip as GrantInput, await r.mint('grant'));
+    if (res.kind === 'written') expect(res.doc.candidate_id).toBe(CID);
+    else expect(res.kind).toBe('refused');
+  });
+
+  it('撤销凭据在复核时变得不可读 → refused(recheck_unreadable),不放行;目标字节不变、tmp 已删、pass 已消耗', async () => {
+    const r = await rig();
+    expect((await r.grant(await r.mint('grant'))).kind).toBe('written');
+    const before = await bytes(target(r));
+    const pass = await r.mint('grant');
+    r.onGuard.fn = () => {
+      r.revs.value = { kind: 'invalid', why: 'x' } as unknown as RevocationRead;
+    };
+    expect(await r.grant(pass)).toEqual({ kind: 'refused', reason: 'growth_denied:recheck_unreadable' });
+    expect(await bytes(target(r))).toBe(before);
+    expect(await exists(tmpOf(r))).toBe(false);
+    expectConsumed(pass, r, GRANT_OP);
+  });
+
+  it('撤销读口返回非布尔(undefined / null / 字符串 / 0)→ recheck_unreadable(不是「未撤销」);true → revoked;false 才继续', async () => {
+    for (const [v, code] of [
+      [undefined, 'recheck_unreadable'],
+      [null, 'recheck_unreadable'],
+      ['no', 'recheck_unreadable'],
+      [0, 'recheck_unreadable'],
+      [true, 'revoked'],
+    ] as const) {
+      const w = await openBoth();
+      const rd = readers();
+      const re = makeGrowthRecheck({
+        round: w.round,
+        readers: rd,
+        readRecord: async () => rec('canary'),
+        revoked: async () => v as never,
+      });
+      const v1 = await evaluateGrowth(
+        w.round,
+        { op: 'grant', cand: candFixture({ id: CID, content_sha256: SHA, lifecycle: 'canary' }) },
+        rd,
+        STAGE_ALL,
+      );
+      if (!isGrowthPass(v1)) throw new Error('fixture');
+      await expect(re.grant(v1, { id: CID, content_sha256: SHA })).rejects.toMatchObject({ code });
+    }
+  });
+
+  it('复核读口抛个人失锁 → 原样抛出(不转成 refused),pass 已作废;tmp 不在失锁后删(残留由下一个持锁写者清理)', async () => {
+    const r = await rig();
+    const pass = await r.mint('grant');
+    r.rd = Object.assign(r.rd, {
+      purge: async () => {
+        throw new PersonalLockLost();
+      },
+    });
+    await expect(r.grant(pass)).rejects.toBeInstanceOf(PersonalLockLost);
+    expect(await bytes(target(r))).toBeNull();
+    expect(await exists(tmpOf(r))).toBe(true);
+    expectConsumed(pass, r, GRANT_OP);
+  });
+});
+
 describe('stepAdmission 提交前复核(admissionBeforeRename:无候选、无判官)', () => {
   const admFile = (r: Rig): string => path.join(r.dir, 'canary-admission.json');
 
-  it('全绿:写入;复核回调到达时 tmp 已写好、目标文件尚不存在;同一 pass 再用 = blocked(growth_denied:stale:already_used)', async () => {
+  it('全绿:写入;复核回调到达时 tmp 已写好、目标文件尚不存在;同一 pass 真走第二次写路径 = blocked(growth_denied:stale:already_used)', async () => {
     const r = await rig();
     const seen: { tmp: boolean; target: boolean }[] = [];
     r.onGuard.fn = async () => {
@@ -305,9 +416,16 @@ describe('stepAdmission 提交前复核(admissionBeforeRename:无候选、无判
     expect((await stepAdmission(r.adm, ADM_INPUTS, pass)).kind).toBe('written');
     expect(seen).toEqual([{ tmp: true, target: false }]);
     const first = await bytes(admFile(r));
-    // 第二次:同一 pass;计划无变化时不走写点 → 用「改输入使计划有变化」不易;直接验 pass 已被消耗
-    expect(() => requireGrowth(pass, r.round, { cap: 'admission' })).toThrow(StaleGrowth);
-    expect(await bytes(admFile(r))).toBe(first);
+    expectConsumed(pass, r, { cap: 'admission' });
+    // 第二次真走写路径:删掉准入文件使计划再次有变化,用同一个 pass → 复核拒绝(already_used),文件仍不存在、tmp 已删
+    await rm(admFile(r));
+    expect(await stepAdmission(r.adm, ADM_INPUTS, pass)).toEqual({
+      kind: 'blocked',
+      why: 'growth_denied:stale:already_used',
+    });
+    expect(await exists(admFile(r))).toBe(false);
+    expect(await exists(`${admFile(r)}.tmp`)).toBe(false);
+    expect(first).not.toBeNull();
   });
 
   const worlds: [string, (r: Rig) => void, string][] = [
@@ -326,7 +444,7 @@ describe('stepAdmission 提交前复核(admissionBeforeRename:无候选、无判
       expect(await stepAdmission(r.adm, ADM_INPUTS, pass)).toEqual({ kind: 'blocked', why });
       expect(await exists(admFile(r))).toBe(false);
       expect(await exists(`${admFile(r)}.tmp`)).toBe(false);
-      expect(() => requireGrowth(pass, r.round, { cap: 'admission' })).toThrow(StaleGrowth);
+      expectConsumed(pass, r, { cap: 'admission' });
     });
   }
 

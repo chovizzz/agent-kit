@@ -24,7 +24,7 @@ import { isTerminalLifecycle } from '../personal/transition-table.js';
 import { readLedger } from './ledger.js';
 import { revocationRefOf } from './files.js';
 import { PreRenameDenied, writeRsiFileAtomic, type HeldLock } from './atomic-write.js';
-import { recheckWired, type GrowthRecheckPort } from './growth-recheck.js';
+import { isRecheckReceipt, recheckWired, type GrowthRecheckPort } from './growth-recheck.js';
 import { canaryDocProblem } from './canary-doc.js';
 import { CANARY_FILES, sha12Of } from './files.js';
 import { readCanaryDoc } from './permit-read.js';
@@ -190,7 +190,11 @@ export async function grantCanary(
   const problem = canaryDocProblem(parsed.data);
   if (problem !== null) return { kind: 'refused', reason: `doc_invalid:${problem}` };
   // ⑤ 写(写点前复核两把锁;rename 之前**强制**经复核端口:现读记录 / 凭据 / purge / 判官 / 外部否决 + 消耗 pass)
-  const cand = { id: g.candidate_id, content_sha256: g.content_sha256 };
+  // 复核的候选身份取自**已校验、即将落盘的文档**(不再读调用方的 `g`:带 getter 的输入不能让写下的候选与被复核消耗的 pass 分叉)
+  const cand = {
+    id: parsed.data.candidate_id,
+    content_sha256: parsed.data.content_sha256,
+  };
   try {
     await writeRsiFileAtomic(
       d.io,
@@ -198,7 +202,11 @@ export async function grantCanary(
       CANARY_FILES.canary,
       canonicalJson(parsed.data),
       [d.locks.rsi, d.locks.personal],
-      () => d.recheck.grant(pass, cand),
+      async () => {
+        const receipt = await d.recheck.grant(pass, cand);
+        // 回执只有真复核函数在 `requireGrowth` 成功后才签发:空实现 / 提前返回 / 别的 pass 的回执 = 不 rename
+        if (!isRecheckReceipt(receipt, pass)) throw new PreRenameDenied('recheck_unverified');
+      },
     );
   } catch (e) {
     if (e instanceof PreRenameDenied) return { kind: 'refused', reason: `growth_denied:${e.code}` };

@@ -34,7 +34,13 @@ export function makeCandidateTaint(d: CandidateTaintDeps): (req: CandidateReq) =
       const staged = await d.readStaged(rec);
       if (staged === null) return 'unknown';
       if (!growthEvidenceTrusted(staged, rec)) return 'unknown';
-      const res = await d.scan(req.cand);
+      // 扫描输入取自**现读的权威记录**(不取请求里的 `source`:证据核验与污染扫描必须用同一来源)
+      const res = await d.scan({
+        id: rec.id,
+        content_sha256: rec.content_sha256,
+        lifecycle: rec.lifecycle,
+        source: rec.source_proposal,
+      });
       if (res.kind !== 'ok') return 'unknown';
       if (res.unknown.some((u) => u.id === id)) return 'unknown';
       if (res.tainted.some((t) => t.id === id)) return 'tainted';

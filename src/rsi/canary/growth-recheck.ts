@@ -32,10 +32,22 @@ export interface GrowthRecheckDeps {
   revoked(id: string, sha: string): Promise<boolean>;
 }
 
-/** 汇点看到的复核端口(结构类型;`CanaryWriterDeps.recheck` / `AdmissionWriterDeps.recheck`) */
+/**
+ * 复核回执:**只有 {@link makeGrowthRecheck} 的复核函数在 `requireGrowth` 成功之后**才会签发(模块私有登记表),绑定被消耗的那个 pass。
+ * 汇点在回调里用 {@link isRecheckReceipt} 核对回执与自己手里的 pass:误装配的空实现 / 提前返回 / 返回别的 pass 的回执,都拿不到有效回执 = 不 rename。
+ */
+export interface RecheckReceipt {
+  readonly kind: 'rechecked';
+}
+const receipts = new WeakMap<object, GrowthPass>();
+export function isRecheckReceipt(x: unknown, pass: GrowthPass): x is RecheckReceipt {
+  return typeof x === 'object' && x !== null && receipts.get(x) === pass;
+}
+
+/** 汇点看到的复核端口(结构类型;`CanaryWriterDeps.recheck` / `AdmissionWriterDeps.recheck`);返回值是回执,汇点必须核对 */
 export interface GrowthRecheckPort {
-  grant(pass: GrowthPass, cand: { id: string; content_sha256: string }): Promise<void>;
-  admission(pass: GrowthPass): Promise<void>;
+  grant(pass: GrowthPass, cand: { id: string; content_sha256: string }): Promise<RecheckReceipt>;
+  admission(pass: GrowthPass): Promise<RecheckReceipt>;
 }
 
 /** 运行期核对端口形状(跨信任边界:装配漏接 / 畸形 = 汇点在任何读写之前拒绝) */
@@ -62,7 +74,7 @@ export function makeGrowthRecheck(d: GrowthRecheckDeps): GrowthRecheckPort {
     pass: GrowthPass,
     op: GrowthOp,
     pre: () => Promise<string | null>,
-  ): Promise<void> {
+  ): Promise<RecheckReceipt> {
     let code: string | null;
     try {
       code = await pre();
@@ -83,6 +95,9 @@ export function makeGrowthRecheck(d: GrowthRecheckDeps): GrowthRecheckPort {
       if (e instanceof StaleGrowth) throw denied(`stale:${e.reason}`);
       throw e; // 失锁类等:作废后原样上抛
     }
+    const receipt: RecheckReceipt = Object.freeze({ kind: 'rechecked' as const });
+    receipts.set(receipt, pass);
+    return receipt;
   }
 
   const purgeCode = async (): Promise<string | null> => {
@@ -91,15 +106,21 @@ export function makeGrowthRecheck(d: GrowthRecheckDeps): GrowthRecheckPort {
   };
 
   return {
-    async grant(pass, cand): Promise<void> {
-      const op: GrowthOp = { cap: 'grant', cand: { id: cand.id, content_sha256: cand.content_sha256 } };
-      await settle(pass, op, async () => {
+    async grant(pass, cand): Promise<RecheckReceipt> {
+      const op: GrowthOp = {
+        cap: 'grant',
+        cand: { id: cand.id, content_sha256: cand.content_sha256 },
+      };
+      return settle(pass, op, async () => {
         const rec = await d.readRecord(cand.id);
         if (rec === null || rec.id !== cand.id || rec.lifecycle !== 'canary') {
           return 'candidate_not_canary';
         }
         if (rec.content_sha256 !== cand.content_sha256) return 'content_changed';
-        if (await d.revoked(cand.id, cand.content_sha256)) return 'revoked';
+        // 撤销读口只认严格布尔:`true` = 已列出;`false` = 未列出;其它(undefined / null / 假值)= 读口违约,拒绝而不是当作「未撤销」
+        const listed: unknown = await d.revoked(cand.id, cand.content_sha256);
+        if (listed === true) return 'revoked';
+        if (listed !== false) return 'recheck_unreadable';
         const p = await purgeCode();
         if (p !== null) return p;
         const req: CandidateReq = {
@@ -116,8 +137,8 @@ export function makeGrowthRecheck(d: GrowthRecheckDeps): GrowthRecheckPort {
         return v.ok ? null : v.code;
       });
     },
-    async admission(pass): Promise<void> {
-      await settle(pass, { cap: 'admission' }, purgeCode);
+    async admission(pass): Promise<RecheckReceipt> {
+      return settle(pass, { cap: 'admission' }, purgeCode);
     },
   };
 }
