@@ -248,6 +248,53 @@ describe('claim:候选类 op', () => {
       expect(await b.claim.claim(op, candOf(r0))).toEqual({ ok: false, code: 'source_unknown' });
     });
 
+    it(`${op}:记录字段各只读一次(claim_record_fields_read_once):getter 每读一次换一个值,请求里的 id / sha / lifecycle / source 是校验时那一份,每个字段恰读一次`, async () => {
+      const r0 = recFor(op);
+      const reads = { id: 0, content_sha256: 0, lifecycle: 0, source_proposal: 0 };
+      const flipped: Record<keyof typeof reads, unknown> = {
+        id: 'ra_ffffffffffff',
+        content_sha256: 'f'.repeat(64),
+        lifecycle: 'blocked',
+        source_proposal: { run_id: 'run-20990101T000000Z-zzz', proposal_id: 'p' },
+      };
+      const sneaky = { ...r0 };
+      for (const k of Object.keys(reads) as (keyof typeof reads)[]) {
+        const first = r0[k];
+        Object.defineProperty(sneaky, k, {
+          enumerable: true,
+          get: () => (++reads[k] === 1 ? first : flipped[k]),
+        });
+      }
+      const seen: unknown[] = [];
+      const t = await rig({
+        record: async () => sneaky as PersonalLifecycleRecord,
+        over: {
+          taint: async (round, req) => {
+            seen.push(req);
+            return {
+              capabilityReady: true,
+              scan: 'ok',
+              rescanRequired: false,
+              rescanned: true,
+              rescanRoundId: round.id,
+              candidate: 'clean',
+            };
+          },
+        },
+      });
+      expect((await t.claim.claim(op, candOf(r0))).ok).toBe(true);
+      expect(seen[0]).toMatchObject({
+        op,
+        cand: {
+          id: r0.id,
+          content_sha256: r0.content_sha256,
+          lifecycle: r0.lifecycle,
+          source: SRC,
+        },
+      });
+      expect(reads).toEqual({ id: 1, content_sha256: 1, lifecycle: 1, source_proposal: 1 });
+    });
+
     it(`${op}_pause_between_guard_and_write:claim 之后、钩子之前出现外部否决(B / U / 暂停 / 凭据)→ 钩子 BeforeRefUpdateDenied(stale:vetoed),pass 已消耗`, async () => {
       const r0 = recFor(op);
       const t = await rig({ record: async () => r0 });
@@ -569,6 +616,16 @@ describe('candidateTaint(证据摘要 + 污染扫描)', () => {
       }),
     ).toBe('unknown');
     expect(await mk({ kind: 'unavailable', why: 'journal_invalid' })).toBe('unknown');
+  });
+
+  it('scan_result_malformed_is_unknown:扫描结果元素畸形(非对象 / 无字符串 id)→ unknown(不当作 clean);tainted 与 unknown 两个列表都校验', async () => {
+    const mk = (s: unknown) =>
+      makeCandidateTaint({ ...base, scan: async () => s as TaintScanResult })(req());
+    for (const bad of [['x'], [{}], [{ id: 5 }], [null], 'x', 7]) {
+      expect(await mk({ kind: 'ok', tainted: bad, unknown: [] })).toBe('unknown');
+      expect(await mk({ kind: 'ok', tainted: [], unknown: bad })).toBe('unknown');
+    }
+    expect(await mk({ kind: 'ok', tainted: [], unknown: [] })).toBe('clean');
   });
 
   it('record_without_digest_denies_candidate_growth_ops:旧版记录(无摘要)→ unknown;证据被换 → unknown;扫描器不被调用', async () => {

@@ -9,6 +9,7 @@ import { describe, expect, it } from 'vitest';
 import { RsiLockError } from '../../../src/rsi/lock-error.js';
 import { exists, readText } from '../../../src/io/read-fs.js';
 import { remove } from '../../../src/io/safe-fs.js';
+import { writeRsiFileAtomic } from '../../../src/rsi/canary/atomic-write.js';
 import type { IoContext } from '../../../src/io/paths.js';
 import { makeGrowthRecheck, type RecheckReceipt } from '../../../src/rsi/canary/growth-recheck.js';
 import {
@@ -35,7 +36,16 @@ import { PersonalLockLost, StaleGrowth } from '../../../src/rsi/personal/stage/e
 import { MemStore } from '../personal/w3-fixture.js';
 import { rec } from '../personal/transition-fixture.js';
 import { STAGE_ALL, cand as candFixture, openBoth, readers } from '../stage/c1-fixture.js';
-import { BODY, CID, POLICY, REVOKE, SHA, T0, makeCanaryWorld } from '../canary/w5-fixture.js';
+import {
+  BODY,
+  CID,
+  OTHER_CID,
+  POLICY,
+  REVOKE,
+  SHA,
+  T0,
+  makeCanaryWorld,
+} from '../canary/w5-fixture.js';
 
 const GRANT: GrantInput = {
   candidate_id: CID,
@@ -436,6 +446,30 @@ describe('grantCanary 复核回执与候选绑定(评审补强)', () => {
     expect(await exists(tmpOf(r))).toBe(false);
   });
 
+  it('recheck_receipt_scope_bound_only:候选校验能通过、只有作用域不同(端口复核了另一个同样合格的 canary 候选,pass / 票据都对)→ refused(recheck_unverified),不 rename、tmp 已删', async () => {
+    const r = await rig();
+    // 另一个同样合格的候选(权威记录 canary、sha 一致、未撤销),与汇点手里的 CID 只有作用域不同
+    const other = makeGrowthRecheck({
+      round: r.round,
+      readers: r.rd,
+      readRecord: async (id) => (id === OTHER_CID ? rec('canary', { id: OTHER_CID }) : null),
+      revoked: async () => false,
+    });
+    const pass = await r.mint('grant', { id: OTHER_CID });
+    const forward = async (p: GrowthPass, _c: unknown, t: object) =>
+      other.grant(p, { id: OTHER_CID, content_sha256: SHA }, t);
+    const d = {
+      ...r.deps,
+      recheck: { grant: forward, admission: forward },
+    } as unknown as CanaryWriterDeps;
+    expect(await grantCanary(d, GRANT, pass)).toEqual({
+      kind: 'refused',
+      reason: 'growth_denied:recheck_unverified',
+    });
+    expect(await bytes(target(r))).toBeNull();
+    expect(await exists(tmpOf(r))).toBe(false);
+  });
+
   it('recheck_receipt_pre_issued_refused:提前为同一个 pass 签发、尚未核销的真回执,在世界变化之后被端口原样返回 → refused(recheck_unverified),目标字节不变、tmp 已删', async () => {
     const r = await rig();
     expect((await r.grant(await r.mint('grant'))).kind).toBe('written');
@@ -537,7 +571,11 @@ describe('grantCanary 复核回执与候选绑定(评审补强)', () => {
         STAGE_ALL,
       );
       if (!isGrowthPass(v1)) throw new Error('fixture');
-      await expect(re.grant(v1, { id: CID, content_sha256: SHA })).rejects.toMatchObject({ code });
+      // 票据:与 writeRsiFileAtomic 每次提交新建的同形(冻结空对象);复核只要求它是对象
+      const ticket = Object.freeze({});
+      await expect(re.grant(v1, { id: CID, content_sha256: SHA }, ticket)).rejects.toMatchObject({
+        code,
+      });
     }
   });
 
@@ -640,3 +678,20 @@ const _missing: CanaryWriterDeps = {
   bodyOf: null as never,
 };
 void _missing;
+
+describe('writeRsiFileAtomic:beforeRename 传了但不是函数 → 运行期 fail-closed(在任何写之前)', () => {
+  it('非函数(字符串 / null / 0 / 对象 / false)→ TypeError(before_rename_not_a_function);无 tmp、无目标文件;缺省(undefined)仍是无复核', async () => {
+    for (const bad of ['nope', null, 0, {}, false]) {
+      const r = await rig();
+      const dest = path.join(r.dir, 'plain.json');
+      await expect(
+        writeRsiFileAtomic(r.io, r.dir, 'plain.json', 'x', [], bad as never),
+      ).rejects.toThrow('before_rename_not_a_function');
+      expect(await exists(dest)).toBe(false);
+      expect(await exists(`${dest}.tmp`)).toBe(false);
+    }
+    const r = await rig();
+    await writeRsiFileAtomic(r.io, r.dir, 'plain.json', 'x', []);
+    expect(await bytes(path.join(r.dir, 'plain.json'))).toBe('x');
+  });
+});
