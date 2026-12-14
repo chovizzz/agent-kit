@@ -419,6 +419,24 @@ describe('KW3 L2:release_id 显式固定;不可用时报错不换版', () => {
     expect(b.line).not.toContain('leaked');
   });
 
+  it('读者违约:固定 release_id 却交回别的版本(替身无视实参读 current)-> E_RELEASE_PIN_VIOLATION,输出不含交回的版本', async () => {
+    const w = mcpWorld();
+    await w.publish(1, { 'facts.json': factsJson(R1, manyFacts(3)), 'index.md': '# index\n' });
+    const base = w.reader();
+    const server = mkServer({ open: () => base.open() });
+    await handshake(server);
+    const asked = relId(2);
+    for (const tool of ['kw_index', 'kw_search'] as const) {
+      const args =
+        tool === 'kw_search' ? { query: 'task', release_id: asked } : { release_id: asked };
+      const r = await callTool(server, tool, args);
+      expect(errCode(r)).toBe('E_RELEASE_PIN_VIOLATION');
+      expect(r.line).not.toContain(R1);
+    }
+    const ok = await callTool(server, 'kw_index', {});
+    expect((ok.data as { release_id?: string }).release_id).toBe(R1);
+  });
+
   it('服务级固定(--release):缺省调用读固定版本;显式不同版本 -> E_MCP_PIN_MISMATCH;同版本放行;cursor 不必再带 release_id;启动校验对不可用版本失败', async () => {
     const { w } = await setup();
     await w.publish(2);
