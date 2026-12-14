@@ -4,6 +4,7 @@ export type Command =
   | { cmd: 'init'; name: string | null; out: string | undefined; fixture: boolean; force: boolean }
   | { cmd: 'build'; rebuild: string | undefined; estimate: boolean }
   | { cmd: 'status' }
+  | { cmd: 'mcp'; release: string | undefined }
   | { cmd: 'eval' }
   | { cmd: 'eval-judge' }
   | { cmd: 'export' };
@@ -70,6 +71,11 @@ export function parseArgs(argv: readonly string[]): Parsed {
         rebuild: typeof r === 'string' ? r : undefined,
         estimate: flags.has('--estimate'),
       });
+    }
+    case 'mcp': {
+      take('--release', true);
+      const r = flags.get('--release');
+      return done({ cmd: 'mcp', release: typeof r === 'string' ? r : undefined });
     }
     case 'status':
     case 'eval':

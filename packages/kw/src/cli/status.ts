@@ -8,6 +8,7 @@ import { parseReleaseJson, recomputeReleaseSha } from '../publish/release-json.j
 import { createInspector } from '../publish/publisher.js';
 import { KwError } from '../ports/errors.js';
 import { FsNotFoundError } from '../ports/fs.js';
+import { STDIO_BOUNDARY_NOTE } from '../mcp/boundary.js';
 import { storeEnv } from './compose.js';
 import type { CliHost } from './host.js';
 
@@ -105,6 +106,7 @@ export async function statusOf(host: CliHost, cfg: ValidatedConfig): Promise<Sta
     stale_lock: rep.stale_lock,
     defense_scope: DEFENSE_SCOPE,
     approval_note: APPROVAL_NOTE,
+    mcp_boundary: STDIO_BOUNDARY_NOTE,
     ...experimentalFields(cfg),
   };
   if (rep.status === 'corrupt')
