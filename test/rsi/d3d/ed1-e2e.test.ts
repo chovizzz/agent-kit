@@ -90,6 +90,9 @@ describe('ED1 能力面(E1-b / E1-c)', () => {
         'audit_appender',
         'audit_compaction',
         'effects_ledger_write',
+        // CAP-AS(W0-47 占位):审计派生扫描与恢复扫描(不属 D3,精确集合里显式登记)
+        'audit_sweep',
+        'recovery_scan',
         'creation_ready_real',
         'facts_provider_complete',
         'fp_key',
