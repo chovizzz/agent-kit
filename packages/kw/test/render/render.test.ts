@@ -97,7 +97,7 @@ describe('RELEASE.json(§10.2)', () => {
     const { release_sha256, ...rest } = rel;
     expect(release_sha256).toBe(sha256Hex(canonicalJson(rest)));
     expect(rel).toMatchObject({
-      kw_contract: 1,
+      kw_contract: 2,
       snapshot_id: MANIFEST.snapshot_id,
       generation: 1,
       revision: 0,

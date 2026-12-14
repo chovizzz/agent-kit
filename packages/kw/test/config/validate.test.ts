@@ -67,9 +67,9 @@ describe('kw.yaml 校验:通过与缺省补全', () => {
 describe('E_CONFIG:形状 / 未知键 / 类型 / 越界(退出码 2)', () => {
   it.each([
     ['未知键(拼写错误)', patch('language: zh', 'langauge: zh')],
-    ['类型不符', patch('version: 1', 'version: "1"')],
+    ['类型不符', patch('version: 2', 'version: "2"')],
     ['值越界', patch('max_concurrency: 4', 'max_concurrency: 100')],
-    ['重复键', patch('version: 1', 'version: 1\nversion: 1')],
+    ['重复键', patch('version: 2', 'version: 2\nversion: 2')],
     ['include 缺失(必须显式)', patch("    include: ['**/*.md']\n", '')],
     ['entity_types 为空', patch('    task:\n      attributes: [status, owner]\n', '')],
     [
