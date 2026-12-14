@@ -636,9 +636,11 @@ describe('CAP-B D:worker 路(真 assembleWorkerStage + 真存储核)', () => {
     expect((await runRound(e, T2)).outcome).toBe('ok');
     // 默认触发:今日 = 2026-11-10 → 目标 = 今日 − 365 天 = 2025-11-10
     expect(probe.compactResults.join(' | ')).toContain('advanced');
-    const cmp = JSON.parse(
-      await readText(path.join(e.w.s.rsi, RSI_AUDIT_COMPACTION_FILE)),
-    ) as { gen: number; through: string; months: Record<string, { lines: number; deleted: number }> };
+    const cmp = JSON.parse(await readText(path.join(e.w.s.rsi, RSI_AUDIT_COMPACTION_FILE))) as {
+      gen: number;
+      through: string;
+      months: Record<string, { lines: number; deleted: number }>;
+    };
     expect(cmp.through).toBe('2025-11-10');
     expect(cmp.gen).toBeGreaterThanOrEqual(1);
     expect(Object.values(cmp.months).reduce((n, m) => n + m.deleted, 0)).toBe(derived.length);
