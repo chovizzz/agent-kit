@@ -7,9 +7,14 @@ import fc from 'fast-check';
 import * as path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { RsiLockError } from '../../../src/rsi/lock-error.js';
-import { rm } from 'node:fs/promises';
 import { exists, readText } from '../../../src/io/read-fs.js';
-import { isRecheckReceipt, makeGrowthRecheck } from '../../../src/rsi/canary/growth-recheck.js';
+import { remove } from '../../../src/io/safe-fs.js';
+import type { IoContext } from '../../../src/io/paths.js';
+import {
+  isRecheckReceipt,
+  makeGrowthRecheck,
+  type RecheckReceipt,
+} from '../../../src/rsi/canary/growth-recheck.js';
 import {
   grantCanary,
   type CanaryWriterDeps,
@@ -63,6 +68,9 @@ const ADM_INPUTS = {
 };
 
 interface Rig {
+  /** 复核端口的调用记录:签发的回执、收到的候选 */
+  spy: { receipts: RecheckReceipt[]; cands: { id: string; content_sha256: string }[] };
+  io: IoContext;
   dir: string;
   store: MemStore;
   revs: { value: RevocationRead };
@@ -103,14 +111,20 @@ async function rig(over: Partial<GrowthReaders> = {}): Promise<Rig> {
       return revs.value.lines.some((l) => l.candidate_id === id && l.content_sha256 === sha);
     },
   });
+  const spy: Rig['spy'] = { receipts: [], cands: [] };
   const recheck = {
     grant: async (...a: Parameters<typeof real.grant>) => {
       await onGuard.fn();
-      return real.grant(...a);
+      spy.cands.push(a[1]);
+      const r = await real.grant(...a);
+      spy.receipts.push(r);
+      return r;
     },
     admission: async (...a: Parameters<typeof real.admission>) => {
       await onGuard.fn();
-      return real.admission(...a);
+      const r = await real.admission(...a);
+      spy.receipts.push(r);
+      return r;
     },
   };
   const locks = {
@@ -128,6 +142,8 @@ async function rig(over: Partial<GrowthReaders> = {}): Promise<Rig> {
   };
   const adm: AdmissionWriterDeps = { io: w.io, rsiDir: w.rsi, locks, recheck };
   return {
+    spy,
+    io: w.io,
     dir: w.rsi,
     store,
     revs,
@@ -302,7 +318,7 @@ describe('grantCanary 提交前复核', () => {
     }
   });
 
-  it('复核回调期间失锁 → 原样抛出(不转成 refused);不在失锁后删 tmp;下一次持锁的授予先清掉残留 tmp 再写', async () => {
+  it('pass_after_lock_release_refused:复核之后、rename 之前失锁 → 原样抛出(不转成 refused),pass 已消耗、不 rename;不在失锁后删 tmp;下一次持锁的授予先清掉残留 tmp 再写', async () => {
     const r = await rig();
     r.onGuard.fn = () => {
       r.asserts.rsi = async () => {
@@ -385,9 +401,8 @@ describe('grantCanary 复核回执与候选绑定(评审补强)', () => {
     }
   });
 
-  it('候选身份只取一次:带 getter 的输入先后给出 A / B → 写下的文档与被复核消耗的 pass 同一候选(要么 refused,要么文档 id 等于 pass 绑定的 id)', async () => {
+  it('候选身份只取一次:带 getter 的输入每次读都换一个值 → 入口快照一次,前置读 / 文档 / 复核用同一个候选(到达复核,且复核收到的 id 等于写下的文档 id)', async () => {
     const r = await rig();
-    r.store.put(rec('canary', { id: 'ra_ffffffffffff' }));
     let n = 0;
     const flip = {
       ...GRANT,
@@ -397,8 +412,31 @@ describe('grantCanary 复核回执与候选绑定(评审补强)', () => {
       },
     };
     const res = await grantCanary(r.deps, flip as GrantInput, await r.mint('grant'));
-    if (res.kind === 'written') expect(res.doc.candidate_id).toBe(CID);
-    else expect(res.kind).toBe('refused');
+    expect(res.kind).toBe('written');
+    if (res.kind !== 'written') return;
+    expect(res.doc.candidate_id).toBe(CID);
+    expect(r.spy.cands).toEqual([{ id: CID, content_sha256: SHA }]);
+    expect(n).toBe(1);
+  });
+
+  it('回执一次性(recheck_receipt_replay_refused):同一个 pass 的旧回执被端口重放 → refused(recheck_unverified),不 rename', async () => {
+    const r = await rig();
+    const pass = await r.mint('grant');
+    expect((await r.grant(pass)).kind).toBe('written');
+    const first = await bytes(target(r));
+    const old = r.spy.receipts[0];
+    expect(old).toBeDefined();
+    const replay = async () => old;
+    const d = {
+      ...r.deps,
+      recheck: { grant: replay, admission: replay },
+    } as unknown as CanaryWriterDeps;
+    expect(await grantCanary(d, GRANT, pass)).toEqual({
+      kind: 'refused',
+      reason: 'growth_denied:recheck_unverified',
+    });
+    expect(await bytes(target(r))).toBe(first);
+    expect(await exists(tmpOf(r))).toBe(false);
   });
 
   it('撤销凭据在复核时变得不可读 → refused(recheck_unreadable),不放行;目标字节不变、tmp 已删、pass 已消耗', async () => {
@@ -475,7 +513,7 @@ describe('stepAdmission 提交前复核(admissionBeforeRename:无候选、无判
     const first = await bytes(admFile(r));
     expectConsumed(pass, r, { cap: 'admission' });
     // 第二次真走写路径:删掉准入文件使计划再次有变化,用同一个 pass → 复核拒绝(already_used),文件仍不存在、tmp 已删
-    await rm(admFile(r));
+    await remove(r.io, admFile(r));
     expect(await stepAdmission(r.adm, ADM_INPUTS, pass)).toEqual({
       kind: 'blocked',
       why: 'growth_denied:stale:already_used',

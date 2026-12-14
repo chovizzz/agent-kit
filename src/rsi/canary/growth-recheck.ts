@@ -40,8 +40,11 @@ export interface RecheckReceipt {
   readonly kind: 'rechecked';
 }
 const receipts = new WeakMap<object, GrowthPass>();
+/** 核对回执:**一次性**(核对通过即从登记表删除;同一回执第二次出示 = 无效,堵「重放旧回执」) */
 export function isRecheckReceipt(x: unknown, pass: GrowthPass): x is RecheckReceipt {
-  return typeof x === 'object' && x !== null && receipts.get(x) === pass;
+  if (typeof x !== 'object' || x === null || receipts.get(x) !== pass) return false;
+  receipts.delete(x);
+  return true;
 }
 
 /** 汇点看到的复核端口(结构类型;`CanaryWriterDeps.recheck` / `AdmissionWriterDeps.recheck`);返回值是回执,汇点必须核对 */

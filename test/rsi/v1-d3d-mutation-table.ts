@@ -540,8 +540,9 @@ export const V1_D3D_MUTATIONS: readonly V1D3DMutation[] = [
     edits: [
       swap(
         'src/rsi/personal/growth/claim.ts',
-        "if (op !== 'candidate_create') return { ok: false, code: 'growth_unwired' };",
-        "if (false as boolean) return { ok: false, code: 'growth_unwired' };",
+        // D2 S1-b:op 判定改由注入 stage 的装配核对短路(锚点随源码迁移,语义与期望红的用例不变)
+        "if (typeof op !== 'string' || !CLAIM_OPS.has(op) || !wires(d.stage, op)) {",
+        'if (false as boolean) {',
       ),
     ],
     tests: ['rsi/d3d/segb-claim.test.ts'],

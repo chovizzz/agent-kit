@@ -43,11 +43,11 @@ export async function stepAdmission(
   pass: GrowthPass,
 ): Promise<AdmissionStep> {
   if (!hasSinkPass(pass)) return { kind: 'blocked', why: 'growth_denied' };
+  await d.locks.rsi.assertHeld();
+  await d.locks.personal.assertHeld();
   if (!recheckWired(d.recheck, 'admission')) {
     return { kind: 'blocked', why: 'growth_denied:recheck_unwired' };
   }
-  await d.locks.rsi.assertHeld();
-  await d.locks.personal.assertHeld();
   const cur = await readAdmissionDoc(d.rsiDir);
   if (cur.kind === 'unreadable') return { kind: 'blocked', why: 'admission_file_unreadable' };
   const plan = planAdmission({ ...inputs, current: cur.kind === 'ok' ? cur.value : null });

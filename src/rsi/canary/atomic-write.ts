@@ -7,7 +7,6 @@ import * as path from 'node:path';
 import { RSI_FILE_MODE } from '../../contracts/rsi.js';
 import type { IoContext } from '../../io/paths.js';
 import { createExclusive, remove, rename } from '../../io/safe-fs.js';
-import { PersonalLockLost, isRsiLockLost } from '../personal/stage/errors.js';
 
 export interface HeldLock {
   assertHeld(): Promise<void>;
@@ -19,7 +18,7 @@ export interface HeldLock {
  */
 export type PreRenameGuard = () => Promise<void>;
 
-/** 提交前复核拒绝(带码);`writeRsiFileAtomic` 先删 tmp 再原样抛出,汇点把它映射成各自的 refused / blocked 分支 */
+/** 提交前复核拒绝(带码);`writeRsiFileAtomic` 先删 tmp 再原样抛出(只有它;其它错误原样重抛、不删 tmp),汇点把它映射成各自的 refused / blocked 分支 */
 export class PreRenameDenied extends Error {
   constructor(readonly code: string) {
     super(`pre_rename_denied: ${code}`);
@@ -55,14 +54,15 @@ export async function writeRsiFileAtomic(
     try {
       await beforeRename();
     } catch (e) {
-      // 失锁类错误(复核读口原样透传的个人 / rsi 失锁)立即原样重抛,不进清理分支:锁已不是我们的,残留 tmp 由下一个持锁写者入口清理
-      if (isRsiLockLost(e) || e instanceof PersonalLockLost) throw e;
-      // 其它复核拒绝 / 复核出错:丢弃 tmp(删除前再复核一次锁,丢锁则不删)
-      try {
-        await assertAll();
-        await remove(io, tmp);
-      } catch {
-        /* 删不掉 / 已失锁:残留 tmp 由下一个持锁写者入口清理,原错误优先 */
+      // 只有复核**拒绝**(PreRenameDenied)才丢弃 tmp(删除前再复核一次锁,丢锁则不删);其它错误(含复核读口透传的个人 / rsi 失锁)原样重抛、不碰文件系统:
+      // 锁已不是我们的或状态不明,残留 tmp 由下一个持锁写者入口清理
+      if (e instanceof PreRenameDenied) {
+        try {
+          await assertAll();
+          await remove(io, tmp);
+        } catch {
+          /* 删不掉 / 已失锁:残留 tmp 由下一个持锁写者入口清理,原拒绝优先 */
+        }
       }
       throw e;
     }

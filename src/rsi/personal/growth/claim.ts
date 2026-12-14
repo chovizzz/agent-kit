@@ -133,8 +133,13 @@ export function makeGrowthClaim(d: {
         if (e instanceof StaleGrowth) return { ok: false, code: stale(e) };
         throw e;
       }
+      const candidateOp = op !== 'candidate_create';
+      const hookOp = gop;
       const hook: BeforeRefUpdate = async () => {
         try {
+          // 候选类 op(D2 S1-b):`update-ref` 之前**再现读一次**外部否决(B / U / 暂停 / 凭据命中)——claim 与提交之间出现的否决不能被早先的现读掩盖
+          // (`pause_between_guard_and_write`);`candidate_create` 的钩子保持 D3d 行为(只消费)
+          if (candidateOp) await checkGrowthVeto(verdict, d.round, hookOp, d.readers);
           requireGrowth(verdict, d.round, gop);
         } catch (e) {
           if (e instanceof StaleGrowth) throw new BeforeRefUpdateDenied(stale(e));

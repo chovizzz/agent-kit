@@ -130,16 +130,18 @@ export { reconcileCaches } from './canary-reconcile.js';
  */
 export async function grantCanary(
   d: CanaryWriterDeps,
-  g: GrantInput,
+  g0: GrantInput,
   pass: GrowthPass,
 ): Promise<GrantResult> {
   if (!hasSinkPass(pass)) return { kind: 'refused', reason: 'growth_denied' };
-  // 复核端口漏接 = 拒绝(先于锁断言与任何读写;不读它的返回值,只核形状)
+  await d.locks.rsi.assertHeld();
+  await d.locks.personal.assertHeld();
+  // 复核端口漏接 = 拒绝(先于任何数据读写 / 写 tmp;不读它的返回值,只核形状)
   if (!recheckWired(d.recheck, 'grant')) {
     return { kind: 'refused', reason: 'growth_denied:recheck_unwired' };
   }
-  await d.locks.rsi.assertHeld();
-  await d.locks.personal.assertHeld();
+  // 入口把调用方输入快照一次(展开只读每个自有属性一次):带 getter 的输入不能在前置读 / 文档 / 复核之间给出不同的候选
+  const g: GrantInput = { ...g0 };
   // ① 对账先于授予:持锁重读撤销凭据
   const rv = await d.revocations.read();
   if (rv.kind !== 'ok') return { kind: 'refused', reason: 'revocations_invalid' };

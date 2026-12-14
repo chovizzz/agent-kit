@@ -248,6 +248,23 @@ describe('claim:候选类 op', () => {
       expect(await b.claim.claim(op, candOf(r0))).toEqual({ ok: false, code: 'source_unknown' });
     });
 
+    it(`${op}_pause_between_guard_and_write:claim 之后、钩子之前出现外部否决(B / U / 暂停 / 凭据)→ 钩子 BeforeRefUpdateDenied(stale:vetoed),pass 已消耗`, async () => {
+      const r0 = recFor(op);
+      const t = await rig({ record: async () => r0 });
+      const c = await t.claim.claim(op, candOf(r0));
+      if (!c.ok) throw new Error('expected ok');
+      Object.assign(t.rd, {
+        externalVeto: async () => ({ vetoed: true as const, why: 'marker' as const }),
+      });
+      await expect(c.hook()).rejects.toMatchObject({
+        name: 'BeforeRefUpdateDenied',
+        code: 'stale:vetoed',
+      });
+      // 已作废:撤掉否决后再调也不放行
+      Object.assign(t.rd, { externalVeto: async () => ({ vetoed: false as const }) });
+      await expect(c.hook()).rejects.toBeInstanceOf(BeforeRefUpdateDenied);
+    });
+
     it(`${op}:外部否决 → stale:vetoed;claim 与钩子之间有被包装的写 → 钩子 BeforeRefUpdateDenied(stale:gen_changed)`, async () => {
       const r0 = recFor(op);
       const v = await rig({
@@ -319,6 +336,16 @@ describe('claim:候选类 op', () => {
       ),
       { numRuns: 60 },
     );
+  });
+
+  it('candidate_create 的钩子保持 D3d 行为(只消费、不重读否决):claim 之后的否决不在本钩子拦截(已接受残余:消费侧 hint 现读)', async () => {
+    const t = await rig();
+    const c = await t.claim.claim('candidate_create', null);
+    if (!c.ok) throw new Error('expected ok');
+    Object.assign(t.rd, {
+      externalVeto: async () => ({ vetoed: true as const, why: 'marker' as const }),
+    });
+    await expect(c.hook()).resolves.toBeUndefined();
   });
 
   it('candidate_create 行为不变:cand 必须 null;op 之外的字符串 = growth_unwired(跨信任边界)', async () => {

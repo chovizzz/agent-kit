@@ -20,6 +20,7 @@ import { readPurgeJournal } from './services/purge-journal.js';
 import { parseRsiStateDoc, loadRepoIdentity, rsiStateOf } from './state.js';
 import { rsiDirReadonly } from './lock-read.js';
 import { CANARY_FILES } from './canary/files.js';
+import { readCanaryDoc } from './canary/permit-read.js';
 import { RsiLockError } from './lock-error.js';
 import { assembleReadAdapters, type ReadAdapters } from './assemble-read.js';
 import {
@@ -50,9 +51,11 @@ import { makeTaintInputsReader } from './personal/facts/taint-inputs-reader.js';
 import { makeFingerprint } from './personal/fp/exact-fp.js';
 import { makeFpKeyPort } from './personal/fp/fp-key.js';
 import { makeNearFpProducer, makeNearHasher } from './personal/fp/near-algo.js';
-import { makeNearFpCapabilitySource } from './personal/fp/near-capability.js';
+import { makeNearFpCapabilitySource, nearFpReady } from './personal/fp/near-capability.js';
 import { makeBootstrapAuth } from './personal/growth/bootstrap-auth.js';
 import { makeGrowthClaim, D2B_GROWTH_STAGE, D3D_GROWTH_STAGE } from './personal/growth/claim.js';
+import { makeCandidateExtra } from './personal/growth/candidate-extra.js';
+import { makeCandidateTaint } from './personal/growth/candidate-taint.js';
 import { makeCreationExtra } from './personal/growth/creation-extra-real.js';
 import { makeGrowthReaders } from './personal/growth/readers.js';
 import { PersonalLockLost, isRsiLockLost } from './personal/stage/errors.js';
@@ -60,6 +63,7 @@ import type { BothRound } from './personal/stage/round.js';
 import type { RoundBudget } from './personal/stage/settle.js';
 import type { PersonalCtx } from './personal/stage/types.js';
 import type { GrowthStepFn, GrowthStepReport } from './personal/steps/steps-types.js';
+import { createTaintScanner } from './personal/steps/taint-scan.js';
 import { makeMarksStore } from './store/marks-store.js';
 import {
   makeAuditReadabilityProbe,
@@ -414,6 +418,32 @@ export function makeGrowthStep(d: GrowthAssemblyDeps): GrowthStepFn {
       extra: makeCreationExtra({
         purgeJournal: async () => (await readPurgeJournal(io)).state,
         fpKey,
+      }),
+      // D2 S1-b:候选类 op(shadow_to_canary / grant / deploy_inject)的读口;全部只读。相位恒 0、`admission` 读口恒未接线,生产对这些 op 仍恒拒
+      candidateExtra: makeCandidateExtra({
+        nearFpReady: async () =>
+          nearFpReady(await makeNearFpCapabilitySource({ producer, fpKey }).snapshot()),
+        purgeJournal: async () => (await readPurgeJournal(io)).state,
+        canaryMatches: async (c) => {
+          const doc = await readCanaryDoc(rsiDir);
+          return (
+            doc.kind === 'ok' &&
+            doc.value.candidate_id === c.id &&
+            doc.value.content_sha256 === c.content_sha256
+          );
+        },
+      }),
+      candidateTaint: makeCandidateTaint({
+        readRecord,
+        readStaged: async (rec) => {
+          const src = rec.source_proposal;
+          if (src === null || src === undefined) return null;
+          const all = await reads.staged.list();
+          return (
+            all.find((x) => x.runId === src.run_id && x.proposal.id === src.proposal_id) ?? null
+          );
+        },
+        scan: (cand) => createTaintScanner(makeTaintFacts(io)).scan(round, [cand]),
       }),
       externalVeto: externalVetoOf(ctx),
       locks: async () => {
