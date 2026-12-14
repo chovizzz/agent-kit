@@ -535,8 +535,15 @@ export function depsSites(file: string, text: string): DepsSite[] {
     return rs;
   };
   const visit = (n: ts.Node): void => {
-    if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && mentionsDepsType(n.type)) {
-      add(n.name.text, n.initializer);
+    if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name)) {
+      // 类型标注写在变量上,或写在初始化表达式上(`{ … } satisfies ApplyDeps` / `{ … } as ApplyDeps`)
+      const init = n.initializer;
+      const annotated =
+        mentionsDepsType(n.type) ||
+        (init !== undefined &&
+          (ts.isAsExpression(init) || ts.isSatisfiesExpression(init)) &&
+          mentionsDepsType(init.type));
+      if (annotated) add(n.name.text, init);
     }
     if (isFnLike(n) && mentionsDepsType(n.type)) {
       const p = n.parent;
@@ -645,13 +652,10 @@ describe('CAP-GS B 闸 2:产生者管线文件与时钟', () => {
     expect(
       clockLines('x.ts', 'const a = new Date(x); const b = { now: d.now }; // d.now()'),
     ).toEqual([]);
-    expect(
-      clockLinesOutsideMethod(
-        's.ts',
-        'class R { stampFirst(n) { return n(); } other() { return Date.now(); } }',
-        'stampFirst',
-      ),
-    ).toEqual([1]);
+    const cls = (inStamp: string, inOther: string): string =>
+      `class R {\n  stampFirst(n) {\n    return ${inStamp};\n  }\n  other() {\n    return ${inOther};\n  }\n}`;
+    expect(clockLinesOutsideMethod('s.ts', cls('Date.now()', '1'), 'stampFirst')).toEqual([]);
+    expect(clockLinesOutsideMethod('s.ts', cls('n()', 'Date.now()'), 'stampFirst')).toEqual([6]);
     expect(entryShapedLiteralLines('x.ts', 'const e = { dim, at: now };').length).toBe(1);
     expect(entryShapedLiteralLines('x.ts', 'const e = { "dim": "lifecycle", at: x };').length).toBe(
       1,
@@ -877,6 +881,13 @@ describe('CAP-GS B 闸 1 / 5:装配构造点必带 seal(Q-b 例外恰一项)', (
     expect(one("const a: StepDeps['audit'] = { append };")).toEqual([]);
     expect(one('function f(d: ApplyDeps) { return d; }')).toEqual([]);
     expect(one('const d = { store };')).toEqual([]);
+    // 标注写在初始化表达式上(satisfies / as)同样算构造点
+    expect(one('const d = { store } satisfies ApplyDeps;')[0]).toEqual({
+      site: 'v.ts:d',
+      hasSeal: false,
+      hasGrowth: false,
+    });
+    expect(one('const d = { store, seal } as RollbackDeps;')[0]?.hasSeal).toBe(true);
     // 例外集合的校验函数:例外多一项 / 少一项都与登记不等
     const sealless = (xs: DepsSite[]): string[] => xs.filter((x) => !x.hasSeal).map((x) => x.site);
     expect(

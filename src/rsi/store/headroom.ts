@@ -55,6 +55,8 @@ function checked(use: unknown): StorageUse {
   if (keys.length !== STORAGE_DIMS.length) throw invalid('keys');
   const out: Partial<Record<StorageDim, number>> = {};
   for (const d of STORAGE_DIMS) {
+    // 只认自身属性(原型链上的同名属性不算);每个字段只读一次
+    if (!Object.hasOwn(o, d)) throw invalid(d);
     const v = o[d];
     if (typeof v !== 'number' || !Number.isSafeInteger(v) || v < 0) throw invalid(d);
     out[d] = v;

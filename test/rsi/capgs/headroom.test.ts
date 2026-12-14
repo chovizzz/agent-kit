@@ -281,7 +281,7 @@ describe.each<FsKind>(['mem', 'real'])('CAP-GS A:productionStorageGuard(装配�
   });
 
   it('guard_blocks_on_audit_rows:审计 18000 行 → store_full;17999 → 放行', async () => {
-    const w = await makeWorld('mem');
+    const w = await makeWorld(kind);
     await seed(w, FILES.audit, auditText(17999));
     expect(await run(w)).toEqual({ ok: true });
     await seed(w, FILES.audit, auditText(18000));
