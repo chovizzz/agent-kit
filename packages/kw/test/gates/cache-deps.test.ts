@@ -57,6 +57,25 @@ describe('依赖闸:cache/', () => {
       expect(bad('cache/candidate-cache.ts', `import x from '${s}';`), s).toHaveLength(1);
     expect(bad('cache/candidate-cache.ts', "import x from './key.js';")).toEqual([]);
   });
+  it('负例:相对说明符先按导入者目录规范化再判(`./../fs/node-fs.js` 等绕写不得漏过)', () => {
+    for (const s of [
+      './../fs/node-fs.js',
+      '../cache/../fs/node-fs.js',
+      './sub/../../fs/node-fs.js',
+      '../cache/../fs/recording-fs.js',
+      '../../outside.js',
+    ])
+      expect(bad('cache/candidate-cache.ts', `import x from '${s}';`), s).toHaveLength(1);
+    // 正例对照:规范化后落在允许表内的绕写不误报
+    for (const s of [
+      './../ports/cache.js',
+      '../cache/key.js',
+      './../util/hash.js',
+      './../model/extract.js',
+      './../fs/util.js',
+    ])
+      expect(bad('cache/candidate-cache.ts', `import x from '${s}';`), s).toEqual([]);
+  });
   it('负例:cache/ 引 node:fs / http 仍红(只经 FsPort)', () => {
     expect(bad('cache/candidate-cache.ts', "import fs from 'node:fs';")).toHaveLength(1);
     expect(bad('cache/candidate-cache.ts', "import h from 'node:http';")).toHaveLength(1);
