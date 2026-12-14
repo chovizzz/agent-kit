@@ -111,6 +111,9 @@ describe('KW3 ids:逻辑 ID 文法(L1 第一道闸)', () => {
     ])
       expect(checkQuery(v).ok, JSON.stringify(v)).toBe(false);
     expect(checkQuery('x'.repeat(256)).ok).toBe(true);
+    // NFKC 会把连字展开(1 -> 3 字符):归一化后超长同样拒
+    expect(checkQuery('\ufb03'.repeat(100)).ok).toBe(false);
+    expect(checkQuery('\ufb03'.repeat(80)).ok).toBe(true);
     expect(checkQuery('a b c d e f g h').ok).toBe(true);
   });
 

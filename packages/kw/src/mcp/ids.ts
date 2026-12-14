@@ -54,10 +54,13 @@ export type Query = { text: string; terms: string[] };
 export function checkQuery(v: unknown): Checked<Query> {
   // MUTATION-ANCHOR: M-MCP-QUERY-CAP(长度 / 词数 / 控制字符闸)
   if (typeof v !== 'string') return bad('not_string');
+  // 先对原串做便宜的上界与控制字符闸,再归一化后对归一化结果复核(NFKC 可能改变长度)
   if (v.length > MAX_QUERY_CHARS * 2 || [...v].length > MAX_QUERY_CHARS) return bad('length');
   if (CONTROL_RE.test(v)) return bad('control_char');
   const text = v.normalize('NFKC').trim().toLowerCase();
   if (text === '') return bad('empty');
+  if ([...text].length > MAX_QUERY_CHARS) return bad('length');
+  if (CONTROL_RE.test(text)) return bad('control_char');
   const terms = text.split(/\s+/);
   if (terms.length > MAX_QUERY_TERMS) return bad('too_many_terms');
   return { ok: true, value: { text, terms } };
