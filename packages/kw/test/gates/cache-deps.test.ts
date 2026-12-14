@@ -1,0 +1,34 @@
+import { describe, expect, it } from 'vitest';
+import { importsOf, violationsOf } from '../helpers/deps.js';
+
+/** KW2 S2.4:cache/ 只依赖端口、FsPort、纯函数与 model/extract 的解析器;不得碰适配器 / 预算 / 审批 / 组合根 / 流水线 / 发布。 */
+const bad = (rel: string, code: string): string[] => violationsOf(rel, importsOf(code));
+
+describe('依赖闸:cache/', () => {
+  it('允许:ports、util、fs/util、paths/guard(类型)、model/extract(解析器)', () => {
+    for (const s of [
+      '../ports/cache.js',
+      '../util/hash.js',
+      '../fs/util.js',
+      '../paths/guard.js',
+      '../model/extract.js',
+    ])
+      expect(bad('cache/candidate-cache.ts', `import x from '${s}';`), s).toEqual([]);
+  });
+  it('负例:cache/ 引 adapters / budget / approval / cli / pipeline / publish / evidence 仍红', () => {
+    for (const s of [
+      '../adapters/http-adapter.js',
+      '../budget/gate.js',
+      '../approval/gate.js',
+      '../cli/compose.js',
+      '../pipeline/pipeline.js',
+      '../publish/store.js',
+      '../evidence/verifier.js',
+    ])
+      expect(bad('cache/cached-extractor.ts', `import x from '${s}';`), s).toHaveLength(1);
+  });
+  it('负例:cache/ 引 node:fs / http 仍红(只经 FsPort)', () => {
+    expect(bad('cache/candidate-cache.ts', "import fs from 'node:fs';")).toHaveLength(1);
+    expect(bad('cache/candidate-cache.ts', "import h from 'node:http';")).toHaveLength(1);
+  });
+});
