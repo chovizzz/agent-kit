@@ -33,7 +33,7 @@ export function renderSkeleton(name: string, fixture: boolean, fixtureRoot: stri
   const todo = fixture ? '' : '    # TODO: 填写你的语料根目录(必须是已存在目录)\n';
   return [
     '# kw 配置骨架(第 1 块)。配置里只写环境变量名,不写密钥。',
-    'version: 1',
+    'version: 2',
     'project:',
     `  name: ${JSON.stringify(name)}`,
     '  language: zh',

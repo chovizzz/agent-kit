@@ -58,8 +58,8 @@ export type BudgetCfg = {
 };
 
 export type ValidatedConfig = {
-  kw_contract: 1;
-  version: 1;
+  kw_contract: 2;
+  version: 2;
   project: {
     name: string;
     language: 'zh' | 'en';

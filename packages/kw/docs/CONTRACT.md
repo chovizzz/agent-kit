@@ -1494,3 +1494,12 @@ verdict 封口后到达的旁路上报（`double_dispatch` 等）仍无处落账
 - `kw build` 结束（成功或失败）写 `D/eval/estimate-deviation-<build_id>.json`（0600，恰好六个键）；`estimated` 取构建前的 `--estimate` 同口径上界，`actual` 取账本里本构建 `settle.charged`（按对应 `reserve` 的用途归类，重试各计），`ratio = actual.total / estimated.total`（估算为 0 记 0，不出 NaN），`overrun_count` / `unknown_count` 取 `settle.reason`，`cache_hits` 取 `wirePipeline` 新增出口 `cacheStats()`（未装缓存 = 0）。
 - 失败路径（如抽取阶段预算耗尽 → `E_BUDGET_VETO` 退出码 4）同样写报告，写失败不盖掉原错误。stdout 增 `deviation_report`、`deviation_summary` 两个字段（`--json` 仍是单个 JSON）。估算取不到时不写报告（尽力而为，不影响构建）。
 - 锚点：M-DEV-REPORT（失败路径不写报告）、M-DEV-ACTUAL（`actual` 取账本 charged）。
+
+### 16.16 `kw_contract` 升到 2 的兼容策略（S2.8；只增，不改 16.1–16.15 与 §3.5 / §10.2 的原文）
+
+- 版本常量单一来源 `src/util/versions.ts`：`CONTRACT_VERSION = 2`（新写）、`READ_CONTRACT_VERSIONS = [1, 2]`（读侧）、`CONFIG_VERSION = 2`（配置）。上文 §3.5 / §10.2 等处示例里的 `"kw_contract": 1` 是 v1 的历史写法，读侧继续接受；新写一律为 2。
+- 新写：`MANIFEST.json`（`buildManifest`）与 `RELEASE.json`（Renderer）的 `kw_contract` 为 2；清单摘要与 `release_sha256` 照常覆盖该字段，因此 v1 / v2 文档摘要不同，已发布的 v1 物不被改写。
+- 读：快照清单与 `RELEASE.json` 的 `kw_contract` 只认数字 1 与 2（严格判定 `isReadableContractVersion`：0 / 3 / 字符串 "2" / 2.5 / null / 缺失 / 数组 / NaN 均拒）。快照 → `E_SNAPSHOT_MISMATCH{reason: manifest_shape}`；`RELEASE.json` → `E_RELEASE_TAMPERED{reason: release_json_kw_contract}`。读出值保持原样（不升级改写）；v1 与 v2 同内容读入后除 `kw_contract` 外逐字段相等。以 v1 为 current / previous 的下一次构建照常发布，新发布物写 2。
+- 配置：`kw.yaml` 的 `version` 只接受 2；为 1 → `E_CONFIG{path: version, reason: unsupported_v1_migrate_set_version_2}`（迁移 = 把 `version: 1` 改为 `version: 2`，其余字段无变化）；其余值 → `E_CONFIG{reason: must_be_2}`；缺失 → `E_CONFIG{reason: required}`。`kw init` 骨架写 `version: 2`。
+- 缓存键含 `contract_version`：升到 2 后旧（v1）抽取缓存条目自然失效（重新抽取一次，不是错误）。
+- 锚点：M-CONTRACT-READ-SET（读集合）、M-CONTRACT-WRITE-2（`buildManifest` 新写版本）、M-CONTRACT-CONFIG-ONLY-2（配置只接受 2）。见证：`test/contract/versions.test.ts`、`test/net/build-e2e.test.ts`（C7.3）。

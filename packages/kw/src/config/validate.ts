@@ -8,6 +8,7 @@ import { isValidGlob } from '../source/glob.js';
 import { openAuthorized } from '../source/whitelist.js';
 import type { WlSource } from '../source/whitelist.js';
 import { CLI_ACCOUNT } from '../util/cli-dest.js';
+import { CONFIG_VERSION, CONTRACT_VERSION } from '../util/versions.js';
 import { normalizeEndpoint } from '../util/endpoint.js';
 import { compileSafeRegex } from '../util/regex.js';
 import type { Approval, EntityTypeCfg, ValidatedConfig, ValidatedSource } from './types.js';
@@ -490,7 +491,9 @@ export async function validateConfig(text: string, deps: ValidateDeps): Promise<
   for (const req of ['version', 'project', 'sources', 'egress', 'model'] as const) {
     if (top[req] === undefined) bad(req, 'required');
   }
-  if (top['version'] !== 1) bad('version', 'must_be_1');
+  // MUTATION-ANCHOR: M-CONTRACT-CONFIG-ONLY-2
+  if (top['version'] === 1) bad('version', 'unsupported_v1_migrate_set_version_2');
+  if (top['version'] !== CONFIG_VERSION) bad('version', 'must_be_2');
 
   // project
   const pr = asObj(top['project'], 'project');
@@ -865,8 +868,8 @@ export async function validateConfig(text: string, deps: ValidateDeps): Promise<
 
   const hints = { source_not_allowed: sources.filter((s) => !s.allowed).map((s) => s.id) };
   return {
-    kw_contract: 1,
-    version: 1,
+    kw_contract: CONTRACT_VERSION,
+    version: CONFIG_VERSION,
     project: { name, language, corpus, entity_types },
     paths: { data_dir: realData, allow_inside_git },
     sources,
