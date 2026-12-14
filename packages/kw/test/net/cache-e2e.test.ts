@@ -76,11 +76,12 @@ async function wire(kind: Kind, endpoint: string, envEndpoint = endpoint) {
   };
   const approved = await approveAndConstruct(cfg, cli.host);
   cli.mem.mkdirp(`${cfg.paths.data_dir}/ledger`, 0o700); // 真构建由流水线建好;这里只绕过 runBuild
-  const { deps } = wirePipeline(cfg, cli.host, approved, 'b-1');
+  const { deps, cacheStats } = wirePipeline(cfg, cli.host, approved, 'b-1');
   const env = (cli.host as { env: Record<string, string> }).env;
   return {
     deps,
     env,
+    cacheStats,
     stats: () => (deps.extractor as unknown as { cacheStats: CacheStats }).cacheStats,
   };
 }
@@ -100,6 +101,16 @@ describe.each(['gateway', 'claude-api'] as const)('%s:抽取缓存 × 真装配'
     expect(A.requests).toHaveLength(1);
     expect(r2.kind === 'ok' && r2.candidates.map((c) => c.chunk_id)).toEqual(['c-2']);
     expect(w.stats()).toMatchObject({ hits: 1, misses: 1, writes: 1 });
+  });
+
+  it('S2.7 wirePipeline 的 cacheStats 出口:返回装饰层的同一份计数(命中 +1 随之可见),供偏差报告取 cache_hits', async () => {
+    const A = await stub(kind);
+    const w = await wire(kind, A.origin);
+    expect(w.cacheStats()?.hits).toBe(0);
+    await w.deps.extractor.extract(chunk('c-1'));
+    await w.deps.extractor.extract(chunk('c-2'));
+    expect(w.cacheStats()).toBe(w.stats());
+    expect(w.cacheStats()?.hits).toBe(1);
   });
 
   it('键含目的地:env 改投未批准的 B -> 不读旧缓存(bypass 不命中),审批拒绝,A / B 都不再收到任何字节', async () => {
