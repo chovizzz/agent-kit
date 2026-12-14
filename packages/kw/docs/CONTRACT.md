@@ -1503,3 +1503,10 @@ verdict 封口后到达的旁路上报（`double_dispatch` 等）仍无处落账
 - 配置：`kw.yaml` 的 `version` 只接受 2；为 1 → `E_CONFIG{path: version, reason: unsupported_v1_migrate_set_version_2}`（迁移 = 把 `version: 1` 改为 `version: 2`，其余字段无变化）；其余值 → `E_CONFIG{reason: must_be_2}`；缺失 → `E_CONFIG{reason: required}`。`kw init` 骨架写 `version: 2`。
 - 缓存键含 `contract_version`：升到 2 后旧（v1）抽取缓存条目自然失效（重新抽取一次，不是错误）。
 - 锚点：M-CONTRACT-READ-SET（读集合）、M-CONTRACT-WRITE-2（`buildManifest` 新写版本）、M-CONTRACT-CONFIG-ONLY-2（配置只接受 2）。见证：`test/contract/versions.test.ts`、`test/net/build-e2e.test.ts`（C7.3）。
+
+### 16.17 整分支自查订正（S2.8；只增，收紧 16.2 / 16.6 / 16.14 的边界）
+
+- 端点端口 0 一律拒（`normalizeEndpoint` 返回 null）：Node 的 `http(s).request` 把 0 当缺省端口回落到 80 / 443，会使审批绑定与实际连接目标不一致。
+- `verifyQualityReport` 增判：报告的 `prompt_version` 必须等于 `FREEZE.json` 的 `judge_prompt_version`（不等 → 原因 `prompt_version_mismatch`，PASS 条件之一）；`run_at` 与 `frozen_at` 按真实 UTC 日历校验（拒 `2026-99-99`、`2026-02-31`、`T:Z`、小时 > 23）。
+- 配置：`claude-cli` 半填 `model.cli`（只给 `executable_env` 或只给 `version`）与完全不写 `model.cli` 同一优先级——先过 X4（`corpus: real` → `E_ADAPTER_EXPERIMENTAL`），之后才以 `E_CONFIG_HALF` 点名缺项。
+- 锚点：M-QG-PROMPT-VERSION（`verifyQualityReport` 不比对 `prompt_version`）、M-ENDPOINT-PORT0（`normalizeEndpoint` 放行端口 0）。

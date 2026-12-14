@@ -108,6 +108,7 @@ export function verifyQualityReport(
   // MUTATION-ANCHOR: M-QG-FREEZE-HASH(不核冻结摘要 / 计数 / 阈值)
   if (r['pairs_sha256'] !== freeze.pairs_sha256) reasons.push('pairs_sha256_mismatch');
   // 报告必须出自冻结时登记的判定提示词版本(换提示词后旧报告不得复用)
+  // MUTATION-ANCHOR: M-QG-PROMPT-VERSION
   if (r['prompt_version'] !== freeze.judge_prompt_version) reasons.push('prompt_version_mismatch');
   if (r['n_unsupported'] !== counts.n_unsupported) reasons.push('n_unsupported_mismatch');
   if (r['n_supported'] !== counts.n_supported) reasons.push('n_supported_mismatch');
