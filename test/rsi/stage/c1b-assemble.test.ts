@@ -51,6 +51,10 @@ describe('production_capability_table_matches_delivered', () => {
       'facts_provider_complete',
       'fp_key',
       'creation_ready_real',
+      // CAP-B(W0-46 占位):三个存储核键在两处生产装配里真接线(`reconcile` 注入 + 调用计数验收见 `capb/capb-wiring.test.ts`)
+      'effects_ledger_write',
+      'audit_appender',
+      'audit_compaction',
     ]);
     // pin 住完整键列表(新增键必须在此显式登记;D3b 加 gitdir_tight / gitpath_wired,D3a 加 purge_personal_rewrite)
     expect([...RSI_ASSEMBLY_CAPS]).toContain('gitdir_tight');
@@ -64,7 +68,10 @@ describe('production_capability_table_matches_delivered', () => {
     for (const k of RSI_ASSEMBLY_CAPS)
       expect(PRODUCTION_CAPABILITY_TABLE[k], k).toBe(DELIVERED.has(k));
     expect([...wiredFromTable()].sort()).toEqual([
+      'audit_appender',
+      'audit_compaction',
       'creation_ready_real',
+      'effects_ledger_write',
       'facts_provider_complete',
       'fp_key',
       'gitdir_tight',
@@ -79,8 +86,11 @@ describe('production_capability_table_matches_delivered', () => {
   it('wiredFromTable 的变异对照:把某个键置真就会出现在集合里(表是读出能力的唯一来源)', () => {
     const t = { ...PRODUCTION_CAPABILITY_TABLE, audit_sweep: true };
     expect([...wiredFromTable(t)].sort()).toEqual([
+      'audit_appender',
+      'audit_compaction',
       'audit_sweep',
       'creation_ready_real',
+      'effects_ledger_write',
       'facts_provider_complete',
       'fp_key',
       'gitdir_tight',

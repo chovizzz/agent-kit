@@ -346,7 +346,11 @@ describe('D3c 架构门', () => {
         .sort(),
     ).toEqual([
       // D3d(W0-40第 7 条)迁移:`assemble-growth.ts` 注入后三键置真(依据:契约把置真绑定到注入它的提交);其余真假集合不变
+      // CAP-B(W0-46 占位):`audit_appender` / `audit_compaction` / `effects_ledger_write` 在两处装配点真接线后置真(`capb/capb-wiring.test.ts`)
+      'audit_appender',
+      'audit_compaction',
       'creation_ready_real',
+      'effects_ledger_write',
       'facts_provider_complete',
       'fp_key',
       'gitdir_tight',

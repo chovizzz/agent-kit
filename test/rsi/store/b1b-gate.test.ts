@@ -41,7 +41,10 @@ describe('RSI_PHASE_REQUIRES(相位 → 必备能力)', () => {
   it('生产惰性:相位常量 0、生产装配只注入已交付的 worker_safety_skeleton / taint_scan / gitdir_tight / gitpath_wired(D3b);当前相位无缺口(提相位前恒成立)', () => {
     expect(RSI_AUTO_PHASE).toBe(0);
     expect([...RSI_PRODUCTION_WIRED_CAPS].sort()).toEqual([
+      'audit_appender',
+      'audit_compaction',
       'creation_ready_real',
+      'effects_ledger_write',
       'facts_provider_complete',
       'fp_key',
       'gitdir_tight',
@@ -59,7 +62,11 @@ describe('RSI_PHASE_REQUIRES(相位 → 必备能力)', () => {
   it('phase_raise_blocked_without_near_fp_producer:相位提到 V1a 而生产装配未注入能力 → 缺 near_fp_producer 等,assertPhaseCaps 抛 PhaseCapsMissingError', () => {
     const missing = missingPhaseCaps(V1A);
     expect(missing).toContain('near_fp_producer');
-    expect(missing).toContain('effects_ledger_write');
+    // CAP-B:`effects_ledger_write` 等三键已真接线、不再缺;换成仍未接线的键(缺口集合的精确相等断言保留在下一行,不放宽)
+    expect(missing).toContain('audit_sweep');
+    for (const k of ['effects_ledger_write', 'audit_appender', 'audit_compaction'] as const) {
+      expect(missing).not.toContain(k);
+    }
     // 已交付的两项(worker_safety_skeleton / taint_scan)不再缺;其余全缺
     expect(missing).toEqual(RSI_ASSEMBLY_CAPS.filter((c) => !RSI_PRODUCTION_WIRED_CAPS.has(c)));
     try {

@@ -128,6 +128,7 @@ import { taintNewlyExcludedReportWith } from './services/taint.js';
 import { parseRsiStateDoc } from './state.js';
 import { compactorOf } from './store/compactor.js';
 import { createReconcileSource } from './store/reconcile-source.js';
+import { snapshotRecordsPort } from './store/records-snapshot.js';
 import { safeStoreFs } from './store/fs-port.js';
 import type { LockCap, SealRegion } from './store/ports.js';
 import { newRoundFacts, type RoundFacts } from './personal/growth/round-facts.js';
@@ -582,14 +583,18 @@ export function makeRoundAssembly(
         ? { canAttachReleaseGate: raw.canAttachReleaseGate.bind(raw) }
         : {}),
     };
+    // 权威记录读口先于存储核建好:`reconcile` 要读它(水位线之下 replay 的权威事件取回;缺省 = `sealed_unknown_event`,所以必须注入)。
+    // 用纯读读口(W0-46:replay 对账零写入;bootstrap_pending / 非 ok 经 `createReconcileSource` 一律抛 `store_io`,不以空集通过)
+    // `resolve` 的读口包单次装配快照(一个回合一个 kit:多条待 replay 行共用一次读,失败连同失败固定;不跨回合缓存);压缩器的源另走 `k.auth`(每次调用重读)
+    const pure = personalRepoPureReader(repoDeps, locks);
+    const auth = personalRepoStore(repoDeps, locks);
     const store = assembleRsiStore({
       fs: safeStoreFs(io, rsiDir),
       rsi: fullRsiHandle(ctx.lock), // 与 taint 续做同口径:不是完整句柄 = fail-closed(不靠转型蒙混)
       personal: personalCap,
       clock: ctx.now,
+      reconcile: createReconcileSource({ records: snapshotRecordsPort(pure) }),
     });
-    const auth = personalRepoStore(repoDeps, locks);
-    const pure = personalRepoPureReader(repoDeps, locks);
     const layers = newLayerRecorder();
     const keyedEffects = legacyKeyedEffects({
       sink: store.sink,
