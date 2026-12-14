@@ -1,0 +1,159 @@
+{
+  "responses": [
+    {
+      "match": {
+        "purpose": "extract",
+        "user_contains": "file: docs/orion.md"
+      },
+      "steps": [
+        {
+          "ok": {
+            "text": "{\"candidates\":[{\"quote\":\"Orion status: planning since the offsite.\",\"statement_type\":\"status\",\"entity_type\":\"task\",\"entity_key\":\"Orion\",\"attribute\":\"status\",\"value\":\"planning\",\"statement\":\"Orion is planning\",\"effective_claimed\":true},{\"quote\":\"Orion owner: Priya leads Orion.\",\"statement_type\":\"status\",\"entity_type\":\"task\",\"entity_key\":\"Orion\",\"attribute\":\"owner\",\"value\":\"Priya\",\"statement\":\"Priya owns Orion\",\"effective_claimed\":true}]}"
+          }
+        }
+      ]
+    },
+    {
+      "match": {
+        "purpose": "extract",
+        "user_contains": "file: docs/pulsar-a.md"
+      },
+      "steps": [
+        {
+          "ok": {
+            "text": "{\"candidates\":[{\"quote\":\"Pulsar owner: Quinn runs Pulsar.\",\"statement_type\":\"status\",\"entity_type\":\"task\",\"entity_key\":\"Pulsar\",\"attribute\":\"owner\",\"value\":\"Quinn\",\"statement\":\"Quinn owns Pulsar\",\"effective_claimed\":true}]}"
+          }
+        }
+      ]
+    },
+    {
+      "match": {
+        "purpose": "extract",
+        "user_contains": "file: docs/pulsar-b.md"
+      },
+      "steps": [
+        {
+          "ok": {
+            "text": "{\"candidates\":[{\"quote\":\"Pulsar owner: Rosa runs Pulsar.\",\"statement_type\":\"status\",\"entity_type\":\"task\",\"entity_key\":\"Pulsar\",\"attribute\":\"owner\",\"value\":\"Rosa\",\"statement\":\"Rosa owns Pulsar\",\"effective_claimed\":true}]}"
+          }
+        }
+      ]
+    },
+    {
+      "match": {
+        "purpose": "extract",
+        "user_contains": "file: docs/quasar-old.md"
+      },
+      "steps": [
+        {
+          "ok": {
+            "text": "{\"candidates\":[{\"quote\":\"Quasar status: pilot phase.\",\"statement_type\":\"status\",\"entity_type\":\"task\",\"entity_key\":\"Quasar\",\"attribute\":\"status\",\"value\":\"pilot\",\"statement\":\"Quasar is in pilot\",\"effective_claimed\":true}]}"
+          }
+        }
+      ]
+    },
+    {
+      "match": {
+        "purpose": "extract",
+        "user_contains": "file: docs/quasar-new.md"
+      },
+      "steps": [
+        {
+          "ok": {
+            "text": "{\"candidates\":[{\"quote\":\"Quasar moved from pilot to launched on 2026-04-10.\",\"statement_type\":\"status\",\"entity_type\":\"task\",\"entity_key\":\"Quasar\",\"attribute\":\"status\",\"value\":\"launched\",\"statement\":\"Quasar launched\",\"effective_claimed\":true,\"effective_date\":\"2026-04-10\",\"supersedes\":{\"target_value\":\"pilot\",\"quote\":\"from pilot\"}}]}"
+          }
+        }
+      ]
+    },
+    {
+      "match": {
+        "purpose": "extract",
+        "user_contains": "file: docs/helix-a.md"
+      },
+      "steps": [
+        {
+          "ok": {
+            "text": "{\"candidates\":[{\"quote\":\"Helix deadline: 2026-10-01 per plan A.\",\"statement_type\":\"status\",\"entity_type\":\"task\",\"entity_key\":\"Helix\",\"attribute\":\"deadline\",\"value\":\"2026-10-01\",\"statement\":\"Helix deadline A\",\"effective_claimed\":true}]}"
+          }
+        }
+      ]
+    },
+    {
+      "match": {
+        "purpose": "extract",
+        "user_contains": "file: docs/helix-b.md"
+      },
+      "steps": [
+        {
+          "ok": {
+            "text": "{\"candidates\":[{\"quote\":\"Helix deadline: 2026-10-15 per plan B.\",\"statement_type\":\"status\",\"entity_type\":\"task\",\"entity_key\":\"Helix\",\"attribute\":\"deadline\",\"value\":\"2026-10-15\",\"statement\":\"Helix deadline B\",\"effective_claimed\":true}]}"
+          }
+        }
+      ]
+    },
+    {
+      "match": {
+        "purpose": "extract",
+        "user_contains": "file: docs/nova.md"
+      },
+      "steps": [
+        {
+          "ok": {
+            "text": "{\"candidates\":[{\"quote\":\"Nova deadline \\u8349\\u6848: 2026-11-15\",\"statement_type\":\"status\",\"entity_type\":\"task\",\"entity_key\":\"Nova\",\"attribute\":\"deadline\",\"value\":\"2026-11-15\",\"statement\":\"Nova deadline is set\",\"effective_claimed\":true}]}"
+          }
+        }
+      ]
+    },
+    {
+      "match": {
+        "purpose": "extract",
+        "user_contains": "file: records/tasks.json"
+      },
+      "steps": [
+        {
+          "ok": {
+            "text": "{\"candidates\":[{\"quote\":\"archived\",\"statement_type\":\"status\",\"entity_type\":\"task\",\"entity_key\":\"Vega\",\"attribute\":\"status\",\"value\":\"archived\",\"statement\":\"Vega is archived\",\"effective_claimed\":true,\"field\":{\"kind\":\"json\",\"record_index\":0,\"pointer\":\"/status\"}}]}"
+          }
+        }
+      ]
+    },
+    {
+      "match": {
+        "purpose": "extract",
+        "user_contains": "file: records/owners.json"
+      },
+      "steps": [
+        {
+          "ok": {
+            "text": "{\"candidates\":[{\"quote\":\"Samuel\",\"statement_type\":\"status\",\"entity_type\":\"task\",\"entity_key\":\"Lyra\",\"attribute\":\"owner\",\"value\":\"Samuel\",\"statement\":\"Sam owns Lyra\",\"effective_claimed\":true,\"field\":{\"kind\":\"json\",\"record_index\":0,\"pointer\":\"/owner\"}}]}"
+          }
+        }
+      ]
+    },
+    {
+      "match": {
+        "purpose": "extract",
+        "user_contains": "file: tables/deadlines.csv"
+      },
+      "steps": [
+        {
+          "ok": {
+            "text": "{\"candidates\":[{\"quote\":\"2026-08-20\",\"statement_type\":\"status\",\"entity_type\":\"task\",\"entity_key\":\"Vega\",\"attribute\":\"deadline\",\"value\":\"2026-08-20\",\"statement\":\"Vega is due\",\"effective_claimed\":true,\"field\":{\"kind\":\"csv\",\"record_index\":0,\"column\":1}}]}"
+          }
+        }
+      ]
+    },
+    {
+      "match": {
+        "purpose": "curate"
+      },
+      "steps": [
+        {
+          "ok": {
+            "text": "{\"order\":[]}"
+          }
+        }
+      ]
+    }
+  ]
+}

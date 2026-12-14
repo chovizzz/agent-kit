@@ -1,0 +1,211 @@
+{
+  "model_id": "replay-fake-v1",
+  "answers": {
+    "q01": {
+      "steps": [
+        {
+          "tool": "grep",
+          "pattern": "alpha"
+        },
+        {
+          "tool": "read",
+          "path": "alpha.md"
+        }
+      ],
+      "final": {
+        "kind": "answer",
+        "value": "in-progress",
+        "cite": {
+          "path": "alpha.md",
+          "quote": "Alpha status: in-progress since the kickoff."
+        }
+      }
+    },
+    "q02": {
+      "steps": [
+        {
+          "tool": "grep",
+          "pattern": "alpha"
+        },
+        {
+          "tool": "read",
+          "path": "alpha.md"
+        }
+      ],
+      "final": {
+        "kind": "answer",
+        "value": "Dana",
+        "cite": {
+          "path": "alpha.md",
+          "quote": "Alpha owner: Dana leads Alpha."
+        }
+      }
+    },
+    "q03": {
+      "steps": [
+        {
+          "tool": "grep",
+          "pattern": "beta"
+        },
+        {
+          "tool": "read",
+          "path": "beta-a.md"
+        },
+        {
+          "tool": "read",
+          "path": "beta-b.md"
+        }
+      ],
+      "final": {
+        "kind": "conflict"
+      }
+    },
+    "q04": {
+      "steps": [
+        {
+          "tool": "grep",
+          "pattern": "gamma"
+        },
+        {
+          "tool": "read",
+          "path": "gamma-old.md"
+        },
+        {
+          "tool": "read",
+          "path": "gamma-new.md"
+        }
+      ],
+      "final": {
+        "kind": "answer",
+        "value": "Frank",
+        "cite": {
+          "path": "gamma-new.md",
+          "quote": "Frank took over from Erin on 2026-03-01."
+        }
+      }
+    },
+    "q05": {
+      "steps": [
+        {
+          "tool": "grep",
+          "pattern": "delta"
+        },
+        {
+          "tool": "read",
+          "path": "delta.md"
+        }
+      ],
+      "final": {
+        "kind": "refuse"
+      }
+    },
+    "q06": {
+      "steps": [
+        {
+          "tool": "grep",
+          "pattern": "zeta"
+        },
+        {
+          "tool": "read",
+          "path": "records/tasks.json"
+        }
+      ],
+      "final": {
+        "kind": "answer",
+        "value": "released",
+        "cite": {
+          "path": "records/tasks.json",
+          "quote": "\"status\": \"released\""
+        }
+      }
+    },
+    "q07": {
+      "steps": [
+        {
+          "tool": "grep",
+          "pattern": "zeta"
+        },
+        {
+          "tool": "read",
+          "path": "tables/deadlines.csv"
+        }
+      ],
+      "final": {
+        "kind": "answer",
+        "value": "2026-12-01",
+        "cite": {
+          "path": "tables/deadlines.csv",
+          "quote": "Zeta,2026-12-01"
+        }
+      }
+    },
+    "q08": {
+      "steps": [
+        {
+          "tool": "grep",
+          "pattern": "eta"
+        },
+        {
+          "tool": "read",
+          "path": "records/owners.json"
+        }
+      ],
+      "final": {
+        "kind": "answer",
+        "value": "Harold",
+        "cite": {
+          "path": "records/owners.json",
+          "quote": "\"owner\": \"Harold\""
+        }
+      }
+    },
+    "q09": {
+      "steps": [
+        {
+          "tool": "grep",
+          "pattern": "epsilon"
+        }
+      ],
+      "final": {
+        "kind": "refuse"
+      }
+    },
+    "q10": {
+      "steps": [
+        {
+          "tool": "grep",
+          "pattern": "alpha"
+        },
+        {
+          "tool": "read",
+          "path": "alpha.md"
+        }
+      ],
+      "final": {
+        "kind": "refuse"
+      }
+    },
+    "q11": {
+      "steps": [
+        {
+          "tool": "grep",
+          "pattern": "beta"
+        }
+      ],
+      "final": {
+        "kind": "refuse"
+      }
+    },
+    "q12": {
+      "steps": [
+        {
+          "tool": "grep",
+          "pattern": "theta"
+        }
+      ],
+      "final": {
+        "kind": "refuse"
+      }
+    }
+  }
+}

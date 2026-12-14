@@ -97,7 +97,7 @@ function decodeToken(kind: 'json' | 'csv', token: Uint8Array): string | null {
  * md:字节区间解码;json / csv:先把 `value_span` 的原始 token 按格式解码,再取 `dec`(解码值上的 code point 区间)。
  * 子串语义不变(§13.4),只修「原始 token 与解码值不同域」的误拒 / 误过。locator 形状不符一律不成立。
  */
-async function citationHolds(
+export async function citationHolds(
   ev: Record<string, unknown>,
   value: string,
   bytes: SnapshotBytes,
@@ -131,8 +131,18 @@ export async function answerFromWiki(
   q: Question,
   bytes: SnapshotBytes,
 ): Promise<Actual> {
+  return (await answerWithEvidence(view, q, bytes)).actual;
+}
+
+/** 同 `answerFromWiki`,另返回答案所依的原始证据记录(KW4:判分侧据此独立重解析,不信 `citationOk` 自报)。 */
+export async function answerWithEvidence(
+  view: WikiView,
+  q: Question,
+  bytes: SnapshotBytes,
+): Promise<{ actual: Actual; evidence: ReadonlyArray<Record<string, unknown>> }> {
+  const none = (actual: Actual): { actual: Actual; evidence: [] } => ({ actual, evidence: [] });
   const fk = q.expect.fact_key === undefined ? null : parseFactKey(q.expect.fact_key);
-  if (fk === null) return { kind: 'refuse', factPresent: false };
+  if (fk === null) return none({ kind: 'refuse', factPresent: false });
   const idx = parseFactsIndex((await view.readPage('facts.json')).text);
   const want = `k:${normalizeKey(fk.key)}`;
   const ids = Object.keys(idx.facts)
@@ -142,12 +152,15 @@ export async function answerFromWiki(
     })
     .sort();
   const id = ids[0];
-  if (id === undefined) return { kind: 'refuse', factPresent: false };
+  if (id === undefined) return none({ kind: 'refuse', factPresent: false });
   const rec = await view.readFact(id);
-  if (rec.outcome === 'conflict') return { kind: 'conflict', factPresent: true };
+  if (rec.outcome === 'conflict') return none({ kind: 'conflict', factPresent: true });
   const cur = rec.outcome === 'current' ? rec.rows.find((r) => r.status === 'current') : undefined;
-  if (cur === undefined) return { kind: 'refuse', factPresent: true };
+  if (cur === undefined) return none({ kind: 'refuse', factPresent: true });
   let ok = cur.evidence.length > 0;
   for (const ev of cur.evidence) ok = ok && (await citationHolds(ev, cur.value, bytes));
-  return { kind: 'answer', value: cur.value, citationOk: ok, factPresent: true };
+  return {
+    actual: { kind: 'answer', value: cur.value, citationOk: ok, factPresent: true },
+    evidence: cur.evidence as unknown as ReadonlyArray<Record<string, unknown>>,
+  };
 }

@@ -13,3 +13,5 @@ test/update/fixtures/
 # kw:合成夹具含故意写坏的 JSON/CSV/YAML,保持逐字节原样;契约文档(CONTRACT 等)是规范性文本,表格与行宽不交给 prettier 重排
 packages/kw/test/fixtures/
 packages/kw/docs/
+# kw 评测锁:规范 JSON(单行 + 结尾换行)按字节计摘要,`verifyFreeze` 自己拒绝非规范形态(比 prettier 更严);交给 prettier 重排会破坏锁
+packages/kw/examples/*/EVAL.lock.json
