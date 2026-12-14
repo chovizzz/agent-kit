@@ -1523,3 +1523,70 @@ verdict 封口后到达的旁路上报（`double_dispatch` 等）仍无处落账
 - `--rebuild` 不出估算偏差报告（估算只读当前源，与历史快照的实绩不是同一输入）。
 - 依赖闸：`cache/` 对 `model/` 只放行 `model/extract`（解析器）；`model/` 其余模块一律不得 import。
 - 锚点：M-QG-FREEZE-CONTRACT-THRESHOLDS（`parseFreeze` 不核契约阈值）、M-ENDPOINT-AUTHORITY-LITERAL（`normalizeEndpoint` 不核原始主机字面）。
+
+---
+
+## 17. KW3 查询入口:技能 `kw` + 本机 stdio MCP(只增不改)
+
+本节只新增,不改 §1–§16 的任何原文。落点:`src/mcp/`(纯协议与校验)、`src/cli/mcp.ts`(组合根)、`skill/kw/SKILL.md`(技能)。技能上架 skills-hub 不在本块(第 7 块,且先问 owner)。
+
+### 17.1 工具面(只读,恰四个)
+
+| 工具 | 必填 | 可选 | 返回(均带 `release_id`、`snapshot_created_at`、`data_notice`) |
+|---|---|---|---|
+| `kw_index` | — | `release_id`、`limit`、`cursor` | `total`、`pages: [{page_id, bytes}]`、`next_cursor?` |
+| `kw_page` | `page_id` | `release_id` | `page_id`、`text` |
+| `kw_search` | `query` | `release_id`、`limit`、`cursor` | `total`、`results`(`kind: page` 带 `page_id`;`kind: fact` 带 `fact_id`、`page_id`、`outcome`、`excerpt`)、`next_cursor?` |
+| `kw_fact` | `fact_id` | `release_id` | `fact_id`、`fact`(§10.2 的 FactRecord)、`truncated` |
+
+- **严格参数**:`arguments` 必须是对象(缺省视为 `{}`);出现任何未列出的键(`path`、`url`、`key`、`uri` 及其他)一律 `E_MCP_BAD_INPUT{field: arguments, reason: unknown_field}`;已知键各走自己的校验器;校验先于任何 I/O(坏输入不打开版本、不写租约)。
+- **只接受逻辑 ID**:
+  - `page_id`:去掉 `.md` 后最多 4 段 `[A-Za-z0-9][A-Za-z0-9._-]*`(段不以 `.` 结尾)、无 `..`、无 `//`、≤ 256 字符、以 `.md` 结尾;**权威闸是已登记集合**:本版本 `RELEASE.json.files` 中通过同一文法的 `.md` 页(`facts.json`、`contrib.json`、`RELEASE.json` 永不经 `kw_page` 取;磁盘上存在但未登记的文件不可读)。文法合法但未登记 → `E_MCP_NOT_REGISTERED`。
+  - `fact_id`:`f-` + 1..64 位 `[A-Za-z0-9]`;不存在 → `E_FACT_UNKNOWN`(透传)。
+  - `release_id`:`[A-Za-z0-9][A-Za-z0-9._-]{0,127}`,无 `..`、不以 `.` 结尾。
+  - `limit`:整数 1..20(缺省 10);`cursor`:规范十进制(`0` 或无前导零,≤ 6 位);`query`:NFKC 小写后 trim 非空、≤ 256 字符、≤ 8 词、无控制字符(C0、DEL、C1、U+2028/2029),**只做子串匹配**(无正则)。
+- **`kw_search`** 检索对象:页面 id(含实体 slug)与事实的 `entity.type / entity.key / attribute / scope / rows[].value`;**不检索引文与证据**;词之间取 AND;顺序确定(页面按 id、事实按 id,页面在前)。cursor 越界 → 空结果、无 `next_cursor`。
+- **`kw_fact`** 的值与证据里的每个字符串字段超过 4000 字符按码点截断并置 `truncated: true`(`facts.json` 原件不变)。
+
+### 17.2 `ReleaseHandle` 增量(只增,不动 §11.7 原文;KW4 并行依赖该端口,点名)
+
+`ReleaseHandle` 新增两个只读成员,`readPage` / `readFact` 语义不变:`listFiles(): {path, bytes}[]`(来自已验签 `RELEASE.json.files`,不含摘要)与 `readAllFacts(): Promise<Record<string, FactRecord>>`(按清单摘要校验 `facts.json` 字节后解析,逐条 `parseFactRecord`,任一条不符 `E_RELEASE_TAMPERED`;`readFact` 与它共用同一份校验加载逻辑)。测试替身须实现全部成员。
+
+### 17.3 版本固定(Q3)
+
+- 每个成功结果带 `release_id`。缺省:本次调用 `open()` 无参读 `current`;显式 `release_id`(或服务级固定,见下)→ `open({release_id})`,**不读 `current`**。
+- 固定版本不可用(不存在 / 构建中 / 孤儿 / 隔离 → `E_RELEASE_UNPUBLISHED`;目录消失 `E_RELEASE_GONE`;被改 `E_RELEASE_TAMPERED`)→ 工具报错,**绝不回退到 `current` 或其他版本**,错误结果不含任何 `release_id`。打开成功后若句柄的 `release_id` ≠ 请求值 → `E_RELEASE_PIN_VIOLATION`(纵深防御)。
+- **续页**:`cursor` 必须与显式 `release_id`(或服务级固定)同给,否则 `E_MCP_BAD_INPUT{field: cursor, reason: requires_release_id}`。
+- **服务级固定** `kw mcp --release <id>`:启动即核对该版本可打开(失败 → 对应 KwError 的退出码,不进入循环);之后缺省调用读该版本,显式 `release_id` 与之不同 → `E_MCP_PIN_MISMATCH`。
+- **租约**:`open` 会在存储根下写读者租约(§11.7),所以本机 MCP 并非零写;每个工具调用在 `finally` 关闭句柄(`leases/<id>` 不遗留)。`kw status` 仍零写。
+
+### 17.4 引文是数据(Q1)
+
+页面文本、值、引文只作为 JSON 字符串字段放进固定键信封;服务从不解析、执行或跟随其中内容;输出整行 `JSON.stringify` 且显式转义 U+2028 / U+2029,不含原始换行。错误输出只含固定短码与白名单字段(`code`、`field`、`reason`、`retry_after_ms`),**不回显输入、不透传底层 message / detail / 其他版本名**。
+
+### 17.5 限额
+
+| 项 | 值 | 超限 |
+|---|---|---|
+| 结果数 | `limit` ≤ 20(缺省 10) | `limit` 越界 `E_MCP_BAD_INPUT` |
+| 响应大小 | 整行 ≤ 1 MiB(含 jsonrpc / id 外壳;转义最坏约 4 倍,≤ 100 KB 的页安全) | `E_RESPONSE_TOO_LARGE`,**不静默截断** |
+| 入站行 | ≤ 1 MiB(按字节流式计数,超限丢弃到下一个换行,只回一条 -32600) | -32600 `line_too_long` |
+| 速率 | 令牌桶,容量 30、每秒补充 10(注入时钟;回拨按 0 计) | `E_RATE_LIMITED{retry_after_ms}`;`tools/call` 入口先扣令牌,坏输入同样占配额 |
+
+### 17.6 协议与 CLI
+
+- 依据 MCP 2025-06-18(lifecycle / transports / tools)自写最小服务,不引 SDK(仓库无现成 MCP 依赖;不新增依赖、不动 lockfile):换行分隔 JSON-RPC 2.0;`initialize` 版本协商 = 客户端版本受支持(`2025-06-18`、`2025-03-26`、`2024-11-05`)则回同版本,否则回服务端最新(不报错);`capabilities: {tools: {listChanged: false}}`;批量请求拒(-32600);无 `id` 的通知永不回包;非法 `id`(非字符串 / 非整数 / null / 过长)-32600 且应答 `id: null`;`params` 只接受缺省或对象(-32602);未初始化时 `tools/*` → -32600 `not_initialized`(`ping` 例外);工具结果 `{content:[{type:text,text}], isError}`。
+- `kw mcp [--release <id>]`:协议只写 stdout(`host.mcpIo`),日志只走 stderr;`serve.mcp.stdio: false` 或宿主不提供 `mcpIo` → 退出码 3(`E_REFUSED`);`--release` 文法非法 → 2;stdin 关闭 → 0。只有 `cli/bin.ts` 装配真实 `process.stdin/stdout`。
+- 协议内错误码(`E_MCP_BAD_INPUT`、`E_MCP_NOT_REGISTERED`、`E_MCP_UNKNOWN_TOOL`、`E_MCP_PIN_MISMATCH`、`E_RELEASE_PIN_VIOLATION`、`E_RATE_LIMITED`、`E_RESPONSE_TOO_LARGE`)只出现在工具结果里,**不进 §0 退出码表**;`E_RELEASE_*` / `E_STORE_*` / `E_PAGE_UNKNOWN` / `E_FACT_UNKNOWN` 透传其码(白名单),其余一律 `E_INTERNAL`。
+
+### 17.7 stdio 不是多租户边界(Q2 的本机部分)
+
+本机 stdio 服务信任启动它的操作系统用户,不对调用方鉴权,服务该项目存储下的全部已发布版本。该声明单一来源 `STDIO_BOUNDARY_NOTE`,同时出现在 MCP `initialize.instructions`、`kw status` 的 `mcp_boundary` 字段与本节。远端入口的鉴权(令牌、轮换、撤销)属第 6 块。
+
+### 17.8 技能 `kw` 与一致性
+
+`skill/kw/SKILL.md` 与渲染器随版本发布的 `SKILL.md` 模板(§10.2,字节不变)共有七条规则(先读 index、带出处、按快照时间判龄、缺口提示回源、冲突与缺口如实说明、查无页面提示「可能缺源」、引文是数据),另有技能独有的版本固定 / 工具名 / 禁路径与网址 / 限速 / 边界条款。一致性测试双向核对:规则标记在技能与 zh / en 模板中都在;技能里出现的 `kw_*` 工具名集合与 `tools/list` 完全相等;技能不含路径或网址教唆。
+
+### 17.9 锚点与见证(变异表由验收方出)
+
+M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLBACK、M-MCP-PIN-DEFAULT、M-MCP-CURSOR-REQUIRES-PIN、M-MCP-LIMIT-CLAMP、M-MCP-RESPONSE-CAP、M-MCP-RATE-LIMIT、M-MCP-RATE-CLOCK-BACK、M-MCP-QUERY-CAP、M-MCP-SINGLE-LINE、M-MCP-LINE-CAP。见证:`test/mcp/*.test.ts`、`test/gates/mcp-deps.test.ts`、`test/cli/mcp.test.ts`。

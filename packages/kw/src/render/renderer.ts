@@ -256,7 +256,7 @@ function factBlock(f: Fact, lang: Lang, notes: { evidence_folded: number }): str
   return out.join('\n');
 }
 
-function skillText(lang: Lang, releaseId: string, snapshotAt: string): string {
+export function skillText(lang: Lang, releaseId: string, snapshotAt: string): string {
   if (lang === 'zh')
     return [
       '# SKILL — 如何使用这份 wiki',

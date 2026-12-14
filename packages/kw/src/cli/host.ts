@@ -7,6 +7,7 @@ import type { SupportJudge } from '../ports/types.js';
 import type { HttpTransport } from '../ports/http.js';
 import type { ProcessRunner } from '../ports/process.js';
 import type { HttpAdapterFactory, HttpAdapterId } from '../adapters/registry.js';
+import type { StdioIo } from '../mcp/stdio.js';
 
 /** 适配器工厂(测试接缝:T7.11a 用计数工厂断言审批不符时「从未被调用」)。 */
 export type AdapterFactory = (a: {
@@ -37,6 +38,8 @@ export type CliHost = {
   toolRepoRoot: string;
   /** `examples/synthetic/` 的绝对路径(`kw init --fixture` 骨架指向它)。 */
   fixtureRoot: string;
+  /** `kw mcp` 的协议通道(stdin 行入、stdout 行出);缺省 = 本宿主不提供(命令退出码 3)。只有 bin.ts 装配真实流。 */
+  mcpIo?: StdioIo;
   stdout(text: string): void;
   stderr(text: string): void;
   proc: {
