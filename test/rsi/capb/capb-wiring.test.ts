@@ -83,7 +83,7 @@ const probe = vi.hoisted(() => ({
 vi.mock('../../../src/rsi/store/store.js', async (orig) => {
   const m = await orig<typeof import('../../../src/rsi/store/store.js')>();
   const wrap = <T extends object>(prefix: string, obj: T): T => {
-    const out: Record<string, unknown> = { ...obj };
+    const out: Record<string, unknown> = { ...(obj as Record<string, unknown>) };
     for (const [k, v] of Object.entries(obj)) {
       if (typeof v !== 'function') continue;
       out[k] = (...a: unknown[]): unknown => {
@@ -221,7 +221,9 @@ describe('CAP-B B:assembleRsiStore 的两处生产调用点都注入 reconcile(f
     ).toBe(true);
     // 对账源读的不是权威记录(假读口)= 红
     expect(
-      hasReconcile('assembleRsiStore({ reconcile: createReconcileSource({ records: fakeRecords }) })'),
+      hasReconcile(
+        'assembleRsiStore({ reconcile: createReconcileSource({ records: fakeRecords }) })',
+      ),
     ).toBe(false);
   });
 
