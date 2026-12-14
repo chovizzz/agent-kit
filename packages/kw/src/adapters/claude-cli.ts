@@ -48,7 +48,7 @@ export type ClaudeCliDeps = {
   onBypass?: BypassReport | undefined;
   runner: ProcessRunner;
   executable: string;
-  /** 空工作目录 / 空 HOME:由组合根创建并注入(本文件不读 process.env、不碰文件系统)。 */
+  /** 空工作目录 / 空 HOME:由组合根创建并注入(本文件不读进程环境、不碰文件系统)。 */
   workDir: string;
   homeDir: string;
   pathEnv: string;

@@ -5,7 +5,8 @@
  */
 export type CliAuditVerdict = { ok: false; reason: 'no_audit_format_accepted' };
 
-export function verifyCliAudit(_evidence: unknown): CliAuditVerdict {
+export function verifyCliAudit(evidence: unknown): CliAuditVerdict {
+  void evidence; // 本块不接受任何证据格式
   // MUTATION-ANCHOR: M-CLI-EXPERIMENTAL(任何放行 -> claude-cli 被当成可进真语料验收)
   return { ok: false, reason: 'no_audit_format_accepted' };
 }

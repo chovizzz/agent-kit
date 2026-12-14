@@ -162,10 +162,12 @@ describe('claude-cli:结果映射(逐条 fail-closed)与派发闸', () => {
     return e.adapter.call(e.req(), live);
   };
   it('用量缺失 / 非法 -> ok + unknown;is_error / 非 JSON / 非零退出 / 输出超限 / 启动失败 -> protocol_error;中止 -> timeout', async () => {
-    expect(await run(() => exited(okJson('t', undefined)))).toMatchObject({
-      kind: 'ok',
-      usage: { kind: 'unknown' },
-    });
+    expect(await run(() => exited(JSON.stringify({ is_error: false, result: 't' })))).toMatchObject(
+      {
+        kind: 'ok',
+        usage: { kind: 'unknown' },
+      },
+    );
     expect(
       await run(() => exited(okJson('t', { input_tokens: -1, output_tokens: 1 }))),
     ).toMatchObject({

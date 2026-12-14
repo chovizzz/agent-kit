@@ -41,7 +41,8 @@ export async function realCfg(
       approved_by: 'tester',
       approved_on: '2026-05-01',
     }));
-  const { fake: _fake, ...model } = cfg.model;
+  const model = { ...cfg.model };
+  delete model.fake;
   return {
     ...cfg,
     project: { ...cfg.project, corpus: over.corpus ?? 'fixture' },

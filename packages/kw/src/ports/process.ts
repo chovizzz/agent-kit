@@ -6,7 +6,7 @@ export type ProcessSpec = {
   file: string;
   args: readonly string[];
   cwd: string;
-  /** 完整环境(不继承 process.env)。 */
+  /** 完整环境(不继承宿主进程环境)。 */
   env: Readonly<Record<string, string>>;
   stdin: string;
   maxStdoutBytes: number;

@@ -1467,3 +1467,30 @@ verdict 封口后到达的旁路上报（`double_dispatch` 等）仍无处落账
 - **目的地现取**：键里的目的地每次 `extract` 从 `resolveDestination()` 现取；为空或不可规范化 → 绕过缓存（不读不写，计 `bypassed`），由管线按审批拒绝。
 - **统计出口**：`cacheStats = {hits, misses, corrupt, writes, write_failed, bypassed}`（S2.7 的偏差报告取 `hits`）；inner 的 `stats`（`denials` 读它）原样保留。
 - **新锚点**：M-CACHE-KEY-MODEL、M-CACHE-KEY-VERSIONS、M-CACHE-NO-BODY、M-CACHE-HIT-NOCALL、M-CACHE-REBIND、M-CACHE-ONLY-OK、M-CACHE-ONLY-OK-EXACT、M-CACHE-CORRUPT-MISS。
+
+### 16.13 `kw eval-judge` 实现订正（S2.5c；只增，不改 16.1–16.12）
+
+- 命令：`kw eval-judge --config <path>`（`--json` 同其他命令）。先读冻结对集（`examples/synthetic/judge-quality/` 的 `FREEZE.json`、`PAIRS.sha256`、`pairs.json`，三者互相核对；任何不符 → `E_EVAL_JUDGE_PAIRS`，**在构造适配器之前**），再构建前核对（审批 → 传输安全 → 凭据 → 才构造传输与适配器），然后经完整 `ModelPipeline`（预算 / 审批 / 账本全在）逐对判定。
+- 只允许 `gateway` / `claude-api`；`fake` / `claude-cli` → `E_ADAPTER_UNAVAILABLE`（fake 来源或实验适配器的报告不是放行线 4 证据）。
+- 审批范围：用途 `verify` × 类别 `synthetic-judge-eval`（`egress.approvals` 须显式覆盖；只有构建审批 → 退出码 3）。判定请求带的类别同口径。
+- 失败 ≠ 被拒：只有判定器返回 `ok` 的对才进「是否被拒」表；失败的对（协议错误 / 重试耗尽 / 策略拒绝 / 预算或审批拒绝）留空，`scorePairs` 按 fail-closed 记漏（unsupported）/ 误拒（supported）。
+- 报告 `D/eval/judge-quality-<run>.json`（0600，恰好 17 个键；不存 URL、凭据）；`verdict` 只按冻结阈值算；`endpoint_kind`（`loopback` / `remote`）由组合根按解析出的 origin 写入；`prompt_version` 取 `model/judge.ts: JUDGE_PROMPT_VERSION`，`wire_version` 取适配器的编解码常量。
+- 退出码：报告未通过 `verifyQualityReport`（阈值未过、来源为回环、自报与重算不符等）→ `E_EVAL_JUDGE_FAIL`（5，新码，只增）；stdout 先输出 `report_file / verdict / missed / false_rejected / recall / false_reject / tokens_charged / denied / accepted`。回环桩上跑出的报告必为 `accepted: false`（证明机制，不算放行线 4）。
+- 提示词：`JUDGE_PROMPT_VERSION = 'kw verify v1'`（= FREEZE 记录的版本）。**KW2 未经真模型调优**（无网关）；提示词文本由 `test/eval/judge-run.test.ts` 的文本摘要钉死（M-JUDGE-PROMPT-PIN）：改文本必须同时起新版本号并更新钉；`FREEZE.json` 不动。
+- 锚点：M-EVAL-FAIL-NOT-REJECT、M-JUDGE-PROMPT-PIN。
+
+### 16.14 claude-cli 实现订正（S2.6；只增）
+
+- 目的地固定（不可配置）：`adapter: claude-cli`、`endpoint: cli:claude`（不可连接的标记，`normalizeEndpoint` 原样接受，`splitEndpoint` 返回 null）、`account: local-cli`。审批须显式写这三项（fixture 语料；内置夹具审批不对它生效）。
+- 配置：`model.cli: {executable_env, version}`（仅 claude-cli；其余适配器带它 → `E_CONFIG`）、`model.api_key_env`、`model.models` 三者缺一 → `E_CONFIG_HALF`（X4 / X2 在先）；`endpoint_env` 对 claude-cli 无意义（被忽略）；`account` 仍 `not_for_adapter`。可执行文件路径取 `executable_env` 的值（须绝对路径，缺 → `E_ADAPTER_UNAVAILABLE`）；凭据缺 → `E_ADAPTER_CREDENTIAL`；都在构造 runner 之前。
+- 隔离（`adapters/claude-cli.ts`，经 `ProcessRunner` 端口）：固定旗标 `CLI_ISOLATION_ARGS`（`-p --output-format json --no-session-persistence --strict-mcp-config --mcp-config {"mcpServers":{}} --disable-slash-commands --tools ""`）、工作目录与 HOME 为 `D/cli-sandbox/{work,home}` 的空目录（PathGuard 创建）、环境白名单仅 `PATH / HOME / ANTHROPIC_API_KEY / CLAUDE_CODE_MAX_OUTPUT_TOKENS`、首次调用前 `--version` 首段必须等于配置的版本（否则 `protocol_error: cli_version_mismatch`，且不发请求）、user 文本只走 stdin（不进 argv）、stderr 丢弃。
+- **旗标集合未经官方文档逐项核实**（本块无网络）：以固定版本的 `claude --help` 为准，KW5 前真机核对；`cli-runner.ts` 的真 spawn 路径**未真机演练**（测试走注入替身）。
+- 恒实验：`CLAUDE_CLI_EXPERIMENTAL = true`；`kw status` 输出 `adapter_experimental: true`、`claude_cli_real_corpus_ready: false`、`experimental_note`；`kw build`（含 `--estimate`）摘要带 `experimental` 字段；`verifyCliAudit` 本块对任何输入返回 not ok（M-CLI-EXPERIMENTAL）。
+- 结果映射：用量两项均为非负安全整数才 exact，其余 unknown；`is_error` → `cli_error`；非 JSON / 形状不符 → `bad_response`；非零退出 → `cli_exit`；输出超限 → `body_too_large`；启动失败 → `cli_spawn`；中止 → `retryable{timeout}`；永不抛。
+- 锚点：M-CLI-EXPERIMENTAL、M-CLI-ISOLATION-ARGS（`CLI_ISOLATION_ARGS` 丢旗标 → `test/adapters/claude-cli.test.ts` 变红）。
+
+### 16.15 偏差报告实现订正（S2.7；只增）
+
+- `kw build` 结束（成功或失败）写 `D/eval/estimate-deviation-<build_id>.json`（0600，恰好六个键）；`estimated` 取构建前的 `--estimate` 同口径上界，`actual` 取账本里本构建 `settle.charged`（按对应 `reserve` 的用途归类，重试各计），`ratio = actual.total / estimated.total`（估算为 0 记 0，不出 NaN），`overrun_count` / `unknown_count` 取 `settle.reason`，`cache_hits` 取 `wirePipeline` 新增出口 `cacheStats()`（未装缓存 = 0）。
+- 失败路径（如抽取阶段预算耗尽 → `E_BUDGET_VETO` 退出码 4）同样写报告，写失败不盖掉原错误。stdout 增 `deviation_report`、`deviation_summary` 两个字段（`--json` 仍是单个 JSON）。估算取不到时不写报告（尽力而为，不影响构建）。
+- 锚点：M-DEV-REPORT（失败路径不写报告）、M-DEV-ACTUAL（`actual` 取账本 charged）。
