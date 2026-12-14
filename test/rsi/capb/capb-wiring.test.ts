@@ -1014,12 +1014,11 @@ describe('CAP-B D:worker 路(真 assembleWorkerStage + 真存储核)', () => {
       if (loosened) return;
       loosened = true;
       // 写入闸在 KIT_REAL_HOME_OVERRIDE 生效时拒绝「仓库根在 HOME 之上」的 ctx:放宽权限的这一下临时摘掉覆盖(夹具层面的写;生产代码不受影响),随即还原
-      const saved = process.env['KIT_REAL_HOME_OVERRIDE'];
-      delete process.env['KIT_REAL_HOME_OVERRIDE'];
+      vi.unstubAllEnvs();
       try {
         await chmod(e.w.s.f.fx, dotGit, 0o755);
       } finally {
-        if (saved !== undefined) process.env['KIT_REAL_HOME_OVERRIDE'] = saved;
+        vi.stubEnv('KIT_REAL_HOME_OVERRIDE', e.home);
       }
     };
     let firstMode = -1;
