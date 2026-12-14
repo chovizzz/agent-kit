@@ -89,8 +89,10 @@ import type {
  *  - `gitpath_wired`(D3b):命令面生产组装的只读 git 路径缺省 = `resolveWiredGitPath()`(只在 `gitdir_tight` 为真时解析);
  *  - `effects_ledger_write` / `audit_appender` / `audit_compaction`(CAP-B,W0-46 占位):两处生产装配(命令 `assemble-write.ts` / worker `assemble-personal.ts`)的存储核都已注入,
  *    且带 `reconcile`(水位线之下 replay 的权威事件取回 = 同一份权威记录的 `createReconcileSource`);账 / 追加器 / 压缩器真被副作用路径调用,证据见 `test/rsi/capb/capb-wiring.test.ts`;
+ *  - `audit_sweep` / `recovery_scan`(CAP-AS,W0-47 占位):worker S1 第 6 步 `auditSweep`(`store/audit-sweep.ts`:权威记录 W 之后的转移条目对账审计文件、缺行按键补追加;保护标记行仍只随终态批次落)已注入 `BothPorts`;
+ *    `recovery_scan` = S1 终态效果恢复(`recoverTerminalEffects`)+ 审计派生扫描,二者都被个人轮真调用(证据见 `test/rsi/capas/capas-wiring.test.ts`);
  *  - `ledger_consume_ingest` / `ledger_consume_g4`(CAP-LC,W0-49 占位):digest 生产入口注入冷却端口(读账)、命令装配提供 `consumers`(由这两键推导)、worker G4 读账;证据见 `test/rsi/capl/`;
- *  - 其余(审计补扫 / 恢复扫描 / 增长存储守卫 / 全产生者盖戳 / 近似指纹产生方)在 D 及之后,全部为假 → 相位提升 PR 在齐全前必红。
+ *  - 其余(增长存储守卫 / 全产生者盖戳 / 近似指纹产生方)在 D 及之后,全部为假 → 相位提升 PR 在齐全前必红。
  */
 export const PRODUCTION_CAPABILITY_TABLE: Readonly<Record<RsiAssemblyCap, boolean>> = Object.freeze(
   {
@@ -99,8 +101,9 @@ export const PRODUCTION_CAPABILITY_TABLE: Readonly<Record<RsiAssemblyCap, boolea
     audit_appender: true,
     audit_compaction: true,
     worker_safety_skeleton: true,
-    audit_sweep: false,
-    recovery_scan: false,
+    // CAP-AS(W0-47 占位):审计派生扫描(S1 第 6 步,`assemble-personal.ts` 的 `auditSweep` 适配器)与恢复扫描(= S1 终态效果恢复 + 审计派生扫描)真接线;调用计数验收见 `capas/capas-wiring.test.ts`
+    audit_sweep: true,
+    recovery_scan: true,
     taint_scan: true,
     growth_storage_guard: false,
     seal_stamp_all_producers: false,

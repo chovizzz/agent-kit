@@ -15,7 +15,10 @@ import {
   type OpenOutcome,
 } from '../../../src/rsi/personal/steps/repo-recover.js';
 import { runS1 } from '../../../src/rsi/personal/steps/s1-recover.js';
-import { START_ROLLBACK_LIMIT } from '../../../src/rsi/personal/steps/steps-types.js';
+import {
+  START_ROLLBACK_LIMIT,
+  type AuditSweepPort,
+} from '../../../src/rsi/personal/steps/steps-types.js';
 import { openBoth } from '../stage/c1-fixture.js';
 
 describe('S1 仓库恢复映射(createRepoRecovery:open 结果 → RepoRecovery)', () => {
@@ -216,5 +219,104 @@ describe('runS1', () => {
       detail: 'set_flags_failed:state_write',
     });
     expect(calls).toEqual(['resume']);
+  });
+});
+
+describe('runS1 audit_sweep(CAP-AS;W0-47 占位:S1 第 6 步,最后一项,可选端口)', () => {
+  const budgetOf = async () => {
+    const w = await openBoth();
+    return createRoundBudget(w.round, { startRollbackLimit: START_ROLLBACK_LIMIT });
+  };
+  const sweepOf = (
+    calls: string[],
+    f: () => Promise<StepOutcome> = async () => ({ kind: 'done' }),
+  ): AuditSweepPort => ({
+    sweepAudits: async () => {
+      calls.push('sweep');
+      return f();
+    },
+  });
+
+  it('s1_audit_sweep_runs_last_after_reconcile:步序 = repo → resume → effects → reconcile → sweep;无故障', async () => {
+    const { p, calls } = ports();
+    const r = await runS1({ recovery: p, auditSweep: sweepOf(calls), budget: await budgetOf() });
+    expect(calls).toEqual(['repo', 'resume', 'effects', 'reconcile', 'sweep']);
+    expect(r).toMatchObject({ faults: [], incomplete: [], ended: false });
+  });
+
+  it('s1_audit_sweep_absent_port_is_not_called_and_not_a_fault:缺省端口 = 不扫描,不记故障(测试装配);生产装配注入由 capas-wiring 钉住', async () => {
+    const { p, calls } = ports();
+    const r = await runS1({ recovery: p, budget: await budgetOf() });
+    expect(calls).toEqual(['repo', 'resume', 'effects', 'reconcile']);
+    expect(r.faults).toEqual([]);
+  });
+
+  it('s1_audit_sweep_incomplete_goes_to_faults_and_incomplete:扫描 incomplete / failed → 故障(incomplete 另带标签);前面各步不受影响', async () => {
+    for (const out of [
+      { kind: 'incomplete', why: 'audit_sweep_failed' } as const,
+      { kind: 'failed', why: 'x' } as const,
+    ]) {
+      const { p, calls } = ports();
+      const r = await runS1({
+        recovery: p,
+        auditSweep: sweepOf(calls, async () => out),
+        budget: await budgetOf(),
+      });
+      expect(calls).toEqual(['repo', 'resume', 'effects', 'reconcile', 'sweep']);
+      expect(r.faults.map((f) => f.detail)).toEqual([
+        `audit_sweep_${out.kind}:${out.why}`.replace(/[^a-z0-9_:]/gi, '_').slice(0, 48),
+      ]);
+      // `incomplete` 标签只给 incomplete 结局(failed 只进 faults),与其余 S1 步同口径
+      if (out.kind === 'incomplete') expect(r.incomplete).toContain('audit_sweep');
+      else expect(r.incomplete).not.toContain('audit_sweep');
+    }
+  });
+
+  it('s1_audit_sweep_throw_is_isolated_but_lock_loss_is_classified:普通抛错 = 故障不上抛;RsiLockError 原样上抛;个人失锁 = ended', async () => {
+    const boom = ports();
+    const r = await runS1({
+      recovery: boom.p,
+      auditSweep: sweepOf(boom.calls, async () => {
+        throw new Error('boom');
+      }),
+      budget: await budgetOf(),
+    });
+    expect(r.faults).toHaveLength(1);
+    expect(r.ended).toBe(false);
+    const rsiLost = ports();
+    await expect(
+      runS1({
+        recovery: rsiLost.p,
+        auditSweep: sweepOf(rsiLost.calls, async () => {
+          throw new RsiLockError('lock_lost');
+        }),
+        budget: await budgetOf(),
+      }),
+    ).rejects.toBeInstanceOf(RsiLockError);
+    const personalLost = ports();
+    const r2 = await runS1({
+      recovery: personalLost.p,
+      auditSweep: sweepOf(personalLost.calls, async () => {
+        throw new PersonalLockLost();
+      }),
+      budget: await budgetOf(),
+    });
+    expect(r2.ended).toBe(true);
+  });
+
+  it('s1_audit_sweep_skipped_when_round_ended_earlier:前面步骤已因个人失锁结束 → 不调扫描', async () => {
+    const lost = ports({
+      recoverTerminalEffects: async () => {
+        throw new PersonalLockLost();
+      },
+    });
+    const sw: string[] = [];
+    const r = await runS1({
+      recovery: lost.p,
+      auditSweep: sweepOf(sw),
+      budget: await budgetOf(),
+    });
+    expect(r.ended).toBe(true);
+    expect(sw).toEqual([]);
   });
 });

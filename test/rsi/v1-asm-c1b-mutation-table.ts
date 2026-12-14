@@ -411,7 +411,7 @@ export const V1_ASM_C1B_MUTATIONS: readonly V1AsmC1bMutation[] = [
   {
     id: 'capability_table_claims_delivered',
     clause: '契约能力表只在真交付时为真(C1b 全假)',
-    edits: [swap(ASSEMBLE, 'audit_sweep: false,', 'audit_sweep: true,')],
+    edits: [swap(ASSEMBLE, 'near_fp_producer: false,', 'near_fp_producer: true,')],
     tests: [T_ASM],
     expectRed: ['契约能力表:键 = RSI_ASSEMBLY_CAPS 全集', ...D_ASM],
     mustKill: ['契约能力表:键 = RSI_ASSEMBLY_CAPS 全集'],

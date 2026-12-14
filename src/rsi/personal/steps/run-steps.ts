@@ -13,7 +13,7 @@ import type { TripReason, UnsettledReason } from '../stage/types.js';
 import { runCompaction } from './compact-sched.js';
 import { runS1, type S1Flags } from './s1-recover.js';
 import { runS2P, runS2R, runTRsi } from './s2-reduce.js';
-import { START_ROLLBACK_LIMIT, type S2Ports } from './steps-types.js';
+import { START_ROLLBACK_LIMIT, type AuditSweepPort, type S2Ports } from './steps-types.js';
 
 export interface StepsResult {
   readonly faults: readonly PersonalFault[];
@@ -28,6 +28,8 @@ export interface StepsResult {
 /** 一个回合可用的端口(装配层在持两锁之后、按本轮的 round 现建;写端口已经 `round.writeAdapter` 包装) */
 export interface BothPorts {
   readonly recovery: RecoveryPort;
+  /** CAP-AS:S1 第 6 步(最后一步;审计派生扫描);缺省 = 不扫描(生产装配必须注入) */
+  readonly auditSweep?: AuditSweepPort;
   readonly s2: S2Ports;
   readonly compactor?: Compactor;
 }
@@ -57,7 +59,11 @@ export async function runBothSteps(a: {
 
   let tripSeed: readonly TripReason[] = [];
   if (!ended) {
-    const s1 = await runS1({ recovery: ports.recovery, budget });
+    const s1 = await runS1({
+      recovery: ports.recovery,
+      ...(ports.auditSweep !== undefined ? { auditSweep: ports.auditSweep } : {}),
+      budget,
+    });
     ran.push('s1');
     faults.push(...s1.faults);
     unsettled.push(...s1.unsettled);

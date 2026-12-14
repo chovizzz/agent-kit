@@ -57,6 +57,9 @@ describe('production_capability_table_matches_delivered', () => {
       'effects_ledger_write',
       'audit_appender',
       'audit_compaction',
+      // CAP-AS(W0-47 占位):审计派生扫描(S1 第 6 步)与恢复扫描(= 终态效果恢复 + 审计派生扫描)真接线;调用计数验收见 `capas/capas-wiring.test.ts`
+      'audit_sweep',
+      'recovery_scan',
     ]);
     // pin 住完整键列表(新增键必须在此显式登记;D3b 加 gitdir_tight / gitpath_wired,D3a 加 purge_personal_rewrite)
     expect([...RSI_ASSEMBLY_CAPS]).toContain('gitdir_tight');
@@ -72,6 +75,7 @@ describe('production_capability_table_matches_delivered', () => {
     expect([...wiredFromTable()].sort()).toEqual([
       'audit_appender',
       'audit_compaction',
+      'audit_sweep',
       'creation_ready_real',
       'effects_ledger_write',
       'facts_provider_complete',
@@ -81,6 +85,7 @@ describe('production_capability_table_matches_delivered', () => {
       'ledger_consume_g4',
       'ledger_consume_ingest',
       'purge_personal_rewrite',
+      'recovery_scan',
       'taint_scan',
       'worker_safety_skeleton',
     ]);
@@ -88,7 +93,8 @@ describe('production_capability_table_matches_delivered', () => {
   });
 
   it('wiredFromTable 的变异对照:把某个键置真就会出现在集合里(表是读出能力的唯一来源)', () => {
-    const t = { ...PRODUCTION_CAPABILITY_TABLE, audit_sweep: true };
+    // CAP-AS:`audit_sweep` 已真接线,对照改用仍为假的 `near_fp_producer`(同一形状:把某个仍假的键置真就会出现;它在近似指纹块之前一直为假)
+    const t = { ...PRODUCTION_CAPABILITY_TABLE, near_fp_producer: true };
     expect([...wiredFromTable(t)].sort()).toEqual([
       'audit_appender',
       'audit_compaction',
@@ -101,7 +107,9 @@ describe('production_capability_table_matches_delivered', () => {
       'gitpath_wired',
       'ledger_consume_g4',
       'ledger_consume_ingest',
+      'near_fp_producer',
       'purge_personal_rewrite',
+      'recovery_scan',
       'taint_scan',
       'worker_safety_skeleton',
     ]);
