@@ -1,7 +1,7 @@
 /**
  * D3-nf(W0-50 占位):近似指纹的**合成语料生成器**与**阈值选取规则**。纯函数、确定性(种子化 PRNG,不读时钟 / 随机数 / 环境),**不含任何真实语料**;
  * 只在测试 / 语料工具模块里,不在生产 import 闭包内。经 `scripts/near-fp-synth.mjs` 以 Node 的 type stripping 直接加载,所以本文件只用可擦除的 TS 语法,
- * 运行时只 import `near-algo`(它只依赖 `node:crypto`)与同目录的工具模块。**产物(jsonl)不提交进仓库**;测试进程内直接调用本模块。
+ * 运行时只 import `node:crypto`、`near-algo`(它也只依赖 `node:crypto`)与同目录的工具模块。**产物(jsonl)不提交进仓库**;测试进程内直接调用本模块。
  *
  * 语料单元(`SynthUnit`):候选原子正文(`do\nwhy\nverify`,与生产里被哈希的文本同形状)。来源 = 仓内 `rules/org/*.md` 与 `skills/<name>/SKILL.md` 的**正文**(去掉 frontmatter:
  * 含 owner 等个人信息)+ `near-fp-synth-units.ts` 的手写合成原子。含 `@` / 路径 / 链接 / 主机名词的单元在抽取时**丢弃并计数**(不是让扫描误红)。
@@ -30,6 +30,7 @@ import {
   nearSketch,
   nearTokens,
 } from '../../src/rsi/personal/fp/near-algo.js';
+import { createHash } from 'node:crypto';
 import { CORPUS_KEYS, type CorpusCase } from './near-fp-corpus.js';
 import { SYNTHETIC_ATOMS } from './near-fp-synth-units.js';
 
@@ -74,14 +75,25 @@ export const MIN_UNIT_TOKENS = 30;
 export const MAX_UNIT_BYTES = 600;
 
 /** 脱敏过滤:含这些的单元整条丢弃(个人数据 / 路径 / 链接 / 主机名词) */
-const SENSITIVE: readonly RegExp[] = [
-  /@/,
-  /\/Users\//,
-  /\/home\//,
-  /:\/\//,
-  /\b(?:javis|seal|dolphin|husky|claw|localhost)\b/i,
-];
-export const isSensitiveText = (t: string): boolean => SENSITIVE.some((re) => re.test(t));
+const SENSITIVE: readonly RegExp[] = [/@/, /\/Users\//, /\/home\//, /:\/\//];
+/**
+ * 主机名词:只存小写整词的 sha256(公开仓库不写内部主机名明文)。判定与 `/\b(?:…)\b/i` 等价:
+ * ASCII 词字符串(`\w` 的连续段)整段等于其中之一即命中。含 `localhost`(测试经它走同一路径)。
+ */
+const HOST_WORD_SHA256: ReadonlySet<string> = new Set([
+  '63cd6b71b5385b2c539a6605082886def1b5214042bb50b66f48014e4b0dd2d0',
+  'f0f668bf610e5cf9f11d2aa50f924ada10797100e8f05de085842ddb6370a867',
+  '532f011ec89ff0e2e1be76953593b588d47e8a454d18f554e4f2ea6d89615a10',
+  '09e28e9c5875ef3b2b7463e1c9adc3cefbd35af73283f9f9281dc9b8c48f9524',
+  '06deac5b8d4a128e257bee1443a9ce063604e9ae63620479e7161fb01a668ac1',
+  '49960de5880e8c687434170f6476605b8fe4aeb9a28632c7995cf3ba831d9763',
+]);
+const hasHostWord = (t: string): boolean =>
+  (t.match(/\w+/g) ?? []).some((w) =>
+    HOST_WORD_SHA256.has(createHash('sha256').update(w.toLowerCase()).digest('hex')),
+  );
+export const isSensitiveText = (t: string): boolean =>
+  SENSITIVE.some((re) => re.test(t)) || hasHostWord(t);
 
 const stripFrontmatter = (text: string): string => {
   if (!text.startsWith('---\n')) return text;

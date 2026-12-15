@@ -172,7 +172,7 @@ describe('脱敏(生成物不含个人数据 / 路径 / 链接 / 主机名词)',
     expect(clean).toHaveLength(1);
     // 链接形状运行时拼装(仓库脱敏扫描 A10 不收 URL 字面量)
     const link = ['https:', '', 'x.y '].join('/');
-    for (const bad of ['a@b ', '/Users/x/y ', '/home/x ', link, 'javis ']) {
+    for (const bad of ['a@b ', '/Users/x/y ', '/home/x ', link, 'LocalHost ']) {
       expect(extractUnits('rules/org/a.md', body(bad), stats), bad).toHaveLength(0);
     }
     expect(stats.droppedSensitive).toBe(5);
