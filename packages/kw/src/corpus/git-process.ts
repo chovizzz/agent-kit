@@ -39,8 +39,7 @@ export const DENIED_LOCAL_CONFIG_KEYS =
 
 export function createGitObjects(o: GitProcessOpts): GitObjects {
   // 严格绝对形状(无空段 / `.` / `..` / 尾斜杠):尾斜杠会让 lstat 跟随目录链接,使下面的布局检查失效
-  if (!isStrictAbsPath(o.gitDir))
-    throw new KwError('E_REAL_CORPUS_GATE', { reason: 'repo' });
+  if (!isStrictAbsPath(o.gitDir)) throw new KwError('E_REAL_CORPUS_GATE', { reason: 'repo' });
   // 完整环境(不继承宿主):系统 / 全局配置关闭(防 textconv、别名、凭据助手、replace 之外的行为改变),
   // 不取 replace 对象(否则字节可被替换引用换掉)、不触发懒取(部分克隆会联网)、不提示、不抢可选锁
   const env: Record<string, string> = {

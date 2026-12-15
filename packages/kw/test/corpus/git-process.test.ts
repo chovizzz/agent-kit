@@ -318,7 +318,7 @@ describe('createGitObjects:对象库布局(首次启动 git 之前;CONTRACT §19
       },
     ],
   ];
-  it('commondir / alternates / http-alternates 存在(lstat 不跟随,悬空链接也算)或 gitDir / objects 是符号链接 / 缺失 -> repo_layout,runner 零调用(连配置探测都没有);拒绝不被缓存', async () => {
+  it('commondir / alternates / http-alternates 存在(lstat 不跟随,悬空链接也算)或 gitDir / objects 是符号链接 / 缺失 -> repo_layout,runner 零调用(连配置探测都没有);同一实例重复读取同样拒绝', async () => {
     for (const [name, mutate] of bad) {
       const fs = layoutFs();
       mutate(fs);
@@ -328,6 +328,24 @@ describe('createGitObjects:对象库布局(首次启动 git 之前;CONTRACT §19
       expect(r.specs, name).toEqual([]);
       expect(await reasonOf(g.readObject('blob', OID, 10)), `${name} 再次`).toBe('repo_layout');
       expect(r.specs, `${name} 再次`).toEqual([]);
+    }
+  });
+  it('拒绝不被缓存:首次因布局被拒后修复布局,同一实例即可读取(runner 此前零调用)', async () => {
+    for (const [name, rel] of [
+      ['commondir', 'commondir'],
+      ['alternates', 'objects/info/alternates'],
+      ['config 链接', 'config'],
+    ] as const) {
+      const fs = layoutFs();
+      if (rel === 'config') fs.symlink('/nonexistent', `${GD}/${rel}`);
+      else fs.writeFile(`${GD}/${rel}`, 'x\n');
+      const r = recorder({ kind: 'exited', code: 0, stdout: new Uint8Array([9]) });
+      const g = createGitObjects({ runner: r.runner, fs, gitDir: GD, pathEnv: '' });
+      expect(await reasonOf(g.readObject('blob', OID, 10)), name).toBe('repo_layout');
+      expect(r.specs, name).toEqual([]);
+      fs.removeTree(`${GD}/${rel}`);
+      expect(await g.readObject('blob', OID, 10), `${name} 修复后`).toEqual(new Uint8Array([9]));
+      expect(r.specs.length, name).toBeGreaterThan(0);
     }
   });
   it('lstat 出现非「缺失」错误 -> repo_layout(fail-closed),runner 零调用', async () => {

@@ -31,7 +31,7 @@ describe('依赖闸:corpus/(KW5 S5.1)', () => {
       expect(names, n).toContain(`corpus/${n}.ts`);
     expect(files.flatMap((f) => violations(f.rel, f.text))).toEqual([]);
   });
-  it('只有 oid.ts 引 node:crypto;不读环境、不引子进程 / 文件系统驱动', () => {
+  it('只有 oid.ts 引 node:crypto;静态导入全落在允许层、源码里无 process.env / process.argv 点号写法(动态说明符 / 方括号写法不在本闸范围)', () => {
     const crypto = files.filter((f) => importsOf(f.text).includes('node:crypto')).map((f) => f.rel);
     expect(crypto).toEqual(['corpus/oid.ts']);
     for (const f of files) expect(/\bprocess\.(env|argv)\b/.test(f.text), f.rel).toBe(false);

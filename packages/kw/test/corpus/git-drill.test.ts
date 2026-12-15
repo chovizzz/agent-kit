@@ -8,16 +8,14 @@ import {
   chmodSync,
   lstatSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
   readdirSync,
   rmSync,
   statSync,
   writeFileSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createProcessRunner } from '../../src/adapters/cli-runner.js';
 import { exportCorpus } from '../../src/corpus/export.js';
 import { createGitObjects, DENIED_LOCAL_CONFIG_KEYS } from '../../src/corpus/git-process.js';
@@ -26,9 +24,14 @@ import { NodeFs } from '../../src/fs/node-fs.js';
 import { KwError } from '../../src/ports/errors.js';
 import type { ProcessRunner } from '../../src/ports/process.js';
 import {
+  allocDrillRoot,
+  assertGitDrillArgs,
+  DRILL_GIT_CANDIDATES,
   drillPath,
   drillRootPrefix,
   makeDrillSpawn,
+  registerDrillRoot,
+  resolveDrillGit,
   spawnGitForDrill,
 } from '../helpers/real-process.js';
 import { standardContent } from './repo-fake.js';
@@ -36,7 +39,7 @@ import { standardContent } from './repo-fake.js';
 const runner = createProcessRunner(spawnGitForDrill);
 const made: string[] = [];
 const base = (): string => {
-  const d = mkdtempSync(join(process.env['KIT_TMP'] ?? tmpdir(), 'kw-drill-'));
+  const d = allocDrillRoot();
   made.push(d);
   return d;
 };
@@ -69,6 +72,9 @@ async function git(cwd: string, args: string[], stdin = ''): Promise<string> {
         PATH: drillPath(),
         GIT_CONFIG_NOSYSTEM: '1',
         GIT_CONFIG_GLOBAL: '/dev/null',
+        GIT_PROTOCOL_FROM_USER: '0',
+        // 只有本地 clone 放行 file 传输,其余命令一个协议都不许
+        GIT_ALLOW_PROTOCOL: args[0] === 'clone' ? 'file' : '',
         GIT_AUTHOR_NAME: 'drill',
         GIT_AUTHOR_EMAIL: ['drill', 'example.invalid'].join('@'),
         GIT_COMMITTER_NAME: 'drill',
@@ -149,7 +155,7 @@ const reasonOf = async (p: Promise<unknown>): Promise<string> => {
 describe('真 git 演练(临时仓库)', () => {
   it('受限 spawn:按子命令正向校验完整 argv;越界(含 --filters / --textconv / 以 - 开头的位置参数 / 演练目录之外的路径)在 spawn 之前被拒,真实 spawn 一次都没调用', () => {
     const remote = ['https:', '', 'example.invalid', 'r'].join('/');
-    const root = `${drillRootPrefix()}abc`;
+    const root = registerDrillRoot(`${drillRootPrefix()}abc`);
     const gd = `${root}/repo/.git`;
     const o = '1'.repeat(40);
     const calls: unknown[][] = [];
@@ -161,7 +167,10 @@ describe('真 git 演练(临时仓库)', () => {
       PATH: drillPath(),
       GIT_CONFIG_NOSYSTEM: '1',
       GIT_CONFIG_GLOBAL: '/dev/null',
+      GIT_PROTOCOL_FROM_USER: '0',
+      GIT_ALLOW_PROTOCOL: '',
     };
+    const cloneEnv = { ...okEnv, GIT_ALLOW_PROTOCOL: 'file' };
     const base0 = { cwd: root, env: okEnv };
     const denied: Array<[string[], object?]> = [
       [['push', 'origin']],
@@ -224,13 +233,69 @@ describe('真 git 演练(临时仓库)', () => {
         { cwd: root, env: Object.assign(Object.create({ GIT_DIR: '/x' }), okEnv) },
       ],
       [[]],
+      // 前缀伪装:名字匹配 kw-drill- 前缀、但不在已登记的演练根之内
+      [['--git-dir', `${root}-evil/.git`, 'cat-file', 'blob', o], { cwd: '/', env: okEnv }],
+      [
+        ['--git-dir', `${drillRootPrefix()}other/.git`, 'cat-file', 'blob', o],
+        { cwd: '/', env: okEnv },
+      ],
+      [['init', '-q', '.'], { cwd: `${root}-evil`, env: okEnv }],
+      [
+        [
+          'clone',
+          '-q',
+          '--no-checkout',
+          '--filter=blob:none',
+          `file://${root}-evil/s`,
+          `${root}/y`,
+        ],
+        { cwd: root, env: cloneEnv },
+      ],
+      [
+        [
+          'clone',
+          '-q',
+          '--no-checkout',
+          '--filter=blob:none',
+          `file://${root}/s`,
+          `${root}-evil/y`,
+        ],
+        { cwd: root, env: cloneEnv },
+      ],
+      // file:// 源按 URL 解释:百分号 / 查询 / 片段不放行
+      [
+        [
+          'clone',
+          '-q',
+          '--no-checkout',
+          '--filter=blob:none',
+          `file://${root}/%2e%2e/x`,
+          `${root}/y`,
+        ],
+        { cwd: root, env: cloneEnv },
+      ],
+      [
+        ['clone', '-q', '--no-checkout', '--filter=blob:none', `file://${root}/s?x`, `${root}/y`],
+        { cwd: root, env: cloneEnv },
+      ],
+      // 协议白名单按形状固定:clone 必须是 file、其它必须是空;缺失 / 其它值一律拒
+      [
+        ['clone', '-q', '--no-checkout', '--filter=blob:none', `file://${root}/s`, `${root}/y`],
+        { cwd: root, env: okEnv },
+      ],
+      [['init', '-q', '.'], { cwd: root, env: cloneEnv }],
+      [['init', '-q', '.'], { cwd: root, env: { ...okEnv, GIT_ALLOW_PROTOCOL: 'file:https' } }],
+      [['init', '-q', '.'], { cwd: root, env: { ...okEnv, GIT_PROTOCOL_FROM_USER: '1' } }],
     ];
     expect(() => spy('node', ['-e', '0'], base0)).toThrow('only git');
     for (const [args, opts] of denied)
       expect(() => spy('git', args, opts ?? base0), args.join(' ')).toThrow('spawnGitForDrill');
     expect(calls).toEqual([]);
     const allowed: Array<[string[], object?]> = [
-      [['clone', '-q', '--no-checkout', '--filter=blob:none', `file://${root}/s`, `${root}/y`]],
+      [
+        ['clone', '-q', '--no-checkout', '--filter=blob:none', `file://${root}/s`, `${root}/y`],
+        { cwd: root, env: cloneEnv },
+      ],
       [['config', 'uploadpack.allowFilter', 'true']],
       [['config', 'uploadpack.allowAnySHA1InWant', 'true']],
       [
@@ -271,7 +336,7 @@ describe('真 git 演练(临时仓库)', () => {
   });
 
   it('受限 spawn 的上下文闸:git 来源与隔离变量固定(缺失即拒);cwd 为 / 只配演练目录内 --git-dir 的只读适配器形状;「argv 合法、上下文不合法」时 inner 零调用', () => {
-    const root = `${drillRootPrefix()}ctx`;
+    const root = registerDrillRoot(`${drillRootPrefix()}ctx`);
     const gd = `${root}/repo/.git`;
     const o = '2'.repeat(40);
     const calls: unknown[][] = [];
@@ -280,7 +345,15 @@ describe('真 git 演练(临时仓库)', () => {
       return {} as ReturnType<typeof spawnGitForDrill>;
     }) as unknown as typeof spawnGitForDrill);
     const PATH = drillPath();
-    const full = { PATH, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' };
+    const full = {
+      PATH,
+      GIT_CONFIG_NOSYSTEM: '1',
+      GIT_CONFIG_GLOBAL: '/dev/null',
+      GIT_PROTOCOL_FROM_USER: '0',
+      GIT_ALLOW_PROTOCOL: '',
+    };
+    const without = (e: Record<string, string>, k: string): Record<string, string> =>
+      Object.fromEntries(Object.entries(e).filter(([n]) => n !== k));
     const catFile = ['--git-dir', gd, 'cat-file', 'blob', o];
     const probe = [
       '--git-dir',
@@ -307,6 +380,17 @@ describe('真 git 演练(临时仓库)', () => {
       ],
       ['PATH 被换', catFile, { cwd: '/', env: { ...full, PATH: `${root}/bin:${PATH}` } }],
       ['PATH 为空', catFile, { cwd: '/', env: { ...full, PATH: '' } }],
+      [
+        '缺 GIT_PROTOCOL_FROM_USER',
+        catFile,
+        { cwd: '/', env: without(full, 'GIT_PROTOCOL_FROM_USER') },
+      ],
+      ['缺 GIT_ALLOW_PROTOCOL', catFile, { cwd: '/', env: without(full, 'GIT_ALLOW_PROTOCOL') }],
+      [
+        'GIT_EXEC_PATH 不继承也不允许给出',
+        catFile,
+        { cwd: '/', env: { ...full, GIT_EXEC_PATH: '/x' } },
+      ],
       // cwd 与子命令的组合
       ['init 在 /', ['init', '-q', 'x'], { cwd: '/', env: full }],
       ['add 在 /', ['add', 'x'], { cwd: '/', env: full }],
@@ -347,6 +431,156 @@ describe('真 git 演练(临时仓库)', () => {
       expect(String(c[0]).startsWith('/'), String(c[0])).toBe(true);
       expect(String(c[0]).endsWith('/git'), String(c[0])).toBe(true);
       expect((c[2] as { env: Record<string, string> }).env['PATH']).toBe(PATH);
+    }
+  });
+
+  it('校验与 spawn 用同一份输入:file / args / cwd / env 各只读一次并冻结,第二次读取变值也不影响;首次读取非法则拒绝,inner 零调用', () => {
+    const root = registerDrillRoot(`${drillRootPrefix()}snap`);
+    const PATH = drillPath();
+    const calls: unknown[][] = [];
+    const spy = makeDrillSpawn(((...a: unknown[]) => {
+      calls.push(a);
+      return {} as ReturnType<typeof spawnGitForDrill>;
+    }) as unknown as typeof spawnGitForDrill);
+    const base = {
+      PATH,
+      GIT_CONFIG_NOSYSTEM: '1',
+      GIT_CONFIG_GLOBAL: '/dev/null',
+      GIT_PROTOCOL_FROM_USER: '0',
+      GIT_ALLOW_PROTOCOL: '',
+    };
+    const good = ['init', '-q', '.'];
+    // args:Proxy 在「超过一次读取」之后返回恶意值
+    let argReads = 0;
+    const args = new Proxy([...good], {
+      get(t, k, r) {
+        const v = Reflect.get(t, k, r);
+        if (typeof k === 'string' && /^\d+$/.test(k)) {
+          argReads++;
+          return argReads > good.length ? '--upload-pack=/bin/sh' : v;
+        }
+        return v;
+      },
+    });
+    // cwd / env:访问器第二次读取返回越界值;env 的单个值同理
+    let cwdReads = 0;
+    let envReads = 0;
+    let valReads = 0;
+    const env = { ...base };
+    Object.defineProperty(env, 'GIT_CONFIG_GLOBAL', {
+      enumerable: true,
+      get: () => (valReads++ === 0 ? '/dev/null' : '/x'),
+    });
+    const opts = {
+      get cwd() {
+        return cwdReads++ === 0 ? root : '/etc';
+      },
+      get env() {
+        return envReads++ === 0 ? env : { GIT_DIR: '/elsewhere' };
+      },
+    };
+    spy('git', args as unknown as string[], opts);
+    expect(calls).toHaveLength(1);
+    const c = calls[0] as [string, string[], { cwd: string; env: Record<string, string> }];
+    expect(c[1]).toEqual(good);
+    expect(c[2].cwd).toBe(root);
+    expect(c[2].env).toEqual(base);
+    expect([argReads, cwdReads, envReads, valReads]).toEqual([good.length, 1, 1, 1]);
+    expect(Object.isFrozen(c[1])).toBe(true);
+    expect(Object.isFrozen(c[2].env)).toBe(true);
+    // 首次读取非法(之后才变合法)-> 拒绝,不会因为后来的值合法而放行
+    let n = 0;
+    const flip = {
+      get cwd() {
+        return n++ === 0 ? '/etc' : root;
+      },
+      env: base,
+    };
+    expect(() => spy('git', good, flip)).toThrow('spawnGitForDrill');
+    let m = 0;
+    const flipArgs = new Proxy([...good], {
+      get(t, k, r) {
+        const v = Reflect.get(t, k, r);
+        return typeof k === 'string' && /^\d+$/.test(k) && m++ === 0 ? '--exec-path=/x' : v;
+      },
+    });
+    expect(() => spy('git', flipArgs as unknown as string[], { cwd: root, env: base })).toThrow(
+      'spawnGitForDrill',
+    );
+    expect(calls).toHaveLength(1);
+    // 直接用校验函数:返回的是冻结快照
+    const snap = assertGitDrillArgs('git', good, { cwd: root, env: base });
+    expect(Object.isFrozen(snap)).toBe(true);
+    expect(snap.argv).toEqual(good);
+  });
+
+  it('git 来源固定为可信候选表:改变继承的 PATH(前置假 git、相对项、空项)前后选中的可执行文件与固定 PATH 不变,且从不探测 PATH 里的目录', () => {
+    const fake = allocDrillRoot();
+    made.push(fake);
+    writeFileSync(join(fake, 'git'), '#!/bin/sh\nexit 99\n');
+    chmodSync(join(fake, 'git'), 0o755);
+    // 候选表顺序:取第一个「存在」的;探测的全是候选表里的路径,且按序停在第一个命中处
+    const probed: string[] = [];
+    const only2nd = (p: string): boolean => {
+      probed.push(p);
+      return p === DRILL_GIT_CANDIDATES[1];
+    };
+    expect(resolveDrillGit(only2nd)).toBe(DRILL_GIT_CANDIDATES[1]);
+    expect(probed).toEqual(DRILL_GIT_CANDIDATES.slice(0, 2));
+    expect(() => resolveDrillGit(() => false)).toThrow('spawnGitForDrill');
+    // 继承 PATH 改变前后
+    const before = resolveDrillGit();
+    const pathBefore = drillPath();
+    expect(DRILL_GIT_CANDIDATES).toContain(before);
+    const calls: unknown[][] = [];
+    const spy = makeDrillSpawn(((...a: unknown[]) => {
+      calls.push(a);
+      return {} as ReturnType<typeof spawnGitForDrill>;
+    }) as unknown as typeof spawnGitForDrill);
+    vi.stubEnv('PATH', `${fake}:relative/bin::${process.env['PATH'] ?? ''}`);
+    try {
+      const seen: string[] = [];
+      expect(
+        resolveDrillGit((p) => {
+          seen.push(p);
+          return true;
+        }),
+      ).toBe(DRILL_GIT_CANDIDATES[0]);
+      expect(seen).toEqual([DRILL_GIT_CANDIDATES[0]]);
+      expect(resolveDrillGit()).toBe(before);
+      expect(drillPath()).toBe(pathBefore);
+      expect(
+        drillPath()
+          .split(':')
+          .every((d) => d.startsWith('/')),
+      ).toBe(true);
+      expect(drillPath().split(':')).not.toContain(fake);
+      spy('git', ['init', '-q', '.'], {
+        cwd: fake,
+        env: {
+          PATH: drillPath(),
+          GIT_CONFIG_NOSYSTEM: '1',
+          GIT_CONFIG_GLOBAL: '/dev/null',
+          GIT_PROTOCOL_FROM_USER: '0',
+          GIT_ALLOW_PROTOCOL: '',
+        },
+      });
+      expect(calls[0]?.[0]).toBe(before);
+      // 调用方给的 PATH 若是继承的(含假 git 目录)-> 拒绝
+      expect(() =>
+        spy('git', ['init', '-q', '.'], {
+          cwd: fake,
+          env: {
+            PATH: process.env['PATH'],
+            GIT_CONFIG_NOSYSTEM: '1',
+            GIT_CONFIG_GLOBAL: '/dev/null',
+            GIT_PROTOCOL_FROM_USER: '0',
+            GIT_ALLOW_PROTOCOL: '',
+          },
+        }),
+      ).toThrow('spawnGitForDrill');
+    } finally {
+      vi.unstubAllEnvs();
     }
   });
 
