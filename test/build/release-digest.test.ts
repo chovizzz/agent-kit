@@ -128,8 +128,8 @@ describe('M13-8 release.yml 接线:摘要在检查前算出、检查时核对、
     expect(run).not.toContain('npm pack');
   });
   it('NPM_TOKEN 只注入发布步', async () => {
-    const withToken = ss.filter((s) => JSON.stringify(s.env ?? {}).includes('NPM_TOKEN'));
-    expect(withToken.map((s) => s.name)).toEqual([PUBLISH]);
+    const npmPublishSteps = ss.filter((s) => JSON.stringify(s.env ?? {}).includes('NPM_TOKEN'));
+    expect(npmPublishSteps.map((s) => s.name)).toEqual([PUBLISH]);
   });
 
   describe('伪 runner:真执行「发布前复核」步的 run 文本', () => {
