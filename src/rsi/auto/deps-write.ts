@@ -12,7 +12,7 @@ import { rsiDir } from '../rsi-dir.js';
 import { openRsiIo } from '../services/open.js';
 import { assembleWriteAdapters } from '../assemble-write.js';
 import { resolveAllowedHome } from '../../sync/snapshot.js';
-import { RSI_AUTO_PHASE } from '../../contracts/rsi.js';
+import { BUILT_PHASE } from '../../contracts/rsi.js';
 import { RsiFailClosedError, type RsiEarlyContext } from '../types.js';
 import {
   LEGIT_OFF,
@@ -56,7 +56,7 @@ export async function productionWritePorts(
       cfg,
       env,
       now,
-      phase: opts.phase ?? RSI_AUTO_PHASE,
+      phase: opts.phase ?? BUILT_PHASE,
       gitPath: () => resolveWiredGitPath(),
       gitSpawn: productionGitSpawn,
     });
@@ -111,7 +111,7 @@ export async function productionClearWritePorts(
     repoPath: cfg.repo,
     env,
     now: opts.now ?? ((): Date => new Date()),
-    phase: opts.phase ?? RSI_AUTO_PHASE,
+    phase: opts.phase ?? BUILT_PHASE,
   });
   return {
     locks: assembled.ports.locks,

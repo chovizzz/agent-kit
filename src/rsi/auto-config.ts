@@ -3,9 +3,9 @@
  *
  * 纯函数、无 I/O:输入是 {@link loadRsiConfig} 已放行的原样 `[rsi.auto]` 表。
  * 失败**只禁自动生效**(`invalid`),不影响 `[rsi]` 的状态、L0 与 hint 计数行。
- * 相位闸经注入参数传入(缺省 {@link RSI_AUTO_PHASE});W0 时恒为 0,所以任何配置下 {@link isAutoLoopEffective} 都为假。
+ * 相位闸经注入参数传入(缺省 {@link BUILT_PHASE});W0 时恒为 0,所以任何配置下 {@link isAutoLoopEffective} 都为假。
  */
-import { RSI_AUTO_PHASE, RsiAutoSchema, phaseAtLeast, type RsiAuto } from '../contracts/rsi.js';
+import { BUILT_PHASE, RsiAutoSchema, phaseAtLeast, type RsiAuto } from '../contracts/rsi.js';
 import type { RsiConfig } from './config.js';
 
 export type RsiAutoConfig =
@@ -35,13 +35,13 @@ export function resolveAutoConfig(cfg: RsiConfig): RsiAutoConfig {
 }
 
 /**
- * R21-2.2:开启自动循环的有效条件 = 状态 `confirmed` ∧ `enabled === true` ∧ L-auto 通过 ∧ `RSI_AUTO_PHASE ≥ 1`(V1a)。
+ * R21-2.2:开启自动循环的有效条件 = 状态 `confirmed` ∧ `enabled === true` ∧ L-auto 通过 ∧ `BUILT_PHASE ≥ 1`(V1a)。
  * 不满足时 worker 照常做 L0,hint 只出计数行。
  */
 export function isAutoLoopEffective(
   confirmed: boolean,
   auto: RsiAutoConfig,
-  phase: number = RSI_AUTO_PHASE,
+  phase: number = BUILT_PHASE,
 ): boolean {
   return confirmed && auto.status === 'ok' && auto.enabled && phaseAtLeast('V1a', phase);
 }

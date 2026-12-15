@@ -30,7 +30,7 @@ import {
 } from '../contracts/rsi-hooks.js';
 import {
   RSI_AGENT_IDS,
-  RSI_AUTO_PHASE,
+  BUILT_PHASE,
   RSI_DIR_MODE,
   RSI_FILE_MODE,
   RSI_HINT_BUDGET_MS,
@@ -312,7 +312,7 @@ async function compose(
             autoLoopEffective: isAutoLoopEffective(
               true,
               resolveAutoConfig(config),
-              deps.phase ?? RSI_AUTO_PHASE,
+              deps.phase ?? BUILT_PHASE,
             ),
             policyFp: policyFingerprint(policy),
           }
@@ -373,7 +373,7 @@ export async function runHint(argv: readonly string[], deps: RunHintDeps = {}): 
         rsiDir: c.canary.rsiDir,
         agent: c.agent,
         autoLoopEffective: c.canary.autoLoopEffective,
-        phase: deps.phase ?? RSI_AUTO_PHASE,
+        phase: deps.phase ?? BUILT_PHASE,
         policyFp: c.canary.policyFp,
         shapeVersion: shape.shape_version,
         agentVersion: (deps.agentVersion ?? ((): null => null))(c.agent),
