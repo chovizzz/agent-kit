@@ -223,6 +223,14 @@ function constructHttp(
   // MUTATION-ANCHOR: M-HTTP-INSECURE-CONFIG
   if (ep.scheme === 'http' && !loopbackOk)
     throw new KwError('E_CONFIG', { path: 'model.endpoint_env', reason: 'insecure_origin' });
+  // KW5 临时代码闸(CONTRACT §19.11):responses 协议在 S5.2b / S5.2c / S5.5 落地前不得对非回环端点装配
+  // (所有真 HTTP 装配 —— build 与 eval-judge —— 都经本函数,在审批 / 凭据 / transport / 工厂之前拒)。回环判定沿用 isLoopbackHost
+  // MUTATION-ANCHOR: M-RESP-REMOTE-GATE
+  if (m.protocol === 'responses' && !isLoopbackHost(ep.hostname))
+    throw new KwError('E_CONFIG', {
+      path: 'model.protocol',
+      reason: 'responses_remote_blocked',
+    });
   const now = host.clock.now();
   const gate = createApprovalGate({ approvals: [...cfg.egress.approvals] });
   const account = m.account;

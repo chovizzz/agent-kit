@@ -1,9 +1,12 @@
+import fc from 'fast-check';
 import { afterEach, describe, expect, it } from 'vitest';
 import { parseCassette, startReplayServer } from '../helpers/replay-server.js';
 import type { ReplayServer } from '../helpers/replay-server.js';
+import { cliEnv } from '../helpers/cli-env.js';
 import { KEY, VENDORS } from '../helpers/http-adapter-env.js';
 import type { Variant } from '../helpers/http-adapter-env.js';
-import { callOf, composeReal } from '../helpers/real-compose-env.js';
+import { approveForJudgeEval } from '../../src/cli/compose.js';
+import { callOf, composeReal, realCfg } from '../helpers/real-compose-env.js';
 
 /** S5.0:组合根按 `model.protocol` 选编解码;缺省保持聊天补全(M-RESP-DEFAULT-PROTOCOL)。 */
 const live: ReplayServer[] = [];
@@ -40,5 +43,68 @@ describe('组合根的协议选择', () => {
       usage: { kind: 'exact', input_tokens: 1, output_tokens: 1 },
     });
     expect(A.requests.map((r) => r.path)).toEqual(['/responses']);
+  });
+});
+
+/** KW5 临时代码闸(CONTRACT §19.11):responses + 非回环端点在装配处就拒,零 transport、零工厂(M-RESP-REMOTE-GATE)。 */
+describe('responses 非回环闸', () => {
+  const REMOTE = 'https://gw.example.test';
+  const blocked = {
+    code: 'E_CONFIG',
+    detail: { path: 'model.protocol', reason: 'responses_remote_blocked' },
+  };
+  it('非回环 + responses:拒(审批已覆盖该端点,仍在装配处被拒)', async () => {
+    await expect(composeReal('gateway-responses', REMOTE)).rejects.toMatchObject(blocked);
+  });
+  it('非回环 + 缺省协议:照旧装配(闸不影响)', async () => {
+    const c = await composeReal('gateway', REMOTE);
+    expect(c.counts).toEqual({ transports: 1, factories: 1 });
+  });
+  it('回环 + responses:放行', async () => {
+    const A = await serve('gateway-responses');
+    const c = await composeReal('gateway-responses', A.origin);
+    expect(c.counts.factories).toBe(1);
+  });
+  it('eval-judge 入口(approveForJudgeEval)同样拒', async () => {
+    const cli = cliEnv();
+    (cli.host as { env: unknown }).env = { KW_TEST_ENDPOINT: REMOTE, KW_TEST_API_KEY: KEY };
+    const cfg = await realCfg(cli, 'gateway-responses', REMOTE, {
+      approvals: [
+        {
+          id: 'ap-verify',
+          purpose: 'verify',
+          adapter: 'gateway',
+          endpoint: REMOTE,
+          account: 'acct',
+          categories: ['synthetic-judge-eval'],
+          expires_at: '2027-01-01T00:00:00Z',
+          approved_by: 'tester',
+          approved_on: '2026-05-01',
+        },
+      ] as never,
+    });
+    expect(() => approveForJudgeEval(cfg, cli.host)).toThrowError(
+      expect.objectContaining(blocked) as Error,
+    );
+  });
+  it('属性:任意非回环主机 + responses 必拒', async () => {
+    const label = fc.stringMatching(/^[a-z][a-z0-9]{0,8}$/);
+    const dns = fc.tuple(label, label).map(([a, b]) => `${a}.${b}.test`);
+    const ip = fc
+      .tuple(
+        fc.integer({ min: 1, max: 255 }).filter((n) => n !== 127),
+        fc.integer({ min: 0, max: 255 }),
+        fc.integer({ min: 0, max: 255 }),
+        fc.integer({ min: 1, max: 254 }),
+      )
+      .map((o) => o.join('.'));
+    await fc.assert(
+      fc.asyncProperty(fc.oneof(dns, ip), async (host) => {
+        await expect(composeReal('gateway-responses', `https://${host}`)).rejects.toMatchObject(
+          blocked,
+        );
+      }),
+      { numRuns: 30 },
+    );
   });
 });
