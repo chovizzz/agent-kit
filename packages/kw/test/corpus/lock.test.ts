@@ -157,6 +157,14 @@ describe('parseLock:顺序 = pin -> 规范性 -> 键集 -> 形状 -> denyset -> 
     const bad = Uint8Array.from([0xff, 0xfe, 0x0a]);
     expect(reasonOf(() => parseLock(bad, sha256Hex(bad)))).toBe('lock_shape');
   });
+  it('规范化失败(例如 1e400 解析成 Infinity)映射为 lock_shape,不泄漏 TypeError', () => {
+    const e = encodeLock(input());
+    const text = new TextDecoder()
+      .decode(e.lockBytes)
+      .replace('"total_bytes":', '"total_bytes":1e400,"x":');
+    const bytes = enc(text);
+    expect(reasonOf(() => parseLock(bytes, sha256Hex(bytes)))).toBe('lock_shape');
+  });
   it('键集严格:未知键 / 缺键 / 子对象未知键 -> lock_shape', () => {
     expect(rejects((o) => void (o['extra'] = 1))).toBe('lock_shape');
     expect(rejects((o) => void delete o['category'])).toBe('lock_shape');

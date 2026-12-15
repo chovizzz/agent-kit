@@ -37,17 +37,27 @@ describe('createGitObjects(经 ProcessRunner;真 git 见 git-drill.test.ts)', ()
     expect(r.specs).toHaveLength(1);
     const s = r.specs[0] as ProcessSpec;
     expect(s.file).toBe('git');
-    expect(s.args).toEqual(['--git-dir', '/repos/x/.git', 'cat-file', 'blob', OID]);
+    expect(s.args).toEqual([
+      '-c',
+      'protocol.allow=never',
+      '--git-dir',
+      '/repos/x/.git',
+      'cat-file',
+      'blob',
+      OID,
+    ]);
     expect(s.stdin).toBe('');
     expect(s.maxStdoutBytes).toBe(1024);
     expect(s.cwd).toBe('/');
     expect(Object.keys(s.env).sort()).toEqual(
       [
+        'GIT_ALLOW_PROTOCOL',
         'GIT_CONFIG_GLOBAL',
         'GIT_CONFIG_NOSYSTEM',
         'GIT_NO_LAZY_FETCH',
         'GIT_NO_REPLACE_OBJECTS',
         'GIT_OPTIONAL_LOCKS',
+        'GIT_PROTOCOL_FROM_USER',
         'GIT_TERMINAL_PROMPT',
         'PATH',
       ].sort(),
@@ -57,12 +67,13 @@ describe('createGitObjects(经 ProcessRunner;真 git 见 git-drill.test.ts)', ()
     expect(s.env['GIT_NO_REPLACE_OBJECTS']).toBe('1');
     expect(s.env['GIT_NO_LAZY_FETCH']).toBe('1');
     expect(s.env['GIT_TERMINAL_PROMPT']).toBe('0');
+    expect(s.env['GIT_ALLOW_PROTOCOL']).toBe('none');
   });
   it('三种类型都只走 cat-file <type>;不出现 archive / show / checkout / ls-tree / --textconv / --filters', async () => {
     const r = recorder({ kind: 'exited', code: 0, stdout: new Uint8Array() });
     const g = createGitObjects({ runner: r.runner, gitDir: '/g/.git', pathEnv: '' });
     for (const t of ['commit', 'tree', 'blob'] as const) await g.readObject(t, OID, 10);
-    expect(r.specs.map((x) => x.args.slice(2, 4))).toEqual([
+    expect(r.specs.map((x) => x.args.slice(4, 6))).toEqual([
       ['cat-file', 'commit'],
       ['cat-file', 'tree'],
       ['cat-file', 'blob'],

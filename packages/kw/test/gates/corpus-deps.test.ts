@@ -1,17 +1,16 @@
+import { posix } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { importsOf, srcFiles } from '../helpers/deps.js';
 
 /** KW5 S5.1:corpus/ 只经端口取数(FsPort / ProcessRunner / GitObjects),不引驱动、不引 cli / adapters / 模型 / 预算 / 审批。 */
-const ALLOWED = [
-  /^\.\//,
-  /^\.\.\/ports\//,
-  /^\.\.\/util\//,
-  /^\.\.\/fs\/util\.js$/,
-  /^node:crypto$/,
-];
+const ALLOWED_TARGETS = [/^corpus\//, /^ports\//, /^util\//, /^fs\/util\.js$/];
+/** 相对说明符先按导入文件所在目录规范化成 src/ 下的目标,再检查目标层(`./../adapters/x.js` 与 `../adapters/x.js` 等价)。 */
+const targetOf = (rel: string, spec: string): string =>
+  spec.startsWith('.') ? posix.normalize(posix.join(posix.dirname(rel), spec)) : spec;
 const violations = (rel: string, code: string): string[] =>
   importsOf(code)
-    .filter((s) => !ALLOWED.some((re) => re.test(s)))
+    .filter((s) => s !== 'node:crypto')
+    .filter((s) => !ALLOWED_TARGETS.some((re) => re.test(targetOf(rel, s))))
     .map((s) => `${rel}: ${s}`);
 
 describe('依赖闸:corpus/(KW5 S5.1)', () => {
@@ -44,6 +43,8 @@ describe('依赖闸:corpus/(KW5 S5.1)', () => {
       '../cli/host.js',
       '../budget/gate.js',
       '../fs/node-fs.js',
+      './../adapters/cli-runner.js',
+      './../../node_modules/x.js',
     ])
       expect(violations('corpus/x.ts', `import x from '${s}';`), s).toHaveLength(1);
     expect(violations('corpus/x.ts', "import type { FsPort } from '../ports/fs.js';")).toEqual([]);

@@ -21,10 +21,10 @@ import { createGitObjects } from '../../src/corpus/git-process.js';
 import { KW5_WHITELIST_V1 } from '../../src/corpus/whitelist.js';
 import { NodeFs } from '../../src/fs/node-fs.js';
 import { KwError } from '../../src/ports/errors.js';
-import { spawnForGitDrill } from '../helpers/real-process.js';
+import { spawnGitForDrill } from '../helpers/real-process.js';
 import { standardContent } from './repo-fake.js';
 
-const runner = createProcessRunner(spawnForGitDrill);
+const runner = createProcessRunner(spawnGitForDrill);
 const base = (): string => mkdtempSync(join(process.env['KIT_TMP'] ?? tmpdir(), 'kw-drill-'));
 
 async function git(cwd: string, args: string[], stdin = ''): Promise<string> {
@@ -112,6 +112,10 @@ const reasonOf = async (p: Promise<unknown>): Promise<string> => {
 };
 
 describe('真 git 演练(临时仓库)', () => {
+  it('受限 spawn 只放行 git', () => {
+    expect(() => spawnGitForDrill('node', ['-e', '0'])).toThrow('only git');
+  });
+
   it('工作树 / 暂存区 / 后续提交 / 属性过滤 / replace 引用都不同于目标提交:导出仍等于目标提交的原始 blob', async () => {
     const { repo, commitA } = await makeRepo();
     // 工作树改动 + 暂存区改动 + 后续提交 B
@@ -209,8 +213,9 @@ describe('真 git 演练(临时仓库)', () => {
       ),
     ).toBe('content');
     const cs = await makeRepo();
-    writeFileSync(join(cs.repo, 'readme.MD'), 'v');
-    await git(cs.repo, ['add', 'readme.MD']);
+    // 用底层命令加入索引条目(验证机可能是大小写不敏感的文件系统:写工作树文件会覆盖 README.md)
+    const variantBlob = await git(cs.repo, ['hash-object', '-w', '--stdin'], 'v');
+    await git(cs.repo, ['update-index', '--add', '--cacheinfo', `100644,${variantBlob},readme.MD`]);
     await git(cs.repo, ['commit', '-q', '-m', 'case']);
     expect(
       await reasonOf(

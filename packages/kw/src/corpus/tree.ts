@@ -60,11 +60,14 @@ export function parseTree(bytes: Uint8Array): TreeEntry[] {
     if (!/^[0-7]{5,6}$/.test(mode)) throw gate('tree_shape');
     const nul = bytes.indexOf(0, sp + 1);
     if (nul < 0 || nul + 21 > bytes.length || nul === sp + 1) throw gate('tree_shape');
+    // 名字按原始字节判定:非 UTF-8 的名字(合法的 git 名,多半在白名单外)用不可能与白名单组件相等或折叠相等的占位名
+    // (含 NUL)表示,不使导出失败;重名判断仍按原始字节
     let name: string;
+    const rawName = bytes.subarray(sp + 1, nul);
     try {
-      name = decodeStrict(bytes.subarray(sp + 1, nul));
+      name = decodeStrict(rawName);
     } catch {
-      throw gate('tree_shape');
+      name = `\0raw:${Buffer.from(rawName).toString('hex')}`;
     }
     if (name.includes('/')) throw gate('tree_shape');
     if (seen.has(name)) throw gate('entry_ambiguous');

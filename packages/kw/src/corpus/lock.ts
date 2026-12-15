@@ -132,7 +132,12 @@ export function parseLock(bytes: Uint8Array, pin: string): RealCorpusLock {
     throw gate('lock_shape');
   }
   // MUTATION-ANCHOR: M-RC-LOCK-CANONICAL
-  const canon = utf8(canonicalJson(parsed) + '\n');
+  let canon: Uint8Array;
+  try {
+    canon = utf8(canonicalJson(parsed) + '\n');
+  } catch {
+    throw gate('lock_shape'); // 例如 1e400 解析成 Infinity
+  }
   if (canon.length !== bytes.length || canon.some((b, k) => b !== bytes[k]))
     throw gate('lock_shape');
   shape(isObj(parsed));

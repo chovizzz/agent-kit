@@ -43,7 +43,7 @@ describe('parseCommitTree / parseTree', () => {
     ])
       expect(() => parseCommitTree(enc(bad)), bad).toThrow(KwError);
   });
-  it('树对象:往返解析;非 UTF-8 名 / 截断 / 重复名 / 非法模式拒', () => {
+  it('树对象:往返解析;非 UTF-8 名按原始字节保留 / 截断 / 重复名拒', () => {
     const repo = buildRepo([
       { path: 'a.md', content: 'x' },
       { path: 'd/b.md', content: 'y' },
@@ -54,22 +54,19 @@ describe('parseCommitTree / parseTree', () => {
     expect(entries.map((e) => `${e.mode} ${e.name}`).sort()).toEqual(['100644 a.md', '40000 d']);
     const raw = repo.objects.get(rootOid)!.bytes;
     expect(() => parseTree(raw.slice(0, raw.length - 3))).toThrow(KwError);
-    expect(() =>
-      parseTree(
-        Uint8Array.from([
-          0x31,
-          0x30,
-          0x30,
-          0x36,
-          0x34,
-          0x34,
-          0x20,
-          0xff,
-          0x00,
-          ...new Array(20).fill(1),
-        ]),
-      ),
-    ).toThrow(KwError);
+    // 非 UTF-8 的名字(合法的 git 名,多半在白名单外)不使解析失败:占位名含 NUL,不可能等于或折叠等于白名单组件
+    const odd = parseTree(
+      Uint8Array.from([...Buffer.from('100644 '), 0xff, 0x00, ...new Array(20).fill(1)]),
+    );
+    expect(odd).toHaveLength(1);
+    expect(odd[0]?.name.startsWith('\0raw:ff')).toBe(true);
+    // 两个不同的非 UTF-8 名不互相当成重名;同一个原始名重复才是歧义
+    const two = Buffer.concat([
+      Buffer.from([...Buffer.from('100644 '), 0xff, 0x00, ...new Array(20).fill(1)]),
+      Buffer.from([...Buffer.from('100644 '), 0xfe, 0x00, ...new Array(20).fill(2)]),
+    ]);
+    expect(parseTree(two)).toHaveLength(2);
+    expect(() => parseTree(Buffer.concat([two, two.subarray(0, 28)]))).toThrow(KwError);
     const dup = Buffer.concat([raw, raw.slice(0, raw.indexOf(0) + 21)]);
     expect(() => parseTree(dup)).toThrow(KwError);
   });
@@ -221,10 +218,10 @@ describe('resolveWhitelist:提交 -> 根树 -> 逐级校验', () => {
     );
   });
 
-  it('不信任端口:任一对象返回哈希不符的字节 -> object;提交 / 根树 / 子树 / blob 各自覆盖', async () => {
+  it('不信任端口:任一对象返回哈希不符的字节 -> object;提交 / 根树 / 子树各自覆盖(blob 见 export.test)', async () => {
     const base = buildRepo(standardEntries());
     const rootTree = new TextDecoder().decode(base.objects.get(base.commit)!.bytes).slice(5, 45);
-    const targets: string[] = [base.commit, rootTree, base.oidOf.get('README.md')!];
+    const targets: string[] = [base.commit, rootTree];
     for (const [oid, o] of base.objects)
       if (o.type === 'tree' && oid !== rootTree) targets.push(oid);
     for (const oid of targets) {
@@ -236,12 +233,12 @@ describe('resolveWhitelist:提交 -> 根树 -> 逐级校验', () => {
     }
   });
 
-  it('提交与路径归属:换掉某个 blob 为「另一个哈希正确的 blob」不可能被端口骗过(树里的 oid 是绑定)', async () => {
+  it('提交与路径归属:端口把根树换成「另一个哈希自洽的树」的字节,与所请求的对象号不符 -> object', async () => {
     const repo = buildRepo(standardEntries());
     const other = buildRepo([{ path: 'README.md', content: 'FORGED' }]);
-    const otherOid = other.oidOf.get('README.md')!;
-    // 端口对 README 的 oid 返回别的(哈希正确的)blob 的字节:哈希与请求的 oid 不符
-    repo.lie(repo.oidOf.get('README.md')!, other.objects.get(otherOid)!.bytes);
+    const rootTree = new TextDecoder().decode(repo.objects.get(repo.commit)!.bytes).slice(5, 45);
+    const otherRoot = new TextDecoder().decode(other.objects.get(other.commit)!.bytes).slice(5, 45);
+    repo.lie(rootTree, other.objects.get(otherRoot)!.bytes);
     expect(await detailOf(resolveWhitelist(repo.git, repo.commit))).toMatchObject({
       reason: 'object',
     });
@@ -253,12 +250,14 @@ describe('resolveWhitelist:提交 -> 根树 -> 逐级校验', () => {
     r.fail(r.commit, 'missing');
     expect(await detailOf(resolveWhitelist(r.git, r.commit))).toMatchObject({ reason: 'object' });
     r = mk();
-    r.fail(r.oidOf.get('docs/deps.md')!, 'too_large');
+    const rootOf = (x: ReturnType<typeof buildRepo>): string =>
+      new TextDecoder().decode(x.objects.get(x.commit)!.bytes).slice(5, 45);
+    r.fail(rootOf(r), 'too_large');
     expect(await detailOf(resolveWhitelist(r.git, r.commit))).toMatchObject({
       reason: 'too_large',
     });
     r = mk();
-    r.fail(r.oidOf.get('docs/deps.md')!, 'failed');
+    r.fail(rootOf(r), 'failed');
     expect(await detailOf(resolveWhitelist(r.git, r.commit))).toMatchObject({ reason: 'object' });
     // 提交对象字节形状错但哈希自洽(假仓库里直接放一个不带 tree 行的「提交」)
     const bad = new TextEncoder().encode('author nobody\n\nm\n');

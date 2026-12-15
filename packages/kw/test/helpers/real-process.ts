@@ -66,5 +66,11 @@ export function runNode(
   });
 }
 
-/** 真 git 演练(test/corpus/git-drill.test.ts)用:原始 spawn 的受控出口;只经本文件取用(offline.test 钉住对 real-spawn 的引用面)。 */
-export const spawnForGitDrill: typeof realSpawn = realSpawn;
+/**
+ * 真 git 演练(test/corpus/git-drill.test.ts)用:只放行 `git` 的受限 spawn 包装(不是原始 spawn);
+ * 与 offline.test 钉住的「谁引用 real-spawn」配合:经本文件拿到的能力也只能起 git。
+ */
+export const spawnGitForDrill: typeof realSpawn = ((file: string, ...rest: unknown[]) => {
+  if (file !== 'git') throw new Error('spawnGitForDrill: only git is allowed');
+  return (realSpawn as (f: string, ...r: unknown[]) => ReturnType<typeof realSpawn>)(file, ...rest);
+}) as typeof realSpawn;

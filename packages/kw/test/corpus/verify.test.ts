@@ -123,6 +123,19 @@ describe('verifyExportDir:导出目录与锁精确相等', () => {
       expect(await reasonOf(check(env, pin))).toBe('files_mismatch');
     }
   });
+  it('摘要副本逐字节比较:带 BOM / 多余换行 / 缺结尾换行 -> lock_pin', async () => {
+    const good = (pin: string): string => `${pin}  REALCORPUS.lock.json\n`;
+    for (const mut of [
+      (t: string): string => '\ufeff' + t,
+      (t: string): string => t + '\n',
+      (t: string): string => t.trimEnd(),
+      (t: string): string => t.replace('  ', ' '),
+    ]) {
+      const { env, pin } = await exported();
+      env.mem.overwrite(`${OUT}/REALCORPUS.lock.sha256`, mut(good(pin)));
+      expect(await reasonOf(check(env, pin))).toBe('lock_pin');
+    }
+  });
   it('属性:对 13 个文件中任一个的任一字节翻转 -> files_mismatch', async () => {
     await fc.assert(
       fc.asyncProperty(fc.integer({ min: 0, max: 12 }), fc.nat(10_000), async (which, at) => {

@@ -5,7 +5,7 @@
 import { readSmallFile } from '../fs/util.js';
 import { KwError } from '../ports/errors.js';
 import { FsNotFoundError, identityOf } from '../ports/fs.js';
-import type { FsPort } from '../ports/fs.js';
+import type { DirEntryLite, FsPort } from '../ports/fs.js';
 import { sha256Hex } from '../util/hash.js';
 import { DIGEST_FILE_NAME, LOCK_FILE_NAME, parseLock } from './lock.js';
 import type { RealCorpusLock } from './lock.js';
@@ -29,7 +29,7 @@ async function walk(fs: FsPort, root: string): Promise<Walked> {
     const st = await fs.lstat(abs);
     if (st.kind !== 'dir') throw gate('entry_kind');
     const h = await fs.opendir(abs);
-    let entries;
+    let entries: DirEntryLite[];
     try {
       if (h.identity !== identityOf(st)) throw gate('identity');
       entries = await h.readdir();
@@ -106,7 +106,7 @@ export async function verifyExportDir(d: {
   outDir: string;
   pin: string;
 }): Promise<VerifiedCorpusFiles> {
-  let entries;
+  let entries: DirEntryLite[];
   try {
     const st = await d.fs.lstat(d.outDir);
     if (st.kind !== 'dir') throw gate('entry_kind');
@@ -143,7 +143,9 @@ export async function verifyExportDir(d: {
     pin: d.pin,
   });
   // 摘要文件只是旁边的副本,不是信任根;但它必须与带外 pin 一致,否则说明目录被动过
-  if (new TextDecoder().decode(digest) !== `${d.pin}  ${LOCK_FILE_NAME}\n`) throw gate('lock_pin');
+  const wantDigest = new TextEncoder().encode(`${d.pin}  ${LOCK_FILE_NAME}\n`);
+  if (digest.length !== wantDigest.length || digest.some((b, k) => b !== wantDigest[k]))
+    throw gate('lock_pin');
   return v;
 }
 

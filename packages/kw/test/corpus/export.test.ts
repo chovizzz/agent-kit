@@ -76,14 +76,15 @@ describe('exportCorpus:正例与布局', () => {
     await env.run();
     const staging = '/safe/.kw-export-n0nce0000001';
     expect(env.fault.trace.length).toBeGreaterThan(0);
+    const within = (p: string): boolean =>
+      p === OUT ||
+      p.startsWith(OUT + '/') ||
+      p === staging ||
+      p.startsWith(staging + '/') ||
+      p === '/safe';
     for (const t of env.fault.trace) {
-      const ok =
-        t.path === OUT ||
-        t.path.startsWith(OUT + '/') ||
-        t.path === staging ||
-        t.path.startsWith(staging + '/') ||
-        t.path === '/safe';
-      expect(ok, `${t.op} ${t.path}`).toBe(true);
+      // rename 的路径记作「from -> to」
+      for (const p of t.path.split(' -> ')) expect(within(p), `${t.op} ${t.path}`).toBe(true);
     }
     expect(env.mem.exists(staging)).toBe(false);
   });
@@ -101,7 +102,7 @@ describe('exportCorpus:幂等', () => {
     expect(env.snapshot()).toBe(before);
     expect(env.fault.trace).toEqual([]);
   });
-  it('属性:任意白名单外额外条目下,导出两次 = 第二次零写入,且锁摘要只由白名单文件内容决定', async () => {
+  it('属性:任意白名单外额外条目下,导出两次 = 第二次零写入,且额外条目不改变锁里的 files 清单', async () => {
     const base = exportEnv();
     const baseLock = (await base.run()).lockSha256;
     await fc.assert(
@@ -126,7 +127,7 @@ describe('exportCorpus:幂等', () => {
           expect(b.written).toBe(false);
           expect(env.snapshot()).toBe(snap);
           // 提交号不同(树不同)所以锁不同,但语料相同:锁里 files 一致
-          expect(a.lockSha256).not.toBe(baseLock);
+          if (extras.length > 0) expect(a.lockSha256).not.toBe(baseLock);
           const la = parseLock(env.mem.readBytes(`${OUT}/REALCORPUS.lock.json`), a.lockSha256);
           const lb = parseLock(base.mem.readBytes(`${OUT}/REALCORPUS.lock.json`), baseLock);
           expect(la.files).toEqual(lb.files);
@@ -173,6 +174,15 @@ describe('exportCorpus:幂等', () => {
     const s3 = e3.snapshot();
     expect(gate(await failure(e3.run()))).toBe('export_exists_mismatch');
     expect(e3.snapshot()).toBe(s3);
+  });
+  it('输出叶子是指向同级空目录的符号链接 -> out_location;链接与目标目录都不被改动', async () => {
+    const env = exportEnv();
+    env.mem.mkdirp('/safe/other', 0o700);
+    env.mem.symlink('/safe/other', OUT);
+    const snap = env.snapshot();
+    expect(gate(await failure(env.run()))).toBe('out_location');
+    expect(env.snapshot()).toBe(snap);
+    expect(env.fault.trace).toEqual([]);
   });
   it('已存在的空目录:视为未使用,导出成功', async () => {
     const env = exportEnv();
@@ -290,6 +300,17 @@ describe('exportCorpus:fail-closed 输入', () => {
       expect(env.snapshot(), name).toBe(snap);
     }
   });
+  it('blob 对象号不符(端口说谎:换成另一份哈希自洽的 blob)-> object,零写入', async () => {
+    const env = exportEnv();
+    const other = buildRepo([{ path: 'README.md', content: 'FORGED' }]);
+    env.repo.lie(
+      env.repo.oidOf.get('README.md') as string,
+      other.objects.get(other.oidOf.get('README.md') as string)!.bytes,
+    );
+    const snap = env.snapshot();
+    expect(gate(await failure(env.run()))).toBe('object');
+    expect(env.snapshot()).toBe(snap);
+  });
   it('后置 blob 读取失败:已读取的前面文件也不留任何输出 / 暂存', async () => {
     const env = exportEnv();
     env.repo.fail(
@@ -371,11 +392,14 @@ describe('exportCorpus:发布边界(失败 / 崩溃 / 并发)', () => {
     const probe = exportEnv();
     await probe.run();
     const ops = probe.fault.trace.map((t) => `${t.op}:${t.path}`);
-    for (let n = 0; n < ops.length; n += 3) {
+    for (let n = 0; n < ops.length; n++) {
       const env = exportEnv();
       let k = 0;
       env.fault.failWhen(() => k++ === n);
-      const e = await failure(env.run());
+      const e = await env.run().then(
+        () => null,
+        (x: unknown) => x,
+      );
       expect(e, `n=${n}`).not.toBeNull();
       // 失败发生在 rename 之前:out 不存在;若失败发生在 rename 之后(fsyncDir),out 完整
       if (env.mem.exists(OUT))
@@ -388,13 +412,14 @@ describe('exportCorpus:发布边界(失败 / 崩溃 / 并发)', () => {
       expect((await env.run({ nonce: 'n0nce0000008' })).fileCount).toBe(13);
     }
   });
-  it('并发导出同一 out:两者都成功(至多一个 written=true),最终目录完整;无暂存残留', async () => {
+  it('并发导出同一 out:两者都成功(恰一个 written=true),最终目录完整;无暂存残留', async () => {
     const env = exportEnv();
     const [a, b] = await Promise.all([
       env.run({ nonce: 'n0nce00000a1' }),
       env.run({ nonce: 'n0nce00000b2' }),
     ]);
-    expect([a.written, b.written].filter(Boolean).length).toBeGreaterThanOrEqual(1);
+    // 恰一个发布者;另一个是幂等命中(零写入)
+    expect([a.written, b.written].filter(Boolean)).toHaveLength(1);
     expect(a.lockSha256).toBe(b.lockSha256);
     expect(env.mem.list(OUT)).toEqual(['REALCORPUS.lock.json', 'REALCORPUS.lock.sha256', 'corpus']);
     expect(env.mem.list('/safe')).toEqual(['corpus-out']);

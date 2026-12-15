@@ -86,6 +86,8 @@ export async function exportCorpus(
   if (!NONCE.test(i.nonce)) throw gate('nonce');
   // 2) 输出落点:工具仓库内 / 任一 git 树内 / 符号链接祖先指向树外 -> 拒(写入之前)
   // MUTATION-ANCHOR: M-RC-EXPORT-OUT-OF-REPO
+  // 叶子本身是符号链接 -> 拒(checkOutput 返回解析后的路径,链接会被悄悄跟随到另一个目录)
+  if ((await lstatOrNull(d.fs, i.outDir))?.kind === 'symlink') throw gate('out_location');
   const out = await d.guard.checkOutput(i.outDir);
   const parent = dirnameOf(out);
   const staging = `${parent === '/' ? '' : parent}/.kw-export-${i.nonce}`;
@@ -153,8 +155,9 @@ export async function exportCorpus(
     madeDirs.push(p);
   };
   const putFile = async (p: string, bytes: Uint8Array): Promise<void> => {
-    await writeNewFile(d.fs, p, bytes);
+    // 先登记再写:O_EXCL 创建成功后写 / fsync 失败也要能被清理(创建失败时 unlink 无害)
     madeFiles.push(p);
+    await writeNewFile(d.fs, p, bytes);
   };
   const cleanup = async (): Promise<void> => {
     for (const f of madeFiles.reverse()) await d.fs.unlink(f).catch(() => undefined);
