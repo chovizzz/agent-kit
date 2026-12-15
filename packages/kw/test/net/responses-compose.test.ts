@@ -7,7 +7,7 @@ import { KEY, VENDORS } from '../helpers/http-adapter-env.js';
 import type { Variant } from '../helpers/http-adapter-env.js';
 import { TransportError } from '../../src/ports/http.js';
 import type { HttpTransport } from '../../src/ports/http.js';
-import { approveForJudgeEval } from '../../src/cli/compose.js';
+import { approveAndConstruct, approveForJudgeEval } from '../../src/cli/compose.js';
 import { callOf, composeReal, installSeams, realCfg } from '../helpers/real-compose-env.js';
 
 /** S5.0:组合根按 `model.protocol` 选编解码;缺省保持聊天补全(M-RESP-DEFAULT-PROTOCOL)。 */
@@ -66,6 +66,15 @@ describe('responses 非回环闸', () => {
     const A = await serve('gateway-responses');
     const c = await composeReal('gateway-responses', A.origin);
     expect(c.counts.factories).toBe(1);
+  });
+  it('build 入口(approveAndConstruct):拒在装配处,transport / 工厂零构造', async () => {
+    const cli = cliEnv();
+    const counts = { transports: 0, factories: 0 };
+    installSeams(cli, 'gateway-responses', counts);
+    (cli.host as { env: unknown }).env = { KW_TEST_ENDPOINT: REMOTE, KW_TEST_API_KEY: KEY };
+    const cfg = await realCfg(cli, 'gateway-responses', REMOTE);
+    await expect(approveAndConstruct(cfg, cli.host)).rejects.toMatchObject(blocked);
+    expect(counts).toEqual({ transports: 0, factories: 0 });
   });
   it('eval-judge 入口(approveForJudgeEval)同样拒', async () => {
     const cli = cliEnv();
