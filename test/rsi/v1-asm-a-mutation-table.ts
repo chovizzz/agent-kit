@@ -1045,7 +1045,7 @@ export const V1_ASM_A_MUTATIONS: readonly V1AsmAMutation[] = [
 ];
 
 /** 执行变异后回填(与 `V1_ASM_A_MUTATIONS` 同序);未执行时为空 */
-/** 实测结果:r21asma-mut-g3 @bf069d7(dolphin);63/63 被杀;9 条的 killedBy 因步骤日志截断只列完整可见的用例名 */
+/** 实测结果:r21asma-mut-g3 @bf069d7(验证机);63/63 被杀;9 条的 killedBy 因步骤日志截断只列完整可见的用例名 */
 export const V1_ASM_A_RESULTS: readonly V1AsmAResult[] = [
   {
     id: 'gp_not_file_accepted',

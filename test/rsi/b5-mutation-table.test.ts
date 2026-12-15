@@ -1,6 +1,6 @@
 /**
  * B5 变异表自身的完整性(B5e):引用的测试文件存在、字段非空、可执行变异的锚点在源码里恰好出现一次、变异名唯一、
- * 每条可执行变异都挂在某一行上、且都有 javis 上跑出来的结果(杀手非空、skipped 为 0、已还原)。表里没有证据的变异不算数。
+ * 每条可执行变异都挂在某一行上、且都有验证机上跑出来的结果(杀手非空、skipped 为 0、已还原)。表里没有证据的变异不算数。
  */
 import * as path from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -93,7 +93,7 @@ describe('B5 变异表', () => {
     expect(byId.size).toBe(B5E_RESULTS.length);
     for (const m of B5E_MUTATIONS) {
       const r = byId.get(m.id);
-      expect(r, `${m.id} 缺结果:变异没有在 javis 上跑过`).toBeDefined();
+      expect(r, `${m.id} 缺结果:变异没有在验证机上跑过`).toBeDefined();
       if (r === undefined) continue;
       expect(r.killedBy.length, `${m.id} 杀手非空`).toBeGreaterThan(0);
       for (const k of r.killedBy) {

@@ -1,8 +1,8 @@
 /**
  * N4(契约 §20.18 R20-18.28 必杀变异;⑩ 的 R20-18.39 变异随 §21 V1 并入,见文末注释):每条变异后必须有测试红,且只红该条款自己的杀手用例。
- * 执行方式同 A6(`a6-mutation-table.ts`):javis 私有检出里 cp 备份 → 按锚点替换(每个锚点在对应文件里**恰好出现一次**)→ 跑 `tests` →
+ * 执行方式同 A6(`a6-mutation-table.ts`):验证机私有检出里 cp 备份 → 按锚点替换(每个锚点在对应文件里**恰好出现一次**)→ 跑 `tests` →
  * 失败集合非空、全部命中 `expectRed`、`mustKill` 每项至少命中一个、没有 skipped → cp 还原并逐文件 sha256 核对。**不用 git checkout / stash 还原**。
- * 本文件只写表与每条变异期望红的测试名(`expectRed` 是杀手测试源码里的字面子串);变异由主代理在 javis 上执行,结果记进 `N4_RESULTS`(实装块不执行变异,故留空)。
+ * 本文件只写表与每条变异期望红的测试名(`expectRed` 是杀手测试源码里的字面子串);变异由主代理在验证机上执行,结果记进 `N4_RESULTS`(实装块不执行变异,故留空)。
  *
  * R20-18.28 的变异点与本表 id 的对应:
  *   跳过 TTY 门 / 非 TTY 仍写 → skip-tty-gate;跳过厂商名比对 / 改子串 / 与自身比 → vendor-compare-skipped、vendor-compare-substring、vendor-compare-self;
@@ -726,8 +726,8 @@ export const N4_MUTATIONS: readonly N4Mutation[] = [
   },
 ];
 
-/** 主代理在 javis 上执行变异后填写(实装块不执行,故留空) */
-// 2026-11-03 javis 私有检出 @ 864451e:基线 226 例全绿、0 skipped;40 条变异全部被杀、无 skipped / 套件错误,每条还原后检出干净;javis HOME 的 agent 配置与 kit 状态前后不变。
+/** 主代理在验证机上执行变异后填写(实装块不执行,故留空) */
+// 2026-11-03 验证机私有检出 @ 864451e:基线 226 例全绿、0 skipped;40 条变异全部被杀、无 skipped / 套件错误,每条还原后检出干净;验证机 HOME 的 agent 配置与 kit 状态前后不变。
 // 首轮(@ 8c03095)22/37 通过:judge-/reflector-unknown-vendor-passes 存活(夹具被合理性检查先拦,内置厂商校验测不到 → 改用 pi + 无法归族模型串,并新增反思器侧 2 条夹具);
 // fingerprint-not-recomputed 的必杀改为提案文件被改(规则文件被改先由 rule_hash 核对落 STALE);其余 14 条只是多红了表外相关用例(已补登 expectRed)。
 export const N4_RESULTS: readonly N4Result[] = [

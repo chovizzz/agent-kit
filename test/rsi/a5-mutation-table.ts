@@ -1,8 +1,8 @@
 /**
  * R20-A5 必杀变异(契约 §20.15 R20-15.33 + A5 自己加的几条):每条变异后必须有测试红,且只红该条款自己的杀手用例。
- * 执行方式同 A3 / A4(`a4-mutation-table.ts`):javis 私有检出里 cp 备份 → 按锚点替换(每个锚点在对应文件里**恰好出现一次**)→ 跑 `tests` →
+ * 执行方式同 A3 / A4(`a4-mutation-table.ts`):验证机私有检出里 cp 备份 → 按锚点替换(每个锚点在对应文件里**恰好出现一次**)→ 跑 `tests` →
  * 失败集合非空、全部命中 `expectRed`、`mustKill` 每项至少命中一个、没有 skipped → cp 还原并逐文件 sha256 核对。**不用 git checkout / stash 还原**。
- * 本文件只写表与每条变异期望红的测试名(`expectRed` 是测试标题 / 源码里的字面子串);变异由主代理在 javis 上执行,结果记进 `A5_RESULTS`
+ * 本文件只写表与每条变异期望红的测试名(`expectRed` 是测试标题 / 源码里的字面子串);变异由主代理在验证机上执行,结果记进 `A5_RESULTS`
  * (同 A4_RESULTS 的形状;A5 实装块不执行变异,故留空)。
  * 契约 R20-15.33 的 8 个变异点与本表 id 的对应:
  *   去掉格式保真闸 → remove-canonical-gate;去掉提交前复核 → remove-precommit-recheck;卸载改为按命令串删除 → uninstall-by-command-string;
@@ -59,7 +59,7 @@ export const A5_MUTATIONS: readonly A5Mutation[] = [
       '紧凑格式',
       '4 空格缩进',
       'CRLF',
-      // 2026-11-02 javis 变异实测补登:同一变异多红的相关用例(只补登记,不改变异与用例)
+      // 2026-11-02 验证机变异实测补登:同一变异多红的相关用例(只补登记,不改变异与用例)
       'config_not_canonical',
     ],
     mustKill: ['紧凑格式'],
@@ -135,7 +135,7 @@ export const A5_MUTATIONS: readonly A5Mutation[] = [
     expectRed: [
       'writeFile / remove / createExclusive / chmod / rename / copyFile 两端都拒',
       'mkdirp / removeDir / renameDir 对 hooks/ 子树的目录一律拒',
-      // 2026-11-02 javis 变异实测补登:同一变异多红的相关用例(只补登记,不改变异与用例)
+      // 2026-11-02 验证机变异实测补登:同一变异多红的相关用例(只补登记,不改变异与用例)
       'createHomeFsContext:planScope 里放 kit-hooks 路径 → SCOPE_INVALID',
       '三条 kit-hooks(json-merge ×2、file ×1),总数 15;无 owner 的 isHomeWritePath 不把它们算作受管路径',
     ],
@@ -158,7 +158,7 @@ export const A5_MUTATIONS: readonly A5Mutation[] = [
       '同命令不同 matcher',
       '用户在 kit 条目上加了字段',
       '命令前缀是 agent-kit rsi 却不在形状表里',
-      // 2026-11-02 javis 变异实测补登:同一变异多红的相关用例(只补登记,不改变异与用例)
+      // 2026-11-02 验证机变异实测补登:同一变异多红的相关用例(只补登记,不改变异与用例)
       ' → foreign_kit_entry',
       '按命令串删除是错的:用户把 kit 包装对象改了(加字段)→ config_changed_since_install,不删',
     ],
@@ -179,7 +179,7 @@ export const A5_MUTATIONS: readonly A5Mutation[] = [
       '新建(文件不存在)',
       '合并(已有用户配置 + 备份)',
       '卸载:同样的矩阵',
-      // 2026-11-02 javis 变异实测补登:同一变异多红的相关用例(只补登记,不改变异与用例)
+      // 2026-11-02 验证机变异实测补登:同一变异多红的相关用例(只补登记,不改变异与用例)
       '只有残留 tmp、没有 journal:幂等安装 / 空 prune 不走快捷返回,锁内清理(journal tmp 与 ledger tmp)',
       '残留的 journal tmp / 账本 tmp / 目标 tmp 都有出口:恢复时按 txn_id 与固定名字清理',
       '目标事务已完成而顺带修剪失败 → 仍 committed、退 0,stderr 一行 RSI_HOOKS_WARN,maintenance=partial;下次修剪按无害方向补完',
@@ -200,7 +200,7 @@ export const A5_MUTATIONS: readonly A5Mutation[] = [
     tests: [INSTALL],
     expectRed: [
       '提交整个事务',
-      // 2026-11-02 javis 变异实测补登:同一变异多红的相关用例(只补登记,不改变异与用例)
+      // 2026-11-02 验证机变异实测补登:同一变异多红的相关用例(只补登记,不改变异与用例)
       'pi 内容漂移:有记录但被改过 → 卸载 / 重装都拒(config_changed_since_install)',
       'pi:独立文件(不合并),extensions/ 以 0700 建在已存在的 agent 根之下;账本记整文件指纹',
       'plain → canary:remove + add 同一事务;再迁回',
@@ -244,7 +244,7 @@ export const A5_MUTATIONS: readonly A5Mutation[] = [
     tests: [CRASH],
     expectRed: [
       'aborted 的 bootstrap journal(标记在、账本缺)',
-      // 2026-11-02 javis 变异实测补登:同一变异多红的相关用例(只补登记,不改变异与用例)
+      // 2026-11-02 验证机变异实测补登:同一变异多红的相关用例(只补登记,不改变异与用例)
       '④ 本次目标未提交:提交前被改(config_changed_during_write)→ journal 记 aborted、备份保留、临时文件已删、对方的改动不丢',
     ],
     mustKill: ['aborted 的 bootstrap journal(标记在、账本缺)'],
@@ -278,7 +278,7 @@ export const A5_MUTATIONS: readonly A5Mutation[] = [
     expectRed: [
       '提交整个事务',
       '进行中 + 目标 = after',
-      // 2026-11-02 javis 变异实测补登:同一变异多红的相关用例(只补登记,不改变异与用例)
+      // 2026-11-02 验证机变异实测补登:同一变异多红的相关用例(只补登记,不改变异与用例)
       '--discard-residue 只接管所选的那一个;非「第三种值」/ 不存在 / 别的 agent 的 journal → 退 4 residue_not_discardable,不记 discarded',
       '30 个 UTC 日:过期的非受保护备份被修剪,受保护备份即使过期也留着;干跑只列 id 与数量',
       'aborted 的 bootstrap journal(标记在、账本缺)→ 提交只记 aborted 的空账本,再删 journal',
@@ -387,7 +387,7 @@ export const A5_MUTATIONS: readonly A5Mutation[] = [
     expectRed: [
       '受保护备份(每个目标最新一个已提交事务)不计入',
       '30 个 UTC 日:过期的非受保护备份被修剪,受保护备份即使过期也留着',
-      // 2026-11-02 javis 变异实测补登:同一变异多红的相关用例(只补登记,不改变异与用例)
+      // 2026-11-02 验证机变异实测补登:同一变异多红的相关用例(只补登记,不改变异与用例)
       '目标事务已完成而顺带修剪失败 → 仍 committed、退 0,stderr 一行 RSI_HOOKS_WARN,maintenance=partial;下次修剪按无害方向补完',
     ],
     mustKill: ['受保护备份(每个目标最新一个已提交事务)不计入'],
@@ -406,7 +406,7 @@ export const A5_MUTATIONS: readonly A5Mutation[] = [
     tests: [INSTALL],
     expectRed: [
       '提交整个事务',
-      // 2026-11-02 javis 变异实测补登:同一变异多红的相关用例(只补登记,不改变异与用例)
+      // 2026-11-02 验证机变异实测补登:同一变异多红的相关用例(只补登记,不改变异与用例)
       'plain → canary:remove + add 同一事务;再迁回',
       '空对象 {} 也能装;卸载后留下空数组 / 空对象(精确还原归 --restore)',
     ],
@@ -425,7 +425,7 @@ export const A5_MUTATIONS: readonly A5Mutation[] = [
     tests: [CRASH],
     expectRed: [
       '账本已提交、journal 未删(崩溃于 ledger_committed)',
-      // 2026-11-02 javis 变异实测补登:同一变异多红的相关用例(只补登记,不改变异与用例)
+      // 2026-11-02 验证机变异实测补登:同一变异多红的相关用例(只补登记,不改变异与用例)
       '卸载:同样的矩阵,收敛后账本归属为空、目标里没有 kit 节点',
       '合并(已有用户配置 + 备份)',
       '新建(文件不存在)',
@@ -478,7 +478,7 @@ export const A5_MUTATIONS: readonly A5Mutation[] = [
     expectRed: [
       '生产形状表:claude / codex 是「假设」、pi 是「实测运行」但版本未知',
       '四种证据级别',
-      // 2026-11-02 javis 变异实测补登:同一变异多红的相关用例(只补登记,不改变异与用例)
+      // 2026-11-02 验证机变异实测补登:同一变异多红的相关用例(只补登记,不改变异与用例)
       'hooks --install --agent claude',
       'hooks --install --agent c',
       'hooks --install --agent ',
@@ -503,7 +503,7 @@ export const A5_MUTATIONS: readonly A5Mutation[] = [
     tests: [INSTALL],
     expectRed: [
       'settings.local.json 里已有同形状',
-      // 2026-11-02 javis 变异实测补登:同一变异多红的相关用例(只补登记,不改变异与用例)
+      // 2026-11-02 验证机变异实测补登:同一变异多红的相关用例(只补登记,不改变异与用例)
       'settings.local.json 的检测要严格:重复键 / 非 UTF-8 / 目标事件不是数组 → duplicate_check_failed(不当作未发现)',
       '不读项目 cwd、不输出冲突条目全文:拒绝信息只有稳定码',
     ],
@@ -522,7 +522,7 @@ export const A5_MUTATIONS: readonly A5Mutation[] = [
     tests: [CRASH],
     expectRed: [
       '残留的 journal tmp / 账本 tmp / 目标 tmp 都有出口',
-      // 2026-11-02 javis 变异实测补登:同一变异多红的相关用例(只补登记,不改变异与用例)
+      // 2026-11-02 验证机变异实测补登:同一变异多红的相关用例(只补登记,不改变异与用例)
       '只有残留 tmp、没有 journal:幂等安装 / 空 prune 不走快捷返回,锁内清理(journal tmp 与 ledger tmp)',
       '合并(已有用户配置 + 备份)',
       '新建(文件不存在)',
@@ -542,7 +542,7 @@ export const A5_MUTATIONS: readonly A5Mutation[] = [
     tests: [CRASH],
     expectRed: [
       '残留的 journal tmp / 账本 tmp / 目标 tmp 都有出口',
-      // 2026-11-02 javis 变异实测补登:同一变异多红的相关用例(只补登记,不改变异与用例)
+      // 2026-11-02 验证机变异实测补登:同一变异多红的相关用例(只补登记,不改变异与用例)
       '卸载:同样的矩阵,收敛后账本归属为空、目标里没有 kit 节点',
       '合并(已有用户配置 + 备份)',
       '新建(文件不存在)',
@@ -593,7 +593,7 @@ export const A5_MUTATIONS: readonly A5Mutation[] = [
     expectRed: [
       'createHomeFsContext:planScope 里放 kit-hooks 路径',
       'writeFile / remove / createExclusive / chmod / rename / copyFile 两端都拒',
-      // 2026-11-02 javis 变异实测补登:同一变异多红的相关用例(只补登记,不改变异与用例)
+      // 2026-11-02 验证机变异实测补登:同一变异多红的相关用例(只补登记,不改变异与用例)
       '三条 kit-hooks(json-merge ×2、file ×1),总数 15;无 owner 的 isHomeWritePath 不把它们算作受管路径',
     ],
     mustKill: ['writeFile / remove / createExclusive / chmod / rename / copyFile 两端都拒'],
@@ -604,7 +604,7 @@ export const A5_MUTATIONS: readonly A5Mutation[] = [
     edits: [
       {
         file: 'src/io/hooks-fs.ts',
-        // 2026-11-02 javis 实测:只去叶子检查时 walk 仍拒链接,变异存活;改为去掉整段祖先校验
+        // 2026-11-02 验证机实测:只去叶子检查时 walk 仍拒链接,变异存活;改为去掉整段祖先校验
         anchor:
           "const w = await this.walk(dirSegs, 'target', Number.MAX_SAFE_INTEGER);\n    if (w.leaf === null) return false;\n    this.checkPlainDir(w.leaf, 'target', dirSegs.join('/'));\n    const st = await this.lstatOrNull(t.abs, 'target');",
         replacement: "void dirSegs;\n    const st = await this.lstatOrNull(t.abs, 'target');",
@@ -759,10 +759,10 @@ export const A5_MUTATIONS: readonly A5Mutation[] = [
   },
 ];
 
-/** 主代理在 javis 上执行变异后填写(形状同 A4_RESULTS);A5 实装块不执行变异 */
+/** 主代理在验证机上执行变异后填写(形状同 A4_RESULTS);A5 实装块不执行变异 */
 export const A5_RESULTS: readonly A5Result[] = [
-  // 2026-11-03 javis 私有检出 @ 16b384f:基线 141 例全绿、0 skipped;29 条变异全部被杀、无 skipped / 套件错误,每条还原后逐文件 sha256 一致;
-  // javis HOME 下 .local/state/agent-kit、.claude/settings.json、.codex/hooks.json、.pi/agent/extensions 前后不变。首轮 15 条多红了表外相关用例(已补登 expectRed),
+  // 2026-11-03 验证机私有检出 @ 16b384f:基线 141 例全绿、0 skipped;29 条变异全部被杀、无 skipped / 套件错误,每条还原后逐文件 sha256 一致;
+  // 验证机 HOME 下 .local/state/agent-kit、.claude/settings.json、.codex/hooks.json、.pi/agent/extensions 前后不变。首轮 15 条多红了表外相关用例(已补登 expectRed),
   // target-tmp-cleanup-follows-links 首轮存活(变异只去了叶子检查,walk 仍拒链接),已加强为去掉整段祖先校验后被杀。
   {
     id: 'remove-canonical-gate',
@@ -1118,7 +1118,7 @@ export const A5_RESULTS: readonly A5Result[] = [
     skipped: 0,
     restored: true,
   },
-  // ---- 2026-11-04 N1 订正 #3(pi 形状核实 + 版本探测)。javis 私有检出 ~/kit-test-psh @ e163a01 + 本次改动:基线(a5-pi-version / a5-install / a5-print / a5-zero-write 四个文件)118 例全绿、0 skipped;
+  // ---- 2026-11-04 N1 订正 #3(pi 形状核实 + 版本探测)。验证机私有检出 ~/kit-test-psh @ e163a01 + 本次改动:基线(a5-pi-version / a5-install / a5-print / a5-zero-write 四个文件)118 例全绿、0 skipped;
   // 下面 7 条(6 条新增 + 重跑既有 shape-gate-removed,杀手文件加入 a5-pi-version)全部被杀、无 skipped / 套件错误,每条还原后逐文件内容一致且整棵树的 diff / status 哈希前后一致。
   // shape-gate-removed 这条是对 2026-11-03 记录的重跑:杀手测试名因 pi 改为实测运行而更名(旧名「生产形状表三家都是『假设』…」已不存在,上方旧记录保持原样不改),失败数 9 → 20。
   {

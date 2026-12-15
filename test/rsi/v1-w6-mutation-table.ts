@@ -1041,10 +1041,10 @@ export const V1_W6_MUTATIONS: readonly V1W6Mutation[] = [
 
 /**
  * 执行后由主代理回填:每条变异恰有一条结果,按表序。
- * W6b 修复改了资格命中的构造与读取下限,并新增 4 条变异、增补 5 条既有变异的杀手 / expectRed,旧结果(r21w6-mut3 @ seal,2c06761,80/80,基于 W6 原实现)作废,
+ * W6b 修复改了资格命中的构造与读取下限,并新增 4 条变异、增补 5 条既有变异的杀手 / expectRed,旧结果(r21w6-mut3 @ 验证机,2c06761,80/80,基于 W6 原实现)作废,
  * 整张表须在 W6b 最终提交上重跑后回填(未回填前保持空,自检在空时放行)。
  */
-/** 实测结果:r21w6b-mut @ husky,32e1e7e,84/84 被杀,problems=0 */
+/** 实测结果:r21w6b-mut @ 验证机,32e1e7e,84/84 被杀,problems=0 */
 export const V1_W6_RESULTS: readonly V1W6Result[] = [
   {
     id: 'alpha_div5',

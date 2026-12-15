@@ -579,7 +579,7 @@ export const V1_ASM_C1B_MUTATIONS: readonly V1AsmC1bMutation[] = [
 ];
 
 /** 执行变异后由主代理回填(依赖倒置改了 worker.ts 锚点并新增 1 条后表为 35 条,旧结果已作废,留空待整表重跑) */
-/** 实测结果:r21c1b-mut-m @3f393cc(seal),35 条全杀 */
+/** 实测结果:r21c1b-mut-m @3f393cc(验证机),35 条全杀 */
 export const V1_ASM_C1B_RESULTS: readonly V1AsmC1bResult[] = [
   {
     id: 'fallback_outcome_overrides_original',

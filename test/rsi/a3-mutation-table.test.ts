@@ -1,6 +1,6 @@
 /**
  * A3 变异表自身的完整性:锚点在源码里恰好出现一次、替换不同于锚点、杀手测试文件存在、mustKill ⊆ expectRed、id 唯一;
- * 每条变异都有 javis 实测结果(红的用例非空且命中每个 mustKill、skipped 为 0、已还原)。表里没有证据的变异不算数。
+ * 每条变异都有验证机实测结果(红的用例非空且命中每个 mustKill、skipped 为 0、已还原)。表里没有证据的变异不算数。
  */
 import * as path from 'node:path';
 import { describe, expect, it } from 'vitest';

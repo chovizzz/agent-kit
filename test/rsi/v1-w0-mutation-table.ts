@@ -488,7 +488,7 @@ export const V1_W0_MUTATIONS: readonly V1W0Mutation[] = [
 ];
 
 /**
- * 实测结果(主代理在验证机上执行;作业 r21w0-mut2 @ 550c1df(seal),BASE 136 条全过,26/26 被杀、逐文件 sha256 还原核对通过)。
+ * 实测结果(主代理在验证机上执行;作业 r21w0-mut2 @ 550c1df(验证机),BASE 136 条全过,26/26 被杀、逐文件 sha256 还原核对通过)。
  * lint-personal-read-not-carved-out:除必杀用例外多红 1 条表外用例(lint 全量正向对照 120 秒超时,机器负载所致;单条重跑 r21w0-mut3 必杀用例同样红)。
  */
 export const V1_W0_RESULTS: readonly V1W0Result[] = [

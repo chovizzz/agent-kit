@@ -576,7 +576,7 @@ export const V1_ASM_B2_MUTATIONS: readonly V1AsmB2Mutation[] = [
 ];
 
 /** 由主代理整表执行变异后回填 */
-/** 实测结果:r21b2-mut-7b @188f92b(javis):34 条全部被杀 */
+/** 实测结果:r21b2-mut-7b @188f92b(验证机):34 条全部被杀 */
 export const V1_ASM_B2_RESULTS: readonly V1AsmB2Result[] = [
   {
     id: 'stamp_check_removed',

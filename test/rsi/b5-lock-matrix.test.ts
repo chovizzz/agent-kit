@@ -10,7 +10,7 @@
  *   ③ 零调用(reflect / judge:后端构造 0 次、LLM 调用 0 次);
  *   ④ 正向对照(同一世界、放锁后同一命令):退出码 / 输出是该入口**精确的**业务结果,且写了数据(不是「因为别的原因没写」)。
  * 反向:未启用 `[rsi]`(无配置 / enabled=false)时,命令不建 `.state/rsi/`(legacy 写入方行为与接线前一致;rsi 自己的入口 4 `off`)。
- * 变异(逐个删掉拿锁、闸门恒真 / 恒假)由 test/rsi/b5-mutation-table.ts 登记并经 cp 备份 / cp 还原在 javis 上跑过;本文件是它们的杀手用例。
+ * 变异(逐个删掉拿锁、闸门恒真 / 恒假)由 test/rsi/b5-mutation-table.ts 登记并经 cp 备份 / cp 还原在验证机上跑过;本文件是它们的杀手用例。
  * 范围声明:worker × 各命令的并发组合归 A3;本文件只证明前台入口服从共享锁,不代表真实 worker 的整个持锁生命周期已验收。
  */
 import * as path from 'node:path';

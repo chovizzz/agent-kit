@@ -1025,7 +1025,7 @@ export const V1_W2_MUTATIONS: readonly V1W2Mutation[] = [
 ];
 
 /** 实测结果(主代理在验证机上执行变异后填写;W2 实装块不执行,故留空) */
-/** 实测结果:r21w2-mutfinal2 @ claw,de8cf48,75/75 KILLED,problems=0 */
+/** 实测结果:r21w2-mutfinal2 @ 验证机,de8cf48,75/75 KILLED,problems=0 */
 export const V1_W2_RESULTS: readonly V1W2Result[] = [
   {
     id: 'hookspath-override-removed',

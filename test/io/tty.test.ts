@@ -1,6 +1,6 @@
 /**
  * N4 ⑤:唯一控制终端出口(docs/contracts.md R20-18.5 / R20-18.6 / R20-18.25)。终端是注入的假终端,不真开控制终端;
- * `openControlTty` 在无控制终端的环境里返回 undefined(javis 的非交互 ssh 即是),本机交互环境不断言其取值。
+ * `openControlTty` 在无控制终端的环境里返回 undefined(验证机的非交互 ssh 即是),本机交互环境不断言其取值。
  */
 import { describe, expect, it } from 'vitest';
 import {

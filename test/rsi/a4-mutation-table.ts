@@ -1,8 +1,8 @@
 /**
  * R20-A4 必杀变异(契约 §20.16 R20-16.27):每条变异后必须有测试红,且只红该条款自己的杀手用例。
- * 执行方式同 A3 / B5e(`a3-mutation-table.ts`):javis 私有检出里 cp 备份 → 按锚点替换(每个锚点在对应文件里**恰好出现一次**)→ 跑 `tests` →
+ * 执行方式同 A3 / B5e(`a3-mutation-table.ts`):验证机私有检出里 cp 备份 → 按锚点替换(每个锚点在对应文件里**恰好出现一次**)→ 跑 `tests` →
  * 失败集合非空、全部命中 `expectRed`、`mustKill` 每项至少命中一个、没有 skipped → cp 还原并逐文件 sha256 核对。**不用 git checkout / stash 还原**。
- * 本文件只写表与每条变异期望红的测试名;变异由主代理在 javis 上执行,结果记进 `A4_RESULTS`(同 A3_RESULTS 的形状;A4 实装块不执行变异)。
+ * 本文件只写表与每条变异期望红的测试名;变异由主代理在验证机上执行,结果记进 `A4_RESULTS`(同 A3_RESULTS 的形状;A4 实装块不执行变异)。
  * 契约 R20-16.27 的 11 个变异点与本表 id 的对应:
  *   跳过别名检查 → skip-alias-check;采用 agent 摘录 → adopt-agent-excerpt;跳过授权期限 → skip-session-expiry;X/U 剔除挪到聚类之后 → xu-after-cluster;
  *   跳过输出复扫 → skip-output-rescan(另加 skip-output-leak-gate:路径泄漏闸);跳过最终复核 → digest-skip-final-review / ingest-skip-final-review;
@@ -174,7 +174,7 @@ export const A4_MUTATIONS: readonly A4Mutation[] = [
       '暂存 .state/reflect/<run_id>/',
       'digest 已删、暂存未写就崩溃',
       '第 3 步之后槽位被 --revoke',
-      // 2026-11-02 javis 变异实测补登:这三条也断言「digest 已被消费」,变异后同样变红
+      // 2026-11-02 验证机变异实测补登:这三条也断言「digest 已被消费」,变异后同样变红
       '正向对照:49 个 run 时可以写',
       '首次创建 ingest-quota/',
       // 订正 #9:「> 5 条」不再消费 digest(前移到格式预检),改由这两组「digest 用掉」的断言接手
@@ -205,7 +205,7 @@ export const A4_MUTATIONS: readonly A4Mutation[] = [
       'agent 第 6 次',
       '全局第 11 次',
       '格式预检:名额已用尽时格式错仍报格式子码',
-      // 2026-11-02 javis 变异实测补登:这几条断言「名额写在 digest 消费之前 / 拒绝时 digest 未被消费」
+      // 2026-11-02 验证机变异实测补登:这几条断言「名额写在 digest 消费之前 / 拒绝时 digest 未被消费」
       '当日名额文件损坏只封当日',
       '首次创建 ingest-quota/',
       '已有目录组可写',
@@ -386,7 +386,7 @@ export const A4_MUTATIONS: readonly A4Mutation[] = [
     tests: [SLOTS],
     expectRed: [
       '进入目录访问之前失锁',
-      // 2026-11-02 javis 变异实测补登:持锁后不得 chmod 修正目录权限
+      // 2026-11-02 验证机变异实测补登:持锁后不得 chmod 修正目录权限
       '持锁时目录被换成别人可写的',
     ],
     mustKill: [
@@ -507,10 +507,10 @@ export const A4_MUTATIONS: readonly A4Mutation[] = [
   },
 ];
 
-/** javis 实测结果(主代理执行变异后填);形状同 A3_RESULTS */
+/** 验证机实测结果(主代理执行变异后填);形状同 A3_RESULTS */
 export const A4_RESULTS: readonly A4Result[] = [
-  // 2026-11-02 javis 私有检出 @ 610bc0f:基线 158 例全绿、0 skipped;20 条变异全部被杀、无 skipped、每条还原后逐文件 sha256 一致;
-  // javis HOME 下 .local/state/agent-kit 前后不变。首轮有 3 条(digest-not-consumed、quota-after-consume、slot-dir-mkdir-unguarded)多红了表外的相关用例,已补进 expectRed(只补登记,不改变异与用例)。
+  // 2026-11-02 验证机私有检出 @ 610bc0f:基线 158 例全绿、0 skipped;20 条变异全部被杀、无 skipped、每条还原后逐文件 sha256 一致;
+  // 验证机 HOME 下 .local/state/agent-kit 前后不变。首轮有 3 条(digest-not-consumed、quota-after-consume、slot-dir-mkdir-unguarded)多红了表外的相关用例,已补进 expectRed(只补登记,不改变异与用例)。
   {
     id: 'skip-alias-check',
     killedBy: [

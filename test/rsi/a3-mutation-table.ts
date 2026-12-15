@@ -1,8 +1,8 @@
 /**
  * R20-A3 必杀变异(契约 §20.8.2 A3 行「必须覆盖的变异点」):每条变异后必须有测试红,且只红该条款自己的杀手用例。
- * 执行方式同 B5e(`b5-mutation-table.ts`):javis 私有检出里 cp 备份 → 按锚点替换(每个锚点在源码里**恰好出现一次**)→ 跑 `tests` →
+ * 执行方式同 B5e(`b5-mutation-table.ts`):验证机私有检出里 cp 备份 → 按锚点替换(每个锚点在源码里**恰好出现一次**)→ 跑 `tests` →
  * 失败集合非空、全部命中 `expectRed`、`mustKill` 每项至少命中一个、没有 skipped → cp 还原并逐文件 sha256 核对。结果记在 {@link A3_RESULTS}。
- * 执行器不在仓库内(与 B5e 相同):javis 上的 `~/kit-a3-mutate.mts`(`node --experimental-strip-types` 直接读本文件),只在私有检出里用,不用 git checkout / stash 还原。
+ * 执行器不在仓库内(与 B5e 相同):验证机上的 `~/kit-a3-mutate.mts`(`node --experimental-strip-types` 直接读本文件),只在私有检出里用,不用 git checkout / stash 还原。
  */
 export interface Edit {
   file: string;
@@ -151,9 +151,9 @@ export interface A3MutationResult {
   restored: boolean;
 }
 
-/** javis 上的实测结果(执行器输出后登记;没有结果的变异不算数) */
+/** 验证机上的实测结果(执行器输出后登记;没有结果的变异不算数) */
 export const A3_RESULTS: readonly A3MutationResult[] = [
-  // 2026-11-02 javis 私有检出 @ e432744(此前 10b6e1c、5415f8a 两轮结果相同):基线 129 例全绿、0 skipped;每条还原后逐文件 sha256 一致、git 干净;javis HOME 下 .local/state/agent-kit 前后不变
+  // 2026-11-02 验证机私有检出 @ e432744(此前 10b6e1c、5415f8a 两轮结果相同):基线 129 例全绿、0 skipped;每条还原后逐文件 sha256 一致、git 干净;验证机 HOME 下 .local/state/agent-kit 前后不变
   {
     id: 'throttle-flipped',
     killedBy: [
