@@ -15,6 +15,12 @@ const U11 = { kind: 'exact', input_tokens: 1, output_tokens: 1 } as const;
 const withUsage = (o: unknown, status: unknown = 'completed', inc: unknown = null) =>
   rBody(o, status, rUsage(1, 1), inc);
 const okMsg = (t = 'T') => rMessage([rText(t)]);
+const blocks = (b: Record<string, unknown>): Array<Record<string, unknown>> =>
+  (
+    (b['output'] as Array<{ content: Array<Record<string, unknown>> }>)[0] as {
+      content: Array<Record<string, unknown>>;
+    }
+  ).content;
 
 describe('responses 专属:请求', () => {
   it('wire_version 是新值,且不等于旧聊天补全版本(只增)', () => {
@@ -257,6 +263,28 @@ describe('responses 属性测试', () => {
         expect(r.text).toBe(blocks.map((x) => x['text'] as string).join(''));
       }),
       { numRuns: 600 },
+    );
+  });
+  it('从合法体出发逐项变异:畸形文本块 / 空或错型 refusal / 未知项 -> 明确的 protocol_error 或 policy_refusal,绝不是 ok', () => {
+    const muts: Array<(b: Record<string, unknown>) => void> = [
+      (b) => void (blocks(b)[0]!['text'] = 5),
+      (b) => void (blocks(b)[0]!['text'] = null),
+      (b) => void blocks(b).push({ type: 'refusal', refusal: '' }),
+      (b) => void blocks(b).push({ type: 'refusal', refusal: 3 }),
+      (b) => void blocks(b).push({ type: 'refusal', refusal: 'no' }),
+      (b) => void blocks(b).push({ type: 'image' }),
+      (b) => void (b['output'] as unknown[]).push({ type: 'function_call' }),
+      (b) => void (b['output'] as unknown[]).push(okMsg('again')),
+    ];
+    fc.assert(
+      fc.property(fc.integer({ min: 0, max: muts.length - 1 }), fc.string(), (k, t) => {
+        const b = withUsage([okMsg(t)]);
+        muts[k]!(b);
+        const r = dec(b);
+        expect(r.kind === 'ok', `mutation ${k}`).toBe(false);
+        expect(['protocol_error', 'policy_refusal']).toContain(r.kind);
+      }),
+      { numRuns: 200 },
     );
   });
   it('任一判别值换成封闭集外的串 -> 不是 ok(明确的 protocol_error)', () => {

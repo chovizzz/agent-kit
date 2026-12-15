@@ -219,12 +219,21 @@ describe('S5.0 配置:model.protocol(CONTRACT §19.11)', () => {
       expect(c.model.protocol).toBe(v);
     }
   });
-  it('非法值 -> E_CONFIG{bad_enum};不静默回退聊天补全', async () => {
+  it('非空字符串但不在枚举 -> bad_enum;空串或非字符串 -> not_a_string;都不静默回退聊天补全', async () => {
     const e = cfgEnv();
-    for (const v of ['chat', 'Responses', '""', '1', 'null']) {
+    const want: Array<[string, string]> = [
+      ['chat', 'bad_enum'],
+      ['Responses', 'bad_enum'],
+      ['""', 'not_a_string'],
+      ['1', 'not_a_string'],
+      ['null', 'not_a_string'],
+      ['true', 'not_a_string'],
+    ];
+    for (const [v, reason] of want) {
       const r = await codeOf(e.validate(gwYaml({ model: withProtocol('gateway', v) })));
       expect(r.code, v).toBe('E_CONFIG');
       expect(r.detail['path'], v).toBe('model.protocol');
+      expect(r.detail['reason'], v).toBe(reason);
     }
   });
   it('只对 gateway 有意义:claude-api / fake 带 protocol -> E_CONFIG{not_for_adapter}', async () => {

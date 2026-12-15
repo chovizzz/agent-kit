@@ -3,7 +3,7 @@ import { buildExtractKey, extractCacheKey } from '../../src/cache/key.js';
 import type { ExtractKeyInput, ExtractRun } from '../../src/cache/key.js';
 import { CHUNKER_VERSION, CONTRACT_VERSION } from '../../src/util/versions.js';
 import { EXTRACT_PROMPT_VERSION } from '../../src/model/extract.js';
-import { sha256Hex } from '../../src/util/hash.js';
+import { canonicalJson, sha256Hex } from '../../src/util/hash.js';
 import type { Chunk } from '../../src/ports/types.js';
 
 /** C5.1:键由 10 项构成(固定判别 kind: 'extract' + 下面 9 项输入);各变一项 -> 键变;账号 / 凭据不在键里(构造不出)。 */
@@ -57,6 +57,23 @@ const run: ExtractRun = {
 
 describe('S5.0 抽取缓存键与协议(CONTRACT §19.11)', () => {
   it('缺省协议的键与旧版逐字节相同(协议键只在 responses 时出现)', () => {
+    // 独立于实现:按改动前的 10 项字段集合手算
+    const old = sha256Hex(
+      canonicalJson({
+        kind: 'extract',
+        chunk_text_sha256: base.chunk_text_sha256,
+        chunker_version: base.chunker_version,
+        prompt_version: base.prompt_version,
+        contract_version: base.contract_version,
+        adapter: base.adapter,
+        model: base.model,
+        temperature: base.temperature,
+        max_output_tokens: base.max_output_tokens,
+        destination_sha256: base.destination_sha256,
+      }),
+    );
+    expect(extractCacheKey(base)).toBe(old);
+    expect(extractCacheKey({ ...base, protocol: undefined })).toBe(old);
     const k = extractCacheKey(base);
     expect(extractCacheKey({ ...base, protocol: undefined })).toBe(k);
     expect(buildExtractKey(chunk('x'), run)).toBe(
