@@ -103,8 +103,9 @@ export async function exportCorpus(
   if ((await lstatOrNull(d.fs, i.outDir))?.kind === 'symlink') throw gate('out_location');
   const out = await d.guard.checkOutput(i.outDir);
   const parent = dirnameOf(out);
-  // 暂存名字空间保留给导出自己:目标路径的任一组件都不得落在其中(含大小写不敏感文件系统上的别名),否则「暂存」与「发布」会是同一个目录
-  if (out.split('/').some((c) => c.toLowerCase().startsWith('.kw-export-')))
+  // 暂存名字空间保留给导出自己:目标路径的叶子不得落在其中(含大小写不敏感文件系统上的别名),否则「暂存」与「发布」会是同一个目录;
+  // 暂存目录是同级 `.kw-export-<nonce>`,祖先组件命中不会造成这种碰撞(CONTRACT §19.13)
+  if ((out.split('/').pop() ?? '').toLowerCase().startsWith('.kw-export-'))
     throw gate('out_location');
   const staging = `${parent === '/' ? '' : parent}/.kw-export-${i.nonce}`;
   await d.guard.checkOutput(staging);

@@ -25,7 +25,12 @@ import { KW5_WHITELIST_V1 } from '../../src/corpus/whitelist.js';
 import { NodeFs } from '../../src/fs/node-fs.js';
 import { KwError } from '../../src/ports/errors.js';
 import type { ProcessRunner } from '../../src/ports/process.js';
-import { drillRootPrefix, makeDrillSpawn, spawnGitForDrill } from '../helpers/real-process.js';
+import {
+  drillPath,
+  drillRootPrefix,
+  makeDrillSpawn,
+  spawnGitForDrill,
+} from '../helpers/real-process.js';
 import { standardContent } from './repo-fake.js';
 
 const runner = createProcessRunner(spawnGitForDrill);
@@ -61,7 +66,7 @@ async function git(cwd: string, args: string[], stdin = ''): Promise<string> {
       args,
       cwd,
       env: {
-        PATH: process.env['PATH'] ?? '',
+        PATH: drillPath(),
         GIT_CONFIG_NOSYSTEM: '1',
         GIT_CONFIG_GLOBAL: '/dev/null',
         GIT_AUTHOR_NAME: 'drill',
@@ -115,7 +120,7 @@ const exportFrom = async (
         runner: r,
         fs: new NodeFs(),
         gitDir,
-        pathEnv: process.env['PATH'] ?? '',
+        pathEnv: drillPath(),
       }),
       fs: new NodeFs(),
       guard: { checkOutput: async (p: string) => p },
@@ -152,7 +157,11 @@ describe('真 git 演练(临时仓库)', () => {
       calls.push(a);
       return {} as ReturnType<typeof spawnGitForDrill>;
     }) as unknown as typeof spawnGitForDrill);
-    const okEnv = { PATH: '/usr/bin', GIT_CONFIG_NOSYSTEM: '1' };
+    const okEnv = {
+      PATH: drillPath(),
+      GIT_CONFIG_NOSYSTEM: '1',
+      GIT_CONFIG_GLOBAL: '/dev/null',
+    };
     const base0 = { cwd: root, env: okEnv };
     const denied: Array<[string[], object?]> = [
       [['push', 'origin']],
@@ -270,7 +279,7 @@ describe('真 git 演练(临时仓库)', () => {
       calls.push(a);
       return {} as ReturnType<typeof spawnGitForDrill>;
     }) as unknown as typeof spawnGitForDrill);
-    const PATH = process.env['PATH'] ?? '';
+    const PATH = drillPath();
     const full = { PATH, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' };
     const catFile = ['--git-dir', gd, 'cat-file', 'blob', o];
     const probe = [
@@ -345,12 +354,18 @@ describe('真 git 演练(临时仓库)', () => {
     const { repo, commitA } = await makeRepo();
     // 工作树改动 + 暂存区改动 + 后续提交 B
     writeFileSync(join(repo, 'README.md'), 'WORKTREE VERSION\n');
-    writeFileSync(join(repo, 'docs/deps.md'), 'STAGED VERSION\n');
-    await git(repo, ['add', 'docs/deps.md']);
-    writeFileSync(join(repo, 'docs/deps.md'), 'STAGED THEN WORKTREE\n');
+    // 先提交 B(只含 block-boundaries.md),再暂存 docs/deps.md,最后改写其工作树副本:三种状态各自独立
     writeFileSync(join(repo, 'docs/block-boundaries.md'), 'COMMIT B\n');
     await git(repo, ['add', 'docs/block-boundaries.md']);
     await git(repo, ['commit', '-q', '-m', 'B']);
+    // B 没有带上 docs/deps.md 的改动:它在 B 里与 A 里是同一个 blob(暂存区状态是之后才建立的)
+    const commitB = await git(repo, ['rev-parse', 'HEAD']);
+    expect(await git(repo, ['rev-parse', `${commitB}:docs/deps.md`])).toBe(
+      await git(repo, ['rev-parse', `${commitA}:docs/deps.md`]),
+    );
+    writeFileSync(join(repo, 'docs/deps.md'), 'STAGED VERSION\n');
+    await git(repo, ['add', 'docs/deps.md']);
+    writeFileSync(join(repo, 'docs/deps.md'), 'STAGED THEN WORKTREE\n');
     // replace 引用:把 A 里的 architecture blob 换成另一份(若适配器没关 replace,字节会被换掉)
     const archOid = await git(repo, ['rev-parse', `${commitA}:docs/architecture-p0.md`]);
     const other = await git(repo, ['hash-object', '-w', '--stdin'], 'REPLACED\n');

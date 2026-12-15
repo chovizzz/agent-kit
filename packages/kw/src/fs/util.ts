@@ -5,6 +5,14 @@ import { FsExistsError, FsNotFoundError } from '../ports/fs.js';
 /** lstat 与 open 之间文件被并发换掉(rename 覆盖 / 解锁后重新加锁)的重试上限;超出仍抛 identity_changed(持续翻转按不可信处理)。 */
 export const READ_RACE_RETRIES = 8;
 
+/** `readSmallFile` 的带类型错误:`message` 与原先的字符串一致(既有按消息比对的调用方不受影响),新代码按 `instanceof` + `reason` 判断,不比对消息。 */
+export class SmallFileError extends Error {
+  constructor(readonly reason: 'not_regular' | 'identity_changed' | 'too_large') {
+    super(reason);
+    this.name = 'SmallFileError';
+  }
+}
+
 /**
  * 读一个小的常规文件(lstat 非链接 + open + fstat 身份核对);不存在返回 null;非常规文件抛 Error('not_regular');给 `maxBytes` 时超出即抛 Error('too_large')(不整块读入)。
  * KW1h Seg4:lstat 与 open 之间被并发替换(identity_changed)或被删除属合法并发(current 靠 rename 覆盖、锁文件靠 unlink / link),
@@ -23,7 +31,7 @@ export async function readSmallFile(
       if (e instanceof FsNotFoundError) return null;
       throw e;
     }
-    if (st.kind !== 'file') throw new Error('not_regular');
+    if (st.kind !== 'file') throw new SmallFileError('not_regular');
     let fd: number;
     try {
       fd = await fs.open(path, 'read');
@@ -37,10 +45,10 @@ export async function readSmallFile(
       const fst = await fs.fstat(fd);
       if (identityOf(fst) !== identityOf(st)) {
         if (attempt < READ_RACE_RETRIES) continue;
-        throw new Error('identity_changed');
+        throw new SmallFileError('identity_changed');
       }
       // 上限在已打开的 fd 上执行,并在读循环里按累计字节硬停(文件在检查之后变大也读不出上限之外)
-      if (maxBytes !== undefined && fst.size > maxBytes) throw new Error('too_large');
+      if (maxBytes !== undefined && fst.size > maxBytes) throw new SmallFileError('too_large');
       const parts: Uint8Array[] = [];
       let n = 0;
       for (;;) {
@@ -49,7 +57,7 @@ export async function readSmallFile(
         const b = await fs.read(fd, want);
         if (b.length === 0) break;
         n += b.length;
-        if (maxBytes !== undefined && n > maxBytes) throw new Error('too_large');
+        if (maxBytes !== undefined && n > maxBytes) throw new SmallFileError('too_large');
         parts.push(b);
       }
       const out = new Uint8Array(n);

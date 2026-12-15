@@ -514,6 +514,24 @@ describe('exportCorpus:输出落点(产物不进仓库)', () => {
   });
 });
 
+/**
+ * 发布边界绑定到「暂存目录 -> OUT」这一次 rename(不是任意 rename),且 rename 之后恰有一次 fsyncDir,同步的是 OUT 的**父目录**
+ * (新目录项的持久化在父目录上;同步 OUT 自身或别的目录不算)。trace 里 rename 的路径记作 `from -> to`。
+ */
+function expectPublishTail(
+  trace: ReadonlyArray<{ n: number; op: string; path: string }>,
+  renameAt: number,
+): void {
+  expect(trace[renameAt]).toEqual({
+    n: renameAt,
+    op: 'rename',
+    path: `/safe/.kw-export-n0nce0000001 -> ${OUT}`,
+  });
+  expect(trace.slice(renameAt + 1)).toEqual([
+    { n: renameAt + 1, op: 'fsyncDir', path: OUT.slice(0, OUT.lastIndexOf('/')) },
+  ]);
+}
+
 describe('exportCorpus:发布边界(失败 / 崩溃 / 并发)', () => {
   it('崩溃于任一变更点:out 要么不存在、要么完整可校验(锁在 = 完整);重跑成功', async () => {
     const probe = exportEnv();
@@ -525,7 +543,7 @@ describe('exportCorpus:发布边界(失败 / 崩溃 / 并发)', () => {
     expect(renames).toHaveLength(1);
     const renameAt = (renames[0] as { n: number }).n;
     expect(probe.fault.trace[renameAt]?.op).toBe('rename');
-    expect(probe.fault.trace.slice(renameAt + 1).map((t) => t.op)).toEqual(['fsyncDir']);
+    expectPublishTail(probe.fault.trace, renameAt);
     for (let n = 0; n < total; n++) {
       const env = exportEnv();
       env.fault.crashAt(n);
@@ -564,7 +582,7 @@ describe('exportCorpus:发布边界(失败 / 崩溃 / 并发)', () => {
     const ops = probe.fault.trace.map((t) => `${t.op}:${t.path}`);
     const renameAt = probe.fault.trace.findIndex((t) => t.op === 'rename');
     expect(renameAt).toBeGreaterThan(0);
-    expect(probe.fault.trace.slice(renameAt + 1).map((t) => t.op)).toEqual(['fsyncDir']);
+    expectPublishTail(probe.fault.trace, renameAt);
     for (let n = 0; n < ops.length; n++) {
       const env = exportEnv();
       let k = 0;

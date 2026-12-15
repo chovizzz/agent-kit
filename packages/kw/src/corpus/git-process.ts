@@ -4,12 +4,16 @@
  * 真 `git` 路径的行为由 `test/corpus/git-drill.test.ts`(临时仓库、真 spawn)演练。
  */
 import { KwError } from '../ports/errors.js';
+import { FsNotFoundError } from '../ports/fs.js';
+import type { FsPort } from '../ports/fs.js';
 import type { ProcessRunner } from '../ports/process.js';
 import { GitObjectError } from './git-port.js';
 import type { GitObjects } from './git-port.js';
 
 export type GitProcessOpts = {
   runner: ProcessRunner;
+  /** 只用 `lstat`(不跟随链接)核对对象库布局;不读对象、不写。 */
+  fs: FsPort;
   /** 对象库目录(`<repo>/.git` 或裸仓库目录)的绝对规范路径:经 `--git-dir` 显式给出,不向上搜索、不碰工作树。 */
   gitDir: string;
   /** 解析 `git` 可执行文件用的 PATH 值(由组合根从宿主环境取;本模块不读环境)。 */
@@ -52,6 +56,30 @@ export function createGitObjects(o: GitProcessOpts): GitObjects {
     GIT_PROTOCOL_FROM_USER: '0',
   };
   const timeoutMs = o.timeoutMs ?? 30_000;
+  // 首次启动 git 之前:对象库布局只能是「自包含的普通目录」。commondir(链接 worktree / 共享公共目录)与 alternates / http-alternates(外部对象库)
+  // 会让 git 从所选对象库目录**之外**读配置或对象,对象号复核只能证明返回字节正确,限制不了 git 去哪里读;gitDir / objects 是符号链接同理。
+  // 一律 lstat(不跟随):悬空链接、目录、文件都算「存在」;lstat 出现非「缺失」错误也拒(fail-closed)。成功后缓存;拒绝不缓存。
+  // MUTATION-ANCHOR: M-RC-REPO-LAYOUT
+  let layoutChecked = false;
+  const checkLayout = async (): Promise<void> => {
+    if (layoutChecked) return;
+    const kindOf = async (p: string): Promise<string | null> => {
+      try {
+        return (await o.fs.lstat(p)).kind;
+      } catch (e) {
+        if (e instanceof FsNotFoundError) return null;
+        throw new KwError('E_REAL_CORPUS_GATE', { reason: 'repo_layout' });
+      }
+    };
+    const refuse = (): never => {
+      throw new KwError('E_REAL_CORPUS_GATE', { reason: 'repo_layout' });
+    };
+    if ((await kindOf(o.gitDir)) !== 'dir') refuse();
+    if ((await kindOf(`${o.gitDir}/objects`)) !== 'dir') refuse();
+    for (const rel of ['commondir', 'objects/info/alternates', 'objects/info/http-alternates'])
+      if ((await kindOf(`${o.gitDir}/${rel}`)) !== null) refuse();
+    layoutChecked = true;
+  };
   // 首次读取前、cat-file 之前:仓库本地配置不得含 include / 外部程序类键;读取失败也拒(fail-closed)。成功后缓存(同一对象库不重复探测)
   let configChecked = false;
   const checkLocalConfig = async (): Promise<void> => {
@@ -86,6 +114,7 @@ export function createGitObjects(o: GitProcessOpts): GitObjects {
     async readObject(type, oid, maxBytes) {
       // 对象号形状先于子进程:拒绝以 `-` 开头的参数注入与 ref 名(`HEAD`、`main:path`)
       if (!HEX40.test(oid)) throw new GitObjectError('failed');
+      await checkLayout();
       await checkLocalConfig();
       const r = await o.runner.run(
         {

@@ -54,7 +54,7 @@ export async function cmdCorpusExport(
   const realOut = await guard.resolveTarget(c.out);
   if (overlaps(realOut, realRepo)) throw gate('out_location');
   const runner = (host.processRunnerFactory ?? createProcessRunner)();
-  const git = createGitObjects({ runner, gitDir, pathEnv: host.env['PATH'] ?? '' });
+  const git = createGitObjects({ runner, fs: host.fs, gitDir, pathEnv: host.env['PATH'] ?? '' });
   const r = await exportCorpus(
     { git, fs: host.fs, guard },
     {

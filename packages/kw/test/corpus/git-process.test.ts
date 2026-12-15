@@ -6,6 +6,12 @@ import { KwError } from '../../src/ports/errors.js';
 import { MemFs } from '../helpers/mem-fs.js';
 
 const OID = 'a'.repeat(40);
+/** 标准对象库布局(`<gitDir>/objects` 是目录,无 commondir / alternates)的内存文件系统,覆盖本文件用到的两个 gitDir。 */
+function fsFor(): MemFs {
+  const m = new MemFs(1000);
+  for (const gd of ['/repos/x/.git', '/g/.git']) m.mkdirp(`${gd}/objects`);
+  return m;
+}
 
 const NO_MATCH: ProcessOutcome = { kind: 'exited', code: 1, stdout: new Uint8Array() };
 const isConfig = (s: ProcessSpec): boolean => s.args.includes('config');
@@ -43,7 +49,12 @@ describe('createGitObjects(经 ProcessRunner;真 git 见 git-drill.test.ts)', ()
   it('argv / env / cwd / stdin / 输出上限:固定、完整给出、不继承环境、不碰工作树', async () => {
     const stdout = Uint8Array.from([1, 2, 3]);
     const r = recorder({ kind: 'exited', code: 0, stdout });
-    const g = createGitObjects({ runner: r.runner, gitDir: '/repos/x/.git', pathEnv: '/usr/bin' });
+    const g = createGitObjects({
+      fs: fsFor(),
+      runner: r.runner,
+      gitDir: '/repos/x/.git',
+      pathEnv: '/usr/bin',
+    });
     expect(await g.readObject('blob', OID, 1024)).toEqual(stdout);
     expect(r.cat).toHaveLength(1);
     const s = r.cat[0] as ProcessSpec;
@@ -82,7 +93,7 @@ describe('createGitObjects(经 ProcessRunner;真 git 见 git-drill.test.ts)', ()
   });
   it('三种类型都只走 cat-file <type>;不出现 archive / show / checkout / ls-tree / --textconv / --filters', async () => {
     const r = recorder({ kind: 'exited', code: 0, stdout: new Uint8Array() });
-    const g = createGitObjects({ runner: r.runner, gitDir: '/g/.git', pathEnv: '' });
+    const g = createGitObjects({ fs: fsFor(), runner: r.runner, gitDir: '/g/.git', pathEnv: '' });
     for (const t of ['commit', 'tree', 'blob'] as const) await g.readObject(t, OID, 10);
     expect(r.cat.map((x) => x.args.slice(4, 6))).toEqual([
       ['cat-file', 'commit'],
@@ -95,7 +106,12 @@ describe('createGitObjects(经 ProcessRunner;真 git 见 git-drill.test.ts)', ()
   });
   it('本地配置探测:先于第一次 cat-file、只跑一次;argv 固定(--no-includes --local --get-regexp <键集>),环境与读取同一份', async () => {
     const r = recorder({ kind: 'exited', code: 0, stdout: new Uint8Array() });
-    const g = createGitObjects({ runner: r.runner, gitDir: '/g/.git', pathEnv: '/usr/bin' });
+    const g = createGitObjects({
+      fs: fsFor(),
+      runner: r.runner,
+      gitDir: '/g/.git',
+      pathEnv: '/usr/bin',
+    });
     await g.readObject('blob', OID, 10);
     await g.readObject('tree', OID, 10);
     expect(r.specs.map(isConfig)).toEqual([true, false, false]);
@@ -143,7 +159,7 @@ describe('createGitObjects(经 ProcessRunner;真 git 见 git-drill.test.ts)', ()
     ];
     for (const cfg of outcomes) {
       const r = recorder({ kind: 'exited', code: 0, stdout: new Uint8Array() }, cfg);
-      const g = createGitObjects({ runner: r.runner, gitDir: '/g/.git', pathEnv: '' });
+      const g = createGitObjects({ fs: fsFor(), runner: r.runner, gitDir: '/g/.git', pathEnv: '' });
       for (let k = 0; k < 2; k++) {
         const e = await g.readObject('blob', OID, 10).then(
           () => null,
@@ -156,7 +172,7 @@ describe('createGitObjects(经 ProcessRunner;真 git 见 git-drill.test.ts)', ()
   });
   it('结果映射:非 0 退出 -> missing;超限 -> too_large;中止 / 无法启动 -> failed', async () => {
     const mk = (o: ProcessOutcome) =>
-      createGitObjects({ runner: recorder(o).runner, gitDir: '/g/.git', pathEnv: '' });
+      createGitObjects({ fs: fsFor(), runner: recorder(o).runner, gitDir: '/g/.git', pathEnv: '' });
     expect(
       await kindOf(
         mk({ kind: 'exited', code: 128, stdout: new Uint8Array() }).readObject('blob', OID, 5),
@@ -170,7 +186,7 @@ describe('createGitObjects(经 ProcessRunner;真 git 见 git-drill.test.ts)', ()
   });
   it('对象号不是 40 位小写 hex(含以 - 开头的参数注入)-> failed,且子进程从未启动', async () => {
     const r = recorder({ kind: 'exited', code: 0, stdout: new Uint8Array() });
-    const g = createGitObjects({ runner: r.runner, gitDir: '/g/.git', pathEnv: '' });
+    const g = createGitObjects({ fs: fsFor(), runner: r.runner, gitDir: '/g/.git', pathEnv: '' });
     for (const oid of [
       '--help',
       '-p',
@@ -187,9 +203,10 @@ describe('createGitObjects(经 ProcessRunner;真 git 见 git-drill.test.ts)', ()
   it('gitDir 必须是绝对规范路径,否则构造即拒', () => {
     const r = recorder({ kind: 'aborted' });
     for (const gitDir of ['', 'rel/.git', '/a/../b/.git', '/a/./b', '.git'])
-      expect(() => createGitObjects({ runner: r.runner, gitDir, pathEnv: '' }), gitDir).toThrow(
-        KwError,
-      );
+      expect(
+        () => createGitObjects({ fs: fsFor(), runner: r.runner, gitDir, pathEnv: '' }),
+        gitDir,
+      ).toThrow(KwError);
   });
   it('有超时:信号在超时后触发(传给 runner 的 AbortSignal)', async () => {
     let sig: AbortSignal | undefined;
@@ -200,7 +217,13 @@ describe('createGitObjects(经 ProcessRunner;真 git 见 git-drill.test.ts)', ()
         return { kind: 'aborted' };
       },
     };
-    const g = createGitObjects({ runner, gitDir: '/g/.git', pathEnv: '', timeoutMs: 5 });
+    const g = createGitObjects({
+      fs: fsFor(),
+      runner,
+      gitDir: '/g/.git',
+      pathEnv: '',
+      timeoutMs: 5,
+    });
     await kindOf(g.readObject('blob', OID, 10));
     expect(sig).toBeDefined();
     await new Promise((r) => setTimeout(r, 30));

@@ -1,4 +1,6 @@
 import {
+  accessSync,
+  constants as fsConstants,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -7,7 +9,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { delimiter, dirname, isAbsolute, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import ts from 'typescript';
 import { realSpawn } from '../setup/real-spawn.js';
@@ -96,11 +98,37 @@ const ALLOWED_ENV = new Set([
   'GIT_COMMITTER_DATE',
 ]);
 
-/** 配置类变量的值固定(`GIT_CONFIG_GLOBAL` 只能是 /dev/null,系统配置必须关)。 */
+/** 配置类变量必须存在且值固定(`GIT_CONFIG_GLOBAL` 只能是 /dev/null,系统配置必须关):缺失即拒,不靠 git 的缺省。 */
 const FIXED_ENV: Record<string, string> = {
   GIT_CONFIG_GLOBAL: '/dev/null',
   GIT_CONFIG_NOSYSTEM: '1',
 };
+
+/**
+ * 演练固定使用的 PATH 值与 git 可执行文件(首次使用时解析一次,之后不变;惰性:仅 import 本模块的 `runNode` 使用方不会触发):
+ * PATH 取测试进程当时的值,只接受绝对目录项;git 取其中第一个可执行的 `git` 绝对路径。交给 spawn 的是这个绝对路径,不再按调用方给的 PATH 查找。
+ * 调用方的 env.PATH 必须逐字等于 `drillPath()`(缺失 / 被换一律拒);解析不到 git 同样拒(fail-closed)。
+ */
+let fixed: { path: string; git: string } | null = null;
+function resolveFixed(): { path: string; git: string } {
+  if (fixed !== null) return fixed;
+  const path = process.env['PATH'] ?? '';
+  for (const dir of path.split(delimiter)) {
+    if (!isAbsolute(dir)) continue;
+    const cand = join(dir, 'git');
+    try {
+      if (!statSync(cand).isFile()) continue;
+      accessSync(cand, fsConstants.X_OK);
+    } catch {
+      continue;
+    }
+    fixed = { path, git: cand };
+    return fixed;
+  }
+  throw new Error('spawnGitForDrill: git not found in PATH');
+}
+/** 演练里所有 git 调用必须使用的 PATH 值(测试构造 env / `pathEnv` 时取它)。 */
+export const drillPath = (): string => resolveFixed().path;
 
 const bad = (what: string): never => {
   throw new Error(`spawnGitForDrill: ${what}`);
@@ -128,13 +156,20 @@ const shape = (rest: readonly string[], ok: boolean, sub: string): void => {
 };
 
 /** 校验并复制 spawn 上下文:`cwd` 与 `env` 必须显式给出;返回新建的 `{cwd, env}`(之后只把它交给 spawn,不再使用调用方的对象)。 */
-function checkContext(options: { cwd?: unknown; env?: unknown }): {
+function checkContext(
+  options: { cwd?: unknown; env?: unknown },
+  info: ArgvInfo,
+): {
   cwd: string;
   env: Record<string, string>;
 } {
-  // cwd 与 env 都必须显式给出(缺省会继承宿主的工作目录 / 环境):cwd 为 `/`(适配器)或演练目录下;env 的键只能在白名单内
+  // cwd 与 env 都必须显式给出(缺省会继承宿主的工作目录 / 环境):
+  // cwd 为 `/` 只配「带演练目录内 --git-dir 的只读适配器形状」(cat-file / 本地配置键探测),其余(含全部写命令)cwd 必须在演练目录下
   if (typeof options.cwd !== 'string') return bad('cwd must be explicit');
-  if (options.cwd !== '/') assertUnderRoot(options.cwd, 'cwd');
+  if (options.cwd === '/') {
+    if (!info.gitDir || !info.readOnlyAdapter)
+      bad('cwd / only for read-only adapter shapes with --git-dir');
+  } else assertUnderRoot(options.cwd, 'cwd');
   const cwd = options.cwd;
   if (typeof options.env !== 'object' || options.env === null || Array.isArray(options.env))
     return bad('env must be explicit');
@@ -149,10 +184,27 @@ function checkContext(options: { cwd?: unknown; env?: unknown }): {
     if (FIXED_ENV[k] !== undefined && v !== FIXED_ENV[k]) return bad(`env ${k} value not allowed`);
     env[k] = v;
   }
+  // 固定值必须存在(缺失即拒),PATH 必须逐字等于固定 PATH
+  for (const [k, v] of Object.entries(FIXED_ENV))
+    if (env[k] !== v) bad(`env ${k} missing or not fixed`);
+  if (env['PATH'] !== resolveFixed().path) bad('env PATH missing or not the fixed PATH');
   return { cwd, env };
 }
 
-function checkArgv(file: string, args: readonly string[]): void {
+type ArgvInfo = {
+  /** 带了演练目录内的 `--git-dir`。 */
+  gitDir: boolean;
+  /** 适配器的只读形状(`cat-file` / 本地配置键探测):只有它们可以用 cwd `/`。 */
+  readOnlyAdapter: boolean;
+};
+
+function checkArgv(file: string, args: readonly string[]): ArgvInfo {
+  const info: ArgvInfo = { gitDir: false, readOnlyAdapter: false };
+  checkShape(file, args, info);
+  return info;
+}
+
+function checkShape(file: string, args: readonly string[], info: ArgvInfo): void {
   if (file !== 'git') bad('only git is allowed');
   let at = 0;
   let sawC = false;
@@ -165,6 +217,7 @@ function checkArgv(file: string, args: readonly string[]): void {
     } else if (a === '--git-dir' && !sawGitDir && at + 1 < args.length) {
       assertUnderRoot(args[at + 1] as string, '--git-dir');
       sawGitDir = true;
+      info.gitDir = true;
       at++;
     } else bad('leading option not allowed');
   }
@@ -219,11 +272,13 @@ function checkArgv(file: string, args: readonly string[]): void {
     case 'count-objects':
       return shape(rest, rest.length === 1 && rest[0] === '-v', sub);
     case 'cat-file':
-      return shape(
+      shape(
         rest,
         rest.length === 2 && ['commit', 'tree', 'blob'].includes(rest[0] ?? '') && isOid(rest[1]),
         sub,
       );
+      info.readOnlyAdapter = true;
+      return;
     case 'config': {
       if (
         rest.length === 4 &&
@@ -231,8 +286,10 @@ function checkArgv(file: string, args: readonly string[]): void {
         rest[1] === '--local' &&
         rest[2] === '--get-regexp' &&
         rest[3] === DENIED_LOCAL_CONFIG_KEYS
-      )
+      ) {
+        info.readOnlyAdapter = true;
         return;
+      }
       return shape(
         rest,
         rest.length === 2 && CONFIG_KEYS.has(rest[0] ?? '') && rest[1] === 'true',
@@ -271,8 +328,8 @@ export function assertGitDrillArgs(
   args: readonly string[],
   options: { cwd?: unknown; env?: unknown } = {},
 ): { cwd: string; env: Record<string, string> } {
-  checkArgv(file, args);
-  return checkContext(options);
+  const info = checkArgv(file, args);
+  return checkContext(options, info);
 }
 
 type SpawnFn = typeof realSpawn;
@@ -282,8 +339,9 @@ export function makeDrillSpawn(inner: SpawnFn): SpawnFn {
   return ((file: string, args: readonly string[], options: object) => {
     const ctx = assertGitDrillArgs(file, args, options as { cwd?: unknown; env?: unknown });
     // 只把校验后新建的 cwd / env 与固定的选项交给 spawn(不转交调用方的对象:继承的键、验证后被改写的值都不会带入)
+    // 可执行文件用解析好的绝对路径(不按调用方给的 PATH 查找裸命令)
     return (inner as (f: string, a: readonly string[], o: object) => ReturnType<SpawnFn>)(
-      file,
+      resolveFixed().git,
       [...args],
       {
         cwd: ctx.cwd,

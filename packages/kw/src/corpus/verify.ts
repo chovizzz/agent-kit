@@ -2,7 +2,7 @@
  * 导出目录核对(CONTRACT §19.4 / §19.2 G2、G4、§19.13):语料根内的 `(相对路径, sha256)` 集合与锁的 `files` **精确相等**;
  * 多一个、少一个、改一字节、多一个空目录、任何非普通文件(符号链接 / FIFO / 设备 / 套接字)都拒。每个文件读一次,身份复核。
  */
-import { readSmallFile, withClose } from '../fs/util.js';
+import { readSmallFile, SmallFileError, withClose } from '../fs/util.js';
 import { KwError } from '../ports/errors.js';
 import { FsNotFoundError, identityOf } from '../ports/fs.js';
 import type { DirEntryLite, FsPort } from '../ports/fs.js';
@@ -103,9 +103,7 @@ export async function verifyCorpusDir(d: {
     try {
       bytes = await readSmallFile(d.fs, `${d.corpusRoot}/${f.path}`, MAX_FILE_BYTES);
     } catch (e) {
-      if (e instanceof KwError) throw e;
-      const m = e instanceof Error ? e.message : '';
-      throw gate(m === 'not_regular' ? 'entry_kind' : 'files_mismatch');
+      throw readFailure(e);
     }
     if (bytes === null || sha256Hex(bytes) !== f.sha256) throw gate('files_mismatch');
     total += bytes.length;
@@ -165,13 +163,26 @@ export async function verifyExportDir(d: {
   return v;
 }
 
+/** 小文件读取失败 -> 拒绝原因:按带类型错误判断(不比对消息);非常规文件 `entry_kind`,身份被持续换掉 `identity`(与目录身份不符同码),其余 `files_mismatch`。 */
+function readFailure(e: unknown): KwError {
+  if (e instanceof KwError) return e;
+  if (e instanceof SmallFileError)
+    return gate(
+      e.reason === 'not_regular'
+        ? 'entry_kind'
+        : e.reason === 'identity_changed'
+          ? 'identity'
+          : 'files_mismatch',
+    );
+  return gate('files_mismatch');
+}
+
 async function readOrGate(fs: FsPort, path: string): Promise<Uint8Array> {
   try {
     const b = await readSmallFile(fs, path, LOCK_MAX);
     if (b === null) throw gate('files_mismatch');
     return b;
   } catch (e) {
-    if (e instanceof KwError) throw e;
-    throw gate(e instanceof Error && e.message === 'not_regular' ? 'entry_kind' : 'files_mismatch');
+    throw readFailure(e);
   }
 }
