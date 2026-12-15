@@ -385,7 +385,7 @@ export const compactionDoc = (through: string | null, gen = 1) => ({
 });
 
 /**
- * 字节相等断言(大文件用)。**不要**对 MB 级 Buffer 用 `expect(...).toEqual(...)`:vitest 逐元素比较,2.5MB 要 ~26s(实测,seal),
+ * 字节相等断言(大文件用)。**不要**对 MB 级 Buffer 用 `expect(...).toEqual(...)`:vitest 逐元素比较,2.5MB 要 ~26s(实测,验证机),
  * 一条用例比两次再叠加负载就撞 120s 超时。这里用 `Buffer.equals`(memcmp),失败时给长度与首个差异下标。
  */
 export function expectSameBytes(actual: Buffer | null, expected: Buffer | null): void {

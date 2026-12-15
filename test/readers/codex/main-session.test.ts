@@ -4,7 +4,7 @@
  *   首行 [] / [1,2] / 5 / "x" / true、payload 为 [] / "s" / 5 → 退出码 5(报错;`// false` 压不住)→ 不是会话
  *   payload 缺失或 null、source 为 5 / [1] / 其它对象 → 退出码 0 → 主会话
  *   source 含 subagent 键 → 退出码 1 → 侧链
- * 评审(P0 readers L1)曾断言「payload 为数组时 jq 视为主会话」;在 javis 的 jq 1.7.1 上实测为 5,故 reader 现行行为正确。
+ * 评审(P0 readers L1)曾断言「payload 为数组时 jq 视为主会话」;在验证机的 jq 1.7.1 上实测为 5,故 reader 现行行为正确。
  */
 import * as path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';

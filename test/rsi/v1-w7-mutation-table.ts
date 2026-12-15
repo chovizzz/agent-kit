@@ -2369,7 +2369,7 @@ export const V1_W7_MUTATIONS: readonly V1W7Mutation[] = [
 ];
 
 /** 变异整表的执行结果(由主代理执行后回填;W7 实装块留空) */
-/** 实测结果:crq r21w7-j-mut @8f38b59(seal,97 条)+ r21w7-k-mut2 @fb4aa07(seal,2 条):99/99 KILLED */
+/** 实测结果:crq r21w7-j-mut @8f38b59(验证机,97 条)+ r21w7-k-mut2 @fb4aa07(验证机,2 条):99/99 KILLED */
 /** 实测结果:r21w7b-mut4-w7 @353abfd(143 条)+ r21w7b-mut5-two @f45e35a(trip_no_write、enforce_no_mute) */
 export const V1_W7_RESULTS: readonly V1W7Result[] = [
   {

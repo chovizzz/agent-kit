@@ -911,7 +911,7 @@ export const V1_ASM_D4_MUTATIONS: readonly V1AsmD4Mutation[] = [
 ];
 
 /** 执行变异后回填(与 `V1_ASM_D4_MUTATIONS` 同序);未执行时为空 */
-/** 实测结果:r21asmd4-mut5 @00e0c63(javis):72 条全部被杀 */
+/** 实测结果:r21asmd4-mut5 @00e0c63(验证机):72 条全部被杀 */
 export const V1_ASM_D4_RESULTS: readonly V1AsmD4Result[] = [
   {
     id: 'pend_no_deduction',

@@ -1070,7 +1070,7 @@ export const V1_W5_MUTATIONS: readonly V1W5Mutation[] = [
 ];
 
 /** 执行变异后由主代理回填;W5 实装块不执行变异,故留空 */
-/** 实测结果:r21w5-mfinal @ seal,727d5de,74/74 被杀(1 条表外多红已补 expectRed) */
+/** 实测结果:r21w5-mfinal @ 验证机,727d5de,74/74 被杀(1 条表外多红已补 expectRed) */
 export const V1_W5_RESULTS: readonly V1W5Result[] = [
   {
     id: 'm13-4-grant-no-slot-check',

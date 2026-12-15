@@ -3324,7 +3324,7 @@ export const V1_ASM_C1A_MUTATIONS: readonly V1AsmC1aMutation[] = [
 
 /** 由主代理整表执行变异后回填 */
 /** 实测结果:待主代理整表重跑后回填(sealed_interval 归类与锚点改动后清空) */
-/** 实测结果:r21b2-mut-c1a-14 @382f620(claw):126 条全部被杀 */
+/** 实测结果:r21b2-mut-c1a-14 @382f620(验证机):126 条全部被杀 */
 export const V1_ASM_C1A_RESULTS: readonly V1AsmC1aResult[] = [
   {
     id: 'write_not_single_flight',
