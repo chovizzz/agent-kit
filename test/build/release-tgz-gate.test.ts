@@ -64,10 +64,14 @@ async function gateEdited(
   return gate(p, tag, [], await fakeBuildRoot(0));
 }
 
+/** 只把 ENOENT 当「不存在」:权限 / 路径类错误必须抛出,否则「标记不存在」的断言会在文件系统出错时假绿 */
 const exists = async (p: string): Promise<boolean> =>
   stat(p).then(
     () => true,
-    () => false,
+    (e: unknown) => {
+      if ((e as NodeJS.ErrnoException | null)?.code === 'ENOENT') return false;
+      throw e;
+    },
   );
 const codes = (g: Gate): string[] =>
   [...g.err.matchAll(/^(REL_[A-Z0-9_]+):/gm)].map((m) => m[1] as string);
@@ -378,6 +382,207 @@ describe('M13-8 发布前门禁:相位哨兵 G5(真实产物)', () => {
   });
 });
 
+/**
+ * 两个 argv 分支各写独立标记的探针桩:`--version` 分支写 `vMarker` 并打印版本;`rsi auto status --json` 分支写 `sMarker` 并打印 `{auto:{phase}}`。
+ * 标记路径初始都不存在:「标记不存在」只在同一桩于无静态违规的对照里确实写出标记时才算证据。
+ */
+function twoMarkerStub(sentinel: string, phase: number, vMarker: string, sMarker: string): Buffer {
+  return Buffer.from(
+    `#!/usr/bin/env node\nimport { writeFileSync } from 'node:fs';\nconst S = ${JSON.stringify(lit(sentinel))};\n` +
+      `if (JSON.stringify(process.argv.slice(2)) === ${JSON.stringify(JSON.stringify(['rsi', 'auto', 'status', '--json']))}) { writeFileSync(${JSON.stringify(sMarker)}, '1'); console.log(${JSON.stringify(JSON.stringify({ auto: { phase } }))}); process.exit(0); }\n` +
+      `writeFileSync(${JSON.stringify(vMarker)}, '1');\nconsole.log(${JSON.stringify(real.version)});\n`,
+  );
+}
+let markerN = 0;
+const freshMarkers = (): { v: string; s: string } => {
+  const k = ++markerN;
+  return { v: path.join(real.sb.home, `probe-v-${k}`), s: path.join(real.sb.home, `probe-s-${k}`) };
+};
+/** 把 dist/cli.js 换成两标记桩(抹掉真哨兵,桩自带 `sentinel`) */
+const withStub =
+  (sentinel: string, phase: number, m: { v: string; s: string }) =>
+  (f: EditableFile[]): void => {
+    rewriteSentinels(f, () => 'cleared');
+    setBin(f, (b) => (b.bytes = twoMarkerStub(sentinel, phase, m.v, m.s)));
+  };
+
+describe('M13-8 发布前门禁:静态违规已拒绝时零探针(--version 与 status 都不启动)', () => {
+  it('对照:无静态违规时,相位 2 的桩两个探针都被启动(证明标记机制有效);相位 0 只启动 --version', async () => {
+    const m2 = freshMarkers();
+    const g2 = await gateAt(2, withStub('2', 2, m2));
+    expect(g2.err).toBe('');
+    expect(g2.code).toBe(0);
+    expect(await exists(m2.v)).toBe(true);
+    expect(await exists(m2.s)).toBe(true);
+    const m0 = freshMarkers();
+    const g0 = await gateAt(0, withStub('0', 0, m0));
+    expect(g0.err).toBe('');
+    expect(g0.code).toBe(0);
+    expect(await exists(m0.v)).toBe(true);
+    expect(await exists(m0.s)).toBe(false);
+  });
+
+  /** 哨兵 2 + 构建期 2(相位本身合法且需要运行期读数),再叠一个**非相位**的静态违规;每例都必须退 1、只报该码、两个标记都不存在 */
+  const staticCases: [string, (f: EditableFile[]) => void, string, string?][] = [
+    ['REL_BIN_MODE(0644)', (f) => setBin(f, (b) => (b.mode = 0o644)), 'REL_BIN_MODE'],
+    [
+      'REL_SMOKE(无 shebang)',
+      (f) => setBin(f, (b) => (b.bytes = Buffer.concat([Buffer.from('//'), b.bytes.subarray(2)]))),
+      'REL_SMOKE',
+    ],
+    ['REL_PACKAGE(tag 与包内版本不一致)', () => undefined, 'REL_PACKAGE', 'v9.9.9'],
+  ];
+  for (const [name, extra, code, tag] of staticCases) {
+    it(`静态违规 ${name}:退 1、只报该码、不启动任何包内探针`, async () => {
+      const m = freshMarkers();
+      const pkg = repackReal(real, (f) => {
+        withStub('2', 2, m)(f);
+        extra(f);
+      });
+      const p = path.join(real.sb.dir, `edited-${++n}.tgz`);
+      await safe.writeFile(real.sb.wctx, p, pkg.tgz);
+      const g = gate(p, tag ?? `v${real.version}`, [], await fakeBuildRoot(2));
+      expect(g.code).toBe(1);
+      expect(codes(g)).toEqual([code]);
+      expect(await exists(m.v)).toBe(false);
+      expect(await exists(m.s)).toBe(false);
+    });
+  }
+
+  const phaseCases: [string, number, (f: EditableFile[]) => void, string][] = [
+    [
+      '哨兵多个(另一 chunk 再塞一个)→ REL_PHASE_MULTI',
+      2,
+      (f) => {
+        const other = f.find((x) => isDistJs(x.path) && x.path !== 'dist/cli.js');
+        expect(other).toBeDefined();
+        if (other !== undefined)
+          other.bytes = Buffer.concat([other.bytes, Buffer.from(`\nconst Z = "${lit('2')}";\n`)]);
+      },
+      'REL_PHASE_MULTI',
+    ],
+    ['哨兵 2 与构建期 3 不一致 → REL_PHASE_MISMATCH', 3, () => undefined, 'REL_PHASE_MISMATCH'],
+  ];
+  for (const [name, buildPhase, extra, code] of phaseCases) {
+    it(`静态相位违规 ${name}:不启动任何包内探针`, async () => {
+      const m = freshMarkers();
+      const g = await gateAt(buildPhase, (f) => {
+        withStub('2', 2, m)(f);
+        extra(f);
+      });
+      expect(g.code).toBe(1);
+      expect(codes(g)).toEqual([code]);
+      expect(await exists(m.v)).toBe(false);
+      expect(await exists(m.s)).toBe(false);
+    });
+  }
+
+  it('哨兵为 1(REL_PHASE_V1A)与构建期事实读不到(REL_PHASE_ORDER_UNKNOWN):同样零探针', async () => {
+    const m1 = freshMarkers();
+    const g1 = await gateAt(2, withStub('1', 2, m1));
+    expect(g1.code).toBe(1);
+    expect(codes(g1)).toEqual(['REL_PHASE_V1A']);
+    expect(await exists(m1.v)).toBe(false);
+    expect(await exists(m1.s)).toBe(false);
+
+    const m2 = freshMarkers();
+    const pkg = repackReal(real, withStub('2', 2, m2));
+    const p = path.join(real.sb.dir, `edited-${++n}.tgz`);
+    await safe.writeFile(real.sb.wctx, p, pkg.tgz);
+    const root = await fakeBuildRoot(2);
+    await safe.remove(
+      real.sb.wctx,
+      path.join(root, 'node_modules', '.cache', 'agent-kit-tsc', 'src', 'contracts'),
+    );
+    const g2 = gate(p, `v${real.version}`, [], root);
+    expect(g2.code).toBe(1);
+    expect(codes(g2)).toEqual(['REL_PHASE_ORDER_UNKNOWN']);
+    expect(await exists(m2.v)).toBe(false);
+    expect(await exists(m2.s)).toBe(false);
+  });
+
+  it('没有静态违规、只是运行期读数不合格(status 打印的 phase 与哨兵不等)时,探针确实启动过再拒', async () => {
+    const m = freshMarkers();
+    const g = await gateAt(2, (f) => {
+      withStub('2', 2, m)(f);
+      setBin(f, (b) => (b.bytes = twoMarkerStub('2', 3, m.v, m.s)));
+    });
+    expect(g.code).toBe(1);
+    expect(codes(g)).toEqual(['REL_PHASE_MISMATCH']);
+    expect(await exists(m.v)).toBe(true);
+    expect(await exists(m.s)).toBe(true);
+  });
+});
+
+describe('M13-8 发布前门禁:探针入口 = package.json 声明的 bin.agent-kit(不固定 dist/cli.js)', () => {
+  const ALT = 'dist/alt-entry.js';
+  const declare = (f: EditableFile[], entry: string): void => {
+    const pj = f.find((x) => x.path === 'package.json');
+    expect(pj).toBeDefined();
+    if (pj === undefined) return;
+    const doc = JSON.parse(pj.bytes.toString('utf8')) as Record<string, unknown>;
+    doc['bin'] = { 'agent-kit': entry };
+    pj.bytes = Buffer.from(`${JSON.stringify(doc, null, 2)}\n`);
+  };
+  /** dist/cli.js 被执行就写 `oldMarker`(并打印错误版本);声明入口 `ALT` 是正常的两标记桩 */
+  const altWorld = (
+    f: EditableFile[],
+    sentinel: string,
+    phase: number,
+    m: { v: string; s: string },
+    oldMarker: string,
+  ): void => {
+    rewriteSentinels(f, () => 'cleared');
+    setBin(
+      f,
+      (b) =>
+        (b.bytes = Buffer.from(
+          `#!/usr/bin/env node\nimport { writeFileSync } from 'node:fs';\nwriteFileSync(${JSON.stringify(oldMarker)}, '1');\nconsole.log('9.9.9');\n`,
+        )),
+    );
+    f.push({ path: ALT, bytes: twoMarkerStub(sentinel, phase, m.v, m.s), mode: 0o755 });
+    declare(f, ALT);
+  };
+
+  it('声明入口 ≠ dist/cli.js:--version 与 status 两个探针都走声明入口,旧入口一次都不执行', async () => {
+    const m = freshMarkers();
+    const oldMarker = path.join(real.sb.home, `old-entry-${++markerN}`);
+    const g = await gateAt(2, (f) => altWorld(f, '2', 2, m, oldMarker));
+    expect(g.err).toBe('');
+    expect(g.code).toBe(0);
+    expect(await exists(m.v)).toBe(true);
+    expect(await exists(m.s)).toBe(true);
+    expect(await exists(oldMarker)).toBe(false);
+  });
+
+  it('声明入口指向包里不存在的文件:REL_SMOKE,不启动任何探针(旧入口也不被当作回退去执行)', async () => {
+    const m = freshMarkers();
+    const oldMarker = path.join(real.sb.home, `old-entry-${++markerN}`);
+    const g = await gateAt(2, (f) => {
+      altWorld(f, '2', 2, m, oldMarker);
+      declare(f, 'dist/not-there.js');
+    });
+    expect(g.code).toBe(1);
+    expect(codes(g)).toContain('REL_SMOKE');
+    expect(await exists(m.v)).toBe(false);
+    expect(await exists(m.s)).toBe(false);
+    expect(await exists(oldMarker)).toBe(false);
+  });
+
+  it('0755 检查仍只看 dist/cli.js(不放宽):声明入口是 0755 但 dist/cli.js 是 0644 → REL_BIN_MODE', async () => {
+    const m = freshMarkers();
+    const oldMarker = path.join(real.sb.home, `old-entry-${++markerN}`);
+    const g = await gateAt(2, (f) => {
+      altWorld(f, '2', 2, m, oldMarker);
+      setBin(f, (b) => (b.mode = 0o644));
+    });
+    expect(g.code).toBe(1);
+    expect(codes(g)).toEqual(['REL_BIN_MODE']);
+    expect(await exists(m.v)).toBe(false);
+    expect(await exists(oldMarker)).toBe(false);
+  });
+});
+
 describe('M13-8 发布前门禁:摘要绑定 G6(--sha256)', () => {
   /** 与仓库当前相位无关的可发布包:哨兵统一成 0,在构建期 0 的假构建根下跑 */
   const publishable = async (edit: (f: EditableFile[]) => void = () => undefined) => {
@@ -423,6 +628,7 @@ describe('M13-8 发布前门禁:摘要绑定 G6(--sha256)', () => {
     expect(await exists(marker), good.err).toBe(true);
     await safe.remove(real.sb.wctx, marker);
     const bad = await run(a.p, ['--sha256', sha256Hex(real.tgz)]);
+    expect(bad.code).toBe(1);
     expect(codes(bad)).toEqual(['REL_DIGEST_MISMATCH']);
     expect(await exists(marker)).toBe(false);
   });

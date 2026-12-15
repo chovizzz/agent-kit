@@ -1,0 +1,371 @@
+/**
+ * 「不可绕」静态审计(W0-44 第 12 条,S3):对一组 `路径 → 源码文本` 的纯函数,没有 I/O。
+ * 测试用真实 `src/` 的文本喂它,负例用内存里改写过的文本喂它,同一份判定逻辑两边共用。
+ *
+ * 审计的是**相位闸的缝**,不是证明动态数据流:
+ *   - {@link seamDecls}:名字匹配 /phase|wired/i、类型像「相位 / 能力集合」(number / Set,或无标注但有缺省值)的**每一个**参数 / 属性声明
+ *     (可选、带缺省、必填都计;键含外层具名声明,按出现次数精确比对,不用 Set 吞重复项);
+ *   - {@link entrySignatures}:相位闸入口函数的形参列表原文与入口依赖接口的成员名表(缝被改名 / 改必填 / 新增成员都会变);
+ *   - {@link entryUses}:入口函数的**每一处引用**:只许「声明 / 无改名 import / 直接被调用」三种位置,其余(别名、再导出、当函数值传递、
+ *     字符串键访问)一律记为逃逸;每个直接调用点记下实参原文(对象字面量只摘出名字匹配的属性并标出展开 / 计算键);
+ *   - {@link rawPhaseRefs}:`RSI_AUTO_PHASE` 标识符 / 相位环境变量名字符串在 `src/` 里的全部出现位置。
+ * 局限(如实):名字与类型启发式、调用点文本登记;不跟踪别名之后的数据流,也不证明登记文本之外的内部透传没被改源——
+ * 后者由各消费方的单测与 `rawPhaseRefs` 的「`src/` 里只有定义处读裸常量」共同兜底。
+ */
+import ts from 'typescript';
+
+export type Sources = ReadonlyMap<string, string>;
+
+const SEAM_NAME = /phase|wired/i;
+const CARRIER_TYPE = /\bnumber\b|\bReadonlySet\b|\bSet</;
+const PHASE_FILE = 'src/contracts/rsi.ts';
+
+/** 解析缓存(键 = 路径 + 文本):整个 `src/` 反复审计时每份文本只解析一次;被改写的文本是另一个键,照常重新解析 */
+const PARSED = new Map<string, ts.SourceFile>();
+function parse(rel: string, text: string): ts.SourceFile {
+  const key = `${rel}\u0000${text}`;
+  let sf = PARSED.get(key);
+  if (sf === undefined) {
+    sf = ts.createSourceFile(rel, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+    PARSED.set(key, sf);
+  }
+  return sf;
+}
+
+const squash = (t: string): string => t.replace(/\s+/g, ' ').trim();
+/** 去掉块注释 / 行注释(形参原文里的注释改动不应让登记变红;本审计只对 `src/` 的类型签名用,字符串里不会出现 `//`) */
+const stripComments = (t: string): string =>
+  t.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+
+function propName(n: ts.PropertyName | ts.BindingName | undefined): string | undefined {
+  if (n === undefined) return undefined;
+  if (ts.isIdentifier(n) || ts.isStringLiteral(n) || ts.isNumericLiteral(n)) return n.text;
+  return undefined;
+}
+
+/** 最近的具名外层声明(函数 / 类 / 接口 / 类型别名 / 方法 / 变量) */
+function ownerOf(node: ts.Node): string {
+  for (let p: ts.Node | undefined = node.parent; p !== undefined; p = p.parent) {
+    if (
+      (ts.isFunctionDeclaration(p) ||
+        ts.isClassDeclaration(p) ||
+        ts.isInterfaceDeclaration(p) ||
+        ts.isTypeAliasDeclaration(p) ||
+        ts.isMethodDeclaration(p)) &&
+      p.name !== undefined
+    ) {
+      return p.name.getText();
+    }
+    if (ts.isVariableDeclaration(p) && ts.isIdentifier(p.name)) return p.name.text;
+  }
+  return '<top>';
+}
+
+function visitAll(sf: ts.SourceFile, fn: (n: ts.Node) => void): void {
+  const walk = (n: ts.Node): void => {
+    fn(n);
+    ts.forEachChild(n, walk);
+  };
+  walk(sf);
+}
+
+/** 排序后的键清单(重复项保留);键 = `文件#外层声明.名字` + `?`(可选或带缺省) */
+export function seamDecls(sources: Sources): string[] {
+  const out: string[] = [];
+  for (const [rel, text] of sources) {
+    const sf = parse(rel, text);
+    visitAll(sf, (n) => {
+      let name: string | undefined;
+      let typeText: string | undefined;
+      let optional = false;
+      let hasInit = false;
+      if (ts.isParameter(n)) {
+        name = ts.isIdentifier(n.name) ? n.name.text : undefined;
+        typeText = n.type?.getText(sf);
+        optional = n.questionToken !== undefined;
+        hasInit = n.initializer !== undefined;
+      } else if (ts.isPropertySignature(n) || ts.isPropertyDeclaration(n)) {
+        name = propName(n.name);
+        typeText = n.type?.getText(sf);
+        optional = n.questionToken !== undefined;
+        hasInit = ts.isPropertyDeclaration(n) && n.initializer !== undefined;
+      } else {
+        return;
+      }
+      if (name === undefined || !SEAM_NAME.test(name)) return;
+      const carrier = typeText === undefined ? hasInit : CARRIER_TYPE.test(typeText);
+      if (!carrier) return;
+      out.push(`${rel}#${ownerOf(n)}.${name}${optional || hasInit ? '?' : ''}`);
+    });
+  }
+  return out.sort();
+}
+
+/**
+ * 入口函数形参列表原文 `文件#函数(形参…)` 与入口依赖接口成员名表 `文件#接口{成员,…}`(排序)。
+ * 入口函数 / 接口在 `sources` 里找不到 = 记 `<缺失>` 键(改名 / 搬家同样变红)。
+ */
+export function entrySignatures(
+  sources: Sources,
+  fns: readonly string[],
+  ifaces: readonly string[],
+): string[] {
+  const out: string[] = [];
+  const foundFn = new Set<string>();
+  const foundIface = new Set<string>();
+  for (const [rel, text] of sources) {
+    const sf = parse(rel, text);
+    visitAll(sf, (n) => {
+      if (ts.isFunctionDeclaration(n) && n.name !== undefined && fns.includes(n.name.text)) {
+        foundFn.add(n.name.text);
+        out.push(
+          `${rel}#${n.name.text}(${squash(stripComments(n.parameters.map((p) => p.getText(sf)).join(', ')))})`,
+        );
+      } else if (ts.isInterfaceDeclaration(n) && ifaces.includes(n.name.text)) {
+        foundIface.add(n.name.text);
+        const members = n.members.map((m) => propName(m.name) ?? '<computed>');
+        out.push(`${rel}#${n.name.text}{${[...members].sort().join(',')}}`);
+      }
+    });
+  }
+  for (const f of fns) if (!foundFn.has(f)) out.push(`<缺失函数>#${f}`);
+  for (const i of ifaces) if (!foundIface.has(i)) out.push(`<缺失接口>#${i}`);
+  return out.sort();
+}
+
+/** 去掉括号 / `as` / `satisfies` / 非空断言包裹(这些包裹不改变值,别让对象字面量躲在后面逃过摘要) */
+function unparen(e: ts.Expression): ts.Expression {
+  let x = e;
+  for (;;) {
+    if (
+      ts.isParenthesizedExpression(x) ||
+      ts.isAsExpression(x) ||
+      ts.isSatisfiesExpression(x) ||
+      ts.isNonNullExpression(x)
+    ) {
+      x = x.expression;
+    } else {
+      return x;
+    }
+  }
+}
+
+/**
+ * 对象字面量实参的摘要:只列名字匹配的属性(带初始化器原文),并标出展开 / 计算键 / 简写 / 方法,其余属性不进键。
+ * 惯用的条件展开 `...(c ? { k: v } : {})` 不当作不透明展开,而是递归摘要其中的对象字面量(里面若有名字匹配的属性照样列出);
+ * 其它展开一律记为 `...原文`(不透明)。
+ */
+function summarizeObject(o: ts.ObjectLiteralExpression, sf: ts.SourceFile): string {
+  return `{${objectParts(o, sf).join(', ')}}`;
+}
+
+function objectParts(o: ts.ObjectLiteralExpression, sf: ts.SourceFile): string[] {
+  const parts: string[] = [];
+  for (const p of o.properties) {
+    if (ts.isSpreadAssignment(p)) {
+      const e = unparen(p.expression);
+      if (
+        ts.isConditionalExpression(e) &&
+        ts.isObjectLiteralExpression(unparen(e.whenTrue)) &&
+        ts.isObjectLiteralExpression(unparen(e.whenFalse)) &&
+        (unparen(e.whenFalse) as ts.ObjectLiteralExpression).properties.length === 0
+      ) {
+        parts.push(...objectParts(unparen(e.whenTrue) as ts.ObjectLiteralExpression, sf));
+      } else {
+        parts.push(`...${squash(p.expression.getText(sf))}`);
+      }
+    } else if (ts.isShorthandPropertyAssignment(p)) {
+      if (SEAM_NAME.test(p.name.text)) parts.push(`${p.name.text}(shorthand)`);
+    } else if (ts.isPropertyAssignment(p)) {
+      if (ts.isComputedPropertyName(p.name)) {
+        parts.push(`[${squash(p.name.expression.getText(sf))}]`);
+      } else {
+        const nm = propName(p.name);
+        if (nm !== undefined && SEAM_NAME.test(nm)) {
+          parts.push(`${nm}: ${squash(p.initializer.getText(sf))}`);
+        }
+      }
+    } else if (ts.isMethodDeclaration(p) || ts.isGetAccessor(p) || ts.isSetAccessor(p)) {
+      const nm = propName(p.name);
+      if (nm === undefined || SEAM_NAME.test(nm)) parts.push(`${nm ?? '<computed>'}(method)`);
+    }
+  }
+  return parts;
+}
+
+export interface Site {
+  /** `文件#函数(实参摘要…)` */
+  key: string;
+  fn: string;
+  /** 逐个实参的摘要(对象字面量只含名字匹配的属性、展开 / 计算键) */
+  args: string[];
+}
+
+export interface EntryUses {
+  /** 直接调用点 */
+  sites: Site[];
+  /** 逃逸:别名 import / 再导出 / 当函数值 / 字符串键访问,排序 */
+  escapes: string[];
+}
+
+export function entryUses(sources: Sources, entries: readonly string[]): EntryUses {
+  const sites: Site[] = [];
+  const escapes: string[] = [];
+  for (const [rel, text] of sources) {
+    const sf = parse(rel, text);
+    visitAll(sf, (n) => {
+      if (ts.isStringLiteral(n) && entries.includes(n.text)) {
+        // import('…').name 之外的字符串键访问:obj['assembleWorkerStage']
+        if (ts.isElementAccessExpression(n.parent) && n.parent.argumentExpression === n) {
+          escapes.push(`${rel}#${n.text}:string-key`);
+        }
+        return;
+      }
+      if (!ts.isIdentifier(n) || !entries.includes(n.text)) return;
+      const name = n.text;
+      const p = n.parent;
+      // 声明名;`typeof name`(只在类型层引用,不产生运行期引用)
+      if (ts.isFunctionDeclaration(p) && p.name === n) return;
+      if (ts.isTypeQueryNode(p)) return;
+      // import { name } —— 无改名才放行;`name as alias` / `other as name` 都是逃逸
+      if (ts.isImportSpecifier(p)) {
+        if (p.propertyName === undefined) return;
+        escapes.push(`${rel}#${name}:import-alias`);
+        return;
+      }
+      // const { name } = await import('…')(动态导入的解构,无改名才放行)
+      if (ts.isBindingElement(p)) {
+        if (p.propertyName === undefined && p.name === n) return;
+        escapes.push(`${rel}#${name}:binding-rename`);
+        return;
+      }
+      if (ts.isExportSpecifier(p)) {
+        escapes.push(`${rel}#${name}:re-export`);
+        return;
+      }
+      // 直接调用 name(...) 或命名空间调用 ns.name(...)
+      let callee: ts.Node = n;
+      if (ts.isPropertyAccessExpression(p) && p.name === n) callee = p;
+      const call = callee.parent;
+      if (ts.isCallExpression(call) && call.expression === callee) {
+        const args = call.arguments.map((a) => {
+          const u = unparen(a);
+          return ts.isObjectLiteralExpression(u) ? summarizeObject(u, sf) : squash(a.getText(sf));
+        });
+        sites.push({ key: `${rel}#${name}(${args.join(', ')})`, fn: name, args });
+        return;
+      }
+      escapes.push(`${rel}#${name}:value(${ts.SyntaxKind[p.kind]})`);
+    });
+  }
+  return {
+    sites: sites.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0)),
+    escapes: escapes.sort(),
+  };
+}
+
+const RAW_STRING = /RSI_AUTO_PHASE(?![A-Z_])|KIT_RSI_PHASE|RSI_PHASE(?![A-Z_])/;
+
+/**
+ * `RSI_AUTO_PHASE`(精确标识符,不含 `_ORDER` / `_SENTINEL`)的每处出现,以及字符串 / 模板里的相位环境变量名。
+ * 键 = `文件#名字:父节点种类`;`src/contracts/rsi.ts` 是唯一允许出现的文件,允许的出现由调用方登记。
+ */
+export function rawPhaseRefs(sources: Sources): string[] {
+  const out: string[] = [];
+  for (const [rel, text] of sources) {
+    const sf = parse(rel, text);
+    visitAll(sf, (n) => {
+      if (ts.isIdentifier(n) && n.text === 'RSI_AUTO_PHASE') {
+        out.push(`${rel}#RSI_AUTO_PHASE:${ts.SyntaxKind[n.parent.kind]}`);
+      } else if (ts.isIdentifier(n) && n.text === 'KIT_RSI_PHASE') {
+        out.push(`${rel}#KIT_RSI_PHASE:${ts.SyntaxKind[n.parent.kind]}`);
+      } else if (
+        (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n)) &&
+        RAW_STRING.test(n.text)
+      ) {
+        out.push(`${rel}#string:${ts.SyntaxKind[n.parent.kind]}:${n.text}`);
+      } else if (
+        (ts.isTemplateHead(n) || ts.isTemplateMiddle(n) || ts.isTemplateTail(n)) &&
+        RAW_STRING.test(n.text)
+      ) {
+        out.push(`${rel}#template:${ts.SyntaxKind[n.kind]}`);
+      }
+    });
+  }
+  return out.sort();
+}
+
+/** `src/contracts/rsi.ts` 里 `RSI_AUTO_PHASE` 的允许出现(声明、哨兵模板头与插值、builtPhaseOf 实参) */
+export const ALLOWED_RAW_PHASE_REFS: readonly string[] = [
+  `${PHASE_FILE}#RSI_AUTO_PHASE:TemplateSpan`,
+  `${PHASE_FILE}#RSI_AUTO_PHASE:VariableDeclaration`,
+  `${PHASE_FILE}#RSI_AUTO_PHASE:CallExpression`,
+  `${PHASE_FILE}#template:TemplateHead`,
+].sort();
+
+/** 重复键清单(登记表必须唯一键) */
+export function duplicates(keys: readonly string[]): string[] {
+  const seen = new Set<string>();
+  const dup = new Set<string>();
+  for (const k of keys) {
+    if (seen.has(k)) dup.add(k);
+    seen.add(k);
+  }
+  return [...dup].sort();
+}
+
+/** 两个多重集的差异:`missing` = 登记里有、实际没有;`extra` = 实际有、登记里没有(按出现次数) */
+export function multisetDiff(
+  actual: readonly string[],
+  registered: readonly string[],
+): { missing: string[]; extra: string[] } {
+  const count = (xs: readonly string[]): Map<string, number> => {
+    const m = new Map<string, number>();
+    for (const x of xs) m.set(x, (m.get(x) ?? 0) + 1);
+    return m;
+  };
+  const a = count(actual);
+  const r = count(registered);
+  const missing: string[] = [];
+  const extra: string[] = [];
+  for (const k of new Set([...a.keys(), ...r.keys()])) {
+    const d = (a.get(k) ?? 0) - (r.get(k) ?? 0);
+    for (let i = 0; i < Math.abs(d); i++) (d > 0 ? extra : missing).push(k);
+  }
+  return { missing: missing.sort(), extra: extra.sort() };
+}
+
+/**
+ * 供值表达式封闭:给入口函数供「相位 / 能力集合」的只能是另一个缝的读取(`x.phase` / `phase` / `wired`),
+ * 或同样加 `?? BUILT_PHASE` 的缺省;字面量、调用、展开、计算键、简写、方法一律违规。返回违规描述。
+ */
+const CLOSED_SUPPLY = /^(?:[A-Za-z_$][\w$]*\.)?(?:phase|wired)(?: \?\? BUILT_PHASE)?$/;
+/** 相位值以位置实参传入的入口:函数名 → 下标 */
+export const POSITIONAL_SEAM_ARGS: Readonly<Record<string, number>> = {
+  isAutoLoopEffective: 2,
+  offAutoKeys: 0,
+  resolveWiredGitPath: 0,
+  consumersFor: 0,
+};
+
+export function supplyViolations(sites: readonly Site[]): string[] {
+  const bad: string[] = [];
+  for (const s of sites) {
+    s.args.forEach((a, i) => {
+      if (a.startsWith('{') && a.endsWith('}')) {
+        const inner = a.slice(1, -1).trim();
+        if (inner === '') return;
+        // 对象字面量摘要:`k: v, ...x, [c], k(shorthand), k(method)`;按 ', ' 切分,值里含逗号的一律视为不合格
+        for (const part of inner.split(', ')) {
+          const m = /^(\w*(?:[Pp]hase|[Ww]ired)\w*): (.+)$/.exec(part);
+          if (m === null || !CLOSED_SUPPLY.test(m[2] ?? '')) {
+            bad.push(`${s.key}: 实参 ${i} 的 ${part}`);
+          }
+        }
+      } else if (POSITIONAL_SEAM_ARGS[s.fn] === i && !CLOSED_SUPPLY.test(a)) {
+        bad.push(`${s.key}: 位置实参 ${i} = ${a}`);
+      }
+    });
+  }
+  return bad;
+}

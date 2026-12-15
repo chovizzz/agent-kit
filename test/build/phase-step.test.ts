@@ -11,6 +11,7 @@ import {
   parsePhaseConstant,
   phaseStepViolations,
 } from '../../scripts/lib/phase-step.mjs';
+import { RSI_AUTO_PHASE } from '../../src/contracts/rsi.js';
 import { runSync } from '../../src/io/exec.js';
 import { readText } from '../../src/io/read-fs.js';
 import * as safe from '../../src/io/safe-fs.js';
@@ -150,6 +151,28 @@ describe('M13-8 phaseStepViolations:例表', () => {
       const v = psv(b as never);
       expect(codesOf(v), JSON.stringify(b)).toEqual(['PHASE_STEP_UNPARSEABLE']);
     }
+  });
+  it('M13-8 文本有语法诊断(孤立 `)`,TS 仍会恢复出常量声明)→ PHASE_STEP_UNPARSEABLE:基线损坏 / 头部损坏 / 两端损坏各一例;对照两端干净 → 通过', () => {
+    const broken = (n: number): string => `${rsi(n)})\n`;
+    expect(parsePhaseConstant(broken(0))).toBeUndefined();
+    expect(parsePhaseConstant(rsi(0))).toBe(0);
+    const cases: [string, string, string][] = [
+      ['基线损坏', broken(0), rsi(0)],
+      ['头部损坏', rsi(0), broken(0)],
+      ['两端损坏', broken(0), broken(0)],
+      ['基线损坏 + 提相位', broken(0), rsi(1)],
+      ['头部损坏 + 提相位', rsi(0), broken(1)],
+    ];
+    for (const [name, baseText, headText] of cases) {
+      const v = psv({ baseText, headText, changed: [PHASE_FILE] });
+      expect(codesOf(v), name).toEqual(['PHASE_STEP_UNPARSEABLE']);
+    }
+    expect(psv({ baseText: rsi(0), headText: rsi(0), changed: [PHASE_FILE] })).toEqual([]);
+  });
+  it('M13-8 真实 src/contracts/rsi.ts 零语法诊断(否则全仓 Phase step 恒红),且解析值 = 导出常量', async () => {
+    const text = await readText(path.join(REPO_ROOT, PHASE_FILE));
+    expect(parsePhaseConstant(text)).toBe(RSI_AUTO_PHASE);
+    expect(psv({ baseText: text, headText: text, changed: [PHASE_FILE] })).toEqual([]);
   });
   it('M13-8 +1 时常量文件的 git mode 变化 / 非普通文件 / 缺失 → PHASE_STEP_SCOPE', () => {
     const mk = (baseMode?: string, headMode?: string) =>
@@ -462,6 +485,59 @@ describe('M13-8 check-phase-step.mjs(真 git 仓库)', () => {
     const r = runStep(dir);
     expect(r.code).toBe(1);
     expect(r.err).toContain('PHASE_STEP_SCOPE');
+  });
+  describe('M13-8 符号链接与非法 UTF-8 普通文件交叉(一端各一):只报 PHASE_STEP_SCOPE,不读 blob,不是 GIT_FAILED / UNPARSEABLE', () => {
+    const invalid = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(`\n${rsi(0)}`)]);
+    async function asSymlink(dir: string): Promise<void> {
+      await put(dir, PHASE_FILE, 'export const RSI_AUTO_PHASE = 0;');
+      git(dir, 'add', PHASE_FILE);
+      const blob = git(dir, 'rev-parse', `:${PHASE_FILE}`);
+      git(dir, 'update-index', '--cacheinfo', `120000,${blob},${PHASE_FILE}`);
+      git(dir, 'commit', '-q', '-m', 'symlink');
+      expect(git(dir, 'ls-tree', 'HEAD', '--', PHASE_FILE)).toMatch(/^120000 /);
+    }
+    async function asInvalid(dir: string): Promise<void> {
+      await put(dir, PHASE_FILE, invalid);
+      commitAll(dir, 'invalid utf-8');
+      expect(git(dir, 'ls-tree', 'HEAD', '--', PHASE_FILE)).toMatch(/^100644 /);
+    }
+    for (const [label, linkOnBase] of [
+      ['基线是符号链接、待检提交是非法 UTF-8 普通文件', true],
+      ['待检提交是符号链接、基线是非法 UTF-8 普通文件(交换两端)', false],
+    ] as const) {
+      it(label, async () => {
+        const dir = await mkRepo();
+        await (linkOnBase ? asSymlink(dir) : asInvalid(dir));
+        git(dir, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+        await (linkOnBase ? asInvalid(dir) : asSymlink(dir));
+        const r = runStep(dir);
+        expect(r.code).toBe(1);
+        expect(codesOf(r.err.split('\n').filter((l) => l.startsWith('PHASE_STEP_')))).toEqual([
+          'PHASE_STEP_SCOPE',
+        ]);
+        expect(r.err).not.toContain('PHASE_STEP_GIT_FAILED');
+        expect(r.err).not.toContain('PHASE_STEP_UNPARSEABLE');
+      });
+    }
+  });
+  describe('M13-8 常量文件有语法错误但 TS 仍能恢复出声明(旧实现放行)→ 拒 PHASE_STEP_UNPARSEABLE', () => {
+    for (const [label, baseBroken, headBroken] of [
+      ['基线损坏、待检干净、差值 0', true, false],
+      ['基线干净、待检损坏、差值 0', false, true],
+    ] as const) {
+      it(label, async () => {
+        const dir = await mkRepo();
+        await put(dir, PHASE_FILE, baseBroken ? `${rsi(0)})\n` : rsi(0));
+        commitAll(dir, 'base');
+        git(dir, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+        await put(dir, PHASE_FILE, headBroken ? `${rsi(0)})\n` : rsi(0));
+        await put(dir, 'docs/x.md', 'x\n');
+        commitAll(dir, 'head');
+        const r = runStep(dir);
+        expect(r.code).toBe(1);
+        expect(r.err).toContain('PHASE_STEP_UNPARSEABLE');
+      });
+    }
   });
   describe('常量文件含非法 UTF-8 字节(有损解码会让两份「看起来相同」)→ 拒 PHASE_STEP_GIT_FAILED', () => {
     // 非法一端是 0xff 0xfe;合法一端写字面 U+FFFD U+FFFD,使有损解码后除相位值外文本逐字相同

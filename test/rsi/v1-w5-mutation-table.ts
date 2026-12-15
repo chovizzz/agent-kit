@@ -468,7 +468,7 @@ export const V1_W5_MUTATIONS: readonly V1W5Mutation[] = [
     edits: [
       {
         file: HINT,
-        anchor: 'phase: deps.phase ?? RSI_AUTO_PHASE,',
+        anchor: 'phase: deps.phase ?? BUILT_PHASE,',
         replacement: 'phase: deps.phase ?? 2,',
       },
       {

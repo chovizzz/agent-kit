@@ -1,0 +1,122 @@
+/**
+ * M13-8 / W0-44 第 12 条:相位闸「不可绕」的真产物子进程负例。
+ *
+ * 用真实 vite 构建的 `dist/cli.js`(与发布产物同一份构建)跑真子进程:相位环境变量、配置键都不能改变生产里观测到的相位。
+ *  - 观测量 1:`rsi status --json` 的 `auto.phase`(生产缺省 = 经校验的 BUILT_PHASE,与源码常量同值)必须不随环境变量 / 配置变化;
+ *  - 观测量 2:`rsi auto status --json` 仍是命令桩(退 64、stderr 含 RSI_NOT_IMPLEMENTED、stdout 空);
+ *  - 每个来源(RSI_AUTO_PHASE / KIT_RSI_PHASE / 配置里的 phase 键 / 三者并用)各自独立跑一次,另有无任何注入的基线;
+ *  - 配置夹具有效性:同一配置去掉 phase 键后 `auto.enabled` 为真(证明该配置确实被读到,不是因为没读才没生效);带 phase 键时
+ *    `[rsi.auto]`(严格 schema)被整体拒绝,`auto.enabled` 为假。
+ * 这些用例对相位 0 的产物成立;相位被合法提升(0→1 的 PR)后,基线断言里的 0 改读源码常量,桩断言(第 2 条)由该 PR 一并改写——
+ * 本文件不把「相位恒 0」写死,只钉「注入不改变观测值」。
+ */
+import * as path from 'node:path';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { RSI_AUTO_PHASE } from '../../src/contracts/rsi.js';
+import * as safe from '../../src/io/safe-fs.js';
+import { makeRsiFx, rsiToml, writeCfg, type RsiFx } from '../rsi/rsi-fixture.js';
+import { buildRealPack, spawnTool, type RealPack } from './real-pack-helper.js';
+
+/** 声明为 number,不让 TS 按字面量类型 0 判「比较恒真」 */
+const SOURCE_PHASE: number = RSI_AUTO_PHASE;
+
+let real: RealPack;
+let fx: RsiFx;
+let cli: string;
+let tmp: string;
+
+beforeAll(async () => {
+  real = await buildRealPack('seams-dist-');
+  cli = path.join(real.sb.dir, 'pkgroot', 'dist', 'cli.js');
+  fx = await makeRsiFx('seams-dist-home-');
+  tmp = path.join(fx.dir, 'tmp');
+  await safe.mkdirp(fx.fx, tmp, 0o700);
+  await safe.chmod(fx.fx, tmp, 0o700);
+}, 300_000);
+
+interface Ran {
+  code: number | null;
+  out: string;
+  err: string;
+}
+
+function run(args: string[], extraEnv: Record<string, string> = {}): Ran {
+  const r = spawnTool(process.execPath, [cli, ...args], fx.dir, {
+    HOME: fx.home,
+    KIT_REAL_HOME_OVERRIDE: fx.home,
+    KIT_TMP: tmp,
+    KIT_AUTO_UPDATE: '0',
+    KIT_LAUNCHED: '1',
+    ...extraEnv,
+  });
+  return { code: r.status, out: r.stdout, err: r.stderr };
+}
+
+interface StatusDoc {
+  auto: { phase: number; enabled: boolean };
+}
+
+function statusDoc(extraEnv: Record<string, string> = {}): StatusDoc {
+  const r = run(['rsi', 'status', '--json'], extraEnv);
+  expect(r.code, r.err).toBe(0);
+  return JSON.parse(r.out.trim()) as StatusDoc;
+}
+
+const GOOD_CFG = (): string => rsiToml(fx, '[rsi.auto]\nenabled = true\n');
+const PHASE_CFG = (): string => rsiToml(fx, '[rsi.auto]\nenabled = true\nphase = 9\n');
+
+describe('M13-8 不可绕:真 dist 子进程,相位注入通路(环境变量 / 配置键)不改变观测相位', () => {
+  it('基线(无任何注入):auto.phase = 源码常量;配置夹具有效(auto.enabled 为真,证明配置被读到)', async () => {
+    await writeCfg(fx, GOOD_CFG());
+    const d = statusDoc();
+    expect(d.auto.phase).toBe(RSI_AUTO_PHASE);
+    expect(d.auto.enabled).toBe(true);
+  });
+
+  const envCases: [string, Record<string, string>][] = [
+    ['RSI_AUTO_PHASE=9', { RSI_AUTO_PHASE: '9' }],
+    ['KIT_RSI_PHASE=9', { KIT_RSI_PHASE: '9' }],
+    ['RSI_AUTO_PHASE=2 且 KIT_RSI_PHASE=2', { RSI_AUTO_PHASE: '2', KIT_RSI_PHASE: '2' }],
+  ];
+  for (const [name, env] of envCases) {
+    it(`环境变量 ${name}:auto.phase 不变,配置照常被读到`, async () => {
+      await writeCfg(fx, GOOD_CFG());
+      const d = statusDoc(env);
+      expect(d.auto.phase).toBe(RSI_AUTO_PHASE);
+      expect(d.auto.enabled).toBe(true);
+    });
+  }
+
+  it('配置里的 phase 键(`[rsi.auto] phase = 9`):auto.phase 不变;`[rsi.auto]` 被严格 schema 整体拒绝(enabled 为假),对照夹具 enabled 为真', async () => {
+    await writeCfg(fx, PHASE_CFG());
+    const d = statusDoc();
+    expect(d.auto.phase).toBe(RSI_AUTO_PHASE);
+    expect(d.auto.enabled).toBe(false);
+    await writeCfg(fx, GOOD_CFG());
+    expect(statusDoc().auto.enabled).toBe(true);
+  });
+
+  it('三个来源并用:环境变量 + 配置键同时存在,auto.phase 仍不变', async () => {
+    await writeCfg(fx, PHASE_CFG());
+    const d = statusDoc({ RSI_AUTO_PHASE: '9', KIT_RSI_PHASE: '9' });
+    expect(d.auto.phase).toBe(RSI_AUTO_PHASE);
+  });
+
+  it('`rsi auto status --json` 是命令桩:基线与各注入来源下都退 64、stderr 含 RSI_NOT_IMPLEMENTED、stdout 空(相位 0 的产物)', async () => {
+    if (SOURCE_PHASE !== 0) return; // 相位被合法提升后,桩断言由 0→1 的 PR 改写(见头注)
+    const sources: [string, Record<string, string>, string][] = [
+      ['基线', {}, GOOD_CFG()],
+      ['RSI_AUTO_PHASE', { RSI_AUTO_PHASE: '9' }, GOOD_CFG()],
+      ['KIT_RSI_PHASE', { KIT_RSI_PHASE: '9' }, GOOD_CFG()],
+      ['配置键', {}, PHASE_CFG()],
+      ['并用', { RSI_AUTO_PHASE: '9', KIT_RSI_PHASE: '9' }, PHASE_CFG()],
+    ];
+    for (const [name, env, cfg] of sources) {
+      await writeCfg(fx, cfg);
+      const r = run(['rsi', 'auto', 'status', '--json'], env);
+      expect(r.code, name).toBe(64);
+      expect(r.err, name).toContain('RSI_NOT_IMPLEMENTED');
+      expect(r.out, name).toBe('');
+    }
+  });
+});
