@@ -147,62 +147,67 @@ if (listing !== undefined) {
   const smoke = staticSmoke(listing);
   if (!smoke.ok) violations.push(`REL_SMOKE: staticSmoke 拒绝:${smoke.detail}`);
 
-  // 3. 解包后真执行 `--version`
-  const dir = mkdtempSync(path.join(tmpdir(), 'kit-rel-'));
-  try {
-    for (const f of listing.files) {
-      const abs = path.join(dir, 'pkg', ...f.path.split('/'));
-      mkdirSync(path.dirname(abs), { recursive: true });
-      writeFileSync(abs, f.bytes, { mode: f.mode });
-    }
-    mkdirSync(path.join(dir, 'home'));
-    const cli = path.join(dir, 'pkg', 'dist', 'cli.js');
-    const runOpts = {
-      encoding: 'utf8',
-      timeout: 30_000,
-      cwd: dir,
-      env: {
-        PATH: path.dirname(process.execPath),
-        HOME: path.join(dir, 'home'),
-        KIT_TMP: dir,
-        KIT_LAUNCHED: '1',
-        KIT_AUTO_UPDATE: '0',
-      },
-    };
-    const r = spawnSync(process.execPath, [cli, '--version'], runOpts);
-    if (r.status !== 0 || (r.stdout ?? '').trim() !== version) {
-      violations.push(
-        `REL_VERSION_RUN: node dist/cli.js --version 退出 ${r.status},输出 ${JSON.stringify((r.stdout ?? '').trim())},期望 ${version}`,
-      );
-    }
+  // 4. 相位闸(G5)的静态事实先于任何包内代码执行取定:哨兵取自待发布 tarball 本身,预期相位取自同一检出的 tsc 产物。
+  //    (子进程与本脚本同一用户,不是文件系统隔离;所以可信输入在执行前读完,探针各用独立的新解包目录。)
+  const sentinels = extractPhaseSentinels(listing.files);
+  const phaseFacts = await readBuildPhaseFacts();
+  const sv = sentinels.length === 1 ? parseCanonicalPhase(sentinels[0]) : undefined;
 
-    // 4. 相位闸(G5):哨兵取自待发布 tarball 本身;≥ 2 才读运行期
-    const sentinels = extractPhaseSentinels(listing.files);
-    const sv = sentinels.length === 1 ? parseCanonicalPhase(sentinels[0]) : undefined;
-    let runtime;
-    if (sv !== undefined && sv >= 2) {
-      const rs = spawnSync(process.execPath, [cli, 'rsi', 'auto', 'status', '--json'], runOpts);
-      runtime = { ok: false };
-      if (rs.status === 0) {
-        try {
-          const j = JSON.parse((rs.stdout ?? '').trim());
-          // 真 CLI 的 status 文档形状是 `{ auto: { phase, … }, … }`(src/rsi/auto/read/status.ts),只认 auto.phase
-          const auto = j !== null && typeof j === 'object' ? j.auto : undefined;
-          runtime = {
-            ok: true,
-            phase: auto !== null && typeof auto === 'object' ? auto.phase : undefined,
-          };
-        } catch {
-          // 读不到(坏 JSON):保持 ok=false
-        }
+  /** 把待发布内容解到一个新临时目录并跑 `args`;每次探针独立目录,互不共享可写状态 */
+  const probe = (args) => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'kit-rel-'));
+    try {
+      for (const f of listing.files) {
+        const abs = path.join(dir, 'pkg', ...f.path.split('/'));
+        mkdirSync(path.dirname(abs), { recursive: true });
+        writeFileSync(abs, f.bytes, { mode: f.mode });
+      }
+      mkdirSync(path.join(dir, 'home'));
+      return spawnSync(process.execPath, [path.join(dir, 'pkg', 'dist', 'cli.js'), ...args], {
+        encoding: 'utf8',
+        timeout: 30_000,
+        cwd: dir,
+        env: {
+          PATH: path.dirname(process.execPath),
+          HOME: path.join(dir, 'home'),
+          KIT_TMP: dir,
+          KIT_LAUNCHED: '1',
+          KIT_AUTO_UPDATE: '0',
+        },
+      });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  // 3. 解包后真执行 `--version`
+  const r = probe(['--version']);
+  if (r.status !== 0 || (r.stdout ?? '').trim() !== version) {
+    violations.push(
+      `REL_VERSION_RUN: node dist/cli.js --version 退出 ${r.status},输出 ${JSON.stringify((r.stdout ?? '').trim())},期望 ${version}`,
+    );
+  }
+
+  // 哨兵 ≥ 2 才读运行期(新目录里的同一份待发布内容)
+  let runtime;
+  if (sv !== undefined && sv >= 2) {
+    const rs = probe(['rsi', 'auto', 'status', '--json']);
+    runtime = { ok: false };
+    if (rs.status === 0) {
+      try {
+        const j = JSON.parse((rs.stdout ?? '').trim());
+        // 真 CLI 的 status 文档形状是 `{ auto: { phase, … }, … }`(src/rsi/auto/read/status.ts),只认 auto.phase
+        const auto = j !== null && typeof j === 'object' ? j.auto : undefined;
+        runtime = {
+          ok: true,
+          phase: auto !== null && typeof auto === 'object' ? auto.phase : undefined,
+        };
+      } catch {
+        // 读不到(坏 JSON):保持 ok=false
       }
     }
-    violations.push(
-      ...phaseGateViolations({ sentinels, ...(await readBuildPhaseFacts()), runtime }),
-    );
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
   }
+  violations.push(...phaseGateViolations({ sentinels, ...phaseFacts, runtime }));
 }
 
 if (violations.length > 0) {

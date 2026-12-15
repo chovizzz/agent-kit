@@ -46,8 +46,11 @@ describe('M13-8 哨兵与 RSI_AUTO_PHASE 同源', () => {
     for (const f of walk(path.join(REPO_ROOT, 'src'))) {
       const text = readFileSync(f, 'utf8');
       text.split('\n').forEach((line, i) => {
-        if (line.includes(PREFIX))
+        // 按出现次数计(同一行出现两次也算两处)
+        const count = line.split(PREFIX).length - 1;
+        for (let k = 0; k < count; k++) {
           hits.push(`${path.relative(REPO_ROOT, f)}:${i + 1}:${line.trim()}`);
+        }
       });
     }
     expect(hits).toHaveLength(1);

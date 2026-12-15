@@ -349,6 +349,24 @@ describe('M13-8 check-phase-step.mjs(真 git 仓库)', () => {
     expect(r.code).toBe(1);
     expect(r.err).toContain('PHASE_STEP_SCOPE');
   });
+  it('常量文件含非法 UTF-8 字节(有损解码会让两份「看起来相同」)→ 拒,不是通过', () => {
+    const dir = mkRepo();
+    const abs = path.join(dir, PHASE_FILE);
+    writeFileSync(
+      abs,
+      Buffer.concat([Buffer.from('// '), Buffer.from([0xff, 0xfe]), Buffer.from(`\n${rsi(0)}`)]),
+    );
+    commitAll(dir, 'bad bytes base');
+    git(dir, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+    writeFileSync(
+      abs,
+      Buffer.concat([Buffer.from('// '), Buffer.from([0xfd, 0xfc]), Buffer.from(`\n${rsi(1)}`)]),
+    );
+    commitAll(dir, 'bad bytes head');
+    const r = runStep(dir);
+    expect(r.code).toBe(1);
+    expect(r.err).toContain('PHASE_STEP_GIT_FAILED');
+  });
   it('基线分支落后(main 前进了别的提交)时以 merge-base 为准:只看本分支的改动', () => {
     const dir = mkRepo();
     git(dir, 'checkout', '-q', '-b', 'topic');

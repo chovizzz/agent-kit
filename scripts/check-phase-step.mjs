@@ -42,6 +42,15 @@ function git(...a) {
   });
 }
 
+/** 严格 UTF-8 解码 git blob(非法字节直接抛,不做替换字符的有损解码;保留 BOM):「除常量外逐字相同」的比较不能建立在有损解码上 */
+function blobText(spec) {
+  const buf = execFileSync('git', ['show', spec], {
+    stdio: ['ignore', 'pipe', 'pipe'],
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(buf);
+}
+
 let baseText;
 let headText;
 let baseMode;
@@ -62,8 +71,8 @@ try {
   fail('PHASE_STEP_BASE_UNRESOLVED', `基线 ${base} 解析不出,或与 HEAD 没有共同祖先`);
 }
 try {
-  baseText = git('show', `${mb}:${PHASE_FILE}`);
-  headText = git('show', `HEAD:${PHASE_FILE}`);
+  baseText = blobText(`${mb}:${PHASE_FILE}`);
+  headText = blobText(`HEAD:${PHASE_FILE}`);
   // `git ls-tree` 行形如 `<mode> blob <sha>\t<path>`;取不到 mode 则留空,由纯函数按「缺失 = 拒」处理
   const modeOf = (rev) => /^(\d{6}) /.exec(git('ls-tree', rev, '--', PHASE_FILE))?.[1];
   baseMode = modeOf(mb);

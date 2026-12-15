@@ -51,10 +51,15 @@ async function gateEdited(
   edit: (f: EditableFile[]) => void,
   tag = `v${real.version}`,
 ): Promise<Gate> {
-  const pkg = repackReal(real, edit);
+  // G1–G4 用例与相位无关:包内哨兵与(假)构建期相位都固定为 0,与仓库当前的相位常量脱钩(0→1 的 PR 不会让它们变红);
+  // 相位本身由下面的 G5 用例与「真实产物」用例覆盖。
+  const pkg = repackReal(real, (f) => {
+    withSentinel('0')(f);
+    edit(f);
+  });
   const p = path.join(real.sb.dir, `edited-${++n}.tgz`);
   await safe.writeFile(real.sb.wctx, p, pkg.tgz);
-  return gate(p, tag);
+  return gate(p, tag, [], fakeBuildRoot(0));
 }
 
 const codes = (g: Gate): string[] =>
@@ -68,6 +73,11 @@ const setBin = (f: EditableFile[], fn: (b: EditableFile) => void): void => {
 describe('发布前门禁 check-release-tgz.mjs(真实 npm pack 产物)', () => {
   it('好包:真实产物(bin 0755、checkPackage / staticSmoke 通过、--version 等于 tag)→ 退出 0', () => {
     const g = gate(real.tgzPath, `v${real.version}`);
+    if (RSI_AUTO_PHASE === 1) {
+      // 相位 1 的真实产物按设计被 G5 拒绝(W0-13);此时好包形态由下面的重打包对照(哨兵固定 0)承担
+      expect(codes(g)).toEqual(['REL_PHASE_V1A']);
+      return;
+    }
     expect(g.err).toBe('');
     expect(g.code).toBe(0);
     expect(g.out).toContain('通过');

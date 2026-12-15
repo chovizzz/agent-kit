@@ -136,23 +136,32 @@ describe('M13-8 release.yml 接线:摘要在检查前算出、检查时核对、
 
   describe('伪 runner:真执行「发布前复核」步的 run 文本', () => {
     const run = ss[idx(ss, VERIFY)]?.run ?? '';
-    function exec(env: Record<string, string>): number | null {
-      return spawnSync('bash', ['-e', '-c', run], {
+    function exec(env: Record<string, string>): { status: number | null; err: string } {
+      const r = spawnSync('bash', ['-e', '-c', run], {
         cwd: REPO_ROOT,
         env: { ...SAFE_ENV, ...env },
         encoding: 'utf8',
         timeout: 60_000,
-      }).status;
+      });
+      // 超时 / 被信号终止(status 为 null)不能当成「预期的拒绝」
+      expect(r.error, String(r.error)).toBeUndefined();
+      expect(r.signal).toBeNull();
+      return { status: r.status, err: r.stderr ?? '' };
     }
-    it('未被替换 → 0;复核前被替换 → 非 0;摘要变量为空 / 未设置 → 非 0', () => {
+    it('未被替换 → 0;复核前被替换 / 摘要变量为空 / 未设置 → 恰退 1 且报 REL_DIGEST_MISMATCH', () => {
       const f = path.join(tmp(), 'r.tgz');
       writeFileSync(f, 'release-bytes');
       const want = sha256Hex(Buffer.from('release-bytes'));
-      expect(exec({ RELEASE_TGZ: f, RELEASE_TGZ_SHA256: want })).toBe(0);
-      expect(exec({ RELEASE_TGZ: f, RELEASE_TGZ_SHA256: '' })).not.toBe(0);
-      expect(exec({ RELEASE_TGZ: f })).not.toBe(0);
+      expect(exec({ RELEASE_TGZ: f, RELEASE_TGZ_SHA256: want }).status).toBe(0);
+      for (const env of [{ RELEASE_TGZ: f, RELEASE_TGZ_SHA256: '' }, { RELEASE_TGZ: f }]) {
+        const r = exec(env);
+        expect(r.status, JSON.stringify(env)).toBe(1);
+        expect(r.err).toContain('REL_DIGEST_MISMATCH');
+      }
       writeFileSync(f, 'tampered-bytes');
-      expect(exec({ RELEASE_TGZ: f, RELEASE_TGZ_SHA256: want })).not.toBe(0);
+      const r = exec({ RELEASE_TGZ: f, RELEASE_TGZ_SHA256: want });
+      expect(r.status).toBe(1);
+      expect(r.err).toContain('REL_DIGEST_MISMATCH');
     });
   });
 });
