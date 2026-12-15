@@ -24,6 +24,14 @@ const BLOCK = `  real_corpus:
       tool_version: tool-1
       prompt_version: prompt-1
 `;
+/** 路径 + 内容的快照:覆盖写 / 写后删都会让它变化。 */
+const snapshot = (e: ReturnType<typeof cliEnv>): string =>
+  e.mem
+    .walk('/')
+    .map((p) =>
+      p.endsWith('/') ? p : `${p}=${Buffer.from(e.mem.readBytes(`/${p}`)).toString('hex')}`,
+    )
+    .join('\n');
 const realYaml = (withBlock: boolean): string =>
   patch('corpus: fixture', 'corpus: real').replace(
     'allow_categories: [docs]\n',
@@ -42,12 +50,12 @@ describe('real 配置在 CLI 入口恒拒', () => {
     async (_n, argv) => {
       const e = cliEnv();
       e.mem.writeFile(CONFIG, realYaml(true));
-      const before = e.mem.walk('/').join('\n');
+      const before = snapshot(e);
       const r = await e.run([...argv, '--config', CONFIG]);
       expect(r.code).toBe(3);
       expect(r.err).toContain('E_REAL_CORPUS_GATE');
       expect(r.err).toContain('cli_not_wired');
-      expect(e.mem.walk('/').join('\n')).toBe(before);
+      expect(snapshot(e)).toBe(before);
     },
   );
   it('无块的 real 配置仍是 E_CORPUS_REAL_UNAVAILABLE(退出码 3)', async () => {

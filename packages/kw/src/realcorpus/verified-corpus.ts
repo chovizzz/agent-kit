@@ -8,6 +8,7 @@ import type { ValidatedConfig } from '../config/types.js';
 import { LOCK_FILE_NAME, parseLock } from '../corpus/lock.js';
 import type { RealCorpusLock } from '../corpus/lock.js';
 import { verifyExportDir } from '../corpus/verify.js';
+import { deepFreeze } from '../eval/freeze.js';
 import { readSmallFile } from '../fs/util.js';
 import { KwError } from '../ports/errors.js';
 import type { FsPort } from '../ports/fs.js';
@@ -90,7 +91,8 @@ export async function verifyRealCorpus(
   }
   if (lockBytes === null) throw gate('lock_missing');
   // MUTATION-ANCHOR: M-RC-LOCK-PIN-GATE(闸不核锁的带外摘要 -> 被改过的锁与自洽 grant 放行)
-  const lock = parseLock(lockBytes, i.lockPin);
+  // 深冻结:钩子只读,返回的锁与 lockSha256、文件集合始终对应
+  const lock = deepFreeze(parseLock(lockBytes, i.lockPin));
   await hooks.afterLock?.(lock);
 
   // ---- G3:语料根位置 ----

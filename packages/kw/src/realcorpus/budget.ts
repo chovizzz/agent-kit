@@ -4,6 +4,7 @@
  * 经 `BudgetPort` 接入;**生产接线给恒拒实现**(`denyAllBudgetPort`),故 S5.2c 落地前任何真语料 build / eval 都过不了 G9。
  * 缺省 = 拒:没有端口 / 端口未接线 / 值缺失一律 `E_REAL_BUDGET_UNCONFIRMED`,不取缺省值、不猜数值。
  */
+import { deepFreeze } from '../eval/freeze.js';
 import { readSmallFile } from '../fs/util.js';
 import { KwError } from '../ports/errors.js';
 import type { FsPort } from '../ports/fs.js';
@@ -77,12 +78,15 @@ export async function verifyBudget(i: {
     if (rec.eval_max_tokens !== i.configEvalMaxTokens) throw unconfirmed('eval_max_tokens');
   }
   const quotaId = quotaIdentity(rec);
-  await i.port.approve({ kind: i.kind, confirmation: rec, quotaId });
+  // 端口拿深冻结的副本(改不动);凭证只用调用前已核对并捕获的值签发
+  const planSha = rec.plan_sha256;
+  const grantSha = rec.grant_sha256;
+  await i.port.approve({ kind: i.kind, confirmation: deepFreeze({ ...rec }), quotaId });
   const out = Object.freeze({
     kind: i.kind,
     quota_id: quotaId,
-    plan_sha256: rec.plan_sha256,
-    grant_sha256: rec.grant_sha256,
+    plan_sha256: planSha,
+    grant_sha256: grantSha,
   }) as unknown as BudgetApproval;
   issuedBudget.add(out);
   return out;

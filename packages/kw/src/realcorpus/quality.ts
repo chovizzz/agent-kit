@@ -19,6 +19,8 @@ export type QualityInputs = {
   counts: { n_unsupported: number; n_supported: number };
   /** 本次运行的判定器身份;`wire_version` 取自 §19.11 的编解码选择器。 */
   identity: JudgerIdentity & { tool_version: string };
+  /** 本次运行的判定器实际使用的提示词版本(取自判定器定义,不取登记 / 冻结 / 报告自带)。 */
+  current_prompt_version: string;
 };
 
 const REPORT_MAX = 256 * 1024;
@@ -49,5 +51,10 @@ export async function assertQualityPrerequisite(
   // MUTATION-ANCHOR: M-QG-IDENTITY-BOUND-GATE(身份比较被跳过 -> 只换协议 / 模型 / 端点的旧 PASS 放行)
   if (qualityIdentityMismatch(report, q.identity).length > 0) throw missing('identity');
   if (entry.tool_version !== q.identity.tool_version) throw missing('tool_version');
-  if (entry.prompt_version !== q.freeze.judge_prompt_version) throw missing('prompt_version');
+  // MUTATION-ANCHOR: M-QG-PROMPT-CURRENT(只比登记与冻结、不比当前判定器 -> 升级提示词后旧 PASS 仍放行)
+  if (
+    entry.prompt_version !== q.freeze.judge_prompt_version ||
+    q.freeze.judge_prompt_version !== q.current_prompt_version
+  )
+    throw missing('prompt_version');
 }

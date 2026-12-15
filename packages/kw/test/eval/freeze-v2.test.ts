@@ -301,3 +301,21 @@ describe('§19.12 ④:冲突样本 < 2 题时 conflict_missed_max 必须为 0(�
     ).toBe('threshold_invalid');
   });
 });
+
+describe('签发物不可变 / 生成侧自检', () => {
+  it('冻结物深冻结:验证后改门槛 / 种类 / 题目文本都抛错', () => {
+    // MUTATION-ANCHOR: M-FREEZE-DEEP(只浅冻结 -> 验证后可把 null 门槛补成数值、扫描后可替换题目文本)
+    const f = verifyFreeze(build().inputs);
+    expect(() => ((f.lock.thresholds as Thresholds).answer_rate_min = 0.1)).toThrow(TypeError);
+    expect(() => ((f.lock.kinds as { answer: number }).answer = 99)).toThrow(TypeError);
+    expect(() => ((f.questions[0] as { question: string }).question = 'x')).toThrow(TypeError);
+    expect(Object.isFrozen(f.lock.corpus)).toBe(true);
+    expect(() => assertRealEvalUsable(f)).not.toThrow();
+  });
+  it('生成侧自检:门槛越界 / 来源取值非法的 v2 不产出(与解析侧同一口径)', () => {
+    expect(reasonOf(() => build({ thresholds: T({ answer_rate_min: 2 }) }))).not.toBe('NO_ERROR');
+    expect(reasonOf(() => build({ provenance: 'confirmed' as unknown as 'draft' }))).toBe(
+      'provenance',
+    );
+  });
+});

@@ -46,6 +46,14 @@ export type Frozen = {
   readonly lock_sha256: string;
   readonly questions: readonly Question[];
 };
+/** 递归冻结纯数据(对象 / 数组);签发物的字段在签发后不可改。 */
+export function deepFreeze<T>(x: T): T {
+  if (typeof x === 'object' && x !== null && !Object.isFrozen(x)) {
+    Object.freeze(x);
+    for (const v of Object.values(x)) deepFreeze(v);
+  }
+  return x;
+}
 const issued = new WeakSet<object>();
 export const isFrozen = (x: unknown): x is Frozen =>
   typeof x === 'object' && x !== null && issued.has(x);
@@ -152,7 +160,10 @@ export function buildFreezeV2(
   };
   assertConflictThreshold(lock.thresholds, lock.kinds);
   if (lock.provenance === 'owner_confirmed_real') assertRealUsableLock(lock);
-  return encodeLock(lock);
+  const out = encodeLock(lock);
+  // 生成侧自检:产出的字节必须能被解析侧接受(来源取值、门槛范围等与 verifyFreeze 同一口径),不满足不产出
+  parseLock(out.lockBytes);
+  return out;
 }
 
 /** §19.12 ④:冲突样本 < 2 题时 `conflict_missed_max` 必须为 0(只用于版本 2;版本 1 的锁不受影响)。 */
@@ -361,10 +372,11 @@ export function verifyFreeze(i: FreezeInputs): Frozen {
   if (sha256Hex(i.controlScriptBytes) !== lock.control_script_sha256) bad('control_script_digest');
   // MUTATION-ANCHOR: M-FREEZE-SCORING-DIGEST
   if (lock.scoring_sha256 !== SCORING_SHA256) bad('scoring_digest');
+  // 深冻结:验证 / 扫描之后不得再改门槛、种类计数或题目文本(品牌只认 WeakSet,字段必须不可变)
   const frozen = Object.freeze({
-    lock: Object.freeze(lock),
+    lock: deepFreeze(lock),
     lock_sha256,
-    questions: Object.freeze(questions),
+    questions: deepFreeze(questions),
   }) as unknown as Frozen;
   issued.add(frozen);
   return frozen;

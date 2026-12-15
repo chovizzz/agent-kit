@@ -1,5 +1,6 @@
 import type { ContribIndex } from '../merge/lost.js';
 import type { Fact, FactId, Manifest } from '../ports/types.js';
+import type { ContractVersion } from '../util/versions.js';
 
 export const RENDERER_VERSION = 'kw-render-1';
 export const MAX_PAGE_BYTES = 102_400;
@@ -41,7 +42,7 @@ export type RenderContext = {
 
 export type ReleaseFileEntry = { path: string; sha256: string; bytes: number };
 export type ReleaseJson = {
-  kw_contract: 1 | 2 | 3;
+  kw_contract: ContractVersion;
   release_id: string;
   snapshot_id: string;
   generation: number;

@@ -93,7 +93,12 @@ function openRecord(
   return parsed;
 }
 
-export function parseOwnerGrant(bytes: Uint8Array, pin: string): Parsed<OwnerGrant> {
+/** `readEval: false`(build):`eval` 子块不读取、不校验(§19.2:build 不要求也不读取它);整份 grant 的字节摘要照常核对。 */
+export function parseOwnerGrant(
+  bytes: Uint8Array,
+  pin: string,
+  opts: { readEval: boolean } = { readEval: true },
+): Parsed<OwnerGrant> {
   const fail = attestationFail;
   const o = openRecord(
     bytes,
@@ -126,7 +131,7 @@ export function parseOwnerGrant(bytes: Uint8Array, pin: string): Parsed<OwnerGra
     o['content_reviewed'] === true;
   if (!ok) throw fail('grant_shape');
   let ev: OwnerGrant['eval'];
-  if (o['eval'] !== undefined) {
+  if (opts.readEval && o['eval'] !== undefined) {
     const e = o['eval'];
     if (
       !isObj(e) ||

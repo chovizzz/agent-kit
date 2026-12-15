@@ -111,6 +111,7 @@ export async function assertRealCorpusGate(i: RealCorpusGateInput): Promise<Real
   const grant = parseOwnerGrant(
     await readControl(fs, rc.owner_grant.path, 'grant'),
     pins.owner_grant,
+    { readEval: i.kind === 'eval' },
   );
 
   // 两个 hook 里产出的值经持有对象带出(闭包赋值不参与 TS 的流分析)

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { canonicalJson, sha256Hex, utf8 } from '../../src/util/hash.js';
 import { OUT } from '../corpus/env.js';
+import { assembleAfterGate } from '../../src/realcorpus/gate.js';
 import { CTL, EVAL_MAX, GOOD_THRESHOLDS, outcome, scenario, sha } from './env.js';
 import type { Scenario } from './env.js';
 
@@ -31,9 +32,14 @@ const expectCode = async (
   detail: Record<string, unknown>,
   extra: Parameters<Scenario['run']>[1] = {},
 ): Promise<void> => {
-  const o = await outcome(s.run('eval', extra));
+  let factories = 0;
+  const o = await outcome(assembleAfterGate(s.input('eval', extra), () => ++factories));
   expect(o.code, JSON.stringify(o.detail)).toBe(code);
   expect(o.detail).toMatchObject(detail);
+  // 拒绝前零副作用:工厂、凭据检查为 0;预算端口只有在预算类拒绝时才可能被触及
+  expect(factories).toBe(0);
+  expect(s.calls.credential).toBe(0);
+  if (code !== 'E_REAL_BUDGET_UNCONFIRMED') expect(s.calls.budget).toHaveLength(0);
 };
 
 describe('G8 输入', () => {
@@ -127,16 +133,21 @@ describe('G8b:grant.eval 与已验证的题集锁', () => {
     s.seal();
     await expectCode(s, 'E_EVAL_FREEZE', { reason: 'questions_unconfirmed' });
   });
-  it('build 不读 eval:grant 里 eval 块不符 / 题集缺失都不影响 build;eval 文件不存在也一样', async () => {
+  it('build 不读 eval:grant.eval 块格式非法、题集文件全部缺失,且把 eval 路径也交给 build,build 仍通过', async () => {
     const s = await evalScenario();
-    s.over.grant = { eval: { questions_sha256: sha('0'), eval_lock_sha256: sha('0') } };
-    s.over.budget = {};
-    // build 的预算确认不含 eval_max_tokens:用 build 形状重封(evalPaths 清空即走 build 形状)
-    s.evalPaths = undefined;
+    const paths = s.evalPaths!;
+    s.over.grant = { eval: { junk: 1 } };
+    s.evalPaths = undefined; // build 形状的预算确认(无 eval_max_tokens)
     s.seal();
-    const pass = await s.run('build');
+    for (const k of ['lock', 'lockDigest', 'questions', 'controlScript'] as const)
+      s.mem.removeTree(paths[k]);
+    const pass = await s.run('build', { eval: paths });
     expect(pass.kind).toBe('build');
     expect(pass.frozen).toBeUndefined();
+    // 对照:同一份 grant 用于 eval -> 拒
+    s.evalPaths = paths;
+    const o = await outcome(s.run('eval'));
+    expect(o.code).toBe('E_REAL_CORPUS_GATE');
   });
 });
 

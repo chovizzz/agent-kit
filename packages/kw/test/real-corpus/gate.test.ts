@@ -400,6 +400,10 @@ describe('判定质量前置(§19.5)', () => {
     const s = await scenario();
     s.cfg.egress.real_corpus!.judge_quality_report.tool_version = 'tool-0';
     await expectGate(s, 'judge_quality_missing', 'tool_version');
+    // 只升级当前判定器的提示词版本,旧报告 / 旧冻结 / 旧登记不变 -> 拒
+    const s3 = await scenario();
+    s3.quality = { ...s3.quality, current_prompt_version: 'jp-2' };
+    await expectGate(s3, 'judge_quality_missing', 'prompt_version');
     const s2 = await scenario();
     s2.cfg.egress.real_corpus!.judge_quality_report.prompt_version = 'jp-0';
     await expectGate(s2, 'judge_quality_missing', 'prompt_version');
@@ -605,7 +609,14 @@ const BREAKERS: Breaker[] = [
   },
   {
     id: 'budget',
-    post: (s) => void (s.budgetPort = denyAllBudgetPort),
+    post: (s) =>
+      void (s.budgetPort = {
+        // 计数包装:被替换的拒绝端口一旦被调用,s.calls.budget 就会记到
+        approve: (r) => {
+          s.calls.budget.push(r);
+          return denyAllBudgetPort.approve(r);
+        },
+      }),
     expect: { code: 'E_REAL_BUDGET_UNCONFIRMED' },
   },
   {
@@ -669,5 +680,40 @@ describe('G10 顺序(属性)', () => {
     const o = await outcome(assembleAfterGate(s.input('build'), () => ++factories));
     expect(o.detail['reason']).toBe('attestation');
     expect(factories).toBe(0);
+  });
+});
+
+describe('签发物不被端口 / 钩子改写', () => {
+  it('预算端口拿到的确认记录是冻结的;凭证用调用前核对的值签发', async () => {
+    const s = await scenario();
+    let frozen = false;
+    s.budgetPort = {
+      approve: (req) => {
+        frozen = Object.isFrozen(req.confirmation);
+        try {
+          (req.confirmation as { plan_sha256: string }).plan_sha256 = sha('0');
+        } catch {
+          /* 冻结:改写抛错,正是期望 */
+        }
+        return Promise.resolve();
+      },
+    };
+    const pass = await s.run('build');
+    expect(frozen).toBe(true);
+    expect(pass.budget.plan_sha256).not.toBe(sha('0'));
+  });
+  it('验证钩子拿到的锁是冻结的:afterFiles 删清单项会抛错,verifyRealCorpus 不成功返回', async () => {
+    const s = await scenario();
+    const i = s.input('build');
+    await expect(
+      verifyRealCorpus(
+        { cfg: i.cfg, fs: i.fs, uid: i.uid, toolRepoRoot: i.toolRepoRoot, lockPin: i.pins.lock },
+        {
+          afterFiles: (lock) => {
+            lock.files.pop();
+          },
+        },
+      ),
+    ).rejects.toThrow(TypeError);
   });
 });
