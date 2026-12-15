@@ -4,6 +4,7 @@ import { exportCorpus } from '../../src/corpus/export.js';
 import { parseLock } from '../../src/corpus/lock.js';
 import { KW5_WHITELIST_V1 } from '../../src/corpus/whitelist.js';
 import { KwError } from '../../src/ports/errors.js';
+import type { FsPort } from '../../src/ports/fs.js';
 import { sha256Hex } from '../../src/util/hash.js';
 import { CrashError, InjectedIoError } from '../helpers/fault-fs.js';
 import { exportEnv, OUT } from './env.js';
@@ -492,8 +493,7 @@ describe('exportCorpus:发布边界(失败 / 崩溃 / 并发)', () => {
         (x: unknown) => x,
       );
       expect(crash instanceof CrashError, `n=${n}`).toBe(true);
-      // 崩溃点本身是 n;个别路径上 `finally` 里的 close 在「已死」的 fs 上再抛(at = -1),属同一次崩溃的级联
-      expect([n, -1], `n=${n}`).toContain((crash as CrashError).at);
+      expect((crash as CrashError).at, `n=${n}`).toBe(n);
       if (env.mem.exists(OUT)) {
         // 只有最后的 rename 之后 out 才可见,此时内容必完整
         expect(env.mem.list(OUT), `n=${n}`).toEqual([
@@ -537,6 +537,24 @@ describe('exportCorpus:发布边界(失败 / 崩溃 / 并发)', () => {
       expect(env.mem.exists('/safe/.kw-export-n0nce0000001'), `n=${n} staging`).toBe(false);
       expect((await env.run({ nonce: 'n0nce0000008' })).fileCount).toBe(13);
     }
+  });
+  it('在途错误不被清理错误替换:普通 I/O 错误 + close 也失败 -> 抛出的仍是原始 I/O 错误', async () => {
+    const env = exportEnv();
+    env.fault.failWhen((op) => op === 'write');
+    const closeBoom = new Error('close-boom');
+    const fs: FsPort = new Proxy(env.fault, {
+      get(t, k, r) {
+        if (k === 'close') return () => Promise.reject(closeBoom);
+        const v = Reflect.get(t, k, r) as unknown;
+        return typeof v === 'function' ? (v as (...a: unknown[]) => unknown).bind(t) : v;
+      },
+    });
+    const e = await exportCorpus({ git: env.repo.git, fs, guard: env.guard }, env.input()).then(
+      () => null,
+      (x: unknown) => x,
+    );
+    expect(e).toBeInstanceOf(InjectedIoError);
+    expect(e).not.toBe(closeBoom);
   });
   it('并发导出同一 out:两者都成功(恰一个 written=true),最终目录完整;无暂存残留', async () => {
     const env = exportEnv();
