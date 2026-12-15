@@ -448,12 +448,30 @@ describe('M13-8 不可绕:入口函数引用与调用点(调用图断言)', () =
     expect(v).toContain(
       'contracts#BUILT_PHASE:declarations=src/contracts/local-phase.ts,src/contracts/rsi.ts',
     );
+    // 同 basename、不同目录的错绑:`src/rsi/contracts/rsi.ts` 与 `src/contracts/alternate/rsi.ts` 都不是权威文件
+    for (const [alt, spec] of [
+      ['src/rsi/contracts/rsi.ts', './contracts/rsi.js'],
+      ['src/contracts/alternate/rsi.ts', '../contracts/alternate/rsi.js'],
+    ] as const) {
+      const m = new Map(plus(alt, 'const higher = 2;\nexport { higher as BUILT_PHASE };\n'));
+      m.set(
+        w,
+        (m.get(w) ?? '').replace(
+          "import { BUILT_PHASE, RsiStateSchema, phaseAtLeast, type RsiState } from '../contracts/rsi.js';",
+          `import { RsiStateSchema, phaseAtLeast, type RsiState } from '../contracts/rsi.js';\nimport { BUILT_PHASE } from '${spec}';`,
+        ),
+      );
+      expect(defaultBindingViolations(m), alt).toContain(
+        `${w}#BUILT_PHASE:not-imported-from-contracts`,
+      );
+    }
   });
   it('负例:动态导入直接使用(无中间变量)→ 命名空间整体逸出;直接取成员与解构不算', () => {
     for (const code of [
       "use(await import('./hint.js'));\n",
       "import('./hint.js').then((m) => m.x);\n",
-      "export const h = await import('./hint.js');\nfoo(h);\n",
+      'use(await import(`./hint.js`));\n',
+      "const { [pick()]: f } = await import('./hint.js');\n",
       "const f = async () => (await import('./hint.js'));\n",
     ]) {
       const esc = entryUses(plus('src/q.ts', code), ENTRY_FNS).escapes;

@@ -220,6 +220,19 @@ function isDynamicImport(e: ts.Expression): boolean {
   return ts.isCallExpression(x) && x.expression.kind === ts.SyntaxKind.ImportKeyword;
 }
 
+/** 解构模式里有非字面量计算键(`const { [k]: f } = ns`):取哪个导出静态不可知 */
+function hasComputedBindingKey(name: ts.BindingName): boolean {
+  if (!ts.isObjectBindingPattern(name)) return false;
+  return name.elements.some(
+    (e) =>
+      (e.propertyName !== undefined &&
+        ts.isComputedPropertyName(e.propertyName) &&
+        !ts.isStringLiteral(e.propertyName.expression) &&
+        !ts.isNoSubstitutionTemplateLiteral(e.propertyName.expression)) ||
+      hasComputedBindingKey(e.name),
+  );
+}
+
 export function entryUses(sources: Sources, entries: readonly string[]): EntryUses {
   const sites: Site[] = [];
   const escapes: string[] = [];
@@ -242,7 +255,9 @@ export function entryUses(sources: Sources, entries: readonly string[]): EntryUs
       let x = unparen(e);
       if (ts.isAwaitExpression(x)) x = unparen(x.expression);
       const a = ts.isCallExpression(x) ? x.arguments[0] : undefined;
-      return a !== undefined && ts.isStringLiteral(a) ? a.text : undefined;
+      return a !== undefined && (ts.isStringLiteral(a) || ts.isNoSubstitutionTemplateLiteral(a))
+        ? a.text
+        : undefined;
     };
     visitAll(sf, (n) => {
       if (ts.isNamespaceImport(n)) {
@@ -293,7 +308,9 @@ export function entryUses(sources: Sources, entries: readonly string[]): EntryUs
         }
         const q = node.parent;
         const ok =
-          (ts.isVariableDeclaration(q) && q.initializer === node) ||
+          (ts.isVariableDeclaration(q) &&
+            q.initializer === node &&
+            !hasComputedBindingKey(q.name)) ||
           (ts.isElementAccessExpression(q) && q.expression === node) ||
           (ts.isPropertyAccessExpression(q) && q.expression === node && q.name.text !== 'then');
         if (!ok) {
@@ -425,6 +442,17 @@ const CANONICAL_MODULE: Readonly<Record<string, string>> = {
 };
 const DEFAULT_CONSTS = Object.keys(CANONICAL_MODULE);
 
+/** 把相对说明符按所在文件目录解析成 `src/...ts` 形式的仓库路径(不碰文件系统);非相对说明符返回原文 */
+function resolveSpec(fromRel: string, spec: string): string {
+  if (!spec.startsWith('.')) return spec;
+  const parts = fromRel.split('/').slice(0, -1);
+  for (const seg of spec.split('/')) {
+    if (seg === '..') parts.pop();
+    else if (seg !== '.' && seg !== '') parts.push(seg);
+  }
+  return parts.join('/').replace(/\.[cm]?js$/, '.ts');
+}
+
 /**
  * 缺省取值常量的绑定:每个用到 `BUILT_PHASE` / `RSI_PRODUCTION_WIRED_CAPS` 的文件(契约目录自身除外)必须
  * 从 `contracts/` 模块导入该名字,且文件内不得有同名的本地声明(变量 / 参数 / 函数 / 解构 / 类)遮蔽它。
@@ -438,12 +466,18 @@ export function defaultBindingViolations(sources: Sources): string[] {
     for (const [rel, text] of sources) {
       if (!rel.startsWith('src/contracts/')) continue;
       visitAll(parse(rel, text), (n) => {
-        if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.name.text === name) {
+        // 声明 / 解构声明 / 带改名的导出(`export { x as NAME }`)都算一处声明
+        if (
+          (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.name.text === name) ||
+          (ts.isBindingElement(n) && ts.isIdentifier(n.name) && n.name.text === name) ||
+          (ts.isExportSpecifier(n) && n.name.text === name)
+        ) {
           decls.push(rel);
         }
       });
     }
-    if (decls.length !== 1 || moduleBase(decls[0] ?? '') !== CANONICAL_MODULE[name]) {
+    decls.sort();
+    if (decls.length !== 1 || decls[0] !== `src/contracts/${CANONICAL_MODULE[name]}.ts`) {
       out.push(`contracts#${name}:declarations=${decls.join(',')}`);
     }
   }
@@ -458,9 +492,9 @@ export function defaultBindingViolations(sources: Sources): string[] {
         const decl = n.parent.parent.parent;
         if (
           ts.isStringLiteral(decl.moduleSpecifier) &&
-          /(^|\/)contracts\//.test(decl.moduleSpecifier.text) &&
           n.propertyName === undefined &&
-          CANONICAL_MODULE[n.name.text] === moduleBase(decl.moduleSpecifier.text)
+          resolveSpec(rel, decl.moduleSpecifier.text) ===
+            `src/contracts/${CANONICAL_MODULE[n.name.text]}.ts`
         ) {
           imported.add(n.name.text);
         }
