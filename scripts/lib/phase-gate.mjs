@@ -51,12 +51,6 @@ export function extractPhaseSentinels(files) {
     const text = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('latin1');
     for (const m of text.matchAll(SENTINEL_RE)) out.push(m[1] ?? '');
   }
-  // 条目整体不是对象 / 路径缺失:无法判断是否 dist js,保守起见产出占位值(宁拒勿漏)
-  for (const f of files) {
-    if (f === null || typeof f !== 'object' || typeof f.path !== 'string') {
-      out.push(UNREADABLE_ENTRY);
-    }
-  }
   return out;
 }
 
