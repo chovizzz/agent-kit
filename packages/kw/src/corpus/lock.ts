@@ -49,14 +49,9 @@ const gate = (reason: string, extra: Record<string, string> = {}): KwError =>
 export const isCommitSha = (s: unknown): s is string => typeof s === 'string' && HEX40.test(s);
 const isRepoId = (s: unknown): s is string => typeof s === 'string' && REPO_ID.test(s);
 const isCategory = (s: unknown): s is string => typeof s === 'string' && CATEGORY.test(s);
-/** owner 点名的标签:非空、已修剪、≤ 128、无控制字符。 */
+/** owner 点名的标签:非空、已修剪、≤ 128、无控制字符(Unicode Cc)。 */
 const isLabel = (s: unknown): s is string =>
-  typeof s === 'string' &&
-  s.length > 0 &&
-  s.length <= 128 &&
-  s === s.trim() &&
-  // eslint-disable-next-line no-control-regex
-  !/[\u0000-\u001f\u007f]/.test(s);
+  typeof s === 'string' && s.length > 0 && s.length <= 128 && s === s.trim() && !/\p{Cc}/u.test(s); // Unicode Cc:C0、DEL 与 C1(含 U+0085)
 
 /** 导出入参的形状(导出前、读任何对象前调用)。 */
 export function assertLockInputShape(i: Omit<LockInput, 'files'>): void {

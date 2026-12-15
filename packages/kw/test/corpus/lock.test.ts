@@ -95,6 +95,9 @@ describe('encodeLock', () => {
       { namedBy: '' },
       { namedOn: '' },
       { namedBy: 'a\nb' },
+      { namedBy: 'a\u0085b' },
+      { namedOn: '2026-12-15\u009f' },
+      { namedBy: 'a\u007fb' },
       { namedOn: ' 2026-12-15' },
     ];
     for (const b of bad) {
@@ -211,6 +214,12 @@ describe('parseLock:顺序 = pin -> 规范性 -> 键集 -> 形状 -> denyset -> 
     expect(
       rejects((o) => void ((o['whitelist'] as Record<string, unknown>)['named_on'] = '')),
     ).toBe('lock_shape');
+    // Unicode Cc:C1 控制字符(U+0085 / U+009F)与 DEL 在锁解析里同样拒(不只是 ASCII C0)
+    for (const bad of ['a\u0085b', 'a\u009fb', 'a\u007fb'])
+      expect(
+        rejects((o) => void ((o['whitelist'] as Record<string, unknown>)['named_by'] = bad)),
+        JSON.stringify(bad),
+      ).toBe('lock_shape');
   });
   it('files 路径:不安全 / 未排序 / 重复 -> lock_shape', () => {
     const setPaths = (o: Record<string, unknown>, paths: string[]): void => {
@@ -235,7 +244,7 @@ describe('parseLock:顺序 = pin -> 规范性 -> 键集 -> 形状 -> denyset -> 
       ),
     ).toBe('lock_shape');
   });
-  it('内置拒收集合先于白名单谓词:files 出现点文件 / node_modules / 密钥后缀 -> denied_path(不是 whitelist)', () => {
+  it('内置拒收集合先于白名单谓词:只污染 files / 只污染 whitelist.include 的两个样本都 -> denied_path(不是 whitelist)', () => {
     for (const bad of [
       'docs/.hidden.md',
       '.env',
@@ -245,14 +254,20 @@ describe('parseLock:顺序 = pin -> 规范性 -> 键集 -> 形状 -> denyset -> 
       'x.jsonl',
       'd.sqlite3',
     ]) {
-      const reason = rejects((o) => {
+      // 样本 A:只有 files 带坏路径(include 保持 13 条规范路径)
+      const onlyFiles = rejects((o) => {
         const files = o['files'] as Array<{ path: string; sha256: string }>;
         files.push({ path: bad, sha256: (files[0] as { sha256: string }).sha256 });
         files.sort((a, b) => (a.path < b.path ? -1 : 1));
-        (o['whitelist'] as Record<string, unknown>)['include'] = files.map((f) => f.path);
         o['file_count'] = files.length;
       });
-      expect(reason, bad).toBe('denied_path');
+      expect(onlyFiles, `files:${bad}`).toBe('denied_path');
+      // 样本 B:只有 whitelist.include 带坏路径(files 保持 13 条规范路径)
+      const onlyInclude = rejects((o) => {
+        const wl = o['whitelist'] as Record<string, unknown>;
+        wl['include'] = [...(wl['include'] as string[]), bad].sort();
+      });
+      expect(onlyInclude, `include:${bad}`).toBe('denied_path');
     }
   });
   it('白名单谓词:include / files 多一项、少一项、换一项、exclude 非空、等价 glob -> whitelist', () => {

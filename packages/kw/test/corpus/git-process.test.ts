@@ -1,19 +1,29 @@
 import { describe, expect, it } from 'vitest';
 import { GitObjectError } from '../../src/corpus/git-port.js';
-import { createGitObjects } from '../../src/corpus/git-process.js';
+import { createGitObjects, DENIED_LOCAL_CONFIG_KEYS } from '../../src/corpus/git-process.js';
 import type { ProcessOutcome, ProcessRunner, ProcessSpec } from '../../src/ports/process.js';
 import { KwError } from '../../src/ports/errors.js';
 
 const OID = 'a'.repeat(40);
 
-function recorder(outcome: ProcessOutcome): { runner: ProcessRunner; specs: ProcessSpec[] } {
+const NO_MATCH: ProcessOutcome = { kind: 'exited', code: 1, stdout: new Uint8Array() };
+const isConfig = (s: ProcessSpec): boolean => s.args.includes('config');
+
+/** 假 runner:`config` 探测(本地配置键检查)返回 `config`(缺省 = 退出码 1,无命中),其余(cat-file)返回 `outcome`。 */
+function recorder(
+  outcome: ProcessOutcome,
+  config: ProcessOutcome = NO_MATCH,
+): { runner: ProcessRunner; specs: ProcessSpec[]; cat: ProcessSpec[] } {
   const specs: ProcessSpec[] = [];
   return {
     specs,
+    get cat() {
+      return specs.filter((s) => !isConfig(s));
+    },
     runner: {
       run: async (spec) => {
         specs.push(spec);
-        return outcome;
+        return isConfig(spec) ? config : outcome;
       },
     },
   };
@@ -34,8 +44,8 @@ describe('createGitObjects(经 ProcessRunner;真 git 见 git-drill.test.ts)', ()
     const r = recorder({ kind: 'exited', code: 0, stdout });
     const g = createGitObjects({ runner: r.runner, gitDir: '/repos/x/.git', pathEnv: '/usr/bin' });
     expect(await g.readObject('blob', OID, 1024)).toEqual(stdout);
-    expect(r.specs).toHaveLength(1);
-    const s = r.specs[0] as ProcessSpec;
+    expect(r.cat).toHaveLength(1);
+    const s = r.cat[0] as ProcessSpec;
     expect(s.file).toBe('git');
     expect(s.args).toEqual([
       '-c',
@@ -73,14 +83,75 @@ describe('createGitObjects(经 ProcessRunner;真 git 见 git-drill.test.ts)', ()
     const r = recorder({ kind: 'exited', code: 0, stdout: new Uint8Array() });
     const g = createGitObjects({ runner: r.runner, gitDir: '/g/.git', pathEnv: '' });
     for (const t of ['commit', 'tree', 'blob'] as const) await g.readObject(t, OID, 10);
-    expect(r.specs.map((x) => x.args.slice(4, 6))).toEqual([
+    expect(r.cat.map((x) => x.args.slice(4, 6))).toEqual([
       ['cat-file', 'commit'],
       ['cat-file', 'tree'],
       ['cat-file', 'blob'],
     ]);
-    for (const s of r.specs)
+    for (const s of r.cat)
       for (const bad of ['archive', 'show', 'checkout', 'ls-tree', '--textconv', '--filters', '-p'])
         expect(s.args).not.toContain(bad);
+  });
+  it('本地配置探测:先于第一次 cat-file、只跑一次;argv 固定(--no-includes --local --get-regexp <键集>),环境与读取同一份', async () => {
+    const r = recorder({ kind: 'exited', code: 0, stdout: new Uint8Array() });
+    const g = createGitObjects({ runner: r.runner, gitDir: '/g/.git', pathEnv: '/usr/bin' });
+    await g.readObject('blob', OID, 10);
+    await g.readObject('tree', OID, 10);
+    expect(r.specs.map(isConfig)).toEqual([true, false, false]);
+    const c = r.specs[0] as ProcessSpec;
+    expect(c.args).toEqual([
+      '-c',
+      'protocol.allow=never',
+      '--git-dir',
+      '/g/.git',
+      'config',
+      '--no-includes',
+      '--local',
+      '--get-regexp',
+      DENIED_LOCAL_CONFIG_KEYS,
+    ]);
+    expect(c.env).toEqual((r.specs[1] as ProcessSpec).env);
+    expect(c.cwd).toBe('/');
+    // 键集覆盖 include / includeIf / filter / core.fsmonitor / core.hooksPath 等
+    for (const k of [
+      'include.path',
+      'includeif.gitdir:/x/.path',
+      'filter.x.smudge',
+      'core.fsmonitor',
+      'core.hookspath',
+      'core.worktree',
+      'extensions.worktreeconfig',
+      'diff.x.textconv',
+    ])
+      expect(new RegExp(DENIED_LOCAL_CONFIG_KEYS).test(k), k).toBe(true);
+    // 普通仓库 / 部分克隆的本地配置键不在键集里
+    for (const k of ['core.bare', 'core.filemode', 'remote.origin.url', 'remote.origin.promisor'])
+      expect(new RegExp(DENIED_LOCAL_CONFIG_KEYS).test(k), k).toBe(false);
+  });
+  it('本地配置有命中 / 读取失败 / 超限 / 中止 / 无法启动 / 非 1 退出码 -> repo_config,且零 cat-file(fail-closed)', async () => {
+    const hit = new TextEncoder().encode('include.path /work/tree/file\n');
+    const outcomes: ProcessOutcome[] = [
+      { kind: 'exited', code: 0, stdout: hit },
+      { kind: 'exited', code: 0, stdout: new Uint8Array() },
+      { kind: 'exited', code: 1, stdout: hit },
+      { kind: 'exited', code: 128, stdout: new Uint8Array() },
+      { kind: 'exited', code: 2, stdout: new Uint8Array() },
+      { kind: 'output_too_large' },
+      { kind: 'aborted' },
+      { kind: 'spawn_failed' },
+    ];
+    for (const cfg of outcomes) {
+      const r = recorder({ kind: 'exited', code: 0, stdout: new Uint8Array() }, cfg);
+      const g = createGitObjects({ runner: r.runner, gitDir: '/g/.git', pathEnv: '' });
+      for (let k = 0; k < 2; k++) {
+        const e = await g.readObject('blob', OID, 10).then(
+          () => null,
+          (x: unknown) => x,
+        );
+        expect(e instanceof KwError && e.detail['reason'], JSON.stringify(cfg)).toBe('repo_config');
+      }
+      expect(r.cat, JSON.stringify(cfg)).toEqual([]);
+    }
   });
   it('结果映射:非 0 退出 -> missing;超限 -> too_large;中止 / 无法启动 -> failed', async () => {
     const mk = (o: ProcessOutcome) =>

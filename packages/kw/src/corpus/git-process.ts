@@ -20,6 +20,18 @@ export type GitProcessOpts = {
 
 const HEX40 = /^[0-9a-f]{40}$/;
 
+/**
+ * 仓库本地配置里「能让 git 读工作树 / 读任意文件 / 起外部程序」的键(`git config --get-regexp` 对完整键名做 ERE 匹配,段名与变量名已小写):
+ * include / includeIf(被包含的文件可在工作树里)、filter.*(smudge / clean / process)、diff.*.textconv / command、
+ * core.fsmonitor / hooksPath / worktree / attributesFile / excludesFile / sshCommand / gitProxy / askPass / pager / editor / alternateRefsCommand、
+ * extensions.worktreeConfig(会再读 config.worktree)、credential.*、uploadpack.packObjectsHook、remote.*.uploadpack / receivepack / vcs。
+ * 本地配置本身允许存在(普通仓库都有 core.* / remote.*),只拒这一类键(CONTRACT §19.13)。
+ */
+export const DENIED_LOCAL_CONFIG_KEYS =
+  '^(include|includeif)\\.|^filter\\.|^diff\\..*\\.(textconv|command)$|^credential\\.|' +
+  '^core\\.(fsmonitor|hookspath|worktree|attributesfile|excludesfile|sshcommand|gitproxy|askpass|pager|editor|alternaterefscommand)$|' +
+  '^extensions\\.worktreeconfig$|^uploadpack\\.packobjectshook$|^remote\\..*\\.(uploadpack|receivepack|vcs)$';
+
 export function createGitObjects(o: GitProcessOpts): GitObjects {
   // 绝对且规范(无 `.` / `..` 段):字符串级的路径判断不会被绕过
   if (!o.gitDir.startsWith('/') || o.gitDir.split('/').some((c) => c === '.' || c === '..'))
@@ -40,10 +52,41 @@ export function createGitObjects(o: GitProcessOpts): GitObjects {
     GIT_PROTOCOL_FROM_USER: '0',
   };
   const timeoutMs = o.timeoutMs ?? 30_000;
+  // 首次读取前、cat-file 之前:仓库本地配置不得含 include / 外部程序类键;读取失败也拒(fail-closed)。成功后缓存(同一对象库不重复探测)
+  let configChecked = false;
+  const checkLocalConfig = async (): Promise<void> => {
+    if (configChecked) return;
+    const r = await o.runner.run(
+      {
+        file: 'git',
+        args: [
+          '-c',
+          'protocol.allow=never',
+          '--git-dir',
+          o.gitDir,
+          'config',
+          '--no-includes',
+          '--local',
+          '--get-regexp',
+          DENIED_LOCAL_CONFIG_KEYS,
+        ],
+        cwd: '/',
+        env,
+        stdin: '',
+        maxStdoutBytes: 4096,
+      },
+      AbortSignal.timeout(timeoutMs),
+    );
+    // 只有「退出码 1 = 无匹配」放行;0(有命中)、超限、中止、无法启动、其它退出码一律拒
+    if (r.kind !== 'exited' || r.code !== 1 || r.stdout.length !== 0)
+      throw new KwError('E_REAL_CORPUS_GATE', { reason: 'repo_config' });
+    configChecked = true;
+  };
   return {
     async readObject(type, oid, maxBytes) {
       // 对象号形状先于子进程:拒绝以 `-` 开头的参数注入与 ref 名(`HEAD`、`main:path`)
       if (!HEX40.test(oid)) throw new GitObjectError('failed');
+      await checkLocalConfig();
       const r = await o.runner.run(
         {
           file: 'git',

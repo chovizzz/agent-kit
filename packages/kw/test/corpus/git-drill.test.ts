@@ -4,6 +4,7 @@
  * 子进程经 real-process.ts 的受控出口(测试进程里 child_process 被打桩)。
  */
 import {
+  appendFileSync,
   chmodSync,
   lstatSync,
   mkdirSync,
@@ -19,11 +20,12 @@ import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createProcessRunner } from '../../src/adapters/cli-runner.js';
 import { exportCorpus } from '../../src/corpus/export.js';
-import { createGitObjects } from '../../src/corpus/git-process.js';
+import { createGitObjects, DENIED_LOCAL_CONFIG_KEYS } from '../../src/corpus/git-process.js';
 import { KW5_WHITELIST_V1 } from '../../src/corpus/whitelist.js';
 import { NodeFs } from '../../src/fs/node-fs.js';
 import { KwError } from '../../src/ports/errors.js';
-import { assertGitDrillArgs, gitSubcommandOf, spawnGitForDrill } from '../helpers/real-process.js';
+import type { ProcessRunner } from '../../src/ports/process.js';
+import { drillRootPrefix, makeDrillSpawn, spawnGitForDrill } from '../helpers/real-process.js';
 import { standardContent } from './repo-fake.js';
 
 const runner = createProcessRunner(spawnGitForDrill);
@@ -104,11 +106,12 @@ const exportFrom = async (
   repo: string,
   commit: string,
   out: string,
+  r: ProcessRunner = runner,
 ): ReturnType<typeof exportCorpus> =>
   exportCorpus(
     {
       git: createGitObjects({
-        runner,
+        runner: r,
         gitDir: join(repo, '.git'),
         pathEnv: process.env['PATH'] ?? '',
       }),
@@ -137,33 +140,100 @@ const reasonOf = async (p: Promise<unknown>): Promise<string> => {
 };
 
 describe('真 git 演练(临时仓库)', () => {
-  it('受限 spawn:正向放行本地子命令与固定形状的 clone;越界在 spawn 之前抛错', () => {
+  it('受限 spawn:按子命令正向校验完整 argv;越界(含 --filters / --textconv / 以 - 开头的位置参数 / 演练目录之外的路径)在 spawn 之前被拒,真实 spawn 一次都没调用', () => {
     const remote = ['https:', '', 'example.invalid', 'r'].join('/');
-    expect(() => spawnGitForDrill('node', ['-e', '0'])).toThrow('only git');
-    for (const args of [
-      ['push', 'origin'],
-      ['fetch'],
-      ['clone', remote, 'x'],
-      ['clone', '-q', '--no-checkout', '--filter=blob:none', '/local/path', 'y'],
-      ['clone', '-q', '--no-checkout', '--filter=blob:none', 'host:path', 'y'],
-      ['clone', '--upload-pack=/bin/sh', 'file:///x', 'y'],
-      ['--exec-path=/tmp/x', 'init'],
-      ['-c', 'core.sshCommand=x', 'init'],
-      ['-c', 'core.hooksPath=/x', 'commit', '-m', 'm'],
-      ['config', 'core.hooksPath', '/x'],
-      ['init', '--template=/x'],
-      [],
-    ])
-      expect(() => assertGitDrillArgs('git', args), args.join(' ')).toThrow();
-    for (const args of [
-      ['clone', '-q', '--no-checkout', '--filter=blob:none', 'file:///x', 'y'],
-      ['config', 'uploadpack.allowFilter', 'true'],
-      ['-c', 'protocol.allow=never', '--git-dir', '/g', 'cat-file', 'blob', 'x'],
-      ['commit', '-q', '-m', 'A'],
-    ])
-      expect(() => assertGitDrillArgs('git', args), args.join(' ')).not.toThrow();
-    expect(gitSubcommandOf(['-c', 'a=b', '--git-dir', '/g', 'cat-file'])).toBe('cat-file');
-    expect(gitSubcommandOf([])).toBeNull();
+    const root = `${drillRootPrefix()}abc`;
+    const gd = `${root}/repo/.git`;
+    const o = '1'.repeat(40);
+    const calls: unknown[][] = [];
+    const spy = makeDrillSpawn(((...a: unknown[]) => {
+      calls.push(a);
+      return {} as ReturnType<typeof spawnGitForDrill>;
+    }) as unknown as typeof spawnGitForDrill);
+    const denied: Array<[string[], object?]> = [
+      [['push', 'origin']],
+      [['fetch']],
+      [['clone', remote, 'x']],
+      [['clone', '-q', '--no-checkout', '--filter=blob:none', '/local/path', 'y']],
+      [['clone', '-q', '--no-checkout', '--filter=blob:none', 'host:path', 'y']],
+      [['clone', '-q', '--no-checkout', '--filter=blob:none', 'file:///etc/x', `${root}/y`]],
+      [['clone', '-q', '--no-checkout', '--filter=blob:none', `file://${root}/s`, '-evil']],
+      [['clone', '--upload-pack=/bin/sh', `file://${root}/s`, `${root}/y`]],
+      [['--exec-path=/tmp/x', 'init']],
+      [['-c', 'core.sshCommand=x', 'init', '-q', '.']],
+      [['-c', 'core.hooksPath=/x', 'commit', '-q', '-m', 'm']],
+      [['config', 'core.hooksPath', '/x']],
+      [['config', 'uploadpack.allowFilter', 'false']],
+      [['init', '--template=/x']],
+      [['init', '-q', '-evil']],
+      [['init', '-q', '/abs/elsewhere']],
+      [['add', '--force', 'x']],
+      [['add', '../x']],
+      [['add', '-A']],
+      [['rm', '-q', '-rf']],
+      [['commit', '-q', '-m', '--amend']],
+      [['commit', '-q', '-m', 'ok', '--no-verify']],
+      [['rev-parse', '--git-dir']],
+      [['rev-parse', `${o}:../x`]],
+      [['rev-list', '--objects', '--missing=print', '--all']],
+      [['hash-object', '-w', '--stdin', '--path=x']],
+      [['update-index', '--add', '--cacheinfo', `100755,${o},x`]],
+      [['update-index', '--add', '--cacheinfo', `100644,${o},-x`]],
+      [['replace', o, '--edit']],
+      [['count-objects', '-v', '--human']],
+      [['--git-dir', gd, 'cat-file', '--filters', 'blob', o]],
+      [['--git-dir', gd, 'cat-file', '--textconv', 'blob', o]],
+      [['--git-dir', gd, 'cat-file', '-p', o]],
+      [['--git-dir', gd, 'cat-file', 'blob', '--', o]],
+      [['--git-dir', gd, 'cat-file', 'blob', 'HEAD']],
+      [['--git-dir', gd, 'cat-file', 'blob', '-x']],
+      [['--git-dir', '/elsewhere/.git', 'cat-file', 'blob', o]],
+      [['--git-dir', `${root}/../x/.git`, 'cat-file', 'blob', o]],
+      [['--git-dir', gd, '--git-dir', gd, 'cat-file', 'blob', o]],
+      [['--git-dir', gd, 'config', '--get-regexp', '.*']],
+      [['init', '-q', '.'], { cwd: '/etc' }],
+      [['init', '-q', '.'], { cwd: root, env: { GIT_EXEC_PATH: '/x' } }],
+      [['init', '-q', '.'], { cwd: root, env: { GIT_SSH_COMMAND: 'x' } }],
+      [['init', '-q', '.'], { cwd: root, env: { LD_PRELOAD: 'x' } }],
+      [[]],
+    ];
+    expect(() => spy('node', ['-e', '0'], {})).toThrow('only git');
+    for (const [args, opts] of denied)
+      expect(() => spy('git', args, opts ?? { cwd: root }), args.join(' ')).toThrow(
+        'spawnGitForDrill',
+      );
+    expect(calls).toEqual([]);
+    const allowed: Array<[string[], object?]> = [
+      [['clone', '-q', '--no-checkout', '--filter=blob:none', `file://${root}/s`, `${root}/y`]],
+      [['config', 'uploadpack.allowFilter', 'true']],
+      [['config', 'uploadpack.allowAnySHA1InWant', 'true']],
+      [['-c', 'protocol.allow=never', '--git-dir', gd, 'cat-file', 'blob', o], { cwd: '/' }],
+      [
+        [
+          '-c',
+          'protocol.allow=never',
+          '--git-dir',
+          gd,
+          'config',
+          '--no-includes',
+          '--local',
+          '--get-regexp',
+          DENIED_LOCAL_CONFIG_KEYS,
+        ],
+        { cwd: '/' },
+      ],
+      [['commit', '-q', '-m', 'A']],
+      [['init', '-q', '.']],
+      [['add', '.gitattributes', 'docs/deps.md']],
+      [['rev-parse', `${o}:docs/deps.md`]],
+      [['update-index', '--add', '--cacheinfo', `120000,${o},docs/deps.md`]],
+    ];
+    for (const [args, opts] of allowed) {
+      expect(() => spy('git', args, opts ?? { cwd: root }), args.join(' ')).not.toThrow();
+    }
+    expect(calls).toHaveLength(allowed.length);
+    // 放行时强制 shell: false
+    for (const c of calls) expect((c[2] as { shell?: boolean }).shell).toBe(false);
   });
 
   it('工作树 / 暂存区 / 后续提交 / 属性过滤 / replace 引用都不同于目标提交:导出仍等于目标提交的原始 blob', async () => {
@@ -296,5 +366,42 @@ describe('真 git 演练(临时仓库)', () => {
         exportFrom(cs.repo, await git(cs.repo, ['rev-parse', 'HEAD']), join(base(), 'b3')),
       ),
     ).toBe('case_variant');
+  });
+
+  it('仓库本地配置含 include / 外部程序类键 -> repo_config,零 cat-file、零输出;普通本地配置(remote.* 等)照常导出', async () => {
+    const seen: string[][] = [];
+    const recording: ProcessRunner = {
+      run: (spec, signal) => {
+        seen.push([...spec.args]);
+        return runner.run(spec, signal);
+      },
+    };
+    const poisons = [
+      '[include]\n\tpath = ../README.md\n',
+      '[includeIf "gitdir:/"]\n\tpath = ../README.md\n',
+      '[filter "x"]\n\tclean = false\n',
+      '[core]\n\tfsmonitor = false\n',
+      '[core]\n\thooksPath = hooks\n',
+    ];
+    for (const extra of poisons) {
+      const { repo, commitA } = await makeRepo();
+      // 工作树里放一个会被 include 读到的文件(内容不重要:拒绝发生在任何读取之前)
+      appendFileSync(join(repo, '.git', 'config'), extra);
+      seen.length = 0;
+      const out = join(base(), 'out');
+      expect(await reasonOf(exportFrom(repo, commitA, out, recording)), extra).toBe('repo_config');
+      expect(
+        seen.some((a) => a.includes('cat-file')),
+        extra,
+      ).toBe(false);
+      expectNoOutput(out);
+    }
+    // 对照:同一仓库加普通本地配置键 -> 正常导出
+    const ok = await makeRepo();
+    appendFileSync(
+      join(ok.repo, '.git', 'config'),
+      '[remote "origin"]\n\turl = file:///nonexistent\n[user]\n\tname = x\n',
+    );
+    expect((await exportFrom(ok.repo, ok.commitA, join(base(), 'out'))).written).toBe(true);
   });
 });

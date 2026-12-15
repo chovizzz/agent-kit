@@ -27,6 +27,9 @@ function fakeGit(repo: FakeRepo, calls: string[][]): () => ProcessRunner {
   return () => ({
     run: async (spec) => {
       calls.push([...spec.args]);
+      // 本地配置键探测(cat-file 之前的一次 `config --get-regexp`):退出码 1 = 无命中
+      if (spec.args.includes('config'))
+        return { kind: 'exited', code: 1, stdout: new Uint8Array() };
       const at = spec.args.indexOf('cat-file');
       const [sub, type, oid] = spec.args.slice(at);
       const o = repo.objects.get(oid as string);
@@ -99,7 +102,9 @@ describe('runCli corpus-export', () => {
       ...KW5_WHITELIST_V1,
     ]);
     expect(calls.length).toBeGreaterThan(0);
-    for (const a of calls)
+    // 第一次调用是本地配置探测,之后全是 cat-file;都显式 --git-dir 且只对对象库
+    expect(calls[0]?.slice(2, 5)).toEqual(['--git-dir', '/srv/pub/.git', 'config']);
+    for (const a of calls.slice(1))
       expect(a.slice(2, 5)).toEqual(['--git-dir', '/srv/pub/.git', 'cat-file']);
     // 再跑一次:幂等
     const r2 = await env.run([...argv, '--json']);
@@ -120,6 +125,61 @@ describe('runCli corpus-export', () => {
     expect(r.code).toBe(3);
     expect(r.err).toContain('"reason":"scope"');
     expect(calls).toEqual([]);
+  });
+  it('--out 非规范(尾斜杠 / 空段 / . / .. / 相对)-> out_location、退出 3,先于仓库探测(仓库不存在也报 out_location),零调用零写入', async () => {
+    for (const out of ['/safe/out/', '/safe//out', '/safe/./out', '/safe/../safe/out', 'rel/out']) {
+      const { env, argv, calls } = setup({ '--out': out, '--repo': '/does/not/exist' });
+      const r = await env.run(argv);
+      expect(r.code, out).toBe(3);
+      expect(r.err, out).toContain('"reason":"out_location"');
+      expect(calls, out).toEqual([]);
+      expect(env.mem.exists('/safe/out'), out).toBe(false);
+    }
+  });
+  it('--out 的父目录不存在 -> out_parent、退出 3,零对象读取、不建目录', async () => {
+    const { env, argv, calls } = setup({ '--out': '/safe/new/deeper/out' });
+    const r = await env.run(argv);
+    expect(r.code).toBe(3);
+    expect(r.err).toContain('"reason":"out_parent"');
+    expect(calls.every((a) => a.includes('config'))).toBe(true);
+    expect(env.mem.exists('/safe/new')).toBe(false);
+  });
+  it('本地配置含 include 等外部读取键 -> repo_config、退出 3,零 cat-file、零写入', async () => {
+    const repo = buildRepo(standardEntries());
+    const seen: string[][] = [];
+    const bad = cliEnv({
+      host: {
+        processRunnerFactory: () => ({
+          run: async (spec) => {
+            seen.push([...spec.args]);
+            return spec.args.includes('config')
+              ? { kind: 'exited', code: 0, stdout: new TextEncoder().encode('include.path x\n') }
+              : {
+                  kind: 'exited',
+                  code: 0,
+                  stdout:
+                    repo.objects.get(spec.args[spec.args.length - 1] as string)?.bytes ??
+                    new Uint8Array(),
+                };
+          },
+        }),
+        env: { PATH: '/usr/bin' },
+        proc: {
+          pid: 1,
+          host: 'h',
+          isPidAlive: () => true,
+          sleep: () => Promise.resolve(),
+          newNonce: () => 'nonce00000001',
+        },
+      },
+    });
+    bad.mem.mkdirp('/srv/pub/.git/objects');
+    bad.mem.mkdirp('/safe', 0o700);
+    const r = await bad.run(['corpus-export', ...FLAGS(repo.commit)]);
+    expect(r.code).toBe(3);
+    expect(r.err).toContain('"reason":"repo_config"');
+    expect(seen.some((a) => a.includes('cat-file'))).toBe(false);
+    expect(bad.mem.exists('/safe/out')).toBe(false);
   });
   it('repo 不是目录 / 不是对象库(linked worktree 的 .git 文件、普通目录)-> 退出 3,零调用', async () => {
     for (const prep of [

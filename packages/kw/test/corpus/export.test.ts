@@ -467,6 +467,29 @@ describe('exportCorpus:输出落点(产物不进仓库)', () => {
       expect(env.fault.trace, name).toEqual([]);
     }
   });
+  it('父目录必须预先存在:缺失(含多级缺失)-> out_parent,零写入、零对象读取、不建任何目录', async () => {
+    for (const outDir of ['/safe/new/out', '/safe/new/deeper/out']) {
+      const env = exportEnv();
+      const snap = env.snapshot();
+      let reads = 0;
+      const git = {
+        readObject: (...a: Parameters<typeof env.repo.git.readObject>) => {
+          reads++;
+          return env.repo.git.readObject(...a);
+        },
+      };
+      const e = await failure(
+        exportCorpus({ git, fs: env.fault, guard: env.guard }, env.input({ outDir })),
+      );
+      expect(gate(e), outDir).toBe('out_parent');
+      expect(reads, outDir).toBe(0);
+      expect(env.snapshot(), outDir).toBe(snap);
+      expect(
+        env.fault.trace.filter((t) => t.op === 'mkdir'),
+        outDir,
+      ).toEqual([]);
+    }
+  });
   it('相对路径 / 含 .. 的路径 -> 拒,零写入', async () => {
     const env = exportEnv();
     for (const outDir of ['relative/out', '/safe/../tool-repo/x', '/safe/./o']) {
@@ -484,6 +507,12 @@ describe('exportCorpus:发布边界(失败 / 崩溃 / 并发)', () => {
     await probe.run();
     const total = probe.fault.trace.length;
     expect(total).toBeGreaterThan(20);
+    // 发布 rename 的位置(只有一个 rename):<= 它的故障点 -> out 不存在;> 它(含父目录 fsyncDir 失败)-> out 完整保留
+    const renames = probe.fault.trace.filter((t) => t.op === 'rename');
+    expect(renames).toHaveLength(1);
+    const renameAt = (renames[0] as { n: number }).n;
+    expect(probe.fault.trace[renameAt]?.op).toBe('rename');
+    expect(probe.fault.trace.slice(renameAt + 1).map((t) => t.op)).toEqual(['fsyncDir']);
     for (let n = 0; n < total; n++) {
       const env = exportEnv();
       env.fault.crashAt(n);
@@ -494,6 +523,7 @@ describe('exportCorpus:发布边界(失败 / 崩溃 / 并发)', () => {
       );
       expect(crash instanceof CrashError, `n=${n}`).toBe(true);
       expect((crash as CrashError).at, `n=${n}`).toBe(n);
+      expect(env.mem.exists(OUT), `n=${n} out visible iff after rename`).toBe(n > renameAt);
       if (env.mem.exists(OUT)) {
         // 只有最后的 rename 之后 out 才可见,此时内容必完整
         expect(env.mem.list(OUT), `n=${n}`).toEqual([
@@ -511,12 +541,17 @@ describe('exportCorpus:发布边界(失败 / 崩溃 / 并发)', () => {
         env.input({ nonce: 'n0nce0000077' }),
       );
       expect(r.fileCount, `n=${n}`).toBe(13);
+      // rename 之前崩溃:重跑才写入;rename 之后崩溃:目标已完整,重跑零写入
+      expect(r.written, `n=${n}`).toBe(n <= renameAt);
     }
   });
   it('注入 I/O 失败(单次):抛错、out 不出现、暂存被清理;随后重试成功', async () => {
     const probe = exportEnv();
     await probe.run();
     const ops = probe.fault.trace.map((t) => `${t.op}:${t.path}`);
+    const renameAt = probe.fault.trace.findIndex((t) => t.op === 'rename');
+    expect(renameAt).toBeGreaterThan(0);
+    expect(probe.fault.trace.slice(renameAt + 1).map((t) => t.op)).toEqual(['fsyncDir']);
     for (let n = 0; n < ops.length; n++) {
       const env = exportEnv();
       let k = 0;
@@ -527,7 +562,8 @@ describe('exportCorpus:发布边界(失败 / 崩溃 / 并发)', () => {
       );
       expect(e instanceof InjectedIoError, `n=${n}`).toBe(true);
       expect((e as InjectedIoError).at, `n=${n}`).toBe(n);
-      // 失败发生在 rename 之前:out 不存在;若失败发生在 rename 之后(fsyncDir),out 完整
+      // 故障点 <= 发布 rename:out 不存在;> rename(含父目录 fsyncDir 失败):out 完整保留(不得因报错而删除)
+      expect(env.mem.exists(OUT), `n=${n} out visible iff after rename`).toBe(n > renameAt);
       if (env.mem.exists(OUT))
         expect(env.mem.list(OUT)).toEqual([
           'REALCORPUS.lock.json',
@@ -535,7 +571,9 @@ describe('exportCorpus:发布边界(失败 / 崩溃 / 并发)', () => {
           'corpus',
         ]);
       expect(env.mem.exists('/safe/.kw-export-n0nce0000001'), `n=${n} staging`).toBe(false);
-      expect((await env.run({ nonce: 'n0nce0000008' })).fileCount).toBe(13);
+      const again = await env.run({ nonce: 'n0nce0000008' });
+      expect(again.fileCount).toBe(13);
+      expect(again.written, `n=${n}`).toBe(n <= renameAt);
     }
   });
   it('在途错误不被清理错误替换:普通 I/O 错误 + close 也失败 -> 抛出的仍是原始 I/O 错误', async () => {

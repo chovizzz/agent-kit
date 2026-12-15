@@ -1,5 +1,5 @@
 import { createProcessRunner } from '../adapters/cli-runner.js';
-import { exportCorpus } from '../corpus/export.js';
+import { assertOutPathShape, exportCorpus } from '../corpus/export.js';
 import { createGitObjects } from '../corpus/git-process.js';
 import { assertCanonicalAbs, overlaps, PathGuard } from '../paths/guard.js';
 import { KwError } from '../ports/errors.js';
@@ -41,7 +41,7 @@ export async function cmdCorpusExport(
   // 纯入参校验先于任何文件系统访问:多项非法时,`scope` 的拒绝原因不被仓库 / 路径错误掩盖
   if (c.scope !== 'public_only') throw gate('scope');
   assertCanonicalAbs(c.repo);
-  assertCanonicalAbs(c.out);
+  assertOutPathShape(c.out); // 与导出模块共用的纯形状校验:先于 gitDirOf / 任何文件系统访问
   const gitDir = await gitDirOf(host.fs, c.repo);
   const guard = new PathGuard({
     fs: host.fs,

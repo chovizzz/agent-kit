@@ -5,7 +5,7 @@
  * 发布边界:所有产物先在**同级暂存目录**里写完并读回核对,再用一次 `rename` 发布到目标——目标要么不存在、要么完整
  * (不靠「最后写锁」表示完成);目标已存在时只可能是「与本次计划逐字节相等 -> 零写入成功」或「拒绝」,不删不覆盖。
  */
-import { mkdirs, withClose, writeNewFile } from '../fs/util.js';
+import { withClose, writeNewFile } from '../fs/util.js';
 import { KwError } from '../ports/errors.js';
 import { FsExistsError, FsNotFoundError } from '../ports/fs.js';
 import type { FsPort, StatLite } from '../ports/fs.js';
@@ -50,6 +50,18 @@ const gate = (reason: string): KwError => new KwError('E_REAL_CORPUS_GATE', { re
 const NONCE = /^[A-Za-z0-9]{8,64}$/;
 const dirnameOf = (p: string): string => p.slice(0, p.lastIndexOf('/')) || '/';
 
+/** `--out` 的纯形状校验(CLI 与本模块共用):绝对、无空段 / `.` / `..`(含尾斜杠)。违反 -> `out_location`。 */
+export function assertOutPathShape(p: string): void {
+  if (
+    !p.startsWith('/') ||
+    p
+      .split('/')
+      .slice(1)
+      .some((c) => c === '' || c === '.' || c === '..')
+  )
+    throw gate('out_location');
+}
+
 async function lstatOrNull(fs: FsPort, p: string): Promise<StatLite | null> {
   try {
     return await fs.lstat(p);
@@ -86,14 +98,7 @@ export async function exportCorpus(
   // 2) 输出落点:工具仓库内 / 任一 git 树内 / 符号链接祖先指向树外 -> 拒(写入之前)
   // MUTATION-ANCHOR: M-RC-EXPORT-OUT-OF-REPO
   // 纯形状先于任何文件系统访问:绝对、无空段 / `.` / `..`(含尾斜杠:`/a/b/` 的 lstat 会跟随链接,绕过叶子检查)
-  if (
-    !i.outDir.startsWith('/') ||
-    i.outDir
-      .split('/')
-      .slice(1)
-      .some((c) => c === '' || c === '.' || c === '..')
-  )
-    throw gate('out_location');
+  assertOutPathShape(i.outDir);
   // 叶子本身是符号链接 -> 拒(checkOutput 返回解析后的路径,链接会被悄悄跟随到另一个目录)
   if ((await lstatOrNull(d.fs, i.outDir))?.kind === 'symlink') throw gate('out_location');
   const out = await d.guard.checkOutput(i.outDir);
@@ -103,6 +108,8 @@ export async function exportCorpus(
     throw gate('out_location');
   const staging = `${parent === '/' ? '' : parent}/.kw-export-${i.nonce}`;
   await d.guard.checkOutput(staging);
+  // 父目录须预先存在(不自动建多级祖先:新建目录项的持久性无从逐级确认);对象读取之前拒绝
+  if ((await lstatOrNull(d.fs, parent))?.kind !== 'dir') throw gate('out_parent');
   // 3) 只读固定提交:提交 -> 根树 -> 子树 -> blob,逐级复核对象号;白名单外的条目不读
   const resolved = await resolveWhitelist(d.git, i.commit);
   const blobs: Array<{ path: string; bytes: Uint8Array }> = [];
@@ -159,7 +166,6 @@ export async function exportCorpus(
 
   // 5) 暂存 -> 读回核对 -> 一次 rename 发布
   if ((await lstatOrNull(d.fs, staging)) !== null) throw gate('staging_exists');
-  await mkdirs(d.fs, parent);
   const madeDirs: string[] = [];
   const madeFiles: string[] = [];
   const mkdir = async (p: string): Promise<void> => {

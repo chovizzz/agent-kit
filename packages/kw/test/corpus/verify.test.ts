@@ -59,6 +59,39 @@ describe('verifyExportDir:导出目录与锁精确相等', () => {
       expect(await reasonOf(check(x.env, x.pin)), extra).toBe('files_mismatch');
     }
   });
+  it('files_mismatch 由集合核对本身给出(M-RC-FILES-EXACT):多一个文件 / 少一个文件 / 多一个空目录,语料文件一个都不被打开', async () => {
+    const mutate: Array<[string, (e: ReturnType<typeof exportEnv>) => void]> = [
+      ['extra-file', (e) => e.mem.writeFile(`${OUT}/corpus/docs/zz.md`, 'x', 0o600)],
+      ['missing-file', (e) => e.mem.removeTree(`${OUT}/corpus/docs/deps.md`)],
+      ['extra-empty-dir', (e) => e.mem.mkdirp(`${OUT}/corpus/docs/emptydir`)],
+    ];
+    for (const [name, m] of mutate) {
+      const { env, pin } = await exported();
+      m(env);
+      const opened: string[] = [];
+      const fs: FsPort = new Proxy(env.mem, {
+        get(t, k, r) {
+          if (k === 'open')
+            return (p: string, ...rest: [never]) => {
+              opened.push(p);
+              return (t.open as (p: string, ...r: unknown[]) => Promise<number>)(p, ...rest);
+            };
+          const v = Reflect.get(t, k, r) as unknown;
+          return typeof v === 'function' ? (v as (...a: unknown[]) => unknown).bind(t) : v;
+        },
+      });
+      const lockBytes = env.mem.readBytes(`${OUT}/REALCORPUS.lock.json`);
+      expect(
+        await reasonOf(verifyCorpusDir({ fs, corpusRoot: `${OUT}/corpus`, lockBytes, pin })),
+        name,
+      ).toBe('files_mismatch');
+      // 集合不等在读任何语料文件之前就拒(不靠逐文件哈希 / 读取失败顺带报同一个码)
+      expect(
+        opened.filter((p) => p.startsWith(`${OUT}/corpus/`)),
+        name,
+      ).toEqual([]);
+    }
+  });
   it('读取行为:成功时每个语料文件恰打开一次;坏 pin 时不打开任何语料文件;FIFO 路径绝不被打开', async () => {
     const mk = (mem: FsPort): { fs: FsPort; opened: string[] } => {
       const opened: string[] = [];
@@ -239,6 +272,15 @@ describe('verifyExportDir:导出目录与锁精确相等', () => {
     env.mem.mkdirp('/elsewhere/c');
     env.mem.removeTree(`${OUT}/corpus`);
     env.mem.symlink('/elsewhere/c', `${OUT}/corpus`);
+    expect(
+      await reasonOf(verifyCorpusDir({ fs: env.mem, corpusRoot: `${OUT}/corpus`, lockBytes, pin })),
+    ).toBe('entry_kind');
+  });
+  it('verifyCorpusDir:语料根被换成普通文件(不是目录)-> entry_kind(独立于符号链接分支)', async () => {
+    const { env, pin } = await exported();
+    const lockBytes = env.mem.readBytes(`${OUT}/REALCORPUS.lock.json`);
+    env.mem.removeTree(`${OUT}/corpus`);
+    env.mem.writeFile(`${OUT}/corpus`, 'not a directory', 0o600);
     expect(
       await reasonOf(verifyCorpusDir({ fs: env.mem, corpusRoot: `${OUT}/corpus`, lockBytes, pin })),
     ).toBe('entry_kind');
