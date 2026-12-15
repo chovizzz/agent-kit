@@ -181,11 +181,13 @@ describe('每轮新 guard(canary_pending_grant 不补发)', () => {
           m.vetoed = v;
           const logLen = m.log.length;
           const mintsBefore = m.mints;
+          const grantedBefore = m.grants > 0;
           const rep = await run(m);
           expect(rep.denied.map((d) => d.code)).not.toContain('grant_threw');
           if (v) {
             expect(m.log.length, '被否决轮不得写').toBe(logLen);
-            expect(m.canary).toBeNull();
+            // 授予之前的否决轮:canary.json 仍不存在;授予之后它合法存在(否决只拦新写,不回滚已授予)
+            if (!grantedBefore) expect(m.canary).toBeNull();
           }
           if (converged) expect(m.mints, '收敛后不再铸 pass').toBe(mintsBefore);
           if (m.canary !== null && m.deploy.claude === 'injected' && m.deploy.pi === 'injected')
