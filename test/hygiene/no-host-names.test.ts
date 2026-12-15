@@ -10,12 +10,13 @@
  *  - `husky` 同时是 `husky=0`(src/reflect/validate.ts 的 lint 绕过探测词)里的合法代码术语,也不进集合(不加白名单)。
  *  - 词边界按 `[A-Za-z0-9]+` 切(含下划线两侧),比 `\w+` 更严:`foo_bar` 也会切出 `foo` 与 `bar`。
  */
-import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { runSync } from '../../src/io/exec.js';
+import { createIoContext } from '../../src/io/paths.js';
+import { readBytes } from '../../src/io/read-fs.js';
 
 /** 禁用词的 sha256(小写词),不含明文 */
 const BANNED_WORD_SHA256: ReadonlySet<string> = new Set([
@@ -42,7 +43,11 @@ interface Hit {
 }
 
 /** 逐行扫文本,返回命中摘要集合的词所在行号(不回传词本身) */
-function scanText(text: string, digests: ReadonlySet<string>, memo = new Map<string, string>()): Hit[] {
+function scanText(
+  text: string,
+  digests: ReadonlySet<string>,
+  memo = new Map<string, string>(),
+): Hit[] {
   const hits: Hit[] = [];
   const lines = text.split('\n');
   for (let i = 0; i < lines.length; i++) {
@@ -61,11 +66,10 @@ function scanText(text: string, digests: ReadonlySet<string>, memo = new Map<str
 }
 
 function trackedFiles(): string[] {
-  const out = execFileSync('git', ['ls-files', '-z'], {
-    cwd: REPO_ROOT,
-    maxBuffer: 256 * 1024 * 1024,
-  }).toString('utf8');
-  return out
+  const ctx = createIoContext({ cwd: REPO_ROOT, env: { PATH: '/usr/bin:/bin' } });
+  const r = runSync(ctx, 'git', ['ls-files', '-z'], { maxBufferBytes: 256 * 1024 * 1024 });
+  if (r.status !== 0) throw new Error(`git ls-files 失败: status=${String(r.status)}`);
+  return r.stdout
     .split('\0')
     .filter((x) => x.length > 0)
     .map((x) => resolve(REPO_ROOT, x));
@@ -94,13 +98,13 @@ describe('hygiene:不得出现内部验证机名', () => {
     expect(scanText('x\nfoo ZZ9 bar', probe)).toEqual([{ line: 2, digest: sha256('zz9') }]);
   });
 
-  it('当前所有受版本控制的文本文件里没有命中', () => {
+  it('当前所有受版本控制的文本文件里没有命中', async () => {
     const memo = new Map<string, string>();
     const found: string[] = [];
     for (const f of trackedFiles()) {
       let buf: Buffer;
       try {
-        buf = readFileSync(f);
+        buf = Buffer.from(await readBytes(f));
       } catch (e) {
         if ((e as NodeJS.ErrnoException).code === 'ENOENT') continue; // 工作树里已删除但尚未提交
         throw e;
