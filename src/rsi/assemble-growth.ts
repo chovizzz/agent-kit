@@ -3,7 +3,7 @@
  * 照 `assemble-personal.ts`:本文件是装配层;`stage/growth.ts`(授权)、`growth/*`(claim / 读口 / bootstrap / CreationExtra)、`candidate-step.ts`(`runPersonalStep`)与各读适配器(`personal/facts/*`)经端口注入。
  * 只被 `assemble-worker.ts` import(`cli.ts` / `src/cli.ts` 经动态 `import()` 加载 worker-entry 才进闭包;`test/rsi/stage/c1-inert.test.ts` 钉住入口集合)。
  *
- * **没有测试缝**:相位 / 能力集合(`phase` / `wired`)就是 `assembleWorkerStage` 的同一份(ED1 只靠这两个缝);git 出口取生产值;`NEAR_ALGO` 不可注入(`near_fp_producer` 仍假)。
+ * **没有测试缝**:相位 / 能力集合(`phase` / `wired`)就是 `assembleWorkerStage` 的同一份(ED1 只靠这两个缝);git 出口取生产值;`NEAR_ALGO` 不可注入(冻结常量:D3-nf、W0-50 占位起 `near_fp_producer` 为真)。
  *
  * 包装粒度(W0-40第 6 条):S3 的叶子写端口**逐方法**各包一层 `round.writeAdapter`——`store.commit` / `working.put` / `marks.write` → `candidate_record`,
  * `audit.appendKeyed` / `appendObservation` → `audit_append`;整个 `runPersonalStep` 不包。`claim` 与提交之间没有被包装的写。判官叶子(`ra.ports.s2.judge`,自带一层 `rollback_transition` 包装,叶子用 `kit.rd` 的**未包装**实例)与 S3 的包装实例各自独立,不嵌套。

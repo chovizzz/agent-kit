@@ -2,7 +2,7 @@
  * CAP-LC(契约 W0-49 占位):命令侧 `consumers` 凭据不是手写自报,而由契约能力集推导;未接线 = fail-closed。
  *  I4 `consumersFor(wired)`:wired 同时含 `ledger_consume_ingest` 与 `ledger_consume_g4` ⇔ 提供 `{ledgerRead:'wired'}`,否则 `undefined`(`rsi veto` 退 1,`consumer=unwired`);
  *     fast-check 对 `RSI_ASSEMBLY_CAPS` 的任意子集成立(含「只有一键」的负例);
- *  I5 生产默认入参 = 契约生产集合;能力表两键为真且与契约集合逐项一致,其余未接线键仍缺(精确相等在 c1b / b1b / d3c / ed1 的钉表里)。
+ *  I5 生产默认入参 = 契约生产集合;能力表两键为真且与契约集合逐项一致,D3-nf(W0-50 占位)起缺口为空(精确相等在 c1b / b1b / d3c / ed1 的钉表里)。
  * 真装配的 veto 退出码(含剥离 consumers 的对照)见 `asm/b-commands-real.test.ts` 的 CAP-LC 用例。
  */
 import fc from 'fast-check';

@@ -93,7 +93,8 @@ import type {
  *    `recovery_scan` = S1 终态效果恢复(`recoverTerminalEffects`)+ 审计派生扫描,二者都被个人轮真调用(证据见 `test/rsi/capas/capas-wiring.test.ts`);
  *  - `ledger_consume_ingest` / `ledger_consume_g4`(CAP-LC,W0-49 占位):digest 生产入口注入冷却端口(读账)、命令装配提供 `consumers`(由这两键推导)、worker G4 读账;证据见 `test/rsi/capl/`;
  *  - `growth_storage_guard` / `seal_stamp_all_producers`(CAP-GS,W0-48 占位):G5 barrier 在可读性之后真读余量(账 / 审计任一达软线 = `store_full`);条目事件日只经封存区域取时,`rsi auto clear` 的无封存取时是唯一白名单例外,证据见 `test/rsi/capgs/`;
- *  - 其余(近似指纹产生方)在 D 及之后,为假 → 相位提升 PR 在齐全前必红。
+ *  - `near_fp_producer`(D3-nf,W0-50 占位):近似指纹算法冻结(阈值 / Unicode 口径 / 碰撞预算入契约),两处装配点的 `makeNearSourceFor` 与 FactsProvider 的 `near` 用同一份冻结常量;
+ *    至此 `RSI_ASSEMBLY_CAPS` 全部为真,能力闸不再拦提相位;提相位仍由 `RSI_AUTO_PHASE`(恒 0)与发版闸 W10a 掌握,本块不动相位常量。
  */
 export const PRODUCTION_CAPABILITY_TABLE: Readonly<Record<RsiAssemblyCap, boolean>> = Object.freeze(
   {
@@ -112,7 +113,8 @@ export const PRODUCTION_CAPABILITY_TABLE: Readonly<Record<RsiAssemblyCap, boolea
     // CAP-LC(W0-49 占位):digest 冷却端口(`digest-wired.ts` ← `assemble-digest.ts`)与命令侧 `consumers`(`assemble-write.ts` 的 `consumersFor`)已真接线;worker G4 读账由 `assemble-growth.ts` 注入
     ledger_consume_ingest: true,
     ledger_consume_g4: true,
-    near_fp_producer: false,
+    // D3-nf(W0-50 占位):近似指纹算法已冻结(`NEAR_ALGO.frozen = true`,阈值与 Unicode 口径见契约),两处装配点经 `assemble-near.ts` 注入产生方与能力来源;组合验收见 `d3nf/near-freeze-e2e.test.ts`
+    near_fp_producer: true,
     gitdir_tight: true,
     gitpath_wired: true,
     // D3a:purge 改写端口由 `assemble-purge.ts` 经 `worker-entry.ts`(后台 worker 续做点)与 `purge.ts` 的 `subcommand`(前台命令)注入;`test/rsi/purge-personal/inject.test.ts` 钉住注入点

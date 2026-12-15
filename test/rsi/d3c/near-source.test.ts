@@ -37,7 +37,7 @@ describe('NearFpSource 专属用例', () => {
     expect(nw.keyReads.n).toBe(2);
   });
 
-  it('能力非 ready(algo_unfrozen 缺省常量)时不读 HEAD 原子文件;ready 时读一次(正向对照)', async () => {
+  it('能力非 ready(algo_unfrozen,显式未冻结 algo;生产常量已冻结)时不读 HEAD 原子文件;ready 时读一次(正向对照,含缺省生产常量)', async () => {
     const nw = makeNearWorld();
     let reads = 0;
     const mk = (algo?: { version: string; frozen: boolean; threshold: number }) => {
@@ -60,16 +60,20 @@ describe('NearFpSource 专属用例', () => {
         },
       });
     };
-    // 缺省 NEAR_ALGO.frozen = false
-    expect(await mk().forVeto(nw.rec)).toEqual({
+    // D3-nf(W0-50 占位):缺省 NEAR_ALGO.frozen = true;未冻结只经显式 algo 演练
+    expect(
+      await mk({ version: 'rsi-near-v1', frozen: false, threshold: 0.5 }).forVeto(nw.rec),
+    ).toEqual({
       kind: 'deferred',
       why: 'capability_algo_unfrozen',
     });
     expect(reads).toBe(0);
+    expect((await mk().forVeto(nw.rec)).kind).toBe('ready');
+    expect(reads).toBe(1);
     expect(
       (await mk({ version: 'rsi-near-v1', frozen: true, threshold: 0.5 }).forVeto(nw.rec)).kind,
     ).toBe('ready');
-    expect(reads).toBe(1);
+    expect(reads).toBe(2);
   });
 
   it.each([

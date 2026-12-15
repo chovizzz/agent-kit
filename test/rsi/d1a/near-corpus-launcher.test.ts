@@ -38,7 +38,7 @@ describe('scripts/near-fp-corpus.mjs(真子进程)', () => {
     const r = run([dir, '--thresholds', '0.5,1']);
     expect(r.stderr).toBe('');
     expect(r.status).toBe(0);
-    expect(r.stdout).toContain('near_fp corpus report (algo rsi-near-v1, frozen=false');
+    expect(r.stdout).toContain('near_fp corpus report (algo rsi-near-v1, frozen=true');
     expect(r.stdout).toContain('cases 2: match 1, nomatch 1, exact_only excluded 0');
     expect(r.stdout).toContain('recommendation: threshold 1.00');
     expect(r.stdout).not.toContain('Always run');

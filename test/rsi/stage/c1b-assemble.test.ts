@@ -11,6 +11,7 @@ import {
   RSI_PRODUCTION_WIRED_CAPS,
   PhaseCapsMissingError,
   assertPhaseCaps,
+  missingPhaseCaps,
 } from '../../../src/contracts/rsi-phase-caps.js';
 import { RSI_AUTO_PHASE } from '../../../src/contracts/rsi.js';
 import { exists, readText } from '../../../src/io/read-fs.js';
@@ -63,6 +64,8 @@ describe('production_capability_table_matches_delivered', () => {
       // CAP-AS(W0-47 占位):审计派生扫描(S1 第 6 步)与恢复扫描(= 终态效果恢复 + 审计派生扫描)真接线;调用计数验收见 `capas/capas-wiring.test.ts`
       'audit_sweep',
       'recovery_scan',
+      // D3-nf(W0-50 占位):近似指纹算法冻结 + 两处装配点注入产生方(组合验收见 `d3nf/near-freeze-e2e.test.ts`)
+      'near_fp_producer',
     ]);
     // pin 住完整键列表(新增键必须在此显式登记;D3b 加 gitdir_tight / gitpath_wired,D3a 加 purge_personal_rewrite)
     expect([...RSI_ASSEMBLY_CAPS]).toContain('gitdir_tight');
@@ -88,6 +91,7 @@ describe('production_capability_table_matches_delivered', () => {
       'growth_storage_guard',
       'ledger_consume_g4',
       'ledger_consume_ingest',
+      'near_fp_producer',
       'purge_personal_rewrite',
       'recovery_scan',
       'seal_stamp_all_producers',
@@ -98,8 +102,11 @@ describe('production_capability_table_matches_delivered', () => {
   });
 
   it('wiredFromTable 的变异对照:把某个键置真就会出现在集合里(表是读出能力的唯一来源)', () => {
-    // CAP-AS:`audit_sweep` 已真接线,对照改用仍为假的 `near_fp_producer`(同一形状:把某个仍假的键置真就会出现;它在近似指纹块之前一直为假)
-    const t = { ...PRODUCTION_CAPABILITY_TABLE, near_fp_producer: true };
+    // D3-nf(W0-50 占位):生产表已全真(没有「仍假」的键可翻),对照改为同一形状的一对:最后翻真的 `near_fp_producer` 置假 → 不在集合里;置回真 → 出现
+    const without = { ...PRODUCTION_CAPABILITY_TABLE, near_fp_producer: false };
+    expect(wiredFromTable(without).has('near_fp_producer')).toBe(false);
+    expect(wiredFromTable(without).size).toBe(RSI_ASSEMBLY_CAPS.length - 1);
+    const t = { ...without, near_fp_producer: true };
     expect([...wiredFromTable(t)].sort()).toEqual([
       'audit_appender',
       'audit_compaction',
@@ -122,10 +129,21 @@ describe('production_capability_table_matches_delivered', () => {
     ]);
   });
 
-  it('生产装配在 V1a 相位 + 契约生产集合下不 eligible:提相位的 PR 在能力齐全之前必红(assertPhaseCaps 抛)', () => {
-    expect(() => assertPhaseCaps(1, wiredFromTable())).toThrow(PhaseCapsMissingError);
-    expect(assembleWorkerStage({ phase: 1 }).eligible()).toBe(false);
-    expect(assembleWorkerStage({ phase: 9 }).eligible()).toBe(false);
+  it('生产装配在 V1a 相位 + 契约生产集合下能力齐全(缺口为空):assertPhaseCaps 不抛;相位常量仍 0,缺省装配不 eligible;剥离任一能力 → 抛 / 不 eligible', () => {
+    // D3-nf(W0-50 占位):最后一个未接线键翻真,能力闸不再拦提相位;提相位仍由 `RSI_AUTO_PHASE`(恒 0)与发版闸 W10a 掌握
+    expect(RSI_AUTO_PHASE).toBe(0);
+    expect(missingPhaseCaps(1, wiredFromTable())).toEqual([]);
+    expect(() => assertPhaseCaps(1, wiredFromTable())).not.toThrow();
+    expect(assembleWorkerStage().eligible()).toBe(false);
+    expect(assembleWorkerStage({ phase: 1 }).eligible()).toBe(true);
+    expect(assembleWorkerStage({ phase: 9 }).eligible()).toBe(true);
+    for (const k of RSI_ASSEMBLY_CAPS) {
+      const w = new Set<string>(wiredFromTable());
+      w.delete(k);
+      expect(missingPhaseCaps(1, w), k).toEqual([k]);
+      expect(() => assertPhaseCaps(1, w), k).toThrow(PhaseCapsMissingError);
+      expect(assembleWorkerStage({ phase: 1, wired: w }).eligible(), k).toBe(false);
+    }
   });
 });
 

@@ -126,7 +126,10 @@ export function realNear(nw: NearWorld, failure: NearFailure): NearFpSource {
     ensure: async () => 'exists',
   };
   const algo =
-    failure === 'unfrozen' ? undefined : { version: 'rsi-near-v1', frozen: true, threshold: 0.5 };
+    // D3-nf(W0-50 占位)起缺省 NEAR_ALGO 已冻结:未冻结只经显式 algo 演练(不能再靠回落缺省常量)
+    failure === 'unfrozen'
+      ? { version: 'rsi-near-v1', frozen: false, threshold: 0.5 }
+      : { version: 'rsi-near-v1', frozen: true, threshold: 0.5 };
   const capability = makeNearFpCapabilitySource({
     producer,
     fpKey,

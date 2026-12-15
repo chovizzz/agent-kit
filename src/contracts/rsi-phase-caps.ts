@@ -3,7 +3,7 @@
  * 提相位(`RSI_AUTO_PHASE` ≥ V1a)的 PR 必须在**真生产装配**里带齐这些能力,否则 {@link assertPhaseCaps} 在任何写之前 fail-closed;
  * 能力不是字符串常量自报:`RSI_PRODUCTION_WIRED_CAPS` 只许由「生产装配里确实注入了该端口实例」的块(B2 / C / D)各自追加,假件与未注入都不算。
  * **B1b 合并时它是空集**(没有任何生产装配),相位常量保持 0(V0 无要求),所以本文件合并后生产惰性。纯常量与纯函数,无 I/O。
- * `near_fp`:`[]` 合法(schema ≤ 64 项,B 一律写 `[]`);依赖近似否决保护的相位提升由 `near_fp_producer` 阻断,D 的产生方 + 消费者验收齐之前提相位 PR 必红。
+ * `near_fp`:`[]` 合法(schema ≤ 64 项,B 一律写 `[]`);依赖近似否决保护的相位提升曾由 `near_fp_producer` 阻断(D3-nf、W0-50 占位起该键为真,产生方 + 冻结算法 + 消费者验收已齐)。
  */
 import { RSI_AUTO_PHASE_ORDER, type RsiAutoPhaseName } from './rsi.js';
 
@@ -54,13 +54,16 @@ export const RSI_PHASE_REQUIRES: Readonly<Record<RsiAutoPhaseName, readonly RsiA
 /**
  * 生产装配实际注入的能力(B1b = 空集;B2 / C / D 各自在真装配里追加)。C2 起 = `worker_safety_skeleton`、`taint_scan`,D3b 起加 `gitdir_tight`、`gitpath_wired`,D3a 起加 `purge_personal_rewrite`,
  * CAP-B(W0-46 占位)起加 `effects_ledger_write`、`audit_appender`、`audit_compaction`
- * (`assemble-worker.ts` 的 `PRODUCTION_CAPABILITY_TABLE` 与本集合逐项核对);CAP-AS(W0-47 占位)起加 `audit_sweep`、`recovery_scan`;其余能力仍缺,提相位 PR 仍必红。
+ * (`assemble-worker.ts` 的 `PRODUCTION_CAPABILITY_TABLE` 与本集合逐项核对);CAP-AS(W0-47 占位)起加 `audit_sweep`、`recovery_scan`;D3-nf(W0-50 占位)起加 `near_fp_producer`,
+ * 至此 `RSI_ASSEMBLY_CAPS` 全部为真、能力缺口为空——**能力闸不再拦提相位**,相位仍由 `RSI_AUTO_PHASE`(恒 0)与发版闸 W10a 掌握。
  */
 export const RSI_PRODUCTION_WIRED_CAPS: ReadonlySet<RsiAssemblyCap> = new Set<RsiAssemblyCap>([
   'worker_safety_skeleton',
   // CAP-LC(W0-49 占位):账的消费方在生产里真接线(digest 冷却端口 + 命令侧 `consumers`;worker G4 读账已注入)
   'ledger_consume_ingest',
   'ledger_consume_g4',
+  // D3-nf(W0-50 占位):近似指纹算法冻结(阈值 / Unicode 口径入契约),`near_fp_producer` 翻真;至此能力缺口为空(相位提升仍由 `RSI_AUTO_PHASE` 与发版闸 W10a 掌握,本块不动相位常量)
+  'near_fp_producer',
   'purge_personal_rewrite',
   'taint_scan',
   'gitdir_tight',

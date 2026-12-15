@@ -405,13 +405,14 @@ export const V1_ASM_C1B_MUTATIONS: readonly V1AsmC1bMutation[] = [
       ),
     ],
     tests: [T_ASM],
-    expectRed: ['生产装配在 V1a 相位 + 契约生产集合下不 eligible', ...D_ASM],
-    mustKill: ['生产装配在 V1a 相位 + 契约生产集合下不 eligible'],
+    // D3-nf(W0-50 占位)起能力缺口为空,原杀手用例已改名为「…下能力齐全(缺口为空)…剥离任一能力 → 抛 / 不 eligible」;杀手改用测试缝用例(V1a + 缺一项 = 假)
+    expectRed: ['生产装配在 V1a 相位 + 契约生产集合下能力齐全', ...D_ASM],
+    mustKill: ['相位 / 能力资格'],
   },
   {
     id: 'capability_table_claims_delivered',
-    clause: '契约能力表只在真交付时为真(C1b 全假)',
-    edits: [swap(ASSEMBLE, 'near_fp_producer: false,', 'near_fp_producer: true,')],
+    clause: '契约能力表与真交付一致(D3-nf 起 near_fp_producer 为真;改回假必红)',
+    edits: [swap(ASSEMBLE, 'near_fp_producer: true,', 'near_fp_producer: false,')],
     tests: [T_ASM],
     expectRed: ['契约能力表:键 = RSI_ASSEMBLY_CAPS 全集', ...D_ASM],
     mustKill: ['契约能力表:键 = RSI_ASSEMBLY_CAPS 全集'],

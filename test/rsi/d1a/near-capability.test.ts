@@ -1,6 +1,6 @@
 /**
  * D1a:`nearFpCapability` 四态(设计稿 v4 §4.1)。断言具体状态与原因,不只断言 `!== 'ready'`。
- * 生产值 `NEAR_ALGO.frozen === false`:即使 producer 与 key 都就绪,能力恒为 `algo_unfrozen`。
+ * 生产值自 D3-nf(W0-50 占位)起 `NEAR_ALGO.frozen === true`:producer 与 key 都就绪即 `ready`;未冻结分支只经显式传入的 algo 演练。
  */
 import { describe, expect, it } from 'vitest';
 import { NEAR_ALGO, makeNearFpProducer } from '../../../src/rsi/personal/fp/near-algo.js';
@@ -123,13 +123,19 @@ describe('makeNearFpCapability(装配工厂:现读 key)', () => {
       reason: 'key_absent',
     });
   });
-  it('near_capability_algo_unfrozen_denied_with_reason:生产常量 frozen=false,producer 与 key 都就绪也是 algo_unfrozen', async () => {
+  it('near_capability_algo_unfrozen_denied_with_reason:显式 frozen=false 的 algo(生产常量已冻结,D3-nf),producer 与 key 都就绪也是 algo_unfrozen;生产常量下则 ready', async () => {
+    const key = keyPort(async () => ({ kind: 'ok', key: TEST_KEY }));
+    expect(NEAR_ALGO.frozen).toBe(true);
+    expect(await makeNearFpCapability({ producer, fpKey: key })()).toEqual({
+      state: 'ready',
+      reason: 'none',
+    });
     const cap = makeNearFpCapability({
       producer,
-      fpKey: keyPort(async () => ({ kind: 'ok', key: TEST_KEY })),
+      fpKey: key,
+      algo: { ...frozenAlgo, frozen: false },
     });
     const v = await cap();
-    expect(NEAR_ALGO.frozen).toBe(false);
     expect(v).toEqual({ state: 'algo_unfrozen', reason: 'algo_unfrozen' });
     expect(leaksValue(v)).toBe(false);
   });
@@ -232,9 +238,21 @@ describe('能力判定的操作级快照:一次取、多个消费者共用', () 
     expect(leaksValue(snap)).toBe(false);
   });
 
-  it('生产常量:快照恒为 algo_unfrozen,两个消费者都拒绝', async () => {
+  it('生产常量(D3-nf 冻结后):快照为 ready,两个消费者都放行', async () => {
     const { fpKey } = flipping();
     const snap = await makeNearFpCapabilitySource({ producer, fpKey }).snapshot();
+    expect(snap).toEqual({ state: 'ready', reason: 'none' });
+    expect(nearFpReady(snap)).toBe(true);
+    expect(nearFpDenial(snap)).toBeNull();
+  });
+
+  it('显式未冻结 algo(只经能力来源的测试缝):快照恒为 algo_unfrozen,两个消费者都拒绝', async () => {
+    const { fpKey } = flipping();
+    const snap = await makeNearFpCapabilitySource({
+      producer,
+      fpKey,
+      algo: { ...frozenAlgo, frozen: false },
+    }).snapshot();
     expect(snap).toEqual({ state: 'algo_unfrozen', reason: 'algo_unfrozen' });
     expect(nearFpReady(snap)).toBe(false);
     expect(nearFpDenial(snap)?.reason).toBe('algo_unfrozen');

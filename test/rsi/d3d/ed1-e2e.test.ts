@@ -2,7 +2,7 @@
  * ED1(W0-40 第 11 条;验收标准):真 `assembleWorkerStage`(仅两个测试缝 `phase = 1`、`wired = RSI_ASSEMBLY_CAPS`)+ 真 `RsiStore` + 真 git + 假 HOME。
  *  E1-a 提案(暂存 run + 信号)→ 第 1 个 L0 到期轮:S3 `fp.key` 首建 → bootstrap(`init` / `cas` 各一枚新 pass)建仓、本轮不创建(`taint_unavailable`);
  *       第 2 个 L0 到期轮:S2P 重扫完成 → 创建(claim → 提交)→ 创建审计恰一条(`at` = 记录创建条目的 `at`)→ 判官评估 → 闸 → `gates_passed`(经 claim)→ shadow;
- *  E1-b `nearFpCapability() === 'algo_unfrozen'` 且独立于 `wired` 缝;
+ *  E1-b 生产常量下 `nearFpCapability()` 为 `ready`(D3-nf、W0-50 占位冻结后;此前恒 `algo_unfrozen`)且独立于 `wired` 缝;
  *  E1-c D3 拥有的能力键在真实表里为真,其余键的真假集合精确等于列表;
  *  E1-e 暂停下创建被拒;purge journal 在场被拒;fp.key 损坏被拒(同一世界在建仓之后、创建之前改状态)。
  * **中间事实逐步断言并带说明**(这是第一次真机跑的验收用例:一次运行要能定位卡在哪一步)。
@@ -59,8 +59,8 @@ async function auditRows(e: Ed1World): Promise<Record<string, unknown>[]> {
 }
 
 describe('ED1 能力面(E1-b / E1-c)', () => {
-  it('E1-b near_capability_independent_of_wired_seam:生产算法未冻结 → 能力快照恒 algo_unfrozen(key / producer 都在场也一样);能力来源不接收 wired / phase 缝', async () => {
-    expect(NEAR_ALGO.frozen).toBe(false);
+  it('E1-b near_capability_independent_of_wired_seam:生产算法已冻结 → key / producer 都在场时能力快照为 ready(key 缺则 key_unavailable、显式未冻结 algo 则 algo_unfrozen:对照);能力来源不接收 wired / phase 缝', async () => {
+    expect(NEAR_ALGO.frozen).toBe(true);
     const fpKey: FpKeyPort = {
       read: async () => ({ kind: 'ok', key: Uint8Array.from(TEST_KEY) }),
       ensure: async () => 'exists',
@@ -69,7 +69,19 @@ describe('ED1 能力面(E1-b / E1-c)', () => {
       producer: makeNearFpProducer(TEST_KEY),
       fpKey,
     }).snapshot();
-    expect(snap.state).toBe('algo_unfrozen');
+    expect(snap.state).toBe('ready');
+    // 对照:同一 key / producer,显式未冻结 algo(只经能力来源的测试缝,生产装配不传)→ algo_unfrozen;key 缺失 → key_unavailable
+    const unfrozen = await makeNearFpCapabilitySource({
+      producer: makeNearFpProducer(TEST_KEY),
+      fpKey,
+      algo: { version: NEAR_ALGO.version, frozen: false, threshold: NEAR_ALGO.threshold },
+    }).snapshot();
+    expect(unfrozen.state).toBe('algo_unfrozen');
+    const noKey = await makeNearFpCapabilitySource({
+      producer: makeNearFpProducer(TEST_KEY),
+      fpKey: { read: async () => ({ kind: 'absent' }), ensure: async () => 'exists' },
+    }).snapshot();
+    expect(noKey.state).toBe('key_unavailable');
     // 生产装配里,能力来源的构造实参不含 wired / phase(能力与 wired 缝无关):读真源码,不是手写字面量
     for (const f of ['src/rsi/assemble-near.ts', 'src/rsi/assemble-growth.ts']) {
       const text = readTextSync(path.join(ROOT, f));
@@ -86,6 +98,8 @@ describe('ED1 能力面(E1-b / E1-c)', () => {
       .sort();
     expect(trueKeys).toEqual(
       [
+        // D3-nf(W0-50 占位):近似指纹算法冻结 + 产生方注入(不属 D3d,精确集合里显式登记)
+        'near_fp_producer',
         // CAP-B(W0-46 占位):三个存储核键(不属 D3,精确集合里显式登记)
         'audit_appender',
         'audit_compaction',

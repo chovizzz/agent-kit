@@ -132,9 +132,10 @@ describe('CAP-GS A:两键在表与契约集合里为真,缺口里不再含它们
     expect([...wiredFromTable()].sort()).toEqual([...RSI_PRODUCTION_WIRED_CAPS].sort());
   });
 
-  it('capgs_phase_gap_excludes_two:相位提升缺口不含两键;缺口 = 未接线键的全集(提相位 PR 仍以其余键为准)', () => {
+  it('capgs_phase_gap_excludes_two:相位提升缺口不含两键;缺口 = 未接线键的全集(D3-nf、W0-50 占位后为空)', () => {
     const missing = missingPhaseCaps(1);
     for (const k of TWO) expect(missing, k).not.toContain(k);
+    expect(missing).toEqual([]);
     expect(missing).toEqual(RSI_ASSEMBLY_CAPS.filter((c) => !RSI_PRODUCTION_WIRED_CAPS.has(c)));
   });
 });

@@ -242,13 +242,13 @@ describe('near_fp:覆盖率与匹配(不对称、阈值显式)', () => {
   });
 });
 
-describe('near_fp:草案常量', () => {
-  it('NEAR_ALGO:版本串、冻结位为 false、阈值是草案值,且对象被冻结(不能被运行时改写)', () => {
-    expect(NEAR_ALGO).toEqual({ version: 'rsi-near-v1', frozen: false, threshold: 0.5 });
+describe('near_fp:冻结常量', () => {
+  it('NEAR_ALGO:版本串、冻结位为 true、阈值是冻结值(W0-50 占位),且对象被冻结(不能被运行时改写)', () => {
+    expect(NEAR_ALGO).toEqual({ version: 'rsi-near-v1', frozen: true, threshold: 0.55 });
     expect(Object.isFrozen(NEAR_ALGO)).toBe(true);
     expect(() => {
-      (NEAR_ALGO as { frozen: boolean }).frozen = true;
+      (NEAR_ALGO as { frozen: boolean }).frozen = false;
     }).toThrow(TypeError);
-    expect(NEAR_ALGO.frozen).toBe(false);
+    expect(NEAR_ALGO.frozen).toBe(true);
   });
 });
