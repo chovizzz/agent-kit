@@ -2,7 +2,7 @@
  * 导出目录核对(CONTRACT §19.4 / §19.2 G2、G4、§19.13):语料根内的 `(相对路径, sha256)` 集合与锁的 `files` **精确相等**;
  * 多一个、少一个、改一字节、多一个空目录、任何非普通文件(符号链接 / FIFO / 设备 / 套接字)都拒。每个文件读一次,身份复核。
  */
-import { readSmallFile } from '../fs/util.js';
+import { readSmallFile, withClose } from '../fs/util.js';
 import { KwError } from '../ports/errors.js';
 import { FsNotFoundError, identityOf } from '../ports/fs.js';
 import type { DirEntryLite, FsPort } from '../ports/fs.js';
@@ -34,13 +34,13 @@ async function walk(
     const st = await fs.lstat(abs);
     if (st.kind !== 'dir') throw gate('entry_kind');
     const h = await fs.opendir(abs);
-    let entries: DirEntryLite[];
-    try {
-      if (h.identity !== identityOf(st)) throw gate('identity');
-      entries = await h.readdir();
-    } finally {
-      await h.close();
-    }
+    const entries = await withClose(
+      async () => {
+        if (h.identity !== identityOf(st)) throw gate('identity');
+        return h.readdir();
+      },
+      () => h.close(),
+    );
     for (const e of entries) {
       const r = rel === '' ? e.name : `${rel}/${e.name}`;
       if (e.kind !== 'dir' && e.kind !== 'file') throw gate('entry_kind');
@@ -126,12 +126,13 @@ export async function verifyExportDir(d: {
     const st = await d.fs.lstat(d.outDir);
     if (st.kind !== 'dir') throw gate('entry_kind');
     const h = await d.fs.opendir(d.outDir);
-    try {
-      if (h.identity !== identityOf(st)) throw gate('identity');
-      entries = await h.readdir();
-    } finally {
-      await h.close();
-    }
+    entries = await withClose(
+      async () => {
+        if (h.identity !== identityOf(st)) throw gate('identity');
+        return h.readdir();
+      },
+      () => h.close(),
+    );
   } catch (e) {
     if (e instanceof FsNotFoundError) throw gate('files_mismatch');
     throw e;

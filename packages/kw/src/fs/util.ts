@@ -67,12 +67,13 @@ export async function readSmallFile(
 /** O_EXCL 创建 + 写 + fsync(文件 mode 0600)。 */
 export async function writeNewFile(fs: FsPort, path: string, data: Uint8Array): Promise<void> {
   const fd = await fs.open(path, 'create_excl', 0o600);
-  try {
-    await fs.write(fd, data);
-    await fs.fsync(fd);
-  } finally {
-    await fs.close(fd);
-  }
+  await withClose(
+    async () => {
+      await fs.write(fd, data);
+      await fs.fsync(fd);
+    },
+    () => fs.close(fd),
+  );
 }
 
 /** 逐级创建目录(mode 0700);已存在则跳过。 */
@@ -91,4 +92,24 @@ export async function mkdirs(fs: FsPort, path: string, mode = 0o700): Promise<vo
       }
     }
   }
+}
+
+/**
+ * 跑 `body`,无论成败都关闭资源;**在途错误优先**:body 已抛错时,close 的错误被丢弃(不替换原始诊断),
+ * body 成功时 close 的错误才抛出。
+ */
+export async function withClose<T>(body: () => Promise<T>, close: () => Promise<void>): Promise<T> {
+  let result: T;
+  try {
+    result = await body();
+  } catch (e) {
+    try {
+      await close();
+    } catch {
+      // 丢弃:在途错误优先
+    }
+    throw e;
+  }
+  await close();
+  return result;
 }

@@ -5,16 +5,18 @@
  */
 import {
   chmodSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
+  rmSync,
   statSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { dirname, join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
 import { createProcessRunner } from '../../src/adapters/cli-runner.js';
 import { exportCorpus } from '../../src/corpus/export.js';
 import { createGitObjects } from '../../src/corpus/git-process.js';
@@ -25,7 +27,30 @@ import { assertGitDrillArgs, gitSubcommandOf, spawnGitForDrill } from '../helper
 import { standardContent } from './repo-fake.js';
 
 const runner = createProcessRunner(spawnGitForDrill);
-const base = (): string => mkdtempSync(join(process.env['KIT_TMP'] ?? tmpdir(), 'kw-drill-'));
+const made: string[] = [];
+const base = (): string => {
+  const d = mkdtempSync(join(process.env['KIT_TMP'] ?? tmpdir(), 'kw-drill-'));
+  made.push(d);
+  return d;
+};
+afterEach(() => {
+  for (const d of made.splice(0)) rmSync(d, { recursive: true, force: true });
+});
+/** 拒绝路径零输出:目标不存在(lstat 得 ENOENT,不跟随链接),且同级没有 `.kw-export-*` 暂存残留。 */
+function expectNoOutput(out: string): void {
+  let code: string | undefined;
+  try {
+    lstatSync(out);
+  } catch (e) {
+    code = (e as NodeJS.ErrnoException).code;
+  }
+  expect(code, out).toBe('ENOENT');
+  const parent = dirname(out);
+  expect(
+    readdirSync(parent).filter((n) => n.startsWith('.kw-export-')),
+    out,
+  ).toEqual([]);
+}
 
 async function git(cwd: string, args: string[], stdin = ''): Promise<string> {
   const r = await runner.run(
@@ -172,7 +197,9 @@ describe('真 git 演练(临时仓库)', () => {
 
   it('提交不存在 -> object;白名单位置是符号链接 / 可执行 / 子模块 -> entry_kind;缺失 -> entry_missing;零输出', async () => {
     const { repo, commitA } = await makeRepo();
-    expect(await reasonOf(exportFrom(repo, '0'.repeat(40), join(base(), 'o1')))).toBe('object');
+    const out1 = join(base(), 'o1');
+    expect(await reasonOf(exportFrom(repo, '0'.repeat(40), out1))).toBe('object');
+    expectNoOutput(out1);
     // 符号链接
     const sym = await makeRepo();
     // 直接写 120000 条目(符号链接 blob = 目标路径文本)
@@ -187,17 +214,17 @@ describe('真 git 演练(临时仓库)', () => {
     const symCommit = await git(sym.repo, ['rev-parse', 'HEAD']);
     const out2 = join(base(), 'o2');
     expect(await reasonOf(exportFrom(sym.repo, symCommit, out2))).toBe('entry_kind');
-    expect(() => statSync(out2)).toThrow();
+    expectNoOutput(out2);
     // 可执行位
     const ex = await makeRepo();
     chmodSync(join(ex.repo, 'docs/deps.md'), 0o755);
     await git(ex.repo, ['update-index', '--chmod=+x', 'docs/deps.md']);
     await git(ex.repo, ['commit', '-q', '-m', 'X']);
+    const out3 = join(base(), 'o3');
     expect(
-      await reasonOf(
-        exportFrom(ex.repo, await git(ex.repo, ['rev-parse', 'HEAD']), join(base(), 'o3')),
-      ),
+      await reasonOf(exportFrom(ex.repo, await git(ex.repo, ['rev-parse', 'HEAD']), out3)),
     ).toBe('entry_kind');
+    expectNoOutput(out3);
     // 子模块(160000)
     const sm = await makeRepo();
     await git(sm.repo, ['update-index', '--force-remove', 'docs/deps.md']);
@@ -208,20 +235,20 @@ describe('真 git 演练(临时仓库)', () => {
       `160000,${sm.commitA},docs/deps.md`,
     ]);
     await git(sm.repo, ['commit', '-q', '-m', 'M']);
+    const out4 = join(base(), 'o4');
     expect(
-      await reasonOf(
-        exportFrom(sm.repo, await git(sm.repo, ['rev-parse', 'HEAD']), join(base(), 'o4')),
-      ),
+      await reasonOf(exportFrom(sm.repo, await git(sm.repo, ['rev-parse', 'HEAD']), out4)),
     ).toBe('entry_kind');
+    expectNoOutput(out4);
     // 缺失
     const ms = await makeRepo();
     await git(ms.repo, ['rm', '-q', 'README.md']);
     await git(ms.repo, ['commit', '-q', '-m', 'R']);
+    const out5 = join(base(), 'o5');
     expect(
-      await reasonOf(
-        exportFrom(ms.repo, await git(ms.repo, ['rev-parse', 'HEAD']), join(base(), 'o5')),
-      ),
+      await reasonOf(exportFrom(ms.repo, await git(ms.repo, ['rev-parse', 'HEAD']), out5)),
     ).toBe('entry_missing');
+    expectNoOutput(out5);
     void commitA;
   });
 

@@ -107,11 +107,13 @@ const GIT_DRILL_C_VALUES = new Set(['protocol.allow=never']);
  */
 export function assertGitDrillArgs(file: string, args: readonly string[]): void {
   if (file !== 'git') throw new Error('spawnGitForDrill: only git is allowed');
-  for (let i = 0; i < args.length; i++) {
-    if (args[i] === '-c' && !GIT_DRILL_C_VALUES.has(args[i + 1] ?? '')) {
-      throw new Error('spawnGitForDrill: -c value not allowed');
-    }
-    if (args[i] === '-c') i++;
+  // 子命令之前只允许 `-c <白名单值>` 与 `--git-dir <路径>`;任何别的前置选项(含 --exec-path=)一律拒
+  let at = 0;
+  for (; at < args.length && (args[at] as string).startsWith('-'); at++) {
+    const a = args[at] as string;
+    if (a === '-c' && GIT_DRILL_C_VALUES.has(args[at + 1] ?? '')) at++;
+    else if (a === '--git-dir' && at + 1 < args.length) at++;
+    else throw new Error('spawnGitForDrill: leading option not allowed');
   }
   const sub = gitSubcommandOf(args);
   if (sub === null || !GIT_DRILL_SUBCOMMANDS.has(sub))

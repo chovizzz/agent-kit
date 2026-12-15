@@ -5,7 +5,7 @@
  * 发布边界:所有产物先在**同级暂存目录**里写完并读回核对,再用一次 `rename` 发布到目标——目标要么不存在、要么完整
  * (不靠「最后写锁」表示完成);目标已存在时只可能是「与本次计划逐字节相等 -> 零写入成功」或「拒绝」,不删不覆盖。
  */
-import { mkdirs, writeNewFile } from '../fs/util.js';
+import { mkdirs, withClose, writeNewFile } from '../fs/util.js';
 import { KwError } from '../ports/errors.js';
 import { FsExistsError, FsNotFoundError } from '../ports/fs.js';
 import type { FsPort, StatLite } from '../ports/fs.js';
@@ -61,11 +61,10 @@ async function lstatOrNull(fs: FsPort, p: string): Promise<StatLite | null> {
 
 async function listNames(fs: FsPort, dir: string): Promise<string[]> {
   const h = await fs.opendir(dir);
-  try {
-    return (await h.readdir()).map((e) => e.name);
-  } finally {
-    await h.close();
-  }
+  return withClose(
+    async () => (await h.readdir()).map((e) => e.name),
+    () => h.close(),
+  );
 }
 
 export async function exportCorpus(
