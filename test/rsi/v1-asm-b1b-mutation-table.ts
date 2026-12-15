@@ -1627,7 +1627,7 @@ export const V1_ASM_B1B_MUTATIONS: readonly V1AsmB1bMutation[] = [
 ];
 
 /** 由主代理整表执行变异后回填(新增 6 条后整表重跑) */
-/** 实测结果:r21b1b-mut7 @48aca9b(javis),80 条全杀;4 条旁杀已并入 expectRed */
+/** 实测结果:r21b1b-mut7 @48aca9b(验证机),80 条全杀;4 条旁杀已并入 expectRed */
 export const V1_ASM_B1B_RESULTS: readonly V1AsmB1bResult[] = [
   {
     id: 'unwired_check_dropped',
@@ -2672,7 +2672,7 @@ export const V1_ASM_B1B_RESULTS: readonly V1AsmB1bResult[] = [
     ],
     restored: true,
   },
-  // r21b1b-mutsnap9 @c36dd99(husky)单跑
+  // r21b1b-mutsnap9 @c36dd99(验证机)单跑
   {
     id: 'compactor_deps_snapshot_dropped',
     failed: 2,

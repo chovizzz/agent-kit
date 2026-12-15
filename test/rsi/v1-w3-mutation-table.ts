@@ -993,7 +993,7 @@ export const V1_W3_MUTATIONS: readonly V1W3Mutation[] = [
 
 /** 变异结果(由主代理在验证机执行后回填;W3 实装块不执行变异) */
 /** 实测结果:待主代理整表重跑后回填(B2 改动 candidate-apply.ts 的锚点后清空) */
-/** 实测结果:r21b2-mut-w3-14 @382f620(husky):61 条全部被杀 */
+/** 实测结果:r21b2-mut-w3-14 @382f620(验证机):61 条全部被杀 */
 export const V1_W3_RESULTS: readonly V1W3Result[] = [
   {
     id: 'm13-1-facts-forced-true',

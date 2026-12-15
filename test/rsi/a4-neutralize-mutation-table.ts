@@ -1,6 +1,6 @@
 /**
  * R20-16.28(A4 订正 #8)必杀变异:路径中和与单条证据丢弃。格式、执行方式同 `a4-mutation-table.ts`
- * (javis 私有检出里 cp 备份 → 按锚点替换,每个锚点在对应文件里恰好出现一次 → 跑 `tests` → 失败集合非空且全部命中 `expectRed`、`mustKill` 每项至少命中一个、
+ * (验证机私有检出里 cp 备份 → 按锚点替换,每个锚点在对应文件里恰好出现一次 → 跑 `tests` → 失败集合非空且全部命中 `expectRed`、`mustKill` 每项至少命中一个、
  * 没有 skipped → cp 还原并逐文件 sha256 核对;不用 git checkout / stash 还原)。结果记进 `A4_NEUTRALIZE_RESULTS`。
  */
 import type { A4Mutation, A4Result } from './a4-mutation-table.js';
@@ -101,9 +101,9 @@ export const A4_NEUTRALIZE_MUTATIONS: readonly A4Mutation[] = [
   },
 ];
 
-/** javis 实测结果(执行变异后填);形状同 A4_RESULTS */
+/** 验证机实测结果(执行变异后填);形状同 A4_RESULTS */
 export const A4_NEUTRALIZE_RESULTS: readonly A4Result[] = [
-  // 2026-11-04 javis 私有检出(基线 e163a01 + 本补丁):基线 a4-digest-neutralize + a4-digest 共 56 例全绿、0 skipped;6 条变异全部被杀、无 skipped、每条还原后 cmp 一致。
+  // 2026-11-04 验证机私有检出(基线 e163a01 + 本补丁):基线 a4-digest-neutralize + a4-digest 共 56 例全绿、0 skipped;6 条变异全部被杀、无 skipped、每条还原后 cmp 一致。
   // 另核:改动后 a4-mutation-table 的 xu-after-cluster 锚点随重构更新,该变异仍红('仅靠 X 或 U 证据才过门槛的簇不入选')。
   {
     id: 'nz-no-neutralize',

@@ -1303,7 +1303,7 @@ export const V1_W9A_MUTATIONS: readonly V1W9AMutation[] = [
 ];
 
 /** 结果(由主代理整表重跑后回填,必须与 `V1_W9A_MUTATIONS` 同序;实装块留空) */
-/** 实测结果:r21w9a-mut-f4 @0374c97(dolphin):83 条全部被杀 */
+/** 实测结果:r21w9a-mut-f4 @0374c97(验证机):83 条全部被杀 */
 export const V1_W9A_RESULTS: readonly V1W9AResult[] = [
   {
     id: 'nolink_not_blocked',

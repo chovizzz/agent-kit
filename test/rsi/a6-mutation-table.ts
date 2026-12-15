@@ -1,9 +1,9 @@
 /**
  * R20-A6 必杀变异(契约 §20.17 R20-17.26 的 15 个变异点 + A6 自己加的几条):每条变异后必须有测试红,且只红该条款自己的杀手用例。
- * 执行方式同 A3 / A4 / A5(`a5-mutation-table.ts`):javis 私有检出里 cp 备份 → 按锚点替换(每个锚点在对应文件里**恰好出现一次**)→ 跑 `tests` →
+ * 执行方式同 A3 / A4 / A5(`a5-mutation-table.ts`):验证机私有检出里 cp 备份 → 按锚点替换(每个锚点在对应文件里**恰好出现一次**)→ 跑 `tests` →
  * 失败集合非空、全部命中 `expectRed`、`mustKill` 每项至少命中一个、没有 skipped → cp 还原并逐文件 sha256 核对。**不用 git checkout / stash 还原**。
  * 本文件只写表与每条变异期望红的测试名(`expectRed` 是杀手测试源码里的字面子串;`it.each` / 模板生成的标题只写源码里有的片段);
- * 变异由主代理在 javis 上执行,结果记进 `A6_RESULTS`(A6 实装块不执行变异,故留空)。
+ * 变异由主代理在验证机上执行,结果记进 `A6_RESULTS`(A6 实装块不执行变异,故留空)。
  * 契约 R20-17.26 的 15 个变异点与本表 id 的对应:
  *   待审判定漏掉 dismissed → pending-ignores-dismissed;待审判定漏掉当前 X / U 过滤 → pending-skips-attribution-filter;`run_id` 与目录名不核对 → pending-no-runid-check;
  *   提醒不记账(重复提示)→ notice-no-ledger;先印后写 → notice-print-before-write;提醒在非 TTY / `armed` / `stopped` 下输出 → notice-prints-non-tty、notice-prints-armed-stopped;
@@ -505,10 +505,10 @@ export const A6_MUTATIONS: readonly A6Mutation[] = [
   },
 ];
 
-/** 实测结果(主代理在 javis 上执行变异后填写;A6 实装块不执行,故留空) */
+/** 实测结果(主代理在验证机上执行变异后填写;A6 实装块不执行,故留空) */
 export const A6_RESULTS: readonly A6Result[] = [
-  // 2026-11-03 javis 私有检出 @ f054fc0(A6 订正 #1 之后):基线 132 例全绿、0 skipped;25 条变异全部被杀、无 skipped / 套件错误,每条还原后检出干净;
-  // javis HOME 的 agent 配置与 kit 状态前后不变。A6 首轮(@ eea4621)7 条多红了表外相关用例(已补登 expectRed);pending-no-runid-check 首轮漏杀
+  // 2026-11-03 验证机私有检出 @ f054fc0(A6 订正 #1 之后):基线 132 例全绿、0 skipped;25 条变异全部被杀、无 skipped / 套件错误,每条还原后检出干净;
+  // 验证机 HOME 的 agent 配置与 kit 状态前后不变。A6 首轮(@ eea4621)7 条多红了表外相关用例(已补登 expectRed);pending-no-runid-check 首轮漏杀
   // 「run_id 与目录名不同 → 具名被拒」(report 过不了 schema、测不到 run_id 核对),改为合法 report 后被杀。订正 #1 新增 4 条(notice-log-*、gc-plan-error-*)。
   {
     id: 'pending-ignores-dismissed',

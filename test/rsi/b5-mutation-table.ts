@@ -5,7 +5,7 @@
  * 两部分:
  *  1. {@link B5_MUTATION_TABLE}:§11 全表的行级登记。每行的杀手用例是已合并各块里本来就有的测试(B5a / B5b / B5c / B5d / B5g 各自验收时跑过的变异),
  *     B5e 不重复执行,只登记「哪条变异由哪个测试文件杀」;B5e 自己拥有的行(持锁矩阵、零写入矩阵、A5 解析器)在 {@link B5E_MUTATIONS} 里**逐条可执行**。
- *  2. {@link B5E_MUTATIONS}:可执行变异(cp 备份 / cp 还原,**不用 git checkout / stash**;在 javis 私有检出里、假 HOME + 临时仓库下跑)。
+ *  2. {@link B5E_MUTATIONS}:可执行变异(cp 备份 / cp 还原,**不用 git checkout / stash**;在验证机私有检出里、假 HOME + 临时仓库下跑)。
  *     每条:`file` 里的 `anchor` 恰好出现一次 → 换成 `replacement`(可附加 `append` 到文件末尾)→ 跑 `tests` → 失败集合必须**非空**、**全部**命中 `expectRed`(= 只有该入口自己的杀手用例红,不是顺带全红)、
  *     没有 skipped、没有超时 / 构建错误;还原后逐文件 sha256 与备份一致;真实 HOME 前后不变。结果记在 {@link B5E_RESULTS}。
  *
@@ -295,14 +295,14 @@ export const B5E_MUTATIONS: readonly Mutation[] = [
   },
 ];
 
-/** 可执行变异的结果(javis 私有检出,cp 备份 / cp 还原;`killedBy` = 失败的测试名子串,`exit` = vitest 退出码,`skipped` 必须为 0) */
+/** 可执行变异的结果(验证机私有检出,cp 备份 / cp 还原;`killedBy` = 失败的测试名子串,`exit` = vitest 退出码,`skipped` 必须为 0) */
 export interface MutationResult {
   id: string;
   killedBy: readonly string[];
   skipped: number;
   restored: boolean;
 }
-// 结果由运行脚本在 javis 上生成并并入本表(2026-10-28,22 条全部 KILLED:cp 备份 / cp 还原且 sha256 一致、假 HOME + 临时仓库、真实 HOME 前后不变、无 skipped、失败用例全部在 expectRed 内且每个 mustKill 都命中)。
+// 结果由运行脚本在验证机上生成并并入本表(2026-10-28,22 条全部 KILLED:cp 备份 / cp 还原且 sha256 一致、假 HOME + 临时仓库、真实 HOME 前后不变、无 skipped、失败用例全部在 expectRed 内且每个 mustKill 都命中)。
 // 运行脚本与原始结果(含失败用例全名)不入库,留在 agent-kit-wt/b5e-mutation-evidence/(b5e-mutate.mjs + results-20261028.json);未跑过的变异不得出现在这里
 export const B5E_RESULTS: readonly MutationResult[] = [
   { id: 'lock-removed:tick', killedBy: ['tick --write'], skipped: 0, restored: true }, // 失败用例 2 个

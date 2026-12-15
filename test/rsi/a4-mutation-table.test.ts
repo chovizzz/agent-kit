@@ -1,7 +1,7 @@
 /**
  * A4 变异表自身的完整性:锚点在对应源码里恰好出现一次、替换不同于锚点、杀手测试文件存在、mustKill ⊆ expectRed、id 唯一,
  * 且每条 mustKill / expectRed 都能在杀手测试文件的源码里找到对应的用例标题(防止变异表与测试脱节)。
- * 变异的实测结果(`A4_RESULTS`)由主代理在 javis 上执行变异后填写,这里不断言(见 a4-mutation-table.ts 头注释)。
+ * 变异的实测结果(`A4_RESULTS`)由主代理在验证机上执行变异后填写,这里不断言(见 a4-mutation-table.ts 头注释)。
  */
 import * as path from 'node:path';
 import { describe, expect, it } from 'vitest';

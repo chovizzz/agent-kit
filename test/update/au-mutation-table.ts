@@ -1,6 +1,6 @@
 /**
  * D-AU1 / D-AU2 必杀变异(contracts §20.19「验收与变异」):每条变异后必须有测试红,且只红该条款自己的杀手用例。
- * 执行方式同 A3(`test/rsi/a3-mutation-table.ts`):javis 私有检出里 cp 备份 → 按锚点替换(每个锚点在源码里**恰好出现一次**)→ 跑 `tests` →
+ * 执行方式同 A3(`test/rsi/a3-mutation-table.ts`):验证机私有检出里 cp 备份 → 按锚点替换(每个锚点在源码里**恰好出现一次**)→ 跑 `tests` →
  * 失败集合非空、全部命中 `expectRed`、`mustKill` 每项至少命中一个、没有 skipped → cp 还原并逐文件 sha256 核对。结果记在 {@link AU_RESULTS}。
  * 执行器不在仓库内(`~/kit-au-mutate.mts`,`node --experimental-strip-types` 直接读本文件),只在私有检出里用,不用 git checkout / stash 还原。
  * `expectRed` / `mustKill` 的每一项都是测试源码里的字面子串(`au-mutation-table.test.ts` 核对)。
@@ -513,8 +513,8 @@ export interface AuMutationResult {
   restored: boolean;
 }
 
-/** javis 上的实测结果(执行器输出后登记;没有结果的变异不算数) */
-// 2026-11-04T16:45:31.931Z javis 私有检出 @ 68c1fff:基线全绿(0 failed);每条变异还原后逐文件 sha256 一致、git 干净;javis HOME 下 .local/state/agent-kit 前后不变
+/** 验证机上的实测结果(执行器输出后登记;没有结果的变异不算数) */
+// 2026-11-04T16:45:31.931Z 验证机私有检出 @ 68c1fff:基线全绿(0 failed);每条变异还原后逐文件 sha256 一致、git 干净;验证机 HOME 下 .local/state/agent-kit 前后不变
 export const AU_RESULTS: readonly AuMutationResult[] = [
   {
     id: 'tree-verify-removed',
@@ -727,7 +727,7 @@ export const AU_RESULTS: readonly AuMutationResult[] = [
     skipped: 0,
     restored: true,
   },
-  // 2026-11-05T09:01:34Z javis 私有检出 @ 132bed1(基线 8743886 + D-AU3):基线全绿(0 failed);下列五条还原后逐文件 sha256 一致、git 干净;javis HOME 下 .local/state/agent-kit 前后不变
+  // 2026-11-05T09:01:34Z 验证机私有检出 @ 132bed1(基线 8743886 + D-AU3):基线全绿(0 failed);下列五条还原后逐文件 sha256 一致、git 干净;验证机 HOME 下 .local/state/agent-kit 前后不变
   {
     id: 'smoke-requires-0755',
     killedBy: [

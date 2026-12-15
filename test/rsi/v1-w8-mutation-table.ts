@@ -2228,7 +2228,7 @@ export const V1_W8_MUTATIONS: readonly V1W8Mutation[] = [
 
 /** 实测结果:待主代理整表重跑后回填(W8a 86 条 + W8b 58 条) */
 /** 实测结果:待主代理整表重跑后回填(B2 改动 veto.ts 的锚点后清空) */
-/** 实测结果:r21b2-mut-w8-14 @382f620(seal):148 条全部被杀 */
+/** 实测结果:r21b2-mut-w8-14 @382f620(验证机):148 条全部被杀 */
 export const V1_W8_RESULTS: readonly V1W8Result[] = [
   {
     id: 'gate_skipped',

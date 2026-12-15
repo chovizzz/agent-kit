@@ -1,7 +1,7 @@
 /**
  * N4 变异表自身的完整性:锚点在对应源码里恰好出现一次、替换不同于锚点、杀手测试文件存在、mustKill ⊆ expectRed、id 唯一,
  * 且每条 expectRed 都能在杀手测试文件的源码里找到(防止变异表与测试脱节)。契约 R20-18.28 的每个变异点都要有对应 id。
- * 变异的实测结果(`N4_RESULTS`)由主代理在 javis 上执行变异后填写,实装块留空;填写后本文件校验它与变异表一一对应、每条都被杀、已还原。
+ * 变异的实测结果(`N4_RESULTS`)由主代理在验证机上执行变异后填写,实装块留空;填写后本文件校验它与变异表一一对应、每条都被杀、已还原。
  */
 import * as path from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -58,7 +58,7 @@ describe('N4 变异表', () => {
     }
   });
 
-  it('N4_RESULTS(主代理在 javis 上执行后填写;实装块为空):非空时与变异表一一对应,每条都被杀、无 skipped、已还原,mustKill 都在 killedBy 里', () => {
+  it('N4_RESULTS(主代理在验证机上执行后填写;实装块为空):非空时与变异表一一对应,每条都被杀、无 skipped、已还原,mustKill 都在 killedBy 里', () => {
     if (N4_RESULTS.length === 0) return;
     expect(N4_RESULTS.map((r) => r.id)).toEqual(N4_MUTATIONS.map((m) => m.id));
     for (const r of N4_RESULTS) {

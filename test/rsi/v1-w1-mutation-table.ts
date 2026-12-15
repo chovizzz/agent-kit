@@ -695,7 +695,7 @@ export const V1_W1_MUTATIONS: readonly V1W1Mutation[] = [
 ];
 
 /** 变异实测结果(主代理在验证机上执行后填写;W1 实装块不执行变异) */
-/** 实测结果:作业 r21w1-mutacc2 @ c57533e(dolphin),BASE 全过,49/49 被杀、逐文件 sha256 还原核对通过;7 条的表外多红已补入 expectRed(主代理验收)。 */
+/** 实测结果:作业 r21w1-mutacc2 @ c57533e(验证机),BASE 全过,49/49 被杀、逐文件 sha256 还原核对通过;7 条的表外多红已补入 expectRed(主代理验收)。 */
 export const V1_W1_RESULTS: readonly V1W1Result[] = [
   {
     id: 'guard-inverted',

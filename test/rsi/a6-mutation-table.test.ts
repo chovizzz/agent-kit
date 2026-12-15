@@ -1,7 +1,7 @@
 /**
  * A6 变异表自身的完整性:锚点在对应源码里恰好出现一次、替换不同于锚点、杀手测试文件存在、mustKill ⊆ expectRed、id 唯一,
  * 且每条 mustKill / expectRed 都能在杀手测试文件的源码里找到(防止变异表与测试脱节)。契约 R20-17.26 的 15 个变异点都要有对应 id。
- * 变异的实测结果(`A6_RESULTS`)由主代理在 javis 上执行变异后填写,这里不断言(见 a6-mutation-table.ts 头注释)。
+ * 变异的实测结果(`A6_RESULTS`)由主代理在验证机上执行变异后填写,这里不断言(见 a6-mutation-table.ts 头注释)。
  */
 import * as path from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -38,7 +38,7 @@ describe('A6 变异表', () => {
     }
   });
 
-  it('A6_RESULTS(主代理在 javis 上执行后填写):与变异表一一对应,每条都被杀(failed > 0、无 skipped)、已还原,且 mustKill 都在 killedBy 里', () => {
+  it('A6_RESULTS(主代理在验证机上执行后填写):与变异表一一对应,每条都被杀(failed > 0、无 skipped)、已还原,且 mustKill 都在 killedBy 里', () => {
     expect(A6_RESULTS.map((r) => r.id)).toEqual(A6_MUTATIONS.map((m) => m.id));
     for (const r of A6_RESULTS) {
       const m = A6_MUTATIONS.find((x) => x.id === r.id);
