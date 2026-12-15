@@ -549,6 +549,29 @@ describe('签发物里的语料来源与字节是快照', () => {
   });
 });
 
+describe('源配置在 G3 前快照', () => {
+  it('G3 之后(导出目录枚举期间)改写配置 root:G8 与签发仍用核过的根', async () => {
+    const s = await scenario();
+    let fired = 0;
+    const fs = new Proxy(s.mem as FsPort, {
+      get(t, k, r) {
+        const v = Reflect.get(t, k, r) as unknown;
+        if (typeof v !== 'function') return v;
+        return (...a: unknown[]) => {
+          if (k === 'opendir' && fired++ === 0) {
+            // 若 G8 误用新根(CTL),受控文件会被判在根内
+            (s.cfg.sources[0] as { root: string }).root = CTL;
+          }
+          return (v as (...x: unknown[]) => unknown).apply(t, a);
+        };
+      },
+    });
+    const pass = await s.run('build', { fs });
+    expect(fired).toBeGreaterThan(0);
+    expect(pass.corpus.source.root).toBe(`${OUT}/corpus`);
+  });
+});
+
 describe('签发物里的事实表不可改写', () => {
   it('对 pass.endpoint_facts 写入 -> 抛错,isRealCorpusPass 仍为真且值不变', async () => {
     const s = await scenario();

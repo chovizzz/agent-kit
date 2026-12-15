@@ -141,7 +141,8 @@ export async function verifyRealCorpus(
   // ---- G3:语料根位置 ----
   // MUTATION-ANCHOR: M-RC-SINGLE-ROOT(允许多个 root -> 同相对路径在集合比较里折叠)
   if (cfg.sources.length !== 1) throw gate('root_count');
-  const src = cfg.sources[0] as ValidatedConfig['sources'][number];
+  // 源配置在 G3 首次使用前就快照并冻结:G3 / G4 / 扫描 / 签发 / G8 都用同一份(等待期间改调用方配置不生效)
+  const src = deepFreeze(structuredClone(cfg.sources[0] as ValidatedConfig['sources'][number]));
   await assertRootLocation({
     fs,
     uid: i.uid,
@@ -167,12 +168,12 @@ export async function verifyRealCorpus(
 
   // ---- G7:全量扫描(路径 + 内容,同一份字节,先于任何装配) ----
   scanCorpus(cfg.egress.scan, verified.files);
-  // 签发的是**快照**:源配置深拷贝并深冻结(改调用方的配置对象不影响已核对的根),字节是私有持有的副本视图
+  // 签发的是**快照**:源配置是 G3 前就拍下的冻结副本,字节是私有持有的副本视图
   return Object.freeze({
     lock,
     lockSha256: verified.lockSha256,
     files: new SealedFiles(verified.files),
-    source: deepFreeze(structuredClone(src)),
+    source: src,
     outDir,
   });
 }
