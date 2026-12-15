@@ -17,19 +17,21 @@ import { resealWith } from '../helpers/contract-fixtures.js';
 import { STORE, makePubEnv } from '../helpers/pub-env.js';
 import { makeWorld } from '../helpers/world.js';
 
-/** KW2 S2.8:kw_contract 2。新写 2;读 1/2;配置只接受 2(1 给迁移提示);其余一律 fail-closed。 */
+/** KW2 S2.8 / KW5 S5.2:kw_contract 3。新写 3;读 1/2/3(已发布的 1、2 仍可读);配置 version 只接受 2(1 给迁移提示);其余一律 fail-closed。 */
 
 const NOT_READABLE: unknown[] = [
   0,
-  3,
+  4,
   -1,
   '1',
   '2',
+  '3',
   2.5,
   1.0000001,
   null,
   undefined,
   NaN,
+  [3],
   [2],
   [1],
   {},
@@ -39,20 +41,21 @@ const NOT_READABLE: unknown[] = [
 ];
 
 describe('版本常量(单一来源)', () => {
-  it('新写 2;读集合恰为 {1,2};配置版本 2', () => {
-    expect(CONTRACT_VERSION).toBe(2);
-    expect([...READ_CONTRACT_VERSIONS]).toEqual([1, 2]);
+  it('新写 3;读集合恰为 {1,2,3};配置版本 2', () => {
+    expect(CONTRACT_VERSION).toBe(3);
+    expect([...READ_CONTRACT_VERSIONS]).toEqual([1, 2, 3]);
     expect(CONFIG_VERSION).toBe(2);
   });
-  it('isReadableContractVersion 严格:只认数字 1 / 2', () => {
+  it('isReadableContractVersion 严格:只认数字 1 / 2 / 3', () => {
     expect(isReadableContractVersion(1)).toBe(true);
     expect(isReadableContractVersion(2)).toBe(true);
+    expect(isReadableContractVersion(3)).toBe(true);
     for (const v of NOT_READABLE) expect(isReadableContractVersion(v)).toBe(false);
   });
-  it('属性:任意值,当且仅当严格等于 1 或 2 才可读', () => {
+  it('属性:任意值,当且仅当严格等于 1、2 或 3 才可读', () => {
     fc.assert(
       fc.property(fc.anything(), (v) => {
-        expect(isReadableContractVersion(v)).toBe(v === 1 || v === 2);
+        expect(isReadableContractVersion(v)).toBe(v === 1 || v === 2 || v === 3);
       }),
       { numRuns: 300 },
     );
@@ -60,9 +63,9 @@ describe('版本常量(单一来源)', () => {
 });
 
 describe('配置:只接受 version: 2,1 给迁移提示,其余 E_CONFIG', () => {
-  it('version: 2 通过,校验结果 kw_contract / version 均为 2', async () => {
+  it('version: 2 通过,校验结果 kw_contract 为 3、version 为 2(配置版本不随契约版本变)', async () => {
     const c = await cfgEnv().validate(BASE_YAML);
-    expect(c.kw_contract).toBe(2);
+    expect(c.kw_contract).toBe(3);
     expect(c.version).toBe(2);
   });
   it('version: 1 -> E_CONFIG,path=version,reason 含迁移提示(set version: 2)', async () => {
@@ -100,22 +103,22 @@ describe('配置:只接受 version: 2,1 给迁移提示,其余 E_CONFIG', () => 
   });
 });
 
-describe('快照清单:新写 2;读 1/2;未知版本 fail-closed', () => {
+describe('快照清单:新写 3;读 1/2/3;未知版本 fail-closed', () => {
   function frozen() {
     const w = makeWorld();
     w.addSource('docs', '/c/docs');
     w.mem.writeFile('/c/docs/a.md', '# A\nfirst file body line here\n');
     return w;
   }
-  it('buildManifest 新写 kw_contract 2;封存的真快照通过 verifySnapshot', async () => {
+  it('buildManifest 新写 kw_contract 3;封存的真快照通过 verifySnapshot', async () => {
     const w = frozen();
     const snap = await w.freeze(3);
-    expect(snap.manifest.kw_contract).toBe(2);
+    expect(snap.manifest.kw_contract).toBe(3);
     const { kw_contract: _k, snapshot_id: _i, manifest_sha256: _m, ...body } = snap.manifest;
     void [_k, _i, _m];
     const m = buildManifest(body);
-    expect(m.kw_contract).toBe(2);
-    await expect(verifySnapshot(snap.dir, w.rec)).resolves.toMatchObject({ kw_contract: 2 });
+    expect(m.kw_contract).toBe(3);
+    await expect(verifySnapshot(snap.dir, w.rec)).resolves.toMatchObject({ kw_contract: 3 });
   });
   it('真 v1 快照(摘要与 id 按 v1 复算后重封):verifySnapshot 通过且保持 1;digest 与 v2 不同', async () => {
     const w = frozen();
@@ -134,7 +137,15 @@ describe('快照清单:新写 2;读 1/2;未知版本 fail-closed', () => {
     };
     expect(strip(m as never)).toEqual(strip(snap.manifest as never));
   });
-  it.each([0, 3, '2', 2.5, null, -1])(
+  it('真 v2 快照(升 3 之前已写出的版本,按 2 复算后重封):verifySnapshot 通过且保持 2', async () => {
+    const w = frozen();
+    const snap = await w.freeze(3);
+    const v2 = await resealWith(w, snap, 2, `${STORE}/v2-staged`);
+    const m = await verifySnapshot(v2.dir, w.rec);
+    expect(m.kw_contract).toBe(2);
+    expect(m.manifest_sha256).not.toBe(snap.manifest.manifest_sha256);
+  });
+  it.each([0, 4, '3', '2', 2.5, null, -1])(
     '自洽但 kw_contract=%s 的快照 -> E_SNAPSHOT_MISMATCH manifest_shape',
     async (bad) => {
       const w = frozen();
@@ -183,10 +194,11 @@ const code = (f: () => unknown): string => {
   return 'NO_ERROR';
 };
 
-describe('RELEASE.json:读 1/2;未知版本 fail-closed;v1 与 v2 等价', () => {
-  it('1 与 2 均可读,读出值保持原样(读侧不改写)', () => {
+describe('RELEASE.json:读 1/2/3;未知版本 fail-closed;v1 与 v2 等价', () => {
+  it('1、2 与 3 均可读,读出值保持原样(读侧不改写)', () => {
     expect(parseReleaseJson(bytesOf(relDoc(1))).kw_contract).toBe(1);
     expect(parseReleaseJson(bytesOf(relDoc(2))).kw_contract).toBe(2);
+    expect(parseReleaseJson(bytesOf(relDoc(3))).kw_contract).toBe(3);
   });
   it.each(NOT_READABLE.filter((v) => v !== undefined && typeof v !== 'bigint'))(
     'kw_contract=%j -> E_RELEASE_TAMPERED',
@@ -229,11 +241,11 @@ describe('RELEASE.json:读 1/2;未知版本 fail-closed;v1 与 v2 等价', () =>
         const v1 = parseReleaseJson(bytesOf(relDoc(1, body as never)));
         const v2 = parseReleaseJson(bytesOf(relDoc(2, body as never)));
         expect({ ...v1, kw_contract: 2 }).toEqual(v2);
-        if (junk !== 1 && junk !== 2) {
+        if (junk !== 1 && junk !== 2 && junk !== 3) {
           const doc = relDoc(junk, body as never);
           // JSON 序列化后仍可能变成 1 / 2(如 1.0 / [..] 不会;NaN -> null)
           const round: unknown = JSON.parse(JSON.stringify(doc))['kw_contract'];
-          if (round !== 1 && round !== 2)
+          if (round !== 1 && round !== 2 && round !== 3)
             expect(code(() => parseReleaseJson(bytesOf(doc)))).toBe('E_RELEASE_TAMPERED');
         }
       }),
@@ -242,7 +254,7 @@ describe('RELEASE.json:读 1/2;未知版本 fail-closed;v1 与 v2 等价', () =>
   });
 });
 
-describe('发布 / Reader:v1 已发布物可读,下一次发布写 v2', () => {
+describe('发布 / Reader:v1 已发布物可读,下一次发布写 v3', () => {
   it('以 v1 为 current:Reader 可 open / readPage;随后发布 v2(previous 为 v1)成功,current 指向 v2', async () => {
     const e = makePubEnv();
     const p = e.proc();
@@ -270,12 +282,12 @@ describe('发布 / Reader:v1 已发布物可读,下一次发布写 v2', () => {
       contrib: { merger_version: 'm-test', keys: {} },
       gaps: { counts: {}, block_ids: {} },
     });
-    expect(rendered.release.kw_contract).toBe(2);
+    expect(rendered.release.kw_contract).toBe(3);
     expect((await p.pub.publish({ ...base, rendered })).kind).toBe('committed');
     const h2 = await p.reader().open();
     expect(h2.release_id).toBe('r-g2-v0');
     const v2Bytes = Buffer.from(e.mem.readBytes(`${STORE}/releases/r-g2-v0/RELEASE.json`));
-    expect(JSON.parse(v2Bytes.toString('utf8')).kw_contract).toBe(2);
+    expect(JSON.parse(v2Bytes.toString('utf8')).kw_contract).toBe(3);
     expect(
       v2Bytes.equals(Buffer.from(rendered.files.find((f) => f.path === 'RELEASE.json')!.bytes)),
     ).toBe(true);
@@ -289,7 +301,7 @@ describe('发布 / Reader:v1 已发布物可读,下一次发布写 v2', () => {
     await p.pub.publish(await e.req(1, 0));
     const path = `${STORE}/releases/r-g1-v0/RELEASE.json`;
     const cur = JSON.parse(e.mem.readText(path)) as Record<string, unknown>;
-    const bumped: Record<string, unknown> = { ...cur, kw_contract: 3 };
+    const bumped: Record<string, unknown> = { ...cur, kw_contract: 4 };
     const { release_sha256: _d, ...body } = bumped;
     void _d;
     e.mem.overwrite(

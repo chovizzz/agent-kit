@@ -41,7 +41,7 @@ export type RenderContext = {
 
 export type ReleaseFileEntry = { path: string; sha256: string; bytes: number };
 export type ReleaseJson = {
-  kw_contract: 1 | 2;
+  kw_contract: 1 | 2 | 3;
   release_id: string;
   snapshot_id: string;
   generation: number;

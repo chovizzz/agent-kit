@@ -38,7 +38,7 @@ export type ManifestParseJson = {
 export type ManifestParse = ManifestParseCsv | ManifestParseJson;
 
 export type Manifest = {
-  kw_contract: 1 | 2;
+  kw_contract: 1 | 2 | 3;
   snapshot_id: string;
   generation: number;
   created_at: string;
