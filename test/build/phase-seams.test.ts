@@ -24,6 +24,9 @@ import {
   rawPhaseRefs,
   seamDecls,
   supplyViolations,
+  expandRegistry,
+  registryProblems,
+  type Registry,
   type Sources,
 } from './phase-seams-audit.js';
 
@@ -51,85 +54,116 @@ const ENTRY_IFACES = [
 ] as const;
 
 /** 登记表 1:缝声明(键 = 文件#外层声明.名字,`?` = 可选或带缺省)。需要「生产入口不传」的说明见各入口的调用点登记 */
-const SEAM_DECLS: readonly string[] = [
-  'src/contracts/rsi-phase-caps.ts#assertPhaseCaps.phase',
-  'src/contracts/rsi-phase-caps.ts#assertPhaseCaps.wired?',
-  'src/contracts/rsi-phase-caps.ts#missingPhaseCaps.phase',
-  'src/contracts/rsi-phase-caps.ts#missingPhaseCaps.wired?',
-  'src/contracts/rsi.ts#capabilityAvailable.phase?',
-  'src/contracts/rsi.ts#phaseAtLeast.phase?',
-  'src/rsi/assemble-growth.ts#GrowthAssemblyDeps.phase',
-  'src/rsi/assemble-growth.ts#GrowthAssemblyDeps.wired',
-  'src/rsi/assemble-personal.ts#PersonalToolkit.phase',
-  'src/rsi/assemble-personal.ts#PersonalToolkit.phase',
-  'src/rsi/assemble-personal.ts#StepsAssemblyDeps.phase',
-  'src/rsi/assemble-personal.ts#makeEnvReader.phase',
-  'src/rsi/assemble-worker.ts#AssembleWorkerDeps.phase?',
-  'src/rsi/assemble-worker.ts#AssembleWorkerDeps.wired?',
-  'src/rsi/assemble-worker.ts#breakerDeps.phase',
-  'src/rsi/assemble-write.ts#AssembleWriteDeps.phase?',
-  'src/rsi/assemble-write.ts#consumersFor.wired?',
-  'src/rsi/auto-config.ts#isAutoLoopEffective.phase?',
-  'src/rsi/auto/deps-write.ts#productionClearWritePorts.phase?',
-  'src/rsi/auto/deps-write.ts#productionWritePorts.phase?',
-  'src/rsi/auto/entry.ts#AutoEntryDeps.phase?',
-  'src/rsi/auto/entry.ts#prepare.phase',
-  'src/rsi/auto/git-path.ts#resolveWiredGitPath.wired?',
-  'src/rsi/auto/read/status-keys.ts#AutoStatusKeys.phase',
-  'src/rsi/auto/read/status-keys.ts#autoStatusKeys.phase?',
-  'src/rsi/auto/read/status-keys.ts#offAutoKeys.phase?',
-  'src/rsi/auto/read/status.ts#AutoStatusDoc.phase',
-  'src/rsi/auto/read/status.ts#AutoStatusOpts.phase',
-  'src/rsi/auto/read/status.ts#computeAutoStatus.phase',
-  'src/rsi/canary/admission-plan.ts#AdmissionPlanInput.phase',
-  'src/rsi/canary/canary-decide.ts#DecideInput.phase',
-  'src/rsi/hint.ts#RunHintDeps.phase?',
-  'src/rsi/personal/breaker.ts#BreakerDeps.phase',
-  'src/rsi/personal/breaker.ts#tripBreaker.phase',
-  'src/rsi/personal/candidate-ports.ts#StepEnv.phase',
-  'src/rsi/personal/clear.ts#ClearDeps.phase',
-  'src/rsi/personal/clear.ts#constEnv.phase',
-  'src/rsi/personal/growth/readers.ts#GrowthReaderSources.phase',
-  'src/rsi/personal/growth/readers.ts#GrowthReaderSources.wired',
-  'src/rsi/personal/rollback-ports.ts#v1PayloadSync.phase',
+const SEAM_DECLS: Registry = [
+  ['src/contracts/rsi-phase-caps.ts#assertPhaseCaps.phase', 1],
+  ['src/contracts/rsi-phase-caps.ts#assertPhaseCaps.wired?', 1],
+  ['src/contracts/rsi-phase-caps.ts#missingPhaseCaps.phase', 1],
+  ['src/contracts/rsi-phase-caps.ts#missingPhaseCaps.wired?', 1],
+  ['src/contracts/rsi.ts#capabilityAvailable.phase?', 1],
+  ['src/contracts/rsi.ts#phaseAtLeast.phase?', 1],
+  ['src/rsi/assemble-growth.ts#GrowthAssemblyDeps.phase', 1],
+  ['src/rsi/assemble-growth.ts#GrowthAssemblyDeps.wired', 1],
+  ['src/rsi/assemble-personal.ts#PersonalToolkit.phase', 2],
+  ['src/rsi/assemble-personal.ts#StepsAssemblyDeps.phase', 1],
+  ['src/rsi/assemble-personal.ts#makeEnvReader.phase', 1],
+  ['src/rsi/assemble-worker.ts#AssembleWorkerDeps.phase?', 1],
+  ['src/rsi/assemble-worker.ts#AssembleWorkerDeps.wired?', 1],
+  ['src/rsi/assemble-worker.ts#breakerDeps.phase', 1],
+  ['src/rsi/assemble-write.ts#AssembleWriteDeps.phase?', 1],
+  ['src/rsi/assemble-write.ts#consumersFor.wired?', 1],
+  ['src/rsi/auto-config.ts#isAutoLoopEffective.phase?', 1],
+  ['src/rsi/auto/deps-write.ts#productionClearWritePorts.phase?', 1],
+  ['src/rsi/auto/deps-write.ts#productionWritePorts.phase?', 1],
+  ['src/rsi/auto/entry.ts#AutoEntryDeps.phase?', 1],
+  ['src/rsi/auto/entry.ts#prepare.phase', 1],
+  ['src/rsi/auto/git-path.ts#resolveWiredGitPath.wired?', 1],
+  ['src/rsi/auto/read/status-keys.ts#AutoStatusKeys.phase', 1],
+  ['src/rsi/auto/read/status-keys.ts#autoStatusKeys.phase?', 1],
+  ['src/rsi/auto/read/status-keys.ts#offAutoKeys.phase?', 1],
+  ['src/rsi/auto/read/status.ts#AutoStatusDoc.phase', 1],
+  ['src/rsi/auto/read/status.ts#AutoStatusOpts.phase', 1],
+  ['src/rsi/auto/read/status.ts#computeAutoStatus.phase', 1],
+  ['src/rsi/canary/admission-plan.ts#AdmissionPlanInput.phase', 1],
+  ['src/rsi/canary/canary-decide.ts#DecideInput.phase', 1],
+  ['src/rsi/hint.ts#RunHintDeps.phase?', 1],
+  ['src/rsi/personal/breaker.ts#BreakerDeps.phase', 1],
+  ['src/rsi/personal/breaker.ts#tripBreaker.phase', 1],
+  ['src/rsi/personal/candidate-ports.ts#StepEnv.phase', 1],
+  ['src/rsi/personal/clear.ts#ClearDeps.phase', 1],
+  ['src/rsi/personal/clear.ts#constEnv.phase', 1],
+  ['src/rsi/personal/growth/readers.ts#GrowthReaderSources.phase', 1],
+  ['src/rsi/personal/growth/readers.ts#GrowthReaderSources.wired', 1],
+  ['src/rsi/personal/rollback-ports.ts#v1PayloadSync.phase', 1],
 ];
 /** 登记表 2:入口形参原文与入口依赖接口成员名表 */
-const ENTRY_SIGNATURES: readonly string[] = [
-  'src/rsi/assemble-worker.ts#AssembleWorkerDeps{lock,phase,wired}',
-  'src/rsi/assemble-worker.ts#assembleWorkerStage(d: AssembleWorkerDeps = {})',
-  'src/rsi/assemble-write.ts#AssembleWriteDeps{cfg,env,gitPath,gitSpawn,home,io,lock,now,onRepoStep,onRollbackStep,phase,repoPath,storeClock}',
-  'src/rsi/assemble-write.ts#assembleWriteAdapters(d: AssembleWriteDeps)',
-  'src/rsi/assemble-write.ts#consumersFor(wired: ReadonlySet<string> = RSI_PRODUCTION_WIRED_CAPS)',
-  'src/rsi/auto-config.ts#isAutoLoopEffective(confirmed: boolean, auto: RsiAutoConfig, phase: number = BUILT_PHASE)',
-  'src/rsi/auto/deps-write.ts#productionClearWritePorts(ctx: RsiEarlyContext, opts: { now?: () => Date; phase?: number } = {})',
-  'src/rsi/auto/deps-write.ts#productionWritePorts(ctx: RsiEarlyContext, opts: { now?: () => Date; phase?: number } = {})',
-  'src/rsi/auto/entry.ts#AutoEntryDeps{now,phase,ports,write}',
-  'src/rsi/auto/entry.ts#runAutoFamily(family: AutoFamily, ctx: RsiEarlyContext, deps: AutoEntryDeps = {})',
-  'src/rsi/auto/git-path.ts#resolveWiredGitPath(wired: ReadonlySet<string> = RSI_PRODUCTION_WIRED_CAPS, resolve: () => Promise<string | null> = () => resolveGitPath())',
-  'src/rsi/auto/read/status-keys.ts#autoStatusKeys(a: { autoTable: Record<string, unknown> | undefined; stateDoc: RsiStateDoc; io: IoContext; now: Date; phase?: number; })',
-  'src/rsi/auto/read/status-keys.ts#offAutoKeys(phase: number = BUILT_PHASE)',
-  'src/rsi/hint.ts#RunHintDeps{agentVersion,clockMs,env,home,now,open,phase,probe,random,randomBytes,writeAudit}',
-  'src/rsi/hint.ts#runHint(argv: readonly string[], deps: RunHintDeps = {})',
+const ENTRY_SIGNATURES: Registry = [
+  ['src/rsi/assemble-worker.ts#AssembleWorkerDeps{lock,phase,wired}', 1],
+  ['src/rsi/assemble-worker.ts#assembleWorkerStage(d: AssembleWorkerDeps = {})', 1],
+  [
+    'src/rsi/assemble-write.ts#AssembleWriteDeps{cfg,env,gitPath,gitSpawn,home,io,lock,now,onRepoStep,onRollbackStep,phase,repoPath,storeClock}',
+    1,
+  ],
+  ['src/rsi/assemble-write.ts#assembleWriteAdapters(d: AssembleWriteDeps)', 1],
+  [
+    'src/rsi/assemble-write.ts#consumersFor(wired: ReadonlySet<string> = RSI_PRODUCTION_WIRED_CAPS)',
+    1,
+  ],
+  [
+    'src/rsi/auto-config.ts#isAutoLoopEffective(confirmed: boolean, auto: RsiAutoConfig, phase: number = BUILT_PHASE)',
+    1,
+  ],
+  [
+    'src/rsi/auto/deps-write.ts#productionClearWritePorts(ctx: RsiEarlyContext, opts: { now?: () => Date; phase?: number } = {})',
+    1,
+  ],
+  [
+    'src/rsi/auto/deps-write.ts#productionWritePorts(ctx: RsiEarlyContext, opts: { now?: () => Date; phase?: number } = {})',
+    1,
+  ],
+  ['src/rsi/auto/entry.ts#AutoEntryDeps{now,phase,ports,write}', 1],
+  [
+    'src/rsi/auto/entry.ts#runAutoFamily(family: AutoFamily, ctx: RsiEarlyContext, deps: AutoEntryDeps = {})',
+    1,
+  ],
+  [
+    'src/rsi/auto/git-path.ts#resolveWiredGitPath(wired: ReadonlySet<string> = RSI_PRODUCTION_WIRED_CAPS, resolve: () => Promise<string | null> = () => resolveGitPath())',
+    1,
+  ],
+  [
+    'src/rsi/auto/read/status-keys.ts#autoStatusKeys(a: { autoTable: Record<string, unknown> | undefined; stateDoc: RsiStateDoc; io: IoContext; now: Date; phase?: number; })',
+    1,
+  ],
+  ['src/rsi/auto/read/status-keys.ts#offAutoKeys(phase: number = BUILT_PHASE)', 1],
+  [
+    'src/rsi/hint.ts#RunHintDeps{agentVersion,clockMs,env,home,now,open,phase,probe,random,randomBytes,writeAudit}',
+    1,
+  ],
+  ['src/rsi/hint.ts#runHint(argv: readonly string[], deps: RunHintDeps = {})', 1],
 ];
 /** 登记表 3:入口函数的直接调用点(键 = 文件#函数(实参摘要)) */
-const ENTRY_SITES: readonly string[] = [
-  'src/rsi/assemble-personal.ts#isAutoLoopEffective(true, resolveAutoConfig(c.sctx.config), phase)',
-  'src/rsi/assemble-worker.ts#resolveWiredGitPath()',
-  'src/rsi/assemble-write.ts#consumersFor()',
-  'src/rsi/auto/commands.ts#productionClearWritePorts(ctx)',
-  'src/rsi/auto/commands.ts#productionWritePorts(ctx)',
-  'src/rsi/auto/commands.ts#runAutoFamily(name, ctx, {})',
-  'src/rsi/auto/deps-write.ts#assembleWriteAdapters({phase: opts.phase ?? BUILT_PHASE})',
-  'src/rsi/auto/deps-write.ts#assembleWriteAdapters({phase: opts.phase ?? BUILT_PHASE})',
-  'src/rsi/auto/deps-write.ts#resolveWiredGitPath()',
-  'src/rsi/auto/deps.ts#resolveWiredGitPath()',
-  'src/rsi/auto/read/status-keys.ts#offAutoKeys(phase)',
-  'src/rsi/hint.ts#isAutoLoopEffective(true, resolveAutoConfig(config), deps.phase ?? BUILT_PHASE)',
-  'src/rsi/hint.ts#runHint(ctx.argv, {})',
-  'src/rsi/hook-entry.ts#runHint(shape.rest, {})',
-  'src/rsi/status.ts#autoStatusKeys({})',
-  'src/rsi/status.ts#offAutoKeys()',
-  'src/rsi/worker-entry.ts#assembleWorkerStage()',
+const ENTRY_SITES: Registry = [
+  [
+    'src/rsi/assemble-personal.ts#isAutoLoopEffective(true, resolveAutoConfig(c.sctx.config), phase)',
+    1,
+  ],
+  ['src/rsi/assemble-worker.ts#resolveWiredGitPath()', 1],
+  ['src/rsi/assemble-write.ts#consumersFor()', 1],
+  ['src/rsi/auto/commands.ts#productionClearWritePorts(ctx)', 1],
+  ['src/rsi/auto/commands.ts#productionWritePorts(ctx)', 1],
+  ['src/rsi/auto/commands.ts#runAutoFamily(name, ctx, {})', 1],
+  ['src/rsi/auto/deps-write.ts#assembleWriteAdapters({phase: opts.phase ?? BUILT_PHASE})', 2],
+  ['src/rsi/auto/deps-write.ts#resolveWiredGitPath()', 1],
+  ['src/rsi/auto/deps.ts#resolveWiredGitPath()', 1],
+  ['src/rsi/auto/read/status-keys.ts#offAutoKeys(phase)', 1],
+  [
+    'src/rsi/hint.ts#isAutoLoopEffective(true, resolveAutoConfig(config), deps.phase ?? BUILT_PHASE)',
+    1,
+  ],
+  ['src/rsi/hint.ts#runHint(ctx.argv, {})', 1],
+  ['src/rsi/hook-entry.ts#runHint(shape.rest, {})', 1],
+  ['src/rsi/status.ts#autoStatusKeys({})', 1],
+  ['src/rsi/status.ts#offAutoKeys()', 1],
+  ['src/rsi/worker-entry.ts#assembleWorkerStage()', 1],
 ];
 
 let src: Map<string, string>;
@@ -165,16 +199,31 @@ function mutated(rel: string, from: string, to: string): Sources {
   return m;
 }
 
+const DECL_KEYS = expandRegistry(SEAM_DECLS);
+const SIG_KEYS = expandRegistry(ENTRY_SIGNATURES);
+const SITE_KEYS = expandRegistry(ENTRY_SITES);
+
 describe('M13-8 不可绕:登记表自身', () => {
-  it('三张登记表都没有重复键、且非空(防止清空登记表来「通过」)', () => {
+  it('三张登记表无重复键、次数为正整数、且非空(防止清空登记表来「通过」)', () => {
     for (const reg of [SEAM_DECLS, ENTRY_SIGNATURES, ENTRY_SITES]) {
-      expect(duplicates(reg)).toEqual([]);
+      expect(registryProblems(reg)).toEqual([]);
       expect(reg.length).toBeGreaterThan(0);
     }
+  });
+  it('负例:登记表重复列键 / 次数为 0 / 次数非整数 → 报问题;`duplicates` 找出重复项', () => {
+    expect(
+      registryProblems([
+        ['a', 1],
+        ['a', 1],
+      ]),
+    ).toEqual(['重复键 a']);
+    expect(registryProblems([['b', 0]])).toEqual(['次数非法 b = 0']);
+    expect(registryProblems([['c', 1.5]])).toEqual(['次数非法 c = 1.5']);
     expect(duplicates(['a', 'b', 'a', 'a'])).toEqual(['a']);
+    expect(expandRegistry([['k', 2]])).toEqual(['k', 'k']);
   });
   it('登记表里没有直接设定相位 / 能力集合的字面量(供值封闭对登记文本同样成立)', () => {
-    for (const k of ENTRY_SITES) {
+    for (const k of SITE_KEYS) {
       expect(k, k).not.toMatch(/\b(?:phase|wired): (?:\d|new Set|\[|\{)/);
     }
   });
@@ -182,11 +231,11 @@ describe('M13-8 不可绕:登记表自身', () => {
 
 describe('M13-8 不可绕:缝白名单(AST 枚举 src/ 与登记表逐项相等)', () => {
   it('src/ 里全部相位 / 能力集合承载声明 = 登记表(多一项 / 少一项 / 重复都红)', () => {
-    const d = multisetDiff(seamDecls(src), SEAM_DECLS);
+    const d = multisetDiff(seamDecls(src), DECL_KEYS);
     expect(d).toEqual({ missing: [], extra: [] });
   });
   it('入口函数形参原文与入口依赖接口成员名表 = 登记表', () => {
-    const d = multisetDiff(entrySignatures(src, ENTRY_FNS, ENTRY_IFACES), ENTRY_SIGNATURES);
+    const d = multisetDiff(entrySignatures(src, ENTRY_FNS, ENTRY_IFACES), SIG_KEYS);
     expect(d).toEqual({ missing: [], extra: [] });
   });
 
@@ -196,25 +245,25 @@ describe('M13-8 不可绕:缝白名单(AST 枚举 src/ 与登记表逐项相等)
       '  readonly wired?: ReadonlySet<string>;',
       '  readonly wired?: ReadonlySet<string>;\n  readonly gatePhase?: number;',
     );
-    expect(multisetDiff(seamDecls(m), SEAM_DECLS).extra).toEqual([
+    expect(multisetDiff(seamDecls(m), DECL_KEYS).extra).toEqual([
       'src/rsi/assemble-worker.ts#AssembleWorkerDeps.gatePhase?',
     ]);
-    expect(
-      multisetDiff(entrySignatures(m, ENTRY_FNS, ENTRY_IFACES), ENTRY_SIGNATURES).extra.length,
-    ).toBe(1);
+    expect(multisetDiff(entrySignatures(m, ENTRY_FNS, ENTRY_IFACES), SIG_KEYS).extra.length).toBe(
+      1,
+    );
   });
   it('负例:缝改名成不匹配名字(`phase?` → `ph?`)→ 缝枚举少一项、入口接口成员名表变化(名字规避被接口表兜住)', () => {
     const m = mutated('src/rsi/auto/entry.ts', '  phase?: number;', '  ph?: number;');
-    expect(multisetDiff(seamDecls(m), SEAM_DECLS).missing).toEqual([
+    expect(multisetDiff(seamDecls(m), DECL_KEYS).missing).toEqual([
       'src/rsi/auto/entry.ts#AutoEntryDeps.phase?',
     ]);
-    expect(
-      multisetDiff(entrySignatures(m, ENTRY_FNS, ENTRY_IFACES), ENTRY_SIGNATURES).extra.length,
-    ).toBe(1);
+    expect(multisetDiff(entrySignatures(m, ENTRY_FNS, ENTRY_IFACES), SIG_KEYS).extra.length).toBe(
+      1,
+    );
   });
   it('负例:可选缝改成必填(`phase?: number` → `phase: number`)→ 键变化', () => {
     const m = mutated('src/rsi/hint.ts', '  phase?: number;', '  phase: number;');
-    const d = multisetDiff(seamDecls(m), SEAM_DECLS);
+    const d = multisetDiff(seamDecls(m), DECL_KEYS);
     expect(d.missing).toEqual(['src/rsi/hint.ts#RunHintDeps.phase?']);
     expect(d.extra).toEqual(['src/rsi/hint.ts#RunHintDeps.phase']);
   });
@@ -224,10 +273,10 @@ describe('M13-8 不可绕:缝白名单(AST 枚举 src/ 与登记表逐项相等)
       'export async function assembleWriteAdapters(d: AssembleWriteDeps)',
       'export async function assembleWriteAdapters(d: AssembleWriteDeps, phase: number)',
     );
-    expect(
-      multisetDiff(entrySignatures(m, ENTRY_FNS, ENTRY_IFACES), ENTRY_SIGNATURES).extra.length,
-    ).toBe(1);
-    expect(multisetDiff(seamDecls(m), SEAM_DECLS).extra).toEqual([
+    expect(multisetDiff(entrySignatures(m, ENTRY_FNS, ENTRY_IFACES), SIG_KEYS).extra.length).toBe(
+      1,
+    );
+    expect(multisetDiff(seamDecls(m), DECL_KEYS).extra).toEqual([
       'src/rsi/assemble-write.ts#assembleWriteAdapters.phase',
     ]);
   });
@@ -240,7 +289,7 @@ describe('M13-8 不可绕:入口函数引用与调用点(调用图断言)', () =
   it('直接调用点(含实参摘要)= 登记表;新增 / 改写 / 删除调用点都红', () => {
     const d = multisetDiff(
       entryUses(src, ENTRY_FNS).sites.map((s) => s.key),
-      ENTRY_SITES,
+      SITE_KEYS,
     );
     expect(d).toEqual({ missing: [], extra: [] });
   });
@@ -273,6 +322,7 @@ describe('M13-8 不可绕:入口函数引用与调用点(调用图断言)', () =
         "export { assembleWorkerStage } from './assemble-worker.js';\nexport { runHint };\n",
       ],
       ['src/c.ts', "import * as m from './hint.js';\nm['runHint'](['x']);\n"],
+      ['src/e.ts', "import * as m from './hint.js';\nm[`runHint`](['x']);\n"],
       ['src/d.ts', 'list.map(offAutoKeys);\n'],
     ]);
     const esc = entryUses(fx, ENTRY_FNS).escapes;
@@ -280,6 +330,7 @@ describe('M13-8 不可绕:入口函数引用与调用点(调用图断言)', () =
     expect(esc).toContain('src/b.ts#assembleWorkerStage:re-export');
     expect(esc).toContain('src/b.ts#runHint:re-export');
     expect(esc).toContain('src/c.ts#runHint:string-key');
+    expect(esc).toContain('src/e.ts#runHint:string-key');
     expect(esc).toContain('src/d.ts#offAutoKeys:value(CallExpression)');
   });
   it('负例:生产入口塞字面量(`assembleWorkerStage({ phase: 1 })` / `runHint(..., { phase: 1 })`)→ 调用点登记变化 + 供值不封闭', () => {
@@ -292,7 +343,7 @@ describe('M13-8 不可绕:入口函数引用与调用点(调用图断言)', () =
     expect(
       multisetDiff(
         u.sites.map((s) => s.key),
-        ENTRY_SITES,
+        SITE_KEYS,
       ).extra,
     ).toEqual(['src/rsi/worker-entry.ts#assembleWorkerStage({phase: 1})']);
     expect(supplyViolations(u.sites).length).toBe(1);
@@ -316,7 +367,7 @@ describe('M13-8 不可绕:入口函数引用与调用点(调用图断言)', () =
       expect(
         multisetDiff(
           u.sites.map((s) => s.key),
-          ENTRY_SITES,
+          SITE_KEYS,
         ).extra.length,
         to,
       ).toBe(1);
@@ -341,7 +392,7 @@ describe('M13-8 不可绕:入口函数引用与调用点(调用图断言)', () =
     expect(
       multisetDiff(
         u.sites.map((s) => s.key),
-        ENTRY_SITES,
+        SITE_KEYS,
       ).extra.length,
     ).toBe(1);
     expect(supplyViolations(u.sites).length).toBe(1);

@@ -214,7 +214,10 @@ export function entryUses(sources: Sources, entries: readonly string[]): EntryUs
   for (const [rel, text] of sources) {
     const sf = parse(rel, text);
     visitAll(sf, (n) => {
-      if (ts.isStringLiteral(n) && entries.includes(n.text)) {
+      if (
+        (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n)) &&
+        entries.includes(n.text)
+      ) {
         // import('…').name 之外的字符串键访问:obj['assembleWorkerStage']
         if (ts.isElementAccessExpression(n.parent) && n.parent.argumentExpression === n) {
           escapes.push(`${rel}#${n.text}:string-key`);
@@ -302,6 +305,21 @@ export const ALLOWED_RAW_PHASE_REFS: readonly string[] = [
   `${PHASE_FILE}#RSI_AUTO_PHASE:CallExpression`,
   `${PHASE_FILE}#template:TemplateHead`,
 ].sort();
+
+/** 登记表:键 + 期望出现次数(同一键在源码里合法地出现多次时显式写次数,而不是重复列键) */
+export type Registry = readonly (readonly [key: string, count: number])[];
+
+/** 登记表自身的问题:重复键、次数不是正整数 */
+export function registryProblems(reg: Registry): string[] {
+  const out = duplicates(reg.map(([k]) => k)).map((k) => `重复键 ${k}`);
+  for (const [k, n] of reg) if (!Number.isInteger(n) || n < 1) out.push(`次数非法 ${k} = ${n}`);
+  return out;
+}
+
+/** 按次数展开成多重集清单 */
+export function expandRegistry(reg: Registry): string[] {
+  return reg.flatMap(([k, n]) => Array.from({ length: n }, () => k));
+}
 
 /** 重复键清单(登记表必须唯一键) */
 export function duplicates(keys: readonly string[]): string[] {

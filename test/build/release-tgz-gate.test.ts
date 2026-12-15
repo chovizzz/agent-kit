@@ -386,9 +386,16 @@ describe('M13-8 发布前门禁:相位哨兵 G5(真实产物)', () => {
  * 两个 argv 分支各写独立标记的探针桩:`--version` 分支写 `vMarker` 并打印版本;`rsi auto status --json` 分支写 `sMarker` 并打印 `{auto:{phase}}`。
  * 标记路径初始都不存在:「标记不存在」只在同一桩于无静态违规的对照里确实写出标记时才算证据。
  */
-function twoMarkerStub(sentinel: string, phase: number, vMarker: string, sMarker: string): Buffer {
+function twoMarkerStub(
+  sentinel: string | undefined,
+  phase: number,
+  vMarker: string,
+  sMarker: string,
+): Buffer {
+  const sentinelLine =
+    sentinel === undefined ? '' : `const S = ${JSON.stringify(lit(sentinel))};\n`;
   return Buffer.from(
-    `#!/usr/bin/env node\nimport { writeFileSync } from 'node:fs';\nconst S = ${JSON.stringify(lit(sentinel))};\n` +
+    `#!/usr/bin/env node\nimport { writeFileSync } from 'node:fs';\n${sentinelLine}` +
       `if (JSON.stringify(process.argv.slice(2)) === ${JSON.stringify(JSON.stringify(['rsi', 'auto', 'status', '--json']))}) { writeFileSync(${JSON.stringify(sMarker)}, '1'); console.log(${JSON.stringify(JSON.stringify({ auto: { phase } }))}); process.exit(0); }\n` +
       `writeFileSync(${JSON.stringify(vMarker)}, '1');\nconsole.log(${JSON.stringify(real.version)});\n`,
   );
@@ -400,7 +407,7 @@ const freshMarkers = (): { v: string; s: string } => {
 };
 /** 把 dist/cli.js 换成两标记桩(抹掉真哨兵,桩自带 `sentinel`) */
 const withStub =
-  (sentinel: string, phase: number, m: { v: string; s: string }) =>
+  (sentinel: string | undefined, phase: number, m: { v: string; s: string }) =>
   (f: EditableFile[]): void => {
     rewriteSentinels(f, () => 'cleared');
     setBin(f, (b) => (b.bytes = twoMarkerStub(sentinel, phase, m.v, m.s)));
@@ -449,11 +456,18 @@ describe('M13-8 发布前门禁:静态违规已拒绝时零探针(--version 与 
     });
   }
 
-  const phaseCases: [string, number, (f: EditableFile[]) => void, string][] = [
+  /** 哨兵缺失 / 非法同样是静态违规:缺失与「运行期取数失败」同报 REL_PHASE_UNREADABLE,只有零标记才能证明没有先跑探针 */
+  const phaseCases: [
+    string,
+    number,
+    (f: EditableFile[], m: { v: string; s: string }) => void,
+    string,
+  ][] = [
     [
       '哨兵多个(另一 chunk 再塞一个)→ REL_PHASE_MULTI',
       2,
-      (f) => {
+      (f, m) => {
+        withStub('2', 2, m)(f);
         const other = f.find((x) => isDistJs(x.path) && x.path !== 'dist/cli.js');
         expect(other).toBeDefined();
         if (other !== undefined)
@@ -461,15 +475,24 @@ describe('M13-8 发布前门禁:静态违规已拒绝时零探针(--version 与 
       },
       'REL_PHASE_MULTI',
     ],
-    ['哨兵 2 与构建期 3 不一致 → REL_PHASE_MISMATCH', 3, () => undefined, 'REL_PHASE_MISMATCH'],
+    [
+      '哨兵 2 与构建期 3 不一致 → REL_PHASE_MISMATCH',
+      3,
+      (f, m) => withStub('2', 2, m)(f),
+      'REL_PHASE_MISMATCH',
+    ],
+    [
+      '哨兵缺失(桩里没有哨兵)→ REL_PHASE_UNREADABLE',
+      2,
+      (f, m) => withStub(undefined, 2, m)(f),
+      'REL_PHASE_UNREADABLE',
+    ],
+    ['哨兵非法(01)→ REL_PHASE_INVALID', 2, (f, m) => withStub('01', 2, m)(f), 'REL_PHASE_INVALID'],
   ];
-  for (const [name, buildPhase, extra, code] of phaseCases) {
+  for (const [name, buildPhase, edit, code] of phaseCases) {
     it(`静态相位违规 ${name}:不启动任何包内探针`, async () => {
       const m = freshMarkers();
-      const g = await gateAt(buildPhase, (f) => {
-        withStub('2', 2, m)(f);
-        extra(f);
-      });
+      const g = await gateAt(buildPhase, (f) => edit(f, m));
       expect(g.code).toBe(1);
       expect(codes(g)).toEqual([code]);
       expect(await exists(m.v)).toBe(false);
@@ -524,62 +547,71 @@ describe('M13-8 发布前门禁:探针入口 = package.json 声明的 bin.agent-
     doc['bin'] = { 'agent-kit': entry };
     pj.bytes = Buffer.from(`${JSON.stringify(doc, null, 2)}\n`);
   };
-  /** dist/cli.js 被执行就写 `oldMarker`(并打印错误版本);声明入口 `ALT` 是正常的两标记桩 */
+  /**
+   * 声明入口 `ALT` 是正常的两标记桩;固定入口 `dist/cli.js` 也是两标记桩(`oldWrong` 时 `--version` 打印错误版本)。
+   * 旧入口的 status 标记 `old.s` 只在有人对它跑 `rsi auto status --json` 时才会出现。
+   */
   const altWorld = (
     f: EditableFile[],
     sentinel: string,
     phase: number,
     m: { v: string; s: string },
-    oldMarker: string,
+    old: { v: string; s: string },
+    oldWrong = false,
   ): void => {
     rewriteSentinels(f, () => 'cleared');
-    setBin(
-      f,
-      (b) =>
-        (b.bytes = Buffer.from(
-          `#!/usr/bin/env node\nimport { writeFileSync } from 'node:fs';\nwriteFileSync(${JSON.stringify(oldMarker)}, '1');\nconsole.log('9.9.9');\n`,
-        )),
-    );
+    setBin(f, (b) => {
+      const stub = twoMarkerStub(undefined, phase, old.v, old.s);
+      b.bytes = oldWrong ? Buffer.from(stub.toString('utf8').replace(real.version, '9.9.9')) : stub;
+    });
     f.push({ path: ALT, bytes: twoMarkerStub(sentinel, phase, m.v, m.s), mode: 0o755 });
     declare(f, ALT);
   };
 
-  it('声明入口 ≠ dist/cli.js:--version 与 status 两个探针都走声明入口,旧入口一次都不执行', async () => {
+  it('声明入口 ≠ dist/cli.js:status 探针只走声明入口;--version 两个入口各跑一次(固定路径的旧检查保留)', async () => {
     const m = freshMarkers();
-    const oldMarker = path.join(real.sb.home, `old-entry-${++markerN}`);
-    const g = await gateAt(2, (f) => altWorld(f, '2', 2, m, oldMarker));
+    const old = freshMarkers();
+    const g = await gateAt(2, (f) => altWorld(f, '2', 2, m, old));
     expect(g.err).toBe('');
     expect(g.code).toBe(0);
     expect(await exists(m.v)).toBe(true);
     expect(await exists(m.s)).toBe(true);
-    expect(await exists(oldMarker)).toBe(false);
+    expect(await exists(old.v)).toBe(true);
+    expect(await exists(old.s)).toBe(false);
+  });
+
+  it('声明入口通过、固定入口 dist/cli.js 的 --version 打印错误版本 → 整包拒绝(REL_VERSION_RUN):入口迁移不能让旧路径的检查消失', async () => {
+    const m = freshMarkers();
+    const old = freshMarkers();
+    const g = await gateAt(2, (f) => altWorld(f, '2', 2, m, old, true));
+    expect(g.code).toBe(1);
+    expect(codes(g)).toEqual(['REL_VERSION_RUN']);
+    expect(g.err).toContain('node dist/cli.js --version');
+    expect(await exists(old.v)).toBe(true);
   });
 
   it('声明入口指向包里不存在的文件:REL_SMOKE,不启动任何探针(旧入口也不被当作回退去执行)', async () => {
     const m = freshMarkers();
-    const oldMarker = path.join(real.sb.home, `old-entry-${++markerN}`);
+    const old = freshMarkers();
     const g = await gateAt(2, (f) => {
-      altWorld(f, '2', 2, m, oldMarker);
+      altWorld(f, '2', 2, m, old);
       declare(f, 'dist/not-there.js');
     });
     expect(g.code).toBe(1);
     expect(codes(g)).toContain('REL_SMOKE');
-    expect(await exists(m.v)).toBe(false);
-    expect(await exists(m.s)).toBe(false);
-    expect(await exists(oldMarker)).toBe(false);
+    for (const k of [m.v, m.s, old.v, old.s]) expect(await exists(k)).toBe(false);
   });
 
-  it('0755 检查仍只看 dist/cli.js(不放宽):声明入口是 0755 但 dist/cli.js 是 0644 → REL_BIN_MODE', async () => {
+  it('0755 检查仍只看 dist/cli.js(不放宽):声明入口是 0755 但 dist/cli.js 是 0644 → REL_BIN_MODE,零探针', async () => {
     const m = freshMarkers();
-    const oldMarker = path.join(real.sb.home, `old-entry-${++markerN}`);
+    const old = freshMarkers();
     const g = await gateAt(2, (f) => {
-      altWorld(f, '2', 2, m, oldMarker);
+      altWorld(f, '2', 2, m, old);
       setBin(f, (b) => (b.mode = 0o644));
     });
     expect(g.code).toBe(1);
     expect(codes(g)).toEqual(['REL_BIN_MODE']);
-    expect(await exists(m.v)).toBe(false);
-    expect(await exists(oldMarker)).toBe(false);
+    for (const k of [m.v, m.s, old.v, old.s]) expect(await exists(k)).toBe(false);
   });
 });
 
