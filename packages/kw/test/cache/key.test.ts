@@ -55,6 +55,25 @@ const run: ExtractRun = {
   endpoint: 'https://gw.example/v1',
 };
 
+describe('S5.0 抽取缓存键与协议(CONTRACT §19.11)', () => {
+  it('缺省协议的键与旧版逐字节相同(协议键只在 responses 时出现)', () => {
+    const k = extractCacheKey(base);
+    expect(extractCacheKey({ ...base, protocol: undefined })).toBe(k);
+    expect(buildExtractKey(chunk('x'), run)).toBe(
+      buildExtractKey(chunk('x'), { ...run, protocol: undefined }),
+    );
+  });
+  it('responses 与缺省的键不同(切协议不共享缓存条目);同协议同键', () => {
+    const k = extractCacheKey(base);
+    const kr = extractCacheKey({ ...base, protocol: 'responses' });
+    expect(kr).not.toBe(k);
+    expect(extractCacheKey({ ...base, protocol: 'responses' })).toBe(kr);
+    expect(buildExtractKey(chunk('x'), { ...run, protocol: 'responses' })).not.toBe(
+      buildExtractKey(chunk('x'), run),
+    );
+  });
+});
+
 describe('buildExtractKey:常量版本与目的地规范化(M-CACHE-KEY-VERSIONS / M-CACHE-KEY-MODEL)', () => {
   it('等于用常量版本 + 目的地规范化摘要手算的键', () => {
     const want = extractCacheKey({

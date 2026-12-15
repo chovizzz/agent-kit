@@ -1,5 +1,6 @@
 import { claudeApiCodec } from '../../src/adapters/wire-claude-api.js';
 import { gatewayCodec } from '../../src/adapters/wire-gateway.js';
+import { gatewayResponsesCodec } from '../../src/adapters/wire-gateway-responses.js';
 import type { Vendor } from './wire-suite.js';
 
 /**
@@ -113,6 +114,89 @@ export const claudeVendor: Vendor = {
     return {
       system: o.system,
       user: (o.messages[0] as { content: string }).content,
+      model: o.model,
+      temperature: o.temperature,
+      stream: o.stream,
+    };
+  },
+};
+
+/**
+ * gateway + responses 协议 = OpenAI Responses API。字段来源(官方 SDK 类型定义 5.16.0,本机核对;**未联网对照官网文档页**):
+ *  - 请求:POST 相对路径 /responses;model / input(字符串)/ instructions / max_output_tokens / temperature / stream。
+ *  - 响应:object='response';status ∈ completed | failed | in_progress | cancelled | queued | incomplete;
+ *    incomplete_details.reason ∈ max_output_tokens | content_filter;output[] 项 type=message(content[] 块 output_text{text} | refusal{refusal})
+ *    或 reasoning 等其它项;usage.{input_tokens, output_tokens, total_tokens}。
+ */
+export const rUsage = (i: number, o: number): Record<string, unknown> => ({
+  input_tokens: i,
+  input_tokens_details: { cached_tokens: 0 },
+  output_tokens: o,
+  output_tokens_details: { reasoning_tokens: 0 },
+  total_tokens: i + o,
+});
+export const rMessage = (content: unknown): Record<string, unknown> => ({
+  id: 'msg_x',
+  type: 'message',
+  role: 'assistant',
+  status: 'completed',
+  content,
+});
+export const rText = (t: unknown): Record<string, unknown> => ({
+  type: 'output_text',
+  text: t,
+  annotations: [],
+});
+export const rBody = (
+  output: unknown,
+  status: unknown,
+  u?: Record<string, unknown>,
+  incomplete: unknown = null,
+): Record<string, unknown> => ({
+  id: 'resp_x',
+  object: 'response',
+  created_at: 1,
+  status,
+  error: null,
+  incomplete_details: incomplete,
+  model: 'm-test',
+  output,
+  ...(u === undefined ? {} : { usage: u }),
+});
+
+export const responsesVendor: Vendor = {
+  name: 'gateway + responses(OpenAI Responses)',
+  codec: gatewayResponsesCodec,
+  path: '/responses',
+  auth: (k) => ({ name: 'authorization', value: `Bearer ${k}` }),
+  maxTokensKey: 'max_output_tokens',
+  inKey: 'input_tokens',
+  outKey: 'output_tokens',
+  usage: rUsage,
+  ok: (t, u) => rBody([rMessage([rText(t)])], 'completed', u),
+  refusal: (u) =>
+    rBody([rMessage([{ type: 'refusal', refusal: 'I cannot help with that.' }])], 'completed', u),
+  truncated: (u) =>
+    rBody([rMessage([rText('partial')])], 'incomplete', u, { reason: 'max_output_tokens' }),
+  foreignStop: () =>
+    rBody(
+      [{ id: 'fc_x', type: 'function_call', call_id: 'c', name: 'f', arguments: '{}' }],
+      'completed',
+      rUsage(1, 1),
+    ),
+  noText: () => rBody([], 'completed', rUsage(1, 1)),
+  readReq: (b) => {
+    const o = b as {
+      model: unknown;
+      temperature: unknown;
+      stream: unknown;
+      input: unknown;
+      instructions?: string;
+    };
+    if (typeof o.input !== 'string') throw new Error('input 形状不符');
+    return {
+      system: o.instructions,
+      user: o.input,
       model: o.model,
       temperature: o.temperature,
       stream: o.stream,

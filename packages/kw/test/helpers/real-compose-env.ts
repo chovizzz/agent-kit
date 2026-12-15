@@ -12,8 +12,8 @@ import { makeBudgetEnv } from './budget-env.js';
 import type { BudgetEnv } from './budget-env.js';
 import { cliEnv } from './cli-env.js';
 import type { CliEnv } from './cli-env.js';
-import { KEY } from './http-adapter-env.js';
-import type { Kind } from './http-adapter-env.js';
+import { KEY, adapterOf } from './http-adapter-env.js';
+import type { Variant } from './http-adapter-env.js';
 
 /** S2.3:经组合根(approveAndConstruct)装配真适配器,再接真 BudgetGate + ModelPipeline;env 可在构建前后被改(现取语义)。 */
 // 配置行运行时拼装:源码里不出现「键名 + 冒号 + 值」的字面赋值形态(A10 全量脱敏扫描)。
@@ -24,12 +24,13 @@ export type Counts = { transports: number; factories: number };
 
 export async function realCfg(
   e: CliEnv,
-  kind: Kind,
+  variant: Variant,
   endpoint: string,
   over: { approvals?: ValidatedConfig['egress']['approvals']; corpus?: 'fixture' | 'real' } = {},
 ): Promise<ValidatedConfig> {
   const r = await e.run(['init', '--name', 'demo', '--fixture']);
   if (r.code !== 0) throw new Error(`init failed: ${r.err}`);
+  const kind = adapterOf(variant);
   const cfg = await e.cfg();
   const cats = categoriesOf(cfg);
   const approvals =
@@ -54,6 +55,7 @@ export async function realCfg(
     model: {
       ...model,
       adapter: kind,
+      ...(variant === 'gateway-responses' ? { protocol: 'responses' as const } : {}),
       endpoint_env: 'KW_TEST_ENDPOINT',
       api_key_env: KEYENV,
       account: 'acct',
@@ -74,7 +76,7 @@ export type RealCompose = {
 
 export function installSeams(
   cli: CliEnv,
-  kind: Kind,
+  variant: Variant,
   counts: Counts,
   transport?: HttpTransport,
 ): void {
@@ -83,6 +85,7 @@ export function installSeams(
     counts.transports++;
     return transport ?? createHttpTransport(o);
   };
+  const kind = adapterOf(variant);
   const real = httpAdapterFactories[kind];
   const wrapped: HttpAdapterFactory = (d) => {
     counts.factories++;
@@ -92,7 +95,7 @@ export function installSeams(
 }
 
 export async function composeReal(
-  kind: Kind,
+  kind: Variant,
   endpoint: string,
   o: {
     approvalEndpoint?: string;

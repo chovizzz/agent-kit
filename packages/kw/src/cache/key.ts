@@ -15,6 +15,8 @@ export type ExtractKeyInput = {
   temperature: number;
   max_output_tokens: number;
   destination_sha256: string;
+  /** CONTRACT §19.11:仅 responses 时进键;缺省不含该键(旧键逐字节不变)。 */
+  protocol?: 'responses' | undefined;
 };
 
 /** 显式逐项取值:多传的字段(账号 / 凭据 / 原始端点)不会混进键。 */
@@ -42,6 +44,7 @@ export type ExtractRun = {
   temperature: number;
   max_output_tokens: number;
   endpoint: string;
+  protocol?: 'responses' | undefined;
 };
 
 /**
