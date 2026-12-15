@@ -94,17 +94,46 @@ export function gitSubcommandOf(args: readonly string[]): string | null {
   return null;
 }
 
-/** 越界参数:在**触发真实 spawn 之前**拒绝(只允许本地 git 操作;不允许 shell、外部命令钩子、非本地 URL)。 */
+/** `git config` 只允许演练需要的两个键(源仓库开放部分克隆过滤)。 */
+const GIT_DRILL_CONFIG_KEYS = new Set(['uploadpack.allowFilter', 'uploadpack.allowAnySHA1InWant']);
+/** 允许的 `-c`(只有适配器自己带的禁传输配置;演练不替被测适配器补禁网配置,只放行它自己给出的)。 */
+const GIT_DRILL_C_VALUES = new Set(['protocol.allow=never']);
+
+/**
+ * 正向放行:在**触发真实 spawn 之前**拒绝一切不在白名单内的调用。
+ * - 只允许 `git`;子命令须在白名单内;前置 `-c` 只放行 `protocol.allow=never`;
+ * - `clone` 只放行固定形状 `clone -q --no-checkout --filter=blob:none file://<绝对路径> <目标>`(源只能是 `file://` 本地仓库,目标不含 `:`);
+ * - `config` 只允许两个 uploadpack 键;其余子命令不允许 `--upload-pack` / `--receive-pack` / `--exec*` / `--ssh` / `--template` 等会启动外部程序的选项。
+ */
 export function assertGitDrillArgs(file: string, args: readonly string[]): void {
   if (file !== 'git') throw new Error('spawnGitForDrill: only git is allowed');
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === '-c' && !GIT_DRILL_C_VALUES.has(args[i + 1] ?? '')) {
+      throw new Error('spawnGitForDrill: -c value not allowed');
+    }
+    if (args[i] === '-c') i++;
+  }
   const sub = gitSubcommandOf(args);
   if (sub === null || !GIT_DRILL_SUBCOMMANDS.has(sub))
     throw new Error(`spawnGitForDrill: subcommand not allowed: ${String(sub)}`);
-  for (const a of args) {
-    if (/^--(upload-pack|receive-pack|exec|exec-path|ssh|template)/.test(a))
+  const rest = args.slice(args.indexOf(sub) + 1);
+  if (sub === 'clone') {
+    const ok =
+      rest.length === 5 &&
+      rest[0] === '-q' &&
+      rest[1] === '--no-checkout' &&
+      rest[2] === '--filter=blob:none' &&
+      (rest[3] as string).startsWith('file:///') &&
+      !(rest[4] as string).includes(':');
+    if (!ok) throw new Error('spawnGitForDrill: clone shape not allowed');
+    return;
+  }
+  if (sub === 'config' && !GIT_DRILL_CONFIG_KEYS.has(rest[0] ?? ''))
+    throw new Error('spawnGitForDrill: config key not allowed');
+  for (const a of rest) {
+    if (/^--(upload-pack|receive-pack|exec|ssh|template|git-dir|work-tree|config)/.test(a))
       throw new Error('spawnGitForDrill: option not allowed');
-    if (a.includes('://') && !a.startsWith('file://'))
-      throw new Error('spawnGitForDrill: non-local url');
+    if (a.includes('://')) throw new Error('spawnGitForDrill: url not allowed');
   }
 }
 

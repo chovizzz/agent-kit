@@ -112,31 +112,31 @@ const reasonOf = async (p: Promise<unknown>): Promise<string> => {
 };
 
 describe('真 git 演练(临时仓库)', () => {
-  it('受限 spawn:只放行 git + 本地子命令;越界在 spawn 之前抛错', () => {
+  it('受限 spawn:正向放行本地子命令与固定形状的 clone;越界在 spawn 之前抛错', () => {
     const remote = ['https:', '', 'example.invalid', 'r'].join('/');
     expect(() => spawnGitForDrill('node', ['-e', '0'])).toThrow('only git');
     for (const args of [
       ['push', 'origin'],
       ['fetch'],
       ['clone', remote, 'x'],
+      ['clone', '-q', '--no-checkout', '--filter=blob:none', '/local/path', 'y'],
+      ['clone', '-q', '--no-checkout', '--filter=blob:none', 'host:path', 'y'],
       ['clone', '--upload-pack=/bin/sh', 'file:///x', 'y'],
       ['--exec-path=/tmp/x', 'init'],
-      ['-c', 'core.sshCommand=x', 'ls-remote'],
+      ['-c', 'core.sshCommand=x', 'init'],
+      ['-c', 'core.hooksPath=/x', 'commit', '-m', 'm'],
+      ['config', 'core.hooksPath', '/x'],
+      ['init', '--template=/x'],
       [],
     ])
       expect(() => assertGitDrillArgs('git', args), args.join(' ')).toThrow();
-    expect(() => assertGitDrillArgs('git', ['clone', '-q', 'file:///x', 'y'])).not.toThrow();
-    expect(() =>
-      assertGitDrillArgs('git', [
-        '-c',
-        'protocol.allow=never',
-        '--git-dir',
-        '/g',
-        'cat-file',
-        'blob',
-        'x',
-      ]),
-    ).not.toThrow();
+    for (const args of [
+      ['clone', '-q', '--no-checkout', '--filter=blob:none', 'file:///x', 'y'],
+      ['config', 'uploadpack.allowFilter', 'true'],
+      ['-c', 'protocol.allow=never', '--git-dir', '/g', 'cat-file', 'blob', 'x'],
+      ['commit', '-q', '-m', 'A'],
+    ])
+      expect(() => assertGitDrillArgs('git', args), args.join(' ')).not.toThrow();
     expect(gitSubcommandOf(['-c', 'a=b', '--git-dir', '/g', 'cat-file'])).toBe('cat-file');
     expect(gitSubcommandOf([])).toBeNull();
   });

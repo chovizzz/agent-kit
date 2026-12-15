@@ -30,7 +30,7 @@ export type FakeRepo = {
   commit: string;
   git: GitObjects;
   /** 每次 readObject 的 (type, oid) 记录。 */
-  reads: Array<{ type: GitObjectType; oid: string }>;
+  reads: Array<{ type: GitObjectType; oid: string; max: number }>;
   objects: Map<string, { type: GitObjectType; bytes: Uint8Array }>;
   /** 路径 -> blob 对象号(仅 blob / 符号链接条目)。 */
   oidOf: Map<string, string>;
@@ -105,7 +105,7 @@ export function buildRepo(entries: readonly FakeEntry[]): FakeRepo {
   const reads: FakeRepo['reads'] = [];
   const git: GitObjects = {
     readObject(type, oid, maxBytes) {
-      reads.push({ type, oid });
+      reads.push({ type, oid, max: maxBytes });
       const f = fails.get(oid);
       if (f !== undefined) return Promise.reject(new GitObjectError(f));
       const o = objects.get(oid);

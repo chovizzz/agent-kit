@@ -23,7 +23,12 @@ const LOCK_MAX = 64 * 1024;
 type Walked = { files: string[]; dirs: string[] };
 
 /** 枚举语料根(只经目录句柄;句柄身份与 lstat 核对;任何非 file / dir 的条目 -> entry_kind)。 */
-async function walk(fs: FsPort, root: string): Promise<Walked> {
+async function walk(
+  fs: FsPort,
+  root: string,
+  wantFiles: ReadonlySet<string>,
+  wantDirs: ReadonlySet<string>,
+): Promise<Walked> {
   const out: Walked = { files: [], dirs: [] };
   const rec = async (abs: string, rel: string): Promise<void> => {
     const st = await fs.lstat(abs);
@@ -38,11 +43,16 @@ async function walk(fs: FsPort, root: string): Promise<Walked> {
     }
     for (const e of entries) {
       const r = rel === '' ? e.name : `${rel}/${e.name}`;
+      if (e.kind !== 'dir' && e.kind !== 'file') throw gate('entry_kind');
+      // 期望集合在遍历前已由已校验的锁确定:意外的条目立即拒,不进入(不 opendir)意外的子树
       if (e.kind === 'dir') {
+        if (!wantDirs.has(r)) throw gate('files_mismatch');
         out.dirs.push(r);
         await rec(`${abs}/${e.name}`, r);
-      } else if (e.kind === 'file') out.files.push(r);
-      else throw gate('entry_kind');
+      } else {
+        if (!wantFiles.has(r)) throw gate('files_mismatch');
+        out.files.push(r);
+      }
     }
   };
   await rec(root, '');
@@ -67,7 +77,12 @@ export async function verifyCorpusDir(d: {
   const lock = parseLock(d.lockBytes, d.pin);
   let w: Walked;
   try {
-    w = await walk(d.fs, d.corpusRoot);
+    w = await walk(
+      d.fs,
+      d.corpusRoot,
+      new Set(lock.files.map((f) => f.path)),
+      new Set(parentsOf(lock.files.map((f) => f.path))),
+    );
   } catch (e) {
     if (e instanceof FsNotFoundError) throw gate('files_mismatch');
     throw e;

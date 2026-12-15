@@ -36,9 +36,11 @@ export async function readVerified(
     throw e;
   }
   if (bytes.length > max) throw gate('too_large');
+  // 复制到本模块独占的缓冲区:校验、落盘、算摘要都用这一份,端口之后复用 / 改写它自己的缓冲区也影响不到
+  const own = Uint8Array.from(bytes);
   // MUTATION-ANCHOR: M-RC-EXPORT-OID-VERIFY
-  if (gitOid(type, bytes) !== oid) throw gate('object');
-  return bytes;
+  if (gitOid(type, own) !== oid) throw gate('object');
+  return own;
 }
 
 export function parseCommitTree(bytes: Uint8Array): string {

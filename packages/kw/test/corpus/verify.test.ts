@@ -35,6 +35,30 @@ describe('verifyExportDir:导出目录与锁精确相等', () => {
       expect(new TextDecoder().decode(v.files.get(p))).toBe(standardContent(p));
     expect(env.mem.openHandleCount()).toBe(0);
   });
+  it('意外的目录立即拒且不被进入(不 opendir);导出根多出文件 / 空目录 -> files_mismatch', async () => {
+    const { env, pin } = await exported();
+    env.mem.writeFile(`${OUT}/corpus/zzz/deep/x.md`, 'x');
+    const opened: string[] = [];
+    const fs: FsPort = new Proxy(env.mem, {
+      get(t, k, r) {
+        if (k === 'opendir')
+          return (p: string) => {
+            opened.push(p);
+            return t.opendir(p);
+          };
+        const v = Reflect.get(t, k, r) as unknown;
+        return typeof v === 'function' ? (v as (...a: unknown[]) => unknown).bind(t) : v;
+      },
+    });
+    expect(await reasonOf(verifyExportDir({ fs, outDir: OUT, pin }))).toBe('files_mismatch');
+    expect(opened.some((p) => p.includes('/zzz'))).toBe(false);
+    for (const extra of ['stray.txt', 'emptydir/']) {
+      const x = await exported();
+      if (extra.endsWith('/')) x.env.mem.mkdirp(`${OUT}/${extra.slice(0, -1)}`);
+      else x.env.mem.writeFile(`${OUT}/${extra}`, 'x');
+      expect(await reasonOf(check(x.env, x.pin)), extra).toBe('files_mismatch');
+    }
+  });
   it('读取行为:成功时每个语料文件恰打开一次;坏 pin 时不打开任何语料文件;FIFO 路径绝不被打开', async () => {
     const mk = (mem: FsPort): { fs: FsPort; opened: string[] } => {
       const opened: string[] = [];

@@ -137,11 +137,35 @@ describe('exportCorpus:独立基准与预算', () => {
     expect(env.snapshot()).toBe(snap);
     expect(env.fault.trace).toEqual([]);
     // 每次读取的上限 = min(单文件上限, 剩余总预算):第 9 个文件只被允许读 0 字节
-    expect(repo.reads.filter((x) => x.type === 'blob')).toHaveLength(9);
+    const blobReads = repo.reads.filter((x) => x.type === 'blob');
+    expect(blobReads).toHaveLength(9);
+    expect(blobReads.map((x) => x.max)).toEqual([...Array(8).fill(256 * 1024), 0]);
+  });
+  it('端口复用同一缓冲区:导出字节与锁都来自校验时的副本(不被后续读取改写)', async () => {
+    const env = exportEnv();
+    const shared = new Uint8Array(512 * 1024);
+    const real = env.repo.git;
+    const git = {
+      async readObject(type: 'commit' | 'tree' | 'blob', oid: string, max: number) {
+        const b = await real.readObject(type, oid, max);
+        shared.set(b);
+        return shared.subarray(0, b.length);
+      },
+    };
+    const r = await exportCorpus({ git, fs: env.fault, guard: env.guard }, env.input());
+    for (const p of KW5_WHITELIST_V1)
+      expect(env.mem.readBytes(`${OUT}/corpus/${p}`)).toEqual(
+        new TextEncoder().encode(standardContent(p)),
+      );
+    expect(r.fileCount).toBe(13);
   });
   it('暂存名字空间保留:--out 叶子落在 .kw-export-*(含大小写别名)-> out_location,零写入', async () => {
     const env = exportEnv();
-    for (const outDir of ['/safe/.kw-export-n0nce0000001', '/safe/.KW-EXPORT-x']) {
+    for (const outDir of [
+      '/safe/.kw-export-n0nce0000001',
+      '/safe/.KW-EXPORT-x',
+      '/safe/.kw-export-n0nce0000001/nested',
+    ]) {
       const snap = env.snapshot();
       expect(gate(await failure(env.run({ outDir }))), outDir).toBe('out_location');
       expect(env.snapshot(), outDir).toBe(snap);
@@ -468,7 +492,8 @@ describe('exportCorpus:发布边界(失败 / 崩溃 / 并发)', () => {
         (x: unknown) => x,
       );
       expect(crash instanceof CrashError, `n=${n}`).toBe(true);
-      expect((crash as CrashError).at, `n=${n}`).toBe(n);
+      // 崩溃点本身是 n;个别路径上 `finally` 里的 close 在「已死」的 fs 上再抛(at = -1),属同一次崩溃的级联
+      expect([n, -1], `n=${n}`).toContain((crash as CrashError).at);
       if (env.mem.exists(OUT)) {
         // 只有最后的 rename 之后 out 才可见,此时内容必完整
         expect(env.mem.list(OUT), `n=${n}`).toEqual([
