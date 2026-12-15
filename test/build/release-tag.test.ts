@@ -481,10 +481,26 @@ describe('M13-8 release-tag:成功路径与 tag 写入', () => {
     expect(r0.calls).toContain('gate.run');
     noSide(r0.calls);
   });
-  it('dryRun 只认严格 true:truthy 字符串 / 1 不算 dry-run(照常打 tag),缺省也照常', async () => {
-    const r0 = rig();
-    const r = await go(r0, { dryRun: 'yes' as never });
-    expect(r.tagged).toBe(true);
+  it('dryRun 显式给了非布尔值(字符串 / 数字 / null)→ TAG_BAD_OPTION,且零 createTag / pushTag / deleteLocalTag(不悄悄降级为真打 tag)', async () => {
+    for (const bad of ['yes', 1, 0, null, '', 'true', {}]) {
+      const r0 = rig();
+      const r = await go(r0, { dryRun: bad as never });
+      expect(r.code, String(bad)).toBe('TAG_BAD_OPTION');
+      expect(r).toMatchObject({ ok: false });
+      noSide(r0.calls);
+      expect(r0.calls, String(bad)).toEqual([]); // 在任何核对 / 端口调用之前就拒
+    }
+  });
+  it('dryRun 省略(含显式 undefined / false)= 默认,照常打 tag;true 零写入', async () => {
+    const omitted = rig();
+    expect((await go(omitted)).tagged).toBe(true);
+    const undef = rig();
+    expect((await go(undef, { dryRun: undefined })).tagged).toBe(true);
+    const explicitFalse = rig();
+    expect((await go(explicitFalse, { dryRun: false })).tagged).toBe(true);
+    const dry = rig();
+    expect(await go(dry, { dryRun: true })).toMatchObject({ ok: true, tagged: false });
+    noSide(dry.calls);
   });
   it('createTag 抛 → TAG_CREATE_FAILED;不 push;不回滚(没有建出东西)', async () => {
     const r0 = rig({
@@ -506,6 +522,7 @@ describe('M13-8 release-tag:成功路径与 tag 写入', () => {
       const r = await go(r0);
       expect(r.code).toBe('TAG_CREATE_FAILED');
       expect(r0.calls).not.toContain('git.pushTag');
+      expect(r0.calls, String(v)).not.toContain('git.deleteLocalTag'); // 没拿到对象 id,就没有可以条件删除的东西
     }
   });
   it('pushTag 抛 → 只回滚本地(deleteLocalTag(tag, 本次对象 id)一次)→ TAG_PUSH_FAILED,诊断写明远端结果未知;不重试 push', async () => {
@@ -600,6 +617,7 @@ describe('M13-8 release-tag:成功路径与 tag 写入', () => {
       'TAG_PUSH_FAILED',
       'TAG_ROLLBACK_FAILED',
       'TAG_URL_REWRITE',
+      'TAG_BAD_OPTION',
       'TAG_INTERNAL',
     ];
     for (const c of must) expect(TAG_CODES, c).toContain(c);
@@ -708,7 +726,7 @@ describe('M13-8 release-tag:scrubEnv', () => {
   it('垃圾入参 → 空表,不抛', () => {
     for (const bad of [undefined, null, 3, 'x']) expect(scrubEnv(bad)).toEqual({});
   });
-  it('实际组装边界:带哨兵令牌与 SSH_AUTH_SOCK 的 parentEnv 走 createLocalPorts,假执行器记录的子进程环境里没有任何令牌(git / worktree 只多 SSH_AUTH_SOCK,闸一个都没有)', () => {
+  it('实际组装边界:同一个 createLocalPorts 跑到闸 passed,每条子进程记录逐条按白名单断言(未分类记录直接失败;git 记录必带 SSH_AUTH_SOCK,闸记录一个令牌都没有)', () => {
     const sentinel = 'sentinel-value-9f3a';
     const parentEnv: Record<string, string> = {
       PATH: '/bin',
@@ -724,44 +742,61 @@ describe('M13-8 release-tag:scrubEnv', () => {
       env: Record<string, string>;
     }
     const rec: Rec[] = [];
+    const DIG = 'e'.repeat(64);
     const ok = (stdout = ''): ExecResult => ({ status: 0, signal: null, stdout, stderr: '' });
     const exec: Exec = (cmd, args, o) => {
       rec.push({ cmd, args: [...args], cwd: o.cwd, env: o.env });
+      if (cmd === 'git' && args[0] === 'config' && args[1] === '-z')
+        return ok('https://example.invalid/r.git\0');
       if (cmd === 'git' && args[0] === 'config') return { ...ok(), status: 1 };
+      if (cmd === 'git' && args[0] === 'rev-parse' && args[1] === '--git-path')
+        return ok(`.git/${String(args[2])}\n`);
       if (cmd === 'git' && args[0] === 'remote' && args[1] === 'get-url')
         return ok('https://example.invalid/r.git\n');
       if (cmd === 'git' && args[0] === 'remote') return ok('origin\n');
       if (cmd === 'git' && args[0] === 'rev-parse' && args[1] === 'HEAD') return ok(`${SHA}\n`);
+      if (cmd === 'node' && args.includes('print')) return ok(`${DIG}\n`);
       return ok();
     };
-    const ports = createLocalPorts({ repoRoot: '/nonexistent', parentEnv, exec });
+    const ports = createLocalPorts({
+      repoRoot: '/nonexistent',
+      parentEnv,
+      exec,
+      gateIo: {
+        makeTmp: () => '/p/pack',
+        removeTmp: () => undefined,
+        listTgz: () => ['agent-kit-0.4.0.tgz'],
+      },
+    });
     ports.git.resolveCommit(SHA);
     ports.git.pushTag(TAG, SHA);
     const dir = ports.worktree.add(SHA);
     ports.worktree.remove(dir);
-    ports.gate.run({ dir: '/wt', tag: TAG, sha: SHA });
-    const gitSide = rec.filter((r) => r.cwd === '/nonexistent');
-    const gateSide = rec.filter((r) => r.cwd === '/wt');
-    expect(gitSide.length).toBeGreaterThan(3);
-    expect(gateSide.length).toBeGreaterThan(3);
-    expect(rec.some((r) => r.cmd === 'npm')).toBe(true);
-    for (const r of gitSide) {
-      expect(Object.keys(r.env).sort(), r.args.join(' ')).toEqual([
-        'GIT_NO_REPLACE_OBJECTS',
-        'HOME',
-        'LANG',
-        'PATH',
-        'SSH_AUTH_SOCK',
-      ]);
+    const verdict = ports.gate.run({ dir: '/wt', tag: TAG, sha: SHA });
+    expect(verdict).toEqual({ stage: 'passed', headSha: SHA }); // 真的跑完整条闸
+    const GIT_SIDE = ['GIT_NO_REPLACE_OBJECTS', 'HOME', 'LANG', 'PATH', 'SSH_AUTH_SOCK'];
+    const GATE_SIDE = ['GIT_NO_REPLACE_OBJECTS', 'HOME', 'LANG', 'PATH'];
+    const gateCmds: string[] = [];
+    let gitRecs = 0;
+    for (const r of rec) {
+      const label = `${r.cmd} ${r.args.join(' ')} @${r.cwd}`;
+      if (r.cwd === '/nonexistent') {
+        // git / worktree 端口:只允许 git,且必带 SSH_AUTH_SOCK(漏传会在这里被抓)
+        expect(r.cmd, label).toBe('git');
+        expect(Object.keys(r.env).sort(), label).toEqual(GIT_SIDE);
+        gitRecs += 1;
+      } else if (r.cwd === '/wt') {
+        // 闸:任何命令都不得带 SSH_AUTH_SOCK 或令牌
+        expect(Object.keys(r.env).sort(), label).toEqual(GATE_SIDE);
+        gateCmds.push(r.cmd);
+      } else {
+        throw new Error(`未分类的子进程记录:${label}`);
+      }
     }
-    for (const r of gateSide) {
-      expect(Object.keys(r.env).sort(), `${r.cmd} ${r.args.join(' ')}`).toEqual([
-        'GIT_NO_REPLACE_OBJECTS',
-        'HOME',
-        'LANG',
-        'PATH',
-      ]);
-    }
+    expect(gitRecs).toBeGreaterThan(5);
+    // 闸的每一步都在记录里(含 pack 之后的 npm / 摘要 / 校验步),没有被短路
+    expect(gateCmds).toEqual(expect.arrayContaining(['pnpm', 'npm', 'node', 'git']));
+    expect(rec.filter((r) => r.cwd === '/wt' && r.cmd === 'node')).toHaveLength(5);
     expect(JSON.stringify(rec.map((r) => r.env))).not.toContain(sentinel);
   });
 });
@@ -1190,6 +1225,183 @@ describe('M13-8 release-tag:真实 git 端口(临时仓库 + 临时 bare 远端)
       expect(git(w.remote, 'tag', '-l')).toBe('');
     });
   });
+  describe('origin 端点:旧式 remote 定义与原始配置值(拒绝都发生在任何 fetch / ls-remote / push 之前)', () => {
+    const NET = ['fetch', 'ls-remote', 'push'];
+    function spy(over?: Exec): { exec: Exec; argv: string[][] } {
+      const argv: string[][] = [];
+      const exec: Exec = (cmd, args, o) => {
+        argv.push([...args]);
+        return (over ?? defaultExec)(cmd, args, o);
+      };
+      return { exec, argv };
+    }
+    const sawNet = (argv: string[][]): boolean => argv.some((a) => NET.includes(a[0] ?? ''));
+    const codeOf = (f: () => unknown): string | undefined => {
+      try {
+        f();
+      } catch (e) {
+        return (e as { code?: string }).code ?? 'NO_CODE';
+      }
+      return undefined;
+    };
+    const kinds: Array<[string, (abs: string) => Promise<void>]> = [
+      ['普通文件', (abs) => put(path.dirname(abs), path.basename(abs), 'URL: nowhere\n')],
+      ['目录', (abs) => safe.mkdirp(sb.wctx, abs)],
+      ['悬空符号链接', (abs) => safe.symlink(sb.wctx, '/nonexistent-target', abs)],
+    ];
+    for (const sub of ['remotes', 'branches']) {
+      for (const [kind, make] of kinds) {
+        it(`$GIT_DIR/${sub}/origin 存在(${kind},lstat 任何类型)→ TAG_URL_REWRITE,零网络命令`, async () => {
+          const w = await mkWorld();
+          const dir = path.join(w.repo, '.git', sub);
+          await safe.mkdirp(sb.wctx, dir);
+          await make(path.join(dir, 'origin'));
+          const { exec, argv } = spy();
+          const p = createGitPort({ repoRoot: w.repo, env: genv(), sign: false, exec });
+          expect(codeOf(() => p.tagExists('v9.20.0'))).toBe('TAG_URL_REWRITE');
+          expect(codeOf(() => p.isAncestorOfMain(w.first))).toBe('TAG_URL_REWRITE');
+          const id = portsFor(w.repo).createTag('v9.20.1', w.first);
+          expect(codeOf(() => p.pushTag('v9.20.1', id))).toBe('TAG_URL_REWRITE');
+          expect(sawNet(argv)).toBe(false);
+          expect(git(w.remote, 'tag', '-l')).toBe('');
+        });
+      }
+    }
+    it('对照:没有旧式定义的仓库照常(同一个构造)', async () => {
+      const w = await mkWorld();
+      const { exec } = spy();
+      const p = createGitPort({ repoRoot: w.repo, env: genv(), sign: false, exec });
+      expect(p.tagExists('v9.21.0')).toBe(false);
+    });
+    it('URL 本身是个「像名字」的值且 branches/<该值> 存在 → 拒(git 会先按旧式 remote 名解析它)', async () => {
+      const w = await mkWorld();
+      git(w.repo, 'config', 'remote.origin.url', 'foo');
+      await put(path.join(w.repo, '.git', 'branches'), 'foo', 'nowhere\n');
+      const { exec, argv } = spy();
+      const p = createGitPort({ repoRoot: w.repo, env: genv(), sign: false, exec });
+      expect(codeOf(() => p.tagExists('v9.22.0'))).toBe('TAG_URL_REWRITE');
+      expect(sawNet(argv)).toBe(false);
+    });
+    it('lstat 读不出(非 ENOENT)→ 拒,不当作「没有」', async () => {
+      const w = await mkWorld();
+      const { exec, argv } = spy();
+      const p = createGitPort({
+        repoRoot: w.repo,
+        env: genv(),
+        sign: false,
+        exec,
+        lstatExists: () => {
+          throw Object.assign(new Error('EACCES'), { code: 'EACCES' });
+        },
+      });
+      expect(() => p.tagExists('v9.23.0')).toThrow(/EACCES/);
+      expect(sawNet(argv)).toBe(false);
+    });
+    it('原始配置值:include 进来的第二条 url → 拒(恰一条才放行),零网络命令', async () => {
+      const w = await mkWorld();
+      const extra = await freshDir('inc');
+      await put(extra, 'more.cfg', `[remote "origin"]\n\turl = ${w.remote}\n`);
+      git(w.repo, 'config', 'include.path', path.join(extra, 'more.cfg'));
+      expect(git(w.repo, 'config', '--get-all', 'remote.origin.url').split('\n')).toHaveLength(2);
+      const { exec, argv } = spy();
+      const p = createGitPort({ repoRoot: w.repo, env: genv(), sign: false, exec });
+      expect(() => p.tagExists('v9.24.0')).toThrow(/单一/);
+      expect(sawNet(argv)).toBe(false);
+    });
+    it('原始配置值:include 是唯一来源且只有一条 → 照常放行(include 本身不是拒绝理由)', async () => {
+      const w = await mkWorld();
+      git(w.repo, 'config', '--unset', 'remote.origin.url');
+      const extra = await freshDir('inc');
+      await put(extra, 'only.cfg', `[remote "origin"]\n\turl = ${w.remote}\n`);
+      git(w.repo, 'config', 'include.path', path.join(extra, 'only.cfg'));
+      const p = createGitPort({ repoRoot: w.repo, env: genv(), sign: false });
+      expect(p.tagExists('v9.24.1')).toBe(false);
+    });
+    for (const [name, value] of [
+      ['换行转义', 'a\nb'],
+      ['制表符转义', 'a\tb'],
+      ['回车', 'a\rb'],
+    ] as const) {
+      it(`原始配置值带转义 / 控制字符(${name})→ 拒,零网络命令`, async () => {
+        const w = await mkWorld();
+        git(w.repo, 'config', 'remote.origin.url', value);
+        const { exec, argv } = spy();
+        const p = createGitPort({ repoRoot: w.repo, env: genv(), sign: false, exec });
+        expect(() => p.tagExists('v9.25.0')).toThrow(/控制字符/);
+        expect(sawNet(argv)).toBe(false);
+      });
+    }
+    it('原始值与 get-url 输出不逐字节相等 → 拒;原始值含 U+FFFD(非 UTF-8 解码的痕迹,不能无损传回 git)→ 拒', async () => {
+      const w = await mkWorld();
+      const swap =
+        (raw: string, getUrl?: string): Exec =>
+        (cmd, args, o) => {
+          if (args[0] === 'config' && args[1] === '-z') {
+            return { status: 0, signal: null, stdout: `${raw}\0`, stderr: '' };
+          }
+          if (getUrl !== undefined && args[0] === 'remote' && args[1] === 'get-url') {
+            return { status: 0, signal: null, stdout: `${getUrl}\n`, stderr: '' };
+          }
+          return defaultExec(cmd, args, o);
+        };
+      const mismatch = spy(swap('/some/repo', '/some/repo\uFFFD'));
+      const p1 = createGitPort({ repoRoot: w.repo, env: genv(), sign: false, exec: mismatch.exec });
+      expect(() => p1.tagExists('v9.26.0')).toThrow(/逐字节/);
+      expect(sawNet(mismatch.argv)).toBe(false);
+      const lossy = spy(swap('/some/\uFFFDrepo', '/some/\uFFFDrepo'));
+      const p2 = createGitPort({ repoRoot: w.repo, env: genv(), sign: false, exec: lossy.exec });
+      expect(() => p2.tagExists('v9.26.1')).toThrow(/非 UTF-8/);
+      expect(sawNet(lossy.argv)).toBe(false);
+      const none = spy(swap('', undefined));
+      const p3 = createGitPort({ repoRoot: w.repo, env: genv(), sign: false, exec: none.exec });
+      expect(() => p3.tagExists('v9.26.2')).toThrow(/空值/);
+    });
+  });
+  describe('ref 存在性:「未解析到」不等于「已确认不存在」', () => {
+    it('本地 tag 位置上是悬空符号 ref(rev-parse 解析不出但条目在)→ tagExists 不返回 false(抛),不进到 ls-remote', async () => {
+      const w = await mkWorld();
+      git(w.repo, 'symbolic-ref', 'refs/tags/v9.30.0', 'refs/tags/nothere');
+      const argv: string[][] = [];
+      const exec: Exec = (cmd, args, o) => {
+        argv.push([...args]);
+        return defaultExec(cmd, args, o);
+      };
+      const p = createGitPort({ repoRoot: w.repo, env: genv(), sign: false, exec });
+      expect(() => p.tagExists('v9.30.0')).toThrow(/无法确认/);
+      expect(argv.some((a) => a[0] === 'ls-remote')).toBe(false);
+    });
+    it('本地 tag ref 内容损坏 → 同样不当作「不存在」', async () => {
+      const w = await mkWorld();
+      await put(path.join(w.repo, '.git', 'refs', 'tags'), 'v9.30.1', 'not-a-sha\n');
+      const p = portsFor(w.repo);
+      expect(() => p.tagExists('v9.30.1')).toThrow(/无法确认/);
+    });
+    it('对照:确实没有 → false;有 → true', async () => {
+      const w = await mkWorld();
+      const p = portsFor(w.repo);
+      expect(p.tagExists('v9.30.2')).toBe(false);
+      git(w.repo, 'tag', 'v9.30.2');
+      expect(p.tagExists('v9.30.2')).toBe(true);
+    });
+    it('私有 fetch ref 删除命令失败(update-ref -d 非 0)→ 抛,不因「rev-parse 解析不到」就当作已删', async () => {
+      const w = await mkWorld();
+      const exec: Exec = (cmd, args, o) =>
+        args[0] === 'update-ref' && args[1] === '--no-deref'
+          ? { status: 1, signal: null, stdout: '', stderr: 'cannot lock ref', error: undefined }
+          : defaultExec(cmd, args, o);
+      const p = createGitPort({ repoRoot: w.repo, env: genv(), sign: false, exec });
+      expect(() => p.isAncestorOfMain(w.first)).toThrow(/update-ref -d/);
+    });
+    it('私有 fetch ref 删除后仍可解析 → 抛(删除未生效)', async () => {
+      const w = await mkWorld();
+      const exec: Exec = (cmd, args, o) =>
+        args[0] === 'update-ref' && args[1] === '--no-deref'
+          ? { status: 0, signal: null, stdout: '', stderr: '', error: undefined }
+          : defaultExec(cmd, args, o);
+      const p = createGitPort({ repoRoot: w.repo, env: genv(), sign: false, exec });
+      expect(() => p.isAncestorOfMain(w.first)).toThrow(/删除未生效/);
+    });
+  });
   it('端到端:真实 git 端口 + 假闸 + 假验收 → 在临时仓库建 tag 并推到临时 bare;push 失败时本地回滚', async () => {
     const w = await mkWorld();
     const p = portsFor(w.repo);
@@ -1363,6 +1575,75 @@ describe('M13-8 release-tag:真实 worktree 端口', () => {
     const porcelain = git(w.repo, 'worktree', 'list', '--porcelain');
     expect(porcelain.split('\n').filter((l) => l.startsWith('worktree '))).toHaveLength(1);
     expect(porcelain).not.toContain('locked');
+  });
+  /** 真建一个带锁的登记项:add 真的跑完(登记 + 检出),随后 `git worktree lock`,再报失败(模拟初始化被打断) */
+  function lockedAfterAdd(
+    repo: string,
+    seen: string[][],
+    over?: (args: readonly string[]) => ExecResult | undefined,
+  ): Exec {
+    return (cmd, args, o) => {
+      if (args[0] === 'worktree') seen.push([...args]);
+      const forced = over?.(args);
+      if (forced !== undefined) return forced;
+      const r = defaultExec(cmd, args, o);
+      if (args[0] === 'worktree' && args[1] === 'add') {
+        git(repo, 'worktree', 'lock', '--reason', 'initializing', String(args[args.length - 2]));
+        return { ...r, status: 1, stderr: 'interrupted' };
+      }
+      return r;
+    };
+  }
+  it('带锁登记项:unlock 失败时仍须靠 --force --force 清掉(单个 --force 删不掉带锁登记项,会留下登记)', async () => {
+    const w = await mkWorld();
+    const parent = await freshDir('wtparent');
+    const seen: string[][] = [];
+    const exec = lockedAfterAdd(w.repo, seen, (a) =>
+      a[0] === 'worktree' && a[1] === 'unlock'
+        ? { status: 1, signal: null, stdout: '', stderr: 'unlock refused' }
+        : undefined,
+    );
+    const wt = createWorktreePort({ repoRoot: w.repo, env: genv(), makeTmp: () => parent, exec });
+    let msg = '';
+    try {
+      wt.add(w.first);
+    } catch (e) {
+      msg = (e as Error).message;
+    }
+    expect(msg).toContain('interrupted');
+    expect(msg).not.toContain('登记项'); // 没有任何清理诊断:带锁登记项确已清掉
+    expect(existsSync(parent)).toBe(false);
+    const porcelain = git(w.repo, 'worktree', 'list', '--porcelain');
+    expect(porcelain.split('\n').filter((l) => l.startsWith('worktree '))).toHaveLength(1);
+    expect(porcelain).not.toContain('locked');
+    const rm = seen.filter((a) => a[1] === 'remove');
+    expect(rm).toHaveLength(1);
+    expect(rm[0]?.slice(0, 4)).toEqual(['worktree', 'remove', '--force', '--force']);
+  });
+  it('带锁登记项:清理先 unlock 本次目录,再 remove --force --force(顺序与 argv 钉死)', async () => {
+    const w = await mkWorld();
+    const parent = await freshDir('wtparent');
+    const seen: string[][] = [];
+    const wt = createWorktreePort({
+      repoRoot: w.repo,
+      env: genv(),
+      makeTmp: () => parent,
+      exec: lockedAfterAdd(w.repo, seen),
+    });
+    expect(() => wt.add(w.first)).toThrow(/interrupted/);
+    const added = seen.find((a) => a[1] === 'add');
+    const dirArg = String(added?.[added.length - 2]);
+    const idxUnlock = seen.findIndex((a) => a[1] === 'unlock');
+    const idxRemove = seen.findIndex((a) => a[1] === 'remove');
+    expect(idxUnlock).toBeGreaterThan(-1);
+    expect(idxRemove).toBeGreaterThan(idxUnlock);
+    expect(seen[idxUnlock]).toEqual(['worktree', 'unlock', dirArg]);
+    expect(seen[idxRemove]).toEqual(['worktree', 'remove', '--force', '--force', dirArg]);
+    expect(
+      git(w.repo, 'worktree', 'list', '--porcelain')
+        .split('\n')
+        .filter((l) => l.startsWith('worktree ')),
+    ).toHaveLength(1);
   });
   it('清理后登记项仍在(remove / unlock 都不生效)→ 失败诊断写明「登记项仍在」', async () => {
     const w = await mkWorld();

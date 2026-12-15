@@ -39,6 +39,8 @@ export function createGitPort(opts: {
   exec?: Exec;
   sign?: boolean;
   pathExists?: (p: string) => boolean;
+  /** 旧式 remote 登记项是否存在(lstat 语义:任何类型都算;只有 ENOENT 才是不存在,其它错误抛) */
+  lstatExists?: (p: string) => boolean;
 }): SyncGitPort;
 export function createWorktreePort(opts: {
   repoRoot: string;
@@ -60,6 +62,12 @@ export function createLocalPorts(opts: {
   parentEnv: unknown;
   /** 测试注入:三个端口共用的子进程执行器(缺省真实执行) */
   exec?: Exec;
+  /** 测试注入:闸里的临时目录与 tgz 列表(缺省真实文件系统) */
+  gateIo?: {
+    makeTmp?: (prefix: string) => string;
+    removeTmp?: (dir: string) => void;
+    listTgz?: (dir: string) => string[];
+  };
 }): {
   git: SyncGitPort;
   worktree: SyncWorktreePort;
