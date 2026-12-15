@@ -193,7 +193,8 @@ describe('createGitObjects(经 ProcessRunner;真 git 见 git-drill.test.ts)', ()
   it('有超时:信号在超时后触发(传给 runner 的 AbortSignal)', async () => {
     let sig: AbortSignal | undefined;
     const runner: ProcessRunner = {
-      run: async (_s, signal) => {
+      run: async (spec, signal) => {
+        if (isConfig(spec)) return NO_MATCH;
         sig = signal;
         return { kind: 'aborted' };
       },
