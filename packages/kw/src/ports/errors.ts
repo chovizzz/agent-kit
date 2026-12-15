@@ -19,6 +19,7 @@ export const EXIT_CODE_OF = {
   E_INIT_NAME: 2,
   // 3:策略拒绝
   E_CORPUS_REAL_UNAVAILABLE: 3,
+  E_REAL_CORPUS_GATE: 3, // KW5 S5.1 新增:真语料导出 / 锁(§19.2 G2–G5、§19.13):reason 见契约,detail 只带键名与枚举
   E_FIXTURE_CONDITION: 3,
   E_APPROVAL_MISSING: 3,
   E_APPROVAL_DESTINATION: 3,

@@ -1,0 +1,221 @@
+/**
+ * 真 git 演练:临时仓库里制造「工作树 / 暂存区 / 后续提交 / 属性过滤 / replace 引用」都与目标提交不同的现场,
+ * 经**真实**适配器 + 真 `git cat-file` 导出,断言导出字节 = 目标提交里的原始 blob。
+ * 子进程经 real-process.ts 的受控出口(测试进程里 child_process 被打桩)。
+ */
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { createProcessRunner } from '../../src/adapters/cli-runner.js';
+import { exportCorpus } from '../../src/corpus/export.js';
+import { createGitObjects } from '../../src/corpus/git-process.js';
+import { KW5_WHITELIST_V1 } from '../../src/corpus/whitelist.js';
+import { NodeFs } from '../../src/fs/node-fs.js';
+import { KwError } from '../../src/ports/errors.js';
+import { spawnForGitDrill } from '../helpers/real-process.js';
+import { standardContent } from './repo-fake.js';
+
+const runner = createProcessRunner(spawnForGitDrill);
+const base = (): string => mkdtempSync(join(process.env['KIT_TMP'] ?? tmpdir(), 'kw-drill-'));
+
+async function git(cwd: string, args: string[], stdin = ''): Promise<string> {
+  const r = await runner.run(
+    {
+      file: 'git',
+      args,
+      cwd,
+      env: {
+        PATH: process.env['PATH'] ?? '',
+        GIT_CONFIG_NOSYSTEM: '1',
+        GIT_CONFIG_GLOBAL: '/dev/null',
+        GIT_AUTHOR_NAME: 'drill',
+        GIT_AUTHOR_EMAIL: 'drill@example.invalid',
+        GIT_COMMITTER_NAME: 'drill',
+        GIT_COMMITTER_EMAIL: 'drill@example.invalid',
+        GIT_AUTHOR_DATE: '2026-01-01T00:00:00Z',
+        GIT_COMMITTER_DATE: '2026-01-01T00:00:00Z',
+      },
+      stdin,
+      maxStdoutBytes: 1 << 20,
+    },
+    AbortSignal.timeout(30_000),
+  );
+  if (r.kind !== 'exited' || r.code !== 0)
+    throw new Error(`git ${args.join(' ')} failed: ${r.kind}`);
+  return new TextDecoder().decode(r.stdout).trim();
+}
+
+function writeCorpus(root: string, over: Record<string, string> = {}): void {
+  for (const p of KW5_WHITELIST_V1) {
+    mkdirSync(join(root, p, '..'), { recursive: true });
+    writeFileSync(join(root, p), over[p] ?? standardContent(p));
+  }
+}
+
+async function makeRepo(
+  over: Record<string, string> = {},
+): Promise<{ repo: string; commitA: string }> {
+  const repo = join(base(), 'repo');
+  mkdirSync(repo);
+  await git(repo, ['init', '-q', '.']);
+  // 属性过滤:换行转换 + ident 展开,会在 checkout / archive 时改变字节;cat-file 取原始 blob 不受影响
+  writeFileSync(join(repo, '.gitattributes'), '* text eol=crlf\n*.md ident\n');
+  writeCorpus(repo, over);
+  await git(repo, ['add', '.gitattributes', ...KW5_WHITELIST_V1]);
+  await git(repo, ['commit', '-q', '-m', 'A']);
+  return { repo, commitA: await git(repo, ['rev-parse', 'HEAD']) };
+}
+
+const exportFrom = async (
+  repo: string,
+  commit: string,
+  out: string,
+): ReturnType<typeof exportCorpus> =>
+  exportCorpus(
+    {
+      git: createGitObjects({
+        runner,
+        gitDir: join(repo, '.git'),
+        pathEnv: process.env['PATH'] ?? '',
+      }),
+      fs: new NodeFs(),
+      guard: { checkOutput: async (p: string) => p },
+    },
+    {
+      commit,
+      outDir: out,
+      scope: 'public_only',
+      repoId: 'example-org/example-repo',
+      category: 'public-docs',
+      namedBy: 'owner-label',
+      namedOn: '2026-12-15',
+      nonce: 'drill00000001',
+    },
+  );
+
+const reasonOf = async (p: Promise<unknown>): Promise<string> => {
+  try {
+    await p;
+    return 'none';
+  } catch (e) {
+    return e instanceof KwError ? String(e.detail['reason'] ?? e.code) : `other:${String(e)}`;
+  }
+};
+
+describe('真 git 演练(临时仓库)', () => {
+  it('工作树 / 暂存区 / 后续提交 / 属性过滤 / replace 引用都不同于目标提交:导出仍等于目标提交的原始 blob', async () => {
+    const { repo, commitA } = await makeRepo();
+    // 工作树改动 + 暂存区改动 + 后续提交 B
+    writeFileSync(join(repo, 'README.md'), 'WORKTREE VERSION\n');
+    writeFileSync(join(repo, 'docs/deps.md'), 'STAGED VERSION\n');
+    await git(repo, ['add', 'docs/deps.md']);
+    writeFileSync(join(repo, 'docs/deps.md'), 'STAGED THEN WORKTREE\n');
+    writeFileSync(join(repo, 'docs/block-boundaries.md'), 'COMMIT B\n');
+    await git(repo, ['add', 'docs/block-boundaries.md']);
+    await git(repo, ['commit', '-q', '-m', 'B']);
+    // replace 引用:把 A 里的 architecture blob 换成另一份(若适配器没关 replace,字节会被换掉)
+    const archOid = await git(repo, ['rev-parse', `${commitA}:docs/architecture-p0.md`]);
+    const other = await git(repo, ['hash-object', '-w', '--stdin'], 'REPLACED\n');
+    await git(repo, ['replace', archOid, other]);
+    const out = join(base(), 'out');
+    const r = await exportFrom(repo, commitA, out);
+    expect(r.written).toBe(true);
+    for (const p of KW5_WHITELIST_V1)
+      expect(readFileSync(join(out, 'corpus', p), 'utf8'), p).toBe(standardContent(p));
+    expect(readdirSync(out).sort()).toEqual([
+      'REALCORPUS.lock.json',
+      'REALCORPUS.lock.sha256',
+      'corpus',
+    ]);
+    // 幂等(真文件系统):第二次零写入
+    expect((await exportFrom(repo, commitA, out)).written).toBe(false);
+    expect(statSync(join(out, 'corpus', 'README.md')).mode & 0o777).toBe(0o600);
+  });
+
+  it('提交不存在 -> object;白名单位置是符号链接 / 可执行 / 子模块 -> entry_kind;缺失 -> entry_missing;零输出', async () => {
+    const { repo, commitA } = await makeRepo();
+    expect(await reasonOf(exportFrom(repo, '0'.repeat(40), join(base(), 'o1')))).toBe('object');
+    // 符号链接
+    const sym = await makeRepo();
+    // 直接写 120000 条目(符号链接 blob = 目标路径文本)
+    const linkBlob = await git(sym.repo, ['hash-object', '-w', '--stdin'], 'README.md');
+    await git(sym.repo, [
+      'update-index',
+      '--add',
+      '--cacheinfo',
+      `120000,${linkBlob},docs/deps.md`,
+    ]);
+    await git(sym.repo, ['commit', '-q', '-m', 'S']);
+    const symCommit = await git(sym.repo, ['rev-parse', 'HEAD']);
+    const out2 = join(base(), 'o2');
+    expect(await reasonOf(exportFrom(sym.repo, symCommit, out2))).toBe('entry_kind');
+    expect(() => statSync(out2)).toThrow();
+    // 可执行位
+    const ex = await makeRepo();
+    chmodSync(join(ex.repo, 'docs/deps.md'), 0o755);
+    await git(ex.repo, ['update-index', '--chmod=+x', 'docs/deps.md']);
+    await git(ex.repo, ['commit', '-q', '-m', 'X']);
+    expect(
+      await reasonOf(
+        exportFrom(ex.repo, await git(ex.repo, ['rev-parse', 'HEAD']), join(base(), 'o3')),
+      ),
+    ).toBe('entry_kind');
+    // 子模块(160000)
+    const sm = await makeRepo();
+    await git(sm.repo, ['update-index', '--force-remove', 'docs/deps.md']);
+    await git(sm.repo, [
+      'update-index',
+      '--add',
+      '--cacheinfo',
+      `160000,${sm.commitA},docs/deps.md`,
+    ]);
+    await git(sm.repo, ['commit', '-q', '-m', 'M']);
+    expect(
+      await reasonOf(
+        exportFrom(sm.repo, await git(sm.repo, ['rev-parse', 'HEAD']), join(base(), 'o4')),
+      ),
+    ).toBe('entry_kind');
+    // 缺失
+    const ms = await makeRepo();
+    await git(ms.repo, ['rm', '-q', 'README.md']);
+    await git(ms.repo, ['commit', '-q', '-m', 'R']);
+    expect(
+      await reasonOf(
+        exportFrom(ms.repo, await git(ms.repo, ['rev-parse', 'HEAD']), join(base(), 'o5')),
+      ),
+    ).toBe('entry_missing');
+    void commitA;
+  });
+
+  it('超过单文件上限(真 cat-file 输出被截停)-> too_large;非 UTF-8 -> content;大小写变体 -> case_variant', async () => {
+    const big = await makeRepo({ 'docs/deps.md': 'a'.repeat(256 * 1024 + 10) });
+    expect(await reasonOf(exportFrom(big.repo, big.commitA, join(base(), 'b1')))).toBe('too_large');
+    const bin = await makeRepo();
+    writeFileSync(join(bin.repo, 'README.md'), Buffer.from([0xff, 0xfe, 0x41]));
+    await git(bin.repo, ['add', 'README.md']);
+    await git(bin.repo, ['commit', '-q', '-m', 'bin']);
+    expect(
+      await reasonOf(
+        exportFrom(bin.repo, await git(bin.repo, ['rev-parse', 'HEAD']), join(base(), 'b2')),
+      ),
+    ).toBe('content');
+    const cs = await makeRepo();
+    writeFileSync(join(cs.repo, 'readme.MD'), 'v');
+    await git(cs.repo, ['add', 'readme.MD']);
+    await git(cs.repo, ['commit', '-q', '-m', 'case']);
+    expect(
+      await reasonOf(
+        exportFrom(cs.repo, await git(cs.repo, ['rev-parse', 'HEAD']), join(base(), 'b3')),
+      ),
+    ).toBe('case_variant');
+  });
+});

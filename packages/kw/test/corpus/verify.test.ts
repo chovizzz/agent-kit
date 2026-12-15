@@ -1,0 +1,168 @@
+import fc from 'fast-check';
+import { describe, expect, it } from 'vitest';
+import { verifyCorpusDir, verifyExportDir } from '../../src/corpus/verify.js';
+import { KW5_WHITELIST_V1 } from '../../src/corpus/whitelist.js';
+import { KwError } from '../../src/ports/errors.js';
+import { exportEnv, OUT } from './env.js';
+import { standardContent } from './repo-fake.js';
+
+const reasonOf = async (p: Promise<unknown>): Promise<string | null> => {
+  try {
+    await p;
+    return null;
+  } catch (e) {
+    if (e instanceof KwError && e.code === 'E_REAL_CORPUS_GATE') return String(e.detail['reason']);
+    throw e;
+  }
+};
+
+async function exported(): Promise<{ env: ReturnType<typeof exportEnv>; pin: string }> {
+  const env = exportEnv();
+  const r = await env.run();
+  return { env, pin: r.lockSha256 };
+}
+const check = (env: ReturnType<typeof exportEnv>, pin: string): Promise<unknown> =>
+  verifyExportDir({ fs: env.mem, outDir: OUT, pin });
+
+describe('verifyExportDir:导出目录与锁精确相等', () => {
+  it('正例:返回 13 个文件的字节(读一次),字节等于提交里的内容', async () => {
+    const { env, pin } = await exported();
+    const v = await verifyExportDir({ fs: env.mem, outDir: OUT, pin });
+    expect(v.lockSha256).toBe(pin);
+    expect([...v.files.keys()].sort()).toEqual([...KW5_WHITELIST_V1]);
+    for (const p of KW5_WHITELIST_V1)
+      expect(new TextDecoder().decode(v.files.get(p))).toBe(standardContent(p));
+    expect(env.mem.openHandleCount()).toBe(0);
+  });
+  it('pin 不符 / 缺失 -> lock_pin(先于读取语料)', async () => {
+    const { env } = await exported();
+    expect(await reasonOf(check(env, 'f'.repeat(64)))).toBe('lock_pin');
+    expect(await reasonOf(check(env, ''))).toBe('lock_pin');
+  });
+  it('改一字节 / 多一文件 / 少一文件 / 多一目录 / 内容等长替换 -> files_mismatch', async () => {
+    const mutate: Array<[string, (e: ReturnType<typeof exportEnv>) => void]> = [
+      ['flip', (e) => e.mem.flipByte(`${OUT}/corpus/docs/deps.md`, 2)],
+      [
+        'same-length',
+        (e) =>
+          e.mem.overwrite(
+            `${OUT}/corpus/README.md`,
+            standardContent('README.md').replace('#', '!'),
+          ),
+      ],
+      ['extra', (e) => e.mem.writeFile(`${OUT}/corpus/zz.md`, 'x', 0o600)],
+      ['extra-nested', (e) => e.mem.writeFile(`${OUT}/corpus/docs/zz/y.md`, 'x', 0o600)],
+      ['missing', (e) => e.mem.removeTree(`${OUT}/corpus/rules/org/no-credentials-in-repo.md`)],
+      ['empty-dir', (e) => e.mem.mkdirp(`${OUT}/corpus/empty`)],
+      [
+        'file-became-dir',
+        (e) => {
+          e.mem.removeTree(`${OUT}/corpus/docs/deps.md`);
+          e.mem.mkdirp(`${OUT}/corpus/docs/deps.md`);
+        },
+      ],
+      ['empty-nested-dir', (e) => e.mem.mkdirp(`${OUT}/corpus/docs/empty`)],
+    ];
+    for (const [name, m] of mutate) {
+      const { env, pin } = await exported();
+      m(env);
+      expect(await reasonOf(check(env, pin)), name).toBe('files_mismatch');
+      expect(env.mem.openHandleCount(), name).toBe(0);
+    }
+  });
+  it('非普通文件:符号链接 / FIFO(绝不 open)/ 目录被换成指向树外的链接 -> entry_kind', async () => {
+    const mutate: Array<[string, (e: ReturnType<typeof exportEnv>) => void]> = [
+      [
+        'symlink',
+        (e) => {
+          e.mem.writeFile('/elsewhere/secret.txt', 'secret', 0o600);
+          e.mem.removeTree(`${OUT}/corpus/README.md`);
+          e.mem.symlink('/elsewhere/secret.txt', `${OUT}/corpus/README.md`);
+        },
+      ],
+      [
+        'fifo',
+        (e) => {
+          e.mem.removeTree(`${OUT}/corpus/docs/deps.md`);
+          e.mem.mkfifo(`${OUT}/corpus/docs/deps.md`);
+        },
+      ],
+      [
+        'dir-symlink',
+        (e) => {
+          e.mem.mkdirp('/elsewhere/d');
+          e.mem.removeTree(`${OUT}/corpus/rules`);
+          e.mem.symlink('/elsewhere/d', `${OUT}/corpus/rules`);
+        },
+      ],
+    ];
+    for (const [name, m] of mutate) {
+      const { env, pin } = await exported();
+      m(env);
+      expect(await reasonOf(check(env, pin)), name).toBe('entry_kind');
+    }
+  });
+  it('锁 / 摘要文件自身必须是普通文件;摘要文件与锁不一致 -> 拒', async () => {
+    {
+      const { env, pin } = await exported();
+      env.mem.removeTree(`${OUT}/REALCORPUS.lock.json`);
+      env.mem.symlink(`${OUT}/REALCORPUS.lock.sha256`, `${OUT}/REALCORPUS.lock.json`);
+      expect(await reasonOf(check(env, pin))).toBe('entry_kind');
+    }
+    {
+      const { env, pin } = await exported();
+      env.mem.overwrite(
+        `${OUT}/REALCORPUS.lock.sha256`,
+        `${'0'.repeat(64)}  REALCORPUS.lock.json\n`,
+      );
+      expect(await reasonOf(check(env, pin))).toBe('lock_pin');
+    }
+    {
+      const { env, pin } = await exported();
+      env.mem.removeTree(`${OUT}/REALCORPUS.lock.sha256`);
+      expect(await reasonOf(check(env, pin))).toBe('files_mismatch');
+    }
+  });
+  it('属性:对 13 个文件中任一个的任一字节翻转 -> files_mismatch', async () => {
+    await fc.assert(
+      fc.asyncProperty(fc.integer({ min: 0, max: 12 }), fc.nat(10_000), async (which, at) => {
+        const { env, pin } = await exported();
+        const p = `${OUT}/corpus/${KW5_WHITELIST_V1[which] as string}`;
+        env.mem.flipByte(p, at % env.mem.readBytes(p).length);
+        expect(await reasonOf(check(env, pin))).toBe('files_mismatch');
+      }),
+      { numRuns: 25 },
+    );
+  });
+  it('属性:语料根内任意白名单外路径的文件 -> files_mismatch', async () => {
+    await fc.assert(
+      fc.asyncProperty(
+        fc.array(fc.stringMatching(/^[a-z0-9]{1,6}$/), { minLength: 1, maxLength: 3 }),
+        async (comps) => {
+          const rel = comps.join('/');
+          fc.pre(
+            !KW5_WHITELIST_V1.some(
+              (w) => w === rel || w.startsWith(rel + '/') || rel.startsWith(w + '/'),
+            ),
+          );
+          const { env, pin } = await exported();
+          env.mem.writeFile(`${OUT}/corpus/${rel}`, 'x', 0o600);
+          expect(await reasonOf(check(env, pin))).toBe('files_mismatch');
+        },
+      ),
+      { numRuns: 25 },
+    );
+  });
+  it('verifyCorpusDir 只核语料根 + 给定锁字节:语料根被换成符号链接 / 不是目录 -> entry_kind', async () => {
+    const { env, pin } = await exported();
+    const lockBytes = env.mem.readBytes(`${OUT}/REALCORPUS.lock.json`);
+    const ok = await verifyCorpusDir({ fs: env.mem, corpusRoot: `${OUT}/corpus`, lockBytes, pin });
+    expect(ok.files.size).toBe(13);
+    env.mem.mkdirp('/elsewhere/c');
+    env.mem.removeTree(`${OUT}/corpus`);
+    env.mem.symlink('/elsewhere/c', `${OUT}/corpus`);
+    expect(
+      await reasonOf(verifyCorpusDir({ fs: env.mem, corpusRoot: `${OUT}/corpus`, lockBytes, pin })),
+    ).toBe('entry_kind');
+  });
+});

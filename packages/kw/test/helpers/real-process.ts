@@ -65,3 +65,6 @@ export function runNode(
     c.on('close', (code) => resolve({ code, out, err }));
   });
 }
+
+/** 真 git 演练(test/corpus/git-drill.test.ts)用:原始 spawn 的受控出口;只经本文件取用(offline.test 钉住对 real-spawn 的引用面)。 */
+export const spawnForGitDrill: typeof realSpawn = realSpawn;
