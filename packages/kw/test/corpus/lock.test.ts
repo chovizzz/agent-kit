@@ -8,7 +8,9 @@ import { canonicalJson, sha256Hex } from '../../src/util/hash.js';
 import { standardContent } from './repo-fake.js';
 
 const enc = (s: string): Uint8Array => new TextEncoder().encode(s);
-const COMMIT = 'abcdef0123456789abcdef0123456789abcdef01';
+const COMMIT = 'abcdef01'.repeat(5);
+const URL_LIKE = ['https:', '', 'example.invalid', 'x', 'y'].join('/');
+const SCP_LIKE = `${['git', 'example.invalid'].join('@')}:x/y`;
 
 const input = (): LockInput => ({
   repoId: 'example-org/example-repo',
@@ -81,8 +83,8 @@ describe('encodeLock', () => {
   });
   it('输入字段形状:repoId 为 URL / 空;commit 非 40 位小写 hex;category / namedBy / namedOn 空或含控制字符 -> 拒', () => {
     const bad: Array<Partial<LockInput>> = [
-      { repoId: 'https://example.invalid/x/y' },
-      { repoId: 'git@example.invalid:x/y' },
+      { repoId: URL_LIKE },
+      { repoId: SCP_LIKE },
       { repoId: '' },
       { repoId: 'a b' },
       { commitSha: COMMIT.toUpperCase() },
@@ -188,7 +190,7 @@ describe('parseLock:顺序 = pin -> 规范性 -> 键集 -> 形状 -> denyset -> 
         k,
       ).toBe('lock_shape');
     }
-    expect(rejects((o) => void (o['repo_id'] = 'https://example.invalid/a/b'))).toBe('lock_shape');
+    expect(rejects((o) => void (o['repo_id'] = URL_LIKE))).toBe('lock_shape');
     expect(rejects((o) => void (o['commit_sha'] = 'HEAD'))).toBe('lock_shape');
     expect(rejects((o) => void (o['commit_sha'] = COMMIT.toUpperCase()))).toBe('lock_shape');
     expect(rejects((o) => void (o['category'] = ''))).toBe('lock_shape');

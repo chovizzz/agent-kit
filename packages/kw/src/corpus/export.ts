@@ -73,7 +73,7 @@ export async function exportCorpus(
   i: ExportInput,
 ): Promise<ExportResult> {
   // 1) 纯入参校验:任何对象读取 / 文件系统动作之前
-  // MUTATION-ANCHOR: M-RC-SCOPE-PUBLIC-ONLY
+  // MUTATION-ANCHOR: M-RC-EXPORT-SCOPE
   if (i.scope !== 'public_only') throw gate('scope');
   if (!isCommitSha(i.commit)) throw gate('commit');
   assertLockInputShape({
@@ -86,6 +86,15 @@ export async function exportCorpus(
   if (!NONCE.test(i.nonce)) throw gate('nonce');
   // 2) 输出落点:工具仓库内 / 任一 git 树内 / 符号链接祖先指向树外 -> 拒(写入之前)
   // MUTATION-ANCHOR: M-RC-EXPORT-OUT-OF-REPO
+  // 纯形状先于任何文件系统访问:绝对、无空段 / `.` / `..`(含尾斜杠:`/a/b/` 的 lstat 会跟随链接,绕过叶子检查)
+  if (
+    !i.outDir.startsWith('/') ||
+    i.outDir
+      .split('/')
+      .slice(1)
+      .some((c) => c === '' || c === '.' || c === '..')
+  )
+    throw gate('out_location');
   // 叶子本身是符号链接 -> 拒(checkOutput 返回解析后的路径,链接会被悄悄跟随到另一个目录)
   if ((await lstatOrNull(d.fs, i.outDir))?.kind === 'symlink') throw gate('out_location');
   const out = await d.guard.checkOutput(i.outDir);

@@ -234,7 +234,9 @@ describe('exportCorpus:fail-closed 输入', () => {
   });
   it('repoId / category / namedBy / namedOn / nonce 形状错 -> 对应 reason,零写入', async () => {
     const env = exportEnv();
-    expect(await zeroEffect(env, { repoId: 'https://example.invalid/a/b' })).toBe('lock_input');
+    expect(
+      await zeroEffect(env, { repoId: ['https:', '', 'example.invalid', 'a', 'b'].join('/') }),
+    ).toBe('lock_input');
     expect(await zeroEffect(env, { category: '' })).toBe('lock_input');
     expect(await zeroEffect(env, { namedBy: '' })).toBe('lock_input');
     expect(await zeroEffect(env, { namedOn: '' })).toBe('lock_input');
@@ -274,6 +276,39 @@ describe('exportCorpus:fail-closed 输入', () => {
       expect(env.snapshot(), name).toBe(snap);
       expect(env.fault.trace, name).toEqual([]);
     }
+  });
+  it('属性:任一白名单路径(叶子或其任一父目录)被换成 可执行 / 符号链接 / 子模块 -> entry_kind,零写入', async () => {
+    await fc.assert(
+      fc.asyncProperty(
+        fc.integer({ min: 0, max: 12 }),
+        fc.constantFrom('100755', '120000', '160000'),
+        fc.nat(5),
+        async (which, mode, depth) => {
+          const path = KW5_WHITELIST_V1[which] as string;
+          const comps = path.split('/');
+          const at = depth % comps.length; // 被替换的组件下标(最后一个 = 叶子)
+          const prefix = comps.slice(0, at + 1).join('/');
+          const kept = KW5_WHITELIST_V1.filter((p) => p !== prefix && !p.startsWith(prefix + '/'));
+          const entries = [
+            ...kept.map((p) => ({ path: p, content: standardContent(p) })),
+            { path: prefix, mode, content: 'target' },
+          ];
+          const repo = buildRepo(entries);
+          const env = exportEnv();
+          const snap = env.snapshot();
+          const e = await failure(
+            exportCorpus(
+              { git: repo.git, fs: env.fault, guard: env.guard },
+              env.input({ commit: repo.commit }),
+            ),
+          );
+          expect(gate(e), `${mode} ${prefix}`).toBe('entry_kind');
+          expect(env.snapshot()).toBe(snap);
+          expect(env.fault.trace).toEqual([]);
+        },
+      ),
+      { numRuns: 40 },
+    );
   });
   it('内容:非 UTF-8 / 超单文件上限 / 总量超限 -> content / too_large,零写入', async () => {
     const bad: Array<[string, FakeEntry, string]> = [

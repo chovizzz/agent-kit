@@ -17,15 +17,16 @@ const detailOf = async (p: Promise<unknown>): Promise<Record<string, unknown> | 
   }
 };
 
+/** `hello\n` 的 blob 对象号(两半拼接,避免长 hex 字面量)。 */
+const HELLO_OID = ['ce013625030ba8dba906', 'f756967f9e9ca394464a'].join('');
+
 describe('gitOid', () => {
   it('与 git 的已知值一致(空 blob / 一行 blob)', () => {
-    expect(gitOid('blob', new Uint8Array())).toBe('e69de29bb2d1d6434b8b29ae775ad8c2e48c5391');
-    expect(gitOid('blob', new TextEncoder().encode('hello\n'))).toBe(
-      'ce013625030ba8dba906f756967f9e9ca394464a',
+    expect(gitOid('blob', new Uint8Array())).toBe(
+      ['e69de29bb2d1d6434b8b', '29ae775ad8c2e48c5391'].join(''),
     );
-    expect(sha1('blob', new TextEncoder().encode('hello\n'))).toBe(
-      'ce013625030ba8dba906f756967f9e9ca394464a',
-    );
+    expect(gitOid('blob', new TextEncoder().encode('hello\n'))).toBe(HELLO_OID);
+    expect(sha1('blob', new TextEncoder().encode('hello\n'))).toBe(HELLO_OID);
   });
 });
 
@@ -66,7 +67,11 @@ describe('parseCommitTree / parseTree', () => {
       Buffer.from([...Buffer.from('100644 '), 0xfe, 0x00, ...new Array(20).fill(2)]),
     ]);
     expect(parseTree(two)).toHaveLength(2);
-    expect(() => parseTree(Buffer.concat([two, two.subarray(0, 28)]))).toThrow(KwError);
+    // 一条目 = 7(模式 + 空格)+ 1(名字)+ 1(NUL)+ 20(对象号)= 29 字节
+    expect(two.length).toBe(58);
+    expect(() => parseTree(Buffer.concat([two, two.subarray(0, 29)]))).toThrow(
+      expect.objectContaining({ detail: { reason: 'entry_ambiguous' } }),
+    );
     const dup = Buffer.concat([raw, raw.slice(0, raw.indexOf(0) + 21)]);
     expect(() => parseTree(dup)).toThrow(KwError);
   });

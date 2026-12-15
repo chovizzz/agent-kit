@@ -27,7 +27,8 @@ function fakeGit(repo: FakeRepo, calls: string[][]): () => ProcessRunner {
   return () => ({
     run: async (spec) => {
       calls.push([...spec.args]);
-      const [, , sub, type, oid] = spec.args;
+      const at = spec.args.indexOf('cat-file');
+      const [sub, type, oid] = spec.args.slice(at);
       const o = repo.objects.get(oid as string);
       if (sub !== 'cat-file' || o === undefined || o.type !== type)
         return { kind: 'exited', code: 128, stdout: new Uint8Array() };
@@ -99,7 +100,7 @@ describe('runCli corpus-export', () => {
     ]);
     expect(calls.length).toBeGreaterThan(0);
     for (const a of calls)
-      expect(a.slice(0, 3)).toEqual(['--git-dir', '/srv/pub/.git', 'cat-file']);
+      expect(a.slice(2, 5)).toEqual(['--git-dir', '/srv/pub/.git', 'cat-file']);
     // 再跑一次:幂等
     const r2 = await env.run([...argv, '--json']);
     expect(r2.code).toBe(0);

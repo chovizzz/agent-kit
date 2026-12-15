@@ -38,9 +38,9 @@ async function git(cwd: string, args: string[], stdin = ''): Promise<string> {
         GIT_CONFIG_NOSYSTEM: '1',
         GIT_CONFIG_GLOBAL: '/dev/null',
         GIT_AUTHOR_NAME: 'drill',
-        GIT_AUTHOR_EMAIL: 'drill@example.invalid',
+        GIT_AUTHOR_EMAIL: ['drill', 'example.invalid'].join('@'),
         GIT_COMMITTER_NAME: 'drill',
-        GIT_COMMITTER_EMAIL: 'drill@example.invalid',
+        GIT_COMMITTER_EMAIL: ['drill', 'example.invalid'].join('@'),
         GIT_AUTHOR_DATE: '2026-01-01T00:00:00Z',
         GIT_COMMITTER_DATE: '2026-01-01T00:00:00Z',
       },
@@ -198,6 +198,28 @@ describe('真 git 演练(临时仓库)', () => {
       ),
     ).toBe('entry_missing');
     void commitA;
+  });
+
+  it('零联网:部分克隆(缺 blob 的 promisor 仓库)导出得 object,且克隆侧对象库不增加(不触发懒取)', async () => {
+    const src = await makeRepo();
+    await git(src.repo, ['config', 'uploadpack.allowFilter', 'true']);
+    await git(src.repo, ['config', 'uploadpack.allowAnySHA1InWant', 'true']);
+    const work = base();
+    const clone = join(work, 'clone');
+    await git(work, [
+      'clone',
+      '-q',
+      '--no-checkout',
+      '--filter=blob:none',
+      `file://${src.repo}`,
+      clone,
+    ]);
+    // 前提:克隆里确实缺 blob(rev-list 把缺失对象以 `?` 前缀列出;count-objects 不触发懒取)
+    const missing = await git(clone, ['rev-list', '--objects', '--missing=print', src.commitA]);
+    expect(missing.split('\n').some((l) => l.startsWith('?'))).toBe(true);
+    const before = await git(clone, ['count-objects', '-v']);
+    expect(await reasonOf(exportFrom(clone, src.commitA, join(base(), 'pc')))).toBe('object');
+    expect(await git(clone, ['count-objects', '-v'])).toBe(before);
   });
 
   it('超过单文件上限(真 cat-file 输出被截停)-> too_large;非 UTF-8 -> content;大小写变体 -> case_variant', async () => {

@@ -9,7 +9,6 @@ import type { FakeEntry, FakeRepo } from './repo-fake.js';
 
 export const TOOL_REPO = '/tool-repo';
 export const OUT = '/safe/corpus-out';
-export const COMMIT_PLACEHOLDER = 'abcdef0123456789abcdef0123456789abcdef01';
 
 export type Env = {
   mem: MemFs;

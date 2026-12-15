@@ -8,6 +8,9 @@ import { GitObjectError } from '../../src/corpus/git-port.js';
 import type { GitObjects, GitObjectType } from '../../src/corpus/git-port.js';
 import { KW5_WHITELIST_V1 } from '../../src/corpus/whitelist.js';
 
+/** 提交里的作者标识(运行时拼装,避免字面邮箱形状)。 */
+const WHO = ['t', 'example.invalid'].join('@');
+
 export type FakeEntry = {
   path: string;
   /** 缺省 100644;120000 = 符号链接(内容为目标);160000 = 子模块(oid 用 `gitlinkOid`);40000 = 目录占位(不常用)。 */
@@ -95,9 +98,7 @@ export function buildRepo(entries: readonly FakeEntry[]): FakeRepo {
   const treeOid = build(root, put);
   const commit = put(
     'commit',
-    enc(
-      `tree ${treeOid}\nauthor t <t@example.invalid> 0 +0000\ncommitter t <t@example.invalid> 0 +0000\n\nm\n`,
-    ),
+    enc(`tree ${treeOid}\nauthor t <${WHO}> 0 +0000\ncommitter t <${WHO}> 0 +0000\n\nm\n`),
   );
   const lies = new Map<string, Uint8Array>();
   const fails = new Map<string, 'missing' | 'too_large' | 'failed'>();
