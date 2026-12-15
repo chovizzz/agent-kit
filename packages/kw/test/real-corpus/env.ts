@@ -108,8 +108,19 @@ export const goodQuestions = (): NonNullable<EvalOpts['questions']> => [
 
 const j = (o: unknown): Uint8Array => utf8(canonicalJson(o) + '\n');
 
+/**
+ * 默认语料内容:不含路径字面。共享夹具的标准内容把整条路径写进正文,
+ * `rules/org/quality-gates-on-changed-code` 在内容里会连成 39 字符词元(熵 4.05 >= 4.0)被默认熵规则命中;
+ * 路径只在逐组件扫描时才不误报(§19.14),所以这里的正文用序号而不是路径。
+ */
+const safeEntries = (): Array<{ path: string; content: string }> =>
+  KW5_WHITELIST_V1.map((p, k) => ({
+    path: p,
+    content: `# 合成文档 ${k}\n\n公开语料夹具,仅用于测试。\n`,
+  }));
+
 export async function scenario(
-  entries?: Array<{ path: string; content: string }>,
+  entries: Array<{ path: string; content: string }> = safeEntries(),
 ): Promise<Scenario> {
   const env = exportEnv([], entries);
   const mem = env.mem;

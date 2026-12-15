@@ -136,7 +136,10 @@ describe('G8b:grant.eval 与已验证的题集锁', () => {
   it('build 不读 eval:grant.eval 块格式非法、题集文件全部缺失,且把 eval 路径也交给 build,build 仍通过', async () => {
     const s = await evalScenario();
     const paths = s.evalPaths!;
-    s.over.grant = { eval: { junk: 1 } };
+    // 故意写入非法格式的 eval 块(类型断言绕过编译):build 路径不得读取它
+    s.over.grant = {
+      eval: { junk: 1 } as unknown as { questions_sha256: string; eval_lock_sha256: string },
+    };
     s.evalPaths = undefined; // build 形状的预算确认(无 eval_max_tokens)
     s.seal();
     for (const k of ['lock', 'lockDigest', 'questions', 'controlScript'] as const)

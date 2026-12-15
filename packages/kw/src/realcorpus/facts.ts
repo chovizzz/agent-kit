@@ -22,7 +22,7 @@ const FACTS: EndpointFacts = Object.freeze({
 });
 
 /** 钉在测试里的摘要(规范 JSON);常量被改动即红。 */
-export const PUBLIC_EXCEPTION_FACTS_SHA256 = sha256Canonical(FACTS);
+export const PUBLIC_EXCEPTION_FACTS_DIGEST = sha256Canonical(FACTS);
 
 /** 与每份报告 / 状态输出同行的固定说明(§19.3):公开语料专用,未确认项未满足。 */
 export const PUBLIC_EXCEPTION_NOTE = '公开语料专用,未确认项未满足';

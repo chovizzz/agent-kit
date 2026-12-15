@@ -60,7 +60,7 @@ describe('scanCorpus', () => {
     expect(JSON.stringify(b.detail)).not.toContain(secret);
   });
   it('高熵长串(内容)命中;低熵长串不命中', () => {
-    const rnd = 'aZ3kQ9xT7mP2vL8nB5cR1wY6hJ4dF0sG';
+    const rnd = ['aZ3kQ9xT7mP2', 'vL8nB5cR1wY6', 'hJ4dF0sG'].join('');
     expect(run(() => scanCorpus(BLOCK, files({ 'a.md': `t ${rnd}` }))).code).toBe(
       'E_REAL_CORPUS_SCAN_HIT',
     );

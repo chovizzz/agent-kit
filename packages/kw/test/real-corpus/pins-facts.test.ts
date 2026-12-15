@@ -1,7 +1,7 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import {
-  PUBLIC_EXCEPTION_FACTS_SHA256,
+  PUBLIC_EXCEPTION_FACTS_DIGEST,
   PUBLIC_EXCEPTION_NOTE,
   publicExceptionFacts,
 } from '../../src/realcorpus/facts.js';
@@ -70,7 +70,7 @@ describe('带外摘要环境变量(信任根不入配置)', () => {
 
 describe('公开例外事实表:代码常量,恒为四个 unconfirmed', () => {
   it('摘要钉死(改动任一项 / 增删键即红):规范 JSON 的 SHA-256', () => {
-    expect(PUBLIC_EXCEPTION_FACTS_SHA256).toBe(
+    expect(PUBLIC_EXCEPTION_FACTS_DIGEST).toBe(
       'cc4732ca4aa0da91dac7fe1c517a655c984f2d84a67203bfe8f50042afb1e60b',
     );
   });
