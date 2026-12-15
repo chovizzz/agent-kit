@@ -30,6 +30,21 @@ describe('gitOid', () => {
   });
 });
 
+describe('parseTree:rawName 上的 / 检查(r5)', () => {
+  it('非法 UTF-8 且含原始 `/` 字节的条目名 -> tree_shape(不被十六进制占位名绕过)', () => {
+    const entry = (name: number[]): Uint8Array =>
+      Uint8Array.from([...Buffer.from('100644 '), ...name, 0x00, ...new Array(20).fill(1)]);
+    for (const name of [
+      [0xff, 0x2f],
+      [0x2f, 0xff],
+      [0x61, 0x2f, 0xfe, 0x62],
+    ])
+      expect(() => parseTree(entry(name)), name.join(',')).toThrow(KwError);
+    // 正对照:无 `/` 的非法 UTF-8 名仍可忽略
+    expect(parseTree(entry([0xff, 0x61]))).toHaveLength(1);
+  });
+});
+
 describe('parseCommitTree / parseTree', () => {
   it('提交首行必须是 tree <40 位小写 hex>', () => {
     const t = 'a'.repeat(40);

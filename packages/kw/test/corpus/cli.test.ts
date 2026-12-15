@@ -233,6 +233,16 @@ describe('runCli corpus-export', () => {
       expect(env.mem.exists('/safe/out')).toBe(false);
     }
   });
+  it('--repo 带尾斜杠 / 空段 -> repo(形状拒绝)、退出 3,零子进程调用、零写入', async () => {
+    for (const repo of ['/srv/pub/', '/srv//pub', '/srv/pub/.git/']) {
+      const { env, argv, calls } = setup({ '--repo': repo });
+      const r = await env.run(argv);
+      expect(r.code, repo).toBe(3);
+      expect(r.err, repo).toContain('"reason":"repo"');
+      expect(calls, repo).toEqual([]);
+      expect(env.mem.exists('/safe/out'), repo).toBe(false);
+    }
+  });
   it('out 在被导出仓库(工作树)内、或包含该仓库 -> 退出 3,零写入', async () => {
     for (const out of ['/srv/pub/export', '/srv/pub', '/srv', '/repo/out']) {
       const { env, argv } = setup({ '--out': out });
