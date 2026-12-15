@@ -8,7 +8,8 @@
  * 退出码:0 完成;2 用法错 / 没有可用单元 / 选不出阈值(`--select` 仍打印报告)。
  */
 import { createHash } from 'node:crypto';
-import { evaluateCorpus } from './near-fp-corpus.js';
+import { nearCoverage, nearHashSet, nearSketch } from '../../src/rsi/personal/fp/near-algo.js';
+import { CORPUS_KEY, evaluateCorpus } from './near-fp-corpus.js';
 import {
   IN_SCOPE_KINDS,
   OUT_OF_SCOPE_KINDS,
@@ -115,7 +116,24 @@ export function selectionReport(
       `kind ${k}: n ${of.length} coverage(first key) max ${f4(r.coverage.nomatch.max)} median ${f4(r.coverage.nomatch.median)}`,
     );
   }
+  L.push(...closestPairs(units, 8));
   return { text: `${L.join('\n')}\n`, ok: true };
+}
+
+/** 全部有序单元对里覆盖率最高的前 n 对(第一把评估密钥;只列单元 id 与覆盖率,不列正文):排查「被当作不同原子的近重复」 */
+export function closestPairs(units: readonly SynthUnit[], n: number): string[] {
+  const sk = units.map((u) => nearSketch(CORPUS_KEY, u.text));
+  const hs = units.map((u) => nearHashSet(CORPUS_KEY, u.text));
+  const rows: { c: number; a: string; b: string }[] = [];
+  units.forEach((a, i) =>
+    units.forEach((b, j) => {
+      if (i === j) return;
+      const c = nearCoverage(sk[i] as string[], hs[j] as ReadonlySet<string>);
+      if (c !== null) rows.push({ c, a: a.id, b: b.id });
+    }),
+  );
+  rows.sort((x, y) => y.c - x.c);
+  return rows.slice(0, n).map((r) => `closest pair ${r.a} -> ${r.b}: coverage ${f4(r.c)}`);
 }
 
 export async function runSynthCli(argv: readonly string[], io: SynthCliIo): Promise<number> {
