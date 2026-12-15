@@ -1,4 +1,9 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import { buildExtractKey } from '../../src/cache/key.js';
+import { EXTRACT_PROMPT_VERSION } from '../../src/model/extract.js';
+import { canonicalJson, sha256Hex } from '../../src/util/hash.js';
+import { CHUNKER_VERSION, CONTRACT_VERSION } from '../../src/util/versions.js';
+import { normalizeEndpoint } from '../../src/util/endpoint.js';
 import { approveAndConstruct, wirePipeline } from '../../src/cli/compose.js';
 import type { CacheStats } from '../../src/cache/cached-extractor.js';
 import type { Chunk } from '../../src/ports/types.js';
@@ -179,5 +184,108 @@ describe.each(['gateway', 'claude-api'] as const)('%s:抽取缓存 × 真装配'
     expect(r).toEqual({ kind: 'failed', cause: 'budget_denied' });
     expect(A.bytesIn).toBe(aBytes);
     expect(w.stats()).toMatchObject({ hits: 0, bypassed: 1 });
+  });
+});
+
+/** M-RESP-CACHE-KEY 的生产路径:协议经 wirePipeline(组合根)传入键,不靠直接调用纯函数。 */
+describe('协议 × 抽取缓存键(经 wirePipeline)', () => {
+  it('同一目的地 / 同一文本:缺省协议先写;切 responses 不命中旧条目、另写新键;同协议各自命中;缺省键与不含协议字段的手算键一致', async () => {
+    const g = VENDORS.gateway;
+    const r = VENDORS['gateway-responses'];
+    const text = body('gateway'); // 复用同一抽取结果文本,只换外壳
+    const inner = JSON.parse(text) as { choices: Array<{ message: { content: string } }> };
+    const payload = inner.choices[0]!.message.content;
+    const A = await startReplayServer(
+      parseCassette({
+        steps: [
+          { respond: { status: 200, body: JSON.stringify(g.ok(payload, g.usage(7, 3))) } },
+          { respond: { status: 200, body: JSON.stringify(r.ok(payload, r.usage(7, 3))) } },
+        ],
+      }),
+      { expectCred: g.auth(KEY) },
+    );
+    live.push(A);
+    const cli = cliEnv();
+    const counts: Counts = { transports: 0, factories: 0 };
+    installSeams(cli, 'gateway', counts);
+    (cli.host as { env: unknown }).env = { KW_TEST_ENDPOINT: A.origin, KW_TEST_API_KEY: KEY };
+    const base = await realCfg(cli, 'gateway', A.origin);
+    const cfgG = {
+      ...base,
+      model: {
+        ...base.model,
+        budget: {
+          ...base.model.budget,
+          call_max_tokens: 10 ** 6,
+          build_max_tokens: 10 ** 7,
+          daily_max_tokens: 10 ** 8,
+        },
+      },
+    };
+    const cfgR = { ...cfgG, model: { ...cfgG.model, protocol: 'responses' as const } };
+    cli.mem.mkdirp(`${cfgG.paths.data_dir}/ledger`, 0o700);
+    const wireOf = async (cfg: typeof cfgG) => {
+      const approved = await approveAndConstruct(cfg, cli.host);
+      return wirePipeline(cfg, cli.host, approved, 'b-1');
+    };
+    const statsOf = (w: Awaited<ReturnType<typeof wireOf>>): CacheStats =>
+      (w.deps.extractor as unknown as { cacheStats: CacheStats }).cacheStats;
+
+    const wg = await wireOf(cfgG);
+    expect((await wg.deps.extractor.extract(chunk('c-1'))).kind).toBe('ok');
+    expect(A.requests.map((q) => q.path)).toEqual(['/chat/completions']);
+
+    // 切协议:同文本不得命中缺省协议写下的条目 -> 真发 /responses,并另写新键
+    const wr = await wireOf(cfgR);
+    expect((await wr.deps.extractor.extract(chunk('c-2'))).kind).toBe('ok');
+    expect(statsOf(wr).hits).toBe(0);
+    expect(A.requests.map((q) => q.path)).toEqual(['/chat/completions', '/responses']);
+
+    // 各自协议再取:都命中,桩不再收到请求
+    expect((await wr.deps.extractor.extract(chunk('c-3'))).kind).toBe('ok');
+    expect((await (await wireOf(cfgG)).deps.extractor.extract(chunk('c-4'))).kind).toBe('ok');
+    expect(A.requests).toHaveLength(2);
+    expect(statsOf(wr).hits).toBe(1);
+
+    // 缓存目录里恰有两个键:缺省 = 不含协议字段的手算键(逐字节不变),responses = 加协议字段的键
+    const run = {
+      adapter: 'gateway',
+      model: 'm-x',
+      temperature: cfgG.model.params.temperature,
+      max_output_tokens: cfgG.model.params.max_output_tokens,
+      endpoint: A.origin,
+    };
+    const kDefault = buildExtractKey(chunk('x'), run);
+    const kResp = buildExtractKey(chunk('x'), { ...run, protocol: 'responses' });
+    // 独立手算:旧键的字段集合 + protocol: 'responses',不经生产的键函数
+    const handResp = sha256Hex(
+      canonicalJson({
+        kind: 'extract',
+        chunk_text_sha256: sha256Hex(chunk('x').text),
+        chunker_version: CHUNKER_VERSION,
+        prompt_version: EXTRACT_PROMPT_VERSION,
+        contract_version: CONTRACT_VERSION,
+        adapter: 'gateway',
+        model: 'm-x',
+        temperature: run.temperature,
+        max_output_tokens: run.max_output_tokens,
+        destination_sha256: sha256Hex(normalizeEndpoint(A.origin) ?? ''),
+        protocol: 'responses',
+      }),
+    );
+    expect(kResp).toBe(handResp);
+    expect(kDefault).not.toBeNull();
+    expect(kResp).not.toBe(kDefault);
+    const files = cli.mem
+      .walk(`${cfgG.paths.data_dir}/cache/extract`)
+      .filter((f) => f.endsWith('.json'))
+      .map((f) =>
+        f
+          .split('/')
+          .pop()!
+          .replace(/\.json$/, ''),
+      )
+      .sort();
+    expect(files).toEqual([kDefault, kResp].sort());
   });
 });

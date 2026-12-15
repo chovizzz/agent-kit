@@ -7,14 +7,21 @@ import type { ModelAdapter, ModelRequest } from '../../src/ports/model.js';
 import { approvalFor } from './model-env.js';
 import { parseCassette, startReplayServer } from './replay-server.js';
 import type { ReplayServer } from './replay-server.js';
-import { claudeVendor, gatewayVendor } from '../adapters/vendors.js';
+import { claudeVendor, gatewayVendor, responsesVendor } from '../adapters/vendors.js';
 import type { Vendor } from '../adapters/wire-suite.js';
 
 /** 凭据哨兵:运行时拼装,不整串出现在源码里(A10)。 */
 export const KEY = ['sk', 'test', 'sentinel', 'only'].join('-');
 export const NOW = new Date('2026-06-01T08:00:00Z');
 export type Kind = 'gateway' | 'claude-api';
-export const VENDORS: Record<Kind, Vendor> = { gateway: gatewayVendor, 'claude-api': claudeVendor };
+/** 适配器 + 协议的组合:`gateway-responses` = adapter gateway + `model.protocol: responses`。 */
+export type Variant = Kind | 'gateway-responses';
+export const adapterOf = (v: Variant): Kind => (v === 'gateway-responses' ? 'gateway' : v);
+export const VENDORS: Record<Variant, Vendor> = {
+  gateway: gatewayVendor,
+  'claude-api': claudeVendor,
+  'gateway-responses': responsesVendor,
+};
 
 export type HttpEnv = {
   kind: Kind;
@@ -29,7 +36,7 @@ export type HttpEnv = {
 };
 
 export async function makeHttpEnv(
-  kind: Kind,
+  variant: Variant,
   cassette: unknown,
   o: {
     basePath?: string;
@@ -40,7 +47,8 @@ export async function makeHttpEnv(
     models?: { extract: string; verify: string; curate: string };
   } = {},
 ): Promise<HttpEnv> {
-  const vendor = VENDORS[kind];
+  const kind = adapterOf(variant);
+  const vendor = VENDORS[variant];
   const server = await startReplayServer(parseCassette(cassette), {
     expectCred: vendor.auth(KEY),
     captureHeaders: ['x-kw-call-id'],
@@ -55,6 +63,7 @@ export async function makeHttpEnv(
   let secretCalls = 0;
   const pick = o.secret ?? ((): string => KEY);
   const adapter = httpAdapterFactories[kind]({
+    ...(variant === 'gateway-responses' ? { protocol: 'responses' as const } : {}),
     models: o.models ?? { extract: 'm-extract', verify: 'm-verify', curate: 'm-curate' },
     temperature: o.temperature ?? 0,
     verifier: gate,

@@ -7,7 +7,7 @@ import { runAdapterContract } from '../adapters/contract-suite.js';
 import type { Arrange, Harness, Session } from '../adapters/contract-suite.js';
 import { FAKE_DEST, allApprovals } from '../helpers/model-env.js';
 import { NOW, makeHttpEnv } from '../helpers/http-adapter-env.js';
-import type { Kind } from '../helpers/http-adapter-env.js';
+import type { Variant as Kind } from '../helpers/http-adapter-env.js';
 
 /** 放行线 1:同一份契约套件跑 fake、gateway@stub、claude-api@stub(真适配器对回环录放桩)。 */
 
@@ -97,3 +97,4 @@ function httpHarness(kind: Kind): Harness {
 runAdapterContract(fakeHarness);
 runAdapterContract(httpHarness('gateway'));
 runAdapterContract(httpHarness('claude-api'));
+runAdapterContract(httpHarness('gateway-responses'));

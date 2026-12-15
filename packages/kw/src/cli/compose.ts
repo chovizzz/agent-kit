@@ -223,6 +223,14 @@ function constructHttp(
   // MUTATION-ANCHOR: M-HTTP-INSECURE-CONFIG
   if (ep.scheme === 'http' && !loopbackOk)
     throw new KwError('E_CONFIG', { path: 'model.endpoint_env', reason: 'insecure_origin' });
+  // KW5 临时代码闸(CONTRACT §19.11):responses 协议在 S5.2b / S5.2c / S5.5 落地前不得对非回环端点装配
+  // (所有真 HTTP 装配 —— build 与 eval-judge —— 都经本函数,在审批 / 凭据 / transport / 工厂之前拒)。回环判定沿用 isLoopbackHost
+  // MUTATION-ANCHOR: M-RESP-REMOTE-GATE
+  if (m.protocol === 'responses' && !isLoopbackHost(ep.hostname))
+    throw new KwError('E_CONFIG', {
+      path: 'model.protocol',
+      reason: 'responses_remote_blocked',
+    });
   const now = host.clock.now();
   const gate = createApprovalGate({ approvals: [...cfg.egress.approvals] });
   const account = m.account;
@@ -241,6 +249,7 @@ function constructHttp(
   const dispatch = createDispatchWiring();
   const factory = host.httpAdapterFactories?.[adapter] ?? httpAdapterFactories[adapter];
   const built = factory({
+    ...(m.protocol !== undefined ? { protocol: m.protocol } : {}),
     models: m.models,
     temperature: m.params.temperature,
     verifier: createAuthVerifier(gate),
@@ -255,7 +264,15 @@ function constructHttp(
     dispatch,
     adapter: built,
     dest,
-    resolveDestination: () => ({ adapter, endpoint: endpointFromEnv(cfg, host) ?? '', account }),
+    resolveDestination: () => {
+      const cur = endpointFromEnv(cfg, host) ?? '';
+      // 临时代码闸的发送侧(§19.11):装配后 env 被改投到另一个**已获批**的非回环端点,也不得发出 responses 请求;
+      // 返回空端点 = 不匹配任何审批 -> denied(approval),零外发(与端点变量被删同一语义)
+      // MUTATION-ANCHOR: M-RESP-REMOTE-GATE-SEND
+      if (m.protocol === 'responses' && !isLoopbackHost(splitEndpoint(cur)?.hostname ?? ''))
+        return { adapter, endpoint: '', account };
+      return { adapter, endpoint: cur, account };
+    },
     categories,
   };
 }
@@ -533,6 +550,7 @@ export function wirePipeline(
       ? null
       : buildExtractKey(chunk, {
           adapter: cfg.model.adapter,
+          ...(cfg.model.protocol === 'responses' ? { protocol: 'responses' as const } : {}),
           model: extractModel,
           temperature: cfg.model.params.temperature,
           max_output_tokens: cfg.model.params.max_output_tokens,

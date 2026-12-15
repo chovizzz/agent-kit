@@ -559,6 +559,7 @@ export async function validateConfig(text: string, deps: ValidateDeps): Promise<
     'endpoint_env',
     'api_key_env',
     'account',
+    'protocol',
     'models',
     'params',
     'timeout',
@@ -622,6 +623,14 @@ export async function validateConfig(text: string, deps: ValidateDeps): Promise<
       curate: asStr(mm['curate'], 'model.models.curate'),
     };
   } else if (mo['account'] !== undefined) bad('model.account', 'not_for_adapter');
+  // KW5 S5.0:model.protocol 只对 gateway 有意义;缺省不出现(= chat_completions),不静默回退
+  let protocol: 'chat_completions' | 'responses' | undefined;
+  if (mo['protocol'] !== undefined) {
+    if (adapter !== 'gateway') bad('model.protocol', 'not_for_adapter');
+    const pv = asStr(mo['protocol'], 'model.protocol');
+    if (pv !== 'chat_completions' && pv !== 'responses') bad('model.protocol', 'bad_enum');
+    protocol = pv;
+  }
   // claude-cli(恒实验):api_key_env / models / cli 的「缺」留到策略段(X4 在先),这里只做形状
   let cli: { executable_env: string; version: string } | undefined;
   let cliMissing: string[] = [];
@@ -884,6 +893,7 @@ export async function validateConfig(text: string, deps: ValidateDeps): Promise<
       ...(endpoint_env !== undefined ? { endpoint_env } : {}),
       ...(api_key_env !== undefined ? { api_key_env } : {}),
       ...(account !== undefined ? { account } : {}),
+      ...(protocol !== undefined ? { protocol } : {}),
       ...(models ? { models } : {}),
       ...(cli ? { cli } : {}),
       params: { temperature, max_output_tokens },

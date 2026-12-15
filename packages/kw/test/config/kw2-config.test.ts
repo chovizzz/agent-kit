@@ -207,3 +207,48 @@ describe('KW2 S2.6 配置:claude-cli 恒实验(仅 fixture + 显式审批)', () 
       ).toBe('E_CONFIG');
   });
 });
+
+describe('S5.0 配置:model.protocol(CONTRACT §19.11)', () => {
+  const withProtocol = (adapter: string, value: string): string =>
+    gwModel(adapter, `  account: team-a\n  protocol: ${value}\n`);
+  it('缺省 = 不出现该键(旧行为);显式 chat_completions / responses 原样进 ValidatedConfig', async () => {
+    const e = cfgEnv();
+    expect((await e.validate(gwYaml())).model.protocol).toBeUndefined();
+    for (const v of ['chat_completions', 'responses']) {
+      const c = await e.validate(gwYaml({ model: withProtocol('gateway', v) }));
+      expect(c.model.protocol).toBe(v);
+    }
+  });
+  it('非空字符串但不在枚举 -> bad_enum;空串或非字符串 -> not_a_string;都不静默回退聊天补全', async () => {
+    const e = cfgEnv();
+    const want: Array<[string, string]> = [
+      ['chat', 'bad_enum'],
+      ['Responses', 'bad_enum'],
+      ['""', 'not_a_string'],
+      ['1', 'not_a_string'],
+      ['null', 'not_a_string'],
+      ['true', 'not_a_string'],
+    ];
+    for (const [v, reason] of want) {
+      const r = await codeOf(e.validate(gwYaml({ model: withProtocol('gateway', v) })));
+      expect(r.code, v).toBe('E_CONFIG');
+      expect(r.detail['path'], v).toBe('model.protocol');
+      expect(r.detail['reason'], v).toBe(reason);
+    }
+  });
+  it('只对 gateway 有意义:claude-api / fake 带 protocol -> E_CONFIG{not_for_adapter}', async () => {
+    const e = cfgEnv();
+    const r = await codeOf(
+      e.validate(
+        gwYaml({
+          model: withProtocol('claude-api', 'responses'),
+          approvals: approvalYaml({ adapter: 'claude-api' }),
+        }),
+      ),
+    );
+    expect(r.code).toBe('E_CONFIG');
+    expect(r.detail['reason']).toBe('not_for_adapter');
+    const f = await codeOf(e.validate(patch(FAKE_MODEL, FAKE_MODEL + '\n  protocol: responses')));
+    expect(f.detail['reason']).toBe('not_for_adapter');
+  });
+});

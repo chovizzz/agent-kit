@@ -15,6 +15,8 @@ export type ExtractKeyInput = {
   temperature: number;
   max_output_tokens: number;
   destination_sha256: string;
+  /** CONTRACT §19.11:仅 responses 时进键;缺省不含该键(旧键逐字节不变)。 */
+  protocol?: 'responses' | undefined;
 };
 
 /** 显式逐项取值:多传的字段(账号 / 凭据 / 原始端点)不会混进键。 */
@@ -31,6 +33,8 @@ export function extractCacheKey(i: ExtractKeyInput): string {
       temperature: i.temperature,
       max_output_tokens: i.max_output_tokens,
       destination_sha256: i.destination_sha256,
+      // MUTATION-ANCHOR: M-RESP-CACHE-KEY
+      ...(i.protocol === 'responses' ? { protocol: 'responses' } : {}),
     }),
   );
 }
@@ -42,6 +46,7 @@ export type ExtractRun = {
   temperature: number;
   max_output_tokens: number;
   endpoint: string;
+  protocol?: 'responses' | undefined;
 };
 
 /**
@@ -62,5 +67,6 @@ export function buildExtractKey(chunk: Pick<Chunk, 'text'>, run: ExtractRun): st
     max_output_tokens: run.max_output_tokens,
     chunk_text_sha256: sha256Hex(chunk.text),
     destination_sha256: sha256Hex(dest),
+    ...(run.protocol === 'responses' ? { protocol: 'responses' as const } : {}),
   });
 }
