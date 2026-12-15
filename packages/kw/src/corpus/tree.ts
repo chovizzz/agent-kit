@@ -66,12 +66,13 @@ export function parseTree(bytes: Uint8Array): TreeEntry[] {
     // (含 NUL)表示,不使导出失败;重名判断仍按原始字节
     let name: string;
     const rawName = bytes.subarray(sp + 1, nul);
+    // `/` 在原始字节上判(先于占位名替换):含 `/` 字节的畸形条目不能借非法 UTF-8 绕过
+    if (rawName.includes(0x2f)) throw gate('tree_shape');
     try {
       name = decodeStrict(rawName);
     } catch {
       name = `\0raw:${Buffer.from(rawName).toString('hex')}`;
     }
-    if (name.includes('/')) throw gate('tree_shape');
     if (seen.has(name)) throw gate('entry_ambiguous');
     seen.add(name);
     out.push({ mode, name, oid: Buffer.from(bytes.subarray(nul + 1, nul + 21)).toString('hex') });

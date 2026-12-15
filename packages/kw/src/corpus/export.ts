@@ -18,6 +18,7 @@ import {
   isCommitSha,
   LOCK_FILE_NAME,
 } from './lock.js';
+import { isStrictAbsPath } from './path-shape.js';
 import { MAX_FILE_BYTES, MAX_TOTAL_BYTES, readVerified, resolveWhitelist } from './tree.js';
 import { verifyExportDir } from './verify.js';
 
@@ -54,14 +55,7 @@ const dirnameOf = (p: string): string => p.slice(0, p.lastIndexOf('/')) || '/';
 
 /** `--out` 的纯形状校验(CLI 与本模块共用):绝对、无空段 / `.` / `..`(含尾斜杠)。违反 -> `out_location`。 */
 export function assertOutPathShape(p: string): void {
-  if (
-    !p.startsWith('/') ||
-    p
-      .split('/')
-      .slice(1)
-      .some((c) => c === '' || c === '.' || c === '..')
-  )
-    throw gate('out_location');
+  if (!isStrictAbsPath(p)) throw gate('out_location');
 }
 
 async function lstatOrNull(fs: FsPort, p: string): Promise<StatLite | null> {

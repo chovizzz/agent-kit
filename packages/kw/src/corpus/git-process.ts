@@ -9,6 +9,7 @@ import type { FsPort } from '../ports/fs.js';
 import type { ProcessRunner } from '../ports/process.js';
 import { GitObjectError } from './git-port.js';
 import type { GitObjects } from './git-port.js';
+import { isStrictAbsPath } from './path-shape.js';
 
 export type GitProcessOpts = {
   runner: ProcessRunner;
@@ -37,8 +38,8 @@ export const DENIED_LOCAL_CONFIG_KEYS =
   '^extensions\\.worktreeconfig$|^uploadpack\\.packobjectshook$|^remote\\..*\\.(uploadpack|receivepack|vcs)$';
 
 export function createGitObjects(o: GitProcessOpts): GitObjects {
-  // 绝对且规范(无 `.` / `..` 段):字符串级的路径判断不会被绕过
-  if (!o.gitDir.startsWith('/') || o.gitDir.split('/').some((c) => c === '.' || c === '..'))
+  // 严格绝对形状(无空段 / `.` / `..` / 尾斜杠):尾斜杠会让 lstat 跟随目录链接,使下面的布局检查失效
+  if (!isStrictAbsPath(o.gitDir))
     throw new KwError('E_REAL_CORPUS_GATE', { reason: 'repo' });
   // 完整环境(不继承宿主):系统 / 全局配置关闭(防 textconv、别名、凭据助手、replace 之外的行为改变),
   // 不取 replace 对象(否则字节可被替换引用换掉)、不触发懒取(部分克隆会联网)、不提示、不抢可选锁
@@ -76,6 +77,10 @@ export function createGitObjects(o: GitProcessOpts): GitObjects {
     };
     if ((await kindOf(o.gitDir)) !== 'dir') refuse();
     if ((await kindOf(`${o.gitDir}/objects`)) !== 'dir') refuse();
+    // `<gitDir>/config` 存在则必须是普通文件:链接(含悬空)/ 目录 / 其它一律拒(git 打开 config 时会跟随链接,`--no-includes` 不管这个);
+    // 缺失放行(git 把缺失的 config 当空配置,不会去别处读;已在真 git 上核对:探测退出码 1、cat-file 正常)
+    const cfg = await kindOf(`${o.gitDir}/config`);
+    if (cfg !== null && cfg !== 'file') refuse();
     for (const rel of ['commondir', 'objects/info/alternates', 'objects/info/http-alternates'])
       if ((await kindOf(`${o.gitDir}/${rel}`)) !== null) refuse();
     // objects 的两个固定子目录若存在也必须是目录(不是指向库外的链接);扇出目录与单个 pack 文件不枚举(见 CONTRACT §19.13 的已知限制)
