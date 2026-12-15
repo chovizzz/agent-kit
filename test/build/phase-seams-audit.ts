@@ -236,15 +236,34 @@ export function entryUses(sources: Sources, entries: readonly string[]): EntryUs
     const sf = parse(rel, text);
     // 模块命名空间值:`import * as ns` 与 `const x = await import(...)`;对它们的非字面量计算键访问无法静态确定取的是哪个导出 = 保守逃逸
     const namespaces = new Set<string>();
+    // 指向「定义了入口函数的模块」的命名空间:它作为值逸出(传参 / 赋值 / 返回 / 再导出)后,后续取用不可追踪 = 逸出即违规
+    const entryNs = new Set<string>();
+    const specOf = (e: ts.Expression): string | undefined => {
+      let x = unparen(e);
+      if (ts.isAwaitExpression(x)) x = unparen(x.expression);
+      const a = ts.isCallExpression(x) ? x.arguments[0] : undefined;
+      return a !== undefined && ts.isStringLiteral(a) ? a.text : undefined;
+    };
     visitAll(sf, (n) => {
-      if (ts.isNamespaceImport(n)) namespaces.add(n.name.text);
-      else if (
+      if (ts.isNamespaceImport(n)) {
+        namespaces.add(n.name.text);
+        const decl = n.parent.parent;
+        if (
+          ts.isImportDeclaration(decl) &&
+          ts.isStringLiteral(decl.moduleSpecifier) &&
+          entryModules.has(moduleBase(decl.moduleSpecifier.text))
+        ) {
+          entryNs.add(n.name.text);
+        }
+      } else if (
         ts.isVariableDeclaration(n) &&
         ts.isIdentifier(n.name) &&
         n.initializer !== undefined &&
         isDynamicImport(n.initializer)
       ) {
         namespaces.add(n.name.text);
+        const spec = specOf(n.initializer);
+        if (spec !== undefined && entryModules.has(moduleBase(spec))) entryNs.add(n.name.text);
       }
     });
     visitAll(sf, (n) => {
@@ -257,6 +276,20 @@ export function entryUses(sources: Sources, entries: readonly string[]): EntryUs
       ) {
         escapes.push(`${rel}#export-star:${moduleBase(n.moduleSpecifier.text)}`);
         return;
+      }
+      if (ts.isIdentifier(n) && entryNs.has(n.text)) {
+        const p = n.parent;
+        const isDecl =
+          (ts.isNamespaceImport(p) && p.name === n) ||
+          (ts.isVariableDeclaration(p) && p.name === n);
+        const accessed =
+          (ts.isPropertyAccessExpression(p) && p.expression === n) ||
+          (ts.isElementAccessExpression(p) && p.expression === n);
+        // 带非字面量计算键的访问由下面的 computed-key 分支报;字面量键 / 点号访问不逸出
+        if (!isDecl && !accessed) {
+          escapes.push(`${rel}#namespace:escapes-as-value:${n.text}`);
+          return;
+        }
       }
       if (ts.isElementAccessExpression(n)) {
         const obj = unparen(n.expression);
@@ -361,6 +394,53 @@ export function defaultViolations(keys: readonly string[]): string[] {
   return keys.filter((k) => !CLOSED_DEFAULT.test(k));
 }
 
+const DEFAULT_CONSTS = ['BUILT_PHASE', 'RSI_PRODUCTION_WIRED_CAPS'];
+
+/**
+ * 缺省取值常量的绑定:每个用到 `BUILT_PHASE` / `RSI_PRODUCTION_WIRED_CAPS` 的文件(契约目录自身除外)必须
+ * 从 `contracts/` 模块导入该名字,且文件内不得有同名的本地声明(变量 / 参数 / 函数 / 解构 / 类)遮蔽它。
+ * 只验拼写不够:`const BUILT_PHASE = 2;` 放在函数里,`?? BUILT_PHASE` 字面上仍对。
+ */
+export function defaultBindingViolations(sources: Sources): string[] {
+  const out: string[] = [];
+  for (const [rel, text] of sources) {
+    if (rel.startsWith('src/contracts/')) continue;
+    const sf = parse(rel, text);
+    const imported = new Set<string>();
+    const used = new Set<string>();
+    const shadowed = new Set<string>();
+    visitAll(sf, (n) => {
+      if (ts.isImportSpecifier(n)) {
+        const decl = n.parent.parent.parent;
+        if (
+          ts.isStringLiteral(decl.moduleSpecifier) &&
+          /(^|\/)contracts\//.test(decl.moduleSpecifier.text) &&
+          n.propertyName === undefined
+        ) {
+          imported.add(n.name.text);
+        }
+        return;
+      }
+      if (!ts.isIdentifier(n) || !DEFAULT_CONSTS.includes(n.text)) return;
+      const p = n.parent;
+      const isLocalDecl =
+        (ts.isVariableDeclaration(p) ||
+          ts.isParameter(p) ||
+          ts.isFunctionDeclaration(p) ||
+          ts.isClassDeclaration(p) ||
+          ts.isBindingElement(p)) &&
+        p.name === n;
+      if (isLocalDecl) shadowed.add(n.text);
+      else used.add(n.text);
+    });
+    for (const name of used) {
+      if (!imported.has(name)) out.push(`${rel}#${name}:not-imported-from-contracts`);
+    }
+    for (const name of shadowed) out.push(`${rel}#${name}:shadowed`);
+  }
+  return out.sort();
+}
+
 const RAW_STRING = /RSI_AUTO_PHASE(?![A-Z_])|KIT_RSI_PHASE|RSI_PHASE(?![A-Z_])/;
 
 /**
@@ -374,6 +454,9 @@ export function rawPhaseRefs(sources: Sources): string[] {
     visitAll(sf, (n) => {
       if (ts.isIdentifier(n) && n.text === 'RSI_AUTO_PHASE') {
         out.push(`${rel}#RSI_AUTO_PHASE:${ts.SyntaxKind[n.parent.kind]}`);
+      } else if (ts.isIdentifier(n) && n.text === 'RSI_PHASE') {
+        // `process.env.RSI_PHASE` 点号读法与字符串键同口径记账
+        out.push(`${rel}#RSI_PHASE:${ts.SyntaxKind[n.parent.kind]}`);
       } else if (ts.isIdentifier(n) && n.text === 'KIT_RSI_PHASE') {
         out.push(`${rel}#KIT_RSI_PHASE:${ts.SyntaxKind[n.parent.kind]}`);
       } else if (

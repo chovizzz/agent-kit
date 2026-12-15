@@ -8,7 +8,7 @@
  *   2. 用安装器自己的 `checkPackage` 与 `staticSmoke`(tsc 构建期产物,来源同 build-payload.mjs)跑一遍,版本取 tag。
  *   3. 解包到临时目录,`node <入口> --version`,stdout 去空白后等于 tag 版本;入口 = 声明入口(包内 package.json 的 `bin['agent-kit']` 或字符串形态的 `bin`,安装器同一份 binEntryOf)与 `dist/cli.js`
  *      (启动器与旧引导版本仍按该固定路径运行;两者不同时各跑一次,任一不符即拒)。
- *   4. 相位闸(W0-44 G5;status 探针入口 = 声明入口(见第 3 项),不固定 dist/cli.js;第 1 项的 0755 检查仍只看 dist/cli.js,不放宽):tarball 的 `dist/` 里恰好一个相位哨兵,值是 RSI_AUTO_PHASE_ORDER 内的规范整数且不为 1;
+ *   4. 相位闸(W0-44 G5;status 探针入口沿用第 3 项的入口集合(声明入口与 dist/cli.js);第 1 项的 0755 检查仍只看 dist/cli.js,不放宽):tarball 的 `dist/` 里恰好一个相位哨兵,值是 RSI_AUTO_PHASE_ORDER 内的规范整数且不为 1;
  *      哨兵必须等于同一检出的 tsc 构建产物里的 RSI_AUTO_PHASE;哨兵 ≥ 2 时再在解包产物里对声明入口与 `dist/cli.js`(两者不同时各一次)跑 `rsi auto status --json`,其 JSON 的 `auto.phase` 必须与哨兵相等(相位 0 下命令是桩,不读)。读不到 / 多个 / 非法 / 不一致 = 拒。
  *      静态违规(第 1–4 项里不执行包内代码就能定的)已足以拒绝时,**不启动任何包内探针**(`--version` 与 status 都不跑),直接退 1。
  *   5. 摘要绑定(W0-44 G6):给了 `--sha256` 就核对读入的字节,不符立即退出(不解压、不执行包内代码);release.yml 在 `npm pack` 后先算摘要再调本脚本,发布前由 scripts/tgz-digest.mjs 复核。

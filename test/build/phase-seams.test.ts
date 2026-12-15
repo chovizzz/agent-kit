@@ -17,6 +17,7 @@ import { readDir, readText } from '../../src/io/read-fs.js';
 import { REPO_ROOT } from '../helpers/tmp.js';
 import {
   ALLOWED_RAW_PHASE_REFS,
+  defaultBindingViolations,
   defaultExprs,
   defaultViolations,
   duplicates,
@@ -431,6 +432,21 @@ describe('M13-8 不可绕:入口函数引用与调用点(调用图断言)', () =
     const ok = "import * as m from './hint.js';\nm['other'];\n";
     expect(entryUses(plus('src/y.ts', ok), ENTRY_FNS).escapes).toEqual([]);
   });
+  it('负例:命名空间作为值逸出(整命名空间再导出 / 传参 / 赋值后计算键访问)→ 逸出即违规', () => {
+    const cases: [string, string][] = [
+      ["import * as h from './hint.js';\nexport { h };\n", 'h'],
+      ["import * as h from './hint.js';\nuse(h);\n", 'h'],
+      ["import * as h from './hint.js';\nconst g = h;\ng[pick()](['x']);\n", 'h'],
+      ["const h = await import('./hint.js');\nreturn_(h);\n", 'h'],
+    ];
+    for (const [code, ns] of cases) {
+      const esc = entryUses(plus('src/w.ts', code), ENTRY_FNS).escapes;
+      expect(esc, code).toContain(`src/w.ts#namespace:escapes-as-value:${ns}`);
+    }
+    // 对照:字面量键 / 点号访问不算逸出
+    const ok = "import * as h from './hint.js';\nh.other;\nh['other'];\n";
+    expect(entryUses(plus('src/w.ts', ok), ENTRY_FNS).escapes).toEqual([]);
+  });
   it('负例:原型继承(`{ env, __proto__: inherited }`)→ 摘要含 __proto__,调用点登记变化,供值不封闭', () => {
     const m = mutated(
       'src/rsi/hook-entry.ts',
@@ -489,6 +505,31 @@ describe('M13-8 不可绕:生产缺省取值表达式(函数体里的缺省也�
     const keys = defaultExprs(src);
     expect(multisetDiff(keys, DEFAULT_KEYS)).toEqual({ missing: [], extra: [] });
     expect(defaultViolations(keys)).toEqual([]);
+    expect(defaultBindingViolations(src)).toEqual([]);
+  });
+  it('负例:worker 内同名局部常量遮蔽 BUILT_PHASE(`const BUILT_PHASE = 2;`、参数同名、改成从别处导入)→ 绑定审计红(拼写审计仍绿)', () => {
+    const w = 'src/rsi/assemble-worker.ts';
+    const shadow = mutated(
+      w,
+      'const phase = d.phase ?? BUILT_PHASE;',
+      'const BUILT_PHASE = 2;\n  const phase = d.phase ?? BUILT_PHASE;',
+    );
+    expect(defaultViolations(defaultExprs(shadow))).toEqual([]);
+    expect(defaultBindingViolations(shadow)).toEqual([`${w}#BUILT_PHASE:shadowed`]);
+    const param = mutated(
+      w,
+      'const phase = d.phase ?? BUILT_PHASE;',
+      'const f = (BUILT_PHASE: number) => BUILT_PHASE;\n  const phase = d.phase ?? BUILT_PHASE;',
+    );
+    expect(defaultBindingViolations(param)).toEqual([`${w}#BUILT_PHASE:shadowed`]);
+    const other = mutated(
+      w,
+      "import { BUILT_PHASE, RsiStateSchema, phaseAtLeast, type RsiState } from '../contracts/rsi.js';",
+      "import { RsiStateSchema, phaseAtLeast, type RsiState } from '../contracts/rsi.js';\nimport { BUILT_PHASE } from './local-phase.js';",
+    );
+    expect(defaultBindingViolations(other)).toEqual([
+      `${w}#BUILT_PHASE:not-imported-from-contracts`,
+    ]);
   });
   it('负例:worker 装配函数体里的缺省改成字面量(`d.phase ?? BUILT_PHASE` → `d.phase ?? 1`)→ 登记变化 + 缺省不封闭', () => {
     const m = mutated(
@@ -544,6 +585,15 @@ describe('M13-8 不可绕:RSI_AUTO_PHASE 只在定义文件里(无环境变量 /
       'phase: deps.phase ?? RSI_AUTO_PHASE,',
     );
     expect(multisetDiff(rawPhaseRefs(h), ALLOWED_RAW_PHASE_REFS).extra.length).toBe(1);
+  });
+  it('负例:`process.env.RSI_PHASE` 点号读法与字符串键同口径记账', () => {
+    const refs = rawPhaseRefs(
+      plus('src/v.ts', "const a = process.env.RSI_PHASE;\nconst b = process.env['RSI_PHASE'];\n"),
+    );
+    expect(refs.filter((r) => r.startsWith('src/v.ts#'))).toEqual([
+      'src/v.ts#RSI_PHASE:PropertyAccessExpression',
+      'src/v.ts#string:ElementAccessExpression:RSI_PHASE',
+    ]);
   });
   it("负例:环境变量 / 配置键字符串(`process.env['RSI_AUTO_PHASE']`、`KIT_RSI_PHASE`)与别处 import 常量 → 各被抓到", () => {
     const fx = new Map<string, string>([
