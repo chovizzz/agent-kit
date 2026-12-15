@@ -45,7 +45,8 @@ npm 发布、远端分支保护与 CODEOWNERS、签名提交、`sync` 写全局�
 
 本节只增不改上面各节。官方 tag = 人批准、`scripts/release-tag.mjs` 执行(W0-13;W0-44 第 12 条)。脚本已交付(W10a S2),但**验收取数口(W10b)尚未接线,脚本目前对任何通过参数解析的调用都恒拒 `TAG_ACCEPTANCE_UNWIRED`(用法错退 2)**:官方发版处于冻结(见下条)。注意边界:这只是「官方 CLI 默认拒绝」,**不是**远端禁止发布 —— `release.yml` 仍由任何 `v*` tag 推送触发,真正的远端边界是 tag ruleset、`npm-publish` 环境审批与 owner 的仓库设置(下面「仓库设置」条),绕过脚本直接推 tag 不被本脚本拦。另:发版机器上的 git 配置里若有任何 `url.*.insteadOf` / `pushInsteadOf`(含全局 / 系统作用域),脚本拒绝(`TAG_URL_REWRITE`);先在发版用的环境里去掉这类重写再跑。同样,仓库里存在旧式 remote 登记(`.git/remotes/origin` 或 `.git/branches/origin`)、或 `remote.origin.url` 含多条 / 控制字符 / 非 UTF-8 值时,脚本也拒(同码 `TAG_URL_REWRITE`)。
 
-- [ ] **相位闸 G5**(自动):`release.yml` 的「Pack and gate」步对**真实待发布 tgz** 跑 `check-release-tgz.mjs`:`dist/` 里恰一个相位哨兵、值是相位表内的规范整数且**不为 1**;哨兵 ≥ 2 再核运行期 `phase`。读不到 / 多个 / 非法 / 不一致 = 拒(`REL_PHASE_*`)。**新哨兵合并之前的构建读不到哨兵,会被拒——这是预期行为。** 边界(W0-44 第 2、9 条):相位 0 不核运行期(相位 0 下 `rsi auto *` 是桩,不读),但仍核构建相位一致性(哨兵必须等于同一检出的构建产物里的相位);G5 只证明「待发布 tgz 带唯一合法哨兵」。**G3 边界(单列)**:G3 对闸合并**之前**的历史提交打 tag 不设防,真正边界是 tag ruleset、环境审批与 `release-tag.mjs`;静态违规已足以拒绝时不启动任何包内探针。
+- [ ] **相位闸 G5**(自动):`release.yml` 的「Pack and gate」步对**真实待发布 tgz** 跑 `check-release-tgz.mjs`:`dist/` 里恰一个相位哨兵、值是相位表内的规范整数且**不为 1**;哨兵 ≥ 2 再核运行期 `phase`。读不到 / 多个 / 非法 / 不一致 = 拒(`REL_PHASE_*`)。**新哨兵合并之前的构建读不到哨兵,会被拒——这是预期行为。** 边界(W0-44 第 2、9 条):相位 0 不核运行期(相位 0 下 `rsi auto *` 是桩,不读),但所有相位都核构建相位一致性(哨兵必须等于同一检出的构建产物里的相位),哨兵 ≥ 2 再核运行期;静态违规已足以拒绝时不启动任何包内探针。
+  - G3 边界(单列):G3 对闸合并**之前**的历史提交打 tag 不设防,真正边界是 tag ruleset、环境审批与 `release-tag.mjs`;G5 不替代它们。
 - [ ] **摘要绑定 G6**(自动):pack 后算 sha256 → 门禁核对 → 发布前独立一步复核同一路径(`REL_DIGEST_MISMATCH`)。边界:不声称消除复核与 `npm publish` 打开文件之间的窗口。
 - [ ] **一 PR 一级**(自动,PR CI):`scripts/check-phase-step.mjs`;提相位的 PR 只许改常量行与 `test/`、`docs/`。
 - [ ] **相位 0 期间紧急补丁冻结官方发版**(**人工规则**,Q10):验收取数口(W10b)就位之前,不做官方发版;确需应急须 owner 当次授权,并**另注入**「读已登记全量 PASS 记录」的取数口(不改脚本核对逻辑、不给脚本加旁路);owner 授权本身**不会让脚本放行**。执行点 = `release-tag.mjs` 无取数口即拒 + owner 的 tag ruleset;workflow 不自动执行这一条。

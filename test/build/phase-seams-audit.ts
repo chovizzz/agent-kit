@@ -277,6 +277,30 @@ export function entryUses(sources: Sources, entries: readonly string[]): EntryUs
         escapes.push(`${rel}#export-star:${moduleBase(n.moduleSpecifier.text)}`);
         return;
       }
+      // 直接用的动态导入(无中间变量):`use(await import('./hint.js'))`、`import('./hint.js').then(...)`、返回 / 赋值 = 命名空间整体逸出
+      if (
+        ts.isCallExpression(n) &&
+        n.expression.kind === ts.SyntaxKind.ImportKeyword &&
+        specOf(n) !== undefined &&
+        entryModules.has(moduleBase(specOf(n) ?? ''))
+      ) {
+        let node: ts.Node = n;
+        while (
+          (ts.isAwaitExpression(node.parent) || ts.isParenthesizedExpression(node.parent)) &&
+          node.parent !== undefined
+        ) {
+          node = node.parent;
+        }
+        const q = node.parent;
+        const ok =
+          (ts.isVariableDeclaration(q) && q.initializer === node) ||
+          (ts.isElementAccessExpression(q) && q.expression === node) ||
+          (ts.isPropertyAccessExpression(q) && q.expression === node && q.name.text !== 'then');
+        if (!ok) {
+          escapes.push(`${rel}#namespace:inline-import-escape`);
+          return;
+        }
+      }
       if (ts.isIdentifier(n) && entryNs.has(n.text)) {
         const p = n.parent;
         const isDecl =
@@ -394,7 +418,12 @@ export function defaultViolations(keys: readonly string[]): string[] {
   return keys.filter((k) => !CLOSED_DEFAULT.test(k));
 }
 
-const DEFAULT_CONSTS = ['BUILT_PHASE', 'RSI_PRODUCTION_WIRED_CAPS'];
+/** 缺省取值常量 → 唯一权威的契约模块(模块名,无扩展名) */
+const CANONICAL_MODULE: Readonly<Record<string, string>> = {
+  BUILT_PHASE: 'rsi',
+  RSI_PRODUCTION_WIRED_CAPS: 'rsi-phase-caps',
+};
+const DEFAULT_CONSTS = Object.keys(CANONICAL_MODULE);
 
 /**
  * 缺省取值常量的绑定:每个用到 `BUILT_PHASE` / `RSI_PRODUCTION_WIRED_CAPS` 的文件(契约目录自身除外)必须
@@ -403,6 +432,21 @@ const DEFAULT_CONSTS = ['BUILT_PHASE', 'RSI_PRODUCTION_WIRED_CAPS'];
  */
 export function defaultBindingViolations(sources: Sources): string[] {
   const out: string[] = [];
+  // 权威声明:每个常量在 src/contracts/ 里恰有一处声明,且就在权威模块(同名第二处声明 = 契约目录内的错绑)
+  for (const name of DEFAULT_CONSTS) {
+    const decls: string[] = [];
+    for (const [rel, text] of sources) {
+      if (!rel.startsWith('src/contracts/')) continue;
+      visitAll(parse(rel, text), (n) => {
+        if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.name.text === name) {
+          decls.push(rel);
+        }
+      });
+    }
+    if (decls.length !== 1 || moduleBase(decls[0] ?? '') !== CANONICAL_MODULE[name]) {
+      out.push(`contracts#${name}:declarations=${decls.join(',')}`);
+    }
+  }
   for (const [rel, text] of sources) {
     if (rel.startsWith('src/contracts/')) continue;
     const sf = parse(rel, text);
@@ -415,7 +459,8 @@ export function defaultBindingViolations(sources: Sources): string[] {
         if (
           ts.isStringLiteral(decl.moduleSpecifier) &&
           /(^|\/)contracts\//.test(decl.moduleSpecifier.text) &&
-          n.propertyName === undefined
+          n.propertyName === undefined &&
+          CANONICAL_MODULE[n.name.text] === moduleBase(decl.moduleSpecifier.text)
         ) {
           imported.add(n.name.text);
         }

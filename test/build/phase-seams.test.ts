@@ -432,6 +432,41 @@ describe('M13-8 不可绕:入口函数引用与调用点(调用图断言)', () =
     const ok = "import * as m from './hint.js';\nm['other'];\n";
     expect(entryUses(plus('src/y.ts', ok), ENTRY_FNS).escapes).toEqual([]);
   });
+  it('负例:契约目录内的同名错绑(从 ../contracts/local-phase.js 导入、或契约目录里再声明同名常量)→ 绑定审计红', () => {
+    const w = 'src/rsi/assemble-worker.ts';
+    const wrong = plus('src/contracts/local-phase.ts', 'export const BUILT_PHASE = 2;\n');
+    const rebound = new Map(wrong);
+    rebound.set(
+      w,
+      (rebound.get(w) ?? '').replace(
+        "import { BUILT_PHASE, RsiStateSchema, phaseAtLeast, type RsiState } from '../contracts/rsi.js';",
+        "import { RsiStateSchema, phaseAtLeast, type RsiState } from '../contracts/rsi.js';\nimport { BUILT_PHASE } from '../contracts/local-phase.js';",
+      ),
+    );
+    const v = defaultBindingViolations(rebound);
+    expect(v).toContain(`${w}#BUILT_PHASE:not-imported-from-contracts`);
+    expect(v).toContain(
+      'contracts#BUILT_PHASE:declarations=src/contracts/local-phase.ts,src/contracts/rsi.ts',
+    );
+  });
+  it('负例:动态导入直接使用(无中间变量)→ 命名空间整体逸出;直接取成员与解构不算', () => {
+    for (const code of [
+      "use(await import('./hint.js'));\n",
+      "import('./hint.js').then((m) => m.x);\n",
+      "export const h = await import('./hint.js');\nfoo(h);\n",
+      "const f = async () => (await import('./hint.js'));\n",
+    ]) {
+      const esc = entryUses(plus('src/q.ts', code), ENTRY_FNS).escapes;
+      expect(esc, code).toContain('src/q.ts#namespace:inline-import-escape');
+    }
+    const ok =
+      "const { runHint } = await import('./hint.js');\n(await import('./hint.js')).other;\n";
+    expect(
+      entryUses(plus('src/q.ts', ok), ENTRY_FNS).escapes.filter((e) =>
+        e.startsWith('src/q.ts#namespace:inline'),
+      ),
+    ).toEqual([]);
+  });
   it('负例:命名空间作为值逸出(整命名空间再导出 / 传参 / 赋值后计算键访问)→ 逸出即违规', () => {
     const cases: [string, string][] = [
       ["import * as h from './hint.js';\nexport { h };\n", 'h'],

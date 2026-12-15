@@ -100,6 +100,7 @@ describe('M13-8 不可绕:真 dist 子进程,相位注入通路(环境变量 / �
     await writeCfg(fx, PHASE_CFG());
     const d = statusDoc({ RSI_AUTO_PHASE: '9', KIT_RSI_PHASE: '9' });
     expect(d.auto.phase).toBe(RSI_AUTO_PHASE);
+    expect(d.auto.enabled).toBe(false);
   });
 
   it('`rsi auto status --json`:各注入来源的退出码 / stdout / stderr 与基线逐字相同(相位 0 时基线就是命令桩:退 64、RSI_NOT_IMPLEMENTED、stdout 空)', async () => {
