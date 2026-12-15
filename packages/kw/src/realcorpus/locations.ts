@@ -8,6 +8,7 @@ import { isInside, overlaps, PathGuard } from '../paths/guard.js';
 import { KwError } from '../ports/errors.js';
 import type { FsPort } from '../ports/fs.js';
 import { FsNotFoundError, identityOf } from '../ports/fs.js';
+import { sha256Hex } from '../util/hash.js';
 
 const gate = (reason: string, part?: string): KwError =>
   new KwError('E_REAL_CORPUS_GATE', part === undefined ? { reason } : { reason, part });
@@ -50,6 +51,11 @@ export type ControlFile = {
    * 不给 = 该文件已按带外摘要读过(配置、语料锁、grant、验收记录),只做位置检查,字节的完整性由摘要保证。
    */
   maxBytes?: number;
+  /**
+   * 给了 = 该文件先前已按此带外摘要读过并核对;本函数在位置通过复核的 fd 上再读一次,字节摘要必须等于它,
+   * 否则 `control_changed`(先前消费的字节与「位置已证明在根外」的字节是同一份)。
+   */
+  expectSha256?: string;
 };
 
 /** 测试钩子:位置检查通过之后、打开之前被调用(用来在两步之间切换目录链接)。生产不传。 */
@@ -81,7 +87,11 @@ export async function readControlledOutsideRoot(
     if (insideRoot(root, f.path, real)) throw gate('control_in_root', f.role);
     if (f.maxBytes === undefined) continue;
     if (hooks.betweenCheckAndOpen !== undefined) await hooks.betweenCheckAndOpen(f.role);
-    out.set(f.role, await openAndRecheck(fs, root, f.role, f.path, f.maxBytes));
+    const r = await openAndRecheck(fs, root, f.role, f.path, f.maxBytes);
+    // MUTATION-ANCHOR: M-RC-CONTROL-REREAD-PINNED(先读后查的文件不比摘要 -> 位置未证明的字节被消费)
+    if (f.expectSha256 !== undefined && !(r.ok && sha256Hex(r.bytes) === f.expectSha256))
+      throw gate('control_changed', f.role);
+    out.set(f.role, r);
   }
   return out;
 }

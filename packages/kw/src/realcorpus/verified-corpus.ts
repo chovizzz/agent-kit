@@ -168,11 +168,11 @@ export async function verifyRealCorpus(
   // ---- G7:全量扫描(路径 + 内容,同一份字节,先于任何装配) ----
   scanCorpus(cfg.egress.scan, verified.files);
   // 签发的是**快照**:源配置深拷贝并深冻结(改调用方的配置对象不影响已核对的根),字节是私有持有的副本视图
-  return {
+  return Object.freeze({
     lock,
     lockSha256: verified.lockSha256,
     files: new SealedFiles(verified.files),
     source: deepFreeze(structuredClone(src)),
     outDir,
-  };
+  });
 }

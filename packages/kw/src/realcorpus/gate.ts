@@ -12,6 +12,7 @@
  * 每一步都只比较**已验证**的输入,校验通过后不重读同一对象。
  */
 import type { ValidatedConfig } from '../config/types.js';
+import { deepFreeze } from '../eval/freeze.js';
 import type { Frozen } from '../eval/freeze.js';
 import { readSmallFile } from '../fs/util.js';
 import { KwError } from '../ports/errors.js';
@@ -155,9 +156,21 @@ export async function assertRealCorpusGate(i: RealCorpusGateInput): Promise<Real
   // 预算确认 / 质量报告 / 题集四文件的字节来自通过复核的那个 fd;仅 eval 再核题集锁 v2 ----
   const files: ControlFile[] = [
     { role: 'config', path: i.configPath },
-    { role: 'lock', path: rc.lock.path },
-    { role: 'owner_grant', path: rc.owner_grant.path },
-    { role: 'acceptance_record', path: rc.acceptance_record.path },
+    // 先读后查的三份(带外摘要已核):在复核过的 fd 上再读一次并要求摘要仍等于带外摘要,
+    // 证明消费过的字节与「位置在根外」的字节是同一份;配置无带外摘要(在闸之前由 loadConfig 读),只做位置检查
+    { role: 'lock', path: rc.lock.path, maxBytes: CTRL_MAX, expectSha256: pins.lock },
+    {
+      role: 'owner_grant',
+      path: rc.owner_grant.path,
+      maxBytes: CTRL_MAX,
+      expectSha256: pins.owner_grant,
+    },
+    {
+      role: 'acceptance_record',
+      path: rc.acceptance_record.path,
+      maxBytes: CTRL_MAX,
+      expectSha256: pins.acceptance_record,
+    },
     { role: 'budget_confirmation', path: rc.budget_confirmation.path, maxBytes: CTRL_MAX },
     { role: 'judge_quality_report', path: rc.judge_quality_report.path, maxBytes: REPORT_MAX },
     ...(kind === 'eval' && evalPaths !== undefined
@@ -210,12 +223,12 @@ export async function assertRealCorpusGate(i: RealCorpusGateInput): Promise<Real
   const pass = Object.freeze({
     kind,
     corpus,
-    grant: grant.value,
+    grant: deepFreeze(grant.value),
     grant_sha256: grant.sha256,
     acceptance_sha256: acceptance.sha256,
     public_exception_authorized: true as const,
     endpoint_facts: publicExceptionFacts(),
-    purposes,
+    purposes: Object.freeze([...purposes]),
     budget,
     ...(frozen !== undefined ? { frozen } : {}),
   }) as unknown as RealCorpusPass;

@@ -401,6 +401,64 @@ describe('G8:受控文件不在语料根之下', () => {
   });
 });
 
+describe('G8:先读后查的文件(grant)在复核过的 fd 上再读并核摘要', () => {
+  const setup = async (): Promise<Scenario> => {
+    const s = await scenario();
+    s.mem.symlink(CTL, '/safe/glnk');
+    s.cfg.egress.real_corpus!.owner_grant.path = '/safe/glnk/grant.json';
+    return s;
+  };
+  const swapTo = (s: Scenario, dir: string) => ({
+    betweenCheckAndOpen: (role: string): void => {
+      if (role !== 'owner_grant') return;
+      s.mem.removeTree('/safe/glnk');
+      s.mem.symlink(dir, '/safe/glnk');
+    },
+  });
+  it('对照:不切换 -> 通过', async () => {
+    expect(isRealCorpusPass(await (await setup()).run('build'))).toBe(true);
+  });
+  it('首次读取后、再读之前链接被换进根内(同字节)-> control_in_root{owner_grant}', async () => {
+    const s = await setup();
+    const inside = `${OUT}/corpus/g2`;
+    s.mem.mkdirp(inside);
+    s.mem.writeFile(`${inside}/grant.json`, s.mem.readBytes(`${CTL}/grant.json`));
+    await expectGate(s, 'control_in_root', 'owner_grant', 'build', {
+      controlHooks: swapTo(s, inside),
+    });
+  });
+  it('被换到根外另一个目录且字节不同 -> control_changed{owner_grant}(消费过的字节与复核的字节不是同一份)', async () => {
+    const s = await setup();
+    s.mem.mkdirp('/safe/other', 0o700);
+    s.mem.writeFile('/safe/other/grant.json', utf8('{}\n'));
+    await expectGate(s, 'control_changed', 'owner_grant', 'build', {
+      controlHooks: swapTo(s, '/safe/other'),
+    });
+    expect(s.calls.credential).toBe(0);
+  });
+});
+
+describe('签发物外壳与授权数据冻结', () => {
+  it('替换 pass.corpus.files / 改写 pass.grant -> 抛错,值不变', async () => {
+    const s = await scenario();
+    const pass = await s.run('build');
+    const files = pass.corpus.files;
+    const category = pass.grant.category;
+    expect(() => {
+      (pass.corpus as { files: unknown }).files = new Map();
+    }).toThrow();
+    expect(() => {
+      (pass.grant as { category: string }).category = 'x';
+    }).toThrow();
+    expect(() => {
+      (pass.purposes as string[]).push('curate');
+    }).toThrow();
+    expect(pass.corpus.files).toBe(files);
+    expect(pass.grant.category).toBe(category);
+    expect(isRealCorpusPass(pass)).toBe(true);
+  });
+});
+
 describe('入口一次性捕获 kind(签发物与端口请求不受事后改写影响)', () => {
   it('凭据回调期间把入参 kind 改成 eval:签发物仍是 build,无 frozen,预算凭证也是 build', async () => {
     const s = await scenario();
