@@ -96,6 +96,13 @@ function normalized(text) {
   return loc === undefined ? undefined : `${text.slice(0, loc.start)}<N>${text.slice(loc.end)}`;
 }
 
+/** 单行诊断里的路径:JSON 转义 + 显式转义 U+2028 / U+2029(`JSON.stringify` 保留这两个字符的字面值,日志查看器会当换行) */
+function quotePath(p) {
+  return JSON.stringify(p)
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
+}
+
 function pathAllowed(p) {
   if (typeof p !== 'string' || p === '' || p.split('/').includes('..')) return false;
   if (p === PHASE_FILE) return true;
@@ -129,7 +136,7 @@ export function phaseStepViolations(input) {
   for (const p of changed) {
     if (!pathAllowed(p)) {
       out.push(
-        `PHASE_STEP_SCOPE: 相位提升 PR 不得改动 ${JSON.stringify(p)}(只允许常量行与 ${STEP_ALLOWED_PREFIXES.join('、')})`,
+        `PHASE_STEP_SCOPE: 相位提升 PR 不得改动 ${quotePath(p)}(只允许常量行与 ${STEP_ALLOWED_PREFIXES.join('、')})`,
       );
     }
   }

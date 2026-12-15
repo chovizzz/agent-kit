@@ -1288,7 +1288,7 @@ export const RSI_DECIDE_BETTER_ENABLED = false;
 export function phaseIndex(name: RsiAutoPhaseName): number {
   return RSI_AUTO_PHASE_ORDER.indexOf(name);
 }
-/** 所有阶段判断经此函数(W0-1);`phase` 缺省取当前 {@link RSI_AUTO_PHASE},测试可注入 */
+/** 所有阶段判断经此函数(W0-1);`phase` 缺省取 {@link BUILT_PHASE}(哨兵与常量一致时等于 {@link RSI_AUTO_PHASE},否则 -1),测试可注入 */
 export function phaseAtLeast(name: RsiAutoPhaseName, phase: number = BUILT_PHASE): boolean {
   const need = phaseIndex(name);
   // 未知相位名(下标 -1)与失效的缺省相位(-1)不得互相碰撞成真

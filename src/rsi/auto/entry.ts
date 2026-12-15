@@ -29,7 +29,7 @@ import { routeAuto, type AutoCanonical, type AutoFamily } from './route.js';
 export type AutoWriteHandler = (ctx: RsiEarlyContext, rest: readonly string[]) => Promise<number>;
 
 export interface AutoEntryDeps {
-  /** 相位(缺省 `RSI_AUTO_PHASE`;测试注入) */
+  /** 相位(缺省 `BUILT_PHASE`;测试注入) */
   phase?: number;
   /** 时钟(缺省系统时间;`report` 的区间解析用;测试注入) */
   now?: () => Date;

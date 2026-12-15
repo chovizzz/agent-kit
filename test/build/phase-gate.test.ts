@@ -81,12 +81,29 @@ describe('M13-8 extractPhaseSentinels:只数 dist 下的 js,不数 .map / .d.ts 
   it('入参缺失 / 非数组 / 条目畸形:不抛;畸形条目产出一个非法占位值(使闸拒绝而不是静默忽略)', () => {
     expect(extractPhaseSentinels(undefined)).toEqual([]);
     expect(extractPhaseSentinels(null as never)).toEqual([]);
-    const weird = extractPhaseSentinels([
-      { path: 'dist/main.js', bytes: 'not bytes' as never },
-      null as never,
-    ]);
-    expect(weird.length).toBeGreaterThan(0);
-    for (const w of weird) expect(parseCanonicalPhase(w)).toBeUndefined();
+    // 逐项把畸形条目与一个有效哨兵配对:有效哨兵本身可通过闸,畸形条目的占位值必须让下游拒绝(不得被静默跳过后放行)
+    const valid = { path: 'dist/main.js', bytes: buf(sentinelText('0')) };
+    expect(
+      phaseGateViolations({
+        phaseCount: 10,
+        expectedPhase: 0,
+        sentinels: extractPhaseSentinels([valid]),
+      }),
+    ).toEqual([]);
+    const malformed: ReadonlyArray<readonly [string, unknown]> = [
+      ['dist js 但 bytes 不是字节', { path: 'dist/other.js', bytes: 'not bytes' }],
+      ['条目是 null', null],
+      ['缺 path 的对象', { bytes: buf(sentinelText('0')) }],
+      ['path 不是字符串', { path: 5, bytes: buf(sentinelText('0')) }],
+    ];
+    for (const [label, entry] of malformed) {
+      const got = extractPhaseSentinels([valid, entry as never]);
+      expect(got.length, label).toBeGreaterThan(1);
+      const placeholders = got.slice(1);
+      for (const w of placeholders) expect(parseCanonicalPhase(w), label).toBeUndefined();
+      const v = phaseGateViolations({ phaseCount: 10, expectedPhase: 0, sentinels: got });
+      expect(v.length, label).toBeGreaterThan(0);
+    }
   });
 });
 
@@ -137,7 +154,12 @@ describe('M13-8 phaseGateViolations:例表', () => {
     expect(codesOf(v)).toEqual(['REL_PHASE_INVALID']);
     // 对照:同样条件下规范写法 `10` 通过
     expect(
-      phaseGateViolations({ phaseCount: 11, expectedPhase: 10, sentinels: ['10'], runtime: ok(10) }),
+      phaseGateViolations({
+        phaseCount: 11,
+        expectedPhase: 10,
+        sentinels: ['10'],
+        runtime: ok(10),
+      }),
     ).toEqual([]);
   });
   it('哨兵与同一检出的构建期常量不一致 → 只 REL_PHASE_MISMATCH(V0 例外不能借「哨兵为 0」绕过)', () => {

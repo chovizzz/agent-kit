@@ -264,30 +264,126 @@ describe('M13-8 release.yml 接线:摘要在检查前算出、检查时核对、
   });
 });
 
-const PHASE_STEP_RUN = 'node scripts/check-phase-step.mjs';
-describe('M13-8 ci.yml 接线:一 PR 一级检查', () => {
-  it('Install 之后、Typecheck 之前跑 check-phase-step;检出为全历史', async () => {
-    const ss = steps('ci.yml', 'verify');
+describe('M13-8 ci.yml 接线:一 PR 一级检查(基线是事件给出的不可变 sha)', () => {
+  const ss = steps('ci.yml', 'verify');
+  const phaseIdx = idx(ss, 'Phase step (one level per PR)');
+  const phaseStep = ss[phaseIdx] as Step & Record<string, unknown>;
+  const phaseRun = phaseStep.run ?? '';
+  const SHA_PR = 'a'.repeat(39) + '1';
+  const SHA_BEFORE = 'b'.repeat(39) + '2';
+  const FAKE_NODE = [
+    '#!/bin/sh',
+    'for a in "$@"; do printf \'%s\\n\' "$a"; done > "$ARGV_LOG"',
+    'exit "${FAKE_NODE_EXIT:-0}"',
+    '',
+  ].join('\n');
+
+  it('位置与护栏:Install 之后、Typecheck 之前;全历史检出;无 continue-on-error / if / `|| true` 容错', async () => {
     const install = idx(ss, 'Install (frozen lockfile, no lifecycle scripts)');
-    const phase = idx(ss, 'Phase step (one level per PR)');
-    expect(phase).toBeGreaterThan(install);
-    expect(phase).toBeLessThan(idx(ss, 'Typecheck'));
-    // 比较基线钉死:run 恰为缺省基线(origin/main)的一条命令,不带 --base(缺省值由 check-phase-step 真仓库用例钉住:基线落后时按 merge-base、0→2 必拒)
-    expect(ss[phase]?.run?.trim()).toBe(PHASE_STEP_RUN);
-    const st = ss[phase] as Record<string, unknown>;
-    expect(st['continue-on-error']).toBeUndefined();
-    expect(st['if']).toBeUndefined();
-    expect(String(st['run'])).not.toMatch(/\|\|\s*(true|:)|;\s*true\b/);
+    expect(phaseIdx).toBeGreaterThan(install);
+    expect(phaseIdx).toBeLessThan(idx(ss, 'Typecheck'));
+    expect(phaseStep['continue-on-error']).toBeUndefined();
+    expect(phaseStep['if']).toBeUndefined();
+    expect(phaseRun).not.toMatch(/\|\|\s*(true|:)|;\s*true\b/);
     const checkout = ss.find((s) => s.name === 'Checkout');
     expect(checkout?.with?.['fetch-depth']).toBe(0);
   });
-  it('变异:`--base HEAD`(与自身比较)不等于钉死的命令(本断言对该变体必红)', () => {
-    for (const bad of [
-      `${PHASE_STEP_RUN} --base HEAD`,
-      `${PHASE_STEP_RUN} --base=origin/main`,
-      `${PHASE_STEP_RUN} --base origin/main`,
-    ]) {
-      expect(bad.trim()).not.toBe(PHASE_STEP_RUN);
+  it('事件值只经 env 进入步骤(三个表达式各自钉死),run 文本里没有表达式内联', async () => {
+    expect(phaseStep.env).toEqual({
+      PHASE_STEP_EVENT: '${{ github.event_name }}',
+      PHASE_STEP_PR_BASE: '${{ github.event.pull_request.base.sha }}',
+      PHASE_STEP_PUSH_BEFORE: '${{ github.event.before }}',
+    });
+    expect(phaseRun).not.toContain('${{');
+  });
+  it('CI 里任何一步都不再无参调用 check-phase-step(无参 = 可变的 origin/main)', async () => {
+    for (const st of ss) {
+      for (const l of (st.run ?? '').split('\n')) {
+        if (l.includes('check-phase-step')) expect(l, st.name).toContain('--base "$BASE_SHA"');
+      }
+    }
+  });
+
+  async function runPhase(
+    text: string,
+    env: Record<string, string>,
+    exit = 0,
+  ): Promise<{ status: number | null; err: string; argv: string[] | undefined }> {
+    const root = await tmp();
+    const bin = path.join(root, 'bin');
+    await safe.mkdirp(sb.wctx, bin);
+    await safe.writeFile(sb.wctx, path.join(bin, 'node'), FAKE_NODE);
+    await safe.chmod(sb.wctx, path.join(bin, 'node'), 0o755);
+    const argvLog = path.join(root, 'argv.txt');
+    const r = spawnTool('bash', ['-e', '-c', text], root, {
+      PATH: `${bin}:/usr/bin:/bin`,
+      ARGV_LOG: argvLog,
+      FAKE_NODE_EXIT: String(exit),
+      ...env,
+    });
+    let argv: string[] | undefined;
+    try {
+      argv = (await readText(argvLog)).split('\n').slice(0, -1);
+    } catch {
+      argv = undefined;
+    }
+    return { status: r.status, err: r.stderr, argv };
+  }
+  const evEnv = (event: string): Record<string, string> => ({
+    PHASE_STEP_EVENT: event,
+    PHASE_STEP_PR_BASE: SHA_PR,
+    PHASE_STEP_PUSH_BEFORE: SHA_BEFORE,
+  });
+
+  it('pull_request 事件:脚本收到 `--base <pull_request.base.sha>`', async () => {
+    const r = await runPhase(phaseRun, evEnv('pull_request'));
+    expect(r.status).toBe(0);
+    expect(r.argv).toEqual(['scripts/check-phase-step.mjs', '--base', SHA_PR]);
+  });
+  it('push 事件:脚本收到 `--base <event.before>`', async () => {
+    const r = await runPhase(phaseRun, evEnv('push'));
+    expect(r.status).toBe(0);
+    expect(r.argv).toEqual(['scripts/check-phase-step.mjs', '--base', SHA_BEFORE]);
+  });
+  it('检查脚本退非零 → 步骤失败(不被吞)', async () => {
+    const r = await runPhase(phaseRun, evEnv('pull_request'), 1);
+    expect(r.status).toBe(1);
+  });
+  it('未预期的事件 / 事件名缺失 → 退 1、报 PHASE_STEP_BASE_UNRESOLVED、脚本不被调用', async () => {
+    for (const event of ['workflow_dispatch', 'schedule', '']) {
+      const r = await runPhase(phaseRun, evEnv(event));
+      expect(r.status, event).toBe(1);
+      expect(r.err, event).toContain('PHASE_STEP_BASE_UNRESOLVED');
+      expect(r.argv, event).toBeUndefined();
+    }
+  });
+  it('基线表达式为空(事件缺字段)时:原样传给脚本,脚本以稳定码拒绝(真脚本、退 1)', async () => {
+    const r = await runPhase(phaseRun, { ...evEnv('pull_request'), PHASE_STEP_PR_BASE: '' });
+    expect(r.argv).toEqual(['scripts/check-phase-step.mjs', '--base', '']);
+    const real = spawnTool(
+      process.execPath,
+      [path.join(REPO_ROOT, 'scripts', 'check-phase-step.mjs'), '--base', ''],
+      REPO_ROOT,
+      {},
+    );
+    expect(real.status).toBe(1);
+    expect(real.stderr).toContain('PHASE_STEP_BASE_UNRESOLVED');
+  });
+  it('变异(对真实 run 文本做替换后重新执行):`--base HEAD` / 去掉 --base / pull_request 与 push 取反 → 与钉死的 argv 不同(本断言对这些变体必红)', async () => {
+    const expected = ['scripts/check-phase-step.mjs', '--base', SHA_PR];
+    const variants: string[] = [
+      phaseRun.replace('--base "$BASE_SHA"', '--base HEAD'),
+      phaseRun.replace('--base "$BASE_SHA"', '--base origin/main'),
+      phaseRun.replace(' --base "$BASE_SHA"', ''),
+      phaseRun.replace(
+        'pull_request) BASE_SHA="$PHASE_STEP_PR_BASE"',
+        'pull_request) BASE_SHA="$PHASE_STEP_PUSH_BEFORE"',
+      ),
+    ];
+    for (const v of variants) {
+      expect(v).not.toBe(phaseRun);
+      const r = await runPhase(v, evEnv('pull_request'));
+      expect(r.argv).not.toEqual(expected);
     }
   });
 });

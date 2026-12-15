@@ -195,17 +195,20 @@ describe('M13-8 phaseStepViolations:例表', () => {
       expect(codesOf(mk(a, b)), `${a}/${b}`).toEqual(['PHASE_STEP_SCOPE']);
     }
   });
-  it('M13-8 路径诊断单行:含换行 / 回车 / U+2028 / 制表符的路径被 JSON 转义,违规恰一行', () => {
-    for (const evil of [
-      'src/a\nPHASE_STEP_FAKE: x.ts',
-      'src/a\rb.ts',
-      'src/a\u2028b.ts',
-      'src/a\tb.ts',
-    ]) {
+  it('M13-8 路径诊断单行:含换行 / 回车 / U+2028 / U+2029 / 制表符的路径被转义(U+2028 / U+2029 显式转成反斜杠序列),违规恰一行', () => {
+    // [原始路径, 诊断里应出现的引号内文本(写成字面反斜杠序列,不用 JSON.stringify 当预言机)]
+    const cases: ReadonlyArray<readonly [string, string]> = [
+      ['src/a\nPHASE_STEP_FAKE: x.ts', 'src/a\\nPHASE_STEP_FAKE: x.ts'],
+      ['src/a\rb.ts', 'src/a\\rb.ts'],
+      ['src/a\u2028b.ts', 'src/a\\u2028b.ts'],
+      ['src/a\u2029b.ts', 'src/a\\u2029b.ts'],
+      ['src/a\tb.ts', 'src/a\\tb.ts'],
+    ];
+    for (const [evil, shown] of cases) {
       const v = psv({ baseText: rsi(0), headText: rsi(1), changed: [evil] });
       expect(v.length, JSON.stringify(evil)).toBe(1);
-      expect(v[0]).not.toMatch(/[\n\r\u2028\t]/);
-      expect(v[0]).toContain(JSON.stringify(evil));
+      expect(v[0]).not.toMatch(/[\n\r\u2028\u2029\t]/);
+      expect(v[0]).toContain(`"${shown}"`);
     }
   });
   it('M13-8 注释里藏旧值、真声明改成非字面量 → PHASE_STEP_UNPARSEABLE(不得按「差值 0」放行)', () => {
@@ -390,6 +393,66 @@ describe('M13-8 check-phase-step.mjs(真 git 仓库)', () => {
     expect(r.err).toContain('PHASE_STEP_SCOPE');
     expect(r.err).not.toContain('PHASE_STEP_GIT_FAILED');
   });
+  it('HEAD 条目是符号链接且其 blob 是非法 UTF-8 → 仍报 PHASE_STEP_SCOPE,不是 GIT_FAILED(锁住「先看 mode、不读 blob」)', async () => {
+    const dir = await mkRepo();
+    // blob 是 0xff 0xfe 开头的非法 UTF-8:若实现先读 blob 再按 mode 拒,严格解码会先抛 → GIT_FAILED
+    await put(
+      dir,
+      PHASE_FILE,
+      Buffer.concat([
+        Buffer.from([0xff, 0xfe]),
+        Buffer.from('\nexport const RSI_AUTO_PHASE = 0;\n'),
+      ]),
+    );
+    git(dir, 'add', PHASE_FILE);
+    const blob = git(dir, 'rev-parse', `:${PHASE_FILE}`);
+    git(dir, 'update-index', '--cacheinfo', `120000,${blob},${PHASE_FILE}`);
+    git(dir, 'commit', '-q', '-m', 'phase file becomes a symlink with a non-utf8 target');
+    expect(git(dir, 'ls-tree', 'HEAD', '--', PHASE_FILE)).toMatch(/^120000 /);
+    const r = runStep(dir);
+    expect(r.code).toBe(1);
+    expect(r.err).toContain('PHASE_STEP_SCOPE');
+    expect(r.err).not.toContain('PHASE_STEP_GIT_FAILED');
+  });
+  describe('子模块忽略配置不得让既有 gitlink 的更新从路径清单里消失(--ignore-submodules=none)', () => {
+    const SUB = 'vendor/sub';
+    const SHA_A = '1234567890abcdef1234567890abcdef12345678';
+    const SHA_B = 'abcdef1234567890abcdef1234567890abcdef12';
+    // 基线提交里就有 .gitmodules(ignore = all)与既有 gitlink;待检提交只改 gitlink 的 sha(+ 常量),不碰 .gitmodules
+    async function mkSubRepo(): Promise<string> {
+      const dir = await mkRepo();
+      await put(
+        dir,
+        '.gitmodules',
+        `[submodule "${SUB}"]\n\tpath = ${SUB}\n\turl = https://example.invalid/sub.git\n\tignore = all\n`,
+      );
+      git(dir, 'add', '.gitmodules');
+      git(dir, 'update-index', '--add', '--cacheinfo', `160000,${SHA_A},${SUB}`);
+      git(dir, 'commit', '-q', '-m', 'base with submodule');
+      git(dir, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+      return dir;
+    }
+    it('路径白名单外的既有 gitlink 更新 + 提相位 → 拒 PHASE_STEP_SCOPE,诊断点名该路径', async () => {
+      const dir = await mkSubRepo();
+      await put(dir, PHASE_FILE, rsi(1));
+      git(dir, 'add', PHASE_FILE);
+      git(dir, 'update-index', '--cacheinfo', `160000,${SHA_B},${SUB}`);
+      git(dir, 'commit', '-q', '-m', 'step plus submodule bump');
+      const r = runStep(dir);
+      expect(r.code).toBe(1);
+      expect(r.err).toContain('PHASE_STEP_SCOPE');
+      expect(r.err).toContain(SUB);
+    });
+    it('对照:同一仓库、gitlink 未变、只提相位 → 通过(夹具本身不会引发拒绝)', async () => {
+      const dir = await mkSubRepo();
+      await put(dir, PHASE_FILE, rsi(1));
+      git(dir, 'add', PHASE_FILE);
+      git(dir, 'commit', '-q', '-m', 'step only');
+      const r = runStep(dir);
+      expect(r.err).toBe('');
+      expect(r.code).toBe(0);
+    });
+  });
   it('+1 同时改了常量文件的 git mode(100644 → 100755)→ 拒 PHASE_STEP_SCOPE', async () => {
     const dir = await mkRepo();
     await put(dir, PHASE_FILE, rsi(1));
@@ -467,6 +530,79 @@ describe('M13-8 check-phase-step.mjs(真 git 仓库)', () => {
     const r = runStep(dir, ['--base', 'origin/nope']);
     expect(r.code).toBe(1);
     expect(r.err).toContain('PHASE_STEP_BASE_UNRESOLVED');
+  });
+  describe('显式 --base:不可变提交 sha、HEAD 的祖先;CI 无参调用不再出现', () => {
+    const ZERO = '0'.repeat(40);
+    it('base 是 HEAD 的祖先(基线 sha)→ 比较基点就是它;+1 通过,0→2 拒 LEVEL', async () => {
+      const dir = await mkRepo();
+      const baseSha = git(dir, 'rev-parse', 'HEAD');
+      await put(dir, PHASE_FILE, rsi(1));
+      commitAll(dir, 'step');
+      const ok = runStep(dir, ['--base', baseSha]);
+      expect(ok.err).toBe('');
+      expect(ok.code).toBe(0);
+      await put(dir, PHASE_FILE, rsi(2));
+      commitAll(dir, 'jump');
+      const bad = runStep(dir, ['--base', baseSha]);
+      expect(bad.code).toBe(1);
+      expect(bad.err).toContain('PHASE_STEP_LEVEL');
+    });
+    it('基线不是 HEAD 的祖先(main 前进后拿新 tip 当 base)→ 拒 PHASE_STEP_BASE_NOT_ANCESTOR', async () => {
+      const dir = await mkRepo();
+      git(dir, 'checkout', '-q', '-b', 'topic');
+      await put(dir, PHASE_FILE, rsi(1));
+      commitAll(dir, 'step');
+      git(dir, 'checkout', '-q', 'main');
+      await put(dir, 'src/other.ts', 'export const A = 3;\n');
+      commitAll(dir, 'main moves');
+      const mainTip = git(dir, 'rev-parse', 'HEAD');
+      git(dir, 'checkout', '-q', 'topic');
+      const r = runStep(dir, ['--base', mainTip]);
+      expect(r.code).toBe(1);
+      expect(r.err).toContain('PHASE_STEP_BASE_NOT_ANCESTOR');
+    });
+    it('合并提交形状(PR 检出:第一父 = 基线 tip):base = 第一父 → 只看 PR 自己的改动,通过;夹带越界改动 → 拒', async () => {
+      const dir = await mkRepo();
+      git(dir, 'checkout', '-q', '-b', 'topic');
+      await put(dir, PHASE_FILE, rsi(1));
+      commitAll(dir, 'step');
+      git(dir, 'checkout', '-q', '-b', 'topic2');
+      await put(dir, 'src/sneak.ts', 'export const S = 1;\n');
+      commitAll(dir, 'sneak');
+      git(dir, 'checkout', '-q', 'main');
+      await put(dir, 'src/other.ts', 'export const A = 3;\n');
+      commitAll(dir, 'main moves');
+      const mainTip = git(dir, 'rev-parse', 'HEAD');
+      git(dir, 'checkout', '-q', '-b', 'ref-ok');
+      git(dir, 'merge', '-q', '--no-ff', '-m', 'merge ref', 'topic');
+      expect(git(dir, 'rev-parse', 'HEAD^1')).toBe(mainTip);
+      const ok = runStep(dir, ['--base', mainTip]);
+      expect(ok.err).toBe('');
+      expect(ok.code).toBe(0);
+      git(dir, 'checkout', '-q', '-b', 'ref-bad', mainTip);
+      git(dir, 'merge', '-q', '--no-ff', '-m', 'merge ref 2', 'topic2');
+      expect(git(dir, 'rev-parse', 'HEAD^1')).toBe(mainTip);
+      const bad = runStep(dir, ['--base', mainTip]);
+      expect(bad.code).toBe(1);
+      expect(bad.err).toContain('PHASE_STEP_SCOPE');
+    });
+    it('全零 / 空 / 本仓库没有的 sha / 分支名与 HEAD 等可变引用 → 拒(退 1,稳定码 PHASE_STEP_BASE_UNRESOLVED)', async () => {
+      const dir = await mkRepo();
+      for (const bad of [
+        ZERO,
+        '',
+        'a'.repeat(40),
+        'HEAD',
+        'origin/main',
+        'main',
+        'abc1234',
+        'A'.repeat(40),
+      ]) {
+        const r = runStep(dir, ['--base', bad]);
+        expect(r.code, JSON.stringify(bad)).toBe(1);
+        expect(r.err, JSON.stringify(bad)).toContain('PHASE_STEP_BASE_UNRESOLVED');
+      }
+    });
   });
   it('base 以 - 开头 / 参数重复 / 未知参数 → 用法错 2', async () => {
     const dir = await mkRepo();
