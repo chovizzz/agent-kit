@@ -159,7 +159,8 @@ export async function scenario(
     egress: {
       allow_categories: [CATEGORY],
       statement_types: ['status'],
-      scan: { ...DEFAULT_SCAN, on_hit: 'block' },
+      // 深拷贝:G7 用例会改 entropy.enabled,浅拷贝会污染模块级 DEFAULT_SCAN,使后续用例都落到 scan_config
+      scan: { ...structuredClone(DEFAULT_SCAN), on_hit: 'block' },
       approvals: (['extract', 'verify', 'answer'] as const).map((purpose) => ({
         id: `ap-${purpose}`,
         purpose,
