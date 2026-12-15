@@ -1,0 +1,222 @@
+/**
+ * `scripts/release-tag.mjs` 的真实端口(docs/contracts.md W0-44 第 12 条):git、临时 worktree、构建与验收闸运行器。
+ * 核心(release-tag-core.mjs)只依赖端口形状,不 import 这里;只有 CLI 壳在组装处把它们接上。
+ *
+ * 不提供**验收记录取数口**:全量 PASS 记录的来源由 W10b 交付,这里没有默认实现(无口即拒,不得默认放行)。
+ * 所有子进程只经显式传入的 env,不隐式继承进程环境;`scrubEnv` 只转发白名单变量(不转发 NPM_TOKEN / NODE_AUTH_TOKEN 等发布凭据)。
+ * 这只保证「不转发这些变量」,不声称隔离了由 HOME 读取的 npm / git 配置文件。
+ */
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import * as path from 'node:path';
+
+const ENV_ALLOW = /^(PATH|HOME|LANG|TZ|TMPDIR|LC_[A-Z_]+)$/;
+
+/** 白名单环境:只留 PATH / HOME / LANG / TZ / TMPDIR / LC_*。其余(含任何令牌类变量)一律不转发 */
+export function scrubEnv(parentEnv) {
+  const out = {};
+  if (parentEnv === null || typeof parentEnv !== 'object') return out;
+  for (const [k, v] of Object.entries(parentEnv)) {
+    if (ENV_ALLOW.test(k) && typeof v === 'string') out[k] = v;
+  }
+  return out;
+}
+
+/** 给 git 端口的环境:在 {@link scrubEnv} 之上多转发 SSH_AUTH_SOCK(推送 tag 要用调用者自己的 ssh 代理) */
+export function gitEnv(parentEnv) {
+  const out = scrubEnv(parentEnv);
+  const sock = parentEnv?.SSH_AUTH_SOCK;
+  if (typeof sock === 'string') out.SSH_AUTH_SOCK = sock;
+  return out;
+}
+
+/** 同步执行(不经 shell)。启动失败 / 被信号杀 / 超时都体现在返回值里,不抛 */
+export function defaultExec(cmd, args, opts) {
+  const r = spawnSync(cmd, [...args], {
+    cwd: opts.cwd,
+    env: opts.env,
+    encoding: 'utf8',
+    shell: false,
+    timeout: opts.timeoutMs ?? 3_600_000,
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  return {
+    status: r.status,
+    signal: r.signal ?? null,
+    stdout: r.stdout ?? '',
+    stderr: r.stderr ?? '',
+    error: r.error === undefined ? undefined : String(r.error.message ?? r.error),
+  };
+}
+
+const ok = (r) => r.status === 0 && r.signal === null && r.error === undefined;
+const first = (s) => String(s ?? '').split('\n')[0];
+
+/**
+ * git 端口。`createTag` 返回本次所建 ref 的对象 id;`deleteLocalTag(tag, objectId)` 只在 ref 仍指向该对象时删除(并发改动不误删)。
+ * `pushTag` 用显式 refspec,永不带 force。`sign` 缺省 true(官方 tag 签名);仅测试用临时仓库传 false。
+ */
+export function createGitPort({ repoRoot, env, exec = defaultExec, sign = true }) {
+  const git = (...a) => exec('git', a, { cwd: repoRoot, env, timeoutMs: 120_000 });
+  const must = (r, what) => {
+    if (!ok(r)) throw new Error(`${what}: ${first(r.stderr) || r.error || `exit ${r.status}`}`);
+    return r.stdout;
+  };
+  return {
+    resolveCommit(rev) {
+      const r = git('rev-parse', '--verify', '--quiet', `${rev}^{commit}`);
+      if (!ok(r)) return undefined;
+      const v = r.stdout.trim();
+      return /^[0-9a-f]{40}$/.test(v) ? v : undefined;
+    },
+    /** 先 fetch(强制更新 tracking ref,拿到改写后的主干),再对**本次** tracking ref 的提交值判祖先;fetch 失败即抛 */
+    isAncestorOfMain(sha) {
+      must(
+        git('fetch', '--no-tags', 'origin', '+refs/heads/main:refs/remotes/origin/main'),
+        'git fetch origin main',
+      );
+      const tip = must(
+        git('rev-parse', '--verify', 'refs/remotes/origin/main^{commit}'),
+        'git rev-parse origin/main',
+      ).trim();
+      if (!/^[0-9a-f]{40}$/.test(tip)) throw new Error('origin/main 解析结果不是 40 位提交');
+      const r = git('merge-base', '--is-ancestor', sha, tip);
+      if (r.status === 0 && ok(r)) return true;
+      if (r.status === 1 && r.signal === null && r.error === undefined) return false;
+      throw new Error(`git merge-base --is-ancestor: ${first(r.stderr) || r.error}`);
+    },
+    /** 本地 ref 存在,或远端 ls-remote 命中 = true;两处都确认不存在 = false;任何读失败抛(不等于「不存在」) */
+    tagExists(tag) {
+      const local = git('rev-parse', '--verify', '--quiet', `refs/tags/${tag}`);
+      if (ok(local)) return true;
+      if (local.status !== 1 || local.signal !== null || local.error !== undefined) {
+        throw new Error(`git rev-parse tag: ${first(local.stderr) || local.error}`);
+      }
+      const remote = git('ls-remote', '--exit-code', '--tags', 'origin', `refs/tags/${tag}`);
+      if (ok(remote)) return true;
+      if (remote.status === 2 && remote.signal === null && remote.error === undefined) return false;
+      throw new Error(`git ls-remote: ${first(remote.stderr) || remote.error || remote.status}`);
+    },
+    createTag(tag, sha) {
+      must(
+        git('tag', sign ? '-s' : '-a', '-m', `agent-kit ${tag.slice(1)}`, tag, sha),
+        'git tag',
+      );
+      return must(git('rev-parse', '--verify', `refs/tags/${tag}`), 'git rev-parse tag').trim();
+    },
+    pushTag(tag) {
+      must(git('push', 'origin', `refs/tags/${tag}:refs/tags/${tag}`), 'git push tag');
+    },
+    deleteLocalTag(tag, objectId) {
+      must(git('update-ref', '-d', `refs/tags/${tag}`, objectId), 'git update-ref -d');
+    },
+  };
+}
+
+/**
+ * worktree 端口:`add` 在新建临时目录里 `git worktree add --detach`;**add 失败时自行回收部分产物**(目录与登记项),
+ * 返回后由核心负责 `remove`。`remove` 清理登记项与目录,任一步失败即抛(核心据此拒绝)。
+ */
+export function createWorktreePort({
+  repoRoot,
+  env,
+  exec = defaultExec,
+  makeTmp = (prefix) => mkdtempSync(path.join(tmpdir(), prefix)),
+  removeTmp = (dir) => rmSync(dir, { recursive: true, force: true }),
+}) {
+  const git = (...a) => exec('git', a, { cwd: repoRoot, env, timeoutMs: 600_000 });
+  const owned = new Map();
+  return {
+    add(sha) {
+      const parent = makeTmp('release-tag-');
+      const dir = path.join(parent, 'wt');
+      const r = git('worktree', 'add', '--detach', dir, sha);
+      if (!ok(r)) {
+        git('worktree', 'remove', '--force', dir);
+        git('worktree', 'prune');
+        removeTmp(parent);
+        throw new Error(`git worktree add: ${first(r.stderr) || r.error || `exit ${r.status}`}`);
+      }
+      owned.set(dir, parent);
+      return dir;
+    },
+    remove(dir) {
+      const parent = owned.get(dir);
+      if (parent === undefined) throw new Error('不是本端口所建的 worktree');
+      const r = git('worktree', 'remove', '--force', dir);
+      if (!ok(r)) throw new Error(`git worktree remove: ${first(r.stderr) || r.error}`);
+      removeTmp(parent);
+      owned.delete(dir);
+    },
+  };
+}
+
+/**
+ * 在 worktree 里跑「同一道闸」(与 release.yml 的「Pack and gate」同一组脚本与参数,但**不声称与 CI 等价**:
+ * CI 在 tag 触发后会独立重建并再跑一次,发布前另有摘要复核步)。脚本取自 worktree 里被打 tag 的那个提交自己的闸;
+ * 旧提交没有这些脚本则对应步骤失败即拒。
+ * 返回判别字段 `stage`:'passed' | 'dirty' | 'sha_mismatch' | 'build_failed' | 'gate_red'。每个步骤要求退出码 0、无信号、无启动错误。
+ */
+export function createGateRunner({
+  env,
+  exec = defaultExec,
+  makeTmp = (prefix) => mkdtempSync(path.join(tmpdir(), prefix)),
+  removeTmp = (dir) => rmSync(dir, { recursive: true, force: true }),
+  listTgz = (dir) => readdirSync(dir).filter((f) => f.endsWith('.tgz')),
+}) {
+  return {
+    run({ dir, tag, sha }) {
+      const sh = (cmd, args) => exec(cmd, args, { cwd: dir, env });
+      const st = sh('git', ['status', '--porcelain=v1', '-z', '--untracked-files=all']);
+      if (!ok(st)) return { stage: 'gate_red', headSha: '', detail: 'git status 失败' };
+      if (st.stdout !== '') return { stage: 'dirty', headSha: '', detail: 'worktree 不干净' };
+      const head = sh('git', ['rev-parse', 'HEAD']);
+      if (!ok(head)) return { stage: 'gate_red', headSha: '', detail: 'git rev-parse HEAD 失败' };
+      const headSha = head.stdout.trim();
+      if (headSha !== sha) return { stage: 'sha_mismatch', headSha, detail: '检出 SHA 与待打 SHA 不符' };
+      const build = [
+        ['pnpm', ['install', '--frozen-lockfile', '--ignore-scripts']],
+        ['pnpm', ['run', 'build']],
+        ['node', ['scripts/build-payload.mjs']],
+      ];
+      for (const [c, a] of build) {
+        if (!ok(sh(c, a))) return { stage: 'build_failed', headSha, detail: `${c} ${a.join(' ')} 失败` };
+      }
+      if (!ok(sh('node', ['scripts/check-publish.mjs', '--tag', tag]))) {
+        return { stage: 'gate_red', headSha, detail: 'check-publish 未过' };
+      }
+      const packDir = makeTmp('release-tag-pack-');
+      try {
+        const pack = sh('npm', ['pack', '--ignore-scripts', '--pack-destination', packDir]);
+        if (!ok(pack)) return { stage: 'build_failed', headSha, detail: 'npm pack 失败' };
+        const tgzs = listTgz(packDir);
+        if (tgzs.length !== 1) return { stage: 'gate_red', headSha, detail: 'pack 目录不是恰好一个 tgz' };
+        const tgz = path.join(packDir, tgzs[0]);
+        const dg = sh('node', ['scripts/tgz-digest.mjs', 'print', tgz]);
+        const digest = ok(dg) ? dg.stdout.trim() : '';
+        if (!/^[0-9a-f]{64}$/.test(digest)) return { stage: 'gate_red', headSha, detail: '摘要不是 64 位小写十六进制' };
+        if (!ok(sh('node', ['scripts/check-release-tgz.mjs', tgz, '--tag', tag, '--sha256', digest]))) {
+          return { stage: 'gate_red', headSha, detail: 'check-release-tgz 未过' };
+        }
+        if (!ok(sh('node', ['scripts/tgz-digest.mjs', 'verify', tgz, digest]))) {
+          return { stage: 'gate_red', headSha, detail: '摘要复核未过' };
+        }
+        return { stage: 'passed', headSha };
+      } finally {
+        removeTmp(packDir);
+      }
+    },
+  };
+}
+
+/** CLI 壳的组装:git / worktree / gate 的真实端口;**不含 acceptance**(无口即拒) */
+export function createLocalPorts({ repoRoot, parentEnv }) {
+  const genv = gitEnv(parentEnv);
+  const benv = scrubEnv(parentEnv);
+  return {
+    git: createGitPort({ repoRoot, env: genv }),
+    worktree: createWorktreePort({ repoRoot, env: genv }),
+    gate: createGateRunner({ env: benv }),
+  };
+}
