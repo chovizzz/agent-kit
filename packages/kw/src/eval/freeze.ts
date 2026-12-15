@@ -272,8 +272,9 @@ function parseLock(bytes: Uint8Array): FreezeLock {
     if (typeof j['corpus_lock_sha256'] !== 'string' || !HEX64.test(j['corpus_lock_sha256']))
       bad('hex:corpus_lock_sha256');
   } else {
+    // 未知版本号(含 3)先按版本错误拒:此时键集本就不会等于 v1 键集,先比键会误报 keys:lock
+    if ('kw_eval_lock' in j && j['kw_eval_lock'] !== 1) bad('lock_version');
     exactKeys(j, V1_KEYS, 'lock');
-    if (j['kw_eval_lock'] !== 1) bad('lock_version');
   }
   for (const k of ['questions_sha256', 'answers_sha256', 'control_script_sha256', 'scoring_sha256'])
     if (typeof j[k] !== 'string' || !HEX64.test(j[k])) bad(`hex:${k}`);
