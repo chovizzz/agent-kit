@@ -112,10 +112,25 @@ export function createGitPort({
       git('remote', 'get-url', '--all', '--push', 'origin'),
       'git remote get-url --push',
     );
-    const f = fetchUrls.split('\n').filter((l) => l !== '');
-    const p = pushUrls.split('\n').filter((l) => l !== '');
-    if (f.length !== 1 || p.length !== 1 || f[0] !== p[0]) {
-      throw new Error('origin 的读端与写端不是同一个单一端点(pushurl / 多个 url):拒绝');
+    // 不丢空行:值自带的换行 / 空 URL 要体现为「多于一个」或「空值」而被拒,不能被悄悄修成另一个路径
+    const lines = (t) => t.replace(/\n$/, '').split('\n');
+    const f = lines(fetchUrls);
+    const p = lines(pushUrls);
+    if (
+      f.length !== 1 ||
+      p.length !== 1 ||
+      f[0] !== p[0] ||
+      f[0] === '' ||
+      /[\0-\x1f]/.test(f[0])
+    ) {
+      throw new Error(
+        'origin 的读端与写端不是同一个单一端点(pushurl / 多个 url / 空值 / 控制字符):拒绝',
+      );
+    }
+    // 显式 pushurl 一律拒(即使与读端相同):只有明确的「没有」才放行
+    const pu = git('config', '--get-all', 'remote.origin.pushurl');
+    if (!(pu.status === 1 && pu.signal === null && pu.error === undefined && pu.stdout === '')) {
+      throw new Error('origin 配置了显式 pushurl(或无法确认没有):拒绝');
     }
     if (pinned !== undefined && pinned !== f[0]) {
       throw new Error('origin 在本次发布中途改指了别的端点:拒绝');
@@ -365,7 +380,10 @@ export function createGateRunner({
       } catch (e) {
         cleanup = `pack 目录清理失败:${errText(e)}`;
       }
-      if (threw) throw thrown;
+      if (threw) {
+        if (cleanup !== undefined && thrown instanceof Error) thrown.message += `;${cleanup}`;
+        throw thrown;
+      }
       if (cleanup === undefined) return res;
       if (res.stage === 'passed') return { stage: 'gate_red', headSha, detail: cleanup };
       return { ...res, detail: `${res.detail ?? ''};${cleanup}` };

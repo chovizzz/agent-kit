@@ -224,6 +224,13 @@ async function run(input, warnings) {
   if (pushed.ok) return { ok: true, tagged: true, pushed: true, warnings };
 
   const back = await attempt(() => git.deleteLocalTag(tag, objectId));
+  if (back.ok && isRewrite(pushed)) {
+    // 端口在启动 git push 之前就拒了(推送前复查发现 URL 重写):没发起推送,远端未被触及;本地已回滚
+    return result(
+      'TAG_URL_REWRITE',
+      `推送前发现 URL 重写配置,未发起推送;本地 tag 已回滚:${msgOf(pushed.e)}`,
+    );
+  }
   if (back.ok) {
     return result(
       'TAG_PUSH_FAILED',

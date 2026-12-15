@@ -560,6 +560,26 @@ describe('M13-8 release-tag:成功路径与 tag 写入', () => {
     expect((await go(rig({ git: { isAncestorOfMain: other } }))).code).toBe('TAG_NOT_ON_MAIN');
     expect((await go(rig({ git: { tagExists: other } }))).code).toBe('TAG_EXISTS');
   });
+  it('推送前端口自己拒(TAG_URL_REWRITE):本地回滚后报 TAG_URL_REWRITE,不说「远端结果未知」;回滚也失败仍报 TAG_ROLLBACK_FAILED', async () => {
+    const rewrite = (): never => {
+      throw Object.assign(new Error('TAG_URL_REWRITE: 重写出现'), { code: 'TAG_URL_REWRITE' });
+    };
+    const r0 = rig({ git: { pushTag: rewrite } });
+    const r = await go(r0);
+    expect(r.code).toBe('TAG_URL_REWRITE');
+    expect(r.message).not.toContain('远端结果未知');
+    expect(count(r0.calls, 'git.deleteLocalTag')).toBe(1);
+    expect(r.tagged).toBe(false);
+    const bad = rig({
+      git: {
+        pushTag: rewrite,
+        deleteLocalTag: () => {
+          throw new Error('ref moved');
+        },
+      },
+    });
+    expect((await go(bad)).code).toBe('TAG_ROLLBACK_FAILED');
+  });
   it('稳定码表只增:成员齐全且无重复', () => {
     const must = [
       'TAG_PORT_MISSING',
@@ -955,6 +975,25 @@ describe('M13-8 release-tag:真实 git 端口(临时仓库 + 临时 bare 远端)
     expect(() => p.pushTag('v9.9.0', id)).toThrow(/中途改指/);
     expect(git(other, 'tag', '-l')).toBe('');
   });
+  it('端点值有歧义 → 拒绝而不是悄悄修成另一个路径:URL 自带结尾换行 / 显式 pushurl(即使与读端相同)', async () => {
+    const w = await mkWorld();
+    const p = portsFor(w.repo);
+    git(w.repo, 'config', 'remote.origin.pushurl', w.remote);
+    expect(() => p.tagExists('v9.15.0')).toThrow(/显式 pushurl/);
+    git(w.repo, 'config', '--unset', 'remote.origin.pushurl');
+    expect(portsFor(w.repo).tagExists('v9.15.0')).toBe(false);
+    git(w.repo, 'config', 'remote.origin.url', `${w.remote}\n`);
+    const { exec, argv } = ((): { exec: Exec; argv: string[][] } => {
+      const argv: string[][] = [];
+      return {
+        argv,
+        exec: (cmd, args, o) => (argv.push([...args]), defaultExec(cmd, args, o)),
+      };
+    })();
+    const q = createGitPort({ repoRoot: w.repo, env: genv(), sign: false, exec });
+    expect(() => q.tagExists('v9.15.1')).toThrow(/单一端点/);
+    expect(argv.some((a) => ['fetch', 'ls-remote', 'push'].includes(a[0] ?? ''))).toBe(false);
+  });
   it('仓库带 info/grafts → isAncestorOfMain 拒绝(graft 能改写父链);不带则照常', async () => {
     const w = await mkWorld();
     const p = portsFor(w.repo);
@@ -1099,6 +1138,20 @@ describe('M13-8 release-tag:真实 git 端口(临时仓库 + 临时 bare 远端)
         expect(() => p.isAncestorOfMain(w2.first), name).toThrow(/TAG_URL_REWRITE/);
         expect(sawNet(argv), name).toBe(false);
       }
+    });
+    it('端点已固定后才出现重写配置:pushTag 仍拒(TAG_URL_REWRITE),不发起 push,远端没收到', async () => {
+      const w = await mkWorld();
+      const other = await bare('rw-late.git');
+      const { exec, argv } = spyExec();
+      const p = createGitPort({ repoRoot: w.repo, env: genv(), sign: false, exec });
+      expect(p.tagExists('v9.14.1')).toBe(false); // 端点此时已固定
+      const id = p.createTag('v9.14.0', w.first);
+      git(w.repo, 'config', `url.${other}.pushInsteadOf`, w.remote);
+      argv.length = 0;
+      expect(() => p.pushTag('v9.14.0', id)).toThrow(/TAG_URL_REWRITE/);
+      expect(argv.some((a) => a[0] === 'push')).toBe(false);
+      expect(git(w.remote, 'tag', '-l')).toBe('');
+      expect(git(other, 'tag', '-l')).toBe('');
     });
     it('读重写配置失败(非「没有」)→ 同样拒,且不走网络', async () => {
       const w = await mkWorld();
@@ -1398,7 +1451,7 @@ describe('M13-8 release-tag:闸运行器(假 exec)', () => {
   function mkGate(
     script: (cmd: string, args: readonly string[]) => Partial<ExecResult> | undefined = () =>
       undefined,
-    over: { tgzs?: string[]; removeThrows?: boolean } = {},
+    over: { tgzs?: string[]; removeThrows?: boolean; listThrows?: boolean } = {},
   ) {
     const seen: Seen[] = [];
     const removed: string[] = [];
@@ -1422,7 +1475,10 @@ describe('M13-8 release-tag:闸运行器(假 exec)', () => {
         removed.push(d);
         if (over.removeThrows === true) throw new Error('rm busy');
       },
-      listTgz: () => over.tgzs ?? ['agent-kit-0.4.0.tgz'],
+      listTgz: () => {
+        if (over.listThrows === true) throw new Error('list boom');
+        return over.tgzs ?? ['agent-kit-0.4.0.tgz'];
+      },
     });
     return { g, seen, removed };
   }
@@ -1594,6 +1650,12 @@ describe('M13-8 release-tag:闸运行器(假 exec)', () => {
     // 编排层:主失败码 TAG_BUILD_FAILED 不被清理失败盖成别的码
     const r0 = rig({ gate: { run: () => run(failPack.g) } });
     expect((await go(r0)).code).toBe('TAG_BUILD_FAILED');
+  });
+  it('pack 阶段抛错且清理也失败 → 抛出的错保留主因并附清理诊断', () => {
+    const { g } = mkGate(() => undefined, { listThrows: true, removeThrows: true });
+    expect(() => run(g)).toThrow(/list boom.*pack 目录清理失败/);
+    const only = mkGate(() => undefined, { listThrows: true });
+    expect(() => run(only.g)).toThrow(/^list boom$/);
   });
   it('摘要不是 64 位小写十六进制(空 / 大写 / 63 位 / 非 0 退出)→ gate_red', () => {
     for (const bad of [
