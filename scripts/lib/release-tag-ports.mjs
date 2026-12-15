@@ -111,13 +111,20 @@ export function createGitPort({
   const legacyRemoteProblem = (name) => {
     for (const sub of ['remotes', 'branches']) {
       // 只去掉 git 追加的那一个换行,不 trim:名字里的首尾空白是路径的一部分
-      const gp = must(
-        git('rev-parse', '--git-path', `${sub}/${name}`),
-        'git rev-parse --git-path',
-      ).replace(/\n$/, '');
-      if (gp === '') throw new Error('无法定位旧式 remote 登记目录:拒绝');
-      // lstat(不跟随符号链接):任何类型的条目(文件 / 目录 / 悬空链接)都算存在;读不出(非 ENOENT)也拒
-      if (lstatExists(path.resolve(repoRoot, gp))) {
+      // 读取失败(rev-parse 失败 / lstat 抛出非 ENOENT)与「找到登记项」同族:统一报 TAG_URL_REWRITE(不落到别的稳定码)
+      let found;
+      try {
+        const gp = must(
+          git('rev-parse', '--git-path', `${sub}/${name}`),
+          'git rev-parse --git-path',
+        ).replace(/\n$/, '');
+        if (gp === '') throw new Error('无法定位旧式 remote 登记目录');
+        // lstat(不跟随符号链接):任何类型的条目(文件 / 目录 / 悬空链接)都算存在;读不出(非 ENOENT)也拒
+        found = lstatExists(path.resolve(repoRoot, gp));
+      } catch (e) {
+        throw rewriteError(`无法确认没有旧式 remote 定义 ${sub}/${name}:${errText(e)}`);
+      }
+      if (found) {
         throw rewriteError(`存在旧式 remote 定义 ${sub}/${name}:git 会按名字解析它,拒绝`);
       }
     }
@@ -149,7 +156,7 @@ export function createGitPort({
     if (
       rawEntries.length !== 1 ||
       raw === '' ||
-      /[\0-\x1f\x7f]/.test(raw) ||
+      /[\p{Cc}\u2028\u2029]/u.test(raw) ||
       raw.includes('\uFFFD')
     ) {
       throw rewriteError(
@@ -268,7 +275,32 @@ export function createGitPort({
         throw new Error('pushTag 需要本次创建的 tag 对象 id');
       }
       const url = endpoint();
-      must(git('push', '--no-follow-tags', url, `${objectId}:refs/tags/${tag}`), 'git push tag');
+      // --recurse-submodules=no:继承的 push.recurseSubmodules=only 会让 git 跳过主仓库的 ref 更新却退出 0
+      must(
+        git(
+          'push',
+          '--no-follow-tags',
+          '--recurse-submodules=no',
+          url,
+          `${objectId}:refs/tags/${tag}`,
+        ),
+        'git push tag',
+      );
+      // 推后核远端:目标 tag 必须存在且指向本次对象 id;退出码 0 不等于远端真收到(不符 = 抛,核心报推送失败,不报 pushed)
+      const seen = must(
+        git('ls-remote', '--refs', url, `refs/tags/${tag}`),
+        'git ls-remote(推后核对)',
+      );
+      const hit = seen
+        .split('\n')
+        .filter((l) => l !== '')
+        .map((l) => l.split('\t'))
+        .filter((f) => f[1] === `refs/tags/${tag}`);
+      if (hit.length !== 1 || hit[0][0] !== objectId) {
+        throw new Error(
+          `推送后远端没有指向 ${objectId} 的 refs/tags/${tag}(推送退出 0 但远端结果不符)`,
+        );
+      }
     },
     deleteLocalTag(tag, objectId) {
       must(git('update-ref', '-d', `refs/tags/${tag}`, objectId), 'git update-ref -d');

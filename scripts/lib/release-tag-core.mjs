@@ -202,6 +202,9 @@ async function run(input, warnings) {
   try {
     const ran = await attempt(() => gate.run({ dir, tag, sha }));
     problem = gateProblem(ran, sha);
+  } catch (e) {
+    // 闸返回值读取本身抛错(getter 等):也归为闸失败,且不能让异常绕过下面 finally 里的清理诊断合并
+    problem = result('TAG_GATE_RED', `闸运行器返回值读取失败:${msgOf(e)}`);
   } finally {
     const rm = await attempt(() => worktree.remove(dir));
     if (!rm.ok) {
