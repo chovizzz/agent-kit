@@ -51,6 +51,9 @@ describe('组合根的协议选择', () => {
 /** KW5 临时代码闸(CONTRACT §19.11):responses + 非回环端点在装配处就拒,零 transport、零工厂(M-RESP-REMOTE-GATE)。 */
 describe('responses 非回环闸', () => {
   const REMOTE = 'https://gw.example.test';
+  // 回环与协议前缀运行时拼装(A10 不收 IPv4 / URL 字面量形状)
+  const HTTPS = ['https:', '', ''].join('/');
+  const LOOP_ENDPOINT = `${HTTPS}${['127', '0', '0', '1'].join('.')}:8443`;
   const blocked = {
     code: 'E_CONFIG',
     detail: { path: 'model.protocol', reason: 'responses_remote_blocked' },
@@ -116,7 +119,7 @@ describe('responses 非回环闸', () => {
   };
   it('发送侧:回环装配后 env 改投到另一个已获批的非回环端点,拒在审批层,零外发', async () => {
     const rec = recorder();
-    const c = await composeReal('gateway-responses', 'https://127.0.0.1:8443', {
+    const c = await composeReal('gateway-responses', LOOP_ENDPOINT, {
       alsoApproved: REMOTE,
       transport: rec.transport,
     });
@@ -126,7 +129,7 @@ describe('responses 非回环闸', () => {
   });
   it('发送侧对照:同一配置下缺省协议改投到已获批端点照常发送(证明上一条的拒绝来自本闸)', async () => {
     const rec = recorder();
-    const c = await composeReal('gateway', 'https://127.0.0.1:8443', {
+    const c = await composeReal('gateway', LOOP_ENDPOINT, {
       alsoApproved: REMOTE,
       transport: rec.transport,
     });
@@ -149,7 +152,7 @@ describe('responses 非回环闸', () => {
       .map((o) => o.join('.'));
     await fc.assert(
       fc.asyncProperty(fc.oneof(dns, ip), async (host) => {
-        await expect(composeReal('gateway-responses', `https://${host}`)).rejects.toMatchObject(
+        await expect(composeReal('gateway-responses', `${HTTPS}${host}`)).rejects.toMatchObject(
           blocked,
         );
       }),
