@@ -112,6 +112,18 @@ describe('responses 专属:状态(M-RESP-STATUS-CLOSED)', () => {
           usage: U11,
         });
   });
+  it('incomplete:前面的消息合法、后面的消息含未知块 / 未知项 -> 仍是 protocol_error(不只验第一条)', () => {
+    for (const reason of ['content_filter', 'max_output_tokens']) {
+      expect(
+        dec(withUsage([okMsg('a'), rMessage([{ type: 'image' }])], 'incomplete', { reason })),
+        reason,
+      ).toEqual({ kind: 'protocol_error', code: 'bad_response', usage: U11 });
+      expect(
+        dec(withUsage([okMsg('a'), { type: 'function_call' }], 'incomplete', { reason })),
+        reason,
+      ).toEqual({ kind: 'protocol_error', code: 'unexpected_output_item', usage: U11 });
+    }
+  });
   it('incomplete 的 output 可缺 / 为空 / 只有 reasoning 或部分消息:仍按 reason 归类', () => {
     const noOut = withUsage([], 'incomplete', { reason: 'content_filter' });
     delete noOut['output'];

@@ -158,8 +158,7 @@ describe('responses 非回环闸', () => {
     });
     it('对照(证明上一条对顺序敏感):缺省协议同配置先败在审批;审批齐全而凭据缺失则败在凭据', async () => {
       const noApproval = await reject(prepare('gateway', REMOTE, { approvals: [], key: KEY }));
-      expect(JSON.stringify(noApproval.detail ?? {})).not.toContain('responses_remote_blocked');
-      expect(noApproval.code).not.toBe('E_ADAPTER_CREDENTIAL');
+      expect(['E_APPROVAL_MISSING', 'E_APPROVAL_DESTINATION']).toContain(noApproval.code);
       const noKey = await reject(prepare('gateway', REMOTE, { key: undefined }));
       expect(noKey.code).toBe('E_ADAPTER_CREDENTIAL');
       // 同一「审批齐全、凭据缺失」配置换成 responses:改为报本闸

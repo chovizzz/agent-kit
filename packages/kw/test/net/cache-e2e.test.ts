@@ -1,5 +1,9 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { buildExtractKey } from '../../src/cache/key.js';
+import { EXTRACT_PROMPT_VERSION } from '../../src/model/extract.js';
+import { canonicalJson, sha256Hex } from '../../src/util/hash.js';
+import { CHUNKER_VERSION, CONTRACT_VERSION } from '../../src/util/versions.js';
+import { normalizeEndpoint } from '../../src/util/endpoint.js';
 import { approveAndConstruct, wirePipeline } from '../../src/cli/compose.js';
 import type { CacheStats } from '../../src/cache/cached-extractor.js';
 import type { Chunk } from '../../src/ports/types.js';
@@ -253,6 +257,23 @@ describe('协议 × 抽取缓存键(经 wirePipeline)', () => {
     };
     const kDefault = buildExtractKey(chunk('x'), run);
     const kResp = buildExtractKey(chunk('x'), { ...run, protocol: 'responses' });
+    // 独立手算:旧键的字段集合 + protocol: 'responses',不经生产的键函数
+    const handResp = sha256Hex(
+      canonicalJson({
+        kind: 'extract',
+        chunk_text_sha256: sha256Hex(chunk('x').text),
+        chunker_version: CHUNKER_VERSION,
+        prompt_version: EXTRACT_PROMPT_VERSION,
+        contract_version: CONTRACT_VERSION,
+        adapter: 'gateway',
+        model: 'm-x',
+        temperature: run.temperature,
+        max_output_tokens: run.max_output_tokens,
+        destination_sha256: sha256Hex(normalizeEndpoint(A.origin) ?? ''),
+        protocol: 'responses',
+      }),
+    );
+    expect(kResp).toBe(handResp);
     expect(kDefault).not.toBeNull();
     expect(kResp).not.toBe(kDefault);
     const files = cli.mem
