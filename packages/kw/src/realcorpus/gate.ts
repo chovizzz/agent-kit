@@ -158,18 +158,18 @@ export async function assertRealCorpusGate(i: RealCorpusGateInput): Promise<Real
     { role: 'config', path: i.configPath },
     // 先读后查的三份(带外摘要已核):在复核过的 fd 上再读一次并要求摘要仍等于带外摘要,
     // 证明消费过的字节与「位置在根外」的字节是同一份;配置无带外摘要(在闸之前由 loadConfig 读),只做位置检查
-    { role: 'lock', path: rc.lock.path, maxBytes: CTRL_MAX, expectSha256: pins.lock },
+    { role: 'lock', path: rc.lock.path, maxBytes: CTRL_MAX, expectSha256: corpus.lockSha256 },
     {
       role: 'owner_grant',
       path: rc.owner_grant.path,
       maxBytes: CTRL_MAX,
-      expectSha256: pins.owner_grant,
+      expectSha256: grant.sha256,
     },
     {
       role: 'acceptance_record',
       path: rc.acceptance_record.path,
       maxBytes: CTRL_MAX,
-      expectSha256: pins.acceptance_record,
+      expectSha256: acceptance.sha256,
     },
     { role: 'budget_confirmation', path: rc.budget_confirmation.path, maxBytes: CTRL_MAX },
     { role: 'judge_quality_report', path: rc.judge_quality_report.path, maxBytes: REPORT_MAX },

@@ -49,6 +49,10 @@ describe('熵参数不得弱于默认值(scan_config)', () => {
     ['bits_per_char 高于默认', { bits_per_char: 4.5 }],
     ['min_len 高于默认', { min_len: 25 }],
     ['两项同时放宽', { bits_per_char: 7, min_len: 1000 }],
+    ['min_len 为 -1(非法数值)', { min_len: -1 }],
+    ['min_len 非整数', { min_len: 1.5 }],
+    ['bits_per_char 为 NaN', { bits_per_char: Number.NaN }],
+    ['bits_per_char 为负', { bits_per_char: -1 }],
   ])('%s -> scan_config', (_n, e) => {
     const o = run(() => realScanner(withEntropy(e)));
     expect(o.code).toBe('E_REAL_CORPUS_GATE');

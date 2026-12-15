@@ -22,6 +22,14 @@ export function realScanner(scan: ValidatedConfig['egress']['scan']): Scanner {
   if (scan.on_hit !== 'block') throw gate('scan_on_hit');
   if (!scan.builtin || !scan.entropy.enabled) throw gate('scan_config');
   // MUTATION-ANCHOR: M-RC-SCAN-ENTROPY-NOT-WEAKER(去掉比较 -> bits_per_char: 8 之类名义开启、实际恒不命中的熵配置放行)
+  // 运行时形状:正整数长度、有限非负阈值(非法数值会让量词 / 比较失效,等于关闭熵规则)
+  if (
+    !Number.isInteger(scan.entropy.min_len) ||
+    scan.entropy.min_len < 1 ||
+    !Number.isFinite(scan.entropy.bits_per_char) ||
+    scan.entropy.bits_per_char < 0
+  )
+    throw gate('scan_config');
   if (
     !(scan.entropy.min_len <= DEFAULT_SCAN.entropy.min_len) ||
     !(scan.entropy.bits_per_char <= DEFAULT_SCAN.entropy.bits_per_char)

@@ -173,7 +173,12 @@ function assertConflictThreshold(t: Thresholds, kinds: FreezeLockV1['kinds']): v
 }
 
 /** 真样本下限(§19.4,只许收紧):`sample_size ≥ 10`、`refuse ≥ 3`、`conflict ≥ 1`、`answer ≥ 1`。 */
-export const REAL_SAMPLE_FLOORS = { sample_size: 10, answer: 1, refuse: 3, conflict: 1 } as const;
+export const REAL_SAMPLE_FLOORS = Object.freeze({
+  sample_size: 10,
+  answer: 1,
+  refuse: 3,
+  conflict: 1,
+} as const);
 
 /**
  * 真调用前的锁自检(拒绝优先,顺序固定):来源标注 → 门槛无 `null` → 种类下限 → 样本量下限。

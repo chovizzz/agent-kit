@@ -5,6 +5,7 @@ import {
   PUBLIC_EXCEPTION_NOTE,
   publicExceptionFacts,
 } from '../../src/realcorpus/facts.js';
+import { REAL_SAMPLE_FLOORS } from '../../src/eval/freeze.js';
 import { readRealPins, REAL_PIN_ENV } from '../../src/realcorpus/pins.js';
 import { sha } from './env.js';
 
@@ -88,6 +89,12 @@ describe('公开例外事实表:代码常量,恒为四个 unconfirmed', () => {
       (f as Record<string, string>)['retention'] = 'confirmed_ok';
     }).toThrow();
     expect(publicExceptionFacts().retention).toBe('unconfirmed');
+  });
+  it('真样本下限常量冻结:运行时写入抛错', () => {
+    expect(Object.isFrozen(REAL_SAMPLE_FLOORS)).toBe(true);
+    expect(() => {
+      (REAL_SAMPLE_FLOORS as { sample_size: number }).sample_size = 0;
+    }).toThrow();
   });
   it('说明语句固定(公开语料专用,未确认项未满足)', () => {
     expect(PUBLIC_EXCEPTION_NOTE).toBe('公开语料专用,未确认项未满足');
