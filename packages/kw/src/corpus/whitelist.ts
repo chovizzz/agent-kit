@@ -37,10 +37,20 @@ export function safeRelPath(p: string): boolean {
  * 大小写不敏感(更严)。返回命中的规则名;未命中返回 null。
  */
 export function denyReason(path: string): string | null {
+  const comps = path.split('/');
+  for (const c of comps) {
+    if (c.startsWith('.')) return 'dot_component';
+    if (c.toLowerCase() === 'node_modules') return 'node_modules';
+  }
+  const last = (comps[comps.length - 1] ?? '').toLowerCase();
   // MUTATION-ANCHOR: M-RC-EXPORT-DENYSET
-  void path;
+  if (/\.(pem|key|jsonl)$/.test(last)) return 'secret_suffix';
+  if (last.includes('.sqlite')) return 'sqlite';
   return null;
 }
+
+const sameList = (a: readonly string[], b: readonly string[]): boolean =>
+  a.length === b.length && a.every((x, i) => x === b[i]);
 
 /** G5 谓词:`include` = 13 条、`exclude` 为空、`files` 路径 = 同一 13 条;三者逐项全等(含顺序),不 glob、不折叠大小写。 */
 export function assertExactWhitelist(
@@ -48,7 +58,7 @@ export function assertExactWhitelist(
   filePaths: readonly string[],
 ): void {
   // MUTATION-ANCHOR: M-RC-EXPORT-WHITELIST-EXACT
-  void wl;
-  void filePaths;
-  void gate;
+  if (!sameList(wl.include, KW5_WHITELIST_V1)) throw gate('whitelist', { part: 'include' });
+  if (wl.exclude.length !== 0) throw gate('whitelist', { part: 'exclude' });
+  if (!sameList(filePaths, KW5_WHITELIST_V1)) throw gate('whitelist', { part: 'files' });
 }

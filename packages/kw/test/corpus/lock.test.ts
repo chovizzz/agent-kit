@@ -144,7 +144,8 @@ describe('parseLock:顺序 = pin -> 规范性 -> 键集 -> 形状 -> denyset -> 
       text.trimEnd(),
       text.replace('\n', '\r\n'),
       '﻿' + text,
-      JSON.stringify(JSON.parse(text)) + '\n',
+      JSON.stringify(Object.fromEntries(Object.entries(JSON.parse(text) as object).reverse())) +
+        '\n',
     ];
     for (const v of variants) {
       const bytes = enc(v);
