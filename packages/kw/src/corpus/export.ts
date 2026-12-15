@@ -219,6 +219,13 @@ export async function exportCorpus(
     if (published) return matchExisting();
     throw e;
   }
-  await d.fs.fsyncDir(parent);
+  try {
+    await d.fs.fsyncDir(parent);
+  } catch (e) {
+    // RED: 坏实现(rename 后失败就删 OUT)
+    for (const f of [...madeFiles].reverse()) await d.fs.unlink(f.replace(staging, out)).catch(() => undefined);
+    for (const p of [...madeDirs].reverse()) await d.fs.rmdir(p.replace(staging, out)).catch(() => undefined);
+    throw e;
+  }
   return result(true);
 }
