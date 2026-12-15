@@ -61,6 +61,8 @@ export class NodeFs implements FsPort {
     try {
       return toLite(await fsp.lstat(p, { bigint: true }));
     } catch (e) {
+      // 路径的某个祖先不是目录(ENOTDIR):该路径不存在(与 ENOENT 同一语义),调用方按「缺失」处理
+      if (errCode(e) === 'ENOTDIR') throw new FsNotFoundError(p);
       throw mapErr(e, p);
     }
   }

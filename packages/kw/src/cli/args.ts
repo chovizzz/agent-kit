@@ -7,7 +7,18 @@ export type Command =
   | { cmd: 'mcp'; release: string | undefined }
   | { cmd: 'eval' }
   | { cmd: 'eval-judge' }
-  | { cmd: 'export' };
+  | { cmd: 'export' }
+  | {
+      cmd: 'corpus-export';
+      repo: string;
+      commit: string;
+      out: string;
+      repoId: string;
+      category: string;
+      namedBy: string;
+      namedOn: string;
+      scope: string;
+    };
 
 export type Parsed = { config: string | undefined; json: boolean; command: Command };
 
@@ -76,6 +87,36 @@ export function parseArgs(argv: readonly string[]): Parsed {
       take('--release', true);
       const r = flags.get('--release');
       return done({ cmd: 'mcp', release: typeof r === 'string' ? r : undefined });
+    }
+    case 'corpus-export': {
+      // 全部旗标必填(缺 / 缺值 -> E_CONFIG):不提供缺省,避免「忘了写」被当成默认语料
+      const names = [
+        '--repo',
+        '--commit',
+        '--out',
+        '--repo-id',
+        '--category',
+        '--named-by',
+        '--named-on',
+        '--scope',
+      ] as const;
+      for (const n of names) take(n, true);
+      const v = (n: (typeof names)[number]): string => {
+        const x = flags.get(n);
+        if (typeof x !== 'string') throw bad(`${n}_required`);
+        return x;
+      };
+      return done({
+        cmd: 'corpus-export',
+        repo: v('--repo'),
+        commit: v('--commit'),
+        out: v('--out'),
+        repoId: v('--repo-id'),
+        category: v('--category'),
+        namedBy: v('--named-by'),
+        namedOn: v('--named-on'),
+        scope: v('--scope'),
+      });
     }
     case 'status':
     case 'eval':

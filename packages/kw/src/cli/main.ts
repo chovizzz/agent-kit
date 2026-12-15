@@ -11,6 +11,7 @@ import type { Command } from './args.js';
 import { summaryOf, writeDeviationReport } from './deviation-report.js';
 import { approveAndConstruct, guardOf, sourceReaderOf, wirePipeline } from './compose.js';
 import type { CliHost } from './host.js';
+import { cmdCorpusExport } from './corpus-export.js';
 import { cmdEvalJudge } from './eval-judge.js';
 import { cmdMcp } from './mcp.js';
 import { loadConfig, statusOf } from './status.js';
@@ -146,6 +147,9 @@ export async function runCli(argv: readonly string[], host: CliHost): Promise<nu
         return await cmdMcp(host, await loadConfig(host, p.config), c.release);
       case 'eval-judge':
         await cmdEvalJudge(host, await loadConfig(host, p.config), (f) => emit(host, p.json, f));
+        return 0;
+      case 'corpus-export':
+        await cmdCorpusExport(host, c, (f) => emit(host, p.json, f));
         return 0;
       case 'eval':
       case 'export':
