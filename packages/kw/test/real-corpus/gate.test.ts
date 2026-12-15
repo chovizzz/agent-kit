@@ -461,6 +461,36 @@ describe('入口一次性捕获 kind(签发物与端口请求不受事后改写�
   });
 });
 
+describe('签发物里的语料来源与字节是快照', () => {
+  it('凭据回调期间改写配置里的 source root:签发物里的 root 仍是核过的值,且冻结', async () => {
+    const s = await scenario();
+    const root = s.cfg.sources[0]!.root;
+    const inp = s.input('build');
+    inp.credential = () => {
+      (s.cfg.sources[0] as { root: string }).root = '/elsewhere';
+      return true;
+    };
+    const pass = await assertRealCorpusGate(inp);
+    expect(pass.corpus.source.root).toBe(root);
+    expect(Object.isFrozen(pass.corpus.source)).toBe(true);
+    expect(() => {
+      (pass.corpus.source as { root: string }).root = '/x';
+    }).toThrow();
+  });
+  it('改读出的字节不影响通过物里的字节;视图没有写入方法', async () => {
+    const s = await scenario();
+    const pass = await s.run('build');
+    const p = [...pass.corpus.files.keys()][0]!;
+    const first = pass.corpus.files.get(p)!;
+    const before = Array.from(first);
+    first.fill(0x58);
+    expect(Array.from(pass.corpus.files.get(p)!)).toEqual(before);
+    for (const [, b] of pass.corpus.files) b.fill(0x59);
+    expect(Array.from(pass.corpus.files.get(p)!)).toEqual(before);
+    expect((pass.corpus.files as unknown as { set?: unknown }).set).toBeUndefined();
+  });
+});
+
 describe('签发物里的事实表不可改写', () => {
   it('对 pass.endpoint_facts 写入 -> 抛错,isRealCorpusPass 仍为真且值不变', async () => {
     const s = await scenario();

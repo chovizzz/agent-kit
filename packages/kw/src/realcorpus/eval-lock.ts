@@ -41,7 +41,7 @@ function bytesOf(r: ControlRead, part: string): Uint8Array {
 
 export function verifyRealEval(i: {
   reads: EvalReads;
-  corpusFiles: ReadonlyMap<string, Uint8Array>;
+  corpusFiles: Iterable<[string, Uint8Array]>;
   corpusLockSha256: string;
   grant: OwnerGrant;
   scan: ValidatedConfig['egress']['scan'];

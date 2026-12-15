@@ -21,10 +21,20 @@ export type VerifiedCorpus = {
   /** 锁原始字节的 SHA-256(= 带外 pin,已核)。 */
   readonly lockSha256: string;
   /** 路径 -> 字节(读一次;后续扫描 / 切块 / 题集核对都用它)。 */
-  readonly files: ReadonlyMap<string, Uint8Array>;
+  readonly files: SealedFileView;
   readonly source: ValidatedConfig['sources'][number];
   readonly outDir: string;
 };
+
+/** 已扫描字节的只读视图(见 `SealedFiles`):读出的字节都是副本。 */
+export interface SealedFileView extends Iterable<[string, Uint8Array]> {
+  readonly size: number;
+  get(path: string): Uint8Array | undefined;
+  has(path: string): boolean;
+  keys(): Iterable<string>;
+  entries(): Iterable<[string, Uint8Array]>;
+  values(): Iterable<Uint8Array>;
+}
 
 export type CorpusInput = {
   cfg: ValidatedConfig;
@@ -41,6 +51,39 @@ export type CorpusHooks = {
   /** G4 通过后、G7 之前(完整闸在此做 G6 审批)。 */
   afterFiles?: (lock: RealCorpusLock) => void | Promise<void>;
 };
+
+/**
+ * 已扫描字节的只读视图:内部 Map 私有持有,读出(get / values / entries / forEach / 迭代)的每个 `Uint8Array` 都是**副本**,
+ * 写入类方法不存在;消费者改读出的字节、也拿不到被扫描的那一份。
+ */
+class SealedFiles implements SealedFileView {
+  readonly #m: Map<string, Uint8Array>;
+  constructor(m: ReadonlyMap<string, Uint8Array>) {
+    this.#m = new Map([...m].map(([k, v]) => [k, v.slice()]));
+    Object.freeze(this);
+  }
+  get size(): number {
+    return this.#m.size;
+  }
+  get(k: string): Uint8Array | undefined {
+    return this.#m.get(k)?.slice();
+  }
+  has(k: string): boolean {
+    return this.#m.has(k);
+  }
+  keys(): Iterable<string> {
+    return this.#m.keys();
+  }
+  *entries(): Iterable<[string, Uint8Array]> {
+    for (const [k, v] of this.#m) yield [k, v.slice()];
+  }
+  *values(): Iterable<Uint8Array> {
+    for (const v of this.#m.values()) yield v.slice();
+  }
+  [Symbol.iterator](): Iterator<[string, Uint8Array]> {
+    return this.entries()[Symbol.iterator]();
+  }
+}
 
 const gate = (reason: string): KwError => new KwError('E_REAL_CORPUS_GATE', { reason });
 const LOCK_MAX = 64 * 1024;
@@ -124,5 +167,12 @@ export async function verifyRealCorpus(
 
   // ---- G7:全量扫描(路径 + 内容,同一份字节,先于任何装配) ----
   scanCorpus(cfg.egress.scan, verified.files);
-  return { lock, lockSha256: verified.lockSha256, files: verified.files, source: src, outDir };
+  // 签发的是**快照**:源配置深拷贝并深冻结(改调用方的配置对象不影响已核对的根),字节是私有持有的副本视图
+  return {
+    lock,
+    lockSha256: verified.lockSha256,
+    files: new SealedFiles(verified.files),
+    source: deepFreeze(structuredClone(src)),
+    outDir,
+  };
 }

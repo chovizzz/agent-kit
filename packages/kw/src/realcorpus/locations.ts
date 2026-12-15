@@ -134,8 +134,21 @@ async function recheckAndRead(
     // 打开之后路径已不可解析:无法证明打开的是根外的那个对象 -> 拒
     return 'violation';
   }
+  // 复核内部的竞态:取 realpath 与 lstat(real) 之间某个祖先被换 -> lstat 沿新链接解析,拿到别的对象的身份;
+  // 所以 lstat 之后再解析一次,两次 realpath 必须逐字相同(换过再换回的双重切换不在保证内,见 §19.14)
+  let real2: string;
+  try {
+    real2 = await fs.realpath(path);
+  } catch {
+    return 'violation';
+  }
   // MUTATION-ANCHOR: M-RC-CONTROL-RECHECK-AFTER-OPEN(去掉打开后复核 -> 检查与打开之间被换成根内对象仍被读取)
-  if (insideRoot(root, path, real) || identityOf(fst) !== identityOf(st2)) return 'violation';
+  if (
+    insideRoot(root, path, real, real2) ||
+    real2 !== real ||
+    identityOf(fst) !== identityOf(st2)
+  )
+    return 'violation';
   if (fst.kind !== 'file' || fst.size > maxBytes) return { ok: false, why: 'unreadable' };
   const parts: Uint8Array[] = [];
   let n = 0;
