@@ -489,12 +489,7 @@ describe('M13-8 发布前门禁:静态违规已拒绝时零探针(--version 与 
   }
 
   /** 哨兵缺失 / 非法同样是静态违规:缺失与「运行期取数失败」同报 REL_PHASE_UNREADABLE,只有零标记才能证明没有先跑探针 */
-  const phaseCases: [
-    string,
-    number,
-    (f: EditableFile[], m: { v: string; s: string }) => void,
-    string,
-  ][] = [
+  const phaseCases: [string, number, (f: EditableFile[], m: Markers) => void, string][] = [
     [
       '哨兵多个(另一 chunk 再塞一个)→ REL_PHASE_MULTI',
       2,
