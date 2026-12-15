@@ -21,6 +21,8 @@ import { parseRsiStateDoc, loadRepoIdentity, rsiStateOf } from './state.js';
 import { rsiDirReadonly } from './lock-read.js';
 import { CANARY_FILES } from './canary/files.js';
 import { readCanaryDoc } from './canary/permit-read.js';
+import { grantCanary, type CanaryWriterDeps, type GrantInput } from './canary/canary-writer.js';
+import { makeGrowthRecheck } from './canary/growth-recheck.js';
 import { RsiLockError } from './lock-error.js';
 import { assembleReadAdapters, type ReadAdapters } from './assemble-read.js';
 import {
@@ -58,7 +60,10 @@ import { makeCandidateExtra } from './personal/growth/candidate-extra.js';
 import { makeCandidateTaint } from './personal/growth/candidate-taint.js';
 import { makeCreationExtra } from './personal/growth/creation-extra-real.js';
 import { makeGrowthReaders } from './personal/growth/readers.js';
+import { makeGrantPassMint } from './personal/growth/grant-mint.js';
+import { deployViaApply, runGrantStep } from './personal/growth/grant-step.js';
 import { PersonalLockLost, isRsiLockLost } from './personal/stage/errors.js';
+import type { GrowthPass } from './personal/stage/growth.js';
 import type { BothRound } from './personal/stage/round.js';
 import type { RoundBudget } from './personal/stage/settle.js';
 import type { PersonalCtx } from './personal/stage/types.js';
@@ -261,6 +266,27 @@ export function externalVetoOf(
     if (p.autoPause) return { vetoed: true, why: 'auto_pause' };
     if (p.flags) return { vetoed: true, why: 'flags' };
     return { vetoed: false };
+  };
+}
+
+/**
+ * D2 S1-c(W0-43 第 22 条):授予汇点 `grantCanary` 在 worker 生产闭包里的**唯一引用**(闭包门 `grant_sink_only_referenced_from_grant_step` 精确到本文件的本函数、一处调用)。
+ * 授予写经 `round.writeAdapter('grant', …)` 包装:授权写内 `requireGrowth` 看到的仍是本写之前的 `gen`,写后 `gen` 前进(同一回合里之前铸的 pass 全部失效)。
+ */
+export function makeGrantSinkPort(d: {
+  readonly round: BothRound;
+  readonly canary: CanaryWriterDeps;
+}): (
+  plan: GrantInput,
+  pass: GrowthPass,
+) => Promise<{ kind: 'written' } | { kind: 'refused'; reason: string }> {
+  const { round, canary } = d;
+  const sink = round.writeAdapter('grant', (plan: GrantInput, pass: GrowthPass) =>
+    grantCanary(canary, plan, pass),
+  );
+  return async (plan, pass) => {
+    const r = await sink(plan, pass);
+    return r.kind === 'written' ? { kind: 'written' } : { kind: 'refused', reason: r.reason };
   };
 }
 
@@ -586,6 +612,50 @@ export function makeGrowthStep(d: GrowthAssemblyDeps): GrowthStepFn {
         return r.skipped !== null || r.failed.length > 0 || r.deferred.length > 0;
       },
     });
+    // ---- 授予子步(D2 S1-c):canary_pending_grant 授予 → deploy_inject;个人步已中止 / 熔断时不进入 ----
+    if (out.halted === null && out.breaker === null) {
+      const mint = makeGrantPassMint({ round, readers, stage: D2B_GROWTH_STAGE, readRecord });
+      const canaryDeps: CanaryWriterDeps = {
+        io,
+        rsiDir,
+        locks: stepDeps.locks,
+        revocations: stepDeps.revocations,
+        store,
+        // 生产的授予输入 / 正文来源随 W10b(准入写者)接线(W0-43 第 23 条);此前 fail-closed(G11 恒拒 admission,二者不可达)
+        bodyOf: async () => null,
+        recheck: makeGrowthRecheck({
+          round,
+          readers,
+          readRecord,
+          revoked: async (id, sha) => {
+            const r = await stepDeps.revocations.read();
+            if (r.kind !== 'ok') throw new RsiFailClosedError('internal');
+            return r.lines.some((l) => l.candidate_id === id && l.content_sha256 === sha);
+          },
+        }),
+      };
+      const sub = await runGrantStep<GrowthPass, GrantInput>({
+        readAll: async () => {
+          const r = await k.pure.readAll();
+          return r.kind === 'ok' ? { kind: 'ok', value: r.value } : { kind: 'unreadable' };
+        },
+        readCanary: async (c) => {
+          const doc = await readCanaryDoc(rsiDir);
+          if (doc.kind === 'unreadable') return { kind: 'unreadable' };
+          return doc.kind === 'ok' &&
+            doc.value.candidate_id === c.id &&
+            doc.value.content_sha256 === c.content_sha256
+            ? { kind: 'match', agents: doc.value.agents_inject }
+            : { kind: 'none' };
+        },
+        mintGrant: (c) => mint.mintGrant(c),
+        plan: async () => null,
+        grant: makeGrantSinkPort({ round, canary: canaryDeps }),
+        deploy: deployViaApply(stepDeps),
+      });
+      report.denied.push(...sub.denied);
+      if (sub.halted !== null) report.halted = sub.halted;
+    }
     return report;
   };
 }
