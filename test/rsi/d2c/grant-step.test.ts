@@ -12,7 +12,8 @@ import {
   type GrantStepReport,
 } from '../../../src/rsi/personal/growth/grant-step.js';
 import { PersonalLockLost } from '../../../src/rsi/personal/stage/errors.js';
-import { ID, SHA, rec } from '../personal/transition-fixture.js';
+import { isRefusal, transition } from '../../../src/rsi/personal/transition.js';
+import { E, ID, SHA, ctxFor, rec } from '../personal/transition-fixture.js';
 
 class Crash extends Error {}
 type Pass = { readonly n: number };
@@ -235,6 +236,34 @@ describe('每轮新 guard(canary_pending_grant 不补发)', () => {
     const r = await run(m);
     expect(r.denied).toEqual([{ op: 'grant', code: 'canary_unreadable' }]);
     expect(m.calls).toEqual(['readAll', 'readCanary']);
+  });
+});
+
+describe('pending_grant_expires_90d_rolls_back(设计 R21-4.1 / R21-7.4:canary 限期 90 个 UTC 日;既有机制,子步不新造)', () => {
+  it('pending(记录 canary、deploy 全 none、无 canary.json):进入 canary 第 89 日限期事件被拒、第 90 日放行 → rolling_back(target expired);回滚后子步对该记录零动作(不续授)', async () => {
+    const pending = rec('canary'); // canary_at 2026-11-01;deploy 全 none = 从未授予
+    expect(pending.deploy).toEqual({ claude: 'none', pi: 'none', codex: 'none' });
+    const d89 = transition(
+      pending,
+      E.limit('l', 0),
+      ctxFor(pending, { now: '2027-01-29T10:00:00Z' }),
+    );
+    expect(isRefusal(d89) && d89.guard).toBe('limit_not_reached');
+    const d90 = transition(
+      pending,
+      E.limit('l', 0),
+      ctxFor(pending, { now: '2027-01-30T00:00:00Z' }),
+    );
+    expect(isRefusal(d90)).toBe(false);
+    if (isRefusal(d90)) return;
+    expect(d90.next.lifecycle).toBe('rolling_back');
+    expect(d90.next.rollback?.target_terminal).toBe('expired');
+    // 回滚后:子步只处理 lifecycle=canary,对 rolling_back 记录零 mint / 零 grant
+    const m = newModel({ lifecycle: 'rolling_back' });
+    const r = await run(m);
+    expect(m.calls).toEqual(['readAll']);
+    expect(m.mints).toBe(0);
+    expect(r.granted).toEqual([]);
   });
 });
 
