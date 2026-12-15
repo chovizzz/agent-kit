@@ -99,6 +99,14 @@ export async function exportCorpus(
   if ((await lstatOrNull(d.fs, i.outDir))?.kind === 'symlink') throw gate('out_location');
   const out = await d.guard.checkOutput(i.outDir);
   const parent = dirnameOf(out);
+  // 暂存名字空间保留给导出自己:目标不得落在其中(含大小写不敏感文件系统上的别名),否则「暂存」与「发布」会是同一个目录
+  if (
+    out
+      .slice(out.lastIndexOf('/') + 1)
+      .toLowerCase()
+      .startsWith('.kw-export-')
+  )
+    throw gate('out_location');
   const staging = `${parent === '/' ? '' : parent}/.kw-export-${i.nonce}`;
   await d.guard.checkOutput(staging);
   // 3) 只读固定提交:提交 -> 根树 -> 子树 -> blob,逐级复核对象号;白名单外的条目不读
@@ -106,7 +114,13 @@ export async function exportCorpus(
   const blobs: Array<{ path: string; bytes: Uint8Array }> = [];
   let total = 0;
   for (const r of resolved) {
-    const bytes = await readVerified(d.git, 'blob', r.oid, MAX_FILE_BYTES);
+    // 单次读取量 = min(单文件上限, 剩余总预算):总预算不会被最后一个文件超出
+    const bytes = await readVerified(
+      d.git,
+      'blob',
+      r.oid,
+      Math.min(MAX_FILE_BYTES, MAX_TOTAL_BYTES - total),
+    );
     try {
       decodeStrict(bytes);
     } catch {
@@ -196,7 +210,13 @@ export async function exportCorpus(
   } catch (e) {
     await cleanup();
     // 并发导出者已先发布:此时目标已存在,按「已存在」规则核对
-    if ((await lstatOrNull(d.fs, out)) !== null) return matchExisting();
+    let published: boolean;
+    try {
+      published = (await lstatOrNull(d.fs, out)) !== null;
+    } catch {
+      throw e; // 探测本身也失败:保留最初的错误
+    }
+    if (published) return matchExisting();
     throw e;
   }
   await d.fs.fsyncDir(parent);

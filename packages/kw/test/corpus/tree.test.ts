@@ -159,6 +159,20 @@ describe('resolveWhitelist:提交 -> 根树 -> 逐级校验', () => {
     }
   });
 
+  it('Unicode 折叠变体:长 s(ſ)/ 全角字母 与白名单组件折叠相等 -> case_variant', async () => {
+    for (const extra of [
+      'docſ/x.md',
+      '\uff24\uff2f\uff23\uff33/x.md',
+      'READMＥ.md',
+      'rules/ＯＲＧ/x.md',
+    ]) {
+      const repo = buildRepo([...standardEntries(), { path: extra, content: 'v' }]);
+      expect(await detailOf(resolveWhitelist(repo.git, repo.commit)), extra).toMatchObject({
+        reason: 'case_variant',
+      });
+    }
+  });
+
   it('属性:白名单外的任意额外条目(任意名字 / 模式)不影响结果,且其 blob 从不被读取', async () => {
     const name = fc.stringMatching(/^[a-z0-9][a-z0-9._-]{0,8}$/);
     await fc.assert(

@@ -114,6 +114,13 @@ describe('runCli corpus-export', () => {
     expect(calls).toEqual([]);
     expect(env.mem.exists('/safe/out')).toBe(false);
   });
+  it('多项非法:scope 的拒绝原因先于仓库 / 路径错误(纯入参校验先于文件系统访问)', async () => {
+    const { env, argv, calls } = setup({ '--scope': 'private', '--repo': '/does/not/exist' });
+    const r = await env.run(argv);
+    expect(r.code).toBe(3);
+    expect(r.err).toContain('"reason":"scope"');
+    expect(calls).toEqual([]);
+  });
   it('repo 不是目录 / 不是对象库(linked worktree 的 .git 文件、普通目录)-> 退出 3,零调用', async () => {
     for (const prep of [
       (e: ReturnType<typeof setup>['env']) => e.mem.removeTree('/srv/pub'),

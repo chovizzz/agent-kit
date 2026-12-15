@@ -78,8 +78,9 @@ export function parseTree(bytes: Uint8Array): TreeEntry[] {
   return out;
 }
 
-/** 大小写 / NFC 折叠键:同一折叠键下的另一个名字 = 变体(大小写不敏感文件系统会把它们折叠成同一个文件)。 */
-const fold = (s: string): string => s.normalize('NFC').toLowerCase();
+/** 大小写 / Unicode 折叠键(NFKC + 先升后降大小写,近似完整 case folding:`ſ`→`s`、`ß`→`ss`、全角→半角):同一折叠键下的另一个名字 = 变体(大小写不敏感文件系统会把它们折叠成同一个文件)。 */
+const fold = (s: string): string =>
+  s.normalize('NFKC').toUpperCase().toLowerCase().normalize('NFC');
 
 export async function resolveWhitelist(git: GitObjects, commit: string): Promise<ResolvedFile[]> {
   if (!HEX40.test(commit)) throw gate('commit');

@@ -38,6 +38,8 @@ export async function cmdCorpusExport(
   c: Extract<Command, { cmd: 'corpus-export' }>,
   emit: (fields: Record<string, unknown>) => void,
 ): Promise<void> {
+  // 纯入参校验先于任何文件系统访问:多项非法时,`scope` 的拒绝原因不被仓库 / 路径错误掩盖
+  if (c.scope !== 'public_only') throw gate('scope');
   assertCanonicalAbs(c.repo);
   assertCanonicalAbs(c.out);
   const gitDir = await gitDirOf(host.fs, c.repo);

@@ -5,7 +5,7 @@ import { parseLock } from '../../src/corpus/lock.js';
 import { KW5_WHITELIST_V1 } from '../../src/corpus/whitelist.js';
 import { KwError } from '../../src/ports/errors.js';
 import { sha256Hex } from '../../src/util/hash.js';
-import { CrashError } from '../helpers/fault-fs.js';
+import { CrashError, InjectedIoError } from '../helpers/fault-fs.js';
 import { exportEnv, OUT } from './env.js';
 import { buildRepo, standardContent } from './repo-fake.js';
 import type { FakeEntry } from './repo-fake.js';
@@ -87,6 +87,65 @@ describe('exportCorpus:正例与布局', () => {
       for (const p of t.path.split(' -> ')) expect(within(p), `${t.op} ${t.path}`).toBe(true);
     }
     expect(env.mem.exists(staging)).toBe(false);
+  });
+});
+
+describe('exportCorpus:独立基准与预算', () => {
+  // 契约 §19.4 点名的 13 个文件;与生产常量互相独立(夹具与预期都不取自 KW5_WHITELIST_V1)
+  const NAMED = [
+    'README.md',
+    'docs/architecture-p0.md',
+    'docs/block-boundaries.md',
+    'docs/deps.md',
+    'docs/npm-first-publish.md',
+    'docs/release-checklist.md',
+    'docs/runbook-rsi-rollback-stalled.md',
+    'rules/org/attack-the-premise.md',
+    'rules/org/keep-changes-minimal.md',
+    'rules/org/no-credentials-in-repo.md',
+    'rules/org/quality-gates-on-changed-code.md',
+    'rules/org/run-full-checks-before-commit.md',
+    'rules/org/tests-fail-on-empty-returns.md',
+  ];
+  it('用独立写下的 13 条路径造库并导出:导出目录与锁 files 恰为这 13 条', async () => {
+    const env = exportEnv();
+    const repo = buildRepo(NAMED.map((p) => ({ path: p, content: standardContent(p) })));
+    const r = await exportCorpus(
+      { git: repo.git, fs: env.fault, guard: env.guard },
+      env.input({ commit: repo.commit }),
+    );
+    expect(r.fileCount).toBe(13);
+    expect(env.mem.walk(`${OUT}/corpus`).filter((x) => !x.endsWith('/'))).toEqual(NAMED);
+    const lock = parseLock(env.mem.readBytes(`${OUT}/REALCORPUS.lock.json`), r.lockSha256);
+    expect(lock.files.map((f) => f.path)).toEqual(NAMED);
+    expect(lock.whitelist.include).toEqual(NAMED);
+  });
+  it('总量上限:8 个恰为单文件上限的文件 + 第 9 个非空文件 -> too_large(每个文件都未超单文件上限),且零写入', async () => {
+    const env = exportEnv();
+    const big = 'a'.repeat(256 * 1024);
+    const repo = buildRepo(
+      NAMED.map((p, k) => ({ path: p, content: k < 8 ? big : standardContent(p) })),
+    );
+    const snap = env.snapshot();
+    const e = await failure(
+      exportCorpus(
+        { git: repo.git, fs: env.fault, guard: env.guard },
+        env.input({ commit: repo.commit }),
+      ),
+    );
+    expect(gate(e)).toBe('too_large');
+    expect(env.snapshot()).toBe(snap);
+    expect(env.fault.trace).toEqual([]);
+    // 每次读取的上限 = min(单文件上限, 剩余总预算):第 9 个文件只被允许读 0 字节
+    expect(repo.reads.filter((x) => x.type === 'blob')).toHaveLength(9);
+  });
+  it('暂存名字空间保留:--out 叶子落在 .kw-export-*(含大小写别名)-> out_location,零写入', async () => {
+    const env = exportEnv();
+    for (const outDir of ['/safe/.kw-export-n0nce0000001', '/safe/.KW-EXPORT-x']) {
+      const snap = env.snapshot();
+      expect(gate(await failure(env.run({ outDir }))), outDir).toBe('out_location');
+      expect(env.snapshot(), outDir).toBe(snap);
+    }
   });
 });
 
@@ -403,7 +462,13 @@ describe('exportCorpus:发布边界(失败 / 崩溃 / 并发)', () => {
     for (let n = 0; n < total; n++) {
       const env = exportEnv();
       env.fault.crashAt(n);
-      await env.run().catch(() => undefined);
+      // 命中的必须是预期的崩溃点(不是别的异常被当成故障覆盖)
+      const crash = await env.run().then(
+        () => null,
+        (x: unknown) => x,
+      );
+      expect(crash instanceof CrashError, `n=${n}`).toBe(true);
+      expect((crash as CrashError).at, `n=${n}`).toBe(n);
       if (env.mem.exists(OUT)) {
         // 只有最后的 rename 之后 out 才可见,此时内容必完整
         expect(env.mem.list(OUT), `n=${n}`).toEqual([
@@ -435,7 +500,8 @@ describe('exportCorpus:发布边界(失败 / 崩溃 / 并发)', () => {
         () => null,
         (x: unknown) => x,
       );
-      expect(e, `n=${n}`).not.toBeNull();
+      expect(e instanceof InjectedIoError, `n=${n}`).toBe(true);
+      expect((e as InjectedIoError).at, `n=${n}`).toBe(n);
       // 失败发生在 rename 之前:out 不存在;若失败发生在 rename 之后(fsyncDir),out 完整
       if (env.mem.exists(OUT))
         expect(env.mem.list(OUT)).toEqual([

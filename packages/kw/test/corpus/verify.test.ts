@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { verifyCorpusDir, verifyExportDir } from '../../src/corpus/verify.js';
 import { KW5_WHITELIST_V1 } from '../../src/corpus/whitelist.js';
 import { KwError } from '../../src/ports/errors.js';
+import type { FsPort } from '../../src/ports/fs.js';
 import { exportEnv, OUT } from './env.js';
 import { standardContent } from './repo-fake.js';
 
@@ -33,6 +34,46 @@ describe('verifyExportDir:导出目录与锁精确相等', () => {
     for (const p of KW5_WHITELIST_V1)
       expect(new TextDecoder().decode(v.files.get(p))).toBe(standardContent(p));
     expect(env.mem.openHandleCount()).toBe(0);
+  });
+  it('读取行为:成功时每个语料文件恰打开一次;坏 pin 时不打开任何语料文件;FIFO 路径绝不被打开', async () => {
+    const mk = (mem: FsPort): { fs: FsPort; opened: string[] } => {
+      const opened: string[] = [];
+      const fs: FsPort = new Proxy(mem, {
+        get(t, k, r) {
+          if (k === 'open')
+            return (p: string, ...rest: [never]) => {
+              opened.push(p);
+              return (t.open as (p: string, ...r: unknown[]) => Promise<number>)(p, ...rest);
+            };
+          const v = Reflect.get(t, k, r) as unknown;
+          return typeof v === 'function' ? (v as (...a: unknown[]) => unknown).bind(t) : v;
+        },
+      });
+      return { fs, opened };
+    };
+    {
+      const { env, pin } = await exported();
+      const { fs, opened } = mk(env.mem);
+      await verifyExportDir({ fs, outDir: OUT, pin });
+      const corpusOpens = opened.filter((p) => p.startsWith(`${OUT}/corpus/`));
+      expect(corpusOpens.sort()).toEqual(KW5_WHITELIST_V1.map((p) => `${OUT}/corpus/${p}`));
+    }
+    {
+      const { env } = await exported();
+      const { fs, opened } = mk(env.mem);
+      expect(await reasonOf(verifyExportDir({ fs, outDir: OUT, pin: 'f'.repeat(64) }))).toBe(
+        'lock_pin',
+      );
+      expect(opened.filter((p) => p.startsWith(`${OUT}/corpus/`))).toEqual([]);
+    }
+    {
+      const { env, pin } = await exported();
+      env.mem.removeTree(`${OUT}/corpus/docs/deps.md`);
+      env.mem.mkfifo(`${OUT}/corpus/docs/deps.md`);
+      const { fs, opened } = mk(env.mem);
+      expect(await reasonOf(verifyExportDir({ fs, outDir: OUT, pin }))).toBe('entry_kind');
+      expect(opened).not.toContain(`${OUT}/corpus/docs/deps.md`);
+    }
   });
   it('pin 不符 / 缺失 -> lock_pin(先于读取语料)', async () => {
     const { env } = await exported();

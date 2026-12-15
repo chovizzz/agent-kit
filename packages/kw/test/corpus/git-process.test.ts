@@ -67,7 +67,7 @@ describe('createGitObjects(经 ProcessRunner;真 git 见 git-drill.test.ts)', ()
     expect(s.env['GIT_NO_REPLACE_OBJECTS']).toBe('1');
     expect(s.env['GIT_NO_LAZY_FETCH']).toBe('1');
     expect(s.env['GIT_TERMINAL_PROMPT']).toBe('0');
-    expect(s.env['GIT_ALLOW_PROTOCOL']).toBe('none');
+    expect(s.env['GIT_ALLOW_PROTOCOL']).toBe('');
   });
   it('三种类型都只走 cat-file <type>;不出现 archive / show / checkout / ls-tree / --textconv / --filters', async () => {
     const r = recorder({ kind: 'exited', code: 0, stdout: new Uint8Array() });

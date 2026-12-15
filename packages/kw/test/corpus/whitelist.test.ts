@@ -76,6 +76,13 @@ describe('assertExactWhitelist:include / exclude / files 三者与 13 条逐项�
       });
     }
   });
+  it('files 的顺序也钉住:逆序的 files(成员相同)-> part files', () => {
+    expect(
+      reasonOf(() =>
+        assertExactWhitelist({ include: [...NAMED], exclude: [] }, [...NAMED].reverse()),
+      ),
+    ).toMatchObject({ reason: 'whitelist', part: 'files' });
+  });
   it('等价 glob、大小写变体、重排、重复、非空 exclude 都拒(不折叠、不展开)', () => {
     const variants: string[][] = [
       ['docs/*.md', ...NAMED.slice(1)],

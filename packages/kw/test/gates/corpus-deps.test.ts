@@ -6,11 +6,12 @@ import { importsOf, srcFiles } from '../helpers/deps.js';
 const ALLOWED_TARGETS = [/^corpus\//, /^ports\//, /^util\//, /^fs\/util\.js$/];
 /** 相对说明符先按导入文件所在目录规范化成 src/ 下的目标,再检查目标层(`./../adapters/x.js` 与 `../adapters/x.js` 等价)。 */
 const targetOf = (rel: string, spec: string): string =>
-  spec.startsWith('.') ? posix.normalize(posix.join(posix.dirname(rel), spec)) : spec;
+  posix.normalize(posix.join(posix.dirname(rel), spec));
 const violations = (rel: string, code: string): string[] =>
   importsOf(code)
     .filter((s) => s !== 'node:crypto')
-    .filter((s) => !ALLOWED_TARGETS.some((re) => re.test(targetOf(rel, s))))
+    // 非相对说明符(裸包 / node:)一律违规,不当作 src/ 内部路径
+    .filter((s) => !(s.startsWith('.') && ALLOWED_TARGETS.some((re) => re.test(targetOf(rel, s)))))
     .map((s) => `${rel}: ${s}`);
 
 describe('依赖闸:corpus/(KW5 S5.1)', () => {
@@ -45,6 +46,8 @@ describe('依赖闸:corpus/(KW5 S5.1)', () => {
       '../fs/node-fs.js',
       './../adapters/cli-runner.js',
       './../../node_modules/x.js',
+      'ports/foo.js',
+      'util/foo.js',
     ])
       expect(violations('corpus/x.ts', `import x from '${s}';`), s).toHaveLength(1);
     expect(violations('corpus/x.ts', "import type { FsPort } from '../ports/fs.js';")).toEqual([]);

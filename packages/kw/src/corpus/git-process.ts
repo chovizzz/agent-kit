@@ -35,7 +35,8 @@ export function createGitObjects(o: GitProcessOpts): GitObjects {
     GIT_TERMINAL_PROMPT: '0',
     GIT_OPTIONAL_LOCKS: '0',
     // 零联网:旧版 git 会忽略 GIT_NO_LAZY_FETCH,故再禁用全部传输协议(部分克隆的 promisor 懒取也要走传输)
-    GIT_ALLOW_PROTOCOL: 'none',
+    // 空白名单 = 不允许任何传输(注意不是名为 none 的协议)
+    GIT_ALLOW_PROTOCOL: '',
     GIT_PROTOCOL_FROM_USER: '0',
   };
   const timeoutMs = o.timeoutMs ?? 30_000;

@@ -21,7 +21,7 @@ import { createGitObjects } from '../../src/corpus/git-process.js';
 import { KW5_WHITELIST_V1 } from '../../src/corpus/whitelist.js';
 import { NodeFs } from '../../src/fs/node-fs.js';
 import { KwError } from '../../src/ports/errors.js';
-import { spawnGitForDrill } from '../helpers/real-process.js';
+import { assertGitDrillArgs, gitSubcommandOf, spawnGitForDrill } from '../helpers/real-process.js';
 import { standardContent } from './repo-fake.js';
 
 const runner = createProcessRunner(spawnGitForDrill);
@@ -112,8 +112,33 @@ const reasonOf = async (p: Promise<unknown>): Promise<string> => {
 };
 
 describe('真 git 演练(临时仓库)', () => {
-  it('受限 spawn 只放行 git', () => {
+  it('受限 spawn:只放行 git + 本地子命令;越界在 spawn 之前抛错', () => {
+    const remote = ['https:', '', 'example.invalid', 'r'].join('/');
     expect(() => spawnGitForDrill('node', ['-e', '0'])).toThrow('only git');
+    for (const args of [
+      ['push', 'origin'],
+      ['fetch'],
+      ['clone', remote, 'x'],
+      ['clone', '--upload-pack=/bin/sh', 'file:///x', 'y'],
+      ['--exec-path=/tmp/x', 'init'],
+      ['-c', 'core.sshCommand=x', 'ls-remote'],
+      [],
+    ])
+      expect(() => assertGitDrillArgs('git', args), args.join(' ')).toThrow();
+    expect(() => assertGitDrillArgs('git', ['clone', '-q', 'file:///x', 'y'])).not.toThrow();
+    expect(() =>
+      assertGitDrillArgs('git', [
+        '-c',
+        'protocol.allow=never',
+        '--git-dir',
+        '/g',
+        'cat-file',
+        'blob',
+        'x',
+      ]),
+    ).not.toThrow();
+    expect(gitSubcommandOf(['-c', 'a=b', '--git-dir', '/g', 'cat-file'])).toBe('cat-file');
+    expect(gitSubcommandOf([])).toBeNull();
   });
 
   it('工作树 / 暂存区 / 后续提交 / 属性过滤 / replace 引用都不同于目标提交:导出仍等于目标提交的原始 blob', async () => {
