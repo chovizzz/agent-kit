@@ -48,6 +48,8 @@ export type ExportResult = {
 
 const gate = (reason: string): KwError => new KwError('E_REAL_CORPUS_GATE', { reason });
 const NONCE = /^[A-Za-z0-9]{8,64}$/;
+/** 暂存目录名的形状(大小写不敏感:大小写不敏感文件系统上的别名)。 */
+const STAGING_SHAPE = /^\.kw-export-[a-z0-9]{8,64}$/i;
 const dirnameOf = (p: string): string => p.slice(0, p.lastIndexOf('/')) || '/';
 
 /** `--out` 的纯形状校验(CLI 与本模块共用):绝对、无空段 / `.` / `..`(含尾斜杠)。违反 -> `out_location`。 */
@@ -105,8 +107,12 @@ export async function exportCorpus(
   const parent = dirnameOf(out);
   // 暂存名字空间保留给导出自己:目标路径的叶子不得落在其中(含大小写不敏感文件系统上的别名),否则「暂存」与「发布」会是同一个目录;
   // 暂存目录是同级 `.kw-export-<nonce>`,祖先组件命中不会造成这种碰撞(CONTRACT §19.13)
-  if ((out.split('/').pop() ?? '').toLowerCase().startsWith('.kw-export-'))
-    throw gate('out_location');
+  const comps = out.split('/');
+  if ((comps.pop() ?? '').toLowerCase().startsWith('.kw-export-')) throw gate('out_location');
+  // 祖先里「暂存目录形状」(`.kw-export-<nonce 形状>`)的目录可能是另一场导出的活动暂存树:写进去会被那场导出的发布一并带走 -> 拒;
+  // 其它以该前缀开头的祖先(如历史目录 `.kw-export-history`)照常放行
+  // MUTATION-ANCHOR: M-RC-EXPORT-STAGING-SHAPE
+  if (comps.some((c) => STAGING_SHAPE.test(c))) throw gate('out_location');
   const staging = `${parent === '/' ? '' : parent}/.kw-export-${i.nonce}`;
   await d.guard.checkOutput(staging);
   // 父目录须预先存在(不自动建多级祖先:新建目录项的持久性无从逐级确认);对象读取之前拒绝

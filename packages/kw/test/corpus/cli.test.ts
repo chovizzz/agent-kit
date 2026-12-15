@@ -207,6 +207,32 @@ describe('runCli corpus-export', () => {
       expect(calls).toEqual([]);
     }
   });
+  it('对象库布局不受支持(commondir / alternates / http-alternates / objects/pack 是链接)-> repo_layout、退出 3,零子进程调用、零写入', async () => {
+    const preps: Array<(e: ReturnType<typeof setup>['env']) => void> = [
+      (e) => e.mem.writeFile('/srv/pub/.git/commondir', '../..\n', 0o600),
+      (e) => {
+        e.mem.mkdirp('/srv/pub/.git/objects/info');
+        e.mem.writeFile('/srv/pub/.git/objects/info/alternates', '/elsewhere/objects\n', 0o600);
+      },
+      (e) => {
+        e.mem.mkdirp('/srv/pub/.git/objects/info');
+        e.mem.writeFile('/srv/pub/.git/objects/info/http-alternates', 'x\n', 0o600);
+      },
+      (e) => {
+        e.mem.mkdirp('/elsewhere/pack');
+        e.mem.symlink('/elsewhere/pack', '/srv/pub/.git/objects/pack');
+      },
+    ];
+    for (const prep of preps) {
+      const { env, argv, calls } = setup();
+      prep(env);
+      const r = await env.run(argv);
+      expect(r.code).toBe(3);
+      expect(r.err).toContain('"reason":"repo_layout"');
+      expect(calls).toEqual([]);
+      expect(env.mem.exists('/safe/out')).toBe(false);
+    }
+  });
   it('out 在被导出仓库(工作树)内、或包含该仓库 -> 退出 3,零写入', async () => {
     for (const out of ['/srv/pub/export', '/srv/pub', '/srv', '/repo/out']) {
       const { env, argv } = setup({ '--out': out });

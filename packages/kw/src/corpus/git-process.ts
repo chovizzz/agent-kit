@@ -78,6 +78,11 @@ export function createGitObjects(o: GitProcessOpts): GitObjects {
     if ((await kindOf(`${o.gitDir}/objects`)) !== 'dir') refuse();
     for (const rel of ['commondir', 'objects/info/alternates', 'objects/info/http-alternates'])
       if ((await kindOf(`${o.gitDir}/${rel}`)) !== null) refuse();
+    // objects 的两个固定子目录若存在也必须是目录(不是指向库外的链接);扇出目录与单个 pack 文件不枚举(见 CONTRACT §19.13 的已知限制)
+    for (const rel of ['objects/pack', 'objects/info']) {
+      const k = await kindOf(`${o.gitDir}/${rel}`);
+      if (k !== null && k !== 'dir') refuse();
+    }
     layoutChecked = true;
   };
   // 首次读取前、cat-file 之前:仓库本地配置不得含 include / 外部程序类键;读取失败也拒(fail-closed)。成功后缓存(同一对象库不重复探测)

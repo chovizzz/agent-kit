@@ -282,6 +282,29 @@ describe('createGitObjects:对象库布局(首次启动 git 之前;CONTRACT §19
         m.symlink('/elsewhere/real', GD);
       },
     ],
+    [
+      'objects/pack 是符号链接',
+      (m) => {
+        m.mkdirp('/elsewhere/pack');
+        m.removeTree(`${GD}/objects/pack`);
+        m.symlink('/elsewhere/pack', `${GD}/objects/pack`);
+      },
+    ],
+    [
+      'objects/info 是符号链接',
+      (m) => {
+        m.mkdirp('/elsewhere/info');
+        m.removeTree(`${GD}/objects/info`);
+        m.symlink('/elsewhere/info', `${GD}/objects/info`);
+      },
+    ],
+    [
+      'objects/pack 是普通文件',
+      (m) => {
+        m.removeTree(`${GD}/objects/pack`);
+        m.writeFile(`${GD}/objects/pack`, 'x');
+      },
+    ],
     ['objects 缺失', (m) => m.removeTree(`${GD}/objects`)],
     [
       'objects 是普通文件',
