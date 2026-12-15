@@ -6,7 +6,7 @@ import { cliEnv } from '../helpers/cli-env.js';
 import { KEY, VENDORS } from '../helpers/http-adapter-env.js';
 import type { Variant } from '../helpers/http-adapter-env.js';
 import { approveForJudgeEval } from '../../src/cli/compose.js';
-import { callOf, composeReal, realCfg } from '../helpers/real-compose-env.js';
+import { callOf, composeReal, installSeams, realCfg } from '../helpers/real-compose-env.js';
 
 /** S5.0:组合根按 `model.protocol` 选编解码;缺省保持聊天补全(M-RESP-DEFAULT-PROTOCOL)。 */
 const live: ReplayServer[] = [];
@@ -67,6 +67,8 @@ describe('responses 非回环闸', () => {
   });
   it('eval-judge 入口(approveForJudgeEval)同样拒', async () => {
     const cli = cliEnv();
+    const counts = { transports: 0, factories: 0 };
+    installSeams(cli, 'gateway-responses', counts);
     (cli.host as { env: unknown }).env = { KW_TEST_ENDPOINT: REMOTE, KW_TEST_API_KEY: KEY };
     const cfg = await realCfg(cli, 'gateway-responses', REMOTE, {
       approvals: [
@@ -86,6 +88,22 @@ describe('responses 非回环闸', () => {
     expect(() => approveForJudgeEval(cfg, cli.host)).toThrowError(
       expect.objectContaining(blocked) as Error,
     );
+    expect(counts).toEqual({ transports: 0, factories: 0 });
+  });
+  it('发送侧:回环装配后 env 改投到另一个已获批的非回环端点,零外发', async () => {
+    const A = await serve('gateway-responses');
+    const c = await composeReal('gateway-responses', A.origin, { alsoApproved: REMOTE });
+    c.env['KW_TEST_ENDPOINT'] = REMOTE;
+    const r = await callOf(c);
+    expect(r.kind).toBe('denied');
+    expect(A.requests).toHaveLength(0);
+  });
+  it('发送侧对照:缺省协议改投到已获批端点不被本闸拦(闸只管 responses)', async () => {
+    const A = await serve('gateway');
+    const c = await composeReal('gateway', A.origin);
+    expect(c.approved.resolveDestination().endpoint).toBe(A.origin);
+    c.env['KW_TEST_ENDPOINT'] = REMOTE;
+    expect(c.approved.resolveDestination().endpoint).toBe(REMOTE);
   });
   it('属性:任意非回环主机 + responses 必拒', async () => {
     const label = fc.stringMatching(/^[a-z][a-z0-9]{0,8}$/);

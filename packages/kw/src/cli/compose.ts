@@ -264,7 +264,15 @@ function constructHttp(
     dispatch,
     adapter: built,
     dest,
-    resolveDestination: () => ({ adapter, endpoint: endpointFromEnv(cfg, host) ?? '', account }),
+    resolveDestination: () => {
+      const cur = endpointFromEnv(cfg, host) ?? '';
+      // 临时代码闸的发送侧(§19.11):装配后 env 被改投到另一个**已获批**的非回环端点,也不得发出 responses 请求;
+      // 返回空端点 = 不匹配任何审批 -> denied(approval),零外发(与端点变量被删同一语义)
+      // MUTATION-ANCHOR: M-RESP-REMOTE-GATE-SEND
+      if (m.protocol === 'responses' && !isLoopbackHost(splitEndpoint(cur)?.hostname ?? ''))
+        return { adapter, endpoint: '', account };
+      return { adapter, endpoint: cur, account };
+    },
     categories,
   };
 }
