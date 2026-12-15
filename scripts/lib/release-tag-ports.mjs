@@ -110,10 +110,11 @@ export function createGitPort({
   const isNick = (v) => !v.includes('/') && v !== '.' && v !== '..';
   const legacyRemoteProblem = (name) => {
     for (const sub of ['remotes', 'branches']) {
+      // 只去掉 git 追加的那一个换行,不 trim:名字里的首尾空白是路径的一部分
       const gp = must(
         git('rev-parse', '--git-path', `${sub}/${name}`),
         'git rev-parse --git-path',
-      ).trim();
+      ).replace(/\n$/, '');
       if (gp === '') throw new Error('无法定位旧式 remote 登记目录:拒绝');
       // lstat(不跟随符号链接):任何类型的条目(文件 / 目录 / 悬空链接)都算存在;读不出(非 ENOENT)也拒
       if (lstatExists(path.resolve(repoRoot, gp))) {
@@ -138,7 +139,7 @@ export function createGitPort({
     // 原始配置值:`config -z` 按 NUL 切分、不经任何行处理;恰一条,与 get-url 的输出逐字节相等才放行(不比较有损解码后的字符串)
     const rawCfg = git('config', '-z', '--get-all', 'remote.origin.url');
     if (!ok(rawCfg) || !rawCfg.stdout.endsWith('\0')) {
-      throw new Error(
+      throw rewriteError(
         `无法读取 remote.origin.url 的原始配置值(或没有显式 url):拒绝:${first(rawCfg.stderr) || rawCfg.error || `exit ${rawCfg.status}`}`,
       );
     }
@@ -151,7 +152,7 @@ export function createGitPort({
       /[\0-\x1f\x7f]/.test(raw) ||
       raw.includes('\uFFFD')
     ) {
-      throw new Error(
+      throw rewriteError(
         'origin 的原始 url 配置不是单一、无控制字符、可无损传回 git 的值(多条 / 空值 / 控制字符 / 非 UTF-8):拒绝',
       );
     }
@@ -161,7 +162,7 @@ export function createGitPort({
       'git remote get-url --push',
     );
     if (fetchUrls !== `${raw}\n` || pushUrls !== `${raw}\n`) {
-      throw new Error('origin 的读端 / 写端 URL 与原始配置值不逐字节相等:拒绝');
+      throw rewriteError('origin 的读端 / 写端 URL 与原始配置值不逐字节相等:拒绝');
     }
     const f = [raw];
     // 显式 pushurl 一律拒(即使与读端相同):只有明确的「没有」才放行

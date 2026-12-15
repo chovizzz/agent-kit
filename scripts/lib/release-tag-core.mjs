@@ -146,10 +146,11 @@ async function run(input, warnings) {
   const pp = portProblem(ports);
   if (pp !== undefined) return pp;
   // dryRun:省略(undefined)= 默认(真打);只认严格的 true / false,其它显式值(字符串 / 数字 / null)= 接线错误,拒绝且零副作用
-  if (input.dryRun !== undefined && typeof input.dryRun !== 'boolean') {
+  const dryRunIn = input.dryRun; // 只读一次,校验与判定用同一个快照(getter / 代理不能前后给不同的值)
+  if (dryRunIn !== undefined && typeof dryRunIn !== 'boolean') {
     return result('TAG_BAD_OPTION', 'dryRun 只能是布尔值(省略则默认不是 dry-run)');
   }
-  const dryRun = input.dryRun === true;
+  const dryRun = dryRunIn === true;
   if (typeof tag !== 'string' || !TAG_RE.test(tag)) {
     return result('TAG_BAD_TAG', 'tag 必须形如 vX.Y.Z[-预发布]');
   }

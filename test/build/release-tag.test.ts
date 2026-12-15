@@ -491,6 +491,23 @@ describe('M13-8 release-tag:成功路径与 tag 写入', () => {
       expect(r0.calls, String(bad)).toEqual([]); // 在任何核对 / 端口调用之前就拒
     }
   });
+  it('dryRun 只读一次:getter 前后给不同值也不能绕过校验(第一次合法、之后非法 → 不得真打 tag)', async () => {
+    const r0 = rig();
+    let n = 0;
+    const input = {
+      tag: TAG,
+      sha: SHA,
+      ports: r0.ports,
+      get dryRun(): unknown {
+        n += 1;
+        return n <= 2 ? true : 'yes';
+      },
+    };
+    const r = await releaseTag(input as never);
+    noSide(r0.calls); // 不论判成 dry-run 还是被拒,都不能打 tag
+    expect(r.tagged === true).toBe(false);
+    expect(n).toBe(1);
+  });
   it('dryRun 省略(含显式 undefined / false)= 默认,照常打 tag;true 零写入', async () => {
     const omitted = rig();
     expect((await go(omitted)).tagged).toBe(true);
@@ -1281,6 +1298,37 @@ describe('M13-8 release-tag:真实 git 端口(临时仓库 + 临时 bare 远端)
       const p = createGitPort({ repoRoot: w.repo, env: genv(), sign: false, exec });
       expect(codeOf(() => p.tagExists('v9.22.0'))).toBe('TAG_URL_REWRITE');
       expect(sawNet(argv)).toBe(false);
+    });
+    it('URL 带尾随空格:旧式登记路径按原名检查(不 trim),branches/<含空格的名字> 存在 → 拒', async () => {
+      const w = await mkWorld();
+      git(w.repo, 'config', 'remote.origin.url', 'foo ');
+      await put(path.join(w.repo, '.git', 'branches'), 'foo ', 'nowhere\n');
+      const { exec, argv } = spy();
+      const p = createGitPort({ repoRoot: w.repo, env: genv(), sign: false, exec });
+      expect(codeOf(() => p.tagExists('v9.22.1'))).toBe('TAG_URL_REWRITE');
+      expect(sawNet(argv)).toBe(false);
+    });
+    it('编排层最终码:origin 有多条 url(include 进来的)→ releaseTag 报 TAG_URL_REWRITE,不建 worktree', async () => {
+      const w = await mkWorld();
+      const extra = await freshDir('inc');
+      await put(extra, 'more.cfg', `[remote "origin"]\n\turl = ${w.remote}\n`);
+      git(w.repo, 'config', 'include.path', path.join(extra, 'more.cfg'));
+      const calls: string[] = [];
+      const r = await releaseTag({
+        tag: 'v9.27.0',
+        sha: w.first,
+        ports: {
+          git: portsFor(w.repo),
+          worktree: { add: () => (calls.push('add'), '/x'), remove: () => undefined },
+          gate: { run: () => ({ stage: 'passed', headSha: w.first }) },
+          acceptance: {
+            fetchAcceptance: () => ({ sha: w.first, result: 'PASS', scope: 'full', job: 'j' }),
+          },
+        },
+      });
+      expect(r.code).toBe('TAG_URL_REWRITE');
+      expect(calls).toEqual([]);
+      expect(git(w.remote, 'tag', '-l')).toBe('');
     });
     it('lstat 读不出(非 ENOENT)→ 拒,不当作「没有」', async () => {
       const w = await mkWorld();
