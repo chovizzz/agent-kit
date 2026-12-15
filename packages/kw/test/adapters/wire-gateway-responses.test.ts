@@ -29,7 +29,7 @@ describe('responses 专属:请求', () => {
   });
   it('只发已核实的键(M-RESP-MAXTOK 的另一半:不夹带 store / tools / messages 等)', () => {
     const w = gatewayResponsesCodec.encode(
-      { system: 'S', user: 'U', max_output_tokens: 7, call_id: 'c' },
+      { system: 'S', user: 'U', max_output_tokens: 7 },
       { model: 'm', temperature: 0.5 },
     );
     expect(Object.keys(JSON.parse(w.body) as object).sort()).toEqual([
@@ -41,7 +41,7 @@ describe('responses 专属:请求', () => {
       'temperature',
     ]);
     const e = gatewayResponsesCodec.encode(
-      { system: '', user: 'U', max_output_tokens: 7, call_id: 'c' },
+      { system: '', user: 'U', max_output_tokens: 7 },
       { model: 'm', temperature: 0 },
     );
     expect(Object.keys(JSON.parse(e.body) as object).sort()).toEqual([
