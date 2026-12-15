@@ -73,6 +73,15 @@ describe('NodeFs.opendir:枚举绑定到已核对身份的目录(§3.3)', () => 
   });
 });
 
+describe('NodeFs.lstat:祖先不是目录', () => {
+  it('普通文件之下的路径 -> FsNotFoundError(ENOTDIR 与 ENOENT 同一语义)', async () => {
+    writeFileSync(join(root, 'afile'), 'x');
+    await expect(new NodeFs().lstat(join(root, 'afile', 'child'))).rejects.toBeInstanceOf(
+      FsNotFoundError,
+    );
+  });
+});
+
 describe('NodeFs.fsyncDir:O_NOFOLLOW 且错误映射', () => {
   it('正向控制:真实目录可 fsync', async () => {
     mkdirSync(join(root, 'd'));

@@ -74,9 +74,27 @@ const OID = /^[0-9a-f]{40}$/;
 const REL_PATH = /^[A-Za-z0-9._][A-Za-z0-9._/-]*$/;
 const COMMIT_MSG = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,31}$/;
 const CONFIG_KEYS = new Set(['uploadpack.allowFilter', 'uploadpack.allowAnySHA1InWant']);
-/** 子进程环境里不得出现会改变 git 行为 / 起外部程序的变量。 */
-const FORBIDDEN_ENV =
-  /^(GIT_(EXEC_PATH|SSH|SSH_COMMAND|PROXY_COMMAND|ASKPASS|EDITOR|PAGER|EXTERNAL_DIFF|TEMPLATE_DIR|CONFIG_COUNT|CONFIG_PARAMETERS|CONFIG_KEY_\d+|CONFIG_VALUE_\d+|SEQUENCE_EDITOR)|SSH_ASKPASS|LD_.*|DYLD_.*)$/;
+/**
+ * 子进程环境的正向白名单(显式给出,不继承宿主):只有这些变量名可以出现;
+ * `GIT_DIR` / `GIT_WORK_TREE` / `GIT_CONFIG*`(除 NOSYSTEM / GLOBAL)/ `GIT_EXEC_PATH` / `GIT_SSH*` / `LD_*` 等一律不在其中。
+ */
+const ALLOWED_ENV = new Set([
+  'PATH',
+  'GIT_CONFIG_NOSYSTEM',
+  'GIT_CONFIG_GLOBAL',
+  'GIT_NO_REPLACE_OBJECTS',
+  'GIT_NO_LAZY_FETCH',
+  'GIT_TERMINAL_PROMPT',
+  'GIT_OPTIONAL_LOCKS',
+  'GIT_ALLOW_PROTOCOL',
+  'GIT_PROTOCOL_FROM_USER',
+  'GIT_AUTHOR_NAME',
+  'GIT_AUTHOR_EMAIL',
+  'GIT_AUTHOR_DATE',
+  'GIT_COMMITTER_NAME',
+  'GIT_COMMITTER_EMAIL',
+  'GIT_COMMITTER_DATE',
+]);
 
 const bad = (what: string): never => {
   throw new Error(`spawnGitForDrill: ${what}`);
@@ -110,7 +128,7 @@ const shape = (rest: readonly string[], ok: boolean, sub: string): void => {
  *   不存在「其余参数放行」:`--filters` / `--textconv` / `-p` / `--upload-pack` / `--exec` / `--template` / `--ssh` 等都因形状不符被拒;
  * - `clone` 只放行 `clone -q --no-checkout --filter=blob:none file://<演练目录下> <演练目录下>`;
  * - `config` 只放行两个 uploadpack 键 = `true`,或适配器的本地配置键探测(`--no-includes --local --get-regexp <键集>`);
- * - 工作目录 `cwd` 须为 `/`(适配器)或演练目录下;环境变量不得含 `GIT_EXEC_PATH` / `GIT_SSH*` / `LD_*` 等。
+ * - `cwd` 与 `env` 必须显式给出:`cwd` 为 `/`(适配器)或演练目录下;`env` 的键只能在白名单内(不含 `GIT_DIR` / `GIT_WORK_TREE` / `GIT_EXEC_PATH` / `GIT_SSH*` / `LD_*` 等)。
  */
 export function assertGitDrillArgs(
   file: string,
@@ -118,13 +136,14 @@ export function assertGitDrillArgs(
   options: { cwd?: unknown; env?: unknown } = {},
 ): void {
   if (file !== 'git') bad('only git is allowed');
-  if (options.cwd !== undefined) {
-    if (typeof options.cwd !== 'string') bad('cwd not a string');
-    else if (options.cwd !== '/') assertUnderRoot(options.cwd, 'cwd');
-  }
-  if (options.env !== undefined && options.env !== null && typeof options.env === 'object')
+  // cwd 与 env 都必须显式给出(缺省会继承宿主的工作目录 / 环境):cwd 为 `/`(适配器)或演练目录下;env 的键只能在白名单内
+  if (typeof options.cwd !== 'string') bad('cwd must be explicit');
+  else if (options.cwd !== '/') assertUnderRoot(options.cwd, 'cwd');
+  if (typeof options.env !== 'object' || options.env === null || Array.isArray(options.env))
+    bad('env must be explicit');
+  else
     for (const k of Object.keys(options.env as Record<string, unknown>))
-      if (FORBIDDEN_ENV.test(k)) bad(`env ${k} not allowed`);
+      if (!ALLOWED_ENV.has(k)) bad(`env ${k} not allowed`);
   let at = 0;
   let sawC = false;
   let sawGitDir = false;

@@ -150,6 +150,8 @@ describe('真 git 演练(临时仓库)', () => {
       calls.push(a);
       return {} as ReturnType<typeof spawnGitForDrill>;
     }) as unknown as typeof spawnGitForDrill);
+    const okEnv = { PATH: '/usr/bin', GIT_CONFIG_NOSYSTEM: '1' };
+    const base0 = { cwd: root, env: okEnv };
     const denied: Array<[string[], object?]> = [
       [['push', 'origin']],
       [['fetch']],
@@ -191,23 +193,32 @@ describe('真 git 演练(临时仓库)', () => {
       [['--git-dir', `${root}/../x/.git`, 'cat-file', 'blob', o]],
       [['--git-dir', gd, '--git-dir', gd, 'cat-file', 'blob', o]],
       [['--git-dir', gd, 'config', '--get-regexp', '.*']],
-      [['init', '-q', '.'], { cwd: '/etc' }],
-      [['init', '-q', '.'], { cwd: root, env: { GIT_EXEC_PATH: '/x' } }],
-      [['init', '-q', '.'], { cwd: root, env: { GIT_SSH_COMMAND: 'x' } }],
-      [['init', '-q', '.'], { cwd: root, env: { LD_PRELOAD: 'x' } }],
+      [['init', '-q', '.'], { cwd: '/etc', env: okEnv }],
+      [['init', '-q', '.'], { env: okEnv }],
+      [['init', '-q', '.'], { cwd: root }],
+      [['init', '-q', '.'], {}],
+      [['init', '-q', '.'], { cwd: root, env: null }],
+      [['init', '-q', '.'], { cwd: root, env: { ...okEnv, GIT_EXEC_PATH: '/x' } }],
+      [['init', '-q', '.'], { cwd: root, env: { ...okEnv, GIT_SSH_COMMAND: 'x' } }],
+      [['init', '-q', '.'], { cwd: root, env: { ...okEnv, LD_PRELOAD: 'x' } }],
+      [['init', '-q', '.'], { cwd: root, env: { ...okEnv, GIT_DIR: '/elsewhere' } }],
+      [['init', '-q', '.'], { cwd: root, env: { ...okEnv, GIT_WORK_TREE: '/elsewhere' } }],
+      [['init', '-q', '.'], { cwd: root, env: { ...okEnv, GIT_CONFIG_COUNT: '1' } }],
+      [['init', '-q', '.'], { cwd: root, env: { ...okEnv, GIT_CONFIG: '/x' } }],
       [[]],
     ];
-    expect(() => spy('node', ['-e', '0'], {})).toThrow('only git');
+    expect(() => spy('node', ['-e', '0'], base0)).toThrow('only git');
     for (const [args, opts] of denied)
-      expect(() => spy('git', args, opts ?? { cwd: root }), args.join(' ')).toThrow(
-        'spawnGitForDrill',
-      );
+      expect(() => spy('git', args, opts ?? base0), args.join(' ')).toThrow('spawnGitForDrill');
     expect(calls).toEqual([]);
     const allowed: Array<[string[], object?]> = [
       [['clone', '-q', '--no-checkout', '--filter=blob:none', `file://${root}/s`, `${root}/y`]],
       [['config', 'uploadpack.allowFilter', 'true']],
       [['config', 'uploadpack.allowAnySHA1InWant', 'true']],
-      [['-c', 'protocol.allow=never', '--git-dir', gd, 'cat-file', 'blob', o], { cwd: '/' }],
+      [
+        ['-c', 'protocol.allow=never', '--git-dir', gd, 'cat-file', 'blob', o],
+        { cwd: '/', env: okEnv },
+      ],
       [
         [
           '-c',
@@ -220,7 +231,7 @@ describe('真 git 演练(临时仓库)', () => {
           '--get-regexp',
           DENIED_LOCAL_CONFIG_KEYS,
         ],
-        { cwd: '/' },
+        { cwd: '/', env: okEnv },
       ],
       [['commit', '-q', '-m', 'A']],
       [['init', '-q', '.']],
@@ -229,7 +240,7 @@ describe('真 git 演练(临时仓库)', () => {
       [['update-index', '--add', '--cacheinfo', `120000,${o},docs/deps.md`]],
     ];
     for (const [args, opts] of allowed) {
-      expect(() => spy('git', args, opts ?? { cwd: root }), args.join(' ')).not.toThrow();
+      expect(() => spy('git', args, opts ?? base0), args.join(' ')).not.toThrow();
     }
     expect(calls).toHaveLength(allowed.length);
     // 放行时强制 shell: false
@@ -403,5 +414,23 @@ describe('真 git 演练(临时仓库)', () => {
       '[remote "origin"]\n\turl = file:///nonexistent\n[user]\n\tname = x\n',
     );
     expect((await exportFrom(ok.repo, ok.commitA, join(base(), 'out'))).written).toBe(true);
+  });
+
+  it('真文件系统:--out 的父路径是普通文件(lstat 得 ENOTDIR)-> out_parent,零 cat-file、零输出', async () => {
+    const { repo, commitA } = await makeRepo();
+    const seen: string[][] = [];
+    const recording: ProcessRunner = {
+      run: (spec, signal) => {
+        seen.push([...spec.args]);
+        return runner.run(spec, signal);
+      },
+    };
+    const dir = base();
+    writeFileSync(join(dir, 'afile'), 'x');
+    for (const out of [join(dir, 'afile', 'out'), join(dir, 'afile', 'deeper', 'out')]) {
+      expect(await reasonOf(exportFrom(repo, commitA, out, recording)), out).toBe('out_parent');
+      expect(seen, out).toEqual([]);
+      expect(readdirSync(dir)).toEqual(['afile']);
+    }
   });
 });
