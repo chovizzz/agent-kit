@@ -2,7 +2,7 @@
  * 「一 PR 一级」(R21-0.2,W0-44)的纯函数:无 I/O、永不抛异常;缺参 / 不可解析 = 拒。
  *
  * 相位提升(差值 +1)的 PR 只许改常量那一行:
- *   - `src/contracts/rsi.ts` 除常量行外逐字不变;
+ *   - `src/contracts/rsi.ts` 除常量行外逐字不变,且 git mode 前后一致(普通文件);
  *   - 改动路径只允许该文件与 `test/`、`docs/`(`package.json`、锁文件、根配置、`packages/`、`scripts/`、`.github/` 与其它 `src/` 一律拒)。
  * 稳定码:PHASE_STEP_UNPARSEABLE / _LEVEL / _SCOPE(I/O 壳另有 _BASE_UNRESOLVED / _SHALLOW / _GIT_FAILED)。
  * 如实边界:本检查只按规则拒绝;谁能改规则(受保护的必过检查与评审)属仓库设置,不在代码里。
@@ -105,7 +105,7 @@ function pathAllowed(p) {
 export function phaseStepViolations(input) {
   const unparseable = (why) => [`PHASE_STEP_UNPARSEABLE: ${why}(不可解析 = 拒)`];
   if (input === null || typeof input !== 'object') return unparseable('缺输入');
-  const { baseText, headText, changed } = input;
+  const { baseText, headText, changed, baseMode, headMode } = input;
   if (!Array.isArray(changed) || changed.some((p) => typeof p !== 'string')) {
     return unparseable('改动路径清单缺失或类型错');
   }
@@ -125,6 +125,13 @@ export function phaseStepViolations(input) {
         `PHASE_STEP_SCOPE: 相位提升 PR 不得改动 ${p}(只允许常量行与 ${STEP_ALLOWED_PREFIXES.join('、')})`,
       );
     }
+  }
+  // 文件 mode 也是「只改常量」的一部分:两端都必须是普通文件且 mode 不变(缺失 = 拒)
+  const REGULAR = ['100644', '100755'];
+  if (!REGULAR.includes(baseMode) || !REGULAR.includes(headMode) || baseMode !== headMode) {
+    out.push(
+      `PHASE_STEP_SCOPE: ${PHASE_FILE} 的 git mode 必须前后一致且为普通文件(基点 ${String(baseMode)} → 待检 ${String(headMode)})`,
+    );
   }
   if (normalized(baseText) !== normalized(headText)) {
     out.push(`PHASE_STEP_SCOPE: ${PHASE_FILE} 除 RSI_AUTO_PHASE 常量行外还有改动`);

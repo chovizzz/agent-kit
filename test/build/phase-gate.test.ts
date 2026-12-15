@@ -107,6 +107,12 @@ describe('M13-8 phaseGateViolations:例表', () => {
     for (const s of ['99', '-1', '1.5', '01', '', 'x', '10']) {
       expect(codesOf(gv([s], { expectedPhase: 0 })), s).toEqual(['REL_PHASE_INVALID']);
     }
+    // 非字符串元素(含 BigInt / Symbol / 对象):返回编码拒绝,不抛
+    for (const odd of [1n, Symbol('s'), { a: 1 }, null, 7]) {
+      expect(codesOf(gv([odd as never], { expectedPhase: 0 })), String(typeof odd)).toEqual([
+        'REL_PHASE_INVALID',
+      ]);
+    }
   });
   it('哨兵与同一检出的构建期常量不一致 → 只 REL_PHASE_MISMATCH(V0 例外不能借「哨兵为 0」绕过)', () => {
     expect(codesOf(gv(['0'], { expectedPhase: 2 }))).toEqual(['REL_PHASE_MISMATCH']);

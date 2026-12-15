@@ -19,6 +19,10 @@ import { REPO_ROOT } from '../helpers/tmp.js';
 const SCRIPT = path.join(REPO_ROOT, 'scripts', 'check-phase-step.mjs');
 const rsi = (n: number, extra = ''): string =>
   `// head\nexport const RSI_AUTO_PHASE = ${n};\n${extra}export const OTHER = 1;\n`;
+const psv = (i: Parameters<typeof phaseStepViolations>[0]): string[] =>
+  phaseStepViolations(
+    typeof i === 'object' && i !== null ? { baseMode: '100644', headMode: '100644', ...i } : i,
+  );
 const codesOf = (v: readonly string[]): string[] => v.map((x) => x.split(':')[0] as string);
 
 describe('M13-8 parsePhaseConstant', () => {
@@ -80,10 +84,10 @@ describe('M13-8 parsePhaseConstant', () => {
 describe('M13-8 phaseStepViolations:例表', () => {
   const same = { baseText: rsi(0), headText: rsi(0) };
   it('差值 0:任意改动都不受 +1 白名单约束', () => {
-    expect(phaseStepViolations({ ...same, changed: ['src/x.ts', 'scripts/a.mjs'] })).toEqual([]);
+    expect(psv({ ...same, changed: ['src/x.ts', 'scripts/a.mjs'] })).toEqual([]);
   });
   it('差值 +1,只改常量行 + test/docs → 通过', () => {
-    const v = phaseStepViolations({
+    const v = psv({
       baseText: rsi(0),
       headText: rsi(1),
       changed: [PHASE_FILE, 'test/a.test.ts', 'docs/contracts.md'],
@@ -97,7 +101,7 @@ describe('M13-8 phaseStepViolations:例表', () => {
       [2, 1],
       [0, 9],
     ] as const) {
-      const v = phaseStepViolations({ baseText: rsi(a), headText: rsi(b), changed: [PHASE_FILE] });
+      const v = psv({ baseText: rsi(a), headText: rsi(b), changed: [PHASE_FILE] });
       expect(codesOf(v), `${a}->${b}`).toEqual(['PHASE_STEP_LEVEL']);
     }
   });
@@ -114,7 +118,7 @@ describe('M13-8 phaseStepViolations:例表', () => {
       'test/../src/x.ts',
       'testx/a.ts',
     ]) {
-      const v = phaseStepViolations({
+      const v = psv({
         baseText: rsi(0),
         headText: rsi(1),
         changed: [PHASE_FILE, p],
@@ -123,7 +127,7 @@ describe('M13-8 phaseStepViolations:例表', () => {
     }
   });
   it('+1 时常量文件除常量行外还有别的改动(相位表 / REQUIRES 等同文件)→ PHASE_STEP_SCOPE', () => {
-    const v = phaseStepViolations({
+    const v = psv({
       baseText: rsi(0),
       headText: rsi(1, 'export const SNEAK = 1;\n'),
       changed: [PHASE_FILE],
@@ -141,12 +145,34 @@ describe('M13-8 phaseStepViolations:例表', () => {
       { baseText: rsi(0), headText: rsi(1), changed: [PHASE_FILE, 5] },
     ];
     for (const b of bad) {
-      const v = phaseStepViolations(b as never);
+      const v = psv(b as never);
       expect(codesOf(v), JSON.stringify(b)).toEqual(['PHASE_STEP_UNPARSEABLE']);
     }
   });
+  it('M13-8 +1 时常量文件的 git mode 变化 / 非普通文件 / 缺失 → PHASE_STEP_SCOPE', () => {
+    const mk = (baseMode?: string, headMode?: string) =>
+      phaseStepViolations({
+        baseText: rsi(0),
+        headText: rsi(1),
+        changed: [PHASE_FILE],
+        baseMode,
+        headMode,
+      });
+    expect(mk('100644', '100644')).toEqual([]);
+    expect(mk('100755', '100755')).toEqual([]);
+    for (const [a, b] of [
+      ['100644', '100755'],
+      ['100644', '120000'],
+      ['120000', '120000'],
+      [undefined, '100644'],
+      ['100644', undefined],
+      ['100644', ''],
+    ] as const) {
+      expect(codesOf(mk(a, b)), `${a}/${b}`).toEqual(['PHASE_STEP_SCOPE']);
+    }
+  });
   it('M13-8 注释里藏旧值、真声明改成非字面量 → PHASE_STEP_UNPARSEABLE(不得按「差值 0」放行)', () => {
-    const v = phaseStepViolations({
+    const v = psv({
       baseText: rsi(0),
       headText: '// export const RSI_AUTO_PHASE = 0;\nexport const RSI_AUTO_PHASE = 1 + 1;\n',
       changed: [PHASE_FILE],
@@ -183,7 +209,7 @@ describe('M13-8 phaseStepViolations:属性', () => {
         fc.array(pathArb, { maxLength: 4 }),
         fc.boolean(),
         (a, b, changed, sneak) => {
-          const v = phaseStepViolations({
+          const v = psv({
             baseText: rsi(a),
             headText: rsi(b, sneak ? 'export const SNEAK = 1;\n' : ''),
             changed,
@@ -207,7 +233,7 @@ describe('M13-8 phaseStepViolations:属性', () => {
   it('任意垃圾入参不抛且拒', () => {
     fc.assert(
       fc.property(fc.anything(), (x) => {
-        expect(phaseStepViolations(x as never).length).toBeGreaterThan(0);
+        expect(psv(x as never).length).toBeGreaterThan(0);
       }),
       { numRuns: 200 },
     );
@@ -309,6 +335,16 @@ describe('M13-8 check-phase-step.mjs(真 git 仓库)', () => {
     mkdirSync(path.join(dir, 'test'), { recursive: true });
     git(dir, 'mv', 'src/other.ts', 'test/other.ts');
     commitAll(dir, 'rename');
+    const r = runStep(dir);
+    expect(r.code).toBe(1);
+    expect(r.err).toContain('PHASE_STEP_SCOPE');
+  });
+  it('+1 同时改了常量文件的 git mode(100644 → 100755)→ 拒 PHASE_STEP_SCOPE', () => {
+    const dir = mkRepo();
+    put(dir, PHASE_FILE, rsi(1));
+    git(dir, 'add', PHASE_FILE);
+    git(dir, 'update-index', '--chmod=+x', PHASE_FILE);
+    git(dir, 'commit', '-q', '-m', 'step with mode change');
     const r = runStep(dir);
     expect(r.code).toBe(1);
     expect(r.err).toContain('PHASE_STEP_SCOPE');

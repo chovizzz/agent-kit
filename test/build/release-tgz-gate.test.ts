@@ -204,7 +204,7 @@ type StatusOut = 'garbage' | 'fail' | Record<string, unknown>;
  * 合成「相位 ≥ 2」的假产物:抹掉所有真哨兵,cli.js 换成带哨兵的桩。桩**只**响应完整参数序列
  * `rsi auto status --json`(少一个参数就走 --version 分支,门禁会读不到),输出由 `out` 决定。
  */
-function synth(f: EditableFile[], sentinel: string, out: StatusOut): void {
+function synth(f: EditableFile[], sentinel: string, out: StatusOut, statusMarker?: string): void {
   rewriteSentinels(f, () => 'cleared');
   const body =
     out === 'garbage'
@@ -212,10 +212,13 @@ function synth(f: EditableFile[], sentinel: string, out: StatusOut): void {
       : out === 'fail'
         ? 'process.exit(3);'
         : `console.log(${JSON.stringify(JSON.stringify(out))});`;
+  const importLine = statusMarker === undefined ? '' : "import { writeFileSync } from 'node:fs';\n";
+  const markStmt =
+    statusMarker === undefined ? '' : `writeFileSync(${JSON.stringify(statusMarker)}, '1'); `;
   setBin(f, (b) => {
     b.bytes = Buffer.from(
-      `#!/usr/bin/env node\nconst S = ${JSON.stringify(lit(sentinel))};\n` +
-        `if (process.argv.slice(2).join(' ') === 'rsi auto status --json') { ${body} process.exit(0); }\n` +
+      `#!/usr/bin/env node\n${importLine}const S = ${JSON.stringify(lit(sentinel))};\n` +
+        `if (process.argv.slice(2).join(' ') === 'rsi auto status --json') { ${markStmt}${body} process.exit(0); }\n` +
         `console.log(${JSON.stringify(real.version)});\n`,
     );
   });
@@ -327,10 +330,17 @@ describe('M13-8 发布前门禁:相位哨兵 G5(真实产物)', () => {
     }
   });
 
-  it('M13-8 合成相位 0 + 运行期读数 5:V0 不读运行期(显式例外),通过', async () => {
-    const g = await gateAt(0, (f) => synth(f, '0', { auto: { phase: 5 } }));
+  it('M13-8 合成相位 0:V0 不调用运行期取数(显式例外);对照:同一桩在相位 2 下确实会被调用', async () => {
+    const marker = path.join(real.sb.home, 'status-ran-marker');
+    const g = await gateAt(0, (f) => synth(f, '0', { auto: { phase: 5 } }, marker));
     expect(g.err).toBe('');
     expect(g.code).toBe(0);
+    expect(existsSync(marker)).toBe(false);
+    const g2 = await gateAt(2, (f) => synth(f, '2', { auto: { phase: 2 } }, marker));
+    expect(g2.err).toBe('');
+    expect(g2.code).toBe(0);
+    expect(existsSync(marker)).toBe(true);
+    rmSync(marker);
   });
 
   it('M13-8 取不到构建期相位事实(tsc 产物里没有 contracts/rsi.js)→ 只触发 REL_PHASE_ORDER_UNKNOWN', async () => {
@@ -348,36 +358,50 @@ describe('M13-8 发布前门禁:相位哨兵 G5(真实产物)', () => {
 });
 
 describe('M13-8 发布前门禁:摘要绑定 G6(--sha256)', () => {
+  /** 与仓库当前相位无关的可发布包:哨兵统一成 0,在构建期 0 的假构建根下跑 */
+  const publishable = async (edit: (f: EditableFile[]) => void = () => undefined) => {
+    const pkg = repackReal(real, (f) => {
+      withSentinel('0')(f);
+      edit(f);
+    });
+    const p = path.join(real.sb.dir, `edited-${++n}.tgz`);
+    await safe.writeFile(real.sb.wctx, p, pkg.tgz);
+    return { p, tgz: pkg.tgz };
+  };
+  const run = (p: string, extra: string[]): Gate =>
+    gate(p, `v${real.version}`, extra, fakeBuildRoot(0));
+
   it('摘要一致 → 通过;改包后沿用旧摘要 → 只触发 REL_DIGEST_MISMATCH(检查对象与登记摘要必须是同一个文件)', async () => {
-    const want = sha256Hex(real.tgz);
-    const ok = gate(real.tgzPath, `v${real.version}`, ['--sha256', want]);
+    const a = await publishable();
+    const want = sha256Hex(a.tgz);
+    const ok = run(a.p, ['--sha256', want]);
     expect(ok.err).toBe('');
     expect(ok.code).toBe(0);
-    const pkg = repackReal(real, () => undefined);
-    const p = path.join(real.sb.dir, 'swapped.tgz');
-    await safe.writeFile(real.sb.wctx, p, pkg.tgz);
-    expect(sha256Hex(pkg.tgz)).not.toBe(want);
-    const bad = gate(p, `v${real.version}`, ['--sha256', want]);
+    expect(ok.out).toContain(`sha256=${want}`);
+    const b = await publishable((f) => {
+      const t = f.find((x) => x.path === 'README.md');
+      if (t !== undefined) t.bytes = Buffer.concat([t.bytes, Buffer.from('\nchanged\n')]);
+    });
+    expect(sha256Hex(b.tgz)).not.toBe(want);
+    const bad = run(b.p, ['--sha256', want]);
     expect(bad.code).toBe(1);
     expect(codes(bad)).toEqual(['REL_DIGEST_MISMATCH']);
   });
 
   it('摘要不符时立即退出:不解压、不执行包内任何代码(包内 cli.js 会写标记文件,标记必须不存在)', async () => {
     const marker = path.join(real.sb.home, 'cli-ran-marker');
-    const pkg = repackReal(real, (f) =>
+    const a = await publishable((f) =>
       setBin(f, (b) => {
         b.bytes = Buffer.from(
           `#!/usr/bin/env node\nimport { writeFileSync } from 'node:fs';\nwriteFileSync(${JSON.stringify(marker)}, '1');\nconsole.log(${JSON.stringify(real.version)});\n`,
         );
       }),
     );
-    const p = path.join(real.sb.dir, `edited-${++n}.tgz`);
-    await safe.writeFile(real.sb.wctx, p, pkg.tgz);
     // 对照:摘要正确时该桩确实会被执行(证明标记机制有效)
-    const run = gate(p, `v${real.version}`, ['--sha256', sha256Hex(pkg.tgz)]);
-    expect(existsSync(marker), run.err).toBe(true);
+    const good = run(a.p, ['--sha256', sha256Hex(a.tgz)]);
+    expect(existsSync(marker), good.err).toBe(true);
     rmSync(marker);
-    const bad = gate(p, `v${real.version}`, ['--sha256', sha256Hex(real.tgz)]);
+    const bad = run(a.p, ['--sha256', sha256Hex(real.tgz)]);
     expect(codes(bad)).toEqual(['REL_DIGEST_MISMATCH']);
     expect(existsSync(marker)).toBe(false);
   });

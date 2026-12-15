@@ -103,7 +103,7 @@ export function phaseGateViolations(input) {
     return [
       line(
         'REL_PHASE_INVALID',
-        `相位哨兵值 ${JSON.stringify(raw)} 不是 [0, ${phaseCount}) 内的规范十进制整数`,
+        `相位哨兵值 ${typeof raw === 'string' ? JSON.stringify(raw) : `(${typeof raw})`} 不是 [0, ${phaseCount}) 内的规范十进制整数`,
       ),
     ];
   }

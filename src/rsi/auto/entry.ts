@@ -9,11 +9,7 @@
  * 异常边界:任何未识别的异常 → `RSI_FAIL_CLOSED reason=internal`(退 3,不回显消息)。
  */
 import { ExitCode } from '../../contracts/exit-codes.js';
-import {
-  RSI_AUTO_PHASE,
-  RSI_AUTO_SUBCOMMAND_CAPS,
-  capabilityAvailable,
-} from '../../contracts/rsi.js';
+import { BUILT_PHASE, RSI_AUTO_SUBCOMMAND_CAPS, capabilityAvailable } from '../../contracts/rsi.js';
 import { resolveIsTty } from '../../commands/types.js';
 import { parseFlags } from '../args.js';
 import { failExit } from '../exit.js';
@@ -55,7 +51,7 @@ export async function runAutoFamily(
 ): Promise<number> {
   const route = routeAuto(family, ctx.argv);
   if (route === undefined) return usage(ctx, 'unknown_subcommand');
-  const phase = deps.phase ?? RSI_AUTO_PHASE;
+  const phase = deps.phase ?? BUILT_PHASE;
   // 能力闸先于参数解析:未到期 = 桩(默认拒绝:不在表里也是桩)
   if (!capabilityAvailable(RSI_AUTO_SUBCOMMAND_CAPS[route.canonical], phase)) {
     return rsiStubExit(ctx, route.canonical);

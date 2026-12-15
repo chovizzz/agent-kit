@@ -66,6 +66,10 @@ describe('M13-8 哨兵与 RSI_AUTO_PHASE 同源', () => {
     expect(src).toContain(
       'export const BUILT_PHASE: number = builtPhaseOf(RSI_AUTO_PHASE_SENTINEL, RSI_AUTO_PHASE);',
     );
+    // G5 读真 CLI 的 status 相位:该入口(rsi auto *)的生产缺省也经校验值,不是裸常量
+    const entry = readFileSync(path.join(REPO_ROOT, 'src/rsi/auto/entry.ts'), 'utf8');
+    expect(entry).toContain('const phase = deps.phase ?? BUILT_PHASE;');
+    expect(entry).not.toContain('deps.phase ?? RSI_AUTO_PHASE');
   });
 });
 

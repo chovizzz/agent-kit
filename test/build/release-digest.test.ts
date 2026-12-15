@@ -111,6 +111,18 @@ describe('M13-8 release.yml 接线:摘要在检查前算出、检查时核对、
     expect(run).toContain('RELEASE_TGZ_SHA256=$DIGEST');
     expect(run.indexOf('RELEASE_TGZ_SHA256=$DIGEST')).toBeGreaterThan(gate);
   });
+  it('失败必须阻断:关键步骤没有 continue-on-error / if 跳过条件 / `|| true` 容错,job 本身也没有', () => {
+    const doc = parse(
+      readFileSync(path.join(REPO_ROOT, '.github', 'workflows', 'release.yml'), 'utf8'),
+    ) as { jobs: { publish: Record<string, unknown> } };
+    expect(doc.jobs.publish['continue-on-error']).toBeUndefined();
+    for (const name of ['Release freeze must be lifted', PACK, VERIFY, PUBLISH]) {
+      const st = ss[idx(ss, name)] as Record<string, unknown>;
+      expect(st['continue-on-error'], name).toBeUndefined();
+      expect(st['if'], name).toBeUndefined();
+      expect(String(st['run']), name).not.toMatch(/\|\|\s*(true|:)|;\s*true\b/);
+    }
+  });
   it('发布步:恰一条 npm publish,只用 $RELEASE_TGZ,不再 pack', () => {
     const run = ss[idx(ss, PUBLISH)]?.run ?? '';
     expect(run.match(/npm publish/g)?.length).toBe(1);
@@ -153,6 +165,10 @@ describe('M13-8 ci.yml 接线:一 PR 一级检查', () => {
     expect(phase).toBeGreaterThan(install);
     expect(phase).toBeLessThan(idx(ss, 'Typecheck'));
     expect(ss[phase]?.run).toContain('node scripts/check-phase-step.mjs');
+    const st = ss[phase] as Record<string, unknown>;
+    expect(st['continue-on-error']).toBeUndefined();
+    expect(st['if']).toBeUndefined();
+    expect(String(st['run'])).not.toMatch(/\|\|\s*(true|:)|;\s*true\b/);
     const checkout = ss.find((s) => s.name === 'Checkout');
     expect(checkout?.with?.['fetch-depth']).toBe(0);
   });

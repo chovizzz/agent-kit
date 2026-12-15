@@ -7,6 +7,9 @@ export interface PhaseStepInput {
   baseText?: string;
   /** 待检提交处 {@link PHASE_FILE} 的全文 */
   headText?: string;
+  /** {@link PHASE_FILE} 在基点 / 待检提交的 git tree mode(如 `100644`);差值 +1 时必须两端一致且为普通文件,缺失 = 拒 */
+  baseMode?: string;
+  headMode?: string;
   /** 基点到待检提交的改动路径(重命名按删 + 增各列一次) */
   changed?: readonly string[];
 }

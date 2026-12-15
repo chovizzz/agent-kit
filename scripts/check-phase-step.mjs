@@ -44,6 +44,8 @@ function git(...a) {
 
 let baseText;
 let headText;
+let baseMode;
+let headMode;
 let changed;
 try {
   if (git('rev-parse', '--is-shallow-repository').trim() !== 'false') {
@@ -62,6 +64,10 @@ try {
 try {
   baseText = git('show', `${mb}:${PHASE_FILE}`);
   headText = git('show', `HEAD:${PHASE_FILE}`);
+  // `git ls-tree` 行形如 `<mode> blob <sha>\t<path>`;取不到 mode 则留空,由纯函数按「缺失 = 拒」处理
+  const modeOf = (rev) => /^(\d{6}) /.exec(git('ls-tree', rev, '--', PHASE_FILE))?.[1];
+  baseMode = modeOf(mb);
+  headMode = modeOf('HEAD');
   changed = git('diff', '--name-only', '--no-renames', '-z', mb, 'HEAD')
     .split('\0')
     .filter((p) => p !== '');
@@ -72,7 +78,7 @@ try {
   );
 }
 
-const v = phaseStepViolations({ baseText, headText, changed });
+const v = phaseStepViolations({ baseText, headText, changed, baseMode, headMode });
 if (v.length > 0) {
   for (const x of v) console.error(x);
   process.exit(1);
