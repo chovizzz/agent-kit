@@ -109,13 +109,6 @@ export function phaseStepViolations(input) {
   if (!Array.isArray(changed) || changed.some((p) => typeof p !== 'string')) {
     return unparseable('改动路径清单缺失或类型错');
   }
-  // 任何比较之前:两端条目都必须是普通文件(符号链接 / 子模块的 `git show` 读到的是链接目标文本,不是参与构建的源码)
-  const REGULAR = ['100644', '100755'];
-  if (!REGULAR.includes(baseMode) || !REGULAR.includes(headMode)) {
-    return [
-      `PHASE_STEP_SCOPE: ${PHASE_FILE} 的两端都必须是普通文件(基点 ${String(baseMode)} → 待检 ${String(headMode)})`,
-    ];
-  }
   const base = parsePhaseConstant(baseText);
   const head = parsePhaseConstant(headText);
   if (base === undefined) return unparseable('基线的 RSI_AUTO_PHASE 常量行读不到或不唯一');
@@ -129,14 +122,15 @@ export function phaseStepViolations(input) {
   for (const p of changed) {
     if (!pathAllowed(p)) {
       out.push(
-        `PHASE_STEP_SCOPE: 相位提升 PR 不得改动 ${JSON.stringify(p)}(只允许常量行与 ${STEP_ALLOWED_PREFIXES.join('、')})`,
+        `PHASE_STEP_SCOPE: 相位提升 PR 不得改动 ${p}(只允许常量行与 ${STEP_ALLOWED_PREFIXES.join('、')})`,
       );
     }
   }
-  // 文件 mode 也是「只改常量」的一部分:+1 时 mode 还必须前后不变(普通文件性已在比较前核过)
-  if (baseMode !== headMode) {
+  // 文件 mode 也是「只改常量」的一部分:两端都必须是普通文件且 mode 不变(缺失 = 拒)
+  const REGULAR = ['100644', '100755'];
+  if (!REGULAR.includes(baseMode) || !REGULAR.includes(headMode) || baseMode !== headMode) {
     out.push(
-      `PHASE_STEP_SCOPE: ${PHASE_FILE} 的 git mode 必须前后一致(基点 ${String(baseMode)} → 待检 ${String(headMode)})`,
+      `PHASE_STEP_SCOPE: ${PHASE_FILE} 的 git mode 必须前后一致且为普通文件(基点 ${String(baseMode)} → 待检 ${String(headMode)})`,
     );
   }
   if (normalized(baseText) !== normalized(headText)) {
