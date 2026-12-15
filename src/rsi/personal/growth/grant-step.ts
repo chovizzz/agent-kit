@@ -57,11 +57,22 @@ export interface GrantStepReport {
 }
 
 const DEPLOY_AGENTS = ['claude', 'pi'] as const;
+const THREW = Symbol('port_threw');
 const isLockish = (e: unknown): boolean => e instanceof PersonalLockLost || isRsiLockLost(e);
 
 export async function runGrantStep<P, G>(ports: GrantStepPorts<P, G>): Promise<GrantStepReport> {
   const report: GrantStepReport = { granted: [], deployed: [], denied: [], halted: null };
-  const all = await ports.readAll();
+  // 端口抛非失锁错误 = 读 / 铸造失败 = 拒绝(本候选或本步止),不让异常穿出子步;失锁类原样上抛
+  const guarded = async <T>(f: () => Promise<T>): Promise<T | typeof THREW> => {
+    try {
+      return await f();
+    } catch (e) {
+      if (isLockish(e)) throw e;
+      return THREW;
+    }
+  };
+  const allR = await guarded(() => ports.readAll());
+  const all = allR === THREW ? ({ kind: 'unreadable' } as const) : allR;
   if (all.kind !== 'ok') {
     report.denied.push({ op: 'grant', code: 'records_unreadable' });
     return report;
@@ -74,14 +85,20 @@ export async function runGrantStep<P, G>(ports: GrantStepPorts<P, G>): Promise<G
     const rec = all.value.find((r) => r.id === id);
     if (rec === undefined) continue;
     const cand = { id: rec.id, content_sha256: rec.content_sha256 };
-    let canary = await ports.readCanary(cand);
+    const canaryR = await guarded(() => ports.readCanary(cand));
+    let canary: CanaryRead = canaryR === THREW ? { kind: 'unreadable' } : canaryR;
     if (canary.kind === 'unreadable') {
       report.denied.push({ op: 'grant', code: 'canary_unreadable' });
       continue;
     }
     if (canary.kind === 'none') {
       // canary_pending_grant:每轮重新 guard,不补发
-      const minted = await ports.mintGrant(cand);
+      const mintedR = await guarded(() => ports.mintGrant(cand));
+      if (mintedR === THREW) {
+        report.denied.push({ op: 'grant', code: 'grant_mint_threw' });
+        continue;
+      }
+      const minted = mintedR;
       if (!minted.ok) {
         report.denied.push({ op: 'grant', code: minted.code });
         continue;
@@ -114,16 +131,22 @@ export async function runGrantStep<P, G>(ports: GrantStepPorts<P, G>): Promise<G
         continue;
       }
       report.granted.push(rec.id);
-      canary = await ports.readCanary(cand);
-      if (canary.kind !== 'match') {
+      const after = await guarded(() => ports.readCanary(cand));
+      if (after === THREW || after.kind === 'unreadable') {
+        report.denied.push({ op: 'deploy_inject', code: 'canary_unreadable' });
+        continue;
+      }
+      if (after.kind !== 'match') {
         report.denied.push({ op: 'deploy_inject', code: 'canary_not_matching_after_grant' });
         continue;
       }
+      canary = after;
     }
     // 逐 agent 提交 deploy_inject(每次前现读最新记录:上一个 agent 的提交已改变记录,旧快照会被 applyEvent 判 stale)
     for (const agent of DEPLOY_AGENTS) {
       if (!canary.agents.includes(agent)) continue;
-      const fresh = await ports.readAll();
+      const freshR = await guarded(() => ports.readAll());
+      const fresh = freshR === THREW ? ({ kind: 'unreadable' } as const) : freshR;
       if (fresh.kind !== 'ok') {
         report.denied.push({ op: 'deploy_inject', code: 'records_unreadable' });
         break;

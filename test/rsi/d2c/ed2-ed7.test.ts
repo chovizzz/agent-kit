@@ -11,7 +11,7 @@
  */
 import * as path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { exists } from '../../../src/io/read-fs.js';
+import { exists, readTextSync } from '../../../src/io/read-fs.js';
 import { RSI_ASSEMBLY_CAPS } from '../../../src/contracts/rsi-phase-caps.js';
 import type { PersonalLifecycleRecord } from '../../../src/contracts/rsi-personal.js';
 import { makeGrantSinkPort } from '../../../src/rsi/assemble-growth.js';
@@ -36,6 +36,7 @@ import { BODY, CID, POLICY, SHA, makeCanaryWorld } from '../canary/w5-fixture.js
 import { rec } from '../personal/transition-fixture.js';
 import { world3 } from '../personal/w3-fixture.js';
 import { STAGE_ALL, openBoth } from '../stage/c1-fixture.js';
+import { ROOT } from '../closure-util.js';
 
 const SRC = { run_id: 'run-20261105T000000Z-abc', proposal_id: '2026-11-05-001' } as const;
 const GRANT: GrantInput = {
@@ -255,6 +256,27 @@ describe('ED2:授予 → canary.json → deploy_inject(夹具不证明生产放�
   });
 });
 
+describe('多候选与生产装配的 fail-closed 钉', () => {
+  it('两条 canary 记录:名额唯一(R21-6.8)——汇点对两者都拒 slot_occupied,canary.json 不存在、不震荡', async () => {
+    const w = await build();
+    w.store.put(rec('canary', { id: 'ra_bbbbbbbbbbbb', source_proposal: { ...SRC } }));
+    const r = await w.run();
+    expect(r.granted).toEqual([]);
+    expect(r.denied).toEqual([
+      { op: 'grant', code: 'slot_occupied' },
+      { op: 'grant', code: 'slot_occupied' },
+    ]);
+    expect(await exists(w.canaryFile)).toBe(false);
+    expect(w.store.commits).toEqual([]);
+  });
+
+  it('生产装配的授予输入 / 正文来源恒空(W0-43 第 23 条):assemble-growth.ts 里 plan 与 bodyOf 各恰一处、恒返回 null', () => {
+    const src = readTextSync(path.join(ROOT, 'src/rsi/assemble-growth.ts'));
+    expect(src.match(/\bplan:\s*async\s*\(\)\s*=>\s*null\b/g)).toHaveLength(1);
+    expect(src.match(/\bbodyOf:\s*async\s*\(\)\s*=>\s*null\b/g)).toHaveLength(1);
+  });
+});
+
 describe('makeGrantSinkPort(round.writeAdapter(grant) 包装)', () => {
   it('写成功后 gen 前进(旧 pass 全部失效);同 pass 再用 / 伪造 pass → refused 且 canary.json 字节不变', async () => {
     const w = await build();
@@ -288,36 +310,42 @@ describe('makeGrantSinkPort(round.writeAdapter(grant) 包装)', () => {
 });
 
 type Mutator = (w: W) => void;
-const ED7: [string, Mutator][] = [
+/** 第三项 = 拒绝码(与 d2b/claim-ops 的读口拒绝表同码;外部否决类在 checkGrowthVeto 处报 stale:vetoed) */
+const ED7: [string, Mutator, string][] = [
   [
     'AUTO_PAUSE',
     (w) => {
       w.knobs.paused = true;
     },
+    'paused',
   ],
   [
     'diverged(flags)',
     (w) => {
       w.knobs.flags = true;
     },
+    'flags',
   ],
   [
     'purge journal 在场',
     (w) => {
       w.knobs.purge = true;
     },
+    'purge',
   ],
   [
     '暂停标记(B / U)',
     (w) => {
       w.knobs.veto = { vetoed: true, why: 'marker' };
     },
+    'stale:vetoed',
   ],
   [
     '撤销凭据',
     (w) => {
       w.knobs.veto = { vetoed: true, why: 'credential' };
     },
+    'stale:vetoed',
   ],
 ];
 
@@ -352,14 +380,14 @@ describe('ED7:四入口在 AUTO_PAUSE / diverged / purge / 暂停标记 / 撤销
     expect((await d.deploy(rr, 'claude')).kind).toBe('injected');
   });
 
-  for (const [name, mutate] of ED7) {
+  for (const [name, mutate, code] of ED7) {
     it(`${name}:grant 入口拒(canary.json 不存在、零提交)`, async () => {
       const w = await build();
       mutate(w);
       const r = await w.run();
       expect(r.granted).toEqual([]);
       expect(r.denied).toHaveLength(1);
-      expect(r.denied[0]?.op).toBe('grant');
+      expect(r.denied[0]).toEqual({ op: 'grant', code });
       expect(await exists(w.canaryFile)).toBe(false);
       expect(w.store.commits).toEqual([]);
     });
@@ -373,7 +401,7 @@ describe('ED7:四入口在 AUTO_PAUSE / diverged / purge / 暂停标记 / 撤销
       const rr = w.store.records.get(CID);
       if (rr === undefined) throw new Error('missing');
       const out = await w.deploy(rr, 'claude');
-      expect(out.kind).toBe('denied');
+      expect(out).toEqual({ kind: 'denied', code });
       expect(deployOf(w)).toBe('none');
       expect(w.store.commits).toEqual([]);
     });
@@ -383,7 +411,7 @@ describe('ED7:四入口在 AUTO_PAUSE / diverged / purge / 暂停标记 / 撤销
       w.store.put(rec('shadow', { id: SHADOW_ID, source_proposal: { ...SRC } }));
       mutate(w);
       const c = await w.claim.claim('shadow_to_canary', { id: SHADOW_ID, content_sha256: SHA });
-      expect(c.ok).toBe(false);
+      expect(c).toEqual({ ok: false, code });
     });
 
     it(`${name}:admission 入口拒;且在 D2B 装配下 admission 恒 growth_unwired(不装配)`, async () => {

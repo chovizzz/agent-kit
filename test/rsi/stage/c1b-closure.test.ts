@@ -126,6 +126,11 @@ describe('c_closure_has_no_growth_symbols', () => {
   });
 });
 
+const APPLY_BASE_SITES: readonly string[] =
+  CALL_SITES.applyEvent ??
+  (() => {
+    throw new Error('CALL_SITES.applyEvent 缺失(FULL 档不得静默降级)');
+  })();
 /** 全闭包一档:增影响符号 → 允许出现的文件(增长装配根 + 定义 / 既有使用方);空数组 = 整体禁入 */
 const FULL_SITES: Readonly<Record<string, readonly string[]>> = {
   ...CALL_SITES,
@@ -167,7 +172,7 @@ const FULL_SITES: Readonly<Record<string, readonly string[]>> = {
   makeGrantSinkPort: [GROWTH_ROOT],
   makeGrowthRecheck: [GROWTH_ROOT, 'src/rsi/canary/growth-recheck.ts'],
   // FULL 档独有:授予子步是 `applyEvent` 的第四个调用点(CALL_SITES 原样不动,cutGrowth 档不含它)
-  applyEvent: [...(CALL_SITES.applyEvent ?? []), 'src/rsi/personal/growth/grant-step.ts'],
+  applyEvent: [...APPLY_BASE_SITES, 'src/rsi/personal/growth/grant-step.ts'],
 };
 // W0-43 第 22 条 G2:`canary-writer.ts`(汇点)与 `growth-sinks.ts`(它的传递依赖)移出整体禁入;`admission-write.ts`(`stepAdmission`)仍整体禁入
 const FULL_BANNED_MODULES = ['src/rsi/canary/admission-write.ts'].filter((f) =>
@@ -299,7 +304,9 @@ export function grantSinkViolations(sources: Readonly<Record<string, string>>): 
         }
         if (nb !== undefined && ts.isNamedImports(nb)) {
           for (const el of nb.elements) {
-            if (el.propertyName?.getText(sf) === 'grantCanary') out.push(`${file}:alias_import`);
+            // 说明符名可以是字符串字面量(`import { "grantCanary" as g }`):按 `.text` 比,不按带引号的源码文本
+            const orig = (el.propertyName as { text?: string } | undefined)?.text;
+            if (orig === 'grantCanary') out.push(`${file}:alias_import`);
             else if (el.name.text === 'grantCanary' && file !== GROWTH_ROOT) {
               out.push(`${file}:import_outside_root`);
             }
@@ -313,6 +320,20 @@ export function grantSinkViolations(sources: Readonly<Record<string, string>>): 
         (n.exportClause === undefined || ts.isNamespaceExport(n.exportClause))
       ) {
         out.push(`${file}:reexport_all`);
+      }
+      // 具名再导出(含字符串字面量说明符 `export { "grantCanary" } from …`):再导出让引用无法按名追踪
+      if (
+        ts.isExportDeclaration(n) &&
+        n.moduleSpecifier !== undefined &&
+        n.exportClause !== undefined &&
+        ts.isNamedExports(n.exportClause) &&
+        n.exportClause.elements.some(
+          (el) =>
+            ((el.propertyName as { text?: string } | undefined)?.text ?? el.name.text) ===
+            'grantCanary',
+        )
+      ) {
+        out.push(`${file}:reexport_named`);
       }
       if (ts.isIdentifier(n) && n.text === 'grantCanary') {
         const p = n.parent;
@@ -350,6 +371,20 @@ describe('W0-43 第 22 条 G3:grant_sink_only_referenced_from_grant_step(grantCa
       expect(c.files.has(GRANT_DEF_FILE), '自检:汇点模块确实在闭包里').toBe(true);
       expect(grantSinkViolations(sourcesOf(c)), `includeTypes=${includeTypes}`).toEqual([]);
       expect(identHits(c, ['stepAdmission']), `includeTypes=${includeTypes}`).toEqual([]);
+      // G2 补回(模块级精度):谁能 import 这两个已移出整体禁入的模块,逐文件钉死
+      const importers = (re: RegExp): string[] =>
+        Object.entries(sourcesOf(c))
+          .filter(([, src]) => re.test(src))
+          .map(([f]) => f)
+          .sort();
+      expect(
+        importers(/from\s+['"][^'"\n]*canary-writer(?:\.js)?['"]/),
+        'canary-writer 的导入方',
+      ).toEqual([GROWTH_ROOT]);
+      expect(
+        importers(/from\s+['"][^'"\n]*growth-sinks(?:\.js)?['"]/),
+        'growth-sinks 的导入方',
+      ).toEqual([GRANT_DEF_FILE]);
     }
   });
 
@@ -416,6 +451,23 @@ export function ${GRANT_SINK_FN}() { return () => g(); }`,
           "import * as w from './canary/canary-writer.js';\nexport const f = () => w.grantCanary();",
       },
       'src/rsi/probe-ns.ts:namespace_import',
+    ],
+    [
+      '字符串字面量说明符别名 import { "grantCanary" as g }',
+      {
+        ...ok,
+        'src/rsi/probe-str.ts':
+          'import { "grantCanary" as g } from \'./canary/canary-writer.js\';\nexport const f = () => g();',
+      },
+      'src/rsi/probe-str.ts:alias_import',
+    ],
+    [
+      '具名再导出 export { grantCanary } from(含字符串说明符)',
+      {
+        ...ok,
+        'src/rsi/probe-rn.ts': 'export { "grantCanary" } from \'./canary/canary-writer.js\';',
+      },
+      'src/rsi/probe-rn.ts:reexport_named',
     ],
     [
       'export * 再导出',

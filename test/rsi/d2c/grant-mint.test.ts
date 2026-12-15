@@ -84,6 +84,7 @@ describe('mintGrant:装配与请求校验(先于任何读)', () => {
       { id: '', content_sha256: 'a'.repeat(64) },
       { id: 'x', content_sha256: '' },
       { id: 1, content_sha256: 'a'.repeat(64) },
+      { id: 'x', content_sha256: 5 },
       'x',
     ]) {
       expect(await t.m.mintGrant(bad as never)).toEqual({ ok: false, code: 'claim_bad_request' });

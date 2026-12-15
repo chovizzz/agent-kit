@@ -181,7 +181,8 @@ describe('每轮新 guard(canary_pending_grant 不补发)', () => {
           m.vetoed = v;
           const logLen = m.log.length;
           const mintsBefore = m.mints;
-          await run(m);
+          const rep = await run(m);
+          expect(rep.denied.map((d) => d.code)).not.toContain('grant_threw');
           if (v) {
             expect(m.log.length, '被否决轮不得写').toBe(logLen);
             expect(m.canary).toBeNull();
@@ -193,8 +194,7 @@ describe('每轮新 guard(canary_pending_grant 不补发)', () => {
         const firstOk = vetoes.findIndex((v) => !v);
         expect(m.grants).toBe(firstOk === -1 ? 0 : 1);
         expect(m.passSeq).toBe(firstOk === -1 ? 0 : 1);
-        // 每个铸出的 pass 至多被用一次(grant 内 pass_reused 会抛错;discard 也记入 usedPass)
-        expect(m.usedPass.size).toBeLessThanOrEqual(m.passSeq);
+        // 每个铸出的 pass 至多被用一次:由模型 grant 内的 pass_reused 抛错保证(抛错会被记 grant_threw,下面断言无此码)
       }),
       { numRuns: 40 },
     );
@@ -229,6 +229,18 @@ describe('每轮新 guard(canary_pending_grant 不补发)', () => {
     await run(ok);
     expect(ok.grants).toBe(1);
     expect(ok.discards).toBe(0);
+  });
+
+  it('grant 声称 written 但读回 canary.json 仍不匹配(并发删除 / 说谎的汇点):不 deploy,记 canary_not_matching_after_grant', async () => {
+    const m = newModel();
+    const p = portsOf(m);
+    const r = await runGrantStep({
+      ...p,
+      readCanary: async () => ({ kind: 'none' }),
+    });
+    expect(r.granted).toEqual([ID]);
+    expect(r.denied).toEqual([{ op: 'deploy_inject', code: 'canary_not_matching_after_grant' }]);
+    expect(m.deploys).toBe(0);
   });
 
   it('canary.json 读不出:拒绝,不 mint、不 grant(不把读失败当作 pending 去覆盖)', async () => {
@@ -374,6 +386,42 @@ describe('顺序与拒绝传播', () => {
     const r = await runGrantStep({ ...p, readAll: async () => ({ kind: 'unreadable' }) });
     expect(r.denied).toEqual([{ op: 'grant', code: 'records_unreadable' }]);
     expect(m.calls).toEqual([]);
+  });
+
+  it('端口抛非失锁错误:不穿出子步,记 denied(readAll → records_unreadable;readCanary → canary_unreadable;mintGrant → grant_mint_threw),之后零写调用', async () => {
+    const want = {
+      readAll: 'records_unreadable',
+      readCanary: 'canary_unreadable',
+      mintGrant: 'grant_mint_threw',
+    } as const;
+    for (const at of ['readAll', 'readCanary', 'mintGrant'] as const) {
+      const m = newModel();
+      const wrapped = {
+        ...portsOf(m),
+        [at]: async () => {
+          throw new Error('eio');
+        },
+      } as GrantStepPorts<Pass, Plan>;
+      const r = await runGrantStep(wrapped);
+      expect(r.denied, at).toEqual([{ op: 'grant', code: want[at] }]);
+      expect(m.grants + m.deploys, at).toBe(0);
+    }
+  });
+
+  it('授予后复读 canary.json 读不出 → canary_unreadable(不混入 canary_not_matching_after_grant),不 deploy', async () => {
+    const m = newModel();
+    const p = portsOf(m);
+    let n = 0;
+    const r = await runGrantStep({
+      ...p,
+      readCanary: async (c) => {
+        n++;
+        return n === 1 ? p.readCanary(c) : { kind: 'unreadable' };
+      },
+    });
+    expect(r.granted).toEqual([ID]);
+    expect(r.denied).toEqual([{ op: 'deploy_inject', code: 'canary_unreadable' }]);
+    expect(m.deploys).toBe(0);
   });
 
   it('失锁类错误原样传播,之后零端口调用(逐端口注入)', async () => {
