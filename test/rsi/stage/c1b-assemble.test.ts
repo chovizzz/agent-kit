@@ -138,7 +138,7 @@ describe('production_capability_table_matches_delivered', () => {
     expect(assembleWorkerStage({ phase: 1 }).eligible()).toBe(true);
     expect(assembleWorkerStage({ phase: 9 }).eligible()).toBe(true);
     for (const k of RSI_ASSEMBLY_CAPS) {
-      const w = wiredFromTable();
+      const w = new Set<string>(wiredFromTable());
       w.delete(k);
       expect(missingPhaseCaps(1, w), k).toEqual([k]);
       expect(() => assertPhaseCaps(1, w), k).toThrow(PhaseCapsMissingError);
