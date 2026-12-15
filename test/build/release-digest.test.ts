@@ -145,14 +145,17 @@ describe('M13-8 release.yml 接线:摘要在检查前算出、检查时核对、
       '',
     ].join('\n');
     const FAKE_GATE = [
-      "import { writeFileSync } from 'node:fs';",
+      "import { appendFileSync, writeFileSync } from 'node:fs';",
       'writeFileSync(process.env.ARGV_LOG, JSON.stringify(process.argv.slice(2)));',
+      // 模拟「门禁返回前包被改写」:摘要在门禁之前算出,所以登记的摘要必须与改写后的字节不符
+      "if (process.env.FAKE_GATE_REWRITE === '1') appendFileSync(process.argv[2], 'tamper');",
       "process.exit(Number(process.env.FAKE_GATE_EXIT ?? '0'));",
       '',
     ].join('\n');
     async function runPack(
       text: string,
       gateExit: number,
+      rewrite = false,
     ): Promise<{ status: number | null; argv: string[] | undefined; ghEnv: string }> {
       const root = await tmp();
       const bin = path.join(root, 'bin');
@@ -178,6 +181,7 @@ describe('M13-8 release.yml 接线:摘要在检查前算出、检查时核对、
         GITHUB_ENV: ghEnvFile,
         ARGV_LOG: argvLog,
         FAKE_GATE_EXIT: String(gateExit),
+        FAKE_GATE_REWRITE: rewrite ? '1' : '0',
       });
       let argv: string[] | undefined;
       try {
@@ -196,8 +200,25 @@ describe('M13-8 release.yml 接线:摘要在检查前算出、检查时核对、
       const i = argv.indexOf('--sha256');
       expect(i).toBeGreaterThanOrEqual(0);
       expect(argv[i + 1]).toBe(want);
-      expect(r.ghEnv).toContain(`RELEASE_TGZ_SHA256=${want}`);
-      expect(r.ghEnv).toContain('RELEASE_TGZ=');
+      // 各只登记一次;登记的路径就是门禁收到的路径(argv[0])
+      const lines = r.ghEnv.split('\n').filter((l) => l !== '');
+      expect(lines.filter((l) => l.startsWith('RELEASE_TGZ=')).length).toBe(1);
+      expect(lines.filter((l) => l.startsWith('RELEASE_TGZ_SHA256=')).length).toBe(1);
+      expect(lines).toContain(`RELEASE_TGZ_SHA256=${want}`);
+      expect(lines).toContain(`RELEASE_TGZ=${argv[0]}`);
+    });
+    it('门禁返回前包被改写 → 用 Pack 实际登记的环境执行复核步:退 1 且 REL_DIGEST_MISMATCH', async () => {
+      const r = await runPack(packRun, 0, true);
+      expect(r.status).toBe(0);
+      const env: Record<string, string> = {};
+      for (const l of r.ghEnv.split('\n')) {
+        const k = l.indexOf('=');
+        if (k > 0) env[l.slice(0, k)] = l.slice(k + 1);
+      }
+      expect(Object.keys(env).sort()).toEqual(['RELEASE_TGZ', 'RELEASE_TGZ_SHA256']);
+      const v = spawnTool('bash', ['-e', '-c', ss[idx(ss, VERIFY)]?.run ?? ''], REPO_ROOT, env);
+      expect(v.status).toBe(1);
+      expect(v.stderr).toContain('REL_DIGEST_MISMATCH');
     });
     it('门禁失败(退 1)→ 步骤失败,且不登记 RELEASE_TGZ / RELEASE_TGZ_SHA256', async () => {
       const r = await runPack(packRun, 1);

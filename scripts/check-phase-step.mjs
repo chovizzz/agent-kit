@@ -71,12 +71,17 @@ try {
   fail('PHASE_STEP_BASE_UNRESOLVED', `基线 ${base} 解析不出,或与 HEAD 没有共同祖先`);
 }
 try {
-  baseText = blobText(`${mb}:${PHASE_FILE}`);
-  headText = blobText(`HEAD:${PHASE_FILE}`);
+  // 先取两端 tree mode,再决定是否读 blob:符号链接 / 子模块 / 缺失条目不读内容(`git show` 对它们读到的不是源码,
+  // 对不在本仓库的 gitlink 对象甚至会先失败),交纯函数按 mode 拒(PHASE_STEP_SCOPE)。
   // `git ls-tree` 行形如 `<mode> blob <sha>\t<path>`;取不到 mode 则留空,由纯函数按「缺失 = 拒」处理
   const modeOf = (rev) => /^(\d{6}) /.exec(git('ls-tree', rev, '--', PHASE_FILE))?.[1];
   baseMode = modeOf(mb);
   headMode = modeOf('HEAD');
+  const regular = (m) => m === '100644' || m === '100755';
+  if (regular(baseMode) && regular(headMode)) {
+    baseText = blobText(`${mb}:${PHASE_FILE}`);
+    headText = blobText(`HEAD:${PHASE_FILE}`);
+  }
   changed = git('diff', '--name-only', '--no-renames', '-z', mb, 'HEAD')
     .split('\0')
     .filter((p) => p !== '');

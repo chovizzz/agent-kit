@@ -13,7 +13,7 @@
 /** 哨兵正则:值段最多 32 个非 @ / 非换行字符(过长的同形文本不是哨兵) */
 const SENTINEL_RE = /@@RSI_AUTO_PHASE=([^@\r\n]{0,32})@@/g;
 /** 只扫 dist 下的可执行 js;`.map`、`.d.ts`、其它路径一律不计 */
-const DIST_JS_RE = /^dist\/.+\.(?:js|mjs|cjs)$/;
+const DIST_JS_RE = /^dist\/[\s\S]+\.(?:js|mjs|cjs)$/;
 /** 条目畸形(读不出字节)时产出的占位值:不是规范十进制,使闸判 REL_PHASE_INVALID,而不是静默忽略 */
 const UNREADABLE_ENTRY = '<unreadable-entry>';
 

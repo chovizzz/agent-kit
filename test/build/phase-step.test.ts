@@ -195,40 +195,18 @@ describe('M13-8 phaseStepViolations:例表', () => {
       expect(codesOf(mk(a, b)), `${a}/${b}`).toEqual(['PHASE_STEP_SCOPE']);
     }
   });
-  it('M13-8 路径诊断单行:含换行 / 控制字符的路径被 JSON 转义,每条违规恰一行', () => {
-    const v = psv({ baseText: rsi(0), headText: rsi(1), changed: ['src/a\nPHASE_STEP_FAKE: x.ts'] });
-    expect(v.length).toBe(1);
-    expect(v[0]).not.toContain('\n');
-    expect(v[0]).toContain(JSON.stringify('src/a\nPHASE_STEP_FAKE: x.ts'));
-  });
-  it('M13-8 差值 0 时任一端不是普通文件(符号链接 120000 / 子模块 160000 / 缺失)也拒 PHASE_STEP_SCOPE', () => {
-    const mk = (baseMode?: string, headMode?: string) =>
-      phaseStepViolations({
-        baseText: rsi(0),
-        headText: rsi(0),
-        changed: [],
-        baseMode,
-        headMode,
-      });
-    expect(mk('100644', '100644')).toEqual([]);
-    expect(mk('100644', '100755')).toEqual([]);
-    for (const [a, b] of [
-      ['100644', '120000'],
-      ['120000', '100644'],
-      ['160000', '100644'],
-      ['100644', '160000'],
-      [undefined, '100644'],
-      ['100644', undefined],
-    ] as const) {
-      expect(codesOf(mk(a, b)), `${a}/${b}`).toEqual(['PHASE_STEP_SCOPE']);
+  it('M13-8 路径诊断单行:含换行 / 回车 / U+2028 / 制表符的路径被 JSON 转义,违规恰一行', () => {
+    for (const evil of [
+      'src/a\nPHASE_STEP_FAKE: x.ts',
+      'src/a\rb.ts',
+      'src/a\u2028b.ts',
+      'src/a\tb.ts',
+    ]) {
+      const v = psv({ baseText: rsi(0), headText: rsi(1), changed: [evil] });
+      expect(v.length, JSON.stringify(evil)).toBe(1);
+      expect(v[0]).not.toMatch(/[\n\r\u2028\t]/);
+      expect(v[0]).toContain(JSON.stringify(evil));
     }
-  });
-  it('M13-8 路径诊断单行:含换行的路径被 JSON 转义,违规恰一行', () => {
-    const evil = 'src/a\nPHASE_STEP_FAKE: x.ts';
-    const v = psv({ baseText: rsi(0), headText: rsi(1), changed: [evil] });
-    expect(v.length).toBe(1);
-    expect(v[0]).not.toContain('\n');
-    expect(v[0]).toContain(JSON.stringify(evil));
   });
   it('M13-8 注释里藏旧值、真声明改成非字面量 → PHASE_STEP_UNPARSEABLE(不得按「差值 0」放行)', () => {
     const v = psv({
@@ -410,6 +388,7 @@ describe('M13-8 check-phase-step.mjs(真 git 仓库)', () => {
     const r = runStep(dir);
     expect(r.code).toBe(1);
     expect(r.err).toContain('PHASE_STEP_SCOPE');
+    expect(r.err).not.toContain('PHASE_STEP_GIT_FAILED');
   });
   it('+1 同时改了常量文件的 git mode(100644 → 100755)→ 拒 PHASE_STEP_SCOPE', async () => {
     const dir = await mkRepo();
@@ -421,24 +400,53 @@ describe('M13-8 check-phase-step.mjs(真 git 仓库)', () => {
     expect(r.code).toBe(1);
     expect(r.err).toContain('PHASE_STEP_SCOPE');
   });
-  it('常量文件含非法 UTF-8 字节(有损解码会让两份「看起来相同」)→ 拒,不是通过', async () => {
+  describe('常量文件含非法 UTF-8 字节(有损解码会让两份「看起来相同」)→ 拒 PHASE_STEP_GIT_FAILED', () => {
+    // 非法一端是 0xff 0xfe;合法一端写字面 U+FFFD U+FFFD,使有损解码后除相位值外文本逐字相同
+    const bad = (n: number): Buffer =>
+      Buffer.concat([Buffer.from('// '), Buffer.from([0xff, 0xfe]), Buffer.from(`\n${rsi(n)}`)]);
+    const good = (n: number): string => `// \uFFFD\uFFFD\n${rsi(n)}`;
+    for (const [label, baseBad, headBad] of [
+      ['两端都非法', true, true],
+      ['仅基线非法', true, false],
+      ['仅待检提交非法', false, true],
+    ] as const) {
+      it(label, async () => {
+        const dir = await mkRepo();
+        await put(dir, PHASE_FILE, baseBad ? bad(0) : good(0));
+        commitAll(dir, 'base');
+        git(dir, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+        await put(dir, PHASE_FILE, headBad ? bad(1) : good(1));
+        commitAll(dir, 'head');
+        const r = runStep(dir);
+        expect(r.code).toBe(1);
+        expect(r.err).toContain('PHASE_STEP_GIT_FAILED');
+      });
+    }
+  });
+  it('待检提交删除了常量文件(条目缺失)→ 拒 PHASE_STEP_SCOPE,不是 GIT_FAILED', async () => {
     const dir = await mkRepo();
-    await put(
-      dir,
-      PHASE_FILE,
-      Buffer.concat([Buffer.from('// '), Buffer.from([0xff, 0xfe]), Buffer.from(`\n${rsi(0)}`)]),
-    );
-    commitAll(dir, 'bad bytes base');
-    git(dir, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
-    await put(
-      dir,
-      PHASE_FILE,
-      Buffer.concat([Buffer.from('// '), Buffer.from([0xfd, 0xfc]), Buffer.from(`\n${rsi(1)}`)]),
-    );
-    commitAll(dir, 'bad bytes head');
+    git(dir, 'rm', '-q', PHASE_FILE);
+    git(dir, 'commit', '-q', '-m', 'delete phase file');
     const r = runStep(dir);
     expect(r.code).toBe(1);
-    expect(r.err).toContain('PHASE_STEP_GIT_FAILED');
+    expect(r.err).toContain('PHASE_STEP_SCOPE');
+    expect(r.err).not.toContain('PHASE_STEP_GIT_FAILED');
+  });
+  it('待检提交把常量文件换成本仓库没有对象的 gitlink(160000)→ 拒 PHASE_STEP_SCOPE,不是 GIT_FAILED', async () => {
+    const dir = await mkRepo();
+    git(dir, 'rm', '-q', '--cached', PHASE_FILE);
+    git(
+      dir,
+      'update-index',
+      '--add',
+      '--cacheinfo',
+      `160000,${'1234567890abcdef1234567890abcdef12345678'},${PHASE_FILE}`,
+    );
+    git(dir, 'commit', '-q', '-m', 'phase file becomes gitlink');
+    const r = runStep(dir);
+    expect(r.code).toBe(1);
+    expect(r.err).toContain('PHASE_STEP_SCOPE');
+    expect(r.err).not.toContain('PHASE_STEP_GIT_FAILED');
   });
   it('基线分支落后(main 前进了别的提交)时以 merge-base 为准:只看本分支的改动', async () => {
     const dir = await mkRepo();

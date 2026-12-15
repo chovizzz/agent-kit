@@ -65,6 +65,19 @@ describe('M13-8 extractPhaseSentinels:只数 dist 下的 js,不数 .map / .d.ts 
     ];
     expect(extractPhaseSentinels(files).sort()).toEqual(['', 'x1']);
   });
+  it('路径含 U+2028 / U+2029 / 换行的 dist/*.js 也计入哨兵(不得因正则 `.` 不匹配行终止符而漏计 → MULTI)', () => {
+    for (const name of ['dist/a\u2028b.js', 'dist/a\u2029b.js', 'dist/a\nb.js']) {
+      const files = [
+        { path: 'dist/main.js', bytes: buf(sentinelText('0')) },
+        { path: name, bytes: buf(sentinelText('0')) },
+      ];
+      const got = extractPhaseSentinels(files);
+      expect(got, JSON.stringify(name)).toEqual(['0', '0']);
+      expect(
+        codesOf(phaseGateViolations({ phaseCount: 10, expectedPhase: 0, sentinels: got })),
+      ).toEqual(['REL_PHASE_MULTI']);
+    }
+  });
   it('入参缺失 / 非数组 / 条目畸形:不抛;畸形条目产出一个非法占位值(使闸拒绝而不是静默忽略)', () => {
     expect(extractPhaseSentinels(undefined)).toEqual([]);
     expect(extractPhaseSentinels(null as never)).toEqual([]);
