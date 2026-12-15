@@ -20,8 +20,16 @@ const SEAM_NAME = /phase|wired/i;
 const CARRIER_TYPE = /\bnumber\b|\bReadonlySet\b|\bSet</;
 const PHASE_FILE = 'src/contracts/rsi.ts';
 
+/** 解析缓存(键 = 路径 + 文本):整个 `src/` 反复审计时每份文本只解析一次;被改写的文本是另一个键,照常重新解析 */
+const PARSED = new Map<string, ts.SourceFile>();
 function parse(rel: string, text: string): ts.SourceFile {
-  return ts.createSourceFile(rel, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  const key = `${rel}\u0000${text}`;
+  let sf = PARSED.get(key);
+  if (sf === undefined) {
+    sf = ts.createSourceFile(rel, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+    PARSED.set(key, sf);
+  }
+  return sf;
 }
 
 const squash = (t: string): string => t.replace(/\s+/g, ' ').trim();

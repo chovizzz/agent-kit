@@ -47,4 +47,4 @@ it('harvest', async () => {
     ...rawPhaseRefs(src),
   ];
   writeFileSync('/tmp/seams-harvest.txt', lines.join('\n') + '\n');
-});
+}, 300_000);

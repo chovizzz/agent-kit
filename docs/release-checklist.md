@@ -45,9 +45,9 @@ npm 发布、远端分支保护与 CODEOWNERS、签名提交、`sync` 写全局�
 
 本节只增不改上面各节。官方 tag = 人批准、`scripts/release-tag.mjs` 执行(W0-13);脚本由 S2 交付,此前仍人手打 tag。
 
-- [ ] **相位闸 G5**(自动):`release.yml` 的「Pack and gate」步对**真实待发布 tgz** 跑 `check-release-tgz.mjs`:`dist/` 里恰一个相位哨兵、值是相位表内的规范整数且**不为 1**;哨兵 ≥ 2 再核运行期 `phase`。读不到 / 多个 / 非法 / 不一致 = 拒(`REL_PHASE_*`)。**新哨兵合并之前的构建读不到哨兵,会被拒——这是预期行为。**
+- [ ] **相位闸 G5**(自动):`release.yml` 的「Pack and gate」步对**真实待发布 tgz** 跑 `check-release-tgz.mjs`:`dist/` 里恰一个相位哨兵、值是相位表内的规范整数且**不为 1**;哨兵 ≥ 2 再核运行期 `phase`。读不到 / 多个 / 非法 / 不一致 = 拒(`REL_PHASE_*`)。**新哨兵合并之前的构建读不到哨兵,会被拒——这是预期行为。** 边界(W0-44 第 2、9 条):相位 0 的产物只有静态哨兵核验(相位 0 下 `rsi auto *` 是桩,不读运行期);G3 对闸合并**之前**的历史提交打 tag 不设防,真正边界是 tag ruleset、环境审批与 `release-tag.mjs`,G5 只证明「待发布 tgz 带唯一合法哨兵」;静态违规已足以拒绝时不启动任何包内探针。
 - [ ] **摘要绑定 G6**(自动):pack 后算 sha256 → 门禁核对 → 发布前独立一步复核同一路径(`REL_DIGEST_MISMATCH`)。边界:不声称消除复核与 `npm publish` 打开文件之间的窗口。
 - [ ] **一 PR 一级**(自动,PR CI):`scripts/check-phase-step.mjs`;提相位的 PR 只许改常量行与 `test/`、`docs/`。
-- [ ] **相位 0 期间紧急补丁冻结官方发版**(**人工规则**,Q10):验收取数口(W10b)就位之前,不做官方发版;确需应急须 owner 当次授权。S1 的 workflow 不自动执行这一条。
+- [ ] **相位 0 期间紧急补丁冻结官方发版**(**人工规则**,Q10):验收取数口(W10b)就位之前,不做官方发版;确需应急须 owner 当次授权,**并且**另注入「读已登记全量 PASS 记录」的取数口(两个条件缺一不可,任一缺失仍不发版)。S1 的 workflow 不自动执行这一条。
 - [ ] **仓库设置(owner)**:tag ruleset(限制谁能建 `v*`)、环境 `npm-publish` 的 required reviewers、把 `ci.yml` 的 `verify` 检查(含「Phase step」步骤)设为受保护的必过检查(它是 job 内的 step,不能单独设必过;要单独保护就拆成独立 job,本段未做)。这些不在代码里,缺了则上面的「按规则拒绝」没有独立的信任边界。
 - [ ] (S2 之后补)`release-tag.mjs` 的新 worktree 全量构建与验收记录核对;G9 / G10 / G12 的人工项。
