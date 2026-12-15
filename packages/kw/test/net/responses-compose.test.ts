@@ -123,8 +123,9 @@ describe('responses 非回环闸', () => {
     });
     c.env['KW_TEST_ENDPOINT'] = REMOTE;
     await callOf(c);
+    // 发出的端点是规范化后的 origin(显式默认端口 :443),不是 env 里的原始写法;每次发送(含重试)都发往它,没有一次发往装配时的回环端点
     expect(rec.posts.length).toBeGreaterThan(0);
-    expect(rec.posts.every((e) => e === REMOTE)).toBe(true);
+    expect(rec.posts.every((e) => e === `${REMOTE}:443`)).toBe(true);
   });
   it('属性:任意非回环主机 + responses 必拒', async () => {
     const label = fc.stringMatching(/^[a-z][a-z0-9]{0,8}$/);
