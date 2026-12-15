@@ -258,7 +258,12 @@ describe('协议 × 抽取缓存键(经 wirePipeline)', () => {
     const files = cli.mem
       .walk(`${cfgG.paths.data_dir}/cache/extract`)
       .filter((f) => f.endsWith('.json'))
-      .map((f) => f.split('/').pop()!.replace(/\.json$/, ''))
+      .map((f) =>
+        f
+          .split('/')
+          .pop()!
+          .replace(/\.json$/, ''),
+      )
       .sort();
     expect(files).toEqual([kDefault, kResp].sort());
   });

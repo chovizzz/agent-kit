@@ -28,26 +28,41 @@ function readBlock(b: unknown): Block | null {
   return null;
 }
 
-function decodeCompleted(output: unknown, usage: Usage): ModelResult {
-  if (!Array.isArray(output)) return protocolError('bad_response', usage);
-  const messages: Array<Record<string, unknown>> = [];
+type Scanned = { err: ProtoCode } | { blocks: Block[]; messages: number };
+type ProtoCode = 'bad_response' | 'unexpected_output_item';
+
+/** 先验完整结构(项与块的判别值 / 形状,封闭集);不判条数与文本是否存在,那是 completed 的归类规则。 */
+function scanOutput(output: unknown): Scanned {
+  if (!Array.isArray(output)) return { err: 'bad_response' };
+  const msgs: Array<Record<string, unknown>> = [];
   for (const item of output) {
-    if (!isRecord(item) || typeof item['type'] !== 'string')
-      return protocolError('bad_response', usage);
+    if (!isRecord(item) || typeof item['type'] !== 'string') return { err: 'bad_response' };
     // MUTATION-ANCHOR: M-RESP-ITEM-CLOSED
     if (item['type'] === 'reasoning') continue;
-    if (item['type'] !== 'message') return protocolError('unexpected_output_item', usage);
-    messages.push(item);
+    if (item['type'] !== 'message') return { err: 'unexpected_output_item' };
+    msgs.push(item);
   }
-  if (messages.length !== 1) return protocolError('bad_response', usage);
-  const content = (messages[0] as Record<string, unknown>)['content'];
-  if (!Array.isArray(content)) return protocolError('bad_response', usage);
+  const blocks: Block[] = [];
+  for (const m of msgs) {
+    const content = m['content'];
+    if (!Array.isArray(content)) return { err: 'bad_response' };
+    for (const raw of content) {
+      // MUTATION-ANCHOR: M-RESP-BLOCK-CLOSED
+      const blk = readBlock(raw);
+      if (blk === null) return { err: 'bad_response' };
+      blocks.push(blk);
+    }
+  }
+  return { blocks, messages: msgs.length };
+}
+
+function decodeCompleted(output: unknown, usage: Usage): ModelResult {
+  const sc = scanOutput(output);
+  if ('err' in sc) return protocolError(sc.err, usage);
+  if (sc.messages !== 1) return protocolError('bad_response', usage);
   const texts: string[] = [];
   let refused = false;
-  for (const raw of content) {
-    // MUTATION-ANCHOR: M-RESP-BLOCK-CLOSED
-    const blk = readBlock(raw);
-    if (blk === null) return protocolError('bad_response', usage);
+  for (const blk of sc.blocks) {
     if (blk.kind === 'refusal') refused = true;
     else texts.push(blk.text);
   }
@@ -89,6 +104,14 @@ export const gatewayResponsesCodec: WireCodec = {
     // MUTATION-ANCHOR: M-RESP-STATUS-CLOSED
     if (status === 'completed') return decodeCompleted(b['output'], usage);
     if (status === 'incomplete') {
+      // 先验结构再归类:output 可缺(null / 缺失)或为任意条数(含零条消息、只有 reasoning);
+      // 一旦带 output,项与块按 completed 同一封闭规则验,未知项 / 未知块 / 错型 -> protocol_error,不得落成 content_filter 拒答
+      const o = b['output'];
+      // MUTATION-ANCHOR: M-RESP-INCOMPLETE-STRUCT
+      if (o !== undefined && o !== null) {
+        const sc = scanOutput(o);
+        if ('err' in sc) return protocolError(sc.err, usage);
+      }
       const d = b['incomplete_details'];
       const reason = isRecord(d) ? d['reason'] : undefined;
       if (reason === 'max_output_tokens') return protocolError('truncated_output', usage);
