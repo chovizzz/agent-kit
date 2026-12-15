@@ -17,6 +17,8 @@ import { readDir, readText } from '../../src/io/read-fs.js';
 import { REPO_ROOT } from '../helpers/tmp.js';
 import {
   ALLOWED_RAW_PHASE_REFS,
+  defaultExprs,
+  defaultViolations,
   duplicates,
   entrySignatures,
   entryUses,
@@ -166,6 +168,27 @@ const ENTRY_SITES: Registry = [
   ['src/rsi/worker-entry.ts#assembleWorkerStage()', 1],
 ];
 
+/** 登记表 4:缺省取值表达式(`x.phase ?? 缺省` 与缝参数的缺省值);缺省只能是 BUILT_PHASE / RSI_PRODUCTION_WIRED_CAPS / null */
+const DEFAULT_EXPRS: Registry = [
+  ['src/contracts/rsi-phase-caps.ts#assertPhaseCaps.wired=RSI_PRODUCTION_WIRED_CAPS', 1],
+  ['src/contracts/rsi-phase-caps.ts#missingPhaseCaps.wired=RSI_PRODUCTION_WIRED_CAPS', 1],
+  ['src/contracts/rsi.ts#capabilityAvailable.phase=BUILT_PHASE', 1],
+  ['src/contracts/rsi.ts#phaseAtLeast.phase=BUILT_PHASE', 1],
+  ['src/rsi/assemble-worker.ts#d.phase ?? BUILT_PHASE', 1],
+  ['src/rsi/assemble-worker.ts#d.wired ?? RSI_PRODUCTION_WIRED_CAPS', 1],
+  ['src/rsi/assemble-write.ts#consumersFor.wired=RSI_PRODUCTION_WIRED_CAPS', 1],
+  ['src/rsi/assemble-write.ts#d.phase ?? BUILT_PHASE', 1],
+  ['src/rsi/auto-config.ts#isAutoLoopEffective.phase=BUILT_PHASE', 1],
+  ['src/rsi/auto/deps-write.ts#opts.phase ?? BUILT_PHASE', 2],
+  ['src/rsi/auto/entry.ts#deps.phase ?? BUILT_PHASE', 1],
+  ['src/rsi/auto/git-path.ts#resolveWiredGitPath.wired=RSI_PRODUCTION_WIRED_CAPS', 1],
+  ['src/rsi/auto/read/status-keys.ts#a.phase ?? BUILT_PHASE', 1],
+  ['src/rsi/auto/read/status-keys.ts#offAutoKeys.phase=BUILT_PHASE', 1],
+  ['src/rsi/hint.ts#deps.phase ?? BUILT_PHASE', 2],
+  // 与相位闸无关:清除日志的 journal.phase(字符串相位名)
+  ['src/rsi/services/taint.ts#journal?.phase ?? null', 1],
+];
+
 let src: Map<string, string>;
 
 async function walk(dir: string, out: string[] = []): Promise<string[]> {
@@ -188,6 +211,13 @@ beforeAll(async () => {
   );
 }, 120_000);
 
+/** 真实 `src` 再加一个额外文件 */
+function plus(rel: string, text: string): Sources {
+  const m = new Map(src);
+  m.set(rel, text);
+  return m;
+}
+
 /** 在 `rel` 的文本里把 `from` 换成 `to`(必须恰好命中一次),返回改写后的整份 `src` */
 function mutated(rel: string, from: string, to: string): Sources {
   const text = src.get(rel);
@@ -202,10 +232,11 @@ function mutated(rel: string, from: string, to: string): Sources {
 const DECL_KEYS = expandRegistry(SEAM_DECLS);
 const SIG_KEYS = expandRegistry(ENTRY_SIGNATURES);
 const SITE_KEYS = expandRegistry(ENTRY_SITES);
+const DEFAULT_KEYS = expandRegistry(DEFAULT_EXPRS);
 
 describe('M13-8 不可绕:登记表自身', () => {
   it('三张登记表无重复键、次数为正整数、且非空(防止清空登记表来「通过」)', () => {
-    for (const reg of [SEAM_DECLS, ENTRY_SIGNATURES, ENTRY_SITES]) {
+    for (const reg of [SEAM_DECLS, ENTRY_SIGNATURES, ENTRY_SITES, DEFAULT_EXPRS]) {
       expect(registryProblems(reg)).toEqual([]);
       expect(reg.length).toBeGreaterThan(0);
     }
@@ -374,6 +405,32 @@ describe('M13-8 不可绕:入口函数引用与调用点(调用图断言)', () =
       expect(supplyViolations(u.sites).length > 0, to).toBe(bad);
     }
   });
+  it("负例:整模块再导出(`export * from './hint.js'` / `export * as ns from ...`)→ 逃逸(入口不经入口名节点冒出来)", () => {
+    for (const code of [
+      "export * from './hint.js';\n",
+      "export * as h from './auto/entry.js';\n",
+    ]) {
+      const esc = entryUses(plus('src/z.ts', code), ENTRY_FNS).escapes;
+      expect(esc.filter((e) => e.startsWith('src/z.ts#export-star:')).length, code).toBe(1);
+    }
+    // 对照:不相干模块的 `export *` 不被误报(契约桶文件本来就在 src/ 里,真实 src 的逃逸清单为空)
+    expect(
+      entryUses(plus('src/z.ts', "export * from './common.js';\n"), ENTRY_FNS).escapes,
+    ).toEqual([]);
+  });
+  it("负例:对模块命名空间值的非字面量计算键访问(`m[`run${'Hint'}`](…)`、`(await import(…))[k]`)→ 保守逃逸;字面量键访问不受影响", () => {
+    const cases = [
+      "import * as m from './hint.js';\nm[`run${'Hint'}`](['x'], { phase: 1 });\n",
+      "const m = await import('./hint.js');\nconst k = 'run' + 'Hint';\nm[k](['x'], { phase: 1 });\n",
+      "(await import('./hint.js'))[pick()](['x']);\n",
+    ];
+    for (const code of cases) {
+      const esc = entryUses(plus('src/y.ts', code), ENTRY_FNS).escapes;
+      expect(esc, code).toEqual(['src/y.ts#namespace:computed-key']);
+    }
+    const ok = "import * as m from './hint.js';\nm['other'];\n";
+    expect(entryUses(plus('src/y.ts', ok), ENTRY_FNS).escapes).toEqual([]);
+  });
   it('负例:原型继承(`{ env, __proto__: inherited }`)→ 摘要含 __proto__,调用点登记变化,供值不封闭', () => {
     const m = mutated(
       'src/rsi/hook-entry.ts',
@@ -424,6 +481,44 @@ describe('M13-8 不可绕:入口函数引用与调用点(调用图断言)', () =
       ).extra.length,
     ).toBe(1);
     expect(supplyViolations(u.sites).length).toBe(1);
+  });
+});
+
+describe('M13-8 不可绕:生产缺省取值表达式(函数体里的缺省也被钉住)', () => {
+  it('src/ 里全部 `x.phase ?? 缺省` 与缝参数缺省值 = 登记表,且缺省只能是 BUILT_PHASE / RSI_PRODUCTION_WIRED_CAPS / null', () => {
+    const keys = defaultExprs(src);
+    expect(multisetDiff(keys, DEFAULT_KEYS)).toEqual({ missing: [], extra: [] });
+    expect(defaultViolations(keys)).toEqual([]);
+  });
+  it('负例:worker 装配函数体里的缺省改成字面量(`d.phase ?? BUILT_PHASE` → `d.phase ?? 1`)→ 登记变化 + 缺省不封闭', () => {
+    const m = mutated(
+      'src/rsi/assemble-worker.ts',
+      'const phase = d.phase ?? BUILT_PHASE;',
+      'const phase = d.phase ?? 1;',
+    );
+    const keys = defaultExprs(m);
+    expect(multisetDiff(keys, DEFAULT_KEYS).extra).toEqual([
+      'src/rsi/assemble-worker.ts#d.phase ?? 1',
+    ]);
+    expect(defaultViolations(keys)).toEqual(['src/rsi/assemble-worker.ts#d.phase ?? 1']);
+  });
+  it('负例:缝参数缺省值被改成字面量 / 别的常量(`offAutoKeys(phase = 2)`、`consumersFor(wired = ALL)`)→ 缺省不封闭', () => {
+    const a = mutated(
+      'src/rsi/auto/read/status-keys.ts',
+      'offAutoKeys(phase: number = BUILT_PHASE)',
+      'offAutoKeys(phase: number = 2)',
+    );
+    expect(defaultViolations(defaultExprs(a))).toEqual([
+      'src/rsi/auto/read/status-keys.ts#offAutoKeys.phase=2',
+    ]);
+    const b = mutated(
+      'src/rsi/assemble-write.ts',
+      'wired: ReadonlySet<string> = RSI_PRODUCTION_WIRED_CAPS',
+      'wired: ReadonlySet<string> = EVERYTHING',
+    );
+    expect(defaultViolations(defaultExprs(b))).toEqual([
+      'src/rsi/assemble-write.ts#consumersFor.wired=EVERYTHING',
+    ]);
   });
 });
 

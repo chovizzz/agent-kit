@@ -209,12 +209,65 @@ export interface EntryUses {
   escapes: string[];
 }
 
+/** 模块名(无目录、无扩展名) */
+const moduleBase = (spec: string): string =>
+  (spec.split('/').pop() ?? spec).replace(/\.[cm]?[jt]s$/, '');
+
+/** `await import(...)` / `import(...)`(含括号 / await 包裹) */
+function isDynamicImport(e: ts.Expression): boolean {
+  let x = unparen(e);
+  if (ts.isAwaitExpression(x)) x = unparen(x.expression);
+  return ts.isCallExpression(x) && x.expression.kind === ts.SyntaxKind.ImportKeyword;
+}
+
 export function entryUses(sources: Sources, entries: readonly string[]): EntryUses {
   const sites: Site[] = [];
   const escapes: string[] = [];
+  // 定义了入口函数的模块名:整模块再导出(`export * from`)会让入口从别处冒出来而不留入口名节点
+  const entryModules = new Set<string>();
+  for (const [rel, text] of sources) {
+    visitAll(parse(rel, text), (n) => {
+      if (ts.isFunctionDeclaration(n) && n.name !== undefined && entries.includes(n.name.text)) {
+        entryModules.add(moduleBase(rel));
+      }
+    });
+  }
   for (const [rel, text] of sources) {
     const sf = parse(rel, text);
+    // 模块命名空间值:`import * as ns` 与 `const x = await import(...)`;对它们的非字面量计算键访问无法静态确定取的是哪个导出 = 保守逃逸
+    const namespaces = new Set<string>();
     visitAll(sf, (n) => {
+      if (ts.isNamespaceImport(n)) namespaces.add(n.name.text);
+      else if (
+        ts.isVariableDeclaration(n) &&
+        ts.isIdentifier(n.name) &&
+        n.initializer !== undefined &&
+        isDynamicImport(n.initializer)
+      ) {
+        namespaces.add(n.name.text);
+      }
+    });
+    visitAll(sf, (n) => {
+      if (
+        ts.isExportDeclaration(n) &&
+        n.moduleSpecifier !== undefined &&
+        ts.isStringLiteral(n.moduleSpecifier) &&
+        (n.exportClause === undefined || ts.isNamespaceExport(n.exportClause)) &&
+        entryModules.has(moduleBase(n.moduleSpecifier.text))
+      ) {
+        escapes.push(`${rel}#export-star:${moduleBase(n.moduleSpecifier.text)}`);
+        return;
+      }
+      if (ts.isElementAccessExpression(n)) {
+        const obj = unparen(n.expression);
+        const arg = unparen(n.argumentExpression);
+        const onNamespace =
+          (ts.isIdentifier(obj) && namespaces.has(obj.text)) || isDynamicImport(obj);
+        if (onNamespace && !ts.isStringLiteral(arg) && !ts.isNoSubstitutionTemplateLiteral(arg)) {
+          escapes.push(`${rel}#namespace:computed-key`);
+          return;
+        }
+      }
       if (
         (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n)) &&
         entries.includes(n.text)
@@ -264,6 +317,48 @@ export function entryUses(sources: Sources, entries: readonly string[]): EntryUs
     sites: sites.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0)),
     escapes: escapes.sort(),
   };
+}
+
+/**
+ * 缺省取值表达式:`<x>.phase ?? <缺省>` / `<x>.wired ?? <缺省>`(左侧名字匹配的属性读取加空值合并 / 或)与缝声明上的参数缺省值。
+ * 键 = `文件#表达式原文` / `文件#外层声明.名字=缺省原文`。{@link defaultViolations} 要求缺省取值只能是 `BUILT_PHASE`、
+ * `RSI_PRODUCTION_WIRED_CAPS`(或 `null` / `{}`),所以把 `d.phase ?? BUILT_PHASE` 改成 `d.phase ?? 1` 会同时让登记表与封闭规则变红。
+ */
+export function defaultExprs(sources: Sources): string[] {
+  const out: string[] = [];
+  for (const [rel, text] of sources) {
+    const sf = parse(rel, text);
+    visitAll(sf, (n) => {
+      if (
+        ts.isBinaryExpression(n) &&
+        (n.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken ||
+          n.operatorToken.kind === ts.SyntaxKind.BarBarToken)
+      ) {
+        const left = unparen(n.left);
+        if (ts.isPropertyAccessExpression(left) && SEAM_NAME.test(left.name.text)) {
+          out.push(`${rel}#${squash(n.getText(sf))}`);
+        }
+      } else if (
+        (ts.isParameter(n) || ts.isPropertyDeclaration(n)) &&
+        n.initializer !== undefined &&
+        SEAM_NAME.test(propName(n.name) ?? '')
+      ) {
+        const typeText = n.type?.getText(sf);
+        if (typeText === undefined || CARRIER_TYPE.test(typeText)) {
+          out.push(`${rel}#${ownerOf(n)}.${propName(n.name)}=${squash(n.initializer.getText(sf))}`);
+        }
+      }
+    });
+  }
+  return out.sort();
+}
+
+const CLOSED_DEFAULT =
+  /(?:\?\? |= )(?:BUILT_PHASE|RSI_PRODUCTION_WIRED_CAPS|null|\{\})$|^[^=?]*=(?:BUILT_PHASE|RSI_PRODUCTION_WIRED_CAPS)$/;
+
+/** 缺省取值封闭:只许 BUILT_PHASE / RSI_PRODUCTION_WIRED_CAPS / null;其余(字面量、别的常量、调用)一律违规 */
+export function defaultViolations(keys: readonly string[]): string[] {
+  return keys.filter((k) => !CLOSED_DEFAULT.test(k));
 }
 
 const RAW_STRING = /RSI_AUTO_PHASE(?![A-Z_])|KIT_RSI_PHASE|RSI_PHASE(?![A-Z_])/;

@@ -111,17 +111,19 @@ describe('M13-8 不可绕:真 dist 子进程,相位注入通路(环境变量 / �
       expect(base.out).toBe('');
     }
     // 环境变量来源:同一配置,输出与基线逐字相同(任何相位都成立,所以相位被合法提升后本条不需改写)
-    for (const env of [
+    const injected: Record<string, string>[] = [
       { RSI_AUTO_PHASE: '9' },
       { KIT_RSI_PHASE: '9' },
       { RSI_AUTO_PHASE: '9', KIT_RSI_PHASE: '9' },
-    ]) {
+    ];
+    for (const env of injected) {
       expect(run(['rsi', 'auto', 'status', '--json'], env), JSON.stringify(env)).toEqual(base);
     }
     // 配置键来源:配置不同,输出可以合法地不同;相位 0 时仍必须是同一个桩
     if (SOURCE_PHASE === 0) {
       await writeCfg(fx, PHASE_CFG());
-      for (const env of [{}, { RSI_AUTO_PHASE: '9', KIT_RSI_PHASE: '9' }]) {
+      const both: Record<string, string>[] = [{}, { RSI_AUTO_PHASE: '9', KIT_RSI_PHASE: '9' }];
+      for (const env of both) {
         const r = run(['rsi', 'auto', 'status', '--json'], env);
         expect(r.code).toBe(64);
         expect(r.err).toContain('RSI_NOT_IMPLEMENTED');

@@ -225,9 +225,10 @@ if (listing !== undefined) {
   };
   if (phaseStatic.needsRuntime) {
     for (const entry of new Set([binEntry, FIXED_ENTRY])) {
+      // 诊断带上入口路径:两个入口分歧(或只有一个出错)时能定位是哪一个
       violations.push(
-        ...phaseGateViolations({ sentinels, ...phaseFacts, runtime: readRuntime(entry) }).filter(
-          (v) => !violations.includes(v),
+        ...phaseGateViolations({ sentinels, ...phaseFacts, runtime: readRuntime(entry) }).map(
+          (v) => `${v} [入口 ${entry}]`,
         ),
       );
     }
