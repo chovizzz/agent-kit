@@ -411,6 +411,23 @@ export const RSI_AUTO_PHASE_ORDER = Object.freeze([
 export type RsiAutoPhaseName = (typeof RSI_AUTO_PHASE_ORDER)[number];
 /** 分期闸(R21-0.1):代码常量,由实现块提升,不读配置。W0 落地时为 0(V0);V1a / V1b 各自一个 PR 提升(R21-0.2) */
 export const RSI_AUTO_PHASE = 0;
+/**
+ * 构建期相位哨兵(W0-44):由 {@link RSI_AUTO_PHASE} 模板化生成的唯一字符串,并被 {@link BUILT_PHASE} **真实引用**(否则打包器会摇掉它)。
+ * 发版闸(`scripts/lib/phase-gate.mjs`)在 tarball 的 `dist/**` 里恰好数到一个、值合法且不为 1 才放行。
+ * 不要在注释或别的字符串里复写它的前缀 / 形态(包内未压缩,任何同形文本都会被发版闸计数);解析只认尾部,见 {@link parsePhaseSentinelTail}。
+ */
+export const RSI_AUTO_PHASE_SENTINEL = `@@RSI_AUTO_PHASE=${RSI_AUTO_PHASE}@@`;
+/** 从哨兵尾部 `=<规范十进制>` + 两个 at 符号取相位整数;形态不符返回 undefined(只认尾部,避免在源码里重复前缀) */
+export function parsePhaseSentinelTail(s: string): number | undefined {
+  const m = /=(0|[1-9][0-9]{0,8})@@$/.exec(s);
+  return m === null ? undefined : Number(m[1]);
+}
+/** 哨兵与编入的相位常量一致才返回该常量;不一致(漂移 / 被改包)= -1,所有缺省相位判断随之为假(fail-closed) */
+export function builtPhaseOf(sentinel: string, constant: number): number {
+  return parsePhaseSentinelTail(sentinel) === constant ? constant : -1;
+}
+/** 运行期的校验后相位:`phaseAtLeast` / `capabilityAvailable` 的缺省实参(W0-44);生产里直接读裸 `RSI_AUTO_PHASE` 的点见 W0-44 残余清单 */
+export const BUILT_PHASE: number = builtPhaseOf(RSI_AUTO_PHASE_SENTINEL, RSI_AUTO_PHASE);
 /** W0-22 第 7 条:物化视图 `.state/rsi/auto-view.json` 的陈旧阈值(`now - as_of` 大于它 → `view_state=stale`) */
 export const RSI_AUTO_VIEW_STALE_HOURS = 48;
 /** W0-22 第 7 条:`rolling_back` 候选无 journal 时的宽限(分钟;超过且原因属不可重建类 → `stalled`) */
@@ -1272,8 +1289,10 @@ export function phaseIndex(name: RsiAutoPhaseName): number {
   return RSI_AUTO_PHASE_ORDER.indexOf(name);
 }
 /** 所有阶段判断经此函数(W0-1);`phase` 缺省取当前 {@link RSI_AUTO_PHASE},测试可注入 */
-export function phaseAtLeast(name: RsiAutoPhaseName, phase: number = RSI_AUTO_PHASE): boolean {
-  return phase >= phaseIndex(name);
+export function phaseAtLeast(name: RsiAutoPhaseName, phase: number = BUILT_PHASE): boolean {
+  const need = phaseIndex(name);
+  // 未知相位名(下标 -1)与失效的缺省相位(-1)不得互相碰撞成真
+  return need >= 0 && phase >= need;
 }
 
 /**
@@ -1314,7 +1333,7 @@ export const RSI_CAPABILITY_PHASE: Readonly<Record<string, RsiAutoPhaseName>> = 
   local_payload: 'V2',
 });
 /** 能力是否已到期;表里没有的能力(含原型链上的键)一律 false(默认拒绝) */
-export function capabilityAvailable(key: string, phase: number = RSI_AUTO_PHASE): boolean {
+export function capabilityAvailable(key: string, phase: number = BUILT_PHASE): boolean {
   // 普通对象有原型链(`toString` / `constructor` / `__proto__` 不是 undefined):只认自有键,阶段解析失败(-1)也拒绝
   if (!Object.hasOwn(RSI_CAPABILITY_PHASE, key)) return false;
   const need = RSI_CAPABILITY_PHASE[key];
