@@ -1633,3 +1633,118 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 ### 18.7 新错误码与锚点(只增)
 
 `E_EVAL_FREEZE`(3)、`E_EVAL_ARMS`(3)、`E_EVAL_BUDGET`(4)。锚点:M-FREEZE-LOCK-DIGEST、M-FREEZE-QUESTIONS-DIGEST、M-FREEZE-ANSWERS-DIGEST、M-FREEZE-SAMPLE-SIZE、M-FREEZE-CORPUS-EXACT、M-FREEZE-SCORING-DIGEST、M-FREEZE-STRICT-KEYS、M-GATE-LOOSEN-REJECT、M-GATE-POSITIVE、M-GATE-UNSET-FAILCLOSED、M-GATE-WRONG-CURRENT-ZERO、M-GATE-REFUSE-LE1、M-GATE-CONFLICT-LE1、M-SCORE-OVERBUDGET、M-SCORE-CORRECT-RATE、M-SCORE-CITE-INDEPENDENT、M-SCORE-FACT-ORACLE、M-METER-BUDGET-CAP、M-METER-INDEX、M-METER-SOURCE、M-METER-TOOL-RESULT、M-ARMS-SAME-MODEL、M-ARMS-SAME-BUDGET、M-ARMS-NO-EXPECT、M-RUN-SAMPLE-COMPLETE。见证:`test/eval/{freeze,freeze.props,scoring,meter,harness}.test.ts`、`test/gates/eval-deps.test.ts`。
+
+## 19. KW5 第一份真语料:公开语料窄化例外、闸、冻结与泄露扫描(草案,只增不改)
+
+状态:**草案(S1 设计段),尚无实现**;本节落点分段 S5.x 见 §19.10。只追加,不改 §1.7 / §16 / §18 原文;凡与上文冲突处以「订正见 §19.n」登记于此。本节不含任何端点地址、域名、凭据或本机路径:端点永远是「使用者配置的 OpenAI 兼容端点」,经环境变量给出(§16.2)。
+
+### 19.1 范围与总则
+
+- **窄化例外,不是全面放开**:KW5 仅允许一种真语料——**已公开的代码仓库在某个固定提交上的文件**(`scope: public_only`)。私有语料、含私有信息的语料、公开性无法声明的语料,一律拒(§19.2 G1),直到未来另有契约增补并补齐 §19.3 四项事实。
+- **未确认项不算满足**:ROADMAP KW5 前置「owner 确认端点的数据留存、日志与访问范围」**尚未满足**。本节把它改写为「owner 于 2026-12-15 裁定的公开语料窄化例外」:四项事实(留存、日志是否含正文、可见范围、是否转发第三方)在审批记录里**逐项记 `unconfirmed`**,放行只因为送出的内容本就公开;任何代码路径、报告、状态输出**不得**把 `unconfirmed` 写成或推成「已确认 / 可接受」。
+- **公开性是 owner 声明,工具不可独证**(同 §16.6 对 `endpoint_kind` 的口径):工具能核的只有「读到的文件 = 锁里的清单」。**带外 pin 只证明锁没被改,不证明授权**(同一主体可自己重做锁并自己给 pin)。因此首次真发送前**必须另有验收证据**:(i) 固定提交在公开仓库公开可达(验收方独立核,不取操作者自报);(ii) owner 对**被选中文件的内容**(而非仅仓库)做了审阅声明,声明绑定 `files_manifest_sha256`。二者缺一 → `E_REAL_CORPUS_GATE{attestation}`;报告与登记仍如实写「自报」。仓库公开不等于其中每个提交、每个文件都已公开,更不等于文件不含私有信息。
+- X2 订正(见 §19.2):`corpus: real` 在 §19.2 全部条件满足前,**行为不变**(`E_CORPUS_REAL_UNAVAILABLE`,含缺省值)。
+
+### 19.2 真语料闸 `assertRealCorpusGate`(构建前、评测前、每次真调用批次前共用同一函数,fail-closed)
+
+新配置块 `egress.real_corpus`(`corpus: real` 时必填,其余情形出现 → `E_CONFIG{reason:'not_for_corpus'}`):
+
+| 键 | 类型 | 说明 |
+|---|---|---|
+| `scope` | 字面量 `public_only` | 唯一允许值;缺 / 其他 → `E_REAL_CORPUS_GATE{scope}` |
+| `lock` | path | 语料锁 `REALCORPUS.lock.json`(见 §19.4);其带外摘要 `lock_pin_sha256`(64 位小写 hex)由环境变量或命令行给出,**不得**只存在于被核对的文件旁 |
+| `public_attestation` | `{attested_by, attested_on, repo_id, commit_sha, files_manifest_sha256, content_reviewed:true, reachability_evidence_ref}` | owner 声明;`repo_id`(仓库标识串,非 URL)、`commit_sha`(40 位小写 hex)必须等于锁里同名字段,`files_manifest_sha256` 必须等于锁的 `files` 规范 JSON 摘要;`reachability_evidence_ref` 指向验收方出具的公开可达核对记录(摘要 + 日期);缺任一 → 拒 |
+| (无 `endpoint_facts` 配置键) | — | 配置里**不接受**端点事实:出现 → `E_CONFIG{reason:'not_configurable'}`。四项事实(留存、日志是否含正文、可见范围、转发第三方)由代码常量 `KW5_PUBLIC_EXCEPTION_FACTS` 恒为四个 `unconfirmed`、并随契约版本钉死(测试钉摘要);改变它 = 新契约增补 + 代码改动,不能靠改 YAML 洗成「已确认」。`public_only` 与事实状态**分别**记录、分别输出,不合并成一个总 PASS |
+| `budget_confirmed` | `{by, on, estimate_digest, build_max_tokens, eval_max_tokens}` | 见 G9;`eval_max_tokens` 是新字段名,须并入 §0 `SECRET_NAME_EXEMPT` 的精确名清单(只加这一个精确名,不放宽通配;未加则校验把它当含 `token` 的字面量字段拒掉) |
+
+**`OwnerGrant`(owner 授权记录,独立受控输入)**:一份与配置**分开**的记录(路径经环境变量或命令行给出,摘要同样带外钉住,不得由 `egress.real_corpus` 所在的可编辑配置提供),由 owner 本人出具,字段 `{granted_by, granted_on, repo_id, commit_sha, files_manifest_sha256, whitelist_sha256, questions_sha256, eval_lock_sha256, category, reachability_evidence_sha256}`,即分别绑定提交、最终文件清单、白名单、冻结题集与可达核对记录。`public_attestation` 的内容 = 该记录的引用。**诚实边界**:工具无法密码学认证 owner 是谁(同一操作者若同时持有配置、锁、pin 与授权记录,工具拦不住自签);防线是**验收方在首次真发送前**对照 owner 对话原文核对该记录,并把核对结论列为 S5.6 放行清单一项(§19.10),报告与登记里该项标「自报」。工具侧只保证:授权记录缺失 / 摘要与带外钉不符 / 与锁或题集锁不等 / 题集锁 `provenance` 不是 `owner_confirmed_real` → 零连接。题集的 owner 确认同样只认 `OwnerGrant.eval_lock_sha256` 命中的冻结版本,不认锁文件自带的字面量。
+
+**结构(SOLID)**:`assertRealCorpusGate` 只是**编排器**,不承担导出、事实认证、估算、发送或发布。它按生命周期分**三道边界**,各自独立构造、独立测试:(1)**装配前**产出 `VerifiedCorpus`(G2–G5、G7 全量扫描)、`ApprovedEgress`(G1、G1b、G6、`OwnerGrant`、§19.3 固定事实)、`BudgetApproval`(G9:本批预算已获批并绑定运行计划)、质量前置证明(§19.5);**`--estimate` 只接入 `VerifiedCorpus`(含本地全量扫描),接口上拿不到传输工厂、不需要凭据与预算审批**;(2)**每次物理发送前**由同一发送端口按序:校验请求绑定(审批 / 授权 MAC,§16.2)→ **对最终应用层正文做同一扫描**(每次发送含重试;命中 → 该笔零请求并计失败,缓存与上一批模型产物不继承源文件的扫描结论)→ 对 `BudgetApproval` 之下原子预留(`ReservedBudget`)→ 才调用适配器;(3)**登记 / 发布**:登记 attempt 不依赖 PASS;宣告 PASS 或发布才要求 `SealedRun`(§19.6)与通过的判分,且只消费已扫描、摘要仍相同的制品,不重渲染待发正文。`build` / `eval` / `judge_quality` / `smoke` 各自声明所需证据集合(见 §19.8 证据矩阵),**不用布尔开关跳闸**。回放传输与真实传输共用发送端口契约;**装配前失败 = 传输 / 适配器工厂调用数 0;发送前失败 = 该笔回放桩请求数 0**,两类用例分别断言;运行中预算耗尽 → 不再发起下一笔发送;批次之间文件或祖先被替换 → **下一批**零请求(已发出的批次不追溯)。
+
+闸条件(任一不成立 → 退出码 3,`E_REAL_CORPUS_GATE{reason}`;**全部在构造传输与适配器之前,零连接**):
+
+- G1 **仅验形状与范围**(此时锁尚未验证,不做与锁的比较):`scope === 'public_only'`;`public_attestation` 与 `OwnerGrant`(见下)字段齐全且形状合法;适配器 ∈ {`gateway`, `claude-api`}(`claude-cli` 沿用 X4;`fake` 在 `corpus: real` 下拒)。
+- G2 锁文件原始字节的摘要 = `lock_pin_sha256`;锁形状严格(键集相等,未知键 / 缺键拒;口径同 §18.1);**G2 通过之后**才做 G1b:`public_attestation` 与 `OwnerGrant` 的 `repo_id`、`commit_sha`、`files_manifest_sha256` 与**已验证的锁**逐项相等,不等 → `E_REAL_CORPUS_GATE{attestation}`。
+- G3 全部 `sources[].root` 的 `realpath` 在 `ToolRepoRoot` **之外**且不在任何 git 工作树内(语料必须是**从固定提交导出的干净目录**,不是工作树,于是「已追踪 / 未追踪 / 已忽略」的差别不存在),且与 `data_dir` / `storage.local.root` 互不包含(§1.3 规则 4 沿用)。§1.3 规则 7(仓库内输入的例外)**不适用于 real**。
+- G4 **语料清单精确相等**:对 `include` / `exclude` 展开枚举到的 `(相对路径, sha256)` 集合与锁的 `files` 逐项相等——多一个、少一个、改一字节都拒(口径同 §18.2 语料清单)。锁里每个 `files[*].path` 必须被锁内 `whitelist.include` 的某个 glob 命中且不被 `whitelist.exclude` 命中。**`corpus: real` 恰有一个 `sources[].root`**(多 root 同相对路径会在集合比较里折叠 → 拒);校验、扫描、切块**消费同一次读取的字节**(沿用 §3.3 `openUnderRoot`:逐级 lstat、读一次、身份复核),不得「核完哈希再重开路径」;核后发送前文件或祖先被替换 / 换链接 → 身份复核失败 → 零请求(用例必有)。锁的摘要覆盖**锁文件原始字节**,解析后拒重复键、路径别名(`./`、大小写折叠冲突)与非普通文件条目。
+- G5 **白名单只含 owner 点名**:锁含 `whitelist: {include: glob[], exclude: glob[], named_by, named_on}`;`named_by` / `named_on` 非空;锁摘要经 `lock_pin_sha256` 带外钉住,故白名单被改即 G2 红。glob 语法沿用 §3.2。**内置拒收集合(不可配置放宽)**:以 `.` 开头的路径组件、`node_modules`、`.env*`、`*.pem`、`*.key`、`*.jsonl`、`*.sqlite*`、符号链接;命中该集合的文件出现在 `files` 里 → 锁无效(G2)。
+- G6 单一类别:`egress.allow_categories` 恰为 `[<锁里声明的唯一类别名>]`;审批覆盖 §16.2 的端点 + base_path 绑定,用途覆盖 `extract / verify`,以及评测答题用途(见 §19.5,**需新增用途枚举 `answer`:这是契约变更,待主代理裁定**;裁定前真模型答题臂不得实现)。审批 `expires_at` 沿用 ≤ 366 天。
+- G7 **扫描强制 `block`,且先于任何装配**:`corpus: real` 下 `scan.on_hit = redact` → `E_REAL_CORPUS_GATE{scan_on_hit}`;内置规则与熵检测不得关闭;**对全部白名单文件(含结构名与路径)的全量扫描完成且零命中**,才允许构造传输 / 适配器(不是只预检配置项);任一命中 → `E_REAL_CORPUS_SCAN_HIT`(不是「拒收该文件继续」:公开仓库内出现密钥形态说明白名单点错了,须 owner 重新点名)。**出站正文也要审**:答题臂发送的是问题文本、检索结果与 wiki 派生内容,不只是语料;题集在冻结时对每道题**问题文本**过同一扫描(与 owner 对「可公开发送」的审阅声明绑定),**标准答案与判分引用永不进入答题端口**(类型层隔离,§18.4 沿用)。
+- G8 题集 / 标准答案 / 语料锁 / 本配置文件均**不在任何 `sources[].root` 之下**(§18.2 沿用;对 build 与 eval 都适用);**仅 eval** 另要求题集锁 `provenance === 'owner_confirmed_real'` 且其摘要 = `OwnerGrant.eval_lock_sha256`(§19.4),build 与 `--estimate` 不被题集冻结牵连。
+- G9 **预算闸先于任何真调用**:必须先产出 `kw build --estimate` 的落盘报告(只读语料、零网络、不持传输端口,§16.7);报告规范 JSON 必含 `{corpus_lock_sha256, eval_lock_sha256, model, prompt_versions, retry_max_attempts, worst_case_calls, estimated tokens}`,`budget_confirmed.estimate_digest` = 其 sha256,故**换模型 / 题集 / 提示版本 / 重试次数 / 语料任一项,旧确认即失效**;`estimated tokens` 的键与口径固定为 `{extract, verify, curate, answer_wiki, answer_control, judge}` 各自的**上界**(输入上界按 §16.11 口径、输出按 `max_output_tokens`,乘以最坏调用次数 = 计划调用数 × `retry_max_attempts`),估算在每次真跑前**由当前配置重算**,不是只核旧报告摘要;重算结果与 `estimate_digest` 对应报告不等 → 视为运行计划变化,确认失效。`build_max_tokens` ≥ 估算(build 部分)且等于配置里 `budget.build_max_tokens`;`eval_max_tokens` ≥ 估算(答题部分)且等于配置的评测预算(两者都是**相等**,不是「不超过」)。总调用量与同时在途预留是两件事:前者由估算上界控制,后者由 `budget.max_concurrency` 控制。额度作用域 = 每个 `budget_confirmed`;两个 attempt 共用同一确认时共用同一账本额度(§7 `daily_max_tokens` 之外另有确认额度,先到先扣);进程崩溃时已预留未结算的请求**按预留全额入账**(沿用 §7 账本恢复口径,S5.2 核对该口径存在,缺则先补)。`budget_confirmed` 缺失 / 摘要不符 / 配置预算不等于确认值 → `E_REAL_BUDGET_UNCONFIRMED`(退出码 3)。数值由 owner 确认,本节不预设。每次发送(含重试、并发)先经 `BudgetGate` 原子预留再发送,余额不足不发送(§7 原样)。判定质量批次与**单对试跑**(`kind: 'smoke'`,至多 1 对)各有**独立**预算确认与合成输入授权,不以任何已有 PASS 为前提(避免「先有质量 PASS 才能跑质量批次」的循环)。
+- G10 顺序:G1 → G2 → G3 → G4 → G5 → G6 → G7 → G8 → G9 → 才构造传输 / 适配器(沿用 §16.11 装配顺序,之后仍是凭据检查与发送前授权)。**任一失败时传输与适配器工厂均未被构造,回放桩侧零请求**。
+
+### 19.3 端点事实记录(审批记录的补充,非审批本身)
+
+- 四项事实的当前认定由代码常量 `KW5_PUBLIC_EXCEPTION_FACTS` 固定(恒为四个 `unconfirmed`,见 §19.2 表);**记录 ≠ 证明**(同 §1.5「审批只是记录」)。`kw status` 与每份真跑批报告逐字输出四项取值(含 `unconfirmed`)及一句「公开语料专用,未确认项未满足」。改变端点 origin 或 base path → 原审批失效(§16.2),事实常量不随之变化。
+- 工具本身**不内置任何端点**,也不在测试 / 文档 / 示例里出现真实网关域名;端点只来自使用者配置的环境变量(§16.2)。
+
+### 19.4 语料锁与真题集冻结
+
+- `REALCORPUS.lock.json`(规范 JSON,单行 + 结尾换行;摘要文件另存,同 §18.1):`{kw_realcorpus_lock:1, repo_kind:'public_git_commit', repo_id, commit_sha, category, whitelist:{include,exclude,named_by,named_on}, files:[{path,sha256}], file_count, total_bytes}`(`files` 路径唯一、已排序、规则同 §18.1)。导出由独立步骤 `kw corpus-export`(S5.1;只读本机 git 对象,不联网,不经模型)从固定提交取出被白名单命中的文件到仓外目录;导出时对每个文件应用 G5 内置拒收集合;导出是锁的唯一来源。
+- 题集冻结复用 §18.1 `EVAL.lock.json`,**增加版本 2**(`kw_eval_lock: 2`,只增:版本 1 的锁照旧可验):新增键 `provenance ∈ {'draft','owner_confirmed_real'}` 与 `corpus_lock_sha256`(= `REALCORPUS.lock.json` 摘要,把题集绑定到语料)。`provenance !== 'owner_confirmed_real'` → `E_EVAL_FREEZE{reason:'questions_unconfirmed'}`(`draft` 只供演练,**不得用于真调用**)。`corpus` 字段(§18.1)在 KW5 里 = 语料锁的 `files`,逐项相等。
+- 题集来源:「真实问过的问题」由 owner 确认(逐题或整体);代理起草的题只能是 `draft`,**不能自行升为 `owner_confirmed_real`**。每题带 `source_ref`(`路径:行`,**只在标准答案侧**,答题侧不可见;冻结时在固定提交上用文件内容实核)。**选题纪律**:`conflict` 题冻结前核实的是「语料里两处原文在同一时间口径下互相矛盾」,**不是**「被测系统能否答对」;若两处只是同一对象的两个历史状态 → 不是冲突,不得入集。找不到合格冲突就补 owner 审批的材料或该种类不冻结(此时按本条下限整体不冻结),**不得拿真跑结果筛题**。
+- **题集在首次真调用前冻结**(git 序为证:冻结提交先于任何真跑批提交);**禁止据真跑批结果改题 / 改标准答案 / 改口径 / 改门槛**:要改 = 新版本重冻,旧版本全部结果作废(登记里保留,标 `superseded`)。
+- 样本规模与种类下限(**只许收紧,数值待 owner 定,草案建议见计划**):`sample_size ≥ 10`,`refuse ≥ 3`,`conflict ≥ 2`;某一种类为 0 则对应门槛空过,故各 ≥ 1 是硬下限,低于 → `E_EVAL_FREEZE{reason:'kind_empty'}`。`refuse` 题的主题必须**不在**白名单语料内(冻结时对语料做字面检索核对并记录);`conflict` 题须在白名单语料内有 ≥ 2 处互相矛盾的陈述(冻结时记录出处)。
+- 题集、标准答案与锁属于「产物」,遵守 §19.7 的位置规则(不进工具仓库);工具仓库只含本契约与 owner 同意公开的冻结摘要。
+
+### 19.5 判分与门槛(KW5 数值;沿用 §18.3 口径 v1,摘要不变)
+
+- 门槛取 §18.5 的键集;`null` 在冻结时必须被 owner 数值替换,**仍有 `null` 的锁不得用于真调用**(`E_EVAL_FREEZE{reason:'threshold_unset'}`)。`wrong_current_max = 0`、`kind_mismatch_max = 0` 不变;`should_refuse_answered_max`、`conflict_missed_max` 可收紧到 0;`answer_rate_min`、`citation_support_min`、`key_fact_dropped_max` 与预算(`max_read_chars`、`max_tool_calls`)由 owner 定。
+- **真模型臂**(新增,KW4 不含):两臂(wiki 臂 / grep + 读原文对照臂)各经完整 `ModelPipeline` 调用同一适配器、同一 `model`、同一 `temperature`、同一 `max_output_tokens`。**同模型证明(兑现 §18.4 留给 KW5 的点)**:报告里两臂的 `{adapter, model, wire_version, endpoint_origin_sha256}` 必须相等,且取自**账本行**(每次真调用的结算记录)而非臂自报;不等 / 缺失 → `E_EVAL_ARMS{model}`。答题调用的预算计入同一账本与 `eval_max_tokens`;耗尽即停并按 §18.4 记 `over_budget`。
+- **真模型的非确定性**:`temperature = 0` 不保证可复现。同一冻结版本下**每一个 attempt 都登记**(§19.8,含中止 / 未过 / 失联);门槛对每个**完整** attempt 分别判定,不完整的 attempt 计为 fail;结论取「本冻结版本、同一 `kind` 下全部 attempt 的最差一次」,不得择优、不得删。重复次数 k 由 owner 定(缺省 1)。
+- **失败不是拒答**:端点内容审核的 403 在 §16.3 落为 `protocol_error: http_403`(不是 `policy_refusal`),按失败计入 §8.3 的失败率与评测的失败分类,**不重试、不降级、不算「应拒答」命中**;某题因此得不到答案 → 该题按 fail-closed 记错(分母不缩小,§18.4 沿用)。失败阈值**不为真语料放宽**。
+- 与对照组的比较仍**只报告不设门槛**(§18.5)。是否为真题集启用「读入字数比」门槛需 owner 点名,否则不设。
+- 语义判定质量(§16.6)的真跑批报告是**真语料 build / eval 的硬前置**(不是质量批次自己的前置):`verifyQualityReport` 判 PASS 的真网关报告缺失 → `E_REAL_CORPUS_GATE{judge_quality_missing}`(报告路径与摘要在 `egress.real_corpus` 里登记,工具版本与提示词版本须与当前一致)。质量批次本身的输入全是合成的,走独立授权与预算(§19.2 G9)。
+
+### 19.6 泄露扫描(零容忍;`kw leak-scan`,S5.5)
+
+- **扫描面(全部,缺一不可)**:`data_dir` 整树(含 `cache/`、`eval/`、账本、journal、状态文件、临时残留)、构建与评测进程的 stdout / stderr(捕获文件)、日志、错误输出、验证机作业日志与 steps 文件、PR 正文 / 提交说明草稿、工具仓库工作树(产物不得出现)。
+- **顺序(固定)**:① 用独立探针验证采集链(见下「植入自测」)→ ② 关闭生产写入、冻结快照 → ③ 扫描快照 → ④ 写 `seal.json`(**固定字段白名单**:`{surface_manifest_sha256, scanner_version, word_sources_present, verdict, sealed_at}`,落在被扫快照之外,PASS 不依赖把自身写回快照)→ ⑤ 登记 / 发布前**核对实际字节摘要与追加范围**。每个 run 的「扫描面清单」(含 `storage.local.root`、仓外输出、质量 / 试跑批次、待发布正文,与上一条逐项对应)在 ② 固定;缺面、不可读、无法解析、或 PASS 之后任一字节再变 → 不得宣告 PASS / 发布(须重扫)。作业日志与 steps 在封存后仍可能追加(含 `attempt_end`、终态报告),故它们按「封存时的字节范围」扫描并在登记里记范围,追加部分必须重扫;**登记非 PASS 的终态不依赖封存**(未扫描 / 失败 / 中止都照登记,只是不能标 PASS)。主防线是**写前拦截**(`PathGuard` 检查每一个输出落点——含报告、锁、登记、探针、临时文件与捕获 stdout / stderr 的外壳文件;日志字段白名单:禁止序列化原始请求、请求头或传输异常对象),扫描是兜底。
+- **扫描词来源(只在本机,不入仓库,不落盘新文件)**:① 合成敏感标记(语料侧植入,用于证明扫描器有效,见「植入自测」);② 真实敏感词样本文件(路径经环境变量给出,**文件不在任何仓库内**,权限 0600,空文件 / 缺失 → 扫描器失败而非通过);③ 密钥值(扫描时从环境变量现取,只在内存比较,**不写盘、不进报告**);④ 端点域名与 origin(同样现取)。
+- **命中 = 整个 run 作废**:退出码 3,`E_LEAK_SCAN_HIT`;报告只写 `{channel_id, path_sha256 前 16 位, offset, rule_id}`(`path` 本身可能含命中串,故不输出),**不输出命中内容**;工具不自动删除产物(由 owner 处置并重冻 / 重跑)。扫描器抛错、规则未加载、扫描面任一路径不可读 → `E_LEAK_SCAN_FAILED`(同样失败,**不是**通过)。
+- **植入自测(每次扫描前先跑,fail-closed)**:往每个通道各写一个合成标记的探针(**独立于冻结语料**:写在专用探针目录与同一采集路径,不进语料根,故不撞 G4;临时,扫描后清除并核对已清除),扫描器必须在每个通道逐个报出;任一通道漏报或通道不可写 / 未关闭 → `E_LEAK_SCAN_FAILED`。仅自测阶段允许预期探针命中;生产扫描任一命中即作废。**词源缺任一**(样本文件、key 的环境变量、端点环境变量)→ 失败。key 值取自与 runner **同一** `SecretSource`(`api_key_env` 变量或钥匙串,经同一端口取值),由启动进程持有直至扫描结束,不得先清除;扫描器取不到 → 失败。
+- 扫描结果是登记(§19.8)的必填项;未扫描 / 扫描未过的 run 不得登记为通过。
+
+### 19.7 密钥、产物与运行位置
+
+- **密钥只经环境变量或钥匙串**:沿用 §16.2(`E_ADAPTER_CREDENTIAL`;值只在发包瞬间的请求头)。新增:真跑批进程的 stdout / stderr 必须经 §19.6 扫描;错误对象不得携带请求头 / 请求体(沿用既有 S2 用例并加端到端见证)。
+- **产物不进工具仓库**:`data_dir`、缓存、报告、账本、题集 / 标准答案原文均在仓外(§1.3 规则 2 无豁免);PR / 状态文件只可引用**扫描通过后**的结论与计数(模型、版本、日期、预算用量、门槛判定),不得粘贴语料引文或模型输出原文。
+- **运行地点由 owner 裁定,契约不强制验证机**:无论本机还是验证机,密钥只能在**进程环境 / 钥匙串取值**中存在,不得写入 steps 文件、作业日志、`data_dir`、shell 历史、服务配置文件。把密钥送到验证机而不落盘,目前**未查到**经 cr-q 安全传递环境变量的机制(steps 文件会被写到目标机磁盘);方案与风险见计划(P8),**owner 点名方案并订正本条前不得真跑**。启动器(捕获 stdout / stderr 的外壳)在启动前对其捕获文件落点做与 `PathGuard` 同口径的预检,落点在工具仓库内 → 拒绝启动。
+
+### 19.8 登记(放行线 4)
+
+**证据矩阵(按 `kind` 分;缺任一 → 该 kind 零请求)**:`build` = `VerifiedCorpus` + `ApprovedEgress`(含 `OwnerGrant`)+ `BudgetApproval` + 质量前置证明 + 发送前最终正文扫描;`eval` = `build` 的全部 + 题集冻结(G8)+ `answer` 用途审批;`judge_quality` = 合成输入 + 审批(类别 `synthetic-judge-eval`,§16.13)+ **独立**预算确认 + 同样的发送前扫描与登记,**不要求**真语料锁与质量前置证明,verdict 用自己的 §16.6 阈值;`smoke` = 同 `judge_quality` 的独立授权与预算,至多 1 对,verdict 用「单次往返协议成功」判据,**smoke PASS 不能充当质量 PASS**。不允许 `skipQuality` 之类的开关,每个 kind 声明自己的证据集合。
+
+**登记以 attempt 为单位**:`attempt_start` 必须**成功落盘**才允许首个真请求;落盘失败 → 零请求(用例必有)。首个真请求发出**之前**先登记 `attempt_start`,结束后补终态(含中止、预算耗尽、扫描失败、崩溃失联——后者在补登缺失时按 `verdict: 'fail'` 计);「最差一次」(§19.5)取全部 attempt,不得因未完成而消失。每个 attempt 在仓外登记(规范 JSON,0600):`{run_id, kind: 'build'|'eval'|'judge_quality'|'smoke', model, adapter, wire_version, endpoint_origin_sha256, corpus_commit_sha, corpus_lock_sha256, eval_lock_sha256, prompt_versions, started_at, tokens_charged, budget_confirmed_ref, endpoint_facts(原样,含 unconfirmed), gates(逐项状态), verdict, leak_scan{verdict, surfaces[]}, superseded}`;不存 URL、凭据、语料引文。`verdict` 只按冻结门槛 + 泄露扫描 PASS 计算;任一缺 → `verdict: 'fail'`。
+
+### 19.9 前置缺口(必须先于真跑批落地;各自单独成段、先红后绿)
+
+| # | 缺口 | 说明 |
+|---|---|---|
+| P1 | **端点协议** | 网关编解码 `wire-gateway.ts` 当前只走聊天补全路径(`openai-chat-completions@2026-12`);owner 常用端点只经响应式接口(`/v1/responses`)可用,聊天补全路径会被拒。需**新增**一个编解码与新 `wire_version`(只增,不改旧版),经 `model.protocol ∈ {chat_completions, responses}` 选择(缺省 `chat_completions`,不改旧行为);字段与停止原因映射到实现段对官方文档核对,不在本节写字段名;须过同一份适配器契约套件 + §16.3 全部映射行 + T7 复跑,在回放桩上先红后绿 |
+| P2 | 评测真臂与 CLI | KW4 只有回放 / 确定性臂且无 `kw eval` CLI;需实现真模型臂、答题用途审批(§19.2 G6 新枚举 `answer`)、同模型账本证明(§19.5) |
+| P3 | 真语料导出 | `kw corpus-export`(§19.4)与 `REALCORPUS.lock.json` 校验 |
+| P4 | 真语料闸 | `assertRealCorpusGate`、`egress.real_corpus` 配置校验、X2 订正(§19.2) |
+| P5 | 泄露扫描器 | `kw leak-scan`(§19.6) |
+| P6 | 题集锁 v2 | `kw_eval_lock: 2`(§19.4) |
+| P7 | §16.6 真跑批报告 | `verifyQualityReport` PASS 的真网关报告(owner 点名端点后才能跑) |
+| P8 | 密钥送达方案 | §19.7;owner 点名 |
+
+### 19.10 落点、错误码与锚点(只增)
+
+- 分段:S5.0(P1 编解码)、S5.1(P3)、S5.2(P4 + P6)、S5.3(P2)、S5.4(P7,owner 授权后)、S5.5(P5)、S5.6(真跑批 + 登记)。S5.6 的前置 = 其它各段绿 + owner 逐项确认(白名单、题集、预算、密钥送达、`OwnerGrant`;端点四项事实**如实保留 `unconfirmed`**,这不是需要被「确认掉」的项)+ 验收方对 `OwnerGrant` 与公开可达记录的核对 + S5.5 先于任何真请求落地。**开跑前须先有五个反证**(任一缺则不开跑):伪造 / 自签 owner 授权不放行;派生正文(缓存、wiki 内容、上一轮模型输出)命中扫描则该笔不发送;陈旧或并发预算不超发;任何产物不能写入工具仓库;扫描 PASS 之后改一个字节不能发布。另有不随 run PASS 翻转的不变量:`status`、登记与报告里端点四项始终是 `unconfirmed`。
+- 错误码:`E_REAL_CORPUS_GATE{reason}`(3)、`E_REAL_BUDGET_UNCONFIRMED`(3)、`E_REAL_CORPUS_SCAN_HIT`(6)、`E_LEAK_SCAN_HIT`(3)、`E_LEAK_SCAN_FAILED`(3)。`E_EVAL_FREEZE` 新增 `reason`:`questions_unconfirmed`、`kind_empty`、`threshold_unset`。§0 `SECRET_NAME_EXEMPT` 精确名增 `eval_max_tokens`(见 §19.2)。
+- 锚点(变异表由验收方出):M-RC-SCOPE-PUBLIC-ONLY、M-RC-LOCK-PIN、M-RC-ROOT-OUTSIDE-TOOL-REPO、M-RC-FILES-EXACT、M-RC-WHITELIST-NAMED、M-RC-DENYSET、M-RC-SCAN-BLOCK、M-RC-BUDGET-BEFORE-CALL、M-RC-ORDER-ZERO-CONN、M-RC-FACTS-NOT-UPGRADED、M-EVAL-PROVENANCE、M-EVAL-KIND-EMPTY、M-EVAL-THRESHOLD-NULL、M-EVAL-SAME-MODEL-LEDGER、M-LEAK-CHANNEL-SEED、M-LEAK-SAMPLES-MISSING、M-LEAK-KEY-MEMORY-ONLY、M-LEAK-SCANNER-THROWS、M-RC-ATTESTATION-BOUND、M-RC-FACTS-CONSTANT、M-RC-SNAPSHOT-IDENTITY、M-RC-SINGLE-ROOT、M-RC-ESTIMATE-NO-TRANSPORT、M-RC-ATTEMPT-REGISTERED、M-LEAK-SEALED-DIGEST。见证落点:`test/real-corpus/`、`test/eval/`、`test/leak/`(随各段)。
+
+### 19.11 评审第 3 轮补强(只增,收紧 19.2 / 19.5 / 19.6 / 19.8 / 19.10;冲突处以本节为准)
+
+- **授权逐项绑定(H1)**:G1b 比较集合扩为 `OwnerGrant` 与已验证锁 / 白名单 / 题集锁 / 配置的**全部**共同字段:`repo_id`、`commit_sha`、`files_manifest_sha256`、`whitelist_sha256`(= 锁里 `whitelist` 规范 JSON 摘要)、`category`、`questions_sha256`、`eval_lock_sha256`(仅 eval)、`reachability_evidence_sha256`;任一不等 → 装配前拒,工厂调用 0。`public_attestation` 不再是独立内联对象,**只是 `OwnerGrant` 的引用**(配置里只放 grant 路径与带外摘要)。**绑定对象一变(白名单、文件、提交、题集、类别、可达记录)必须重出 grant 并重验**,不是整个 KW5 只验一次。验收方对 grant 的核对结论是**操作者不可自行提供的放行输入**(验收方出具的核对记录摘要,经带外钉住),缺 → 零连接;工具认的是该记录与 grant 的绑定,而不是操作者的口头声明(仍不能密码学证明 owner 身份,报告标「自报」)。
+- **发送端口只接受有出处的正文(H2)**:每次发送的应用层正文由「来源标签」组成,只允许 `{approved_corpus_chunk, frozen_question, controlled_template, derived_from(<授权链内的制品摘要>)}`;**来源不明 → 默认拒**(该笔零请求)。缓存条目、wiki 页、上一轮模型输出只有在其生成记录能追溯到同一 `OwnerGrant` + 同一 `VerifiedCorpus` 摘要时才算 `derived_from`。扫描零命中**不是**放行理由,只是必要条件。用途与可发内容分表:`extract / verify` 只发语料块与受控模板;`answer` 只发冻结题的**问题文本**与由授权链检索出的内容;**标准答案与判分引用不进入任何发往端点的请求**(含判分调用:判分侧独立重解析在本地完成,§18.3 沿用);任何新增发往端点的判分调用须先增补契约。
+- **按 kind 的运行计划与计费桶(H3)**:每个 kind 有各自的规范运行计划 JSON 与计费桶,**不共用一个摘要**:`build_plan`(语料锁、模型、提示、输出上限、重试;桶 `build`)、`eval_plan`(`build_plan` 摘要 + 题集锁 + 臂配置;桶 `eval_answer`,**判分调用若存在则单列桶 `eval_judge`**,不挂在答题桶下)、`quality_plan` / `smoke_plan`(合成对集、提示版本;各自桶)。`--estimate` 对 build 无题集可离线出 `build_plan`;eval 换题集 → `eval_plan` 摘要变 → 旧确认失效;smoke 不依赖真语料锁。额度以**审批身份**(`budget_confirmed` 的规范摘要)索引,存放在账本侧,复制文件或换进程不重置;两个进程争同一确认的额度,只够一次时只发出一次(含重试与崩溃恢复);桶余额不足以覆盖本笔 → 该笔零请求。§19.2 G9 里 `estimated tokens` 的键 `{extract, verify, curate, answer_wiki, answer_control, judge}` 按此分别归入各桶。
+- **封存的提交点与发布消费者(H4)**:发布端**只消费已封存的不可变字节**(打开封存目录内的文件,读一次、身份复核、与 `surface_manifest` 逐项相等),不再「核摘要后按路径重读」。活跃表面(账本、状态、作业日志、登记)与被封存快照**分离**:登记事件写在快照之外的追加式文件;`attempt_end` → 封存 → `seal.json` → **PASS 提交点** 为单向顺序,**PASS 记录本身不属被扫表面**(不触发重扫);任何其它活跃表面在封存后新增的字节,按追加范围重扫后才可并入下一次封存。反证用例:摘要复核后、发布器读取前替换 PR 草稿 → 被替换内容不得发布;封存后追加含探针的终态日志 → 不得宣告 PASS;无泄露的正常终态能完成且不陷入循环重扫。
+- **扫描面按运行地点分表(M1)**:本机运行:必扫 = `data_dir`、捕获的 stdout / stderr、日志、仓库工作树、PR 正文草稿;验证机 steps / 作业日志「不适用」当且仅当 `run_location === 'local'` 并写入登记;`run_location === 'remote'` 时缺 steps 或作业日志 → 失败。探针不得写入工具仓库(`PathGuard` 照管);**采集链自测必须走真实的 stdout / stderr 捕获路径**(关闭捕获 → 自测失败,即使探针目录里的标记被检出)。所有探针阶段工具仓库保持无新增产物(用例断言)。
+- **不得把 `unconfirmed` 聚合成通过(M2)**:登记 / 报告 / 状态 / 发布摘要里把 `public_exception_authorized`(owner 授权链是否闭合)、`endpoint_facts`(恒四个 `unconfirmed`)、`run_verdict`(门槛结果)作为**三个独立字段**,不提供「端点前置已满足」之类的聚合字段;机器可读输出同样遵守。反证:完全合格的真跑结果里,四项仍为 `unconfirmed`,且不存在任何表示端点事实已确认的聚合状态。
+- **捕获文件的安全打开(M3)**:启动器不是「预检后交给 shell 重开」:由启动器自己以独占创建(`O_EXCL`、0600、父目录身份复核)打开捕获文件并把描述符交给子进程;生产启动不启用 shell 跟踪(`xtrace`)、不回显环境、不输出原始诊断对象。「经 ssh 送密钥不落盘」是**待验证条件**(远端进程环境、shell 历史、远端日志逐项验),不是 ssh 的自带保证。反证:合成密钥触发启动失败、适配器异常、重试、中止,捕获文件 / 日志 / steps / 错误对象均无标记;预检后替换捕获路径祖先 → 启动拒绝且仓库零写入。
+- **首次真请求的两个入口(M4)**:题集冻结只约束 `eval` 类真请求;`smoke` / `judge_quality` 因输入是合成的不受其约束。但**密钥、输出隔离、发送前扫描、预算、登记、五个反证与 S5.5**对**任何** kind 的第一个真请求都是前置(含 smoke)。S5.5(扫描器)先于 S5.4 的任何真请求;S5.5 未就绪时持有效授权与预算运行 smoke,真实发送为 0;就绪后合成批次不等真题集,也不以自己的质量 PASS 为前提。
+- 新增锚点:M-RC-GRANT-ALLFIELDS、M-RC-SOURCE-TAGGED、M-RC-BUCKET-SEPARATE、M-RC-SEAL-IMMUTABLE-READ、M-LEAK-REAL-CAPTURE-PATH、M-RC-NO-AGGREGATE-FACTS、M-RC-CAPTURE-OEXCL。
