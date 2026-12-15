@@ -19,7 +19,8 @@ const ENTRY = 'src/rsi/assemble-worker.ts';
  * **D3d 迁移(W0-40;等价迁移 + 收紧,不放宽)**:D3d 起 `assemble-worker.ts` 静态 import 唯一的增长装配根 `assemble-growth.ts`(S3 / `runPersonalStep` / bootstrap / claim)。
  * 原有三条「闭包无增影响符号与模块」「类型闭包无增长授权」「C2 调用点收敛」改为在**切开增长装配根**(`virtual` 把它换成空模块)的闭包上断言——原严格语义不变:
  * 装配入口 / 其余装配根(`assemble-personal` 等)没有任何别的路径通往增影响汇点;另加「全闭包」一档(`FULL_*`):增影响符号只许出现在登记的文件里(增长装配根 + 各符号的定义 / 既有使用方),
- * `grantCanary` / `hasSinkPass` / `GROWTH_SINKS` 与 canary 写者模块仍然**整体禁入**,`openPersonalRepo({mode:'bootstrap'})` 只许出现在增长装配根。
+ * `openPersonalRepo({mode:'bootstrap'})` 只许出现在增长装配根。**D2 S1-c 订正(W0-43 第 22 条)**:授予汇点 `canary-writer.ts` / `growth-sinks.ts` 经授予子步进入闭包,`grantCanary` 等改为逐文件登记,
+ * `grantCanary` 的引用另由 AST 门精确到「`assemble-growth.ts` 的函数 `makeGrantSinkPort` 内一次调用」;`admission-write.ts`(`stepAdmission`)仍整体禁入。
  */
 const GROWTH_ROOT = 'src/rsi/assemble-growth.ts';
 const cutGrowth = (): Record<string, string> => ({ [GROWTH_ROOT]: 'export {};' });
@@ -125,6 +126,11 @@ describe('c_closure_has_no_growth_symbols', () => {
   });
 });
 
+const APPLY_BASE_SITES: readonly string[] =
+  CALL_SITES.applyEvent ??
+  (() => {
+    throw new Error('CALL_SITES.applyEvent 缺失(FULL 档不得静默降级)');
+  })();
 /** 全闭包一档:增影响符号 → 允许出现的文件(增长装配根 + 定义 / 既有使用方);空数组 = 整体禁入 */
 const FULL_SITES: Readonly<Record<string, readonly string[]>> = {
   ...CALL_SITES,
@@ -136,28 +142,42 @@ const FULL_SITES: Readonly<Record<string, readonly string[]>> = {
   evaluateGrowth: [
     'src/rsi/personal/growth/bootstrap-auth.ts',
     'src/rsi/personal/growth/claim.ts',
+    // W0-43 第 22 条 G1:授予铸造口(与 claim.ts 同口径,只读)
+    'src/rsi/personal/growth/grant-mint.ts',
     'src/rsi/personal/stage/growth.ts',
   ],
   requireGrowth: [
     'src/rsi/personal/growth/bootstrap-auth.ts',
     'src/rsi/personal/growth/claim.ts',
+    'src/rsi/personal/growth/grant-mint.ts',
+    // 提交前复核(S1-b)在汇点回调里消耗 pass;随汇点模块首次进闭包
+    'src/rsi/canary/growth-recheck.ts',
     'src/rsi/personal/stage/growth.ts',
   ],
   checkGrowthVeto: [
     'src/rsi/personal/growth/bootstrap-auth.ts',
     'src/rsi/personal/growth/claim.ts',
+    'src/rsi/personal/growth/grant-mint.ts',
+    'src/rsi/canary/growth-recheck.ts',
     'src/rsi/personal/stage/growth.ts',
   ],
-  // 整体禁入(全闭包里也不许出现):授予入口、汇点登记表
-  grantCanary: [],
-  hasSinkPass: [],
-  GROWTH_SINKS: [],
+  // W0-43 第 22 条 G1:授予汇点与它的 pass 校验首次进 worker 生产闭包。每项仍是「符号 → 允许文件」的逐文件表;
+  // `grantCanary` 在装配根里的**引用**不由本表判定(本表对它放行装配根只因 identHits 按文件计),精确到「文件:函数:一处调用」由下面的 AST 门 `grant_sink_only_referenced_from_makeGrantSinkPort` 判定。
+  grantCanary: ['src/rsi/canary/canary-writer.ts', GROWTH_ROOT],
+  hasSinkPass: ['src/rsi/canary/canary-writer.ts', 'src/rsi/canary/growth-sinks.ts'],
+  GROWTH_SINKS: ['src/rsi/canary/growth-sinks.ts'],
+  makeGrantPassMint: [GROWTH_ROOT, 'src/rsi/personal/growth/grant-mint.ts'],
+  runGrantStep: [GROWTH_ROOT, 'src/rsi/personal/growth/grant-step.ts'],
+  deployViaApply: [GROWTH_ROOT, 'src/rsi/personal/growth/grant-step.ts'],
+  makeGrantSinkPort: [GROWTH_ROOT],
+  makeGrowthRecheck: [GROWTH_ROOT, 'src/rsi/canary/growth-recheck.ts'],
+  // FULL 档独有:授予子步是 `applyEvent` 的第四个调用点(CALL_SITES 原样不动,cutGrowth 档不含它)
+  applyEvent: [...APPLY_BASE_SITES, 'src/rsi/personal/growth/grant-step.ts'],
 };
-const FULL_BANNED_MODULES = [
-  'src/rsi/canary/canary-writer.ts',
-  'src/rsi/canary/admission-write.ts',
-  'src/rsi/canary/growth-sinks.ts',
-].filter((f) => existsSync(path.join(ROOT, f)));
+// W0-43 第 22 条 G2:`canary-writer.ts`(汇点)与 `growth-sinks.ts`(它的传递依赖)移出整体禁入;`admission-write.ts`(`stepAdmission`)仍整体禁入
+const FULL_BANNED_MODULES = ['src/rsi/canary/admission-write.ts'].filter((f) =>
+  existsSync(path.join(ROOT, f)),
+);
 const fullViolations = (c: ReturnType<typeof closureOf>): string[] =>
   identHits(c, Object.keys(FULL_SITES)).filter((h) => {
     const i = h.lastIndexOf(':');
@@ -255,6 +275,229 @@ describe('D3d:全闭包(含增长装配根)的调用点收敛', () => {
       /['"][^'"\n]*assemble-growth(?:\.js)?['"]/.test(readTextSync(path.join(ROOT, f))),
     );
     expect(direct).toEqual([ENTRY]);
+  });
+});
+
+/**
+ * W0-43 第 22 条 G3:`grantCanary` 的引用精确到「文件:函数:一处调用」。输入 = 文件 → 源码;AST 扫描,注释 / 字符串不算。
+ *  - 引用 = 标识符 `grantCanary`(排除:`canary-writer.ts` 里的函数声明本身、`import { grantCanary }` 的说明符);
+ *  - 整个闭包里引用恰 1 处:`GROWTH_ROOT` 的函数声明 `makeGrantSinkPort`(箭头函数嵌套在内也算在内)里的一次调用表达式(被调用者);
+ *  - 说明符 `grantCanary` 只许在 `GROWTH_ROOT` 导入;禁别名(`grantCanary as x`);禁对 `canary-writer` 的命名空间导入与 `export *` 再导出(它们让引用无法按名追踪)。
+ */
+const GRANT_DEF_FILE = 'src/rsi/canary/canary-writer.ts';
+const GRANT_SINK_FN = 'makeGrantSinkPort';
+export function grantSinkViolations(sources: Readonly<Record<string, string>>): string[] {
+  const out: string[] = [];
+  const refs: string[] = [];
+  for (const [file, source] of Object.entries(sources)) {
+    const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+    const specOf = (n: ts.Node & { moduleSpecifier?: ts.Expression }): string =>
+      n.moduleSpecifier !== undefined && ts.isStringLiteralLike(n.moduleSpecifier)
+        ? n.moduleSpecifier.text
+        : '';
+    const isWriter = (spec: string): boolean => /(^|\/)canary-writer(\.js)?$/.test(spec);
+    const visit = (n: ts.Node): void => {
+      if (ts.isImportDeclaration(n)) {
+        const nb = n.importClause?.namedBindings;
+        if (nb !== undefined && ts.isNamespaceImport(nb) && isWriter(specOf(n))) {
+          out.push(`${file}:namespace_import`);
+        }
+        if (nb !== undefined && ts.isNamedImports(nb)) {
+          for (const el of nb.elements) {
+            // 说明符名可以是字符串字面量(`import { "grantCanary" as g }`):按 `.text` 比,不按带引号的源码文本
+            const orig = (el.propertyName as { text?: string } | undefined)?.text;
+            if (orig === 'grantCanary') out.push(`${file}:alias_import`);
+            else if (el.name.text === 'grantCanary' && file !== GROWTH_ROOT) {
+              out.push(`${file}:import_outside_root`);
+            }
+          }
+        }
+        return; // 说明符里的标识符不算「引用」(上面已按规则判过)
+      }
+      if (
+        ts.isExportDeclaration(n) &&
+        isWriter(specOf(n)) &&
+        (n.exportClause === undefined || ts.isNamespaceExport(n.exportClause))
+      ) {
+        out.push(`${file}:reexport_all`);
+      }
+      // 具名再导出(含字符串字面量说明符 `export { "grantCanary" } from …`):再导出让引用无法按名追踪
+      if (
+        ts.isExportDeclaration(n) &&
+        n.moduleSpecifier !== undefined &&
+        n.exportClause !== undefined &&
+        ts.isNamedExports(n.exportClause) &&
+        n.exportClause.elements.some(
+          (el) =>
+            ((el.propertyName as { text?: string } | undefined)?.text ?? el.name.text) ===
+            'grantCanary',
+        )
+      ) {
+        out.push(`${file}:reexport_named`);
+      }
+      if (ts.isIdentifier(n) && n.text === 'grantCanary') {
+        const p = n.parent;
+        const isDef = ts.isFunctionDeclaration(p) && p.name === n && file === GRANT_DEF_FILE;
+        if (!isDef) {
+          let fn = '-';
+          for (let a: ts.Node | undefined = n.parent; a !== undefined; a = a.parent) {
+            if (ts.isFunctionDeclaration(a) && a.name !== undefined) {
+              fn = a.name.text;
+              break;
+            }
+          }
+          refs.push(
+            `${file}:${fn}:${ts.isCallExpression(p) && p.expression === n ? 'call' : 'value'}`,
+          );
+        }
+      }
+      ts.forEachChild(n, visit);
+    };
+    visit(sf);
+  }
+  const want = `${GROWTH_ROOT}:${GRANT_SINK_FN}:call`;
+  for (const r of refs) if (r !== want) out.push(`bad_ref:${r}`);
+  if (refs.length !== 1) out.push(`ref_count:${refs.length}`);
+  return out.sort();
+}
+
+describe('W0-43 第 22 条 G3:grant_sink_only_referenced_from_grant_step(grantCanary 只被装配根的 makeGrantSinkPort 引用一次)', () => {
+  const sourcesOf = (c: ReturnType<typeof closureOf>): Record<string, string> =>
+    Object.fromEntries([...c.files].map((f) => [f, readTextSync(path.join(ROOT, f))]));
+
+  it('生产全闭包(运行时与类型两种口径):无违规;`stepAdmission` 零引用;`admission-write.ts` 不在闭包', () => {
+    for (const includeTypes of [false, true]) {
+      const c = closureOf([ENTRY], { includeTypes });
+      expect(c.files.has(GRANT_DEF_FILE), '自检:汇点模块确实在闭包里').toBe(true);
+      expect(grantSinkViolations(sourcesOf(c)), `includeTypes=${includeTypes}`).toEqual([]);
+      expect(identHits(c, ['stepAdmission']), `includeTypes=${includeTypes}`).toEqual([]);
+      // G2 补回(模块级精度):谁能 import 这两个已移出整体禁入的模块,逐文件钉死
+      const importers = (re: RegExp): string[] =>
+        Object.entries(sourcesOf(c))
+          .filter(([, src]) => re.test(src))
+          .map(([f]) => f)
+          .sort();
+      expect(
+        importers(/from\s+['"][^'"\n]*canary-writer(?:\.js)?['"]/),
+        'canary-writer 的导入方',
+      ).toEqual([GROWTH_ROOT]);
+      expect(
+        importers(/from\s+['"][^'"\n]*growth-sinks(?:\.js)?['"]/),
+        'growth-sinks 的导入方',
+      ).toEqual([GRANT_DEF_FILE]);
+    }
+  });
+
+  const DEF = 'export function grantCanary(): void {}';
+  const ROOT_OK = `import { grantCanary } from './canary/canary-writer.js';
+export function ${GRANT_SINK_FN}() { return () => grantCanary(); }`;
+  const ok = { [GRANT_DEF_FILE]: DEF, [GROWTH_ROOT]: ROOT_OK };
+
+  it('正向对照:基线虚拟集合无违规', () => {
+    expect(grantSinkViolations(ok)).toEqual([]);
+  });
+
+  const bad: [string, Record<string, string>, string][] = [
+    [
+      '另一文件引用并调用',
+      {
+        ...ok,
+        'src/rsi/probe-other.ts':
+          "import { grantCanary } from './canary/canary-writer.js';\nexport const f = () => grantCanary();",
+      },
+      'src/rsi/probe-other.ts:import_outside_root',
+    ],
+    [
+      '同函数第二处调用',
+      {
+        ...ok,
+        [GROWTH_ROOT]: `import { grantCanary } from './canary/canary-writer.js';
+export function ${GRANT_SINK_FN}() { grantCanary(); return () => grantCanary(); }`,
+      },
+      'ref_count:2',
+    ],
+    [
+      '放在别的函数里调用',
+      {
+        ...ok,
+        [GROWTH_ROOT]: `import { grantCanary } from './canary/canary-writer.js';
+export function makeOther() { return () => grantCanary(); }`,
+      },
+      `bad_ref:${GROWTH_ROOT}:makeOther:call`,
+    ],
+    [
+      '当值传递 / 别名赋值',
+      {
+        ...ok,
+        [GROWTH_ROOT]: `import { grantCanary } from './canary/canary-writer.js';
+export function ${GRANT_SINK_FN}() { const g = grantCanary; return g; }`,
+      },
+      `bad_ref:${GROWTH_ROOT}:${GRANT_SINK_FN}:value`,
+    ],
+    [
+      '导入别名(as)',
+      {
+        ...ok,
+        [GROWTH_ROOT]: `import { grantCanary as g } from './canary/canary-writer.js';
+export function ${GRANT_SINK_FN}() { return () => g(); }`,
+      },
+      `${GROWTH_ROOT}:alias_import`,
+    ],
+    [
+      '命名空间导入取值',
+      {
+        ...ok,
+        'src/rsi/probe-ns.ts':
+          "import * as w from './canary/canary-writer.js';\nexport const f = () => w.grantCanary();",
+      },
+      'src/rsi/probe-ns.ts:namespace_import',
+    ],
+    [
+      '字符串字面量说明符别名 import { "grantCanary" as g }',
+      {
+        ...ok,
+        'src/rsi/probe-str.ts':
+          'import { "grantCanary" as g } from \'./canary/canary-writer.js\';\nexport const f = () => g();',
+      },
+      'src/rsi/probe-str.ts:alias_import',
+    ],
+    [
+      '具名再导出 export { grantCanary } from(含字符串说明符)',
+      {
+        ...ok,
+        'src/rsi/probe-rn.ts': 'export { "grantCanary" } from \'./canary/canary-writer.js\';',
+      },
+      'src/rsi/probe-rn.ts:reexport_named',
+    ],
+    [
+      'export * 再导出',
+      { ...ok, 'src/rsi/probe-re.ts': "export * from './canary/canary-writer.js';" },
+      'src/rsi/probe-re.ts:reexport_all',
+    ],
+    [
+      '装配根里没有任何引用(门不是摆设:零引用也红)',
+      { ...ok, [GROWTH_ROOT]: `export function ${GRANT_SINK_FN}() { return 1; }` },
+      'ref_count:0',
+    ],
+    [
+      '汇点模块内部自调(定义文件里多一处引用)',
+      { ...ok, [GRANT_DEF_FILE]: `${DEF}\nexport const again = () => grantCanary();` },
+      `bad_ref:${GRANT_DEF_FILE}:-:call`,
+    ],
+  ];
+  for (const [name, srcs, expected] of bad) {
+    it(`正向对照:${name} → 报出 ${expected}`, () => {
+      expect(grantSinkViolations(srcs)).toContain(expected);
+    });
+  }
+
+  it('注释 / 字符串里的 grantCanary 不算引用', () => {
+    expect(
+      grantSinkViolations({
+        ...ok,
+        'src/rsi/probe-doc.ts': "// grantCanary()\nexport const s = 'grantCanary';",
+      }),
+    ).toEqual([]);
   });
 });
 
