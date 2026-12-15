@@ -1,5 +1,5 @@
 /**
- * 近似指纹算法草案 `rsi-near-v1`(设计稿 v4 §4;docs/contracts.md W0-28 条目草案)。**纯函数、确定性、无 I/O**。
+ * 近似指纹算法 `rsi-near-v1`(已冻结)(设计稿 v4 §4;docs/contracts.md W0-28 条目,冻结见 W0-50 占位)。**纯函数、确定性、无 I/O**。
  * 只依赖 `node:crypto`(语料工具经 resolve hook 直接加载本文件,所以不得 import 其它运行时模块)。
  *
  * 算法:
@@ -10,7 +10,7 @@
  *  5. 被否决内容的 `near_fp` = 全部哈希去重、升序后的**最小 64 个**(bottom-k 草图);
  *  6. 候选侧用**完整**哈希集合;`coverage = |near_fp ∩ 候选集合| / |near_fp|`(不对称),`≥ threshold` 视为命中;`near_fp = []` 只做精确匹配。
  * 它只是启发式防线:抓扩写与前后缀,抓不住改写。阈值是**显式参数**,本文件不读 `NEAR_ALGO.threshold`。
- * 待 W0-28 冻结:阈值;`\p{L}\p{N}` 与 NFKC 依赖运行时 Unicode 版本(跨 Node 版本的一致性须在冻结时钉住或改为显式表)。
+ * 已冻结(W0-50 占位):阈值见 `NEAR_ALGO`;`\p{L}\p{N}` 与 NFKC 依赖运行时 Unicode 版本,以跨版本 golden 向量钉住(`test/rsi/d3nf/near-unicode-golden.test.ts`)。
  */
 import { createHmac } from 'node:crypto';
 import type { NearAlgo, NearFpProducer } from './fp-ports.js';
@@ -24,11 +24,14 @@ const NEAR_DOMAIN = `${NEAR_VERSION}\u0000`;
 const SHINGLE_JOIN = '\u001f';
 const KEY_BYTES = 32;
 
-/** 草案常量:`frozen = false`;`threshold = 0.5` 只是草案值,由 D3-nf 依语料实测后冻结 */
+/**
+ * 冻结常量(D3-nf,契约 W0-50 占位):`frozen = true`;`threshold = 0.55` 由「合成 + 仓内语料」按契约第 2 条的选取规则得出(可行区间 [0.45, 0.65] 的中点),
+ * 启发式、不承诺改写拦截(W0-28 第 7 条)。阈值只在匹配时使用(账里存的草图与它无关),所以后续调整是版本 bump 而非账迁移。
+ */
 export const NEAR_ALGO: NearAlgo = Object.freeze({
   version: NEAR_VERSION,
-  frozen: false,
-  threshold: 0.5,
+  frozen: true,
+  threshold: 0.55,
 });
 
 export class NearFpKeyError extends Error {

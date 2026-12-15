@@ -31,6 +31,7 @@ import {
   selectFromTable,
   synthesizeCorpus,
   syntheticUnits,
+  thresholdTable,
   type SynthUnit,
 } from '../../tools/near-fp-synth.js';
 import { ROOT } from '../closure-util.js';
@@ -89,9 +90,19 @@ describe('生成器:确定性与口径', () => {
     expect(JSON.stringify(synthesizeCorpus(units(), { seed: SEED_SELECT + 1 }))).not.toBe(a);
   });
 
+  it('thresholdTable 快速路径与 evaluateCorpus 逐阈值一致(fp / 命中率 / 计数)', () => {
+    const cases = synthesizeCorpus(units(), { seed: SEED_SELECT }).inScope;
+    const fast = thresholdTable(cases, GRID);
+    const slow = evaluateCorpus(cases, { thresholds: GRID });
+    expect(fast.counts).toEqual(slow.counts);
+    expect(fast.table).toEqual(
+      slow.thresholds.map((s) => ({ t: s.threshold, fp: s.fp, hit: s.hitRate })),
+    );
+  });
+
   it('PRNG 固定向量(跨平台一致:只用整数运算)', () => {
     const r = makeRng(1);
-    expect([r.int(1000), r.int(1000), r.int(1000)]).toEqual([627, 213, 898]);
+    expect([r.int(1000), r.int(1000), r.int(1000)]).toEqual([627, 2, 527]);
   });
 
   it('用例 id 只含 kind 与序号(不含正文);每类 label 不少于 20 条;正例 kind 全覆盖', () => {

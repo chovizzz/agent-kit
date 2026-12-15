@@ -2,7 +2,7 @@
  * CAP-AS(0→1 前置 P2;契约 W0-47 占位号):`audit_sweep` / `recovery_scan` 两键翻真的验收。
  *
  * 能力表是手写布尔,所以「翻真」的证据不是表,而是:
- *  A 表与契约集合一致且两键为真,相位提升缺口里不再含它们(其余未接线键仍缺);
+ *  A 表与契约集合一致且两键为真,相位提升缺口里不再含它们(D3-nf 起缺口为空);
  *  B 装配形状(静态,带负例):worker 的 `auditSweep` 适配器 = `audit_append` 写适配器 + 纯读读口 `k.pure.readAll()` 一次 + `sweepDerivedAudits`;`BothPorts` 注入它;
  *  C worker 路(真 `assembleWorkerStage`(ED1 世界,仅 phase / wired 两个测试缝)+ 真存储核 + 真私有仓库,调用计数用 `vi.mock` 包住 `sweepDerivedAudits` / `appender`,委托真实现):
  *    每轮恰调扫描 1 次;种「提交后审计没落」的权威记录(含回滚补做同键行、创建待办、保护标记记录)→ 每个转移键恰一行且内容 = 权威派生行;
@@ -160,14 +160,15 @@ describe('CAP-AS A:两键在表与契约集合里为真,缺口里不再含它们
     expect([...wiredFromTable()].sort()).toEqual([...RSI_PRODUCTION_WIRED_CAPS].sort());
   });
 
-  it('capas_phase_gap_excludes_two_but_keeps_unwired:相位提升缺口不含两键;其余未接线键仍缺(提相位 PR 仍必红)', () => {
+  it('capas_phase_gap_excludes_two_and_is_empty_after_nf:相位提升缺口不含两键;D3-nf(W0-50 占位)后缺口为空,剥离任一未接线例子键后缺口恰为它', () => {
     const missing = missingPhaseCaps(1);
     for (const k of TWO) expect(missing, k).not.toContain(k);
-    // CAP-GS(W0-48 占位)起 `growth_storage_guard` 已真接线(见 `store/capgs-wiring.test.ts`),仍假的只剩 `near_fp_producer`
-    for (const k of ['near_fp_producer'] as const) {
-      expect(missing, k).toContain(k);
-      expect(PRODUCTION_CAPABILITY_TABLE[k], k).toBe(false);
-    }
+    // D3-nf(W0-50 占位):`near_fp_producer` 是最后一个未接线键,翻真后缺口为空(不改成空循环:精确相等 + 剥离后的正向对照)
+    expect(missing).toEqual([]);
+    expect(PRODUCTION_CAPABILITY_TABLE.near_fp_producer).toBe(true);
+    const stripped = new Set<string>(RSI_PRODUCTION_WIRED_CAPS);
+    stripped.delete('near_fp_producer');
+    expect(missingPhaseCaps(1, stripped)).toEqual(['near_fp_producer']);
   });
 });
 

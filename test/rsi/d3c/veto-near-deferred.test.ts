@@ -1,6 +1,6 @@
 /**
  * D3c / D3d 订正:**生产装配的实际行为**——经**未包装**的真装配(`assembleWriteAdapters` → `legacyKeyedEffects`)+ 真命令(`runAutoFamily` + `makeWriteHandlers`)+ 真私有 git 仓库 + 真存储核。
- * D3d(W0-40 第 10 条)起装配文件**传** `near`(`assemble-near.ts` 的 `makeNearSourceFor`,两处装配点共用;生产不传 `algo`,`NEAR_ALGO.frozen = false` ⇒ 能力恒 `algo_unfrozen` ⇒ 含黑名单的批次恒 `deferred`)。
+ * D3d(W0-40 第 10 条)起装配文件**传** `near`(`assemble-near.ts` 的 `makeNearSourceFor`,两处装配点共用;生产不传 `algo`;D3-nf(W0-50 占位)起 `NEAR_ALGO.frozen = true`,本文件世界里没有 `fp.key` / HEAD 原子文件 ⇒ 能力 `key_unavailable` 或读 HEAD 不到 ⇒ 含黑名单的批次仍 `deferred`,断言不变)。
  * D3c 当时的缺省(`near` 未注入 = 一律 deferred)由 `legacyKeyedEffects` 自身保证,另见 `d3c/effects-adapter-near.test.ts`;本文件的行为不变,只是原因从「未接线」变成「算法未冻结」。
  * `asm/b-commands-real.test.ts` 在测试侧**替换**适配器的 `near` 为 `READY_EMPTY`(验落账链路);本文件不替换,证明生产装配当前的行为:
  *  - `veto_command_near_deferred_exits_1_unlanded`:终态候选上的用户否决 → 黑名单 deferred → 退 1 + 「否决未落地」信息行,账文件不被创建(零写入),**不升到 3**(层记录不是待对账),

@@ -338,7 +338,7 @@ describe('D3c 架构门', () => {
     }
   });
 
-  it('不置真任何能力键:生产能力表为真的键恰为 taint_scan / worker_safety_skeleton 加 D3b 的 gitdir_tight / gitpath_wired、D3a 的 purge_personal_rewrite(near_fp_producer 仍假)', () => {
+  it('不置真任何能力键:生产能力表为真的键恰为 taint_scan / worker_safety_skeleton 加 D3b 的 gitdir_tight / gitpath_wired、D3a 的 purge_personal_rewrite;D3-nf(W0-50 占位)起 near_fp_producer 也为真', () => {
     expect(
       Object.entries(PRODUCTION_CAPABILITY_TABLE)
         .filter(([, v]) => v)
@@ -360,13 +360,15 @@ describe('D3c 架构门', () => {
       'growth_storage_guard',
       'ledger_consume_g4',
       'ledger_consume_ingest',
+      // D3-nf(W0-50 占位):近似指纹算法冻结,两处装配点注入产生方(`d3nf/near-freeze-e2e.test.ts`)
+      'near_fp_producer',
       'purge_personal_rewrite',
       'recovery_scan',
       'seal_stamp_all_producers',
       'taint_scan',
       'worker_safety_skeleton',
     ]);
-    expect(PRODUCTION_CAPABILITY_TABLE.near_fp_producer).toBe(false);
+    expect(PRODUCTION_CAPABILITY_TABLE.near_fp_producer).toBe(true);
   });
 });
 

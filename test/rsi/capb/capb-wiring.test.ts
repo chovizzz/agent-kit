@@ -2,7 +2,7 @@
  * CAP-B(0→1 前置 P1;契约 W0-46 占位号):`effects_ledger_write` / `audit_appender` / `audit_compaction` 三键翻真的验收。
  *
  * 能力表是手写布尔,所以「翻真」的证据不是表,而是:
- *  A 表与契约集合一致且三键为真,相位提升的缺口里不再含它们(其余未接线键仍缺);
+ *  A 表与契约集合一致且三键为真,相位提升的缺口里不再含它们(D3-nf 起缺口为空);
  *  B 两处生产装配点(worker 的 `assemble-personal.ts` / 命令的 `assemble-write.ts`)的 `assembleRsiStore({...})` 都带 `reconcile`(水位线之下 replay 的权威事件取回),
  *    且它的读口形状是纯读读口(`personalRepoPureReader`);这里只是「注入形状」的静态检查(不跟踪绑定,不证明同一对象),真实语义由 C / D 的运行时用例证明;
  *    缺省 = `sealed_unknown_event` 的那条缝不再留在生产里(有负例:不带 reconcile / 带非纯读读口的调用块被判红);
@@ -294,14 +294,15 @@ describe('CAP-B A:三键在表与契约集合里为真,缺口里不再含它们'
     expect([...wiredFromTable()].sort()).toEqual([...RSI_PRODUCTION_WIRED_CAPS].sort());
   });
 
-  it('capb_phase_gap_excludes_three_but_keeps_unwired:相位提升缺口不含三键;仍含未接线的键(提相位 PR 仍必红)', () => {
+  it('capb_phase_gap_excludes_three_and_is_empty_after_nf:相位提升缺口不含三键;D3-nf(W0-50 占位)后缺口为空,剥离 near_fp_producer 后缺口恰为它', () => {
     const missing = missingPhaseCaps(1);
     for (const k of THREE) expect(missing, k).not.toContain(k);
-    // CAP-AS(W0-47 占位)起 `audit_sweep` / `recovery_scan` 已真接线(见 `capas/capas-wiring.test.ts`),不再在缺口里
-    for (const k of ['near_fp_producer'] as const) {
-      expect(missing, k).toContain(k);
-      expect(PRODUCTION_CAPABILITY_TABLE[k], k).toBe(false);
-    }
+    // D3-nf(W0-50 占位):最后一个未接线键翻真,缺口为空(精确相等 + 剥离后的正向对照,不改成空循环)
+    expect(missing).toEqual([]);
+    expect(PRODUCTION_CAPABILITY_TABLE.near_fp_producer).toBe(true);
+    const stripped = new Set<string>(RSI_PRODUCTION_WIRED_CAPS);
+    stripped.delete('near_fp_producer');
+    expect(missingPhaseCaps(1, stripped)).toEqual(['near_fp_producer']);
   });
 });
 

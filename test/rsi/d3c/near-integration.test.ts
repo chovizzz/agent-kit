@@ -1,6 +1,6 @@
 /**
  * D3c 集成:真 `RsiStore`(内存 `StoreFs`)+ 真 `legacyKeyedEffects` + 真 `makeNearFpSource` + 真能力判定 + 真 `recoverTerminalEffects`。
- * 能力的「冻结」靠测试缝(可变的 algo 对象,`NEAR_ALGO.frozen` 仍是 false,不翻)。
+ * 能力的「冻结」靠测试缝(可变的 algo 对象,`NEAR_ALGO.frozen` 自 D3-nf(W0-50 占位)起为 true;未冻结分支只经本文件的显式 algo 缝演练)。
  * 覆盖:`algo_unfrozen_veto_revokes_but_defers_near_effects`(账零写)、`no_blacklist_item_before_near_capability`、
  * `freeze_after_draft_never_causes_key_conflict_or_silent_legacy_item`(冻结后同键落地带真 near_fp,不是 `[]`,不 key_conflict)、
  * `near_fp_unreadable_defers_not_empty`、`recoverTerminalEffects` 两遍(终态批次 / `rolling_back ∧ vetoed` 的 E1)在能力 ready 后重算再落、重复恢复幂等。

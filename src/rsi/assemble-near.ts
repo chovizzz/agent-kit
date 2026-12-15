@@ -1,7 +1,7 @@
 /**
  * D3d(W0-40第 10 条):否决批次 `near_fp` 来源的**唯一构造点** `makeNearSourceFor`。两处生产装配(`assemble-write.ts` 与 `assemble-personal.ts` 的 `legacyKeyedEffects` 调用点)
  * 都经它取 `near`(AST 门 `near_wired_both_assembly_points` 钉住「每个生产调用点都传 `near`、且来自本函数」)。
- *  - 能力 = `makeNearFpCapabilitySource({producer, fpKey})`:每次 `forVeto` 取一次快照;`NEAR_ALGO.frozen = false` 期间恒 `algo_unfrozen` → 含黑名单的批次照旧 `deferred`(行为不变);
+ *  - 能力 = `makeNearFpCapabilitySource({producer, fpKey})`:每次 `forVeto` 取一次快照;D3-nf(W0-50 占位)起 `NEAR_ALGO.frozen = true`,key / HEAD 原子文件就绪时 `ready{near}`,否则按原因 `deferred`(此前恒 `algo_unfrozen`);
  *  - `fp.key` 在每次 `forVeto` 内**现读一次**,只在该次调用期间存在于闭包里(调用结束清空),产生方用它算近似指纹;读不到 / 非 `ok` → 能力判定为 `key_unavailable`(`deferred`);
  *  - `headAtoms` = 私有仓库 HEAD 里候选原子文件(受限只读 git;`gitPath` 解析不到 = 未装配 → 读 `unreadable` → `deferred(head_unreadable)`,绝不当作「无文件」);
  *  - **生产调用不传 `algo`**(没有生产测试缝):`algo` 只给直接构造本工厂的测试用(演练「冻结后否决落地恢复」),两个生产装配点不传;

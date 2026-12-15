@@ -24,10 +24,13 @@
  */
 import {
   NEAR_MAX_INPUT_CHARS,
+  nearCoverage,
+  nearHashSet,
   nearShingles,
+  nearSketch,
   nearTokens,
 } from '../../src/rsi/personal/fp/near-algo.js';
-import { evaluateCorpus, type CorpusCase } from './near-fp-corpus.js';
+import { CORPUS_KEYS, type CorpusCase } from './near-fp-corpus.js';
 import { SYNTHETIC_ATOMS } from './near-fp-synth-units.js';
 
 // ---------------------------------------------------------------------------
@@ -503,10 +506,53 @@ export function selectFromTable(
   return { tLo, tHi, threshold };
 }
 
+/**
+ * 阈值表的快速路径(与 `evaluateCorpus` 同口径:每把评估密钥各算一遍覆盖率,`fp` 取最坏密钥的误中数,`hit` 取最坏密钥的命中率;`coverage ≥ t` 即命中):
+ * 每个用例每把密钥只算一次覆盖率,再对所有阈值计数,并按文本缓存草图 / 哈希集合。等价性由 `near-freeze-rule.test.ts` 与 `evaluateCorpus` 逐项对照。
+ */
+export function thresholdTable(
+  cases: readonly CorpusCase[],
+  thresholds: readonly number[],
+): {
+  table: { t: number; fp: number; hit: number | null }[];
+  counts: { match: number; nomatch: number };
+} {
+  const usable = cases.filter((c) => nearShingles(c.vetoed).length > 0);
+  const nMatch = usable.filter((c) => c.label === 'match').length;
+  const rowsByKey = CORPUS_KEYS.map((key) => {
+    const sk = new Map<string, string[]>();
+    const hs = new Map<string, ReadonlySet<string>>();
+    return usable.map((c) => {
+      let s = sk.get(c.vetoed);
+      if (s === undefined) sk.set(c.vetoed, (s = nearSketch(key, c.vetoed)));
+      let h = hs.get(c.candidate);
+      if (h === undefined) hs.set(c.candidate, (h = nearHashSet(key, c.candidate)));
+      return { label: c.label, cov: nearCoverage(s, h) as number };
+    });
+  });
+  const table = thresholds.map((t) => {
+    let fp = 0;
+    let tp = Number.POSITIVE_INFINITY;
+    for (const rows of rowsByKey) {
+      let kFp = 0;
+      let kTp = 0;
+      for (const r of rows) {
+        if (r.cov >= t) {
+          if (r.label === 'match') kTp++;
+          else kFp++;
+        }
+      }
+      fp = Math.max(fp, kFp);
+      tp = Math.min(tp, kTp);
+    }
+    return { t, fp, hit: nMatch === 0 ? null : tp / nMatch };
+  });
+  return { table, counts: { match: nMatch, nomatch: usable.length - nMatch } };
+}
+
 export function chooseThreshold(inScope: readonly CorpusCase[]): Selection {
-  const r = evaluateCorpus(inScope, { thresholds: GRID });
-  const table = r.thresholds.map((s) => ({ t: s.threshold, fp: s.fp, hit: s.hitRate }));
-  return { ...selectFromTable(table), table, counts: r.counts };
+  const { table, counts } = thresholdTable(inScope, GRID);
+  return { ...selectFromTable(table), table, counts };
 }
 
 /** 种子(契约 W0-50 第 2 条):S0 定值;S1–S4 只做留出验证,不调参 */
@@ -518,7 +564,6 @@ export function scoreAt(
   inScope: readonly CorpusCase[],
   t: number,
 ): { fp: number; hit: number | null } {
-  const r = evaluateCorpus(inScope, { thresholds: [t] });
-  const s = r.thresholds[0] as { fp: number; hitRate: number | null };
-  return { fp: s.fp, hit: s.hitRate };
+  const s = thresholdTable(inScope, [t]).table[0] as { fp: number; hit: number | null };
+  return { fp: s.fp, hit: s.hit };
 }

@@ -53,6 +53,7 @@ describe('RSI_PHASE_REQUIRES(相位 → 必备能力)', () => {
       'growth_storage_guard',
       'ledger_consume_g4',
       'ledger_consume_ingest',
+      'near_fp_producer',
       'purge_personal_rewrite',
       'recovery_scan',
       'seal_stamp_all_producers',
@@ -66,7 +67,10 @@ describe('RSI_PHASE_REQUIRES(相位 → 必备能力)', () => {
   });
 
   it('phase_raise_blocked_without_near_fp_producer:相位提到 V1a 而生产装配未注入能力 → 缺 near_fp_producer 等,assertPhaseCaps 抛 PhaseCapsMissingError', () => {
-    const missing = missingPhaseCaps(V1A);
+    // D3-nf(W0-50 占位):生产集合已含 `near_fp_producer`(能力缺口为空,见下一条);本用例改以「剥离该键的生产集合」演练同一阻断(断言形状不变,缺口恰为被剥离的键)
+    const stripped = new Set<string>(RSI_PRODUCTION_WIRED_CAPS);
+    stripped.delete('near_fp_producer');
+    const missing = missingPhaseCaps(V1A, stripped);
     expect(missing).toContain('near_fp_producer');
     // CAP-B:`effects_ledger_write` 等三键已真接线、不再缺;CAP-AS:`audit_sweep` / `recovery_scan` 同样已真接线;CAP-GS(W0-48 占位):`growth_storage_guard` / `seal_stamp_all_producers` 同样已真接线(缺口集合的精确相等断言保留在下方,不放宽)
     for (const k of [
@@ -81,15 +85,23 @@ describe('RSI_PHASE_REQUIRES(相位 → 必备能力)', () => {
       expect(missing).not.toContain(k);
     }
     // 已交付的两项(worker_safety_skeleton / taint_scan)不再缺;其余全缺
-    expect(missing).toEqual(RSI_ASSEMBLY_CAPS.filter((c) => !RSI_PRODUCTION_WIRED_CAPS.has(c)));
+    expect(missing).toEqual(RSI_ASSEMBLY_CAPS.filter((c) => !stripped.has(c)));
+    expect(missing).toEqual(['near_fp_producer']);
     try {
-      assertPhaseCaps(V1A);
+      assertPhaseCaps(V1A, stripped);
       throw new Error('expected throw');
     } catch (e) {
       expect(e).toBeInstanceOf(PhaseCapsMissingError);
       expect((e as PhaseCapsMissingError).code).toBe('RSI_PHASE_CAPS_MISSING');
       expect((e as PhaseCapsMissingError).missing).toContain('near_fp_producer');
     }
+  });
+
+  it('phase_gap_empty_after_near_fp_producer:生产集合下相位提到 V1a 的能力缺口为空、assertPhaseCaps 不抛;相位常量仍 0(提相位的门不在能力闸)', () => {
+    expect(RSI_AUTO_PHASE).toBe(0);
+    expect(missingPhaseCaps(V1A)).toEqual([]);
+    expect(() => assertPhaseCaps(V1A)).not.toThrow();
+    expect(RSI_PRODUCTION_WIRED_CAPS.has('near_fp_producer')).toBe(true);
   });
 
   it('能力齐全才放行;只缺 near_fp_producer 时缺口恰为它(正向对照);更高相位累计同一要求', () => {
@@ -107,6 +119,8 @@ describe('RSI_PHASE_REQUIRES(相位 → 必备能力)', () => {
       expect(missingPhaseCaps(bad)).toEqual(
         RSI_ASSEMBLY_CAPS.filter((c) => !RSI_PRODUCTION_WIRED_CAPS.has(c)),
       );
+      // 生产集合齐全后上面的比较两侧都是空,不再能说明「越界 = 要求全部」:显式用空集合再钉一次(不放宽)
+      expect(missingPhaseCaps(bad, new Set())).toEqual([...RSI_ASSEMBLY_CAPS]);
     }
   });
 });
