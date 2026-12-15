@@ -115,14 +115,23 @@ jobs:
       # D-AU3(contracts §19.9.1):对**实际待发布的 tgz**做发布前门禁——tar header 里 dist/cli.js 的原始 mode 恰为 0755、
       # 安装器的 checkPackage / staticSmoke 通过、解包后 `node dist/cli.js --version` 等于 tag 版本。任一不过即失败,不发布。
       # 下一步 `npm publish` 发布的就是这里检查过的同一个文件(不再让 publish 自己重新 pack)。
+      # W0-44 起同一脚本还做相位闸(G5:dist/ 里恰一个相位哨兵、值合法且不为 1;哨兵 ≥ 2 再核运行期)与摘要绑定(G6:pack 后先算 sha256,门禁核对,发布前再复核)。
       - name: Pack and gate the release tarball
         run: |
           PACK_DIR="$(mktemp -d "${RUNNER_TEMP}/pack.XXXXXX")"
           npm pack --ignore-scripts --pack-destination "$PACK_DIR"
           TGZ="$(ls "$PACK_DIR"/*.tgz)"
           test "$(ls "$PACK_DIR"/*.tgz | wc -l)" -eq 1
-          node scripts/check-release-tgz.mjs "$TGZ" --tag "${GITHUB_REF_NAME}"
+          DIGEST="$(node scripts/tgz-digest.mjs print "$TGZ")"
+          test "${#DIGEST}" -eq 64
+          node scripts/check-release-tgz.mjs "$TGZ" --tag "${GITHUB_REF_NAME}" --sha256 "$DIGEST"
           echo "RELEASE_TGZ=$TGZ" >> "$GITHUB_ENV"
+          echo "RELEASE_TGZ_SHA256=$DIGEST" >> "$GITHUB_ENV"
+
+      # W0-44 G6:发布前对同一路径的字节复核摘要(检查之后、发布之前文件被替换 → 拒)。边界:不声称消除复核与 `npm publish` 打开文件之间的窗口。
+      # 摘要变量为空 / 未设置同样失败(未提供 = 拒)。`npm publish` 仍是最后一步、只有一条命令、只用 $RELEASE_TGZ。
+      - name: Re-verify tarball digest before publish
+        run: node scripts/tgz-digest.mjs verify "$RELEASE_TGZ" "$RELEASE_TGZ_SHA256"
 
       - name: Publish to npm
         # 预发布版本(带 -rc/-next 等后缀)只进 rc 标签,绝不进 latest;发布的是上一步检查过的那个 tgz

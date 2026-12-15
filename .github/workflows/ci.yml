@@ -43,6 +43,22 @@ jobs:
       - name: Release freeze keeps version at 0.1.0
         run: node scripts/check-freeze-version.mjs
 
+      # W0-44:一 PR 一级(相位常量差值 ∈ {0,+1};+1 的 PR 只许改常量行与 test/、docs/)。需要全历史(上面的 fetch-depth: 0),浅克隆 / 基线缺失一律失败。
+      # 比较基线是事件给出的不可变提交 sha(不用可变的 origin/main):pull_request 取 base.sha,push 取 before;
+      # 全零(首次 push / 新分支)、缺失、非 HEAD 祖先、未预期的事件一律失败(稳定码 PHASE_STEP_*),不默认放行。CI 里不得无参调用该脚本。
+      - name: Phase step (one level per PR)
+        env:
+          PHASE_STEP_EVENT: ${{ github.event_name }}
+          PHASE_STEP_PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PHASE_STEP_PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          case "$PHASE_STEP_EVENT" in
+            pull_request) BASE_SHA="$PHASE_STEP_PR_BASE" ;;
+            push) BASE_SHA="$PHASE_STEP_PUSH_BEFORE" ;;
+            *) echo "PHASE_STEP_BASE_UNRESOLVED: 未预期的事件 ${PHASE_STEP_EVENT}" >&2; exit 1 ;;
+          esac
+          node scripts/check-phase-step.mjs --base "$BASE_SHA"
+
       - name: Typecheck
         run: pnpm run typecheck
 

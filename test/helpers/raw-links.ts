@@ -22,3 +22,12 @@ export async function rawLink(existing: string, newPath: string): Promise<void> 
 export async function rawUnlink(target: string): Promise<void> {
   await fsp.unlink(abs(target));
 }
+
+/**
+ * 在临时目录里建符号链接,目标可以在写入根之外(safe-fs.symlink 要求目标也在写入根内)。
+ * 用途:发布门禁测试的「假构建根」把只读的 tsc 构建产物链进临时根(裸模块解析要沿真实路径找到仓库的 node_modules)。
+ * 链接位置必须是绝对路径;只建链接,不写内容。
+ */
+export async function rawSymlink(target: string, linkPath: string): Promise<void> {
+  await fsp.symlink(abs(target), abs(linkPath));
+}
