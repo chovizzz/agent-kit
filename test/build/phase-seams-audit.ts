@@ -130,11 +130,18 @@ export function entrySignatures(
   return out.sort();
 }
 
-/** 去掉括号包裹 */
+/** 去掉括号 / `as` / `satisfies` / 非空断言包裹(这些包裹不改变值,别让对象字面量躲在后面逃过摘要) */
 function unparen(e: ts.Expression): ts.Expression {
   let x = e;
-  while (ts.isParenthesizedExpression(x)) x = x.expression;
-  return x;
+  for (;;) {
+    if (ts.isParenthesizedExpression(x) || ts.isAsExpression(x) || ts.isSatisfiesExpression(x)) {
+      x = x.expression;
+    } else if (ts.isNonNullExpression(x)) {
+      x = x.expression;
+    } else {
+      return x;
+    }
+  }
 }
 
 /**
@@ -235,9 +242,10 @@ export function entryUses(sources: Sources, entries: readonly string[]): EntryUs
       if (ts.isPropertyAccessExpression(p) && p.name === n) callee = p;
       const call = callee.parent;
       if (ts.isCallExpression(call) && call.expression === callee) {
-        const args = call.arguments.map((a) =>
-          ts.isObjectLiteralExpression(a) ? summarizeObject(a, sf) : squash(a.getText(sf)),
-        );
+        const args = call.arguments.map((a) => {
+          const u = unparen(a);
+          return ts.isObjectLiteralExpression(u) ? summarizeObject(u, sf) : squash(a.getText(sf));
+        });
         sites.push({ key: `${rel}#${name}(${args.join(', ')})`, fn: name, args });
         return;
       }

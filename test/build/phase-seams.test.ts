@@ -11,7 +11,8 @@
  * 局限见 phase-seams-audit.ts 头注:这是名字 + 类型启发式与调用点登记,不是数据流证明。
  */
 import * as path from 'node:path';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { SLOW_TEST_TIMEOUT_MS } from '../../vitest.config.js';
 import { readDir, readText } from '../../src/io/read-fs.js';
 import { REPO_ROOT } from '../helpers/tmp.js';
 import {
@@ -25,6 +26,8 @@ import {
   supplyViolations,
   type Sources,
 } from './phase-seams-audit.js';
+
+vi.setConfig({ testTimeout: SLOW_TEST_TIMEOUT_MS });
 
 /** 相位闸入口函数:生产路径经它们进入(见头注);新增入口须登记并说明 */
 const ENTRY_FNS = [
