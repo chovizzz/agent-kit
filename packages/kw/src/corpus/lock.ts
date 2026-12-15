@@ -47,10 +47,10 @@ const gate = (reason: string, extra: Record<string, string> = {}): KwError =>
   new KwError('E_REAL_CORPUS_GATE', { reason, ...extra });
 
 export const isCommitSha = (s: unknown): s is string => typeof s === 'string' && HEX40.test(s);
-const isRepoId = (s: unknown): s is string => typeof s === 'string' && REPO_ID.test(s);
-const isCategory = (s: unknown): s is string => typeof s === 'string' && CATEGORY.test(s);
+export const isRepoId = (s: unknown): s is string => typeof s === 'string' && REPO_ID.test(s);
+export const isCategory = (s: unknown): s is string => typeof s === 'string' && CATEGORY.test(s);
 /** owner 点名的标签:非空、已修剪、≤ 128、无控制字符(Unicode Cc)。 */
-const isLabel = (s: unknown): s is string =>
+export const isLabel = (s: unknown): s is string =>
   typeof s === 'string' && s.length > 0 && s.length <= 128 && s === s.trim() && !/\p{Cc}/u.test(s); // Unicode Cc:C0、DEL 与 C1(含 U+0085)
 
 /** 导出入参的形状(导出前、读任何对象前调用)。 */

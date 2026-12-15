@@ -159,3 +159,22 @@ export function verifyQualityReport(
   }
   return reasons.length === 0 ? { ok: true } : { ok: false, reasons };
 }
+
+/**
+ * 判定器身份(CONTRACT §19.5,S5.2):质量 PASS 必须绑定**当前**判定器,不是只绑对集与提示词。
+ * 报告里 `{adapter, model, wire_version, endpoint_origin_sha256}` 逐项等于本次运行的身份;只换协议(`wire_version` 变)、
+ * 换模型或换端点,旧 PASS 不可复用。返回不一致的字段名(空 = 全部相等);报告形状已由 `verifyQualityReport` 核过。
+ */
+export type JudgerIdentity = {
+  adapter: string;
+  model: string;
+  wire_version: string;
+  endpoint_origin_sha256: string;
+};
+export function qualityIdentityMismatch(report: unknown, id: JudgerIdentity): string[] {
+  if (!isObj(report)) return ['shape'];
+  // MUTATION-ANCHOR: M-QG-IDENTITY-BOUND(漏比任一身份字段 -> 只换协议 / 模型 / 端点的旧 PASS 被复用)
+  return (['adapter', 'model', 'wire_version', 'endpoint_origin_sha256'] as const).filter(
+    (k) => report[k] !== id[k],
+  );
+}

@@ -36,7 +36,7 @@ export type World = {
 
 export function baseConfig(): ValidatedConfig {
   return {
-    kw_contract: 2,
+    kw_contract: 3,
     version: 2,
     project: {
       name: 'demo',

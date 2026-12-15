@@ -30,7 +30,7 @@ export async function loadConfig(
     throw new KwError('E_CONFIG', { path: 'config', reason: 'unreadable' });
   }
   if (bytes === null) throw new KwError('E_CONFIG', { path: 'config', reason: 'not_found' });
-  return validateConfig(new TextDecoder().decode(bytes), {
+  const cfg = await validateConfig(new TextDecoder().decode(bytes), {
     fs: host.fs,
     configDir: abs.slice(0, abs.lastIndexOf('/')) || '/',
     homeDir: host.homeDir,
@@ -38,6 +38,12 @@ export async function loadConfig(
     uid: host.uid,
     now: host.clock.now(),
   });
+  // KW5 S5.2(§19.14):带 `egress.real_corpus` 块的 real 配置能通过**配置校验**,但任何命令入口在 S5.3 接上
+  // 「闸通过物 -> 装配」之前一律拒绝(恒拒,不取缺省):闸需要的带外摘要 / 凭据 / 预算端口 CLI 尚未提供。
+  // MUTATION-ANCHOR: M-RC-CLI-DENY-REAL(删掉本行 -> real 配置流进 build / mcp / eval-judge)
+  if (cfg.project.corpus === 'real')
+    throw new KwError('E_REAL_CORPUS_GATE', { reason: 'cli_not_wired' });
+  return cfg;
 }
 
 async function gapCountsOf(

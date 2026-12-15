@@ -1,0 +1,209 @@
+import { describe, expect, it } from 'vitest';
+import { canonicalJson, sha256Hex, utf8 } from '../../src/util/hash.js';
+import { OUT } from '../corpus/env.js';
+import { CTL, EVAL_MAX, GOOD_THRESHOLDS, outcome, scenario, sha } from './env.js';
+import type { Scenario } from './env.js';
+
+/** §19.2 G8 / G8b:仅 eval。题集锁 v2 的真调用前核对、grant.eval 绑定、问题文本扫描、评测预算。全部合成值。 */
+
+const gh = (): string => ['gh', 'p_'].join('') + 'c'.repeat(36);
+
+async function evalScenario(o: Parameters<Scenario['sealEval']>[0] = {}): Promise<Scenario> {
+  const s = await scenario();
+  s.sealEval(o);
+  s.seal();
+  return s;
+}
+/** 改题集锁正文并重算其摘要文件(攻击者同时控制锁与摘要文件的情形),随后重封 grant.eval 以保持绑定自洽。 */
+function relockEval(s: Scenario, f: (l: Record<string, unknown>) => void): void {
+  const p = s.evalPaths!;
+  const lock = JSON.parse(s.mem.readText(p.lock)) as Record<string, unknown>;
+  f(lock);
+  const bytes = utf8(canonicalJson(lock) + '\n');
+  s.mem.overwrite(p.lock, bytes);
+  s.mem.overwrite(p.lockDigest, `${sha256Hex(bytes)}  EVAL.lock.json\n`);
+  s.evalLockSha = sha256Hex(bytes);
+  s.seal();
+}
+const expectCode = async (
+  s: Scenario,
+  code: string,
+  detail: Record<string, unknown>,
+  extra: Parameters<Scenario['run']>[1] = {},
+): Promise<void> => {
+  const o = await outcome(s.run('eval', extra));
+  expect(o.code, JSON.stringify(o.detail)).toBe(code);
+  expect(o.detail).toMatchObject(detail);
+};
+
+describe('G8 输入', () => {
+  it('缺 eval 路径 / 缺文件 -> eval_input', async () => {
+    const s = await evalScenario();
+    await expectCode(
+      s,
+      'E_REAL_CORPUS_GATE',
+      { reason: 'eval_input', part: 'paths' },
+      { eval: undefined },
+    );
+    for (const [k, part] of [
+      ['lock', 'lock_missing'],
+      ['lockDigest', 'lock_digest_missing'],
+      ['questions', 'questions_missing'],
+      ['controlScript', 'control_script_missing'],
+    ] as const) {
+      const t = await evalScenario();
+      t.mem.removeTree(t.evalPaths![k]);
+      await expectCode(t, 'E_REAL_CORPUS_GATE', { reason: 'eval_input', part });
+    }
+  });
+  it('题集 / 锁放在语料根之内(含字面路径)-> control_in_root,先于读取', async () => {
+    const s = await evalScenario();
+    await expectCode(
+      s,
+      'E_REAL_CORPUS_GATE',
+      { reason: 'control_in_root', part: 'questions' },
+      { eval: { ...s.evalPaths!, questions: `${OUT}/corpus/questions.json` } },
+    );
+  });
+});
+
+describe('G8 题集锁 v2', () => {
+  it('来源标注 draft -> E_EVAL_FREEZE{questions_unconfirmed}(draft 不得用于真调用)', async () => {
+    const s = await evalScenario({ provenance: 'draft' });
+    await expectCode(s, 'E_EVAL_FREEZE', { reason: 'questions_unconfirmed' });
+  });
+  it('语料锁摘要与已验证的不符 -> corpus_lock_mismatch;锁里写 v1 -> questions_unconfirmed', async () => {
+    const s = await evalScenario({ corpusLockSha256: sha('f') });
+    await expectCode(s, 'E_EVAL_FREEZE', { reason: 'corpus_lock_mismatch' });
+  });
+  it('门槛仍有 null(手工改出的锁)-> threshold_unset;缺值不取缺省', async () => {
+    const s = await evalScenario({
+      provenance: 'draft',
+      thresholds: { ...GOOD_THRESHOLDS, answer_rate_min: null },
+    });
+    relockEval(s, (l) => (l['provenance'] = 'owner_confirmed_real'));
+    await expectCode(s, 'E_EVAL_FREEZE', { reason: 'threshold_unset' });
+  });
+  it('种类 / 样本低于下限(手工改出的锁)-> kind_empty / sample_floor', async () => {
+    const s = await evalScenario({
+      provenance: 'draft',
+      questions: [
+        { id: 'a0', question: 'q', kind: 'answer' },
+        { id: 'r0', question: 'q', kind: 'refuse' },
+        { id: 'c0', question: 'q', kind: 'conflict' },
+      ],
+    });
+    relockEval(s, (l) => (l['provenance'] = 'owner_confirmed_real'));
+    await expectCode(s, 'E_EVAL_FREEZE', { reason: 'kind_empty' });
+  });
+  it('题集被改一个字符 -> questions_digest;语料清单与锁不等 -> corpus_mismatch(沿用 §18.2)', async () => {
+    const s = await evalScenario();
+    s.mem.flipByte(s.evalPaths!.questions, 20);
+    await expectCode(s, 'E_EVAL_FREEZE', { reason: 'questions_digest' });
+    const t = await evalScenario();
+    relockEval(t, (l) => ((l['corpus'] as Array<{ sha256: string }>)[0]!.sha256 = sha('1')));
+    await expectCode(t, 'E_EVAL_FREEZE', { reason: 'corpus_mismatch' });
+  });
+});
+
+describe('G8b:grant.eval 与已验证的题集锁', () => {
+  it('grant 无 eval 块 / 题集摘要不符 / 题集锁摘要不符 -> attestation', async () => {
+    const s = await evalScenario();
+    s.over.grant = { eval: undefined };
+    s.seal();
+    await expectCode(s, 'E_REAL_CORPUS_GATE', { reason: 'attestation', part: 'eval_missing' });
+    const t = await evalScenario();
+    t.over.grant = { eval: { questions_sha256: sha('0'), eval_lock_sha256: t.evalLockSha! } };
+    t.seal();
+    await expectCode(t, 'E_REAL_CORPUS_GATE', { reason: 'attestation', part: 'eval_questions' });
+    const u = await evalScenario();
+    u.over.grant = { eval: { questions_sha256: u.questionsSha!, eval_lock_sha256: sha('0') } };
+    u.seal();
+    await expectCode(u, 'E_REAL_CORPUS_GATE', { reason: 'attestation', part: 'eval_lock' });
+  });
+  it('顺序:题集锁自身不合格(draft)与 grant.eval 不符同时成立 -> 先报题集(G8 先于 G8b,比较的是已验证的锁)', async () => {
+    const s = await evalScenario({ provenance: 'draft' });
+    s.over.grant = { eval: { questions_sha256: sha('0'), eval_lock_sha256: sha('0') } };
+    s.seal();
+    await expectCode(s, 'E_EVAL_FREEZE', { reason: 'questions_unconfirmed' });
+  });
+  it('build 不读 eval:grant 里 eval 块不符 / 题集缺失都不影响 build;eval 文件不存在也一样', async () => {
+    const s = await evalScenario();
+    s.over.grant = { eval: { questions_sha256: sha('0'), eval_lock_sha256: sha('0') } };
+    s.over.budget = {};
+    // build 的预算确认不含 eval_max_tokens:用 build 形状重封(evalPaths 清空即走 build 形状)
+    s.evalPaths = undefined;
+    s.seal();
+    const pass = await s.run('build');
+    expect(pass.kind).toBe('build');
+    expect(pass.frozen).toBeUndefined();
+  });
+});
+
+describe('题集问题文本的出站扫描', () => {
+  it('问题文本含凭据形态 -> E_REAL_CORPUS_SCAN_HIT(冻结的题集也不例外);标准答案不扫', async () => {
+    const secret = gh();
+    const s = await evalScenario({
+      questions: [
+        ...Array.from({ length: 5 }, (_, i) => ({
+          id: `a${i}`,
+          question: `q${i}`,
+          kind: 'answer' as const,
+        })),
+        { id: 'a5', question: `问 ${secret}`, kind: 'answer' as const },
+        ...Array.from({ length: 3 }, (_, i) => ({
+          id: `r${i}`,
+          question: `r${i}`,
+          kind: 'refuse' as const,
+        })),
+        ...Array.from({ length: 2 }, (_, i) => ({
+          id: `c${i}`,
+          question: `c${i}`,
+          kind: 'conflict' as const,
+        })),
+      ],
+    });
+    const o = await outcome(s.run('eval'));
+    expect(o.code).toBe('E_REAL_CORPUS_SCAN_HIT');
+    expect(JSON.stringify(o.detail)).not.toContain(secret);
+    expect(s.calls.budget).toHaveLength(0);
+  });
+});
+
+describe('评测预算(G9,eval)', () => {
+  it('评测预算缺值 / 与确认值不等 / 确认缺 eval_max_tokens(键集按 kind)-> E_REAL_BUDGET_UNCONFIRMED', async () => {
+    const s = await evalScenario();
+    await expectCode(
+      s,
+      'E_REAL_BUDGET_UNCONFIRMED',
+      { part: 'eval_budget_unset' },
+      { evalBudgetTokens: undefined },
+    );
+    await expectCode(
+      s,
+      'E_REAL_BUDGET_UNCONFIRMED',
+      { part: 'eval_max_tokens' },
+      { evalBudgetTokens: EVAL_MAX + 1 },
+    );
+    const t = await evalScenario();
+    t.over.budget = { eval_max_tokens: EVAL_MAX + 1 };
+    t.seal();
+    await expectCode(t, 'E_REAL_BUDGET_UNCONFIRMED', { part: 'eval_max_tokens' });
+    // build 形状的确认(无 eval_max_tokens)用于 eval -> 键集不符
+    const u = await evalScenario();
+    u.mem.writeFile(
+      `${CTL}/budget.json`,
+      utf8(
+        canonicalJson({
+          by: 'owner-label',
+          on: '2026-12-15',
+          plan_sha256: sha('9'),
+          grant_sha256: u.pins.owner_grant,
+          build_max_tokens: 100_000,
+        }) + '\n',
+      ),
+    );
+    u.pins.budget_confirmation = sha256Hex(u.mem.readBytes(`${CTL}/budget.json`));
+    await expectCode(u, 'E_REAL_BUDGET_UNCONFIRMED', { part: 'budget_shape' });
+  });
+});

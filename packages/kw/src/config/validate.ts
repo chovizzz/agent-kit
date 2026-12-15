@@ -12,6 +12,7 @@ import { CONFIG_VERSION, CONTRACT_VERSION } from '../util/versions.js';
 import { normalizeEndpoint } from '../util/endpoint.js';
 import { compileSafeRegex } from '../util/regex.js';
 import type { Approval, EntityTypeCfg, ValidatedConfig, ValidatedSource } from './types.js';
+import { parseRealCorpusBlock } from './real-corpus.js';
 import { parseStrictYaml } from './yaml.js';
 import type { Format, ScopeRule } from '../ports/types.js';
 
@@ -88,6 +89,7 @@ const SECRET_NAME_EXEMPT = new Set([
   'build_max_tokens',
   'daily_max_tokens',
   'max_output_tokens',
+  'eval_max_tokens', // KW5 §19.2:评测预算确认字段(精确名,不放宽通配)
 ]);
 
 /** 配置里出现名字含 key / token / secret / password 且值是字面量(字段名不以 _env 结尾)即拒绝。 */
@@ -531,7 +533,13 @@ export async function validateConfig(text: string, deps: ValidateDeps): Promise<
 
   // egress
   const eg = asObj(top['egress'], 'egress');
-  noUnknown(eg, 'egress', ['allow_categories', 'statement_types', 'scan', 'approvals']);
+  noUnknown(eg, 'egress', [
+    'allow_categories',
+    'statement_types',
+    'scan',
+    'approvals',
+    'real_corpus',
+  ]);
   if (eg['allow_categories'] === undefined) bad('egress.allow_categories', 'required');
   const allow_categories = strList(eg['allow_categories'], 'egress.allow_categories');
   const statement_types =
@@ -551,6 +559,11 @@ export async function validateConfig(text: string, deps: ValidateDeps): Promise<
     if (apIds.has(a.id)) bad('egress.approvals', 'duplicate_id');
     apIds.add(a.id);
   }
+
+  // KW5 S5.2(§19.2):`egress.real_corpus` 只属于 `corpus: real`;形状在此校验(退出码 2 一组),字面量与闸留到策略段
+  const real_corpus =
+    eg['real_corpus'] === undefined ? undefined : parseRealCorpusBlock(eg['real_corpus']);
+  if (real_corpus !== undefined && corpus !== 'real') bad('egress.real_corpus', 'not_for_corpus');
 
   // model
   const mo = asObj(top['model'], 'model');
@@ -846,7 +859,7 @@ export async function validateConfig(text: string, deps: ValidateDeps): Promise<
   // ---- 第 1 块策略规则(退出码 3 一组)。顺序:X5 → X4 → 适配器可用 → X2 → X1 ----
   if (backend !== 'local') throw new KwError('E_BACKEND_UNAVAILABLE', { backend });
   if (adapter === 'claude-cli' && corpus === 'real') throw new KwError('E_ADAPTER_EXPERIMENTAL');
-  assertCorpusRealRule(corpus);
+  assertCorpusRealRule(corpus, real_corpus);
   if (adapter === 'claude-cli') {
     // KW2 S2.6:claude-cli 恒实验,只在 fixture + 显式审批下可运行;一半配置在此拒绝(X4 / X2 在先)
     const missing: string[] = [];
@@ -887,6 +900,7 @@ export async function validateConfig(text: string, deps: ValidateDeps): Promise<
       statement_types: statement_types as ValidatedConfig['egress']['statement_types'],
       scan,
       approvals,
+      ...(real_corpus !== undefined ? { real_corpus } : {}),
     },
     model: {
       adapter: adapter as ValidatedConfig['model']['adapter'],
@@ -920,10 +934,16 @@ export async function validateConfig(text: string, deps: ValidateDeps): Promise<
   };
 }
 
-/** X2:第 1 块无条件拒绝 corpus: real(含缺省值),即使提供了完整审批。 */
-export function assertCorpusRealRule(corpus: 'real' | 'fixture'): void {
+/**
+ * X2:`corpus: real`(含缺省值)无 `egress.real_corpus` 块 -> `E_CORPUS_REAL_UNAVAILABLE`(第 1 块起不变,即使审批完整);
+ * 带块则 `scope` 必须是字面量 `public_only`(否则 `E_REAL_CORPUS_GATE{scope}`);其余闸在 `assertRealCorpusGate`(§19.2 / §19.14)。
+ */
+export function assertCorpusRealRule(corpus: 'real' | 'fixture', block?: { scope: string }): void {
   // MUTATION-ANCHOR: M-CFG-REAL
-  if (corpus === 'real') throw new KwError('E_CORPUS_REAL_UNAVAILABLE');
+  if (corpus === 'real' && block === undefined) throw new KwError('E_CORPUS_REAL_UNAVAILABLE');
+  // MUTATION-ANCHOR: M-RC-SCOPE-PUBLIC-ONLY
+  if (corpus === 'real' && block !== undefined && block.scope !== 'public_only')
+    throw new KwError('E_REAL_CORPUS_GATE', { reason: 'scope' });
 }
 
 /** X3(第 2 块起生效):corpus: real 需要覆盖 extract / verify 的有效审批。1a 提供判定函数与负例。 */

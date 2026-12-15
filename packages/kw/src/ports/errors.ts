@@ -19,6 +19,7 @@ export const EXIT_CODE_OF = {
   E_INIT_NAME: 2,
   // 3:策略拒绝
   E_CORPUS_REAL_UNAVAILABLE: 3,
+  E_REAL_BUDGET_UNCONFIRMED: 3, // KW5 S5.2 新增:真语料预算确认缺失 / 摘要不符 / 绑定不符(§19.2 G9;detail 只带 part 枚举)
   E_REAL_CORPUS_GATE: 3, // KW5 S5.1 新增:真语料导出 / 锁(§19.2 G2–G5、§19.13):reason 见契约,detail 只带键名与枚举
   E_FIXTURE_CONDITION: 3,
   E_APPROVAL_MISSING: 3,
@@ -58,6 +59,7 @@ export const EXIT_CODE_OF = {
   E_SNAPSHOT_MISSING_FILE: 6,
   E_RACE: 6,
   E_SCAN_FAILED: 6,
+  E_REAL_CORPUS_SCAN_HIT: 6, // KW5 S5.2 新增:真语料全量扫描命中(§19.2 G7;detail 不带命中内容)
   // 7:发布与锁
   E_COMMIT_UNKNOWN: 7,
   E_STORE_CORRUPT: 7,
