@@ -1560,7 +1560,21 @@ describe('M13-8 release-tag:真实 git 端口(临时仓库 + 临时 bare 远端)
     ] as const) {
       it(`原始配置值带转义 / 控制字符(${name})→ 拒,零网络命令`, async () => {
         const w = await mkWorld();
-        git(w.repo, 'config', 'remote.origin.url', value);
+        if (value.includes('\r')) {
+          // 未加引号的值里 git 的配置解析器把 CR 当空白折成空格(各版本一致或不一致都不确定):
+          // 直接写入带引号的字节,引号内的 CR 原样保留,读出的原始值在所有 git 版本下都确定含 CR
+          const cfg = path.join(w.repo, '.git', 'config');
+          git(w.repo, 'config', '--unset', 'remote.origin.url');
+          await safe.writeFile(
+            sb.wctx,
+            cfg,
+            `${readTextSync(cfg)}[remote "origin"]\n\turl = "${value}"\n`,
+          );
+        } else {
+          git(w.repo, 'config', 'remote.origin.url', value);
+        }
+        // 前置断言:git 读出的原始值确实就是带该控制字符的值(否则本用例没有测到它想测的东西)
+        expect(git(w.repo, 'config', '--get', 'remote.origin.url')).toBe(value);
         const { exec, argv } = spy();
         const p = createGitPort({ repoRoot: w.repo, env: genv(), sign: false, exec });
         expect(() => p.tagExists('v9.25.0')).toThrow(/控制字符/);
