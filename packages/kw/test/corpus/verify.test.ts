@@ -200,6 +200,37 @@ describe('verifyExportDir:导出目录与锁精确相等', () => {
       expect(await reasonOf(check(env, pin)), name).toBe('entry_kind');
     }
   });
+  it('身份类错误统一映射 identity(带类型错误,不比对消息):语料文件与锁 / 摘要文件的 lstat 与 open 之间被持续换掉 -> identity', async () => {
+    for (const target of [
+      `${OUT}/corpus/README.md`,
+      `${OUT}/REALCORPUS.lock.json`,
+      `${OUT}/REALCORPUS.lock.sha256`,
+    ]) {
+      const { env, pin } = await exported();
+      // 对该路径打开的句柄,fstat 总报另一个 inode:readSmallFile 重试耗尽后抛身份变化
+      const fdPath = new Map<number, string>();
+      const flipping = new Proxy(env.mem, {
+        get: (t, k) => {
+          if (k === 'open')
+            return async (p: string, m: never, perm?: number) => {
+              const fd = await t.open(p, m, perm);
+              fdPath.set(fd, p);
+              return fd;
+            };
+          if (k === 'fstat')
+            return async (fd: number) => {
+              const st = await t.fstat(fd);
+              return fdPath.get(fd) === target ? { ...st, ino: st.ino + 1_000_003 } : st;
+            };
+          const v = (t as never as Record<string | symbol, unknown>)[k];
+          return typeof v === 'function' ? (v as (...a: unknown[]) => unknown).bind(t) : v;
+        },
+      }) as unknown as FsPort;
+      expect(await reasonOf(verifyExportDir({ fs: flipping, outDir: OUT, pin })), target).toBe(
+        'identity',
+      );
+    }
+  });
   it('锁 / 摘要文件自身必须是普通文件;摘要文件与锁不一致 -> 拒', async () => {
     {
       const { env, pin } = await exported();

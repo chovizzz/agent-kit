@@ -162,15 +162,28 @@ describe('exportCorpus:独立基准与预算', () => {
   });
   it('暂存名字空间保留:--out 叶子落在 .kw-export-*(含大小写别名)-> out_location,零写入', async () => {
     const env = exportEnv();
-    for (const outDir of [
-      '/safe/.kw-export-n0nce0000001',
-      '/safe/.KW-EXPORT-x',
-      '/safe/.kw-export-n0nce0000001/nested',
-    ]) {
+    for (const outDir of ['/safe/.kw-export-n0nce0000001', '/safe/.KW-EXPORT-x']) {
       const snap = env.snapshot();
       expect(gate(await failure(env.run({ outDir }))), outDir).toBe('out_location');
       expect(env.snapshot(), outDir).toBe(snap);
     }
+  });
+  it('暂存名字空间只看叶子(CONTRACT §19.13):祖先目录以 .kw-export- 开头、叶子不是 -> 放行并导出;叶子在不存在的祖先之下仍按 out_parent 拒', async () => {
+    const env = exportEnv();
+    env.mem.mkdirp('/safe/.kw-export-history', 0o700);
+    const out = '/safe/.kw-export-history/out';
+    const r = await env.run({ outDir: out });
+    expect(r.written).toBe(true);
+    expect(env.mem.list(out)).toEqual(['REALCORPUS.lock.json', 'REALCORPUS.lock.sha256', 'corpus']);
+    // 暂存目录是同级 `.kw-export-<nonce>`(在 .kw-export-history 之下),发布后不残留
+    expect(env.mem.exists('/safe/.kw-export-history/.kw-export-n0nce0000001')).toBe(false);
+    // 原先的「/nested」用例:父目录(暂存名同名目录)并不存在 -> 现在由 out_parent 拒(零写入),不再是 out_location
+    const e2 = exportEnv();
+    const snap = e2.snapshot();
+    expect(gate(await failure(e2.run({ outDir: '/safe/.kw-export-n0nce0000001/nested' })))).toBe(
+      'out_parent',
+    );
+    expect(e2.snapshot()).toBe(snap);
   });
 });
 

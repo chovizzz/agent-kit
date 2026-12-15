@@ -3,6 +3,7 @@ import { GitObjectError } from '../../src/corpus/git-port.js';
 import { createGitObjects, DENIED_LOCAL_CONFIG_KEYS } from '../../src/corpus/git-process.js';
 import type { ProcessOutcome, ProcessRunner, ProcessSpec } from '../../src/ports/process.js';
 import { KwError } from '../../src/ports/errors.js';
+import { MemFs } from '../helpers/mem-fs.js';
 
 const OID = 'a'.repeat(40);
 
@@ -204,5 +205,116 @@ describe('createGitObjects(经 ProcessRunner;真 git 见 git-drill.test.ts)', ()
     expect(sig).toBeDefined();
     await new Promise((r) => setTimeout(r, 30));
     expect(sig?.aborted).toBe(true);
+  });
+});
+
+const GD = '/g/.git';
+/** 内存对象库布局:`.git/objects/{info,pack}` 都是目录,没有 commondir / alternates。 */
+function layoutFs(): MemFs {
+  const m = new MemFs(1000);
+  m.mkdirp(`${GD}/objects/info`);
+  m.mkdirp(`${GD}/objects/pack`);
+  return m;
+}
+
+describe('createGitObjects:对象库布局(首次启动 git 之前;CONTRACT §19.13)', () => {
+  const reasonOf = async (p: Promise<unknown>): Promise<string> => {
+    try {
+      await p;
+      return 'none';
+    } catch (e) {
+      return e instanceof KwError ? String(e.detail['reason']) : `other:${String(e)}`;
+    }
+  };
+  const bad: Array<[string, (m: MemFs) => void]> = [
+    ['commondir 文件', (m) => m.writeFile(`${GD}/commondir`, '../..\n')],
+    ['commondir 是目录', (m) => m.mkdirp(`${GD}/commondir`)],
+    ['commondir 是悬空符号链接', (m) => m.symlink('/nonexistent', `${GD}/commondir`)],
+    [
+      'alternates 文件',
+      (m) => m.writeFile(`${GD}/objects/info/alternates`, '/elsewhere/objects\n'),
+    ],
+    ['alternates 是目录', (m) => m.mkdirp(`${GD}/objects/info/alternates`)],
+    [
+      'alternates 是悬空符号链接',
+      (m) => m.symlink('/nonexistent', `${GD}/objects/info/alternates`),
+    ],
+    [
+      'http-alternates 文件',
+      (m) => m.writeFile(`${GD}/objects/info/http-alternates`, 'https://example.invalid/o\n'),
+    ],
+    [
+      'objects 是符号链接',
+      (m) => {
+        m.mkdirp('/elsewhere/objects');
+        m.removeTree(`${GD}/objects`);
+        m.symlink('/elsewhere/objects', `${GD}/objects`);
+      },
+    ],
+    [
+      'gitDir 是符号链接',
+      (m) => {
+        m.mkdirp('/elsewhere/real/objects');
+        m.removeTree(GD);
+        m.symlink('/elsewhere/real', GD);
+      },
+    ],
+    ['objects 缺失', (m) => m.removeTree(`${GD}/objects`)],
+    [
+      'objects 是普通文件',
+      (m) => {
+        m.removeTree(`${GD}/objects`);
+        m.writeFile(`${GD}/objects`, 'x');
+      },
+    ],
+  ];
+  it('commondir / alternates / http-alternates 存在(lstat 不跟随,悬空链接也算)或 gitDir / objects 是符号链接 / 缺失 -> repo_layout,runner 零调用(连配置探测都没有);拒绝不被缓存', async () => {
+    for (const [name, mutate] of bad) {
+      const fs = layoutFs();
+      mutate(fs);
+      const r = recorder({ kind: 'exited', code: 0, stdout: new Uint8Array([1]) });
+      const g = createGitObjects({ runner: r.runner, fs, gitDir: GD, pathEnv: '' });
+      expect(await reasonOf(g.readObject('blob', OID, 10)), name).toBe('repo_layout');
+      expect(r.specs, name).toEqual([]);
+      expect(await reasonOf(g.readObject('blob', OID, 10)), `${name} 再次`).toBe('repo_layout');
+      expect(r.specs, `${name} 再次`).toEqual([]);
+    }
+  });
+  it('lstat 出现非「缺失」错误 -> repo_layout(fail-closed),runner 零调用', async () => {
+    const fs = layoutFs();
+    const boom = new Proxy(fs, {
+      get: (t, k) =>
+        k === 'lstat'
+          ? async (p: string) => {
+              if (p.endsWith('/commondir')) throw new Error('EACCES');
+              return t.lstat(p);
+            }
+          : (t as never as Record<string | symbol, unknown>)[k],
+    });
+    const r = recorder({ kind: 'exited', code: 0, stdout: new Uint8Array([1]) });
+    const g = createGitObjects({ runner: r.runner, fs: boom, gitDir: GD, pathEnv: '' });
+    expect(await reasonOf(g.readObject('blob', OID, 10))).toBe('repo_layout');
+    expect(r.specs).toEqual([]);
+  });
+  it('正对照:标准布局放行,先配置探测再 cat-file;子进程环境不带对象库 / 公共目录重定向变量', async () => {
+    const r = recorder({ kind: 'exited', code: 0, stdout: new Uint8Array([7]) });
+    const g = createGitObjects({
+      runner: r.runner,
+      fs: layoutFs(),
+      gitDir: GD,
+      pathEnv: '/usr/bin',
+    });
+    expect(await g.readObject('blob', OID, 10)).toEqual(new Uint8Array([7]));
+    expect(r.specs.map((s) => s.args.includes('config'))).toEqual([true, false]);
+    for (const s of r.specs)
+      for (const k of [
+        'GIT_OBJECT_DIRECTORY',
+        'GIT_ALTERNATE_OBJECT_DIRECTORIES',
+        'GIT_COMMON_DIR',
+        'GIT_DIR',
+        'GIT_WORK_TREE',
+        'GIT_INDEX_FILE',
+      ])
+        expect(Object.keys(s.env), k).not.toContain(k);
   });
 });

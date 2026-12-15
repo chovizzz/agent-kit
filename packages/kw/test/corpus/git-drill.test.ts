@@ -107,12 +107,14 @@ const exportFrom = async (
   commit: string,
   out: string,
   r: ProcessRunner = runner,
+  gitDir: string = join(repo, '.git'),
 ): ReturnType<typeof exportCorpus> =>
   exportCorpus(
     {
       git: createGitObjects({
         runner: r,
-        gitDir: join(repo, '.git'),
+        fs: new NodeFs(),
+        gitDir,
         pathEnv: process.env['PATH'] ?? '',
       }),
       fs: new NodeFs(),
@@ -256,6 +258,86 @@ describe('真 git 演练(临时仓库)', () => {
       expect(o.shell).toBe(false);
       // 交给 spawn 的是校验后新建的环境对象,不是调用方的原对象
       expect(o.env).not.toBe(okEnv);
+    }
+  });
+
+  it('受限 spawn 的上下文闸:git 来源与隔离变量固定(缺失即拒);cwd 为 / 只配演练目录内 --git-dir 的只读适配器形状;「argv 合法、上下文不合法」时 inner 零调用', () => {
+    const root = `${drillRootPrefix()}ctx`;
+    const gd = `${root}/repo/.git`;
+    const o = '2'.repeat(40);
+    const calls: unknown[][] = [];
+    const spy = makeDrillSpawn(((...a: unknown[]) => {
+      calls.push(a);
+      return {} as ReturnType<typeof spawnGitForDrill>;
+    }) as unknown as typeof spawnGitForDrill);
+    const PATH = process.env['PATH'] ?? '';
+    const full = { PATH, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' };
+    const catFile = ['--git-dir', gd, 'cat-file', 'blob', o];
+    const probe = [
+      '--git-dir',
+      gd,
+      'config',
+      '--no-includes',
+      '--local',
+      '--get-regexp',
+      DENIED_LOCAL_CONFIG_KEYS,
+    ];
+    const bads: Array<[string, string[], object]> = [
+      // 隔离变量 / PATH 缺失或不是固定值
+      ['env 为空', catFile, { cwd: '/', env: {} }],
+      ['缺 GIT_CONFIG_GLOBAL', catFile, { cwd: '/', env: { PATH, GIT_CONFIG_NOSYSTEM: '1' } }],
+      [
+        '缺 GIT_CONFIG_NOSYSTEM',
+        catFile,
+        { cwd: '/', env: { PATH, GIT_CONFIG_GLOBAL: '/dev/null' } },
+      ],
+      [
+        '缺 PATH',
+        catFile,
+        { cwd: '/', env: { GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' } },
+      ],
+      ['PATH 被换', catFile, { cwd: '/', env: { ...full, PATH: `${root}/bin:${PATH}` } }],
+      ['PATH 为空', catFile, { cwd: '/', env: { ...full, PATH: '' } }],
+      // cwd 与子命令的组合
+      ['init 在 /', ['init', '-q', 'x'], { cwd: '/', env: full }],
+      ['add 在 /', ['add', 'x'], { cwd: '/', env: full }],
+      [
+        'commit 在 /(带 --git-dir)',
+        ['--git-dir', gd, 'commit', '-q', '-m', 'm'],
+        { cwd: '/', env: full },
+      ],
+      [
+        'clone 在 /',
+        ['clone', '-q', '--no-checkout', '--filter=blob:none', `file://${root}/s`, `${root}/y`],
+        { cwd: '/', env: full },
+      ],
+      [
+        'config uploadpack 在 /',
+        ['config', 'uploadpack.allowFilter', 'true'],
+        { cwd: '/', env: full },
+      ],
+      ['cat-file 无 --git-dir 在 /', ['cat-file', 'blob', o], { cwd: '/', env: full }],
+      [
+        '探测无 --git-dir 在 /',
+        ['config', '--no-includes', '--local', '--get-regexp', DENIED_LOCAL_CONFIG_KEYS],
+        { cwd: '/', env: full },
+      ],
+      ['cwd 不在演练目录下', catFile, { cwd: '/etc', env: full }],
+      ['cwd 含 ..', catFile, { cwd: `${root}/../x`, env: full }],
+    ];
+    for (const [name, args, opts] of bads)
+      expect(() => spy('git', args, opts), name).toThrow('spawnGitForDrill');
+    expect(calls).toEqual([]);
+    // 放行:固定值齐全;cwd / 只读适配器 或 演练目录;交给 inner 的是解析好的绝对 git 路径(不是按 PATH 查找的裸命令)
+    spy('git', catFile, { cwd: '/', env: full });
+    spy('git', probe, { cwd: '/', env: full });
+    spy('git', ['init', '-q', '.'], { cwd: root, env: full });
+    spy('git', catFile, { cwd: root, env: full });
+    expect(calls).toHaveLength(4);
+    for (const c of calls) {
+      expect(String(c[0]).startsWith('/'), String(c[0])).toBe(true);
+      expect(String(c[0]).endsWith('/git'), String(c[0])).toBe(true);
+      expect((c[2] as { env: Record<string, string> }).env['PATH']).toBe(PATH);
     }
   });
 
@@ -444,5 +526,46 @@ describe('真 git 演练(临时仓库)', () => {
       expect(seen, out).toEqual([]);
       expect(readdirSync(dir)).toEqual(['afile']);
     }
+  });
+
+  it('对象库布局(真 git):alternates 指向外部库 / commondir 布局 -> repo_layout,git 一个进程都没启动、零输出;对照:去掉重定向后得 object', async () => {
+    const seen: string[][] = [];
+    const recording: ProcessRunner = {
+      run: (spec, signal) => {
+        seen.push([...spec.args]);
+        return runner.run(spec, signal);
+      },
+    };
+    const src = await makeRepo();
+    // alternates:一个空仓库,对象库经 alternates 指向 src 的对象库;git 本身能经它读到 src 的提交
+    const alt = join(base(), 'alt');
+    mkdirSync(alt);
+    await git(alt, ['init', '-q', '.']);
+    expect(await reasonOf(exportFrom(alt, src.commitA, join(base(), 'o0')))).toBe('object');
+    mkdirSync(join(alt, '.git', 'objects', 'info'), { recursive: true });
+    writeFileSync(join(alt, '.git', 'objects', 'info', 'alternates'), `${src.repo}/.git/objects\n`);
+    const out1 = join(base(), 'o1');
+    expect(await reasonOf(exportFrom(alt, src.commitA, out1, recording)), 'alternates').toBe(
+      'repo_layout',
+    );
+    expect(seen, 'alternates').toEqual([]);
+    expectNoOutput(out1);
+    // commondir:一个只有 HEAD / objects / refs / commondir 的目录,公共目录指向 src 的 .git
+    const link = join(base(), 'link.git');
+    mkdirSync(join(link, 'objects'), { recursive: true });
+    mkdirSync(join(link, 'refs'));
+    writeFileSync(join(link, 'HEAD'), 'ref: refs/heads/main\n');
+    const out2 = join(base(), 'o2');
+    expect(
+      await reasonOf(exportFrom(src.repo, src.commitA, out2, runner, link)),
+      'no commondir',
+    ).toBe('object');
+    writeFileSync(join(link, 'commondir'), `${src.repo}/.git\n`);
+    expect(
+      await reasonOf(exportFrom(src.repo, src.commitA, out2, recording, link)),
+      'commondir',
+    ).toBe('repo_layout');
+    expect(seen, 'commondir').toEqual([]);
+    expectNoOutput(out2);
   });
 });
