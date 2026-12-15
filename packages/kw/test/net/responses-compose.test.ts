@@ -8,7 +8,8 @@ import type { Variant } from '../helpers/http-adapter-env.js';
 import { TransportError } from '../../src/ports/http.js';
 import type { HttpTransport } from '../../src/ports/http.js';
 import { approveAndConstruct, approveForJudgeEval } from '../../src/cli/compose.js';
-import { callOf, composeReal, installSeams, realCfg } from '../helpers/real-compose-env.js';
+import { KwError } from '../../src/ports/errors.js';
+import { KEYENV, callOf, composeReal, installSeams, realCfg } from '../helpers/real-compose-env.js';
 
 /** S5.0:组合根按 `model.protocol` 选编解码;缺省保持聊天补全(M-RESP-DEFAULT-PROTOCOL)。 */
 const live: ReplayServer[] = [];
@@ -103,6 +104,68 @@ describe('responses 非回环闸', () => {
       expect.objectContaining(blocked) as Error,
     );
     expect(counts).toEqual({ transports: 0, factories: 0 });
+  });
+  /** 拒绝顺序:insecure_origin 先于 responses_remote_blocked;后者先于审批核对 / 凭据读取 / transport / 工厂构造。 */
+  describe('拒绝顺序(§19.11)', () => {
+    const HTTP = 'http:' + '//gw.example.test';
+    const prepare = async (
+      variant: 'gateway' | 'gateway-responses',
+      endpoint: string,
+      o: { approvals?: [] | undefined; key?: string | undefined } = {},
+    ) => {
+      const cli = cliEnv();
+      const counts = { transports: 0, factories: 0 };
+      installSeams(cli, variant, counts);
+      const reads: string[] = [];
+      const env: Record<string, string | undefined> = { KW_TEST_ENDPOINT: endpoint };
+      Object.defineProperty(env, KEYENV, {
+        enumerable: true,
+        get() {
+          reads.push(KEYENV);
+          return o.key;
+        },
+      });
+      (cli.host as { env: unknown }).env = env;
+      const cfg = await realCfg(cli, variant, endpoint, {
+        ...(o.approvals !== undefined ? { approvals: o.approvals } : {}),
+      });
+      reads.length = 0; // 只数装配阶段的读取
+      return { cli, cfg, counts, reads };
+    };
+    const reject = async (p: ReturnType<typeof prepare>): Promise<KwError> => {
+      const { cli, cfg } = await p;
+      try {
+        await approveAndConstruct(cfg, cli.host);
+      } catch (e) {
+        return e as KwError;
+      }
+      throw new Error('should reject');
+    };
+    it('非回环 http + responses:报 insecure_origin(先于本闸),零构造、零凭据读取', async () => {
+      const p = prepare('gateway-responses', HTTP, { key: KEY });
+      const e = await reject(p);
+      expect(e.code).toBe('E_CONFIG');
+      expect(e.detail).toMatchObject({ reason: 'insecure_origin' });
+      expect((await p).counts).toEqual({ transports: 0, factories: 0 });
+      expect((await p).reads).toEqual([]);
+    });
+    it('非回环 https + responses + 无任何审批 + 无凭据:仍报本闸(先于审批核对与凭据读取),零构造、零凭据读取', async () => {
+      const p = prepare('gateway-responses', REMOTE, { approvals: [], key: undefined });
+      const e = await reject(p);
+      expect(e.detail).toMatchObject({ reason: 'responses_remote_blocked' });
+      expect((await p).counts).toEqual({ transports: 0, factories: 0 });
+      expect((await p).reads).toEqual([]);
+    });
+    it('对照(证明上一条对顺序敏感):缺省协议同配置先败在审批;审批齐全而凭据缺失则败在凭据', async () => {
+      const noApproval = await reject(prepare('gateway', REMOTE, { approvals: [], key: KEY }));
+      expect(JSON.stringify(noApproval.detail ?? {})).not.toContain('responses_remote_blocked');
+      expect(noApproval.code).not.toBe('E_ADAPTER_CREDENTIAL');
+      const noKey = await reject(prepare('gateway', REMOTE, { key: undefined }));
+      expect(noKey.code).toBe('E_ADAPTER_CREDENTIAL');
+      // 同一「审批齐全、凭据缺失」配置换成 responses:改为报本闸
+      const blockedFirst = await reject(prepare('gateway-responses', REMOTE, { key: undefined }));
+      expect(blockedFirst.detail).toMatchObject({ reason: 'responses_remote_blocked' });
+    });
   });
   // 只记录、不联网的传输:断言「是否真的被调用」,而不是看某个桩有没有收到请求
   const recorder = (): { posts: string[]; transport: HttpTransport } => {

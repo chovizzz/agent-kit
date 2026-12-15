@@ -95,6 +95,37 @@ describe('responses 专属:状态(M-RESP-STATUS-CLOSED)', () => {
         code: 'unexpected_finish',
       });
   });
+  it('incomplete 先验结构再归类:带 output 时按 completed 同一封闭规则;未知项 / 未知块 / 错型 -> protocol_error,content_filter 也不计拒答', () => {
+    const bad: Array<[string, unknown, string]> = [
+      ['未知输出项', [{ type: 'function_call' }], 'unexpected_output_item'],
+      ['项缺 type', [{}], 'bad_response'],
+      ['output 非数组', 'x', 'bad_response'],
+      ['未知块', [rMessage([{ type: 'image' }])], 'bad_response'],
+      ['文本块错型', [rMessage([{ type: 'output_text', text: 5 }])], 'bad_response'],
+      ['content 非数组', [rMessage('x')], 'bad_response'],
+    ];
+    for (const reason of ['content_filter', 'max_output_tokens', 'other'])
+      for (const [name, out, code] of bad)
+        expect(dec(withUsage(out, 'incomplete', { reason })), `${reason}/${name}`).toEqual({
+          kind: 'protocol_error',
+          code,
+          usage: U11,
+        });
+  });
+  it('incomplete 的 output 可缺 / 为空 / 只有 reasoning 或部分消息:仍按 reason 归类', () => {
+    const noOut = withUsage([], 'incomplete', { reason: 'content_filter' });
+    delete noOut['output'];
+    expect(dec(noOut)).toEqual({ kind: 'policy_refusal', code: 'content_filter', usage: U11 });
+    expect(dec(withUsage([], 'incomplete', { reason: 'content_filter' }))).toMatchObject({
+      kind: 'policy_refusal',
+    });
+    expect(
+      dec(withUsage([{ type: 'reasoning' }], 'incomplete', { reason: 'max_output_tokens' })),
+    ).toMatchObject({ code: 'truncated_output' });
+    expect(
+      dec(withUsage([rMessage([])], 'incomplete', { reason: 'max_output_tokens' })),
+    ).toMatchObject({ code: 'truncated_output' });
+  });
   it('object 不是 response(含聊天补全体)-> bad_response,用量照样带回', () => {
     const chat = { ...withUsage([okMsg()]), object: 'chat.completion' };
     expect(dec(chat)).toEqual({ kind: 'protocol_error', code: 'bad_response', usage: U11 });
@@ -230,11 +261,15 @@ describe('responses 属性测试', () => {
   it('M-ADAPTER-NOTHROW:近似合法体与任意字节解码不抛,只返回联合', () => {
     fc.assert(
       fc.property(
-        fc.integer({ min: -5, max: 700 }),
+        // 大部分样本固定 200,才会真正进入体解码;其余任意状态码只占小头
         fc.oneof(
-          arbBody.map((b) => enc(JSON.stringify(b))),
-          fc.uint8Array({ maxLength: 120 }),
-          fc.json().map((s) => enc(s)),
+          { arbitrary: fc.constant(200), weight: 8 },
+          { arbitrary: fc.integer({ min: -5, max: 700 }), weight: 2 },
+        ),
+        fc.oneof(
+          { arbitrary: arbBody.map((b) => enc(JSON.stringify(b))), weight: 6 },
+          { arbitrary: fc.uint8Array({ maxLength: 120 }), weight: 1 },
+          { arbitrary: fc.json().map((s) => enc(s)), weight: 1 },
         ),
         (status, body) => {
           const r = gatewayResponsesCodec.decode({ status, headers: {}, body });
