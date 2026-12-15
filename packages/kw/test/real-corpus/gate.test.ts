@@ -1,10 +1,6 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import {
-  assembleAfterGate,
-  assertRealCorpusGate,
-  isRealCorpusPass,
-} from '../../src/realcorpus/gate.js';
+import { assembleAfterGate, isRealCorpusPass } from '../../src/realcorpus/gate.js';
 import { denyAllBudgetPort } from '../../src/realcorpus/budget.js';
 import { REAL_PURPOSES } from '../../src/realcorpus/approvals.js';
 import { verifyRealCorpus } from '../../src/realcorpus/verified-corpus.js';
@@ -15,7 +11,7 @@ import type { KwErrorCode } from '../../src/ports/errors.js';
 import { canonicalJson, sha256Hex, utf8 } from '../../src/util/hash.js';
 import { standardEntries } from '../corpus/repo-fake.js';
 import { OUT } from '../corpus/env.js';
-import { CTL, ENDPOINT, outcome, scenario, sha } from './env.js';
+import { CTL, outcome, scenario, sha } from './env.js';
 import type { Scenario } from './env.js';
 
 /** §19.2 G1–G10:每个闸一个负例 + 正例 + 顺序(属性)+ 零连接(工厂计数)。全部合成值。 */
