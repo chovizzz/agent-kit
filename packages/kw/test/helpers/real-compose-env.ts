@@ -106,6 +106,7 @@ export async function composeReal(
   o: {
     approvalEndpoint?: string;
     alsoApproved?: string;
+    transport?: HttpTransport;
     budget?: Parameters<typeof makeBudgetEnv>[0];
     timeoutMs?: number;
     maxAttempts?: number;
@@ -113,7 +114,7 @@ export async function composeReal(
 ): Promise<RealCompose> {
   const cli = cliEnv();
   const counts: Counts = { transports: 0, factories: 0 };
-  installSeams(cli, kind, counts);
+  installSeams(cli, kind, counts, o.transport);
   const env: Record<string, string | undefined> = {
     KW_TEST_ENDPOINT: endpoint,
     KW_TEST_API_KEY: KEY,

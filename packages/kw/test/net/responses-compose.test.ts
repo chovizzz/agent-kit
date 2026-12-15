@@ -5,6 +5,8 @@ import type { ReplayServer } from '../helpers/replay-server.js';
 import { cliEnv } from '../helpers/cli-env.js';
 import { KEY, VENDORS } from '../helpers/http-adapter-env.js';
 import type { Variant } from '../helpers/http-adapter-env.js';
+import { TransportError } from '../../src/ports/http.js';
+import type { HttpTransport } from '../../src/ports/http.js';
 import { approveForJudgeEval } from '../../src/cli/compose.js';
 import { callOf, composeReal, installSeams, realCfg } from '../helpers/real-compose-env.js';
 
@@ -90,20 +92,39 @@ describe('responses 非回环闸', () => {
     );
     expect(counts).toEqual({ transports: 0, factories: 0 });
   });
-  it('发送侧:回环装配后 env 改投到另一个已获批的非回环端点,零外发', async () => {
-    const A = await serve('gateway-responses');
-    const c = await composeReal('gateway-responses', A.origin, { alsoApproved: REMOTE });
+  // 只记录、不联网的传输:断言「是否真的被调用」,而不是看某个桩有没有收到请求
+  const recorder = (): { posts: string[]; transport: HttpTransport } => {
+    const posts: string[] = [];
+    return {
+      posts,
+      transport: {
+        post: async (endpoint: string) => {
+          posts.push(endpoint);
+          throw new TransportError('network');
+        },
+      },
+    };
+  };
+  it('发送侧:回环装配后 env 改投到另一个已获批的非回环端点,拒在审批层,零外发', async () => {
+    const rec = recorder();
+    const c = await composeReal('gateway-responses', 'https://127.0.0.1:8443', {
+      alsoApproved: REMOTE,
+      transport: rec.transport,
+    });
     c.env['KW_TEST_ENDPOINT'] = REMOTE;
-    const r = await callOf(c);
-    expect(r.kind).toBe('denied');
-    expect(A.requests).toHaveLength(0);
+    expect(await callOf(c)).toEqual({ kind: 'denied', layer: 'approval' });
+    expect(rec.posts).toEqual([]);
   });
-  it('发送侧对照:缺省协议改投到已获批端点不被本闸拦(闸只管 responses)', async () => {
-    const A = await serve('gateway');
-    const c = await composeReal('gateway', A.origin);
-    expect(c.approved.resolveDestination().endpoint).toBe(A.origin);
+  it('发送侧对照:同一配置下缺省协议改投到已获批端点照常发送(证明上一条的拒绝来自本闸)', async () => {
+    const rec = recorder();
+    const c = await composeReal('gateway', 'https://127.0.0.1:8443', {
+      alsoApproved: REMOTE,
+      transport: rec.transport,
+    });
     c.env['KW_TEST_ENDPOINT'] = REMOTE;
-    expect(c.approved.resolveDestination().endpoint).toBe(REMOTE);
+    await callOf(c);
+    expect(rec.posts.length).toBeGreaterThan(0);
+    expect(rec.posts.every((e) => e === REMOTE)).toBe(true);
   });
   it('属性:任意非回环主机 + responses 必拒', async () => {
     const label = fc.stringMatching(/^[a-z][a-z0-9]{0,8}$/);
