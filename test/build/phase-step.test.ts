@@ -173,6 +173,63 @@ describe('M13-8 phaseStepViolations:例表', () => {
       expect(codesOf(mk(a, b)), `${a}/${b}`).toEqual(['PHASE_STEP_SCOPE']);
     }
   });
+  it('M13-8 差值 0 时任一端不是普通文件(符号链接 120000 / 子模块 160000 / 缺失)也拒 PHASE_STEP_SCOPE', () => {
+    const mk = (baseMode?: string, headMode?: string) =>
+      phaseStepViolations({
+        baseText: rsi(0),
+        headText: rsi(0),
+        changed: [],
+        baseMode,
+        headMode,
+      });
+    expect(mk('100644', '100644')).toEqual([]);
+    expect(mk('100644', '100755')).toEqual([]);
+    for (const [a, b] of [
+      ['100644', '120000'],
+      ['120000', '100644'],
+      ['160000', '100644'],
+      ['100644', '160000'],
+      [undefined, '100644'],
+      ['100644', undefined],
+    ] as const) {
+      expect(codesOf(mk(a, b)), `${a}/${b}`).toEqual(['PHASE_STEP_SCOPE']);
+    }
+  });
+  it('M13-8 路径诊断单行:含换行 / 控制字符的路径被 JSON 转义,每条违规恰一行', () => {
+    const v = psv({ baseText: rsi(0), headText: rsi(1), changed: ['src/a\nPHASE_STEP_FAKE: x.ts'] });
+    expect(v.length).toBe(1);
+    expect(v[0]).not.toContain('\n');
+    expect(v[0]).toContain(JSON.stringify('src/a\nPHASE_STEP_FAKE: x.ts'));
+  });
+  it('M13-8 差值 0 时任一端不是普通文件(符号链接 120000 / 子模块 160000 / 缺失)也拒 PHASE_STEP_SCOPE', () => {
+    const mk = (baseMode?: string, headMode?: string) =>
+      phaseStepViolations({
+        baseText: rsi(0),
+        headText: rsi(0),
+        changed: [],
+        baseMode,
+        headMode,
+      });
+    expect(mk('100644', '100644')).toEqual([]);
+    expect(mk('100644', '100755')).toEqual([]);
+    for (const [a, b] of [
+      ['100644', '120000'],
+      ['120000', '100644'],
+      ['160000', '100644'],
+      ['100644', '160000'],
+      [undefined, '100644'],
+      ['100644', undefined],
+    ] as const) {
+      expect(codesOf(mk(a, b)), `${a}/${b}`).toEqual(['PHASE_STEP_SCOPE']);
+    }
+  });
+  it('M13-8 路径诊断单行:含换行的路径被 JSON 转义,违规恰一行', () => {
+    const evil = 'src/a\nPHASE_STEP_FAKE: x.ts';
+    const v = psv({ baseText: rsi(0), headText: rsi(1), changed: [evil] });
+    expect(v.length).toBe(1);
+    expect(v[0]).not.toContain('\n');
+    expect(v[0]).toContain(JSON.stringify(evil));
+  });
   it('M13-8 注释里藏旧值、真声明改成非字面量 → PHASE_STEP_UNPARSEABLE(不得按「差值 0」放行)', () => {
     const v = psv({
       baseText: rsi(0),
@@ -336,6 +393,20 @@ describe('M13-8 check-phase-step.mjs(真 git 仓库)', () => {
     await safe.mkdirp(sb.wctx, path.join(dir, 'test'));
     git(dir, 'mv', 'src/other.ts', 'test/other.ts');
     commitAll(dir, 'rename');
+    const r = runStep(dir);
+    expect(r.code).toBe(1);
+    expect(r.err).toContain('PHASE_STEP_SCOPE');
+  });
+  it('相位文本可解析、差值 0、HEAD 条目是符号链接 → 拒 PHASE_STEP_SCOPE(真 Git 树)', async () => {
+    const dir = await mkRepo();
+    // 链接目标文本本身就是合法的相位声明:git show 读到的是链接目标文本,不是目标文件内容。
+    // 先把该文本作为普通文件入库取得 blob,再把索引条目改写成 120000(符号链接)。
+    await put(dir, PHASE_FILE, 'export const RSI_AUTO_PHASE = 0;');
+    git(dir, 'add', PHASE_FILE);
+    const blob = git(dir, 'rev-parse', `:${PHASE_FILE}`);
+    git(dir, 'update-index', '--cacheinfo', `120000,${blob},${PHASE_FILE}`);
+    git(dir, 'commit', '-q', '-m', 'phase file becomes a symlink');
+    expect(git(dir, 'ls-tree', 'HEAD', '--', PHASE_FILE)).toMatch(/^120000 /);
     const r = runStep(dir);
     expect(r.code).toBe(1);
     expect(r.err).toContain('PHASE_STEP_SCOPE');

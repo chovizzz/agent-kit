@@ -114,6 +114,19 @@ describe('M13-8 phaseGateViolations:例表', () => {
       ]);
     }
   });
+  it('构建期、运行期均为 10 时 `1e1` 仍拒(不得被读成 10;phaseCount 取 11 使 10 合法)', () => {
+    const v = phaseGateViolations({
+      phaseCount: 11,
+      expectedPhase: 10,
+      sentinels: ['1e1'],
+      runtime: ok(10),
+    });
+    expect(codesOf(v)).toEqual(['REL_PHASE_INVALID']);
+    // 对照:同样条件下规范写法 `10` 通过
+    expect(
+      phaseGateViolations({ phaseCount: 11, expectedPhase: 10, sentinels: ['10'], runtime: ok(10) }),
+    ).toEqual([]);
+  });
   it('哨兵与同一检出的构建期常量不一致 → 只 REL_PHASE_MISMATCH(V0 例外不能借「哨兵为 0」绕过)', () => {
     expect(codesOf(gv(['0'], { expectedPhase: 2 }))).toEqual(['REL_PHASE_MISMATCH']);
     expect(codesOf(gv(['0'], { expectedPhase: 1 }))).toEqual(['REL_PHASE_MISMATCH']);
@@ -168,9 +181,16 @@ describe('M13-8 phaseGateViolations:例表', () => {
 });
 
 describe('M13-8 phaseGateViolations:属性', () => {
-  const sentinelArb = fc.oneof(
-    fc.integer({ min: 0, max: 14 }).map(String),
-    fc.constantFrom('', '01', '-1', '1.5', 'x', '00', '1e1', ' 2'),
+  // 样本自带独立的期望分类(canon:规范相位值,非规范 = undefined),预言机不调用生产解析器
+  interface Sample {
+    raw: string;
+    canon: number | undefined;
+  }
+  const sampleArb: fc.Arbitrary<Sample> = fc.oneof(
+    fc.integer({ min: 0, max: 14 }).map((n): Sample => ({ raw: String(n), canon: n })),
+    fc
+      .constantFrom('', '01', '-1', '1.5', 'x', '00', '1e1', ' 2')
+      .map((raw): Sample => ({ raw, canon: undefined })),
   );
   const runtimeArb = fc.oneof(
     fc.constant(undefined),
@@ -179,14 +199,14 @@ describe('M13-8 phaseGateViolations:属性', () => {
     fc.record({ ok: fc.constant(true), phase: fc.constantFrom('2', null, 2.5) }),
   );
   const passes = (
-    s: readonly string[],
+    s: readonly Sample[],
     phaseCount: number,
     expected: number,
     rt: { ok?: boolean; phase?: unknown } | undefined,
   ): boolean => {
     if (expected < 0 || expected >= phaseCount) return false;
     if (s.length !== 1) return false;
-    const v = parseCanonicalPhase(s[0]);
+    const v = s[0]?.canon;
     if (v === undefined || v >= phaseCount || v === 1) return false;
     if (v !== expected) return false;
     if (v === 0) return true;
@@ -197,12 +217,17 @@ describe('M13-8 phaseGateViolations:属性', () => {
   it('通过当且仅当:恰一个、规范、在 ORDER 内、≠1、等于构建期常量、(≥2 时)运行期读到且相等', () => {
     fc.assert(
       fc.property(
-        fc.array(sentinelArb, { maxLength: 3 }),
+        fc.array(sampleArb, { maxLength: 3 }),
         fc.integer({ min: 1, max: 12 }),
         expectedArb,
         runtimeArb,
         (s, phaseCount, expectedPhase, rt) => {
-          const v = phaseGateViolations({ sentinels: s, phaseCount, expectedPhase, runtime: rt });
+          const v = phaseGateViolations({
+            sentinels: s.map((x) => x.raw),
+            phaseCount,
+            expectedPhase,
+            runtime: rt,
+          });
           expect(v.length === 0).toBe(passes(s, phaseCount, expectedPhase, rt));
         },
       ),
@@ -213,12 +238,17 @@ describe('M13-8 phaseGateViolations:属性', () => {
   it('违规必有稳定码前缀,且恰一个码(分类互斥)', () => {
     fc.assert(
       fc.property(
-        fc.array(sentinelArb, { maxLength: 3 }),
+        fc.array(sampleArb, { maxLength: 3 }),
         fc.integer({ min: 1, max: 12 }),
         expectedArb,
         runtimeArb,
         (s, phaseCount, expectedPhase, rt) => {
-          const v = phaseGateViolations({ sentinels: s, phaseCount, expectedPhase, runtime: rt });
+          const v = phaseGateViolations({
+            sentinels: s.map((x) => x.raw),
+            phaseCount,
+            expectedPhase,
+            runtime: rt,
+          });
           for (const line of v) expect(line).toMatch(/^REL_PHASE_[A-Z0-9_]+: /);
           expect(v.length).toBeLessThanOrEqual(1);
         },

@@ -132,6 +132,88 @@ describe('M13-8 release.yml 接线:摘要在检查前算出、检查时核对、
     expect(npmPublishSteps.map((s) => s.name)).toEqual([PUBLISH]);
   });
 
+  describe('伪 runner:真执行 Pack 步的 run 文本(假 npm / 假门禁脚本记录 argv)', () => {
+    const packRun = ss[idx(ss, PACK)]?.run ?? '';
+    const FAKE_NPM = [
+      '#!/bin/sh',
+      'dest=""',
+      'while [ "$#" -gt 0 ]; do',
+      '  if [ "$1" = "--pack-destination" ]; then dest="$2"; fi',
+      '  shift',
+      'done',
+      'printf release-bytes > "$dest/pkg-1.0.0.tgz"',
+      '',
+    ].join('\n');
+    const FAKE_GATE = [
+      "import { writeFileSync } from 'node:fs';",
+      'writeFileSync(process.env.ARGV_LOG, JSON.stringify(process.argv.slice(2)));',
+      "process.exit(Number(process.env.FAKE_GATE_EXIT ?? '0'));",
+      '',
+    ].join('\n');
+    async function runPack(
+      text: string,
+      gateExit: number,
+    ): Promise<{ status: number | null; argv: string[] | undefined; ghEnv: string }> {
+      const root = await tmp();
+      const bin = path.join(root, 'bin');
+      const scripts = path.join(root, 'scripts');
+      const rt = path.join(root, 'rt');
+      for (const d of [bin, scripts, rt]) await safe.mkdirp(sb.wctx, d);
+      await safe.writeFile(sb.wctx, path.join(bin, 'npm'), FAKE_NPM);
+      await safe.chmod(sb.wctx, path.join(bin, 'npm'), 0o755);
+      // 摘要脚本用真的(只读 tgz);门禁脚本换成只记录 argv 的假件
+      await safe.writeFile(
+        sb.wctx,
+        path.join(scripts, 'tgz-digest.mjs'),
+        `import ${JSON.stringify(SCRIPT)};\n`,
+      );
+      await safe.writeFile(sb.wctx, path.join(scripts, 'check-release-tgz.mjs'), FAKE_GATE);
+      const ghEnvFile = path.join(root, 'gh-env');
+      const argvLog = path.join(root, 'argv.json');
+      await safe.writeFile(sb.wctx, ghEnvFile, '');
+      const r = spawnTool('bash', ['-e', '-c', text], root, {
+        PATH: `${bin}:${path.dirname(process.execPath)}:/usr/bin:/bin`,
+        RUNNER_TEMP: rt,
+        GITHUB_REF_NAME: 'v1.0.0',
+        GITHUB_ENV: ghEnvFile,
+        ARGV_LOG: argvLog,
+        FAKE_GATE_EXIT: String(gateExit),
+      });
+      let argv: string[] | undefined;
+      try {
+        argv = JSON.parse(await readText(argvLog)) as string[];
+      } catch {
+        argv = undefined;
+      }
+      return { status: r.status, argv, ghEnv: await readText(ghEnvFile) };
+    }
+    const want = sha256Hex(Buffer.from('release-bytes'));
+
+    it('门禁实际收到的 argv 含 --sha256 <登记摘要>;摘要与登记的 RELEASE_TGZ_SHA256 一致', async () => {
+      const r = await runPack(packRun, 0);
+      expect(r.status).toBe(0);
+      const argv = r.argv ?? [];
+      const i = argv.indexOf('--sha256');
+      expect(i).toBeGreaterThanOrEqual(0);
+      expect(argv[i + 1]).toBe(want);
+      expect(r.ghEnv).toContain(`RELEASE_TGZ_SHA256=${want}`);
+      expect(r.ghEnv).toContain('RELEASE_TGZ=');
+    });
+    it('门禁失败(退 1)→ 步骤失败,且不登记 RELEASE_TGZ / RELEASE_TGZ_SHA256', async () => {
+      const r = await runPack(packRun, 1);
+      expect(r.status).toBe(1);
+      expect(r.argv).toBeDefined();
+      expect(r.ghEnv).not.toContain('RELEASE_TGZ');
+    });
+    it('变异:把 --sha256 参数挪到注释行 → 门禁 argv 不再含它(本断言对该变体必红)', async () => {
+      const mutated = packRun.replace(' --sha256 "$DIGEST"', '\n          # --sha256 "$DIGEST"');
+      expect(mutated).not.toBe(packRun);
+      const r = await runPack(mutated, 0);
+      expect(r.argv).toBeDefined();
+      expect(r.argv).not.toContain('--sha256');
+    });
+  });
+
   describe('伪 runner:真执行「发布前复核」步的 run 文本', () => {
     const run = ss[idx(ss, VERIFY)]?.run ?? '';
     function exec(env: Record<string, string>): { status: number | null; err: string } {
@@ -161,6 +243,7 @@ describe('M13-8 release.yml 接线:摘要在检查前算出、检查时核对、
   });
 });
 
+const PHASE_STEP_RUN = 'node scripts/check-phase-step.mjs';
 describe('M13-8 ci.yml 接线:一 PR 一级检查', () => {
   it('Install 之后、Typecheck 之前跑 check-phase-step;检出为全历史', async () => {
     const ss = steps('ci.yml', 'verify');
@@ -168,12 +251,22 @@ describe('M13-8 ci.yml 接线:一 PR 一级检查', () => {
     const phase = idx(ss, 'Phase step (one level per PR)');
     expect(phase).toBeGreaterThan(install);
     expect(phase).toBeLessThan(idx(ss, 'Typecheck'));
-    expect(ss[phase]?.run).toContain('node scripts/check-phase-step.mjs');
+    // 比较基线钉死:run 恰为缺省基线(origin/main)的一条命令,不带 --base(缺省值由 check-phase-step 真仓库用例钉住:基线落后时按 merge-base、0→2 必拒)
+    expect(ss[phase]?.run?.trim()).toBe(PHASE_STEP_RUN);
     const st = ss[phase] as Record<string, unknown>;
     expect(st['continue-on-error']).toBeUndefined();
     expect(st['if']).toBeUndefined();
     expect(String(st['run'])).not.toMatch(/\|\|\s*(true|:)|;\s*true\b/);
     const checkout = ss.find((s) => s.name === 'Checkout');
     expect(checkout?.with?.['fetch-depth']).toBe(0);
+  });
+  it('变异:`--base HEAD`(与自身比较)不等于钉死的命令(本断言对该变体必红)', () => {
+    for (const bad of [
+      `${PHASE_STEP_RUN} --base HEAD`,
+      `${PHASE_STEP_RUN} --base=origin/main`,
+      `${PHASE_STEP_RUN} --base origin/main`,
+    ]) {
+      expect(bad.trim()).not.toBe(PHASE_STEP_RUN);
+    }
   });
 });
