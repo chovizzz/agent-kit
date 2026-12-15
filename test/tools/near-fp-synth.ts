@@ -22,7 +22,11 @@
  * 阈值选取规则(`chooseThreshold`,契约 W0-50 第 2 条):栅格 0.05;`fp(t)` = 负例在评估密钥集合内最坏密钥的误中数,`hit(t)` = **承诺范围内**正例的最坏密钥命中率;
  * `t_lo` = 最小的 t 使 `fp(t) = 0`;`t_hi` = 最大的 t 使 `hit(t) ≥ 0.95`;区间宽 `t_hi − t_lo ≥ 0.20` 才可冻结;冻结值 = 区间中点按 0.05 取整(两侧余量最大,不贴最差个例)。
  */
-import { NEAR_MAX_INPUT_CHARS, nearTokens } from '../../src/rsi/personal/fp/near-algo.js';
+import {
+  NEAR_MAX_INPUT_CHARS,
+  nearShingles,
+  nearTokens,
+} from '../../src/rsi/personal/fp/near-algo.js';
 import { evaluateCorpus, type CorpusCase } from './near-fp-corpus.js';
 import { SYNTHETIC_ATOMS } from './near-fp-synth-units.js';
 
@@ -351,7 +355,7 @@ export interface SynthOptions {
   seed: number;
   /** 每个单元每种正例 kind 生成几条(缺省 2) */
   perUnit?: number;
-  /** 每种负例 kind 的条数上限(缺省 300) */
+  /** 每种负例 kind 的条数上限(缺省 5000:实际取全部可用的单元对,选取不依赖抽样) */
   maxNegativesPerKind?: number;
 }
 export interface SynthCorpus {
@@ -370,10 +374,40 @@ function shuffle<T>(xs: readonly T[], rng: Rng): T[] {
   return a;
 }
 
+/**
+ * 语料卫生:负例必须是「确实不同的原子」。两个单元的**无密钥** 3-shingle 集合,任一方向的包含率 ≥ 本常量即视为近重复,
+ * 该有序对**不进负例**(它们按定义就是近似拷贝,应被近似指纹拦下)。判据只依赖文本本身,与阈值、密钥无关;被排除的对数与 id 由报告列出(契约「已知局限」)。
+ */
+export const NEAR_DUP_CONTAINMENT = 0.6;
+
+/** 近重复的有序对(`"i:j"`,i / j 为 units 下标;两个方向都标记) */
+export function nearDuplicateIndexPairs(units: readonly SynthUnit[]): Set<string> {
+  const sets = units.map((u) => new Set(nearShingles(u.text)));
+  const out = new Set<string>();
+  const contained = (a: ReadonlySet<string>, b: ReadonlySet<string>): number => {
+    if (a.size === 0) return 0;
+    let hit = 0;
+    for (const s of a) if (b.has(s)) hit++;
+    return hit / a.size;
+  };
+  units.forEach((_a, i) =>
+    units.forEach((_b, j) => {
+      if (i >= j) return;
+      const sa = sets[i] as Set<string>;
+      const sb = sets[j] as Set<string>;
+      if (contained(sa, sb) >= NEAR_DUP_CONTAINMENT || contained(sb, sa) >= NEAR_DUP_CONTAINMENT) {
+        out.add(`${i}:${j}`);
+        out.add(`${j}:${i}`);
+      }
+    }),
+  );
+  return out;
+}
+
 /** 生成合成语料:同一 `units` 与 `opts` 恒得到逐字节相同的结果(无时钟 / 无随机数 / 无 I/O) */
 export function synthesizeCorpus(units: readonly SynthUnit[], opts: SynthOptions): SynthCorpus {
   const perUnit = opts.perUnit ?? 2;
-  const maxNeg = opts.maxNegativesPerKind ?? 300;
+  const maxNeg = opts.maxNegativesPerKind ?? 5000;
   const rng = makeRng(opts.seed);
   const toks = units.map((u) => nearTokens(u.text));
   const inScope: CorpusCase[] = [];
@@ -403,11 +437,12 @@ export function synthesizeCorpus(units: readonly SynthUnit[], opts: SynthOptions
       }
     });
   }
+  const dup = nearDuplicateIndexPairs(units);
   const same: [number, number][] = [];
   const cross: [number, number][] = [];
   units.forEach((a, i) =>
     units.forEach((b, j) => {
-      if (i === j) return;
+      if (i === j || dup.has(`${i}:${j}`)) return;
       (a.cluster === b.cluster ? same : cross).push([i, j]);
     }),
   );

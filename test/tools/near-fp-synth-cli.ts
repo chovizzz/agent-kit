@@ -16,6 +16,7 @@ import {
   SEEDS_HOLDOUT,
   SEED_SELECT,
   chooseThreshold,
+  nearDuplicateIndexPairs,
   extractUnits,
   scoreAt,
   synthesizeCorpus,
@@ -68,11 +69,16 @@ export function selectionReport(
   const L: string[] = [];
   const corpus = synthesizeCorpus(units, { seed });
   const sel = chooseThreshold(corpus.inScope);
+  const dupPairs = [...nearDuplicateIndexPairs(units)]
+    .map((p) => p.split(':').map(Number) as [number, number])
+    .filter(([i, j]) => i < j)
+    .map(([i, j]) => `${(units[i] as SynthUnit).id} ~ ${(units[j] as SynthUnit).id}`);
   const clusters = new Set(units.map((u) => u.cluster));
   const sources = new Set(units.map((u) => u.source));
   L.push(
     `near_fp synth selection (seed ${seed}; ids and statistics only)`,
     `units ${units.length} (clusters ${clusters.size}, sources ${sources.size}; dropped sensitive ${stats.droppedSensitive}, dropped size ${stats.droppedSize}); digest ${unitsDigest(units)}`,
+    `near-duplicate pairs excluded from negatives: ${dupPairs.length}${dupPairs.length > 0 ? ` [${dupPairs.join('; ')}]` : ''}`,
     `in_scope cases: match ${sel.counts.match}, nomatch ${sel.counts.nomatch}; out_of_scope cases ${corpus.outOfScope.length}`,
     'threshold    fp  hit_rate(in-scope, worst key)',
   );

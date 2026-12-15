@@ -54,9 +54,57 @@ describe('Unicode golden:token 序列', () => {
 });
 
 /** 带密钥哈希的 golden(密钥 = 测试密钥字节 1..32);**值由验证机实测回填**,不在本机推算 */
-const SHINGLE_GOLDEN: readonly (readonly [string, string])[] = [];
+const SHINGLE_GOLDEN: readonly (readonly [string, string])[] = [
+  ['abc\u001fdef\u001f123', '6ba09243'],
+  ['def\u001f123\u001ffile', '630ca9d6'],
+];
 const SKETCH_INPUT = TOKEN_GOLDEN.map((g) => g[1]).join(' ');
-const SKETCH_GOLDEN: readonly string[] = [];
+const SKETCH_GOLDEN: readonly string[] = [
+  '03bf0078',
+  '0645d31c',
+  '128041ea',
+  '195e4385',
+  '1ab38de7',
+  '2472f3bb',
+  '25f03da4',
+  '26ce8fe3',
+  '2b2de90e',
+  '2dcb8e24',
+  '3126b612',
+  '34f35f59',
+  '35050fa1',
+  '3f64b05c',
+  '59a44e54',
+  '60ddb158',
+  '630ca9d6',
+  '6340b85f',
+  '6ba09243',
+  '6c266464',
+  '89f1694f',
+  '8f41c0ea',
+  '90fb8fac',
+  '92eaa47e',
+  '953dbba3',
+  '9a2a2f69',
+  '9c7d50fe',
+  '9f4ec373',
+  'a869aaed',
+  'aa6374b5',
+  'b2342d1a',
+  'b86bece6',
+  'b8e0676d',
+  'ce0fd372',
+  'ce4b9455',
+  'd25da8eb',
+  'd2bd91a9',
+  'd9acd8d5',
+  'dab4b9af',
+  'df97ab5c',
+  'dfc436bb',
+  'e094d25a',
+  'e71fa52b',
+  'f595b6ba',
+];
 
 describe('Unicode golden:shingle / 带密钥哈希 / 草图', () => {
   it('shingle 以 U+001F 连接;前两条 golden 输入的 shingle 与逐个 8 位哈希', () => {

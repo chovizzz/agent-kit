@@ -26,6 +26,7 @@ import {
   extractUnits,
   isSensitiveText,
   makeRng,
+  nearDuplicateIndexPairs,
   scoreAt,
   selectFromTable,
   synthesizeCorpus,
@@ -120,6 +121,25 @@ describe('生成器:确定性与口径', () => {
       const own = nearTokens(x.vetoed).join('\u001f');
       expect(nearTokens(x.candidate).join('\u001f')).toContain(own);
     }
+  });
+
+  it('语料卫生:近重复的单元对不进负例(正向对照:扩写版与原版互为近重复;无关单元不受影响)', () => {
+    const base = syntheticUnits();
+    const a = base[0] as SynthUnit;
+    const b: SynthUnit = {
+      ...a,
+      id: 'dup#b',
+      text: `${a.text}\n另外补充一句同主题但不同的说明文字,用来凑出扩写版本。`,
+    };
+    const us = [a, b, base[10] as SynthUnit, base[20] as SynthUnit];
+    expect([...nearDuplicateIndexPairs(us)].sort()).toEqual(['0:1', '1:0']);
+    const c = synthesizeCorpus(us, { seed: SEED_SELECT });
+    const pairs = c.inScope
+      .filter((x) => x.label === 'nomatch')
+      .map((x) => [x.vetoed, x.candidate]);
+    expect(pairs.some(([v, w]) => v === a.text && w === b.text)).toBe(false);
+    expect(pairs.some(([v, w]) => v === b.text && w === a.text)).toBe(false);
+    expect(pairs.some(([v, w]) => v === a.text && w === (us[2] as SynthUnit).text)).toBe(true);
   });
 
   it('负例:同聚类不同原子 / 跨聚类;vetoed 与 candidate 永不是同一单元', () => {
