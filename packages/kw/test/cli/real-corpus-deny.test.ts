@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { BASE_YAML, patch } from '../helpers/cfg-env.js';
+import type { FsPort } from '../../src/ports/fs.js';
 import { cliEnv, CONFIG } from '../helpers/cli-env.js';
 
 /**
@@ -32,6 +33,52 @@ const snapshot = (e: ReturnType<typeof cliEnv>): string =>
       p.endsWith('/') ? p : `${p}=${Buffer.from(e.mem.readBytes(`/${p}`)).toString('hex')}`,
     )
     .join('\n');
+/** 文件系统的变更类操作(open 的 create_excl / append 模式也算);只读操作不记。 */
+const MUTATING = [
+  'write',
+  'fsync',
+  'ftruncate',
+  'rename',
+  'link',
+  'unlink',
+  'mkdir',
+  'rmdir',
+  'chmod',
+  'fsyncDir',
+] as const;
+/** 包一层记录:变更操作与工厂调用各记一笔;快照比较抓不到「写后删 / 写后恢复」,这里抓。 */
+function recording(): { ops: string[]; factories: string[]; host: Record<string, unknown> } {
+  const ops: string[] = [];
+  const factories: string[] = [];
+  const spy = (n: string) => (): never => {
+    factories.push(n);
+    throw new Error(`factory called: ${n}`);
+  };
+  return {
+    ops,
+    factories,
+    host: {
+      adapterFactory: spy('adapterFactory'),
+      httpTransportFactory: spy('httpTransportFactory'),
+      processRunnerFactory: spy('processRunnerFactory'),
+      httpAdapterFactories: { gateway: spy('gateway'), 'claude-api': spy('claude-api') },
+    },
+  };
+}
+function recordFs(inner: FsPort, ops: string[]): FsPort {
+  return new Proxy(inner, {
+    get(t, k, r) {
+      const v = Reflect.get(t, k, r) as unknown;
+      if (typeof v !== 'function') return v;
+      const name = String(k);
+      return (...a: unknown[]) => {
+        if ((MUTATING as readonly string[]).includes(name)) ops.push(name);
+        if (name === 'open' && a[1] !== 'read') ops.push(`open:${String(a[1])}`);
+        return (v as (...x: unknown[]) => unknown).apply(t, a);
+      };
+    },
+  });
+}
 const realYaml = (withBlock: boolean): string =>
   patch('corpus: fixture', 'corpus: real').replace(
     'allow_categories: [docs]\n',
@@ -48,14 +95,19 @@ describe('real 配置在 CLI 入口恒拒', () => {
   ])(
     '带块且校验通过的 real 配置 + %s -> 退出码 3、E_REAL_CORPUS_GATE{cli_not_wired};文件系统零变化',
     async (_n, argv) => {
+      const rec = recording();
       const e = cliEnv();
       e.mem.writeFile(CONFIG, realYaml(true));
+      // 配置写好之后再换成记录用的包装(只记命令运行期间的操作)
+      Object.assign(e.host, rec.host, { fs: recordFs(e.mem, rec.ops) });
       const before = snapshot(e);
       const r = await e.run([...argv, '--config', CONFIG]);
       expect(r.code).toBe(3);
       expect(r.err).toContain('E_REAL_CORPUS_GATE');
       expect(r.err).toContain('cli_not_wired');
       expect(snapshot(e)).toBe(before);
+      expect(rec.ops).toEqual([]);
+      expect(rec.factories).toEqual([]);
     },
   );
   it('无块的 real 配置仍是 E_CORPUS_REAL_UNAVAILABLE(退出码 3)', async () => {

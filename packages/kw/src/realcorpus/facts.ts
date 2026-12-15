@@ -27,5 +27,5 @@ export const PUBLIC_EXCEPTION_FACTS_DIGEST = sha256Canonical(FACTS);
 /** 与每份报告 / 状态输出同行的固定说明(§19.3):公开语料专用,未确认项未满足。 */
 export const PUBLIC_EXCEPTION_NOTE = '公开语料专用,未确认项未满足';
 
-/** 取一份新的事实表副本(调用方改它不会影响常量)。 */
-export const publicExceptionFacts = (): EndpointFacts => ({ ...FACTS });
+/** 返回深冻结的常量本身(四项都是字符串,`FACTS` 已冻结):签发物里的 `endpoint_facts` 改不动,也不会有可变副本。 */
+export const publicExceptionFacts = (): EndpointFacts => FACTS;

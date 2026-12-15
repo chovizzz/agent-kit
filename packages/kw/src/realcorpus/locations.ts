@@ -7,7 +7,7 @@
 import { isInside, overlaps, PathGuard } from '../paths/guard.js';
 import { KwError } from '../ports/errors.js';
 import type { FsPort } from '../ports/fs.js';
-import { FsNotFoundError } from '../ports/fs.js';
+import { FsNotFoundError, identityOf } from '../ports/fs.js';
 
 const gate = (reason: string, part?: string): KwError =>
   new KwError('E_REAL_CORPUS_GATE', part === undefined ? { reason } : { reason, part });
@@ -37,12 +37,39 @@ export async function assertRootLocation(i: {
     throw gate('root_location', 'overlap');
 }
 
-/** 受控文件(题集锁、题集、对照脚本、grant、验收、预算、质量报告、配置文件)的字面路径与 realpath 都不得在语料根之下。 */
-export async function assertOutsideRoot(
+/** 受控文件读取结果:缺失 / 不可读按调用方各自的口径报,位置违规则在本模块内直接抛。 */
+export type ControlRead =
+  | { readonly ok: true; readonly bytes: Uint8Array }
+  | { readonly ok: false; readonly why: 'missing' | 'unreadable' };
+
+export type ControlFile = {
+  role: string;
+  path: string;
+  /**
+   * 给了上限 = 本函数在**同一处**完成位置检查与读取(打开后复核),返回字节;
+   * 不给 = 该文件已按带外摘要读过(配置、语料锁、grant、验收记录),只做位置检查,字节的完整性由摘要保证。
+   */
+  maxBytes?: number;
+};
+
+/** 测试钩子:位置检查通过之后、打开之前被调用(用来在两步之间切换目录链接)。生产不传。 */
+export type ControlHooks = { betweenCheckAndOpen?: (role: string) => void | Promise<void> };
+
+const insideRoot = (root: string, ...ps: string[]): boolean => ps.some((p) => isInside(p, root));
+
+/**
+ * 受控文件的位置规则 + 受控读取(§19.2 G8 / §19.14):字面路径与 realpath 都不得在语料根之下。
+ * 读取是**打开后复核**:拿到 fd 后,`fstat(fd)` 的 dev/ino 必须等于重新解析出的 realpath 的 dev/ino,且该 realpath 不在根内,
+ * 否则 `control_in_root`。位置检查与读取在同一个函数里,调用方拿不到「只检查、不读、之后再按原路径打开」的路径;
+ * 读到的字节就是通过复核的那个 fd 的字节。按列表顺序处理,第一个违规即抛。
+ */
+export async function readControlledOutsideRoot(
   fs: FsPort,
   root: string,
-  files: ReadonlyArray<{ role: string; path: string }>,
-): Promise<void> {
+  files: ReadonlyArray<ControlFile>,
+  hooks: ControlHooks = {},
+): Promise<ReadonlyMap<string, ControlRead>> {
+  const out = new Map<string, ControlRead>();
   for (const f of files) {
     let real = f.path;
     try {
@@ -51,6 +78,79 @@ export async function assertOutsideRoot(
       if (!(e instanceof FsNotFoundError)) throw e;
     }
     // MUTATION-ANCHOR: M-RC-CONTROL-OUTSIDE-ROOT(只比字面路径 / 去掉判定 -> 符号链接或根内放置的题集放行)
-    if (isInside(f.path, root) || isInside(real, root)) throw gate('control_in_root', f.role);
+    if (insideRoot(root, f.path, real)) throw gate('control_in_root', f.role);
+    if (f.maxBytes === undefined) continue;
+    if (hooks.betweenCheckAndOpen !== undefined) await hooks.betweenCheckAndOpen(f.role);
+    out.set(f.role, await openAndRecheck(fs, root, f.role, f.path, f.maxBytes));
   }
+  return out;
+}
+
+async function openAndRecheck(
+  fs: FsPort,
+  root: string,
+  role: string,
+  path: string,
+  maxBytes: number,
+): Promise<ControlRead> {
+  let fd: number;
+  try {
+    const st = await fs.lstat(path);
+    if (st.kind !== 'file') return { ok: false, why: 'unreadable' };
+    fd = await fs.open(path, 'read');
+  } catch (e) {
+    if (e instanceof FsNotFoundError) return { ok: false, why: 'missing' };
+    return { ok: false, why: 'unreadable' };
+  }
+  let res: ControlRead | 'violation';
+  try {
+    res = await recheckAndRead(fs, root, fd, path, maxBytes);
+  } catch {
+    res = { ok: false, why: 'unreadable' };
+  }
+  try {
+    await fs.close(fd);
+  } catch {
+    /* 读取结果已定,close 失败不改变结论 */
+  }
+  if (res === 'violation') throw gate('control_in_root', role);
+  return res;
+}
+
+async function recheckAndRead(
+  fs: FsPort,
+  root: string,
+  fd: number,
+  path: string,
+  maxBytes: number,
+): Promise<ControlRead | 'violation'> {
+  const fst = await fs.fstat(fd);
+  let real: string;
+  let st2;
+  try {
+    real = await fs.realpath(path);
+    st2 = await fs.lstat(real);
+  } catch {
+    // 打开之后路径已不可解析:无法证明打开的是根外的那个对象 -> 拒
+    return 'violation';
+  }
+  // MUTATION-ANCHOR: M-RC-CONTROL-RECHECK-AFTER-OPEN(去掉打开后复核 -> 检查与打开之间被换成根内对象仍被读取)
+  if (insideRoot(root, path, real) || identityOf(fst) !== identityOf(st2)) return 'violation';
+  if (fst.kind !== 'file' || fst.size > maxBytes) return { ok: false, why: 'unreadable' };
+  const parts: Uint8Array[] = [];
+  let n = 0;
+  for (;;) {
+    const b = await fs.read(fd, Math.min(65536, maxBytes - n + 1));
+    if (b.length === 0) break;
+    n += b.length;
+    if (n > maxBytes) return { ok: false, why: 'unreadable' };
+    parts.push(b);
+  }
+  const bytes = new Uint8Array(n);
+  let off = 0;
+  for (const b of parts) {
+    bytes.set(b, off);
+    off += b.length;
+  }
+  return { ok: true, bytes };
 }

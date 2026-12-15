@@ -5,9 +5,8 @@
  * 缺省 = 拒:没有端口 / 端口未接线 / 值缺失一律 `E_REAL_BUDGET_UNCONFIRMED`,不取缺省值、不猜数值。
  */
 import { deepFreeze } from '../eval/freeze.js';
-import { readSmallFile } from '../fs/util.js';
 import { KwError } from '../ports/errors.js';
-import type { FsPort } from '../ports/fs.js';
+import type { ControlRead } from './locations.js';
 import { sha256Hex } from '../util/hash.js';
 import type { RealKind } from './approvals.js';
 import { parseBudgetConfirmation } from './records.js';
@@ -50,8 +49,8 @@ export const isBudgetApproval = (x: unknown): x is BudgetApproval =>
   typeof x === 'object' && x !== null && issuedBudget.has(x);
 
 export async function verifyBudget(i: {
-  fs: FsPort;
-  path: string;
+  /** G8 受控读取(打开后复核)的结果;本函数不再按路径打开文件。 */
+  read: ControlRead;
   pin: string;
   kind: RealKind;
   grantSha256: string;
@@ -61,19 +60,16 @@ export async function verifyBudget(i: {
   configEvalMaxTokens: number | undefined;
   port: BudgetPort;
 }): Promise<BudgetApproval> {
-  let bytes: Uint8Array | null;
-  try {
-    bytes = await readSmallFile(i.fs, i.path, 64 * 1024);
-  } catch {
-    throw unconfirmed('unreadable');
-  }
-  if (bytes === null) throw unconfirmed('missing');
-  const rec = parseBudgetConfirmation(bytes, i.pin, i.kind).value;
+  // 入口一次性捕获并校验 kind:之后的分支、端口请求与签发只用这个局部值(不重读可变入参)
+  const kind: RealKind = i.kind;
+  if (kind !== 'build' && kind !== 'eval') throw unconfirmed('kind');
+  if (!i.read.ok) throw unconfirmed(i.read.why);
+  const rec = parseBudgetConfirmation(i.read.bytes, i.pin, kind).value;
   // MUTATION-ANCHOR: M-RC-ATTESTATION-BOUND-BUDGET(确认不绑 grant -> 换授权后旧确认仍有效)
   if (rec.grant_sha256 !== i.grantSha256) throw unconfirmed('grant_binding');
   // MUTATION-ANCHOR: M-RC-BUDGET-BEFORE-CALL(相等改成「不超过」/ 不比 -> 配置预算与确认值脱钩)
   if (rec.build_max_tokens !== i.configBuildMaxTokens) throw unconfirmed('build_max_tokens');
-  if (i.kind === 'eval') {
+  if (kind === 'eval') {
     if (i.configEvalMaxTokens === undefined) throw unconfirmed('eval_budget_unset');
     if (rec.eval_max_tokens !== i.configEvalMaxTokens) throw unconfirmed('eval_max_tokens');
   }
@@ -81,9 +77,9 @@ export async function verifyBudget(i: {
   // 端口拿深冻结的副本(改不动);凭证只用调用前已核对并捕获的值签发
   const planSha = rec.plan_sha256;
   const grantSha = rec.grant_sha256;
-  await i.port.approve({ kind: i.kind, confirmation: deepFreeze({ ...rec }), quotaId });
+  await i.port.approve({ kind, confirmation: deepFreeze({ ...rec }), quotaId });
   const out = Object.freeze({
-    kind: i.kind,
+    kind,
     quota_id: quotaId,
     plan_sha256: planSha,
     grant_sha256: grantSha,

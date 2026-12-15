@@ -1,7 +1,11 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { assembleAfterGate, isRealCorpusPass } from '../../src/realcorpus/gate.js';
-import { denyAllBudgetPort } from '../../src/realcorpus/budget.js';
+import {
+  assembleAfterGate,
+  assertRealCorpusGate,
+  isRealCorpusPass,
+} from '../../src/realcorpus/gate.js';
+import { denyAllBudgetPort, verifyBudget } from '../../src/realcorpus/budget.js';
 import { REAL_PURPOSES } from '../../src/realcorpus/approvals.js';
 import { verifyRealCorpus } from '../../src/realcorpus/verified-corpus.js';
 import { KW5_WHITELIST_V1 } from '../../src/corpus/whitelist.js';
@@ -367,6 +371,115 @@ describe('G8:受控文件不在语料根之下', () => {
     s.cfg.egress.real_corpus!.judge_quality_report.path = `${OUT}/corpus/q.json`;
     await expectGate(s, 'control_in_root', 'judge_quality_report');
   });
+  it('检查与打开之间父目录链接被换进根内 -> 打开后复核拒绝(control_in_root);不换则正常通过', async () => {
+    const setup = async (): Promise<Scenario> => {
+      const s = await scenario();
+      // 质量报告经目录符号链接访问:链接先指向根外受控目录
+      s.mem.symlink(CTL, '/safe/lnk');
+      s.cfg.egress.real_corpus!.judge_quality_report.path = '/safe/lnk/quality.json';
+      return s;
+    };
+    // 对照:不切换 -> 通过
+    expect(isRealCorpusPass(await (await setup()).run('build'))).toBe(true);
+    // 切换:位置检查通过后,把链接改指根内一个放着同样字节的目录
+    const s = await setup();
+    const inside = `${OUT}/corpus/ctl2`;
+    s.mem.mkdirp(inside);
+    s.mem.writeFile(`${inside}/quality.json`, s.mem.readBytes(`${CTL}/quality.json`));
+    const hooks = {
+      betweenCheckAndOpen: (role: string): void => {
+        if (role !== 'judge_quality_report') return;
+        s.mem.removeTree('/safe/lnk');
+        s.mem.symlink(inside, '/safe/lnk');
+      },
+    };
+    await expectGate(s, 'control_in_root', 'judge_quality_report', 'build', {
+      controlHooks: hooks,
+    });
+    expect(s.calls.budget).toHaveLength(0);
+    expect(s.calls.credential).toBe(0);
+  });
+});
+
+describe('入口一次性捕获 kind(签发物与端口请求不受事后改写影响)', () => {
+  it('凭据回调期间把入参 kind 改成 eval:签发物仍是 build,无 frozen,预算凭证也是 build', async () => {
+    const s = await scenario();
+    const inp = s.input('build');
+    inp.credential = () => {
+      inp.kind = 'eval';
+      return true;
+    };
+    const pass = await assertRealCorpusGate(inp);
+    expect(pass.kind).toBe('build');
+    expect(pass.budget.kind).toBe('build');
+    expect(pass.frozen).toBeUndefined();
+    expect([...pass.purposes]).toEqual(['extract', 'verify']);
+  });
+  it('端口 approve 期间改写入参 kind:端口收到的与签发的都是入口值', async () => {
+    const s = await scenario();
+    const inp = s.input('build');
+    inp.budget = {
+      approve: (req) => {
+        s.calls.budget.push(req);
+        inp.kind = 'eval';
+        return Promise.resolve();
+      },
+    };
+    const pass = await assertRealCorpusGate(inp);
+    expect(s.calls.budget.map((r) => r.kind)).toEqual(['build']);
+    expect(pass.kind).toBe('build');
+    expect(pass.budget.kind).toBe('build');
+  });
+  it('verifyBudget 单独:approve 期间改写入参 kind,凭证仍是入口值', async () => {
+    const s = await scenario();
+    const grantBytes = s.mem.readBytes(`${CTL}/grant.json`);
+    const i: Parameters<typeof verifyBudget>[0] = {
+      read: { ok: true, bytes: s.mem.readBytes(`${CTL}/budget.json`) },
+      pin: s.pins.budget_confirmation,
+      kind: 'build',
+      grantSha256: sha256Hex(grantBytes),
+      configBuildMaxTokens: s.cfg.model.budget.build_max_tokens,
+      configEvalMaxTokens: undefined,
+      port: {
+        approve: (): Promise<void> => {
+          i.kind = 'eval';
+          return Promise.resolve();
+        },
+      },
+    };
+    const out = await verifyBudget(i);
+    expect(out.kind).toBe('build');
+  });
+  it('入口 kind 非法 -> 拒(reason kind),工厂不被调用', async () => {
+    const s = await scenario();
+    let factories = 0;
+    const inp = s.input('build');
+    inp.kind = 'curate' as unknown as 'build';
+    const o = await outcome(assembleAfterGate(inp, () => ++factories));
+    expect(o).toMatchObject({ code: 'E_REAL_CORPUS_GATE', detail: { reason: 'kind' } });
+    expect(factories).toBe(0);
+  });
+});
+
+describe('签发物里的事实表不可改写', () => {
+  it('对 pass.endpoint_facts 写入 -> 抛错,isRealCorpusPass 仍为真且值不变', async () => {
+    const s = await scenario();
+    const pass = await s.run('build');
+    expect(() => {
+      (pass.endpoint_facts as unknown as Record<string, string>)['retention'] = 'confirmed_ok';
+    }).toThrow();
+    expect(() => {
+      delete (pass.endpoint_facts as unknown as Record<string, string>)['retention'];
+    }).toThrow();
+    expect(isRealCorpusPass(pass)).toBe(true);
+    expect(pass.endpoint_facts.retention).toBe('unconfirmed');
+    expect(Object.values(pass.endpoint_facts)).toEqual([
+      'unconfirmed',
+      'unconfirmed',
+      'unconfirmed',
+      'unconfirmed',
+    ]);
+  });
 });
 
 describe('判定质量前置(§19.5)', () => {
@@ -411,7 +524,7 @@ describe('判定质量前置(§19.5)', () => {
 });
 
 describe('G9:预算(记录绑定 + 额度端口;S5.2c 前生产接线恒拒)', () => {
-  it('生产接线 denyAllBudgetPort:即使其余材料全部自洽也拒(port_not_wired),凭据未被检查', async () => {
+  it('注入 denyAllBudgetPort 端口时:即使其余材料全部自洽也拒(port_not_wired),凭据未被检查(生产接线由 CLI 恒拒用例承担)', async () => {
     const s = await scenario();
     const o = await outcome(s.run('build', { budget: denyAllBudgetPort }));
     expect(o).toMatchObject({

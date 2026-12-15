@@ -39,6 +39,55 @@ describe('扫描配置闸', () => {
   });
 });
 
+describe('熵参数不得弱于默认值(scan_config)', () => {
+  const withEntropy = (e: Partial<typeof DEFAULT_SCAN.entropy>): typeof BLOCK => ({
+    ...BLOCK,
+    entropy: { ...DEFAULT_SCAN.entropy, ...e },
+  });
+  it.each([
+    ['bits_per_char: 8(超过字符表上限,恒不命中)', { bits_per_char: 8 }],
+    ['bits_per_char 高于默认', { bits_per_char: 4.5 }],
+    ['min_len 高于默认', { min_len: 25 }],
+    ['两项同时放宽', { bits_per_char: 7, min_len: 1000 }],
+  ])('%s -> scan_config', (_n, e) => {
+    const o = run(() => realScanner(withEntropy(e)));
+    expect(o.code).toBe('E_REAL_CORPUS_GATE');
+    expect(o.detail['reason']).toBe('scan_config');
+    // scanCorpus 同样先过这道闸:恒不命中的熵配置不能放行高熵内容
+    const rnd = ['aZ3kQ9xT7mP2', 'vL8nB5cR1wY6', 'hJ4dF0sG'].join('');
+    const o2 = run(() => scanCorpus(withEntropy(e), files({ 'a.md': `t ${rnd}` })));
+    expect(o2.detail['reason']).toBe('scan_config');
+  });
+  it('更严格(更小)的取值允许;默认值本身允许', () => {
+    expect(run(() => realScanner(withEntropy({ bits_per_char: 3.5 }))).code).toBe('NO_ERROR');
+    expect(run(() => realScanner(withEntropy({ min_len: 20 }))).code).toBe('NO_ERROR');
+    expect(run(() => realScanner(withEntropy({}))).code).toBe('NO_ERROR');
+  });
+});
+
+describe('自定义规则对完整相对路径生效', () => {
+  it('自定义词跨 `/`(组件各自不含)-> 命中 custom_term', () => {
+    const cfg = { ...BLOCK, custom_terms: ['rules/org'] };
+    const o = run(() => scanCorpus(cfg, files({ 'rules/org/a.md': 'ok\n' })));
+    expect(o.code).toBe('E_REAL_CORPUS_SCAN_HIT');
+    expect(o.detail['rule']).toBe('custom_term');
+    // 对照:路径没有该串 -> 不命中
+    expect(run(() => scanCorpus(cfg, files({ 'rules/a.md': 'ok\n' }))).code).toBe('NO_ERROR');
+  });
+  it('自定义正则跨 `/` -> 命中 custom_regex', () => {
+    const cfg = { ...BLOCK, custom_regex: ['org/qual'] };
+    const o = run(() => scanCorpus(cfg, files({ 'rules/org/quality.md': 'ok\n' })));
+    expect(o.code).toBe('E_REAL_CORPUS_SCAN_HIT');
+    expect(o.detail['rule']).toBe('custom_regex');
+  });
+  it('整串路径不跑熵:真白名单里 39 字符的路径仍不误报', () => {
+    const cfg = { ...BLOCK, custom_terms: ['zzz-never'] };
+    const m: Record<string, string> = {};
+    for (const p of KW5_WHITELIST_V1) m[p] = '普通正文\n';
+    expect(run(() => scanCorpus(cfg, files(m))).code).toBe('NO_ERROR');
+  });
+});
+
 describe('scanCorpus', () => {
   it('真白名单的 13 个路径本身不命中(逐组件扫);对照:整串扫描默认熵检测会误报其中一条', () => {
     const m: Record<string, string> = {};

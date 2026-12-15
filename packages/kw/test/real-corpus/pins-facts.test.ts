@@ -74,7 +74,7 @@ describe('公开例外事实表:代码常量,恒为四个 unconfirmed', () => {
       'cc4732ca4aa0da91dac7fe1c517a655c984f2d84a67203bfe8f50042afb1e60b',
     );
   });
-  it('逐项都是 unconfirmed;键集恰为四项;改返回的副本不影响常量', () => {
+  it('逐项都是 unconfirmed;键集恰为四项;返回值冻结,改写抛错且值不变', () => {
     const f = publicExceptionFacts();
     expect(Object.keys(f).sort()).toEqual([
       'logs_include_body',
@@ -83,7 +83,10 @@ describe('公开例外事实表:代码常量,恒为四个 unconfirmed', () => {
       'visibility_scope',
     ]);
     for (const v of Object.values(f)) expect(v).toBe('unconfirmed');
-    (f as Record<string, string>)['retention'] = 'confirmed_ok';
+    expect(Object.isFrozen(f)).toBe(true);
+    expect(() => {
+      (f as Record<string, string>)['retention'] = 'confirmed_ok';
+    }).toThrow();
     expect(publicExceptionFacts().retention).toBe('unconfirmed');
   });
   it('说明语句固定(公开语料专用,未确认项未满足)', () => {

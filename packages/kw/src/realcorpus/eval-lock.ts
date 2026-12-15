@@ -8,11 +8,10 @@
 import type { ValidatedConfig } from '../config/types.js';
 import { assertRealEvalUsable, verifyFreeze } from '../eval/freeze.js';
 import type { Frozen } from '../eval/freeze.js';
-import { readSmallFile } from '../fs/util.js';
 import { KwError } from '../ports/errors.js';
-import type { FsPort } from '../ports/fs.js';
 import { decodeStrict } from '../util/hash.js';
 import { assertGrantEvalBound } from './bindings.js';
+import type { ControlRead } from './locations.js';
 import type { OwnerGrant } from './records.js';
 import { realScanner, scanLabeled } from './scan.js';
 
@@ -23,33 +22,34 @@ export type EvalPaths = {
   controlScript: string;
 };
 
-const MAX = 1024 * 1024;
+/** 题集锁四个输入的读取上限(G8 受控读取用)。 */
+export const EVAL_INPUT_MAX = 1024 * 1024;
 const input = (part: string): KwError =>
   new KwError('E_REAL_CORPUS_GATE', { reason: 'eval_input', part });
 
-async function readOnce(fs: FsPort, path: string, part: string): Promise<Uint8Array> {
-  let b: Uint8Array | null;
-  try {
-    b = await readSmallFile(fs, path, MAX);
-  } catch {
-    throw input(`${part}_unreadable`);
-  }
-  if (b === null) throw input(`${part}_missing`);
-  return b;
+/** G8 已完成位置检查 + 打开后复核的读取结果;缺失 / 不可读按本函数的口径报。 */
+export type EvalReads = {
+  lock: ControlRead;
+  lockDigest: ControlRead;
+  questions: ControlRead;
+  controlScript: ControlRead;
+};
+function bytesOf(r: ControlRead, part: string): Uint8Array {
+  if (!r.ok) throw input(`${part}_${r.why}`);
+  return r.bytes;
 }
 
-export async function verifyRealEval(i: {
-  fs: FsPort;
-  paths: EvalPaths;
+export function verifyRealEval(i: {
+  reads: EvalReads;
   corpusFiles: ReadonlyMap<string, Uint8Array>;
   corpusLockSha256: string;
   grant: OwnerGrant;
   scan: ValidatedConfig['egress']['scan'];
-}): Promise<Frozen> {
-  const lockBytes = await readOnce(i.fs, i.paths.lock, 'lock');
-  const digest = await readOnce(i.fs, i.paths.lockDigest, 'lock_digest');
-  const questionsBytes = await readOnce(i.fs, i.paths.questions, 'questions');
-  const controlScriptBytes = await readOnce(i.fs, i.paths.controlScript, 'control_script');
+}): Frozen {
+  const lockBytes = bytesOf(i.reads.lock, 'lock');
+  const digest = bytesOf(i.reads.lockDigest, 'lock_digest');
+  const questionsBytes = bytesOf(i.reads.questions, 'questions');
+  const controlScriptBytes = bytesOf(i.reads.controlScript, 'control_script');
   const corpus = new Map<string, string>();
   try {
     for (const [p, b] of i.corpusFiles) corpus.set(p, decodeStrict(b));

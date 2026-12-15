@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { canonicalJson, sha256Hex, utf8 } from '../../src/util/hash.js';
 import { OUT } from '../corpus/env.js';
-import { assembleAfterGate } from '../../src/realcorpus/gate.js';
+import { assembleAfterGate, isRealCorpusPass } from '../../src/realcorpus/gate.js';
 import { CTL, EVAL_MAX, GOOD_THRESHOLDS, outcome, scenario, sha } from './env.js';
 import type { Scenario } from './env.js';
 
@@ -147,10 +147,16 @@ describe('G8b:grant.eval 与已验证的题集锁', () => {
     const pass = await s.run('build', { eval: paths });
     expect(pass.kind).toBe('build');
     expect(pass.frozen).toBeUndefined();
-    // 对照:同一份 grant 用于 eval -> 拒
-    s.evalPaths = paths;
-    const o = await outcome(s.run('eval'));
-    expect(o.code).toBe('E_REAL_CORPUS_GATE');
+  });
+  it('eval 对照:题集材料与 eval 预算都有效,只有 grant.eval 形状非法 -> 具体 reason/part,工厂零调用', async () => {
+    // 对照:同样的 eval 材料与预算、grant.eval 合法 -> 通过
+    expect(isRealCorpusPass(await (await evalScenario()).run('eval'))).toBe(true);
+    const s = await evalScenario();
+    s.over.grant = {
+      eval: { junk: 1 } as unknown as { questions_sha256: string; eval_lock_sha256: string },
+    };
+    s.seal(); // 此时 evalPaths 已设置:预算确认含 eval_max_tokens,题集文件齐全
+    await expectCode(s, 'E_REAL_CORPUS_GATE', { reason: 'attestation', part: 'grant_shape' });
   });
 });
 

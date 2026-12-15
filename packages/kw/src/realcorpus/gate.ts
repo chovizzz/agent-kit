@@ -21,13 +21,14 @@ import type { RealKind, RealPurpose } from './approvals.js';
 import { assertAcceptanceBoundToGrant, assertGrantBoundToLock } from './bindings.js';
 import { verifyBudget } from './budget.js';
 import type { BudgetApproval, BudgetPort } from './budget.js';
-import { verifyRealEval } from './eval-lock.js';
+import { EVAL_INPUT_MAX, verifyRealEval } from './eval-lock.js';
 import type { EvalPaths } from './eval-lock.js';
 import { publicExceptionFacts } from './facts.js';
 import type { EndpointFacts } from './facts.js';
-import { assertOutsideRoot } from './locations.js';
+import { readControlledOutsideRoot } from './locations.js';
+import type { ControlFile, ControlHooks, ControlRead } from './locations.js';
 import type { RealPins } from './pins.js';
-import { assertQualityPrerequisite } from './quality.js';
+import { assertQualityPrerequisite, REPORT_MAX } from './quality.js';
 import type { QualityInputs } from './quality.js';
 import { parseAcceptanceRecord, parseOwnerGrant } from './records.js';
 import type { Parsed, AcceptanceRecord, OwnerGrant } from './records.js';
@@ -57,6 +58,8 @@ export type RealCorpusGateInput = {
   eval?: EvalPaths;
   /** 凭据检查(只判「有无」,值不进闸);无 -> `E_ADAPTER_CREDENTIAL`。 */
   credential: () => boolean | Promise<boolean>;
+  /** 仅测试:G8 受控读取的钩子(位置检查之后、打开之前);生产接线不传。 */
+  controlHooks?: ControlHooks;
 };
 
 declare const PASS: unique symbol;
@@ -100,6 +103,10 @@ async function readControl(fs: FsPort, path: string, part: string): Promise<Uint
 
 export async function assertRealCorpusGate(i: RealCorpusGateInput): Promise<RealCorpusPass> {
   const { cfg, fs, pins } = i;
+  // 入口一次性捕获并校验 kind 与 eval 路径:之后所有分支、端口请求与签发只用这些局部值(调用方事后改写入参不生效)
+  const kind: RealKind = i.kind;
+  if (kind !== 'build' && kind !== 'eval') throw gate('kind');
+  const evalPaths: EvalPaths | undefined = i.eval === undefined ? undefined : { ...i.eval };
   const rc = cfg.egress.real_corpus;
   if (cfg.project.corpus !== 'real') throw gate('corpus');
   if (rc === undefined) throw new KwError('E_CORPUS_REAL_UNAVAILABLE');
@@ -111,7 +118,7 @@ export async function assertRealCorpusGate(i: RealCorpusGateInput): Promise<Real
   const grant = parseOwnerGrant(
     await readControl(fs, rc.owner_grant.path, 'grant'),
     pins.owner_grant,
-    { readEval: i.kind === 'eval' },
+    { readEval: kind === 'eval' },
   );
 
   // 两个 hook 里产出的值经持有对象带出(闭包赋值不参与 TS 的流分析)
@@ -135,7 +142,7 @@ export async function assertRealCorpusGate(i: RealCorpusGateInput): Promise<Real
           cfg,
           category: lock.category,
           endpoint: i.endpoint,
-          kind: i.kind,
+          kind,
           now: i.now,
         });
       },
@@ -144,29 +151,37 @@ export async function assertRealCorpusGate(i: RealCorpusGateInput): Promise<Real
   const acceptance = held.acc as Parsed<AcceptanceRecord>;
   const purposes = held.purposes as readonly RealPurpose[];
 
-  // ---- G8:受控文件不在语料根之下(build 与 eval 都适用);仅 eval 再核题集锁 v2 ----
-  await assertOutsideRoot(fs, corpus.source.root, [
+  // ---- G8:受控文件不在语料根之下(build 与 eval 都适用);位置检查与读取在同一处(打开后复核),
+  // 预算确认 / 质量报告 / 题集四文件的字节来自通过复核的那个 fd;仅 eval 再核题集锁 v2 ----
+  const files: ControlFile[] = [
     { role: 'config', path: i.configPath },
     { role: 'lock', path: rc.lock.path },
     { role: 'owner_grant', path: rc.owner_grant.path },
     { role: 'acceptance_record', path: rc.acceptance_record.path },
-    { role: 'budget_confirmation', path: rc.budget_confirmation.path },
-    { role: 'judge_quality_report', path: rc.judge_quality_report.path },
-    ...(i.kind === 'eval' && i.eval !== undefined
+    { role: 'budget_confirmation', path: rc.budget_confirmation.path, maxBytes: CTRL_MAX },
+    { role: 'judge_quality_report', path: rc.judge_quality_report.path, maxBytes: REPORT_MAX },
+    ...(kind === 'eval' && evalPaths !== undefined
       ? [
-          { role: 'eval_lock', path: i.eval.lock },
-          { role: 'eval_lock_digest', path: i.eval.lockDigest },
-          { role: 'questions', path: i.eval.questions },
-          { role: 'control_script', path: i.eval.controlScript },
+          { role: 'eval_lock', path: evalPaths.lock, maxBytes: EVAL_INPUT_MAX },
+          { role: 'eval_lock_digest', path: evalPaths.lockDigest, maxBytes: EVAL_INPUT_MAX },
+          { role: 'questions', path: evalPaths.questions, maxBytes: EVAL_INPUT_MAX },
+          { role: 'control_script', path: evalPaths.controlScript, maxBytes: EVAL_INPUT_MAX },
         ]
       : []),
-  ]);
+  ];
+  const reads = await readControlledOutsideRoot(fs, corpus.source.root, files, i.controlHooks);
+  const readOf = (role: string): ControlRead =>
+    reads.get(role) ?? { ok: false, why: 'missing' as const };
   let frozen: Frozen | undefined;
-  if (i.kind === 'eval') {
-    if (i.eval === undefined) throw gate('eval_input', 'paths');
-    frozen = await verifyRealEval({
-      fs,
-      paths: i.eval,
+  if (kind === 'eval') {
+    if (evalPaths === undefined) throw gate('eval_input', 'paths');
+    frozen = verifyRealEval({
+      reads: {
+        lock: readOf('eval_lock'),
+        lockDigest: readOf('eval_lock_digest'),
+        questions: readOf('questions'),
+        controlScript: readOf('control_script'),
+      },
       corpusFiles: corpus.files,
       corpusLockSha256: corpus.lockSha256,
       grant: grant.value,
@@ -175,14 +190,13 @@ export async function assertRealCorpusGate(i: RealCorpusGateInput): Promise<Real
   }
 
   // ---- 判定质量前置 ----
-  await assertQualityPrerequisite(fs, rc.judge_quality_report, i.quality);
+  assertQualityPrerequisite(readOf('judge_quality_report'), rc.judge_quality_report, i.quality);
 
   // ---- G9:预算(记录绑定 + 额度端口) ----
   const budget = await verifyBudget({
-    fs,
-    path: rc.budget_confirmation.path,
+    read: readOf('budget_confirmation'),
     pin: pins.budget_confirmation,
-    kind: i.kind,
+    kind,
     grantSha256: grant.sha256,
     configBuildMaxTokens: cfg.model.budget.build_max_tokens,
     configEvalMaxTokens: i.evalBudgetTokens,
@@ -194,7 +208,7 @@ export async function assertRealCorpusGate(i: RealCorpusGateInput): Promise<Real
   if (!(await i.credential())) throw new KwError('E_ADAPTER_CREDENTIAL');
 
   const pass = Object.freeze({
-    kind: i.kind,
+    kind,
     corpus,
     grant: grant.value,
     grant_sha256: grant.sha256,

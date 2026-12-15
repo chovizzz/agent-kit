@@ -8,10 +8,9 @@ import type { RealCorpusCfg } from '../config/real-corpus.js';
 import { qualityIdentityMismatch, verifyQualityReport } from '../eval/judge-quality.js';
 import type { JudgerIdentity } from '../eval/judge-quality.js';
 import type { Freeze } from '../eval/judge-pairs.js';
-import { readSmallFile } from '../fs/util.js';
 import { KwError } from '../ports/errors.js';
-import type { FsPort } from '../ports/fs.js';
 import { decodeStrict, sha256Hex } from '../util/hash.js';
+import type { ControlRead } from './locations.js';
 
 export type QualityInputs = {
   /** §16.6 冻结对集与计数(调用方从受控的对集加载,不取报告自带)。 */
@@ -23,22 +22,17 @@ export type QualityInputs = {
   current_prompt_version: string;
 };
 
-const REPORT_MAX = 256 * 1024;
+export const REPORT_MAX = 256 * 1024;
 const missing = (part: string): KwError =>
   new KwError('E_REAL_CORPUS_GATE', { reason: 'judge_quality_missing', part });
 
-export async function assertQualityPrerequisite(
-  fs: FsPort,
+export function assertQualityPrerequisite(
+  read: ControlRead,
   entry: RealCorpusCfg['judge_quality_report'],
   q: QualityInputs,
-): Promise<void> {
-  let bytes: Uint8Array | null;
-  try {
-    bytes = await readSmallFile(fs, entry.path, REPORT_MAX);
-  } catch {
-    throw missing('unreadable');
-  }
-  if (bytes === null) throw missing('file');
+): void {
+  if (!read.ok) throw missing(read.why === 'missing' ? 'file' : 'unreadable');
+  const bytes = read.bytes;
   if (sha256Hex(bytes) !== entry.sha256) throw missing('digest');
   let report: unknown;
   try {
