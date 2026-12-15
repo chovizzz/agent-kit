@@ -6,7 +6,7 @@ export interface SyncGitPort {
   isAncestorOfMain(sha: string): boolean;
   tagExists(tag: string): boolean;
   createTag(tag: string, sha: string): string;
-  pushTag(tag: string): void;
+  pushTag(tag: string, objectId: string): void;
   deleteLocalTag(tag: string, objectId: string): void;
 }
 export interface SyncWorktreePort {

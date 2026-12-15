@@ -446,7 +446,7 @@ describe('M13-8 release-tag:隔离 worktree 内的闸', () => {
 });
 
 describe('M13-8 release-tag:成功路径与 tag 写入', () => {
-  it('createTag 与 pushTag 各一次,先 create 后 push,参数为 (tag, sha) / (tag);清理先于打 tag', async () => {
+  it('createTag 与 pushTag 各一次,先 create 后 push,参数为 (tag, sha) / (tag, 本次对象 id);清理先于打 tag', async () => {
     const seen: unknown[][] = [];
     const r0 = rig({
       git: {
@@ -458,7 +458,7 @@ describe('M13-8 release-tag:成功路径与 tag 写入', () => {
     expect(r).toMatchObject({ ok: true, tagged: true, pushed: true });
     expect(seen).toEqual([
       ['create', TAG, SHA],
-      ['push', TAG],
+      ['push', TAG, 'obj-9'],
     ]);
     const i = (n: string): number => r0.calls.indexOf(n);
     expect(i('worktree.remove')).toBeGreaterThan(-1);
@@ -585,11 +585,12 @@ describe('M13-8 release-tag:静态边界', () => {
   });
   it('端口:pushTag 不带 force / 加号 refspec,没有 acceptance 默认实现,不读 process.env', () => {
     const src = readTextSync(PORTS);
-    const m = /pushTag\(tag\) \{[\s\S]*?\n    \},/.exec(src);
+    const m = /pushTag\(tag, objectId\) \{[\s\S]*?\n    \},/.exec(src);
     expect(m).not.toBeNull();
     const body = m?.[0] ?? '';
     expect(body).toContain("'push'");
     expect(body).not.toMatch(/force|'-f'|"-f"|\+refs|--mirror|--delete/);
+    expect(body).toContain('--no-follow-tags');
     expect(src).not.toContain('fetchAcceptance');
     expect(src).not.toContain('process.env');
   });
@@ -767,18 +768,19 @@ describe('M13-8 release-tag:真实 git 端口(临时仓库 + 临时 bare 远端)
     const id = p.createTag('v9.1.0', w.first);
     expect(id).toBe(git(w.repo, 'rev-parse', 'refs/tags/v9.1.0'));
     expect(git(w.repo, 'rev-parse', 'v9.1.0^{commit}')).toBe(w.first);
-    p.pushTag('v9.1.0');
+    p.pushTag('v9.1.0', id);
     expect(git(w.remote, 'rev-parse', 'refs/tags/v9.1.0')).toBe(id);
   });
   it('pushTag 不覆盖远端已有的同名 tag(无 force)→ 抛', async () => {
     const w = await mkWorld();
     const p = portsFor(w.repo);
-    p.createTag('v9.2.0', w.first);
-    p.pushTag('v9.2.0');
+    const id1 = p.createTag('v9.2.0', w.first);
+    p.pushTag('v9.2.0', id1);
     const second = await commit(w.repo, 'b.txt', 'two\n');
     git(w.repo, 'tag', '-d', 'v9.2.0');
-    p.createTag('v9.2.0', second);
-    expect(() => p.pushTag('v9.2.0')).toThrow();
+    const id2 = p.createTag('v9.2.0', second);
+    expect(() => p.pushTag('v9.2.0', id2)).toThrow();
+    expect(git(w.remote, 'rev-parse', 'refs/tags/v9.2.0')).toBe(id1);
   });
   it('deleteLocalTag:对象 id 吻合才删;ref 已被改动(id 不符)→ 抛且保留', async () => {
     const w = await mkWorld();
@@ -788,6 +790,53 @@ describe('M13-8 release-tag:真实 git 端口(临时仓库 + 临时 bare 远端)
     expect(git(w.repo, 'rev-parse', 'refs/tags/v9.3.0')).toBe(id);
     p.deleteLocalTag('v9.3.0', id);
     expect(p.tagExists('v9.3.0')).toBe(false);
+  });
+  it('isAncestorOfMain:替换对象(refs/replace)不能把非主干提交伪装成祖先;私有 fetch ref 用完即删,共享 tracking ref 不被动', async () => {
+    const w = await mkWorld();
+    const second = await commit(w.repo, 'b.txt', 'two\n');
+    git(w.repo, 'push', '-q', 'origin', 'main');
+    git(w.repo, 'checkout', '-q', '-b', 'side', w.first);
+    const side = await commit(w.repo, 'c.txt', 'three\n');
+    git(w.repo, 'checkout', '-q', 'main');
+    const p = portsFor(w.repo);
+    expect(p.isAncestorOfMain(side)).toBe(false);
+    // 把 side 替换成 second:不禁用替换时,「side 是 main 的祖先」会被判真
+    git(w.repo, 'replace', side, second);
+    expect(p.isAncestorOfMain(side)).toBe(false);
+    expect(git(w.repo, 'for-each-ref', 'refs/release-tag')).toBe('');
+    expect(git(w.repo, 'rev-parse', 'refs/remotes/origin/main')).toBe(second);
+  });
+  it('pushTag:即使本地配置了 push.followTags,也只推指定的那一个 tag', async () => {
+    const w = await mkWorld();
+    git(w.repo, 'config', 'push.followTags', 'true');
+    git(w.repo, 'tag', '-a', '-m', 'other', 'v8.0.0', w.first);
+    const p = portsFor(w.repo);
+    const id = p.createTag('v9.6.0', w.first);
+    p.pushTag('v9.6.0', id);
+    expect(git(w.remote, 'tag', '-l').split('\n')).toEqual(['v9.6.0']);
+  });
+  it('pushTag 按对象 id 推:本地 ref 之后被改指别处,远端拿到的仍是本次创建的对象', async () => {
+    const w = await mkWorld();
+    const second = await commit(w.repo, 'b.txt', 'two\n');
+    const p = portsFor(w.repo);
+    const id = p.createTag('v9.7.0', w.first);
+    git(w.repo, 'tag', '-f', '-a', '-m', 'swapped', 'v9.7.0', second);
+    p.pushTag('v9.7.0', id);
+    expect(git(w.remote, 'rev-parse', 'refs/tags/v9.7.0')).toBe(id);
+    expect(git(w.remote, 'rev-parse', 'v9.7.0^{commit}')).toBe(w.first);
+    expect(() => p.pushTag('v9.7.0', 'nothex')).toThrow();
+  });
+  it('读写端点不一致(pushurl / 多个 url)→ isAncestorOfMain / tagExists / pushTag 都抛', async () => {
+    const w = await mkWorld();
+    const p = portsFor(w.repo);
+    const id = p.createTag('v9.8.0', w.first);
+    git(w.repo, 'config', 'remote.origin.pushurl', path.join(sb.dir, 'elsewhere.git'));
+    expect(() => p.isAncestorOfMain(w.first)).toThrow(/读端与写端/);
+    expect(() => p.tagExists('v9.8.1')).toThrow(/读端与写端/);
+    expect(() => p.pushTag('v9.8.0', id)).toThrow(/读端与写端/);
+    git(w.repo, 'config', '--unset', 'remote.origin.pushurl');
+    git(w.repo, 'config', '--add', 'remote.origin.url', path.join(sb.dir, 'second.git'));
+    expect(() => p.tagExists('v9.8.1')).toThrow(/读端与写端/);
   });
   it('端到端:真实 git 端口 + 假闸 + 假验收 → 在临时仓库建 tag 并推到临时 bare;push 失败时本地回滚', async () => {
     const w = await mkWorld();
@@ -811,15 +860,11 @@ describe('M13-8 release-tag:真实 git 端口(临时仓库 + 临时 bare 远端)
       ports: { git: p, worktree: wt, gate, acceptance: acc },
     });
     expect(again.code).toBe('TAG_EXISTS');
-    // push 失败(远端被移走)→ 本地回滚
+    // 真实 git push 被临时 bare 远端的 pre-receive 钩子拒绝 → 本地回滚(前置核对都已通过,走真实 pushTag)
     const w2 = await mkWorld();
     const p2 = portsFor(w2.repo);
-    const failingPush = {
-      ...p2,
-      pushTag: () => {
-        throw new Error('boom');
-      },
-    };
+    await put(w2.remote, 'hooks/pre-receive', '#!/bin/sh\nexit 1\n');
+    await safe.chmod(sb.wctx, path.join(w2.remote, 'hooks', 'pre-receive'), 0o755);
     const acc2 = {
       fetchAcceptance: () => ({ sha: w2.first, result: 'PASS', scope: 'full', job: 'j' }),
     };
@@ -827,9 +872,10 @@ describe('M13-8 release-tag:真实 git 端口(临时仓库 + 临时 bare 远端)
     const bad = await releaseTag({
       tag: 'v9.5.0',
       sha: w2.first,
-      ports: { git: failingPush, worktree: wt, gate: gate2, acceptance: acc2 },
+      ports: { git: p2, worktree: wt, gate: gate2, acceptance: acc2 },
     });
     expect(bad.code).toBe('TAG_PUSH_FAILED');
+    expect(git(w2.remote, 'tag', '-l')).toBe('');
     expect(p2.tagExists('v9.5.0')).toBe(false);
   });
 });
@@ -865,6 +911,21 @@ describe('M13-8 release-tag:真实 worktree 端口', () => {
         .filter((l) => l.startsWith('worktree ')),
     ).toHaveLength(1);
     expect(() => wt.remove(dir)).toThrow();
+  });
+  it('remove 能清掉闸留下的未跟踪文件与已修改文件(目录与登记项都没了)', async () => {
+    const w = await mkWorld();
+    const parent = await freshDir('wtparent');
+    const wt = createWorktreePort({ repoRoot: w.repo, env: genv(), makeTmp: () => parent });
+    const dir = wt.add(w.first);
+    await put(dir, 'junk/out.txt', 'build output\n');
+    await put(dir, 'a.txt', 'modified\n');
+    wt.remove(dir);
+    expect(existsSync(parent)).toBe(false);
+    expect(
+      git(w.repo, 'worktree', 'list', '--porcelain')
+        .split('\n')
+        .filter((l) => l.startsWith('worktree ')),
+    ).toHaveLength(1);
   });
   it('add 失败(未知提交)→ 抛,且自行回收临时目录与登记项', async () => {
     const w = await mkWorld();
@@ -953,7 +1014,7 @@ describe('M13-8 release-tag:闸运行器(假 exec)', () => {
     ]);
     for (const s of seen) {
       expect(s.cwd).toBe('/wt');
-      expect(s.env).toBe(env);
+      expect(s.env).toEqual({ ...env, GIT_NO_REPLACE_OBJECTS: '1' });
     }
     expect(removed).toEqual(['/p/pack']);
   });
@@ -1046,7 +1107,7 @@ describe('M13-8 release-tag:闸运行器(假 exec)', () => {
     const { g, seen } = mkGate();
     run(g);
     expect(new Set(seen.map((s) => s.env)).size).toBe(1);
-    expect(seen[0]?.env).toEqual({ PATH: '/bin', HOME: '/h' });
+    expect(seen[0]?.env).toEqual({ PATH: '/bin', HOME: '/h', GIT_NO_REPLACE_OBJECTS: '1' });
   });
 });
 
@@ -1057,15 +1118,24 @@ describe('M13-8 release-tag:CLI(子进程,临时仓库)', () => {
   async function emptyBin(): Promise<string> {
     return freshDir('emptybin');
   }
+  /** PATH 目录里放一个会留标记的假 git:CLI 若在拒绝前调用了 git(哪怕忽略失败),标记就会出现 */
+  async function probeBin(): Promise<{ bin: string; marker: string }> {
+    const bin = await freshDir('probebin');
+    const marker = path.join(sb.dir, `probe-called-${++seq}`);
+    await put(bin, 'git', `#!/bin/sh\necho called > '${marker}'\nexit 1\n`);
+    await safe.chmod(sb.wctx, path.join(bin, 'git'), 0o755);
+    return { bin, marker };
+  }
   const run = (args: string[], cwd: string, pathDir: string) =>
     spawnTool(process.execPath, [SCRIPT, ...args], cwd, { HOME: sb.home, PATH: pathDir });
 
-  it('默认组装:无验收取数口 → 退 1 + TAG_ACCEPTANCE_UNWIRED;拒绝发生在任何 git 调用之前(PATH 为空目录)', async () => {
+  it('默认组装:无验收取数口 → 退 1 + TAG_ACCEPTANCE_UNWIRED;拒绝发生在任何 git 调用之前(PATH 里的假 git 留标记,标记必须不存在)', async () => {
     const w = await mkWorld();
-    const bin = await emptyBin();
+    const { bin, marker } = await probeBin();
     const r = run(['--repo', w.repo, TAG, w.first], w.repo, bin);
     expect(r.status).toBe(1);
     expect(r.stderr).toContain('TAG_ACCEPTANCE_UNWIRED');
+    expect(existsSync(marker)).toBe(false);
     expect(r.stderr).not.toMatch(/TAG_(NOT_ON_MAIN|EXISTS|COMMIT_UNKNOWN)/);
     expect(git(w.repo, 'tag', '-l')).toBe('');
     expect(git(w.remote, 'tag', '-l')).toBe('');

@@ -7,6 +7,7 @@
  * 这只保证「不转发这些变量」,不声称隔离了由 HOME 读取的 npm / git 配置文件。
  */
 import { spawnSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
@@ -52,16 +53,45 @@ export function defaultExec(cmd, args, opts) {
 
 const ok = (r) => r.status === 0 && r.signal === null && r.error === undefined;
 const first = (s) => String(s ?? '').split('\n')[0];
+const HEX40 = /^[0-9a-f]{40}$/;
+/**
+ * 所有 git 子进程都禁用对象替换(refs/replace/*):替换对象会让「判祖先 / 检出 / 闸」读到与 sha 不符的历史或树,
+ * 而 `HEAD === sha` 的字符串比较发现不了。linked worktree 与原仓库共享这些 ref,所以在环境里统一关掉。
+ */
+const noReplace = (env) => ({ ...env, GIT_NO_REPLACE_OBJECTS: '1' });
+const errText = (e) => {
+  try {
+    return String(e?.message ?? e).split('\n')[0];
+  } catch {
+    return '(无法格式化的错误)';
+  }
+};
 
 /**
- * git 端口。`createTag` 返回本次所建 ref 的对象 id;`deleteLocalTag(tag, objectId)` 只在 ref 仍指向该对象时删除(并发改动不误删)。
- * `pushTag` 用显式 refspec,永不带 force。`sign` 缺省 true(官方 tag 签名);仅测试用临时仓库传 false。
+ * git 端口。`createTag` 返回本次所建 tag 对象 id(并核对它剥到的提交就是 sha);`pushTag(tag, objectId)` 按**该对象 id** 推到
+ * `refs/tags/<tag>`(不在推送时重新解析可变 ref),显式 refspec、`--no-follow-tags`、永不 force;`deleteLocalTag(tag, objectId)`
+ * 只在 ref 仍指向该对象时删除(并发改动不误删)。`sign` 缺省 true(官方 tag 签名);仅测试用临时仓库传 false。
+ * 读(fetch / ls-remote)与写(push)必须是同一个远端端点:`origin` 的取数 URL 与推送 URL 各恰一个且逐字相同,否则抛。
  */
-export function createGitPort({ repoRoot, env, exec = defaultExec, sign = true }) {
+export function createGitPort({ repoRoot, env: baseEnv, exec = defaultExec, sign = true }) {
+  const env = noReplace(baseEnv);
   const git = (...a) => exec('git', a, { cwd: repoRoot, env, timeoutMs: 120_000 });
   const must = (r, what) => {
     if (!ok(r)) throw new Error(`${what}: ${first(r.stderr) || r.error || `exit ${r.status}`}`);
     return r.stdout;
+  };
+  /** origin 的读端与写端必须恰各一个且相同(pushurl / 多 url 会让「远端没有该 tag」只在读端成立) */
+  const assertSingleEndpoint = () => {
+    const fetchUrls = must(git('remote', 'get-url', '--all', 'origin'), 'git remote get-url');
+    const pushUrls = must(
+      git('remote', 'get-url', '--all', '--push', 'origin'),
+      'git remote get-url --push',
+    );
+    const f = fetchUrls.split('\n').filter((l) => l !== '');
+    const p = pushUrls.split('\n').filter((l) => l !== '');
+    if (f.length !== 1 || p.length !== 1 || f[0] !== p[0]) {
+      throw new Error('origin 的读端与写端不是同一个单一端点(pushurl / 多个 url):拒绝');
+    }
   };
   return {
     resolveCommit(rev) {
@@ -70,17 +100,24 @@ export function createGitPort({ repoRoot, env, exec = defaultExec, sign = true }
       const v = r.stdout.trim();
       return /^[0-9a-f]{40}$/.test(v) ? v : undefined;
     },
-    /** 先 fetch(强制更新 tracking ref,拿到改写后的主干),再对**本次** tracking ref 的提交值判祖先;fetch 失败即抛 */
+    /**
+     * 把远端 main fetch 到**本次调用独占**的私有 ref(不经共享的 refs/remotes/origin/main),读出提交值后立刻删除该 ref,
+     * 再对该值判祖先;fetch 失败 / 读不出即抛。强制更新(`+`),所以主干被改写后按改写后的值判
+     */
     isAncestorOfMain(sha) {
-      must(
-        git('fetch', '--no-tags', 'origin', '+refs/heads/main:refs/remotes/origin/main'),
-        'git fetch origin main',
-      );
-      const tip = must(
-        git('rev-parse', '--verify', 'refs/remotes/origin/main^{commit}'),
-        'git rev-parse origin/main',
-      ).trim();
-      if (!/^[0-9a-f]{40}$/.test(tip)) throw new Error('origin/main 解析结果不是 40 位提交');
+      assertSingleEndpoint();
+      const ref = `refs/release-tag/main-${randomUUID()}`;
+      must(git('fetch', '--no-tags', 'origin', `+refs/heads/main:${ref}`), 'git fetch origin main');
+      let tip;
+      try {
+        tip = must(
+          git('rev-parse', '--verify', `${ref}^{commit}`),
+          'git rev-parse fetched main',
+        ).trim();
+      } finally {
+        git('update-ref', '-d', ref);
+      }
+      if (!HEX40.test(tip)) throw new Error('fetch 到的 main 不是 40 位提交');
       const r = git('merge-base', '--is-ancestor', sha, tip);
       if (r.status === 0 && ok(r)) return true;
       if (r.status === 1 && r.signal === null && r.error === undefined) return false;
@@ -88,6 +125,7 @@ export function createGitPort({ repoRoot, env, exec = defaultExec, sign = true }
     },
     /** 本地 ref 存在,或远端 ls-remote 命中 = true;两处都确认不存在 = false;任何读失败抛(不等于「不存在」) */
     tagExists(tag) {
+      assertSingleEndpoint();
       const local = git('rev-parse', '--verify', '--quiet', `refs/tags/${tag}`);
       if (ok(local)) return true;
       if (local.status !== 1 || local.signal !== null || local.error !== undefined) {
@@ -100,10 +138,25 @@ export function createGitPort({ repoRoot, env, exec = defaultExec, sign = true }
     },
     createTag(tag, sha) {
       must(git('tag', sign ? '-s' : '-a', '-m', `agent-kit ${tag.slice(1)}`, tag, sha), 'git tag');
-      return must(git('rev-parse', '--verify', `refs/tags/${tag}`), 'git rev-parse tag').trim();
+      const id = must(git('rev-parse', '--verify', `refs/tags/${tag}`), 'git rev-parse tag').trim();
+      const pr = git('rev-parse', '--verify', `${id}^{commit}`);
+      const peeled = ok(pr) ? pr.stdout.trim() : '';
+      if (!HEX40.test(id) || peeled !== sha) {
+        // ref 在创建与读取之间被换掉:只在仍是刚读到的对象时才删,然后拒绝
+        git('update-ref', '-d', `refs/tags/${tag}`, id);
+        throw new Error('刚创建的 tag 没有指向待打提交(ref 被并发改动?)');
+      }
+      return id;
     },
-    pushTag(tag) {
-      must(git('push', 'origin', `refs/tags/${tag}:refs/tags/${tag}`), 'git push tag');
+    pushTag(tag, objectId) {
+      if (typeof objectId !== 'string' || !HEX40.test(objectId)) {
+        throw new Error('pushTag 需要本次创建的 tag 对象 id');
+      }
+      assertSingleEndpoint();
+      must(
+        git('push', '--no-follow-tags', 'origin', `${objectId}:refs/tags/${tag}`),
+        'git push tag',
+      );
     },
     deleteLocalTag(tag, objectId) {
       must(git('update-ref', '-d', `refs/tags/${tag}`, objectId), 'git update-ref -d');
@@ -117,23 +170,40 @@ export function createGitPort({ repoRoot, env, exec = defaultExec, sign = true }
  */
 export function createWorktreePort({
   repoRoot,
-  env,
+  env: baseEnv,
   exec = defaultExec,
   makeTmp = (prefix) => mkdtempSync(path.join(tmpdir(), prefix)),
   removeTmp = (dir) => rmSync(dir, { recursive: true, force: true }),
 }) {
+  const env = noReplace(baseEnv);
   const git = (...a) => exec('git', a, { cwd: repoRoot, env, timeoutMs: 600_000 });
   const owned = new Map();
   return {
     add(sha) {
       const parent = makeTmp('release-tag-');
       const dir = path.join(parent, 'wt');
-      const r = git('worktree', 'add', '--detach', dir, sha);
+      let r;
+      try {
+        r = git('worktree', 'add', '--detach', dir, sha);
+      } catch (e) {
+        r = { status: null, signal: null, stdout: '', stderr: '', error: errText(e) };
+      }
       if (!ok(r)) {
-        git('worktree', 'remove', '--force', dir);
-        git('worktree', 'prune');
-        removeTmp(parent);
-        throw new Error(`git worktree add: ${first(r.stderr) || r.error || `exit ${r.status}`}`);
+        // 只回收本次的目录与登记项(不做仓库级 prune,避免动到别人的条目);回收失败的诊断并入主错误
+        const diag = [];
+        try {
+          git('worktree', 'remove', '--force', dir);
+        } catch (e) {
+          diag.push(errText(e));
+        }
+        try {
+          removeTmp(parent);
+        } catch (e) {
+          diag.push(`目录回收失败:${errText(e)}`);
+        }
+        throw new Error(
+          `git worktree add: ${first(r.stderr) || r.error || `exit ${r.status}`}${diag.length > 0 ? `;${diag.join(';')}` : ''}`,
+        );
       }
       owned.set(dir, parent);
       return dir;
@@ -156,12 +226,13 @@ export function createWorktreePort({
  * 返回判别字段 `stage`:'passed' | 'dirty' | 'sha_mismatch' | 'build_failed' | 'gate_red'。每个步骤要求退出码 0、无信号、无启动错误。
  */
 export function createGateRunner({
-  env,
+  env: baseEnv,
   exec = defaultExec,
   makeTmp = (prefix) => mkdtempSync(path.join(tmpdir(), prefix)),
   removeTmp = (dir) => rmSync(dir, { recursive: true, force: true }),
   listTgz = (dir) => readdirSync(dir).filter((f) => f.endsWith('.tgz')),
 }) {
+  const env = noReplace(baseEnv);
   return {
     run({ dir, tag, sha }) {
       const sh = (cmd, args) => exec(cmd, args, { cwd: dir, env });

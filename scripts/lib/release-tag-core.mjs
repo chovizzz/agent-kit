@@ -37,7 +37,13 @@ const SHA_RE = /^[0-9a-f]{40}$/;
 
 const isObj = (x) => x !== null && typeof x === 'object' && !Array.isArray(x);
 const isFn = (x) => typeof x === 'function';
-const msgOf = (e) => String(e?.message ?? e).split('\n')[0];
+const msgOf = (e) => {
+  try {
+    return String(e?.message ?? e).split('\n')[0];
+  } catch {
+    return '(无法格式化的错误)';
+  }
+};
 
 /** 不抛的 await:返回 {ok, v} 或 {ok:false, e} */
 async function attempt(fn) {
@@ -205,7 +211,7 @@ async function run(input, warnings) {
     );
   }
   const objectId = created.v;
-  const pushed = await attempt(() => git.pushTag(tag));
+  const pushed = await attempt(() => git.pushTag(tag, objectId));
   if (pushed.ok) return { ok: true, tagged: true, pushed: true, warnings };
 
   const back = await attempt(() => git.deleteLocalTag(tag, objectId));

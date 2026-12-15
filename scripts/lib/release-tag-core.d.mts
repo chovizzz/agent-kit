@@ -29,7 +29,8 @@ export interface ReleaseTagPorts {
     tagExists(tag: string): MaybePromise<boolean>;
     /** 返回本次所建 ref 的对象 id */
     createTag(tag: string, sha: string): MaybePromise<string>;
-    pushTag(tag: string): MaybePromise<void>;
+    /** 推本次创建的 tag 对象(按对象 id,不重新解析 ref) */
+    pushTag(tag: string, objectId: string): MaybePromise<void>;
     /** 只在 ref 仍指向 objectId 时删除 */
     deleteLocalTag(tag: string, objectId: string): MaybePromise<void>;
   };
