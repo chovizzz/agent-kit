@@ -43,7 +43,7 @@ npm 发布、远端分支保护与 CODEOWNERS、签名提交、`sync` 写全局�
 
 ## 5. 官方发行闸(RSI 相位;W0-44,S1 部分)
 
-本节只增不改上面各节。官方 tag = 人批准、`scripts/release-tag.mjs` 执行(W0-13;W0-44 第 12 条)。脚本已交付(W10a S2),但**验收取数口(W10b)尚未接线,脚本目前对任何输入都恒拒 `TAG_ACCEPTANCE_UNWIRED`**:官方发版处于冻结(见下条)。注意边界:这只是「官方 CLI 默认拒绝」,**不是**远端禁止发布 —— `release.yml` 仍由任何 `v*` tag 推送触发,真正的远端边界是 tag ruleset、`npm-publish` 环境审批与 owner 的仓库设置(下面「仓库设置」条),绕过脚本直接推 tag 不被本脚本拦。
+本节只增不改上面各节。官方 tag = 人批准、`scripts/release-tag.mjs` 执行(W0-13;W0-44 第 12 条)。脚本已交付(W10a S2),但**验收取数口(W10b)尚未接线,脚本目前对任何通过参数解析的调用都恒拒 `TAG_ACCEPTANCE_UNWIRED`(用法错退 2)**:官方发版处于冻结(见下条)。注意边界:这只是「官方 CLI 默认拒绝」,**不是**远端禁止发布 —— `release.yml` 仍由任何 `v*` tag 推送触发,真正的远端边界是 tag ruleset、`npm-publish` 环境审批与 owner 的仓库设置(下面「仓库设置」条),绕过脚本直接推 tag 不被本脚本拦。另:发版机器上的 git 配置里若有任何 `url.*.insteadOf` / `pushInsteadOf`(含全局 / 系统作用域),脚本拒绝(`TAG_URL_REWRITE`);先在发版用的环境里去掉这类重写再跑。
 
 - [ ] **相位闸 G5**(自动):`release.yml` 的「Pack and gate」步对**真实待发布 tgz** 跑 `check-release-tgz.mjs`:`dist/` 里恰一个相位哨兵、值是相位表内的规范整数且**不为 1**;哨兵 ≥ 2 再核运行期 `phase`。读不到 / 多个 / 非法 / 不一致 = 拒(`REL_PHASE_*`)。**新哨兵合并之前的构建读不到哨兵,会被拒——这是预期行为。**
 - [ ] **摘要绑定 G6**(自动):pack 后算 sha256 → 门禁核对 → 发布前独立一步复核同一路径(`REL_DIGEST_MISMATCH`)。边界:不声称消除复核与 `npm publish` 打开文件之间的窗口。

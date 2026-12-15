@@ -31,6 +31,7 @@ export const TAG_CODES = Object.freeze([
   'TAG_PUSH_FAILED',
   'TAG_ROLLBACK_FAILED',
   'TAG_INTERNAL',
+  'TAG_URL_REWRITE',
 ]);
 
 const TAG_RE = /^v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?$/;
@@ -54,6 +55,9 @@ async function attempt(fn) {
     return { ok: false, e };
   }
 }
+
+/** 端口抛的错若带稳定码 TAG_URL_REWRITE(远端 URL 重写配置 / 读不出配置),原样报这个码 */
+const isRewrite = (att) => !att.ok && isObj(att.e) && att.e.code === 'TAG_URL_REWRITE';
 
 function result(code, message, extra = {}) {
   return {
@@ -156,6 +160,8 @@ async function run(input, warnings) {
     return result('TAG_COMMIT_UNKNOWN', `本仓库里找不到提交 ${sha}(或它不是提交本身)`);
   }
   const anc = await attempt(() => git.isAncestorOfMain(sha));
+  if (isRewrite(anc))
+    return result('TAG_URL_REWRITE', msgOf(anc.e).replace(/^TAG_URL_REWRITE: /, ''));
   if (!anc.ok || anc.v !== true) {
     return result(
       'TAG_NOT_ON_MAIN',
@@ -163,6 +169,8 @@ async function run(input, warnings) {
     );
   }
   const ex = await attempt(() => git.tagExists(tag));
+  if (isRewrite(ex))
+    return result('TAG_URL_REWRITE', msgOf(ex.e).replace(/^TAG_URL_REWRITE: /, ''));
   if (!ex.ok || ex.v !== false) {
     return result(
       'TAG_EXISTS',

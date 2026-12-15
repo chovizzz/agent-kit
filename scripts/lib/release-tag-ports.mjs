@@ -8,7 +8,7 @@
  */
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 
@@ -59,6 +59,9 @@ const HEX40 = /^[0-9a-f]{40}$/;
  * 而 `HEAD === sha` 的字符串比较发现不了。linked worktree 与原仓库共享这些 ref,所以在环境里统一关掉。
  */
 const noReplace = (env) => ({ ...env, GIT_NO_REPLACE_OBJECTS: '1' });
+/** URL 重写类拒绝:带稳定码,核心据此报 TAG_URL_REWRITE(而不是笼统的 NOT_ON_MAIN / EXISTS) */
+const rewriteError = (why) =>
+  Object.assign(new Error(`TAG_URL_REWRITE: ${why}`), { code: 'TAG_URL_REWRITE' });
 const errText = (e) => {
   try {
     return String(e?.message ?? e).split('\n')[0];
@@ -94,6 +97,16 @@ export function createGitPort({
   /** origin 的读端与写端必须恰各一个且相同(pushurl / 多 url 会让「远端没有该 tag」只在读端成立);首次解析后固定,返回该 URL */
   let pinned;
   const endpoint = () => {
+    // URL 重写(url.*.insteadOf / pushInsteadOf,任何作用域)会让「get-url 看到的」与「fetch / ls-remote / push 实际连的」脱钩
+    // (位置参数 URL 在每条命令里还会被再重写一次,读写规则可以不同):任何重写配置都拒;读不出配置也拒(只有明确的「没有」才放行)
+    const rw = git('config', '--get-regexp', '^url\\..*\\.(insteadof|pushinsteadof)$');
+    if (!(rw.status === 1 && rw.signal === null && rw.error === undefined && rw.stdout === '')) {
+      throw rewriteError(
+        ok(rw)
+          ? '发现 url.*.insteadOf / pushInsteadOf 重写配置:拒绝(读写端点可能被分别改写)'
+          : `无法确认没有 URL 重写配置:${first(rw.stderr) || rw.error || `exit ${rw.status}`}`,
+      );
+    }
     const fetchUrls = must(git('remote', 'get-url', '--all', 'origin'), 'git remote get-url');
     const pushUrls = must(
       git('remote', 'get-url', '--all', '--push', 'origin'),
@@ -228,21 +241,29 @@ export function createWorktreePort({
         // 只回收本次的目录与登记项(不做仓库级 prune,避免动到别人的条目);回收失败的诊断并入主错误
         const diag = [];
         try {
-          // -z:路径不加引号、以 NUL 分隔,含特殊字符的路径也能按完整后缀认出本次的登记项
-          const list = git('worktree', 'list', '--porcelain', '-z');
-          if (!ok(list)) diag.push('无法确认登记项是否已回收(worktree list 读取失败)');
-          const registered =
-            ok(list) &&
-            list.stdout
+          // 归属按规范化后的**完整路径**认(临时父目录经 realpath 后与 git 记的路径一致),不是 basename 后缀
+          const mine = new Set([path.resolve(dir)]);
+          try {
+            mine.add(path.join(realpathSync(parent), 'wt'));
+          } catch {
+            // 父目录已不存在:只剩 resolve 后的路径
+          }
+          const find = () => {
+            // -z:路径不加引号、以 NUL 分隔;一条登记项的字段在 'worktree <路径>' 之后到下一个 'worktree ' 之前
+            const list = git('worktree', 'list', '--porcelain', '-z');
+            if (!ok(list)) return undefined;
+            return list.stdout
               .split('\0')
-              .some(
-                (l) =>
-                  l.startsWith('worktree ') &&
-                  l.endsWith(`${path.sep}${path.basename(parent)}${path.sep}wt`),
-              );
-          if (registered) {
-            const rm = git('worktree', 'remove', '--force', dir);
+              .some((l) => l.startsWith('worktree ') && mine.has(l.slice('worktree '.length)));
+          };
+          const before = find();
+          if (before === undefined) diag.push('无法确认登记项是否已回收(worktree list 读取失败)');
+          else if (before) {
+            // 初始化中断会留下带锁的登记项:单个 --force 删不掉,先解锁(没锁则 unlock 失败,忽略),再 --force --force
+            git('worktree', 'unlock', dir);
+            const rm = git('worktree', 'remove', '--force', '--force', dir);
             if (!ok(rm)) diag.push(`登记项未清掉:${first(rm.stderr) || rm.error || rm.status}`);
+            if (find() !== false) diag.push('登记项仍在(或无法再次确认):需人工 git worktree 处理');
           }
         } catch (e) {
           diag.push(errText(e));
@@ -268,6 +289,26 @@ export function createWorktreePort({
       owned.delete(dir);
     },
   };
+}
+
+/** 闸的后半段(pack 之后):不清理 packDir(由调用方负责,保证清理失败不盖主失败) */
+function packAndCheck(sh, packDir, tag, headSha, listTgz) {
+  const pack = sh('npm', ['pack', '--ignore-scripts', '--pack-destination', packDir]);
+  if (!ok(pack)) return { stage: 'build_failed', headSha, detail: 'npm pack 失败' };
+  const tgzs = listTgz(packDir);
+  if (tgzs.length !== 1) return { stage: 'gate_red', headSha, detail: 'pack 目录不是恰好一个 tgz' };
+  const tgz = path.join(packDir, tgzs[0]);
+  const dg = sh('node', ['scripts/tgz-digest.mjs', 'print', tgz]);
+  const digest = ok(dg) ? dg.stdout.trim() : '';
+  if (!/^[0-9a-f]{64}$/.test(digest))
+    return { stage: 'gate_red', headSha, detail: '摘要不是 64 位小写十六进制' };
+  if (!ok(sh('node', ['scripts/check-release-tgz.mjs', tgz, '--tag', tag, '--sha256', digest]))) {
+    return { stage: 'gate_red', headSha, detail: 'check-release-tgz 未过' };
+  }
+  if (!ok(sh('node', ['scripts/tgz-digest.mjs', 'verify', tgz, digest]))) {
+    return { stage: 'gate_red', headSha, detail: '摘要复核未过' };
+  }
+  return { stage: 'passed', headSha };
 }
 
 /**
@@ -308,40 +349,37 @@ export function createGateRunner({
         return { stage: 'gate_red', headSha, detail: 'check-publish 未过' };
       }
       const packDir = makeTmp('release-tag-pack-');
+      let res;
+      let thrown;
+      let threw = false;
       try {
-        const pack = sh('npm', ['pack', '--ignore-scripts', '--pack-destination', packDir]);
-        if (!ok(pack)) return { stage: 'build_failed', headSha, detail: 'npm pack 失败' };
-        const tgzs = listTgz(packDir);
-        if (tgzs.length !== 1)
-          return { stage: 'gate_red', headSha, detail: 'pack 目录不是恰好一个 tgz' };
-        const tgz = path.join(packDir, tgzs[0]);
-        const dg = sh('node', ['scripts/tgz-digest.mjs', 'print', tgz]);
-        const digest = ok(dg) ? dg.stdout.trim() : '';
-        if (!/^[0-9a-f]{64}$/.test(digest))
-          return { stage: 'gate_red', headSha, detail: '摘要不是 64 位小写十六进制' };
-        if (
-          !ok(sh('node', ['scripts/check-release-tgz.mjs', tgz, '--tag', tag, '--sha256', digest]))
-        ) {
-          return { stage: 'gate_red', headSha, detail: 'check-release-tgz 未过' };
-        }
-        if (!ok(sh('node', ['scripts/tgz-digest.mjs', 'verify', tgz, digest]))) {
-          return { stage: 'gate_red', headSha, detail: '摘要复核未过' };
-        }
-        return { stage: 'passed', headSha };
-      } finally {
-        removeTmp(packDir);
+        res = packAndCheck(sh, packDir, tag, headSha, listTgz);
+      } catch (e) {
+        threw = true;
+        thrown = e;
       }
+      // 清理失败不得覆盖已形成的主失败(保留原阶段码,附清理诊断);原本全过则因清理失败而拒
+      let cleanup;
+      try {
+        removeTmp(packDir);
+      } catch (e) {
+        cleanup = `pack 目录清理失败:${errText(e)}`;
+      }
+      if (threw) throw thrown;
+      if (cleanup === undefined) return res;
+      if (res.stage === 'passed') return { stage: 'gate_red', headSha, detail: cleanup };
+      return { ...res, detail: `${res.detail ?? ''};${cleanup}` };
     },
   };
 }
 
 /** CLI 壳的组装:git / worktree / gate 的真实端口;**不含 acceptance**(无口即拒) */
-export function createLocalPorts({ repoRoot, parentEnv }) {
+export function createLocalPorts({ repoRoot, parentEnv, exec = defaultExec }) {
   const genv = gitEnv(parentEnv);
   const benv = scrubEnv(parentEnv);
   return {
-    git: createGitPort({ repoRoot, env: genv }),
-    worktree: createWorktreePort({ repoRoot, env: genv }),
-    gate: createGateRunner({ env: benv }),
+    git: createGitPort({ repoRoot, env: genv, exec }),
+    worktree: createWorktreePort({ repoRoot, env: genv, exec }),
+    gate: createGateRunner({ env: benv, exec }),
   };
 }
