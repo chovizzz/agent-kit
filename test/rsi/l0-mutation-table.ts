@@ -1,7 +1,7 @@
 /**
  * B4c2 变异与故障注入表(B4 方案 §7 中归 B4c2 的部分)。每行:条款 | 入口 / 模式 | 状态 | 正向 | 反向 | 变异(变异后对应测试必须红)| 故障点。
  * `mutation` 的名字就是变异脚本里的名字;`tests` 是应当变红的测试文件;`l0-mutation-table.test.ts` 只核对表自身的完整性(引用的测试文件存在、字段非空)。
- * 变异一律在 javis 私有检出里用 cp 备份 / cp 还原做(不用 git checkout),还原后逐文件 sha256 核对。
+ * 变异一律在验证机私有检出里用 cp 备份 / cp 还原做(不用 git checkout),还原后逐文件 sha256 核对。
  */
 export interface MutationRow {
   clause: string;

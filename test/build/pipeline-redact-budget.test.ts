@@ -1,6 +1,6 @@
 /**
  * build 管线的 evidence 脱敏复扫时间预算不得让「同一份输入的构建结果随机器负载而异」
- * (D3d r5:验证机 seal 上 `node scripts/build-payload.mjs` 对 rules/org 前两个原子报 ATOM_EVIDENCE_REDACTION_RESIDUAL,同机别的作业却过)。
+ * (D3d r5:验证机上 `node scripts/build-payload.mjs` 对 rules/org 前两个原子报 ATOM_EVIDENCE_REDACTION_RESIDUAL,同机别的作业却过)。
  * 根因:管线用脱敏器缺省 50ms 挂钟预算,冷启动 + 高负载超限 → pass2 按 fail-closed 判不干净。
  * 验证分两段,都**不依赖宿主真实时钟**(R5-4:旧版在真实 `performance.now()` 上加偏移,会被真实调度延迟污染,且停顿落点取决于第 5 次取时钟):
  *  ① 接线:管线创建脱敏器时**显式**传 `timeout_ms = BUILD_REDACT_TIMEOUT_MS`(不是缺省 50ms;经包装的 `createRedactor` 取实参);

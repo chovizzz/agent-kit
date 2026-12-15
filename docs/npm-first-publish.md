@@ -9,7 +9,7 @@
 - `package.json` / `src/contracts/meta.ts` 的 `KIT_VERSION` / `kit.toml` 三处版本已提升为 `0.1.0`(见 §3,待该 PR 合入 main)。
 - **`latest` 现在指向 `0.0.0-stage`。** 发布稳定版 `0.1.0` 会把 `latest` 自动移到 `0.1.0`;带 `-` 后缀的版本只进 `rc`(`release.yml` 的发布步骤已按此分流)。
 
-## 2. 干净检出里已核对的结果(javis,Node 22 / pnpm 10.33 / npm 10;**这是版本提升前 `0.1.0-rc.0` 的验证记录**,`0.1.0` 的验证见 §3 末尾)
+## 2. 干净检出里已核对的结果(验证机,Node 22 / pnpm 10.33 / npm 10;**这是版本提升前 `0.1.0-rc.0` 的验证记录**,`0.1.0` 的验证见 §3 末尾)
 
 `pnpm install --frozen-lockfile --ignore-scripts`、`pnpm run build`、`node scripts/build-payload.mjs`、`node scripts/check-publish.mjs` 均退出 0。`npm pack --dry-run --json`:
 
@@ -33,7 +33,7 @@
 3. 测试夹具里「当前自身版本」的占位改为 `0.1.0`:`test/update/launcher.test.ts` 的 `OWN`、`test/update/worker.test.ts` 里两处 `putState`(它们都只要求「比 0.1.1 / 0.2.x 更旧」,相对关系不变),以及 `test/build/payload.test.ts` 的 `VERSION`(它要和构建出的 `KIT_VERSION` 一致,漏改会让 3 个用例报 `PAYLOAD_VERSION_MISMATCH`)。
 4. **没有改动**(真实历史或与当前版本无关):`test/update/fixtures/` 下真实的 `0.1.0-rc.0` 发布记录(tarball、`att-rc0.json`、TUF 缓存,A10 精确钉死 sha256)及依赖它们的 `provenance*.test.ts`、`tar.test.ts`、`test/update/fixtures/provenance-helpers.ts`、`test/io/net.test.ts`、`test/update/policy-binding.test.ts`(SAN/subject 里的 `v0.1.0-rc.0` 是那份真实 attestation 的内容);`policy.test.ts` 的「预发布 → 其正式版」用例(语义就是 rc.0 → 0.1.0);`sync-update.test.ts` 的合法 SemVer 清单;`bundle-artifact.test.ts` 里对 att-rc0 的验签。
 
-`0.1.0` 版本提升后的验证(javis,Node 22 / pnpm 10.33 / npm 10):typecheck、build、build-payload、`check-publish`、lint、format:check、全量 vitest、A10、A11 均通过;`npm pack --dry-run` 为 `@chovizzz/agent-kit@0.1.0`,20 个文件、`license` 为 MIT、无白名单外内容;假 HOME 里真装 tarball,`agent-kit --version` 输出 `0.1.0`。合入前仍要求远端 CI(verify、supply-chain)全绿。
+`0.1.0` 版本提升后的验证(验证机,Node 22 / pnpm 10.33 / npm 10):typecheck、build、build-payload、`check-publish`、lint、format:check、全量 vitest、A10、A11 均通过;`npm pack --dry-run` 为 `@chovizzz/agent-kit@0.1.0`,20 个文件、`license` 为 MIT、无白名单外内容;假 HOME 里真装 tarball,`agent-kit --version` 输出 `0.1.0`。合入前仍要求远端 CI(verify、supply-chain)全绿。
 
 ## 4. 本分支对发布工作流做的修复
 
@@ -92,7 +92,7 @@
    - 另确认 `main` 的分支保护含「禁止 force-push」「禁止删除」。
 5. `main` 的分支保护已在位(直接推 main 会被拒),发布前的版本提升必须走 PR。
 
-### 6.3 发布前自查(本机或 javis 均可)
+### 6.3 发布前自查(本机或验证机均可)
 
 1. 版本提升 + 许可证 PR(§3)已合入 `main`,`main` 上 CI 全绿。
 2. 在干净检出里:`git switch main && git pull --ff-only`,然后 `pnpm install --frozen-lockfile --ignore-scripts && pnpm run build && node scripts/build-payload.mjs && node scripts/check-publish.mjs --tag v0.1.0`,必须退出 0。

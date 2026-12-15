@@ -144,7 +144,7 @@
 - ✅ **S10-c**:A20/A24/A28 变异判据精确标题化(`judgeMutationRed`)。
 - ☐ S10-a 遗留(小):①干跑在计划被 refuse-all 时仍报 `would_tighten`(只改了文档);②`fsp.open` 的 EACCES / I/O 错误被归为 `link_or_not_dir`,可加更泛的 reason;
   ③缺测试:replan 后变拒绝、chmod 期间目录被替换、`--rollback` 干跑、`--resume` 不收紧。
-- ☐ 已知偶发红:`test/commands/calibrate.test.ts` 在 javis 共用机器的全量 vitest 下偶发整文件加载失败(单跑 29/29,约 197s);疑似负载下超时,未查根因。
+- ☐ 已知偶发红:`test/commands/calibrate.test.ts` 在共用验证机上跑全量 vitest 时偶发整文件加载失败(单跑 29/29,约 197s);疑似负载下超时,未查根因。
 
 ## Phase P1-D(发布与治理,⏸ 等用户凭据/授权)
 

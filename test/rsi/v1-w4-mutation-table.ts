@@ -436,7 +436,7 @@ export const V1_W4_MUTATIONS: readonly V1W4Mutation[] = [
 ];
 
 /** 实测结果(主代理在验证机上执行变异后填写;W4 实装块不执行,故留空) */
-/** 实测结果:作业 r21w4-mut3 @ b31f206(dolphin),BASE 62 条全过,25/25 被杀、逐文件 sha256 还原核对通过;其中 3 条的表外多红已补入 expectRed(主代理验收)。 */
+/** 实测结果:作业 r21w4-mut3 @ b31f206(验证机),BASE 62 条全过,25/25 被杀、逐文件 sha256 还原核对通过;其中 3 条的表外多红已补入 expectRed(主代理验收)。 */
 export const V1_W4_RESULTS: readonly V1W4Result[] = [
   {
     id: 'marker-block-counted',
