@@ -133,11 +133,11 @@ const allowProtocolFor = (info: ArgvInfo): string => (info.clone ? 'file' : '');
  * 演练用的 git 只来自这份固定候选表(第一个存在的可执行普通文件),**不读继承的 `process.env.PATH`**:
  * 测试进程的 PATH 被改(前置假 `git`、相对项、空项)不影响选择。解析不到 git 即拒(fail-closed)。
  */
-export const DRILL_GIT_CANDIDATES: readonly string[] = [
+export const DRILL_GIT_CANDIDATES: readonly string[] = Object.freeze([
   '/usr/bin/git',
   '/opt/homebrew/bin/git',
   '/usr/local/bin/git',
-];
+]);
 const defaultIsExecutableFile = (p: string): boolean => {
   try {
     if (!statSync(p).isFile()) return false;

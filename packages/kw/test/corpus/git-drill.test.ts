@@ -12,6 +12,7 @@ import {
   readdirSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -432,6 +433,20 @@ describe('真 git 演练(临时仓库)', () => {
       expect(String(c[0]).endsWith('/git'), String(c[0])).toBe(true);
       expect((c[2] as { env: Record<string, string> }).env['PATH']).toBe(PATH);
     }
+  });
+
+  it('真 git:<gitDir>/config 缺失(git 按空配置处理)时探测放行、导出成功;config 是指向库外的链接 -> repo_layout、无输出', async () => {
+    const a = await makeRepo();
+    rmSync(join(a.repo, '.git', 'config'));
+    expect(await reasonOf(exportFrom(a.repo, a.commitA, join(base(), 'nocfg')))).toBe('none');
+    const b = await makeRepo();
+    const outside = join(base(), 'outside.cfg');
+    writeFileSync(outside, '[core]\n');
+    rmSync(join(b.repo, '.git', 'config'));
+    symlinkSync(outside, join(b.repo, '.git', 'config'));
+    const out = join(base(), 'lnkcfg');
+    expect(await reasonOf(exportFrom(b.repo, b.commitA, out))).toBe('repo_layout');
+    expectNoOutput(out);
   });
 
   it('校验与 spawn 用同一份输入:file / args / cwd / env 各只读一次并冻结,第二次读取变值也不影响;首次读取非法则拒绝,inner 零调用', () => {
