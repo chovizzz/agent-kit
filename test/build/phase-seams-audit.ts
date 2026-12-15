@@ -181,7 +181,8 @@ function objectParts(o: ts.ObjectLiteralExpression, sf: ts.SourceFile): string[]
         parts.push(`[${squash(p.name.expression.getText(sf))}]`);
       } else {
         const nm = propName(p.name);
-        if (nm !== undefined && SEAM_NAME.test(nm)) {
+        // `__proto__: x` 在对象字面量里设置原型:`deps.phase` 的读取会读到继承值,所以同样摘要出来(供值封闭规则会拒绝它)
+        if (nm !== undefined && (SEAM_NAME.test(nm) || nm === '__proto__')) {
           parts.push(`${nm}: ${squash(p.initializer.getText(sf))}`);
         }
       }
@@ -218,10 +219,8 @@ export function entryUses(sources: Sources, entries: readonly string[]): EntryUs
         (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n)) &&
         entries.includes(n.text)
       ) {
-        // import('…').name 之外的字符串键访问:obj['assembleWorkerStage']
-        if (ts.isElementAccessExpression(n.parent) && n.parent.argumentExpression === n) {
-          escapes.push(`${rel}#${n.text}:string-key`);
-        }
+        // 入口名以字符串出现(`obj['x']`、`const { 'x': y } = obj`、`const { ['x']: y } = obj`、`Reflect.get(obj, 'x')` 等)= 按字符串键取函数,一律逃逸
+        escapes.push(`${rel}#${n.text}:string-key`);
         return;
       }
       if (!ts.isIdentifier(n) || !entries.includes(n.text)) return;

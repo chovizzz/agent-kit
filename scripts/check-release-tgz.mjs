@@ -9,7 +9,7 @@
  *   3. 解包到临时目录,`node <入口> --version`,stdout 去空白后等于 tag 版本;入口 = 声明入口(包内 package.json 的 `bin['agent-kit']` 或字符串形态的 `bin`,安装器同一份 binEntryOf)与 `dist/cli.js`
  *      (启动器与旧引导版本仍按该固定路径运行;两者不同时各跑一次,任一不符即拒)。
  *   4. 相位闸(W0-44 G5;status 探针入口 = 声明入口(见第 3 项),不固定 dist/cli.js;第 1 项的 0755 检查仍只看 dist/cli.js,不放宽):tarball 的 `dist/` 里恰好一个相位哨兵,值是 RSI_AUTO_PHASE_ORDER 内的规范整数且不为 1;
- *      哨兵必须等于同一检出的 tsc 构建产物里的 RSI_AUTO_PHASE;哨兵 ≥ 2 时再在解包产物里跑 `rsi auto status --json`,其 JSON 的 `auto.phase` 必须与哨兵相等(相位 0 下命令是桩,不读)。读不到 / 多个 / 非法 / 不一致 = 拒。
+ *      哨兵必须等于同一检出的 tsc 构建产物里的 RSI_AUTO_PHASE;哨兵 ≥ 2 时再在解包产物里对声明入口与 `dist/cli.js`(两者不同时各一次)跑 `rsi auto status --json`,其 JSON 的 `auto.phase` 必须与哨兵相等(相位 0 下命令是桩,不读)。读不到 / 多个 / 非法 / 不一致 = 拒。
  *      静态违规(第 1–4 项里不执行包内代码就能定的)已足以拒绝时,**不启动任何包内探针**(`--version` 与 status 都不跑),直接退 1。
  *   5. 摘要绑定(W0-44 G6):给了 `--sha256` 就核对读入的字节,不符立即退出(不解压、不执行包内代码);release.yml 在 `npm pack` 后先算摘要再调本脚本,发布前由 scripts/tgz-digest.mjs 复核。
  *
@@ -206,26 +206,32 @@ if (listing !== undefined) {
     }
   }
 
-  // 哨兵 ≥ 2 才读运行期(新目录里的同一份待发布内容)
-  let runtime;
+  // 哨兵 ≥ 2 才读运行期(新目录里的同一份待发布内容)。声明入口与固定入口不同时两者都读、都要与哨兵一致
+  // (启动器把用户命令交给固定入口,只核声明入口会让固定入口的相位分歧溜过)
+  const readRuntime = (entry) => {
+    const rs = probe(entry, ['rsi', 'auto', 'status', '--json']);
+    if (rs.status !== 0) return { ok: false };
+    try {
+      const j = JSON.parse((rs.stdout ?? '').trim());
+      // 真 CLI 的 status 文档形状是 `{ auto: { phase, … }, … }`(src/rsi/auto/read/status.ts),只认 auto.phase
+      const auto = j !== null && typeof j === 'object' ? j.auto : undefined;
+      return {
+        ok: true,
+        phase: auto !== null && typeof auto === 'object' ? auto.phase : undefined,
+      };
+    } catch {
+      return { ok: false }; // 读不到(坏 JSON)
+    }
+  };
   if (phaseStatic.needsRuntime) {
-    const rs = probe(binEntry, ['rsi', 'auto', 'status', '--json']);
-    runtime = { ok: false };
-    if (rs.status === 0) {
-      try {
-        const j = JSON.parse((rs.stdout ?? '').trim());
-        // 真 CLI 的 status 文档形状是 `{ auto: { phase, … }, … }`(src/rsi/auto/read/status.ts),只认 auto.phase
-        const auto = j !== null && typeof j === 'object' ? j.auto : undefined;
-        runtime = {
-          ok: true,
-          phase: auto !== null && typeof auto === 'object' ? auto.phase : undefined,
-        };
-      } catch {
-        // 读不到(坏 JSON):保持 ok=false
-      }
+    for (const entry of new Set([binEntry, FIXED_ENTRY])) {
+      violations.push(
+        ...phaseGateViolations({ sentinels, ...phaseFacts, runtime: readRuntime(entry) }).filter(
+          (v) => !violations.includes(v),
+        ),
+      );
     }
   }
-  violations.push(...phaseGateViolations({ sentinels, ...phaseFacts, runtime }));
 }
 
 if (violations.length > 0) {

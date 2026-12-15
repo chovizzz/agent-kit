@@ -374,6 +374,34 @@ describe('M13-8 不可绕:入口函数引用与调用点(调用图断言)', () =
       expect(supplyViolations(u.sites).length > 0, to).toBe(bad);
     }
   });
+  it('负例:原型继承(`{ env, __proto__: inherited }`)→ 摘要含 __proto__,调用点登记变化,供值不封闭', () => {
+    const m = mutated(
+      'src/rsi/hook-entry.ts',
+      'runHint(shape.rest, { env })',
+      'runHint(shape.rest, { env, __proto__: inherited })',
+    );
+    const u = entryUses(m, ENTRY_FNS);
+    expect(
+      multisetDiff(
+        u.sites.map((s) => s.key),
+        SITE_KEYS,
+      ).extra,
+    ).toEqual(['src/rsi/hook-entry.ts#runHint(shape.rest, {__proto__: inherited})']);
+    expect(supplyViolations(u.sites).length).toBe(1);
+  });
+  it('负例:字符串键取入口(带引号 / 计算键的解构、Reflect.get)→ 逃逸;标识符改名解构同样逃逸', () => {
+    const fx = new Map([
+      ['src/a.ts', "const { 'runHint': h } = await import('./hint.js');\nh(['x']);\n"],
+      ['src/b.ts', "const { ['runHint']: h } = await import('./hint.js');\nh(['x']);\n"],
+      ['src/c.ts', "const h = Reflect.get(mod, 'runHint');\n"],
+      ['src/d.ts', "const { runHint: h } = await import('./hint.js');\n"],
+    ]);
+    const esc = entryUses(fx, ENTRY_FNS).escapes;
+    expect(esc).toContain('src/a.ts#runHint:string-key');
+    expect(esc).toContain('src/b.ts#runHint:string-key');
+    expect(esc).toContain('src/c.ts#runHint:string-key');
+    expect(esc).toContain('src/d.ts#runHint:binding-rename');
+  });
   it('负例:位置实参被改成字面量(`isAutoLoopEffective(..., 2)`)→ 供值不封闭', () => {
     const m = mutated(
       'src/rsi/assemble-personal.ts',
