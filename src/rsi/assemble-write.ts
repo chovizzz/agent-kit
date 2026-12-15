@@ -25,7 +25,7 @@ import type { HeldLocks, LedgerConsumers, WritePorts } from './auto/write/ports.
 import { RSI_PRODUCTION_WIRED_CAPS } from '../contracts/rsi-phase-caps.js';
 import { makeEntryMarks, makePauseStatePort, type RsiDirResolver } from './canary/state-port.js';
 import { makeBreakerMarkerReader } from './canary/pause-marker-read.js';
-import { RSI_AUTO_PHASE } from '../contracts/rsi.js';
+import { BUILT_PHASE } from '../contracts/rsi.js';
 import { RsiLockError, type RsiLockErrorKind } from './lock-error.js';
 import { acquireRsiLock } from './lock.js';
 import { rsiDirReadonly, type RsiLockDeps } from './lock-read.js';
@@ -83,7 +83,7 @@ export interface AssembleWriteDeps {
    * 缺省 = 探针未接线 → 重查 fail-closed(`probe=unwired`),`gate_internal` 照旧不可解除。
    */
   cfg?: RsiConfigOn;
-  /** 相位(缺省 `RSI_AUTO_PHASE`;测试注入,生产不传) */
+  /** 相位(缺省 `BUILT_PHASE`;测试注入,生产不传) */
   phase?: number;
   /** git 绝对路径解析(调用时才执行;缺省 / `null` = 未装配,锁外预读恒 `invalid`) */
   gitPath?: () => Promise<string | null>;
@@ -150,7 +150,7 @@ function syncLockAcquirer(env: ApplyEnv): () => Promise<AcquiredLock> {
 }
 
 export async function assembleWriteAdapters(d: AssembleWriteDeps): Promise<WriteAdapters> {
-  const phase = d.phase ?? RSI_AUTO_PHASE;
+  const phase = d.phase ?? BUILT_PHASE;
   const h = personalHome(d.io, d.home);
   const ownerFps = await ownerRepoFingerprints(d.repoPath);
   const ownerFp = ownerFps.current;

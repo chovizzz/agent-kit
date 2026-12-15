@@ -1,0 +1,322 @@
+/**
+ * M13-8 / W0-44 第 12 条:相位闸「不可绕」的静态审计(S3)。
+ *
+ * 生产里没有任何通路能把相位抬高或把能力集合改大:
+ *  - 缝白名单:`src/` 里每个名字匹配 /phase|wired/i 的相位 / 能力集合承载声明,与登记表按出现次数精确相等(新增 / 改名 / 改必填 = 红);
+ *  - 入口形参与入口依赖接口成员名表钉死;
+ *  - 入口函数的每一处引用只许「声明 / 无改名 import / 直接调用」,别名 / 再导出 / 当函数值 / 字符串键访问 = 逃逸;每个直接调用点的实参摘要与登记表精确相等,
+ *    且供值表达式封闭(只能是另一个缝的读取或 `?? BUILT_PHASE`);
+ *  - `RSI_AUTO_PHASE` 只在定义文件里出现(声明、哨兵模板、builtPhaseOf 实参),字符串里没有相位环境变量名。
+ * 每条判定都有内存改写出来的负例(别名调用、变量 / 展开 / 字面量供值、缝改名或改必填、登记表重复键、裸读常量、环境变量字符串)。
+ * 局限见 phase-seams-audit.ts 头注:这是名字 + 类型启发式与调用点登记,不是数据流证明。
+ */
+import * as path from 'node:path';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { readDir, readText } from '../../src/io/read-fs.js';
+import { REPO_ROOT } from '../helpers/tmp.js';
+import {
+  ALLOWED_RAW_PHASE_REFS,
+  duplicates,
+  entrySignatures,
+  entryUses,
+  multisetDiff,
+  rawPhaseRefs,
+  seamDecls,
+  supplyViolations,
+  type Sources,
+} from './phase-seams-audit.js';
+
+/** 相位闸入口函数:生产路径经它们进入(见头注);新增入口须登记并说明 */
+const ENTRY_FNS = [
+  'assembleWorkerStage',
+  'assembleWriteAdapters',
+  'autoStatusKeys',
+  'consumersFor',
+  'isAutoLoopEffective',
+  'offAutoKeys',
+  'productionClearWritePorts',
+  'productionWritePorts',
+  'resolveWiredGitPath',
+  'runAutoFamily',
+  'runHint',
+] as const;
+const ENTRY_IFACES = [
+  'AssembleWorkerDeps',
+  'AssembleWriteDeps',
+  'AutoEntryDeps',
+  'RunHintDeps',
+] as const;
+
+/** 登记表 1:缝声明(键 = 文件#外层声明.名字,`?` = 可选或带缺省)。需要「生产入口不传」的说明见各入口的调用点登记 */
+const SEAM_DECLS: readonly string[] = [];
+/** 登记表 2:入口形参原文与入口依赖接口成员名表 */
+const ENTRY_SIGNATURES: readonly string[] = [];
+/** 登记表 3:入口函数的直接调用点(键 = 文件#函数(实参摘要)) */
+const ENTRY_SITES: readonly string[] = [];
+
+let src: Map<string, string>;
+
+async function walk(dir: string, out: string[] = []): Promise<string[]> {
+  for (const e of await readDir(dir)) {
+    const p = path.join(dir, e.name);
+    if (e.isDirectory) await walk(p, out);
+    else if (/\.ts$/.test(e.name) && !e.name.endsWith('.d.ts')) out.push(p);
+  }
+  return out;
+}
+
+beforeAll(async () => {
+  const files = await walk(path.join(REPO_ROOT, 'src'));
+  const texts = await Promise.all(files.map((f) => readText(f)));
+  src = new Map(
+    files.map((f, i) => [
+      path.relative(REPO_ROOT, f).split(path.sep).join('/'),
+      texts[i] as string,
+    ]),
+  );
+}, 120_000);
+
+/** 在 `rel` 的文本里把 `from` 换成 `to`(必须恰好命中一次),返回改写后的整份 `src` */
+function mutated(rel: string, from: string, to: string): Sources {
+  const text = src.get(rel);
+  expect(text, rel).toBeDefined();
+  const t = text as string;
+  expect(t.split(from).length - 1, `${rel}: ${from}`).toBe(1);
+  const m = new Map(src);
+  m.set(rel, t.replace(from, to));
+  return m;
+}
+
+describe('M13-8 不可绕:登记表自身', () => {
+  it('三张登记表都没有重复键、且非空(防止清空登记表来「通过」)', () => {
+    for (const reg of [SEAM_DECLS, ENTRY_SIGNATURES, ENTRY_SITES]) {
+      expect(duplicates(reg)).toEqual([]);
+      expect(reg.length).toBeGreaterThan(0);
+    }
+    expect(duplicates(['a', 'b', 'a', 'a'])).toEqual(['a']);
+  });
+  it('登记表里没有直接设定相位 / 能力集合的字面量(供值封闭对登记文本同样成立)', () => {
+    for (const k of ENTRY_SITES) {
+      expect(k, k).not.toMatch(/\b(?:phase|wired): (?:\d|new Set|\[|\{)/);
+    }
+  });
+});
+
+describe('M13-8 不可绕:缝白名单(AST 枚举 src/ 与登记表逐项相等)', () => {
+  it('src/ 里全部相位 / 能力集合承载声明 = 登记表(多一项 / 少一项 / 重复都红)', () => {
+    const d = multisetDiff(seamDecls(src), SEAM_DECLS);
+    expect(d).toEqual({ missing: [], extra: [] });
+  });
+  it('入口函数形参原文与入口依赖接口成员名表 = 登记表', () => {
+    const d = multisetDiff(entrySignatures(src, ENTRY_FNS, ENTRY_IFACES), ENTRY_SIGNATURES);
+    expect(d).toEqual({ missing: [], extra: [] });
+  });
+
+  it('负例:新增可选缝(`gatePhase?: number`)→ 缝枚举多出一项;入口接口成员名表同时变化', () => {
+    const m = mutated(
+      'src/rsi/assemble-worker.ts',
+      '  readonly wired?: ReadonlySet<string>;',
+      '  readonly wired?: ReadonlySet<string>;\n  readonly gatePhase?: number;',
+    );
+    expect(multisetDiff(seamDecls(m), SEAM_DECLS).extra).toEqual([
+      'src/rsi/assemble-worker.ts#AssembleWorkerDeps.gatePhase?',
+    ]);
+    expect(
+      multisetDiff(entrySignatures(m, ENTRY_FNS, ENTRY_IFACES), ENTRY_SIGNATURES).extra.length,
+    ).toBe(1);
+  });
+  it('负例:缝改名成不匹配名字(`phase?` → `ph?`)→ 缝枚举少一项、入口接口成员名表变化(名字规避被接口表兜住)', () => {
+    const m = mutated('src/rsi/auto/entry.ts', '  phase?: number;', '  ph?: number;');
+    expect(multisetDiff(seamDecls(m), SEAM_DECLS).missing).toEqual([
+      'src/rsi/auto/entry.ts#AutoEntryDeps.phase?',
+    ]);
+    expect(
+      multisetDiff(entrySignatures(m, ENTRY_FNS, ENTRY_IFACES), ENTRY_SIGNATURES).extra.length,
+    ).toBe(1);
+  });
+  it('负例:可选缝改成必填(`phase?: number` → `phase: number`)→ 键变化', () => {
+    const m = mutated('src/rsi/hint.ts', '  phase?: number;', '  phase: number;');
+    const d = multisetDiff(seamDecls(m), SEAM_DECLS);
+    expect(d.missing).toEqual(['src/rsi/hint.ts#RunHintDeps.phase?']);
+    expect(d.extra).toEqual(['src/rsi/hint.ts#RunHintDeps.phase']);
+  });
+  it('负例:入口多一个必填形参(`assembleWriteAdapters(d, phase: number)`)→ 入口形参登记变化', () => {
+    const m = mutated(
+      'src/rsi/assemble-write.ts',
+      'export async function assembleWriteAdapters(d: AssembleWriteDeps)',
+      'export async function assembleWriteAdapters(d: AssembleWriteDeps, phase: number)',
+    );
+    expect(
+      multisetDiff(entrySignatures(m, ENTRY_FNS, ENTRY_IFACES), ENTRY_SIGNATURES).extra.length,
+    ).toBe(1);
+    expect(multisetDiff(seamDecls(m), SEAM_DECLS).extra).toEqual([
+      'src/rsi/assemble-write.ts#assembleWriteAdapters.phase',
+    ]);
+  });
+});
+
+describe('M13-8 不可绕:入口函数引用与调用点(调用图断言)', () => {
+  it('src/ 里入口函数的每一处引用都是「声明 / 无改名 import / 直接调用」:没有别名、再导出、函数值、字符串键', () => {
+    expect(entryUses(src, ENTRY_FNS).escapes).toEqual([]);
+  });
+  it('直接调用点(含实参摘要)= 登记表;新增 / 改写 / 删除调用点都红', () => {
+    const d = multisetDiff(
+      entryUses(src, ENTRY_FNS).sites.map((s) => s.key),
+      ENTRY_SITES,
+    );
+    expect(d).toEqual({ missing: [], extra: [] });
+  });
+  it('供值表达式封闭:给入口供相位 / 能力集合的只有另一个缝的读取(x.phase / phase / wired)或加 `?? BUILT_PHASE` 的缺省', () => {
+    expect(supplyViolations(entryUses(src, ENTRY_FNS).sites)).toEqual([]);
+  });
+  it('生产入口 `worker-entry` 调 assembleWorkerStage 不带任何实参(缺省取契约集合与 BUILT_PHASE)', () => {
+    const keys = entryUses(src, ENTRY_FNS).sites.map((s) => s.key);
+    expect(keys.filter((k) => k.includes('#assembleWorkerStage('))).toEqual([
+      'src/rsi/worker-entry.ts#assembleWorkerStage()',
+    ]);
+  });
+
+  it('负例:别名调用(`const f = assembleWorkerStage; f({ phase: 1 })`)→ 逃逸', () => {
+    const fx = new Map([
+      [
+        'src/x.ts',
+        "import { assembleWorkerStage } from './assemble-worker.js';\nconst f = assembleWorkerStage;\nf({ phase: 1 });\n",
+      ],
+    ]);
+    expect(entryUses(fx, ENTRY_FNS).escapes).toEqual([
+      'src/x.ts#assembleWorkerStage:value(VariableDeclaration)',
+    ]);
+  });
+  it('负例:import 改名 / 再导出 / 字符串键访问 / 当回调传递 → 各一条逃逸', () => {
+    const fx = new Map([
+      ['src/a.ts', "import { assembleWriteAdapters as w } from './assemble-write.js';\nw({});\n"],
+      [
+        'src/b.ts',
+        "export { assembleWorkerStage } from './assemble-worker.js';\nexport { runHint };\n",
+      ],
+      ['src/c.ts', "import * as m from './hint.js';\nm['runHint'](['x']);\n"],
+      ['src/d.ts', 'list.map(offAutoKeys);\n'],
+    ]);
+    const esc = entryUses(fx, ENTRY_FNS).escapes;
+    expect(esc).toContain('src/a.ts#assembleWriteAdapters:import-alias');
+    expect(esc).toContain('src/b.ts#assembleWorkerStage:re-export');
+    expect(esc).toContain('src/b.ts#runHint:re-export');
+    expect(esc).toContain('src/c.ts#runHint:string-key');
+    expect(esc).toContain('src/d.ts#offAutoKeys:value(CallExpression)');
+  });
+  it('负例:生产入口塞字面量(`assembleWorkerStage({ phase: 1 })` / `runHint(..., { phase: 1 })`)→ 调用点登记变化 + 供值不封闭', () => {
+    const m = mutated(
+      'src/rsi/worker-entry.ts',
+      'assembleWorkerStage()',
+      'assembleWorkerStage({ phase: 1 })',
+    );
+    const u = entryUses(m, ENTRY_FNS);
+    expect(
+      multisetDiff(
+        u.sites.map((s) => s.key),
+        ENTRY_SITES,
+      ).extra,
+    ).toEqual(['src/rsi/worker-entry.ts#assembleWorkerStage({phase: 1})']);
+    expect(supplyViolations(u.sites).length).toBe(1);
+    const h = mutated(
+      'src/rsi/hook-entry.ts',
+      'runHint(shape.rest, { env })',
+      'runHint(shape.rest, { env, phase: 1 })',
+    );
+    expect(supplyViolations(entryUses(h, ENTRY_FNS).sites).length).toBe(1);
+  });
+  it('负例:变量 / 展开 / 简写供值(`const opts = { phase: 1 }; runHint(argv, opts)`、`{ ...opts }`、`{ phase }`)→ 调用点登记变化;展开与简写同时供值不封闭', () => {
+    const base = 'src/rsi/hook-entry.ts';
+    for (const [to, bad] of [
+      ['runHint(shape.rest, opts)', false],
+      ['runHint(shape.rest, { ...opts })', true],
+      ['runHint(shape.rest, { phase })', true],
+      ["runHint(shape.rest, { ['pha' + 'se']: 1 })", true],
+    ] as const) {
+      const m = mutated(base, 'runHint(shape.rest, { env })', to);
+      const u = entryUses(m, ENTRY_FNS);
+      expect(
+        multisetDiff(
+          u.sites.map((s) => s.key),
+          ENTRY_SITES,
+        ).extra.length,
+        to,
+      ).toBe(1);
+      expect(supplyViolations(u.sites).length > 0, to).toBe(bad);
+    }
+  });
+  it('负例:位置实参被改成字面量(`isAutoLoopEffective(..., 2)`)→ 供值不封闭', () => {
+    const m = mutated(
+      'src/rsi/assemble-personal.ts',
+      'resolveAutoConfig(c.sctx.config), phase)',
+      'resolveAutoConfig(c.sctx.config), 2)',
+    );
+    expect(supplyViolations(entryUses(m, ENTRY_FNS).sites).length).toBe(1);
+  });
+  it('负例:`deps-write` 的缺省写成字面量(`opts.phase ?? BUILT_PHASE` → `1`)→ 登记变化 + 供值不封闭', () => {
+    const m = mutated(
+      'src/rsi/auto/deps-write.ts',
+      '      phase: opts.phase ?? BUILT_PHASE,\n      gitPath',
+      '      phase: 1,\n      gitPath',
+    );
+    const u = entryUses(m, ENTRY_FNS);
+    expect(
+      multisetDiff(
+        u.sites.map((s) => s.key),
+        ENTRY_SITES,
+      ).extra.length,
+    ).toBe(1);
+    expect(supplyViolations(u.sites).length).toBe(1);
+  });
+});
+
+describe('M13-8 不可绕:RSI_AUTO_PHASE 只在定义文件里(无环境变量 / 配置 / 命令行通路)', () => {
+  it('src/ 里 RSI_AUTO_PHASE 的全部出现 = 定义文件里的声明 / 哨兵模板 / builtPhaseOf 实参(没有生产缺省点直读裸常量)', () => {
+    expect(multisetDiff(rawPhaseRefs(src), ALLOWED_RAW_PHASE_REFS)).toEqual({
+      missing: [],
+      extra: [],
+    });
+  });
+  it('负例:任一生产缺省点改回裸常量(`?? RSI_AUTO_PHASE`)→ 多出一处', () => {
+    const m = mutated(
+      'src/rsi/auto/entry.ts',
+      'const phase = deps.phase ?? BUILT_PHASE;',
+      'const phase = deps.phase ?? RSI_AUTO_PHASE;',
+    );
+    expect(multisetDiff(rawPhaseRefs(m), ALLOWED_RAW_PHASE_REFS).extra).toEqual([
+      'src/rsi/auto/entry.ts#RSI_AUTO_PHASE:BinaryExpression',
+    ]);
+    const h = mutated(
+      'src/rsi/hint.ts',
+      'phase: deps.phase ?? BUILT_PHASE,',
+      'phase: deps.phase ?? RSI_AUTO_PHASE,',
+    );
+    expect(multisetDiff(rawPhaseRefs(h), ALLOWED_RAW_PHASE_REFS).extra.length).toBe(1);
+  });
+  it("负例:环境变量 / 配置键字符串(`process.env['RSI_AUTO_PHASE']`、`KIT_RSI_PHASE`)与别处 import 常量 → 各被抓到", () => {
+    const fx = new Map<string, string>([
+      [
+        'src/a.ts',
+        "const v = process.env['RSI_AUTO_PHASE'];\nconst w = env.KIT_RSI_PHASE;\nconst k = 'KIT_RSI_PHASE';\n",
+      ],
+      [
+        'src/b.ts',
+        "import { RSI_AUTO_PHASE } from './contracts/rsi.js';\nexport const p = RSI_AUTO_PHASE + 1;\n",
+      ],
+      ['src/c.ts', 'const t = `x${y}RSI_AUTO_PHASE`;\n'],
+    ]);
+    const refs = rawPhaseRefs(fx);
+    expect(refs.filter((r) => r.startsWith('src/a.ts#')).length).toBe(3); // 两个字符串 + 一个属性名
+    expect(refs.filter((r) => r.startsWith('src/b.ts#RSI_AUTO_PHASE')).length).toBe(2);
+    expect(refs.filter((r) => r.startsWith('src/c.ts#template')).length).toBe(1);
+  });
+  it('对照:不相干的相位名(`RSI_AUTO_PHASE_ORDER` / `RSI_AUTO_PHASE_SENTINEL` / `RSI_PHASE_REQUIRES`)不被误报', () => {
+    const fx = new Map([
+      [
+        'src/a.ts',
+        "import { RSI_AUTO_PHASE_ORDER, RSI_AUTO_PHASE_SENTINEL, RSI_PHASE_REQUIRES } from './x.js';\nconst e = 'RSI_PHASE_CAPS_MISSING';\n",
+      ],
+    ]);
+    expect(rawPhaseRefs(fx)).toEqual([]);
+  });
+});

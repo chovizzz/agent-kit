@@ -136,3 +136,24 @@ export function phaseGateViolations(input) {
   }
   return [];
 }
+
+/**
+ * 静态判定(三态):只看**不执行包内代码**就能定的事实,返回 `{ violations, needsRuntime }`。
+ *   - `violations` 非空 = 已足以拒绝(调用方不得启动任何包内探针);
+ *   - `violations` 为空且 `needsRuntime` 为真 = 静态通过、哨兵 ≥ 2,还须读运行期相位({@link phaseGateViolations} 带 `runtime` 复判);
+ *   - 两者皆空 / 假 = 静态通过且无需运行期(哨兵 0)。
+ * 事实源只有 {@link phaseGateViolations} 一份:这里以「运行期读数恰等于哨兵」为假设重跑同一判据,所以不必靠过滤某个码来区分(缺哨兵与缺运行期读数同码)。
+ */
+export function phaseStaticAssess(input) {
+  if (input === null || typeof input !== 'object') {
+    return { violations: phaseGateViolations(input), needsRuntime: false };
+  }
+  const sentinels = input.sentinels;
+  const value =
+    Array.isArray(sentinels) && sentinels.length === 1
+      ? parseCanonicalPhase(sentinels[0])
+      : undefined;
+  const runtime = value === undefined ? undefined : { ok: true, phase: value };
+  const violations = phaseGateViolations({ ...input, runtime });
+  return { violations, needsRuntime: violations.length === 0 && value !== undefined && value >= 2 };
+}

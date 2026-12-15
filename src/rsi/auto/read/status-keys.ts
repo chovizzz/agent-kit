@@ -8,7 +8,7 @@
  * 任何读失败(标记 `lstat` 非 ENOENT 失败、视图读不出)都按保守方向:标记按存在、视图按损坏(`null`),不抛错、不改变 `rsi status` 既有的退出行为。
  */
 import * as path from 'node:path';
-import { RSI_AUTO_PHASE, RsiAutoSchema, phaseAtLeast } from '../../../contracts/rsi.js';
+import { BUILT_PHASE, RsiAutoSchema, phaseAtLeast } from '../../../contracts/rsi.js';
 import type { AutoView } from '../../../contracts/rsi-personal.js';
 import type { IoContext } from '../../../io/paths.js';
 import { lstat, readFileSafe } from '../../../io/read-fs.js';
@@ -40,7 +40,7 @@ export interface AutoStatusKeys {
 }
 
 /** V2+ 的惰性值 + V1 键在「没有来源」时的 `null`(`[rsi]` 关闭:没有仓库与状态目录,视图缺失) */
-export function offAutoKeys(phase: number = RSI_AUTO_PHASE): AutoStatusKeys {
+export function offAutoKeys(phase: number = BUILT_PHASE): AutoStatusKeys {
   return {
     auto: {
       enabled: false,
@@ -82,7 +82,7 @@ export async function autoStatusKeys(a: {
   now: Date;
   phase?: number;
 }): Promise<AutoStatusKeys> {
-  const phase = a.phase ?? RSI_AUTO_PHASE;
+  const phase = a.phase ?? BUILT_PHASE;
   const parsed = RsiAutoSchema.safeParse(a.autoTable ?? {});
   const enabled = parsed.success && parsed.data.enabled === true;
   const profile = parsed.success ? (parsed.data.profile ?? 'medium') : 'medium';
