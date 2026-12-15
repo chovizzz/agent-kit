@@ -24,7 +24,8 @@ const gh = (): string => ['gh', 'p_'].join('') + 'a'.repeat(36);
 const entriesWith = (path: string, content: string): Array<{ path: string; content: string }> =>
   standardEntries().map((e) => ({
     path: e.path,
-    content: e.path === path ? content : (e.content as string),
+    // 其余文件用干净正文(标准夹具有一篇正文自带会触发默认熵规则的完整路径),命中只可能来自目标文件
+    content: e.path === path ? content : '# 合成文档\n\n公开语料夹具,仅用于测试。\n',
   }));
 
 async function expectGate(
@@ -384,11 +385,14 @@ describe('G8:受控文件不在语料根之下', () => {
     // 切换:位置检查通过后,把链接改指根内一个放着同样字节的目录
     const s = await setup();
     const inside = `${OUT}/corpus/ctl2`;
-    s.mem.mkdirp(inside);
-    s.mem.writeFile(`${inside}/quality.json`, s.mem.readBytes(`${CTL}/quality.json`));
+    let fired = 0;
     const hooks = {
       betweenCheckAndOpen: (role: string): void => {
         if (role !== 'judge_quality_report') return;
+        fired++;
+        // 根内的目录要等 G4 通过之后才创建(提前创建会被导出目录比对先拒)
+        s.mem.mkdirp(inside);
+        s.mem.writeFile(`${inside}/quality.json`, s.mem.readBytes(`${CTL}/quality.json`));
         s.mem.removeTree('/safe/lnk');
         s.mem.symlink(inside, '/safe/lnk');
       },
@@ -396,6 +400,7 @@ describe('G8:受控文件不在语料根之下', () => {
     await expectGate(s, 'control_in_root', 'judge_quality_report', 'build', {
       controlHooks: hooks,
     });
+    expect(fired).toBe(1);
     expect(s.calls.budget).toHaveLength(0);
     expect(s.calls.credential).toBe(0);
   });
@@ -421,11 +426,21 @@ describe('G8:先读后查的文件(grant)在复核过的 fd 上再读并核摘�
   it('首次读取后、再读之前链接被换进根内(同字节)-> control_in_root{owner_grant}', async () => {
     const s = await setup();
     const inside = `${OUT}/corpus/g2`;
-    s.mem.mkdirp(inside);
-    s.mem.writeFile(`${inside}/grant.json`, s.mem.readBytes(`${CTL}/grant.json`));
+    const swap = swapTo(s, inside);
+    let fired = 0;
     await expectGate(s, 'control_in_root', 'owner_grant', 'build', {
-      controlHooks: swapTo(s, inside),
+      controlHooks: {
+        betweenCheckAndOpen: (role) => {
+          if (role === 'owner_grant') {
+            fired++;
+            s.mem.mkdirp(inside);
+            s.mem.writeFile(`${inside}/grant.json`, s.mem.readBytes(`${CTL}/grant.json`));
+          }
+          return swap.betweenCheckAndOpen(role);
+        },
+      },
     });
+    expect(fired).toBe(1);
   });
   it('被换到根外另一个目录且字节不同 -> control_changed{owner_grant}(消费过的字节与复核的字节不是同一份)', async () => {
     const s = await setup();
@@ -755,6 +770,7 @@ describe('估算路径只接 VerifiedCorpus', () => {
       }),
     );
     expect(o.code).toBe('E_REAL_CORPUS_SCAN_HIT');
+    expect(o.detail['rule']).toBe('gh_token');
     const s2 = await scenario();
     const o2 = await outcome(
       verifyRealCorpus({
