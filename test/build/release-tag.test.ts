@@ -13,6 +13,7 @@ import {
   createGitPort,
   createLocalPorts,
   createWorktreePort,
+  defaultExec,
   gitEnv,
   scrubEnv,
   type Exec,
@@ -553,6 +554,7 @@ describe('M13-8 release-tag:成功路径与 tag 写入', () => {
       'TAG_CREATE_FAILED',
       'TAG_PUSH_FAILED',
       'TAG_ROLLBACK_FAILED',
+      'TAG_INTERNAL',
     ];
     for (const c of must) expect(TAG_CODES, c).toContain(c);
     expect(new Set(TAG_CODES).size).toBe(TAG_CODES.length);
@@ -806,6 +808,48 @@ describe('M13-8 release-tag:真实 git 端口(临时仓库 + 临时 bare 远端)
     expect(git(w.repo, 'for-each-ref', 'refs/release-tag')).toBe('');
     expect(git(w.repo, 'rev-parse', 'refs/remotes/origin/main')).toBe(second);
   });
+  it('读写端点固定:同一端口实例内 origin 中途改指别处 → 抛(不在新端点上继续核对 / 推送)', async () => {
+    const w = await mkWorld();
+    const other = await freshDir('other.git');
+    git(other, 'init', '-q', '--bare', '-b', 'main');
+    const p = portsFor(w.repo);
+    expect(p.tagExists('v9.9.0')).toBe(false);
+    git(w.repo, 'remote', 'set-url', 'origin', other);
+    expect(() => p.tagExists('v9.9.0')).toThrow(/中途改指/);
+    expect(() => p.isAncestorOfMain(w.first)).toThrow(/中途改指/);
+    const id = p.createTag('v9.9.0', w.first);
+    expect(() => p.pushTag('v9.9.0', id)).toThrow(/中途改指/);
+    expect(git(other, 'tag', '-l')).toBe('');
+  });
+  it('仓库带 info/grafts → isAncestorOfMain 拒绝(graft 能改写父链);不带则照常', async () => {
+    const w = await mkWorld();
+    const p = portsFor(w.repo);
+    expect(p.isAncestorOfMain(w.first)).toBe(true);
+    git(w.repo, 'checkout', '-q', '-b', 'side');
+    const side = await commit(w.repo, 'c.txt', 'three\n');
+    await put(path.join(w.repo, '.git'), 'info/grafts', `${side} ${w.first}\n`);
+    expect(() => p.isAncestorOfMain(side)).toThrow(/grafts/);
+  });
+  it('私有 fetch ref 删不掉 → 抛(不带着残留继续);删得掉则无残留', async () => {
+    const w = await mkWorld();
+    const stuck: Exec = (cmd, args, o) =>
+      args[0] === 'update-ref' &&
+      args[1] === '-d' &&
+      String(args[2]).startsWith('refs/release-tag/')
+        ? { status: 1, signal: null, stdout: '', stderr: 'simulated', error: undefined }
+        : defaultExec(cmd, args, o);
+    const bad = createGitPort({ repoRoot: w.repo, env: genv(), sign: false, exec: stuck });
+    expect(() => bad.isAncestorOfMain(w.first)).toThrow(/删除未生效/);
+    expect(git(w.repo, 'for-each-ref', 'refs/release-tag')).not.toBe('');
+    git(
+      w.repo,
+      'update-ref',
+      '-d',
+      git(w.repo, 'for-each-ref', '--format=%(refname)', 'refs/release-tag'),
+    );
+    expect(portsFor(w.repo).isAncestorOfMain(w.first)).toBe(true);
+    expect(git(w.repo, 'for-each-ref', 'refs/release-tag')).toBe('');
+  });
   it('pushTag:即使本地配置了 push.followTags,也只推指定的那一个 tag', async () => {
     const w = await mkWorld();
     git(w.repo, 'config', 'push.followTags', 'true');
@@ -927,6 +971,33 @@ describe('M13-8 release-tag:真实 worktree 端口', () => {
         .filter((l) => l.startsWith('worktree ')),
     ).toHaveLength(1);
   });
+  it('add 建出登记项后才报失败 → 回收本次的目录与登记项;别人的(已陈旧的)登记项不被动(无仓库级 prune)', async () => {
+    const w = await mkWorld();
+    // 别人的陈旧登记项:先登记再删掉目录
+    const stale = path.join(await freshDir('stale'), 'wt');
+    git(w.repo, 'worktree', 'add', '--detach', stale, w.first);
+    await safe.remove(sb.wctx, stale);
+    const parent = await freshDir('wtparent');
+    const failAfter: Exec = (cmd, args, o) => {
+      const r = defaultExec(cmd, args, o);
+      return args[0] === 'worktree' && args[1] === 'add'
+        ? { ...r, status: 1, stderr: 'simulated late failure' }
+        : r;
+    };
+    const wt = createWorktreePort({
+      repoRoot: w.repo,
+      env: genv(),
+      makeTmp: () => parent,
+      exec: failAfter,
+    });
+    expect(() => wt.add(w.first)).toThrow(/simulated late failure/);
+    expect(existsSync(parent)).toBe(false);
+    const listed = git(w.repo, 'worktree', 'list', '--porcelain')
+      .split('\n')
+      .filter((l) => l.startsWith('worktree '));
+    expect(listed.some((l) => l.endsWith('/wt') && l.includes('stale'))).toBe(true);
+    expect(listed.some((l) => l.includes('wtparent'))).toBe(false);
+  });
   it('add 失败(未知提交)→ 抛,且自行回收临时目录与登记项', async () => {
     const w = await mkWorld();
     const parent = await freshDir('wtparent');
@@ -1041,48 +1112,87 @@ describe('M13-8 release-tag:闸运行器(假 exec)', () => {
       expect(seen).toHaveLength(1);
     }
   });
-  it('构建类步骤(install / build / build-payload / pack)失败 → build_failed 并中止,不再跑后续命令', () => {
-    const steps: Array<(c: string, a: readonly string[]) => boolean> = [
-      (c, a) => c === 'pnpm' && a[0] === 'install',
-      (c, a) => c === 'pnpm' && a[1] === 'build',
-      (c, a) => c === 'node' && a[0] === 'scripts/build-payload.mjs',
+  it('每个失败注入点:命令序列恰好止于该点(之后一条都不跑),阶段码对,pack 目录只在创建后清理恰一次', () => {
+    type Pick = (c: string, a: readonly string[]) => boolean;
+    const cases: Array<{
+      name: string;
+      pick: Pick;
+      stage: string;
+      steps: number;
+      packMade: boolean;
+    }> = [
+      {
+        name: 'install',
+        pick: (c, a) => c === 'pnpm' && a[0] === 'install',
+        stage: 'build_failed',
+        steps: 3,
+        packMade: false,
+      },
+      {
+        name: 'build',
+        pick: (c, a) => c === 'pnpm' && a[1] === 'build',
+        stage: 'build_failed',
+        steps: 4,
+        packMade: false,
+      },
+      {
+        name: 'build-payload',
+        pick: (_c, a) => a[0] === 'scripts/build-payload.mjs',
+        stage: 'build_failed',
+        steps: 5,
+        packMade: false,
+      },
+      {
+        name: 'check-publish',
+        pick: (_c, a) => a[0] === 'scripts/check-publish.mjs',
+        stage: 'gate_red',
+        steps: 6,
+        packMade: false,
+      },
+      {
+        name: 'npm pack',
+        pick: (c) => c === 'npm',
+        stage: 'build_failed',
+        steps: 7,
+        packMade: true,
+      },
+      {
+        name: 'digest print',
+        pick: (_c, a) => a.includes('print'),
+        stage: 'gate_red',
+        steps: 8,
+        packMade: true,
+      },
+      {
+        name: 'check-release-tgz',
+        pick: (_c, a) => a[0] === 'scripts/check-release-tgz.mjs',
+        stage: 'gate_red',
+        steps: 9,
+        packMade: true,
+      },
+      {
+        name: 'digest verify',
+        pick: (_c, a) => a[0] === 'scripts/tgz-digest.mjs' && a[1] === 'verify',
+        stage: 'gate_red',
+        steps: 10,
+        packMade: true,
+      },
     ];
-    for (const m of steps) {
+    for (const c of cases) {
       for (const bad of [
         { status: 1 },
         { status: null, signal: 'SIGTERM' },
         { error: 'spawn failed' },
       ]) {
-        const { g, seen } = mkGate((c, a) => (m(c, a) ? bad : undefined));
-        expect(run(g).stage).toBe('build_failed');
-        expect(
-          seen.some(
-            (s) =>
-              s.args.includes('check-release-tgz.mjs') ||
-              s.args[0] === 'scripts/check-release-tgz.mjs',
-          ),
-        ).toBe(false);
+        const { g, seen, removed } = mkGate((cmd, a) => (c.pick(cmd, a) ? bad : undefined));
+        expect(run(g).stage, c.name).toBe(c.stage);
+        expect(seen, `${c.name}: 序列止于失败点`).toHaveLength(c.steps);
+        expect(c.pick(seen[c.steps - 1]?.cmd ?? '', seen[c.steps - 1]?.args ?? []), c.name).toBe(
+          true,
+        );
+        expect(removed, c.name).toEqual(c.packMade ? ['/p/pack'] : []);
       }
     }
-    const { g, removed } = mkGate((c) => (c === 'npm' ? { status: 1 } : undefined));
-    expect(run(g).stage).toBe('build_failed');
-    expect(removed).toEqual(['/p/pack']);
-  });
-  it('闸类步骤失败 → gate_red:check-publish / check-release-tgz / 摘要复核;pack 目录总被清理', () => {
-    const picks: Array<(c: string, a: readonly string[]) => boolean> = [
-      (_c, a) => a[0] === 'scripts/check-publish.mjs',
-      (_c, a) => a[0] === 'scripts/check-release-tgz.mjs',
-      (_c, a) => a[0] === 'scripts/tgz-digest.mjs' && a[1] === 'verify',
-    ];
-    for (const m of picks) {
-      const { g } = mkGate((c, a) => (m(c, a) ? { status: 1 } : undefined));
-      expect(run(g).stage).toBe('gate_red');
-    }
-    const { g, removed } = mkGate((_c, a) =>
-      a[0] === 'scripts/check-release-tgz.mjs' ? { status: 1 } : undefined,
-    );
-    run(g);
-    expect(removed).toEqual(['/p/pack']);
   });
   it('pack 目录里 tgz 数量不是恰好一个(0 / 2)→ gate_red,不跑后续检查', () => {
     for (const tgzs of [[], ['a.tgz', 'b.tgz']]) {

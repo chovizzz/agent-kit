@@ -5,7 +5,8 @@
  * fail-closed:
  *  - 端口缺失 / 形状不对 = 拒;**没有验收取数口 = 恒拒**(TAG_ACCEPTANCE_UNWIRED),不得默认放行;
  *  - 每个「确认」都要求严格的 true / false / 'PASS' / 完整 40 位 sha,读不出(抛错、null、undefined)一律按拒绝处理;
- *  - 所有拒绝发生在 createTag 之前,即不会触达 createTag / pushTag / deleteLocalTag;
+ *  - 所有「核对类」拒绝(端口、形态、git 事实、验收记录、worktree 与闸)都发生在 createTag 之前,不会触达 createTag / pushTag / deleteLocalTag;
+ *    创建之后的失败(创建 / 推送 / 回滚)是另一类,会触达这些端口并有自己的稳定码;
  *  - 验收记录先校验、先于建 worktree(便宜的拒绝先做),校验后只用快照,不重读对象;
  *  - 隔离 worktree 一律在返回前清理;清理失败阻断原本会成功的路径,已有主失败码时保留主码并附上清理诊断。
  * 永不抛异常:任何意外都折成 TAG_INTERNAL 拒绝。

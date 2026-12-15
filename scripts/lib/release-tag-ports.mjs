@@ -8,7 +8,7 @@
  */
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 
@@ -71,17 +71,29 @@ const errText = (e) => {
  * git 端口。`createTag` 返回本次所建 tag 对象 id(并核对它剥到的提交就是 sha);`pushTag(tag, objectId)` 按**该对象 id** 推到
  * `refs/tags/<tag>`(不在推送时重新解析可变 ref),显式 refspec、`--no-follow-tags`、永不 force;`deleteLocalTag(tag, objectId)`
  * 只在 ref 仍指向该对象时删除(并发改动不误删)。`sign` 缺省 true(官方 tag 签名);仅测试用临时仓库传 false。
- * 读(fetch / ls-remote)与写(push)必须是同一个远端端点:`origin` 的取数 URL 与推送 URL 各恰一个且逐字相同,否则抛。
+ * 读(fetch / ls-remote)与写(push)必须是同一个远端端点:`origin` 的取数 URL 与推送 URL 各恰一个且逐字相同,否则抛;
+ * 该 URL 在本端口实例内**只解析并固定一次**(一次发布 = 一个实例),此后 fetch / ls-remote / push 都直接用这个 URL,
+ * 不再按可变的 `origin` 名解析;中途 `origin` 被改指别处 = 拒。
+ * 祖先判定前拒绝带 `info/grafts` 的仓库(graft 能改写 merge-base 看到的父链,与禁用 refs/replace 同一类风险)。
+ * **残余(如实登记)**:`createTag` 之后到读取 ref 之间,同一用户的本地进程若并发改写同名 ref,端口只能核对「读到的对象剥到的提交 = sha」
+ * 并按对象 id 推送 / 条件回滚,不能证明读到的就是本次所建对象(签名 tag 无法脱离 ref 名预先生成);这属于本地信任域内的并发,不在本脚本防御范围。
  */
-export function createGitPort({ repoRoot, env: baseEnv, exec = defaultExec, sign = true }) {
+export function createGitPort({
+  repoRoot,
+  env: baseEnv,
+  exec = defaultExec,
+  sign = true,
+  pathExists = existsSync,
+}) {
   const env = noReplace(baseEnv);
   const git = (...a) => exec('git', a, { cwd: repoRoot, env, timeoutMs: 120_000 });
   const must = (r, what) => {
     if (!ok(r)) throw new Error(`${what}: ${first(r.stderr) || r.error || `exit ${r.status}`}`);
     return r.stdout;
   };
-  /** origin 的读端与写端必须恰各一个且相同(pushurl / 多 url 会让「远端没有该 tag」只在读端成立) */
-  const assertSingleEndpoint = () => {
+  /** origin 的读端与写端必须恰各一个且相同(pushurl / 多 url 会让「远端没有该 tag」只在读端成立);首次解析后固定,返回该 URL */
+  let pinned;
+  const endpoint = () => {
     const fetchUrls = must(git('remote', 'get-url', '--all', 'origin'), 'git remote get-url');
     const pushUrls = must(
       git('remote', 'get-url', '--all', '--push', 'origin'),
@@ -91,6 +103,18 @@ export function createGitPort({ repoRoot, env: baseEnv, exec = defaultExec, sign
     const p = pushUrls.split('\n').filter((l) => l !== '');
     if (f.length !== 1 || p.length !== 1 || f[0] !== p[0]) {
       throw new Error('origin 的读端与写端不是同一个单一端点(pushurl / 多个 url):拒绝');
+    }
+    if (pinned !== undefined && pinned !== f[0]) {
+      throw new Error('origin 在本次发布中途改指了别的端点:拒绝');
+    }
+    pinned = f[0];
+    return pinned;
+  };
+  /** 私有 ref 的删除必须确认生效(删不掉 = 抛) */
+  const dropRef = (ref) => {
+    git('update-ref', '-d', ref);
+    if (ok(git('rev-parse', '--verify', '--quiet', ref))) {
+      throw new Error(`私有 ref ${ref} 删除未生效`);
     }
   };
   return {
@@ -105,17 +129,24 @@ export function createGitPort({ repoRoot, env: baseEnv, exec = defaultExec, sign
      * 再对该值判祖先;fetch 失败 / 读不出即抛。强制更新(`+`),所以主干被改写后按改写后的值判
      */
     isAncestorOfMain(sha) {
-      assertSingleEndpoint();
+      const url = endpoint();
+      const gp = must(
+        git('rev-parse', '--git-path', 'info/grafts'),
+        'git rev-parse --git-path',
+      ).trim();
+      if (gp !== '' && pathExists(path.resolve(repoRoot, gp))) {
+        throw new Error('仓库带 info/grafts(会改写父链):拒绝判祖先');
+      }
       const ref = `refs/release-tag/main-${randomUUID()}`;
-      must(git('fetch', '--no-tags', 'origin', `+refs/heads/main:${ref}`), 'git fetch origin main');
       let tip;
       try {
+        must(git('fetch', '--no-tags', url, `+refs/heads/main:${ref}`), 'git fetch main');
         tip = must(
           git('rev-parse', '--verify', `${ref}^{commit}`),
           'git rev-parse fetched main',
         ).trim();
       } finally {
-        git('update-ref', '-d', ref);
+        dropRef(ref);
       }
       if (!HEX40.test(tip)) throw new Error('fetch 到的 main 不是 40 位提交');
       const r = git('merge-base', '--is-ancestor', sha, tip);
@@ -125,13 +156,13 @@ export function createGitPort({ repoRoot, env: baseEnv, exec = defaultExec, sign
     },
     /** 本地 ref 存在,或远端 ls-remote 命中 = true;两处都确认不存在 = false;任何读失败抛(不等于「不存在」) */
     tagExists(tag) {
-      assertSingleEndpoint();
+      const url = endpoint();
       const local = git('rev-parse', '--verify', '--quiet', `refs/tags/${tag}`);
       if (ok(local)) return true;
       if (local.status !== 1 || local.signal !== null || local.error !== undefined) {
         throw new Error(`git rev-parse tag: ${first(local.stderr) || local.error}`);
       }
-      const remote = git('ls-remote', '--exit-code', '--tags', 'origin', `refs/tags/${tag}`);
+      const remote = git('ls-remote', '--exit-code', '--tags', url, `refs/tags/${tag}`);
       if (ok(remote)) return true;
       if (remote.status === 2 && remote.signal === null && remote.error === undefined) return false;
       throw new Error(`git ls-remote: ${first(remote.stderr) || remote.error || remote.status}`);
@@ -152,11 +183,8 @@ export function createGitPort({ repoRoot, env: baseEnv, exec = defaultExec, sign
       if (typeof objectId !== 'string' || !HEX40.test(objectId)) {
         throw new Error('pushTag 需要本次创建的 tag 对象 id');
       }
-      assertSingleEndpoint();
-      must(
-        git('push', '--no-follow-tags', 'origin', `${objectId}:refs/tags/${tag}`),
-        'git push tag',
-      );
+      const url = endpoint();
+      must(git('push', '--no-follow-tags', url, `${objectId}:refs/tags/${tag}`), 'git push tag');
     },
     deleteLocalTag(tag, objectId) {
       must(git('update-ref', '-d', `refs/tags/${tag}`, objectId), 'git update-ref -d');
@@ -192,7 +220,19 @@ export function createWorktreePort({
         // 只回收本次的目录与登记项(不做仓库级 prune,避免动到别人的条目);回收失败的诊断并入主错误
         const diag = [];
         try {
-          git('worktree', 'remove', '--force', dir);
+          const list = git('worktree', 'list', '--porcelain');
+          const registered =
+            ok(list) &&
+            list.stdout
+              .split('\n')
+              .some(
+                (l) =>
+                  l.startsWith('worktree ') && l.trimEnd().endsWith(`/${path.basename(parent)}/wt`),
+              );
+          if (registered) {
+            const rm = git('worktree', 'remove', '--force', dir);
+            if (!ok(rm)) diag.push(`登记项未清掉:${first(rm.stderr) || rm.error || rm.status}`);
+          }
         } catch (e) {
           diag.push(errText(e));
         }

@@ -60,7 +60,7 @@ export interface ReleaseTagResult {
 
 /** 稳定码全集 */
 export const TAG_CODES: readonly string[];
-/** 编排打 tag 前的全部核对;任何拒绝都不触达 createTag / pushTag。永不抛 */
+/** 编排打 tag 前的全部核对;核对类拒绝(创建之前)不触达 createTag / pushTag / deleteLocalTag,创建之后的失败另有稳定码。永不抛 */
 export function releaseTag(input: {
   tag: unknown;
   sha: unknown;

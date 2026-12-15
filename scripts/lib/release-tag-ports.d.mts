@@ -38,6 +38,7 @@ export function createGitPort(opts: {
   env: Record<string, string>;
   exec?: Exec;
   sign?: boolean;
+  pathExists?: (p: string) => boolean;
 }): SyncGitPort;
 export function createWorktreePort(opts: {
   repoRoot: string;
