@@ -8,12 +8,13 @@
  *  - `seal` 是封印术语的高频词(seal_stamp / sealOf / seal.open ……),不进集合;「seal 上 / seal 的 cr-q」这类短语形态
  *    没有明文就无法可靠匹配,故不纳入,靠人工评审。
  *  - `husky` 同时是 `husky=0`(src/reflect/validate.ts 的 lint 绕过探测词)里的合法代码术语,也不进集合(不加白名单)。
- *  - 词边界按 `[A-Za-z0-9]+` 切(含下划线两侧),比 `\w+` 更严:`javis_x` 也会切出 `javis`。
+ *  - 词边界按 `[A-Za-z0-9]+` 切(含下划线两侧),比 `\w+` 更严:`foo_bar` 也会切出 `foo` 与 `bar`。
  */
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 /** 禁用词的 sha256(小写词),不含明文 */
@@ -28,7 +29,7 @@ const BANNED_WORD_SHA256: ReadonlySet<string> = new Set([
 /** 正向对照:`localhost` 的摘要(只用于证明扫描器会命中,不是禁用词) */
 const CONTROL_SHA256 = '49960de5880e8c687434170f6476605b8fe4aeb9a28632c7995cf3ba831d9763';
 
-const REPO_ROOT = resolve(dirname(new URL(import.meta.url).pathname), '../..');
+const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const WORD = /[A-Za-z0-9]+/g;
 
 function sha256(s: string): string {
@@ -87,8 +88,8 @@ describe('hygiene:不得出现内部验证机名', () => {
     expect(scanText('http://localhost:3000', BANNED_WORD_SHA256)).toEqual([]);
   });
 
-  it('负向用例:真实集合会命中集合内的词(用摘要自检,不写明文)', () => {
-    // 取集合内任一摘要的「原词」无从还原;改为验证扫描器对自己造的集合有效:把 "zz9" 的摘要放进集合,应命中
+  it('负向用例:扫描器对任意摘要集合都按词命中(用虚构词自检)', () => {
+    // 把虚构词 "zz9" 的摘要放进临时集合,应在对应行命中(大小写不敏感)
     const probe = new Set([sha256('zz9')]);
     expect(scanText('x\nfoo ZZ9 bar', probe)).toEqual([{ line: 2, digest: sha256('zz9') }]);
   });
@@ -100,8 +101,9 @@ describe('hygiene:不得出现内部验证机名', () => {
       let buf: Buffer;
       try {
         buf = readFileSync(f);
-      } catch {
-        continue; // 工作树里已删除但尚未提交
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code === 'ENOENT') continue; // 工作树里已删除但尚未提交
+        throw e;
       }
       if (buf.includes(0)) continue; // 二进制
       for (const h of scanText(buf.toString('utf8'), BANNED_WORD_SHA256, memo)) {
