@@ -43,6 +43,10 @@ jobs:
       - name: Release freeze keeps version at 0.1.0
         run: node scripts/check-freeze-version.mjs
 
+      # W0-44:一 PR 一级(相位常量差值 ∈ {0,+1};+1 的 PR 只许改常量行与 test/、docs/)。需要全历史(上面的 fetch-depth: 0),浅克隆 / 基线缺失一律失败。
+      - name: Phase step (one level per PR)
+        run: node scripts/check-phase-step.mjs
+
       - name: Typecheck
         run: pnpm run typecheck
 

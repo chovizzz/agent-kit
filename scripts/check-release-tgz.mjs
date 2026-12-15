@@ -7,9 +7,12 @@
  *      目的:≤ 0.3.3 的旧引导版本的安装器要求 bin 为 0755,新版 tarball 里是 0644 就会被旧版误拉黑该版本号。
  *   2. 用安装器自己的 `checkPackage` 与 `staticSmoke`(tsc 构建期产物,来源同 build-payload.mjs)跑一遍,版本取 tag。
  *   3. 解包到临时目录,`node dist/cli.js --version`,stdout 去空白后等于 tag 版本。
+ *   4. 相位闸(W0-44 G5):tarball 的 `dist/` 里恰好一个相位哨兵,值是 RSI_AUTO_PHASE_ORDER 内的规范整数且不为 1;
+ *      哨兵 ≥ 2 时再在解包产物里跑 `rsi auto status --json`,运行期 phase 必须与哨兵相等(相位 0 下命令是桩,不读)。读不到 / 多个 / 非法 / 不一致 = 拒。
+ *   5. 摘要绑定(W0-44 G6):给了 `--sha256` 就核对读入的字节;release.yml 在 `npm pack` 后先算摘要再调本脚本,发布前由 scripts/tgz-digest.mjs 复核。
  *
- * 用法:node scripts/check-release-tgz.mjs <file.tgz> --tag vX.Y.Z
- * 退出码:0 通过 | 1 有违规(stderr 每行 `REL_<码>: …`)| 2 用法错 | 4 未执行(缺 tsc 构建产物)。
+ * 用法:node scripts/check-release-tgz.mjs <file.tgz> --tag vX.Y.Z [--sha256 <64 位小写十六进制>]
+ * 退出码:0 通过 | 1 有违规(stderr 每行 `REL_<码>: …`)| 2 用法错(含 --sha256 缺值 / 重复 / 格式错)| 4 未执行(缺 tsc 构建产物)。
  */
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -19,21 +22,34 @@ import process from 'node:process';
 import { pathToFileURL } from 'node:url';
 import { gunzipSync } from 'node:zlib';
 import { TSC_OUT } from './lib/paths.mjs';
+import {
+  extractPhaseSentinels,
+  parseCanonicalPhase,
+  phaseGateViolations,
+} from './lib/phase-gate.mjs';
+import { digestViolations, isSha256Hex, sha256Hex } from './lib/tgz-digest.mjs';
 
 const BIN_PATH = 'package/dist/cli.js';
 
 function usage(msg) {
   if (msg) console.error(`check-release-tgz: ${msg}`);
-  console.error('用法: node scripts/check-release-tgz.mjs <file.tgz> --tag vX.Y.Z');
+  console.error(
+    '用法: node scripts/check-release-tgz.mjs <file.tgz> --tag vX.Y.Z [--sha256 <hex>]',
+  );
   process.exit(2);
 }
 
 const args = process.argv.slice(2);
 let tgzPath;
 let tag;
+let expectedSha;
 for (let i = 0; i < args.length; i++) {
   if (args[i] === '--tag') tag = args[++i];
-  else if (tgzPath === undefined && !args[i].startsWith('-')) tgzPath = args[i];
+  else if (args[i] === '--sha256') {
+    if (expectedSha !== undefined) usage('--sha256 重复');
+    expectedSha = args[++i];
+    if (!isSha256Hex(expectedSha)) usage('--sha256 缺值或不是 64 位小写十六进制');
+  } else if (tgzPath === undefined && !args[i].startsWith('-')) tgzPath = args[i];
   else usage(`未知参数 ${args[i]}`);
 }
 if (tgzPath === undefined || tag === undefined) usage('需要 <file.tgz> 与 --tag');
@@ -71,6 +87,10 @@ function rawModeOf(tar, want) {
 
 const violations = [];
 const bytes = readFileSync(tgzPath);
+const actualSha = sha256Hex(bytes);
+
+// 0. 摘要绑定(G6):检查对象必须就是登记摘要的那个文件
+if (expectedSha !== undefined) violations.push(...digestViolations(expectedSha, bytes));
 
 // 1. 原始 mode
 let tar;
@@ -98,6 +118,17 @@ const { checkPackage, staticSmoke } = await import(
   pathToFileURL(path.join(outDir, 'install.js')).href
 );
 const { readTgz } = await import(pathToFileURL(path.join(outDir, 'tar.js')).href);
+/** 相位表长度(构建产物里的 RSI_AUTO_PHASE_ORDER);取不到 = undefined,由相位闸判 REL_PHASE_ORDER_UNKNOWN */
+async function readPhaseCount() {
+  try {
+    const m = await import(
+      pathToFileURL(path.join(process.cwd(), TSC_OUT, 'src/contracts/rsi.js')).href
+    );
+    return m.RSI_AUTO_PHASE_ORDER.length;
+  } catch {
+    return undefined;
+  }
+}
 let listing;
 try {
   listing = readTgz(bytes);
@@ -119,7 +150,8 @@ if (listing !== undefined) {
       writeFileSync(abs, f.bytes, { mode: f.mode });
     }
     mkdirSync(path.join(dir, 'home'));
-    const r = spawnSync(process.execPath, [path.join(dir, 'pkg', 'dist', 'cli.js'), '--version'], {
+    const cli = path.join(dir, 'pkg', 'dist', 'cli.js');
+    const runOpts = {
       encoding: 'utf8',
       timeout: 30_000,
       cwd: dir,
@@ -130,12 +162,33 @@ if (listing !== undefined) {
         KIT_LAUNCHED: '1',
         KIT_AUTO_UPDATE: '0',
       },
-    });
+    };
+    const r = spawnSync(process.execPath, [cli, '--version'], runOpts);
     if (r.status !== 0 || (r.stdout ?? '').trim() !== version) {
       violations.push(
         `REL_VERSION_RUN: node dist/cli.js --version 退出 ${r.status},输出 ${JSON.stringify((r.stdout ?? '').trim())},期望 ${version}`,
       );
     }
+
+    // 4. 相位闸(G5):哨兵取自待发布 tarball 本身;≥ 2 才读运行期
+    const sentinels = extractPhaseSentinels(listing.files);
+    const sv = sentinels.length === 1 ? parseCanonicalPhase(sentinels[0]) : undefined;
+    let runtime;
+    if (sv !== undefined && sv >= 2) {
+      const rs = spawnSync(process.execPath, [cli, 'rsi', 'auto', 'status', '--json'], runOpts);
+      runtime = { ok: false };
+      if (rs.status === 0) {
+        try {
+          const j = JSON.parse((rs.stdout ?? '').trim());
+          runtime = { ok: true, phase: j !== null && typeof j === 'object' ? j.phase : undefined };
+        } catch {
+          // 读不到(坏 JSON):保持 ok=false
+        }
+      }
+    }
+    violations.push(
+      ...phaseGateViolations({ sentinels, phaseCount: await readPhaseCount(), runtime }),
+    );
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -146,5 +199,5 @@ if (violations.length > 0) {
   process.exit(1);
 }
 console.log(
-  `check-release-tgz: ${path.basename(tgzPath)} 通过(bin 0755 / checkPackage / staticSmoke / --version = ${version})`,
+  `check-release-tgz: ${path.basename(tgzPath)} 通过(bin 0755 / checkPackage / staticSmoke / --version = ${version} / 相位哨兵 / sha256=${actualSha})`,
 );

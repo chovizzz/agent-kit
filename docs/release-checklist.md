@@ -40,3 +40,14 @@ ops/accept-p0.sh                 # 汇总 A1–A15;任何 4(未执行)按失败
 npm 首发的准备与用户手动步骤见 [`npm-first-publish.md`](npm-first-publish.md)。
 
 npm 发布、远端分支保护与 CODEOWNERS、签名提交、`sync` 写全局、探针与反思器:都是 P1 及以后。
+
+## 5. 官方发行闸(RSI 相位;W0-44,S1 部分)
+
+本节只增不改上面各节。官方 tag = 人批准、`scripts/release-tag.mjs` 执行(W0-13);脚本由 S2 交付,此前仍人手打 tag。
+
+- [ ] **相位闸 G5**(自动):`release.yml` 的「Pack and gate」步对**真实待发布 tgz** 跑 `check-release-tgz.mjs`:`dist/` 里恰一个相位哨兵、值是相位表内的规范整数且**不为 1**;哨兵 ≥ 2 再核运行期 `phase`。读不到 / 多个 / 非法 / 不一致 = 拒(`REL_PHASE_*`)。**新哨兵合并之前的构建读不到哨兵,会被拒——这是预期行为。**
+- [ ] **摘要绑定 G6**(自动):pack 后算 sha256 → 门禁核对 → 发布前独立一步复核同一路径(`REL_DIGEST_MISMATCH`)。边界:不声称消除复核与 `npm publish` 打开文件之间的窗口。
+- [ ] **一 PR 一级**(自动,PR CI):`scripts/check-phase-step.mjs`;提相位的 PR 只许改常量行与 `test/`、`docs/`。
+- [ ] **相位 0 期间紧急补丁冻结官方发版**(**人工规则**,Q10):验收取数口(W10b)就位之前,不做官方发版;确需应急须 owner 当次授权。S1 的 workflow 不自动执行这一条。
+- [ ] **仓库设置(owner)**:tag ruleset(限制谁能建 `v*`)、环境 `npm-publish` 的 required reviewers、`check-phase-step` 设为受保护的必过检查。这些不在代码里,缺了则上面的「按规则拒绝」没有独立的信任边界。
+- [ ] (S2 之后补)`release-tag.mjs` 的新 worktree 全量构建与验收记录核对;G9 / G10 / G12 的人工项。

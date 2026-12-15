@@ -1,11 +1,123 @@
-// 红阶段桩:全放行(用于证明测试断言会失败);下一提交替换为真实现。
-export const REL_PHASE_CODES = [];
-export function parseCanonicalPhase() {
-  return undefined;
+/**
+ * 发版相位闸(W0-44 G5)的纯函数:无 I/O、永不抛异常;任何读不到 / 不一致 / 未提供 = 拒(fail-closed)。
+ *
+ * 数据来源由调用方(scripts/check-release-tgz.mjs)取好再传入:
+ *   - `sentinels`:{@link extractPhaseSentinels} 从**待发布 tarball** 的 `dist/` 里提取(不读源码、不读工作树);
+ *   - `phaseCount`:构建产物里 `RSI_AUTO_PHASE_ORDER.length`;
+ *   - `runtime`:仅哨兵 ≥ 2 时,对解包后的同一产物跑 `rsi auto status --json` 读到的 `phase`。
+ *
+ * 稳定码:REL_PHASE_UNREADABLE / _MULTI / _INVALID / _V1A / _MISMATCH / _ORDER_UNKNOWN。
+ */
+
+/** 哨兵正则:值段最多 32 个非 @ / 非换行字符(过长的同形文本不是哨兵) */
+const SENTINEL_RE = /@@RSI_AUTO_PHASE=([^@\r\n]{0,32})@@/g;
+/** 只扫 dist 下的可执行 js;`.map`、`.d.ts`、其它路径一律不计 */
+const DIST_JS_RE = /^dist\/.+\.(?:js|mjs|cjs)$/;
+/** 条目畸形(读不出字节)时产出的占位值:不是规范十进制,使闸判 REL_PHASE_INVALID,而不是静默忽略 */
+const UNREADABLE_ENTRY = '<unreadable-entry>';
+
+export const REL_PHASE_CODES = Object.freeze([
+  'REL_PHASE_UNREADABLE',
+  'REL_PHASE_MULTI',
+  'REL_PHASE_INVALID',
+  'REL_PHASE_V1A',
+  'REL_PHASE_MISMATCH',
+  'REL_PHASE_ORDER_UNKNOWN',
+]);
+
+/** 规范十进制非负整数(`0` 或无前导零、至多 9 位);其余 undefined */
+export function parseCanonicalPhase(raw) {
+  if (typeof raw !== 'string' || !/^(?:0|[1-9][0-9]{0,8})$/.test(raw)) return undefined;
+  return Number(raw);
 }
-export function extractPhaseSentinels() {
-  return [];
+
+/**
+ * 从 tarball 文件清单提取哨兵原始值,每出现一次一项。入参缺失 / 非数组 = 空(下游判 UNREADABLE);
+ * 清单里形态不明的条目(非对象、路径不是字符串)被跳过,但路径是 dist js、字节却读不出的条目产出非法占位值。
+ */
+export function extractPhaseSentinels(files) {
+  if (!Array.isArray(files)) return [];
+  const out = [];
+  for (const f of files) {
+    if (f === null || typeof f !== 'object') continue;
+    const p = f.path;
+    if (typeof p !== 'string' || !DIST_JS_RE.test(p)) continue;
+    const bytes = f.bytes;
+    if (!(bytes instanceof Uint8Array)) {
+      out.push(UNREADABLE_ENTRY);
+      continue;
+    }
+    const text = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('latin1');
+    for (const m of text.matchAll(SENTINEL_RE)) out.push(m[1] ?? '');
+  }
+  // 条目整体不是对象 / 路径缺失:无法判断是否 dist js,保守起见产出占位值(宁拒勿漏)
+  for (const f of files) {
+    if (f === null || typeof f !== 'object' || typeof f.path !== 'string') {
+      out.push(UNREADABLE_ENTRY);
+    }
+  }
+  return out;
 }
-export function phaseGateViolations() {
+
+function line(code, msg) {
+  return `${code}: ${msg}`;
+}
+
+/** 返回违规行(每行以 `REL_PHASE_*:` 开头);空数组 = 通过 */
+export function phaseGateViolations(input) {
+  if (input === null || typeof input !== 'object') {
+    return [line('REL_PHASE_ORDER_UNKNOWN', '相位闸缺输入(未提供 = 拒)')];
+  }
+  const { sentinels, phaseCount, runtime } = input;
+  if (!Number.isSafeInteger(phaseCount) || phaseCount < 1) {
+    return [
+      line(
+        'REL_PHASE_ORDER_UNKNOWN',
+        '取不到相位表长度(RSI_AUTO_PHASE_ORDER),无法判定哨兵值是否合法',
+      ),
+    ];
+  }
+  if (!Array.isArray(sentinels) || sentinels.length === 0) {
+    return [
+      line(
+        'REL_PHASE_UNREADABLE',
+        'tarball 的 dist/ 里读不到相位哨兵(旧构建 / 被抹掉 / 被打包器摇掉)',
+      ),
+    ];
+  }
+  if (sentinels.length > 1) {
+    return [
+      line('REL_PHASE_MULTI', `dist/ 里有 ${sentinels.length} 个相位哨兵,必须恰好一个(同值也拒)`),
+    ];
+  }
+  const raw = sentinels[0];
+  const value = parseCanonicalPhase(raw);
+  if (value === undefined || value >= phaseCount) {
+    return [
+      line(
+        'REL_PHASE_INVALID',
+        `相位哨兵值 ${JSON.stringify(raw)} 不是 [0, ${phaseCount}) 内的规范十进制整数`,
+      ),
+    ];
+  }
+  if (value === 1) {
+    return [line('REL_PHASE_V1A', '相位 1(V1a)是 0→1 与 1→2 两个 PR 之间的中间态,不得发版(W0-13)')];
+  }
+  if (value === 0) return []; // V0:不读运行期(相位 0 下 `rsi auto *` 全是桩,无 phase 可读),显式例外
+  if (runtime === null || typeof runtime !== 'object' || runtime.ok !== true) {
+    return [
+      line(
+        'REL_PHASE_UNREADABLE',
+        `哨兵为 ${value},但解包后的产物读不到运行期相位(rsi auto status --json)`,
+      ),
+    ];
+  }
+  const rt = runtime.phase;
+  if (!Number.isSafeInteger(rt) || rt < 0) {
+    return [line('REL_PHASE_UNREADABLE', `哨兵为 ${value},运行期 phase 不是非负整数`)];
+  }
+  if (rt !== value) {
+    return [line('REL_PHASE_MISMATCH', `哨兵 ${value} 与运行期读到的 ${rt} 不一致`)];
+  }
   return [];
 }

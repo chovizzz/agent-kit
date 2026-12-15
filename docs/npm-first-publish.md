@@ -100,6 +100,8 @@
 
 ### 6.4 首发 tag(只写命令,由你执行)
 
+> **口径订正见 `docs/contracts.md` W0-44(2026-12-15)**:本节是**首发期的历史口径**(用户手敲)。此后的官方 tag 是「人批准、`scripts/release-tag.mjs` 执行」(W0-13 既有决定);该脚本由 W10a S2 交付,**在它合并之前**仍由人手打 tag,CI 里的相位闸与摘要绑定(`check-release-tgz.mjs`)是唯一自动闸。
+
 ```sh
 git switch main && git pull --ff-only
 git tag -s v0.1.0 -m "agent-kit 0.1.0"
