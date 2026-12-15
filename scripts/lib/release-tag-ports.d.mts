@@ -55,7 +55,12 @@ export function createGateRunner(opts: {
   listTgz?: (dir: string) => string[];
 }): SyncGatePort;
 /** git / worktree / gate 的真实端口;没有 acceptance */
-export function createLocalPorts(opts: { repoRoot: string; parentEnv: unknown }): {
+export function createLocalPorts(opts: {
+  repoRoot: string;
+  parentEnv: unknown;
+  /** 测试注入:三个端口共用的子进程执行器(缺省真实执行) */
+  exec?: Exec;
+}): {
   git: SyncGitPort;
   worktree: SyncWorktreePort;
   gate: SyncGatePort;
