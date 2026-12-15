@@ -345,9 +345,11 @@ describe('M13-8 ci.yml 接线:一 PR 一级检查(基线是事件给出的不可
     expect(r.status).toBe(0);
     expect(r.argv).toEqual(['scripts/check-phase-step.mjs', '--base', SHA_BEFORE]);
   });
-  it('检查脚本退非零 → 步骤失败(不被吞)', async () => {
-    const r = await runPhase(phaseRun, evEnv('pull_request'), 1);
-    expect(r.status).toBe(1);
+  it('两种事件:检查脚本退非零 → 步骤失败(不被吞)', async () => {
+    for (const event of ['pull_request', 'push']) {
+      const r = await runPhase(phaseRun, evEnv(event), 1);
+      expect(r.status, event).toBe(1);
+    }
   });
   it('未预期的事件 / 事件名缺失 → 退 1、报 PHASE_STEP_BASE_UNRESOLVED、脚本不被调用', async () => {
     for (const event of ['workflow_dispatch', 'schedule', '']) {
@@ -357,17 +359,21 @@ describe('M13-8 ci.yml 接线:一 PR 一级检查(基线是事件给出的不可
       expect(r.argv, event).toBeUndefined();
     }
   });
-  it('基线表达式为空(事件缺字段)时:原样传给脚本,脚本以稳定码拒绝(真脚本、退 1)', async () => {
-    const r = await runPhase(phaseRun, { ...evEnv('pull_request'), PHASE_STEP_PR_BASE: '' });
-    expect(r.argv).toEqual(['scripts/check-phase-step.mjs', '--base', '']);
-    const real = spawnTool(
-      process.execPath,
-      [path.join(REPO_ROOT, 'scripts', 'check-phase-step.mjs'), '--base', ''],
-      REPO_ROOT,
-      {},
-    );
-    expect(real.status).toBe(1);
-    expect(real.stderr).toContain('PHASE_STEP_BASE_UNRESOLVED');
+  it('两种事件:基线表达式为空 / 全零(缺字段、首次 push)时原样传给脚本,真脚本以稳定码拒绝(退 1)', async () => {
+    const script = path.join(REPO_ROOT, 'scripts', 'check-phase-step.mjs');
+    const cases: ReadonlyArray<readonly [string, Record<string, string>, string]> = [
+      ['pull_request', { PHASE_STEP_PR_BASE: '' }, ''],
+      ['push', { PHASE_STEP_PUSH_BEFORE: '' }, ''],
+      ['push', { PHASE_STEP_PUSH_BEFORE: '0'.repeat(40) }, '0'.repeat(40)],
+    ];
+    for (const [event, over, passed] of cases) {
+      const r = await runPhase(phaseRun, { ...evEnv(event), ...over });
+      expect(r.argv, event).toEqual(['scripts/check-phase-step.mjs', '--base', passed]);
+      // 空值在取数前就被拒;全零在 git 取数前、浅克隆检查之后被拒(本仓库检出若是浅克隆则先报 SHALLOW,同样退 1)
+      const real = spawnTool(process.execPath, [script, '--base', passed], REPO_ROOT, {});
+      expect(real.status, event).toBe(1);
+      expect(real.stderr, event).toMatch(/PHASE_STEP_(BASE_UNRESOLVED|SHALLOW)/);
+    }
   });
   it('变异(对真实 run 文本做替换后重新执行):`--base HEAD` / 去掉 --base / pull_request 与 push 取反 → 与钉死的 argv 不同(本断言对这些变体必红)', async () => {
     const expected = ['scripts/check-phase-step.mjs', '--base', SHA_PR];

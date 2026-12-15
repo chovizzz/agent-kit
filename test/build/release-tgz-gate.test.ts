@@ -220,8 +220,8 @@ async function gateAt(
 
 type StatusOut = 'garbage' | 'fail' | Record<string, unknown>;
 /**
- * 合成「相位 ≥ 2」的假产物:抹掉所有真哨兵,cli.js 换成带哨兵的桩。桩**只**响应完整参数序列
- * `rsi auto status --json`(少一个参数就走 --version 分支,门禁会读不到),输出由 `out` 决定。
+ * 合成「相位 ≥ 2」的假产物:抹掉所有真哨兵,cli.js 换成带哨兵的桩。桩**只**响应逐项相等的 argv
+ * `['rsi','auto','status','--json']`(少一项、多一项或合成一项都走 --version 分支,门禁会读不到),输出由 `out` 决定。
  */
 function synth(f: EditableFile[], sentinel: string, out: StatusOut, statusMarker?: string): void {
   rewriteSentinels(f, () => 'cleared');
@@ -237,7 +237,7 @@ function synth(f: EditableFile[], sentinel: string, out: StatusOut, statusMarker
   setBin(f, (b) => {
     b.bytes = Buffer.from(
       `#!/usr/bin/env node\n${importLine}const S = ${JSON.stringify(lit(sentinel))};\n` +
-        `if (process.argv.slice(2).join(' ') === 'rsi auto status --json') { ${markStmt}${body} process.exit(0); }\n` +
+        `if (JSON.stringify(process.argv.slice(2)) === ${JSON.stringify(JSON.stringify(['rsi', 'auto', 'status', '--json']))}) { ${markStmt}${body} process.exit(0); }\n` +
         `console.log(${JSON.stringify(real.version)});\n`,
     );
   });

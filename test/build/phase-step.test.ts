@@ -547,6 +547,15 @@ describe('M13-8 check-phase-step.mjs(真 git 仓库)', () => {
       expect(bad.code).toBe(1);
       expect(bad.err).toContain('PHASE_STEP_LEVEL');
     });
+    it('基线是指向提交的 annotated tag 对象 sha(不是提交本身)→ 拒 PHASE_STEP_BASE_UNRESOLVED', async () => {
+      const dir = await mkRepo();
+      git(dir, 'tag', '-a', '-m', 'x', 'v-annot', 'HEAD');
+      const tagObj = git(dir, 'rev-parse', 'v-annot');
+      expect(tagObj).not.toBe(git(dir, 'rev-parse', 'HEAD'));
+      const r = runStep(dir, ['--base', tagObj]);
+      expect(r.code).toBe(1);
+      expect(r.err).toContain('PHASE_STEP_BASE_UNRESOLVED');
+    });
     it('基线不是 HEAD 的祖先(main 前进后拿新 tip 当 base)→ 拒 PHASE_STEP_BASE_NOT_ANCESTOR', async () => {
       const dir = await mkRepo();
       git(dir, 'checkout', '-q', '-b', 'topic');

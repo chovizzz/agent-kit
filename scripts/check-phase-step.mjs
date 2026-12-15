@@ -81,10 +81,15 @@ if (explicitBase) {
   if (/^0{40}$/.test(base)) {
     fail('PHASE_STEP_BASE_UNRESOLVED', '基线 sha 全零(首次 push / 新分支没有「之前」):不默认放行');
   }
+  let resolved;
   try {
-    git('rev-parse', '--verify', '--quiet', `${base}^{commit}`);
+    resolved = git('rev-parse', '--verify', '--quiet', `${base}^{commit}`).trim();
   } catch {
     fail('PHASE_STEP_BASE_UNRESOLVED', `基线 ${base} 在本仓库里不是提交`);
+  }
+  // `^{commit}` 会剥离 annotated tag:解析结果必须与输入逐字相同(输入就是提交本身,不是指向提交的 tag 对象)
+  if (resolved !== base) {
+    fail('PHASE_STEP_BASE_UNRESOLVED', `基线 ${base} 不是提交本身(指向 ${resolved} 的 tag 对象?)`);
   }
   try {
     git('merge-base', '--is-ancestor', base, 'HEAD');

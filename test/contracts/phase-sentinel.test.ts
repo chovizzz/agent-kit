@@ -144,6 +144,8 @@ describe('M13-8 V1a 必备能力改显式列表(W0-44 订正 W0-26 第 7 条)', 
     expect([...RSI_V1A_CAPS].sort()).toEqual([...EXPECTED].sort());
     expect(new Set(RSI_V1A_CAPS).size).toBe(RSI_V1A_CAPS.length);
     for (const k of RSI_V1A_CAPS) expect(RSI_ASSEMBLY_CAPS).toContain(k);
+    // 不得是全集的别名(内容恰好相同时也要独立成表:之后追加到全集的能力不自动成为 V1a 必备)
+    expect(RSI_V1A_CAPS).not.toBe(RSI_ASSEMBLY_CAPS);
   });
   it('RSI_PHASE_REQUIRES.V1a 引用该清单;冻结', () => {
     expect(RSI_PHASE_REQUIRES.V1a).toBe(RSI_V1A_CAPS);
