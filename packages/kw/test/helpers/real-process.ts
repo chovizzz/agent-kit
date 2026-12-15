@@ -96,6 +96,12 @@ const ALLOWED_ENV = new Set([
   'GIT_COMMITTER_DATE',
 ]);
 
+/** 配置类变量的值固定(`GIT_CONFIG_GLOBAL` 只能是 /dev/null,系统配置必须关)。 */
+const FIXED_ENV: Record<string, string> = {
+  GIT_CONFIG_GLOBAL: '/dev/null',
+  GIT_CONFIG_NOSYSTEM: '1',
+};
+
 const bad = (what: string): never => {
   throw new Error(`spawnGitForDrill: ${what}`);
 };
@@ -121,29 +127,33 @@ const shape = (rest: readonly string[], ok: boolean, sub: string): void => {
   if (!ok) bad(`${sub} argv shape not allowed (${rest.length} args)`);
 };
 
-/**
- * 正向放行(**spawn 之前**,按子命令校验完整 argv;任何不符一律抛错,不触发真实 spawn):
- * - 只允许 `git`;子命令之前只允许 `-c protocol.allow=never` 与 `--git-dir <演练目录下的绝对路径>`(各至多一次);
- * - 每个子命令一个固定形状(下面的 switch),路径参数只能是安全相对路径(不以 `-` 开头、无 `..`)或演练目录下的绝对路径;
- *   不存在「其余参数放行」:`--filters` / `--textconv` / `-p` / `--upload-pack` / `--exec` / `--template` / `--ssh` 等都因形状不符被拒;
- * - `clone` 只放行 `clone -q --no-checkout --filter=blob:none file://<演练目录下> <演练目录下>`;
- * - `config` 只放行两个 uploadpack 键 = `true`,或适配器的本地配置键探测(`--no-includes --local --get-regexp <键集>`);
- * - `cwd` 与 `env` 必须显式给出:`cwd` 为 `/`(适配器)或演练目录下;`env` 的键只能在白名单内(不含 `GIT_DIR` / `GIT_WORK_TREE` / `GIT_EXEC_PATH` / `GIT_SSH*` / `LD_*` 等)。
- */
-export function assertGitDrillArgs(
-  file: string,
-  args: readonly string[],
-  options: { cwd?: unknown; env?: unknown } = {},
-): void {
-  if (file !== 'git') bad('only git is allowed');
+/** 校验并复制 spawn 上下文:`cwd` 与 `env` 必须显式给出;返回新建的 `{cwd, env}`(之后只把它交给 spawn,不再使用调用方的对象)。 */
+function checkContext(options: { cwd?: unknown; env?: unknown }): {
+  cwd: string;
+  env: Record<string, string>;
+} {
   // cwd 与 env 都必须显式给出(缺省会继承宿主的工作目录 / 环境):cwd 为 `/`(适配器)或演练目录下;env 的键只能在白名单内
-  if (typeof options.cwd !== 'string') bad('cwd must be explicit');
-  else if (options.cwd !== '/') assertUnderRoot(options.cwd, 'cwd');
+  if (typeof options.cwd !== 'string') return bad('cwd must be explicit');
+  if (options.cwd !== '/') assertUnderRoot(options.cwd, 'cwd');
+  const cwd = options.cwd;
   if (typeof options.env !== 'object' || options.env === null || Array.isArray(options.env))
-    bad('env must be explicit');
-  else
-    for (const k of Object.keys(options.env as Record<string, unknown>))
-      if (!ALLOWED_ENV.has(k)) bad(`env ${k} not allowed`);
+    return bad('env must be explicit');
+  // 只收自有键(继承的可枚举键会被 Node 的 spawn 一并带入,一律拒),值须是不含 NUL 的字符串,配置类变量的值固定;交给 spawn 的是新建的对象
+  const src = options.env as Record<string, unknown>;
+  const env: Record<string, string> = {};
+  for (const k in src) {
+    if (!Object.prototype.hasOwnProperty.call(src, k)) return bad(`env ${k} inherited`);
+    const v = src[k];
+    if (!ALLOWED_ENV.has(k)) return bad(`env ${k} not allowed`);
+    if (typeof v !== 'string' || v.includes('\0')) return bad(`env ${k} value not a string`);
+    if (FIXED_ENV[k] !== undefined && v !== FIXED_ENV[k]) return bad(`env ${k} value not allowed`);
+    env[k] = v;
+  }
+  return { cwd, env };
+}
+
+function checkArgv(file: string, args: readonly string[]): void {
+  if (file !== 'git') bad('only git is allowed');
   let at = 0;
   let sawC = false;
   let sawGitDir = false;
@@ -247,16 +257,41 @@ export function assertGitDrillArgs(
   }
 }
 
+/**
+ * 正向放行(**spawn 之前**,按子命令校验完整 argv;任何不符一律抛错,不触发真实 spawn):
+ * - 只允许 `git`;子命令之前只允许 `-c protocol.allow=never` 与 `--git-dir <演练目录下的绝对路径>`(各至多一次);
+ * - 每个子命令一个固定形状(下面的 switch),路径参数只能是安全相对路径(不以 `-` 开头、无 `..`)或演练目录下的绝对路径;
+ *   不存在「其余参数放行」:`--filters` / `--textconv` / `-p` / `--upload-pack` / `--exec` / `--template` / `--ssh` 等都因形状不符被拒;
+ * - `clone` 只放行 `clone -q --no-checkout --filter=blob:none file://<演练目录下> <演练目录下>`;
+ * - `config` 只放行两个 uploadpack 键 = `true`,或适配器的本地配置键探测(`--no-includes --local --get-regexp <键集>`);
+ * - `cwd` 与 `env` 必须显式给出:`cwd` 为 `/`(适配器)或演练目录下;`env` 的键只能在白名单内(不含 `GIT_DIR` / `GIT_WORK_TREE` / `GIT_EXEC_PATH` / `GIT_SSH*` / `LD_*` 等)。
+ */
+export function assertGitDrillArgs(
+  file: string,
+  args: readonly string[],
+  options: { cwd?: unknown; env?: unknown } = {},
+): { cwd: string; env: Record<string, string> } {
+  checkArgv(file, args);
+  return checkContext(options);
+}
+
 type SpawnFn = typeof realSpawn;
 
 /** 构造演练用 spawn:`inner` 只在 `assertGitDrillArgs` 通过后才被调用(测试可注入桩,断言拒绝时一次都没调);强制 `shell: false`。 */
 export function makeDrillSpawn(inner: SpawnFn): SpawnFn {
   return ((file: string, args: readonly string[], options: object) => {
-    assertGitDrillArgs(file, args, options as { cwd?: unknown; env?: unknown });
+    const ctx = assertGitDrillArgs(file, args, options as { cwd?: unknown; env?: unknown });
+    // 只把校验后新建的 cwd / env 与固定的选项交给 spawn(不转交调用方的对象:继承的键、验证后被改写的值都不会带入)
     return (inner as (f: string, a: readonly string[], o: object) => ReturnType<SpawnFn>)(
       file,
-      args,
-      { ...options, shell: false },
+      [...args],
+      {
+        cwd: ctx.cwd,
+        env: ctx.env,
+        shell: false,
+        stdio: ['pipe', 'pipe', 'ignore'],
+        windowsHide: true,
+      },
     );
   }) as SpawnFn;
 }

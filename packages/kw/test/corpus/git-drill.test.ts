@@ -205,6 +205,13 @@ describe('真 git 演练(临时仓库)', () => {
       [['init', '-q', '.'], { cwd: root, env: { ...okEnv, GIT_WORK_TREE: '/elsewhere' } }],
       [['init', '-q', '.'], { cwd: root, env: { ...okEnv, GIT_CONFIG_COUNT: '1' } }],
       [['init', '-q', '.'], { cwd: root, env: { ...okEnv, GIT_CONFIG: '/x' } }],
+      [['init', '-q', '.'], { cwd: root, env: { ...okEnv, GIT_CONFIG_GLOBAL: '/x' } }],
+      [['init', '-q', '.'], { cwd: root, env: { ...okEnv, GIT_CONFIG_NOSYSTEM: '0' } }],
+      [['init', '-q', '.'], { cwd: root, env: { ...okEnv, PATH: 1 } }],
+      [
+        ['init', '-q', '.'],
+        { cwd: root, env: Object.assign(Object.create({ GIT_DIR: '/x' }), okEnv) },
+      ],
       [[]],
     ];
     expect(() => spy('node', ['-e', '0'], base0)).toThrow('only git');
@@ -244,7 +251,12 @@ describe('真 git 演练(临时仓库)', () => {
     }
     expect(calls).toHaveLength(allowed.length);
     // 放行时强制 shell: false
-    for (const c of calls) expect((c[2] as { shell?: boolean }).shell).toBe(false);
+    for (const c of calls) {
+      const o = c[2] as { shell?: boolean; env?: object };
+      expect(o.shell).toBe(false);
+      // 交给 spawn 的是校验后新建的环境对象,不是调用方的原对象
+      expect(o.env).not.toBe(okEnv);
+    }
   });
 
   it('工作树 / 暂存区 / 后续提交 / 属性过滤 / replace 引用都不同于目标提交:导出仍等于目标提交的原始 blob', async () => {

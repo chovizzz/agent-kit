@@ -144,6 +144,16 @@ describe('runCli corpus-export', () => {
     expect(calls.every((a) => a.includes('config'))).toBe(true);
     expect(env.mem.exists('/safe/new')).toBe(false);
   });
+  it('--out 的父路径是普通文件 -> out_parent、退出 3(走真实路径守卫),零 cat-file、不建目录', async () => {
+    const { env, argv, calls } = setup({ '--out': '/safe/afile/out' });
+    env.mem.writeFile('/safe/afile', 'x', 0o600);
+    const r = await env.run(argv);
+    expect(r.code).toBe(3);
+    expect(r.err).toContain('E_REAL_CORPUS_GATE');
+    expect(r.err).toContain('"reason":"out_parent"');
+    expect(calls.every((a) => a.includes('config'))).toBe(true);
+    expect(env.mem.exists('/safe/afile/out')).toBe(false);
+  });
   it('本地配置含 include 等外部读取键 -> repo_config、退出 3,零 cat-file、零写入', async () => {
     const repo = buildRepo(standardEntries());
     const seen: string[][] = [];
