@@ -7,13 +7,13 @@
  *  - **无状态**:不存盘、不跨轮缓存 pass、无重试计数——恢复 = 下一轮重新现读(记录 canary ∧ canary.json 不匹配 = pending → 新 pass 重授;canary.json 匹配 ∧ 某 agent 仍 `none` → 只补 deploy)。
  *  - **顺序**(主代理裁定 2):同候选先 `grant` 后 `deploy`;`deploy` 之前现读 canary.json 匹配,`grant` 非 written 则本候选本轮止。
  *  - 单轮内每候选 `grant` 至多 1 次、每 (候选, agent) `deploy` 至多 1 次。
- *  - 失锁类错误原样传播(之后零端口调用);`grant` 抛错(写结果不可判定)→ 本候选本轮止、不继续 deploy;任何端口读失败 = 拒绝,不存在「读失败放行」。
+ *  - 失锁类与 `RoundInternalError` 原样传播(之后零端口调用);`grant` 抛错(写结果不可判定)→ 本候选本轮止、不继续 deploy;任何端口读失败 = 拒绝,不存在「读失败放行」。
  *  - `applyEvent` 返回 `halt`(完整性类)→ 整个子步立即中止并上报 `halted`。
  */
 import type { PersonalLifecycleRecord } from '../../../contracts/rsi-personal.js';
 import { applyEvent, type ApplyDeps } from '../candidate-apply.js';
 import type { StepHalt } from '../candidate-ports.js';
-import { PersonalLockLost, isRsiLockLost } from '../stage/errors.js';
+import { PersonalLockLost, RoundInternalError, isRsiLockLost } from '../stage/errors.js';
 
 export type CanaryRead =
   | { readonly kind: 'match'; readonly agents: readonly string[] }
@@ -58,7 +58,9 @@ export interface GrantStepReport {
 
 const DEPLOY_AGENTS = ['claude', 'pi'] as const;
 const THREW = Symbol('port_threw');
-const isLockish = (e: unknown): boolean => e instanceof PersonalLockLost || isRsiLockLost(e);
+// 原样上抛:失锁类与回合契约违约(`RoundInternalError`,同 claim.ts / reduce-step.ts);其余端口异常 = 拒绝
+const propagates = (e: unknown): boolean =>
+  e instanceof PersonalLockLost || isRsiLockLost(e) || e instanceof RoundInternalError;
 
 export async function runGrantStep<P, G>(ports: GrantStepPorts<P, G>): Promise<GrantStepReport> {
   const report: GrantStepReport = { granted: [], deployed: [], denied: [], halted: null };
@@ -67,7 +69,7 @@ export async function runGrantStep<P, G>(ports: GrantStepPorts<P, G>): Promise<G
     try {
       return await f();
     } catch (e) {
-      if (isLockish(e)) throw e;
+      if (propagates(e)) throw e;
       return THREW;
     }
   };
@@ -108,7 +110,7 @@ export async function runGrantStep<P, G>(ports: GrantStepPorts<P, G>): Promise<G
         plan = await ports.plan(rec);
       } catch (e) {
         minted.discard();
-        if (isLockish(e)) throw e;
+        if (propagates(e)) throw e;
         report.denied.push({ op: 'grant', code: 'grant_plan_unavailable' });
         continue;
       }
@@ -121,7 +123,7 @@ export async function runGrantStep<P, G>(ports: GrantStepPorts<P, G>): Promise<G
       try {
         res = await ports.grant(plan, minted.pass);
       } catch (e) {
-        if (isLockish(e)) throw e;
+        if (propagates(e)) throw e;
         // 写结果不可判定:本候选本轮止(下一轮从 canary.json 现读恢复),不继续 deploy
         report.denied.push({ op: 'grant', code: 'grant_threw' });
         continue;
@@ -165,7 +167,7 @@ export async function runGrantStep<P, G>(ports: GrantStepPorts<P, G>): Promise<G
       try {
         out = await ports.deploy(cur, agent);
       } catch (e) {
-        if (isLockish(e)) throw e;
+        if (propagates(e)) throw e;
         report.denied.push({ op: 'deploy_inject', code: 'deploy_threw' });
         break;
       }

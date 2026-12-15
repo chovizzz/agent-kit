@@ -11,7 +11,7 @@ import {
   type GrantStepPorts,
   type GrantStepReport,
 } from '../../../src/rsi/personal/growth/grant-step.js';
-import { PersonalLockLost } from '../../../src/rsi/personal/stage/errors.js';
+import { PersonalLockLost, RoundInternalError } from '../../../src/rsi/personal/stage/errors.js';
 import { isRefusal, transition } from '../../../src/rsi/personal/transition.js';
 import { E, ID, SHA, ctxFor, rec } from '../personal/transition-fixture.js';
 
@@ -116,6 +116,10 @@ function portsOf(m: Model): GrantStepPorts<Pass, Plan> {
       m.deploys++;
       // 断言:交给 deploy 的记录是现读的(上一个 agent 的提交已体现),且 canary.json 此刻已匹配
       if (r.deploy[agent] !== 'none') throw new Error('deploy_on_non_none');
+      // 现读:记录里其它 agent 的注入状态必须与模型当前一致(用本轮开头的旧快照 = stale)
+      for (const other of ['claude', 'pi'] as const) {
+        if (r.deploy[other] !== m.deploy[other]) throw new Error('deploy_on_stale_record');
+      }
       if (m.canary === null) throw new Error('deploy_without_canary');
       if (m.deployResult === 'halt') return { kind: 'halt', halt: 'repo_invalid' };
       if (m.deployResult === 'denied') return { kind: 'denied', code: 'admission' };
@@ -426,11 +430,17 @@ describe('顺序与拒绝传播', () => {
     expect(m.deploys).toBe(0);
   });
 
-  it('失锁类错误原样传播,之后零端口调用(逐端口注入)', async () => {
+  it.each([
+    ['失锁', (): Error => new PersonalLockLost()],
+    [
+      '回合契约违约 RoundInternalError(同 claim.ts,不折成拒绝)',
+      (): Error => new RoundInternalError('mint_while_write_in_flight'),
+    ],
+  ] as const)('%s 原样传播,之后零端口调用(逐端口注入)', async (_name, mk) => {
     for (const at of ['readAll', 'readCanary', 'mintGrant', 'plan', 'grant', 'deploy'] as const) {
       const m = newModel();
       const p = portsOf(m);
-      const lost = new PersonalLockLost();
+      const lost = mk();
       const wrapped = {
         ...p,
         [at]: async () => {
