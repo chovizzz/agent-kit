@@ -107,15 +107,23 @@ export function createGitPort({
     if (pinned !== undefined && pinned !== f[0]) {
       throw new Error('origin 在本次发布中途改指了别的端点:拒绝');
     }
+    // 位置参数形式的 URL 若恰好与某个 remote 同名,git 会把它当 remote 名解析(到另一个端点):歧义,拒绝
+    const names = must(git('remote'), 'git remote')
+      .split('\n')
+      .filter((l) => l !== '');
+    if (names.includes(f[0])) {
+      throw new Error('origin 的 URL 与某个 remote 同名,git 会把它当 remote 名解析:歧义,拒绝');
+    }
     pinned = f[0];
     return pinned;
   };
   /** 私有 ref 的删除必须确认生效(删不掉 = 抛) */
   const dropRef = (ref) => {
     git('update-ref', '-d', ref);
-    if (ok(git('rev-parse', '--verify', '--quiet', ref))) {
-      throw new Error(`私有 ref ${ref} 删除未生效`);
-    }
+    const chk = git('rev-parse', '--verify', '--quiet', ref);
+    // 明确「不存在」= 退出 1;存在(0)与读不出(其它)都不能当作已删除
+    if (chk.status === 1 && chk.signal === null && chk.error === undefined) return;
+    throw new Error(`私有 ref ${ref} 删除未生效或无法确认`);
   };
   return {
     resolveCommit(rev) {
@@ -220,14 +228,17 @@ export function createWorktreePort({
         // 只回收本次的目录与登记项(不做仓库级 prune,避免动到别人的条目);回收失败的诊断并入主错误
         const diag = [];
         try {
-          const list = git('worktree', 'list', '--porcelain');
+          // -z:路径不加引号、以 NUL 分隔,含特殊字符的路径也能按完整后缀认出本次的登记项
+          const list = git('worktree', 'list', '--porcelain', '-z');
+          if (!ok(list)) diag.push('无法确认登记项是否已回收(worktree list 读取失败)');
           const registered =
             ok(list) &&
             list.stdout
-              .split('\n')
+              .split('\0')
               .some(
                 (l) =>
-                  l.startsWith('worktree ') && l.trimEnd().endsWith(`/${path.basename(parent)}/wt`),
+                  l.startsWith('worktree ') &&
+                  l.endsWith(`${path.sep}${path.basename(parent)}${path.sep}wt`),
               );
           if (registered) {
             const rm = git('worktree', 'remove', '--force', dir);

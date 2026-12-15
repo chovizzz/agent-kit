@@ -164,7 +164,7 @@ describe('M13-8 release-tag:输入形态', () => {
     for (const tag of [
       '0.4.0',
       'v0.4',
-      'v1.2.3.4',
+      ['v1', '2', '3', '4'].join('.'),
       'v1.2.3 ',
       '../v1.0.0',
       'v01.2.3',
@@ -746,6 +746,8 @@ describe('M13-8 release-tag:真实 git 端口(临时仓库 + 临时 bare 远端)
     expect(git(w.repo, 'rev-parse', 'refs/remotes/origin/main')).toBe(second);
     expect(p.isAncestorOfMain(second)).toBe(false);
     expect(p.isAncestorOfMain(w.first)).toBe(true);
+    // 端口没有写共享的 tracking ref(不是「写回同一个值」:远端已回退,它若被更新就会变成 first)
+    expect(git(w.repo, 'rev-parse', 'refs/remotes/origin/main')).toBe(second);
   });
   it('isAncestorOfMain:fetch 失败(远端不可达)→ 抛,不是 false', async () => {
     const w = await mkWorld();
@@ -793,20 +795,70 @@ describe('M13-8 release-tag:真实 git 端口(临时仓库 + 临时 bare 远端)
     p.deleteLocalTag('v9.3.0', id);
     expect(p.tagExists('v9.3.0')).toBe(false);
   });
-  it('isAncestorOfMain:替换对象(refs/replace)不能把非主干提交伪装成祖先;私有 fetch ref 用完即删,共享 tracking ref 不被动', async () => {
+  it('isAncestorOfMain:替换对象(refs/replace)改写主干父链也不能把非主干提交伪装成祖先;私有 fetch ref 用完即删', async () => {
     const w = await mkWorld();
     const second = await commit(w.repo, 'b.txt', 'two\n');
     git(w.repo, 'push', '-q', 'origin', 'main');
     git(w.repo, 'checkout', '-q', '-b', 'side', w.first);
     const side = await commit(w.repo, 'c.txt', 'three\n');
     git(w.repo, 'checkout', '-q', 'main');
+    // 替换提交 R:与 second 同树,但父提交是 side;把 second 替换成 R 后,second 的父链里就有了 side
+    const r = git(w.repo, 'commit-tree', `${second}^{tree}`, '-p', side, '-m', 'r');
+    git(w.repo, 'replace', second, r);
+    // 对照:替换开启时普通 git 判 side 是 second 的祖先(退出 0,git() 不抛)
+    git(w.repo, 'merge-base', '--is-ancestor', side, second);
+    // 端口禁用替换:远端主干仍是 second,side 不在其真实父链上
     const p = portsFor(w.repo);
     expect(p.isAncestorOfMain(side)).toBe(false);
-    // 把 side 替换成 second:不禁用替换时,「side 是 main 的祖先」会被判真
-    git(w.repo, 'replace', side, second);
-    expect(p.isAncestorOfMain(side)).toBe(false);
+    expect(p.isAncestorOfMain(w.first)).toBe(true);
     expect(git(w.repo, 'for-each-ref', 'refs/release-tag')).toBe('');
-    expect(git(w.repo, 'rev-parse', 'refs/remotes/origin/main')).toBe(second);
+  });
+  it('createTag 缺省签名(-s);签名命令失败 → 抛,之后不会有可推送的对象', () => {
+    const argv: string[][] = [];
+    const exec: Exec = (_cmd, args) => {
+      argv.push([...args]);
+      return args[0] === 'tag'
+        ? { status: 1, signal: null, stdout: '', stderr: 'no secret key', error: undefined }
+        : { status: 0, signal: null, stdout: '', stderr: '', error: undefined };
+    };
+    const p = createGitPort({ repoRoot: '/r', env: { PATH: '/bin' }, exec });
+    expect(() => p.createTag('v9.0.0', SHA)).toThrow(/no secret key/);
+    const t = argv.find((a) => a[0] === 'tag');
+    expect(t).toBeDefined();
+    expect(t?.[1]).toBe('-s');
+    expect(argv.some((a) => a[0] === 'push')).toBe(false);
+    // 显式 sign:false 才是不签名(仅测试用)
+    argv.length = 0;
+    const unsigned = createGitPort({ repoRoot: '/r', env: { PATH: '/bin' }, exec, sign: false });
+    expect(() => unsigned.createTag('v9.0.0', SHA)).toThrow();
+    expect(argv.find((a) => a[0] === 'tag')?.[1]).toBe('-a');
+  });
+  it('origin 的 URL 与某个 remote 同名(git 会把它当 remote 名解析)→ 歧义,拒绝', async () => {
+    const w = await mkWorld();
+    const other = await freshDir('other.git');
+    git(other, 'init', '-q', '--bare', '-b', 'main');
+    git(w.repo, 'remote', 'add', 'ambig', other);
+    git(w.repo, 'remote', 'set-url', 'origin', 'ambig');
+    const p = portsFor(w.repo);
+    expect(() => p.tagExists('v9.9.9')).toThrow(/同名/);
+    expect(() => p.isAncestorOfMain(w.first)).toThrow(/同名/);
+  });
+  it('私有 ref 复查读不出(非「不存在」)→ 抛,不当作已删除', async () => {
+    const w = await mkWorld();
+    const flaky: Exec = (cmd, args, o) =>
+      args[0] === 'rev-parse' &&
+      String(args[args.length - 1]).startsWith('refs/release-tag/') &&
+      args.includes('--quiet')
+        ? {
+            status: 128,
+            signal: null,
+            stdout: '',
+            stderr: 'simulated read failure',
+            error: undefined,
+          }
+        : defaultExec(cmd, args, o);
+    const p = createGitPort({ repoRoot: w.repo, env: genv(), sign: false, exec: flaky });
+    expect(() => p.isAncestorOfMain(w.first)).toThrow(/无法确认/);
   });
   it('读写端点固定:同一端口实例内 origin 中途改指别处 → 抛(不在新端点上继续核对 / 推送)', async () => {
     const w = await mkWorld();
@@ -997,6 +1049,41 @@ describe('M13-8 release-tag:真实 worktree 端口', () => {
       .filter((l) => l.startsWith('worktree '));
     expect(listed.some((l) => l.endsWith('/wt') && l.includes('stale'))).toBe(true);
     expect(listed.some((l) => l.includes('wtparent'))).toBe(false);
+  });
+  it('add 建出登记项后才报失败,临时目录名含引号 / 空格 → 仍按完整路径认出并回收登记项', async () => {
+    const w = await mkWorld();
+    const parent = await freshDir('wt "q" parent');
+    const failAfter: Exec = (cmd, args, o) => {
+      const r = defaultExec(cmd, args, o);
+      return args[0] === 'worktree' && args[1] === 'add'
+        ? { ...r, status: 1, stderr: 'simulated late failure' }
+        : r;
+    };
+    const wt = createWorktreePort({
+      repoRoot: w.repo,
+      env: genv(),
+      makeTmp: () => parent,
+      exec: failAfter,
+    });
+    expect(() => wt.add(w.first)).toThrow(/simulated late failure/);
+    expect(existsSync(parent)).toBe(false);
+    expect(
+      git(w.repo, 'worktree', 'list', '--porcelain')
+        .split('\n')
+        .filter((l) => l.startsWith('worktree ')),
+    ).toHaveLength(1);
+  });
+  it('worktree list 读不出 → 失败诊断里写明「无法确认登记项是否已回收」', async () => {
+    const w = await mkWorld();
+    const parent = await freshDir('wtparent');
+    const exec: Exec = (cmd, args, o) =>
+      args[0] === 'worktree' && args[1] === 'add'
+        ? { status: 1, signal: null, stdout: '', stderr: 'add failed', error: undefined }
+        : args[0] === 'worktree' && args[1] === 'list'
+          ? { status: 128, signal: null, stdout: '', stderr: 'list failed', error: undefined }
+          : defaultExec(cmd, args, o);
+    const wt = createWorktreePort({ repoRoot: w.repo, env: genv(), makeTmp: () => parent, exec });
+    expect(() => wt.add(w.first)).toThrow(/add failed.*无法确认登记项是否已回收/);
   });
   it('add 失败(未知提交)→ 抛,且自行回收临时目录与登记项', async () => {
     const w = await mkWorld();
