@@ -3,7 +3,8 @@
  *
  * 数据来源由调用方(scripts/check-release-tgz.mjs)取好再传入:
  *   - `sentinels`:{@link extractPhaseSentinels} 从**待发布 tarball** 的 `dist/` 里提取(不读源码、不读工作树);
- *   - `phaseCount`:构建产物里 `RSI_AUTO_PHASE_ORDER.length`;
+ *   - `phaseCount` / `expectedPhase`:同一检出的 tsc 构建产物里 `RSI_AUTO_PHASE_ORDER.length` 与 `RSI_AUTO_PHASE`(独立于 tarball 的预期相位:
+ *     哨兵必须等于它,所以「带 0 哨兵的非 0 构建」不能借 V0 例外溜过);
  *   - `runtime`:仅哨兵 ≥ 2 时,对解包后的同一产物跑 `rsi auto status --json` 读到的 `phase`。
  *
  * 稳定码:REL_PHASE_UNREADABLE / _MULTI / _INVALID / _V1A / _MISMATCH / _ORDER_UNKNOWN。
@@ -68,12 +69,18 @@ export function phaseGateViolations(input) {
   if (input === null || typeof input !== 'object') {
     return [line('REL_PHASE_ORDER_UNKNOWN', '相位闸缺输入(未提供 = 拒)')];
   }
-  const { sentinels, phaseCount, runtime } = input;
-  if (!Number.isSafeInteger(phaseCount) || phaseCount < 1) {
+  const { sentinels, phaseCount, expectedPhase, runtime } = input;
+  if (
+    !Number.isSafeInteger(phaseCount) ||
+    phaseCount < 1 ||
+    !Number.isSafeInteger(expectedPhase) ||
+    expectedPhase < 0 ||
+    expectedPhase >= phaseCount
+  ) {
     return [
       line(
         'REL_PHASE_ORDER_UNKNOWN',
-        '取不到相位表长度(RSI_AUTO_PHASE_ORDER),无法判定哨兵值是否合法',
+        '取不到构建产物里的相位表长度 / 预期相位(RSI_AUTO_PHASE_ORDER、RSI_AUTO_PHASE),无法判定哨兵值是否合法',
       ),
     ];
   }
@@ -102,6 +109,14 @@ export function phaseGateViolations(input) {
   }
   if (value === 1) {
     return [line('REL_PHASE_V1A', '相位 1(V1a)是 0→1 与 1→2 两个 PR 之间的中间态,不得发版(W0-13)')];
+  }
+  if (value !== expectedPhase) {
+    return [
+      line(
+        'REL_PHASE_MISMATCH',
+        `哨兵 ${value} 与同一检出的构建期相位常量 ${expectedPhase} 不一致(产物不是由该检出构建的 / 被改过)`,
+      ),
+    ];
   }
   if (value === 0) return []; // V0:不读运行期(相位 0 下 `rsi auto *` 全是桩,无 phase 可读),显式例外
   if (runtime === null || typeof runtime !== 'object' || runtime.ok !== true) {

@@ -8,8 +8,8 @@
  *   2. 用安装器自己的 `checkPackage` 与 `staticSmoke`(tsc 构建期产物,来源同 build-payload.mjs)跑一遍,版本取 tag。
  *   3. 解包到临时目录,`node dist/cli.js --version`,stdout 去空白后等于 tag 版本。
  *   4. 相位闸(W0-44 G5):tarball 的 `dist/` 里恰好一个相位哨兵,值是 RSI_AUTO_PHASE_ORDER 内的规范整数且不为 1;
- *      哨兵 ≥ 2 时再在解包产物里跑 `rsi auto status --json`,运行期 phase 必须与哨兵相等(相位 0 下命令是桩,不读)。读不到 / 多个 / 非法 / 不一致 = 拒。
- *   5. 摘要绑定(W0-44 G6):给了 `--sha256` 就核对读入的字节;release.yml 在 `npm pack` 后先算摘要再调本脚本,发布前由 scripts/tgz-digest.mjs 复核。
+ *      哨兵必须等于同一检出的 tsc 构建产物里的 RSI_AUTO_PHASE;哨兵 ≥ 2 时再在解包产物里跑 `rsi auto status --json`,其 JSON 的 `auto.phase` 必须与哨兵相等(相位 0 下命令是桩,不读)。读不到 / 多个 / 非法 / 不一致 = 拒。
+ *   5. 摘要绑定(W0-44 G6):给了 `--sha256` 就核对读入的字节,不符立即退出(不解压、不执行包内代码);release.yml 在 `npm pack` 后先算摘要再调本脚本,发布前由 scripts/tgz-digest.mjs 复核。
  *
  * 用法:node scripts/check-release-tgz.mjs <file.tgz> --tag vX.Y.Z [--sha256 <64 位小写十六进制>]
  * 退出码:0 通过 | 1 有违规(stderr 每行 `REL_<码>: …`)| 2 用法错(含 --sha256 缺值 / 重复 / 格式错)| 4 未执行(缺 tsc 构建产物)。
@@ -89,8 +89,14 @@ const violations = [];
 const bytes = readFileSync(tgzPath);
 const actualSha = sha256Hex(bytes);
 
-// 0. 摘要绑定(G6):检查对象必须就是登记摘要的那个文件
-if (expectedSha !== undefined) violations.push(...digestViolations(expectedSha, bytes));
+// 0. 摘要绑定(G6):检查对象必须就是登记摘要的那个文件。不符立即退出:不解压、不执行包内任何代码
+if (expectedSha !== undefined) {
+  const dv = digestViolations(expectedSha, bytes);
+  if (dv.length > 0) {
+    for (const v of dv) console.error(v);
+    process.exit(1);
+  }
+}
 
 // 1. 原始 mode
 let tar;
@@ -118,15 +124,15 @@ const { checkPackage, staticSmoke } = await import(
   pathToFileURL(path.join(outDir, 'install.js')).href
 );
 const { readTgz } = await import(pathToFileURL(path.join(outDir, 'tar.js')).href);
-/** 相位表长度(构建产物里的 RSI_AUTO_PHASE_ORDER);取不到 = undefined,由相位闸判 REL_PHASE_ORDER_UNKNOWN */
-async function readPhaseCount() {
+/** 同一检出的 tsc 构建产物里的相位事实(RSI_AUTO_PHASE_ORDER 长度与 RSI_AUTO_PHASE);取不到 = 空对象,由相位闸判 REL_PHASE_ORDER_UNKNOWN */
+async function readBuildPhaseFacts() {
   try {
     const m = await import(
       pathToFileURL(path.join(process.cwd(), TSC_OUT, 'src/contracts/rsi.js')).href
     );
-    return m.RSI_AUTO_PHASE_ORDER.length;
+    return { phaseCount: m.RSI_AUTO_PHASE_ORDER.length, expectedPhase: m.RSI_AUTO_PHASE };
   } catch {
-    return undefined;
+    return {};
   }
 }
 let listing;
@@ -180,14 +186,19 @@ if (listing !== undefined) {
       if (rs.status === 0) {
         try {
           const j = JSON.parse((rs.stdout ?? '').trim());
-          runtime = { ok: true, phase: j !== null && typeof j === 'object' ? j.phase : undefined };
+          // 真 CLI 的 status 文档形状是 `{ auto: { phase, … }, … }`(src/rsi/auto/read/status.ts),只认 auto.phase
+          const auto = j !== null && typeof j === 'object' ? j.auto : undefined;
+          runtime = {
+            ok: true,
+            phase: auto !== null && typeof auto === 'object' ? auto.phase : undefined,
+          };
         } catch {
           // 读不到(坏 JSON):保持 ok=false
         }
       }
     }
     violations.push(
-      ...phaseGateViolations({ sentinels, phaseCount: await readPhaseCount(), runtime }),
+      ...phaseGateViolations({ sentinels, ...(await readBuildPhaseFacts()), runtime }),
     );
   } finally {
     rmSync(dir, { recursive: true, force: true });

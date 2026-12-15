@@ -3,6 +3,7 @@
  * 好包通过;每一类坏包被拒且只触发对应的稳定码。release.yml 在 `npm publish` 之前对实际待发布的 tgz 调用它。
  */
 import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import * as path from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { extractPhaseSentinels } from '../../scripts/lib/phase-gate.mjs';
@@ -35,9 +36,9 @@ interface Gate {
   err: string;
 }
 
-function gate(tgzPath: string, tag: string, extra: string[] = []): Gate {
+function gate(tgzPath: string, tag: string, extra: string[] = [], cwd: string = REPO_ROOT): Gate {
   const r = spawnSync(process.execPath, [SCRIPT, tgzPath, '--tag', tag, ...extra], {
-    cwd: REPO_ROOT,
+    cwd,
     encoding: 'utf8',
     timeout: 120_000,
     env: { PATH: SAFE_PATH, HOME: real.sb.home, KIT_TMP: real.sb.dir },
@@ -144,62 +145,118 @@ describe('发布前门禁 check-release-tgz.mjs(真实 npm pack 产物)', () => 
 
 // ---------------------------------------------------------------------------
 // M13-8 相位闸(G5)与摘要绑定(G6)——W0-44。真实 npm pack 产物 + repackReal 改包。
+// 构建期相位(同一检出的 tsc 产物里的 RSI_AUTO_PHASE)用「假构建根」注入:脚本按 cwd 取 tsc 产物,
+// 所以这些用例与仓库当前的相位常量无关(0→1 的 PR 不会让它们变红)。唯一例外是第一条「真实产物哨兵 = 源码常量」。
 // ---------------------------------------------------------------------------
 const SENTINEL_G = /@@RSI_AUTO_PHASE=[^@\r\n]{0,32}@@/g;
 const isDistJs = (p: string): boolean => /^dist\/.+\.(?:js|mjs|cjs)$/.test(p);
 const lit = (v: string): string => `@@RSI_AUTO_PHASE=${v}@@`;
+const PHASE_ORDER_JS = "['V0','V1a','V1b','V1.5','V2','V3','V4','V5','V6a','V6b']";
 
 /** 把 dist 里所有 js 的哨兵换成 `replacement`(空串 = 抹掉),返回换掉了几处 */
 function rewriteSentinels(f: EditableFile[], replacement: (i: number) => string): number {
-  let n = 0;
+  let count = 0;
   for (const x of f) {
     if (!isDistJs(x.path)) continue;
     const t = x.bytes.toString('utf8');
-    const u = t.replace(SENTINEL_G, () => replacement(n++));
+    const u = t.replace(SENTINEL_G, () => replacement(count++));
     if (u !== t) x.bytes = Buffer.from(u, 'utf8');
   }
-  return n;
+  return count;
 }
-/** 合成「相位 ≥ 2」的假产物:抹掉所有真哨兵,cli.js 换成带哨兵的桩;`runtime` 决定 `rsi auto status --json` 的行为 */
-function synth(f: EditableFile[], sentinel: string, runtime: string): void {
+/** 真实产物里的哨兵统一成 `v` */
+const withSentinel =
+  (v: string) =>
+  (f: EditableFile[]): void => {
+    expect(rewriteSentinels(f, () => lit(v))).toBe(1);
+  };
+
+let fakeN = 0;
+/** 假构建根:`node_modules/.cache/agent-kit-tsc/src/{update(链到真实产物), contracts/rsi.js(假相位事实)}` */
+function fakeBuildRoot(phase: number): string {
+  const root = path.join(real.sb.dir, `fake-build-${++fakeN}`);
+  const out = path.join(root, 'node_modules', '.cache', 'agent-kit-tsc', 'src');
+  mkdirSync(path.join(out, 'contracts'), { recursive: true });
+  symlinkSync(
+    path.join(REPO_ROOT, 'node_modules', '.cache', 'agent-kit-tsc', 'src', 'update'),
+    path.join(out, 'update'),
+  );
+  writeFileSync(
+    path.join(out, 'contracts', 'rsi.js'),
+    `export const RSI_AUTO_PHASE_ORDER = ${PHASE_ORDER_JS};\nexport const RSI_AUTO_PHASE = ${phase};\n`,
+  );
+  return root;
+}
+/** 改包后在「构建期相位 = buildPhase」的假构建根下跑门禁 */
+async function gateAt(
+  buildPhase: number,
+  edit: (f: EditableFile[]) => void,
+  extra: string[] = [],
+): Promise<Gate> {
+  const pkg = repackReal(real, edit);
+  const p = path.join(real.sb.dir, `edited-${++n}.tgz`);
+  await safe.writeFile(real.sb.wctx, p, pkg.tgz);
+  return gate(p, `v${real.version}`, extra, fakeBuildRoot(buildPhase));
+}
+
+type StatusOut = 'garbage' | 'fail' | Record<string, unknown>;
+/**
+ * 合成「相位 ≥ 2」的假产物:抹掉所有真哨兵,cli.js 换成带哨兵的桩。桩**只**响应完整参数序列
+ * `rsi auto status --json`(少一个参数就走 --version 分支,门禁会读不到),输出由 `out` 决定。
+ */
+function synth(f: EditableFile[], sentinel: string, out: StatusOut): void {
   rewriteSentinels(f, () => 'cleared');
   const body =
-    runtime === 'garbage'
+    out === 'garbage'
       ? "console.log('not json');"
-      : runtime === 'fail'
+      : out === 'fail'
         ? 'process.exit(3);'
-        : `console.log(JSON.stringify({ phase: ${runtime === 'ok' ? sentinel : runtime} }));`;
+        : `console.log(${JSON.stringify(JSON.stringify(out))});`;
   setBin(f, (b) => {
     b.bytes = Buffer.from(
       `#!/usr/bin/env node\nconst S = ${JSON.stringify(lit(sentinel))};\n` +
-        `if (process.argv[2] === 'rsi') { ${body} process.exit(0); }\nconsole.log(${JSON.stringify(real.version)});\n`,
+        `if (process.argv.slice(2).join(' ') === 'rsi auto status --json') { ${body} process.exit(0); }\n` +
+        `console.log(${JSON.stringify(real.version)});\n`,
     );
   });
 }
 
 describe('M13-8 发布前门禁:相位哨兵 G5(真实产物)', () => {
-  it('好包:dist 里恰一个哨兵,值 = 源码常量,门禁通过,成功行带 sha256', () => {
+  it('真实产物:dist 里恰一个哨兵,值 = 源码常量;门禁通过(相位 1 的真实产物按设计被拒),成功行带 sha256', () => {
     expect(extractPhaseSentinels(real.listing.files)).toEqual([String(RSI_AUTO_PHASE)]);
     const g = gate(real.tgzPath, `v${real.version}`);
-    expect(g.err).toBe('');
-    expect(g.code).toBe(0);
-    expect(g.out).toContain(`sha256=${sha256Hex(real.tgz)}`);
+    if (RSI_AUTO_PHASE === 1) {
+      expect(codes(g)).toEqual(['REL_PHASE_V1A']);
+    } else {
+      expect(g.err).toBe('');
+      expect(g.code).toBe(0);
+      expect(g.out).toContain(`sha256=${sha256Hex(real.tgz)}`);
+    }
   });
 
-  it('M13-8 相位 = 1(哨兵改 1)→ 只触发 REL_PHASE_V1A', async () => {
-    const g = await gateEdited((f) => void rewriteSentinels(f, () => lit('1')));
-    expect(g.code).toBe(1);
-    expect(codes(g)).toEqual(['REL_PHASE_V1A']);
+  it('M13-8 相位 0 的真实产物 + 构建期 0 → 通过', async () => {
+    const g = await gateAt(0, withSentinel('0'));
+    expect(g.err).toBe('');
+    expect(g.code).toBe(0);
+  });
+
+  it('M13-8 相位 = 1(哨兵为 1)→ 只触发 REL_PHASE_V1A(构建期 0 或 1 都一样)', async () => {
+    for (const bp of [0, 1]) {
+      const g = await gateAt(bp, withSentinel('1'));
+      expect(g.code, String(bp)).toBe(1);
+      expect(codes(g), String(bp)).toEqual(['REL_PHASE_V1A']);
+    }
   });
 
   it('M13-8 读不到哨兵(抹掉)→ 只触发 REL_PHASE_UNREADABLE', async () => {
-    const g = await gateEdited((f) => void rewriteSentinels(f, () => 'cleared'));
+    const g = await gateAt(0, (f) => void rewriteSentinels(f, () => 'cleared'));
     expect(g.code).toBe(1);
     expect(codes(g)).toEqual(['REL_PHASE_UNREADABLE']);
   });
 
   it('M13-8 多个哨兵(另一 chunk 再塞一个同值)→ 只触发 REL_PHASE_MULTI', async () => {
-    const g = await gateEdited((f) => {
+    const g = await gateAt(0, (f) => {
+      withSentinel('0')(f);
       const other = f.find((x) => isDistJs(x.path) && x.path !== 'dist/cli.js');
       expect(other).toBeDefined();
       if (other !== undefined) {
@@ -212,14 +269,27 @@ describe('M13-8 发布前门禁:相位哨兵 G5(真实产物)', () => {
 
   it('M13-8 非法值(99 / 01 / -1 / 1.5 / 空)→ 只触发 REL_PHASE_INVALID', async () => {
     for (const v of ['99', '01', '-1', '1.5', '']) {
-      const g = await gateEdited((f) => void rewriteSentinels(f, () => lit(v)));
+      const g = await gateAt(0, (f) => void rewriteSentinels(f, () => lit(v)));
       expect(g.code, v).toBe(1);
       expect(codes(g), v).toEqual(['REL_PHASE_INVALID']);
     }
   });
 
+  it('M13-8 哨兵与构建期相位不一致 → 只触发 REL_PHASE_MISMATCH(带 0 哨兵的非 0 构建不能借 V0 例外溜过)', async () => {
+    for (const [bp, sv] of [
+      [2, '0'],
+      [1, '0'],
+      [0, '2'],
+    ] as const) {
+      const g = await gateAt(bp, (f) => synth(f, sv, { auto: { phase: Number(sv) } }));
+      expect(g.code, `${bp}/${sv}`).toBe(1);
+      expect(codes(g), `${bp}/${sv}`).toEqual(['REL_PHASE_MISMATCH']);
+    }
+  });
+
   it('M13-8 .map / .d.ts / 非 dist 路径里的同形文本不计(不会让好包变成 MULTI)', async () => {
-    const g = await gateEdited((f) => {
+    const g = await gateAt(0, (f) => {
+      withSentinel('0')(f);
       for (const p of ['dist/main.js.map', 'dist/types.d.ts', 'README.extra.md']) {
         f.push({ path: p, bytes: Buffer.from(`${lit('7')}\n`), mode: 0o644 });
       }
@@ -228,30 +298,52 @@ describe('M13-8 发布前门禁:相位哨兵 G5(真实产物)', () => {
     expect(g.code).toBe(0);
   });
 
-  it('M13-8 合成相位 2:运行期读数一致 → 通过', async () => {
-    const g = await gateEdited((f) => synth(f, '2', 'ok'));
+  it('M13-8 合成相位 2(构建期 2):真 CLI 形状 {auto:{phase:2}} → 通过', async () => {
+    const g = await gateAt(2, (f) => synth(f, '2', { auto: { phase: 2 } }));
     expect(g.err).toBe('');
     expect(g.code).toBe(0);
   });
 
-  it('M13-8 合成相位 2:运行期读数 3 → 只触发 REL_PHASE_MISMATCH', async () => {
-    const g = await gateEdited((f) => synth(f, '2', '3'));
+  it('M13-8 合成相位 2:运行期 auto.phase = 3 → 只触发 REL_PHASE_MISMATCH', async () => {
+    const g = await gateAt(2, (f) => synth(f, '2', { auto: { phase: 3 } }));
     expect(g.code).toBe(1);
     expect(codes(g)).toEqual(['REL_PHASE_MISMATCH']);
   });
 
-  it('M13-8 合成相位 2:运行期输出不是 JSON / 非零退出 / 缺 phase → 只触发 REL_PHASE_UNREADABLE', async () => {
-    for (const rt of ['garbage', 'fail', '"x"']) {
-      const g = await gateEdited((f) => synth(f, '2', rt));
-      expect(g.code, rt).toBe(1);
-      expect(codes(g), rt).toEqual(['REL_PHASE_UNREADABLE']);
+  it('M13-8 合成相位 2:不是 JSON / 非零退出 / 缺 auto.phase / phase 非整数 / phase 在顶层 → 只触发 REL_PHASE_UNREADABLE', async () => {
+    const cases: [string, StatusOut][] = [
+      ['garbage', 'garbage'],
+      ['fail', 'fail'],
+      ['missing', { auto: {} }],
+      ['no auto', {}],
+      ['string', { auto: { phase: '2' } }],
+      ['float', { auto: { phase: 2.5 } }],
+      ['top-level only', { phase: 2 }],
+    ];
+    for (const [name, out] of cases) {
+      const g = await gateAt(2, (f) => synth(f, '2', out));
+      expect(g.code, name).toBe(1);
+      expect(codes(g), name).toEqual(['REL_PHASE_UNREADABLE']);
     }
   });
 
   it('M13-8 合成相位 0 + 运行期读数 5:V0 不读运行期(显式例外),通过', async () => {
-    const g = await gateEdited((f) => synth(f, '0', '5'));
+    const g = await gateAt(0, (f) => synth(f, '0', { auto: { phase: 5 } }));
     expect(g.err).toBe('');
     expect(g.code).toBe(0);
+  });
+
+  it('M13-8 取不到构建期相位事实(tsc 产物里没有 contracts/rsi.js)→ 只触发 REL_PHASE_ORDER_UNKNOWN', async () => {
+    const pkg = repackReal(real, withSentinel('0'));
+    const p = path.join(real.sb.dir, `edited-${++n}.tgz`);
+    await safe.writeFile(real.sb.wctx, p, pkg.tgz);
+    const root = fakeBuildRoot(0);
+    rmSync(path.join(root, 'node_modules', '.cache', 'agent-kit-tsc', 'src', 'contracts'), {
+      recursive: true,
+    });
+    const g = gate(p, `v${real.version}`, [], root);
+    expect(g.code).toBe(1);
+    expect(codes(g)).toEqual(['REL_PHASE_ORDER_UNKNOWN']);
   });
 });
 
@@ -268,6 +360,26 @@ describe('M13-8 发布前门禁:摘要绑定 G6(--sha256)', () => {
     const bad = gate(p, `v${real.version}`, ['--sha256', want]);
     expect(bad.code).toBe(1);
     expect(codes(bad)).toEqual(['REL_DIGEST_MISMATCH']);
+  });
+
+  it('摘要不符时立即退出:不解压、不执行包内任何代码(包内 cli.js 会写标记文件,标记必须不存在)', async () => {
+    const marker = path.join(real.sb.home, 'cli-ran-marker');
+    const pkg = repackReal(real, (f) =>
+      setBin(f, (b) => {
+        b.bytes = Buffer.from(
+          `#!/usr/bin/env node\nimport { writeFileSync } from 'node:fs';\nwriteFileSync(${JSON.stringify(marker)}, '1');\nconsole.log(${JSON.stringify(real.version)});\n`,
+        );
+      }),
+    );
+    const p = path.join(real.sb.dir, `edited-${++n}.tgz`);
+    await safe.writeFile(real.sb.wctx, p, pkg.tgz);
+    // 对照:摘要正确时该桩确实会被执行(证明标记机制有效)
+    const run = gate(p, `v${real.version}`, ['--sha256', sha256Hex(pkg.tgz)]);
+    expect(existsSync(marker), run.err).toBe(true);
+    rmSync(marker);
+    const bad = gate(p, `v${real.version}`, ['--sha256', sha256Hex(real.tgz)]);
+    expect(codes(bad)).toEqual(['REL_DIGEST_MISMATCH']);
+    expect(existsSync(marker)).toBe(false);
   });
 
   it('--sha256 缺值 / 重复 / 格式不对 → 用法错 2(不是被当成没传)', () => {

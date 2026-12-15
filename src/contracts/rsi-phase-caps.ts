@@ -37,7 +37,7 @@ export const RSI_ASSEMBLY_CAPS = Object.freeze([
 export type RsiAssemblyCap = (typeof RSI_ASSEMBLY_CAPS)[number];
 
 /**
- * V1a(0→1)的必备能力:**显式列表**(W0-44 订正 W0-26 第 7 条「V1a 即全集」)。只增不改:往 {@link RSI_ASSEMBLY_CAPS} 追加的新能力(如 V1b 的)不会自动变成 V1a 必备,
+ * V1a(0→1)的必备能力:**显式列表**(W0-44 订正 W0-29 第 7 条「V1a 即全集」)。只增不改:往 {@link RSI_ASSEMBLY_CAPS} 追加的新能力(如 V1b 的)不会自动变成 V1a 必备,
  * 要纳入 V1a 必须在本列表里显式追加(并走契约订正)。当前 18 项,内容与追加前的全集相同,行为不变。
  */
 export const RSI_V1A_CAPS = Object.freeze([

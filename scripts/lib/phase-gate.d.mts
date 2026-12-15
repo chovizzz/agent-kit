@@ -10,8 +10,10 @@ export interface RuntimePhase {
 export interface PhaseGateInput {
   /** 产物里提取到的哨兵原始值(每出现一次一项) */
   sentinels?: readonly string[];
-  /** `RSI_AUTO_PHASE_ORDER.length`(来自构建产物;取不到 = 拒) */
+  /** `RSI_AUTO_PHASE_ORDER.length`(来自同一检出的 tsc 构建产物;取不到 = 拒) */
   phaseCount?: number;
+  /** `RSI_AUTO_PHASE`(同上来源,独立于 tarball);哨兵必须等于它,取不到 = 拒 */
+  expectedPhase?: number;
   /** 哨兵 ≥ 2 时才读;缺失 = 拒 */
   runtime?: RuntimePhase;
 }

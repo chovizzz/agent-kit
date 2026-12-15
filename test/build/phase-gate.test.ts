@@ -78,66 +78,86 @@ describe('M13-8 extractPhaseSentinels:只数 dist 下的 js,不数 .map / .d.ts 
 });
 
 describe('M13-8 phaseGateViolations:例表', () => {
-  const base = { phaseCount: 10 };
+  /** 预期相位(同一检出的构建期常量)缺省取与哨兵相同,各用例只改被测的那一处 */
+  const gv = (
+    sentinels: readonly string[],
+    extra: Partial<PhaseGateInput> = {},
+  ): readonly string[] =>
+    phaseGateViolations({
+      phaseCount: 10,
+      expectedPhase: parseCanonicalPhase(sentinels[0]) ?? 0,
+      sentinels,
+      ...extra,
+    });
   it('0 通过(V0 不读运行期,显式例外)', () => {
-    expect(phaseGateViolations({ ...base, sentinels: ['0'] })).toEqual([]);
+    expect(gv(['0'])).toEqual([]);
   });
-  it('1 → 只 REL_PHASE_V1A', () => {
-    const v = phaseGateViolations({ ...base, sentinels: ['1'], runtime: ok(1) });
-    expect(codesOf(v)).toEqual(['REL_PHASE_V1A']);
+  it('1 → 只 REL_PHASE_V1A(无论构建期常量是 0 还是 1)', () => {
+    expect(codesOf(gv(['1'], { runtime: ok(1) }))).toEqual(['REL_PHASE_V1A']);
+    expect(codesOf(gv(['1'], { expectedPhase: 0 }))).toEqual(['REL_PHASE_V1A']);
   });
   it('没有哨兵 → 只 REL_PHASE_UNREADABLE', () => {
-    expect(codesOf(phaseGateViolations({ ...base, sentinels: [] }))).toEqual([
-      'REL_PHASE_UNREADABLE',
-    ]);
+    expect(codesOf(gv([], { expectedPhase: 0 }))).toEqual(['REL_PHASE_UNREADABLE']);
   });
   it('多个哨兵(含同值)→ 只 REL_PHASE_MULTI', () => {
-    expect(codesOf(phaseGateViolations({ ...base, sentinels: ['0', '0'] }))).toEqual([
-      'REL_PHASE_MULTI',
-    ]);
-    expect(codesOf(phaseGateViolations({ ...base, sentinels: ['0', '2'] }))).toEqual([
-      'REL_PHASE_MULTI',
-    ]);
+    expect(codesOf(gv(['0', '0']))).toEqual(['REL_PHASE_MULTI']);
+    expect(codesOf(gv(['0', '2']))).toEqual(['REL_PHASE_MULTI']);
   });
   it('非法值 / 越界 → 只 REL_PHASE_INVALID(合法下标取 ORDER 长度内)', () => {
     for (const s of ['99', '-1', '1.5', '01', '', 'x', '10']) {
-      expect(codesOf(phaseGateViolations({ ...base, sentinels: [s] })), s).toEqual([
-        'REL_PHASE_INVALID',
-      ]);
+      expect(codesOf(gv([s], { expectedPhase: 0 })), s).toEqual(['REL_PHASE_INVALID']);
     }
+  });
+  it('哨兵与同一检出的构建期常量不一致 → 只 REL_PHASE_MISMATCH(V0 例外不能借「哨兵为 0」绕过)', () => {
+    expect(codesOf(gv(['0'], { expectedPhase: 2 }))).toEqual(['REL_PHASE_MISMATCH']);
+    expect(codesOf(gv(['0'], { expectedPhase: 1 }))).toEqual(['REL_PHASE_MISMATCH']);
+    expect(codesOf(gv(['2'], { expectedPhase: 0, runtime: ok(2) }))).toEqual([
+      'REL_PHASE_MISMATCH',
+    ]);
   });
   it('2 / 9:运行期一致才通过;不一致 → REL_PHASE_MISMATCH;读不到 → REL_PHASE_UNREADABLE', () => {
     for (const n of [2, 9]) {
       const s = String(n);
-      expect(phaseGateViolations({ ...base, sentinels: [s], runtime: ok(n) })).toEqual([]);
-      expect(codesOf(phaseGateViolations({ ...base, sentinels: [s], runtime: ok(n + 1) }))).toEqual(
-        ['REL_PHASE_MISMATCH'],
-      );
-      expect(codesOf(phaseGateViolations({ ...base, sentinels: [s] }))).toEqual([
-        'REL_PHASE_UNREADABLE',
-      ]);
+      expect(gv([s], { runtime: ok(n) })).toEqual([]);
+      expect(codesOf(gv([s], { runtime: ok(n + 1) }))).toEqual(['REL_PHASE_MISMATCH']);
+      expect(codesOf(gv([s]))).toEqual(['REL_PHASE_UNREADABLE']);
       for (const rt of [{ ok: false }, { ok: true }, { ok: true, phase: String(n) }, {}]) {
-        expect(
-          codesOf(phaseGateViolations({ ...base, sentinels: [s], runtime: rt as never })),
-          JSON.stringify(rt),
-        ).toEqual(['REL_PHASE_UNREADABLE']);
+        expect(codesOf(gv([s], { runtime: rt as never })), JSON.stringify(rt)).toEqual([
+          'REL_PHASE_UNREADABLE',
+        ]);
       }
     }
   });
-  it('phaseCount 缺失 / 非法 → 只 REL_PHASE_ORDER_UNKNOWN(取不到相位表 = 拒)', () => {
+  it('phaseCount / expectedPhase 缺失或非法 → 只 REL_PHASE_ORDER_UNKNOWN(取不到构建期事实 = 拒)', () => {
     for (const pc of [undefined, 0, -1, 1.5, Number.NaN, '10' as never, null as never]) {
-      expect(
-        codesOf(phaseGateViolations({ sentinels: ['0'], phaseCount: pc })),
-        String(pc),
-      ).toEqual(['REL_PHASE_ORDER_UNKNOWN']);
+      expect(codesOf(gv(['0'], { phaseCount: pc })), String(pc)).toEqual([
+        'REL_PHASE_ORDER_UNKNOWN',
+      ]);
+    }
+    for (const ep of [undefined, -1, 1.5, 10, Number.NaN, '0' as never, null as never]) {
+      expect(codesOf(gv(['0'], { expectedPhase: ep })), String(ep)).toEqual([
+        'REL_PHASE_ORDER_UNKNOWN',
+      ]);
     }
   });
   it('整个入参缺失 / 非对象 / 缺字段 / 字段类型错:拒且不抛', () => {
-    for (const bad of [undefined, null, 0, 'x', [], {}, { sentinels: ['0'] }, { phaseCount: 10 }]) {
+    for (const bad of [
+      undefined,
+      null,
+      0,
+      'x',
+      [],
+      {},
+      { sentinels: ['0'] },
+      { phaseCount: 10 },
+      { phaseCount: 10, sentinels: ['0'] },
+    ]) {
       const v = phaseGateViolations(bad as never);
       expect(v.length, JSON.stringify(bad)).toBeGreaterThan(0);
     }
-    expect(phaseGateViolations({ phaseCount: 10, sentinels: 'abc' as never }).length).toBe(1);
+    expect(
+      phaseGateViolations({ phaseCount: 10, expectedPhase: 0, sentinels: 'abc' as never }).length,
+    ).toBe(1);
   });
 });
 
@@ -155,38 +175,44 @@ describe('M13-8 phaseGateViolations:属性', () => {
   const passes = (
     s: readonly string[],
     phaseCount: number,
+    expected: number,
     rt: { ok?: boolean; phase?: unknown } | undefined,
   ): boolean => {
+    if (expected < 0 || expected >= phaseCount) return false;
     if (s.length !== 1) return false;
     const v = parseCanonicalPhase(s[0]);
     if (v === undefined || v >= phaseCount || v === 1) return false;
+    if (v !== expected) return false;
     if (v === 0) return true;
     return rt?.ok === true && rt.phase === v;
   };
+  const expectedArb = fc.integer({ min: -1, max: 13 });
 
-  it('通过当且仅当:恰一个、规范、在 ORDER 内、≠1、(≥2 时)运行期读到且相等', () => {
+  it('通过当且仅当:恰一个、规范、在 ORDER 内、≠1、等于构建期常量、(≥2 时)运行期读到且相等', () => {
     fc.assert(
       fc.property(
         fc.array(sentinelArb, { maxLength: 3 }),
         fc.integer({ min: 1, max: 12 }),
+        expectedArb,
         runtimeArb,
-        (s, phaseCount, rt) => {
-          const v = phaseGateViolations({ sentinels: s, phaseCount, runtime: rt });
-          expect(v.length === 0).toBe(passes(s, phaseCount, rt));
+        (s, phaseCount, expectedPhase, rt) => {
+          const v = phaseGateViolations({ sentinels: s, phaseCount, expectedPhase, runtime: rt });
+          expect(v.length === 0).toBe(passes(s, phaseCount, expectedPhase, rt));
         },
       ),
-      { numRuns: 500 },
+      { numRuns: 800 },
     );
   });
 
-  it('违规必有稳定码前缀,且 phaseCount 合法时恰一个码(分类互斥)', () => {
+  it('违规必有稳定码前缀,且恰一个码(分类互斥)', () => {
     fc.assert(
       fc.property(
         fc.array(sentinelArb, { maxLength: 3 }),
         fc.integer({ min: 1, max: 12 }),
+        expectedArb,
         runtimeArb,
-        (s, phaseCount, rt) => {
-          const v = phaseGateViolations({ sentinels: s, phaseCount, runtime: rt });
+        (s, phaseCount, expectedPhase, rt) => {
+          const v = phaseGateViolations({ sentinels: s, phaseCount, expectedPhase, runtime: rt });
           for (const line of v) expect(line).toMatch(/^REL_PHASE_[A-Z0-9_]+: /);
           expect(v.length).toBeLessThanOrEqual(1);
         },
@@ -199,7 +225,12 @@ describe('M13-8 phaseGateViolations:属性', () => {
     fc.assert(
       fc.property(fc.integer({ min: 0, max: 9 }), fc.integer({ min: 2, max: 5 }), (n, k) => {
         const s = Array.from({ length: k }, () => String(n));
-        const v = phaseGateViolations({ sentinels: s, phaseCount: 10, runtime: ok(n) });
+        const v = phaseGateViolations({
+          sentinels: s,
+          phaseCount: 10,
+          expectedPhase: n,
+          runtime: ok(n),
+        });
         expect(codesOf(v)).toEqual(['REL_PHASE_MULTI']);
       }),
     );

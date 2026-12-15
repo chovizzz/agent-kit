@@ -49,5 +49,5 @@ npm 发布、远端分支保护与 CODEOWNERS、签名提交、`sync` 写全局�
 - [ ] **摘要绑定 G6**(自动):pack 后算 sha256 → 门禁核对 → 发布前独立一步复核同一路径(`REL_DIGEST_MISMATCH`)。边界:不声称消除复核与 `npm publish` 打开文件之间的窗口。
 - [ ] **一 PR 一级**(自动,PR CI):`scripts/check-phase-step.mjs`;提相位的 PR 只许改常量行与 `test/`、`docs/`。
 - [ ] **相位 0 期间紧急补丁冻结官方发版**(**人工规则**,Q10):验收取数口(W10b)就位之前,不做官方发版;确需应急须 owner 当次授权。S1 的 workflow 不自动执行这一条。
-- [ ] **仓库设置(owner)**:tag ruleset(限制谁能建 `v*`)、环境 `npm-publish` 的 required reviewers、`check-phase-step` 设为受保护的必过检查。这些不在代码里,缺了则上面的「按规则拒绝」没有独立的信任边界。
+- [ ] **仓库设置(owner)**:tag ruleset(限制谁能建 `v*`)、环境 `npm-publish` 的 required reviewers、把 `ci.yml` 的 `verify` 检查(含「Phase step」步骤)设为受保护的必过检查(它是 job 内的 step,不能单独设必过;要单独保护就拆成独立 job,本段未做)。这些不在代码里,缺了则上面的「按规则拒绝」没有独立的信任边界。
 - [ ] (S2 之后补)`release-tag.mjs` 的新 worktree 全量构建与验收记录核对;G9 / G10 / G12 的人工项。

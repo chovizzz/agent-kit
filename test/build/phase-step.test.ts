@@ -26,14 +26,54 @@ describe('M13-8 parsePhaseConstant', () => {
     expect(parsePhaseConstant(rsi(0))).toBe(0);
     expect(parsePhaseConstant(rsi(12))).toBe(12);
   });
-  it('0 行 / 2 行 / 形态不同(表达式、注释尾巴、前导零)→ undefined', () => {
-    expect(parsePhaseConstant('export const X = 1;\n')).toBeUndefined();
-    expect(parsePhaseConstant(rsi(0) + rsi(0))).toBeUndefined();
-    expect(parsePhaseConstant('export const RSI_AUTO_PHASE = 0 + 1;\n')).toBeUndefined();
-    expect(parsePhaseConstant('export const RSI_AUTO_PHASE = 01;\n')).toBeUndefined();
-    expect(parsePhaseConstant('export const RSI_AUTO_PHASE = 1; // x\n')).toBeUndefined();
+  it('0 个 / 2 个声明 / 形态不同(表达式、类型标注、let、未导出、再导出、前导零、十六进制)→ undefined', () => {
+    for (const bad of [
+      'export const X = 1;\n',
+      rsi(0) + rsi(0),
+      'export const RSI_AUTO_PHASE = 0 + 1;\n',
+      'export const RSI_AUTO_PHASE = 01;\n',
+      'export const RSI_AUTO_PHASE = 0x1;\n',
+      'export const RSI_AUTO_PHASE = 1 as number;\n',
+      'export const RSI_AUTO_PHASE: number = 1;\n',
+      'export let RSI_AUTO_PHASE = 1;\n',
+      'const RSI_AUTO_PHASE = 1;\nexport { RSI_AUTO_PHASE };\n',
+      'const A = 1;\nexport { A as RSI_AUTO_PHASE };\n',
+      'export const RSI_AUTO_PHASE = 1, OTHER2 = 2;\n',
+      "import { RSI_AUTO_PHASE } from './x.js';\nexport const Y = 1;\n",
+      'export function RSI_AUTO_PHASE() {}\n',
+      'export const { RSI_AUTO_PHASE } = { RSI_AUTO_PHASE: 1 };\n',
+    ]) {
+      expect(parsePhaseConstant(bad), bad).toBeUndefined();
+    }
     expect(parsePhaseConstant(undefined)).toBeUndefined();
     expect(parsePhaseConstant(5)).toBeUndefined();
+  });
+  it('注释 / 字符串 / 模板里的同形文本不算声明;真声明带行尾注释仍合法', () => {
+    expect(
+      parsePhaseConstant('// export const RSI_AUTO_PHASE = 0;\nexport const RSI_AUTO_PHASE = 1;\n'),
+    ).toBe(1);
+    expect(
+      parsePhaseConstant(
+        '/* export const RSI_AUTO_PHASE = 0; */\nexport const RSI_AUTO_PHASE = 2;\n',
+      ),
+    ).toBe(2);
+    expect(
+      parsePhaseConstant(
+        "const s = 'export const RSI_AUTO_PHASE = 0;';\nexport const RSI_AUTO_PHASE = 3;\n",
+      ),
+    ).toBe(3);
+    expect(parsePhaseConstant('export const RSI_AUTO_PHASE = 1; // x\n')).toBe(1);
+    // 真声明被改成非字面量、旧值只残留在注释里:不得读成「旧值」
+    expect(
+      parsePhaseConstant(
+        '// export const RSI_AUTO_PHASE = 0;\nexport const RSI_AUTO_PHASE = 1 + 1;\n',
+      ),
+    ).toBeUndefined();
+    expect(
+      parsePhaseConstant(
+        'const s = `export const RSI_AUTO_PHASE = 0;`;\nexport const RSI_AUTO_PHASE = 0 + 0;\n',
+      ),
+    ).toBeUndefined();
   });
 });
 
@@ -104,6 +144,14 @@ describe('M13-8 phaseStepViolations:例表', () => {
       const v = phaseStepViolations(b as never);
       expect(codesOf(v), JSON.stringify(b)).toEqual(['PHASE_STEP_UNPARSEABLE']);
     }
+  });
+  it('M13-8 注释里藏旧值、真声明改成非字面量 → PHASE_STEP_UNPARSEABLE(不得按「差值 0」放行)', () => {
+    const v = phaseStepViolations({
+      baseText: rsi(0),
+      headText: '// export const RSI_AUTO_PHASE = 0;\nexport const RSI_AUTO_PHASE = 1 + 1;\n',
+      changed: [PHASE_FILE],
+    });
+    expect(codesOf(v)).toEqual(['PHASE_STEP_UNPARSEABLE']);
   });
   it('允许前缀表只含 test/ 与 docs/(防白名单被悄悄放宽)', () => {
     expect([...STEP_ALLOWED_PREFIXES].sort()).toEqual(['docs/', 'test/']);
@@ -258,6 +306,7 @@ describe('M13-8 check-phase-step.mjs(真 git 仓库)', () => {
   it('+1 时把 src 文件重命名到 test/:源路径仍计入 → 拒', () => {
     const dir = mkRepo();
     put(dir, PHASE_FILE, rsi(1));
+    mkdirSync(path.join(dir, 'test'), { recursive: true });
     git(dir, 'mv', 'src/other.ts', 'test/other.ts');
     commitAll(dir, 'rename');
     const r = runStep(dir);

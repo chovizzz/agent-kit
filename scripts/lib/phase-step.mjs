@@ -8,21 +8,92 @@
  * 如实边界:本检查只按规则拒绝;谁能改规则(受保护的必过检查与评审)属仓库设置,不在代码里。
  */
 
+import ts from 'typescript';
+
 export const PHASE_FILE = 'src/contracts/rsi.ts';
 export const STEP_ALLOWED_PREFIXES = Object.freeze(['test/', 'docs/']);
 
-const LINE_RE = /^export const RSI_AUTO_PHASE = (0|[1-9][0-9]{0,8});$/gm;
+const NAME = 'RSI_AUTO_PHASE';
+const CANONICAL_INT = /^(?:0|[1-9][0-9]{0,8})$/;
 
-/** 解析 `export const RSI_AUTO_PHASE = <n>;`:必须恰好一行匹配,否则 undefined */
-export function parsePhaseConstant(text) {
-  if (typeof text !== 'string') return undefined;
-  const all = [...text.matchAll(LINE_RE)];
-  if (all.length !== 1) return undefined;
-  return Number(all[0][1]);
+function bindsName(node) {
+  if (ts.isIdentifier(node)) return node.text === NAME;
+  if (ts.isObjectBindingPattern(node) || ts.isArrayBindingPattern(node)) {
+    return node.elements.some((e) => !ts.isOmittedExpression(e) && bindsName(e.name));
+  }
+  return false;
 }
 
+/**
+ * 在 TS 语法树里定位 `export const RSI_AUTO_PHASE = <规范整数字面量>;`(只看顶层语句,注释 / 字符串 / 模板里的同形文本不算)。
+ * 顶层里与该名字相关的声明(含非导出、`export { x as NAME }`、import、解构、函数 / 类 / 枚举)总数必须恰为 1,且就是上述形状
+ * (`const`、已导出、单个声明、无类型标注、无 `declare`、初始化器是写法规范的十进制整数字面量);否则 undefined。
+ */
+function locate(text) {
+  if (typeof text !== 'string') return undefined;
+  let sf;
+  try {
+    sf = ts.createSourceFile(PHASE_FILE, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  } catch {
+    return undefined;
+  }
+  let count = 0;
+  let found;
+  for (const st of sf.statements) {
+    if (ts.isVariableStatement(st)) {
+      for (const d of st.declarationList.declarations) {
+        if (bindsName(d.name)) {
+          count++;
+          found = { st, d };
+        }
+      }
+    } else if (ts.isExportDeclaration(st)) {
+      const c = st.exportClause;
+      if (c !== undefined && ts.isNamedExports(c) && c.elements.some((e) => e.name.text === NAME)) {
+        count++;
+        found = undefined;
+      }
+    } else if (ts.isImportDeclaration(st)) {
+      const b = st.importClause;
+      if (b !== undefined) {
+        if (b.name?.text === NAME) count++;
+        const nb = b.namedBindings;
+        if (nb !== undefined) {
+          if (ts.isNamespaceImport(nb) && nb.name.text === NAME) count++;
+          if (ts.isNamedImports(nb) && nb.elements.some((e) => e.name.text === NAME)) count++;
+        }
+      }
+    } else if (st.name !== undefined && ts.isIdentifier(st.name) && st.name.text === NAME) {
+      count++;
+    }
+  }
+  if (count !== 1 || found === undefined) return undefined;
+  const { st, d } = found;
+  const mods = st.modifiers ?? [];
+  if (!mods.some((m) => m.kind === ts.SyntaxKind.ExportKeyword)) return undefined;
+  if (mods.some((m) => m.kind === ts.SyntaxKind.DeclareKeyword)) return undefined;
+  if ((st.declarationList.flags & ts.NodeFlags.Const) === 0) return undefined;
+  if (st.declarationList.declarations.length !== 1) return undefined;
+  if (!ts.isIdentifier(d.name) || d.type !== undefined || d.exclamationToken !== undefined) {
+    return undefined;
+  }
+  const init = d.initializer;
+  if (init === undefined || !ts.isNumericLiteral(init)) return undefined;
+  const start = init.getStart(sf);
+  const raw = text.slice(start, init.end);
+  if (!CANONICAL_INT.test(raw)) return undefined;
+  return { value: Number(raw), start, end: init.end };
+}
+
+/** 解析顶层 `export const RSI_AUTO_PHASE = <n>;`(语法树定位,见 locate);形状不符 / 不唯一 / 读不到 → undefined */
+export function parsePhaseConstant(text) {
+  return locate(text)?.value;
+}
+
+/** 把常量的字面量换成占位符后的全文:除常量取值外两份文本必须逐字相同 */
 function normalized(text) {
-  return text.replace(LINE_RE, 'export const RSI_AUTO_PHASE = <N>;');
+  const loc = locate(text);
+  return loc === undefined ? undefined : `${text.slice(0, loc.start)}<N>${text.slice(loc.end)}`;
 }
 
 function pathAllowed(p) {

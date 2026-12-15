@@ -14,6 +14,7 @@ import {
   RSI_ASSEMBLY_CAPS,
   RSI_PHASE_REQUIRES,
   RSI_PRODUCTION_WIRED_CAPS,
+  RSI_V1A_CAPS,
   assertPhaseCaps,
   missingPhaseCaps,
 } from '../../../src/contracts/rsi-phase-caps.js';
@@ -32,7 +33,8 @@ describe('RSI_PHASE_REQUIRES(相位 → 必备能力)', () => {
   it('表覆盖每个相位名;V0 无要求、V1a 起要求全部能力;能力名都在 RSI_ASSEMBLY_CAPS', () => {
     expect(Object.keys(RSI_PHASE_REQUIRES).sort()).toEqual([...RSI_AUTO_PHASE_ORDER].sort());
     expect(RSI_PHASE_REQUIRES.V0).toEqual([]);
-    expect([...RSI_PHASE_REQUIRES.V1a].sort()).toEqual([...RSI_ASSEMBLY_CAPS].sort());
+    // W0-44(Q2):V1a 必备能力是显式列表 RSI_V1A_CAPS(当前与全集相同;之后追加的 V1b 能力不牵连它)
+    expect([...RSI_PHASE_REQUIRES.V1a].sort()).toEqual([...RSI_V1A_CAPS].sort());
     for (const caps of Object.values(RSI_PHASE_REQUIRES)) {
       for (const c of caps) expect(RSI_ASSEMBLY_CAPS).toContain(c);
     }
