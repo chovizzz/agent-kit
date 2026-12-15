@@ -6,8 +6,9 @@
  *   1. tar header 里 `package/dist/cli.js` 的**原始 mode**恰为 0755(直接读 header,不经 readTgz 的归一化;`& 0o7777`,特殊位也不合格)。
  *      目的:≤ 0.3.3 的旧引导版本的安装器要求 bin 为 0755,新版 tarball 里是 0644 就会被旧版误拉黑该版本号。
  *   2. 用安装器自己的 `checkPackage` 与 `staticSmoke`(tsc 构建期产物,来源同 build-payload.mjs)跑一遍,版本取 tag。
- *   3. 解包到临时目录,`node dist/cli.js --version`,stdout 去空白后等于 tag 版本。
- *   4. 相位闸(W0-44 G5;探针入口 = 包内 package.json 的 `bin.agent-kit` 声明入口,不固定 dist/cli.js;第 1 项的 0755 检查仍只看 dist/cli.js,不放宽):tarball 的 `dist/` 里恰好一个相位哨兵,值是 RSI_AUTO_PHASE_ORDER 内的规范整数且不为 1;
+ *   3. 解包到临时目录,`node <入口> --version`,stdout 去空白后等于 tag 版本;入口 = 声明入口(包内 package.json 的 `bin['agent-kit']` 或字符串形态的 `bin`,安装器同一份 binEntryOf)与 `dist/cli.js`
+ *      (启动器与旧引导版本仍按该固定路径运行;两者不同时各跑一次,任一不符即拒)。
+ *   4. 相位闸(W0-44 G5;status 探针入口 = 声明入口(见第 3 项),不固定 dist/cli.js;第 1 项的 0755 检查仍只看 dist/cli.js,不放宽):tarball 的 `dist/` 里恰好一个相位哨兵,值是 RSI_AUTO_PHASE_ORDER 内的规范整数且不为 1;
  *      哨兵必须等于同一检出的 tsc 构建产物里的 RSI_AUTO_PHASE;哨兵 ≥ 2 时再在解包产物里跑 `rsi auto status --json`,其 JSON 的 `auto.phase` 必须与哨兵相等(相位 0 下命令是桩,不读)。读不到 / 多个 / 非法 / 不一致 = 拒。
  *      静态违规(第 1–4 项里不执行包内代码就能定的)已足以拒绝时,**不启动任何包内探针**(`--version` 与 status 都不跑),直接退 1。
  *   5. 摘要绑定(W0-44 G6):给了 `--sha256` 就核对读入的字节,不符立即退出(不解压、不执行包内代码);release.yml 在 `npm pack` 后先算摘要再调本脚本,发布前由 scripts/tgz-digest.mjs 复核。
@@ -31,6 +32,8 @@ import {
 import { digestViolations, isSha256Hex, sha256Hex } from './lib/tgz-digest.mjs';
 
 const BIN_PATH = 'package/dist/cli.js';
+/** 启动器与旧引导版本固定使用的入口(包内相对路径) */
+const FIXED_ENTRY = 'dist/cli.js';
 
 function usage(msg) {
   if (msg) console.error(`check-release-tgz: ${msg}`);
@@ -166,8 +169,8 @@ if (listing !== undefined) {
     process.exit(1);
   }
 
-  /** 把待发布内容解到一个新临时目录并以声明入口跑 `args`;每次探针独立目录,互不共享可写状态 */
-  const probe = (args) => {
+  /** 把待发布内容解到一个新临时目录并以 `entry` 跑 `args`;每次探针独立目录,互不共享可写状态 */
+  const probe = (entry, args) => {
     const dir = mkdtempSync(path.join(tmpdir(), 'kit-rel-'));
     try {
       for (const f of listing.files) {
@@ -176,7 +179,7 @@ if (listing !== undefined) {
         writeFileSync(abs, f.bytes, { mode: f.mode });
       }
       mkdirSync(path.join(dir, 'home'));
-      return spawnSync(process.execPath, [path.join(dir, 'pkg', ...binEntry.split('/')), ...args], {
+      return spawnSync(process.execPath, [path.join(dir, 'pkg', ...entry.split('/')), ...args], {
         encoding: 'utf8',
         timeout: 30_000,
         cwd: dir,
@@ -193,18 +196,20 @@ if (listing !== undefined) {
     }
   };
 
-  // 3. 解包后真执行 `--version`
-  const r = probe(['--version']);
-  if (r.status !== 0 || (r.stdout ?? '').trim() !== version) {
-    violations.push(
-      `REL_VERSION_RUN: node ${binEntry} --version 退出 ${r.status},输出 ${JSON.stringify((r.stdout ?? '').trim())},期望 ${version}`,
-    );
+  // 3. 解包后真执行 `--version`:声明入口,以及(两者不同时)启动器仍在用的固定路径 dist/cli.js
+  for (const entry of new Set([binEntry, FIXED_ENTRY])) {
+    const r = probe(entry, ['--version']);
+    if (r.status !== 0 || (r.stdout ?? '').trim() !== version) {
+      violations.push(
+        `REL_VERSION_RUN: node ${entry} --version 退出 ${r.status},输出 ${JSON.stringify((r.stdout ?? '').trim())},期望 ${version}`,
+      );
+    }
   }
 
   // 哨兵 ≥ 2 才读运行期(新目录里的同一份待发布内容)
   let runtime;
   if (phaseStatic.needsRuntime) {
-    const rs = probe(['rsi', 'auto', 'status', '--json']);
+    const rs = probe(binEntry, ['rsi', 'auto', 'status', '--json']);
     runtime = { ok: false };
     if (rs.status === 0) {
       try {
