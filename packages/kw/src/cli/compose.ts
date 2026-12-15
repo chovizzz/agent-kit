@@ -241,6 +241,7 @@ function constructHttp(
   const dispatch = createDispatchWiring();
   const factory = host.httpAdapterFactories?.[adapter] ?? httpAdapterFactories[adapter];
   const built = factory({
+    ...(m.protocol !== undefined ? { protocol: m.protocol } : {}),
     models: m.models,
     temperature: m.params.temperature,
     verifier: createAuthVerifier(gate),
@@ -533,6 +534,7 @@ export function wirePipeline(
       ? null
       : buildExtractKey(chunk, {
           adapter: cfg.model.adapter,
+          ...(cfg.model.protocol === 'responses' ? { protocol: 'responses' as const } : {}),
           model: extractModel,
           temperature: cfg.model.params.temperature,
           max_output_tokens: cfg.model.params.max_output_tokens,

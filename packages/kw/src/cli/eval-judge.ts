@@ -3,7 +3,7 @@
  * 写 `D/eval/judge-quality-<run>.json`,并用 verifyQualityReport 同口径给出是否可作放行线 4 证据。
  * 组合根层:负责读对集、装配、落盘;打分与报告构造在 `eval/judge-run.ts`(纯)。
  */
-import { httpWireVersions } from '../adapters/registry.js';
+import { httpWireVersion } from '../adapters/registry.js';
 import { judgePairs, buildQualityReport } from '../eval/judge-run.js';
 import { assertContractScale, digestOf, parseFreeze, parsePairs } from '../eval/judge-pairs.js';
 import type { Freeze, JudgePair } from '../eval/judge-pairs.js';
@@ -94,7 +94,7 @@ export async function cmdEvalJudge(
       endpoint_kind: isLoopbackHost(ep.hostname) ? 'loopback' : 'remote',
       endpoint_origin_sha256: sha256Hex(ep.origin),
       prompt_version: JUDGE_PROMPT_VERSION,
-      wire_version: httpWireVersions[adapter],
+      wire_version: httpWireVersion(adapter, m.protocol),
       tokens_charged: usage.build_charged,
       run_at: host.clock.now().toISOString(),
     });

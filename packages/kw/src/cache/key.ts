@@ -33,6 +33,8 @@ export function extractCacheKey(i: ExtractKeyInput): string {
       temperature: i.temperature,
       max_output_tokens: i.max_output_tokens,
       destination_sha256: i.destination_sha256,
+      // MUTATION-ANCHOR: M-RESP-CACHE-KEY
+      ...(i.protocol === 'responses' ? { protocol: 'responses' } : {}),
     }),
   );
 }
@@ -65,5 +67,6 @@ export function buildExtractKey(chunk: Pick<Chunk, 'text'>, run: ExtractRun): st
     max_output_tokens: run.max_output_tokens,
     chunk_text_sha256: sha256Hex(chunk.text),
     destination_sha256: sha256Hex(dest),
+    ...(run.protocol === 'responses' ? { protocol: 'responses' as const } : {}),
   });
 }

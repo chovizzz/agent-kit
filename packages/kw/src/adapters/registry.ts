@@ -9,6 +9,7 @@ import type { BypassReport } from './dispatch.js';
 import { createHttpModelAdapter } from './http-adapter.js';
 import { claudeApiCodec } from './wire-claude-api.js';
 import { gatewayCodec } from './wire-gateway.js';
+import { gatewayResponsesCodec } from './wire-gateway-responses.js';
 
 /** `model.protocol`(CONTRACT §19.11):只对 gateway 有意义;缺省 = 聊天补全。 */
 export type GatewayProtocol = 'chat_completions' | 'responses';
@@ -28,19 +29,29 @@ export type HttpAdapterId = 'gateway' | 'claude-api';
 
 /** 各适配器的线上协议版本(质量报告的 `wire_version` 取这里,不在别处手写)。 */
 export const httpWireVersions: Readonly<Record<HttpAdapterId, string>> = {
-  gateway: gatewayCodec.wire_version,
-  'claude-api': claudeApiCodec.wire_version,
+  gateway: httpCodec('gateway').wire_version,
+  'claude-api': httpCodec('claude-api').wire_version,
 };
 
-/** S5.0 红阶段骨架:选择器尚未实现。 */
-export function httpCodec(adapter: HttpAdapterId, _protocol?: GatewayProtocol): WireCodec {
-  return adapter === 'gateway' ? gatewayCodec : claudeApiCodec;
+/**
+ * 编解码的唯一选择器(CONTRACT §19.11):工厂与质量报告的 wire_version 都从这里取,不维护两张表。
+ * 缺省 / chat_completions = 旧聊天补全编解码(同一对象);claude-api 不接受 responses(配置层本就拒,这里再拒一次)。
+ */
+export function httpCodec(adapter: HttpAdapterId, protocol?: GatewayProtocol): WireCodec {
+  if (adapter === 'claude-api') {
+    if (protocol !== undefined) throw new Error('protocol is not for claude-api');
+    return claudeApiCodec;
+  }
+  // MUTATION-ANCHOR: M-RESP-DEFAULT-PROTOCOL
+  return protocol === 'responses' ? gatewayResponsesCodec : gatewayCodec;
 }
 export function httpWireVersion(adapter: HttpAdapterId, protocol?: GatewayProtocol): string {
   return httpCodec(adapter, protocol).wire_version;
 }
 
 export const httpAdapterFactories: Readonly<Record<HttpAdapterId, HttpAdapterFactory>> = {
-  gateway: (d) => createHttpModelAdapter({ ...d, id: 'gateway', codec: gatewayCodec }),
-  'claude-api': (d) => createHttpModelAdapter({ ...d, id: 'claude-api', codec: claudeApiCodec }),
+  gateway: ({ protocol, ...d }) =>
+    createHttpModelAdapter({ ...d, id: 'gateway', codec: httpCodec('gateway', protocol) }),
+  'claude-api': ({ protocol, ...d }) =>
+    createHttpModelAdapter({ ...d, id: 'claude-api', codec: httpCodec('claude-api', protocol) }),
 };
