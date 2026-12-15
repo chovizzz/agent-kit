@@ -542,9 +542,14 @@ describe('exportCorpus:发布边界(失败 / 崩溃 / 并发)', () => {
     const env = exportEnv();
     env.fault.failWhen((op) => op === 'write');
     const closeBoom = new Error('close-boom');
+    let closes = 0;
     const fs: FsPort = new Proxy(env.fault, {
       get(t, k, r) {
-        if (k === 'close') return () => Promise.reject(closeBoom);
+        if (k === 'close')
+          return () => {
+            closes++;
+            return Promise.reject(closeBoom);
+          };
         const v = Reflect.get(t, k, r) as unknown;
         return typeof v === 'function' ? (v as (...a: unknown[]) => unknown).bind(t) : v;
       },
@@ -554,7 +559,10 @@ describe('exportCorpus:发布边界(失败 / 崩溃 / 并发)', () => {
       (x: unknown) => x,
     );
     expect(e).toBeInstanceOf(InjectedIoError);
+    // close 确实被调用且失败了(否则「不替换」无从谈起),抛出的仍是首个写错误
+    expect(closes).toBeGreaterThan(0);
     expect(e).not.toBe(closeBoom);
+    expect((e as InjectedIoError).at).toBeGreaterThanOrEqual(0);
   });
   it('并发导出同一 out:两者都成功(恰一个 written=true),最终目录完整;无暂存残留', async () => {
     const env = exportEnv();

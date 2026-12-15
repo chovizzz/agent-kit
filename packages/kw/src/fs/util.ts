@@ -32,6 +32,7 @@ export async function readSmallFile(
       if (e instanceof FsNotFoundError && attempt < READ_RACE_RETRIES) continue;
       throw e;
     }
+    let inflight = false;
     try {
       const fst = await fs.fstat(fd);
       if (identityOf(fst) !== identityOf(st)) {
@@ -58,8 +59,16 @@ export async function readSmallFile(
         off += b.length;
       }
       return out;
+    } catch (e) {
+      inflight = true;
+      throw e;
     } finally {
-      await fs.close(fd);
+      // 在途错误优先:读取已失败时,close 的错误被丢弃;读取成功(或重试)时才抛 close 错误
+      try {
+        await fs.close(fd);
+      } catch (ce) {
+        if (!inflight) throw ce;
+      }
     }
   }
 }
