@@ -527,8 +527,11 @@ describe('M13-8 check-phase-step.mjs(真 git 仓库)', () => {
     ] as const) {
       it(label, async () => {
         const dir = await mkRepo();
-        await put(dir, PHASE_FILE, baseBroken ? `${rsi(0)})\n` : rsi(0));
-        commitAll(dir, 'base');
+        // mkRepo 的基线已含干净的 rsi(0);只有基线要损坏时才有可提交的改动(干净时再提交 = 空提交,git 拒)
+        if (baseBroken) {
+          await put(dir, PHASE_FILE, `${rsi(0)})\n`);
+          commitAll(dir, 'base');
+        }
         git(dir, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
         await put(dir, PHASE_FILE, headBroken ? `${rsi(0)})\n` : rsi(0));
         await put(dir, 'docs/x.md', 'x\n');
