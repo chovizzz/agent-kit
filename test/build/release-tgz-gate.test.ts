@@ -83,6 +83,7 @@ describe('发布前门禁 check-release-tgz.mjs(真实 npm pack 产物)', () => 
     if (SOURCE_PHASE === 1) {
       // 相位 1 的真实产物按设计被 G5 拒绝(W0-13);此时好包形态由下面的重打包对照(哨兵固定 0)承担
       expect(codes(g)).toEqual(['REL_PHASE_V1A']);
+      expect(g.code).toBe(1);
       return;
     }
     expect(g.err).toBe('');
@@ -248,6 +249,7 @@ describe('M13-8 发布前门禁:相位哨兵 G5(真实产物)', () => {
     const g = gate(real.tgzPath, `v${real.version}`);
     if (SOURCE_PHASE === 1) {
       expect(codes(g)).toEqual(['REL_PHASE_V1A']);
+      expect(g.code).toBe(1);
     } else {
       expect(g.err).toBe('');
       expect(g.code).toBe(0);
@@ -423,6 +425,18 @@ describe('M13-8 发布前门禁:摘要绑定 G6(--sha256)', () => {
     const bad = await run(a.p, ['--sha256', sha256Hex(real.tgz)]);
     expect(codes(bad)).toEqual(['REL_DIGEST_MISMATCH']);
     expect(await exists(marker)).toBe(false);
+  });
+
+  it('摘要比对先于解压:非法 gzip 配错摘要只报 REL_DIGEST_MISMATCH;配对摘要才走到解压并报 REL_TGZ_UNREADABLE', async () => {
+    const junk = Buffer.from('not-a-gzip-stream');
+    const p = path.join(real.sb.dir, `junk-${++n}.tgz`);
+    await safe.writeFile(real.sb.wctx, p, junk);
+    const wrong = await run(p, ['--sha256', sha256Hex(real.tgz)]);
+    expect(wrong.code).toBe(1);
+    expect(codes(wrong)).toEqual(['REL_DIGEST_MISMATCH']);
+    const right = await run(p, ['--sha256', sha256Hex(junk)]);
+    expect(right.code).toBe(1);
+    expect(right.err).toContain('REL_TGZ_UNREADABLE');
   });
 
   it('--sha256 缺值 / 重复 / 格式不对 → 用法错 2(不是被当成没传)', () => {
