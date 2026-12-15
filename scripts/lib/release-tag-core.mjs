@@ -32,6 +32,7 @@ export const TAG_CODES = Object.freeze([
   'TAG_ROLLBACK_FAILED',
   'TAG_INTERNAL',
   'TAG_URL_REWRITE',
+  'TAG_BAD_OPTION',
 ]);
 
 const TAG_RE = /^v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?$/;
@@ -142,10 +143,13 @@ function gateProblem(run, sha) {
 
 async function run(input, warnings) {
   const { tag, sha, ports } = input;
-  const dryRun = input.dryRun === true;
-
   const pp = portProblem(ports);
   if (pp !== undefined) return pp;
+  // dryRun:省略(undefined)= 默认(真打);只认严格的 true / false,其它显式值(字符串 / 数字 / null)= 接线错误,拒绝且零副作用
+  if (input.dryRun !== undefined && typeof input.dryRun !== 'boolean') {
+    return result('TAG_BAD_OPTION', 'dryRun 只能是布尔值(省略则默认不是 dry-run)');
+  }
+  const dryRun = input.dryRun === true;
   if (typeof tag !== 'string' || !TAG_RE.test(tag)) {
     return result('TAG_BAD_TAG', 'tag 必须形如 vX.Y.Z[-预发布]');
   }

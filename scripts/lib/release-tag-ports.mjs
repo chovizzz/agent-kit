@@ -8,7 +8,7 @@
  */
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdtempSync, readdirSync, realpathSync, rmSync } from 'node:fs';
+import { existsSync, lstatSync, mkdtempSync, readdirSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 
@@ -51,6 +51,16 @@ export function defaultExec(cmd, args, opts) {
   };
 }
 
+/** 条目是否存在(lstat,不跟随符号链接;任何类型都算)。只有 ENOENT 才是「不存在」,其它错误抛(fail-closed) */
+function defaultLstatExists(p) {
+  try {
+    lstatSync(p);
+    return true;
+  } catch (e) {
+    if (e?.code === 'ENOENT') return false;
+    throw e;
+  }
+}
 const ok = (r) => r.status === 0 && r.signal === null && r.error === undefined;
 const first = (s) => String(s ?? '').split('\n')[0];
 const HEX40 = /^[0-9a-f]{40}$/;
@@ -87,6 +97,7 @@ export function createGitPort({
   exec = defaultExec,
   sign = true,
   pathExists = existsSync,
+  lstatExists = defaultLstatExists,
 }) {
   const env = noReplace(baseEnv);
   const git = (...a) => exec('git', a, { cwd: repoRoot, env, timeoutMs: 120_000 });
@@ -96,6 +107,20 @@ export function createGitPort({
   };
   /** origin 的读端与写端必须恰各一个且相同(pushurl / 多 url 会让「远端没有该 tag」只在读端成立);首次解析后固定,返回该 URL */
   let pinned;
+  const isNick = (v) => !v.includes('/') && v !== '.' && v !== '..';
+  const legacyRemoteProblem = (name) => {
+    for (const sub of ['remotes', 'branches']) {
+      const gp = must(
+        git('rev-parse', '--git-path', `${sub}/${name}`),
+        'git rev-parse --git-path',
+      ).trim();
+      if (gp === '') throw new Error('无法定位旧式 remote 登记目录:拒绝');
+      // lstat(不跟随符号链接):任何类型的条目(文件 / 目录 / 悬空链接)都算存在;读不出(非 ENOENT)也拒
+      if (lstatExists(path.resolve(repoRoot, gp))) {
+        throw rewriteError(`存在旧式 remote 定义 ${sub}/${name}:git 会按名字解析它,拒绝`);
+      }
+    }
+  };
   const endpoint = () => {
     // URL 重写(url.*.insteadOf / pushInsteadOf,任何作用域)会让「get-url 看到的」与「fetch / ls-remote / push 实际连的」脱钩
     // (位置参数 URL 在每条命令里还会被再重写一次,读写规则可以不同):任何重写配置都拒;读不出配置也拒(只有明确的「没有」才放行)
@@ -107,26 +132,38 @@ export function createGitPort({
           : `无法确认没有 URL 重写配置:${first(rw.stderr) || rw.error || `exit ${rw.status}`}`,
       );
     }
+    // 旧式 remote 定义($GIT_DIR/remotes/<名> 与 branches/<名>,任何文件类型,含悬空符号链接)不一定出现在 `git remote` 列表里,
+    // 却仍会被 git 按名字解析:origin 本身一旦有这类登记就拒;
+    legacyRemoteProblem('origin');
+    // 原始配置值:`config -z` 按 NUL 切分、不经任何行处理;恰一条,与 get-url 的输出逐字节相等才放行(不比较有损解码后的字符串)
+    const rawCfg = git('config', '-z', '--get-all', 'remote.origin.url');
+    if (!ok(rawCfg) || !rawCfg.stdout.endsWith('\0')) {
+      throw new Error(
+        `无法读取 remote.origin.url 的原始配置值(或没有显式 url):拒绝:${first(rawCfg.stderr) || rawCfg.error || `exit ${rawCfg.status}`}`,
+      );
+    }
+    const rawEntries = rawCfg.stdout.slice(0, -1).split('\0');
+    const raw = rawEntries[0];
+    // 值不能无损传回 git(非 UTF-8 字节解码后成 U+FFFD)、含控制字符 / 换行、为空、不止一条(含 include 进来的)一律拒
+    if (
+      rawEntries.length !== 1 ||
+      raw === '' ||
+      /[\0-\x1f\x7f]/.test(raw) ||
+      raw.includes('\uFFFD')
+    ) {
+      throw new Error(
+        'origin 的原始 url 配置不是单一、无控制字符、可无损传回 git 的值(多条 / 空值 / 控制字符 / 非 UTF-8):拒绝',
+      );
+    }
     const fetchUrls = must(git('remote', 'get-url', '--all', 'origin'), 'git remote get-url');
     const pushUrls = must(
       git('remote', 'get-url', '--all', '--push', 'origin'),
       'git remote get-url --push',
     );
-    // 不丢空行:值自带的换行 / 空 URL 要体现为「多于一个」或「空值」而被拒,不能被悄悄修成另一个路径
-    const lines = (t) => t.replace(/\n$/, '').split('\n');
-    const f = lines(fetchUrls);
-    const p = lines(pushUrls);
-    if (
-      f.length !== 1 ||
-      p.length !== 1 ||
-      f[0] !== p[0] ||
-      f[0] === '' ||
-      /[\0-\x1f]/.test(f[0])
-    ) {
-      throw new Error(
-        'origin 的读端与写端不是同一个单一端点(pushurl / 多个 url / 空值 / 控制字符):拒绝',
-      );
+    if (fetchUrls !== `${raw}\n` || pushUrls !== `${raw}\n`) {
+      throw new Error('origin 的读端 / 写端 URL 与原始配置值不逐字节相等:拒绝');
     }
+    const f = [raw];
     // 显式 pushurl 一律拒(即使与读端相同):只有明确的「没有」才放行
     const pu = git('config', '--get-all', 'remote.origin.pushurl');
     if (!(pu.status === 1 && pu.signal === null && pu.error === undefined && pu.stdout === '')) {
@@ -142,16 +179,30 @@ export function createGitPort({
     if (names.includes(f[0])) {
       throw new Error('origin 的 URL 与某个 remote 同名,git 会把它当 remote 名解析:歧义,拒绝');
     }
+    // 同理:URL 若恰与某个旧式 remote 名相同(git 只对「像名字」的参数查旧式定义)
+    if (isNick(f[0])) legacyRemoteProblem(f[0]);
     pinned = f[0];
     return pinned;
   };
-  /** 私有 ref 的删除必须确认生效(删不掉 = 抛) */
+  /**
+   * ref 是否存在:'exists'(解析出对象)/ 'absent'(明确不存在)/ 抛(无法确认)。
+   * rev-parse 退出 1 既可能是「没有这个 ref」,也可能是 ref 坏了 / 是悬空符号 ref(此时 git 会在 stderr 给 warning):
+   * 只有「退出 1 且 stderr 为空」才算明确不存在,其余一律不当作不存在
+   */
+  const refState = (ref) => {
+    const v = git('rev-parse', '--verify', '--quiet', ref);
+    if (ok(v)) return 'exists';
+    if (v.status === 1 && v.signal === null && v.error === undefined && v.stderr.trim() === '') {
+      return 'absent';
+    }
+    throw new Error(
+      `无法确认 ref ${ref} 是否存在:${first(v.stderr) || v.error || `exit ${v.status}`}`,
+    );
+  };
+  /** 私有 ref 的删除必须确认生效:删除命令本身失败 = 抛(不再忽略其结果),删后还要「明确不存在」 */
   const dropRef = (ref) => {
-    git('update-ref', '-d', ref);
-    const chk = git('rev-parse', '--verify', '--quiet', ref);
-    // 明确「不存在」= 退出 1;存在(0)与读不出(其它)都不能当作已删除
-    if (chk.status === 1 && chk.signal === null && chk.error === undefined) return;
-    throw new Error(`私有 ref ${ref} 删除未生效或无法确认`);
+    must(git('update-ref', '--no-deref', '-d', ref), `git update-ref -d ${ref}`);
+    if (refState(ref) !== 'absent') throw new Error(`私有 ref ${ref} 删除未生效`);
   };
   return {
     resolveCommit(rev) {
@@ -193,11 +244,7 @@ export function createGitPort({
     /** 本地 ref 存在,或远端 ls-remote 命中 = true;两处都确认不存在 = false;任何读失败抛(不等于「不存在」) */
     tagExists(tag) {
       const url = endpoint();
-      const local = git('rev-parse', '--verify', '--quiet', `refs/tags/${tag}`);
-      if (ok(local)) return true;
-      if (local.status !== 1 || local.signal !== null || local.error !== undefined) {
-        throw new Error(`git rev-parse tag: ${first(local.stderr) || local.error}`);
-      }
+      if (refState(`refs/tags/${tag}`) === 'exists') return true;
       const remote = git('ls-remote', '--exit-code', '--tags', url, `refs/tags/${tag}`);
       if (ok(remote)) return true;
       if (remote.status === 2 && remote.signal === null && remote.error === undefined) return false;
@@ -392,12 +439,13 @@ export function createGateRunner({
 }
 
 /** CLI 壳的组装:git / worktree / gate 的真实端口;**不含 acceptance**(无口即拒) */
-export function createLocalPorts({ repoRoot, parentEnv, exec = defaultExec }) {
+export function createLocalPorts({ repoRoot, parentEnv, exec = defaultExec, gateIo = {} }) {
   const genv = gitEnv(parentEnv);
   const benv = scrubEnv(parentEnv);
   return {
     git: createGitPort({ repoRoot, env: genv, exec }),
     worktree: createWorktreePort({ repoRoot, env: genv, exec }),
-    gate: createGateRunner({ env: benv, exec }),
+    // gateIo:闸里读 tgz 列表 / 建清临时目录的注入口(只给测试用,让同一个组装能在假 exec 下跑到 passed)
+    gate: createGateRunner({ env: benv, exec, ...gateIo }),
   };
 }
