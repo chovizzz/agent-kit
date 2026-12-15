@@ -2,19 +2,21 @@
  * M13-8 一 PR 一级(W0-44):scripts/lib/phase-step.mjs 纯函数 + scripts/check-phase-step.mjs 真 git 临时仓库。
  * 判据:差值 ∈ {0,+1};+1 时只允许常量行与 test/、docs/ 的改动;基线不可解析 / 浅克隆 / 缺参 = 拒。
  */
-import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import * as path from 'node:path';
 import fc from 'fast-check';
-import { afterAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import {
   PHASE_FILE,
   STEP_ALLOWED_PREFIXES,
   parsePhaseConstant,
   phaseStepViolations,
 } from '../../scripts/lib/phase-step.mjs';
+import { runSync } from '../../src/io/exec.js';
+import { readText } from '../../src/io/read-fs.js';
+import * as safe from '../../src/io/safe-fs.js';
 import { REPO_ROOT } from '../helpers/tmp.js';
+import { makeSandbox, type Sandbox } from './helpers.js';
+import { spawnTool } from './real-pack-helper.js';
 
 const SCRIPT = path.join(REPO_ROOT, 'scripts', 'check-phase-step.mjs');
 const rsi = (n: number, extra = ''): string =>
@@ -243,36 +245,40 @@ describe('M13-8 phaseStepViolations:属性', () => {
 // ---------------------------------------------------------------------------
 // 真 git 临时仓库
 // ---------------------------------------------------------------------------
-const tmps: string[] = [];
-afterAll(() => {
-  for (const d of tmps) rmSync(d, { recursive: true, force: true });
+let sb: Sandbox;
+beforeAll(async () => {
+  sb = await makeSandbox('phase-step-');
 });
-const GIT_ENV = {
-  PATH: process.env.PATH ?? '',
-  HOME: tmpdir(),
+let seq = 0;
+async function freshDir(label: string): Promise<string> {
+  const d = path.join(sb.dir, `${label}-${++seq}`);
+  await safe.mkdirp(sb.wctx, d);
+  return d;
+}
+const gitEnv = (): Record<string, string> => ({
+  HOME: sb.home,
   GIT_CONFIG_GLOBAL: '/dev/null',
   GIT_CONFIG_SYSTEM: '/dev/null',
   GIT_AUTHOR_NAME: 'ci',
   GIT_AUTHOR_EMAIL: 'ci',
   GIT_COMMITTER_NAME: 'ci',
   GIT_COMMITTER_EMAIL: 'ci',
-};
+});
 function git(cwd: string, ...args: string[]): string {
-  const r = spawnSync('git', args, { cwd, encoding: 'utf8', env: GIT_ENV });
+  const r = runSync(sb.wctx, 'git', args, { cwd, env: gitEnv() });
   if (r.status !== 0) throw new Error(`git ${args.join(' ')}: ${r.stderr}`);
   return r.stdout.trim();
 }
-function put(root: string, rel: string, text: string): void {
+async function put(root: string, rel: string, text: string | Uint8Array): Promise<void> {
   const abs = path.join(root, rel);
-  mkdirSync(path.dirname(abs), { recursive: true });
-  writeFileSync(abs, text);
+  await safe.mkdirp(sb.wctx, path.dirname(abs));
+  await safe.writeFile(sb.wctx, abs, text);
 }
-function mkRepo(): string {
-  const dir = mkdtempSync(path.join(tmpdir(), 'kit-phase-step-'));
-  tmps.push(dir);
+async function mkRepo(): Promise<string> {
+  const dir = await freshDir('repo');
   git(dir, 'init', '-q', '-b', 'main');
-  put(dir, PHASE_FILE, rsi(0));
-  put(dir, 'src/other.ts', 'export const A = 1;\n');
+  await put(dir, PHASE_FILE, rsi(0));
+  await put(dir, 'src/other.ts', 'export const A = 1;\n');
   git(dir, 'add', '-A');
   git(dir, 'commit', '-q', '-m', 'base');
   git(dir, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
@@ -282,13 +288,8 @@ function runStep(
   cwd: string,
   args: string[] = [],
 ): { code: number | null; out: string; err: string } {
-  const r = spawnSync(process.execPath, [SCRIPT, ...args], {
-    cwd,
-    encoding: 'utf8',
-    env: GIT_ENV,
-    timeout: 60_000,
-  });
-  return { code: r.status, out: r.stdout ?? '', err: r.stderr ?? '' };
+  const r = spawnTool(process.execPath, [SCRIPT, ...args], cwd, gitEnv());
+  return { code: r.status, out: r.stdout, err: r.stderr };
 }
 function commitAll(dir: string, msg: string): void {
   git(dir, 'add', '-A');
@@ -296,52 +297,52 @@ function commitAll(dir: string, msg: string): void {
 }
 
 describe('M13-8 check-phase-step.mjs(真 git 仓库)', () => {
-  it('HEAD 与 origin/main 相同 → 差值 0,通过', () => {
-    const dir = mkRepo();
+  it('HEAD 与 origin/main 相同 → 差值 0,通过', async () => {
+    const dir = await mkRepo();
     const r = runStep(dir);
     expect(r.err).toBe('');
     expect(r.code).toBe(0);
   });
-  it('只翻常量行 + test/ + docs/ → 通过', () => {
-    const dir = mkRepo();
-    put(dir, PHASE_FILE, rsi(1));
-    put(dir, 'test/x.test.ts', 'x\n');
-    put(dir, 'docs/y.md', 'y\n');
+  it('只翻常量行 + test/ + docs/ → 通过', async () => {
+    const dir = await mkRepo();
+    await put(dir, PHASE_FILE, rsi(1));
+    await put(dir, 'test/x.test.ts', 'x\n');
+    await put(dir, 'docs/y.md', 'y\n');
     commitAll(dir, 'step');
     const r = runStep(dir);
     expect(r.err).toBe('');
     expect(r.code).toBe(0);
   });
-  it('0→2 → 拒 PHASE_STEP_LEVEL', () => {
-    const dir = mkRepo();
-    put(dir, PHASE_FILE, rsi(2));
+  it('0→2 → 拒 PHASE_STEP_LEVEL', async () => {
+    const dir = await mkRepo();
+    await put(dir, PHASE_FILE, rsi(2));
     commitAll(dir, 'jump');
     const r = runStep(dir);
     expect(r.code).toBe(1);
     expect(r.err).toContain('PHASE_STEP_LEVEL');
   });
-  it('+1 夹带 src 其它文件 / 重命名出 src → 拒 PHASE_STEP_SCOPE', () => {
-    const dir = mkRepo();
-    put(dir, PHASE_FILE, rsi(1));
-    put(dir, 'src/other.ts', 'export const A = 2;\n');
+  it('+1 夹带 src 其它文件 / 重命名出 src → 拒 PHASE_STEP_SCOPE', async () => {
+    const dir = await mkRepo();
+    await put(dir, PHASE_FILE, rsi(1));
+    await put(dir, 'src/other.ts', 'export const A = 2;\n');
     commitAll(dir, 'sneak');
     const r = runStep(dir);
     expect(r.code).toBe(1);
     expect(r.err).toContain('PHASE_STEP_SCOPE');
   });
-  it('+1 时把 src 文件重命名到 test/:源路径仍计入 → 拒', () => {
-    const dir = mkRepo();
-    put(dir, PHASE_FILE, rsi(1));
-    mkdirSync(path.join(dir, 'test'), { recursive: true });
+  it('+1 时把 src 文件重命名到 test/:源路径仍计入 → 拒', async () => {
+    const dir = await mkRepo();
+    await put(dir, PHASE_FILE, rsi(1));
+    await safe.mkdirp(sb.wctx, path.join(dir, 'test'));
     git(dir, 'mv', 'src/other.ts', 'test/other.ts');
     commitAll(dir, 'rename');
     const r = runStep(dir);
     expect(r.code).toBe(1);
     expect(r.err).toContain('PHASE_STEP_SCOPE');
   });
-  it('+1 同时改了常量文件的 git mode(100644 → 100755)→ 拒 PHASE_STEP_SCOPE', () => {
-    const dir = mkRepo();
-    put(dir, PHASE_FILE, rsi(1));
+  it('+1 同时改了常量文件的 git mode(100644 → 100755)→ 拒 PHASE_STEP_SCOPE', async () => {
+    const dir = await mkRepo();
+    await put(dir, PHASE_FILE, rsi(1));
     git(dir, 'add', PHASE_FILE);
     git(dir, 'update-index', '--chmod=+x', PHASE_FILE);
     git(dir, 'commit', '-q', '-m', 'step with mode change');
@@ -349,17 +350,18 @@ describe('M13-8 check-phase-step.mjs(真 git 仓库)', () => {
     expect(r.code).toBe(1);
     expect(r.err).toContain('PHASE_STEP_SCOPE');
   });
-  it('常量文件含非法 UTF-8 字节(有损解码会让两份「看起来相同」)→ 拒,不是通过', () => {
-    const dir = mkRepo();
-    const abs = path.join(dir, PHASE_FILE);
-    writeFileSync(
-      abs,
+  it('常量文件含非法 UTF-8 字节(有损解码会让两份「看起来相同」)→ 拒,不是通过', async () => {
+    const dir = await mkRepo();
+    await put(
+      dir,
+      PHASE_FILE,
       Buffer.concat([Buffer.from('// '), Buffer.from([0xff, 0xfe]), Buffer.from(`\n${rsi(0)}`)]),
     );
     commitAll(dir, 'bad bytes base');
     git(dir, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
-    writeFileSync(
-      abs,
+    await put(
+      dir,
+      PHASE_FILE,
       Buffer.concat([Buffer.from('// '), Buffer.from([0xfd, 0xfc]), Buffer.from(`\n${rsi(1)}`)]),
     );
     commitAll(dir, 'bad bytes head');
@@ -367,13 +369,13 @@ describe('M13-8 check-phase-step.mjs(真 git 仓库)', () => {
     expect(r.code).toBe(1);
     expect(r.err).toContain('PHASE_STEP_GIT_FAILED');
   });
-  it('基线分支落后(main 前进了别的提交)时以 merge-base 为准:只看本分支的改动', () => {
-    const dir = mkRepo();
+  it('基线分支落后(main 前进了别的提交)时以 merge-base 为准:只看本分支的改动', async () => {
+    const dir = await mkRepo();
     git(dir, 'checkout', '-q', '-b', 'topic');
-    put(dir, PHASE_FILE, rsi(1));
+    await put(dir, PHASE_FILE, rsi(1));
     commitAll(dir, 'step');
     git(dir, 'checkout', '-q', 'main');
-    put(dir, 'src/other.ts', 'export const A = 3;\n');
+    await put(dir, 'src/other.ts', 'export const A = 3;\n');
     commitAll(dir, 'main moves');
     git(dir, 'update-ref', 'refs/remotes/origin/main', 'main');
     git(dir, 'checkout', '-q', 'topic');
@@ -381,45 +383,43 @@ describe('M13-8 check-phase-step.mjs(真 git 仓库)', () => {
     expect(r.err).toBe('');
     expect(r.code).toBe(0);
   });
-  it('base 引用不存在 → 拒(不是通过)', () => {
-    const dir = mkRepo();
+  it('base 引用不存在 → 拒(不是通过)', async () => {
+    const dir = await mkRepo();
     const r = runStep(dir, ['--base', 'origin/nope']);
     expect(r.code).toBe(1);
     expect(r.err).toContain('PHASE_STEP_BASE_UNRESOLVED');
   });
-  it('base 以 - 开头 / 参数重复 / 未知参数 → 用法错 2', () => {
-    const dir = mkRepo();
+  it('base 以 - 开头 / 参数重复 / 未知参数 → 用法错 2', async () => {
+    const dir = await mkRepo();
     expect(runStep(dir, ['--base', '--output=x']).code).toBe(2);
     expect(runStep(dir, ['--base', 'a', '--base', 'b']).code).toBe(2);
     expect(runStep(dir, ['--wat']).code).toBe(2);
     expect(runStep(dir, ['--base']).code).toBe(2);
   });
-  it('浅克隆 → 拒 PHASE_STEP_SHALLOW', () => {
-    const src = mkRepo();
-    put(src, 'docs/two.md', 'second commit so that depth 1 really truncates\n');
+  it('浅克隆 → 拒 PHASE_STEP_SHALLOW', async () => {
+    const src = await mkRepo();
+    await put(src, 'docs/two.md', 'second commit so that depth 1 really truncates\n');
     commitAll(src, 'second');
-    const dir = mkdtempSync(path.join(tmpdir(), 'kit-phase-step-shallow-'));
-    tmps.push(dir);
-    const r0 = spawnSync(
+    const dir = await freshDir('shallow');
+    const r0 = runSync(
+      sb.wctx,
       'git',
       ['clone', '-q', '--depth', '1', `file://${src}`, path.join(dir, 'c')],
-      { encoding: 'utf8', env: GIT_ENV },
+      { env: gitEnv() },
     );
     expect(r0.status, r0.stderr).toBe(0);
     const r = runStep(path.join(dir, 'c'), ['--base', 'origin/main']);
     expect(r.code).toBe(1);
     expect(r.err).toContain('PHASE_STEP_SHALLOW');
   });
-  it('不在 git 仓库里 → 拒', () => {
-    const dir = mkdtempSync(path.join(tmpdir(), 'kit-phase-step-nogit-'));
-    tmps.push(dir);
+  it('不在 git 仓库里 → 拒', async () => {
+    const dir = await freshDir('nogit');
     const r = runStep(dir);
     expect(r.code).toBe(1);
     expect(r.err).toMatch(/PHASE_STEP_/);
   });
   it('本仓库当前:HEAD 相对自身 origin/main 的相位常量解析成功且为单一整数', async () => {
-    const { readFileSync } = await import('node:fs');
-    const n = parsePhaseConstant(readFileSync(path.join(REPO_ROOT, PHASE_FILE), 'utf8'));
+    const n = parsePhaseConstant(await readText(path.join(REPO_ROOT, PHASE_FILE)));
     expect(Number.isInteger(n)).toBe(true);
   });
 });

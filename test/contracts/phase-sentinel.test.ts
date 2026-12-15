@@ -2,7 +2,6 @@
  * M13-8 相位哨兵与运行期交叉比对(W0-44):哨兵与 `RSI_AUTO_PHASE` 同源;缺省相位经校验值;V1a 显式必备能力表。
  * 本文件不断言 `RSI_AUTO_PHASE === 0`(会误拦合法的 0→1 PR);本段不动相位由 check-phase-step 与真 pack 用例作证。
  */
-import { readFileSync, readdirSync } from 'node:fs';
 import * as path from 'node:path';
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
@@ -22,14 +21,15 @@ import {
   phaseAtLeast,
   type RsiAutoPhaseName,
 } from '../../src/contracts/rsi.js';
+import { readDir, readText } from '../../src/io/read-fs.js';
 import { REPO_ROOT } from '../helpers/tmp.js';
 
 const PREFIX = '@@RSI_AUTO_PHASE=';
 
-function walk(dir: string, out: string[] = []): string[] {
-  for (const e of readdirSync(dir, { withFileTypes: true })) {
+async function walk(dir: string, out: string[] = []): Promise<string[]> {
+  for (const e of await readDir(dir)) {
     const p = path.join(dir, e.name);
-    if (e.isDirectory()) walk(p, out);
+    if (e.isDirectory) await walk(p, out);
     else if (/\.(ts|tsx|js|mjs|cjs)$/.test(e.name)) out.push(p);
   }
   return out;
@@ -41,10 +41,12 @@ describe('M13-8 哨兵与 RSI_AUTO_PHASE 同源', () => {
     expect(BUILT_PHASE).toBe(RSI_AUTO_PHASE);
   });
 
-  it('源码里哨兵前缀全仓 src/ 只出现一次(注释 / 解析器 / 别的字符串里复写都会被发版闸多计一次),且那一处引用 RSI_AUTO_PHASE 标识符', () => {
+  it('源码里哨兵前缀全仓 src/ 只出现一次(注释 / 解析器 / 别的字符串里复写都会被发版闸多计一次),且那一处引用 RSI_AUTO_PHASE 标识符', async () => {
     const hits: string[] = [];
-    for (const f of walk(path.join(REPO_ROOT, 'src'))) {
-      const text = readFileSync(f, 'utf8');
+    const files = await walk(path.join(REPO_ROOT, 'src'));
+    const texts = await Promise.all(files.map((f) => readText(f)));
+    files.forEach((f, fi) => {
+      const text = texts[fi] as string;
       text.split('\n').forEach((line, i) => {
         // 按出现次数计(同一行出现两次也算两处)
         const count = line.split(PREFIX).length - 1;
@@ -52,14 +54,14 @@ describe('M13-8 哨兵与 RSI_AUTO_PHASE 同源', () => {
           hits.push(`${path.relative(REPO_ROOT, f)}:${i + 1}:${line.trim()}`);
         }
       });
-    }
+    });
     expect(hits).toHaveLength(1);
     expect(hits[0]).toMatch(/^src\/contracts\/rsi\.ts:\d+:/);
     expect(hits[0]).toContain('${RSI_AUTO_PHASE}');
   });
 
-  it('缺省相位经校验值:phaseAtLeast / capabilityAvailable 的缺省实参是 BUILT_PHASE(不是裸常量),BUILT_PHASE 由哨兵与常量比对得出', () => {
-    const src = readFileSync(path.join(REPO_ROOT, 'src/contracts/rsi.ts'), 'utf8');
+  it('缺省相位经校验值:phaseAtLeast / capabilityAvailable 的缺省实参是 BUILT_PHASE(不是裸常量),BUILT_PHASE 由哨兵与常量比对得出', async () => {
+    const src = await readText(path.join(REPO_ROOT, 'src/contracts/rsi.ts'));
     expect(src).toContain(
       'export function phaseAtLeast(name: RsiAutoPhaseName, phase: number = BUILT_PHASE): boolean',
     );
@@ -70,7 +72,7 @@ describe('M13-8 哨兵与 RSI_AUTO_PHASE 同源', () => {
       'export const BUILT_PHASE: number = builtPhaseOf(RSI_AUTO_PHASE_SENTINEL, RSI_AUTO_PHASE);',
     );
     // G5 读真 CLI 的 status 相位:该入口(rsi auto *)的生产缺省也经校验值,不是裸常量
-    const entry = readFileSync(path.join(REPO_ROOT, 'src/rsi/auto/entry.ts'), 'utf8');
+    const entry = await readText(path.join(REPO_ROOT, 'src/rsi/auto/entry.ts'));
     expect(entry).toContain('const phase = deps.phase ?? BUILT_PHASE;');
     expect(entry).not.toContain('deps.phase ?? RSI_AUTO_PHASE');
   });

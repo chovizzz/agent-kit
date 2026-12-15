@@ -3,14 +3,14 @@
  * 好包通过;每一类坏包被拒且只触发对应的稳定码。release.yml 在 `npm publish` 之前对实际待发布的 tgz 调用它。
  */
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import * as path from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { extractPhaseSentinels } from '../../scripts/lib/phase-gate.mjs';
 import { sha256Hex } from '../../scripts/lib/tgz-digest.mjs';
 import { RSI_AUTO_PHASE } from '../../src/contracts/rsi.js';
-import { readText } from '../../src/io/read-fs.js';
+import { readText, stat } from '../../src/io/read-fs.js';
 import * as safe from '../../src/io/safe-fs.js';
+import { rawSymlink } from '../helpers/raw-links.js';
 import { REPO_ROOT } from '../helpers/tmp.js';
 import {
   buildRealPack,
@@ -21,6 +21,8 @@ import {
 } from './real-pack-helper.js';
 
 const SCRIPT = path.join(REPO_ROOT, 'scripts', 'check-release-tgz.mjs');
+/** 源码里的相位常量,声明为 number(不让 TS 按字面量类型 0 把「与 1 比较」判成不可能) */
+const SOURCE_PHASE: number = RSI_AUTO_PHASE;
 const SAFE_PATH = `${path.dirname(process.execPath)}:/usr/bin:/bin`;
 
 let real: RealPack;
@@ -59,9 +61,14 @@ async function gateEdited(
   });
   const p = path.join(real.sb.dir, `edited-${++n}.tgz`);
   await safe.writeFile(real.sb.wctx, p, pkg.tgz);
-  return gate(p, tag, [], fakeBuildRoot(0));
+  return gate(p, tag, [], await fakeBuildRoot(0));
 }
 
+const exists = async (p: string): Promise<boolean> =>
+  stat(p).then(
+    () => true,
+    () => false,
+  );
 const codes = (g: Gate): string[] =>
   [...g.err.matchAll(/^(REL_[A-Z0-9_]+):/gm)].map((m) => m[1] as string);
 const setBin = (f: EditableFile[], fn: (b: EditableFile) => void): void => {
@@ -73,7 +80,7 @@ const setBin = (f: EditableFile[], fn: (b: EditableFile) => void): void => {
 describe('发布前门禁 check-release-tgz.mjs(真实 npm pack 产物)', () => {
   it('好包:真实产物(bin 0755、checkPackage / staticSmoke 通过、--version 等于 tag)→ 退出 0', () => {
     const g = gate(real.tgzPath, `v${real.version}`);
-    if (RSI_AUTO_PHASE === 1) {
+    if (SOURCE_PHASE === 1) {
       // 相位 1 的真实产物按设计被 G5 拒绝(W0-13);此时好包形态由下面的重打包对照(哨兵固定 0)承担
       expect(codes(g)).toEqual(['REL_PHASE_V1A']);
       return;
@@ -183,15 +190,16 @@ const withSentinel =
 
 let fakeN = 0;
 /** 假构建根:`node_modules/.cache/agent-kit-tsc/src/{update(链到真实产物), contracts/rsi.js(假相位事实)}` */
-function fakeBuildRoot(phase: number): string {
+async function fakeBuildRoot(phase: number): Promise<string> {
   const root = path.join(real.sb.dir, `fake-build-${++fakeN}`);
   const out = path.join(root, 'node_modules', '.cache', 'agent-kit-tsc', 'src');
-  mkdirSync(path.join(out, 'contracts'), { recursive: true });
-  symlinkSync(
+  await safe.mkdirp(real.sb.wctx, path.join(out, 'contracts'));
+  await rawSymlink(
     path.join(REPO_ROOT, 'node_modules', '.cache', 'agent-kit-tsc', 'src', 'update'),
     path.join(out, 'update'),
   );
-  writeFileSync(
+  await safe.writeFile(
+    real.sb.wctx,
     path.join(out, 'contracts', 'rsi.js'),
     `export const RSI_AUTO_PHASE_ORDER = ${PHASE_ORDER_JS};\nexport const RSI_AUTO_PHASE = ${phase};\n`,
   );
@@ -206,7 +214,7 @@ async function gateAt(
   const pkg = repackReal(real, edit);
   const p = path.join(real.sb.dir, `edited-${++n}.tgz`);
   await safe.writeFile(real.sb.wctx, p, pkg.tgz);
-  return gate(p, `v${real.version}`, extra, fakeBuildRoot(buildPhase));
+  return gate(p, `v${real.version}`, extra, await fakeBuildRoot(buildPhase));
 }
 
 type StatusOut = 'garbage' | 'fail' | Record<string, unknown>;
@@ -238,7 +246,7 @@ describe('M13-8 发布前门禁:相位哨兵 G5(真实产物)', () => {
   it('真实产物:dist 里恰一个哨兵,值 = 源码常量;门禁通过(相位 1 的真实产物按设计被拒),成功行带 sha256', () => {
     expect(extractPhaseSentinels(real.listing.files)).toEqual([String(RSI_AUTO_PHASE)]);
     const g = gate(real.tgzPath, `v${real.version}`);
-    if (RSI_AUTO_PHASE === 1) {
+    if (SOURCE_PHASE === 1) {
       expect(codes(g)).toEqual(['REL_PHASE_V1A']);
     } else {
       expect(g.err).toBe('');
@@ -345,22 +353,23 @@ describe('M13-8 发布前门禁:相位哨兵 G5(真实产物)', () => {
     const g = await gateAt(0, (f) => synth(f, '0', { auto: { phase: 5 } }, marker));
     expect(g.err).toBe('');
     expect(g.code).toBe(0);
-    expect(existsSync(marker)).toBe(false);
+    expect(await exists(marker)).toBe(false);
     const g2 = await gateAt(2, (f) => synth(f, '2', { auto: { phase: 2 } }, marker));
     expect(g2.err).toBe('');
     expect(g2.code).toBe(0);
-    expect(existsSync(marker)).toBe(true);
-    rmSync(marker);
+    expect(await exists(marker)).toBe(true);
+    await safe.remove(real.sb.wctx, marker);
   });
 
   it('M13-8 取不到构建期相位事实(tsc 产物里没有 contracts/rsi.js)→ 只触发 REL_PHASE_ORDER_UNKNOWN', async () => {
     const pkg = repackReal(real, withSentinel('0'));
     const p = path.join(real.sb.dir, `edited-${++n}.tgz`);
     await safe.writeFile(real.sb.wctx, p, pkg.tgz);
-    const root = fakeBuildRoot(0);
-    rmSync(path.join(root, 'node_modules', '.cache', 'agent-kit-tsc', 'src', 'contracts'), {
-      recursive: true,
-    });
+    const root = await fakeBuildRoot(0);
+    await safe.remove(
+      real.sb.wctx,
+      path.join(root, 'node_modules', '.cache', 'agent-kit-tsc', 'src', 'contracts'),
+    );
     const g = gate(p, `v${real.version}`, [], root);
     expect(g.code).toBe(1);
     expect(codes(g)).toEqual(['REL_PHASE_ORDER_UNKNOWN']);
@@ -378,13 +387,13 @@ describe('M13-8 发布前门禁:摘要绑定 G6(--sha256)', () => {
     await safe.writeFile(real.sb.wctx, p, pkg.tgz);
     return { p, tgz: pkg.tgz };
   };
-  const run = (p: string, extra: string[]): Gate =>
-    gate(p, `v${real.version}`, extra, fakeBuildRoot(0));
+  const run = async (p: string, extra: string[]): Promise<Gate> =>
+    gate(p, `v${real.version}`, extra, await fakeBuildRoot(0));
 
   it('摘要一致 → 通过;改包后沿用旧摘要 → 只触发 REL_DIGEST_MISMATCH(检查对象与登记摘要必须是同一个文件)', async () => {
     const a = await publishable();
     const want = sha256Hex(a.tgz);
-    const ok = run(a.p, ['--sha256', want]);
+    const ok = await run(a.p, ['--sha256', want]);
     expect(ok.err).toBe('');
     expect(ok.code).toBe(0);
     expect(ok.out).toContain(`sha256=${want}`);
@@ -393,7 +402,7 @@ describe('M13-8 发布前门禁:摘要绑定 G6(--sha256)', () => {
       if (t !== undefined) t.bytes = Buffer.concat([t.bytes, Buffer.from('\nchanged\n')]);
     });
     expect(sha256Hex(b.tgz)).not.toBe(want);
-    const bad = run(b.p, ['--sha256', want]);
+    const bad = await run(b.p, ['--sha256', want]);
     expect(bad.code).toBe(1);
     expect(codes(bad)).toEqual(['REL_DIGEST_MISMATCH']);
   });
@@ -408,12 +417,12 @@ describe('M13-8 发布前门禁:摘要绑定 G6(--sha256)', () => {
       }),
     );
     // 对照:摘要正确时该桩确实会被执行(证明标记机制有效)
-    const good = run(a.p, ['--sha256', sha256Hex(a.tgz)]);
-    expect(existsSync(marker), good.err).toBe(true);
-    rmSync(marker);
-    const bad = run(a.p, ['--sha256', sha256Hex(real.tgz)]);
+    const good = await run(a.p, ['--sha256', sha256Hex(a.tgz)]);
+    expect(await exists(marker), good.err).toBe(true);
+    await safe.remove(real.sb.wctx, marker);
+    const bad = await run(a.p, ['--sha256', sha256Hex(real.tgz)]);
     expect(codes(bad)).toEqual(['REL_DIGEST_MISMATCH']);
-    expect(existsSync(marker)).toBe(false);
+    expect(await exists(marker)).toBe(false);
   });
 
   it('--sha256 缺值 / 重复 / 格式不对 → 用法错 2(不是被当成没传)', () => {
