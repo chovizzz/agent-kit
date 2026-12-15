@@ -1216,7 +1216,7 @@ export const V1_ASM_B1B_MUTATIONS: readonly V1AsmB1bMutation[] = [
   {
     id: 'phase_caps_v1a_empty',
     clause: 'V1a 起要求全部能力',
-    edits: [swap('src/contracts/rsi-phase-caps.ts', 'V1a: RSI_ASSEMBLY_CAPS,', 'V1a: [],')],
+    edits: [swap('src/contracts/rsi-phase-caps.ts', 'V1a: RSI_V1A_CAPS,', 'V1a: [],')],
     tests: ['rsi/store/b1b-gate.test.ts'],
     expectRed: [
       '表覆盖每个相位名',

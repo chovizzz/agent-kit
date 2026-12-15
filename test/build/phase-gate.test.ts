@@ -1,0 +1,259 @@
+/**
+ * M13-8 发版闸纯函数(W0-44):scripts/lib/phase-gate.mjs 与 scripts/lib/tgz-digest.mjs。
+ * 判据全部 fail-closed:读不到 / 不一致 / 未提供 = 拒;任何输入都不抛异常。
+ */
+import fc from 'fast-check';
+import { describe, expect, it } from 'vitest';
+import {
+  extractPhaseSentinels,
+  parseCanonicalPhase,
+  phaseGateViolations,
+  type PhaseGateInput,
+} from '../../scripts/lib/phase-gate.mjs';
+import { digestViolations, isSha256Hex, sha256Hex } from '../../scripts/lib/tgz-digest.mjs';
+
+const buf = (s: string): Buffer => Buffer.from(s, 'utf8');
+const sentinelText = (v: string): string => `const s = "@@RSI_AUTO_PHASE=${v}@@";\n`;
+const codesOf = (v: readonly string[]): string[] => v.map((x) => x.split(':')[0] as string);
+const ok = (phase: number): PhaseGateInput['runtime'] => ({ ok: true, phase });
+
+describe('M13-8 parseCanonicalPhase:规范十进制非负整数', () => {
+  it('合法', () => {
+    expect(parseCanonicalPhase('0')).toBe(0);
+    expect(parseCanonicalPhase('2')).toBe(2);
+    expect(parseCanonicalPhase('9')).toBe(9);
+    expect(parseCanonicalPhase('10')).toBe(10);
+  });
+  it('非法:前导零 / 负号 / 小数 / 空 / 空白 / 十六进制 / 超长 / 非字符串', () => {
+    for (const bad of ['01', '-1', '1.5', '', ' 1', '1 ', '0x1', '１', '1234567890', '+1', 'NaN']) {
+      expect(parseCanonicalPhase(bad), JSON.stringify(bad)).toBeUndefined();
+    }
+    for (const bad of [0, 1, null, undefined, {}, [], true]) {
+      expect(parseCanonicalPhase(bad)).toBeUndefined();
+    }
+  });
+});
+
+describe('M13-8 extractPhaseSentinels:只数 dist 下的 js,不数 .map / .d.ts / 其它路径', () => {
+  it('同一文件两处、不同 chunk 各一处:按出现次数全部计入', () => {
+    const files = [
+      { path: 'dist/main.js', bytes: buf(sentinelText('0') + sentinelText('0')) },
+      { path: 'dist/chunks/a.js', bytes: buf(sentinelText('0')) },
+      { path: 'dist/chunks/b.mjs', bytes: buf(sentinelText('2')) },
+      { path: 'dist/chunks/c.cjs', bytes: buf(sentinelText('3')) },
+    ];
+    expect(extractPhaseSentinels(files).sort()).toEqual(['0', '0', '0', '2', '3']);
+  });
+  it('.map / .d.ts / 包根其它文件 / 非 dist 目录里的同形文本不计', () => {
+    const files = [
+      { path: 'dist/main.js.map', bytes: buf(sentinelText('7')) },
+      { path: 'dist/types.d.ts', bytes: buf(sentinelText('7')) },
+      { path: 'README.md', bytes: buf(sentinelText('7')) },
+      { path: 'payload/x.js', bytes: buf(sentinelText('7')) },
+      { path: 'distx/main.js', bytes: buf(sentinelText('7')) },
+      { path: 'dist/main.js', bytes: buf(sentinelText('0')) },
+    ];
+    expect(extractPhaseSentinels(files)).toEqual(['0']);
+  });
+  it('形态不全的同形文本(无结尾 / 含换行 / 过长)不是哨兵;非法值照样提取出来交给闸判 INVALID', () => {
+    const files = [
+      { path: 'dist/a.js', bytes: buf('@@RSI_AUTO_PHASE=1') },
+      { path: 'dist/b.js', bytes: buf('@@RSI_AUTO_PHASE=1\n@@') },
+      { path: 'dist/c.js', bytes: buf(`@@RSI_AUTO_PHASE=${'9'.repeat(40)}@@`) },
+      { path: 'dist/d.js', bytes: buf(sentinelText('x1')) },
+      { path: 'dist/e.js', bytes: buf(sentinelText('')) },
+    ];
+    expect(extractPhaseSentinels(files).sort()).toEqual(['', 'x1']);
+  });
+  it('入参缺失 / 非数组 / 条目畸形:不抛;畸形条目产出一个非法占位值(使闸拒绝而不是静默忽略)', () => {
+    expect(extractPhaseSentinels(undefined)).toEqual([]);
+    expect(extractPhaseSentinels(null as never)).toEqual([]);
+    const weird = extractPhaseSentinels([
+      { path: 'dist/main.js', bytes: 'not bytes' as never },
+      null as never,
+    ]);
+    expect(weird.length).toBeGreaterThan(0);
+    for (const w of weird) expect(parseCanonicalPhase(w)).toBeUndefined();
+  });
+});
+
+describe('M13-8 phaseGateViolations:例表', () => {
+  const base = { phaseCount: 10 };
+  it('0 通过(V0 不读运行期,显式例外)', () => {
+    expect(phaseGateViolations({ ...base, sentinels: ['0'] })).toEqual([]);
+  });
+  it('1 → 只 REL_PHASE_V1A', () => {
+    const v = phaseGateViolations({ ...base, sentinels: ['1'], runtime: ok(1) });
+    expect(codesOf(v)).toEqual(['REL_PHASE_V1A']);
+  });
+  it('没有哨兵 → 只 REL_PHASE_UNREADABLE', () => {
+    expect(codesOf(phaseGateViolations({ ...base, sentinels: [] }))).toEqual([
+      'REL_PHASE_UNREADABLE',
+    ]);
+  });
+  it('多个哨兵(含同值)→ 只 REL_PHASE_MULTI', () => {
+    expect(codesOf(phaseGateViolations({ ...base, sentinels: ['0', '0'] }))).toEqual([
+      'REL_PHASE_MULTI',
+    ]);
+    expect(codesOf(phaseGateViolations({ ...base, sentinels: ['0', '2'] }))).toEqual([
+      'REL_PHASE_MULTI',
+    ]);
+  });
+  it('非法值 / 越界 → 只 REL_PHASE_INVALID(合法下标取 ORDER 长度内)', () => {
+    for (const s of ['99', '-1', '1.5', '01', '', 'x', '10']) {
+      expect(codesOf(phaseGateViolations({ ...base, sentinels: [s] })), s).toEqual([
+        'REL_PHASE_INVALID',
+      ]);
+    }
+  });
+  it('2 / 9:运行期一致才通过;不一致 → REL_PHASE_MISMATCH;读不到 → REL_PHASE_UNREADABLE', () => {
+    for (const n of [2, 9]) {
+      const s = String(n);
+      expect(phaseGateViolations({ ...base, sentinels: [s], runtime: ok(n) })).toEqual([]);
+      expect(codesOf(phaseGateViolations({ ...base, sentinels: [s], runtime: ok(n + 1) }))).toEqual(
+        ['REL_PHASE_MISMATCH'],
+      );
+      expect(codesOf(phaseGateViolations({ ...base, sentinels: [s] }))).toEqual([
+        'REL_PHASE_UNREADABLE',
+      ]);
+      for (const rt of [{ ok: false }, { ok: true }, { ok: true, phase: String(n) }, {}]) {
+        expect(
+          codesOf(phaseGateViolations({ ...base, sentinels: [s], runtime: rt as never })),
+          JSON.stringify(rt),
+        ).toEqual(['REL_PHASE_UNREADABLE']);
+      }
+    }
+  });
+  it('phaseCount 缺失 / 非法 → 只 REL_PHASE_ORDER_UNKNOWN(取不到相位表 = 拒)', () => {
+    for (const pc of [undefined, 0, -1, 1.5, Number.NaN, '10' as never, null as never]) {
+      expect(
+        codesOf(phaseGateViolations({ sentinels: ['0'], phaseCount: pc })),
+        String(pc),
+      ).toEqual(['REL_PHASE_ORDER_UNKNOWN']);
+    }
+  });
+  it('整个入参缺失 / 非对象 / 缺字段 / 字段类型错:拒且不抛', () => {
+    for (const bad of [undefined, null, 0, 'x', [], {}, { sentinels: ['0'] }, { phaseCount: 10 }]) {
+      const v = phaseGateViolations(bad as never);
+      expect(v.length, JSON.stringify(bad)).toBeGreaterThan(0);
+    }
+    expect(phaseGateViolations({ phaseCount: 10, sentinels: 'abc' as never }).length).toBe(1);
+  });
+});
+
+describe('M13-8 phaseGateViolations:属性', () => {
+  const sentinelArb = fc.oneof(
+    fc.integer({ min: 0, max: 14 }).map(String),
+    fc.constantFrom('', '01', '-1', '1.5', 'x', '00', '1e1', ' 2'),
+  );
+  const runtimeArb = fc.oneof(
+    fc.constant(undefined),
+    fc.constant({ ok: false }),
+    fc.record({ ok: fc.constant(true), phase: fc.integer({ min: -2, max: 14 }) }),
+    fc.record({ ok: fc.constant(true), phase: fc.constantFrom('2', null, 2.5) }),
+  );
+  const passes = (
+    s: readonly string[],
+    phaseCount: number,
+    rt: { ok?: boolean; phase?: unknown } | undefined,
+  ): boolean => {
+    if (s.length !== 1) return false;
+    const v = parseCanonicalPhase(s[0]);
+    if (v === undefined || v >= phaseCount || v === 1) return false;
+    if (v === 0) return true;
+    return rt?.ok === true && rt.phase === v;
+  };
+
+  it('通过当且仅当:恰一个、规范、在 ORDER 内、≠1、(≥2 时)运行期读到且相等', () => {
+    fc.assert(
+      fc.property(
+        fc.array(sentinelArb, { maxLength: 3 }),
+        fc.integer({ min: 1, max: 12 }),
+        runtimeArb,
+        (s, phaseCount, rt) => {
+          const v = phaseGateViolations({ sentinels: s, phaseCount, runtime: rt });
+          expect(v.length === 0).toBe(passes(s, phaseCount, rt));
+        },
+      ),
+      { numRuns: 500 },
+    );
+  });
+
+  it('违规必有稳定码前缀,且 phaseCount 合法时恰一个码(分类互斥)', () => {
+    fc.assert(
+      fc.property(
+        fc.array(sentinelArb, { maxLength: 3 }),
+        fc.integer({ min: 1, max: 12 }),
+        runtimeArb,
+        (s, phaseCount, rt) => {
+          const v = phaseGateViolations({ sentinels: s, phaseCount, runtime: rt });
+          for (const line of v) expect(line).toMatch(/^REL_PHASE_[A-Z0-9_]+: /);
+          expect(v.length).toBeLessThanOrEqual(1);
+        },
+      ),
+      { numRuns: 300 },
+    );
+  });
+
+  it('同值重复一定被拒(取第一个值的变异不得存活)', () => {
+    fc.assert(
+      fc.property(fc.integer({ min: 0, max: 9 }), fc.integer({ min: 2, max: 5 }), (n, k) => {
+        const s = Array.from({ length: k }, () => String(n));
+        const v = phaseGateViolations({ sentinels: s, phaseCount: 10, runtime: ok(n) });
+        expect(codesOf(v)).toEqual(['REL_PHASE_MULTI']);
+      }),
+    );
+  });
+
+  it('任意垃圾入参都不抛、都拒', () => {
+    fc.assert(
+      fc.property(fc.anything(), (x) => {
+        const v = phaseGateViolations(x as never);
+        expect(Array.isArray(v)).toBe(true);
+        expect(v.length).toBeGreaterThan(0);
+      }),
+      { numRuns: 300 },
+    );
+  });
+});
+
+describe('M13-8 摘要:tgz-digest', () => {
+  it('sha256Hex 与已知向量一致;isSha256Hex 只认 64 位小写十六进制', () => {
+    expect(sha256Hex(buf('abc'))).toBe(
+      'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
+    );
+    expect(isSha256Hex(sha256Hex(buf('x')))).toBe(true);
+    for (const bad of [
+      '',
+      'A'.repeat(64),
+      'a'.repeat(63),
+      'a'.repeat(65),
+      'g'.repeat(64),
+      null,
+      1,
+    ]) {
+      expect(isSha256Hex(bad), String(bad)).toBe(false);
+    }
+  });
+  it('属性:同字节通过;任意一位翻转 / 期望缺失 / 格式错 / 字节读不到 → 恰一条 REL_DIGEST_MISMATCH', () => {
+    fc.assert(
+      fc.property(fc.uint8Array({ minLength: 1, maxLength: 64 }), fc.nat(), (arr, i) => {
+        const bytes = Buffer.from(arr);
+        const good = sha256Hex(bytes);
+        expect(digestViolations(good, bytes)).toEqual([]);
+        const flipped = Buffer.from(arr);
+        const at = i % flipped.length;
+        flipped[at] = (flipped[at] as number) ^ 1;
+        expect(codesOf(digestViolations(good, flipped))).toEqual(['REL_DIGEST_MISMATCH']);
+        for (const exp of [undefined, '', good.toUpperCase(), good.slice(1), `${good}0`, 5]) {
+          expect(codesOf(digestViolations(exp, bytes)), String(exp)).toEqual([
+            'REL_DIGEST_MISMATCH',
+          ]);
+        }
+        expect(codesOf(digestViolations(good, undefined))).toEqual(['REL_DIGEST_MISMATCH']);
+        expect(codesOf(digestViolations(good, 'text'))).toEqual(['REL_DIGEST_MISMATCH']);
+      }),
+      { numRuns: 100 },
+    );
+  });
+});
