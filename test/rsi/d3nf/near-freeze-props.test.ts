@@ -71,9 +71,14 @@ const SYL_B = [
 ];
 const word = (syl: readonly string[]): fc.Arbitrary<string> =>
   fc.tuple(fc.nat(19), fc.nat(19), fc.nat(19)).map(([a, b, c]) => `${syl[a]}${syl[b]}${syl[c]}`);
-const cjk = fc.integer({ min: 0x4e00, max: 0x6e00 }).map((cp) => String.fromCodePoint(cp));
+/** 两个词表的 CJK 字符池也互不相交(A:U+4E00..5E00,B:U+5F00..6F00) */
+const cjk = (lo: number): fc.Arbitrary<string> =>
+  fc.integer({ min: lo, max: lo + 0x1000 }).map((cp) => String.fromCodePoint(cp));
 const tokenArb = (syl: readonly string[]): fc.Arbitrary<string> =>
-  fc.oneof({ weight: 4, arbitrary: word(syl) }, { weight: 1, arbitrary: cjk });
+  fc.oneof(
+    { weight: 4, arbitrary: word(syl) },
+    { weight: 1, arbitrary: cjk(syl === SYL_B ? 0x5f00 : 0x4e00) },
+  );
 /** 与真实原子同量级(≈ 60–200 个 token) */
 const unitArb = (syl: readonly string[]): fc.Arbitrary<string[]> =>
   fc.array(tokenArb(syl), { minLength: 60, maxLength: 200 });

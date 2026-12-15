@@ -4,6 +4,7 @@
  * 所以这里钉住「输入 → token 序列 → 带密钥哈希」整条链,任何一个 Node 版本在这些输入上与冻结时不一致都会红(失败信息带 `process.versions.unicode`)。
  * 输入只取 Unicode ≤ 9 里已赋值且类别稳定的码点(`\u` 转义书写,避免文件规范化 / 编辑器改写);边界码点在 CJK 分支里**与是否已赋值无关**(区间判断先于类别判断)。
  */
+import { createHmac } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import {
   NEAR_ALGO,
@@ -122,10 +123,20 @@ describe('Unicode golden:shingle / 带密钥哈希 / 草图', () => {
     expect(sk, ctx()).toEqual(SKETCH_GOLDEN);
   });
 
-  it('算法标识:版本 rsi-near-v1 与哈希域串绑定(换版本串 → 哈希不同)', () => {
+  it('算法标识:哈希域串 = 版本串 ‖ 0x00(独立用 HMAC 重算逐值相等;换域串 → 哈希不同)', () => {
     expect(NEAR_ALGO.version).toBe('rsi-near-v1');
-    const base = nearHash8(TEST_KEY, 'a\u001fb\u001fc');
+    const sh = 'a\u001fb\u001fc';
+    const hmac = (domain: string): string =>
+      createHmac('sha256', Buffer.from(TEST_KEY))
+        .update(domain, 'utf8')
+        .update(sh, 'utf8')
+        .digest()
+        .subarray(0, 4)
+        .toString('hex');
+    const base = nearHash8(TEST_KEY, sh);
     expect(base).toMatch(/^[0-9a-f]{8}$/);
+    expect(base).toBe(hmac(`${NEAR_ALGO.version}\u0000`));
+    expect(hmac('rsi-near-v2\u0000')).not.toBe(base);
     expect(nearHash8(TEST_KEY, 'a\u001fb\u001fd')).not.toBe(base);
   });
 });

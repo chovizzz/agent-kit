@@ -60,8 +60,9 @@ const code = await tool.runSynthCli(process.argv.slice(2), {
           path: `skills/${s}/SKILL.md`,
           text: await readFile(path.join(root, 'skills', s, 'SKILL.md'), 'utf8'),
         });
-      } catch {
-        // 没有 SKILL.md 的目录不是技能
+      } catch (e) {
+        // 没有 SKILL.md 的目录不是技能;其余 I/O 错误不吞(fail-closed)
+        if (e?.code !== 'ENOENT') throw e;
       }
     }
     return out;

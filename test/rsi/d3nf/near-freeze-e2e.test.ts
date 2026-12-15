@@ -159,11 +159,11 @@ describe('翻真:能力表 / 契约集合 / 相位常量', () => {
 
   it('装配形状:FactsProvider 的 near 不带 threshold 覆写;makeNearSourceFor 的调用不传 algo(读真源码)', () => {
     const growth = readTextSync(path.join(ROOT, 'src/rsi/assemble-growth.ts'));
-    const m = /near: \{([^}]*)\}/.exec(growth);
-    expect(m, 'assemble-growth.ts 应有 near: {...} 装配').not.toBeNull();
-    expect(m?.[1] ?? '').toContain('capability');
-    expect(m?.[1] ?? '').toContain('hasher');
-    expect(m?.[1] ?? '').not.toMatch(/threshold/);
+    const nears = callArgs(growth, 'near: {');
+    expect(nears.length, 'assemble-growth.ts 应恰有一处 near: {...} 装配').toBe(1);
+    expect(nears[0] ?? '').toContain('capability');
+    expect(nears[0] ?? '').toContain('hasher');
+    expect(nears[0] ?? '').not.toMatch(/threshold/);
     for (const f of ['src/rsi/assemble-write.ts', 'src/rsi/assemble-personal.ts']) {
       const blocks = callArgs(readTextSync(path.join(ROOT, f)), 'makeNearSourceFor(');
       expect(blocks.length, `${f} 应恰有一处 makeNearSourceFor 调用`).toBe(1);
@@ -171,7 +171,7 @@ describe('翻真:能力表 / 契约集合 / 相位常量', () => {
     }
     // 负例:检测器本身能报出违规写法(括号配平取实参,嵌套花括号不截断)
     expect(
-      /near: \{([^}]*)\}/.exec('near: { capability: c, hasher: h, threshold: 0.9 }')?.[1],
+      callArgs('x({ near: { capability: c, f: () => { g }, threshold: 0.9 } })', 'near: {')[0],
     ).toMatch(/threshold/);
     expect(
       callArgs(

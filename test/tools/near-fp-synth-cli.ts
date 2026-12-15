@@ -158,7 +158,7 @@ export async function runSynthCli(argv: readonly string[], io: SynthCliIo): Prom
       if (a === '--out') outDir = v;
       else {
         seed = Number(v);
-        if (!Number.isInteger(seed) || seed < 0 || seed > 0xffffffff) {
+        if (v.trim() === '' || !Number.isInteger(seed) || seed < 0 || seed > 0xffffffff) {
           io.err(`--seed must be a uint32\n${USAGE}`);
           return 2;
         }

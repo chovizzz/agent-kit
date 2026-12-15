@@ -119,7 +119,7 @@ describe('生成器:确定性与口径', () => {
     for (const k of IN_SCOPE_KINDS) expect(c.inScope.some((x) => x.kind === k)).toBe(true);
     for (const k of OUT_OF_SCOPE_KINDS) expect(c.outOfScope.some((x) => x.kind === k)).toBe(true);
     expect(
-      c.inScope.every((x) => (OUT_OF_SCOPE_KINDS as readonly string[]).includes(x.kind ?? '')),
+      c.inScope.some((x) => (OUT_OF_SCOPE_KINDS as readonly string[]).includes(x.kind ?? '')),
     ).toBe(false);
   });
 
