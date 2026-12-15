@@ -1,4 +1,21 @@
-import type { ReleaseTagPorts } from './release-tag-core.mjs';
+import type { GateResult } from './release-tag-core.mjs';
+
+/** 真实端口全是同步实现(满足核心要求的 MaybePromise 形状) */
+export interface SyncGitPort {
+  resolveCommit(rev: string): string | undefined;
+  isAncestorOfMain(sha: string): boolean;
+  tagExists(tag: string): boolean;
+  createTag(tag: string, sha: string): string;
+  pushTag(tag: string): void;
+  deleteLocalTag(tag: string, objectId: string): void;
+}
+export interface SyncWorktreePort {
+  add(sha: string): string;
+  remove(dir: string): void;
+}
+export interface SyncGatePort {
+  run(input: { dir: string; tag: string; sha: string }): GateResult;
+}
 
 export interface ExecResult {
   status: number | null;
@@ -21,23 +38,24 @@ export function createGitPort(opts: {
   env: Record<string, string>;
   exec?: Exec;
   sign?: boolean;
-}): ReleaseTagPorts['git'];
+}): SyncGitPort;
 export function createWorktreePort(opts: {
   repoRoot: string;
   env: Record<string, string>;
   exec?: Exec;
   makeTmp?: (prefix: string) => string;
   removeTmp?: (dir: string) => void;
-}): ReleaseTagPorts['worktree'];
+}): SyncWorktreePort;
 export function createGateRunner(opts: {
   env: Record<string, string>;
   exec?: Exec;
   makeTmp?: (prefix: string) => string;
   removeTmp?: (dir: string) => void;
   listTgz?: (dir: string) => string[];
-}): ReleaseTagPorts['gate'];
+}): SyncGatePort;
 /** git / worktree / gate 的真实端口;没有 acceptance */
-export function createLocalPorts(opts: {
-  repoRoot: string;
-  parentEnv: unknown;
-}): Omit<ReleaseTagPorts, 'acceptance'>;
+export function createLocalPorts(opts: { repoRoot: string; parentEnv: unknown }): {
+  git: SyncGitPort;
+  worktree: SyncWorktreePort;
+  gate: SyncGatePort;
+};

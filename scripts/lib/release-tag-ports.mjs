@@ -99,10 +99,7 @@ export function createGitPort({ repoRoot, env, exec = defaultExec, sign = true }
       throw new Error(`git ls-remote: ${first(remote.stderr) || remote.error || remote.status}`);
     },
     createTag(tag, sha) {
-      must(
-        git('tag', sign ? '-s' : '-a', '-m', `agent-kit ${tag.slice(1)}`, tag, sha),
-        'git tag',
-      );
+      must(git('tag', sign ? '-s' : '-a', '-m', `agent-kit ${tag.slice(1)}`, tag, sha), 'git tag');
       return must(git('rev-parse', '--verify', `refs/tags/${tag}`), 'git rev-parse tag').trim();
     },
     pushTag(tag) {
@@ -174,14 +171,16 @@ export function createGateRunner({
       const head = sh('git', ['rev-parse', 'HEAD']);
       if (!ok(head)) return { stage: 'gate_red', headSha: '', detail: 'git rev-parse HEAD 失败' };
       const headSha = head.stdout.trim();
-      if (headSha !== sha) return { stage: 'sha_mismatch', headSha, detail: '检出 SHA 与待打 SHA 不符' };
+      if (headSha !== sha)
+        return { stage: 'sha_mismatch', headSha, detail: '检出 SHA 与待打 SHA 不符' };
       const build = [
         ['pnpm', ['install', '--frozen-lockfile', '--ignore-scripts']],
         ['pnpm', ['run', 'build']],
         ['node', ['scripts/build-payload.mjs']],
       ];
       for (const [c, a] of build) {
-        if (!ok(sh(c, a))) return { stage: 'build_failed', headSha, detail: `${c} ${a.join(' ')} 失败` };
+        if (!ok(sh(c, a)))
+          return { stage: 'build_failed', headSha, detail: `${c} ${a.join(' ')} 失败` };
       }
       if (!ok(sh('node', ['scripts/check-publish.mjs', '--tag', tag]))) {
         return { stage: 'gate_red', headSha, detail: 'check-publish 未过' };
@@ -191,12 +190,16 @@ export function createGateRunner({
         const pack = sh('npm', ['pack', '--ignore-scripts', '--pack-destination', packDir]);
         if (!ok(pack)) return { stage: 'build_failed', headSha, detail: 'npm pack 失败' };
         const tgzs = listTgz(packDir);
-        if (tgzs.length !== 1) return { stage: 'gate_red', headSha, detail: 'pack 目录不是恰好一个 tgz' };
+        if (tgzs.length !== 1)
+          return { stage: 'gate_red', headSha, detail: 'pack 目录不是恰好一个 tgz' };
         const tgz = path.join(packDir, tgzs[0]);
         const dg = sh('node', ['scripts/tgz-digest.mjs', 'print', tgz]);
         const digest = ok(dg) ? dg.stdout.trim() : '';
-        if (!/^[0-9a-f]{64}$/.test(digest)) return { stage: 'gate_red', headSha, detail: '摘要不是 64 位小写十六进制' };
-        if (!ok(sh('node', ['scripts/check-release-tgz.mjs', tgz, '--tag', tag, '--sha256', digest]))) {
+        if (!/^[0-9a-f]{64}$/.test(digest))
+          return { stage: 'gate_red', headSha, detail: '摘要不是 64 位小写十六进制' };
+        if (
+          !ok(sh('node', ['scripts/check-release-tgz.mjs', tgz, '--tag', tag, '--sha256', digest]))
+        ) {
           return { stage: 'gate_red', headSha, detail: 'check-release-tgz 未过' };
         }
         if (!ok(sh('node', ['scripts/tgz-digest.mjs', 'verify', tgz, digest]))) {
