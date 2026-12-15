@@ -1,4 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { NodeFs } from '../../src/fs/node-fs.js';
 import { GitObjectError } from '../../src/corpus/git-port.js';
 import { createGitObjects, DENIED_LOCAL_CONFIG_KEYS } from '../../src/corpus/git-process.js';
 import type { ProcessOutcome, ProcessRunner, ProcessSpec } from '../../src/ports/process.js';
@@ -362,5 +366,66 @@ describe('createGitObjects:对象库布局(首次启动 git 之前;CONTRACT §19
         'GIT_INDEX_FILE',
       ])
         expect(Object.keys(s.env), k).not.toContain(k);
+  });
+});
+
+describe('createGitObjects:<gitDir>/config 与路径形状(r5;CONTRACT §19.13)', () => {
+  const reasonOf = async (p: Promise<unknown>): Promise<string> => {
+    try {
+      await p;
+      return 'none';
+    } catch (e) {
+      return e instanceof KwError ? String(e.detail['reason']) : `other:${String(e)}`;
+    }
+  };
+  const okOut: ProcessOutcome = { kind: 'exited', code: 0, stdout: new Uint8Array([1]) };
+  it('config 存在但不是普通文件(库外链接、悬空链接、目录)-> repo_layout,runner 零调用;config 缺失与普通文件放行', async () => {
+    const cases: Array<[string, (m: MemFs) => void, string]> = [
+      [
+        '库外链接',
+        (m) => {
+          m.writeFile('/elsewhere/cfg', '[core]\n');
+          m.symlink('/elsewhere/cfg', `${GD}/config`);
+        },
+        'repo_layout',
+      ],
+      ['悬空链接', (m) => m.symlink('/nonexistent', `${GD}/config`), 'repo_layout'],
+      ['目录', (m) => m.mkdirp(`${GD}/config`), 'repo_layout'],
+      ['普通文件(正对照)', (m) => m.writeFile(`${GD}/config`, '[core]\n'), 'none'],
+      ['缺失(正对照:git 按空配置处理)', () => undefined, 'none'],
+    ];
+    for (const [name, mutate, want] of cases) {
+      const fs = layoutFs();
+      mutate(fs);
+      const r = recorder(okOut);
+      const g = createGitObjects({ runner: r.runner, fs, gitDir: GD, pathEnv: '' });
+      expect(await reasonOf(g.readObject('blob', OID, 10)), name).toBe(want);
+      if (want !== 'none') expect(r.specs, name).toEqual([]);
+    }
+  });
+  describe('真文件系统:尾斜杠不能让 lstat 跟随目录链接', () => {
+    const made: string[] = [];
+    afterEach(() => {
+      for (const d of made.splice(0)) rmSync(d, { recursive: true, force: true });
+    });
+    it('裸仓库目录链接 + 尾斜杠 -> repo(形状拒绝)、零 spawn;同一链接无尾斜杠 -> repo_layout', async () => {
+      const root = realpathSync(mkdtempSync(join(tmpdir(), 'kw-gp-')));
+      made.push(root);
+      const real = join(root, 'real.git');
+      mkdirSync(join(real, 'objects'), { recursive: true });
+      writeFileSync(join(real, 'HEAD'), 'ref: refs/heads/main\n');
+      const link = join(root, 'link.git');
+      symlinkSync(real, link);
+      const r = recorder(okOut);
+      const make = (gitDir: string) =>
+        createGitObjects({ runner: r.runner, fs: new NodeFs(), gitDir, pathEnv: '' });
+      expect(await reasonOf(make(link).readObject('blob', OID, 10)), '无尾斜杠').toBe(
+        'repo_layout',
+      );
+      expect(() => make(`${link}/`)).toThrow(KwError);
+      expect(r.specs).toEqual([]);
+      for (const bad of [`${real}/`, `${root}//real.git`, `${root}/./real.git`])
+        expect(() => make(bad), bad).toThrow(KwError);
+    });
   });
 });
