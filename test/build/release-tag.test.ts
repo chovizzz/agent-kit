@@ -1213,6 +1213,50 @@ describe('M13-8 release-tag:真实 git 端口(临时仓库 + 临时 bare 远端)
     expect(r.pushed).toBe(false);
     expect(git(w.repo, 'tag', '-l', 'v9.32.3')).toBe('');
   });
+  it('推送退出 0 之后配置被改(url.*.insteadOf)→ 推后复核拒:抛无 TAG_URL_REWRITE 码的普通错(结果未知),不发推后 ls-remote', async () => {
+    const w = await mkWorld();
+    const argv: string[][] = [];
+    const exec: Exec = (cmd, args, o) => {
+      argv.push([...args]);
+      const r = defaultExec(cmd, args, o);
+      if (args[0] === 'push') {
+        defaultExec(
+          'git',
+          ['config', 'url.http://other.invalid/.insteadOf', 'http://x.invalid/'],
+          o,
+        );
+      }
+      return r;
+    };
+    const p = createGitPort({ repoRoot: w.repo, env: genv(), sign: false, exec });
+    const id = p.createTag('v9.33.0', w.first);
+    let err: unknown;
+    try {
+      p.pushTag('v9.33.0', id);
+    } catch (e) {
+      err = e;
+    }
+    expect(String((err as Error | undefined)?.message)).toMatch(/推后复核/);
+    expect((err as { code?: string }).code).toBeUndefined();
+    expect(argv.some((a) => a[0] === 'ls-remote')).toBe(false);
+  });
+  it('推后 ls-remote 的命中行带多余字段 → 拒', async () => {
+    const w = await mkWorld();
+    const base = createGitPort({ repoRoot: w.repo, env: genv(), sign: false });
+    const id = base.createTag('v9.34.0', w.first);
+    const extra: Exec = (cmd, args, o) =>
+      args[0] === 'ls-remote'
+        ? {
+            status: 0,
+            signal: null,
+            stdout: `${id}\trefs/tags/v9.34.0\textra\n`,
+            stderr: '',
+            error: undefined,
+          }
+        : defaultExec(cmd, args, o);
+    const p = createGitPort({ repoRoot: w.repo, env: genv(), sign: false, exec: extra });
+    expect(() => p.pushTag('v9.34.0', id)).toThrow(/远端/);
+  });
   it('读写端点不一致(pushurl / 多个 url)→ isAncestorOfMain / tagExists / pushTag 都抛', async () => {
     const w = await mkWorld();
     const id = portsFor(w.repo).createTag('v9.8.0', w.first);

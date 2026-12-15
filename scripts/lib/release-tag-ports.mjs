@@ -286,6 +286,13 @@ export function createGitPort({
         ),
         'git push tag',
       );
+      // 推后再复核一次端点(push 期间本地 hook 可能改了配置,下一条 git 命令会重新应用重写 / remote 名解析):
+      // 复核失败 = 推送已执行、结果未知,必须是不带 TAG_URL_REWRITE 码的普通错(否则核心会当作「未发起推送」)
+      try {
+        endpoint();
+      } catch (e) {
+        throw new Error(`推送已执行,但推后复核端点失败(远端结果未知):${errText(e)}`);
+      }
       // 推后核远端:目标 tag 必须存在且指向本次对象 id;退出码 0 不等于远端真收到(不符 = 抛,核心报推送失败,不报 pushed)
       const seen = must(
         git('ls-remote', '--refs', url, `refs/tags/${tag}`),
@@ -295,8 +302,9 @@ export function createGitPort({
         .split('\n')
         .filter((l) => l !== '')
         .map((l) => l.split('\t'))
-        .filter((f) => f[1] === `refs/tags/${tag}`);
-      if (hit.length !== 1 || hit[0][0] !== objectId) {
+        .filter((f) => f[1] === `refs/tags/${tag}` || f.length !== 2);
+      // 命中行必须恰两个字段 <id>\t<ref>(多余字段 = 格式异常,拒)
+      if (hit.length !== 1 || hit[0].length !== 2 || hit[0][0] !== objectId) {
         throw new Error(
           `推送后远端没有指向 ${objectId} 的 refs/tags/${tag}(推送退出 0 但远端结果不符)`,
         );
