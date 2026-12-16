@@ -93,14 +93,15 @@ async function assertNotControlRecord(
     rc.budget_confirmation.path,
     rc.judge_quality_report.path,
     rc.lock.path,
-    configPath,
+    // `--config ./kw.yaml` 按 cwd 拼出的路径带 `/./`,而 `PathGuard` 只收规范绝对路径,不先去掉就被误报成 ledger_path。
+    // `.` 段与空段不改变解析结果;`..` 原样保留,仍被 `PathGuard` 拒。**只整理配置路径**:其余受控记录来自配置正文,
+    // 前置的角色碰撞检查按原字符串比对,这里若整理它们就会放行那一步没认出来的非规范写法(fail-closed:一律拒)
+    // MUTATION-ANCHOR: M-S53B-EST-DOT-SEGMENTS(改回原始 configPath -> 合法的 `./` 相对配置路径被误拒为 ledger_path)
+    dropDotSegments(configPath),
   ];
   // MUTATION-ANCHOR: M-S53B-EST-LEDGER-ROLE(去掉 -> 受控记录路径指向账本时,估算按账本打开并读取它)
-  for (const raw of paths) {
-    // `.` 段与空段不改变解析结果(`a/./b` 恒等于 `a/b`),而 `PathGuard` 只收规范绝对路径:`--config ./kw.yaml` 按 cwd 拼出的
-    // 路径带 `/./`,不先去掉就被当作「路径不可解析」误报成 ledger_path。只去 `.` 与空段;`..` 原样保留,仍被 `PathGuard` 拒(fail-closed)
-    // MUTATION-ANCHOR: M-S53B-EST-DOT-SEGMENTS(改回 raw -> 合法的 `./` 相对配置路径被误拒为 ledger_path)
-    const p = dropDotSegments(raw);
+  // MUTATION-ANCHOR: M-S53B-EST-DOT-CONFIG-ONLY(对全部角色都整理点段 -> 非规范的受控记录路径被放行)
+  for (const p of paths) {
     // 受控记录路径必须是绝对路径:相对路径(含单段文件名)不得靠「父目录取根」之类的隐含解析通过角色碰撞检查
     if (!p.startsWith('/')) throw corrupt('ledger_path');
     const cut = p.lastIndexOf('/');

@@ -55,12 +55,14 @@ describe('readLockPinOnly', () => {
       'a'.repeat(63),
       'a'.repeat(65),
       'g'.repeat(64),
+      [LOCK], // 越过类型边界:正则会把单元素数组隐式转成合法摘要
     ]) {
-      const { env, log } = fresh({ KW_REAL_PIN_LOCK: v });
+      const { env, log } = fresh({ KW_REAL_PIN_LOCK: v as string | undefined });
       expect(gateErr(() => readLockPinOnly(env))).toEqual({
         code: 'E_REAL_CORPUS_GATE',
         detail: { reason: 'pins', part: 'bad_lock' },
       });
+      expect(log.gets).toEqual(['KW_REAL_PIN_LOCK']);
       expect(log.violations).toEqual([]);
     }
   });

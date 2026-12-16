@@ -605,6 +605,27 @@ describe('路径形态矩阵:data_dir/ledger/usage.jsonl 与每一级父目录',
       ).toEqual([]);
     }
   });
+  it('点段只对配置路径整理:受控记录路径带 `/./`(去掉后是合法且不碰撞的路径)仍拒 ledger_path;对照:规范写法估算成功(M-S53B-EST-DOT-CONFIG-ONLY)', async () => {
+    for (const role of [
+      'owner_grant',
+      'acceptance_record',
+      'budget_confirmation',
+      'judge_quality_report',
+    ]) {
+      const w = await estimateWorld();
+      const cfg = await w.loadCfg();
+      const rec = (cfg.egress.real_corpus as unknown as Record<string, { path: string }>)[role] as {
+        path: string;
+      };
+      expect(await outcomeOf(estimateRealCorpus(directEnv(w), cfg, CONFIG_PATH)), role).toBe(
+        'NO_ERROR',
+      );
+      rec.path = `/.${rec.path}`;
+      expect(await outcomeOf(estimateRealCorpus(directEnv(w), cfg, CONFIG_PATH)), role).toBe(
+        'E_LEDGER_CORRUPT:ledger_path',
+      );
+    }
+  });
 });
 
 describe('入口能力:EstimateEnv 精确键集、只读 fs', () => {

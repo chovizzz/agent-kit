@@ -10,7 +10,7 @@ const SPEC_RE =
 
 /** 抽取一个源文件的全部模块说明符(静态 / 动态 import、export-from、require)。先去掉注释,避免注释里的示例触发。 */
 export function importsOf(source: string): string[] {
-  const stripped = source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
+  const stripped = source.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/(^|[^:])\/\/.*$/gm, '$1');
   const out: string[] = [];
   for (const m of stripped.matchAll(SPEC_RE)) {
     const s = m[1] ?? m[2] ?? m[3] ?? m[4];

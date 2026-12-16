@@ -32,8 +32,9 @@ const BANNED_USE = [
   /\bimport\s*\(\s*['"][^'"]*['"]\s*,/,
 ];
 
+/** 块注释换成一个空格(不是空串):`import/* c *\/x from` 删成空串会粘成 `importx from`,这条边就漏了 */
 const stripComments = (s: string): string =>
-  s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
+  s.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/(^|[^:])\/\/.*$/gm, '$1');
 /** 运行时 import:**先去注释**(否则 `// import type` 行会让类型擦除正则跨行吞掉下一行的真实 import),再擦除类型专用的 import / export-from,再取模块说明符。 */
 function runtimeImportsOf(text: string): string[] {
   const noTypes = stripComments(text).replace(
@@ -185,6 +186,14 @@ describe('依赖闸检查器本身(负例:违规样本必须被发现;类型专�
     expect(closureOf(m, 'cli/a.ts').violations.length).toBeGreaterThan(0);
     const ok = g({ 'cli/a.ts': "import type { T } from '../adapters/http-adapter.js';" });
     expect(closureOf(ok, 'cli/a.ts').violations).toEqual([]);
+  });
+  it('token 之间夹块注释的真实 import(`import/* c */x from`)仍是运行时边 -> 发现', () => {
+    const m = g({
+      'cli/a.ts': "import/* c */driver from '../adapters/http-adapter.js';",
+      'adapters/http-adapter.ts': 'export default 1;',
+    });
+    expect(closureOf(m, 'cli/a.ts').modules).toContain('adapters/http-adapter.ts');
+    expect(closureOf(m, 'cli/a.ts').violations.length).toBeGreaterThan(0);
   });
   it('无法解析的相对 import(模块缺失)也报违规(fail-closed,不当作空闭包)', () => {
     expect(
