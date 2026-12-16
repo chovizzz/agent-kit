@@ -120,6 +120,8 @@ export type YamlOpts = {
   build?: number;
   daily?: number;
   adapter?: string;
+  /** 覆盖 owner_grant 的路径(受控记录与账本路径碰撞的用例)。 */
+  grantPath?: string;
 };
 
 /** 与场景(内存导出目录 + 受控记录路径)自洽的真配置 YAML。 */
@@ -149,7 +151,7 @@ export function realYaml(s: Scenario, o: YamlOpts = {}): string {
     '    lock:',
     `      path: ${rc.lock.path}`,
     '    owner_grant:',
-    `      path: ${rc.owner_grant.path}`,
+    `      path: ${o.grantPath ?? rc.owner_grant.path}`,
     '    acceptance_record:',
     `      path: ${rc.acceptance_record.path}`,
     '    budget_confirmation:',
@@ -250,7 +252,10 @@ export async function estimateWorld(o: WorldOpts = {}): Promise<World> {
     factories.push(n);
     throw new Error(`factory called: ${n}`);
   };
-  const fetchSpy = vi.spyOn(globalThis, 'fetch');
+  // 哨兵:记录调用并立即抛(回归到 fetch 时请求不会真的发出,验收作业也不会出网)
+  const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(() => {
+    throw new Error('network call attempted');
+  });
   const host = {
     fs: recordFs(mem, fsLog, o.before),
     clock: { now: () => NOW },

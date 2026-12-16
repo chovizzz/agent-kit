@@ -121,6 +121,19 @@ describe('成功路径:合法的真配置、不提供 grant / 验收 / 预算 / 
     expect([...w.envLog.gets].sort()).toEqual(['KW_CONFIG', 'KW_REAL_PIN_LOCK']);
     expect(w.envLog.violations).toEqual([]);
   });
+  it('引导例外:省略 --config 时 KW_CONFIG 先于配置被读取;配置若把密钥 / 端点变量声明成 KW_CONFIG -> aliases_key,且不再读 pin(只读过 KW_CONFIG 这一个名字)', async () => {
+    const w = await estimateWorld({
+      allowEnv: ['KW_CONFIG'],
+      envExtra: { KW_CONFIG: CONFIG_PATH },
+      yaml: { keyEnv: 'KW_CONFIG' },
+    });
+    const r = await w.run(['build', '--estimate', '--json']);
+    expect(r.code).toBe(2);
+    expect(r.err).toContain('aliases_key');
+    expect(w.envLog.gets).toEqual(['KW_CONFIG']);
+    expect(w.envLog.violations).toEqual([]);
+    expect(opensUnderRoot(w)).toBe(0);
+  });
   it('上限超出 -> 退出码 4,输出仍打印(over 三项都真)', async () => {
     const w = await estimateWorld({ yaml: { call: 1, build: 1, daily: 1 } });
     const r = await w.run();
@@ -328,6 +341,39 @@ describe('路径形态矩阵:data_dir/ledger/usage.jsonl 与每一级父目录',
       expect(r.err).toBe(`error: E_LEDGER_CORRUPT {"reason":"${why}"}\n`);
       expect(r.out).toBe('');
       noLeak(r.err);
+      expectInert(w);
+    },
+  );
+  it('已见到常规文件、读取时它在同一路径下被删 -> ledger_changed(退出码 4,stdout 空);不当作空账本', async () => {
+    const w = await estimateWorld({
+      before: (op, path) => {
+        if (op === 'open' && path === LEDGER_FILE) w.mem.removeTree(LEDGER_FILE);
+      },
+    });
+    w.mem.writeFile(LEDGER_FILE, heavy(1000));
+    const r = await w.run();
+    expect(r.code).toBe(4);
+    expect(r.err).toBe('error: E_LEDGER_CORRUPT {"reason":"ledger_changed"}\n');
+    expect(r.out).toBe('');
+  });
+  it.each([
+    ['受控记录路径与账本相同', LEDGER_FILE, (_w: World) => undefined],
+    [
+      '受控记录经父目录别名指向账本',
+      `${DATA_DIR}/ledger-alias/usage.jsonl`,
+      (w: World) => w.mem.symlink(`${DATA_DIR}/ledger`, `${DATA_DIR}/ledger-alias`),
+    ],
+  ])(
+    '%s -> ledger_path(退出码 4);账本文件从未被打开(估算永不读取受控记录)',
+    async (_n, grantPath, extra) => {
+      const w = await estimateWorld({ yaml: { grantPath } });
+      w.mem.writeFile(LEDGER_FILE, heavy(1000));
+      extra(w);
+      const r = await w.run();
+      expect(r.code).toBe(4);
+      expect(r.err).toBe('error: E_LEDGER_CORRUPT {"reason":"ledger_path"}\n');
+      expect(r.out).toBe('');
+      expect(w.fsLog.filter((o) => o.op === 'open' && o.path === LEDGER_FILE)).toEqual([]);
       expectInert(w);
     },
   );

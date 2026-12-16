@@ -227,4 +227,18 @@ describe('assertRealEstimateGate:G8 位置检查(配置路径;只做位置,不�
     // G2 的按路径读取、`verifyExportDir` 的读取、G8 的复核读取(M-S53B-EST-LOCATION:去掉 G8 即只剩 2 次)
     expect(lockOpens.length).toBe(3);
   });
+  it('负(摘要绑定,M-S53B-EST-LOCATION):G8 重开锁前把它换成另一份根外常规文件 -> control_changed{part:lock};先前读到的字节与「位置已证明」的字节必须是同一份', async () => {
+    const s = await scenario();
+    const lock = `${OUT}/REALCORPUS.lock.json`;
+    let opens = 0;
+    const fs = recordFs(s.mem, [], (op, path) => {
+      if (op === 'open' && path === lock && ++opens === 3)
+        s.mem.overwrite(lock, '{"swapped":true}\n');
+    });
+    expect(await outcome(assertRealEstimateGate(input(s, null, { fs })))).toEqual({
+      code: 'E_REAL_CORPUS_GATE',
+      detail: { reason: 'control_changed', part: 'lock' },
+    });
+    expect(opens).toBe(3);
+  });
 });

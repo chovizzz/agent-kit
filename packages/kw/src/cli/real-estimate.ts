@@ -59,6 +59,39 @@ const LEDGER_MAX = 256 * 1024 * 1024;
 const corrupt = (reason: string): KwError => new KwError('E_LEDGER_CORRUPT', { reason });
 
 /**
+ * 受控记录(授权 / 验收 / 预算 / 质量报告)的路径不得与账本叶子相同(字面或经父目录别名解析后相同):
+ * 配置校验不禁止角色碰撞,否则这些「估算永不读取」的文件会被当账本打开。只对其父目录做解析,不触碰这些文件本身。
+ */
+async function assertNotControlRecord(
+  guard: PathGuard,
+  cfg: ValidatedConfig,
+  ledgerFile: string,
+  ledgerReal: string,
+): Promise<void> {
+  const rc = cfg.egress.real_corpus;
+  if (rc === undefined) throw corrupt('ledger_path');
+  const paths = [
+    rc.owner_grant.path,
+    rc.acceptance_record.path,
+    rc.budget_confirmation.path,
+    rc.judge_quality_report.path,
+  ];
+  // MUTATION-ANCHOR: M-S53B-EST-LEDGER-ROLE(去掉 -> 受控记录路径指向账本时,估算按账本打开并读取它)
+  for (const p of paths) {
+    const cut = p.lastIndexOf('/');
+    let dir: string;
+    try {
+      dir = await guard.resolveTarget(cut <= 0 ? '/' : p.slice(0, cut));
+    } catch {
+      throw corrupt('ledger_path');
+    }
+    const cand = `${dir === '/' ? '' : dir}/${p.slice(cut + 1)}`;
+    if (p === ledgerFile || p === ledgerReal || cand === ledgerReal || cand === ledgerFile)
+      throw corrupt('ledger_path');
+  }
+}
+
+/**
  * 严格的「今日已计」:先经 `PathGuard.resolveTarget` 判父目录链可信(任一级符号链接必须指向其父目录之内),
  * 叶子字面 `lstat` 必须是常规文件(链接 / FIFO / 目录 -> ledger_unreadable);读完再解析一次,前后两次 realpath 化的目标必须相同(ledger_changed)。
  * 只有「父链可信 + 叶子 ENOENT + 前后一致」才算 0;半行 / 重放失败上抛。枚举化的 reason,不带路径。
@@ -80,6 +113,7 @@ async function strictTodayCharged(
     }
   };
   const before = await resolve();
+  await assertNotControlRecord(guard, cfg, file, before);
   let st;
   try {
     st = await fs.lstat(file);
@@ -98,6 +132,8 @@ async function strictTodayCharged(
       throw corrupt('ledger_unreadable');
     }
   }
+  // 已见到常规文件、读取却得到「不存在」:被删或被换(同一解析路径下也可能),不当作空账本
+  if (st !== null && bytes === null) throw corrupt('ledger_changed');
   // MUTATION-ANCHOR: M-S53B-EST-LEDGER-CHG(去掉 -> 读取期间父目录链被换走,ENOENT 当作空账本)
   if ((await resolve()) !== before) throw corrupt('ledger_changed');
   if (bytes === null) return 0;
