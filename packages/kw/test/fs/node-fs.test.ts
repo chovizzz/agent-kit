@@ -1,5 +1,6 @@
 import {
   mkdirSync,
+  linkSync,
   mkdtempSync,
   realpathSync,
   renameSync,
@@ -70,6 +71,25 @@ describe('NodeFs.opendir:枚举绑定到已核对身份的目录(§3.3)', () => 
     await expect(fs.opendir(join(root, 'ln'))).rejects.toMatchObject({
       code: expect.stringMatching(/^(ELOOP|ENOTDIR)$/),
     });
+  });
+});
+
+describe('NodeFs.lstat / fstat:报告 nlink(硬链接口径依赖它)', () => {
+  it('真文件 nlink === 1;再 link 一次后两个名字都是 2', async () => {
+    const a = join(root, 'a.md');
+    const b = join(root, 'b.md');
+    writeFileSync(a, 'x');
+    const fs = new NodeFs();
+    expect((await fs.lstat(a)).nlink).toBe(1);
+    linkSync(a, b);
+    expect((await fs.lstat(a)).nlink).toBe(2);
+    expect((await fs.lstat(b)).nlink).toBe(2);
+    const fd = await fs.open(a, 'read');
+    try {
+      expect((await fs.fstat(fd)).nlink).toBe(2);
+    } finally {
+      await fs.close(fd);
+    }
   });
 });
 

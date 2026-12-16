@@ -250,7 +250,16 @@ async function vetoApprovalDenials(d: PipelineDeps): Promise<void> {
     // MUTATION-ANCHOR: M-VETO-APPROVAL-PHASE
     d.denials[p]().includes('approval'),
   );
-  if (phase === undefined) return;
+  if (phase === undefined) {
+    // 最终出站正文扫描的拒绝(§19.15)与审批拒绝同口径:verify / curate 阶段退化为 gap 后不得发布
+    // MUTATION-ANCHOR: M-S53-OUTBOUND-VETO(去掉 -> 出站扫描拒绝的 verify 调用被当作 gap,构建照常发布)
+    const scanned = (['verify', 'curate'] as const).find((p) =>
+      d.denials[p]().includes('outbound_scan'),
+    );
+    if (scanned === undefined) return;
+    await d.budget.closeBuild(d.buildId, 'stopped');
+    throw new KwError('E_BUDGET_VETO', { reason: `outbound_scan_in_${scanned}` });
+  }
   await d.budget.closeBuild(d.buildId, 'stopped');
   throw new KwError('E_BUDGET_VETO', { reason: `approval_denied_in_${phase}` });
 }

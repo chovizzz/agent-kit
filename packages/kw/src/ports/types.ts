@@ -116,7 +116,10 @@ export type ChunkStatus = 'ok' | 'failed' | 'refused' | 'rejected' | 'deleted';
 export type ExtractResult =
   | { kind: 'ok'; candidates: Candidate[] }
   | { kind: 'refused' }
-  | { kind: 'failed'; cause: 'retries_exhausted' | 'protocol_error' | 'budget_denied' };
+  | {
+      kind: 'failed';
+      cause: 'retries_exhausted' | 'protocol_error' | 'budget_denied' | 'outbound_scan';
+    };
 
 export interface CandidateSource {
   extract(chunk: Chunk): Promise<ExtractResult>;

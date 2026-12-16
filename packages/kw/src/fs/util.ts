@@ -43,6 +43,9 @@ export async function readSmallFile(
     let inflight = false;
     try {
       const fst = await fs.fstat(fd);
+      // 先判类型再谈身份 / 读取:lstat 之后路径被换成 FIFO / 设备等,打开的 fd 不是普通文件 -> 立即拒,绝不 read(重试也无意义)
+      // MUTATION-ANCHOR: M-S53-KIND-BEFORE-READ(去掉 / 后移 -> 换成 FIFO 的 fd 进入身份重试或读取)
+      if (fst.kind !== 'file') throw new SmallFileError('not_regular');
       if (identityOf(fst) !== identityOf(st)) {
         if (attempt < READ_RACE_RETRIES) continue;
         throw new SmallFileError('identity_changed');

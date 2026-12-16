@@ -3,7 +3,7 @@
  * 本文件只含类型,零运行时依赖。
  */
 
-export type Purpose = 'extract' | 'verify' | 'curate' | 'storage' | 'export';
+export type Purpose = 'extract' | 'verify' | 'curate' | 'storage' | 'export' | 'answer';
 export type Destination = { adapter: string; endpoint: string; account: string };
 export type ModelPurpose = 'extract' | 'verify' | 'curate';
 
@@ -71,6 +71,11 @@ export type ModelRequest = {
   user: string;
   max_output_tokens: number;
   call_id: string;
+  /**
+   * 正文里原样出现的逻辑路径(如抽取请求头的 `file:`):最终出站扫描对它们按组件做熵、完整路径只跑自定义词 / 正则
+   * (与 §19.14 G7 同口径);其余正文整串扫描。纯扫描输入,发送前剥离,适配器看不到。
+   */
+  paths?: readonly string[];
   auth: SendAuthorization;
   voucher: DispatchVoucher;
 };
@@ -98,7 +103,15 @@ export interface ModelAdapter {
 export type UnauthorizedModelRequest = Omit<ModelRequest, 'auth' | 'voucher'>;
 
 export type DenyLayer =
-  'approval' | 'call' | 'build' | 'daily' | 'concurrency' | 'ledger' | 'sealed';
+  | 'approval'
+  | 'call'
+  | 'build'
+  | 'daily'
+  | 'concurrency'
+  | 'ledger'
+  | 'sealed'
+  /** 最终出站正文扫描命中或扫描器失败(§19.15;发生在预留之前,不进账本,零请求)。 */
+  | 'outbound_scan';
 /**
  * `ok` 额外带 `sent_to`:最后一次(成功的)尝试**实际签发**的目的地(= 随请求发出的授权凭证里的目的地)。
  * 缓存写入端按它派生键,不在写时重新现取目的地(现取值在响应等待期间可能已被改投)。

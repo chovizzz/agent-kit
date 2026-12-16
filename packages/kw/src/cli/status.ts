@@ -17,10 +17,11 @@ export const DEFENSE_SCOPE =
 export const APPROVAL_NOTE =
   'Approvals are an audit record, not a technical proof of what the vendor retains.';
 
-export async function loadConfig(
+/** 读取并校验配置;同时返回配置文件的绝对路径(真语料闸 G8 要对它做位置检查)。**不**拒 real:调用方必须自己过闸或拒。 */
+export async function readConfig(
   host: CliHost,
   flag: string | undefined,
-): Promise<ValidatedConfig> {
+): Promise<{ cfg: ValidatedConfig; configPath: string }> {
   const path = flag ?? host.env['KW_CONFIG'] ?? `${host.cwd}/kw.yaml`;
   const abs = path.startsWith('/') ? path : `${host.cwd}/${path}`;
   let bytes: Uint8Array | null;
@@ -38,8 +39,17 @@ export async function loadConfig(
     uid: host.uid,
     now: host.clock.now(),
   });
-  // KW5 S5.2(§19.14):带 `egress.real_corpus` 块的 real 配置能通过**配置校验**,但任何命令入口在 S5.3 接上
-  // 「闸通过物 -> 装配」之前一律拒绝(恒拒,不取缺省):闸需要的带外摘要 / 凭据 / 预算端口 CLI 尚未提供。
+  return { cfg, configPath: abs };
+}
+
+export async function loadConfig(
+  host: CliHost,
+  flag: string | undefined,
+): Promise<ValidatedConfig> {
+  const { cfg } = await readConfig(host, flag);
+  // KW5 S5.2(§19.14):带 `egress.real_corpus` 块的 real 配置能通过**配置校验**,但任何命令入口在「闸通过物 -> 装配」之前一律拒绝
+  // (恒拒,不取缺省)。S5.3(§19.15)起只有 `kw build`(非 --estimate)经 `readConfig` + 闸接线;其余命令(status / mcp /
+  // eval-judge / build --estimate)仍走本函数,对 real 配置保持恒拒。
   // MUTATION-ANCHOR: M-RC-CLI-DENY-REAL(删掉本行 -> real 配置流进 build / mcp / eval-judge)
   if (cfg.project.corpus === 'real')
     throw new KwError('E_REAL_CORPUS_GATE', { reason: 'cli_not_wired' });

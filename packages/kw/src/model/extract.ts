@@ -176,9 +176,15 @@ export function createModelCandidateSource(
           user: extractUser(chunk),
           max_output_tokens: d.maxOutputTokens,
           call_id: `x-${sha256Hex(chunk.chunk_id).slice(0, 24)}`,
+          // 请求头 `file:` 带完整逻辑路径:出站扫描按路径口径处理它(组件熵 + 完整路径只跑自定义规则)
+          paths: [chunk.file],
         },
         { buildId: d.buildId, categories: [d.categoryOf(chunk.file)] },
       );
+      // 出站扫描命中 = 该块失败(计入既有失败阈值),不是预算 / 审批停机(§19.15 第 8 条)
+      // MUTATION-ANCHOR: M-S53-OUTBOUND-EXTRACT-MAP(改回按 budget_denied 记层 -> 一个块的扫描命中让整次构建停机退出码 4)
+      if (r.kind === 'denied' && r.layer === 'outbound_scan')
+        return { kind: 'failed', cause: 'outbound_scan' };
       if (r.kind === 'denied') {
         stats.denied.push(r.layer);
         return { kind: 'failed', cause: 'budget_denied' };

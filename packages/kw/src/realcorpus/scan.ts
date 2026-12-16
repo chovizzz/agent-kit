@@ -86,3 +86,24 @@ export function scanCorpus(
     ]);
   }
 }
+
+/**
+ * 逻辑路径(`<源 id>/<相对路径>`)的扫描器(给 `createSourceReader` 的 `pathScanner`):与 `scanCorpus` 对路径的口径一致——
+ * 内置规则与熵检测逐**组件**扫,自定义词与正则另对**完整路径**再扫一次;任一命中即返回命中(合并后的区间只作计数,不带内容)。
+ * 这样通过 G7 的白名单文件不会在 build 的路径扫描里被「整串熵」误拒(§19.15 第 3 条)。
+ */
+export function componentPathScanner(scan: ValidatedConfig['egress']['scan']): Scanner {
+  const scanner = realScanner(scan);
+  const full = createScanner({
+    ...scan,
+    builtin: false,
+    entropy: { ...scan.entropy, enabled: false },
+  });
+  return {
+    scan(path: string) {
+      // MUTATION-ANCHOR: M-S53-PATH-SCAN-COMPONENTS(整串扫路径 -> 真白名单里的长路径被熵规则误拒,build 静默少文件)
+      const parts = path.split('/').flatMap((c) => scanner.scan(c));
+      return [...parts, ...full.scan(path)];
+    },
+  };
+}

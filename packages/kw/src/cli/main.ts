@@ -9,12 +9,27 @@ import { canonicalJson } from '../util/hash.js';
 import { parseArgs } from './args.js';
 import type { Command } from './args.js';
 import { summaryOf, writeDeviationReport } from './deviation-report.js';
-import { approveAndConstruct, guardOf, sourceReaderOf, wirePipeline } from './compose.js';
+import {
+  approveAndConstruct,
+  approveForRealBuild,
+  guardOf,
+  sourceReaderOf,
+  wirePipeline,
+} from './compose.js';
+import type { RealCorpusPass } from '../realcorpus/gate.js';
+import {
+  outboundNoEntropyScannerOf,
+  outboundPathScannerOf,
+  outboundScannerOf,
+  sealedFsOf,
+  sealedSourceReaderOf,
+} from './real-build.js';
+import { assembleRealBuild } from './real-gate.js';
 import type { CliHost } from './host.js';
 import { cmdCorpusExport } from './corpus-export.js';
 import { cmdEvalJudge } from './eval-judge.js';
 import { cmdMcp } from './mcp.js';
-import { loadConfig, statusOf } from './status.js';
+import { loadConfig, readConfig, statusOf } from './status.js';
 
 /** `kw status` 在「配置有效而尚无已发布版本」时的退出码(§12.3)。 */
 export const EXIT_NO_RELEASE = 9;
@@ -30,19 +45,30 @@ function emit(host: CliHost, json: boolean, fields: Record<string, unknown>): vo
 }
 
 async function cmdBuild(
-  host: CliHost,
+  hostIn: CliHost,
   cfg: ValidatedConfig,
   c: Extract<Command, { cmd: 'build' }>,
   json: boolean,
+  /** 仅真语料:闸签发的通过物(只经 `assembleRealBuild` 的回调到达)。有它 = 审批范围取 `pass.purposes`、读封存字节、带出站扫描。 */
+  pass?: RealCorpusPass,
 ): Promise<number> {
+  // 真路径:整个构建(状态锁 / 账本 / 缓存 / 日志 / 快照 / 发布)的文件 I/O 都经封存覆盖层:根下只读、根外先过输出别名检查
+  // MUTATION-ANCHOR: M-S53-BUILD-IO-GUARDED(改回 hostIn -> data_dir/state 等子目录预置为指向语料根的链接时,构建写入落进语料根)
+  const host: CliHost =
+    pass === undefined ? hostIn : { ...hostIn, fs: sealedFsOf(hostIn.fs, pass) };
   // 步骤 1:审批核对先于适配器构造;失败即停(适配器工厂未被调用)
-  const approved = await approveAndConstruct(cfg, host);
+  const approved =
+    pass === undefined
+      ? await approveAndConstruct(cfg, host)
+      : approveForRealBuild(cfg, host, pass);
+  const readerOf = (dryRun: boolean): ReturnType<typeof sourceReaderOf> =>
+    pass === undefined ? sourceReaderOf(host, dryRun) : sealedSourceReaderOf(host, pass, dryRun);
   if (c.estimate) {
     const est = await estimateBuild({
       cfg,
       fs: host.fs,
       clock: host.clock,
-      source: sourceReaderOf(host, true),
+      source: readerOf(true),
       adapter: approved.adapter,
     });
     emit(host, json, {
@@ -74,10 +100,23 @@ async function cmdBuild(
           cfg,
           fs: host.fs,
           clock: host.clock,
-          source: sourceReaderOf(host, true),
+          source: readerOf(true),
           adapter: approved.adapter,
         }).catch(() => null);
-  const { deps, cacheStats } = wirePipeline(cfg, host, approved, buildId);
+  const { deps, cacheStats } = wirePipeline(
+    cfg,
+    host,
+    approved,
+    buildId,
+    pass === undefined
+      ? undefined
+      : {
+          source: readerOf(false),
+          outbound: outboundScannerOf(pass),
+          outboundPath: outboundPathScannerOf(pass),
+          outboundNoEntropy: outboundNoEntropyScannerOf(pass),
+        },
+  );
   let s;
   try {
     s = await runBuild(deps, c.rebuild !== undefined ? { rebuildSnapshotId: c.rebuild } : {});
@@ -136,8 +175,18 @@ export async function runCli(argv: readonly string[], host: CliHost): Promise<nu
         emit(host, p.json, { written: r.path });
         return 0;
       }
-      case 'build':
-        return await cmdBuild(host, await loadConfig(host, p.config), c, p.json);
+      case 'build': {
+        const { cfg, configPath } = await readConfig(host, p.config);
+        if (cfg.project.corpus !== 'real') return await cmdBuild(host, cfg, c, p.json);
+        // 真语料:`--estimate`(S5.2b)尚未接线,恒拒;真 build 必经闸(§19.15),通过物只在闸的回调里存在
+        if (c.estimate) throw new KwError('E_REAL_CORPUS_GATE', { reason: 'cli_not_wired' });
+        // `--rebuild` 复用历史 staged 快照,不经封存读取器,字节不受本次闸批准 -> 真路径恒拒(§19.15 第 7 条)
+        // MUTATION-ANCHOR: M-S53-REAL-NO-REBUILD(放行 --rebuild -> 历史快照的字节绕过本次闸的锁绑定)
+        if (c.rebuild !== undefined) throw new KwError('E_REAL_CORPUS_GATE', { reason: 'rebuild' });
+        return await assembleRealBuild(host, cfg, configPath, (pass) =>
+          cmdBuild(host, cfg, c, p.json, pass),
+        );
+      }
       case 'status': {
         const r = await statusOf(host, await loadConfig(host, p.config));
         emit(host, p.json, r.fields);

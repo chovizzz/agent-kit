@@ -17,6 +17,8 @@ type MNode = {
   data: Uint8Array;
   children: Map<string, MNode>;
   target: string;
+  /** 指向本节点的目录项个数(硬链接数)。 */
+  nlink: number;
 };
 
 type Resolved = { node: MNode; parent: MNode | null; name: string; real: string[] };
@@ -47,6 +49,7 @@ export class MemFs implements FsPort {
       data: new Uint8Array(0),
       children: new Map(),
       target: '',
+      nlink: 1,
     };
   }
 
@@ -98,6 +101,7 @@ export class MemFs implements FsPort {
       uid: n.uid,
       size: n.kind === 'file' ? n.data.length : 0,
       mtimeNs: n.mtime,
+      nlink: n.nlink,
     };
   }
 
@@ -125,6 +129,8 @@ export class MemFs implements FsPort {
     const dir = this.resolve('/' + parts.join('/'), true).node;
     const n = this.mk('file', mode, this.uid);
     n.data = typeof data === 'string' ? new TextEncoder().encode(data) : data.slice();
+    const old = dir.children.get(name);
+    if (old !== undefined) old.nlink--;
     dir.children.set(name, n);
   }
   symlink(target: string, p: string): void {
@@ -300,8 +306,10 @@ export class MemFs implements FsPort {
     const name = parts.pop() as string;
     const dstDir = this.resolve('/' + parts.join('/'), true).node;
     const existing = dstDir.children.get(name);
+    if (existing === src.node) return; // POSIX:源与目标是同一 inode(含自重命名)-> no-op,两个名字都保留,nlink 不变
     if (existing && existing.kind === 'dir' && existing.children.size > 0)
       throw new Error('ENOTEMPTY');
+    if (existing) existing.nlink--;
     src.parent.children.delete(src.name);
     dstDir.children.set(name, src.node);
   }
@@ -311,11 +319,13 @@ export class MemFs implements FsPort {
     const name = parts.pop() as string;
     const dstDir = this.resolve('/' + parts.join('/'), true).node;
     if (dstDir.children.has(name)) throw new FsExistsError(to);
+    src.nlink++;
     dstDir.children.set(name, src);
   }
   async unlink(p: string): Promise<void> {
     const r = this.resolve(p, false);
     if (r.node.kind === 'dir' || !r.parent) throw new Error('EISDIR');
+    r.node.nlink--;
     r.parent.children.delete(r.name);
   }
   async mkdir(p: string, mode: number): Promise<void> {

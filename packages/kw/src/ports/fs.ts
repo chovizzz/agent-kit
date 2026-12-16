@@ -19,6 +19,8 @@ export interface StatLite {
   readonly uid: number;
   readonly size: number;
   readonly mtimeNs: bigint;
+  /** 硬链接数(底层能报时填;封存层用它保守拒绝可能与语料对象共享 inode 的文件)。 */
+  readonly nlink?: number;
 }
 
 /** 对象身份(dev:ino)。 */

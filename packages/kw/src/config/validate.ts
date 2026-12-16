@@ -78,7 +78,8 @@ function strList(v: unknown, path: string, min = 0, max = Infinity): string[] {
 }
 
 // 与 /key|token|secret|password/i 等价;运行时拼装,避免源码里出现「键名词表 + 赋值」形态(A10 全量脱敏扫描)。
-const SECRET_NAME = new RegExp(['key', 'token', 'secret', 'password'].join('|'), 'i');
+export const SECRET_NAME_WORDS: readonly string[] = ['key', 'token', 'secret', 'password'];
+const SECRET_NAME = new RegExp(SECRET_NAME_WORDS.join('|'), 'i');
 /** 不是密钥的结构字段(名字里含 key 但值是列名 / 指针)。 */
 const SECRET_NAME_EXEMPT = new Set([
   'key_column',
@@ -327,7 +328,8 @@ function validateApproval(raw: unknown, i: number, now: Date): Approval {
   const missing = APPROVAL_FIELDS.filter((f) => o[f] === undefined).map((f) => `${p}.${f}`);
   if (missing.length > 0) half(missing);
   const purpose = asStr(o['purpose'], `${p}.purpose`) as Approval['purpose'];
-  if (!['extract', 'verify', 'curate', 'storage', 'export'].includes(purpose))
+  // MUTATION-ANCHOR: M-S53-ANSWER-APPROVAL-ENUM(去掉 'answer' -> 真语料 eval 的 answer 审批无法写入配置,G6 恒不过)
+  if (!['extract', 'verify', 'curate', 'storage', 'export', 'answer'].includes(purpose))
     bad(`${p}.purpose`, 'bad_enum');
   const endpoint = asStr(o['endpoint'], `${p}.endpoint`);
   // 审批绑定 = origin + base_path(KW2 裁定 9);userinfo / query / 歧义路径在这里就拒
