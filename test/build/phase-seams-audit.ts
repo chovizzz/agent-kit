@@ -73,6 +73,14 @@ function ownerOf(node: ts.Node): string {
   return '<top>';
 }
 
+/** 绑定名(含对象 / 数组解构里的每个名字) */
+function bindingNames(name: ts.BindingName): string[] {
+  if (ts.isIdentifier(name)) return [name.text];
+  const out: string[] = [];
+  for (const e of name.elements) if (!ts.isOmittedExpression(e)) out.push(...bindingNames(e.name));
+  return out;
+}
+
 /** 越过括号的外层节点(用来判断函数表达式是否被立即调用) */
 function unparenUp(n: ts.Node): ts.Node {
   let x = n;
@@ -214,10 +222,14 @@ function render(
 ): string {
   if (ts.isParenthesizedExpression(e)) {
     const inner = e.expression;
+    // 括号里的可选链不能去括号(`(a?.b).c` 与 `a?.b.c` 的短路边界不同)
+    const optionalChain = (inner.flags & ts.NodeFlags.OptionalChain) !== 0;
     if (
-      ts.isIdentifier(inner) ||
-      ts.isPropertyAccessExpression(inner) ||
-      ts.isElementAccessExpression(inner)
+      !optionalChain &&
+      (ts.isIdentifier(inner) ||
+        ts.isPropertyAccessExpression(inner) ||
+        ts.isElementAccessExpression(inner) ||
+        ts.isParenthesizedExpression(inner))
     ) {
       return render(inner, sf, ctx);
     }
@@ -321,7 +333,9 @@ function inTypePosition(n: ts.Node): boolean {
   const q = top.parent;
   return (
     (ts.isTypeQueryNode(q) && q.exprName === top) ||
-    (ts.isTypeReferenceNode(q) && q.typeName === top)
+    (ts.isTypeReferenceNode(q) && q.typeName === top) ||
+    // `export type { ns }` / `export { type ns }`:不产生运行时导出
+    (ts.isExportSpecifier(q) && (q.isTypeOnly || q.parent.parent.isTypeOnly))
   );
 }
 
@@ -347,6 +361,37 @@ function hasRestBinding(name: ts.BindingName): boolean {
 
 /** Promise 的转手方法:回调拿到(或返回的新 Promise 仍携带)整个命名空间 */
 const PROMISE_CARRIERS: ReadonlySet<string> = new Set(['then', 'catch', 'finally']);
+
+/** 标识符只是属性名 / 键(`o.ns`、`{ ns: 1 }`、`const { ns: x } = o`),不是同名局部的引用 */
+function isNameOnly(n: ts.Identifier): boolean {
+  const p = n.parent;
+  return (
+    (ts.isPropertyAccessExpression(p) && p.name === n) ||
+    (ts.isPropertyAssignment(p) && p.name === n) ||
+    (ts.isBindingElement(p) && p.propertyName === n)
+  );
+}
+
+/**
+ * 存档 Promise 标识符的转手用法:`p.then(cb)` / `p['then'](cb)`,或 `p.catch(h)` / `p.finally(h)` 的结果(可多级,可带括号)再被 `.then`。
+ * 单独的 `p.catch(h)`(结果没有再被转手)不算。
+ */
+function promiseCarrierUse(id: ts.Identifier): boolean {
+  let cur: ts.Node = id;
+  for (;;) {
+    let top = cur;
+    while (ts.isParenthesizedExpression(top.parent)) top = top.parent;
+    const a = top.parent;
+    if (!(ts.isPropertyAccessExpression(a) || ts.isElementAccessExpression(a))) return false;
+    if (a.expression !== top) return false;
+    const nm = ts.isPropertyAccessExpression(a) ? a.name.text : literalText(a.argumentExpression);
+    if (nm === undefined || !PROMISE_CARRIERS.has(nm)) return false;
+    if (nm === 'then') return true;
+    const call = a.parent;
+    if (!ts.isCallExpression(call) || call.expression !== a) return false;
+    cur = call;
+  }
+}
 
 /** 导出名里的通配记号:该模块经 `export *` / 命名空间 / 剩余解构带出了无法逐名列出的其余导出 */
 const ANY = '*';
@@ -630,8 +675,9 @@ export function entryUses(sources: Sources, entries: readonly string[]): EntryUs
     // 或引用了已被传染的局部变量(`const p = import(spec).then(cb); export { p }`),该局部就是「来源不可知值」,导出它 = 第一跳逸出
     const varInits: { name: string; init: ts.Expression }[] = [];
     visitAll(sf, (n) => {
-      if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.initializer !== undefined) {
-        varInits.push({ name: n.name.text, init: n.initializer });
+      if (ts.isVariableDeclaration(n) && n.initializer !== undefined) {
+        // 解构绑定的每个名字都继承初始化器的来源(`const { default: selected } = await import(spec); export { selected }`)
+        for (const name of bindingNames(n.name)) varInits.push({ name, init: n.initializer });
       }
     });
     const taintLocals = new Set<string>();
@@ -816,20 +862,9 @@ export function entryUses(sources: Sources, entries: readonly string[]): EntryUs
         escapes.push(`${rel}#namespace:exported-unknown`);
         return;
       }
-      // 来源不可知的 Promise 经 `.then` / `['then']` 转手:回调拿到整个命名空间(与来源可知时同一规则)
-      if (ts.isIdentifier(n) && promiseNs.has(n.text) && unknownNs.has(n.text)) {
-        const p = n.parent;
-        if (
-          (ts.isPropertyAccessExpression(p) && p.expression === n && p.name.text === 'then') ||
-          (ts.isElementAccessExpression(p) &&
-            p.expression === n &&
-            literalText(p.argumentExpression) === 'then')
-        ) {
-          escapes.push(`${rel}#namespace:promise-then:${n.text}`);
-          return;
-        }
-      }
-      if (ts.isIdentifier(n) && entryNs.has(n.text)) {
+      // 受审命名空间(入口模块)与来源不可知的命名空间走同一套值使用判定(`const ns = await import(spec); return ns` 与
+      // `const { [k]: f } = ns` 不因来源不可知而放行);属性名 / 键位置的同名标识符不是该局部的引用
+      if (ts.isIdentifier(n) && (entryNs.has(n.text) || unknownNs.has(n.text)) && !isNameOnly(n)) {
         const p = n.parent;
         const isDecl =
           (ts.isNamespaceImport(p) && p.name === n) ||
@@ -851,12 +886,8 @@ export function entryUses(sources: Sources, entries: readonly string[]): EntryUs
           escapes.push(`${rel}#namespace:escapes-as-value:${n.text}`);
           return;
         }
-        if (
-          accessed &&
-          promiseNs.has(n.text) &&
-          ((ts.isPropertyAccessExpression(p) && p.name.text === 'then') ||
-            (ts.isElementAccessExpression(p) && literalText(p.argumentExpression) === 'then'))
-        ) {
+        // 存档的 Promise:`.then` / `['then']`,或 `.catch` / `.finally` 的结果再被 `.then`(新 Promise 仍携带命名空间)
+        if (promiseNs.has(n.text) && promiseCarrierUse(n)) {
           escapes.push(`${rel}#namespace:promise-then:${n.text}`);
           return;
         }
@@ -975,8 +1006,16 @@ const chainTriggered = (operands: readonly ts.Expression[]): boolean =>
 
 /** 链的取值位置不得再被选择 / 运算(`cond ? 9 : chain`、`chain + 1`、`-chain`、`cond && chain`):结果不再只来自缺省链 */
 function badChainContext(root: ts.Node): ts.SyntaxKind | undefined {
+  // 越过括号与不改变运行值的 TS 包装(`as` / `satisfies` / `!`):`((d.phase ?? BUILT_PHASE) as number) + 1` 的外层仍是算术
   let c: ts.Node = root;
-  while (ts.isParenthesizedExpression(c.parent)) c = c.parent;
+  while (
+    ts.isParenthesizedExpression(c.parent) ||
+    ts.isAsExpression(c.parent) ||
+    ts.isSatisfiesExpression(c.parent) ||
+    ts.isNonNullExpression(c.parent)
+  ) {
+    c = c.parent;
+  }
   const par = c.parent;
   if (ts.isConditionalExpression(par) && par.condition !== c) return par.kind;
   if (ts.isPrefixUnaryExpression(par) || ts.isPostfixUnaryExpression(par)) return par.kind;

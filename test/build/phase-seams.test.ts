@@ -622,6 +622,50 @@ describe('M13-8 不可绕:入口函数引用与调用点(调用图断言)', () =
       ).escapes;
       expect(esc, code).toContain('src/rx-b.ts#namespace:exported-unknown');
     }
+    // 解构绑定继承来源不可知:取走的名字再导出同样第一跳报
+    for (const code of [
+      'const { default: selected } = await import(spec);\nexport { selected };\n',
+      'const { default: selected } = await import(spec);\nexport default selected;\n',
+      'const { a, b: [c] } = await import(spec);\nexport { c };\n',
+      'const { x } = await import(spec);\nconst y = x;\nexport { y as z };\n',
+    ]) {
+      const esc = entryUses(
+        plus('src/rx-b.ts', `const spec = pick();\n${code}`),
+        ENTRY_FNS,
+      ).escapes;
+      expect(esc, code).toContain('src/rx-b.ts#namespace:exported-unknown');
+    }
+    // 来源不可知的命名空间与来源可知的入口命名空间走同一套值使用判定
+    for (const code of [
+      'async function g() {\n  const ns = await import(spec);\n  return ns;\n}\n',
+      'const ns = await import(spec);\nuse(ns);\n',
+      'const ns = await import(spec);\nconst { [k]: f } = ns;\n',
+      'const ns = await import(spec);\nconst alias = ns;\n',
+    ]) {
+      const esc = entryUses(
+        plus('src/rx-b.ts', `const spec = pick();\n${code}`),
+        ENTRY_FNS,
+      ).escapes;
+      expect(esc, code).toContain('src/rx-b.ts#namespace:escapes-as-value:ns');
+    }
+    // 存档 Promise 经 catch / finally 转手后再 then(来源不可知与来源可知同一规则)
+    for (const [head, nm] of [
+      ['const pending = import(spec);\n', 'pending'],
+      ["const pending = import('./hint.js');\n", 'pending'],
+    ] as const) {
+      for (const use of [
+        'pending.finally(cleanup).then(({ ...rest }) => rest);\n',
+        "pending.catch(h)['then']((m) => m);\n",
+        '(pending.catch(h)).then((m) => m);\n',
+        'pending.catch(h).finally(g).then((m) => m);\n',
+      ]) {
+        const esc = entryUses(
+          plus('src/rx-b.ts', `const spec = pick();\n${head}${use}`),
+          ENTRY_FNS,
+        ).escapes;
+        expect(esc, head + use).toContain(`src/rx-b.ts#namespace:promise-then:${nm}`);
+      }
+    }
     // 内联的 then / catch / finally(不导出)与返回:来源不可知时与字面量来源同一规则,在导入点就报
     for (const code of [
       "void import(spec)['then'](({ ...rest }) => rest);\n",
@@ -658,8 +702,13 @@ describe('M13-8 不可绕:入口函数引用与调用点(调用图断言)', () =
       'export const f = async () => {\n  const m = await import(spec);\n  return m.x;\n};\n',
       // 只在本文件按点号取成员
       'const ns = await import(spec);\nexport const y = 1;\nns.other;\n',
-      // 存档 Promise 只 catch(没有回调拿到命名空间)
+      // 存档 Promise 只 catch / finally(结果没有再被转手,没有回调拿到命名空间)
       'const pending = import(spec);\npending.catch(() => 0);\n',
+      'const pending = import(spec);\npending.catch(h).finally(g);\n',
+      // 解构取走的名字不导出
+      'const { default: selected } = await import(spec);\nselected.go();\n',
+      // 类型导出不产生运行时值
+      'const ns = await import(spec);\nexport type { ns };\nexport { type ns as t };\n',
       // 字面量的无关模块照常 then
       "void import('./common.js').then((m) => m);\nexport const z = import('./common.js').then((m) => m);\n",
       // 导出里只是同名的属性名,不是被传染的局部
@@ -1109,6 +1158,26 @@ describe('M13-8 不可绕:缺省值封闭在 AST 上校验整条链 / 整个初�
     expect(dv('const phase = -(d.phase ?? BUILT_PHASE);\n')).toEqual([
       'src/dv.ts#d.phase ?? BUILT_PHASE [上下文:PrefixUnaryExpression]',
     ]);
+    // 类型包装(`as` / `satisfies` / `!`)不改变运行值,外层的算术 / 选择照样看得见
+    for (const wrapped of [
+      '((d.phase ?? BUILT_PHASE) as number) + 1',
+      '((d.phase ?? BUILT_PHASE) satisfies number) + 1',
+      '(d.phase ?? BUILT_PHASE)! + 1',
+      '((d.phase ?? BUILT_PHASE) as number) * 2',
+      'cond ? ((d.phase ?? BUILT_PHASE) as number) : 9',
+    ]) {
+      expect(dv(`const phase = ${wrapped};\n`).length, wrapped).toBe(1);
+    }
+    // 真实源码变体:登记不变,封闭规则拒绝
+    const w = mutated(
+      'src/rsi/assemble-worker.ts',
+      'const phase = d.phase ?? BUILT_PHASE;',
+      'const phase = ((d.phase ?? BUILT_PHASE) as number) + 1;',
+    );
+    expect(multisetDiff(defaultExprs(w), DEFAULT_KEYS)).toEqual({ missing: [], extra: [] });
+    expect(defaultViolations(w)).toEqual([
+      'src/rsi/assemble-worker.ts#d.phase ?? BUILT_PHASE [上下文:BinaryExpression]',
+    ]);
   });
   it('负例:缝声明的缺省值(参数 / 类属性 / 解构元素 / 改名解构)不是权威常量标识符 → 违规;`??=` / `||=` 写回同样', () => {
     for (const code of [
@@ -1162,6 +1231,9 @@ describe('M13-8 不可绕:调用点摘要与缺省值审计共用同一份静态
     '(opts.phase)',
     "(opts['phase'])",
     "((opts)['phase'])",
+    '((opts.phase))',
+    '((opts)).phase',
+    "(((opts))['phase'])",
   ];
   const callSite = (read: string): Sources =>
     mutated(
@@ -1209,6 +1281,8 @@ describe('M13-8 不可绕:调用点摘要与缺省值审计共用同一份静态
       ["opts['phase'] ?? 1", 1],
       ["opts['ph' + 'ase'] ?? BUILT_PHASE", 1],
       ["(opts['phase'] ?? BUILT_PHASE) + 1", 1],
+      // 括号里的可选链不去括号(短路边界不同):摘要保留原文,供值封闭报,缺省链本身形状合法
+      ['(opts?.q).phase ?? BUILT_PHASE', 0],
     ] as const) {
       const m = mutated(
         SITE,
