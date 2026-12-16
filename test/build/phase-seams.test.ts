@@ -614,6 +614,9 @@ describe('M13-8 不可绕:入口函数引用与调用点(调用图断言)', () =
       'export const b = (() => import(spec))();\n',
       'export const b = (async () => (await import(spec)))();\n',
       'export const b = import(spec).catch(h).then((m) => m);\n',
+      // 立即调用的函数外面再包类型擦除的包装(`!` / `as`)同样要看到函数体
+      'export const selected = ((async () => (await import(spec)).default)!)();\n',
+      'export const sel2 = ((() => import(spec)) as () => unknown)();\n',
       'export const { x } = await import(spec).then((m) => m);\n',
     ]) {
       const esc = entryUses(
@@ -634,6 +637,31 @@ describe('M13-8 不可绕:入口函数引用与调用点(调用图断言)', () =
         ENTRY_FNS,
       ).escapes;
       expect(esc, code).toContain('src/rx-b.ts#namespace:exported-unknown');
+    }
+    // 存档 Promise 的 `.catch` / `.finally` 派生绑定仍携带命名空间:再 `.then` / `await` 后当值用
+    for (const [head, use, label] of [
+      [
+        'const p = import(spec);\n',
+        'const q = p.catch(h);\nq.then(({ ...rest }) => rest);\n',
+        'promise-then:q',
+      ],
+      [
+        "const p = import('./hint.js');\n",
+        "const q = p.finally(g);\nq['then']((m) => m);\n",
+        'promise-then:q',
+      ],
+      ['const p = import(spec);\n', 'const m = await p.catch(h);\nuse(m);\n', 'escapes-as-value:m'],
+      [
+        "const p = import('./hint.js');\n",
+        'const m = await p.catch(h).finally(g);\nconst { [k]: f } = m;\n',
+        'escapes-as-value:m',
+      ],
+    ] as const) {
+      const esc = entryUses(
+        plus('src/rx-b.ts', `const spec = pick();\n${head}${use}`),
+        ENTRY_FNS,
+      ).escapes;
+      expect(esc, head + use).toContain(`src/rx-b.ts#namespace:${label}`);
     }
     // 来源不可知的命名空间与来源可知的入口命名空间走同一套值使用判定
     for (const code of [
@@ -707,12 +735,15 @@ describe('M13-8 不可绕:入口函数引用与调用点(调用图断言)', () =
       // 存档 Promise 只 catch / finally(结果没有再被转手,没有回调拿到命名空间)
       'const pending = import(spec);\npending.catch(() => 0);\n',
       'const pending = import(spec);\npending.catch(h).finally(g);\n',
+      'const p = import(spec);\nconst q = p.catch(h);\nq.catch(g);\n',
       // 解构取走的名字不导出
       'const { default: selected } = await import(spec);\nselected.go();\n',
       // 类型导出不产生运行时值
       'const ns = await import(spec);\nexport type { ns };\nexport { type ns as t };\n',
       // 字面量的无关模块照常 then
       "void import('./common.js').then((m) => m);\nexport const z = import('./common.js').then((m) => m);\n",
+      // 类型位置里引用被传染的局部不产生运行时导出值
+      'const ns = await import(spec);\nexport const absent = null as typeof ns | null;\nexport const cnt = 0 as (typeof ns extends unknown ? number : never);\n',
       // 导出里只是同名的属性名,不是被传染的局部
       'const ns = await import(spec);\nexport const o = { ns: 1 };\nexport const q = o.ns;\n',
     ]) {
@@ -1164,6 +1195,26 @@ describe('M13-8 不可绕:缺省值封闭在 AST 上校验整条链 / 整个初�
     expect(dv('const phase = -(d.phase ?? BUILT_PHASE);\n')).toEqual([
       'src/dv.ts#d.phase ?? BUILT_PHASE [上下文:PrefixUnaryExpression]',
     ]);
+    // 复合赋值是算术写回,只认普通 `=`
+    for (const code of [
+      'let p = 1;\np += d.phase ?? BUILT_PHASE;\n',
+      'let p = 1;\np -= d.phase ?? BUILT_PHASE;\n',
+      'let p = 1;\np |= d.phase ?? BUILT_PHASE;\n',
+    ]) {
+      expect(dv(code), code).toEqual([
+        'src/dv.ts#d.phase ?? BUILT_PHASE [上下文:BinaryExpression]',
+      ]);
+    }
+    expect(dv('let z;\nz = d.phase ?? BUILT_PHASE;\n')).toEqual([]);
+    const compound = mutated(
+      'src/rsi/auto/read/status-keys.ts',
+      'const phase = a.phase ?? BUILT_PHASE;',
+      'let phase = 2;\n  phase += a.phase ?? BUILT_PHASE;',
+    );
+    expect(multisetDiff(defaultExprs(compound), DEFAULT_KEYS)).toEqual({ missing: [], extra: [] });
+    expect(defaultViolations(compound, ENTRY_FNS)).toEqual([
+      'src/rsi/auto/read/status-keys.ts#a.phase ?? BUILT_PHASE [上下文:BinaryExpression]',
+    ]);
     // 取值位置不在白名单:条件位置、别的调用的实参、数组 / 展开、一元 / 算术
     for (const [bad, kind] of [
       ['(d.phase ?? BUILT_PHASE) ? 2 : 1', 'ConditionalExpression'],
@@ -1229,6 +1280,8 @@ describe('M13-8 不可绕:缺省值封闭在 AST 上校验整条链 / 整个初�
       'd.phase ??= 9;\n',
       'd.phase ||= BUILT_PHASE;\n',
       "d['phase'] ??= other;\n",
+      'd.phase ??= null;\n',
+      'd.wired ??= {};\n',
     ]) {
       expect(dv(code).length, code).toBeGreaterThan(0);
     }
@@ -1341,6 +1394,23 @@ describe('M13-8 不可绕:调用点摘要与缺省值审计共用同一份静态
       ),
     ).toEqual({ missing: [], extra: [] });
     expect(supplyViolations(uo.sites)).toEqual([]);
+  });
+  it('负例:位置缝实参是对象字面量(`resolveWiredGitPath({ has: () => true } as unknown as ReadonlySet<string>)`)→ 被摘要成 `{}` 也不放过:供值封闭按形参角色先判位置缝', () => {
+    const m = mutated(
+      'src/rsi/assemble-worker.ts',
+      'path: () => resolveWiredGitPath(),',
+      'path: () => resolveWiredGitPath({ has: () => true } as unknown as ReadonlySet<string>),',
+    );
+    const u = entryUses(m, ENTRY_FNS);
+    expect(
+      multisetDiff(
+        u.sites.map((s) => s.key),
+        SITE_KEYS,
+      ).extra,
+    ).toEqual(['src/rsi/assemble-worker.ts#resolveWiredGitPath({})']);
+    expect(supplyViolations(u.sites)).toEqual([
+      'src/rsi/assemble-worker.ts#resolveWiredGitPath({}): 位置实参 0 = {}',
+    ]);
   });
   it("负例:同一调用点的真改动不被规范化吞掉(`opts['phase'] ?? 1`、`opts['ph' + 'ase'] ?? BUILT_PHASE`、`(opts['phase'] ?? BUILT_PHASE) + 1`)→ 登记变化 + 供值 / 缺省封闭都报", () => {
     for (const [read, expectDefault] of [

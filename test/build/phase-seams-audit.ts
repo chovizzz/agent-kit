@@ -81,10 +81,17 @@ function bindingNames(name: ts.BindingName): string[] {
   return out;
 }
 
-/** 越过括号的外层节点(用来判断函数表达式是否被立即调用) */
+/** 越过括号与 `as` / `satisfies` / `!` 的外层节点(用来判断函数表达式是否被立即调用) */
 function unparenUp(n: ts.Node): ts.Node {
   let x = n;
-  while (ts.isParenthesizedExpression(x.parent)) x = x.parent;
+  while (
+    ts.isParenthesizedExpression(x.parent) ||
+    ts.isAsExpression(x.parent) ||
+    ts.isSatisfiesExpression(x.parent) ||
+    ts.isNonNullExpression(x.parent)
+  ) {
+    x = x.parent;
+  }
   return x;
 }
 
@@ -687,9 +694,56 @@ export function entryUses(sources: Sources, entries: readonly string[]): EntryUs
         for (const name of bindingNames(n.name)) varInits.push({ name, init: n.initializer });
       }
     });
+    // 存档 Promise 的 `.catch` / `.finally` 派生绑定仍携带命名空间:`const q = p.catch(h); q.then(cb)`;
+    // `const m = await p.catch(h)` 得到的是命名空间本身
+    const derivedFrom = (init: ts.Expression): { root: string; awaited: boolean } | undefined => {
+      let x = stripParens(init);
+      const awaited = ts.isAwaitExpression(x);
+      if (ts.isAwaitExpression(x)) x = stripParens(x.expression);
+      let hops = 0;
+      while (ts.isCallExpression(x)) {
+        const f = x.expression;
+        const nm = ts.isPropertyAccessExpression(f)
+          ? f.name.text
+          : ts.isElementAccessExpression(f)
+            ? literalText(f.argumentExpression)
+            : undefined;
+        if (
+          (nm !== 'catch' && nm !== 'finally') ||
+          !(ts.isPropertyAccessExpression(f) || ts.isElementAccessExpression(f))
+        ) {
+          return undefined;
+        }
+        x = stripParens(f.expression);
+        hops++;
+      }
+      return hops > 0 && ts.isIdentifier(x) ? { root: x.text, awaited } : undefined;
+    };
+    const grow = (set: Set<string>, name: string): boolean => {
+      if (set.has(name)) return false;
+      set.add(name);
+      return true;
+    };
+    for (let changed = true; changed;) {
+      changed = false;
+      for (const { name, init } of varInits) {
+        const d = derivedFrom(init);
+        if (d === undefined || !promiseNs.has(d.root)) continue;
+        changed = grow(namespaces, name) || changed;
+        if (!d.awaited) changed = grow(promiseNs, name) || changed;
+        if (unknownNs.has(d.root)) changed = grow(unknownNs, name) || changed;
+        const base = entryNs.get(d.root);
+        if (base !== undefined && !entryNs.has(name)) {
+          entryNs.set(name, base);
+          changed = true;
+        }
+      }
+    }
     const taintLocals = new Set<string>();
     const taints = (root: ts.Node): boolean => {
       const walk = (x: ts.Node): boolean => {
+        // 类型节点(`as typeof ns | null`、`satisfies T`)不产生运行时引用
+        if (ts.isTypeNode(x)) return false;
         if (
           ts.isCallExpression(x) &&
           x.expression.kind === ts.SyntaxKind.ImportKeyword &&
@@ -1044,7 +1098,6 @@ function badChainContext(root: ts.Node, entries: readonly string[]): ts.SyntaxKi
   }
   if (ts.isBinaryExpression(par)) {
     const k = par.operatorToken.kind;
-    const assign = k >= ts.SyntaxKind.FirstAssignment && k <= ts.SyntaxKind.LastAssignment;
     const compare =
       k === ts.SyntaxKind.EqualsEqualsToken ||
       k === ts.SyntaxKind.EqualsEqualsEqualsToken ||
@@ -1054,7 +1107,10 @@ function badChainContext(root: ts.Node, entries: readonly string[]): ts.SyntaxKi
       k === ts.SyntaxKind.LessThanEqualsToken ||
       k === ts.SyntaxKind.GreaterThanToken ||
       k === ts.SyntaxKind.GreaterThanEqualsToken;
-    return (assign && par.right === c) || compare ? undefined : par.kind;
+    // 赋值只认普通 `=`(`phase += chain` 是算术写回);比较不产生相位值
+    return (par.operatorToken.kind === ts.SyntaxKind.EqualsToken && par.right === c) || compare
+      ? undefined
+      : par.kind;
   }
   if (ts.isCallExpression(par) && par.arguments.some((a) => a === c)) {
     const callee = par.expression;
@@ -1106,7 +1162,7 @@ function collectDefaults(sources: Sources, entries: readonly string[]): DefaultS
         const key = `${rel}#${squash(n.getText(sf))}`;
         const ok =
           n.operatorToken.kind === ts.SyntaxKind.QuestionQuestionEqualsToken &&
-          isClosedRhs(n.right);
+          isConstDefault(unparen(n.right));
         out.push({ key, bad: ok ? undefined : key });
       } else if (
         (ts.isParameter(n) || ts.isPropertyDeclaration(n) || ts.isBindingElement(n)) &&
@@ -1339,7 +1395,10 @@ export function supplyViolations(sites: readonly Site[]): string[] {
   const bad: string[] = [];
   for (const s of sites) {
     s.args.forEach((a, i) => {
-      if (a.startsWith('{') && a.endsWith('}')) {
+      if (POSITIONAL_SEAM_ARGS[s.fn] === i) {
+        // 位置缝先判:对象字面量(含 `{ … } as T` 被摘要成 `{}`)不是合法的相位 / 能力集合供值
+        if (!CLOSED_SUPPLY.test(a)) bad.push(`${s.key}: 位置实参 ${i} = ${a}`);
+      } else if (a.startsWith('{') && a.endsWith('}')) {
         const inner = a.slice(1, -1).trim();
         if (inner === '') return;
         // 对象字面量摘要:`k: v, ...x, [c], k(shorthand), k(method)`;按 ', ' 切分,值里含逗号的一律视为不合格
@@ -1349,8 +1408,6 @@ export function supplyViolations(sites: readonly Site[]): string[] {
             bad.push(`${s.key}: 实参 ${i} 的 ${part}`);
           }
         }
-      } else if (POSITIONAL_SEAM_ARGS[s.fn] === i && !CLOSED_SUPPLY.test(a)) {
-        bad.push(`${s.key}: 位置实参 ${i} = ${a}`);
       }
     });
   }
