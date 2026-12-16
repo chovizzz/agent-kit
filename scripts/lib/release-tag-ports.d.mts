@@ -27,7 +27,7 @@ export interface ExecResult {
 export type Exec = (
   cmd: string,
   args: readonly string[],
-  opts: { cwd: string; env: Record<string, string>; timeoutMs?: number },
+  opts: { cwd: string; env: Record<string, string>; timeoutMs?: number; input?: string },
 ) => ExecResult;
 
 export function scrubEnv(parentEnv: unknown): Record<string, string>;

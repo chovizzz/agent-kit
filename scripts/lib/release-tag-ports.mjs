@@ -41,6 +41,7 @@ export function defaultExec(cmd, args, opts) {
     shell: false,
     timeout: opts.timeoutMs ?? 3_600_000,
     maxBuffer: 64 * 1024 * 1024,
+    ...(typeof opts.input === 'string' ? { input: opts.input } : {}),
   });
   return {
     status: r.status,
@@ -212,6 +213,40 @@ export function createGitPort({
     must(git('update-ref', '--no-deref', '-d', ref), `git update-ref -d ${ref}`);
     if (refState(ref) !== 'absent') throw new Error(`私有 ref ${ref} 删除未生效`);
   };
+  /**
+   * 条件删除一个本地 ref:只有它**不是符号 ref**且当前值恰为 `old` 才删,且删除本身不解引用。
+   * ①先 `symbolic-ref --quiet`:是符号 ref(退出 0)或读不出(退出非 1 / 有 stderr)即抛,绝不动它指向的目标;
+   * ②再用 `update-ref --no-deref --stdin` 事务(start / delete <ref> <old> / prepare / commit)原子核对旧值并删除,
+   *   `--no-deref` 保证即使 ①②之间 ref 被换成符号 ref,被删的也只是该 ref 自身而不是它指向的 tag;
+   * ③删后必须「明确不存在」,否则抛。
+   */
+  const deleteRefIfIs = (ref, old) => {
+    if (!HEX40.test(old) || /[\u0000-\u0020\u007f]/.test(ref)) {
+      throw new Error('条件删除 ref:参数格式异常');
+    }
+    const sym = git('symbolic-ref', '--quiet', ref);
+    if (ok(sym)) throw new Error(`ref ${ref} 是符号 ref:拒绝删除`);
+    if (
+      sym.status !== 1 ||
+      sym.signal !== null ||
+      sym.error !== undefined ||
+      sym.stderr.trim() !== ''
+    ) {
+      throw new Error(
+        `无法确认 ref ${ref} 不是符号 ref:${first(sym.stderr) || sym.error || `exit ${sym.status}`}`,
+      );
+    }
+    must(
+      exec('git', ['update-ref', '--no-deref', '--stdin'], {
+        cwd: repoRoot,
+        env,
+        timeoutMs: 120_000,
+        input: `start\ndelete ${ref} ${old}\nprepare\ncommit\n`,
+      }),
+      `git update-ref -d ${ref}`,
+    );
+    if (refState(ref) !== 'absent') throw new Error(`ref ${ref} 删除未生效`);
+  };
   return {
     resolveCommit(rev) {
       const r = git('rev-parse', '--verify', '--quiet', `${rev}^{commit}`);
@@ -235,7 +270,19 @@ export function createGitPort({
       const ref = `refs/release-tag/main-${randomUUID()}`;
       let tip;
       try {
-        must(git('fetch', '--no-tags', url, `+refs/heads/main:${ref}`), 'git fetch main');
+        // 只带显式私有 refspec;`--no-prune --no-prune-tags`(命令行优先于 fetch.prune / fetch.pruneTags / remote.<n>.prune*,
+        // 覆盖全部配置作用域)保证这次 fetch 不会增删本地任何 tag / 分支。`--no-prune-tags` 需 git >= 2.17
+        must(
+          git(
+            'fetch',
+            '--no-tags',
+            '--no-prune',
+            '--no-prune-tags',
+            url,
+            `+refs/heads/main:${ref}`,
+          ),
+          'git fetch main',
+        );
         tip = must(
           git('rev-parse', '--verify', `${ref}^{commit}`),
           'git rev-parse fetched main',
@@ -265,8 +312,13 @@ export function createGitPort({
       const peeled = ok(pr) ? pr.stdout.trim() : '';
       if (!HEX40.test(id) || peeled !== sha) {
         // ref 在创建与读取之间被换掉:只在仍是刚读到的对象时才删,然后拒绝
-        git('update-ref', '-d', `refs/tags/${tag}`, id);
-        throw new Error('刚创建的 tag 没有指向待打提交(ref 被并发改动?)');
+        let cleanup = '';
+        try {
+          deleteRefIfIs(`refs/tags/${tag}`, id);
+        } catch (e) {
+          cleanup = `;清理也失败:${errText(e)}`;
+        }
+        throw new Error(`刚创建的 tag 没有指向待打提交(ref 被并发改动?)${cleanup}`);
       }
       return id;
     },
@@ -311,7 +363,7 @@ export function createGitPort({
       }
     },
     deleteLocalTag(tag, objectId) {
-      must(git('update-ref', '-d', `refs/tags/${tag}`, objectId), 'git update-ref -d');
+      deleteRefIfIs(`refs/tags/${tag}`, objectId);
     },
   };
 }

@@ -1004,6 +1004,119 @@ describe('M13-8 release-tag:真实 git 端口(临时仓库 + 临时 bare 远端)
     p.deleteLocalTag('v9.3.0', id);
     expect(p.tagExists('v9.3.0')).toBe(false);
   });
+  it('isAncestorOfMain:用户配置 fetch.prune / fetch.pruneTags = true 时,祖先检查不得导入或删除任何本地 tag(refs/tags 前后逐字节相同)', async () => {
+    const w = await mkWorld();
+    // 远端有本地没有的 tag;本地有远端没有的 tag
+    git(w.repo, 'tag', 'v8.0.0');
+    git(w.repo, 'push', '-q', 'origin', 'refs/tags/v8.0.0');
+    git(w.repo, 'tag', '-d', 'v8.0.0');
+    git(w.repo, 'tag', 'v8.0.1-local-only');
+    git(w.repo, 'config', 'fetch.prune', 'true');
+    git(w.repo, 'config', 'fetch.pruneTags', 'true');
+    git(w.repo, 'config', 'remote.origin.prune', 'true');
+    git(w.repo, 'config', 'remote.origin.pruneTags', 'true');
+    const snap = (): string =>
+      git(w.repo, 'for-each-ref', '--format=%(objectname) %(refname)', 'refs/tags', 'refs/heads');
+    const before = snap();
+    expect(before).toContain('refs/tags/v8.0.1-local-only');
+    expect(before).not.toContain('refs/tags/v8.0.0');
+    const p = portsFor(w.repo);
+    expect(p.isAncestorOfMain(w.first)).toBe(true);
+    expect(snap()).toBe(before);
+    // 经 releaseTag 的 dry-run 路径(同一个端口方法)也不动 refs
+    const dry = await releaseTag({
+      tag: 'v8.1.0',
+      sha: w.first,
+      dryRun: true,
+      ports: {
+        git: p,
+        worktree: { add: () => '/x', remove: () => undefined },
+        gate: { run: () => ({ stage: 'passed', headSha: w.first }) },
+        acceptance: {
+          fetchAcceptance: () => ({ sha: w.first, result: 'PASS', scope: 'full', job: 'j' }),
+        },
+      },
+    });
+    expect(dry.ok).toBe(true);
+    expect(snap()).toBe(before);
+    expect(git(w.repo, 'for-each-ref', 'refs/release-tag')).toBe('');
+  });
+  it('fetch 的 argv 带 --no-prune 与 --no-prune-tags,且只有一个显式私有 refspec', async () => {
+    const w = await mkWorld();
+    const argv: string[][] = [];
+    const exec: Exec = (cmd, args, o) => (argv.push([...args]), defaultExec(cmd, args, o));
+    const p = createGitPort({ repoRoot: w.repo, env: genv(), sign: false, exec });
+    expect(p.isAncestorOfMain(w.first)).toBe(true);
+    const f = argv.find((a) => a[0] === 'fetch');
+    expect(f).toBeDefined();
+    expect(f).toEqual(expect.arrayContaining(['--no-tags', '--no-prune', '--no-prune-tags']));
+    expect(f?.filter((x) => x.includes(':refs/release-tag/'))).toHaveLength(1);
+  });
+  it('deleteLocalTag:ref 在读出 oid 后被换成指向另一个同 oid tag 的符号 ref → 抛,被指向的 tag 保留', async () => {
+    const w = await mkWorld();
+    const p = portsFor(w.repo);
+    const id = p.createTag('v9.3.1', w.first);
+    // 另一个同 oid 的 tag(轻量 tag 指向同一个 tag 对象)
+    git(w.repo, 'update-ref', 'refs/tags/v9.3.1-other', id);
+    git(w.repo, 'symbolic-ref', '-m', 'swap', 'refs/tags/v9.3.1', 'refs/tags/v9.3.1-other');
+    expect(() => p.deleteLocalTag('v9.3.1', id)).toThrow(/符号 ref/);
+    expect(git(w.repo, 'rev-parse', 'refs/tags/v9.3.1-other')).toBe(id);
+    expect(git(w.repo, 'symbolic-ref', 'refs/tags/v9.3.1')).toBe('refs/tags/v9.3.1-other');
+  });
+  it('deleteLocalTag:检查之后、事务之前 ref 被换成符号 ref(竞态)→ 事务 --no-deref,被指向的 tag 仍保留', async () => {
+    const w = await mkWorld();
+    const real = portsFor(w.repo);
+    const id = real.createTag('v9.3.2', w.first);
+    git(w.repo, 'update-ref', 'refs/tags/v9.3.2-other', id);
+    let swapped = false;
+    const exec: Exec = (cmd, args, o) => {
+      if (args[0] === 'update-ref' && args.includes('--stdin') && !swapped) {
+        swapped = true;
+        git(w.repo, 'update-ref', '-d', '--no-deref', 'refs/tags/v9.3.2');
+        git(w.repo, 'symbolic-ref', 'refs/tags/v9.3.2', 'refs/tags/v9.3.2-other');
+      }
+      return defaultExec(cmd, args, o);
+    };
+    const p = createGitPort({ repoRoot: w.repo, env: genv(), sign: false, exec });
+    try {
+      p.deleteLocalTag('v9.3.2', id);
+    } catch {
+      /* 拒绝或删掉符号 ref 自身都可接受;关键是不碰目标 */
+    }
+    expect(swapped).toBe(true);
+    expect(git(w.repo, 'rev-parse', 'refs/tags/v9.3.2-other')).toBe(id);
+  });
+  it('核心 + 真实端口:推送失败后回滚时同名 ref 已是符号 ref → TAG_ROLLBACK_FAILED(不报回滚成功),被指向的 tag 保留', async () => {
+    const w = await mkWorld();
+    let other = '';
+    const exec: Exec = (cmd, args, o) => {
+      if (args[0] === 'push') {
+        // 推送失败的同时,本地 ref 被换成指向另一个同 oid tag 的符号 ref
+        const id = git(w.repo, 'rev-parse', 'refs/tags/v9.3.3');
+        other = id;
+        git(w.repo, 'update-ref', 'refs/tags/v9.3.3-other', id);
+        git(w.repo, 'update-ref', '-d', '--no-deref', 'refs/tags/v9.3.3');
+        git(w.repo, 'symbolic-ref', 'refs/tags/v9.3.3', 'refs/tags/v9.3.3-other');
+        return { status: 1, signal: null, stdout: '', stderr: 'rejected', error: undefined };
+      }
+      return defaultExec(cmd, args, o);
+    };
+    const p = createGitPort({ repoRoot: w.repo, env: genv(), sign: false, exec });
+    const r = await releaseTag({
+      tag: 'v9.3.3',
+      sha: w.first,
+      ports: {
+        git: p,
+        worktree: { add: () => '/x', remove: () => undefined },
+        gate: { run: () => ({ stage: 'passed', headSha: w.first }) },
+        acceptance: {
+          fetchAcceptance: () => ({ sha: w.first, result: 'PASS', scope: 'full', job: 'j' }),
+        },
+      },
+    });
+    expect(r.code).toBe('TAG_ROLLBACK_FAILED');
+    expect(git(w.repo, 'rev-parse', 'refs/tags/v9.3.3-other')).toBe(other);
+  });
   it('isAncestorOfMain:替换对象(refs/replace)改写主干父链也不能把非主干提交伪装成祖先;私有 fetch ref 用完即删', async () => {
     const w = await mkWorld();
     const second = await commit(w.repo, 'b.txt', 'two\n');
