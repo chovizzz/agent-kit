@@ -64,7 +64,7 @@ const MAX_RETRY_AFTER_MS = 60_000;
 
 const TAGGED_KEYS = ['call_id', 'max_output_tokens', 'purpose', 'send'];
 
-/** 带来源请求入口快照:自有键恰为四个、全是数据属性(getter 不执行)、标量合法;任一不符 -> null(拒,不抛)。 */
+/** 带来源请求入口快照:自有键恰为四个、全是**可枚举**数据属性(getter 不执行)、标量合法;任一不符 -> null(拒,不抛)。 */
 function snapshotTagged(r: object): TaggedModelRequest | null {
   try {
     const keys = Reflect.ownKeys(r);
@@ -72,7 +72,8 @@ function snapshotTagged(r: object): TaggedModelRequest | null {
     const v: Record<string, unknown> = {};
     for (const k of TAGGED_KEYS) {
       const d = Object.getOwnPropertyDescriptor(r, k);
-      if (d === undefined || !('value' in d)) return null;
+      // MUTATION-ANCHOR: M-S53B3-TAGGED-ENUMERABLE(必填键不要求可枚举 -> 不可枚举的必填键绕过「自有可枚举数据属性」入口口径)
+      if (d === undefined || !('value' in d) || d.enumerable !== true) return null;
       v[k] = d.value;
     }
     if (keys.some((k) => typeof k !== 'string' || !TAGGED_KEYS.includes(k))) return null;

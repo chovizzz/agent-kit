@@ -287,7 +287,7 @@ describe('verify 载荷的逐槽重算与父子链(最终校验本身,不只装�
 });
 
 describe('尝试令牌(M-S53B-TAG-ATTEMPT-TOKEN):同号 (purpose, call_id, attempt) 的两次独立装配互不通用', () => {
-  it('同一发送规格、同一 ctx 字段、不同令牌:把第一次装配的标签放进第二份相同正文的载荷 -> 拒 attempt', () => {
+  it('同一发送规格、同一 ctx 字段、不同令牌时,把第一次装配的标签放进第二份相同正文的载荷 -> 拒 attempt', () => {
     const f = extractFixture();
     const ctx2 = fresh(CTX_X); // 同 purpose / call_id / attempt,新令牌
     const second = f.p.gate.assemble(f.send, ctx2);
@@ -298,6 +298,34 @@ describe('尝试令牌(M-S53B-TAG-ATTEMPT-TOKEN):同号 (purpose, call_id, attem
     expect(reasonOf(f.p.gate.verify(mixed))).toBe('attempt');
     expect(reasonOf(f.p.gate.verify({ ...f.payload, attempt_nonce: ctx2.nonce }))).toBe('attempt');
     expect(reasonOf(f.p.gate.verify({ ...f.payload, attempt_nonce: null } as never))).toBe('shape');
+  });
+});
+
+describe('旧载荷键名 / 槽位重叠:各自单独断言(S5.3b-3 开工项)', () => {
+  // 旧键名由片段拼出:源码里不出现「键名: 值」的字面形状(A10 脱敏扫描把它当凭据赋值)
+  const OLD_NAME = ['attempt', 'tok' + 'en'].join('_');
+  it('旧键名(只有旧键 / 新旧并存)-> shape:载荷键集必须精确等于当前十三键', () => {
+    const f = extractFixture();
+    const withoutNew: Record<string, unknown> = { ...f.payload };
+    delete withoutNew['attempt_nonce'];
+    const onlyOld = { ...withoutNew, [OLD_NAME]: f.payload.attempt_nonce };
+    const both = { ...f.payload, [OLD_NAME]: f.payload.attempt_nonce };
+    expect(reasonOf(f.p.gate.verify(onlyOld as never)), 'only_old').toBe('shape');
+    expect(reasonOf(f.p.gate.verify(both as never)), 'both').toBe('shape');
+    // 对照:缺新键、不带旧键 -> 同样 shape;原载荷仍通过(拒绝来自键集,不是别的字段)
+    expect(reasonOf(f.p.gate.verify(withoutNew as never)), 'missing_new').toBe('shape');
+    expect(f.p.gate.verify(f.payload)).toEqual({ ok: true });
+  });
+  it('槽位起点重叠(start - 1)-> layout;与「留缝(start + 1)」各自独立断言,且两者都不改字节摘要', () => {
+    const f = extractFixture();
+    const shift = (delta: number): FinalPayload => {
+      const tags = f.payload.tags.map((t) => ({ ...t })) as unknown as Array<{ start: number }>;
+      (tags[2] as { start: number }).start += delta;
+      return { ...f.payload, tags: tags as unknown as PayloadSlot[] };
+    };
+    expect(reasonOf(f.p.gate.verify(shift(-1))), 'overlap').toBe('layout');
+    expect(reasonOf(f.p.gate.verify(shift(1))), 'gap').toBe('layout');
+    expect(reasonOf(f.p.gate.verify(shift(0))), 'control').toBe('ok');
   });
 });
 

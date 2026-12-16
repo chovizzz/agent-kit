@@ -639,6 +639,13 @@ export async function validateConfig(text: string, deps: ValidateDeps): Promise<
       curate: asStr(mm['curate'], 'model.models.curate'),
     };
   } else if (mo['account'] !== undefined) bad('model.account', 'not_for_adapter');
+  // KW5 S5.3b-3a:可选键 `model.models.answer`(只增;旧配置不含它,读出结果逐字段不变)。
+  // 它对所有适配器都按形状校验(评测的 fake / 回放路径也要用);旧读取端对 `model.models` 里的未知键不报错(本函数从不对 `models` 做 noUnknown),
+  // 所以旧读取端读新配置同样成功、只是忽略它。缺省**不推断**(不回退到 verify):评测配置缺它由 `requireAnswerModel` 拒。
+  let answer_model: string | undefined;
+  const modelsRaw = mo['models'];
+  if (isObj(modelsRaw) && modelsRaw['answer'] !== undefined)
+    answer_model = asStr(modelsRaw['answer'], 'model.models.answer');
   // KW5 S5.0:model.protocol 只对 gateway 有意义;缺省不出现(= chat_completions),不静默回退
   let protocol: 'chat_completions' | 'responses' | undefined;
   if (mo['protocol'] !== undefined) {
@@ -912,6 +919,7 @@ export async function validateConfig(text: string, deps: ValidateDeps): Promise<
       ...(account !== undefined ? { account } : {}),
       ...(protocol !== undefined ? { protocol } : {}),
       ...(models ? { models } : {}),
+      ...(answer_model !== undefined ? { answer_model } : {}),
       ...(cli ? { cli } : {}),
       params: { temperature, max_output_tokens },
       timeout_ms,
