@@ -8,6 +8,11 @@ import type { TaggedModelRequest } from './provenance.js';
 export type Purpose = 'extract' | 'verify' | 'curate' | 'storage' | 'export' | 'answer';
 export type Destination = { adapter: string; endpoint: string; account: string };
 export type ModelPurpose = 'extract' | 'verify' | 'curate';
+/**
+ * 管线可见的用途 = 账本用途 + `answer`(S5.3b-3b)。`answer` **不是** `ModelPurpose`:主账本的 `purposes` 封闭集合与 `model.models` 三键都不变;
+ * 答题请求只经带来源的发送规格进入管线、只走答题账本(`answerBudget`),真适配器对它一律拒(`answer_not_supported`)。
+ */
+export type PipelinePurpose = ModelPurpose | 'answer';
 
 export type Usage =
   { kind: 'exact'; input_tokens: number; output_tokens: number } | { kind: 'unknown' };
@@ -68,7 +73,7 @@ export interface ApprovalGate extends ApprovalSigner {
 }
 
 export type ModelRequest = {
-  purpose: ModelPurpose;
+  purpose: PipelinePurpose;
   system: string;
   user: string;
   max_output_tokens: number;
@@ -102,7 +107,10 @@ export interface ModelAdapter {
 }
 
 /** 调用方只给「未授权请求」:auth 与 voucher 由 Pipeline 内部签出,类型上构造不出。 */
-export type UnauthorizedModelRequest = Omit<ModelRequest, 'auth' | 'voucher'>;
+export type UnauthorizedModelRequest = Omit<ModelRequest, 'auth' | 'voucher' | 'purpose'> & {
+  /** 裸请求(夹具 / fake 路径)只能是三个账本用途;`answer` 只能以带来源的发送规格进入管线。 */
+  purpose: ModelPurpose;
+};
 
 export type DenyLayer =
   | 'approval'

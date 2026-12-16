@@ -49,6 +49,10 @@ export function createHttpModelAdapter(d: HttpModelAdapterDeps): ModelAdapter {
   const timeout: ModelResult = { kind: 'retryable', cause: 'timeout', usage: UNKNOWN };
 
   const send = async (req: ModelRequest, signal: AbortSignal): Promise<ModelResult> => {
+    // 真适配器对 `answer` 用途恒拒(S5.3b-3b:评测答题只许 fake / 回放适配器;real 路径不新增任何可达的真调用)。
+    // 比较在取模型名、编码与读密钥之前,零 IO
+    // MUTATION-ANCHOR: M-S53B3B-ADAPTER-NO-ANSWER(放行 answer -> 真适配器可被评测答题请求驱动)
+    if (req.purpose === 'answer') return protocolError('answer_not_supported');
     const wire = d.codec.encode(req, {
       model: d.models[req.purpose],
       temperature: d.temperature,

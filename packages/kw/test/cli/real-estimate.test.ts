@@ -230,11 +230,11 @@ describe('拒绝路径:先于任何不必要的读取', () => {
       expectInert(w);
     }
   });
-  it('eval 命令仍是占位(not_implemented_in_block_1),不碰配置与 env', async () => {
+  it('eval 命令缺评测旗标被拒 eval_args_missing 不再是占位 不碰配置与 env', async () => {
     const w = await estimateWorld({ protectedPresent: true });
     const r = await w.run(['eval', '--config', CONFIG_PATH]);
     expect(r.code).toBe(3);
-    expect(r.err).toContain('not_implemented_in_block_1');
+    expect(r.err).toContain('eval_args_missing');
     expect(w.envLog.gets).toEqual([]);
     expectInert(w);
   });

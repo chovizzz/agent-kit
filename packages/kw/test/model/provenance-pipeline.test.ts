@@ -280,11 +280,14 @@ describe('同一份冻结载荷(M-S53B-PAYLOAD-SINGLE)', () => {
       provenance: p.gate,
     });
     const good = taggedOf(p);
+    // 计数式 getter:返回**合法值**。若入口读了它,请求本会通过;拒绝且计数为 0 才证明「getter 不执行」而不是「值不合法」
+    let getterReads = 0;
     const withGetter = { ...good };
     Object.defineProperty(withGetter, 'call_id', {
       enumerable: true,
       get() {
-        throw new Error('getter must not run');
+        getterReads++;
+        return 'x-1';
       },
     });
     const withSymbol = { ...good, [Symbol('x')]: 1 };
@@ -302,10 +305,39 @@ describe('同一份冻结载荷(M-S53B-PAYLOAD-SINGLE)', () => {
       { ...good, send: null },
       { ...good, purpose: 'curate' },
     ];
-    for (const b of bad) {
-      expect(await e.callTagged(b as never)).toEqual({ kind: 'denied', layer: 'provenance' });
+    for (const [i, b] of bad.entries()) {
+      expect(await e.callTagged(b as never), `bad[${i}]`).toEqual({
+        kind: 'denied',
+        layer: 'provenance',
+      });
     }
+    expect(getterReads).toBe(0);
     zeroEffects(e);
+  });
+  it('四个必填键各自必须是**可枚举**的自有数据属性:值合法但不可枚举 -> 拒(M-S53B3-TAGGED-ENUMERABLE),对照:可枚举时同值通过', async () => {
+    const p = newProvenance();
+    const e = makeModelEnv({
+      script: scriptOf({ ok: { text: OK_TEXT } }),
+      budget: BUDGET,
+      provenance: p.gate,
+    });
+    for (const k of ['call_id', 'max_output_tokens', 'purpose', 'send'] as const) {
+      const good = taggedOf(p);
+      const hiddenKey: Record<string, unknown> = { ...good };
+      Object.defineProperty(hiddenKey, k, {
+        value: good[k],
+        enumerable: false,
+        writable: true,
+        configurable: true,
+      });
+      expect(await e.callTagged(hiddenKey as never), k).toEqual({
+        kind: 'denied',
+        layer: 'provenance',
+      });
+      zeroEffects(e);
+    }
+    // 正向对照:同一组值全部可枚举 -> 通过(证明上面的拒绝来自「不可枚举」,不是别的字段)
+    expect((await e.callTagged(taggedOf(p))).kind).toBe('ok');
   });
   it('重试:每次尝试重新装配并重新校验,新标签不复用;适配器两次收到的字节相同', async () => {
     const p = newProvenance();
@@ -511,11 +543,14 @@ describe('同一份载荷贯穿扫描 / 授权 / 发送(M-S53B-PAYLOAD-SINGLE)',
     expect(mk(ok)).not.toBeNull();
     const own = (k: string, value: unknown, base: object): object =>
       Object.defineProperty({ ...base }, k, { value, enumerable: true });
+    // 计数式 getter:返回合法引文;拒绝 + 计数 0 = 没执行它
+    let getterReads = 0;
     const getter = { ...ok };
     Object.defineProperty(getter, 'quote', {
       enumerable: true,
       get() {
-        throw new Error('getter must not run');
+        getterReads++;
+        return ok.quote;
       },
     });
     const bad = [
@@ -535,6 +570,7 @@ describe('同一份载荷贯穿扫描 / 授权 / 发送(M-S53B-PAYLOAD-SINGLE)',
     ];
     // 断言消息只用下标:序列化 b 会自己触发 getter
     for (const [i, b] of bad.entries()) expect(mk(b), `bad[${i}]`).toBeNull();
+    expect(getterReads).toBe(0);
   });
   it('异常代理 / 抛错的属性访问:拒而不抛', async () => {
     const p = newProvenance();

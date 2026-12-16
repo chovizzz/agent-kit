@@ -33,7 +33,8 @@ describe('来源标签依赖闸', () => {
     const users = files
       .filter((f) => /\bcreateProvenance\b/.test(f.text) && f.rel !== 'model/provenance.ts')
       .map((f) => f.rel);
-    expect(users).toEqual(['cli/real-build.ts']);
+    // S5.3b-3b:`kw eval` 的夹具 + fake 路径是第二个组合根装配处(只在 cli/ 下,real 路径不经它:见 eval-answer-deps 的 real 不可达断言)
+    expect(users.sort()).toEqual(['cli/eval-run.ts', 'cli/real-build.ts']);
   });
   it('负例:引 realcorpus / adapters / budget 会被上面的白名单正则拒', () => {
     for (const bad of [

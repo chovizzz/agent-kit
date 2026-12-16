@@ -12,8 +12,9 @@ import type { ValidatedConfig } from '../config/types.js';
 import { SECRET_NAME_WORDS } from '../config/validate.js';
 import { JUDGE_PROMPT_VERSION } from '../model/judge.js';
 import { KwError } from '../ports/errors.js';
+import type { EvalPaths } from '../realcorpus/eval-lock.js';
 import { assembleAfterGate } from '../realcorpus/gate.js';
-import type { RealCorpusPass } from '../realcorpus/gate.js';
+import type { RealCorpusGateInput, RealCorpusPass } from '../realcorpus/gate.js';
 import { denyAllBudgetPort } from '../realcorpus/budget.js';
 import type { BudgetPort } from '../realcorpus/budget.js';
 import { readRealPins } from '../realcorpus/pins.js';
@@ -76,10 +77,42 @@ async function qualityInputsOf(
  * 过闸后才调用 `build(pass)`;闸任一步失败 -> 抛出闸的错误,`build` 未被调用。
  * 顺序:带外摘要(缺 / 形状错立即拒)→ 端点 → 判定质量输入 → `assertRealCorpusGate`。
  */
-export async function assembleRealBuild<T>(
+export function assembleRealBuild<T>(
   host: CliHost,
   cfg: ValidatedConfig,
   configPath: string,
+  build: (pass: RealCorpusPass) => T | Promise<T>,
+): Promise<T> {
+  return assembleReal('build', host, cfg, configPath, {}, build);
+}
+
+/**
+ * `kw eval` 的真语料分支(S5.3b-3b):与真 build **同一道闸**(kind `eval`:另含题集锁 v2 与评测预算),同一个恒拒额度端口、同一个恒假凭据检查。
+ * 生产里最迟停在 `E_REAL_BUDGET_UNCONFIRMED{port_not_wired}`;`build(pass)` 回调在生产接线下不可达(调用方传入的回调也只能抛错)。
+ */
+export function assembleRealEval<T>(
+  host: CliHost,
+  cfg: ValidatedConfig,
+  configPath: string,
+  i: { paths: EvalPaths; evalMaxTokens: number },
+  build: (pass: RealCorpusPass) => T | Promise<T>,
+): Promise<T> {
+  return assembleReal(
+    'eval',
+    host,
+    cfg,
+    configPath,
+    { eval: i.paths, evalBudgetTokens: i.evalMaxTokens },
+    build,
+  );
+}
+
+async function assembleReal<T>(
+  kind: 'build' | 'eval',
+  host: CliHost,
+  cfg: ValidatedConfig,
+  configPath: string,
+  extra: Pick<RealCorpusGateInput, 'eval' | 'evalBudgetTokens'>,
   build: (pass: RealCorpusPass) => T | Promise<T>,
 ): Promise<T> {
   // 读任何环境变量之前先核变量名:端点变量只许 kw 自有命名空间 `KW_*_ENDPOINT`(§19.15 第 6 条:该命名空间不放凭据),
@@ -115,7 +148,8 @@ export async function assembleRealBuild<T>(
   // MUTATION-ANCHOR: M-S53-CLI-GATE-REQUIRED(绕过 assembleAfterGate 直接装配 -> real 语料不经闸)
   return assembleAfterGate(
     {
-      kind: 'build',
+      kind,
+      ...extra,
       cfg,
       configPath,
       fs: host.fs,
