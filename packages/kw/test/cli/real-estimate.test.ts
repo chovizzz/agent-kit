@@ -3,6 +3,7 @@ import { assertEstimateEnvKeys, estimateRealCorpus } from '../../src/cli/real-es
 import type { EstimateEnv } from '../../src/cli/real-estimate.js';
 import { readOnlyFsOf } from '../../src/fs/read-only.js';
 import { KwError } from '../../src/ports/errors.js';
+import { FsNotFoundError } from '../../src/ports/fs.js';
 import { OUT, TOOL_REPO } from '../corpus/env.js';
 import { chainText, RESERVE } from '../helpers/ledger-chain.js';
 import {
@@ -120,6 +121,19 @@ describe('成功路径:合法的真配置、不提供 grant / 验收 / 预算 / 
     expect(r.code).toBe(0);
     expect([...w.envLog.gets].sort()).toEqual(['KW_CONFIG', 'KW_REAL_PIN_LOCK']);
     expect(w.envLog.violations).toEqual([]);
+  });
+  it('引导例外:省略 --config 时 KW_CONFIG 先于配置被读取;配置若把密钥 / 端点变量声明成 KW_CONFIG -> aliases_key,且不再读 pin(只读过 KW_CONFIG 这一个名字)', async () => {
+    const w = await estimateWorld({
+      allowEnv: ['KW_CONFIG'],
+      envExtra: { KW_CONFIG: CONFIG_PATH },
+      yaml: { keyEnv: 'KW_CONFIG' },
+    });
+    const r = await w.run(['build', '--estimate', '--json']);
+    expect(r.code).toBe(2);
+    expect(r.err).toContain('aliases_key');
+    expect(w.envLog.gets).toEqual(['KW_CONFIG']);
+    expect(w.envLog.violations).toEqual([]);
+    expect(opensUnderRoot(w)).toBe(0);
   });
   it('上限超出 -> 退出码 4,输出仍打印(over 三项都真)', async () => {
     const w = await estimateWorld({ yaml: { call: 1, build: 1, daily: 1 } });
@@ -257,6 +271,24 @@ describe('路径形态矩阵:配置路径(F / LL / PL / R)', () => {
     expect(r.code).toBe(0);
     expectInert(w);
   });
+  it('附加列(缺失):配置文件不存在 -> E_CONFIG{not_found}(退出码 2),不读任何 env,零读语料', async () => {
+    const w = await estimateWorld();
+    const r = await w.run(['build', '--estimate', '--config', `${CTL}/absent.yaml`, '--json']);
+    expect(r.code).toBe(2);
+    expect(r.err).toContain('not_found');
+    expect(w.envLog.gets).toEqual([]);
+    expect(opensUnderRoot(w)).toBe(0);
+  });
+  it('CS:data_dir 是语料根的大小写别名 -> root_location{overlap}(G3 折叠比较,退出码 3);不读语料字节', async () => {
+    const w = await estimateWorld({ yaml: { dataDir: `${OUT}/CORPUS` } });
+    const r = await w.run();
+    // 配置层的重叠规则(E_PATH_OVERLAP)或 G3 的折叠比较(root_location)任一先拒;都不得读语料
+    expect(r.code).not.toBe(0);
+    expect(r.err).toMatch(/root_location|E_PATH_OVERLAP/);
+    expect(r.out).toBe('');
+    expect(opensUnderRoot(w)).toBe(0);
+    expectInert(w);
+  });
   it('R(对照 A):相对 --config 按 cwd 解析后与绝对路径结果逐字节相同', async () => {
     const a = await estimateWorld();
     const ra = await a.run();
@@ -331,6 +363,76 @@ describe('路径形态矩阵:data_dir/ledger/usage.jsonl 与每一级父目录',
       expectInert(w);
     },
   );
+  it('已见到常规文件、读取时它在同一路径下被删 -> ledger_changed(退出码 4,stdout 空);不当作空账本', async () => {
+    const w = await estimateWorld({
+      before: (op, path) => {
+        if (op === 'open' && path === LEDGER_FILE) w.mem.removeTree(LEDGER_FILE);
+      },
+    });
+    w.mem.writeFile(LEDGER_FILE, heavy(1000));
+    const r = await w.run();
+    expect(r.code).toBe(4);
+    expect(r.err).toBe('error: E_LEDGER_CORRUPT {"reason":"ledger_changed"}\n');
+    expect(r.out).toBe('');
+  });
+  it.each([
+    ['受控记录路径与账本相同', LEDGER_FILE, (_w: World) => undefined],
+    [
+      '受控记录经父目录别名指向账本',
+      `${DATA_DIR}/ledger-alias/usage.jsonl`,
+      (w: World) => w.mem.symlink(`${DATA_DIR}/ledger`, `${DATA_DIR}/ledger-alias`),
+    ],
+  ])(
+    '%s -> ledger_path(退出码 4);账本文件从未被打开(估算永不读取受控记录)',
+    async (_n, grantPath, extra) => {
+      const w = await estimateWorld({ yaml: { grantPath } });
+      w.mem.writeFile(LEDGER_FILE, heavy(1000));
+      extra(w);
+      const r = await w.run();
+      expect(r.code).toBe(4);
+      expect(r.err).toBe('error: E_LEDGER_CORRUPT {"reason":"ledger_path"}\n');
+      expect(r.out).toBe('');
+      expect(w.fsLog.filter((o) => o.op === 'open' && o.path === LEDGER_FILE)).toEqual([]);
+      expectInert(w);
+    },
+  );
+  it('data_dir/ledger 是常规文件(叶子的父路径不是目录)-> ledger_unreadable(退出码 4,stdout 空);不按「账本尚未建立」算 0', async () => {
+    const w = await estimateWorld();
+    w.mem.mkdirp(DATA_DIR);
+    w.mem.writeFile(`${DATA_DIR}/ledger`, 'x');
+    const r = await w.run();
+    expect(r.code).toBe(4);
+    expect(r.err).toMatch(/^error: E_LEDGER_CORRUPT \{"reason":"ledger_(unreadable|path)"\}\n$/);
+    expect(r.out).toBe('');
+    expectInert(w);
+  });
+  it('生产 fs 语义(ENOTDIR 与 ENOENT 同报「不存在」):data_dir/ledger 是常规文件时,叶子 lstat 报不存在 -> 仍是 ledger_unreadable,不算 0(M-S53B-EST-LEDGER-DIR)', async () => {
+    const w = await estimateWorld({
+      before: (op, path) => {
+        if (op === 'lstat' && path === LEDGER_FILE) throw new FsNotFoundError(path);
+      },
+    });
+    w.mem.mkdirp(DATA_DIR);
+    w.mem.writeFile(`${DATA_DIR}/ledger`, 'x');
+    const r = await w.run();
+    expect(r.code).toBe(4);
+    expect(r.err).toBe('error: E_LEDGER_CORRUPT {"reason":"ledger_unreadable"}\n');
+    expect(r.out).toBe('');
+  });
+  it('叶子 lstat 抛出「不存在」之外的错误(权限 / I/O)-> E_LEDGER_CORRUPT(退出码 4,stdout 空),不按缺失算 0', async () => {
+    const w = await estimateWorld({
+      before: (op, path) => {
+        if (op === 'lstat' && path === LEDGER_FILE && armed) throw new Error('EACCES');
+      },
+    });
+    let armed = false;
+    w.mem.mkdirp(`${DATA_DIR}/ledger`);
+    armed = true;
+    const r = await w.run();
+    expect(r.code).toBe(4);
+    expect(code(r.err)).toBe('E_LEDGER_CORRUPT');
+    expect(r.out).toBe('');
+  });
   it('账本内容损坏(不是规范行)-> E_LEDGER_CORRUPT(退出码 4);不打印 over', async () => {
     const w = await estimateWorld();
     w.mem.writeFile(LEDGER_FILE, 'not json\n');
@@ -405,6 +507,23 @@ describe('入口能力:EstimateEnv 精确键集、只读 fs', () => {
     }
     const { lockPin: _drop, ...missing } = env;
     expect(await refusal(() => assertEstimateEnvKeys(missing))).toBe('E_INTERNAL:estimate_env');
+    expect(w.fsLog).toEqual([]);
+  });
+  it('额外能力不止出现在可枚举字符串键:不可枚举键 / symbol 键 / 继承来的方法 都在任何读取之前拒', async () => {
+    const { w, env } = await envOf();
+    const hidden = Object.defineProperty({ ...env }, 'host', { value: {}, enumerable: false });
+    const sym = { ...env, [Symbol('cap')]: () => 1 };
+    const inherited = Object.assign(Object.create({ adapterFactory: () => 1 }) as object, env);
+    for (const [n, bad] of [
+      ['不可枚举', hidden],
+      ['symbol', sym],
+      ['继承', inherited],
+    ] as const) {
+      expect(await refusal(() => assertEstimateEnvKeys(bad)), n).toBe('E_INTERNAL:estimate_env');
+      expect(await refusal(estimateRealCorpus(bad as EstimateEnv, w.s.cfg, CONFIG_PATH)), n).toBe(
+        'E_INTERNAL:estimate_env',
+      );
+    }
     expect(w.fsLog).toEqual([]);
   });
   it('核心入口再包一层只读:即便调用方传进来的 fs 带写方法,估算全程零写类调用', async () => {

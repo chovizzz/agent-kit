@@ -50,6 +50,46 @@ describe('assertRealEstimateGate:通过', () => {
     await assertRealEstimateGate(input(s, log));
     for (const p of PROTECTED_FILES) expect(log.filter((o) => o.path === p)).toEqual([]);
   });
+  it.each([
+    'owner_grant',
+    'acceptance_record',
+    'budget_confirmation',
+    'judge_quality_report',
+  ] as const)(
+    '负(角色碰撞,M-S53B-EST-ROLE-CLASH):%s 的路径指向语料根下的白名单文件 -> control_in_root{part:%s};语料根下零 open(不被当语料读取)',
+    async (role) => {
+      const s = await scenario();
+      const blocks = s.cfg.egress.real_corpus as unknown as Record<string, { path: string }>;
+      (blocks[role] as { path: string }).path = `${OUT}/corpus/README.md`;
+      const log: FsOp[] = [];
+      expect(await outcome(assertRealEstimateGate(input(s, log)))).toEqual({
+        code: 'E_REAL_CORPUS_GATE',
+        detail: { reason: 'control_in_root', part: role },
+      });
+      expect(log.filter((o) => (o.path ?? '').startsWith(`${OUT}/corpus`))).toEqual([]);
+    },
+  );
+  it.each([
+    'owner_grant',
+    'acceptance_record',
+    'budget_confirmation',
+    'judge_quality_report',
+  ] as const)(
+    '负(角色碰撞):%s 的路径与语料锁 / 锁摘要副本同目录或同路径 -> control_in_root;导出目录下零 open',
+    async (role) => {
+      for (const target of [`${OUT}/REALCORPUS.lock.json`, `${OUT}/REALCORPUS.lock.sha256`]) {
+        const s = await scenario();
+        const blocks = s.cfg.egress.real_corpus as unknown as Record<string, { path: string }>;
+        (blocks[role] as { path: string }).path = target;
+        const log: FsOp[] = [];
+        expect(await outcome(assertRealEstimateGate(input(s, log)))).toEqual({
+          code: 'E_REAL_CORPUS_GATE',
+          detail: { reason: 'control_in_root', part: role },
+        });
+        expect(log.filter((o) => (o.path ?? '').startsWith(OUT))).toEqual([]);
+      }
+    },
+  );
   it('G6 不在估算闸里:allow_categories 不是 [锁的类别]、没有任何审批也通过(完整闸才核)', async () => {
     const s = await scenario();
     s.cfg.egress.allow_categories = ['other'];
@@ -226,5 +266,19 @@ describe('assertRealEstimateGate:G8 位置检查(配置路径;只做位置,不�
     );
     // G2 的按路径读取、`verifyExportDir` 的读取、G8 的复核读取(M-S53B-EST-LOCATION:去掉 G8 即只剩 2 次)
     expect(lockOpens.length).toBe(3);
+  });
+  it('负(摘要绑定,M-S53B-EST-LOCATION):G8 重开锁前把它换成另一份根外常规文件 -> control_changed{part:lock};先前读到的字节与「位置已证明」的字节必须是同一份', async () => {
+    const s = await scenario();
+    const lock = `${OUT}/REALCORPUS.lock.json`;
+    let opens = 0;
+    const fs = recordFs(s.mem, [], (op, path) => {
+      if (op === 'open' && path === lock && ++opens === 3)
+        s.mem.overwrite(lock, '{"swapped":true}\n');
+    });
+    expect(await outcome(assertRealEstimateGate(input(s, null, { fs })))).toEqual({
+      code: 'E_REAL_CORPUS_GATE',
+      detail: { reason: 'control_changed', part: 'lock' },
+    });
+    expect(opens).toBe(3);
   });
 });

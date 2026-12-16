@@ -13,18 +13,32 @@ const BANNED_MODULES =
   /^(adapters\/(http-adapter|http-transport|transport|cli-runner|claude-cli|fake|registry|dispatch|cli-audit)|cli\/(compose|real-gate|eval-judge|status|main|mcp|bin|host)|model\/pipeline|pipeline\/pipeline|fs\/node-fs|fs\/recording-fs)\.ts$/;
 const BANNED_BARE =
   /^(node:)?(fs|fs\/promises|net|http|https|http2|dns|dns\/promises|tls|dgram|child_process|worker_threads|cluster|vm)$/;
+/** 闭包里允许出现的外部(非相对)模块:白名单,未列出的一律违规(其传递依赖不受检查,不放行)。 */
+const ALLOWED_EXTERNAL: ReadonlySet<string> = new Set(['node:crypto']);
+/**
+ * 能力引用(按标识符出现,而不是调用形态:`const f = fetch`、`const { env } = process` 同样命中)与无法静态解析的加载。
+ * 闭包内这些标识符零出现(注释已剥);出现即违规。
+ */
 const BANNED_USE = [
-  /\bfetch\s*\(/,
-  /\bprocess\.(env|argv)\b/,
+  /\bfetch\b/,
+  /\bprocess\b/,
+  /\bglobalThis\b/,
   /\bchild_process\b/,
   /\bXMLHttpRequest\b/,
+  /\bWebSocket\b/,
+  /\brequire\s*\(/,
+  /\bimport\s*\(\s*[^'"\s]/,
 ];
 
 const stripComments = (s: string): string =>
   s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
-/** 运行时 import:先擦除整条类型专用的 import / export-from,再取模块说明符。 */
+/** 运行时 import:**先去注释**(否则 `// import type` 行会让类型擦除正则跨行吞掉下一行的真实 import),再擦除类型专用的 import / export-from,再取模块说明符。 */
 function runtimeImportsOf(text: string): string[] {
-  const noTypes = text.replace(/\b(?:import|export)\s+type\b[^;]*?from\s*['"][^'"]+['"]/g, '');
+  const noTypes = stripComments(text).replace(
+    // 类型专用语句的「子句」只可能含标识符 / 空白 / 逗号 / 花括号 / 星号;含 `=` 的 `export type X = …` 不是 from 语句,不得被吞并
+    /\b(?:import|export)\s+type\s+(?!from\b)[\w$\s,{}*]*?\bfrom\s*['"][^'"]+['"]/g,
+    '',
+  );
   return importsOf(noTypes);
 }
 
@@ -48,7 +62,8 @@ function closureOf(files: ReadonlyMap<string, string>, entry: string): Closure {
     for (const re of BANNED_USE) if (re.test(code)) violations.push(`${rel}: 使用 ${re.source}`);
     for (const spec of runtimeImportsOf(text)) {
       if (!spec.startsWith('.')) {
-        if (BANNED_BARE.test(spec)) violations.push(`${rel}: import ${spec}`);
+        if (BANNED_BARE.test(spec) || !ALLOWED_EXTERNAL.has(spec))
+          violations.push(`${rel}: import ${spec}`);
         continue;
       }
       stack.push(posix.normalize(posix.join(posix.dirname(rel), spec)).replace(/\.js$/, '.ts'));
@@ -123,6 +138,49 @@ describe('依赖闸检查器本身(负例:违规样本必须被发现;类型专�
       ].join('\n'),
     });
     expect(closureOf(m, 'cli/a.ts').violations).toEqual([]);
+  });
+  it('`// import type` 注释行紧邻真实 import:真实 import 不被类型擦除吞掉(跨行吞并的回归);白名单外的外部包 -> 发现', () => {
+    const m = g({
+      'cli/a.ts': [
+        "// import type { T } from './nothing.js';",
+        "import { createHttpModelAdapter } from '../adapters/http-adapter.js';",
+      ].join('\n'),
+      'adapters/http-adapter.ts': 'export const createHttpModelAdapter = 1;',
+    });
+    expect(closureOf(m, 'cli/a.ts').violations.length).toBeGreaterThan(0);
+    expect(
+      closureOf(g({ 'cli/a.ts': "import x from 'left-pad';" }), 'cli/a.ts').violations.length,
+    ).toBeGreaterThan(0);
+  });
+  it('`export type X = …` 不带分号、紧跟真实 import:不被类型擦除跨语句吞并;间接 fetch / process 引用、非字面量动态 import -> 发现', () => {
+    const m = g({
+      'cli/a.ts': [
+        'export type Local = string',
+        "import { createHttpModelAdapter } from '../adapters/http-adapter.js'",
+      ].join('\n'),
+      'adapters/http-adapter.ts': 'export const createHttpModelAdapter = 1;',
+    });
+    expect(closureOf(m, 'cli/a.ts').violations.length).toBeGreaterThan(0);
+    for (const body of [
+      'const f = fetch; export const g = f;',
+      'const { env } = process; export const e = env;',
+      'export const l = (n: string) => import(n);',
+      "export const r = require('x');",
+      'export const t = globalThis;',
+    ])
+      expect(
+        closureOf(g({ 'cli/a.ts': body }), 'cli/a.ts').violations.length,
+        body,
+      ).toBeGreaterThan(0);
+  });
+  it("`import type from './x.js'`(默认绑定名恰为 type)是运行时边,不被当作类型导入擦除;真正的 `import type { T }` 仍不计边", () => {
+    const m = g({
+      'cli/a.ts': "import type from '../adapters/http-adapter.js';",
+      'adapters/http-adapter.ts': 'export default 1;',
+    });
+    expect(closureOf(m, 'cli/a.ts').violations.length).toBeGreaterThan(0);
+    const ok = g({ 'cli/a.ts': "import type { T } from '../adapters/http-adapter.js';" });
+    expect(closureOf(ok, 'cli/a.ts').violations).toEqual([]);
   });
   it('无法解析的相对 import(模块缺失)也报违规(fail-closed,不当作空闭包)', () => {
     expect(
