@@ -688,7 +688,7 @@ describe('M13-8 发布前门禁:探针入口 = package.json 声明的 bin.agent-
       declare(f, 'dist/not-there.js');
     });
     expect(g.code).toBe(1);
-    expect(codes(g)).toContain('REL_SMOKE');
+    expect(codes(g)).toEqual(['REL_SMOKE']);
     for (const k of [m.v, m.s, m.l, old.v, old.s, old.l]) expect(await exists(k)).toBe(false);
   });
 

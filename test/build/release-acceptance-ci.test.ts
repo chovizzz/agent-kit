@@ -237,8 +237,9 @@ describe('取数口:判定规则的负例(MUTATION-ANCHOR:放宽 release-accepta
       { checks: checksBody([goodSc(), goodCheck(), { ...goodCheck(), conclusion: 'failure' }]) },
     ],
     [
-      'total_count 与条数不符(分页截断)',
-      { checks: JSON.stringify({ total_count: 150, check_runs: [goodCheck()] }) },
+      // 两个必需作业都在列表里:拒绝只可能来自 total_count 校验(原先只有 verify,缺 supply-chain 也会拒)
+      'total_count 与条数不符(分页截断,verify 与 supply-chain 都在)',
+      { checks: JSON.stringify({ total_count: 150, check_runs: [goodCheck(), goodSc()] }) },
     ],
     [
       'runs 的 total_count 与条数不符',
