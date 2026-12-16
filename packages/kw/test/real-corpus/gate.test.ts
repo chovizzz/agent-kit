@@ -15,7 +15,7 @@ import type { KwErrorCode } from '../../src/ports/errors.js';
 import { canonicalJson, sha256Hex, utf8 } from '../../src/util/hash.js';
 import { standardEntries } from '../corpus/repo-fake.js';
 import { OUT } from '../corpus/env.js';
-import { CTL, outcome, scenario, sha } from './env.js';
+import { CONFIG_PATH, CTL, outcome, scenario, sha } from './env.js';
 import type { Scenario } from './env.js';
 
 /** §19.2 G1–G10:每个闸一个负例 + 正例 + 顺序(属性)+ 零连接(工厂计数)。全部合成值。 */
@@ -534,6 +534,93 @@ describe('入口一次性捕获 kind(签发物与端口请求不受事后改写�
   });
 });
 
+/** 包装 MemFs:第一次 open(即 G1 读授权文件)时执行 `onFirstOpen`,并记录此后所有 open 的路径。 */
+function spyFs(s: Scenario, onFirstOpen: () => void): { fs: FsPort; opened: string[] } {
+  const opened: string[] = [];
+  let first = true;
+  const fs = new Proxy(s.mem as FsPort, {
+    get(t, k) {
+      const v = (t as unknown as Record<string | symbol, unknown>)[k];
+      if (k !== 'open' || typeof v !== 'function') return v;
+      return (p: string, ...rest: unknown[]): Promise<number> => {
+        opened.push(p);
+        const r = (v as (...a: unknown[]) => Promise<number>).call(t, p, ...rest);
+        if (first) {
+          first = false;
+          onFirstOpen();
+        }
+        return r;
+      };
+    },
+  });
+  return { fs, opened };
+}
+
+describe('入口一次性捕获全部受控路径与配置(M-RC-ENTRY-SNAPSHOT)', () => {
+  it.each(['budget_confirmation', 'judge_quality_report'] as const)(
+    '%s 原路径在根内:读授权文件之后把配置路径改成根外同字节副本 -> 仍按原路径判 control_in_root,工厂零调用',
+    async (role) => {
+      const s = await scenario();
+      const rc = s.cfg.egress.real_corpus!;
+      const outside = rc[role].path;
+      // 原路径在根内(字面;位置检查先于读取,文件不必存在),根外副本就是原夹具里的文件
+      rc[role].path = `${OUT}/corpus/${role}.json`;
+      const inside = rc[role].path;
+      const spy = spyFs(s, () => {
+        rc[role].path = outside;
+      });
+      let factories = 0;
+      const o = await outcome(
+        assembleAfterGate(s.input('build', { fs: spy.fs }), () => ++factories),
+      );
+      expect(o).toMatchObject({
+        code: 'E_REAL_CORPUS_GATE',
+        detail: { reason: 'control_in_root', part: role },
+      });
+      expect(factories).toBe(0);
+      expect(s.calls.budget).toHaveLength(0);
+      expect(s.calls.credential).toBe(0);
+      expect(spy.opened).not.toContain(inside);
+      expect(spy.opened).not.toContain(outside);
+    },
+  );
+  it('读授权文件之后整体改写配置里的受控路径 / 语料根 / 锁路径:闸仍只用入口值,通过物不引用新值,新路径从未被打开', async () => {
+    const s = await scenario();
+    const rc = s.cfg.egress.real_corpus!;
+    const rootBefore = s.cfg.sources[0]!.root;
+    const bogus = (n: string): string => `${CTL}/never/${n}.json`;
+    const spy = spyFs(s, () => {
+      rc.owner_grant.path = bogus('grant');
+      rc.acceptance_record.path = bogus('acceptance');
+      rc.budget_confirmation.path = bogus('budget');
+      rc.judge_quality_report.path = bogus('quality');
+      rc.lock.path = `${CTL}/never/REALCORPUS.lock.json`;
+      s.cfg.sources[0]!.root = '/elsewhere/corpus';
+    });
+    const pass = await assertRealCorpusGate(s.input('build', { fs: spy.fs }));
+    expect(isRealCorpusPass(pass)).toBe(true);
+    expect(pass.corpus.source.root).toBe(rootBefore);
+    expect(spy.opened.filter((p) => p.includes('/never/') || p.startsWith('/elsewhere'))).toEqual(
+      [],
+    );
+  });
+  it('configPath 入参在等待期间被改写成根外路径:仍按入口值(根内)判 control_in_root{config}', async () => {
+    const s = await scenario();
+    const inp = s.input('build', { configPath: `${OUT}/corpus/kw.yaml` });
+    const spy = spyFs(s, () => {
+      inp.configPath = CONFIG_PATH;
+    });
+    inp.fs = spy.fs;
+    let factories = 0;
+    const o = await outcome(assembleAfterGate(inp, () => ++factories));
+    expect(o).toMatchObject({
+      code: 'E_REAL_CORPUS_GATE',
+      detail: { reason: 'control_in_root', part: 'config' },
+    });
+    expect(factories).toBe(0);
+  });
+});
+
 describe('签发物里的语料来源与字节是快照', () => {
   it('凭据回调期间改写配置里的 source root:签发物里的 root 仍是核过的值,且冻结', async () => {
     const s = await scenario();
@@ -689,18 +776,22 @@ describe('G9:预算(记录绑定 + 额度端口;S5.2c 前生产接线恒拒)', (
   it('端口拒(例如运行计划变化 / 额度已被占用)-> 向上抛,不签发通过物', async () => {
     const s = await scenario();
     s.budgetPort = {
-      approve: () =>
-        Promise.reject(
+      approve: (req) => {
+        s.calls.budget.push(req);
+        return Promise.reject(
           Object.assign(new Error('E_REAL_BUDGET_UNCONFIRMED'), {
             code: 'E_REAL_BUDGET_UNCONFIRMED',
             detail: { part: 'plan_changed' },
           }),
-        ),
+        );
+      },
     };
     expect(await outcome(s.run('build'))).toMatchObject({
       code: 'E_REAL_BUDGET_UNCONFIRMED',
       detail: { part: 'plan_changed' },
     });
+    // 端口拒绝:端口恰被调用一次(本地校验失败的拒绝则应为零,见 gate-eval.test.ts)
+    expect(s.calls.budget).toHaveLength(1);
     expect(s.calls.credential).toBe(0);
   });
   it('额度身份只由 plan + grant 决定:改 by / on(复制确认文件改日期)得到同一额度身份', async () => {

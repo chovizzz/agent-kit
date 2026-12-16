@@ -255,7 +255,7 @@ describe('RELEASE.json:读 1/2/3;未知版本 fail-closed;v1 与 v2 等价', () 
 });
 
 describe('发布 / Reader:v1 已发布物可读,下一次发布写 v3', () => {
-  it('以 v1 为 current:Reader 可 open / readPage;随后发布 v2(previous 为 v1)成功,current 指向 v2', async () => {
+  it('以 v1 为 current:Reader 可 open / readPage;随后发布 v3(previous 为 v1)成功,current 指向新发布物', async () => {
     const e = makePubEnv();
     const p = e.proc();
     const first = await e.req(1, 0, { contract: 1 });

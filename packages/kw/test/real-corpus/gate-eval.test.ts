@@ -36,10 +36,11 @@ const expectCode = async (
   const o = await outcome(assembleAfterGate(s.input('eval', extra), () => ++factories));
   expect(o.code, JSON.stringify(o.detail)).toBe(code);
   expect(o.detail).toMatchObject(detail);
-  // 拒绝前零副作用:工厂、凭据检查为 0;预算端口只有在预算类拒绝时才可能被触及
+  // 拒绝前零副作用:工厂、凭据检查、额度端口全为 0。本文件的拒绝都是本地校验失败(缺值 / 不等 / 形状),
+  // 额度端口拒绝(approve 被调用后拒)在 gate.test.ts 的端口用例里单独断言「调用恰好一次」
   expect(factories).toBe(0);
   expect(s.calls.credential).toBe(0);
-  if (code !== 'E_REAL_BUDGET_UNCONFIRMED') expect(s.calls.budget).toHaveLength(0);
+  expect(s.calls.budget).toHaveLength(0);
 };
 
 describe('G8 输入', () => {
@@ -78,9 +79,18 @@ describe('G8 题集锁 v2', () => {
     const s = await evalScenario({ provenance: 'draft' });
     await expectCode(s, 'E_EVAL_FREEZE', { reason: 'questions_unconfirmed' });
   });
-  it('语料锁摘要与已验证的不符 -> corpus_lock_mismatch;锁里写 v1 -> questions_unconfirmed', async () => {
+  it('语料锁摘要与已验证的不符 -> corpus_lock_mismatch', async () => {
     const s = await evalScenario({ corpusLockSha256: sha('f') });
     await expectCode(s, 'E_EVAL_FREEZE', { reason: 'corpus_lock_mismatch' });
+  });
+  it('版本 1 的题集锁(无来源标注 / 语料锁绑定,其余自洽)-> questions_unconfirmed', async () => {
+    const s = await evalScenario();
+    relockEval(s, (l) => {
+      l['kw_eval_lock'] = 1;
+      delete l['provenance'];
+      delete l['corpus_lock_sha256'];
+    });
+    await expectCode(s, 'E_EVAL_FREEZE', { reason: 'questions_unconfirmed' });
   });
   it('门槛仍有 null(手工改出的锁)-> threshold_unset;缺值不取缺省', async () => {
     const s = await evalScenario({
@@ -90,7 +100,7 @@ describe('G8 题集锁 v2', () => {
     relockEval(s, (l) => (l['provenance'] = 'owner_confirmed_real'));
     await expectCode(s, 'E_EVAL_FREEZE', { reason: 'threshold_unset' });
   });
-  it('种类 / 样本低于下限(手工改出的锁)-> kind_empty / sample_floor', async () => {
+  it('种类低于下限(手工改出的锁)-> kind_empty', async () => {
     const s = await evalScenario({
       provenance: 'draft',
       questions: [
@@ -101,6 +111,20 @@ describe('G8 题集锁 v2', () => {
     });
     relockEval(s, (l) => (l['provenance'] = 'owner_confirmed_real'));
     await expectCode(s, 'E_EVAL_FREEZE', { reason: 'kind_empty' });
+  });
+  it('各种类都达下限但总样本量低于下限(1 答 + 3 拒 + 1 冲突 = 5 < 10)-> sample_floor', async () => {
+    const s = await evalScenario({
+      provenance: 'draft',
+      questions: [
+        { id: 'a0', question: 'q', kind: 'answer' },
+        { id: 'r0', question: 'q', kind: 'refuse' },
+        { id: 'r1', question: 'q', kind: 'refuse' },
+        { id: 'r2', question: 'q', kind: 'refuse' },
+        { id: 'c0', question: 'q', kind: 'conflict' },
+      ],
+    });
+    relockEval(s, (l) => (l['provenance'] = 'owner_confirmed_real'));
+    await expectCode(s, 'E_EVAL_FREEZE', { reason: 'sample_floor' });
   });
   it('题集被改一个字符 -> questions_digest;语料清单与锁不等 -> corpus_mismatch(沿用 §18.2)', async () => {
     const s = await evalScenario();

@@ -103,11 +103,27 @@ async function readControl(fs: FsPort, path: string, part: string): Promise<Uint
 }
 
 export async function assertRealCorpusGate(i: RealCorpusGateInput): Promise<RealCorpusPass> {
-  const { cfg, fs, pins } = i;
-  // 入口一次性捕获并校验 kind 与 eval 路径:之后所有分支、端口请求与签发只用这些局部值(调用方事后改写入参不生效)
+  // 入口(第一个 await 之前)一次性捕获并冻结全部入参快照:配置整体深拷贝并深冻结(含 G8 涉及的每个受控路径、
+  // 登记摘要、语料根、扫描与预算配置)、带外摘要、评测路径、configPath、端点、时间、质量输入与数值。
+  // 之后前序读取(G1 / G1b)、G2–G7、G8 复核与签发**只用这些局部值**,不再从 `i` / 调用方持有的 cfg 重读,
+  // 调用方在异步等待期间改写入参不生效(M-RC-ENTRY-SNAPSHOT)。端口 / 回调 / 钩子是行为不是数据,按引用取一次。
   const kind: RealKind = i.kind;
   if (kind !== 'build' && kind !== 'eval') throw gate('kind');
+  const fs = i.fs;
+  const budgetPort = i.budget;
+  const credential = i.credential;
+  const controlHooks = i.controlHooks;
+  const uid = i.uid;
+  const toolRepoRoot = i.toolRepoRoot;
+  const configPath = i.configPath;
+  const endpoint = i.endpoint;
+  const evalBudgetTokens = i.evalBudgetTokens;
+  const now = new Date(i.now.getTime());
+  const pins: RealPins = { ...i.pins };
+  const quality: QualityInputs = deepFreeze(structuredClone(i.quality));
   const evalPaths: EvalPaths | undefined = i.eval === undefined ? undefined : { ...i.eval };
+  // MUTATION-ANCHOR: M-RC-ENTRY-SNAPSHOT(改回读调用方的 cfg / 路径 -> 等待期间改写受控路径可绕过 G8 位置检查)
+  const cfg: ValidatedConfig = deepFreeze(structuredClone(i.cfg));
   const rc = cfg.egress.real_corpus;
   if (cfg.project.corpus !== 'real') throw gate('corpus');
   if (rc === undefined) throw new KwError('E_CORPUS_REAL_UNAVAILABLE');
@@ -125,7 +141,7 @@ export async function assertRealCorpusGate(i: RealCorpusGateInput): Promise<Real
   // 两个 hook 里产出的值经持有对象带出(闭包赋值不参与 TS 的流分析)
   const held: { acc?: Parsed<AcceptanceRecord>; purposes?: readonly RealPurpose[] } = {};
   const corpus = await verifyRealCorpus(
-    { cfg, fs, uid: i.uid, toolRepoRoot: i.toolRepoRoot, lockPin: pins.lock },
+    { cfg, fs, uid, toolRepoRoot, lockPin: pins.lock },
     {
       // ---- G1b:逐字段对**已验证的**输入(G2 之后) ----
       afterLock: async (lock) => {
@@ -142,9 +158,9 @@ export async function assertRealCorpusGate(i: RealCorpusGateInput): Promise<Real
         held.purposes = assertRealApprovals({
           cfg,
           category: lock.category,
-          endpoint: i.endpoint,
+          endpoint,
           kind,
-          now: i.now,
+          now,
         });
       },
     },
@@ -155,7 +171,7 @@ export async function assertRealCorpusGate(i: RealCorpusGateInput): Promise<Real
   // ---- G8:受控文件不在语料根之下(build 与 eval 都适用);位置检查与读取在同一处(打开后复核),
   // 预算确认 / 质量报告 / 题集四文件的字节来自通过复核的那个 fd;仅 eval 再核题集锁 v2 ----
   const files: ControlFile[] = [
-    { role: 'config', path: i.configPath },
+    { role: 'config', path: configPath },
     // 先读后查的三份(带外摘要已核):在复核过的 fd 上再读一次并要求摘要仍等于带外摘要,
     // 证明消费过的字节与「位置在根外」的字节是同一份;配置无带外摘要(在闸之前由 loadConfig 读),只做位置检查
     { role: 'lock', path: rc.lock.path, maxBytes: CTRL_MAX, expectSha256: corpus.lockSha256 },
@@ -182,7 +198,7 @@ export async function assertRealCorpusGate(i: RealCorpusGateInput): Promise<Real
         ]
       : []),
   ];
-  const reads = await readControlledOutsideRoot(fs, corpus.source.root, files, i.controlHooks);
+  const reads = await readControlledOutsideRoot(fs, corpus.source.root, files, controlHooks);
   const readOf = (role: string): ControlRead =>
     reads.get(role) ?? { ok: false, why: 'missing' as const };
   let frozen: Frozen | undefined;
@@ -203,7 +219,7 @@ export async function assertRealCorpusGate(i: RealCorpusGateInput): Promise<Real
   }
 
   // ---- 判定质量前置 ----
-  assertQualityPrerequisite(readOf('judge_quality_report'), rc.judge_quality_report, i.quality);
+  assertQualityPrerequisite(readOf('judge_quality_report'), rc.judge_quality_report, quality);
 
   // ---- G9:预算(记录绑定 + 额度端口) ----
   const budget = await verifyBudget({
@@ -212,13 +228,13 @@ export async function assertRealCorpusGate(i: RealCorpusGateInput): Promise<Real
     kind,
     grantSha256: grant.sha256,
     configBuildMaxTokens: cfg.model.budget.build_max_tokens,
-    configEvalMaxTokens: i.evalBudgetTokens,
-    port: i.budget,
+    configEvalMaxTokens: evalBudgetTokens,
+    port: budgetPort,
   });
 
   // ---- 凭据检查(最后一步,之后才可能构造传输 / 适配器) ----
   // MUTATION-ANCHOR: M-RC-ORDER-ZERO-CONN(凭据检查移到闸之前 / 去掉 -> 授权链不全时先暴露凭据缺失,或缺凭据仍放行)
-  if (!(await i.credential())) throw new KwError('E_ADAPTER_CREDENTIAL');
+  if (!(await credential())) throw new KwError('E_ADAPTER_CREDENTIAL');
 
   const pass = Object.freeze({
     kind,
