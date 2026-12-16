@@ -520,7 +520,7 @@ describe('路径形态矩阵:data_dir/ledger/usage.jsonl 与每一级父目录',
     },
   );
   it.each([
-    ['半行之前的整行不是 JSON', 'not json\n'],
+    ['整行不是 JSON', 'not json\n'],
     ['整行是 JSON 但形状不对', '{}\n'],
   ])(
     '账本内容损坏(%s)-> detail 恒为枚举 reason ledger_content(不透出重放层的行号 / 细节;M-S53B-EST-LEDGER-CONTENT-MAP)',
