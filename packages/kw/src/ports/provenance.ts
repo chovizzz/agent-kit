@@ -102,6 +102,11 @@ export type VerifyResult = { ok: true } | { ok: false; reason: ProvenanceDenyRea
 
 /** 管线侧的窄端口:只有「装配」与「校验」,拿不到签发生成记录的入口。 */
 export interface ProvenanceGate {
+  /**
+   * 入口一次性固定发送规格及其数据:返回深冻结的副本(记录引用保持不变,判定请求被深拷贝并冻结);形状不符 -> null。
+   * 管线对每次调用只 `capture` 一次,重试只换尝试令牌、重新签发标签,**不再读调用方的原对象**。
+   */
+  capture(send: SendSpec): SendSpec | null;
   assemble(
     send: SendSpec,
     ctx: { purpose: 'extract' | 'verify'; call_id: string; attempt: number; token: object },

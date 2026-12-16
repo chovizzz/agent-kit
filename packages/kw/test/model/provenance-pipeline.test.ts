@@ -7,7 +7,15 @@ import type {
 } from '../../src/ports/provenance.js';
 import type { Scanner } from '../../src/scan/scanner.js';
 import { makeModelEnv, OK_TEXT, scriptOf } from '../helpers/model-env.js';
-import { chunkOf, extractFixture, FILE, newProvenance } from '../helpers/provenance-env.js';
+import {
+  chunkOf,
+  CTX_V,
+  extractFixture,
+  FILE,
+  judgeReqOf,
+  newProvenance,
+  verifyFixture,
+} from '../helpers/provenance-env.js';
 
 /**
  * KW5 S5.3b-2:管线侧的来源标签闸——真路径必带标签(装配开关,不看请求)、顺序(标签先于扫描先于预留)、
@@ -151,10 +159,32 @@ describe('顺序:标签校验先于出站扫描先于审批预检先于预留(M-
   });
 });
 
+describe('顺序:最终 verify 拒绝(真装配成功、仅最终校验拒)先于扫描 / 预检 / 预留(M-S53B-TAG-BEFORE-SCAN)', () => {
+  it('装配成功但 verify 返回拒绝:扫描器零调用、预检零、预留零、账本零、适配器零', async () => {
+    const p = newProvenance();
+    const log: string[] = [];
+    const gate: ProvenanceGate = {
+      capture: (s) => p.gate.capture(s),
+      assemble: (s, c) => p.gate.assemble(s, c),
+      verify: () => ({ ok: false, reason: 'bytes' }),
+    };
+    const e = makeModelEnv({
+      script: scriptOf({ ok: { text: OK_TEXT } }),
+      budget: BUDGET,
+      provenance: gate,
+      outbound: markScanner(log),
+    });
+    expect(await e.callTagged(taggedOf(p))).toEqual({ kind: 'denied', layer: 'provenance' });
+    expect(log).toEqual([]);
+    zeroEffects(e);
+  });
+});
+
 /** 记录每次装配 / 校验的探针(委托真实现;只是观察,不改结果)。 */
 const spyGate = (inner: ProvenanceGate) => {
   const seen = { assembled: [] as number[], verified: [] as FinalPayload[] };
   const gate: ProvenanceGate = {
+    capture: (s) => inner.capture(s),
     assemble: (s, c) => {
       seen.assembled.push(c.attempt);
       return inner.assemble(s, c);
@@ -274,6 +304,7 @@ describe('同一份冻结载荷(M-S53B-PAYLOAD-SINGLE)', () => {
     const p = newProvenance();
     let n = 0;
     const gate: ProvenanceGate = {
+      capture: (s) => p.gate.capture(s),
       assemble: (s, c) => p.gate.assemble(s, c),
       verify: (pl) => (++n > 1 ? { ok: false, reason: 'tag' } : p.gate.verify(pl)),
     };
@@ -297,6 +328,7 @@ describe('路径熵豁免只作用于装配器记录的区间(M-S53B-EXEMPT-RANG
   const pathScanner: Scanner = { scan: () => [] };
   const mk = (user: string, exempt: ExemptRange[]) => {
     const gate: ProvenanceGate = {
+      capture: (s) => s,
       assemble: () => ({ ok: true, system: 's', user, tags: [], exempt }),
       verify: () => ({ ok: true }), // 只测扫描侧:校验放行的替身(真校验另有断言)
     };
@@ -364,5 +396,106 @@ describe('路径熵豁免只作用于装配器记录的区间(M-S53B-EXEMPT-RANG
       outboundPath: pathScanner,
     });
     expect((await e2.callTagged(taggedOf(clean))).kind).toBe('ok');
+  });
+});
+
+describe('同一份载荷贯穿扫描 / 授权 / 发送(M-S53B-PAYLOAD-SINGLE)', () => {
+  it('扫描器收到的正文(含豁免后的视图)、授权凭证用途、适配器入参都与同一次 verify 的载荷一致', async () => {
+    const p = newProvenance();
+    const { gate, seen } = spyGate(p.gate);
+    const log: string[] = [];
+    const e = makeModelEnv({
+      script: scriptOf({ ok: { text: OK_TEXT } }),
+      budget: BUDGET,
+      provenance: gate,
+      outbound: markScanner(log),
+      outboundPath: { scan: () => [] },
+      onReserve: (live) => {
+        const r = live as unknown as Record<string, unknown>;
+        r['call_id'] = 'swapped';
+        r['max_output_tokens'] = 1;
+        r['purpose'] = 'verify';
+      },
+    });
+    expect((await e.callTagged(taggedOf(p))).kind).toBe('ok');
+    const pl = seen.verified[0] as FinalPayload;
+    const ex = pl.exempt[0] as { start: number; end: number };
+    const usr = pl.user.slice(0, ex.start) + 'file: <path>' + pl.user.slice(ex.end);
+    expect(log).toEqual([pl.system, usr, `${pl.system}\n${usr}`]);
+    expect(e.reqs).toEqual([
+      {
+        purpose: pl.purpose,
+        call_id: pl.call_id,
+        max_output_tokens: pl.max_output_tokens,
+        auth_purpose: pl.purpose,
+      },
+    ]);
+    expect(e.reqs[0]?.call_id).toBe('x-1');
+  });
+  it('入口固定发送规格及其数据:重试等待期间改写判定请求的 fields,下一次装配仍用入口时的值', async () => {
+    const p = newProvenance();
+    const v = verifyFixture(p, CTX_V);
+    const send = {
+      send: 'verify',
+      chunk: v.chunk,
+      candidate: v.cand,
+      request: judgeReqOf(),
+    } as const;
+    const e = makeModelEnv({
+      script: scriptOf({ retryable: { cause: 'server_error' } }, { ok: { text: OK_TEXT } }),
+      budget: BUDGET,
+      provenance: p.gate,
+      onReserve: () => {
+        (send.request.fields as Record<string, string>)['entity'] = 'tampered:entity';
+      },
+    });
+    const r = await e.callTagged({
+      purpose: 'verify',
+      max_output_tokens: 100,
+      call_id: 'v-1',
+      send,
+    });
+    expect(r.kind).toBe('ok');
+    expect(e.sent).toHaveLength(2);
+    expect(e.sent[0]).toEqual(e.sent[1]);
+    expect(e.sent[1]?.user).toBe(v.asm.user);
+    expect(e.sent[1]?.user).not.toContain('tampered');
+  });
+  it('capture:改写原对象不影响副本;形状不符 -> null;副本深冻结', () => {
+    const p = newProvenance();
+    const v = verifyFixture(p);
+    const orig = judgeReqOf();
+    const cap = p.gate.capture({
+      send: 'verify',
+      chunk: v.chunk,
+      candidate: v.cand,
+      request: orig,
+    });
+    expect(cap).not.toBeNull();
+    (orig.fields as Record<string, string>)['entity'] = 'x';
+    const c = cap as { request: { fields: Record<string, string> } };
+    expect(c.request.fields['entity']).toBe('service:window');
+    expect(Object.isFrozen(cap) && Object.isFrozen(c.request.fields)).toBe(true);
+    expect(p.gate.capture({ send: 'extract' } as never)).toBeNull();
+    expect(p.gate.capture({ ...v.send, extra: 1 } as never)).toBeNull();
+    expect(p.gate.capture(null as never)).toBeNull();
+  });
+  it('异常代理 / 抛错的属性访问:拒而不抛', async () => {
+    const p = newProvenance();
+    const e = makeModelEnv({
+      script: scriptOf({ ok: { text: OK_TEXT } }),
+      budget: BUDGET,
+      provenance: p.gate,
+    });
+    const boom = new Proxy(
+      {},
+      {
+        has() {
+          throw new Error('trap');
+        },
+      },
+    );
+    expect(await e.callTagged(boom as never)).toEqual({ kind: 'denied', layer: 'provenance' });
+    zeroEffects(e);
   });
 });

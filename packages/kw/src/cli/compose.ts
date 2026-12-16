@@ -690,10 +690,7 @@ export function wirePipeline(
           ...(real?.provenance !== undefined
             ? {
                 hitHasProvenance: (chunk: Chunk, cands: readonly Candidate[]) =>
-                  (real.provenance as Provenance).hasCandidates(
-                    chunk,
-                    cands.map((x) => x.quote),
-                  ),
+                  (real.provenance as Provenance).hasCandidates(chunk, cands),
               }
             : {}),
         })

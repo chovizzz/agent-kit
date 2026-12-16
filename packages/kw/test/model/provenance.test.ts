@@ -10,6 +10,7 @@ import type {
 } from '../../src/ports/provenance.js';
 import { sha256Hex } from '../../src/util/hash.js';
 import {
+  candidateOf,
   chunkOf,
   CTX_V,
   CTX_X,
@@ -21,6 +22,7 @@ import {
   newProvenance,
   payloadOf,
   QUOTE,
+  recordFull,
   TEXT,
   verifyFixture,
   legacyVerifyUser,
@@ -159,19 +161,21 @@ describe('生成记录链(M-S53B-TAG-DERIVED-CHAIN / M-S53B-TAG-QUOTE-SUBSTRING)
     expect(p.recordCandidate(md, 'say "hi"\nnext line')).toBeNull(); // markdown 不接受转义呈现
     expect(p.recordCandidate(md, 'say "hi"')).not.toBeNull();
   });
-  it('块记录幂等;hasCandidates 只认这个块自己的记录(同文本的别的块有证据不算);空清单 = 无证据', () => {
+  it('块记录幂等;hasCandidates 只认这个块自己产出的完整候选(同文本别的块 / 只引文相同的候选 / 空清单都不算)', () => {
     const p = newProvenance();
     const a = p.recordChunk(chunkOf()) as SourceRecord;
     expect(p.recordChunk(chunkOf())).toBe(a);
-    p.recordCandidate(a, QUOTE);
+    recordFull(p, a, candidateOf());
     const other = chunkOf({ chunk_id: 'chunk-2' });
-    expect(p.hasCandidates(chunkOf(), [QUOTE])).toBe(true);
-    expect(p.hasCandidates(other, [QUOTE])).toBe(false); // 同文本、不同块:没有签发过
+    expect(p.hasCandidates(chunkOf(), [candidateOf()])).toBe(true);
+    expect(p.hasCandidates(other, [candidateOf()])).toBe(false); // 同文本、不同块:没有签发过
     p.recordChunk(other);
-    expect(p.hasCandidates(other, [QUOTE])).toBe(false); // 记录了块也不等于有候选证据
+    expect(p.hasCandidates(other, [candidateOf()])).toBe(false); // 记录了块也不等于有候选证据
     expect(p.hasCandidates(chunkOf(), [])).toBe(false); // 空结果没有产出证据
-    expect(p.hasCandidates(chunkOf(), [QUOTE, 'Tuesday'])).toBe(false);
-    expect(newProvenance().hasCandidates(chunkOf(), [QUOTE])).toBe(false); // 重启后
+    expect(p.hasCandidates(chunkOf(), [candidateOf(), candidateOf('Tuesday')])).toBe(false);
+    // 引文相同、其余字段不同的缓存候选:不是该块产出的那条
+    expect(p.hasCandidates(chunkOf(), [candidateOf(QUOTE, { value: 'Friday' })])).toBe(false);
+    expect(newProvenance().hasCandidates(chunkOf(), [candidateOf()])).toBe(false); // 重启后
   });
   it('没有抽取阶段签发的候选记录(旧缓存产物 / 重启后)-> 不可发送', () => {
     const p = newProvenance();

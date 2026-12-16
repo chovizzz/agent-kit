@@ -8,7 +8,7 @@ import type {
 import type { TaggedModelRequest } from '../ports/provenance.js';
 import type { Provenance } from './provenance.js';
 import type { Candidate, CandidateSource, Chunk, ExtractResult, FieldRef } from '../ports/types.js';
-import { sha256Hex } from '../util/hash.js';
+import { canonicalJson, sha256Hex } from '../util/hash.js';
 
 export const EXTRACT_PROMPT_VERSION = 'kw-extract-1';
 /** 每块候选数上界(§7.7 candidates_per_chunk_max)。 */
@@ -221,7 +221,8 @@ export function createModelCandidateSource(
       const res = mapExtract(r, (t) => fromText(t, chunk));
       // 候选的生成记录由产出它们的这一阶段在产出时签发(消费方不补签);引文不是块子串 -> 无记录(后续 verify 即拒)
       if (d.provenance !== undefined && rec !== null && res.kind === 'ok')
-        for (const c of res.candidates) d.provenance.recordCandidate(rec, c.quote);
+        for (const c of res.candidates)
+          d.provenance.recordCandidate(rec, c.quote, sha256Hex(canonicalJson(c)));
       // MUTATION-ANCHOR: M-CACHE-ONLY-OK-EXACT(未知用量也回调 -> 缓存收录了结算按全额的结果)
       if (d.onExact && r.kind === 'ok' && r.usage.kind === 'exact' && res.kind === 'ok')
         await d.onExact(chunk, res.candidates, r.sent_to);

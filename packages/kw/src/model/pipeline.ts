@@ -173,7 +173,12 @@ export function createModelPipeline(d: ModelPipelineDeps): ModelPipeline {
     async call(reqIn, ctx): Promise<PipelineResult> {
       // 入口一次性捕获请求(全是原始值):来源校验、扫描、预算估算与发送用同一份快照,预留等待期间调用方改写原对象不影响待发正文
       // MUTATION-ANCHOR: M-S53-OUTBOUND-SNAPSHOT(改回用可变的入参 -> 扫描之后、预留等待期间改写正文,适配器收到未扫描的值)
-      const tagged = typeof reqIn === 'object' && reqIn !== null && isTagged(reqIn);
+      let tagged: boolean;
+      try {
+        tagged = typeof reqIn === 'object' && reqIn !== null && isTagged(reqIn);
+      } catch {
+        return { kind: 'denied', layer: 'provenance' }; // 异常代理 / 抛错的属性访问:拒而不抛
+      }
       // 是否强制来源标签由装配处是否注入 `provenance` 决定,不由请求方的形状 / 缺省 / 参数决定:
       // 真路径收到裸 system / user、或夹具路径收到带来源的请求,一律拒(预留之前,零账本行、零请求)
       // MUTATION-ANCHOR: M-S53B-TAG-REAL-REQUIRED(真路径放行不带标签的裸请求 -> 调用方靠「不带标签」降级)
@@ -187,7 +192,12 @@ export function createModelPipeline(d: ModelPipelineDeps): ModelPipeline {
             const r = reqIn as UnauthorizedModelRequest;
             return { ...r, ...(r.paths !== undefined ? { paths: [...r.paths] } : {}) };
           })();
-      const send = tagged ? (req as TaggedModelRequest).send : undefined;
+      // 发送规格及其数据在入口固定一次(深冻结副本):预留等待 / 重试期间改写原对象不影响后续各次装配
+      const send =
+        tagged && d.provenance !== undefined
+          ? d.provenance.capture((req as TaggedModelRequest).send)
+          : undefined;
+      if (tagged && send === null) return { kind: 'denied', layer: 'provenance' };
       // 适配器入参 = 载荷字段 + 既有请求里的其余原样字段(夹具路径行为不变);扫描专用的 `paths` 发送前剥离
       const extras: Record<string, unknown> = tagged
         ? {}
@@ -209,7 +219,7 @@ export function createModelPipeline(d: ModelPipelineDeps): ModelPipeline {
         let tags: FinalPayload['tags'] = [];
         let exempt: FinalPayload['exempt'] = [];
         let scanPaths: readonly string[];
-        if (d.provenance !== undefined && send !== undefined) {
+        if (d.provenance !== undefined && send !== undefined && send !== null) {
           const tr = req as TaggedModelRequest;
           const asm = d.provenance.assemble(send, {
             purpose: tr.purpose,

@@ -3,8 +3,8 @@ import { JUDGE_SYSTEM } from '../../src/model/judge.js';
 import { createProvenance } from '../../src/model/provenance.js';
 import type { ChunkFacts, Provenance } from '../../src/model/provenance.js';
 import type { FinalPayload, SendSpec, SourceRecord } from '../../src/ports/provenance.js';
-import type { JudgeRequest } from '../../src/ports/types.js';
-import { canonicalJson } from '../../src/util/hash.js';
+import type { Candidate, JudgeRequest } from '../../src/ports/types.js';
+import { canonicalJson, sha256Hex } from '../../src/util/hash.js';
 
 /** 合成数据:路径 / 摘要 / 文本都是占位值,不含任何真内容。 */
 export const GRANT = 'a'.repeat(64);
@@ -109,5 +109,21 @@ export function payloadOf(asm: Asm, c: Ctx, over: Partial<FinalPayload> = {}): F
     ...over,
   };
 }
+
+/** 抽取阶段产出的完整候选(与 `candText(QUOTE)` 解析结果逐字段一致)。 */
+export const candidateOf = (quote: string = QUOTE, over: Partial<Candidate> = {}): Candidate => ({
+  chunk_id: 'chunk-1',
+  quote,
+  statement_type: 'status',
+  entity_type: 'service',
+  entity_key: 'window',
+  attribute: 'opens',
+  value: 'Tuesday',
+  statement: 'Opens Tuesday',
+  ...over,
+});
+/** 与抽取阶段同口径:引文 + 完整候选摘要一起登记。 */
+export const recordFull = (p: Provenance, chunk: SourceRecord, c: Candidate): SourceRecord | null =>
+  p.recordCandidate(chunk, c.quote, sha256Hex(canonicalJson(c)));
 
 export const legacyVerifyUser = (r: JudgeRequest): string => canonicalJson(r);

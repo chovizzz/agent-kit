@@ -23,7 +23,7 @@ import type {
   TagKind,
   VerifyResult,
 } from '../ports/provenance.js';
-import type { Chunk, JudgeRequest } from '../ports/types.js';
+import type { Candidate, Chunk, JudgeRequest } from '../ports/types.js';
 import { escDisplay } from '../util/display-esc.js';
 import { canonicalJson, sha256Hex } from '../util/hash.js';
 
@@ -48,13 +48,20 @@ export type Provenance = {
   readonly gate: ProvenanceGate;
   /** 签发块的生成记录:文件不在锁内或 `file_sha256` 与锁不符 -> null。 */
   recordChunk(c: ChunkFacts): SourceRecord | null;
-  /** 签发候选的生成记录:引文不是该块的子串 -> null(链断,不补签)。 */
-  recordCandidate(chunk: SourceRecord, quote: string): SourceRecord | null;
+  /**
+   * 签发候选的生成记录:引文不是该块的子串 -> null(链断,不补签)。`candidateSha256`(完整候选的规范摘要)给了就同时登记为
+   * 「这个块产出过这条完整候选」,供缓存命中核对(只有引文相同、其余字段不同的候选不算有证据)。
+   */
+  recordCandidate(
+    chunk: SourceRecord,
+    quote: string,
+    candidateSha256?: string,
+  ): SourceRecord | null;
   /**
    * **这个块**(按 `chunk_id / file / file_sha256 / 块文本摘要` 取它自己的记录)是否已有这些引文的候选记录;
-   * 没有块记录 / 引文清单为空(空结果没有产出证据)/ 任一引文无记录 -> false。不新签发任何记录。
+   * 没有块记录 / 候选清单为空(空结果没有产出证据)/ 任一**完整候选**(规范摘要)不是该块产出时登记过的 -> false。不新签发任何记录。
    */
-  hasCandidates(c: ChunkFacts, quotes: readonly string[]): boolean;
+  hasCandidates(c: ChunkFacts, cands: readonly Candidate[]): boolean;
   extractSend(chunk: SourceRecord): SendSpec;
   /** 判定请求的发送规格;块或候选没有本实例签发的记录 -> null。 */
   verifySend(req: JudgeRequest): SendSpec | null;
@@ -146,9 +153,19 @@ const KEYS_PAYLOAD = [
   'tags',
   'exempt',
 ].sort();
+/** 自有键集合精确相等(与顺序无关;symbol / 不可枚举键算多余)。 */
 const sameKeys = (o: object, want: readonly string[]): boolean => {
-  const k = Object.keys(o).sort();
-  return k.length === want.length && k.every((x, i) => x === want[i]);
+  const k = Reflect.ownKeys(o).map(String).sort();
+  const w = [...want].sort();
+  return k.length === w.length && k.every((x, i) => x === w[i]);
+};
+
+const deepFreeze = <T>(v: T): T => {
+  if (typeof v === 'object' && v !== null && !Object.isFrozen(v)) {
+    Object.freeze(v);
+    for (const x of Object.values(v)) deepFreeze(x);
+  }
+  return v;
 };
 
 /**
@@ -192,6 +209,7 @@ export function createProvenance(init: ProvenanceInit): Provenance {
       sha(c.text),
     ]);
   const candidates = new WeakMap<object, Map<string, SourceRecord>>();
+  const produced = new WeakMap<object, Set<string>>();
 
   const mkRecord = (kind: 'chunk' | 'candidate', info: ChunkInfo | CandInfo): SourceRecord => {
     const r = Object.freeze({ kind }) as unknown as SourceRecord;
@@ -246,10 +264,19 @@ export function createProvenance(init: ProvenanceInit): Provenance {
     return rec;
   };
 
-  const recordCandidate = (chunk: SourceRecord, quote: string): SourceRecord | null => {
+  const recordCandidate = (
+    chunk: SourceRecord,
+    quote: string,
+    candidateSha256?: string,
+  ): SourceRecord | null => {
     const ci = chunkInfoOf(chunk);
     if (ci === null || typeof quote !== 'string' || !quoteInChunk(ci.format, ci.text, quote))
       return null;
+    if (candidateSha256 !== undefined) {
+      const set = produced.get(chunk) ?? new Set<string>();
+      set.add(candidateSha256);
+      produced.set(chunk, set);
+    }
     const m = candidates.get(chunk) ?? new Map<string, SourceRecord>();
     const have = m.get(quote);
     if (have !== undefined) return have;
@@ -406,6 +433,41 @@ export function createProvenance(init: ProvenanceInit): Provenance {
     }
   };
 
+  const capture: ProvenanceGate['capture'] = (send) => {
+    try {
+      if (typeof send !== 'object' || send === null) return null;
+      if (send.send === 'extract') {
+        if (!sameKeys(send, ['send', 'chunk'])) return null;
+        return Object.freeze({ send: 'extract', chunk: send.chunk });
+      }
+      if (send.send === 'verify') {
+        if (!sameKeys(send, ['send', 'chunk', 'candidate', 'request'])) return null;
+        const r = send.request;
+        if (
+          typeof r !== 'object' ||
+          r === null ||
+          typeof r.fields !== 'object' ||
+          r.fields === null
+        )
+          return null;
+        const request = deepFreeze(
+          structuredClone({ chunk_text: r.chunk_text, quote: r.quote, fields: r.fields }),
+        );
+        if (typeof request.chunk_text !== 'string' || typeof request.quote !== 'string')
+          return null;
+        return Object.freeze({
+          send: 'verify',
+          chunk: send.chunk,
+          candidate: send.candidate,
+          request,
+        });
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  };
+
   const verify = (p: FinalPayload): VerifyResult => {
     try {
       if (typeof p !== 'object' || p === null || !sameKeys(p, KEYS_PAYLOAD)) return deny('shape');
@@ -517,14 +579,19 @@ export function createProvenance(init: ProvenanceInit): Provenance {
   };
 
   return {
-    gate: { assemble, verify },
+    gate: { capture, assemble, verify },
     recordChunk,
     recordCandidate,
-    hasCandidates(c, quotes) {
-      // 只查这个块自己的记录(同文本的别的块有证据不算);块没签发过 / 没有候选 = 没有产出证据
+    hasCandidates(c, cands) {
+      // 只查这个块自己的记录(同文本的别的块有证据不算);块没签发过 / 没有候选 = 没有产出证据;
+      // 命中的每条候选必须是该块产出时登记过的**完整候选**(只引文相同不算)
       const rec = byChunk.get(chunkKey(c));
-      const have = rec === undefined ? undefined : candidates.get(rec);
-      return have !== undefined && quotes.length > 0 && quotes.every((q) => have.has(q));
+      const have = rec === undefined ? undefined : produced.get(rec);
+      return (
+        have !== undefined &&
+        cands.length > 0 &&
+        cands.every((x) => have.has(sha(canonicalJson(x))))
+      );
     },
     extractSend: (chunk) => Object.freeze({ send: 'extract', chunk }),
     verifySend(req) {

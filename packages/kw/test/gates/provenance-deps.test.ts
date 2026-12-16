@@ -17,9 +17,17 @@ describe('来源标签依赖闸', () => {
     for (const s of importsOf(prov?.text ?? ''))
       expect(/^\.\.\/(ports\/[a-z-]+|util\/(hash|display-esc))\.js$/.test(s), s).toBe(true);
   });
-  it('ports/provenance.ts 只引本目录(类型)', () => {
+  it('ports/provenance.ts 只有本目录的类型导入(文件存在;每条 import 都是 import type 且解析在 ports/ 内)', () => {
     const f = files.find((x) => x.rel === 'ports/provenance.ts');
-    for (const s of importsOf(f?.text ?? '')) expect(s.startsWith('./'), s).toBe(true);
+    expect(f).toBeDefined();
+    const text = f?.text ?? '';
+    const specs = importsOf(text);
+    expect(specs.length).toBeGreaterThan(0);
+    for (const s of specs) expect(/^\.\/[a-z-]+\.js$/.test(s), s).toBe(true);
+    const lines = text.split('\n').filter((l) => /^import\s/.test(l));
+    expect(lines.length).toBeGreaterThan(0);
+    for (const l of lines) expect(l.startsWith('import type '), l).toBe(true);
+    expect(/^export\s+(const|function|class|let|var|enum)\b/m.test(text)).toBe(false);
   });
   it('签发入口(createProvenance)只被组合根装配处引用', () => {
     const users = files
@@ -35,5 +43,13 @@ describe('来源标签依赖闸', () => {
       '../util/fs.js',
     ])
       expect(/^\.\.\/(ports\/[a-z-]+|util\/(hash|display-esc))\.js$/.test(bad), bad).toBe(false);
+  });
+});
+
+describe('组合根接线(§19.16 第 19b 条)', () => {
+  it('cmdBuild 的 real 装配调用恒传 provenanceOf(pass)', () => {
+    const main = srcFiles().find((f) => f.rel === 'cli/main.ts');
+    expect(main).toBeDefined();
+    expect(/provenance:\s*provenanceOf\(pass\)/.test(main?.text ?? '')).toBe(true);
   });
 });

@@ -9,7 +9,14 @@ import { createModelSupportJudge, JUDGE_SYSTEM, judgeUser } from '../../src/mode
 import type { ModelPipeline, PipelineResult } from '../../src/ports/model.js';
 import type { Candidate, Chunk } from '../../src/ports/types.js';
 import { makeModelEnv, scriptOf } from '../helpers/model-env.js';
-import { chunkOf, FILE, judgeReqOf, newProvenance, QUOTE } from '../helpers/provenance-env.js';
+import {
+  candidateOf,
+  chunkOf,
+  FILE,
+  judgeReqOf,
+  newProvenance,
+  QUOTE,
+} from '../helpers/provenance-env.js';
 
 /**
  * KW5 S5.3b-2:抽取 / 判定两个生产者接入来源标签——发送字节与既有请求逐字节相同、候选记录由抽取阶段在产出时签发、
@@ -61,7 +68,7 @@ describe('抽取:带来源发送,字节与既有请求相同', () => {
     const r = await src.extract(asChunk());
     expect(r.kind).toBe('ok');
     expect(e.sent).toEqual([{ system: EXTRACT_SYSTEM, user: extractUser(asChunk()) }]);
-    expect(p.hasCandidates(chunkOf(), [QUOTE])).toBe(true);
+    expect(p.hasCandidates(chunkOf(), [candidateOf()])).toBe(true);
   });
   it('引文不是块子串的候选:抽取结果仍返回,但没有候选记录(后续 verify 无来源)', async () => {
     const p = newProvenance();
@@ -78,7 +85,7 @@ describe('抽取:带来源发送,字节与既有请求相同', () => {
       provenance: p,
     });
     expect((await src.extract(asChunk())).kind).toBe('ok');
-    expect(p.hasCandidates(chunkOf(), ['INVENTED QUOTE'])).toBe(false);
+    expect(p.hasCandidates(chunkOf(), [candidateOf('INVENTED QUOTE')])).toBe(false);
     expect(p.verifySend(judgeReqOf({ quote: 'INVENTED QUOTE' }))).toBeNull();
   });
   it('文件不在锁内 / 摘要不符:该块失败(provenance),零请求;不记入 stats.denied', async () => {
@@ -244,5 +251,90 @@ describe('缓存命中缺证据 = 未命中(M-S53B-TAG-NO-BACKFILL;缓存键与�
   });
   it('FILE 常量自检:合成路径不含真内容', () => {
     expect(FILE).toBe('docs/guide.md');
+  });
+});
+
+describe('缓存装饰器接真实证据查询(与组合根同一钩子形态)', () => {
+  /** 内存缓存:put 存,get 按块 id 重盖(与真实缓存同语义),不经任何证据。 */
+  const memCache = () => {
+    const m = new Map<string, Candidate[]>();
+    return {
+      m,
+      cache: {
+        get: async (k: string, chunkId: string) => {
+          const c = m.get(k);
+          return c === undefined
+            ? ({ kind: 'miss' } as const)
+            : ({
+                kind: 'hit',
+                candidates: c.map((x) => ({ ...x, chunk_id: chunkId })),
+              } as const);
+        },
+        put: async (k: string, c: readonly Candidate[]) => void m.set(k, [...c]),
+      },
+    };
+  };
+  const mkEx = (
+    p: ReturnType<typeof newProvenance>,
+    mc: ReturnType<typeof memCache>,
+    value = 'Tuesday',
+  ) => {
+    const e = makeModelEnv({
+      script: scriptOf({ ok: { text: candText(QUOTE).replace('Tuesday', value) } }),
+      budget: BUDGET,
+      provenance: p.gate,
+    });
+    const ex = createCachedExtractor({
+      cache: mc.cache,
+      keyOf: () => 'k',
+      writeKeyOf: () => 'k',
+      makeInner: (onExact) =>
+        createModelCandidateSource({
+          pipeline: viaTagged(e),
+          buildId: 'b',
+          categoryOf: () => 'docs',
+          maxOutputTokens: 100,
+          provenance: p,
+          onExact,
+        }),
+      hitHasProvenance: (chunk, cands) => p.hasCandidates(chunk, cands),
+    });
+    return { e, ex };
+  };
+  it('同一实例、同一块:第一次 miss 抽取并写缓存,第二次命中零请求;缓存读取本身不补签', async () => {
+    const p = newProvenance();
+    const mc = memCache();
+    const { e, ex } = mkEx(p, mc);
+    expect((await ex.extract(asChunk())).kind).toBe('ok');
+    expect(e.adapter.calls).toBe(1);
+    expect((await ex.extract(asChunk())).kind).toBe('ok');
+    expect(e.adapter.calls).toBe(1);
+    expect(ex.cacheStats).toMatchObject({ hits: 1, misses: 1 });
+  });
+  it('重启后(新实例、缓存里是旧条目):命中缺证据 -> 重新抽取(请求发出),命中数 0', async () => {
+    const mc = memCache();
+    await mkEx(newProvenance(), mc).ex.extract(asChunk());
+    expect(mc.m.size).toBe(1);
+    const second = mkEx(newProvenance(), mc);
+    expect((await second.ex.extract(asChunk())).kind).toBe('ok');
+    expect(second.e.adapter.calls).toBe(1);
+    expect(second.ex.cacheStats).toMatchObject({ hits: 0, misses: 1 });
+  });
+  it('同文本异块:另一块有证据不算;旧条目里引文相同、其余字段不同的候选不算命中', async () => {
+    const p = newProvenance();
+    const mc = memCache();
+    await mkEx(p, mc).ex.extract(asChunk());
+    const b = mkEx(p, mc);
+    await b.ex.extract(asChunk({ chunk_id: 'chunk-2' }));
+    expect(b.e.adapter.calls).toBe(1);
+    // 旧条目被改成「引文相同、value 不同」的候选:该块自己产出的完整候选不含它 -> 不命中
+    const q = newProvenance();
+    const mc2 = memCache();
+    const first = mkEx(q, mc2);
+    await first.ex.extract(asChunk());
+    mc2.m.set('k', [{ ...(mc2.m.get('k') as Candidate[])[0], value: 'Friday' } as Candidate]);
+    const again = mkEx(q, mc2);
+    await again.ex.extract(asChunk());
+    expect(again.e.adapter.calls).toBe(1);
   });
 });

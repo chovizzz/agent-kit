@@ -57,6 +57,13 @@ export type ModelEnv = BudgetEnv & {
   callTagged(req: TaggedModelRequest | Record<string, unknown>): Promise<PipelineResult>;
   /** 适配器实际收到的正文(按调用顺序)。 */
   sent: Array<{ system: string; user: string }>;
+  /** 适配器收到的请求的其余关键字段(用途 / call_id / 输出上限 / 授权凭证里的用途)。 */
+  reqs: Array<{
+    purpose: string;
+    call_id: string;
+    max_output_tokens: number;
+    auth_purpose: string;
+  }>;
   /** 适配器收到的请求里是否带着扫描专用的 `paths`(必须恒为 false)。 */
   pathsSeen: boolean[];
   /** 预留被调用的次数,及每次收到的入参(用途 / call_id / 上界 / 输出上限)。 */
@@ -102,10 +109,17 @@ export function makeModelEnv(
   const dest = { current: FAKE_DEST };
   const sent: Array<{ system: string; user: string }> = [];
   const pathsSeen: boolean[] = [];
+  const reqs: ModelEnv['reqs'] = [];
   const realCall = adapter.call.bind(adapter);
   (adapter as { call: typeof adapter.call }).call = (r, s) => {
     pathsSeen.push('paths' in r);
     sent.push({ system: r.system, user: r.user });
+    reqs.push({
+      purpose: r.purpose,
+      call_id: r.call_id,
+      max_output_tokens: r.max_output_tokens,
+      auth_purpose: r.auth.purpose,
+    });
     return realCall(r, s);
   };
   const reserves: ModelEnv['reserves'] = { n: 0, args: [] };
@@ -150,6 +164,7 @@ export function makeModelEnv(
     adapter,
     dest,
     sent,
+    reqs,
     pathsSeen,
     reserves,
     approvalChecks,
