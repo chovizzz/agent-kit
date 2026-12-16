@@ -1,12 +1,18 @@
 /**
  * M13-8 / W0-44 第 13 条:相位闸「不可绕」的静态审计(S3)。
  *
- * 生产里没有任何通路能把相位抬高或把能力集合改大:
+ * 目标:相位被抬高或能力集合被改大的**已枚举**改动路径,在这里变红。这是纵深防御,不是「生产里没有任何通路」的证明;运行时闸(`BUILT_PHASE` 与构建期哨兵、发版闸 G5、各消费方单测)兜底。
+ *
+ * 本审计保证会报红的变化:
  *  - 缝白名单:`src/` 里每个名字匹配 /phase|wired/i 的相位 / 能力集合承载声明,与登记表按出现次数精确相等(新增 / 改名 / 改必填 = 红);
  *  - 入口形参与入口依赖接口成员名表钉死;
  *  - 入口函数的每一处引用只许「声明 / 无改名 import / 直接调用」,别名 / 再导出 / 当函数值 / 字符串键访问 = 逃逸;每个直接调用点的实参摘要与登记表精确相等,
- *    且供值表达式封闭(只能是另一个缝的读取或 `?? BUILT_PHASE`);
- *  - `RSI_AUTO_PHASE` 只在定义文件里出现(声明、哨兵模板、builtPhaseOf 实参),字符串里没有相位环境变量名。
+ *    且供值表达式封闭(只能是另一个缝的读取或 `?? BUILT_PHASE`);缺省取值整条链与初始化器的形状封闭;
+ *  - 来源不可知 / 携带入口的动态导入、存档 Promise 经 `.then` / `.catch` / `.finally` 转手与第一跳导出;
+ *  - `RSI_AUTO_PHASE` 只在定义文件里出现(声明、哨兵模板、builtPhaseOf 实参),字符串里没有相位环境变量名;
+ *  - `src/` 下出现 `.ts` 以外的源码扩展名(审计与生产构建都不覆盖)= 显式失败。
+ * 本审计**不追踪**的数据流(以 docs/contracts.md W0-44 第 13 条⑤「已知不覆盖」为准):经运行时计算出的键 / 值、已登记读值的上游来源与后续写入、
+ * 别名之后的数据流、`.catch` / `.finally` 以外的 Promise 包装转手、登记表自身被改写。
  * 每条判定都有内存改写出来的负例(别名调用、变量 / 展开 / 字面量供值、缝改名或改必填、登记表重复键、裸读常量、环境变量字符串)。
  * 局限见 phase-seams-audit.ts 头注:这是名字 + 类型启发式与调用点登记,不是数据流证明。
  */
@@ -192,17 +198,32 @@ const DEFAULT_EXPRS: Registry = [
 
 let src: Map<string, string>;
 
-async function walk(dir: string, out: string[] = []): Promise<string[]> {
+/**
+ * `src/` 下除 `.ts` 以外的源码扩展名。生产构建(`tsconfig.build.json` 的 include 只有 `src/**` + `*.ts`)只编译 `.ts`,
+ * 这些文件既进不了产物也进不了本审计;一旦出现就显式失败(不静默跳过),以免出现「审计看不到、将来被构建纳入」的口径差。
+ */
+const FOREIGN_SOURCE_EXT = /\.(?:mts|cts|tsx|jsx|js|mjs|cjs)$/;
+const foreignSourceFiles = (names: readonly string[]): string[] =>
+  names.filter((n) => FOREIGN_SOURCE_EXT.test(n));
+
+async function walk(dir: string, out: string[], foreign: string[]): Promise<void> {
   for (const e of await readDir(dir)) {
     const p = path.join(dir, e.name);
-    if (e.isDirectory) await walk(p, out);
+    if (e.isDirectory) await walk(p, out, foreign);
+    else if (FOREIGN_SOURCE_EXT.test(e.name)) foreign.push(p);
     else if (/\.ts$/.test(e.name) && !e.name.endsWith('.d.ts')) out.push(p);
   }
-  return out;
 }
 
 beforeAll(async () => {
-  const files = await walk(path.join(REPO_ROOT, 'src'));
+  const files: string[] = [];
+  const foreign: string[] = [];
+  await walk(path.join(REPO_ROOT, 'src'), files, foreign);
+  if (foreign.length > 0) {
+    throw new Error(
+      `src/ 下出现审计与生产构建都不覆盖的源码扩展名:${foreign.map((f) => path.relative(REPO_ROOT, f)).join(', ')}`,
+    );
+  }
   const texts = await Promise.all(files.map((f) => readText(f)));
   src = new Map(
     files.map((f, i) => [
@@ -950,6 +971,99 @@ describe('M13-8 不可绕:入口函数引用与调用点(调用图断言)', () =
         ),
         code,
       ).toEqual([]);
+    }
+  });
+  it('负例:src/ 下非 `.ts` 的源码扩展名(.mts .cts .tsx .jsx .js .mjs .cjs)被识别为审计盲区 → 显式失败;`.ts` / `.d.ts` / 非源码不误判', () => {
+    expect(
+      foreignSourceFiles(['a.mts', 'b.cts', 'c.tsx', 'd.jsx', 'e.js', 'f.mjs', 'g.cjs', 'h.d.mts']),
+    ).toEqual(['a.mts', 'b.cts', 'c.tsx', 'd.jsx', 'e.js', 'f.mjs', 'g.cjs', 'h.d.mts']);
+    expect(foreignSourceFiles(['a.ts', 'b.d.ts', 'c.json', 'd.md', 'ts', 'x.tsx.bak'])).toEqual([]);
+    // 真实 src/ 里当前没有这类文件(beforeAll 已显式失败过,走到这里即未出现)
+    expect(src.size).toBeGreaterThan(0);
+  });
+  it("负例:携带入口的存档 Promise 经 `.catch` / `.finally`(含 `['catch']` / 括号 / 无替换模板键)派生后在第一跳被导出 → 报 exported-unknown;不导出 / 非 Promise 不误报", () => {
+    const heads = [
+      "const p = import('./hint.js');\n",
+      'const spec = pick();\nconst p = import(spec);\n',
+    ];
+    const exportedForms = [
+      'export const q = p.finally(cleanup);\n',
+      'export const q = p.catch(h);\n',
+      "export const q = p['catch'](h);\n",
+      "export const q = p['finally'](cleanup);\n",
+      'export const q = p[`catch`](h);\n',
+      'export const q = (p).finally(cleanup);\n',
+      'export const q = (p.catch(h)).finally(cleanup);\n',
+      'const r = p.catch(h);\nexport const q = r.finally(cleanup);\n',
+      'const q = p.finally(cleanup);\nexport { q };\n',
+      'const q = p.finally(cleanup);\nexport default q;\n',
+      'export const m = await p.catch(h);\n',
+    ];
+    for (const head of heads) {
+      for (const tail of exportedForms) {
+        const code = head + tail;
+        const esc = entryUses(plus('src/rx-p.ts', code), ENTRY_FNS).escapes.filter((e) =>
+          e.startsWith('src/rx-p.ts'),
+        );
+        expect(esc.length, code).toBeGreaterThan(0);
+      }
+    }
+    // 直接链上导出(不经局部)同样报
+    for (const code of [
+      "export const q = import('./hint.js').finally(cleanup);\n",
+      "export const q = import('./hint.js')['catch'](h);\n",
+    ]) {
+      const esc = entryUses(plus('src/rx-p.ts', code), ENTRY_FNS).escapes;
+      expect(esc.length, code).toBeGreaterThan(0);
+    }
+    // 第一跳:导出声明本身就报 exported-unknown(不靠下游或别的规则碰巧报)
+    for (const code of [
+      "const p = import('./hint.js');\nexport const q = p.finally(cleanup);\n",
+      "const p = import('./hint.js');\nexport const q = p['catch'](h);\n",
+    ]) {
+      expect(entryUses(plus('src/rx-p.ts', code), ENTRY_FNS).escapes, code).toContain(
+        'src/rx-p.ts#namespace:exported-unknown',
+      );
+    }
+    // 对照:不导出、与入口无关的 Promise、非来源 Promise 不误报
+    for (const code of [
+      "const p = import('./hint.js');\nconst q = p.finally(cleanup);\n",
+      "const p = import('./common.js');\nexport const q = p.finally(cleanup);\n",
+      'const p = fetchIt();\nexport const q = p.finally(cleanup);\n',
+    ]) {
+      const esc = entryUses(plus('src/rx-p.ts', code), ENTRY_FNS).escapes.filter((e) =>
+        e.startsWith('src/rx-p.ts'),
+      );
+      expect(esc, code).toEqual([]);
+    }
+  });
+  it("负例:`__proto__` 非计算键设置原型 → 摘要保留且供值不封闭;计算键 `['__proto__']` 只是普通自有属性,与之区分", () => {
+    const closed = mutated(
+      'src/rsi/hook-entry.ts',
+      'runHint(shape.rest, { env })',
+      "runHint(shape.rest, { env, ['__proto__']: inherited })",
+    );
+    expect(
+      multisetDiff(
+        entryUses(closed, ENTRY_FNS).sites.map((s) => s.key),
+        SITE_KEYS,
+      ).extra,
+    ).toEqual([]);
+    for (const lit of ['__proto__: inherited', "'__proto__': inherited"]) {
+      const m = mutated(
+        'src/rsi/hook-entry.ts',
+        'runHint(shape.rest, { env })',
+        `runHint(shape.rest, { env, ${lit} })`,
+      );
+      const u = entryUses(m, ENTRY_FNS);
+      expect(
+        multisetDiff(
+          u.sites.map((s) => s.key),
+          SITE_KEYS,
+        ).extra,
+        lit,
+      ).toEqual(['src/rsi/hook-entry.ts#runHint(shape.rest, {__proto__: inherited})']);
+      expect(supplyViolations(u.sites).length, lit).toBe(1);
     }
   });
   it('负例:命名空间作为值逸出(整命名空间再导出 / 传参 / 赋值后计算键访问)→ 逸出即违规', () => {

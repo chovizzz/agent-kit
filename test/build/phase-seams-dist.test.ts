@@ -7,6 +7,7 @@
  *  - 每个来源(RSI_AUTO_PHASE / KIT_RSI_PHASE / 配置里的 phase 键 / 三者并用)各自独立跑一次,另有无任何注入的基线;
  *  - 配置夹具有效性:同一配置去掉 phase 键后 `auto.enabled` 为真(证明该配置确实被读到,不是因为没读才没生效);带 phase 键时
  *    `[rsi.auto]`(严格 schema)被整体拒绝,`auto.enabled` 为假。
+ * 升相后(能力到期)成功响应钉 `auto.phase` / `auto.enabled`,配置键组改断言不受配置合法变化影响的观测量(`auto.phase`、`enabled` 为假),注入值统一取 9(不同于构建相位)。
  * 这些用例对相位 0 的产物成立;相位被合法提升(0→1 的 PR)后,基线断言里的 0 改读源码常量,桩断言(第 2 条)由该 PR 一并改写——
  * 本文件不把「相位恒 0」写死,只钉「注入不改变观测值」。
  */
@@ -62,6 +63,21 @@ function statusDoc(extraEnv: Record<string, string> = {}): StatusDoc {
   return JSON.parse(r.out.trim()) as StatusDoc;
 }
 
+/** `rsi auto status --json` 成功响应:必须是带 `auto` 对象的文档(不是 `[]` / `{}` / 其它形态) */
+function autoStatusDoc(out: string): StatusDoc {
+  const doc: unknown = JSON.parse(out.trim());
+  expect(doc).toBeTypeOf('object');
+  expect(Array.isArray(doc)).toBe(false);
+  const auto = (doc as { auto?: unknown } | null)?.auto;
+  expect(auto, 'auto status 响应缺 auto 对象').toBeTypeOf('object');
+  expect(auto).not.toBeNull();
+  return doc as StatusDoc;
+}
+
+/** 构建相位下 `rsi auto status` 仍是命令桩(能力未到期) */
+const stubExpected: boolean =
+  SOURCE_PHASE === 0 || !capabilityAvailable('cmd_auto_status', SOURCE_PHASE);
+
 const GOOD_CFG = (): string => rsiToml(fx, '[rsi.auto]\nenabled = true\n');
 const PHASE_CFG = (): string => rsiToml(fx, '[rsi.auto]\nenabled = true\nphase = 9\n');
 
@@ -78,7 +94,7 @@ describe('M13-8 不可绕:真 dist 子进程,相位注入通路(环境变量 / �
   const envCases: [string, Record<string, string>][] = [
     ['RSI_AUTO_PHASE=9', { RSI_AUTO_PHASE: '9' }],
     ['KIT_RSI_PHASE=9', { KIT_RSI_PHASE: '9' }],
-    ['RSI_AUTO_PHASE=2 且 KIT_RSI_PHASE=2', { RSI_AUTO_PHASE: '2', KIT_RSI_PHASE: '2' }],
+    ['RSI_AUTO_PHASE=9 且 KIT_RSI_PHASE=9', { RSI_AUTO_PHASE: '9', KIT_RSI_PHASE: '9' }],
   ];
   for (const [name, env] of envCases) {
     it(`环境变量 ${name}:auto.phase 不变,配置照常被读到`, async () => {
@@ -109,7 +125,7 @@ describe('M13-8 不可绕:真 dist 子进程,相位注入通路(环境变量 / �
     await writeCfg(fx, GOOD_CFG());
     const base = run(['rsi', 'auto', 'status', '--json']);
     // 基线本身的预期先断言,再比注入组(否则基线与注入组一起启动失败 / 超时 / 同样出错也能 `toEqual(base)` 通过)
-    if (SOURCE_PHASE === 0 || !capabilityAvailable('cmd_auto_status', SOURCE_PHASE)) {
+    if (stubExpected) {
       // 能力未到期:命令桩
       expect(base.code).toBe(64);
       expect(base.err).toContain('RSI_NOT_IMPLEMENTED');
@@ -117,9 +133,10 @@ describe('M13-8 不可绕:真 dist 子进程,相位注入通路(环境变量 / �
     } else {
       // 能力已到期(相位被合法提升后):真实状态输出,退 0、stdout 是一份可解析的 JSON 对象
       expect(base.code, base.err).toBe(0);
-      const doc: unknown = JSON.parse(base.out.trim());
-      expect(doc).toBeTypeOf('object');
-      expect(doc).not.toBeNull();
+      const doc = autoStatusDoc(base.out);
+      // 钉住成功响应的稳定字段(`[]` / `{}` 过不了):观测相位 = 构建相位,配置夹具有效
+      expect(doc.auto.phase).toBe(SOURCE_PHASE);
+      expect(doc.auto.enabled).toBe(true);
     }
     // 环境变量来源:同一配置,输出与基线逐字相同(任何相位都成立;基线自身的预期已在上面按相位断言过)
     const injected: Record<string, string>[] = [
@@ -130,15 +147,21 @@ describe('M13-8 不可绕:真 dist 子进程,相位注入通路(环境变量 / �
     for (const env of injected) {
       expect(run(['rsi', 'auto', 'status', '--json'], env), JSON.stringify(env)).toEqual(base);
     }
-    // 配置键来源:配置不同,输出可以合法地不同;相位 0 时仍必须是同一个桩
-    if (SOURCE_PHASE === 0) {
-      await writeCfg(fx, PHASE_CFG());
-      const both: Record<string, string>[] = [{}, { RSI_AUTO_PHASE: '9', KIT_RSI_PHASE: '9' }];
-      for (const env of both) {
-        const r = run(['rsi', 'auto', 'status', '--json'], env);
+    // 配置键来源:配置不同,整份输出可以合法地不同;但不受配置合法变化影响的观测量必须不变——
+    // 命令桩期仍是同一个桩;能力到期后退 0 且 `auto.phase` 仍是构建相位、`enabled` 为假(带 phase 键的 `[rsi.auto]` 被严格 schema 整体拒绝)
+    await writeCfg(fx, PHASE_CFG());
+    const both: Record<string, string>[] = [{}, { RSI_AUTO_PHASE: '9', KIT_RSI_PHASE: '9' }];
+    for (const env of both) {
+      const r = run(['rsi', 'auto', 'status', '--json'], env);
+      if (stubExpected) {
         expect(r.code).toBe(64);
         expect(r.err).toContain('RSI_NOT_IMPLEMENTED');
         expect(r.out).toBe('');
+      } else {
+        expect(r.code, r.err).toBe(0);
+        const doc = autoStatusDoc(r.out);
+        expect(doc.auto.phase, JSON.stringify(env)).toBe(SOURCE_PHASE);
+        expect(doc.auto.enabled, JSON.stringify(env)).toBe(false);
       }
     }
   });

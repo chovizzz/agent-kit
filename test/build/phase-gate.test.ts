@@ -400,4 +400,20 @@ describe('M13-8 phaseStaticAssess:静态三态(不执行包内代码就能定的
       expect(r.needsRuntime, name).toBe(false);
     }
   });
+  it('取值会抛异常的输入(getter / Proxy / 展开抛错)= 静态拒绝,不抛给调用方,needsRuntime 为假', () => {
+    const boom = (): never => {
+      throw new Error('boom');
+    };
+    const getterInput = { phaseCount: 10, expectedPhase: 0 };
+    Object.defineProperty(getterInput, 'sentinels', { enumerable: true, get: boom });
+    const proxyInput = new Proxy({}, { get: boom, ownKeys: boom });
+    const throwsOnSpread = { ...facts, sentinels: ['0'] };
+    Object.defineProperty(throwsOnSpread, 'extra', { enumerable: true, get: boom });
+    for (const input of [getterInput, proxyInput, throwsOnSpread]) {
+      const r = phaseStaticAssess(input as never);
+      expect(codesOf(r.violations)).toEqual(['REL_PHASE_ORDER_UNKNOWN']);
+      expect(r.needsRuntime).toBe(false);
+      expect(codesOf(phaseGateViolations(input as never))).toEqual(['REL_PHASE_ORDER_UNKNOWN']);
+    }
+  });
 });

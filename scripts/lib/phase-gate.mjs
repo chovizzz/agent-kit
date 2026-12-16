@@ -69,7 +69,13 @@ export function phaseGateViolations(input) {
   if (input === null || typeof input !== 'object') {
     return [line('REL_PHASE_ORDER_UNKNOWN', '相位闸缺输入(未提供 = 拒)')];
   }
-  const { sentinels, phaseCount, expectedPhase, runtime } = input;
+  let sentinels, phaseCount, expectedPhase, runtime;
+  try {
+    ({ sentinels, phaseCount, expectedPhase, runtime } = input);
+  } catch {
+    // 取值抛错(getter / Proxy):输入不可读 = 拒,不向调用方抛
+    return [line('REL_PHASE_ORDER_UNKNOWN', '相位闸输入取值抛异常(不可读 = 拒)')];
+  }
   if (
     !Number.isSafeInteger(phaseCount) ||
     phaseCount < 1 ||
@@ -148,12 +154,23 @@ export function phaseStaticAssess(input) {
   if (input === null || typeof input !== 'object') {
     return { violations: phaseGateViolations(input), needsRuntime: false };
   }
-  const sentinels = input.sentinels;
-  const value =
-    Array.isArray(sentinels) && sentinels.length === 1
-      ? parseCanonicalPhase(sentinels[0])
-      : undefined;
-  const runtime = value === undefined ? undefined : { ok: true, phase: value };
-  const violations = phaseGateViolations({ ...input, runtime });
-  return { violations, needsRuntime: violations.length === 0 && value !== undefined && value >= 2 };
+  try {
+    const sentinels = input.sentinels;
+    const value =
+      Array.isArray(sentinels) && sentinels.length === 1
+        ? parseCanonicalPhase(sentinels[0])
+        : undefined;
+    const runtime = value === undefined ? undefined : { ok: true, phase: value };
+    const violations = phaseGateViolations({ ...input, runtime });
+    return {
+      violations,
+      needsRuntime: violations.length === 0 && value !== undefined && value >= 2,
+    };
+  } catch {
+    // 取值 / 展开抛错(getter / Proxy):静态拒绝,不启动任何包内探针,也不向调用方抛
+    return {
+      violations: [line('REL_PHASE_ORDER_UNKNOWN', '相位闸输入取值抛异常(不可读 = 拒)')],
+      needsRuntime: false,
+    };
+  }
 }

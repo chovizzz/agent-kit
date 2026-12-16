@@ -294,8 +294,11 @@ function objectParts(o: ts.ObjectLiteralExpression, sf: ts.SourceFile): string[]
       if (nm === undefined && ts.isComputedPropertyName(p.name)) {
         // 非字面量计算键:取哪个属性静态不可知,原文记入摘要(供值封闭规则会拒绝它)
         parts.push(`[${squash(p.name.expression.getText(sf))}]`);
-      } else if (nm !== undefined && (SEAM_NAME.test(nm) || nm === '__proto__')) {
-        // 静态字面量计算键(`['phase']: x`)与 `phase: x` 同一口径;`__proto__: x` 在对象字面量里设置原型:
+      } else if (
+        nm !== undefined &&
+        (SEAM_NAME.test(nm) || (nm === '__proto__' && !ts.isComputedPropertyName(p.name)))
+      ) {
+        // 静态字面量计算键(`['phase']: x`)与 `phase: x` 同一口径;非计算的 `__proto__: x` 在对象字面量里设置原型(计算键 `['__proto__']: x` 只建普通自有属性,不在此列):
         // `deps.phase` 的读取会读到继承值,所以同样摘要出来(供值封闭规则会拒绝它)
         parts.push(`${nm}: ${render(p.initializer, sf)}`);
       }
@@ -862,6 +865,19 @@ export function entryUses(sources: Sources, entries: readonly string[]): EntryUs
         if (isExportedStatement(n) && taints(n.initializer)) {
           escapes.push(`${rel}#namespace:exported-unknown`);
           return;
+        }
+        // 携带入口 / 来源不可知的存档 Promise 经 `.catch` / `.finally`(含 `['catch']` / 括号 / 无替换模板键)派生后直接导出:
+        // 审计已知该绑定仍携带命名空间(`derivedFrom`),导出就是第一跳逸出,不等下游碰巧再 `.then`
+        if (isExportedStatement(n)) {
+          const d = derivedFrom(n.initializer);
+          if (
+            d !== undefined &&
+            promiseNs.has(d.root) &&
+            (entryNs.has(d.root) || unknownNs.has(d.root))
+          ) {
+            escapes.push(`${rel}#namespace:exported-unknown`);
+            return;
+          }
         }
         if (have !== undefined && isExportedStatement(n) && explicitHoldsEntries(n.name, have)) {
           escapes.push(`${rel}#namespace:export-destructure`);
