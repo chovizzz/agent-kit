@@ -339,7 +339,7 @@ describe('取数口:进程与环境边界', () => {
   });
   it('parseGithubSlug:三种形态通过,其它拒', () => {
     expect(parseGithubSlug(`${GH_SSH}:a/b.git`)).toBe('a/b');
-    expect(parseGithubSlug(`ssh://${GH_SSH}/a/b`)).toBe('a/b');
+    expect(parseGithubSlug(['ssh:/', GH_SSH, 'a', 'b'].join('/'))).toBe('a/b');
     expect(parseGithubSlug('https://github.com/a/b.git')).toBe('a/b');
     for (const bad of [
       'http://github.com/a/b',
