@@ -218,9 +218,8 @@ export function createAnswerGate(d: AnswerGateDeps): AnswerGate {
 
   return {
     async reserve(raw): Promise<AnswerReservation | AnswerDenied> {
-      assertRequest(raw);
       // MUTATION-ANCHOR: M-S53B3-REQUEST-SNAPSHOT(直接用调用方的原请求对象 -> 锁等待期间被改动的 call_id / 臂 / 额度落进账本)
-      // 校验通过后立刻取标量快照:之后的 await(锁等待 / 追加)期间调用方改动原对象,不得影响键、落账内容与返回的预留
+      // 先取标量快照再校验快照(校验与使用读的是同一份值):之后的 await(锁等待 / 追加)期间调用方改动原对象,不得影响键、落账内容与返回的预留
       const r: AnswerReserveRequest = {
         run_id: raw.run_id,
         arm: raw.arm,
@@ -229,6 +228,7 @@ export function createAnswerGate(d: AnswerGateDeps): AnswerGate {
         input_upper: raw.input_upper,
         output_cap: raw.output_cap,
       };
+      assertRequest(r);
       try {
         // 锁序:主账本(外)-> 答题账本(内)。主账本在此只读。
         // MUTATION-ANCHOR: M-S53B3-LOCK-ORDER(两把锁颠倒 / 不取主账本锁 -> 与主账本写者交错时读到过期合计,合计越线)

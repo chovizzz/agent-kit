@@ -603,12 +603,21 @@ describe('位置规则 prepareAnswerLedgerDir(R / PL / 工具仓库 / git 树 / 
       ok: false,
       code: 'E_PATH_OVERLAP',
     });
+    // 别名与目标同父目录(守卫允许解析的链接):只有 realpath 口径能看出重叠
     const sl = mk();
-    sl.mem.symlink('/home/u/.kw/demo', '/corpus/alias');
-    expect(await prep(sl.guard, '/home/u/.kw/demo', ['/corpus/alias'])).toMatchObject({
+    sl.mem.symlink('/home/u/.kw/demo', '/home/u/.kw/alias');
+    expect(await prep(sl.guard, '/home/u/.kw/demo', ['/home/u/.kw/alias'])).toMatchObject({
       ok: false,
       code: 'E_PATH_OVERLAP',
     });
+    // 别名指向自己父目录之外:守卫先拒,到不了重叠比较
+    const out = mk();
+    out.mem.symlink('/home/u/.kw/demo', '/corpus/alias');
+    expect(await prep(out.guard, '/home/u/.kw/demo', ['/corpus/alias'])).toMatchObject({
+      ok: false,
+      code: 'E_PATH_SYMLINK',
+    });
+    expect(out.mem.exists('/home/u/.kw/demo/eval')).toBe(false);
     // 每个用例检查自己目标目录下的 eval(而不是某个共用路径),零写入
     expect(lit.mem.exists('/corpus/root/data/eval')).toBe(false);
     expect(cs.mem.exists('/corpus/root/data/eval')).toBe(false);
