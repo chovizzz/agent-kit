@@ -501,6 +501,8 @@ export function entryUses(sources: Sources, entries: readonly string[]): EntryUs
     const entryNs = new Map<string, string>();
     // `const ns = await import(<非字面量>)`:来源不可知的命名空间
     const unknownNs = new Set<string>();
+    // `const p = import(...)`(没有 await):绑定的是 Promise,`p.then(cb)` / `p['then'](cb)` 的回调拿到整个命名空间
+    const promiseNs = new Set<string>();
     const specOf = (e: ts.Expression): string | undefined => {
       let x = unparen(e);
       if (ts.isAwaitExpression(x)) x = unparen(x.expression);
@@ -529,6 +531,7 @@ export function entryUses(sources: Sources, entries: readonly string[]): EntryUs
       ) {
         namespaces.add(n.name.text);
         const spec = specOf(n.initializer);
+        if (!ts.isAwaitExpression(unparen(n.initializer))) promiseNs.add(n.name.text);
         if (spec === undefined) unknownNs.add(n.name.text);
         if (spec !== undefined && entryModules.has(moduleBase(spec))) {
           entryNs.set(n.name.text, moduleBase(spec));
@@ -665,7 +668,11 @@ export function entryUses(sources: Sources, entries: readonly string[]): EntryUs
           unknownNs.has((n.propertyName ?? n.name).text)) ||
         (ts.isExportAssignment(n) &&
           ts.isIdentifier(unparen(n.expression)) &&
-          unknownNs.has((unparen(n.expression) as ts.Identifier).text))
+          unknownNs.has((unparen(n.expression) as ts.Identifier).text)) ||
+        // `export default await import(spec)`:直接默认导出来源不可知的动态导入
+        (ts.isExportAssignment(n) &&
+          isDynamicImport(n.expression) &&
+          specOf(n.expression) === undefined)
       ) {
         escapes.push(`${rel}#namespace:exported-unknown`);
         return;
@@ -690,6 +697,15 @@ export function entryUses(sources: Sources, entries: readonly string[]): EntryUs
         // 纯类型位置(`typeof h` / `typeof h.x` / `h.T` 类型引用)不产生运行时引用
         if (!isDecl && !accessed && !inTypePosition(n)) {
           escapes.push(`${rel}#namespace:escapes-as-value:${n.text}`);
+          return;
+        }
+        if (
+          accessed &&
+          promiseNs.has(n.text) &&
+          ((ts.isPropertyAccessExpression(p) && p.name.text === 'then') ||
+            (ts.isElementAccessExpression(p) && literalText(p.argumentExpression) === 'then'))
+        ) {
+          escapes.push(`${rel}#namespace:promise-then:${n.text}`);
           return;
         }
       }
@@ -719,7 +735,8 @@ export function entryUses(sources: Sources, entries: readonly string[]): EntryUs
       if (ts.isTypeQueryNode(p) || (ts.isQualifiedName(p) && inTypePosition(p))) return;
       // import { name } —— 无改名才放行;`name as alias` / `other as name` 都是逃逸
       if (ts.isImportSpecifier(p)) {
-        if (p.propertyName === undefined) return;
+        // `import type { x as y }` / `import { type x as y }` 不产生运行时绑定
+        if (p.propertyName === undefined || p.isTypeOnly || p.parent.parent.isTypeOnly) return;
         escapes.push(`${rel}#${name}:import-alias`);
         return;
       }
@@ -730,6 +747,8 @@ export function entryUses(sources: Sources, entries: readonly string[]): EntryUs
         return;
       }
       if (ts.isExportSpecifier(p)) {
+        // `export type { x }` / `export { type x }` 不产生运行时导出
+        if (p.isTypeOnly || p.parent.parent.isTypeOnly) return;
         escapes.push(`${rel}#${name}:re-export`);
         return;
       }

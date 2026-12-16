@@ -508,6 +508,53 @@ describe('M13-8 不可绕:入口函数引用与调用点(调用图断言)', () =
       ).toEqual([]);
     }
   });
+  it("负例:先存 Promise 再 `.then` / `['then']`(`const pending = import(…); pending['then'](cb)`)→ 同一规则逸出;await 后的命名空间与普通成员访问不误报", () => {
+    for (const code of [
+      "const pending = import('./hint.js');\npending['then'](({ showCount, ...rest }) => rest);\n",
+      "const pending = import('./hint.js');\npending.then((m) => m);\n",
+      "const pending = import('./hint.js');\npending[`then`]((m) => m);\n",
+    ]) {
+      const esc = entryUses(plus('src/q.ts', code), ENTRY_FNS).escapes;
+      expect(esc, code).toContain('src/q.ts#namespace:promise-then:pending');
+    }
+    for (const code of [
+      "const ns = await import('./hint.js');\nns.then;\nns.other;\n",
+      "const pending = import('./hint.js');\npending.catch(() => 0);\n",
+      "const pending = import('./common.js');\npending.then((m) => m);\n",
+    ]) {
+      expect(
+        entryUses(plus('src/q.ts', code), ENTRY_FNS).escapes.filter((e) =>
+          e.startsWith('src/q.ts'),
+        ),
+        code,
+      ).toEqual([]);
+    }
+  });
+  it('负例:类型限定的导入 / 导出说明符不产生运行时绑定,不报别名 / 再导出;值形式的同类写法仍报', () => {
+    for (const code of [
+      "import type { runHint as RunHint } from './hint.js';\n",
+      "import { type runHint as RunHint } from './hint.js';\n",
+      "export type { runHint } from './hint.js';\n",
+      "export { type runHint } from './hint.js';\n",
+    ]) {
+      expect(
+        entryUses(plus('src/rx-t.ts', code), ENTRY_FNS).escapes.filter((e) =>
+          e.startsWith('src/rx-t.ts'),
+        ),
+        code,
+      ).toEqual([]);
+    }
+    const alias = entryUses(
+      plus('src/rx-t.ts', "import { runHint as RunHint } from './hint.js';\n"),
+      ENTRY_FNS,
+    ).escapes;
+    expect(alias).toContain('src/rx-t.ts#runHint:import-alias');
+    const reexp = entryUses(
+      plus('src/rx-t.ts', "export { runHint } from './hint.js';\n"),
+      ENTRY_FNS,
+    ).escapes;
+    expect(reexp).toContain('src/rx-t.ts#runHint:re-export');
+  });
   it('负例:非字面量动态导入被导出(直接导出 / 先存局部再导出 / 默认导出)→ 第一跳报 exported-unknown,下游转手 + 剩余解构的组合不再漏;不导出的未知导入与字面量的无关模块不误报', () => {
     const files = (o: Record<string, string>): Sources => {
       const m = new Map(src);
@@ -531,6 +578,7 @@ describe('M13-8 不可绕:入口函数引用与调用点(调用图断言)', () =
       'const spec = pick();\nconst ns = await import(spec);\nexport default ns;\n',
       'const spec = pick();\nexport const { a } = await import(spec);\n',
       'export const ns = await import(`./${pick()}.js`);\n',
+      'const spec = pick();\nexport default await import(spec);\n',
     ]) {
       const esc = entryUses(plus('src/rx-b.ts', code), ENTRY_FNS).escapes;
       expect(esc, code).toContain('src/rx-b.ts#namespace:exported-unknown');
