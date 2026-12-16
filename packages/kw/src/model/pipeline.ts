@@ -213,7 +213,7 @@ export function createModelPipeline(d: ModelPipelineDeps): ModelPipeline {
         // MUTATION-ANCHOR: M-S53B-PAYLOAD-SINGLE(校验 / 扫描 / 发送改用不同的对象 -> 预留等待期间改写原请求,适配器收到未校验未扫描的字节)
         const dest = d.resolveDestination();
         // 本次尝试独立持有的令牌(每次尝试新建):标签绑它,校验时核对;同号的另一次装配的标签混不进来
-        const attemptToken = Object.freeze({});
+        const attemptNonce = Object.freeze({});
         let system: string;
         let user: string;
         let tags: FinalPayload['tags'] = [];
@@ -225,7 +225,7 @@ export function createModelPipeline(d: ModelPipelineDeps): ModelPipeline {
             purpose: tr.purpose,
             call_id: tr.call_id,
             attempt,
-            token: attemptToken,
+            nonce: attemptNonce,
           });
           if (!asm.ok) return { kind: 'denied', layer: 'provenance' };
           ({ system, user, tags, exempt } = asm);
@@ -244,7 +244,7 @@ export function createModelPipeline(d: ModelPipelineDeps): ModelPipeline {
           max_output_tokens: req.max_output_tokens,
           call_id: req.call_id,
           attempt,
-          attempt_token: attemptToken,
+          attempt_nonce: attemptNonce,
           destination: dest,
           adapter: d.adapter.id,
           protocol: wf.protocol,

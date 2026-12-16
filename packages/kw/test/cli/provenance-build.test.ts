@@ -13,6 +13,7 @@ import type { FinalPayload } from '../../src/ports/provenance.js';
 import { runBuild } from '../../src/pipeline/pipeline.js';
 import { sha256Hex } from '../../src/util/hash.js';
 import { cliEnv } from '../helpers/cli-env.js';
+import { settled } from '../helpers/settled.js';
 
 /**
  * 组合根接线的正向用例(§19.16):真 `Provenance` 经 `wirePipeline` 同时到达管线闸、抽取器与判定器,整次构建走得通。
@@ -69,7 +70,10 @@ describe('wirePipeline 带来源标签的整次构建', () => {
     const bare = await (await build('null')).run();
     const full = await build('full');
     expect(full.published()).toBe(false);
-    const tagged = await full.run();
+    const r = await settled(full.run());
+    expect(r).toMatchObject({ ok: true });
+    if (!r.ok) return;
+    const tagged = r.value;
     expect(full.published()).toBe(true);
     expect(tagged.counts.facts).toBeGreaterThan(0);
     expect(tagged.failed_chunks).toBe(0);
@@ -78,12 +82,13 @@ describe('wirePipeline 带来源标签的整次构建', () => {
   });
   it('锁内没有任何文件:块因来源失败超过阈值 -> E_BUILD_INCOMPLETE,不发布', async () => {
     const b = await build('empty-lock');
-    await expect(b.run()).rejects.toMatchObject({ code: 'E_BUILD_INCOMPLETE' });
+    expect(await settled(b.run())).toMatchObject({ ok: false, code: 'E_BUILD_INCOMPLETE' });
     expect(b.published()).toBe(false);
   });
   it('最终校验拒绝判定载荷:拒绝从管线经判定器传到构建 -> E_BUDGET_VETO(provenance_in_verify),不发布', async () => {
     const b = await build('deny-verify');
-    await expect(b.run()).rejects.toMatchObject({
+    expect(await settled(b.run())).toMatchObject({
+      ok: false,
       code: 'E_BUDGET_VETO',
       detail: { reason: 'provenance_in_verify' },
     });

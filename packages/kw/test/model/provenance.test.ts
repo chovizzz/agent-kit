@@ -35,6 +35,12 @@ import {
 const reasonOf = (r: { ok: boolean; reason?: string }): string =>
   r.ok ? 'ok' : (r.reason as string);
 
+/** 跑属性并以断言收口:不成立时是断言失败(带反例),不是 fast-check 抛出的普通 Error。 */
+const expectHolds = <T>(prop: fc.IProperty<T>, params: fc.Parameters<T>): void => {
+  const r = fc.check(prop, params);
+  expect(r.failed, `seed=${r.seed} counterexample=${JSON.stringify(r.counterexample)}`).toBe(false);
+};
+
 describe('装配:发送字节与既有请求逐字节相同', () => {
   it('extract:system = EXTRACT_SYSTEM,user = extractUser(chunk);豁免区间恰是 `file: <路径>` 行', () => {
     const { asm } = extractFixture();
@@ -290,8 +296,8 @@ describe('尝试令牌(M-S53B-TAG-ATTEMPT-TOKEN):同号 (purpose, call_id, attem
     expect(f.p.gate.verify(payloadOf(second, ctx2))).toEqual({ ok: true });
     const mixed = payloadOf(second, ctx2, { tags: f.payload.tags });
     expect(reasonOf(f.p.gate.verify(mixed))).toBe('attempt');
-    expect(reasonOf(f.p.gate.verify({ ...f.payload, attempt_token: ctx2.token }))).toBe('attempt');
-    expect(reasonOf(f.p.gate.verify({ ...f.payload, attempt_token: null } as never))).toBe('shape');
+    expect(reasonOf(f.p.gate.verify({ ...f.payload, attempt_nonce: ctx2.nonce }))).toBe('attempt');
+    expect(reasonOf(f.p.gate.verify({ ...f.payload, attempt_nonce: null } as never))).toBe('shape');
   });
 });
 
@@ -392,7 +398,7 @@ describe('属性:用途 × 标签组合(§7 -2 (c);M-S53B-TAG-PURPOSE-TABLE)', (
     const x2 = extractFixture(p, fresh(CTX_X, { attempt: 2 }));
     const pool = [...x.payload.tags, ...v.payload.tags, ...x2.payload.tags];
     const bases = { extract: x.payload, verify: v.payload } as const;
-    fc.assert(
+    expectHolds(
       fc.property(
         fc.constantFrom('extract', 'verify', 'answer', 'curate'),
         fc.constantFrom('extract', 'verify'),
@@ -422,7 +428,7 @@ describe('属性:用途 × 标签组合(§7 -2 (c);M-S53B-TAG-PURPOSE-TABLE)', (
   });
   it('属性:任意单字节改动(system / user)都被拒', () => {
     const f = extractFixture();
-    fc.assert(
+    expectHolds(
       fc.property(
         fc.boolean(),
         fc.nat(),

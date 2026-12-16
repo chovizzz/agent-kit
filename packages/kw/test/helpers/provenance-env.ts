@@ -50,24 +50,24 @@ export type Ctx = {
   purpose: 'extract' | 'verify';
   call_id: string;
   attempt: number;
-  token: object;
+  nonce: object;
 };
 /** 管线为每次尝试新建一个令牌;测试里用 `fresh(ctx)` 模拟「另一次装配」。 */
 export const CTX_X: Ctx = {
   purpose: 'extract',
   call_id: 'x-1',
   attempt: 1,
-  token: Object.freeze({}),
+  nonce: Object.freeze({}),
 };
 export const CTX_V: Ctx = {
   purpose: 'verify',
   call_id: 'v-1',
   attempt: 1,
-  token: Object.freeze({}),
+  nonce: Object.freeze({}),
 };
 export const fresh = (c: Ctx, o: Partial<Ctx> = {}): Ctx => ({
   ...c,
-  token: Object.freeze({}),
+  nonce: Object.freeze({}),
   ...o,
 });
 
@@ -99,7 +99,7 @@ export function payloadOf(asm: Asm, c: Ctx, over: Partial<FinalPayload> = {}): F
     max_output_tokens: 100,
     call_id: c.call_id,
     attempt: c.attempt,
-    attempt_token: c.token,
+    attempt_nonce: c.nonce,
     destination: { adapter: 'fake', endpoint: 'none:', account: 'acct' },
     adapter: 'fake',
     protocol: '',

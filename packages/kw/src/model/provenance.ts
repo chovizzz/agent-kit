@@ -65,7 +65,7 @@ export type Provenance = {
   extractSend(chunk: SourceRecord): SendSpec;
   /**
    * 判定请求的发送规格;形状不符(不执行 getter、异常代理不抛)/ 块或候选没有本实例签发的记录 -> null。
-   * 返回的 `request` 是先校验、再深冻结的唯一副本:查记录、派生 `call_id` 与装配都只读它,不再读调用方原对象。
+   * 返回的 `request` 先校验、再深冻结:查记录与派生 `call_id` 都只读它,不再读调用方原对象;管线入口 `capture` 仍独立快照一次,装配读管线的快照。
    */
   verifySend(req: JudgeRequest): Extract<SendSpec, { send: 'verify' }> | null;
 };
@@ -91,7 +91,7 @@ type TagInfo = {
   call_id: string;
   attempt: number;
   /** 管线为本次尝试独立持有的令牌:同号 (purpose, call_id, attempt) 的两次独立装配也互不通用。 */
-  token: object;
+  nonce: object;
   slot: string;
   textSha: string;
   rec?: SourceRecord;
@@ -148,7 +148,7 @@ const KEYS_PAYLOAD = [
   'max_output_tokens',
   'call_id',
   'attempt',
-  'attempt_token',
+  'attempt_nonce',
   'destination',
   'adapter',
   'protocol',
@@ -338,7 +338,7 @@ export function createProvenance(init: ProvenanceInit): Provenance {
 
   const tagOf = (
     kind: TagKind,
-    c: { purpose: SendPurpose; call_id: string; attempt: number; token: object },
+    c: { purpose: SendPurpose; call_id: string; attempt: number; nonce: object },
     slot: string,
     text: string,
     extra: { rec?: SourceRecord; templateId?: string } = {},
@@ -349,7 +349,7 @@ export function createProvenance(init: ProvenanceInit): Provenance {
       purpose: c.purpose,
       call_id: c.call_id,
       attempt: c.attempt,
-      token: c.token,
+      nonce: c.nonce,
       slot,
       textSha: sha(text),
       ...extra,
@@ -500,7 +500,7 @@ export function createProvenance(init: ProvenanceInit): Provenance {
     try {
       if (typeof p !== 'object' || p === null || !sameKeys(p, KEYS_PAYLOAD)) return deny('shape');
       if (typeof p.system !== 'string' || typeof p.user !== 'string') return deny('shape');
-      if (typeof p.attempt_token !== 'object' || p.attempt_token === null) return deny('shape');
+      if (typeof p.attempt_nonce !== 'object' || p.attempt_nonce === null) return deny('shape');
       if (!Array.isArray(p.tags) || !Array.isArray(p.exempt)) return deny('shape');
       const layout = (LAYOUT as Record<string, readonly SlotRule[] | undefined>)[p.purpose];
       if (layout === undefined) return deny('purpose');
@@ -539,7 +539,7 @@ export function createProvenance(init: ProvenanceInit): Provenance {
         if (t.purpose !== p.purpose || t.slot !== rule.slot || !rule.kinds.includes(t.kind))
           return deny('layout');
         // MUTATION-ANCHOR: M-S53B-TAG-ATTEMPT-TOKEN(不核管线持有的尝试令牌 -> 同号的另一次装配的标签可混入本次载荷)
-        if (t.attempt !== p.attempt || t.call_id !== p.call_id || t.token !== p.attempt_token)
+        if (t.attempt !== p.attempt || t.call_id !== p.call_id || t.nonce !== p.attempt_nonce)
           return deny('attempt');
         const text = body.slice(s.start, s.end);
         // MUTATION-ANCHOR: M-S53B-TAG-BYTE-BIND(不重算摘要 -> 改一个字节的载荷仍被放行)

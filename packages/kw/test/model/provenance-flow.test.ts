@@ -95,8 +95,10 @@ describe('抽取:带来源发送,字节与既有请求相同', () => {
       budget: BUDGET,
       provenance: p.gate,
     });
+    const inner = viaTagged(e);
+    let calls = 0;
     const src = createModelCandidateSource({
-      pipeline: viaTagged(e),
+      pipeline: { call: (r, c) => (calls++, inner.call(r, c)) },
       buildId: 'b',
       categoryOf: () => 'docs',
       maxOutputTokens: 100,
@@ -105,6 +107,8 @@ describe('抽取:带来源发送,字节与既有请求相同', () => {
     for (const o of [{ file: 'docs/other.md' }, { file_sha256: 'e'.repeat(64) }]) {
       expect(await src.extract(asChunk(o))).toEqual({ kind: 'failed', cause: 'provenance' });
     }
+    // 无记录就停在抽取阶段:不退回裸请求去碰管线(不靠管线入口兜底)
+    expect(calls).toBe(0);
     expect(e.adapter.calls).toBe(0);
     expect(src.stats.denied).toEqual([]);
   });

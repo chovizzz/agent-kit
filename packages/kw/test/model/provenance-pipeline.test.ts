@@ -70,6 +70,25 @@ describe('真路径必带标签:由装配开关决定,不由请求方决定(M-S5
     });
     zeroEffects(e);
   });
+  it('裸请求在入口就拒:即使来源闸本身全放行也到不了扫描 / 预留(不靠后面的逐字节校验兜底)', async () => {
+    const seen = { capture: 0, assemble: 0, verify: 0 };
+    const gate: ProvenanceGate = {
+      capture: (s) => (seen.capture++, s),
+      assemble: () => (seen.assemble++, { ok: true, system: 's', user: 'u', tags: [], exempt: [] }),
+      verify: () => (seen.verify++, { ok: true }),
+    };
+    const e = makeModelEnv({
+      script: scriptOf({ ok: { text: OK_TEXT } }),
+      budget: BUDGET,
+      provenance: gate,
+    });
+    expect(await e.call('hello', { system: 'sys' })).toEqual({
+      kind: 'denied',
+      layer: 'provenance',
+    });
+    expect(seen).toEqual({ capture: 0, assemble: 0, verify: 0 });
+    zeroEffects(e);
+  });
   it('夹具路径(未装配来源闸)收到带来源的请求同样拒(装配错位 fail-closed);裸请求照旧', async () => {
     const e = makeModelEnv({ script: scriptOf({ ok: { text: OK_TEXT } }), budget: BUDGET });
     expect(await e.callTagged(taggedOf(newProvenance()))).toEqual({
@@ -207,6 +226,7 @@ describe('同一份冻结载荷(M-S53B-PAYLOAD-SINGLE)', () => {
       provenance: gate,
     });
     expect((await e.callTagged(taggedOf(p))).kind).toBe('ok');
+    expect(seen.verified).toHaveLength(1);
     const pl = seen.verified[0] as FinalPayload;
     expect(Object.isFrozen(pl) && Object.isFrozen(pl.tags) && Object.isFrozen(pl.exempt)).toBe(
       true,
@@ -238,6 +258,7 @@ describe('同一份冻结载荷(M-S53B-PAYLOAD-SINGLE)', () => {
     });
     const f = extractFixture(newProvenance());
     expect((await e.callTagged(req)).kind).toBe('ok');
+    expect(seen.verified).toHaveLength(1);
     const pl = seen.verified[0] as FinalPayload;
     expect(e.sent).toEqual([{ system: f.asm.system, user: f.asm.user }]);
     // 预留入参 = 载荷字段(估算用载荷的 system / user,不是改写后的值)
@@ -418,6 +439,7 @@ describe('同一份载荷贯穿扫描 / 授权 / 发送(M-S53B-PAYLOAD-SINGLE)',
       },
     });
     expect((await e.callTagged(taggedOf(p))).kind).toBe('ok');
+    expect(seen.verified).toHaveLength(1);
     const pl = seen.verified[0] as FinalPayload;
     const ex = pl.exempt[0] as { start: number; end: number };
     const usr = pl.user.slice(0, ex.start) + 'file: <path>' + pl.user.slice(ex.end);
