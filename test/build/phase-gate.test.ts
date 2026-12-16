@@ -413,6 +413,10 @@ describe('M13-8 phaseStaticAssess:静态三态(不执行包内代码就能定的
       const r = phaseStaticAssess(input as never);
       expect(codesOf(r.violations)).toEqual(['REL_PHASE_ORDER_UNKNOWN']);
       expect(r.needsRuntime).toBe(false);
+    }
+    // phaseGateViolations 只解构四个已知键:读键抛错的输入必拒;
+    // 仅在「展开」时才抛的多余键不会被它读到(不是异常路径),故不对 throwsOnSpread 断言它
+    for (const input of [getterInput, proxyInput]) {
       expect(codesOf(phaseGateViolations(input as never))).toEqual(['REL_PHASE_ORDER_UNKNOWN']);
     }
   });
