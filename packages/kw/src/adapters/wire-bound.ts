@@ -1,16 +1,51 @@
 /**
- * 红提交骨架(S5.3b-1):类型正确、行为未实现。实现见绿提交。
+ * 输入上界的纯函数(CONTRACT §19.16,S5.3b-1):`kw build --estimate` 对 real 语料的上界**不经适配器**——
+ * 估算入口不构造传输 / 适配器,只知道 `wire_version`(选择器产出)与配置里的模型名。
+ * 与 `createHttpModelAdapter` 的 `inputUpperBound` 共用 `WIRE_OVERHEAD_BYTES` 常量与同一公式(适配器一侧的公式行不动,
+ * 避免牵动既有变异锚点;两处相等由等价性测试钉住),所以估算与构建时的预留量在同一请求上相等;
+ * 「上界不低于实际编码字节」另由独立基准测试证明(用各编解码实际 `encode` 出的请求体,而不是这里的公式)。
+ * 纯函数,零 IO;本模块只引端口层与三个纯编解码常量,不引传输 / 适配器实现。
  */
+import { KwError } from '../ports/errors.js';
+import { claudeApiCodec } from './wire-claude-api.js';
+import { gatewayCodec } from './wire-gateway.js';
+import { gatewayResponsesCodec } from './wire-gateway-responses.js';
+
+/** 请求体里除 system / user 文本之外的固定开销(键名、角色标记、数字、模型名之外的部分)的上界。 */
 export const WIRE_OVERHEAD_BYTES = 1024;
 
-export function jsonBytes(_s: string): number {
-  throw new Error('not_implemented');
+const utf8 = new TextEncoder();
+/** JSON 字符串形态的字节数(含引号与转义膨胀):线上体里文本最坏的占用。 */
+export const jsonBytes = (s: string): number => utf8.encode(JSON.stringify(s)).length;
+
+/** 模型名表里最长者的 JSON 字节数(适配器与纯函数共用)。 */
+export const maxModelBytes = (models: readonly string[]): number =>
+  Math.max(...models.map((m) => jsonBytes(m)));
+
+/** 上界公式本体。 */
+function envelopeBound(maxModel: number, r: { system: string; user: string }): number {
+  // MUTATION-ANCHOR: M-S53B-EST-WIRE-BOUND(漏掉固定信封开销 / 模型名 -> 上界低于实际请求体,估算偏小)
+  return jsonBytes(r.system) + jsonBytes(r.user) + maxModel + WIRE_OVERHEAD_BYTES;
 }
 
+/** real 下支持的线上协议版本(封闭集;来自三个编解码常量,不手写字符串)。 */
+const KNOWN_WIRE_VERSIONS: ReadonlySet<string> = new Set([
+  gatewayCodec.wire_version,
+  gatewayResponsesCodec.wire_version,
+  claudeApiCodec.wire_version,
+]);
+
+/**
+ * 某 `wire_version` 下一次请求的输入上界(字节;1 字节 ≤ 1 token,§16.4)。
+ * 未知的 `wire_version`(含 claude-cli / fake 的版本)-> `E_CONFIG`,不退化成缺省上界;空模型名表 -> `E_CONFIG_HALF`。
+ */
 export function wireInputUpperBound(
-  _wireVersion: string,
-  _models: readonly string[],
-  _req: { system: string; user: string },
+  wireVersion: string,
+  models: readonly string[],
+  req: { system: string; user: string },
 ): number {
-  throw new Error('not_implemented');
+  if (!KNOWN_WIRE_VERSIONS.has(wireVersion))
+    throw new KwError('E_CONFIG', { path: 'model.adapter', reason: 'wire_version' });
+  if (models.length === 0) throw new KwError('E_CONFIG_HALF', { path: 'model.models' });
+  return envelopeBound(maxModelBytes(models), req);
 }

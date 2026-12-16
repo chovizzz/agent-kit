@@ -1,9 +1,28 @@
 /**
- * 红提交骨架(S5.3b-1):类型正确、行为未实现。实现见绿提交。
+ * `kw build --estimate`(real 语料)的估算入口(CONTRACT §19.16,S5.3b-1)。
+ * 能力面刻意收窄:入口只收 `EstimateEnv`(精确五键:只读 fs / 时钟 / uid / 工具仓库根 / 语料锁带外摘要),
+ * 类型与运行时都拿不到环境对象、适配器与传输工厂、完整 `CliHost`、写类 fs 方法;不读 key / 端点 / 其它三个 pin,不发网络,不落盘。
+ * 上界来自不经适配器的纯函数 `wireInputUpperBound`;「今日已计」走严格账本读取(只有可信父链下叶子不存在才算 0)。
+ * 本模块只引纯逻辑与只读端口;运行时依赖闭包由 `test/gates/real-estimate-deps.test.ts` 钉住。
  */
+import { dailyCharged, dayOf } from '../budget/accounting.js';
+import { replayBytes } from '../budget/ledger-core.js';
+import { httpWireVersion } from '../adapters/codecs.js';
+import { wireInputUpperBound } from '../adapters/wire-bound.js';
 import type { ValidatedConfig } from '../config/types.js';
+import { fsPortOfReadOnly, readOnlyFsOf } from '../fs/read-only.js';
 import type { ReadOnlyFs } from '../fs/read-only.js';
-import type { Clock } from '../ports/fs.js';
+import { readSmallFile } from '../fs/util.js';
+import { PathGuard } from '../paths/guard.js';
+import { estimateBuild } from '../pipeline/estimate.js';
+import { KwError } from '../ports/errors.js';
+import type { Clock, FsPort } from '../ports/fs.js';
+import { FsNotFoundError } from '../ports/fs.js';
+import type { ModelAdapter } from '../ports/model.js';
+import { assertRealEstimateGate } from '../realcorpus/estimate-gate.js';
+import { publicExceptionFacts, PUBLIC_EXCEPTION_NOTE } from '../realcorpus/facts.js';
+import { readLockPinOnly, REAL_PIN_ENV_PREFIX } from '../realcorpus/pins.js';
+import { sealedReaderFromVerified } from './real-estimate-reader.js';
 
 export type EstimateEnv = {
   fs: ReadOnlyFs;
@@ -13,6 +32,7 @@ export type EstimateEnv = {
   lockPin: string;
 };
 
+/** 宿主侧入参(只比 `EstimateEnv` 多一个环境对象,用来读唯一允许的变量);`CliHost` 的其余成员不进来。 */
 export type EstimateHost = {
   env: Readonly<Record<string, string | undefined>>;
   fs: ReadOnlyFs;
@@ -23,22 +43,144 @@ export type EstimateHost = {
 
 export type RealEstimateResult = { fields: Record<string, unknown>; exit: 0 | 4 };
 
-export function assertEstimateEnvKeys(_env: object): void {
-  throw new Error('not_implemented');
+const ENV_KEYS: readonly string[] = ['clock', 'fs', 'lockPin', 'toolRepoRoot', 'uid'];
+const internal = (reason: string): KwError => new KwError('E_INTERNAL', { reason });
+
+/** 入口键集精确相等:多一个(适配器工厂 / env / 传输 / 完整 host)或少一个都在任何读取之前拒。 */
+export function assertEstimateEnvKeys(env: object): void {
+  // MUTATION-ANCHOR: M-S53B-EST-ENV-KEYS(去掉 -> 额外能力经入口对象溜进估算路径)
+  const keys = Object.keys(env).sort();
+  if (keys.length !== ENV_KEYS.length || keys.some((k, i) => k !== ENV_KEYS[i]))
+    throw internal('estimate_env');
 }
 
-export function estimateRealCorpus(
-  _env: EstimateEnv,
-  _cfg: ValidatedConfig,
-  _configPath: string,
-): Promise<RealEstimateResult> {
-  return Promise.reject(new Error('not_implemented'));
+const LEDGER_REL = 'ledger/usage.jsonl';
+const LEDGER_MAX = 256 * 1024 * 1024;
+const corrupt = (reason: string): KwError => new KwError('E_LEDGER_CORRUPT', { reason });
+
+/**
+ * 严格的「今日已计」:先经 `PathGuard.resolveTarget` 判父目录链可信(任一级符号链接必须指向其父目录之内),
+ * 叶子字面 `lstat` 必须是常规文件(链接 / FIFO / 目录 -> ledger_unreadable);读完再解析一次,前后两次 realpath 化的目标必须相同(ledger_changed)。
+ * 只有「父链可信 + 叶子 ENOENT + 前后一致」才算 0;半行 / 重放失败上抛。枚举化的 reason,不带路径。
+ */
+async function strictTodayCharged(
+  fs: FsPort,
+  cfg: ValidatedConfig,
+  clock: Clock,
+  uid: number,
+  toolRepoRoot: string,
+): Promise<number> {
+  const file = `${cfg.paths.data_dir}/${LEDGER_REL}`;
+  const guard = new PathGuard({ fs, uid, toolRepoRoot, allowInsideGit: true });
+  const resolve = async (): Promise<string> => {
+    try {
+      return await guard.resolveTarget(file);
+    } catch {
+      throw corrupt('ledger_path');
+    }
+  };
+  const before = await resolve();
+  let st;
+  try {
+    st = await fs.lstat(file);
+  } catch (e) {
+    if (!(e instanceof FsNotFoundError)) throw corrupt('ledger_unreadable');
+    st = null;
+  }
+  let bytes: Uint8Array | null = null;
+  if (st !== null) {
+    // MUTATION-ANCHOR: M-S53B-EST-LEDGER-LEAF(放行链接 / 非常规叶子 -> 读到别处或阻塞在 FIFO)
+    if (st.kind !== 'file') throw corrupt('ledger_unreadable');
+    try {
+      bytes = await readSmallFile(fs, file, LEDGER_MAX);
+    } catch (e) {
+      if (e instanceof KwError) throw e;
+      throw corrupt('ledger_unreadable');
+    }
+  }
+  // MUTATION-ANCHOR: M-S53B-EST-LEDGER-CHG(去掉 -> 读取期间父目录链被换走,ENOENT 当作空账本)
+  if ((await resolve()) !== before) throw corrupt('ledger_changed');
+  if (bytes === null) return 0;
+  let replayed;
+  try {
+    replayed = replayBytes(bytes);
+  } catch (e) {
+    if (e instanceof KwError && e.code === 'E_LEDGER_CORRUPT') throw corrupt('ledger_content');
+    throw e;
+  }
+  if (replayed.tornBytes.length > 0) throw corrupt('torn_tail');
+  const s = replayed.state;
+  return dailyCharged(s, dayOf(clock.now(), cfg.model.budget.timezone, s.lastDay));
 }
 
-export function runRealEstimate(
-  _host: EstimateHost,
-  _cfg: ValidatedConfig,
-  _configPath: string,
+export async function estimateRealCorpus(
+  env: EstimateEnv,
+  cfg: ValidatedConfig,
+  configPath: string,
 ): Promise<RealEstimateResult> {
-  return Promise.reject(new Error('not_implemented'));
+  assertEstimateEnvKeys(env);
+  // 一次性取入口快照:再包一层只读(即便调用方的 fs 带写方法,这里之后也只有七个读方法)
+  const clock = env.clock;
+  const uid = env.uid;
+  const toolRepoRoot = env.toolRepoRoot;
+  const lockPin = env.lockPin;
+  const ro = readOnlyFsOf(env.fs);
+  const fs = fsPortOfReadOnly(ro);
+  const pass = await assertRealEstimateGate({ cfg, configPath, fs, uid, toolRepoRoot, lockPin });
+  const c = pass.cfg;
+  const adapterId = c.model.adapter;
+  if (adapterId !== 'gateway' && adapterId !== 'claude-api')
+    throw new KwError('E_CONFIG', { path: 'model.adapter', reason: 'wire_version' });
+  const wire = httpWireVersion(adapterId, c.model.protocol);
+  const models = Object.values(c.model.models);
+  // 窄实现:只有 `inputUpperBound`,值来自纯函数(不构造传输 / 适配器)
+  const adapter: Pick<ModelAdapter, 'inputUpperBound'> = {
+    inputUpperBound: (r) => wireInputUpperBound(wire, models, r),
+  };
+  const est = await estimateBuild({
+    cfg: c,
+    fs,
+    clock,
+    source: sealedReaderFromVerified({ fs, clock }, pass),
+    adapter,
+    curate: false,
+    charged: () => strictTodayCharged(fs, c, clock, uid, toolRepoRoot),
+  });
+  const fields: Record<string, unknown> = {
+    estimate: est.total,
+    extract_tokens: est.extract_tokens,
+    verify_tokens: est.verify_tokens,
+    curate_tokens: est.curate_tokens,
+    chunks: est.chunks,
+    over: est.over,
+    estimate_scope: 'build',
+    endpoint_facts: { ...publicExceptionFacts() },
+    public_exception_note: PUBLIC_EXCEPTION_NOTE,
+    note: 'not_a_budget_confirmation',
+  };
+  return { fields, exit: est.over.build || est.over.daily || est.over.call ? 4 : 0 };
+}
+
+/**
+ * 命令入口:先核变量名(读任何环境变量之前),再只读 `KW_REAL_PIN_LOCK` 一个名字,然后交给 `estimateRealCorpus`。
+ * 端点 / 密钥变量名只是配置里的字符串,**从不被读取**;它们不得互相同名、不得占用 pin 名或 `KW_CONFIG`(那些名字本入口会读)。
+ */
+export async function runRealEstimate(
+  host: EstimateHost,
+  cfg: ValidatedConfig,
+  configPath: string,
+): Promise<RealEstimateResult> {
+  const ee = cfg.model.endpoint_env;
+  const ak = cfg.model.api_key_env;
+  const reserved = (n: string | undefined): boolean =>
+    n !== undefined && (n.startsWith(REAL_PIN_ENV_PREFIX) || n === 'KW_CONFIG');
+  // MUTATION-ANCHOR: M-S53B-EST-NAME-CLASH(去掉 -> 配置把密钥 / 端点变量名指向本入口会读的变量)
+  if ((ee !== undefined && ee === ak) || reserved(ee) || reserved(ak))
+    throw new KwError('E_CONFIG', { path: 'model.endpoint_env', reason: 'aliases_key' });
+  const lockPin = readLockPinOnly(host.env);
+  return await estimateRealCorpus(
+    { fs: host.fs, clock: host.clock, uid: host.uid, toolRepoRoot: host.toolRepoRoot, lockPin },
+    cfg,
+    configPath,
+  );
 }
