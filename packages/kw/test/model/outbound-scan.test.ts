@@ -20,8 +20,9 @@ const markScanner = (log: string[] = []): Scanner => ({
     return at < 0 ? [] : [{ rule: 'synthetic', start: at, end: at + MARK.length }];
   },
 });
-const ledgerText = (e: ReturnType<typeof makeModelEnv>): string =>
-  e.mem.exists(e.ledgerPath) ? e.mem.readText(e.ledgerPath) : '';
+// 账本按原始字节取(文本解码会吞掉 BOM / 非法序列的变化);空 = 账本文件不存在
+const ledgerBytes = (e: ReturnType<typeof makeModelEnv>): Buffer =>
+  e.mem.exists(e.ledgerPath) ? Buffer.from(e.mem.readBytes(e.ledgerPath)) : Buffer.alloc(0);
 
 describe('最终出站正文扫描(pipeline)', () => {
   it('命中 user:denied(outbound_scan),适配器零调用,账本零行', async () => {
@@ -32,7 +33,7 @@ describe('最终出站正文扫描(pipeline)', () => {
     });
     expect(await e.call(`前缀 ${MARK} 后缀`)).toEqual({ kind: 'denied', layer: 'outbound_scan' });
     expect(e.adapter.calls).toBe(0);
-    expect(ledgerText(e)).toBe('');
+    expect(ledgerBytes(e).length).toBe(0);
   });
   it('对照:无命中 -> 正常发出;扫描器看到 system、user 与二者拼接(防跨界命中)', async () => {
     const log: string[] = [];
@@ -58,7 +59,7 @@ describe('最终出站正文扫描(pipeline)', () => {
     });
     expect(e.adapter.calls).toBe(0);
     expect(e.reserves.n).toBe(0);
-    expect(ledgerText(e)).toBe('');
+    expect(ledgerBytes(e).length).toBe(0);
   });
   it('正文命中且审批也会拒:返回 outbound_scan(扫描先于审批预检),审批预检零调用、零预留', async () => {
     const e = makeModelEnv({
@@ -97,7 +98,7 @@ describe('最终出站正文扫描(pipeline)', () => {
     });
     expect(e.adapter.calls).toBe(0);
     expect(e.reserves.n).toBe(0);
-    expect(ledgerText(e)).toBe('');
+    expect(ledgerBytes(e).length).toBe(0);
   });
   it('扫描器抛错一律当命中(fail-closed):零调用、零预留、零账本行', async () => {
     const boom: Scanner = {
@@ -113,7 +114,7 @@ describe('最终出站正文扫描(pipeline)', () => {
     expect(await e.call('hello')).toEqual({ kind: 'denied', layer: 'outbound_scan' });
     expect(e.adapter.calls).toBe(0);
     expect(e.reserves.n).toBe(0);
-    expect(ledgerText(e)).toBe('');
+    expect(ledgerBytes(e).length).toBe(0);
   });
   it('每次尝试都扫(含重试):首次通过并已预留,重试时扫描器变为命中 -> 预留只发生一次,适配器只调用一次', async () => {
     let n = 0;
@@ -131,18 +132,13 @@ describe('最终出站正文扫描(pipeline)', () => {
     expect(e.approvalChecks.n).toBe(1); // 第一次尝试通过扫描后才走审批预检
     expect(e.adapter.calls).toBe(1); // 第一次尝试已发出,重试被拦在预留之前
     expect(e.reserves.n).toBe(1); // 被拦的重试没有预留(先预留再扫的实现这里是 2)
-    const rows = ledgerText(e)
-      .split('\n')
-      .filter((l) => l !== '');
-    expect(rows.length).toBeGreaterThan(0); // 第一次尝试的记账还在(不被抹掉)
+    const before = ledgerBytes(e);
+    expect(before.length).toBeGreaterThan(0); // 第一次尝试的记账还在(不被抹掉)
     expect(await e.call('again')).toEqual({ kind: 'denied', layer: 'outbound_scan' });
     expect(e.approvalChecks.n).toBe(1); // 扫描先于预检:被拦的调用不再触发预检
     expect(e.reserves.n).toBe(1);
-    expect(
-      ledgerText(e)
-        .split('\n')
-        .filter((l) => l !== '').length,
-    ).toBe(rows.length);
+    // 完整账本逐字节相等:被拦的调用既不新增行,也不改写已有行
+    expect(ledgerBytes(e).equals(before)).toBe(true);
   });
   it('扫描的正文就是发送的正文:预留等待期间改写调用方的请求对象,适配器仍只收到已扫描的值', async () => {
     const e = makeModelEnv({
@@ -204,11 +200,8 @@ describe('最终出站正文扫描:路径口径(三个长路径白名单文件)'
           }),
     });
 
-  it('前提:整串扫描会误拒其中至少一个路径(否则本组用例不构成对照)', () => {
-    const whole = createScanner(SCAN);
-    expect(
-      LONG.filter((p) => whole.scan(extractUser(chunkOf(p))).length > 0).length,
-    ).toBeGreaterThan(0);
+  it.each(LONG)('前提:整串扫描会误拒该路径(否则本组用例不构成对照):%s', (file) => {
+    expect(createScanner(SCAN).scan(extractUser(chunkOf(file))).length).toBeGreaterThan(0);
   });
   it.each(LONG)('抽取请求头带 %s:放行(适配器收到一次,且不带 paths)', async (file) => {
     const e = env();
@@ -223,9 +216,7 @@ describe('最终出站正文扫描:路径口径(三个长路径白名单文件)'
     const e = env({ path: false });
     expect((await e.call(extractUser(chunkOf(file)), { paths: [file] })).kind).toBe('ok');
   });
-  it('对照:不声明 paths 时整串扫描照旧(不放松正文口径)', async () => {
-    const whole = createScanner(SCAN);
-    const file = LONG.find((p) => whole.scan(extractUser(chunkOf(p))).length > 0) as string;
+  it.each(LONG)('对照:不声明 paths 时整串扫描照旧(不放松正文口径):%s', async (file) => {
     const e = env();
     expect(await e.call(extractUser(chunkOf(file)))).toEqual({
       kind: 'denied',
