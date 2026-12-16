@@ -100,7 +100,7 @@
 
 ### 6.4 首发 tag(只写命令,由你执行)
 
-> **口径订正见 `docs/contracts.md` W0-44(2026-12-15)**:本节是**首发期的历史口径**(用户手敲)。此后的官方 tag 是「人批准、`scripts/release-tag.mjs` 执行」(W0-13 既有决定);该脚本由 W10a S2 交付,**在它合并之前**仍由人手打 tag,CI 里的相位闸与摘要绑定(`check-release-tgz.mjs`)是唯一自动闸。
+> **口径订正见 `docs/contracts.md` W0-44(2026-12-15)**:本节是**首发期的历史口径**(用户手敲)。此后的官方 tag 是「人批准、`scripts/release-tag.mjs` 执行」(W0-13 既有决定);该脚本已由 W10a S2 交付(`scripts/release-tag.mjs`,契约见 W0-44 第 12 条;用法与边界见 `docs/release-checklist.md` §5)。**验收取数口(W10b)接线之前它对任何输入都恒拒**,所以官方发版暂时冻结;下面的手敲命令只是首发期记录,不再是官方路径。注意这是「官方 CLI 默认拒绝」,不是远端禁止:`release.yml` 仍由 `v*` tag 触发,真正的远端边界是 §6.2 的 tag ruleset 与环境审批;CI 里的相位闸与摘要绑定(`check-release-tgz.mjs`)仍是 tag 触发后的自动闸。
 
 ```sh
 git switch main && git pull --ff-only

@@ -43,11 +43,12 @@ npm 发布、远端分支保护与 CODEOWNERS、签名提交、`sync` 写全局�
 
 ## 5. 官方发行闸(RSI 相位;W0-44,S1 部分)
 
-本节只增不改上面各节。官方 tag = 人批准、`scripts/release-tag.mjs` 执行(W0-13);脚本由 S2 交付,此前仍人手打 tag。
+本节只增不改上面各节。官方 tag = 人批准、`scripts/release-tag.mjs` 执行(W0-13;W0-44 第 12 条)。脚本已交付(W10a S2),但**验收取数口(W10b)尚未接线,脚本目前对任何通过参数解析的调用都恒拒 `TAG_ACCEPTANCE_UNWIRED`(用法错退 2)**:官方发版处于冻结(见下条)。注意边界:这只是「官方 CLI 默认拒绝」,**不是**远端禁止发布 —— `release.yml` 仍由任何 `v*` tag 推送触发,真正的远端边界是 tag ruleset、`npm-publish` 环境审批与 owner 的仓库设置(下面「仓库设置」条),绕过脚本直接推 tag 不被本脚本拦。另:发版机器上的 git 配置里若有任何 `url.*.insteadOf` / `pushInsteadOf`(含全局 / 系统作用域),脚本拒绝(`TAG_URL_REWRITE`);先在发版用的环境里去掉这类重写再跑。同样,仓库里存在旧式 remote 登记(`.git/remotes/origin` 或 `.git/branches/origin`)、或 `remote.origin.url` 含多条 / 控制字符 / 非 UTF-8 值时,脚本也拒(同码 `TAG_URL_REWRITE`)。
 
 - [ ] **相位闸 G5**(自动):`release.yml` 的「Pack and gate」步对**真实待发布 tgz** 跑 `check-release-tgz.mjs`:`dist/` 里恰一个相位哨兵、值是相位表内的规范整数且**不为 1**;哨兵 ≥ 2 再核运行期 `phase`。读不到 / 多个 / 非法 / 不一致 = 拒(`REL_PHASE_*`)。**新哨兵合并之前的构建读不到哨兵,会被拒——这是预期行为。**
 - [ ] **摘要绑定 G6**(自动):pack 后算 sha256 → 门禁核对 → 发布前独立一步复核同一路径(`REL_DIGEST_MISMATCH`)。边界:不声称消除复核与 `npm publish` 打开文件之间的窗口。
 - [ ] **一 PR 一级**(自动,PR CI):`scripts/check-phase-step.mjs`;提相位的 PR 只许改常量行与 `test/`、`docs/`。
-- [ ] **相位 0 期间紧急补丁冻结官方发版**(**人工规则**,Q10):验收取数口(W10b)就位之前,不做官方发版;确需应急须 owner 当次授权。S1 的 workflow 不自动执行这一条。
+- [ ] **相位 0 期间紧急补丁冻结官方发版**(**人工规则**,Q10):验收取数口(W10b)就位之前,不做官方发版;确需应急须 owner 当次授权,并**另注入**「读已登记全量 PASS 记录」的取数口(不改脚本核对逻辑、不给脚本加旁路);owner 授权本身**不会让脚本放行**。执行点 = `release-tag.mjs` 无取数口即拒 + owner 的 tag ruleset;workflow 不自动执行这一条。
 - [ ] **仓库设置(owner)**:tag ruleset(限制谁能建 `v*`)、环境 `npm-publish` 的 required reviewers、把 `ci.yml` 的 `verify` 检查(含「Phase step」步骤)设为受保护的必过检查(它是 job 内的 step,不能单独设必过;要单独保护就拆成独立 job,本段未做)。这些不在代码里,缺了则上面的「按规则拒绝」没有独立的信任边界。
-- [ ] (S2 之后补)`release-tag.mjs` 的新 worktree 全量构建与验收记录核对;G9 / G10 / G12 的人工项。
+- [ ] **`release-tag.mjs` 的打 tag 前核对**(W0-44 第 12 条;`node scripts/release-tag.mjs [--dry-run] <vX.Y.Z> <40 位 sha>`):tag 提交是本次 fetch 的 `origin/main` 祖先、tag 尚不存在、全量 PASS 验收记录(取数口注入,`sha` 为完整 40 位且等于待打 sha、`result` 严格 `PASS`、`scope` 为 `full`)、隔离 worktree 内干净 + HEAD = sha + `--frozen-lockfile` 安装 + 构建 + `npm pack` + 同一道闸(G1–G6),全过才创建并推送 tag;推送失败只回滚本地 ref,**远端结果未知时先 `git ls-remote --tags origin` 核对再处理**。它是发版前的本地核对,**不等价**于 CI 在 tag 触发后的重建与发布前摘要复核(两者都要过)。
+- [ ] **G9 / G10 / G12 的人工项**(本脚本不做):G9 发布前 `npm view @chovizzz/agent-kit versions --json` 核对版本序列无未知版本;G10 提相位 PR 描述里写明部署最低版本;G12 旧版 kit 读带新键文件的回退行为核对。这些仍由人在打 tag 前逐项勾。
