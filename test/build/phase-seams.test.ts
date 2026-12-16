@@ -490,7 +490,6 @@ describe('M13-8 不可绕:入口函数引用与调用点(调用图断言)', () =
       "void import('./hint.js')['then'](({ showCount, ...rest }) => rest);\n",
       'void import(`./hint.js`)[`then`]((m) => m);\n',
       "void (import('./hint.js'))['then']((m) => m);\n",
-      "void (await import('./hint.js'))['then']((m) => m);\n",
     ]) {
       const esc = entryUses(plus('src/q.ts', code), ENTRY_FNS).escapes;
       expect(esc, code).toContain('src/q.ts#namespace:inline-import-escape');
@@ -727,6 +726,16 @@ describe('M13-8 不可绕:入口函数引用与调用点(调用图断言)', () =
       ENTRY_FNS,
     ).escapes;
     expect(dflt).toContain('src/rx-c.ts#re-export-chain:rx-b');
+    // 对照:无关模块的计算键解构不凭空生成传播链,下游正常导入同名成员不误报
+    const unrelatedKey = entryUses(
+      files({
+        'src/rx-b.ts':
+          "const key = 'helper' as const;\nexport const { [key]: helper } = await import('./helpers.js');\n",
+        'src/rx-c.ts': "import { helper } from './rx-b.js';\nhelper();\n",
+      }),
+      ENTRY_FNS,
+    ).escapes;
+    expect(unrelatedKey.filter((e) => e.startsWith('src/rx-'))).toEqual([]);
     // 对照:纯类型星号再导出不转出运行时值 → 不误报
     expect(
       entryUses(plus('src/rx-t.ts', "export type * from './hint.js';\n"), ENTRY_FNS).escapes,

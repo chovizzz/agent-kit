@@ -448,7 +448,11 @@ function carryingModules(
         const from = d.src ?? viaIdent;
         if (from === undefined) continue;
         d.keys.forEach((k, i) => {
-          if (k === undefined || has(from, k)) changed = add(mine, d.names[i] || ANY) || changed;
+          // 未知计算键只在来源模块确实携带入口时才保守地带出(无关模块的计算键解构不凭空生成传播链)
+          const unknownKeyHit = k === undefined && (carried.get(from)?.size ?? 0) > 0;
+          if (unknownKeyHit || (k !== undefined && has(from, k))) {
+            changed = add(mine, d.names[i] || ANY) || changed;
+          }
         });
         if (d.rest) {
           const explicit = new Set(d.keys);

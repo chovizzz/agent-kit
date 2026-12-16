@@ -71,6 +71,8 @@ describe('M13-8 不可绕:真 dist 子进程,相位注入通路(环境变量 / �
     const d = statusDoc();
     expect(d.auto.phase).toBe(RSI_AUTO_PHASE);
     expect(d.auto.enabled).toBe(true);
+    // 本文件的注入值是 9:源码相位若恰为 9,「注入未生效」就和「注入生效」无法区分,须改选别的注入值
+    expect(RSI_AUTO_PHASE, '注入值 9 必须不同于源码相位').not.toBe(9);
   });
 
   const envCases: [string, Record<string, string>][] = [
