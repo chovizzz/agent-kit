@@ -36,6 +36,27 @@ function parse(rel: string, text: string): ts.SourceFile {
   return sf;
 }
 
+/**
+ * 每文件结果缓存(只提速,不改判定):`rel → ctx → { text, value }`。判定函数对单个文件的结果只取决于「该文件文本 + ctx」,
+ * ctx 把跨文件的输入(入口名表、携带入口的模块表等)序列化进来;文本或 ctx 任一不同就是另一条缓存,重新计算。
+ * 负例每次只改写一两个文件,其余近千份真实源码不必重复遍历 AST。
+ */
+class FileMemo<T> {
+  private readonly store = new Map<string, Map<string, { text: string; value: T }>>();
+  get(rel: string, text: string, ctx: string): T | undefined {
+    const hit = this.store.get(rel)?.get(ctx);
+    return hit !== undefined && hit.text === text ? hit.value : undefined;
+  }
+  set(rel: string, text: string, ctx: string, value: T): void {
+    let per = this.store.get(rel);
+    if (per === undefined) {
+      per = new Map();
+      this.store.set(rel, per);
+    }
+    per.set(ctx, { text, value });
+  }
+}
+
 const squash = (t: string): string => t.replace(/\s+/g, ' ').trim();
 /** 去掉块注释 / 行注释(形参原文里的注释改动不应让登记变红;本审计只对 `src/` 的类型签名用,字符串里不会出现 `//`) */
 const stripComments = (t: string): string =>
@@ -439,26 +460,27 @@ function bindingKey(e: ts.BindingElement): string | undefined {
  *     只在被转手的绑定本身是带出的入口名(或来源带 {@link ANY})时才把名字加进去,转手无关导出不算;
  *   - `derived` = 自己没定义入口函数、只是转手的携带模块(原始模块在链的更上游)。
  */
+interface CarryFacts {
+  base: string;
+  star: string[];
+  named: { from: string; orig: string; exp: string }[];
+  imported: Map<string, { from: string; orig: string }>;
+  locals: { local: string; exp: string }[];
+  destructure: {
+    src?: string;
+    ident?: string;
+    keys: (string | undefined)[];
+    rest: boolean;
+    names: string[];
+    restName?: string;
+  }[];
+  dynNs: Map<string, string>;
+}
+const FACTS_MEMO = new FileMemo<{ f: CarryFacts; defs: string[] }>();
 function carryingModules(
   sources: Sources,
   entries: readonly string[],
 ): { carried: Map<string, Set<string>>; derived: Set<string> } {
-  interface Facts {
-    base: string;
-    star: string[];
-    named: { from: string; orig: string; exp: string }[];
-    imported: Map<string, { from: string; orig: string }>;
-    locals: { local: string; exp: string }[];
-    destructure: {
-      src?: string;
-      ident?: string;
-      keys: (string | undefined)[];
-      rest: boolean;
-      names: string[];
-      restName?: string;
-    }[];
-    dynNs: Map<string, string>;
-  }
   const defining = new Set<string>();
   const carried = new Map<string, Set<string>>();
   const setOf = (m: string): Set<string> => {
@@ -480,10 +502,21 @@ function carryingModules(
       ? moduleBase(a.text)
       : undefined;
   };
-  const facts: Facts[] = [];
+  const facts: CarryFacts[] = [];
+  const entriesKey = entries.join('\u0000');
   for (const [rel, text] of sources) {
+    const memo = FACTS_MEMO.get(rel, text, entriesKey);
+    if (memo !== undefined) {
+      facts.push(memo.f);
+      for (const d of memo.defs) {
+        defining.add(memo.f.base);
+        setOf(memo.f.base).add(d);
+      }
+      continue;
+    }
+    const defs: string[] = [];
     const sf = parse(rel, text);
-    const f: Facts = {
+    const f: CarryFacts = {
       base: moduleBase(rel),
       star: [],
       named: [],
@@ -494,10 +527,9 @@ function carryingModules(
     };
     visitAll(sf, (n) => {
       if (ts.isFunctionDeclaration(n) && n.name !== undefined && entries.includes(n.name.text)) {
-        defining.add(f.base);
-        setOf(f.base).add(n.name.text);
+        defs.push(n.name.text);
         if (n.modifiers?.some((m) => m.kind === ts.SyntaxKind.DefaultKeyword) === true) {
-          setOf(f.base).add('default');
+          defs.push('default');
         }
       } else if (ts.isExportDeclaration(n) && !n.isTypeOnly) {
         const c = n.exportClause;
@@ -557,6 +589,11 @@ function carryingModules(
         }
       }
     });
+    for (const d of defs) {
+      defining.add(f.base);
+      setOf(f.base).add(d);
+    }
+    FACTS_MEMO.set(rel, text, entriesKey, { f, defs });
     facts.push(f);
   }
   /** `exp` 并入 `into` 的带出集;返回是否有新增 */
@@ -637,13 +674,28 @@ function restHoldsEntries(name: ts.BindingName, have: ReadonlySet<string>): bool
   return [...have].some((k) => !explicit.has(k));
 }
 
+const USES_MEMO = new FileMemo<EntryUses>();
 export function entryUses(sources: Sources, entries: readonly string[]): EntryUses {
   const sites: Site[] = [];
   const escapes: string[] = [];
   // 携带入口函数的模块:定义了入口函数的模块,再沿 re-export 链取传递闭包
   const { carried, derived: derivedModules } = carryingModules(sources, entries);
   const entryModules = new Set(carried.keys());
+  // 单个文件的调用点 / 逃逸只取决于文件文本与携带入口的模块表(及入口名表):序列化成 ctx 做每文件缓存键
+  const ctx = JSON.stringify([
+    entries,
+    [...carried].map(([m, c]) => [m, [...c].sort()]).sort(),
+    [...derivedModules].sort(),
+  ]);
   for (const [rel, text] of sources) {
+    const hit = USES_MEMO.get(rel, text, ctx);
+    if (hit !== undefined) {
+      sites.push(...hit.sites);
+      escapes.push(...hit.escapes);
+      continue;
+    }
+    const sites0 = sites.length;
+    const escapes0 = escapes.length;
     const sf = parse(rel, text);
     // 模块命名空间值:`import * as ns` 与 `const x = await import(...)`;对它们的非字面量计算键访问无法静态确定取的是哪个导出 = 保守逃逸
     const namespaces = new Set<string>();
@@ -1026,6 +1078,7 @@ export function entryUses(sources: Sources, entries: readonly string[]): EntryUs
       }
       escapes.push(`${rel}#${name}:value(${ts.SyntaxKind[p.kind]})`);
     });
+    USES_MEMO.set(rel, text, ctx, { sites: sites.slice(sites0), escapes: escapes.slice(escapes0) });
   }
   return {
     sites: sites.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0)),
@@ -1140,9 +1193,17 @@ function badChainContext(root: ts.Node, entries: readonly string[]): ts.SyntaxKi
   return par.kind;
 }
 
+const DEFAULTS_MEMO = new FileMemo<DefaultSite[]>();
 function collectDefaults(sources: Sources, entries: readonly string[]): DefaultSite[] {
   const out: DefaultSite[] = [];
+  const ctx = entries.join('\u0000');
   for (const [rel, text] of sources) {
+    const hit = DEFAULTS_MEMO.get(rel, text, ctx);
+    if (hit !== undefined) {
+      out.push(...hit);
+      continue;
+    }
+    const out0 = out.length;
     const sf = parse(rel, text);
     visitAll(sf, (n) => {
       if (isLogical(n)) {
@@ -1203,6 +1264,7 @@ function collectDefaults(sources: Sources, entries: readonly string[]): DefaultS
         out.push({ key, bad: ok ? undefined : key });
       }
     });
+    DEFAULTS_MEMO.set(rel, text, ctx, out.slice(out0));
   }
   return out;
 }
