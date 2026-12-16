@@ -86,8 +86,9 @@ const realYaml = (withBlock: boolean): string =>
   );
 
 describe('real 配置在 CLI 入口恒拒', () => {
+  // S5.3b-1(§19.16):`build --estimate` 对 real 配置不再恒拒 cli_not_wired,而是经估算闸(带外锁摘要 + 零读取矩阵),
+  // 行为见 test/cli/real-estimate.test.ts;本表其余命令仍恒拒(零写入、零工厂、退出码 3 的断言不变)
   it.each([
-    ['build --estimate', ['build', '--estimate']],
     ['status', ['status']],
     ['mcp', ['mcp']],
     ['eval-judge', ['eval-judge']],
@@ -118,6 +119,22 @@ describe('real 配置在 CLI 入口恒拒', () => {
     Object.assign(e.host, rec.host, { fs: recordFs(e.mem, rec.ops) });
     const before = snapshot(e);
     const r = await e.run(['build', '--config', CONFIG]);
+    expect(r.code).toBe(3);
+    expect(r.err).toContain('E_REAL_CORPUS_GATE');
+    expect(r.err).toContain('pins');
+    expect(r.err).not.toContain('cli_not_wired');
+    expect(snapshot(e)).toBe(before);
+    expect(rec.ops).toEqual([]);
+    expect(rec.factories).toEqual([]);
+  });
+  // S5.3b-1:`build --estimate` 经估算闸;无带外锁摘要 -> `pins`(不再是 cli_not_wired);零写入、零工厂
+  it('带块的 real 配置 + build --estimate(无带外锁摘要)-> 退出码 3、E_REAL_CORPUS_GATE{pins};零写入、零工厂', async () => {
+    const rec = recording();
+    const e = cliEnv();
+    e.mem.writeFile(CONFIG, realYaml(true));
+    Object.assign(e.host, rec.host, { fs: recordFs(e.mem, rec.ops) });
+    const before = snapshot(e);
+    const r = await e.run(['build', '--estimate', '--config', CONFIG]);
     expect(r.code).toBe(3);
     expect(r.err).toContain('E_REAL_CORPUS_GATE');
     expect(r.err).toContain('pins');

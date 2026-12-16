@@ -1,0 +1,128 @@
+import fc from 'fast-check';
+import { describe, expect, it } from 'vitest';
+import { createHttpModelAdapter } from '../../src/adapters/http-adapter.js';
+import { httpWireVersion } from '../../src/adapters/registry.js';
+import { claudeApiCodec } from '../../src/adapters/wire-claude-api.js';
+import { gatewayCodec } from '../../src/adapters/wire-gateway.js';
+import { gatewayResponsesCodec } from '../../src/adapters/wire-gateway-responses.js';
+import {
+  WIRE_OVERHEAD_BYTES,
+  jsonBytes,
+  wireInputUpperBound,
+} from '../../src/adapters/wire-bound.js';
+import type { WireCodec } from '../../src/ports/wire.js';
+import { KwError } from '../../src/ports/errors.js';
+
+/**
+ * S5.3b-1:不经适配器的纯 codec 上界。两块独立的证明:
+ * (1) 与同一编解码的适配器 `inputUpperBound` 相等(同源);
+ * (2) 不低于该编解码实际编码出的请求体字节数(独立基准:共用一处错误也会让 (1) 成立,所以 (2) 才是上界的证明),
+ *     覆盖 real 下支持的每个 wire_version、转义膨胀与 Unicode 边界。
+ */
+const utf8 = new TextEncoder();
+const CODECS: Array<[string, WireCodec, 'gateway' | 'claude-api']> = [
+  ['gateway chat', gatewayCodec, 'gateway'],
+  ['gateway responses', gatewayResponsesCodec, 'gateway'],
+  ['claude-api', claudeApiCodec, 'claude-api'],
+];
+const MODELS = ['m-e', 'model-verify-long-name-0123456789', 'm-c'] as const;
+const modelMap = { extract: MODELS[0], verify: MODELS[1], curate: MODELS[2] };
+
+function adapterOf(codec: WireCodec, id: 'gateway' | 'claude-api') {
+  return createHttpModelAdapter({
+    id,
+    codec,
+    transport: { post: () => Promise.reject(new Error('unused')) },
+    secret: () => 'unused',
+    models: modelMap,
+    temperature: 0,
+    verifier: {} as never,
+    vouchers: {} as never,
+  });
+}
+
+describe.each(CODECS)('wireInputUpperBound:%s', (_n, codec, id) => {
+  const adapter = adapterOf(codec, id);
+  const arb = fc.record({
+    system: fc.string({ unit: 'binary', maxLength: 300 }),
+    user: fc.string({ unit: 'binary', maxLength: 300 }),
+  });
+  it('(1) 与同编解码适配器的 inputUpperBound 相等(任意字符串,含孤立代理项 / 控制字符)', () => {
+    fc.assert(
+      fc.property(arb, (r) => {
+        expect(wireInputUpperBound(codec.wire_version, MODELS, r)).toBe(adapter.inputUpperBound(r));
+      }),
+      { numRuns: 200 },
+    );
+  });
+  it('(2) 不低于实际编码请求体的字节数(独立基准;最长模型名、温度与输出上限取极端值)', () => {
+    fc.assert(
+      fc.property(arb, fc.integer({ min: 1, max: 2_000_000 }), (r, cap) => {
+        const wire = codec.encode(
+          { system: r.system, user: r.user, max_output_tokens: cap },
+          { model: MODELS[1], temperature: 0.123456789 },
+        );
+        expect(wireInputUpperBound(codec.wire_version, MODELS, r)).toBeGreaterThanOrEqual(
+          utf8.encode(wire.body).length,
+        );
+      }),
+      { numRuns: 200 },
+    );
+  });
+  it('(2) 转义膨胀边界:控制字符 / 引号 / 反斜杠 / 代理对每字符膨胀到 6 字节仍被覆盖', () => {
+    for (const s of [
+      '\u0000'.repeat(500),
+      '"\\'.repeat(250),
+      '\ud800'.repeat(200),
+      '😀'.repeat(200),
+    ]) {
+      const wire = codec.encode(
+        { system: s, user: s, max_output_tokens: 512 },
+        { model: MODELS[1], temperature: 1 },
+      );
+      expect(
+        wireInputUpperBound(codec.wire_version, MODELS, { system: s, user: s }),
+      ).toBeGreaterThanOrEqual(utf8.encode(wire.body).length);
+    }
+  });
+  it('负:去掉固定信封开销就低于实际请求体(空请求即暴露)——信封常量真的被计入', () => {
+    const empty = { system: '', user: '' };
+    const wire = codec.encode(
+      { system: '', user: '', max_output_tokens: 512 },
+      { model: MODELS[1], temperature: 0 },
+    );
+    const bound = wireInputUpperBound(codec.wire_version, MODELS, empty);
+    expect(bound).toBe(jsonBytes('') * 2 + jsonBytes(MODELS[1]) + WIRE_OVERHEAD_BYTES);
+    expect(bound - WIRE_OVERHEAD_BYTES).toBeLessThan(utf8.encode(wire.body).length);
+  });
+});
+
+describe('wireInputUpperBound:拒绝不认识的输入', () => {
+  it('real 支持的每个 wire_version(经选择器取得)都认识', () => {
+    for (const v of [
+      httpWireVersion('gateway'),
+      httpWireVersion('gateway', 'responses'),
+      httpWireVersion('claude-api'),
+    ])
+      expect(() => wireInputUpperBound(v, MODELS, { system: 's', user: 'u' })).not.toThrow();
+  });
+  it('未知 wire_version -> E_CONFIG(不退化成缺省上界);空模型名表 -> E_CONFIG_HALF', () => {
+    for (const v of ['', 'x@1', 'openai-responses@2026-13', gatewayCodec.wire_version + ' ']) {
+      let e: unknown;
+      try {
+        wireInputUpperBound(v, MODELS, { system: 's', user: 'u' });
+      } catch (x) {
+        e = x;
+      }
+      expect(e).toBeInstanceOf(KwError);
+      expect((e as KwError).code).toBe('E_CONFIG');
+    }
+    let h: unknown;
+    try {
+      wireInputUpperBound(gatewayCodec.wire_version, [], { system: 's', user: 'u' });
+    } catch (x) {
+      h = x;
+    }
+    expect((h as KwError).code).toBe('E_CONFIG_HALF');
+  });
+});

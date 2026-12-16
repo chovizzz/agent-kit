@@ -37,3 +37,8 @@ export function readRealPins(env: Readonly<Record<string, string | undefined>>):
   }
   return out;
 }
+
+/** 红提交骨架(S5.3b-1):实现见绿提交。 */
+export function readLockPinOnly(_env: Readonly<Record<string, string | undefined>>): string {
+  throw new Error('not_implemented');
+}

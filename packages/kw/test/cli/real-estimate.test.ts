@@ -1,0 +1,426 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { assertEstimateEnvKeys, estimateRealCorpus } from '../../src/cli/real-estimate.js';
+import type { EstimateEnv } from '../../src/cli/real-estimate.js';
+import { readOnlyFsOf } from '../../src/fs/read-only.js';
+import { KwError } from '../../src/ports/errors.js';
+import { OUT, TOOL_REPO } from '../corpus/env.js';
+import { chainText, RESERVE } from '../helpers/ledger-chain.js';
+import {
+  BODY_CANARY,
+  DATA_DIR,
+  FORBIDDEN_IN_OUTPUT,
+  KEY_VAR,
+  LEDGER_FILE,
+  PROTECTED_FILES,
+  canaryEntries,
+  estimateWorld,
+  isWriteOp,
+} from '../helpers/real-estimate-env.js';
+import type { World } from '../helpers/real-estimate-env.js';
+import { syntheticAwsKey } from '../helpers/synthetic-keys.js';
+import { CONFIG_PATH, CTL, NOW } from '../real-corpus/env.js';
+
+/**
+ * KW5 S5.3b-1(CONTRACT §19.16):real 配置下的 `kw build --estimate`。全部离线:内存文件系统、合成语料、真 YAML 走真实
+ * `readConfig` -> `validateConfig`(不替换读配置)。探针从 `runCli` 入口装上:env 严格代理(只放行 KW_REAL_PIN_LOCK,
+ * 其余 get / has / 描述符 / 枚举一触即抛)、fs 录制、工厂与 fetch 计数。
+ */
+afterEach(() => vi.restoreAllMocks());
+
+const EXPECTED_KEYS = [
+  'chunks',
+  'curate_tokens',
+  'endpoint_facts',
+  'estimate',
+  'estimate_scope',
+  'extract_tokens',
+  'note',
+  'over',
+  'public_exception_note',
+  'verify_tokens',
+];
+const opensUnderRoot = (w: World): number =>
+  w.fsLog.filter((o) => o.op === 'open' && (o.path ?? '').startsWith(`${OUT}/corpus/`)).length;
+const noLeak = (text: string): void => {
+  for (const f of [...FORBIDDEN_IN_OUTPUT, syntheticAwsKey()])
+    expect(text.includes(f), `输出含 ${f.slice(0, 6)}…`).toBe(false);
+};
+/** 零副作用:无写类 fs 调用、零工厂、零 fetch、env 无违规访问。 */
+function expectInert(w: World): void {
+  expect(w.fsLog.filter(isWriteOp)).toEqual([]);
+  expect(w.factories).toEqual([]);
+  expect(w.fetchCalls()).toBe(0);
+  expect(w.envLog.violations).toEqual([]);
+}
+const code = (e: string): string => /^error: (\S+)/.exec(e)?.[1] ?? 'NONE';
+
+describe('成功路径:合法的真配置、不提供 grant / 验收 / 预算 / 质量报告 / 端点 / 密钥', () => {
+  it('估算成功(退出码 0);输出键集精确;curate 恒 0;四项端点事实恒 unconfirmed 且无聚合字段;只放行读 KW_REAL_PIN_LOCK 一次', async () => {
+    const w = await estimateWorld();
+    const r = await w.run();
+    expect(r.err).toBe('');
+    expect(r.code).toBe(0);
+    const f = w.fields();
+    expect(Object.keys(f).sort()).toEqual(EXPECTED_KEYS);
+    expect(f['estimate_scope']).toBe('build');
+    expect(f['note']).toBe('not_a_budget_confirmation');
+    expect(f['curate_tokens']).toBe(0);
+    expect(f['chunks']).toBe(13);
+    expect(f['estimate']).toBe((f['extract_tokens'] as number) + (f['verify_tokens'] as number));
+    expect(f['over']).toEqual({ call: false, build: false, daily: false });
+    const facts = f['endpoint_facts'] as Record<string, string>;
+    expect(Object.keys(facts).sort()).toEqual([
+      'logs_include_body',
+      'retention',
+      'third_party_forwarding',
+      'visibility_scope',
+    ]);
+    expect(Object.values(facts)).toEqual([
+      'unconfirmed',
+      'unconfirmed',
+      'unconfirmed',
+      'unconfirmed',
+    ]);
+    expect(w.envLog.gets).toEqual(['KW_REAL_PIN_LOCK']);
+    expectInert(w);
+    noLeak(r.out + r.err);
+  });
+  it('同一世界,受保护的 env 变量与受控记录文件都真实存在:从不被探测(哨兵未触发),结果与缺失时逐字节相同', async () => {
+    const a = await estimateWorld();
+    const ra = await a.run();
+    const w = await estimateWorld({ protectedPresent: true });
+    const r = await w.run();
+    expect(r.code).toBe(0);
+    expect(r.out).toBe(ra.out);
+    expect(w.envLog.gets).toEqual(['KW_REAL_PIN_LOCK']);
+    expectInert(w);
+    for (const p of PROTECTED_FILES) expect(w.fsLog.filter((o) => o.path === p)).toEqual([]);
+    noLeak(r.out + r.err);
+  });
+  it('矩阵行「估算读语料字节」:语料根下的 open 恰 13 次(闸里读一次),之后的读取全部来自封存副本', async () => {
+    const w = await estimateWorld();
+    expect((await w.run()).code).toBe(0);
+    expect(opensUnderRoot(w)).toBe(13);
+  });
+  it('矩阵行「估算输出」:零写入、不创建 data_dir / 快照 / 账本;非 --json 输出为逐行键值', async () => {
+    const w = await estimateWorld();
+    const r = await w.run(['build', '--estimate', '--config', CONFIG_PATH]);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain('estimate_scope: build\n');
+    expect(r.out).toContain('note: not_a_budget_confirmation\n');
+    expect(w.fsLog.filter(isWriteOp)).toEqual([]);
+    expect(w.mem.exists(DATA_DIR)).toBe(false);
+  });
+  it('没有 --config 时才读 KW_CONFIG(零读取矩阵「CLI 初始化」行):只多这一个名字', async () => {
+    const w = await estimateWorld({
+      allowEnv: ['KW_CONFIG'],
+      envExtra: { KW_CONFIG: CONFIG_PATH },
+    });
+    const r = await w.run(['build', '--estimate', '--json']);
+    expect(r.code).toBe(0);
+    expect([...w.envLog.gets].sort()).toEqual(['KW_CONFIG', 'KW_REAL_PIN_LOCK']);
+    expect(w.envLog.violations).toEqual([]);
+  });
+  it('上限超出 -> 退出码 4,输出仍打印(over 三项都真)', async () => {
+    const w = await estimateWorld({ yaml: { call: 1, build: 1, daily: 1 } });
+    const r = await w.run();
+    expect(r.code).toBe(4);
+    expect(w.fields()['over']).toEqual({ call: true, build: true, daily: true });
+    expectInert(w);
+  });
+});
+
+describe('拒绝路径:先于任何不必要的读取', () => {
+  it('带外锁摘要缺失 -> pins{bad_lock}(退出码 3);只读了这一个名字;语料根下零 open', async () => {
+    const w = await estimateWorld({ lockPin: null });
+    const r = await w.run();
+    expect(r.code).toBe(3);
+    expect(r.err).toBe('error: E_REAL_CORPUS_GATE {"part":"bad_lock","reason":"pins"}\n');
+    expect(r.out).toBe('');
+    expect(w.envLog.gets).toEqual(['KW_REAL_PIN_LOCK']);
+    expect(opensUnderRoot(w)).toBe(0);
+    expectInert(w);
+  });
+  it('锁摘要格式对但不是这份锁 -> lock_pin(退出码 3);零输出', async () => {
+    const w = await estimateWorld({ lockPin: 'e'.repeat(64) });
+    const r = await w.run();
+    expect(r.code).toBe(3);
+    expect(r.err).toContain('lock_pin');
+    expect(r.out).toBe('');
+    expect(opensUnderRoot(w)).toBe(0);
+    expectInert(w);
+  });
+  it.each([
+    ['密钥变量与端点变量同名', { endpointEnv: KEY_VAR }],
+    ['端点变量占用 pin 名', { endpointEnv: 'KW_REAL_PIN_LOCK' }],
+    ['密钥变量占用 pin 名', { keyEnv: 'KW_REAL_PIN_OWNER_GRANT' }],
+    ['密钥变量与配置路径变量同名', { keyEnv: 'KW_CONFIG' }],
+    ['端点变量与配置路径变量同名', { endpointEnv: 'KW_CONFIG' }],
+  ])(
+    'env 名冲突(%s)-> E_CONFIG{aliases_key}(退出码 2),在读取任何变量之前(连 KW_REAL_PIN_LOCK 都没读)',
+    async (_n, yaml) => {
+      const w = await estimateWorld({ yaml });
+      const r = await w.run();
+      expect(r.code).toBe(2);
+      expect(code(r.err)).toBe('E_CONFIG');
+      expect(r.err).toContain('aliases_key');
+      expect(w.envLog.gets).toEqual([]);
+      expect(opensUnderRoot(w)).toBe(0);
+      expectInert(w);
+    },
+  );
+  it('其余 real 入口保持恒拒:status / mcp / eval-judge -> cli_not_wired;--estimate 带 --rebuild -> rebuild;全都不读任何 env', async () => {
+    for (const [argv, reason] of [
+      [['status', '--config', CONFIG_PATH], 'cli_not_wired'],
+      [['mcp', '--config', CONFIG_PATH], 'cli_not_wired'],
+      [['eval-judge', '--config', CONFIG_PATH], 'cli_not_wired'],
+      [['build', '--estimate', '--rebuild', 'snap-1', '--config', CONFIG_PATH], 'rebuild'],
+    ] as const) {
+      const w = await estimateWorld({ protectedPresent: true });
+      const r = await w.run([...argv]);
+      expect(r.code, argv.join(' ')).toBe(3);
+      expect(r.err, argv.join(' ')).toContain(reason);
+      expect(r.out).toBe('');
+      expect(w.envLog.gets, argv.join(' ')).toEqual([]);
+      expect(opensUnderRoot(w)).toBe(0);
+      expectInert(w);
+    }
+  });
+  it('eval 命令仍是占位(not_implemented_in_block_1),不碰配置与 env', async () => {
+    const w = await estimateWorld({ protectedPresent: true });
+    const r = await w.run(['eval', '--config', CONFIG_PATH]);
+    expect(r.code).toBe(3);
+    expect(r.err).toContain('not_implemented_in_block_1');
+    expect(w.envLog.gets).toEqual([]);
+    expectInert(w);
+  });
+  it('语料扫描命中 -> E_REAL_CORPUS_SCAN_HIT(退出码 6);stdout 空;stderr 只有规则名与路径摘要前缀,不含命中内容 / 路径 / 文件名 / 正文;不读账本', async () => {
+    const entries = canaryEntries();
+    (entries[3] as { content: string }).content += `\n${syntheticAwsKey()}\n`;
+    const w = await estimateWorld({ entries });
+    const r = await w.run();
+    expect(r.code).toBe(6);
+    expect(code(r.err)).toBe('E_REAL_CORPUS_SCAN_HIT');
+    expect(r.out).toBe('');
+    noLeak(r.out + r.err);
+    expect(w.fsLog.filter((o) => o.path === LEDGER_FILE)).toEqual([]);
+    expectInert(w);
+  });
+  it('导出目录多一个锁外文件 -> files_mismatch(退出码 3),该文件从未被打开;输出不含其路径', async () => {
+    const w = await estimateWorld();
+    w.mem.writeFile(`${OUT}/corpus/docs/canary-extra.md`, `# x ${BODY_CANARY}\n`);
+    const r = await w.run();
+    expect(r.code).toBe(3);
+    expect(r.err).toContain('files_mismatch');
+    expect(opensUnderRoot(w)).toBe(0);
+    expect(r.err).not.toContain('canary-extra');
+    expectInert(w);
+  });
+  it('语料目录里的 FIFO / 符号链接条目 -> 拒(entry_kind);不 open', async () => {
+    for (const mk of [
+      (w: World) => w.mem.mkfifo(`${OUT}/corpus/docs/pipe.md`),
+      (w: World) => w.mem.symlink('/etc/x', `${OUT}/corpus/docs/link.md`),
+    ]) {
+      const w = await estimateWorld();
+      mk(w);
+      const r = await w.run();
+      expect(r.code).toBe(3);
+      expect(r.err).toContain('entry_kind');
+      expect(opensUnderRoot(w)).toBe(0);
+      expectInert(w);
+    }
+  });
+});
+
+describe('路径形态矩阵:配置路径(F / LL / PL / R)', () => {
+  it('F:配置是 FIFO -> E_CONFIG{unreadable}(退出码 2),不读 env', async () => {
+    const w = await estimateWorld();
+    w.mem.mkfifo(`${CTL}/pipe.yaml`);
+    const r = await w.run(['build', '--estimate', '--config', `${CTL}/pipe.yaml`, '--json']);
+    expect(r.code).toBe(2);
+    expect(r.err).toContain('unreadable');
+    expect(w.envLog.gets).toEqual([]);
+    expectInert(w);
+  });
+  it('LL:配置路径的叶子是符号链接 -> 拒(E_CONFIG{unreadable}),不读 env', async () => {
+    const w = await estimateWorld();
+    w.mem.symlink(CONFIG_PATH, `${CTL}/leaf.yaml`);
+    const r = await w.run(['build', '--estimate', '--config', `${CTL}/leaf.yaml`, '--json']);
+    expect(r.code).toBe(2);
+    expect(r.err).toContain('unreadable');
+    expect(w.envLog.gets).toEqual([]);
+  });
+  it('PL:父目录是符号链接且解析后的位置通过检查 -> 接受(对照 LL:链接只在父目录时按解析后的位置判)', async () => {
+    const w = await estimateWorld();
+    w.mem.symlink(CTL, '/safe/ctl-alias');
+    const r = await w.run(['build', '--estimate', '--config', '/safe/ctl-alias/kw.yaml', '--json']);
+    expect(r.code).toBe(0);
+    expectInert(w);
+  });
+  it('R(对照 A):相对 --config 按 cwd 解析后与绝对路径结果逐字节相同', async () => {
+    const a = await estimateWorld();
+    const ra = await a.run();
+    const w = await estimateWorld({ cwd: CTL });
+    const r = await w.run(['build', '--estimate', '--config', 'kw.yaml', '--json']);
+    expect(r.code).toBe(0);
+    expect(r.out).toBe(ra.out);
+  });
+});
+
+describe('路径形态矩阵:data_dir/ledger/usage.jsonl 与每一级父目录', () => {
+  const heavy = (n = 100_000_000): string =>
+    chainText([{ ...RESERVE, day: '2026-12-15', tokens: n, input_upper: n - 10, output_cap: 10 }]);
+  it('叶子不存在(可信父链)-> 当日已计 0:over.daily 为假(A 列成功对照,已在首个用例断言);叶子存在 -> 计入', async () => {
+    const w = await estimateWorld();
+    w.mem.writeFile(LEDGER_FILE, heavy());
+    const r = await w.run();
+    expect(r.code).toBe(4);
+    expect((w.fields()['over'] as Record<string, boolean>)['daily']).toBe(true);
+    expect(NOW.toISOString().slice(0, 10)).toBe('2026-12-15');
+    expectInert(w);
+  });
+  it('父目录是符号链接且目标在其父目录之内 -> 接受解析后的目标(账本照读)', async () => {
+    const w = await estimateWorld();
+    w.mem.writeFile(`${DATA_DIR}/real-ledger/usage.jsonl`, heavy());
+    w.mem.symlink(`${DATA_DIR}/real-ledger`, `${DATA_DIR}/ledger`);
+    const r = await w.run();
+    expect(r.code).toBe(4);
+    expect((w.fields()['over'] as Record<string, boolean>)['daily']).toBe(true);
+  });
+  it.each([
+    [
+      'LL 叶子是符号链接',
+      (w: World) => {
+        w.mem.writeFile(`${DATA_DIR}/ledger/other`, heavy());
+        w.mem.symlink(`${DATA_DIR}/ledger/other`, LEDGER_FILE);
+      },
+      'ledger_unreadable',
+    ],
+    [
+      'F 叶子是 FIFO',
+      (w: World) => {
+        w.mem.mkdirp(`${DATA_DIR}/ledger`);
+        w.mem.mkfifo(LEDGER_FILE);
+      },
+      'ledger_unreadable',
+    ],
+    ['叶子是目录', (w: World) => w.mem.mkdirp(LEDGER_FILE), 'ledger_unreadable'],
+    [
+      '半行(撕裂尾部)',
+      (w: World) => w.mem.writeFile(LEDGER_FILE, heavy(1000) + '{"seq":2,"pr'),
+      'torn_tail',
+    ],
+    [
+      'PL 父目录链接指向其父目录之外',
+      (w: World) => {
+        w.mem.mkdirp('/elsewhere');
+        w.mem.symlink('/elsewhere', `${DATA_DIR}/ledger`);
+      },
+      'ledger_path',
+    ],
+  ])(
+    '%s -> E_LEDGER_CORRUPT(退出码 4,detail 只有枚举 reason);不打印 estimate / over;stderr 不含路径',
+    async (_n, setup, why) => {
+      const w = await estimateWorld();
+      setup(w);
+      const r = await w.run();
+      expect(r.code).toBe(4);
+      expect(r.err).toBe(`error: E_LEDGER_CORRUPT {"reason":"${why}"}\n`);
+      expect(r.out).toBe('');
+      noLeak(r.err);
+      expectInert(w);
+    },
+  );
+  it('账本内容损坏(不是规范行)-> E_LEDGER_CORRUPT(退出码 4);不打印 over', async () => {
+    const w = await estimateWorld();
+    w.mem.writeFile(LEDGER_FILE, 'not json\n');
+    const r = await w.run();
+    expect(r.code).toBe(4);
+    expect(code(r.err)).toBe('E_LEDGER_CORRUPT');
+    expect(r.out).toBe('');
+  });
+  it('竞态:读账本期间父目录链接被换走 -> 前后两次 realpath 不同 -> ledger_changed(不把换走产生的 ENOENT 当缺失)', async () => {
+    let n = 0;
+    const w = await estimateWorld({
+      before: (op, path) => {
+        if (op === 'lstat' && path === LEDGER_FILE && ++n === 2) swap();
+      },
+    });
+    const swap = (): void => {
+      w.mem.removeTree(`${DATA_DIR}/ledger`);
+      w.mem.symlink(`${DATA_DIR}/L2`, `${DATA_DIR}/ledger`);
+    };
+    w.mem.mkdirp(`${DATA_DIR}/L1`);
+    w.mem.mkdirp(`${DATA_DIR}/L2`);
+    w.mem.symlink(`${DATA_DIR}/L1`, `${DATA_DIR}/ledger`);
+    const r = await w.run();
+    expect(n).toBeGreaterThanOrEqual(2);
+    expect(r.code).toBe(4);
+    expect(r.err).toBe('error: E_LEDGER_CORRUPT {"reason":"ledger_changed"}\n');
+    expect(r.out).toBe('');
+  });
+});
+
+describe('入口能力:EstimateEnv 精确键集、只读 fs', () => {
+  const envOf = async (): Promise<{ w: World; env: EstimateEnv }> => {
+    const w = await estimateWorld();
+    return {
+      w,
+      env: {
+        fs: readOnlyFsOf(w.host.fs),
+        clock: w.host.clock,
+        uid: 1000,
+        toolRepoRoot: TOOL_REPO,
+        lockPin: w.s.pins.lock,
+      },
+    };
+  };
+  const refusal = async (p: Promise<unknown> | (() => unknown)): Promise<string> => {
+    try {
+      await (typeof p === 'function' ? p() : p);
+    } catch (e) {
+      if (e instanceof KwError) return `${e.code}:${String(e.detail['reason'])}`;
+      throw e;
+    }
+    return 'NO_ERROR';
+  };
+  it('恰好五个键;多一个(适配器工厂 / env / 传输 / 完整 host)或少一个都在任何读取之前拒', async () => {
+    const { w, env } = await envOf();
+    expect(() => assertEstimateEnvKeys(env)).not.toThrow();
+    for (const extra of [
+      'adapterFactory',
+      'env',
+      'httpTransportFactory',
+      'host',
+      'processRunnerFactory',
+    ]) {
+      const bad = { ...env, [extra]: () => 1 };
+      expect(await refusal(() => assertEstimateEnvKeys(bad)), extra).toBe(
+        'E_INTERNAL:estimate_env',
+      );
+      expect(
+        await refusal(estimateRealCorpus(bad as EstimateEnv, w.s.cfg, CONFIG_PATH)),
+        extra,
+      ).toBe('E_INTERNAL:estimate_env');
+    }
+    const { lockPin: _drop, ...missing } = env;
+    expect(await refusal(() => assertEstimateEnvKeys(missing))).toBe('E_INTERNAL:estimate_env');
+    expect(w.fsLog).toEqual([]);
+  });
+  it('核心入口再包一层只读:即便调用方传进来的 fs 带写方法,估算全程零写类调用', async () => {
+    const w = await estimateWorld();
+    const r = await estimateRealCorpus(
+      {
+        fs: w.host.fs, // 带写方法的完整 FsPort
+        clock: w.host.clock,
+        uid: 1000,
+        toolRepoRoot: TOOL_REPO,
+        lockPin: w.s.pins.lock,
+      },
+      w.s.cfg,
+      CONFIG_PATH,
+    );
+    expect(r.exit).toBe(0);
+    expect(w.fsLog.filter(isWriteOp)).toEqual([]);
+  });
+});
