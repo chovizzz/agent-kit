@@ -430,12 +430,23 @@ export async function makeFifoForTest(path: string): Promise<void> {
       return [];
     }
   });
-  const under = (r: string): boolean => {
-    const rel = relative(r, path);
+  const under_ = (r: string, p: string): boolean => {
+    const rel = relative(r, p);
     return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel);
   };
+  const under = (r: string): boolean => under_(r, path);
   if (typeof path !== 'string' || path.includes('\0') || !isAbsolute(path) || !roots.some(under))
     throw new Error(`makeFifoForTest: path must be an absolute path under the tmp root: ${path}`);
+  // 父目录必须已存在且其 realpath 仍在 tmp 根之下(父目录是指向根外的符号链接则拒),并用解析后的父目录构造目标
+  let realParent: string;
+  try {
+    realParent = realpathSync(dirname(path));
+  } catch {
+    throw new Error(`makeFifoForTest: parent directory must exist: ${path}`);
+  }
+  const target = join(realParent, basename(path));
+  if (!roots.some((r) => relative(r, realParent) === '' || under_(r, realParent)))
+    throw new Error(`makeFifoForTest: parent resolves outside the tmp root: ${path}`);
   const exe = MKFIFO_CANDIDATES.find((c) => {
     try {
       accessSync(c, fsConstants.X_OK);
@@ -446,7 +457,12 @@ export async function makeFifoForTest(path: string): Promise<void> {
   });
   if (exe === undefined) throw new Error('makeFifoForTest: no mkfifo executable found');
   await new Promise<void>((resolve, reject) => {
-    const c = realSpawn(exe, [path], { shell: false, env: {}, stdio: 'ignore', windowsHide: true });
+    const c = realSpawn(exe, [target], {
+      shell: false,
+      env: {},
+      stdio: 'ignore',
+      windowsHide: true,
+    });
     c.once('error', reject);
     c.once('close', (code) =>
       code === 0 ? resolve() : reject(new Error(`mkfifo exited with ${String(code)}`)),

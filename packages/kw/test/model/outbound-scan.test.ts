@@ -60,6 +60,28 @@ describe('最终出站正文扫描(pipeline)', () => {
     expect(e.reserves.n).toBe(0);
     expect(ledgerText(e)).toBe('');
   });
+  it('正文命中且审批也会拒:返回 outbound_scan(扫描先于审批预检),审批预检零调用、零预留', async () => {
+    const e = makeModelEnv({
+      script: scriptOf({ ok: { text: OK_TEXT } }),
+      budget: BUDGET,
+      approvals: [], // 没有任何审批:预检若先于扫描,会返回 approval 层
+      outbound: markScanner(),
+    });
+    expect(await e.call(`前缀 ${MARK}`)).toEqual({ kind: 'denied', layer: 'outbound_scan' });
+    expect(e.approvalChecks.n).toBe(0);
+    expect(e.reserves.n).toBe(0);
+    expect(e.adapter.calls).toBe(0);
+    // 对照:同一审批配置下正文干净 -> 预检被调用并以 approval 层拒绝(证明上面确实是扫描先拒)
+    const c = makeModelEnv({
+      script: scriptOf({ ok: { text: OK_TEXT } }),
+      budget: BUDGET,
+      approvals: [],
+      outbound: markScanner(),
+    });
+    const r = await c.call('clean');
+    expect(r).toMatchObject({ kind: 'denied', layer: 'approval' });
+    expect(c.approvalChecks.n).toBe(1);
+  });
   it('跨界命中:system 与 user 单扫都不命中、仅拼接串命中 -> 拒(零调用、零预留)', async () => {
     const joined: Scanner = {
       scan: (t) => (t === 'left\nright' ? [{ rule: 'synthetic', start: 0, end: 1 }] : []),
@@ -158,6 +180,12 @@ describe('最终出站正文扫描:路径口径(三个长路径白名单文件)'
     text: '普通的公开文档正文',
   });
   const leak = syntheticAwsKey(); // 运行时拼装的合成访问键形状
+  // 纯熵词元:24 个互异字母(运行时生成,≥ 24 字符且熵 > 4.0,不匹配任何内置规则);源码里不出现该字面量
+  const pureEntropy = (): string =>
+    Array.from({ length: 24 }, (_, i) => String.fromCharCode(97 + i)).join('');
+  const noEntropyOf = (c: typeof SCAN): Scanner =>
+    createScanner({ ...c, entropy: { ...c.entropy, enabled: false } });
+  const NEVER: Scanner = { scan: () => [] };
   const env = (over: { path?: boolean; scan?: typeof SCAN } = {}) =>
     makeModelEnv({
       script: scriptOf({ ok: { text: OK_TEXT } }),
@@ -203,27 +231,58 @@ describe('最终出站正文扫描:路径口径(三个长路径白名单文件)'
     });
     expect(e.adapter.calls).toBe(0);
   });
-  it('真命中:路径组件里的高熵串 -> denied(outbound_scan),零调用、零预留', async () => {
-    const file = `repo-docs/${leak}/a.md`;
-    const e = env();
-    expect(await e.call(extractUser(chunkOf(file)), { paths: [file] })).toEqual({
+  it('真命中:路径组件里的纯熵串(不匹配任何内置规则)-> denied(outbound_scan);拒绝只可能来自组件扫描器', async () => {
+    const file = `repo-docs/${pureEntropy()}/a.md`;
+    const user = extractUser(chunkOf(file));
+    // 前提:原文上的无熵扫描(内置 + 自定义)不命中;而组件扫描器对该路径命中(熵)
+    expect(noEntropyOf(SCAN).scan(user)).toEqual([]);
+    expect(componentPathScanner(SCAN).scan(file).length).toBeGreaterThan(0);
+    // 原文无熵扫描器换成永不命中的:拒绝只能来自 pathScanner 的命中(命中被忽略的实现这里会放行)
+    const e = makeModelEnv({
+      script: scriptOf({ ok: { text: OK_TEXT } }),
+      budget: BUDGET,
+      outbound: createScanner(SCAN),
+      outboundPath: componentPathScanner(SCAN),
+      outboundNoEntropy: NEVER,
+    });
+    expect(await e.call(user, { paths: [file] })).toEqual({
       kind: 'denied',
       layer: 'outbound_scan',
     });
     expect(e.adapter.calls).toBe(0);
     expect(e.reserves.n).toBe(0);
   });
-  it('真命中:完整路径命中自定义词(跨组件的词不被组件切开)-> denied(outbound_scan)', async () => {
+  it('真命中:完整路径命中自定义词(跨组件的词不被组件切开)-> denied(outbound_scan);拒绝只可能来自路径扫描器', async () => {
     const scan = { ...SCAN, custom_terms: ['org/secret-plan'] };
     const file = 'repo-docs/org/secret-plan/a.md';
-    const e = env({ scan });
-    expect(await e.call(extractUser(chunkOf(file)), { paths: [file] })).toEqual({
+    const user = extractUser(chunkOf(file));
+    expect(componentPathScanner(scan).scan(file).length).toBeGreaterThan(0);
+    // 占位符替换后的正文本身不命中(命中只在路径上)
+    expect(createScanner(scan).scan(user.replace(file, '<path>'))).toEqual([]);
+    const e = makeModelEnv({
+      script: scriptOf({ ok: { text: OK_TEXT } }),
+      budget: BUDGET,
+      outbound: createScanner(scan),
+      outboundPath: componentPathScanner(scan),
+      outboundNoEntropy: NEVER,
+    });
+    expect(await e.call(user, { paths: [file] })).toEqual({
       kind: 'denied',
       layer: 'outbound_scan',
     });
     expect(e.reserves.n).toBe(0);
+    // 对照:路径扫描器不命中(同一正文、无该自定义词的路径扫描器)-> 放行
+    const ok = makeModelEnv({
+      script: scriptOf({ ok: { text: OK_TEXT } }),
+      budget: BUDGET,
+      outbound: createScanner(scan),
+      outboundPath: componentPathScanner(SCAN),
+      outboundNoEntropy: NEVER,
+    });
+    // 整串扫看到的是占位符,路径扫描器又不含该词:没有任何一层能拒
+    expect((await ok.call(user, { paths: [file] })).kind).toBe('ok');
   });
-  it('正文里再次出现同一个长路径:只豁免头字段(首次出现),正文里的同串仍按熵规则整串扫 -> 拒', async () => {
+  it('正文里再次出现同一个长路径:只豁免头字段,正文里的同串仍按熵规则整串扫 -> 拒', async () => {
     const whole = createScanner(SCAN);
     const file = LONG.find((p) => whole.scan(extractUser(chunkOf(p))).length > 0) as string;
     const e = env();
@@ -233,6 +292,43 @@ describe('最终出站正文扫描:路径口径(三个长路径白名单文件)'
       layer: 'outbound_scan',
     });
     expect(e.adapter.calls).toBe(0);
+  });
+  it('同一个长路径出现在 system 里:头字段合法也不豁免 system 里的同串 -> 拒(对照:system 干净 -> 放行)', async () => {
+    const file = LONG[1] as string;
+    expect(createScanner(SCAN).scan(file).length).toBeGreaterThan(0); // 前提:整串熵误报
+    const user = extractUser(chunkOf(file));
+    const bad = env();
+    expect(await bad.call(user, { paths: [file], system: `参考 ${file}` })).toEqual({
+      kind: 'denied',
+      layer: 'outbound_scan',
+    });
+    expect(bad.adapter.calls).toBe(0);
+    const ok = env();
+    expect((await ok.call(user, { paths: [file], system: '参考' })).kind).toBe('ok');
+  });
+  it('声明的路径与头里的 `file:` 不符(缺失 / 不同 / 只在正文里)-> 拒(fail-closed),即便正文本身干净', async () => {
+    const file = LONG[0] as string;
+    const other = LONG[2] as string;
+    // 头里是另一个路径
+    const a = env();
+    expect(await a.call(extractUser(chunkOf(other)), { paths: [file] })).toEqual({
+      kind: 'denied',
+      layer: 'outbound_scan',
+    });
+    // 没有抽取头(没有 `---` 分隔)
+    const b = env();
+    expect(await b.call(`file: ${file}`, { paths: [file] })).toEqual({
+      kind: 'denied',
+      layer: 'outbound_scan',
+    });
+    // 只在正文里出现、头里是别的路径
+    const c = env();
+    const user = extractUser({ ...chunkOf(other), text: `file: ${file}` });
+    expect(await c.call(user, { paths: [file] })).toEqual({
+      kind: 'denied',
+      layer: 'outbound_scan',
+    });
+    expect([a, b, c].map((x) => x.adapter.calls)).toEqual([0, 0, 0]);
   });
   it('真命中:跨 `file:` 与路径的自定义正则(路径被占位符替换后单看路径 / 替换文都不命中)-> 仍拒', async () => {
     const scan = { ...SCAN, custom_regex: ['file: repo-docs/org/forbidden'] };
@@ -266,22 +362,29 @@ describe('最终出站正文扫描:路径口径(三个长路径白名单文件)'
       layer: 'outbound_scan',
     });
   });
-  it('路径扫描器抛错 -> 当命中(fail-closed)', async () => {
+  it('路径扫描器抛错 -> 当命中(fail-closed);用合法头与干净正文,对照:换成不抛错的路径扫描器即放行', async () => {
     const boom: Scanner = {
       scan: () => {
         throw new Error('down');
       },
     };
-    const e = makeModelEnv({
-      script: scriptOf({ ok: { text: OK_TEXT } }),
-      budget: BUDGET,
-      outbound: createScanner(SCAN),
-      outboundPath: boom,
-    });
-    expect(await e.call('x', { paths: ['a/b.md'] })).toEqual({
+    const file = 'repo-docs/a/b.md';
+    const user = extractUser(chunkOf(file));
+    const mk = (path: Scanner) =>
+      makeModelEnv({
+        script: scriptOf({ ok: { text: OK_TEXT } }),
+        budget: BUDGET,
+        outbound: createScanner(SCAN),
+        outboundPath: path,
+        outboundNoEntropy: NEVER,
+      });
+    expect((await mk(NEVER).call(user, { paths: [file] })).kind).toBe('ok');
+    const e = mk(boom);
+    expect(await e.call(user, { paths: [file] })).toEqual({
       kind: 'denied',
       layer: 'outbound_scan',
     });
+    expect(e.adapter.calls).toBe(0);
   });
 });
 

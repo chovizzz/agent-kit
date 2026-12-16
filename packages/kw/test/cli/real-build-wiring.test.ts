@@ -54,6 +54,19 @@ vi.mock('../../src/cli/status.js', async (orig) => {
   };
 });
 
+// 真构建 I/O 用例需要「闸后回调」直接拿到通过物(生产里恒停在预算闸,回调不可达);平时原样转发真实装配
+const gateOverride = vi.hoisted(() => ({ pass: undefined as unknown }));
+vi.mock('../../src/cli/real-gate.js', async (orig) => {
+  const actual = await orig<typeof import('../../src/cli/real-gate.js')>();
+  return {
+    ...actual,
+    assembleRealBuild: ((...a: Parameters<typeof actual.assembleRealBuild>) =>
+      gateOverride.pass !== undefined
+        ? Promise.resolve(a[3](gateOverride.pass as never))
+        : actual.assembleRealBuild(...a)) as typeof actual.assembleRealBuild,
+  };
+});
+
 /** 同步取 KwError 的闸拒绝原因(message 只含 code,不含 detail,不能用 toThrow(/原因/) 断言)。 */
 function gateReason(f: () => unknown): string {
   try {
@@ -118,7 +131,9 @@ function hostOf(s: Scenario, envOver: Record<string, string | undefined> = {}): 
 }
 
 /** 把真冻结对集拷进内存文件系统,并让质量报告与本次运行身份逐项一致(合法的真配置)。 */
-async function legit(over: { origin?: string } = {}): Promise<{ s: Scenario } & Host> {
+async function legit(
+  over: { origin?: string; verifyModel?: string } = {},
+): Promise<{ s: Scenario } & Host> {
   const s = await scenario();
   withSource(s);
   for (const [rel, b] of readExamples(join(EXAMPLES_DIR, 'judge-quality')))
@@ -137,7 +152,7 @@ async function legit(over: { origin?: string } = {}): Promise<{ s: Scenario } & 
   };
   const identity = {
     adapter: 'gateway',
-    model: 'm-v',
+    model: over.verifyModel ?? 'm-v',
     wire_version: httpWireVersion('gateway'),
     endpoint_origin_sha256: sha256Hex(over.origin ?? origin),
   };
@@ -239,16 +254,39 @@ describe('CLI 闸接线:合法的真配置恰停在预算闸,零 key、零工厂
     expect(o).toMatchObject({ code: 'E_CONFIG', detail: { reason: 'aliases_key' } });
     expect(reads).not.toContain(KEY_VAR);
   });
-  it('endpoint_env 指向别的密钥变量 / pin 名 / 非端点形名 -> 读任何变量之前就拒,密钥变量与 pin 属性读取次数为 0', async () => {
+  it('endpoint_env 不在 KW_*_ENDPOINT 命名空间(密钥变量 / 连接串变量 / pin 名 / 后缀启发式能放过的名字)-> 读任何变量之前就拒,getter 零调用', async () => {
     for (const bad of [
+      'DATABASE_URL',
       'OTHER_SECRET_TOKEN',
       'KW_REAL_PIN_LOCK',
       'KW_TEST_PLAIN',
       'KW_TEST_URL_KEY',
+      'KW_TEST_URL',
+      'PROD_ENDPOINT',
+      'KW_ENDPOINT_X',
+      'kw_test_endpoint',
     ]) {
       const { s, host, reads } = await legit();
       Object.assign(s.cfg.model, { endpoint_env: bad });
       Object.assign(host.env, { [bad]: 'https://x.invalid' });
+      const o = await outcome(assembleRealBuild(host, s.cfg, CONFIG_PATH, () => 0));
+      expect(o).toMatchObject({ code: 'E_CONFIG', detail: { reason: 'endpoint_env_name' } });
+      expect(reads).toEqual([]);
+    }
+    // 命名空间内但占用 pin 名 / 与密钥变量同名:aliases_key,同样零读取
+    for (const bad of ['KW_REAL_PIN_X_ENDPOINT']) {
+      const { s, host, reads } = await legit();
+      Object.assign(s.cfg.model, { endpoint_env: bad });
+      const o = await outcome(assembleRealBuild(host, s.cfg, CONFIG_PATH, () => 0));
+      expect(o).toMatchObject({ code: 'E_CONFIG', detail: { reason: 'aliases_key' } });
+      expect(reads).toEqual([]);
+    }
+    {
+      const { s, host, reads } = await legit();
+      Object.assign(s.cfg.model, {
+        endpoint_env: 'KW_TEST_ENDPOINT',
+        [KEY_FIELD]: 'KW_TEST_ENDPOINT',
+      });
       const o = await outcome(assembleRealBuild(host, s.cfg, CONFIG_PATH, () => 0));
       expect(o).toMatchObject({ code: 'E_CONFIG', detail: { reason: 'aliases_key' } });
       expect(reads).toEqual([]);
@@ -365,6 +403,12 @@ describe('闸后装配:同一份已验证字节(前置 a)', () => {
     s.mem.removeTree(`${OUT}/corpus/rules`);
     s.mem.mkdirp(`${OUT}/corpus/rules`, 0o755);
     s.mem.writeFile(`${OUT}/corpus/rules/evil.md`, 'evil\n');
+    // 重绑语料根:整个根被另一棵树取代(新根的 dev:ino 与已验证的根不同)
+    const rootBefore = s.mem.identity(`${OUT}/corpus`);
+    s.mem.removeTree(`${OUT}/corpus`);
+    s.mem.writeFile(`${OUT}/corpus/README.md`, 'rebound root\n');
+    s.mem.writeFile(`${OUT}/corpus/evil-root.md`, 'evil\n');
+    expect(s.mem.identity(`${OUT}/corpus`)).not.toBe(rootBefore);
     const log: string[] = [];
     const reader = sealedSourceReaderOf(
       { fs: recordingFs(s.mem, log), clock: { now: () => NOW } },
@@ -760,5 +804,69 @@ describe('闸后装配:answer 审批存在时 build 仍不授权', () => {
       kind: 'denied',
     });
     expect([...pass.purposes]).not.toContain('answer');
+  });
+});
+
+/** 变异补洞(S5.3 r4):判定器 verify 模型、逐文件摘要、构建 I/O 经封存层。 */
+describe('闸后装配:身份 / 摘要 / 构建 I/O 的独立约束', () => {
+  const stubFactories = {
+    httpTransportFactory: () => ({}),
+    httpAdapterFactories: {
+      gateway: () => ({
+        id: 'x',
+        bound: 'enforced',
+        inputUpperBound: () => 0,
+        call: async () => ({}),
+      }),
+    },
+  };
+  it('质量前置核过的 verify 模型与 model.models.verify 不同(其余、含整份 models 都与通过物一致)-> judge_identity', async () => {
+    const { s, host } = await legit({ verifyModel: 'm-quality-judged' });
+    const pass = await s.run('build');
+    Object.assign(host, stubFactories);
+    // 整份 models 与通过物里的快照逐项相同,只有「被质量核验的 verify 模型」(pass.judge.model)与配置不同
+    expect(pass.judge.model).toBe('m-quality-judged');
+    expect(pass.models).toEqual(s.cfg.model.models);
+    expect(gateReason(() => approveForRealBuild(s.cfg, host, pass))).toBe('judge_identity');
+    // 对照:判定模型与配置一致 -> 装配通过
+    const ok = await legit();
+    const okPass = await ok.s.run('build');
+    Object.assign(ok.host, stubFactories);
+    expect(gateReason(() => approveForRealBuild(ok.s.cfg, ok.host, okPass))).toBe('NO_ERROR');
+  });
+  it('冻结结果的逐文件摘要必须等于锁:调用方配置闸后改成 redact + 命中语料内容的自定义词 -> 路径集合不变但字节被改写 -> snapshot_mismatch', async () => {
+    const { s } = await legit();
+    const pass = await s.run('build');
+    // 闸后:调用方配置改为「脱敏继续」并加一个只出现在文件内容里的词(路径不含它,路径集合与文件个数都不变)
+    s.cfg.egress.scan.on_hit = 'redact';
+    s.cfg.egress.scan.custom_terms = ['公开语料夹具'];
+    const reader = sealedSourceReaderOf({ fs: s.mem, clock: { now: () => NOW } }, pass, true);
+    expect(await outcome(reader.freeze(s.cfg, 0))).toEqual({
+      code: 'E_REAL_CORPUS_GATE',
+      detail: { reason: 'snapshot_mismatch' },
+    });
+  });
+  it('真构建的全部文件 I/O 经封存层:data_dir/ledger 预置为指向语料根的链接 -> 构建以 output_alias 拒,语料字节不变', async () => {
+    const { s, host } = await legit();
+    const pass = await s.run('build');
+    const dataDir = s.cfg.paths.data_dir;
+    s.mem.mkdirp(dataDir, 0o700);
+    s.mem.symlink(`${OUT}/corpus`, `${dataDir}/ledger`);
+    const before = s.mem.walk(`${OUT}/corpus`).join('|');
+    const err: string[] = [];
+    Object.assign(host, stubFactories, {
+      stdout: () => undefined,
+      stderr: (t: string) => void err.push(t),
+    });
+    cfgOverride.value = { cfg: s.cfg, configPath: CONFIG_PATH };
+    gateOverride.pass = pass;
+    try {
+      expect(await runCli(['build', '--config', CONFIG_PATH], host)).toBe(3);
+    } finally {
+      gateOverride.pass = undefined;
+      cfgOverride.value = undefined;
+    }
+    expect(err.join('')).toContain('output_alias');
+    expect(s.mem.walk(`${OUT}/corpus`).join('|')).toBe(before);
   });
 });

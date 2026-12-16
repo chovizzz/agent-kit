@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { FakeModelAdapter } from '../../src/adapters/fake.js';
-import { approveAndConstruct, builtinFixtureApprovals } from '../../src/cli/compose.js';
+import {
+  approveAndConstruct,
+  builtinFixtureApprovals,
+  guardOf,
+  sourceReaderOf,
+  wirePipeline,
+} from '../../src/cli/compose.js';
+import { mkdirs } from '../../src/fs/util.js';
+import { JUDGE_SYSTEM } from '../../src/model/judge.js';
+import { runBuild } from '../../src/pipeline/pipeline.js';
 import type { ValidatedConfig } from '../../src/config/types.js';
 import { FaultFs } from '../helpers/fault-fs.js';
 import { RecordingFs } from '../../src/fs/recording-fs.js';
@@ -823,5 +832,44 @@ describe('隐私扫描(ROADMAP 放行线 7):合成敏感标记不出现在工具
     }
     expect(hits.join(' ; ')).toBe('');
     expect(e.mem.exists(planted)).toBe(true);
+  });
+});
+
+describe('出站扫描拒绝的 verify 调用同样否决发布(M-S53-OUTBOUND-VETO)', () => {
+  /** 与 `cmdBuild` 同序装配,只多注入一个出站扫描器:verify 请求的 system(JUDGE_SYSTEM)命中,其余不命中。 */
+  const assemble = async (e: CliEnv, hitVerify: boolean) => {
+    const cfg = await e.cfg();
+    const approved = await approveAndConstruct(cfg, e.host);
+    const guard = guardOf(cfg, e.host);
+    await guard.createPrivateDir(cfg.paths.data_dir);
+    await guard.createPrivateDir(cfg.storage.local.root);
+    await mkdirs(e.host.fs, `${cfg.paths.data_dir}/ledger`);
+    const stamp = e.host.clock.now().toISOString().replace(/\D/g, '').slice(0, 14);
+    const marker = JUDGE_SYSTEM.slice(0, 24);
+    const outbound = {
+      scan: (t: string) =>
+        hitVerify && t.includes(marker) ? [{ rule: 'synthetic', start: 0, end: 1 }] : [],
+    };
+    return wirePipeline(cfg, e.host, approved, `b${stamp}-${e.host.proc.newNonce()}`, {
+      source: sourceReaderOf(e.host, false),
+      outbound,
+    });
+  };
+  it('对照:扫描器不命中 -> 构建成功', async () => {
+    const e = cliEnv();
+    await init(e);
+    const { deps } = await assemble(e, false);
+    await expect(runBuild(deps, {})).resolves.toBeDefined();
+  });
+  it('verify 阶段被 outbound_scan 拒绝 -> E_BUDGET_VETO(outbound_scan_in_verify),current 不变(未发布)', async () => {
+    const e = cliEnv();
+    await init(e);
+    const before = await currentOf(e);
+    const { deps } = await assemble(e, true);
+    await expect(runBuild(deps, {})).rejects.toMatchObject({
+      code: 'E_BUDGET_VETO',
+      detail: { reason: 'outbound_scan_in_verify' },
+    });
+    expect(await currentOf(e)).toBe(before);
   });
 });
