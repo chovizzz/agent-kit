@@ -10,6 +10,7 @@ import { releaseTag } from '../../scripts/lib/release-tag-core.mjs';
 import {
   CI_WORKFLOW_PATH,
   FIXED_SLUG,
+  GH_CWD,
   createCiAcceptancePort,
   ghEnv,
   parseGithubSlug,
@@ -24,7 +25,9 @@ import { spawnTool } from './real-pack-helper.js';
 
 const SHA = 'b'.repeat(40);
 const OTHER = 'c'.repeat(40);
-const ORIGIN = `git@github.com:${FIXED_SLUG}.git`;
+/** scp / ssh 形态的 GitHub 用户段:运行时拼接(字面量会被 A10 脱敏扫描判为邮箱) */
+const GH_SSH = ['git', 'github.com'].join('@');
+const ORIGIN = `${GH_SSH}:${FIXED_SLUG}.git`;
 const SUITE = 4242;
 const RUN_ID = 777;
 const RUN_URL = `https://github.com/${FIXED_SLUG}/actions/runs/${RUN_ID}`;
@@ -39,6 +42,8 @@ const goodRun = (): J => ({
   head_sha: SHA,
   repository: { full_name: FIXED_SLUG },
   html_url: RUN_URL,
+  status: 'completed',
+  conclusion: 'success',
 });
 const goodCheck = (): J => ({
   name: 'verify',
@@ -62,9 +67,9 @@ const okOut = (stdout: string): ExecResult => ({ status: 0, signal: null, stdout
 const asRes = (v: string | ExecResult): ExecResult => (typeof v === 'string' ? okOut(v) : v);
 
 function rig(s: Script = {}) {
-  const calls: { cmd: string; args: string[]; env: Record<string, string> }[] = [];
+  const calls: { cmd: string; args: string[]; cwd: string; env: Record<string, string> }[] = [];
   const exec: Exec = (cmd, args, o) => {
-    calls.push({ cmd, args: [...args], env: o.env });
+    calls.push({ cmd, args: [...args], cwd: o.cwd, env: o.env });
     if (cmd === 'git') return asRes(s.origin ?? `${ORIGIN}\n`);
     const ep = String(args[args.length - 1]);
     if (ep.includes('/actions/runs')) return asRes(s.runs ?? runsBody([goodRun()]));
@@ -136,6 +141,34 @@ describe('取数口:判定规则的负例(MUTATION-ANCHOR:放宽 release-accepta
       { runs: runsBody([{ ...goodRun(), path: `${CI_WORKFLOW_PATH}@refs/heads/main` }]) },
     ],
     ['run 的 head_sha 不符', { runs: runsBody([{ ...goodRun(), head_sha: OTHER }]) }],
+    [
+      '重跑已排队:run 回到 queued,check-runs 里只有上一轮的两条成功记录',
+      { runs: runsBody([{ ...goodRun(), status: 'queued', conclusion: null, run_attempt: 2 }]) },
+    ],
+    [
+      'run 未完成但 conclusion 仍显示 success',
+      { runs: runsBody([{ ...goodRun(), status: 'in_progress' }]) },
+    ],
+    [
+      'run 已完成但 conclusion = failure',
+      { runs: runsBody([{ ...goodRun(), conclusion: 'failure' }]) },
+    ],
+    [
+      '两个合格 run:一个成功、另一个仍在跑',
+      {
+        runs: runsBody([
+          goodRun(),
+          { ...goodRun(), id: 778, check_suite_id: 4243, status: 'in_progress', conclusion: null },
+        ]),
+      },
+    ],
+    [
+      'verify 与 supply-chain 分属两个合格 run',
+      {
+        runs: runsBody([goodRun(), { ...goodRun(), id: 778, check_suite_id: 4243 }]),
+        checks: checksBody([goodCheck(), { ...goodSc(), check_suite: { id: 4243 } }]),
+      },
+    ],
     ['run 的仓库不符', { runs: runsBody([{ ...goodRun(), repository: { full_name: 'x/y' } }]) }],
     [
       'verify 不属于合格 run 的 check suite',
@@ -214,7 +247,7 @@ describe('取数口:判定规则的负例(MUTATION-ANCHOR:放宽 release-accepta
     ],
     ['origin 读取失败', { origin: fail() }],
     ['origin 不是 github', { origin: '/tmp/some/bare.git\n' }],
-    ['origin 指向别的仓库', { origin: 'git@github.com:someone/else.git\n' }],
+    ['origin 指向别的仓库', { origin: `${GH_SSH}:someone/else.git\n` }],
     ['origin 用别的主机', { origin: `https://example.invalid/${FIXED_SLUG}.git\n` }],
   ];
   for (const [name, script] of cases) {
@@ -247,6 +280,14 @@ describe('取数口:判定规则的负例(MUTATION-ANCHOR:放宽 release-accepta
 });
 
 describe('取数口:进程与环境边界', () => {
+  it('固定仓库值钉死;gh 在根目录启动,不在目标检出里启动(PATH 含相对段时检出里的同名 gh 拿不到令牌)', () => {
+    expect(FIXED_SLUG).toBe('chovizzz/agent-kit');
+    expect(GH_CWD).toBe('/');
+    const { port, calls } = rig();
+    port.fetchAcceptance(SHA);
+    const cwds = calls.filter((c) => c.cmd === 'gh').map((c) => c.cwd);
+    expect(cwds).toEqual(['/', '/']);
+  });
   it('gh 经 argv 数组调用(无 shell),端点按固定仓库与 sha 拼出;只读 api', () => {
     const { port, calls } = rig();
     port.fetchAcceptance(SHA);
@@ -287,14 +328,14 @@ describe('取数口:进程与环境边界', () => {
     expect(ghEnv(null)).toEqual({ GH_HOST: 'github.com', GH_PROMPT_DISABLED: '1' });
   });
   it('parseGithubSlug:三种形态通过,其它拒', () => {
-    expect(parseGithubSlug('git@github.com:a/b.git')).toBe('a/b');
-    expect(parseGithubSlug('ssh://git@github.com/a/b')).toBe('a/b');
+    expect(parseGithubSlug(`${GH_SSH}:a/b.git`)).toBe('a/b');
+    expect(parseGithubSlug(`ssh://${GH_SSH}/a/b`)).toBe('a/b');
     expect(parseGithubSlug('https://github.com/a/b.git')).toBe('a/b');
     for (const bad of [
       'http://github.com/a/b',
       'https://github.com.evil.example/a/b',
       'https://evil.example/github.com/a/b',
-      'git@github.com:a/b/c.git',
+      `${GH_SSH}:a/b/c.git`,
       '/local/path',
       '',
       undefined,

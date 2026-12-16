@@ -5,7 +5,7 @@
  * 用法:node scripts/release-tag.mjs [--repo <dir>] [--dry-run] [--acceptance-from-ci] <vX.Y.Z> <40 位小写提交 sha>
  *   --repo     操作的仓库根(缺省 = 本脚本所在检出);测试用临时仓库时指定
  *   --dry-run  跑完全部核对但不创建 / 推送 tag
- *   --acceptance-from-ci  应急:注入读 GitHub Actions ci.yml verify 成功记录的取数口(缺省不注入,仍恒拒)
+ *   --acceptance-from-ci  应急:注入读 GitHub Actions ci.yml 的 verify 与 supply-chain 成功记录的取数口(缺省不注入,仍恒拒)
  *
  * 步骤(任何一步不过即拒,不创建 tag):端口齐全 → tag / sha 形态 → 提交存在 → 是本次 fetch 的 origin/main 的祖先 → tag 尚不存在
  *   → 取全量 PASS 验收记录并严格校验 → 隔离 worktree 内:干净、HEAD = sha、frozen-lockfile 安装、构建、打包、同一道发版闸(G1–G6)
@@ -53,7 +53,7 @@ const [tag, sha] = positional;
 // 没有 acceptance 端口:W10b 之前恒拒。环境只整张交给端口模块做白名单过滤(令牌类变量不转发)
 const parentEnv = process.env;
 const ports = createLocalPorts({ repoRoot, parentEnv });
-// 应急例外(W0-44 第 13 条):只有显式 --acceptance-from-ci 才注入「读 CI verify 成功记录」的取数口;不带旗标行为不变
+// 应急例外(W0-44 第 13 条):只有显式 --acceptance-from-ci 才注入「读 CI verify + supply-chain 成功记录」的取数口;不带旗标行为不变
 if (acceptanceFromCi) ports.acceptance = createCiAcceptancePort({ repoRoot, parentEnv });
 const r = await releaseTag({ tag, sha, dryRun, ports });
 if (!r.ok) {
