@@ -163,6 +163,16 @@ describe('取数口:判定规则的负例(MUTATION-ANCHOR:放宽 release-accepta
       },
     ],
     [
+      '成功 run 之外还有一条命中目标但缺 check_suite_id 的 run(畸形不当成无关)',
+      {
+        runs: runsBody([goodRun(), { ...goodRun(), id: 778, check_suite_id: undefined }]),
+      },
+    ],
+    [
+      '成功 run 之外还有一条命中目标但 id 非整数的 run',
+      { runs: runsBody([goodRun(), { ...goodRun(), id: 'x', check_suite_id: 4243 }]) },
+    ],
+    [
       'verify 与 supply-chain 分属两个合格 run',
       {
         runs: runsBody([goodRun(), { ...goodRun(), id: 778, check_suite_id: 4243 }]),
@@ -280,7 +290,7 @@ describe('取数口:判定规则的负例(MUTATION-ANCHOR:放宽 release-accepta
 });
 
 describe('取数口:进程与环境边界', () => {
-  it('固定仓库值钉死;gh 在根目录启动,不在目标检出里启动(PATH 含相对段时检出里的同名 gh 拿不到令牌)', () => {
+  it('固定仓库值钉死;gh 在根目录启动,不在目标检出里启动(PATH 的相对段不相对检出解析)', () => {
     expect(FIXED_SLUG).toBe('chovizzz/agent-kit');
     expect(GH_CWD).toBe('/');
     const { port, calls } = rig();

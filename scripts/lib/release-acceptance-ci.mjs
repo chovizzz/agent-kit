@@ -11,7 +11,8 @@
  *  4. 名为 verify 与 supply-chain 的 check-run(两者都必需):各由 github-actions 应用创建、head_sha = sha、status = completed、
  *     conclusion = success,且属于同一个合格 workflow run 的 check suite(查询带 filter=all,重跑留下的历史记录也计入;无法归属的 verify 整体拒);属于合格 run 的每个必需作业恰好一个且成功(0 个、多个、非成功都是 null)
  * 子进程只经显式 env:白名单(scrubEnv)+ 令牌变量 GH_TOKEN / GITHUB_TOKEN;gh 用自己的登录态(HOME),
- * 且在 {@link GH_CWD} 启动(端点是完整路径,不需要仓库目录):PATH 含空段 / 相对段时,目标检出里的同名程序不会先于真 gh 被找到而拿到令牌。
+ * 且在 {@link GH_CWD} 启动(端点是完整路径,不需要仓库目录):PATH 的空段 / 相对段不再相对目标检出解析。
+ * PATH 本身原样继承,不声称校验 gh 可执行文件的来源(调用者自己的 PATH 属本地信任域)。
  */
 import { defaultExec, scrubEnv } from './release-tag-ports.mjs';
 
@@ -102,11 +103,12 @@ export function createCiAcceptancePort({ repoRoot, parentEnv, exec = defaultExec
             w.head_branch === 'main' &&
             w.head_sha === sha &&
             isObj(w.repository) &&
-            w.repository.full_name === slug &&
-            Number.isInteger(w.id) &&
-            Number.isInteger(w.check_suite_id),
+            w.repository.full_name === slug,
         );
         if (goodRuns.length === 0) return null;
+        // MUTATION-ANCHOR: 命中目标 workflow 但 id 形状不对的 run 不当成无关 run 跳过(它可能正是未完成的那个):整体拒
+        if (goodRuns.some((w) => !Number.isInteger(w.id) || !Number.isInteger(w.check_suite_id)))
+          return null;
         // MUTATION-ANCHOR: 合格 run 自身必须已完成且成功(重跑排队 / 进行中时,旧一轮的成功 check-run 不算数);有一个不是就整体拒
         if (goodRuns.some((w) => w.status !== 'completed' || w.conclusion !== 'success'))
           return null;
