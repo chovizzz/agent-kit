@@ -30,7 +30,7 @@ export type ValidatedSource = {
 
 export type Approval = {
   id: string;
-  purpose: 'extract' | 'verify' | 'curate' | 'storage' | 'export';
+  purpose: 'extract' | 'verify' | 'curate' | 'storage' | 'export' | 'answer';
   adapter: string;
   endpoint: string;
   account: string;

@@ -1,0 +1,81 @@
+/**
+ * 真语料 build 的闸后装配件(CONTRACT §19.15,S5.3):只消费 `RealCorpusPass`(品牌类型,只由 `assertRealCorpusGate` 签发)。
+ * - 前置 a:语料从**闸返回的同一份已验证字节**读取,不按路径重读;
+ * - 最终出站正文扫描:真装配必带,扫描配置取自已通过 G7 的 `cfg.egress.scan`。
+ * 本块内 CLI 恒停在闸(`real-gate.ts`),这里的函数只在通过物存在时可达(离线通过物的测试)。
+ */
+import type { ValidatedConfig } from '../config/types.js';
+import { isRealCorpusPass } from '../realcorpus/gate.js';
+import type { RealCorpusPass } from '../realcorpus/gate.js';
+import { KwError } from '../ports/errors.js';
+import { createScanner } from '../scan/scanner.js';
+import type { Scanner } from '../scan/scanner.js';
+import { componentPathScanner } from '../realcorpus/scan.js';
+import { createSealedFs } from '../source/sealed-fs.js';
+import { createSourceReader } from '../source/reader.js';
+import type { SourceReader } from '../source/reader.js';
+import type { CliHost } from './host.js';
+
+const badPass = (): KwError => new KwError('E_REAL_CORPUS_GATE', { reason: 'pass' });
+
+/**
+ * 读取器:语料根之下的枚举 / 打开 / 读取全部由通过物里的私有副本字节提供(`createSealedFs`),
+ * 底层文件系统只服务根之外的路径(快照写入 `data_dir`)。真装配拿不到按路径读语料的 reader。
+ * 路径扫描按组件(与 G7 同口径,否则真白名单里的长路径会被整串熵规则静默拒收);
+ * 冻结结果必须与已验证的锁**精确相等**(路径集合、逐文件摘要、无拒收 / 跳过),否则 `snapshot_mismatch`——
+ * build 不得在 G4 的精确相等之后又悄悄少文件或换字节。
+ */
+export function sealedSourceReaderOf(
+  host: Pick<CliHost, 'fs' | 'clock'>,
+  cfg: ValidatedConfig,
+  pass: RealCorpusPass,
+  dryRun: boolean,
+): SourceReader {
+  if (!isRealCorpusPass(pass)) throw badPass();
+  const tree = {
+    root: pass.corpus.source.root,
+    rootIdentity: pass.corpus.source.rootIdentity,
+    files: pass.corpus.files,
+  };
+  // MUTATION-ANCHOR: M-S53-SEALED-BYTES(改回 host.fs -> build / 切块再按路径读盘,核后换文件即绕过闸)
+  const fs = createSealedFs(host.fs, tree);
+  const inner = createSourceReader({
+    fs,
+    clock: host.clock,
+    pathScanner: componentPathScanner(cfg.egress.scan),
+    ...(dryRun ? { dryRun } : {}),
+  });
+  const want = new Map(
+    pass.corpus.lock.files.map((f) => [`${pass.corpus.source.id}/${f.path}`, f.sha256] as const),
+  );
+  return {
+    async freeze(c, gen) {
+      // 调用方给的配置必须仍指向通过物里的同一个语料根(否则覆盖层不覆盖它,读取会落到底层按路径读盘)
+      const only = c.sources[0];
+      if (
+        c.sources.length !== 1 ||
+        only === undefined ||
+        only.root !== pass.corpus.source.root ||
+        only.rootIdentity !== pass.corpus.source.rootIdentity ||
+        only.id !== pass.corpus.source.id
+      )
+        throw new KwError('E_REAL_CORPUS_GATE', { reason: 'snapshot_mismatch' });
+      const snap = await inner.freeze(c, gen);
+      const got = snap.manifest.files;
+      // MUTATION-ANCHOR: M-S53-SNAPSHOT-EXACT(不核冻结结果与锁的精确相等 -> 拒收 / 跳过的文件让 build 静默少文件)
+      const exact =
+        snap.manifest.rejected.length === 0 &&
+        snap.manifest.skipped.length === 0 &&
+        got.length === want.size &&
+        got.every((f) => want.get(f.path) === f.frozen_sha256);
+      if (!exact) throw new KwError('E_REAL_CORPUS_GATE', { reason: 'snapshot_mismatch' });
+      return snap;
+    },
+  };
+}
+
+/** 真路径的出站扫描器:扫描配置 = 已通过 G7 的 `cfg.egress.scan`(内置规则 / 熵 / 自定义词)。 */
+export function outboundScannerOf(cfg: ValidatedConfig, pass: RealCorpusPass): Scanner {
+  if (!isRealCorpusPass(pass)) throw badPass();
+  return createScanner(cfg.egress.scan);
+}

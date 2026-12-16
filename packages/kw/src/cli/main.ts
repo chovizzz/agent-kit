@@ -9,12 +9,21 @@ import { canonicalJson } from '../util/hash.js';
 import { parseArgs } from './args.js';
 import type { Command } from './args.js';
 import { summaryOf, writeDeviationReport } from './deviation-report.js';
-import { approveAndConstruct, guardOf, sourceReaderOf, wirePipeline } from './compose.js';
+import {
+  approveAndConstruct,
+  approveForRealBuild,
+  guardOf,
+  sourceReaderOf,
+  wirePipeline,
+} from './compose.js';
+import type { RealCorpusPass } from '../realcorpus/gate.js';
+import { outboundScannerOf, sealedSourceReaderOf } from './real-build.js';
+import { assembleRealBuild } from './real-gate.js';
 import type { CliHost } from './host.js';
 import { cmdCorpusExport } from './corpus-export.js';
 import { cmdEvalJudge } from './eval-judge.js';
 import { cmdMcp } from './mcp.js';
-import { loadConfig, statusOf } from './status.js';
+import { loadConfig, readConfig, statusOf } from './status.js';
 
 /** `kw status` 在「配置有效而尚无已发布版本」时的退出码(§12.3)。 */
 export const EXIT_NO_RELEASE = 9;
@@ -34,15 +43,24 @@ async function cmdBuild(
   cfg: ValidatedConfig,
   c: Extract<Command, { cmd: 'build' }>,
   json: boolean,
+  /** 仅真语料:闸签发的通过物(只经 `assembleRealBuild` 的回调到达)。有它 = 审批范围取 `pass.purposes`、读封存字节、带出站扫描。 */
+  pass?: RealCorpusPass,
 ): Promise<number> {
   // 步骤 1:审批核对先于适配器构造;失败即停(适配器工厂未被调用)
-  const approved = await approveAndConstruct(cfg, host);
+  const approved =
+    pass === undefined
+      ? await approveAndConstruct(cfg, host)
+      : approveForRealBuild(cfg, host, pass);
+  const readerOf = (dryRun: boolean): ReturnType<typeof sourceReaderOf> =>
+    pass === undefined
+      ? sourceReaderOf(host, dryRun)
+      : sealedSourceReaderOf(host, cfg, pass, dryRun);
   if (c.estimate) {
     const est = await estimateBuild({
       cfg,
       fs: host.fs,
       clock: host.clock,
-      source: sourceReaderOf(host, true),
+      source: readerOf(true),
       adapter: approved.adapter,
     });
     emit(host, json, {
@@ -74,10 +92,18 @@ async function cmdBuild(
           cfg,
           fs: host.fs,
           clock: host.clock,
-          source: sourceReaderOf(host, true),
+          source: readerOf(true),
           adapter: approved.adapter,
         }).catch(() => null);
-  const { deps, cacheStats } = wirePipeline(cfg, host, approved, buildId);
+  const { deps, cacheStats } = wirePipeline(
+    cfg,
+    host,
+    approved,
+    buildId,
+    pass === undefined
+      ? undefined
+      : { source: readerOf(false), outbound: outboundScannerOf(cfg, pass) },
+  );
   let s;
   try {
     s = await runBuild(deps, c.rebuild !== undefined ? { rebuildSnapshotId: c.rebuild } : {});
@@ -136,8 +162,15 @@ export async function runCli(argv: readonly string[], host: CliHost): Promise<nu
         emit(host, p.json, { written: r.path });
         return 0;
       }
-      case 'build':
-        return await cmdBuild(host, await loadConfig(host, p.config), c, p.json);
+      case 'build': {
+        const { cfg, configPath } = await readConfig(host, p.config);
+        if (cfg.project.corpus !== 'real') return await cmdBuild(host, cfg, c, p.json);
+        // 真语料:`--estimate`(S5.2b)尚未接线,恒拒;真 build 必经闸(§19.15),通过物只在闸的回调里存在
+        if (c.estimate) throw new KwError('E_REAL_CORPUS_GATE', { reason: 'cli_not_wired' });
+        return await assembleRealBuild(host, cfg, configPath, (pass) =>
+          cmdBuild(host, cfg, c, p.json, pass),
+        );
+      }
       case 'status': {
         const r = await statusOf(host, await loadConfig(host, p.config));
         emit(host, p.json, r.fields);

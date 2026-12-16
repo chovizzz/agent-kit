@@ -22,6 +22,12 @@ export type FreezeDeps = {
   clock: Clock;
   /** 缺省按 cfg.egress.scan 创建;创建 / 扫描过程中抛错 -> E_SCAN_FAILED(整个快照失败)。 */
   scanner?: Scanner;
+  /**
+   * 逻辑路径(`<源 id>/<相对路径>`)专用的扫描器;缺省与 `scanner` 相同(整串扫描,既有行为)。
+   * 真语料装配给「按组件扫描」的实现(CONTRACT §19.15):默认熵规则的字符类含 `/`,整串会把
+   * `repo-docs/rules/org/quality-gates-on-changed-code.md` 这类长路径连成一个词元而误报,使通过 G7 的白名单文件在这里被静默拒收。
+   */
+  pathScanner?: Scanner;
   /** 缺省按字段脱敏;测试可注入「有 bug 的」实现(T3.10)。 */
   redactStructured?: StructuredRedactor;
   /**
@@ -110,10 +116,12 @@ function processContent(
   logicalPath: string,
   raw: Uint8Array,
   scanner: Scanner,
+  pathScanner: Scanner,
   onHit: 'redact' | 'block',
   redactStructured: StructuredRedactor,
 ): { ok: true; frozen: Frozen } | { ok: false; reason: string } {
-  if (scanOrFail(scanner, logicalPath).length > 0) return { ok: false, reason: 'path_sensitive' };
+  if (scanOrFail(pathScanner, logicalPath).length > 0)
+    return { ok: false, reason: 'path_sensitive' };
   try {
     decodeStrict(raw);
   } catch {
@@ -253,7 +261,15 @@ async function freeze(
         continue;
       }
       const raw = opened.bytes; // 读一次:扫描 / 冻结 / 摘要全部用这一份
-      const res = processContent(s, logical, raw, scanner, onHit, redactStructured);
+      const res = processContent(
+        s,
+        logical,
+        raw,
+        scanner,
+        deps.pathScanner ?? scanner,
+        onHit,
+        redactStructured,
+      );
       if (!res.ok) {
         rejected.push({ path: logical, reason: res.reason });
         continue;

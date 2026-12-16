@@ -327,7 +327,8 @@ function validateApproval(raw: unknown, i: number, now: Date): Approval {
   const missing = APPROVAL_FIELDS.filter((f) => o[f] === undefined).map((f) => `${p}.${f}`);
   if (missing.length > 0) half(missing);
   const purpose = asStr(o['purpose'], `${p}.purpose`) as Approval['purpose'];
-  if (!['extract', 'verify', 'curate', 'storage', 'export'].includes(purpose))
+  // MUTATION-ANCHOR: M-S53-ANSWER-APPROVAL-ENUM(去掉 'answer' -> 真语料 eval 的 answer 审批无法写入配置,G6 恒不过)
+  if (!['extract', 'verify', 'curate', 'storage', 'export', 'answer'].includes(purpose))
     bad(`${p}.purpose`, 'bad_enum');
   const endpoint = asStr(o['endpoint'], `${p}.endpoint`);
   // 审批绑定 = origin + base_path(KW2 裁定 9);userinfo / query / 歧义路径在这里就拒

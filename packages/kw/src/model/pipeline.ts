@@ -1,6 +1,7 @@
 import { authorizeSend } from '../approval/gate.js';
 import type { BudgetGate } from '../budget/gate.js';
 import type { Clock } from '../ports/fs.js';
+import type { Scanner } from '../scan/scanner.js';
 import { reservationOf } from './reservation.js';
 import type {
   ApprovalGate,
@@ -25,9 +26,28 @@ export type ModelPipelineDeps = {
   timeoutMs: number;
   /** retry.max_attempts(含首次)。 */
   maxAttempts: number;
+  /**
+   * 最终出站正文扫描(CONTRACT §19.15,G11 后半):给了 = **每次尝试(含重试)在审批预检与预留之前**扫即将发出的 `system` 与 `user`
+   * (及二者拼接,防跨界命中);命中或扫描器抛错 -> `denied{outbound_scan}`,零预留、零账本行、零请求。
+   * 真语料装配必给(`cli/real-build.ts`);fake / 夹具路径不给(行为与既有一致)。扫描之后本管线不再改写 `system` / `user`。
+   */
+  outbound?: Scanner;
 };
 
 const MAX_RETRY_AFTER_MS = 60_000;
+
+function outboundHit(scanner: Scanner, system: string, user: string): boolean {
+  try {
+    // MUTATION-ANCHOR: M-S53-OUTBOUND-SCAN-FAILCLOSED(扫描器抛错当作无命中 -> 扫描失效时正文照发)
+    return (
+      scanner.scan(system).length > 0 ||
+      scanner.scan(user).length > 0 ||
+      scanner.scan(`${system}\n${user}`).length > 0
+    );
+  } catch {
+    return true;
+  }
+}
 
 /**
  * ModelPipeline = BudgetGate ∘ ApprovalGate ∘ Adapter(§6.2 / §7.1):
@@ -43,6 +63,10 @@ export function createModelPipeline(d: ModelPipelineDeps): ModelPipeline {
         usage: { kind: 'unknown' },
       };
       for (let attempt = 1; attempt <= d.maxAttempts; attempt++) {
+        // 最终出站正文扫描:先于预检与预留(命中 = 该笔零请求、不占预算);扫描器抛错一律当命中(fail-closed)
+        // MUTATION-ANCHOR: M-S53-OUTBOUND-SCAN-BEFORE-RESERVE(移到 reserve 之后 / 去掉 -> 命中的正文已占预算或已发出)
+        if (d.outbound !== undefined && outboundHit(d.outbound, req.system, req.user))
+          return { kind: 'denied', layer: 'outbound_scan' };
         // 预检(纯判定,不签凭证):审批已不符就不必占预算,零落账、零外发
         // MUTATION-ANCHOR: M-APPROVAL-PRECHECK
         const pre = d.approvals.check(

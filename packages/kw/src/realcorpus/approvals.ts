@@ -4,7 +4,6 @@
  * `corpus: real` 的构建不得发出 curate 请求;G6 / G11 没有为它列审批用途,故默认拒)。
  */
 import { checkApproval } from '../approval/check.js';
-import type { Purpose } from '../approval/check.js';
 import type { ValidatedConfig } from '../config/types.js';
 import { KwError } from '../ports/errors.js';
 
@@ -43,8 +42,8 @@ export function assertRealApprovals(i: {
       i.cfg.egress.approvals,
       { adapter: i.cfg.model.adapter, endpoint: i.endpoint, account },
       [i.category],
-      // `answer` 在 Approval.purpose 枚举里要到 S5.3 才加入(§19.2 G6 / §19.10);此前配置无法携带它,eval 的 G6 恒不过(fail-closed)
-      purpose as Purpose,
+      // `answer` 自 S5.3 起是审批用途枚举的成员(§19.15);缺对应审批 -> approval{answer}(fail-closed)
+      purpose,
       i.now,
     );
     if (!r.ok) throw gate('approval', purpose);

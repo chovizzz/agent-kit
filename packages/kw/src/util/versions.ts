@@ -16,5 +16,10 @@ export function isReadableContractVersion(v: unknown): v is ContractVersion {
   // MUTATION-ANCHOR: M-CONTRACT-READ-SET
   return typeof v === 'number' && (READ_CONTRACT_VERSIONS as readonly number[]).includes(v);
 }
+/**
+ * 工具版本(KW5 S5.3,§19.15):判定质量登记键 `tool_version` 与「本次运行的工具版本」的比较对象。
+ * 单一来源在这里;与 `package.json` 的 `version` 相等由测试钉住(发版时两处一起改,漏改测试红)。
+ */
+export const TOOL_VERSION = '0.0.0';
 /** 切块算法版本:改动块边界 / 块文本的实现时必须递增(缓存键含它)。 */
 export const CHUNKER_VERSION = 'kw-chunker-1';

@@ -115,6 +115,7 @@ export class NodeFs implements FsPort {
     };
   }
   async open(p: string, mode: OpenMode, perm = 0o600): Promise<number> {
+    // MUTATION-ANCHOR: M-S53-READ-NONBLOCK(去掉 O_NONBLOCK -> 无写端的 FIFO 使只读 open 一直等待;类型拒绝发生在 open 之后的 fstat,所以 open 必须不阻塞)
     const flags =
       mode === 'read'
         ? C.O_RDONLY | C.O_NOFOLLOW | C.O_NONBLOCK

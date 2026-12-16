@@ -14,6 +14,11 @@ import { createBudgetGate } from '../budget/gate.js';
 import type { BudgetGate } from '../budget/gate.js';
 import { createFileLedger } from '../budget/ledger.js';
 import type { Approval, ValidatedConfig } from '../config/types.js';
+import type { Purpose as ApprovalPurpose } from '../approval/check.js';
+import { isRealCorpusPass } from '../realcorpus/gate.js';
+import type { RealCorpusPass } from '../realcorpus/gate.js';
+import type { Scanner } from '../scan/scanner.js';
+import type { SourceReader } from '../source/reader.js';
 import { openUnderRoot } from '../config/validate.js';
 import { createEvidenceVerifier } from '../evidence/verifier.js';
 import { createAuthenticator } from '../evidence/auth.js';
@@ -182,7 +187,7 @@ export type Approved = {
 };
 
 /** env 里的端点(完整 URL)规范化为「origin + base_path」;缺失 / 不可规范化 / 非 http(s) -> null。 */
-function endpointFromEnv(
+export function endpointFromEnv(
   cfg: Pick<ValidatedConfig, 'model'>,
   host: Pick<CliHost, 'env'>,
 ): string | null {
@@ -194,7 +199,7 @@ function endpointFromEnv(
 }
 
 /** 一次装配要求的审批范围:构建 = 三个用途 × 源类别;质量评测 = verify × 合成评测类别。 */
-type ApprovalScope = { categories: readonly string[]; purposes: readonly ModelPurpose[] };
+type ApprovalScope = { categories: readonly string[]; purposes: readonly ApprovalPurpose[] };
 
 /** 判定质量评测的数据类别(CONTRACT §16.6):对集发往真网关属出境,需 egress.approvals 显式覆盖。 */
 export const JUDGE_EVAL_CATEGORY = 'synthetic-judge-eval';
@@ -412,6 +417,29 @@ export function approveForJudgeEval(cfg: ValidatedConfig, host: CliHost): Approv
   return { ...a, resolveDestination: () => a.dest };
 }
 
+/**
+ * 真语料 build 的装配(S5.3):**只收闸签发的通过物**(运行时再核品牌),审批范围 = `pass.purposes` × `[锁的类别]`——
+ * 不含 `curate`(§19.12 ①)、不取 `categoriesOf(cfg)`;适配器 / 传输只在这里之后才构造。
+ * 本块内 CLI 恒停在闸(生产预算端口恒拒、凭据检查恒假),该函数只在测试里经离线通过物可达。
+ */
+export function approveForRealBuild(
+  cfg: ValidatedConfig,
+  host: CliHost,
+  pass: RealCorpusPass,
+): Approved {
+  if (!isRealCorpusPass(pass) || pass.kind !== 'build')
+    throw new KwError('E_REAL_CORPUS_GATE', { reason: 'pass' });
+  if (cfg.storage.backend !== 'local')
+    throw new KwError('E_BACKEND_UNAVAILABLE', { backend: cfg.storage.backend });
+  if (cfg.model.adapter !== 'gateway' && cfg.model.adapter !== 'claude-api')
+    throw new KwError('E_ADAPTER_UNAVAILABLE', { adapter: cfg.model.adapter });
+  // MUTATION-ANCHOR: M-S53-REAL-SCOPE-NO-CURATE(改回缺省 PURPOSES / categoriesOf -> 真构建要求 / 授予 curate 用途)
+  return constructHttp(cfg, host, cfg.model.adapter, {
+    categories: [pass.corpus.lock.category],
+    purposes: pass.purposes,
+  });
+}
+
 export function timerOf(host: Pick<CliHost, 'scheduler'>): Timer {
   return {
     every(ms, fn) {
@@ -473,6 +501,8 @@ export function wireModel(
   host: CliHost,
   a: Approved,
   buildId: string,
+  /** 真语料装配才给:最终出站正文扫描(§19.15);夹具 / fake 路径不给,行为不变。 */
+  outbound?: Scanner,
 ): { budget: BudgetGate; model: ModelPipeline } {
   const D = cfg.paths.data_dir;
   const env = storeEnv(host);
@@ -509,6 +539,7 @@ export function wireModel(
     resolveDestination: a.resolveDestination,
     timeoutMs: cfg.model.timeout_ms,
     maxAttempts: cfg.model.retry.max_attempts,
+    ...(outbound !== undefined ? { outbound } : {}),
   });
   return { budget, model };
 }
@@ -519,6 +550,8 @@ export function wirePipeline(
   host: CliHost,
   a: Approved,
   buildId: string,
+  /** 真语料装配才给:源读取器(封存字节)与最终出站扫描;缺省 = 按路径读取的既有行为。 */
+  real?: { source: SourceReader; outbound: Scanner },
 ): { deps: PipelineDeps; budget: BudgetGate; cacheStats: () => CacheStats | null } {
   const D = cfg.paths.data_dir;
   const S = cfg.storage.local.root;
@@ -531,7 +564,7 @@ export function wirePipeline(
     newNonce: env.newNonce,
   };
   const guard = guardOf(cfg, host);
-  const { budget, model } = wireModel(cfg, host, a, buildId);
+  const { budget, model } = wireModel(cfg, host, a, buildId, real?.outbound);
   const categoryOf = (file: string): string =>
     cfg.sources.find((s) => s.id === file.split('/')[0])?.category ?? '';
   const makeExtractor = (onExact?: OnExactCandidates) =>
@@ -598,7 +631,7 @@ export function wirePipeline(
     clock: host.clock,
     buildId,
     budget,
-    source: sourceReaderOf(host, false),
+    source: real?.source ?? sourceReaderOf(host, false),
     generations: createGenerationAllocator(alloc),
     revisions: createRevisionAllocator(alloc),
     publisher: createPublisher({ ...env, fs: host.fs, root: S, budget }),

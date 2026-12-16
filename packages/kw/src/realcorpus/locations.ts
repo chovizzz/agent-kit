@@ -1,7 +1,8 @@
 /**
  * G3 / G8 位置规则(CONTRACT §19.2):
  * - G3:`sources[].root` 的 realpath 在 `ToolRepoRoot` 之外、不在任何 git 工作树内(**不受 `allow_inside_git` 放宽**:
- *   语料必须是从固定提交导出的干净目录)、与 `data_dir` / `storage.local.root` 互不包含。
+ *   语料必须是从固定提交导出的干净目录)、与 `data_dir` / `storage.local.root` 互不包含(**三者都取 realpath 化的结果比较**,
+ *   并另做大小写折叠比较;§19.15)。
  * - G8:题集 / 标准答案 / 语料锁 / 受控记录 / 本配置文件均不在任何 `sources[].root` 之下。
  */
 import { isInside, overlaps, PathGuard } from '../paths/guard.js';
@@ -28,13 +29,38 @@ export async function assertRootLocation(i: {
     toolRepoRoot: i.toolRepoRoot,
     allowInsideGit: false,
   });
+  // 三个位置都取**realpath 化**的结果(`checkOutput` / `resolveTarget` 返回:目标尚不存在则取最深已存在祖先的 realpath + 剩余组件;
+  // 符号链接、悬空链接、非规范路径在此被解析或拒绝);重叠按路径组件比,字面与 realpath 化各比一次
+  let realRoot: string;
+  let realData: string;
+  let realStore: string;
   try {
-    await guard.checkOutput(i.root);
+    realRoot = await guard.checkOutput(i.root);
   } catch (e) {
     if (e instanceof KwError) throw gate('root_location', 'tool_repo_or_git_tree');
     throw e;
   }
-  if (overlaps(i.root, i.dataDir) || overlaps(i.root, i.storageRoot))
+  try {
+    realData = await guard.resolveTarget(i.dataDir);
+    realStore = await guard.resolveTarget(i.storageRoot);
+  } catch (e) {
+    if (e instanceof KwError) throw gate('root_location', 'unresolvable');
+    throw e;
+  }
+  const fold = (p: string): string => p.normalize('NFC').toLowerCase();
+  const aliasOverlap = (a: string, b: string): boolean =>
+    overlaps(a, b) || overlaps(fold(a), fold(b));
+  // MUTATION-ANCHOR: M-S53-G3-REALPATH(只比字面路径 -> 符号链接别名的 data_dir / 存储根与语料根重叠而放行)
+  if (
+    overlaps(i.root, i.dataDir) ||
+    overlaps(i.root, i.storageRoot) ||
+    overlaps(realRoot, realData) ||
+    overlaps(realRoot, realStore)
+  )
+    throw gate('root_location', 'overlap');
+  // MUTATION-ANCHOR: M-S53-G3-CASEFOLD(去掉大小写折叠比较 -> 大小写不敏感文件系统上只差大小写的别名放行)
+  // 保守口径:在区分大小写的文件系统上,只差大小写的两个不同目录也判重叠(宁拒勿放;glob 匹配不折叠是另一回事,§3.2)
+  if (aliasOverlap(realRoot, realData) || aliasOverlap(realRoot, realStore))
     throw gate('root_location', 'overlap');
 }
 
@@ -135,6 +161,8 @@ async function recheckAndRead(
   maxBytes: number,
 ): Promise<ControlRead | 'violation'> {
   const fst = await fs.fstat(fd);
+  // 先判类型:打开之后才发现不是普通文件(lstat 之后被换成 FIFO 等)-> 立即拒,不做 realpath 复核、不读(M-S53-KIND-BEFORE-READ)
+  if (fst.kind !== 'file') return { ok: false, why: 'unreadable' };
   let real: string;
   let st2;
   try {
