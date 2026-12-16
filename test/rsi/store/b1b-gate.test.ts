@@ -87,7 +87,7 @@ describe('RSI_PHASE_REQUIRES(相位 → 必备能力)', () => {
       expect(missing).not.toContain(k);
     }
     // 已交付的两项(worker_safety_skeleton / taint_scan)不再缺;其余全缺
-    expect(missing).toEqual(RSI_ASSEMBLY_CAPS.filter((c) => !stripped.has(c)));
+    expect(missing).toEqual(RSI_V1A_CAPS.filter((c) => !stripped.has(c)));
     expect(missing).toEqual(['near_fp_producer']);
     try {
       assertPhaseCaps(V1A, stripped);

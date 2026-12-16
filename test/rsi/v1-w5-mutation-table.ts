@@ -464,11 +464,11 @@ export const V1_W5_MUTATIONS: readonly V1W5Mutation[] = [
   },
   {
     id: 'hint-default-phase-raised',
-    clause: 'R21-0.1:缺省相位取代码常量(RSI_AUTO_PHASE = 0 时 canary 部分惰性;两处相位判断都改)',
+    clause: 'R21-0.1:缺省相位取 BUILT_PHASE;V0 构建下 canary 惰性(两处相位判断都改)',
     edits: [
       {
         file: HINT,
-        anchor: 'phase: deps.phase ?? RSI_AUTO_PHASE,',
+        anchor: 'phase: deps.phase ?? BUILT_PHASE,',
         replacement: 'phase: deps.phase ?? 2,',
       },
       {

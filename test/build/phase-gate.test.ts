@@ -8,6 +8,7 @@ import {
   extractPhaseSentinels,
   parseCanonicalPhase,
   phaseGateViolations,
+  phaseStaticAssess,
   type PhaseGateInput,
 } from '../../scripts/lib/phase-gate.mjs';
 import { digestViolations, isSha256Hex, sha256Hex } from '../../scripts/lib/tgz-digest.mjs';
@@ -175,7 +176,15 @@ describe('M13-8 phaseGateViolations:例表', () => {
       expect(gv([s], { runtime: ok(n) })).toEqual([]);
       expect(codesOf(gv([s], { runtime: ok(n + 1) }))).toEqual(['REL_PHASE_MISMATCH']);
       expect(codesOf(gv([s]))).toEqual(['REL_PHASE_UNREADABLE']);
-      for (const rt of [{ ok: false }, { ok: true }, { ok: true, phase: String(n) }, {}]) {
+      // `ok:false` 时哪怕带着与哨兵相等 / 不等的 phase 也必须拒(只认 ok === true 的读数;变异 g8 曾因缺这两例存活)
+      for (const rt of [
+        { ok: false },
+        { ok: false, phase: n },
+        { ok: false, phase: n + 1 },
+        { ok: true },
+        { ok: true, phase: String(n) },
+        {},
+      ]) {
         expect(codesOf(gv([s], { runtime: rt as never })), JSON.stringify(rt)).toEqual([
           'REL_PHASE_UNREADABLE',
         ]);
@@ -357,5 +366,58 @@ describe('M13-8 摘要:tgz-digest', () => {
       }),
       { numRuns: 100 },
     );
+  });
+});
+
+describe('M13-8 phaseStaticAssess:静态三态(不执行包内代码就能定的)', () => {
+  const facts = { phaseCount: 10, expectedPhase: 0 };
+  it('哨兵 0 且等于构建期:通过且无需运行期', () => {
+    expect(phaseStaticAssess({ ...facts, sentinels: ['0'] })).toEqual({
+      violations: [],
+      needsRuntime: false,
+    });
+  });
+  it('哨兵 ≥ 2 且等于构建期:静态通过、需要运行期;与 phaseGateViolations(无 runtime)的 UNREADABLE 区分开', () => {
+    for (const n of [2, 9]) {
+      const input = { phaseCount: 10, expectedPhase: n, sentinels: [String(n)] };
+      expect(phaseStaticAssess(input)).toEqual({ violations: [], needsRuntime: true });
+      expect(codesOf(phaseGateViolations(input))).toEqual(['REL_PHASE_UNREADABLE']);
+    }
+  });
+  it('静态违规 = 已足以拒绝(needsRuntime 恒假):缺哨兵 / 多个 / 非法 / 1 / 与构建期不等 / 构建期事实缺失 / 非对象输入', () => {
+    const cases: [string, unknown, string][] = [
+      ['缺哨兵(同码 UNREADABLE 也是静态)', { ...facts, sentinels: [] }, 'REL_PHASE_UNREADABLE'],
+      ['多个', { ...facts, sentinels: ['0', '0'] }, 'REL_PHASE_MULTI'],
+      ['非法', { ...facts, sentinels: ['01'] }, 'REL_PHASE_INVALID'],
+      ['1', { ...facts, sentinels: ['1'] }, 'REL_PHASE_V1A'],
+      ['不等', { phaseCount: 10, expectedPhase: 3, sentinels: ['2'] }, 'REL_PHASE_MISMATCH'],
+      ['事实缺失', { sentinels: ['2'] }, 'REL_PHASE_ORDER_UNKNOWN'],
+      ['null', null, 'REL_PHASE_ORDER_UNKNOWN'],
+    ];
+    for (const [name, input, code] of cases) {
+      const r = phaseStaticAssess(input as never);
+      expect(codesOf(r.violations), name).toEqual([code]);
+      expect(r.needsRuntime, name).toBe(false);
+    }
+  });
+  it('取值会抛异常的输入(getter / Proxy / 展开抛错)= 静态拒绝,不抛给调用方,needsRuntime 为假', () => {
+    const boom = (): never => {
+      throw new Error('boom');
+    };
+    const getterInput = { phaseCount: 10, expectedPhase: 0 };
+    Object.defineProperty(getterInput, 'sentinels', { enumerable: true, get: boom });
+    const proxyInput = new Proxy({}, { get: boom, ownKeys: boom });
+    const throwsOnSpread = { ...facts, sentinels: ['0'] };
+    Object.defineProperty(throwsOnSpread, 'extra', { enumerable: true, get: boom });
+    for (const input of [getterInput, proxyInput, throwsOnSpread]) {
+      const r = phaseStaticAssess(input as never);
+      expect(codesOf(r.violations)).toEqual(['REL_PHASE_ORDER_UNKNOWN']);
+      expect(r.needsRuntime).toBe(false);
+    }
+    // phaseGateViolations 只解构四个已知键:读键抛错的输入必拒;
+    // 仅在「展开」时才抛的多余键不会被它读到(不是异常路径),故不对 throwsOnSpread 断言它
+    for (const input of [getterInput, proxyInput]) {
+      expect(codesOf(phaseGateViolations(input as never))).toEqual(['REL_PHASE_ORDER_UNKNOWN']);
+    }
   });
 });
