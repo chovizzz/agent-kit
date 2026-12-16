@@ -102,10 +102,14 @@ export async function runClaudeCollect(
   w: Work,
   argv: string[],
   overlayPath?: string,
+  phase?: number,
 ): Promise<RunResult> {
   let out = '';
   let err = '';
-  const cmd = createSignalsCollectCommand({ readers: { claude: () => createClaudeReader() } });
+  const cmd = createSignalsCollectCommand({
+    readers: { claude: () => createClaudeReader() },
+    ...(phase !== undefined ? { phase } : {}),
+  });
   const code = await cmd.run({
     argv,
     io: w.io,
