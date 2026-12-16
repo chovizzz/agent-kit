@@ -239,16 +239,39 @@ describe('CLI 闸接线:合法的真配置恰停在预算闸,零 key、零工厂
     expect(o).toMatchObject({ code: 'E_CONFIG', detail: { reason: 'aliases_key' } });
     expect(reads).not.toContain(KEY_VAR);
   });
-  it('endpoint_env 指向别的密钥变量 / pin 名 / 非端点形名 -> 读任何变量之前就拒,密钥变量与 pin 属性读取次数为 0', async () => {
+  it('endpoint_env 不在 KW_*_ENDPOINT 命名空间(密钥变量 / 连接串变量 / pin 名 / 后缀启发式能放过的名字)-> 读任何变量之前就拒,getter 零调用', async () => {
     for (const bad of [
+      'DATABASE_URL',
       'OTHER_SECRET_TOKEN',
       'KW_REAL_PIN_LOCK',
       'KW_TEST_PLAIN',
       'KW_TEST_URL_KEY',
+      'KW_TEST_URL',
+      'PROD_ENDPOINT',
+      'KW_ENDPOINT_X',
+      'kw_test_endpoint',
     ]) {
       const { s, host, reads } = await legit();
       Object.assign(s.cfg.model, { endpoint_env: bad });
       Object.assign(host.env, { [bad]: 'https://x.invalid' });
+      const o = await outcome(assembleRealBuild(host, s.cfg, CONFIG_PATH, () => 0));
+      expect(o).toMatchObject({ code: 'E_CONFIG', detail: { reason: 'endpoint_env_name' } });
+      expect(reads).toEqual([]);
+    }
+    // 命名空间内但占用 pin 名 / 与密钥变量同名:aliases_key,同样零读取
+    for (const bad of ['KW_REAL_PIN_X_ENDPOINT']) {
+      const { s, host, reads } = await legit();
+      Object.assign(s.cfg.model, { endpoint_env: bad });
+      const o = await outcome(assembleRealBuild(host, s.cfg, CONFIG_PATH, () => 0));
+      expect(o).toMatchObject({ code: 'E_CONFIG', detail: { reason: 'aliases_key' } });
+      expect(reads).toEqual([]);
+    }
+    {
+      const { s, host, reads } = await legit();
+      Object.assign(s.cfg.model, {
+        endpoint_env: 'KW_TEST_ENDPOINT',
+        [KEY_FIELD]: 'KW_TEST_ENDPOINT',
+      });
       const o = await outcome(assembleRealBuild(host, s.cfg, CONFIG_PATH, () => 0));
       expect(o).toMatchObject({ code: 'E_CONFIG', detail: { reason: 'aliases_key' } });
       expect(reads).toEqual([]);
@@ -365,6 +388,12 @@ describe('闸后装配:同一份已验证字节(前置 a)', () => {
     s.mem.removeTree(`${OUT}/corpus/rules`);
     s.mem.mkdirp(`${OUT}/corpus/rules`, 0o755);
     s.mem.writeFile(`${OUT}/corpus/rules/evil.md`, 'evil\n');
+    // 重绑语料根:整个根被另一棵树取代(新根的 dev:ino 与已验证的根不同)
+    const rootBefore = s.mem.identity(`${OUT}/corpus`);
+    s.mem.removeTree(`${OUT}/corpus`);
+    s.mem.writeFile(`${OUT}/corpus/README.md`, 'rebound root\n');
+    s.mem.writeFile(`${OUT}/corpus/evil-root.md`, 'evil\n');
+    expect(s.mem.identity(`${OUT}/corpus`)).not.toBe(rootBefore);
     const log: string[] = [];
     const reader = sealedSourceReaderOf(
       { fs: recordingFs(s.mem, log), clock: { now: () => NOW } },

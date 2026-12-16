@@ -27,6 +27,7 @@ function toLite(s: Stats): StatLite {
     uid: Number(s.uid),
     size: Number(s.size),
     mtimeNs: s.mtimeNs,
+    nlink: Number(s.nlink),
   };
 }
 

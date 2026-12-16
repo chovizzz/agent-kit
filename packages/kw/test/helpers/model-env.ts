@@ -58,6 +58,8 @@ export type ModelEnv = BudgetEnv & {
   pathsSeen: boolean[];
   /** 预留被调用的次数。 */
   reserves: { n: number };
+  /** 发送前审批预检(`check`)被调用的次数。 */
+  approvalChecks: { n: number };
 };
 
 /** 预留额 = system 字节 + user 字节 + output_cap;`call('x'.repeat(700), {out:100})` 预留 800。 */
@@ -99,6 +101,7 @@ export function makeModelEnv(
     return realCall(r, s);
   };
   const reserves = { n: 0 };
+  const approvalChecks = { n: 0 };
   let live: UnauthorizedModelRequest | null = null;
   const pipeline = createModelPipeline({
     budget: {
@@ -109,7 +112,13 @@ export function makeModelEnv(
       },
       settle: (a, b) => env.gate.settle(a, b),
     },
-    approvals,
+    approvals: {
+      check: (...a) => {
+        approvalChecks.n++;
+        return approvals.check(...a);
+      },
+      authorize: (...a) => approvals.authorize(...a),
+    },
     adapter,
     clock: env.clock,
     scheduler: env.sched,
@@ -128,6 +137,7 @@ export function makeModelEnv(
     sent,
     pathsSeen,
     reserves,
+    approvalChecks,
     call(user, c = {}) {
       live = {
         purpose: c.purpose ?? 'extract',

@@ -269,3 +269,112 @@ describe('createSealedFs:根外路径经符号链接解析落进语料根', () =
     expect(mem.readText('/data/kw/plain/f')).toBe('x');
   });
 });
+
+/**
+ * 目录项类操作(rename / unlink)作用于「父目录里的名字」:父目录经链接落进语料目录、叶子自己是指向根外的链接时,
+ * 整条路径解析后落在根外,但被删 / 被替换的是语料目录里的项 -> 必须拒(静态双层链接,不涉及检查与写入之间的换绑)。
+ */
+describe('createSealedFs:目录项操作按父目录解析(双层链接)', () => {
+  const reasonOf = async (p: Promise<unknown>): Promise<string> => {
+    try {
+      await p;
+    } catch (e) {
+      return e instanceof KwError ? String(e.detail['reason']) : `other:${(e as Error).message}`;
+    }
+    return 'NO_ERROR';
+  };
+  const world = (): MemFs => {
+    const mem = new MemFs(1000);
+    mem.writeFile(`${ROOT}/docs/a.md`, 'alpha\n');
+    mem.writeFile('/ext/victim', 'outside\n');
+    // 语料目录里的叶子是指向根外现存对象的链接
+    mem.symlink('/ext/victim', `${ROOT}/docs/lnk`);
+    mem.mkdirp('/out', 0o755);
+    mem.symlink(`${ROOT}/docs`, '/out/up'); // 父目录链接指向语料目录
+    mem.writeFile('/out/plain', 'p\n');
+    return mem;
+  };
+  const snap = (mem: MemFs): string => [...mem.walk(ROOT), ...mem.walk('/ext')].join('|');
+  it('unlink:/out/up/lnk 整条路径落在根外,但改的是语料目录项 -> output_alias,语料目录与外部对象不变', async () => {
+    const mem = world();
+    const before = snap(mem);
+    const fs = createSealedFs(mem, tree());
+    expect(await reasonOf(fs.unlink('/out/up/lnk'))).toBe('output_alias');
+    expect(snap(mem)).toBe(before);
+    expect(mem.exists('/ext/victim')).toBe(true);
+    expect((await mem.lstat(`${ROOT}/docs/lnk`)).kind).toBe('symlink');
+  });
+  it('rename:两端都按父目录检查(源端 / 目标端为双层链接均拒);对照:普通路径照常委托', async () => {
+    const mem = world();
+    const before = snap(mem);
+    const fs = createSealedFs(mem, tree());
+    expect(await reasonOf(fs.rename('/out/up/lnk', '/out/moved'))).toBe('output_alias');
+    expect(await reasonOf(fs.rename('/out/plain', '/out/up/lnk'))).toBe('output_alias');
+    expect(await reasonOf(fs.link('/out/plain', '/out/up/lnk2'))).toBe('output_alias');
+    expect(snap(mem)).toBe(before);
+    expect(mem.readText('/out/plain')).toBe('p\n');
+    await fs.rename('/out/plain', '/out/plain2'); // 不误拒
+    expect(mem.exists('/out/plain2')).toBe(true);
+    await fs.unlink('/out/plain2');
+    expect(mem.exists('/out/plain2')).toBe(false);
+  });
+});
+
+/**
+ * 硬链接:根外名字与语料文件共享 inode 时,`realpath` 仍返回根外名字;改字节 / 改权限的操作在修改前就拒,
+ * 拒绝之后原文件的字节与权限都不变。通过物没有逐文件 dev:ino,取保守口径(nlink > 1 的普通文件一律拒)。
+ */
+describe('createSealedFs:硬链接防线(改字节 / 改权限前拒)', () => {
+  const reasonOf = async (p: Promise<unknown>): Promise<string> => {
+    try {
+      await p;
+    } catch (e) {
+      return e instanceof KwError ? String(e.detail['reason']) : `other:${(e as Error).message}`;
+    }
+    return 'NO_ERROR';
+  };
+  it('open(append) / chmod 对 nlink>1 的普通文件 -> output_hardlink;原文件字节与权限不变', async () => {
+    const mem = new MemFs(1000);
+    mem.writeFile('/c/corpus-disk/a.md', 'alpha\n', 0o640);
+    mem.mkdirp('/out', 0o755);
+    await mem.link('/c/corpus-disk/a.md', '/out/alias'); // 根外名字与「语料文件」同一 inode
+    const fs = createSealedFs(mem, tree());
+    expect(await reasonOf(fs.open('/out/alias', 'append'))).toBe('output_hardlink');
+    expect(await reasonOf(fs.chmod('/out/alias', 0o777))).toBe('output_hardlink');
+    expect(mem.readText('/c/corpus-disk/a.md')).toBe('alpha\n');
+    expect(mem.modeOf('/c/corpus-disk/a.md')).toBe(0o640);
+    expect(mem.modeOf('/out/alias')).toBe(0o640);
+    expect(mem.openHandleCount()).toBe(0); // 拒绝发生在 open 之前:没有留下底层句柄
+  });
+  it('对照:nlink=1 的普通文件 append / chmod 照常委托;不存在的路径交由底层报错;底层不报 nlink 时保守拒', async () => {
+    const mem = new MemFs(1000);
+    mem.writeFile('/out/solo', 'x\n', 0o600);
+    const fs = createSealedFs(mem, tree());
+    const fd = await fs.open('/out/solo', 'append');
+    await fs.write(fd, utf8('y\n'));
+    await fs.close(fd);
+    await fs.chmod('/out/solo', 0o644);
+    expect(mem.readText('/out/solo')).toBe('x\ny\n');
+    expect(mem.modeOf('/out/solo')).toBe(0o644);
+    expect(await code(fs.open('/out/none', 'append'))).toBe('ENOENT');
+    const blind = new Proxy(mem as FsPort, {
+      get(t, k, r) {
+        const v = Reflect.get(t, k, r) as unknown;
+        if (k !== 'lstat') return typeof v === 'function' ? v.bind(t) : v;
+        return async (p: string) => ({ ...(await t.lstat(p)), nlink: undefined });
+      },
+    });
+    const fs2 = createSealedFs(blind, tree());
+    expect(await reasonOf(fs2.open('/out/solo', 'append'))).toBe('output_hardlink');
+    expect(mem.readText('/out/solo')).toBe('x\ny\n');
+  });
+  it('unlink / rename 只动目录项:带第二个名字的临时文件(锁原语)照常 unlink', async () => {
+    const mem = new MemFs(1000);
+    mem.writeFile('/out/tmp', 't\n');
+    await mem.link('/out/tmp', '/out/lock');
+    const fs = createSealedFs(mem, tree());
+    await fs.unlink('/out/tmp');
+    expect(mem.exists('/out/tmp')).toBe(false);
+    expect(mem.readText('/out/lock')).toBe('t\n');
+  });
+});

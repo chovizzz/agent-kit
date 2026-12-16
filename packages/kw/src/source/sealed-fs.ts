@@ -108,13 +108,11 @@ export function createSealedFs(base: FsPort, tree: SealedTree): FsPort {
   });
 
   /**
-   * 根外路径的别名检查:取路径本身或最深已存在祖先的 realpath(底层 fs),再拼回不存在的剩余组件;落在语料根之下即拒。
+   * 解析一组路径组件:取最深已存在前缀的 realpath(底层 fs),再拼回不存在的剩余组件。
    * 只有「不存在」(`FsNotFoundError`)才向上找祖先;其它解析错误(权限、I/O、循环)与走到 `/` 仍无解一律拒
    * (`output_unresolvable`),不得把无法验证的组件当普通字面路径放行。
    */
-  const assertNotAlias = async (p: string): Promise<void> => {
-    const parts = compsOf(p);
-    if (parts === null) throw new KwError('E_REAL_CORPUS_GATE', { reason: 'output_alias' });
+  const resolveParts = async (parts: readonly string[]): Promise<string> => {
     for (let n = parts.length; n >= 0; n--) {
       const head = '/' + parts.slice(0, n).join('/');
       let real: string;
@@ -124,12 +122,53 @@ export function createSealedFs(base: FsPort, tree: SealedTree): FsPort {
         if (e instanceof FsNotFoundError) continue;
         throw new KwError('E_REAL_CORPUS_GATE', { reason: 'output_unresolvable' });
       }
-      const full = '/' + [...(compsOf(real) ?? []), ...parts.slice(n)].join('/');
-      // MUTATION-ANCHOR: M-S53-OUTPUT-ALIAS(去掉 -> data_dir 子目录预置为指向语料根的符号链接时,快照写入落进语料根)
-      if (relOf(full) !== null) throw new KwError('E_REAL_CORPUS_GATE', { reason: 'output_alias' });
-      return;
+      return '/' + [...(compsOf(real) ?? []), ...parts.slice(n)].join('/');
     }
     throw new KwError('E_REAL_CORPUS_GATE', { reason: 'output_unresolvable' });
+  };
+  /**
+   * 根外路径的别名检查(**跟随末级**,用于 chmod / open / fsyncDir / 读类操作):路径整体解析后落在语料根之下即拒。
+   * 目录项类操作(rename / unlink / link / mkdir / rmdir)不走这里,见 `assertNotAliasEntry`。
+   */
+  const assertNotAlias = async (p: string): Promise<void> => {
+    const parts = compsOf(p);
+    if (parts === null) throw new KwError('E_REAL_CORPUS_GATE', { reason: 'output_alias' });
+    const full = await resolveParts(parts);
+    // MUTATION-ANCHOR: M-S53-OUTPUT-ALIAS(去掉 -> data_dir 子目录预置为指向语料根的符号链接时,快照写入落进语料根)
+    if (relOf(full) !== null) throw new KwError('E_REAL_CORPUS_GATE', { reason: 'output_alias' });
+  };
+  /**
+   * 目录项类操作的别名检查:这些操作作用于「父目录里的那个名字」,**不跟随末级链接**。
+   * 解析父目录(跟随)再拼上叶子名;若父目录经链接落进语料根,则语料目录里的叶子项(哪怕它自己是指向根外的链接)就是被改动的对象 -> 拒。
+   * 只解析整条路径会跟随叶子链接,把落在根外的叶子目标误当成操作对象而放行。
+   * 在此之上**仍保留**跟随末级的检查(叶子本身是指向语料根的链接也拒,更保守)。
+   */
+  const assertNotAliasEntry = async (p: string): Promise<void> => {
+    const parts = compsOf(p);
+    if (parts === null || parts.length === 0)
+      throw new KwError('E_REAL_CORPUS_GATE', { reason: 'output_alias' });
+    const parent = await resolveParts(parts.slice(0, -1));
+    const full = `${parent === '/' ? '' : parent}/${parts[parts.length - 1] as string}`;
+    // MUTATION-ANCHOR: M-S53-ENTRY-PARENT-ALIAS(改回整条路径跟随叶子 -> 父目录链到语料目录、叶子是指向根外的链接时,unlink / rename 改动了语料目录项)
+    if (relOf(full) !== null) throw new KwError('E_REAL_CORPUS_GATE', { reason: 'output_alias' });
+    await assertNotAlias(p);
+  };
+  /**
+   * 修改既有对象前的硬链接防线:路径解析到的普通文件若可能与已验语料对象是同一 inode,则拒(`output_hardlink`)。
+   * 通过物没有保留逐文件的 dev:ino 集合,故取保守口径:`nlink > 1`(或底层不报 nlink)的普通文件一律拒;不存在则放行(由底层报错)。
+   * 只用于改字节 / 改权限的操作(open append、chmod);unlink / rename 只动目录项、不改 inode,且锁原语合法地 unlink 带第二个名字的临时文件。
+   */
+  const assertNotLinked = async (p: string): Promise<void> => {
+    let st: StatLite;
+    try {
+      st = await base.lstat(await base.realpath(p));
+    } catch (e) {
+      if (e instanceof FsNotFoundError) return;
+      throw new KwError('E_REAL_CORPUS_GATE', { reason: 'output_unresolvable' });
+    }
+    // MUTATION-ANCHOR: M-S53-NLINK-GUARD(去掉 -> 根外名字与语料文件共享 inode 时 append / chmod 改到语料对象)
+    if (st.kind === 'file' && (st.nlink === undefined || st.nlink > 1))
+      throw new KwError('E_REAL_CORPUS_GATE', { reason: 'output_hardlink' });
   };
   /** 根外路径 -> 先查别名再委托;根下路径 -> 返回 false(调用方按封存规则处理)。 */
   const outside = async (p: string): Promise<boolean> => {
@@ -177,7 +216,10 @@ export function createSealedFs(base: FsPort, tree: SealedTree): FsPort {
       };
     },
     async open(p: string, mode: OpenMode, perm?: number): Promise<number> {
-      if (await outside(p)) return base.open(p, mode, perm);
+      if (await outside(p)) {
+        if (mode === 'append') await assertNotLinked(p);
+        return base.open(p, mode, perm);
+      }
       if (mode !== 'read') throw erofs();
       const n = lookup(p);
       if (n.kind !== 'file') throw new Error('EISDIR');
@@ -215,34 +257,35 @@ export function createSealedFs(base: FsPort, tree: SealedTree): FsPort {
     },
     async rename(from, to) {
       if (insideEither(from, to)) throw erofs();
-      await assertNotAlias(from);
-      await assertNotAlias(to);
+      await assertNotAliasEntry(from);
+      await assertNotAliasEntry(to);
       return base.rename(from, to);
     },
     async link(from, to) {
       if (insideEither(from, to)) throw erofs();
-      await assertNotAlias(from);
-      await assertNotAlias(to);
+      await assertNotAliasEntry(from);
+      await assertNotAliasEntry(to);
       return base.link(from, to);
     },
     async unlink(p) {
       if (relOf(p) !== null) throw erofs();
-      await assertNotAlias(p);
+      await assertNotAliasEntry(p);
       return base.unlink(p);
     },
     async mkdir(p, mode) {
       if (relOf(p) !== null) throw erofs();
-      await assertNotAlias(p);
+      await assertNotAliasEntry(p);
       return base.mkdir(p, mode);
     },
     async rmdir(p) {
       if (relOf(p) !== null) throw erofs();
-      await assertNotAlias(p);
+      await assertNotAliasEntry(p);
       return base.rmdir(p);
     },
     async chmod(p, mode) {
       if (relOf(p) !== null) throw erofs();
       await assertNotAlias(p);
+      await assertNotLinked(p);
       return base.chmod(p, mode);
     },
     async fsyncDir(p) {

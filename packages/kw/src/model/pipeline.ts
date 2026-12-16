@@ -81,13 +81,21 @@ function outboundHit(
         noEntropy.scan(`${system}\n${user}`).length > 0)
     )
       return true;
-    let sys = system;
+    // 熵豁免只给抽取模板确定的位置:`user` 头部(第一个 `\n---\n` 之前)里恰好一行 `file: <声明路径>`;
+    // system 与 user 正文里的同串一律不遮(仍按原口径整串扫)。声明路径与头不符 / 缺失 / 不唯一 -> 命中(fail-closed)
+    // MUTATION-ANCHOR: M-S53-PATH-HEADER-ONLY(改回在 system / user 全文替换 -> 正文或 system 里的同串高熵词元被遮掉)
+    const sys = system;
     let usr = user;
-    for (const p of [...paths].filter((x) => x.length > 0).sort((a, b) => b.length - a.length)) {
-      // 只替换首次出现(抽取头 `file:` 字段);正文里再次出现的同串仍按原口径整串扫,不扩大熵豁免
-      // MUTATION-ANCHOR: M-S53-PATH-FIRST-ONLY(改回全局替换 -> 正文里同串的高熵词元也被遮掉)
-      sys = sys.replace(p, () => '<path>');
-      usr = usr.replace(p, () => '<path>');
+    if (paths.length > 0) {
+      const end = user.indexOf('\n---\n');
+      if (end < 0) return true;
+      const lines = user.slice(0, end).split('\n');
+      for (const p of new Set(paths)) {
+        const at = lines.flatMap((l, i) => (p.length > 0 && l === `file: ${p}` ? [i] : []));
+        if (at.length !== 1) return true;
+        lines[at[0] as number] = 'file: <path>';
+      }
+      usr = lines.join('\n') + user.slice(end);
     }
     // MUTATION-ANCHOR: M-S53-OUTBOUND-SCAN-FAILCLOSED(扫描器抛错当作无命中 -> 扫描失效时正文照发)
     return (

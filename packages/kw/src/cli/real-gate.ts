@@ -75,21 +75,21 @@ export async function assembleRealBuild<T>(
   configPath: string,
   build: (pass: RealCorpusPass) => T | Promise<T>,
 ): Promise<T> {
-  // 读任何环境变量之前先核变量名:端点变量只能是「端点形」名(以 ENDPOINT / URL 结尾,不含密钥字样、不是 pin 名),
-  // 且不得与密钥变量同名;密钥变量名不得占用 pin 名。否则读端点 / 读 pin 就会读到 key(零 key 读取不依赖配置作者自觉)
+  // 读任何环境变量之前先核变量名:端点变量只许 kw 自有命名空间 `KW_*_ENDPOINT`(§19.15 第 6 条:该命名空间不放凭据),
+  // 其余名字(含 DATABASE_URL 一类可能带口令的连接串变量)在任何 env 读取之前拒;不得与密钥变量同名;
+  // 两个变量名都不得占用 pin 名。零 key 读取不依赖配置作者自觉
   // MUTATION-ANCHOR: M-S53-ENDPOINT-NOT-KEY(去掉 -> 配置把 endpoint_env 指向密钥变量时,闸前就读取了 key)
   const ee = cfg.model.endpoint_env;
   const ak = cfg.model.api_key_env;
   // 缺端点变量(undefined)不是别名问题:不在此拒,顺序按 §19.15 第 6 条 —— 带外摘要先拒(pins),之后端点缺失才是 bad_endpoint
   if (
-    (ee !== undefined &&
-      (ee === ak ||
-        !/(ENDPOINT|URL)$/.test(ee) ||
-        /KEY|TOKEN|SECRET|PASSW|CRED|AUTH/.test(ee) ||
-        ee.startsWith('KW_REAL_PIN_'))) ||
+    (ee !== undefined && (ee === ak || ee.startsWith('KW_REAL_PIN_'))) ||
     (ak !== undefined && ak.startsWith('KW_REAL_PIN_'))
   )
     throw new KwError('E_CONFIG', { path: 'model.endpoint_env', reason: 'aliases_key' });
+  // MUTATION-ANCHOR: M-S53-ENDPOINT-NS-ONLY(放宽为后缀启发式 -> 非 kw 命名空间变量在闸前被读取)
+  if (ee !== undefined && !/^KW_[A-Z0-9_]*_ENDPOINT$/.test(ee))
+    throw new KwError('E_CONFIG', { path: 'model.endpoint_env', reason: 'endpoint_env_name' });
   const pins = readRealPins(host.env);
   const endpoint = endpointFromEnv(cfg, host);
   if (endpoint === null)
