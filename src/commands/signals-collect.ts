@@ -157,6 +157,8 @@ export interface SignalsCollectDeps {
   afterLock?: () => Promise<void> | void;
   /** 注入时钟(counts 的 `computed_at`、索引日期、清单 `written_at`) */
   now?: () => Date;
+  /** 测试缝:相位(缺省 `BUILT_PHASE`;生产不传),只决定 W4 追加键写不写(W0-51) */
+  phase?: number;
 }
 
 /** rsi 层抛出的错误:必须穿透命令内部的 `REDACT_FAIL_CLOSED` 映射,交给外层按 `RSI_*` 稳定码报 */
@@ -327,6 +329,7 @@ export function createSignalsCollectCommand(deps: SignalsCollectDeps): CommandDe
             salt: salt.salt,
             fallbackVersion: args.cliVersion,
             maxEventBytes: args.maxEventBytes,
+            ...(deps.phase !== undefined ? { phase: deps.phase } : {}),
             ...(gate !== undefined ? { beforeWrite: gate } : {}),
           });
         } catch (e) {

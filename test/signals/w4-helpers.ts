@@ -1,7 +1,7 @@
 /** W4 测试共用:标记块夹具、经管线读一个会话文件、朴素参考实现。 */
 import { createRedactor } from '../../src/redact/index.js';
 import type { SessionRef, TraceReader } from '../../src/contracts/reader.js';
-import { RSI_AUTO_LABEL, RSI_MARK_PREFIX } from '../../src/contracts/rsi.js';
+import { RSI_AUTO_LABEL, RSI_MARK_PREFIX, phaseIndex } from '../../src/contracts/rsi.js';
 import { processSession } from '../../src/signals/pipeline.js';
 import type { ExcludePolicy } from '../../src/signals/exclude.js';
 import type { PipelineDeps, SessionResult } from '../../src/signals/pipeline.js';
@@ -25,12 +25,14 @@ export const okPolicy: ExcludePolicy = {
   decide: async () => ({ action: 'process', projectRoot: '/work/proj-a' }),
 };
 
+/** 相位缺省取 V1a:W4 追加键只在相位 ≥ V1a 时产出(W0-51;相位闸本身由 `w4-phase-gate.test.ts` 钉住) */
 export const depsOf = (over: Partial<PipelineDeps> = {}): PipelineDeps => ({
   redactor: createRedactor({ timeout_ms: 5000 }),
   policy: okPolicy,
   salt: W4_SALT,
   fallbackVersion: undefined,
   maxEventBytes: undefined,
+  phase: phaseIndex('V1a'),
   ...over,
 });
 
