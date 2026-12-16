@@ -2,7 +2,7 @@ import { FsNotFoundError, identityOf } from '../ports/fs.js';
 import type { LeakFsPort } from '../ports/leak-fs.js';
 import type { SecretSource } from '../ports/wire.js';
 import { splitEndpoint } from '../util/endpoint.js';
-import { isWellFormed } from './entries.js';
+import { isCanonicalPath, isWellFormed } from './entries.js';
 import { LeakMatcher } from './match.js';
 import type { LeakRuleTable } from './rules.js';
 import { leakFail, toLeakFail, type WordClass } from './types.js';
@@ -105,6 +105,13 @@ export class CompiledWords {
 }
 
 const ISSUE = Symbol('leakscan.vocabulary.issue');
+/** 签发登记:按对象身份查(`WeakMap` 不触发任何调用方可覆盖的方法 / 陷阱);扫描入口只信这里的记录。 */
+const ISSUED_VOCABS = new WeakMap<object, CompiledWords>();
+
+/** 取签发句柄背后的编译产物;不是本模块签发的(含原型伪造的对象)-> undefined。 */
+export function compiledOf(v: unknown): CompiledWords | undefined {
+  return typeof v === 'object' && v !== null ? ISSUED_VOCABS.get(v) : undefined;
+}
 
 /**
  * 词表句柄:**只由 `loadWordSources` 在四类词源都载入并校验后签发**(构造需要模块私有令牌),
@@ -116,6 +123,7 @@ export class LeakVocabulary {
   constructor(token: typeof ISSUE, compiled: CompiledWords) {
     if (token !== ISSUE) throw leakFail('words_missing');
     this.#c = compiled;
+    ISSUED_VOCABS.set(this, compiled);
   }
   matcher(): LeakMatcher {
     return this.#c.matcher();
@@ -161,12 +169,6 @@ function checkWord(s: string, limits: WordLimits): void {
   if (n > limits.wordCodePoints) throw leakFail('limit');
 }
 
-const isCanonicalAbs = (p: string): boolean =>
-  typeof p === 'string' &&
-  p.startsWith('/') &&
-  !p.includes('\0') &&
-  !p.split('/').some((c) => c === '.' || c === '..');
-
 /** 路径任一祖先目录含 `.git` -> 在 git 树内(PathGuard.checkOutput 的同一套判定;窄端口不满足其 FsPort 类型,故在此重写)。 */
 async function assertNotInGitTree(fs: LeakFsPort, absPath: string): Promise<void> {
   const parts = absPath.split('/').filter((c) => c.length > 0);
@@ -188,7 +190,7 @@ async function readSamples(
   uid: number,
   limits: WordLimits,
 ): Promise<string> {
-  if (!isCanonicalAbs(path)) throw leakFail('words_unsafe');
+  if (!isCanonicalPath(path)) throw leakFail('words_unsafe');
   let lst;
   try {
     lst = await fs.lstat(path);
@@ -225,6 +227,12 @@ async function readSamples(
       post.size !== st.size ||
       post.mtimeNs !== st.mtimeNs
     )
+      throw leakFail('words_unsafe');
+    // 读取期间祖先里出现 .git / 路径被换:读后再按路径核一遍(与读前同一套判定)
+    await assertNotInGitTree(fs, path);
+    await assertNotInGitTree(fs, await fs.realpath(path));
+    const again = await fs.lstat(path);
+    if (identityOf(again) !== identityOf(st) || again.kind !== 'file')
       throw leakFail('words_unsafe');
   } finally {
     await fs.close(fd);

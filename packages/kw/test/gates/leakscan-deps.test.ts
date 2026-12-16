@@ -8,6 +8,11 @@ import { importsOf, srcFiles } from '../helpers/deps.js';
  */
 const ALLOWED = [/^leakscan\//, /^ports\//, /^util\//, /^paths\/guard\.js$/];
 const BUILTIN_OK = new Set(['node:crypto']);
+/** 导入之外的全局能力:环境 / 进程 / 全局 fetch / eval / require(用语法形态判,不只看 import)。 */
+const globalsOf = (code: string): string[] =>
+  [/\bprocess\b/, /\bglobalThis\b/, /\bfetch\b/, /\beval\b/, /\brequire\b/]
+    .filter((re) => re.test(code))
+    .map(String);
 const targetOf = (rel: string, spec: string): string =>
   posix.normalize(posix.join(posix.dirname(rel), spec));
 const violations = (rel: string, code: string): string[] =>
@@ -34,7 +39,11 @@ describe('依赖闸:leakscan/(KW5 S5.5-a)', () => {
     ])
       expect(names, n).toContain(`leakscan/${n}.ts`);
     expect(files.flatMap((f) => violations(f.rel, f.text))).toEqual([]);
-    for (const f of files) expect(/\bprocess\.(env|argv)\b/.test(f.text), f.rel).toBe(false);
+    for (const f of files)
+      expect(
+        globalsOf(f.text.replace(/\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '')),
+        f.rel,
+      ).toEqual([]);
   });
   it('负:引 cli / model / adapters / budget / scan / fs 实现 / node:fs / 网络都被发现;引允许层放行', () => {
     for (const s of [

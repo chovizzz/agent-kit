@@ -14,8 +14,17 @@ export interface LeakFsPort extends Pick<
   /** 符号链接目标的原始字节(不跟随);不存在抛 FsNotFoundError。 */
   readlink(p: string): Promise<Uint8Array>;
   /**
-   * 目录项名(不含 `.` `..`)。**独立枚举专用**:与扫描遍历用的 `opendir().readdir()` 是两条不同的列目录路径,
+   * 目录项名(不含 `.` `..`),**至多 `max` 个**:目录项数超过 `max` 时在读到第 `max + 1` 个时就停并抛 `DirTooLargeError`
+   * (上限约束的是实际读取与分配,不是读完整个目录之后再数)。**独立枚举专用**:与扫描遍历用的 `opendir().readdir()` 是两条不同的列目录路径,
    * 所以其中一条稳定漏掉某个条目时,两份清单对账仍能发现。
    */
-  listdir(p: string): Promise<string[]>;
+  listdir(p: string, max: number): Promise<string[]>;
+}
+
+/** `LeakFsPort.listdir` 的目录项数超过调用方给的上限。 */
+export class DirTooLargeError extends Error {
+  constructor() {
+    super('ENTRIES');
+    this.name = 'DirTooLargeError';
+  }
 }

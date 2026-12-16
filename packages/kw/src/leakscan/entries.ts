@@ -59,6 +59,17 @@ export function checkName(name: string): void {
     throw leakFail('surface_unreadable');
 }
 
+/** 绝对规范路径:以 `/` 开头、不是根本身、无空分量(`//`、结尾 `/`)、无 `.` `..` 段、无 NUL。扫描根与样本文件路径同一口径。 */
+export const isCanonicalPath = (p: unknown): p is string =>
+  typeof p === 'string' &&
+  p.length > 1 &&
+  p.startsWith('/') &&
+  !p.includes('\0') &&
+  p
+    .split('/')
+    .slice(1)
+    .every((c) => c.length > 0 && c !== '.' && c !== '..');
+
 export const relJoin = (parent: string, name: string): string =>
   parent === '' ? name : `${parent}/${name}`;
 export const absJoin = (root: string, rel: string): string =>

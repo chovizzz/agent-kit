@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { DirEntryLite, DirHandle, FsKind, StatLite } from '../../src/ports/fs.js';
 import { FsNotFoundError } from '../../src/ports/fs.js';
-import type { LeakFsPort } from '../../src/ports/leak-fs.js';
+import { DirTooLargeError, type LeakFsPort } from '../../src/ports/leak-fs.js';
 import {
   CompiledWords,
   DEFAULT_WORD_LIMITS,
@@ -66,6 +66,8 @@ export class LeakMemFs implements LeakFsPort {
   private readonly readdirCalls = new Map<string, number>();
   private readonly listdirCalls = new Map<string, number>();
   readonly opened: string[] = [];
+  /** 每次 listdir 收到的条目上限。 */
+  readonly listdirMax: number[] = [];
   /** 每次 read 的请求长度与实际返回字节(验证分块流式读,不整读)。 */
   readonly readLog: Array<{ path: string; len: number; got: number }> = [];
   openFds(): number {
@@ -212,7 +214,7 @@ export class LeakMemFs implements LeakFsPort {
       return this.aliases.get(p) ?? p;
     });
   }
-  listdir(p: string): Promise<string[]> {
+  listdir(p: string, max: number): Promise<string[]> {
     return this.wrap(() => {
       this.fail('listdir', p);
       const n = this.need(p);
@@ -220,7 +222,10 @@ export class LeakMemFs implements LeakFsPort {
       const call = this.listdirCalls.get(p) ?? 0;
       this.listdirCalls.set(p, call + 1);
       const names = [...n.children.keys()];
-      return this.hooks.listdir?.(p, call, names) ?? names;
+      this.listdirMax.push(max);
+      const shown = this.hooks.listdir?.(p, call, names) ?? names;
+      if (shown.length > max) throw new DirTooLargeError();
+      return shown;
     });
   }
   opendir(p: string): Promise<DirHandle> {

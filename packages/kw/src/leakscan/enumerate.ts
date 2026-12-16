@@ -1,5 +1,5 @@
 import { FsNotFoundError, identityOf, type StatLite } from '../ports/fs.js';
-import type { LeakFsPort } from '../ports/leak-fs.js';
+import { DirTooLargeError, type LeakFsPort } from '../ports/leak-fs.js';
 import {
   absJoin,
   checkName,
@@ -49,11 +49,12 @@ export async function enumerateIndependent(
     if (kind !== 'dir') continue;
     let names: string[];
     try {
-      names = await fs.listdir(path); // 不经 opendir 句柄:与扫描遍历的列目录是两条路径
+      names = await fs.listdir(path, Math.max(0, maxEntries - out.length)); // 不经 opendir 句柄:与扫描遍历的列目录是两条路径;读取量受剩余条目额度约束
       const after = await fs.lstat(path); // 目录在列出前后仍是同一个对象
       if (after.kind !== 'dir' || identityOf(after) !== identityOf(st))
         throw leakFail('surface_changed');
     } catch (e) {
+      if (e instanceof DirTooLargeError) throw leakFail('limit');
       throw mapIo(e, 'surface_unreadable');
     }
     for (const n of names) checkName(n);

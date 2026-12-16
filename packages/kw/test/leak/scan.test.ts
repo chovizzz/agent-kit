@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { enumerateIndependent } from '../../src/leakscan/enumerate.js';
 import { scanSurfaces, type ScanSurfacesInput } from '../../src/leakscan/scan.js';
 import {
   CHANNELS,
@@ -516,6 +517,12 @@ describe('枚举、覆盖对账与身份', () => {
     g.hooks.fstat = (p, n, st) =>
       p === '/w/data/f.txt' && n === 1 ? { ...st, size: st.size + 1 } : st;
     expect(outcome(await go(g))).toEqual(failedWith('surface_changed'));
+    // 只改读后 fstat 的 ino(大小、mtime、读到的字节数都不变):身份比较本身必须能拒
+    const h = baseFs();
+    data(h);
+    h.hooks.fstat = (p, n, st) =>
+      p === '/w/data/f.txt' && n === 1 ? { ...st, ino: '999999' } : st;
+    expect(outcome(await go(h))).toEqual(failedWith('surface_changed'));
   });
   it('列出后文件消失 -> surface_changed', async () => {
     const f = baseFs();
@@ -574,6 +581,23 @@ describe('枚举、覆盖对账与身份', () => {
     const base = dd(a)?.tree_sha256;
     expect(await digest((f) => f.overwrite('/w/data/f', 'abd'))).not.toBe(base);
     expect(await digest((f) => f.touch('/w/data/f'))).not.toBe(base);
+    // 内容变量单独隔离:两个同序构造的夹具,元数据逐项相同、仅内容不同(等长),摘要必须不同
+    const twin = async (
+      content: string,
+    ): Promise<{
+      digest: string | null | undefined;
+      files: number | undefined;
+      bytes: number | undefined;
+    }> => {
+      const f = baseFs();
+      f.writeFile('/w/data/f', content);
+      const e = dd(val(await go(f)));
+      return { digest: e?.tree_sha256, files: e?.files, bytes: e?.bytes };
+    };
+    const t1 = await twin('abc');
+    const t2 = await twin('abd');
+    expect([t1.files, t1.bytes]).toEqual([t2.files, t2.bytes]);
+    expect(t1.digest).not.toBe(t2.digest);
     expect(
       await digest((f) => {
         f.remove('/w/data/f');
@@ -901,6 +925,147 @@ describe('自查评审后的收紧', () => {
         keys: ['reason'],
         message: 'E_LEAK_SCAN_FAILED',
       });
+    }
+  });
+});
+
+describe('自查评审第 2 轮的收紧', () => {
+  const callOf = async (
+    f: LeakMemFs,
+    extra: Partial<ScanSurfacesInput> = {},
+  ): Promise<ScanSurfacesInput> => ({
+    fs: f,
+    vocab: await loadVocab(f),
+    runLocation: 'local',
+    surfaces: { ...LOCAL_ROOTS },
+    receipts: receiptsOf(LOCAL_ROOTS as Roots, 'local'),
+    ...extra,
+  });
+
+  it('原型伪造的词表(自带 matcher / counters)拿不到 clean:按签发登记识别,不调用对象上的方法', async () => {
+    const f = baseFs();
+    f.writeFile('/w/data/leak', `x ${PROBE}`);
+    const forged = Object.assign(Object.create(LeakVocabulary.prototype) as object, {
+      matcher: () => vocabOf([]).matcher(),
+      counters: () => ({ words: 1, variants: 1, variants_skipped: 0, states: 1 }),
+    });
+    expect(outcome(await go(f, { vocab: forged as LeakVocabulary }))).toEqual(
+      failedWith('words_missing'),
+    );
+    // 对照:真正签发的词表在同一个面上报出命中
+    expect(val(await go(f)).verdict).toBe('hit');
+  });
+
+  it('端口引用与凭据在首个 await 前快照:首次 I/O 期间替换端口 / 改凭据 / 改根表都不影响本次扫描', async () => {
+    const f = baseFs();
+    const other = baseFs();
+    other.writeFile('/w/data/leak', PROBE);
+    const call = (await callOf(f)) as {
+      fs: LeakMemFs;
+      surfaces: Roots;
+      receipts: Record<string, CaptureReceipt>;
+    } & ScanSurfacesInput;
+    f.hooks.throwOn = (op, p) => {
+      if (op === 'lstat' && p === LOCAL_ROOTS.data_dir) {
+        call.fs = other; // 换端口
+        (call.receipts['proc_stdout'] as { closed: boolean }).closed = false; // 改凭据
+        call.surfaces.tool_worktree = '/nonexistent'; // 改根表
+      }
+      return undefined;
+    };
+    const r = await settled(scanSurfaces(call));
+    expect(r.ok, JSON.stringify(r)).toBe(true);
+    expect(r.ok ? r.value.verdict : '').toBe('clean');
+    expect(other.opened).toEqual([]);
+    expect(call.fs).toBe(other); // 对照:替换确实发生了
+  });
+
+  it('命中数上限为 0 -> 拒绝(没有定义)', async () => {
+    expect(outcome(await go(baseFs(), { limits: { hits: 0 } }))).toEqual(failedWith('internal'));
+  });
+
+  it('命中数恰等于上限就停:排序在后的文件不被打开', async () => {
+    const f = baseFs();
+    for (const n of ['a', 'b', 'c']) f.writeFile(`/w/data/${n}`, `x ${PROBE}`);
+    const full = val(await go(f));
+    const per = full.hits.filter((h) => h.path_sha256_16 === p16('a')).length;
+    expect(per).toBeGreaterThan(0);
+    const g = baseFs();
+    for (const n of ['a', 'b', 'c']) g.writeFile(`/w/data/${n}`, `x ${PROBE}`);
+    const cut = val(await go(g, { limits: { hits: per } }));
+    expect(cut.hits_truncated).toBe(true);
+    expect(cut.hits.length).toBe(per);
+    expect(cut.manifest).toBeNull();
+    expect(g.opened).toContain('/w/data/a');
+    expect(g.opened).not.toContain('/w/data/b');
+    expect(g.opened).not.toContain('/w/data/c');
+  });
+
+  it('目录项数超过剩余条目额度:在访问条目之前失败;独立枚举的列目录把剩余额度交给端口,端口在读到 max+1 个时就停', async () => {
+    const f = baseFs();
+    for (let i = 0; i < 6; i++) f.writeFile(`/w/data/f${i}`, 'x');
+    expect(outcome(await go(f, { limits: { files: 3 } }))).toEqual(failedWith('limit'));
+    expect(f.opened.filter((p) => p.startsWith('/w/data'))).toEqual([]);
+    // 独立枚举直接调用:额度 4,根 1 个条目已计,列目录收到 3;6 个条目超限
+    const g = baseFs();
+    for (let i = 0; i < 6; i++) g.writeFile(`/w/data/f${i}`, 'x');
+    const e = await rejection(enumerateIndependent(g, '/w/data', '', 4));
+    expect(failShape(e)).toEqual(failOf('limit'));
+    expect(g.listdirMax).toEqual([3]);
+    // 对照:额度够时通过
+    const ok = await rejection(enumerateIndependent(g, '/w/data', '', 100));
+    expect(ok).toBeUndefined();
+  });
+
+  it('别名下的重叠:一个面的根对象(硬链接)出现在另一个面的条目里 -> surface_overlap', async () => {
+    const f = baseFs();
+    f.hardlink(LOCAL_ROOTS.proc_stderr, '/w/data/inside-alias');
+    expect(outcome(await go(f))).toEqual(failedWith('surface_overlap'));
+    // 对照:没有这个别名时通过
+    expect(val(await go(baseFs())).verdict).toBe('clean');
+  });
+
+  it('各端口抛出带 cause 与额外 detail 的真实 KwError:直接取拒绝值,封闭形状、无 cause、不采信自称的 reason', async () => {
+    const marker = `kw-${synth('kw2')}`;
+    for (const op of [
+      'lstat',
+      'realpath',
+      'opendir',
+      'listdir',
+      'open',
+      'read',
+      'fstat',
+      'readlink',
+    ]) {
+      const f = baseFs();
+      f.writeFile('/w/data/f', 'abc');
+      f.symlink('/w/data/l', '/t');
+      f.hooks.throwOn = (o, p) =>
+        o === op && p.startsWith('/w/')
+          ? Object.assign(
+              new KwError('E_LEAK_SCAN_FAILED', { reason: 'container', extra: marker }),
+              { cause: new Error(marker) },
+            )
+          : undefined;
+      const e = await rejection(scanSurfaces(await callOf(f)));
+      expect(e, op).not.toBeUndefined();
+      const x = e as {
+        code?: string;
+        detail?: Record<string, unknown>;
+        message?: string;
+        cause?: unknown;
+      };
+      expect([x.code, Object.keys(x.detail ?? {}), x.message, x.cause], op).toEqual([
+        'E_LEAK_SCAN_FAILED',
+        ['reason'],
+        'E_LEAK_SCAN_FAILED',
+        undefined,
+      ]);
+      expect((LEAK_REASONS as readonly string[]).includes(x.detail?.['reason'] as string), op).toBe(
+        true,
+      );
+      expect(x.detail?.['reason'], op).not.toBe('container');
+      expect(JSON.stringify(x.detail) + String(x.message), op).not.toContain(marker);
     }
   });
 });

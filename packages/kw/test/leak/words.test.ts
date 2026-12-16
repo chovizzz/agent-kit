@@ -140,6 +140,15 @@ describe('样本文件:fail-closed 的每条属性各有一个负例', () => {
     g.hooks.fstat = (p, _n, st) => (p === SAMPLES_PATH ? { ...st, ino: '999' } : st);
     expect(await failure(g)).toEqual(unsafe);
   });
+  it('读取期间祖先里出现 .git -> 拒:读后再按路径核一遍', async () => {
+    const fs = baseFs();
+    fs.hooks.beforeRead = (p, call) => {
+      if (p === SAMPLES_PATH && call === 0) fs.mkdirp('/home/u/.git');
+    };
+    expect(await failure(fs)).toEqual(unsafe);
+    // 对照:同一夹具不加该钩子可载入
+    expect(await failure(baseFs())).toEqual({ ok: true });
+  });
   it('读的过程中被等长改写(身份与大小不变,mtime 变)-> 拒:读完后在同一 fd 上复核', async () => {
     const fs = baseFs();
     fs.hooks.beforeRead = (p, call) => {

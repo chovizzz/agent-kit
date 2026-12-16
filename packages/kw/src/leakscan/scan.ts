@@ -8,6 +8,7 @@ import {
   absJoin,
   checkName,
   compareEntries,
+  isCanonicalPath,
   kindOf,
   metaOf,
   relJoin,
@@ -31,7 +32,7 @@ import {
   type ScanResult,
   type SurfaceManifestEntry,
 } from './types.js';
-import { LeakVocabulary, tighten } from './words.js';
+import { compiledOf, tighten, type LeakVocabulary } from './words.js';
 
 export type ScanLimits = {
   readonly files: number;
@@ -75,16 +76,6 @@ const startsWith = (h: Uint8Array, m: readonly number[]): boolean =>
 export function hasContainerMagic(head: Uint8Array): boolean {
   return startsWith(head, GZIP) || startsWith(head, ZSTD) || ZIP.some((m) => startsWith(head, m));
 }
-
-const isCanonicalRoot = (p: unknown): p is string =>
-  typeof p === 'string' &&
-  p.length > 1 &&
-  p.startsWith('/') &&
-  !p.includes('\0') &&
-  p
-    .split('/')
-    .slice(1)
-    .every((c) => c.length > 0 && c !== '.' && c !== '..');
 
 type Plan = {
   spec: ChannelSpec;
@@ -131,8 +122,26 @@ type Snapshot = {
   fs: LeakFsPort;
   loc: RunLocation;
   given: Record<string, unknown>;
-  receipts: Record<string, unknown>;
+  receipts: Partial<Record<ChannelId, CaptureReceipt>>;
 };
+
+/** 凭据的标量字段只读一次(首个 await 之前),此后校验与登记都用这份副本。 */
+function snapshotReceipts(r: unknown): Partial<Record<ChannelId, CaptureReceipt>> {
+  const out: Partial<Record<ChannelId, CaptureReceipt>> = {};
+  if (typeof r !== 'object' || r === null) return out;
+  const src = r as Record<string, unknown>;
+  for (const id of CHANNEL_IDS) {
+    const x = src[id] as Partial<CaptureReceipt> | null | undefined;
+    if (typeof x !== 'object' || x === null) continue;
+    out[id] = {
+      channel_id: x.channel_id as ChannelId,
+      root_sha256: x.root_sha256 as string,
+      closed: x.closed as true,
+      capture_id: x.capture_id as string,
+    };
+  }
+  return out;
+}
 
 async function planSurfaces(i: Snapshot): Promise<Plan[]> {
   const known: ReadonlySet<string> = new Set(CHANNEL_IDS);
@@ -148,7 +157,7 @@ async function planSurfaces(i: Snapshot): Promise<Plan[]> {
       continue;
     }
     if (v === undefined) throw leakFail('surface_missing');
-    if (!isCanonicalRoot(v)) throw leakFail('surface_unreadable');
+    if (!isCanonicalPath(v)) throw leakFail('surface_unreadable');
     const st = await lstatOrFail(i.fs, v, 'surface_missing');
     if (st.kind !== 'dir' && st.kind !== 'file') throw leakFail('unsupported_kind');
     if (spec.shape === 'tree' && st.kind !== 'dir') throw leakFail('unsupported_kind');
@@ -335,6 +344,8 @@ async function scanChannel(ctx: Ctx, p: Plan): Promise<ChannelScan> {
       try {
         if (h.identity !== identityOf(st)) throw leakFail('surface_changed');
         names = await h.readdir();
+        // 目录项数超过剩余条目额度:在排序 / 访问之前就失败(扫描侧 FsPort.readdir 不能有界,命名残余)
+        if (names.length > ctx.limits.files - ctx.entriesTotal) throw leakFail('limit');
       } finally {
         await h.close();
       }
@@ -376,22 +387,25 @@ async function run(i: ScanSurfacesInput): Promise<ScanResult> {
   // 一次性读出并校验:此后只用快照(调用方在 I/O 挂起期间改原对象不影响本次扫描的适用性判定)
   const loc = i.runLocation;
   if (loc !== 'local' && loc !== 'remote') throw leakFail('internal');
-  // 只认词源加载器签发的句柄:空词表 / 缺类词表 / 伪造对象都拿不到它
-  if (!(i.vocab instanceof LeakVocabulary)) throw leakFail('words_missing');
+  // 只认词源加载器签发的句柄:按对象身份查登记,不调用传入对象上的任何方法(空词表 / 缺类词表 / 原型伪造的对象都拿不到)
+  const words = compiledOf(i.vocab);
+  if (words === undefined) throw leakFail('words_missing');
   const limits = tighten(DEFAULT_SCAN_LIMITS, i.limits);
-  const matcher = i.vocab.matcher();
+  if (limits.hits < 1) throw leakFail('internal'); // 零上限没有定义:至少要能报出一条命中
+  const fs = i.fs;
+  const matcher = words.matcher();
   const given = i.surfaces as unknown;
   if (typeof given !== 'object' || given === null) throw leakFail('internal');
   const snap: Snapshot = {
-    fs: i.fs,
+    fs,
     loc,
     given: { ...(given as Record<string, unknown>) },
-    receipts: { ...(i.receipts ?? {}) },
+    receipts: snapshotReceipts(i.receipts),
   };
   const plans = await planSurfaces(snap);
-  const vc = i.vocab.counters();
+  const vc = words.counters();
   const ctx: Ctx = {
-    fs: i.fs,
+    fs,
     vocabMatcher: matcher,
     limits,
     counters: {
@@ -408,10 +422,12 @@ async function run(i: ScanSurfacesInput): Promise<ScanResult> {
   };
   const done = new Map<ChannelId, SurfaceManifestEntry>();
   let truncated = false;
+  const idsOf = new Map<ChannelId, Set<string>>();
   try {
     for (const p of plans) {
       const scanned = await scanChannel(ctx, p);
-      const enumerated = await enumerateIndependent(i.fs, p.base, p.rootRel, limits.files);
+      idsOf.set(p.spec.id, new Set(scanned.entries.map((e) => `${e.dev}:${e.ino}`)));
+      const enumerated = await enumerateIndependent(fs, p.base, p.rootRel, limits.files);
       // MUTATION-ANCHOR: M-LEAK-ENUM-INDEPENDENT(独立枚举与扫描遍历对账;去掉即漏掉覆盖差异)
       compareEntries(sortEntries(scanned.entries), enumerated);
       ctx.counters.files += scanned.files;
@@ -431,6 +447,15 @@ async function run(i: ScanSurfacesInput): Promise<ScanResult> {
   } catch (e) {
     if (!(e instanceof HitsFull)) throw e;
     truncated = true;
+  }
+  if (!truncated) {
+    // 别名下的重叠(如一个面的子目录被挂载 / 硬链接进另一个面):某面的根对象出现在另一个面的条目里 -> 失败
+    for (const p of plans) {
+      const rootId = identityOf(p.st);
+      for (const [other, ids] of idsOf) {
+        if (other !== p.spec.id && ids.has(rootId)) throw leakFail('surface_overlap');
+      }
+    }
   }
   const order = new Map(CHANNEL_IDS.map((c, k) => [c, k] as const));
   const hits = [...ctx.hits].sort(
