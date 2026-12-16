@@ -25,6 +25,32 @@ type Spec = Omit<RecSpec, 'n'>;
 const strip = (s: Spec): Spec =>
   Object.fromEntries(Object.entries(s).filter(([, v]) => v !== undefined)) as Spec;
 
+/**
+ * 记录与变体的构造缓存(只提速,输入与断言不变):specArb 的定义域有限(216 种规格 × 6 个序号),
+ * 变体只取决于原记录与 flip 对 2 / 3 / 5 / 7 的余数。每条记录构造要做多次摘要与一次签名,1000 轮里大量重复。
+ * 同一轮里的各条记录序号互异,所以不会出现「同一个对象在一个输入里出现两次」。
+ */
+const recMemo = new Map<string, IssuedRecord>();
+const recOf = (s: Spec, n: number): IssuedRecord => {
+  const k = JSON.stringify([s, n]);
+  let r = recMemo.get(k);
+  if (r === undefined) {
+    r = kit.rec({ ...s, n });
+    recMemo.set(k, r);
+  }
+  return r;
+};
+const varMemo = new Map<string, IssuedRecord>();
+const variantOf = (r: IssuedRecord, flip: number): IssuedRecord => {
+  const k = `${r.record_id}:${r.mac}:${flip % 2}:${flip % 3}:${flip % 5}:${flip % 7}`;
+  let v = varMemo.get(k);
+  if (v === undefined) {
+    v = variant(r, flip);
+    varMemo.set(k, v);
+  }
+  return v;
+};
+
 /** 同 record_id 的变体:重签名,改生效 / hedged / 权威 / 日期(record_id 不含这些,MAC 有效)。 */
 function variant(r: IssuedRecord, flip: number): IssuedRecord {
   const { mac: _mac, ...rest } = r;
@@ -50,8 +76,8 @@ describe('PM2b 同 record_id 不同内容:换序结果相同(P0)', () => {
         fc.array(fc.nat(60), { minLength: 6, maxLength: 6 }),
         fc.array(fc.nat(), { minLength: 12, maxLength: 12 }),
         (specs, flips, rnd) => {
-          const base = specs.map((s, n) => kit.rec({ ...strip(s), n }));
-          const vars = base.map((r, i) => variant(r, flips[i] as number));
+          const base = specs.map((s, n) => recOf(strip(s), n));
+          const vars = base.map((r, i) => variantOf(r, flips[i] as number));
           // 构造性断言:变体确实与原记录同 id 而内容不同(否则本性质空转)
           for (let i = 0; i < base.length; i++) {
             expect(vars[i]?.record_id).toBe(base[i]?.record_id);
@@ -63,8 +89,9 @@ describe('PM2b 同 record_id 不同内容:换序结果相同(P0)', () => {
             .map((x) => x.r);
           expect(shuffled).toHaveLength(all.length); // 是 all 的一个排列(不丢不重)
           expect(new Set(shuffled).size).toBe(all.length);
-          expect(kit.merge(shuffled)).toEqual(kit.merge(all));
-          expect(kit.merge([...vars, ...base])).toEqual(kit.merge(all));
+          const expected = kit.merge(all);
+          expect(kit.merge(shuffled)).toEqual(expected);
+          expect(kit.merge([...vars, ...base])).toEqual(expected);
         },
       ),
       RUNS,

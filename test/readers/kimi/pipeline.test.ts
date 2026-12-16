@@ -36,7 +36,9 @@ async function run(
     source,
     io: w.io,
     dry,
-    redactor: createRedactor({ sensitive_words: ['张三科技'] }),
+    // 注入静止时钟:脱敏器缺省 50ms 预算读真实 performance.now(),重载机器上会把「超时」误判成「不干净」而丢信号;
+    // 这里要验证的是管线的脱敏 / 排除行为,不是脱敏器的时间预算(预算行为见 test/redact 与 pipeline-redact-budget)
+    redactor: createRedactor({ sensitive_words: ['张三科技'] }, { now: () => 0 }),
     policy,
     salt: 'd'.repeat(64),
     fallbackVersion: '2.0.0',
