@@ -124,7 +124,7 @@ export function parseFakeScript(v: unknown): FakeScript {
       throw bad(`responses[${i}].match`);
     if (
       m['purpose'] !== undefined &&
-      !['extract', 'verify', 'curate'].includes(m['purpose'] as string)
+      !['extract', 'verify', 'curate', 'answer'].includes(m['purpose'] as string)
     )
       throw bad(`responses[${i}].match.purpose`);
     if (m['user_contains'] !== undefined && typeof m['user_contains'] !== 'string')

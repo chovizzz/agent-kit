@@ -57,7 +57,7 @@ import type { Provenance } from '../model/provenance.js';
 import type { Curator } from '../render/types.js';
 import { CLI_ACCOUNT, CLI_ENDPOINT } from '../util/cli-dest.js';
 import { isLoopbackHost, normalizeEndpoint, splitEndpoint } from '../util/endpoint.js';
-import { sha256Hex } from '../util/hash.js';
+import { canonicalJson, sha256Hex } from '../util/hash.js';
 import type { PipelineDeps } from '../pipeline/pipeline.js';
 import { createScanner } from '../scan/scanner.js';
 import { createSourceReader } from '../source/reader.js';
@@ -89,6 +89,30 @@ export function builtinFixtureApprovals(
     approved_by: 'builtin-fixture',
     approved_on: now.toISOString().slice(0, 10),
   }));
+}
+
+/**
+ * 评测答题(`kw eval` 的夹具 + fake 路径)的内置审批:**只**覆盖 `answer` 用途(1 天有效,已允许类别);
+ * 与 `builtinFixtureApprovals` 分开(后者不含 answer 是既有断言,S5.3 钉住);夹具 + fake 之外 -> 空。
+ */
+export function evalFixtureApprovals(
+  cfg: Pick<ValidatedConfig, 'project' | 'model' | 'egress'>,
+  now: Date,
+): Approval[] {
+  if (!isFixtureFake(cfg)) return [];
+  return [
+    {
+      id: 'builtin-fixture-answer',
+      purpose: 'answer',
+      adapter: 'fake',
+      endpoint: FIXTURE_ENDPOINT,
+      account: FIXTURE_ACCOUNT,
+      categories: [...cfg.egress.allow_categories],
+      expires_at: new Date(now.getTime() + 24 * 3600 * 1000).toISOString(),
+      approved_by: 'builtin-fixture',
+      approved_on: now.toISOString().slice(0, 10),
+    },
+  ];
 }
 
 export const destinationOf = (cfg: Pick<ValidatedConfig, 'model'>): Destination => ({
@@ -420,6 +444,53 @@ export async function approveAndConstruct(cfg: ValidatedConfig, host: CliHost): 
 }
 
 /**
+ * `kw eval` 的装配(S5.3b-3b):**只许夹具 + fake / 回放适配器**。任何会构造真传输的适配器(gateway / claude-api / claude-cli)
+ * 在读**任何**环境变量、构造**任何**工厂之前拒(`E_REFUSED{eval_adapter_not_fake}`),直到 owner 授权 S5.6——
+ * 否则非 real 的 HTTP 配置会让新命令在授权前联网。审批范围 = answer × 已允许类别;本函数不读 env、不碰 api_key_env / endpoint_env。
+ */
+export async function approveForEval(
+  cfg: ValidatedConfig,
+  host: CliHost,
+): Promise<Approved & { replayScriptSha256: string }> {
+  // MUTATION-ANCHOR: M-S53B3B-EVAL-ADAPTER-FAKE-ONLY(放行非 fake 适配器 -> 非 real 的 HTTP 配置也能驱动评测答题,在授权前联网)
+  if (cfg.model.adapter !== 'fake' || cfg.project.corpus !== 'fixture')
+    throw new KwError('E_REFUSED', { reason: 'eval_adapter_not_fake' });
+  if (cfg.storage.backend !== 'local')
+    throw new KwError('E_BACKEND_UNAVAILABLE', { backend: cfg.storage.backend });
+  const now = host.clock.now();
+  const gate = createApprovalGate({
+    approvals: [...cfg.egress.approvals, ...evalFixtureApprovals(cfg, now)],
+  });
+  const dest = destinationOf(cfg);
+  const categories = categoriesOf(cfg);
+  assertBuildApproval(gate, dest, categories, ['answer'], now);
+  const fake = cfg.model.fake;
+  if (fake === undefined) throw new KwError('E_FIXTURE_CONDITION', { reason: 'no_fake_script' });
+  const script: FakeScript = parseFakeScript(await readFixtureJson(cfg, host.fs, fake.script));
+  const make = host.adapterFactory ?? defaultFactory;
+  const dispatch = createDispatchWiring();
+  const adapter = make({
+    cfg,
+    verifier: createAuthVerifier(gate),
+    vouchers: dispatch.vouchers,
+    onBypass: dispatch.onBypass,
+    script,
+    sleep: (ms, signal) => abortableSleep(host.scheduler, ms, signal),
+  });
+  // 适配器实际消费的那份脚本(解析后)的摘要:题集锁不绑它,报告里如实记下
+  const replayScriptSha256 = sha256Hex(canonicalJson(script));
+  return {
+    gate,
+    dispatch,
+    adapter,
+    dest,
+    resolveDestination: () => dest,
+    categories,
+    replayScriptSha256,
+  };
+}
+
+/**
  * `kw eval-judge` 的构建前核对与装配:只允许真适配器(fake / claude-cli 的报告不是证据,直接拒绝);
  * 审批范围 = verify × `synthetic-judge-eval`。凭据 / 审批 / 传输安全的顺序与规则同构建(constructHttp)。
  */
@@ -590,7 +661,11 @@ export function wireModel(
   });
   a.dispatch.bind(budget, buildId);
   // 载荷快照里的协议 / 模型身份在装配时固定一次(之后改配置对象不改变已冻结载荷的记录)
-  const facts = { protocol: cfg.model.protocol ?? '', models: { ...cfg.model.models } };
+  const facts = {
+    protocol: cfg.model.protocol ?? '',
+    models: { ...cfg.model.models },
+    answer: cfg.model.answer_model ?? '',
+  };
   const model = createModelPipeline({
     budget,
     approvals: a.gate,
@@ -604,7 +679,10 @@ export function wireModel(
     ...(outboundPath !== undefined ? { outboundPath } : {}),
     ...(outboundNoEntropy !== undefined ? { outboundNoEntropy } : {}),
     ...(provenance !== undefined ? { provenance } : {}),
-    wireFacts: (p) => ({ protocol: facts.protocol, model: facts.models?.[p] ?? '' }),
+    wireFacts: (p) => ({
+      protocol: facts.protocol,
+      model: p === 'answer' ? facts.answer : (facts.models?.[p] ?? ''),
+    }),
   });
   return { budget, model };
 }

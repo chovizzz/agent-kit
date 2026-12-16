@@ -27,7 +27,8 @@ import {
   sealedSourceReaderOf,
 } from './real-build.js';
 import { runRealEstimate } from './real-estimate.js';
-import { assembleRealBuild } from './real-gate.js';
+import { cmdEvalFake, evalArgsOf, realEvalUnreachable } from './eval-run.js';
+import { assembleRealBuild, assembleRealEval } from './real-gate.js';
 import type { CliHost } from './host.js';
 import { cmdCorpusExport } from './corpus-export.js';
 import { cmdEvalJudge } from './eval-judge.js';
@@ -221,7 +222,29 @@ export async function runCli(argv: readonly string[], host: CliHost): Promise<nu
       case 'corpus-export':
         await cmdCorpusExport(host, c, (f) => emit(host, p.json, f));
         return 0;
-      case 'eval':
+      case 'eval': {
+        // 旗标先校验(缺 -> E_REFUSED,不读配置、不碰 env);`--config` 必须显式给(不回退 KW_CONFIG)
+        const a = evalArgsOf(c, p.config);
+        const { cfg, configPath } = await readConfig(host, p.config);
+        // 真语料:同真 build 的完整闸,恒停 port_not_wired;非 real:只许夹具 + fake / 回放适配器
+        if (cfg.project.corpus === 'real')
+          return await assembleRealEval(
+            host,
+            cfg,
+            configPath,
+            {
+              paths: {
+                lock: a.evalLock,
+                lockDigest: a.evalLockSha256,
+                questions: a.questions,
+                controlScript: a.controlScript,
+              },
+              evalMaxTokens: a.evalMaxTokens,
+            },
+            realEvalUnreachable,
+          );
+        return await cmdEvalFake(host, cfg, a, (f) => emit(host, p.json, f));
+      }
       case 'export':
         throw new KwError('E_REFUSED', { reason: 'not_implemented_in_block_1', command: c.cmd });
     }
