@@ -11,7 +11,9 @@
  *   - {@link rawPhaseRefs}:`RSI_AUTO_PHASE` 标识符 / 相位环境变量名字符串在 `src/` 里的全部出现位置。
  * 局限(如实):名字与类型启发式、调用点文本登记;不跟踪别名之后的数据流,也不证明登记文本之外的内部透传没被改源——
  * 后者由各消费方的单测与 `rawPhaseRefs` 的「`src/` 里只有定义处读裸常量」共同兜底。
- * 静态字面量计算属性名(`['phase']`、`deps['phase']`)与标识符 / 点号写法同一规则;纯类型位置(`import type * as h`、`typeof h`、`h.T`)不算运行时引用。
+ * 静态字面量计算属性名(`['phase']`、`deps['phase']`)与标识符 / 点号写法同一规则:声明、缺省值审计、调用点摘要、供值封闭共用同一个
+ * 静态属性读取规范化({@link staticRead} / {@link render}),不各抄一份;缺省取值封闭在 AST 上校验整条 `??` 链 / 整个初始化器的形状;
+ * 说明符不是字面量的动态导入(来源不可知)按「携带入口」同一规则 fail-closed。纯类型位置(`import type * as h`、`typeof h`、`h.T`)不算运行时引用。
  * 保证范围与已知不覆盖的写法(运行时数据流算出的键等)以 docs/contracts.md W0-44 第 13 条为准:本审计是纵深防御,运行时闸兜底。
  */
 import ts from 'typescript';
@@ -69,6 +71,13 @@ function ownerOf(node: ts.Node): string {
     if (ts.isVariableDeclaration(p) && ts.isIdentifier(p.name)) return p.name.text;
   }
   return '<top>';
+}
+
+/** 越过括号的外层节点(用来判断函数表达式是否被立即调用) */
+function unparenUp(n: ts.Node): ts.Node {
+  let x = n;
+  while (ts.isParenthesizedExpression(x.parent)) x = x.parent;
+  return x;
 }
 
 function visitAll(sf: ts.SourceFile, fn: (n: ts.Node) => void): void {
@@ -160,6 +169,78 @@ function unparen(e: ts.Expression): ts.Expression {
   }
 }
 
+/** 只去掉括号(不去 `as` / `!`):渲染要保留这些包裹的原文 */
+function stripParens(e: ts.Expression): ts.Expression {
+  let x = e;
+  while (ts.isParenthesizedExpression(x)) x = x.expression;
+  return x;
+}
+
+/**
+ * 静态属性读取的规范化(缺省值审计、调用点摘要、供值封闭三处共用同一个函数,不各抄一份):
+ * `x.phase` / `x?.phase` / `x['phase']` / ``x[`phase`]`` / `(x).phase` → `{ obj, key }`;非字面量计算键与其它形状 = `undefined`。
+ */
+function staticRead(
+  e: ts.Expression,
+): { obj: ts.Expression; key: string; optional: boolean } | undefined {
+  const x = unparen(e);
+  if (ts.isPropertyAccessExpression(x)) {
+    return { obj: x.expression, key: x.name.text, optional: x.questionDotToken !== undefined };
+  }
+  if (ts.isElementAccessExpression(x)) {
+    const key = literalText(x.argumentExpression);
+    return key === undefined
+      ? undefined
+      : { obj: x.expression, key, optional: x.questionDotToken !== undefined };
+  }
+  return undefined;
+}
+
+const IDENT_KEY = /^[A-Za-z_$][\w$]*$/;
+const isLogical = (e: ts.Node): e is ts.BinaryExpression =>
+  ts.isBinaryExpression(e) &&
+  (e.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken ||
+    e.operatorToken.kind === ts.SyntaxKind.BarBarToken);
+
+/**
+ * 表达式的规范化原文(登记键、调用点摘要的取值表达式都用它):字符串 / 无替换模板字面量键的读取写成点号形式,
+ * 多余括号去掉,同运算符的 `??` / `||` 链拍平;认不出的形状保留空白规整后的原文(`as` / `!` / 调用 / 展开等不改写)。
+ * 不等价的写法不会被映射成同一个文本(`||` 与 `??` 混用时保留括号)。
+ */
+function render(
+  e: ts.Expression,
+  sf: ts.SourceFile,
+  ctx: ts.SyntaxKind | 'root' | 'none' = 'root',
+): string {
+  if (ts.isParenthesizedExpression(e)) {
+    const inner = e.expression;
+    if (
+      ts.isIdentifier(inner) ||
+      ts.isPropertyAccessExpression(inner) ||
+      ts.isElementAccessExpression(inner)
+    ) {
+      return render(inner, sf, ctx);
+    }
+    if (isLogical(inner)) {
+      return ctx === 'root' || ctx === inner.operatorToken.kind
+        ? render(inner, sf, ctx)
+        : `(${render(inner, sf, 'root')})`;
+    }
+    return squash(e.getText(sf));
+  }
+  if (isLogical(e)) {
+    const k = e.operatorToken.kind;
+    return `${render(e.left, sf, k)} ${e.operatorToken.getText(sf)} ${render(e.right, sf, k)}`;
+  }
+  if (ts.isPropertyAccessExpression(e) || ts.isElementAccessExpression(e)) {
+    const r = staticRead(e);
+    if (r !== undefined && IDENT_KEY.test(r.key)) {
+      return `${render(r.obj, sf, 'none')}${r.optional ? '?.' : '.'}${r.key}`;
+    }
+  }
+  return squash(e.getText(sf));
+}
+
 /**
  * 对象字面量实参的摘要:只列名字匹配的属性(带初始化器原文),并标出展开 / 计算键 / 简写 / 方法,其余属性不进键。
  * 惯用的条件展开 `...(c ? { k: v } : {})` 不当作不透明展开,而是递归摘要其中的对象字面量(里面若有名字匹配的属性照样列出);
@@ -194,7 +275,7 @@ function objectParts(o: ts.ObjectLiteralExpression, sf: ts.SourceFile): string[]
       } else if (nm !== undefined && (SEAM_NAME.test(nm) || nm === '__proto__')) {
         // 静态字面量计算键(`['phase']: x`)与 `phase: x` 同一口径;`__proto__: x` 在对象字面量里设置原型:
         // `deps.phase` 的读取会读到继承值,所以同样摘要出来(供值封闭规则会拒绝它)
-        parts.push(`${nm}: ${squash(p.initializer.getText(sf))}`);
+        parts.push(`${nm}: ${render(p.initializer, sf)}`);
       }
     } else if (ts.isMethodDeclaration(p) || ts.isGetAccessor(p) || ts.isSetAccessor(p)) {
       const nm = propName(p.name);
@@ -263,6 +344,9 @@ function hasRestBinding(name: ts.BindingName): boolean {
     ts.isObjectBindingPattern(name) && name.elements.some((e) => e.dotDotDotToken !== undefined)
   );
 }
+
+/** Promise 的转手方法:回调拿到(或返回的新 Promise 仍携带)整个命名空间 */
+const PROMISE_CARRIERS: ReadonlySet<string> = new Set(['then', 'catch', 'finally']);
 
 /** 导出名里的通配记号:该模块经 `export *` / 命名空间 / 剩余解构带出了无法逐名列出的其余导出 */
 const ANY = '*';
@@ -542,6 +626,53 @@ export function entryUses(sources: Sources, entries: readonly string[]): EntryUs
         }
       }
     });
+    // 「来源不可知的动态导入」的传染:初始化器里(不跨函数边界,立即调用的函数除外)含说明符非字面量的 `import(spec)`,
+    // 或引用了已被传染的局部变量(`const p = import(spec).then(cb); export { p }`),该局部就是「来源不可知值」,导出它 = 第一跳逸出
+    const varInits: { name: string; init: ts.Expression }[] = [];
+    visitAll(sf, (n) => {
+      if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.initializer !== undefined) {
+        varInits.push({ name: n.name.text, init: n.initializer });
+      }
+    });
+    const taintLocals = new Set<string>();
+    const taints = (root: ts.Node): boolean => {
+      const walk = (x: ts.Node): boolean => {
+        if (
+          ts.isCallExpression(x) &&
+          x.expression.kind === ts.SyntaxKind.ImportKeyword &&
+          specOf(x) === undefined
+        ) {
+          return true;
+        }
+        if (ts.isIdentifier(x) && taintLocals.has(x.text)) {
+          const q = x.parent;
+          const isName =
+            (ts.isPropertyAccessExpression(q) && q.name === x) ||
+            (ts.isPropertyAssignment(q) && q.name === x);
+          if (!isName) return true;
+        }
+        if (
+          (ts.isArrowFunction(x) || ts.isFunctionExpression(x)) &&
+          !(
+            ts.isCallExpression(unparenUp(x).parent) &&
+            (unparenUp(x).parent as ts.CallExpression).expression === unparenUp(x)
+          )
+        ) {
+          return false;
+        }
+        return ts.forEachChild(x, (c) => (walk(c) ? true : undefined)) === true;
+      };
+      return walk(root);
+    };
+    for (let changed = true; changed;) {
+      changed = false;
+      for (const { name, init } of varInits) {
+        if (!taintLocals.has(name) && taints(init)) {
+          taintLocals.add(name);
+          changed = true;
+        }
+      }
+    }
     visitAll(sf, (n) => {
       if (
         ts.isExportDeclaration(n) &&
@@ -619,6 +750,12 @@ export function entryUses(sources: Sources, entries: readonly string[]): EntryUs
           escapes.push(`${rel}#namespace:exported-unknown`);
           return;
         }
+        // 导出的初始化器里含来源不可知的动态导入(`export const b = import(spec)['then'](cb)` / `.then` / 模板键 / 包进别的调用),
+        // 或引用了被传染的局部:同一规则,第一跳报,不依赖下游能否识别来源或回调的数据流
+        if (isExportedStatement(n) && taints(n.initializer)) {
+          escapes.push(`${rel}#namespace:exported-unknown`);
+          return;
+        }
         if (have !== undefined && isExportedStatement(n) && explicitHoldsEntries(n.name, have)) {
           escapes.push(`${rel}#namespace:export-destructure`);
           return;
@@ -638,8 +775,8 @@ export function entryUses(sources: Sources, entries: readonly string[]): EntryUs
       if (
         ts.isCallExpression(n) &&
         n.expression.kind === ts.SyntaxKind.ImportKeyword &&
-        specOf(n) !== undefined &&
-        entryModules.has(moduleBase(specOf(n) ?? ''))
+        // 说明符不是字面量:来源不可知,按「携带入口」同一规则(fail-closed)
+        (specOf(n) === undefined || entryModules.has(moduleBase(specOf(n) ?? '')))
       ) {
         let node: ts.Node = n;
         while (
@@ -653,33 +790,44 @@ export function entryUses(sources: Sources, entries: readonly string[]): EntryUs
           (ts.isVariableDeclaration(q) &&
             q.initializer === node &&
             !hasComputedBindingKey(q.name)) ||
-          // `['then']` / `[`then`]` 与 `.then` 同一规则:回调会拿到整个命名空间(可经剩余解构带出入口)
+          // `['then']` / `[`then`]` 与 `.then` 同一规则:回调会拿到整个命名空间(可经剩余解构带出入口);
+          // `.catch` / `.finally` 返回的新 Promise 仍解析为该命名空间,接着再 `.then` 同样拿到,所以一并按逸出处理
           (ts.isElementAccessExpression(q) &&
             q.expression === node &&
-            literalText(q.argumentExpression) !== 'then') ||
-          (ts.isPropertyAccessExpression(q) && q.expression === node && q.name.text !== 'then');
+            !PROMISE_CARRIERS.has(literalText(q.argumentExpression) ?? '')) ||
+          (ts.isPropertyAccessExpression(q) &&
+            q.expression === node &&
+            !PROMISE_CARRIERS.has(q.name.text));
         if (!ok) {
           escapes.push(`${rel}#namespace:inline-import-escape`);
           return;
         }
       }
-      // 先存进局部再导出(`const ns = await import(spec); export { ns }` / `export default ns`):同一规则
+      // 先存进局部再导出(`const ns = await import(spec); export { ns }` / `export default ns`),或直接默认导出含不可知导入的表达式
+      // (`export default await import(spec)` / `export default import(spec).then(cb)`):同一规则
       if (
         (ts.isExportSpecifier(n) &&
           !n.isTypeOnly &&
           !n.parent.parent.isTypeOnly &&
           n.parent.parent.moduleSpecifier === undefined &&
-          unknownNs.has((n.propertyName ?? n.name).text)) ||
-        (ts.isExportAssignment(n) &&
-          ts.isIdentifier(unparen(n.expression)) &&
-          unknownNs.has((unparen(n.expression) as ts.Identifier).text)) ||
-        // `export default await import(spec)`:直接默认导出来源不可知的动态导入
-        (ts.isExportAssignment(n) &&
-          isDynamicImport(n.expression) &&
-          specOf(n.expression) === undefined)
+          taintLocals.has((n.propertyName ?? n.name).text)) ||
+        (ts.isExportAssignment(n) && taints(n.expression))
       ) {
         escapes.push(`${rel}#namespace:exported-unknown`);
         return;
+      }
+      // 来源不可知的 Promise 经 `.then` / `['then']` 转手:回调拿到整个命名空间(与来源可知时同一规则)
+      if (ts.isIdentifier(n) && promiseNs.has(n.text) && unknownNs.has(n.text)) {
+        const p = n.parent;
+        if (
+          (ts.isPropertyAccessExpression(p) && p.expression === n && p.name.text === 'then') ||
+          (ts.isElementAccessExpression(p) &&
+            p.expression === n &&
+            literalText(p.argumentExpression) === 'then')
+        ) {
+          escapes.push(`${rel}#namespace:promise-then:${n.text}`);
+          return;
+        }
       }
       if (ts.isIdentifier(n) && entryNs.has(n.text)) {
         const p = n.parent;
@@ -763,7 +911,7 @@ export function entryUses(sources: Sources, entries: readonly string[]): EntryUs
       if (ts.isCallExpression(call) && call.expression === callee) {
         const args = call.arguments.map((a) => {
           const u = unparen(a);
-          return ts.isObjectLiteralExpression(u) ? summarizeObject(u, sf) : squash(a.getText(sf));
+          return ts.isObjectLiteralExpression(u) ? summarizeObject(u, sf) : render(a, sf);
         });
         sites.push({ key: `${rel}#${name}(${args.join(', ')})`, fn: name, args });
         return;
@@ -777,63 +925,161 @@ export function entryUses(sources: Sources, entries: readonly string[]): EntryUs
   };
 }
 
-/**
- * 缺省取值表达式:`<x>.phase ?? <缺省>` / `<x>.wired ?? <缺省>`(左侧名字匹配的属性读取加空值合并 / 或)与缝声明上的参数缺省值。
- * 键 = `文件#表达式原文` / `文件#外层声明.名字=缺省原文`。{@link defaultViolations} 要求缺省取值只能是 `BUILT_PHASE`、
- * `RSI_PRODUCTION_WIRED_CAPS`(或 `null` / `{}`),所以把 `d.phase ?? BUILT_PHASE` 改成 `d.phase ?? 1` 会同时让登记表与封闭规则变红。
- */
-export function defaultExprs(sources: Sources): string[] {
-  const out: string[] = [];
-  for (const [rel, text] of sources) {
-    const sf = parse(rel, text);
-    visitAll(sf, (n) => {
-      if (
-        ts.isBinaryExpression(n) &&
-        (n.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken ||
-          n.operatorToken.kind === ts.SyntaxKind.BarBarToken)
-      ) {
-        const left = unparen(n.left);
-        if (ts.isPropertyAccessExpression(left) && SEAM_NAME.test(left.name.text)) {
-          out.push(`${rel}#${squash(n.getText(sf))}`);
-        } else if (ts.isElementAccessExpression(left)) {
-          // 静态字面量键的取值(`deps['phase'] ?? x`)与点号访问同一规则:键规整成点号形式登记
-          const k = literalText(left.argumentExpression);
-          if (k !== undefined && SEAM_NAME.test(k)) {
-            const op = n.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken ? '??' : '||';
-            out.push(
-              `${rel}#${squash(left.expression.getText(sf))}.${k} ${op} ${squash(n.right.getText(sf))}`,
-            );
-          }
-        }
-      } else if (
-        (ts.isParameter(n) || ts.isPropertyDeclaration(n)) &&
-        n.initializer !== undefined &&
-        SEAM_NAME.test(propName(n.name) ?? '')
-      ) {
-        const typeText = n.type?.getText(sf);
-        if (typeText === undefined || CARRIER_TYPE.test(typeText)) {
-          out.push(`${rel}#${ownerOf(n)}.${propName(n.name)}=${squash(n.initializer.getText(sf))}`);
-        }
-      }
-    });
-  }
-  return out.sort();
-}
-
-const CLOSED_DEFAULT =
-  /(?:\?\? |= )(?:BUILT_PHASE|RSI_PRODUCTION_WIRED_CAPS|null|\{\})$|^[^=?]*=(?:BUILT_PHASE|RSI_PRODUCTION_WIRED_CAPS)$/;
-
-/** 缺省取值封闭:只许 BUILT_PHASE / RSI_PRODUCTION_WIRED_CAPS / null;其余(字面量、别的常量、调用)一律违规 */
-export function defaultViolations(keys: readonly string[]): string[] {
-  return keys.filter((k) => !CLOSED_DEFAULT.test(k));
-}
-
 /** 缺省取值常量 → 唯一权威的契约模块(模块名,无扩展名) */
 const CANONICAL_MODULE: Readonly<Record<string, string>> = {
   BUILT_PHASE: 'rsi',
   RSI_PRODUCTION_WIRED_CAPS: 'rsi-phase-caps',
 };
 const DEFAULT_CONSTS = Object.keys(CANONICAL_MODULE);
+
+/**
+ * 缺省取值的两类位置(登记表与封闭规则共用同一次遍历,封闭规则不是对登记键文本的正则):
+ *   - `??` / `||` 链:拍平后任一操作数是缝读取(名字匹配 /phase|wired/i 的属性读取,字面量计算键同口径)或缺省常量
+ *     (`BUILT_PHASE` / `RSI_PRODUCTION_WIRED_CAPS`)就登记,键 = `文件#规范化原文`;`??=` / `||=` / `&&=` 的左侧是缝读取同样登记;
+ *   - 缝声明的缺省值(参数、类属性、解构元素):键 = `文件#外层声明.名字=缺省原文`。
+ * 封闭 = 在 AST 上核对整条链 / 整个初始化器的形状(见 {@link defaultViolations}),所以 `override ?? BUILT_PHASE`、
+ * `a ?? b ?? BUILT_PHASE`、`cond ? 9 : d.phase ?? BUILT_PHASE`、`d.phase ?? 1 ?? BUILT_PHASE` 都不能靠末尾那个合法常量混过去。
+ */
+interface DefaultSite {
+  key: string;
+  ok: boolean;
+}
+
+const isConstDefault = (e: ts.Expression): boolean =>
+  ts.isIdentifier(e) && DEFAULT_CONSTS.includes(e.text);
+const isSeamRead = (e: ts.Expression): boolean => {
+  const r = staticRead(e);
+  return r !== undefined && SEAM_NAME.test(r.key);
+};
+/** 允许的缺省右操作数:权威常量、`null`、`{}` */
+const isClosedRhs = (e: ts.Expression): boolean => {
+  const x = unparen(e);
+  return (
+    isConstDefault(x) ||
+    x.kind === ts.SyntaxKind.NullKeyword ||
+    (ts.isObjectLiteralExpression(x) && x.properties.length === 0)
+  );
+};
+
+/** 把 `??` / `||` 链(含括号包裹的子链)拍平成操作数与运算符 */
+function flattenLogical(e: ts.Expression, ops: ts.SyntaxKind[] = []): ts.Expression[] {
+  const x = stripParens(e);
+  if (!isLogical(x)) return [x];
+  const left = flattenLogical(x.left, ops);
+  ops.push(x.operatorToken.kind);
+  return [...left, ...flattenLogical(x.right, ops)];
+}
+
+const chainTriggered = (operands: readonly ts.Expression[]): boolean =>
+  operands.some((o) => isConstDefault(unparen(o)) || isSeamRead(o));
+
+/** 链的取值位置不得再被选择 / 运算(`cond ? 9 : chain`、`chain + 1`、`-chain`、`cond && chain`):结果不再只来自缺省链 */
+function badChainContext(root: ts.Node): ts.SyntaxKind | undefined {
+  let c: ts.Node = root;
+  while (ts.isParenthesizedExpression(c.parent)) c = c.parent;
+  const par = c.parent;
+  if (ts.isConditionalExpression(par) && par.condition !== c) return par.kind;
+  if (ts.isPrefixUnaryExpression(par) || ts.isPostfixUnaryExpression(par)) return par.kind;
+  if (ts.isBinaryExpression(par)) {
+    const k = par.operatorToken.kind;
+    const assign = k >= ts.SyntaxKind.FirstAssignment && k <= ts.SyntaxKind.LastAssignment;
+    const compare =
+      k === ts.SyntaxKind.EqualsEqualsToken ||
+      k === ts.SyntaxKind.EqualsEqualsEqualsToken ||
+      k === ts.SyntaxKind.ExclamationEqualsToken ||
+      k === ts.SyntaxKind.ExclamationEqualsEqualsToken ||
+      k === ts.SyntaxKind.LessThanToken ||
+      k === ts.SyntaxKind.LessThanEqualsToken ||
+      k === ts.SyntaxKind.GreaterThanToken ||
+      k === ts.SyntaxKind.GreaterThanEqualsToken;
+    if (!assign && !compare) return par.kind;
+  }
+  return undefined;
+}
+
+function collectDefaults(sources: Sources): DefaultSite[] {
+  const out: DefaultSite[] = [];
+  for (const [rel, text] of sources) {
+    const sf = parse(rel, text);
+    visitAll(sf, (n) => {
+      if (isLogical(n)) {
+        // 只在链的根上判一次(父节点——越过括号——不再是 `??` / `||`)
+        let p: ts.Node = n.parent;
+        while (ts.isParenthesizedExpression(p)) p = p.parent;
+        if (isLogical(p)) return;
+        const ops: ts.SyntaxKind[] = [];
+        const operands = flattenLogical(n, ops);
+        if (!chainTriggered(operands)) return;
+        const shape =
+          operands.length === 2 &&
+          ops.every((k) => k === ts.SyntaxKind.QuestionQuestionToken) &&
+          isSeamRead(operands[0] as ts.Expression) &&
+          isClosedRhs(operands[1] as ts.Expression);
+        const bad = shape ? badChainContext(n) : undefined;
+        const key = `${rel}#${render(n, sf)}`;
+        out.push({
+          key: bad === undefined ? key : `${key} [上下文:${ts.SyntaxKind[bad]}]`,
+          ok: shape && bad === undefined,
+        });
+      } else if (
+        ts.isBinaryExpression(n) &&
+        (n.operatorToken.kind === ts.SyntaxKind.QuestionQuestionEqualsToken ||
+          n.operatorToken.kind === ts.SyntaxKind.BarBarEqualsToken ||
+          n.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandEqualsToken) &&
+        isSeamRead(n.left)
+      ) {
+        out.push({
+          key: `${rel}#${squash(n.getText(sf))}`,
+          ok:
+            n.operatorToken.kind === ts.SyntaxKind.QuestionQuestionEqualsToken &&
+            isClosedRhs(n.right),
+        });
+      } else if (
+        (ts.isParameter(n) || ts.isPropertyDeclaration(n) || ts.isBindingElement(n)) &&
+        n.initializer !== undefined
+      ) {
+        const name = ts.isBindingElement(n)
+          ? [propName(n.propertyName), propName(n.name)].find(
+              (x) => x !== undefined && SEAM_NAME.test(x),
+            )
+          : SEAM_NAME.test(propName(n.name) ?? '')
+            ? propName(n.name)
+            : undefined;
+        if (name === undefined) return;
+        if (!ts.isBindingElement(n)) {
+          const typeText = n.type?.getText(sf);
+          if (typeText !== undefined && !CARRIER_TYPE.test(typeText)) return;
+        }
+        const init = stripParens(n.initializer);
+        // 链形的初始化器由上面的链检查判形状;只在它没有被登记(没有缝读取 / 常量操作数)时由这里判违规
+        const ok = isLogical(init) ? chainTriggered(flattenLogical(init)) : isConstDefault(init);
+        out.push({ key: `${rel}#${ownerOf(n)}.${name}=${render(n.initializer, sf)}`, ok });
+      }
+    });
+  }
+  return out;
+}
+
+/** 登记用的缺省取值键(排序) */
+export function defaultExprs(sources: Sources): string[] {
+  return collectDefaults(sources)
+    .map((d) => d.key)
+    .sort();
+}
+
+/**
+ * 缺省取值封闭:在 AST 上校验整条链 / 整个初始化器。合法形状只有一种:
+ *   `<缝读取> ?? <BUILT_PHASE | RSI_PRODUCTION_WIRED_CAPS | null | {}>`(恰两个操作数、运算符只有 `??`,左边是缝读取),
+ * 且这条链本身不被条件表达式 / 算术 / 一元运算再选择或改写;缝声明(参数 / 类属性 / 解构元素)的缺省值只能是权威常量标识符,
+ * 或上面那种链。`||`、多于两个操作数、左边不是缝读取(`override ?? BUILT_PHASE`)、右边是字面量 / 别的常量 / 调用,
+ * 以及 `??=` 以外的复合赋值,一律违规。返回违规键(与 {@link defaultExprs} 同一套键,链违规可带 `[上下文:…]` 后缀)。
+ */
+export function defaultViolations(sources: Sources): string[] {
+  return collectDefaults(sources)
+    .filter((d) => !d.ok)
+    .map((d) => d.key)
+    .sort();
+}
 
 /** 把相对说明符按所在文件目录解析成 `src/...ts` 形式的仓库路径(不碰文件系统);非相对说明符返回原文 */
 function resolveSpec(fromRel: string, spec: string): string {

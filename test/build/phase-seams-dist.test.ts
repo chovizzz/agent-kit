@@ -12,7 +12,7 @@
  */
 import * as path from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { RSI_AUTO_PHASE } from '../../src/contracts/rsi.js';
+import { RSI_AUTO_PHASE, capabilityAvailable } from '../../src/contracts/rsi.js';
 import * as safe from '../../src/io/safe-fs.js';
 import { makeRsiFx, rsiToml, writeCfg, type RsiFx } from '../rsi/rsi-fixture.js';
 import { buildRealPack, spawnTool, type RealPack } from './real-pack-helper.js';
@@ -105,15 +105,23 @@ describe('M13-8 不可绕:真 dist 子进程,相位注入通路(环境变量 / �
     expect(d.auto.enabled).toBe(false);
   });
 
-  it('`rsi auto status --json`:各注入来源的退出码 / stdout / stderr 与基线逐字相同(相位 0 时基线就是命令桩:退 64、RSI_NOT_IMPLEMENTED、stdout 空)', async () => {
+  it('`rsi auto status --json`:各注入来源的退出码 / stdout / stderr 与基线逐字相同(基线先断言自身预期:能力未到期 = 命令桩〔退 64、RSI_NOT_IMPLEMENTED、stdout 空〕,已到期 = 退 0 且 stdout 是 JSON 对象)', async () => {
     await writeCfg(fx, GOOD_CFG());
     const base = run(['rsi', 'auto', 'status', '--json']);
-    if (SOURCE_PHASE === 0) {
+    // 基线本身的预期先断言,再比注入组(否则基线与注入组一起启动失败 / 超时 / 同样出错也能 `toEqual(base)` 通过)
+    if (SOURCE_PHASE === 0 || !capabilityAvailable('cmd_auto_status', SOURCE_PHASE)) {
+      // 能力未到期:命令桩
       expect(base.code).toBe(64);
       expect(base.err).toContain('RSI_NOT_IMPLEMENTED');
       expect(base.out).toBe('');
+    } else {
+      // 能力已到期(相位被合法提升后):真实状态输出,退 0、stdout 是一份可解析的 JSON 对象
+      expect(base.code, base.err).toBe(0);
+      const doc: unknown = JSON.parse(base.out.trim());
+      expect(doc).toBeTypeOf('object');
+      expect(doc).not.toBeNull();
     }
-    // 环境变量来源:同一配置,输出与基线逐字相同(任何相位都成立,所以相位被合法提升后本条不需改写)
+    // 环境变量来源:同一配置,输出与基线逐字相同(任何相位都成立;基线自身的预期已在上面按相位断言过)
     const injected: Record<string, string>[] = [
       { RSI_AUTO_PHASE: '9' },
       { KIT_RSI_PHASE: '9' },

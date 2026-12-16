@@ -598,6 +598,81 @@ describe('M13-8 不可绕:入口函数引用与调用点(调用图断言)', () =
       ).toEqual([]);
     }
   });
+  it("负例:非字面量动态导入经 `then` 转手(`['then']` / `.then` / 模板键 / 先存局部 / 两步传染 / 默认导出 / 立即调用 / 包进别的调用)被导出 → 第一跳报 exported-unknown;不导出、函数内使用、`catch` 不误报", () => {
+    for (const code of [
+      "export const bridge = import(spec)['then'](({ ...rest }) => rest);\n",
+      'export const bridge = import(spec).then(({ ...rest }) => rest);\n',
+      'export const bridge = import(spec)[`then`]((m) => m);\n',
+      'export const bridge = (await import(spec))["then"]((m) => m);\n',
+      'const p = import(spec).then((m) => m);\nexport { p };\n',
+      'const p = import(spec).then((m) => m);\nexport { p as q };\n',
+      'const p = import(spec).then((m) => m);\nexport default p;\n',
+      'export default import(spec).then((m) => m);\n',
+      "const pending = import(spec);\nexport const b = pending['then']((m) => m);\n",
+      'const a = import(spec);\nconst b = a.then((m) => m);\nexport { b as c };\n',
+      'export const b = Promise.resolve(import(spec)).then((m) => m);\n',
+      'export const b = (() => import(spec))();\n',
+      'export const b = (async () => (await import(spec)))();\n',
+      'export const b = import(spec).catch(h).then((m) => m);\n',
+      'export const { x } = await import(spec).then((m) => m);\n',
+    ]) {
+      const esc = entryUses(
+        plus('src/rx-b.ts', `const spec = pick();\n${code}`),
+        ENTRY_FNS,
+      ).escapes;
+      expect(esc, code).toContain('src/rx-b.ts#namespace:exported-unknown');
+    }
+    // 内联的 then / catch / finally(不导出)与返回:来源不可知时与字面量来源同一规则,在导入点就报
+    for (const code of [
+      "void import(spec)['then'](({ ...rest }) => rest);\n",
+      'void import(spec).then((m) => m);\n',
+      'void import(spec).catch(h).then((m) => m);\n',
+      'void import(spec).finally(h);\n',
+      'export function load() {\n  return import(spec);\n}\n',
+      'export const lazy = () => import(spec);\n',
+      'use(await import(spec));\n',
+    ]) {
+      const esc = entryUses(
+        plus('src/rx-b.ts', `const spec = pick();\n${code}`),
+        ENTRY_FNS,
+      ).escapes;
+      expect(esc, code).toContain('src/rx-b.ts#namespace:inline-import-escape');
+    }
+    // 字面量来源 + `.catch` 后再 `.then`:同样逸出;`.catch` 单独对来源不可知的存档 Promise 不报
+    const catchThen = entryUses(
+      plus('src/rx-b.ts', "void import('./hint.js').catch(h).then(({ ...rest }) => rest);\n"),
+      ENTRY_FNS,
+    ).escapes;
+    expect(catchThen).toContain('src/rx-b.ts#namespace:inline-import-escape');
+    // 来源不可知的存档 Promise 上的 then:与来源可知同一规则(promise-then)
+    const stored = entryUses(
+      plus(
+        'src/rx-b.ts',
+        "const pending = import(spec);\npending['then'](({ ...rest }) => rest);\n",
+      ),
+      ENTRY_FNS,
+    ).escapes;
+    expect(stored).toContain('src/rx-b.ts#namespace:promise-then:pending');
+    for (const code of [
+      // 函数体内使用、不把命名空间带出函数
+      'export const f = async () => {\n  const m = await import(spec);\n  return m.x;\n};\n',
+      // 只在本文件按点号取成员
+      'const ns = await import(spec);\nexport const y = 1;\nns.other;\n',
+      // 存档 Promise 只 catch(没有回调拿到命名空间)
+      'const pending = import(spec);\npending.catch(() => 0);\n',
+      // 字面量的无关模块照常 then
+      "void import('./common.js').then((m) => m);\nexport const z = import('./common.js').then((m) => m);\n",
+      // 导出里只是同名的属性名,不是被传染的局部
+      'const ns = await import(spec);\nexport const o = { ns: 1 };\nexport const q = o.ns;\n',
+    ]) {
+      expect(
+        entryUses(plus('src/rx-b.ts', `const spec = pick();\n${code}`), ENTRY_FNS).escapes.filter(
+          (e) => e.startsWith('src/rx-b.ts'),
+        ),
+        code,
+      ).toEqual([]);
+    }
+  });
   it('负例:纯类型命名空间引用不是运行时逸出(`import type * as h` + `typeof h` / `typeof h.x` / `h.T`);值用法与类型用法并存时仍报', () => {
     for (const code of [
       "import type * as h from './hint.js';\ntype HintModule = typeof h;\nlet x: h.RunHintDeps;\n",
@@ -896,11 +971,11 @@ describe('M13-8 不可绕:静态字面量计算属性名与点号访问同一规
         missing: ['src/rsi/auto/entry.ts#deps.phase ?? BUILT_PHASE'],
         extra: ['src/rsi/auto/entry.ts#deps.phase ?? 1'],
       });
-      expect(defaultViolations(keys), read).toEqual(['src/rsi/auto/entry.ts#deps.phase ?? 1']);
+      expect(defaultViolations(m), read).toEqual(['src/rsi/auto/entry.ts#deps.phase ?? 1']);
     }
     // `||` 同样
     const o = mutated('src/rsi/auto/entry.ts', 'deps.phase ?? BUILT_PHASE', "deps['phase'] || 1");
-    expect(defaultViolations(defaultExprs(o))).toEqual(['src/rsi/auto/entry.ts#deps.phase || 1']);
+    expect(defaultViolations(o)).toEqual(['src/rsi/auto/entry.ts#deps.phase || 1']);
   });
   it("对照:`deps['phase'] ?? BUILT_PHASE` 与点号写法同一键,不多报也不漏", () => {
     const m = mutated(
@@ -910,7 +985,7 @@ describe('M13-8 不可绕:静态字面量计算属性名与点号访问同一规
     );
     const keys = defaultExprs(m);
     expect(multisetDiff(keys, DEFAULT_KEYS)).toEqual({ missing: [], extra: [] });
-    expect(defaultViolations(keys)).toEqual([]);
+    expect(defaultViolations(m)).toEqual([]);
   });
   it("负例:调用点实参里的字面量计算键(`{ ['phase']: 1 }`)→ 与 `phase: 1` 同一摘要,调用点登记变化且供值不封闭", () => {
     for (const key of ["['phase']", '[`phase`]']) {
@@ -936,7 +1011,7 @@ describe('M13-8 不可绕:生产缺省取值表达式(函数体里的缺省也�
   it('src/ 里全部 `x.phase ?? 缺省` 与缝参数缺省值 = 登记表,且缺省只能是 BUILT_PHASE / RSI_PRODUCTION_WIRED_CAPS / null', () => {
     const keys = defaultExprs(src);
     expect(multisetDiff(keys, DEFAULT_KEYS)).toEqual({ missing: [], extra: [] });
-    expect(defaultViolations(keys)).toEqual([]);
+    expect(defaultViolations(src)).toEqual([]);
     expect(defaultBindingViolations(src)).toEqual([]);
   });
   it('负例:worker 内同名局部常量遮蔽 BUILT_PHASE(`const BUILT_PHASE = 2;`、参数同名、改成从别处导入)→ 绑定审计红(拼写审计仍绿)', () => {
@@ -946,7 +1021,7 @@ describe('M13-8 不可绕:生产缺省取值表达式(函数体里的缺省也�
       'const phase = d.phase ?? BUILT_PHASE;',
       'const BUILT_PHASE = 2;\n  const phase = d.phase ?? BUILT_PHASE;',
     );
-    expect(defaultViolations(defaultExprs(shadow))).toEqual([]);
+    expect(defaultViolations(shadow)).toEqual([]);
     expect(defaultBindingViolations(shadow)).toEqual([`${w}#BUILT_PHASE:shadowed`]);
     const param = mutated(
       w,
@@ -973,7 +1048,7 @@ describe('M13-8 不可绕:生产缺省取值表达式(函数体里的缺省也�
     expect(multisetDiff(keys, DEFAULT_KEYS).extra).toEqual([
       'src/rsi/assemble-worker.ts#d.phase ?? 1',
     ]);
-    expect(defaultViolations(keys)).toEqual(['src/rsi/assemble-worker.ts#d.phase ?? 1']);
+    expect(defaultViolations(m)).toEqual(['src/rsi/assemble-worker.ts#d.phase ?? 1']);
   });
   it('负例:缝参数缺省值被改成字面量 / 别的常量(`offAutoKeys(phase = 2)`、`consumersFor(wired = ALL)`)→ 缺省不封闭', () => {
     const a = mutated(
@@ -981,17 +1056,176 @@ describe('M13-8 不可绕:生产缺省取值表达式(函数体里的缺省也�
       'offAutoKeys(phase: number = BUILT_PHASE)',
       'offAutoKeys(phase: number = 2)',
     );
-    expect(defaultViolations(defaultExprs(a))).toEqual([
-      'src/rsi/auto/read/status-keys.ts#offAutoKeys.phase=2',
-    ]);
+    expect(defaultViolations(a)).toEqual(['src/rsi/auto/read/status-keys.ts#offAutoKeys.phase=2']);
     const b = mutated(
       'src/rsi/assemble-write.ts',
       'wired: ReadonlySet<string> = RSI_PRODUCTION_WIRED_CAPS',
       'wired: ReadonlySet<string> = EVERYTHING',
     );
-    expect(defaultViolations(defaultExprs(b))).toEqual([
+    expect(defaultViolations(b)).toEqual([
       'src/rsi/assemble-write.ts#consumersFor.wired=EVERYTHING',
     ]);
+  });
+});
+
+describe('M13-8 不可绕:缺省值封闭在 AST 上校验整条链 / 整个初始化器', () => {
+  const dv = (code: string): string[] =>
+    defaultViolations(plus('src/dv.ts', code)).filter((k) => k.startsWith('src/dv.ts#'));
+  it('负例:缺省链的左 / 前操作数不是缝读取(`override ?? BUILT_PHASE`、`a ?? b ?? BUILT_PHASE`、括号、`||`、常量在左)→ 违规,不能靠末尾合法常量混过', () => {
+    expect(
+      dv('function f(phase: number = override ?? BUILT_PHASE) {\n  return phase;\n}\n'),
+    ).toEqual(['src/dv.ts#override ?? BUILT_PHASE']);
+    for (const code of [
+      'const phase = override ?? BUILT_PHASE;\n',
+      'const phase = a ?? b ?? BUILT_PHASE;\n',
+      'const phase = (override ?? d.phase) ?? BUILT_PHASE;\n',
+      'const phase = override ?? (d.phase ?? BUILT_PHASE);\n',
+      'const phase = d.phase ?? other ?? BUILT_PHASE;\n',
+      'const phase = d.phase ?? BUILT_PHASE ?? 1;\n',
+      'const phase = (d.phase ?? 1) ?? BUILT_PHASE;\n',
+      'const phase = d.phase || BUILT_PHASE;\n',
+      'const phase = (d.phase || BUILT_PHASE);\n',
+      'const phase = BUILT_PHASE ?? d.phase;\n',
+      'const phase = d.phase ?? (BUILT_PHASE as number) + 1;\n',
+      "const phase = d['pha' + 'se'] ?? BUILT_PHASE;\n",
+      'const wired = override ?? RSI_PRODUCTION_WIRED_CAPS;\n',
+    ]) {
+      expect(dv(code).length, code).toBeGreaterThan(0);
+    }
+  });
+  it('负例:合法链被条件表达式 / 算术 / 一元运算再选择或改写(`c ? 9 : d.phase ?? BUILT_PHASE`、`(…) + 1`、`-(…)`)→ 违规并带上下文后缀', () => {
+    expect(dv('const phase = cond ? 9 : d.phase ?? BUILT_PHASE;\n')).toEqual([
+      'src/dv.ts#d.phase ?? BUILT_PHASE [上下文:ConditionalExpression]',
+    ]);
+    expect(dv('const phase = cond ? (d.phase ?? BUILT_PHASE) : 9;\n')).toEqual([
+      'src/dv.ts#d.phase ?? BUILT_PHASE [上下文:ConditionalExpression]',
+    ]);
+    expect(dv('const phase = (d.phase ?? BUILT_PHASE) + 1;\n')).toEqual([
+      'src/dv.ts#d.phase ?? BUILT_PHASE [上下文:BinaryExpression]',
+    ]);
+    expect(dv('const phase = ok && (d.phase ?? BUILT_PHASE);\n')).toEqual([
+      'src/dv.ts#d.phase ?? BUILT_PHASE [上下文:BinaryExpression]',
+    ]);
+    expect(dv('const phase = -(d.phase ?? BUILT_PHASE);\n')).toEqual([
+      'src/dv.ts#d.phase ?? BUILT_PHASE [上下文:PrefixUnaryExpression]',
+    ]);
+  });
+  it('负例:缝声明的缺省值(参数 / 类属性 / 解构元素 / 改名解构)不是权威常量标识符 → 违规;`??=` / `||=` 写回同样', () => {
+    for (const code of [
+      'function f(phase: number = cond ? 9 : BUILT_PHASE) {}\n',
+      'function f(phase = (a, BUILT_PHASE)) {}\n',
+      'function f({ phase = 9 }: D) {}\n',
+      'function f({ phase: p = 9 }: D) {}\n',
+      'const { phase = 9 } = d;\n',
+      'const { wired = new Set() } = d;\n',
+      'class C {\n  phase = 9;\n}\n',
+      'class C {\n  wired: ReadonlySet<string> = new Set();\n}\n',
+      'd.phase ??= 9;\n',
+      'd.phase ||= BUILT_PHASE;\n',
+      "d['phase'] ??= other;\n",
+    ]) {
+      expect(dv(code).length, code).toBeGreaterThan(0);
+    }
+  });
+  it('正对照:合法写法(点号 / 字面量键 / 可选链 / 括号 / 嵌套调用实参 / 比较 / 解构缺省 / `??=` 写回常量)零违规,且按规范化键登记', () => {
+    const code = [
+      'function f(d: D, phase: number = BUILT_PHASE) {',
+      '  const a = d.phase ?? BUILT_PHASE;',
+      '  const b = (d.phase ?? BUILT_PHASE);',
+      "  const c = d['phase'] ?? BUILT_PHASE;",
+      '  const e = d[`phase`] ?? BUILT_PHASE;',
+      '  const w = d.wired ?? RSI_PRODUCTION_WIRED_CAPS;',
+      "  const j = d?.['phase'] ?? null;",
+      '  call(d.phase ?? BUILT_PHASE);',
+      '  if ((d.phase ?? BUILT_PHASE) >= 1) call(phase);',
+      '  d.phase ??= BUILT_PHASE;',
+      '}',
+      'function g({ phase = BUILT_PHASE }: D) {}',
+      'const { wired = RSI_PRODUCTION_WIRED_CAPS } = d;',
+      '',
+    ].join('\n');
+    expect(dv(code)).toEqual([]);
+    const keys = defaultExprs(plus('src/dv.ts', code)).filter((k) => k.startsWith('src/dv.ts#'));
+    expect(keys).toContain('src/dv.ts#d.phase ?? BUILT_PHASE');
+    expect(keys).toContain('src/dv.ts#d?.phase ?? null');
+    expect(keys).toContain('src/dv.ts#d.wired ?? RSI_PRODUCTION_WIRED_CAPS');
+    // 四种写法(点号 / 括号 / 字符串键 / 模板键)规整成同一个键:一共 6 处 `d.phase ?? BUILT_PHASE`(a / b / c / e / call / if)
+    expect(keys.filter((k) => k === 'src/dv.ts#d.phase ?? BUILT_PHASE').length).toBe(6);
+  });
+});
+
+describe('M13-8 不可绕:调用点摘要与缺省值审计共用同一份静态属性读取规范化', () => {
+  const SITE = 'src/rsi/auto/deps-write.ts';
+  const rewrites = [
+    "opts['phase']",
+    'opts[`phase`]',
+    '(opts.phase)',
+    "(opts['phase'])",
+    "((opts)['phase'])",
+  ];
+  const callSite = (read: string): Sources =>
+    mutated(
+      SITE,
+      'phase: opts.phase ?? BUILT_PHASE,\n      gitPath:',
+      `phase: ${read} ?? BUILT_PHASE,\n      gitPath:`,
+    );
+  it('对照:真实调用点 `{ phase: opts.phase ?? BUILT_PHASE }` 的等价改写(字符串键 / 模板键 / 括号)→ 调用点登记、缺省登记、供值封闭、缺省封闭四处都不变', () => {
+    for (const read of rewrites) {
+      const m = callSite(read);
+      const u = entryUses(m, ENTRY_FNS);
+      expect(
+        multisetDiff(
+          u.sites.map((s) => s.key),
+          SITE_KEYS,
+        ),
+        read,
+      ).toEqual({ missing: [], extra: [] });
+      expect(supplyViolations(u.sites), read).toEqual([]);
+      expect(multisetDiff(defaultExprs(m), DEFAULT_KEYS), read).toEqual({ missing: [], extra: [] });
+      expect(defaultViolations(m), read).toEqual([]);
+    }
+  });
+  it('对照:位置实参 `isAutoLoopEffective(…, deps.phase ?? BUILT_PHASE)` 的等价改写同样不误报', () => {
+    for (const read of ["deps['phase']", 'deps[`phase`]', '(deps.phase)']) {
+      const m = mutated(
+        'src/rsi/hint.ts',
+        'resolveAutoConfig(config),\n              deps.phase ?? BUILT_PHASE,',
+        `resolveAutoConfig(config),\n              ${read} ?? BUILT_PHASE,`,
+      );
+      const u = entryUses(m, ENTRY_FNS);
+      expect(
+        multisetDiff(
+          u.sites.map((s) => s.key),
+          SITE_KEYS,
+        ),
+        read,
+      ).toEqual({ missing: [], extra: [] });
+      expect(supplyViolations(u.sites), read).toEqual([]);
+      expect(multisetDiff(defaultExprs(m), DEFAULT_KEYS), read).toEqual({ missing: [], extra: [] });
+    }
+  });
+  it("负例:同一调用点的真改动不被规范化吞掉(`opts['phase'] ?? 1`、`opts['ph' + 'ase'] ?? BUILT_PHASE`、`(opts['phase'] ?? BUILT_PHASE) + 1`)→ 登记变化 + 供值 / 缺省封闭都报", () => {
+    for (const [read, expectDefault] of [
+      ["opts['phase'] ?? 1", 1],
+      ["opts['ph' + 'ase'] ?? BUILT_PHASE", 1],
+      ["(opts['phase'] ?? BUILT_PHASE) + 1", 1],
+    ] as const) {
+      const m = mutated(
+        SITE,
+        'phase: opts.phase ?? BUILT_PHASE,\n      gitPath:',
+        `phase: ${read},\n      gitPath:`,
+      );
+      const u = entryUses(m, ENTRY_FNS);
+      expect(
+        multisetDiff(
+          u.sites.map((s) => s.key),
+          SITE_KEYS,
+        ).extra.length,
+        read,
+      ).toBe(1);
+      expect(supplyViolations(u.sites).length, read).toBe(1);
+      expect(defaultViolations(m).length, read).toBe(expectDefault);
+    }
   });
 });
 
