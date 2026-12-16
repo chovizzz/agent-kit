@@ -73,6 +73,8 @@ export function makeModelEnv(
     outbound?: Scanner;
     /** 请求 `paths` 的扫描器(缺省 = 对每个路径组件用 `outbound` 扫)。 */
     outboundPath?: Scanner;
+    /** 内置 + 自定义规则、不含熵的原文扫描器(声明了 `paths` 时在原文上再扫一遍)。 */
+    outboundNoEntropy?: Scanner;
     /** 预算预留被调用时触发(拿到管线收到的入参对象,可在此改写它,模拟预留等待期间的并发改写)。 */
     onReserve?: (live: UnauthorizedModelRequest) => void;
   },
@@ -116,6 +118,7 @@ export function makeModelEnv(
     maxAttempts: o.maxAttempts ?? 3,
     ...(o.outbound !== undefined ? { outbound: o.outbound } : {}),
     ...(o.outboundPath !== undefined ? { outboundPath: o.outboundPath } : {}),
+    ...(o.outboundNoEntropy !== undefined ? { outboundNoEntropy: o.outboundNoEntropy } : {}),
   });
   let n = 0;
   return {

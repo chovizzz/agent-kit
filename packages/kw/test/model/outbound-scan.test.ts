@@ -222,6 +222,17 @@ describe('最终出站正文扫描:路径口径(三个长路径白名单文件)'
     });
     expect(e.reserves.n).toBe(0);
   });
+  it('正文里再次出现同一个长路径:只豁免头字段(首次出现),正文里的同串仍按熵规则整串扫 -> 拒', async () => {
+    const whole = createScanner(SCAN);
+    const file = LONG.find((p) => whole.scan(extractUser(chunkOf(p))).length > 0) as string;
+    const e = env();
+    const user = extractUser({ ...chunkOf(file), text: `正文里又写了 ${file} 一遍` });
+    expect(await e.call(user, { paths: [file] })).toEqual({
+      kind: 'denied',
+      layer: 'outbound_scan',
+    });
+    expect(e.adapter.calls).toBe(0);
+  });
   it('真命中:跨 `file:` 与路径的自定义正则(路径被占位符替换后单看路径 / 替换文都不命中)-> 仍拒', async () => {
     const scan = { ...SCAN, custom_regex: ['file: repo-docs/org/forbidden'] };
     const file = 'repo-docs/org/forbidden/a.md';

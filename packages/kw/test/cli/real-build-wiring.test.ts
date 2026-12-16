@@ -101,7 +101,7 @@ function hostOf(s: Scenario, envOver: Record<string, string | undefined> = {}): 
 }
 
 /** 把真冻结对集拷进内存文件系统,并让质量报告与本次运行身份逐项一致(合法的真配置)。 */
-async function legit(): Promise<{ s: Scenario } & Host> {
+async function legit(over: { origin?: string } = {}): Promise<{ s: Scenario } & Host> {
   const s = await scenario();
   withSource(s);
   for (const [rel, b] of readExamples(join(EXAMPLES_DIR, 'judge-quality')))
@@ -122,7 +122,7 @@ async function legit(): Promise<{ s: Scenario } & Host> {
     adapter: 'gateway',
     model: 'm-v',
     wire_version: httpWireVersion('gateway'),
-    endpoint_origin_sha256: sha256Hex(origin),
+    endpoint_origin_sha256: sha256Hex(over.origin ?? origin),
   };
   // 直接调 `s.run` 的用例用 s.quality;经 CLI 接线的用例由 `qualityInputsOf` 自己算——两者必须一致
   s.quality = {
@@ -556,6 +556,13 @@ describe('闸后装配:判定器身份绑定(§19.15 第 7 条)', () => {
     expect(Object.isFrozen(spy.models[0])).toBe(true);
     expect(pass.judge).toMatchObject({ adapter: 'gateway', model: 'm-v' });
   });
+  it('质量报告的端点 origin 摘要与通过物里实际发送端点不一致(闸入口签出的组合)-> 装配拒 judge_identity', async () => {
+    const { s } = await legit({ origin: 'https://other-origin.invalid' });
+    const pass = await s.run('build'); // 场景自带的质量输入与报告彼此一致,闸本身放行
+    const { host, spy } = spyHost();
+    expect(() => approveForRealBuild(s.cfg, host, pass)).toThrow(/judge_identity/);
+    expect(spy.calls).toEqual([]);
+  });
   it('入口审批同时覆盖同一端点上的另一个账户:过闸后改用它仍拒(account 绑定在通过物上)', async () => {
     const { s } = await legit();
     const base = s.cfg.egress.approvals[0] as ValidatedConfig['egress']['approvals'][number];
@@ -658,6 +665,40 @@ describe('闸后装配:源列表在入口固定 + 输出别名', () => {
     const snap = await reader.freeze(s.cfg, 0);
     expect(snap.manifest.files.length).toBe(KW5_WHITELIST_V1.length);
     expect(s.mem.exists('/data/kw/staged')).toBe(true);
+  });
+});
+
+describe('闸后装配:逐请求授权的类别钉在锁的类别上', () => {
+  it('同用途、同目的地、覆盖锁类别与另一类别的审批:另一类别(含改过的 cfg.sources 类别)的 check / authorize 仍拒', async () => {
+    const { s } = await legit();
+    const base = s.cfg.egress.approvals[0] as ValidatedConfig['egress']['approvals'][number];
+    s.cfg.egress.approvals.push({
+      ...base,
+      id: 'ap-wide',
+      purpose: 'extract',
+      categories: [...base.categories, 'other-cat'],
+    });
+    const pass = await s.run('build');
+    const e = cliEnv();
+    Object.assign(e.host, {
+      env: { KW_TEST_ENDPOINT: ENDPOINT, [KEY_VAR]: synthKey },
+      httpTransportFactory: () => ({}),
+      httpAdapterFactories: {
+        gateway: () => ({
+          id: 'x',
+          bound: 'enforced',
+          inputUpperBound: () => 0,
+          call: async () => ({}),
+        }),
+      },
+    });
+    const a = approveForRealBuild(s.cfg, e.host, pass);
+    const dest = { adapter: 'gateway', endpoint: ENDPOINT, account: 'acct' };
+    const lock = pass.corpus.lock.category;
+    expect(a.gate.check(dest, [lock], 'extract', NOW).ok).toBe(true); // 对照:锁类别照常放行
+    expect(a.gate.check(dest, ['other-cat'], 'extract', NOW).ok).toBe(false);
+    expect(a.gate.check(dest, [lock, 'other-cat'], 'extract', NOW).ok).toBe(false);
+    expect(a.gate.authorize(dest, ['other-cat'], 'extract', NOW)).toMatchObject({ kind: 'denied' });
   });
 });
 
