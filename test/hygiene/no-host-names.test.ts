@@ -68,7 +68,7 @@ function scanTextReference(
 /**
  * 扫文本,返回命中摘要集合的词所在行号(不回传词本身)。
  * 性能:整段文本一次 exec 循环(不逐行 split、不为每行建迭代器);memo 以原词(未小写)为键,
- * 重复词免去 toLowerCase;行号只在命中时按增量数 `\n` 得到。判定语义与 scanTextReference 逐条一致(见差分用例)。
+ * 重复词免去 toLowerCase;行号只在命中时按增量数 `\n` 得到(缓存下一个换行位置,整段至多线性扫一遍)。判定语义与 scanTextReference 逐条一致(见差分用例)。
  */
 function scanText(
   text: string,
@@ -78,7 +78,8 @@ function scanText(
   const hits: Hit[] = [];
   const re = new RegExp(WORD.source, 'g');
   let line = 1;
-  let counted = 0;
+  // 下一个尚未计入的 `\n` 的位置(-1 = 之后再无换行);只在命中越过它时前进,同一行多次命中不重扫
+  let nextNl = text.indexOf('\n');
   for (let m = re.exec(text); m !== null; m = re.exec(text)) {
     const w = m[0];
     let d = memo.get(w);
@@ -87,9 +88,9 @@ function scanText(
       memo.set(w, d);
     }
     if (digests.has(d)) {
-      for (let k = text.indexOf('\n', counted); k !== -1 && k < m.index; k = text.indexOf('\n', counted)) {
+      while (nextNl !== -1 && nextNl < m.index) {
         line++;
-        counted = k + 1;
+        nextNl = text.indexOf('\n', nextNl + 1);
       }
       hits.push({ line, digest: d });
     }
@@ -139,7 +140,10 @@ describe('hygiene:不得出现内部验证机名', () => {
       'é zz9 中文zz9\n\u0000zz9\nzz9\n',
       'a'.repeat(5000) + ' zz9\n' + 'zz9 '.repeat(50) + '\nlast zz9',
     ];
-    const probes = [new Set([sha256('zz9')]), new Set([sha256('foo'), sha256('bar'), sha256('zz9')])];
+    const probes = [
+      new Set([sha256('zz9')]),
+      new Set([sha256('foo'), sha256('bar'), sha256('zz9')]),
+    ];
     for (const t of fixtures) {
       for (const p of probes) {
         expect(scanText(t, p)).toEqual(scanTextReference(t, p));
