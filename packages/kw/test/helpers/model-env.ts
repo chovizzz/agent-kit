@@ -3,7 +3,12 @@ import type { Approval } from '../../src/config/types.js';
 import { createModelPipeline } from '../../src/model/pipeline.js';
 import { FakeModelAdapter } from '../../src/adapters/fake.js';
 import type { FakeScript } from '../../src/adapters/fake.js';
-import type { Destination, ModelPurpose, PipelineResult } from '../../src/ports/model.js';
+import type {
+  Destination,
+  ModelPurpose,
+  PipelineResult,
+  UnauthorizedModelRequest,
+} from '../../src/ports/model.js';
 import type { Scanner } from '../../src/scan/scanner.js';
 import { makeBudgetEnv } from './budget-env.js';
 import type { BudgetEnv } from './budget-env.js';
@@ -37,8 +42,12 @@ export type ModelEnv = BudgetEnv & {
   dest: { current: Destination };
   call(
     user: string,
-    o?: { purpose?: ModelPurpose; id?: string; out?: number; build?: string },
+    o?: { purpose?: ModelPurpose; id?: string; out?: number; build?: string; system?: string },
   ): Promise<PipelineResult>;
+  /** 适配器实际收到的正文(按调用顺序)。 */
+  sent: Array<{ system: string; user: string }>;
+  /** 预留被调用的次数。 */
+  reserves: { n: number };
 };
 
 /** 预留额 = system 字节 + user 字节 + output_cap;`call('x'.repeat(700), {out:100})` 预留 800。 */
@@ -52,6 +61,8 @@ export function makeModelEnv(
     hold?: Promise<void>;
     /** 最终出站正文扫描(KW5 S5.3);缺省不给 = 既有行为。 */
     outbound?: Scanner;
+    /** 预算预留被调用时触发(拿到管线收到的入参对象,可在此改写它,模拟预留等待期间的并发改写)。 */
+    onReserve?: (live: UnauthorizedModelRequest) => void;
   },
 ): ModelEnv {
   const env = makeBudgetEnv(o);
@@ -65,8 +76,23 @@ export function makeModelEnv(
     sleep: o.hold ? () => o.hold as Promise<void> : async () => undefined,
   });
   const dest = { current: FAKE_DEST };
+  const sent: Array<{ system: string; user: string }> = [];
+  const realCall = adapter.call.bind(adapter);
+  (adapter as { call: typeof adapter.call }).call = (r, s) => {
+    sent.push({ system: r.system, user: r.user });
+    return realCall(r, s);
+  };
+  const reserves = { n: 0 };
+  let live: UnauthorizedModelRequest | null = null;
   const pipeline = createModelPipeline({
-    budget: env.gate,
+    budget: {
+      reserve: (r) => {
+        reserves.n++;
+        if (o.onReserve !== undefined && live !== null) o.onReserve(live);
+        return env.gate.reserve(r);
+      },
+      settle: (a, b) => env.gate.settle(a, b),
+    },
     approvals,
     adapter,
     clock: env.clock,
@@ -81,17 +107,17 @@ export function makeModelEnv(
     ...env,
     adapter,
     dest,
+    sent,
+    reserves,
     call(user, c = {}) {
-      return pipeline.call(
-        {
-          purpose: c.purpose ?? 'extract',
-          system: '',
-          user,
-          max_output_tokens: c.out ?? 100,
-          call_id: c.id ?? `call-${n++}`,
-        },
-        { buildId: c.build ?? 'b-1', categories: ['docs'] },
-      );
+      live = {
+        purpose: c.purpose ?? 'extract',
+        system: c.system ?? '',
+        user,
+        max_output_tokens: c.out ?? 100,
+        call_id: c.id ?? `call-${n++}`,
+      };
+      return pipeline.call(live, { buildId: c.build ?? 'b-1', categories: ['docs'] });
     },
   };
 }

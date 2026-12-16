@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { httpWireVersion } from '../../src/adapters/registry.js';
-import { approveForRealBuild } from '../../src/cli/compose.js';
+import { approveForRealBuild, wirePipeline } from '../../src/cli/compose.js';
 import type { CliHost } from '../../src/cli/host.js';
 import { loadFrozenPairs } from '../../src/cli/eval-judge.js';
 import { outboundScannerOf, sealedSourceReaderOf } from '../../src/cli/real-build.js';
@@ -21,7 +21,7 @@ import { splitEndpoint } from '../../src/util/endpoint.js';
 import { sha256Hex } from '../../src/util/hash.js';
 import { TOOL_VERSION } from '../../src/util/versions.js';
 import { PKG_ROOT } from '../helpers/deps.js';
-import { EXAMPLES_DIR, readExamples } from '../helpers/cli-env.js';
+import { cliEnv, EXAMPLES_DIR, readExamples } from '../helpers/cli-env.js';
 import { OUT, TOOL_REPO } from '../corpus/env.js';
 import { CONFIG_PATH, CTL, ENDPOINT, NOW, outcome, scenario } from '../real-corpus/env.js';
 import type { Scenario } from '../real-corpus/env.js';
@@ -144,6 +144,13 @@ describe('CLI 闸接线:合法的真配置恰停在预算闸,零 key、零工厂
     expect(reads).not.toContain(KEY_VAR);
     expect(reads).toContain('KW_TEST_ENDPOINT'); // 对照:env 代理确实在记录
   });
+  it('endpoint_env 与 api_key_env 同名 -> 闸前拒绝(aliases_key),key 变量从未被读', async () => {
+    const { s, host, reads } = await legit();
+    Object.assign(s.cfg.model, { endpoint_env: KEY_VAR });
+    const o = await outcome(assembleRealBuild(host, s.cfg, CONFIG_PATH, () => 0));
+    expect(o).toMatchObject({ code: 'E_CONFIG', detail: { reason: 'aliases_key' } });
+    expect(reads).not.toContain(KEY_VAR);
+  });
   it('生产端口与凭据检查就是恒拒实现;凭据检查恒假(即便额度端口放行也过不了)且不接触环境', async () => {
     expect(productionRealBudgetPort).toBe(denyAllBudgetPort);
     expect(productionAdapterReady.length).toBe(0);
@@ -208,7 +215,6 @@ describe('闸后装配:同一份已验证字节(前置 a)', () => {
     const log: string[] = [];
     const reader = sealedSourceReaderOf(
       { fs: recordingFs(s.mem, log), clock: { now: () => NOW } },
-      s.cfg,
       pass,
       true,
     );
@@ -226,12 +232,7 @@ describe('闸后装配:同一份已验证字节(前置 a)', () => {
     expect(createScanner(s.cfg.egress.scan).scan(long).length).toBeGreaterThan(0); // 整串:熵误报
     expect(componentPathScanner(s.cfg.egress.scan).scan(long)).toEqual([]);
     const pass = await s.run('build');
-    const reader = sealedSourceReaderOf(
-      { fs: s.mem, clock: { now: () => NOW } },
-      s.cfg,
-      pass,
-      true,
-    );
+    const reader = sealedSourceReaderOf({ fs: s.mem, clock: { now: () => NOW } }, pass, true);
     const snap = await reader.freeze(s.cfg, 0);
     expect(snap.manifest.files.map((f) => f.path)).toContain(long);
   });
@@ -240,12 +241,7 @@ describe('闸后装配:同一份已验证字节(前置 a)', () => {
     // 自定义词只命中 reader 的逻辑路径(`repo-docs/...`),不命中 G7 看到的相对路径与内容 -> 闸通过,reader 拒收
     s.cfg.egress.scan.custom_terms = ['repo-docs'];
     const pass = await s.run('build');
-    const reader = sealedSourceReaderOf(
-      { fs: s.mem, clock: { now: () => NOW } },
-      s.cfg,
-      pass,
-      true,
-    );
+    const reader = sealedSourceReaderOf({ fs: s.mem, clock: { now: () => NOW } }, pass, true);
     expect(await outcome(reader.freeze(s.cfg, 0))).toEqual({
       code: 'E_REAL_CORPUS_GATE',
       detail: { reason: 'snapshot_mismatch' },
@@ -257,7 +253,6 @@ describe('闸后装配:同一份已验证字节(前置 a)', () => {
     const log: string[] = [];
     const reader = sealedSourceReaderOf(
       { fs: recordingFs(s.mem, log), clock: { now: () => NOW } },
-      s.cfg,
       pass,
       true,
     );
@@ -279,9 +274,9 @@ describe('闸后装配:同一份已验证字节(前置 a)', () => {
     const { s } = await legit();
     const fake = { kind: 'build', corpus: { source: s.cfg.sources[0], files: new Map() } };
     expect(() =>
-      sealedSourceReaderOf({ fs: s.mem, clock: { now: () => NOW } }, s.cfg, fake as never, true),
+      sealedSourceReaderOf({ fs: s.mem, clock: { now: () => NOW } }, fake as never, true),
     ).toThrow();
-    expect(() => outboundScannerOf(s.cfg, fake as never)).toThrow();
+    expect(() => outboundScannerOf(fake as never)).toThrow();
     expect(() => approveForRealBuild(s.cfg, hostOf(s).host, fake as never)).toThrow();
   });
 });
@@ -309,6 +304,65 @@ describe('闸后装配:审批范围与出站扫描器', () => {
     expect(a.gate.check(dest, [...a.categories], 'curate', NOW).ok).toBe(false);
     expect([...pass.purposes]).not.toContain('curate');
   });
+  it('配置里存在有效的 curate 审批:真装配的发送授权仍拒 curate 与 answer(build);整理器是空序实现,不发请求', async () => {
+    const { s } = await legit();
+    const base = s.cfg.egress.approvals[0] as ValidatedConfig['egress']['approvals'][number];
+    s.cfg.egress.approvals.push({ ...base, id: 'ap-curate', purpose: 'curate' });
+    const pass = await s.run('build');
+    const e = cliEnv();
+    const calls: string[] = [];
+    Object.assign(e.host, {
+      env: { KW_TEST_ENDPOINT: ENDPOINT, [KEY_VAR]: synthKey },
+      httpTransportFactory: () => ({}),
+      httpAdapterFactories: {
+        gateway: () => ({
+          id: 'x',
+          bound: 'enforced',
+          inputUpperBound: () => 0,
+          call: async () => (calls.push('call'), {}),
+        }),
+      },
+    });
+    const a = approveForRealBuild(s.cfg, e.host, pass);
+    const dest = { adapter: 'gateway', endpoint: ENDPOINT, account: 'acct' };
+    const cats = [...a.categories];
+    for (const p of ['curate', 'answer'] as const) {
+      expect(a.gate.check(dest, cats, p, NOW).ok).toBe(false);
+      expect(a.gate.authorize(dest, cats, p, NOW)).toMatchObject({ kind: 'denied' });
+    }
+    const { deps } = wirePipeline(s.cfg, e.host, a, 'b-1', {
+      source: sealedSourceReaderOf(e.host, pass, true),
+      outbound: outboundScannerOf(pass),
+    });
+    expect(await deps.curator.order([{} as never])).toEqual([]);
+    expect(deps.denials.curate()).toEqual([]); // 模型整理器在这里会因审批被拒而记一笔 approval
+    expect(calls).toEqual([]);
+  });
+  it('出站扫描策略与审批绑定在通过物上:闸后改调用方配置(放宽扫描 / 删审批)不改变它们', async () => {
+    const { s, host } = await legit();
+    const pass = await s.run('build');
+    s.cfg.egress.scan.custom_terms = ['闸后加的词'];
+    s.cfg.egress.scan.builtin = false;
+    s.cfg.egress.approvals.length = 0;
+    const sc = outboundScannerOf(pass);
+    const leaky = ['AKIA', 'ZYXWVUTSRQPONMLK'].join('');
+    expect(sc.scan(`value ${leaky} end`).length).toBeGreaterThan(0); // 通过物里的内置规则仍开
+    expect(sc.scan('闸后加的词').length).toBe(0); // 闸后追加的词不在通过物的策略里
+    Object.assign(host, {
+      httpTransportFactory: () => ({}),
+      httpAdapterFactories: {
+        gateway: () => ({
+          id: 'x',
+          bound: 'enforced',
+          inputUpperBound: () => 0,
+          call: async () => ({}),
+        }),
+      },
+    });
+    const a = approveForRealBuild(s.cfg, host, pass);
+    const dest = { adapter: 'gateway', endpoint: ENDPOINT, account: 'acct' };
+    expect(a.gate.check(dest, [...a.categories], 'extract', NOW).ok).toBe(true);
+  });
   it('approveForRealBuild:eval 通过物不能用于 build 装配', async () => {
     const { s, host } = await legit();
     s.sealEval();
@@ -319,7 +373,7 @@ describe('闸后装配:审批范围与出站扫描器', () => {
   it('outboundScannerOf:取 cfg.egress.scan,命中合成高熵串 / 不命中普通正文', async () => {
     const { s } = await legit();
     const pass = await s.run('build');
-    const sc = outboundScannerOf(s.cfg, pass);
+    const sc = outboundScannerOf(pass);
     const leaky = ['AKIA', 'ZYXWVUTSRQPONMLK'].join(''); // 运行时拼装的合成访问键形状
     expect(sc.scan(`value ${leaky} end`).length).toBeGreaterThan(0);
     expect(sc.scan('普通的公开文档正文').length).toBe(0);

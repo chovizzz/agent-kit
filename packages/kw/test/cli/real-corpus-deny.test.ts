@@ -126,6 +126,21 @@ describe('real 配置在 CLI 入口恒拒', () => {
     expect(rec.ops).toEqual([]);
     expect(rec.factories).toEqual([]);
   });
+  // 真路径不接受 `--rebuild`:历史 staged 快照的字节不经封存读取器,不受本次闸批准(§19.15 第 7 条)
+  it('带块的 real 配置 + build --rebuild -> 退出码 3、E_REAL_CORPUS_GATE{rebuild};零写入、零工厂', async () => {
+    const rec = recording();
+    const e = cliEnv();
+    e.mem.writeFile(CONFIG, realYaml(true));
+    Object.assign(e.host, rec.host, { fs: recordFs(e.mem, rec.ops) });
+    const before = snapshot(e);
+    const r = await e.run(['build', '--rebuild', 'snap-1', '--config', CONFIG]);
+    expect(r.code).toBe(3);
+    expect(r.err).toContain('E_REAL_CORPUS_GATE');
+    expect(r.err).toContain('rebuild');
+    expect(snapshot(e)).toBe(before);
+    expect(rec.ops).toEqual([]);
+    expect(rec.factories).toEqual([]);
+  });
   it('无块的 real 配置仍是 E_CORPUS_REAL_UNAVAILABLE(退出码 3)', async () => {
     const e = cliEnv();
     e.mem.writeFile(CONFIG, realYaml(false));

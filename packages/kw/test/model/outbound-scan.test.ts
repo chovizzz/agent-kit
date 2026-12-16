@@ -36,24 +36,43 @@ describe('最终出站正文扫描(pipeline)', () => {
       budget: BUDGET,
       outbound: markScanner(log),
     });
-    expect((await e.call('hello')).kind).toBe('ok');
+    expect((await e.call('hello', { system: 'sys' })).kind).toBe('ok');
     expect(e.adapter.calls).toBe(1);
-    expect(log).toEqual(['', 'hello', '\nhello']);
+    expect(log).toEqual(['sys', 'hello', 'sys\nhello']);
+    expect(e.sent).toEqual([{ system: 'sys', user: 'hello' }]);
   });
-  it('跨界命中:标记被拆在 system 与 user 两端,单独扫都不命中,拼接串命中 -> 拒', async () => {
-    // system 在 makeModelEnv 里恒为空串,这里直接构造一个只在拼接串上命中的扫描器
+  it('只有 system 命中 -> 拒,零调用、零账本行、零预留', async () => {
+    const e = makeModelEnv({
+      script: scriptOf({ ok: { text: OK_TEXT } }),
+      budget: BUDGET,
+      outbound: markScanner(),
+    });
+    expect(await e.call('clean', { system: `s ${MARK}` })).toEqual({
+      kind: 'denied',
+      layer: 'outbound_scan',
+    });
+    expect(e.adapter.calls).toBe(0);
+    expect(e.reserves.n).toBe(0);
+    expect(ledgerText(e)).toBe('');
+  });
+  it('跨界命中:system 与 user 单扫都不命中、仅拼接串命中 -> 拒(零调用、零预留)', async () => {
     const joined: Scanner = {
-      scan: (t) => (t === '\nsplit' ? [{ rule: 'synthetic', start: 0, end: 1 }] : []),
+      scan: (t) => (t === 'left\nright' ? [{ rule: 'synthetic', start: 0, end: 1 }] : []),
     };
     const e = makeModelEnv({
       script: scriptOf({ ok: { text: OK_TEXT } }),
       budget: BUDGET,
       outbound: joined,
     });
-    expect(await e.call('split')).toEqual({ kind: 'denied', layer: 'outbound_scan' });
+    expect(await e.call('right', { system: 'left' })).toEqual({
+      kind: 'denied',
+      layer: 'outbound_scan',
+    });
     expect(e.adapter.calls).toBe(0);
+    expect(e.reserves.n).toBe(0);
+    expect(ledgerText(e)).toBe('');
   });
-  it('扫描器抛错一律当命中(fail-closed):零调用、零账本行', async () => {
+  it('扫描器抛错一律当命中(fail-closed):零调用、零预留、零账本行', async () => {
     const boom: Scanner = {
       scan: () => {
         throw new Error('scanner down');
@@ -66,9 +85,10 @@ describe('最终出站正文扫描(pipeline)', () => {
     });
     expect(await e.call('hello')).toEqual({ kind: 'denied', layer: 'outbound_scan' });
     expect(e.adapter.calls).toBe(0);
+    expect(e.reserves.n).toBe(0);
     expect(ledgerText(e)).toBe('');
   });
-  it('每次尝试都扫(含重试):首次通过并已记账,重试时扫描器变为命中 -> 不新增调用与账本行', async () => {
+  it('每次尝试都扫(含重试):首次通过并已预留,重试时扫描器变为命中 -> 预留只发生一次,适配器只调用一次', async () => {
     let n = 0;
     // 前三次 scan(= 第一次尝试的 system / user / 拼接)不命中;之后一律命中
     const flip: Scanner = {
@@ -80,21 +100,33 @@ describe('最终出站正文扫描(pipeline)', () => {
       maxAttempts: 3,
       outbound: flip,
     });
-    const r = await e.call('hello');
-    expect(r).toEqual({ kind: 'denied', layer: 'outbound_scan' });
+    expect(await e.call('hello')).toEqual({ kind: 'denied', layer: 'outbound_scan' });
     expect(e.adapter.calls).toBe(1); // 第一次尝试已发出,重试被拦在预留之前
+    expect(e.reserves.n).toBe(1); // 被拦的重试没有预留(先预留再扫的实现这里是 2)
     const rows = ledgerText(e)
       .split('\n')
       .filter((l) => l !== '');
-    const before = rows.length;
-    expect(before).toBeGreaterThan(0); // 第一次尝试的记账还在(不被抹掉)
-    // 再来一笔同样被拦的调用:账本不新增任何行
+    expect(rows.length).toBeGreaterThan(0); // 第一次尝试的记账还在(不被抹掉)
     expect(await e.call('again')).toEqual({ kind: 'denied', layer: 'outbound_scan' });
+    expect(e.reserves.n).toBe(1);
     expect(
       ledgerText(e)
         .split('\n')
         .filter((l) => l !== '').length,
-    ).toBe(before);
+    ).toBe(rows.length);
+  });
+  it('扫描的正文就是发送的正文:预留等待期间改写调用方的请求对象,适配器仍只收到已扫描的值', async () => {
+    const e = makeModelEnv({
+      script: scriptOf({ ok: { text: OK_TEXT } }),
+      budget: BUDGET,
+      outbound: markScanner(),
+      onReserve: (live) => {
+        live.user = `改写 ${MARK}`;
+        live.system = `改写 ${MARK}`;
+      },
+    });
+    expect((await e.call('clean', { system: 'also clean' })).kind).toBe('ok');
+    expect(e.sent).toEqual([{ system: 'also clean', user: 'clean' }]);
   });
   it('不给扫描器 = 既有行为不变(夹具 / fake 路径)', async () => {
     const e = makeModelEnv({ script: scriptOf({ ok: { text: OK_TEXT } }), budget: BUDGET });
