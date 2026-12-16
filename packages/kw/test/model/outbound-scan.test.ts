@@ -350,18 +350,23 @@ describe('最终出站正文扫描:路径口径(三个长路径白名单文件)'
     expect(calls).toEqual([0, 0, 0]);
     expect((await env().call(good, { paths: [file] })).kind).toBe('ok'); // 对照:原样头 -> 放行
   });
-  it('user 正文里另有 `\\n---\\n` 且其后/其前出现同路径的 `file:` 行:头部只到第一个分隔符,头里没有声明路径 -> 拒', async () => {
+  it('头部只到第一个 `\\n---\\n`:分隔符之前没有任何 `file:` 行,声明路径只在两个分隔符之间唯一精确出现 -> 拒;合法头照放', async () => {
     const file = LONG[1] as string;
     expect(createScanner(SCAN).scan(file).length).toBeGreaterThan(0);
-    // 头里是别的(短)路径;声明路径只出现在正文第一个分隔符之后、最后一个分隔符之前
-    const user = extractUser({ ...chunkOf('repo-docs/a.md'), text: `file: ${file}\n---\n正文` });
-    expect(user.split('\n---\n').length).toBeGreaterThan(2); // 前提:正文里确有第二个分隔符
+    // 第一个分隔符之前无 `file:` 行;唯一精确匹配的声明行位于第一与第二个分隔符之间
+    const user = `chunk_id: c1\nformat: md\n---\nfile: ${file}\n---\n正文`;
+    const head = user.split('\n---\n')[0] as string;
+    expect(head.split('\n').some((l) => l.startsWith('file:'))).toBe(false); // 前提
+    expect(user.split('\n---\n').length).toBeGreaterThan(2); // 前提:确有第二个分隔符
+    expect(user.split('\n').filter((l) => l === `file: ${file}`)).toHaveLength(1); // 前提:唯一精确匹配
     const e = env();
     expect(await e.call(user, { paths: [file] })).toEqual({
       kind: 'denied',
       layer: 'outbound_scan',
     });
     expect(e.adapter.calls).toBe(0);
+    // 对照:合法头(声明行在第一个分隔符之前)放行
+    expect((await env().call(extractUser(chunkOf(file)), { paths: [file] })).kind).toBe('ok');
   });
   it('真命中:跨 `file:` 与路径的自定义正则(路径被占位符替换后单看路径 / 替换文都不命中)-> 仍拒', async () => {
     const scan = { ...SCAN, custom_regex: ['file: repo-docs/org/forbidden'] };

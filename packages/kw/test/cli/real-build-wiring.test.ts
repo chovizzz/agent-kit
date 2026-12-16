@@ -931,6 +931,12 @@ describe('闸后装配:身份 / 摘要 / 构建 I/O 的独立约束', () => {
     s.mem.mkdirp(dataDir, 0o700);
     s.mem.symlink(`${OUT}/corpus`, `${dataDir}/ledger`);
     const before = s.mem.walk(`${OUT}/corpus`).join('|');
+    const bytesOf = (): string =>
+      s.mem
+        .walk(`${OUT}/corpus`)
+        .map((p) => (p.endsWith('/') ? p : `${p}=${s.mem.readText(`${OUT}/corpus/${p}`)}`))
+        .join('|');
+    const bytesBefore = bytesOf();
     const err: string[] = [];
     Object.assign(host, stubFactories, {
       stdout: () => undefined,
@@ -946,5 +952,6 @@ describe('闸后装配:身份 / 摘要 / 构建 I/O 的独立约束', () => {
     }
     expect(err.join('')).toContain('output_alias');
     expect(s.mem.walk(`${OUT}/corpus`).join('|')).toBe(before);
+    expect(bytesOf()).toBe(bytesBefore); // 语料文件字节前后相等(不只目录项)
   });
 });

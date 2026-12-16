@@ -306,6 +306,7 @@ export class MemFs implements FsPort {
     const name = parts.pop() as string;
     const dstDir = this.resolve('/' + parts.join('/'), true).node;
     const existing = dstDir.children.get(name);
+    if (existing === src.node) return; // POSIX:源与目标是同一 inode(含自重命名)-> no-op,两个名字都保留,nlink 不变
     if (existing && existing.kind === 'dir' && existing.children.size > 0)
       throw new Error('ENOTEMPTY');
     if (existing) existing.nlink--;

@@ -378,3 +378,46 @@ describe('createSealedFs:硬链接防线(改字节 / 改权限前拒)', () => {
     expect(mem.readText('/out/lock')).toBe('t\n');
   });
 });
+
+/** 覆盖层只收绝对路径(M-S53-ABS-PATH-ONLY):相对路径对每个带路径的入口都拒,底层零调用。 */
+describe('createSealedFs:非绝对路径一律 relative_path', () => {
+  const reasonOf = async (p: Promise<unknown>): Promise<string> => {
+    try {
+      await p;
+    } catch (e) {
+      return e instanceof KwError ? String(e.detail['reason']) : `other:${(e as Error).message}`;
+    }
+    return 'NO_ERROR';
+  };
+  it('lstat / realpath / opendir / open(各模式) / rename / link / unlink / mkdir / rmdir / chmod / fsyncDir 对相对 / 空 / 根形相对路径全拒,底层零调用', async () => {
+    touched.length = 0;
+    const fs = createSealedFs(trapBase(), tree());
+    // 含「相对于根的形态」与「按 cwd 会落进根的形态」
+    for (const p of ['c/corpus/README.md', 'README.md', './x', '../c/corpus', '', 'out/a']) {
+      expect(await reasonOf(fs.lstat(p)), `lstat ${p}`).toBe('relative_path');
+      expect(await reasonOf(fs.realpath(p)), `realpath ${p}`).toBe('relative_path');
+      expect(await reasonOf(fs.opendir(p)), `opendir ${p}`).toBe('relative_path');
+      for (const m of ['read', 'create_excl', 'append'] as const)
+        expect(await reasonOf(fs.open(p, m, 0o600)), `open ${m} ${p}`).toBe('relative_path');
+      expect(await reasonOf(fs.rename(p, '/out/a')), `rename src ${p}`).toBe('relative_path');
+      expect(await reasonOf(fs.rename('/out/a', p)), `rename dst ${p}`).toBe('relative_path');
+      expect(await reasonOf(fs.link(p, '/out/a')), `link src ${p}`).toBe('relative_path');
+      expect(await reasonOf(fs.link('/out/a', p)), `link dst ${p}`).toBe('relative_path');
+      expect(await reasonOf(fs.unlink(p)), `unlink ${p}`).toBe('relative_path');
+      expect(await reasonOf(fs.mkdir(p, 0o700)), `mkdir ${p}`).toBe('relative_path');
+      expect(await reasonOf(fs.rmdir(p)), `rmdir ${p}`).toBe('relative_path');
+      expect(await reasonOf(fs.chmod(p, 0o600)), `chmod ${p}`).toBe('relative_path');
+      expect(await reasonOf(fs.fsyncDir(p)), `fsyncDir ${p}`).toBe('relative_path');
+    }
+    expect(touched).toEqual([]);
+  });
+  it('对照:绝对路径照常(根下由封存字节回答;根外委托底层)', async () => {
+    const mem = new MemFs(1000);
+    mem.writeFile('/out/a', 'x\n');
+    const fs = createSealedFs(mem, tree());
+    expect((await fs.lstat(`${ROOT}/README.md`)).kind).toBe('file');
+    expect((await fs.lstat('/out/a')).kind).toBe('file');
+    await fs.rename('/out/a', '/out/b');
+    expect(mem.readText('/out/b')).toBe('x\n');
+  });
+});

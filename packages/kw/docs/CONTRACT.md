@@ -30,43 +30,43 @@
 
 ### 1.1 顶层
 
-| 键 | 类型 | 必填 | 缺省 | 块 |
-|---|---|---|---|---|
-| `version` | `int`，只能为 `1` | 是 | — | 1 |
-| `project` | map（§1.2） | 是 | — | 1 |
-| `paths` | map（§1.3） | 否 | 全缺省 | 1 |
-| `sources` | list<map>（§1.4），长度 1..64 | 是 | — | 1 |
-| `egress` | map（§1.5） | 是 | — | 1 |
-| `model` | map（§1.6） | 是 | — | 1 |
-| `storage` | map（§1.8） | 否 | `{backend: local}` | 1 |
-| `serve` | map（§1.9） | 否 | 全缺省 | 3 |
-| `lost_ack` | list<`{fact_id, block_id, release_id, by, on}`>（全部必填） | 否 | `[]` | 1 | 人工解除墓碑（§8.4 (c)）；缺字段即 `E_CONFIG_HALF` |
-| `eval` | map（§1.10） | 否 | 缺省不启用 | 4 |
+| 键         | 类型                                                        | 必填 | 缺省               | 块  |
+| ---------- | ----------------------------------------------------------- | ---- | ------------------ | --- |
+| `version`  | `int`，只能为 `1`                                           | 是   | —                  | 1   |
+| `project`  | map（§1.2）                                                 | 是   | —                  | 1   |
+| `paths`    | map（§1.3）                                                 | 否   | 全缺省             | 1   |
+| `sources`  | list<map>（§1.4），长度 1..64                               | 是   | —                  | 1   |
+| `egress`   | map（§1.5）                                                 | 是   | —                  | 1   |
+| `model`    | map（§1.6）                                                 | 是   | —                  | 1   |
+| `storage`  | map（§1.8）                                                 | 否   | `{backend: local}` | 1   |
+| `serve`    | map（§1.9）                                                 | 否   | 全缺省             | 3   |
+| `lost_ack` | list<`{fact_id, block_id, release_id, by, on}`>（全部必填） | 否   | `[]`               | 1   | 人工解除墓碑（§8.4 (c)）；缺字段即 `E_CONFIG_HALF` |
+| `eval`     | map（§1.10）                                                | 否   | 缺省不启用         | 4   |
 
 ### 1.2 `project`
 
-| 键 | 类型 | 必填 | 缺省 | 校验 |
-|---|---|---|---|---|
-| `name` | str | 是 | — | `^[a-z0-9][a-z0-9-]{0,62}$`；用作 `~/.kw/<name>/` 目录名 |
-| `language` | `zh` \| `en` | 否 | `zh` | 影响否定/草案词表与页面文案 |
-| `corpus` | `real` \| `fixture` | 否 | `real` | `fixture` 的条件见 §1.7 |
-| `entity_types` | map<str, EntityType>，1..32 项 | 是 | — | 键 `^[a-z][a-z0-9_]{0,31}$` |
+| 键             | 类型                           | 必填 | 缺省   | 校验                                                     |
+| -------------- | ------------------------------ | ---- | ------ | -------------------------------------------------------- |
+| `name`         | str                            | 是   | —      | `^[a-z0-9][a-z0-9-]{0,62}$`；用作 `~/.kw/<name>/` 目录名 |
+| `language`     | `zh` \| `en`                   | 否   | `zh`   | 影响否定/草案词表与页面文案                              |
+| `corpus`       | `real` \| `fixture`            | 否   | `real` | `fixture` 的条件见 §1.7                                  |
+| `entity_types` | map<str, EntityType>，1..32 项 | 是   | —      | 键 `^[a-z][a-z0-9_]{0,31}$`                              |
 
 `EntityType`：
 
-| 键 | 类型 | 必填 | 缺省 | 校验 |
-|---|---|---|---|---|
-| `label` | str | 否 | 同键名 | 页面展示名 |
-| `key.pattern` | str（正则源） | 否 | `^\S.{0,119}$` | 必须能编译、长度 ≤ 200、禁止回溯炸弹构造（用线性时间引擎或 `re2` 语义子集；编译后跑 1ms 预算探测，超时即拒） |
-| `key.normalize` | `none` \| `trim_casefold` | 否 | `trim_casefold` | 实体键规范化（NFKC + 去首尾空白 + 折叠连续空白 + casefold） |
-| `attributes` | list<str>，1..64 | 是 | — | 属性枚举，`^[a-z][a-z0-9_]{0,47}$`，不重复；**候选的属性不在枚举内即拒收**（`unknown_attribute`） |
+| 键              | 类型                      | 必填 | 缺省            | 校验                                                                                                         |
+| --------------- | ------------------------- | ---- | --------------- | ------------------------------------------------------------------------------------------------------------ |
+| `label`         | str                       | 否   | 同键名          | 页面展示名                                                                                                   |
+| `key.pattern`   | str（正则源）             | 否   | `^\S.{0,119}$`  | 必须能编译、长度 ≤ 200、禁止回溯炸弹构造（用线性时间引擎或 `re2` 语义子集；编译后跑 1ms 预算探测，超时即拒） |
+| `key.normalize` | `none` \| `trim_casefold` | 否   | `trim_casefold` | 实体键规范化（NFKC + 去首尾空白 + 折叠连续空白 + casefold）                                                  |
+| `attributes`    | list<str>，1..64          | 是   | —               | 属性枚举，`^[a-z][a-z0-9_]{0,47}$`，不重复；**候选的属性不在枚举内即拒收**（`unknown_attribute`）            |
 
 ### 1.3 `paths`
 
-| 键 | 类型 | 缺省 | 说明 |
-|---|---|---|---|
-| `data_dir` | path | `~/.kw/<project.name>` | 所有私有产物的根（§2） |
-| `allow_inside_git` | bool | `false` | 为 `false` 时 `data_dir` 与所有输出目录不得位于**任何 git 工作树**内 |
+| 键                 | 类型 | 缺省                   | 说明                                                                 |
+| ------------------ | ---- | ---------------------- | -------------------------------------------------------------------- |
+| `data_dir`         | path | `~/.kw/<project.name>` | 所有私有产物的根（§2）                                               |
+| `allow_inside_git` | bool | `false`                | 为 `false` 时 `data_dir` 与所有输出目录不得位于**任何 git 工作树**内 |
 
 规则（`PathGuard`，在**每次写入前**与加载配置时各检查一次）：
 
@@ -80,99 +80,99 @@
 
 ### 1.4 `sources[]`
 
-| 键 | 类型 | 必填 | 缺省 | 校验 |
-|---|---|---|---|---|
-| `id` | str | 是 | — | `^[a-z0-9][a-z0-9_-]{0,31}$`，唯一 |
-| `category` | str | 是 | — | `^[a-z][a-z0-9_]{0,31}$`；与 `egress.allow_categories` 比对 |
-| `root` | path | 是 | — | 必须是已存在目录；不得是 `/`、家目录本身、文件系统根；不得与另一源 root 相等 |
-| `include` | list<glob>，1..32 | 是 | — | **必须显式**，无缺省（防止「全收」）；glob 语法见 §3.2 |
-| `exclude` | list<glob> | 否 | `[]` | 命中即排除，优先于 include |
-| `format` | `markdown` \| `text` \| `json` \| `csv` | 是 | — | 一个源只一种格式 |
-| `authority` | int 0..100 | 否 | `50` | **权威等级由源配置（即路径）决定**，数值大者权威高 |
-| `scope` | 对象 | 否 | `{kind: none}` | `{kind: none}`（作用域 `*`）／`{kind: fixed, value: str}`／`{kind: path_segment, index: int>=0}`（取 root 相对路径的第 index 个目录组件，缺失即拒收该文件） |
-| `follow_symlinks` | `false` | 否 | `false` | **只接受字面量 `false`**；`true` → `E_CONFIG_SYMLINK` |
-| `max_file_bytes` | int | 否 | `1048576` | 超过则该文件进 `skipped` 并计入失败阈值（`file_too_large`），不截断 |
-| `csv.delimiter` | 单字符 | 否 | `,` | 仅 `format: csv`；不得为 `"`、CR、LF |
-| `csv.header` | bool | 否 | `true` | `false` 时列只能用序号 |
-| `csv.key_column` | str \| int | 否 | 无 | 展示键列（名或 0 起序号） |
-| `json.records_pointer` | str（JSON Pointer） | 否 | `""` | 指向记录数组；`""` 且根为数组 → 根数组元素为记录；根为对象且未配置 → 整个对象为单条记录 |
-| `json.key_pointer` | str | 否 | 无 | 相对记录的展示键指针 |
-| `duplicate_key` | `reject` \| `disambiguate` | 否 | `reject` | 同一文件内展示键重复的处理（§4.5） |
+| 键                     | 类型                                    | 必填 | 缺省           | 校验                                                                                                                                                        |
+| ---------------------- | --------------------------------------- | ---- | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`                   | str                                     | 是   | —              | `^[a-z0-9][a-z0-9_-]{0,31}$`，唯一                                                                                                                          |
+| `category`             | str                                     | 是   | —              | `^[a-z][a-z0-9_]{0,31}$`；与 `egress.allow_categories` 比对                                                                                                 |
+| `root`                 | path                                    | 是   | —              | 必须是已存在目录；不得是 `/`、家目录本身、文件系统根；不得与另一源 root 相等                                                                                |
+| `include`              | list<glob>，1..32                       | 是   | —              | **必须显式**，无缺省（防止「全收」）；glob 语法见 §3.2                                                                                                      |
+| `exclude`              | list<glob>                              | 否   | `[]`           | 命中即排除，优先于 include                                                                                                                                  |
+| `format`               | `markdown` \| `text` \| `json` \| `csv` | 是   | —              | 一个源只一种格式                                                                                                                                            |
+| `authority`            | int 0..100                              | 否   | `50`           | **权威等级由源配置（即路径）决定**，数值大者权威高                                                                                                          |
+| `scope`                | 对象                                    | 否   | `{kind: none}` | `{kind: none}`（作用域 `*`）／`{kind: fixed, value: str}`／`{kind: path_segment, index: int>=0}`（取 root 相对路径的第 index 个目录组件，缺失即拒收该文件） |
+| `follow_symlinks`      | `false`                                 | 否   | `false`        | **只接受字面量 `false`**；`true` → `E_CONFIG_SYMLINK`                                                                                                       |
+| `max_file_bytes`       | int                                     | 否   | `1048576`      | 超过则该文件进 `skipped` 并计入失败阈值（`file_too_large`），不截断                                                                                         |
+| `csv.delimiter`        | 单字符                                  | 否   | `,`            | 仅 `format: csv`；不得为 `"`、CR、LF                                                                                                                        |
+| `csv.header`           | bool                                    | 否   | `true`         | `false` 时列只能用序号                                                                                                                                      |
+| `csv.key_column`       | str \| int                              | 否   | 无             | 展示键列（名或 0 起序号）                                                                                                                                   |
+| `json.records_pointer` | str（JSON Pointer）                     | 否   | `""`           | 指向记录数组；`""` 且根为数组 → 根数组元素为记录；根为对象且未配置 → 整个对象为单条记录                                                                     |
+| `json.key_pointer`     | str                                     | 否   | 无             | 相对记录的展示键指针                                                                                                                                        |
+| `duplicate_key`        | `reject` \| `disambiguate`              | 否   | `reject`       | 同一文件内展示键重复的处理（§4.5）                                                                                                                          |
 
 `csv.*` / `json.*` 出现在其他 `format` 的源上 → 拒绝。
 
 ### 1.5 `egress`（含审批记录）
 
-| 键 | 类型 | 必填 | 缺省 | 校验 |
-|---|---|---|---|---|
-| `allow_categories` | list<str> | 是（可为空） | — | 空 = 无任何类别可出境；每个类别必须出现在某个 `sources[].category` |
-| `statement_types` | list，取自 `status / decision / reason / pitfall / location` | 否 | 五类全开 | 候选的 `statement_type` 不在此列 → 拒收 |
-| `scan.builtin` | bool | 否 | `true` | 内置密钥规则（常见云厂商 / token 前缀 / PEM 块 / `Authorization` 请求头），规则表随契约版本 |
-| `scan.entropy` | `{enabled: bool, min_len: int, bits_per_char: number}` | 否 | `{true, 24, 4.0}` | 高熵串 |
-| `scan.custom_terms` | list<str> | 否 | `[]` | 字面量敏感词（大小写不敏感） |
-| `scan.custom_regex` | list<str> | 否 | `[]` | 同 §1.2 正则限制 |
-| `scan.on_hit` | `redact` \| `block` | 否 | `redact` | `block`：命中即整个文件拒绝（`scan_blocked`） |
-| `approvals` | list<Approval> | 否 | `[]` | 见下；`corpus: real` 时发送前必须有覆盖项（§1.7） |
+| 键                  | 类型                                                         | 必填         | 缺省              | 校验                                                                                        |
+| ------------------- | ------------------------------------------------------------ | ------------ | ----------------- | ------------------------------------------------------------------------------------------- |
+| `allow_categories`  | list<str>                                                    | 是（可为空） | —                 | 空 = 无任何类别可出境；每个类别必须出现在某个 `sources[].category`                          |
+| `statement_types`   | list，取自 `status / decision / reason / pitfall / location` | 否           | 五类全开          | 候选的 `statement_type` 不在此列 → 拒收                                                     |
+| `scan.builtin`      | bool                                                         | 否           | `true`            | 内置密钥规则（常见云厂商 / token 前缀 / PEM 块 / `Authorization` 请求头），规则表随契约版本 |
+| `scan.entropy`      | `{enabled: bool, min_len: int, bits_per_char: number}`       | 否           | `{true, 24, 4.0}` | 高熵串                                                                                      |
+| `scan.custom_terms` | list<str>                                                    | 否           | `[]`              | 字面量敏感词（大小写不敏感）                                                                |
+| `scan.custom_regex` | list<str>                                                    | 否           | `[]`              | 同 §1.2 正则限制                                                                            |
+| `scan.on_hit`       | `redact` \| `block`                                          | 否           | `redact`          | `block`：命中即整个文件拒绝（`scan_blocked`）                                               |
+| `approvals`         | list<Approval>                                               | 否           | `[]`              | 见下；`corpus: real` 时发送前必须有覆盖项（§1.7）                                           |
 
 `Approval`（**全部字段必填**，缺一即拒绝启动）：
 
-| 键 | 类型 | 说明 |
-|---|---|---|
-| `id` | str | 唯一 |
-| `purpose` | `extract` \| `verify` \| `curate` \| `storage` \| `export` | 用途；`storage`/`export` 是**单独授权**，不被模型类用途覆盖 |
-| `adapter` | 枚举（`gateway`/`claude-api`/`claude-cli`/`fake`）；`purpose` 为 `storage`/`export` 时填后端名（`local`/`ssh`/`cloudflare`） | 绑定的适配器或后端 |
-| `endpoint` | str | 规范化 origin（`scheme://host:port`，小写，缺省端口补全）；`local` 后端填 `file:`；`fake` 填 `none:` |
-| `account` | str | 账号 / 租户标识（非密钥） |
-| `categories` | list<str>，非空 | 数据类别 |
-| `expires_at` | RFC 3339 | 必须在将来且距今 ≤ 366 天；过期即无效 |
-| `approved_by` | str | 确认人（留存确认人） |
-| `approved_on` | 日期 | 确认日期 |
+| 键            | 类型                                                                                                                         | 说明                                                                                                 |
+| ------------- | ---------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `id`          | str                                                                                                                          | 唯一                                                                                                 |
+| `purpose`     | `extract` \| `verify` \| `curate` \| `storage` \| `export`                                                                   | 用途；`storage`/`export` 是**单独授权**，不被模型类用途覆盖                                          |
+| `adapter`     | 枚举（`gateway`/`claude-api`/`claude-cli`/`fake`）；`purpose` 为 `storage`/`export` 时填后端名（`local`/`ssh`/`cloudflare`） | 绑定的适配器或后端                                                                                   |
+| `endpoint`    | str                                                                                                                          | 规范化 origin（`scheme://host:port`，小写，缺省端口补全）；`local` 后端填 `file:`；`fake` 填 `none:` |
+| `account`     | str                                                                                                                          | 账号 / 租户标识（非密钥）                                                                            |
+| `categories`  | list<str>，非空                                                                                                              | 数据类别                                                                                             |
+| `expires_at`  | RFC 3339                                                                                                                     | 必须在将来且距今 ≤ 366 天；过期即无效                                                                |
+| `approved_by` | str                                                                                                                          | 确认人（留存确认人）                                                                                 |
+| `approved_on` | 日期                                                                                                                         | 确认日期                                                                                             |
 
 **审批核对（`ApprovalGate`，端口见 §14）**：`check(dest: Destination, categories, purpose, now)`，`Destination = {adapter, endpoint, account}`；通过当且仅当存在一条 Approval 同时满足：`purpose` 相等、`adapter` 相等、`endpoint` 相等（规范化后逐字）、`account` 相等、`categories ⊇ 请求类别`、`now < expires_at`。**调用时机两次**：(a) 构建开始前（对配置的目的地与全部将发送的类别）；(b) **每次实际发送前**（在 ModelAdapter 的传输层入口，用**实际将连接的 endpoint**——重定向后的最终 origin 也必须再核一次）。不符 → `E_APPROVAL_DESTINATION`，**在任何字节离开进程之前**抛出。审批只是记录，不证明供应商留存行为（文档与 `kw status` 输出都要写这句）。
 
 ### 1.6 `model`
 
-| 键 | 类型 | 必填 | 缺省 | 块 | 校验 |
-|---|---|---|---|---|---|
-| `adapter` | `gateway` \| `claude-api` \| `claude-cli` \| `fake` | 否 | `gateway` | 1 仅 `fake` 可运行 | 第 1 块配置为其他值 → 退出码 3（`E_ADAPTER_UNAVAILABLE`），不是 2 |
-| `endpoint_env` | str（环境变量名） | `gateway`/`claude-api` 时是 | — | 2 | 只能是变量名 |
-| `api_key_env` | str | `gateway`/`claude-api` 时是 | — | 2 | 只能是变量名 |
-| `models.extract` / `models.verify` / `models.curate` | str | 非 `fake` 时是 | — | 2 | |
-| `params.temperature` | number 0..1 | 否 | `0` | 2 | |
-| `params.max_output_tokens` | int | 否 | `2048` | 1 | 每次调用的最大输出，**BudgetGate 预留值的一部分**，必须 ≤ `budget.call_max_tokens` |
-| `timeout` | dur | 否 | `120s` | 1 | 单次调用超时（AbortSignal），也是并发占位的 `deadline` |
-| `retry.max_attempts` | int 1..5 | 否 | `3` | 1 | 含首次；策略拒绝**不**重试 |
-| `failure.max_rate` | number 0..1 | 否 | `0.1` | 1 | 失败率阈值（§8.3） |
-| `failure.policy_stop_streak` | int | 否 | `3` | 1 | 按块顺序连续策略拒绝 N 块即停 |
-| `budget` | map | **是** | — | 1 | 见下 |
-| `fake.script` | path | `adapter: fake` 时是 | — | 1 | 候选脚本（§6.5） |
-| `fake.judge_script` | path | 否 | 无（全判支持） | 1 | 判定脚本（§5.4） |
+| 键                                                   | 类型                                                | 必填                        | 缺省           | 块                 | 校验                                                                               |
+| ---------------------------------------------------- | --------------------------------------------------- | --------------------------- | -------------- | ------------------ | ---------------------------------------------------------------------------------- |
+| `adapter`                                            | `gateway` \| `claude-api` \| `claude-cli` \| `fake` | 否                          | `gateway`      | 1 仅 `fake` 可运行 | 第 1 块配置为其他值 → 退出码 3（`E_ADAPTER_UNAVAILABLE`），不是 2                  |
+| `endpoint_env`                                       | str（环境变量名）                                   | `gateway`/`claude-api` 时是 | —              | 2                  | 只能是变量名                                                                       |
+| `api_key_env`                                        | str                                                 | `gateway`/`claude-api` 时是 | —              | 2                  | 只能是变量名                                                                       |
+| `models.extract` / `models.verify` / `models.curate` | str                                                 | 非 `fake` 时是              | —              | 2                  |                                                                                    |
+| `params.temperature`                                 | number 0..1                                         | 否                          | `0`            | 2                  |                                                                                    |
+| `params.max_output_tokens`                           | int                                                 | 否                          | `2048`         | 1                  | 每次调用的最大输出，**BudgetGate 预留值的一部分**，必须 ≤ `budget.call_max_tokens` |
+| `timeout`                                            | dur                                                 | 否                          | `120s`         | 1                  | 单次调用超时（AbortSignal），也是并发占位的 `deadline`                             |
+| `retry.max_attempts`                                 | int 1..5                                            | 否                          | `3`            | 1                  | 含首次；策略拒绝**不**重试                                                         |
+| `failure.max_rate`                                   | number 0..1                                         | 否                          | `0.1`          | 1                  | 失败率阈值（§8.3）                                                                 |
+| `failure.policy_stop_streak`                         | int                                                 | 否                          | `3`            | 1                  | 按块顺序连续策略拒绝 N 块即停                                                      |
+| `budget`                                             | map                                                 | **是**                      | —              | 1                  | 见下                                                                               |
+| `fake.script`                                        | path                                                | `adapter: fake` 时是        | —              | 1                  | 候选脚本（§6.5）                                                                   |
+| `fake.judge_script`                                  | path                                                | 否                          | 无（全判支持） | 1                  | 判定脚本（§5.4）                                                                   |
 
 `budget`（**四项缺一即拒绝**，`E_CONFIG_HALF`；`timezone`、`unit` 有缺省）：
 
-| 键 | 类型 | 缺省 | 校验 |
-|---|---|---|---|
-| `call_max_tokens` | int ≥ 1 | 必填 | 单次调用「输入上界 + 最大输出」上限 |
-| `build_max_tokens` | int ≥ `call_max_tokens` | 必填 | 单次构建总量上限 |
-| `daily_max_tokens` | int ≥ `build_max_tokens` | 必填 | 项目级每日上限 |
-| `max_concurrency` | int 1..64 | 必填 | 并发在途调用上限 |
-| `timezone` | IANA 时区名 | `UTC` | 日界线：该时区 00:00（见 §7.5） |
-| `unit` | `tokens` | `tokens` | 只支持 tokens；费用估算用 `price_per_mtok`（可选 `{input: number, output: number}`，仅打印，不参与限额） |
+| 键                 | 类型                     | 缺省     | 校验                                                                                                     |
+| ------------------ | ------------------------ | -------- | -------------------------------------------------------------------------------------------------------- |
+| `call_max_tokens`  | int ≥ 1                  | 必填     | 单次调用「输入上界 + 最大输出」上限                                                                      |
+| `build_max_tokens` | int ≥ `call_max_tokens`  | 必填     | 单次构建总量上限                                                                                         |
+| `daily_max_tokens` | int ≥ `build_max_tokens` | 必填     | 项目级每日上限                                                                                           |
+| `max_concurrency`  | int 1..64                | 必填     | 并发在途调用上限                                                                                         |
+| `timezone`         | IANA 时区名              | `UTC`    | 日界线：该时区 00:00（见 §7.5）                                                                          |
+| `unit`             | `tokens`                 | `tokens` | 只支持 tokens；费用估算用 `price_per_mtok`（可选 `{input: number, output: number}`，仅打印，不参与限额） |
 
 **无法给出可执行上界的适配器不得宣称支持硬预算**：适配器在注册时声明 `bound: 'enforced' | 'none'`；`none` 的适配器 `claims_hard_budget=false`，BudgetGate 对其只允许 `corpus: fixture`（实验用途），真语料 → `E_ADAPTER_NO_BOUND`。
 
 ### 1.7 跨字段规则（拒绝启动 / 拒绝构建）
 
-| # | 条件 | 结果 |
-|---|---|---|
-| X1 | **脚本与标记同走受限打开端口**：标记与 `fake.script` / `fake.judge_script` 都由 SourceReader 同级的 `openUnderRoot(root, rel)`（§3.3 同一算法：逐级 lstat、拒链接、读一次、身份复核）从已验证的 fixture root 下读取，校验与解析绑定同一份字节；叶子或父目录是外链 → `E_FIXTURE_CONDITION` 且外部对象未被读取（T0.3 含此二例）。`corpus: fixture` 且（`adapter != fake`；或任一 `sources.root` 下缺文件 `.kw-fixture`（内容恰为 `synthetic\n`）；或 root 不在工具仓库树内；或 `fake.script` / `fake.judge_script` 不位于**某个已通过标记检查的 fixture root 之内**） | 退出码 3，`E_FIXTURE_CONDITION`（夹具资格同时覆盖语料与脚本，脚本不得来自仓库外或真语料目录） |
-| X2 | **第 1 块无条件拒绝 `corpus: real`**（含缺省值），**即使提供了完整的 fake 审批**也拒绝 | 退出码 3，`E_CORPUS_REAL_UNAVAILABLE`（真语料从第 2 块起经真适配器 + 审批；第 1 块唯一可运行形态是 `fixture` + `fake`） |
-| X3 | （第 2 块起生效）`corpus: real` 且 `egress.approvals` 中没有覆盖 `(purpose=extract,verify)`、所用适配器/端点/账号、全部 `allow_categories` 的有效审批 | 退出码 3，`E_APPROVAL_MISSING`；第 1 块里该检查对 `fixture` 不适用，但 `ApprovalGate` 的判定函数与负例在 1a 就实现并测试 |
-| X4 | `claude-cli` 且 `corpus: real` | 退出码 3，`E_ADAPTER_EXPERIMENTAL`（第 2 块给出放行条件前不可用） |
-| X5 | `storage.backend != local` | 第 1 块退出码 3，`E_BACKEND_UNAVAILABLE`（形状先校验，缺项则退出码 2） |
-| X6 | `egress.allow_categories` 含某类别但无任何 `sources.category` 对应；或某源 `category` 不在 `allow_categories`（该源**不会被读取**，仅在 `kw status` 里提示 `source_not_allowed`，不是错误） | 前者退出码 2 |
-| X7 | `model.params.max_output_tokens > budget.call_max_tokens` | 退出码 2 |
-| X8 | `storage.local.root` 位于某个 `sources.root` 内或反之 | 退出码 2（同 PathGuard 4） |
+| #   | 条件                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                | 结果                                                                                                                     |
+| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| X1  | **脚本与标记同走受限打开端口**：标记与 `fake.script` / `fake.judge_script` 都由 SourceReader 同级的 `openUnderRoot(root, rel)`（§3.3 同一算法：逐级 lstat、拒链接、读一次、身份复核）从已验证的 fixture root 下读取，校验与解析绑定同一份字节；叶子或父目录是外链 → `E_FIXTURE_CONDITION` 且外部对象未被读取（T0.3 含此二例）。`corpus: fixture` 且（`adapter != fake`；或任一 `sources.root` 下缺文件 `.kw-fixture`（内容恰为 `synthetic\n`）；或 root 不在工具仓库树内；或 `fake.script` / `fake.judge_script` 不位于**某个已通过标记检查的 fixture root 之内**） | 退出码 3，`E_FIXTURE_CONDITION`（夹具资格同时覆盖语料与脚本，脚本不得来自仓库外或真语料目录）                            |
+| X2  | **第 1 块无条件拒绝 `corpus: real`**（含缺省值），**即使提供了完整的 fake 审批**也拒绝                                                                                                                                                                                                                                                                                                                                                                                                                                                                              | 退出码 3，`E_CORPUS_REAL_UNAVAILABLE`（真语料从第 2 块起经真适配器 + 审批；第 1 块唯一可运行形态是 `fixture` + `fake`）  |
+| X3  | （第 2 块起生效）`corpus: real` 且 `egress.approvals` 中没有覆盖 `(purpose=extract,verify)`、所用适配器/端点/账号、全部 `allow_categories` 的有效审批                                                                                                                                                                                                                                                                                                                                                                                                               | 退出码 3，`E_APPROVAL_MISSING`；第 1 块里该检查对 `fixture` 不适用，但 `ApprovalGate` 的判定函数与负例在 1a 就实现并测试 |
+| X4  | `claude-cli` 且 `corpus: real`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | 退出码 3，`E_ADAPTER_EXPERIMENTAL`（第 2 块给出放行条件前不可用）                                                        |
+| X5  | `storage.backend != local`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          | 第 1 块退出码 3，`E_BACKEND_UNAVAILABLE`（形状先校验，缺项则退出码 2）                                                   |
+| X6  | `egress.allow_categories` 含某类别但无任何 `sources.category` 对应；或某源 `category` 不在 `allow_categories`（该源**不会被读取**，仅在 `kw status` 里提示 `source_not_allowed`，不是错误）                                                                                                                                                                                                                                                                                                                                                                         | 前者退出码 2                                                                                                             |
+| X7  | `model.params.max_output_tokens > budget.call_max_tokens`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           | 退出码 2                                                                                                                 |
+| X8  | `storage.local.root` 位于某个 `sources.root` 内或反之                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               | 退出码 2（同 PathGuard 4）                                                                                               |
 
 **「一半配置」的逐对枚举**（均退出码 2，`E_CONFIG_HALF`，错误消息列出缺失的键路径，不列值）：
 
@@ -189,13 +189,13 @@
 
 ### 1.8 `storage`
 
-| 键 | 类型 | 必填 | 缺省 | 块 |
-|---|---|---|---|---|
-| `backend` | `local` \| `ssh` \| `cloudflare` | 否 | `local` | 1（仅 local） |
-| `local.root` | path | 否 | `<data_dir>/store` | 1 |
-| `local.keep_releases` | int ≥ 1 | 否 | `5` | 1（保留策略定义，第 1 块**不删除任何版本**） |
-| `ssh.host` / `ssh.dir` / `ssh.approval_id` | str | `backend: ssh` 时全部必填 | — | 6 |
-| `cloudflare.account_id_env` / `bucket` / `worker_name` / `token_env` / `approval_id` | str | `backend: cloudflare` 时全部必填 | — | 6 |
+| 键                                                                                   | 类型                             | 必填                             | 缺省               | 块                                           |
+| ------------------------------------------------------------------------------------ | -------------------------------- | -------------------------------- | ------------------ | -------------------------------------------- |
+| `backend`                                                                            | `local` \| `ssh` \| `cloudflare` | 否                               | `local`            | 1（仅 local）                                |
+| `local.root`                                                                         | path                             | 否                               | `<data_dir>/store` | 1                                            |
+| `local.keep_releases`                                                                | int ≥ 1                          | 否                               | `5`                | 1（保留策略定义，第 1 块**不删除任何版本**） |
+| `ssh.host` / `ssh.dir` / `ssh.approval_id`                                           | str                              | `backend: ssh` 时全部必填        | —                  | 6                                            |
+| `cloudflare.account_id_env` / `bucket` / `worker_name` / `token_env` / `approval_id` | str                              | `backend: cloudflare` 时全部必填 | —                  | 6                                            |
 
 `approval_id` 必须指向一条 `purpose: storage` 的审批。非本地后端**在没有该审批时不得被调用**（`ApprovalGate` 在 Publisher 前核一次）。
 
@@ -213,20 +213,20 @@
 
 根：`D = paths.data_dir`（缺省 `~/.kw/<project>`），`S = storage.local.root`（缺省 `D/store`）。**所有产物位置都由 PathGuard（§1.3）约束**；写入前先校验，失败即停。
 
-| 产物 | 位置 | 内容 | 敏感度 | 去向 / 生命周期 |
-|---|---|---|---|---|
-| 配置 | `D/kw.yaml`（`kw init` 缺省）或 `--config` | 配置，仅环境变量名 | 低 | 用户保管；不入工具仓库 |
-| 快照（冻结） | `D/staged/<snapshot_id>/files/…` + `MANIFEST.json` | 脱敏后的语料副本、清单 | **高**（语料） | 构建后保留；`kw` 不自动同步；删除由使用者决定；封存后 mode `0400`/`0500` |
-| 快照脱敏映射（可选，私有） | `D/staged/<snapshot_id>/private/redaction-map.json` | 脱敏前位置映射 | **高** | **永不进入 releases，永不被 Renderer 读取**；默认不生成（`scan.keep_map: false`，第 1 块不实现生成） |
-| 临时文件 | `D/tmp/<build_id>/` | 复制 / 渲染中间物 | 高 | 构建结束（成功或失败）清理；崩溃残留由下次启动清理（`kw status` 报残留数） |
-| 抽取缓存 | `D/cache/extract/` | 候选缓存（第 2 块） | 高 | 第 1 块不创建；定义：只复用候选，证据每次按当前快照重绑 |
-| 构建日志 | `D/logs/build-<build_id>.jsonl` | 事件：阶段、计数、错误 `code`、块 id | 中 | **不存原值、不存原始请求体、不存引文**；只存 id、计数、`code`、长度；保留 30 天（`kw status` 提示，不自动删） |
-| 错误日志 | 同上（`level: error`） | 同上 | 中 | 同上；异常消息经脱敏器过滤；**禁止**把请求 / 响应体写入 |
-| 用量账本 | `D/ledger/usage.jsonl` + `D/ledger/ledger.lock` | 预留与结算（§7.4） | 低 | 追加式、项目级、跨构建与进程共享；永不截断 |
-| 状态 | `D/state/` | 代际分配器 `generation.json`、修订分配器 `revisions.json`、构建锁 `build.lock` | 低 | 永久 |
-| 产物（发布） | `S/releases/<release_id>/…`、`S/current`、`S/journal.jsonl`、`S/.lock` | wiki 页面、`RELEASE.json`、`facts.json`、`contrib.json` | **高**（含引文） | 读者可读；备份 / 同步由使用者显式决定 |
-| 导出 | `kw export`（第 4+ 块）目标，**须单独授权**（`purpose: export` 的审批） | 页面包 | 高 | 第 1 块不实现；`export` 命令存在即返回 `E_REFUSED`（保留命令名） |
-| 题集与评测结果 | 项目自带；评测输出写 `D/eval/` | 题集（冻结）、分数 | 中 | 第 1 块仅合成题集（§13.4 / ROADMAP 1b） |
+| 产物                       | 位置                                                                    | 内容                                                                           | 敏感度           | 去向 / 生命周期                                                                                               |
+| -------------------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------ | ---------------- | ------------------------------------------------------------------------------------------------------------- |
+| 配置                       | `D/kw.yaml`（`kw init` 缺省）或 `--config`                              | 配置，仅环境变量名                                                             | 低               | 用户保管；不入工具仓库                                                                                        |
+| 快照（冻结）               | `D/staged/<snapshot_id>/files/…` + `MANIFEST.json`                      | 脱敏后的语料副本、清单                                                         | **高**（语料）   | 构建后保留；`kw` 不自动同步；删除由使用者决定；封存后 mode `0400`/`0500`                                      |
+| 快照脱敏映射（可选，私有） | `D/staged/<snapshot_id>/private/redaction-map.json`                     | 脱敏前位置映射                                                                 | **高**           | **永不进入 releases，永不被 Renderer 读取**；默认不生成（`scan.keep_map: false`，第 1 块不实现生成）          |
+| 临时文件                   | `D/tmp/<build_id>/`                                                     | 复制 / 渲染中间物                                                              | 高               | 构建结束（成功或失败）清理；崩溃残留由下次启动清理（`kw status` 报残留数）                                    |
+| 抽取缓存                   | `D/cache/extract/`                                                      | 候选缓存（第 2 块）                                                            | 高               | 第 1 块不创建；定义：只复用候选，证据每次按当前快照重绑                                                       |
+| 构建日志                   | `D/logs/build-<build_id>.jsonl`                                         | 事件：阶段、计数、错误 `code`、块 id                                           | 中               | **不存原值、不存原始请求体、不存引文**；只存 id、计数、`code`、长度；保留 30 天（`kw status` 提示，不自动删） |
+| 错误日志                   | 同上（`level: error`）                                                  | 同上                                                                           | 中               | 同上；异常消息经脱敏器过滤；**禁止**把请求 / 响应体写入                                                       |
+| 用量账本                   | `D/ledger/usage.jsonl` + `D/ledger/ledger.lock`                         | 预留与结算（§7.4）                                                             | 低               | 追加式、项目级、跨构建与进程共享；永不截断                                                                    |
+| 状态                       | `D/state/`                                                              | 代际分配器 `generation.json`、修订分配器 `revisions.json`、构建锁 `build.lock` | 低               | 永久                                                                                                          |
+| 产物（发布）               | `S/releases/<release_id>/…`、`S/current`、`S/journal.jsonl`、`S/.lock`  | wiki 页面、`RELEASE.json`、`facts.json`、`contrib.json`                        | **高**（含引文） | 读者可读；备份 / 同步由使用者显式决定                                                                         |
+| 导出                       | `kw export`（第 4+ 块）目标，**须单独授权**（`purpose: export` 的审批） | 页面包                                                                         | 高               | 第 1 块不实现；`export` 命令存在即返回 `E_REFUSED`（保留命令名）                                              |
+| 题集与评测结果             | 项目自带；评测输出写 `D/eval/`                                          | 题集（冻结）、分数                                                             | 中               | 第 1 块仅合成题集（§13.4 / ROADMAP 1b）                                                                       |
 
 禁止输出通道（任何一个出现合成敏感标记即视为违规，测试逐个扫）：工具仓库树、stdout / stderr（除非显式 `--print-page`）、日志、临时目录残留、未授权的网络出站（第 1 块进程级断网断言：测试里把 `net`/`http`/`https`/`dns`/`child_process` 打桩为抛错）。
 
@@ -307,14 +307,30 @@ openAuthorized(s, relComponents[0..n-1]):
   "created_at": "2026-12-10T08:00:00Z",
   "project": "demo",
   "corpus": "fixture",
-  "sources": [{"id": "docs", "category": "docs", "authority": 50, "format": "markdown", "scope_rule": {"kind":"none"}}],
+  "sources": [
+    {
+      "id": "docs",
+      "category": "docs",
+      "authority": 50,
+      "format": "markdown",
+      "scope_rule": { "kind": "none" }
+    }
+  ],
   "files": [
-    {"path": "docs/a.md", "source_id": "docs", "frozen_sha256": "…", "bytes": 1234, "format": "markdown",
-     "authority": 50, "scope": "*", "redactions": [{"rule":"aws_key","count":1}]}
+    {
+      "path": "docs/a.md",
+      "source_id": "docs",
+      "frozen_sha256": "…",
+      "bytes": 1234,
+      "format": "markdown",
+      "authority": 50,
+      "scope": "*",
+      "redactions": [{ "rule": "aws_key", "count": 1 }]
+    }
   ],
   "private_sha256": "<private/source-hashes.json 的 sha256>",
-  "skipped": [{"path": "docs/big.md", "reason": "file_too_large"}],
-  "rejected": [{"path": "docs/bad.json", "reason": "json_duplicate_member"}],
+  "skipped": [{ "path": "docs/big.md", "reason": "file_too_large" }],
+  "rejected": [{ "path": "docs/bad.json", "reason": "json_duplicate_member" }],
   "manifest_sha256": "<sha256 of the canonical JSON of this object with snapshot_id and manifest_sha256 both omitted>"
 }
 ```
@@ -342,18 +358,18 @@ openAuthorized(s, relComponents[0..n-1]):
 ### 4.1 通用类型
 
 ```ts
-type Span = { start: number; end: number };          // 冻结文件字节区间，半开，UTF-8
+type Span = { start: number; end: number }; // 冻结文件字节区间，半开，UTF-8
 type Chunk = {
-  chunk_id: string;            // sha256(snapshot_id + "\0" + file(逻辑路径) + "\0" + file_sha256 + "\0" + canonical(chunk_locator))[0:32]；含逻辑路径，故两个相同内容的文件各有各的块 id、各自的权威
-  source_block_id: string;     // 跨构建稳定：sha256(logical_path + "\0" + stable_key)[0:32]，见 §8.4
-  file: string;                // manifest 中的 path
+  chunk_id: string; // sha256(snapshot_id + "\0" + file(逻辑路径) + "\0" + file_sha256 + "\0" + canonical(chunk_locator))[0:32]；含逻辑路径，故两个相同内容的文件各有各的块 id、各自的权威
+  source_block_id: string; // 跨构建稳定：sha256(logical_path + "\0" + stable_key)[0:32]，见 §8.4
+  file: string; // manifest 中的 path
   file_sha256: string;
-  format: 'markdown'|'text'|'json'|'csv';
-  span: Span;                  // 块在冻结文件中的区间
-  text: string;                // 送给模型 / 判定器的块文本（结构化块为带表头上下文的规范呈现，见下）
+  format: 'markdown' | 'text' | 'json' | 'csv';
+  span: Span; // 块在冻结文件中的区间
+  text: string; // 送给模型 / 判定器的块文本（结构化块为带表头上下文的规范呈现，见下）
   context: { headings?: string[]; header?: string[]; record_key?: string };
-  partial?: boolean;           // 单记录超长被按字段拆分
-  fields?: FieldRef[];         // 结构化块包含的字段成员集合；候选字段不在其中 → bad_field（partial 块跨块字段必拒）
+  partial?: boolean; // 单记录超长被按字段拆分
+  fields?: FieldRef[]; // 结构化块包含的字段成员集合；候选字段不在其中 → bad_field（partial 块跨块字段必拒）
 };
 ```
 
@@ -408,22 +424,24 @@ type Chunk = {
 ### 5.1 输入输出
 
 ```ts
-type FieldRef =                              // 结构化定位联合类型（md/text 不用）
+type FieldRef =
+  // 结构化定位联合类型（md/text 不用）
   | { kind: 'json'; record_index: number; pointer: string }
-  | { kind: 'csv';  record_index: number; column: number };
+  | { kind: 'csv'; record_index: number; column: number };
 type Candidate = {
   chunk_id: string;
-  field?: FieldRef;                        // 结构化必填（缺失 → bad_field）；与块的 format 必须同种
-  quote: string;                           // 原文引文，逐字
-  statement_type: 'status'|'decision'|'reason'|'pitfall'|'location';
-  entity_type: string; entity_key: string; // 实体键候选，经 key.pattern / normalize
-  attribute: string;                       // 必须 ∈ entity_types[type].attributes
-  value: string;                           // 事实值（短文本）
-  statement: string;                       // 一句陈述（供语义校验与渲染）
-  scope?: string;                          // 缺省取源的 scope 规则
-  effective_claimed?: boolean;             // 候选声称引文明确表达该值已生效（由判定器 `effective` 字段核实）
-  effective_date?: string;                 // YYYY-MM-DD
-  supersedes?: { target_value: string; quote: string; field?: FieldRef };  // 取代引文可在同一块的另一字段，须自带 field；否则默认与主引文同域
+  field?: FieldRef; // 结构化必填（缺失 → bad_field）；与块的 format 必须同种
+  quote: string; // 原文引文，逐字
+  statement_type: 'status' | 'decision' | 'reason' | 'pitfall' | 'location';
+  entity_type: string;
+  entity_key: string; // 实体键候选，经 key.pattern / normalize
+  attribute: string; // 必须 ∈ entity_types[type].attributes
+  value: string; // 事实值（短文本）
+  statement: string; // 一句陈述（供语义校验与渲染）
+  scope?: string; // 缺省取源的 scope 规则
+  effective_claimed?: boolean; // 候选声称引文明确表达该值已生效（由判定器 `effective` 字段核实）
+  effective_date?: string; // YYYY-MM-DD
+  supersedes?: { target_value: string; quote: string; field?: FieldRef }; // 取代引文可在同一块的另一字段，须自带 field；否则默认与主引文同域
 };
 ```
 
@@ -447,16 +465,16 @@ type Candidate = {
 ```ts
 type EvidenceRef = {
   snapshot_id: string;
-  file: string;                    // manifest path
-  file_sha256: string;             // 冻结文件摘要
+  file: string; // manifest path
+  file_sha256: string; // 冻结文件摘要
   chunk_id: string;
   source_block_id: string;
   locator:
-    | { kind:'md'; start:number; end:number }
-    | { kind:'json'; record_index:number; pointer:string; value_span:Span; dec:Span }
-    | { kind:'csv';  record_index:number; column:number;  value_span:Span; dec:Span };
-  quote_sha256: string;            // sha256(quote 的 UTF-8)
-  evidence_id: string;             // sha256(canonical({snapshot_id,file,file_sha256,chunk_id,locator,quote_sha256}))[0:32]
+    | { kind: 'md'; start: number; end: number }
+    | { kind: 'json'; record_index: number; pointer: string; value_span: Span; dec: Span }
+    | { kind: 'csv'; record_index: number; column: number; value_span: Span; dec: Span };
+  quote_sha256: string; // sha256(quote 的 UTF-8)
+  evidence_id: string; // sha256(canonical({snapshot_id,file,file_sha256,chunk_id,locator,quote_sha256}))[0:32]
 };
 ```
 
@@ -466,32 +484,40 @@ type EvidenceRef = {
 
 ```ts
 // 归属（谁的什么属性）、陈述、值、是否明确生效、日期、作用域、取代关系各自独立判定
-type FieldName = 'entity'|'attribute'|'statement'|'value'|'effective'|'effective_date'|'scope'|'supersedes_target';
-type Verdict = 'supported'|'unsupported'|'partial';
+type FieldName =
+  | 'entity'
+  | 'attribute'
+  | 'statement'
+  | 'value'
+  | 'effective'
+  | 'effective_date'
+  | 'scope'
+  | 'supersedes_target';
+type Verdict = 'supported' | 'unsupported' | 'partial';
 interface SupportJudge {
   judge(req: {
-    chunk_text: string;                    // 引文所在**完整块**
+    chunk_text: string; // 引文所在**完整块**
     quote: string;
-    fields: Partial<Record<FieldName, string>>;   // 待判字段原文
+    fields: Partial<Record<FieldName, string>>; // 待判字段原文
   }): Promise<JudgeResult>;
 }
 type JudgeResult =
-  | { kind:'ok'; verdicts: Partial<Record<FieldName, Verdict>> }   // 必须覆盖 req.fields 的每个键，否则视为 protocol_error
-  | { kind:'failed'; cause:'retryable'|'policy_refusal'|'protocol_error'|'usage_unknown' };  // 真判定器经 ModelAdapter，失败语义同 §6
+  | { kind: 'ok'; verdicts: Partial<Record<FieldName, Verdict>> } // 必须覆盖 req.fields 的每个键，否则视为 protocol_error
+  | { kind: 'failed'; cause: 'retryable' | 'policy_refusal' | 'protocol_error' | 'usage_unknown' }; // 真判定器经 ModelAdapter，失败语义同 §6
 ```
 
 处理规则（`issue()`，在 EvidenceVerifier 内）：
 
-| 条件（**签发条件**，按序检查） | 结果 |
-|---|---|
-| `entity`（引文与块是否支持「这条陈述说的是该实体」）与 `attribute`（是否说的是该属性）任一非 `supported` | **整条丢弃**，缺口 `semantic_unsupported`（防止「真引文挂错实体 / 属性」） |
-| `statement` 与 `value` 任一为 `unsupported` / `partial` | **整条丢弃**，缺口 `semantic_unsupported`（不计失败率分子） |
-| `effective`（引文是否**明确表达该值已生效 / 现行**，而非讨论、会议日期、计划）为 `supported` | `has_effective_statement=true`；否则 `false`（该声明只能进未确认，Merger R6） |
-| `effective_date` 缺失或非 `supported`（含「只是会议日期」） | **只去掉日期**，不影响 `has_effective_statement`（「即日起启用」无日期但明确生效 → 有效，`eff` 的日期条件取「日期缺失」分支） |
-| `scope` 非 `supported` | 回退源的 scope 规则值 |
-| 带取代边时 `supersedes_target`（取代引文是否确实指向候选所填 `target_value`）非 `supported` | 丢弃取代边，计数 `supersede_edge_rejected`（主声明不受影响）——防止「引文提到 A、候选却填 B」 |
-| 引文或陈述命中**否定/草案/拟议词表**（版本化，zh：`不 / 未 / 没有 / 非 / 无需 / 草案 / 拟 / 拟议 / 计划 / 待 / 暂定 / 可能 / 考虑`；en：`not / no longer / never / draft / proposed / pending / tentative / planned / may / might / TBD / WIP`；词表里的词按**词边界**（en）或子串（zh）匹配） | `hedged=true`：永不出「现行」、不具取代效力（Merger §9.2 P2） |
-| 判定器 `failed` | `retryable`：由 ModelAdapter/BudgetGate 层重试（§6/§7）；`policy_refusal`：记缺口 `judge_refused`，不重试；`protocol_error`：该块判定失败，计入失败率；`usage_unknown`：保守记账（§7.3）；`failed` 不带 verdicts，视同该次判定失败并按 retryable 路径处理 |
+| 条件（**签发条件**，按序检查）                                                                                                                                                                                                                                                                 | 结果                                                                                                                                                                                                                                                      |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `entity`（引文与块是否支持「这条陈述说的是该实体」）与 `attribute`（是否说的是该属性）任一非 `supported`                                                                                                                                                                                       | **整条丢弃**，缺口 `semantic_unsupported`（防止「真引文挂错实体 / 属性」）                                                                                                                                                                                |
+| `statement` 与 `value` 任一为 `unsupported` / `partial`                                                                                                                                                                                                                                        | **整条丢弃**，缺口 `semantic_unsupported`（不计失败率分子）                                                                                                                                                                                               |
+| `effective`（引文是否**明确表达该值已生效 / 现行**，而非讨论、会议日期、计划）为 `supported`                                                                                                                                                                                                   | `has_effective_statement=true`；否则 `false`（该声明只能进未确认，Merger R6）                                                                                                                                                                             |
+| `effective_date` 缺失或非 `supported`（含「只是会议日期」）                                                                                                                                                                                                                                    | **只去掉日期**，不影响 `has_effective_statement`（「即日起启用」无日期但明确生效 → 有效，`eff` 的日期条件取「日期缺失」分支）                                                                                                                             |
+| `scope` 非 `supported`                                                                                                                                                                                                                                                                         | 回退源的 scope 规则值                                                                                                                                                                                                                                     |
+| 带取代边时 `supersedes_target`（取代引文是否确实指向候选所填 `target_value`）非 `supported`                                                                                                                                                                                                    | 丢弃取代边，计数 `supersede_edge_rejected`（主声明不受影响）——防止「引文提到 A、候选却填 B」                                                                                                                                                              |
+| 引文或陈述命中**否定/草案/拟议词表**（版本化，zh：`不 / 未 / 没有 / 非 / 无需 / 草案 / 拟 / 拟议 / 计划 / 待 / 暂定 / 可能 / 考虑`；en：`not / no longer / never / draft / proposed / pending / tentative / planned / may / might / TBD / WIP`；词表里的词按**词边界**（en）或子串（zh）匹配） | `hedged=true`：永不出「现行」、不具取代效力（Merger §9.2 P2）                                                                                                                                                                                             |
+| 判定器 `failed`                                                                                                                                                                                                                                                                                | `retryable`：由 ModelAdapter/BudgetGate 层重试（§6/§7）；`policy_refusal`：记缺口 `judge_refused`，不重试；`protocol_error`：该块判定失败，计入失败率；`usage_unknown`：保守记账（§7.3）；`failed` 不带 verdicts，视同该次判定失败并按 retryable 路径处理 |
 
 判定请求 `fields` 一律含 `entity`（实体类型 + 键）与 `attribute`，其余按候选实际携带的字段加入；`effective` 只在候选声明了生效语义时请求。
 
@@ -502,22 +528,26 @@ type JudgeResult =
 ```ts
 type IssuedRecord = {
   v: 1;
-  record_id: string;               // sha256(canonical({evidence_id, entity_type, entity_key_norm, attribute, value_norm, scope}))[0:32]
+  record_id: string; // sha256(canonical({evidence_id, entity_type, entity_key_norm, attribute, value_norm, scope}))[0:32]
   evidence: EvidenceRef;
-  quote: string;                   // 引文原文（签发时已取得，Renderer / facts.json 直接用，**不回读快照**）
+  quote: string; // 引文原文（签发时已取得，Renderer / facts.json 直接用，**不回读快照**）
   claim: {
-    entity_type: string; entity_key: string;            // entity_key 为规范化后的键
-    attribute: string; scope: string;
-    value: string; value_norm: string;
-    statement: string; statement_type: Candidate['statement_type'];
+    entity_type: string;
+    entity_key: string; // entity_key 为规范化后的键
+    attribute: string;
+    scope: string;
+    value: string;
+    value_norm: string;
+    statement: string;
+    statement_type: Candidate['statement_type'];
     effective_date?: string;
     supersedes?: { target_value_norm: string; evidence: EvidenceRef };
   };
-  authority: number;               // 取自源配置，由代码填，永不取候选
+  authority: number; // 取自源配置，由代码填，永不取候选
   hedged: boolean;
   has_effective_statement: boolean;
   verdicts: Partial<Record<FieldName, Verdict>>;
-  mac: string;                     // HMAC-SHA256(issuer_key, canonical(record without mac))，hex
+  mac: string; // HMAC-SHA256(issuer_key, canonical(record without mac))，hex
 };
 ```
 
@@ -532,38 +562,44 @@ type IssuedRecord = {
 ### 6.1 请求与结果联合
 
 ```ts
-type Usage = { kind:'exact'; input_tokens: number; output_tokens: number } | { kind:'unknown' };
+type Usage = { kind: 'exact'; input_tokens: number; output_tokens: number } | { kind: 'unknown' };
 type ModelRequest = {
-  purpose: 'extract'|'verify'|'curate';
-  system: string; user: string;
-  max_output_tokens: number;                // 必须 ≤ budget.call_max_tokens - input_upper
-  call_id: string;                          // 幂等键：同一 call_id 的重试必须复用
-  auth: SendAuthorization;                  // 由 ModelPipeline 在**每次发送前**经 ApprovalGate.authorize 签出的不可变凭证：{destination, categories, purpose, nonce, mac}
-  voucher: DispatchVoucher;                 // 由 BudgetGate 在 reserve 成功时签出的一次性派发凭证（§7.3）
+  purpose: 'extract' | 'verify' | 'curate';
+  system: string;
+  user: string;
+  max_output_tokens: number; // 必须 ≤ budget.call_max_tokens - input_upper
+  call_id: string; // 幂等键：同一 call_id 的重试必须复用
+  auth: SendAuthorization; // 由 ModelPipeline 在**每次发送前**经 ApprovalGate.authorize 签出的不可变凭证：{destination, categories, purpose, nonce, mac}
+  voucher: DispatchVoucher; // 由 BudgetGate 在 reserve 成功时签出的一次性派发凭证（§7.3）
 };
 type ModelResult =
-  | { kind:'ok'; text: string; usage: Usage }
-  | { kind:'policy_refusal'; code: string; usage: Usage }                       // 不重试
-  | { kind:'retryable'; cause:'timeout'|'rate_limit'|'server_error'|'network'; retry_after_ms?: number; usage: Usage }
-  | { kind:'protocol_error'; code: string; usage: Usage }                       // 响应不合法 / schema 不符；不重试（同一请求再发不会变好），计入失败
-  | { kind:'usage_unknown'; text?: string; cause: string };                     // 调用可能已发生但无法得知用量
+  | { kind: 'ok'; text: string; usage: Usage }
+  | { kind: 'policy_refusal'; code: string; usage: Usage } // 不重试
+  | {
+      kind: 'retryable';
+      cause: 'timeout' | 'rate_limit' | 'server_error' | 'network';
+      retry_after_ms?: number;
+      usage: Usage;
+    }
+  | { kind: 'protocol_error'; code: string; usage: Usage } // 响应不合法 / schema 不符；不重试（同一请求再发不会变好），计入失败
+  | { kind: 'usage_unknown'; text?: string; cause: string }; // 调用可能已发生但无法得知用量
 interface ModelAdapter {
   readonly id: string;
-  readonly bound: 'enforced'|'none';                                   // 能否给出可执行输入上界与输出上限
-  inputUpperBound(req: Pick<ModelRequest,'system'|'user'>): number;    // 保守上界，缺省 = UTF-8 字节数（每 token ≥ 1 字节）
-  call(req: ModelRequest, signal: AbortSignal): Promise<ModelResult>;  // 不得抛业务错误，只返回联合；仅编程错误抛
+  readonly bound: 'enforced' | 'none'; // 能否给出可执行输入上界与输出上限
+  inputUpperBound(req: Pick<ModelRequest, 'system' | 'user'>): number; // 保守上界，缺省 = UTF-8 字节数（每 token ≥ 1 字节）
+  call(req: ModelRequest, signal: AbortSignal): Promise<ModelResult>; // 不得抛业务错误，只返回联合；仅编程错误抛
 }
 ```
 
 ### 6.2 处理语义（由 `ModelPipeline` = BudgetGate ∘ ApprovalGate ∘ Adapter 统一执行，调用方不自己处理）
 
-| 结果 | 动作 |
-|---|---|
-| `ok` | 结算实际用量（§7.3）；返回文本 |
-| `policy_refusal` | 结算；**不重试**；该块记缺口 `policy_refused`，计入「拒绝计数」；按**块顺序**（块序 = 清单中文件序 + 块序号，非完成顺序）连续 `failure.policy_stop_streak` 块拒绝即**停止构建**（退出码 5），不发布 |
-| `retryable` | 结算（用量未知则按预留全额）；若 `attempt < retry.max_attempts` 且预算允许**重新预留**后重试（**每次重试都是新的预留**，重试同样计入三层）；`retry_after_ms` 尊重但不超过 60s；耗尽重试 → 该块失败，计入失败率分子 |
-| `protocol_error` | 结算；不重试；该块失败，计入失败率分子 |
-| `usage_unknown` | **保守记账**：按该次预留全额结算；若带 `text` 且通过后续校验则使用；不得因其重试而「抹掉」之前的占用 |
+| 结果             | 动作                                                                                                                                                                                                               |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `ok`             | 结算实际用量（§7.3）；返回文本                                                                                                                                                                                     |
+| `policy_refusal` | 结算；**不重试**；该块记缺口 `policy_refused`，计入「拒绝计数」；按**块顺序**（块序 = 清单中文件序 + 块序号，非完成顺序）连续 `failure.policy_stop_streak` 块拒绝即**停止构建**（退出码 5），不发布                |
+| `retryable`      | 结算（用量未知则按预留全额）；若 `attempt < retry.max_attempts` 且预算允许**重新预留**后重试（**每次重试都是新的预留**，重试同样计入三层）；`retry_after_ms` 尊重但不超过 60s；耗尽重试 → 该块失败，计入失败率分子 |
+| `protocol_error` | 结算；不重试；该块失败，计入失败率分子                                                                                                                                                                             |
+| `usage_unknown`  | **保守记账**：按该次预留全额结算；若带 `text` 且通过后续校验则使用；不得因其重试而「抹掉」之前的占用                                                                                                               |
 
 **失败率** = `失败块数 / 该批次总块数`；分母固定为**该批次（一次构建的所有抽取块，核对与整理另算各自批次）的计划总块数**（含因停机未处理的块，按失败计），**不是**已完成块数；批次 = 一次构建内同一 `purpose` 的全部调用。超过 `failure.max_rate` → 不发布（退出码 5）。策略拒绝与语义不支持**不计入**失败分子（它们是缺口）；但被拒块的数量写进构建报告。
 
@@ -585,7 +621,6 @@ interface ModelAdapter {
 
 候选脚本（`fake.script`）里 `ok.text` 为 JSON：`{"candidates":[Candidate…]}`；`ModelPipeline` 的上层 `Extractor` 负责解析；解析失败 → `protocol_error` 路径。
 
-
 ---
 
 ## 7. BudgetGate
@@ -598,11 +633,11 @@ BudgetGate 位于适配器**之上**：所有模型调用（抽取、核对、�
 
 三层同时检查，**任一层不满足即拒绝，且不产生调用**：
 
-| 层 | 条件（`N` 为本次预留） |
-|---|---|
-| 调用 | `N ≤ budget.call_max_tokens` |
-| 构建 | `build_charged(build_id) + N ≤ budget.build_max_tokens`，其中 `build_charged` 含该构建全部已结算额与**未结算预留的全额** |
-| 每日 | `daily_charged(day) + N ≤ budget.daily_max_tokens`，`daily_charged` 含当日全部构建（含其他进程、崩溃遗留）的已结算额与未结算预留全额 |
+| 层   | 条件（`N` 为本次预留）                                                                                                                         |
+| ---- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| 调用 | `N ≤ budget.call_max_tokens`                                                                                                                   |
+| 构建 | `build_charged(build_id) + N ≤ budget.build_max_tokens`，其中 `build_charged` 含该构建全部已结算额与**未结算预留的全额**                       |
+| 每日 | `daily_charged(day) + N ≤ budget.daily_max_tokens`，`daily_charged` 含当日全部构建（含其他进程、崩溃遗留）的已结算额与未结算预留全额           |
 | 并发 | 当前**未过期的未结算预留数** `< budget.max_concurrency`（预留带 `deadline = ts + model.timeout`，过期后不再占并发名额，但**仍占 token 额度**） |
 
 ### 7.3 预留与结算算法
@@ -637,22 +672,22 @@ settle(reservation, result):
 
 - 文件：`D/ledger/usage.jsonl`，追加式，每行一条**规范 JSON** + `\n`；字段：
 
-| 字段 | 说明 |
-|---|---|
-| `seq` | 从 1 递增，连续 |
-| `prev` | 上一行**原始字节**的 sha256（首行为 64 个 `0`）——哈希链 |
-| `ts` | RFC 3339 UTC |
-| `t` | `build_open` / `reserve` / `settle` / `deny` / `build_close` / `violation` |
-| `build_id` | `b-<ulid>` |
-| `call_id`, `attempt`, `purpose` | 仅 reserve/settle |
-| `tokens` | reserve：预留额 |
-| `input_upper`, `output_cap` | reserve：预留额的两个分项（`inputUpperBound` 与 `max_output_tokens`）；§7.6 `over_cap_component` 据此与 settle 的 `actual` 分项核对 |
-| `day` | reserve：`YYYY-MM-DD`（按 `budget.timezone`）；**一次预留永远归属其预留时的那一天**，跨午夜结算也记原日 |
-| `deadline` | reserve：并发占位到期时间 |
-| `charged`, `reason` | settle：`exact` / `unknown_full` / `overrun` / `timeout_full` |
-| `actual` | settle：`{in,out}`（若已知） |
-| `layer` | deny：`call`/`build`/`daily`/`concurrency`/`ledger`/`sealed`（封口后的 reserve，§7.6） |
-| `outcome` | build_close：`published` / `vetoed` / `stopped` / `failed` / `sealed`（`verdict` 的封口行，§7.6） |
+| 字段                            | 说明                                                                                                                                |
+| ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `seq`                           | 从 1 递增，连续                                                                                                                     |
+| `prev`                          | 上一行**原始字节**的 sha256（首行为 64 个 `0`）——哈希链                                                                             |
+| `ts`                            | RFC 3339 UTC                                                                                                                        |
+| `t`                             | `build_open` / `reserve` / `settle` / `deny` / `build_close` / `violation`                                                          |
+| `build_id`                      | `b-<ulid>`                                                                                                                          |
+| `call_id`, `attempt`, `purpose` | 仅 reserve/settle                                                                                                                   |
+| `tokens`                        | reserve：预留额                                                                                                                     |
+| `input_upper`, `output_cap`     | reserve：预留额的两个分项（`inputUpperBound` 与 `max_output_tokens`）；§7.6 `over_cap_component` 据此与 settle 的 `actual` 分项核对 |
+| `day`                           | reserve：`YYYY-MM-DD`（按 `budget.timezone`）；**一次预留永远归属其预留时的那一天**，跨午夜结算也记原日                             |
+| `deadline`                      | reserve：并发占位到期时间                                                                                                           |
+| `charged`, `reason`             | settle：`exact` / `unknown_full` / `overrun` / `timeout_full`                                                                       |
+| `actual`                        | settle：`{in,out}`（若已知）                                                                                                        |
+| `layer`                         | deny：`call`/`build`/`daily`/`concurrency`/`ledger`/`sealed`（封口后的 reserve，§7.6）                                              |
+| `outcome`                       | build_close：`published` / `vetoed` / `stopped` / `failed` / `sealed`（`verdict` 的封口行，§7.6）                                   |
 
 - **互斥**：`D/ledger/ledger.lock`，用 §0 的 `OwnedLock`；临界区只做「replay → 判定 → 追加 → fsync」，持锁不调用模型、不做网络。等待锁超时 10s → `deny(layer: ledger)`（**fail-closed，宁可不调用**）。
 - **replay**：全量重放并校验 `seq` 连续与哈希链（可缓存「偏移 + 末行哈希」增量重放，但缓存失配即全量）。**末行不以 `\n` 结尾**（崩溃撕裂）：只可能是一次 reserve 尚未成功落盘（先落账后调用，故无调用发生）或 settle 撕裂（预留保持未结算 → 全额计入，安全）；处理（可重入的修复协议，持锁）：① 把撕裂尾部字节复制到 `usage.jsonl.torn-<ts>` 并 `fsync`（已存在同内容的 torn 文件则复用）；② 对 `usage.jsonl` 做 `ftruncate` 到最后一个完整行末并 `fsync`；③ 继续。任一步崩溃后重入：torn 文件已存在且尾部仍在 → 从 ② 继续；尾部已不在 → 无事。已确认（带 `\n` 的完整）行永不被删除或改写（账本**不删除已确认行**，只可能截去未确认的撕裂尾部）；测试在 ①②之间各注入一次崩溃，断言已确认 reserve 不丢、后续可重放。**非末行损坏或哈希链断裂** → `E_LEDGER_CORRUPT`，拒绝一切调用与发布（退出码 4），不自动修复。
@@ -666,16 +701,16 @@ settle(reservation, result):
 
 `verdict(build_id)` 在 Publisher PRECHECK **由 Publisher 自己调用**（不信任调用方传入的结论）；调用 `verdict` 的同一次账本锁内写入 `build_close(sealed)` 封口行——封口后该构建任何 `reserve` 一律 `Denied(sealed)` 并记 `violation`，且封口时必须无在途（未结算且未过期）预留，否则 `verdict` 判 `unsettled`（防止「检查通过后再派发」），返回 `{ok: boolean, violations: Violation[]}`。以下任一成立 → `ok=false`（Publisher 进入 ABORTED，退出码 4）：
 
-| 违规码 | 条件 |
-|---|---|
-| `overrun` | 存在 `settle.reason=overrun` |
-| `over_cap_component` | 实际输入 token 超过预留的输入上界，**或**实际输出 token 超过 `max_output_tokens`（即使合计未超预留）；账本 reserve 行分别存 `input_upper` 与 `output_cap`，settle 的 `actual` 分项核对 |
-| `unsettled` | 本构建存在未结算预留（构建正常结束时必须全部结算；崩溃遗留不属于本构建的新违规，但会占额度） |
-| `double_dispatch` | 同一 voucher 被消费第二次（防旁路与重复派发；无 voucher 的调用被适配器拒绝并计数 `no_voucher`，同样记入 `violation`） |
-| `denied_phase` | **任一阶段**（`extract` / `verify` / `curate`）发生任何 `deny`（预算在任何阶段耗尽即不发布；不只抽取） |
-| `over_cap_post_hoc` | 重放后任一层 `charged` 合计 > 对应上限（含其他进程造成的超额） |
-| `ledger_error` | 重放失败 / 哈希链断裂 / 锁超时导致无法核对 |
-| `concurrency_exceeded` | 任一时刻未过期未结算预留数 > `max_concurrency`（重放时检查） |
+| 违规码                 | 条件                                                                                                                                                                                   |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `overrun`              | 存在 `settle.reason=overrun`                                                                                                                                                           |
+| `over_cap_component`   | 实际输入 token 超过预留的输入上界，**或**实际输出 token 超过 `max_output_tokens`（即使合计未超预留）；账本 reserve 行分别存 `input_upper` 与 `output_cap`，settle 的 `actual` 分项核对 |
+| `unsettled`            | 本构建存在未结算预留（构建正常结束时必须全部结算；崩溃遗留不属于本构建的新违规，但会占额度）                                                                                           |
+| `double_dispatch`      | 同一 voucher 被消费第二次（防旁路与重复派发；无 voucher 的调用被适配器拒绝并计数 `no_voucher`，同样记入 `violation`）                                                                  |
+| `denied_phase`         | **任一阶段**（`extract` / `verify` / `curate`）发生任何 `deny`（预算在任何阶段耗尽即不发布；不只抽取）                                                                                 |
+| `over_cap_post_hoc`    | 重放后任一层 `charged` 合计 > 对应上限（含其他进程造成的超额）                                                                                                                         |
+| `ledger_error`         | 重放失败 / 哈希链断裂 / 锁超时导致无法核对                                                                                                                                             |
+| `concurrency_exceeded` | 任一时刻未过期未结算预留数 > `max_concurrency`（重放时检查）                                                                                                                           |
 
 违规写入 `violation` 行（只含违规码与计数，无内容）。
 
@@ -729,7 +764,7 @@ type ChunkStatus = 'ok' | 'failed' | 'refused' | 'rejected' | 'deleted';
   3. 状态 `ok` 且块文本摘要**已变**，不再产出该键 → 视为作者撤回，**无损**（仅适用于 `prev.blocks` 里的**首次判失**；**已存在的墓碑不因文本改变而清除**，只由下文 (a)(b)(c) 解除）；
   4. 状态 `ok` 且本构建**有该键的签发记录**出自该块 → 无损（候选存在但被拒 / 丢弃 → 仍是墓碑）（墓碑清除，即「块恢复」）；
   5. 首次构建（无 prev）→ 空映射。
-  **墓碑解除条件**（满足任一）：(a) 该块恢复（上面 4）；(b) 本构建该键存在一条**最终签发**的 `eff` 记录（判定恢复一律看**签发记录**，不看「仍产出候选」——候选被拒或语义丢弃不算恢复），且它出自**新证据**（其 `(source_block_id, text_sha256)` 不在 `prev.blocks` 中，**且**其 `source_block_id` 不在 `prev.tombstones` 的 `id` 中；旧幸存记录不算。墓碑不存文本摘要，故按块 id 判，比按 `(id, 摘要)` 更严：被墓碑盖住的块即使改了文本也不算新证据），其权威 ≥ 墓碑 `authority` 且（墓碑 `latest_date` 为空或该记录 `effective_date` ≥ 墓碑 `latest_date`）——即「同等或更强的新证据」重新确立；(c) 项目负责人在 `kw.yaml` 的 `lost_ack: [{fact_id, block_id, release_id, by, on}]` 显式确认（人工决定，绑定具体事实、块与版本；确认条目在下一个版本的 `contrib.json` 里随墓碑一并清除，且 `lost_ack` 条目只对写明的 `release_id` 之后的第一次构建有效）。**没有基于时间或构建次数的自动解除**——因此「第三次输入不变时旧低权威值重新现行」不会发生（墓碑持续，直到 (a)(b)(c)）。
+     **墓碑解除条件**（满足任一）：(a) 该块恢复（上面 4）；(b) 本构建该键存在一条**最终签发**的 `eff` 记录（判定恢复一律看**签发记录**，不看「仍产出候选」——候选被拒或语义丢弃不算恢复），且它出自**新证据**（其 `(source_block_id, text_sha256)` 不在 `prev.blocks` 中，**且**其 `source_block_id` 不在 `prev.tombstones` 的 `id` 中；旧幸存记录不算。墓碑不存文本摘要，故按块 id 判，比按 `(id, 摘要)` 更严：被墓碑盖住的块即使改了文本也不算新证据），其权威 ≥ 墓碑 `authority` 且（墓碑 `latest_date` 为空或该记录 `effective_date` ≥ 墓碑 `latest_date`）——即「同等或更强的新证据」重新确立；(c) 项目负责人在 `kw.yaml` 的 `lost_ack: [{fact_id, block_id, release_id, by, on}]` 显式确认（人工决定，绑定具体事实、块与版本；确认条目在下一个版本的 `contrib.json` 里随墓碑一并清除，且 `lost_ack` 条目只对写明的 `release_id` 之后的第一次构建有效）。**没有基于时间或构建次数的自动解除**——因此「第三次输入不变时旧低权威值重新现行」不会发生（墓碑持续，直到 (a)(b)(c)）。
 - **`RejectedHint`**（同构建内、不依赖 prev）：任一候选通过键校验（实体类型、键、属性、作用域可确定）但**被出处校验拒收（`quote_not_found`/`quote_ambiguous`）或被语义判定丢弃（`entity`/`attribute`/`statement`/`value` 非支持）**时，产生 `{fact_id, authority, effective_date?, value_norm, reason}`；用于「最新权威证据不可见」。
 - `lost` 与 `hint` 只会**降级**（不出现行），不会升级任何东西。取舍：墓碑使「文件被有意删除」也会让该键停在 `unconfirmed(lost_source)`，直到 (b) 新证据或 (c) 人工确认——这是 DESIGN §4.6「被删也不得出现行」的字面执行，owner 若要放宽，改为只对 `rejected/failed/refused/deleted→extract_dropped` 保留墓碑须走契约修订（REVIEW-S1「问题」Q2）。
 
@@ -741,32 +776,38 @@ type ChunkStatus = 'ok' | 'failed' | 'refused' | 'rejected' | 'deleted';
 
 ```ts
 interface Merger {
-  merge(input: MergeInput): MergeResult;     // 纯函数、确定性、全函数（不抛业务错误，除 E_RECORD_UNSIGNED）
+  merge(input: MergeInput): MergeResult; // 纯函数、确定性、全函数（不抛业务错误，除 E_RECORD_UNSIGNED）
 }
 type MergeInput = {
-  records: IssuedRecord[];                   // 只收签发记录；顺序无关
+  records: IssuedRecord[]; // 只收签发记录；顺序无关
   lost: Map<FactId, LostReason[]>;
   hints: RejectedHint[];
-  snapshot_date: string;                     // 快照 created_at 的 UTC 日期，用于「未来生效」判断（不用当前时钟）
-  rules_version: string;                     // 本表版本，写入 contrib.json 与 RELEASE.json
+  snapshot_date: string; // 快照 created_at 的 UTC 日期，用于「未来生效」判断（不用当前时钟）
+  rules_version: string; // 本表版本，写入 contrib.json 与 RELEASE.json
 };
-type Status = 'current'|'superseded'|'conflict'|'unconfirmed';
+type Status = 'current' | 'superseded' | 'conflict' | 'unconfirmed';
 type ValueRow = {
-  row_id: string;                            // sha256(fact_id + "\0" + value_norm)[0:12]
-  value: string; value_norm: string;         // value = 最高权威、最早 record_id 的原文
-  status: Status; reason: ReasonCode;
-  superseded_by?: string[];                  // 取代者 row_id（仅 superseded）
-  record_ids: string[];                      // 升序
-  evidence: Array<{ record_id: string; ref: EvidenceRef; quote: string }>;   // 渲染所需出处，来自签发记录；Renderer 不回读快照
+  row_id: string; // sha256(fact_id + "\0" + value_norm)[0:12]
+  value: string;
+  value_norm: string; // value = 最高权威、最早 record_id 的原文
+  status: Status;
+  reason: ReasonCode;
+  superseded_by?: string[]; // 取代者 row_id（仅 superseded）
+  record_ids: string[]; // 升序
+  evidence: Array<{ record_id: string; ref: EvidenceRef; quote: string }>; // 渲染所需出处，来自签发记录；Renderer 不回读快照
   max_evidence_authority: number;
-  max_authority: number; latest_date?: string;
+  max_authority: number;
+  latest_date?: string;
 };
 type Fact = {
-  fact_id: string;                           // "f-" + sha256(project\0type\0entity_key_norm\0attribute\0scope)[0:24 hex]
-  entity_type: string; entity_key: string; attribute: string; scope: string;
-  outcome: 'current'|'conflict'|'unconfirmed';   // 键级：有 current 行即 current；否则有 conflict 行即 conflict；否则 unconfirmed
-  rows: ValueRow[];                          // 规范排序：状态序（current, conflict, unconfirmed, superseded）→ 权威降序 → value_norm 升序
-  flags: { lost: LostReason[]; shadowed: boolean; dissent: boolean };   // dissent = 存在被压过的低权威不同值
+  fact_id: string; // "f-" + sha256(project\0type\0entity_key_norm\0attribute\0scope)[0:24 hex]
+  entity_type: string;
+  entity_key: string;
+  attribute: string;
+  scope: string;
+  outcome: 'current' | 'conflict' | 'unconfirmed'; // 键级：有 current 行即 current；否则有 conflict 行即 conflict；否则 unconfirmed
+  rows: ValueRow[]; // 规范排序：状态序（current, conflict, unconfirmed, superseded）→ 权威降序 → value_norm 升序
+  flags: { lost: LostReason[]; shadowed: boolean; dissent: boolean }; // dissent = 存在被压过的低权威不同值
 };
 ```
 
@@ -777,13 +818,13 @@ type Fact = {
 - **P2 分桶**：`hedged=true` 的记录进 H 桶；其余进 F 桶。H 桶记录**永不**产生 `current`，**永不**产生取代边（边无效）；H 的值若与 F 中某组 `value_norm` 相等 → 作为该行的 `supporting` 证据附加（不影响状态）；H 的值不在 F 中 → 单独成行 `unconfirmed(hedged)`。
 - **P3 组**：F 桶按 `value_norm` 分组 `g`。`eff(c) := c.has_effective_statement ∧ (c.effective_date 缺失 ∨ c.effective_date ≤ snapshot_date)`；`explicit(g)` = 组内存在 `eff` 记录；`future(g)` = 组内存在 `has_effective_statement` 但 `effective_date > snapshot_date` 的记录。**组权威 `A(g)` 由一条具体记录承载（防止拼出不存在的授权）**：`explicit(g)` 时 `A(g) = max{ c.authority : c ∈ g, eff(c) }`（只有「已生效」记录的权威算数，高权威但未生效 / 未来生效的记录不抬高组权威）；`¬explicit(g)` 时 `A(g) = max{ c.authority : c ∈ g }`（该组只能落入 R5/R6 的未确认，但仍参与排名，因此高权威的「未生效提及」会压住低权威的现行值——保守取舍）。`D(g) = max{ c.effective_date : c ∈ g 且（explicit(g) 时 eff(c)）}`（可无）。
 - **P4 取代边**：记录 `c`（组 `u`）带 `supersedes{target_value_norm: tv}` 产生候选边 `u → w`（`w` = F 中 `value_norm = tv` 的组）。边**有效**当且仅当全部成立：
-  | 编号 | 条件 | 不满足时（边被忽略，计数） |
-  |---|---|---|
-  | E1 | `c` 为 F 桶且 `eff(c)` | `edge_not_effective` |
-  | E2 | `w` 存在、`w ≠ u`（目标唯一由 `value_norm` 全等解析） | `edge_unresolved` |
-  | E3 | `c.authority ≥ A(w)` | `edge_authority_lower` |
-  | E4 | 若 `c.effective_date` 与 `D(w)` 都存在则 `c.effective_date ≥ D(w)` | `edge_date_inverted` |
-  | E5 | 取代引文已通过 §5.2 第 6 步（否则 `supersedes` 已被剥离） | `supersede_edge_rejected` |
+  | 编号 | 条件                                                               | 不满足时（边被忽略，计数） |
+  | ---- | ------------------------------------------------------------------ | -------------------------- |
+  | E1   | `c` 为 F 桶且 `eff(c)`                                             | `edge_not_effective`       |
+  | E2   | `w` 存在、`w ≠ u`（目标唯一由 `value_norm` 全等解析）              | `edge_unresolved`          |
+  | E3   | `c.authority ≥ A(w)`                                               | `edge_authority_lower`     |
+  | E4   | 若 `c.effective_date` 与 `D(w)` 都存在则 `c.effective_date ≥ D(w)` | `edge_date_inverted`       |
+  | E5   | 取代引文已通过 §5.2 第 6 步（否则 `supersedes` 已被剥离）          | `supersede_edge_rejected`  |
 - **P5 环**：在有效边构成的组图上求强连通分量；大小 ≥ 2 的分量为**环组**，**环组发出的全部边失效**。
 - **P6 被取代集** `S` = 有效且不由环组发出的边的目标组。
 
@@ -791,18 +832,18 @@ type Fact = {
 
 记 `Pool` = F 组中不在 `S` 的组（含环组）；`Rk` = `Pool` 中不在环组的组；`A* = max A(g), g ∈ Pool`（Pool 空则无 `A*`）；`T = {g ∈ Pool: A(g)=A*}`；`lost` = 该键的 `LostReason`（含墓碑，§8.4）非空；`shadow(g)` = 存在 `RejectedHint h` 满足 `h.value_norm ≠ g.value_norm ∧ h.authority ≥ A(g) ∧ ¬(h.date 与 D(g) 都存在 ∧ h.date < D(g))`。
 
-| 序 | 条件 | 行状态 | reason |
-|---|---|---|---|
-| R1 | `g ∈ S` | superseded | `superseded`（`superseded_by` = 其有效取代者组） |
-| R2 | `g ∈ Pool` 且 `A(g) < A*`（含环组中权威更低者） | unconfirmed | `outranked` |
-| R3 | `g ∈ T` 且 `g` 在环组 | conflict | `supersede_cycle` |
-| R4 | `g ∈ T∩Rk` 且 `|T| ≥ 2` | conflict | `same_authority_disagreement` |
-| R5 | `g ∈ T∩Rk`，`|T|=1`，`¬explicit(g)` 且 `future(g)` | unconfirmed | `future_effective` |
-| R6 | 同上，`¬explicit(g)` 且 `¬future(g)` | unconfirmed | `no_effective_statement` |
-| R7 | `|T|=1`，`explicit(g)`，`lost ≠ ∅` | unconfirmed | `lost_source` |
-| R8 | `|T|=1`，`explicit(g)`，`lost = ∅`，`shadow(g)` | unconfirmed | `shadowed_by_unverified` |
-| R9 | `|T|=1`，`explicit(g)`，`lost = ∅`，`¬shadow(g)` | **current** | `current` |
-| H1 | H 桶独有值 | unconfirmed | `hedged` |
+| 序  | 条件                                            | 行状态      | reason                                           |
+| --- | ----------------------------------------------- | ----------- | ------------------------------------------------ |
+| R1  | `g ∈ S`                                         | superseded  | `superseded`（`superseded_by` = 其有效取代者组） |
+| R2  | `g ∈ Pool` 且 `A(g) < A*`（含环组中权威更低者） | unconfirmed | `outranked`                                      |
+| R3  | `g ∈ T` 且 `g` 在环组                           | conflict    | `supersede_cycle`                                |
+| R4  | `g ∈ T∩Rk` 且 `                                 | T           | ≥ 2`                                             | conflict    | `same_authority_disagreement` |
+| R5  | `g ∈ T∩Rk`，`                                   | T           | =1`，`¬explicit(g)`且`future(g)`                 | unconfirmed | `future_effective`            |
+| R6  | 同上，`¬explicit(g)` 且 `¬future(g)`            | unconfirmed | `no_effective_statement`                         |
+| R7  | `                                               | T           | =1`，`explicit(g)`，`lost ≠ ∅`                   | unconfirmed | `lost_source`                 |
+| R8  | `                                               | T           | =1`，`explicit(g)`，`lost = ∅`，`shadow(g)`      | unconfirmed | `shadowed_by_unverified`      |
+| R9  | `                                               | T           | =1`，`explicit(g)`，`lost = ∅`，`¬shadow(g)`     | **current** | `current`                     |
+| H1  | H 桶独有值                                      | unconfirmed | `hedged`                                         |
 
 说明：
 
@@ -817,22 +858,22 @@ type Fact = {
 
 ### 9.4 性质测试（fast-check，生成器：记录集 ≤ 12 条，值域小以制造碰撞；权威 ∈ {10,50,90}；日期含缺省；`lost` / `hints` 随机）
 
-| 性质 | 断言 |
-|---|---|
-| PM1 全函数 | 任意合法输入不抛错；每个值组恰有一行；每行状态 ∈ 四值 |
-| PM2 顺序无关 | `merge(shuffle(records)) == merge(records)`（深度相等） |
-| PM3 幂等去重 | 记录重复追加 → 结果不变 |
-| PM4 至多一个 current | 每个事实至多一行 `current`；有 `current` 行时无 `conflict` 行 |
-| PM5 current 的前提 | 任一 `current` 行：存在 `eff` 记录；`lost=∅`；其权威 ≥ 事实内所有 F 行权威；不是被有效边取代的组 |
-| PM6 丢源不出现行 | `lost ≠ ∅` ⇒ 该事实无 `current` 行（对任意记录集） |
-| PM7 hedged 惰性 | 向输入追加任意 hedged 记录，不改变任何非 H1 行的状态（`supporting` 可变） |
-| PM8 取代需引文 | 去掉所有 `supersedes` 的输入 ⇒ 无 `superseded` 行 |
-| PM9 superseded 有据 | 任一 `superseded` 行都有至少一条有效边指向它，且发出者权威 ≥ 其权威、发出者 `eff` |
-| PM10 权威单调 | 把某 `current` 行的所有记录权威调高（保持 ≤100），该行不会变成 `outranked` 或 `conflict`（可因 `shadow` 阈值变化降为 `shadowed_by_unverified`，故断言仅限前两者） |
-| PM11 提示单调 | 追加 `hint` 不会使任何行从非 current 变为 current |
-| PM12 未签发拒收 | 任一 `mac` 被改动的记录 ⇒ `E_RECORD_UNSIGNED`（负例） |
-| PM14 组权威由已生效记录承载 | 任一 `current` 行的 `A(g)` 等于其某条 `eff` 记录的权威；构造「权威 90 未生效 + 权威 10 已生效」的组，`A(g)=10`，不得越过权威 50 的已生效他值 |
-| PM13 环 | 构造 A↔B（同权威）互相取代 ⇒ 两行 conflict(`supersede_cycle`)，且其发出边不使第三组被取代；再加一个更高权威、已生效、无丢源的 C ⇒ C 为 current，A/B 为 `unconfirmed(outranked)` 且 `dissent=true`，PM4 仍成立 |
+| 性质                        | 断言                                                                                                                                                                                                          |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| PM1 全函数                  | 任意合法输入不抛错；每个值组恰有一行；每行状态 ∈ 四值                                                                                                                                                         |
+| PM2 顺序无关                | `merge(shuffle(records)) == merge(records)`（深度相等）                                                                                                                                                       |
+| PM3 幂等去重                | 记录重复追加 → 结果不变                                                                                                                                                                                       |
+| PM4 至多一个 current        | 每个事实至多一行 `current`；有 `current` 行时无 `conflict` 行                                                                                                                                                 |
+| PM5 current 的前提          | 任一 `current` 行：存在 `eff` 记录；`lost=∅`；其权威 ≥ 事实内所有 F 行权威；不是被有效边取代的组                                                                                                              |
+| PM6 丢源不出现行            | `lost ≠ ∅` ⇒ 该事实无 `current` 行（对任意记录集）                                                                                                                                                            |
+| PM7 hedged 惰性             | 向输入追加任意 hedged 记录，不改变任何非 H1 行的状态（`supporting` 可变）                                                                                                                                     |
+| PM8 取代需引文              | 去掉所有 `supersedes` 的输入 ⇒ 无 `superseded` 行                                                                                                                                                             |
+| PM9 superseded 有据         | 任一 `superseded` 行都有至少一条有效边指向它，且发出者权威 ≥ 其权威、发出者 `eff`                                                                                                                             |
+| PM10 权威单调               | 把某 `current` 行的所有记录权威调高（保持 ≤100），该行不会变成 `outranked` 或 `conflict`（可因 `shadow` 阈值变化降为 `shadowed_by_unverified`，故断言仅限前两者）                                             |
+| PM11 提示单调               | 追加 `hint` 不会使任何行从非 current 变为 current                                                                                                                                                             |
+| PM12 未签发拒收             | 任一 `mac` 被改动的记录 ⇒ `E_RECORD_UNSIGNED`（负例）                                                                                                                                                         |
+| PM14 组权威由已生效记录承载 | 任一 `current` 行的 `A(g)` 等于其某条 `eff` 记录的权威；构造「权威 90 未生效 + 权威 10 已生效」的组，`A(g)=10`，不得越过权威 50 的已生效他值                                                                  |
+| PM13 环                     | 构造 A↔B（同权威）互相取代 ⇒ 两行 conflict(`supersede_cycle`)，且其发出边不使第三组被取代；再加一个更高权威、已生效、无丢源的 C ⇒ C 为 current，A/B 为 `unconfirmed(outranked)` 且 `dissent=true`，PM4 仍成立 |
 
 ---
 
@@ -844,16 +885,16 @@ type Fact = {
 
 ### 10.2 页面清单
 
-| 路径 | 内容 |
-|---|---|
-| `index.md` | 项目名、`release_id`、快照时间、各实体类型的页面链接与事实数、重点事实（curator 排序，渲染自注册表）、`conflicts.md` / `gaps.md` 链接 |
-| `SKILL.md` | 静态模板（版本化）：如何用这份 wiki（先读 index、按实体读页、回答带事实行出处、按 `snapshot_created_at` 判龄、有缺口提示回源、查无页面提示「可能缺源」）；内含 `release_id` 与快照时间 |
-| `entities/<type>/<slug>.md`（拆分：`<slug>.p2.md`…） | 一个实体一页，含其全部事实块 |
-| `conflicts.md`（拆分 `conflicts.p2.md`…） | **条目表**：全部 `outcome=conflict` 的事实与 `flags.dissent` 的事实，每条给出键、各行值与状态、**链接到实体页中的规范锚点**；**不复制事实块**（规范锚点只在实体页出现，保持全发布唯一） |
-| `gaps.md`（拆分同上） | 按 reason 计数与列表：`lost_source`、`shadowed_by_unverified`、`no_effective_statement`、`future_effective`、`outranked`、`hedged`、`semantic_unsupported`/`policy_refused`/`quote_not_found` 计数（只给计数与块 id，不含引文） |
-| `facts.json` | `{release_id, facts: {<fact_id>: {page, anchor, entity, attribute, scope, outcome, rows: [{row_id, status, reason, value, evidence: [EvidenceRef + quote]}]}}}`，`kw_fact` 的数据源 |
-| `contrib.json` | §8.4 |
-| `RELEASE.json` | `{kw_contract, release_id, snapshot_id, generation, revision, snapshot_created_at, merger_version, renderer_version, files:[{path, sha256, bytes}], counts:{facts, current, conflict, unconfirmed, superseded}}`；`files` 列出**除 `RELEASE.json` 自身外**全部文件，按 path 排序；`manifest_sha256 = sha256(canonical(RELEASE.json 去掉该字段))` 写在 `RELEASE.json` 的 `release_sha256` 字段 |
+| 路径                                                 | 内容                                                                                                                                                                                                                                                                                                                                                                                          |
+| ---------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `index.md`                                           | 项目名、`release_id`、快照时间、各实体类型的页面链接与事实数、重点事实（curator 排序，渲染自注册表）、`conflicts.md` / `gaps.md` 链接                                                                                                                                                                                                                                                         |
+| `SKILL.md`                                           | 静态模板（版本化）：如何用这份 wiki（先读 index、按实体读页、回答带事实行出处、按 `snapshot_created_at` 判龄、有缺口提示回源、查无页面提示「可能缺源」）；内含 `release_id` 与快照时间                                                                                                                                                                                                        |
+| `entities/<type>/<slug>.md`（拆分：`<slug>.p2.md`…） | 一个实体一页，含其全部事实块                                                                                                                                                                                                                                                                                                                                                                  |
+| `conflicts.md`（拆分 `conflicts.p2.md`…）            | **条目表**：全部 `outcome=conflict` 的事实与 `flags.dissent` 的事实，每条给出键、各行值与状态、**链接到实体页中的规范锚点**；**不复制事实块**（规范锚点只在实体页出现，保持全发布唯一）                                                                                                                                                                                                       |
+| `gaps.md`（拆分同上）                                | 按 reason 计数与列表：`lost_source`、`shadowed_by_unverified`、`no_effective_statement`、`future_effective`、`outranked`、`hedged`、`semantic_unsupported`/`policy_refused`/`quote_not_found` 计数（只给计数与块 id，不含引文）                                                                                                                                                               |
+| `facts.json`                                         | `{release_id, facts: {<fact_id>: {page, anchor, entity, attribute, scope, outcome, rows: [{row_id, status, reason, value, evidence: [EvidenceRef + quote]}]}}}`，`kw_fact` 的数据源                                                                                                                                                                                                           |
+| `contrib.json`                                       | §8.4                                                                                                                                                                                                                                                                                                                                                                                          |
+| `RELEASE.json`                                       | `{kw_contract, release_id, snapshot_id, generation, revision, snapshot_created_at, merger_version, renderer_version, files:[{path, sha256, bytes}], counts:{facts, current, conflict, unconfirmed, superseded}}`；`files` 列出**除 `RELEASE.json` 自身外**全部文件，按 path 排序；`manifest_sha256 = sha256(canonical(RELEASE.json 去掉该字段))` 写在 `RELEASE.json` 的 `release_sha256` 字段 |
 
 `slug` = `slugify(entity_key_norm)` + `-` + `sha256(entity_type\0entity_key_norm)` 的前 8 位，**并在渲染阶段做全局唯一性检查：发生碰撞则加长到 16 位，仍碰撞即 `E_RENDER_SLUG_COLLISION` 失败**；`slugify`：NFKC 小写，非 `[a-z0-9]` 一律换 `-`，折叠、去首尾 `-`，≤ 48 字符，空则 `x`。后缀保证无碰撞。
 
@@ -903,16 +944,16 @@ PRECHECK ──ok──▶ STAGED ──▶ PREFIX_WRITTEN ──▶ VERIFIED �
  REJECTED_STALE(终态)：PRECHECK / VERIFIED→提交时发现 (generation,revision) ≤ 已提交高水位
 ```
 
-| 状态 | 动作 | 进入条件 | 失败去向 |
-|---|---|---|---|
-| `PRECHECK` | ① `verifySnapshot(staged)`；② `budget.verdict(build_id).ok`；③ 构建报告无「不完整」标记（§8.3）；④ 渲染产物自洽（`RELEASE.json.files` 与待写文件集合**恰好相同**，摘要复算相等）；⑤ 链接核对通过；⑥ `ApprovalGate` 核 `storage` 用途（local 豁免，ssh/cloudflare 必核）；⑦ `repair()` 已完成（§11.5） | 入口 | ABORTED（错误码见 §12） |
-| `STAGED` | 在 `S/.tmp-<nonce>/` 写全部文件（`O_EXCL`、mode 0600、逐个 fsync、再 fsync 目录）；写 `.tmp-<nonce>.owner` | PRECHECK 通过 | ABORTED（清理 tmp） |
-| `PREFIX_WRITTEN` | **持 `S/.lock`**：确认 `S/releases/<release_id>` **不存在**（存在即 `E_RELEASE_EXISTS`，**绝不覆盖**）；`rename(.tmp-<nonce>, releases/<release_id>)`；fsync `releases/` | STAGED 完成 | ABORTED |
-| `VERIFIED` | 从磁盘重读 `releases/<release_id>`：文件集合恰好等于 `RELEASE.json.files`、每个摘要相等、`release_sha256` 复算相等；通过后设只读（文件 0444 / 目录 0555） | 前缀已落盘 | ABORTED，并把该目录 `rename` 为 `releases/.quarantine-<release_id>-<nonce>`（不再可被指向） |
-| `COMMITTING`（`VERIFIED` 内的子步骤，不单列状态） | 条件更新 `current`（§11.4） | VERIFIED | STALE → REJECTED_STALE；CAS 重试耗尽 → ABORTED（`E_CAS_EXHAUSTED`） |
-| `COMMITTED` | `current` 回读等于 `next`；构建 `build_close(outcome=published)` | 提交成功 | — |
-| `ABORTED` | `current` **不变**；tmp 清理；`build_close(outcome=vetoed|failed)` | 任一前置失败 | — |
-| `REJECTED_STALE` | `current` 不变；已写入的 `releases/<release_id>` 保留（不可变、可核对）但**不被指向**，`kw status` 报为孤儿 | `(gen,rev)` ≤ 高水位 | — |
+| 状态                                              | 动作                                                                                                                                                                                                                                                                                                  | 进入条件             | 失败去向                                                                                    |
+| ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------- | ------------------------------------------------------------------------------------------- |
+| `PRECHECK`                                        | ① `verifySnapshot(staged)`；② `budget.verdict(build_id).ok`；③ 构建报告无「不完整」标记（§8.3）；④ 渲染产物自洽（`RELEASE.json.files` 与待写文件集合**恰好相同**，摘要复算相等）；⑤ 链接核对通过；⑥ `ApprovalGate` 核 `storage` 用途（local 豁免，ssh/cloudflare 必核）；⑦ `repair()` 已完成（§11.5） | 入口                 | ABORTED（错误码见 §12）                                                                     |
+| `STAGED`                                          | 在 `S/.tmp-<nonce>/` 写全部文件（`O_EXCL`、mode 0600、逐个 fsync、再 fsync 目录）；写 `.tmp-<nonce>.owner`                                                                                                                                                                                            | PRECHECK 通过        | ABORTED（清理 tmp）                                                                         |
+| `PREFIX_WRITTEN`                                  | **持 `S/.lock`**：确认 `S/releases/<release_id>` **不存在**（存在即 `E_RELEASE_EXISTS`，**绝不覆盖**）；`rename(.tmp-<nonce>, releases/<release_id>)`；fsync `releases/`                                                                                                                              | STAGED 完成          | ABORTED                                                                                     |
+| `VERIFIED`                                        | 从磁盘重读 `releases/<release_id>`：文件集合恰好等于 `RELEASE.json.files`、每个摘要相等、`release_sha256` 复算相等；通过后设只读（文件 0444 / 目录 0555）                                                                                                                                             | 前缀已落盘           | ABORTED，并把该目录 `rename` 为 `releases/.quarantine-<release_id>-<nonce>`（不再可被指向） |
+| `COMMITTING`（`VERIFIED` 内的子步骤，不单列状态） | 条件更新 `current`（§11.4）                                                                                                                                                                                                                                                                           | VERIFIED             | STALE → REJECTED_STALE；CAS 重试耗尽 → ABORTED（`E_CAS_EXHAUSTED`）                         |
+| `COMMITTED`                                       | `current` 回读等于 `next`；构建 `build_close(outcome=published)`                                                                                                                                                                                                                                      | 提交成功             | —                                                                                           |
+| `ABORTED`                                         | `current` **不变**；tmp 清理；`build_close(outcome=vetoed                                                                                                                                                                                                                                             | failed)`             | 任一前置失败                                                                                | —   |
+| `REJECTED_STALE`                                  | `current` 不变；已写入的 `releases/<release_id>` 保留（不可变、可核对）但**不被指向**，`kw status` 报为孤儿                                                                                                                                                                                           | `(gen,rev)` ≤ 高水位 | —                                                                                           |
 
 状态总数 = 7（PRECHECK、STAGED、PREFIX_WRITTEN、VERIFIED、COMMITTED、ABORTED、REJECTED_STALE）。
 
@@ -920,9 +961,12 @@ PRECHECK ──ok──▶ STAGED ──▶ PREFIX_WRITTEN ──▶ VERIFIED �
 
 ```ts
 interface PointerStore {
-  read(): Promise<Pointer | null>;                               // null = 从未提交；解析失败抛 E_STORE_CORRUPT
-  compareAndSet(expect: {absent: true} | {commit_seq: number}, next: Pointer): Promise<{ok: true} | {ok: false; actual: Pointer | null}>;
-  highWaterMark(): Promise<{generation: number; revision: number} | null>;   // 来自 journal 的 done 行与 current 的最大值
+  read(): Promise<Pointer | null>; // null = 从未提交；解析失败抛 E_STORE_CORRUPT
+  compareAndSet(
+    expect: { absent: true } | { commit_seq: number },
+    next: Pointer,
+  ): Promise<{ ok: true } | { ok: false; actual: Pointer | null }>;
+  highWaterMark(): Promise<{ generation: number; revision: number } | null>; // 来自 journal 的 done 行与 current 的最大值
 }
 ```
 
@@ -951,17 +995,17 @@ loop:
 
 `inspect()` 只读磁盘并报告（`kw status` 只调它，**不持锁、不改任何东西**）；`repair()` 持 `S/.lock`，只在 `kw build` / 发布开头执行，做下表的修复动作。二者是两个端口方法，`status` 拿不到 `repair`。
 
-| 崩溃点 | 磁盘现场 | 恢复动作 |
-|---|---|---|
-| C0 STAGED 中 | `S/.tmp-<nonce>/` 与其 `.tmp-<nonce>.owner`（**先于暂存目录创建**，用 link 原子出现） | 仅当 owner 可解析且 pid 已死 → 删除；owner 缺失 / 不可解析 / pid 活着 → **不删**（无年龄规则），`inspect` 报 `tmp_unclassified` |
-| C1 PREFIX_WRITTEN 后、提交前 | `releases/<id>` 完整但未被 `current` 指向 | 保留；`kw status` 报 `orphan_releases`；不删除；下次构建用新修订号 |
-| C2 intent 已写，`current` 尚未换 | journal 末条 `intent` 无 `done`，`current.release_id ≠ intent.release_id` | 追加 `abort`；删除 `current.tmp-*` |
-| C3 `current` 已换，`done` 未写 | journal 末条 `intent` 无 `done`，`current` 的 `{release_id, generation, revision, release_sha256, commit_seq}` **整组**等于 intent 记录的同名字段 | 追加 `done`；**任一字段不符 → `E_STORE_CORRUPT`**（不按 release_id 猜） |
-| C4 `done` 之后 | — | 无 |
-| C3' `current` 已换、`done` 未写，且**同一进程内**后续 I/O 失败（目录 fsync / 写 done / 回读 / `build_close`）| 线性化点已过 | **不得返回普通失败**：`PublishOutcome = {kind:'committed_unconfirmed', release_id}`，CLI 退出码 7 + 提示 `E_COMMIT_UNKNOWN`；重查后以 `current` 为准（`inspect` 显示 `current == candidate` 即已提交，`repair` 补 `done`） |
-| C5 journal 末行撕裂 | 末行无 `\n` | 撕裂行移到 `journal.jsonl.torn-<ts>`（它描述的动作必未完成或可由 current 反推：按 C2/C3 判定上一条 intent） |
-| X1 `current` 不可解析 / 与 journal 最后一条 `done` 的元组不一致且不是 C3 / 指向的版本缺失或清单不符 / `current` 的 `(generation,revision)` 小于 journal 高水位 | — | **不自动修复**，`E_STORE_CORRUPT`（退出码 7）；`status` 显示 `corrupt` |
-| X2 `current` 缺失但 journal 有 `done` | 指针被删 | `E_STORE_CORRUPT`；**不当作首次创建**（高水位仍在，防回退） |
+| 崩溃点                                                                                                                                                         | 磁盘现场                                                                                                                                          | 恢复动作                                                                                                                                                                                                                   |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| C0 STAGED 中                                                                                                                                                   | `S/.tmp-<nonce>/` 与其 `.tmp-<nonce>.owner`（**先于暂存目录创建**，用 link 原子出现）                                                             | 仅当 owner 可解析且 pid 已死 → 删除；owner 缺失 / 不可解析 / pid 活着 → **不删**（无年龄规则），`inspect` 报 `tmp_unclassified`                                                                                            |
+| C1 PREFIX_WRITTEN 后、提交前                                                                                                                                   | `releases/<id>` 完整但未被 `current` 指向                                                                                                         | 保留；`kw status` 报 `orphan_releases`；不删除；下次构建用新修订号                                                                                                                                                         |
+| C2 intent 已写，`current` 尚未换                                                                                                                               | journal 末条 `intent` 无 `done`，`current.release_id ≠ intent.release_id`                                                                         | 追加 `abort`；删除 `current.tmp-*`                                                                                                                                                                                         |
+| C3 `current` 已换，`done` 未写                                                                                                                                 | journal 末条 `intent` 无 `done`，`current` 的 `{release_id, generation, revision, release_sha256, commit_seq}` **整组**等于 intent 记录的同名字段 | 追加 `done`；**任一字段不符 → `E_STORE_CORRUPT`**（不按 release_id 猜）                                                                                                                                                    |
+| C4 `done` 之后                                                                                                                                                 | —                                                                                                                                                 | 无                                                                                                                                                                                                                         |
+| C3' `current` 已换、`done` 未写，且**同一进程内**后续 I/O 失败（目录 fsync / 写 done / 回读 / `build_close`）                                                  | 线性化点已过                                                                                                                                      | **不得返回普通失败**：`PublishOutcome = {kind:'committed_unconfirmed', release_id}`，CLI 退出码 7 + 提示 `E_COMMIT_UNKNOWN`；重查后以 `current` 为准（`inspect` 显示 `current == candidate` 即已提交，`repair` 补 `done`） |
+| C5 journal 末行撕裂                                                                                                                                            | 末行无 `\n`                                                                                                                                       | 撕裂行移到 `journal.jsonl.torn-<ts>`（它描述的动作必未完成或可由 current 反推：按 C2/C3 判定上一条 intent）                                                                                                                |
+| X1 `current` 不可解析 / 与 journal 最后一条 `done` 的元组不一致且不是 C3 / 指向的版本缺失或清单不符 / `current` 的 `(generation,revision)` 小于 journal 高水位 | —                                                                                                                                                 | **不自动修复**，`E_STORE_CORRUPT`（退出码 7）；`status` 显示 `corrupt`                                                                                                                                                     |
+| X2 `current` 缺失但 journal 有 `done`                                                                                                                          | 指针被删                                                                                                                                          | `E_STORE_CORRUPT`；**不当作首次创建**（高水位仍在，防回退）                                                                                                                                                                |
 
 ### 11.6 回退拒绝
 
@@ -971,11 +1015,12 @@ loop:
 
 ```ts
 interface ReleaseReader {
-  open(opts?: { release_id?: string }): Promise<ReleaseHandle>;      // 缺省读一次 current；显式 id 不读 current
+  open(opts?: { release_id?: string }): Promise<ReleaseHandle>; // 缺省读一次 current；显式 id 不读 current
 }
 interface ReleaseHandle {
-  readonly release_id: string; readonly snapshot_created_at: string;
-  readPage(logical_id: string): Promise<{ text: string; release_id: string }>;   // 逻辑 id 经 RELEASE.json 解析，禁止路径
+  readonly release_id: string;
+  readonly snapshot_created_at: string;
+  readPage(logical_id: string): Promise<{ text: string; release_id: string }>; // 逻辑 id 经 RELEASE.json 解析，禁止路径
   readFact(fact_id: string): Promise<FactRecord>;
   close(): Promise<void>;
 }
@@ -997,27 +1042,27 @@ interface ReleaseHandle {
 
 生成 `kw.yaml` 骨架（缺省 `~/.kw/<name>/kw.yaml`，经 PathGuard：写入工具仓库树 → 退出码 3）。不联网、不读语料。骨架含全部第 1 块字段与注释，非 fixture 骨架带 `TODO` 占位（`sources[].root: ""`），**故意无法通过校验**直到填写；`--fixture` 骨架指向 `examples/synthetic/`、`corpus: fixture`、`adapter: fake`，**可直接 `kw build`**。交互式逐项提问不在第 1 块（第 7 块）。
 
-| 退出码 | 条件 |
-|---|---|
-| 0 | 已写入 |
-| 2 | 缺 `--name` / 名称不合规 / 目标已存在且无 `--force` |
-| 3 | `E_PATH_IN_TOOL_REPO` / `E_PATH_IN_GIT_TREE` / `E_PATH_PERMS` |
+| 退出码 | 条件                                                          |
+| ------ | ------------------------------------------------------------- |
+| 0      | 已写入                                                        |
+| 2      | 缺 `--name` / 名称不合规 / 目标已存在且无 `--force`           |
+| 3      | `E_PATH_IN_TOOL_REPO` / `E_PATH_IN_GIT_TREE` / `E_PATH_PERMS` |
 
 ### 12.2 `kw build [--rebuild <snapshot_id>] [--estimate]`（第 1b；**只接 fake**）
 
 执行 §8.1 全流程。`--estimate`：只做步骤 1 与 §7.7 估算，打印，退出 0（超预算 4）。`--rebuild`：复用已封存快照（先 `verifySnapshot`），分配新修订号；结构化解析参数取自清单 `sources[].parse`（§3.5），当前配置中同名参数与之不同时**仍按清单**解析，并在构建报告里计数 `parse_params_drift`（不静默、不拒绝；改参数要生效须重新冻结，得到新快照）。成功输出：`release_id`、事实计数（四状态）、缺口计数、用量（本构建 / 今日 / 上限）。
 
-| 退出码 | 条件 |
-|---|---|
-| 0 | 已发布（`COMMITTED`） |
-| 1 | 未预期内部错误（不发布） |
-| 2 | 配置无效 / 一半配置 / 密钥字面量 / YAML 特性 / `E_SOURCE_OVERLAP` / `E_PATH_OVERLAP` / 参数错误 |
-| 3 | 策略拒绝：审批缺失或目的地不符、夹具条件不满足、适配器 / 后端本块不可用、实验适配器、无上界适配器、PathGuard、权限、冻结题集摘要不符（`E_EVAL_QUESTIONS_DIGEST`） |
-| 4 | 预算：拒绝预留导致停机、否决发布（`E_BUDGET_VETO`）、账本损坏、`--estimate` 的构建/每日/单次调用任一上限超限 |
-| 5 | 构建不完整：失败率超阈、策略拒绝连续停机、渲染失败（悬空链接 / 超大单元 / 产物自检不符 `E_RENDER_INCONSISTENT`）、构建报告带不完整标记（`E_BUILD_INCOMPLETE`）、文件拒收率超阈 |
-| 6 | 完整性：快照未封存 / 清单不符 / 多文件 / 竞态 / 扫描失败 |
-| 7 | 发布：`E_COMMIT_UNKNOWN`、`REJECTED_STALE`、`E_STORE_CORRUPT`、`E_RELEASE_EXISTS`、`E_CAS_EXHAUSTED`、锁超时 |
-| 8 | 另一个构建持有 `build.lock` |
+| 退出码 | 条件                                                                                                                                                                           |
+| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 0      | 已发布（`COMMITTED`）                                                                                                                                                          |
+| 1      | 未预期内部错误（不发布）                                                                                                                                                       |
+| 2      | 配置无效 / 一半配置 / 密钥字面量 / YAML 特性 / `E_SOURCE_OVERLAP` / `E_PATH_OVERLAP` / 参数错误                                                                                |
+| 3      | 策略拒绝：审批缺失或目的地不符、夹具条件不满足、适配器 / 后端本块不可用、实验适配器、无上界适配器、PathGuard、权限、冻结题集摘要不符（`E_EVAL_QUESTIONS_DIGEST`）              |
+| 4      | 预算：拒绝预留导致停机、否决发布（`E_BUDGET_VETO`）、账本损坏、`--estimate` 的构建/每日/单次调用任一上限超限                                                                   |
+| 5      | 构建不完整：失败率超阈、策略拒绝连续停机、渲染失败（悬空链接 / 超大单元 / 产物自检不符 `E_RENDER_INCONSISTENT`）、构建报告带不完整标记（`E_BUILD_INCOMPLETE`）、文件拒收率超阈 |
+| 6      | 完整性：快照未封存 / 清单不符 / 多文件 / 竞态 / 扫描失败                                                                                                                       |
+| 7      | 发布：`E_COMMIT_UNKNOWN`、`REJECTED_STALE`、`E_STORE_CORRUPT`、`E_RELEASE_EXISTS`、`E_CAS_EXHAUSTED`、锁超时                                                                   |
+| 8      | 另一个构建持有 `build.lock`                                                                                                                                                    |
 
 **非 0 退出保证 `current` 未被改动，唯一例外是退出码 7 的 `E_COMMIT_UNKNOWN`（提交点已过、后续 I/O 失败，`current` 可能已指向新版；以 `kw status` 重查为准）**。
 
@@ -1025,12 +1070,12 @@ interface ReleaseHandle {
 
 只读：配置有效性（含 `source_not_allowed` 提示）、当前 `release_id` / 快照 id / 代际 / 修订 / 快照时间、事实四状态计数、缺口计数、用量（今日 / 上限 / 最近构建）、**孤儿版本数、tmp 残留、journal 未决项、陈旧锁**、防御范围声明（§3.6）与审批声明（「登记是审批记录，不是对供应商留存的技术证明」）。`status` **不改任何东西**（只读 `recover` 的预检，不执行恢复）。
 
-| 退出码 | 条件 |
-|---|---|
-| 0 | 配置有效且存在有效 `current` |
-| 2 | 配置无效 |
-| 7 | `E_STORE_CORRUPT` |
-| 9 | 配置有效，尚无任何已发布版本 |
+| 退出码 | 条件                         |
+| ------ | ---------------------------- |
+| 0      | 配置有效且存在有效 `current` |
+| 2      | 配置无效                     |
+| 7      | `E_STORE_CORRUPT`            |
+| 9      | 配置有效，尚无任何已发布版本 |
 
 `kw eval` / `kw export` 命令名保留，第 1 块执行即退出码 3（`E_REFUSED: not implemented in block 1`）。
 
@@ -1048,96 +1093,96 @@ interface ReleaseHandle {
 
 「必须出现的失败」= 用例必须断言的**具体**结果（错误 `code`、计数、`current` 不变、`FsPort.open` 调用清单等）；不得只断言「抛了错」。
 
-| 用例 | 组 | 输入 | 被移除的检查（变异 ID） | 必须出现的失败 / 断言 | 块 |
-|---|---|---|---|---|---|
-| T1.0 | 1 | 直接对 `matchAuthorized(path 列表)` 单测：`/c/docs-private/x.md`、`/c/docs/../x`、`/c/docs/.env`，不经枚举 | M-WL-COMPONENT（见证输入：匹配器级，必经该检查） | 前缀相似 / 点文件 / `..` 一律不授权 | 1a |
-| T1.1 | 1 | 根 `/c/docs`，同级有 `/c/docs-private/secret.md`，`include: ['**/*.md']`；根为 `docs` | 按组件匹配改成字符串前缀（M-WL-COMPONENT） | `RecordingFs` 记录中**没有**对 `docs-private` 下任何路径的 `lstat/open/readdir`；清单不含其文件；`secret.md` 内容的合成标记不出现在任何输出 | 1a |
-| T1.2 | 1 | 枚举后、`lstat` 前，把 `docs/a/` 换成指向 `/outside` 的符号链接（用 `RecordingFs` 的钩子在 `readdir` 返回后触发） | 逐级 `lstat` 拒链接（M-WL-SYMLINK-DIR） | 该文件 `E_SYMLINK`；记录中**没有**对 `/outside/**` 的 `open`；快照仍可封存（该文件进 `rejected`） | 1a |
-| T1.3 | 1 | 钩子：**最后一次祖先 `lstat` 之后、`open` 之前**换父目录为外链 | 读前祖先身份复核（M-WL-RECHECK） | 文件 `E_RACE`；**读取字节数 = 0**（`RecordingFs.bytesRead`）；构建以退出码 6 失败；**不断言「未 open」** | 1a |
-| T1.4 | 1 | 白名单内路径是符号链接文件 / FIFO / 目录名形如 `x.md` | 常规文件检查（M-WL-REGULAR） | 符号链接 `E_SYMLINK`；FIFO / 目录从不 `open`（FIFO 否则会阻塞，测试带超时）；清单不含 | 1a |
-| T0.1 | 1 | 已存在的 `usage.jsonl` 是符号链接 / 0644 / 非常规文件；`storage.local.root` 权限 0755 或祖先组可写 | PathGuard 叶子与根检查（M-PATH-LEAF） | `E_PATH_LEAF` / `E_PATH_PERMS`，**该路径未被打开**（RecordingFs 断言） | 1a |
-| T0.2 | 1 | JSON 成员名 / CSV 表头含合成敏感标记 | 结构名扫描（M-SCAN-NAMES） | 文件 `structure_name_sensitive` 拒收；标记不出现在任何输出 | 1a |
-| T0.3 | 1 | `corpus: real` + 完整 fake 审批；`corpus: fixture` 但 `fake.script` 在 fixture root 之外 | X1 / X2（M-CFG-FIXTURE） | `E_CORPUS_REAL_UNAVAILABLE` / `E_FIXTURE_CONDITION`，退出码 3 | 1a |
-| T1.5 | 1 | 类别不在 `allow_categories` 的源 | 类别交集（M-WL-CATEGORY） | 该源任何路径都未被 `readdir`/`open`；`status` 提示 `source_not_allowed` | 1a |
-| T1.6 | 1 | 点文件 `.env`，`include: ['**/*']` | 点文件规则（M-WL-DOTFILE） | 不被匹配，未被 `lstat` 以外的调用触及 | 1a |
-| T2.1 | 2 | 封存后改动 `staged/<id>/files/a.md` 的 1 字节，再调用切块 | 入口 `verifySnapshot`（M-SNAP-VERIFY） | `E_SNAPSHOT_MISMATCH`，退出码 6，无切块输出；**v3 用例：扫描后替换字节** | 1a |
-| T2.2 | 2 | 扫描后、写冻结前，源文件被替换为含另一内容（`RecordingFs` 钩子）；冻结用的字节必须仍是**已扫描的那份**（读一次） | 「读一次，扫描 / 冻结 / 摘要同一份字节」（M-SNAP-READONCE：改为第二次从源路径读取） | `staged` 中文件摘要 = 扫描时字节的摘要；换入内容不出现；或检测到 identity 变化 → `E_RACE` | 1a |
-| T2.3 | 2 | 封存后 `staged/<id>/files/` 多出 `extra.md` | 恰好核对：多文件（M-SNAP-EXTRA） | `E_SNAPSHOT_EXTRA_FILE`；Publisher 入口同样拒（1b 再验） | 1a |
-| T2.4 | 2 | 封存后少一个文件 / `MANIFEST.json` 摘要被篡改 | 恰好核对（M-SNAP-VERIFY） | `E_SNAPSHOT_MISSING_FILE` / `E_SNAPSHOT_MISMATCH` | 1a |
-| T2.5 | 2 | 复制第 k 个文件后注入失败（同步中断），k 取首 / 中 / 末 | 封存即「最终名目录重命名」（M-SNAP-SEAL：改为边写边在最终名下建目录） | 存在 `*.partial/`、**不存在**最终名目录与 `MANIFEST.json`；`Pipeline` 拒绝（`E_SNAPSHOT_UNSEALED`）；1b 追加断言（两步）：注入失败的那次 `build` 退出 1（非 `KwError`），`current` 不变；随后对该未封存快照 `--rebuild` 退出 6（`E_SNAPSHOT_UNSEALED`），`current` 仍不变 | 1a / 1b |
-| T2.6 | 2 | 扫描器抛错 / 规则文件损坏 | 扫描失败即停（M-SCAN-FAILCLOSED） | `E_SCAN_FAILED`，退出码 6，无任何冻结输出 | 1a |
-| T2.7 | 2 | 文件含合成密钥串（`AKIA…` 假值），`on_hit: redact` | 扫描脱敏（M-SCAN-REDACT） | 冻结文件中**不含**该串；`redactions[]` 计数 ≥ 1；日志与错误输出不含原值 | 1a |
-| T3.1 | 3 | CSV 两行展示键相同，`duplicate_key: reject` | 重复键规则（M-LOC-DUPKEY） | 文件 `rejected: duplicate_business_key`，**零事实**；`disambiguate` 时实体键带 `#<record_index>` 且两条证据区间不同 | 1a |
-| T3.2 | 3 | JSON `{"a":1,"a":2}` | 重复成员检测（M-LOC-JSONDUP） | `json_duplicate_member`，文件拒收，零事实 | 1a |
-| T3.3 | 3 | 两条记录展示键各被脱敏成同一占位 | 脱敏键碰撞规则（M-LOC-REDKEY） | 实体键 = `r:<file_id>:#<record_index>`，二者不相等；每条证据 `locator` 不同；不出现把二者合并的事实 | 1a |
-| T3.4 | 3 | JSON 值原文为 4 个 `\uXXXX` 转义（解码为「中文测试」，含引号 token 共 26 字节），另一例含代理对转义（U+1F600） | 逐字校验对象 = 解码值（M-VER-DECODED） | 引文 `中文测试` 通过，`value_span` 覆盖 26 字节 token，`dec` 区间为 4 个标量；字面转义文本拒收 `quote_not_found`；代理对样例的标量区间与字节区间分别断言 | 1a |
-| T3.5 | 3 | CSV 字段 `"a ""b"" c"`，引文 `a "b" c` / 引文 `a ""b"" c` | 同上 | 前者通过且 `value_span` 含翻倍引号；后者拒收 | 1a |
-| T3.6 | 3 | CSV 跨行引号字段（含 CRLF 与 LF 各一）；其后记录的同名值 | 跨行解析与记录序号（M-LOC-MULTILINE：改用文本行号） | `record_index` 以记录计、不以行计；引文跨行字段内通过；不会命中下一记录同值；`csv_mixed_eol` 拒绝混用文件 | 1a |
-| T3.7 | 3 | CSV 重复表头 `a,a` | 重复表头检测（M-LOC-DUPHEADER） | `csv_duplicate_header`，文件拒收 | 1a |
-| T3.8 | 3 | 引文恰等于表头名（`status`），而值中无此文本 | 表头只作上下文（M-LOC-HEADER） | `quote_not_found`；不出事实 | 1a |
-| T3.9 | 3 | 同一字段值中引文出现两次 | 恰好一处（M-VER-UNIQUE） | `quote_ambiguous`，丢弃并计数 | 1a |
-| T3.10 | 3 | 结构化文件脱敏后再解析结构不同（构造脱敏器 bug 的 stub） | 脱敏后结构复核（M-SCAN-STRUCT） | `redaction_broke_structure`，文件拒收 | 1a |
-| T3.11 | 3 | Markdown：引文跨两个块 / 引文只在围栏代码块里的伪标题行 | 块内定位（M-VER-INCHUNK） | `quote_not_found` / 伪标题不切块 | 1a |
-| T3.12 | 3 | （修订新增）封存含 CSV（`delimiter` / `header` / `key_column`）与 JSON（`records_pointer` / `key_pointer`）的快照；改动配置里这些参数、**不改任何字节**，`--rebuild` | 解析参数绑定（M-REBUILD-PARSE：用当前配置解析） | 重建得到的每条 `locator` / `record_index` / 实体键与首次构建逐一相同；报告含 `parse_params_drift` 计数；缺 `parse` 的 1a 清单 `--rebuild` → `E_SNAPSHOT_MISMATCH` | 1b |
-| T4.1 | 4 | fake 判定器对该候选判 `statement: unsupported`（引文真实存在、结论为假） | 语义判定步骤（M-JUDGE-SKIP：跳过判定） | 候选**不**进入 `Merger` 输入（`Merger` 收到的记录集不含它）；缺口 `semantic_unsupported` +1；对应事实不出现 | 1a |
-| T4.2 | 4 | 判定 `value: partial` | 同上 | 整条丢弃；缺口计数 +1 | 1a |
-| T4.3 | 4 | `effective` 判 `supported` 但 `effective_date: partial` | 日期降级（M-JUDGE-DATE） | 只去掉日期，`has_effective_statement=true`，仍可 current（无其他阻断）；另一例 `effective: unsupported` ⇒ `unconfirmed(no_effective_statement)`（R6） | 1a |
-| T4.4 | 4 | 引文含「草案」/ `proposed` | 否定/草案词表（M-HEDGE） | `hedged=true`；结果 `unconfirmed(hedged)`，且不使他值被取代 | 1a |
-| T4.5 | 4 | 给 `Merger` 一条被改动 `mac` 的记录 / 未经 Verifier 构造的记录 | 签发校验（M-MERGE-MAC） | `E_RECORD_UNSIGNED`，整次合并失败 | 1a |
-| T4.7 | 4 | 引文真实、值真实，但挂到另一个实体（fake 判定器 `entity: unsupported`）| 归属判定（M-JUDGE-ENTITY） | 整条丢弃 + `RejectedHint`；不出事实 | 1a |
-| T4.8 | 4 | 引文是会议日期，`effective: unsupported` | 生效判定（M-JUDGE-EFFECTIVE） | `has_effective_statement=false` → `unconfirmed(no_effective_statement)` | 1a |
-| T4.9 | 4 | 「即日起启用」无日期、`effective: supported` | 日期与生效分离 | 记录 `eff`=true，可 current（无其他阻断时） | 1a |
-| T4.10 | 4 | 取代引文提到 A，候选 `target_value` 填 B（`supersedes_target: unsupported`）| 取代目标判定（M-JUDGE-SUPTARGET） | 取代边被丢弃，B 不变 `superseded` | 1a |
-| T4.6 | 4 | fake 判定器返回缺字段的 verdicts | 判定器契约（M-JUDGE-COVER） | `E_JUDGE_INCOMPLETE`；fake 与真判定器同样被拒（LSP） | 1a |
-| T5.1 | 5 | 高权威（90）源中的最新「生效」声明，其引文被改写使 `quote_not_found`；低权威（50）源有旧值且 explicit | 候选拒收提示（M-HINT：不产生 RejectedHint） | 事实**不是** current：`unconfirmed(shadowed_by_unverified)`；**v3 用例：最新权威证据不可见** | 1a |
-| T5.2 | 5 | 第一次构建发布 current；第二次构建中贡献块所在文件：(a) 被拒（重复键）(b) 被删 (c) 抽取失败 (d) 策略拒绝 | 丢源输入（M-LOST：`computeLostSources` 返回空） | 四种情形事实都**不是** current：`unconfirmed(lost_source)`；各自单独成例 | 1a（库级，用上一版 `contrib.json` 夹具）/ 1b（两次构建端到端） |
-| T5.3 | 5 | 贡献块所在文件改名（内容相同） | 改名映射（M-RENAME） | **不**触发 lost：仍可为 current；若改名同时改了内容 → 视为删除 → `lost_source` | 1a |
-| T5.4 | 5 | 记录集随机 + 任意非空 `lost` | （性质 PM6） | 无 current 行 | 1a |
-| T6.1 | 6 | 在 STAGED / PREFIX_WRITTEN / VERIFIED / 提交的 intent 后 / `rename` 前 各注入失败或杀进程 | 提交前「全部前置成功」（M-PUB-ORDER：先切 current 后核清单） | 每个点：`current` 字节与之前**完全相同**；恢复后（§11.5）状态符合表；退出码 7 或 6 | 1b |
-| T6.2 | 6 | 先发布 (g5,r0)，再发布 (g4,r0) | 回退拒绝（M-UNCOND-CURRENT / M-STALE-CHECK） | `REJECTED_STALE`，`E_STALE_REJECTED`，`current` 仍为 g5；`releases/g4…` 存在但未被指向 | 1b |
-| T6.3 | 6 | **CAS 独立见证**：g8、g9 都读到 current=g7；**g8 先提交**；之后 g9 用旧 `expect=g7` 提交（g9 > 高水位） | CAS（M-UNCOND-CURRENT） | 条件失败，`current` 仍为 g8、字节不动；删除 CAS 则 g9 被提前提交而变红。另：g9 先提交、g8 后到（期望正确但版本低于高水位）→ `REJECTED_STALE`（这条见证 M-STALE-CHECK，与 CAS 独立）；两个子进程版本断言提交序列严格单调 | 1b |
-| T6.4 | 6 | 读者 `open` 版本 X 并读到一半；同快照重建发布 X.r1 并切 `current`；再读 X 其余页面 | 版本目录不可改写 + 读者固定（M-READER-PIN：读者每次重读 `current`） | 读者后续每页**字节与摘要不变**，`release_id` 仍为 X；X 目录无任何文件被修改（逐文件摘要对比）；对已存在目录再发布同 id → `E_RELEASE_EXISTS` | 1b |
-| T6.5 | 6 | `current` 被删 / 被写坏 | 高水位与损坏拒绝（M-STORE-CORRUPT） | 发布 `E_STORE_CORRUPT`，退出码 7，**不当首次创建**；`status` 显示 corrupt | 1b |
-| T6.6 | 6 | 崩溃点 C2 / C3 重启后 | `repair()`（M-RECOVER） | C2 → journal `abort`、`current` 不变；C3 → journal `done`、`current` 指向新版；二者之后均可继续发布 | 1b |
-| T6.7 | 6 | `current` 暂存文件与 `current` 不同挂载点（用 stub FsPort） | 同文件系统检查（M-SAMEFS） | `E_STORE_FS`，拒绝，不降级拷贝 | 1b |
-| T6.9 | 6 | 显式 `open(release_id)`：(a) PREFIX_WRITTEN 后未提交的完整目录 (b) REJECTED_STALE 孤儿 (c) 已提交的历史修订 | 读取资格（M-READ-ELIGIBLE） | (a)(b) `E_RELEASE_UNPUBLISHED`；(c) 成功 | 1b |
-| T6.10 | 6 | 在线性化点之后逐一注入 fsync 目录 / 写 done / 回读 / build_close 失败 | 线性化点语义（M-COMMIT-UNKNOWN） | 返回 `committed_unconfirmed`，退出码 7 `E_COMMIT_UNKNOWN`；`inspect` 与 `current` 一致；**不得**返回「指针不变」 | 1b |
-| T6.8 | 6 | 版本目录内被篡改一个页面后 `open` + `readPage` | 读时摘要校验（M-READ-VERIFY） | `E_RELEASE_TAMPERED` | 1b |
-| T6.11 | 6 | （修订新增）同时重写某已提交版本的页面与 `RELEASE.json`（含其 `release_sha256`，内部自洽）后 `open` | 信任锚核对（M-READ-ANCHOR：只做自洽校验） | `E_RELEASE_TAMPERED`；未重写的版本照常 `open` | 1b |
-| T6.12 | 6 | （修订新增）`open` 成功后单独改写 `facts.json`，再 `readFact` | `readFact` 读时摘要校验（M-READ-FACT） | `E_RELEASE_TAMPERED`，不返回事实；同一版本未改动时 `readFact` 的结果与 `facts.json` 解析值逐字段相等 | 1b |
-| T7.1 | 7 | `build_max=1000`，已用 0；两个并发调用各需 800 | 原子预留（M-BUDGET-RESERVE：先调用后记账） | **恰有一个**预留成功；另一个 `Denied(build)`；适配器调用次数 = 1；构建停机，退出码 4，不发布 | 1b |
-| T7.2 | 7 | fake 适配器 `hang` → 超时 | 超时不释放（M-BUDGET-TIMEOUT：超时时返还预留） | 该预留 `charged = reserved`；紧接着同量级预留被拒；账本 `reason=timeout_full` | 1b |
-| T7.3 | 7 | `retryable` 连续 3 次，`max_attempts=3`，预算只够 2 次 | 重试计入（M-BUDGET-RETRY：重试复用首次预留） | 第 3 次预留 `Denied`；该块失败；`denied` 在抽取阶段 → 否决发布；总计量 = 2 次预留 | 1b |
-| T7.4 | 7 | fake 报告 usage 大于预留 | 超额检测（M-BUDGET-OVERRUN） | `settle.reason=overrun`；`verdict.violations ∋ overrun`；`kw build` 退出码 4，`current` 不变 | 1b |
-| T7.5 | 7 | 两个**进程**共享 `data_dir`，每日上限只够其一 | 跨进程账本（M-LEDGER-LOCK：去掉锁） | 合计 `charged ≤ daily_max`；第二个进程的预留 `Denied(daily)` | 1b |
-| T7.6 | 7 | 进程在 reserve 后 settle 前被杀；重启后再预留 | 崩溃遗留全额计入（M-BUDGET-CRASH：按 0 计） | 遗留预留仍占额度；`unsettled` 只在**其所属构建**判违规 | 1b |
-| T7.7 | 7 | 跨午夜：预留于 23:59，结算于 00:01 | 日归属（M-BUDGET-DAY） | 额度记在 23:59 所属日；00:01 的新预留算新一天；时钟回拨不重置（`day = max`） | 1b |
-| T7.8 | 7 | `usage_unknown` / 适配器 `bound: none` + 真语料 | 保守记账 / 无上界拒绝（M-BUDGET-UNKNOWN） | 按预留全额；`E_ADAPTER_NO_BOUND`（退出码 3） | 1b |
-| T7.9 | 7 | (a) 持裸适配器、无 voucher 调用 (b) 同一 voucher 消费两次 | voucher 单次消费（M-BUDGET-BYPASS） | (a) `protocol_error: no_voucher`，未发送；(b) `voucher_reused` + `violation(double_dispatch)` → 否决发布 | 1b |
-| T7.10 | 7 | 账本哈希链被改 / 中间行损坏 / 撕裂末行 | 账本校验（M-LEDGER-CHAIN） | 损坏 → `E_LEDGER_CORRUPT`、退出码 4、零调用；撕裂末行 → 按 §7.4 处理后继续 | 1b |
-| T7.11a | 7 | 批准 A 后配置改投 B / 审批过期 / 缺用途 | 构建前核对（M-APPROVAL-BUILD） | `E_APPROVAL_DESTINATION`，适配器**未被构造** | 1b |
-| T7.11b | 7 | (a) 构建前通过后目的地被改为 B；(b) 已批准的 A 返回 3xx 指向 B | 发送前核对与禁重定向（M-APPROVAL-SEND） | (a) `denied(approval)`，适配器未调用，零外发；(b) A 可收到请求，**B 收到零请求零字节**，适配器返回 `redirect_blocked`；(a)(b) 各有变异见证 | 1b |
-| T7.12 | 7 | 核对 / 整理阶段（非抽取）预算被拒 | `denied_phase`（M-VERDICT-PHASE） | 否决发布，退出码 4 | 1b |
-| T8 | 8 | 对以上每个 M-* 锚点各跑一次变异 | — | 每个变异使其对应用例（见 §13.2）**至少一个**变红；脚本基线绿、替换恰好一次、`cmp` 还原 | 1a（M-WL/SNAP/LOC/VER/JUDGE/HEDGE/MERGE/HINT/LOST/RENAME/SCAN）/ 1b（其余） |
+| 用例   | 组  | 输入                                                                                                                                                                 | 被移除的检查（变异 ID）                                                             | 必须出现的失败 / 断言                                                                                                                                                                                                                                                     | 块                                                                          |
+| ------ | --- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| T1.0   | 1   | 直接对 `matchAuthorized(path 列表)` 单测：`/c/docs-private/x.md`、`/c/docs/../x`、`/c/docs/.env`，不经枚举                                                           | M-WL-COMPONENT（见证输入：匹配器级，必经该检查）                                    | 前缀相似 / 点文件 / `..` 一律不授权                                                                                                                                                                                                                                       | 1a                                                                          |
+| T1.1   | 1   | 根 `/c/docs`，同级有 `/c/docs-private/secret.md`，`include: ['**/*.md']`；根为 `docs`                                                                                | 按组件匹配改成字符串前缀（M-WL-COMPONENT）                                          | `RecordingFs` 记录中**没有**对 `docs-private` 下任何路径的 `lstat/open/readdir`；清单不含其文件；`secret.md` 内容的合成标记不出现在任何输出                                                                                                                               | 1a                                                                          |
+| T1.2   | 1   | 枚举后、`lstat` 前，把 `docs/a/` 换成指向 `/outside` 的符号链接（用 `RecordingFs` 的钩子在 `readdir` 返回后触发）                                                    | 逐级 `lstat` 拒链接（M-WL-SYMLINK-DIR）                                             | 该文件 `E_SYMLINK`；记录中**没有**对 `/outside/**` 的 `open`；快照仍可封存（该文件进 `rejected`）                                                                                                                                                                         | 1a                                                                          |
+| T1.3   | 1   | 钩子：**最后一次祖先 `lstat` 之后、`open` 之前**换父目录为外链                                                                                                       | 读前祖先身份复核（M-WL-RECHECK）                                                    | 文件 `E_RACE`；**读取字节数 = 0**（`RecordingFs.bytesRead`）；构建以退出码 6 失败；**不断言「未 open」**                                                                                                                                                                  | 1a                                                                          |
+| T1.4   | 1   | 白名单内路径是符号链接文件 / FIFO / 目录名形如 `x.md`                                                                                                                | 常规文件检查（M-WL-REGULAR）                                                        | 符号链接 `E_SYMLINK`；FIFO / 目录从不 `open`（FIFO 否则会阻塞，测试带超时）；清单不含                                                                                                                                                                                     | 1a                                                                          |
+| T0.1   | 1   | 已存在的 `usage.jsonl` 是符号链接 / 0644 / 非常规文件；`storage.local.root` 权限 0755 或祖先组可写                                                                   | PathGuard 叶子与根检查（M-PATH-LEAF）                                               | `E_PATH_LEAF` / `E_PATH_PERMS`，**该路径未被打开**（RecordingFs 断言）                                                                                                                                                                                                    | 1a                                                                          |
+| T0.2   | 1   | JSON 成员名 / CSV 表头含合成敏感标记                                                                                                                                 | 结构名扫描（M-SCAN-NAMES）                                                          | 文件 `structure_name_sensitive` 拒收；标记不出现在任何输出                                                                                                                                                                                                                | 1a                                                                          |
+| T0.3   | 1   | `corpus: real` + 完整 fake 审批；`corpus: fixture` 但 `fake.script` 在 fixture root 之外                                                                             | X1 / X2（M-CFG-FIXTURE）                                                            | `E_CORPUS_REAL_UNAVAILABLE` / `E_FIXTURE_CONDITION`，退出码 3                                                                                                                                                                                                             | 1a                                                                          |
+| T1.5   | 1   | 类别不在 `allow_categories` 的源                                                                                                                                     | 类别交集（M-WL-CATEGORY）                                                           | 该源任何路径都未被 `readdir`/`open`；`status` 提示 `source_not_allowed`                                                                                                                                                                                                   | 1a                                                                          |
+| T1.6   | 1   | 点文件 `.env`，`include: ['**/*']`                                                                                                                                   | 点文件规则（M-WL-DOTFILE）                                                          | 不被匹配，未被 `lstat` 以外的调用触及                                                                                                                                                                                                                                     | 1a                                                                          |
+| T2.1   | 2   | 封存后改动 `staged/<id>/files/a.md` 的 1 字节，再调用切块                                                                                                            | 入口 `verifySnapshot`（M-SNAP-VERIFY）                                              | `E_SNAPSHOT_MISMATCH`，退出码 6，无切块输出；**v3 用例：扫描后替换字节**                                                                                                                                                                                                  | 1a                                                                          |
+| T2.2   | 2   | 扫描后、写冻结前，源文件被替换为含另一内容（`RecordingFs` 钩子）；冻结用的字节必须仍是**已扫描的那份**（读一次）                                                     | 「读一次，扫描 / 冻结 / 摘要同一份字节」（M-SNAP-READONCE：改为第二次从源路径读取） | `staged` 中文件摘要 = 扫描时字节的摘要；换入内容不出现；或检测到 identity 变化 → `E_RACE`                                                                                                                                                                                 | 1a                                                                          |
+| T2.3   | 2   | 封存后 `staged/<id>/files/` 多出 `extra.md`                                                                                                                          | 恰好核对：多文件（M-SNAP-EXTRA）                                                    | `E_SNAPSHOT_EXTRA_FILE`；Publisher 入口同样拒（1b 再验）                                                                                                                                                                                                                  | 1a                                                                          |
+| T2.4   | 2   | 封存后少一个文件 / `MANIFEST.json` 摘要被篡改                                                                                                                        | 恰好核对（M-SNAP-VERIFY）                                                           | `E_SNAPSHOT_MISSING_FILE` / `E_SNAPSHOT_MISMATCH`                                                                                                                                                                                                                         | 1a                                                                          |
+| T2.5   | 2   | 复制第 k 个文件后注入失败（同步中断），k 取首 / 中 / 末                                                                                                              | 封存即「最终名目录重命名」（M-SNAP-SEAL：改为边写边在最终名下建目录）               | 存在 `*.partial/`、**不存在**最终名目录与 `MANIFEST.json`；`Pipeline` 拒绝（`E_SNAPSHOT_UNSEALED`）；1b 追加断言（两步）：注入失败的那次 `build` 退出 1（非 `KwError`），`current` 不变；随后对该未封存快照 `--rebuild` 退出 6（`E_SNAPSHOT_UNSEALED`），`current` 仍不变 | 1a / 1b                                                                     |
+| T2.6   | 2   | 扫描器抛错 / 规则文件损坏                                                                                                                                            | 扫描失败即停（M-SCAN-FAILCLOSED）                                                   | `E_SCAN_FAILED`，退出码 6，无任何冻结输出                                                                                                                                                                                                                                 | 1a                                                                          |
+| T2.7   | 2   | 文件含合成密钥串（`AKIA…` 假值），`on_hit: redact`                                                                                                                   | 扫描脱敏（M-SCAN-REDACT）                                                           | 冻结文件中**不含**该串；`redactions[]` 计数 ≥ 1；日志与错误输出不含原值                                                                                                                                                                                                   | 1a                                                                          |
+| T3.1   | 3   | CSV 两行展示键相同，`duplicate_key: reject`                                                                                                                          | 重复键规则（M-LOC-DUPKEY）                                                          | 文件 `rejected: duplicate_business_key`，**零事实**；`disambiguate` 时实体键带 `#<record_index>` 且两条证据区间不同                                                                                                                                                       | 1a                                                                          |
+| T3.2   | 3   | JSON `{"a":1,"a":2}`                                                                                                                                                 | 重复成员检测（M-LOC-JSONDUP）                                                       | `json_duplicate_member`，文件拒收，零事实                                                                                                                                                                                                                                 | 1a                                                                          |
+| T3.3   | 3   | 两条记录展示键各被脱敏成同一占位                                                                                                                                     | 脱敏键碰撞规则（M-LOC-REDKEY）                                                      | 实体键 = `r:<file_id>:#<record_index>`，二者不相等；每条证据 `locator` 不同；不出现把二者合并的事实                                                                                                                                                                       | 1a                                                                          |
+| T3.4   | 3   | JSON 值原文为 4 个 `\uXXXX` 转义（解码为「中文测试」，含引号 token 共 26 字节），另一例含代理对转义（U+1F600）                                                       | 逐字校验对象 = 解码值（M-VER-DECODED）                                              | 引文 `中文测试` 通过，`value_span` 覆盖 26 字节 token，`dec` 区间为 4 个标量；字面转义文本拒收 `quote_not_found`；代理对样例的标量区间与字节区间分别断言                                                                                                                  | 1a                                                                          |
+| T3.5   | 3   | CSV 字段 `"a ""b"" c"`，引文 `a "b" c` / 引文 `a ""b"" c`                                                                                                            | 同上                                                                                | 前者通过且 `value_span` 含翻倍引号；后者拒收                                                                                                                                                                                                                              | 1a                                                                          |
+| T3.6   | 3   | CSV 跨行引号字段（含 CRLF 与 LF 各一）；其后记录的同名值                                                                                                             | 跨行解析与记录序号（M-LOC-MULTILINE：改用文本行号）                                 | `record_index` 以记录计、不以行计；引文跨行字段内通过；不会命中下一记录同值；`csv_mixed_eol` 拒绝混用文件                                                                                                                                                                 | 1a                                                                          |
+| T3.7   | 3   | CSV 重复表头 `a,a`                                                                                                                                                   | 重复表头检测（M-LOC-DUPHEADER）                                                     | `csv_duplicate_header`，文件拒收                                                                                                                                                                                                                                          | 1a                                                                          |
+| T3.8   | 3   | 引文恰等于表头名（`status`），而值中无此文本                                                                                                                         | 表头只作上下文（M-LOC-HEADER）                                                      | `quote_not_found`；不出事实                                                                                                                                                                                                                                               | 1a                                                                          |
+| T3.9   | 3   | 同一字段值中引文出现两次                                                                                                                                             | 恰好一处（M-VER-UNIQUE）                                                            | `quote_ambiguous`，丢弃并计数                                                                                                                                                                                                                                             | 1a                                                                          |
+| T3.10  | 3   | 结构化文件脱敏后再解析结构不同（构造脱敏器 bug 的 stub）                                                                                                             | 脱敏后结构复核（M-SCAN-STRUCT）                                                     | `redaction_broke_structure`，文件拒收                                                                                                                                                                                                                                     | 1a                                                                          |
+| T3.11  | 3   | Markdown：引文跨两个块 / 引文只在围栏代码块里的伪标题行                                                                                                              | 块内定位（M-VER-INCHUNK）                                                           | `quote_not_found` / 伪标题不切块                                                                                                                                                                                                                                          | 1a                                                                          |
+| T3.12  | 3   | （修订新增）封存含 CSV（`delimiter` / `header` / `key_column`）与 JSON（`records_pointer` / `key_pointer`）的快照；改动配置里这些参数、**不改任何字节**，`--rebuild` | 解析参数绑定（M-REBUILD-PARSE：用当前配置解析）                                     | 重建得到的每条 `locator` / `record_index` / 实体键与首次构建逐一相同；报告含 `parse_params_drift` 计数；缺 `parse` 的 1a 清单 `--rebuild` → `E_SNAPSHOT_MISMATCH`                                                                                                         | 1b                                                                          |
+| T4.1   | 4   | fake 判定器对该候选判 `statement: unsupported`（引文真实存在、结论为假）                                                                                             | 语义判定步骤（M-JUDGE-SKIP：跳过判定）                                              | 候选**不**进入 `Merger` 输入（`Merger` 收到的记录集不含它）；缺口 `semantic_unsupported` +1；对应事实不出现                                                                                                                                                               | 1a                                                                          |
+| T4.2   | 4   | 判定 `value: partial`                                                                                                                                                | 同上                                                                                | 整条丢弃；缺口计数 +1                                                                                                                                                                                                                                                     | 1a                                                                          |
+| T4.3   | 4   | `effective` 判 `supported` 但 `effective_date: partial`                                                                                                              | 日期降级（M-JUDGE-DATE）                                                            | 只去掉日期，`has_effective_statement=true`，仍可 current（无其他阻断）；另一例 `effective: unsupported` ⇒ `unconfirmed(no_effective_statement)`（R6）                                                                                                                     | 1a                                                                          |
+| T4.4   | 4   | 引文含「草案」/ `proposed`                                                                                                                                           | 否定/草案词表（M-HEDGE）                                                            | `hedged=true`；结果 `unconfirmed(hedged)`，且不使他值被取代                                                                                                                                                                                                               | 1a                                                                          |
+| T4.5   | 4   | 给 `Merger` 一条被改动 `mac` 的记录 / 未经 Verifier 构造的记录                                                                                                       | 签发校验（M-MERGE-MAC）                                                             | `E_RECORD_UNSIGNED`，整次合并失败                                                                                                                                                                                                                                         | 1a                                                                          |
+| T4.7   | 4   | 引文真实、值真实，但挂到另一个实体（fake 判定器 `entity: unsupported`）                                                                                              | 归属判定（M-JUDGE-ENTITY）                                                          | 整条丢弃 + `RejectedHint`；不出事实                                                                                                                                                                                                                                       | 1a                                                                          |
+| T4.8   | 4   | 引文是会议日期，`effective: unsupported`                                                                                                                             | 生效判定（M-JUDGE-EFFECTIVE）                                                       | `has_effective_statement=false` → `unconfirmed(no_effective_statement)`                                                                                                                                                                                                   | 1a                                                                          |
+| T4.9   | 4   | 「即日起启用」无日期、`effective: supported`                                                                                                                         | 日期与生效分离                                                                      | 记录 `eff`=true，可 current（无其他阻断时）                                                                                                                                                                                                                               | 1a                                                                          |
+| T4.10  | 4   | 取代引文提到 A，候选 `target_value` 填 B（`supersedes_target: unsupported`）                                                                                         | 取代目标判定（M-JUDGE-SUPTARGET）                                                   | 取代边被丢弃，B 不变 `superseded`                                                                                                                                                                                                                                         | 1a                                                                          |
+| T4.6   | 4   | fake 判定器返回缺字段的 verdicts                                                                                                                                     | 判定器契约（M-JUDGE-COVER）                                                         | `E_JUDGE_INCOMPLETE`；fake 与真判定器同样被拒（LSP）                                                                                                                                                                                                                      | 1a                                                                          |
+| T5.1   | 5   | 高权威（90）源中的最新「生效」声明，其引文被改写使 `quote_not_found`；低权威（50）源有旧值且 explicit                                                                | 候选拒收提示（M-HINT：不产生 RejectedHint）                                         | 事实**不是** current：`unconfirmed(shadowed_by_unverified)`；**v3 用例：最新权威证据不可见**                                                                                                                                                                              | 1a                                                                          |
+| T5.2   | 5   | 第一次构建发布 current；第二次构建中贡献块所在文件：(a) 被拒（重复键）(b) 被删 (c) 抽取失败 (d) 策略拒绝                                                             | 丢源输入（M-LOST：`computeLostSources` 返回空）                                     | 四种情形事实都**不是** current：`unconfirmed(lost_source)`；各自单独成例                                                                                                                                                                                                  | 1a（库级，用上一版 `contrib.json` 夹具）/ 1b（两次构建端到端）              |
+| T5.3   | 5   | 贡献块所在文件改名（内容相同）                                                                                                                                       | 改名映射（M-RENAME）                                                                | **不**触发 lost：仍可为 current；若改名同时改了内容 → 视为删除 → `lost_source`                                                                                                                                                                                            | 1a                                                                          |
+| T5.4   | 5   | 记录集随机 + 任意非空 `lost`                                                                                                                                         | （性质 PM6）                                                                        | 无 current 行                                                                                                                                                                                                                                                             | 1a                                                                          |
+| T6.1   | 6   | 在 STAGED / PREFIX_WRITTEN / VERIFIED / 提交的 intent 后 / `rename` 前 各注入失败或杀进程                                                                            | 提交前「全部前置成功」（M-PUB-ORDER：先切 current 后核清单）                        | 每个点：`current` 字节与之前**完全相同**；恢复后（§11.5）状态符合表；退出码 7 或 6                                                                                                                                                                                        | 1b                                                                          |
+| T6.2   | 6   | 先发布 (g5,r0)，再发布 (g4,r0)                                                                                                                                       | 回退拒绝（M-UNCOND-CURRENT / M-STALE-CHECK）                                        | `REJECTED_STALE`，`E_STALE_REJECTED`，`current` 仍为 g5；`releases/g4…` 存在但未被指向                                                                                                                                                                                    | 1b                                                                          |
+| T6.3   | 6   | **CAS 独立见证**：g8、g9 都读到 current=g7；**g8 先提交**；之后 g9 用旧 `expect=g7` 提交（g9 > 高水位）                                                              | CAS（M-UNCOND-CURRENT）                                                             | 条件失败，`current` 仍为 g8、字节不动；删除 CAS 则 g9 被提前提交而变红。另：g9 先提交、g8 后到（期望正确但版本低于高水位）→ `REJECTED_STALE`（这条见证 M-STALE-CHECK，与 CAS 独立）；两个子进程版本断言提交序列严格单调                                                   | 1b                                                                          |
+| T6.4   | 6   | 读者 `open` 版本 X 并读到一半；同快照重建发布 X.r1 并切 `current`；再读 X 其余页面                                                                                   | 版本目录不可改写 + 读者固定（M-READER-PIN：读者每次重读 `current`）                 | 读者后续每页**字节与摘要不变**，`release_id` 仍为 X；X 目录无任何文件被修改（逐文件摘要对比）；对已存在目录再发布同 id → `E_RELEASE_EXISTS`                                                                                                                               | 1b                                                                          |
+| T6.5   | 6   | `current` 被删 / 被写坏                                                                                                                                              | 高水位与损坏拒绝（M-STORE-CORRUPT）                                                 | 发布 `E_STORE_CORRUPT`，退出码 7，**不当首次创建**；`status` 显示 corrupt                                                                                                                                                                                                 | 1b                                                                          |
+| T6.6   | 6   | 崩溃点 C2 / C3 重启后                                                                                                                                                | `repair()`（M-RECOVER）                                                             | C2 → journal `abort`、`current` 不变；C3 → journal `done`、`current` 指向新版；二者之后均可继续发布                                                                                                                                                                       | 1b                                                                          |
+| T6.7   | 6   | `current` 暂存文件与 `current` 不同挂载点（用 stub FsPort）                                                                                                          | 同文件系统检查（M-SAMEFS）                                                          | `E_STORE_FS`，拒绝，不降级拷贝                                                                                                                                                                                                                                            | 1b                                                                          |
+| T6.9   | 6   | 显式 `open(release_id)`：(a) PREFIX_WRITTEN 后未提交的完整目录 (b) REJECTED_STALE 孤儿 (c) 已提交的历史修订                                                          | 读取资格（M-READ-ELIGIBLE）                                                         | (a)(b) `E_RELEASE_UNPUBLISHED`；(c) 成功                                                                                                                                                                                                                                  | 1b                                                                          |
+| T6.10  | 6   | 在线性化点之后逐一注入 fsync 目录 / 写 done / 回读 / build_close 失败                                                                                                | 线性化点语义（M-COMMIT-UNKNOWN）                                                    | 返回 `committed_unconfirmed`，退出码 7 `E_COMMIT_UNKNOWN`；`inspect` 与 `current` 一致；**不得**返回「指针不变」                                                                                                                                                          | 1b                                                                          |
+| T6.8   | 6   | 版本目录内被篡改一个页面后 `open` + `readPage`                                                                                                                       | 读时摘要校验（M-READ-VERIFY）                                                       | `E_RELEASE_TAMPERED`                                                                                                                                                                                                                                                      | 1b                                                                          |
+| T6.11  | 6   | （修订新增）同时重写某已提交版本的页面与 `RELEASE.json`（含其 `release_sha256`，内部自洽）后 `open`                                                                  | 信任锚核对（M-READ-ANCHOR：只做自洽校验）                                           | `E_RELEASE_TAMPERED`；未重写的版本照常 `open`                                                                                                                                                                                                                             | 1b                                                                          |
+| T6.12  | 6   | （修订新增）`open` 成功后单独改写 `facts.json`，再 `readFact`                                                                                                        | `readFact` 读时摘要校验（M-READ-FACT）                                              | `E_RELEASE_TAMPERED`，不返回事实；同一版本未改动时 `readFact` 的结果与 `facts.json` 解析值逐字段相等                                                                                                                                                                      | 1b                                                                          |
+| T7.1   | 7   | `build_max=1000`，已用 0；两个并发调用各需 800                                                                                                                       | 原子预留（M-BUDGET-RESERVE：先调用后记账）                                          | **恰有一个**预留成功；另一个 `Denied(build)`；适配器调用次数 = 1；构建停机，退出码 4，不发布                                                                                                                                                                              | 1b                                                                          |
+| T7.2   | 7   | fake 适配器 `hang` → 超时                                                                                                                                            | 超时不释放（M-BUDGET-TIMEOUT：超时时返还预留）                                      | 该预留 `charged = reserved`；紧接着同量级预留被拒；账本 `reason=timeout_full`                                                                                                                                                                                             | 1b                                                                          |
+| T7.3   | 7   | `retryable` 连续 3 次，`max_attempts=3`，预算只够 2 次                                                                                                               | 重试计入（M-BUDGET-RETRY：重试复用首次预留）                                        | 第 3 次预留 `Denied`；该块失败；`denied` 在抽取阶段 → 否决发布；总计量 = 2 次预留                                                                                                                                                                                         | 1b                                                                          |
+| T7.4   | 7   | fake 报告 usage 大于预留                                                                                                                                             | 超额检测（M-BUDGET-OVERRUN）                                                        | `settle.reason=overrun`；`verdict.violations ∋ overrun`；`kw build` 退出码 4，`current` 不变                                                                                                                                                                              | 1b                                                                          |
+| T7.5   | 7   | 两个**进程**共享 `data_dir`，每日上限只够其一                                                                                                                        | 跨进程账本（M-LEDGER-LOCK：去掉锁）                                                 | 合计 `charged ≤ daily_max`；第二个进程的预留 `Denied(daily)`                                                                                                                                                                                                              | 1b                                                                          |
+| T7.6   | 7   | 进程在 reserve 后 settle 前被杀；重启后再预留                                                                                                                        | 崩溃遗留全额计入（M-BUDGET-CRASH：按 0 计）                                         | 遗留预留仍占额度；`unsettled` 只在**其所属构建**判违规                                                                                                                                                                                                                    | 1b                                                                          |
+| T7.7   | 7   | 跨午夜：预留于 23:59，结算于 00:01                                                                                                                                   | 日归属（M-BUDGET-DAY）                                                              | 额度记在 23:59 所属日；00:01 的新预留算新一天；时钟回拨不重置（`day = max`）                                                                                                                                                                                              | 1b                                                                          |
+| T7.8   | 7   | `usage_unknown` / 适配器 `bound: none` + 真语料                                                                                                                      | 保守记账 / 无上界拒绝（M-BUDGET-UNKNOWN）                                           | 按预留全额；`E_ADAPTER_NO_BOUND`（退出码 3）                                                                                                                                                                                                                              | 1b                                                                          |
+| T7.9   | 7   | (a) 持裸适配器、无 voucher 调用 (b) 同一 voucher 消费两次                                                                                                            | voucher 单次消费（M-BUDGET-BYPASS）                                                 | (a) `protocol_error: no_voucher`，未发送；(b) `voucher_reused` + `violation(double_dispatch)` → 否决发布                                                                                                                                                                  | 1b                                                                          |
+| T7.10  | 7   | 账本哈希链被改 / 中间行损坏 / 撕裂末行                                                                                                                               | 账本校验（M-LEDGER-CHAIN）                                                          | 损坏 → `E_LEDGER_CORRUPT`、退出码 4、零调用；撕裂末行 → 按 §7.4 处理后继续                                                                                                                                                                                                | 1b                                                                          |
+| T7.11a | 7   | 批准 A 后配置改投 B / 审批过期 / 缺用途                                                                                                                              | 构建前核对（M-APPROVAL-BUILD）                                                      | `E_APPROVAL_DESTINATION`，适配器**未被构造**                                                                                                                                                                                                                              | 1b                                                                          |
+| T7.11b | 7   | (a) 构建前通过后目的地被改为 B；(b) 已批准的 A 返回 3xx 指向 B                                                                                                       | 发送前核对与禁重定向（M-APPROVAL-SEND）                                             | (a) `denied(approval)`，适配器未调用，零外发；(b) A 可收到请求，**B 收到零请求零字节**，适配器返回 `redirect_blocked`；(a)(b) 各有变异见证                                                                                                                                | 1b                                                                          |
+| T7.12  | 7   | 核对 / 整理阶段（非抽取）预算被拒                                                                                                                                    | `denied_phase`（M-VERDICT-PHASE）                                                   | 否决发布，退出码 4                                                                                                                                                                                                                                                        | 1b                                                                          |
+| T8     | 8   | 对以上每个 M-* 锚点各跑一次变异                                                                                                                                      | —                                                                                   | 每个变异使其对应用例（见 §13.2）**至少一个**变红；脚本基线绿、替换恰好一次、`cmp` 还原                                                                                                                                                                                    | 1a（M-WL/SNAP/LOC/VER/JUDGE/HEDGE/MERGE/HINT/LOST/RENAME/SCAN）/ 1b（其余） |
 
 ### 13.2 变异锚点索引（`§8` 七条 + 各组）
 
-| §8 变异 | 锚点 ID | 位置（函数） | 变红用例 |
-|---|---|---|---|
-| 关掉出处校验 | M-VER-DECODED、M-VER-UNIQUE、M-VER-INCHUNK | `evidence/bindEvidence` | T3.4–3.6、T3.8、T3.9、T3.11 |
-| 关掉快照闸 | M-SNAP-VERIFY、M-SNAP-EXTRA、M-SNAP-SEAL、M-SNAP-READONCE | `snapshot/verifySnapshot`、`snapshot/seal`、`snapshot/readOnce` | T2.1–T2.5 |
-| 合并器把「已取代」当现行 | M-MERGE-SUPERSEDED | `merge/classifyRows`（R1 行） | 判定表单例 + PM5、PM9 |
-| 真引文假结论 | M-JUDGE-SKIP、M-JUDGE-DATE、M-JUDGE-COVER | `evidence/issue` | T4.1–T4.3、T4.6 |
-| 丢源仍报现行 | M-LOST、M-HINT、M-RENAME | `merge/computeLostSources`、`merge/rejectedHints` | T5.1–T5.4、PM6、PM11 |
-| 旧快照覆盖新版 | M-UNCOND-CURRENT、M-STALE-CHECK | 位置见下方「1b Publisher 锚点」行（同一 ID 只在那一行有位置） | T6.2、T6.3 |
-| 预算超限仍继续 | M-BUDGET-RESERVE、-TIMEOUT、-RETRY、-OVERRUN、-CRASH、-DAY、-UNKNOWN、-BYPASS、M-LEDGER-LOCK、M-LEDGER-CHAIN | `budget/BudgetGate.reserve`/`settle`/`verdict`、`budget/Ledger` | T7.1–T7.10 |
-| 白名单与隐私 | M-WL-COMPONENT、-SYMLINK-DIR、-RECHECK、-REGULAR、-CATEGORY、-DOTFILE、M-SCAN-*、M-APPROVAL-SEND | `source/matchAuthorized`、`source/openAuthorized`、`scan/*`、`approval/gate.ts: authorizeSend`（M-APPROVAL-SEND） | T1.x、T2.6、T2.7、T7.11 |
-| 新增（评审后） | M-PATH-LEAF、M-SCAN-NAMES、M-CFG-FIXTURE、M-JUDGE-ENTITY、M-JUDGE-EFFECTIVE、M-JUDGE-SUPTARGET、M-APPROVAL-BUILD、M-VERDICT-PHASE（M-READ-ELIGIBLE、M-COMMIT-UNKNOWN 的位置在「1b Publisher 锚点」行） | `paths/guard`、`source/scan`、`config/validate`、`evidence/issue`、`approval/gate.ts: assertBuildApproval`（M-APPROVAL-BUILD）、`budget/gate.ts: deniedPhaseCount`（M-VERDICT-PHASE） | T0.1–T0.3、T4.7–T4.10、T6.9、T6.10、T7.11a、T7.12 |
-| 其余 | M-LOC-*、M-HEDGE、M-MERGE-MAC（Publisher 相关 ID 的位置见「1b Publisher 锚点」行） | 对应具名函数 | T3.x、T4.4、T4.5 |
-| 新增（1b 实现阶段，主代理 2026-12-10 拍板） | M-VETO-APPROVAL-PHASE、M-BUDGET-NOVOUCHER、M-REDIRECT-BLOCK、M-RENDER-LINKS、M-RENDER-PAGINATE | `pipeline/pipeline.ts: vetoApprovalDenials`（verify / curate 阶段审批拒绝否决）、`adapters/dispatch.ts: checkDispatch`（无 voucher 的派发拒绝）、`adapters/transport`（重定向拦截）、`render/check.ts: checkLinks`、`render/renderer`（分页） | 见各自单测（T7.x 旁证、`test/render/render.test.ts`、`test/adapters`） |
-| 1b Publisher 锚点（具名函数，一个一个） | M-UNCOND-CURRENT、M-STALE-CHECK、M-STORE-CORRUPT、M-RECOVER、M-SAMEFS、M-COMMIT-UNKNOWN、M-PUB-ORDER、M-READ-ELIGIBLE、M-READ-VERIFY、M-READ-ANCHOR、M-READ-FACT、M-READER-PIN | `publish/store.ts: expectHolds`（CAS 期望比较，M-UNCOND-CURRENT）、`publish/order.ts: staleCheck`（commitLoop 预检与锁内复核共用，M-STALE-CHECK）、`publish/state.ts: assertConsistent`（repair 与 compareAndSet 锁内共用，M-STORE-CORRUPT）、`publish/recover.ts: resolveIntent`（M-RECOVER）、`publish/samefs.ts: assertSameFs`（M-SAMEFS）、`publish/commit.ts: afterCommitPoint`（M-COMMIT-UNKNOWN）、`publish/verify.ts: verifyPrefix`（M-PUB-ORDER）、`publish/reader.ts: isEligible`（M-READ-ELIGIBLE）、`verifyPageBytes`（M-READ-VERIFY）、`matchesAnchor`（M-READ-ANCHOR）、`verifyFactsBytes`（M-READ-FACT）、`pinnedReleaseId`（M-READER-PIN） | T6.1（篡改见证 M-PUB-ORDER）、T6.2、T6.3（`test/publish/store.test.ts`：CAS 见证与高水位见证分开）、T6.4–T6.12 |
-| 新增（契约修订） | M-REBUILD-PARSE（M-READ-ANCHOR、M-READ-FACT 的位置在「1b Publisher 锚点」行） | `source/parse-params.ts: parseParamsOf`（Chunker / Verifier / `--rebuild` 共用）| T6.11、T6.12、T3.12 |
-| 新增（KW1h 加固） | M-SETTLE-USAGE-VALID、M-FAKE-SCRIPT-DEEP、M-JUDGE-SCRIPT-KEYS、M-LEDGER-ROW-VALIDATE、M-LEDGER-NAN-GUARD、M-DECODE-IGNORE-BOM、M-TORN-BYTE-SPLIT、M-DISPATCH-VERIFIER-REQUIRED、M-AUTH-PURPOSE-BIND、M-AUTH-ADAPTER-BIND、M-DISPATCH-CONSUME-LAST、M-VOUCHER-ORIGIN、M-VOUCHER-CALLID、M-VERIFIER-NARROW、M-BYPASS-WIRE、M-APPROVAL-PRECHECK、M-SEAL-BEFORE-IDEMPOTENT、M-NOW-IN-LOCK、M-FIFO-HEAD-ONLY、M-VOUCHER-FOREIGN-SPENT、M-VOUCHER-RETIRE、M-READ-RACE-RETRY、M-PROOF-ISSUED、M-PROOF-BIND-DIR、M-C3-FSYNC-ORDER、M-X1-RECOMPUTE、M-FACT-SHAPE、M-CITE-DECODED、M-FIELD-CAPS、M-QUOTE-BYTES | 位置与变异法见 §15 各条与 `kw_1h.md` 锚点表；`budget/accounting.ts: settleCalc`、`adapters/fake.ts`、`evidence/judge.ts: parseJudgeScript`、`budget/ledger-row.ts: validateRow`、`budget/gate.ts`、`budget/ledger-core.ts: replayBytes`、`adapters/dispatch.ts: checkDispatch`、`budget/voucher.ts`、`approval/gate.ts`、`cli/compose.ts`、`model/pipeline.ts`、`fs/util.ts: readSmallFile`、`publish/{verify,store,recover,state}.ts`、`util/facts-shape.ts`、`eval/answerer.ts`、`evidence/bind.ts` | 见 §15 各条列出的见证测试；T7.5 现带交错握手（§15.7） |
+| §8 变异                                     | 锚点 ID                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              | 位置（函数）                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               | 变红用例                                                                                                       |
+| ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| 关掉出处校验                                | M-VER-DECODED、M-VER-UNIQUE、M-VER-INCHUNK                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           | `evidence/bindEvidence`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    | T3.4–3.6、T3.8、T3.9、T3.11                                                                                    |
+| 关掉快照闸                                  | M-SNAP-VERIFY、M-SNAP-EXTRA、M-SNAP-SEAL、M-SNAP-READONCE                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            | `snapshot/verifySnapshot`、`snapshot/seal`、`snapshot/readOnce`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            | T2.1–T2.5                                                                                                      |
+| 合并器把「已取代」当现行                    | M-MERGE-SUPERSEDED                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   | `merge/classifyRows`（R1 行）                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              | 判定表单例 + PM5、PM9                                                                                          |
+| 真引文假结论                                | M-JUDGE-SKIP、M-JUDGE-DATE、M-JUDGE-COVER                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            | `evidence/issue`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           | T4.1–T4.3、T4.6                                                                                                |
+| 丢源仍报现行                                | M-LOST、M-HINT、M-RENAME                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | `merge/computeLostSources`、`merge/rejectedHints`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          | T5.1–T5.4、PM6、PM11                                                                                           |
+| 旧快照覆盖新版                              | M-UNCOND-CURRENT、M-STALE-CHECK                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | 位置见下方「1b Publisher 锚点」行（同一 ID 只在那一行有位置）                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              | T6.2、T6.3                                                                                                     |
+| 预算超限仍继续                              | M-BUDGET-RESERVE、-TIMEOUT、-RETRY、-OVERRUN、-CRASH、-DAY、-UNKNOWN、-BYPASS、M-LEDGER-LOCK、M-LEDGER-CHAIN                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         | `budget/BudgetGate.reserve`/`settle`/`verdict`、`budget/Ledger`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            | T7.1–T7.10                                                                                                     |
+| 白名单与隐私                                | M-WL-COMPONENT、-SYMLINK-DIR、-RECHECK、-REGULAR、-CATEGORY、-DOTFILE、M-SCAN-*、M-APPROVAL-SEND                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     | `source/matchAuthorized`、`source/openAuthorized`、`scan/*`、`approval/gate.ts: authorizeSend`（M-APPROVAL-SEND）                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          | T1.x、T2.6、T2.7、T7.11                                                                                        |
+| 新增（评审后）                              | M-PATH-LEAF、M-SCAN-NAMES、M-CFG-FIXTURE、M-JUDGE-ENTITY、M-JUDGE-EFFECTIVE、M-JUDGE-SUPTARGET、M-APPROVAL-BUILD、M-VERDICT-PHASE（M-READ-ELIGIBLE、M-COMMIT-UNKNOWN 的位置在「1b Publisher 锚点」行）                                                                                                                                                                                                                                                                                                                                                                                               | `paths/guard`、`source/scan`、`config/validate`、`evidence/issue`、`approval/gate.ts: assertBuildApproval`（M-APPROVAL-BUILD）、`budget/gate.ts: deniedPhaseCount`（M-VERDICT-PHASE）                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | T0.1–T0.3、T4.7–T4.10、T6.9、T6.10、T7.11a、T7.12                                                              |
+| 其余                                        | M-LOC-*、M-HEDGE、M-MERGE-MAC（Publisher 相关 ID 的位置见「1b Publisher 锚点」行）                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   | 对应具名函数                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               | T3.x、T4.4、T4.5                                                                                               |
+| 新增（1b 实现阶段，主代理 2026-12-10 拍板） | M-VETO-APPROVAL-PHASE、M-BUDGET-NOVOUCHER、M-REDIRECT-BLOCK、M-RENDER-LINKS、M-RENDER-PAGINATE                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       | `pipeline/pipeline.ts: vetoApprovalDenials`（verify / curate 阶段审批拒绝否决）、`adapters/dispatch.ts: checkDispatch`（无 voucher 的派发拒绝）、`adapters/transport`（重定向拦截）、`render/check.ts: checkLinks`、`render/renderer`（分页）                                                                                                                                                                                                                                                                                                                                                                                                              | 见各自单测（T7.x 旁证、`test/render/render.test.ts`、`test/adapters`）                                         |
+| 1b Publisher 锚点（具名函数，一个一个）     | M-UNCOND-CURRENT、M-STALE-CHECK、M-STORE-CORRUPT、M-RECOVER、M-SAMEFS、M-COMMIT-UNKNOWN、M-PUB-ORDER、M-READ-ELIGIBLE、M-READ-VERIFY、M-READ-ANCHOR、M-READ-FACT、M-READER-PIN                                                                                                                                                                                                                                                                                                                                                                                                                       | `publish/store.ts: expectHolds`（CAS 期望比较，M-UNCOND-CURRENT）、`publish/order.ts: staleCheck`（commitLoop 预检与锁内复核共用，M-STALE-CHECK）、`publish/state.ts: assertConsistent`（repair 与 compareAndSet 锁内共用，M-STORE-CORRUPT）、`publish/recover.ts: resolveIntent`（M-RECOVER）、`publish/samefs.ts: assertSameFs`（M-SAMEFS）、`publish/commit.ts: afterCommitPoint`（M-COMMIT-UNKNOWN）、`publish/verify.ts: verifyPrefix`（M-PUB-ORDER）、`publish/reader.ts: isEligible`（M-READ-ELIGIBLE）、`verifyPageBytes`（M-READ-VERIFY）、`matchesAnchor`（M-READ-ANCHOR）、`verifyFactsBytes`（M-READ-FACT）、`pinnedReleaseId`（M-READER-PIN） | T6.1（篡改见证 M-PUB-ORDER）、T6.2、T6.3（`test/publish/store.test.ts`：CAS 见证与高水位见证分开）、T6.4–T6.12 |
+| 新增（契约修订）                            | M-REBUILD-PARSE（M-READ-ANCHOR、M-READ-FACT 的位置在「1b Publisher 锚点」行）                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        | `source/parse-params.ts: parseParamsOf`（Chunker / Verifier / `--rebuild` 共用）                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           | T6.11、T6.12、T3.12                                                                                            |
+| 新增（KW1h 加固）                           | M-SETTLE-USAGE-VALID、M-FAKE-SCRIPT-DEEP、M-JUDGE-SCRIPT-KEYS、M-LEDGER-ROW-VALIDATE、M-LEDGER-NAN-GUARD、M-DECODE-IGNORE-BOM、M-TORN-BYTE-SPLIT、M-DISPATCH-VERIFIER-REQUIRED、M-AUTH-PURPOSE-BIND、M-AUTH-ADAPTER-BIND、M-DISPATCH-CONSUME-LAST、M-VOUCHER-ORIGIN、M-VOUCHER-CALLID、M-VERIFIER-NARROW、M-BYPASS-WIRE、M-APPROVAL-PRECHECK、M-SEAL-BEFORE-IDEMPOTENT、M-NOW-IN-LOCK、M-FIFO-HEAD-ONLY、M-VOUCHER-FOREIGN-SPENT、M-VOUCHER-RETIRE、M-READ-RACE-RETRY、M-PROOF-ISSUED、M-PROOF-BIND-DIR、M-C3-FSYNC-ORDER、M-X1-RECOMPUTE、M-FACT-SHAPE、M-CITE-DECODED、M-FIELD-CAPS、M-QUOTE-BYTES | 位置与变异法见 §15 各条与 `kw_1h.md` 锚点表；`budget/accounting.ts: settleCalc`、`adapters/fake.ts`、`evidence/judge.ts: parseJudgeScript`、`budget/ledger-row.ts: validateRow`、`budget/gate.ts`、`budget/ledger-core.ts: replayBytes`、`adapters/dispatch.ts: checkDispatch`、`budget/voucher.ts`、`approval/gate.ts`、`cli/compose.ts`、`model/pipeline.ts`、`fs/util.ts: readSmallFile`、`publish/{verify,store,recover,state}.ts`、`util/facts-shape.ts`、`eval/answerer.ts`、`evidence/bind.ts`                                                                                                                                                      | 见 §15 各条列出的见证测试；T7.5 现带交错握手（§15.7）                                                          |
 
 ### 13.3 v3 三条必过用例的位置
 
@@ -1161,53 +1206,78 @@ interface ReleaseHandle {
 
 ```ts
 // ---- 基础 ----
-export type Result<T, E extends KwErrorCode> = { ok: true; value: T } | { ok: false; code: E; detail?: Record<string, string | number> };
+export type Result<T, E extends KwErrorCode> =
+  { ok: true; value: T } | { ok: false; code: E; detail?: Record<string, string | number> };
 
 // ---- 文件系统（SourceReader / Publisher 共用；测试用 RecordingFs）----
 // 以 1a 已验收的 src/ports/fs.ts 为准。相对早期草案的差异：枚举只经 opendir 句柄（无按路径 readdir）；
 // open 用语义化 OpenMode 而非数值 flags；新增 realpath / rmdir / chmod；StatLite 带对象类型与身份。
 export type FsKind = 'file' | 'dir' | 'symlink' | 'fifo' | 'socket' | 'device' | 'other';
-export interface StatLite { dev: string; ino: string; kind: FsKind; mode: number; uid: number; size: number; mtimeNs: bigint }  // 身份 = dev:ino
-export interface DirEntryLite { name: string; kind: FsKind }                         // readdir 当时报告的类型，不跟随链接
-export interface DirHandle { readonly identity: string; readdir(): Promise<DirEntryLite[]>; close(): Promise<void> }
-export type OpenMode = 'read' | 'create_excl';         // read = O_RDONLY|O_NOFOLLOW|O_NONBLOCK；create_excl = O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW
+export interface StatLite {
+  dev: string;
+  ino: string;
+  kind: FsKind;
+  mode: number;
+  uid: number;
+  size: number;
+  mtimeNs: bigint;
+} // 身份 = dev:ino
+export interface DirEntryLite {
+  name: string;
+  kind: FsKind;
+} // readdir 当时报告的类型，不跟随链接
+export interface DirHandle {
+  readonly identity: string;
+  readdir(): Promise<DirEntryLite[]>;
+  close(): Promise<void>;
+}
+export type OpenMode = 'read' | 'create_excl'; // read = O_RDONLY|O_NOFOLLOW|O_NONBLOCK；create_excl = O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW
 export interface FsPort {
-  lstat(p: string): Promise<StatLite>;                    // 不跟随最后一级；不存在抛 FsNotFoundError
+  lstat(p: string): Promise<StatLite>; // 不跟随最后一级；不存在抛 FsNotFoundError
   realpath(p: string): Promise<string>;
-  opendir(p: string): Promise<DirHandle>;                 // O_DIRECTORY|O_NOFOLLOW 语义；枚举只经句柄（§3.3）
+  opendir(p: string): Promise<DirHandle>; // O_DIRECTORY|O_NOFOLLOW 语义；枚举只经句柄（§3.3）
   open(p: string, mode: OpenMode, perm?: number): Promise<number>;
   fstat(fd: number): Promise<StatLite>;
-  read(fd: number, len: number): Promise<Uint8Array>;     // 顺序读，EOF 返回空
+  read(fd: number, len: number): Promise<Uint8Array>; // 顺序读，EOF 返回空
   close(fd: number): Promise<void>;
   write(fd: number, data: Uint8Array): Promise<void>;
   fsync(fd: number): Promise<void>;
   rename(from: string, to: string): Promise<void>;
-  link(from: string, to: string): Promise<void>;          // EEXIST 抛 FsExistsError
+  link(from: string, to: string): Promise<void>; // EEXIST 抛 FsExistsError
   unlink(p: string): Promise<void>;
-  mkdir(p: string, mode: number): Promise<void>;          // 已存在抛 FsExistsError
+  mkdir(p: string, mode: number): Promise<void>; // 已存在抛 FsExistsError
   rmdir(p: string): Promise<void>;
   chmod(p: string, mode: number): Promise<void>;
   fsyncDir(p: string): Promise<void>;
 }
-export interface Clock { now(): Date }                    // 可注入；业务排序不用
+export interface Clock {
+  now(): Date;
+} // 可注入；业务排序不用
 
 // ---- SourceReader ----
 export interface SourceReader {
-  freeze(cfg: ValidatedConfig, gen: number): Promise<SealedSnapshot>;   // 枚举 → 授权 → 安全打开 → 扫描脱敏 → 封存
+  freeze(cfg: ValidatedConfig, gen: number): Promise<SealedSnapshot>; // 枚举 → 授权 → 安全打开 → 扫描脱敏 → 封存
 }
-export function verifySnapshot(dir: string, fs: FsPort): Promise<Manifest>;   // 抛 E_SNAPSHOT_*
+export function verifySnapshot(dir: string, fs: FsPort): Promise<Manifest>; // 抛 E_SNAPSHOT_*
 
 // ---- Chunker（纯）----
-export interface Chunker { chunk(snap: SealedSnapshot): AsyncIterable<Chunk | FileRejection> }
+export interface Chunker {
+  chunk(snap: SealedSnapshot): AsyncIterable<Chunk | FileRejection>;
+}
 
 // ---- 抽取来源（1a：fake 脚本；1b：经 ModelPipeline）----
-export interface CandidateSource { extract(chunk: Chunk): Promise<ExtractResult> }
+export interface CandidateSource {
+  extract(chunk: Chunk): Promise<ExtractResult>;
+}
 export type ExtractResult =
   | { kind: 'ok'; candidates: Candidate[] }
-  | { kind: 'refused' } | { kind: 'failed'; cause: 'retries_exhausted' | 'protocol_error' | 'budget_denied' };
+  | { kind: 'refused' }
+  | { kind: 'failed'; cause: 'retries_exhausted' | 'protocol_error' | 'budget_denied' };
 
 // ---- EvidenceVerifier ----
-export interface SupportJudge { judge(req: JudgeRequest): Promise<JudgeResult> }
+export interface SupportJudge {
+  judge(req: JudgeRequest): Promise<JudgeResult>;
+}
 export interface EvidenceVerifier {
   verify(c: Candidate, chunk: Chunk, snap: SealedSnapshot): Promise<VerifyOutcome>;
 }
@@ -1215,26 +1285,54 @@ export type VerifyOutcome =
   | { kind: 'issued'; record: IssuedRecord }
   | { kind: 'rejected'; code: VerifierRejectCode; hint?: RejectedHint }
   | { kind: 'gap'; code: 'semantic_unsupported' | 'judge_refused'; hint?: RejectedHint };
-export interface RecordAuthenticator { sign(r: Omit<IssuedRecord, 'mac'>): IssuedRecord; verify(r: IssuedRecord): boolean }
-export type RecordSigner = Pick<RecordAuthenticator, 'sign'>;       // EvidenceVerifier 的构造参数类型
-export type RecordVerifier = Pick<RecordAuthenticator, 'verify'>;   // Merger 的构造参数类型：类型层面拿不到 sign（接口隔离）
+export interface RecordAuthenticator {
+  sign(r: Omit<IssuedRecord, 'mac'>): IssuedRecord;
+  verify(r: IssuedRecord): boolean;
+}
+export type RecordSigner = Pick<RecordAuthenticator, 'sign'>; // EvidenceVerifier 的构造参数类型
+export type RecordVerifier = Pick<RecordAuthenticator, 'verify'>; // Merger 的构造参数类型：类型层面拿不到 sign（接口隔离）
 
 // ---- ModelAdapter / Gate ----
-export interface ModelAdapter { /* §6.1 */ }
-export type Purpose = 'extract' | 'verify' | 'curate' | 'storage' | 'export';   // §1.5
-export type Destination = { adapter: string; endpoint: string; account: string };   // endpoint 比对前先规范化为 scheme://host:port
+export interface ModelAdapter {
+  /* §6.1 */
+}
+export type Purpose = 'extract' | 'verify' | 'curate' | 'storage' | 'export'; // §1.5
+export type Destination = { adapter: string; endpoint: string; account: string }; // endpoint 比对前先规范化为 scheme://host:port
 // §6.3，不可变
-export type SendAuthorization =
-  { destination: Destination; categories: string[]; purpose: Purpose; nonce: string; mac: string };
-export type ApprovalDenied = { kind: 'denied'; layer: 'approval'; code: 'E_APPROVAL_DESTINATION' | 'E_APPROVAL_MISSING' };
+export type SendAuthorization = {
+  destination: Destination;
+  categories: string[];
+  purpose: Purpose;
+  nonce: string;
+  mac: string;
+};
+export type ApprovalDenied = {
+  kind: 'denied';
+  layer: 'approval';
+  code: 'E_APPROVAL_DESTINATION' | 'E_APPROVAL_MISSING';
+};
 export interface ApprovalGate {
   // 纯判定（1a 已实现：approval/check.ts）。用于构建前核对（§6.3 边界 (a)，由组合根 / Pipeline 在构建开始前调用）
-  check(dest: Destination, categories: string[], purpose: Purpose, now: Date): { ok: true; approval_id: string } | { ok: false; code: 'E_APPROVAL_DESTINATION' | 'E_APPROVAL_MISSING' };
+  check(
+    dest: Destination,
+    categories: string[],
+    purpose: Purpose,
+    now: Date,
+  ):
+    | { ok: true; approval_id: string }
+    | { ok: false; code: 'E_APPROVAL_DESTINATION' | 'E_APPROVAL_MISSING' };
   // 发送前签出凭证（§6.3 边界 (b)，只有 ModelPipeline 调用，每次发送含每次重试都调一次）。内部以 check 为准，通过才签出
-  authorize(dest: Destination, categories: string[], purpose: Purpose, now: Date): SendAuthorization | ApprovalDenied;
+  authorize(
+    dest: Destination,
+    categories: string[],
+    purpose: Purpose,
+    now: Date,
+  ): SendAuthorization | ApprovalDenied;
 }
-export interface ApprovalSigner { verify(a: SendAuthorization): boolean }           // 验证 auth.mac（§6.3）；签出端只在 ApprovalGate 内
-export type AuthVerifier = Pick<ApprovalSigner, 'verify'>;                           // 适配器传输层的构造参数类型：拿不到签出端与 gate_key
+export interface ApprovalSigner {
+  verify(a: SendAuthorization): boolean;
+} // 验证 auth.mac（§6.3）；签出端只在 ApprovalGate 内
+export type AuthVerifier = Pick<ApprovalSigner, 'verify'>; // 适配器传输层的构造参数类型：拿不到签出端与 gate_key
 export interface BudgetGate {
   reserve(r: ReserveRequest): Promise<Reservation | Denied>;
   settle(res: Reservation, outcome: ModelResult | { kind: 'aborted' }): Promise<void>;
@@ -1245,25 +1343,53 @@ export interface BudgetGate {
 // （每次尝试各一次；调用方不能自造，类型上也构造不出），再装配成完整 ModelRequest 交给适配器（§6.1 / §6.3 / §7.3）。
 export type UnauthorizedModelRequest = Omit<ModelRequest, 'auth' | 'voucher'>;
 export interface ModelPipeline {
-  call(req: UnauthorizedModelRequest, ctx: { buildId: string; categories: string[] }): Promise<ModelResult | { kind: 'denied'; layer: 'approval' | 'call' | 'build' | 'daily' | 'concurrency' | 'ledger' | 'sealed' }>;
+  call(
+    req: UnauthorizedModelRequest,
+    ctx: { buildId: string; categories: string[] },
+  ): Promise<
+    | ModelResult
+    | {
+        kind: 'denied';
+        layer: 'approval' | 'call' | 'build' | 'daily' | 'concurrency' | 'ledger' | 'sealed';
+      }
+  >;
 }
 // BudgetGate 内部端口（实现 FileLedger；测试用 MemoryLedger，须遵守同一哈希链、互斥与幂等语义）
 export interface LedgerPort {
-  withLock<T>(fn: (tx: LedgerTx) => Promise<T>): Promise<T>;       // 锁超时抛 E_LEDGER_BUSY
+  withLock<T>(fn: (tx: LedgerTx) => Promise<T>): Promise<T>; // 锁超时抛 E_LEDGER_BUSY
 }
-export interface LedgerTx { replay(): LedgerState; append(entry: LedgerEntry): Promise<void> }   // append 内含 fsync
+export interface LedgerTx {
+  replay(): LedgerState;
+  append(entry: LedgerEntry): Promise<void>;
+} // append 内含 fsync
 
 // ---- Merger / Renderer（纯）----
-export interface Merger { merge(input: MergeInput): MergeResult }
-export interface Renderer { render(facts: Fact[], ctx: RenderContext): RenderedRelease }
-export interface Curator { order(facts: FactSummary[]): Promise<string[]> }           // 只返回 fact_id
+export interface Merger {
+  merge(input: MergeInput): MergeResult;
+}
+export interface Renderer {
+  render(facts: Fact[], ctx: RenderContext): RenderedRelease;
+}
+export interface Curator {
+  order(facts: FactSummary[]): Promise<string[]>;
+} // 只返回 fact_id
 
 // ---- Publisher / Reader ----
-export interface Publisher { publish(req: PublishRequest): Promise<PublishOutcome> }  // 状态机 §11.3
-export interface PointerStore { /* §11.4 */ }
-export interface GenerationAllocator { allocate(): Promise<number> }
-export interface RevisionAllocator { allocate(generation: number): Promise<number> }
-export interface ReleaseReader { /* §11.7 */ }
+export interface Publisher {
+  publish(req: PublishRequest): Promise<PublishOutcome>;
+} // 状态机 §11.3
+export interface PointerStore {
+  /* §11.4 */
+}
+export interface GenerationAllocator {
+  allocate(): Promise<number>;
+}
+export interface RevisionAllocator {
+  allocate(generation: number): Promise<number>;
+}
+export interface ReleaseReader {
+  /* §11.7 */
+}
 ```
 
 ### 14.2 依赖方向（允许 → 禁止）
@@ -1532,12 +1658,12 @@ verdict 封口后到达的旁路上报（`double_dispatch` 等）仍无处落账
 
 ### 17.1 工具面(只读,恰四个)
 
-| 工具 | 必填 | 可选 | 返回(均带 `release_id`、`snapshot_created_at`、`data_notice`) |
-|---|---|---|---|
-| `kw_index` | — | `release_id`、`limit`、`cursor` | `total`、`pages: [{page_id, bytes}]`、`next_cursor?` |
-| `kw_page` | `page_id` | `release_id` | `page_id`、`text` |
-| `kw_search` | `query` | `release_id`、`limit`、`cursor` | `total`、`results`(`kind: page` 带 `page_id`;`kind: fact` 带 `fact_id`、`page_id`、`outcome`、`excerpt`)、`next_cursor?` |
-| `kw_fact` | `fact_id` | `release_id` | `fact_id`、`fact`(§10.2 的 FactRecord)、`truncated` |
+| 工具        | 必填      | 可选                            | 返回(均带 `release_id`、`snapshot_created_at`、`data_notice`)                                                            |
+| ----------- | --------- | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `kw_index`  | —         | `release_id`、`limit`、`cursor` | `total`、`pages: [{page_id, bytes}]`、`next_cursor?`                                                                     |
+| `kw_page`   | `page_id` | `release_id`                    | `page_id`、`text`                                                                                                        |
+| `kw_search` | `query`   | `release_id`、`limit`、`cursor` | `total`、`results`(`kind: page` 带 `page_id`;`kind: fact` 带 `fact_id`、`page_id`、`outcome`、`excerpt`)、`next_cursor?` |
+| `kw_fact`   | `fact_id` | `release_id`                    | `fact_id`、`fact`(§10.2 的 FactRecord)、`truncated`                                                                      |
 
 - **严格参数**:`arguments` 必须是对象(缺省视为 `{}`);出现任何未列出的键(`path`、`url`、`key`、`uri` 及其他)一律 `E_MCP_BAD_INPUT{field: arguments, reason: unknown_field}`;已知键各走自己的校验器;校验先于任何 I/O(坏输入不打开版本、不写租约)。
 - **只接受逻辑 ID**:
@@ -1566,12 +1692,12 @@ verdict 封口后到达的旁路上报（`double_dispatch` 等）仍无处落账
 
 ### 17.5 限额
 
-| 项 | 值 | 超限 |
-|---|---|---|
-| 结果数 | `limit` ≤ 20(缺省 10) | `limit` 越界 `E_MCP_BAD_INPUT` |
-| 响应大小 | 整行 ≤ 1 MiB(含 jsonrpc / id 外壳;转义最坏约 4 倍,≤ 100 KB 的页安全) | `E_RESPONSE_TOO_LARGE`,**不静默截断** |
-| 入站行 | ≤ 1 MiB(按字节流式计数,超限丢弃到下一个换行,只回一条 -32600) | -32600 `line_too_long` |
-| 速率 | 令牌桶,容量 30、每秒补充 10(注入时钟;回拨按 0 计) | `E_RATE_LIMITED{retry_after_ms}`;`tools/call` 入口先扣令牌,坏输入同样占配额 |
+| 项       | 值                                                                   | 超限                                                                        |
+| -------- | -------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| 结果数   | `limit` ≤ 20(缺省 10)                                                | `limit` 越界 `E_MCP_BAD_INPUT`                                              |
+| 响应大小 | 整行 ≤ 1 MiB(含 jsonrpc / id 外壳;转义最坏约 4 倍,≤ 100 KB 的页安全) | `E_RESPONSE_TOO_LARGE`,**不静默截断**                                       |
+| 入站行   | ≤ 1 MiB(按字节流式计数,超限丢弃到下一个换行,只回一条 -32600)         | -32600 `line_too_long`                                                      |
+| 速率     | 令牌桶,容量 30、每秒补充 10(注入时钟;回拨按 0 计)                    | `E_RATE_LIMITED{retry_after_ms}`;`tools/call` 入口先扣令牌,坏输入同样占配额 |
 
 ### 17.6 协议与 CLI
 
@@ -1608,6 +1734,7 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 ### 18.3 判分口径 v1
 
 文本是 `src/eval/scoring-spec.ts` 的 `SCORING_SPEC_V1`,摘要入锁;改口径必须重冻。要点:
+
 - 分类沿用 §13.4 的五类 + `kind_mismatch`;**预算耗尽无条件 `kind_mismatch`**(优先于期望种类,含期望拒答的题)。
 - 分项:正确率 = 失败为空或 `citation_unsupported` 的题数 / 样本量;引用支持率 = 值正确的作答里引用成立者 / 值正确的作答数(分母 0 → 未定,不过);错误现行、应拒答却答、冲突漏报、关键事实丢弃(计数);读入字数(总与每题)与工具调用数。
 - **引用由判分侧独立重解析**:wiki 臂交出证据记录,判分侧对冻结快照字节按 §15.6 的域规则重算「区间含声明值」;对照臂的引文必须逐字出现在冻结语料该文件里且含声明值。臂的自报一律不用。
@@ -1623,6 +1750,7 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 ### 18.5 门槛(fail-closed,不编造数值)
 
 `thresholds` 键集严格:`wrong_current_max`(只能 0)、`should_refuse_answered_max`、`conflict_missed_max`(整数 0..1,**只许收紧**)、`kind_mismatch_max`(只能 0)、`key_fact_dropped_max`(非负整数或 `null`)、`answer_rate_min`、`citation_support_min`([0,1] 的有限数或 `null`)。`null` = 未定(真题集冻结时才定):该闸状态 `unset`,**整体不过**。判定规则:`passed` ⇔ 每个闸**正面满足**(`pass`)——缺失、`null`、NaN、非有限、越界、放宽、非对象一律 `unset` / `fail`;n = 0、比率分母 0 同样不过。`judgeGates` 不依赖 `verifyFreeze` 的前置校验也成立。
+
 - 合成夹具锁里的数值(`key_fact_dropped_max: 0`、`answer_rate_min: 1`、`citation_support_min: 1`、预算 `max_read_chars: 200000` / `max_tool_calls: 16`)**只是夹具数据**(两份合成题集、确定性臂)。真题集的 `answer_rate_min` / `citation_support_min` / 预算数值由 owner 在 KW5 冻结真题集时定,本块不预设。
 - 与对照组的比较(读入字数比、正确率差)**只报告,不设门槛**(合成语料太小;§13.4 已声明「下降一个数量级」留真题集);KW5 要启用须经契约增补。
 
@@ -1650,15 +1778,15 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 
 **配置块 `egress.real_corpus`**(`corpus: real` 且带该块时按本节校验;**无该块仍是 `E_CORPUS_REAL_UNAVAILABLE`(X2 订正,优先级不变)**;其余 `corpus` 取值出现该块 → `E_CONFIG{reason:'not_for_corpus'}`;前序检查(X5 → X4 → 适配器可用)不过时仍先报各自的错,三类错误优先级用例必有)。键集**严格相等**,未知键 / 缺键 → `E_CONFIG_HALF` / `E_CONFIG`:`scope`、`lock`、`owner_grant`、`acceptance_record`、`budget_confirmation`、`judge_quality_report`。三份受控记录与锁摘要的**带外摘要不在配置文件里**(见下「信任根」)。
 
-| 键 | 类型 | 说明 |
-|---|---|---|
-| `scope` | 字面量 `public_only` | 唯一允许值;缺 / 其他 → `E_REAL_CORPUS_GATE{scope}` |
-| `lock` | `{path}` | 语料锁 `REALCORPUS.lock.json`(§19.4);其带外摘要 `lock_pin_sha256`(64 位小写 hex)只经环境变量或命令行给出,**不得**只存在于被核对的文件旁,也不入任何配置文件 |
-| `owner_grant` | `{path}` | `OwnerGrant`(见下)的路径;**这是唯一的授权入口**,配置里没有内联的 `public_attestation` |
-| `acceptance_record` | `{path}` | 验收方出具的核对记录(公开可达核对结论;对 `judge_quality` / `smoke` 则是合成输入授权),绑定**完整 grant 的 sha256** |
-| `budget_confirmation` | `{path}` | 预算确认(见 G9);字段(按 kind,键集严格):`build` = `{by, on, plan_sha256, grant_sha256, build_max_tokens}`;`eval` = build 的全部 + `eval_max_tokens`;`judge_quality` / `smoke` = `{by, on, plan_sha256, acceptance_sha256, max_tokens}`(无 grant,故以验收核对记录摘要代替 `grant_sha256`);`eval_max_tokens` 是新字段名 |
-| `judge_quality_report` | `{path, sha256, tool_version, prompt_version}` | §19.5 的判定质量真跑批报告登记键(`corpus: real` 的 build / eval 必填;质量批次自身不需要) |
-| (无 `endpoint_facts` 配置键) | — | 配置里**不接受**端点事实:出现 → `E_CONFIG{reason:'not_configurable'}`。四项事实由代码常量「公开例外事实表」 恒为四个 `unconfirmed`、并随契约版本钉死(测试钉摘要);改变它 = 新契约增补 + 代码改动,不能靠改 YAML 洗成「已确认」。`public_only` 与事实状态**分别**记录、分别输出,不合并成一个总 PASS |
+| 键                           | 类型                                           | 说明                                                                                                                                                                                                                                                                                                                 |
+| ---------------------------- | ---------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `scope`                      | 字面量 `public_only`                           | 唯一允许值;缺 / 其他 → `E_REAL_CORPUS_GATE{scope}`                                                                                                                                                                                                                                                                   |
+| `lock`                       | `{path}`                                       | 语料锁 `REALCORPUS.lock.json`(§19.4);其带外摘要 `lock_pin_sha256`(64 位小写 hex)只经环境变量或命令行给出,**不得**只存在于被核对的文件旁,也不入任何配置文件                                                                                                                                                           |
+| `owner_grant`                | `{path}`                                       | `OwnerGrant`(见下)的路径;**这是唯一的授权入口**,配置里没有内联的 `public_attestation`                                                                                                                                                                                                                                |
+| `acceptance_record`          | `{path}`                                       | 验收方出具的核对记录(公开可达核对结论;对 `judge_quality` / `smoke` 则是合成输入授权),绑定**完整 grant 的 sha256**                                                                                                                                                                                                    |
+| `budget_confirmation`        | `{path}`                                       | 预算确认(见 G9);字段(按 kind,键集严格):`build` = `{by, on, plan_sha256, grant_sha256, build_max_tokens}`;`eval` = build 的全部 + `eval_max_tokens`;`judge_quality` / `smoke` = `{by, on, plan_sha256, acceptance_sha256, max_tokens}`(无 grant,故以验收核对记录摘要代替 `grant_sha256`);`eval_max_tokens` 是新字段名 |
+| `judge_quality_report`       | `{path, sha256, tool_version, prompt_version}` | §19.5 的判定质量真跑批报告登记键(`corpus: real` 的 build / eval 必填;质量批次自身不需要)                                                                                                                                                                                                                             |
+| (无 `endpoint_facts` 配置键) | —                                              | 配置里**不接受**端点事实:出现 → `E_CONFIG{reason:'not_configurable'}`。四项事实由代码常量「公开例外事实表」 恒为四个 `unconfirmed`、并随契约版本钉死(测试钉摘要);改变它 = 新契约增补 + 代码改动,不能靠改 YAML 洗成「已确认」。`public_only` 与事实状态**分别**记录、分别输出,不合并成一个总 PASS                     |
 
 各 `kind` 的必填:`build` = 全部键(其 `budget_confirmation` 不含 `eval_max_tokens`);`eval` = 全部。**合成批次(`judge_quality` / `smoke`)不用本块**:它们有**独立的配置入口** `egress.synthetic_batch`,键集严格相等 = {`acceptance_record`{path}(合成输入授权,绑定 `PAIRS.sha256` 冻结集与 `quality_plan` / `smoke_plan`)、`budget_confirmation`{path}(`{by, on, plan_sha256, acceptance_sha256, max_tokens}`)};该块与 `corpus` 取值无关(合成批次的输入本就是合成的),`build` / `eval` 不读取它,反之亦然;缺 / 未知键 → `E_CONFIG_HALF` / `E_CONFIG`。合成批次的验收记录**不绑定 grant**(没有 grant),只绑定合成对集与计划摘要;不得靠填假路径或跳过校验借用真语料块。
 
@@ -1743,17 +1871,17 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 
 ### 19.9 前置缺口(必须先于真跑批落地;各自单独成段、先红后绿)
 
-| # | 缺口 | 说明 |
-|---|---|---|
-| P1 | **端点协议** | 见 §19.11:新增响应式编解码与新 `wire_version`,`model.protocol` 选择;落点 S5.0 |
-| P2 | 评测真臂与 CLI | KW4 只有回放 / 确定性臂且无 `kw eval` CLI;需实现真模型臂、`answer` 用途审批(G6)、同模型账本证明(§19.5) |
-| P3 | 真语料导出 | `kw corpus-export`(§19.4)与 `REALCORPUS.lock.json` 校验 |
-| P4 | 真语料闸 | `assertRealCorpusGate`、`egress.real_corpus` 配置校验、X2 订正(§19.2) |
-| P5 | 泄露扫描器 | `kw leak-scan`(§19.6) |
-| P6 | 题集锁 v2 | `kw_eval_lock: 2`(§19.4) |
-| P7 | §16.6 真跑批报告 | `verifyQualityReport` PASS 的真网关报告(使用者点名并授权端点后才能跑) |
-| P8 | 运行地点与密钥送达 | §19.7;owner 点名 |
-| P9 | 估算报告落盘 + agent-kit 语料的实体类型 / 属性枚举 | `--estimate` 落盘(G9);另需冻结 `project.entity_types` 与各 `attributes` 枚举(§19.4),题集的 `fact_key` 必须落在枚举内(候选属性不在枚举内即拒收,§1.2) |
+| #   | 缺口                                               | 说明                                                                                                                                                |
+| --- | -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| P1  | **端点协议**                                       | 见 §19.11:新增响应式编解码与新 `wire_version`,`model.protocol` 选择;落点 S5.0                                                                       |
+| P2  | 评测真臂与 CLI                                     | KW4 只有回放 / 确定性臂且无 `kw eval` CLI;需实现真模型臂、`answer` 用途审批(G6)、同模型账本证明(§19.5)                                              |
+| P3  | 真语料导出                                         | `kw corpus-export`(§19.4)与 `REALCORPUS.lock.json` 校验                                                                                             |
+| P4  | 真语料闸                                           | `assertRealCorpusGate`、`egress.real_corpus` 配置校验、X2 订正(§19.2)                                                                               |
+| P5  | 泄露扫描器                                         | `kw leak-scan`(§19.6)                                                                                                                               |
+| P6  | 题集锁 v2                                          | `kw_eval_lock: 2`(§19.4)                                                                                                                            |
+| P7  | §16.6 真跑批报告                                   | `verifyQualityReport` PASS 的真网关报告(使用者点名并授权端点后才能跑)                                                                               |
+| P8  | 运行地点与密钥送达                                 | §19.7;owner 点名                                                                                                                                    |
+| P9  | 估算报告落盘 + agent-kit 语料的实体类型 / 属性枚举 | `--estimate` 落盘(G9);另需冻结 `project.entity_types` 与各 `attributes` 枚举(§19.4),题集的 `fact_key` 必须落在枚举内(候选属性不在枚举内即拒收,§1.2) |
 
 ### 19.10 落点、错误码与锚点(只增)
 
@@ -1815,7 +1943,7 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
    - `OwnerGrant`:`{granted_by, granted_on(YYYY-MM-DD), repo_id, commit_sha, files_manifest_sha256, whitelist_sha256, category, reachability_evidence_sha256, content_reviewed:true, eval?:{questions_sha256, eval_lock_sha256}}`;`files_manifest_sha256` = 锁 `files` 的规范 JSON 摘要,`whitelist_sha256` = 锁 `whitelist` 的规范 JSON 摘要。
    - 验收核对记录:`{accepted_by, accepted_on, grant_sha256(= grant 原始字节摘要), reachability_evidence_sha256, public_reachable:true}`。
    - 预算确认:`build` = `{by, on, plan_sha256, grant_sha256, build_max_tokens}`;`eval` = 另加 `eval_max_tokens`;数值为正的安全整数。
-   **工具只验绑定,不验谁提供**(§19.2 诚实边界不变)。
+     **工具只验绑定,不验谁提供**(§19.2 诚实边界不变)。
 6. **闸顺序与 reason**(拒绝优先,报告序里第一个不成立的;`assertRealCorpusGate` 无传输 / 适配器参数,`assembleAfterGate` 是把通过物交给工厂的唯一入口,闸失败时工厂调用数为 0):G1(`scope`;`adapter` ∈ {gateway, claude-api};grant 摘要 + 形状)→ G2(锁:`lock_path` / `lock_missing` / `lock_pin` / `lock_shape`;**`parseLock` 不可拆,故 G5 的白名单谓词与内置拒收集合(`denied_path` / `whitelist{part}`)出现在 G2 序位**)→ G1b(`attestation{part: repo_id|commit_sha|files_manifest|whitelist|category}`;验收记录 `acceptance_missing|acceptance_pin|acceptance_shape|acceptance_grant|reachability`)→ G3(`root_count`;`root_location{part}`:工具仓库内 / 任一 git 工作树内(**不受 `allow_inside_git` 放宽**)/ 与 `data_dir` 或存储根重叠)→ G4(`root_binding`:唯一 source root 必须就是锁所在目录下的 `corpus` 的 realpath;`verifyExportDir` 的 `files_mismatch` 等;`category`;`source_files`:源 `include` / `exclude` 在已验证文件集合上的展开恰为锁的 `files`,且单文件不超 `max_file_bytes`)→ G6(`category`:`allow_categories` 恰为 `[锁的类别]`;`approval{part:<用途>}`)→ G7 → G8(`control_in_root{part:<角色>}`)→ 判定质量(`judge_quality_missing{part}`)→ G9 → 凭据检查(`E_ADAPTER_CREDENTIAL`)。G2–G4 与 G7 由 `verifyRealCorpus` 实现(= `VerifiedCorpus`,**`kw build --estimate` 只接这一层**:入参里没有授权材料 / 预算端口 / 凭据 / 传输),完整闸经 hooks 把 G1b 插在 G2 后、G6 插在 G4 后。
 7. **用途**:build = {extract, verify};eval = {extract, verify, answer}。**`curate` 不在任何集合里**(§19.12 ①):即使配置里存在 `curate` 审批也不扩大用途,通过物的 `purposes` 不含它。`Approval.purpose` 枚举里的 `answer` 要到 S5.3 才加入(§19.2 G6),故在 S5.3 之前真配置里 eval 的 G6 恒不过(fail-closed);G8 / G8b 在步骤级与对构造出的配置测试。
 8. **G7 扫描**:`on_hit !== 'block'` → `scan_on_hit`;内置规则或熵检测关闭、或**熵参数弱于默认值**(`min_len` 高于默认 24,或 `bits_per_char` 高于默认 4.0;字符表理论上限约 6.07,`bits_per_char: 8` 会让熵规则名义开启、实际恒不命中)→ `scan_config`(更严格即更小的取值允许);命中 → `E_REAL_CORPUS_SCAN_HIT`(退出码 6),detail 只有 `{rule, label_sha256_16}`(路径摘要前 16 位),不带命中内容与路径;扫描器抛错 → `E_SCAN_FAILED`;内容非严格 UTF-8 → `content`。扫的是 `verifyExportDir` 读一次返回的字节。**路径按组件逐个扫、不整串扫**:默认熵检测的字符类含 `/`,整串会把 `rules/org/quality-gates-on-changed-code` 连成一个 39 字符的词元(香农熵 4.05 ≥ 4.0)而误报真白名单,逐组件各自 < 4.0;密钥形态不跨目录分隔符,覆盖不削弱。**自定义词与自定义正则另对完整相对路径再扫一次**(熵与内置规则仍只按组件):`custom_terms: ['rules/org']` 这类跨 `/` 的规则不会被组件切开而漏检。
@@ -1837,10 +1965,10 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 
 1. **范围与不变的边界**:本段(S5.3)**不读任何密钥、不构造任何真实传输、不发任何网络请求**,直到 owner 授权 S5.6。生产接线:额度端口写死 `denyAllBudgetPort`(`CliHost` 没有预算注入点),凭据检查写死为恒假且**不读环境里的任何密钥变量**(连「有无」都不看)。故 `kw build` 对 `corpus: real` 的配置最迟停在 `E_REAL_BUDGET_UNCONFIRMED{part:'port_not_wired'}`(其前任一闸不过则更早停),闸之后的装配回调在生产里不可达。**不在本段**(各自留在原分段,须在首个真请求前补齐;本段不声称完成):G11 前半「来源标签窄能力」(`approved_corpus_chunk` / `frozen_question` / `derived_from` 的字节绑定与发送端口)、答题臂的模型调用(提示词、账本桶、`ModelPurpose` 与 `model.models` 键集扩展)、`kw eval` CLI、`kw build --estimate` 对 real 语料(S5.2b)、G9 的运行计划重算与额度占用(S5.2c)。
 2. **审批用途 `answer`(§19.2 G6)**:`egress.approvals[].purpose` 枚举增 `answer`(`validateApproval`、`Approval['purpose']`、端口 `Purpose`);配置 `version` 不变(只增一个枚举值,旧配置原样可读)。**不进** `ModelPurpose`、`model.models` 键集、账本行 `purpose`、fake 脚本、`compose.ts` 的 `PURPOSES` 与夹具内置审批(这些是已发布 schema 或夹具专用,只在真答题臂落地时另补契约)。G6 的 `eval` 用途集合 {extract, verify, answer} 现在可被真配置满足;缺 `answer` 审批仍 `approval{part:'answer'}`。**既有断言的变化**:`test/real-corpus/gate.test.ts` 里「eval 缺 answer 审批」用例的说明文字由「answer 到 S5.3 才进枚举」改为「缺审批即拒」(断言本身不变);其余既有用例不变。
-3. **前置 a:闸返回的同一份已验证字节(订正 §19.14 第 17 条 a)**:真 build 的源读取器由 `sealedSourceReaderOf(host, pass, dryRun)` 提供,其文件系统是 `createSealedFs(底层 fs, {root, rootIdentity, files})` 的覆盖层:**语料根之下**的 `lstat / realpath / opendir / open(read) / fstat / read / close` 全部由通过物里的私有副本字节回答(枚举来自这份字节的路径集合),**绝不回落到底层**(缺失 → 不存在,目录被 open → 抛错,任何写类操作或 rename / link 的任一端落在根下 → `EROFS`,含 `.` / `..` 的不规范路径按缺失 / 拒);根之外的路径原样委托(reader 非 dryRun 时把快照写进 `data_dir`)。封存 fd 取自独立计数(起点 2^30,不回收),按 Map 成员判定,关闭后再用 → 抛错而不落到底层。`createSourceReader` 的枚举 / 授权 / 扫描 / 封存逻辑**不改**,只换它拿到的 fs。真装配入口 `approveForRealBuild` / `sealedSourceReaderOf` / `outboundScannerOf` 只收 `RealCorpusPass`(品牌类型,运行时再核 `isRealCorpusPass`);真路径拿不到「按路径读语料」的 reader。**路径扫描与精确相等(随本条一并落地)**:reader 对逻辑路径(`<源 id>/<相对路径>`)的扫描,真装配经 `FreezeDeps.pathScanner` 换成**按组件**的扫描(内置规则 / 熵逐组件,自定义词与正则另对完整逻辑路径,与 §19.14 第 8 条同口径);缺省(夹具路径)仍整串扫描,行为不变。原因:整串扫描会把 `repo-docs/rules/org/quality-gates-on-changed-code.md` 这类路径连成一个高熵词元,使 3 个通过 G7 的白名单文件在 build 里被静默拒收。另外封存读取器对 `freeze` 的结果做**精确相等核对**:`manifest.files` 的路径集合与逐文件 `frozen_sha256` 必须等于已验证的锁(`<源 id>/<路径>` ↔ `files[*].sha256`),`rejected` / `skipped` 必须为空,且调用方传入的配置必须仍是同一个语料根 / 根身份 / 源 id、恰一个源;不满足 → `E_REAL_CORPUS_GATE{reason:'snapshot_mismatch'}`(G4 的精确相等不得在 build 里被悄悄削弱)。保证:闸返回之后,盘上的语料文件被改、被删、被换成 FIFO、语料根路径被重新绑定,冻结快照的字节与锁摘要仍相同,语料根下对底层 fs 的任何调用次数为 0。 **输出别名拒绝(追加)**:根之外的路径也先经底层 `realpath`(路径本身或最深已存在祖先)解析;解析结果落在语料根之下(`data_dir/staged` 等输出子目录预置为指向语料根的符号链接、或祖先链接到根的祖先)→ `E_REAL_CORPUS_GATE{reason:'output_alias'}`,不碰底层(G3 只比较配置里的两个输出根,不看其下子目录)。适用于 lstat / realpath / opendir / open / rename / link / unlink / mkdir / rmdir / chmod / fsyncDir 的每个路径参数;**目录项类操作(rename 两端 / link 两端 / unlink / mkdir / rmdir)按操作语义检查父目录**:realpath(最深已存在祖先)解析父目录再拼叶子名、不跟随叶子链接(父目录链到语料目录、叶子是指向根外的链接时,被改的是语料目录项,同样 `output_alias`),并仍保留整条路径跟随末级的检查;**硬链接**:改字节 / 改权限的操作(`open(append)`、`chmod`)在修改前对解析到的普通文件取 `nlink`,`nlink > 1`(或底层不报 `nlink`)一律 `E_REAL_CORPUS_GATE{reason:'output_hardlink'}`(通过物不保留逐文件 dev:ino 集合,取保守口径;拒绝发生在底层 open / chmod 之前,原文件字节与权限不变),`StatLite` 增可选 `nlink`(只增);unlink / rename 只动目录项、不改 inode,不套 nlink 口径(锁原语合法地 unlink 带第二个名字的临时文件);只有 `FsNotFoundError` 才向上找祖先,其它解析错误或走到 `/` 仍无解一律 `E_REAL_CORPUS_GATE{reason:'output_unresolvable'}`(fail-closed,原操作不被委托)。保证同样是检查时点的(检查后换绑不在保证内;`FsPort` 无目录句柄,不能把写入钉到已验证的目录)。**真构建的全部文件 I/O**(状态锁、账本、缓存、日志、快照、发布)在真路径经 `sealedFsOf(host.fs, pass)`(`cmdBuild` 以它替换 `host.fs`),不只封存读取器。**源列表固定(追加)**:`freeze` 在入口(首个 await 之前)从 `pass.corpus.source` 构造唯一源、其余配置深冻结副本,reader 遍历的是这份固定副本;调用方此后追加 / 改写源不进入读取。
+3. **前置 a:闸返回的同一份已验证字节(订正 §19.14 第 17 条 a)**:真 build 的源读取器由 `sealedSourceReaderOf(host, pass, dryRun)` 提供,其文件系统是 `createSealedFs(底层 fs, {root, rootIdentity, files})` 的覆盖层:**语料根之下**的 `lstat / realpath / opendir / open(read) / fstat / read / close` 全部由通过物里的私有副本字节回答(枚举来自这份字节的路径集合),**绝不回落到底层**(缺失 → 不存在,目录被 open → 抛错,任何写类操作或 rename / link 的任一端落在根下 → `EROFS`,含 `.` / `..` 的不规范路径按缺失 / 拒);根之外的路径原样委托(reader 非 dryRun 时把快照写进 `data_dir`);**覆盖层所有带路径的入口只收绝对路径**,非绝对路径(含空串)一律 `E_REAL_CORPUS_GATE{reason:'relative_path'}`,不隐式解析、底层零调用(生产调用方的路径均已在配置校验 / CLI 入口规范为绝对路径)。封存 fd 取自独立计数(起点 2^30,不回收),按 Map 成员判定,关闭后再用 → 抛错而不落到底层。`createSourceReader` 的枚举 / 授权 / 扫描 / 封存逻辑**不改**,只换它拿到的 fs。真装配入口 `approveForRealBuild` / `sealedSourceReaderOf` / `outboundScannerOf` 只收 `RealCorpusPass`(品牌类型,运行时再核 `isRealCorpusPass`);真路径拿不到「按路径读语料」的 reader。**路径扫描与精确相等(随本条一并落地)**:reader 对逻辑路径(`<源 id>/<相对路径>`)的扫描,真装配经 `FreezeDeps.pathScanner` 换成**按组件**的扫描(内置规则 / 熵逐组件,自定义词与正则另对完整逻辑路径,与 §19.14 第 8 条同口径);缺省(夹具路径)仍整串扫描,行为不变。原因:整串扫描会把 `repo-docs/rules/org/quality-gates-on-changed-code.md` 这类路径连成一个高熵词元,使 3 个通过 G7 的白名单文件在 build 里被静默拒收。另外封存读取器对 `freeze` 的结果做**精确相等核对**:`manifest.files` 的路径集合与逐文件 `frozen_sha256` 必须等于已验证的锁(`<源 id>/<路径>` ↔ `files[*].sha256`),`rejected` / `skipped` 必须为空,且调用方传入的配置必须仍是同一个语料根 / 根身份 / 源 id、恰一个源;不满足 → `E_REAL_CORPUS_GATE{reason:'snapshot_mismatch'}`(G4 的精确相等不得在 build 里被悄悄削弱)。保证:闸返回之后,盘上的语料文件被改、被删、被换成 FIFO、语料根路径被重新绑定,冻结快照的字节与锁摘要仍相同,语料根下对底层 fs 的任何调用次数为 0。 **输出别名拒绝(追加)**:根之外的路径也先经底层 `realpath`(路径本身或最深已存在祖先)解析;解析结果落在语料根之下(`data_dir/staged` 等输出子目录预置为指向语料根的符号链接、或祖先链接到根的祖先)→ `E_REAL_CORPUS_GATE{reason:'output_alias'}`,不碰底层(G3 只比较配置里的两个输出根,不看其下子目录)。适用于 lstat / realpath / opendir / open / rename / link / unlink / mkdir / rmdir / chmod / fsyncDir 的每个路径参数;**目录项类操作(rename 两端 / link 两端 / unlink / mkdir / rmdir)按操作语义检查父目录**:realpath(最深已存在祖先)解析父目录再拼叶子名、不跟随叶子链接(父目录链到语料目录、叶子是指向根外的链接时,被改的是语料目录项,同样 `output_alias`),并仍保留整条路径跟随末级的检查;**硬链接**:改字节 / 改权限的操作(`open(append)`、`chmod`)在修改前对解析到的普通文件取 `nlink`,`nlink > 1`(或底层不报 `nlink`)一律 `E_REAL_CORPUS_GATE{reason:'output_hardlink'}`(通过物不保留逐文件 dev:ino 集合,取保守口径;拒绝发生在底层 open / chmod 之前,原文件字节与权限不变),`StatLite` 增可选 `nlink`(只增);unlink / rename 只动目录项、不改 inode,不套 nlink 口径(锁原语合法地 unlink 带第二个名字的临时文件);只有 `FsNotFoundError` 才向上找祖先,其它解析错误或走到 `/` 仍无解一律 `E_REAL_CORPUS_GATE{reason:'output_unresolvable'}`(fail-closed,原操作不被委托)。保证同样是检查时点的(检查后换绑不在保证内;`FsPort` 无目录句柄,不能把写入钉到已验证的目录)。**真构建的全部文件 I/O**(状态锁、账本、缓存、日志、快照、发布)在真路径经 `sealedFsOf(host.fs, pass)`(`cmdBuild` 以它替换 `host.fs`),不只封存读取器。**源列表固定(追加)**:`freeze` 在入口(首个 await 之前)从 `pass.corpus.source` 构造唯一源、其余配置深冻结副本,reader 遍历的是这份固定副本;调用方此后追加 / 改写源不进入读取。
 4. **前置 b:G3 的重叠判断改为 realpath 化后比较(订正 §19.2 G3 的字符串比较)**:`assertRootLocation` 对语料根取 `checkOutput` 的返回值、对 `data_dir` 与 `storage.local.root` 取 `PathGuard.resolveTarget` 的返回值(目标尚不存在则取最深已存在祖先的 realpath + 剩余组件;符号链接、悬空链接、非规范路径在此被解析或拒绝),**字面路径与 realpath 化路径各比一次重叠**(按路径组件);解析本身抛 `KwError` → `E_REAL_CORPUS_GATE{reason:'root_location', part:'unresolvable'}`,非 `KwError` 原样传播。**大小写口径**:另对 realpath 化结果做 NFC + 小写折叠后的重叠比较(保守:在区分大小写的文件系统上只差大小写的两个不同目录也判重叠,宁拒勿放;§3.2「glob 匹配不折叠」是匹配口径,与此无关)。**保证是检查时点的**:检查之后祖先被改绑不在保证内;闸后的**读取**靠封存字节(前置 a)不受影响,闸后的真实写入位置另由 `PathGuard` 在每次写前检查。
 5. **前置 c:受控读取不阻塞(订正 §19.14 第 21 条「阻塞式只读打开」的描述)**:生产适配器 `NodeFs.open('read')` 自始带 `O_NONBLOCK`(`ports/fs.ts` 已写明),只读打开无写端的 FIFO 会**立即成功**,拒绝发生在打开之后的 `fstat` 类型检查;故 S5.3 没有改 flag,而是:(i) 给 `O_NONBLOCK` 加变异锚点并用真 FIFO 的 NodeFs 回归钉住(打开限时返回,随后 `fstat` 判为 `fifo`);(ii) `readSmallFile` 与 G8 的 `openAndRecheck` 在 `fstat(fd)` 之后、**任何 `read` / `realpath` 复核 / 身份重试之前**先判 `kind !== 'file'` → 立即拒(`not_regular` / `unreadable`)并关闭 fd;(iii) 回归:`lstat` 返回 file 之后、`open` 之前路径被换成 FIFO(MemFs 包装),两条读取路径都断言拒绝、fd 已关闭、`read` 次数为 0。第 21 条里「`open` 会一直等待」对 NodeFs 不成立;§19.14 第 21 条其余内容不变。
 6. **CLI 闸接线**:`kw build`(非 `--estimate`)对 `corpus: real` 的配置经 `readConfig`(同时取配置文件绝对路径,G8 需要)→ `assembleRealBuild`:带外摘要(`readRealPins(host.env)`,只看 `KW_REAL_PIN_*` 名)→ 端点(`model.endpoint_env`,**只许 kw 自有命名空间 `^KW_[A-Z0-9_]*_ENDPOINT$`**:该命名空间不放凭据;不匹配的名字在任何环境变量读取之前拒 `E_CONFIG{reason:'endpoint_env_name'}`;命名空间内去掉 `KW_` 前缀与 `_ENDPOINT` 后缀后的中段若含 key / token / secret / password / pass / auth / cred(大小写不敏感、子串匹配,宁拒勿放;词表复用配置层 `SECRET_NAME_WORDS` 再加 pass / auth / cred)同样在任何读取之前拒 `endpoint_env_name`(如 `KW_AUTH_ENDPOINT`、`KW_API_KEY_ENDPOINT`),与 `api_key_env` 同名或占用 pin 名 `KW_REAL_PIN_*` 仍是 `aliases_key`;部署方输入通道留到 S5.6 再定)→ 判定质量输入(冻结对集取自 `host.fixtureRoot/judge-quality`,判定器身份 = `{adapter, model(verify), wire_version(§19.11 选择器), endpoint_origin_sha256}`,`tool_version` = `TOOL_VERSION`(`src/util/versions.ts`,与 `package.json` 版本由测试钉住相等),`current_prompt_version` = `JUDGE_PROMPT_VERSION`)→ `assembleAfterGate`(生产额度端口 `denyAllBudgetPort`、凭据检查恒假)。**未接线的入口保持恒拒**:`kw build --estimate`(属 S5.2b)、`status`、`mcp`、`eval-judge` 对 real 配置仍 `E_REAL_CORPUS_GATE{reason:'cli_not_wired'}`(退出码 3,零写入、零工厂)。**既有断言的变化**:`test/cli/real-corpus-deny.test.ts` 的 `build` 用例原断言 `cli_not_wired`,现 `build`(无带外摘要)断言闸的实际 reason `pins`,`build --estimate` 与其余命令仍断言 `cli_not_wired`;零写入 / 零工厂 / 退出码 3 的断言保留。
 7. **闸后装配(仅通过物可达)**:`approveForRealBuild` 的审批范围 = `pass.purposes × [锁的类别]`,**不含 `curate`**(§19.12 ①)、不取 `categoriesOf(cfg)`;**发送授权同样只认通过物**——`RealCorpusPass` 携带 G6 实际核对的审批(`approvals`,入口快照的深冻结副本)与 G7 实际使用的扫描策略(`scan`),装配的审批闸只含「`pass.purposes` 内用途」的那部分审批,所以配置里即便还有有效的 `curate`(或 build 下的 `answer`)审批,逐请求的 `check` / `authorize` 也拒;出站扫描与路径扫描取 `pass.scan`,闸后改调用方配置不改变它们。真路径的整理器是**不发任何请求的空序实现**(Renderer 回落确定性默认序;`denials.curate` 恒空),不构造模型整理器。`wirePipeline` 在真路径接收 `{source: 封存读取器, outbound: 出站扫描器}`;`cmdBuild` 的估算与构建在真路径用同一个封存读取器。**真路径恒拒 `--rebuild`**(`E_REAL_CORPUS_GATE{reason:'rebuild'}`,先于闸):它复用历史 staged 快照,字节不经封存读取器、不受本次闸批准。另:真路径在读取**任何**环境变量前先核变量名——`model.endpoint_env` 必须是端点形名(以 `ENDPOINT` / `URL` 结尾、不含 KEY / TOKEN / SECRET / PASSW / CRED / AUTH、不是 `KW_REAL_PIN_*`)且不与 `api_key_env` 同名,`api_key_env` 不得占用 `KW_REAL_PIN_*`,否则 `E_CONFIG{reason:'aliases_key'}`,保证读端点 / 读 pin 不会读到密钥。通过物携带闸核对过的规范化端点(`endpoint`):装配时 env 端点不等即 `E_REAL_CORPUS_GATE{endpoint_changed}`,逐次发送的目的地同样钉死(不等 -> 空端点 -> 审批拒),过闸后改投另一个同样有审批的端点也发不出。 **判定器身份绑定(追加)**:`RealCorpusPass` 另带质量前置核对过的判定器身份(`judge`:adapter / verify 模型 / wire_version / 端点 origin 摘要 / tool_version)、G6 核验审批所用的 `account`、入口快照的 `models`、`protocol`;`approveForRealBuild` 要求调用方配置的 adapter、`models.verify`、wire_version、`account`、`protocol` 与整份 `models` 与之相等,且 `pass.endpoint` 的 origin 摘要等于 `judge.endpoint_origin_sha256`(质量报告核的端点就是实际发送的端点),否则 `E_REAL_CORPUS_GATE{reason:'judge_identity'}`(先于任何工厂 / 凭据);适配器的 `models` / `protocol` 取通过物快照,装配后改调用方配置不改变逐次发送所用模型。装配的审批另按**锁的类别**收窄(只保留覆盖锁类别的审批,其 `categories` 收窄为 `[锁类别]`),逐请求的 `check` / `authorize` 对任何其它类别(含被改过的 `cfg.sources` 类别)一律拒。
 8. **最终出站正文扫描(G11 后半;§19.2「发送端口」第 (2) 道边界的扫描一步)**:`ModelPipelineDeps.outbound?: Scanner`。给了 → **每次尝试(含重试)在审批预检与预留之前**扫即将发出的 `system`、`user` 及二者以换行拼接的串;任一命中或扫描器抛错(一律当命中,fail-closed)→ `denied{layer:'outbound_scan'}`:零预留、零账本行、零请求。`DenyLayer` 增 `outbound_scan`(只由 `ModelPipeline` 产生;账本 deny 行与 `ledger-row` 的层枚举**不变**,因为该拒绝发生在预留之前、不落账)。`verify` / `curate` 阶段的 `outbound_scan` 拒绝与审批拒绝同口径**否决发布**(`E_BUDGET_VETO{outbound_scan_in_<阶段>}`),不退化为 gap 后照常发布;`extract` 阶段按失败块计入既有失败阈值。真装配(`cli/real-build.ts` 的 `outboundScannerOf`,扫描配置 = 已通过 G7 的 `cfg.egress.scan`)**必带**;夹具 / fake 路径不给,行为不变。适配器把 `system` / `user` 装入固定协议信封时加入的字节是编解码的固定模板(§19.11),不承载待发数据。**扫描的正文就是发送的正文**:`ModelPipeline.call` 入口一次性复制请求(全是原始值),扫描、预算估算与发送都用这份副本,预留等待期间调用方改写原请求对象不影响待发正文。**本条只完成扫描一步,不构成 G11 完成**:来源标签与字节绑定(第 1 条)未做,**禁止据此接通真实发送**。缓存与上一轮模型产物不继承源文件的扫描结论(每次发送都扫最终正文)。 **路径口径(追加)**:`UnauthorizedModelRequest.paths?`(扫描专用,发送前剥离,适配器看不到)声明正文里原样出现的逻辑路径(抽取请求头 `file:`);`ModelPipelineDeps.outboundPath?` 按 `componentPathScanner`(内置规则 / 熵逐组件,自定义词与正则另对完整路径,与 §19.14 第 8 条同口径)扫这些路径,缺省则对每个组件用 `outbound` 扫;熵豁免只给抽取模板确定的位置:`user` 头部(第一个 `\n---\n` 之前)里**恰好一行** `file: <声明路径>` 替换为占位符后再按原口径整串扫;`system` 与 `user` 正文里的同串一律不豁免,其余正文不放松;声明路径与头不符 / 缺失 / 不唯一 → 当作命中(fail-closed);另在**原文**上用 `outboundNoEntropy`(内置 + 自定义规则、不含熵,`outboundNoEntropyScannerOf(pass)`)再扫一遍,使依赖 `file:` 等上下文的规则不因占位符替换漏检,只有熵规则对路径区间豁免。真装配的 `outboundPath` = `outboundPathScannerOf(pass)`。抽取阶段的 `outbound_scan` 拒绝映射为 `ExtractResult{failed, cause:'outbound_scan'}`(按失败块计入失败阈值,不记入 `stats.denied`、不触发 `denied_in_extract` 停机);预算 / 审批层拒绝仍映射 `budget_denied`。
-9. **锚点**(变异表由验收方出):M-S53-SEALED-BYTES、M-S53-G3-REALPATH、M-S53-G3-CASEFOLD、M-S53-READ-NONBLOCK、M-S53-KIND-BEFORE-READ、M-S53-CLI-GATE-REQUIRED、M-S53-CLI-DENYALL-PORT、M-S53-CLI-NO-KEY、M-S53-OUTBOUND-SCAN-BEFORE-RESERVE、M-S53-OUTBOUND-SCAN-FAILCLOSED、M-S53-OUTBOUND-VETO、M-S53-REAL-SCOPE-NO-CURATE、M-S53-ANSWER-APPROVAL-ENUM、M-S53-PATH-SCAN-COMPONENTS、M-S53-SNAPSHOT-EXACT、M-S53-OUTBOUND-POLICY-BOUND、M-S53-OUTBOUND-SNAPSHOT、M-S53-REAL-NO-REBUILD、M-S53-ENDPOINT-NOT-KEY、M-S53-ENDPOINT-PINNED、M-S53-OUTPUT-ALIAS、M-S53-SOURCES-PINNED、M-S53-JUDGE-IDENTITY-BOUND、M-S53-OUTBOUND-PATH-COMPONENTS、M-S53-OUTBOUND-PATH-STILL-SCANNED、M-S53-OUTBOUND-EXTRACT-MAP、M-S53-OUTBOUND-ORIGINAL-RULES、M-S53-BUILD-IO-GUARDED、M-S53-PATH-HEADER-ONLY、M-S53-REAL-CATEGORY-PINNED、M-S53-ENDPOINT-NS-ONLY、M-S53-ENTRY-PARENT-ALIAS、M-S53-NLINK-GUARD。见证落点:`test/source/sealed-fs.test.ts`、`test/real-corpus/`(G3 realpath、受控读取)、`test/fs/`(非阻塞)、`test/cli/real-build-wiring.test.ts`、`test/model/outbound-scan.test.ts`。
+9. **锚点**(变异表由验收方出):M-S53-SEALED-BYTES、M-S53-G3-REALPATH、M-S53-G3-CASEFOLD、M-S53-READ-NONBLOCK、M-S53-KIND-BEFORE-READ、M-S53-CLI-GATE-REQUIRED、M-S53-CLI-DENYALL-PORT、M-S53-CLI-NO-KEY、M-S53-OUTBOUND-SCAN-BEFORE-RESERVE、M-S53-OUTBOUND-SCAN-FAILCLOSED、M-S53-OUTBOUND-VETO、M-S53-REAL-SCOPE-NO-CURATE、M-S53-ANSWER-APPROVAL-ENUM、M-S53-PATH-SCAN-COMPONENTS、M-S53-SNAPSHOT-EXACT、M-S53-OUTBOUND-POLICY-BOUND、M-S53-OUTBOUND-SNAPSHOT、M-S53-REAL-NO-REBUILD、M-S53-ENDPOINT-NOT-KEY、M-S53-ENDPOINT-PINNED、M-S53-OUTPUT-ALIAS、M-S53-SOURCES-PINNED、M-S53-JUDGE-IDENTITY-BOUND、M-S53-OUTBOUND-PATH-COMPONENTS、M-S53-OUTBOUND-PATH-STILL-SCANNED、M-S53-OUTBOUND-EXTRACT-MAP、M-S53-OUTBOUND-ORIGINAL-RULES、M-S53-BUILD-IO-GUARDED、M-S53-PATH-HEADER-ONLY、M-S53-REAL-CATEGORY-PINNED、M-S53-ENDPOINT-NS-ONLY、M-S53-ENTRY-PARENT-ALIAS、M-S53-NLINK-GUARD、M-S53-ABS-PATH-ONLY。见证落点:`test/source/sealed-fs.test.ts`、`test/real-corpus/`(G3 realpath、受控读取)、`test/fs/`(非阻塞)、`test/cli/real-build-wiring.test.ts`、`test/model/outbound-scan.test.ts`。

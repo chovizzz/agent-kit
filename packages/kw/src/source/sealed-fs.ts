@@ -10,6 +10,8 @@
  * - 路径在语料根之外:委托给底层(reader 在非 dryRun 时把快照写进 `data_dir`,走的是同一个 fs),**但先逐级解析**:
  *   路径(或其最深已存在祖先)经符号链接解析后落进语料根 -> `E_REAL_CORPUS_GATE{reason:'output_alias'}`,不碰底层
  *   (G3 只比较配置里的两个输出根;`data_dir/staged` 等子目录预置为指向语料根的链接时,写入会落进语料根)。
+ * - **只收绝对路径**:覆盖层所有带路径的入口对非绝对路径(含空串)一律 `E_REAL_CORPUS_GATE{reason:'relative_path'}`,不做隐式解析、不碰底层
+ *   (相对路径会被底层按进程工作目录解释,检查对象与实际操作对象不一致)。
  * - 封存 fd 取自独立的单调计数(起点 2^30,不回收),按 Map 成员判定分派,不靠数值区间猜;关闭后再用 -> 抛错,不落到底层。
  */
 import { KwError } from '../ports/errors.js';
@@ -77,6 +79,16 @@ export function createSealedFs(base: FsPort, tree: SealedTree): FsPort {
       }
     }
   }
+
+  /**
+   * 入口闸:非绝对路径一律拒(fail-closed,不隐式按根或 cwd 解析),先于任何分派与底层调用。
+   * MUTATION-ANCHOR: M-S53-ABS-PATH-ONLY(去掉 -> 相对路径被别名预检按 `/` 解析、却由底层按 cwd 操作,检查对象与操作对象不一致)
+   */
+  const abs = (...ps: readonly string[]): void => {
+    for (const p of ps)
+      if (typeof p !== 'string' || !p.startsWith('/'))
+        throw new KwError('E_REAL_CORPUS_GATE', { reason: 'relative_path' });
+  };
 
   /** 路径在根之下 -> 相对路径(根自身为 ''),不规范 -> 'bad',不在根下 -> null。 */
   const relOf = (p: string): string | 'bad' | null => {
@@ -188,10 +200,12 @@ export function createSealedFs(base: FsPort, tree: SealedTree): FsPort {
 
   const fs: FsPort = {
     async lstat(p) {
+      abs(p);
       if (await outside(p)) return base.lstat(p);
       return lite(lookup(p));
     },
     async realpath(p) {
+      abs(p);
       if (await outside(p)) return base.realpath(p);
       const rel = relOf(p);
       if (rel === null || rel === 'bad') throw new FsNotFoundError(p);
@@ -199,6 +213,7 @@ export function createSealedFs(base: FsPort, tree: SealedTree): FsPort {
       return '/' + [...rootParts, ...(rel === '' ? [] : rel.split('/'))].join('/');
     },
     async opendir(p): Promise<DirHandle> {
+      abs(p);
       if (await outside(p)) return base.opendir(p);
       const n = lookup(p);
       if (n.kind !== 'dir') throw new Error('ENOTDIR');
@@ -216,6 +231,7 @@ export function createSealedFs(base: FsPort, tree: SealedTree): FsPort {
       };
     },
     async open(p: string, mode: OpenMode, perm?: number): Promise<number> {
+      abs(p);
       if (await outside(p)) {
         if (mode === 'append') await assertNotLinked(p);
         return base.open(p, mode, perm);
@@ -256,39 +272,46 @@ export function createSealedFs(base: FsPort, tree: SealedTree): FsPort {
       return base.ftruncate(fd, len);
     },
     async rename(from, to) {
+      abs(from, to);
       if (insideEither(from, to)) throw erofs();
       await assertNotAliasEntry(from);
       await assertNotAliasEntry(to);
       return base.rename(from, to);
     },
     async link(from, to) {
+      abs(from, to);
       if (insideEither(from, to)) throw erofs();
       await assertNotAliasEntry(from);
       await assertNotAliasEntry(to);
       return base.link(from, to);
     },
     async unlink(p) {
+      abs(p);
       if (relOf(p) !== null) throw erofs();
       await assertNotAliasEntry(p);
       return base.unlink(p);
     },
     async mkdir(p, mode) {
+      abs(p);
       if (relOf(p) !== null) throw erofs();
       await assertNotAliasEntry(p);
       return base.mkdir(p, mode);
     },
     async rmdir(p) {
+      abs(p);
       if (relOf(p) !== null) throw erofs();
       await assertNotAliasEntry(p);
       return base.rmdir(p);
     },
     async chmod(p, mode) {
+      abs(p);
       if (relOf(p) !== null) throw erofs();
       await assertNotAlias(p);
       await assertNotLinked(p);
       return base.chmod(p, mode);
     },
     async fsyncDir(p) {
+      abs(p);
       if (relOf(p) !== null) throw erofs();
       await assertNotAlias(p);
       return base.fsyncDir(p);
