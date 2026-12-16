@@ -60,7 +60,7 @@ describe('成功路径:合法的真配置、不提供 grant / 验收 / 预算 / 
     const w = await estimateWorld();
     const r = await w.run();
     expect(r.err).toBe('');
-    expect(r.code).toBe(0);
+    expect(r.code, r.err).toBe(0);
     const f = w.fields();
     expect(Object.keys(f).sort()).toEqual(EXPECTED_KEYS);
     expect(f['estimate_scope']).toBe('build');
@@ -91,7 +91,7 @@ describe('成功路径:合法的真配置、不提供 grant / 验收 / 预算 / 
     const ra = await a.run();
     const w = await estimateWorld({ protectedPresent: true });
     const r = await w.run();
-    expect(r.code).toBe(0);
+    expect(r.code, r.err).toBe(0);
     expect(r.out).toBe(ra.out);
     expect(w.envLog.gets).toEqual(['KW_REAL_PIN_LOCK']);
     expectInert(w);
@@ -100,13 +100,16 @@ describe('成功路径:合法的真配置、不提供 grant / 验收 / 预算 / 
   });
   it('矩阵行「估算读语料字节」:语料根下的 open 恰 13 次(闸里读一次),之后的读取全部来自封存副本', async () => {
     const w = await estimateWorld();
-    expect((await w.run()).code).toBe(0);
+    {
+      const r = await w.run();
+      expect(r.code, r.err).toBe(0);
+    }
     expect(opensUnderRoot(w)).toBe(13);
   });
   it('矩阵行「估算输出」:零写入、不创建 data_dir / 快照 / 账本;非 --json 输出为逐行键值', async () => {
     const w = await estimateWorld();
     const r = await w.run(['build', '--estimate', '--config', CONFIG_PATH]);
-    expect(r.code).toBe(0);
+    expect(r.code, r.err).toBe(0);
     expect(r.out).toContain('estimate_scope: build\n');
     expect(r.out).toContain('note: not_a_budget_confirmation\n');
     expect(w.fsLog.filter(isWriteOp)).toEqual([]);
@@ -118,7 +121,7 @@ describe('成功路径:合法的真配置、不提供 grant / 验收 / 预算 / 
       envExtra: { KW_CONFIG: CONFIG_PATH },
     });
     const r = await w.run(['build', '--estimate', '--json']);
-    expect(r.code).toBe(0);
+    expect(r.code, r.err).toBe(0);
     expect([...w.envLog.gets].sort()).toEqual(['KW_CONFIG', 'KW_REAL_PIN_LOCK']);
     expect(w.envLog.violations).toEqual([]);
   });
@@ -136,9 +139,9 @@ describe('成功路径:合法的真配置、不提供 grant / 验收 / 预算 / 
     expect(opensUnderRoot(w)).toBe(0);
   });
   it('上限超出 -> 退出码 4,输出仍打印(over 三项都真)', async () => {
-    const w = await estimateWorld({ yaml: { call: 1, build: 1, daily: 1 } });
+    const w = await estimateWorld({ yaml: { call: 512, build: 512, daily: 512 } });
     const r = await w.run();
-    expect(r.code).toBe(4);
+    expect(r.code, r.err).toBe(4);
     expect(w.fields()['over']).toEqual({ call: true, build: true, daily: true });
     expectInert(w);
   });
@@ -268,7 +271,7 @@ describe('路径形态矩阵:配置路径(F / LL / PL / R)', () => {
     const w = await estimateWorld();
     w.mem.symlink(CTL, '/safe/ctl-alias');
     const r = await w.run(['build', '--estimate', '--config', '/safe/ctl-alias/kw.yaml', '--json']);
-    expect(r.code).toBe(0);
+    expect(r.code, r.err).toBe(0);
     expectInert(w);
   });
   it('附加列(缺失):配置文件不存在 -> E_CONFIG{not_found}(退出码 2),不读任何 env,零读语料', async () => {
@@ -294,7 +297,7 @@ describe('路径形态矩阵:配置路径(F / LL / PL / R)', () => {
     const ra = await a.run();
     const w = await estimateWorld({ cwd: CTL });
     const r = await w.run(['build', '--estimate', '--config', 'kw.yaml', '--json']);
-    expect(r.code).toBe(0);
+    expect(r.code, r.err).toBe(0);
     expect(r.out).toBe(ra.out);
   });
 });
@@ -306,7 +309,7 @@ describe('路径形态矩阵:data_dir/ledger/usage.jsonl 与每一级父目录',
     const w = await estimateWorld();
     w.mem.writeFile(LEDGER_FILE, heavy());
     const r = await w.run();
-    expect(r.code).toBe(4);
+    expect(r.code, r.err).toBe(4);
     expect((w.fields()['over'] as Record<string, boolean>)['daily']).toBe(true);
     expect(NOW.toISOString().slice(0, 10)).toBe('2026-12-15');
     expectInert(w);
@@ -316,7 +319,7 @@ describe('路径形态矩阵:data_dir/ledger/usage.jsonl 与每一级父目录',
     w.mem.writeFile(`${DATA_DIR}/real-ledger/usage.jsonl`, heavy());
     w.mem.symlink(`${DATA_DIR}/real-ledger`, `${DATA_DIR}/ledger`);
     const r = await w.run();
-    expect(r.code).toBe(4);
+    expect(r.code, r.err).toBe(4);
     expect((w.fields()['over'] as Record<string, boolean>)['daily']).toBe(true);
   });
   it.each([
@@ -356,7 +359,7 @@ describe('路径形态矩阵:data_dir/ledger/usage.jsonl 与每一级父目录',
       const w = await estimateWorld();
       setup(w);
       const r = await w.run();
-      expect(r.code).toBe(4);
+      expect(r.code, r.err).toBe(4);
       expect(r.err).toBe(`error: E_LEDGER_CORRUPT {"reason":"${why}"}\n`);
       expect(r.out).toBe('');
       noLeak(r.err);
@@ -371,12 +374,12 @@ describe('路径形态矩阵:data_dir/ledger/usage.jsonl 与每一级父目录',
     });
     w.mem.writeFile(LEDGER_FILE, heavy(1000));
     const r = await w.run();
-    expect(r.code).toBe(4);
+    expect(r.code, r.err).toBe(4);
     expect(r.err).toBe('error: E_LEDGER_CORRUPT {"reason":"ledger_changed"}\n');
     expect(r.out).toBe('');
   });
   it.each([
-    ['受控记录路径与账本相同', LEDGER_FILE, (_w: World) => undefined],
+    ['受控记录路径与账本相同', LEDGER_FILE, () => undefined],
     [
       '受控记录经父目录别名指向账本',
       `${DATA_DIR}/ledger-alias/usage.jsonl`,
@@ -389,7 +392,7 @@ describe('路径形态矩阵:data_dir/ledger/usage.jsonl 与每一级父目录',
       w.mem.writeFile(LEDGER_FILE, heavy(1000));
       extra(w);
       const r = await w.run();
-      expect(r.code).toBe(4);
+      expect(r.code, r.err).toBe(4);
       expect(r.err).toBe('error: E_LEDGER_CORRUPT {"reason":"ledger_path"}\n');
       expect(r.out).toBe('');
       expect(w.fsLog.filter((o) => o.op === 'open' && o.path === LEDGER_FILE)).toEqual([]);
@@ -401,7 +404,7 @@ describe('路径形态矩阵:data_dir/ledger/usage.jsonl 与每一级父目录',
     w.mem.mkdirp(DATA_DIR);
     w.mem.writeFile(`${DATA_DIR}/ledger`, 'x');
     const r = await w.run();
-    expect(r.code).toBe(4);
+    expect(r.code, r.err).toBe(4);
     expect(r.err).toMatch(/^error: E_LEDGER_CORRUPT \{"reason":"ledger_(unreadable|path)"\}\n$/);
     expect(r.out).toBe('');
     expectInert(w);
@@ -415,7 +418,7 @@ describe('路径形态矩阵:data_dir/ledger/usage.jsonl 与每一级父目录',
     w.mem.mkdirp(DATA_DIR);
     w.mem.writeFile(`${DATA_DIR}/ledger`, 'x');
     const r = await w.run();
-    expect(r.code).toBe(4);
+    expect(r.code, r.err).toBe(4);
     expect(r.err).toBe('error: E_LEDGER_CORRUPT {"reason":"ledger_unreadable"}\n');
     expect(r.out).toBe('');
   });
@@ -429,7 +432,7 @@ describe('路径形态矩阵:data_dir/ledger/usage.jsonl 与每一级父目录',
     w.mem.mkdirp(`${DATA_DIR}/ledger`);
     armed = true;
     const r = await w.run();
-    expect(r.code).toBe(4);
+    expect(r.code, r.err).toBe(4);
     expect(code(r.err)).toBe('E_LEDGER_CORRUPT');
     expect(r.out).toBe('');
   });
@@ -437,7 +440,7 @@ describe('路径形态矩阵:data_dir/ledger/usage.jsonl 与每一级父目录',
     const w = await estimateWorld();
     w.mem.writeFile(LEDGER_FILE, 'not json\n');
     const r = await w.run();
-    expect(r.code).toBe(4);
+    expect(r.code, r.err).toBe(4);
     expect(code(r.err)).toBe('E_LEDGER_CORRUPT');
     expect(r.out).toBe('');
   });
@@ -457,7 +460,7 @@ describe('路径形态矩阵:data_dir/ledger/usage.jsonl 与每一级父目录',
     w.mem.symlink(`${DATA_DIR}/L1`, `${DATA_DIR}/ledger`);
     const r = await w.run();
     expect(n).toBeGreaterThanOrEqual(2);
-    expect(r.code).toBe(4);
+    expect(r.code, r.err).toBe(4);
     expect(r.err).toBe('error: E_LEDGER_CORRUPT {"reason":"ledger_changed"}\n');
     expect(r.out).toBe('');
   });
@@ -505,7 +508,7 @@ describe('入口能力:EstimateEnv 精确键集、只读 fs', () => {
         'E_INTERNAL:estimate_env',
       );
     }
-    const { lockPin: _drop, ...missing } = env;
+    const missing = Object.fromEntries(Object.entries(env).filter(([k]) => k !== 'lockPin'));
     expect(await refusal(() => assertEstimateEnvKeys(missing))).toBe('E_INTERNAL:estimate_env');
     expect(w.fsLog).toEqual([]);
   });

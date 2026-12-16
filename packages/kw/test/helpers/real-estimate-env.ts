@@ -153,6 +153,9 @@ export function realYaml(s: Scenario, o: YamlOpts = {}): string {
     '    format: markdown',
     'egress:',
     `  allow_categories: [${CATEGORY}]`,
+    // real 语料的扫描必须 block(缺省 redact 会被 G7 拒:scan_on_hit)
+    '  scan:',
+    '    on_hit: block',
     '  real_corpus:',
     '    scope: public_only',
     '    lock:',

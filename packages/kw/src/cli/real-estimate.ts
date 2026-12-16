@@ -203,6 +203,9 @@ export async function estimateRealCorpus(
   if (adapterId !== 'gateway' && adapterId !== 'claude-api')
     throw new KwError('E_CONFIG', { path: 'model.adapter', reason: 'wire_version' });
   const wire = httpWireVersion(adapterId, c.model.protocol);
+  // 缺 `model.models` -> 拒(估算的上界取各角色模型的最大值,没有模型表就没有可信上界;不当作空表)
+  if (c.model.models === undefined)
+    throw new KwError('E_CONFIG', { path: 'model.models', reason: 'missing' });
   const models = Object.values(c.model.models);
   // 窄实现:只有 `inputUpperBound`,值来自纯函数(不构造传输 / 适配器)
   const adapter: Pick<ModelAdapter, 'inputUpperBound'> = {
