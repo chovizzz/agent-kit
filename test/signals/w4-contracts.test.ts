@@ -12,7 +12,7 @@ import { assistantLine, newWork, runClaudeCollect, userLine } from '../readers/c
 import { selftestOverlayToml, writeOverlay } from './helpers.js';
 import { REPO_ROOT } from './helpers.js';
 import { controlBlock } from './w4-helpers.js';
-import { RSI_MARK_PREFIX } from '../../src/contracts/rsi.js';
+import { RSI_MARK_PREFIX, phaseIndex } from '../../src/contracts/rsi.js';
 
 const sigBase = {
   sig_id: 'sig_0123456789abcdef',
@@ -185,7 +185,7 @@ describe('升级路径:旧库(无新键)被新代码重采', () => {
     });
     const overlay = await writeOverlay(w, selftestOverlayToml());
     const argv = ['--source', w.sessions, '--agent', 'claude', '--allow-project', 'proj-a'];
-    const r1 = await runClaudeCollect(w, argv, overlay);
+    const r1 = await runClaudeCollect(w, argv, overlay, phaseIndex('V1a'));
     expect(r1.code, r1.err).toBe(0);
 
     const files = async (dir: string): Promise<string[]> =>
@@ -217,7 +217,7 @@ describe('升级路径:旧库(无新键)被新代码重采', () => {
     const oldStat = `${strip({ ...stat }, ['rsi_markers', 'retry_chain_max', 'injection_excluded'])}\n`;
     await writeFile(w.io, statFiles[0] as string, oldStat, { mode: 0o600 });
 
-    const r2 = await runClaudeCollect(w, argv, overlay);
+    const r2 = await runClaudeCollect(w, argv, overlay, phaseIndex('V1a'));
     expect(r2.code, r2.err).toBe(0);
     // 信号:同 sig_id 全部去重,旧行逐字节不变(新代码不回填旧行)
     expect(await readText(sigFiles[0] as string)).toBe(oldSig);

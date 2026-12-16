@@ -3,6 +3,10 @@
  * 相位 0 下,**构建产物**起的真 hook / worker 子进程,输出(退出码 / stdout / stderr)与落盘字节与改动前基线逐字节一致。
  *
  *  - 基线 = main 167c496 的源码(`git archive`)在沙箱里用 vite 真构建出的 dist;当前 = 本检出真构建出的 dist。基线对象取不到 / 构建失败 = 测试红(不跳过)。
+ *  - 版本号对齐:L0 的 cursor 指纹按设计含完整 `KIT_VERSION`(R20-6.9 / D9-A),提版后 cursor.json / snapshot.json 必然与基线不同。构建基线前把基线源码里的版本号(meta.ts 与 package.json 各恰一处)
+ *    换成当前版本,其余源码一字不动;于是「版本号」是唯一被排除的差异,别的任何字节差异仍使测试变红(不做事后规范化)。
+ *  - W4 追加键对齐(W0-51):基线 167c496 在任何相位都写信号 / 计数行的五个追加键,现在相位 < V1a 不写。同样在构建前把基线的三处产出条件各改一处关掉(锚点恰一次,否则红);
+ *    这是除版本号外唯一批准的差异,相位 0 的「不写」由 `test/signals/w4-phase-gate.test.ts` 钉住。
  *  - 同一个世界、同一个绝对路径:每次运行前把整棵世界树(假 HOME / 仓库 / 状态)按快照字节还原;两份 dist 都先放进同一个绝对路径的槽位再运行(路径不会进入产物差异)。
  *  - 确定性:子进程用 `node --import` 预加载固定 `Date` 与确定性随机源(两边注入同样的东西;不靠事后规范化)。
  *  - 防空对空:基线自己连跑两次必须逐字节相同(对照);worker 必须真的写出了 state / log;换一个时钟再跑必须能被比较器报出差异(负向)。
@@ -12,11 +16,14 @@ import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import * as path from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { exists, lstat, readBytes, readDir } from '../../../src/io/read-fs.js';
+import { KIT_VERSION } from '../../../src/contracts/meta.js';
+import { exists, lstat, readBytes, readDir, readText } from '../../../src/io/read-fs.js';
 import { chmod, mkdirp, remove, writeFile } from '../../../src/io/safe-fs.js';
 import { REPO_ROOT, makeTempDir, wideCtx } from '../../helpers/tmp.js';
+import { controlBlock } from '../../signals/w4-helpers.js';
 import { type TickFx, makeTickFx } from '../b5a-fixture.js';
-import { NOW } from '../ro-fixture.js';
+import { claudeLine, jl, put as putSession, uuid } from '../l0-fixture.js';
+import { NOW, mkProject } from '../ro-fixture.js';
 
 /** 改动前基线:origin/main 上 C1b 的父提交 */
 const BASE_SHA = '167c496b5cfe0a27bb53a6cef4a41339ad46931a';
@@ -76,6 +83,32 @@ const sh = (cmd: string, args: string[], cwd: string, timeout = 600_000): void =
   });
   expect(r.status, `${cmd} ${args.join(' ')}\n${r.stdout}\n${r.stderr}`).toBe(0);
 };
+
+/** 基线(167c496)的版本号 */
+const BASE_VERSION = '0.3.4';
+
+/** 把基线源码里某文件的版本号声明换成当前版本;声明必须恰好出现一次(否则红,不静默跳过) */
+async function alignVersion(abs: string, decl: (v: string) => string): Promise<void> {
+  const parts = (await readText(abs)).split(decl(BASE_VERSION));
+  expect(parts.length, `${abs} 里的基线版本号声明恰一处`).toBe(2);
+  await writeFile(wideCtx(sandbox), abs, parts.join(decl(KIT_VERSION)));
+}
+
+/** W0-51 批准的差异:基线管线里 W4 追加键的三处产出条件 */
+const W4_KEY_CONDS = [
+  '...(c.toolErrorClass !== undefined',
+  '...(c.retryChainLen !== undefined',
+  '...(inj !== undefined',
+] as const;
+async function dropW4Keys(abs: string): Promise<void> {
+  let text = await readText(abs);
+  for (const cond of W4_KEY_CONDS) {
+    const parts = text.split(cond);
+    expect(parts.length, `${abs} 里的「${cond}」恰一处`).toBe(2);
+    text = parts.join(cond.replace('...(', '...(false && '));
+  }
+  await writeFile(wideCtx(sandbox), abs, text);
+}
 
 interface Tree {
   desc: Record<string, string>;
@@ -155,6 +188,7 @@ interface Ran {
 interface Outcome {
   runs: Ran[];
   files: Record<string, string>;
+  bytes: Map<string, Uint8Array>;
 }
 
 const COMMANDS: string[][] = [
@@ -201,7 +235,8 @@ async function runWorld(pkgRoot: string, nowMs: number): Promise<Outcome> {
     );
     runs.push({ args, status: r.status, out: r.stdout ?? '', err: r.stderr ?? '' });
   }
-  return { runs, files: (await walk(fx.dir)).desc };
+  const end = await walk(fx.dir);
+  return { runs, files: end.desc, bytes: end.bytes };
 }
 
 beforeAll(async () => {
@@ -218,6 +253,12 @@ beforeAll(async () => {
   const tar = path.join(sandbox, 'base.tar');
   sh('git', ['-C', REPO_ROOT, 'archive', '--format=tar', '-o', tar, BASE_SHA], sandbox);
   sh('tar', ['-x', '-f', tar, '-C', baseSrc], sandbox);
+  await alignVersion(
+    path.join(baseSrc, 'src', 'contracts', 'meta.ts'),
+    (v) => `export const KIT_VERSION = '${v}';`,
+  );
+  await alignVersion(path.join(baseSrc, 'package.json'), (v) => `"version": "${v}",`);
+  await dropW4Keys(path.join(baseSrc, 'src', 'signals', 'pipeline.ts'));
   sh(
     'ln',
     ['-s', path.join(REPO_ROOT, 'node_modules'), path.join(baseSrc, 'node_modules')],
@@ -238,12 +279,48 @@ beforeAll(async () => {
   expect(await exists(path.join(curPkg, 'dist', 'cli.js'))).toBe(true);
 
   fx = await makeTickFx('c1b-e7-world-', { confirmed: true });
+  // W0-51:再加一个会触发全部五个 W4 追加键的会话(注入标记块 + 有工具名、有失败文本的失败结果);没有它,基线的三处对齐少一处也看不出来
+  const p3 = await mkProject(fx, 'proj3');
+  const at = (s: number): string => `2026-10-03T00:00:0${s}.000Z`;
+  await putSession(
+    fx,
+    'claude',
+    `p/${uuid(3)}.jsonl`,
+    jl(
+      claudeLine(p3.path, {
+        timestamp: at(0),
+        isMeta: true,
+        message: { role: 'user', content: controlBlock() },
+      }),
+      claudeLine(p3.path, {
+        type: 'assistant',
+        timestamp: at(1),
+        message: {
+          role: 'assistant',
+          content: [{ type: 'tool_use', id: 'u1', name: 'Bash', input: { command: 'x' } }],
+        },
+      }),
+      claudeLine(p3.path, {
+        timestamp: at(2),
+        message: {
+          role: 'user',
+          content: [{ type: 'tool_result', tool_use_id: 'u1', is_error: true, content: 'timeout' }],
+        },
+      }),
+    ),
+  );
   init = await walk(fx.dir);
   baseA = await runWorld(basePkg, T);
   baseB = await runWorld(basePkg, T);
   cur = await runWorld(curPkg, T);
   otherClock = await runWorld(basePkg, T + 3_600_000);
 }, 1_500_000);
+
+const jsonl = (o: Outcome, re: RegExp): Record<string, unknown>[] =>
+  [...o.bytes.entries()]
+    .filter(([rel]) => re.test(rel))
+    .flatMap(([, b]) => Buffer.from(b).toString('utf8').split('\n').filter(Boolean))
+    .map((l) => JSON.parse(l) as Record<string, unknown>);
 
 describe('E7:相位 0 下真 dist 子进程与基线逐字节一致', () => {
   it('前提(防空对空):基线的 worker 真的跑了——退出码 0、无输出、state / log 落盘且与初始不同', () => {
@@ -257,6 +334,21 @@ describe('E7:相位 0 下真 dist 子进程与基线逐字节一致', () => {
     expect(baseA.files[stateKey]).not.toBe(init.desc[stateKey]);
     expect(Number((baseA.files[logKey] as string).split(' ')[2]), '日志非空').toBeGreaterThan(0);
     expect(diffOf(init.desc, baseA.files).length, '世界确实被改动').toBeGreaterThan(0);
+  });
+
+  it('前提(W0-51):两侧的扫描都真的完成(扫描失败时退出码仍是 0),并落了工具失败信号与含标记会话的计数行', () => {
+    for (const o of [baseA, cur]) {
+      const raw = [...o.bytes].find(([rel]) => rel.endsWith('/rsi/state.json'))?.[1];
+      expect(raw).toBeDefined();
+      const state = JSON.parse(Buffer.from(raw as Uint8Array).toString('utf8')) as {
+        attempt: unknown;
+      };
+      expect(state.attempt).toBeNull();
+      expect(jsonl(o, /\/rsi\/log\.jsonl$/).some((l) => l['action'] === 'completed')).toBe(true);
+      const sigs = jsonl(o, /\/signals\/claude\/\d{6}\.jsonl$/);
+      expect(sigs.filter((s) => s['event_kind'] === 'tool_result_failed')).toHaveLength(1);
+      expect(jsonl(o, /\/sessions\/claude\/\d{6}\.jsonl$/)).toHaveLength(3);
+    }
   });
 
   it('对照:基线连跑两次逐字节相同(预加载的固定时钟与确定性随机源让运行可重复;不成立则本测试无从比较)', () => {
