@@ -488,6 +488,7 @@ describe('入口能力:EstimateEnv 精确键集、只读 fs', () => {
   };
   it('恰好五个键;多一个(适配器工厂 / env / 传输 / 完整 host)或少一个都在任何读取之前拒', async () => {
     const { w, env } = await envOf();
+    const cfg = await w.loadCfg();
     expect(() => assertEstimateEnvKeys(env)).not.toThrow();
     for (const extra of [
       'adapterFactory',
@@ -500,10 +501,9 @@ describe('入口能力:EstimateEnv 精确键集、只读 fs', () => {
       expect(await refusal(() => assertEstimateEnvKeys(bad)), extra).toBe(
         'E_INTERNAL:estimate_env',
       );
-      expect(
-        await refusal(estimateRealCorpus(bad as EstimateEnv, w.s.cfg, CONFIG_PATH)),
-        extra,
-      ).toBe('E_INTERNAL:estimate_env');
+      expect(await refusal(estimateRealCorpus(bad as EstimateEnv, cfg, CONFIG_PATH)), extra).toBe(
+        'E_INTERNAL:estimate_env',
+      );
     }
     const { lockPin: _drop, ...missing } = env;
     expect(await refusal(() => assertEstimateEnvKeys(missing))).toBe('E_INTERNAL:estimate_env');
@@ -511,6 +511,7 @@ describe('入口能力:EstimateEnv 精确键集、只读 fs', () => {
   });
   it('额外能力不止出现在可枚举字符串键:不可枚举键 / symbol 键 / 继承来的方法 都在任何读取之前拒', async () => {
     const { w, env } = await envOf();
+    const cfg = await w.loadCfg();
     const hidden = Object.defineProperty({ ...env }, 'host', { value: {}, enumerable: false });
     const sym = { ...env, [Symbol('cap')]: () => 1 };
     const inherited = Object.assign(Object.create({ adapterFactory: () => 1 }) as object, env);
@@ -520,7 +521,7 @@ describe('入口能力:EstimateEnv 精确键集、只读 fs', () => {
       ['继承', inherited],
     ] as const) {
       expect(await refusal(() => assertEstimateEnvKeys(bad)), n).toBe('E_INTERNAL:estimate_env');
-      expect(await refusal(estimateRealCorpus(bad as EstimateEnv, w.s.cfg, CONFIG_PATH)), n).toBe(
+      expect(await refusal(estimateRealCorpus(bad as EstimateEnv, cfg, CONFIG_PATH)), n).toBe(
         'E_INTERNAL:estimate_env',
       );
     }
@@ -528,6 +529,7 @@ describe('入口能力:EstimateEnv 精确键集、只读 fs', () => {
   });
   it('核心入口再包一层只读:即便调用方传进来的 fs 带写方法,估算全程零写类调用', async () => {
     const w = await estimateWorld();
+    const cfg = await w.loadCfg();
     const r = await estimateRealCorpus(
       {
         fs: w.host.fs, // 带写方法的完整 FsPort
@@ -536,7 +538,7 @@ describe('入口能力:EstimateEnv 精确键集、只读 fs', () => {
         toolRepoRoot: TOOL_REPO,
         lockPin: w.s.pins.lock,
       },
-      w.s.cfg,
+      cfg,
       CONFIG_PATH,
     );
     expect(r.exit).toBe(0);
