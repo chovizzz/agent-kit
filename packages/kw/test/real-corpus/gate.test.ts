@@ -911,6 +911,12 @@ describe('G10 顺序(属性)', () => {
       b.post?.(s);
       const o = await outcome(s.run('build', b.extra ?? {}));
       expect(o.code, b.id).toBe(b.expect.code);
+      // 逐个违规确定性地核「之前的步骤全过才触及预算端口 / 凭据」(属性用例对排在后面的单个违规抽样稀疏)
+      const idx = BREAKERS.indexOf(b);
+      if (idx < BREAKERS.findIndex((x) => x.id === 'budget'))
+        expect(s.calls.budget, b.id).toHaveLength(0);
+      if (idx < BREAKERS.findIndex((x) => x.id === 'credential'))
+        expect(s.calls.credential, b.id).toBe(0);
     }
   });
   it('伪造 / 自签:配置、锁、grant、摘要全部自洽但验收记录缺失 -> 零连接;自洽但绑定错误的验收记录同样拒', async () => {
