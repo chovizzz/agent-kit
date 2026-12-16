@@ -120,6 +120,13 @@ describe('旗标校验:读配置 / 读 env / 读文件之前', () => {
     }
     expect(log.violations).toEqual([]);
   });
+  it('--config 相对路径 -> E_CONFIG path_not_canonical 先于读配置 不回退 KW_CONFIG', async () => {
+    const e = cliEnv({ host: { env: strict() } });
+    const r = await e.run(argv({ '--config': 'rel/kw.yaml' }));
+    expect(errCode(r.err)).toBe('E_CONFIG');
+    expect(r.err).toContain('path_not_canonical');
+    expect(log.violations).toEqual([]);
+  });
   it('--eval-max-tokens 必须是正安全整数:0 / 负 / 小数 / 非数字 / 前导零 / 过大 -> E_CONFIG bad_value', async () => {
     for (const bad of ['0', '-5', '1.5', 'abc', '007', '99999999999999999999', '1e3', ' 5']) {
       const e = cliEnv({ host: { env: strict() } });
@@ -274,6 +281,19 @@ describe('夹具 加 fake 的端到端', () => {
     const r2 = await e.run(argv());
     expect(r2.code).not.toBe(0);
     expect(e.mem.exists(OUT)).toBe(false);
+  });
+  it('输出路径落在数据目录 / 发布存储根之内或与之重叠 -> 拒 不覆盖账本 不写报告', async () => {
+    for (const bad of [
+      `${HOME}/.kw/demo/ledger/usage.jsonl`,
+      `${HOME}/.kw/demo/report.json`,
+      `${HOME}/.kw/demo`,
+    ]) {
+      const e = await prepared();
+      const r = await e.run(argv({ '--out': bad }));
+      expect(r.code, bad).not.toBe(0);
+      expect(r.code, bad).not.toBe(5);
+      expect(r.err, bad).toContain('E_PATH_OVERLAP');
+    }
   });
   it('输出路径落在语料根 / 工具仓库内 -> 拒,不写任何东西', async () => {
     for (const bad of [`${FIXTURE_ROOT}/report.json`, '/repo/report.json']) {

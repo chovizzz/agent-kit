@@ -41,7 +41,7 @@ const keysAre = (o: Record<string, unknown>, want: readonly string[]): boolean =
   return k.length === want.length && want.every((w, i) => w === k[i]);
 };
 const str = (x: unknown, max: number): x is string =>
-  typeof x === 'string' && x.length >= 1 && x.length <= max;
+  typeof x === 'string' && x.length >= 1 && x.length <= max && !LONE_SURROGATE.test(x);
 
 const invalid = (code: AnswerErrorCode): ParsedAction => ({ kind: 'invalid', code });
 

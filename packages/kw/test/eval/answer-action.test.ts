@@ -85,7 +85,7 @@ describe('无效动作:各自对应固定错误码', () => {
       j({ action: 'tool', tool: 'facts_index', args: {}, extra: 1 }),
       'invalid_action',
     ],
-    ['顶层缺 args', 'wiki', j({ action: 'tool', tool: 'facts_index' }), 'bad_args'],
+    ['顶层缺 args', 'wiki', j({ action: 'tool', tool: 'facts_index' }), 'invalid_action'],
     ['未知工具', 'wiki', tool('delete_all', {}), 'unknown_tool'],
     ['wiki 臂用 control 工具', 'wiki', tool('grep', { pattern: 'x' }), 'unknown_tool'],
     ['control 臂用 wiki 工具', 'control', tool('read_page', { id: 'x' }), 'unknown_tool'],
@@ -143,9 +143,18 @@ describe('无效动作:各自对应固定错误码', () => {
     it(name, () => {
       expect(parseAnswerAction(arm, text)).toEqual({ kind: 'invalid', code });
     });
-  it('输出里的孤立代理项 -> 无效', () => {
-    const lone = tool('read_page', { id: 'a' }).replace('a', '\ud800');
-    expect(parseAnswerAction('wiki', lone)).toEqual({ kind: 'invalid', code: 'invalid_action' });
+  it('输出里的孤立代理项 原文与 JSON 转义两种写法 -> 无效 且合法代理对仍被接受', () => {
+    const base = (id: string): string => `{"action":"tool","tool":"read_page","args":{"id":${id}}}`;
+    const bad = [JSON.stringify('x\ud800y'), '"x\\ud800y"', '"\\udc00"', '"\\ud800\\u0041"'];
+    for (const b of bad)
+      expect(parseAnswerAction('wiki', base(b)), b).toEqual({
+        kind: 'invalid',
+        code: 'bad_args',
+      });
+    expect(parseAnswerAction('wiki', base('"\\ud83d\\ude00"'))).toEqual({
+      kind: 'tool',
+      call: { tool: 'read_page', id: '\u{1F600}' },
+    });
   });
   it('非字符串输入 -> 无效 不抛', () => {
     for (const v of [undefined, null, 3, {}, [], true])

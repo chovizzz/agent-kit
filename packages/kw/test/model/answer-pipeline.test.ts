@@ -1,5 +1,10 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
+import { createApprovalGate } from '../../src/approval/gate.js';
+import { createAnswerBudgetShim } from '../../src/budget/answer-shim.js';
+import { createModelPipeline } from '../../src/model/pipeline.js';
+import { ManualScheduler } from '../helpers/budget-env.js';
+import { approvalFor } from '../helpers/model-env.js';
 import { proveSameModel } from '../../src/budget/answer-ledger.js';
 import { reconcileObservations } from '../../src/budget/answer-shim.js';
 import { ANSWER_SYSTEM_CONTROL, ANSWER_SYSTEM_WIKI } from '../../src/eval/answer-prompt.js';
@@ -229,7 +234,15 @@ describe('拒绝路径:零请求或按失败计', () => {
     const r = await settled(w.wikiArm(view).run(QUESTIONS[0] as never, meter()));
     expect(r.ok).toBe(false);
     if (!r.ok) expect(r.code).toBe('E_EVAL_BUDGET');
-    const out = await w.senderOf('wiki').send(req('wiki'));
+    // 发送端的短码用独立的世界核(同一调用键已结算过,不重复使用)
+    const w2 = answerWorld({
+      respond: () => ({
+        kind: 'protocol_error',
+        code: 'http_403',
+        usage: { kind: 'exact', input_tokens: 1, output_tokens: 0 },
+      }),
+    });
+    const out = await w2.senderOf('wiki').send(req('wiki'));
     expect(out).toEqual({ kind: 'failed', why: 'protocol_error:http_403' });
   });
   it('策略拒绝与用量未知各自落固定短码', async () => {
@@ -266,6 +279,9 @@ describe('拒绝路径:零请求或按失败计', () => {
     const rows = await rowsOf(w);
     expect(rows.map((r) => r.reserve.attempt).sort()).toEqual([1, 2]);
     expect(rows.every((r) => r.settle !== undefined)).toBe(true);
+    // 每次尝试各自结算自己的用量(1+0 与 10+5),不共用同一个结算
+    const byAttempt = [...rows].sort((x, y) => x.reserve.attempt - y.reserve.attempt);
+    expect(byAttempt.map((r) => r.settle?.charged)).toEqual([1, 15]);
     reconcileObservations(
       rows.map((r) => r.reserve),
       'run-1',
@@ -328,5 +344,48 @@ describe('原始答题请求构造不出', () => {
     expect(out).toEqual({ kind: 'failed', why: 'record' });
     expect(w.adapterCalls.n).toBe(0);
     expect(CORPUS.has('docs/guide.md')).toBe(true);
+  });
+});
+
+describe('裸 answer 请求(类型层之外的运行时闸)', () => {
+  it('没有 provenance 的装配里,把 purpose 断言成 answer 的裸请求也被拒 denied provenance:零预留零请求', async () => {
+    const w = answerWorld();
+    const bare = createModelPipeline({
+      budget: {
+        reserve: () => Promise.resolve({ kind: 'denied' as const, layer: 'ledger' as const }),
+        settle: () => Promise.resolve(),
+      },
+      answerBudget: createAnswerBudgetShim({ gate: w.env.gate, arm: 'wiki', observer: w.observer }),
+      approvals: createApprovalGate({ approvals: [approvalFor('answer')] }),
+      adapter: {
+        id: 'fake',
+        bound: 'enforced',
+        inputUpperBound: () => 1,
+        call: () => {
+          w.adapterCalls.n++;
+          return Promise.resolve(okText(finalRefuse));
+        },
+      },
+      clock: w.env.clock,
+      scheduler: new ManualScheduler(w.env.clock),
+      resolveDestination: () => ({ adapter: 'fake', endpoint: 'none:', account: 'acct' }),
+      timeoutMs: 120_000,
+      maxAttempts: 1,
+      wireFacts: () => ({ protocol: 'fake-replay-1', model: 'synthetic-model' }),
+    });
+    const r = await bare.call(
+      {
+        purpose: 'answer',
+        system: 's',
+        user: 'u',
+        max_output_tokens: 10,
+        call_id: 'bare-1',
+      } as never,
+      { buildId: 'run-1', categories: ['docs'] },
+    );
+    expect(r).toEqual({ kind: 'denied', layer: 'provenance' });
+    expect(w.adapterCalls.n).toBe(0);
+    expect(await rowsOf(w)).toHaveLength(0);
+    expect(w.observer.reservedKeys()).toEqual([]);
   });
 });

@@ -64,7 +64,6 @@ export function evalArgsOf(
   c: Extract<Command, { cmd: 'eval' }>,
   config: string | undefined,
 ): EvalArgs {
-  if (config === undefined) throw refuse('eval_args_missing', { flag: '--config' });
   const need = (flag: string, v: string | undefined): string => {
     if (v === undefined) throw refuse('eval_args_missing', { flag });
     return v;
@@ -82,6 +81,7 @@ export function evalArgsOf(
       throw new KwError('E_CONFIG', { path: flag, reason: 'path_not_canonical' });
     return p;
   };
+  path('--config', config); // 缺 -> eval_args_missing;相对路径等 -> path_not_canonical(不回退 KW_CONFIG)
   const questions = path('--questions', c.questions);
   const evalLock = path('--eval-lock', c.evalLock);
   const evalLockSha256 = path('--eval-lock-sha256', c.evalLockSha256);
@@ -211,6 +211,10 @@ export async function cmdEvalFake(
   for (const s of cfg.sources)
     if (overlaps(a.out, s.root) || overlaps(outReal, await guard.resolveTarget(s.root)))
       throw new KwError('E_PATH_OVERLAP', { what: 'eval_report' });
+  // 报告路径也不得与本工具自己的状态目录(数据目录 / 发布存储根)重叠:最终改名会覆盖账本或发布物(字面与解析后各比一次)
+  for (const own of [cfg.paths.data_dir, cfg.storage.local.root])
+    if (overlaps(a.out, own) || overlaps(outReal, await guard.resolveTarget(own)))
+      throw new KwError('E_PATH_OVERLAP', { what: 'eval_report_state' });
 
   await guard.createPrivateDir(D);
   await guard.createPrivateDir(cfg.storage.local.root);

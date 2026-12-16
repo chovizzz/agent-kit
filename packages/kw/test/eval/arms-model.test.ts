@@ -398,6 +398,38 @@ describe('对照臂工具', () => {
     expect(gets).toBe(1); // 第一个文件的块已超过上限,不再扫描 b / c
     expect(s.reqs).toHaveLength(1);
   });
+  it('grep 边界:额度恰好够第一块且第二个文件也有命中 -> 超限不交付;只有第一块命中时恰好通过', async () => {
+    const two = new Map([
+      ['a.md', 'hit one\n'],
+      ['b.md', 'hit two\n'],
+    ]);
+    const one = new Map([
+      ['a.md', 'hit one\n'],
+      ['b.md', 'nothing\n'],
+    ]);
+    const first = excerptLength([{ file: 'a.md', body: '1:hit one', derivation: 'grep' }]);
+    const run = async (corpus: Map<string, string>) => {
+      const s = scripted([tool('grep', { pattern: 'hit' }), REFUSE]);
+      const arm = createModelControlArm({
+        model_id: 'm',
+        budget: budget(2, first),
+        corpus,
+        sender: s,
+      });
+      const r = await settled(arm.run(Q, meterOf(2, first)));
+      return { ok: r.ok, code: r.ok ? undefined : r.code, sends: s.reqs.length };
+    };
+    expect(await run(one)).toEqual({ ok: true, code: undefined, sends: 2 });
+    expect(await run(two)).toEqual({ ok: false, code: 'E_EVAL_BUDGET', sends: 1 });
+  });
+  it('超长模型输出被判无效后:下一轮请求里回灌的是固定占位,不含原文', async () => {
+    const big = `{"action":"tool","tool":"facts_index","args":{},"pad":"${'z'.repeat(5000)}"}`;
+    const s = scripted([big, REFUSE]);
+    const arm = createModelWikiArm({ model_id: 'm', budget: budget(2), view: view(), sender: s });
+    expect(await arm.run(Q, meterOf(2))).toEqual({ kind: 'refuse' });
+    expect(s.reqs[1]?.transcript[0]?.output).toBe('{"action":"invalid"}');
+    expect(j(s.reqs[1])).not.toContain('zzzz');
+  });
   it('read:路径必须精确属于锁内集合;别名 / 相对 / 大小写 / 原型键 / 换行后缀一律不允许,且不回显模型给的路径', async () => {
     const bad = [
       './docs/a.md',

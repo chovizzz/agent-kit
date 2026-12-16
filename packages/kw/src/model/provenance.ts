@@ -516,8 +516,17 @@ export function createProvenance(init: ProvenanceInit): Provenance {
       return null;
     let text = '';
     const exempt: Array<{ start: number; end: number }> = [];
-    for (const b of blocks) {
-      if (typeof b !== 'object' || b === null) return null;
+    // 每个块的字段只读一次成局部快照:校验与渲染用同一份值(带 getter 的块不能在两次读取之间换内容)
+    const n = blocks.length;
+    for (let i = 0; i < n; i++) {
+      const raw = blocks[i];
+      if (typeof raw !== 'object' || raw === null) return null;
+      const b: ExcerptInput = {
+        file: raw.file,
+        fileText: raw.fileText,
+        body: raw.body,
+        derivation: raw.derivation,
+      };
       if (
         typeof b.file !== 'string' ||
         typeof b.fileText !== 'string' ||
@@ -941,7 +950,10 @@ export function createProvenance(init: ProvenanceInit): Provenance {
         if (!isArm(send.arm) || !Array.isArray(send.turns) || send.turns.length > ANSWER_MAX_TURNS)
           return null;
         const turns: Array<{ output: SourceRecord; result: SourceRecord }> = [];
-        for (const t of send.turns) {
+        // 长度只读一次、按有界下标复制:不调用输入自带的迭代器(其产出项数不受上面的长度检查约束)
+        const len = send.turns.length;
+        for (let i = 0; i < len; i++) {
+          const t = send.turns[i];
           if (typeof t !== 'object' || t === null || !sameKeys(t, ['output', 'result']))
             return null;
           turns.push(Object.freeze({ output: t.output, result: t.result }));

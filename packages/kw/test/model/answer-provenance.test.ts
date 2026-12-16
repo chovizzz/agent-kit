@@ -250,6 +250,49 @@ describe('装配与校验', () => {
   });
 });
 
+describe('入口只读一次', () => {
+  it('摘录块带 getter:字段只读一次,校验与渲染用同一份值(不能在两次读取之间换正文)', () => {
+    const p = make();
+    const q = rec(p.recordQuestion('q-alpha'));
+    let reads = 0;
+    const block = {
+      file: 'docs/guide.md',
+      fileText: GUIDE,
+      derivation: 'read' as const,
+      get body(): string {
+        reads++;
+        return reads === 1 ? GUIDE : 'forged text';
+      },
+    };
+    const r = p.recordExcerpt(q, [block]);
+    expect(reads).toBe(1);
+    const o = rec(p.recordOutput(q, 'control', 'x'));
+    if (r !== null) {
+      const { a } = asmOk(p, p.answerSend('control', q, [{ output: o, result: r }]));
+      expect(a.user).toContain('The synthetic window opens on Tuesday.');
+      expect(a.user).not.toContain('forged text');
+    }
+  });
+  it('capture 不调用输入数组自带的迭代器:长度检查之后的遍历按有界下标', () => {
+    const p = make();
+    const q = rec(p.recordQuestion('q-alpha'));
+    const o = rec(p.recordOutput(q, 'wiki', 'x'));
+    const w = rec(p.recordWiki(q, 'y'));
+    let iterCalls = 0;
+    const turns = [{ output: o, result: w }];
+    Object.defineProperty(turns, Symbol.iterator, {
+      value: function* () {
+        iterCalls++;
+        for (let i = 0; i < 1000; i++) yield { output: o, result: w };
+      },
+    });
+    const cap = p.gate.capture(p.answerSend('wiki', q, turns));
+    expect(iterCalls).toBe(0);
+    expect(cap).not.toBeNull();
+    if (cap !== null && cap.send === 'answer') expect(cap.turns).toHaveLength(1);
+  });
+});
+
 describe('计量与渲染同口径', () => {
   it('摘录槽位在 user 里的长度恒等于臂计量用的 excerptLength 单块与多块;read 与 grep', () => {
     const p = make();

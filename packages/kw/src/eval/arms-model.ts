@@ -59,6 +59,7 @@ export type ModelArmHooks = {
 /** `read` 工具单文件上限(UTF-16 码元数,≈ 256 KiB 的文本)。 */
 export const ANSWER_READ_MAX_CHARS = 262_144;
 const HEADER = 'file: ';
+const INVALID_OUTPUT = '{"action":"invalid"}';
 
 /** 与载荷拼装一致的结果文本长度(用于计量):块头一行 + 正文,块之间一个换行。 */
 export const excerptLength = (blocks: readonly ExcerptBlock[]): number =>
@@ -115,7 +116,8 @@ async function drive(
       act.kind === 'invalid' ? { kind: 'error', code: act.code } : await tools.exec(act.call);
     // MUTATION-ANCHOR: M-S53B3B-TOOL-BUDGET-METER(工具结果不经计量 -> 超过 max_read_chars / max_tool_calls 的结果仍被交付给模型)
     meter.read(lengthOf(result));
-    transcript.push({ output: r.text, result });
+    // 无效动作:不把模型原文(可能超长 / 含任意内容)回灌,换成固定占位
+    transcript.push({ output: act.kind === 'invalid' ? INVALID_OUTPUT : r.text, result });
   }
   // 最后一轮(第 max_tool_calls + 1 轮)只能是最终答案:仍给出工具动作 = 额度耗尽
   throw new KwError('E_EVAL_BUDGET', { reason: 'rounds' });
@@ -187,24 +189,38 @@ export function createModelWikiArm(o: {
   };
 }
 
-/** grep 命中行的块:定串、大小写不敏感;累计渲染长度达到 `limit` 即停止扫描(产出上限 = 剩余读入额度)。 */
-function grepBlocks(corpus: CorpusText, pattern: string, limit: number): ExcerptBlock[] {
+/**
+ * grep 命中行的块:定串、大小写不敏感。**逐行**核渲染长度:累计将超过 `limit`(剩余读入额度)时立即停止并报 `overflow`
+ * (调用方据此按预算耗尽处理,不交付被静默截断的部分结果;结果构造本身也受 `limit` 约束)。
+ */
+function grepBlocks(
+  corpus: CorpusText,
+  pattern: string,
+  limit: number,
+): { blocks: ExcerptBlock[]; overflow: boolean } {
   const p = pattern.toLowerCase();
   const out: ExcerptBlock[] = [];
-  let used = 0;
+  let total = 0;
   for (const file of [...corpus.keys()].sort()) {
+    const base = excerptLength([{ file, body: '', derivation: 'grep' }]);
+    const sep = out.length === 0 ? 0 : 1;
     const lines: string[] = [];
-    (corpus.get(file) as string).split('\n').forEach((line, ix) => {
-      if (line.toLowerCase().includes(p)) lines.push(`${ix + 1}:${line}`);
-    });
+    let bodyLen = 0;
+    const all = (corpus.get(file) as string).split('\n');
+    for (const [ix, line] of all.entries()) {
+      if (!line.toLowerCase().includes(p)) continue;
+      const item = `${ix + 1}:${line}`;
+      const add = item.length + (lines.length === 0 ? 0 : 1);
+      // MUTATION-ANCHOR: M-S53B3B-GREP-OUTPUT-CAP(去掉产出上限 -> grep 在超出剩余读入额度之后仍继续构造 / 静默截断)
+      if (total + sep + base + bodyLen + add > limit) return { blocks: out, overflow: true };
+      lines.push(item);
+      bodyLen += add;
+    }
     if (lines.length === 0) continue;
-    const block: ExcerptBlock = { file, body: lines.join('\n'), derivation: 'grep' };
-    out.push(block);
-    used += excerptLength([block]) + 1;
-    // MUTATION-ANCHOR: M-S53B3B-GREP-OUTPUT-CAP(去掉产出上限 -> grep 在超出剩余读入额度之后仍继续扫描 / 累积)
-    if (used > limit) break;
+    out.push({ file, body: lines.join('\n'), derivation: 'grep' });
+    total += sep + base + bodyLen;
   }
-  return out;
+  return { blocks: out, overflow: false };
 }
 
 /** 对照臂:工具 = `grep(pattern)`(字面量子串)/ `read(path)`(路径必须精确属于锁内语料表)。 */
@@ -232,7 +248,8 @@ export function createModelControlArm(o: {
         exec(c): Promise<AnswerToolResult> {
           if (c.tool === 'grep') {
             const left = Math.max(0, o.budget.max_read_chars - meter.chars());
-            const blocks = grepBlocks(o.corpus, c.pattern, left);
+            const { blocks, overflow } = grepBlocks(o.corpus, c.pattern, left);
+            if (overflow) meter.read(left + 1); // 必抛 E_EVAL_BUDGET:超出剩余额度的结果不交付
             return Promise.resolve(
               blocks.length === 0
                 ? { kind: 'error', code: 'not_found' }
