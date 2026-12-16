@@ -4,7 +4,6 @@
  * - 最终出站正文扫描:真装配必带,扫描配置取自已通过 G7 的 `cfg.egress.scan`。
  * 本块内 CLI 恒停在闸(`real-gate.ts`),这里的函数只在通过物存在时可达(离线通过物的测试)。
  */
-import type { ValidatedConfig } from '../config/types.js';
 import { isRealCorpusPass } from '../realcorpus/gate.js';
 import type { RealCorpusPass } from '../realcorpus/gate.js';
 import { KwError } from '../ports/errors.js';
@@ -27,7 +26,6 @@ const badPass = (): KwError => new KwError('E_REAL_CORPUS_GATE', { reason: 'pass
  */
 export function sealedSourceReaderOf(
   host: Pick<CliHost, 'fs' | 'clock'>,
-  cfg: ValidatedConfig,
   pass: RealCorpusPass,
   dryRun: boolean,
 ): SourceReader {
@@ -42,7 +40,8 @@ export function sealedSourceReaderOf(
   const inner = createSourceReader({
     fs,
     clock: host.clock,
-    pathScanner: componentPathScanner(cfg.egress.scan),
+    // 扫描策略取自通过物(G7 实际用的那份),不取可变的调用方配置
+    pathScanner: componentPathScanner(pass.scan),
     ...(dryRun ? { dryRun } : {}),
   });
   const want = new Map(
@@ -74,8 +73,9 @@ export function sealedSourceReaderOf(
   };
 }
 
-/** 真路径的出站扫描器:扫描配置 = 已通过 G7 的 `cfg.egress.scan`(内置规则 / 熵 / 自定义词)。 */
-export function outboundScannerOf(cfg: ValidatedConfig, pass: RealCorpusPass): Scanner {
+/** 真路径的出站扫描器:扫描策略 = 通过物携带的、G7 实际使用的那份(内置规则 / 熵 / 自定义词)。 */
+export function outboundScannerOf(pass: RealCorpusPass): Scanner {
   if (!isRealCorpusPass(pass)) throw badPass();
-  return createScanner(cfg.egress.scan);
+  // MUTATION-ANCHOR: M-S53-OUTBOUND-POLICY-BOUND(改回取调用方 cfg -> 闸后放宽配置即可放宽出站扫描)
+  return createScanner(pass.scan);
 }

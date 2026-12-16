@@ -56,7 +56,10 @@ function outboundHit(scanner: Scanner, system: string, user: string): boolean {
  */
 export function createModelPipeline(d: ModelPipelineDeps): ModelPipeline {
   return {
-    async call(req, ctx): Promise<PipelineResult> {
+    async call(reqIn, ctx): Promise<PipelineResult> {
+      // 入口一次性捕获请求(全是原始值):扫描、预算估算与发送用同一份快照,预留等待期间调用方改写原对象不影响待发正文
+      // MUTATION-ANCHOR: M-S53-OUTBOUND-SNAPSHOT(改回用可变的入参 -> 扫描之后、预留等待期间改写正文,适配器收到未扫描的值)
+      const req = { ...reqIn };
       let last: ModelResult = {
         kind: 'protocol_error',
         code: 'no_attempt',

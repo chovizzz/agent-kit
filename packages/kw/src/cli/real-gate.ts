@@ -76,6 +76,10 @@ export async function assembleRealBuild<T>(
   build: (pass: RealCorpusPass) => T | Promise<T>,
 ): Promise<T> {
   const pins = readRealPins(host.env);
+  // 端点变量与密钥变量同名 -> 读端点就会读到 key:真路径一律拒(零 key 读取不依赖配置作者自觉)
+  // MUTATION-ANCHOR: M-S53-ENDPOINT-NOT-KEY(去掉 -> 配置把 endpoint_env 指向密钥变量时,闸前就读取了 key)
+  if (cfg.model.endpoint_env !== undefined && cfg.model.endpoint_env === cfg.model.api_key_env)
+    throw new KwError('E_CONFIG', { path: 'model.endpoint_env', reason: 'aliases_key' });
   const endpoint = endpointFromEnv(cfg, host);
   if (endpoint === null)
     throw new KwError('E_CONFIG', { path: 'model.endpoint_env', reason: 'bad_endpoint' });

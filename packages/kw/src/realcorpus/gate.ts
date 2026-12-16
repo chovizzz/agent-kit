@@ -82,6 +82,10 @@ export type RealCorpusPass = {
   readonly purposes: readonly RealPurpose[];
   readonly budget: BudgetApproval;
   readonly frozen?: Frozen;
+  /** G7 实际使用的扫描策略(入口快照的深冻结副本):闸后的出站扫描只用它,不再从可变的调用方配置取(§19.15)。 */
+  readonly scan: ValidatedConfig['egress']['scan'];
+  /** G6 实际核对的审批(入口快照的深冻结副本):闸后装配的发送授权只用它(§19.15)。 */
+  readonly approvals: ValidatedConfig['egress']['approvals'];
 };
 const issued = new WeakSet<object>();
 export const isRealCorpusPass = (x: unknown): x is RealCorpusPass =>
@@ -247,6 +251,8 @@ export async function assertRealCorpusGate(i: RealCorpusGateInput): Promise<Real
     endpoint_facts: publicExceptionFacts(),
     purposes: Object.freeze([...purposes]),
     budget,
+    scan: cfg.egress.scan,
+    approvals: cfg.egress.approvals,
     ...(frozen !== undefined ? { frozen } : {}),
   }) as unknown as RealCorpusPass;
   issued.add(pass);

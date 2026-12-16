@@ -46,11 +46,13 @@ import type {
   ApprovalGate,
   Destination,
   ModelAdapter,
+  DenyLayer,
   ModelPipeline,
   ModelPurpose,
   VoucherClaimer,
 } from '../ports/model.js';
 import type { Chunk, SupportJudge } from '../ports/types.js';
+import type { Curator } from '../render/types.js';
 import { CLI_ACCOUNT, CLI_ENDPOINT } from '../util/cli-dest.js';
 import { isLoopbackHost, normalizeEndpoint, splitEndpoint } from '../util/endpoint.js';
 import type { PipelineDeps } from '../pipeline/pipeline.js';
@@ -199,7 +201,12 @@ export function endpointFromEnv(
 }
 
 /** 一次装配要求的审批范围:构建 = 三个用途 × 源类别;质量评测 = verify × 合成评测类别。 */
-type ApprovalScope = { categories: readonly string[]; purposes: readonly ApprovalPurpose[] };
+type ApprovalScope = {
+  categories: readonly string[];
+  purposes: readonly ApprovalPurpose[];
+  /** 给了 = 发送授权只用这份审批(真路径:通过物里 G6 核对过的那份,且已按用途过滤);缺省 = `cfg.egress.approvals`。 */
+  approvals?: readonly Approval[];
+};
 
 /** 判定质量评测的数据类别(CONTRACT §16.6):对集发往真网关属出境,需 egress.approvals 显式覆盖。 */
 export const JUDGE_EVAL_CATEGORY = 'synthetic-judge-eval';
@@ -237,7 +244,7 @@ function constructHttp(
       reason: 'responses_remote_blocked',
     });
   const now = host.clock.now();
-  const gate = createApprovalGate({ approvals: [...cfg.egress.approvals] });
+  const gate = createApprovalGate({ approvals: [...(scope.approvals ?? cfg.egress.approvals)] });
   const account = m.account;
   const dest: Destination = { adapter, endpoint, account };
   const categories = [...scope.categories];
@@ -434,9 +441,13 @@ export function approveForRealBuild(
   if (cfg.model.adapter !== 'gateway' && cfg.model.adapter !== 'claude-api')
     throw new KwError('E_ADAPTER_UNAVAILABLE', { adapter: cfg.model.adapter });
   // MUTATION-ANCHOR: M-S53-REAL-SCOPE-NO-CURATE(改回缺省 PURPOSES / categoriesOf -> 真构建要求 / 授予 curate 用途)
+  // 发送授权只认通过物里的审批且只含 pass.purposes 的用途:即使配置里还有 `curate` 审批,逐请求的 check / authorize 也不会放行它
   return constructHttp(cfg, host, cfg.model.adapter, {
     categories: [pass.corpus.lock.category],
     purposes: pass.purposes,
+    approvals: pass.approvals.filter((a) =>
+      (pass.purposes as readonly string[]).includes(a.purpose),
+    ),
   });
 }
 
@@ -619,12 +630,17 @@ export function wirePipeline(
     lock: { ...lockEnv, clock: host.clock },
     newNonce: env.newNonce,
   };
-  const curator = createModelCurator({
-    pipeline: model,
-    buildId,
-    categories: a.categories,
-    maxOutputTokens: cfg.model.params.max_output_tokens,
-  });
+  // 真路径:`curate` 零出站(§19.12 ①)——整理器是不发任何请求的空序实现(Renderer 回落确定性默认序),不构造模型整理器
+  const noCurate: Curator & { denied: DenyLayer[] } = { denied: [], order: async () => [] };
+  const curator =
+    real !== undefined
+      ? noCurate
+      : createModelCurator({
+          pipeline: model,
+          buildId,
+          categories: a.categories,
+          maxOutputTokens: cfg.model.params.max_output_tokens,
+        });
   const deps: PipelineDeps = {
     cfg,
     fs: host.fs,

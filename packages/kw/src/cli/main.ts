@@ -52,9 +52,7 @@ async function cmdBuild(
       ? await approveAndConstruct(cfg, host)
       : approveForRealBuild(cfg, host, pass);
   const readerOf = (dryRun: boolean): ReturnType<typeof sourceReaderOf> =>
-    pass === undefined
-      ? sourceReaderOf(host, dryRun)
-      : sealedSourceReaderOf(host, cfg, pass, dryRun);
+    pass === undefined ? sourceReaderOf(host, dryRun) : sealedSourceReaderOf(host, pass, dryRun);
   if (c.estimate) {
     const est = await estimateBuild({
       cfg,
@@ -100,9 +98,7 @@ async function cmdBuild(
     host,
     approved,
     buildId,
-    pass === undefined
-      ? undefined
-      : { source: readerOf(false), outbound: outboundScannerOf(cfg, pass) },
+    pass === undefined ? undefined : { source: readerOf(false), outbound: outboundScannerOf(pass) },
   );
   let s;
   try {
@@ -167,6 +163,9 @@ export async function runCli(argv: readonly string[], host: CliHost): Promise<nu
         if (cfg.project.corpus !== 'real') return await cmdBuild(host, cfg, c, p.json);
         // 真语料:`--estimate`(S5.2b)尚未接线,恒拒;真 build 必经闸(§19.15),通过物只在闸的回调里存在
         if (c.estimate) throw new KwError('E_REAL_CORPUS_GATE', { reason: 'cli_not_wired' });
+        // `--rebuild` 复用历史 staged 快照,不经封存读取器,字节不受本次闸批准 -> 真路径恒拒(§19.15 第 7 条)
+        // MUTATION-ANCHOR: M-S53-REAL-NO-REBUILD(放行 --rebuild -> 历史快照的字节绕过本次闸的锁绑定)
+        if (c.rebuild !== undefined) throw new KwError('E_REAL_CORPUS_GATE', { reason: 'rebuild' });
         return await assembleRealBuild(host, cfg, configPath, (pass) =>
           cmdBuild(host, cfg, c, p.json, pass),
         );
