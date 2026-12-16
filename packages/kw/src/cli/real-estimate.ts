@@ -65,6 +65,7 @@ const corrupt = (reason: string): KwError => new KwError('E_LEDGER_CORRUPT', { r
 async function assertNotControlRecord(
   guard: PathGuard,
   cfg: ValidatedConfig,
+  configPath: string,
   ledgerFile: string,
   ledgerReal: string,
 ): Promise<void> {
@@ -75,6 +76,8 @@ async function assertNotControlRecord(
     rc.acceptance_record.path,
     rc.budget_confirmation.path,
     rc.judge_quality_report.path,
+    rc.lock.path,
+    configPath,
   ];
   // MUTATION-ANCHOR: M-S53B-EST-LEDGER-ROLE(去掉 -> 受控记录路径指向账本时,估算按账本打开并读取它)
   for (const p of paths) {
@@ -91,6 +94,24 @@ async function assertNotControlRecord(
   }
 }
 
+/** `real`(已 realpath 化的叶子路径)的最深已存在祖先必须是目录;其它类型或非「不存在」的错误 -> ledger_unreadable。 */
+async function assertAncestorDir(fs: FsPort, real: string): Promise<void> {
+  let cur = real;
+  for (;;) {
+    const cut = cur.lastIndexOf('/');
+    if (cut <= 0) return; // 到根了(根必是目录)
+    cur = cur.slice(0, cut);
+    try {
+      const st = await fs.lstat(cur);
+      if (st.kind !== 'dir') throw corrupt('ledger_unreadable');
+      return;
+    } catch (e) {
+      if (e instanceof KwError) throw e;
+      if (!(e instanceof FsNotFoundError)) throw corrupt('ledger_unreadable');
+    }
+  }
+}
+
 /**
  * 严格的「今日已计」:先经 `PathGuard.resolveTarget` 判父目录链可信(任一级符号链接必须指向其父目录之内),
  * 叶子字面 `lstat` 必须是常规文件(链接 / FIFO / 目录 -> ledger_unreadable);读完再解析一次,前后两次 realpath 化的目标必须相同(ledger_changed)。
@@ -102,6 +123,7 @@ async function strictTodayCharged(
   clock: Clock,
   uid: number,
   toolRepoRoot: string,
+  configPath: string,
 ): Promise<number> {
   const file = `${cfg.paths.data_dir}/${LEDGER_REL}`;
   const guard = new PathGuard({ fs, uid, toolRepoRoot, allowInsideGit: true });
@@ -113,7 +135,7 @@ async function strictTodayCharged(
     }
   };
   const before = await resolve();
-  await assertNotControlRecord(guard, cfg, file, before);
+  await assertNotControlRecord(guard, cfg, configPath, file, before);
   let st;
   try {
     st = await fs.lstat(file);
@@ -121,6 +143,10 @@ async function strictTodayCharged(
     if (!(e instanceof FsNotFoundError)) throw corrupt('ledger_unreadable');
     st = null;
   }
+  // 叶子不存在时,最深的已存在祖先必须是目录:`ENOTDIR`(父路径是常规文件)在生产 fs 里与 ENOENT 同被报成「不存在」,
+  // 不得把它当作「账本还没建」
+  // MUTATION-ANCHOR: M-S53B-EST-LEDGER-DIR(去掉 -> data_dir/ledger 是常规文件时按缺失算 0)
+  if (st === null) await assertAncestorDir(fs, before);
   let bytes: Uint8Array | null = null;
   if (st !== null) {
     // MUTATION-ANCHOR: M-S53B-EST-LEDGER-LEAF(放行链接 / 非常规叶子 -> 读到别处或阻塞在 FIFO)
@@ -180,7 +206,7 @@ export async function estimateRealCorpus(
     source: sealedReaderFromVerified({ fs, clock }, pass),
     adapter,
     curate: false,
-    charged: () => strictTodayCharged(fs, c, clock, uid, toolRepoRoot),
+    charged: () => strictTodayCharged(fs, c, clock, uid, toolRepoRoot, configPath),
   });
   const fields: Record<string, unknown> = {
     estimate: est.total,

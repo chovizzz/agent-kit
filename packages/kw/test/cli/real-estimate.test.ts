@@ -3,6 +3,7 @@ import { assertEstimateEnvKeys, estimateRealCorpus } from '../../src/cli/real-es
 import type { EstimateEnv } from '../../src/cli/real-estimate.js';
 import { readOnlyFsOf } from '../../src/fs/read-only.js';
 import { KwError } from '../../src/ports/errors.js';
+import { FsNotFoundError } from '../../src/ports/fs.js';
 import { OUT, TOOL_REPO } from '../corpus/env.js';
 import { chainText, RESERVE } from '../helpers/ledger-chain.js';
 import {
@@ -377,6 +378,43 @@ describe('路径形态矩阵:data_dir/ledger/usage.jsonl 与每一级父目录',
       expectInert(w);
     },
   );
+  it('data_dir/ledger 是常规文件(叶子的父路径不是目录)-> ledger_unreadable(退出码 4,stdout 空);不按「账本尚未建立」算 0', async () => {
+    const w = await estimateWorld();
+    w.mem.mkdirp(DATA_DIR);
+    w.mem.writeFile(`${DATA_DIR}/ledger`, 'x');
+    const r = await w.run();
+    expect(r.code).toBe(4);
+    expect(r.err).toMatch(/^error: E_LEDGER_CORRUPT \{"reason":"ledger_(unreadable|path)"\}\n$/);
+    expect(r.out).toBe('');
+    expectInert(w);
+  });
+  it('生产 fs 语义(ENOTDIR 与 ENOENT 同报「不存在」):data_dir/ledger 是常规文件时,叶子 lstat 报不存在 -> 仍是 ledger_unreadable,不算 0(M-S53B-EST-LEDGER-DIR)', async () => {
+    const w = await estimateWorld({
+      before: (op, path) => {
+        if (op === 'lstat' && path === LEDGER_FILE) throw new FsNotFoundError(path);
+      },
+    });
+    w.mem.mkdirp(DATA_DIR);
+    w.mem.writeFile(`${DATA_DIR}/ledger`, 'x');
+    const r = await w.run();
+    expect(r.code).toBe(4);
+    expect(r.err).toBe('error: E_LEDGER_CORRUPT {"reason":"ledger_unreadable"}\n');
+    expect(r.out).toBe('');
+  });
+  it('叶子 lstat 抛出「不存在」之外的错误(权限 / I/O)-> E_LEDGER_CORRUPT(退出码 4,stdout 空),不按缺失算 0', async () => {
+    const w = await estimateWorld({
+      before: (op, path) => {
+        if (op === 'lstat' && path === LEDGER_FILE && armed) throw new Error('EACCES');
+      },
+    });
+    let armed = false;
+    w.mem.mkdirp(`${DATA_DIR}/ledger`);
+    armed = true;
+    const r = await w.run();
+    expect(r.code).toBe(4);
+    expect(code(r.err)).toBe('E_LEDGER_CORRUPT');
+    expect(r.out).toBe('');
+  });
   it('账本内容损坏(不是规范行)-> E_LEDGER_CORRUPT(退出码 4);不打印 over', async () => {
     const w = await estimateWorld();
     w.mem.writeFile(LEDGER_FILE, 'not json\n');
