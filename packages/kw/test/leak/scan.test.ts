@@ -739,7 +739,7 @@ describe('失败口径:封闭枚举,不传播底层异常 / 路径 / 词', () =>
       'E_LEAK_SCAN_FAILED',
       undefined,
     ]);
-    expect(x.detail?.['reason']).toBe('internal'); // 不是本模块签发的:不按它自称的 reason 采信
+    expect(x.detail?.['reason']).toBe('surface_unreadable'); // open 的 I/O 错误:不按外来错误自称的 reason('limit')采信
     expect(JSON.stringify(x.detail) + String(x.message)).not.toContain(marker);
   });
   it('词表已 dispose / 不是词表 / 运行地点非法 -> internal', async () => {
