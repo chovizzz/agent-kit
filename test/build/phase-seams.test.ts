@@ -1183,11 +1183,26 @@ describe('M13-8 不可绕:审计的每文件缓存键(同一路径 + 同一文�
     // 反向也成立:先算「不携带」再算「携带」
     expect(userEscapes(defining, ['ckEntryA'])).toEqual([ESCAPE]);
   });
-  it('入口名表变化(同一批文件):ck-m 只定义 ckEntryB;入口表先含它、后不含 → 逃逸随之消失', () => {
-    const m: Sources = new Map([['src/ck-m.ts', 'export function ckEntryB() {}\n'], USER]);
-    expect(userEscapes(m, ['ckEntryB'])).toEqual([ESCAPE]);
+  it('入口名表变化(同一批文件、没有模块定义任何入口,携带表始终为空):字符串键逃逸随入口名表出现 / 消失', () => {
+    const m: Sources = new Map([['src/ck-user.ts', "pick(obj, 'ckEntryB');\n"]]);
+    const hit = ['src/ck-user.ts#ckEntryB:string-key'];
+    expect(userEscapes(m, ['ckEntryB'])).toEqual(hit);
     expect(userEscapes(m, ['ckEntryOther'])).toEqual([]);
-    expect(userEscapes(m, ['ckEntryB'])).toEqual([ESCAPE]);
+    expect(userEscapes(m, ['ckEntryB'])).toEqual(hit);
+  });
+  it('缓存内容不外借:改写首次结果或命中结果里的调用点,都不影响下一次', () => {
+    const m: Sources = new Map([
+      ['src/ck-n.ts', 'export function ckEntryC(x: string) {}\n'],
+      ['src/ck-call.ts', "import { ckEntryC } from './ck-n.js';\nckEntryC('x');\n"],
+    ]);
+    const first = entryUses(m, ['ckEntryC']).sites;
+    const want = structuredClone(first);
+    expect(want).toHaveLength(1);
+    for (const s of first) s.args.push('polluted');
+    const second = entryUses(m, ['ckEntryC']).sites;
+    expect(second).toEqual(want);
+    for (const s of second) s.args.push('polluted');
+    expect(entryUses(m, ['ckEntryC']).sites).toEqual(want);
   });
 });
 

@@ -421,6 +421,15 @@ describe('路径形态矩阵:data_dir/ledger/usage.jsonl 与每一级父目录',
       },
       'ledger_path',
     ],
+    [
+      'PL 父目录链接指向其父目录之外,且那里的叶子是 FIFO(父链不可信优先,不按叶子类型报)',
+      (w: World) => {
+        w.mem.mkdirp('/elsewhere');
+        w.mem.mkfifo('/elsewhere/usage.jsonl');
+        w.mem.symlink('/elsewhere', `${DATA_DIR}/ledger`);
+      },
+      'ledger_path',
+    ],
   ])(
     '%s -> E_LEDGER_CORRUPT(退出码 4,detail 只有枚举 reason);不打印 estimate / over;stderr 不含路径',
     async (_n, setup, why) => {

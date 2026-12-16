@@ -1,5 +1,6 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
+import { deepFreeze } from '../../src/eval/freeze.js';
 import type { IssuedRecord } from '../../src/ports/types.js';
 import { makeKit } from '../helpers/records.js';
 import type { RecSpec } from '../helpers/records.js';
@@ -28,6 +29,7 @@ const strip = (s: Spec): Spec =>
 /**
  * 记录与变体的构造缓存(只提速,输入与断言不变):specArb 的定义域有限(216 种规格 × 6 个序号),
  * 变体只取决于原记录与 flip 对 2 / 3 / 5 / 7 的余数。每条记录构造要做多次摘要与一次签名,1000 轮里大量重复。
+ * 缓存对象跨轮共享,所以一律深冻结:合并若改写入参会当场抛错而红,不会悄悄污染后面的轮次。
  * 同一轮里的各条记录序号互异,所以不会出现「同一个对象在一个输入里出现两次」。
  */
 const recMemo = new Map<string, IssuedRecord>();
@@ -35,7 +37,7 @@ const recOf = (s: Spec, n: number): IssuedRecord => {
   const k = JSON.stringify([s, n]);
   let r = recMemo.get(k);
   if (r === undefined) {
-    r = kit.rec({ ...s, n });
+    r = deepFreeze(kit.rec({ ...s, n }));
     recMemo.set(k, r);
   }
   return r;
@@ -45,7 +47,7 @@ const variantOf = (r: IssuedRecord, flip: number): IssuedRecord => {
   const k = `${r.record_id}:${r.mac}:${flip % 2}:${flip % 3}:${flip % 5}:${flip % 7}`;
   let v = varMemo.get(k);
   if (v === undefined) {
-    v = variant(r, flip);
+    v = deepFreeze(variant(r, flip));
     varMemo.set(k, v);
   }
   return v;
