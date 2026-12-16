@@ -202,7 +202,7 @@ describe('生成记录链(M-S53B-TAG-DERIVED-CHAIN / M-S53B-TAG-QUOTE-SUBSTRING)
     } as SendSpec;
     expect(reasonOf(p.gate.assemble(wrongQuote, CTX_V))).toBe('chain');
   });
-  it('载荷里 quote / fields 槽的候选记录不同源(链断)-> 拒(chain)', () => {
+  it('quote 槽换成另一候选的标签:字节摘要不符 -> 拒(bytes)', () => {
     const f = verifyFixture();
     const other = f.p.recordCandidate(f.chunk, 'Tuesday') as SourceRecord;
     const alt = f.p.gate.assemble(
@@ -215,13 +215,12 @@ describe('生成记录链(M-S53B-TAG-DERIVED-CHAIN / M-S53B-TAG-QUOTE-SUBSTRING)
       CTX_V,
     );
     if (!alt.ok) throw new Error('fixture');
-    // 把 quote 槽的标签换成另一候选的标签:字节摘要不符 / 链不同源,二者必有一拒
     const tags = f.payload.tags.map((t) =>
       t.slot === 'quote'
         ? { ...t, tag: (alt.tags.find((x) => x.slot === 'quote') as PayloadSlot).tag }
         : t,
     ) as PayloadSlot[];
-    expect(f.p.gate.verify({ ...f.payload, tags }).ok).toBe(false);
+    expect(reasonOf(f.p.gate.verify({ ...f.payload, tags }))).toBe('bytes');
   });
   it('fields 槽与 quote 槽取自两个不同的候选记录 -> 拒(chain)', () => {
     const f = verifyFixture();
@@ -237,12 +236,16 @@ describe('生成记录链(M-S53B-TAG-DERIVED-CHAIN / M-S53B-TAG-QUOTE-SUBSTRING)
       CTX_V,
     );
     if (!asm2.ok) throw new Error('fixture');
-    const fieldsTag = (asm2.tags.find((x) => x.slot === 'fields') as PayloadSlot).tag;
+    const slotOf = (t: readonly PayloadSlot[]) => t.find((x) => x.slot === 'fields') as PayloadSlot;
+    const [s1, s2] = [slotOf(f.payload.tags), slotOf(asm2.tags)];
+    // 前提:同一块、同一尝试,两份载荷的 fields 槽区间与字节完全相同,只有候选记录不同 -> 拒绝只可能来自链校验
+    expect([s2.start, s2.end]).toEqual([s1.start, s1.end]);
+    expect(asm2.user.slice(s2.start, s2.end)).toBe(f.payload.user.slice(s1.start, s1.end));
+    const fieldsTag = s2.tag;
     const tags = f.payload.tags.map((t) =>
       t.slot === 'fields' ? { ...t, tag: fieldsTag } : t,
     ) as PayloadSlot[];
-    // 字节摘要对不上也会拒;这里只要求一定拒
-    expect(f.p.gate.verify({ ...f.payload, tags }).ok).toBe(false);
+    expect(reasonOf(f.p.gate.verify({ ...f.payload, tags }))).toBe('chain');
   });
 });
 

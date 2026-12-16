@@ -508,6 +508,28 @@ describe('闸后装配:同一份已验证字节(前置 a)', () => {
     const snap = await reader.freeze(s.cfg, 0);
     expect(snap.manifest.files.map((f) => f.path)).toContain(long);
   });
+  it('来源标签的锁内文件键 = 封存读取器输出的块路径与摘要:真通过物的每个文件都能签发块记录(§19.16)', async () => {
+    const { s } = await legit();
+    const pass = await s.run('build');
+    const reader = sealedSourceReaderOf({ fs: s.mem, clock: { now: () => NOW } }, pass, true);
+    const snap = await reader.freeze(s.cfg, 0);
+    const prov = provenanceOf(pass);
+    const rec = (file: string, file_sha256: string) =>
+      prov.recordChunk({
+        chunk_id: 'c',
+        file,
+        file_sha256,
+        format: 'markdown',
+        span: { start: 0, end: 1 },
+        text: 'x',
+      });
+    expect(snap.manifest.files.length).toBe(KW5_WHITELIST_V1.length);
+    for (const f of snap.manifest.files)
+      expect(rec(f.path, f.frozen_sha256), f.path).not.toBeNull();
+    const first = snap.manifest.files[0] as (typeof snap.manifest.files)[number];
+    expect(rec(first.path.split('/').slice(1).join('/'), first.frozen_sha256)).toBeNull();
+    expect(rec(first.path, sha256Hex('other'))).toBeNull();
+  });
   it('冻结结果与锁不精确相等 -> snapshot_mismatch(通过 G7 的白名单文件被 reader 拒收时不得静默少文件)', async () => {
     const { s } = await legit();
     // 自定义词只命中 reader 的逻辑路径(`repo-docs/...`),不命中 G7 看到的相对路径与内容 -> 闸通过,reader 拒收

@@ -487,6 +487,8 @@ describe('同一份载荷贯穿扫描 / 授权 / 发送(M-S53B-PAYLOAD-SINGLE)',
       p.gate.capture({ send: 'verify', chunk: v.chunk, candidate: v.cand, request } as never);
     const ok = judgeReqOf();
     expect(mk(ok)).not.toBeNull();
+    const own = (k: string, value: unknown, base: object): object =>
+      Object.defineProperty({ ...base }, k, { value, enumerable: true });
     const getter = { ...ok };
     Object.defineProperty(getter, 'quote', {
       enumerable: true,
@@ -501,6 +503,9 @@ describe('同一份载荷贯穿扫描 / 授权 / 发送(M-S53B-PAYLOAD-SINGLE)',
       { ...ok, fields: { value: { unexpected: 'text' } } },
       { ...ok, fields: { ...ok.fields, unknown_field: 'x' } },
       { ...ok, fields: { ...ok.fields, value: 7 } },
+      // 自有数据键 `__proto__`:不得在复制时被静默吞掉
+      own('__proto__', 'x', ok),
+      { ...ok, fields: own('__proto__', 'x', ok.fields) },
       { ...ok, quote: 5 },
       getter,
       null,

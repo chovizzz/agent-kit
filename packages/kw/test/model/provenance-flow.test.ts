@@ -158,6 +158,34 @@ describe('判定:带来源发送;链断 / 重启后零请求', () => {
     expect(e.sent[1]).toEqual({ system: JUDGE_SYSTEM, user: judgeUser(req) });
     expect(j.denied).toEqual([]);
   });
+  it('畸形判定请求(getter / 异常代理 / 多余键)从 judge() 入口进来:不执行、不抛,零请求,记 provenance 拒绝', async () => {
+    const p = newProvenance();
+    const { e, pipeline } = await extractFirst(p);
+    const j = createModelSupportJudge({
+      pipeline,
+      buildId: 'b',
+      categories: ['docs'],
+      maxOutputTokens: 512,
+      provenance: p,
+    });
+    const before = e.sent.length;
+    let ran = 0;
+    const getter = Object.defineProperty({ ...judgeReqOf() }, 'quote', {
+      enumerable: true,
+      get: () => (ran++, QUOTE),
+    });
+    const boom = new Proxy(judgeReqOf(), {
+      ownKeys() {
+        throw new Error('trap');
+      },
+    });
+    const bad = [getter, boom, { ...judgeReqOf(), extra: 1 }];
+    for (const b of bad)
+      expect(await j.judge(b as never)).toEqual({ kind: 'failed', cause: 'protocol_error' });
+    expect(ran).toBe(0);
+    expect(j.denied).toEqual(['provenance', 'provenance', 'provenance']);
+    expect(e.sent.length).toBe(before);
+  });
   it('链断(引文从未被抽取阶段签发)-> 零请求,记 provenance 拒绝供构建否决', async () => {
     const p = newProvenance();
     const { e, pipeline } = await extractFirst(p);

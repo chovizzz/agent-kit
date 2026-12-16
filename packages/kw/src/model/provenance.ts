@@ -63,8 +63,11 @@ export type Provenance = {
    */
   hasCandidates(c: ChunkFacts, cands: readonly Candidate[]): boolean;
   extractSend(chunk: SourceRecord): SendSpec;
-  /** 判定请求的发送规格;块或候选没有本实例签发的记录 -> null。 */
-  verifySend(req: JudgeRequest): SendSpec | null;
+  /**
+   * 判定请求的发送规格;形状不符(不执行 getter、异常代理不抛)/ 块或候选没有本实例签发的记录 -> null。
+   * 返回的 `request` 是先校验、再深冻结的唯一副本:查记录、派生 `call_id` 与装配都只读它,不再读调用方原对象。
+   */
+  verifySend(req: JudgeRequest): Extract<SendSpec, { send: 'verify' }> | null;
 };
 
 const sha = (s: string): string => sha256Hex(s);
@@ -180,7 +183,8 @@ const JUDGE_FIELDS = [
 ];
 const dataProps = (o: unknown): Record<string, unknown> | null => {
   if (typeof o !== 'object' || o === null || Array.isArray(o)) return null;
-  const out: Record<string, unknown> = {};
+  // 无原型:普通 `{}` 上给 `__proto__` 赋值不会留下自有键,非法键会在后面的精确键集检查之前被吞掉
+  const out = Object.create(null) as Record<string, unknown>;
   for (const k of Reflect.ownKeys(o)) {
     const d = Object.getOwnPropertyDescriptor(o, k);
     if (typeof k !== 'string' || d === undefined || !('value' in d) || !d.enumerable) return null;
@@ -619,9 +623,16 @@ export function createProvenance(init: ProvenanceInit): Provenance {
     },
     extractSend: (chunk) => Object.freeze({ send: 'extract', chunk }),
     verifySend(req) {
-      const f = findCandidate(req.chunk_text, req.quote);
+      let request: JudgeRequest | null;
+      try {
+        request = judgeRequestOf(req);
+      } catch {
+        return null;
+      }
+      if (request === null) return null;
+      const f = findCandidate(request.chunk_text, request.quote);
       if (f === null) return null;
-      return Object.freeze({ send: 'verify', chunk: f.chunk, candidate: f.cand, request: req });
+      return Object.freeze({ send: 'verify', chunk: f.chunk, candidate: f.cand, request });
     },
   };
 }

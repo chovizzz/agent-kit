@@ -90,11 +90,11 @@ export function createModelSupportJudge(d: ModelJudgeDeps): SupportJudge & { den
   return {
     denied,
     async judge(req: JudgeRequest): Promise<JudgeResult> {
-      const user = judgeUser(req);
-      const callId = `v-${sha256Hex(user).slice(0, 24)}`;
+      const callIdOf = (user: string): string => `v-${sha256Hex(user).slice(0, 24)}`;
       let request: UnauthorizedModelRequest | TaggedModelRequest;
       if (d.provenance !== undefined) {
-        // 链断(块 / 候选无本实例签发的记录)= 不构造请求:零请求,记 provenance 拒绝供构建否决
+        // 形状不符 / 链断(块 / 候选无本实例签发的记录)= 不构造请求:零请求,记 provenance 拒绝供构建否决;
+        // 先校验再取值:`call_id` 从 send 里已校验的冻结副本派生,与实际发送的正文同源
         const send = d.provenance.verifySend(req);
         if (send === null) {
           denied.push('provenance');
@@ -103,16 +103,17 @@ export function createModelSupportJudge(d: ModelJudgeDeps): SupportJudge & { den
         request = {
           purpose: 'verify',
           max_output_tokens: d.maxOutputTokens,
-          call_id: callId,
+          call_id: callIdOf(judgeUser(send.request)),
           send,
         };
       } else {
+        const user = judgeUser(req);
         request = {
           purpose: 'verify',
           system: JUDGE_SYSTEM,
           user,
           max_output_tokens: d.maxOutputTokens,
-          call_id: callId,
+          call_id: callIdOf(user),
         };
       }
       const r = await d.pipeline.call(request, { buildId: d.buildId, categories: d.categories });
