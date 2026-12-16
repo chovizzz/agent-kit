@@ -905,6 +905,25 @@ describe('M13-8 不可绕:入口函数引用与调用点(调用图断言)', () =
       ENTRY_FNS,
     ).escapes;
     expect(dflt).toContain('src/rx-c.ts#re-export-chain:rx-b');
+    // 默认导出链(转手用 `export default <导入名>`):带出名 default 只能从这条导出赋值得到
+    const dfltAssign = entryUses(
+      files({
+        'src/rx-b.ts': "import { runHint } from './hint.js';\nexport default runHint;\n",
+        'src/rx-c.ts': "import go from './rx-b.js';\ngo();\n",
+      }),
+      ENTRY_FNS,
+    ).escapes;
+    expect(dfltAssign).toContain('src/rx-c.ts#re-export-chain:rx-b');
+    // 默认导入链:转手模块先默认导入(改名)再命名导出,来源名 default 只能从默认导入子句得到
+    const dfltImport = entryUses(
+      files({
+        'src/rx-a.ts': 'export default function runHint() {}\n',
+        'src/rx-b.ts': "import go from './rx-a.js';\nexport { go };\n",
+        'src/rx-c.ts': "import { go } from './rx-b.js';\ngo();\n",
+      }),
+      ENTRY_FNS,
+    ).escapes;
+    expect(dfltImport).toContain('src/rx-c.ts#re-export-chain:rx-b');
     // 对照:无关模块的计算键解构不凭空生成传播链,下游正常导入同名成员不误报
     const unrelatedKey = entryUses(
       files({
