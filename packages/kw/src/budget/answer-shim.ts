@@ -9,7 +9,7 @@ import type { AnswerArm } from './answer-row.js';
  * `initiated`;每次**真走到预留**的尝试(含每次重试)记一笔 `reserved`(键 = 调用 id + 尝试序号)。首笔就在来源校验 / 出站扫描 / 预算前被拒的调用
  * 只有 `initiated`、没有 `reserved`(合法,且账本里没有行)。
  * `observation()` 的 `initiated` 按**尝试**计(与 `proveSameModel` 的「预留笔数 <= 发起笔数」同口径):发起过的调用若重试,第 2 次起的每笔预留
- * 各补一次发起;**没有发起记录**的调用却有预留时不补,于是预留多于发起,证明按 `coverage` 失败。
+ * 各补一次发起;**没有发起记录**的调用却有预留时不补(总数仍可能被别的调用抵消,所以孤立预留由 `reconcileObservations` 逐键拒)。
  * `observation()` 喂给 `proveSameModel`;`reservedKeys()` 供逐项对账(缺行 / 多行 / 重复 / 跨 run 行各自失败)。
  */
 export type CallObserver = {
@@ -54,6 +54,7 @@ export function reconcileObservations(
   runId: string,
   obs: CallObserver,
 ): void {
+  const reserved = obs.reservedKeys();
   const key = (arm: string, c: string, a: number): string => JSON.stringify([arm, c, a]);
   const mine = rows.filter((r) => r.run_id === runId);
   const have = new Map<string, number>();
@@ -63,7 +64,7 @@ export function reconcileObservations(
       (have.get(key(r.arm, r.call_id, r.attempt)) ?? 0) + 1,
     );
   const want = new Map<string, number>();
-  for (const k of obs.reservedKeys())
+  for (const k of reserved)
     want.set(
       key(k.arm, k.call_id, k.attempt),
       (want.get(key(k.arm, k.call_id, k.attempt)) ?? 0) + 1,
@@ -74,7 +75,7 @@ export function reconcileObservations(
   // 每笔预留都须对应一次发起过的调用(逐键,不比总数:别的调用「发起后、预留前被拒」的余额不能抵掉一笔孤立预留)
   // MUTATION-ANCHOR: M-S53B3B-RECONCILE-INITIATED(去掉 -> 从未发起的调用的预留被计数相抵而放过)
   const started = new Set(obs.initiatedCalls().map((c) => JSON.stringify([c.arm, c.call_id])));
-  if (obs.reservedKeys().some((k) => !started.has(JSON.stringify([k.arm, k.call_id])))) ok = false;
+  if (reserved.some((k) => !started.has(JSON.stringify([k.arm, k.call_id])))) ok = false;
   if (!ok) throw new KwError('E_EVAL_ARMS', { reason: 'model', part: 'coverage' });
 }
 

@@ -413,13 +413,19 @@ export async function cmdEvalFake(
   await writeNewFile(host.fs, tmp, utf8(canonicalJson(report) + '\n'));
   // 原子「不替换」提交:开头的存在检查只为早拒,运行期间才出现的目标(另一次并发运行)也不能被覆盖
   // MUTATION-ANCHOR: M-S53B3B-OUT-COMMIT-EXCL(改回 rename -> 后完成的运行静默替换先完成的报告)
+  // 提交与清理分开:清理失败既不盖掉提交的错误,也不把已经发布的报告说成失败(只在输出里如实标出残留)
+  const cleanup = (): Promise<boolean> =>
+    host.fs.unlink(tmp).then(
+      () => true,
+      () => false,
+    );
   try {
     await host.fs.link(tmp, a.out);
   } catch (e) {
+    await cleanup();
     throw e instanceof FsExistsError ? refuse('eval_out_exists') : e;
-  } finally {
-    await host.fs.unlink(tmp);
   }
+  const cleaned = await cleanup();
   emit({
     report_file: a.out,
     run_id: runId,
@@ -428,6 +434,7 @@ export async function cmdEvalFake(
     identity_source: 'fake',
     run_charged: usage.run_charged,
     model_failures: failures.length,
+    ...(cleaned ? {} : { tmp_cleanup: 'failed' }),
   });
   return passed ? 0 : 5;
 }

@@ -187,8 +187,8 @@ describe('装配与校验', () => {
     ]);
     expect(slotText('res_0')).toContain('Tuesday');
     expect(Object.values(ANSWER_ERRORS)).toContain(slotText('res_1'));
-    for (const n of ['out_0', 'out_1']) expect(slotText(n), n).toMatch(/^".*"$/s);
-    expect(slotText('out_0')).not.toBe(slotText('out_1'));
+    expect(slotText('out_0')).toBe(JSON.stringify('{"action":"tool","tool":"read"}'));
+    expect(slotText('out_1')).toBe(JSON.stringify('{"action":"tool","tool":"grep"}'));
     expect(p.gate.verify(payload)).toEqual({ ok: true });
   });
   it('摘录的路径熵豁免只覆盖 `file: <路径>` 头行,不覆盖正文', () => {
@@ -338,6 +338,18 @@ describe('入口只读一次', () => {
         return { output: o, result: w };
       },
     });
+    for (const kind of ['answer', 'extract', 'verify']) {
+      const viaKind = {
+        arm: 'wiki',
+        question: q,
+        turns: [],
+        get send() {
+          hits++;
+          return kind;
+        },
+      };
+      expect(p.gate.capture(viaKind as never), kind).toBeNull();
+    }
     const viaIndex = { send: 'answer', arm: 'wiki', question: q, turns: badTurns };
     expect(p.gate.capture(viaIndex as never)).toBeNull();
     expect(hits).toBe(0);

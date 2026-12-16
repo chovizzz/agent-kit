@@ -971,21 +971,26 @@ export function createProvenance(init: ProvenanceInit): Provenance {
   const capture: ProvenanceGate['capture'] = (send) => {
     try {
       if (typeof send !== 'object' || send === null) return null;
-      // 答题规格先按自有**数据**属性判别(不执行 getter),再取一次性快照;之后不再读原对象
-      if (Object.getOwnPropertyDescriptor(send, 'send')?.value === 'answer')
-        return captureAnswer(send);
-      if (send.send === 'extract') {
-        if (!sameKeys(send, ['send', 'chunk'])) return null;
-        return Object.freeze({ send: 'extract', chunk: send.chunk });
+      // 判别字段只按自有**数据**属性取一次:访问器 / 缺失 / 继承来的一律拒,之后不再读 `send.send`(不执行 getter)
+      // MUTATION-ANCHOR: M-S53B3B-CAPTURE-DISCRIMINANT(改回普通读取 -> 来源校验执行调用方的 getter)
+      const d = Object.getOwnPropertyDescriptor(send, 'send');
+      if (d === undefined || !('value' in d)) return null;
+      const which: unknown = d.value;
+      if (which === 'answer') return captureAnswer(send);
+      if (which === 'extract') {
+        const x = send as Extract<SendSpec, { send: 'extract' }>;
+        if (!sameKeys(x, ['send', 'chunk'])) return null;
+        return Object.freeze({ send: 'extract', chunk: x.chunk });
       }
-      if (send.send === 'verify') {
-        if (!sameKeys(send, ['send', 'chunk', 'candidate', 'request'])) return null;
-        const request = judgeRequestOf(send.request);
+      if (which === 'verify') {
+        const x = send as Extract<SendSpec, { send: 'verify' }>;
+        if (!sameKeys(x, ['send', 'chunk', 'candidate', 'request'])) return null;
+        const request = judgeRequestOf(x.request);
         if (request === null) return null;
         return Object.freeze({
           send: 'verify',
-          chunk: send.chunk,
-          candidate: send.candidate,
+          chunk: x.chunk,
+          candidate: x.candidate,
           request,
         });
       }

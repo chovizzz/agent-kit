@@ -181,6 +181,11 @@ describe('观测器与逐项对账', () => {
       detail = (e as { detail?: unknown }).detail;
     }
     expect(detail).toEqual({ reason: 'model', part: 'coverage' });
+    // 同一调用 id 由另一臂发起也不算
+    const x = createCallObserver();
+    x.initiated('control', 'c');
+    x.reserved('wiki', 'c', 1);
+    expect(() => reconcileObservations([rowOf('wiki', 'c')], 'run-1', x)).toThrow('E_EVAL_ARMS');
   });
   it('观测里同一键记两次 重复预留而账本只有一行 -> 失败', () => {
     const o = createCallObserver();

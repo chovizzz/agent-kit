@@ -3,7 +3,8 @@ import { runCli } from '../../src/cli/main.js';
 import { cmdEvalFake, evalArgsOf } from '../../src/cli/eval-run.js';
 import type { EvalArgs } from '../../src/cli/eval-run.js';
 import { identSha256 } from '../../src/budget/answer-row.js';
-import { sha256Hex } from '../../src/util/hash.js';
+import { parseFakeScript } from '../../src/adapters/fake.js';
+import { canonicalJson, sha256Hex } from '../../src/util/hash.js';
 import { finalRefuse } from '../helpers/answer-pipe-env.js';
 import { cliEnv, CONFIG, FIXTURE_ROOT, HOME } from '../helpers/cli-env.js';
 import type { CliEnv } from '../helpers/cli-env.js';
@@ -314,17 +315,53 @@ describe('夹具 加 fake 的端到端', () => {
     expect(e.mem.readText(OUT)).toBe('other run');
     expect(e.mem.list(`${HOME}/.kw`).filter((n) => n.includes('.tmp-'))).toEqual([]);
   });
+  it('清理临时文件失败:目标已存在仍报 eval_out_exists;已发布的报告仍按判定退出并标出残留', async () => {
+    for (const race of [true, false]) {
+      const e = await prepared();
+      const out: string[] = [];
+      const err: string[] = [];
+      const fs = new Proxy(e.host.fs, {
+        get(t, k, r) {
+          const v = Reflect.get(t, k, r) as unknown;
+          if (typeof v !== 'function') return v;
+          return (...a: unknown[]) => {
+            const tmp = String(a[0]).startsWith(`${OUT}.tmp-`);
+            if (tmp && k === 'unlink') return Promise.reject(new Error('injected'));
+            if (tmp && k === 'open' && race) e.mem.writeFile(OUT, new TextEncoder().encode('x'));
+            return (v as (...x: unknown[]) => unknown).apply(t, a);
+          };
+        },
+      });
+      const code = await runCli(argv(), {
+        ...e.host,
+        fs,
+        stdout: (t: string) => void out.push(t),
+        stderr: (t: string) => void err.push(t),
+      });
+      expect(code, `race=${race}`).toBe(race ? 3 : 5);
+      if (race) expect(err.join('')).toContain('eval_out_exists');
+      else {
+        expect(err.join('')).toBe('');
+        expect(out.join('')).toContain('"tmp_cleanup":"failed"');
+        expect(e.mem.exists(OUT)).toBe(true);
+      }
+    }
+  });
   it('报告记下实际回放脚本的摘要:只换应答脚本 锁不变,摘要随之变', async () => {
-    const digest = async (code: string): Promise<unknown> => {
+    const digest = async (code: string): Promise<{ lock: unknown; script: unknown }> => {
       const e = await prepared({ answerSteps: [{ protocol_error: { code } }] });
       expect((await e.run(argv())).code).toBe(5);
       const rep = JSON.parse(e.mem.readText(OUT)) as Record<string, unknown>;
-      expect(rep['lock_sha256']).toMatch(/^[0-9a-f]{64}$/);
-      return rep['replay_script_sha256'];
+      const used = parseFakeScript(
+        JSON.parse(e.mem.readText(`${FIXTURE_ROOT}/fake-script.json`)) as unknown,
+      );
+      expect(rep['replay_script_sha256']).toBe(sha256Hex(canonicalJson(used)));
+      return { lock: rep['lock_sha256'], script: rep['replay_script_sha256'] };
     };
     const [a, b] = [await digest('http_400'), await digest('http_403')];
-    expect(a).toMatch(/^[0-9a-f]{64}$/);
-    expect(b).not.toBe(a);
+    expect(a.lock).toMatch(/^[0-9a-f]{64}$/);
+    expect(b.lock).toBe(a.lock);
+    expect(b.script).not.toBe(a.script);
   });
   it('答题账本文件名由项目与模型身份决定 与题集锁无关:重新冻结不会换出空账', async () => {
     const e = await prepared();
