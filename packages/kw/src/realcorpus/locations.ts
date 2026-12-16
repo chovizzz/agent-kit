@@ -153,11 +153,7 @@ async function recheckAndRead(
     return 'violation';
   }
   // MUTATION-ANCHOR: M-RC-CONTROL-RECHECK-AFTER-OPEN(去掉打开后复核 -> 检查与打开之间被换成根内对象仍被读取)
-  if (
-    insideRoot(root, path, real, real2) ||
-    real2 !== real ||
-    identityOf(fst) !== identityOf(st2)
-  )
+  if (insideRoot(root, path, real, real2) || real2 !== real || identityOf(fst) !== identityOf(st2))
     return 'violation';
   if (fst.kind !== 'file' || fst.size > maxBytes) return { ok: false, why: 'unreadable' };
   const parts: Uint8Array[] = [];
