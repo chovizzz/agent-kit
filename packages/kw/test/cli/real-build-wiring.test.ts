@@ -151,6 +151,59 @@ describe('CLI 闸接线:合法的真配置恰停在预算闸,零 key、零工厂
     expect(o).toMatchObject({ code: 'E_CONFIG', detail: { reason: 'aliases_key' } });
     expect(reads).not.toContain(KEY_VAR);
   });
+  it('endpoint_env 指向别的密钥变量 / pin 名 / 非端点形名 -> 读任何变量之前就拒,密钥变量与 pin 属性读取次数为 0', async () => {
+    for (const bad of [
+      'OTHER_SECRET_TOKEN',
+      'KW_REAL_PIN_LOCK',
+      'KW_TEST_PLAIN',
+      'KW_TEST_URL_KEY',
+    ]) {
+      const { s, host, reads } = await legit();
+      Object.assign(s.cfg.model, { endpoint_env: bad });
+      Object.assign(host.env, { [bad]: 'https://x.invalid' });
+      const o = await outcome(assembleRealBuild(host, s.cfg, CONFIG_PATH, () => 0));
+      expect(o).toMatchObject({ code: 'E_CONFIG', detail: { reason: 'aliases_key' } });
+      expect(reads).toEqual([]);
+    }
+    const { s, host, reads } = await legit();
+    Object.assign(s.cfg.model, { api_key_env: 'KW_REAL_PIN_LOCK' });
+    const o = await outcome(assembleRealBuild(host, s.cfg, CONFIG_PATH, () => 0));
+    expect(o).toMatchObject({ code: 'E_CONFIG', detail: { reason: 'aliases_key' } });
+    expect(reads).toEqual([]);
+  });
+  it('过闸后 env 改投另一个同样有审批的端点 -> 装配拒(endpoint_changed);发送目的地也被钉死(空端点)', async () => {
+    const { s } = await legit();
+    const pass = await s.run('build');
+    const other = 'https://other.invalid/v1';
+    const base = s.cfg.egress.approvals[0] as ValidatedConfig['egress']['approvals'][number];
+    s.cfg.egress.approvals.push({ ...base, id: 'ap-other', endpoint: other });
+    const e = cliEnv();
+    const factories: string[] = [];
+    Object.assign(e.host, {
+      env: { KW_TEST_ENDPOINT: other, [KEY_VAR]: synthKey },
+      httpTransportFactory: () => (factories.push('t'), {}),
+      httpAdapterFactories: { gateway: () => (factories.push('a'), {}) },
+    });
+    expect(() => approveForRealBuild(s.cfg, e.host, pass)).toThrow(/endpoint_changed/);
+    expect(factories).toEqual([]);
+    // 装配时端点一致,发送前被改投
+    const env2: Record<string, string> = { KW_TEST_ENDPOINT: ENDPOINT, [KEY_VAR]: synthKey };
+    Object.assign(e.host, {
+      env: env2,
+      httpAdapterFactories: {
+        gateway: () => ({
+          id: 'x',
+          bound: 'enforced',
+          inputUpperBound: () => 0,
+          call: async () => ({}),
+        }),
+      },
+    });
+    const a = approveForRealBuild(s.cfg, e.host, pass);
+    expect(a.resolveDestination().endpoint).toBe(a.dest.endpoint);
+    env2['KW_TEST_ENDPOINT'] = other;
+    expect(a.resolveDestination().endpoint).toBe('');
+  });
   it('生产端口与凭据检查就是恒拒实现;凭据检查恒假(即便额度端口放行也过不了)且不接触环境', async () => {
     expect(productionRealBudgetPort).toBe(denyAllBudgetPort);
     expect(productionAdapterReady.length).toBe(0);
@@ -172,7 +225,8 @@ describe('CLI 闸接线:合法的真配置恰停在预算闸,零 key、零工厂
   });
   it('real-gate.ts 不引用任何密钥变量名 / process.env(凭据路径不读环境)', () => {
     const text = readFileSync(join(PKG_ROOT, 'src', 'cli', 'real-gate.ts'), 'utf8');
-    expect(/api_key_env|process\.env|\.secret\b/.test(text)).toBe(false);
+    // 只禁「按名取值」:字段名出现在名字核对里是允许的(核名不读值,实际读取以 env 代理记录为准)
+    expect(/process\.env|\.secret\b|\benv\[|host\.env\./.test(text)).toBe(false);
   });
   it('TOOL_VERSION 与 package.json 版本相等(质量登记键的比较对象不漂移)', () => {
     const pkg = JSON.parse(readFileSync(join(PKG_ROOT, 'package.json'), 'utf8')) as {

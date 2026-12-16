@@ -61,14 +61,17 @@ describe('正例', () => {
     expect(Object.keys(pass).sort()).toEqual(
       [
         'acceptance_sha256',
+        'approvals',
         'budget',
         'corpus',
+        'endpoint',
         'endpoint_facts',
         'grant',
         'grant_sha256',
         'kind',
         'public_exception_authorized',
         'purposes',
+        'scan',
       ].sort(),
     );
     expect([...pass.corpus.files.keys()].sort()).toEqual([...KW5_WHITELIST_V1]);
