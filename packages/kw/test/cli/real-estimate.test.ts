@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { assertEstimateEnvKeys, estimateRealCorpus } from '../../src/cli/real-estimate.js';
 import type { EstimateEnv } from '../../src/cli/real-estimate.js';
 import { readOnlyFsOf } from '../../src/fs/read-only.js';
+import { CANDIDATES_PER_CHUNK_MAX } from '../../src/model/extract.js';
 import { KwError } from '../../src/ports/errors.js';
 import { FsNotFoundError } from '../../src/ports/fs.js';
 import { OUT, TOOL_REPO } from '../corpus/env.js';
@@ -588,16 +589,21 @@ describe('路径形态矩阵:data_dir/ledger/usage.jsonl 与每一级父目录',
     },
   );
   it('直接调用时受控记录路径是相对路径(形如 ledger/usage.jsonl)-> 仍拒 ledger_path,不被整理成根下的绝对路径;账本零 open(M-S53B-EST-DOT-ABS-ONLY)', async () => {
-    const w = await estimateWorld();
-    const cfg = await w.loadCfg();
-    w.mem.writeFile(LEDGER_FILE, heavy(1000));
-    (cfg.egress.real_corpus as unknown as Record<string, { path: string }>)['owner_grant'] = {
-      path: 'ledger/usage.jsonl',
-    };
-    expect(await outcomeOf(estimateRealCorpus(directEnv(w), cfg, CONFIG_PATH))).toBe(
-      'E_LEDGER_CORRUPT:ledger_path',
-    );
-    expect(w.fsLog.filter((x) => x.op === 'open' && x.path === LEDGER_FILE)).toEqual([]);
+    for (const rel of ['ledger/usage.jsonl', 'usage.jsonl', '../ledger/usage.jsonl']) {
+      const w = await estimateWorld();
+      const cfg = await w.loadCfg();
+      w.mem.writeFile(LEDGER_FILE, heavy(1000));
+      (cfg.egress.real_corpus as unknown as Record<string, { path: string }>)['owner_grant'] = {
+        path: rel,
+      };
+      expect(await outcomeOf(estimateRealCorpus(directEnv(w), cfg, CONFIG_PATH)), rel).toBe(
+        'E_LEDGER_CORRUPT:ledger_path',
+      );
+      expect(
+        w.fsLog.filter((x) => x.op === 'open' && x.path === LEDGER_FILE),
+        rel,
+      ).toEqual([]);
+    }
   });
 });
 
@@ -705,11 +711,16 @@ describe('核心入口的配置形态(直接调用;校验层之后的手工构�
       (mcfg.model.models as unknown as Record<string, string>)[role] = longName;
       const mr = await estimateRealCorpus(directEnv(m), mcfg, CONFIG_PATH);
       expect(mr.fields['chunks'], role).toBe(b.fields['chunks']);
-      for (const k of ['extract_tokens', 'verify_tokens']) {
-        const diff = (mr.fields[k] as number) - (b.fields[k] as number);
-        expect(diff, `${role}/${k}`).toBeGreaterThan(0);
-        expect(diff % n, `${role}/${k}`).toBe(0);
-      }
+      // 独立推导的调用数:每个分块一次抽取调用、每块 CANDIDATES_PER_CHUNK_MAX 次核验调用;每次调用的上界恰多 n
+      const chunks = b.fields['chunks'] as number;
+      expect(
+        (mr.fields['extract_tokens'] as number) - (b.fields['extract_tokens'] as number),
+        role,
+      ).toBe(n * chunks);
+      expect(
+        (mr.fields['verify_tokens'] as number) - (b.fields['verify_tokens'] as number),
+        role,
+      ).toBe(n * chunks * CANDIDATES_PER_CHUNK_MAX);
     }
   });
 

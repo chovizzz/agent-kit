@@ -101,6 +101,8 @@ async function assertNotControlRecord(
     // 路径带 `/./`,不先去掉就被当作「路径不可解析」误报成 ledger_path。只去 `.` 与空段;`..` 原样保留,仍被 `PathGuard` 拒(fail-closed)
     // MUTATION-ANCHOR: M-S53B-EST-DOT-SEGMENTS(改回 raw -> 合法的 `./` 相对配置路径被误拒为 ledger_path)
     const p = dropDotSegments(raw);
+    // 受控记录路径必须是绝对路径:相对路径(含单段文件名)不得靠「父目录取根」之类的隐含解析通过角色碰撞检查
+    if (!p.startsWith('/')) throw corrupt('ledger_path');
     const cut = p.lastIndexOf('/');
     let dir: string;
     try {
