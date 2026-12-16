@@ -9,6 +9,7 @@ import type {
   PipelineResult,
   UnauthorizedModelRequest,
 } from '../../src/ports/model.js';
+import type { ProvenanceGate, TaggedModelRequest } from '../../src/ports/provenance.js';
 import type { Scanner } from '../../src/scan/scanner.js';
 import { makeBudgetEnv } from './budget-env.js';
 import type { BudgetEnv } from './budget-env.js';
@@ -52,6 +53,8 @@ export type ModelEnv = BudgetEnv & {
       paths?: string[];
     },
   ): Promise<PipelineResult>;
+  /** 带来源的请求(§19.16):没有 system / user / paths;原样交给管线。 */
+  callTagged(req: TaggedModelRequest | Record<string, unknown>): Promise<PipelineResult>;
   /** 适配器实际收到的正文(按调用顺序)。 */
   sent: Array<{ system: string; user: string }>;
   /** 适配器收到的请求里是否带着扫描专用的 `paths`(必须恒为 false)。 */
@@ -79,6 +82,8 @@ export function makeModelEnv(
     outboundNoEntropy?: Scanner;
     /** 预算预留被调用时触发(拿到管线收到的入参对象,可在此改写它,模拟预留等待期间的并发改写)。 */
     onReserve?: (live: UnauthorizedModelRequest) => void;
+    /** 来源标签闸(§19.16):给了 = 真路径强制来源标签;不给 = 既有行为。 */
+    provenance?: ProvenanceGate;
   },
 ): ModelEnv {
   const env = makeBudgetEnv(o);
@@ -128,6 +133,7 @@ export function makeModelEnv(
     ...(o.outbound !== undefined ? { outbound: o.outbound } : {}),
     ...(o.outboundPath !== undefined ? { outboundPath: o.outboundPath } : {}),
     ...(o.outboundNoEntropy !== undefined ? { outboundNoEntropy: o.outboundNoEntropy } : {}),
+    ...(o.provenance !== undefined ? { provenance: o.provenance } : {}),
   });
   let n = 0;
   return {
@@ -138,6 +144,10 @@ export function makeModelEnv(
     pathsSeen,
     reserves,
     approvalChecks,
+    callTagged(req) {
+      live = req as unknown as UnauthorizedModelRequest; // onReserve 可改写它,模拟预留等待期间的并发改写
+      return pipeline.call(req as TaggedModelRequest, { buildId: 'b-1', categories: ['docs'] });
+    },
     call(user, c = {}) {
       live = {
         purpose: c.purpose ?? 'extract',
