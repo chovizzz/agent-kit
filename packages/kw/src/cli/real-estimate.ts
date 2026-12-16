@@ -65,11 +65,14 @@ const LEDGER_REL = 'ledger/usage.jsonl';
 const LEDGER_MAX = 256 * 1024 * 1024;
 const corrupt = (reason: string): KwError => new KwError('E_LEDGER_CORRUPT', { reason });
 
-const dropDotSegments = (p: string): string =>
-  `/${p
+const dropDotSegments = (p: string): string => {
+  // 相对路径原样返回(交给 PathGuard 拒:fail-closed);只整理绝对路径
+  if (!p.startsWith('/')) return p;
+  return `/${p
     .split('/')
     .filter((c) => c !== '' && c !== '.')
     .join('/')}`;
+};
 
 /**
  * 受控记录(授权 / 验收 / 预算 / 质量报告)的路径不得与账本叶子相同(字面或经父目录别名解析后相同):

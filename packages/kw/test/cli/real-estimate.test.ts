@@ -587,6 +587,18 @@ describe('路径形态矩阵:data_dir/ledger/usage.jsonl 与每一级父目录',
       expect(w.fsLog.filter(isWriteOp)).toEqual([]);
     },
   );
+  it('直接调用时受控记录路径是相对路径(形如 ledger/usage.jsonl)-> 仍拒 ledger_path,不被整理成根下的绝对路径;账本零 open(M-S53B-EST-DOT-ABS-ONLY)', async () => {
+    const w = await estimateWorld();
+    const cfg = await w.loadCfg();
+    w.mem.writeFile(LEDGER_FILE, heavy(1000));
+    (cfg.egress.real_corpus as unknown as Record<string, { path: string }>)['owner_grant'] = {
+      path: 'ledger/usage.jsonl',
+    };
+    expect(await outcomeOf(estimateRealCorpus(directEnv(w), cfg, CONFIG_PATH))).toBe(
+      'E_LEDGER_CORRUPT:ledger_path',
+    );
+    expect(w.fsLog.filter((x) => x.op === 'open' && x.path === LEDGER_FILE)).toEqual([]);
+  });
 });
 
 describe('入口能力:EstimateEnv 精确键集、只读 fs', () => {
@@ -684,15 +696,21 @@ describe('核心入口的配置形态(直接调用;校验层之后的手工构�
     const l = await estimateRealCorpus(directEnv(longer), await longer.loadCfg(), CONFIG_PATH);
     expect(l.fields['estimate'] as number).toBeGreaterThanOrEqual(bt + 2000);
     // 最长模型名多 n 字节:每次调用的上界恰多 n(信封只取最长名),总额差是 n 的正整数倍
-    const m = await estimateWorld();
-    const mcfg = await m.loadCfg();
-    const longName = 'm-extract-a-much-longer-model-name';
-    (mcfg.model.models as unknown as Record<string, string>)['extract'] = longName;
-    const mr = await estimateRealCorpus(directEnv(m), mcfg, CONFIG_PATH);
-    const diff = (mr.fields['estimate'] as number) - bt;
+    // 三个角色轮流当最长名:extract 与 verify 的分项各自都按最长名增长(不是只有某一角色的调用用到它),分块数不变
+    const longName = 'a-much-longer-model-name';
     const n = longName.length - 'm-e'.length;
-    expect(diff).toBeGreaterThan(0);
-    expect(diff % n).toBe(0);
+    for (const role of ['extract', 'verify', 'curate']) {
+      const m = await estimateWorld();
+      const mcfg = await m.loadCfg();
+      (mcfg.model.models as unknown as Record<string, string>)[role] = longName;
+      const mr = await estimateRealCorpus(directEnv(m), mcfg, CONFIG_PATH);
+      expect(mr.fields['chunks'], role).toBe(b.fields['chunks']);
+      for (const k of ['extract_tokens', 'verify_tokens']) {
+        const diff = (mr.fields[k] as number) - (b.fields[k] as number);
+        expect(diff, `${role}/${k}`).toBeGreaterThan(0);
+        expect(diff % n, `${role}/${k}`).toBe(0);
+      }
+    }
   });
 
   it('缺 model.models -> E_CONFIG{model.models, missing}:没有模型表就没有可信上界,不当作空表(M-S53B-MODELS-MISSING)', async () => {
