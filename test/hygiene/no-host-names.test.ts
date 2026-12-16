@@ -42,8 +42,8 @@ interface Hit {
   digest: string;
 }
 
-/** 逐行扫文本,返回命中摘要集合的词所在行号(不回传词本身) */
-function scanText(
+/** 参照实现(优化前的逐行版,仅供等价性差分用;不要用在全仓扫描上) */
+function scanTextReference(
   text: string,
   digests: ReadonlySet<string>,
   memo = new Map<string, string>(),
@@ -60,6 +60,38 @@ function scanText(
         memo.set(lower, d);
       }
       if (digests.has(d)) hits.push({ line: i + 1, digest: d });
+    }
+  }
+  return hits;
+}
+
+/**
+ * 扫文本,返回命中摘要集合的词所在行号(不回传词本身)。
+ * 性能:整段文本一次 exec 循环(不逐行 split、不为每行建迭代器);memo 以原词(未小写)为键,
+ * 重复词免去 toLowerCase;行号只在命中时按增量数 `\n` 得到。判定语义与 scanTextReference 逐条一致(见差分用例)。
+ */
+function scanText(
+  text: string,
+  digests: ReadonlySet<string>,
+  memo = new Map<string, string>(),
+): Hit[] {
+  const hits: Hit[] = [];
+  const re = new RegExp(WORD.source, 'g');
+  let line = 1;
+  let counted = 0;
+  for (let m = re.exec(text); m !== null; m = re.exec(text)) {
+    const w = m[0];
+    let d = memo.get(w);
+    if (d === undefined) {
+      d = sha256(w.toLowerCase());
+      memo.set(w, d);
+    }
+    if (digests.has(d)) {
+      for (let k = text.indexOf('\n', counted); k !== -1 && k < m.index; k = text.indexOf('\n', counted)) {
+        line++;
+        counted = k + 1;
+      }
+      hits.push({ line, digest: d });
     }
   }
   return hits;
@@ -98,20 +130,51 @@ describe('hygiene:不得出现内部验证机名', () => {
     expect(scanText('x\nfoo ZZ9 bar', probe)).toEqual([{ line: 2, digest: sha256('zz9') }]);
   });
 
+  it('差分:新旧扫描实现在夹具(多行/CRLF/下划线/数字/非 ASCII/空行/尾部无换行)上命中完全一致', () => {
+    const fixtures = [
+      '',
+      '\n\n',
+      'zz9',
+      'x\nfoo ZZ9 bar\nzz9_zz9\r\nZz9-9zz9 zz9\n\nzz9',
+      'é zz9 中文zz9\n\u0000zz9\nzz9\n',
+      'a'.repeat(5000) + ' zz9\n' + 'zz9 '.repeat(50) + '\nlast zz9',
+    ];
+    const probes = [new Set([sha256('zz9')]), new Set([sha256('foo'), sha256('bar'), sha256('zz9')])];
+    for (const t of fixtures) {
+      for (const p of probes) {
+        expect(scanText(t, p)).toEqual(scanTextReference(t, p));
+        // latin1 解码与 utf8 解码对 ASCII 词/换行等价(全仓扫描用 latin1)
+        expect(scanText(Buffer.from(t, 'utf8').toString('latin1'), p)).toEqual(
+          scanTextReference(t, p),
+        );
+      }
+    }
+  });
+
   it('当前所有受版本控制的文本文件里没有命中', async () => {
     const memo = new Map<string, string>();
+    const files = trackedFiles();
     const found: string[] = [];
-    for (const f of trackedFiles()) {
-      let buf: Buffer;
-      try {
-        buf = Buffer.from(await readBytes(f));
-      } catch (e) {
-        if ((e as NodeJS.ErrnoException).code === 'ENOENT') continue; // 工作树里已删除但尚未提交
-        throw e;
-      }
-      if (buf.includes(0)) continue; // 二进制
-      for (const h of scanText(buf.toString('utf8'), BANNED_WORD_SHA256, memo)) {
-        found.push(`${f.slice(REPO_ROOT.length + 1)}:${h.line}`);
+    const BATCH = 64; // 有界并发读:避免逐文件串行等线程池往返
+    for (let i = 0; i < files.length; i += BATCH) {
+      const slice = files.slice(i, i + BATCH);
+      const bufs = await Promise.all(
+        slice.map(async (f) => {
+          try {
+            return Buffer.from(await readBytes(f));
+          } catch (e) {
+            if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null; // 工作树里已删除但尚未提交
+            throw e;
+          }
+        }),
+      );
+      for (let j = 0; j < slice.length; j++) {
+        const buf = bufs[j];
+        if (buf === null || buf === undefined || buf.includes(0)) continue; // 缺失 / 二进制
+        // latin1:ASCII 词与换行与 utf8 解码一致(多字节序列的字节都 >= 0x80),且更快
+        for (const h of scanText(buf.toString('latin1'), BANNED_WORD_SHA256, memo)) {
+          found.push(`${slice[j]!.slice(REPO_ROOT.length + 1)}:${h.line}`);
+        }
       }
     }
     expect(found, `出现内部验证机名(只给位置):\n${found.join('\n')}`).toEqual([]);
