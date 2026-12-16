@@ -258,7 +258,6 @@ describe('CLI 闸接线:合法的真配置恰停在预算闸,零 key、零工厂
     for (const bad of [
       'DATABASE_URL',
       'OTHER_SECRET_TOKEN',
-      'KW_REAL_PIN_LOCK',
       'KW_TEST_PLAIN',
       'KW_TEST_URL_KEY',
       'KW_TEST_URL',
@@ -273,8 +272,8 @@ describe('CLI 闸接线:合法的真配置恰停在预算闸,零 key、零工厂
       expect(o).toMatchObject({ code: 'E_CONFIG', detail: { reason: 'endpoint_env_name' } });
       expect(reads).toEqual([]);
     }
-    // 命名空间内但占用 pin 名 / 与密钥变量同名:aliases_key,同样零读取
-    for (const bad of ['KW_REAL_PIN_X_ENDPOINT']) {
+    // 占用 pin 名(不论是否形如 KW_*_ENDPOINT)/ 与密钥变量同名:先报 aliases_key,同样零读取
+    for (const bad of ['KW_REAL_PIN_X_ENDPOINT', 'KW_REAL_PIN_LOCK']) {
       const { s, host, reads } = await legit();
       Object.assign(s.cfg.model, { endpoint_env: bad });
       const o = await outcome(assembleRealBuild(host, s.cfg, CONFIG_PATH, () => 0));
