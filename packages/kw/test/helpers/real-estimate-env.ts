@@ -7,13 +7,20 @@
 import { vi } from 'vitest';
 import type { CliHost } from '../../src/cli/host.js';
 import { runCli } from '../../src/cli/main.js';
+import { readConfig } from '../../src/cli/status.js';
+import type { ValidatedConfig } from '../../src/config/types.js';
 import { KW5_WHITELIST_V1 } from '../../src/corpus/whitelist.js';
 import type { FsPort } from '../../src/ports/fs.js';
 import { OUT, TOOL_REPO } from '../corpus/env.js';
-import { CATEGORY, CONFIG_PATH, CTL, ENDPOINT, NOW, scenario } from '../real-corpus/env.js';
+import { CONFIG_PATH, CTL, ENDPOINT, NOW, scenario } from '../real-corpus/env.js';
 import type { Scenario } from '../real-corpus/env.js';
 import type { MemFs } from './mem-fs.js';
 
+/**
+ * 真 YAML 走真实校验:配置的 category 只允许 `[a-z][a-z0-9_]*`,语料锁的 category 允许 `[a-z0-9][a-z0-9-]*`,
+ * 两者的交集是纯字母数字;配置与锁必须同值(verified-corpus),所以真配置世界的锁与配置都用这个值。
+ */
+export const CATEGORY = 'publicdocs';
 export const KEY_VAR = 'KW_TEST_API_KEY';
 /** 配置键名运行时拼装:源码里不出现「键名 + 冒号 + 值」的赋值形态(A10 全量脱敏扫描)。 */
 export const KEY_FIELD = ['api', 'key', 'env'].join('_');
@@ -211,6 +218,8 @@ export type World = {
   fetchCalls: () => number;
   /** 跑一条 CLI;缺省 `build --estimate --config <配置> --json`。 */
   run(argv?: string[]): Promise<{ code: number; out: string; err: string }>;
+  /** 经真实 `readConfig` + `validateConfig` 读出的配置(走未录制的内存 fs,不污染 fsLog)。 */
+  loadCfg(): Promise<ValidatedConfig>;
   /** 解析 `--json` 的 stdout(成功时一行规范 JSON)。 */
   fields(): Record<string, unknown>;
 };
@@ -224,7 +233,7 @@ export const PROTECTED_FILES = [
 ] as const;
 
 export async function estimateWorld(o: WorldOpts = {}): Promise<World> {
-  const s = await scenario(o.entries ?? canaryEntries());
+  const s = await scenario(o.entries ?? canaryEntries(), CATEGORY);
   const mem = s.mem;
   mem.writeFile(CONFIG_PATH, realYaml(s, o.yaml));
   if (o.protectedPresent !== true) for (const p of PROTECTED_FILES) mem.removeTree(p);
@@ -287,6 +296,9 @@ export async function estimateWorld(o: WorldOpts = {}): Promise<World> {
       err.length = 0;
       const code = await runCli(argv, host);
       return { code, out: out.join(''), err: err.join('') };
+    },
+    async loadCfg() {
+      return (await readConfig({ ...host, fs: mem }, CONFIG_PATH)).cfg;
     },
     fields() {
       return JSON.parse(out.join('')) as Record<string, unknown>;
