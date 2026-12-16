@@ -1320,43 +1320,45 @@ describe('M13-8 release-tag:真实 git 端口(临时仓库 + 临时 bare 远端)
       expect(ok1.argv.some((a) => a[0] === 'ls-remote')).toBe(true);
     });
 
-    it('merge-base --is-ancestor 退出 128 / signal / error → isAncestorOfMain 抛(不是 false);核心报 TAG_NOT_ON_MAIN 且带底层原因(与「不是祖先」的纯文本区分)', async () => {
-      const isAnc = (a: readonly string[]): boolean =>
-        a.length === 4 && a[0] === 'merge-base' && a[1] === '--is-ancestor';
-      const bads: Partial<ExecResult>[] = [
-        { status: 128, stderr: 'fatal: not a valid commit' },
-        { status: 128 },
-        { status: 2, stderr: 'boom' },
-        { status: 1, signal: 'SIGTERM', stderr: 'killed' },
-        { status: 1, error: 'spawn failed' },
-        { status: 0, signal: 'SIGTERM' },
-        { status: null, signal: null, error: 'spawn failed' },
-      ];
-      for (const bad of bads) {
+    // 每种异常结果单独成例(每例要建临时仓库并跑一遍核心,合在一个用例里会超过单例时限)
+    const isAncArgv = (a: readonly string[]): boolean =>
+      a.length === 4 && a[0] === 'merge-base' && a[1] === '--is-ancestor';
+    const ancestorBads: Partial<ExecResult>[] = [
+      { status: 128, stderr: 'fatal: not a valid commit' },
+      { status: 128 },
+      { status: 2, stderr: 'boom' },
+      { status: 1, signal: 'SIGTERM', stderr: 'killed' },
+      { status: 1, error: 'spawn failed' },
+      { status: 0, signal: 'SIGTERM' },
+      { status: null, signal: null, error: 'spawn failed' },
+    ];
+    for (const bad of ancestorBads) {
+      it(`merge-base --is-ancestor ${JSON.stringify(bad)} → isAncestorOfMain 抛(不是 false);核心报 TAG_NOT_ON_MAIN 且带底层原因(与「不是祖先」的纯文本区分)`, async () => {
         const w = await mkWorld();
-        const inj = inject(isAnc, reply(bad));
+        const inj = inject(isAncArgv, reply(bad));
         const p = createGitPort({ repoRoot: w.repo, env: genv(), sign: false, exec: inj.exec });
-        const label = JSON.stringify(bad);
-        expect(() => p.isAncestorOfMain(w.first), label).toThrow(/git merge-base --is-ancestor/);
-        expect(inj.hits(), label).toBe(1);
+        expect(() => p.isAncestorOfMain(w.first)).toThrow(/git merge-base --is-ancestor/);
+        expect(inj.hits()).toBe(1);
         const q = createGitPort({
           repoRoot: w.repo,
           env: genv(),
           sign: false,
-          exec: inject(isAnc, reply(bad)).exec,
+          exec: inject(isAncArgv, reply(bad)).exec,
         });
         const r = await coreRun(w, 'v9.21.0', q);
-        expect(r.code, label).toBe('TAG_NOT_ON_MAIN');
-        expect(r.message, label).toContain('git merge-base --is-ancestor');
+        expect(r.code).toBe('TAG_NOT_ON_MAIN');
+        expect(r.message).toContain('git merge-base --is-ancestor');
         const why = bad.stderr ?? bad.error;
-        if (why) expect(r.message, label).toContain(why);
-        expect(git(w.repo, 'tag', '-l'), label).toBe('');
-      }
-      // 对照:真正的「不是祖先」(退出 1、无 signal / error)= false
+        if (why) expect(r.message).toContain(why);
+        expect(git(w.repo, 'tag', '-l')).toBe('');
+      });
+    }
+
+    it('对照:merge-base --is-ancestor 真正的「不是祖先」(退出 1、无 signal / error)→ isAncestorOfMain = false', async () => {
       const w = await mkWorld();
       git(w.repo, 'checkout', '-q', '-b', 'side');
       const side = await commit(w.repo, 'c.txt', 'three\n');
-      const inj = inject(isAnc, reply({ status: 1 }));
+      const inj = inject(isAncArgv, reply({ status: 1 }));
       const p = createGitPort({ repoRoot: w.repo, env: genv(), sign: false, exec: inj.exec });
       expect(p.isAncestorOfMain(side)).toBe(false);
       expect(inj.hits()).toBe(1);
