@@ -8,7 +8,7 @@
  *  3. workflow run:path = `.github/workflows/ci.yml`、event = push、head_branch = main、head_sha = sha、仓库 = 固定值;
  *     且列表完整(total_count = 返回条数)
  *  4. 名为 verify 的 check-run:由 github-actions 应用创建、head_sha = sha、status = completed、conclusion = success,
- *     且属于上述某个 workflow run 的 check suite;属于合格 run 的 verify 恰好一个且成功(0 个、多个、非成功都是 null)
+ *     且属于上述某个 workflow run 的 check suite(查询带 filter=all,重跑留下的历史记录也计入;无法归属的 verify 整体拒);属于合格 run 的 verify 恰好一个且成功(0 个、多个、非成功都是 null)
  * 子进程只经显式 env:白名单(scrubEnv)+ 令牌变量 GH_TOKEN / GITHUB_TOKEN;gh 用自己的登录态(HOME)。
  */
 import { defaultExec, scrubEnv } from './release-tag-ports.mjs';
@@ -101,14 +101,18 @@ export function createCiAcceptancePort({ repoRoot, parentEnv, exec = defaultExec
             Number.isInteger(w.check_suite_id),
         );
         if (goodRuns.length === 0) return null;
+        // 合格 run 的 check suite 必须两两不同(一个 suite 对应多个合格 run = 关联多义)
+        if (new Set(goodRuns.map((w) => w.check_suite_id)).size !== goodRuns.length) return null;
 
-        const crBody = gh(`repos/${slug}/commits/${sha}/check-runs?per_page=100`);
+        const crBody = gh(`repos/${slug}/commits/${sha}/check-runs?filter=all&per_page=100`);
         const checks = listOf(crBody, 'check_runs');
         if (checks === undefined) return null;
         // MUTATION-ANCHOR: verify check-run 判定(名 / 应用 / sha / status / conclusion / 属于合格 run)
         const hits = [];
         for (const c of checks) {
-          if (!isObj(c) || c.name !== 'verify' || !isObj(c.check_suite)) continue;
+          if (!isObj(c) || c.name !== 'verify') continue;
+          // 无法归属(缺 check_suite / id 不是整数)的 verify 不能证明与合格 run 无关:整体拒
+          if (!isObj(c.check_suite) || !Number.isInteger(c.check_suite.id)) return null;
           const run = goodRuns.find((w) => w.check_suite_id === c.check_suite.id);
           if (run === undefined) continue;
           if (

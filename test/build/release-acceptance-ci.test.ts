@@ -132,6 +132,18 @@ describe('取数口:判定规则的负例(MUTATION-ANCHOR:放宽 release-accepta
     ['缺 verify(只有别的作业)', { checks: checksBody([{ ...goodCheck(), name: 'supply-chain' }]) }],
     ['没有任何 check-run', { checks: checksBody([]) }],
     ['没有任何 workflow run', { runs: runsBody([]) }],
+    [
+      '一个成功 verify + 一个缺 check_suite 的同名 verify(无法归属)',
+      { checks: checksBody([goodCheck(), { ...goodCheck(), check_suite: undefined }]) },
+    ],
+    [
+      '一个成功 verify + 一个 check_suite.id 非整数的同名 verify',
+      { checks: checksBody([goodCheck(), { ...goodCheck(), check_suite: { id: 'x' } }]) },
+    ],
+    [
+      '两个合格 run 对应同一个 check suite(关联多义)',
+      { runs: runsBody([goodRun(), { ...goodRun(), id: RUN_ID + 1 }]) },
+    ],
     ['多个 verify(同属合格 run)', { checks: checksBody([goodCheck(), goodCheck()]) }],
     [
       '一个成功 + 一个失败的 verify(不静默忽略失败的)',
@@ -205,7 +217,7 @@ describe('取数口:进程与环境边界', () => {
       `repos/${FIXED_SLUG}/actions/runs?head_sha=${SHA}&event=push&branch=main&per_page=100`,
     );
     expect(ghCalls[1]?.args.at(-1)).toBe(
-      `repos/${FIXED_SLUG}/commits/${SHA}/check-runs?per_page=100`,
+      `repos/${FIXED_SLUG}/commits/${SHA}/check-runs?filter=all&per_page=100`,
     );
   });
   it('gh 的 env 只含白名单 + 令牌变量;其它变量(含 NPM_TOKEN)不转发;git 的 env 不含任何令牌', () => {
