@@ -1,0 +1,327 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { httpWireVersion } from '../../src/adapters/registry.js';
+import { approveForRealBuild } from '../../src/cli/compose.js';
+import type { CliHost } from '../../src/cli/host.js';
+import { loadFrozenPairs } from '../../src/cli/eval-judge.js';
+import { outboundScannerOf, sealedSourceReaderOf } from '../../src/cli/real-build.js';
+import {
+  assembleRealBuild,
+  productionAdapterReady,
+  productionRealBudgetPort,
+} from '../../src/cli/real-gate.js';
+import { KW5_WHITELIST_V1 } from '../../src/corpus/whitelist.js';
+import { denyAllBudgetPort } from '../../src/realcorpus/budget.js';
+import type { FsPort } from '../../src/ports/fs.js';
+import { componentPathScanner } from '../../src/realcorpus/scan.js';
+import { createScanner } from '../../src/scan/scanner.js';
+import type { ValidatedConfig } from '../../src/config/types.js';
+import { splitEndpoint } from '../../src/util/endpoint.js';
+import { sha256Hex } from '../../src/util/hash.js';
+import { TOOL_VERSION } from '../../src/util/versions.js';
+import { PKG_ROOT } from '../helpers/deps.js';
+import { EXAMPLES_DIR, readExamples } from '../helpers/cli-env.js';
+import { OUT, TOOL_REPO } from '../corpus/env.js';
+import { CONFIG_PATH, CTL, ENDPOINT, NOW, outcome, scenario } from '../real-corpus/env.js';
+import type { Scenario } from '../real-corpus/env.js';
+
+/**
+ * KW5 S5.3(CONTRACT §19.15):闸后装配件与 CLI 闸接线。全部离线:假传输 / 假适配器、内存文件系统、合成值;
+ * 不读真 key、不发任何网络请求。
+ */
+const FX = '/fx';
+const KEY_VAR = 'KW_TEST_API_KEY';
+const synthKey = ['syn', 'thetic', 'placeholder'].join('-'); // 运行时拼装,仅用于证明「没被读」
+
+const withSource = (s: Scenario): void => {
+  Object.assign(s.cfg.sources[0] as object, {
+    scope: { kind: 'none' },
+    csv: { delimiter: ',', header: true },
+    json: { records_pointer: '' },
+  });
+  Object.assign(s.cfg.model, {
+    api_key_env: KEY_VAR,
+    models: { extract: 'm-e', verify: 'm-v', curate: 'm-c' },
+  });
+};
+
+type Host = { host: CliHost; reads: string[] };
+function hostOf(s: Scenario, envOver: Record<string, string | undefined> = {}): Host {
+  const reads: string[] = [];
+  const base: Record<string, string | undefined> = {
+    KW_TEST_ENDPOINT: ENDPOINT,
+    [KEY_VAR]: synthKey,
+    KW_REAL_PIN_LOCK: s.pins.lock,
+    KW_REAL_PIN_OWNER_GRANT: s.pins.owner_grant,
+    KW_REAL_PIN_ACCEPTANCE: s.pins.acceptance_record,
+    KW_REAL_PIN_BUDGET: s.pins.budget_confirmation,
+    ...envOver,
+  };
+  const env = new Proxy(base, {
+    get(t, k) {
+      reads.push(String(k));
+      return t[k as string];
+    },
+  });
+  const host = {
+    fs: s.mem,
+    clock: { now: () => NOW },
+    env,
+    cwd: '/',
+    homeDir: '/home/u',
+    uid: 1000,
+    toolRepoRoot: TOOL_REPO,
+    fixtureRoot: FX,
+  } as unknown as CliHost;
+  return { host, reads };
+}
+
+/** 把真冻结对集拷进内存文件系统,并让质量报告与本次运行身份逐项一致(合法的真配置)。 */
+async function legit(): Promise<{ s: Scenario } & Host> {
+  const s = await scenario();
+  withSource(s);
+  for (const [rel, b] of readExamples(join(EXAMPLES_DIR, 'judge-quality')))
+    s.mem.writeFile(`${FX}/judge-quality/${rel}`, b);
+  const h = hostOf(s);
+  const { freeze, pairs } = await loadFrozenPairs(h.host);
+  const origin = (splitEndpoint(ENDPOINT) as { origin: string }).origin;
+  const rc = s.cfg.egress.real_corpus as {
+    judge_quality_report: { tool_version: string; prompt_version: string };
+  };
+  rc.judge_quality_report.tool_version = TOOL_VERSION;
+  rc.judge_quality_report.prompt_version = freeze.judge_prompt_version;
+  const counts = {
+    n_unsupported: pairs.filter((p) => p.label === 'unsupported').length,
+    n_supported: pairs.filter((p) => p.label === 'supported').length,
+  };
+  const identity = {
+    adapter: 'gateway',
+    model: 'm-v',
+    wire_version: httpWireVersion('gateway'),
+    endpoint_origin_sha256: sha256Hex(origin),
+  };
+  // 直接调 `s.run` 的用例用 s.quality;经 CLI 接线的用例由 `qualityInputsOf` 自己算——两者必须一致
+  s.quality = {
+    freeze,
+    counts,
+    identity: { ...identity, tool_version: TOOL_VERSION },
+    current_prompt_version: freeze.judge_prompt_version,
+  };
+  s.writeQuality({
+    ...identity,
+    pairs_sha256: freeze.pairs_sha256,
+    prompt_version: freeze.judge_prompt_version,
+    thresholds: freeze.thresholds,
+    ...counts,
+    missed: 0,
+    false_rejected: 0,
+    recall: 1,
+    false_reject: 0,
+    verdict: 'PASS',
+  });
+  return { s, ...h };
+}
+
+describe('CLI 闸接线:合法的真配置恰停在预算闸,零 key、零工厂', () => {
+  it('assembleRealBuild:E_REAL_BUDGET_UNCONFIRMED{port_not_wired};装配回调未进入;key 变量从未被读', async () => {
+    const { s, host, reads } = await legit();
+    let entered = 0;
+    const factories: string[] = [];
+    Object.assign(host, {
+      httpTransportFactory: () => (factories.push('transport'), {}),
+      httpAdapterFactories: { gateway: () => (factories.push('adapter'), {}) },
+    });
+    const o = await outcome(
+      assembleRealBuild(host, s.cfg, CONFIG_PATH, () => {
+        entered++;
+      }),
+    );
+    // 精确停在预算端口:不是前面某个闸碰巧拒(质量前置、G1–G8 全部通过才会走到这里)
+    expect(o).toEqual({ code: 'E_REAL_BUDGET_UNCONFIRMED', detail: { part: 'port_not_wired' } });
+    expect(entered).toBe(0);
+    expect(factories).toEqual([]);
+    expect(reads).not.toContain(KEY_VAR);
+    expect(reads).toContain('KW_TEST_ENDPOINT'); // 对照:env 代理确实在记录
+  });
+  it('生产端口与凭据检查就是恒拒实现;凭据检查恒假(即便额度端口放行也过不了)且不接触环境', async () => {
+    expect(productionRealBudgetPort).toBe(denyAllBudgetPort);
+    expect(productionAdapterReady.length).toBe(0);
+    expect(productionAdapterReady()).toBe(false);
+    const { s } = await legit();
+    const o = await outcome(s.run('build', { credential: productionAdapterReady }));
+    expect(o.code).toBe('E_ADAPTER_CREDENTIAL'); // 额度端口放行(场景自带)时,只剩恒假的凭据检查拦下
+  });
+  it('闸前任一步不过 -> 更早、更具体的拒绝(带外摘要缺失 / 授权被篡改),不是 port_not_wired', async () => {
+    const a = await legit();
+    const noPin = hostOf(a.s, { KW_REAL_PIN_LOCK: undefined });
+    const o1 = await outcome(assembleRealBuild(noPin.host, a.s.cfg, CONFIG_PATH, () => 0));
+    expect(o1).toMatchObject({ code: 'E_REAL_CORPUS_GATE', detail: { reason: 'pins' } });
+    const b = await legit();
+    b.s.mem.writeFile(`${CTL}/grant.json`, '{}\n');
+    const o2 = await outcome(assembleRealBuild(b.host, b.s.cfg, CONFIG_PATH, () => 0));
+    expect(o2.code).toBe('E_REAL_CORPUS_GATE');
+    expect(o2.detail['reason']).not.toBe('port_not_wired');
+  });
+  it('real-gate.ts 不引用任何密钥变量名 / process.env(凭据路径不读环境)', () => {
+    const text = readFileSync(join(PKG_ROOT, 'src', 'cli', 'real-gate.ts'), 'utf8');
+    expect(/api_key_env|process\.env|\.secret\b/.test(text)).toBe(false);
+  });
+  it('TOOL_VERSION 与 package.json 版本相等(质量登记键的比较对象不漂移)', () => {
+    const pkg = JSON.parse(readFileSync(join(PKG_ROOT, 'package.json'), 'utf8')) as {
+      version: string;
+    };
+    expect(TOOL_VERSION).toBe(pkg.version);
+  });
+});
+
+describe('闸后装配:同一份已验证字节(前置 a)', () => {
+  const touchedUnderRoot = (log: string[]): string[] =>
+    log.filter((l) => l.includes(`${OUT}/corpus`));
+  function recordingFs(inner: FsPort, log: string[]): FsPort {
+    return new Proxy(inner, {
+      get(t, k, r) {
+        const v = Reflect.get(t, k, r) as unknown;
+        if (typeof v !== 'function') return v;
+        return (...a: unknown[]) => {
+          const first = a[0];
+          if (typeof first === 'string') log.push(`${String(k)} ${first}`);
+          return (v as (...x: unknown[]) => unknown).apply(t, a);
+        };
+      },
+    });
+  }
+  it('闸之后改字节 / 删文件 / 换成 FIFO / 重绑语料根:冻结快照仍逐字节等于已验证字节,根下底层调用为 0', async () => {
+    const { s } = await legit();
+    const pass = await s.run('build');
+    const originals = new Map(
+      KW5_WHITELIST_V1.map((p) => [p, s.mem.readBytes(`${OUT}/corpus/${p}`)] as const),
+    );
+    // 闸之后:改一个字节、删一个、换成 FIFO 一个、整棵换成别的内容(重绑)
+    s.mem.overwrite(`${OUT}/corpus/README.md`, 'TAMPERED\n');
+    s.mem.removeTree(`${OUT}/corpus/docs/deps.md`);
+    s.mem.removeTree(`${OUT}/corpus/docs/block-boundaries.md`);
+    s.mem.mkfifo(`${OUT}/corpus/docs/block-boundaries.md`);
+    s.mem.removeTree(`${OUT}/corpus/rules`);
+    s.mem.mkdirp(`${OUT}/corpus/rules`, 0o755);
+    s.mem.writeFile(`${OUT}/corpus/rules/evil.md`, 'evil\n');
+    const log: string[] = [];
+    const reader = sealedSourceReaderOf(
+      { fs: recordingFs(s.mem, log), clock: { now: () => NOW } },
+      s.cfg,
+      pass,
+      true,
+    );
+    const snap = await reader.freeze(s.cfg, 0);
+    expect(snap.manifest.files.map((f) => f.path).sort()).toEqual(
+      KW5_WHITELIST_V1.map((p) => `repo-docs/${p}`).sort(),
+    );
+    for (const [p, bytes] of originals)
+      expect(await snap.readVerified(`repo-docs/${p}`)).toEqual(bytes);
+    expect(touchedUnderRoot(log)).toEqual([]);
+  });
+  it('路径按组件扫描:整串扫描会误拒真白名单里的长路径,组件扫描不会(快照因此是 13 个文件)', async () => {
+    const { s } = await legit();
+    const long = 'repo-docs/rules/org/quality-gates-on-changed-code.md';
+    expect(createScanner(s.cfg.egress.scan).scan(long).length).toBeGreaterThan(0); // 整串:熵误报
+    expect(componentPathScanner(s.cfg.egress.scan).scan(long)).toEqual([]);
+    const pass = await s.run('build');
+    const reader = sealedSourceReaderOf(
+      { fs: s.mem, clock: { now: () => NOW } },
+      s.cfg,
+      pass,
+      true,
+    );
+    const snap = await reader.freeze(s.cfg, 0);
+    expect(snap.manifest.files.map((f) => f.path)).toContain(long);
+  });
+  it('冻结结果与锁不精确相等 -> snapshot_mismatch(通过 G7 的白名单文件被 reader 拒收时不得静默少文件)', async () => {
+    const { s } = await legit();
+    // 自定义词只命中 reader 的逻辑路径(`repo-docs/...`),不命中 G7 看到的相对路径与内容 -> 闸通过,reader 拒收
+    s.cfg.egress.scan.custom_terms = ['repo-docs'];
+    const pass = await s.run('build');
+    const reader = sealedSourceReaderOf(
+      { fs: s.mem, clock: { now: () => NOW } },
+      s.cfg,
+      pass,
+      true,
+    );
+    expect(await outcome(reader.freeze(s.cfg, 0))).toEqual({
+      code: 'E_REAL_CORPUS_GATE',
+      detail: { reason: 'snapshot_mismatch' },
+    });
+  });
+  it('freeze 收到指向别处的配置(语料根 / 身份 / 源个数不符)-> snapshot_mismatch,且底层 fs 零调用', async () => {
+    const { s } = await legit();
+    const pass = await s.run('build');
+    const log: string[] = [];
+    const reader = sealedSourceReaderOf(
+      { fs: recordingFs(s.mem, log), clock: { now: () => NOW } },
+      s.cfg,
+      pass,
+      true,
+    );
+    const src = s.cfg.sources[0] as ValidatedConfig['sources'][number];
+    const bad: ValidatedConfig[] = [
+      { ...s.cfg, sources: [{ ...src, root: '/other/corpus' }] },
+      { ...s.cfg, sources: [{ ...src, rootIdentity: 'y:2' }] },
+      { ...s.cfg, sources: [src, { ...src, id: 'second' }] },
+      { ...s.cfg, sources: [] },
+    ];
+    for (const c of bad)
+      expect(await outcome(reader.freeze(c, 0))).toEqual({
+        code: 'E_REAL_CORPUS_GATE',
+        detail: { reason: 'snapshot_mismatch' },
+      });
+    expect(log).toEqual([]);
+  });
+  it('入口只收闸签发的通过物:伪造的对象 -> 拒', async () => {
+    const { s } = await legit();
+    const fake = { kind: 'build', corpus: { source: s.cfg.sources[0], files: new Map() } };
+    expect(() =>
+      sealedSourceReaderOf({ fs: s.mem, clock: { now: () => NOW } }, s.cfg, fake as never, true),
+    ).toThrow();
+    expect(() => outboundScannerOf(s.cfg, fake as never)).toThrow();
+    expect(() => approveForRealBuild(s.cfg, hostOf(s).host, fake as never)).toThrow();
+  });
+});
+
+describe('闸后装配:审批范围与出站扫描器', () => {
+  it('approveForRealBuild:范围 = pass.purposes × [锁类别];没有 curate 审批也能装配(不要求 curate);curate 仍被拒', async () => {
+    const { s, host } = await legit();
+    const pass = await s.run('build');
+    const calls: string[] = [];
+    Object.assign(host, {
+      httpTransportFactory: () => (calls.push('transport'), {}),
+      httpAdapterFactories: {
+        gateway: () => (
+          calls.push('adapter'),
+          { id: 'x', bound: 'enforced', inputUpperBound: () => 0, call: async () => ({}) }
+        ),
+      },
+    });
+    const a = approveForRealBuild(s.cfg, host, pass);
+    expect(calls).toEqual(['transport', 'adapter']);
+    expect(a.categories).toEqual([pass.corpus.lock.category]);
+    const dest = { adapter: 'gateway', endpoint: ENDPOINT, account: 'acct' };
+    for (const p of pass.purposes)
+      expect(a.gate.check(dest, [...a.categories], p, NOW).ok).toBe(true);
+    expect(a.gate.check(dest, [...a.categories], 'curate', NOW).ok).toBe(false);
+    expect([...pass.purposes]).not.toContain('curate');
+  });
+  it('approveForRealBuild:eval 通过物不能用于 build 装配', async () => {
+    const { s, host } = await legit();
+    s.sealEval();
+    s.seal();
+    const evalPass = await s.run('eval');
+    expect(() => approveForRealBuild(s.cfg, host, evalPass)).toThrow();
+  });
+  it('outboundScannerOf:取 cfg.egress.scan,命中合成高熵串 / 不命中普通正文', async () => {
+    const { s } = await legit();
+    const pass = await s.run('build');
+    const sc = outboundScannerOf(s.cfg, pass);
+    const leaky = ['AKIA', 'ZYXWVUTSRQPONMLK'].join(''); // 运行时拼装的合成访问键形状
+    expect(sc.scan(`value ${leaky} end`).length).toBeGreaterThan(0);
+    expect(sc.scan('普通的公开文档正文').length).toBe(0);
+  });
+});

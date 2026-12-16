@@ -319,7 +319,7 @@ describe('G6:类别与用途审批', () => {
       expect(Object.isFrozen(REAL_PURPOSES[k])).toBe(true);
     }
   });
-  it('eval 缺 answer 审批 -> approval{answer}(answer 枚举到 S5.3 才进配置,此前真配置里 eval 恒过不了 G6)', async () => {
+  it('eval 缺 answer 审批 -> approval{answer}(缺审批即拒;answer 自 S5.3 起是审批用途枚举成员,§19.15)', async () => {
     const s = await scenario();
     s.sealEval();
     s.seal();

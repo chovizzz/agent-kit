@@ -4,6 +4,7 @@ import { createModelPipeline } from '../../src/model/pipeline.js';
 import { FakeModelAdapter } from '../../src/adapters/fake.js';
 import type { FakeScript } from '../../src/adapters/fake.js';
 import type { Destination, ModelPurpose, PipelineResult } from '../../src/ports/model.js';
+import type { Scanner } from '../../src/scan/scanner.js';
 import { makeBudgetEnv } from './budget-env.js';
 import type { BudgetEnv } from './budget-env.js';
 
@@ -49,6 +50,8 @@ export function makeModelEnv(
     judge?: ConstructorParameters<typeof FakeModelAdapter>[0]['judge'];
     /** 适配器 delay_ms 步骤的虚拟休眠(缺省立即返回);测试可给一个由自己放行的 Promise。 */
     hold?: Promise<void>;
+    /** 最终出站正文扫描(KW5 S5.3);缺省不给 = 既有行为。 */
+    outbound?: Scanner;
   },
 ): ModelEnv {
   const env = makeBudgetEnv(o);
@@ -71,6 +74,7 @@ export function makeModelEnv(
     resolveDestination: () => dest.current,
     timeoutMs: o.timeoutMs ?? 120_000,
     maxAttempts: o.maxAttempts ?? 3,
+    ...(o.outbound !== undefined ? { outbound: o.outbound } : {}),
   });
   let n = 0;
   return {
