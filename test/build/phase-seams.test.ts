@@ -658,6 +658,8 @@ describe('M13-8 不可绕:入口函数引用与调用点(调用图断言)', () =
         "pending.catch(h)['then']((m) => m);\n",
         '(pending.catch(h)).then((m) => m);\n',
         'pending.catch(h).finally(g).then((m) => m);\n',
+        'void (await pending.catch(h))[key]();\n',
+        'const got = await pending.finally(g);\n',
       ]) {
         const esc = entryUses(
           plus('src/rx-b.ts', `const spec = pick();\n${head}${use}`),
@@ -1020,11 +1022,13 @@ describe('M13-8 不可绕:静态字面量计算属性名与点号访问同一规
         missing: ['src/rsi/auto/entry.ts#deps.phase ?? BUILT_PHASE'],
         extra: ['src/rsi/auto/entry.ts#deps.phase ?? 1'],
       });
-      expect(defaultViolations(m), read).toEqual(['src/rsi/auto/entry.ts#deps.phase ?? 1']);
+      expect(defaultViolations(m, ENTRY_FNS), read).toEqual([
+        'src/rsi/auto/entry.ts#deps.phase ?? 1',
+      ]);
     }
     // `||` 同样
     const o = mutated('src/rsi/auto/entry.ts', 'deps.phase ?? BUILT_PHASE', "deps['phase'] || 1");
-    expect(defaultViolations(o)).toEqual(['src/rsi/auto/entry.ts#deps.phase || 1']);
+    expect(defaultViolations(o, ENTRY_FNS)).toEqual(['src/rsi/auto/entry.ts#deps.phase || 1']);
   });
   it("对照:`deps['phase'] ?? BUILT_PHASE` 与点号写法同一键,不多报也不漏", () => {
     const m = mutated(
@@ -1034,7 +1038,7 @@ describe('M13-8 不可绕:静态字面量计算属性名与点号访问同一规
     );
     const keys = defaultExprs(m);
     expect(multisetDiff(keys, DEFAULT_KEYS)).toEqual({ missing: [], extra: [] });
-    expect(defaultViolations(m)).toEqual([]);
+    expect(defaultViolations(m, ENTRY_FNS)).toEqual([]);
   });
   it("负例:调用点实参里的字面量计算键(`{ ['phase']: 1 }`)→ 与 `phase: 1` 同一摘要,调用点登记变化且供值不封闭", () => {
     for (const key of ["['phase']", '[`phase`]']) {
@@ -1060,7 +1064,7 @@ describe('M13-8 不可绕:生产缺省取值表达式(函数体里的缺省也�
   it('src/ 里全部 `x.phase ?? 缺省` 与缝参数缺省值 = 登记表,且缺省只能是 BUILT_PHASE / RSI_PRODUCTION_WIRED_CAPS / null', () => {
     const keys = defaultExprs(src);
     expect(multisetDiff(keys, DEFAULT_KEYS)).toEqual({ missing: [], extra: [] });
-    expect(defaultViolations(src)).toEqual([]);
+    expect(defaultViolations(src, ENTRY_FNS)).toEqual([]);
     expect(defaultBindingViolations(src)).toEqual([]);
   });
   it('负例:worker 内同名局部常量遮蔽 BUILT_PHASE(`const BUILT_PHASE = 2;`、参数同名、改成从别处导入)→ 绑定审计红(拼写审计仍绿)', () => {
@@ -1070,7 +1074,7 @@ describe('M13-8 不可绕:生产缺省取值表达式(函数体里的缺省也�
       'const phase = d.phase ?? BUILT_PHASE;',
       'const BUILT_PHASE = 2;\n  const phase = d.phase ?? BUILT_PHASE;',
     );
-    expect(defaultViolations(shadow)).toEqual([]);
+    expect(defaultViolations(shadow, ENTRY_FNS)).toEqual([]);
     expect(defaultBindingViolations(shadow)).toEqual([`${w}#BUILT_PHASE:shadowed`]);
     const param = mutated(
       w,
@@ -1097,7 +1101,7 @@ describe('M13-8 不可绕:生产缺省取值表达式(函数体里的缺省也�
     expect(multisetDiff(keys, DEFAULT_KEYS).extra).toEqual([
       'src/rsi/assemble-worker.ts#d.phase ?? 1',
     ]);
-    expect(defaultViolations(m)).toEqual(['src/rsi/assemble-worker.ts#d.phase ?? 1']);
+    expect(defaultViolations(m, ENTRY_FNS)).toEqual(['src/rsi/assemble-worker.ts#d.phase ?? 1']);
   });
   it('负例:缝参数缺省值被改成字面量 / 别的常量(`offAutoKeys(phase = 2)`、`consumersFor(wired = ALL)`)→ 缺省不封闭', () => {
     const a = mutated(
@@ -1105,13 +1109,15 @@ describe('M13-8 不可绕:生产缺省取值表达式(函数体里的缺省也�
       'offAutoKeys(phase: number = BUILT_PHASE)',
       'offAutoKeys(phase: number = 2)',
     );
-    expect(defaultViolations(a)).toEqual(['src/rsi/auto/read/status-keys.ts#offAutoKeys.phase=2']);
+    expect(defaultViolations(a, ENTRY_FNS)).toEqual([
+      'src/rsi/auto/read/status-keys.ts#offAutoKeys.phase=2',
+    ]);
     const b = mutated(
       'src/rsi/assemble-write.ts',
       'wired: ReadonlySet<string> = RSI_PRODUCTION_WIRED_CAPS',
       'wired: ReadonlySet<string> = EVERYTHING',
     );
-    expect(defaultViolations(b)).toEqual([
+    expect(defaultViolations(b, ENTRY_FNS)).toEqual([
       'src/rsi/assemble-write.ts#consumersFor.wired=EVERYTHING',
     ]);
   });
@@ -1119,7 +1125,7 @@ describe('M13-8 不可绕:生产缺省取值表达式(函数体里的缺省也�
 
 describe('M13-8 不可绕:缺省值封闭在 AST 上校验整条链 / 整个初始化器', () => {
   const dv = (code: string): string[] =>
-    defaultViolations(plus('src/dv.ts', code)).filter((k) => k.startsWith('src/dv.ts#'));
+    defaultViolations(plus('src/dv.ts', code), ENTRY_FNS).filter((k) => k.startsWith('src/dv.ts#'));
   it('负例:缺省链的左 / 前操作数不是缝读取(`override ?? BUILT_PHASE`、`a ?? b ?? BUILT_PHASE`、括号、`||`、常量在左)→ 违规,不能靠末尾合法常量混过', () => {
     expect(
       dv('function f(phase: number = override ?? BUILT_PHASE) {\n  return phase;\n}\n'),
@@ -1158,6 +1164,17 @@ describe('M13-8 不可绕:缺省值封闭在 AST 上校验整条链 / 整个初�
     expect(dv('const phase = -(d.phase ?? BUILT_PHASE);\n')).toEqual([
       'src/dv.ts#d.phase ?? BUILT_PHASE [上下文:PrefixUnaryExpression]',
     ]);
+    // 取值位置不在白名单:条件位置、别的调用的实参、数组 / 展开、一元 / 算术
+    for (const [bad, kind] of [
+      ['(d.phase ?? BUILT_PHASE) ? 2 : 1', 'ConditionalExpression'],
+      ['Math.max(2, d.phase ?? BUILT_PHASE)', 'CallExpression'],
+      ['[d.phase ?? BUILT_PHASE]', 'ArrayLiteralExpression'],
+      ['-(d.phase ?? BUILT_PHASE)', 'PrefixUnaryExpression'],
+    ] as const) {
+      expect(dv(`const phase = ${bad};\n`), bad).toEqual([
+        `src/dv.ts#d.phase ?? BUILT_PHASE [上下文:${kind}]`,
+      ]);
+    }
     // 类型包装(`as` / `satisfies` / `!`)不改变运行值,外层的算术 / 选择照样看得见
     for (const wrapped of [
       '((d.phase ?? BUILT_PHASE) as number) + 1',
@@ -1175,8 +1192,28 @@ describe('M13-8 不可绕:缺省值封闭在 AST 上校验整条链 / 整个初�
       'const phase = ((d.phase ?? BUILT_PHASE) as number) + 1;',
     );
     expect(multisetDiff(defaultExprs(w), DEFAULT_KEYS)).toEqual({ missing: [], extra: [] });
-    expect(defaultViolations(w)).toEqual([
+    expect(defaultViolations(w, ENTRY_FNS)).toEqual([
       'src/rsi/assemble-worker.ts#d.phase ?? BUILT_PHASE [上下文:BinaryExpression]',
+    ]);
+    for (const [to, kind] of [
+      ['(d.phase ?? BUILT_PHASE) ? 2 : 1', 'ConditionalExpression'],
+      ['Math.max(2, d.phase ?? BUILT_PHASE)', 'CallExpression'],
+      ['Math.max(1, (d.phase ?? BUILT_PHASE) as number)', 'CallExpression'],
+    ] as const) {
+      const v = mutated(
+        'src/rsi/assemble-worker.ts',
+        'const phase = d.phase ?? BUILT_PHASE;',
+        `const phase = ${to};`,
+      );
+      expect(multisetDiff(defaultExprs(v), DEFAULT_KEYS), to).toEqual({ missing: [], extra: [] });
+      expect(defaultViolations(v, ENTRY_FNS), to).toEqual([
+        `src/rsi/assemble-worker.ts#d.phase ?? BUILT_PHASE [上下文:${kind}]`,
+      ]);
+    }
+    // 入口函数的实参是合法的取值位置;同一表达式给非入口函数则违规
+    expect(dv('f(isAutoLoopEffective(true, c, d.phase ?? BUILT_PHASE));\n')).toEqual([]);
+    expect(dv('f(other(true, c, d.phase ?? BUILT_PHASE));\n')).toEqual([
+      'src/dv.ts#d.phase ?? BUILT_PHASE [上下文:CallExpression]',
     ]);
   });
   it('负例:缝声明的缺省值(参数 / 类属性 / 解构元素 / 改名解构)不是权威常量标识符 → 违规;`??=` / `||=` 写回同样', () => {
@@ -1205,7 +1242,7 @@ describe('M13-8 不可绕:缺省值封闭在 AST 上校验整条链 / 整个初�
       '  const e = d[`phase`] ?? BUILT_PHASE;',
       '  const w = d.wired ?? RSI_PRODUCTION_WIRED_CAPS;',
       "  const j = d?.['phase'] ?? null;",
-      '  call(d.phase ?? BUILT_PHASE);',
+      '  isAutoLoopEffective(true, c, d.phase ?? BUILT_PHASE);',
       '  if ((d.phase ?? BUILT_PHASE) >= 1) call(phase);',
       '  d.phase ??= BUILT_PHASE;',
       '}',
@@ -1254,7 +1291,7 @@ describe('M13-8 不可绕:调用点摘要与缺省值审计共用同一份静态
       ).toEqual({ missing: [], extra: [] });
       expect(supplyViolations(u.sites), read).toEqual([]);
       expect(multisetDiff(defaultExprs(m), DEFAULT_KEYS), read).toEqual({ missing: [], extra: [] });
-      expect(defaultViolations(m), read).toEqual([]);
+      expect(defaultViolations(m, ENTRY_FNS), read).toEqual([]);
     }
   });
   it('对照:位置实参 `isAutoLoopEffective(…, deps.phase ?? BUILT_PHASE)` 的等价改写同样不误报', () => {
@@ -1275,6 +1312,35 @@ describe('M13-8 不可绕:调用点摘要与缺省值审计共用同一份静态
       expect(supplyViolations(u.sites), read).toEqual([]);
       expect(multisetDiff(defaultExprs(m), DEFAULT_KEYS), read).toEqual({ missing: [], extra: [] });
     }
+  });
+  it('负例:条件展开(`...(cond ? { phase: x } : {})`)决定「供不供相位」,不能规整成无条件供值 → 摘要保留不透明展开,调用点登记变化且供值封闭拒绝;只含无关属性的条件展开不受影响', () => {
+    const m = mutated(
+      SITE,
+      'phase: opts.phase ?? BUILT_PHASE,\n      gitPath:',
+      '...(cond ? { phase: opts.phase ?? BUILT_PHASE } : {}),\n      gitPath:',
+    );
+    const u = entryUses(m, ENTRY_FNS);
+    expect(
+      multisetDiff(
+        u.sites.map((s) => s.key),
+        SITE_KEYS,
+      ).extra.length,
+    ).toBe(1);
+    expect(supplyViolations(u.sites).length).toBeGreaterThan(0);
+    // 对照:真分支只有无关属性,对相位缝没有贡献 → 摘要与原调用点相同
+    const ok = mutated(
+      'src/rsi/hook-entry.ts',
+      'runHint(shape.rest, { env })',
+      'runHint(shape.rest, { env, ...(cond ? { now: clock } : {}) })',
+    );
+    const uo = entryUses(ok, ENTRY_FNS);
+    expect(
+      multisetDiff(
+        uo.sites.map((s) => s.key),
+        SITE_KEYS,
+      ),
+    ).toEqual({ missing: [], extra: [] });
+    expect(supplyViolations(uo.sites)).toEqual([]);
   });
   it("负例:同一调用点的真改动不被规范化吞掉(`opts['phase'] ?? 1`、`opts['ph' + 'ase'] ?? BUILT_PHASE`、`(opts['phase'] ?? BUILT_PHASE) + 1`)→ 登记变化 + 供值 / 缺省封闭都报", () => {
     for (const [read, expectDefault] of [
@@ -1298,7 +1364,7 @@ describe('M13-8 不可绕:调用点摘要与缺省值审计共用同一份静态
         read,
       ).toBe(1);
       expect(supplyViolations(u.sites).length, read).toBe(1);
-      expect(defaultViolations(m).length, read).toBe(expectDefault);
+      expect(defaultViolations(m, ENTRY_FNS).length, read).toBe(expectDefault);
     }
   });
 });

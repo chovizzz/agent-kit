@@ -273,7 +273,10 @@ function objectParts(o: ts.ObjectLiteralExpression, sf: ts.SourceFile): string[]
         ts.isObjectLiteralExpression(unparen(e.whenFalse)) &&
         (unparen(e.whenFalse) as ts.ObjectLiteralExpression).properties.length === 0
       ) {
-        parts.push(...objectParts(unparen(e.whenTrue) as ts.ObjectLiteralExpression, sf));
+        // 真分支里有任何名字匹配的属性(相位 / 能力集合)/ 展开 / 计算键 / 方法:条件决定「供不供值」,不能规整成无条件供值,
+        // 整体按不透明展开记(供值封闭会拒绝);真分支只有无关属性时才沿用简化(它对相位缝没有任何贡献)
+        const inner = objectParts(unparen(e.whenTrue) as ts.ObjectLiteralExpression, sf);
+        if (inner.length > 0) parts.push(`...${squash(p.expression.getText(sf))}`);
       } else {
         parts.push(`...${squash(p.expression.getText(sf))}`);
       }
@@ -389,6 +392,10 @@ function promiseCarrierUse(id: ts.Identifier): boolean {
     if (nm === 'then') return true;
     const call = a.parent;
     if (!ts.isCallExpression(call) || call.expression !== a) return false;
+    // `.catch` / `.finally` 的结果被 `await`:拿到的仍是该命名空间(`(await pending.catch(h))[key]()`)
+    let up: ts.Node = call;
+    while (ts.isParenthesizedExpression(up.parent)) up = up.parent;
+    if (ts.isAwaitExpression(up.parent)) return true;
     cur = call;
   }
 }
@@ -972,8 +979,10 @@ const DEFAULT_CONSTS = Object.keys(CANONICAL_MODULE);
  * `a ?? b ?? BUILT_PHASE`、`cond ? 9 : d.phase ?? BUILT_PHASE`、`d.phase ?? 1 ?? BUILT_PHASE` 都不能靠末尾那个合法常量混过去。
  */
 interface DefaultSite {
+  /** 登记键 */
   key: string;
-  ok: boolean;
+  /** 违规描述(合法 = `undefined`);形状违规 = 登记键,上下文违规 = 登记键 + `[上下文:…]` */
+  bad?: string;
 }
 
 const isConstDefault = (e: ts.Expression): boolean =>
@@ -1004,9 +1013,13 @@ function flattenLogical(e: ts.Expression, ops: ts.SyntaxKind[] = []): ts.Express
 const chainTriggered = (operands: readonly ts.Expression[]): boolean =>
   operands.some((o) => isConstDefault(unparen(o)) || isSeamRead(o));
 
-/** 链的取值位置不得再被选择 / 运算(`cond ? 9 : chain`、`chain + 1`、`-chain`、`cond && chain`):结果不再只来自缺省链 */
-function badChainContext(root: ts.Node): ts.SyntaxKind | undefined {
-  // 越过括号与不改变运行值的 TS 包装(`as` / `satisfies` / `!`):`((d.phase ?? BUILT_PHASE) as number) + 1` 的外层仍是算术
+/**
+ * 缺省链的取值位置白名单(越过括号与 `as` / `satisfies` / `!` 这类不改变运行值的包装后看直接父节点):
+ * 变量声明 / 属性赋值 / 参数、类属性、解构元素的初始化器 / `return` / 箭头函数体 / 赋值与比较的操作数 / **入口函数**的实参。
+ * 其余一律违规——条件表达式(含条件位置:`(d.phase ?? BUILT_PHASE) ? 2 : 1`)、算术 / 逻辑运算、一元运算、别的调用的实参
+ * (`Math.max(2, d.phase ?? BUILT_PHASE)`)、展开、模板、`await` 等:结果不再只来自缺省链。返回违规的父节点种类。
+ */
+function badChainContext(root: ts.Node, entries: readonly string[]): ts.SyntaxKind | undefined {
   let c: ts.Node = root;
   while (
     ts.isParenthesizedExpression(c.parent) ||
@@ -1017,8 +1030,18 @@ function badChainContext(root: ts.Node): ts.SyntaxKind | undefined {
     c = c.parent;
   }
   const par = c.parent;
-  if (ts.isConditionalExpression(par) && par.condition !== c) return par.kind;
-  if (ts.isPrefixUnaryExpression(par) || ts.isPostfixUnaryExpression(par)) return par.kind;
+  if (
+    ((ts.isVariableDeclaration(par) ||
+      ts.isPropertyAssignment(par) ||
+      ts.isParameter(par) ||
+      ts.isPropertyDeclaration(par) ||
+      ts.isBindingElement(par)) &&
+      par.initializer === c) ||
+    ts.isReturnStatement(par) ||
+    (ts.isArrowFunction(par) && par.body === c)
+  ) {
+    return undefined;
+  }
   if (ts.isBinaryExpression(par)) {
     const k = par.operatorToken.kind;
     const assign = k >= ts.SyntaxKind.FirstAssignment && k <= ts.SyntaxKind.LastAssignment;
@@ -1031,12 +1054,21 @@ function badChainContext(root: ts.Node): ts.SyntaxKind | undefined {
       k === ts.SyntaxKind.LessThanEqualsToken ||
       k === ts.SyntaxKind.GreaterThanToken ||
       k === ts.SyntaxKind.GreaterThanEqualsToken;
-    if (!assign && !compare) return par.kind;
+    return (assign && par.right === c) || compare ? undefined : par.kind;
   }
-  return undefined;
+  if (ts.isCallExpression(par) && par.arguments.some((a) => a === c)) {
+    const callee = par.expression;
+    const name = ts.isIdentifier(callee)
+      ? callee.text
+      : ts.isPropertyAccessExpression(callee)
+        ? callee.name.text
+        : undefined;
+    if (name !== undefined && entries.includes(name)) return undefined;
+  }
+  return par.kind;
 }
 
-function collectDefaults(sources: Sources): DefaultSite[] {
+function collectDefaults(sources: Sources, entries: readonly string[]): DefaultSite[] {
   const out: DefaultSite[] = [];
   for (const [rel, text] of sources) {
     const sf = parse(rel, text);
@@ -1054,11 +1086,15 @@ function collectDefaults(sources: Sources): DefaultSite[] {
           ops.every((k) => k === ts.SyntaxKind.QuestionQuestionToken) &&
           isSeamRead(operands[0] as ts.Expression) &&
           isClosedRhs(operands[1] as ts.Expression);
-        const bad = shape ? badChainContext(n) : undefined;
+        const ctx = shape ? badChainContext(n, entries) : undefined;
         const key = `${rel}#${render(n, sf)}`;
         out.push({
-          key: bad === undefined ? key : `${key} [上下文:${ts.SyntaxKind[bad]}]`,
-          ok: shape && bad === undefined,
+          key,
+          bad: !shape
+            ? key
+            : ctx === undefined
+              ? undefined
+              : `${key} [上下文:${ts.SyntaxKind[ctx]}]`,
         });
       } else if (
         ts.isBinaryExpression(n) &&
@@ -1067,12 +1103,11 @@ function collectDefaults(sources: Sources): DefaultSite[] {
           n.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandEqualsToken) &&
         isSeamRead(n.left)
       ) {
-        out.push({
-          key: `${rel}#${squash(n.getText(sf))}`,
-          ok:
-            n.operatorToken.kind === ts.SyntaxKind.QuestionQuestionEqualsToken &&
-            isClosedRhs(n.right),
-        });
+        const key = `${rel}#${squash(n.getText(sf))}`;
+        const ok =
+          n.operatorToken.kind === ts.SyntaxKind.QuestionQuestionEqualsToken &&
+          isClosedRhs(n.right);
+        out.push({ key, bad: ok ? undefined : key });
       } else if (
         (ts.isParameter(n) || ts.isPropertyDeclaration(n) || ts.isBindingElement(n)) &&
         n.initializer !== undefined
@@ -1092,7 +1127,8 @@ function collectDefaults(sources: Sources): DefaultSite[] {
         const init = stripParens(n.initializer);
         // 链形的初始化器由上面的链检查判形状;只在它没有被登记(没有缝读取 / 常量操作数)时由这里判违规
         const ok = isLogical(init) ? chainTriggered(flattenLogical(init)) : isConstDefault(init);
-        out.push({ key: `${rel}#${ownerOf(n)}.${name}=${render(n.initializer, sf)}`, ok });
+        const key = `${rel}#${ownerOf(n)}.${name}=${render(n.initializer, sf)}`;
+        out.push({ key, bad: ok ? undefined : key });
       }
     });
   }
@@ -1101,7 +1137,7 @@ function collectDefaults(sources: Sources): DefaultSite[] {
 
 /** 登记用的缺省取值键(排序) */
 export function defaultExprs(sources: Sources): string[] {
-  return collectDefaults(sources)
+  return collectDefaults(sources, [])
     .map((d) => d.key)
     .sort();
 }
@@ -1109,14 +1145,13 @@ export function defaultExprs(sources: Sources): string[] {
 /**
  * 缺省取值封闭:在 AST 上校验整条链 / 整个初始化器。合法形状只有一种:
  *   `<缝读取> ?? <BUILT_PHASE | RSI_PRODUCTION_WIRED_CAPS | null | {}>`(恰两个操作数、运算符只有 `??`,左边是缝读取),
- * 且这条链本身不被条件表达式 / 算术 / 一元运算再选择或改写;缝声明(参数 / 类属性 / 解构元素)的缺省值只能是权威常量标识符,
+ * 且这条链的取值位置在白名单内(见 {@link badChainContext};别的调用的实参、条件、算术、一元运算都不行,`entries` = 允许直接收链值的入口函数名);缝声明(参数 / 类属性 / 解构元素)的缺省值只能是权威常量标识符,
  * 或上面那种链。`||`、多于两个操作数、左边不是缝读取(`override ?? BUILT_PHASE`)、右边是字面量 / 别的常量 / 调用,
  * 以及 `??=` 以外的复合赋值,一律违规。返回违规键(与 {@link defaultExprs} 同一套键,链违规可带 `[上下文:…]` 后缀)。
  */
-export function defaultViolations(sources: Sources): string[] {
-  return collectDefaults(sources)
-    .filter((d) => !d.ok)
-    .map((d) => d.key)
+export function defaultViolations(sources: Sources, entries: readonly string[]): string[] {
+  return collectDefaults(sources, entries)
+    .flatMap((d) => (d.bad === undefined ? [] : [d.bad]))
     .sort();
 }
 
