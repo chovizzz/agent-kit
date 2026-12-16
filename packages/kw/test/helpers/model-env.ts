@@ -3,7 +3,13 @@ import type { Approval } from '../../src/config/types.js';
 import { createModelPipeline } from '../../src/model/pipeline.js';
 import { FakeModelAdapter } from '../../src/adapters/fake.js';
 import type { FakeScript } from '../../src/adapters/fake.js';
-import type { Destination, ModelPurpose, PipelineResult } from '../../src/ports/model.js';
+import type {
+  Destination,
+  ModelPurpose,
+  PipelineResult,
+  UnauthorizedModelRequest,
+} from '../../src/ports/model.js';
+import type { Scanner } from '../../src/scan/scanner.js';
 import { makeBudgetEnv } from './budget-env.js';
 import type { BudgetEnv } from './budget-env.js';
 
@@ -36,8 +42,22 @@ export type ModelEnv = BudgetEnv & {
   dest: { current: Destination };
   call(
     user: string,
-    o?: { purpose?: ModelPurpose; id?: string; out?: number; build?: string },
+    o?: {
+      purpose?: ModelPurpose;
+      id?: string;
+      out?: number;
+      build?: string;
+      system?: string;
+      /** 正文里原样出现的逻辑路径(出站扫描按路径口径处理)。 */
+      paths?: string[];
+    },
   ): Promise<PipelineResult>;
+  /** 适配器实际收到的正文(按调用顺序)。 */
+  sent: Array<{ system: string; user: string }>;
+  /** 适配器收到的请求里是否带着扫描专用的 `paths`(必须恒为 false)。 */
+  pathsSeen: boolean[];
+  /** 预留被调用的次数。 */
+  reserves: { n: number };
 };
 
 /** 预留额 = system 字节 + user 字节 + output_cap;`call('x'.repeat(700), {out:100})` 预留 800。 */
@@ -49,6 +69,14 @@ export function makeModelEnv(
     judge?: ConstructorParameters<typeof FakeModelAdapter>[0]['judge'];
     /** 适配器 delay_ms 步骤的虚拟休眠(缺省立即返回);测试可给一个由自己放行的 Promise。 */
     hold?: Promise<void>;
+    /** 最终出站正文扫描(KW5 S5.3);缺省不给 = 既有行为。 */
+    outbound?: Scanner;
+    /** 请求 `paths` 的扫描器(缺省 = 对每个路径组件用 `outbound` 扫)。 */
+    outboundPath?: Scanner;
+    /** 内置 + 自定义规则、不含熵的原文扫描器(声明了 `paths` 时在原文上再扫一遍)。 */
+    outboundNoEntropy?: Scanner;
+    /** 预算预留被调用时触发(拿到管线收到的入参对象,可在此改写它,模拟预留等待期间的并发改写)。 */
+    onReserve?: (live: UnauthorizedModelRequest) => void;
   },
 ): ModelEnv {
   const env = makeBudgetEnv(o);
@@ -62,8 +90,25 @@ export function makeModelEnv(
     sleep: o.hold ? () => o.hold as Promise<void> : async () => undefined,
   });
   const dest = { current: FAKE_DEST };
+  const sent: Array<{ system: string; user: string }> = [];
+  const pathsSeen: boolean[] = [];
+  const realCall = adapter.call.bind(adapter);
+  (adapter as { call: typeof adapter.call }).call = (r, s) => {
+    pathsSeen.push('paths' in r);
+    sent.push({ system: r.system, user: r.user });
+    return realCall(r, s);
+  };
+  const reserves = { n: 0 };
+  let live: UnauthorizedModelRequest | null = null;
   const pipeline = createModelPipeline({
-    budget: env.gate,
+    budget: {
+      reserve: (r) => {
+        reserves.n++;
+        if (o.onReserve !== undefined && live !== null) o.onReserve(live);
+        return env.gate.reserve(r);
+      },
+      settle: (a, b) => env.gate.settle(a, b),
+    },
     approvals,
     adapter,
     clock: env.clock,
@@ -71,23 +116,28 @@ export function makeModelEnv(
     resolveDestination: () => dest.current,
     timeoutMs: o.timeoutMs ?? 120_000,
     maxAttempts: o.maxAttempts ?? 3,
+    ...(o.outbound !== undefined ? { outbound: o.outbound } : {}),
+    ...(o.outboundPath !== undefined ? { outboundPath: o.outboundPath } : {}),
+    ...(o.outboundNoEntropy !== undefined ? { outboundNoEntropy: o.outboundNoEntropy } : {}),
   });
   let n = 0;
   return {
     ...env,
     adapter,
     dest,
+    sent,
+    pathsSeen,
+    reserves,
     call(user, c = {}) {
-      return pipeline.call(
-        {
-          purpose: c.purpose ?? 'extract',
-          system: '',
-          user,
-          max_output_tokens: c.out ?? 100,
-          call_id: c.id ?? `call-${n++}`,
-        },
-        { buildId: c.build ?? 'b-1', categories: ['docs'] },
-      );
+      live = {
+        purpose: c.purpose ?? 'extract',
+        system: c.system ?? '',
+        user,
+        max_output_tokens: c.out ?? 100,
+        call_id: c.id ?? `call-${n++}`,
+        ...(c.paths !== undefined ? { paths: c.paths } : {}),
+      };
+      return pipeline.call(live, { buildId: c.build ?? 'b-1', categories: ['docs'] });
     },
   };
 }
