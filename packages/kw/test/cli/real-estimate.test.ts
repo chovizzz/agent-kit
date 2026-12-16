@@ -440,6 +440,10 @@ describe('路径形态矩阵:data_dir/ledger/usage.jsonl 与每一级父目录',
       expect(r.err).toBe(`error: E_LEDGER_CORRUPT {"reason":"${why}"}\n`);
       expect(r.out).toBe('');
       noLeak(r.err);
+      if (why === 'ledger_path')
+        expect(
+          w.fsLog.filter((o) => o.op === 'open' && String(o.path).endsWith('usage.jsonl')),
+        ).toEqual([]);
       expectInert(w);
     },
   );

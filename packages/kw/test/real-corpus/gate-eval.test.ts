@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { canonicalJson, sha256Hex, utf8 } from '../../src/util/hash.js';
 import { OUT } from '../corpus/env.js';
+import { settled } from '../helpers/settled.js';
 import {
   assembleAfterGate,
   assertRealCorpusGate,
@@ -71,8 +72,9 @@ describe('G8 输入:入口一次性捕获 eval 四路径(M-RC-ENTRY-SNAPSHOT)', 
         };
       },
     });
-    const pass = await assertRealCorpusGate(s.input('eval', { fs }));
-    expect(isRealCorpusPass(pass)).toBe(true);
+    const got = await settled(assertRealCorpusGate(s.input('eval', { fs })));
+    expect(got).toMatchObject({ ok: true });
+    expect(got.ok && isRealCorpusPass(got.value)).toBe(true);
     expect(opened.filter((p) => p.includes('/never/'))).toEqual([]);
     for (const path of Object.values(entry)) expect(opened).toContain(path);
   });

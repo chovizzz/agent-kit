@@ -295,15 +295,12 @@ describe('R0-6 checkPatternSafety(ReDoS 保守检查)', () => {
     const attack = `${'a'.repeat(4000)}!`;
     for (const p of safe) {
       const re = new RegExp(p, 'u');
-      // 量 CPU 时间、取 3 次最小:墙钟会把机器忙时的等待算进去;灾难性回溯每次都烧满 CPU,阈值不变仍会红
-      let best = Infinity;
-      for (let i = 0; i < 3; i++) {
-        const c0 = process.cpuUsage();
-        re.test(attack);
-        const c = process.cpuUsage(c0);
-        best = Math.min(best, (c.user + c.system) / 1000);
-      }
-      expect(best, `${p}: ${best.toFixed(1)}ms CPU`).toBeLessThan(200);
+      // 量 CPU 时间而不是墙钟:机器忙时的等待不算;灾难性回溯烧的是 CPU,阈值不变仍会红
+      const c0 = process.cpuUsage();
+      re.test(attack);
+      const c = process.cpuUsage(c0);
+      const ms = (c.user + c.system) / 1000;
+      expect(ms, `${p}: ${ms.toFixed(1)}ms CPU`).toBeLessThan(200);
     }
   });
 });
