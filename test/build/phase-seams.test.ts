@@ -65,6 +65,8 @@ const ENTRY_IFACES = [
 
 /** 登记表 1:缝声明(键 = 文件#外层声明.名字,`?` = 可选或带缺省)。需要「生产入口不传」的说明见各入口的调用点登记 */
 const SEAM_DECLS: Registry = [
+  // W0-51 的两个测试缝:只决定 W4 追加键写不写,不开任何能力;生产调用点(`signals collect` 的 command、L0 的 collect-read)都不传
+  ['src/commands/signals-collect.ts#SignalsCollectDeps.phase?', 1],
   ['src/contracts/rsi-phase-caps.ts#assertPhaseCaps.phase', 1],
   ['src/contracts/rsi-phase-caps.ts#assertPhaseCaps.wired?', 1],
   ['src/contracts/rsi-phase-caps.ts#missingPhaseCaps.phase', 1],
@@ -104,6 +106,7 @@ const SEAM_DECLS: Registry = [
   ['src/rsi/personal/growth/readers.ts#GrowthReaderSources.phase', 1],
   ['src/rsi/personal/growth/readers.ts#GrowthReaderSources.wired', 1],
   ['src/rsi/personal/rollback-ports.ts#v1PayloadSync.phase', 1],
+  ['src/signals/pipeline.ts#PipelineDeps.phase?', 1],
 ];
 /** 登记表 2:入口形参原文与入口依赖接口成员名表 */
 const ENTRY_SIGNATURES: Registry = [
