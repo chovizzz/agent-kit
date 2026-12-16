@@ -238,6 +238,8 @@ describe('采集凭据(CaptureReceipt):缺失 / 不符 -> receipt_missing', () =
       ['空对象', {}],
       ['频道不符', mut('proc_stdout', (r) => ({ ...r, channel_id: 'proc_stderr' }))],
       ['未关闭', mut('logs', (r) => ({ ...r, closed: false }))],
+      ['closed 为数字 1(非严格布尔)', mut('logs', (r) => ({ ...r, closed: 1 }))],
+      ['closed 为字符串', mut('logs', (r) => ({ ...r, closed: 'true' }))],
       ['根摘要不符', mut('logs', (r) => ({ ...r, root_sha256: sha256Hex('/elsewhere') }))],
       ['capture_id 格式', mut('logs', (r) => ({ ...r, capture_id: 'abc' }))],
       ['不是对象', mut('logs', () => 'receipt')],
@@ -413,6 +415,51 @@ describe('命中:身份 = {channel_id, path_sha256_16, offset, rule_id}', () => 
         rule_id: 'word:secret:raw',
       },
     ]);
+  });
+
+  it('转义序列在实际读取边界内部被切开:JSON 的 \\uXXXX 与百分号的 %HH 仍报出,偏移 = 最后一个字节', async () => {
+    const raw = Buffer.from(PROBE, 'utf8');
+    const forms: Array<[string, Buffer, number]> = [
+      [
+        'json',
+        Buffer.from(Array.from(raw, (b) => `\\u${b.toString(16).padStart(4, '0')}`).join('')),
+        3, // 边界落在第一个转义内部(`\u0` 之后)
+      ],
+      [
+        'pct',
+        Buffer.from(Array.from(raw, (b) => `%${b.toString(16).padStart(2, '0')}`).join('')),
+        4, // 边界落在第二个转义内部
+      ],
+    ];
+    for (const [name, enc, cutAt] of forms) {
+      const pad = 65536 - cutAt;
+      const f = baseFs();
+      f.writeFile('/w/data/big', Buffer.concat([Buffer.alloc(pad, 0x2e), enc, Buffer.from('.')]));
+      const v = val(await go(f));
+      const hits = v.hits.filter((h) => h.rule_id === `word:secret:${name}`);
+      expect(hits, name).toEqual([
+        {
+          channel_id: 'data_dir',
+          path_sha256_16: p16('big'),
+          offset: pad + enc.length - 1,
+          rule_id: `word:secret:${name}`,
+        },
+      ]);
+      // 对照:同样内容放进短文件(不跨块)也报同一规则
+      const g = baseFs();
+      g.writeFile('/w/data/small', Buffer.concat([Buffer.from('..'), enc]));
+      expect(
+        val(await go(g)).hits.some((h) => h.rule_id === `word:secret:${name}`),
+        name,
+      ).toBe(true);
+    }
+  });
+
+  it('链接目标串与普通文件同口径受单项上限约束', async () => {
+    const f = baseFs();
+    f.symlink('/w/data/ln', 'x'.repeat(100));
+    expect(val(await go(f)).verdict).toBe('clean'); // 对照:默认上限下可扫
+    expect(outcome(await go(f, { limits: { fileBytes: 50 } }))).toEqual(failedWith('limit'));
   });
 
   it('植入任一支持的变体于文件内容中,被报出(经完整的文件管线)', async () => {

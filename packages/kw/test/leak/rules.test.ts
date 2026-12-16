@@ -42,6 +42,21 @@ const run = (s: string | Buffer, sizes?: readonly number[]): string[] => {
 const ruleSet = (h: string[]): string[] =>
   [...new Set(h.map((x) => x.split('@')[0] as string))].sort();
 
+describe('默认规则表运行时不可变', () => {
+  it('改默认表任一规则的 make 或改 id 常量 -> 抛(已冻结);默认匹配器仍命中', () => {
+    const sample = `${AKIA}${body(A_UPPER_NUM, 16)}.`;
+    const before = run(sample);
+    expect(before).toEqual(['rule:aws_key@19']); // 对照:未篡改时命中
+    for (const r of LEAK_RULE_TABLE.rules) {
+      expect(Object.isFrozen(r), r.id).toBe(true);
+      expect(() => Object.assign(r, { make: () => ({ feed() {}, end() {} }) }), r.id).toThrow();
+    }
+    expect(Object.isFrozen(LEAK_RULE_IDS)).toBe(true);
+    expect(() => (LEAK_RULE_IDS as unknown as string[]).pop()).toThrow();
+    expect(run(sample)).toEqual(before);
+  });
+});
+
 describe('流式规则:逐条(offset = 命中最后一个字节;边界按 ASCII 词字符)', () => {
   it('aws_key:AKIA|ASIA + 16 个大写字母数字 + 右边界;固定长', () => {
     for (const p of [AKIA, ASIA]) {

@@ -6,7 +6,7 @@ import { LEAK_RULES_VERSION, leakFail } from './types.js';
  * 状态跨块保留,分块方式不影响结果。边界只按 ASCII 词字符判 `\b`,非 ASCII 字节视为非词字符。
  * 命中位置(`offset`)= 命中最后一个字节的位置(0 起)。
  */
-export const LEAK_RULE_IDS = [
+export const LEAK_RULE_IDS = Object.freeze([
   'aws_key',
   'gh_token',
   'slack_token',
@@ -14,7 +14,7 @@ export const LEAK_RULE_IDS = [
   'google_key',
   'pem_block',
   'auth_header',
-] as const;
+] as const);
 
 type Emit = (ruleId: string, offset: number) => void;
 
@@ -237,37 +237,40 @@ const b64urlCls = (b: number): boolean => alnum(b) || b === 0x5f || b === 0x2d;
 
 export const LEAK_RULE_TABLE: LeakRuleTable = Object.freeze({
   version: LEAK_RULES_VERSION,
-  rules: Object.freeze([
-    { id: 'aws_key', make: () => new FixedRule('rule:aws_key', AWS, 16, ucDigit) },
-    {
-      id: 'gh_token',
-      make: () =>
-        new PrefixRunRule(
-          'rule:gh_token',
-          [oneOf('g'), oneOf('h'), oneOf('pousr'), oneOf('_')],
-          alnum,
-          36,
-        ),
-    },
-    {
-      id: 'slack_token',
-      make: () =>
-        new PrefixRunRule(
-          'rule:slack_token',
-          [oneOf('x'), oneOf('o'), oneOf('x'), oneOf('baprs'), oneOf('-')],
-          (b) => alnum(b) || b === 0x2d,
-          10,
-        ),
-    },
-    {
-      id: 'api_key_sk',
-      make: () =>
-        new PrefixRunRule('rule:api_key_sk', [oneOf('s'), oneOf('k'), oneOf('-')], b64urlCls, 20),
-    },
-    { id: 'google_key', make: () => new FixedRule('rule:google_key', GOOGLE, 35, b64urlCls) },
-    { id: 'pem_block', make: () => new PemRule('rule:pem_block') },
-    { id: 'auth_header', make: () => new AuthRule('rule:auth_header') },
-  ]),
+  // MUTATION-ANCHOR: M-LEAK-RULES-FROZEN(规则描述对象逐个冻结:改默认表的 make 即可静默关掉一条规则)
+  rules: Object.freeze(
+    [
+      { id: 'aws_key', make: () => new FixedRule('rule:aws_key', AWS, 16, ucDigit) },
+      {
+        id: 'gh_token',
+        make: () =>
+          new PrefixRunRule(
+            'rule:gh_token',
+            [oneOf('g'), oneOf('h'), oneOf('pousr'), oneOf('_')],
+            alnum,
+            36,
+          ),
+      },
+      {
+        id: 'slack_token',
+        make: () =>
+          new PrefixRunRule(
+            'rule:slack_token',
+            [oneOf('x'), oneOf('o'), oneOf('x'), oneOf('baprs'), oneOf('-')],
+            (b) => alnum(b) || b === 0x2d,
+            10,
+          ),
+      },
+      {
+        id: 'api_key_sk',
+        make: () =>
+          new PrefixRunRule('rule:api_key_sk', [oneOf('s'), oneOf('k'), oneOf('-')], b64urlCls, 20),
+      },
+      { id: 'google_key', make: () => new FixedRule('rule:google_key', GOOGLE, 35, b64urlCls) },
+      { id: 'pem_block', make: () => new PemRule('rule:pem_block') },
+      { id: 'auth_header', make: () => new AuthRule('rule:auth_header') },
+    ].map((r) => Object.freeze(r)),
+  ),
 });
 
 /** 一组已核对的规则;每个流各取一份独立状态。 */

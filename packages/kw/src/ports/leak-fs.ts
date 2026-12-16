@@ -9,8 +9,10 @@ import type { FsPort } from './fs.js';
  */
 export interface LeakFsPort extends Pick<
   FsPort,
-  'lstat' | 'realpath' | 'opendir' | 'open' | 'fstat' | 'read' | 'close'
+  'lstat' | 'realpath' | 'opendir' | 'fstat' | 'read' | 'close'
 > {
+  /** 只读打开(类型上就不给写模式;`FsPort.open` 的其余模式扫描器够不到)。 */
+  open(p: string, mode: 'read'): Promise<number>;
   /** 符号链接目标的原始字节(不跟随);不存在抛 FsNotFoundError。 */
   readlink(p: string): Promise<Uint8Array>;
   /**

@@ -162,6 +162,35 @@ describe('样本文件:fail-closed 的每条属性各有一个负例', () => {
     // 对照:没有改写时同一夹具可载入(上面的正例),且改写的确是等长的
     expect(SAMPLE_B.toUpperCase().length).toBe(SAMPLE_B.length);
   });
+  it('读后同一 fd 的安全属性复核:只在第二次 fstat 放宽权限或增加硬链接(身份 / 大小 / mtime 不变)-> 拒', async () => {
+    const fs = baseFs();
+    fs.hooks.fstat = (p, call, st) =>
+      p === SAMPLES_PATH && call === 1 ? { ...st, mode: 0o644 } : st;
+    expect(await failure(fs)).toEqual(unsafe);
+    const g = baseFs();
+    g.hooks.fstat = (p, call, st) => (p === SAMPLES_PATH && call === 1 ? { ...st, nlink: 2 } : st);
+    expect(await failure(g)).toEqual(unsafe);
+    // 对照:钩子换成不改任何字段的恒等版本,同一夹具可载入(拒绝确实来自被改的属性)
+    const h = baseFs();
+    h.hooks.fstat = (_p, _call, st) => st;
+    expect(await failure(h)).toEqual({ ok: true });
+  });
+  it('读后 fstat 与末次按路径 lstat 之间被等长改写 -> 拒:末次复核比大小与 mtime,不只比身份', async () => {
+    const fs = baseFs();
+    fs.hooks.fstat = (p, call, st) => {
+      if (p === SAMPLES_PATH && call === 1)
+        fs.overwrite(SAMPLES_PATH, `${SAMPLE_A}\n\n  ${SAMPLE_B.toUpperCase()}  \n`);
+      return st;
+    };
+    expect(await failure(fs)).toEqual(unsafe);
+  });
+  it('可选标记必须是字符串:数组 / 数字等无类型来源 -> words_unsafe;对照:字符串可载入', async () => {
+    for (const bad of [[65, 66, 67, 68], 12345, null, { length: 4 }]) {
+      const r = await failure(baseFs(), { markers: [bad as unknown as string] });
+      expect(r, String(bad)).toEqual(unsafe);
+    }
+    expect(await failure(baseFs(), { markers: [MARKER] })).toEqual({ ok: true });
+  });
   it('非严格 UTF-8 -> 拒;空 / 全空白 -> words_missing', async () => {
     const fs = baseFs();
     fs.writeFile(

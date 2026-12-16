@@ -161,8 +161,8 @@ export type LoadWordSourcesOptions = {
 
 const codePoints = (s: string): number => Array.from(s).length;
 
-function checkWord(s: string, limits: WordLimits): void {
-  if (!isWellFormed(s)) throw leakFail('words_unsafe');
+function checkWord(s: unknown, limits: WordLimits): asserts s is string {
+  if (typeof s !== 'string' || !isWellFormed(s)) throw leakFail('words_unsafe');
   const n = codePoints(s);
   // MUTATION-ANCHOR: M-LEAK-WORD-MIN-LEN(过短的词必须失败,不静默丢)
   if (n < MIN_WORD_CODEPOINTS) throw leakFail('words_unsafe'); // 过短会淹没报告:不静默丢
@@ -232,7 +232,12 @@ async function readSamples(
     await assertNotInGitTree(fs, path);
     await assertNotInGitTree(fs, await fs.realpath(path));
     const again = await fs.lstat(path);
-    if (identityOf(again) !== identityOf(st) || again.kind !== 'file')
+    if (
+      !safe(again) ||
+      identityOf(again) !== identityOf(post) ||
+      again.size !== post.size ||
+      again.mtimeNs !== post.mtimeNs
+    )
       throw leakFail('words_unsafe');
   } finally {
     await fs.close(fd);

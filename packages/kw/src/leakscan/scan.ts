@@ -314,6 +314,8 @@ async function scanChannel(ctx: Ctx, p: Plan): Promise<ChannelScan> {
         ? leakFail('surface_changed')
         : mapIo(e, 'surface_unreadable');
     }
+    // MUTATION-ANCHOR: M-LEAK-LIMIT-FAILCLOSED(链接目标串与普通文件同口径:单项与总量上限)
+    if (target.length > ctx.limits.fileBytes) throw leakFail('limit');
     ctx.counters.bytes += target.length;
     if (ctx.counters.bytes > ctx.limits.totalBytes) throw leakFail('limit');
     const s = contentStream(relB); // 链接目标串本身当内容扫(不跟随)

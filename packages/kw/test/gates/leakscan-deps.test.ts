@@ -1,6 +1,7 @@
 import { posix } from 'node:path';
+import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
-import { importsOf, srcFiles } from '../helpers/deps.js';
+import { srcFiles } from '../helpers/deps.js';
 
 /**
  * KW5 S5.5-a:leakscan/ 只经窄端口(LeakFsPort)读文件;只许引 leakscan/ 自身、ports/、util/、paths/guard,
@@ -15,8 +16,33 @@ const globalsOf = (code: string): string[] =>
     .map(String);
 const targetOf = (rel: string, spec: string): string =>
   posix.normalize(posix.join(posix.dirname(rel), spec));
+/** 用语法树抽模块说明符:静态 import / export-from / import = require / import() / import 类型;目标不是字符串字面量的一律记为不可判定。 */
+const UNDECIDABLE = '<non-literal>';
+const specsOf = (code: string): string[] => {
+  const sf = ts.createSourceFile('x.ts', code, ts.ScriptTarget.Latest, true);
+  const out: string[] = [];
+  const lit = (n: ts.Node | undefined): string =>
+    n && ts.isStringLiteralLike(n) ? n.text : UNDECIDABLE;
+  const walk = (n: ts.Node): void => {
+    if (ts.isImportDeclaration(n)) out.push(lit(n.moduleSpecifier));
+    else if (ts.isExportDeclaration(n) && n.moduleSpecifier) out.push(lit(n.moduleSpecifier));
+    else if (ts.isImportEqualsDeclaration(n) && ts.isExternalModuleReference(n.moduleReference))
+      out.push(lit(n.moduleReference.expression));
+    else if (ts.isImportTypeNode(n))
+      out.push(ts.isLiteralTypeNode(n.argument) ? lit(n.argument.literal) : UNDECIDABLE);
+    else if (
+      ts.isCallExpression(n) &&
+      (n.expression.kind === ts.SyntaxKind.ImportKeyword ||
+        (ts.isIdentifier(n.expression) && n.expression.text === 'require'))
+    )
+      out.push(n.arguments.length === 1 ? lit(n.arguments[0]) : UNDECIDABLE);
+    ts.forEachChild(n, walk);
+  };
+  walk(sf);
+  return out;
+};
 const violations = (rel: string, code: string): string[] =>
-  importsOf(code)
+  specsOf(code)
     .filter((s) =>
       s.startsWith('.') ? !ALLOWED.some((re) => re.test(targetOf(rel, s))) : !BUILTIN_OK.has(s),
     )
@@ -67,5 +93,19 @@ describe('依赖闸:leakscan/(KW5 S5.5-a)', () => {
       'node:crypto',
     ])
       expect(violations('leakscan/x.ts', `import x from '${s}';`), s).toEqual([]);
+  });
+  it('负:动态 import / require / import 类型 / export-from 与不可判定的目标都被发现', () => {
+    for (const code of [
+      "const m = import('node:zlib' as string);",
+      "const m = await import('node:zlib');",
+      'const m = await import(name);',
+      "export * from 'node:zlib';",
+      "import z = require('node:zlib');",
+      "type T = import('node:zlib').Gzip;",
+      'const m = require(name);',
+    ])
+      expect(violations('leakscan/x.ts', code).length, code).toBeGreaterThan(0);
+    // 对照:允许目标的动态形态放行(检出确实来自目标而非形态)
+    expect(violations('leakscan/x.ts', "const m = await import('node:crypto');")).toEqual([]);
   });
 });
