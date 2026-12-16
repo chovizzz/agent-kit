@@ -113,6 +113,21 @@ describe('fsPortOfReadOnly(旧签名处的垫片)', () => {
     );
     expect(log.filter(isWriteOp)).toEqual([]);
   });
+  it('垫片自己拒绝非 read 的 open,不依赖传入的视图已是 readOnlyFsOf 的产物:直接包一个完整底层(结构上满足 ReadOnlyFs)也不触底层(M-S53B-EST-READONLY-SHIM-OPEN)', async () => {
+    const { base, log, mem } = world();
+    const port = fsPortOfReadOnly(base);
+    const before = mem.walk('/').join('|');
+    for (const m of ['create_excl', 'append'] as const)
+      expect(await reason(port.open('/d/new', m, 0o600)), m).toBe('E_REAL_CORPUS_GATE:read_only');
+    expect(log.filter((o) => o.op === 'open')).toEqual([]);
+    expect(mem.walk('/').join('|')).toBe(before);
+    // 对照:read 模式照常转发
+    const fd = await port.open('/d/f', 'read');
+    await port.close(fd);
+    expect(log.filter((o) => o.op === 'open')).toEqual([
+      { op: 'open', path: '/d/f', mode: 'read' },
+    ]);
+  });
   it('读方法经垫片仍可用', async () => {
     const { base } = world();
     const port = fsPortOfReadOnly(readOnlyFsOf(base));

@@ -54,6 +54,24 @@ function expectInert(w: World): void {
   expect(w.envLog.violations).toEqual([]);
 }
 const code = (e: string): string => /^error: (\S+)/.exec(e)?.[1] ?? 'NONE';
+/** 核心入口的直接调用:只读 fs 视图 + 世界里的时钟 / 锁摘要(不经 CLI 与 env 代理)。 */
+const directEnv = (w: World): EstimateEnv => ({
+  fs: readOnlyFsOf(w.host.fs),
+  clock: w.host.clock,
+  uid: 1000,
+  toolRepoRoot: TOOL_REPO,
+  lockPin: w.s.pins.lock,
+});
+/** 把 KwError 归一成 `码:reason`;成功 -> NO_ERROR;其它类型的错误原样上抛(不被当成「已拒」)。 */
+const outcomeOf = async (p: Promise<unknown>): Promise<string> => {
+  try {
+    await p;
+  } catch (e) {
+    if (e instanceof KwError) return `${e.code}:${String(e.detail['reason'])}`;
+    throw e;
+  }
+  return 'NO_ERROR';
+};
 
 describe('成功路径:合法的真配置、不提供 grant / 验收 / 预算 / 质量报告 / 端点 / 密钥', () => {
   it('估算成功(退出码 0);输出键集精确;curate 恒 0;四项端点事实恒 unconfirmed 且无聚合字段;只放行读 KW_REAL_PIN_LOCK 一次', async () => {
@@ -143,6 +161,14 @@ describe('成功路径:合法的真配置、不提供 grant / 验收 / 预算 / 
     const r = await w.run();
     expect(r.code, r.err).toBe(4);
     expect(w.fields()['over']).toEqual({ call: true, build: true, daily: true });
+    expectInert(w);
+  });
+  it('只有单次调用上限超出(build / daily 都未超)-> 退出码 4,输出仍打印(over 只有 call 为真;M-S53B-EXIT-OVER-CALL)', async () => {
+    // call_max 只比输出上限(512)大 8:任何一次调用的输入上界(含 1024 字节固定信封)都使 input + output 超过它
+    const w = await estimateWorld({ yaml: { call: 520 } });
+    const r = await w.run();
+    expect(r.code, r.err).toBe(4);
+    expect(w.fields()['over']).toEqual({ call: true, build: false, daily: false });
     expectInert(w);
   });
 });
@@ -464,6 +490,70 @@ describe('路径形态矩阵:data_dir/ledger/usage.jsonl 与每一级父目录',
     expect(r.err).toBe('error: E_LEDGER_CORRUPT {"reason":"ledger_changed"}\n');
     expect(r.out).toBe('');
   });
+  it.each([
+    [
+      'LL 叶子是符号链接',
+      (w: World) => {
+        w.mem.writeFile(`${DATA_DIR}/ledger/other`, heavy());
+        w.mem.symlink(`${DATA_DIR}/ledger/other`, LEDGER_FILE);
+      },
+    ],
+    [
+      'F 叶子是 FIFO',
+      (w: World) => {
+        w.mem.mkdirp(`${DATA_DIR}/ledger`);
+        w.mem.mkfifo(LEDGER_FILE);
+      },
+    ],
+    ['叶子是目录', (w: World) => w.mem.mkdirp(LEDGER_FILE)],
+  ])(
+    '%s -> 叶子的 lstat 一见到非常规文件就拒:账本路径上零 open(不对链接 / FIFO 发起打开;M-S53B-EST-LEDGER-LEAF)',
+    async (_n, setup) => {
+      const w = await estimateWorld();
+      setup(w);
+      const r = await w.run();
+      expect(r.code, r.err).toBe(4);
+      expect(r.err).toBe('error: E_LEDGER_CORRUPT {"reason":"ledger_unreadable"}\n');
+      // 读取层(readSmallFile)自己也会拒这些叶子并报同一个 reason;只有「打开从未发生」能证明是 lstat 这一道先拒
+      expect(w.fsLog.filter((o) => o.op === 'open' && o.path === LEDGER_FILE)).toEqual([]);
+      expectInert(w);
+    },
+  );
+  it.each([
+    ['半行之前的整行不是 JSON', 'not json\n'],
+    ['整行是 JSON 但形状不对', '{}\n'],
+  ])(
+    '账本内容损坏(%s)-> detail 恒为枚举 reason ledger_content(不透出重放层的行号 / 细节;M-S53B-EST-LEDGER-CONTENT-MAP)',
+    async (_n, bytes) => {
+      const w = await estimateWorld();
+      w.mem.writeFile(LEDGER_FILE, bytes);
+      const r = await w.run();
+      expect(r.code, r.err).toBe(4);
+      expect(r.err).toBe('error: E_LEDGER_CORRUPT {"reason":"ledger_content"}\n');
+      expect(r.out).toBe('');
+    },
+  );
+  it.each([
+    ['配置路径与账本相同', LEDGER_FILE, () => undefined],
+    [
+      '配置路径经父目录别名指向账本',
+      `${DATA_DIR}/ledger-alias/usage.jsonl`,
+      (w: World) => w.mem.symlink(`${DATA_DIR}/ledger`, `${DATA_DIR}/ledger-alias`),
+    ],
+  ])(
+    '%s -> ledger_path;账本文件从未被打开(配置文件本身也是估算不读作账本的受控路径;M-S53B-EST-LEDGER-ROLE-NOLOCKCFG)',
+    async (_n, configPath, extra) => {
+      const w = await estimateWorld();
+      const cfg = await w.loadCfg();
+      w.mem.writeFile(LEDGER_FILE, heavy(1000));
+      extra(w);
+      // 直接走核心入口:配置路径只用于位置检查与角色碰撞检查(CLI 入口里配置必须是可解析的 YAML,不会同时是账本)
+      const o = await outcomeOf(estimateRealCorpus(directEnv(w), cfg, configPath));
+      expect(o).toBe('E_LEDGER_CORRUPT:ledger_path');
+      expect(w.fsLog.filter((x) => x.op === 'open' && x.path === LEDGER_FILE)).toEqual([]);
+      expect(w.fsLog.filter(isWriteOp)).toEqual([]);
+    },
+  );
 });
 
 describe('入口能力:EstimateEnv 精确键集、只读 fs', () => {
@@ -546,5 +636,47 @@ describe('入口能力:EstimateEnv 精确键集、只读 fs', () => {
     );
     expect(r.exit).toBe(0);
     expect(w.fsLog.filter(isWriteOp)).toEqual([]);
+  });
+});
+
+describe('核心入口的配置形态(直接调用;校验层之后的手工构造,运行时仍 fail-closed)', () => {
+  it('缺 model.models -> E_CONFIG{model.models, missing}:没有模型表就没有可信上界,不当作空表(M-S53B-MODELS-MISSING)', async () => {
+    const w = await estimateWorld();
+    const cfg = await w.loadCfg();
+    delete (cfg.model as { models?: unknown }).models;
+    let detail: unknown;
+    try {
+      await estimateRealCorpus(directEnv(w), cfg, CONFIG_PATH);
+    } catch (e) {
+      if (!(e instanceof KwError)) throw e;
+      expect(e.code).toBe('E_CONFIG');
+      detail = e.detail;
+    }
+    expect(detail).toEqual({ path: 'model.models', reason: 'missing' });
+    expect(w.fsLog.filter(isWriteOp)).toEqual([]);
+  });
+  it('model.protocol 交给编解码选择器:gateway + responses 照常估算且与缺省(聊天补全)估算相同;claude-api + protocol 被选择器拒(M-S53B-WIRE-PROTOCOL)', async () => {
+    // 上界公式与协议无关(只核 wire_version 属于已知集合),所以数值相同;协议是否真的传到选择器,
+    // 只在「选择器因协议而拒」时可观察——claude-api 不接受 protocol(配置层本就拒,选择器再拒一次)
+    const base = await estimateWorld();
+    const baseRes = await estimateRealCorpus(directEnv(base), await base.loadCfg(), CONFIG_PATH);
+    const g = await estimateWorld();
+    const gcfg = await g.loadCfg();
+    (gcfg.model as { protocol?: string }).protocol = 'responses';
+    const gRes = await estimateRealCorpus(directEnv(g), gcfg, CONFIG_PATH);
+    expect(gRes.exit).toBe(0);
+    expect(gRes.fields['estimate']).toBe(baseRes.fields['estimate']);
+    const c = await estimateWorld();
+    const ccfg = await c.loadCfg();
+    (ccfg.model as { adapter: string; protocol?: string }).adapter = 'claude-api';
+    (ccfg.model as { protocol?: string }).protocol = 'responses';
+    await expect(estimateRealCorpus(directEnv(c), ccfg, CONFIG_PATH)).rejects.toThrow(
+      'protocol is not for claude-api',
+    );
+    // 对照:同一配置不带 protocol 的 claude-api 照常估算(拒绝来自 protocol,不是来自适配器)
+    const d = await estimateWorld();
+    const dcfg = await d.loadCfg();
+    (dcfg.model as { adapter: string }).adapter = 'claude-api';
+    expect((await estimateRealCorpus(directEnv(d), dcfg, CONFIG_PATH)).exit).toBe(0);
   });
 });

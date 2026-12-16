@@ -160,6 +160,18 @@ describe('assertRealEstimateGate:拒绝(每项各一个负例)', () => {
       'E_CORPUS_REAL_UNAVAILABLE',
     );
   });
+  it('corpus 检查排在最前:corpus 非 real 且 scope / 适配器也不合规 -> 仍报 corpus,fs 录制为空(M-S53B-EST-CORPUS-REAL)', async () => {
+    const s = await scenario();
+    (s.cfg.project as { corpus: string }).corpus = 'fixture';
+    rc(s).scope = 'private';
+    (s.cfg.model as { adapter: string }).adapter = 'fake';
+    const log: FsOp[] = [];
+    expect(await outcome(assertRealEstimateGate(input(s, log)))).toEqual({
+      code: 'E_REAL_CORPUS_GATE',
+      detail: { reason: 'corpus' },
+    });
+    expect(log).toEqual([]);
+  });
   it('锁摘要不符(格式正确但不是这份锁)-> GATE{lock_pin}', async () => {
     const s = await scenario();
     expect(await outcome(assertRealEstimateGate(input(s, null, { lockPin: sha('1') })))).toEqual({
