@@ -278,6 +278,7 @@ export function createGitPort({
             '--no-tags',
             '--no-prune',
             '--no-prune-tags',
+            '--no-recurse-submodules',
             url,
             `+refs/heads/main:${ref}`,
           ),

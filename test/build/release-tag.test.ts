@@ -1049,7 +1049,16 @@ describe('M13-8 release-tag:真实 git 端口(临时仓库 + 临时 bare 远端)
     expect(p.isAncestorOfMain(w.first)).toBe(true);
     const f = argv.find((a) => a[0] === 'fetch');
     expect(f).toBeDefined();
-    expect(f).toEqual(expect.arrayContaining(['--no-tags', '--no-prune', '--no-prune-tags']));
+    expect(f).toEqual(
+      expect.arrayContaining([
+        '--no-tags',
+        '--no-prune',
+        '--no-prune-tags',
+        '--no-recurse-submodules',
+      ]),
+    );
+    // 位置参数 = url + 恰一条 refspec(带冒号的参数只有私有 refspec 这一条)
+    expect(f?.filter((x) => x.includes(':'))).toHaveLength(1);
     expect(f?.filter((x) => x.includes(':refs/release-tag/'))).toHaveLength(1);
   });
   it('deleteLocalTag:ref 在读出 oid 后被换成指向另一个同 oid tag 的符号 ref → 抛,被指向的 tag 保留', async () => {
@@ -1071,9 +1080,10 @@ describe('M13-8 release-tag:真实 git 端口(临时仓库 + 临时 bare 远端)
     let swapped = false;
     const exec: Exec = (cmd, args, o) => {
       if (args[0] === 'update-ref' && args.includes('--stdin') && !swapped) {
-        swapped = true;
         git(w.repo, 'update-ref', '-d', '--no-deref', 'refs/tags/v9.3.2');
         git(w.repo, 'symbolic-ref', 'refs/tags/v9.3.2', 'refs/tags/v9.3.2-other');
+        expect(git(w.repo, 'symbolic-ref', 'refs/tags/v9.3.2')).toBe('refs/tags/v9.3.2-other');
+        swapped = true;
       }
       return defaultExec(cmd, args, o);
     };
