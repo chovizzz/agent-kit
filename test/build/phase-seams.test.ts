@@ -485,6 +485,94 @@ describe('M13-8 不可绕:入口函数引用与调用点(调用图断言)', () =
       ),
     ).toEqual([]);
   });
+  it('负例:re-export 链(转手模块再被导出 / 导入)→ 沿链报出,第一跳之外的后续跳同样逃逸;不相干链不误报', () => {
+    const files = (o: Record<string, string>): Sources => {
+      const m = new Map(src);
+      for (const [k, v] of Object.entries(o)) m.set(k, v);
+      return m;
+    };
+    // 链 A:命名再导出 → 再被命名再导出
+    const a = entryUses(
+      files({
+        'src/rx-b.ts': "export { runHint as go } from './hint.js';\n",
+        'src/rx-c.ts': "export { go } from './rx-b.js';\n",
+      }),
+      ENTRY_FNS,
+    ).escapes;
+    expect(a).toContain('src/rx-b.ts#runHint:re-export');
+    expect(a).toContain('src/rx-c.ts#re-export-chain:rx-b');
+    // 链 B:先 import 再 export(改名)→ 第三方命名导入转手模块后调用
+    const b = entryUses(
+      files({
+        'src/rx-b.ts': "import { runHint } from './hint.js';\nexport { runHint as go };\n",
+        'src/rx-c.ts': "import { go } from './rx-b.js';\ngo(['x'], { phase: 1 });\n",
+      }),
+      ENTRY_FNS,
+    ).escapes;
+    expect(b).toContain('src/rx-c.ts#re-export-chain:rx-b');
+    // 链 C:转手模块只用导出的解构声明(入口名不改名,第一跳本身不被逐引用规则抓到)→ 整模块再导出 / 命名空间逸出仍被抓
+    const c = entryUses(
+      files({
+        'src/rx-b.ts': "export const { runHint } = await import('./hint.js');\n",
+        'src/rx-c.ts': "export * from './rx-b.js';\n",
+        'src/rx-d.ts': "import * as m from './rx-b.js';\nuse(m);\n",
+      }),
+      ENTRY_FNS,
+    ).escapes;
+    expect(c).toContain('src/rx-c.ts#export-star:rx-b');
+    expect(c).toContain('src/rx-d.ts#namespace:escapes-as-value:m');
+    // 链 D:三跳 `export *`
+    const d = entryUses(
+      files({
+        'src/rx-b.ts': "export * from './hint.js';\n",
+        'src/rx-c.ts': "export * from './rx-b.js';\n",
+        'src/rx-d.ts': "export * from './rx-c.js';\n",
+      }),
+      ENTRY_FNS,
+    ).escapes;
+    for (const f of ['rx-b:hint', 'rx-c:rx-b', 'rx-d:rx-c']) {
+      const [from, to] = f.split(':');
+      expect(d, f).toContain(`src/${from}.ts#export-star:${to}`);
+    }
+    // 对照:与入口无关的链(含从无关模块的命名导出 / 导入)不误报
+    const ok = entryUses(
+      files({
+        'src/rx-b.ts': "export { other } from './common.js';\nexport * from './common.js';\n",
+        'src/rx-c.ts': "import { other } from './rx-b.js';\nexport { other };\n",
+      }),
+      ENTRY_FNS,
+    ).escapes;
+    expect(ok).toEqual([]);
+  });
+  it('负例:剩余解构带出入口(`{ a, ...rest } = 命名空间 / 动态导入`)→ 逃逸;无剩余元素的具名解构与无关模块的剩余解构不误报', () => {
+    const bad = [
+      "const { runHint, ...rest } = await import('./hint.js');\n",
+      "import * as m from './hint.js';\nconst { ...r } = m;\n",
+      "const m = await import('./hint.js');\nconst { a, ...rest } = m;\n",
+      "const { ...r } = (await import('./auto/entry.js'));\n",
+    ];
+    for (const code of bad) {
+      const esc = entryUses(plus('src/rx-r.ts', code), ENTRY_FNS).escapes;
+      expect(esc, code).toContain('src/rx-r.ts#namespace:rest-destructure');
+    }
+    // 经转手模块得到的命名空间同样
+    const m = new Map(src);
+    m.set('src/rx-b.ts', "export * from './hint.js';\n");
+    m.set('src/rx-r.ts', "import * as ns from './rx-b.js';\nconst { x, ...r } = ns;\n");
+    expect(entryUses(m, ENTRY_FNS).escapes).toContain('src/rx-r.ts#namespace:rest-destructure');
+    for (const code of [
+      "const { runHint } = await import('./hint.js');\n",
+      "const { a, ...rest } = await import('./common.js');\n",
+      'const { a, ...rest } = obj;\n',
+    ]) {
+      expect(
+        entryUses(plus('src/rx-r.ts', code), ENTRY_FNS).escapes.filter((e) =>
+          e.startsWith('src/rx-r.ts'),
+        ),
+        code,
+      ).toEqual([]);
+    }
+  });
   it('负例:命名空间作为值逸出(整命名空间再导出 / 传参 / 赋值后计算键访问)→ 逸出即违规', () => {
     const cases: [string, string][] = [
       ["import * as h from './hint.js';\nexport { h };\n", 'h'],
