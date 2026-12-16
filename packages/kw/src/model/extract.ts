@@ -1,4 +1,12 @@
-import type { Destination, DenyLayer, ModelPipeline, ModelResult } from '../ports/model.js';
+import type {
+  Destination,
+  DenyLayer,
+  ModelPipeline,
+  ModelResult,
+  UnauthorizedModelRequest,
+} from '../ports/model.js';
+import type { TaggedModelRequest } from '../ports/provenance.js';
+import type { Provenance } from './provenance.js';
 import type { Candidate, CandidateSource, Chunk, ExtractResult, FieldRef } from '../ports/types.js';
 import { sha256Hex } from '../util/hash.js';
 
@@ -151,6 +159,11 @@ export type ModelCandidateSourceDeps = {
   maxOutputTokens: number;
   /** 只在「ok + 用量精确 + 候选解析通过」时调用;未知用量 / 拒绝 / 失败 / 协议错误一律不调(C5.5)。 */
   onExact?: OnExactCandidates;
+  /**
+   * 真路径才给(§19.16):块先签发生成记录、请求只带来源(不手拼 `system` / `user` / `paths`),解析出的候选再签发候选记录。
+   * 块不在锁内 / 文件摘要不符 -> 该块失败(`provenance`),零请求。不给 = 既有行为。
+   */
+  provenance?: Pick<Provenance, 'recordChunk' | 'recordCandidate' | 'extractSend'>;
 };
 
 /** 抽取的 `CandidateSource`(§14.1):经 ModelPipeline 调用;解析失败走 protocol_error 路径。 */
@@ -169,27 +182,46 @@ export function createModelCandidateSource(
   return {
     stats,
     async extract(chunk): Promise<ExtractResult> {
-      const r = await d.pipeline.call(
-        {
-          purpose: 'extract',
-          system: EXTRACT_SYSTEM,
-          user: extractUser(chunk),
-          max_output_tokens: d.maxOutputTokens,
-          call_id: `x-${sha256Hex(chunk.chunk_id).slice(0, 24)}`,
-          // 请求头 `file:` 带完整逻辑路径:出站扫描按路径口径处理它(组件熵 + 完整路径只跑自定义规则)
-          paths: [chunk.file],
-        },
-        { buildId: d.buildId, categories: [d.categoryOf(chunk.file)] },
-      );
+      const callId = `x-${sha256Hex(chunk.chunk_id).slice(0, 24)}`;
+      const rec = d.provenance?.recordChunk(chunk) ?? null;
+      if (d.provenance !== undefined && rec === null)
+        return { kind: 'failed', cause: 'provenance' };
+      const req: UnauthorizedModelRequest | TaggedModelRequest =
+        d.provenance !== undefined && rec !== null
+          ? {
+              purpose: 'extract',
+              max_output_tokens: d.maxOutputTokens,
+              call_id: callId,
+              send: d.provenance.extractSend(rec),
+            }
+          : {
+              purpose: 'extract',
+              system: EXTRACT_SYSTEM,
+              user: extractUser(chunk),
+              max_output_tokens: d.maxOutputTokens,
+              call_id: callId,
+              // 请求头 `file:` 带完整逻辑路径:出站扫描按路径口径处理它(组件熵 + 完整路径只跑自定义规则)
+              paths: [chunk.file],
+            };
+      const r = await d.pipeline.call(req, {
+        buildId: d.buildId,
+        categories: [d.categoryOf(chunk.file)],
+      });
       // 出站扫描命中 = 该块失败(计入既有失败阈值),不是预算 / 审批停机(§19.15 第 8 条)
       // MUTATION-ANCHOR: M-S53-OUTBOUND-EXTRACT-MAP(改回按 budget_denied 记层 -> 一个块的扫描命中让整次构建停机退出码 4)
       if (r.kind === 'denied' && r.layer === 'outbound_scan')
         return { kind: 'failed', cause: 'outbound_scan' };
+      // 来源标签校验未过同口径:该块失败(计入既有失败阈值),不是预算 / 审批停机(不记入 `stats.denied`)
+      if (r.kind === 'denied' && r.layer === 'provenance')
+        return { kind: 'failed', cause: 'provenance' };
       if (r.kind === 'denied') {
         stats.denied.push(r.layer);
         return { kind: 'failed', cause: 'budget_denied' };
       }
       const res = mapExtract(r, (t) => fromText(t, chunk));
+      // 候选的生成记录由产出它们的这一阶段在产出时签发(消费方不补签);引文不是块子串 -> 无记录(后续 verify 即拒)
+      if (d.provenance !== undefined && rec !== null && res.kind === 'ok')
+        for (const c of res.candidates) d.provenance.recordCandidate(rec, c.quote);
       // MUTATION-ANCHOR: M-CACHE-ONLY-OK-EXACT(未知用量也回调 -> 缓存收录了结算按全额的结果)
       if (d.onExact && r.kind === 'ok' && r.usage.kind === 'exact' && res.kind === 'ok')
         await d.onExact(chunk, res.candidates, r.sent_to);

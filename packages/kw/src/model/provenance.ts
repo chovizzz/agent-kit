@@ -1,0 +1,504 @@
+/**
+ * 来源标签的签发与校验(CONTRACT §19.16,S5.3b-2「G11 前半」)。只依赖 `ports/` 与纯函数 `util/hash`。
+ *
+ * 一个 `Provenance` 实例 = 一个授权上下文(`grant` 摘要 + `VerifiedCorpus` 摘要 + 锁内文件集合 + 受控模板登记):
+ * - 生产者(抽取阶段)签发**生成记录**:`recordChunk`(块,绑锁内文件与块文本摘要)、`recordCandidate`(候选的引文必须是块的子串);
+ * - 发送装配(`gate.assemble`)按用途的**固定槽位表**生成最终 `system` / `user` 字节,并为每个槽位签发**单次发送标签**
+ *   (绑 purpose / call_id / attempt / 槽位 / 字节摘要);调用方不手拼正文;
+ * - `gate.verify` **只信本实例登记的对象与重算的摘要**:槽位与用途、首尾相接铺满、标签归属 / 上下文 / 尝试、
+ *   重算每个区间的 sha256、块与候选的追溯链、路径熵豁免区间。任一不过 → 拒(预留之前,不落账,零请求)。
+ * 不持久化:新实例 = 登记清空,旧缓存产物 / 旧 release 内容没有证据 → 不可发送(§12-5,fail-closed;不做补签)。
+ */
+import type {
+  AssembleResult,
+  ExemptRange,
+  FinalPayload,
+  PayloadSlot,
+  ProvenanceDenyReason,
+  ProvenanceGate,
+  SendPurpose,
+  SendSpec,
+  SourceRecord,
+  SourceTag,
+  TagKind,
+  VerifyResult,
+} from '../ports/provenance.js';
+import type { Chunk, JudgeRequest } from '../ports/types.js';
+import { canonicalJson, sha256Hex } from '../util/hash.js';
+
+/** 受控模板 id -> 文本:由组合根在装配时给定(类型上没有调用方数据入口)。 */
+export type SendTemplates = { readonly extract_system: string; readonly verify_system: string };
+
+export type ProvenanceInit = {
+  /** 授权链摘要(`OwnerGrant` 的 sha256)与已验证语料(锁)摘要:二者拼成上下文,标签 / 记录跨上下文复用即拒。 */
+  grantSha256: string;
+  corpusSha256: string;
+  /** 锁内文件:逻辑路径(`<源 id>/<锁内路径>`)-> 文件 sha256。 */
+  files: ReadonlyMap<string, string>;
+  templates: SendTemplates;
+};
+
+export type ChunkFacts = Pick<
+  Chunk,
+  'chunk_id' | 'file' | 'file_sha256' | 'format' | 'span' | 'text'
+>;
+
+export type Provenance = {
+  readonly gate: ProvenanceGate;
+  /** 签发块的生成记录:文件不在锁内或 `file_sha256` 与锁不符 -> null。 */
+  recordChunk(c: ChunkFacts): SourceRecord | null;
+  /** 签发候选的生成记录:引文不是该块的子串 -> null(链断,不补签)。 */
+  recordCandidate(chunk: SourceRecord, quote: string): SourceRecord | null;
+  /** 该块是否已有这些引文的候选记录(缓存命中是否带证据)。 */
+  hasCandidates(c: Pick<Chunk, 'text'>, quotes: readonly string[]): boolean;
+  extractSend(chunk: SourceRecord): SendSpec;
+  /** 判定请求的发送规格;块或候选没有本实例签发的记录 -> null。 */
+  verifySend(req: JudgeRequest): SendSpec | null;
+};
+
+const sha = (s: string): string => sha256Hex(s);
+
+type ChunkInfo = {
+  kind: 'chunk';
+  ctx: string;
+  chunk_id: string;
+  file: string;
+  format: string;
+  text: string;
+  textSha: string;
+  start: number;
+  end: number;
+};
+type CandInfo = { kind: 'candidate'; ctx: string; chunk: SourceRecord; quote: string };
+type TagInfo = {
+  kind: TagKind;
+  ctx: string;
+  purpose: SendPurpose;
+  call_id: string;
+  attempt: number;
+  slot: string;
+  textSha: string;
+  rec?: SourceRecord;
+  templateId?: string;
+};
+
+type SlotRule = {
+  slot: string;
+  target: 'system' | 'user';
+  kinds: readonly TagKind[];
+  template?: string;
+};
+/**
+ * 用途分表(§4.-2.3):extract 只允许 {controlled_template, approved_corpus_chunk};verify 只允许
+ * {controlled_template, approved_corpus_chunk(块文本), derived_from(引文 / 字段)};answer(-3)的槽位表在 -3 才有,
+ * 此处未登记 = 任何 answer 载荷一律拒。`frozen_question` 只声明类型,本块没有签发入口。
+ */
+// MUTATION-ANCHOR: M-S53B-TAG-PURPOSE-TABLE(放宽分表 -> 用途与标签类别错配的载荷被放行)
+const LAYOUT: Readonly<Partial<Record<SendPurpose, readonly SlotRule[]>>> = {
+  extract: [
+    {
+      slot: 'system',
+      target: 'system',
+      kinds: ['controlled_template'],
+      template: 'extract_system',
+    },
+    { slot: 'head', target: 'user', kinds: ['approved_corpus_chunk'] },
+    { slot: 'body', target: 'user', kinds: ['approved_corpus_chunk'] },
+  ],
+  verify: [
+    { slot: 'system', target: 'system', kinds: ['controlled_template'], template: 'verify_system' },
+    { slot: 'u_open', target: 'user', kinds: ['controlled_template'], template: 'verify_open' },
+    { slot: 'chunk', target: 'user', kinds: ['approved_corpus_chunk'] },
+    { slot: 'u_fields', target: 'user', kinds: ['controlled_template'], template: 'verify_fields' },
+    { slot: 'fields', target: 'user', kinds: ['derived_from'] },
+    { slot: 'u_quote', target: 'user', kinds: ['controlled_template'], template: 'verify_quote' },
+    { slot: 'quote', target: 'user', kinds: ['derived_from'] },
+    { slot: 'u_close', target: 'user', kinds: ['controlled_template'], template: 'verify_close' },
+  ],
+};
+
+/** 判定请求 `canonicalJson` 的固定骨架片段(键序固定:chunk_text < fields < quote);装配结果与 `canonicalJson(req)` 逐字节比对。 */
+const VERIFY_FRAGMENTS = {
+  verify_open: '{"chunk_text":',
+  verify_fields: ',"fields":',
+  verify_quote: ',"quote":',
+  verify_close: '}',
+} as const;
+
+const KEYS_PAYLOAD = [
+  'purpose',
+  'system',
+  'user',
+  'max_output_tokens',
+  'call_id',
+  'attempt',
+  'destination',
+  'adapter',
+  'protocol',
+  'model',
+  'tags',
+  'exempt',
+].sort();
+const sameKeys = (o: object, want: readonly string[]): boolean => {
+  const k = Object.keys(o).sort();
+  return k.length === want.length && k.every((x, i) => x === want[i]);
+};
+
+/** 引文是块的子串(json / csv:块里的呈现带转义,同样接受转义形态;其余形态 fail-closed 拒)。 */
+// MUTATION-ANCHOR: M-S53B-TAG-QUOTE-SUBSTRING(去掉子串检查 -> 非授权块内容的引文被签发 / 放行)
+function quoteInChunk(text: string, quote: string): boolean {
+  if (quote.length === 0) return false;
+  if (text.includes(quote)) return true;
+  const j = JSON.stringify(quote).slice(1, -1);
+  if (text.includes(j)) return true;
+  return text.includes(quote.replaceAll('"', '""'));
+}
+
+const headOf = (i: ChunkInfo): { head: string; fileAt: number } => {
+  const pre = `chunk_id: ${i.chunk_id}\n`;
+  const line = `file: ${i.file}`;
+  return { head: `${pre}${line}\nformat: ${i.format}\n---\n`, fileAt: pre.length };
+};
+
+export function createProvenance(init: ProvenanceInit): Provenance {
+  const ctx = sha(canonicalJson({ g: init.grantSha256, c: init.corpusSha256 }));
+  const files = new Map(init.files);
+  const templates: Record<string, string> = {
+    extract_system: init.templates.extract_system,
+    verify_system: init.templates.verify_system,
+    ...VERIFY_FRAGMENTS,
+  };
+  const records = new WeakMap<object, ChunkInfo | CandInfo>();
+  const tagInfo = new WeakMap<object, TagInfo>();
+  const byText = new Map<string, SourceRecord[]>();
+  const candidates = new WeakMap<object, Map<string, SourceRecord>>();
+
+  const mkRecord = (kind: 'chunk' | 'candidate', info: ChunkInfo | CandInfo): SourceRecord => {
+    const r = Object.freeze({ kind }) as unknown as SourceRecord;
+    records.set(r, info);
+    return r;
+  };
+  // MUTATION-ANCHOR: M-S53B-TAG-UNFORGEABLE(承认任意结构相同的对象 / 去掉登记 -> 伪造标签被放行)
+  const mkTag = (i: TagInfo): SourceTag => {
+    const t = Object.freeze({ kind: i.kind }) as unknown as SourceTag;
+    tagInfo.set(t, i);
+    return t;
+  };
+  const chunkInfoOf = (r: unknown): ChunkInfo | null => {
+    if (typeof r !== 'object' || r === null) return null;
+    const i = records.get(r);
+    return i !== undefined && i.kind === 'chunk' && i.ctx === ctx ? i : null;
+  };
+  const candInfoOf = (r: unknown): CandInfo | null => {
+    if (typeof r !== 'object' || r === null) return null;
+    const i = records.get(r);
+    return i !== undefined && i.kind === 'candidate' && i.ctx === ctx ? i : null;
+  };
+
+  const recordChunk = (c: ChunkFacts): SourceRecord | null => {
+    const lockSha = files.get(c.file);
+    if (lockSha === undefined || lockSha !== c.file_sha256) return null;
+    if (
+      !Number.isInteger(c.span.start) ||
+      !Number.isInteger(c.span.end) ||
+      c.span.end < c.span.start
+    )
+      return null;
+    const info: ChunkInfo = {
+      kind: 'chunk',
+      ctx,
+      chunk_id: c.chunk_id,
+      file: c.file,
+      format: c.format,
+      text: c.text,
+      textSha: sha(c.text),
+      start: c.span.start,
+      end: c.span.end,
+    };
+    const rec = mkRecord('chunk', info);
+    const list = byText.get(info.textSha) ?? [];
+    list.push(rec);
+    byText.set(info.textSha, list);
+    return rec;
+  };
+
+  const recordCandidate = (chunk: SourceRecord, quote: string): SourceRecord | null => {
+    const ci = chunkInfoOf(chunk);
+    if (ci === null || typeof quote !== 'string' || !quoteInChunk(ci.text, quote)) return null;
+    const m = candidates.get(chunk) ?? new Map<string, SourceRecord>();
+    const have = m.get(quote);
+    if (have !== undefined) return have;
+    const rec = mkRecord('candidate', { kind: 'candidate', ctx, chunk, quote });
+    m.set(quote, rec);
+    candidates.set(chunk, m);
+    return rec;
+  };
+
+  const findCandidate = (
+    text: string,
+    quote: string,
+  ): { chunk: SourceRecord; cand: SourceRecord } | null => {
+    for (const chunk of byText.get(sha(text)) ?? []) {
+      const cand = candidates.get(chunk)?.get(quote);
+      if (cand !== undefined) return { chunk, cand };
+    }
+    return null;
+  };
+
+  const tagOf = (
+    kind: TagKind,
+    c: { purpose: SendPurpose; call_id: string; attempt: number },
+    slot: string,
+    text: string,
+    extra: { rec?: SourceRecord; templateId?: string } = {},
+  ): SourceTag =>
+    mkTag({
+      kind,
+      ctx,
+      purpose: c.purpose,
+      call_id: c.call_id,
+      attempt: c.attempt,
+      slot,
+      textSha: sha(text),
+      ...extra,
+    });
+
+  const deny = (reason: ProvenanceDenyReason): { ok: false; reason: ProvenanceDenyReason } => ({
+    ok: false,
+    reason,
+  });
+
+  const assemble: ProvenanceGate['assemble'] = (send, c): AssembleResult => {
+    try {
+      if (typeof send !== 'object' || send === null) return deny('no_send');
+      if (send.send !== c.purpose) return deny('purpose');
+      if (c.purpose === 'extract') {
+        const s = send as Extract<SendSpec, { send: 'extract' }>;
+        if (!sameKeys(s, ['send', 'chunk'])) return deny('shape');
+        const ci = chunkInfoOf(s.chunk);
+        if (ci === null) return deny('record');
+        const { head, fileAt } = headOf(ci);
+        const sys = templates['extract_system'] as string;
+        const user = head + ci.text;
+        const slots: PayloadSlot[] = [
+          {
+            slot: 'system',
+            target: 'system',
+            start: 0,
+            end: sys.length,
+            tag: tagOf('controlled_template', c, 'system', sys, { templateId: 'extract_system' }),
+          },
+          {
+            slot: 'head',
+            target: 'user',
+            start: 0,
+            end: head.length,
+            tag: tagOf('approved_corpus_chunk', c, 'head', head, { rec: s.chunk }),
+          },
+          {
+            slot: 'body',
+            target: 'user',
+            start: head.length,
+            end: user.length,
+            tag: tagOf('approved_corpus_chunk', c, 'body', ci.text, { rec: s.chunk }),
+          },
+        ];
+        const exempt: ExemptRange[] = [
+          { slot: 'user', start: fileAt, end: fileAt + `file: ${ci.file}`.length },
+        ];
+        return {
+          ok: true,
+          system: sys,
+          user,
+          tags: Object.freeze(slots.map((x) => Object.freeze(x))),
+          exempt: Object.freeze(exempt.map((x) => Object.freeze(x))),
+        };
+      }
+      if (c.purpose === 'verify') {
+        const s = send as Extract<SendSpec, { send: 'verify' }>;
+        if (!sameKeys(s, ['send', 'chunk', 'candidate', 'request'])) return deny('shape');
+        const ci = chunkInfoOf(s.chunk);
+        const ki = candInfoOf(s.candidate);
+        if (ci === null || ki === null) return deny('record');
+        if (ki.chunk !== s.chunk) return deny('chain');
+        const req = s.request;
+        if (req.chunk_text !== ci.text || req.quote !== ki.quote) return deny('chain');
+        const parts = {
+          open: VERIFY_FRAGMENTS.verify_open,
+          chunk: JSON.stringify(req.chunk_text),
+          fields_t: VERIFY_FRAGMENTS.verify_fields,
+          fields: canonicalJson(req.fields),
+          quote_t: VERIFY_FRAGMENTS.verify_quote,
+          quote: JSON.stringify(req.quote),
+          close: VERIFY_FRAGMENTS.verify_close,
+        };
+        const user = Object.values(parts).join('');
+        // 装配结果必须与既有判定请求序列化逐字节相同(发送字节不因来源机制改变)
+        if (user !== canonicalJson(req)) return deny('layout');
+        const sys = templates['verify_system'] as string;
+        const seq: Array<
+          [string, 'system' | 'user', string, TagKind, { rec?: SourceRecord; templateId?: string }]
+        > = [
+          ['system', 'system', sys, 'controlled_template', { templateId: 'verify_system' }],
+          ['u_open', 'user', parts.open, 'controlled_template', { templateId: 'verify_open' }],
+          ['chunk', 'user', parts.chunk, 'approved_corpus_chunk', { rec: s.chunk }],
+          [
+            'u_fields',
+            'user',
+            parts.fields_t,
+            'controlled_template',
+            { templateId: 'verify_fields' },
+          ],
+          ['fields', 'user', parts.fields, 'derived_from', { rec: s.candidate }],
+          ['u_quote', 'user', parts.quote_t, 'controlled_template', { templateId: 'verify_quote' }],
+          ['quote', 'user', parts.quote, 'derived_from', { rec: s.candidate }],
+          ['u_close', 'user', parts.close, 'controlled_template', { templateId: 'verify_close' }],
+        ];
+        let at = 0;
+        const slots = seq.map(([slot, target, text, kind, extra]) => {
+          const start = target === 'system' ? 0 : at;
+          if (target === 'user') at += text.length;
+          return Object.freeze({
+            slot,
+            target,
+            start,
+            end: start + text.length,
+            tag: tagOf(kind, c, slot, text, extra),
+          });
+        });
+        return {
+          ok: true,
+          system: sys,
+          user,
+          tags: Object.freeze(slots),
+          exempt: Object.freeze([]),
+        };
+      }
+      return deny('purpose');
+    } catch {
+      return deny('shape');
+    }
+  };
+
+  const verify = (p: FinalPayload): VerifyResult => {
+    try {
+      if (typeof p !== 'object' || p === null || !sameKeys(p, KEYS_PAYLOAD)) return deny('shape');
+      if (typeof p.system !== 'string' || typeof p.user !== 'string') return deny('shape');
+      if (!Array.isArray(p.tags) || !Array.isArray(p.exempt)) return deny('shape');
+      const layout = (LAYOUT as Record<string, readonly SlotRule[] | undefined>)[p.purpose];
+      if (layout === undefined) return deny('purpose');
+      if (p.tags.length !== layout.length) return deny('layout');
+      const seen = new Set<object>();
+      const cursor = { system: 0, user: 0 };
+      const bytes: Record<string, string> = {};
+      let chunkRec: SourceRecord | undefined;
+      for (let i = 0; i < layout.length; i++) {
+        const rule = layout[i] as SlotRule;
+        const s = p.tags[i] as PayloadSlot;
+        if (
+          typeof s !== 'object' ||
+          s === null ||
+          !sameKeys(s, ['slot', 'target', 'start', 'end', 'tag'])
+        )
+          return deny('shape');
+        if (s.slot !== rule.slot || s.target !== rule.target) return deny('layout');
+        // 首尾相接、恰好铺满:不留未标注的字节,不重叠
+        const body = rule.target === 'system' ? p.system : p.user;
+        if (
+          s.start !== cursor[rule.target] ||
+          !Number.isInteger(s.end) ||
+          s.end < s.start ||
+          s.end > body.length
+        )
+          return deny('layout');
+        cursor[rule.target] = s.end;
+        const t = typeof s.tag === 'object' && s.tag !== null ? tagInfo.get(s.tag) : undefined;
+        // MUTATION-ANCHOR: M-S53B-TAG-UNKNOWN-DENY(未登记的标签当作可信 -> 伪造 / 未知标签放行)
+        if (t === undefined) return deny('tag');
+        if (seen.has(s.tag)) return deny('layout');
+        seen.add(s.tag);
+        // MUTATION-ANCHOR: M-S53B-TAG-CONTEXT-BOUND(不核上下文 / 用途 / 槽位 / 尝试 -> 跨 grant、跨用途、跨槽或旧尝试的标签复用被放行)
+        if (t.ctx !== ctx) return deny('context');
+        if (t.purpose !== p.purpose || t.slot !== rule.slot || !rule.kinds.includes(t.kind))
+          return deny('layout');
+        if (t.attempt !== p.attempt || t.call_id !== p.call_id) return deny('attempt');
+        const text = body.slice(s.start, s.end);
+        // MUTATION-ANCHOR: M-S53B-TAG-BYTE-BIND(不重算摘要 -> 改一个字节的载荷仍被放行)
+        if (sha(text) !== t.textSha) return deny('bytes');
+        bytes[rule.slot] = text;
+        if (t.kind === 'controlled_template') {
+          // MUTATION-ANCHOR: M-S53B-TAG-TEMPLATE-NO-DATA(模板槽接受调用方文本 -> 数据冒充模板)
+          const want = rule.template === undefined ? undefined : templates[rule.template];
+          if (t.templateId !== rule.template || want === undefined || text !== want)
+            return deny('bytes');
+        } else {
+          const ri = t.rec;
+          if (t.kind === 'approved_corpus_chunk') {
+            const ci = chunkInfoOf(ri);
+            if (ci === null || ri === undefined) return deny('record');
+            if (files.get(ci.file) === undefined) return deny('record');
+            if (chunkRec !== undefined && chunkRec !== ri) return deny('chain');
+            chunkRec = ri;
+            const want =
+              rule.slot === 'head'
+                ? headOf(ci).head
+                : rule.slot === 'body'
+                  ? ci.text
+                  : JSON.stringify(ci.text);
+            if (text !== want) return deny('bytes');
+          }
+        }
+      }
+      if (cursor.system !== p.system.length || cursor.user !== p.user.length) return deny('layout');
+      // 追溯链:derived_from 的候选记录必须属于同一授权链里**同一个**块,且引文是该块的子串
+      if (p.purpose === 'verify') {
+        // MUTATION-ANCHOR: M-S53B-TAG-DERIVED-CHAIN(不核候选记录与块记录同源 -> 链断的候选被放行)
+        const ci = chunkRec === undefined ? null : chunkInfoOf(chunkRec);
+        if (ci === null) return deny('chain');
+        const recOf = (slot: string): SourceRecord | undefined =>
+          tagInfo.get((p.tags.find((x) => x.slot === slot) as PayloadSlot).tag)?.rec;
+        const cand = recOf('quote');
+        if (cand === undefined || recOf('fields') !== cand) return deny('chain');
+        const ki = candInfoOf(cand);
+        if (ki === null || ki.chunk !== chunkRec) return deny('chain');
+        if (!quoteInChunk(ci.text, ki.quote)) return deny('chain');
+        if (bytes['quote'] !== JSON.stringify(ki.quote)) return deny('bytes');
+        if (p.exempt.length !== 0) return deny('exempt');
+      } else {
+        // extract:恰一个豁免区间,且恰是头槽里的 `file: <锁内路径>` 行
+        const ci = chunkRec === undefined ? null : chunkInfoOf(chunkRec);
+        if (ci === null) return deny('chain');
+        const { fileAt } = headOf(ci);
+        const e = p.exempt[0];
+        if (
+          p.exempt.length !== 1 ||
+          e === undefined ||
+          !sameKeys(e, ['slot', 'start', 'end']) ||
+          e.slot !== 'user' ||
+          e.start !== fileAt ||
+          e.end !== fileAt + `file: ${ci.file}`.length ||
+          p.user.slice(e.start, e.end) !== `file: ${ci.file}`
+        )
+          return deny('exempt');
+      }
+      return { ok: true };
+    } catch {
+      return deny('shape');
+    }
+  };
+
+  return {
+    gate: { assemble, verify },
+    recordChunk,
+    recordCandidate,
+    hasCandidates(c, quotes) {
+      return quotes.every((q) => findCandidate(c.text, q) !== null);
+    },
+    extractSend: (chunk) => Object.freeze({ send: 'extract', chunk }),
+    verifySend(req) {
+      const f = findCandidate(req.chunk_text, req.quote);
+      if (f === null) return null;
+      return Object.freeze({ send: 'verify', chunk: f.chunk, candidate: f.cand, request: req });
+    },
+  };
+}

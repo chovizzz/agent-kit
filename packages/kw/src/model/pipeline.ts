@@ -2,12 +2,19 @@ import { authorizeSend } from '../approval/gate.js';
 import type { BudgetGate } from '../budget/gate.js';
 import type { Clock } from '../ports/fs.js';
 import type { Scanner } from '../scan/scanner.js';
+import type {
+  ExemptRange,
+  FinalPayload,
+  ProvenanceGate,
+  TaggedModelRequest,
+} from '../ports/provenance.js';
 import { reservationOf } from './reservation.js';
 import type {
   ApprovalGate,
   Destination,
   ModelAdapter,
   ModelPipeline,
+  ModelPurpose,
   ModelResult,
   PipelineResult,
   Scheduler,
@@ -43,16 +50,29 @@ export type ModelPipelineDeps = {
    * 使依赖上下文的规则(如要求 `file:` 后接指定路径的自定义正则)不因路径被占位符替换而漏检;只有熵规则对路径区间豁免(改按组件扫)。
    */
   outboundNoEntropy?: Scanner;
+  /**
+   * 来源标签闸(§19.16,G11 前半):**由装配处注入,不由请求方决定**。给了 = 真路径:每个请求必须是带来源的 `TaggedModelRequest`
+   * (裸 `system` / `user` 一律 `denied{provenance}`),每次尝试在出站扫描、预检、预留之前先装配并校验同一份 `FinalPayload`;
+   * 不给 = fake / 夹具路径(行为与既有一致;此时带来源的请求同样被拒——装配错位 fail-closed)。
+   */
+  provenance?: ProvenanceGate;
+  /** 载荷快照里记录的协议 / 模型(装配处给;不给 = 空串)。只进 `FinalPayload`,不影响发送字节。 */
+  wireFacts?: (purpose: ModelPurpose) => { protocol: string; model: string };
 };
 
 const MAX_RETRY_AFTER_MS = 60_000;
 
-/** 发往适配器的请求不带扫描专用的 `paths`。 */
-function wireOf(r: UnauthorizedModelRequest): UnauthorizedModelRequest {
-  const rest = { ...r };
-  delete rest.paths;
-  return rest;
-}
+const TAGGED_KEYS = ['call_id', 'max_output_tokens', 'purpose', 'send'];
+const isTagged = (r: object): boolean => 'send' in r;
+
+/** 载荷深冻结(字符串不可变;数组与元素对象冻结)。 */
+const freezePayload = (p: FinalPayload): FinalPayload =>
+  Object.freeze({
+    ...p,
+    destination: Object.freeze({ ...p.destination }),
+    tags: Object.freeze(p.tags.map((t) => Object.freeze({ ...t }))),
+    exempt: Object.freeze(p.exempt.map((e) => Object.freeze({ ...e }))),
+  });
 
 function outboundHit(
   scanner: Scanner,
@@ -61,6 +81,8 @@ function outboundHit(
   system: string,
   user: string,
   paths: readonly string[],
+  /** 真路径:拼装器记录的豁免区间(只作用于这些最终字节区间);给了就不再按头部行文本查找。 */
+  exempt?: readonly ExemptRange[],
 ): boolean {
   try {
     // MUTATION-ANCHOR: M-S53-OUTBOUND-PATH-COMPONENTS(路径随正文整串扫 -> 通过 G7 的长路径白名单文件的抽取请求被熵规则误拒)
@@ -86,7 +108,17 @@ function outboundHit(
     // MUTATION-ANCHOR: M-S53-PATH-HEADER-ONLY(改回在 system / user 全文替换 -> 正文或 system 里的同串高熵词元被遮掉)
     const sys = system;
     let usr = user;
-    if (paths.length > 0) {
+    if (exempt !== undefined && exempt.length > 0) {
+      // MUTATION-ANCHOR: M-S53B-EXEMPT-RANGE-ONLY(豁免改回按字符串全局忽略 -> 区间外的同串命中被遮掉)
+      let at = 0;
+      let out = '';
+      for (const r of [...exempt].sort((x, y) => x.start - y.start)) {
+        if (r.start < at || r.end < r.start || r.end > user.length) return true;
+        out += user.slice(at, r.start) + 'file: <path>';
+        at = r.end;
+      }
+      usr = out + user.slice(at);
+    } else if (paths.length > 0) {
       const end = user.indexOf('\n---\n');
       if (end < 0) return true;
       const lines = user.slice(0, end).split('\n');
@@ -116,15 +148,87 @@ function outboundHit(
 export function createModelPipeline(d: ModelPipelineDeps): ModelPipeline {
   return {
     async call(reqIn, ctx): Promise<PipelineResult> {
-      // 入口一次性捕获请求(全是原始值):扫描、预算估算与发送用同一份快照,预留等待期间调用方改写原对象不影响待发正文
+      // 入口一次性捕获请求(全是原始值):来源校验、扫描、预算估算与发送用同一份快照,预留等待期间调用方改写原对象不影响待发正文
       // MUTATION-ANCHOR: M-S53-OUTBOUND-SNAPSHOT(改回用可变的入参 -> 扫描之后、预留等待期间改写正文,适配器收到未扫描的值)
-      const req = { ...reqIn, ...(reqIn.paths !== undefined ? { paths: [...reqIn.paths] } : {}) };
+      const tagged = typeof reqIn === 'object' && reqIn !== null && isTagged(reqIn);
+      // 是否强制来源标签由装配处是否注入 `provenance` 决定,不由请求方的形状 / 缺省 / 参数决定:
+      // 真路径收到裸 system / user、或夹具路径收到带来源的请求,一律拒(预留之前,零账本行、零请求)
+      // MUTATION-ANCHOR: M-S53B-TAG-REAL-REQUIRED(真路径放行不带标签的裸请求 -> 调用方靠「不带标签」降级)
+      if (tagged !== (d.provenance !== undefined)) return { kind: 'denied', layer: 'provenance' };
+      if (tagged) {
+        const k = Object.keys(reqIn).sort();
+        if (k.length !== TAGGED_KEYS.length || !k.every((x, i) => x === TAGGED_KEYS[i]))
+          return { kind: 'denied', layer: 'provenance' };
+      }
+      const req = tagged
+        ? (() => {
+            const t = reqIn as TaggedModelRequest;
+            return {
+              purpose: t.purpose,
+              max_output_tokens: t.max_output_tokens,
+              call_id: t.call_id,
+              send: t.send,
+            };
+          })()
+        : (() => {
+            const r = reqIn as UnauthorizedModelRequest;
+            return { ...r, ...(r.paths !== undefined ? { paths: [...r.paths] } : {}) };
+          })();
+      const send = tagged ? (req as TaggedModelRequest).send : undefined;
+      // 适配器入参 = 载荷字段 + 既有请求里的其余原样字段(夹具路径行为不变);扫描专用的 `paths` 发送前剥离
+      const extras: Record<string, unknown> = tagged
+        ? {}
+        : { ...(req as UnauthorizedModelRequest) };
+      delete extras['paths'];
       let last: ModelResult = {
         kind: 'protocol_error',
         code: 'no_attempt',
         usage: { kind: 'unknown' },
       };
       for (let attempt = 1; attempt <= d.maxAttempts; attempt++) {
+        // 每次尝试**一次**生成冻结的最终有效载荷:来源校验、扫描、估算、授权、适配器入参都从它取(重试重新生成并重新校验)
+        // MUTATION-ANCHOR: M-S53B-PAYLOAD-SINGLE(校验 / 扫描 / 发送改用不同的对象 -> 预留等待期间改写原请求,适配器收到未校验未扫描的字节)
+        const dest = d.resolveDestination();
+        let system: string;
+        let user: string;
+        let tags: FinalPayload['tags'] = [];
+        let exempt: FinalPayload['exempt'] = [];
+        let scanPaths: readonly string[];
+        if (d.provenance !== undefined && send !== undefined) {
+          const tr = req as TaggedModelRequest;
+          const asm = d.provenance.assemble(send, {
+            purpose: tr.purpose,
+            call_id: tr.call_id,
+            attempt,
+          });
+          if (!asm.ok) return { kind: 'denied', layer: 'provenance' };
+          ({ system, user, tags, exempt } = asm);
+          scanPaths = exempt.map((r) => asm.user.slice(r.start + 'file: '.length, r.end));
+        } else {
+          const rr = req as UnauthorizedModelRequest;
+          system = rr.system;
+          user = rr.user;
+          scanPaths = rr.paths ?? [];
+        }
+        const wf = d.wireFacts?.(req.purpose) ?? { protocol: '', model: '' };
+        const payload = freezePayload({
+          purpose: req.purpose,
+          system,
+          user,
+          max_output_tokens: req.max_output_tokens,
+          call_id: req.call_id,
+          attempt,
+          destination: dest,
+          adapter: d.adapter.id,
+          protocol: wf.protocol,
+          model: wf.model,
+          tags,
+          exempt,
+        });
+        // 来源校验先于出站扫描(扫描零命中不是放行理由);任一不过 = 该笔零请求、不占预算、不落账
+        // MUTATION-ANCHOR: M-S53B-TAG-BEFORE-SCAN(校验移到扫描 / 预留之后 -> 来源不符的正文已被扫描放行或已占预算)
+        if (d.provenance !== undefined && !d.provenance.verify(payload).ok)
+          return { kind: 'denied', layer: 'provenance' };
         // 最终出站正文扫描:先于预检与预留(命中 = 该笔零请求、不占预算);扫描器抛错一律当命中(fail-closed)
         // MUTATION-ANCHOR: M-S53-OUTBOUND-SCAN-BEFORE-RESERVE(移到 reserve 之后 / 去掉 -> 命中的正文已占预算或已发出)
         if (
@@ -133,27 +237,28 @@ export function createModelPipeline(d: ModelPipelineDeps): ModelPipeline {
             d.outbound,
             d.outboundPath,
             d.outboundNoEntropy,
-            req.system,
-            req.user,
-            req.paths ?? [],
+            payload.system,
+            payload.user,
+            scanPaths,
+            payload.exempt,
           )
         )
           return { kind: 'denied', layer: 'outbound_scan' };
         // 预检(纯判定,不签凭证):审批已不符就不必占预算,零落账、零外发
         // MUTATION-ANCHOR: M-APPROVAL-PRECHECK
         const pre = d.approvals.check(
-          d.resolveDestination(),
+          payload.destination,
           ctx.categories,
-          req.purpose,
+          payload.purpose,
           d.clock.now(),
         );
         if (!pre.ok) return { kind: 'denied', layer: 'approval' };
         const resv = await d.budget.reserve({
           build_id: ctx.buildId,
-          call_id: req.call_id,
+          call_id: payload.call_id,
           attempt,
-          purpose: req.purpose,
-          ...reservationOf(d.adapter, req, req.max_output_tokens),
+          purpose: payload.purpose,
+          ...reservationOf(d.adapter, payload, payload.max_output_tokens),
         });
         if (resv.kind === 'denied') return { kind: 'denied', layer: resv.layer };
         // 授权在 reserve 之后、实际发送前签:reserve 可能排队很久,目的地 / 时钟都重新现取(KW1h Q7)
@@ -161,7 +266,7 @@ export function createModelPipeline(d: ModelPipelineDeps): ModelPipeline {
           d.approvals,
           d.resolveDestination(),
           ctx.categories,
-          req.purpose,
+          payload.purpose,
           d.clock.now(),
         );
         if ('kind' in auth) {
@@ -181,7 +286,19 @@ export function createModelPipeline(d: ModelPipelineDeps): ModelPipeline {
         let got: ModelResult | 'aborted';
         try {
           got = await Promise.race([
-            d.adapter.call({ ...wireOf(req), auth, voucher: resv.voucher }, ac.signal),
+            d.adapter.call(
+              {
+                ...extras,
+                purpose: payload.purpose,
+                system: payload.system,
+                user: payload.user,
+                max_output_tokens: payload.max_output_tokens,
+                call_id: payload.call_id,
+                auth,
+                voucher: resv.voucher,
+              },
+              ac.signal,
+            ),
             aborted,
           ]);
         } catch (e) {

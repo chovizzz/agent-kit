@@ -1,7 +1,7 @@
 import type { CandidateCache } from '../ports/cache.js';
 import type { OnExactCandidates } from '../model/extract.js';
 import type { Destination } from '../ports/model.js';
-import type { CandidateSource, Chunk, ExtractResult } from '../ports/types.js';
+import type { Candidate, CandidateSource, Chunk, ExtractResult } from '../ports/types.js';
 
 export type CacheStats = {
   hits: number;
@@ -26,6 +26,11 @@ export type CachedExtractorDeps<S extends CandidateSource> = {
   writeKeyOf?: (chunk: Chunk, sentTo: Destination | undefined) => string | null;
   /** inner 在 ok 且 usage 精确时调 `onExact`;其余结果(拒绝 / 失败 / 未知用量 / 协议错误)不得调用。 */
   makeInner: (onExact: OnExactCandidates) => S;
+  /**
+   * 真路径才给(§19.16 来源标签):命中的候选是否带有本进程内签发的生成记录。缺证据(旧条目 / 重启后)= 视同未命中、重新抽取,
+   * **不降级放行**(缓存键与条目格式不改,不做补签)。缺省 = 既有行为。
+   */
+  hitHasProvenance?: (chunk: Chunk, candidates: readonly Candidate[]) => boolean;
 };
 
 /**
@@ -85,8 +90,13 @@ export function createCachedExtractor<S extends CandidateSource>(
       }
       // MUTATION-ANCHOR: M-CACHE-HIT-NOCALL(命中直接返回,不得再调 inner)
       if (r.kind === 'hit') {
-        cacheStats.hits++;
-        return { kind: 'ok', candidates: r.candidates };
+        // MUTATION-ANCHOR: M-S53B-TAG-NO-BACKFILL(缺证据的命中仍放行 -> 旧缓存条目绕过来源校验进入后续发送)
+        if (d.hitHasProvenance === undefined || d.hitHasProvenance(chunk, r.candidates)) {
+          cacheStats.hits++;
+          return { kind: 'ok', candidates: r.candidates };
+        }
+        cacheStats.misses++;
+        return inner.extract(chunk);
       }
       if (r.kind === 'corrupt') cacheStats.corrupt++;
       else cacheStats.misses++;

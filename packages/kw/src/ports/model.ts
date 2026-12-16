@@ -3,6 +3,8 @@
  * 本文件只含类型,零运行时依赖。
  */
 
+import type { TaggedModelRequest } from './provenance.js';
+
 export type Purpose = 'extract' | 'verify' | 'curate' | 'storage' | 'export' | 'answer';
 export type Destination = { adapter: string; endpoint: string; account: string };
 export type ModelPurpose = 'extract' | 'verify' | 'curate';
@@ -111,7 +113,12 @@ export type DenyLayer =
   | 'ledger'
   | 'sealed'
   /** 最终出站正文扫描命中或扫描器失败(§19.15;发生在预留之前,不进账本,零请求)。 */
-  | 'outbound_scan';
+  | 'outbound_scan'
+  /**
+   * 来源标签校验未过(§19.16,G11 前半;**内部类型,不落账**——先例 = `outbound_scan`):发生在预留之前,零预留、零账本行、零请求;
+   * 账本 deny 行的层枚举不变。对外经既有 `E_BUDGET_VETO{provenance_in_<阶段>}` / 抽取失败阈值映射,不新增外部错误形态。
+   */
+  | 'provenance';
 /**
  * `ok` 额外带 `sent_to`:最后一次(成功的)尝试**实际签发**的目的地(= 随请求发出的授权凭证里的目的地)。
  * 缓存写入端按它派生键,不在写时重新现取目的地(现取值在响应等待期间可能已被改投)。
@@ -122,7 +129,7 @@ export type PipelineResult =
 
 export interface ModelPipeline {
   call(
-    req: UnauthorizedModelRequest,
+    req: UnauthorizedModelRequest | TaggedModelRequest,
     ctx: { buildId: string; categories: string[] },
   ): Promise<PipelineResult>;
 }

@@ -14,6 +14,10 @@ import { componentPathScanner, realScanner } from '../realcorpus/scan.js';
 import { createSealedFs } from '../source/sealed-fs.js';
 import { createSourceReader } from '../source/reader.js';
 import type { SourceReader } from '../source/reader.js';
+import { createProvenance } from '../model/provenance.js';
+import type { Provenance } from '../model/provenance.js';
+import { EXTRACT_SYSTEM } from '../model/extract.js';
+import { JUDGE_SYSTEM } from '../model/judge.js';
 import type { FsPort } from '../ports/fs.js';
 import type { CliHost } from './host.js';
 
@@ -112,4 +116,23 @@ export function outboundScannerOf(pass: RealCorpusPass): Scanner {
   if (!isRealCorpusPass(pass)) throw badPass();
   // MUTATION-ANCHOR: M-S53-OUTBOUND-POLICY-BOUND(改回取调用方 cfg -> 闸后放宽配置即可放宽出站扫描)
   return createScanner(pass.scan);
+}
+
+/**
+ * 真路径的来源标签实例(§19.16,G11 前半):上下文 = 闸通过物里的 grant 摘要 + 已验证语料(锁)摘要;锁内文件集合与受控模板
+ * 都取自通过物 / 源码常量,不取调用方可变的配置或入参。每次装配新建一个实例 = 登记为空(不持久化来源证据)。
+ */
+export function provenanceOf(pass: RealCorpusPass): Provenance {
+  if (!isRealCorpusPass(pass)) throw badPass();
+  return createProvenance({
+    grantSha256: pass.grant_sha256,
+    corpusSha256: pass.corpus.lockSha256,
+    files: new Map(
+      pass.corpus.lock.files.map((f): [string, string] => [
+        `${pass.corpus.source.id}/${f.path}`,
+        f.sha256,
+      ]),
+    ),
+    templates: { extract_system: EXTRACT_SYSTEM, verify_system: JUDGE_SYSTEM },
+  });
 }

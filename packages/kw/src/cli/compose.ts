@@ -51,7 +51,9 @@ import type {
   ModelPurpose,
   VoucherClaimer,
 } from '../ports/model.js';
-import type { Chunk, SupportJudge } from '../ports/types.js';
+import type { Candidate, Chunk, SupportJudge } from '../ports/types.js';
+import type { ProvenanceGate } from '../ports/provenance.js';
+import type { Provenance } from '../model/provenance.js';
 import type { Curator } from '../render/types.js';
 import { CLI_ACCOUNT, CLI_ENDPOINT } from '../util/cli-dest.js';
 import { isLoopbackHost, normalizeEndpoint, splitEndpoint } from '../util/endpoint.js';
@@ -558,6 +560,8 @@ export function wireModel(
   outboundPath?: Scanner,
   /** 真语料装配才给:不含熵的原文扫描器(§19.15)。 */
   outboundNoEntropy?: Scanner,
+  /** 真语料装配才给:来源标签闸(§19.16)。给了 = 真路径强制来源标签,由装配处决定、不由请求方决定。 */
+  provenance?: ProvenanceGate,
 ): { budget: BudgetGate; model: ModelPipeline } {
   const D = cfg.paths.data_dir;
   const env = storeEnv(host);
@@ -597,6 +601,11 @@ export function wireModel(
     ...(outbound !== undefined ? { outbound } : {}),
     ...(outboundPath !== undefined ? { outboundPath } : {}),
     ...(outboundNoEntropy !== undefined ? { outboundNoEntropy } : {}),
+    ...(provenance !== undefined ? { provenance } : {}),
+    wireFacts: (p) => ({
+      protocol: cfg.model.protocol ?? '',
+      model: cfg.model.models?.[p] ?? '',
+    }),
   });
   return { budget, model };
 }
@@ -613,6 +622,8 @@ export function wirePipeline(
     outbound: Scanner;
     outboundPath?: Scanner;
     outboundNoEntropy?: Scanner;
+    /** 来源标签签发 / 校验(§19.16):抽取与判定带来源发送;缓存命中缺证据即重抽。 */
+    provenance?: Provenance;
   },
 ): { deps: PipelineDeps; budget: BudgetGate; cacheStats: () => CacheStats | null } {
   const D = cfg.paths.data_dir;
@@ -634,6 +645,7 @@ export function wirePipeline(
     real?.outbound,
     real?.outboundPath,
     real?.outboundNoEntropy,
+    real?.provenance?.gate,
   );
   const categoryOf = (file: string): string =>
     cfg.sources.find((s) => s.id === file.split('/')[0])?.category ?? '';
@@ -644,6 +656,7 @@ export function wirePipeline(
       categoryOf,
       maxOutputTokens: cfg.model.params.max_output_tokens,
       ...(onExact ? { onExact } : {}),
+      ...(real?.provenance !== undefined ? { provenance: real.provenance } : {}),
     });
   // 抽取缓存只给真适配器(gateway / claude-api):fake 的脚本步进与账本行数是既有用例的断言面,不被缓存改变(CONTRACT 16.12)
   const realAdapter = cfg.model.adapter === 'gateway' || cfg.model.adapter === 'claude-api';
@@ -674,6 +687,15 @@ export function wirePipeline(
           writeKeyOf: (chunk, sentTo) =>
             sentTo === undefined ? null : extractKeyAt(chunk, sentTo.endpoint),
           makeInner: makeExtractor,
+          ...(real?.provenance !== undefined
+            ? {
+                hitHasProvenance: (chunk: Chunk, cands: readonly Candidate[]) =>
+                  (real.provenance as Provenance).hasCandidates(
+                    chunk,
+                    cands.map((x) => x.quote),
+                  ),
+              }
+            : {}),
         })
       : makeExtractor();
   const judge = createModelSupportJudge({
@@ -681,6 +703,7 @@ export function wirePipeline(
     buildId,
     categories: a.categories,
     maxOutputTokens: VERIFY_OUTPUT_CAP,
+    ...(real?.provenance !== undefined ? { provenance: real.provenance } : {}),
   });
   const auth = createAuthenticator();
   const alloc = {
