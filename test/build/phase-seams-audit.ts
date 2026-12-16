@@ -690,7 +690,8 @@ export function entryUses(sources: Sources, entries: readonly string[]): EntryUs
   for (const [rel, text] of sources) {
     const hit = USES_MEMO.get(rel, text, ctx);
     if (hit !== undefined) {
-      sites.push(...hit.sites);
+      // 缓存里的对象不外借:返回值被调用方改写不能污染缓存(存与取都是副本)
+      sites.push(...structuredClone(hit.sites));
       escapes.push(...hit.escapes);
       continue;
     }
@@ -1078,7 +1079,10 @@ export function entryUses(sources: Sources, entries: readonly string[]): EntryUs
       }
       escapes.push(`${rel}#${name}:value(${ts.SyntaxKind[p.kind]})`);
     });
-    USES_MEMO.set(rel, text, ctx, { sites: sites.slice(sites0), escapes: escapes.slice(escapes0) });
+    USES_MEMO.set(rel, text, ctx, {
+      sites: structuredClone(sites.slice(sites0)),
+      escapes: escapes.slice(escapes0),
+    });
   }
   return {
     sites: sites.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0)),

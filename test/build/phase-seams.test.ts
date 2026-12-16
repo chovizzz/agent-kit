@@ -1167,6 +1167,30 @@ describe('M13-8 不可绕:入口函数引用与调用点(调用图断言)', () =
   });
 });
 
+describe('M13-8 不可绕:审计的每文件缓存键(同一路径 + 同一文本,换另一份上下文必须重算)', () => {
+  // 缓存只许提速不许改判:键必须含全部跨文件输入。下面两个用例各自先让缓存带着「命中」的结果,再换上下文,
+  // 结果必须随之变化;键里丢了携带表(f1)或入口名表(f3)的实现,会沿用上一份结果而红。
+  const USER = ['src/ck-user.ts', "import * as ns from './ck-m.js';\nconsume(ns);\n"] as const;
+  const ESCAPE = 'src/ck-user.ts#namespace:escapes-as-value:ns';
+  const userEscapes = (m: Sources, entries: readonly string[]): string[] =>
+    entryUses(m, entries).escapes.filter((e) => e.startsWith('src/ck-user.ts'));
+
+  it('携带表变化(同一个使用方文件、同一入口名表):模块 ck-m 先定义入口、后不定义 → 命名空间逃逸随之消失', () => {
+    const defining: Sources = new Map([['src/ck-m.ts', 'export function ckEntryA() {}\n'], USER]);
+    const plain: Sources = new Map([['src/ck-m.ts', 'export const unrelated = 1;\n'], USER]);
+    expect(userEscapes(defining, ['ckEntryA'])).toEqual([ESCAPE]);
+    expect(userEscapes(plain, ['ckEntryA'])).toEqual([]);
+    // 反向也成立:先算「不携带」再算「携带」
+    expect(userEscapes(defining, ['ckEntryA'])).toEqual([ESCAPE]);
+  });
+  it('入口名表变化(同一批文件):ck-m 只定义 ckEntryB;入口表先含它、后不含 → 逃逸随之消失', () => {
+    const m: Sources = new Map([['src/ck-m.ts', 'export function ckEntryB() {}\n'], USER]);
+    expect(userEscapes(m, ['ckEntryB'])).toEqual([ESCAPE]);
+    expect(userEscapes(m, ['ckEntryOther'])).toEqual([]);
+    expect(userEscapes(m, ['ckEntryB'])).toEqual([ESCAPE]);
+  });
+});
+
 describe('M13-8 不可绕:静态字面量计算属性名与点号访问同一规则', () => {
   it("负例:接口里新增 `['gatePhase']?: number` / 模板字面量键 → 缝枚举多出一项、入口接口成员名表变化(计算名不再躲过登记)", () => {
     for (const key of ["['gatePhase']", '[`gatePhase`]']) {
