@@ -4,6 +4,7 @@ import type { UnauthorizedModelRequest } from '../../src/ports/model.js';
 import { componentPathScanner } from '../../src/realcorpus/scan.js';
 import { createScanner, DEFAULT_SCAN } from '../../src/scan/scanner.js';
 import type { Scanner } from '../../src/scan/scanner.js';
+import { syntheticAwsKey } from '../helpers/synthetic-keys.js';
 import { makeModelEnv, OK_TEXT, scriptOf } from '../helpers/model-env.js';
 
 /**
@@ -156,7 +157,7 @@ describe('最终出站正文扫描:路径口径(三个长路径白名单文件)'
     format: 'markdown' as const,
     text: '普通的公开文档正文',
   });
-  const leak = ['AKIA', 'ZYXWVUTSRQPONMLK'].join(''); // 运行时拼装的合成访问键形状
+  const leak = syntheticAwsKey(); // 运行时拼装的合成访问键形状
   const env = (over: { path?: boolean; scan?: typeof SCAN } = {}) =>
     makeModelEnv({
       script: scriptOf({ ok: { text: OK_TEXT } }),

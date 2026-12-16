@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process';
 import { mkdtempSync, openSync, closeSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -9,6 +8,7 @@ import type { FsPort, StatLite } from '../../src/ports/fs.js';
 import { readControlledOutsideRoot } from '../../src/realcorpus/locations.js';
 import { utf8 } from '../../src/util/hash.js';
 import { MemFs } from '../helpers/mem-fs.js';
+import { makeFifoForTest } from '../helpers/real-process.js';
 
 /**
  * KW5 S5.3 前置 c(CONTRACT §19.15 第 5 条):受控读取不阻塞,遇 FIFO 等非普通文件立即拒。
@@ -140,7 +140,7 @@ describe('NodeFs:真 FIFO 上 open(read) 不阻塞(M-S53-READ-NONBLOCK)', () => 
   }
   it('无写端的 FIFO:open 限时返回 fd,fstat 判为 fifo,随后关闭', async () => {
     const fifo = join(dir, 'pipe');
-    execFileSync('mkfifo', [fifo]);
+    await makeFifoForTest(fifo);
     const fs = new NodeFs();
     const fd = await within(fs.open(fifo, 'read'), fifo);
     expect(fd).not.toBe('TIMEOUT');
@@ -149,7 +149,7 @@ describe('NodeFs:真 FIFO 上 open(read) 不阻塞(M-S53-READ-NONBLOCK)', () => 
   });
   it('lstat 谎报普通文件、对象实为 FIFO:readSmallFile 与受控读取都限时拒绝(不卡住)', async () => {
     const fifo = join(dir, 'pipe');
-    execFileSync('mkfifo', [fifo]);
+    await makeFifoForTest(fifo);
     const fs = new NodeFs();
     const log: string[] = [];
     const lying = lyingLstat(fs, fifo, log);
