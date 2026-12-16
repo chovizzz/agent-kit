@@ -7,14 +7,16 @@
  *  2. origin URL 解析出的 owner/repo 等于固定值 {@link FIXED_SLUG}(不信任重写的远端)
  *  3. workflow run:path = `.github/workflows/ci.yml`、event = push、head_branch = main、head_sha = sha、仓库 = 固定值;
  *     且列表完整(total_count = 返回条数)
- *  4. 名为 verify 的 check-run:由 github-actions 应用创建、head_sha = sha、status = completed、conclusion = success,
- *     且属于上述某个 workflow run 的 check suite(查询带 filter=all,重跑留下的历史记录也计入;无法归属的 verify 整体拒);属于合格 run 的 verify 恰好一个且成功(0 个、多个、非成功都是 null)
+ *  4. 名为 verify 与 supply-chain 的 check-run(两者都必需):各由 github-actions 应用创建、head_sha = sha、status = completed、
+ *     conclusion = success,且属于同一个合格 workflow run 的 check suite(查询带 filter=all,重跑留下的历史记录也计入;无法归属的 verify 整体拒);属于合格 run 的每个必需作业恰好一个且成功(0 个、多个、非成功都是 null)
  * 子进程只经显式 env:白名单(scrubEnv)+ 令牌变量 GH_TOKEN / GITHUB_TOKEN;gh 用自己的登录态(HOME)。
  */
 import { defaultExec, scrubEnv } from './release-tag-ports.mjs';
 
 export const FIXED_SLUG = 'chovizzz/agent-kit';
 export const CI_WORKFLOW_PATH = '.github/workflows/ci.yml';
+/** 「全量」= ci.yml 里这两个作业都成功(主代理 12-16 裁定:supply-chain 一并计入) */
+export const REQUIRED_JOBS = ['verify', 'supply-chain'];
 const HEX40 = /^[0-9a-f]{40}$/;
 const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const okRun = (r) => r.status === 0 && r.signal === null && r.error === undefined;
@@ -107,11 +109,12 @@ export function createCiAcceptancePort({ repoRoot, parentEnv, exec = defaultExec
         const crBody = gh(`repos/${slug}/commits/${sha}/check-runs?filter=all&per_page=100`);
         const checks = listOf(crBody, 'check_runs');
         if (checks === undefined) return null;
-        // MUTATION-ANCHOR: verify check-run 判定(名 / 应用 / sha / status / conclusion / 属于合格 run)
-        const hits = [];
+        // MUTATION-ANCHOR: 必需作业集合(verify 与 supply-chain 缺一不可;全量 = ci.yml 的这两个作业)与逐作业判定
+        // (名 / 应用 / sha / status / conclusion / 属于合格 run)
+        const hits = new Map(REQUIRED_JOBS.map((n) => [n, []]));
         for (const c of checks) {
-          if (!isObj(c) || c.name !== 'verify') continue;
-          // 无法归属(缺 check_suite / id 不是整数)的 verify 不能证明与合格 run 无关:整体拒
+          if (!isObj(c) || !REQUIRED_JOBS.includes(c.name)) continue;
+          // 无法归属(缺 check_suite / id 不是整数)的必需作业不能证明与合格 run 无关:整体拒
           if (!isObj(c.check_suite) || !Number.isInteger(c.check_suite.id)) return null;
           const run = goodRuns.find((w) => w.check_suite_id === c.check_suite.id);
           if (run === undefined) continue;
@@ -122,14 +125,15 @@ export function createCiAcceptancePort({ repoRoot, parentEnv, exec = defaultExec
             !isObj(c.app) ||
             c.app.slug !== 'github-actions'
           ) {
-            // 合格 run 下的 verify 不是成功记录:不静默忽略,整体拒
+            // 合格 run 下的必需作业不是成功记录:不静默忽略,整体拒
             return null;
           }
-          hits.push(run);
+          hits.get(c.name).push(run);
         }
-        // MUTATION-ANCHOR: 恰好一个(0 个 / 多个都是 null)
-        if (hits.length !== 1) return null;
-        const run = hits[0];
+        // MUTATION-ANCHOR: 每个必需作业恰好一个(0 个 / 多个都是 null),且同属一个合格 run
+        for (const n of REQUIRED_JOBS) if (hits.get(n).length !== 1) return null;
+        const run = hits.get(REQUIRED_JOBS[0])[0];
+        if (REQUIRED_JOBS.some((n) => hits.get(n)[0] !== run)) return null;
         const prefix = `https://github.com/${slug}/actions/runs/`;
         const job =
           typeof run.html_url === 'string' && run.html_url.startsWith(prefix)

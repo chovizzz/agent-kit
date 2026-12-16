@@ -48,6 +48,7 @@ const goodCheck = (): J => ({
   app: { slug: 'github-actions' },
   check_suite: { id: SUITE },
 });
+const goodSc = (): J => ({ ...goodCheck(), name: 'supply-chain' });
 const runsBody = (runs: J[]): string =>
   JSON.stringify({ total_count: runs.length, workflow_runs: runs });
 const checksBody = (cs: J[]): string => JSON.stringify({ total_count: cs.length, check_runs: cs });
@@ -67,7 +68,7 @@ function rig(s: Script = {}) {
     if (cmd === 'git') return asRes(s.origin ?? `${ORIGIN}\n`);
     const ep = String(args[args.length - 1]);
     if (ep.includes('/actions/runs')) return asRes(s.runs ?? runsBody([goodRun()]));
-    if (ep.includes('/check-runs')) return asRes(s.checks ?? checksBody([goodCheck()]));
+    if (ep.includes('/check-runs')) return asRes(s.checks ?? checksBody([goodCheck(), goodSc()]));
     throw new Error(`未预期的调用:${cmd} ${args.join(' ')}`);
   };
   const port = createCiAcceptancePort({
@@ -97,22 +98,33 @@ describe('取数口:成功路径', () => {
   });
   it('同 sha 上另有 pull_request 事件的 verify(不属于合格 run)被忽略,不构成多义', () => {
     const other = { ...goodCheck(), check_suite: { id: 9 } };
-    const { port } = rig({ checks: checksBody([other, goodCheck()]) });
+    const { port } = rig({
+      checks: checksBody([other, { ...other, name: 'supply-chain' }, goodCheck(), goodSc()]),
+    });
     expect(port.fetchAcceptance(SHA)?.result).toBe('PASS');
   });
 });
 
 describe('取数口:判定规则的负例(MUTATION-ANCHOR:放宽 release-acceptance-ci.mjs 对应判定应使本组变红)', () => {
   const cases: [string, Script][] = [
-    ['conclusion = failure', { checks: checksBody([{ ...goodCheck(), conclusion: 'failure' }]) }],
-    ['conclusion = null', { checks: checksBody([{ ...goodCheck(), conclusion: null }]) }],
-    ['status = in_progress', { checks: checksBody([{ ...goodCheck(), status: 'in_progress' }]) }],
-    ['check-run 的 head_sha 不符', { checks: checksBody([{ ...goodCheck(), head_sha: OTHER }]) }],
+    [
+      'conclusion = failure',
+      { checks: checksBody([goodSc(), { ...goodCheck(), conclusion: 'failure' }]) },
+    ],
+    ['conclusion = null', { checks: checksBody([goodSc(), { ...goodCheck(), conclusion: null }]) }],
+    [
+      'status = in_progress',
+      { checks: checksBody([goodSc(), { ...goodCheck(), status: 'in_progress' }]) },
+    ],
+    [
+      'check-run 的 head_sha 不符',
+      { checks: checksBody([goodSc(), { ...goodCheck(), head_sha: OTHER }]) },
+    ],
     [
       'check-run 不是 github-actions 应用创建',
-      { checks: checksBody([{ ...goodCheck(), app: { slug: 'evil' } }]) },
+      { checks: checksBody([goodSc(), { ...goodCheck(), app: { slug: 'evil' } }]) },
     ],
-    ['check-run 缺 app', { checks: checksBody([{ ...goodCheck(), app: undefined }]) }],
+    ['check-run 缺 app', { checks: checksBody([goodSc(), { ...goodCheck(), app: undefined }]) }],
     ['事件不是 push', { runs: runsBody([{ ...goodRun(), event: 'pull_request' }]) }],
     ['分支不是 main', { runs: runsBody([{ ...goodRun(), head_branch: 'feat' }]) }],
     [
@@ -127,27 +139,59 @@ describe('取数口:判定规则的负例(MUTATION-ANCHOR:放宽 release-accepta
     ['run 的仓库不符', { runs: runsBody([{ ...goodRun(), repository: { full_name: 'x/y' } }]) }],
     [
       'verify 不属于合格 run 的 check suite',
-      { checks: checksBody([{ ...goodCheck(), check_suite: { id: 1 } }]) },
+      { checks: checksBody([goodSc(), { ...goodCheck(), check_suite: { id: 1 } }]) },
     ],
-    ['缺 verify(只有别的作业)', { checks: checksBody([{ ...goodCheck(), name: 'supply-chain' }]) }],
+    ['缺 verify(只有 supply-chain)', { checks: checksBody([goodSc()]) }],
+    ['缺 supply-chain(只有 verify)', { checks: checksBody([goodCheck()]) }],
+    [
+      'supply-chain 失败(verify 成功)',
+      { checks: checksBody([goodCheck(), { ...goodSc(), conclusion: 'failure' }]) },
+    ],
+    [
+      'supply-chain 未完成',
+      {
+        checks: checksBody([goodCheck(), { ...goodSc(), status: 'in_progress', conclusion: null }]),
+      },
+    ],
+    ['supply-chain 重复(同属合格 run)', { checks: checksBody([goodCheck(), goodSc(), goodSc()]) }],
+    [
+      'supply-chain 重复:一个成功一个失败',
+      { checks: checksBody([goodCheck(), goodSc(), { ...goodSc(), conclusion: 'failure' }]) },
+    ],
+    [
+      'supply-chain 缺 check_suite(无法归属)',
+      { checks: checksBody([goodCheck(), goodSc(), { ...goodSc(), check_suite: undefined }]) },
+    ],
+    [
+      'supply-chain 不是 github-actions 创建',
+      { checks: checksBody([goodCheck(), { ...goodSc(), app: { slug: 'evil' } }]) },
+    ],
+    [
+      'supply-chain 的 head_sha 不符',
+      { checks: checksBody([goodCheck(), { ...goodSc(), head_sha: OTHER }]) },
+    ],
+    [
+      'supply-chain 属于别的 check suite(不属于合格 run)',
+      { checks: checksBody([goodCheck(), { ...goodSc(), check_suite: { id: 1 } }]) },
+    ],
     ['没有任何 check-run', { checks: checksBody([]) }],
     ['没有任何 workflow run', { runs: runsBody([]) }],
     [
       '一个成功 verify + 一个缺 check_suite 的同名 verify(无法归属)',
-      { checks: checksBody([goodCheck(), { ...goodCheck(), check_suite: undefined }]) },
+      { checks: checksBody([goodSc(), goodCheck(), { ...goodCheck(), check_suite: undefined }]) },
     ],
     [
       '一个成功 verify + 一个 check_suite.id 非整数的同名 verify',
-      { checks: checksBody([goodCheck(), { ...goodCheck(), check_suite: { id: 'x' } }]) },
+      { checks: checksBody([goodSc(), goodCheck(), { ...goodCheck(), check_suite: { id: 'x' } }]) },
     ],
     [
       '两个合格 run 对应同一个 check suite(关联多义)',
       { runs: runsBody([goodRun(), { ...goodRun(), id: RUN_ID + 1 }]) },
     ],
-    ['多个 verify(同属合格 run)', { checks: checksBody([goodCheck(), goodCheck()]) }],
+    ['多个 verify(同属合格 run)', { checks: checksBody([goodSc(), goodCheck(), goodCheck()]) }],
     [
       '一个成功 + 一个失败的 verify(不静默忽略失败的)',
-      { checks: checksBody([goodCheck(), { ...goodCheck(), conclusion: 'failure' }]) },
+      { checks: checksBody([goodSc(), goodCheck(), { ...goodCheck(), conclusion: 'failure' }]) },
     ],
     [
       'total_count 与条数不符(分页截断)',
