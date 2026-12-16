@@ -938,6 +938,16 @@ describe('M13-8 不可绕:入口函数引用与调用点(调用图断言)', () =
     expect(
       entryUses(plus('src/rx-t.ts', "export type * from './hint.js';\n"), ENTRY_FNS).escapes,
     ).toEqual([]);
+    // 对照:纯类型命名空间导入不是运行时命名空间,同名的局部值当参数传出不误报
+    expect(
+      entryUses(
+        plus(
+          'src/rx-t.ts',
+          "import type * as h from './hint.js';\nexport type T = h.RunHintDeps;\nexport const f = (h: string): void => use(h);\n",
+        ),
+        ENTRY_FNS,
+      ).escapes,
+    ).toEqual([]);
     // 对照:导出的剩余解构只把 rest 名标成带出的入口,下游导入无关名字不误报
     const restOk = entryUses(
       files({
