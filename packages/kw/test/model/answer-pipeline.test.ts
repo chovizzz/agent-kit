@@ -263,6 +263,17 @@ describe('拒绝路径:零请求或按失败计', () => {
       why: 'usage_unknown',
     });
   });
+  it('协议错误码只收短码:适配器给的长文本或含空白的码一律写成 other', async () => {
+    for (const code of ['x'.repeat(5000), 'has space', 'UPPER', '']) {
+      const w = answerWorld({
+        respond: () => ({ kind: 'protocol_error', code, usage: { kind: 'unknown' } }),
+      });
+      expect(await w.senderOf('wiki').send(req('wiki'))).toEqual({
+        kind: 'failed',
+        why: 'protocol_error:other',
+      });
+    }
+  });
   it('可重试一次后成功:账本两行 尝试 1 与 2,各自结算,观测键与账本逐项一致', async () => {
     const w = answerWorld({
       maxAttempts: 2,
@@ -373,17 +384,26 @@ describe('裸 answer 请求(类型层之外的运行时闸)', () => {
       maxAttempts: 1,
       wireFacts: () => ({ protocol: 'fake-replay-1', model: 'synthetic-model' }),
     });
-    const r = await bare.call(
-      {
-        purpose: 'answer',
-        system: 's',
-        user: 'u',
-        max_output_tokens: 10,
-        call_id: 'bare-1',
-      } as never,
-      { buildId: 'run-1', categories: ['docs'] },
-    );
+    const base = { system: 's', user: 'u', max_output_tokens: 10, call_id: 'bare-1' };
+    const ctx = { buildId: 'run-1', categories: ['docs'] };
+    const r = await bare.call({ purpose: 'answer', ...base } as never, ctx);
     expect(r).toEqual({ kind: 'denied', layer: 'provenance' });
+    // 每次读取给不同用途的 getter:闸看的是快照,第一次 extract / 之后 answer(及反过来)都到不了答题预留
+    for (const order of [
+      ['extract', 'answer'],
+      ['answer', 'extract'],
+    ]) {
+      let n = 0;
+      const shifty = {
+        ...base,
+        get purpose() {
+          return order[Math.min(n++, 1)];
+        },
+      };
+      const x = await bare.call(shifty as never, ctx);
+      expect(x.kind, order.join()).toBe('denied');
+      expect(n, order.join()).toBe(1);
+    }
     expect(w.adapterCalls.n).toBe(0);
     expect(await rowsOf(w)).toHaveLength(0);
     expect(w.observer.reservedKeys()).toEqual([]);

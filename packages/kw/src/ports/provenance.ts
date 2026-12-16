@@ -33,7 +33,10 @@ export type SendSpec =
       readonly send: 'answer';
       readonly arm: 'wiki' | 'control';
       readonly question: SourceRecord;
-      readonly turns: ReadonlyArray<{ readonly output: SourceRecord; readonly result: SourceRecord }>;
+      readonly turns: ReadonlyArray<{
+        readonly output: SourceRecord;
+        readonly result: SourceRecord;
+      }>;
     }
   | {
       readonly send: 'verify';

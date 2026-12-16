@@ -28,11 +28,11 @@ const QS = new Map([
   ['q-alpha', 'When does the synthetic window open?'],
   ['q-beta', 'Who owns the synthetic queue?'],
 ]);
-const make = (o: { answer?: boolean } = {}): Provenance =>
+const make = (o: { answer?: boolean; files?: Map<string, string> } = {}): Provenance =>
   createProvenance({
     grantSha256: 'a'.repeat(64),
     corpusSha256: 'b'.repeat(64),
-    files: FILES,
+    files: o.files ?? FILES,
     templates: { extract_system: EXTRACT_SYSTEM, verify_system: JUDGE_SYSTEM },
     ...(o.answer === false ? {} : { answer: { templates: ANSWER_TEMPLATES, questions: QS } }),
   });
@@ -264,14 +264,54 @@ describe('入口只读一次', () => {
         return reads === 1 ? GUIDE : 'forged text';
       },
     };
-    const r = p.recordExcerpt(q, [block]);
+    const r = rec(p.recordExcerpt(q, [block]));
     expect(reads).toBe(1);
     const o = rec(p.recordOutput(q, 'control', 'x'));
-    if (r !== null) {
-      const { a } = asmOk(p, p.answerSend('control', q, [{ output: o, result: r }]));
-      expect(a.user).toContain('The synthetic window opens on Tuesday.');
-      expect(a.user).not.toContain('forged text');
-    }
+    const { a } = asmOk(p, p.answerSend('control', q, [{ output: o, result: r }]));
+    expect(a.user).toContain('The synthetic window opens on Tuesday.');
+    expect(a.user).not.toContain('forged text');
+  });
+  it('摘录文本含孤立代理项 而锁内同位置是替换字符:摘要相同也不签发 read 与 grep 都拒', () => {
+    const locked = 'a \ufffd b';
+    const forged = 'a \ud800 b';
+    expect(sha256Hex(forged)).toBe(sha256Hex(locked));
+    const p = make({ files: new Map([['docs/u.md', sha256Hex(locked)]]) });
+    const q = rec(p.recordQuestion('q-alpha'));
+    const one = (fileText: string, body: string, derivation: 'read' | 'grep') =>
+      p.recordExcerpt(q, [{ file: 'docs/u.md', fileText, body, derivation }]);
+    expect(one(locked, locked, 'read')).not.toBeNull();
+    expect(one(forged, forged, 'read')).toBeNull();
+    expect(one(forged, `1:${forged}`, 'grep')).toBeNull();
+  });
+  it('capture 对发送规格只取一次数据快照:两次给不同长度的数组代理绕不过上限;getter 不执行', () => {
+    const p = make();
+    const q = rec(p.recordQuestion('q-alpha'));
+    const o = rec(p.recordOutput(q, 'wiki', 'x'));
+    const w = rec(p.recordWiki(q, 'y'));
+    let lens = 0;
+    const turns = new Proxy([] as unknown[], {
+      get: (t, k, r) => {
+        if (k === 'length') return lens++ === 0 ? 0 : ANSWER_MAX_TURNS + 50;
+        return typeof k === 'string' && /^[0-9]+$/.test(k)
+          ? { output: o, result: w }
+          : (Reflect.get(t, k, r) as unknown);
+      },
+    });
+    const cap = p.gate.capture({ send: 'answer', arm: 'wiki', question: q, turns } as never);
+    const got = cap !== null && cap.send === 'answer' ? cap.turns.length : -1;
+    expect(got).toBe(0);
+    let hits = 0;
+    const evil = {
+      send: 'answer',
+      question: q,
+      turns: [],
+      get arm() {
+        hits++;
+        return 'wiki';
+      },
+    };
+    expect(p.gate.capture(evil as never)).toBeNull();
+    expect(hits).toBe(0);
   });
   it('capture 不调用输入数组自带的迭代器:长度检查之后的遍历按有界下标', () => {
     const p = make();

@@ -35,6 +35,7 @@ import { createModelPipeline } from '../model/pipeline.js';
 import { createProvenance } from '../model/provenance.js';
 import { overlaps } from '../paths/guard.js';
 import { KwError } from '../ports/errors.js';
+import { FsNotFoundError } from '../ports/fs.js';
 import { createReleaseReader } from '../publish/reader.js';
 import type { RealCorpusPass } from '../realcorpus/gate.js';
 import { enumerateSource, openAuthorized } from '../source/whitelist.js';
@@ -156,6 +157,17 @@ async function readCorpus(host: CliHost, cfg: ValidatedConfig): Promise<Corpus> 
   return { text, bytes };
 }
 
+/** 目标路径上有任何对象(不跟随链接)-> true;只有「不存在」算 false,其余错误原样抛。 */
+async function existsAt(host: CliHost, p: string): Promise<boolean> {
+  try {
+    await host.fs.lstat(p);
+    return true;
+  } catch (e) {
+    if (e instanceof FsNotFoundError) return false;
+    throw e;
+  }
+}
+
 const FAKE_WIRE_VERSION = 'fake-replay-1';
 const FAKE_ENDPOINT = 'none:';
 
@@ -216,6 +228,10 @@ export async function cmdEvalFake(
     if (overlaps(a.out, own) || overlaps(outReal, await guard.resolveTarget(own)))
       throw new KwError('E_PATH_OVERLAP', { what: 'eval_report_state' });
 
+  // 目标已存在(文件 / 目录 / 链接)一律拒:最终改名会替换它,而它可能就是刚读过的配置 / 题集 / 锁 / 脚本(含大小写或链接别名)
+  // MUTATION-ANCHOR: M-S53B3B-OUT-NO-CLOBBER(去掉 -> 报告覆盖评测输入或旧报告)
+  if (await existsAt(host, a.out)) throw refuse('eval_out_exists');
+
   await guard.createPrivateDir(D);
   await guard.createPrivateDir(cfg.storage.local.root);
   await mkdirs(host.fs, `${D}/ledger`);
@@ -228,14 +244,16 @@ export async function cmdEvalFake(
   });
   const stamp = host.clock.now().toISOString().replace(/\D/g, '').slice(0, 14);
   const runId = `e${stamp}-${host.proc.newNonce()}`;
-  // 夹具额度身份:没有真 plan / grant,用锁摘要推导(只用于答题账本文件名;real 的额度身份属 S5.2c)
-  const quotaId = sha256Hex(`kw-eval-fixture\n${frozen.lock_sha256}`);
   const ident: AnswerIdent = {
     adapter: 'fake',
     model: answerModel,
     wire_version: FAKE_WIRE_VERSION,
     endpoint_origin_sha256: sha256Hex(FAKE_ENDPOINT),
   };
+  // 夹具额度身份 = 项目 + 模型身份(**不含**题集锁:重新冻结题集不得换出一本空账、让当日已用额度消失)。
+  // 没有真 plan / grant;real 的额度身份属 S5.2c
+  // MUTATION-ANCHOR: M-S53B3B-QUOTA-NOT-LOCK(按锁摘要派生 -> 换一份锁即重置当日答题额度)
+  const quotaId = sha256Hex(`kw-eval-fixture\n${cfg.project.name}\n${identSha256(ident)}`);
   const mainLedger = createFileLedger({
     fs: host.fs,
     clock: host.clock,

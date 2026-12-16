@@ -534,6 +534,9 @@ export function createProvenance(init: ProvenanceInit): Provenance {
       )
         return null;
       if (/[\r\n]/.test(b.file)) return null;
+      // 摘要按 UTF-8 算:孤立代理项会被编码成 U+FFFD,与锁内真正的 U+FFFD 同摘要 -> 非良构文本先拒
+      // MUTATION-ANCHOR: M-S53B3B-EXCERPT-WELLFORMED(去掉 -> 与锁内文本不同的字符串以同一摘要签发)
+      if (/\p{Cs}/u.test(b.fileText) || /\p{Cs}/u.test(b.body)) return null;
       const lockSha = files.get(b.file);
       if (lockSha === undefined || sha(b.fileText) !== lockSha || !bodyDerives(b)) return null;
       if (text !== '') text += '\n';
@@ -946,22 +949,32 @@ export function createProvenance(init: ProvenanceInit): Provenance {
         return Object.freeze({ send: 'extract', chunk: send.chunk });
       }
       if (send.send === 'answer') {
-        if (!sameKeys(send, ['send', 'arm', 'question', 'turns'])) return null;
-        if (!isArm(send.arm) || !Array.isArray(send.turns) || send.turns.length > ANSWER_MAX_TURNS)
+        // 只收自有数据属性的一次性快照(不执行 getter);之后不再读原对象
+        const s = dataProps(send);
+        if (s === null || !sameKeys(s, ['send', 'arm', 'question', 'turns'])) return null;
+        const arm = s['arm'];
+        const list = s['turns'];
+        if (!isArm(arm) || !Array.isArray(list)) return null;
+        // 长度只读一次,核过的那个值就是循环上限;按下标复制,不调用输入自带的迭代器
+        // MUTATION-ANCHOR: M-S53B3B-CAPTURE-LEN-ONCE(核一次、循环再读一次 -> 两次给不同长度的代理绕过轮数上限)
+        const len: unknown = list.length;
+        if (!Number.isSafeInteger(len) || (len as number) < 0 || (len as number) > ANSWER_MAX_TURNS)
           return null;
         const turns: Array<{ output: SourceRecord; result: SourceRecord }> = [];
-        // 长度只读一次、按有界下标复制:不调用输入自带的迭代器(其产出项数不受上面的长度检查约束)
-        const len = send.turns.length;
-        for (let i = 0; i < len; i++) {
-          const t = send.turns[i];
-          if (typeof t !== 'object' || t === null || !sameKeys(t, ['output', 'result']))
-            return null;
-          turns.push(Object.freeze({ output: t.output, result: t.result }));
+        for (let i = 0; i < (len as number); i++) {
+          const t = dataProps(list[i]);
+          if (t === null || !sameKeys(t, ['output', 'result'])) return null;
+          turns.push(
+            Object.freeze({
+              output: t['output'] as SourceRecord,
+              result: t['result'] as SourceRecord,
+            }),
+          );
         }
         return Object.freeze({
           send: 'answer',
-          arm: send.arm,
-          question: send.question,
+          arm,
+          question: s['question'] as SourceRecord,
           turns: Object.freeze(turns),
         });
       }

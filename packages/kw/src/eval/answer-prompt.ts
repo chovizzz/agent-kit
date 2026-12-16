@@ -58,7 +58,7 @@ export const ANSWER_ERRORS = {
 } as const;
 export type AnswerErrorCode = keyof typeof ANSWER_ERRORS;
 
-/** 受控模板全集:装配处交给 `createProvenance`,载荷校验按它逐字节比对。 */
+/** 受控模板全集:装配处交给来源签发实例,载荷校验按它逐字节比对。 */
 export const ANSWER_TEMPLATES = {
   system_wiki: ANSWER_SYSTEM_WIKI,
   system_control: ANSWER_SYSTEM_CONTROL,

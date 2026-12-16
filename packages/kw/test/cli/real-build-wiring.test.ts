@@ -33,7 +33,15 @@ import { PKG_ROOT } from '../helpers/deps.js';
 import { syntheticAwsKey } from '../helpers/synthetic-keys.js';
 import { cliEnv, EXAMPLES_DIR, readExamples } from '../helpers/cli-env.js';
 import { OUT, TOOL_REPO } from '../corpus/env.js';
-import { CONFIG_PATH, CTL, ENDPOINT, NOW, outcome, scenario } from '../real-corpus/env.js';
+import {
+  CONFIG_PATH,
+  CTL,
+  ENDPOINT,
+  EVAL_MAX,
+  NOW,
+  outcome,
+  scenario,
+} from '../real-corpus/env.js';
 import type { Scenario } from '../real-corpus/env.js';
 
 /**
@@ -256,6 +264,49 @@ describe('CLI 闸接线:合法的真配置恰停在预算闸,零 key、零工厂
     expect(factories).toEqual([]);
     expect(reads).not.toContain(KEY_VAR);
     expect(reads).toContain('KW_REAL_PIN_LOCK'); // 闸确实读了带外摘要
+    expect(s.mem.walk('/').join('\n')).toBe(before);
+  });
+  it('runCli eval 端到端:合法的真配置与题集锁走过全部闸,恰停在 port_not_wired;零写入、零工厂、零 key 读取', async () => {
+    const { s } = await legit();
+    s.sealEval();
+    s.seal();
+    const { host, reads } = hostOf(s);
+    const err: string[] = [];
+    const factories: string[] = [];
+    const spy = (n: string) => (): never => {
+      factories.push(n);
+      throw new Error(`factory called: ${n}`);
+    };
+    Object.assign(host, {
+      stdout: () => undefined,
+      stderr: (t: string) => void err.push(t),
+      adapterFactory: spy('adapterFactory'),
+      httpTransportFactory: spy('httpTransportFactory'),
+      processRunnerFactory: spy('processRunnerFactory'),
+      httpAdapterFactories: { gateway: spy('gateway'), 'claude-api': spy('claude-api') },
+    });
+    const p = s.evalPaths;
+    expect(p).toBeDefined();
+    if (p === undefined) return;
+    const before = s.mem.walk('/').join('\n');
+    cfgOverride.value = { cfg: s.cfg, configPath: CONFIG_PATH };
+    try {
+      const code = await runCli(
+        [
+          'eval',
+          ...['--config', CONFIG_PATH, '--questions', p.questions, '--eval-lock', p.lock],
+          ...['--eval-lock-sha256', p.lockDigest, '--control-script', p.controlScript],
+          ...['--out', '/out/report.json', '--eval-max-tokens', String(EVAL_MAX)],
+        ],
+        host,
+      );
+      expect(code).toBe(3);
+    } finally {
+      cfgOverride.value = undefined;
+    }
+    expect(err.join('')).toBe('error: E_REAL_BUDGET_UNCONFIRMED {"part":"port_not_wired"}\n');
+    expect(factories).toEqual([]);
+    expect(reads).not.toContain(KEY_VAR);
     expect(s.mem.walk('/').join('\n')).toBe(before);
   });
   it('runCli 端到端对照:同一合法配置缺一个带外摘要 -> 闸的 pins(更早的拒绝),不是 port_not_wired', async () => {

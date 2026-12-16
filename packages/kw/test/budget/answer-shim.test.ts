@@ -88,6 +88,36 @@ describe('观测器与逐项对账', () => {
       control: { initiated: 1, reserved: 0 },
     });
   });
+  it('重试:同一调用的第 2 次预留补记一次发起 同模型证明仍为 ok;没有发起记录的预留不补 仍按 coverage 失败', async () => {
+    const env = makeAnswerEnv();
+    const run = async (missingInit: boolean) => {
+      const o = createCallObserver();
+      for (const arm of ['wiki', 'control'] as const) {
+        if (!(missingInit && arm === 'wiki')) o.initiated(arm, `${arm}-1`);
+        else o.initiated(arm, 'other-call');
+        const shim = createAnswerBudgetShim({ gate: env.gate, arm, observer: o });
+        for (const n of arm === 'wiki' ? [1, 2] : [1])
+          expect((await shim.reserve(PREQ(`${arm}-1`, n))).kind).toBe('reserved');
+      }
+      const st = replayAnswerText(env.mem.readText(ANSWER_FILE), QUOTA).state;
+      return settled(
+        Promise.resolve().then(() =>
+          proveSameModel(st, {
+            run_id: 'run-1',
+            expected_ident_sha256: IDENT_SHA,
+            observed: o.observation(),
+          }),
+        ),
+      );
+    };
+    const good = await run(false);
+    expect(good.ok).toBe(true);
+    if (good.ok)
+      expect(good.value).toEqual({ identity_proof: 'ok', rows: { wiki: 2, control: 1 } });
+    const bad = await run(true);
+    expect(bad.ok).toBe(false);
+    if (!bad.ok) expect(bad.detail).toEqual({ reason: 'model', part: 'coverage' });
+  });
   it('reservedKeys 返回副本:改返回值不影响观测器', () => {
     const o = createCallObserver();
     o.reserved('wiki', 'a', 1);
@@ -148,8 +178,11 @@ describe('同模型证明与观测', () => {
     const env = makeAnswerEnv();
     const observer = createCallObserver();
     for (const arm of ['wiki', 'control'] as const) {
-      observer.initiated(arm, 'c1');
-      const r = await createAnswerBudgetShim({ gate: env.gate, arm, observer }).reserve(PREQ('c1'));
+      // 调用 id 在一个 run 内唯一(发送端口按「臂-题-轮」造):两臂不得共用
+      observer.initiated(arm, `${arm}-1`);
+      const r = await createAnswerBudgetShim({ gate: env.gate, arm, observer }).reserve(
+        PREQ(`${arm}-1`),
+      );
       expect(r.kind).toBe('reserved');
     }
     const st = replayAnswerText(env.mem.readText(ANSWER_FILE), QUOTA).state;

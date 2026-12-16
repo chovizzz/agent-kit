@@ -8,6 +8,8 @@ import type { AnswerArm } from './answer-row.js';
  * 答题调用的观测器(CONTRACT §19.16 续三):**独立于账本重放**,在调用点上记账——每次 `pipeline.call`(一轮模型调用)记一笔
  * `initiated`;每次**真走到预留**的尝试(含每次重试)记一笔 `reserved`(键 = 调用 id + 尝试序号)。首笔就在来源校验 / 出站扫描 / 预算前被拒的调用
  * 只有 `initiated`、没有 `reserved`(合法,且账本里没有行)。
+ * `observation()` 的 `initiated` 按**尝试**计(与 `proveSameModel` 的「预留笔数 <= 发起笔数」同口径):发起过的调用若重试,第 2 次起的每笔预留
+ * 各补一次发起;**没有发起记录**的调用却有预留时不补,于是预留多于发起,证明按 `coverage` 失败。
  * `observation()` 喂给 `proveSameModel`;`reservedKeys()` 供逐项对账(缺行 / 多行 / 重复 / 跨 run 行各自失败)。
  */
 export type CallObserver = {
@@ -18,22 +20,24 @@ export type CallObserver = {
 };
 
 export function createCallObserver(): CallObserver {
-  const init: Record<AnswerArm, number> = { wiki: 0, control: 0 };
+  const init: Array<{ arm: AnswerArm; call_id: string }> = [];
   const keys: Array<{ arm: AnswerArm; call_id: string; attempt: number }> = [];
+  const observe = (arm: AnswerArm): ArmObservation => {
+    const calls = init.filter((c) => c.arm === arm).map((c) => c.call_id);
+    const mine = keys.filter((k) => k.arm === arm);
+    let retries = 0;
+    for (const id of new Set(calls))
+      retries += Math.max(0, mine.filter((k) => k.call_id === id).length - 1);
+    return { initiated: calls.length + retries, reserved: mine.length };
+  };
   return {
-    initiated(arm) {
-      init[arm]++;
+    initiated(arm, call_id) {
+      init.push({ arm, call_id });
     },
     reserved(arm, call_id, attempt) {
       keys.push({ arm, call_id, attempt });
     },
-    observation: () => ({
-      wiki: { initiated: init.wiki, reserved: keys.filter((k) => k.arm === 'wiki').length },
-      control: {
-        initiated: init.control,
-        reserved: keys.filter((k) => k.arm === 'control').length,
-      },
-    }),
+    observation: () => ({ wiki: observe('wiki'), control: observe('control') }),
     reservedKeys: () => keys.map((k) => ({ ...k })),
   };
 }

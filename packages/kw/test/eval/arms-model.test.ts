@@ -155,6 +155,20 @@ describe('轮数与工具额度', () => {
       expect(meter.calls(), `max=${max}`).toBe(max);
     }
   });
+  it('额度用完后的工具动作不再执行:底层读取恰 max_tool_calls 次 而不是多一次', async () => {
+    for (const max of [0, 1, 3]) {
+      const v = view();
+      const arm = createModelWikiArm({
+        model_id: 'm',
+        budget: budget(max),
+        view: v,
+        sender: scripted([tool('facts_index')]),
+      });
+      const r = await settled(arm.run(Q, meterOf(max)));
+      expect(r.ok, `max=${max}`).toBe(false);
+      expect(v.reads.length, `max=${max}`).toBe(max);
+    }
+  });
   it('属性:任意长度的动作序列,模型轮数不超过 max_tool_calls 加 1,工具额度不超过 max_tool_calls', () => {
     const step = fc.constantFrom(
       tool('facts_index'),

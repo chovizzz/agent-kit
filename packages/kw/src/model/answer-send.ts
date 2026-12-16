@@ -4,10 +4,13 @@ import type { ModelPipeline } from '../ports/model.js';
 import type { SourceRecord } from '../ports/provenance.js';
 import type { Provenance } from './provenance.js';
 
+/** 报告里允许出现的错误码形状;不符的一律写 `other`。 */
+const SHORT_CODE = /^[a-z0-9_]{1,48}$/;
+
 /**
  * 答题发送端口的实现(CONTRACT §19.16 续三):臂只给「题 id + 本题已有的轮次」,这里把每个字节都换成**本实例签发的来源记录**
  * (题 = `frozen_question`;上一轮输出 / wiki 文本 = `derived_from`;对照臂摘录 = `approved_corpus_chunk`;错误 = 受控模板),
- * 再经完整 `ModelPipeline`(来源校验 -> 出站扫描 -> 审批预检 -> 答题额度预留 -> 适配器)发送。臂没有任何办法让未签发的字节进入请求。
+ * 再经完整 `ModelPipeline`(来源校验 -> 出站扫描(装配给了扫描器时;夹具 + fake 的装配与夹具 build 一样不给)-> 审批预检 -> 答题额度预留 -> 适配器)发送。臂没有任何办法让未签发的字节进入请求。
  *
  * 观测:每次 `pipeline.call` 记一笔 `initiated`;真走到预留的尝试由预算垫片记 `reserved`(见 `budget/answer-shim.ts`)。
  * 任何非 `ok` 的结局都折成 `failed{why}`(固定短码,不含正文):`denied:<层>` / `policy_refusal` / `retryable:<原因>` / `protocol_error:<码>` / `usage_unknown`。
@@ -81,7 +84,11 @@ export function createAnswerSender(d: {
         case 'retryable':
           return { kind: 'failed', why: `retryable:${out.cause}` };
         case 'protocol_error':
-          return { kind: 'failed', why: `protocol_error:${out.code}` };
+          // MUTATION-ANCHOR: M-S53B3B-WHY-SHORT-CODE(原样拼接 -> 适配器给的任意长文本进入报告)
+          return {
+            kind: 'failed',
+            why: `protocol_error:${SHORT_CODE.test(out.code) ? out.code : 'other'}`,
+          };
         case 'usage_unknown':
           return { kind: 'failed', why: 'usage_unknown' };
       }

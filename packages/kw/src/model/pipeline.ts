@@ -235,16 +235,17 @@ export function createModelPipeline(d: ModelPipelineDeps): ModelPipeline {
       // 带来源请求的入口只收精确四个自有数据属性(不看原型 / getter / symbol / 不可枚举键),且值通过标量校验
       const snap = tagged ? snapshotTagged(reqIn) : null;
       if (tagged && snap === null) return { kind: 'denied', layer: 'provenance' };
-      // 裸请求(无来源标签)不得是 `answer` 用途:类型层之外的运行时闸(预留与扫描之前;夹具 / 无 provenance 的装配也不例外)
-      // MUTATION-ANCHOR: M-S53B3B-BARE-ANSWER-DENY(去掉 -> 类型断言绕过后,裸 answer 请求可预留并到达适配器)
-      if (!tagged && (reqIn as { purpose?: unknown }).purpose === 'answer')
-        return { kind: 'denied', layer: 'provenance' };
       const req = tagged
         ? (snap as TaggedModelRequest)
         : (() => {
             const r = reqIn as UnauthorizedModelRequest;
             return { ...r, ...(r.paths !== undefined ? { paths: [...r.paths] } : {}) };
           })();
+      // 裸请求(无来源标签)不得是 `answer` 用途:类型层之外的运行时闸(预留与扫描之前;夹具 / 无 provenance 的装配也不例外)。
+      // 看的是**快照**的用途(后面预留与发送用的同一份),不再读原对象:两次读取给不同值的 getter 绕不过
+      // MUTATION-ANCHOR: M-S53B3B-BARE-ANSWER-DENY(去掉 -> 类型断言绕过后,裸 answer 请求可预留并到达适配器)
+      if (!tagged && (req as { purpose?: unknown }).purpose === 'answer')
+        return { kind: 'denied', layer: 'provenance' };
       // 发送规格及其数据在入口固定一次(深冻结副本):预留等待 / 重试期间改写原对象不影响后续各次装配
       const send =
         tagged && d.provenance !== undefined

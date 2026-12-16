@@ -111,6 +111,9 @@ async function drive(
     if (r.kind !== 'ok') return fail(arm, query.id, r.why, hooks);
     const act = parseAnswerAction(arm, r.text);
     if (act.kind === 'final') return tools.finish(act.answer);
+    // 最后一轮(第 max_tool_calls + 1 轮)工具额度已用完,只能是最终答案:在执行工具**之前**停,不做读盘 / 全语料扫描
+    // MUTATION-ANCHOR: M-S53B3B-NO-EXEC-OVER-BUDGET(先执行再计量 -> 额度耗尽后仍真的执行一次工具)
+    if (round === maxRounds) break;
     // 无效动作与工具调用一样占一次工具额度(固定错误文案,不回显模型原文)
     const result: AnswerToolResult =
       act.kind === 'invalid' ? { kind: 'error', code: act.code } : await tools.exec(act.call);
@@ -119,7 +122,6 @@ async function drive(
     // 无效动作:不把模型原文(可能超长 / 含任意内容)回灌,换成固定占位
     transcript.push({ output: act.kind === 'invalid' ? INVALID_OUTPUT : r.text, result });
   }
-  // 最后一轮(第 max_tool_calls + 1 轮)只能是最终答案:仍给出工具动作 = 额度耗尽
   throw new KwError('E_EVAL_BUDGET', { reason: 'rounds' });
 }
 

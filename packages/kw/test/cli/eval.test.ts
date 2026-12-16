@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cmdEvalFake, evalArgsOf } from '../../src/cli/eval-run.js';
 import type { EvalArgs } from '../../src/cli/eval-run.js';
+import { identSha256 } from '../../src/budget/answer-row.js';
+import { sha256Hex } from '../../src/util/hash.js';
 import { finalRefuse } from '../helpers/answer-pipe-env.js';
 import { cliEnv, CONFIG, FIXTURE_ROOT, HOME } from '../helpers/cli-env.js';
 import type { CliEnv } from '../helpers/cli-env.js';
@@ -262,6 +264,40 @@ describe('夹具 加 fake 的端到端', () => {
     expect(rep.sample_size).toBe(12);
     expect(rep.verdict.passed).toBe(false);
   });
+  it('首次可重试失败 随后成功:两笔都结算,同模型证明 ok,报告照写 不被对账误拒', async () => {
+    const e = await prepared({
+      answerSteps: [{ retryable: { cause: 'server_error' } }, { ok: { text: finalRefuse } }],
+    });
+    const r = await e.run(argv());
+    expect(`${r.code}|${errText(r.err)}`).toBe('5|');
+    const rep = JSON.parse(e.mem.readText(OUT)) as Record<string, unknown>;
+    expect(rep['identity_proof']).toBe('ok');
+    expect(rep['ledger_rows']).toEqual({ wiki: 13, control: 12 });
+    expect(rep['model_failures']).toEqual([]);
+  });
+  it('报告目标已存在 -> E_REFUSED eval_out_exists:评测输入与旧报告都不被覆盖', async () => {
+    const e = await prepared();
+    for (const target of [CONFIG, OUT]) {
+      if (target === OUT) e.mem.writeFile(OUT, new TextEncoder().encode('old'));
+      const before = e.mem.readText(target);
+      const r = await e.run(argv({ '--out': target }));
+      expect(r.code, target).toBe(3);
+      expect(r.err, target).toContain('eval_out_exists');
+      expect(e.mem.readText(target)).toBe(before);
+    }
+  });
+  it('答题账本文件名由项目与模型身份决定 与题集锁无关:重新冻结不会换出空账', async () => {
+    const e = await prepared();
+    expect((await e.run(argv())).code).toBe(5);
+    const ident = identSha256({
+      adapter: 'fake',
+      model: 'replay-fake-v1',
+      wire_version: 'fake-replay-1',
+      endpoint_origin_sha256: sha256Hex('none:'),
+    });
+    const quota = sha256Hex(`kw-eval-fixture\ndemo\n${ident}`);
+    expect(e.mem.exists(`${HOME}/.kw/demo/eval/answer-ledger/${quota}.jsonl`)).toBe(true);
+  });
   it('配置缺答题模型 -> E_CONFIG_HALF;答题模型与锁里的模型不同 -> E_EVAL_ARMS 锁,都不写报告', async () => {
     const none = await prepared({ answerModel: null });
     const r1 = await none.run(argv());
@@ -307,7 +343,7 @@ describe('夹具 加 fake 的端到端', () => {
 });
 
 describe('real 语料:同真 build 的完整闸,恒不可达发送', () => {
-  it('real 配置跑 eval:无任何可用材料时被闸拒;零工厂、零 fetch、无写类 fs 调用、env 无违规访问', async () => {
+  it('real 配置跑 eval:哨兵 env 下停在带外摘要的名字枚举;零取值、零工厂、零 fetch、无写类 fs 调用', async () => {
     const w = await estimateWorld();
     const r = await w.run(
       argv({
@@ -324,7 +360,10 @@ describe('real 语料:同真 build 的完整闸,恒不可达发送', () => {
     expect(w.fsLog.filter(isWriteOp)).toEqual([]);
     expect(w.factories).toEqual([]);
     expect(w.fetchCalls()).toBe(0);
-    expect(w.envLog.violations).toEqual([]);
+    // 闸的第一步枚举变量**名**查未知的带外摘要名(既有行为,S5.2a);哨兵在此抛,之前没有任何取值。
+    // 走完全部闸、恰停在 port_not_wired 的用例在 real-build-wiring.test.ts
+    expect(w.envLog.violations).toEqual(['ownKeys']);
+    expect(w.envLog.gets).toEqual([]);
     expect(r.err).not.toContain('real_eval_unreachable');
     expect(`${r.out}${r.err}`).not.toContain(BODY_CANARY);
   });
