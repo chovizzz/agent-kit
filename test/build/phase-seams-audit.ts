@@ -285,6 +285,7 @@ function carryingModules(
       keys: (string | undefined)[];
       rest: boolean;
       names: string[];
+      restName?: string;
     }[];
     dynNs: Map<string, string>;
   }
@@ -325,6 +326,9 @@ function carryingModules(
       if (ts.isFunctionDeclaration(n) && n.name !== undefined && entries.includes(n.name.text)) {
         defining.add(f.base);
         setOf(f.base).add(n.name.text);
+        if (n.modifiers?.some((m) => m.kind === ts.SyntaxKind.DefaultKeyword) === true) {
+          setOf(f.base).add('default');
+        }
       } else if (ts.isExportDeclaration(n) && !n.isTypeOnly) {
         const c = n.exportClause;
         if (n.moduleSpecifier !== undefined && ts.isStringLiteral(n.moduleSpecifier)) {
@@ -378,6 +382,7 @@ function carryingModules(
             keys: n.name.elements.filter((e) => e.dotDotDotToken === undefined).map(bindingKey),
             rest: hasRestBinding(n.name),
             names: n.name.elements.map((e) => (ts.isIdentifier(e.name) ? e.name.text : '')),
+            restName: n.name.elements.find((e) => e.dotDotDotToken !== undefined)?.name.getText(sf),
           });
         }
       }
@@ -421,7 +426,11 @@ function carryingModules(
         d.keys.forEach((k, i) => {
           if (k === undefined || has(from, k)) changed = add(mine, d.names[i] || ANY) || changed;
         });
-        if (d.rest && (carried.get(from)?.size ?? 0) > 0) changed = add(mine, ANY) || changed;
+        if (d.rest) {
+          const explicit = new Set(d.keys);
+          const left = [...(carried.get(from) ?? [])].some((k) => k === ANY || !explicit.has(k));
+          if (left) changed = add(mine, d.restName ?? ANY) || changed;
+        }
       }
     }
   }
@@ -466,6 +475,8 @@ export function entryUses(sources: Sources, entries: readonly string[]): EntryUs
     const namespaces = new Set<string>();
     // 指向「定义了入口函数的模块」的命名空间:它作为值逸出(传参 / 赋值 / 返回 / 再导出)后,后续取用不可追踪 = 逸出即违规
     const entryNs = new Map<string, string>();
+    // `const ns = await import(<非字面量>)`:来源不可知的命名空间
+    const unknownNs = new Set<string>();
     const specOf = (e: ts.Expression): string | undefined => {
       let x = unparen(e);
       if (ts.isAwaitExpression(x)) x = unparen(x.expression);
@@ -493,6 +504,7 @@ export function entryUses(sources: Sources, entries: readonly string[]): EntryUs
       ) {
         namespaces.add(n.name.text);
         const spec = specOf(n.initializer);
+        if (spec === undefined) unknownNs.add(n.name.text);
         if (spec !== undefined && entryModules.has(moduleBase(spec))) {
           entryNs.set(n.name.text, moduleBase(spec));
         }
@@ -501,6 +513,7 @@ export function entryUses(sources: Sources, entries: readonly string[]): EntryUs
     visitAll(sf, (n) => {
       if (
         ts.isExportDeclaration(n) &&
+        !n.isTypeOnly &&
         n.moduleSpecifier !== undefined &&
         ts.isStringLiteral(n.moduleSpecifier) &&
         (n.exportClause === undefined || ts.isNamespaceExport(n.exportClause)) &&
@@ -535,13 +548,15 @@ export function entryUses(sources: Sources, entries: readonly string[]): EntryUs
         ts.isImportDeclaration(n) &&
         ts.isStringLiteral(n.moduleSpecifier) &&
         n.importClause?.isTypeOnly === false &&
-        n.importClause.namedBindings !== undefined &&
-        ts.isNamedImports(n.importClause.namedBindings) &&
         derivedModules.has(moduleBase(n.moduleSpecifier.text))
       ) {
         const have = carried.get(moduleBase(n.moduleSpecifier.text));
+        const nb = n.importClause.namedBindings;
+        const named = nb !== undefined && ts.isNamedImports(nb) ? nb.elements : [];
         if (
-          n.importClause.namedBindings.elements.some(
+          (n.importClause.name !== undefined &&
+            (have?.has('default') === true || have?.has(ANY) === true)) ||
+          named.some(
             (e) =>
               !e.isTypeOnly &&
               (have?.has((e.propertyName ?? e.name).text) === true || have?.has(ANY) === true),
@@ -559,7 +574,9 @@ export function entryUses(sources: Sources, entries: readonly string[]): EntryUs
         const have = base === undefined ? undefined : carried.get(base);
         // 说明符不是字面量的动态导入 + 剩余元素:来源不可知,保守拒绝
         const unknownDyn =
-          isDynamicImport(init) && specOf(init) === undefined && hasRestBinding(n.name);
+          hasRestBinding(n.name) &&
+          ((isDynamicImport(init) && specOf(init) === undefined) ||
+            (ts.isIdentifier(init) && unknownNs.has(init.text)));
         if (unknownDyn || (have !== undefined && restHoldsEntries(n.name, have))) {
           escapes.push(`${rel}#namespace:rest-destructure`);
           return;
@@ -614,7 +631,8 @@ export function entryUses(sources: Sources, entries: readonly string[]): EntryUs
           (ts.isVariableDeclaration(p) &&
             p.initializer === n &&
             ts.isObjectBindingPattern(p.name) &&
-            !hasRestBinding(p.name) &&
+            (!hasRestBinding(p.name) ||
+              !restHoldsEntries(p.name, carried.get(entryNs.get(n.text) ?? '') ?? new Set())) &&
             !hasComputedBindingKey(p.name) &&
             !isExportedStatement(p));
         const accessed =

@@ -555,6 +555,29 @@ describe('M13-8 不可绕:入口函数引用与调用点(调用图断言)', () =
       ENTRY_FNS,
     ).escapes;
     expect(unrelated).toEqual([]);
+    // 默认导出链:入口以 default 导出,转手模块 `export { default }`,消费端默认导入
+    const dflt = entryUses(
+      files({
+        'src/rx-a.ts': 'export default function runHint() {}\n',
+        'src/rx-b.ts': "export { default } from './rx-a.js';\n",
+        'src/rx-c.ts': "import go from './rx-b.js';\ngo();\n",
+      }),
+      ENTRY_FNS,
+    ).escapes;
+    expect(dflt).toContain('src/rx-c.ts#re-export-chain:rx-b');
+    // 对照:纯类型星号再导出不转出运行时值 → 不误报
+    expect(
+      entryUses(plus('src/rx-t.ts', "export type * from './hint.js';\n"), ENTRY_FNS).escapes,
+    ).toEqual([]);
+    // 对照:导出的剩余解构只把 rest 名标成带出的入口,下游导入无关名字不误报
+    const restOk = entryUses(
+      files({
+        'src/rx-b.ts': "export const { runHint, ...rest } = await import('./hint.js');\n",
+        'src/rx-c.ts': "import { rest } from './rx-b.js';\n",
+      }),
+      ENTRY_FNS,
+    ).escapes;
+    expect(restOk.filter((e) => e.startsWith('src/rx-c.ts'))).toEqual([]);
     // 负例:导出动态导入得到的命名空间(第一跳直接逸出,不靠下游)
     for (const code of [
       "export const ns = await import('./hint.js');\n",
@@ -570,6 +593,7 @@ describe('M13-8 不可绕:入口函数引用与调用点(调用图断言)', () =
       "const { showCount, ...rest } = await import('./hint.js');\n",
       "import * as m from './hint.js';\nconst { ...r } = m;\n",
       "const spec = './hint.js';\nconst { ...rest } = await import(spec);\n",
+      "const spec = './hint.js';\nconst ns = await import(spec);\nconst { showCount, ...rest } = ns;\n",
       "const m = await import('./hint.js');\nconst { a, ...rest } = m;\n",
       "const { ...r } = (await import('./auto/entry.js'));\n",
     ];
@@ -588,6 +612,7 @@ describe('M13-8 不可绕:入口函数引用与调用点(调用图断言)', () =
       "const { runHint, ...rest } = await import('./hint.js');\n",
       // 静态命名空间上无剩余元素的具名解构不带走命名空间
       "import * as w from './hint.js';\nconst { showCount } = w;\n",
+      "import * as w from './hint.js';\nconst { runHint, ...rest } = w;\n",
       "const { a, ...rest } = await import('./common.js');\n",
       'const { a, ...rest } = obj;\n',
     ]) {
