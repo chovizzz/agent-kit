@@ -41,7 +41,7 @@ export function exportEnv(
     outDir: OUT,
     scope: 'public_only',
     repoId: 'example-org/example-repo',
-    category: 'public-docs',
+    category: 'public_docs',
     namedBy: 'owner-label',
     namedOn: '2026-12-15',
     nonce: 'n0nce0000001',

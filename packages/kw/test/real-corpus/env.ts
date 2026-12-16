@@ -28,7 +28,7 @@ export const CTL = '/safe/ctl';
 export const NOW = new Date('2026-12-15T00:00:00Z');
 export const ENDPOINT = ['https:', '//gw.example.test/v1'].join('');
 export const CONFIG_PATH = `${CTL}/kw.yaml`;
-export const CATEGORY = 'public-docs';
+export const CATEGORY = 'public_docs';
 export const BUILD_MAX = 100_000;
 export const EVAL_MAX = 50_000;
 export const sha = (c: string): string => c.repeat(64);

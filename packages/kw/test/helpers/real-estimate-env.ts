@@ -17,8 +17,8 @@ import type { Scenario } from '../real-corpus/env.js';
 import type { MemFs } from './mem-fs.js';
 
 /**
- * 真 YAML 走真实校验:配置的 category 只允许 `[a-z][a-z0-9_]*`,语料锁的 category 允许 `[a-z0-9][a-z0-9-]*`,
- * 两者的交集是纯字母数字;配置与锁必须同值(verified-corpus),所以真配置世界的锁与配置都用这个值。
+ * 真 YAML 走真实校验:配置与语料锁共用同一类别口径 `[a-z][a-z0-9_]{0,31}`(§19.16 A 项),
+ * 配置与锁必须同值(verified-corpus),所以真配置世界的锁与配置都用这个值。
  */
 export const CATEGORY = 'publicdocs';
 export const KEY_VAR = 'KW_TEST_API_KEY';

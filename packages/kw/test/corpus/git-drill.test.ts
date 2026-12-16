@@ -137,7 +137,7 @@ const exportFrom = async (
       outDir: out,
       scope: 'public_only',
       repoId: 'example-org/example-repo',
-      category: 'public-docs',
+      category: 'public_docs',
       namedBy: 'owner-label',
       namedOn: '2026-12-15',
       nonce: 'drill00000001',
