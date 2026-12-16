@@ -188,7 +188,7 @@ export function answerRunCharged(st: AnswerState, runId: string): number {
 
 export interface AnswerLedgerTx {
   replay(): AnswerState;
-  /** 追加一行(含 fsync);空账本的第一次追加会先写 `a_open`;持有者复核在内部做。 */
+  /** 追加一行(含 fsync);空账本的第一次追加会先写 `a_open`;持有者复核在内部做。同一事务内的并发追加按调用顺序逐条执行。 */
   append(entry: Exclude<AnswerEntry, { t: 'a_open' }>): Promise<void>;
 }
 export interface AnswerLedgerPort {
@@ -368,6 +368,7 @@ export function createFileAnswerLedger(d: FileAnswerLedgerDeps): AnswerLedgerPor
         if (e instanceof KwError && e.code === 'E_LOCK_TIMEOUT') throw new KwError('E_LEDGER_BUSY');
         throw e;
       });
+      let queue: Promise<void> = Promise.resolve();
       try {
         let r = replayAnswerBytes(await readBytes(), d.quotaId);
         if (r.tornBytes.length > 0) {
@@ -442,16 +443,23 @@ export function createFileAnswerLedger(d: FileAnswerLedgerDeps): AnswerLedgerPor
           uncertain = false;
           absorbAnswer(state, row, line, d.quotaId);
         };
+        // 同一事务里的追加串行执行:盖章(取链头)到吸收新行之间有多个 await,重叠的追加会用同一个链头写出两行
+        // MUTATION-ANCHOR: M-S53B3-TX-SERIAL(去掉串行 -> 并发追加都返回成功,下次重放才因链断被拒)
         const tx: AnswerLedgerTx = {
           replay: () => state,
-          async append(entry): Promise<void> {
-            if (!state.opened)
-              await put({ t: 'a_open', ver: ANSWER_LEDGER_VERSION, quota_id: d.quotaId });
-            await put(entry);
+          append(entry): Promise<void> {
+            const p = queue.then(async () => {
+              if (!state.opened)
+                await put({ t: 'a_open', ver: ANSWER_LEDGER_VERSION, quota_id: d.quotaId });
+              await put(entry);
+            });
+            queue = p.catch(() => undefined);
+            return p;
           },
         };
         return await fn(tx);
       } finally {
+        await queue; // 回调漏等的追加也要在放锁之前结束
         await lock.release();
       }
     },

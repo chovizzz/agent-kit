@@ -244,8 +244,11 @@ describe('锁序(主 -> 答)与「从不写主账本」(M-S53B3-LOCK-ORDER)', ()
     const timeline: string[] = [];
     let started = false;
     let bRun: Promise<unknown> = Promise.resolve();
+    let bTried = (): void => undefined;
+    const bContended = new Promise<void>((ok) => (bTried = ok));
     b.rec.setHook(async (ev) => {
       timeline.push(`B:${ev.phase}:${ev.op}:${ev.path}`);
+      if (ev.phase === 'before' && ev.op === 'link' && ev.path === MAIN_LOCK) bTried();
     });
     a.rec.setHook(async (ev) => {
       timeline.push(`A:${ev.phase}:${ev.op}:${ev.path}`);
@@ -260,6 +263,7 @@ describe('锁序(主 -> 答)与「从不写主账本」(M-S53B3-LOCK-ORDER)', ()
           input_upper: 90,
           output_cap: 10,
         });
+        await bContended; // A 仍持锁时 B 已真的来抢主锁(不是碰巧晚到)
       }
     });
     must(await a.gate.reserve(REQ('c1', 100)));
@@ -267,6 +271,9 @@ describe('锁序(主 -> 答)与「从不写主账本」(M-S53B3-LOCK-ORDER)', ()
     const aRelease = timeline.indexOf(`A:after:unlink:${MAIN_LOCK}`);
     const bAcquire = timeline.indexOf(`B:after:link:${MAIN_LOCK}`);
     expect(aRelease).toBeGreaterThan(-1);
+    const bFirstTry = timeline.indexOf(`B:before:link:${MAIN_LOCK}`);
+    expect(bFirstTry).toBeGreaterThan(-1);
+    expect(bFirstTry).toBeLessThan(aRelease);
     expect(bAcquire).toBeGreaterThan(aRelease);
   });
 });
@@ -472,7 +479,10 @@ describe('身份单一与读不到可信合计就不放行', () => {
         ident: IDENT,
         timeoutMs: 1000,
       });
-    expect(await mk(busy).reserve(REQ('c1'))).toEqual({ kind: 'denied', layer: 'ledger' });
+    expect(await settled(mk(busy).reserve(REQ('c1')))).toEqual({
+      ok: true,
+      value: { kind: 'denied', layer: 'ledger' },
+    });
     expect(answer.text()).toBe('');
     const broken: LedgerPort = {
       withLock: async () => {
@@ -582,6 +592,39 @@ describe('评审加固:请求快照与凭证退役取自账本', () => {
     expect(await settled(gate.settle(r, OK1))).toMatchObject({
       ok: false,
       message: 'injected release failure',
+    });
+    expect(kindsOf(env.mem)).toEqual(['a_open', 'a_reserve', 'a_settle']);
+    expect(gate.claimVoucher(r.voucher, CLAIM)).toBe('reused');
+  });
+
+  it('结算行已写入、append 随后报错:凭证同样已作废(退役不能排在落账之后)', async () => {
+    const env = makeAnswerEnv({ budget: CAPS });
+    let failAppend = false;
+    const gate = createAnswerGate({
+      main: env.main,
+      answer: {
+        withLock: (fn) =>
+          env.answer.withLock((tx) =>
+            fn({
+              replay: () => tx.replay(),
+              append: async (entry) => {
+                await tx.append(entry);
+                if (failAppend) throw new Error('injected append failure');
+              },
+            }),
+          ),
+      },
+      clock: env.clock,
+      budget: { ...BUDGET, ...CAPS },
+      evalMaxTokens: 5000,
+      ident: IDENT,
+      timeoutMs: 120_000,
+    });
+    const r = must(await gate.reserve(REQ('c1', 100)));
+    failAppend = true;
+    expect(await settled(gate.settle(r, OK1))).toMatchObject({
+      ok: false,
+      message: 'injected append failure',
     });
     expect(kindsOf(env.mem)).toEqual(['a_open', 'a_reserve', 'a_settle']);
     expect(gate.claimVoucher(r.voucher, CLAIM)).toBe('reused');

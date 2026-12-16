@@ -10,6 +10,7 @@ import type { AnswerState } from '../../src/budget/answer-ledger.js';
 import { prepareAnswerLedgerDir } from '../../src/budget/answer-ledger-path.js';
 import { identSha256 } from '../../src/budget/answer-row.js';
 import { replayText } from '../../src/budget/ledger-core.js';
+import { RecordingFs } from '../../src/fs/recording-fs.js';
 import { PathGuard } from '../../src/paths/guard.js';
 import type { FsPort } from '../../src/ports/fs.js';
 import { canonicalJson, sha256Hex } from '../../src/util/hash.js';
@@ -67,6 +68,8 @@ describe('行模式与重放', () => {
       // 标识形状(M-S53B3-ID-SHAPE):含 NUL / `|` / 控制字符的标识会让不同调用元组撞同一个键
       ['run_id 含 NUL', { run_id: 'a\0b' }, 'row_a_reserve_run_id'],
       ['call_id 含 |', { call_id: 'a|b' }, 'row_a_reserve_call_id'],
+      ['run_id 含孤立代理项', { run_id: 'a\ud800' }, 'row_a_reserve_run_id'],
+      ['call_id 含孤立低位代理', { call_id: '\udc01a' }, 'row_a_reserve_call_id'],
       ['call_id 含换行', { call_id: 'a\nb' }, 'row_a_reserve_call_id'],
       ['call_id 超 256', { call_id: 'x'.repeat(257) }, 'row_a_reserve_call_id'],
       ['attempt 为 0', { attempt: 0 }, 'row_a_reserve_attempt'],
@@ -402,6 +405,40 @@ describe('文件账本防线(§3.1「答题账本文件」行)', () => {
     expect((await settled(env.gate.reserve(REQ('c2')))).ok).toBe(true);
   });
 
+  it('撕裂尾部 + 硬链接:修复分支在截断之前就拒,两个名字下的字节都不变', async () => {
+    const env = makeAnswerEnv();
+    expect((await reserveOnce(env)).ok).toBe(true);
+    const torn = env.mem.readText(ANSWER_FILE) + '{"t":"a_reserve","run_i';
+    env.mem.overwrite(ANSWER_FILE, torn);
+    await env.mem.link(ANSWER_FILE, `${DATA}/other-name`);
+    env.rec.clear();
+    expect(await settled(env.gate.reserve(REQ('c2')))).toMatchObject({
+      ok: false,
+      code: 'E_REAL_CORPUS_GATE',
+      detail: { reason: 'output_hardlink' },
+    });
+    expect(env.rec.touching(ANSWER_FILE).filter((e) => e.op === 'ftruncate')).toEqual([]);
+    expect(env.mem.readText(ANSWER_FILE)).toBe(torn);
+    expect(env.mem.readText(`${DATA}/other-name`)).toBe(torn);
+  });
+
+  it('同一事务内并发追加(M-S53B3-TX-SERIAL):逐条落盘,链完整;空账本也只写一行 a_open', async () => {
+    const env = makeAnswerEnv();
+    const row = (layer: 'call' | 'run' | 'daily') =>
+      ({ t: 'a_deny', run_id: 'run-1', arm: 'wiki', layer }) as const;
+    const r = await settled(
+      env.answer.withLock(async (tx) => {
+        await Promise.all([tx.append(row('call')), tx.append(row('run')), tx.append(row('daily'))]);
+      }),
+    );
+    expect(r).toMatchObject({ ok: true });
+    const text = env.mem.readText(ANSWER_FILE);
+    expect(reasonOf(text)).toBe('OK');
+    expect(
+      replayAnswerText(text, QUOTA).state.rows.map((x) => ('layer' in x ? x.layer : x.t)),
+    ).toEqual(['a_open', 'call', 'run', 'daily']);
+  });
+
   it('nlink 未知(底层不报)-> 同样拒', async () => {
     const env = makeAnswerEnv();
     expect((await reserveOnce(env)).ok).toBe(true);
@@ -535,7 +572,14 @@ describe('位置规则 prepareAnswerLedgerDir(R / PL / 工具仓库 / git 树 / 
     };
   };
   const prep = (guard: PathGuard, dataDir: string, corpusRoots: string[] = ['/corpus/root']) =>
-    settled(prepareAnswerLedgerDir({ guard, dataDir, corpusRoots }));
+    settled(
+      prepareAnswerLedgerDir({
+        guard,
+        fs: { fsyncDir: async () => undefined },
+        dataDir,
+        corpusRoots,
+      }),
+    );
   const noWrites = (mem: MemFs, dir: string): void => {
     expect(mem.exists(dir)).toBe(false);
   };
@@ -545,6 +589,32 @@ describe('位置规则 prepareAnswerLedgerDir(R / PL / 工具仓库 / git 树 / 
     const r = await prep(guard, '/home/u/.kw/demo');
     expect(r).toEqual({ ok: true, value: '/home/u/.kw/demo/eval/answer-ledger' });
     expect(mem.modeOf('/home/u/.kw/demo/eval/answer-ledger') & 0o777).toBe(0o700);
+  });
+  it('新建的目录项要持久化(M-S53B3-ANSWER-PARENT-SYNC):建目录之后同步 eval 与 data_dir;同步失败则拒,重试(目录已存在)仍要同步', async () => {
+    const D = '/home/u/.kw/demo';
+    const { mem } = mk();
+    const rec = new RecordingFs(mem);
+    const guard = new PathGuard({ fs: rec, uid: 1000, toolRepoRoot: REPO, allowInsideGit: false });
+    const run = () =>
+      settled(
+        prepareAnswerLedgerDir({ guard, fs: rec, dataDir: D, corpusRoots: ['/corpus/root'] }),
+      );
+    for (const fail of [`${D}/eval`, D]) {
+      rec.setHook(async (h) => {
+        if (h.phase === 'before' && h.op === 'fsyncDir' && h.path === fail)
+          throw new Error('injected parent sync failure');
+      });
+      expect(await run(), fail).toMatchObject({
+        ok: false,
+        message: 'injected parent sync failure',
+      });
+    }
+    rec.setHook(undefined);
+    expect(mem.exists(`${D}/eval/answer-ledger`)).toBe(true);
+    rec.clear();
+    expect(await run()).toMatchObject({ ok: true });
+    const synced = rec.events.filter((e) => e.op === 'fsyncDir').map((e) => e.path);
+    expect(synced).toEqual([`${D}/eval`, D]);
   });
   it('R:相对 / 含 .. 段的 data_dir -> path_not_canonical,零写入', async () => {
     const { mem, guard } = mk();
@@ -627,6 +697,16 @@ describe('位置规则 prepareAnswerLedgerDir(R / PL / 工具仓库 / git 树 / 
 });
 
 describe('持久化顺序、故障注入与读取上限(评审加固)', () => {
+  /** 实际用量 7(低于预留额):结算若没落盘,已计额仍是预留全额,断言就会红。 */
+  const USED_7 = {
+    kind: 'ok',
+    text: '{}',
+    usage: { kind: 'exact', input_tokens: 4, output_tokens: 3 },
+  } as const;
+  const settlesOf = (env: ReturnType<typeof makeAnswerEnv>): Array<[string, number]> =>
+    replayAnswerText(env.mem.readText(ANSWER_FILE), QUOTA).state.rows.flatMap((r) =>
+      r.t === 'a_settle' ? [[r.call_id, r.charged] as [string, number]] : [],
+    );
   it('每次预留:先 write 再 fsync 答题文件,fsync 之后才返回(预留行落盘先于派发)', async () => {
     const env = makeAnswerEnv();
     env.rec.clear();
@@ -682,7 +762,7 @@ describe('持久化顺序、故障注入与读取上限(评审加固)', () => {
   it('a_deny 不得吃掉留给未结算预留的结算空间:拒绝记录写到触顶后,原预留仍能结算', async () => {
     const env = makeAnswerEnv({ maxBytes: 3000, budget: { call_max_tokens: 50 } });
     const held = await settled(env.gate.reserve(REQ('c1', 40)));
-    expect(held.ok).toBe(true);
+    expect(held).toMatchObject({ ok: true, value: { kind: 'reserved' } });
     if (!held.ok || held.value.kind !== 'reserved') return;
     let refused: unknown = null;
     for (let i = 0; i < 60 && refused === null; i++) {
@@ -694,8 +774,10 @@ describe('持久化顺序、故障注入与读取上限(评审加固)', () => {
       code: 'E_LEDGER_CORRUPT',
       detail: { reason: 'ledger_too_large' },
     });
-    await env.gate.settle(held.value, { kind: 'aborted' });
+    expect(await settled(env.gate.settle(held.value, USED_7))).toMatchObject({ ok: true });
     expect(env.mem.readText(ANSWER_FILE).length).toBeLessThanOrEqual(3000);
+    expect(settlesOf(env)).toEqual([['c1', 7]]);
+    expect((await env.gate.usage('run-1')).run_charged).toBe(7);
   });
 
   it('撕裂尾部修复的次序:备份写入并 fsync 目录之后,才截断账本文件', async () => {
@@ -811,11 +893,13 @@ describe('持久化顺序、故障注入与读取上限(评审加固)', () => {
     });
     expect(env.mem.readText(ANSWER_FILE).length).toBeLessThanOrEqual(3000);
     for (const g of granted) {
-      if (g.kind !== 'reserved') throw new Error('expected reserved');
-      await env.gate.settle(g, { kind: 'aborted' });
+      expect(g.kind).toBe('reserved');
+      if (g.kind === 'reserved')
+        expect(await settled(env.gate.settle(g, USED_7))).toMatchObject({ ok: true });
     }
+    expect(settlesOf(env)).toEqual(granted.map((_, i) => [`c${i}`, 7]));
     expect(env.mem.readText(ANSWER_FILE).length).toBeLessThanOrEqual(3000);
-    expect((await env.gate.usage('run-1')).run_charged).toBe(granted.length * 100);
+    expect((await env.gate.usage('run-1')).run_charged).toBe(granted.length * 7);
   });
 
   it('构造期:checkLeaf 缺失 / maxBytes 非法 -> E_INTERNAL', () => {
@@ -864,6 +948,18 @@ describe('持久化顺序、故障注入与读取上限(评审加固)', () => {
     expect(
       env.rec.touching(ANSWER_FILE).filter((e) => ['write', 'ftruncate'].includes(e.op)),
     ).toEqual([]);
+    // 已知超限时连文件体都不读(不是读完再报)
+    expect(env.rec.touching(ANSWER_FILE).filter((e) => e.op === 'read')).toEqual([]);
+    // 上限取装配给的 maxBytes,不是缺省值
+    const small = makeAnswerEnv({ maxBytes: 100 });
+    small.mem.overwrite(ANSWER_FILE, 'x'.repeat(101));
+    small.rec.clear();
+    expect(await settled(small.gate.reserve(REQ('c1')))).toMatchObject({
+      ok: false,
+      code: 'E_LEDGER_CORRUPT',
+      detail: { reason: 'ledger_too_large' },
+    });
+    expect(small.rec.touching(ANSWER_FILE).filter((e) => e.op === 'read')).toEqual([]);
   });
 });
 

@@ -201,6 +201,7 @@ async function drive(mainPre: number[], cmds: Cmd[]): Promise<Drive> {
       const open = answers.filter((a) => !a.settled && !a.crashed);
       const a = open[c.pick % Math.max(open.length, 1)];
       if (a) a.crashed = true; // 进程死亡:永不结算,全额留账
+      env = mk(); // 死后由新进程重放账本接着跑
     } else if (c.k === 'restart') {
       env = mk();
     } else if (c.k === 'replay') {
@@ -303,12 +304,13 @@ describe('属性:两账本合计 / 重放幂等(随机交错的 预留 / 结算 
       { k: 'reserve', arm: 'control', run: 'r2', n: 110 }, // 放行
       { k: 'reserve', arm: 'control', run: 'r2', n: 600 }, // 单笔超限
       { k: 'crash', pick: 0 },
+      { k: 'reserve', arm: 'wiki', run: 'r1', n: 100 }, // 崩溃遗留的 110 仍计入(1490 + 100)才会被拒
       { k: 'advance', ms: DAY_MS },
       { k: 'reserve', arm: 'wiki', run: 'r1', n: 400 }, // 新的一天重新计
     ];
     const d = await drive([460, 460, 460], seq);
     expect(d.failures).toEqual([]);
-    expect(d.stats.denyDaily).toBeGreaterThanOrEqual(2);
+    expect(d.stats.denyDaily).toBe(3);
     expect(d.stats.denyCall).toBe(1);
     expect(d.stats.grants).toBeGreaterThanOrEqual(3);
     expect(d.stats.replays).toBe(1);
