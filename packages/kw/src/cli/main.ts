@@ -17,7 +17,7 @@ import {
   wirePipeline,
 } from './compose.js';
 import type { RealCorpusPass } from '../realcorpus/gate.js';
-import { outboundScannerOf, sealedSourceReaderOf } from './real-build.js';
+import { outboundPathScannerOf, outboundScannerOf, sealedSourceReaderOf } from './real-build.js';
 import { assembleRealBuild } from './real-gate.js';
 import type { CliHost } from './host.js';
 import { cmdCorpusExport } from './corpus-export.js';
@@ -98,7 +98,13 @@ async function cmdBuild(
     host,
     approved,
     buildId,
-    pass === undefined ? undefined : { source: readerOf(false), outbound: outboundScannerOf(pass) },
+    pass === undefined
+      ? undefined
+      : {
+          source: readerOf(false),
+          outbound: outboundScannerOf(pass),
+          outboundPath: outboundPathScannerOf(pass),
+        },
   );
   let s;
   try {

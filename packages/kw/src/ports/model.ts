@@ -71,6 +71,11 @@ export type ModelRequest = {
   user: string;
   max_output_tokens: number;
   call_id: string;
+  /**
+   * 正文里原样出现的逻辑路径(如抽取请求头的 `file:`):最终出站扫描对它们按组件做熵、完整路径只跑自定义词 / 正则
+   * (与 §19.14 G7 同口径);其余正文整串扫描。纯扫描输入,发送前剥离,适配器看不到。
+   */
+  paths?: readonly string[];
   auth: SendAuthorization;
   voucher: DispatchVoucher;
 };

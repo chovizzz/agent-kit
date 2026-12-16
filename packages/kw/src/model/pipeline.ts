@@ -11,6 +11,7 @@ import type {
   ModelResult,
   PipelineResult,
   Scheduler,
+  UnauthorizedModelRequest,
 } from '../ports/model.js';
 
 export type ModelPipelineDeps = {
@@ -32,17 +33,49 @@ export type ModelPipelineDeps = {
    * 真语料装配必给(`cli/real-build.ts`);fake / 夹具路径不给(行为与既有一致)。扫描之后本管线不再改写 `system` / `user`。
    */
   outbound?: Scanner;
+  /**
+   * 请求 `paths` 的扫描器(按组件熵 + 完整路径自定义词 / 正则,`componentPathScanner`)。缺省 = 对每个路径组件用 `outbound` 扫
+   * (完整路径不整串扫:内置熵规则的字符类含 `/`,会把真白名单里的长路径连成高熵词元而误拒)。
+   */
+  outboundPath?: Scanner;
 };
 
 const MAX_RETRY_AFTER_MS = 60_000;
 
-function outboundHit(scanner: Scanner, system: string, user: string): boolean {
+/** 发往适配器的请求不带扫描专用的 `paths`。 */
+function wireOf(r: UnauthorizedModelRequest): UnauthorizedModelRequest {
+  const rest = { ...r };
+  delete rest.paths;
+  return rest;
+}
+
+function outboundHit(
+  scanner: Scanner,
+  pathScanner: Scanner | undefined,
+  system: string,
+  user: string,
+  paths: readonly string[],
+): boolean {
   try {
+    // MUTATION-ANCHOR: M-S53-OUTBOUND-PATH-COMPONENTS(路径随正文整串扫 -> 通过 G7 的长路径白名单文件的抽取请求被熵规则误拒)
+    // 路径按组件口径单独扫;正文里的这些路径替换为占位符后再整串扫(其余正文不放松)
+    // MUTATION-ANCHOR: M-S53-OUTBOUND-PATH-STILL-SCANNED(路径替换后不再单独扫 -> 路径里的真命中随占位符一起漏出)
+    const pathHit = (p: string): boolean =>
+      pathScanner !== undefined
+        ? pathScanner.scan(p).length > 0
+        : p.split('/').some((c) => scanner.scan(c).length > 0);
+    if (paths.some((p) => pathHit(p))) return true;
+    let sys = system;
+    let usr = user;
+    for (const p of [...paths].filter((x) => x.length > 0).sort((a, b) => b.length - a.length)) {
+      sys = sys.split(p).join('<path>');
+      usr = usr.split(p).join('<path>');
+    }
     // MUTATION-ANCHOR: M-S53-OUTBOUND-SCAN-FAILCLOSED(扫描器抛错当作无命中 -> 扫描失效时正文照发)
     return (
-      scanner.scan(system).length > 0 ||
-      scanner.scan(user).length > 0 ||
-      scanner.scan(`${system}\n${user}`).length > 0
+      scanner.scan(sys).length > 0 ||
+      scanner.scan(usr).length > 0 ||
+      scanner.scan(`${sys}\n${usr}`).length > 0
     );
   } catch {
     return true;
@@ -59,7 +92,7 @@ export function createModelPipeline(d: ModelPipelineDeps): ModelPipeline {
     async call(reqIn, ctx): Promise<PipelineResult> {
       // 入口一次性捕获请求(全是原始值):扫描、预算估算与发送用同一份快照,预留等待期间调用方改写原对象不影响待发正文
       // MUTATION-ANCHOR: M-S53-OUTBOUND-SNAPSHOT(改回用可变的入参 -> 扫描之后、预留等待期间改写正文,适配器收到未扫描的值)
-      const req = { ...reqIn };
+      const req = { ...reqIn, ...(reqIn.paths !== undefined ? { paths: [...reqIn.paths] } : {}) };
       let last: ModelResult = {
         kind: 'protocol_error',
         code: 'no_attempt',
@@ -68,7 +101,10 @@ export function createModelPipeline(d: ModelPipelineDeps): ModelPipeline {
       for (let attempt = 1; attempt <= d.maxAttempts; attempt++) {
         // 最终出站正文扫描:先于预检与预留(命中 = 该笔零请求、不占预算);扫描器抛错一律当命中(fail-closed)
         // MUTATION-ANCHOR: M-S53-OUTBOUND-SCAN-BEFORE-RESERVE(移到 reserve 之后 / 去掉 -> 命中的正文已占预算或已发出)
-        if (d.outbound !== undefined && outboundHit(d.outbound, req.system, req.user))
+        if (
+          d.outbound !== undefined &&
+          outboundHit(d.outbound, d.outboundPath, req.system, req.user, req.paths ?? [])
+        )
           return { kind: 'denied', layer: 'outbound_scan' };
         // 预检(纯判定,不签凭证):审批已不符就不必占预算,零落账、零外发
         // MUTATION-ANCHOR: M-APPROVAL-PRECHECK
@@ -112,7 +148,7 @@ export function createModelPipeline(d: ModelPipelineDeps): ModelPipeline {
         let got: ModelResult | 'aborted';
         try {
           got = await Promise.race([
-            d.adapter.call({ ...req, auth, voucher: resv.voucher }, ac.signal),
+            d.adapter.call({ ...wireOf(req), auth, voucher: resv.voucher }, ac.signal),
             aborted,
           ]);
         } catch (e) {

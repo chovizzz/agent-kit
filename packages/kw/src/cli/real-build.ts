@@ -6,6 +6,7 @@
  */
 import { isRealCorpusPass } from '../realcorpus/gate.js';
 import type { RealCorpusPass } from '../realcorpus/gate.js';
+import { deepFreeze } from '../eval/freeze.js';
 import { KwError } from '../ports/errors.js';
 import { createScanner } from '../scan/scanner.js';
 import type { Scanner } from '../scan/scanner.js';
@@ -59,7 +60,14 @@ export function sealedSourceReaderOf(
         only.id !== pass.corpus.source.id
       )
         throw new KwError('E_REAL_CORPUS_GATE', { reason: 'snapshot_mismatch' });
-      const snap = await inner.freeze(c, gen);
+      // 入口(首个 await 之前)一次性取副本并固定:源列表**由通过物的源构造**(不用调用方的数组),其余配置深冻结副本;
+      // reader 跨 await 遍历的是这份固定副本,调用方之后追加 / 改写源或路径都不进入读取
+      // MUTATION-ANCHOR: M-S53-SOURCES-PINNED(改回 inner.freeze(c, gen) -> 过闸后调用方在枚举期间追加源,读取器读到闸外文件)
+      const pinned = deepFreeze({
+        ...structuredClone({ ...c, sources: [] }),
+        sources: [structuredClone(pass.corpus.source)],
+      }) as typeof c;
+      const snap = await inner.freeze(pinned, gen);
       const got = snap.manifest.files;
       // MUTATION-ANCHOR: M-S53-SNAPSHOT-EXACT(不核冻结结果与锁的精确相等 -> 拒收 / 跳过的文件让 build 静默少文件)
       const exact =
@@ -71,6 +79,12 @@ export function sealedSourceReaderOf(
       return snap;
     },
   };
+}
+
+/** 真路径里请求逻辑路径的扫描器:与 G7 / 路径读取同口径(组件熵 + 完整路径自定义规则),策略同样取自通过物。 */
+export function outboundPathScannerOf(pass: RealCorpusPass): Scanner {
+  if (!isRealCorpusPass(pass)) throw badPass();
+  return componentPathScanner(pass.scan);
 }
 
 /** 真路径的出站扫描器:扫描策略 = 通过物携带的、G7 实际使用的那份(内置规则 / 熵 / 自定义词)。 */

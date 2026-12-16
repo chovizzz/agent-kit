@@ -88,6 +88,14 @@ export type RealCorpusPass = {
   readonly endpoint: string;
   /** G6 实际核对的审批(入口快照的深冻结副本):闸后装配的发送授权只用它(§19.15)。 */
   readonly approvals: ValidatedConfig['egress']['approvals'];
+  /**
+   * 质量前置实际核对的判定器身份(adapter、verify 模型、wire_version、端点 origin 摘要、tool_version;入口快照的深冻结副本)。
+   * 闸后装配必须与它一致,否则拒(只改 `model.models.verify` 等仍能通过品牌 / 端点 / 审批检查的绕过,§19.15)。
+   */
+  readonly judge: QualityInputs['identity'];
+  /** 闸入口快照的 `model.models` 与 `model.protocol`:闸后装配的适配器只用这份(不重读可变的调用方配置)。 */
+  readonly models: NonNullable<ValidatedConfig['model']['models']>;
+  readonly protocol: ValidatedConfig['model']['protocol'];
 };
 const issued = new WeakSet<object>();
 export const isRealCorpusPass = (x: unknown): x is RealCorpusPass =>
@@ -256,6 +264,9 @@ export async function assertRealCorpusGate(i: RealCorpusGateInput): Promise<Real
     scan: cfg.egress.scan,
     endpoint,
     approvals: cfg.egress.approvals,
+    judge: quality.identity,
+    models: cfg.model.models as NonNullable<ValidatedConfig['model']['models']>,
+    ...(cfg.model.protocol !== undefined ? { protocol: cfg.model.protocol } : {}),
     ...(frozen !== undefined ? { frozen } : {}),
   }) as unknown as RealCorpusPass;
   issued.add(pass);

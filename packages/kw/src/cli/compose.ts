@@ -6,7 +6,7 @@ import { FakeModelAdapter, parseFakeScript } from '../adapters/fake.js';
 import { createClaudeCliAdapter } from '../adapters/claude-cli.js';
 import { createProcessRunner } from '../adapters/cli-runner.js';
 import { createHttpTransport } from '../adapters/http-transport.js';
-import { httpAdapterFactories } from '../adapters/registry.js';
+import { httpAdapterFactories, httpWireVersion } from '../adapters/registry.js';
 import type { FakeScript } from '../adapters/fake.js';
 import { assertBuildApproval, createApprovalGate, createAuthVerifier } from '../approval/gate.js';
 import type { BypassReport } from '../adapters/dispatch.js';
@@ -208,6 +208,9 @@ type ApprovalScope = {
   approvals?: readonly Approval[];
   /** 给了 = 端点必须等于它(真路径:通过物里闸核对过的端点);装配时与逐次发送时 env 改投别处都拒。 */
   pinnedEndpoint?: string;
+  /** 给了 = 适配器的 `models` / `protocol` 用这份(真路径:通过物的入口快照,装配后改调用方配置不生效)。 */
+  models?: NonNullable<ValidatedConfig['model']['models']>;
+  protocol?: ValidatedConfig['model']['protocol'];
 };
 
 /** 判定质量评测的数据类别(CONTRACT §16.6):对集发往真网关属出境,需 egress.approvals 显式覆盖。 */
@@ -228,6 +231,9 @@ function constructHttp(
     m.models === undefined
   )
     throw new KwError('E_CONFIG_HALF', { path: 'model' });
+  // 装配时一次性取 models / protocol:发送瞬间的闭包不再读可变的 cfg(真路径取通过物的快照)
+  const models = scope.models ?? m.models;
+  const protocol = scope.protocol ?? m.protocol;
   const endpoint = endpointFromEnv(cfg, host);
   if (endpoint === null)
     throw new KwError('E_CONFIG', { path: 'model.endpoint_env', reason: 'bad_endpoint' });
@@ -248,7 +254,7 @@ function constructHttp(
   // KW5 临时代码闸(CONTRACT §19.11):responses 协议在 S5.2b / S5.2c / S5.5 落地前不得对非回环端点装配
   // (所有真 HTTP 装配 —— build 与 eval-judge —— 都经本函数,在审批 / 凭据 / transport / 工厂之前拒)。回环判定沿用 isLoopbackHost
   // MUTATION-ANCHOR: M-RESP-REMOTE-GATE
-  if (m.protocol === 'responses' && !isLoopbackHost(ep.hostname))
+  if (protocol === 'responses' && !isLoopbackHost(ep.hostname))
     throw new KwError('E_CONFIG', {
       path: 'model.protocol',
       reason: 'responses_remote_blocked',
@@ -271,8 +277,8 @@ function constructHttp(
   const dispatch = createDispatchWiring();
   const factory = host.httpAdapterFactories?.[adapter] ?? httpAdapterFactories[adapter];
   const built = factory({
-    ...(m.protocol !== undefined ? { protocol: m.protocol } : {}),
-    models: m.models,
+    ...(protocol !== undefined ? { protocol } : {}),
+    models,
     temperature: m.params.temperature,
     verifier: createAuthVerifier(gate),
     vouchers: dispatch.vouchers,
@@ -292,7 +298,7 @@ function constructHttp(
       // 临时代码闸的发送侧(§19.11):装配后 env 被改投到另一个**已获批**的非回环端点,也不得发出 responses 请求;
       // 返回空端点 = 不匹配任何审批 -> denied(approval),零外发(与端点变量被删同一语义)
       // MUTATION-ANCHOR: M-RESP-REMOTE-GATE-SEND
-      if (m.protocol === 'responses' && !isLoopbackHost(splitEndpoint(cur)?.hostname ?? ''))
+      if (protocol === 'responses' && !isLoopbackHost(splitEndpoint(cur)?.hostname ?? ''))
         return { adapter, endpoint: '', account };
       return { adapter, endpoint: cur, account };
     },
@@ -435,6 +441,9 @@ export function approveForJudgeEval(cfg: ValidatedConfig, host: CliHost): Approv
   return { ...a, resolveDestination: () => a.dest };
 }
 
+const sortedEntries = (o: object | undefined): Array<[string, unknown]> =>
+  Object.entries(o ?? {}).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+
 /**
  * 真语料 build 的装配(S5.3):**只收闸签发的通过物**(运行时再核品牌),审批范围 = `pass.purposes` × `[锁的类别]`——
  * 不含 `curate`(§19.12 ①)、不取 `categoriesOf(cfg)`;适配器 / 传输只在这里之后才构造。
@@ -451,12 +460,25 @@ export function approveForRealBuild(
     throw new KwError('E_BACKEND_UNAVAILABLE', { backend: cfg.storage.backend });
   if (cfg.model.adapter !== 'gateway' && cfg.model.adapter !== 'claude-api')
     throw new KwError('E_ADAPTER_UNAVAILABLE', { adapter: cfg.model.adapter });
+  // 判定器身份绑定:质量前置核过的身份(adapter / verify 模型 / wire_version)与整份 `model.models`、`protocol` 必须等于
+  // 本次装配用的配置,否则拒;适配器只用通过物的快照(`models` / `protocol`),不重读调用方配置
+  // MUTATION-ANCHOR: M-S53-JUDGE-IDENTITY-BOUND(去掉 -> 过闸后只改 model.models.verify 等,用没有质量报告的判定器照常装配)
+  if (
+    cfg.model.adapter !== pass.judge.adapter ||
+    cfg.model.models?.verify !== pass.judge.model ||
+    httpWireVersion(cfg.model.adapter, cfg.model.protocol) !== pass.judge.wire_version ||
+    cfg.model.protocol !== pass.protocol ||
+    JSON.stringify(sortedEntries(cfg.model.models)) !== JSON.stringify(sortedEntries(pass.models))
+  )
+    throw new KwError('E_REAL_CORPUS_GATE', { reason: 'judge_identity' });
   // MUTATION-ANCHOR: M-S53-REAL-SCOPE-NO-CURATE(改回缺省 PURPOSES / categoriesOf -> 真构建要求 / 授予 curate 用途)
   // 发送授权只认通过物里的审批且只含 pass.purposes 的用途:即使配置里还有 `curate` 审批,逐请求的 check / authorize 也不会放行它
   return constructHttp(cfg, host, cfg.model.adapter, {
     categories: [pass.corpus.lock.category],
     purposes: pass.purposes,
     pinnedEndpoint: pass.endpoint,
+    models: pass.models,
+    protocol: pass.protocol,
     approvals: pass.approvals.filter((a) =>
       (pass.purposes as readonly string[]).includes(a.purpose),
     ),
@@ -526,6 +548,8 @@ export function wireModel(
   buildId: string,
   /** 真语料装配才给:最终出站正文扫描(§19.15);夹具 / fake 路径不给,行为不变。 */
   outbound?: Scanner,
+  /** 真语料装配才给:请求里逻辑路径的扫描器(按组件;§19.15)。 */
+  outboundPath?: Scanner,
 ): { budget: BudgetGate; model: ModelPipeline } {
   const D = cfg.paths.data_dir;
   const env = storeEnv(host);
@@ -563,6 +587,7 @@ export function wireModel(
     timeoutMs: cfg.model.timeout_ms,
     maxAttempts: cfg.model.retry.max_attempts,
     ...(outbound !== undefined ? { outbound } : {}),
+    ...(outboundPath !== undefined ? { outboundPath } : {}),
   });
   return { budget, model };
 }
@@ -574,7 +599,7 @@ export function wirePipeline(
   a: Approved,
   buildId: string,
   /** 真语料装配才给:源读取器(封存字节)与最终出站扫描;缺省 = 按路径读取的既有行为。 */
-  real?: { source: SourceReader; outbound: Scanner },
+  real?: { source: SourceReader; outbound: Scanner; outboundPath?: Scanner },
 ): { deps: PipelineDeps; budget: BudgetGate; cacheStats: () => CacheStats | null } {
   const D = cfg.paths.data_dir;
   const S = cfg.storage.local.root;
@@ -587,7 +612,7 @@ export function wirePipeline(
     newNonce: env.newNonce,
   };
   const guard = guardOf(cfg, host);
-  const { budget, model } = wireModel(cfg, host, a, buildId, real?.outbound);
+  const { budget, model } = wireModel(cfg, host, a, buildId, real?.outbound, real?.outboundPath);
   const categoryOf = (file: string): string =>
     cfg.sources.find((s) => s.id === file.split('/')[0])?.category ?? '';
   const makeExtractor = (onExact?: OnExactCandidates) =>

@@ -7,9 +7,12 @@
  * 分派规则(LSP:对 reader 暴露的错误语义与真实 fs 同形):
  * - 路径在语料根之下(按路径组件判断):**一律**由封存树回答,**绝不回落到底层**——缺失 -> `FsNotFoundError`,非文件被 open -> 抛错,
  *   任何写类操作(含 rename / link 的任一端落在根下)-> `EROFS`;不规范路径(`.` / `..` / 空组件)按缺失处理。
- * - 路径在语料根之外:原样委托给底层(reader 在非 dryRun 时把快照写进 `data_dir`,走的是同一个 fs)。
+ * - 路径在语料根之外:委托给底层(reader 在非 dryRun 时把快照写进 `data_dir`,走的是同一个 fs),**但先逐级解析**:
+ *   路径(或其最深已存在祖先)经符号链接解析后落进语料根 -> `E_REAL_CORPUS_GATE{reason:'output_alias'}`,不碰底层
+ *   (G3 只比较配置里的两个输出根;`data_dir/staged` 等子目录预置为指向语料根的链接时,写入会落进语料根)。
  * - 封存 fd 取自独立的单调计数(起点 2^30,不回收),按 Map 成员判定分派,不靠数值区间猜;关闭后再用 -> 抛错,不落到底层。
  */
+import { KwError } from '../ports/errors.js';
 import { FsNotFoundError } from '../ports/fs.js';
 import type { DirEntryLite, DirHandle, FsKind, FsPort, OpenMode, StatLite } from '../ports/fs.js';
 
@@ -104,6 +107,34 @@ export function createSealedFs(base: FsPort, tree: SealedTree): FsPort {
     mtimeNs: 0n,
   });
 
+  /**
+   * 根外路径的别名检查:取路径本身或最深已存在祖先的 realpath(底层 fs),再拼回不存在的剩余组件;落在语料根之下即拒。
+   * 任何一步异常(权限、循环、悬空)都向上找祖先,走到 `/` 仍无解则放行(没有任何东西可别名到根)。
+   */
+  const assertNotAlias = async (p: string): Promise<void> => {
+    const parts = compsOf(p);
+    if (parts === null) throw new KwError('E_REAL_CORPUS_GATE', { reason: 'output_alias' });
+    for (let n = parts.length; n >= 0; n--) {
+      const head = '/' + parts.slice(0, n).join('/');
+      let real: string;
+      try {
+        real = await base.realpath(head);
+      } catch {
+        continue;
+      }
+      const full = '/' + [...(compsOf(real) ?? []), ...parts.slice(n)].join('/');
+      // MUTATION-ANCHOR: M-S53-OUTPUT-ALIAS(去掉 -> data_dir 子目录预置为指向语料根的符号链接时,快照写入落进语料根)
+      if (relOf(full) !== null) throw new KwError('E_REAL_CORPUS_GATE', { reason: 'output_alias' });
+      return;
+    }
+  };
+  /** 根外路径 -> 先查别名再委托;根下路径 -> 返回 false(调用方按封存规则处理)。 */
+  const outside = async (p: string): Promise<boolean> => {
+    if (relOf(p) !== null) return false;
+    await assertNotAlias(p);
+    return true;
+  };
+
   const fds = new Map<number, { node: Extract<Node, { kind: 'file' }>; pos: number }>();
   let nextFd = FD_BASE;
   const sealedFd = (fd: number): { node: Extract<Node, { kind: 'file' }>; pos: number } | null => {
@@ -115,17 +146,17 @@ export function createSealedFs(base: FsPort, tree: SealedTree): FsPort {
 
   const fs: FsPort = {
     async lstat(p) {
-      if (relOf(p) === null) return base.lstat(p);
+      if (await outside(p)) return base.lstat(p);
       return lite(lookup(p));
     },
     async realpath(p) {
+      if (await outside(p)) return base.realpath(p);
       const rel = relOf(p);
-      if (rel === null) return base.realpath(p);
       lookup(p); // 缺失 / 不规范 -> FsNotFoundError
       return '/' + [...rootParts, ...(rel === '' ? [] : rel.split('/'))].join('/');
     },
     async opendir(p): Promise<DirHandle> {
-      if (relOf(p) === null) return base.opendir(p);
+      if (await outside(p)) return base.opendir(p);
       const n = lookup(p);
       if (n.kind !== 'dir') throw new Error('ENOTDIR');
       const ids = `${lite(n).dev}:${n.ino}`;
@@ -142,7 +173,7 @@ export function createSealedFs(base: FsPort, tree: SealedTree): FsPort {
       };
     },
     async open(p: string, mode: OpenMode, perm?: number): Promise<number> {
-      if (relOf(p) === null) return base.open(p, mode, perm);
+      if (await outside(p)) return base.open(p, mode, perm);
       if (mode !== 'read') throw erofs();
       const n = lookup(p);
       if (n.kind !== 'file') throw new Error('EISDIR');
@@ -180,30 +211,39 @@ export function createSealedFs(base: FsPort, tree: SealedTree): FsPort {
     },
     async rename(from, to) {
       if (insideEither(from, to)) throw erofs();
+      await assertNotAlias(from);
+      await assertNotAlias(to);
       return base.rename(from, to);
     },
     async link(from, to) {
       if (insideEither(from, to)) throw erofs();
+      await assertNotAlias(from);
+      await assertNotAlias(to);
       return base.link(from, to);
     },
     async unlink(p) {
       if (relOf(p) !== null) throw erofs();
+      await assertNotAlias(p);
       return base.unlink(p);
     },
     async mkdir(p, mode) {
       if (relOf(p) !== null) throw erofs();
+      await assertNotAlias(p);
       return base.mkdir(p, mode);
     },
     async rmdir(p) {
       if (relOf(p) !== null) throw erofs();
+      await assertNotAlias(p);
       return base.rmdir(p);
     },
     async chmod(p, mode) {
       if (relOf(p) !== null) throw erofs();
+      await assertNotAlias(p);
       return base.chmod(p, mode);
     },
     async fsyncDir(p) {
       if (relOf(p) !== null) throw erofs();
+      await assertNotAlias(p);
       return base.fsyncDir(p);
     },
   };
