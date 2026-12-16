@@ -467,6 +467,7 @@ export function approveForRealBuild(
     cfg.model.adapter !== pass.judge.adapter ||
     cfg.model.models?.verify !== pass.judge.model ||
     httpWireVersion(cfg.model.adapter, cfg.model.protocol) !== pass.judge.wire_version ||
+    cfg.model.account !== pass.account ||
     cfg.model.protocol !== pass.protocol ||
     JSON.stringify(sortedEntries(cfg.model.models)) !== JSON.stringify(sortedEntries(pass.models))
   )
@@ -550,6 +551,8 @@ export function wireModel(
   outbound?: Scanner,
   /** 真语料装配才给:请求里逻辑路径的扫描器(按组件;§19.15)。 */
   outboundPath?: Scanner,
+  /** 真语料装配才给:不含熵的原文扫描器(§19.15)。 */
+  outboundNoEntropy?: Scanner,
 ): { budget: BudgetGate; model: ModelPipeline } {
   const D = cfg.paths.data_dir;
   const env = storeEnv(host);
@@ -588,6 +591,7 @@ export function wireModel(
     maxAttempts: cfg.model.retry.max_attempts,
     ...(outbound !== undefined ? { outbound } : {}),
     ...(outboundPath !== undefined ? { outboundPath } : {}),
+    ...(outboundNoEntropy !== undefined ? { outboundNoEntropy } : {}),
   });
   return { budget, model };
 }
@@ -599,7 +603,12 @@ export function wirePipeline(
   a: Approved,
   buildId: string,
   /** 真语料装配才给:源读取器(封存字节)与最终出站扫描;缺省 = 按路径读取的既有行为。 */
-  real?: { source: SourceReader; outbound: Scanner; outboundPath?: Scanner },
+  real?: {
+    source: SourceReader;
+    outbound: Scanner;
+    outboundPath?: Scanner;
+    outboundNoEntropy?: Scanner;
+  },
 ): { deps: PipelineDeps; budget: BudgetGate; cacheStats: () => CacheStats | null } {
   const D = cfg.paths.data_dir;
   const S = cfg.storage.local.root;
@@ -612,7 +621,15 @@ export function wirePipeline(
     newNonce: env.newNonce,
   };
   const guard = guardOf(cfg, host);
-  const { budget, model } = wireModel(cfg, host, a, buildId, real?.outbound, real?.outboundPath);
+  const { budget, model } = wireModel(
+    cfg,
+    host,
+    a,
+    buildId,
+    real?.outbound,
+    real?.outboundPath,
+    real?.outboundNoEntropy,
+  );
   const categoryOf = (file: string): string =>
     cfg.sources.find((s) => s.id === file.split('/')[0])?.category ?? '';
   const makeExtractor = (onExact?: OnExactCandidates) =>

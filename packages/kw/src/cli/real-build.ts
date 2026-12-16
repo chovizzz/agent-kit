@@ -10,13 +10,27 @@ import { deepFreeze } from '../eval/freeze.js';
 import { KwError } from '../ports/errors.js';
 import { createScanner } from '../scan/scanner.js';
 import type { Scanner } from '../scan/scanner.js';
-import { componentPathScanner } from '../realcorpus/scan.js';
+import { componentPathScanner, realScanner } from '../realcorpus/scan.js';
 import { createSealedFs } from '../source/sealed-fs.js';
 import { createSourceReader } from '../source/reader.js';
 import type { SourceReader } from '../source/reader.js';
+import type { FsPort } from '../ports/fs.js';
 import type { CliHost } from './host.js';
 
 const badPass = (): KwError => new KwError('E_REAL_CORPUS_GATE', { reason: 'pass' });
+
+/**
+ * 真构建的**全部**文件 I/O 所用的 fs(CONTRACT §19.15):语料根之下由通过物的私有副本字节回答且只读;根之外的每个路径先过输出别名检查
+ * (状态锁、账本、缓存、日志、快照、发布目录预置为指向语料根的符号链接也写不进语料根)。
+ */
+export function sealedFsOf(base: FsPort, pass: RealCorpusPass): FsPort {
+  if (!isRealCorpusPass(pass)) throw badPass();
+  return createSealedFs(base, {
+    root: pass.corpus.source.root,
+    rootIdentity: pass.corpus.source.rootIdentity,
+    files: pass.corpus.files,
+  });
+}
 
 /**
  * 读取器:语料根之下的枚举 / 打开 / 读取全部由通过物里的私有副本字节提供(`createSealedFs`),
@@ -31,13 +45,8 @@ export function sealedSourceReaderOf(
   dryRun: boolean,
 ): SourceReader {
   if (!isRealCorpusPass(pass)) throw badPass();
-  const tree = {
-    root: pass.corpus.source.root,
-    rootIdentity: pass.corpus.source.rootIdentity,
-    files: pass.corpus.files,
-  };
   // MUTATION-ANCHOR: M-S53-SEALED-BYTES(改回 host.fs -> build / 切块再按路径读盘,核后换文件即绕过闸)
-  const fs = createSealedFs(host.fs, tree);
+  const fs = sealedFsOf(host.fs, pass);
   const inner = createSourceReader({
     fs,
     clock: host.clock,
@@ -85,6 +94,13 @@ export function sealedSourceReaderOf(
 export function outboundPathScannerOf(pass: RealCorpusPass): Scanner {
   if (!isRealCorpusPass(pass)) throw badPass();
   return componentPathScanner(pass.scan);
+}
+
+/** 真路径:内置规则 + 自定义词 / 正则、不含熵的出站扫描器(扫原文,配合路径口径;策略取自通过物)。 */
+export function outboundNoEntropyScannerOf(pass: RealCorpusPass): Scanner {
+  if (!isRealCorpusPass(pass)) throw badPass();
+  realScanner(pass.scan); // 配置形状与 G7 同一道检查(on_hit / 内置 / 熵开启)
+  return createScanner({ ...pass.scan, entropy: { ...pass.scan.entropy, enabled: false } });
 }
 
 /** 真路径的出站扫描器:扫描策略 = 通过物携带的、G7 实际使用的那份(内置规则 / 熵 / 自定义词)。 */

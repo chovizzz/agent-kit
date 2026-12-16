@@ -93,6 +93,8 @@ export type RealCorpusPass = {
    * 闸后装配必须与它一致,否则拒(只改 `model.models.verify` 等仍能通过品牌 / 端点 / 审批检查的绕过,§19.15)。
    */
   readonly judge: QualityInputs['identity'];
+  /** G6 实际核验审批所用的账户(`model.account` 的入口快照):闸后装配的目的地账户必须与之相等。 */
+  readonly account: string;
   /** 闸入口快照的 `model.models` 与 `model.protocol`:闸后装配的适配器只用这份(不重读可变的调用方配置)。 */
   readonly models: NonNullable<ValidatedConfig['model']['models']>;
   readonly protocol: ValidatedConfig['model']['protocol'];
@@ -265,6 +267,7 @@ export async function assertRealCorpusGate(i: RealCorpusGateInput): Promise<Real
     endpoint,
     approvals: cfg.egress.approvals,
     judge: quality.identity,
+    account: cfg.model.account as string,
     models: cfg.model.models as NonNullable<ValidatedConfig['model']['models']>,
     ...(cfg.model.protocol !== undefined ? { protocol: cfg.model.protocol } : {}),
     ...(frozen !== undefined ? { frozen } : {}),

@@ -109,7 +109,8 @@ export function createSealedFs(base: FsPort, tree: SealedTree): FsPort {
 
   /**
    * 根外路径的别名检查:取路径本身或最深已存在祖先的 realpath(底层 fs),再拼回不存在的剩余组件;落在语料根之下即拒。
-   * 任何一步异常(权限、循环、悬空)都向上找祖先,走到 `/` 仍无解则放行(没有任何东西可别名到根)。
+   * 只有「不存在」(`FsNotFoundError`)才向上找祖先;其它解析错误(权限、I/O、循环)与走到 `/` 仍无解一律拒
+   * (`output_unresolvable`),不得把无法验证的组件当普通字面路径放行。
    */
   const assertNotAlias = async (p: string): Promise<void> => {
     const parts = compsOf(p);
@@ -119,14 +120,16 @@ export function createSealedFs(base: FsPort, tree: SealedTree): FsPort {
       let real: string;
       try {
         real = await base.realpath(head);
-      } catch {
-        continue;
+      } catch (e) {
+        if (e instanceof FsNotFoundError) continue;
+        throw new KwError('E_REAL_CORPUS_GATE', { reason: 'output_unresolvable' });
       }
       const full = '/' + [...(compsOf(real) ?? []), ...parts.slice(n)].join('/');
       // MUTATION-ANCHOR: M-S53-OUTPUT-ALIAS(去掉 -> data_dir 子目录预置为指向语料根的符号链接时,快照写入落进语料根)
       if (relOf(full) !== null) throw new KwError('E_REAL_CORPUS_GATE', { reason: 'output_alias' });
       return;
     }
+    throw new KwError('E_REAL_CORPUS_GATE', { reason: 'output_unresolvable' });
   };
   /** 根外路径 -> 先查别名再委托;根下路径 -> 返回 false(调用方按封存规则处理)。 */
   const outside = async (p: string): Promise<boolean> => {

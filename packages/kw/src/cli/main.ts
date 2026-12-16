@@ -17,7 +17,13 @@ import {
   wirePipeline,
 } from './compose.js';
 import type { RealCorpusPass } from '../realcorpus/gate.js';
-import { outboundPathScannerOf, outboundScannerOf, sealedSourceReaderOf } from './real-build.js';
+import {
+  outboundNoEntropyScannerOf,
+  outboundPathScannerOf,
+  outboundScannerOf,
+  sealedFsOf,
+  sealedSourceReaderOf,
+} from './real-build.js';
 import { assembleRealBuild } from './real-gate.js';
 import type { CliHost } from './host.js';
 import { cmdCorpusExport } from './corpus-export.js';
@@ -39,13 +45,17 @@ function emit(host: CliHost, json: boolean, fields: Record<string, unknown>): vo
 }
 
 async function cmdBuild(
-  host: CliHost,
+  hostIn: CliHost,
   cfg: ValidatedConfig,
   c: Extract<Command, { cmd: 'build' }>,
   json: boolean,
   /** 仅真语料:闸签发的通过物(只经 `assembleRealBuild` 的回调到达)。有它 = 审批范围取 `pass.purposes`、读封存字节、带出站扫描。 */
   pass?: RealCorpusPass,
 ): Promise<number> {
+  // 真路径:整个构建(状态锁 / 账本 / 缓存 / 日志 / 快照 / 发布)的文件 I/O 都经封存覆盖层:根下只读、根外先过输出别名检查
+  // MUTATION-ANCHOR: M-S53-BUILD-IO-GUARDED(改回 hostIn -> data_dir/state 等子目录预置为指向语料根的链接时,构建写入落进语料根)
+  const host: CliHost =
+    pass === undefined ? hostIn : { ...hostIn, fs: sealedFsOf(hostIn.fs, pass) };
   // 步骤 1:审批核对先于适配器构造;失败即停(适配器工厂未被调用)
   const approved =
     pass === undefined
@@ -104,6 +114,7 @@ async function cmdBuild(
           source: readerOf(false),
           outbound: outboundScannerOf(pass),
           outboundPath: outboundPathScannerOf(pass),
+          outboundNoEntropy: outboundNoEntropyScannerOf(pass),
         },
   );
   let s;

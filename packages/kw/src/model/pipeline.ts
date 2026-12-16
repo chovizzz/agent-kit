@@ -38,6 +38,11 @@ export type ModelPipelineDeps = {
    * (完整路径不整串扫:内置熵规则的字符类含 `/`,会把真白名单里的长路径连成高熵词元而误拒)。
    */
   outboundPath?: Scanner;
+  /**
+   * 内置规则 + 自定义词 / 正则、**不含熵**的扫描器(`noEntropyScanner`):请求声明了 `paths` 时,在**原文**(路径未替换)上再扫一遍,
+   * 使依赖上下文的规则(如要求 `file:` 后接指定路径的自定义正则)不因路径被占位符替换而漏检;只有熵规则对路径区间豁免(改按组件扫)。
+   */
+  outboundNoEntropy?: Scanner;
 };
 
 const MAX_RETRY_AFTER_MS = 60_000;
@@ -52,6 +57,7 @@ function wireOf(r: UnauthorizedModelRequest): UnauthorizedModelRequest {
 function outboundHit(
   scanner: Scanner,
   pathScanner: Scanner | undefined,
+  noEntropy: Scanner | undefined,
   system: string,
   user: string,
   paths: readonly string[],
@@ -65,6 +71,16 @@ function outboundHit(
         ? pathScanner.scan(p).length > 0
         : p.split('/').some((c) => scanner.scan(c).length > 0);
     if (paths.some((p) => pathHit(p))) return true;
+    // 原文上的非熵规则:路径替换不得让上下文相关的内置 / 自定义规则漏检
+    // MUTATION-ANCHOR: M-S53-OUTBOUND-ORIGINAL-RULES(去掉 -> 跨 `file:` 与路径的自定义正则在占位符替换后漏检)
+    if (
+      paths.length > 0 &&
+      noEntropy !== undefined &&
+      (noEntropy.scan(system).length > 0 ||
+        noEntropy.scan(user).length > 0 ||
+        noEntropy.scan(`${system}\n${user}`).length > 0)
+    )
+      return true;
     let sys = system;
     let usr = user;
     for (const p of [...paths].filter((x) => x.length > 0).sort((a, b) => b.length - a.length)) {
@@ -103,7 +119,14 @@ export function createModelPipeline(d: ModelPipelineDeps): ModelPipeline {
         // MUTATION-ANCHOR: M-S53-OUTBOUND-SCAN-BEFORE-RESERVE(移到 reserve 之后 / 去掉 -> 命中的正文已占预算或已发出)
         if (
           d.outbound !== undefined &&
-          outboundHit(d.outbound, d.outboundPath, req.system, req.user, req.paths ?? [])
+          outboundHit(
+            d.outbound,
+            d.outboundPath,
+            d.outboundNoEntropy,
+            req.system,
+            req.user,
+            req.paths ?? [],
+          )
         )
           return { kind: 'denied', layer: 'outbound_scan' };
         // 预检(纯判定,不签凭证):审批已不符就不必占预算,零落账、零外发
