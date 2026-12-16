@@ -11,6 +11,8 @@
  *   - {@link rawPhaseRefs}:`RSI_AUTO_PHASE` 标识符 / 相位环境变量名字符串在 `src/` 里的全部出现位置。
  * 局限(如实):名字与类型启发式、调用点文本登记;不跟踪别名之后的数据流,也不证明登记文本之外的内部透传没被改源——
  * 后者由各消费方的单测与 `rawPhaseRefs` 的「`src/` 里只有定义处读裸常量」共同兜底。
+ * 静态字面量计算属性名(`['phase']`、`deps['phase']`)与标识符 / 点号写法同一规则;纯类型位置(`import type * as h`、`typeof h`、`h.T`)不算运行时引用。
+ * 保证范围与已知不覆盖的写法(运行时数据流算出的键等)以 docs/contracts.md W0-44 第 13 条为准:本审计是纵深防御,运行时闸兜底。
  */
 import ts from 'typescript';
 
@@ -37,9 +39,17 @@ const squash = (t: string): string => t.replace(/\s+/g, ' ').trim();
 const stripComments = (t: string): string =>
   t.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
 
+/** 静态可知的字面量文本(字符串 / 无替换模板);其余 = `undefined` */
+function literalText(e: ts.Expression): string | undefined {
+  const x = unparen(e);
+  return ts.isStringLiteral(x) || ts.isNoSubstitutionTemplateLiteral(x) ? x.text : undefined;
+}
+
+/** 属性名;静态字面量计算名(`['phase']` / `[`phase`]`)与标识符 / 字符串名同一口径,非字面量计算名 = `undefined` */
 function propName(n: ts.PropertyName | ts.BindingName | undefined): string | undefined {
   if (n === undefined) return undefined;
   if (ts.isIdentifier(n) || ts.isStringLiteral(n) || ts.isNumericLiteral(n)) return n.text;
+  if (ts.isComputedPropertyName(n)) return literalText(n.expression);
   return undefined;
 }
 
@@ -177,14 +187,14 @@ function objectParts(o: ts.ObjectLiteralExpression, sf: ts.SourceFile): string[]
     } else if (ts.isShorthandPropertyAssignment(p)) {
       if (SEAM_NAME.test(p.name.text)) parts.push(`${p.name.text}(shorthand)`);
     } else if (ts.isPropertyAssignment(p)) {
-      if (ts.isComputedPropertyName(p.name)) {
+      const nm = propName(p.name);
+      if (nm === undefined && ts.isComputedPropertyName(p.name)) {
+        // 非字面量计算键:取哪个属性静态不可知,原文记入摘要(供值封闭规则会拒绝它)
         parts.push(`[${squash(p.name.expression.getText(sf))}]`);
-      } else {
-        const nm = propName(p.name);
-        // `__proto__: x` 在对象字面量里设置原型:`deps.phase` 的读取会读到继承值,所以同样摘要出来(供值封闭规则会拒绝它)
-        if (nm !== undefined && (SEAM_NAME.test(nm) || nm === '__proto__')) {
-          parts.push(`${nm}: ${squash(p.initializer.getText(sf))}`);
-        }
+      } else if (nm !== undefined && (SEAM_NAME.test(nm) || nm === '__proto__')) {
+        // 静态字面量计算键(`['phase']: x`)与 `phase: x` 同一口径;`__proto__: x` 在对象字面量里设置原型:
+        // `deps.phase` 的读取会读到继承值,所以同样摘要出来(供值封闭规则会拒绝它)
+        parts.push(`${nm}: ${squash(p.initializer.getText(sf))}`);
       }
     } else if (ts.isMethodDeclaration(p) || ts.isGetAccessor(p) || ts.isSetAccessor(p)) {
       const nm = propName(p.name);
@@ -218,6 +228,20 @@ function isDynamicImport(e: ts.Expression): boolean {
   let x = unparen(e);
   if (ts.isAwaitExpression(x)) x = unparen(x.expression);
   return ts.isCallExpression(x) && x.expression.kind === ts.SyntaxKind.ImportKeyword;
+}
+
+/**
+ * 标识符(或限定名)是否处在纯类型位置:`typeof h` / `typeof h.x` / 类型引用 `h.T`(沿 `A.B.C` 限定名链向上)。
+ * `import x = h.y`(限定名但是值别名)不算类型位置。
+ */
+function inTypePosition(n: ts.Node): boolean {
+  let top: ts.Node = n;
+  while (ts.isQualifiedName(top.parent) && top.parent.left === top) top = top.parent;
+  const q = top.parent;
+  return (
+    (ts.isTypeQueryNode(q) && q.exprName === top) ||
+    (ts.isTypeReferenceNode(q) && q.typeName === top)
+  );
 }
 
 /** 解构模式里有非字面量计算键(`const { [k]: f } = ns`):取哪个导出静态不可知 */
@@ -486,7 +510,8 @@ export function entryUses(sources: Sources, entries: readonly string[]): EntryUs
         : undefined;
     };
     visitAll(sf, (n) => {
-      if (ts.isNamespaceImport(n)) {
+      // `import type * as h` 不产生运行时绑定,不进命名空间表(其上的 `typeof h` / `h.T` 只在类型层)
+      if (ts.isNamespaceImport(n) && !n.parent.isTypeOnly) {
         namespaces.add(n.name.text);
         const decl = n.parent.parent;
         if (
@@ -581,6 +606,12 @@ export function entryUses(sources: Sources, entries: readonly string[]): EntryUs
           escapes.push(`${rel}#namespace:rest-destructure`);
           return;
         }
+        // 说明符不是字面量的动态导入被导出(`export const ns = await import(spec)`):下游拿到的命名空间来源不可知,
+        // 不会被识别为受审命名空间,所以在第一跳就拒(否则可绕过 re-export 链与剩余解构两项检查)
+        if (isDynamicImport(init) && specOf(init) === undefined && isExportedStatement(n)) {
+          escapes.push(`${rel}#namespace:exported-unknown`);
+          return;
+        }
         if (have !== undefined && isExportedStatement(n) && explicitHoldsEntries(n.name, have)) {
           escapes.push(`${rel}#namespace:export-destructure`);
           return;
@@ -615,12 +646,29 @@ export function entryUses(sources: Sources, entries: readonly string[]): EntryUs
           (ts.isVariableDeclaration(q) &&
             q.initializer === node &&
             !hasComputedBindingKey(q.name)) ||
-          (ts.isElementAccessExpression(q) && q.expression === node) ||
+          // `['then']` / `[`then`]` 与 `.then` 同一规则:回调会拿到整个命名空间(可经剩余解构带出入口)
+          (ts.isElementAccessExpression(q) &&
+            q.expression === node &&
+            literalText(q.argumentExpression) !== 'then') ||
           (ts.isPropertyAccessExpression(q) && q.expression === node && q.name.text !== 'then');
         if (!ok) {
           escapes.push(`${rel}#namespace:inline-import-escape`);
           return;
         }
+      }
+      // 先存进局部再导出(`const ns = await import(spec); export { ns }` / `export default ns`):同一规则
+      if (
+        (ts.isExportSpecifier(n) &&
+          !n.isTypeOnly &&
+          !n.parent.parent.isTypeOnly &&
+          n.parent.parent.moduleSpecifier === undefined &&
+          unknownNs.has((n.propertyName ?? n.name).text)) ||
+        (ts.isExportAssignment(n) &&
+          ts.isIdentifier(unparen(n.expression)) &&
+          unknownNs.has((unparen(n.expression) as ts.Identifier).text))
+      ) {
+        escapes.push(`${rel}#namespace:exported-unknown`);
+        return;
       }
       if (ts.isIdentifier(n) && entryNs.has(n.text)) {
         const p = n.parent;
@@ -633,13 +681,14 @@ export function entryUses(sources: Sources, entries: readonly string[]): EntryUs
             ts.isObjectBindingPattern(p.name) &&
             (!hasRestBinding(p.name) ||
               !restHoldsEntries(p.name, carried.get(entryNs.get(n.text) ?? '') ?? new Set())) &&
-            !hasComputedBindingKey(p.name) &&
-            !isExportedStatement(p));
+            // 导出的解构也放行:取走入口的情形已由上面的 export-destructure / rest-destructure 报,只导出无关成员(`export const { helper } = ns`)不逸出命名空间
+            !hasComputedBindingKey(p.name));
         const accessed =
           (ts.isPropertyAccessExpression(p) && p.expression === n) ||
           (ts.isElementAccessExpression(p) && p.expression === n);
-        // 带非字面量计算键的访问由下面的 computed-key 分支报;字面量键 / 点号访问不逸出
-        if (!isDecl && !accessed) {
+        // 带非字面量计算键的访问由下面的 computed-key 分支报;字面量键 / 点号访问不逸出;
+        // 纯类型位置(`typeof h` / `typeof h.x` / `h.T` 类型引用)不产生运行时引用
+        if (!isDecl && !accessed && !inTypePosition(n)) {
           escapes.push(`${rel}#namespace:escapes-as-value:${n.text}`);
           return;
         }
@@ -667,7 +716,7 @@ export function entryUses(sources: Sources, entries: readonly string[]): EntryUs
       const p = n.parent;
       // 声明名;`typeof name`(只在类型层引用,不产生运行期引用)
       if (ts.isFunctionDeclaration(p) && p.name === n) return;
-      if (ts.isTypeQueryNode(p)) return;
+      if (ts.isTypeQueryNode(p) || (ts.isQualifiedName(p) && inTypePosition(p))) return;
       // import { name } —— 无改名才放行;`name as alias` / `other as name` 都是逃逸
       if (ts.isImportSpecifier(p)) {
         if (p.propertyName === undefined) return;
@@ -723,6 +772,15 @@ export function defaultExprs(sources: Sources): string[] {
         const left = unparen(n.left);
         if (ts.isPropertyAccessExpression(left) && SEAM_NAME.test(left.name.text)) {
           out.push(`${rel}#${squash(n.getText(sf))}`);
+        } else if (ts.isElementAccessExpression(left)) {
+          // 静态字面量键的取值(`deps['phase'] ?? x`)与点号访问同一规则:键规整成点号形式登记
+          const k = literalText(left.argumentExpression);
+          if (k !== undefined && SEAM_NAME.test(k)) {
+            const op = n.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken ? '??' : '||';
+            out.push(
+              `${rel}#${squash(left.expression.getText(sf))}.${k} ${op} ${squash(n.right.getText(sf))}`,
+            );
+          }
         }
       } else if (
         (ts.isParameter(n) || ts.isPropertyDeclaration(n)) &&

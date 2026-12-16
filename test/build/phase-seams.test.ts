@@ -485,6 +485,120 @@ describe('M13-8 不可绕:入口函数引用与调用点(调用图断言)', () =
       ),
     ).toEqual([]);
   });
+  it("负例:内联动态导入的元素访问 `['then']` 与 `.then` 同一规则 → 逸出(回调拿到整个命名空间,可经剩余解构带出入口);其它字面量键不误报", () => {
+    for (const code of [
+      "void import('./hint.js')['then'](({ showCount, ...rest }) => rest);\n",
+      'void import(`./hint.js`)[`then`]((m) => m);\n',
+      "void (import('./hint.js'))['then']((m) => m);\n",
+      "void (await import('./hint.js'))['then']((m) => m);\n",
+    ]) {
+      const esc = entryUses(plus('src/q.ts', code), ENTRY_FNS).escapes;
+      expect(esc, code).toContain('src/q.ts#namespace:inline-import-escape');
+    }
+    for (const code of [
+      "import('./hint.js')['other'];\n",
+      "(await import('./hint.js'))[`other`];\n",
+      "const { showCount } = await import('./hint.js');\n",
+    ]) {
+      expect(
+        entryUses(plus('src/q.ts', code), ENTRY_FNS).escapes.filter((e) =>
+          e.startsWith('src/q.ts'),
+        ),
+        code,
+      ).toEqual([]);
+    }
+  });
+  it('负例:非字面量动态导入被导出(直接导出 / 先存局部再导出 / 默认导出)→ 第一跳报 exported-unknown,下游转手 + 剩余解构的组合不再漏;不导出的未知导入与字面量的无关模块不误报', () => {
+    const files = (o: Record<string, string>): Sources => {
+      const m = new Map(src);
+      for (const [k, v] of Object.entries(o)) m.set(k, v);
+      return m;
+    };
+    // 跨文件组合:转手模块导出来源不可知的命名空间,下游对它做剩余解构再用字符串键调用
+    const chain = entryUses(
+      files({
+        'src/rx-b.ts':
+          "const spec = './hint.js';\nexport const ns = (await import(spec)) as typeof import('./hint.js');\n",
+        'src/rx-c.ts':
+          "import { ns } from './rx-b.js';\nconst { ...rest } = ns;\nconst key = ('run' + 'Hint') as 'runHint';\nvoid rest[key](['x'], { phase: 1 });\n",
+      }),
+      ENTRY_FNS,
+    ).escapes;
+    expect(chain).toContain('src/rx-b.ts#namespace:exported-unknown');
+    for (const code of [
+      'const spec = pick();\nconst ns = await import(spec);\nexport { ns };\n',
+      'const spec = pick();\nconst ns = await import(spec);\nexport { ns as other };\n',
+      'const spec = pick();\nconst ns = await import(spec);\nexport default ns;\n',
+      'const spec = pick();\nexport const { a } = await import(spec);\n',
+      'export const ns = await import(`./${pick()}.js`);\n',
+    ]) {
+      const esc = entryUses(plus('src/rx-b.ts', code), ENTRY_FNS).escapes;
+      expect(esc, code).toContain('src/rx-b.ts#namespace:exported-unknown');
+    }
+    for (const code of [
+      // 不导出:只在本文件内按点号取值
+      'const spec = pick();\nconst ns = await import(spec);\nns.other;\n',
+      // 导出的是字面量的无关模块
+      "export const lazy = await import('./common.js');\n",
+      // 类型导出不产生运行时值
+      'const spec = pick();\nconst ns = await import(spec);\nexport type { ns };\n',
+    ]) {
+      expect(
+        entryUses(plus('src/rx-b.ts', code), ENTRY_FNS).escapes.filter((e) =>
+          e.startsWith('src/rx-b.ts'),
+        ),
+        code,
+      ).toEqual([]);
+    }
+  });
+  it('负例:纯类型命名空间引用不是运行时逸出(`import type * as h` + `typeof h` / `typeof h.x` / `h.T`);值用法与类型用法并存时仍报', () => {
+    for (const code of [
+      "import type * as h from './hint.js';\ntype HintModule = typeof h;\nlet x: h.RunHintDeps;\n",
+      "import * as h from './hint.js';\ntype M = typeof h;\ntype R = typeof h.runHint;\nlet d: h.RunHintDeps;\n",
+    ]) {
+      expect(
+        entryUses(plus('src/rx-t.ts', code), ENTRY_FNS).escapes.filter((e) =>
+          e.startsWith('src/rx-t.ts'),
+        ),
+        code,
+      ).toEqual([]);
+    }
+    const mixed = "import * as h from './hint.js';\ntype M = typeof h;\nuse(h);\n";
+    expect(entryUses(plus('src/rx-t.ts', mixed), ENTRY_FNS).escapes).toContain(
+      'src/rx-t.ts#namespace:escapes-as-value:h',
+    );
+    // `import x = h.runHint` 是值别名(限定名但不在类型位置)→ 仍逸出
+    const alias = "import * as h from './hint.js';\nimport x = h.runHint;\n";
+    expect(entryUses(plus('src/rx-t.ts', alias), ENTRY_FNS).escapes).toContain(
+      'src/rx-t.ts#namespace:escapes-as-value:h',
+    );
+  });
+  it('负例:`export const { helper } = ns` 只导出无关成员不报命名空间逸出;导出的解构取走入口 / 剩余元素带出入口仍报', () => {
+    const only = "import * as ns from './hint.js';\nexport const { showCount } = ns;\n";
+    expect(
+      entryUses(plus('src/rx-h.ts', only), ENTRY_FNS).escapes.filter((e) =>
+        e.startsWith('src/rx-h.ts'),
+      ),
+    ).toEqual([]);
+    const takes = entryUses(
+      plus('src/rx-h.ts', "import * as ns from './hint.js';\nexport const { runHint } = ns;\n"),
+      ENTRY_FNS,
+    ).escapes;
+    expect(takes).toContain('src/rx-h.ts#namespace:export-destructure');
+    const rest = entryUses(
+      plus(
+        'src/rx-h.ts',
+        "import * as ns from './hint.js';\nexport const { showCount, ...r } = ns;\n",
+      ),
+      ENTRY_FNS,
+    ).escapes;
+    expect(rest).toContain('src/rx-h.ts#namespace:rest-destructure');
+    const computed = entryUses(
+      plus('src/rx-h.ts', "import * as ns from './hint.js';\nexport const { [pick()]: f } = ns;\n"),
+      ENTRY_FNS,
+    ).escapes;
+    expect(computed).toContain('src/rx-h.ts#namespace:escapes-as-value:ns');
+  });
   it('负例:re-export 链(转手模块再被导出 / 导入)→ 沿链报出,第一跳之外的后续跳同样逃逸;不相干链不误报', () => {
     const files = (o: Record<string, string>): Sources => {
       const m = new Map(src);
@@ -689,6 +803,75 @@ describe('M13-8 不可绕:入口函数引用与调用点(调用图断言)', () =
       ).extra.length,
     ).toBe(1);
     expect(supplyViolations(u.sites).length).toBe(1);
+  });
+});
+
+describe('M13-8 不可绕:静态字面量计算属性名与点号访问同一规则', () => {
+  it("负例:接口里新增 `['gatePhase']?: number` / 模板字面量键 → 缝枚举多出一项、入口接口成员名表变化(计算名不再躲过登记)", () => {
+    for (const key of ["['gatePhase']", '[`gatePhase`]']) {
+      const m = mutated(
+        'src/rsi/assemble-worker.ts',
+        '  readonly wired?: ReadonlySet<string>;',
+        `  readonly wired?: ReadonlySet<string>;\n  readonly ${key}?: number;`,
+      );
+      expect(multisetDiff(seamDecls(m), DECL_KEYS).extra, key).toEqual([
+        'src/rsi/assemble-worker.ts#AssembleWorkerDeps.gatePhase?',
+      ]);
+      expect(
+        multisetDiff(entrySignatures(m, ENTRY_FNS, ENTRY_IFACES), SIG_KEYS).extra.length,
+        key,
+      ).toBe(1);
+    }
+  });
+  it("对照:把既有 `phase?: number` 写成 `['phase']?: number` 登记不变(同名同键),不是另一个声明", () => {
+    const m = mutated('src/rsi/hint.ts', '  phase?: number;', "  ['phase']?: number;");
+    expect(multisetDiff(seamDecls(m), DECL_KEYS)).toEqual({ missing: [], extra: [] });
+    expect(multisetDiff(entrySignatures(m, ENTRY_FNS, ENTRY_IFACES), SIG_KEYS)).toEqual({
+      missing: [],
+      extra: [],
+    });
+  });
+  it("负例:取值 `deps['phase'] ?? 1`(字符串 / 模板字面量键)→ 键规整成点号形式登记,登记变化且缺省不封闭", () => {
+    for (const read of ["deps['phase']", 'deps[`phase`]']) {
+      const m = mutated('src/rsi/auto/entry.ts', 'deps.phase ?? BUILT_PHASE', `${read} ?? 1`);
+      const keys = defaultExprs(m);
+      expect(multisetDiff(keys, DEFAULT_KEYS), read).toEqual({
+        missing: ['src/rsi/auto/entry.ts#deps.phase ?? BUILT_PHASE'],
+        extra: ['src/rsi/auto/entry.ts#deps.phase ?? 1'],
+      });
+      expect(defaultViolations(keys), read).toEqual(['src/rsi/auto/entry.ts#deps.phase ?? 1']);
+    }
+    // `||` 同样
+    const o = mutated('src/rsi/auto/entry.ts', 'deps.phase ?? BUILT_PHASE', "deps['phase'] || 1");
+    expect(defaultViolations(defaultExprs(o))).toEqual(['src/rsi/auto/entry.ts#deps.phase || 1']);
+  });
+  it("对照:`deps['phase'] ?? BUILT_PHASE` 与点号写法同一键,不多报也不漏", () => {
+    const m = mutated(
+      'src/rsi/auto/entry.ts',
+      'deps.phase ?? BUILT_PHASE',
+      "deps['phase'] ?? BUILT_PHASE",
+    );
+    const keys = defaultExprs(m);
+    expect(multisetDiff(keys, DEFAULT_KEYS)).toEqual({ missing: [], extra: [] });
+    expect(defaultViolations(keys)).toEqual([]);
+  });
+  it("负例:调用点实参里的字面量计算键(`{ ['phase']: 1 }`)→ 与 `phase: 1` 同一摘要,调用点登记变化且供值不封闭", () => {
+    for (const key of ["['phase']", '[`phase`]']) {
+      const m = mutated(
+        'src/rsi/hook-entry.ts',
+        'runHint(shape.rest, { env })',
+        `runHint(shape.rest, { ${key}: 1 })`,
+      );
+      const u = entryUses(m, ENTRY_FNS);
+      expect(
+        multisetDiff(
+          u.sites.map((s) => s.key),
+          SITE_KEYS,
+        ).extra,
+        key,
+      ).toEqual(['src/rsi/hook-entry.ts#runHint(shape.rest, {phase: 1})']);
+      expect(supplyViolations(u.sites).length, key).toBe(1);
+    }
   });
 });
 
