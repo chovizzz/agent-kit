@@ -941,42 +941,42 @@ export function createProvenance(init: ProvenanceInit): Provenance {
     }
   };
 
+  const captureAnswer = (send: object): SendSpec | null => {
+    const s = dataProps(send);
+    if (s === null || !sameKeys(s, ['send', 'arm', 'question', 'turns'])) return null;
+    const arm = s['arm'];
+    const list = s['turns'];
+    if (s['send'] !== 'answer' || !isArm(arm) || !Array.isArray(list)) return null;
+    // 长度只读一次,核过的那个值就是循环上限;按下标的数据属性复制,不调用输入自带的迭代器与下标 getter
+    // MUTATION-ANCHOR: M-S53B3B-CAPTURE-LEN-ONCE(核一次、循环再读一次 -> 两次给不同长度的代理绕过轮数上限)
+    const len: unknown = list.length;
+    if (!Number.isSafeInteger(len) || (len as number) < 0 || (len as number) > ANSWER_MAX_TURNS)
+      return null;
+    const turns: Array<{ output: SourceRecord; result: SourceRecord }> = [];
+    for (let i = 0; i < (len as number); i++) {
+      const t = dataProps(Object.getOwnPropertyDescriptor(list, String(i))?.value);
+      if (t === null || !sameKeys(t, ['output', 'result'])) return null;
+      turns.push(
+        Object.freeze({ output: t['output'] as SourceRecord, result: t['result'] as SourceRecord }),
+      );
+    }
+    return Object.freeze({
+      send: 'answer',
+      arm,
+      question: s['question'] as SourceRecord,
+      turns: Object.freeze(turns),
+    });
+  };
+
   const capture: ProvenanceGate['capture'] = (send) => {
     try {
       if (typeof send !== 'object' || send === null) return null;
+      // 答题规格先按自有**数据**属性判别(不执行 getter),再取一次性快照;之后不再读原对象
+      if (Object.getOwnPropertyDescriptor(send, 'send')?.value === 'answer')
+        return captureAnswer(send);
       if (send.send === 'extract') {
         if (!sameKeys(send, ['send', 'chunk'])) return null;
         return Object.freeze({ send: 'extract', chunk: send.chunk });
-      }
-      if (send.send === 'answer') {
-        // 只收自有数据属性的一次性快照(不执行 getter);之后不再读原对象
-        const s = dataProps(send);
-        if (s === null || !sameKeys(s, ['send', 'arm', 'question', 'turns'])) return null;
-        const arm = s['arm'];
-        const list = s['turns'];
-        if (!isArm(arm) || !Array.isArray(list)) return null;
-        // 长度只读一次,核过的那个值就是循环上限;按下标复制,不调用输入自带的迭代器
-        // MUTATION-ANCHOR: M-S53B3B-CAPTURE-LEN-ONCE(核一次、循环再读一次 -> 两次给不同长度的代理绕过轮数上限)
-        const len: unknown = list.length;
-        if (!Number.isSafeInteger(len) || (len as number) < 0 || (len as number) > ANSWER_MAX_TURNS)
-          return null;
-        const turns: Array<{ output: SourceRecord; result: SourceRecord }> = [];
-        for (let i = 0; i < (len as number); i++) {
-          const t = dataProps(list[i]);
-          if (t === null || !sameKeys(t, ['output', 'result'])) return null;
-          turns.push(
-            Object.freeze({
-              output: t['output'] as SourceRecord,
-              result: t['result'] as SourceRecord,
-            }),
-          );
-        }
-        return Object.freeze({
-          send: 'answer',
-          arm,
-          question: s['question'] as SourceRecord,
-          turns: Object.freeze(turns),
-        });
       }
       if (send.send === 'verify') {
         if (!sameKeys(send, ['send', 'chunk', 'candidate', 'request'])) return null;

@@ -139,7 +139,9 @@ describe('两臂多轮:每次发起都先预留再结算', () => {
         expect(rows.every((r) => r.settle !== undefined)).toBe(true);
         const o = w.observer.observation();
         expect(o.wiki.reserved + o.control.reserved).toBe(rows.length);
-        expect(o.wiki.reserved).toBeLessThanOrEqual(o.wiki.initiated * 2);
+        // 发起按尝试计:重试不会让预留多于发起(否则同模型证明会误拒)
+        expect(o.wiki.reserved).toBeLessThanOrEqual(o.wiki.initiated);
+        expect(o.control.reserved).toBeLessThanOrEqual(o.control.initiated);
         reconcileObservations(
           rows.map((r) => r.reserve),
           'run-1',
@@ -293,6 +295,7 @@ describe('拒绝路径:零请求或按失败计', () => {
     // 每次尝试各自结算自己的用量(1+0 与 10+5),不共用同一个结算
     const byAttempt = [...rows].sort((x, y) => x.reserve.attempt - y.reserve.attempt);
     expect(byAttempt.map((r) => r.settle?.charged)).toEqual([1, 15]);
+    expect(w.observer.observation().wiki).toEqual({ initiated: 2, reserved: 2 });
     reconcileObservations(
       rows.map((r) => r.reserve),
       'run-1',

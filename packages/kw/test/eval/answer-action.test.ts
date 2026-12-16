@@ -151,6 +151,11 @@ describe('无效动作:各自对应固定错误码', () => {
         kind: 'invalid',
         code: 'bad_args',
       });
+    // JSON.stringify 会把孤立代理项转义,「原文」形态须直接拼进文本:整段先按非良构拒
+    expect(parseAnswerAction('wiki', base('"x\ud800y"'))).toEqual({
+      kind: 'invalid',
+      code: 'invalid_action',
+    });
     expect(parseAnswerAction('wiki', base('"\\ud83d\\ude00"'))).toEqual({
       kind: 'tool',
       call: { tool: 'read_page', id: '\u{1F600}' },

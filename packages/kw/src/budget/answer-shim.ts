@@ -17,6 +17,8 @@ export type CallObserver = {
   reserved(arm: AnswerArm, callId: string, attempt: number): void;
   observation(): Record<AnswerArm, ArmObservation>;
   reservedKeys(): ReadonlyArray<{ arm: AnswerArm; call_id: string; attempt: number }>;
+  /** 发起过的调用(逐项对账核「每笔预留都有对应发起」)。 */
+  initiatedCalls(): ReadonlyArray<{ arm: AnswerArm; call_id: string }>;
 };
 
 export function createCallObserver(): CallObserver {
@@ -39,6 +41,7 @@ export function createCallObserver(): CallObserver {
     },
     observation: () => ({ wiki: observe('wiki'), control: observe('control') }),
     reservedKeys: () => keys.map((k) => ({ ...k })),
+    initiatedCalls: () => init.map((c) => ({ ...c })),
   };
 }
 
@@ -68,6 +71,10 @@ export function reconcileObservations(
   // MUTATION-ANCHOR: M-S53B3B-RECONCILE-PER-KEY(只比计数不逐键核 -> 一行缺失、另一行重复时笔数相等而被放过)
   let ok = have.size === want.size;
   for (const [k, n] of want) if (have.get(k) !== n || n !== 1) ok = false;
+  // 每笔预留都须对应一次发起过的调用(逐键,不比总数:别的调用「发起后、预留前被拒」的余额不能抵掉一笔孤立预留)
+  // MUTATION-ANCHOR: M-S53B3B-RECONCILE-INITIATED(去掉 -> 从未发起的调用的预留被计数相抵而放过)
+  const started = new Set(obs.initiatedCalls().map((c) => JSON.stringify([c.arm, c.call_id])));
+  if (obs.reservedKeys().some((k) => !started.has(JSON.stringify([k.arm, k.call_id])))) ok = false;
   if (!ok) throw new KwError('E_EVAL_ARMS', { reason: 'model', part: 'coverage' });
 }
 

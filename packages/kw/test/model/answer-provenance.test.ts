@@ -1,7 +1,11 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { excerptLength } from '../../src/eval/arms-model.js';
-import { ANSWER_SYSTEM_CONTROL, ANSWER_TEMPLATES } from '../../src/eval/answer-prompt.js';
+import {
+  ANSWER_ERRORS,
+  ANSWER_SYSTEM_CONTROL,
+  ANSWER_TEMPLATES,
+} from '../../src/eval/answer-prompt.js';
 import { EXTRACT_SYSTEM } from '../../src/model/extract.js';
 import { JUDGE_SYSTEM } from '../../src/model/judge.js';
 import { ANSWER_MAX_TURNS, createProvenance } from '../../src/model/provenance.js';
@@ -170,8 +174,21 @@ describe('装配与校验', () => {
     const { a, payload } = asmOk(p, send);
     expect(a.system).toBe(ANSWER_SYSTEM_CONTROL);
     expect(a.user).toContain(JSON.stringify(QS.get('q-alpha')));
-    expect(a.user).toContain('Tuesday');
     expect(a.tags).toHaveLength(12);
+    const slotText = (name: string): string => {
+      const s = a.tags.find((x) => x.slot === name);
+      return s === undefined ? `no slot ${name}` : a.user.slice(s.start, s.end);
+    };
+    expect(a.tags.map((x) => x.slot)).toEqual([
+      ...['system', 'q_open', 'question'],
+      ...['out_open_0', 'out_0', 'res_open_0', 'res_0'],
+      ...['out_open_1', 'out_1', 'res_open_1', 'res_1'],
+      'close',
+    ]);
+    expect(slotText('res_0')).toContain('Tuesday');
+    expect(Object.values(ANSWER_ERRORS)).toContain(slotText('res_1'));
+    for (const n of ['out_0', 'out_1']) expect(slotText(n), n).toMatch(/^".*"$/s);
+    expect(slotText('out_0')).not.toBe(slotText('out_1'));
     expect(p.gate.verify(payload)).toEqual({ ok: true });
   });
   it('摘录的路径熵豁免只覆盖 `file: <路径>` 头行,不覆盖正文', () => {
@@ -189,12 +206,11 @@ describe('装配与校验', () => {
     expect(p.gate.verify(zero.payload)).toEqual({ ok: true });
     const o = rec(p.recordOutput(q, 'wiki', 'x'));
     const w = rec(p.recordWiki(q, 'y'));
-    const many = p.answerSend(
-      'wiki',
-      q,
-      Array.from({ length: ANSWER_MAX_TURNS + 1 }, () => ({ output: o, result: w })),
-    );
-    const r = p.gate.assemble(many, ctx('wiki-q0-r1'));
+    // 256 是契约值(§19.16 第 38 条),不从实现常量推
+    const turnsOf = (n: number) => Array.from({ length: n }, () => ({ output: o, result: w }));
+    const full = asmOk(p, p.answerSend('wiki', q, turnsOf(256)), ctx('wiki-q0-r1'));
+    expect(p.gate.verify(full.payload)).toEqual({ ok: true });
+    const r = p.gate.assemble(p.answerSend('wiki', q, turnsOf(257)), ctx('wiki-q0-r1'));
     expect(reasonOf(r)).toBe('shape');
   });
   it('未配置答题实例:装配与校验都按 purpose 拒', () => {
@@ -292,14 +308,17 @@ describe('入口只读一次', () => {
     const turns = new Proxy([] as unknown[], {
       get: (t, k, r) => {
         if (k === 'length') return lens++ === 0 ? 0 : ANSWER_MAX_TURNS + 50;
-        return typeof k === 'string' && /^[0-9]+$/.test(k)
-          ? { output: o, result: w }
-          : (Reflect.get(t, k, r) as unknown);
+        return Reflect.get(t, k, r) as unknown;
       },
+      getOwnPropertyDescriptor: (t, k) =>
+        typeof k === 'string' && /^[0-9]+$/.test(k)
+          ? { value: { output: o, result: w }, enumerable: true, configurable: true }
+          : Reflect.getOwnPropertyDescriptor(t, k),
     });
     const cap = p.gate.capture({ send: 'answer', arm: 'wiki', question: q, turns } as never);
     const got = cap !== null && cap.send === 'answer' ? cap.turns.length : -1;
     expect(got).toBe(0);
+    expect(lens).toBe(1);
     let hits = 0;
     const evil = {
       send: 'answer',
@@ -311,6 +330,16 @@ describe('入口只读一次', () => {
       },
     };
     expect(p.gate.capture(evil as never)).toBeNull();
+    const badTurns: unknown[] = [];
+    Object.defineProperty(badTurns, 0, {
+      enumerable: true,
+      get: () => {
+        hits++;
+        return { output: o, result: w };
+      },
+    });
+    const viaIndex = { send: 'answer', arm: 'wiki', question: q, turns: badTurns };
+    expect(p.gate.capture(viaIndex as never)).toBeNull();
     expect(hits).toBe(0);
   });
   it('capture 不调用输入数组自带的迭代器:长度检查之后的遍历按有界下标', () => {

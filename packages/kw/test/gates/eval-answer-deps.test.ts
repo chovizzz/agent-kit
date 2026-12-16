@@ -54,11 +54,16 @@ describe('real 路径不可达的结构闸', () => {
     }
   });
   it('main.ts 的 eval 分支:real 语料只走 assembleRealEval 且回调是 realEvalUnreachable', () => {
-    const main = textOf('cli/main.ts');
+    // 先去注释:名字只出现在注释里不算
+    const main = textOf('cli/main.ts')
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .replace(/^\s*\/\/.*$/gm, '');
     const m = /assembleRealEval\(([\s\S]*?)\n\s*\);/.exec(main);
     expect(m).not.toBeNull();
     const call = m?.[1] ?? '';
-    expect(call).toContain('realEvalUnreachable');
+    // 最后一个实参(闸后回调)恰是 realEvalUnreachable 本身,不是包装函数;且 real 分支直接返回,不落入夹具装配
+    expect(/,\s*realEvalUnreachable,?\s*$/.test(call)).toBe(true);
+    expect(/corpus === 'real'\)\s*return await assembleRealEval\(/.test(main)).toBe(true);
     expect(/createAnswerSender|createModelPipeline|approveForEval|adapterFactory/.test(call)).toBe(
       false,
     );

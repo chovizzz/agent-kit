@@ -51,6 +51,7 @@ describe('真适配器恒拒 answer', () => {
   it('HTTP:不读密钥、不联网,返回 protocol_error answer_not_supported', async () => {
     const e = reqFor('gateway', 'https://example.invalid/v1', 'acct', 'answer');
     let posts = 0;
+    let encodes = 0;
     let secrets = 0;
     const transport: HttpTransport = {
       post: () => {
@@ -60,7 +61,14 @@ describe('真适配器恒拒 answer', () => {
     };
     const adapter = createHttpModelAdapter({
       id: 'gateway',
-      codec: gatewayCodec,
+      // 编码哨兵:拒绝必须在编码之前(不只是在取密钥之前)
+      codec: {
+        ...gatewayCodec,
+        encode: (...a) => {
+          encodes++;
+          return gatewayCodec.encode(...a);
+        },
+      },
       transport,
       secret: () => {
         secrets++;
@@ -73,6 +81,7 @@ describe('真适配器恒拒 answer', () => {
     });
     const r = await adapter.call(e.request, live);
     expect(r).toMatchObject({ kind: 'protocol_error', code: 'answer_not_supported' });
+    expect(encodes).toBe(0);
     expect(posts).toBe(0);
     expect(secrets).toBe(0);
   });

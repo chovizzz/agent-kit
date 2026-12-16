@@ -127,18 +127,20 @@ describe('观测器与逐项对账', () => {
   });
   it('对账:账本行与观测键逐项一致 -> 通过;别的 run 的行不计入', () => {
     const o = createCallObserver();
+    o.initiated('wiki', 'a');
+    o.initiated('control', 'b');
     o.reserved('wiki', 'a', 1);
     o.reserved('control', 'b', 1);
-    reconcileObservations([rowOf('wiki', 'a'), rowOf('control', 'b')], 'run-1', o);
-    reconcileObservations(
-      [rowOf('wiki', 'a'), rowOf('control', 'b'), rowOf('wiki', 'zzz', 1, 'run-other')],
-      'run-1',
-      o,
-    );
+    const mine = [rowOf('wiki', 'a'), rowOf('control', 'b')];
+    expect(() => reconcileObservations(mine, 'run-1', o)).not.toThrow();
+    const mixed = [...mine, rowOf('wiki', 'zzz', 1, 'run-other')];
+    expect(() => reconcileObservations(mixed, 'run-1', o)).not.toThrow();
   });
   it('对账负例:缺行 / 多行 / 重复行 / 一缺一多笔数相等 / 跨 run -> E_EVAL_ARMS coverage', () => {
     const mk = () => {
       const o = createCallObserver();
+      o.initiated('wiki', 'a');
+      o.initiated('control', 'b');
       o.reserved('wiki', 'a', 1);
       o.reserved('control', 'b', 1);
       return o;
@@ -165,8 +167,24 @@ describe('观测器与逐项对账', () => {
       expect(detail, `case ${i}`).toEqual({ reason: 'model', part: 'coverage' });
     }
   });
+  it('孤立预留:从未发起的调用有一笔预留 而别的调用发起后没走到预留 总数相抵也按 coverage 拒', () => {
+    const o = createCallObserver();
+    o.initiated('wiki', 'a');
+    o.initiated('wiki', 'b');
+    o.reserved('wiki', 'c', 1);
+    const obs = o.observation().wiki;
+    expect(obs.reserved).toBeLessThanOrEqual(obs.initiated);
+    let detail: unknown;
+    try {
+      reconcileObservations([rowOf('wiki', 'c')], 'run-1', o);
+    } catch (e) {
+      detail = (e as { detail?: unknown }).detail;
+    }
+    expect(detail).toEqual({ reason: 'model', part: 'coverage' });
+  });
   it('观测里同一键记两次 重复预留而账本只有一行 -> 失败', () => {
     const o = createCallObserver();
+    o.initiated('wiki', 'a');
     o.reserved('wiki', 'a', 1);
     o.reserved('wiki', 'a', 1);
     expect(() => reconcileObservations([rowOf('wiki', 'a')], 'run-1', o)).toThrow('E_EVAL_ARMS');

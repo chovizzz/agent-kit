@@ -35,7 +35,7 @@ import { createModelPipeline } from '../model/pipeline.js';
 import { createProvenance } from '../model/provenance.js';
 import { overlaps } from '../paths/guard.js';
 import { KwError } from '../ports/errors.js';
-import { FsNotFoundError } from '../ports/fs.js';
+import { FsExistsError, FsNotFoundError } from '../ports/fs.js';
 import { createReleaseReader } from '../publish/reader.js';
 import type { RealCorpusPass } from '../realcorpus/gate.js';
 import { enumerateSource, openAuthorized } from '../source/whitelist.js';
@@ -393,6 +393,7 @@ export async function cmdEvalFake(
     prompt_version: ANSWER_PROMPT_VERSION,
     scope: 'single_attempt_not_k3',
     identity_source: 'fake',
+    replay_script_sha256: approved.replayScriptSha256,
     identity_proof: proof.identity_proof,
     ledger_rows: proof.rows,
     verdict: { ...evaluation.verdict, passed, identity_blocked: proof.identity_proof !== 'ok' },
@@ -410,7 +411,15 @@ export async function cmdEvalFake(
   };
   const tmp = `${a.out}.tmp-${host.proc.newNonce()}`;
   await writeNewFile(host.fs, tmp, utf8(canonicalJson(report) + '\n'));
-  await host.fs.rename(tmp, a.out);
+  // 原子「不替换」提交:开头的存在检查只为早拒,运行期间才出现的目标(另一次并发运行)也不能被覆盖
+  // MUTATION-ANCHOR: M-S53B3B-OUT-COMMIT-EXCL(改回 rename -> 后完成的运行静默替换先完成的报告)
+  try {
+    await host.fs.link(tmp, a.out);
+  } catch (e) {
+    throw e instanceof FsExistsError ? refuse('eval_out_exists') : e;
+  } finally {
+    await host.fs.unlink(tmp);
+  }
   emit({
     report_file: a.out,
     run_id: runId,

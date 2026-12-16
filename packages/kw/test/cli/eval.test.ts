@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { runCli } from '../../src/cli/main.js';
 import { cmdEvalFake, evalArgsOf } from '../../src/cli/eval-run.js';
 import type { EvalArgs } from '../../src/cli/eval-run.js';
 import { identSha256 } from '../../src/budget/answer-row.js';
@@ -277,14 +278,51 @@ describe('夹具 加 fake 的端到端', () => {
   });
   it('报告目标已存在 -> E_REFUSED eval_out_exists:评测输入与旧报告都不被覆盖', async () => {
     const e = await prepared();
-    for (const target of [CONFIG, OUT]) {
-      if (target === OUT) e.mem.writeFile(OUT, new TextEncoder().encode('old'));
+    // 题集放在允许写报告的位置(不在语料根 / 状态目录里):只有「已存在」这道检查能拦
+    const input = `${HOME}/.kw/questions-copy.json`;
+    e.mem.writeFile(input, new TextEncoder().encode(e.mem.readText(QS)));
+    e.mem.writeFile(OUT, new TextEncoder().encode('old'));
+    for (const target of [input, OUT]) {
       const before = e.mem.readText(target);
-      const r = await e.run(argv({ '--out': target }));
+      const r = await e.run(argv({ '--questions': input, '--out': target }));
       expect(r.code, target).toBe(3);
       expect(r.err, target).toContain('eval_out_exists');
       expect(e.mem.readText(target)).toBe(before);
     }
+  });
+  it('检查之后才出现的报告目标 并发运行:不替换,eval_out_exists,临时文件不残留', async () => {
+    const e = await prepared();
+    const fs = e.host.fs;
+    const racing = new Proxy(fs, {
+      get(t, k, r) {
+        const v = Reflect.get(t, k, r) as unknown;
+        if (typeof v !== 'function') return v;
+        return (...a: unknown[]) => {
+          if (k === 'open' && String(a[0]).startsWith(`${OUT}.tmp-`))
+            e.mem.writeFile(OUT, new TextEncoder().encode('other run'));
+          return (v as (...x: unknown[]) => unknown).apply(t, a);
+        };
+      },
+    });
+    const err: string[] = [];
+    const host = { ...e.host, fs: racing, stdout: () => undefined };
+    const code = await runCli(argv(), { ...host, stderr: (t: string) => void err.push(t) });
+    expect(code).toBe(3);
+    expect(err.join('')).toContain('eval_out_exists');
+    expect(e.mem.readText(OUT)).toBe('other run');
+    expect(e.mem.list(`${HOME}/.kw`).filter((n) => n.includes('.tmp-'))).toEqual([]);
+  });
+  it('报告记下实际回放脚本的摘要:只换应答脚本 锁不变,摘要随之变', async () => {
+    const digest = async (code: string): Promise<unknown> => {
+      const e = await prepared({ answerSteps: [{ protocol_error: { code } }] });
+      expect((await e.run(argv())).code).toBe(5);
+      const rep = JSON.parse(e.mem.readText(OUT)) as Record<string, unknown>;
+      expect(rep['lock_sha256']).toMatch(/^[0-9a-f]{64}$/);
+      return rep['replay_script_sha256'];
+    };
+    const [a, b] = [await digest('http_400'), await digest('http_403')];
+    expect(a).toMatch(/^[0-9a-f]{64}$/);
+    expect(b).not.toBe(a);
   });
   it('答题账本文件名由项目与模型身份决定 与题集锁无关:重新冻结不会换出空账', async () => {
     const e = await prepared();

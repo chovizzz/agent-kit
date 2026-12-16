@@ -128,7 +128,8 @@ export function answerWorld(
   };
   const sched = new ManualScheduler(env.clock);
   const noMain = {
-    reserve: () => Promise.resolve({ kind: 'denied' as const, layer: 'ledger' as const }),
+    // 拒绝层故意与「缺答题端口」的 ledger 不同:答题请求若误走主账本闸,结局看得出来
+    reserve: () => Promise.resolve({ kind: 'denied' as const, layer: 'build' as const }),
     settle: () => Promise.reject(new Error('main budget must not be used for answer')),
   };
   const pipelineOf = (arm: 'wiki' | 'control'): ModelPipeline =>

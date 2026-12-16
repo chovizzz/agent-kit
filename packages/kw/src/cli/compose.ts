@@ -57,7 +57,7 @@ import type { Provenance } from '../model/provenance.js';
 import type { Curator } from '../render/types.js';
 import { CLI_ACCOUNT, CLI_ENDPOINT } from '../util/cli-dest.js';
 import { isLoopbackHost, normalizeEndpoint, splitEndpoint } from '../util/endpoint.js';
-import { sha256Hex } from '../util/hash.js';
+import { canonicalJson, sha256Hex } from '../util/hash.js';
 import type { PipelineDeps } from '../pipeline/pipeline.js';
 import { createScanner } from '../scan/scanner.js';
 import { createSourceReader } from '../source/reader.js';
@@ -448,7 +448,10 @@ export async function approveAndConstruct(cfg: ValidatedConfig, host: CliHost): 
  * 在读**任何**环境变量、构造**任何**工厂之前拒(`E_REFUSED{eval_adapter_not_fake}`),直到 owner 授权 S5.6——
  * 否则非 real 的 HTTP 配置会让新命令在授权前联网。审批范围 = answer × 已允许类别;本函数不读 env、不碰 api_key_env / endpoint_env。
  */
-export async function approveForEval(cfg: ValidatedConfig, host: CliHost): Promise<Approved> {
+export async function approveForEval(
+  cfg: ValidatedConfig,
+  host: CliHost,
+): Promise<Approved & { replayScriptSha256: string }> {
   // MUTATION-ANCHOR: M-S53B3B-EVAL-ADAPTER-FAKE-ONLY(放行非 fake 适配器 -> 非 real 的 HTTP 配置也能驱动评测答题,在授权前联网)
   if (cfg.model.adapter !== 'fake' || cfg.project.corpus !== 'fixture')
     throw new KwError('E_REFUSED', { reason: 'eval_adapter_not_fake' });
@@ -474,7 +477,17 @@ export async function approveForEval(cfg: ValidatedConfig, host: CliHost): Promi
     script,
     sleep: (ms, signal) => abortableSleep(host.scheduler, ms, signal),
   });
-  return { gate, dispatch, adapter, dest, resolveDestination: () => dest, categories };
+  // 适配器实际消费的那份脚本(解析后)的摘要:题集锁不绑它,报告里如实记下
+  const replayScriptSha256 = sha256Hex(canonicalJson(script));
+  return {
+    gate,
+    dispatch,
+    adapter,
+    dest,
+    resolveDestination: () => dest,
+    categories,
+    replayScriptSha256,
+  };
 }
 
 /**
