@@ -8,7 +8,8 @@ import {
   type RunLocation,
   type ScanResult,
 } from '../../src/leakscan/types.js';
-import type { LeakVocabulary } from '../../src/leakscan/words.js';
+import { CompiledWords, DEFAULT_WORD_LIMITS, LeakVocabulary } from '../../src/leakscan/words.js';
+import { KwError } from '../../src/ports/errors.js';
 import { sha256Hex } from '../../src/util/hash.js';
 import { settled, type Settled } from '../helpers/settled.js';
 import {
@@ -21,6 +22,7 @@ import {
   PROBE,
   loadVocab,
   synth,
+  vocabOf,
 } from './env.js';
 import { plant, rndOf } from './gen.js';
 import { caught, failOf, failShape } from './util.js';
@@ -77,6 +79,15 @@ async function go(fs: LeakMemFs, o: Over = {}): Promise<Settled<ScanResult>> {
 /** 去掉一个键(不产生未使用变量)。 */
 const without = <T extends object>(o: T, k: keyof T): Partial<T> =>
   Object.fromEntries(Object.entries(o).filter(([x]) => x !== k)) as Partial<T>;
+/** 取一个 Promise 的拒绝值(不拒绝则 undefined)。 */
+async function rejection(p: Promise<unknown>): Promise<unknown> {
+  try {
+    await p;
+    return undefined;
+  } catch (e) {
+    return e;
+  }
+}
 const NOPE: ScanResult = {
   verdict: 'hit',
   manifest: null,
@@ -451,13 +462,14 @@ describe('枚举、覆盖对账与身份', () => {
   it('扫描遍历少一个文件(独立枚举多出)-> coverage_mismatch;反过来也是', async () => {
     const a = baseFs();
     data(a);
-    a.hooks.readdir = (p, call, names) =>
-      p === '/w/data' && call === 0 ? names.filter((n) => n !== 'hidden.txt') : names;
+    a.hooks.readdir = (p, _call, names) =>
+      p === '/w/data' ? names.filter((n) => n !== 'hidden.txt') : names;
     expect(outcome(await go(a))).toEqual(failedWith('coverage_mismatch'));
     const b = baseFs();
     data(b);
-    b.hooks.readdir = (p, call, names) =>
-      p === '/w/data' && call === 1 ? names.filter((n) => n !== 'hidden.txt') : names;
+    // 只让独立枚举的列目录漏一项(稳定地漏,每次都漏):扫描遍历照常看见它,对账必须发现
+    b.hooks.listdir = (p, _call, names) =>
+      p === '/w/data' ? names.filter((n) => n !== 'hidden.txt') : names;
     expect(outcome(await go(b))).toEqual(failedWith('coverage_mismatch'));
   });
   it('扫描后、枚举前:同长改写 / 替换对象 / 链接目标变化 -> surface_changed', async () => {
@@ -465,8 +477,8 @@ describe('枚举、覆盖对账与身份', () => {
       const f = baseFs();
       data(f);
       f.symlink('/w/data/lnk', '/target-aaaa');
-      f.hooks.readdir = (p, call, names) => {
-        if (p === '/w/data' && call === 1) hook(f);
+      f.hooks.listdir = (p, call, names) => {
+        if (p === '/w/data' && call === 0) hook(f);
         return names;
       };
       return f;
@@ -618,14 +630,21 @@ describe('上限:超出即失败;命中数达到上限即停并以 HIT 结束', 
     expect(outcome(await go(f, { limits: { fileBytes: 99 } }))).toEqual(failedWith('limit'));
     expect(outcome(await go(f, { limits: { totalBytes: 300 } }))).toEqual(failedWith('limit'));
   });
-  it('单文件分块读:每次请求不超过 64KiB,大文件分多次读完,不整读', async () => {
+  it('单文件分块读:目标文件被分多次读完,每次请求与返回都不超过 64KiB,尾部确实被扫描', async () => {
     const f = baseFs();
-    f.writeFile('/w/data/big', Buffer.alloc(200_000, 0x61));
+    f.writeFile('/w/data/big', Buffer.concat([Buffer.alloc(200_000, 0x61), Buffer.from(PROBE)]));
     const v = val(await go(f));
-    expect(v.verdict).toBe('clean');
-    const lens = f.readLens.filter((n) => n !== 0);
-    expect(Math.max(...lens)).toBeLessThanOrEqual(65536);
-    expect(f.readLens.filter((n) => n === 65536).length).toBeGreaterThanOrEqual(4); // 200000 字节 = 3 整块 + 余量,含另一个捕获文件的读
+    const mine = f.readLog.filter((r) => r.path === '/w/data/big');
+    expect(mine.length).toBeGreaterThanOrEqual(4);
+    expect(Math.max(...mine.map((r) => r.len))).toBeLessThanOrEqual(65536);
+    expect(Math.max(...mine.map((r) => r.got))).toBeLessThanOrEqual(65536);
+    expect(mine.reduce((a, r) => a + r.got, 0)).toBe(200_000 + PROBE.length);
+    // 尾部的合成标记被报出:偏移 = 文件最后一个字节
+    expect(
+      v.hits.some(
+        (h) => h.rule_id === 'word:secret:raw' && h.offset === 200_000 + PROBE.length - 1,
+      ),
+    ).toBe(true);
     // 超过 fileBytes 的文件:lstat 的 size 已超就不打开
     const g = baseFs();
     g.writeFile('/w/data/big', Buffer.alloc(200_000, 0x61));
@@ -663,7 +682,16 @@ describe('上限:超出即失败;命中数达到上限即停并以 HIT 结束', 
 describe('失败口径:封闭枚举,不传播底层异常 / 路径 / 词', () => {
   it('端口抛出带独有标记的异常:结果与错误里都没有该标记,reason 在封闭枚举内', async () => {
     const marker = `leak-marker-${synth('exc')}`;
-    for (const op of ['lstat', 'realpath', 'opendir', 'open', 'read', 'fstat', 'readlink']) {
+    for (const op of [
+      'lstat',
+      'realpath',
+      'opendir',
+      'listdir',
+      'open',
+      'read',
+      'fstat',
+      'readlink',
+    ]) {
       const f = baseFs();
       f.writeFile('/w/data/f', 'abc');
       f.symlink('/w/data/l', '/t');
@@ -678,19 +706,41 @@ describe('失败口径:封闭枚举,不传播底层异常 / 路径 / 词', () =>
       expect((LEAK_REASONS as readonly string[]).includes(reason), `${op}:${reason}`).toBe(true);
     }
   });
-  it('抛出的 KwError 也被重建:不带 cause / 原消息', async () => {
+  it('抛出的真实 KwError(带 cause 与额外 detail)也被重建:确实拒绝,封闭形状,无 cause', async () => {
     const f = baseFs();
+    f.writeFile('/w/data/f', 'abc');
     const marker = `kw-${synth('kw')}`;
     f.hooks.throwOn = (o, p) =>
-      o === 'lstat' && p === '/w/data'
-        ? Object.assign(new Error(marker), {
-            code: 'E_LEAK_SCAN_FAILED',
-            detail: { reason: 'limit', extra: marker },
+      o === 'open' && p === '/w/data/f'
+        ? Object.assign(new KwError('E_LEAK_SCAN_FAILED', { reason: 'limit', extra: marker }), {
+            cause: new Error(marker),
           })
         : undefined;
-    const r = await go(f);
-    const e = r.ok ? undefined : r;
-    expect(JSON.stringify(e)).not.toContain(marker);
+    const vocab = await loadVocab(f);
+    const e = await rejection(
+      scanSurfaces({
+        fs: f,
+        vocab,
+        runLocation: 'local',
+        surfaces: LOCAL_ROOTS,
+        receipts: receiptsOf(LOCAL_ROOTS as Roots, 'local'),
+      }),
+    );
+    expect(e).not.toBeUndefined();
+    const x = e as {
+      code?: string;
+      detail?: Record<string, unknown>;
+      message?: string;
+      cause?: unknown;
+    };
+    expect([x.code, Object.keys(x.detail ?? {}), x.message, x.cause]).toEqual([
+      'E_LEAK_SCAN_FAILED',
+      ['reason'],
+      'E_LEAK_SCAN_FAILED',
+      undefined,
+    ]);
+    expect(x.detail?.['reason']).toBe('internal'); // 不是本模块签发的:不按它自称的 reason 采信
+    expect(JSON.stringify(x.detail) + String(x.message)).not.toContain(marker);
   });
   it('词表已 dispose / 不是词表 / 运行地点非法 -> internal', async () => {
     const f = baseFs();
@@ -698,7 +748,7 @@ describe('失败口径:封闭枚举,不传播底层异常 / 路径 / 词', () =>
     v.dispose();
     expect(outcome(await go(f, { vocab: v }))).toEqual(failedWith('internal'));
     const fake = { matcher: () => ({}), counters: () => ({}) } as unknown as LeakVocabulary;
-    expect(outcome(await go(f, { vocab: fake }))).toEqual(failedWith('internal'));
+    expect(outcome(await go(f, { vocab: fake }))).toEqual(failedWith('words_missing'));
     expect(outcome(await go(f, { loc: 'both' as RunLocation }))).toEqual(failedWith('internal'));
   });
   it('failOf / failShape 自检:能区分不同 reason', () => {
@@ -710,5 +760,147 @@ describe('失败口径:封闭枚举,不传播底层异常 / 路径 / 词', () =>
     });
     expect(failShape(e)).toEqual(failOf('limit'));
     expect(failShape(e)).not.toEqual(failOf('internal'));
+  });
+});
+
+describe('自查评审后的收紧', () => {
+  it('词表只认加载器签发的句柄:空词表 / 缺类词表 / 伪造构造都拿不到 clean', async () => {
+    const f = baseFs();
+    const empty = vocabOf([]);
+    const partial = vocabOf([{ cls: 'sample', text: SAMPLE_A }]);
+    for (const v of [empty, partial]) {
+      expect(outcome(await go(f, { vocab: v as unknown as LeakVocabulary }))).toEqual(
+        failedWith('words_missing'),
+      );
+    }
+    expect(failShape(caught(() => new LeakVocabulary(Symbol('x') as never, empty)))).toEqual(
+      failOf('words_missing'),
+    );
+    // 对照:同一个面,加载器签发的词表可以扫
+    expect(val(await go(f)).verdict).toBe('clean');
+  });
+
+  it('适用性与根表只读一次快照:首次 I/O 期间改原对象不改变本次判定', async () => {
+    const f = baseFs();
+    const vocab = await loadVocab(f);
+    const call = {
+      fs: f,
+      vocab,
+      runLocation: 'remote' as RunLocation,
+      surfaces: { ...LOCAL_ROOTS } as Roots,
+      receipts: receiptsOf(LOCAL_ROOTS as Roots, 'remote'),
+    };
+    f.hooks.throwOn = (op, p) => {
+      if (op === 'lstat' && p === LOCAL_ROOTS.data_dir)
+        (call as { runLocation: RunLocation }).runLocation = 'local';
+      return undefined;
+    };
+    // 远端两项没给根:remote 判定下必须 surface_missing(若读到被改后的 local,它们会被当作不适用而放过)
+    expect(outcome(await settled(scanSurfaces(call)))).toEqual(failedWith('surface_missing'));
+    expect(call.runLocation).toBe('local');
+  });
+
+  it('目录根自己的名字也被扫(命中身份取空路径);文件根按 basename;名字不能无损往返 -> surface_unreadable', async () => {
+    const f = baseFs();
+    f.mkdirp(`/w/${SAMPLE_A}`);
+    f.writeFile(`/w/cap/${SAMPLE_B}.txt`, 'x');
+    const v = val(
+      await go(f, {
+        roots: {
+          ...LOCAL_ROOTS,
+          storage_root: `/w/${SAMPLE_A}`,
+          proc_stdout: `/w/cap/${SAMPLE_B}.txt`,
+        },
+      }),
+    );
+    expect(v.hits).toContainEqual({
+      channel_id: 'storage_root',
+      path_sha256_16: p16(''),
+      offset: 0,
+      rule_id: 'path:word:sample:raw',
+    });
+    expect(v.hits).toContainEqual({
+      channel_id: 'proc_stdout',
+      path_sha256_16: p16(`${SAMPLE_B}.txt`),
+      offset: 0,
+      rule_id: 'path:word:sample:raw',
+    });
+    f.mkdirp('/w/bad\uFFFDdir');
+    f.writeFile('/w/cap/bad\uFFFD.txt', 'x');
+    expect(
+      outcome(await go(f, { roots: { ...LOCAL_ROOTS, storage_root: '/w/bad\uFFFDdir' } })),
+    ).toEqual(failedWith('surface_unreadable'));
+    expect(
+      outcome(await go(f, { roots: { ...LOCAL_ROOTS, proc_stdout: '/w/cap/bad\uFFFD.txt' } })),
+    ).toEqual(failedWith('surface_unreadable'));
+  });
+
+  it('独立枚举的列目录同样校验名字', async () => {
+    for (const weird of ['a/b', '..', '', 'bad\uFFFD']) {
+      const g = baseFs();
+      g.writeFile('/w/data/real', 'x');
+      g.hooks.listdir = (p, _c, names) => (p === '/w/data' ? [...names, weird] : names);
+      expect(outcome(await go(g)), JSON.stringify(weird)).toEqual(failedWith('surface_unreadable'));
+    }
+  });
+
+  it('编译状态上限是总量:两台自动机合计超限即失败(cap = 实际用量通过,少 1 失败)', () => {
+    const words = [{ cls: 'sample' as const, text: 'abcdefghij' }];
+    const used = new CompiledWords(words, DEFAULT_WORD_LIMITS).counters().states;
+    expect(used).toBeGreaterThan(40);
+    expect(
+      caught(() => new CompiledWords(words, { ...DEFAULT_WORD_LIMITS, compiledStates: used })),
+    ).toBeUndefined();
+    expect(
+      failShape(
+        caught(
+          () => new CompiledWords(words, { ...DEFAULT_WORD_LIMITS, compiledStates: used - 1 }),
+        ),
+      ),
+    ).toEqual(failOf('limit'));
+  });
+
+  it('命中数达上限而截断时,保留下来的命中与目录读取顺序无关', async () => {
+    const mk = (): LeakMemFs => {
+      const f = baseFs();
+      for (const n of ['a', 'b', 'c', 'd', 'e', 'f']) f.writeFile(`/w/data/${n}`, `${n} ${PROBE}`);
+      return f;
+    };
+    const a = val(await go(mk(), { limits: { hits: 5 } }));
+    const g = mk();
+    g.hooks.readdir = (_p, _c, names) => [...names].reverse();
+    const b = val(await go(g, { limits: { hits: 5 } }));
+    expect(a.hits_truncated).toBe(true);
+    expect(b.hits).toEqual(a.hits);
+  });
+
+  it('端口抛出带陷阱的 Proxy:最终映射不读取其属性,结果仍是封闭失败', async () => {
+    const m1 = `trap-${synth('trap1')}`;
+    const m2 = `trap-${synth('trap2')}`;
+    for (const op of ['lstat', 'open', 'read', 'listdir']) {
+      const f = baseFs();
+      f.writeFile('/w/data/f', 'abc');
+      f.hooks.throwOn = (o, p) =>
+        o === op && p.startsWith('/w/')
+          ? new Proxy(new Error(m1), {
+              getPrototypeOf() {
+                throw new Error(m2);
+              },
+              get() {
+                throw new Error(m2);
+              },
+            })
+          : undefined;
+      const r = await go(f);
+      expect(r.ok, op).toBe(false);
+      const dump = JSON.stringify(r);
+      expect(dump, op).not.toContain(m1);
+      expect(dump, op).not.toContain(m2);
+      expect(outcome(r), op).toMatchObject({
+        code: 'E_LEAK_SCAN_FAILED',
+        keys: ['reason'],
+        message: 'E_LEAK_SCAN_FAILED',
+      });
+    }
   });
 });

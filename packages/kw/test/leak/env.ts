@@ -3,8 +3,9 @@ import type { DirEntryLite, DirHandle, FsKind, StatLite } from '../../src/ports/
 import { FsNotFoundError } from '../../src/ports/fs.js';
 import type { LeakFsPort } from '../../src/ports/leak-fs.js';
 import {
+  CompiledWords,
   DEFAULT_WORD_LIMITS,
-  LeakVocabulary,
+  type LeakVocabulary,
   loadWordSources,
   type LoadWordSourcesOptions,
 } from '../../src/leakscan/words.js';
@@ -38,6 +39,8 @@ type Node = {
 export type FsHooks = {
   /** 每次 readdir:返回要给出的名字(可隐去 / 追加)。`call` 从 0 起,按路径计。 */
   readdir?: (path: string, call: number, names: string[]) => string[];
+  /** 独立枚举用的 `listdir`(与扫描遍历的 `opendir().readdir()` 是两条路径):同 `readdir` 的约定。 */
+  listdir?: (path: string, call: number, names: string[]) => string[];
   /** 每次 read 之前。 */
   beforeRead?: (path: string, call: number) => void;
   /** 每次 fstat 的结果改写(按路径与调用序号)。 */
@@ -61,9 +64,10 @@ export class LeakMemFs implements LeakFsPort {
   >();
   private nextFd = 3;
   private readonly readdirCalls = new Map<string, number>();
+  private readonly listdirCalls = new Map<string, number>();
   readonly opened: string[] = [];
-  /** 每次 read 请求的长度(验证分块流式读,不整读)。 */
-  readonly readLens: number[] = [];
+  /** 每次 read 的请求长度与实际返回字节(验证分块流式读,不整读)。 */
+  readonly readLog: Array<{ path: string; len: number; got: number }> = [];
   openFds(): number {
     return this.fds.size;
   }
@@ -208,6 +212,17 @@ export class LeakMemFs implements LeakFsPort {
       return this.aliases.get(p) ?? p;
     });
   }
+  listdir(p: string): Promise<string[]> {
+    return this.wrap(() => {
+      this.fail('listdir', p);
+      const n = this.need(p);
+      if (n.kind !== 'dir') throw new Error('ENOTDIR');
+      const call = this.listdirCalls.get(p) ?? 0;
+      this.listdirCalls.set(p, call + 1);
+      const names = [...n.children.keys()];
+      return this.hooks.listdir?.(p, call, names) ?? names;
+    });
+  }
   opendir(p: string): Promise<DirHandle> {
     return this.wrap(() => {
       this.fail('opendir', p);
@@ -258,10 +273,10 @@ export class LeakMemFs implements LeakFsPort {
       const f = this.fds.get(fd);
       if (f === undefined) throw new Error('bad fd');
       this.fail('read', f.path);
-      this.readLens.push(len);
       this.hooks.beforeRead?.(f.path, f.reads++);
       const out = f.node.data.subarray(f.pos, f.pos + len);
       f.pos += out.length;
+      this.readLog.push({ path: f.path, len, got: out.length });
       return new Uint8Array(out);
     });
   }
@@ -350,7 +365,7 @@ export function loadOpts(
 export const vocabOf = (
   words: ReadonlyArray<{ cls: WordClass; text: string }>,
   ruleTable?: LeakRuleTable,
-): LeakVocabulary => new LeakVocabulary(words, DEFAULT_WORD_LIMITS, ruleTable);
+): CompiledWords => new CompiledWords(words, DEFAULT_WORD_LIMITS, ruleTable);
 
 export const loadVocab = (
   fs: LeakMemFs,
@@ -372,7 +387,7 @@ export function chunked(buf: Uint8Array, sizes: readonly number[]): Uint8Array[]
 
 /** 用匹配器跑一条流,返回去重排序后的 `rule@offset` 列表。 */
 export function runStream(
-  vocab: LeakVocabulary,
+  vocab: Pick<CompiledWords, 'matcher'>,
   chunks: readonly Uint8Array[],
   builtin = false,
 ): string[] {
@@ -382,5 +397,8 @@ export function runStream(
   s.end();
   return [...seen].sort();
 }
-export const runWhole = (vocab: LeakVocabulary, buf: Uint8Array, builtin = false): string[] =>
-  runStream(vocab, [buf], builtin);
+export const runWhole = (
+  vocab: Pick<CompiledWords, 'matcher'>,
+  buf: Uint8Array,
+  builtin = false,
+): string[] => runStream(vocab, [buf], builtin);

@@ -1,7 +1,6 @@
 import { inspect } from 'node:util';
 import { describe, expect, it } from 'vitest';
 import { loadWordSources } from '../../src/leakscan/words.js';
-import { LEAK_RULE_TABLE } from '../../src/leakscan/rules.js';
 import { settled } from '../helpers/settled.js';
 import {
   baseFs,
@@ -141,6 +140,19 @@ describe('样本文件:fail-closed 的每条属性各有一个负例', () => {
     g.hooks.fstat = (p, _n, st) => (p === SAMPLES_PATH ? { ...st, ino: '999' } : st);
     expect(await failure(g)).toEqual(unsafe);
   });
+  it('读的过程中被等长改写(身份与大小不变,mtime 变)-> 拒:读完后在同一 fd 上复核', async () => {
+    const fs = baseFs();
+    fs.hooks.beforeRead = (p, call) => {
+      if (p === SAMPLES_PATH && call === 0)
+        fs.overwrite(
+          SAMPLES_PATH,
+          `${SAMPLE_A}\n\n  ${SAMPLE_B}  \n`.replace(SAMPLE_B, SAMPLE_B.toUpperCase()),
+        );
+    };
+    expect(await failure(fs)).toEqual(unsafe);
+    // 对照:没有改写时同一夹具可载入(上面的正例),且改写的确是等长的
+    expect(SAMPLE_B.toUpperCase().length).toBe(SAMPLE_B.length);
+  });
   it('非严格 UTF-8 -> 拒;空 / 全空白 -> words_missing', async () => {
     const fs = baseFs();
     fs.writeFile(
@@ -251,9 +263,5 @@ describe('上限:超出即失败,不截断', () => {
     expect(await failure(fs, { limits: { samplesBytes: 1 << 30 } })).toEqual(failed('limit'));
     expect(await failure(baseFs(), { limits: { words: -1 } })).toEqual(failed('internal'));
     expect(await failure(baseFs(), { limits: { words: 1.5 } })).toEqual(failed('internal'));
-  });
-  it('带坏规则表 -> rules_not_loaded', async () => {
-    const bad = { ...LEAK_RULE_TABLE, rules: LEAK_RULE_TABLE.rules.slice(1) };
-    expect(await failure(baseFs(), { ruleTable: bad })).toEqual(failed('rules_not_loaded'));
   });
 });

@@ -23,26 +23,30 @@ export const LEAK_REASONS = [
 ] as const;
 export type LeakReason = (typeof LEAK_REASONS)[number];
 
-const REASON_SET: ReadonlySet<string> = new Set(LEAK_REASONS);
+/** 本模块签发的失败 -> reason(模块私有;按对象身份查,不读取被捕获值的任何属性:`WeakMap` 查找不触发 Proxy 陷阱)。 */
+const ISSUED = new WeakMap<object, LeakReason>();
 
 export function leakFail(reason: LeakReason): KwError {
-  return new KwError('E_LEAK_SCAN_FAILED', { reason });
+  const e = new KwError('E_LEAK_SCAN_FAILED', { reason });
+  ISSUED.set(e, reason);
+  return e;
 }
 
-/** 任意被捕获的值 -> 封闭失败:本模块自己抛的原样(重建,不带 cause),其余一律 `internal`。 */
+function issuedReason(e: unknown): LeakReason | undefined {
+  return typeof e === 'object' && e !== null ? ISSUED.get(e) : undefined;
+}
+
 // MUTATION-ANCHOR: M-LEAK-OUTPUT-CLOSED(未知异常一律 internal,不传播原值)
+/** 任意被捕获的值 -> 封闭失败:本模块自己签发的重建(不带 cause),其余一律 `internal`;不读取被捕获值的属性。 */
 export function toLeakFail(e: unknown): KwError {
-  if (e instanceof KwError && e.code === 'E_LEAK_SCAN_FAILED') {
-    const r = e.detail['reason'];
-    if (typeof r === 'string' && REASON_SET.has(r)) return leakFail(r as LeakReason);
-  }
-  return leakFail('internal');
+  const r = issuedReason(e);
+  return leakFail(r ?? 'internal');
 }
 
-/** 端口 / I/O 抛出的值 -> 封闭失败:本模块自己抛的原样,不存在 -> missing 之外一律 `fallback`;不带 cause、不带消息。 */
+/** 端口 / I/O 抛出的值 -> 封闭失败:本模块自己签发的原样重建,其余一律 `fallback`;不带 cause、不带消息。 */
 export function mapIo(e: unknown, fallback: LeakReason): KwError {
-  if (e instanceof KwError && e.code === 'E_LEAK_SCAN_FAILED') return toLeakFail(e);
-  return leakFail(fallback);
+  const r = issuedReason(e);
+  return leakFail(r ?? fallback);
 }
 
 export const CHANNEL_IDS = [

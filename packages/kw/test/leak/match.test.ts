@@ -1,7 +1,7 @@
 import * as fc from 'fast-check';
 import { inspect } from 'node:util';
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_WORD_LIMITS, LeakVocabulary } from '../../src/leakscan/words.js';
+import { CompiledWords, DEFAULT_WORD_LIMITS } from '../../src/leakscan/words.js';
 import type { WordClass } from '../../src/leakscan/types.js';
 import { chunked, runStream, runWhole, synth, vocabOf } from './env.js';
 import { plant, rndOf, VARIANTS, type VariantName } from './gen.js';
@@ -14,7 +14,7 @@ const ids = (hits: string[]): string[] => [
   ...new Set(hits.map((h) => h.slice(0, h.lastIndexOf('@')))),
 ];
 const hasRule = (hits: string[], rule: string): boolean => ids(hits).includes(rule);
-const one = (cls: WordClass, text: string): LeakVocabulary => vocabOf([{ cls, text }]);
+const one = (cls: WordClass, text: string): CompiledWords => vocabOf([{ cls, text }]);
 
 describe('词匹配:语义表(CONTRACT §19.17)', () => {
   it('raw 命中:offset = 命中最后一个字节的位置;前后字节不影响', () => {
@@ -203,7 +203,7 @@ describe('词匹配:上限与不可序列化', () => {
   it('编译状态超上限 -> limit(失败,不截断)', () => {
     const e = caught(
       () =>
-        new LeakVocabulary([{ cls: 'secret', text: WORD }], {
+        new CompiledWords([{ cls: 'secret', text: WORD }], {
           ...DEFAULT_WORD_LIMITS,
           compiledStates: 40,
         }),

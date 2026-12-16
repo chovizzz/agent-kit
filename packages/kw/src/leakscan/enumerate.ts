@@ -49,13 +49,10 @@ export async function enumerateIndependent(
     if (kind !== 'dir') continue;
     let names: string[];
     try {
-      const h = await fs.opendir(path);
-      try {
-        if (h.identity !== identityOf(st)) throw leakFail('surface_changed');
-        names = (await h.readdir()).map((d) => d.name);
-      } finally {
-        await h.close();
-      }
+      names = await fs.listdir(path); // 不经 opendir 句柄:与扫描遍历的列目录是两条路径
+      const after = await fs.lstat(path); // 目录在列出前后仍是同一个对象
+      if (after.kind !== 'dir' || identityOf(after) !== identityOf(st))
+        throw leakFail('surface_changed');
     } catch (e) {
       throw mapIo(e, 'surface_unreadable');
     }

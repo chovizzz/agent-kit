@@ -10,12 +10,21 @@ import { leakFail } from './types.js';
  */
 const ROOT = 0;
 const TRANS_CACHE_MAX = 4_000_000;
+/** 前这么多个 DFA 状态用整行(256 项)转移表,其余走 Map:热路径免哈希,内存有界(每个自动机至多 32 MiB)。 */
+const ROW_STATES_MAX = 32_768;
 
 function grow<T extends Int32Array | Uint8Array>(a: T, need: number, mk: (n: number) => T): T {
   if (need <= a.length) return a;
   const b = mk(Math.max(need, a.length * 2, 64));
   b.set(a);
   return b;
+}
+
+/** 编译状态的总预算(NFA 节点与 DFA 状态各一个计数):由同一个匹配器的全部自动机共享,上限是总量不是每台。 */
+export class Budget {
+  nodes = 0;
+  states = 0;
+  constructor(readonly cap: number) {}
 }
 
 export class Automaton {
@@ -28,7 +37,7 @@ export class Automaton {
   #eps = new Map<number, number[]>();
   #accept = new Map<number, number[]>();
   #ruleOf: string[] = [];
-  #cap: number;
+  readonly #budget: Budget;
   #sealed = false;
 
   // DFA
@@ -36,10 +45,12 @@ export class Automaton {
   #acc: string[][] = [];
   #byKey = new Map<string, number>();
   #trans = new Map<number, number>();
+  #rows: Array<Int32Array | undefined> = [];
   #start = -1;
 
-  constructor(cap: number) {
-    this.#cap = cap;
+  constructor(budget: Budget) {
+    this.#budget = budget;
+    this.#budget.nodes++; // 根
   }
 
   get nodeCount(): number {
@@ -53,7 +64,8 @@ export class Automaton {
   }
 
   #newNode(): number {
-    if (this.#nodes >= this.#cap) throw leakFail('limit');
+    if (this.#budget.nodes >= this.#budget.cap) throw leakFail('limit');
+    this.#budget.nodes++;
     const n = this.#nodes++;
     this.#head = grow(this.#head, n + 1, (k) => new Int32Array(k).fill(-1));
     this.#head[n] = -1;
@@ -142,7 +154,8 @@ export class Automaton {
     const key = set.join(',');
     const have = this.#byKey.get(key);
     if (have !== undefined) return have;
-    if (this.#members.length >= this.#cap) throw leakFail('limit');
+    if (this.#budget.states >= this.#budget.cap) throw leakFail('limit');
+    this.#budget.states++;
     const id = this.#members.length;
     const acc = new Set<string>();
     for (const n of set) {
@@ -151,13 +164,19 @@ export class Automaton {
     }
     this.#members.push(Int32Array.from(set));
     this.#acc.push([...acc]);
+    this.#rows.push(id < ROW_STATES_MAX ? new Int32Array(256).fill(-1) : undefined);
     this.#byKey.set(key, id);
     return id;
   }
 
   step(sid: number, b: number): number {
+    const row = this.#rows[sid];
+    if (row !== undefined) {
+      const v = row[b] as number;
+      if (v >= 0) return v;
+    }
     const k = sid * 256 + b;
-    const hit = this.#trans.get(k);
+    const hit = row === undefined ? this.#trans.get(k) : undefined;
     if (hit !== undefined) return hit;
     const targets: number[] = [ROOT];
     for (const m of this.#members[sid] as Int32Array) {
@@ -166,8 +185,11 @@ export class Automaton {
       }
     }
     const next = this.#intern(this.#closure(targets));
-    if (this.#trans.size >= TRANS_CACHE_MAX) this.#trans.clear();
-    this.#trans.set(k, next);
+    if (row !== undefined) row[b] = next;
+    else {
+      if (this.#trans.size >= TRANS_CACHE_MAX) this.#trans.clear();
+      this.#trans.set(k, next);
+    }
     return next;
   }
 

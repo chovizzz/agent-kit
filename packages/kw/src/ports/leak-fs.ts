@@ -13,4 +13,9 @@ export interface LeakFsPort extends Pick<
 > {
   /** 符号链接目标的原始字节(不跟随);不存在抛 FsNotFoundError。 */
   readlink(p: string): Promise<Uint8Array>;
+  /**
+   * 目录项名(不含 `.` `..`)。**独立枚举专用**:与扫描遍历用的 `opendir().readdir()` 是两条不同的列目录路径,
+   * 所以其中一条稳定漏掉某个条目时,两份清单对账仍能发现。
+   */
+  listdir(p: string): Promise<string[]>;
 }

@@ -82,6 +82,14 @@ export class NodeFs implements FsPort {
       throw mapErr(e, p);
     }
   }
+  /** 泄露扫描的独立枚举用(`LeakFsPort.listdir`,不在 `FsPort` 内):只列名字,不经 `opendir` 句柄。 */
+  async listdir(p: string): Promise<string[]> {
+    try {
+      return await fsp.readdir(p);
+    } catch (e) {
+      throw mapErr(e, p);
+    }
+  }
   async opendir(p: string): Promise<DirHandle> {
     let h: nodeFs.promises.FileHandle;
     try {

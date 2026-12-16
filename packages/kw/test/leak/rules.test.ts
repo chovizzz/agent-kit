@@ -241,6 +241,32 @@ describe('流式规则:属性', () => {
   });
 });
 
+describe('同一规则多次出现:每次命中都保留(含跨块),偏移精确', () => {
+  const pemTok = pem(PKLABEL);
+  const authPre = `${AUTHW}: ${BEARER} `;
+  const table: Array<[string, string, number]> = [
+    ['aws_key', AKIA + body(A_UPPER_NUM, 16), 19],
+    ['gh_token', `${GH}p_` + body(A_NUM, 36), 4 + 36 - 1],
+    ['slack_token', `${SLACK}b-` + body(A_NUM, 10), 5 + 10 - 1],
+    ['api_key_sk', SK + body(A_URL, 20), 3 + 20 - 1],
+    ['google_key', AIZA + body(A_URL, 35), 4 + 35 - 1],
+    ['pem_block', pemTok, pemTok.length - 1],
+    ['auth_header', `${authPre}abc`, authPre.length],
+  ];
+  it.each(table)('%s:两次出现在整段 / 单字节 / 第二次中间切开时偏移一致', (id, tok, h) => {
+    const lead = 'lead ';
+    const mid = ' --- mid ';
+    const s1 = lead.length;
+    const s2 = s1 + tok.length + mid.length;
+    const text = `${lead}${tok}${mid}${tok} tail`;
+    const want = [`rule:${id}@${s1 + h}`, `rule:${id}@${s2 + h}`].sort();
+    for (const sizes of [undefined, [1], [7], [s2 + 5], [s1 + h]]) {
+      const got = run(text, sizes).filter((x) => x.startsWith(`rule:${id}@`));
+      expect(got, `${id} ${JSON.stringify(sizes)}`).toEqual(want);
+    }
+  });
+});
+
 describe('规则表载入核对', () => {
   const rules = LEAK_RULE_TABLE.rules;
   const bad = (t: Partial<LeakRuleTable>): LeakRuleTable => ({ ...LEAK_RULE_TABLE, ...t });

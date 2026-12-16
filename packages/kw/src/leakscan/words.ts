@@ -39,12 +39,18 @@ export function tighten<T extends Record<string, number>>(
   return out;
 }
 
+type WordCounters = Readonly<{
+  words: number;
+  variants: number;
+  variants_skipped: number;
+  states: number;
+}>;
+
 /**
- * 词表:样本词 + 密钥 + 端点域名 / origin(+ 可选的合成标记)与它们的编译产物共享一个句柄。
- * 对象不可序列化(`toJSON` / inspect 返回占位),词本身只在 `#` 私有字段里;
- * `dispose()` 只承诺**禁止再用并释放引用**,不承诺清除 JS 内存。
+ * 编译产物(词 -> 变体 -> 自动机)。不可序列化(`toJSON` / inspect 返回占位),词只在编译后的自动机里。
+ * 它**不是**扫描入口接受的词表:`scanSurfaces` 只认 `loadWordSources` 签发的 `LeakVocabulary`(四类词源齐全且已校验)。
  */
-export class LeakVocabulary {
+export class CompiledWords {
   #matcher: LeakMatcher | null;
   #counters: { words: number; variants: number; variants_skipped: number; states: number };
 
@@ -53,40 +59,72 @@ export class LeakVocabulary {
     limits: WordLimits,
     ruleTable?: LeakRuleTable,
   ) {
-    const specs: PatternSpec[] = [];
-    let skippedTotal = 0;
-    for (const w of words) {
-      const v = variantsFor(w.cls, w.text);
-      skippedTotal += v.skipped;
-      for (const s of v.specs) specs.push(s);
+    let skipped = 0;
+    let variants = 0;
+    function* specs(): Generator<PatternSpec> {
+      for (const w of words) {
+        const v = variantsFor(w.cls, w.text);
+        skipped += v.skipped;
+        variants += v.specs.length;
+        yield* v.specs;
+      }
     }
-    const m = new LeakMatcher(specs, limits.compiledStates, ruleTable);
+    const m = new LeakMatcher(specs(), limits.compiledStates, ruleTable);
     this.#matcher = m;
     this.#counters = {
       words: words.length,
-      variants: specs.length,
-      variants_skipped: skippedTotal,
+      variants,
+      variants_skipped: skipped,
       states: m.nodeCount,
     };
   }
 
-  /** 供 `scanSurfaces` 取匹配器;已 dispose 即抛(`internal`)。 */
+  /** 取匹配器;已 dispose 即抛(`internal`)。 */
   matcher(): LeakMatcher {
     if (this.#matcher === null) throw leakFail('internal');
     return this.#matcher;
   }
   /** 只含非负整数的计数。 */
-  counters(): Readonly<{
-    words: number;
-    variants: number;
-    variants_skipped: number;
-    states: number;
-  }> {
+  counters(): WordCounters {
     if (this.#matcher === null) throw leakFail('internal');
     return { ...this.#counters };
   }
+  /** 只承诺禁止再用并释放引用,不承诺清除 JS 内存。 */
   dispose(): void {
     this.#matcher = null;
+  }
+  toJSON(): string {
+    return PLACEHOLDER;
+  }
+  toString(): string {
+    return PLACEHOLDER;
+  }
+  [Symbol.for('nodejs.util.inspect.custom')](): string {
+    return PLACEHOLDER;
+  }
+}
+
+const ISSUE = Symbol('leakscan.vocabulary.issue');
+
+/**
+ * 词表句柄:**只由 `loadWordSources` 在四类词源都载入并校验后签发**(构造需要模块私有令牌),
+ * 空词表 / 缺类的词表拿不到它,所以扫描入口不会在没有有效词时返回 `clean`。
+ * 词与编译产物共享这一个句柄的生命周期;`dispose()` 只承诺禁止再用并释放引用,不承诺清除内存。
+ */
+export class LeakVocabulary {
+  readonly #c: CompiledWords;
+  constructor(token: typeof ISSUE, compiled: CompiledWords) {
+    if (token !== ISSUE) throw leakFail('words_missing');
+    this.#c = compiled;
+  }
+  matcher(): LeakMatcher {
+    return this.#c.matcher();
+  }
+  counters(): WordCounters {
+    return this.#c.counters();
+  }
+  dispose(): void {
+    this.#c.dispose();
   }
   toJSON(): string {
     return PLACEHOLDER;
@@ -111,8 +149,6 @@ export type LoadWordSourcesOptions = {
   /** 可选的合成标记(自测用;生产词表里保留)。 */
   readonly markers?: readonly string[];
   readonly limits?: Partial<WordLimits>;
-  /** 测试注入:规则表(载入核对不变)。 */
-  readonly ruleTable?: LeakRuleTable;
 };
 
 const codePoints = (s: string): number => Array.from(s).length;
@@ -180,7 +216,16 @@ async function readSamples(
       if (total > limits.samplesBytes) throw leakFail('limit');
       chunks.push(c);
     }
-    if (total !== st.size) throw leakFail('words_unsafe');
+    // 读完后在同一 fd 上复核:身份、大小、mtime、安全属性都没变(等长改写也会改 mtime)
+    const post = await fs.fstat(fd);
+    if (
+      total !== st.size ||
+      !safe(post) ||
+      identityOf(post) !== identityOf(st) ||
+      post.size !== st.size ||
+      post.mtimeNs !== st.mtimeNs
+    )
+      throw leakFail('words_unsafe');
   } finally {
     await fs.close(fd);
   }
@@ -237,7 +282,11 @@ export async function loadWordSources(o: LoadWordSourcesOptions): Promise<LeakVo
     }
     for (const m of o.markers ?? []) add('synthetic_marker', m);
 
-    return new LeakVocabulary(words, limits, o.ruleTable);
+    // 四类词源齐全:样本 / 密钥 / 域名 / origin 各至少一个(上面逐类校验过,这里再按类核一遍,不依赖控制流)
+    for (const cls of ['sample', 'secret', 'endpoint_host', 'endpoint_origin'] as const) {
+      if (!words.some((x) => x.cls === cls)) throw leakFail('words_missing');
+    }
+    return new LeakVocabulary(ISSUE, new CompiledWords(words, limits));
   } catch (e) {
     throw toLeakFail(e);
   }

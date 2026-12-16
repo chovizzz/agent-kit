@@ -1,4 +1,4 @@
-import { Automaton } from './automaton.js';
+import { Automaton, Budget } from './automaton.js';
 import { createRuleSet, type LeakRuleTable, type RuleSet } from './rules.js';
 import type { PatternSpec } from './variants.js';
 
@@ -21,10 +21,13 @@ export class LeakMatcher {
   readonly #exact: Automaton;
   readonly #fold: Automaton;
   readonly #rules: RuleSet;
+  readonly #budget: Budget;
 
-  constructor(specs: readonly PatternSpec[], cap: number, ruleTable?: LeakRuleTable) {
-    this.#exact = new Automaton(cap);
-    this.#fold = new Automaton(cap);
+  /** `specs` 可以是惰性序列:边生成边编译,总预算(`cap`)在编译过程中随时拦住,不先把所有变体物化。 */
+  constructor(specs: Iterable<PatternSpec>, cap: number, ruleTable?: LeakRuleTable) {
+    this.#budget = new Budget(cap);
+    this.#exact = new Automaton(this.#budget);
+    this.#fold = new Automaton(this.#budget);
     for (const s of specs) (s.fold ? this.#fold : this.#exact).add(s.rule_id, s.expr);
     this.#exact.seal();
     this.#fold.seal();
@@ -32,7 +35,7 @@ export class LeakMatcher {
   }
 
   get nodeCount(): number {
-    return this.#exact.nodeCount + this.#fold.nodeCount;
+    return this.#budget.nodes;
   }
 
   /** `builtin` 为真时同时跑通用规则(`words+builtin` 档);否则只做词匹配。 */

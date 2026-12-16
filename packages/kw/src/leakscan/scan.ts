@@ -93,6 +93,8 @@ type Plan = {
   st: StatLite;
   base: string;
   rootRel: string;
+  /** 根的最后一个路径分量(目录根的名字也要扫:它是面里唯一不在任何相对路径里的名字)。 */
+  name: string;
 };
 
 async function lstatOrFail(
@@ -125,15 +127,21 @@ function checkReceipt(spec: ChannelSpec, root: string, r: unknown, seen: Set<str
   seen.add(x.capture_id);
 }
 
-async function planSurfaces(i: ScanSurfacesInput): Promise<Plan[]> {
+type Snapshot = {
+  fs: LeakFsPort;
+  loc: RunLocation;
+  given: Record<string, unknown>;
+  receipts: Record<string, unknown>;
+};
+
+async function planSurfaces(i: Snapshot): Promise<Plan[]> {
   const known: ReadonlySet<string> = new Set(CHANNEL_IDS);
-  const given = i.surfaces as Record<string, unknown>;
-  if (typeof given !== 'object' || given === null) throw leakFail('internal');
+  const given = i.given;
   for (const k of Object.keys(given)) if (!known.has(k)) throw leakFail('coverage_mismatch');
   const plans: Plan[] = [];
   const seenReceipts = new Set<string>();
   for (const spec of CHANNELS) {
-    const applicable = spec[i.runLocation];
+    const applicable = spec[i.loc];
     const v = given[spec.id];
     if (!applicable) {
       if (v !== undefined) throw leakFail('coverage_mismatch');
@@ -150,12 +158,14 @@ async function planSurfaces(i: ScanSurfacesInput): Promise<Plan[]> {
     } catch (e) {
       throw mapIo(e, 'surface_unreadable');
     }
-    if (spec.receipt) checkReceipt(spec, v, i.receipts?.[spec.id], seenReceipts);
+    if (spec.receipt) checkReceipt(spec, v, i.receipts[spec.id], seenReceipts);
     const cut = v.lastIndexOf('/');
+    const name = v.slice(cut + 1);
+    checkName(name); // 根自己的名字同样要能无损往返(目录根与文件根一视同仁)
     plans.push(
       st.kind === 'dir'
-        ? { spec, root: v, real, st, base: v, rootRel: '' }
-        : { spec, root: v, real, st, base: v.slice(0, cut), rootRel: v.slice(cut + 1) },
+        ? { spec, root: v, real, st, base: v, rootRel: '', name }
+        : { spec, root: v, real, st, base: v.slice(0, cut), rootRel: name, name },
     );
   }
   // 面与面的根重叠 / 别名:字面、realpath、dev:ino 三种判据,任一成立即失败(不去重、不静默排除)
@@ -208,10 +218,11 @@ async function scanChannel(ctx: Ctx, p: Plan): Promise<ChannelScan> {
     if (ctx.hits.length >= ctx.limits.hits) throw new HitsFull();
   };
 
-  const scanPath = (relB: Buffer): void => {
-    if (relB.length === 0) return;
-    const s = ctx.vocabMatcher.stream((id) => record(relB, `path:${id}`, 0), builtin);
-    s.feed(relB);
+  /** 路径名也扫:命中身份取 `idB`(相对路径字节),内容取 `nameB`(默认同 `idB`;目录根的名字用根的最后一个分量)。 */
+  const scanPath = (idB: Buffer, nameB: Buffer = idB): void => {
+    if (nameB.length === 0) return;
+    const s = ctx.vocabMatcher.stream((id) => record(idB, `path:${id}`, 0), builtin);
+    s.feed(nameB);
     s.end();
   };
 
@@ -311,7 +322,7 @@ async function scanChannel(ctx: Ctx, p: Plan): Promise<ChannelScan> {
     countEntry();
     const kind = kindOf(st.kind);
     const relB = Buffer.from(rel, 'utf8');
-    scanPath(relB);
+    scanPath(relB, rel === '' ? Buffer.from(p.name, 'utf8') : relB);
     if (kind === 'file') return visitFile(rel, relB, st);
     if (kind === 'symlink') return visitLink(rel, relB, st);
     // 目录:在已核对身份的目录句柄上枚举
@@ -332,6 +343,8 @@ async function scanChannel(ctx: Ctx, p: Plan): Promise<ChannelScan> {
         ? leakFail('surface_changed')
         : mapIo(e, 'surface_unreadable');
     }
+    // 固定访问顺序(按名字字节):命中数达上限而截断时,保留下来的那一批也与目录读取顺序无关
+    names.sort((a, b) => Buffer.compare(Buffer.from(a.name), Buffer.from(b.name)));
     for (const d of names) {
       checkName(d.name);
       const childRel = relJoin(rel, d.name);
@@ -360,11 +373,22 @@ export async function scanSurfaces(input: ScanSurfacesInput): Promise<ScanResult
 }
 
 async function run(i: ScanSurfacesInput): Promise<ScanResult> {
-  if (i.runLocation !== 'local' && i.runLocation !== 'remote') throw leakFail('internal');
-  if (!(i.vocab instanceof LeakVocabulary)) throw leakFail('internal');
+  // 一次性读出并校验:此后只用快照(调用方在 I/O 挂起期间改原对象不影响本次扫描的适用性判定)
+  const loc = i.runLocation;
+  if (loc !== 'local' && loc !== 'remote') throw leakFail('internal');
+  // 只认词源加载器签发的句柄:空词表 / 缺类词表 / 伪造对象都拿不到它
+  if (!(i.vocab instanceof LeakVocabulary)) throw leakFail('words_missing');
   const limits = tighten(DEFAULT_SCAN_LIMITS, i.limits);
   const matcher = i.vocab.matcher();
-  const plans = await planSurfaces(i);
+  const given = i.surfaces as unknown;
+  if (typeof given !== 'object' || given === null) throw leakFail('internal');
+  const snap: Snapshot = {
+    fs: i.fs,
+    loc,
+    given: { ...(given as Record<string, unknown>) },
+    receipts: { ...(i.receipts ?? {}) },
+  };
+  const plans = await planSurfaces(snap);
   const vc = i.vocab.counters();
   const ctx: Ctx = {
     fs: i.fs,
