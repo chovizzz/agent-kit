@@ -271,6 +271,24 @@ describe('路径形态矩阵:配置路径(F / LL / PL / R)', () => {
     expect(r.code).toBe(0);
     expectInert(w);
   });
+  it('附加列(缺失):配置文件不存在 -> E_CONFIG{not_found}(退出码 2),不读任何 env,零读语料', async () => {
+    const w = await estimateWorld();
+    const r = await w.run(['build', '--estimate', '--config', `${CTL}/absent.yaml`, '--json']);
+    expect(r.code).toBe(2);
+    expect(r.err).toContain('not_found');
+    expect(w.envLog.gets).toEqual([]);
+    expect(opensUnderRoot(w)).toBe(0);
+  });
+  it('CS:data_dir 是语料根的大小写别名 -> root_location{overlap}(G3 折叠比较,退出码 3);不读语料字节', async () => {
+    const w = await estimateWorld({ yaml: { dataDir: `${OUT}/CORPUS` } });
+    const r = await w.run();
+    // 配置层的重叠规则(E_PATH_OVERLAP)或 G3 的折叠比较(root_location)任一先拒;都不得读语料
+    expect(r.code).not.toBe(0);
+    expect(r.err).toMatch(/root_location|E_PATH_OVERLAP/);
+    expect(r.out).toBe('');
+    expect(opensUnderRoot(w)).toBe(0);
+    expectInert(w);
+  });
   it('R(对照 A):相对 --config 按 cwd 解析后与绝对路径结果逐字节相同', async () => {
     const a = await estimateWorld();
     const ra = await a.run();

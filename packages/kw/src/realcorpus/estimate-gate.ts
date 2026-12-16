@@ -40,7 +40,8 @@ const issued = new WeakSet<object>();
 export const isRealEstimatePass = (x: unknown): x is RealEstimatePass =>
   typeof x === 'object' && x !== null && issued.has(x);
 
-const gate = (reason: string): KwError => new KwError('E_REAL_CORPUS_GATE', { reason });
+const gate = (reason: string, part?: string): KwError =>
+  new KwError('E_REAL_CORPUS_GATE', part === undefined ? { reason } : { reason, part });
 const LOCK_MAX = 64 * 1024;
 
 export async function assertRealEstimateGate(i: RealEstimateGateInput): Promise<RealEstimatePass> {
@@ -62,6 +63,8 @@ export async function assertRealEstimateGate(i: RealEstimateGateInput): Promise<
 
   // ---- 角色碰撞:估算永不读取的受控记录路径不得落在语料根之下(否则 `verifyRealCorpus` 会把它当语料文件打开读取);
   // 先于任何读取,只比字面路径(别名解析归完整闸的 G8;估算不碰这些文件,连 lstat 都不做) ----
+  // 导出目录 = 语料锁所在目录(锁、锁摘要副本、语料根三项):受控记录落在其中,会被 `verifyRealCorpus` 当锁或导出文件读取
+  const exportDir = rc.lock.path.slice(0, Math.max(rc.lock.path.lastIndexOf('/'), 1));
   // MUTATION-ANCHOR: M-S53B-EST-ROLE-CLASH(去掉 -> 受控记录路径指向白名单内文件时被当语料读取)
   for (const [role, p] of [
     ['owner_grant', rc.owner_grant.path],
@@ -69,7 +72,8 @@ export async function assertRealEstimateGate(i: RealEstimateGateInput): Promise<
     ['budget_confirmation', rc.budget_confirmation.path],
     ['judge_quality_report', rc.judge_quality_report.path],
   ] as const)
-    if (cfg.sources.some((src) => isInside(p, src.root))) throw gate('control_in_root', role);
+    if (cfg.sources.some((src) => isInside(p, src.root)) || isInside(p, exportDir))
+      throw gate('control_in_root', role);
 
   // ---- G2–G5、G3 realpath、G7:`verifyRealCorpus`(入参里没有授权材料 / 预算端口 / 凭据 / 传输) ----
   // MUTATION-ANCHOR: M-S53B-EST-SCAN-GATE(换成不含 G7 的校验 -> 命中扫描规则的语料也被估算)

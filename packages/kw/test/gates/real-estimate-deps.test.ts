@@ -36,7 +36,7 @@ const stripComments = (s: string): string =>
 function runtimeImportsOf(text: string): string[] {
   const noTypes = stripComments(text).replace(
     // 类型专用语句的「子句」只可能含标识符 / 空白 / 逗号 / 花括号 / 星号;含 `=` 的 `export type X = …` 不是 from 语句,不得被吞并
-    /\b(?:import|export)\s+type\b[\w$\s,{}*]*?\bfrom\s*['"][^'"]+['"]/g,
+    /\b(?:import|export)\s+type\s+(?!from\b)[\w$\s,{}*]*?\bfrom\s*['"][^'"]+['"]/g,
     '',
   );
   return importsOf(noTypes);
@@ -172,6 +172,15 @@ describe('依赖闸检查器本身(负例:违规样本必须被发现;类型专�
         closureOf(g({ 'cli/a.ts': body }), 'cli/a.ts').violations.length,
         body,
       ).toBeGreaterThan(0);
+  });
+  it("`import type from './x.js'`(默认绑定名恰为 type)是运行时边,不被当作类型导入擦除;真正的 `import type { T }` 仍不计边", () => {
+    const m = g({
+      'cli/a.ts': "import type from '../adapters/http-adapter.js';",
+      'adapters/http-adapter.ts': 'export default 1;',
+    });
+    expect(closureOf(m, 'cli/a.ts').violations.length).toBeGreaterThan(0);
+    const ok = g({ 'cli/a.ts': "import type { T } from '../adapters/http-adapter.js';" });
+    expect(closureOf(ok, 'cli/a.ts').violations).toEqual([]);
   });
   it('无法解析的相对 import(模块缺失)也报违规(fail-closed,不当作空闭包)', () => {
     expect(
