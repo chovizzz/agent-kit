@@ -61,6 +61,7 @@ describe('正例', () => {
     expect(Object.keys(pass).sort()).toEqual(
       [
         'acceptance_sha256',
+        'account',
         'approvals',
         'budget',
         'corpus',

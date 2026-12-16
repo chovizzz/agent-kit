@@ -163,6 +163,14 @@ describe('最终出站正文扫描:路径口径(三个长路径白名单文件)'
       budget: BUDGET,
       outbound: createScanner(over.scan ?? SCAN),
       ...(over.path === false ? {} : { outboundPath: componentPathScanner(over.scan ?? SCAN) }),
+      ...(over.path === false
+        ? {}
+        : {
+            outboundNoEntropy: createScanner({
+              ...(over.scan ?? SCAN),
+              entropy: { ...(over.scan ?? SCAN).entropy, enabled: false },
+            }),
+          }),
     });
 
   it('前提:整串扫描会误拒其中至少一个路径(否则本组用例不构成对照)', () => {
@@ -213,6 +221,21 @@ describe('最终出站正文扫描:路径口径(三个长路径白名单文件)'
       layer: 'outbound_scan',
     });
     expect(e.reserves.n).toBe(0);
+  });
+  it('真命中:跨 `file:` 与路径的自定义正则(路径被占位符替换后单看路径 / 替换文都不命中)-> 仍拒', async () => {
+    const scan = { ...SCAN, custom_regex: ['file: repo-docs/org/forbidden'] };
+    const file = 'repo-docs/org/forbidden/a.md';
+    const e = env({ scan });
+    expect(await e.call(extractUser(chunkOf(file)), { paths: [file] })).toEqual({
+      kind: 'denied',
+      layer: 'outbound_scan',
+    });
+    expect(e.adapter.calls).toBe(0);
+    // 对照:同一配置下不含该上下文的长路径照常放行
+    const ok = env({ scan });
+    expect(
+      (await ok.call(extractUser(chunkOf(LONG[1] as string)), { paths: [LONG[1] as string] })).kind,
+    ).toBe('ok');
   });
   it('真命中:正文(非路径)带密钥形态,即使声明了 paths 也拒', async () => {
     const file = LONG[0] as string;

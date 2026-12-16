@@ -185,7 +185,19 @@ describe('createSealedFs:根外路径经符号链接解析落进语料根', () =
   it('mkdir / open(create) / rename / link / unlink / rmdir / chmod / fsyncDir / lstat / opendir / realpath 一律 output_alias,语料根零新增', async () => {
     const mem = world();
     const before = mem.walk(ROOT).join('|');
-    const fs = createSealedFs(mem, tree());
+    // 记录底层被调用的方法:只允许解析探测(realpath),被拒绝的原操作不得先委托后抛错
+    const calls: string[] = [];
+    const rec = new Proxy(mem as FsPort, {
+      get(t, k, r) {
+        const v = Reflect.get(t, k, r) as unknown;
+        if (typeof v !== 'function') return v;
+        return (...a: unknown[]) => {
+          calls.push(String(k));
+          return (v as (...x: unknown[]) => unknown).apply(t, a);
+        };
+      },
+    });
+    const fs = createSealedFs(rec, tree());
     const a = '/data/kw/staged/new';
     const deep = '/data/kw/up/corpus/x/y';
     for (const p of [a, deep, '/data/kw/staged', '/data/kw/staged/a/b/c']) {
@@ -206,6 +218,44 @@ describe('createSealedFs:根外路径经符号链接解析落进语料根', () =
     expect(await reasonOf(fs.link('/data/kw/fine/a', a))).toBe('output_alias');
     expect(await reasonOf(fs.link(a, '/data/kw/fine/a'))).toBe('output_alias');
     expect(mem.walk(ROOT).join('|')).toBe(before);
+    expect([...new Set(calls)]).toEqual(['realpath']);
+  });
+  it('解析故障(非「不存在」)fail-closed:不回退到更浅的祖先,原操作不被委托', async () => {
+    const mem = world();
+    const calls: string[] = [];
+    const flaky = new Proxy(mem as FsPort, {
+      get(t, k, r) {
+        const v = Reflect.get(t, k, r) as unknown;
+        if (typeof v !== 'function') return v;
+        return (...a: unknown[]) => {
+          calls.push(String(k));
+          if (k === 'realpath' && a[0] === '/data/kw/fine/deeper')
+            return Promise.reject(new Error('EIO'));
+          return (v as (...x: unknown[]) => unknown).apply(t, a);
+        };
+      },
+    });
+    const fs = createSealedFs(flaky, tree());
+    expect(await reasonOf(fs.mkdir('/data/kw/fine/deeper/x', 0o700))).toBe('output_unresolvable');
+    expect(await reasonOf(fs.open('/data/kw/fine/deeper', 'create_excl', 0o600))).toBe(
+      'output_unresolvable',
+    );
+    expect(calls.filter((c) => c !== 'realpath')).toEqual([]);
+    // 对照:真正不存在的尾部仍按祖先解析后放行
+    await fs.mkdir('/data/kw/fine/ok', 0o700);
+    expect(mem.exists('/elsewhere/ok')).toBe(true);
+  });
+  it('构造时复制输入字节:构造后原地改写调用方持有的数组,读到的仍是原字节', async () => {
+    const shared = utf8('original\n');
+    const t = {
+      root: ROOT,
+      rootIdentity: '7:42',
+      files: { keys: () => ['a.md'], get: () => shared },
+    };
+    const fs = createSealedFs(trapBase(), t);
+    shared.fill(0x7a);
+    const fd = await fs.open(`${ROOT}/a.md`, 'read');
+    expect(await readAll(fs, fd)).toBe('original\n');
   });
   it('对照:指向根外的链接与普通目录的写入照常委托(不误拒)', async () => {
     const mem = world();

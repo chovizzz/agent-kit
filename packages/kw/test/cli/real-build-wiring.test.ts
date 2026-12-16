@@ -8,8 +8,10 @@ import { runCli } from '../../src/cli/main.js';
 import type { CliHost } from '../../src/cli/host.js';
 import { loadFrozenPairs } from '../../src/cli/eval-judge.js';
 import {
+  outboundNoEntropyScannerOf,
   outboundPathScannerOf,
   outboundScannerOf,
+  sealedFsOf,
   sealedSourceReaderOf,
 } from '../../src/cli/real-build.js';
 import {
@@ -506,6 +508,16 @@ describe('闸后装配:审批范围与出站扫描器', () => {
     ).toBeGreaterThan(0);
     expect(sc.scan('repo-docs/org/secret-plan/a.md').length).toBeGreaterThan(0);
   });
+  it('outboundNoEntropyScannerOf:内置 + 自定义规则开、熵关(高熵长路径不命中,密钥形态与自定义正则命中)', async () => {
+    const { s } = await legit();
+    s.cfg.egress.scan.custom_regex = ['file: repo-docs/org/forbidden'];
+    const pass = await s.run('build');
+    const sc = outboundNoEntropyScannerOf(pass);
+    expect(sc.scan('file: repo-docs/rules/org/quality-gates-on-changed-code.md')).toEqual([]);
+    expect(sc.scan(`x ${['AKIA', 'ZYXWVUTSRQPONMLK'].join('')} y`).length).toBeGreaterThan(0);
+    expect(sc.scan('file: repo-docs/org/forbidden/a.md').length).toBeGreaterThan(0);
+    expect(() => outboundNoEntropyScannerOf({ ...pass } as never)).toThrow();
+  });
   it('outboundScannerOf:取 cfg.egress.scan,命中合成高熵串 / 不命中普通正文', async () => {
     const { s } = await legit();
     const pass = await s.run('build');
@@ -544,12 +556,26 @@ describe('闸后装配:判定器身份绑定(§19.15 第 7 条)', () => {
     expect(Object.isFrozen(spy.models[0])).toBe(true);
     expect(pass.judge).toMatchObject({ adapter: 'gateway', model: 'm-v' });
   });
+  it('入口审批同时覆盖同一端点上的另一个账户:过闸后改用它仍拒(account 绑定在通过物上)', async () => {
+    const { s } = await legit();
+    const base = s.cfg.egress.approvals[0] as ValidatedConfig['egress']['approvals'][number];
+    for (const p of ['extract', 'verify', 'answer'] as const)
+      s.cfg.egress.approvals.push({ ...base, id: `ap2-${p}`, purpose: p, account: 'acct-2' });
+    const pass = await s.run('build');
+    expect(pass.account).toBe('acct');
+    Object.assign(s.cfg.model, { account: 'acct-2' });
+    const { host, spy } = spyHost();
+    expect(() => approveForRealBuild(s.cfg, host, pass)).toThrow(/judge_identity/);
+    expect(spy.calls).toEqual([]);
+  });
   it('过闸后改 model.models.verify(或任一模型名 / 协议 / 适配器)-> judge_identity,工厂零调用', async () => {
     const muts: Array<[string, (c: ValidatedConfig) => void]> = [
       ['verify', (c) => void ((c.model.models as Record<string, string>)['verify'] = 'm-other')],
       ['extract', (c) => void ((c.model.models as Record<string, string>)['extract'] = 'm-other')],
       ['protocol', (c) => void Object.assign(c.model, { protocol: 'responses' })],
       ['adapter', (c) => void Object.assign(c.model, { adapter: 'claude-api' })],
+      // G6 核过的是 acct 的审批;同一端点上改用另一个账户(即便入口审批同时覆盖了它)也拒
+      ['account', (c) => void Object.assign(c.model, { account: 'acct-2' })],
     ];
     for (const [name, mut] of muts) {
       const { s } = await legit();
@@ -610,6 +636,20 @@ describe('闸后装配:源列表在入口固定 + 输出别名', () => {
       detail: { reason: 'output_alias' },
     });
     expect(s.mem.walk(`${OUT}/corpus`).join('\n')).toBe(before);
+  });
+  it('整个构建的 I/O 用 sealedFsOf:data_dir/state 等任意输出子目录预置为指向语料根的链接 -> 写入被拒,语料根零新增', async () => {
+    const { s } = await legit();
+    const pass = await s.run('build');
+    s.mem.symlink(`${OUT}/corpus`, '/data/kw/state');
+    const before = s.mem.walk(`${OUT}/corpus`).join('\n');
+    const fs = sealedFsOf(s.mem, pass);
+    expect(
+      await outcome(
+        fs.open('/data/kw/state/build.lock', 'create_excl', 0o600) as unknown as Promise<unknown>,
+      ),
+    ).toEqual({ code: 'E_REAL_CORPUS_GATE', detail: { reason: 'output_alias' } });
+    expect(s.mem.walk(`${OUT}/corpus`).join('\n')).toBe(before);
+    expect(() => sealedFsOf(s.mem, { ...pass } as never)).toThrow(); // 只收闸签发的通过物
   });
   it('对照:data_dir/staged 是普通目录时同一非 dry-run 冻结成功(快照写进 data_dir)', async () => {
     const { s } = await legit();
