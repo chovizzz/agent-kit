@@ -54,8 +54,12 @@ export function sealedSourceReaderOf(
     pathScanner: componentPathScanner(pass.scan),
     ...(dryRun ? { dryRun } : {}),
   });
-  const want = new Map(
-    pass.corpus.lock.files.map((f) => [`${pass.corpus.source.id}/${f.path}`, f.sha256] as const),
+  // 键类型显式为 string:冻结结果里的 path 是普通字符串,不是模板字面量类型
+  const want = new Map<string, string>(
+    pass.corpus.lock.files.map((f): [string, string] => [
+      `${pass.corpus.source.id}/${f.path}`,
+      f.sha256,
+    ]),
   );
   return {
     async freeze(c, gen) {

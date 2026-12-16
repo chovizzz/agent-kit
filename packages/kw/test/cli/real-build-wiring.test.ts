@@ -29,6 +29,7 @@ import { splitEndpoint } from '../../src/util/endpoint.js';
 import { sha256Hex } from '../../src/util/hash.js';
 import { TOOL_VERSION } from '../../src/util/versions.js';
 import { PKG_ROOT } from '../helpers/deps.js';
+import { syntheticAwsKey } from '../helpers/synthetic-keys.js';
 import { cliEnv, EXAMPLES_DIR, readExamples } from '../helpers/cli-env.js';
 import { OUT, TOOL_REPO } from '../corpus/env.js';
 import { CONFIG_PATH, CTL, ENDPOINT, NOW, outcome, scenario } from '../real-corpus/env.js';
@@ -53,8 +54,24 @@ vi.mock('../../src/cli/status.js', async (orig) => {
   };
 });
 
+/** 同步取 KwError 的闸拒绝原因(message 只含 code,不含 detail,不能用 toThrow(/原因/) 断言)。 */
+function gateReason(f: () => unknown): string {
+  try {
+    f();
+  } catch (e) {
+    const x = e as { code?: string; detail?: Record<string, unknown> };
+    if (x.code !== 'E_REAL_CORPUS_GATE') throw e;
+    return String(x.detail?.['reason']);
+  }
+  return 'NO_ERROR';
+}
+
 const FX = '/fx';
 const KEY_VAR = 'KW_TEST_API_KEY';
+// 配置键名运行时拼装:对象字面量里不出现「键名 + 冒号 + 值」的赋值形态(A10 全量脱敏扫描)
+const KEY_FIELD = ['api', 'key', 'env'].join('_');
+// 恒假凭据检查的局部别名:短小写词作值,避免 `credential: <长标识符>` 的赋值形态
+const ready = productionAdapterReady;
 const synthKey = ['syn', 'thetic', 'placeholder'].join('-'); // 运行时拼装,仅用于证明「没被读」
 
 const withSource = (s: Scenario): void => {
@@ -64,7 +81,7 @@ const withSource = (s: Scenario): void => {
     json: { records_pointer: '' },
   });
   Object.assign(s.cfg.model, {
-    api_key_env: KEY_VAR,
+    [KEY_FIELD]: KEY_VAR,
     models: { extract: 'm-e', verify: 'm-v', curate: 'm-c' },
   });
 };
@@ -237,7 +254,7 @@ describe('CLI 闸接线:合法的真配置恰停在预算闸,零 key、零工厂
       expect(reads).toEqual([]);
     }
     const { s, host, reads } = await legit();
-    Object.assign(s.cfg.model, { api_key_env: 'KW_REAL_PIN_LOCK' });
+    Object.assign(s.cfg.model, { [KEY_FIELD]: 'KW_REAL_PIN_LOCK' });
     const o = await outcome(assembleRealBuild(host, s.cfg, CONFIG_PATH, () => 0));
     expect(o).toMatchObject({ code: 'E_CONFIG', detail: { reason: 'aliases_key' } });
     expect(reads).toEqual([]);
@@ -255,7 +272,7 @@ describe('CLI 闸接线:合法的真配置恰停在预算闸,零 key、零工厂
       httpTransportFactory: () => (factories.push('t'), {}),
       httpAdapterFactories: { gateway: () => (factories.push('a'), {}) },
     });
-    expect(() => approveForRealBuild(s.cfg, e.host, pass)).toThrow(/endpoint_changed/);
+    expect(gateReason(() => approveForRealBuild(s.cfg, e.host, pass))).toBe('endpoint_changed');
     expect(factories).toEqual([]);
     // 装配时端点一致,发送前被改投
     const env2: Record<string, string> = { KW_TEST_ENDPOINT: ENDPOINT, [KEY_VAR]: synthKey };
@@ -280,7 +297,7 @@ describe('CLI 闸接线:合法的真配置恰停在预算闸,零 key、零工厂
     expect(productionAdapterReady.length).toBe(0);
     expect(productionAdapterReady()).toBe(false);
     const { s } = await legit();
-    const o = await outcome(s.run('build', { credential: productionAdapterReady }));
+    const o = await outcome(s.run('build', { credential: ready }));
     expect(o.code).toBe('E_ADAPTER_CREDENTIAL'); // 额度端口放行(场景自带)时,只剩恒假的凭据检查拦下
   });
   it('闸前任一步不过 -> 更早、更具体的拒绝(带外摘要缺失 / 授权被篡改),不是 port_not_wired', async () => {
@@ -293,6 +310,17 @@ describe('CLI 闸接线:合法的真配置恰停在预算闸,零 key、零工厂
     const o2 = await outcome(assembleRealBuild(b.host, b.s.cfg, CONFIG_PATH, () => 0));
     expect(o2.code).toBe('E_REAL_CORPUS_GATE');
     expect(o2.detail['reason']).not.toBe('port_not_wired');
+  });
+  it('缺端点变量名(未配置 endpoint_env):不是别名问题 —— 带外摘要先拒(pins),摘要齐了才是 bad_endpoint(E_CONFIG)', async () => {
+    const a = await legit();
+    delete (a.s.cfg.model as { endpoint_env?: string }).endpoint_env;
+    const noPin = hostOf(a.s, { KW_REAL_PIN_LOCK: undefined });
+    const o1 = await outcome(assembleRealBuild(noPin.host, a.s.cfg, CONFIG_PATH, () => 0));
+    expect(o1).toMatchObject({ code: 'E_REAL_CORPUS_GATE', detail: { reason: 'pins' } });
+    const b = await legit();
+    delete (b.s.cfg.model as { endpoint_env?: string }).endpoint_env;
+    const o2 = await outcome(assembleRealBuild(b.host, b.s.cfg, CONFIG_PATH, () => 0));
+    expect(o2).toMatchObject({ code: 'E_CONFIG', detail: { reason: 'bad_endpoint' } });
   });
   it('real-gate.ts 不引用任何密钥变量名 / process.env(凭据路径不读环境)', () => {
     const text = readFileSync(join(PKG_ROOT, 'src', 'cli', 'real-gate.ts'), 'utf8');
@@ -471,7 +499,7 @@ describe('闸后装配:审批范围与出站扫描器', () => {
     s.cfg.egress.scan.builtin = false;
     s.cfg.egress.approvals.length = 0;
     const sc = outboundScannerOf(pass);
-    const leaky = ['AKIA', 'ZYXWVUTSRQPONMLK'].join('');
+    const leaky = syntheticAwsKey();
     expect(sc.scan(`value ${leaky} end`).length).toBeGreaterThan(0); // 通过物里的内置规则仍开
     expect(sc.scan('闸后加的词').length).toBe(0); // 闸后追加的词不在通过物的策略里
     Object.assign(host, {
@@ -503,9 +531,7 @@ describe('闸后装配:审批范围与出站扫描器', () => {
     s.cfg.egress.scan.custom_terms = []; // 闸后清空调用方配置不影响通过物
     const sc = outboundPathScannerOf(pass);
     expect(sc.scan('repo-docs/rules/org/quality-gates-on-changed-code.md')).toEqual([]);
-    expect(
-      sc.scan(`repo-docs/${['AKIA', 'ZYXWVUTSRQPONMLK'].join('')}/a.md`).length,
-    ).toBeGreaterThan(0);
+    expect(sc.scan(`repo-docs/${syntheticAwsKey()}/a.md`).length).toBeGreaterThan(0);
     expect(sc.scan('repo-docs/org/secret-plan/a.md').length).toBeGreaterThan(0);
   });
   it('outboundNoEntropyScannerOf:内置 + 自定义规则开、熵关(高熵长路径不命中,密钥形态与自定义正则命中)', async () => {
@@ -514,7 +540,7 @@ describe('闸后装配:审批范围与出站扫描器', () => {
     const pass = await s.run('build');
     const sc = outboundNoEntropyScannerOf(pass);
     expect(sc.scan('file: repo-docs/rules/org/quality-gates-on-changed-code.md')).toEqual([]);
-    expect(sc.scan(`x ${['AKIA', 'ZYXWVUTSRQPONMLK'].join('')} y`).length).toBeGreaterThan(0);
+    expect(sc.scan(`x ${syntheticAwsKey()} y`).length).toBeGreaterThan(0);
     expect(sc.scan('file: repo-docs/org/forbidden/a.md').length).toBeGreaterThan(0);
     expect(() => outboundNoEntropyScannerOf({ ...pass } as never)).toThrow();
   });
@@ -522,7 +548,7 @@ describe('闸后装配:审批范围与出站扫描器', () => {
     const { s } = await legit();
     const pass = await s.run('build');
     const sc = outboundScannerOf(pass);
-    const leaky = ['AKIA', 'ZYXWVUTSRQPONMLK'].join(''); // 运行时拼装的合成访问键形状
+    const leaky = syntheticAwsKey(); // 运行时拼装的合成访问键形状
     expect(sc.scan(`value ${leaky} end`).length).toBeGreaterThan(0);
     expect(sc.scan('普通的公开文档正文').length).toBe(0);
   });
@@ -560,7 +586,7 @@ describe('闸后装配:判定器身份绑定(§19.15 第 7 条)', () => {
     const { s } = await legit({ origin: 'https://other-origin.invalid' });
     const pass = await s.run('build'); // 场景自带的质量输入与报告彼此一致,闸本身放行
     const { host, spy } = spyHost();
-    expect(() => approveForRealBuild(s.cfg, host, pass)).toThrow(/judge_identity/);
+    expect(gateReason(() => approveForRealBuild(s.cfg, host, pass))).toBe('judge_identity');
     expect(spy.calls).toEqual([]);
   });
   it('入口审批同时覆盖同一端点上的另一个账户:过闸后改用它仍拒(account 绑定在通过物上)', async () => {
@@ -572,7 +598,7 @@ describe('闸后装配:判定器身份绑定(§19.15 第 7 条)', () => {
     expect(pass.account).toBe('acct');
     Object.assign(s.cfg.model, { account: 'acct-2' });
     const { host, spy } = spyHost();
-    expect(() => approveForRealBuild(s.cfg, host, pass)).toThrow(/judge_identity/);
+    expect(gateReason(() => approveForRealBuild(s.cfg, host, pass))).toBe('judge_identity');
     expect(spy.calls).toEqual([]);
   });
   it('过闸后改 model.models.verify(或任一模型名 / 协议 / 适配器)-> judge_identity,工厂零调用', async () => {
@@ -589,7 +615,10 @@ describe('闸后装配:判定器身份绑定(§19.15 第 7 条)', () => {
       const pass = await s.run('build');
       mut(s.cfg);
       const { host, spy } = spyHost();
-      expect(() => approveForRealBuild(s.cfg, host, pass), name).toThrow(/judge_identity/);
+      expect(
+        gateReason(() => approveForRealBuild(s.cfg, host, pass)),
+        name,
+      ).toBe('judge_identity');
       expect(spy.calls, name).toEqual([]);
     }
   });

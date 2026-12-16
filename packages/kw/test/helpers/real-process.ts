@@ -5,6 +5,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   statSync,
   writeFileSync,
 } from 'node:fs';
@@ -412,3 +413,43 @@ export function makeDrillSpawn(inner: SpawnFn): SpawnFn {
 
 /** 真 git 演练(test/corpus/git-drill.test.ts)用的窄 spawn:不是原始 spawn(与 offline.test 钉住的「谁引用 real-spawn」配合)。 */
 export const spawnGitForDrill: SpawnFn = makeDrillSpawn(realSpawn);
+
+const MKFIFO_CANDIDATES = ['/usr/bin/mkfifo', '/bin/mkfifo'] as const;
+
+/**
+ * 在**测试专用的临时目录**里建一个命名管道(Node 没有 mkfifo 的 API)。窄出口:只跑固定候选表里的 `mkfifo`,
+ * 参数只有一个路径(绝对、无 NUL、必须落在 tmp 根之下、父目录已存在),`shell: false`、空环境;
+ * 不是通用 spawn,不放开离线桩(桩仍拦 child_process;原始 spawn 只经 real-spawn 模块导出取用)。
+ */
+export async function makeFifoForTest(path: string): Promise<void> {
+  const roots = [process.env['KIT_TMP'], tmpdir()].flatMap((r) => {
+    if (r === undefined || r === '') return [];
+    try {
+      return [realpathSync(r)];
+    } catch {
+      return [];
+    }
+  });
+  const under = (r: string): boolean => {
+    const rel = relative(r, path);
+    return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel);
+  };
+  if (typeof path !== 'string' || path.includes('\0') || !isAbsolute(path) || !roots.some(under))
+    throw new Error(`makeFifoForTest: path must be an absolute path under the tmp root: ${path}`);
+  const exe = MKFIFO_CANDIDATES.find((c) => {
+    try {
+      accessSync(c, fsConstants.X_OK);
+      return true;
+    } catch {
+      return false;
+    }
+  });
+  if (exe === undefined) throw new Error('makeFifoForTest: no mkfifo executable found');
+  await new Promise<void>((resolve, reject) => {
+    const c = realSpawn(exe, [path], { shell: false, env: {}, stdio: 'ignore', windowsHide: true });
+    c.once('error', reject);
+    c.once('close', (code) =>
+      code === 0 ? resolve() : reject(new Error(`mkfifo exited with ${String(code)}`)),
+    );
+  });
+}

@@ -85,7 +85,7 @@ function outboundHit(
     let usr = user;
     for (const p of [...paths].filter((x) => x.length > 0).sort((a, b) => b.length - a.length)) {
       // 只替换首次出现(抽取头 `file:` 字段);正文里再次出现的同串仍按原口径整串扫,不扩大熵豁免
-      // MUTATION-ANCHOR: M-S53-OUTBOUND-PATH-FIRST-ONLY(改回全局替换 -> 正文里同串的高熵词元也被遮掉)
+      // MUTATION-ANCHOR: M-S53-PATH-FIRST-ONLY(改回全局替换 -> 正文里同串的高熵词元也被遮掉)
       sys = sys.replace(p, () => '<path>');
       usr = usr.replace(p, () => '<path>');
     }
