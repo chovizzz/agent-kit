@@ -1348,6 +1348,8 @@ describe('M13-8 release-tag:真实 git 端口(临时仓库 + 临时 bare 远端)
         const r = await coreRun(w, 'v9.21.0', q);
         expect(r.code, label).toBe('TAG_NOT_ON_MAIN');
         expect(r.message, label).toContain('git merge-base --is-ancestor');
+        const why = bad.stderr ?? bad.error;
+        if (why) expect(r.message, label).toContain(why);
         expect(git(w.repo, 'tag', '-l'), label).toBe('');
       }
       // 对照:真正的「不是祖先」(退出 1、无 signal / error)= false
@@ -1426,12 +1428,17 @@ describe('M13-8 release-tag:真实 git 端口(临时仓库 + 临时 bare 远端)
       // ② 核心 + 真实端口:push 失败 → 回滚(事务假成功)→ TAG_ROLLBACK_FAILED(不报回滚成功)
       const w2 = await mkWorld();
       const stdinFake = inject(stdinDelete, reply({ status: 0 }));
-      const exec: Exec = (cmd, args, o) =>
-        args[0] === 'push'
-          ? reply({ status: 1, stderr: 'rejected' })
-          : stdinFake.exec(cmd, args, o);
+      let pushHits = 0;
+      const exec: Exec = (cmd, args, o) => {
+        if (args[0] === 'push' && args.some((x) => x.endsWith(':refs/tags/v9.23.1'))) {
+          pushHits += 1;
+          return reply({ status: 1, stderr: 'rejected' });
+        }
+        return stdinFake.exec(cmd, args, o);
+      };
       const q = createGitPort({ repoRoot: w2.repo, env: genv(), sign: false, exec });
       const r = await coreRun(w2, 'v9.23.1', q);
+      expect(pushHits).toBe(1);
       expect(stdinFake.hits()).toBe(1);
       expect(r.code).toBe('TAG_ROLLBACK_FAILED');
       expect(git(w2.repo, 'tag', '-l', 'v9.23.1')).toBe('v9.23.1');
