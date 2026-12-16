@@ -242,6 +242,12 @@ export function createMemoryAnswerLedger(
 
 // ---- 文件实现 ----
 
+/**
+ * 答题账本(及其 `.torn-*` 备份)的读取上限(字节):持锁读取不得把任意大的文件整份读入内存(再解码、重放)。
+ * 超限 -> `E_LEDGER_CORRUPT{reason:'ledger_too_large'}`:不追加、不截断、不签发预留。
+ */
+export const ANSWER_LEDGER_MAX_BYTES = 16 * 1024 * 1024;
+
 export type FileAnswerLedgerDeps = {
   fs: FsPort;
   clock: Clock;
@@ -279,7 +285,8 @@ export function createFileAnswerLedger(d: FileAnswerLedgerDeps): AnswerLedgerPor
 
   const readBytes = async (): Promise<Uint8Array> => {
     try {
-      return (await readSmallFile(d.fs, file)) ?? new Uint8Array(0);
+      // MUTATION-ANCHOR: M-S53B3-ANSWER-READ-CAP(读取不带上限 -> 超大的账本文件在持锁期间整份读入内存)
+      return (await readSmallFile(d.fs, file, ANSWER_LEDGER_MAX_BYTES)) ?? new Uint8Array(0);
     } catch (e) {
       // 非普通文件 / 身份反复变化 / 过大:账本不可读 -> 上抛,绝不当作空账本(空账本 = 额度充足)
       if (e instanceof SmallFileError)
@@ -298,7 +305,14 @@ export function createFileAnswerLedger(d: FileAnswerLedgerDeps): AnswerLedgerPor
     }
     let have: string | null = null;
     for (const name of existing) {
-      const b = await readSmallFile(d.fs, `${d.dir}/${name}`);
+      // 备份只需与撕裂尾部逐字节比较:比尾部更大的备份不可能相等,超限读取即视为不等(不整份读入)
+      let b: Uint8Array | null;
+      try {
+        b = await readSmallFile(d.fs, `${d.dir}/${name}`, tailBytes.length);
+      } catch (e) {
+        if (e instanceof SmallFileError && e.reason === 'too_large') continue;
+        throw e;
+      }
       if (b !== null && bytesEqual(b, tailBytes)) have = name;
     }
     if (have !== null) {
@@ -362,6 +376,9 @@ export function createFileAnswerLedger(d: FileAnswerLedgerDeps): AnswerLedgerPor
         }
         const put = async (entry: AnswerEntry): Promise<void> => {
           await lock.assertHeld(); // 围栏:外部可见写入前复核
+          // 目录项持久化屏障:新建文件、以及文件里还只有 `a_open`(或空)时的写入,都要在返回前 fsync 目录。
+          // 否则「`a_open` 已落盘、目录 fsync 尚未完成」的崩溃重入后,下一次预留只同步文件就返回可派发凭证,掉电后目录项可能丢失
+          const needDirSync = !exists || state.lastSeq <= 1;
           const { line, row } = stampAnswerRow(
             state,
             entry,
@@ -392,10 +409,9 @@ export function createFileAnswerLedger(d: FileAnswerLedgerDeps): AnswerLedgerPor
           } finally {
             await d.fs.close(fd);
           }
-          if (!exists) {
-            await d.fs.fsyncDir(d.dir);
-            exists = true;
-          }
+          // MUTATION-ANCHOR: M-S53B3-ANSWER-DIR-SYNC(去掉重入时的目录同步 -> 首次建账中断后的下一次预留在目录项未持久化时即放行)
+          if (needDirSync) await d.fs.fsyncDir(d.dir);
+          exists = true;
           absorbAnswer(state, row, line, d.quotaId);
         };
         const tx: AnswerLedgerTx = {
@@ -447,10 +463,21 @@ export function proveSameModel(
   const fail = (part: 'no_calls' | 'coverage' | 'identity'): never => {
     throw new KwError('E_EVAL_ARMS', { reason: 'model', part });
   };
+  // 观测自身必须自洽,否则不是有效的独立覆盖证据:计数须是非负安全整数(编程错误 -> E_INTERNAL),且预留笔数不得多于发起笔数(-> coverage)
+  for (const arm of ['wiki', 'control'] as const) {
+    const o = i.observed[arm];
+    const ok = (n: unknown): boolean => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0;
+    if (!ok(o.initiated) || !ok(o.reserved))
+      throw new KwError('E_INTERNAL', { reason: 'answer_observation' });
+  }
+
   for (const arm of ['wiki', 'control'] as const) {
     // MUTATION-ANCHOR: M-S53B3-IDENT-NO-CALLS(臂零调用也放行 -> 一个臂根本没跑,证明对它空真)
     if (i.observed[arm].initiated === 0) fail('no_calls');
   }
+  for (const arm of ['wiki', 'control'] as const)
+    // MUTATION-ANCHOR: M-S53B3-IDENT-OBSERVATION(不核「预留笔数 <= 发起笔数」 -> 不可能的观测配上恰好相等的行数被判 ok)
+    if (i.observed[arm].reserved > i.observed[arm].initiated) fail('coverage');
   for (const arm of ['wiki', 'control'] as const) {
     // MUTATION-ANCHOR: M-S53B3-IDENT-COVERAGE(不核观测笔数与行数 -> 漏记 / 重复 / 跨 run 的行不被发现)
     if (i.observed[arm].reserved !== rows[arm]) fail('coverage');

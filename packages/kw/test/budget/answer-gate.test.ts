@@ -70,6 +70,7 @@ describe('基本预留:身份与桶取自闸,请求里的同名字段无效', ()
     const env = makeAnswerEnv({ budget: CAPS });
     const forged = { ...REQ('c1'), ident_sha256: 'f'.repeat(64), bucket: 'eval_judge' };
     must(await env.gate.reserve(forged as never));
+    expect(kindsOf(env.mem)).toEqual(['a_open', 'a_reserve']);
     const row = stateOf(env.mem).rows[1];
     expect(row).toMatchObject({ bucket: 'eval_answer', ident_sha256: IDENT_SHA });
   });
@@ -477,5 +478,62 @@ describe('身份单一与读不到可信合计就不放行', () => {
       ok: false,
       code: 'E_LEDGER_CORRUPT',
     });
+  });
+});
+
+describe('评审加固:请求快照与凭证退役取自账本', () => {
+  const CLAIM = { call_id: 'c1', input_upper: 90, output_cap: 10 };
+  const OK1 = {
+    kind: 'ok',
+    text: '{}',
+    usage: { kind: 'exact', input_tokens: 1, output_tokens: 1 },
+  } as const;
+
+  it('请求快照(M-S53B3-REQUEST-SNAPSHOT):锁等待期间调用方改动原请求对象,键 / 落账 / 预留 / 凭证仍是校验时的值', async () => {
+    const env = makeAnswerEnv({ budget: CAPS });
+    const req = REQ('c1', 100);
+    const gate = createAnswerGate({
+      main: env.main,
+      answer: {
+        withLock: (fn) =>
+          env.answer.withLock((tx) => {
+            // 进入答题锁时,调用方(模拟另一个异步任务)改动了原请求
+            req.call_id = 'evil';
+            req.arm = 'control';
+            req.input_upper = 1;
+            return fn(tx);
+          }),
+      },
+      clock: env.clock,
+      budget: { ...BUDGET, ...CAPS },
+      evalMaxTokens: 5000,
+      ident: IDENT,
+      timeoutMs: 120_000,
+    });
+    const res = must(await gate.reserve(req));
+    expect([res.call_id, res.arm, res.input_upper, res.tokens]).toEqual(['c1', 'wiki', 90, 100]);
+    const rows = stateOf(env.mem).rows;
+    expect(rows.map((r) => r.t)).toEqual(['a_open', 'a_reserve']);
+    expect(rows[1]).toMatchObject({ call_id: 'c1', arm: 'wiki', input_upper: 90, tokens: 100 });
+    expect(gate.claimVoucher(res.voucher, CLAIM)).toBe('ok');
+  });
+
+  it('同进程重复预留、首次认领之前:重复请求拿到可用凭证,凭证仍一次性(认领 ok 一次,之后 reused)', async () => {
+    const env = makeAnswerEnv({ budget: CAPS });
+    const a = must(await env.gate.reserve(REQ('c1', 100)));
+    const b = must(await env.gate.reserve(REQ('c1', 100)));
+    expect(kindsOf(env.mem)).toEqual(['a_open', 'a_reserve']);
+    expect(env.gate.claimVoucher(a.voucher, CLAIM)).toBe('ok');
+    expect(env.gate.claimVoucher(b.voucher, CLAIM)).toBe('reused');
+    expect(env.gate.claimVoucher(a.voucher, CLAIM)).toBe('reused');
+  });
+
+  it('结算按账本里的预留额退役凭证(M-S53B3-SETTLE-RETIRE-FROM-LEDGER):调用方篡改 res.tokens 也退不掉别的凭证、也不漏退', async () => {
+    const env = makeAnswerEnv({ budget: CAPS });
+    const r = must(await env.gate.reserve(REQ('c1', 100)));
+    await env.gate.settle({ ...r, tokens: 1 }, OK1);
+    expect(env.gate.claimVoucher(r.voucher, CLAIM)).toBe('reused');
+    // 账本里的结算额与预留一致,不受篡改影响
+    expect(stateOf(env.mem).rows.map((x) => x.t)).toEqual(['a_open', 'a_reserve', 'a_settle']);
   });
 });

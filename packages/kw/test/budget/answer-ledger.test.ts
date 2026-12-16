@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   createFileAnswerLedger,
+  ANSWER_LEDGER_MAX_BYTES,
   createMemoryAnswerLedger,
   proveSameModel,
   replayAnswerText,
@@ -273,6 +274,35 @@ describe('同模型证明 proveSameModel:四种失败分开报,缺证明不放�
       code: 'E_EVAL_ARMS',
       detail: { reason: 'model', part: 'identity' },
     });
+  });
+  it('观测自身必须自洽(M-S53B3-IDENT-OBSERVATION):预留笔数多于发起笔数 -> coverage,即使与账本行数恰好相等', async () => {
+    const st = await stateWith([
+      { run: 'run-1', arm: 'wiki', call: 'w1' },
+      { run: 'run-1', arm: 'wiki', call: 'w2' },
+      { run: 'run-1', arm: 'control', call: 'c1' },
+    ]);
+    expect(proof(st, obs([2, 2], [1, 1]))).toMatchObject({ ok: true }); // 对照:自洽的观测通过
+    expect(proof(st, obs([1, 2], [1, 1]))).toEqual({
+      ok: false,
+      code: 'E_EVAL_ARMS',
+      detail: { reason: 'model', part: 'coverage' },
+    });
+  });
+  it('观测计数不是非负安全整数 -> E_INTERNAL(编程错误,不是证明失败)', async () => {
+    const st = await stateWith([
+      { run: 'run-1', arm: 'wiki', call: 'w1' },
+      { run: 'run-1', arm: 'control', call: 'c1' },
+    ]);
+    for (const bad of [-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, 2 ** 53]) {
+      expect(proof(st, obs([bad, 1], [1, 1])), String(bad)).toMatchObject({
+        ok: false,
+        code: 'E_INTERNAL',
+      });
+      expect(proof(st, obs([1, 1], [1, bad])), String(bad)).toMatchObject({
+        ok: false,
+        code: 'E_INTERNAL',
+      });
+    }
   });
   it('absent:有调用发起、某臂一行预留都没有(首笔就在预留前被拒)-> 不抛,但证明缺失,不是 ok', async () => {
     const st = await stateWith([{ run: 'run-1', arm: 'wiki', call: 'w1' }]);
@@ -573,6 +603,99 @@ describe('位置规则 prepareAnswerLedgerDir(R / PL / 工具仓库 / git 树 / 
       ok: false,
       code: 'E_PATH_OVERLAP',
     });
-    for (const e of [lit, cs, nfc, sl]) expect(e.mem.exists('/home/u/.kw/demo/eval')).toBe(false);
+    // 每个用例检查自己目标目录下的 eval(而不是某个共用路径),零写入
+    expect(lit.mem.exists('/corpus/root/data/eval')).toBe(false);
+    expect(cs.mem.exists('/corpus/root/data/eval')).toBe(false);
+    expect(nfc.mem.exists('/corpus/café/data/eval')).toBe(false);
+    expect(sl.mem.exists('/home/u/.kw/demo/eval')).toBe(false);
+  });
+});
+
+describe('持久化顺序、故障注入与读取上限(评审加固)', () => {
+  it('每次预留:先 write 再 fsync 答题文件,fsync 之后才返回(预留行落盘先于派发)', async () => {
+    const env = makeAnswerEnv();
+    env.rec.clear();
+    const r = await settled(env.gate.reserve(REQ('c1')));
+    expect(r.ok).toBe(true);
+    const ev = env.rec.events;
+    const lastWrite = ev.map((e) => `${e.op}:${e.path}`).lastIndexOf(`write:${ANSWER_FILE}`);
+    const lastSync = ev.map((e) => `${e.op}:${e.path}`).lastIndexOf(`fsync:${ANSWER_FILE}`);
+    expect(lastWrite).toBeGreaterThanOrEqual(0);
+    expect(lastSync).toBeGreaterThan(lastWrite);
+  });
+
+  it('fsync 失败 -> 预留整体拒绝,不返回可派发的预留', async () => {
+    const env = makeAnswerEnv();
+    env.rec.setHook(async (h) => {
+      if (h.phase === 'before' && h.op === 'fsync' && h.path === ANSWER_FILE)
+        throw new Error('injected fsync failure');
+    });
+    const r = await settled(env.gate.reserve(REQ('c1')));
+    expect(r).toMatchObject({ ok: false, message: 'injected fsync failure' });
+  });
+
+  it('撕裂尾部修复的次序:备份写入并 fsync 目录之后,才截断账本文件', async () => {
+    const env = makeAnswerEnv();
+    expect((await settled(env.gate.reserve(REQ('c1')))).ok).toBe(true);
+    env.mem.overwrite(ANSWER_FILE, env.mem.readText(ANSWER_FILE) + '{"t":"a_reserve","run_i');
+    env.rec.clear();
+    expect((await settled(env.gate.reserve(REQ('c2', 200)))).ok).toBe(true);
+    const tags = env.rec.events.map((e) => `${e.op}:${e.path}`);
+    const trunc = tags.indexOf(`ftruncate:${ANSWER_FILE}`);
+    const backupWrite = tags.findIndex(
+      (t) => t.startsWith(`write:${ANSWER_DIR}/`) && t.includes('.torn-'),
+    );
+    const dirSync = tags.indexOf(`fsyncDir:${ANSWER_DIR}`);
+    expect(backupWrite).toBeGreaterThanOrEqual(0);
+    expect(dirSync).toBeGreaterThan(backupWrite);
+    expect(trunc).toBeGreaterThan(dirSync);
+  });
+
+  it('首次建账的目录同步中断(M-S53B3-ANSWER-DIR-SYNC):重入后的下一次预留返回前必须再同步目录', async () => {
+    const e1 = makeAnswerEnv();
+    let wrote = false;
+    e1.rec.setHook(async (h) => {
+      if (h.phase === 'before' && h.op === 'write' && h.path === ANSWER_FILE) wrote = true;
+      if (h.phase === 'before' && h.op === 'fsyncDir' && h.path === ANSWER_DIR && wrote)
+        throw new Error('injected dir sync failure');
+    });
+    expect(await settled(e1.gate.reserve(REQ('c1')))).toMatchObject({ ok: false });
+    // 崩溃后新进程:文件里只有 a_open(目录项未必已持久化)
+    const e2 = makeAnswerEnv({ mem: e1.mem, clock: e1.clock, pid: 300 });
+    expect(replayAnswerText(e2.mem.readText(ANSWER_FILE), QUOTA).state.lastSeq).toBe(1);
+    e2.rec.clear();
+    expect((await settled(e2.gate.reserve(REQ('c1')))).ok).toBe(true);
+    const tags = e2.rec.events.map((e) => `${e.op}:${e.path}`);
+    const w = tags.lastIndexOf(`write:${ANSWER_FILE}`);
+    expect(w).toBeGreaterThanOrEqual(0);
+    expect(tags.lastIndexOf(`fsyncDir:${ANSWER_DIR}`)).toBeGreaterThan(w);
+  });
+
+  it('读取上限(M-S53B3-ANSWER-READ-CAP):超过上限的账本文件 -> E_LEDGER_CORRUPT{ledger_too_large},不追加、不截断', async () => {
+    const env = makeAnswerEnv();
+    expect((await settled(env.gate.reserve(REQ('c1')))).ok).toBe(true);
+    env.mem.overwrite(ANSWER_FILE, 'x'.repeat(ANSWER_LEDGER_MAX_BYTES + 1));
+    env.rec.clear();
+    expect(await settled(env.gate.reserve(REQ('c2')))).toMatchObject({
+      ok: false,
+      code: 'E_LEDGER_CORRUPT',
+      detail: { reason: 'ledger_too_large' },
+    });
+    expect(env.mem.readText(ANSWER_FILE)).toHaveLength(ANSWER_LEDGER_MAX_BYTES + 1);
+    expect(
+      env.rec.touching(ANSWER_FILE).filter((e) => ['write', 'ftruncate'].includes(e.op)),
+    ).toEqual([]);
+  });
+});
+
+describe('身份摘要黄金值(独立算出,不由被测代码推导)', () => {
+  it('端点摘要 / 身份摘要 / 额度身份与固定值一致', () => {
+    expect(IDENT.endpoint_origin_sha256).toBe(
+      '95bd8950c21c1294c6c0408521381453bde62be1df02df429f79791abb319f37',
+    );
+    expect(identSha256(IDENT)).toBe(
+      'd5ba9e693589631c017b00b46be60db5370a5c00274de3d1bcbb0918d7232b2d',
+    );
+    expect(QUOTA).toBe('dc0b987364abf57cd0d168ccb112c21626d0a80c7c2baf92a3b2ccae9c5d24d7');
   });
 });

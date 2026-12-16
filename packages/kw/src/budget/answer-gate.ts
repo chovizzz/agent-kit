@@ -212,8 +212,18 @@ export function createAnswerGate(d: AnswerGateDeps): AnswerGate {
   }
 
   return {
-    async reserve(r): Promise<AnswerReservation | AnswerDenied> {
-      assertRequest(r);
+    async reserve(raw): Promise<AnswerReservation | AnswerDenied> {
+      assertRequest(raw);
+      // MUTATION-ANCHOR: M-S53B3-REQUEST-SNAPSHOT(直接用调用方的原请求对象 -> 锁等待期间被改动的 call_id / 臂 / 额度落进账本)
+      // 校验通过后立刻取标量快照:之后的 await(锁等待 / 追加)期间调用方改动原对象,不得影响键、落账内容与返回的预留
+      const r: AnswerReserveRequest = {
+        run_id: raw.run_id,
+        arm: raw.arm,
+        call_id: raw.call_id,
+        attempt: raw.attempt,
+        input_upper: raw.input_upper,
+        output_cap: raw.output_cap,
+      };
       try {
         // 锁序:主账本(外)-> 答题账本(内)。主账本在此只读。
         // MUTATION-ANCHOR: M-S53B3-LOCK-ORDER(两把锁颠倒 / 不取主账本锁 -> 与主账本写者交错时读到过期合计,合计越线)
@@ -228,8 +238,11 @@ export function createAnswerGate(d: AnswerGateDeps): AnswerGate {
     },
 
     async settle(res, outcome): Promise<void> {
-      await d.answer.withLock(async (tx) => {
-        const rec = tx.replay().res.get(attemptKey(res.run_id, res.call_id, res.attempt));
+      const runId = res.run_id;
+      const callId = res.call_id;
+      const attempt = res.attempt;
+      const reserved = await d.answer.withLock(async (tx) => {
+        const rec = tx.replay().res.get(attemptKey(runId, callId, attempt));
         if (!rec) throw new KwError('E_LEDGER_CONFLICT', { reason: 'settle_without_reserve' });
         const calc = settleCalc(rec.reserve.tokens, outcome);
         if (rec.settle) {
@@ -238,21 +251,23 @@ export function createAnswerGate(d: AnswerGateDeps): AnswerGate {
             s.charged === calc.charged &&
             s.reason === calc.reason &&
             JSON.stringify(s.actual ?? null) === JSON.stringify(calc.actual ?? null);
-          if (same) return; // 幂等
+          if (same) return rec.reserve; // 幂等
           throw new KwError('E_LEDGER_CONFLICT', { reason: 'settle_differs' });
         }
         await tx.append({
           t: 'a_settle',
-          run_id: res.run_id,
-          call_id: res.call_id,
-          attempt: res.attempt,
+          run_id: runId,
+          call_id: callId,
+          attempt,
           charged: calc.charged,
           reason: calc.reason,
           ...(calc.actual ? { actual: calc.actual } : {}),
         });
+        return rec.reserve;
       });
-      // 已结算的预留其凭证作废(未派发即结算也不得再被认领)
-      vouchers.retire(res.run_id, res.call_id, res.attempt, res.tokens);
+      // 已结算的预留其凭证作废(未派发即结算也不得再被认领);额度取账本里的预留行,不取调用方手里的 res.tokens
+      // MUTATION-ANCHOR: M-S53B3-SETTLE-RETIRE-FROM-LEDGER(退役改用调用方 res.tokens -> 篡改 tokens 的结算让凭证留存可认领)
+      vouchers.retire(reserved.run_id, reserved.call_id, reserved.attempt, reserved.tokens);
     },
 
     async usage(runId): Promise<AnswerUsage> {

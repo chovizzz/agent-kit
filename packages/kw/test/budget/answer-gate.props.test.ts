@@ -1,10 +1,12 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import type { AnswerReservation } from '../../src/budget/answer-gate.js';
-import { replayAnswerText } from '../../src/budget/answer-ledger.js';
+import { answerDailyCharged, replayAnswerText } from '../../src/budget/answer-ledger.js';
+import { dailyCharged } from '../../src/budget/accounting.js';
+import { replayText } from '../../src/budget/ledger-core.js';
 import type { Reservation } from '../../src/budget/types.js';
 import { ManualClock } from '../helpers/budget-env.js';
-import { ANSWER_FILE, QUOTA, makeAnswerEnv } from '../helpers/answer-env.js';
+import { ANSWER_FILE, MAIN_FILE, QUOTA, makeAnswerEnv } from '../helpers/answer-env.js';
 import type { AnswerEnv } from '../helpers/answer-env.js';
 import { MemFs } from '../helpers/mem-fs.js';
 
@@ -71,14 +73,18 @@ const cmdArb: fc.Arbitrary<Cmd> = fc.oneof(
   },
 );
 
+/** 参考模型的字段(tokens / run / day)全部取自请求与测试时钟,不取闸返回值;返回值只被拿来与它们比对。 */
 type MAnswer = {
   res: AnswerReservation;
   req: Parameters<AnswerEnv['gate']['reserve']>[0];
+  tokens: number;
+  run: string;
+  day: string;
   charged: number;
   settled: boolean;
   crashed: boolean;
 };
-type MMain = { res: Reservation; charged: number; settled: boolean };
+type MMain = { res: Reservation; tokens: number; day: string; charged: number; settled: boolean };
 
 type Drive = {
   failures: string[];
@@ -100,8 +106,8 @@ async function drive(mainPre: number[], cmds: Cmd[]): Promise<Drive> {
   const today = (): string => clock.now().toISOString().slice(0, 10);
   const sum = (xs: number[]): number => xs.reduce((a, b) => a + b, 0);
   const combinedOn = (d: string): number =>
-    sum(mains.filter((m) => m.res.day === d).map((m) => m.charged)) +
-    sum(answers.filter((a) => a.res.day === d).map((a) => a.charged));
+    sum(mains.filter((m) => m.day === d).map((m) => m.charged)) +
+    sum(answers.filter((a) => a.day === d).map((a) => a.charged));
 
   for (const [i, n] of mainPre.entries()) {
     const r = await env.mainGate.reserve({
@@ -112,7 +118,10 @@ async function drive(mainPre: number[], cmds: Cmd[]): Promise<Drive> {
       input_upper: n - 10,
       output_cap: 10,
     });
-    if (r.kind === 'reserved') mains.push({ res: r, charged: r.tokens, settled: false });
+    if (r.kind === 'reserved') {
+      if (r.tokens !== n) failures.push(`m${i}: main tokens ${r.tokens} != request ${n}`);
+      mains.push({ res: r, tokens: n, day: today(), charged: n, settled: false });
+    }
   }
 
   for (const c of cmds) {
@@ -126,7 +135,7 @@ async function drive(mainPre: number[], cmds: Cmd[]): Promise<Drive> {
         output_cap: 10,
       };
       const d = today();
-      const runUsed = sum(answers.filter((a) => a.res.run_id === c.run).map((a) => a.charged));
+      const runUsed = sum(answers.filter((a) => a.run === c.run).map((a) => a.charged));
       const want =
         c.n > CAPS.call_max_tokens
           ? 'call'
@@ -141,7 +150,18 @@ async function drive(mainPre: number[], cmds: Cmd[]): Promise<Drive> {
           failures.push(`${req.call_id}: wanted grant, got ${got.layer}`);
         else {
           if (got.day !== d) failures.push(`${req.call_id}: day ${got.day} != ${d}`);
-          answers.push({ res: got, req, charged: got.tokens, settled: false, crashed: false });
+          if (got.tokens !== c.n || got.run_id !== c.run || got.arm !== c.arm)
+            failures.push(`${req.call_id}: reservation fields differ from the request`);
+          answers.push({
+            res: got,
+            req,
+            tokens: c.n,
+            run: c.run,
+            day: d,
+            charged: c.n,
+            settled: false,
+            crashed: false,
+          });
           stats.grants++;
         }
       } else if (got.kind !== 'denied' || got.layer !== want) {
@@ -153,7 +173,7 @@ async function drive(mainPre: number[], cmds: Cmd[]): Promise<Drive> {
       const open = answers.filter((a) => !a.settled && !a.crashed);
       const a = open[c.pick % Math.max(open.length, 1)];
       if (!a) continue;
-      const t = a.res.tokens;
+      const t = a.tokens;
       if (c.mode === 'exact') {
         const total = Math.floor(t * c.frac);
         const inTok = Math.floor(total / 2);
@@ -182,7 +202,7 @@ async function drive(mainPre: number[], cmds: Cmd[]): Promise<Drive> {
       if (!a) continue;
       const before = mem.readText(ANSWER_FILE);
       const again = await env.gate.reserve(a.req);
-      if (again.kind !== 'reserved' || again.tokens !== a.res.tokens)
+      if (again.kind !== 'reserved' || again.tokens !== a.tokens)
         failures.push(`${a.req.call_id}: replay changed the reservation`);
       if (mem.readText(ANSWER_FILE) !== before) failures.push(`${a.req.call_id}: replay wrote`);
       stats.replays++;
@@ -190,7 +210,7 @@ async function drive(mainPre: number[], cmds: Cmd[]): Promise<Drive> {
       const open = mains.filter((m) => !m.settled);
       const m = open[c.pick % Math.max(open.length, 1)];
       if (!m) continue;
-      const total = Math.floor((m.res.tokens * (c.pick % 11)) / 10);
+      const total = Math.floor((m.tokens * (c.pick % 11)) / 10);
       const inTok = Math.floor(total / 2);
       await env.mainGate.settle(m.res, {
         kind: 'ok',
@@ -204,19 +224,32 @@ async function drive(mainPre: number[], cmds: Cmd[]): Promise<Drive> {
     }
   }
 
-  // 终态:各日两本合计不越线(无 overrun:本序列的结算只有 exact(<= 预留)/ unknown / timeout)
-  const days = new Set([...mains.map((m) => m.res.day), ...answers.map((a) => a.res.day)]);
-  for (const d of days)
-    if (combinedOn(d) > CAPS.daily_max_tokens)
-      failures.push(`day ${d}: combined ${combinedOn(d)} > ${CAPS.daily_max_tokens}`);
+  // 终态:每个出现过的日子,两本账本(实际重放出来的)合计不越线,且与参考模型逐日一致
+  const days = new Set([...mains.map((m) => m.day), ...answers.map((a) => a.day), today()]);
+  const mainState = mem.exists(MAIN_FILE) ? replayText(mem.readText(MAIN_FILE)).state : null;
+  const ansState = mem.exists(ANSWER_FILE)
+    ? replayAnswerText(mem.readText(ANSWER_FILE), QUOTA).state
+    : null;
+  for (const d of days) {
+    const gotMain = mainState === null ? 0 : dailyCharged(mainState, d);
+    const gotAnswer = ansState === null ? 0 : answerDailyCharged(ansState, d);
+    const wantMain = sum(mains.filter((m) => m.day === d).map((m) => m.charged));
+    const wantAnswer = sum(answers.filter((a) => a.day === d).map((a) => a.charged));
+    if (gotMain !== wantMain)
+      failures.push(`day ${d}: main ledger ${gotMain} != model ${wantMain}`);
+    if (gotAnswer !== wantAnswer)
+      failures.push(`day ${d}: answer ledger ${gotAnswer} != model ${wantAnswer}`);
+    if (gotMain + gotAnswer > CAPS.daily_max_tokens)
+      failures.push(`day ${d}: combined ${gotMain + gotAnswer} > ${CAPS.daily_max_tokens}`);
+  }
   for (const run of ['r1', 'r2']) {
     const u = await env.gate.usage(run);
-    const want = sum(answers.filter((a) => a.res.run_id === run).map((a) => a.charged));
+    const want = sum(answers.filter((a) => a.run === run).map((a) => a.charged));
     if (u.run_charged !== want)
       failures.push(`run ${run}: ledger ${u.run_charged} != model ${want}`);
     if (u.run_charged > EVAL_MAX) failures.push(`run ${run}: ${u.run_charged} > ${EVAL_MAX}`);
     const d = today();
-    const wantAnswer = sum(answers.filter((a) => a.res.day === d).map((a) => a.charged));
+    const wantAnswer = sum(answers.filter((a) => a.day === d).map((a) => a.charged));
     if (u.day_charged_answer !== wantAnswer)
       failures.push(`day ${d}: answer ${u.day_charged_answer} != model ${wantAnswer}`);
     if (u.day_charged_combined !== combinedOn(d))
