@@ -1,5 +1,6 @@
 import type { Format, ScopeRule } from '../ports/types.js';
 import type { ScanConfig } from '../scan/scanner.js';
+import type { RealCorpusCfg } from './real-corpus.js';
 
 /** ValidatedConfig:配置校验器的输出。1a 冻结;1b 只能新增字段(CONTRACT §1,ROADMAP 冻结线)。 */
 
@@ -58,7 +59,7 @@ export type BudgetCfg = {
 };
 
 export type ValidatedConfig = {
-  kw_contract: 2;
+  kw_contract: 3;
   version: 2;
   project: {
     name: string;
@@ -73,6 +74,8 @@ export type ValidatedConfig = {
     statement_types: Array<'status' | 'decision' | 'reason' | 'pitfall' | 'location'>;
     scan: ScanConfig & { on_hit: 'redact' | 'block' };
     approvals: Approval[];
+    /** KW5 S5.2:仅 `corpus: real` 且带块时出现(§19.2);只是**形状已校验**的路径登记,不代表闸已通过。 */
+    real_corpus?: RealCorpusCfg;
   };
   model: {
     adapter: 'gateway' | 'claude-api' | 'claude-cli' | 'fake';

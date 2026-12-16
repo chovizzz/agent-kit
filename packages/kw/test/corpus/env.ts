@@ -21,12 +21,15 @@ export type Env = {
   snapshot: () => string;
 };
 
-export function exportEnv(extra: readonly FakeEntry[] = []): Env {
+export function exportEnv(
+  extra: readonly FakeEntry[] = [],
+  base: readonly FakeEntry[] = standardEntries(),
+): Env {
   const mem = new MemFs(1000);
   mem.mkdirp(`${TOOL_REPO}/.git`);
   mem.mkdirp('/safe', 0o700);
   const fault = new FaultFs(mem);
-  const repo = buildRepo([...standardEntries(), ...extra]);
+  const repo = buildRepo([...base, ...extra]);
   const guard = new PathGuard({
     fs: mem,
     uid: 1000,

@@ -16,7 +16,7 @@ export type Thresholds = {
   citation_support_min: number | null;
 };
 
-export type FreezeLock = {
+export type FreezeLockV1 = {
   kw_eval_lock: 1;
   questions_sha256: string;
   answers_sha256: string;
@@ -28,6 +28,15 @@ export type FreezeLock = {
   thresholds: Thresholds;
   arms: { model_id: string; budget: ArmBudget };
 };
+/** 题集来源标注(§19.4):`draft` 只供演练;`owner_confirmed_real` 只认 owner 确认的原条目。 */
+export type Provenance = 'draft' | 'owner_confirmed_real';
+/** 版本 2(KW5 S5.2,§19.4):只增 `provenance` 与 `corpus_lock_sha256`(= 语料锁原始字节摘要);版本 1 的锁照旧可验。 */
+export type FreezeLockV2 = Omit<FreezeLockV1, 'kw_eval_lock'> & {
+  kw_eval_lock: 2;
+  provenance: Provenance;
+  corpus_lock_sha256: string;
+};
+export type FreezeLock = FreezeLockV1 | FreezeLockV2;
 
 declare const FROZEN: unique symbol;
 /** 通过 `verifyFreeze` 的冻结物(品牌类型:`runEvaluation` 只收它,不收裸题集)。 */
@@ -37,6 +46,14 @@ export type Frozen = {
   readonly lock_sha256: string;
   readonly questions: readonly Question[];
 };
+/** 递归冻结纯数据(对象 / 数组);签发物的字段在签发后不可改。 */
+export function deepFreeze<T>(x: T): T {
+  if (typeof x === 'object' && x !== null && !Object.isFrozen(x)) {
+    Object.freeze(x);
+    for (const v of Object.values(x)) deepFreeze(v);
+  }
+  return x;
+}
 const issued = new WeakSet<object>();
 export const isFrozen = (x: unknown): x is Frozen =>
   typeof x === 'object' && x !== null && issued.has(x);
@@ -101,12 +118,10 @@ export type BuildInputs = {
   arms: FreezeLock['arms'];
 };
 
-/** 生成锁与摘要文件(冻结动作本身;运行时不调用)。题集先按其自身摘要解析。 */
-export function buildFreeze(i: BuildInputs): { lockBytes: Uint8Array; lockDigestFile: string } {
+function buildBody(i: BuildInputs): Omit<FreezeLockV1, 'kw_eval_lock'> {
   const qh = sha256Hex(i.questionsBytes);
   const qs = parseQuestions(i.questionsBytes, `${qh}  questions.json\n`);
-  const lock: FreezeLock = {
-    kw_eval_lock: 1,
+  return {
     questions_sha256: qh,
     answers_sha256: answersDigest(qs),
     sample_size: qs.length,
@@ -117,8 +132,86 @@ export function buildFreeze(i: BuildInputs): { lockBytes: Uint8Array; lockDigest
     thresholds: i.thresholds,
     arms: i.arms,
   };
+}
+const encodeLock = (lock: FreezeLock): { lockBytes: Uint8Array; lockDigestFile: string } => {
   const lockBytes = utf8(canonicalJson(lock) + '\n');
   return { lockBytes, lockDigestFile: `${sha256Hex(lockBytes)}  ${LOCK_NAME}\n` };
+};
+
+/** 生成锁与摘要文件(冻结动作本身;运行时不调用)。题集先按其自身摘要解析。版本 1,字节与 S5.2 之前逐字节相同。 */
+export function buildFreeze(i: BuildInputs): { lockBytes: Uint8Array; lockDigestFile: string } {
+  return encodeLock({ kw_eval_lock: 1, ...buildBody(i) });
+}
+
+/**
+ * 版本 2 冻结(KW5 S5.2,§19.4):同版本 1 的全部口径,另绑 `provenance` 与语料锁摘要。
+ * `owner_confirmed_real` 的锁在**生成时**就按「真调用前」规则自检(门槛无 `null`、种类下限、冲突门槛):不满足不产出锁。
+ * `draft` 允许演练(含 `null` 门槛与小样本),但 `assertRealEvalUsable` 一律拒。
+ */
+export function buildFreezeV2(
+  i: BuildInputs & { provenance: Provenance; corpusLockSha256: string },
+): { lockBytes: Uint8Array; lockDigestFile: string } {
+  if (!HEX64.test(i.corpusLockSha256)) bad('hex:corpus_lock_sha256');
+  const lock: FreezeLockV2 = {
+    kw_eval_lock: 2,
+    provenance: i.provenance,
+    corpus_lock_sha256: i.corpusLockSha256,
+    ...buildBody(i),
+  };
+  assertConflictThreshold(lock.thresholds, lock.kinds);
+  if (lock.provenance === 'owner_confirmed_real') assertRealUsableLock(lock);
+  const out = encodeLock(lock);
+  // 生成侧自检:产出的字节必须能被解析侧接受(来源取值、门槛范围等与 verifyFreeze 同一口径),不满足不产出
+  parseLock(out.lockBytes);
+  return out;
+}
+
+/** §19.12 ④:冲突样本 < 2 题时 `conflict_missed_max` 必须为 0(只用于版本 2;版本 1 的锁不受影响)。 */
+function assertConflictThreshold(t: Thresholds, kinds: FreezeLockV1['kinds']): void {
+  // MUTATION-ANCHOR: M-CONFLICT-THRESHOLD
+  if (t.conflict_missed_max >= 1 && kinds.conflict < 2) bad('threshold_invalid');
+}
+
+/** 真样本下限(§19.4,只许收紧):`sample_size ≥ 10`、`refuse ≥ 3`、`conflict ≥ 1`、`answer ≥ 1`。 */
+export const REAL_SAMPLE_FLOORS = Object.freeze({
+  sample_size: 10,
+  answer: 1,
+  refuse: 3,
+  conflict: 1,
+} as const);
+
+/**
+ * 真调用前的锁自检(拒绝优先,顺序固定):来源标注 → 门槛无 `null` → 种类下限 → 样本量下限。
+ * 版本 1 的锁没有来源标注,按「未确认」处理。
+ */
+function assertRealUsableLock(lock: FreezeLock): void {
+  // MUTATION-ANCHOR: M-EVAL-PROVENANCE
+  if (lock.kw_eval_lock !== 2 || lock.provenance !== 'owner_confirmed_real')
+    bad('questions_unconfirmed');
+  const t = lock.thresholds;
+  // MUTATION-ANCHOR: M-EVAL-THRESHOLD-NULL
+  if (
+    t.key_fact_dropped_max === null ||
+    t.answer_rate_min === null ||
+    t.citation_support_min === null
+  )
+    bad('threshold_unset');
+  const f = REAL_SAMPLE_FLOORS;
+  // MUTATION-ANCHOR: M-EVAL-KIND-EMPTY
+  if (
+    lock.kinds.answer < f.answer ||
+    lock.kinds.refuse < f.refuse ||
+    lock.kinds.conflict < f.conflict
+  )
+    bad('kind_empty');
+  if (lock.sample_size < f.sample_size) bad('sample_floor');
+  assertConflictThreshold(t, lock.kinds);
+}
+
+/** 真调用入口前的断言(G8,§19.2):只接受通过 `verifyFreeze` 的冻结物;`draft` / 版本 1 / 有 `null` 门槛 / 低于种类下限一律拒。 */
+export function assertRealEvalUsable(frozen: Frozen): void {
+  if (!isFrozen(frozen)) bad('not_frozen');
+  assertRealUsableLock(frozen.lock);
 }
 
 function parseThresholds(t: unknown): Thresholds {
@@ -161,23 +254,33 @@ function parseLock(bytes: Uint8Array): FreezeLock {
   if (!isObj(j)) return bad('lock_shape');
   // 锁必须是规范 JSON + 结尾换行(§18.1):非规范排版 / 缺结尾换行一律拒
   if (canonicalJson(j) + '\n' !== text) return bad('lock_not_canonical');
-  exactKeys(
-    j,
-    [
-      'kw_eval_lock',
-      'questions_sha256',
-      'answers_sha256',
-      'sample_size',
-      'kinds',
-      'corpus',
-      'control_script_sha256',
-      'scoring_sha256',
-      'thresholds',
-      'arms',
-    ],
-    'lock',
-  );
-  if (j['kw_eval_lock'] !== 1) bad('lock_version');
+  const V1_KEYS = [
+    'kw_eval_lock',
+    'questions_sha256',
+    'answers_sha256',
+    'sample_size',
+    'kinds',
+    'corpus',
+    'control_script_sha256',
+    'scoring_sha256',
+    'thresholds',
+    'arms',
+  ] as const;
+  const isV2 = j['kw_eval_lock'] === 2;
+  if (isV2) {
+    // 版本 1 的正文改标 2(缺 v2 键)按版本错误拒,不当作「键集不符」的另一类问题(KW4 既有口径,§19.14)
+    const ks = Object.keys(j).sort().join();
+    if (ks === [...V1_KEYS].sort().join()) bad('lock_version');
+    exactKeys(j, [...V1_KEYS, 'provenance', 'corpus_lock_sha256'], 'lock');
+    if (j['provenance'] !== 'draft' && j['provenance'] !== 'owner_confirmed_real')
+      bad('provenance');
+    if (typeof j['corpus_lock_sha256'] !== 'string' || !HEX64.test(j['corpus_lock_sha256']))
+      bad('hex:corpus_lock_sha256');
+  } else {
+    // 未知版本号(含 3)先按版本错误拒:此时键集本就不会等于 v1 键集,先比键会误报 keys:lock
+    if ('kw_eval_lock' in j && j['kw_eval_lock'] !== 1) bad('lock_version');
+    exactKeys(j, V1_KEYS, 'lock');
+  }
   for (const k of ['questions_sha256', 'answers_sha256', 'control_script_sha256', 'scoring_sha256'])
     if (typeof j[k] !== 'string' || !HEX64.test(j[k])) bad(`hex:${k}`);
   if (!posInt(j['sample_size'])) bad('sample_size');
@@ -212,7 +315,10 @@ function parseLock(bytes: Uint8Array): FreezeLock {
   if (!isObj(b)) return bad('budget_shape');
   exactKeys(b, ['max_read_chars', 'max_tool_calls'], 'budget');
   if (!posInt(b['max_read_chars']) || !posInt(b['max_tool_calls'])) return bad('budget_values');
-  return { ...(j as unknown as FreezeLock), thresholds };
+  const out = { ...(j as unknown as FreezeLock), thresholds };
+  // 版本 2 才有的规则(§19.12 ④):版本 1 的既有锁照旧可验,不被追溯
+  if (out.kw_eval_lock === 2) assertConflictThreshold(thresholds, out.kinds);
+  return out;
 }
 
 export type FreezeInputs = {
@@ -223,6 +329,11 @@ export type FreezeInputs = {
   controlScriptBytes: Uint8Array;
   /** 带外固定的锁摘要(可选);给了就必须是 64 位小写 hex 且与锁一致。 */
   pinLockSha256?: string;
+  /**
+   * 已验证的语料锁摘要(`REALCORPUS.lock.json` 原始字节的 SHA-256)。版本 2 的锁**必须**带且必须相等
+   * (缺 / 不等 -> `corpus_lock_mismatch`;题集因此绑定到语料);版本 1 的锁忽略它。
+   */
+  corpusLockSha256?: string;
 };
 
 /**
@@ -240,6 +351,9 @@ export function verifyFreeze(i: FreezeInputs): Frozen {
   )
     bad('lock_pin');
   const lock = parseLock(i.lockBytes);
+  // MUTATION-ANCHOR: M-EVAL-CORPUS-LOCK-BOUND
+  if (lock.kw_eval_lock === 2 && lock.corpus_lock_sha256 !== i.corpusLockSha256)
+    bad('corpus_lock_mismatch');
   // MUTATION-ANCHOR: M-FREEZE-QUESTIONS-DIGEST
   if (sha256Hex(i.questionsBytes) !== lock.questions_sha256) bad('questions_digest');
   const questions = parseQuestions(i.questionsBytes, `${lock.questions_sha256}  questions.json\n`);
@@ -264,10 +378,11 @@ export function verifyFreeze(i: FreezeInputs): Frozen {
   if (sha256Hex(i.controlScriptBytes) !== lock.control_script_sha256) bad('control_script_digest');
   // MUTATION-ANCHOR: M-FREEZE-SCORING-DIGEST
   if (lock.scoring_sha256 !== SCORING_SHA256) bad('scoring_digest');
+  // 深冻结:验证 / 扫描之后不得再改门槛、种类计数或题目文本(品牌只认 WeakSet,字段必须不可变)
   const frozen = Object.freeze({
-    lock: Object.freeze(lock),
+    lock: deepFreeze(lock),
     lock_sha256,
-    questions: Object.freeze(questions),
+    questions: deepFreeze(questions),
   }) as unknown as Frozen;
   issued.add(frozen);
   return frozen;
