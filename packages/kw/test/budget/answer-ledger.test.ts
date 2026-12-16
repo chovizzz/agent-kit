@@ -6,7 +6,7 @@ import {
   proveSameModel,
   replayAnswerText,
 } from '../../src/budget/answer-ledger.js';
-import type { AnswerState } from '../../src/budget/answer-ledger.js';
+import type { AnswerLedgerTx, AnswerState } from '../../src/budget/answer-ledger.js';
 import { prepareAnswerLedgerDir } from '../../src/budget/answer-ledger-path.js';
 import { identSha256 } from '../../src/budget/answer-row.js';
 import { replayText } from '../../src/budget/ledger-core.js';
@@ -437,6 +437,35 @@ describe('文件账本防线(§3.1「答题账本文件」行)', () => {
     expect(
       replayAnswerText(text, QUOTA).state.rows.map((x) => ('layer' in x ? x.layer : x.t)),
     ).toEqual(['a_open', 'call', 'run', 'daily']);
+  });
+
+  it('事务结束即关闭(M-S53B3-TX-CLOSED):放锁期间 / 放锁之后用逸出的事务追加 -> 拒,零写入;漏等的追加在放锁前落完', async () => {
+    const env = makeAnswerEnv();
+    const row = { t: 'a_deny', run_id: 'run-1', arm: 'wiki', layer: 'call' } as const;
+    let leaked: AnswerLedgerTx | undefined;
+    let during: unknown;
+    env.rec.setHook(async (h) => {
+      if (h.phase === 'before' && h.op === 'unlink' && h.path === `${ANSWER_DIR}/${QUOTA}.lock`)
+        during = leaked === undefined ? 'no tx' : await settled(leaked.append(row));
+    });
+    let unawaited: Promise<void> | undefined;
+    const r = await settled(
+      env.answer.withLock(async (tx) => {
+        leaked = tx;
+        unawaited = tx.append(row);
+      }),
+    );
+    expect(r).toMatchObject({ ok: true });
+    expect(await settled(unawaited as Promise<void>)).toMatchObject({ ok: true });
+    const closed = { ok: false, code: 'E_INTERNAL', detail: { reason: 'answer_tx_closed' } };
+    expect(during).toMatchObject(closed);
+    expect(await settled((leaked as unknown as AnswerLedgerTx).append(row))).toMatchObject(closed);
+    const kinds = replayAnswerText(env.mem.readText(ANSWER_FILE), QUOTA).state.rows.map((x) => x.t);
+    expect(kinds).toEqual(['a_open', 'a_deny']);
+    const tags = env.rec.events.map((e) => `${e.op}:${e.path}`);
+    expect(tags.lastIndexOf(`write:${ANSWER_FILE}`)).toBeLessThan(
+      tags.lastIndexOf(`unlink:${ANSWER_DIR}/${QUOTA}.lock`),
+    );
   });
 
   it('nlink 未知(底层不报)-> 同样拒', async () => {
@@ -951,8 +980,8 @@ describe('持久化顺序、故障注入与读取上限(评审加固)', () => {
     // 已知超限时连文件体都不读(不是读完再报)
     expect(env.rec.touching(ANSWER_FILE).filter((e) => e.op === 'read')).toEqual([]);
     // 上限取装配给的 maxBytes,不是缺省值
-    const small = makeAnswerEnv({ maxBytes: 100 });
-    small.mem.overwrite(ANSWER_FILE, 'x'.repeat(101));
+    env.mem.overwrite(ANSWER_FILE, 'x'.repeat(101));
+    const small = makeAnswerEnv({ mem: env.mem, clock: env.clock, pid: 300, maxBytes: 100 });
     small.rec.clear();
     expect(await settled(small.gate.reserve(REQ('c1')))).toMatchObject({
       ok: false,

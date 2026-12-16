@@ -263,7 +263,7 @@ describe('锁序(主 -> 答)与「从不写主账本」(M-S53B3-LOCK-ORDER)', ()
           input_upper: 90,
           output_cap: 10,
         });
-        await bContended; // A 仍持锁时 B 已真的来抢主锁(不是碰巧晚到)
+        await Promise.race([bContended, bRun.catch(() => undefined)]); // B 提前结束也不挂死;A 仍持锁时 B 已真的来抢主锁(不是碰巧晚到)
       }
     });
     must(await a.gate.reserve(REQ('c1', 100)));

@@ -188,7 +188,10 @@ export function answerRunCharged(st: AnswerState, runId: string): number {
 
 export interface AnswerLedgerTx {
   replay(): AnswerState;
-  /** 追加一行(含 fsync);空账本的第一次追加会先写 `a_open`;持有者复核在内部做。同一事务内的并发追加按调用顺序逐条执行。 */
+  /**
+   * 追加一行(含 fsync);空账本的第一次追加会先写 `a_open`;持有者复核在内部做。同一事务内的并发追加按调用顺序逐条执行。
+   * 必须在 `withLock` 的回调返回前等到结果;回调结束后事务即关闭,再调用一律拒(零写入)。
+   */
   append(entry: Exclude<AnswerEntry, { t: 'a_open' }>): Promise<void>;
 }
 export interface AnswerLedgerPort {
@@ -369,6 +372,7 @@ export function createFileAnswerLedger(d: FileAnswerLedgerDeps): AnswerLedgerPor
         throw e;
       });
       let queue: Promise<void> = Promise.resolve();
+      let closed = false;
       try {
         let r = replayAnswerBytes(await readBytes(), d.quotaId);
         if (r.tornBytes.length > 0) {
@@ -447,19 +451,22 @@ export function createFileAnswerLedger(d: FileAnswerLedgerDeps): AnswerLedgerPor
         // MUTATION-ANCHOR: M-S53B3-TX-SERIAL(去掉串行 -> 并发追加都返回成功,下次重放才因链断被拒)
         const tx: AnswerLedgerTx = {
           replay: () => state,
-          append(entry): Promise<void> {
+          async append(entry): Promise<void> {
+            // MUTATION-ANCHOR: M-S53B3-TX-CLOSED(不关入口 -> 逸出的事务对象在放锁期间通过持有者复核,放锁之后才写入)
+            if (closed) throw new KwError('E_INTERNAL', { reason: 'answer_tx_closed' });
             const p = queue.then(async () => {
               if (!state.opened)
                 await put({ t: 'a_open', ver: ANSWER_LEDGER_VERSION, quota_id: d.quotaId });
               await put(entry);
             });
-            queue = p.catch(() => undefined);
-            return p;
+            queue = p.catch(() => undefined); // 只用于排队;失败仍由下面的 await 交给调用方(漏等则成为未处理拒绝,不静默)
+            await p;
           },
         };
         return await fn(tx);
       } finally {
-        await queue; // 回调漏等的追加也要在放锁之前结束
+        closed = true; // 先关入口,再等已接收的追加:放锁之后不得再有写入
+        await queue;
         await lock.release();
       }
     },
