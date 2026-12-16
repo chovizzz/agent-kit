@@ -362,22 +362,29 @@ describe('最终出站正文扫描:路径口径(三个长路径白名单文件)'
       layer: 'outbound_scan',
     });
   });
-  it('路径扫描器抛错 -> 当命中(fail-closed)', async () => {
+  it('路径扫描器抛错 -> 当命中(fail-closed);用合法头与干净正文,对照:换成不抛错的路径扫描器即放行', async () => {
     const boom: Scanner = {
       scan: () => {
         throw new Error('down');
       },
     };
-    const e = makeModelEnv({
-      script: scriptOf({ ok: { text: OK_TEXT } }),
-      budget: BUDGET,
-      outbound: createScanner(SCAN),
-      outboundPath: boom,
-    });
-    expect(await e.call('x', { paths: ['a/b.md'] })).toEqual({
+    const file = 'repo-docs/a/b.md';
+    const user = extractUser(chunkOf(file));
+    const mk = (path: Scanner) =>
+      makeModelEnv({
+        script: scriptOf({ ok: { text: OK_TEXT } }),
+        budget: BUDGET,
+        outbound: createScanner(SCAN),
+        outboundPath: path,
+        outboundNoEntropy: NEVER,
+      });
+    expect((await mk(NEVER).call(user, { paths: [file] })).kind).toBe('ok');
+    const e = mk(boom);
+    expect(await e.call(user, { paths: [file] })).toEqual({
       kind: 'denied',
       layer: 'outbound_scan',
     });
+    expect(e.adapter.calls).toBe(0);
   });
 });
 
