@@ -155,7 +155,8 @@ export function createSealedFs(base: FsPort, tree: SealedTree): FsPort {
     async realpath(p) {
       if (await outside(p)) return base.realpath(p);
       const rel = relOf(p);
-      lookup(p); // 缺失 / 不规范 -> FsNotFoundError
+      if (rel === null || rel === 'bad') throw new FsNotFoundError(p);
+      lookup(p); // 缺失 -> FsNotFoundError
       return '/' + [...rootParts, ...(rel === '' ? [] : rel.split('/'))].join('/');
     },
     async opendir(p): Promise<DirHandle> {

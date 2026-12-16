@@ -55,6 +55,7 @@ import type { Chunk, SupportJudge } from '../ports/types.js';
 import type { Curator } from '../render/types.js';
 import { CLI_ACCOUNT, CLI_ENDPOINT } from '../util/cli-dest.js';
 import { isLoopbackHost, normalizeEndpoint, splitEndpoint } from '../util/endpoint.js';
+import { sha256Hex } from '../util/hash.js';
 import type { PipelineDeps } from '../pipeline/pipeline.js';
 import { createScanner } from '../scan/scanner.js';
 import { createSourceReader } from '../source/reader.js';
@@ -468,6 +469,7 @@ export function approveForRealBuild(
     cfg.model.models?.verify !== pass.judge.model ||
     httpWireVersion(cfg.model.adapter, cfg.model.protocol) !== pass.judge.wire_version ||
     cfg.model.account !== pass.account ||
+    sha256Hex(splitEndpoint(pass.endpoint)?.origin ?? '') !== pass.judge.endpoint_origin_sha256 ||
     cfg.model.protocol !== pass.protocol ||
     JSON.stringify(sortedEntries(cfg.model.models)) !== JSON.stringify(sortedEntries(pass.models))
   )
@@ -480,9 +482,12 @@ export function approveForRealBuild(
     pinnedEndpoint: pass.endpoint,
     models: pass.models,
     protocol: pass.protocol,
-    approvals: pass.approvals.filter((a) =>
-      (pass.purposes as readonly string[]).includes(a.purpose),
-    ),
+    // 审批的类别收窄到锁的类别:逐请求的 check / authorize 对任何其它类别(含可变的 cfg.sources 里被改过的类别)一律拒
+    // MUTATION-ANCHOR: M-S53-REAL-CATEGORY-PINNED(去掉类别收窄 -> 同用途、同目的地的其它类别审批仍能签发授权)
+    approvals: pass.approvals
+      .filter((a) => (pass.purposes as readonly string[]).includes(a.purpose))
+      .filter((a) => a.categories.includes(pass.corpus.lock.category))
+      .map((a) => ({ ...a, categories: [pass.corpus.lock.category] })),
   });
 }
 
