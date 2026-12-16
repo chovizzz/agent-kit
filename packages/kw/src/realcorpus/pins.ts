@@ -37,3 +37,14 @@ export function readRealPins(env: Readonly<Record<string, string | undefined>>):
   }
   return out;
 }
+
+/**
+ * 估算入口(S5.3b-1,§19.16)专用:**只读语料锁的带外摘要**一个变量(`KW_REAL_PIN_LOCK`),不读另三个(授权 / 验收 / 预算),
+ * 也不枚举环境(不做 `readRealPins` 的未知名拼写检查:拼错的锁变量名等于缺失,同样拒)。对环境对象只发生一次属性读取。
+ */
+export function readLockPinOnly(env: Readonly<Record<string, string | undefined>>): string {
+  // MUTATION-ANCHOR: M-S53B-EST-LOCKPIN-ONLY(改回 readRealPins -> 另三个 pin 与整个环境键集被读取 / 枚举)
+  const v = env[REAL_PIN_ENV.lock];
+  if (typeof v !== 'string' || !HEX64.test(v)) throw pinsError('bad_lock');
+  return v;
+}

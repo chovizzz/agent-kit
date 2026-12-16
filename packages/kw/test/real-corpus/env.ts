@@ -121,10 +121,11 @@ const safeEntries = (): Array<{ path: string; content: string }> =>
 
 export async function scenario(
   entries: Array<{ path: string; content: string }> = safeEntries(),
+  category: string = CATEGORY,
 ): Promise<Scenario> {
   const env = exportEnv([], entries);
   const mem = env.mem;
-  const r = await env.run();
+  const r = await env.run({ category });
   const lock = JSON.parse(mem.readText(`${OUT}/REALCORPUS.lock.json`)) as RealCorpusLock;
   mem.mkdirp(CTL, 0o700);
   mem.writeFile(CONFIG_PATH, 'version: 2\n');
@@ -144,7 +145,7 @@ export async function scenario(
     sources: [
       {
         id: 'repo-docs',
-        category: CATEGORY,
+        category,
         root: `${OUT}/corpus`,
         rootIdentity: 'x:1',
         include: ['**/*.md'],
@@ -157,7 +158,7 @@ export async function scenario(
       },
     ],
     egress: {
-      allow_categories: [CATEGORY],
+      allow_categories: [category],
       statement_types: ['status'],
       // 深拷贝:G7 用例会改 entropy.enabled,浅拷贝会污染模块级 DEFAULT_SCAN,使后续用例都落到 scan_config
       scan: { ...structuredClone(DEFAULT_SCAN), on_hit: 'block' },
@@ -167,7 +168,7 @@ export async function scenario(
         adapter: 'gateway',
         endpoint: ENDPOINT,
         account: 'acct',
-        categories: [CATEGORY],
+        categories: [category],
         expires_at: '2027-06-01T00:00:00Z',
         approved_by: 'owner-label',
         approved_on: '2026-12-15',

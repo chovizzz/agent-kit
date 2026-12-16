@@ -48,6 +48,16 @@ export type EstimateDeps = {
   /** 必须是 dryRun 的 SourceReader(不写 D/ 下任何文件)。 */
   source: SourceReader;
   adapter: Pick<ModelAdapter, 'inputUpperBound'>;
+  /**
+   * 是否把 `curate` 计入(缺省 true,既有行为不变)。`corpus: real` 的构建不发 `curate` 请求(§19.12 ①),
+   * 估算键恒为 0:real 估算入口传 `false`。
+   */
+  curate?: boolean;
+  /**
+   * 「今日已计」的读取函数(缺省 = 宽松的 `todayChargedReadOnly`,既有行为不变)。real 估算入口注入严格版本:
+   * 只有可信父链下叶子不存在才算 0,其余(链接 / 非常规文件 / 半行 / 损坏 / 父链变化)一律上抛(§19.16)。
+   */
+  charged?: () => Promise<number>;
 };
 
 /** 只读账本得到「今日已计」;不取锁、不创建文件(estimate 不写 D/ 下任何东西)。 */
@@ -98,12 +108,16 @@ export async function estimateBuild(d: EstimateDeps): Promise<Estimate & { chunk
       for (let i = 0; i < CANDIDATES_PER_CHUNK_MAX; i++) plan.push({ purpose: 'verify', ...one });
     }
   }
-  const summaries = Array.from({ length: chunks * CANDIDATES_PER_CHUNK_MAX }, worstSummary);
-  plan.push({
-    purpose: 'curate',
-    ...reservationOf(d.adapter, { system: CURATE_SYSTEM, user: curateUser(summaries) }, out),
-  });
-  const est = estimatePlan(plan, d.cfg.model.budget, await todayChargedReadOnly(d));
+  // MUTATION-ANCHOR: M-S53B-EST-NO-CURATE(real 估算计入 curate -> 估算含一次不会发出的整理调用,与 §19.12 ① 不符)
+  if (d.curate !== false) {
+    const summaries = Array.from({ length: chunks * CANDIDATES_PER_CHUNK_MAX }, worstSummary);
+    plan.push({
+      purpose: 'curate',
+      ...reservationOf(d.adapter, { system: CURATE_SYSTEM, user: curateUser(summaries) }, out),
+    });
+  }
+  const today = d.charged !== undefined ? await d.charged() : await todayChargedReadOnly(d);
+  const est = estimatePlan(plan, d.cfg.model.budget, today);
   if (!Number.isFinite(est.total)) throw new KwError('E_INTERNAL', { reason: 'estimate' });
   return { ...est, chunks };
 }

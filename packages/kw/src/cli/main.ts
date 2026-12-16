@@ -1,4 +1,5 @@
 import { EXPERIMENTAL_NOTE } from '../adapters/claude-cli.js';
+import { readOnlyFsOf } from '../fs/read-only.js';
 import { mkdirs } from '../fs/util.js';
 import { runInit } from '../init/init.js';
 import { estimateBuild } from '../pipeline/estimate.js';
@@ -24,6 +25,7 @@ import {
   sealedFsOf,
   sealedSourceReaderOf,
 } from './real-build.js';
+import { runRealEstimate } from './real-estimate.js';
 import { assembleRealBuild } from './real-gate.js';
 import type { CliHost } from './host.js';
 import { cmdCorpusExport } from './corpus-export.js';
@@ -178,8 +180,25 @@ export async function runCli(argv: readonly string[], host: CliHost): Promise<nu
       case 'build': {
         const { cfg, configPath } = await readConfig(host, p.config);
         if (cfg.project.corpus !== 'real') return await cmdBuild(host, cfg, c, p.json);
-        // 真语料:`--estimate`(S5.2b)尚未接线,恒拒;真 build 必经闸(§19.15),通过物只在闸的回调里存在
-        if (c.estimate) throw new KwError('E_REAL_CORPUS_GATE', { reason: 'cli_not_wired' });
+        // 真语料 `--estimate`(S5.3b-1,§19.16):窄入口(只读 fs、只读语料锁一个 pin、不读 key / 端点、无工厂、零写入);
+        // `--rebuild` 在它之前拒(估算不复用历史快照)。真 build 必经闸(§19.15),通过物只在闸的回调里存在
+        if (c.estimate) {
+          if (c.rebuild !== undefined)
+            throw new KwError('E_REAL_CORPUS_GATE', { reason: 'rebuild' });
+          const r = await runRealEstimate(
+            {
+              env: host.env,
+              fs: readOnlyFsOf(host.fs),
+              clock: host.clock,
+              uid: host.uid,
+              toolRepoRoot: host.toolRepoRoot,
+            },
+            cfg,
+            configPath,
+          );
+          emit(host, p.json, r.fields);
+          return r.exit;
+        }
         // `--rebuild` 复用历史 staged 快照,不经封存读取器,字节不受本次闸批准 -> 真路径恒拒(§19.15 第 7 条)
         // MUTATION-ANCHOR: M-S53-REAL-NO-REBUILD(放行 --rebuild -> 历史快照的字节绕过本次闸的锁绑定)
         if (c.rebuild !== undefined) throw new KwError('E_REAL_CORPUS_GATE', { reason: 'rebuild' });

@@ -18,10 +18,14 @@ import type {
 import type { SecretSource as SecFn, WireCodec } from '../ports/wire.js';
 import { checkDispatch } from './dispatch.js';
 import type { BypassReport } from './dispatch.js';
+import { WIRE_OVERHEAD_BYTES } from './wire-bound.js';
 import { UNKNOWN, protocolError } from './wire-common.js';
 
-/** 请求体里除 system / user 文本之外的固定开销(键名、角色标记、数字、模型名之外的部分)的上界。 */
-export const WIRE_OVERHEAD_BYTES = 1024;
+/**
+ * 请求体里除 system / user 文本之外的固定开销的上界。常量只此一份(`wire-bound.ts`:`kw build --estimate` 对 real 语料的
+ * 纯函数上界与本适配器共用它);此处转口保持既有导出。
+ */
+export { WIRE_OVERHEAD_BYTES };
 const MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
 const RESPONSE_SLACK_BYTES = 64 * 1024;
 
