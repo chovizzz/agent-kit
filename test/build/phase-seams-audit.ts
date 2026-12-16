@@ -240,27 +240,64 @@ function hasRestBinding(name: ts.BindingName): boolean {
   );
 }
 
+/** 导出名里的通配记号:该模块经 `export *` / 命名空间 / 剩余解构带出了无法逐名列出的其余导出 */
+const ANY = '*';
+
+const isExportedStatement = (n: ts.VariableDeclaration): boolean => {
+  const stmt = n.parent.parent;
+  return (
+    ts.isVariableStatement(stmt) &&
+    stmt.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword) === true
+  );
+};
+
+/** 解构元素的取值键(静态可知时);计算键且非字面量 = `undefined` */
+function bindingKey(e: ts.BindingElement): string | undefined {
+  if (e.propertyName === undefined) return ts.isIdentifier(e.name) ? e.name.text : undefined;
+  if (ts.isComputedPropertyName(e.propertyName)) {
+    const x = e.propertyName.expression;
+    return ts.isStringLiteral(x) || ts.isNoSubstitutionTemplateLiteral(x) ? x.text : undefined;
+  }
+  return propName(e.propertyName);
+}
+
 /**
- * 携带入口函数的模块(按模块名,与入口模块的既有识别口径一致):
- *   - `carrying` = 定义了入口函数的模块 ∪ 沿 re-export 链得到的传递闭包:
- *     含指向携带模块的 `export ... from`(星号 / 命名 / 命名空间)、`import` 自携带模块后再 `export`(含改名与 `export default`)、
- *     以及 `export const { … } = <携带模块的命名空间 / 动态导入>`;
- *   - `derived` = carrying 里「自己没定义入口函数、只是转手」的那部分(入口经它冒出来,原始模块在链的更上游)。
+ * 携带入口函数的模块与「每个模块实际带出哪些入口名」(按模块名,与入口模块的既有识别口径一致):
+ *   - `carried`:模块名 → 带出的入口导出名集合(含 {@link ANY});值导出才传播,`export type` / `import type` 与类型限定的说明符不传;
+ *   - 起点是定义了入口函数的模块(带出自己的入口名),再沿 re-export 链取不动点:`export * from` / `export { a as b } from` /
+ *     先 import 再 export(含改名与 `export default`)/ `export const { … } = <携带模块的命名空间 / 动态导入>`,
+ *     只在被转手的绑定本身是带出的入口名(或来源带 {@link ANY})时才把名字加进去,转手无关导出不算;
+ *   - `derived` = 自己没定义入口函数、只是转手的携带模块(原始模块在链的更上游)。
  */
 function carryingModules(
   sources: Sources,
   entries: readonly string[],
-): { carrying: Set<string>; derived: Set<string> } {
-  const defining = new Set<string>();
+): { carried: Map<string, Set<string>>; derived: Set<string> } {
   interface Facts {
     base: string;
-    exportFrom: string[];
-    imported: Map<string, string>;
-    exportedLocals: Set<string>;
-    exportedDestructure: { ident?: string; spec?: string }[];
+    star: string[];
+    named: { from: string; orig: string; exp: string }[];
+    imported: Map<string, { from: string; orig: string }>;
+    locals: { local: string; exp: string }[];
+    destructure: {
+      src?: string;
+      ident?: string;
+      keys: (string | undefined)[];
+      rest: boolean;
+      names: string[];
+    }[];
     dynNs: Map<string, string>;
   }
-  const facts: Facts[] = [];
+  const defining = new Set<string>();
+  const carried = new Map<string, Set<string>>();
+  const setOf = (m: string): Set<string> => {
+    let c = carried.get(m);
+    if (c === undefined) {
+      c = new Set();
+      carried.set(m, c);
+    }
+    return c;
+  };
   const dynSpec = (e: ts.Expression): string | undefined => {
     let x = unparen(e);
     if (ts.isAwaitExpression(x)) x = unparen(x.expression);
@@ -272,93 +309,163 @@ function carryingModules(
       ? moduleBase(a.text)
       : undefined;
   };
+  const facts: Facts[] = [];
   for (const [rel, text] of sources) {
     const sf = parse(rel, text);
     const f: Facts = {
       base: moduleBase(rel),
-      exportFrom: [],
+      star: [],
+      named: [],
       imported: new Map(),
-      exportedLocals: new Set(),
-      exportedDestructure: [],
+      locals: [],
+      destructure: [],
       dynNs: new Map(),
     };
     visitAll(sf, (n) => {
       if (ts.isFunctionDeclaration(n) && n.name !== undefined && entries.includes(n.name.text)) {
         defining.add(f.base);
-      } else if (ts.isExportDeclaration(n)) {
+        setOf(f.base).add(n.name.text);
+      } else if (ts.isExportDeclaration(n) && !n.isTypeOnly) {
+        const c = n.exportClause;
         if (n.moduleSpecifier !== undefined && ts.isStringLiteral(n.moduleSpecifier)) {
-          f.exportFrom.push(moduleBase(n.moduleSpecifier.text));
-        } else if (n.exportClause !== undefined && ts.isNamedExports(n.exportClause)) {
-          for (const e of n.exportClause.elements) {
-            f.exportedLocals.add((e.propertyName ?? e.name).text);
+          const from = moduleBase(n.moduleSpecifier.text);
+          if (c === undefined) f.star.push(from);
+          else if (ts.isNamespaceExport(c)) f.named.push({ from, orig: ANY, exp: c.name.text });
+          else {
+            for (const e of c.elements) {
+              if (!e.isTypeOnly) {
+                f.named.push({ from, orig: (e.propertyName ?? e.name).text, exp: e.name.text });
+              }
+            }
+          }
+        } else if (c !== undefined && ts.isNamedExports(c)) {
+          for (const e of c.elements) {
+            if (!e.isTypeOnly) {
+              f.locals.push({ local: (e.propertyName ?? e.name).text, exp: e.name.text });
+            }
           }
         }
       } else if (ts.isExportAssignment(n) && ts.isIdentifier(unparen(n.expression))) {
-        f.exportedLocals.add((unparen(n.expression) as ts.Identifier).text);
-      } else if (ts.isImportDeclaration(n) && ts.isStringLiteral(n.moduleSpecifier)) {
+        f.locals.push({ local: (unparen(n.expression) as ts.Identifier).text, exp: 'default' });
+      } else if (
+        ts.isImportDeclaration(n) &&
+        ts.isStringLiteral(n.moduleSpecifier) &&
+        n.importClause !== undefined &&
+        !n.importClause.isTypeOnly
+      ) {
         const from = moduleBase(n.moduleSpecifier.text);
         const c = n.importClause;
-        if (c?.name !== undefined) f.imported.set(c.name.text, from);
-        if (c?.namedBindings !== undefined) {
+        if (c.name !== undefined) f.imported.set(c.name.text, { from, orig: 'default' });
+        if (c.namedBindings !== undefined) {
           if (ts.isNamespaceImport(c.namedBindings)) {
-            f.imported.set(c.namedBindings.name.text, from);
+            f.imported.set(c.namedBindings.name.text, { from, orig: ANY });
           } else {
-            for (const e of c.namedBindings.elements) f.imported.set(e.name.text, from);
+            for (const e of c.namedBindings.elements) {
+              if (!e.isTypeOnly) {
+                f.imported.set(e.name.text, { from, orig: (e.propertyName ?? e.name).text });
+              }
+            }
           }
         }
       } else if (ts.isVariableDeclaration(n) && n.initializer !== undefined) {
         const d = dynSpec(n.initializer);
         if (d !== undefined && ts.isIdentifier(n.name)) f.dynNs.set(n.name.text, d);
-        const stmt = n.parent.parent;
-        const exported =
-          ts.isVariableStatement(stmt) &&
-          stmt.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword) === true;
-        if (exported && ts.isObjectBindingPattern(n.name)) {
+        if (isExportedStatement(n) && ts.isObjectBindingPattern(n.name)) {
           const init = unparen(n.initializer);
-          f.exportedDestructure.push(
-            d !== undefined ? { spec: d } : ts.isIdentifier(init) ? { ident: init.text } : {},
-          );
+          f.destructure.push({
+            src: d,
+            ident: ts.isIdentifier(init) ? init.text : undefined,
+            keys: n.name.elements.filter((e) => e.dotDotDotToken === undefined).map(bindingKey),
+            rest: hasRestBinding(n.name),
+            names: n.name.elements.map((e) => (ts.isIdentifier(e.name) ? e.name.text : '')),
+          });
         }
       }
     });
     facts.push(f);
   }
-  const carrying = new Set(defining);
+  /** `exp` 并入 `into` 的带出集;返回是否有新增 */
+  const add = (into: Set<string>, name: string): boolean => {
+    if (into.has(name)) return false;
+    into.add(name);
+    return true;
+  };
+  const has = (m: string, name: string): boolean =>
+    carried.get(m)?.has(name) === true || carried.get(m)?.has(ANY) === true;
   for (let changed = true; changed; ) {
     changed = false;
     for (const f of facts) {
-      if (carrying.has(f.base)) continue;
-      const viaImport = [...f.exportedLocals].some((l) => {
-        const from = f.imported.get(l);
-        return from !== undefined && carrying.has(from);
-      });
-      const viaDestructure = f.exportedDestructure.some((d) => {
+      const mine = setOf(f.base);
+      for (const from of f.star) {
+        for (const nm of carried.get(from) ?? []) changed = add(mine, nm) || changed;
+      }
+      for (const { from, orig, exp } of f.named) {
+        if (orig === ANY ? (carried.get(from)?.size ?? 0) > 0 : has(from, orig)) {
+          changed = add(mine, exp) || changed;
+        }
+      }
+      for (const { local, exp } of f.locals) {
+        const imp = f.imported.get(local);
+        if (imp === undefined) continue;
+        if (imp.orig === ANY ? (carried.get(imp.from)?.size ?? 0) > 0 : has(imp.from, imp.orig)) {
+          changed = add(mine, imp.orig === ANY ? ANY : exp) || changed;
+        }
+      }
+      for (const d of f.destructure) {
         const viaIdent =
-          d.ident === undefined ? undefined : (f.dynNs.get(d.ident) ?? f.imported.get(d.ident));
-        const from = d.spec ?? viaIdent;
-        return from !== undefined && carrying.has(from);
-      });
-      if (f.exportFrom.some((m) => carrying.has(m)) || viaImport || viaDestructure) {
-        carrying.add(f.base);
-        changed = true;
+          d.ident === undefined
+            ? undefined
+            : (f.dynNs.get(d.ident) ?? f.imported.get(d.ident)?.from);
+        const from = d.src ?? viaIdent;
+        if (from === undefined) continue;
+        d.keys.forEach((k, i) => {
+          if (k === undefined || has(from, k)) changed = add(mine, d.names[i] || ANY) || changed;
+        });
+        if (d.rest && (carried.get(from)?.size ?? 0) > 0) changed = add(mine, ANY) || changed;
       }
     }
   }
-  const derived = new Set([...carrying].filter((m) => !defining.has(m)));
-  return { carrying, derived };
+  for (const [m, c] of [...carried]) if (c.size === 0) carried.delete(m);
+  const derived = new Set([...carried.keys()].filter((m) => !defining.has(m)));
+  return { carried, derived };
+}
+
+/** 解构模式的显式键里有带出的入口名 / 未知计算键(这类取走入口的解构一旦被导出,入口就从该模块冒出去) */
+function explicitHoldsEntries(name: ts.BindingName, have: ReadonlySet<string>): boolean {
+  if (!ts.isObjectBindingPattern(name)) return false;
+  return name.elements.some((e) => {
+    if (e.dotDotDotToken !== undefined) return false;
+    const k = bindingKey(e);
+    return k === undefined || have.has(k) || have.has(ANY);
+  });
+}
+
+/** 剩余元素是否还持有入口:显式键已排除全部带出的入口时不算(`{ runHint, ...rest }` 的 rest 里没有 runHint) */
+function restHoldsEntries(name: ts.BindingName, have: ReadonlySet<string>): boolean {
+  if (!ts.isObjectBindingPattern(name) || !hasRestBinding(name)) return false;
+  if (have.has(ANY)) return true;
+  const explicit = new Set<string>();
+  for (const e of name.elements) {
+    if (e.dotDotDotToken !== undefined) continue;
+    const k = bindingKey(e);
+    if (k === undefined) return true;
+    explicit.add(k);
+  }
+  return [...have].some((k) => !explicit.has(k));
 }
 
 export function entryUses(sources: Sources, entries: readonly string[]): EntryUses {
   const sites: Site[] = [];
   const escapes: string[] = [];
   // 携带入口函数的模块:定义了入口函数的模块,再沿 re-export 链取传递闭包
-  const { carrying: entryModules, derived: derivedModules } = carryingModules(sources, entries);
+  const { carried, derived: derivedModules } = carryingModules(sources, entries);
+  const entryModules = new Set(carried.keys());
   for (const [rel, text] of sources) {
     const sf = parse(rel, text);
     // 模块命名空间值:`import * as ns` 与 `const x = await import(...)`;对它们的非字面量计算键访问无法静态确定取的是哪个导出 = 保守逃逸
     const namespaces = new Set<string>();
     // 指向「定义了入口函数的模块」的命名空间:它作为值逸出(传参 / 赋值 / 返回 / 再导出)后,后续取用不可追踪 = 逸出即违规
-    const entryNs = new Set<string>();
+    const entryNs = new Map<string, string>();
     const specOf = (e: ts.Expression): string | undefined => {
       let x = unparen(e);
       if (ts.isAwaitExpression(x)) x = unparen(x.expression);
@@ -376,7 +483,7 @@ export function entryUses(sources: Sources, entries: readonly string[]): EntryUs
           ts.isStringLiteral(decl.moduleSpecifier) &&
           entryModules.has(moduleBase(decl.moduleSpecifier.text))
         ) {
-          entryNs.add(n.name.text);
+          entryNs.set(n.name.text, moduleBase(decl.moduleSpecifier.text));
         }
       } else if (
         ts.isVariableDeclaration(n) &&
@@ -386,7 +493,9 @@ export function entryUses(sources: Sources, entries: readonly string[]): EntryUs
       ) {
         namespaces.add(n.name.text);
         const spec = specOf(n.initializer);
-        if (spec !== undefined && entryModules.has(moduleBase(spec))) entryNs.add(n.name.text);
+        if (spec !== undefined && entryModules.has(moduleBase(spec))) {
+          entryNs.set(n.name.text, moduleBase(spec));
+        }
       }
     });
     visitAll(sf, (n) => {
@@ -400,27 +509,73 @@ export function entryUses(sources: Sources, entries: readonly string[]): EntryUs
         escapes.push(`${rel}#export-star:${moduleBase(n.moduleSpecifier.text)}`);
         return;
       }
-      // 经「只转手」的模块(re-export 链的中间一跳)取用:命名导出 / 命名导入同样视为入口冒出来(原始模块在链的更上游)
+      // 经「只转手」的模块(re-export 链的中间一跳)取用:只有取的绑定本身是它带出的入口才算(类型导入 / 无关导出不算)
       if (
-        (ts.isExportDeclaration(n) || ts.isImportDeclaration(n)) &&
+        ts.isExportDeclaration(n) &&
+        !n.isTypeOnly &&
         n.moduleSpecifier !== undefined &&
         ts.isStringLiteral(n.moduleSpecifier) &&
-        derivedModules.has(moduleBase(n.moduleSpecifier.text)) &&
-        (ts.isExportDeclaration(n) ||
-          (n.importClause?.namedBindings !== undefined &&
-            ts.isNamedImports(n.importClause.namedBindings)))
+        n.exportClause !== undefined &&
+        ts.isNamedExports(n.exportClause) &&
+        derivedModules.has(moduleBase(n.moduleSpecifier.text))
       ) {
-        escapes.push(`${rel}#re-export-chain:${moduleBase(n.moduleSpecifier.text)}`);
-        return;
+        const have = carried.get(moduleBase(n.moduleSpecifier.text));
+        if (
+          n.exportClause.elements.some(
+            (e) =>
+              !e.isTypeOnly &&
+              (have?.has((e.propertyName ?? e.name).text) === true || have?.has(ANY) === true),
+          )
+        ) {
+          escapes.push(`${rel}#re-export-chain:${moduleBase(n.moduleSpecifier.text)}`);
+          return;
+        }
       }
-      // 剩余解构:`const { a, ...rest } = <入口命名空间 / 直接动态导入>`,rest 持有其余入口
-      if (ts.isVariableDeclaration(n) && n.initializer !== undefined && hasRestBinding(n.name)) {
+      if (
+        ts.isImportDeclaration(n) &&
+        ts.isStringLiteral(n.moduleSpecifier) &&
+        n.importClause?.isTypeOnly === false &&
+        n.importClause.namedBindings !== undefined &&
+        ts.isNamedImports(n.importClause.namedBindings) &&
+        derivedModules.has(moduleBase(n.moduleSpecifier.text))
+      ) {
+        const have = carried.get(moduleBase(n.moduleSpecifier.text));
+        if (
+          n.importClause.namedBindings.elements.some(
+            (e) =>
+              !e.isTypeOnly &&
+              (have?.has((e.propertyName ?? e.name).text) === true || have?.has(ANY) === true),
+          )
+        ) {
+          escapes.push(`${rel}#re-export-chain:${moduleBase(n.moduleSpecifier.text)}`);
+          return;
+        }
+      }
+      // 解构:取走入口并导出(`export const { runHint } = await import(...)`,第一跳)、或带剩余元素把其余入口带出(`const { a, ...rest } = ns`)
+      if (ts.isVariableDeclaration(n) && n.initializer !== undefined) {
         const init = unparen(n.initializer);
-        const holdsEntries =
-          (ts.isIdentifier(init) && entryNs.has(init.text)) ||
-          (isDynamicImport(init) && entryModules.has(moduleBase(specOf(init) ?? '')));
-        if (holdsEntries) {
+        const dynBase = isDynamicImport(init) ? moduleBase(specOf(init) ?? '') : undefined;
+        const base = ts.isIdentifier(init) ? entryNs.get(init.text) : dynBase;
+        const have = base === undefined ? undefined : carried.get(base);
+        // 说明符不是字面量的动态导入 + 剩余元素:来源不可知,保守拒绝
+        const unknownDyn =
+          isDynamicImport(init) && specOf(init) === undefined && hasRestBinding(n.name);
+        if (unknownDyn || (have !== undefined && restHoldsEntries(n.name, have))) {
           escapes.push(`${rel}#namespace:rest-destructure`);
+          return;
+        }
+        if (have !== undefined && isExportedStatement(n) && explicitHoldsEntries(n.name, have)) {
+          escapes.push(`${rel}#namespace:export-destructure`);
+          return;
+        }
+        // 导出的动态导入命名空间(`export const ns = await import(...)`):第一跳直接逸出
+        if (
+          dynBase !== undefined &&
+          entryModules.has(dynBase) &&
+          ts.isIdentifier(n.name) &&
+          isExportedStatement(n)
+        ) {
+          escapes.push(`${rel}#namespace:exported`);
           return;
         }
       }
@@ -454,7 +609,14 @@ export function entryUses(sources: Sources, entries: readonly string[]): EntryUs
         const p = n.parent;
         const isDecl =
           (ts.isNamespaceImport(p) && p.name === n) ||
-          (ts.isVariableDeclaration(p) && p.name === n);
+          (ts.isVariableDeclaration(p) && p.name === n) ||
+          // `const { a, b } = ns`:无剩余元素、无计算键的具名解构不带走命名空间(取到入口名的情形由解构规则 / 改名规则另报)
+          (ts.isVariableDeclaration(p) &&
+            p.initializer === n &&
+            ts.isObjectBindingPattern(p.name) &&
+            !hasRestBinding(p.name) &&
+            !hasComputedBindingKey(p.name) &&
+            !isExportedStatement(p));
         const accessed =
           (ts.isPropertyAccessExpression(p) && p.expression === n) ||
           (ts.isElementAccessExpression(p) && p.expression === n);
