@@ -20,8 +20,10 @@ import { KIT_VERSION } from '../../../src/contracts/meta.js';
 import { exists, lstat, readBytes, readDir, readText } from '../../../src/io/read-fs.js';
 import { chmod, mkdirp, remove, writeFile } from '../../../src/io/safe-fs.js';
 import { REPO_ROOT, makeTempDir, wideCtx } from '../../helpers/tmp.js';
+import { controlBlock } from '../../signals/w4-helpers.js';
 import { type TickFx, makeTickFx } from '../b5a-fixture.js';
-import { NOW } from '../ro-fixture.js';
+import { claudeLine, jl, put as putSession, uuid } from '../l0-fixture.js';
+import { NOW, mkProject } from '../ro-fixture.js';
 
 /** 改动前基线:origin/main 上 C1b 的父提交 */
 const BASE_SHA = '167c496b5cfe0a27bb53a6cef4a41339ad46931a';
@@ -186,6 +188,7 @@ interface Ran {
 interface Outcome {
   runs: Ran[];
   files: Record<string, string>;
+  bytes: Map<string, Uint8Array>;
 }
 
 const COMMANDS: string[][] = [
@@ -232,7 +235,8 @@ async function runWorld(pkgRoot: string, nowMs: number): Promise<Outcome> {
     );
     runs.push({ args, status: r.status, out: r.stdout ?? '', err: r.stderr ?? '' });
   }
-  return { runs, files: (await walk(fx.dir)).desc };
+  const end = await walk(fx.dir);
+  return { runs, files: end.desc, bytes: end.bytes };
 }
 
 beforeAll(async () => {
@@ -275,12 +279,48 @@ beforeAll(async () => {
   expect(await exists(path.join(curPkg, 'dist', 'cli.js'))).toBe(true);
 
   fx = await makeTickFx('c1b-e7-world-', { confirmed: true });
+  // W0-51:再加一个会触发全部五个 W4 追加键的会话(注入标记块 + 有工具名、有失败文本的失败结果);没有它,基线的三处对齐少一处也看不出来
+  const p3 = await mkProject(fx, 'proj3');
+  const at = (s: number): string => `2026-10-03T00:00:0${s}.000Z`;
+  await putSession(
+    fx,
+    'claude',
+    `p/${uuid(3)}.jsonl`,
+    jl(
+      claudeLine(p3.path, {
+        timestamp: at(0),
+        isMeta: true,
+        message: { role: 'user', content: controlBlock() },
+      }),
+      claudeLine(p3.path, {
+        type: 'assistant',
+        timestamp: at(1),
+        message: {
+          role: 'assistant',
+          content: [{ type: 'tool_use', id: 'u1', name: 'Bash', input: { command: 'x' } }],
+        },
+      }),
+      claudeLine(p3.path, {
+        timestamp: at(2),
+        message: {
+          role: 'user',
+          content: [{ type: 'tool_result', tool_use_id: 'u1', is_error: true, content: 'timeout' }],
+        },
+      }),
+    ),
+  );
   init = await walk(fx.dir);
   baseA = await runWorld(basePkg, T);
   baseB = await runWorld(basePkg, T);
   cur = await runWorld(curPkg, T);
   otherClock = await runWorld(basePkg, T + 3_600_000);
 }, 1_500_000);
+
+const jsonl = (o: Outcome, re: RegExp): Record<string, unknown>[] =>
+  [...o.bytes.entries()]
+    .filter(([rel]) => re.test(rel))
+    .flatMap(([, b]) => Buffer.from(b).toString('utf8').split('\n').filter(Boolean))
+    .map((l) => JSON.parse(l) as Record<string, unknown>);
 
 describe('E7:相位 0 下真 dist 子进程与基线逐字节一致', () => {
   it('前提(防空对空):基线的 worker 真的跑了——退出码 0、无输出、state / log 落盘且与初始不同', () => {
@@ -294,6 +334,21 @@ describe('E7:相位 0 下真 dist 子进程与基线逐字节一致', () => {
     expect(baseA.files[stateKey]).not.toBe(init.desc[stateKey]);
     expect(Number((baseA.files[logKey] as string).split(' ')[2]), '日志非空').toBeGreaterThan(0);
     expect(diffOf(init.desc, baseA.files).length, '世界确实被改动').toBeGreaterThan(0);
+  });
+
+  it('前提(W0-51):两侧的扫描都真的完成(扫描失败时退出码仍是 0),并落了工具失败信号与含标记会话的计数行', () => {
+    for (const o of [baseA, cur]) {
+      const raw = [...o.bytes].find(([rel]) => rel.endsWith('/rsi/state.json'))?.[1];
+      expect(raw).toBeDefined();
+      const state = JSON.parse(Buffer.from(raw as Uint8Array).toString('utf8')) as {
+        attempt: unknown;
+      };
+      expect(state.attempt).toBeNull();
+      expect(jsonl(o, /\/rsi\/log\.jsonl$/).some((l) => l['action'] === 'completed')).toBe(true);
+      const sigs = jsonl(o, /\/signals\/claude\/\d{6}\.jsonl$/);
+      expect(sigs.filter((s) => s['event_kind'] === 'tool_result_failed')).toHaveLength(1);
+      expect(jsonl(o, /\/sessions\/claude\/\d{6}\.jsonl$/)).toHaveLength(3);
+    }
   });
 
   it('对照:基线连跑两次逐字节相同(预加载的固定时钟与确定性随机源让运行可重复;不成立则本测试无从比较)', () => {
