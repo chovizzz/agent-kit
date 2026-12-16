@@ -28,6 +28,8 @@ const BANNED_USE = [
   /\bWebSocket\b/,
   /\brequire\s*\(/,
   /\bimport\s*\(\s*[^'"\s]/,
+  // 带第二参数的动态 import(`import('x', { with: … })`):`importsOf` 只认「字面量后直接闭括号」的形态,会漏记这条边
+  /\bimport\s*\(\s*['"][^'"]*['"]\s*,/,
 ];
 
 const stripComments = (s: string): string =>
@@ -165,6 +167,8 @@ describe('依赖闸检查器本身(负例:违规样本必须被发现;类型专�
       'const f = fetch; export const g = f;',
       'const { env } = process; export const e = env;',
       'export const l = (n: string) => import(n);',
+      "export const w = () => import('node:fs', {});",
+      "export const w2 = () => import('./x.js', { with: { type: 'json' } });",
       "export const r = require('x');",
       'export const t = globalThis;',
     ])

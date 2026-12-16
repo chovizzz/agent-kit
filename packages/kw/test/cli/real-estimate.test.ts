@@ -326,6 +326,16 @@ describe('路径形态矩阵:配置路径(F / LL / PL / R)', () => {
     expect(r.code, r.err).toBe(0);
     expect(r.out).toBe(ra.out);
   });
+  it('R:`./kw.yaml` 形态的相对 --config(按 cwd 拼出带 `/./` 的路径)不被误报成 ledger_path,结果与绝对路径逐字节相同(M-S53B-EST-DOT-SEGMENTS)', async () => {
+    const a = await estimateWorld();
+    const ra = await a.run();
+    const w = await estimateWorld({ cwd: CTL });
+    const r = await w.run(['build', '--estimate', '--config', './kw.yaml', '--json']);
+    expect(r.err).toBe('');
+    expect(r.code, r.err).toBe(0);
+    expect(r.out).toBe(ra.out);
+    expectInert(w);
+  });
 });
 
 describe('路径形态矩阵:data_dir/ledger/usage.jsonl 与每一级父目录', () => {
@@ -533,21 +543,44 @@ describe('路径形态矩阵:data_dir/ledger/usage.jsonl 与每一级父目录',
       expect(r.out).toBe('');
     },
   );
-  it.each([
-    ['配置路径与账本相同', LEDGER_FILE, () => undefined],
-    [
-      '配置路径经父目录别名指向账本',
-      `${DATA_DIR}/ledger-alias/usage.jsonl`,
-      (w: World) => w.mem.symlink(`${DATA_DIR}/ledger`, `${DATA_DIR}/ledger-alias`),
-    ],
-  ])(
-    '%s -> ledger_path;账本文件从未被打开(配置文件本身也是估算不读作账本的受控路径;M-S53B-EST-LEDGER-ROLE-NOLOCKCFG)',
-    async (_n, configPath, extra) => {
+  it.each(
+    (
+      [
+        'config',
+        'owner_grant',
+        'acceptance_record',
+        'budget_confirmation',
+        'judge_quality_report',
+      ] as const
+    ).flatMap(
+      (role) =>
+        [
+          [role, '路径与账本相同', LEDGER_FILE, (_w: World) => undefined],
+          [
+            role,
+            '经父目录别名指向账本',
+            `${DATA_DIR}/ledger-alias/usage.jsonl`,
+            (w: World) => w.mem.symlink(`${DATA_DIR}/ledger`, `${DATA_DIR}/ledger-alias`),
+          ],
+        ] as const,
+    ),
+  )(
+    '受控路径「%s」%s -> ledger_path;账本文件从未被打开(估算永不读取受控记录,含配置文件本身;M-S53B-EST-LEDGER-ROLE-NOLOCKCFG)',
+    async (role, _n, ledgerPath, extra) => {
       const w = await estimateWorld();
       const cfg = await w.loadCfg();
       w.mem.writeFile(LEDGER_FILE, heavy(1000));
       extra(w);
-      // 直接走核心入口:配置路径只用于位置检查与角色碰撞检查(CLI 入口里配置必须是可解析的 YAML,不会同时是账本)
+      // 直接走核心入口:配置路径只用于位置检查与角色碰撞检查(CLI 入口里配置必须是可解析的 YAML,不会同时是账本);
+      // 其余四个角色的路径在校验后的配置对象上改(校验层不禁止角色碰撞)
+      let configPath = CONFIG_PATH;
+      if (role === 'config') configPath = ledgerPath;
+      else
+        (
+          (cfg.egress.real_corpus as unknown as Record<string, { path: string }>)[role] as {
+            path: string;
+          }
+        ).path = ledgerPath;
       const o = await outcomeOf(estimateRealCorpus(directEnv(w), cfg, configPath));
       expect(o).toBe('E_LEDGER_CORRUPT:ledger_path');
       expect(w.fsLog.filter((x) => x.op === 'open' && x.path === LEDGER_FILE)).toEqual([]);
@@ -620,7 +653,7 @@ describe('入口能力:EstimateEnv 精确键集、只读 fs', () => {
     }
     expect(w.fsLog).toEqual([]);
   });
-  it('核心入口再包一层只读:即便调用方传进来的 fs 带写方法,估算全程零写类调用', async () => {
+  it('调用方传进来的 fs 带写方法:估算全程零写类调用(这一条只保证无写副作用;「闸收到的端口不可写」另由 real-estimate-readonly-seam.test.ts 钉住)', async () => {
     const w = await estimateWorld();
     const cfg = await w.loadCfg();
     const r = await estimateRealCorpus(
@@ -640,6 +673,28 @@ describe('入口能力:EstimateEnv 精确键集、只读 fs', () => {
 });
 
 describe('核心入口的配置形态(直接调用;校验层之后的手工构造,运行时仍 fail-closed)', () => {
+  it('上界的接线:估算随锁定正文的长度与最长模型名变化(入口真的用语料与模型名算上界,而不是常量;M-S53B-EST-UPPER-WIRING)', async () => {
+    const base = await estimateWorld();
+    const b = await estimateRealCorpus(directEnv(base), await base.loadCfg(), CONFIG_PATH);
+    const bt = b.fields['estimate'] as number;
+    // 一份正文变长 2000 字节(重复字符熵为 0,不触发扫描):该文件的每次调用输入上界至少多出这么多
+    const entries = canaryEntries();
+    (entries[0] as { content: string }).content += 'x'.repeat(2000);
+    const longer = await estimateWorld({ entries });
+    const l = await estimateRealCorpus(directEnv(longer), await longer.loadCfg(), CONFIG_PATH);
+    expect(l.fields['estimate'] as number).toBeGreaterThanOrEqual(bt + 2000);
+    // 最长模型名多 n 字节:每次调用的上界恰多 n(信封只取最长名),总额差是 n 的正整数倍
+    const m = await estimateWorld();
+    const mcfg = await m.loadCfg();
+    const longName = 'm-extract-a-much-longer-model-name';
+    (mcfg.model.models as unknown as Record<string, string>)['extract'] = longName;
+    const mr = await estimateRealCorpus(directEnv(m), mcfg, CONFIG_PATH);
+    const diff = (mr.fields['estimate'] as number) - bt;
+    const n = longName.length - 'm-e'.length;
+    expect(diff).toBeGreaterThan(0);
+    expect(diff % n).toBe(0);
+  });
+
   it('缺 model.models -> E_CONFIG{model.models, missing}:没有模型表就没有可信上界,不当作空表(M-S53B-MODELS-MISSING)', async () => {
     const w = await estimateWorld();
     const cfg = await w.loadCfg();

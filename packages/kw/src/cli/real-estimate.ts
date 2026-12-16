@@ -65,6 +65,12 @@ const LEDGER_REL = 'ledger/usage.jsonl';
 const LEDGER_MAX = 256 * 1024 * 1024;
 const corrupt = (reason: string): KwError => new KwError('E_LEDGER_CORRUPT', { reason });
 
+const dropDotSegments = (p: string): string =>
+  `/${p
+    .split('/')
+    .filter((c) => c !== '' && c !== '.')
+    .join('/')}`;
+
 /**
  * 受控记录(授权 / 验收 / 预算 / 质量报告)的路径不得与账本叶子相同(字面或经父目录别名解析后相同):
  * 配置校验不禁止角色碰撞,否则这些「估算永不读取」的文件会被当账本打开。只对其父目录做解析,不触碰这些文件本身。
@@ -87,7 +93,11 @@ async function assertNotControlRecord(
     configPath,
   ];
   // MUTATION-ANCHOR: M-S53B-EST-LEDGER-ROLE(去掉 -> 受控记录路径指向账本时,估算按账本打开并读取它)
-  for (const p of paths) {
+  for (const raw of paths) {
+    // `.` 段与空段不改变解析结果(`a/./b` 恒等于 `a/b`),而 `PathGuard` 只收规范绝对路径:`--config ./kw.yaml` 按 cwd 拼出的
+    // 路径带 `/./`,不先去掉就被当作「路径不可解析」误报成 ledger_path。只去 `.` 与空段;`..` 原样保留,仍被 `PathGuard` 拒(fail-closed)
+    // MUTATION-ANCHOR: M-S53B-EST-DOT-SEGMENTS(改回 raw -> 合法的 `./` 相对配置路径被误拒为 ledger_path)
+    const p = dropDotSegments(raw);
     const cut = p.lastIndexOf('/');
     let dir: string;
     try {
