@@ -392,7 +392,7 @@ function carryingModules(
   };
   const has = (m: string, name: string): boolean =>
     carried.get(m)?.has(name) === true || carried.get(m)?.has(ANY) === true;
-  for (let changed = true; changed; ) {
+  for (let changed = true; changed;) {
     changed = false;
     for (const f of facts) {
       const mine = setOf(f.base);
