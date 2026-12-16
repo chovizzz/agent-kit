@@ -47,6 +47,7 @@ export function makeAnswerEnv(
     budget?: Partial<BudgetCfg>;
     evalMax?: number;
     ident?: AnswerIdent;
+    maxBytes?: number;
   } = {},
 ): AnswerEnv {
   const mem = o.mem ?? new MemFs();
@@ -68,6 +69,9 @@ export function makeAnswerEnv(
     dir: ANSWER_DIR,
     quotaId: QUOTA,
     lock: lockOptsFor(clock, pid + 1000),
+    // 叶子守卫本身另有 PathGuard 与答题账本的专项测试;这里放行,只为让装配满足「必填」
+    checkLeaf: async () => undefined,
+    ...(o.maxBytes === undefined ? {} : { maxBytes: o.maxBytes }),
   });
   const gate = createAnswerGate({
     main,

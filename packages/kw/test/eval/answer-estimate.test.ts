@@ -154,8 +154,8 @@ describe('估算草案:与物化参考实现逐项相等', () => {
   });
 });
 
-describe('信封上界:纯函数不低于实际编码字节(用户部分每码元最坏 6 字节)', () => {
-  it('属性:任意字符串(含孤立代理项 / 控制字符 / 引号反斜线 / 多字节)作为 user,真实上界 <= 估算用的算术上界', () => {
+describe('信封上界:用户文本每码元最多使上界增加 6 字节(信封部分由注入的上界承担)', () => {
+  it('属性:任意字符串(含孤立代理项 / 控制字符 / 引号反斜线 / 多字节)作为 user,注入上界的增量 <= 6 * 码元数', () => {
     for (const wire of [WIRE, claudeApiCodec.wire_version]) {
       const r = fc.check(
         fc.property(
@@ -192,6 +192,23 @@ describe('超限标志与边界', () => {
     const per = one.last_round_input_upper + BASE.output_cap_tokens;
     expect(estimateAnswerWiki(single({ call_max_tokens: per })).over.call).toBe(false);
     expect(estimateAnswerWiki(single({ call_max_tokens: per - 1 })).over.call).toBe(true);
+  });
+  it('call 取末轮:多轮时单笔上限按末轮(最大)的预留判,不是首轮', () => {
+    const multi = (call: number): AnswerEstimateInput =>
+      withIn({
+        question_count: 1,
+        max_tool_calls: 2,
+        retry_max_attempts: 1,
+        limits: { ...BASE.limits, call_max_tokens: call },
+      });
+    const e = estimateAnswerWiki(multi(1_000_000_000));
+    const last = e.last_round_input_upper + BASE.output_cap_tokens;
+    const first = e.first_round_input_upper + BASE.output_cap_tokens;
+    expect(first).toBeLessThan(last);
+    expect(estimateAnswerWiki(multi(last)).over.call).toBe(false);
+    // 上限恰好容纳首轮、容不下末轮:必须判超
+    expect(estimateAnswerWiki(multi(last - 1)).over.call).toBe(true);
+    expect(estimateAnswerWiki(multi(first)).over.call).toBe(true);
   });
   it('eval:总额 <= eval_max_tokens 不超;多 1 超(与预算确认的「相等」是另一回事,这里只判超)', () => {
     expect(estimateAnswerWiki(single({ eval_max_tokens: one.tokens })).over.eval).toBe(false);
@@ -262,6 +279,27 @@ describe('输入校验与溢出(E_CONFIG,不返回丢精度的数)', () => {
         code: 'E_CONFIG',
         detail: { path: 'eval.estimate', reason: 'overflow' },
       });
+    // 安全整数端点:总额恰为 MAX_SAFE_INTEGER 时精确返回,再多 6(一个码元)就溢出
+    const exact = (units: number) =>
+      withIn({
+        bound: () => 0,
+        system: '',
+        question_count: 1,
+        question_max_chars: 0,
+        fixed_user_chars: units,
+        max_tool_calls: 0,
+        max_read_chars: 0,
+        output_cap_tokens: 1,
+        output_max_bytes: 0,
+        per_round_framing_chars: 0,
+        retry_max_attempts: 1,
+      });
+    const edge = 1501199875790165; // 6 * edge + 1 = 2^53 - 1
+    expect(estimateAnswerWiki(exact(edge)).tokens).toBe(Number.MAX_SAFE_INTEGER);
+    expect(codeOf(() => estimateAnswerWiki(exact(edge + 1)))).toEqual({
+      code: 'E_CONFIG',
+      detail: { path: 'eval.estimate', reason: 'overflow' },
+    });
     const big = estimateAnswerWiki(withIn({ question_count: 1_000_000, max_tool_calls: 1000 }));
     expect(Number.isSafeInteger(big.tokens)).toBe(true);
     expect(big.rounds).toBe(1001);

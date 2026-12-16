@@ -142,7 +142,9 @@ export function validateAnswerRow(row: AnswerRow): void {
   if (!isPosInt(r['seq'])) bad('seq');
   if (typeof r['prev'] !== 'string' || !HEX64.test(r['prev'])) bad('prev');
   if (!isIso(r['ts'])) bad('ts');
-  const allowed = typeof r['t'] === 'string' ? KEYS[r['t']] : undefined;
+  // 只认自有键:`constructor` / `__proto__` 之类继承属性不是行类型
+  const allowed =
+    typeof r['t'] === 'string' && Object.hasOwn(KEYS, r['t']) ? KEYS[r['t']] : undefined;
   if (allowed === undefined) return bad('t');
   for (const k of Object.keys(r))
     if (k !== 'seq' && k !== 'prev' && k !== 'ts' && k !== 't' && !allowed.includes(k)) bad(k);

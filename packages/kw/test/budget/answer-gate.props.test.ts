@@ -109,6 +109,7 @@ async function drive(mainPre: number[], cmds: Cmd[]): Promise<Drive> {
     sum(mains.filter((m) => m.day === d).map((m) => m.charged)) +
     sum(answers.filter((a) => a.day === d).map((a) => a.charged));
 
+  let mainSum = 0;
   for (const [i, n] of mainPre.entries()) {
     const r = await env.mainGate.reserve({
       build_id: 'b1',
@@ -118,7 +119,12 @@ async function drive(mainPre: number[], cmds: Cmd[]): Promise<Drive> {
       input_upper: n - 10,
       output_cap: 10,
     });
+    // 前置主账本负载的预期结局独立推导(单笔上限 + 当日合计),不由实际放行结果反推
+    const wantMain = n <= CAPS.call_max_tokens && mainSum + n <= CAPS.daily_max_tokens;
+    if (wantMain !== (r.kind === 'reserved'))
+      failures.push(`m${i}: main reserve ${r.kind}, expected ${wantMain ? 'reserved' : 'denied'}`);
     if (r.kind === 'reserved') {
+      mainSum += n;
       if (r.tokens !== n) failures.push(`m${i}: main tokens ${r.tokens} != request ${n}`);
       mains.push({ res: r, tokens: n, day: today(), charged: n, settled: false });
     }

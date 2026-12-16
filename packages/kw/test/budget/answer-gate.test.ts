@@ -528,6 +528,34 @@ describe('评审加固:请求快照与凭证退役取自账本', () => {
     expect(env.gate.claimVoucher(a.voucher, CLAIM)).toBe('reused');
   });
 
+  it('结算已落盘、随后解锁步骤失败:凭证仍已作废(先退役再落结算)', async () => {
+    const env = makeAnswerEnv({ budget: CAPS });
+    let failAfter = false;
+    const gate = createAnswerGate({
+      main: env.main,
+      answer: {
+        withLock: async (fn) => {
+          const v = await env.answer.withLock(fn);
+          if (failAfter) throw new Error('injected release failure');
+          return v;
+        },
+      },
+      clock: env.clock,
+      budget: { ...BUDGET, ...CAPS },
+      evalMaxTokens: 5000,
+      ident: IDENT,
+      timeoutMs: 120_000,
+    });
+    const r = must(await gate.reserve(REQ('c1', 100)));
+    failAfter = true;
+    expect(await settled(gate.settle(r, OK1))).toMatchObject({
+      ok: false,
+      message: 'injected release failure',
+    });
+    expect(kindsOf(env.mem)).toEqual(['a_open', 'a_reserve', 'a_settle']);
+    expect(gate.claimVoucher(r.voucher, CLAIM)).toBe('reused');
+  });
+
   it('结算按账本里的预留额退役凭证(M-S53B3-SETTLE-RETIRE-FROM-LEDGER):调用方篡改 res.tokens 也退不掉别的凭证、也不漏退', async () => {
     const env = makeAnswerEnv({ budget: CAPS });
     const r = must(await env.gate.reserve(REQ('c1', 100)));

@@ -16,8 +16,8 @@ import { createVoucherIssuer } from './voucher.js';
  * 额度与主账本**合并核算**:`daily_max_tokens` 的已计额 = 主账本当日 + 答题账本当日 + 本笔。
  *
  * **锁顺序(固定,不得颠倒)**:主账本锁(外层)-> 答题账本锁(内层)。
- * - `reserve`:先取主账本锁(只读重放,**从不向主账本追加**),再取答题账本锁,持有两把锁读两本合计、判定、向答题账本追加预留行;
- * - `settle` / 读取用量只取答题账本锁(结算只改本账本里已有预留的计额,不需要主账本);
+ * - `reserve`:先取主账本锁(只读重放,**从不向主账本追加业务行**;文件版 `withLock` 进锁时仍会修复主账本的撕裂尾部),再取答题账本锁,持有两把锁读两本合计、判定、向答题账本追加预留行;
+ * - `usage` 同样按「主 -> 答」取两把锁(要读两本一致的快照);只有 `settle` 单取答题账本锁(结算只改本账本里已有预留的计额);
  * - 任何持有答题账本锁的路径**不得**再去取主账本锁(会与 `reserve` 形成环)。
  * 两个文件各自有「每次只向一本追加」的原子性,没有跨文件原子写;跨文件的正确性由「所有会消耗当日额度的写者在同一锁序下读两本合计再预留」承担——
  * **本块只实现答题侧**。主账本一侧的写者(`BudgetGate.reserve`)尚不读答题账本合计,那是 S5.2c 的接线(同一锁序:主 -> 答);
@@ -211,6 +211,11 @@ export function createAnswerGate(d: AnswerGateDeps): AnswerGate {
     return toReservation((row as NonNullable<typeof row>).reserve, true);
   }
 
+  /** 凭证作废:额度取账本里的预留行,不取调用方手里的 `res.tokens`。 */
+  // MUTATION-ANCHOR: M-S53B3-SETTLE-RETIRE-FROM-LEDGER(退役改用调用方 res.tokens -> 篡改 tokens 的结算让凭证留存可认领)
+  const retireLedgerRow = (r: AnswerReserveRow): void =>
+    vouchers.retire(r.run_id, r.call_id, r.attempt, r.tokens);
+
   return {
     async reserve(raw): Promise<AnswerReservation | AnswerDenied> {
       assertRequest(raw);
@@ -241,7 +246,7 @@ export function createAnswerGate(d: AnswerGateDeps): AnswerGate {
       const runId = res.run_id;
       const callId = res.call_id;
       const attempt = res.attempt;
-      const reserved = await d.answer.withLock(async (tx) => {
+      await d.answer.withLock(async (tx) => {
         const rec = tx.replay().res.get(attemptKey(runId, callId, attempt));
         if (!rec) throw new KwError('E_LEDGER_CONFLICT', { reason: 'settle_without_reserve' });
         const calc = settleCalc(rec.reserve.tokens, outcome);
@@ -251,9 +256,15 @@ export function createAnswerGate(d: AnswerGateDeps): AnswerGate {
             s.charged === calc.charged &&
             s.reason === calc.reason &&
             JSON.stringify(s.actual ?? null) === JSON.stringify(calc.actual ?? null);
-          if (same) return rec.reserve; // 幂等
+          if (same) {
+            retireLedgerRow(rec.reserve);
+            return; // 幂等
+          }
           throw new KwError('E_LEDGER_CONFLICT', { reason: 'settle_differs' });
         }
+        // 先退役、再落结算:结算一旦落盘就会释放额度,此后凭证必须已不可认领(解锁等后续步骤失败也不例外);
+        // 反过来「退役了但结算没落盘」只会让这张凭证多作废一次,是保守方向
+        retireLedgerRow(rec.reserve);
         await tx.append({
           t: 'a_settle',
           run_id: runId,
@@ -263,11 +274,7 @@ export function createAnswerGate(d: AnswerGateDeps): AnswerGate {
           reason: calc.reason,
           ...(calc.actual ? { actual: calc.actual } : {}),
         });
-        return rec.reserve;
       });
-      // 已结算的预留其凭证作废(未派发即结算也不得再被认领);额度取账本里的预留行,不取调用方手里的 res.tokens
-      // MUTATION-ANCHOR: M-S53B3-SETTLE-RETIRE-FROM-LEDGER(退役改用调用方 res.tokens -> 篡改 tokens 的结算让凭证留存可认领)
-      vouchers.retire(reserved.run_id, reserved.call_id, reserved.attempt, reserved.tokens);
     },
 
     async usage(runId): Promise<AnswerUsage> {

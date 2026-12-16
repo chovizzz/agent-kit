@@ -246,6 +246,8 @@ export function createMemoryAnswerLedger(
  * 答题账本(及其 `.torn-*` 备份)的读取上限(字节):持锁读取不得把任意大的文件整份读入内存(再解码、重放)。
  * 超限 -> `E_LEDGER_CORRUPT{reason:'ledger_too_large'}`:不追加、不截断、不签发预留。
  */
+/** 结算行相对预留行的长度余量(字节):写入侧预留结算空间用。 */
+const SETTLE_SLACK = 128;
 export const ANSWER_LEDGER_MAX_BYTES = 16 * 1024 * 1024;
 
 export type FileAnswerLedgerDeps = {
@@ -256,8 +258,10 @@ export type FileAnswerLedgerDeps = {
   /** 额度身份(64 位十六进制):文件主名,同时写进首行并在每次重放时核对。 */
   quotaId: string;
   lock: Omit<OwnedLockOptions, 'fs' | 'clock' | 'path' | 'timeoutMs'> & { timeoutMs?: number };
-  /** 打开写入 / 追加已有文件前的叶子检查(PathGuard.checkLeaf);不存在的叶子应通过。 */
-  checkLeaf?: (path: string) => Promise<void>;
+  /** 打开写入 / 追加已有文件前的叶子检查(PathGuard.checkLeaf);不存在的叶子应通过。**必填**:省略会让守卫被装配静默跳过。 */
+  checkLeaf: (path: string) => Promise<void>;
+  /** 账本文件字节上限(读写两侧同一个值);缺省 `ANSWER_LEDGER_MAX_BYTES`。测试可调小。 */
+  maxBytes?: number;
 };
 
 /**
@@ -280,13 +284,18 @@ async function assertSingleLinkLeaf(fs: FsPort, file: string): Promise<void> {
 
 export function createFileAnswerLedger(d: FileAnswerLedgerDeps): AnswerLedgerPort {
   if (!isQuotaId(d.quotaId)) throw new KwError('E_INTERNAL', { reason: 'answer_quota_id' });
+  if (typeof d.checkLeaf !== 'function')
+    throw new KwError('E_INTERNAL', { reason: 'answer_check_leaf_missing' });
+  const maxBytes = d.maxBytes ?? ANSWER_LEDGER_MAX_BYTES;
+  if (!Number.isSafeInteger(maxBytes) || maxBytes < 1)
+    throw new KwError('E_INTERNAL', { reason: 'answer_max_bytes' });
   const file = `${d.dir}/${d.quotaId}.jsonl`;
   const prefix = `${d.quotaId}.jsonl.torn-`;
 
   const readBytes = async (): Promise<Uint8Array> => {
     try {
       // MUTATION-ANCHOR: M-S53B3-ANSWER-READ-CAP(读取不带上限 -> 超大的账本文件在持锁期间整份读入内存)
-      return (await readSmallFile(d.fs, file, ANSWER_LEDGER_MAX_BYTES)) ?? new Uint8Array(0);
+      return (await readSmallFile(d.fs, file, maxBytes)) ?? new Uint8Array(0);
     } catch (e) {
       // 非普通文件 / 身份反复变化 / 过大:账本不可读 -> 上抛,绝不当作空账本(空账本 = 额度充足)
       if (e instanceof SmallFileError)
@@ -336,7 +345,7 @@ export function createFileAnswerLedger(d: FileAnswerLedgerDeps): AnswerLedgerPor
       }
       await d.fs.fsyncDir(d.dir);
     }
-    if (d.checkLeaf) await d.checkLeaf(file);
+    await d.checkLeaf(file);
     await assertSingleLinkLeaf(d.fs, file);
     const fd = await d.fs.open(file, 'append');
     try {
@@ -367,6 +376,7 @@ export function createFileAnswerLedger(d: FileAnswerLedgerDeps): AnswerLedgerPor
           if (r.tornBytes.length > 0) throw corrupt('torn_repair_failed');
         }
         const state = r.state;
+        let size = r.goodBytes;
         let exists = false;
         try {
           await d.fs.lstat(file);
@@ -376,16 +386,24 @@ export function createFileAnswerLedger(d: FileAnswerLedgerDeps): AnswerLedgerPor
         }
         const put = async (entry: AnswerEntry): Promise<void> => {
           await lock.assertHeld(); // 围栏:外部可见写入前复核
-          // 目录项持久化屏障:新建文件、以及文件里还只有 `a_open`(或空)时的写入,都要在返回前 fsync 目录。
-          // 否则「`a_open` 已落盘、目录 fsync 尚未完成」的崩溃重入后,下一次预留只同步文件就返回可派发凭证,掉电后目录项可能丢失
-          const needDirSync = !exists || state.lastSeq <= 1;
           const { line, row } = stampAnswerRow(
             state,
             entry,
             d.clock.now().toISOString(),
             d.quotaId,
           );
-          if (d.checkLeaf) await d.checkLeaf(file);
+          const lineBytes = utf8(line).length;
+          // 写入侧上限:写端不得产出读端必拒的账本。预留还要给每一笔未结算预留(含本笔)留出结算行的空间(以预留行长度 + 余量为界)
+          let need = size + lineBytes;
+          if (row.t === 'a_reserve') {
+            for (const rec of state.res.values())
+              if (!rec.settle) need += utf8(canonicalJson(rec.reserve)).length + SETTLE_SLACK;
+            need += lineBytes + SETTLE_SLACK;
+          }
+          // MUTATION-ANCHOR: M-S53B3-ANSWER-WRITE-CAP(写入侧不核大小 -> 账本越过读取上限后,结算与用量读取全部被挡在门外)
+          if (need > maxBytes)
+            throw new KwError('E_LEDGER_CORRUPT', { reason: 'ledger_too_large' });
+          await d.checkLeaf(file);
           let fd: number;
           if (!exists) {
             try {
@@ -409,9 +427,12 @@ export function createFileAnswerLedger(d: FileAnswerLedgerDeps): AnswerLedgerPor
           } finally {
             await d.fs.close(fd);
           }
-          // MUTATION-ANCHOR: M-S53B3-ANSWER-DIR-SYNC(去掉重入时的目录同步 -> 首次建账中断后的下一次预留在目录项未持久化时即放行)
-          if (needDirSync) await d.fs.fsyncDir(d.dir);
+          // 目录项持久化屏障:**每次写入**返回前都 fsync 目录。不能只在「新建文件 / 仅有 a_open」时做:
+          // 目录同步可以连续失败多次,而每次失败前行已写入,下一次重入看到的行数只增不减,按行数判断迟早漏掉
+          // MUTATION-ANCHOR: M-S53B3-ANSWER-DIR-SYNC(去掉每次写入后的目录同步 -> 目录同步失败过的账本,下一次新键预留在目录项未持久化时即放行)
+          await d.fs.fsyncDir(d.dir);
           exists = true;
+          size += lineBytes;
           absorbAnswer(state, row, line, d.quotaId);
         };
         const tx: AnswerLedgerTx = {

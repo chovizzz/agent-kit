@@ -347,7 +347,7 @@ describe('文件账本防线(§3.1「答题账本文件」行)', () => {
       dir: ANSWER_DIR,
       quotaId: QUOTA,
       lock: lockOptsFor(clock, 7),
-      ...(checkLeaf ? { checkLeaf } : {}),
+      checkLeaf: checkLeaf ?? (async () => undefined),
     });
   const reserveOnce = async (env: ReturnType<typeof makeAnswerEnv>) =>
     settled(env.gate.reserve(REQ('c1')));
@@ -509,6 +509,7 @@ describe('文件账本防线(§3.1「答题账本文件」行)', () => {
             dir: ANSWER_DIR,
             quotaId: q,
             lock: lockOptsFor(new ManualClock(), 1),
+            checkLeaf: async () => undefined,
           }),
         ),
         q,
@@ -651,24 +652,139 @@ describe('持久化顺序、故障注入与读取上限(评审加固)', () => {
     expect(trunc).toBeGreaterThan(dirSync);
   });
 
-  it('首次建账的目录同步中断(M-S53B3-ANSWER-DIR-SYNC):重入后的下一次预留返回前必须再同步目录', async () => {
-    const e1 = makeAnswerEnv();
+  const failDirSyncAfterWrite = (env: ReturnType<typeof makeAnswerEnv>): void => {
     let wrote = false;
-    e1.rec.setHook(async (h) => {
+    env.rec.setHook(async (h) => {
       if (h.phase === 'before' && h.op === 'write' && h.path === ANSWER_FILE) wrote = true;
       if (h.phase === 'before' && h.op === 'fsyncDir' && h.path === ANSWER_DIR && wrote)
         throw new Error('injected dir sync failure');
     });
+  };
+  it('目录同步连续失败两次(M-S53B3-ANSWER-DIR-SYNC):第三个进程用新键预留,返回前必须先完成目录同步', async () => {
+    const e1 = makeAnswerEnv();
+    failDirSyncAfterWrite(e1);
     expect(await settled(e1.gate.reserve(REQ('c1')))).toMatchObject({ ok: false });
-    // 崩溃后新进程:文件里只有 a_open(目录项未必已持久化)
+    // 崩溃后新进程:文件里只有 a_open;它的第一次预留写完行后目录同步又失败
     const e2 = makeAnswerEnv({ mem: e1.mem, clock: e1.clock, pid: 300 });
     expect(replayAnswerText(e2.mem.readText(ANSWER_FILE), QUOTA).state.lastSeq).toBe(1);
-    e2.rec.clear();
-    expect((await settled(e2.gate.reserve(REQ('c1')))).ok).toBe(true);
-    const tags = e2.rec.events.map((e) => `${e.op}:${e.path}`);
+    failDirSyncAfterWrite(e2);
+    expect(await settled(e2.gate.reserve(REQ('c1')))).toMatchObject({ ok: false });
+    // 第三个进程:账本里已有两行,但目录项仍未被证明持久化;新键预留必须自己完成目录同步
+    const e3 = makeAnswerEnv({ mem: e1.mem, clock: e1.clock, pid: 500 });
+    expect(replayAnswerText(e3.mem.readText(ANSWER_FILE), QUOTA).state.lastSeq).toBe(2);
+    e3.rec.clear();
+    expect((await settled(e3.gate.reserve(REQ('c2')))).ok).toBe(true);
+    const tags = e3.rec.events.map((e) => `${e.op}:${e.path}`);
     const w = tags.lastIndexOf(`write:${ANSWER_FILE}`);
     expect(w).toBeGreaterThanOrEqual(0);
     expect(tags.lastIndexOf(`fsyncDir:${ANSWER_DIR}`)).toBeGreaterThan(w);
+  });
+
+  it('预留行的 fsync 未完成时 reserve 不得返回(异步屏障);放行后才返回', async () => {
+    const env = makeAnswerEnv();
+    expect((await settled(env.gate.reserve(REQ('c1')))).ok).toBe(true); // 先建账
+    let release: () => void = () => undefined;
+    const barrier = new Promise<void>((r) => {
+      release = r;
+    });
+    let hit = false;
+    env.rec.setHook(async (h) => {
+      if (h.phase === 'before' && h.op === 'fsync' && h.path === ANSWER_FILE) {
+        hit = true;
+        await barrier;
+      }
+    });
+    let done = false;
+    const p = settled(env.gate.reserve(REQ('c2'))).then((x) => {
+      done = true;
+      return x;
+    });
+    await new Promise((r) => setTimeout(r, 30));
+    expect(hit).toBe(true);
+    expect(done).toBe(false);
+    release();
+    expect((await p).ok).toBe(true);
+  });
+
+  it('撕裂尾部备份文件本身也要 fsync 后才截断账本;备份 fsync 失败 -> 账本字节不变、预留拒绝', async () => {
+    const mk = async () => {
+      const env = makeAnswerEnv();
+      expect((await settled(env.gate.reserve(REQ('c1')))).ok).toBe(true);
+      env.mem.overwrite(ANSWER_FILE, env.mem.readText(ANSWER_FILE) + '{"t":"a_reserve","run_i');
+      return env;
+    };
+    const ok = await mk();
+    ok.rec.clear();
+    expect((await settled(ok.gate.reserve(REQ('c2', 200)))).ok).toBe(true);
+    const tags = ok.rec.events.map((e) => `${e.op}:${e.path}`);
+    const backupSync = tags.findIndex((t) => t.startsWith('fsync:') && t.includes('.torn-'));
+    expect(backupSync).toBeGreaterThanOrEqual(0);
+    expect(tags.indexOf(`ftruncate:${ANSWER_FILE}`)).toBeGreaterThan(backupSync);
+
+    const bad = await mk();
+    const before = bad.mem.readText(ANSWER_FILE);
+    bad.rec.setHook(async (h) => {
+      if (h.phase === 'before' && h.op === 'fsync' && h.path.includes('.torn-'))
+        throw new Error('injected backup fsync failure');
+    });
+    expect(await settled(bad.gate.reserve(REQ('c2', 200)))).toMatchObject({ ok: false });
+    expect(bad.mem.readText(ANSWER_FILE)).toBe(before);
+  });
+
+  it('写入侧上限(M-S53B3-ANSWER-WRITE-CAP):预留在会让账本越线(含未结算预留的结算空间)之前被拒;已发出的预留仍可结算,账本始终可读', async () => {
+    const env = makeAnswerEnv({ maxBytes: 3000 });
+    const granted: Array<Awaited<ReturnType<typeof env.gate.reserve>>> = [];
+    let refused: unknown = null;
+    for (let i = 0; i < 20 && refused === null; i++) {
+      const r = await settled(env.gate.reserve(REQ(`c${i}`)));
+      if (r.ok) granted.push(r.value);
+      else refused = r;
+    }
+    expect(granted.length).toBeGreaterThanOrEqual(2);
+    expect(refused).toMatchObject({
+      ok: false,
+      code: 'E_LEDGER_CORRUPT',
+      detail: { reason: 'ledger_too_large' },
+    });
+    expect(env.mem.readText(ANSWER_FILE).length).toBeLessThanOrEqual(3000);
+    for (const g of granted) {
+      if (g.kind !== 'reserved') throw new Error('expected reserved');
+      await env.gate.settle(g, { kind: 'aborted' });
+    }
+    expect(env.mem.readText(ANSWER_FILE).length).toBeLessThanOrEqual(3000);
+    expect((await env.gate.usage('run-1')).run_charged).toBe(granted.length * 100);
+  });
+
+  it('构造期:checkLeaf 缺失 / maxBytes 非法 -> E_INTERNAL', () => {
+    const base = {
+      fs: new MemFs(),
+      clock: new ManualClock(),
+      dir: ANSWER_DIR,
+      quotaId: QUOTA,
+      lock: lockOptsFor(new ManualClock(), 1),
+    };
+    expect(outcomeOf(() => createFileAnswerLedger(base as never))).toMatchObject({
+      ok: false,
+      code: 'E_INTERNAL',
+    });
+    for (const maxBytes of [0, -1, 1.5, Number.NaN])
+      expect(
+        outcomeOf(() =>
+          createFileAnswerLedger({ ...base, checkLeaf: async () => undefined, maxBytes }),
+        ),
+        String(maxBytes),
+      ).toMatchObject({ ok: false, code: 'E_INTERNAL' });
+  });
+
+  it('未知行类型(含继承属性名 constructor)写入端同样拒绝,文件不变', async () => {
+    const env = makeAnswerEnv();
+    expect((await settled(env.gate.reserve(REQ('c1')))).ok).toBe(true);
+    const before = env.mem.readText(ANSWER_FILE);
+    for (const t of ['constructor', '__proto__', 'toString', 'a_unknown']) {
+      const r = await settled(env.answer.withLock((tx) => tx.append({ t } as never)));
+      expect(r, t).toMatchObject({ ok: false, code: 'E_INTERNAL' });
+    }
+    expect(env.mem.readText(ANSWER_FILE)).toBe(before);
   });
 
   it('读取上限(M-S53B3-ANSWER-READ-CAP):超过上限的账本文件 -> E_LEDGER_CORRUPT{ledger_too_large},不追加、不截断', async () => {
