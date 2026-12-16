@@ -75,11 +75,21 @@ export async function assembleRealBuild<T>(
   configPath: string,
   build: (pass: RealCorpusPass) => T | Promise<T>,
 ): Promise<T> {
-  const pins = readRealPins(host.env);
-  // 端点变量与密钥变量同名 -> 读端点就会读到 key:真路径一律拒(零 key 读取不依赖配置作者自觉)
+  // 读任何环境变量之前先核变量名:端点变量只能是「端点形」名(以 ENDPOINT / URL 结尾,不含密钥字样、不是 pin 名),
+  // 且不得与密钥变量同名;密钥变量名不得占用 pin 名。否则读端点 / 读 pin 就会读到 key(零 key 读取不依赖配置作者自觉)
   // MUTATION-ANCHOR: M-S53-ENDPOINT-NOT-KEY(去掉 -> 配置把 endpoint_env 指向密钥变量时,闸前就读取了 key)
-  if (cfg.model.endpoint_env !== undefined && cfg.model.endpoint_env === cfg.model.api_key_env)
+  const ee = cfg.model.endpoint_env;
+  const ak = cfg.model.api_key_env;
+  if (
+    ee === undefined ||
+    ee === ak ||
+    !/(ENDPOINT|URL)$/.test(ee) ||
+    /KEY|TOKEN|SECRET|PASSW|CRED|AUTH/.test(ee) ||
+    ee.startsWith('KW_REAL_PIN_') ||
+    (ak !== undefined && ak.startsWith('KW_REAL_PIN_'))
+  )
     throw new KwError('E_CONFIG', { path: 'model.endpoint_env', reason: 'aliases_key' });
+  const pins = readRealPins(host.env);
   const endpoint = endpointFromEnv(cfg, host);
   if (endpoint === null)
     throw new KwError('E_CONFIG', { path: 'model.endpoint_env', reason: 'bad_endpoint' });

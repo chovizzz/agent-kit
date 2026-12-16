@@ -206,6 +206,8 @@ type ApprovalScope = {
   purposes: readonly ApprovalPurpose[];
   /** 给了 = 发送授权只用这份审批(真路径:通过物里 G6 核对过的那份,且已按用途过滤);缺省 = `cfg.egress.approvals`。 */
   approvals?: readonly Approval[];
+  /** 给了 = 端点必须等于它(真路径:通过物里闸核对过的端点);装配时与逐次发送时 env 改投别处都拒。 */
+  pinnedEndpoint?: string;
 };
 
 /** 判定质量评测的数据类别(CONTRACT §16.6):对集发往真网关属出境,需 egress.approvals 显式覆盖。 */
@@ -229,6 +231,14 @@ function constructHttp(
   const endpoint = endpointFromEnv(cfg, host);
   if (endpoint === null)
     throw new KwError('E_CONFIG', { path: 'model.endpoint_env', reason: 'bad_endpoint' });
+  // 通过物里的端点可能是未规范化写法:两侧都规范化后比较(规范化失败 -> 空串,必不相等)
+  const pinned =
+    scope.pinnedEndpoint === undefined
+      ? undefined
+      : (normalizeEndpoint(scope.pinnedEndpoint) ?? '');
+  // MUTATION-ANCHOR: M-S53-ENDPOINT-PINNED(去掉 -> 过闸后 env 改投另一个同样有审批的端点,质量核验未覆盖它)
+  if (pinned !== undefined && endpoint !== pinned)
+    throw new KwError('E_REAL_CORPUS_GATE', { reason: 'endpoint_changed' });
   const ep = splitEndpoint(endpoint) as NonNullable<ReturnType<typeof splitEndpoint>>;
   // 非回环 http 一律拒;回环 http 只给 corpus: fixture 的录放桩(§16.2)
   const loopbackOk = cfg.project.corpus === 'fixture' && isLoopbackHost(ep.hostname);
@@ -278,6 +288,7 @@ function constructHttp(
     dest,
     resolveDestination: () => {
       const cur = endpointFromEnv(cfg, host) ?? '';
+      if (pinned !== undefined && cur !== pinned) return { adapter, endpoint: '', account };
       // 临时代码闸的发送侧(§19.11):装配后 env 被改投到另一个**已获批**的非回环端点,也不得发出 responses 请求;
       // 返回空端点 = 不匹配任何审批 -> denied(approval),零外发(与端点变量被删同一语义)
       // MUTATION-ANCHOR: M-RESP-REMOTE-GATE-SEND
@@ -445,6 +456,7 @@ export function approveForRealBuild(
   return constructHttp(cfg, host, cfg.model.adapter, {
     categories: [pass.corpus.lock.category],
     purposes: pass.purposes,
+    pinnedEndpoint: pass.endpoint,
     approvals: pass.approvals.filter((a) =>
       (pass.purposes as readonly string[]).includes(a.purpose),
     ),

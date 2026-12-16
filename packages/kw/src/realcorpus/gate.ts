@@ -84,6 +84,8 @@ export type RealCorpusPass = {
   readonly frozen?: Frozen;
   /** G7 实际使用的扫描策略(入口快照的深冻结副本):闸后的出站扫描只用它,不再从可变的调用方配置取(§19.15)。 */
   readonly scan: ValidatedConfig['egress']['scan'];
+  /** G9 / 质量身份实际核对的规范化端点:闸后装配与逐次发送只认这个端点,env 被改投别处即拒(§19.15)。 */
+  readonly endpoint: string;
   /** G6 实际核对的审批(入口快照的深冻结副本):闸后装配的发送授权只用它(§19.15)。 */
   readonly approvals: ValidatedConfig['egress']['approvals'];
 };
@@ -252,6 +254,7 @@ export async function assertRealCorpusGate(i: RealCorpusGateInput): Promise<Real
     purposes: Object.freeze([...purposes]),
     budget,
     scan: cfg.egress.scan,
+    endpoint,
     approvals: cfg.egress.approvals,
     ...(frozen !== undefined ? { frozen } : {}),
   }) as unknown as RealCorpusPass;
