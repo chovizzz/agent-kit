@@ -42,10 +42,20 @@ export type ModelEnv = BudgetEnv & {
   dest: { current: Destination };
   call(
     user: string,
-    o?: { purpose?: ModelPurpose; id?: string; out?: number; build?: string; system?: string },
+    o?: {
+      purpose?: ModelPurpose;
+      id?: string;
+      out?: number;
+      build?: string;
+      system?: string;
+      /** 正文里原样出现的逻辑路径(出站扫描按路径口径处理)。 */
+      paths?: string[];
+    },
   ): Promise<PipelineResult>;
   /** 适配器实际收到的正文(按调用顺序)。 */
   sent: Array<{ system: string; user: string }>;
+  /** 适配器收到的请求里是否带着扫描专用的 `paths`(必须恒为 false)。 */
+  pathsSeen: boolean[];
   /** 预留被调用的次数。 */
   reserves: { n: number };
 };
@@ -61,6 +71,8 @@ export function makeModelEnv(
     hold?: Promise<void>;
     /** 最终出站正文扫描(KW5 S5.3);缺省不给 = 既有行为。 */
     outbound?: Scanner;
+    /** 请求 `paths` 的扫描器(缺省 = 对每个路径组件用 `outbound` 扫)。 */
+    outboundPath?: Scanner;
     /** 预算预留被调用时触发(拿到管线收到的入参对象,可在此改写它,模拟预留等待期间的并发改写)。 */
     onReserve?: (live: UnauthorizedModelRequest) => void;
   },
@@ -77,8 +89,10 @@ export function makeModelEnv(
   });
   const dest = { current: FAKE_DEST };
   const sent: Array<{ system: string; user: string }> = [];
+  const pathsSeen: boolean[] = [];
   const realCall = adapter.call.bind(adapter);
   (adapter as { call: typeof adapter.call }).call = (r, s) => {
+    pathsSeen.push('paths' in r);
     sent.push({ system: r.system, user: r.user });
     return realCall(r, s);
   };
@@ -101,6 +115,7 @@ export function makeModelEnv(
     timeoutMs: o.timeoutMs ?? 120_000,
     maxAttempts: o.maxAttempts ?? 3,
     ...(o.outbound !== undefined ? { outbound: o.outbound } : {}),
+    ...(o.outboundPath !== undefined ? { outboundPath: o.outboundPath } : {}),
   });
   let n = 0;
   return {
@@ -108,6 +123,7 @@ export function makeModelEnv(
     adapter,
     dest,
     sent,
+    pathsSeen,
     reserves,
     call(user, c = {}) {
       live = {
@@ -116,6 +132,7 @@ export function makeModelEnv(
         user,
         max_output_tokens: c.out ?? 100,
         call_id: c.id ?? `call-${n++}`,
+        ...(c.paths !== undefined ? { paths: c.paths } : {}),
       };
       return pipeline.call(live, { buildId: c.build ?? 'b-1', categories: ['docs'] });
     },

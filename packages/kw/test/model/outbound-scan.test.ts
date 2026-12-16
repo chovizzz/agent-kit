@@ -1,4 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import { createModelCandidateSource, extractUser } from '../../src/model/extract.js';
+import type { UnauthorizedModelRequest } from '../../src/ports/model.js';
+import { componentPathScanner } from '../../src/realcorpus/scan.js';
+import { createScanner, DEFAULT_SCAN } from '../../src/scan/scanner.js';
 import type { Scanner } from '../../src/scan/scanner.js';
 import { makeModelEnv, OK_TEXT, scriptOf } from '../helpers/model-env.js';
 
@@ -132,5 +136,150 @@ describe('最终出站正文扫描(pipeline)', () => {
     const e = makeModelEnv({ script: scriptOf({ ok: { text: OK_TEXT } }), budget: BUDGET });
     expect((await e.call(MARK)).kind).toBe('ok');
     expect(e.adapter.calls).toBe(1);
+  });
+});
+
+/**
+ * §19.15 第 8 条:请求头里的完整逻辑路径按路径口径扫(组件熵 + 完整路径只跑自定义词 / 正则),与 G7 同口径;
+ * 其余正文整串扫描不放松。拒绝码恒为 outbound_scan(抽取阶段映射为失败块,不是预算停机)。
+ */
+describe('最终出站正文扫描:路径口径(三个长路径白名单文件)', () => {
+  const SCAN = { ...structuredClone(DEFAULT_SCAN), on_hit: 'block' as const };
+  const LONG = [
+    'repo-docs/rules/org/keep-changes-minimal.md',
+    'repo-docs/rules/org/quality-gates-on-changed-code.md',
+    'repo-docs/rules/org/run-full-checks-before-commit.md',
+  ];
+  const chunkOf = (file: string) => ({
+    chunk_id: 'c-1',
+    file,
+    format: 'markdown' as const,
+    text: '普通的公开文档正文',
+  });
+  const leak = ['AKIA', 'ZYXWVUTSRQPONMLK'].join(''); // 运行时拼装的合成访问键形状
+  const env = (over: { path?: boolean; scan?: typeof SCAN } = {}) =>
+    makeModelEnv({
+      script: scriptOf({ ok: { text: OK_TEXT } }),
+      budget: BUDGET,
+      outbound: createScanner(over.scan ?? SCAN),
+      ...(over.path === false ? {} : { outboundPath: componentPathScanner(over.scan ?? SCAN) }),
+    });
+
+  it('前提:整串扫描会误拒其中至少一个路径(否则本组用例不构成对照)', () => {
+    const whole = createScanner(SCAN);
+    expect(
+      LONG.filter((p) => whole.scan(extractUser(chunkOf(p))).length > 0).length,
+    ).toBeGreaterThan(0);
+  });
+  it.each(LONG)('抽取请求头带 %s:放行(适配器收到一次,且不带 paths)', async (file) => {
+    const e = env();
+    const r = await e.call(extractUser(chunkOf(file)), { paths: [file] });
+    expect(r.kind).toBe('ok');
+    expect(e.adapter.calls).toBe(1);
+    expect(e.pathsSeen).toEqual([false]);
+    // 发出的正文仍是原文(占位符只用于扫描)
+    expect(e.sent[0]?.user).toContain(`file: ${file}`);
+  });
+  it.each(LONG)('只给 outbound(缺省路径扫描器)也按组件扫:%s 放行', async (file) => {
+    const e = env({ path: false });
+    expect((await e.call(extractUser(chunkOf(file)), { paths: [file] })).kind).toBe('ok');
+  });
+  it('对照:不声明 paths 时整串扫描照旧(不放松正文口径)', async () => {
+    const whole = createScanner(SCAN);
+    const file = LONG.find((p) => whole.scan(extractUser(chunkOf(p))).length > 0) as string;
+    const e = env();
+    expect(await e.call(extractUser(chunkOf(file)))).toEqual({
+      kind: 'denied',
+      layer: 'outbound_scan',
+    });
+    expect(e.adapter.calls).toBe(0);
+  });
+  it('真命中:路径组件里的高熵串 -> denied(outbound_scan),零调用、零预留', async () => {
+    const file = `repo-docs/${leak}/a.md`;
+    const e = env();
+    expect(await e.call(extractUser(chunkOf(file)), { paths: [file] })).toEqual({
+      kind: 'denied',
+      layer: 'outbound_scan',
+    });
+    expect(e.adapter.calls).toBe(0);
+    expect(e.reserves.n).toBe(0);
+  });
+  it('真命中:完整路径命中自定义词(跨组件的词不被组件切开)-> denied(outbound_scan)', async () => {
+    const scan = { ...SCAN, custom_terms: ['org/secret-plan'] };
+    const file = 'repo-docs/org/secret-plan/a.md';
+    const e = env({ scan });
+    expect(await e.call(extractUser(chunkOf(file)), { paths: [file] })).toEqual({
+      kind: 'denied',
+      layer: 'outbound_scan',
+    });
+    expect(e.reserves.n).toBe(0);
+  });
+  it('真命中:正文(非路径)带密钥形态,即使声明了 paths 也拒', async () => {
+    const file = LONG[0] as string;
+    const e = env();
+    const user = extractUser({ ...chunkOf(file), text: `正文 ${leak} 结束` });
+    expect(await e.call(user, { paths: [file] })).toEqual({
+      kind: 'denied',
+      layer: 'outbound_scan',
+    });
+    expect(e.adapter.calls).toBe(0);
+  });
+  it('真命中:声明的 paths 不在正文里时,正文照常整串扫(声明不是豁免)', async () => {
+    const e = env();
+    expect(await e.call(`普通 ${leak}`, { paths: [LONG[0] as string] })).toEqual({
+      kind: 'denied',
+      layer: 'outbound_scan',
+    });
+  });
+  it('路径扫描器抛错 -> 当命中(fail-closed)', async () => {
+    const boom: Scanner = {
+      scan: () => {
+        throw new Error('down');
+      },
+    };
+    const e = makeModelEnv({
+      script: scriptOf({ ok: { text: OK_TEXT } }),
+      budget: BUDGET,
+      outbound: createScanner(SCAN),
+      outboundPath: boom,
+    });
+    expect(await e.call('x', { paths: ['a/b.md'] })).toEqual({
+      kind: 'denied',
+      layer: 'outbound_scan',
+    });
+  });
+});
+
+describe('抽取阶段对 outbound_scan 的映射', () => {
+  const chunk = {
+    chunk_id: 'c-9',
+    file: 'repo-docs/rules/org/quality-gates-on-changed-code.md',
+    format: 'markdown' as const,
+    text: 't',
+  };
+  const stubOf = (layer: 'outbound_scan' | 'daily', seen: UnauthorizedModelRequest[] = []) => ({
+    call: async (req: UnauthorizedModelRequest) => {
+      seen.push(req);
+      return { kind: 'denied' as const, layer };
+    },
+  });
+  const sourceOf = (layer: 'outbound_scan' | 'daily', seen?: UnauthorizedModelRequest[]) =>
+    createModelCandidateSource({
+      pipeline: stubOf(layer, seen),
+      buildId: 'b',
+      categoryOf: () => 'docs',
+      maxOutputTokens: 10,
+    });
+  it('outbound_scan -> failed{outbound_scan}(失败块,计入失败阈值),不记入 stats.denied(不触发 denied_in_extract 停机)', async () => {
+    const seen: UnauthorizedModelRequest[] = [];
+    const src = sourceOf('outbound_scan', seen);
+    expect(await src.extract(chunk as never)).toEqual({ kind: 'failed', cause: 'outbound_scan' });
+    expect(src.stats.denied).toEqual([]);
+    expect(seen[0]?.paths).toEqual([chunk.file]); // 请求声明了头里的路径
+  });
+  it('对照:预算层拒绝仍是 budget_denied 且记层(停机语义不变)', async () => {
+    const src = sourceOf('daily');
+    expect(await src.extract(chunk as never)).toEqual({ kind: 'failed', cause: 'budget_denied' });
+    expect(src.stats.denied).toEqual(['daily']);
   });
 });

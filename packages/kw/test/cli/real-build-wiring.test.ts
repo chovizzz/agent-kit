@@ -1,11 +1,17 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { httpWireVersion } from '../../src/adapters/registry.js';
+import { createApprovalGate } from '../../src/approval/gate.js';
 import { approveForRealBuild, wirePipeline } from '../../src/cli/compose.js';
+import { runCli } from '../../src/cli/main.js';
 import type { CliHost } from '../../src/cli/host.js';
 import { loadFrozenPairs } from '../../src/cli/eval-judge.js';
-import { outboundScannerOf, sealedSourceReaderOf } from '../../src/cli/real-build.js';
+import {
+  outboundPathScannerOf,
+  outboundScannerOf,
+  sealedSourceReaderOf,
+} from '../../src/cli/real-build.js';
 import {
   assembleRealBuild,
   productionAdapterReady,
@@ -30,6 +36,21 @@ import type { Scenario } from '../real-corpus/env.js';
  * KW5 S5.3(CONTRACT §19.15):闸后装配件与 CLI 闸接线。全部离线:假传输 / 假适配器、内存文件系统、合成值;
  * 不读真 key、不发任何网络请求。
  */
+// 配置解析本身另有测试;这里只让 `runCli` 的 real build 分支拿到场景里已校验的配置(其余一切走真实代码)
+const cfgOverride = vi.hoisted(() => ({
+  value: undefined as undefined | { cfg: unknown; configPath: string },
+}));
+vi.mock('../../src/cli/status.js', async (orig) => {
+  const actual = await orig<typeof import('../../src/cli/status.js')>();
+  return {
+    ...actual,
+    readConfig: (...a: Parameters<typeof actual.readConfig>) =>
+      cfgOverride.value !== undefined
+        ? Promise.resolve(cfgOverride.value as Awaited<ReturnType<typeof actual.readConfig>>)
+        : actual.readConfig(...a),
+  };
+});
+
 const FX = '/fx';
 const KEY_VAR = 'KW_TEST_API_KEY';
 const synthKey = ['syn', 'thetic', 'placeholder'].join('-'); // 运行时拼装,仅用于证明「没被读」
@@ -143,6 +164,54 @@ describe('CLI 闸接线:合法的真配置恰停在预算闸,零 key、零工厂
     expect(factories).toEqual([]);
     expect(reads).not.toContain(KEY_VAR);
     expect(reads).toContain('KW_TEST_ENDPOINT'); // 对照:env 代理确实在记录
+  });
+  it('runCli 端到端:合法的真配置 + build 经 CLI 走过全部闸,恰停在 port_not_wired;零写入、零工厂、零 key 读取', async () => {
+    const { s, host, reads } = await legit();
+    const out: string[] = [];
+    const err: string[] = [];
+    const factories: string[] = [];
+    const spy = (n: string) => (): never => {
+      factories.push(n);
+      throw new Error(`factory called: ${n}`);
+    };
+    Object.assign(host, {
+      stdout: (t: string) => void out.push(t),
+      stderr: (t: string) => void err.push(t),
+      adapterFactory: spy('adapterFactory'),
+      httpTransportFactory: spy('httpTransportFactory'),
+      processRunnerFactory: spy('processRunnerFactory'),
+      httpAdapterFactories: { gateway: spy('gateway'), 'claude-api': spy('claude-api') },
+    });
+    const before = s.mem.walk('/').join('\n');
+    cfgOverride.value = { cfg: s.cfg, configPath: CONFIG_PATH };
+    try {
+      const code = await runCli(['build', '--config', CONFIG_PATH], host);
+      expect(code).toBe(3);
+    } finally {
+      cfgOverride.value = undefined;
+    }
+    // 精确的错误码与 part:前面任何一道闸拒都不会是这个值(普通 build 退化成固定的 pins / 不过闸,这里都会红)
+    expect(err.join('')).toBe('error: E_REAL_BUDGET_UNCONFIRMED {"part":"port_not_wired"}\n');
+    expect(out).toEqual([]);
+    expect(factories).toEqual([]);
+    expect(reads).not.toContain(KEY_VAR);
+    expect(reads).toContain('KW_REAL_PIN_LOCK'); // 闸确实读了带外摘要
+    expect(s.mem.walk('/').join('\n')).toBe(before);
+  });
+  it('runCli 端到端对照:同一合法配置缺一个带外摘要 -> 闸的 pins(更早的拒绝),不是 port_not_wired', async () => {
+    const a = await legit();
+    const noPin = hostOf(a.s, { KW_REAL_PIN_LOCK: undefined });
+    const err: string[] = [];
+    Object.assign(noPin.host, { stdout: () => undefined, stderr: (t: string) => void err.push(t) });
+    cfgOverride.value = { cfg: a.s.cfg, configPath: CONFIG_PATH };
+    try {
+      expect(await runCli(['build', '--config', CONFIG_PATH], noPin.host)).toBe(3);
+    } finally {
+      cfgOverride.value = undefined;
+    }
+    expect(err.join('')).toContain('E_REAL_CORPUS_GATE');
+    expect(err.join('')).toContain('pins');
+    expect(err.join('')).not.toContain('port_not_wired');
   });
   it('endpoint_env 与 api_key_env 同名 -> 闸前拒绝(aliases_key),key 变量从未被读', async () => {
     const { s, host, reads } = await legit();
@@ -331,6 +400,7 @@ describe('闸后装配:同一份已验证字节(前置 a)', () => {
       sealedSourceReaderOf({ fs: s.mem, clock: { now: () => NOW } }, fake as never, true),
     ).toThrow();
     expect(() => outboundScannerOf(fake as never)).toThrow();
+    expect(() => outboundPathScannerOf(fake as never)).toThrow();
     expect(() => approveForRealBuild(s.cfg, hostOf(s).host, fake as never)).toThrow();
   });
 });
@@ -424,6 +494,18 @@ describe('闸后装配:审批范围与出站扫描器', () => {
     const evalPass = await s.run('eval');
     expect(() => approveForRealBuild(s.cfg, host, evalPass)).toThrow();
   });
+  it('outboundPathScannerOf:取通过物的扫描策略,按组件口径(长路径放行,组件内高熵串与完整路径自定义词仍命中)', async () => {
+    const { s } = await legit();
+    s.cfg.egress.scan.custom_terms = ['org/secret-plan'];
+    const pass = await s.run('build');
+    s.cfg.egress.scan.custom_terms = []; // 闸后清空调用方配置不影响通过物
+    const sc = outboundPathScannerOf(pass);
+    expect(sc.scan('repo-docs/rules/org/quality-gates-on-changed-code.md')).toEqual([]);
+    expect(
+      sc.scan(`repo-docs/${['AKIA', 'ZYXWVUTSRQPONMLK'].join('')}/a.md`).length,
+    ).toBeGreaterThan(0);
+    expect(sc.scan('repo-docs/org/secret-plan/a.md').length).toBeGreaterThan(0);
+  });
   it('outboundScannerOf:取 cfg.egress.scan,命中合成高熵串 / 不命中普通正文', async () => {
     const { s } = await legit();
     const pass = await s.run('build');
@@ -431,5 +513,142 @@ describe('闸后装配:审批范围与出站扫描器', () => {
     const leaky = ['AKIA', 'ZYXWVUTSRQPONMLK'].join(''); // 运行时拼装的合成访问键形状
     expect(sc.scan(`value ${leaky} end`).length).toBeGreaterThan(0);
     expect(sc.scan('普通的公开文档正文').length).toBe(0);
+  });
+});
+
+describe('闸后装配:判定器身份绑定(§19.15 第 7 条)', () => {
+  type Spy = { models: unknown[]; calls: string[] };
+  const spyHost = (): { host: CliHost; spy: Spy } => {
+    const e = cliEnv();
+    const spy: Spy = { models: [], calls: [] };
+    Object.assign(e.host, {
+      env: { KW_TEST_ENDPOINT: ENDPOINT, [KEY_VAR]: synthKey },
+      httpTransportFactory: () => (spy.calls.push('transport'), {}),
+      httpAdapterFactories: {
+        gateway: (o: { models: unknown }) => (
+          spy.calls.push('adapter'),
+          spy.models.push(o.models),
+          { id: 'x', bound: 'enforced', inputUpperBound: () => 0, call: async () => ({}) }
+        ),
+      },
+    });
+    return { host: e.host, spy };
+  };
+  it('对照:与通过物一致的配置装配成功,适配器收到的 models 是通过物的深冻结快照', async () => {
+    const { s } = await legit();
+    const pass = await s.run('build');
+    const { host, spy } = spyHost();
+    approveForRealBuild(s.cfg, host, pass);
+    expect(spy.calls).toEqual(['transport', 'adapter']);
+    expect(spy.models[0]).toEqual({ extract: 'm-e', verify: 'm-v', curate: 'm-c' });
+    expect(Object.isFrozen(spy.models[0])).toBe(true);
+    expect(pass.judge).toMatchObject({ adapter: 'gateway', model: 'm-v' });
+  });
+  it('过闸后改 model.models.verify(或任一模型名 / 协议 / 适配器)-> judge_identity,工厂零调用', async () => {
+    const muts: Array<[string, (c: ValidatedConfig) => void]> = [
+      ['verify', (c) => void ((c.model.models as Record<string, string>)['verify'] = 'm-other')],
+      ['extract', (c) => void ((c.model.models as Record<string, string>)['extract'] = 'm-other')],
+      ['protocol', (c) => void Object.assign(c.model, { protocol: 'responses' })],
+      ['adapter', (c) => void Object.assign(c.model, { adapter: 'claude-api' })],
+    ];
+    for (const [name, mut] of muts) {
+      const { s } = await legit();
+      const pass = await s.run('build');
+      mut(s.cfg);
+      const { host, spy } = spyHost();
+      expect(() => approveForRealBuild(s.cfg, host, pass), name).toThrow(/judge_identity/);
+      expect(spy.calls, name).toEqual([]);
+    }
+  });
+  it('装配之后再改调用方的 model.models:适配器已持有的是通过物快照,不随之变化', async () => {
+    const { s } = await legit();
+    const pass = await s.run('build');
+    const { host, spy } = spyHost();
+    approveForRealBuild(s.cfg, host, pass);
+    (s.cfg.model.models as Record<string, string>)['verify'] = 'm-other';
+    expect((spy.models[0] as Record<string, string>)['verify']).toBe('m-v');
+    expect(s.cfg.model.models).not.toBe(spy.models[0]);
+  });
+});
+
+describe('闸后装配:源列表在入口固定 + 输出别名', () => {
+  it('过闸后、枚举期间追加一个根在覆盖层之外的源:不进入读取,底层 fs 对它零调用,快照仍是已验证的 13 个文件', async () => {
+    const { s } = await legit();
+    const pass = await s.run('build');
+    s.mem.writeFile('/other/corpus/evil.md', '# evil\n');
+    const log: string[] = [];
+    const rec = new Proxy(s.mem as FsPort, {
+      get(t, k, r) {
+        const v = Reflect.get(t, k, r) as unknown;
+        if (typeof v !== 'function') return v;
+        return (...a: unknown[]) => {
+          if (typeof a[0] === 'string') log.push(`${String(k)} ${a[0]}`);
+          return (v as (...x: unknown[]) => unknown).apply(t, a);
+        };
+      },
+    });
+    const reader = sealedSourceReaderOf({ fs: rec, clock: { now: () => NOW } }, pass, true);
+    const src = s.cfg.sources[0] as ValidatedConfig['sources'][number];
+    const c: ValidatedConfig = { ...s.cfg, sources: [src] };
+    const p = reader.freeze(c, 0);
+    // 第一个源的枚举挂起(封存 fs 的 await)期间,调用方追加另一个类别已允许的源
+    c.sources.push({ ...src, id: 'late', root: '/other/corpus', rootIdentity: 'z:9' });
+    const snap = await p;
+    expect(snap.manifest.files.map((f) => f.path).sort()).toEqual(
+      KW5_WHITELIST_V1.map((x) => `repo-docs/${x}`).sort(),
+    );
+    expect(log.filter((l) => l.includes('/other'))).toEqual([]);
+  });
+  it('data_dir/staged 预置为指向语料根的符号链接:G3 通过,但封存写入被拒(output_alias),语料根零新增', async () => {
+    const { s } = await legit();
+    const pass = await s.run('build'); // G3 只比较配置里的两个输出根,不看其下的子目录
+    s.mem.symlink(`${OUT}/corpus`, '/data/kw/staged'); // 子目录是预置的链接(与「闸后才出现」同样要拒)
+    const before = s.mem.walk(`${OUT}/corpus`).join('\n');
+    const reader = sealedSourceReaderOf({ fs: s.mem, clock: { now: () => NOW } }, pass, false);
+    expect(await outcome(reader.freeze(s.cfg, 0))).toEqual({
+      code: 'E_REAL_CORPUS_GATE',
+      detail: { reason: 'output_alias' },
+    });
+    expect(s.mem.walk(`${OUT}/corpus`).join('\n')).toBe(before);
+  });
+  it('对照:data_dir/staged 是普通目录时同一非 dry-run 冻结成功(快照写进 data_dir)', async () => {
+    const { s } = await legit();
+    const pass = await s.run('build');
+    const reader = sealedSourceReaderOf({ fs: s.mem, clock: { now: () => NOW } }, pass, false);
+    const snap = await reader.freeze(s.cfg, 0);
+    expect(snap.manifest.files.length).toBe(KW5_WHITELIST_V1.length);
+    expect(s.mem.exists('/data/kw/staged')).toBe(true);
+  });
+});
+
+describe('闸后装配:answer 审批存在时 build 仍不授权', () => {
+  it('原始 answer 审批确能匹配(对照),真装配的 check 与 authorize 仍拒;purposes 不含 answer', async () => {
+    const { s } = await legit();
+    const raw = createApprovalGate({ approvals: [...s.cfg.egress.approvals] });
+    const dest = { adapter: 'gateway', endpoint: ENDPOINT, account: 'acct' } as const;
+    const pass = await s.run('build');
+    const cats = [pass.corpus.lock.category];
+    // 对照:这条 answer 审批本身有效(目的地、账户、类别、有效期都匹配),缺了它下面的拒绝就不构成证据
+    expect(raw.check(dest, cats, 'answer', NOW).ok).toBe(true);
+    expect(raw.authorize(dest, cats, 'answer', NOW)).not.toMatchObject({ kind: 'denied' });
+    const e = cliEnv();
+    Object.assign(e.host, {
+      env: { KW_TEST_ENDPOINT: ENDPOINT, [KEY_VAR]: synthKey },
+      httpTransportFactory: () => ({}),
+      httpAdapterFactories: {
+        gateway: () => ({
+          id: 'x',
+          bound: 'enforced',
+          inputUpperBound: () => 0,
+          call: async () => ({}),
+        }),
+      },
+    });
+    const a = approveForRealBuild(s.cfg, e.host, pass);
+    expect(a.gate.check(dest, [...a.categories], 'answer', NOW).ok).toBe(false);
+    expect(a.gate.authorize(dest, [...a.categories], 'answer', NOW)).toMatchObject({
+      kind: 'denied',
+    });
+    expect([...pass.purposes]).not.toContain('answer');
   });
 });

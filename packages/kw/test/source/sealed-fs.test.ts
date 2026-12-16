@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { FsPort } from '../../src/ports/fs.js';
+import { KwError } from '../../src/ports/errors.js';
 import { FsNotFoundError, identityOf } from '../../src/ports/fs.js';
 import { createSealedFs } from '../../src/source/sealed-fs.js';
 import { utf8 } from '../../src/util/hash.js';
@@ -155,5 +156,66 @@ describe('createSealedFs:根下读取全部来自封存字节', () => {
     expect(() => createSealedFs(trapBase(), { ...t, root: 'rel/corpus' })).toThrow();
     expect(() => createSealedFs(trapBase(), { ...t, rootIdentity: 'noid' })).toThrow();
     expect(() => createSealedFs(trapBase(), tree({ '../x.md': 'x' }))).toThrow();
+  });
+});
+
+/**
+ * 根外写入的别名拒绝(§19.15 第 3 条):G3 只比较配置里的输出根;输出子目录若预置为指向语料根的符号链接
+ * (或其祖先链接到根的祖先),根外路径解析后落进语料根 -> 拒,且不碰底层、语料根零新增。
+ */
+describe('createSealedFs:根外路径经符号链接解析落进语料根', () => {
+  const reasonOf = async (p: Promise<unknown>): Promise<string> => {
+    try {
+      await p;
+    } catch (e) {
+      return e instanceof KwError ? String(e.detail['reason']) : `other:${(e as Error).message}`;
+    }
+    return 'NO_ERROR';
+  };
+  const world = (): MemFs => {
+    const mem = new MemFs(1000);
+    mem.writeFile(`${ROOT}/README.md`, '# readme\n');
+    mem.mkdirp('/data/kw', 0o700);
+    mem.symlink(ROOT, '/data/kw/staged'); // 子目录预置为指向语料根的链接
+    mem.symlink('/c', '/data/kw/up'); // 祖先链接:/data/kw/up/corpus/... 即语料根之下
+    mem.mkdirp('/elsewhere', 0o755);
+    mem.symlink('/elsewhere', '/data/kw/fine'); // 对照:链接到根外
+    return mem;
+  };
+  it('mkdir / open(create) / rename / link / unlink / rmdir / chmod / fsyncDir / lstat / opendir / realpath 一律 output_alias,语料根零新增', async () => {
+    const mem = world();
+    const before = mem.walk(ROOT).join('|');
+    const fs = createSealedFs(mem, tree());
+    const a = '/data/kw/staged/new';
+    const deep = '/data/kw/up/corpus/x/y';
+    for (const p of [a, deep, '/data/kw/staged', '/data/kw/staged/a/b/c']) {
+      expect(await reasonOf(fs.mkdir(p, 0o700)), `mkdir ${p}`).toBe('output_alias');
+      expect(await reasonOf(fs.open(p, 'create_excl', 0o600)), `open ${p}`).toBe('output_alias');
+      expect(await reasonOf(fs.unlink(p)), `unlink ${p}`).toBe('output_alias');
+      expect(await reasonOf(fs.rmdir(p)), `rmdir ${p}`).toBe('output_alias');
+      expect(await reasonOf(fs.chmod(p, 0o600)), `chmod ${p}`).toBe('output_alias');
+      expect(await reasonOf(fs.fsyncDir(p)), `fsyncDir ${p}`).toBe('output_alias');
+      expect(await reasonOf(fs.lstat(p)), `lstat ${p}`).toBe('output_alias');
+      expect(await reasonOf(fs.opendir(p)), `opendir ${p}`).toBe('output_alias');
+      expect(await reasonOf(fs.realpath(p)), `realpath ${p}`).toBe('output_alias');
+      expect(await reasonOf(fs.open(p, 'read')), `open read ${p}`).toBe('output_alias');
+    }
+    // rename / link:任一端别名都拒
+    expect(await reasonOf(fs.rename('/data/kw/fine/a', a))).toBe('output_alias');
+    expect(await reasonOf(fs.rename(a, '/data/kw/fine/a'))).toBe('output_alias');
+    expect(await reasonOf(fs.link('/data/kw/fine/a', a))).toBe('output_alias');
+    expect(await reasonOf(fs.link(a, '/data/kw/fine/a'))).toBe('output_alias');
+    expect(mem.walk(ROOT).join('|')).toBe(before);
+  });
+  it('对照:指向根外的链接与普通目录的写入照常委托(不误拒)', async () => {
+    const mem = world();
+    const fs = createSealedFs(mem, tree());
+    await fs.mkdir('/data/kw/fine/snap', 0o700);
+    expect(mem.exists('/elsewhere/snap')).toBe(true);
+    await fs.mkdir('/data/kw/plain', 0o700);
+    const fd = await fs.open('/data/kw/plain/f', 'create_excl', 0o600);
+    await fs.write(fd, utf8('x'));
+    await fs.close(fd);
+    expect(mem.readText('/data/kw/plain/f')).toBe('x');
   });
 });
