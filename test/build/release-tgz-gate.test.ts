@@ -294,25 +294,28 @@ describe('M13-8 发布前门禁:相位哨兵 G5(真实产物)', () => {
     expect(codes(g)).toEqual(['REL_PHASE_MULTI']);
   });
 
-  it('M13-8 非法值(99 / 01 / -1 / 1.5 / 空)→ 只触发 REL_PHASE_INVALID', async () => {
-    for (const v of ['99', '01', '-1', '1.5', '']) {
+  // 每个变体各自一条用例(每条只起一次门禁子进程),不在单条用例里串行跑多个子进程
+  it.each(['99', '01', '-1', '1.5', ''])(
+    'M13-8 非法值 %j → 只触发 REL_PHASE_INVALID',
+    async (v) => {
       const g = await gateAt(0, (f) => void rewriteSentinels(f, () => lit(v)));
       expect(g.code, v).toBe(1);
       expect(codes(g), v).toEqual(['REL_PHASE_INVALID']);
-    }
-  });
+    },
+  );
 
-  it('M13-8 哨兵与构建期相位不一致 → 只触发 REL_PHASE_MISMATCH(带 0 哨兵的非 0 构建不能借 V0 例外溜过)', async () => {
-    for (const [bp, sv] of [
-      [2, '0'],
-      [1, '0'],
-      [0, '2'],
-    ] as const) {
+  it.each([
+    [2, '0'],
+    [1, '0'],
+    [0, '2'],
+  ] as const)(
+    'M13-8 哨兵与构建期相位不一致(构建期 %i / 哨兵 %s)→ 只触发 REL_PHASE_MISMATCH(带 0 哨兵的非 0 构建不能借 V0 例外溜过)',
+    async (bp, sv) => {
       const g = await gateAt(bp, (f) => synth(f, sv, { auto: { phase: Number(sv) } }));
       expect(g.code, `${bp}/${sv}`).toBe(1);
       expect(codes(g), `${bp}/${sv}`).toEqual(['REL_PHASE_MISMATCH']);
-    }
-  });
+    },
+  );
 
   it('M13-8 .map / .d.ts / 非 dist 路径里的同形文本不计(不会让好包变成 MULTI)', async () => {
     const g = await gateAt(0, (f) => {
@@ -337,22 +340,23 @@ describe('M13-8 发布前门禁:相位哨兵 G5(真实产物)', () => {
     expect(codes(g)).toEqual(['REL_PHASE_MISMATCH']);
   });
 
-  it('M13-8 合成相位 2:不是 JSON / 非零退出 / 缺 auto.phase / phase 非整数 / phase 在顶层 → 只触发 REL_PHASE_UNREADABLE', async () => {
-    const cases: [string, StatusOut][] = [
-      ['garbage', 'garbage'],
-      ['fail', 'fail'],
-      ['missing', { auto: {} }],
-      ['no auto', {}],
-      ['string', { auto: { phase: '2' } }],
-      ['float', { auto: { phase: 2.5 } }],
-      ['top-level only', { phase: 2 }],
-    ];
-    for (const [name, out] of cases) {
+  const unreadableCases: [string, StatusOut][] = [
+    ['garbage', 'garbage'],
+    ['fail', 'fail'],
+    ['missing', { auto: {} }],
+    ['no auto', {}],
+    ['string', { auto: { phase: '2' } }],
+    ['float', { auto: { phase: 2.5 } }],
+    ['top-level only', { phase: 2 }],
+  ];
+  it.each(unreadableCases)(
+    'M13-8 合成相位 2:运行期输出 %s(不是 JSON / 非零退出 / 缺 auto.phase / phase 非整数 / phase 在顶层)→ 只触发 REL_PHASE_UNREADABLE',
+    async (name, out) => {
       const g = await gateAt(2, (f) => synth(f, '2', out));
       expect(g.code, name).toBe(1);
       expect(codes(g), name).toEqual(['REL_PHASE_UNREADABLE']);
-    }
-  });
+    },
+  );
 
   it('M13-8 合成相位 0:V0 不调用运行期取数(显式例外);对照:同一桩在相位 2 下确实会被调用', async () => {
     const marker = path.join(real.sb.home, 'status-ran-marker');
