@@ -9,14 +9,7 @@ import { createModelSupportJudge, JUDGE_SYSTEM, judgeUser } from '../../src/mode
 import type { ModelPipeline, PipelineResult } from '../../src/ports/model.js';
 import type { Candidate, Chunk } from '../../src/ports/types.js';
 import { makeModelEnv, scriptOf } from '../helpers/model-env.js';
-import {
-  chunkOf,
-  FILE,
-  judgeReqOf,
-  newProvenance,
-  QUOTE,
-  TEXT,
-} from '../helpers/provenance-env.js';
+import { chunkOf, FILE, judgeReqOf, newProvenance, QUOTE } from '../helpers/provenance-env.js';
 
 /**
  * KW5 S5.3b-2:抽取 / 判定两个生产者接入来源标签——发送字节与既有请求逐字节相同、候选记录由抽取阶段在产出时签发、
@@ -68,7 +61,7 @@ describe('抽取:带来源发送,字节与既有请求相同', () => {
     const r = await src.extract(asChunk());
     expect(r.kind).toBe('ok');
     expect(e.sent).toEqual([{ system: EXTRACT_SYSTEM, user: extractUser(asChunk()) }]);
-    expect(p.hasCandidates({ text: TEXT }, [QUOTE])).toBe(true);
+    expect(p.hasCandidates(chunkOf(), [QUOTE])).toBe(true);
   });
   it('引文不是块子串的候选:抽取结果仍返回,但没有候选记录(后续 verify 无来源)', async () => {
     const p = newProvenance();
@@ -85,7 +78,7 @@ describe('抽取:带来源发送,字节与既有请求相同', () => {
       provenance: p,
     });
     expect((await src.extract(asChunk())).kind).toBe('ok');
-    expect(p.hasCandidates({ text: TEXT }, ['INVENTED QUOTE'])).toBe(false);
+    expect(p.hasCandidates(chunkOf(), ['INVENTED QUOTE'])).toBe(false);
     expect(p.verifySend(judgeReqOf({ quote: 'INVENTED QUOTE' }))).toBeNull();
   });
   it('文件不在锁内 / 摘要不符:该块失败(provenance),零请求;不记入 stats.denied', async () => {

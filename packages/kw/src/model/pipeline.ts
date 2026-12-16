@@ -63,6 +63,29 @@ export type ModelPipelineDeps = {
 const MAX_RETRY_AFTER_MS = 60_000;
 
 const TAGGED_KEYS = ['call_id', 'max_output_tokens', 'purpose', 'send'];
+
+/** 带来源请求入口快照:自有键恰为四个、全是数据属性(getter 不执行)、标量合法;任一不符 -> null(拒,不抛)。 */
+function snapshotTagged(r: object): TaggedModelRequest | null {
+  try {
+    const keys = Reflect.ownKeys(r);
+    if (keys.length !== TAGGED_KEYS.length) return null;
+    const v: Record<string, unknown> = {};
+    for (const k of TAGGED_KEYS) {
+      const d = Object.getOwnPropertyDescriptor(r, k);
+      if (d === undefined || !('value' in d)) return null;
+      v[k] = d.value;
+    }
+    if (keys.some((k) => typeof k !== 'string' || !TAGGED_KEYS.includes(k))) return null;
+    if (v['purpose'] !== 'extract' && v['purpose'] !== 'verify') return null;
+    if (!Number.isSafeInteger(v['max_output_tokens']) || (v['max_output_tokens'] as number) <= 0)
+      return null;
+    if (typeof v['call_id'] !== 'string' || v['call_id'] === '') return null;
+    if (typeof v['send'] !== 'object' || v['send'] === null) return null;
+    return v as TaggedModelRequest;
+  } catch {
+    return null;
+  }
+}
 const isTagged = (r: object): boolean => 'send' in r;
 
 /** 载荷深冻结(字符串不可变;数组与元素对象冻结)。 */
@@ -155,21 +178,11 @@ export function createModelPipeline(d: ModelPipelineDeps): ModelPipeline {
       // 真路径收到裸 system / user、或夹具路径收到带来源的请求,一律拒(预留之前,零账本行、零请求)
       // MUTATION-ANCHOR: M-S53B-TAG-REAL-REQUIRED(真路径放行不带标签的裸请求 -> 调用方靠「不带标签」降级)
       if (tagged !== (d.provenance !== undefined)) return { kind: 'denied', layer: 'provenance' };
-      if (tagged) {
-        const k = Object.keys(reqIn).sort();
-        if (k.length !== TAGGED_KEYS.length || !k.every((x, i) => x === TAGGED_KEYS[i]))
-          return { kind: 'denied', layer: 'provenance' };
-      }
+      // 带来源请求的入口只收精确四个自有数据属性(不看原型 / getter / symbol / 不可枚举键),且值通过标量校验
+      const snap = tagged ? snapshotTagged(reqIn) : null;
+      if (tagged && snap === null) return { kind: 'denied', layer: 'provenance' };
       const req = tagged
-        ? (() => {
-            const t = reqIn as TaggedModelRequest;
-            return {
-              purpose: t.purpose,
-              max_output_tokens: t.max_output_tokens,
-              call_id: t.call_id,
-              send: t.send,
-            };
-          })()
+        ? (snap as TaggedModelRequest)
         : (() => {
             const r = reqIn as UnauthorizedModelRequest;
             return { ...r, ...(r.paths !== undefined ? { paths: [...r.paths] } : {}) };
@@ -189,6 +202,8 @@ export function createModelPipeline(d: ModelPipelineDeps): ModelPipeline {
         // 每次尝试**一次**生成冻结的最终有效载荷:来源校验、扫描、估算、授权、适配器入参都从它取(重试重新生成并重新校验)
         // MUTATION-ANCHOR: M-S53B-PAYLOAD-SINGLE(校验 / 扫描 / 发送改用不同的对象 -> 预留等待期间改写原请求,适配器收到未校验未扫描的字节)
         const dest = d.resolveDestination();
+        // 本次尝试独立持有的令牌(每次尝试新建):标签绑它,校验时核对;同号的另一次装配的标签混不进来
+        const attemptToken = Object.freeze({});
         let system: string;
         let user: string;
         let tags: FinalPayload['tags'] = [];
@@ -200,6 +215,7 @@ export function createModelPipeline(d: ModelPipelineDeps): ModelPipeline {
             purpose: tr.purpose,
             call_id: tr.call_id,
             attempt,
+            token: attemptToken,
           });
           if (!asm.ok) return { kind: 'denied', layer: 'provenance' };
           ({ system, user, tags, exempt } = asm);
@@ -218,6 +234,7 @@ export function createModelPipeline(d: ModelPipelineDeps): ModelPipeline {
           max_output_tokens: req.max_output_tokens,
           call_id: req.call_id,
           attempt,
+          attempt_token: attemptToken,
           destination: dest,
           adapter: d.adapter.id,
           protocol: wf.protocol,

@@ -191,13 +191,14 @@ describe('同一份冻结载荷(M-S53B-PAYLOAD-SINGLE)', () => {
     // 预留 = 载荷 system + user 字节 + 输出上限(fake 适配器的上界公式)
     expect(ledgerText(e)).toContain(`"call_id":"${pl.call_id}"`);
   });
-  it('预留等待期间调用方改写原请求对象:不影响已校验的载荷(适配器收到的仍是校验过的字节)', async () => {
+  it('预留等待期间调用方改写原请求对象:预留估算、授权用途、适配器入参都仍以已校验载荷为准', async () => {
     const p = newProvenance();
     const req = taggedOf(p);
+    const { gate, seen } = spyGate(p.gate);
     const e = makeModelEnv({
       script: scriptOf({ ok: { text: OK_TEXT } }),
       budget: BUDGET,
-      provenance: p.gate,
+      provenance: gate,
       onReserve: (live) => {
         const r = live as unknown as Record<string, unknown>;
         r['call_id'] = 'swapped';
@@ -207,10 +208,53 @@ describe('同一份冻结载荷(M-S53B-PAYLOAD-SINGLE)', () => {
     });
     const f = extractFixture(newProvenance());
     expect((await e.callTagged(req)).kind).toBe('ok');
-    expect(e.sent[0]?.system).toBe(f.asm.system);
-    expect(e.sent[0]?.user).toBe(f.asm.user);
-    expect(ledgerText(e)).toContain('"call_id":"x-1"');
+    const pl = seen.verified[0] as FinalPayload;
+    expect(e.sent).toEqual([{ system: f.asm.system, user: f.asm.user }]);
+    // 预留入参 = 载荷字段(估算用载荷的 system / user,不是改写后的值)
+    expect(e.reserves.args).toEqual([
+      {
+        purpose: 'extract',
+        call_id: 'x-1',
+        input_upper: e.adapter.inputUpperBound({ system: pl.system, user: pl.user }),
+        output_cap: 100,
+      },
+    ]);
     expect(ledgerText(e)).not.toContain('swapped');
+  });
+  it('入口只收精确四个自有数据属性:getter / symbol 键 / 不可枚举键 / 畸形标量 -> 拒(不抛、零副作用)', async () => {
+    const p = newProvenance();
+    const e = makeModelEnv({
+      script: scriptOf({ ok: { text: OK_TEXT } }),
+      budget: BUDGET,
+      provenance: p.gate,
+    });
+    const good = taggedOf(p);
+    const withGetter = { ...good };
+    Object.defineProperty(withGetter, 'call_id', {
+      enumerable: true,
+      get() {
+        throw new Error('getter must not run');
+      },
+    });
+    const withSymbol = { ...good, [Symbol('x')]: 1 };
+    const hidden = { ...good };
+    Object.defineProperty(hidden, 'extra', { value: 1, enumerable: false });
+    const bad = [
+      withGetter,
+      withSymbol,
+      hidden,
+      { ...good, max_output_tokens: 0 },
+      { ...good, max_output_tokens: 1.5 },
+      { ...good, max_output_tokens: '100' },
+      { ...good, call_id: '' },
+      { ...good, call_id: 7 },
+      { ...good, send: null },
+      { ...good, purpose: 'curate' },
+    ];
+    for (const b of bad) {
+      expect(await e.callTagged(b as never)).toEqual({ kind: 'denied', layer: 'provenance' });
+    }
+    zeroEffects(e);
   });
   it('重试:每次尝试重新装配并重新校验,新标签不复用;适配器两次收到的字节相同', async () => {
     const p = newProvenance();

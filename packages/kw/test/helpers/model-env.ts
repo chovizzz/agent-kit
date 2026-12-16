@@ -59,8 +59,11 @@ export type ModelEnv = BudgetEnv & {
   sent: Array<{ system: string; user: string }>;
   /** 适配器收到的请求里是否带着扫描专用的 `paths`(必须恒为 false)。 */
   pathsSeen: boolean[];
-  /** 预留被调用的次数。 */
-  reserves: { n: number };
+  /** 预留被调用的次数,及每次收到的入参(用途 / call_id / 上界 / 输出上限)。 */
+  reserves: {
+    n: number;
+    args: Array<{ purpose: string; call_id: string; input_upper: number; output_cap: number }>;
+  };
   /** 发送前审批预检(`check`)被调用的次数。 */
   approvalChecks: { n: number };
 };
@@ -105,13 +108,19 @@ export function makeModelEnv(
     sent.push({ system: r.system, user: r.user });
     return realCall(r, s);
   };
-  const reserves = { n: 0 };
+  const reserves: ModelEnv['reserves'] = { n: 0, args: [] };
   const approvalChecks = { n: 0 };
   let live: UnauthorizedModelRequest | null = null;
   const pipeline = createModelPipeline({
     budget: {
       reserve: (r) => {
         reserves.n++;
+        reserves.args.push({
+          purpose: r.purpose,
+          call_id: r.call_id,
+          input_upper: r.input_upper,
+          output_cap: r.output_cap,
+        });
         if (o.onReserve !== undefined && live !== null) o.onReserve(live);
         return env.gate.reserve(r);
       },

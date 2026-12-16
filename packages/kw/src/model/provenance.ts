@@ -24,6 +24,7 @@ import type {
   VerifyResult,
 } from '../ports/provenance.js';
 import type { Chunk, JudgeRequest } from '../ports/types.js';
+import { escDisplay } from '../util/display-esc.js';
 import { canonicalJson, sha256Hex } from '../util/hash.js';
 
 /** 受控模板 id -> 文本:由组合根在装配时给定(类型上没有调用方数据入口)。 */
@@ -49,8 +50,11 @@ export type Provenance = {
   recordChunk(c: ChunkFacts): SourceRecord | null;
   /** 签发候选的生成记录:引文不是该块的子串 -> null(链断,不补签)。 */
   recordCandidate(chunk: SourceRecord, quote: string): SourceRecord | null;
-  /** 该块是否已有这些引文的候选记录(缓存命中是否带证据)。 */
-  hasCandidates(c: Pick<Chunk, 'text'>, quotes: readonly string[]): boolean;
+  /**
+   * **这个块**(按 `chunk_id / file / file_sha256 / 块文本摘要` 取它自己的记录)是否已有这些引文的候选记录;
+   * 没有块记录 / 引文清单为空(空结果没有产出证据)/ 任一引文无记录 -> false。不新签发任何记录。
+   */
+  hasCandidates(c: ChunkFacts, quotes: readonly string[]): boolean;
   extractSend(chunk: SourceRecord): SendSpec;
   /** 判定请求的发送规格;块或候选没有本实例签发的记录 -> null。 */
   verifySend(req: JudgeRequest): SendSpec | null;
@@ -76,6 +80,8 @@ type TagInfo = {
   purpose: SendPurpose;
   call_id: string;
   attempt: number;
+  /** 管线为本次尝试独立持有的令牌:同号 (purpose, call_id, attempt) 的两次独立装配也互不通用。 */
+  token: object;
   slot: string;
   textSha: string;
   rec?: SourceRecord;
@@ -132,6 +138,7 @@ const KEYS_PAYLOAD = [
   'max_output_tokens',
   'call_id',
   'attempt',
+  'attempt_token',
   'destination',
   'adapter',
   'protocol',
@@ -144,14 +151,15 @@ const sameKeys = (o: object, want: readonly string[]): boolean => {
   return k.length === want.length && k.every((x, i) => x === want[i]);
 };
 
-/** 引文是块的子串(json / csv:块里的呈现带转义,同样接受转义形态;其余形态 fail-closed 拒)。 */
+/**
+ * 引文是块的子串:原样子串;json / csv 块里的值按切块器的规范呈现转义(`escDisplay`,与切块器共用)后再比。
+ * markdown / text 块只接受原样子串;其余形态 fail-closed 拒。
+ */
 // MUTATION-ANCHOR: M-S53B-TAG-QUOTE-SUBSTRING(去掉子串检查 -> 非授权块内容的引文被签发 / 放行)
-function quoteInChunk(text: string, quote: string): boolean {
+function quoteInChunk(format: string, text: string, quote: string): boolean {
   if (quote.length === 0) return false;
   if (text.includes(quote)) return true;
-  const j = JSON.stringify(quote).slice(1, -1);
-  if (text.includes(j)) return true;
-  return text.includes(quote.replaceAll('"', '""'));
+  return (format === 'json' || format === 'csv') && text.includes(escDisplay(quote));
 }
 
 const headOf = (i: ChunkInfo): { head: string; fileAt: number } => {
@@ -171,6 +179,18 @@ export function createProvenance(init: ProvenanceInit): Provenance {
   const records = new WeakMap<object, ChunkInfo | CandInfo>();
   const tagInfo = new WeakMap<object, TagInfo>();
   const byText = new Map<string, SourceRecord[]>();
+  /** 同一块(同 id / 文件 / 摘要 / 形态 / 文本)只有一条记录:候选记录按**这个块**登记与查询。 */
+  const byChunk = new Map<string, SourceRecord>();
+  const chunkKey = (c: ChunkFacts): string =>
+    canonicalJson([
+      c.chunk_id,
+      c.file,
+      c.file_sha256,
+      c.format,
+      c.span.start,
+      c.span.end,
+      sha(c.text),
+    ]);
   const candidates = new WeakMap<object, Map<string, SourceRecord>>();
 
   const mkRecord = (kind: 'chunk' | 'candidate', info: ChunkInfo | CandInfo): SourceRecord => {
@@ -204,6 +224,9 @@ export function createProvenance(init: ProvenanceInit): Provenance {
       c.span.end < c.span.start
     )
       return null;
+    const key = chunkKey(c);
+    const had = byChunk.get(key);
+    if (had !== undefined) return had;
     const info: ChunkInfo = {
       kind: 'chunk',
       ctx,
@@ -216,6 +239,7 @@ export function createProvenance(init: ProvenanceInit): Provenance {
       end: c.span.end,
     };
     const rec = mkRecord('chunk', info);
+    byChunk.set(key, rec);
     const list = byText.get(info.textSha) ?? [];
     list.push(rec);
     byText.set(info.textSha, list);
@@ -224,7 +248,8 @@ export function createProvenance(init: ProvenanceInit): Provenance {
 
   const recordCandidate = (chunk: SourceRecord, quote: string): SourceRecord | null => {
     const ci = chunkInfoOf(chunk);
-    if (ci === null || typeof quote !== 'string' || !quoteInChunk(ci.text, quote)) return null;
+    if (ci === null || typeof quote !== 'string' || !quoteInChunk(ci.format, ci.text, quote))
+      return null;
     const m = candidates.get(chunk) ?? new Map<string, SourceRecord>();
     const have = m.get(quote);
     if (have !== undefined) return have;
@@ -247,7 +272,7 @@ export function createProvenance(init: ProvenanceInit): Provenance {
 
   const tagOf = (
     kind: TagKind,
-    c: { purpose: SendPurpose; call_id: string; attempt: number },
+    c: { purpose: SendPurpose; call_id: string; attempt: number; token: object },
     slot: string,
     text: string,
     extra: { rec?: SourceRecord; templateId?: string } = {},
@@ -258,6 +283,7 @@ export function createProvenance(init: ProvenanceInit): Provenance {
       purpose: c.purpose,
       call_id: c.call_id,
       attempt: c.attempt,
+      token: c.token,
       slot,
       textSha: sha(text),
       ...extra,
@@ -384,6 +410,7 @@ export function createProvenance(init: ProvenanceInit): Provenance {
     try {
       if (typeof p !== 'object' || p === null || !sameKeys(p, KEYS_PAYLOAD)) return deny('shape');
       if (typeof p.system !== 'string' || typeof p.user !== 'string') return deny('shape');
+      if (typeof p.attempt_token !== 'object' || p.attempt_token === null) return deny('shape');
       if (!Array.isArray(p.tags) || !Array.isArray(p.exempt)) return deny('shape');
       const layout = (LAYOUT as Record<string, readonly SlotRule[] | undefined>)[p.purpose];
       if (layout === undefined) return deny('purpose');
@@ -421,7 +448,9 @@ export function createProvenance(init: ProvenanceInit): Provenance {
         if (t.ctx !== ctx) return deny('context');
         if (t.purpose !== p.purpose || t.slot !== rule.slot || !rule.kinds.includes(t.kind))
           return deny('layout');
-        if (t.attempt !== p.attempt || t.call_id !== p.call_id) return deny('attempt');
+        // MUTATION-ANCHOR: M-S53B-TAG-ATTEMPT-TOKEN(不核管线持有的尝试令牌 -> 同号的另一次装配的标签可混入本次载荷)
+        if (t.attempt !== p.attempt || t.call_id !== p.call_id || t.token !== p.attempt_token)
+          return deny('attempt');
         const text = body.slice(s.start, s.end);
         // MUTATION-ANCHOR: M-S53B-TAG-BYTE-BIND(不重算摘要 -> 改一个字节的载荷仍被放行)
         if (sha(text) !== t.textSha) return deny('bytes');
@@ -461,7 +490,7 @@ export function createProvenance(init: ProvenanceInit): Provenance {
         if (cand === undefined || recOf('fields') !== cand) return deny('chain');
         const ki = candInfoOf(cand);
         if (ki === null || ki.chunk !== chunkRec) return deny('chain');
-        if (!quoteInChunk(ci.text, ki.quote)) return deny('chain');
+        if (!quoteInChunk(ci.format, ci.text, ki.quote)) return deny('chain');
         if (bytes['quote'] !== JSON.stringify(ki.quote)) return deny('bytes');
         if (p.exempt.length !== 0) return deny('exempt');
       } else {
@@ -492,7 +521,10 @@ export function createProvenance(init: ProvenanceInit): Provenance {
     recordChunk,
     recordCandidate,
     hasCandidates(c, quotes) {
-      return quotes.every((q) => findCandidate(c.text, q) !== null);
+      // 只查这个块自己的记录(同文本的别的块有证据不算);块没签发过 / 没有候选 = 没有产出证据
+      const rec = byChunk.get(chunkKey(c));
+      const have = rec === undefined ? undefined : candidates.get(rec);
+      return have !== undefined && quotes.length > 0 && quotes.every((q) => have.has(q));
     },
     extractSend: (chunk) => Object.freeze({ send: 'extract', chunk }),
     verifySend(req) {

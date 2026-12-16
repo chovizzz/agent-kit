@@ -60,6 +60,8 @@ export type FinalPayload = {
   readonly max_output_tokens: number;
   readonly call_id: string;
   readonly attempt: number;
+  /** 管线为本次尝试独立生成的令牌(每次尝试一个新对象):标签绑定它,同号的另一次装配的标签不通用。 */
+  readonly attempt_token: object;
   readonly destination: {
     readonly adapter: string;
     readonly endpoint: string;
@@ -102,7 +104,7 @@ export type VerifyResult = { ok: true } | { ok: false; reason: ProvenanceDenyRea
 export interface ProvenanceGate {
   assemble(
     send: SendSpec,
-    ctx: { purpose: 'extract' | 'verify'; call_id: string; attempt: number },
+    ctx: { purpose: 'extract' | 'verify'; call_id: string; attempt: number; token: object },
   ): AssembleResult;
   verify(payload: FinalPayload): VerifyResult;
 }

@@ -1,4 +1,5 @@
 import { cpLength, sha256Hex } from '../util/hash.js';
+import { escDisplay as esc } from '../util/display-esc.js';
 import { isRedactedText, normalizeKey } from '../util/norm.js';
 import { ParseReject } from '../parse/errors.js';
 import { jsonLeaves, jsonRecords, parseJson, resolvePointer } from '../parse/json.js';
@@ -29,9 +30,6 @@ export type StructRecord = {
 export function fieldKey(f: FieldRef): string {
   return f.kind === 'json' ? `j:${f.record_index}:${f.pointer}` : `c:${f.record_index}:${f.column}`;
 }
-
-const esc = (v: string): string =>
-  v.replace(/\\/g, '\\\\').replace(/\r/g, '\\r').replace(/\n/g, '\\n');
 
 export type ParsedStruct = {
   records: StructRecord[];

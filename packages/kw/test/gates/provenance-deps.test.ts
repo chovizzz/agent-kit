@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { importsOf, srcFiles } from '../helpers/deps.js';
 
 /**
- * KW5 S5.3b-2 依赖闸(§19.16):`model/provenance.ts` 只引 `ports/` 与纯函数 `util/hash`(验证端口在 `ports/` 声明,
+ * KW5 S5.3b-2 依赖闸(§19.16):`model/provenance.ts` 只引 `ports/` 与纯函数 `util/hash`、`util/display-esc`(验证端口在 `ports/` 声明,
  * 具体实现在装配处注入);`ports/provenance.ts` 零运行时依赖;只有 `model/provenance.ts` 能签发标签 / 记录
  * (其余模块拿到的是 `ProvenanceGate` 的窄端口或不透明类型)。
  */
@@ -13,9 +13,9 @@ describe('来源标签依赖闸', () => {
     expect(prov).toBeDefined();
     expect(importsOf(prov?.text ?? '').length).toBeGreaterThan(0);
   });
-  it('model/provenance.ts 只引 ports/ 与 util/hash', () => {
+  it('model/provenance.ts 只引 ports/ 与 util/hash、util/display-esc', () => {
     for (const s of importsOf(prov?.text ?? ''))
-      expect(/^\.\.\/(ports\/[a-z-]+|util\/hash)\.js$/.test(s), s).toBe(true);
+      expect(/^\.\.\/(ports\/[a-z-]+|util\/(hash|display-esc))\.js$/.test(s), s).toBe(true);
   });
   it('ports/provenance.ts 只引本目录(类型)', () => {
     const f = files.find((x) => x.rel === 'ports/provenance.ts');
@@ -34,6 +34,6 @@ describe('来源标签依赖闸', () => {
       '../budget/gate.js',
       '../util/fs.js',
     ])
-      expect(/^\.\.\/(ports\/[a-z-]+|util\/hash)\.js$/.test(bad), bad).toBe(false);
+      expect(/^\.\.\/(ports\/[a-z-]+|util\/(hash|display-esc))\.js$/.test(bad), bad).toBe(false);
   });
 });

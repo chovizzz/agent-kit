@@ -14,6 +14,7 @@ import {
   CTX_V,
   CTX_X,
   extractFixture,
+  fresh,
   FILE,
   FILE_SHA,
   judgeReqOf,
@@ -143,12 +144,34 @@ describe('生成记录链(M-S53B-TAG-DERIVED-CHAIN / M-S53B-TAG-QUOTE-SUBSTRING)
     expect(p.recordCandidate(chunk, '')).toBeNull();
     expect(p.verifySend(judgeReqOf({ quote: 'NOT IN THE CHUNK' }))).toBeNull();
   });
-  it('块文本里的 json 转义形态的引文可签发;其余不匹配形态拒', () => {
+  it('结构化块按切块器的规范呈现转义比对(换行 / 反斜线;双引号不转义);markdown / text 只接受原样子串', () => {
     const p = newProvenance();
-    const text = '{"k":"say \\"hi\\""}';
-    const chunk = p.recordChunk(chunkOf({ text, format: 'json' })) as SourceRecord;
-    expect(p.recordCandidate(chunk, 'say "hi"')).not.toBeNull();
-    expect(p.recordCandidate(chunk, 'say hi')).toBeNull();
+    // 切块器的呈现行:`<指针>: <esc(解码值)>`;解码值里的换行显示为字面 `\\n`
+    const text = '/k: say "hi"\\nnext line\n';
+    const json = p.recordChunk(chunkOf({ text, format: 'json' })) as SourceRecord;
+    expect(p.recordCandidate(json, 'say "hi"\nnext line')).not.toBeNull();
+    expect(p.recordCandidate(json, 'say "hi"')).not.toBeNull(); // 原样子串
+    expect(p.recordCandidate(json, 'say \\"hi\\"')).toBeNull(); // 不是切块器的呈现
+    expect(p.recordCandidate(json, 'say hi')).toBeNull();
+    const md = p.recordChunk(
+      chunkOf({ text, format: 'markdown', chunk_id: 'md-1' }),
+    ) as SourceRecord;
+    expect(p.recordCandidate(md, 'say "hi"\nnext line')).toBeNull(); // markdown 不接受转义呈现
+    expect(p.recordCandidate(md, 'say "hi"')).not.toBeNull();
+  });
+  it('块记录幂等;hasCandidates 只认这个块自己的记录(同文本的别的块有证据不算);空清单 = 无证据', () => {
+    const p = newProvenance();
+    const a = p.recordChunk(chunkOf()) as SourceRecord;
+    expect(p.recordChunk(chunkOf())).toBe(a);
+    p.recordCandidate(a, QUOTE);
+    const other = chunkOf({ chunk_id: 'chunk-2' });
+    expect(p.hasCandidates(chunkOf(), [QUOTE])).toBe(true);
+    expect(p.hasCandidates(other, [QUOTE])).toBe(false); // 同文本、不同块:没有签发过
+    p.recordChunk(other);
+    expect(p.hasCandidates(other, [QUOTE])).toBe(false); // 记录了块也不等于有候选证据
+    expect(p.hasCandidates(chunkOf(), [])).toBe(false); // 空结果没有产出证据
+    expect(p.hasCandidates(chunkOf(), [QUOTE, 'Tuesday'])).toBe(false);
+    expect(newProvenance().hasCandidates(chunkOf(), [QUOTE])).toBe(false); // 重启后
   });
   it('没有抽取阶段签发的候选记录(旧缓存产物 / 重启后)-> 不可发送', () => {
     const p = newProvenance();
@@ -219,6 +242,52 @@ describe('生成记录链(M-S53B-TAG-DERIVED-CHAIN / M-S53B-TAG-QUOTE-SUBSTRING)
   });
 });
 
+describe('verify 载荷的逐槽重算与父子链(最终校验本身,不只装配)', () => {
+  it('fields 槽等长改一个字符(JSON 仍合法,标签与区间不变)-> 拒 bytes', () => {
+    const f = verifyFixture();
+    const s = f.payload.tags.find((t) => t.slot === 'fields') as PayloadSlot;
+    const at = f.payload.user.indexOf('service:window', s.start);
+    expect(at).toBeGreaterThanOrEqual(s.start);
+    const user = f.payload.user.slice(0, at) + 'service:windoX' + f.payload.user.slice(at + 14);
+    expect(user).toHaveLength(f.payload.user.length);
+    expect(reasonOf(f.p.gate.verify({ ...f.payload, user }))).toBe('bytes');
+  });
+  it('fields 与 quote 两个标签同时取自「另一个块」的合法装配 -> verify 拒 chain', () => {
+    const p = newProvenance();
+    const ctx = CTX_V;
+    const a = verifyFixture(p, ctx);
+    // 另一个块:同文本、不同 chunk_id;同一请求、同 call_id / attempt / 令牌,字节与标签摘要完全相同
+    const c2 = p.recordChunk(chunkOf({ chunk_id: 'chunk-2' })) as SourceRecord;
+    const k2 = p.recordCandidate(c2, QUOTE) as SourceRecord;
+    const b = p.gate.assemble(
+      { send: 'verify', chunk: c2, candidate: k2, request: judgeReqOf() },
+      ctx,
+    );
+    if (!b.ok) throw new Error('fixture');
+    expect(b.user).toBe(a.payload.user);
+    const pick = (slot: string) => (b.tags.find((t) => t.slot === slot) as PayloadSlot).tag;
+    const tags = a.payload.tags.map((t) =>
+      t.slot === 'fields' || t.slot === 'quote' ? { ...t, tag: pick(t.slot) } : t,
+    ) as PayloadSlot[];
+    expect(reasonOf(p.gate.verify({ ...a.payload, tags }))).toBe('chain');
+  });
+});
+
+describe('尝试令牌(M-S53B-TAG-ATTEMPT-TOKEN):同号 (purpose, call_id, attempt) 的两次独立装配互不通用', () => {
+  it('同一发送规格、同一 ctx 字段、不同令牌:把第一次装配的标签放进第二份相同正文的载荷 -> 拒 attempt', () => {
+    const f = extractFixture();
+    const ctx2 = fresh(CTX_X); // 同 purpose / call_id / attempt,新令牌
+    const second = f.p.gate.assemble(f.send, ctx2);
+    if (!second.ok) throw new Error('fixture');
+    expect(second.user).toBe(f.payload.user);
+    expect(f.p.gate.verify(payloadOf(second, ctx2))).toEqual({ ok: true });
+    const mixed = payloadOf(second, ctx2, { tags: f.payload.tags });
+    expect(reasonOf(f.p.gate.verify(mixed))).toBe('attempt');
+    expect(reasonOf(f.p.gate.verify({ ...f.payload, attempt_token: ctx2.token }))).toBe('attempt');
+    expect(reasonOf(f.p.gate.verify({ ...f.payload, attempt_token: null } as never))).toBe('shape');
+  });
+});
+
 describe('用途 / 槽位 / 尝试 / 模板(M-S53B-TAG-CONTEXT-BOUND / M-S53B-TAG-TEMPLATE-NO-DATA)', () => {
   it('answer / curate 无槽位表 -> 一律拒(purpose)', () => {
     const f = extractFixture();
@@ -243,9 +312,10 @@ describe('用途 / 槽位 / 尝试 / 模板(M-S53B-TAG-CONTEXT-BOUND / M-S53B-TA
     const f = extractFixture();
     expect(reasonOf(f.p.gate.verify({ ...f.payload, attempt: 2 }))).toBe('attempt');
     expect(reasonOf(f.p.gate.verify({ ...f.payload, call_id: 'x-2' }))).toBe('attempt');
-    const again = f.p.gate.assemble(f.send, { ...CTX_X, attempt: 2 });
+    const ctx2 = fresh(CTX_X, { attempt: 2 });
+    const again = f.p.gate.assemble(f.send, ctx2);
     if (!again.ok) throw new Error('fixture');
-    expect(f.p.gate.verify(payloadOf(again, { ...CTX_X, attempt: 2 }))).toEqual({ ok: true });
+    expect(f.p.gate.verify(payloadOf(again, ctx2))).toEqual({ ok: true });
     expect(again.tags[0]?.tag).not.toBe(f.payload.tags[0]?.tag);
   });
   it('槽位重排 / 重复同一标签 / 缺位 -> 拒(layout)', () => {
@@ -312,7 +382,7 @@ describe('属性:用途 × 标签组合(§7 -2 (c);M-S53B-TAG-PURPOSE-TABLE)', (
     const p = newProvenance();
     const x = extractFixture(p);
     const v = verifyFixture(p);
-    const x2 = extractFixture(p, { ...CTX_X, attempt: 2 });
+    const x2 = extractFixture(p, fresh(CTX_X, { attempt: 2 }));
     const pool = [...x.payload.tags, ...v.payload.tags, ...x2.payload.tags];
     const bases = { extract: x.payload, verify: v.payload } as const;
     fc.assert(
