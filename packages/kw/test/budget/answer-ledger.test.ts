@@ -1,0 +1,578 @@
+import { describe, expect, it } from 'vitest';
+import {
+  createFileAnswerLedger,
+  createMemoryAnswerLedger,
+  proveSameModel,
+  replayAnswerText,
+} from '../../src/budget/answer-ledger.js';
+import type { AnswerState } from '../../src/budget/answer-ledger.js';
+import { prepareAnswerLedgerDir } from '../../src/budget/answer-ledger-path.js';
+import { identSha256 } from '../../src/budget/answer-row.js';
+import { replayText } from '../../src/budget/ledger-core.js';
+import { PathGuard } from '../../src/paths/guard.js';
+import type { FsPort } from '../../src/ports/fs.js';
+import { canonicalJson, sha256Hex } from '../../src/util/hash.js';
+import { DATA, ManualClock, lockOptsFor } from '../helpers/budget-env.js';
+import {
+  A_OPEN,
+  A_RESERVE,
+  A_SETTLE,
+  ANSWER_DIR,
+  ANSWER_FILE,
+  IDENT,
+  IDENT_SHA,
+  QUOTA,
+  REQ,
+  makeAnswerEnv,
+  outcomeOf,
+} from '../helpers/answer-env.js';
+import { chainText } from '../helpers/ledger-chain.js';
+import { MemFs } from '../helpers/mem-fs.js';
+import { settled } from '../helpers/settled.js';
+
+/**
+ * KW5 S5.3b-3a:答题账本 `kw_answer_ledger:1`(CONTRACT §19.16 续)的行模式、重放、同模型证明与文件防线。
+ * 全部合成数据;无网络、无真模型。拒绝原因取自源码里的实际 reason 串(`row_<行类型>_<字段>` 等)。
+ */
+const reasonOf = (text: string): unknown => {
+  const o = outcomeOf(() => replayAnswerText(text, QUOTA));
+  return o.ok ? 'OK' : `${o.code}:${String((o.detail as { reason?: string }).reason)}`;
+};
+const withRow = (patch: Record<string, unknown>, base = A_RESERVE): string =>
+  chainText([A_OPEN, { ...base, ...patch }]);
+
+describe('行模式与重放', () => {
+  it('合法的 open / reserve / settle 三行:重放得到状态与已计额', () => {
+    const r = replayAnswerText(chainText([A_OPEN, A_RESERVE, A_SETTLE]), QUOTA);
+    expect(r.state.opened).toBe(true);
+    expect(r.state.lastSeq).toBe(3);
+    expect(r.state.res.size).toBe(1);
+    expect([...r.state.res.values()][0]?.settle?.charged).toBe(50);
+    expect(r.state.lastDay).toBe('2026-06-01');
+  });
+
+  it('逐字段负例:每个非法值都落成 E_LEDGER_CORRUPT 并点名字段(含 eval_judge 桶、未知键、身份摘要)', () => {
+    const cases: Array<[string, Record<string, unknown>, string]> = [
+      ['桶=eval_judge(该桶在本契约下恒空)', { bucket: 'eval_judge' }, 'row_a_reserve_bucket'],
+      ['桶缺失', { bucket: undefined }, 'row_a_reserve_bucket'],
+      ['身份摘要不是 64 位十六进制', { ident_sha256: 'abc' }, 'row_a_reserve_ident_sha256'],
+      ['身份摘要缺失', { ident_sha256: undefined }, 'row_a_reserve_ident_sha256'],
+      ['tokens != input_upper + output_cap', { tokens: 101 }, 'row_a_reserve_tokens'],
+      ['未知键(主账本字段混入)', { purpose: 'extract' }, 'row_a_reserve_purpose'],
+      ['arm 不在 {wiki, control}', { arm: 'judge' }, 'row_a_reserve_arm'],
+      ['day 不是真日期', { day: '2026-02-30' }, 'row_a_reserve_day'],
+      ['deadline 不是规范 ISO', { deadline: '2026-06-01 08:02:00' }, 'row_a_reserve_deadline'],
+      ['run_id 为空', { run_id: '' }, 'row_a_reserve_run_id'],
+      ['attempt 为 0', { attempt: 0 }, 'row_a_reserve_attempt'],
+      ['output_cap 为负', { output_cap: -1, tokens: 89 }, 'row_a_reserve_output_cap'],
+    ];
+    for (const [name, patch, field] of cases)
+      expect(reasonOf(withRow(patch)), name).toBe(`E_LEDGER_CORRUPT:${field}`);
+  });
+
+  it('a_open 的约束:首行必须是 a_open、只能是首行、额度身份等于文件主名、版本串精确', () => {
+    expect(reasonOf(chainText([A_RESERVE]))).toBe('E_LEDGER_CORRUPT:open_missing');
+    expect(reasonOf(chainText([A_OPEN, A_OPEN]))).toBe('E_LEDGER_CORRUPT:open_misplaced');
+    expect(reasonOf(chainText([{ ...A_OPEN, quota_id: sha256Hex('another') }]))).toBe(
+      'E_LEDGER_CORRUPT:quota_mismatch',
+    );
+    expect(reasonOf(chainText([{ ...A_OPEN, ver: 'kw_answer_ledger:2' }]))).toBe(
+      'E_LEDGER_CORRUPT:row_a_open_ver',
+    );
+    expect(reasonOf(chainText([{ ...A_OPEN, extra: 1 }]))).toBe(
+      'E_LEDGER_CORRUPT:row_a_open_extra',
+    );
+    expect(reasonOf(chainText([A_OPEN]))).toBe('OK');
+  });
+
+  it('状态转移:重复预留 / 无预留的结算 / 重复结算 / 结算额与原因不符', () => {
+    expect(reasonOf(chainText([A_OPEN, A_RESERVE, A_RESERVE]))).toBe(
+      'E_LEDGER_CORRUPT:duplicate_reserve',
+    );
+    expect(reasonOf(chainText([A_OPEN, A_SETTLE]))).toBe('E_LEDGER_CORRUPT:settle_without_reserve');
+    expect(reasonOf(chainText([A_OPEN, A_RESERVE, A_SETTLE, A_SETTLE]))).toBe(
+      'E_LEDGER_CORRUPT:double_settle',
+    );
+    // exact 的结算额不得超过预留
+    const big = { ...A_SETTLE, charged: 101, actual: { in: 100, out: 1 } };
+    expect(reasonOf(chainText([A_OPEN, A_RESERVE, big]))).toBe(
+      'E_LEDGER_CORRUPT:row_a_settle_charged',
+    );
+    // overrun 的结算额必须大于预留
+    const lowOverrun = { ...A_SETTLE, reason: 'overrun' };
+    expect(reasonOf(chainText([A_OPEN, A_RESERVE, lowOverrun]))).toBe(
+      'E_LEDGER_CORRUPT:row_a_settle_charged',
+    );
+    // 未知用量必须按预留全额
+    const unknownLow = {
+      t: 'a_settle',
+      run_id: 'run-1',
+      call_id: 'c1',
+      attempt: 1,
+      charged: 5,
+      reason: 'unknown_full',
+    };
+    expect(reasonOf(chainText([A_OPEN, A_RESERVE, unknownLow]))).toBe(
+      'E_LEDGER_CORRUPT:row_a_settle_charged',
+    );
+  });
+
+  it('哈希链:改动中间一行(仍是合法规范行)-> 下一行 chain_broken;不规范 JSON -> not_canonical', () => {
+    const lines = chainText([A_OPEN, A_RESERVE, A_SETTLE]).split('\n');
+    const row2 = JSON.parse(lines[1] as string) as Record<string, unknown>;
+    row2['deadline'] = '2026-06-01T08:05:00.000Z';
+    lines[1] = canonicalJson(row2);
+    expect(reasonOf(lines.join('\n'))).toBe('E_LEDGER_CORRUPT:chain_broken');
+    const spaced = chainText([A_OPEN]).replace('"quota_id":', '"quota_id": ');
+    expect(reasonOf(spaced)).toBe('E_LEDGER_CORRUPT:not_canonical');
+  });
+
+  it('与主账本互不相容(隔离):主账本读取端遇答题行 -> 拒;答题读取端遇主账本行 -> 拒', () => {
+    const mainRead = outcomeOf(() => replayText(chainText([A_OPEN])));
+    expect(mainRead).toMatchObject({ ok: false, code: 'E_LEDGER_CORRUPT' });
+    const answerRead = outcomeOf(() =>
+      replayAnswerText(chainText([{ t: 'build_open', build_id: 'b' }]), QUOTA),
+    );
+    expect(answerRead).toMatchObject({ ok: false, code: 'E_LEDGER_CORRUPT' });
+  });
+});
+
+describe('身份摘要 ident_sha256(M-S53B3-IDENT-FIELDS)', () => {
+  it('四个字段各改一个 -> 五个摘要两两不同;顺序不影响', () => {
+    const variants = [
+      IDENT,
+      { ...IDENT, adapter: 'other' },
+      { ...IDENT, model: 'other' },
+      { ...IDENT, wire_version: 'other' },
+      { ...IDENT, endpoint_origin_sha256: sha256Hex('https://other.example.invalid') },
+    ].map(identSha256);
+    expect(new Set(variants).size).toBe(5);
+    const reordered = {
+      wire_version: IDENT.wire_version,
+      model: IDENT.model,
+      endpoint_origin_sha256: IDENT.endpoint_origin_sha256,
+      adapter: IDENT.adapter,
+    };
+    expect(identSha256(reordered)).toBe(IDENT_SHA);
+  });
+  it('形状错误 -> E_INTERNAL(装配错误):缺字段 / 多字段 / 空串 / 端点摘要不是 64 位十六进制', () => {
+    const bad: unknown[] = [
+      { adapter: 'a', model: 'm', wire_version: 'w' },
+      { ...IDENT, extra: 'x' },
+      { ...IDENT, model: '' },
+      { ...IDENT, endpoint_origin_sha256: 'https://example.invalid' },
+      { ...IDENT, adapter: 7 },
+    ];
+    for (const [i, b] of bad.entries())
+      expect(
+        outcomeOf(() => identSha256(b as never)),
+        `bad[${i}]`,
+      ).toMatchObject({
+        ok: false,
+        code: 'E_INTERNAL',
+      });
+  });
+});
+
+describe('同模型证明 proveSameModel:四种失败分开报,缺证明不放行', () => {
+  const clock = new ManualClock();
+  /** 经内存账本逐行追加(走写入端校验),返回重放状态。 */
+  async function stateWith(
+    rows: Array<{ run: string; arm: 'wiki' | 'control'; call: string; ident?: string }>,
+  ): Promise<AnswerState> {
+    const l = createMemoryAnswerLedger(clock, QUOTA);
+    await l.withLock(async (tx) => {
+      for (const r of rows)
+        await tx.append({
+          t: 'a_reserve',
+          run_id: r.run,
+          arm: r.arm,
+          call_id: r.call,
+          attempt: 1,
+          bucket: 'eval_answer',
+          ident_sha256: r.ident ?? IDENT_SHA,
+          tokens: 100,
+          input_upper: 90,
+          output_cap: 10,
+          day: '2026-06-01',
+          deadline: '2026-06-01T08:02:00.000Z',
+        });
+    });
+    return replayAnswerText(l.text(), QUOTA).state;
+  }
+  const obs = (w: [number, number], c: [number, number]) => ({
+    wiki: { initiated: w[0], reserved: w[1] },
+    control: { initiated: c[0], reserved: c[1] },
+  });
+  const proof = (st: AnswerState, observed: ReturnType<typeof obs>, run = 'run-1') =>
+    outcomeOf(() =>
+      proveSameModel(st, { run_id: run, expected_ident_sha256: IDENT_SHA, observed }),
+    );
+
+  it('两臂各有预留行、笔数对得上、身份全等 -> ok', async () => {
+    const st = await stateWith([
+      { run: 'run-1', arm: 'wiki', call: 'w1' },
+      { run: 'run-1', arm: 'wiki', call: 'w2' },
+      { run: 'run-1', arm: 'control', call: 'c1' },
+    ]);
+    expect(
+      proveSameModel(st, {
+        run_id: 'run-1',
+        expected_ident_sha256: IDENT_SHA,
+        observed: obs([2, 2], [1, 1]),
+      }),
+    ).toEqual({
+      identity_proof: 'ok',
+      rows: { wiki: 2, control: 1 },
+    });
+  });
+  it('no_calls:某臂根本没有发起调用(即使另一臂有行)', async () => {
+    const st = await stateWith([{ run: 'run-1', arm: 'wiki', call: 'w1' }]);
+    expect(proof(st, obs([1, 1], [0, 0]))).toEqual({
+      ok: false,
+      code: 'E_EVAL_ARMS',
+      detail: { reason: 'model', part: 'no_calls' },
+    });
+  });
+  it('coverage:漏记的中间重试 / 多出的行 / 重复行 都对不上观测笔数', async () => {
+    const st = await stateWith([
+      { run: 'run-1', arm: 'wiki', call: 'w1' },
+      { run: 'run-1', arm: 'control', call: 'c1' },
+    ]);
+    const fail = { ok: false, code: 'E_EVAL_ARMS', detail: { reason: 'model', part: 'coverage' } };
+    expect(proof(st, obs([2, 2], [1, 1]))).toEqual(fail); // 观测到 2 次预留,账本只有 1 行
+    expect(proof(st, obs([1, 0], [1, 1]))).toEqual(fail); // 账本多出观测之外的行
+    const dup = await stateWith([
+      { run: 'run-1', arm: 'wiki', call: 'w1' },
+      { run: 'run-1', arm: 'wiki', call: 'w1-dup' },
+      { run: 'run-1', arm: 'control', call: 'c1' },
+    ]);
+    expect(proof(dup, obs([1, 1], [1, 1]))).toEqual(fail); // 观测 1 次,账本 2 行(重复)
+  });
+  it('coverage:别的 run 的行不计入本 run;本 run 观测与行数相等时照常通过', async () => {
+    const st = await stateWith([
+      { run: 'run-1', arm: 'wiki', call: 'w1' },
+      { run: 'run-1', arm: 'control', call: 'c1' },
+      { run: 'run-2', arm: 'wiki', call: 'x1' },
+    ]);
+    expect(proof(st, obs([1, 1], [1, 1]))).toMatchObject({ ok: true });
+    // 若把跨 run 的行也数进来(观测 2),就对不上
+    expect(proof(st, obs([2, 2], [1, 1]))).toMatchObject({
+      ok: false,
+      detail: { part: 'coverage' },
+    });
+  });
+  it('identity:链合法、字段合法,但某一行的身份摘要不等于期望值(换了模型 / 端点)', async () => {
+    const other = identSha256({ ...IDENT, model: 'another-model' });
+    const st = await stateWith([
+      { run: 'run-1', arm: 'wiki', call: 'w1' },
+      { run: 'run-1', arm: 'control', call: 'c1', ident: other },
+    ]);
+    expect(proof(st, obs([1, 1], [1, 1]))).toEqual({
+      ok: false,
+      code: 'E_EVAL_ARMS',
+      detail: { reason: 'model', part: 'identity' },
+    });
+  });
+  it('absent:有调用发起、某臂一行预留都没有(首笔就在预留前被拒)-> 不抛,但证明缺失,不是 ok', async () => {
+    const st = await stateWith([{ run: 'run-1', arm: 'wiki', call: 'w1' }]);
+    expect(
+      proveSameModel(st, {
+        run_id: 'run-1',
+        expected_ident_sha256: IDENT_SHA,
+        observed: obs([1, 1], [2, 0]),
+      }),
+    ).toEqual({ identity_proof: 'absent', rows: { wiki: 1, control: 0 } });
+    const none = await stateWith([]);
+    expect(
+      proveSameModel(none, {
+        run_id: 'run-1',
+        expected_ident_sha256: IDENT_SHA,
+        observed: obs([1, 0], [1, 0]),
+      }).identity_proof,
+    ).toBe('absent');
+  });
+});
+
+describe('文件账本防线(§3.1「答题账本文件」行)', () => {
+  const modeSpy = (mem: MemFs): { fs: FsPort; opens: string[] } => {
+    const opens: string[] = [];
+    const fs = new Proxy(mem, {
+      get(t, k) {
+        if (k === 'open')
+          return async (p: string, mode: string, perm?: number) => {
+            opens.push(`${mode}:${p}`);
+            return t.open(p, mode as never, perm);
+          };
+        const v = Reflect.get(t, k) as unknown;
+        return typeof v === 'function' ? (v as (...a: unknown[]) => unknown).bind(t) : v;
+      },
+    }) as unknown as FsPort;
+    return { fs, opens };
+  };
+  const ledgerOver = (fs: FsPort, clock: ManualClock, checkLeaf?: (p: string) => Promise<void>) =>
+    createFileAnswerLedger({
+      fs,
+      clock,
+      dir: ANSWER_DIR,
+      quotaId: QUOTA,
+      lock: lockOptsFor(clock, 7),
+      ...(checkLeaf ? { checkLeaf } : {}),
+    });
+  const reserveOnce = async (env: ReturnType<typeof makeAnswerEnv>) =>
+    settled(env.gate.reserve(REQ('c1')));
+
+  it('创建:新文件走 create_excl、权限 0600、首行是 a_open;之后的追加走 append', async () => {
+    const mem = new MemFs();
+    mem.mkdirp(ANSWER_DIR, 0o700);
+    const { fs, opens } = modeSpy(mem);
+    const clock = new ManualClock();
+    const l = ledgerOver(fs, clock);
+    await l.withLock((tx) =>
+      tx.append({ t: 'a_deny', run_id: 'run-1', arm: 'wiki', layer: 'call' }),
+    );
+    await l.withLock((tx) =>
+      tx.append({ t: 'a_deny', run_id: 'run-1', arm: 'wiki', layer: 'run' }),
+    );
+    // 只看写入类打开(重放时的 read 打开不算):首次创建走 create_excl(同一次加锁里的第二行已是 append),之后全是 append
+    const modes = opens.filter((o) => o.endsWith(`${QUOTA}.jsonl`) && !o.startsWith('read:'));
+    expect(modes).toEqual([
+      `create_excl:${ANSWER_FILE}`,
+      `append:${ANSWER_FILE}`,
+      `append:${ANSWER_FILE}`,
+    ]);
+    expect(mem.modeOf(ANSWER_FILE) & 0o777).toBe(0o600);
+    const text = mem.readText(ANSWER_FILE);
+    expect(text.split('\n')[0]).toContain('"t":"a_open"');
+    expect(replayAnswerText(text, QUOTA).state.rows.map((r) => r.t)).toEqual([
+      'a_open',
+      'a_deny',
+      'a_deny',
+    ]);
+  });
+
+  it('硬链接:已存在的账本文件 nlink>1 -> 追加前拒(output_hardlink),字节不变;对照:解除链接后成功', async () => {
+    const env = makeAnswerEnv();
+    expect((await reserveOnce(env)).ok).toBe(true);
+    const before = env.mem.readText(ANSWER_FILE);
+    await env.mem.link(ANSWER_FILE, `${DATA}/other-name`);
+    const r = await settled(env.gate.reserve(REQ('c2')));
+    expect(r).toMatchObject({
+      ok: false,
+      code: 'E_REAL_CORPUS_GATE',
+      detail: { reason: 'output_hardlink' },
+    });
+    expect(env.mem.readText(ANSWER_FILE)).toBe(before);
+    await env.mem.unlink(`${DATA}/other-name`);
+    expect((await settled(env.gate.reserve(REQ('c2')))).ok).toBe(true);
+  });
+
+  it('nlink 未知(底层不报)-> 同样拒', async () => {
+    const env = makeAnswerEnv();
+    expect((await reserveOnce(env)).ok).toBe(true);
+    const noNlink = new Proxy(env.mem, {
+      get(t, k) {
+        if (k === 'lstat')
+          return async (p: string) => {
+            const st = await t.lstat(p);
+            return p === ANSWER_FILE ? { ...st, nlink: undefined } : st;
+          };
+        const v = Reflect.get(t, k) as unknown;
+        return typeof v === 'function' ? (v as (...a: unknown[]) => unknown).bind(t) : v;
+      },
+    }) as unknown as FsPort;
+    const l = ledgerOver(noNlink, env.clock);
+    const r = await settled(
+      l.withLock((tx) => tx.append({ t: 'a_deny', run_id: 'run-1', arm: 'wiki', layer: 'call' })),
+    );
+    expect(r).toMatchObject({
+      ok: false,
+      code: 'E_REAL_CORPUS_GATE',
+      detail: { reason: 'output_hardlink' },
+    });
+  });
+
+  it('叶子是符号链接 / FIFO / 目录:拒绝且不当作空账本,零写入', async () => {
+    const shapes: Array<[string, (m: MemFs) => void]> = [
+      ['符号链接', (m) => m.symlink(`${DATA}/elsewhere.jsonl`, ANSWER_FILE)],
+      ['FIFO', (m) => m.mkfifo(ANSWER_FILE)],
+      ['目录', (m) => m.mkdirp(ANSWER_FILE)],
+    ];
+    for (const [name, make] of shapes) {
+      const env = makeAnswerEnv();
+      make(env.mem);
+      const r = await reserveOnce(env);
+      expect(r, name).toMatchObject({
+        ok: false,
+        code: 'E_LEDGER_CORRUPT',
+        detail: { reason: 'ledger_not_regular' },
+      });
+      // 只允许 lstat 探测叶子;不得打开 / 写 / 截断它(锁文件的写入不算)
+      expect(
+        env.rec.touching(ANSWER_FILE).filter((e) => e.op !== 'lstat'),
+        name,
+      ).toEqual([]);
+    }
+  });
+
+  it('撕裂尾部:写到一半的末行 -> 尾部备份到 .torn-* 后截断,已完成的行与额度不变', async () => {
+    const env = makeAnswerEnv();
+    expect((await reserveOnce(env)).ok).toBe(true);
+    const good = env.mem.readText(ANSWER_FILE);
+    env.mem.overwrite(ANSWER_FILE, good + '{"t":"a_reserve","run_i');
+    const second = await settled(env.gate.reserve(REQ('c2', 200)));
+    expect(second.ok).toBe(true);
+    const torn = env.mem.list(ANSWER_DIR).filter((n) => n.includes('.torn-'));
+    expect(torn).toHaveLength(1);
+    expect(env.mem.readText(`${ANSWER_DIR}/${torn[0] as string}`)).toBe('{"t":"a_reserve","run_i');
+    const st = replayAnswerText(env.mem.readText(ANSWER_FILE), QUOTA).state;
+    expect(st.res.size).toBe(2);
+  });
+
+  it('checkLeaf 在每次写入 / 追加前被调用(带文件路径);它抛错则零写入', async () => {
+    const mem = new MemFs();
+    mem.mkdirp(ANSWER_DIR, 0o700);
+    const clock = new ManualClock();
+    const seen: string[] = [];
+    const l = ledgerOver(mem, clock, async (p) => {
+      seen.push(p);
+    });
+    await l.withLock((tx) =>
+      tx.append({ t: 'a_deny', run_id: 'run-1', arm: 'wiki', layer: 'call' }),
+    );
+    // a_open 与 a_deny 各一次写入 -> 各检查一次
+    expect(seen).toEqual([ANSWER_FILE, ANSWER_FILE]);
+    const mem2 = new MemFs();
+    mem2.mkdirp(ANSWER_DIR, 0o700);
+    const refuse = ledgerOver(mem2, clock, async () => {
+      throw new Error('leaf refused');
+    });
+    const r = await settled(
+      refuse.withLock((tx) =>
+        tx.append({ t: 'a_deny', run_id: 'run-1', arm: 'wiki', layer: 'call' }),
+      ),
+    );
+    expect(r).toMatchObject({ ok: false, message: 'leaf refused' });
+    expect(mem2.exists(ANSWER_FILE)).toBe(false);
+  });
+
+  it('额度身份不符的文件(别的额度的账本被放到这个文件名下)-> quota_mismatch,不当作本额度的账本', async () => {
+    const mem = new MemFs();
+    mem.mkdirp(ANSWER_DIR, 0o700);
+    mem.writeFile(ANSWER_FILE, chainText([{ ...A_OPEN, quota_id: sha256Hex('another') }]), 0o600);
+    const l = ledgerOver(mem, new ManualClock());
+    const r = await settled(l.withLock(async (tx) => tx.replay().lastSeq));
+    expect(r).toMatchObject({
+      ok: false,
+      code: 'E_LEDGER_CORRUPT',
+      detail: { reason: 'quota_mismatch' },
+    });
+  });
+
+  it('额度身份不是 64 位十六进制 -> 构造即拒(文件名不能由调用方随意拼)', () => {
+    for (const q of ['', 'abc', '../x'.padEnd(64, 'a'), QUOTA.toUpperCase()])
+      expect(
+        outcomeOf(() =>
+          createFileAnswerLedger({
+            fs: new MemFs(),
+            clock: new ManualClock(),
+            dir: ANSWER_DIR,
+            quotaId: q,
+            lock: lockOptsFor(new ManualClock(), 1),
+          }),
+        ),
+        q,
+      ).toMatchObject({ ok: false, code: 'E_INTERNAL' });
+  });
+});
+
+describe('位置规则 prepareAnswerLedgerDir(R / PL / 工具仓库 / git 树 / 语料根别名)', () => {
+  const REPO = '/repo';
+  const mk = (): { mem: MemFs; guard: PathGuard } => {
+    const mem = new MemFs(1000);
+    mem.mkdirp('/home/u/.kw/demo', 0o700);
+    mem.mkdirp(`${REPO}/.git`);
+    mem.mkdirp('/corpus/root', 0o755);
+    return {
+      mem,
+      guard: new PathGuard({ fs: mem, uid: 1000, toolRepoRoot: REPO, allowInsideGit: false }),
+    };
+  };
+  const prep = (guard: PathGuard, dataDir: string, corpusRoots: string[] = ['/corpus/root']) =>
+    settled(prepareAnswerLedgerDir({ guard, dataDir, corpusRoots }));
+  const noWrites = (mem: MemFs, dir: string): void => {
+    expect(mem.exists(dir)).toBe(false);
+  };
+
+  it('A 成功对照:合法绝对规范路径 -> 建出 0700 目录并返回 realpath 化的目录', async () => {
+    const { mem, guard } = mk();
+    const r = await prep(guard, '/home/u/.kw/demo');
+    expect(r).toEqual({ ok: true, value: '/home/u/.kw/demo/eval/answer-ledger' });
+    expect(mem.modeOf('/home/u/.kw/demo/eval/answer-ledger') & 0o777).toBe(0o700);
+  });
+  it('R:相对 / 含 .. 段的 data_dir -> path_not_canonical,零写入', async () => {
+    const { mem, guard } = mk();
+    for (const d of ['home/u/.kw/demo', '/home/u/../u/.kw/demo', './x'])
+      expect(await prep(guard, d), d).toMatchObject({
+        ok: false,
+        code: 'E_CONFIG',
+        detail: { reason: 'path_not_canonical' },
+      });
+    noWrites(mem, '/home/u/.kw/demo/eval');
+  });
+  it('PL:父目录是指向树外的符号链接 -> E_PATH_SYMLINK;悬空链接同样拒;零写入', async () => {
+    const { mem, guard } = mk();
+    mem.mkdirp('/elsewhere', 0o755);
+    mem.symlink('/elsewhere', '/home/u/.kw/demo/eval');
+    expect(await prep(guard, '/home/u/.kw/demo')).toMatchObject({
+      ok: false,
+      code: 'E_PATH_SYMLINK',
+    });
+    expect(mem.exists('/elsewhere/answer-ledger')).toBe(false);
+    const b = mk();
+    b.mem.symlink('/does/not/exist', '/home/u/.kw/demo/eval');
+    expect(await prep(b.guard, '/home/u/.kw/demo')).toMatchObject({
+      ok: false,
+      code: 'E_PATH_SYMLINK',
+    });
+  });
+  it('工具仓库内 / git 工作树内 -> 拒', async () => {
+    const { guard } = mk();
+    expect(await prep(guard, '/repo/data')).toMatchObject({
+      ok: false,
+      code: 'E_PATH_IN_TOOL_REPO',
+    });
+    const g = mk();
+    g.mem.mkdirp('/work/tree/.git');
+    expect(await prep(g.guard, '/work/tree/data')).toMatchObject({
+      ok: false,
+      code: 'E_PATH_IN_GIT_TREE',
+    });
+  });
+  it('语料根重叠:字面 / 大小写别名 / NFC 别名 / 符号链接别名 各自独立被拒,零写入', async () => {
+    const lit = mk();
+    expect(await prep(lit.guard, '/corpus/root/data')).toMatchObject({
+      ok: false,
+      code: 'E_PATH_OVERLAP',
+    });
+    const cs = mk();
+    expect(await prep(cs.guard, '/corpus/root/data', ['/Corpus/ROOT'])).toMatchObject({
+      ok: false,
+      code: 'E_PATH_OVERLAP',
+    });
+    const nfc = mk();
+    const nfd = '/corpus/café';
+    nfc.mem.mkdirp('/corpus/café', 0o755);
+    expect(await prep(nfc.guard, '/corpus/café/data', [nfd])).toMatchObject({
+      ok: false,
+      code: 'E_PATH_OVERLAP',
+    });
+    const sl = mk();
+    sl.mem.symlink('/home/u/.kw/demo', '/corpus/alias');
+    expect(await prep(sl.guard, '/home/u/.kw/demo', ['/corpus/alias'])).toMatchObject({
+      ok: false,
+      code: 'E_PATH_OVERLAP',
+    });
+    for (const e of [lit, cs, nfc, sl]) expect(e.mem.exists('/home/u/.kw/demo/eval')).toBe(false);
+  });
+});

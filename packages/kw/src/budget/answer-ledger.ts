@@ -1,0 +1,464 @@
+import { acquireOwnedLock } from '../lock/owned-lock.js';
+import type { OwnedLockOptions } from '../lock/owned-lock.js';
+import { SmallFileError, readSmallFile, writeNewFile } from '../fs/util.js';
+import { KwError } from '../ports/errors.js';
+import type { Clock, FsPort } from '../ports/fs.js';
+import { FsExistsError, FsNotFoundError } from '../ports/fs.js';
+import { bytesEqual, splitComplete } from '../util/bytes.js';
+import { canonicalJson, decodeStrict, utf8 } from '../util/hash.js';
+import { attemptKey, unsettledCharge } from './accounting.js';
+import {
+  ANSWER_LEDGER_VERSION,
+  isQuotaId,
+  validateAnswerRow,
+  validateAnswerSettleAgainst,
+} from './answer-row.js';
+import type {
+  AnswerArm,
+  AnswerEntry,
+  AnswerReserveRow,
+  AnswerRow,
+  AnswerSettleRow,
+} from './answer-row.js';
+import { ZERO_HASH, hashOfLine, verifyLink } from './ledger-core.js';
+
+/**
+ * 答题账本的状态、重放、盖章与两种实现(文件 / 内存)(CONTRACT §19.16 续)。
+ * 与 `ledger.ts`(主账本)平行:同一套「规范 JSON + 哈希链 + 撕裂尾部修复 + OwnedLock」语义,行模式不同(`answer-row.ts`)。
+ */
+
+export type AnswerRes = { reserve: AnswerReserveRow; settle?: AnswerSettleRow };
+export type AnswerState = {
+  lastSeq: number;
+  lastHash: string;
+  rows: AnswerRow[];
+  /** key = attemptKey(run_id, call_id, attempt) */
+  res: Map<string, AnswerRes>;
+  lastDay: string | null;
+  /** 已见到合法的 `a_open` 首行。 */
+  opened: boolean;
+};
+
+export const emptyAnswerState = (): AnswerState => ({
+  lastSeq: 0,
+  lastHash: ZERO_HASH,
+  rows: [],
+  res: new Map(),
+  lastDay: null,
+  opened: false,
+});
+
+const corrupt = (reason: string, seq?: number): KwError =>
+  new KwError('E_LEDGER_CORRUPT', seq === undefined ? { reason } : { reason, seq });
+
+const ENTRY_T = new Set(['a_open', 'a_reserve', 'a_settle', 'a_deny']);
+
+/** 状态转移校验(不改状态):首行必须是 a_open 且只能是首行;重复 reserve / 无 reserve 的 settle / 重复 settle / settle 与 reserve 不一致。 */
+function assertTransition(st: AnswerState, row: AnswerRow, quotaId: string): void {
+  if (row.t === 'a_open') {
+    if (st.lastSeq !== 0) throw corrupt('open_misplaced', row.seq);
+    if (row.quota_id !== quotaId) throw corrupt('quota_mismatch', row.seq);
+    return;
+  }
+  if (!st.opened) throw corrupt('open_missing', row.seq);
+  if (row.t === 'a_reserve') {
+    if (st.res.has(attemptKey(row.run_id, row.call_id, row.attempt)))
+      throw corrupt('duplicate_reserve', row.seq);
+  } else if (row.t === 'a_settle') {
+    const rec = st.res.get(attemptKey(row.run_id, row.call_id, row.attempt));
+    if (rec === undefined) throw corrupt('settle_without_reserve', row.seq);
+    if (rec.settle !== undefined) throw corrupt('double_settle', row.seq);
+    validateAnswerSettleAgainst(rec.reserve, row);
+  }
+}
+
+function applyRow(st: AnswerState, row: AnswerRow, quotaId: string): void {
+  validateAnswerRow(row);
+  assertTransition(st, row, quotaId);
+  if (row.t === 'a_open') st.opened = true;
+  else if (row.t === 'a_reserve') {
+    st.res.set(attemptKey(row.run_id, row.call_id, row.attempt), { reserve: row });
+    if (st.lastDay === null || row.day > st.lastDay) st.lastDay = row.day;
+  } else if (row.t === 'a_settle') {
+    (st.res.get(attemptKey(row.run_id, row.call_id, row.attempt)) as AnswerRes).settle = row;
+  }
+}
+
+export type AnswerReplayed = {
+  state: AnswerState;
+  tornTail: string;
+  tornBytes: Uint8Array;
+  goodBytes: number;
+};
+
+const lossyDecoder = new TextDecoder();
+
+/** 全量重放并校验(同主账本 §7.4):规范 JSON、seq 连续、prev 链接、字段合法、首行 a_open 且额度身份与文件主名一致。 */
+export function replayAnswerBytes(bytes: Uint8Array, quotaId: string): AnswerReplayed {
+  const st = emptyAnswerState();
+  const { complete, tail } = splitComplete(bytes);
+  const tornTail = tail.length === 0 ? '' : lossyDecoder.decode(tail);
+  if (complete.length === 0) return { state: st, tornTail, tornBytes: tail, goodBytes: 0 };
+  let text: string;
+  try {
+    text = decodeStrict(complete);
+  } catch {
+    throw corrupt('utf8_invalid');
+  }
+  for (const line of text.slice(0, -1).split('\n')) {
+    const seq = st.lastSeq + 1;
+    let obj: unknown;
+    try {
+      obj = JSON.parse(line);
+    } catch {
+      throw corrupt('unparsable', seq);
+    }
+    if (typeof obj !== 'object' || obj === null || Array.isArray(obj)) throw corrupt('shape', seq);
+    const row = obj as AnswerRow;
+    if (
+      typeof row.seq !== 'number' ||
+      typeof row.prev !== 'string' ||
+      typeof row.ts !== 'string' ||
+      typeof row.t !== 'string' ||
+      !ENTRY_T.has(row.t)
+    )
+      throw corrupt('shape', seq);
+    if (canonicalJson(row) !== line) throw corrupt('not_canonical', seq);
+    verifyLink(row, seq, st.lastHash);
+    applyRow(st, row, quotaId);
+    st.rows.push(row);
+    st.lastSeq = seq;
+    st.lastHash = hashOfLine(line);
+  }
+  return { state: st, tornTail, tornBytes: tail, goodBytes: complete.length };
+}
+
+export const replayAnswerText = (text: string, quotaId: string): AnswerReplayed =>
+  replayAnswerBytes(utf8(text), quotaId);
+
+/** 盖章:返回整行(含 \n)与新行对象;写前校验字段与状态转移,非法条目不落盘、不改状态。 */
+export function stampAnswerRow(
+  st: AnswerState,
+  entry: AnswerEntry,
+  ts: string,
+  quotaId: string,
+): { line: string; row: AnswerRow } {
+  const row = { ...entry, seq: st.lastSeq + 1, prev: st.lastHash, ts } as AnswerRow;
+  try {
+    validateAnswerRow(row);
+    assertTransition(st, row, quotaId);
+  } catch (e) {
+    if (e instanceof KwError)
+      throw new KwError('E_INTERNAL', {
+        reason: 'ledger_entry_invalid',
+        cause: String(e.detail['reason'] ?? ''),
+      });
+    throw e;
+  }
+  return { line: canonicalJson(row) + '\n', row };
+}
+
+export function absorbAnswer(st: AnswerState, row: AnswerRow, line: string, quotaId: string): void {
+  applyRow(st, row, quotaId);
+  st.rows.push(row);
+  st.lastSeq = row.seq;
+  st.lastHash = hashOfLine(line.endsWith('\n') ? line.slice(0, -1) : line);
+}
+
+// ---- 记账(纯函数;与主账本同口径:已结算 = 结算额,未结算(含崩溃遗留)= 预留全额) ----
+
+export const answerChargedOf = (r: AnswerRes): number =>
+  r.settle !== undefined ? r.settle.charged : unsettledCharge(r.reserve.tokens);
+
+/** 答题账本里某日(预留所属日)已计额。 */
+export function answerDailyCharged(st: AnswerState, day: string): number {
+  let n = 0;
+  for (const r of st.res.values()) if (r.reserve.day === day) n += answerChargedOf(r);
+  return n;
+}
+
+/** 某次评测运行(run_id)已计额。 */
+export function answerRunCharged(st: AnswerState, runId: string): number {
+  let n = 0;
+  for (const r of st.res.values()) if (r.reserve.run_id === runId) n += answerChargedOf(r);
+  return n;
+}
+
+// ---- 端口 ----
+
+export interface AnswerLedgerTx {
+  replay(): AnswerState;
+  /** 追加一行(含 fsync);空账本的第一次追加会先写 `a_open`;持有者复核在内部做。 */
+  append(entry: Exclude<AnswerEntry, { t: 'a_open' }>): Promise<void>;
+}
+export interface AnswerLedgerPort {
+  /** 锁超时抛 E_LEDGER_BUSY;持锁期间不调用模型、不做网络。 */
+  withLock<T>(fn: (tx: AnswerLedgerTx) => Promise<T>): Promise<T>;
+}
+
+// ---- 内存实现(测试;与文件实现同一套重放 / 盖章 / 撕裂语义) ----
+
+export type MemoryAnswerLedger = AnswerLedgerPort & { text(): string; setText(t: string): void };
+
+export function createMemoryAnswerLedger(
+  clock: Clock,
+  quotaId: string,
+  initial = '',
+): MemoryAnswerLedger {
+  let text = initial;
+  let tail: Promise<unknown> = Promise.resolve();
+  return {
+    text: () => text,
+    setText(t: string) {
+      text = t;
+    },
+    withLock<T>(fn: (tx: AnswerLedgerTx) => Promise<T>): Promise<T> {
+      const run = async (): Promise<T> => {
+        let r = replayAnswerText(text, quotaId);
+        if (r.tornTail !== '') {
+          text = text.slice(0, text.length - r.tornTail.length);
+          r = replayAnswerText(text, quotaId);
+        }
+        const state = r.state;
+        const put = (entry: AnswerEntry): void => {
+          const { line, row } = stampAnswerRow(state, entry, clock.now().toISOString(), quotaId);
+          text += line;
+          absorbAnswer(state, row, line, quotaId);
+        };
+        return fn({
+          replay: () => state,
+          async append(entry): Promise<void> {
+            if (!state.opened) put({ t: 'a_open', ver: ANSWER_LEDGER_VERSION, quota_id: quotaId });
+            put(entry);
+          },
+        });
+      };
+      const p = tail.then(run, run);
+      tail = p.catch(() => undefined);
+      return p;
+    },
+  };
+}
+
+// ---- 文件实现 ----
+
+export type FileAnswerLedgerDeps = {
+  fs: FsPort;
+  clock: Clock;
+  /** 答题账本目录 `D/eval/answer-ledger`(须已存在,权限由组合根 / PathGuard 保证)。 */
+  dir: string;
+  /** 额度身份(64 位十六进制):文件主名,同时写进首行并在每次重放时核对。 */
+  quotaId: string;
+  lock: Omit<OwnedLockOptions, 'fs' | 'clock' | 'path' | 'timeoutMs'> & { timeoutMs?: number };
+  /** 打开写入 / 追加已有文件前的叶子检查(PathGuard.checkLeaf);不存在的叶子应通过。 */
+  checkLeaf?: (path: string) => Promise<void>;
+};
+
+/**
+ * 追加 / 截断前的叶子防线(§3.1「答题账本文件」行):已存在的叶子必须是普通文件(符号链接、FIFO、目录一律拒);
+ * `nlink` 大于 1 或底层不报 `nlink` 一律拒(`output_hardlink`,与封存层同口径与同错误形态)。叶子不存在放行(走 `create_excl`)。
+ */
+async function assertSingleLinkLeaf(fs: FsPort, file: string): Promise<void> {
+  let st;
+  try {
+    st = await fs.lstat(file);
+  } catch (e) {
+    if (e instanceof FsNotFoundError) return;
+    throw e;
+  }
+  if (st.kind !== 'file') throw new KwError('E_PATH_LEAF', { path: file, reason: st.kind });
+  // MUTATION-ANCHOR: M-S53B3-ANSWER-NLINK-GUARD(去掉 -> 答题账本与别处文件共享 inode 时追加改到另一个名字下的对象)
+  if (st.nlink === undefined || st.nlink > 1)
+    throw new KwError('E_REAL_CORPUS_GATE', { reason: 'output_hardlink' });
+}
+
+export function createFileAnswerLedger(d: FileAnswerLedgerDeps): AnswerLedgerPort {
+  if (!isQuotaId(d.quotaId)) throw new KwError('E_INTERNAL', { reason: 'answer_quota_id' });
+  const file = `${d.dir}/${d.quotaId}.jsonl`;
+  const prefix = `${d.quotaId}.jsonl.torn-`;
+
+  const readBytes = async (): Promise<Uint8Array> => {
+    try {
+      return (await readSmallFile(d.fs, file)) ?? new Uint8Array(0);
+    } catch (e) {
+      // 非普通文件 / 身份反复变化 / 过大:账本不可读 -> 上抛,绝不当作空账本(空账本 = 额度充足)
+      if (e instanceof SmallFileError)
+        throw new KwError('E_LEDGER_CORRUPT', { reason: `ledger_${e.reason}` });
+      throw e;
+    }
+  };
+
+  async function repairTorn(tailBytes: Uint8Array, goodBytes: number): Promise<void> {
+    const dh = await d.fs.opendir(d.dir);
+    let existing: string[];
+    try {
+      existing = (await dh.readdir()).filter((e) => e.name.startsWith(prefix)).map((e) => e.name);
+    } finally {
+      await dh.close();
+    }
+    let have: string | null = null;
+    for (const name of existing) {
+      const b = await readSmallFile(d.fs, `${d.dir}/${name}`);
+      if (b !== null && bytesEqual(b, tailBytes)) have = name;
+    }
+    if (have !== null) {
+      const bf = await d.fs.open(`${d.dir}/${have}`, 'append');
+      try {
+        await d.fs.fsync(bf);
+      } finally {
+        await d.fs.close(bf);
+      }
+      await d.fs.fsyncDir(d.dir);
+    } else {
+      const stamp = d.clock.now().toISOString().replace(/[-:.]/g, '');
+      for (let n = 0; ; n++) {
+        const name = `${d.dir}/${prefix}${stamp}${n === 0 ? '' : `-${n}`}`;
+        try {
+          await writeNewFile(d.fs, name, tailBytes);
+          break;
+        } catch (e) {
+          if (!(e instanceof FsExistsError)) throw e;
+        }
+      }
+      await d.fs.fsyncDir(d.dir);
+    }
+    if (d.checkLeaf) await d.checkLeaf(file);
+    await assertSingleLinkLeaf(d.fs, file);
+    const fd = await d.fs.open(file, 'append');
+    try {
+      await d.fs.ftruncate(fd, goodBytes);
+      await d.fs.fsync(fd);
+    } finally {
+      await d.fs.close(fd);
+    }
+  }
+
+  return {
+    async withLock<T>(fn: (tx: AnswerLedgerTx) => Promise<T>): Promise<T> {
+      const lock = await acquireOwnedLock({
+        ...d.lock,
+        fs: d.fs,
+        clock: d.clock,
+        path: `${d.dir}/${d.quotaId}.lock`,
+        timeoutMs: d.lock.timeoutMs ?? 10_000,
+      }).catch((e: unknown) => {
+        if (e instanceof KwError && e.code === 'E_LOCK_TIMEOUT') throw new KwError('E_LEDGER_BUSY');
+        throw e;
+      });
+      try {
+        let r = replayAnswerBytes(await readBytes(), d.quotaId);
+        if (r.tornBytes.length > 0) {
+          await repairTorn(r.tornBytes, r.goodBytes);
+          r = replayAnswerBytes(await readBytes(), d.quotaId);
+          if (r.tornBytes.length > 0) throw corrupt('torn_repair_failed');
+        }
+        const state = r.state;
+        let exists = false;
+        try {
+          await d.fs.lstat(file);
+          exists = true;
+        } catch (e) {
+          if (!(e instanceof FsNotFoundError)) throw e;
+        }
+        const put = async (entry: AnswerEntry): Promise<void> => {
+          await lock.assertHeld(); // 围栏:外部可见写入前复核
+          const { line, row } = stampAnswerRow(
+            state,
+            entry,
+            d.clock.now().toISOString(),
+            d.quotaId,
+          );
+          if (d.checkLeaf) await d.checkLeaf(file);
+          let fd: number;
+          if (!exists) {
+            try {
+              fd = await d.fs.open(file, 'create_excl', 0o600);
+            } catch (e) {
+              if (e instanceof FsExistsError) throw corrupt('file_appeared');
+              throw e;
+            }
+          } else {
+            await assertSingleLinkLeaf(d.fs, file);
+            try {
+              fd = await d.fs.open(file, 'append');
+            } catch (e) {
+              if (e instanceof FsNotFoundError) throw corrupt('file_vanished');
+              throw e;
+            }
+          }
+          try {
+            await d.fs.write(fd, utf8(line));
+            await d.fs.fsync(fd);
+          } finally {
+            await d.fs.close(fd);
+          }
+          if (!exists) {
+            await d.fs.fsyncDir(d.dir);
+            exists = true;
+          }
+          absorbAnswer(state, row, line, d.quotaId);
+        };
+        const tx: AnswerLedgerTx = {
+          replay: () => state,
+          async append(entry): Promise<void> {
+            if (!state.opened)
+              await put({ t: 'a_open', ver: ANSWER_LEDGER_VERSION, quota_id: d.quotaId });
+            await put(entry);
+          },
+        };
+        return await fn(tx);
+      } finally {
+        await lock.release();
+      }
+    },
+  };
+}
+
+// ---- 同模型证明(读账本行,不读臂的自报;§19.5 订正后的取证口径) ----
+
+export type ArmObservation = {
+  /** 该臂发起过的调用笔数(含首笔就在预留之前被拒的;由调用点的独立观测器记,不依赖账本)。 */
+  initiated: number;
+  /** 其中真的走到预留的笔数(每次预留含每次重试各一笔)。 */
+  reserved: number;
+};
+export type IdentityProof = {
+  /** `absent` = 有调用发起但某臂一行预留都没有:缺证明,**不得**据此判通过。 */
+  identity_proof: 'ok' | 'absent';
+  rows: Record<AnswerArm, number>;
+};
+
+/**
+ * 重放得到的账本状态 + 独立观测 -> 同模型证明。失败分开报(`E_EVAL_ARMS{reason:'model', part}`):
+ * `no_calls`(某臂根本没有发起调用:程序错误)/ `coverage`(观测到的预留笔数与账本行数对不上:缺行 / 多行 / 重复行 / 跨 run 行都落在这里,
+ * 且按**该 run** 的行数核,别的 run 的行不计入)/ `identity`(合法行但任一行的身份摘要不等于期望值)。账本损坏(链断等)在重放时已是 `E_LEDGER_CORRUPT`。
+ */
+export function proveSameModel(
+  st: AnswerState,
+  i: { run_id: string; expected_ident_sha256: string; observed: Record<AnswerArm, ArmObservation> },
+): IdentityProof {
+  const rows: Record<AnswerArm, number> = { wiki: 0, control: 0 };
+  const mine: AnswerReserveRow[] = [];
+  for (const r of st.res.values())
+    if (r.reserve.run_id === i.run_id) {
+      rows[r.reserve.arm]++;
+      mine.push(r.reserve);
+    }
+  const fail = (part: 'no_calls' | 'coverage' | 'identity'): never => {
+    throw new KwError('E_EVAL_ARMS', { reason: 'model', part });
+  };
+  for (const arm of ['wiki', 'control'] as const) {
+    // MUTATION-ANCHOR: M-S53B3-IDENT-NO-CALLS(臂零调用也放行 -> 一个臂根本没跑,证明对它空真)
+    if (i.observed[arm].initiated === 0) fail('no_calls');
+  }
+  for (const arm of ['wiki', 'control'] as const) {
+    // MUTATION-ANCHOR: M-S53B3-IDENT-COVERAGE(不核观测笔数与行数 -> 漏记 / 重复 / 跨 run 的行不被发现)
+    if (i.observed[arm].reserved !== rows[arm]) fail('coverage');
+  }
+  // MUTATION-ANCHOR: M-S53B3-SAME-MODEL-LEDGER(不核每行的身份摘要 -> 合法行里混入另一模型的调用也算同模型)
+  for (const r of mine) if (r.ident_sha256 !== i.expected_ident_sha256) fail('identity');
+  return {
+    identity_proof: rows.wiki > 0 && rows.control > 0 ? 'ok' : 'absent',
+    rows,
+  };
+}

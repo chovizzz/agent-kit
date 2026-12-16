@@ -86,6 +86,11 @@ export type ValidatedConfig = {
     /** KW5 S5.0:仅 gateway;缺省(不出现)= chat_completions。 */
     protocol?: 'chat_completions' | 'responses';
     models?: { extract: string; verify: string; curate: string };
+    /**
+     * KW5 S5.3b-3a:配置键 `model.models.answer`(可选,只增)。刻意**不放进** `models`:`models` 的三键形状被适配器 / 闸 / 判定器身份核对
+     * 逐处按整表使用(`Object.values`、整表比较),往里加键会改变既有路径的取值;缺省不推断(不回退到 verify)。
+     */
+    answer_model?: string;
     /** KW2 S2.6:仅 claude-cli;可执行文件路径所在的环境变量名 + 固定版本(`claude --version` 首段必须等于它)。 */
     cli?: { executable_env: string; version: string };
     params: { temperature: number; max_output_tokens: number };
