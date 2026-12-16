@@ -49,8 +49,15 @@ const internal = (reason: string): KwError => new KwError('E_INTERNAL', { reason
 /** 入口键集精确相等:多一个(适配器工厂 / env / 传输 / 完整 host)或少一个都在任何读取之前拒。 */
 export function assertEstimateEnvKeys(env: object): void {
   // MUTATION-ANCHOR: M-S53B-EST-ENV-KEYS(去掉 -> 额外能力经入口对象溜进估算路径)
-  const keys = Object.keys(env).sort();
-  if (keys.length !== ENV_KEYS.length || keys.some((k, i) => k !== ENV_KEYS[i]))
+  // 自有键(含不可枚举与 symbol)精确相等,且原型只能是 Object.prototype / null(不接受继承来的额外能力)
+  const proto: unknown = Object.getPrototypeOf(env);
+  const keys = Reflect.ownKeys(env);
+  if (
+    (proto !== Object.prototype && proto !== null) ||
+    keys.length !== ENV_KEYS.length ||
+    keys.some((k) => typeof k !== 'string') ||
+    (keys as string[]).sort().some((k, i) => k !== ENV_KEYS[i])
+  )
     throw internal('estimate_env');
 }
 
@@ -151,6 +158,8 @@ async function strictTodayCharged(
   if (st !== null) {
     // MUTATION-ANCHOR: M-S53B-EST-LEDGER-LEAF(放行链接 / 非常规叶子 -> 读到别处或阻塞在 FIFO)
     if (st.kind !== 'file') throw corrupt('ledger_unreadable');
+    // 已知限制:路径检查与按路径读取之间,有写权限的本地攻击者可「换走再换回」父目录链(前后两次解析相同);
+    // 本入口不是针对恶意本地用户的沙箱(DEFENSE_SCOPE),账本只用来估「今日已计」,读到的字节仍要通过规范链重放
     try {
       bytes = await readSmallFile(fs, file, LEDGER_MAX);
     } catch (e) {

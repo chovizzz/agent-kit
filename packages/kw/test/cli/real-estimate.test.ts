@@ -491,6 +491,23 @@ describe('入口能力:EstimateEnv 精确键集、只读 fs', () => {
     expect(await refusal(() => assertEstimateEnvKeys(missing))).toBe('E_INTERNAL:estimate_env');
     expect(w.fsLog).toEqual([]);
   });
+  it('额外能力不止出现在可枚举字符串键:不可枚举键 / symbol 键 / 继承来的方法 都在任何读取之前拒', async () => {
+    const { w, env } = await envOf();
+    const hidden = Object.defineProperty({ ...env }, 'host', { value: {}, enumerable: false });
+    const sym = { ...env, [Symbol('cap')]: () => 1 };
+    const inherited = Object.assign(Object.create({ adapterFactory: () => 1 }) as object, env);
+    for (const [n, bad] of [
+      ['不可枚举', hidden],
+      ['symbol', sym],
+      ['继承', inherited],
+    ] as const) {
+      expect(await refusal(() => assertEstimateEnvKeys(bad)), n).toBe('E_INTERNAL:estimate_env');
+      expect(await refusal(estimateRealCorpus(bad as EstimateEnv, w.s.cfg, CONFIG_PATH)), n).toBe(
+        'E_INTERNAL:estimate_env',
+      );
+    }
+    expect(w.fsLog).toEqual([]);
+  });
   it('核心入口再包一层只读:即便调用方传进来的 fs 带写方法,估算全程零写类调用', async () => {
     const w = await estimateWorld();
     const r = await estimateRealCorpus(

@@ -10,6 +10,7 @@ import { deepFreeze } from '../eval/freeze.js';
 import { KwError } from '../ports/errors.js';
 import type { FsPort } from '../ports/fs.js';
 import { assertRealAdapter } from './approvals.js';
+import { isInside } from '../paths/guard.js';
 import { readControlledOutsideRoot } from './locations.js';
 import { verifyRealCorpus } from './verified-corpus.js';
 import type { VerifiedCorpus } from './verified-corpus.js';
@@ -58,6 +59,17 @@ export async function assertRealEstimateGate(i: RealEstimateGateInput): Promise<
   // MUTATION-ANCHOR: M-S53B-EST-G1-CHECKS(去掉 -> fake / claude-cli 或非 public_only 的 real 配置也能走完估算)
   if (rc.scope !== 'public_only') throw gate('scope');
   assertRealAdapter(cfg);
+
+  // ---- 角色碰撞:估算永不读取的受控记录路径不得落在语料根之下(否则 `verifyRealCorpus` 会把它当语料文件打开读取);
+  // 先于任何读取,只比字面路径(别名解析归完整闸的 G8;估算不碰这些文件,连 lstat 都不做) ----
+  // MUTATION-ANCHOR: M-S53B-EST-ROLE-CLASH(去掉 -> 受控记录路径指向白名单内文件时被当语料读取)
+  for (const [role, p] of [
+    ['owner_grant', rc.owner_grant.path],
+    ['acceptance_record', rc.acceptance_record.path],
+    ['budget_confirmation', rc.budget_confirmation.path],
+    ['judge_quality_report', rc.judge_quality_report.path],
+  ] as const)
+    if (cfg.sources.some((src) => isInside(p, src.root))) throw gate('control_in_root', role);
 
   // ---- G2–G5、G3 realpath、G7:`verifyRealCorpus`(入参里没有授权材料 / 预算端口 / 凭据 / 传输) ----
   // MUTATION-ANCHOR: M-S53B-EST-SCAN-GATE(换成不含 G7 的校验 -> 命中扫描规则的语料也被估算)

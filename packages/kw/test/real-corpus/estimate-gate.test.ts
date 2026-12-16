@@ -50,6 +50,25 @@ describe('assertRealEstimateGate:通过', () => {
     await assertRealEstimateGate(input(s, log));
     for (const p of PROTECTED_FILES) expect(log.filter((o) => o.path === p)).toEqual([]);
   });
+  it.each([
+    'owner_grant',
+    'acceptance_record',
+    'budget_confirmation',
+    'judge_quality_report',
+  ] as const)(
+    '负(角色碰撞,M-S53B-EST-ROLE-CLASH):%s 的路径指向语料根下的白名单文件 -> control_in_root{part:%s};语料根下零 open(不被当语料读取)',
+    async (role) => {
+      const s = await scenario();
+      const blocks = s.cfg.egress.real_corpus as unknown as Record<string, { path: string }>;
+      (blocks[role] as { path: string }).path = `${OUT}/corpus/README.md`;
+      const log: FsOp[] = [];
+      expect(await outcome(assertRealEstimateGate(input(s, log)))).toEqual({
+        code: 'E_REAL_CORPUS_GATE',
+        detail: { reason: 'control_in_root', part: role },
+      });
+      expect(log.filter((o) => (o.path ?? '').startsWith(`${OUT}/corpus`))).toEqual([]);
+    },
+  );
   it('G6 不在估算闸里:allow_categories 不是 [锁的类别]、没有任何审批也通过(完整闸才核)', async () => {
     const s = await scenario();
     s.cfg.egress.allow_categories = ['other'];
