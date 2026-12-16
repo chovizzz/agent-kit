@@ -557,6 +557,26 @@ function spyFs(s: Scenario, onFirstOpen: () => void): { fs: FsPort; opened: stri
 }
 
 describe('入口一次性捕获全部受控路径与配置(M-RC-ENTRY-SNAPSHOT)', () => {
+  it('独立的 verifyRealCorpus:G2 之后改写入参里的带外摘要 / 源配置 / 扫描配置,G3–G7 仍用入口值', async () => {
+    const s = await scenario();
+    const i = {
+      cfg: s.cfg,
+      fs: s.mem as FsPort,
+      uid: 1000,
+      toolRepoRoot: '/tool-repo',
+      lockPin: s.pins.lock,
+    };
+    const v = await verifyRealCorpus(i, {
+      afterLock: () => {
+        i.lockPin = sha('0');
+        s.cfg.sources[0]!.allowed = false;
+        s.cfg.paths.data_dir = s.cfg.sources[0]!.root;
+        s.cfg.egress.scan.entropy.enabled = false;
+      },
+    });
+    expect(v.files.size).toBe(13);
+    expect(v.source.allowed).toBe(true);
+  });
   it.each(['budget_confirmation', 'judge_quality_report'] as const)(
     '%s 原路径在根内:读授权文件之后把配置路径改成根外同字节副本 -> 仍按原路径判 control_in_root,工厂零调用',
     async (role) => {

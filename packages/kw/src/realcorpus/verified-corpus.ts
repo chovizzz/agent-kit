@@ -116,7 +116,13 @@ export async function verifyRealCorpus(
   i: CorpusInput,
   hooks: CorpusHooks = {},
 ): Promise<VerifiedCorpus> {
-  const { cfg, fs } = i;
+  // 入口(第一个 await 之前)一次性快照:配置深拷贝并深冻结、带外摘要、uid、工具仓库根;
+  // G2–G7 全程只用这些局部值(独立的估算入口同样不受等待期间改写调用方入参的影响,M-RC-ENTRY-SNAPSHOT)
+  const fs = i.fs;
+  const uid = i.uid;
+  const toolRepoRoot = i.toolRepoRoot;
+  const lockPin = i.lockPin;
+  const cfg: ValidatedConfig = deepFreeze(structuredClone(i.cfg));
   const rc = cfg.egress.real_corpus;
   if (cfg.project.corpus !== 'real') throw gate('corpus');
   // 无块:与 X2 一致,不进入闸
@@ -135,7 +141,7 @@ export async function verifyRealCorpus(
   if (lockBytes === null) throw gate('lock_missing');
   // MUTATION-ANCHOR: M-RC-LOCK-PIN-GATE(闸不核锁的带外摘要 -> 被改过的锁与自洽 grant 放行)
   // 深冻结:钩子只读,返回的锁与 lockSha256、文件集合始终对应
-  const lock = deepFreeze(parseLock(lockBytes, i.lockPin));
+  const lock = deepFreeze(parseLock(lockBytes, lockPin));
   await hooks.afterLock?.(lock);
 
   // ---- G3:语料根位置 ----
@@ -145,8 +151,8 @@ export async function verifyRealCorpus(
   const src = deepFreeze(structuredClone(cfg.sources[0] as ValidatedConfig['sources'][number]));
   await assertRootLocation({
     fs,
-    uid: i.uid,
-    toolRepoRoot: i.toolRepoRoot,
+    uid,
+    toolRepoRoot,
     root: src.root,
     dataDir: cfg.paths.data_dir,
     storageRoot: cfg.storage.local.root,
@@ -161,7 +167,7 @@ export async function verifyRealCorpus(
   }
   // MUTATION-ANCHOR: M-RC-ROOT-BINDING(不核 source root 与导出目录的同一性 -> 核过的目录与实际读取的目录可以不是同一个)
   if (realCorpusRoot !== src.root) throw gate('root_binding');
-  const verified = await verifyExportDir({ fs, outDir, pin: i.lockPin });
+  const verified = await verifyExportDir({ fs, outDir, pin: lockPin });
   if (src.category !== lock.category || !src.allowed) throw gate('category');
   assertSourceExpansion(src, lock, verified.files);
   await hooks.afterFiles?.(lock);
