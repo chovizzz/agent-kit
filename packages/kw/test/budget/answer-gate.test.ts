@@ -80,6 +80,11 @@ describe('基本预留:身份与桶取自闸,请求里的同名字段无效', ()
     const bad: Array<Record<string, unknown>> = [
       { run_id: '' },
       { call_id: '' },
+      // 标识形状(M-S53B3-ID-SHAPE):NUL / `|` / 控制字符 / 超长
+      { run_id: 'a\0b' },
+      { call_id: 'a|b' },
+      { call_id: 'a\tb' },
+      { call_id: 'x'.repeat(257) },
       { arm: 'judge' },
       { attempt: 0 },
       { input_upper: Number.NaN },
@@ -422,6 +427,32 @@ describe('身份单一与读不到可信合计就不放行', () => {
       detail: { reason: 'ident_mismatch' },
     });
     expect(kindsOf(e1.mem)).toEqual(['a_open', 'a_reserve']);
+  });
+  it('身份检查先于幂等查找:匹配行身份正确、另一行身份不同 -> 同键请求也是 ident_mismatch(不是静默成功)', async () => {
+    const env = makeAnswerEnv({ budget: CAPS });
+    must(await env.gate.reserve(REQ('c1', 100)));
+    // 账本里混入另一身份的预留(装配错误的遗留)
+    await env.answer.withLock((tx) =>
+      tx.append({
+        t: 'a_reserve',
+        run_id: 'run-1',
+        arm: 'wiki',
+        call_id: 'foreign',
+        attempt: 1,
+        bucket: 'eval_answer',
+        ident_sha256: identSha256({ ...IDENT, model: 'another-model' }),
+        tokens: 100,
+        input_upper: 90,
+        output_cap: 10,
+        day: '2026-06-01',
+        deadline: '2026-06-01T08:02:00.000Z',
+      }),
+    );
+    expect(await settled(env.gate.reserve(REQ('c1', 100)))).toMatchObject({
+      ok: false,
+      code: 'E_LEDGER_CONFLICT',
+      detail: { reason: 'ident_mismatch' },
+    });
   });
   it('主账本忙 -> denied{ledger}(fail-closed,不写);主账本损坏 -> 上抛,不放行', async () => {
     const clock = new ManualClock();

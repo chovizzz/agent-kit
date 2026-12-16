@@ -6,7 +6,7 @@ import type { DispatchVoucher, VoucherClaimer } from '../ports/model.js';
 import { attemptKey, dailyCharged, dayOf, settleCalc } from './accounting.js';
 import { answerDailyCharged, answerRunCharged } from './answer-ledger.js';
 import type { AnswerLedgerPort, AnswerLedgerTx } from './answer-ledger.js';
-import { identSha256 } from './answer-row.js';
+import { identSha256, isAnswerId } from './answer-row.js';
 import type { AnswerArm, AnswerDenyLayer, AnswerIdent, AnswerReserveRow } from './answer-row.js';
 import type { LedgerPort, LedgerTx, SettleOutcome } from './types.js';
 import { createVoucherIssuer } from './voucher.js';
@@ -93,7 +93,7 @@ export interface AnswerGate {
 const isCount = (n: unknown): n is number =>
   typeof n === 'number' && Number.isSafeInteger(n) && n >= 0;
 const isPos = (n: unknown): n is number => isCount(n) && n >= 1;
-const nonEmpty = (x: unknown): x is string => typeof x === 'string' && x !== '';
+const nonEmpty = isAnswerId;
 
 function assertRequest(r: AnswerReserveRequest): void {
   const ok =
@@ -157,6 +157,10 @@ export function createAnswerGate(d: AnswerGateDeps): AnswerGate {
     const now = d.clock.now();
     const mst = mainTx.replay();
     const ast = tx.replay();
+    // 同一份账本里的身份必须单一:额度身份绑定运行计划(含模型 / 协议 / 端点),换了身份却写进同一个文件 = 装配错误,拒
+    for (const rec of ast.res.values())
+      if (rec.reserve.ident_sha256 !== identDigest)
+        throw new KwError('E_LEDGER_CONFLICT', { reason: 'ident_mismatch' });
     const existing = ast.res.get(attemptKey(r.run_id, r.call_id, r.attempt));
     if (existing !== undefined) {
       // 幂等:同键重放不追加、不改额度;但内容必须一致(同一个 (run, call, attempt) 不能被改成别的臂 / 别的额度)
@@ -170,10 +174,6 @@ export function createAnswerGate(d: AnswerGateDeps): AnswerGate {
         throw new KwError('E_LEDGER_CONFLICT', { reason: 'reserve_differs' });
       return toReservation(e, false);
     }
-    // 同一份账本里的身份必须单一:额度身份绑定运行计划(含模型 / 协议 / 端点),换了身份却写进同一个文件 = 装配错误,拒
-    for (const rec of ast.res.values())
-      if (rec.reserve.ident_sha256 !== identDigest)
-        throw new KwError('E_LEDGER_CONFLICT', { reason: 'ident_mismatch' });
     const n = r.input_upper + r.output_cap;
     const day = dayFor(now, mst.lastDay, ast.lastDay);
     const deny = async (layer: AnswerDenyLayer): Promise<AnswerDenied> => {

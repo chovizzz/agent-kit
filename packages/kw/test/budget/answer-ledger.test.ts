@@ -64,6 +64,11 @@ describe('行模式与重放', () => {
       ['day 不是真日期', { day: '2026-02-30' }, 'row_a_reserve_day'],
       ['deadline 不是规范 ISO', { deadline: '2026-06-01 08:02:00' }, 'row_a_reserve_deadline'],
       ['run_id 为空', { run_id: '' }, 'row_a_reserve_run_id'],
+      // 标识形状(M-S53B3-ID-SHAPE):含 NUL / `|` / 控制字符的标识会让不同调用元组撞同一个键
+      ['run_id 含 NUL', { run_id: 'a\0b' }, 'row_a_reserve_run_id'],
+      ['call_id 含 |', { call_id: 'a|b' }, 'row_a_reserve_call_id'],
+      ['call_id 含换行', { call_id: 'a\nb' }, 'row_a_reserve_call_id'],
+      ['call_id 超 256', { call_id: 'x'.repeat(257) }, 'row_a_reserve_call_id'],
       ['attempt 为 0', { attempt: 0 }, 'row_a_reserve_attempt'],
       ['output_cap 为负', { output_cap: -1, tokens: 89 }, 'row_a_reserve_output_cap'],
     ];
@@ -625,14 +630,63 @@ describe('持久化顺序、故障注入与读取上限(评审加固)', () => {
     expect(lastSync).toBeGreaterThan(lastWrite);
   });
 
-  it('fsync 失败 -> 预留整体拒绝,不返回可派发的预留', async () => {
+  it('预留行的 fsync 失败 -> 预留整体拒绝,不返回可派发的预留(先成功建账,故障打在 a_reserve 上)', async () => {
     const env = makeAnswerEnv();
+    expect((await settled(env.gate.reserve(REQ('c1')))).ok).toBe(true); // a_open + 第一笔预留已落盘
     env.rec.setHook(async (h) => {
       if (h.phase === 'before' && h.op === 'fsync' && h.path === ANSWER_FILE)
         throw new Error('injected fsync failure');
     });
-    const r = await settled(env.gate.reserve(REQ('c1')));
+    const r = await settled(env.gate.reserve(REQ('c2')));
     expect(r).toMatchObject({ ok: false, message: 'injected fsync failure' });
+  });
+
+  it('写入结果不确定后同一事务不得继续追加(M-S53B3-TX-POISON):回调捕获同步错误再追加 -> E_INTERNAL,文件里没有重复链头', async () => {
+    const env = makeAnswerEnv();
+    expect((await settled(env.gate.reserve(REQ('c1')))).ok).toBe(true);
+    env.rec.setHook(async (h) => {
+      if (h.phase === 'before' && h.op === 'fsync' && h.path === ANSWER_FILE)
+        throw new Error('injected fsync failure');
+    });
+    const second = await settled(
+      env.answer.withLock(async (tx) => {
+        const row = {
+          t: 'a_deny' as const,
+          run_id: 'run-1',
+          arm: 'wiki' as const,
+          layer: 'call' as const,
+        };
+        const first = await settled(tx.append(row));
+        env.rec.setHook(undefined);
+        const again = await settled(tx.append(row));
+        return { first, again };
+      }),
+    );
+    expect(second.ok).toBe(true);
+    if (!second.ok) return;
+    expect(second.value.first).toMatchObject({ ok: false, message: 'injected fsync failure' });
+    expect(second.value.again).toMatchObject({ ok: false, code: 'E_INTERNAL' });
+    // 文件仍能被重放(没有同一链头写两次)
+    expect(outcomeOf(() => replayAnswerText(env.mem.readText(ANSWER_FILE), QUOTA)).ok).toBe(true);
+  });
+
+  it('a_deny 不得吃掉留给未结算预留的结算空间:拒绝记录写到触顶后,原预留仍能结算', async () => {
+    const env = makeAnswerEnv({ maxBytes: 3000, budget: { call_max_tokens: 50 } });
+    const held = await settled(env.gate.reserve(REQ('c1', 40)));
+    expect(held.ok).toBe(true);
+    if (!held.ok || held.value.kind !== 'reserved') return;
+    let refused: unknown = null;
+    for (let i = 0; i < 60 && refused === null; i++) {
+      const r = await settled(env.gate.reserve(REQ(`d${i}`, 100))); // 超单笔上限:落 a_deny
+      if (!r.ok) refused = r;
+    }
+    expect(refused).toMatchObject({
+      ok: false,
+      code: 'E_LEDGER_CORRUPT',
+      detail: { reason: 'ledger_too_large' },
+    });
+    await env.gate.settle(held.value, { kind: 'aborted' });
+    expect(env.mem.readText(ANSWER_FILE).length).toBeLessThanOrEqual(3000);
   });
 
   it('撕裂尾部修复的次序:备份写入并 fsync 目录之后,才截断账本文件', async () => {

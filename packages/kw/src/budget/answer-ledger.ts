@@ -377,6 +377,7 @@ export function createFileAnswerLedger(d: FileAnswerLedgerDeps): AnswerLedgerPor
         }
         const state = r.state;
         let size = r.goodBytes;
+        let uncertain = false;
         let exists = false;
         try {
           await d.fs.lstat(file);
@@ -385,6 +386,9 @@ export function createFileAnswerLedger(d: FileAnswerLedgerDeps): AnswerLedgerPor
           if (!(e instanceof FsNotFoundError)) throw e;
         }
         const put = async (entry: AnswerEntry): Promise<void> => {
+          // 上一次写入结果不确定(写 / fsync / 目录同步中途失败)后,本事务的链头已不可信:不得继续追加,须重新取锁重放
+          // MUTATION-ANCHOR: M-S53B3-TX-POISON(去掉不确定态标记 -> 回调捕获同步错误后再追加,同一链头被写两次,下次重放被拒)
+          if (uncertain) throw new KwError('E_INTERNAL', { reason: 'answer_tx_uncertain' });
           await lock.assertHeld(); // 围栏:外部可见写入前复核
           const { line, row } = stampAnswerRow(
             state,
@@ -394,16 +398,18 @@ export function createFileAnswerLedger(d: FileAnswerLedgerDeps): AnswerLedgerPor
           );
           const lineBytes = utf8(line).length;
           // 写入侧上限:写端不得产出读端必拒的账本。预留还要给每一笔未结算预留(含本笔)留出结算行的空间(以预留行长度 + 余量为界)
+          // 除结算行本身(它用的就是被留出的空间)外,任何追加(含 a_deny)都不得吃掉已承诺给未结算预留的结算空间
           let need = size + lineBytes;
-          if (row.t === 'a_reserve') {
+          if (row.t !== 'a_settle') {
             for (const rec of state.res.values())
               if (!rec.settle) need += utf8(canonicalJson(rec.reserve)).length + SETTLE_SLACK;
-            need += lineBytes + SETTLE_SLACK;
+            if (row.t === 'a_reserve') need += lineBytes + SETTLE_SLACK;
           }
           // MUTATION-ANCHOR: M-S53B3-ANSWER-WRITE-CAP(写入侧不核大小 -> 账本越过读取上限后,结算与用量读取全部被挡在门外)
           if (need > maxBytes)
             throw new KwError('E_LEDGER_CORRUPT', { reason: 'ledger_too_large' });
           await d.checkLeaf(file);
+          uncertain = true;
           let fd: number;
           if (!exists) {
             try {
@@ -433,6 +439,7 @@ export function createFileAnswerLedger(d: FileAnswerLedgerDeps): AnswerLedgerPor
           await d.fs.fsyncDir(d.dir);
           exists = true;
           size += lineBytes;
+          uncertain = false;
           absorbAnswer(state, row, line, d.quotaId);
         };
         const tx: AnswerLedgerTx = {

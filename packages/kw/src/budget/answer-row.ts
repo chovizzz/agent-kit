@@ -92,7 +92,14 @@ export function identSha256(ident: AnswerIdent): string {
 
 const isObj = (x: unknown): x is Record<string, unknown> =>
   typeof x === 'object' && x !== null && !Array.isArray(x);
-const nonEmpty = (x: unknown): x is string => typeof x === 'string' && x !== '';
+/**
+ * 标识(run_id / call_id)形状:1..256 个码元,不含 C0 控制字符与 `|`。
+ * 账本幂等键用 NUL 拼接、凭证签发器用 `|` 拼接:允许这些字符就会让不同的调用元组撞成同一个键(一笔调用被当成另一笔的重放)。
+ */
+// MUTATION-ANCHOR: M-S53B3-ID-SHAPE(放开标识字符集 -> ("a\0b","c") 与 ("a","b\0c") 撞键,第二笔调用不落账)
+export const isAnswerId = (x: unknown): x is string =>
+  typeof x === 'string' && x.length >= 1 && x.length <= 256 && !/[\u0000-\u001f|]/.test(x);
+const nonEmpty = isAnswerId;
 const isCount = (x: unknown): x is number =>
   typeof x === 'number' && Number.isSafeInteger(x) && x >= 0;
 const isPosInt = (x: unknown): x is number => isCount(x) && x >= 1;

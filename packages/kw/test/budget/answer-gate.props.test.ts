@@ -216,6 +216,7 @@ async function drive(mainPre: number[], cmds: Cmd[]): Promise<Drive> {
       const open = mains.filter((m) => !m.settled);
       const m = open[c.pick % Math.max(open.length, 1)];
       if (!m) continue;
+      // (pick % 11) / 10 <= 1:主账本结算不超过预留额(无 overrun),终态「合计不越线」才是成立的性质
       const total = Math.floor((m.tokens * (c.pick % 11)) / 10);
       const inTok = Math.floor(total / 2);
       await env.mainGate.settle(m.res, {

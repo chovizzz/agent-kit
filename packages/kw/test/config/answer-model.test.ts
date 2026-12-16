@@ -61,11 +61,18 @@ describe('model.models.answer 可选键(只增)', () => {
     expect('answer_model' in plain.model).toBe(false);
   });
 
-  it('三键必填不变:有 answer 而缺 extract / verify / curate 仍是 E_CONFIG_HALF', async () => {
+  it('三键必填不变:有 answer 时每次只缺 extract / verify / curate 之一,都仍是 E_CONFIG_HALF 并点名该键', async () => {
     const e = cfgEnv();
-    const r = await codeOf(e.validate(gwYaml('{extract: m1, verify: m2, answer: m4}')));
-    expect(r.code).toBe('E_CONFIG_HALF');
-    expect(String(r.detail['missing'])).toContain('model.models.curate');
+    const all: Record<string, string> = { extract: 'm1', verify: 'm2', curate: 'm3', answer: 'm4' };
+    for (const drop of ['extract', 'verify', 'curate']) {
+      const kept = Object.entries(all)
+        .filter(([k]) => k !== drop)
+        .map(([k, v]) => `${k}: ${v}`)
+        .join(', ');
+      const r = await codeOf(e.validate(gwYaml(`{${kept}}`)));
+      expect(r.code, drop).toBe('E_CONFIG_HALF');
+      expect(String(r.detail['missing']), drop).toContain(`model.models.${drop}`);
+    }
   });
 
   it('answer 的形状:空串 / 数字 / 列表 / 映射 -> E_CONFIG{path: model.models.answer, reason: not_a_string}', async () => {
@@ -104,7 +111,10 @@ describe('requireAnswerModel / assertAnswerModelMatchesLock', () => {
     } catch (x) {
       r = x as { code?: string; detail?: unknown };
     }
-    expect(r).toMatchObject({ code: 'E_CONFIG_HALF', detail: { missing: 'model.models.answer' } });
+    expect({ code: r.code, detail: r.detail }).toEqual({
+      code: 'E_CONFIG_HALF',
+      detail: { missing: 'model.models.answer' },
+    });
   });
   it('有 answer -> 返回它;与锁的 arms.model_id 相等才放行,否则 E_EVAL_ARMS{model, lock}', async () => {
     const e = cfgEnv();
@@ -117,6 +127,10 @@ describe('requireAnswerModel / assertAnswerModelMatchesLock', () => {
     } catch (x) {
       r = x as { code?: string; detail?: unknown };
     }
-    expect(r).toEqual({ code: 'E_EVAL_ARMS', detail: { reason: 'model', part: 'lock' } });
+    // KwError 是 Error 实例:先取出 code / detail 成普通对象再精确比较
+    expect({ code: r.code, detail: r.detail }).toEqual({
+      code: 'E_EVAL_ARMS',
+      detail: { reason: 'model', part: 'lock' },
+    });
   });
 });
