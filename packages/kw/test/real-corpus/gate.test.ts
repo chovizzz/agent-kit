@@ -1030,6 +1030,29 @@ describe('G10 顺序(属性)', () => {
         expect(s.calls.credential, b.id).toBe(0);
     }
   });
+  // 相邻两步同时违规 -> 报前一步:确定性地钉住整条顺序(任一步挪到后面的步骤之后,必与某个相邻对冲突);
+  // 属性用例的随机子集对具体某一对抽样稀疏,不能单独承担这条保证。每对单独成例,避免单例超时。
+  for (let k = 0; k + 1 < BREAKERS.length; k++) {
+    const a = BREAKERS[k]!;
+    const b = BREAKERS[k + 1]!;
+    it(`相邻违规 ${a.id} + ${b.id} -> 报 ${a.id};工厂 0`, async () => {
+      const s = await scenario();
+      a.pre?.(s);
+      b.pre?.(s);
+      s.seal();
+      a.post?.(s);
+      b.post?.(s);
+      const extra = Object.assign({}, a.extra ?? {}, b.extra ?? {}) as Parameters<
+        Scenario['run']
+      >[1];
+      let factories = 0;
+      const o = await outcome(assembleAfterGate(s.input('build', extra), () => ++factories));
+      expect(o.code, JSON.stringify(o.detail)).toBe(a.expect.code);
+      if (a.expect.reason !== undefined) expect(o.detail['reason']).toBe(a.expect.reason);
+      if (a.expect.part !== undefined) expect(o.detail['part']).toBe(a.expect.part);
+      expect(factories).toBe(0);
+    });
+  }
   it('伪造 / 自签:配置、锁、grant、摘要全部自洽但验收记录缺失 -> 零连接;自洽但绑定错误的验收记录同样拒', async () => {
     const s = await scenario();
     s.mem.removeTree(`${CTL}/acceptance.json`);
