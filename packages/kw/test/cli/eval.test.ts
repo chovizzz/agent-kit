@@ -288,6 +288,8 @@ describe('夹具 加 fake 的端到端', () => {
       expect(r.code, target).toBe(3);
       expect(r.err, target).toContain('eval_out_exists');
       expect(e.mem.readText(target)).toBe(before);
+      // 早拒:评测还没开跑(不是跑完提交时才发现)
+      expect(e.mem.exists(`${HOME}/.kw/demo/eval`), target).toBe(false);
     }
   });
   it('检查之后才出现的报告目标 并发运行:不替换,eval_out_exists,临时文件不残留', async () => {
@@ -343,6 +345,9 @@ describe('夹具 加 fake 的端到端', () => {
     const other = await prepared({ answerModel: 'some-other-model' });
     const r2 = await other.run(argv());
     expect(errCode(r2.err)).toBe('E_EVAL_ARMS');
+    // 在开跑之前拒:没有建答题账本目录(靠跑完后的同模型证明兜底不算)
+    expect(r2.err).toContain('"part":"lock"');
+    expect(other.mem.exists(`${HOME}/.kw/demo/eval`)).toBe(false);
     expect(other.mem.exists(OUT)).toBe(false);
     expect(none.mem.exists(OUT)).toBe(false);
   });
