@@ -556,7 +556,7 @@ describe('路径形态矩阵:data_dir/ledger/usage.jsonl 与每一级父目录',
     ).flatMap(
       (role) =>
         [
-          [role, '路径与账本相同', LEDGER_FILE, (_w: World) => undefined],
+          [role, '路径与账本相同', LEDGER_FILE, (): void => undefined],
           [
             role,
             '经父目录别名指向账本',
