@@ -42,9 +42,13 @@ function emit(host: CliHost, json: boolean, fields: Record<string, unknown>): vo
     host.stdout(canonicalJson(fields) + '\n');
     return;
   }
-  for (const [k, v] of Object.entries(fields)) {
-    host.stdout(`${k}: ${typeof v === 'object' && v !== null ? canonicalJson(v) : String(v)}\n`);
-  }
+  // 文本形态也只写一次(逐键多次写会让中途失败的输出停在半份;§19.16 第 1 条「stdout 只一次输出」)
+  const text = Object.entries(fields)
+    .map(
+      ([k, v]) => `${k}: ${typeof v === 'object' && v !== null ? canonicalJson(v) : String(v)}\n`,
+    )
+    .join('');
+  if (text !== '') host.stdout(text);
 }
 
 async function cmdBuild(

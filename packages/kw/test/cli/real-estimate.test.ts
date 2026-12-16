@@ -339,6 +339,20 @@ describe('路径形态矩阵:配置路径(F / LL / PL / R)', () => {
   });
 });
 
+describe('默认文本输出:stdout 只一次输出(§19.16 第 1 条)', () => {
+  it('不带 --json 的成功估算:host.stdout 恰好被调用一次,内容是逐键行(每行一个字段)', async () => {
+    const w = await estimateWorld();
+    const r = await w.run(['build', '--estimate', '--config', CONFIG_PATH]);
+    expect(r.code, r.err).toBe(0);
+    expect(w.out).toHaveLength(1);
+    const lines = (w.out[0] as string).split('\n');
+    expect(lines.pop()).toBe(''); // 以换行结尾
+    expect(lines.length).toBeGreaterThan(1);
+    expect(lines.every((l) => /^[a-z_]+: /.test(l))).toBe(true);
+    expect(lines[0]).toMatch(/^estimate: \d+$/);
+  });
+});
+
 describe('路径形态矩阵:data_dir/ledger/usage.jsonl 与每一级父目录', () => {
   const heavy = (n = 100_000_000): string =>
     chainText([{ ...RESERVE, day: '2026-12-15', tokens: n, input_upper: n - 10, output_cap: 10 }]);
@@ -377,6 +391,23 @@ describe('路径形态矩阵:data_dir/ledger/usage.jsonl 与每一级父目录',
       'ledger_unreadable',
     ],
     ['叶子是目录', (w: World) => w.mem.mkdirp(LEDGER_FILE), 'ledger_unreadable'],
+    [
+      '叶子是悬空符号链接(父链可信)',
+      (w: World) => {
+        w.mem.mkdirp(`${DATA_DIR}/ledger`);
+        w.mem.symlink(`${DATA_DIR}/ledger/nowhere`, LEDGER_FILE);
+      },
+      'ledger_unreadable',
+    ],
+    [
+      '叶子是符号链接且指向其父目录之外(父链可信)',
+      (w: World) => {
+        w.mem.writeFile(`${DATA_DIR}/outside-file`, heavy(1000));
+        w.mem.mkdirp(`${DATA_DIR}/ledger`);
+        w.mem.symlink(`${DATA_DIR}/outside-file`, LEDGER_FILE);
+      },
+      'ledger_unreadable',
+    ],
     [
       '半行(撕裂尾部)',
       (w: World) => w.mem.writeFile(LEDGER_FILE, heavy(1000) + '{"seq":2,"pr'),
@@ -518,14 +549,15 @@ describe('路径形态矩阵:data_dir/ledger/usage.jsonl 与每一级父目录',
     ],
     ['叶子是目录', (w: World) => w.mem.mkdirp(LEDGER_FILE)],
   ])(
-    '%s -> 叶子的 lstat 一见到非常规文件就拒:账本路径上零 open(不对链接 / FIFO 发起打开;M-S53B-EST-LEDGER-LEAF)',
+    '%s -> 非常规叶子拒为 ledger_unreadable:账本路径上零 open(不对链接 / FIFO 发起打开)',
     async (_n, setup) => {
       const w = await estimateWorld();
       setup(w);
       const r = await w.run();
       expect(r.code, r.err).toBe(4);
       expect(r.err).toBe('error: E_LEDGER_CORRUPT {"reason":"ledger_unreadable"}\n');
-      // 读取层(readSmallFile)自己也会拒这些叶子并报同一个 reason;只有「打开从未发生」能证明是 lstat 这一道先拒
+      // 本用例钉的是整条链的结果(同一个 reason + 零 open),不区分是入口自己的叶子判定还是读取层(readSmallFile 打开前同样先 lstat、
+      // 非常规即拒)先拒:两层对这些静态夹具给出相同结果,所以去掉入口自己那一道(M-S53B-EST-LEDGER-LEAF)在这里是等价变异
       expect(w.fsLog.filter((o) => o.op === 'open' && o.path === LEDGER_FILE)).toEqual([]);
       expectInert(w);
     },
@@ -563,6 +595,8 @@ describe('路径形态矩阵:data_dir/ledger/usage.jsonl 与每一级父目录',
             `${DATA_DIR}/ledger-alias/usage.jsonl`,
             (w: World) => w.mem.symlink(`${DATA_DIR}/ledger`, `${DATA_DIR}/ledger-alias`),
           ],
+          // 大小写不敏感的文件系统上是同一个文件:叶名只差大小写也算角色碰撞
+          [role, '叶名只差大小写', `${DATA_DIR}/ledger/Usage.JSONL`, (): void => undefined],
         ] as const,
     ),
   )(
@@ -692,7 +726,7 @@ describe('入口能力:EstimateEnv 精确键集、只读 fs', () => {
     }
     expect(w.fsLog).toEqual([]);
   });
-  it('调用方传进来的 fs 带写方法:估算全程零写类调用(这一条只保证无写副作用;「闸收到的端口不可写」另由 real-estimate-readonly-seam.test.ts 钉住)', async () => {
+  it('调用方传进来的 fs 带写方法:估算全程零写类调用(这一条只保证无写副作用;「闸收到的端口不可写」另由 real-estimate-gate-port.test.ts 钉住)', async () => {
     const w = await estimateWorld();
     const cfg = await w.loadCfg();
     const r = await estimateRealCorpus(

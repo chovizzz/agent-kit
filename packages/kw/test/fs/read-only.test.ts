@@ -65,8 +65,13 @@ describe('readOnlyFsOf', () => {
     const { base, log, mem } = world();
     const ro = readOnlyFsOf(base);
     const before = mem.walk('/').join('|');
+    // 类型层只收 'read':下面两个写类模式是运行时绕过类型的非法入参(类型断言只用于喂入非法值)
+    const openAny = ro.open as unknown as (
+      p: string,
+      mode: 'create_excl' | 'append',
+    ) => Promise<number>;
     for (const m of ['create_excl', 'append'] as const)
-      expect(await reason(ro.open('/d/new', m))).toBe('E_REAL_CORPUS_GATE:read_only');
+      expect(await reason(openAny('/d/new', m))).toBe('E_REAL_CORPUS_GATE:read_only');
     expect(log.filter((o) => o.op === 'open')).toEqual([]);
     expect(mem.walk('/').join('|')).toBe(before);
   });
