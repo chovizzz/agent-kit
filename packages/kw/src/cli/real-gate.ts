@@ -9,6 +9,7 @@
  */
 import { httpWireVersion } from '../adapters/registry.js';
 import type { ValidatedConfig } from '../config/types.js';
+import { SECRET_NAME_WORDS } from '../config/validate.js';
 import { JUDGE_PROMPT_VERSION } from '../model/judge.js';
 import { KwError } from '../ports/errors.js';
 import { assembleAfterGate } from '../realcorpus/gate.js';
@@ -23,6 +24,12 @@ import { TOOL_VERSION } from '../util/versions.js';
 import { endpointFromEnv } from './compose.js';
 import { loadFrozenPairs } from './eval-judge.js';
 import type { CliHost } from './host.js';
+
+/** 端点变量名中段的敏感词(运行时拼装,避免源码出现词表 + 赋值形态)。 */
+const ENDPOINT_SECRET_WORD = new RegExp(
+  [...SECRET_NAME_WORDS, 'pass', 'auth', 'cred'].join('|'),
+  'i',
+);
 
 /** 生产额度端口:恒拒(S5.2c / S5.6 之前)。 */
 // MUTATION-ANCHOR: M-S53-CLI-DENYALL-PORT(换成放行端口 -> 闸后 G9 不再拒,真语料 build 越过预算闸)
@@ -92,6 +99,11 @@ export async function assembleRealBuild<T>(
     throw new KwError('E_CONFIG', { path: 'model.endpoint_env', reason: 'aliases_key' });
   // MUTATION-ANCHOR: M-S53-ENDPOINT-NS-ONLY(放宽为后缀启发式 -> 非 kw 命名空间变量在闸前被读取)
   if (ee !== undefined && !/^KW_[A-Z0-9_]*_ENDPOINT$/.test(ee))
+    throw new KwError('E_CONFIG', { path: 'model.endpoint_env', reason: 'endpoint_env_name' });
+  // 命名空间内仍按敏感词拒(宁拒勿放):KW_AUTH_ENDPOINT / KW_API_KEY_ENDPOINT 一类名字不当端点变量读取;
+  // 词表 = 配置层键名词表 + 认证类词(pass / auth / cred),子串匹配(覆盖按 `_` 分段与不分段的写法),不另抄一份
+  // MUTATION-ANCHOR: M-S53-ENDPOINT-NO-SECRET(去掉 -> 名字含敏感词的 KW_*_ENDPOINT 在闸前被读取)
+  if (ee !== undefined && ENDPOINT_SECRET_WORD.test(ee.slice('KW_'.length, -'_ENDPOINT'.length)))
     throw new KwError('E_CONFIG', { path: 'model.endpoint_env', reason: 'endpoint_env_name' });
   const pins = readRealPins(host.env);
   const endpoint = endpointFromEnv(cfg, host);

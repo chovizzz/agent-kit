@@ -78,7 +78,8 @@ function strList(v: unknown, path: string, min = 0, max = Infinity): string[] {
 }
 
 // 与 /key|token|secret|password/i 等价;运行时拼装,避免源码里出现「键名词表 + 赋值」形态(A10 全量脱敏扫描)。
-const SECRET_NAME = new RegExp(['key', 'token', 'secret', 'password'].join('|'), 'i');
+export const SECRET_NAME_WORDS: readonly string[] = ['key', 'token', 'secret', 'password'];
+const SECRET_NAME = new RegExp(SECRET_NAME_WORDS.join('|'), 'i');
 /** 不是密钥的结构字段(名字里含 key 但值是列名 / 指针)。 */
 const SECRET_NAME_EXEMPT = new Set([
   'key_column',

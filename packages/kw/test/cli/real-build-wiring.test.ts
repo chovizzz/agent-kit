@@ -181,6 +181,30 @@ async function legit(
 describe('CLI 闸接线:合法的真配置恰停在预算闸,零 key、零工厂', () => {
   it('assembleRealBuild:E_REAL_BUDGET_UNCONFIRMED{port_not_wired};装配回调未进入;key 变量从未被读', async () => {
     const { s, host, reads } = await legit();
+    // 预算拒绝期间不得有任何写类文件系统操作(open 非 read、write、rename、unlink、chmod、mkdir、link、ftruncate、rmdir)
+    const writes: string[] = [];
+    const WRITE_OPS = new Set([
+      'write',
+      'rename',
+      'unlink',
+      'chmod',
+      'mkdir',
+      'link',
+      'ftruncate',
+      'rmdir',
+    ]);
+    const innerFs = host.fs;
+    host.fs = new Proxy(innerFs, {
+      get(t, k, r) {
+        const v = Reflect.get(t, k, r) as unknown;
+        if (typeof v !== 'function') return v;
+        return (...a: unknown[]) => {
+          if (WRITE_OPS.has(String(k)) || (k === 'open' && a[1] !== 'read'))
+            writes.push(`${String(k)} ${String(a[0])}`);
+          return (v as (...x: unknown[]) => unknown).apply(t, a);
+        };
+      },
+    });
     let entered = 0;
     const factories: string[] = [];
     Object.assign(host, {
@@ -198,6 +222,7 @@ describe('CLI 闸接线:合法的真配置恰停在预算闸,零 key、零工厂
     expect(factories).toEqual([]);
     expect(reads).not.toContain(KEY_VAR);
     expect(reads).toContain('KW_TEST_ENDPOINT'); // 对照:env 代理确实在记录
+    expect(writes).toEqual([]);
   });
   it('runCli 端到端:合法的真配置 + build 经 CLI 走过全部闸,恰停在 port_not_wired;零写入、零工厂、零 key 读取', async () => {
     const { s, host, reads } = await legit();
@@ -295,6 +320,28 @@ describe('CLI 闸接线:合法的真配置恰停在预算闸,零 key、零工厂
     const o = await outcome(assembleRealBuild(host, s.cfg, CONFIG_PATH, () => 0));
     expect(o).toMatchObject({ code: 'E_CONFIG', detail: { reason: 'aliases_key' } });
     expect(reads).toEqual([]);
+  });
+  it('命名空间内名字含敏感词(auth / key / token / pass / cred / secret ...)-> 读任何变量之前就拒 endpoint_env_name,零读取;KW_TEST_ENDPOINT 对照仍可读', async () => {
+    for (const bad of [
+      'KW_AUTH_ENDPOINT',
+      'KW_API_KEY_ENDPOINT',
+      'KW_X_TOKEN_ENDPOINT',
+      'KW_PASSWD_ENDPOINT',
+      'KW_CRED_ENDPOINT',
+      'KW_MYSECRET_ENDPOINT',
+      'KW_APIKEY_ENDPOINT',
+      'KW_BYPASS_ENDPOINT',
+    ]) {
+      const { s, host, reads } = await legit();
+      Object.assign(s.cfg.model, { endpoint_env: bad });
+      Object.assign(host.env, { [bad]: 'https://x.invalid' });
+      const o = await outcome(assembleRealBuild(host, s.cfg, CONFIG_PATH, () => 0));
+      expect(o).toMatchObject({ code: 'E_CONFIG', detail: { reason: 'endpoint_env_name' } });
+      expect(reads).toEqual([]);
+    }
+    const ok = await legit();
+    await outcome(assembleRealBuild(ok.host, ok.s.cfg, CONFIG_PATH, () => 0));
+    expect(ok.reads).toContain('KW_TEST_ENDPOINT');
   });
   it('过闸后 env 改投另一个同样有审批的端点 -> 装配拒(endpoint_changed);发送目的地也被钉死(空端点)', async () => {
     const { s } = await legit();
@@ -408,6 +455,34 @@ describe('闸后装配:同一份已验证字节(前置 a)', () => {
     s.mem.writeFile(`${OUT}/corpus/README.md`, 'rebound root\n');
     s.mem.writeFile(`${OUT}/corpus/evil-root.md`, 'evil\n');
     expect(s.mem.identity(`${OUT}/corpus`)).not.toBe(rootBefore);
+    const log: string[] = [];
+    const reader = sealedSourceReaderOf(
+      { fs: recordingFs(s.mem, log), clock: { now: () => NOW } },
+      pass,
+      true,
+    );
+    const snap = await reader.freeze(s.cfg, 0);
+    expect(snap.manifest.files.map((f) => f.path).sort()).toEqual(
+      KW5_WHITELIST_V1.map((p) => `repo-docs/${p}`).sort(),
+    );
+    for (const [p, bytes] of originals)
+      expect(await snap.readVerified(`repo-docs/${p}`)).toEqual(bytes);
+    expect(touchedUnderRoot(log)).toEqual([]);
+  });
+  it('根身份不变、局部变更(FIFO / 局部改写 / 子树替换)后直接冻结:仍逐字节等于已验证字节,根下底层调用为 0', async () => {
+    const { s } = await legit();
+    const pass = await s.run('build');
+    const originals = new Map(
+      KW5_WHITELIST_V1.map((p) => [p, s.mem.readBytes(`${OUT}/corpus/${p}`)] as const),
+    );
+    const rootBefore = s.mem.identity(`${OUT}/corpus`);
+    s.mem.overwrite(`${OUT}/corpus/README.md`, 'TAMPERED\n');
+    s.mem.removeTree(`${OUT}/corpus/docs/block-boundaries.md`);
+    s.mem.mkfifo(`${OUT}/corpus/docs/block-boundaries.md`);
+    s.mem.removeTree(`${OUT}/corpus/rules`);
+    s.mem.mkdirp(`${OUT}/corpus/rules`, 0o755);
+    s.mem.writeFile(`${OUT}/corpus/rules/evil.md`, 'evil\n');
+    expect(s.mem.identity(`${OUT}/corpus`)).toBe(rootBefore); // 根没有被重绑:只发生了局部变更
     const log: string[] = [];
     const reader = sealedSourceReaderOf(
       { fs: recordingFs(s.mem, log), clock: { now: () => NOW } },
@@ -574,7 +649,11 @@ describe('闸后装配:审批范围与出站扫描器', () => {
     s.cfg.egress.scan.custom_terms = []; // 闸后清空调用方配置不影响通过物
     const sc = outboundPathScannerOf(pass);
     expect(sc.scan('repo-docs/rules/org/quality-gates-on-changed-code.md')).toEqual([]);
-    expect(sc.scan(`repo-docs/${syntheticAwsKey()}/a.md`).length).toBeGreaterThan(0);
+    // 纯熵组件(24 个互异字母,运行时生成,不匹配任何内置 / 自定义规则):命中的规则只能是熵规则
+    const pureEntropy = Array.from({ length: 24 }, (_, i) => String.fromCharCode(97 + i)).join('');
+    const entropyHits = sc.scan(`repo-docs/${pureEntropy}/a.md`);
+    expect(entropyHits.length).toBeGreaterThan(0);
+    expect(entropyHits.every((h) => h.rule === 'high_entropy')).toBe(true);
     expect(sc.scan('repo-docs/org/secret-plan/a.md').length).toBeGreaterThan(0);
   });
   it('outboundNoEntropyScannerOf:内置 + 自定义规则开、熵关(高熵长路径不命中,密钥形态与自定义正则命中)', async () => {

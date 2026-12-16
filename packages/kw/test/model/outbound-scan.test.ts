@@ -128,6 +128,7 @@ describe('最终出站正文扫描(pipeline)', () => {
       outbound: flip,
     });
     expect(await e.call('hello')).toEqual({ kind: 'denied', layer: 'outbound_scan' });
+    expect(e.approvalChecks.n).toBe(1); // 第一次尝试通过扫描后才走审批预检
     expect(e.adapter.calls).toBe(1); // 第一次尝试已发出,重试被拦在预留之前
     expect(e.reserves.n).toBe(1); // 被拦的重试没有预留(先预留再扫的实现这里是 2)
     const rows = ledgerText(e)
@@ -135,6 +136,7 @@ describe('最终出站正文扫描(pipeline)', () => {
       .filter((l) => l !== '');
     expect(rows.length).toBeGreaterThan(0); // 第一次尝试的记账还在(不被抹掉)
     expect(await e.call('again')).toEqual({ kind: 'denied', layer: 'outbound_scan' });
+    expect(e.approvalChecks.n).toBe(1); // 扫描先于预检:被拦的调用不再触发预检
     expect(e.reserves.n).toBe(1);
     expect(
       ledgerText(e)
@@ -329,6 +331,37 @@ describe('最终出站正文扫描:路径口径(三个长路径白名单文件)'
       layer: 'outbound_scan',
     });
     expect([a, b, c].map((x) => x.adapter.calls)).toEqual([0, 0, 0]);
+  });
+  it('头行含声明路径但带多余字符(后缀 / 前缀)-> 不是恰好一行 `file: <路径>`,不豁免 -> 拒', async () => {
+    const file = LONG[1] as string;
+    expect(createScanner(SCAN).scan(file).length).toBeGreaterThan(0); // 前提:整串熵误报,豁免才有意义
+    const good = extractUser(chunkOf(file));
+    const exact = `file: ${file}`;
+    expect(good.split('\n')).toContain(exact);
+    const calls: number[] = [];
+    for (const line of [`${exact}x`, `x${exact}`, `${exact} `]) {
+      const e = env();
+      expect(await e.call(good.replace(exact, line), { paths: [file] })).toEqual({
+        kind: 'denied',
+        layer: 'outbound_scan',
+      });
+      calls.push(e.adapter.calls);
+    }
+    expect(calls).toEqual([0, 0, 0]);
+    expect((await env().call(good, { paths: [file] })).kind).toBe('ok'); // 对照:原样头 -> 放行
+  });
+  it('user 正文里另有 `\\n---\\n` 且其后/其前出现同路径的 `file:` 行:头部只到第一个分隔符,头里没有声明路径 -> 拒', async () => {
+    const file = LONG[1] as string;
+    expect(createScanner(SCAN).scan(file).length).toBeGreaterThan(0);
+    // 头里是别的(短)路径;声明路径只出现在正文第一个分隔符之后、最后一个分隔符之前
+    const user = extractUser({ ...chunkOf('repo-docs/a.md'), text: `file: ${file}\n---\n正文` });
+    expect(user.split('\n---\n').length).toBeGreaterThan(2); // 前提:正文里确有第二个分隔符
+    const e = env();
+    expect(await e.call(user, { paths: [file] })).toEqual({
+      kind: 'denied',
+      layer: 'outbound_scan',
+    });
+    expect(e.adapter.calls).toBe(0);
   });
   it('真命中:跨 `file:` 与路径的自定义正则(路径被占位符替换后单看路径 / 替换文都不命中)-> 仍拒', async () => {
     const scan = { ...SCAN, custom_regex: ['file: repo-docs/org/forbidden'] };
