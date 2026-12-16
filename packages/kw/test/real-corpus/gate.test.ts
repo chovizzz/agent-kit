@@ -186,7 +186,7 @@ describe('G2 / G1b:锁摘要与绑定', () => {
     ['commit_sha', { commit_sha: '2'.repeat(40) }, 'commit_sha'],
     ['files_manifest_sha256', { files_manifest_sha256: sha('2') }, 'files_manifest'],
     ['whitelist_sha256', { whitelist_sha256: sha('2') }, 'whitelist'],
-    ['category', { category: 'other-cat' }, 'category'],
+    ['category', { category: 'other_cat' }, 'category'],
   ] as const)(
     'grant 的 %s 与已验证的锁不等 -> attestation{%s}(绑定对象一变必须重出 grant)',
     async (_k, over, part) => {
@@ -280,7 +280,7 @@ describe('G4 / G5:导出目录与锁精确相等;源展开恰为锁', () => {
 
 describe('G6:类别与用途审批', () => {
   it('allow_categories 必须恰为 [锁的类别]', async () => {
-    for (const cats of [[], ['public-docs', 'extra'], ['other']]) {
+    for (const cats of [[], ['public_docs', 'extra'], ['other']]) {
       const s = await scenario();
       s.cfg.egress.allow_categories = cats;
       await expectGate(s, 'category');

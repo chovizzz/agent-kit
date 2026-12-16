@@ -9,6 +9,7 @@ import type {
   PipelineResult,
   UnauthorizedModelRequest,
 } from '../../src/ports/model.js';
+import type { ProvenanceGate, TaggedModelRequest } from '../../src/ports/provenance.js';
 import type { Scanner } from '../../src/scan/scanner.js';
 import { makeBudgetEnv } from './budget-env.js';
 import type { BudgetEnv } from './budget-env.js';
@@ -52,12 +53,24 @@ export type ModelEnv = BudgetEnv & {
       paths?: string[];
     },
   ): Promise<PipelineResult>;
+  /** 带来源的请求(§19.16):没有 system / user / paths;原样交给管线。 */
+  callTagged(req: TaggedModelRequest | Record<string, unknown>): Promise<PipelineResult>;
   /** 适配器实际收到的正文(按调用顺序)。 */
   sent: Array<{ system: string; user: string }>;
+  /** 适配器收到的请求的其余关键字段(用途 / call_id / 输出上限 / 授权凭证里的用途)。 */
+  reqs: Array<{
+    purpose: string;
+    call_id: string;
+    max_output_tokens: number;
+    auth_purpose: string | undefined;
+  }>;
   /** 适配器收到的请求里是否带着扫描专用的 `paths`(必须恒为 false)。 */
   pathsSeen: boolean[];
-  /** 预留被调用的次数。 */
-  reserves: { n: number };
+  /** 预留被调用的次数,及每次收到的入参(用途 / call_id / 上界 / 输出上限)。 */
+  reserves: {
+    n: number;
+    args: Array<{ purpose: string; call_id: string; input_upper: number; output_cap: number }>;
+  };
   /** 发送前审批预检(`check`)被调用的次数。 */
   approvalChecks: { n: number };
 };
@@ -79,6 +92,8 @@ export function makeModelEnv(
     outboundNoEntropy?: Scanner;
     /** 预算预留被调用时触发(拿到管线收到的入参对象,可在此改写它,模拟预留等待期间的并发改写)。 */
     onReserve?: (live: UnauthorizedModelRequest) => void;
+    /** 来源标签闸(§19.16):给了 = 真路径强制来源标签;不给 = 既有行为。 */
+    provenance?: ProvenanceGate;
   },
 ): ModelEnv {
   const env = makeBudgetEnv(o);
@@ -94,19 +109,33 @@ export function makeModelEnv(
   const dest = { current: FAKE_DEST };
   const sent: Array<{ system: string; user: string }> = [];
   const pathsSeen: boolean[] = [];
+  const reqs: ModelEnv['reqs'] = [];
   const realCall = adapter.call.bind(adapter);
   (adapter as { call: typeof adapter.call }).call = (r, s) => {
     pathsSeen.push('paths' in r);
     sent.push({ system: r.system, user: r.user });
+    reqs.push({
+      purpose: r.purpose,
+      call_id: r.call_id,
+      max_output_tokens: r.max_output_tokens,
+      // 裸适配器用例故意不带 auth(类型外的入参):记录不得先于适配器自己的 fail-closed 检查抛错
+      auth_purpose: (r.auth as typeof r.auth | undefined)?.purpose,
+    });
     return realCall(r, s);
   };
-  const reserves = { n: 0 };
+  const reserves: ModelEnv['reserves'] = { n: 0, args: [] };
   const approvalChecks = { n: 0 };
   let live: UnauthorizedModelRequest | null = null;
   const pipeline = createModelPipeline({
     budget: {
       reserve: (r) => {
         reserves.n++;
+        reserves.args.push({
+          purpose: r.purpose,
+          call_id: r.call_id,
+          input_upper: r.input_upper,
+          output_cap: r.output_cap,
+        });
         if (o.onReserve !== undefined && live !== null) o.onReserve(live);
         return env.gate.reserve(r);
       },
@@ -128,6 +157,7 @@ export function makeModelEnv(
     ...(o.outbound !== undefined ? { outbound: o.outbound } : {}),
     ...(o.outboundPath !== undefined ? { outboundPath: o.outboundPath } : {}),
     ...(o.outboundNoEntropy !== undefined ? { outboundNoEntropy: o.outboundNoEntropy } : {}),
+    ...(o.provenance !== undefined ? { provenance: o.provenance } : {}),
   });
   let n = 0;
   return {
@@ -135,9 +165,14 @@ export function makeModelEnv(
     adapter,
     dest,
     sent,
+    reqs,
     pathsSeen,
     reserves,
     approvalChecks,
+    callTagged(req) {
+      live = req as unknown as UnauthorizedModelRequest; // onReserve 可改写它,模拟预留等待期间的并发改写
+      return pipeline.call(req as TaggedModelRequest, { buildId: 'b-1', categories: ['docs'] });
+    },
     call(user, c = {}) {
       live = {
         purpose: c.purpose ?? 'extract',

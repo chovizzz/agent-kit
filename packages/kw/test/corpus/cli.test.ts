@@ -13,7 +13,7 @@ const FLAGS = (commit: string, over: Record<string, string> = {}): string[] => {
     '--commit': commit,
     '--out': '/safe/out',
     '--repo-id': 'example-org/example-repo',
-    '--category': 'public-docs',
+    '--category': 'public_docs',
     '--named-by': 'owner-label',
     '--named-on': '2026-12-15',
     '--scope': 'public_only',

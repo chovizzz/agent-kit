@@ -1,4 +1,6 @@
-import type { DenyLayer, ModelPipeline } from '../ports/model.js';
+import type { DenyLayer, ModelPipeline, UnauthorizedModelRequest } from '../ports/model.js';
+import type { TaggedModelRequest } from '../ports/provenance.js';
+import type { Provenance } from './provenance.js';
 import type {
   FieldName,
   JudgeRequest,
@@ -78,6 +80,8 @@ export type ModelJudgeDeps = {
   /** 将发送的数据类别(块文本所在源的类别并集)。 */
   categories: string[];
   maxOutputTokens: number;
+  /** 真路径才给(§19.16):请求只带来源;块 / 候选没有生成记录 -> 零请求、记 `provenance` 拒绝。不给 = 既有行为。 */
+  provenance?: Pick<Provenance, 'verifySend'>;
 };
 
 /** 经 ModelPipeline 的语义判定器(§5.4);失败语义与 §6 一致。预算 / 审批拒绝记入 denied(Pipeline 据此否决)。 */
@@ -86,17 +90,33 @@ export function createModelSupportJudge(d: ModelJudgeDeps): SupportJudge & { den
   return {
     denied,
     async judge(req: JudgeRequest): Promise<JudgeResult> {
-      const user = judgeUser(req);
-      const r = await d.pipeline.call(
-        {
+      const callIdOf = (user: string): string => `v-${sha256Hex(user).slice(0, 24)}`;
+      let request: UnauthorizedModelRequest | TaggedModelRequest;
+      if (d.provenance !== undefined) {
+        // 形状不符 / 链断(块 / 候选无本实例签发的记录)= 不构造请求:零请求,记 provenance 拒绝供构建否决;
+        // 先校验再取值:`call_id` 从 send 里已校验的冻结副本派生,与实际发送的正文同源
+        const send = d.provenance.verifySend(req);
+        if (send === null) {
+          denied.push('provenance');
+          return { kind: 'failed', cause: 'protocol_error' };
+        }
+        request = {
+          purpose: 'verify',
+          max_output_tokens: d.maxOutputTokens,
+          call_id: callIdOf(judgeUser(send.request)),
+          send,
+        };
+      } else {
+        const user = judgeUser(req);
+        request = {
           purpose: 'verify',
           system: JUDGE_SYSTEM,
           user,
           max_output_tokens: d.maxOutputTokens,
-          call_id: `v-${sha256Hex(user).slice(0, 24)}`,
-        },
-        { buildId: d.buildId, categories: d.categories },
-      );
+          call_id: callIdOf(user),
+        };
+      }
+      const r = await d.pipeline.call(request, { buildId: d.buildId, categories: d.categories });
       switch (r.kind) {
         case 'denied':
           denied.push(r.layer);

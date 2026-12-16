@@ -20,6 +20,7 @@ import {
 import type { RealCorpusPass } from '../realcorpus/gate.js';
 import {
   outboundNoEntropyScannerOf,
+  provenanceOf,
   outboundPathScannerOf,
   outboundScannerOf,
   sealedFsOf,
@@ -117,6 +118,7 @@ async function cmdBuild(
           outbound: outboundScannerOf(pass),
           outboundPath: outboundPathScannerOf(pass),
           outboundNoEntropy: outboundNoEntropyScannerOf(pass),
+          provenance: provenanceOf(pass),
         },
   );
   let s;

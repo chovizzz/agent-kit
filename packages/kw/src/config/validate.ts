@@ -7,6 +7,7 @@ import { DEFAULT_SCAN } from '../scan/scanner.js';
 import { isValidGlob } from '../source/glob.js';
 import { openAuthorized } from '../source/whitelist.js';
 import type { WlSource } from '../source/whitelist.js';
+import { CATEGORY_RE } from '../util/category.js';
 import { CLI_ACCOUNT } from '../util/cli-dest.js';
 import { CONFIG_VERSION, CONTRACT_VERSION } from '../util/versions.js';
 import { normalizeEndpoint } from '../util/endpoint.js';
@@ -231,7 +232,7 @@ function validateSource(raw: unknown, i: number): RawSource {
     'duplicate_key',
   ]);
   const id = asStr(o['id'], `${p}.id`, /^[a-z0-9][a-z0-9_-]{0,31}$/);
-  const category = asStr(o['category'], `${p}.category`, /^[a-z][a-z0-9_]{0,31}$/);
+  const category = asStr(o['category'], `${p}.category`, CATEGORY_RE);
   const rootRaw = asStr(o['root'], `${p}.root`);
   if (o['include'] === undefined) bad(`${p}.include`, 'required');
   const include = strList(o['include'], `${p}.include`, 1, 32);

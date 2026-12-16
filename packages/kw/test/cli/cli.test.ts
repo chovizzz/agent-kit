@@ -853,6 +853,7 @@ describe('出站扫描拒绝的 verify 调用同样否决发布(M-S53-OUTBOUND-V
     return wirePipeline(cfg, e.host, approved, `b${stamp}-${e.host.proc.newNonce()}`, {
       source: sourceReaderOf(e.host, false),
       outbound,
+      provenance: null, // 本组只测扫描器否决;来源标签否决见 provenance-veto.test.ts
     });
   };
   it('对照:扫描器不命中 -> 构建成功', async () => {

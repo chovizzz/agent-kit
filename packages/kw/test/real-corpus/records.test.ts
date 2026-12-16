@@ -18,7 +18,7 @@ const grantObj = (): Record<string, unknown> => ({
   commit_sha: '1'.repeat(40),
   files_manifest_sha256: sha('1'),
   whitelist_sha256: sha('2'),
-  category: 'public-docs',
+  category: 'public_docs',
   reachability_evidence_sha256: sha('3'),
   content_reviewed: true,
 });

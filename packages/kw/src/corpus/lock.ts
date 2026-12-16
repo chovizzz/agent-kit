@@ -3,6 +3,7 @@
  * 字节只由输入决定:无时钟、无绝对路径;规范 JSON(递归键序)+ 结尾换行;摘要覆盖**原始字节**。
  */
 import { KwError } from '../ports/errors.js';
+import { isCategory } from '../util/category.js';
 import { canonicalJson, decodeStrict, sha256Hex, utf8 } from '../util/hash.js';
 import { assertExactWhitelist, denyReason, KW5_WHITELIST_V1, safeRelPath } from './whitelist.js';
 
@@ -41,14 +42,13 @@ const HEX64 = /^[0-9a-f]{64}$/;
 const HEX40 = /^[0-9a-f]{40}$/;
 // 仓库标识串(非 URL):可带一个 `/`;不含 `:`、空白与 `@`,故 URL / scp 形式都不合法
 const REPO_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}(\/[A-Za-z0-9][A-Za-z0-9._-]{0,99})?$/;
-const CATEGORY = /^[a-z0-9][a-z0-9-]{0,63}$/;
 
 const gate = (reason: string, extra: Record<string, string> = {}): KwError =>
   new KwError('E_REAL_CORPUS_GATE', { reason, ...extra });
 
 export const isCommitSha = (s: unknown): s is string => typeof s === 'string' && HEX40.test(s);
 export const isRepoId = (s: unknown): s is string => typeof s === 'string' && REPO_ID.test(s);
-export const isCategory = (s: unknown): s is string => typeof s === 'string' && CATEGORY.test(s);
+export { isCategory };
 /** owner 点名的标签:非空、已修剪、≤ 128、无控制字符(Unicode Cc)。 */
 export const isLabel = (s: unknown): s is string =>
   typeof s === 'string' && s.length > 0 && s.length <= 128 && s === s.trim() && !/\p{Cc}/u.test(s); // Unicode Cc:C0、DEL 与 C1(含 U+0085)
