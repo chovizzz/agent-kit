@@ -1,0 +1,244 @@
+import { FsNotFoundError, identityOf } from '../ports/fs.js';
+import type { LeakFsPort } from '../ports/leak-fs.js';
+import type { SecretSource } from '../ports/wire.js';
+import { splitEndpoint } from '../util/endpoint.js';
+import { isWellFormed } from './entries.js';
+import { LeakMatcher } from './match.js';
+import type { LeakRuleTable } from './rules.js';
+import { leakFail, toLeakFail, type WordClass } from './types.js';
+import { variantsFor, type PatternSpec } from './variants.js';
+
+export type WordLimits = {
+  readonly samplesBytes: number;
+  readonly words: number;
+  readonly wordCodePoints: number;
+  readonly compiledStates: number;
+};
+export const DEFAULT_WORD_LIMITS: WordLimits = Object.freeze({
+  samplesBytes: 1 << 20,
+  words: 10_000,
+  wordCodePoints: 4096,
+  compiledStates: 2_000_000,
+});
+const MIN_WORD_CODEPOINTS = 4;
+const PLACEHOLDER = '[LeakVocabulary]';
+
+/** 上限只能收紧不能放宽:给定值与缺省取小;非法值 -> internal。 */
+export function tighten<T extends Record<string, number>>(
+  base: T,
+  given: Partial<T> | undefined,
+): T {
+  const out = { ...base };
+  if (given === undefined) return out;
+  for (const k of Object.keys(base) as Array<keyof T>) {
+    const v = given[k];
+    if (v === undefined) continue;
+    if (typeof v !== 'number' || !Number.isSafeInteger(v) || v < 0) throw leakFail('internal');
+    out[k] = Math.min(base[k] as number, v) as T[keyof T];
+  }
+  return out;
+}
+
+/**
+ * 词表:样本词 + 密钥 + 端点域名 / origin(+ 可选的合成标记)与它们的编译产物共享一个句柄。
+ * 对象不可序列化(`toJSON` / inspect 返回占位),词本身只在 `#` 私有字段里;
+ * `dispose()` 只承诺**禁止再用并释放引用**,不承诺清除 JS 内存。
+ */
+export class LeakVocabulary {
+  #matcher: LeakMatcher | null;
+  #counters: { words: number; variants: number; variants_skipped: number; states: number };
+
+  constructor(
+    words: ReadonlyArray<{ cls: WordClass; text: string }>,
+    limits: WordLimits,
+    ruleTable?: LeakRuleTable,
+  ) {
+    const specs: PatternSpec[] = [];
+    let skippedTotal = 0;
+    for (const w of words) {
+      const v = variantsFor(w.cls, w.text);
+      skippedTotal += v.skipped;
+      for (const s of v.specs) specs.push(s);
+    }
+    const m = new LeakMatcher(specs, limits.compiledStates, ruleTable);
+    this.#matcher = m;
+    this.#counters = {
+      words: words.length,
+      variants: specs.length,
+      variants_skipped: skippedTotal,
+      states: m.nodeCount,
+    };
+  }
+
+  /** 供 `scanSurfaces` 取匹配器;已 dispose 即抛(`internal`)。 */
+  matcher(): LeakMatcher {
+    if (this.#matcher === null) throw leakFail('internal');
+    return this.#matcher;
+  }
+  /** 只含非负整数的计数。 */
+  counters(): Readonly<{
+    words: number;
+    variants: number;
+    variants_skipped: number;
+    states: number;
+  }> {
+    if (this.#matcher === null) throw leakFail('internal');
+    return { ...this.#counters };
+  }
+  dispose(): void {
+    this.#matcher = null;
+  }
+  toJSON(): string {
+    return PLACEHOLDER;
+  }
+  toString(): string {
+    return PLACEHOLDER;
+  }
+  [Symbol.for('nodejs.util.inspect.custom')](): string {
+    return PLACEHOLDER;
+  }
+}
+
+export type LoadWordSourcesOptions = {
+  readonly fs: LeakFsPort;
+  /** 真实敏感词样本文件的绝对规范路径(0600、属主 = uid、单链接普通文件、不在任何 git 树内)。 */
+  readonly samplesPath: string;
+  readonly uid: number;
+  /** 与 runner 同一个 `SecretSource`(`api_key_env` 变量或钥匙串),由调用方持有直至扫描结束。 */
+  readonly keySource: SecretSource;
+  /** 端点字符串(与 runner 同一来源);缺失 / 解析失败 -> 失败。 */
+  readonly endpoint: string | undefined | null;
+  /** 可选的合成标记(自测用;生产词表里保留)。 */
+  readonly markers?: readonly string[];
+  readonly limits?: Partial<WordLimits>;
+  /** 测试注入:规则表(载入核对不变)。 */
+  readonly ruleTable?: LeakRuleTable;
+};
+
+const codePoints = (s: string): number => Array.from(s).length;
+
+function checkWord(s: string, limits: WordLimits): void {
+  if (!isWellFormed(s)) throw leakFail('words_unsafe');
+  const n = codePoints(s);
+  // MUTATION-ANCHOR: M-LEAK-WORD-MIN-LEN(过短的词必须失败,不静默丢)
+  if (n < MIN_WORD_CODEPOINTS) throw leakFail('words_unsafe'); // 过短会淹没报告:不静默丢
+  if (n > limits.wordCodePoints) throw leakFail('limit');
+}
+
+const isCanonicalAbs = (p: string): boolean =>
+  typeof p === 'string' &&
+  p.startsWith('/') &&
+  !p.includes('\0') &&
+  !p.split('/').some((c) => c === '.' || c === '..');
+
+/** 路径任一祖先目录含 `.git` -> 在 git 树内(PathGuard.checkOutput 的同一套判定;窄端口不满足其 FsPort 类型,故在此重写)。 */
+async function assertNotInGitTree(fs: LeakFsPort, absPath: string): Promise<void> {
+  const parts = absPath.split('/').filter((c) => c.length > 0);
+  for (let n = parts.length - 1; n >= 0; n--) {
+    const dir = n === 0 ? '' : '/' + parts.slice(0, n).join('/');
+    try {
+      await fs.lstat(`${dir}/.git`);
+      throw leakFail('words_unsafe');
+    } catch (e) {
+      if (e instanceof FsNotFoundError) continue;
+      throw e;
+    }
+  }
+}
+
+async function readSamples(
+  fs: LeakFsPort,
+  path: string,
+  uid: number,
+  limits: WordLimits,
+): Promise<string> {
+  if (!isCanonicalAbs(path)) throw leakFail('words_unsafe');
+  let lst;
+  try {
+    lst = await fs.lstat(path);
+  } catch (e) {
+    throw e instanceof FsNotFoundError ? leakFail('words_missing') : leakFail('words_unsafe');
+  }
+  const safe = (st: typeof lst): boolean =>
+    // MUTATION-ANCHOR: M-LEAK-WORDS-FILE-SAFE(属主 / 权限 / 单链接 / 普通文件任一放宽即漏拒)
+    st.kind === 'file' && st.uid === uid && (st.mode & 0o7777) === 0o600 && st.nlink === 1;
+  if (!safe(lst)) throw leakFail('words_unsafe');
+  if (lst.size > limits.samplesBytes) throw leakFail('limit');
+  await assertNotInGitTree(fs, path);
+  await assertNotInGitTree(fs, await fs.realpath(path));
+  const fd = await fs.open(path, 'read');
+  const chunks: Uint8Array[] = [];
+  try {
+    // 属性在**打开的 fd** 上核:与 lstat 同一对象、同样安全
+    const st = await fs.fstat(fd);
+    if (!safe(st) || identityOf(st) !== identityOf(lst)) throw leakFail('words_unsafe');
+    let total = 0;
+    for (;;) {
+      const c = await fs.read(fd, 65536);
+      if (c.length === 0) break;
+      total += c.length;
+      if (total > limits.samplesBytes) throw leakFail('limit');
+      chunks.push(c);
+    }
+    if (total !== st.size) throw leakFail('words_unsafe');
+  } finally {
+    await fs.close(fd);
+  }
+  try {
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(Buffer.concat(chunks));
+  } catch {
+    throw leakFail('words_unsafe');
+  }
+}
+
+/** 四类词源都必须有:样本文件、key、端点(域名 + origin);任一缺 / 不安全 / 过短 -> `E_LEAK_SCAN_FAILED`。 */
+export async function loadWordSources(o: LoadWordSourcesOptions): Promise<LeakVocabulary> {
+  try {
+    const limits = tighten(DEFAULT_WORD_LIMITS, o.limits);
+    const words: Array<{ cls: WordClass; text: string }> = [];
+    const seen = new Set<string>();
+    const add = (cls: WordClass, text: string): void => {
+      checkWord(text, limits);
+      const k = `${cls}\0${text}`;
+      if (seen.has(k)) return;
+      seen.add(k);
+      words.push({ cls, text });
+      if (words.length > limits.words) throw leakFail('limit');
+    };
+
+    const text = await readSamples(o.fs, o.samplesPath, o.uid, limits);
+    let samples = 0;
+    for (const line of text.split('\n')) {
+      const w = line.trim();
+      if (w.length === 0) continue;
+      add('sample', w);
+      samples++;
+    }
+    if (samples === 0) throw leakFail('words_missing');
+
+    let key: unknown;
+    try {
+      key = o.keySource();
+    } catch {
+      throw leakFail('words_missing');
+    }
+    if (typeof key !== 'string' || key.trim().length === 0) throw leakFail('words_missing');
+    add('secret', key);
+
+    const ep = typeof o.endpoint === 'string' ? splitEndpoint(o.endpoint) : null;
+    if (ep === null) throw leakFail('words_missing');
+    add('endpoint_host', ep.hostname);
+    add('endpoint_origin', ep.origin);
+    // 缺省端口常被省略:origin 另认不带端口的写法
+    const dflt = ep.scheme === 'https' ? 443 : 80;
+    if (ep.port === dflt) {
+      const host = ep.origin.slice(0, ep.origin.lastIndexOf(':'));
+      add('endpoint_origin', host);
+    }
+    for (const m of o.markers ?? []) add('synthetic_marker', m);
+
+    return new LeakVocabulary(words, limits, o.ruleTable);
+  } catch (e) {
+    throw toLeakFail(e);
+  }
+}

@@ -74,6 +74,14 @@ export class NodeFs implements FsPort {
       throw mapErr(e, p);
     }
   }
+  /** 泄露扫描用的窄能力(`LeakFsPort`,不在 `FsPort` 内):符号链接目标的原始字节,不跟随。 */
+  async readlink(p: string): Promise<Uint8Array> {
+    try {
+      return await fsp.readlink(p, { encoding: 'buffer' });
+    } catch (e) {
+      throw mapErr(e, p);
+    }
+  }
   async opendir(p: string): Promise<DirHandle> {
     let h: nodeFs.promises.FileHandle;
     try {

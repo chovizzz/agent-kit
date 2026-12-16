@@ -1,0 +1,16 @@
+import type { FsPort } from './fs.js';
+
+/**
+ * LeakFsPort:泄露扫描(`leakscan/`)用的窄文件端口(只读;CONTRACT §19.17)。
+ *
+ * 是 `FsPort` 的只读子集 + `readlink`:既有 `FsPort` 语义不变,符号链接目标串(扫描要把它当内容)是新增能力,
+ * 所以单独成口而不是往 `FsPort` 里加。`NodeFs` 同时实现两者。
+ * 路径与目录项名都是字符串:端口层做不到字节路径,无法无损往返的文件名(含非 UTF-8)由扫描器**失败**,不跳过。
+ */
+export interface LeakFsPort extends Pick<
+  FsPort,
+  'lstat' | 'realpath' | 'opendir' | 'open' | 'fstat' | 'read' | 'close'
+> {
+  /** 符号链接目标的原始字节(不跟随);不存在抛 FsNotFoundError。 */
+  readlink(p: string): Promise<Uint8Array>;
+}

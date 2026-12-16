@@ -1,0 +1,444 @@
+import { createHash } from 'node:crypto';
+import { FsNotFoundError, identityOf, type StatLite } from '../ports/fs.js';
+import type { LeakFsPort } from '../ports/leak-fs.js';
+import { isInside } from '../paths/guard.js';
+import { sha256Hex } from '../util/hash.js';
+import { enumerateIndependent } from './enumerate.js';
+import {
+  absJoin,
+  checkName,
+  compareEntries,
+  kindOf,
+  metaOf,
+  relJoin,
+  sortEntries,
+  treeDigest,
+  type Entry,
+} from './entries.js';
+import type { MatchStream } from './match.js';
+import {
+  CHANNELS,
+  CHANNEL_IDS,
+  leakFail,
+  mapIo,
+  toLeakFail,
+  type CaptureReceipt,
+  type ChannelId,
+  type ChannelSpec,
+  type LeakCounters,
+  type LeakHit,
+  type RunLocation,
+  type ScanResult,
+  type SurfaceManifestEntry,
+} from './types.js';
+import { LeakVocabulary, tighten } from './words.js';
+
+export type ScanLimits = {
+  readonly files: number;
+  readonly fileBytes: number;
+  readonly totalBytes: number;
+  readonly hits: number;
+};
+export const DEFAULT_SCAN_LIMITS: ScanLimits = Object.freeze({
+  files: 2_000_000,
+  fileBytes: 2 * 2 ** 30,
+  totalBytes: 64 * 2 ** 30,
+  hits: 10_000,
+});
+
+const CHUNK = 65536;
+
+export type ScanSurfacesInput = {
+  readonly fs: LeakFsPort;
+  readonly vocab: LeakVocabulary;
+  readonly runLocation: RunLocation;
+  /** 频道 -> 绝对规范根路径。适用的频道必须给;不适用的频道不得给(`applicable` 由 run_location 决定,不由调用方填)。 */
+  readonly surfaces: Readonly<Partial<Record<ChannelId, string>>>;
+  /** 采集凭据(c 块供);需要凭据的适用频道缺失 / 不符 -> `receipt_missing`。 */
+  readonly receipts?: Readonly<Partial<Record<ChannelId, CaptureReceipt>>>;
+  /** 只能收紧(与缺省取小)。 */
+  readonly limits?: Partial<ScanLimits>;
+};
+
+class HitsFull extends Error {}
+
+const GZIP = [0x1f, 0x8b, 0x08];
+const ZIP = [
+  [0x50, 0x4b, 0x03, 0x04],
+  [0x50, 0x4b, 0x05, 0x06],
+  [0x50, 0x4b, 0x07, 0x08],
+];
+const ZSTD = [0x28, 0xb5, 0x2f, 0xfd];
+const startsWith = (h: Uint8Array, m: readonly number[]): boolean =>
+  h.length >= m.length && m.every((x, i) => h[i] === x);
+/** 压缩 / 容器魔数(不是容器识别:偶然撞上魔数的可写面文件同样失败)。 */
+export function hasContainerMagic(head: Uint8Array): boolean {
+  return startsWith(head, GZIP) || startsWith(head, ZSTD) || ZIP.some((m) => startsWith(head, m));
+}
+
+const isCanonicalRoot = (p: unknown): p is string =>
+  typeof p === 'string' &&
+  p.length > 1 &&
+  p.startsWith('/') &&
+  !p.includes('\0') &&
+  p
+    .split('/')
+    .slice(1)
+    .every((c) => c.length > 0 && c !== '.' && c !== '..');
+
+type Plan = {
+  spec: ChannelSpec;
+  root: string;
+  real: string;
+  st: StatLite;
+  base: string;
+  rootRel: string;
+};
+
+async function lstatOrFail(
+  fs: LeakFsPort,
+  p: string,
+  missing: 'surface_missing' | 'surface_changed',
+) {
+  try {
+    return await fs.lstat(p);
+  } catch (e) {
+    throw e instanceof FsNotFoundError ? leakFail(missing) : mapIo(e, 'surface_unreadable');
+  }
+}
+
+function checkReceipt(spec: ChannelSpec, root: string, r: unknown, seen: Set<string>): void {
+  const x = r as Partial<CaptureReceipt> | null | undefined;
+  if (
+    x === null ||
+    typeof x !== 'object' ||
+    x.channel_id !== spec.id ||
+    x.closed !== true ||
+    typeof x.root_sha256 !== 'string' ||
+    x.root_sha256 !== sha256Hex(root) ||
+    typeof x.capture_id !== 'string' ||
+    !/^[0-9a-f]{64}$/.test(x.capture_id) ||
+    seen.has(x.capture_id)
+  )
+    // MUTATION-ANCHOR: M-LEAK-RECEIPT(采集凭据缺失 / 不符 / 串线即失败)
+    throw leakFail('receipt_missing');
+  seen.add(x.capture_id);
+}
+
+async function planSurfaces(i: ScanSurfacesInput): Promise<Plan[]> {
+  const known: ReadonlySet<string> = new Set(CHANNEL_IDS);
+  const given = i.surfaces as Record<string, unknown>;
+  if (typeof given !== 'object' || given === null) throw leakFail('internal');
+  for (const k of Object.keys(given)) if (!known.has(k)) throw leakFail('coverage_mismatch');
+  const plans: Plan[] = [];
+  const seenReceipts = new Set<string>();
+  for (const spec of CHANNELS) {
+    const applicable = spec[i.runLocation];
+    const v = given[spec.id];
+    if (!applicable) {
+      if (v !== undefined) throw leakFail('coverage_mismatch');
+      continue;
+    }
+    if (v === undefined) throw leakFail('surface_missing');
+    if (!isCanonicalRoot(v)) throw leakFail('surface_unreadable');
+    const st = await lstatOrFail(i.fs, v, 'surface_missing');
+    if (st.kind !== 'dir' && st.kind !== 'file') throw leakFail('unsupported_kind');
+    if (spec.shape === 'tree' && st.kind !== 'dir') throw leakFail('unsupported_kind');
+    let real: string;
+    try {
+      real = await i.fs.realpath(v);
+    } catch (e) {
+      throw mapIo(e, 'surface_unreadable');
+    }
+    if (spec.receipt) checkReceipt(spec, v, i.receipts?.[spec.id], seenReceipts);
+    const cut = v.lastIndexOf('/');
+    plans.push(
+      st.kind === 'dir'
+        ? { spec, root: v, real, st, base: v, rootRel: '' }
+        : { spec, root: v, real, st, base: v.slice(0, cut), rootRel: v.slice(cut + 1) },
+    );
+  }
+  // 面与面的根重叠 / 别名:字面、realpath、dev:ino 三种判据,任一成立即失败(不去重、不静默排除)
+  for (let a = 0; a < plans.length; a++) {
+    for (let b = a + 1; b < plans.length; b++) {
+      const p = plans[a] as Plan;
+      const q = plans[b] as Plan;
+      if (
+        isInside(p.root, q.root) ||
+        isInside(q.root, p.root) ||
+        isInside(p.real, q.real) ||
+        isInside(q.real, p.real) ||
+        identityOf(p.st) === identityOf(q.st)
+      )
+        // MUTATION-ANCHOR: M-LEAK-OVERLAP(字面 / realpath / dev:ino 任一重叠即失败)
+        throw leakFail('surface_overlap');
+    }
+  }
+  return plans;
+}
+
+type Ctx = {
+  fs: LeakFsPort;
+  vocabMatcher: ReturnType<LeakVocabulary['matcher']>;
+  limits: ScanLimits;
+  counters: LeakCounters;
+  hits: LeakHit[];
+  seen: Set<string>;
+  entriesTotal: number;
+};
+
+type ChannelScan = { entries: Entry[]; files: number; dirs: number; bytes: number };
+
+async function scanChannel(ctx: Ctx, p: Plan): Promise<ChannelScan> {
+  const { fs } = ctx;
+  const builtin = p.spec.rules === 'words+builtin';
+  const out: ChannelScan = { entries: [], files: 0, dirs: 0, bytes: 0 };
+
+  const record = (relB: Buffer, ruleId: string, offset: number): void => {
+    const hit: LeakHit = {
+      channel_id: p.spec.id,
+      path_sha256_16: sha256Hex(relB).slice(0, 16),
+      offset,
+      rule_id: ruleId,
+    };
+    const key = `${hit.path_sha256_16}|${hit.offset}|${hit.rule_id}`;
+    if (ctx.seen.has(`${p.spec.id}|${key}`)) return;
+    ctx.seen.add(`${p.spec.id}|${key}`);
+    ctx.hits.push(hit);
+    if (ctx.hits.length >= ctx.limits.hits) throw new HitsFull();
+  };
+
+  const scanPath = (relB: Buffer): void => {
+    if (relB.length === 0) return;
+    const s = ctx.vocabMatcher.stream((id) => record(relB, `path:${id}`, 0), builtin);
+    s.feed(relB);
+    s.end();
+  };
+
+  const contentStream = (relB: Buffer): MatchStream =>
+    ctx.vocabMatcher.stream((id, off) => record(relB, id, off), builtin);
+
+  const countEntry = (): void => {
+    // MUTATION-ANCHOR: M-LEAK-LIMIT-FAILCLOSED(超上限即失败,不截断)
+    if (++ctx.entriesTotal > ctx.limits.files) throw leakFail('limit');
+  };
+
+  const visitFile = async (rel: string, relB: Buffer, lst: StatLite): Promise<void> => {
+    if (lst.size > ctx.limits.fileBytes) throw leakFail('limit');
+    const path = absJoin(p.base, rel);
+    let fd: number;
+    try {
+      fd = await fs.open(path, 'read');
+    } catch (e) {
+      throw e instanceof FsNotFoundError
+        ? leakFail('surface_changed')
+        : mapIo(e, 'surface_unreadable');
+    }
+    try {
+      const pre = await fs.fstat(fd);
+      if (pre.kind !== 'file' || identityOf(pre) !== identityOf(lst) || pre.size !== lst.size)
+        throw leakFail('surface_changed');
+      const stream = contentStream(relB);
+      const hash = createHash('sha256');
+      let head: Buffer = Buffer.alloc(0);
+      let headChecked = false;
+      let total = 0;
+      const checkHead = (): void => {
+        if (headChecked) return;
+        headChecked = true;
+        if (!hasContainerMagic(head)) return;
+        // MUTATION-ANCHOR: M-LEAK-CONTAINER(可写面魔数失败;只读面只计数)
+        if (p.spec.kind === 'writable') throw leakFail('container');
+        ctx.counters.uninspected_containers++;
+      };
+      for (;;) {
+        const c = await fs.read(fd, CHUNK);
+        if (c.length === 0) break;
+        total += c.length;
+        ctx.counters.bytes += c.length;
+        if (total > ctx.limits.fileBytes || ctx.counters.bytes > ctx.limits.totalBytes)
+          throw leakFail('limit');
+        if (total > pre.size) throw leakFail('surface_changed');
+        if (head.length < 4) {
+          head = Buffer.concat([head, c.subarray(0, 4 - head.length)]);
+          if (head.length >= 4) checkHead();
+        }
+        hash.update(c);
+        stream.feed(c);
+      }
+      checkHead();
+      stream.end();
+      const post = await fs.fstat(fd);
+      if (
+        // MUTATION-ANCHOR: M-LEAK-READ-STABLE(读前后身份 / size / mtime / 字节数一致)
+        identityOf(post) !== identityOf(pre) ||
+        post.size !== pre.size ||
+        post.mtimeNs !== pre.mtimeNs ||
+        total !== post.size
+      )
+        throw leakFail('surface_changed');
+      out.entries.push({ ...metaOf(relB, 'file', pre, null), sha: hash.digest('hex') });
+      out.files++;
+      out.bytes += total;
+    } finally {
+      await fs.close(fd);
+    }
+  };
+
+  const visitLink = async (rel: string, relB: Buffer, lst: StatLite): Promise<void> => {
+    let target: Buffer;
+    try {
+      target = Buffer.from(await fs.readlink(absJoin(p.base, rel)));
+    } catch (e) {
+      throw e instanceof FsNotFoundError
+        ? leakFail('surface_changed')
+        : mapIo(e, 'surface_unreadable');
+    }
+    ctx.counters.bytes += target.length;
+    if (ctx.counters.bytes > ctx.limits.totalBytes) throw leakFail('limit');
+    const s = contentStream(relB); // 链接目标串本身当内容扫(不跟随)
+    s.feed(target);
+    s.end();
+    out.entries.push({
+      ...metaOf(relB, 'symlink', lst, target),
+      sha: createHash('sha256').update(target).digest('hex'),
+    });
+    out.files++;
+    out.bytes += target.length;
+  };
+
+  const visit = async (rel: string, st: StatLite): Promise<void> => {
+    countEntry();
+    const kind = kindOf(st.kind);
+    const relB = Buffer.from(rel, 'utf8');
+    scanPath(relB);
+    if (kind === 'file') return visitFile(rel, relB, st);
+    if (kind === 'symlink') return visitLink(rel, relB, st);
+    // 目录:在已核对身份的目录句柄上枚举
+    out.entries.push({ ...metaOf(relB, 'dir', st, null), sha: null });
+    out.dirs++;
+    const path = absJoin(p.base, rel);
+    let names: Array<{ name: string; kind: StatLite['kind'] }>;
+    try {
+      const h = await fs.opendir(path);
+      try {
+        if (h.identity !== identityOf(st)) throw leakFail('surface_changed');
+        names = await h.readdir();
+      } finally {
+        await h.close();
+      }
+    } catch (e) {
+      throw e instanceof FsNotFoundError
+        ? leakFail('surface_changed')
+        : mapIo(e, 'surface_unreadable');
+    }
+    for (const d of names) {
+      checkName(d.name);
+      const childRel = relJoin(rel, d.name);
+      const cst = await lstatOrFail(fs, absJoin(p.base, childRel), 'surface_changed');
+      if (cst.kind !== d.kind) throw leakFail('surface_changed');
+      await visit(childRel, cst);
+    }
+  };
+
+  await visit(p.rootRel, p.st);
+  return out;
+}
+
+/**
+ * 泄露扫描核心(S5.5-a):对一次 run 的全部面做词匹配(+ 可写面的通用规则),并与独立枚举对账。
+ * 返回 `{verdict:'clean'|'hit', manifest, hits, counters}` 或抛 `E_LEAK_SCAN_FAILED{reason}`(封闭枚举)。
+ * `verdict:'clean'` **不是 PASS**:本块不产生 PASS、不写盘、不接 CLI,也不声称一致快照(停写证明归封存块)。
+ * 错误与结果只由固定字段、封闭枚举、非负整数与摘要构造,不传播底层异常。
+ */
+export async function scanSurfaces(input: ScanSurfacesInput): Promise<ScanResult> {
+  try {
+    return await run(input);
+  } catch (e) {
+    throw toLeakFail(e);
+  }
+}
+
+async function run(i: ScanSurfacesInput): Promise<ScanResult> {
+  if (i.runLocation !== 'local' && i.runLocation !== 'remote') throw leakFail('internal');
+  if (!(i.vocab instanceof LeakVocabulary)) throw leakFail('internal');
+  const limits = tighten(DEFAULT_SCAN_LIMITS, i.limits);
+  const matcher = i.vocab.matcher();
+  const plans = await planSurfaces(i);
+  const vc = i.vocab.counters();
+  const ctx: Ctx = {
+    fs: i.fs,
+    vocabMatcher: matcher,
+    limits,
+    counters: {
+      files: 0,
+      dirs: 0,
+      bytes: 0,
+      hits: 0,
+      variants_skipped: vc.variants_skipped,
+      uninspected_containers: 0,
+    },
+    hits: [],
+    seen: new Set(),
+    entriesTotal: 0,
+  };
+  const done = new Map<ChannelId, SurfaceManifestEntry>();
+  let truncated = false;
+  try {
+    for (const p of plans) {
+      const scanned = await scanChannel(ctx, p);
+      const enumerated = await enumerateIndependent(i.fs, p.base, p.rootRel, limits.files);
+      // MUTATION-ANCHOR: M-LEAK-ENUM-INDEPENDENT(独立枚举与扫描遍历对账;去掉即漏掉覆盖差异)
+      compareEntries(sortEntries(scanned.entries), enumerated);
+      ctx.counters.files += scanned.files;
+      ctx.counters.dirs += scanned.dirs;
+      done.set(p.spec.id, {
+        channel_id: p.spec.id,
+        kind: p.spec.kind,
+        rules: p.spec.rules,
+        applicable: true,
+        root_sha256: sha256Hex(p.root),
+        files: scanned.files,
+        dirs: scanned.dirs,
+        bytes: scanned.bytes,
+        tree_sha256: treeDigest(sortEntries(scanned.entries)),
+      });
+    }
+  } catch (e) {
+    if (!(e instanceof HitsFull)) throw e;
+    truncated = true;
+  }
+  const order = new Map(CHANNEL_IDS.map((c, k) => [c, k] as const));
+  const hits = [...ctx.hits].sort(
+    (a, b) =>
+      (order.get(a.channel_id) as number) - (order.get(b.channel_id) as number) ||
+      (a.path_sha256_16 < b.path_sha256_16 ? -1 : a.path_sha256_16 > b.path_sha256_16 ? 1 : 0) ||
+      a.offset - b.offset ||
+      (a.rule_id < b.rule_id ? -1 : a.rule_id > b.rule_id ? 1 : 0),
+  );
+  ctx.counters.hits = hits.length;
+  const manifest = truncated
+    ? null
+    : CHANNELS.map(
+        (spec): SurfaceManifestEntry =>
+          done.get(spec.id) ?? {
+            channel_id: spec.id,
+            kind: spec.kind,
+            rules: spec.rules,
+            applicable: false,
+            root_sha256: null,
+            files: 0,
+            dirs: 0,
+            bytes: 0,
+            tree_sha256: null,
+          },
+      );
+  return {
+    // MUTATION-ANCHOR: M-LEAK-HITS-TRUNCATED-IS-HIT(命中数达上限仍是 hit,不是 clean)
+    verdict: hits.length > 0 ? 'hit' : 'clean',
+    manifest,
+    hits,
+    hits_truncated: truncated,
+    counters: ctx.counters,
+  };
+}
