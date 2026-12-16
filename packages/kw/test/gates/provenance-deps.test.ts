@@ -47,9 +47,30 @@ describe('来源标签依赖闸', () => {
 });
 
 describe('组合根接线(§19.16 第 19b 条)', () => {
-  it('cmdBuild 的 real 装配调用恒传 provenanceOf(pass)', () => {
+  it('cmdBuild 里 real 装配的 wirePipeline 调用实参带 provenanceOf(pass)(去掉注释后在调用括号内)', () => {
     const main = srcFiles().find((f) => f.rel === 'cli/main.ts');
     expect(main).toBeDefined();
-    expect(/provenance:\s*provenanceOf\(pass\)/.test(main?.text ?? '')).toBe(true);
+    const code = (main?.text ?? '').replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+    const at = code.indexOf('wirePipeline(');
+    expect(at).toBeGreaterThanOrEqual(0);
+    // 取调用的配平括号区间
+    let depth = 0;
+    let end = at;
+    for (let i = code.indexOf('(', at); i < code.length; i++) {
+      if (code[i] === '(') depth++;
+      if (code[i] === ')' && --depth === 0) {
+        end = i;
+        break;
+      }
+    }
+    const call = code.slice(at, end);
+    expect(/provenance:\s*provenanceOf\(pass\)/.test(call)).toBe(true);
+    // 且只在 pass 存在(real)的分支里给:缺省分支不得带
+    expect(/pass\s*===\s*undefined\s*\?\s*undefined/.test(call)).toBe(true);
+  });
+  it('ports/provenance.ts 不含值重导出 / 动态 import', () => {
+    const f = srcFiles().find((x) => x.rel === 'ports/provenance.ts');
+    expect(/export\s+(\*|\{[^}]*\})\s+from/.test(f?.text ?? '')).toBe(false);
+    expect(/\bimport\(/.test(f?.text ?? '')).toBe(false);
   });
 });

@@ -37,9 +37,14 @@ describe('verify 阶段的 provenance 拒绝 -> E_BUDGET_VETO(provenance_in_veri
   it('verify 阶段记到 provenance 拒绝 -> 否决发布', async () => {
     const e = cliEnv();
     expect((await e.run(['init', '--name', 'demo', '--fixture'])).code).toBe(0);
+    const cfg = await e.cfg();
+    const current = `${cfg.storage.local.root}/current`;
+    const before = e.mem.exists(current) ? e.mem.readText(current) : null;
     await expect(runBuild(await assemble(e, ['provenance']), {})).rejects.toMatchObject({
       code: 'E_BUDGET_VETO',
       detail: { reason: 'provenance_in_verify' },
     });
+    // 否决发生在发布之前:current 不变(未发布)
+    expect(e.mem.exists(current) ? e.mem.readText(current) : null).toBe(before);
   });
 });
