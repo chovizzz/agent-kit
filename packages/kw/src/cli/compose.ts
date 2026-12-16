@@ -589,6 +589,8 @@ export function wireModel(
     scheduler: host.scheduler,
   });
   a.dispatch.bind(budget, buildId);
+  // 载荷快照里的协议 / 模型身份在装配时固定一次(之后改配置对象不改变已冻结载荷的记录)
+  const facts = { protocol: cfg.model.protocol ?? '', models: { ...cfg.model.models } };
   const model = createModelPipeline({
     budget,
     approvals: a.gate,
@@ -602,10 +604,7 @@ export function wireModel(
     ...(outboundPath !== undefined ? { outboundPath } : {}),
     ...(outboundNoEntropy !== undefined ? { outboundNoEntropy } : {}),
     ...(provenance !== undefined ? { provenance } : {}),
-    wireFacts: (p) => ({
-      protocol: cfg.model.protocol ?? '',
-      model: cfg.model.models?.[p] ?? '',
-    }),
+    wireFacts: (p) => ({ protocol: facts.protocol, model: facts.models?.[p] ?? '' }),
   });
   return { budget, model };
 }

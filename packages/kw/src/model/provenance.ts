@@ -168,6 +168,41 @@ const deepFreeze = <T>(v: T): T => {
   return v;
 };
 
+const JUDGE_FIELDS = [
+  'entity',
+  'attribute',
+  'statement',
+  'value',
+  'effective',
+  'effective_date',
+  'scope',
+  'supersedes_target',
+];
+const dataProps = (o: unknown): Record<string, unknown> | null => {
+  if (typeof o !== 'object' || o === null || Array.isArray(o)) return null;
+  const out: Record<string, unknown> = {};
+  for (const k of Reflect.ownKeys(o)) {
+    const d = Object.getOwnPropertyDescriptor(o, k);
+    if (typeof k !== 'string' || d === undefined || !('value' in d) || !d.enumerable) return null;
+    out[k] = d.value;
+  }
+  return out;
+};
+/** 判定请求的运行时形状:自有数据属性恰为 `chunk_text` / `fields` / `quote`,`fields` 的键 ∈ 已发布字段名且值全是字符串。 */
+function judgeRequestOf(r: unknown): JudgeRequest | null {
+  const o = dataProps(r);
+  if (o === null || !sameKeys(o, ['chunk_text', 'fields', 'quote'])) return null;
+  if (typeof o['chunk_text'] !== 'string' || typeof o['quote'] !== 'string') return null;
+  const f = dataProps(o['fields']);
+  if (f === null) return null;
+  const fields: Record<string, string> = {};
+  for (const [k, v] of Object.entries(f)) {
+    if (!JUDGE_FIELDS.includes(k) || typeof v !== 'string') return null;
+    fields[k] = v;
+  }
+  return deepFreeze({ chunk_text: o['chunk_text'], quote: o['quote'], fields });
+}
+
 /**
  * 引文是块的子串:原样子串;json / csv 块里的值按切块器的规范呈现转义(`escDisplay`,与切块器共用)后再比。
  * markdown / text 块只接受原样子串;其余形态 fail-closed 拒。
@@ -442,19 +477,8 @@ export function createProvenance(init: ProvenanceInit): Provenance {
       }
       if (send.send === 'verify') {
         if (!sameKeys(send, ['send', 'chunk', 'candidate', 'request'])) return null;
-        const r = send.request;
-        if (
-          typeof r !== 'object' ||
-          r === null ||
-          typeof r.fields !== 'object' ||
-          r.fields === null
-        )
-          return null;
-        const request = deepFreeze(
-          structuredClone({ chunk_text: r.chunk_text, quote: r.quote, fields: r.fields }),
-        );
-        if (typeof request.chunk_text !== 'string' || typeof request.quote !== 'string')
-          return null;
+        const request = judgeRequestOf(send.request);
+        if (request === null) return null;
         return Object.freeze({
           send: 'verify',
           chunk: send.chunk,

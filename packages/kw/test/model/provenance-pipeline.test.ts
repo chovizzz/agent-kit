@@ -480,6 +480,34 @@ describe('同一份载荷贯穿扫描 / 授权 / 发送(M-S53B-PAYLOAD-SINGLE)',
     expect(p.gate.capture({ ...v.send, extra: 1 } as never)).toBeNull();
     expect(p.gate.capture(null as never)).toBeNull();
   });
+  it('capture 对判定请求做运行时形状校验:多余键 / 未知字段名 / 非字符串值 / 数组 / getter 一律 null', () => {
+    const p = newProvenance();
+    const v = verifyFixture(p);
+    const mk = (request: unknown) =>
+      p.gate.capture({ send: 'verify', chunk: v.chunk, candidate: v.cand, request } as never);
+    const ok = judgeReqOf();
+    expect(mk(ok)).not.toBeNull();
+    const getter = { ...ok };
+    Object.defineProperty(getter, 'quote', {
+      enumerable: true,
+      get() {
+        throw new Error('getter must not run');
+      },
+    });
+    const bad = [
+      { ...ok, extra: 1 },
+      { chunk_text: ok.chunk_text, quote: ok.quote },
+      { ...ok, fields: [] },
+      { ...ok, fields: { value: { unexpected: 'text' } } },
+      { ...ok, fields: { ...ok.fields, unknown_field: 'x' } },
+      { ...ok, fields: { ...ok.fields, value: 7 } },
+      { ...ok, quote: 5 },
+      getter,
+      null,
+      'str',
+    ];
+    for (const b of bad) expect(mk(b), JSON.stringify(b)).toBeNull();
+  });
   it('异常代理 / 抛错的属性访问:拒而不抛', async () => {
     const p = newProvenance();
     const e = makeModelEnv({
