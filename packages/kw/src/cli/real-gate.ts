@@ -83,7 +83,10 @@ export async function assembleRealBuild<T>(
   const ak = cfg.model.api_key_env;
   // 缺端点变量(undefined)不是别名问题:不在此拒,顺序按 §19.15 第 6 条 —— 带外摘要先拒(pins),之后端点缺失才是 bad_endpoint
   if (
-    (ee !== undefined && (ee === ak || ee.startsWith('KW_REAL_PIN_'))) ||
+    (ee !== undefined &&
+      (ee === ak ||
+        // pin 名在 kw 命名空间内也可能形如 KW_REAL_PIN_*_ENDPOINT:不得当作端点变量读取
+        ee.startsWith('KW_REAL_PIN_'))) ||
     (ak !== undefined && ak.startsWith('KW_REAL_PIN_'))
   )
     throw new KwError('E_CONFIG', { path: 'model.endpoint_env', reason: 'aliases_key' });

@@ -59,6 +59,26 @@ describe('G3:位置重叠按 realpath 化后比较', () => {
     expect(await reasonOf(check(mem, { dataDir: '/alias/corpus/data' }))).toBe(OVERLAP);
     expect(await reasonOf(check(mem, { storageRoot: '/alias/corpus' }))).toBe(OVERLAP);
   });
+  it('语料根自己经链接别名给出:字面不重叠、根 realpath 化后与 data_dir 重叠 -> overlap(根不 realpath 就漏)', async () => {
+    const mem = world();
+    mem.symlink('/safe/out', '/ralias');
+    await assertRootLocation({
+      fs: mem,
+      uid: 1000,
+      toolRepoRoot: TOOL,
+      root: '/ralias/corpus',
+      dataDir: `${ROOT}/data`, // 字面上与 /ralias/corpus 无关,真实位置在语料根之下
+      storageRoot: '/data/kw/store',
+    }).then(
+      () => {
+        throw new Error('expected overlap');
+      },
+      (e: unknown) => {
+        const x = e as { code?: string; detail?: { reason?: string; part?: string } };
+        expect(`${x.code}:${x.detail?.reason}:${x.detail?.part}`).toBe(OVERLAP);
+      },
+    );
+  });
   it('目标不存在、但已存在的祖先是链接:仍按解析结果判重叠', async () => {
     const mem = world();
     mem.symlink('/safe/out', '/alias');
