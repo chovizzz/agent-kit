@@ -840,6 +840,16 @@ describe('凭据检查与装配(零连接)', () => {
     expect(factories).toBe(0);
     expect(s.calls.budget).toHaveLength(1);
   });
+  it('凭据回调返回非布尔真值(如 { ok: false } / 1 / "yes")-> E_ADAPTER_CREDENTIAL;工厂不被调用', async () => {
+    for (const v of [{ ok: false }, 1, 'yes']) {
+      const s = await scenario();
+      let factories = 0;
+      const input = { ...s.input('build'), credential: () => v as unknown as boolean };
+      const o = await outcome(assembleAfterGate(input, () => ++factories));
+      expect(o.code, JSON.stringify(v)).toBe('E_ADAPTER_CREDENTIAL');
+      expect(factories, JSON.stringify(v)).toBe(0);
+    }
+  });
   it('闸任一步失败 -> 工厂调用 0;全部通过 -> 恰调用 1 次且收到品牌通过物', async () => {
     const bad = await scenario();
     bad.cfg.egress.real_corpus!.scope = 'x';

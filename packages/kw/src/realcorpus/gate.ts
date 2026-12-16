@@ -234,7 +234,8 @@ export async function assertRealCorpusGate(i: RealCorpusGateInput): Promise<Real
 
   // ---- 凭据检查(最后一步,之后才可能构造传输 / 适配器) ----
   // MUTATION-ANCHOR: M-RC-ORDER-ZERO-CONN(凭据检查移到闸之前 / 去掉 -> 授权链不全时先暴露凭据缺失,或缺凭据仍放行)
-  if (!(await adapterReady())) throw new KwError('E_ADAPTER_CREDENTIAL');
+  // 只认字面量 true:JS 接线误返回的真值对象(如 `{ ok: false }`)一律当作凭据未就绪
+  if ((await adapterReady()) !== true) throw new KwError('E_ADAPTER_CREDENTIAL');
 
   const pass = Object.freeze({
     kind,
