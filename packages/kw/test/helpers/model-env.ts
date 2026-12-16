@@ -62,7 +62,7 @@ export type ModelEnv = BudgetEnv & {
     purpose: string;
     call_id: string;
     max_output_tokens: number;
-    auth_purpose: string;
+    auth_purpose: string | undefined;
   }>;
   /** 适配器收到的请求里是否带着扫描专用的 `paths`(必须恒为 false)。 */
   pathsSeen: boolean[];
@@ -118,7 +118,8 @@ export function makeModelEnv(
       purpose: r.purpose,
       call_id: r.call_id,
       max_output_tokens: r.max_output_tokens,
-      auth_purpose: r.auth.purpose,
+      // 裸适配器用例故意不带 auth(类型外的入参):记录不得先于适配器自己的 fail-closed 检查抛错
+      auth_purpose: (r.auth as typeof r.auth | undefined)?.purpose,
     });
     return realCall(r, s);
   };

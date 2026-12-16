@@ -1,5 +1,5 @@
 /**
- * 来源标签的签发与校验(CONTRACT §19.16,S5.3b-2「G11 前半」)。只依赖 `ports/` 与纯函数 `util/hash`。
+ * 来源标签的签发与校验(CONTRACT §19.16,S5.3b-2「G11 前半」)。只依赖 `ports/` 与纯函数 `util/hash`、`util/display-esc`。
  *
  * 一个 `Provenance` 实例 = 一个授权上下文(`grant` 摘要 + `VerifiedCorpus` 摘要 + 锁内文件集合 + 受控模板登记):
  * - 生产者(抽取阶段)签发**生成记录**:`recordChunk`(块,绑锁内文件与块文本摘要)、`recordCandidate`(候选的引文必须是块的子串);

@@ -621,10 +621,14 @@ export function wirePipeline(
     outbound: Scanner;
     outboundPath?: Scanner;
     outboundNoEntropy?: Scanner;
-    /** 来源标签签发 / 校验(§19.16):抽取与判定带来源发送;缓存命中缺证据即重抽。 */
-    provenance?: Provenance;
+    /**
+     * 来源标签签发 / 校验(§19.16):抽取与判定带来源发送;缓存命中缺证据即重抽。
+     * **必填键**:漏传 = 编译失败,不会静默退回裸请求;`null` 只给专测扫描器的夹具装配,生产入口恒传 `provenanceOf(pass)`(依赖闸钉住)。
+     */
+    provenance: Provenance | null;
   },
 ): { deps: PipelineDeps; budget: BudgetGate; cacheStats: () => CacheStats | null } {
+  const provenance = real?.provenance ?? undefined;
   const D = cfg.paths.data_dir;
   const S = cfg.storage.local.root;
   const env = storeEnv(host);
@@ -644,7 +648,7 @@ export function wirePipeline(
     real?.outbound,
     real?.outboundPath,
     real?.outboundNoEntropy,
-    real?.provenance?.gate,
+    provenance?.gate,
   );
   const categoryOf = (file: string): string =>
     cfg.sources.find((s) => s.id === file.split('/')[0])?.category ?? '';
@@ -655,7 +659,7 @@ export function wirePipeline(
       categoryOf,
       maxOutputTokens: cfg.model.params.max_output_tokens,
       ...(onExact ? { onExact } : {}),
-      ...(real?.provenance !== undefined ? { provenance: real.provenance } : {}),
+      ...(provenance !== undefined ? { provenance } : {}),
     });
   // 抽取缓存只给真适配器(gateway / claude-api):fake 的脚本步进与账本行数是既有用例的断言面,不被缓存改变(CONTRACT 16.12)
   const realAdapter = cfg.model.adapter === 'gateway' || cfg.model.adapter === 'claude-api';
@@ -686,10 +690,10 @@ export function wirePipeline(
           writeKeyOf: (chunk, sentTo) =>
             sentTo === undefined ? null : extractKeyAt(chunk, sentTo.endpoint),
           makeInner: makeExtractor,
-          ...(real?.provenance !== undefined
+          ...(provenance !== undefined
             ? {
                 hitHasProvenance: (chunk: Chunk, cands: readonly Candidate[]) =>
-                  (real.provenance as Provenance).hasCandidates(chunk, cands),
+                  provenance.hasCandidates(chunk, cands),
               }
             : {}),
         })
@@ -699,7 +703,7 @@ export function wirePipeline(
     buildId,
     categories: a.categories,
     maxOutputTokens: VERIFY_OUTPUT_CAP,
-    ...(real?.provenance !== undefined ? { provenance: real.provenance } : {}),
+    ...(provenance !== undefined ? { provenance } : {}),
   });
   const auth = createAuthenticator();
   const alloc = {

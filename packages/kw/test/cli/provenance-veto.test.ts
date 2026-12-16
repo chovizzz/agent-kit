@@ -23,6 +23,7 @@ describe('verify 阶段的 provenance 拒绝 -> E_BUDGET_VETO(provenance_in_veri
     const { deps } = wirePipeline(cfg, e.host, approved, `b${stamp}-${e.host.proc.newNonce()}`, {
       source: sourceReaderOf(e.host, false),
       outbound: { scan: () => [] },
+      provenance: null, // 拒绝由下面的 denials 注入;本组只测否决映射
     });
     return {
       ...deps,

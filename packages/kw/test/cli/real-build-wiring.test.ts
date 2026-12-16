@@ -11,6 +11,7 @@ import {
   outboundNoEntropyScannerOf,
   outboundPathScannerOf,
   outboundScannerOf,
+  provenanceOf,
   sealedFsOf,
   sealedSourceReaderOf,
 } from '../../src/cli/real-build.js';
@@ -605,6 +606,7 @@ describe('闸后装配:审批范围与出站扫描器', () => {
     const { deps } = wirePipeline(s.cfg, e.host, a, 'b-1', {
       source: sealedSourceReaderOf(e.host, pass, true),
       outbound: outboundScannerOf(pass),
+      provenance: provenanceOf(pass),
     });
     expect(await deps.curator.order([{} as never])).toEqual([]);
     expect(deps.denials.curate()).toEqual([]); // 模型整理器在这里会因审批被拒而记一笔 approval

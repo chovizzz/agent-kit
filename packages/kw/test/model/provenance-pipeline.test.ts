@@ -506,7 +506,8 @@ describe('同一份载荷贯穿扫描 / 授权 / 发送(M-S53B-PAYLOAD-SINGLE)',
       null,
       'str',
     ];
-    for (const b of bad) expect(mk(b), JSON.stringify(b)).toBeNull();
+    // 断言消息只用下标:序列化 b 会自己触发 getter
+    for (const [i, b] of bad.entries()) expect(mk(b), `bad[${i}]`).toBeNull();
   });
   it('异常代理 / 抛错的属性访问:拒而不抛', async () => {
     const p = newProvenance();
