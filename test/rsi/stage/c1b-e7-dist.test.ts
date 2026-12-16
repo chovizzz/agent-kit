@@ -5,6 +5,8 @@
  *  - 基线 = main 167c496 的源码(`git archive`)在沙箱里用 vite 真构建出的 dist;当前 = 本检出真构建出的 dist。基线对象取不到 / 构建失败 = 测试红(不跳过)。
  *  - 版本号对齐:L0 的 cursor 指纹按设计含完整 `KIT_VERSION`(R20-6.9 / D9-A),提版后 cursor.json / snapshot.json 必然与基线不同。构建基线前把基线源码里的版本号(meta.ts 与 package.json 各恰一处)
  *    换成当前版本,其余源码一字不动;于是「版本号」是唯一被排除的差异,别的任何字节差异仍使测试变红(不做事后规范化)。
+ *  - W4 追加键对齐(W0-51):基线 167c496 在任何相位都写信号 / 计数行的五个追加键,现在相位 < V1a 不写。同样在构建前把基线的三处产出条件各改一处关掉(锚点恰一次,否则红);
+ *    这是除版本号外唯一批准的差异,相位 0 的「不写」由 `test/signals/w4-phase-gate.test.ts` 钉住。
  *  - 同一个世界、同一个绝对路径:每次运行前把整棵世界树(假 HOME / 仓库 / 状态)按快照字节还原;两份 dist 都先放进同一个绝对路径的槽位再运行(路径不会进入产物差异)。
  *  - 确定性:子进程用 `node --import` 预加载固定 `Date` 与确定性随机源(两边注入同样的东西;不靠事后规范化)。
  *  - 防空对空:基线自己连跑两次必须逐字节相同(对照);worker 必须真的写出了 state / log;换一个时钟再跑必须能被比较器报出差异(负向)。
@@ -88,6 +90,22 @@ async function alignVersion(abs: string, decl: (v: string) => string): Promise<v
   const parts = (await readText(abs)).split(decl(BASE_VERSION));
   expect(parts.length, `${abs} 里的基线版本号声明恰一处`).toBe(2);
   await writeFile(wideCtx(sandbox), abs, parts.join(decl(KIT_VERSION)));
+}
+
+/** W0-51 批准的差异:基线管线里 W4 追加键的三处产出条件 */
+const W4_KEY_CONDS = [
+  '...(c.toolErrorClass !== undefined',
+  '...(c.retryChainLen !== undefined',
+  '...(inj !== undefined',
+] as const;
+async function dropW4Keys(abs: string): Promise<void> {
+  let text = await readText(abs);
+  for (const cond of W4_KEY_CONDS) {
+    const parts = text.split(cond);
+    expect(parts.length, `${abs} 里的「${cond}」恰一处`).toBe(2);
+    text = parts.join(cond.replace('...(', '...(false && '));
+  }
+  await writeFile(wideCtx(sandbox), abs, text);
 }
 
 interface Tree {
@@ -236,6 +254,7 @@ beforeAll(async () => {
     (v) => `export const KIT_VERSION = '${v}';`,
   );
   await alignVersion(path.join(baseSrc, 'package.json'), (v) => `"version": "${v}",`);
+  await dropW4Keys(path.join(baseSrc, 'src', 'signals', 'pipeline.ts'));
   sh(
     'ln',
     ['-s', path.join(REPO_ROOT, 'node_modules'), path.join(baseSrc, 'node_modules')],

@@ -857,3 +857,4 @@ W4 只**追加**信号 / 计数行的可选键和 claude / pi 的注入识别,�
 - `rsi_markers`(≤ 4 个,去重升序,形状 `rsm_` + 16 位十六进制)、`retry_chain_max`(整数 ≥ 0)、`injection_excluded`(整数 ≥ 0)。**claude / pi 总是写全三个键**;codex / kimi 现在一个都不写(将来若取回标记,只写 `rsi_markers` + `injection_excluded` 即合法,`retry_chain_max` 仍可缺)。
 - **缺键 = 未测,不是 0。** 旧计数行(W4 之前)与 codex / kimi 的行缺键照常通过校验;分析层不得把缺键当「0 个标记」或「0 次重试」。claude / pi 新采集的行**总是**带三个键(没有标记写 `[]`,没有失败写 `0`)。
 - 升级:存量信号不回填(同 §11);存量计数行在下一次重采时按 `session_ref` 就地更新成带三键的形状(`ts` 仍首写钉死)。如实说明这是单向兼容:新代码读旧文件没问题;**旧版 kit 读到带新键的文件**会因 `strictObject` 而 schema 校验失败(按各自既有的 fail-closed 路径处理)。
+- **相位闸(contracts W0-51)**:上述三键与信号上的 `tool_error_class` / `retry_chain_len` 只在相位 ≥ V1a 时写;相位 0 的发行版五个键一个都不写(计数、排除、`sig_id` 等其余口径不变),所以能退回 0.3.4。本节「claude / pi 总是写全三个键」指相位 ≥ V1a。

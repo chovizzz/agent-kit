@@ -23,6 +23,7 @@ import type {
 import { MAX_EXCERPT_CHARS, SignalSchema } from '../contracts/signal.js';
 import type { Signal, SignalEventKind, ToolErrorClass } from '../contracts/signal.js';
 import type { RedactFailReason, Redactor } from '../contracts/redact.js';
+import { phaseAtLeast } from '../contracts/rsi.js';
 import type { ExcludePolicy, ProjectDecision } from './exclude.js';
 import { isExternalToolName } from './external-content.js';
 import { projectKeyFor, sessionRefFor, sigIdFor } from './ids.js';
@@ -48,6 +49,11 @@ export interface PipelineDeps {
   salt: string;
   fallbackVersion: string | undefined;
   maxEventBytes: number | undefined;
+  /**
+   * **测试缝**:相位(缺省 `BUILT_PHASE`;生产不传)。相位低于 V1a 时不产出 W4 的五个追加键(W0-51):
+   * 已发布的 0.3.4 用严格 schema 校验信号 / 计数行,见到未知键就拒读整个库,用户退不回去。
+   */
+  phase?: number;
 }
 
 export type SessionStatus = 'processed' | 'excluded' | 'read_error';
@@ -102,7 +108,7 @@ export interface SessionResult {
   /** 会话时间:meta.started_at,取不到则首个事件的 ts,都没有则 undefined(此时不写计数行,见 buildSessionStat) */
   sessionTs?: string;
   /**
-   * W4:只有识别注入的 reader(claude / pi)才有;`SessionStat` 的三个可选键由它派生(缺 = 未测)。
+   * W4:相位 ≥ V1a(W0-51)且 reader 识别注入(claude / pi)才有;`SessionStat` 的三个可选键由它派生(缺 = 未测)。
    * `retryChainMax` 由本管线从实际产出的事件流算(被注入排除的事件不进链)。
    */
   w4?: { markers: readonly string[]; injectionExcluded: number; retryChainMax: number };
@@ -292,6 +298,7 @@ export async function processSession(
   const candidates: Candidate[] = [];
   let eventChain = '';
   const retryChains = new RetryChainTracker();
+  const w4Keys = phaseAtLeast('V1a', deps.phase); // W0-51:两处产出点共用这一个判断
   let index = 0;
   let settled = 0;
   let firstEventTs: string | undefined;
@@ -436,8 +443,10 @@ export async function processSession(
           event_index: c.index,
           ...(c.eventKey !== undefined ? { event_key: c.eventKey } : {}),
           // W4:新键只进信号记录,不进 sig_id(R21-18 第 40 条)
-          ...(c.toolErrorClass !== undefined ? { tool_error_class: c.toolErrorClass } : {}),
-          ...(c.retryChainLen !== undefined ? { retry_chain_len: c.retryChainLen } : {}),
+          ...(w4Keys && c.toolErrorClass !== undefined
+            ? { tool_error_class: c.toolErrorClass }
+            : {}),
+          ...(w4Keys && c.retryChainLen !== undefined ? { retry_chain_len: c.retryChainLen } : {}),
           // 外部内容会话不落 tool_name:调用名是模型读完外部内容之后自己写的,宿主拒绝执行也照样进 trace,
           // 白名单字符足以拼出指令性标记(如 SYSTEM:xxx),而 contracts #8 要求外部会话只留结构化计数
           ...(c.toolName !== undefined && !external ? { tool_name: c.toolName } : {}),
@@ -449,7 +458,7 @@ export async function processSession(
     const inj = isInjectionAware(read) ? read.injection() : undefined;
     return {
       ...base,
-      ...(inj !== undefined
+      ...(w4Keys && inj !== undefined
         ? {
             w4: {
               markers: inj.markers,

@@ -6689,7 +6689,7 @@ W4(信号与 reader 扩展)实现时,以下各点契约原文只给了枚举或�
 - **标记取回位置**(R21-6.6):只在事件仅为 `user_message` / `meta` / `unknown` 的行取回;工具结果、助手文本里引用的块只排除、不取回(避免引用别的会话文件造成假「多标记」);整行忽略的侧链行不参与识别。hook 输出在真实会话文件里的落点在 W10 实测,不符则修订 §12.3。
 - **标记超过 4 个**:`rsi_markers` 去重升序后保留前 4 个;只要不同标记 ≥ 2 个,分类仍为「多标记」(超限不退化为缺键或 `[]`)。
 - **缺键语义**:`rsi_markers` 与 `injection_excluded` 成组(全有或全无,表示该行做过注入识别);`retry_chain_max` 按 agent 能力独立可选(codex / kimi 无工具名,永远没有它);缺键 = 未采集 / 不可比,不是 0。schema 以 refine 强制上述成组关系、两个新信号字段只允许在 `tool_result_failed` 上、`rsi_markers` 严格升序。claude / pi 新采集的行写全三键。存量信号不回填。
-- **交给后续块**:resume / fork 会把同一标记复制进多个会话文件,按标记去重归 W6 分析层;旧版 kit 读到带新键文件时的回退行为在 W10 发版前核对。
+- **交给后续块**:resume / fork 会把同一标记复制进多个会话文件,按标记去重归 W6 分析层;旧版 kit 读到带新键文件时的回退行为在 W10 发版前核对。**订正见 W0-51**(相位 < V1a 不写这些键)。
 
 #### W0-15 W2 实现口径澄清与订正(2026-11-10;R21-3.1、R21-3.4、R21-3.6 / 3.6a、W0-5)
 
@@ -7398,6 +7398,14 @@ W9a(判官裁决的纯判定、读端口适配器、`rsi show` 段订正)落地�
 8. **翻真与相位**:`PRODUCTION_CAPABILITY_TABLE.near_fp_producer` 与 `RSI_PRODUCTION_WIRED_CAPS` 置真(证据不是表本身:组合验收 `d3nf/near-freeze-e2e.test.ts`——生产常量下真能力来源 → `ready` → 真 `makeNearFpSource.forVeto` → 真 `makeProductionFactsProvider.promoteFacts`:原文 / 扩写 / 扰动被匹配、无关不匹配、显式未冻结 algo 的对照臂只精确;装配形状读真源码:FactsProvider 的 `near` 不带 `threshold` 覆写、`makeNearSourceFor` 调用不传 `algo`)。至此 `RSI_ASSEMBLY_CAPS` 全部为真,**能力缺口为空,能力闸不再拦提相位**;`RSI_AUTO_PHASE` 仍为 0,提相位的门(发版闸 W10a)不在本块。订正 W0-47 第 9 条 / W0-49 第 5 条所述「`near_fp_producer` 仍假」。
 9. **钉表迁移(等价更新,不放宽)**:`c1b-assemble` 的 DELIVERED / 两处 wired 列表、`b1b-gate` 的生产集合精确列表、`d3c-arch` / `ed1-e2e` 的真键精确列表各并入 `near_fp_producer`;`capas` / `capb` / `capgs` 的「仍未接线」例子改为 `missingPhaseCaps(1)` 精确等于 `[]` 并加「剥离该键后缺口恰为它」的对照(不改成空循环);`b1b-gate` 的 `phase_raise_blocked_without_near_fp_producer` 改以「剥离该键的生产集合」演练同一阻断;`c1b-assemble` 的「V1a 不 eligible」用例改为缺口为空 + 剥离任一能力 → 抛 / 不 eligible + 缺省装配仍不 eligible。依赖「生产常量未冻结」的 D1a / D3c / D3d 用例改经已有工厂缝显式传 `frozen: false` 的 algo 演练同一分支(断言体不变),生产常量下另加 `ready` 断言;**不给生产装配加任何 `algo` 注入缝**。
 10. **已知局限**:①证据是启发式的:样本只有仓内 8 个文件的正文 + 手写合成原子,语言风格窄(中文为主),短原子(< 30 token)被排除、其草图更粗;②承诺范围内的删减 / 填充是模型,真实改写(同义替换、重排)抓不住,**不承诺改写拦截**(W0-28 第 7 条);③评估密钥有限(5 把),不是生产密钥的上界;④对仓内文本有耦合:改写 `rules/org` / `skills` 正文会改变统计,重算测试只断言不等式余量,失败时先重跑 `scripts/near-fp-synth.mjs --select` 判断是否需要重新冻结;⑤被判为近重复而排除的对(第 2 条卫生规则)是按文本包含率定义的,语义上相近而措辞不同的原子不会被排除,它们留在负例里(第 3 条跨聚类最大 0.40 即来自 `commit-checklist` 第 1 块与 `no-credentials-in-repo` 规则)。
+
+#### W0-51 相位 < V1a 不写 W4 追加键(2026-12-16;编号是占位,以合并顺序定号;承 W0-14「交给后续块」、W0-44 G12;owner 2026-12-16 裁定「先修再发」)
+
+1. **起因(实测)**:用 npm 上的 0.3.4 接着跑新版写过的状态目录,信号行的 `tool_error_class` / `retry_chain_len` 与计数行的 `rsi_markers` / `retry_chain_max` / `injection_excluded` 使 0.3.4 的 `strictObject` 校验失败:后台扫描中断且 `attempt` 悬置(退出码仍为 0),之后 `rsi status --json` 退 4 `RSI_SNAPSHOT_BUSY`、`doctor --json` 的 D17 报 `snapshot_busy`,不自愈;升回新版即恢复。
+2. **规则**:五个键只在相位 ≥ V1a(`phaseAtLeast('V1a')`)时产出。判断只有一处(`processSession`),信号与 `SessionResult.w4` 共用;哨兵漂移(相位 -1)同样不写。schema 不变(五键仍可选),读方不变;`sig_id`、注入排除、计数与其余字段不随相位变化。订正 W0-14「claude / pi 新采集的行写全三键」:仅相位 ≥ V1a。
+3. **代价**:相位 0 期间不积累这五个键;存量信号不回填(W0-14),所以提到 V1a 之前的信号永远缺键 = 未测,不是 0。计数行在提相位后重采时补上。
+4. **未覆盖**:提到 V1a 起仍是单向兼容,退回 0.3.4 会复现第 1 条,提相位的发行说明必须写明。已被开发版写过新键的状态目录:计数行重采时去掉新键,信号行不改写,仍不能退回 0.3.4。
+5. **测试**:`test/signals/w4-phase-gate.test.ts` 以 0.3.4 的键集合核对落盘行;`c1b-e7-dist` 的基线同步关掉三处产出条件(除版本号外唯一批准的差异)。
 
 #### W0 订正的合法 / 错误示例
 
