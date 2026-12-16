@@ -19,7 +19,7 @@ import { tick } from '../helpers/budget-env.js';
 
 const NOW = new Date('2026-06-01T08:00:00Z');
 const gate = createApprovalGate({ approvals: allApprovals() });
-const auth = (purpose: 'extract' | 'verify' | 'curate' = 'extract'): SendAuthorization => {
+const auth = (purpose: ModelRequest['purpose'] = 'extract'): SendAuthorization => {
   const a = gate.authorize(FAKE_DEST, ['docs'], purpose, NOW);
   if ('kind' in a) throw new Error('denied');
   return a;

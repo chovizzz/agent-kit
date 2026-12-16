@@ -1,0 +1,101 @@
+import { KwError } from '../ports/errors.js';
+import type { AnswerBudgetPort } from '../model/pipeline.js';
+import type { AnswerGate, AnswerReservation } from './answer-gate.js';
+import type { ArmObservation } from './answer-ledger.js';
+import type { AnswerArm } from './answer-row.js';
+
+/**
+ * 答题调用的观测器(CONTRACT §19.16 续三):**独立于账本重放**,在调用点上记账——每次 `pipeline.call`(一轮模型调用)记一笔
+ * `initiated`;每次**真走到预留**的尝试(含每次重试)记一笔 `reserved`(键 = 调用 id + 尝试序号)。首笔就在来源校验 / 出站扫描 / 预算前被拒的调用
+ * 只有 `initiated`、没有 `reserved`(合法,且账本里没有行)。
+ * `observation()` 喂给 `proveSameModel`;`reservedKeys()` 供逐项对账(缺行 / 多行 / 重复 / 跨 run 行各自失败)。
+ */
+export type CallObserver = {
+  initiated(arm: AnswerArm, callId: string): void;
+  reserved(arm: AnswerArm, callId: string, attempt: number): void;
+  observation(): Record<AnswerArm, ArmObservation>;
+  reservedKeys(): ReadonlyArray<{ arm: AnswerArm; call_id: string; attempt: number }>;
+};
+
+export function createCallObserver(): CallObserver {
+  const init: Record<AnswerArm, number> = { wiki: 0, control: 0 };
+  const keys: Array<{ arm: AnswerArm; call_id: string; attempt: number }> = [];
+  return {
+    initiated(arm) {
+      init[arm]++;
+    },
+    reserved(arm, call_id, attempt) {
+      keys.push({ arm, call_id, attempt });
+    },
+    observation: () => ({
+      wiki: { initiated: init.wiki, reserved: keys.filter((k) => k.arm === 'wiki').length },
+      control: {
+        initiated: init.control,
+        reserved: keys.filter((k) => k.arm === 'control').length,
+      },
+    }),
+    reservedKeys: () => keys.map((k) => ({ ...k })),
+  };
+}
+
+/**
+ * 逐项对账:观测到的每次预留键必须**恰好一次**出现在本 run 的账本预留行里,账本里本 run 的每一行也必须被观测到。
+ * 缺行 / 多行 / 重复 / 跨 run 行 -> `E_EVAL_ARMS{reason:'model', part:'coverage'}`(与 `proveSameModel` 的覆盖失败同一口径,但逐键而不只是计数)。
+ */
+export function reconcileObservations(
+  rows: ReadonlyArray<{ run_id: string; arm: AnswerArm; call_id: string; attempt: number }>,
+  runId: string,
+  obs: CallObserver,
+): void {
+  const key = (arm: string, c: string, a: number): string => JSON.stringify([arm, c, a]);
+  const mine = rows.filter((r) => r.run_id === runId);
+  const have = new Map<string, number>();
+  for (const r of mine)
+    have.set(
+      key(r.arm, r.call_id, r.attempt),
+      (have.get(key(r.arm, r.call_id, r.attempt)) ?? 0) + 1,
+    );
+  const want = new Map<string, number>();
+  for (const k of obs.reservedKeys())
+    want.set(
+      key(k.arm, k.call_id, k.attempt),
+      (want.get(key(k.arm, k.call_id, k.attempt)) ?? 0) + 1,
+    );
+  // MUTATION-ANCHOR: M-S53B3B-RECONCILE-PER-KEY(只比计数不逐键核 -> 一行缺失、另一行重复时笔数相等而被放过)
+  let ok = have.size === want.size;
+  for (const [k, n] of want) if (have.get(k) !== n || n !== 1) ok = false;
+  if (!ok) throw new KwError('E_EVAL_ARMS', { reason: 'model', part: 'coverage' });
+}
+
+/**
+ * 管线的答题预算端口垫片:把管线的 `{build_id, call_id, attempt, input_upper, output_cap}` 翻成答题额度闸自己的
+ * `AnswerReserveRequest{run_id, arm, ...}`(`build_id` 在评测里就是本次 run id,臂固定在垫片实例上,**请求方无法改臂**)。
+ * 闸层 `run` 对管线报 `build`(管线的 `DenyLayer` 没有 `run`);预留成功才记一笔观测;结算句柄把预留封在闭包里,调用方给不了别的预留。
+ */
+export function createAnswerBudgetShim(d: {
+  gate: AnswerGate;
+  arm: AnswerArm;
+  observer: CallObserver;
+}): AnswerBudgetPort {
+  return {
+    async reserve(r) {
+      const res = await d.gate.reserve({
+        run_id: r.build_id,
+        arm: d.arm,
+        call_id: r.call_id,
+        attempt: r.attempt,
+        input_upper: r.input_upper,
+        output_cap: r.output_cap,
+      });
+      if (res.kind === 'denied')
+        return { kind: 'denied', layer: res.layer === 'run' ? 'build' : res.layer };
+      d.observer.reserved(d.arm, r.call_id, r.attempt);
+      const held: AnswerReservation = res;
+      return {
+        kind: 'reserved',
+        voucher: held.voucher,
+        settle: (outcome) => d.gate.settle(held, outcome),
+      };
+    },
+  };
+}

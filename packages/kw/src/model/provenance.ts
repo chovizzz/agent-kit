@@ -30,6 +30,31 @@ import { canonicalJson, sha256Hex } from '../util/hash.js';
 /** 受控模板 id -> 文本:由组合根在装配时给定(类型上没有调用方数据入口)。 */
 export type SendTemplates = { readonly extract_system: string; readonly verify_system: string };
 
+/** 答题的受控模板(`eval/answer-prompt.ts` 的常量由装配处原样交进来;校验按它逐字节比对)。 */
+export type AnswerTemplates = {
+  readonly system_wiki: string;
+  readonly system_control: string;
+  readonly q_open: string;
+  readonly out_open: string;
+  readonly res_open: string;
+  readonly close: string;
+  /** 工具错误码 -> 固定文案(不含调用方数据)。 */
+  readonly errors: Readonly<Record<string, string>>;
+};
+
+/** 答题发送的轮数上限(= 载荷里 turns 的最大个数):更多的轮次 -> 装配 / 校验按 `layout` 拒。 */
+export const ANSWER_MAX_TURNS = 256;
+
+/** 对照臂工具结果的一个块(由臂产出的**声称**;签发时对锁内文件文本重新核对)。 */
+export type ExcerptInput = {
+  file: string;
+  /** 锁内该文件的完整文本(调用方持有的语料):签发时重算摘要与锁比对。 */
+  fileText: string;
+  /** 渲染后的块正文:`read` = 整个文件;`grep` = 命中行 `<行号>:<行文本>` 以换行连接。 */
+  body: string;
+  derivation: 'read' | 'grep';
+};
+
 export type ProvenanceInit = {
   /** 授权链摘要(`OwnerGrant` 的 sha256)与已验证语料(锁)摘要:二者拼成上下文,标签 / 记录跨上下文复用即拒。 */
   grantSha256: string;
@@ -37,6 +62,11 @@ export type ProvenanceInit = {
   /** 锁内文件:逻辑路径(`<源 id>/<锁内路径>`)-> 文件 sha256。 */
   files: ReadonlyMap<string, string>;
   templates: SendTemplates;
+  /**
+   * 答题用途(S5.3b-3b)的授权材料:受控模板与**冻结题集**(题 id -> 题文本)。缺省 = 本实例不支持 answer,任何答题载荷一律拒(`purpose`)。
+   * 题集在装配时取自已通过 `verifyFreeze` 的冻结物;题文本只在这里,调用方发送时只给记录。
+   */
+  answer?: { readonly templates: AnswerTemplates; readonly questions: ReadonlyMap<string, string> };
 };
 
 export type ChunkFacts = Pick<
@@ -64,6 +94,27 @@ export type Provenance = {
   hasCandidates(c: ChunkFacts, cands: readonly Candidate[]): boolean;
   extractSend(chunk: SourceRecord): SendSpec;
   /**
+   * `frozen_question` 签发入口:只按**冻结题集里已有的题 id** 签发,题文本取自装配时的冻结题集(调用方给不了文本);题集外的 id / 未配置答题 -> null。
+   */
+  recordQuestion(id: string): SourceRecord | null;
+  /** 一轮模型输出的生成记录(绑题与臂;文本摘要在载荷校验时重算)。题记录不是本实例签发 / 臂非法 / 文本不是字符串 -> null。 */
+  recordOutput(question: SourceRecord, arm: 'wiki' | 'control', text: string): SourceRecord | null;
+  /** wiki 臂工具结果文本的记录(`derived_from`;本块用内存证据,持久化来源证据是命名的未做项)。 */
+  recordWiki(question: SourceRecord, text: string): SourceRecord | null;
+  /**
+   * 对照臂工具结果(`approved_corpus_chunk`):每个块的文件必须在锁内、`fileText` 的摘要等于锁、`body` 是该文本的整文(read)
+   * 或逐行命中(grep:行号严格递增、行文本逐字等于该文件第 n 行);任一不符 -> null。渲染文本与路径头豁免区间由本函数产出(不经调用方)。
+   */
+  recordExcerpt(question: SourceRecord, blocks: readonly ExcerptInput[]): SourceRecord | null;
+  /** 固定错误文案的记录(`controlled_template`):码不在受控错误表里 -> null。 */
+  recordToolError(question: SourceRecord, code: string): SourceRecord | null;
+  /** 答题发送规格(无文本字段;形状 / 记录的真伪在 `capture` / `assemble` 校验)。 */
+  answerSend(
+    arm: 'wiki' | 'control',
+    question: SourceRecord,
+    turns: ReadonlyArray<{ output: SourceRecord; result: SourceRecord }>,
+  ): SendSpec;
+  /**
    * 判定请求的发送规格;形状不符(不执行 getter、异常代理不抛)/ 块或候选没有本实例签发的记录 -> null。
    * 返回的 `request` 先校验、再深冻结:查记录与派生 `call_id` 都只读它,不再读调用方原对象;管线入口 `capture` 仍独立快照一次,装配读管线的快照。
    */
@@ -84,6 +135,26 @@ type ChunkInfo = {
   end: number;
 };
 type CandInfo = { kind: 'candidate'; ctx: string; chunk: SourceRecord; quote: string };
+type QuestionInfo = { kind: 'question'; ctx: string; id: string; text: string };
+type OutputInfo = {
+  kind: 'output';
+  ctx: string;
+  q: SourceRecord;
+  arm: 'wiki' | 'control';
+  text: string;
+};
+type WikiInfo = { kind: 'wiki'; ctx: string; q: SourceRecord; text: string };
+type ExcerptInfo = {
+  kind: 'excerpt';
+  ctx: string;
+  q: SourceRecord;
+  text: string;
+  /** 路径头行在 `text` 里的区间(渲染时由签发函数记录)。 */
+  exempt: ReadonlyArray<{ start: number; end: number }>;
+};
+type ToolErrInfo = { kind: 'toolerr'; ctx: string; q: SourceRecord; code: string };
+type RecInfo =
+  ChunkInfo | CandInfo | QuestionInfo | OutputInfo | WikiInfo | ExcerptInfo | ToolErrInfo;
 type TagInfo = {
   kind: TagKind;
   ctx: string;
@@ -232,7 +303,7 @@ export function createProvenance(init: ProvenanceInit): Provenance {
     verify_system: init.templates.verify_system,
     ...VERIFY_FRAGMENTS,
   };
-  const records = new WeakMap<object, ChunkInfo | CandInfo>();
+  const records = new WeakMap<object, RecInfo>();
   const tagInfo = new WeakMap<object, TagInfo>();
   const byText = new Map<string, SourceRecord[]>();
   /** 同一块(同 id / 文件 / 摘要 / 形态 / 文本)只有一条记录:候选记录按**这个块**登记与查询。 */
@@ -250,7 +321,7 @@ export function createProvenance(init: ProvenanceInit): Provenance {
   const candidates = new WeakMap<object, Map<string, SourceRecord>>();
   const produced = new WeakMap<object, Set<string>>();
 
-  const mkRecord = (kind: 'chunk' | 'candidate', info: ChunkInfo | CandInfo): SourceRecord => {
+  const mkRecord = (kind: RecInfo['kind'], info: RecInfo): SourceRecord => {
     const r = Object.freeze({ kind }) as unknown as SourceRecord;
     records.set(r, info);
     return r;
@@ -360,8 +431,394 @@ export function createProvenance(init: ProvenanceInit): Provenance {
     reason,
   });
 
+  // ---- 答题(S5.3b-3b):记录签发、槽位表、装配与校验 ----
+  const at = init.answer;
+  const aq = at === undefined ? new Map<string, string>() : new Map(at.questions);
+  const answerTemplate = (id: string): string | undefined => {
+    if (at === undefined) return undefined;
+    const t = at.templates;
+    switch (id) {
+      case 'answer_system_wiki':
+        return t.system_wiki;
+      case 'answer_system_control':
+        return t.system_control;
+      case 'answer_q_open':
+        return t.q_open;
+      case 'answer_out_open':
+        return t.out_open;
+      case 'answer_res_open':
+        return t.res_open;
+      case 'answer_close':
+        return t.close;
+      default:
+        return id.startsWith('answer_err_') &&
+          Object.hasOwn(t.errors, id.slice('answer_err_'.length))
+          ? t.errors[id.slice('answer_err_'.length)]
+          : undefined;
+    }
+  };
+  const infoOf = <K extends RecInfo['kind']>(
+    r: unknown,
+    kind: K,
+  ): Extract<RecInfo, { kind: K }> | null => {
+    if (typeof r !== 'object' || r === null) return null;
+    const i = records.get(r);
+    return i !== undefined && i.kind === kind && i.ctx === ctx
+      ? (i as Extract<RecInfo, { kind: K }>)
+      : null;
+  };
+  const isArm = (a: unknown): a is 'wiki' | 'control' => a === 'wiki' || a === 'control';
+
+  const recordQuestion = (id: string): SourceRecord | null => {
+    if (typeof id !== 'string' || !aq.has(id)) return null;
+    const text = aq.get(id) as string;
+    return mkRecord('question', { kind: 'question', ctx, id, text });
+  };
+  const recordOutput = (
+    question: SourceRecord,
+    arm: 'wiki' | 'control',
+    text: string,
+  ): SourceRecord | null => {
+    if (infoOf(question, 'question') === null || !isArm(arm) || typeof text !== 'string')
+      return null;
+    return mkRecord('output', { kind: 'output', ctx, q: question, arm, text });
+  };
+  const recordWiki = (question: SourceRecord, text: string): SourceRecord | null => {
+    if (infoOf(question, 'question') === null || typeof text !== 'string') return null;
+    return mkRecord('wiki', { kind: 'wiki', ctx, q: question, text });
+  };
+  const recordToolError = (question: SourceRecord, code: string): SourceRecord | null => {
+    if (infoOf(question, 'question') === null || typeof code !== 'string') return null;
+    if (answerTemplate(`answer_err_${code}`) === undefined) return null;
+    return mkRecord('toolerr', { kind: 'toolerr', ctx, q: question, code });
+  };
+  /** 块正文必须是该文件文本的整文(read)或逐行命中(grep:`<n>:<第 n 行>`,n 严格递增)。 */
+  const bodyDerives = (b: ExcerptInput): boolean => {
+    if (b.derivation === 'read') return b.body === b.fileText;
+    if (b.derivation !== 'grep' || b.body === '') return false;
+    const fl = b.fileText.split('\n');
+    let last = 0;
+    for (const line of b.body.split('\n')) {
+      const m = /^([1-9][0-9]{0,8}):/.exec(line);
+      if (m === null) return false;
+      const n = Number(m[1]);
+      if (n <= last || n > fl.length || line.slice(m[0].length) !== fl[n - 1]) return false;
+      last = n;
+    }
+    return true;
+  };
+  // MUTATION-ANCHOR: M-S53B3B-EXCERPT-DERIVES(不核块正文与锁内文件文本的派生关系 -> 臂可以把任意文本冒充成锁内文件的摘录)
+  const recordExcerpt = (
+    question: SourceRecord,
+    blocks: readonly ExcerptInput[],
+  ): SourceRecord | null => {
+    if (infoOf(question, 'question') === null || !Array.isArray(blocks) || blocks.length === 0)
+      return null;
+    let text = '';
+    const exempt: Array<{ start: number; end: number }> = [];
+    for (const b of blocks) {
+      if (typeof b !== 'object' || b === null) return null;
+      if (
+        typeof b.file !== 'string' ||
+        typeof b.fileText !== 'string' ||
+        typeof b.body !== 'string'
+      )
+        return null;
+      if (/[\r\n]/.test(b.file)) return null;
+      const lockSha = files.get(b.file);
+      if (lockSha === undefined || sha(b.fileText) !== lockSha || !bodyDerives(b)) return null;
+      if (text !== '') text += '\n';
+      const start = text.length;
+      text += `file: ${b.file}\n${b.body}`;
+      exempt.push({ start, end: start + 'file: '.length + b.file.length });
+    }
+    return mkRecord('excerpt', { kind: 'excerpt', ctx, q: question, text, exempt });
+  };
+
+  type AnswerSend = Extract<SendSpec, { send: 'answer' }>;
+  type Part = {
+    slot: string;
+    target: 'system' | 'user';
+    text: string;
+    kind: TagKind;
+    extra: { rec?: SourceRecord; templateId?: string };
+    exempt?: ReadonlyArray<{ start: number; end: number }>;
+  };
+  const answerSystemId = (arm: 'wiki' | 'control'): string => `answer_system_${arm}`;
+
+  const assembleAnswer = (
+    send: AnswerSend,
+    c: { purpose: SendPurpose; call_id: string; attempt: number; nonce: object },
+  ): AssembleResult => {
+    if (at === undefined) return deny('purpose');
+    if (!sameKeys(send, ['send', 'arm', 'question', 'turns'])) return deny('shape');
+    if (!isArm(send.arm) || !Array.isArray(send.turns) || send.turns.length > ANSWER_MAX_TURNS)
+      return deny('shape');
+    const qi = infoOf(send.question, 'question');
+    if (qi === null) return deny('record');
+    const arm = send.arm;
+    const tpl = (id: string): string => answerTemplate(id) as string;
+    const parts: Part[] = [
+      {
+        slot: 'system',
+        target: 'system',
+        text: tpl(answerSystemId(arm)),
+        kind: 'controlled_template',
+        extra: { templateId: answerSystemId(arm) },
+      },
+      {
+        slot: 'q_open',
+        target: 'user',
+        text: tpl('answer_q_open'),
+        kind: 'controlled_template',
+        extra: { templateId: 'answer_q_open' },
+      },
+      {
+        slot: 'question',
+        target: 'user',
+        text: JSON.stringify(qi.text),
+        kind: 'frozen_question',
+        extra: { rec: send.question },
+      },
+    ];
+    for (const [i, turn] of send.turns.entries()) {
+      if (!sameKeys(turn, ['output', 'result'])) return deny('shape');
+      const oi = infoOf(turn.output, 'output');
+      if (oi === null) return deny('record');
+      if (oi.q !== send.question || oi.arm !== arm) return deny('chain');
+      parts.push(
+        {
+          slot: `out_open_${i}`,
+          target: 'user',
+          text: tpl('answer_out_open'),
+          kind: 'controlled_template',
+          extra: { templateId: 'answer_out_open' },
+        },
+        {
+          slot: `out_${i}`,
+          target: 'user',
+          text: JSON.stringify(oi.text),
+          kind: 'derived_from',
+          extra: { rec: turn.output },
+        },
+        {
+          slot: `res_open_${i}`,
+          target: 'user',
+          text: tpl('answer_res_open'),
+          kind: 'controlled_template',
+          extra: { templateId: 'answer_res_open' },
+        },
+      );
+      const wi = infoOf(turn.result, 'wiki');
+      const xi = infoOf(turn.result, 'excerpt');
+      const ei = infoOf(turn.result, 'toolerr');
+      if (wi !== null && arm === 'wiki' && wi.q === send.question)
+        parts.push({
+          slot: `res_${i}`,
+          target: 'user',
+          text: wi.text,
+          kind: 'derived_from',
+          extra: { rec: turn.result },
+        });
+      else if (xi !== null && arm === 'control' && xi.q === send.question)
+        parts.push({
+          slot: `res_${i}`,
+          target: 'user',
+          text: xi.text,
+          kind: 'approved_corpus_chunk',
+          extra: { rec: turn.result },
+          exempt: xi.exempt,
+        });
+      else if (ei !== null && ei.q === send.question)
+        parts.push({
+          slot: `res_${i}`,
+          target: 'user',
+          text: tpl(`answer_err_${ei.code}`),
+          kind: 'controlled_template',
+          extra: { templateId: `answer_err_${ei.code}` },
+        });
+      else return deny(xi !== null || wi !== null || ei !== null ? 'chain' : 'record');
+    }
+    parts.push({
+      slot: 'close',
+      target: 'user',
+      text: tpl('answer_close'),
+      kind: 'controlled_template',
+      extra: { templateId: 'answer_close' },
+    });
+    let userAt = 0;
+    let user = '';
+    let system = '';
+    const slots: PayloadSlot[] = [];
+    const exempt: ExemptRange[] = [];
+    for (const p of parts) {
+      const start = p.target === 'system' ? 0 : userAt;
+      if (p.target === 'system') system = p.text;
+      else {
+        user += p.text;
+        userAt += p.text.length;
+      }
+      for (const e of p.exempt ?? [])
+        exempt.push({ slot: 'user', start: start + e.start, end: start + e.end });
+      slots.push(
+        Object.freeze({
+          slot: p.slot,
+          target: p.target,
+          start,
+          end: start + p.text.length,
+          tag: tagOf(p.kind, c, p.slot, p.text, p.extra),
+        }),
+      );
+    }
+    return {
+      ok: true,
+      system,
+      user,
+      tags: Object.freeze(slots),
+      exempt: Object.freeze(exempt.map((x) => Object.freeze(x))),
+    };
+  };
+
+  const verifyAnswer = (p: FinalPayload): VerifyResult => {
+    if (at === undefined) return deny('purpose');
+    const n = p.tags.length;
+    if (n < 4 || (n - 4) % 4 !== 0 || (n - 4) / 4 > ANSWER_MAX_TURNS) return deny('layout');
+    const turns = (n - 4) / 4;
+    const slotOf = (i: number): { slot: string; kinds: readonly TagKind[] } => {
+      if (i === 0) return { slot: 'system', kinds: ['controlled_template'] };
+      if (i === 1) return { slot: 'q_open', kinds: ['controlled_template'] };
+      if (i === 2) return { slot: 'question', kinds: ['frozen_question'] };
+      if (i === n - 1) return { slot: 'close', kinds: ['controlled_template'] };
+      const t = Math.floor((i - 3) / 4);
+      const r = (i - 3) % 4;
+      return r === 0
+        ? { slot: `out_open_${t}`, kinds: ['controlled_template'] }
+        : r === 1
+          ? { slot: `out_${t}`, kinds: ['derived_from'] }
+          : r === 2
+            ? { slot: `res_open_${t}`, kinds: ['controlled_template'] }
+            : {
+                slot: `res_${t}`,
+                kinds: ['controlled_template', 'derived_from', 'approved_corpus_chunk'],
+              };
+    };
+    const seen = new Set<object>();
+    const cursor = { system: 0, user: 0 };
+    const infos: TagInfo[] = [];
+    const texts: string[] = [];
+    const starts: number[] = [];
+    for (let i = 0; i < n; i++) {
+      const rule = slotOf(i);
+      const s = p.tags[i] as PayloadSlot;
+      if (
+        typeof s !== 'object' ||
+        s === null ||
+        !sameKeys(s, ['slot', 'target', 'start', 'end', 'tag'])
+      )
+        return deny('shape');
+      const target = i === 0 ? 'system' : 'user';
+      if (s.slot !== rule.slot || s.target !== target) return deny('layout');
+      const body = target === 'system' ? p.system : p.user;
+      if (
+        s.start !== cursor[target] ||
+        !Number.isInteger(s.end) ||
+        s.end < s.start ||
+        s.end > body.length
+      )
+        return deny('layout');
+      cursor[target] = s.end;
+      const t = typeof s.tag === 'object' && s.tag !== null ? tagInfo.get(s.tag) : undefined;
+      if (t === undefined) return deny('tag');
+      if (seen.has(s.tag)) return deny('layout');
+      seen.add(s.tag);
+      if (t.ctx !== ctx) return deny('context');
+      if (t.purpose !== 'answer' || t.slot !== rule.slot || !rule.kinds.includes(t.kind))
+        return deny('layout');
+      if (t.attempt !== p.attempt || t.call_id !== p.call_id || t.nonce !== p.attempt_nonce)
+        return deny('attempt');
+      const text = body.slice(s.start, s.end);
+      if (sha(text) !== t.textSha) return deny('bytes');
+      infos.push(t);
+      texts.push(text);
+      starts.push(s.start);
+    }
+    if (cursor.system !== p.system.length || cursor.user !== p.user.length) return deny('layout');
+    const tmplOk = (i: number, id: string): boolean => {
+      const t = infos[i] as TagInfo;
+      const want = answerTemplate(id);
+      return t.templateId === id && want !== undefined && texts[i] === want;
+    };
+    const arm: 'wiki' | 'control' | null = tmplOk(0, answerSystemId('wiki'))
+      ? 'wiki'
+      : tmplOk(0, answerSystemId('control'))
+        ? 'control'
+        : null;
+    if (arm === null) return deny('bytes');
+    if (!tmplOk(1, 'answer_q_open') || !tmplOk(n - 1, 'answer_close')) return deny('bytes');
+    // 题:记录必须是本实例签发的题,文本必须仍等于装配时的冻结题集(不是调用方给的)
+    const qrec = (infos[2] as TagInfo).rec;
+    const qi = infoOf(qrec, 'question');
+    if (qi === null || qrec === undefined) return deny('record');
+    // MUTATION-ANCHOR: M-S53B3B-QUESTION-FROZEN-BOUND(不核题文本与冻结题集 -> 题文本可以被换成冻结题集以外的字节)
+    if (aq.get(qi.id) !== qi.text || texts[2] !== JSON.stringify(qi.text)) return deny('bytes');
+    const exempt: Array<{ start: number; end: number }> = [];
+    for (let k = 0; k < turns; k++) {
+      const base = 3 + 4 * k;
+      if (!tmplOk(base, 'answer_out_open') || !tmplOk(base + 2, 'answer_res_open'))
+        return deny('bytes');
+      // 上一轮输出:derived_from 记录,绑同一题与同一臂,文本逐字节等于记录
+      // MUTATION-ANCHOR: M-S53B3B-TAG-DERIVED-OUTPUT(不核回灌的模型输出与其记录 -> 回灌内容可被篡改 / 换题的输出可混入)
+      const oi = infoOf((infos[base + 1] as TagInfo).rec, 'output');
+      if (oi === null) return deny('record');
+      if (oi.q !== qrec || oi.arm !== arm) return deny('chain');
+      if (texts[base + 1] !== JSON.stringify(oi.text)) return deny('bytes');
+      const rt = infos[base + 3] as TagInfo;
+      if (rt.kind === 'controlled_template') {
+        if (rt.templateId === undefined || !rt.templateId.startsWith('answer_err_'))
+          return deny('bytes');
+        if (!tmplOk(base + 3, rt.templateId)) return deny('bytes');
+      } else if (rt.kind === 'derived_from') {
+        const wi = infoOf(rt.rec, 'wiki');
+        if (wi === null) return deny('record');
+        if (arm !== 'wiki' || wi.q !== qrec) return deny('chain');
+        if (texts[base + 3] !== wi.text) return deny('bytes');
+      } else {
+        const xi = infoOf(rt.rec, 'excerpt');
+        if (xi === null) return deny('record');
+        if (arm !== 'control' || xi.q !== qrec) return deny('chain');
+        if (texts[base + 3] !== xi.text) return deny('bytes');
+        const off = starts[base + 3] as number;
+        for (const e of xi.exempt) exempt.push({ start: off + e.start, end: off + e.end });
+      }
+    }
+    // 路径熵豁免区间:恰等于各块头 `file: <锁内路径>` 行的最终字节区间(只由拼装器产生,不按字符串全局忽略)
+    // MUTATION-ANCHOR: M-S53B3B-ANSWER-EXEMPT-HEADER-ONLY(豁免区间放宽 / 不核 -> 工具结果正文或模型输出里的同串被当作路径头豁免)
+    if (p.exempt.length !== exempt.length) return deny('exempt');
+    for (const [i, e] of exempt.entries()) {
+      const g = p.exempt[i];
+      if (
+        g === undefined ||
+        !sameKeys(g, ['slot', 'start', 'end']) ||
+        g.slot !== 'user' ||
+        g.start !== e.start ||
+        g.end !== e.end ||
+        !p.user.slice(e.start, e.end).startsWith('file: ') ||
+        !files.has(p.user.slice(e.start + 'file: '.length, e.end))
+      )
+        return deny('exempt');
+    }
+    return { ok: true };
+  };
+
   const assemble: ProvenanceGate['assemble'] = (send, c): AssembleResult => {
     try {
+      if (
+        typeof send === 'object' &&
+        send !== null &&
+        send.send === 'answer' &&
+        c.purpose === 'answer'
+      )
+        return assembleAnswer(send, c);
       if (typeof send !== 'object' || send === null) return deny('no_send');
       if (send.send !== c.purpose) return deny('purpose');
       if (c.purpose === 'extract') {
@@ -479,6 +936,23 @@ export function createProvenance(init: ProvenanceInit): Provenance {
         if (!sameKeys(send, ['send', 'chunk'])) return null;
         return Object.freeze({ send: 'extract', chunk: send.chunk });
       }
+      if (send.send === 'answer') {
+        if (!sameKeys(send, ['send', 'arm', 'question', 'turns'])) return null;
+        if (!isArm(send.arm) || !Array.isArray(send.turns) || send.turns.length > ANSWER_MAX_TURNS)
+          return null;
+        const turns: Array<{ output: SourceRecord; result: SourceRecord }> = [];
+        for (const t of send.turns) {
+          if (typeof t !== 'object' || t === null || !sameKeys(t, ['output', 'result']))
+            return null;
+          turns.push(Object.freeze({ output: t.output, result: t.result }));
+        }
+        return Object.freeze({
+          send: 'answer',
+          arm: send.arm,
+          question: send.question,
+          turns: Object.freeze(turns),
+        });
+      }
       if (send.send === 'verify') {
         if (!sameKeys(send, ['send', 'chunk', 'candidate', 'request'])) return null;
         const request = judgeRequestOf(send.request);
@@ -502,6 +976,7 @@ export function createProvenance(init: ProvenanceInit): Provenance {
       if (typeof p.system !== 'string' || typeof p.user !== 'string') return deny('shape');
       if (typeof p.attempt_nonce !== 'object' || p.attempt_nonce === null) return deny('shape');
       if (!Array.isArray(p.tags) || !Array.isArray(p.exempt)) return deny('shape');
+      if (p.purpose === 'answer') return verifyAnswer(p);
       const layout = (LAYOUT as Record<string, readonly SlotRule[] | undefined>)[p.purpose];
       if (layout === undefined) return deny('purpose');
       if (p.tags.length !== layout.length) return deny('layout');
@@ -622,6 +1097,20 @@ export function createProvenance(init: ProvenanceInit): Provenance {
       );
     },
     extractSend: (chunk) => Object.freeze({ send: 'extract', chunk }),
+    recordQuestion,
+    recordOutput,
+    recordWiki,
+    recordExcerpt,
+    recordToolError,
+    answerSend: (arm, question, turns) =>
+      Object.freeze({
+        send: 'answer',
+        arm,
+        question,
+        turns: Object.freeze(
+          turns.map((t) => Object.freeze({ output: t.output, result: t.result })),
+        ),
+      }),
     verifySend(req) {
       let request: JudgeRequest | null;
       try {

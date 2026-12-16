@@ -16,12 +16,25 @@ export type TagKind =
 
 declare const recordBrand: unique symbol;
 declare const tagBrand: unique symbol;
-export type SourceRecord = { readonly [recordBrand]: true; readonly kind: 'chunk' | 'candidate' };
+export type SourceRecord = {
+  readonly [recordBrand]: true;
+  readonly kind: 'chunk' | 'candidate' | 'question' | 'output' | 'excerpt' | 'wiki' | 'toolerr';
+};
 export type SourceTag = { readonly [tagBrand]: true; readonly kind: TagKind };
 
 /** 按用途的专用发送规格:调用方只给来源证据,不给 system / user 正文。 */
 export type SendSpec =
   | { readonly send: 'extract'; readonly chunk: SourceRecord }
+  | {
+      /**
+       * 答题(S5.3b-3b):一道题的第 k 轮请求 = 冻结题 + 前 k-1 轮的(模型输出, 工具结果)记录。**没有任何文本字段**:
+       * 正文由拼装器按固定槽位表生成,每个字节都由本实例签发的记录支撑。
+       */
+      readonly send: 'answer';
+      readonly arm: 'wiki' | 'control';
+      readonly question: SourceRecord;
+      readonly turns: ReadonlyArray<{ readonly output: SourceRecord; readonly result: SourceRecord }>;
+    }
   | {
       readonly send: 'verify';
       readonly chunk: SourceRecord;
@@ -31,7 +44,7 @@ export type SendSpec =
 
 /** 带来源的请求:**没有** `system` / `user` / `paths` 字段(类型上没有,运行时多余键一律拒)。 */
 export type TaggedModelRequest = {
-  purpose: 'extract' | 'verify';
+  purpose: 'extract' | 'verify' | 'answer';
   max_output_tokens: number;
   call_id: string;
   send: SendSpec;
@@ -54,7 +67,7 @@ export type ExemptRange = { readonly slot: 'user'; readonly start: number; reado
  * 深冻结、一次生成;重试重新生成并重新校验。
  */
 export type FinalPayload = {
-  readonly purpose: 'extract' | 'verify' | 'curate';
+  readonly purpose: 'extract' | 'verify' | 'curate' | 'answer';
   readonly system: string;
   readonly user: string;
   readonly max_output_tokens: number;
@@ -109,7 +122,12 @@ export interface ProvenanceGate {
   capture(send: SendSpec): SendSpec | null;
   assemble(
     send: SendSpec,
-    ctx: { purpose: 'extract' | 'verify'; call_id: string; attempt: number; nonce: object },
+    ctx: {
+      purpose: 'extract' | 'verify' | 'answer';
+      call_id: string;
+      attempt: number;
+      nonce: object;
+    },
   ): AssembleResult;
   verify(payload: FinalPayload): VerifyResult;
 }

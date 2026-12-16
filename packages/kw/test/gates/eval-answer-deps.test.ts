@@ -1,0 +1,95 @@
+import { describe, expect, it } from 'vitest';
+import { importsOf, srcFiles, violationsOf } from '../helpers/deps.js';
+
+/**
+ * KW5 S5.3b-3b 依赖与可达性闸(CONTRACT §19.16 续三):
+ * - 模型驱动臂(eval/)只经自己声明的发送端口,不引模型 / 适配器 / 预算 / 审批 / cli;
+ * - `approveForEval`(夹具 + fake 的装配)只被 `cli/eval-run.ts` 引用;答题预算垫片只被组合根引用;
+ * - `main.ts` 的 real 评测分支只传 `realEvalUnreachable`(闸后回调恒抛),不传任何构造真传输的装配。
+ */
+const files = srcFiles();
+const textOf = (rel: string): string => files.find((f) => f.rel === rel)?.text ?? '';
+
+describe('eval/ 新文件的依赖', () => {
+  it('扫描不是空转:三个新文件都在,且零违规', () => {
+    for (const n of ['answer-prompt', 'answer-action', 'arms-model']) {
+      const f = files.find((x) => x.rel === `eval/${n}.ts`);
+      expect(f, n).toBeDefined();
+      expect(violationsOf(`eval/${n}.ts`, importsOf(f?.text ?? '')), n).toEqual([]);
+    }
+  });
+  it('arms-model 不引 model / adapters / budget / approval / cli / pipeline / ports/model', () => {
+    const specs = importsOf(textOf('eval/arms-model.ts'));
+    expect(specs.length).toBeGreaterThan(0);
+    for (const s of specs)
+      expect(
+        /\/(model|adapters|budget|approval|cli|pipeline)\//.test(s) || /ports\/model/.test(s),
+        s,
+      ).toBe(false);
+  });
+  it('负:同样的引用写进 eval/ 会被既有违规检查报出', () => {
+    for (const s of ['../model/answer-send.js', '../budget/answer-shim.js', '../adapters/fake.js'])
+      expect(violationsOf('eval/x.ts', importsOf(`import x from '${s}';`)), s).toHaveLength(1);
+  });
+});
+
+describe('real 路径不可达的结构闸', () => {
+  it('approveForEval 只在 compose.ts 定义、只被 cli/eval-run.ts 引用', () => {
+    const users = files
+      .filter((f) => /\bapproveForEval\b/.test(f.text) && f.rel !== 'cli/compose.ts')
+      .map((f) => f.rel);
+    expect(users).toEqual(['cli/eval-run.ts']);
+  });
+  it('答题预算垫片 / 发送端口实现只被 cli/eval-run.ts 引用 不被 build 路径或 mcp 引用', () => {
+    for (const sym of ['createAnswerBudgetShim', 'createAnswerSender']) {
+      const users = files
+        .filter(
+          (f) =>
+            new RegExp(`\\b${sym}\\b`).test(f.text) &&
+            f.rel !== 'budget/answer-shim.ts' &&
+            f.rel !== 'model/answer-send.ts',
+        )
+        .map((f) => f.rel);
+      expect(users, sym).toEqual(['cli/eval-run.ts']);
+    }
+  });
+  it('main.ts 的 eval 分支:real 语料只走 assembleRealEval 且回调是 realEvalUnreachable', () => {
+    const main = textOf('cli/main.ts');
+    const m = /assembleRealEval\(([\s\S]*?)\n\s*\);/.exec(main);
+    expect(m).not.toBeNull();
+    const call = m?.[1] ?? '';
+    expect(call).toContain('realEvalUnreachable');
+    expect(/createAnswerSender|createModelPipeline|approveForEval|adapterFactory/.test(call)).toBe(
+      false,
+    );
+    expect(main.match(/assembleRealEval\(/g)).toHaveLength(1);
+  });
+  it('realEvalUnreachable 的函数体只抛错,不引用任何装配符号', () => {
+    const t = textOf('cli/eval-run.ts');
+    const m = /export function realEvalUnreachable[\s\S]*?\n}\n/.exec(t);
+    expect(m).not.toBeNull();
+    const body = m?.[0] ?? '';
+    expect(body).toContain('throw new KwError');
+    expect(
+      /createModelPipeline|approveForEval|adapterFactory|createProvenance|host\./.test(body),
+    ).toBe(false);
+  });
+  it('真适配器文件都在 answer 用途上先拒 比较出现在取密钥 / 编码之前', () => {
+    for (const rel of ['adapters/http-adapter.ts', 'adapters/claude-cli.ts']) {
+      const t = textOf(rel);
+      const at = t.indexOf("req.purpose === 'answer'");
+      expect(at, rel).toBeGreaterThan(0);
+      for (const later of ['d.secret()', 'd.codec.encode(']) {
+        const i = t.indexOf(later);
+        if (i >= 0) expect(at, `${rel} ${later}`).toBeLessThan(i);
+      }
+    }
+  });
+  it('答题提示常量里不出现 fact_key 字样 模型臂不知道判分键', () => {
+    expect(
+      /fact_key|source_ref/i.test(
+        textOf('eval/answer-prompt.ts').replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, ''),
+      ),
+    ).toBe(false);
+  });
+});

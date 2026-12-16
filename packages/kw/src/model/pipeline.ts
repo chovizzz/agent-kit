@@ -1,5 +1,6 @@
 import { authorizeSend } from '../approval/gate.js';
 import type { BudgetGate } from '../budget/gate.js';
+import type { SettleOutcome } from '../budget/types.js';
 import type { Clock } from '../ports/fs.js';
 import type { Scanner } from '../scan/scanner.js';
 import type {
@@ -12,17 +13,39 @@ import { reservationOf } from './reservation.js';
 import type {
   ApprovalGate,
   Destination,
+  DenyLayer,
+  DispatchVoucher,
   ModelAdapter,
   ModelPipeline,
-  ModelPurpose,
   ModelResult,
+  PipelinePurpose,
   PipelineResult,
   Scheduler,
   UnauthorizedModelRequest,
 } from '../ports/model.js';
 
+/**
+ * 答题调用的预算端口(S5.3b-3b):**与主账本的 `BudgetGate` 分开**——答题调用只走答题账本(桶 `eval_answer`),不进主账本的
+ * `purposes` 封闭集合。`reserve` 成功返回「自带结算」的句柄(装配处把答题额度闸的预留封进去);拒绝只给层。
+ * 管线对 `answer` 用途只用它、对其余用途只用 `budget`;缺它而收到答题请求 -> `denied{ledger}`(零预留、零请求)。
+ */
+export type AnswerBudgetPort = {
+  reserve(r: {
+    build_id: string;
+    call_id: string;
+    attempt: number;
+    input_upper: number;
+    output_cap: number;
+  }): Promise<
+    | { kind: 'reserved'; voucher: DispatchVoucher; settle(outcome: SettleOutcome): Promise<void> }
+    | { kind: 'denied'; layer: DenyLayer }
+  >;
+};
+
 export type ModelPipelineDeps = {
   budget: Pick<BudgetGate, 'reserve' | 'settle'>;
+  /** 答题调用的预算端口(只有评测装配给;缺省 = 答题请求一律 `denied{ledger}`)。 */
+  answerBudget?: AnswerBudgetPort;
   /** check:reserve 之前的纯预检(拒则零落账);authorize:reserve 之后、实际发送前签出(KW1h Q7)。 */
   approvals: Pick<ApprovalGate, 'check' | 'authorize'>;
   adapter: ModelAdapter;
@@ -57,7 +80,7 @@ export type ModelPipelineDeps = {
    */
   provenance?: ProvenanceGate;
   /** 载荷快照里记录的协议 / 模型(装配处给;不给 = 空串)。只进 `FinalPayload`,不影响发送字节。 */
-  wireFacts?: (purpose: ModelPurpose) => { protocol: string; model: string };
+  wireFacts?: (purpose: PipelinePurpose) => { protocol: string; model: string };
 };
 
 const MAX_RETRY_AFTER_MS = 60_000;
@@ -77,7 +100,8 @@ function snapshotTagged(r: object): TaggedModelRequest | null {
       v[k] = d.value;
     }
     if (keys.some((k) => typeof k !== 'string' || !TAGGED_KEYS.includes(k))) return null;
-    if (v['purpose'] !== 'extract' && v['purpose'] !== 'verify') return null;
+    if (v['purpose'] !== 'extract' && v['purpose'] !== 'verify' && v['purpose'] !== 'answer')
+      return null;
     if (!Number.isSafeInteger(v['max_output_tokens']) || (v['max_output_tokens'] as number) <= 0)
       return null;
     if (typeof v['call_id'] !== 'string' || v['call_id'] === '') return null;
@@ -170,6 +194,30 @@ function outboundHit(
  * 调用方不自己处理重试 / 结算;适配器拿不到 BudgetGate 与审批的写端口。
  */
 export function createModelPipeline(d: ModelPipelineDeps): ModelPipeline {
+  type Held = {
+    kind: 'reserved';
+    voucher: DispatchVoucher;
+    settle(o: SettleOutcome): Promise<void>;
+  };
+  const reserveFor = async (
+    purpose: PipelinePurpose,
+    r: {
+      build_id: string;
+      call_id: string;
+      attempt: number;
+      input_upper: number;
+      output_cap: number;
+    },
+  ): Promise<Held | { kind: 'denied'; layer: DenyLayer }> => {
+    // MUTATION-ANCHOR: M-S53B3B-ANSWER-BUDGET-SEPARATE(答题用途改走主账本闸 -> 答题调用写进主账本 / 越过答题额度)
+    if (purpose === 'answer') {
+      if (d.answerBudget === undefined) return { kind: 'denied', layer: 'ledger' };
+      return d.answerBudget.reserve(r);
+    }
+    const res = await d.budget.reserve({ ...r, purpose });
+    if (res.kind === 'denied') return res;
+    return { kind: 'reserved', voucher: res.voucher, settle: (o) => d.budget.settle(res, o) };
+  };
   return {
     async call(reqIn, ctx): Promise<PipelineResult> {
       // 入口一次性捕获请求(全是原始值):来源校验、扫描、预算估算与发送用同一份快照,预留等待期间调用方改写原对象不影响待发正文
@@ -281,12 +329,13 @@ export function createModelPipeline(d: ModelPipelineDeps): ModelPipeline {
           d.clock.now(),
         );
         if (!pre.ok) return { kind: 'denied', layer: 'approval' };
-        const resv = await d.budget.reserve({
+        // 预留:答题用途只走答题预算端口(答题账本),其余用途走主账本闸;统一成「凭证 + 自带结算」的句柄
+        const cap = reservationOf(d.adapter, payload, payload.max_output_tokens);
+        const resv = await reserveFor(payload.purpose, {
           build_id: ctx.buildId,
           call_id: payload.call_id,
           attempt,
-          purpose: payload.purpose,
-          ...reservationOf(d.adapter, payload, payload.max_output_tokens),
+          ...cap,
         });
         if (resv.kind === 'denied') return { kind: 'denied', layer: resv.layer };
         // 授权在 reserve 之后、实际发送前签:reserve 可能排队很久,目的地 / 时钟都重新现取(KW1h Q7)
@@ -299,7 +348,7 @@ export function createModelPipeline(d: ModelPipelineDeps): ModelPipeline {
         );
         if ('kind' in auth) {
           // 晚拒:未发送;预留按全额保守结算,不进入重试
-          await d.budget.settle(resv, {
+          await resv.settle({
             kind: 'usage_unknown',
             cause: 'approval_denied_after_reserve',
           });
@@ -332,16 +381,16 @@ export function createModelPipeline(d: ModelPipelineDeps): ModelPipeline {
         } catch (e) {
           cancel();
           // 编程错误:调用可能已发生,保守按预留全额结算后再抛
-          await d.budget.settle(resv, { kind: 'aborted' });
+          await resv.settle({ kind: 'aborted' });
           throw e;
         }
         cancel();
         if (got === 'aborted' || ac.signal.aborted) {
           // 超时:不释放预留(charged = reserved);晚到的响应被丢弃
-          await d.budget.settle(resv, { kind: 'aborted' });
+          await resv.settle({ kind: 'aborted' });
           last = { kind: 'retryable', cause: 'timeout', usage: { kind: 'unknown' } };
         } else {
-          await d.budget.settle(resv, got);
+          await resv.settle(got);
           last = got;
         }
         if (last.kind !== 'retryable' || attempt >= d.maxAttempts)

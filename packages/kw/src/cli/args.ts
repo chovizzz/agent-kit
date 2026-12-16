@@ -5,7 +5,16 @@ export type Command =
   | { cmd: 'build'; rebuild: string | undefined; estimate: boolean }
   | { cmd: 'status' }
   | { cmd: 'mcp'; release: string | undefined }
-  | { cmd: 'eval' }
+  | {
+      cmd: 'eval';
+      /** 全部旗标由 `evalArgsOf` 校验(缺 -> `E_REFUSED{eval_args_missing}`,在读配置 / 任何 env 之前)。 */
+      questions: string | undefined;
+      evalLock: string | undefined;
+      evalLockSha256: string | undefined;
+      controlScript: string | undefined;
+      out: string | undefined;
+      evalMaxTokens: string | undefined;
+    }
   | { cmd: 'eval-judge' }
   | { cmd: 'export' }
   | {
@@ -118,8 +127,31 @@ export function parseArgs(argv: readonly string[]): Parsed {
         scope: v('--scope'),
       });
     }
+    case 'eval': {
+      const names = [
+        '--questions',
+        '--eval-lock',
+        '--eval-lock-sha256',
+        '--control-script',
+        '--out',
+        '--eval-max-tokens',
+      ] as const;
+      for (const n of names) take(n, true);
+      const v = (n: (typeof names)[number]): string | undefined => {
+        const x = flags.get(n);
+        return typeof x === 'string' ? x : undefined;
+      };
+      return done({
+        cmd: 'eval',
+        questions: v('--questions'),
+        evalLock: v('--eval-lock'),
+        evalLockSha256: v('--eval-lock-sha256'),
+        controlScript: v('--control-script'),
+        out: v('--out'),
+        evalMaxTokens: v('--eval-max-tokens'),
+      });
+    }
     case 'status':
-    case 'eval':
     case 'eval-judge':
     case 'export':
       return done({ cmd });
