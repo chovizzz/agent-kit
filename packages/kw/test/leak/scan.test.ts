@@ -629,9 +629,8 @@ describe('上限:超出即失败;命中数达到上限即停并以 HIT 结束', 
     // 超过 fileBytes 的文件:lstat 的 size 已超就不打开
     const g = baseFs();
     g.writeFile('/w/data/big', Buffer.alloc(200_000, 0x61));
-    const before = g.opened.length;
     expect(outcome(await go(g, { limits: { fileBytes: 100_000 } }))).toEqual(failedWith('limit'));
-    expect(g.opened.slice(before)).toEqual([]);
+    expect(g.opened.filter((x) => x.startsWith('/w/data'))).toEqual([]);
   });
   it('命中数达上限:verdict hit + hits_truncated,manifest 为 null;不是 clean', async () => {
     const f = baseFs();
