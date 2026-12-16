@@ -25,3 +25,11 @@ export function parseCanonicalPhase(raw: unknown): number | undefined;
 export function extractPhaseSentinels(files: readonly PackFile[] | undefined): string[];
 /** 返回违规行(每行以 `REL_PHASE_*:` 开头);空数组 = 通过。永不抛异常,任何缺参 / 非法输入 = 拒 */
 export function phaseGateViolations(input: PhaseGateInput | undefined): string[];
+/**
+ * 静态判定(不执行包内代码):`violations` 非空 = 已足以拒绝,调用方不得启动任何包内探针;
+ * 为空且 `needsRuntime` = 哨兵 ≥ 2,还须带 `runtime` 调 {@link phaseGateViolations} 复判。永不抛异常。
+ */
+export function phaseStaticAssess(input: PhaseGateInput | undefined): {
+  violations: string[];
+  needsRuntime: boolean;
+};

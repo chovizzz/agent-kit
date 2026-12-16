@@ -26,6 +26,7 @@ function bindsName(node) {
 
 /**
  * 在 TS 语法树里定位 `export const RSI_AUTO_PHASE = <规范整数字面量>;`(只看顶层语句,注释 / 字符串 / 模板里的同形文本不算)。
+ * 文本有任何语法诊断(`parseDiagnostics` 非空,或取不到该数组)一律 undefined;
  * 顶层里与该名字相关的声明(含非导出、`export { x as NAME }`、import、解构、函数 / 类 / 枚举)总数必须恰为 1,且就是上述形状
  * (`const`、已导出、单个声明、无类型标注、无 `declare`、初始化器是写法规范的十进制整数字面量);否则 undefined。
  */
@@ -37,6 +38,10 @@ function locate(text) {
   } catch {
     return undefined;
   }
+  // 语法诊断:TS 解析器对有语法错的文本仍会「恢复」出语句,恢复结果不是参与构建的源码——有任何诊断 = 不可解析;
+  // 取不到诊断数组(内部字段形态变了)同样拒(fail-closed),由「真实 rsi.ts 零诊断」用例钉住该字段仍可用
+  const diags = sf.parseDiagnostics;
+  if (!Array.isArray(diags) || diags.length > 0) return undefined;
   let count = 0;
   let found;
   for (const st of sf.statements) {
@@ -125,8 +130,10 @@ export function phaseStepViolations(input) {
   }
   const base = parsePhaseConstant(baseText);
   const head = parsePhaseConstant(headText);
-  if (base === undefined) return unparseable('基线的 RSI_AUTO_PHASE 常量行读不到或不唯一');
-  if (head === undefined) return unparseable('待检提交的 RSI_AUTO_PHASE 常量行读不到或不唯一');
+  if (base === undefined)
+    return unparseable('基线的 RSI_AUTO_PHASE 常量行读不到、不唯一或文本有语法错误');
+  if (head === undefined)
+    return unparseable('待检提交的 RSI_AUTO_PHASE 常量行读不到、不唯一或文本有语法错误');
   const diff = head - base;
   if (diff !== 0 && diff !== 1) {
     return [`PHASE_STEP_LEVEL: 相位 ${base} → ${head},一个 PR 只许提升一级(0 或 +1)`];

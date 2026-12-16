@@ -6,9 +6,11 @@
  *   1. tar header 里 `package/dist/cli.js` 的**原始 mode**恰为 0755(直接读 header,不经 readTgz 的归一化;`& 0o7777`,特殊位也不合格)。
  *      目的:≤ 0.3.3 的旧引导版本的安装器要求 bin 为 0755,新版 tarball 里是 0644 就会被旧版误拉黑该版本号。
  *   2. 用安装器自己的 `checkPackage` 与 `staticSmoke`(tsc 构建期产物,来源同 build-payload.mjs)跑一遍,版本取 tag。
- *   3. 解包到临时目录,`node dist/cli.js --version`,stdout 去空白后等于 tag 版本。
- *   4. 相位闸(W0-44 G5):tarball 的 `dist/` 里恰好一个相位哨兵,值是 RSI_AUTO_PHASE_ORDER 内的规范整数且不为 1;
- *      哨兵必须等于同一检出的 tsc 构建产物里的 RSI_AUTO_PHASE;哨兵 ≥ 2 时再在解包产物里跑 `rsi auto status --json`,其 JSON 的 `auto.phase` 必须与哨兵相等(相位 0 下命令是桩,不读)。读不到 / 多个 / 非法 / 不一致 = 拒。
+ *   3. 解包到临时目录,`node <入口> --version`,stdout 去空白后等于 tag 版本;入口 = 声明入口(包内 package.json 的 `bin['agent-kit']` 或字符串形态的 `bin`,安装器同一份 binEntryOf)与 `dist/cli.js`
+ *      (启动器与旧引导版本仍按该固定路径运行;两者不同时各跑一次,任一不符即拒)。
+ *   4. 相位闸(W0-44 G5;status 探针入口沿用第 3 项的入口集合(声明入口与 dist/cli.js);第 1 项的 0755 检查仍只看 dist/cli.js,不放宽):tarball 的 `dist/` 里恰好一个相位哨兵,值是 RSI_AUTO_PHASE_ORDER 内的规范整数且不为 1;
+ *      哨兵必须等于同一检出的 tsc 构建产物里的 RSI_AUTO_PHASE;哨兵 ≥ 2 时再在解包产物里对声明入口与 `dist/cli.js`(两者不同时各一次)跑 `rsi auto status --json`,其 JSON 的 `auto.phase` 必须与哨兵相等(相位 0 下命令是桩,不读)。读不到 / 多个 / 非法 / 不一致 = 拒。
+ *      静态违规(第 1–4 项里不执行包内代码就能定的)已足以拒绝时,**不启动任何包内探针**(`--version` 与 status 都不跑),直接退 1。
  *   5. 摘要绑定(W0-44 G6):给了 `--sha256` 就核对读入的字节,不符立即退出(不解压、不执行包内代码);release.yml 在 `npm pack` 后先算摘要再调本脚本,发布前由 scripts/tgz-digest.mjs 复核。
  *
  * 用法:node scripts/check-release-tgz.mjs <file.tgz> --tag vX.Y.Z [--sha256 <64 位小写十六进制>]
@@ -24,12 +26,14 @@ import { gunzipSync } from 'node:zlib';
 import { TSC_OUT } from './lib/paths.mjs';
 import {
   extractPhaseSentinels,
-  parseCanonicalPhase,
   phaseGateViolations,
+  phaseStaticAssess,
 } from './lib/phase-gate.mjs';
 import { digestViolations, isSha256Hex, sha256Hex } from './lib/tgz-digest.mjs';
 
 const BIN_PATH = 'package/dist/cli.js';
+/** 启动器与旧引导版本固定使用的入口(包内相对路径) */
+const FIXED_ENTRY = 'dist/cli.js';
 
 function usage(msg) {
   if (msg) console.error(`check-release-tgz: ${msg}`);
@@ -120,7 +124,7 @@ if (!existsSync(path.join(outDir, 'install.js'))) {
   console.error('check-release-tgz: 缺 tsc 构建产物(先 pnpm run build)');
   process.exit(4);
 }
-const { checkPackage, staticSmoke } = await import(
+const { binEntryOf, checkPackage, staticSmoke } = await import(
   pathToFileURL(path.join(outDir, 'install.js')).href
 );
 const { readTgz } = await import(pathToFileURL(path.join(outDir, 'tar.js')).href);
@@ -151,10 +155,22 @@ if (listing !== undefined) {
   //    (子进程与本脚本同一用户,不是文件系统隔离;所以可信输入在执行前读完,探针各用独立的新解包目录。)
   const sentinels = extractPhaseSentinels(listing.files);
   const phaseFacts = await readBuildPhaseFacts();
-  const sv = sentinels.length === 1 ? parseCanonicalPhase(sentinels[0]) : undefined;
+  const phaseStatic = phaseStaticAssess({ sentinels, ...phaseFacts });
+  violations.push(...phaseStatic.violations);
+  // 静态违规已足以拒绝:不解包、不启动任何包内探针(包内代码一行都不执行)
+  if (violations.length > 0) {
+    for (const v of violations) console.error(v);
+    process.exit(1);
+  }
+  // 声明入口(安装器同一份 binEntryOf):取不到 = 拒(staticSmoke 已先拒过,此处只是不依赖它的 fail-closed)
+  const binEntry = binEntryOf(listing);
+  if (binEntry === undefined) {
+    console.error('REL_SMOKE: 取不到包内 package.json 声明的 bin.agent-kit 入口');
+    process.exit(1);
+  }
 
-  /** 把待发布内容解到一个新临时目录并跑 `args`;每次探针独立目录,互不共享可写状态 */
-  const probe = (args) => {
+  /** 把待发布内容解到一个新临时目录并以 `entry` 跑 `args`;每次探针独立目录,互不共享可写状态 */
+  const probe = (entry, args) => {
     const dir = mkdtempSync(path.join(tmpdir(), 'kit-rel-'));
     try {
       for (const f of listing.files) {
@@ -163,7 +179,7 @@ if (listing !== undefined) {
         writeFileSync(abs, f.bytes, { mode: f.mode });
       }
       mkdirSync(path.join(dir, 'home'));
-      return spawnSync(process.execPath, [path.join(dir, 'pkg', 'dist', 'cli.js'), ...args], {
+      return spawnSync(process.execPath, [path.join(dir, 'pkg', ...entry.split('/')), ...args], {
         encoding: 'utf8',
         timeout: 30_000,
         cwd: dir,
@@ -180,34 +196,43 @@ if (listing !== undefined) {
     }
   };
 
-  // 3. 解包后真执行 `--version`
-  const r = probe(['--version']);
-  if (r.status !== 0 || (r.stdout ?? '').trim() !== version) {
-    violations.push(
-      `REL_VERSION_RUN: node dist/cli.js --version 退出 ${r.status},输出 ${JSON.stringify((r.stdout ?? '').trim())},期望 ${version}`,
-    );
-  }
-
-  // 哨兵 ≥ 2 才读运行期(新目录里的同一份待发布内容)
-  let runtime;
-  if (sv !== undefined && sv >= 2) {
-    const rs = probe(['rsi', 'auto', 'status', '--json']);
-    runtime = { ok: false };
-    if (rs.status === 0) {
-      try {
-        const j = JSON.parse((rs.stdout ?? '').trim());
-        // 真 CLI 的 status 文档形状是 `{ auto: { phase, … }, … }`(src/rsi/auto/read/status.ts),只认 auto.phase
-        const auto = j !== null && typeof j === 'object' ? j.auto : undefined;
-        runtime = {
-          ok: true,
-          phase: auto !== null && typeof auto === 'object' ? auto.phase : undefined,
-        };
-      } catch {
-        // 读不到(坏 JSON):保持 ok=false
-      }
+  // 3. 解包后真执行 `--version`:声明入口,以及(两者不同时)启动器仍在用的固定路径 dist/cli.js
+  for (const entry of new Set([binEntry, FIXED_ENTRY])) {
+    const r = probe(entry, ['--version']);
+    if (r.status !== 0 || (r.stdout ?? '').trim() !== version) {
+      violations.push(
+        `REL_VERSION_RUN: node ${entry} --version 退出 ${r.status},输出 ${JSON.stringify((r.stdout ?? '').trim())},期望 ${version}`,
+      );
     }
   }
-  violations.push(...phaseGateViolations({ sentinels, ...phaseFacts, runtime }));
+
+  // 哨兵 ≥ 2 才读运行期(新目录里的同一份待发布内容)。声明入口与固定入口不同时两者都读、都要与哨兵一致
+  // (启动器把用户命令交给固定入口,只核声明入口会让固定入口的相位分歧溜过)
+  const readRuntime = (entry) => {
+    const rs = probe(entry, ['rsi', 'auto', 'status', '--json']);
+    if (rs.status !== 0) return { ok: false };
+    try {
+      const j = JSON.parse((rs.stdout ?? '').trim());
+      // 真 CLI 的 status 文档形状是 `{ auto: { phase, … }, … }`(src/rsi/auto/read/status.ts),只认 auto.phase
+      const auto = j !== null && typeof j === 'object' ? j.auto : undefined;
+      return {
+        ok: true,
+        phase: auto !== null && typeof auto === 'object' ? auto.phase : undefined,
+      };
+    } catch {
+      return { ok: false }; // 读不到(坏 JSON)
+    }
+  };
+  if (phaseStatic.needsRuntime) {
+    for (const entry of new Set([binEntry, FIXED_ENTRY])) {
+      // 诊断带上入口路径:两个入口分歧(或只有一个出错)时能定位是哪一个
+      violations.push(
+        ...phaseGateViolations({ sentinels, ...phaseFacts, runtime: readRuntime(entry) }).map(
+          (v) => `${v} [入口 ${entry}]`,
+        ),
+      );
+    }
+  }
 }
 
 if (violations.length > 0) {

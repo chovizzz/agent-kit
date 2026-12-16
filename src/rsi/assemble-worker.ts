@@ -5,7 +5,7 @@
  * 惰性保证:
  *  - **工厂求值零 IO**(`assembleWorkerStage` 只闭包捕获参数,不读盘、不建目录、不取锁);
  *  - **相位 0 一律不进**:`eligible()` = 相位 ≥ V1a ∧ `RSI_PHASE_REQUIRES` 在**契约导出的** `RSI_PRODUCTION_WIRED_CAPS` 下无缺项(能力缺 = 不进,fail-closed)。
- *    生产调用不传 `phase` / `wired`(缺省取 `RSI_AUTO_PHASE` 与契约集合,**没有环境变量旁路**);两个参数只是测试缝,不得被当作生产能力的交付证据;
+ *    生产调用不传 `phase` / `wired`(缺省取 `BUILT_PHASE` 与契约集合,**没有环境变量旁路**);两个参数只是测试缝,不得被当作生产能力的交付证据;
  *  - 闭包全静态 import,**无动态 `import()` / `require`**;不 import 任何增影响模块(`grantCanary` 所在的 `canary-writer.ts`、`runPersonalStep`、`openPersonalRepo` / `bootstrapRepo`、`stage/growth.ts`、判决槽)。
  * C1b 不装配 `GrowthStage`(缺省 `growth_unwired`);S1 / S2 / 压缩 / 污染扫描(C2)与 D 的端口不存在,故不可能被误调。
  *
@@ -13,7 +13,7 @@
  * 走与 worker 自己相同的 `readStateForWrite` + `writeStateFile` + `commitUnderLockWith`(整份合法才写,其它键保留,提交快照清单)。
  */
 import * as path from 'node:path';
-import { RSI_AUTO_PHASE, RsiStateSchema, phaseAtLeast, type RsiState } from '../contracts/rsi.js';
+import { BUILT_PHASE, RsiStateSchema, phaseAtLeast, type RsiState } from '../contracts/rsi.js';
 import {
   RSI_ASSEMBLY_CAPS,
   RSI_PRODUCTION_WIRED_CAPS,
@@ -136,7 +136,7 @@ export function wiredFromTable(
 
 // ---------- 适配器 ----------
 export interface AssembleWorkerDeps {
-  /** **测试缝**:相位(缺省 `RSI_AUTO_PHASE`;生产不传) */
+  /** **测试缝**:相位(缺省 `BUILT_PHASE`;生产不传) */
   readonly phase?: number;
   /** **测试缝**:已注入的能力集合(缺省契约导出的 `RSI_PRODUCTION_WIRED_CAPS`;生产不传) */
   readonly wired?: ReadonlySet<string>;
@@ -329,7 +329,7 @@ async function readFlags(
 }
 
 export function assembleWorkerStage(d: AssembleWorkerDeps = {}): PersonalStage {
-  const phase = d.phase ?? RSI_AUTO_PHASE;
+  const phase = d.phase ?? BUILT_PHASE;
   const wired = d.wired ?? RSI_PRODUCTION_WIRED_CAPS;
   /** 本轮取到的原始个人锁句柄(个人步端口要真实 `LockCap`;`HeldPersonal` 包装不外泄) */
   const rawPersonal: { current: PersonalLockHandle | null } = { current: null };
