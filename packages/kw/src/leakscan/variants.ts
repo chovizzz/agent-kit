@@ -60,6 +60,8 @@ function uEsc(v: number, both: boolean): Expr {
   ]);
 }
 
+const isAsciiLetter = (c: number): boolean => (c >= 0x41 && c <= 0x5a) || (c >= 0x61 && c <= 0x7a);
+
 const SHORT_ESC: Readonly<Record<number, number>> = {
   0x22: 0x22,
   0x5c: 0x5c,
@@ -71,29 +73,33 @@ const SHORT_ESC: Readonly<Record<number, number>> = {
 };
 
 /** JSON 字符串内的写法:原样 UTF-8(`"` `\` 与控制符除外)、短转义、`\/`、`\uXXXX`(任意字符,大小写均认;非 BMP 为代理对)。 */
-function jsonCp(cp: number, both: boolean): Expr {
+function jsonCp(cp: number, both: boolean, foldAscii: boolean): Expr {
   const opts: Expr[] = [];
   const ch = String.fromCodePoint(cp);
   if (!(cp === 0x22 || cp === 0x5c || cp < 0x20)) opts.push(lit([...utf8(ch)]));
   if (cp === 0x2f) opts.push(lit([0x5c, 0x2f]));
   const sh = SHORT_ESC[cp];
   if (sh !== undefined) opts.push(lit([0x5c, sh]));
-  if (cp < 0x10000) opts.push(uEsc(cp, both));
-  else {
+  if (cp < 0x10000) {
+    opts.push(uEsc(cp, both));
+    // 折叠类:ASCII 字母的转义写法对另一种大小写同样认(`\u0041` 与 `\u0061` 都是同一个词的写法)
+    if (foldAscii && isAsciiLetter(cp)) opts.push(uEsc(cp ^ 0x20, both));
+  } else {
     const v = cp - 0x10000;
     opts.push(seq([uEsc(0xd800 + (v >> 10), both), uEsc(0xdc00 + (v & 0x3ff), both)]));
   }
   return alt(opts);
 }
-export function jsonExpr(text: string, both: boolean): Expr {
-  return seq(Array.from(text, (c) => jsonCp(c.codePointAt(0) as number, both)));
+export function jsonExpr(text: string, both: boolean, foldAscii = false): Expr {
+  return seq(Array.from(text, (c) => jsonCp(c.codePointAt(0) as number, both, foldAscii)));
 }
 
 /** 百分号编码:逐字节「原样」或「%XX(十六进制大小写均认)」二选一;空格另认 `+`。 */
-export function pctExpr(text: string, both: boolean): Expr {
+export function pctExpr(text: string, both: boolean, foldAscii = false): Expr {
   return seq(
     [...utf8(text)].map((b) => {
       const opts: Expr[] = [lit([b]), seq([lit([0x25]), hexByte(b, both)])];
+      if (foldAscii && isAsciiLetter(b)) opts.push(seq([lit([0x25]), hexByte(b ^ 0x20, both)]));
       if (b === 0x20) opts.push(lit([0x2b]));
       return alt(opts);
     }),
@@ -177,8 +183,8 @@ export function variantsFor(
   const lower = asciiLower(text);
   const specs: PatternSpec[] = [
     { rule_id: rid('raw'), fold: true, expr: lit([...utf8(lower)]) },
-    { rule_id: rid('json'), fold: true, expr: jsonExpr(lower, false) },
-    { rule_id: rid('pct'), fold: true, expr: pctExpr(lower, false) },
+    { rule_id: rid('json'), fold: true, expr: jsonExpr(lower, false, true) },
+    { rule_id: rid('pct'), fold: true, expr: pctExpr(lower, false, true) },
   ];
   let skipped = 0;
   const forms = cls === 'endpoint_host' || lower === text ? [lower] : [text, lower];

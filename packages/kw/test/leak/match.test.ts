@@ -104,6 +104,20 @@ describe('词匹配:语义表(CONTRACT §19.17)', () => {
     expect(runWhole(v, buf('a%2Fb%3Ac%20d%3Fe%3Df'.replace('%2F', '%2E')))).toEqual([]);
   });
 
+  it('折叠类:转义写法也认另一种大小写(%48 与 %68、\\u0048 与 \\u0068 是同一个字母);区分大小写的类不认', () => {
+    const word = 'hello-world9';
+    const fold = one('endpoint_origin', word);
+    expect(hasRule(runWhole(fold, buf('%48ello-%57orld9')), 'word:endpoint_origin:pct')).toBe(true);
+    expect(
+      hasRule(runWhole(fold, buf('\\u0048ello-\\u0057orld9')), 'word:endpoint_origin:json'),
+    ).toBe(true);
+    expect(hasRule(runWhole(fold, buf('%68ello-%77orld9')), 'word:endpoint_origin:pct')).toBe(true);
+    // 对照:区分大小写的类里,大写字母的转义是另一个字符
+    const exact = one('secret', word);
+    expect(runWhole(exact, buf('%48ello-%57orld9'))).toEqual([]);
+    expect(hasRule(runWhole(exact, buf('%68ello-%77orld9')), 'word:secret:pct')).toBe(true);
+  });
+
   it('pct 没有组合爆炸:20 个保留字符的词编译状态保持线性', () => {
     const word = '/:?#[]@!$&()*+,;='.repeat(2);
     const v = one('secret', word);
