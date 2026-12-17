@@ -75,6 +75,12 @@ const dropDotSegments = (p: string): string => {
 };
 
 /**
+ * 路径相同:字面相等,或仅大小写不同。大小写不敏感的文件系统(macOS / Windows 缺省)上 `Usage.jsonl` 与 `usage.jsonl` 是同一个文件,
+ * 不能让受控记录靠换大小写躲过角色碰撞检查;大小写敏感的系统上这会多拒一条只差大小写的合法路径,属 fail-closed 方向。
+ */
+const sameName = (a: string, b: string): boolean => a === b || a.toLowerCase() === b.toLowerCase();
+
+/**
  * 受控记录(授权 / 验收 / 预算 / 质量报告)的路径不得与账本叶子相同(字面或经父目录别名解析后相同):
  * 配置校验不禁止角色碰撞,否则这些「估算永不读取」的文件会被当账本打开。只对其父目录做解析,不触碰这些文件本身。
  */
@@ -112,8 +118,26 @@ async function assertNotControlRecord(
       throw corrupt('ledger_path');
     }
     const cand = `${dir === '/' ? '' : dir}/${p.slice(cut + 1)}`;
-    if (p === ledgerFile || p === ledgerReal || cand === ledgerReal || cand === ledgerFile)
+    if (
+      sameName(p, ledgerFile) ||
+      sameName(p, ledgerReal) ||
+      sameName(cand, ledgerReal) ||
+      sameName(cand, ledgerFile)
+    )
       throw corrupt('ledger_path');
+  }
+}
+
+async function leafIsNonRegularUnderTrustedParent(
+  fs: FsPort,
+  guard: PathGuard,
+  file: string,
+): Promise<boolean> {
+  try {
+    await guard.resolveTarget(file.slice(0, file.lastIndexOf('/')));
+    return (await fs.lstat(file)).kind !== 'file';
+  } catch {
+    return false;
   }
 }
 
@@ -157,7 +181,16 @@ async function strictTodayCharged(
       throw corrupt('ledger_path');
     }
   };
-  const before = await resolve();
+  let before: string;
+  try {
+    before = await guard.resolveTarget(file);
+  } catch {
+    // 父目录链可信、只是叶子本身是链接(悬空 / 指向父目录之外)时,与「叶子是符号链接」同一类(CONTRACT §19.16 第 8 条:链接 -> ledger_unreadable);
+    // 父链本身不可信仍报 ledger_path。只对叶子做一次 lstat(不跟随),不打开
+    if (await leafIsNonRegularUnderTrustedParent(fs, guard, file))
+      throw corrupt('ledger_unreadable');
+    throw corrupt('ledger_path');
+  }
   await assertNotControlRecord(guard, cfg, configPath, file, before);
   let st;
   try {

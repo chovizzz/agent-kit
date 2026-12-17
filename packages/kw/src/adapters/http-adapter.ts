@@ -18,7 +18,7 @@ import type {
 import type { SecretSource as SecFn, WireCodec } from '../ports/wire.js';
 import { checkDispatch } from './dispatch.js';
 import type { BypassReport } from './dispatch.js';
-import { WIRE_OVERHEAD_BYTES } from './wire-bound.js';
+import { WIRE_OVERHEAD_BYTES, envelopeBound, maxModelBytes } from './wire-bound.js';
 import { UNKNOWN, protocolError } from './wire-common.js';
 
 /**
@@ -41,15 +41,11 @@ export type HttpModelAdapterDeps = {
   onBypass?: BypassReport | undefined;
 };
 
-const utf8 = new TextEncoder();
-/** JSON 字符串形态的字节数(含引号与转义膨胀):线上体里文本最坏的占用。 */
-const jsonBytes = (s: string): number => utf8.encode(JSON.stringify(s)).length;
-
 export function createHttpModelAdapter(d: HttpModelAdapterDeps): ModelAdapter {
-  const maxModel = Math.max(...Object.values(d.models).map((m) => jsonBytes(m)));
-  // MUTATION-ANCHOR: M-ADAPTER-OVERHEAD
+  const maxModel = maxModelBytes(Object.values(d.models));
+  // 公式本体在 wire-bound.ts(`envelopeBound`;变异锚点 M-ADAPTER-OVERHEAD 在那一行)
   const inputUpperBound = (r: Pick<ModelRequest, 'system' | 'user'>): number =>
-    jsonBytes(r.system) + jsonBytes(r.user) + maxModel + WIRE_OVERHEAD_BYTES;
+    envelopeBound(maxModel, r);
   const timeout: ModelResult = { kind: 'retryable', cause: 'timeout', usage: UNKNOWN };
 
   const send = async (req: ModelRequest, signal: AbortSignal): Promise<ModelResult> => {

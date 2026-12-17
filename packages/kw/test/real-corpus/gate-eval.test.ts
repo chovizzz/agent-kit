@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { canonicalJson, sha256Hex, utf8 } from '../../src/util/hash.js';
 import { OUT } from '../corpus/env.js';
-import { assembleAfterGate, isRealCorpusPass } from '../../src/realcorpus/gate.js';
+import { settled } from '../helpers/settled.js';
+import {
+  assembleAfterGate,
+  assertRealCorpusGate,
+  isRealCorpusPass,
+} from '../../src/realcorpus/gate.js';
+import type { FsPort } from '../../src/ports/fs.js';
 import { CTL, EVAL_MAX, GOOD_THRESHOLDS, outcome, scenario, sha } from './env.js';
 import type { Scenario } from './env.js';
 
@@ -42,6 +48,37 @@ const expectCode = async (
   expect(s.calls.credential).toBe(0);
   expect(s.calls.budget).toHaveLength(0);
 };
+
+describe('G8 输入:入口一次性捕获 eval 四路径(M-RC-ENTRY-SNAPSHOT)', () => {
+  it('第一次读文件之后把入参里的四条 eval 路径改成别处:仍只读入口值,新路径从未被打开,通过物成立', async () => {
+    const s = await evalScenario();
+    const live = s.evalPaths as unknown as Record<string, string>;
+    const entry = { ...live };
+    expect(Object.keys(entry).sort()).toEqual(['controlScript', 'lock', 'lockDigest', 'questions']);
+    const opened: string[] = [];
+    let first = true;
+    const fs = new Proxy(s.mem as FsPort, {
+      get(t, k) {
+        const v = (t as unknown as Record<string | symbol, unknown>)[k];
+        if (k !== 'open' || typeof v !== 'function') return v;
+        return (p: string, ...rest: unknown[]): Promise<number> => {
+          opened.push(p);
+          const r = (v as (...a: unknown[]) => Promise<number>).call(t, p, ...rest);
+          if (first) {
+            first = false;
+            for (const key of Object.keys(entry)) live[key] = `${CTL}/never/${key}.json`;
+          }
+          return r;
+        };
+      },
+    });
+    const got = await settled(assertRealCorpusGate(s.input('eval', { fs })));
+    expect(got).toMatchObject({ ok: true });
+    expect(got.ok && isRealCorpusPass(got.value)).toBe(true);
+    expect(opened.filter((p) => p.includes('/never/'))).toEqual([]);
+    for (const path of Object.values(entry)) expect(opened).toContain(path);
+  });
+});
 
 describe('G8 输入', () => {
   it('缺 eval 路径 / 缺文件 -> eval_input', async () => {
