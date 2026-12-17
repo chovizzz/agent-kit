@@ -7,7 +7,7 @@
       "confidence": "documented",
       "mode": "owned",
       "path": "claude/home/.claude/skills/agent-kit-rsi/SKILL.md",
-      "sha256": "f2db1cf3fcb335b0836766e639bef39025f3b6348627ac11ad96440ff29c13b5",
+      "sha256": "5a35205a210fb515ac438e212cfdf131f5d0785f243830aadfcdfc61056a2d20",
       "sourceRefs": [
         "skill:agent-kit-rsi"
       ],
@@ -19,7 +19,7 @@
       "confidence": "documented",
       "mode": "owned",
       "path": "claude/home/.claude/skills/commit-checklist/SKILL.md",
-      "sha256": "45d3ad39d6b9b05a6d831f17128efe7383b7635a0b2a4c52657d26d646be39cb",
+      "sha256": "225797a7bd3f8bde79901b95c063fbcdeea4d4770decfbae86fba352e64aec4e",
       "sourceRefs": [
         "skill:commit-checklist"
       ],
@@ -31,7 +31,7 @@
       "confidence": "documented",
       "mode": "owned",
       "path": "codex/home/.agents/skills/agent-kit-rsi/SKILL.md",
-      "sha256": "f2db1cf3fcb335b0836766e639bef39025f3b6348627ac11ad96440ff29c13b5",
+      "sha256": "5a35205a210fb515ac438e212cfdf131f5d0785f243830aadfcdfc61056a2d20",
       "sourceRefs": [
         "skill:agent-kit-rsi"
       ],
@@ -43,7 +43,7 @@
       "confidence": "documented",
       "mode": "owned",
       "path": "codex/home/.agents/skills/commit-checklist/SKILL.md",
-      "sha256": "45d3ad39d6b9b05a6d831f17128efe7383b7635a0b2a4c52657d26d646be39cb",
+      "sha256": "225797a7bd3f8bde79901b95c063fbcdeea4d4770decfbae86fba352e64aec4e",
       "sourceRefs": [
         "skill:commit-checklist"
       ],
@@ -55,7 +55,7 @@
       "confidence": "documented",
       "mode": "owned",
       "path": "kimi/home/.agents/skills/agent-kit-rsi/SKILL.md",
-      "sha256": "f2db1cf3fcb335b0836766e639bef39025f3b6348627ac11ad96440ff29c13b5",
+      "sha256": "5a35205a210fb515ac438e212cfdf131f5d0785f243830aadfcdfc61056a2d20",
       "sourceRefs": [
         "skill:agent-kit-rsi"
       ],
@@ -67,7 +67,7 @@
       "confidence": "documented",
       "mode": "owned",
       "path": "kimi/home/.agents/skills/commit-checklist/SKILL.md",
-      "sha256": "45d3ad39d6b9b05a6d831f17128efe7383b7635a0b2a4c52657d26d646be39cb",
+      "sha256": "225797a7bd3f8bde79901b95c063fbcdeea4d4770decfbae86fba352e64aec4e",
       "sourceRefs": [
         "skill:commit-checklist"
       ],
@@ -79,7 +79,7 @@
       "confidence": "documented",
       "mode": "owned",
       "path": "pi/home/.agents/skills/agent-kit-rsi/SKILL.md",
-      "sha256": "f2db1cf3fcb335b0836766e639bef39025f3b6348627ac11ad96440ff29c13b5",
+      "sha256": "5a35205a210fb515ac438e212cfdf131f5d0785f243830aadfcdfc61056a2d20",
       "sourceRefs": [
         "skill:agent-kit-rsi"
       ],
@@ -91,14 +91,14 @@
       "confidence": "documented",
       "mode": "owned",
       "path": "pi/home/.agents/skills/commit-checklist/SKILL.md",
-      "sha256": "45d3ad39d6b9b05a6d831f17128efe7383b7635a0b2a4c52657d26d646be39cb",
+      "sha256": "225797a7bd3f8bde79901b95c063fbcdeea4d4770decfbae86fba352e64aec4e",
       "sourceRefs": [
         "skill:commit-checklist"
       ],
       "target": "home"
     }
   ],
-  "kit_version": "0.4.0",
+  "kit_version": "0.4.1",
   "schema_version": 1,
   "skippedLayers": [
     {

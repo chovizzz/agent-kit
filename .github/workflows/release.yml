@@ -73,6 +73,11 @@ jobs:
       - name: Build (tsc typecheck/emit + vite bundle into dist + THIRD_PARTY_LICENSES)
         run: pnpm run build
 
+      # 必须在 Test 之前(与 ci.yml 同序):端到端用例(ED1 等)经 PresetSource 读包根的 payload/ 与 integrity.json(构建产物,不进 git)。
+      # v0.4.0 就因为这一步排在 Test 之后而发布失败;顺序由 test/build/release-workflow-order.test.ts 钉住。
+      - name: Build payload (prerendered rules + integrity)
+        run: node scripts/build-payload.mjs
+
       - name: Test
         # 测试需要仓库外的 KIT_TMP(假二进制/临时仓库放这里);本机由人手设置,CI 在这里建
         run: |
@@ -95,9 +100,6 @@ jobs:
 
       - name: Acceptance scripts P1 (A18 A19 A23)
         run: ops/accept-p1.sh --only A18,A19,A23
-
-      - name: Build payload (prerendered rules + integrity)
-        run: node scripts/build-payload.mjs
 
       - name: Publish preflight (package surface + payload integrity + tag/version match)
         run: node scripts/check-publish.mjs --tag "${GITHUB_REF_NAME}"
