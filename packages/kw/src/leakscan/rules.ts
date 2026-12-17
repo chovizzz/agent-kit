@@ -309,3 +309,6 @@ export function createRuleSet(table: LeakRuleTable = LEAK_RULE_TABLE): RuleSet {
     throw leakFail('rules_not_loaded');
   return new RuleSet(table.rules.map((r) => r.make));
 }
+
+// 原型冻结:拿到 import 的调用方改不了规则机的行为(匹配器 / 规则集的实例同样冻结)
+for (const c of [FixedRule, PrefixRunRule, PemRule, AuthRule, RuleSet]) Object.freeze(c.prototype);

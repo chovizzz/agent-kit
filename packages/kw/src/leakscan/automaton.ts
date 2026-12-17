@@ -5,13 +5,26 @@ import { leakFail } from './types.js';
  * 多模式字节自动机(Aho–Corasick 的等价物,不拼正则):
  *  - NFA 由「字节 trie + 选择汇合(ε 边)」构成,公共前缀共享;选择点只增加常数个状态,不枚举组合;
  *  - 匹配用惰性 DFA(状态 = NFA 状态集合,恒含根,即无锚搜索);转移按需计算并缓存;
- *  - 编译状态数(NFA 节点)与 DFA 状态数都受 `cap` 限制,超出 -> `limit`(失败,不截断)。
- * 状态跨块保留(调用方持有 state id),所以分块方式不影响结果。
+ *  - 编译状态数(NFA 节点)受总预算限制,超出 -> `limit`(失败,不截断);
+ *  - **DFA 缓存按内存估算计量**(成员数组 + 键 + 整行转移表 + 接受表,见 `stateCost`),超出固定预算就**整体清空缓存**后从当前成员集合继续
+ *    (RE2 的做法):清空不失败、不改变匹配结果。
+ * 流持有的状态是**状态对象**(自带成员集合与代次),不是缓存里的编号:清空后旧对象仍然有效,
+ * 下一步发现它的代次过期,就从它自己的成员集合重新算出目标并登记进新一代缓存。所以允许多个流并存,一个流触发的清空不影响其他流的结果。
+ * 清空时把缓存里每个状态的转移表置空(旧对象之间的引用链随之断开,否则流手里的一个旧状态会把整张旧图留在内存里)。
  */
 const ROOT = 0;
-const TRANS_CACHE_MAX = 4_000_000;
-/** 前这么多个 DFA 状态用整行(256 项)转移表,其余走 Map:热路径免哈希,内存有界(每个自动机至多 32 MiB)。 */
-const ROW_STATES_MAX = 32_768;
+
+/** 缓存默认预算(两台自动机各取一半,总量不超过它);可被调用方收紧,不能放宽。 */
+export const DEFAULT_DFA_CACHE_BYTES = 64 * 2 ** 20;
+
+/**
+ * 单个 DFA 状态的内存估算(字节;估算不是精确堆占用,但同一口径用于计量与测试):
+ * 对象 + 编号表项 + 键表项 + 整行转移表(256 × Int32 + 头)+ 成员数组头 + 键串头 + 接受表头 = 固定部分;
+ * 成员数组(4 字节 / 项)与键串(4 字节 / 项,latin1)各 4 × n,接受表 8 字节 / 项。
+ */
+const STATE_BASE_BYTES = 1416;
+export const stateCost = (members: number, accepts: number): number =>
+  STATE_BASE_BYTES + 8 * members + 8 * accepts;
 
 function grow<T extends Int32Array | Uint8Array>(a: T, need: number, mk: (n: number) => T): T {
   if (need <= a.length) return a;
@@ -20,12 +33,36 @@ function grow<T extends Int32Array | Uint8Array>(a: T, need: number, mk: (n: num
   return b;
 }
 
-/** 编译状态的总预算(NFA 节点与 DFA 状态各一个计数):由同一个匹配器的全部自动机共享,上限是总量不是每台。 */
+/** 编译状态的总预算(NFA 节点数):由同一个匹配器的全部自动机共享,上限是总量不是每台。 */
 export class Budget {
   nodes = 0;
-  states = 0;
   constructor(readonly cap: number) {}
 }
+
+/** DFA 状态(流持有它;自带成员与代次,缓存清空后仍然有效)。`acc` 是到达该状态时命中的规则。 */
+export class DfaState {
+  /** 转移表(编号);缓存清空时置空,只在 `gen` 等于当前代时有意义。 */
+  row: Int32Array | null;
+  constructor(
+    readonly members: Int32Array,
+    readonly acc: readonly string[],
+    readonly key: string,
+    readonly gen: number,
+    readonly id: number,
+  ) {
+    this.row = new Int32Array(256).fill(-1);
+  }
+}
+
+export type CacheStats = {
+  /** 当前计量值(估算字节)。 */
+  readonly bytes: number;
+  readonly cap: number;
+  /** 见过的最大单个状态的估算字节。恒有 `bytes <= max(cap, max_state_bytes)`。 */
+  readonly max_state_bytes: number;
+  readonly clears: number;
+  readonly states: number;
+};
 
 export class Automaton {
   #head = new Int32Array(64).fill(-1);
@@ -40,17 +77,21 @@ export class Automaton {
   readonly #budget: Budget;
   #sealed = false;
 
-  // DFA
-  #members: Int32Array[] = [];
-  #acc: string[][] = [];
-  #byKey = new Map<string, number>();
-  #trans = new Map<number, number>();
-  #rows: Array<Int32Array | undefined> = [];
-  #start = -1;
+  // DFA 缓存(一代):清空即换代
+  #gen = 0;
+  #byId: DfaState[] = [];
+  #byKey = new Map<string, DfaState>();
+  #bytes = 0;
+  #maxState = 0;
+  #clears = 0;
+  readonly #dfaCap: number;
+  #start: DfaState | null = null;
 
-  constructor(budget: Budget) {
+  constructor(budget: Budget, dfaCacheBytes: number) {
     this.#budget = budget;
     this.#budget.nodes++; // 根
+    this.#dfaCap = dfaCacheBytes;
+    Object.freeze(this);
   }
 
   get nodeCount(): number {
@@ -59,8 +100,23 @@ export class Automaton {
   get patternCount(): number {
     return this.#ruleOf.length;
   }
-  get start(): number {
-    return this.#start;
+  /** 起始状态(缓存清空后自动在新一代里重新登记)。 */
+  get start(): DfaState {
+    if (!this.#sealed) throw leakFail('internal');
+    const st = this.#start;
+    if (st !== null && st.gen === this.#gen) return st;
+    const fresh = this.#intern(this.#closure([ROOT]));
+    this.#start = fresh;
+    return fresh;
+  }
+  get cacheStats(): CacheStats {
+    return {
+      bytes: this.#bytes,
+      cap: this.#dfaCap,
+      max_state_bytes: this.#maxState,
+      clears: this.#clears,
+      states: this.#byId.length,
+    };
   }
 
   #newNode(): number {
@@ -150,50 +206,58 @@ export class Automaton {
     return [...seen].sort((a, b) => a - b);
   }
 
-  #intern(set: number[]): number {
-    const key = set.join(',');
+  /** 整体清空缓存(换代):旧状态对象仍可用(自带成员),但其转移表被断开。 */
+  #clear(): void {
+    for (const st of this.#byId) st.row = null;
+    this.#byId = [];
+    this.#byKey.clear();
+    this.#gen++;
+    this.#bytes = 0;
+    this.#clears++;
+  }
+
+  #intern(set: number[]): DfaState {
+    const raw = Int32Array.from(set);
+    const key = Buffer.from(raw.buffer, raw.byteOffset, raw.byteLength).toString('latin1');
     const have = this.#byKey.get(key);
     if (have !== undefined) return have;
-    if (this.#budget.states >= this.#budget.cap) throw leakFail('limit');
-    this.#budget.states++;
-    const id = this.#members.length;
     const acc = new Set<string>();
     for (const n of set) {
       const a = this.#accept.get(n);
       if (a !== undefined) for (const p of a) acc.add(this.#ruleOf[p] as string);
     }
-    this.#members.push(Int32Array.from(set));
-    this.#acc.push([...acc]);
-    this.#rows.push(id < ROW_STATES_MAX ? new Int32Array(256).fill(-1) : undefined);
-    this.#byKey.set(key, id);
-    return id;
+    const cost = stateCost(set.length, acc.size);
+    if (cost > this.#maxState) this.#maxState = cost;
+    // MUTATION-ANCHOR: M-LEAK-DFA-METERED(缓存按内存估算计量,超预算整体清空;去掉清空即内存无界)
+    if (this.#bytes + cost > this.#dfaCap && this.#byId.length > 0) this.#clear();
+    this.#bytes += cost;
+    const st = new DfaState(raw, [...acc], key, this.#gen, this.#byId.length);
+    this.#byId.push(st);
+    this.#byKey.set(key, st);
+    return st;
   }
 
-  step(sid: number, b: number): number {
-    const row = this.#rows[sid];
-    if (row !== undefined) {
-      const v = row[b] as number;
-      if (v >= 0) return v;
+  step(s: DfaState, b: number): DfaState {
+    if (s.gen === this.#gen) {
+      const v = (s.row as Int32Array)[b] as number;
+      if (v >= 0) return this.#byId[v] as DfaState;
     }
-    const k = sid * 256 + b;
-    const hit = row === undefined ? this.#trans.get(k) : undefined;
-    if (hit !== undefined) return hit;
+    return this.#advance(s, b);
+  }
+
+  #advance(s: DfaState, b: number): DfaState {
     const targets: number[] = [ROOT];
-    for (const m of this.#members[sid] as Int32Array) {
+    for (const m of s.members) {
       for (let e = this.#head[m] as number; e !== -1; e = this.#en[e] as number) {
         if (this.#eb[e] === b) targets.push(this.#et[e] as number);
       }
     }
     const next = this.#intern(this.#closure(targets));
-    if (row !== undefined) row[b] = next;
-    else {
-      if (this.#trans.size >= TRANS_CACHE_MAX) this.#trans.clear();
-      this.#trans.set(k, next);
-    }
+    // 源状态仍在当前代(登记目标时若发生了清空,它已过期)才记转移
+    if (s.gen === this.#gen && s.row !== null) s.row[b] = next.id;
     return next;
   }
-
-  acceptOf(sid: number): readonly string[] {
-    return this.#acc[sid] as string[];
-  }
 }
+
+Object.freeze(Automaton.prototype);
+Object.freeze(DfaState.prototype);

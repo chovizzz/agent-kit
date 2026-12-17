@@ -6,7 +6,7 @@ export const LEAK_RULES_VERSION = 1;
 export type RunLocation = 'local' | 'remote';
 
 /** 失败原因的封闭枚举(CONTRACT §19.17):错误与结果只由它、整数与摘要构造,不接收底层异常。 */
-export const LEAK_REASONS = [
+const REASONS = [
   'words_missing',
   'words_unsafe',
   'rules_not_loaded',
@@ -21,14 +21,20 @@ export const LEAK_REASONS = [
   'container',
   'internal',
 ] as const;
-export type LeakReason = (typeof LEAK_REASONS)[number];
+export const LEAK_REASONS: typeof REASONS = Object.freeze(REASONS);
+export type LeakReason = (typeof REASONS)[number];
+/** 运行时白名单:从常量复制一份私有集合(外部改导出数组也不影响它)。 */
+const REASON_SET: ReadonlySet<string> = new Set<string>(REASONS);
 
 /** 本模块签发的失败 -> reason(模块私有;按对象身份查,不读取被捕获值的任何属性:`WeakMap` 查找不触发 Proxy 陷阱)。 */
 const ISSUED = new WeakMap<object, LeakReason>();
 
 export function leakFail(reason: LeakReason): KwError {
-  const e = new KwError('E_LEAK_SCAN_FAILED', { reason });
-  ISSUED.set(e, reason);
+  // MUTATION-ANCHOR: M-LEAK-REASON-CLOSED(签发时按冻结白名单校验 reason;非法值只映射为 internal,不把输入原文带进输出)
+  const r: LeakReason =
+    typeof reason === 'string' && REASON_SET.has(reason) ? (reason as LeakReason) : 'internal';
+  const e = new KwError('E_LEAK_SCAN_FAILED', { reason: r });
+  ISSUED.set(e, r);
   return e;
 }
 

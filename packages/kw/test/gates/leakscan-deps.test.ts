@@ -5,15 +5,81 @@ import { srcFiles } from '../helpers/deps.js';
 
 /**
  * KW5 S5.5-a:leakscan/ 只经窄端口(LeakFsPort)读文件;只许引 leakscan/ 自身、ports/、util/、paths/guard,
- * 内置模块只许 node:crypto(摘要)。不得引 cli/ model/ adapters/ budget/ scan/(旧扫描器行为不被复用也不被改)、fs/ 实现、node:fs、网络。
+ * 内置模块只许 node:crypto(摘要)与 node:util/types(只用 isProxy:判别端口抛出的值时不触发 Proxy 陷阱)。不得引 cli/ model/ adapters/ budget/ scan/(旧扫描器行为不被复用也不被改)、fs/ 实现、node:fs、网络。
  */
 const ALLOWED = [/^leakscan\//, /^ports\//, /^util\//, /^paths\/guard\.js$/];
-const BUILTIN_OK = new Set(['node:crypto']);
-/** 导入之外的全局能力:环境 / 进程 / 全局 fetch / eval / require(用语法形态判,不只看 import)。 */
-const globalsOf = (code: string): string[] =>
-  [/\bprocess\b/, /\bglobalThis\b/, /\bfetch\b/, /\beval\b/, /\brequire\b/]
-    .filter((re) => re.test(code))
-    .map(String);
+const BUILTIN_OK = new Set(['node:crypto', 'node:util/types']);
+/**
+ * 导入之外的全局能力:环境 / 进程 / 全局 fetch / eval / require。用语法树判标识符引用:
+ * 字符串里的 `//`、注释里的字样都不会误判 / 漏判;属性名(`x.fetch`、`{ process: 1 }`)不算引用。
+ */
+const GLOBAL_NAMES = new Set(['process', 'globalThis', 'fetch', 'eval', 'require']);
+const isMemberName = (n: ts.Identifier): boolean => {
+  const p = n.parent;
+  return (
+    (ts.isPropertyAccessExpression(p) && p.name === n) ||
+    (ts.isQualifiedName(p) && p.right === n) ||
+    ((ts.isPropertyAssignment(p) ||
+      ts.isPropertySignature(p) ||
+      ts.isPropertyDeclaration(p) ||
+      ts.isMethodDeclaration(p) ||
+      ts.isMethodSignature(p) ||
+      ts.isEnumMember(p)) &&
+      p.name === n)
+  );
+};
+const globalsOf = (code: string): string[] => {
+  const sf = ts.createSourceFile('x.ts', code, ts.ScriptTarget.Latest, true);
+  const out: string[] = [];
+  const walk = (n: ts.Node): void => {
+    if (ts.isIdentifier(n) && GLOBAL_NAMES.has(n.text) && !isMemberName(n)) out.push(n.text);
+    ts.forEachChild(n, walk);
+  };
+  walk(sf);
+  return out;
+};
+/** `compiledOf`(签发词表 -> 编译产物)只许 `leakscan/scan.ts` 取用:其余文件导入 words 模块的该名字 / 整个命名空间都算违规。 */
+const COMPILED_OF_USER = 'leakscan/scan.ts';
+const compiledOfViolations = (rel: string, code: string): string[] => {
+  const sf = ts.createSourceFile('x.ts', code, ts.ScriptTarget.Latest, true);
+  const out: string[] = [];
+  const isWords = (spec: ts.Expression | undefined): boolean =>
+    spec !== undefined &&
+    ts.isStringLiteralLike(spec) &&
+    spec.text.startsWith('.') &&
+    posix.normalize(posix.join(posix.dirname(rel), spec.text)) === 'leakscan/words.js';
+  const walk = (n: ts.Node): void => {
+    if (ts.isImportDeclaration(n) && isWords(n.moduleSpecifier)) {
+      const nb = n.importClause?.namedBindings;
+      const names =
+        nb !== undefined && ts.isNamedImports(nb)
+          ? nb.elements.map((e) => (e.propertyName ?? e.name).text)
+          : [];
+      if (
+        rel !== COMPILED_OF_USER &&
+        (names.includes('compiledOf') ||
+          (nb !== undefined && ts.isNamespaceImport(nb)) ||
+          n.importClause?.name !== undefined)
+      )
+        out.push(`${rel}: compiledOf`);
+    } else if (
+      ts.isExportDeclaration(n) &&
+      isWords(n.moduleSpecifier) &&
+      rel !== COMPILED_OF_USER
+    ) {
+      const c = n.exportClause;
+      if (
+        c === undefined ||
+        ts.isNamespaceExport(c) ||
+        c.elements.some((e) => (e.propertyName ?? e.name).text === 'compiledOf')
+      )
+        out.push(`${rel}: compiledOf`);
+    }
+    ts.forEachChild(n, walk);
+  };
+  walk(sf);
+  return out;
+};
 const targetOf = (rel: string, spec: string): string =>
   posix.normalize(posix.join(posix.dirname(rel), spec));
 /** 用语法树抽模块说明符:静态 import / export-from / import = require / import() / import 类型;目标不是字符串字面量的一律记为不可判定。 */
@@ -56,6 +122,7 @@ describe('依赖闸:leakscan/(KW5 S5.5-a)', () => {
       'automaton',
       'entries',
       'enumerate',
+      'errid',
       'match',
       'rules',
       'scan',
@@ -65,11 +132,51 @@ describe('依赖闸:leakscan/(KW5 S5.5-a)', () => {
     ])
       expect(names, n).toContain(`leakscan/${n}.ts`);
     expect(files.flatMap((f) => violations(f.rel, f.text))).toEqual([]);
-    for (const f of files)
-      expect(
-        globalsOf(f.text.replace(/\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '')),
-        f.rel,
-      ).toEqual([]);
+    for (const f of files) expect(globalsOf(f.text), f.rel).toEqual([]);
+  });
+  it('compiledOf 只被 scan.ts 取用(src 全部文件;命名导入 / 命名空间 / 再导出都算)', () => {
+    const all = srcFiles();
+    expect(all.length).toBeGreaterThan(50); // 不是空扫
+    expect(all.flatMap((f) => compiledOfViolations(f.rel, f.text))).toEqual([]);
+    const scan = all.find((f) => f.rel === COMPILED_OF_USER);
+    expect(scan?.text).toContain('compiledOf'); // 对照:唯一的使用者确实在用
+  });
+  it('负:compiledOf 的各种外部取法都被发现;scan.ts 自己放行', () => {
+    for (const code of [
+      "import { compiledOf } from './words.js';",
+      "import { compiledOf as c } from './words.js';",
+      "import * as w from './words.js';",
+      "export * from './words.js';",
+      "export { compiledOf } from './words.js';",
+    ])
+      expect(compiledOfViolations('leakscan/x.ts', code).length, code).toBe(1);
+    expect(
+      compiledOfViolations('leakscan/scan.ts', "import { compiledOf } from './words.js';"),
+    ).toEqual([]);
+    // 对照:取别的名字不算
+    expect(compiledOfViolations('leakscan/x.ts', "import { tighten } from './words.js';")).toEqual(
+      [],
+    );
+  });
+  it('全局能力检查用语法树:字符串里的 // 不会吞掉后面的真实调用;注释 / 字符串 / 属性名里的字样不误报', () => {
+    for (const code of [
+      'fetch(target);',
+      "const marker = '//'; fetch(target);",
+      'const t = `//`; globalThis.fetch(x);',
+      'const e = process.env.X;',
+      "eval('1');",
+      'const r = require(name);',
+      'const o = { fetch };',
+    ])
+      expect(globalsOf(code).length, code).toBeGreaterThan(0);
+    for (const code of [
+      '// fetch(x) process eval',
+      '/* globalThis require */ const a = 1;',
+      "const s = 'fetch process eval';",
+      'const o = { process: 1 }; o.fetch;',
+      'class A { fetch() { return 1; } }',
+    ])
+      expect(globalsOf(code), code).toEqual([]);
   });
   it('负:引 cli / model / adapters / budget / scan / fs 实现 / node:fs / 网络都被发现;引允许层放行', () => {
     for (const s of [
@@ -91,6 +198,7 @@ describe('依赖闸:leakscan/(KW5 S5.5-a)', () => {
       '../paths/guard.js',
       './types.js',
       'node:crypto',
+      'node:util/types',
     ])
       expect(violations('leakscan/x.ts', `import x from '${s}';`), s).toEqual([]);
   });

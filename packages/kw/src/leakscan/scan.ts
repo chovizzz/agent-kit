@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { FsNotFoundError, identityOf, type StatLite } from '../ports/fs.js';
+import { identityOf, type StatLite } from '../ports/fs.js';
 import type { LeakFsPort } from '../ports/leak-fs.js';
 import { isInside } from '../paths/guard.js';
 import { sha256Hex } from '../util/hash.js';
@@ -12,11 +12,14 @@ import {
   kindOf,
   metaOf,
   relJoin,
+  sameStat,
   sortEntries,
   treeDigest,
+  EntryQuota,
   type Entry,
 } from './entries.js';
-import type { MatchStream } from './match.js';
+import { isFsNotFound } from './errid.js';
+import type { LeakMatcher, MatchStream } from './match.js';
 import {
   CHANNELS,
   CHANNEL_IDS,
@@ -61,7 +64,14 @@ export type ScanSurfacesInput = {
   readonly limits?: Partial<ScanLimits>;
 };
 
-class HitsFull extends Error {}
+/** 命中数达上限的内部信号:按对象身份登记(不用 instanceof:捕获路径不对被捕获值做原型查询)。 */
+const HITS_FULL = new WeakSet<object>();
+function hitsFull(): Error {
+  const e = new Error('hits');
+  HITS_FULL.add(e);
+  return e;
+}
+const isHitsFull = (e: unknown): boolean => typeof e === 'object' && e !== null && HITS_FULL.has(e);
 
 const GZIP = [0x1f, 0x8b, 0x08];
 const ZIP = [
@@ -96,7 +106,7 @@ async function lstatOrFail(
   try {
     return await fs.lstat(p);
   } catch (e) {
-    throw e instanceof FsNotFoundError ? leakFail(missing) : mapIo(e, 'surface_unreadable');
+    throw isFsNotFound(e) ? leakFail(missing) : mapIo(e, 'surface_unreadable');
   }
 }
 
@@ -198,12 +208,13 @@ async function planSurfaces(i: Snapshot): Promise<Plan[]> {
 
 type Ctx = {
   fs: LeakFsPort;
-  vocabMatcher: ReturnType<LeakVocabulary['matcher']>;
+  vocabMatcher: LeakMatcher;
   limits: ScanLimits;
   counters: LeakCounters;
   hits: LeakHit[];
   seen: Set<string>;
-  entriesTotal: number;
+  /** 扫描侧的条目额度:发现时预占,跨面累计。 */
+  quota: EntryQuota;
 };
 
 type ChannelScan = { entries: Entry[]; files: number; dirs: number; bytes: number };
@@ -224,7 +235,7 @@ async function scanChannel(ctx: Ctx, p: Plan): Promise<ChannelScan> {
     if (ctx.seen.has(`${p.spec.id}|${key}`)) return;
     ctx.seen.add(`${p.spec.id}|${key}`);
     ctx.hits.push(hit);
-    if (ctx.hits.length >= ctx.limits.hits) throw new HitsFull();
+    if (ctx.hits.length >= ctx.limits.hits) throw hitsFull();
   };
 
   /** 路径名也扫:命中身份取 `idB`(相对路径字节),内容取 `nameB`(默认同 `idB`;目录根的名字用根的最后一个分量)。 */
@@ -238,11 +249,6 @@ async function scanChannel(ctx: Ctx, p: Plan): Promise<ChannelScan> {
   const contentStream = (relB: Buffer): MatchStream =>
     ctx.vocabMatcher.stream((id, off) => record(relB, id, off), builtin);
 
-  const countEntry = (): void => {
-    // MUTATION-ANCHOR: M-LEAK-LIMIT-FAILCLOSED(超上限即失败,不截断)
-    if (++ctx.entriesTotal > ctx.limits.files) throw leakFail('limit');
-  };
-
   const visitFile = async (rel: string, relB: Buffer, lst: StatLite): Promise<void> => {
     if (lst.size > ctx.limits.fileBytes) throw leakFail('limit');
     const path = absJoin(p.base, rel);
@@ -250,9 +256,7 @@ async function scanChannel(ctx: Ctx, p: Plan): Promise<ChannelScan> {
     try {
       fd = await fs.open(path, 'read');
     } catch (e) {
-      throw e instanceof FsNotFoundError
-        ? leakFail('surface_changed')
-        : mapIo(e, 'surface_unreadable');
+      throw isFsNotFound(e) ? leakFail('surface_changed') : mapIo(e, 'surface_unreadable');
     }
     try {
       const pre = await fs.fstat(fd);
@@ -310,9 +314,7 @@ async function scanChannel(ctx: Ctx, p: Plan): Promise<ChannelScan> {
     try {
       target = Buffer.from(await fs.readlink(absJoin(p.base, rel)));
     } catch (e) {
-      throw e instanceof FsNotFoundError
-        ? leakFail('surface_changed')
-        : mapIo(e, 'surface_unreadable');
+      throw isFsNotFound(e) ? leakFail('surface_changed') : mapIo(e, 'surface_unreadable');
     }
     // MUTATION-ANCHOR: M-LEAK-LIMIT-FAILCLOSED(链接目标串与普通文件同口径:单项与总量上限)
     if (target.length > ctx.limits.fileBytes) throw leakFail('limit');
@@ -330,7 +332,6 @@ async function scanChannel(ctx: Ctx, p: Plan): Promise<ChannelScan> {
   };
 
   const visit = async (rel: string, st: StatLite): Promise<void> => {
-    countEntry();
     const kind = kindOf(st.kind);
     const relB = Buffer.from(rel, 'utf8');
     scanPath(relB, rel === '' ? Buffer.from(p.name, 'utf8') : relB);
@@ -346,15 +347,17 @@ async function scanChannel(ctx: Ctx, p: Plan): Promise<ChannelScan> {
       try {
         if (h.identity !== identityOf(st)) throw leakFail('surface_changed');
         names = await h.readdir();
-        // 目录项数超过剩余条目额度:在排序 / 访问之前就失败(扫描侧 FsPort.readdir 不能有界,命名残余)
-        if (names.length > ctx.limits.files - ctx.entriesTotal) throw leakFail('limit');
+        // 发现时预占(待访问的也算):超额在排序 / 访问之前就失败(扫描侧 FsPort.readdir 不能有界,命名残余)
+        // MUTATION-ANCHOR: M-LEAK-LIMIT-FAILCLOSED(超上限即失败,不截断;额度在发现时预占)
+        ctx.quota.reserve(names.length);
       } finally {
         await h.close();
       }
+      // 列出后目录元数据必须与列出前逐项相同:读到了变化就不能接受这份名单(与独立枚举对称)
+      if (!sameStat(st, await lstatOrFail(fs, path, 'surface_changed')))
+        throw leakFail('surface_changed');
     } catch (e) {
-      throw e instanceof FsNotFoundError
-        ? leakFail('surface_changed')
-        : mapIo(e, 'surface_unreadable');
+      throw isFsNotFound(e) ? leakFail('surface_changed') : mapIo(e, 'surface_unreadable');
     }
     // 固定访问顺序(按名字字节):命中数达上限而截断时,保留下来的那一批也与目录读取顺序无关
     names.sort((a, b) => Buffer.compare(Buffer.from(a.name), Buffer.from(b.name)));
@@ -420,16 +423,18 @@ async function run(i: ScanSurfacesInput): Promise<ScanResult> {
     },
     hits: [],
     seen: new Set(),
-    entriesTotal: 0,
+    quota: new EntryQuota(limits.files),
   };
+  const enumQuota = new EntryQuota(limits.files); // 独立枚举侧自己的额度,同样跨面累计
   const done = new Map<ChannelId, SurfaceManifestEntry>();
   let truncated = false;
   const idsOf = new Map<ChannelId, Set<string>>();
   try {
     for (const p of plans) {
+      ctx.quota.reserve(1); // 根自己
       const scanned = await scanChannel(ctx, p);
       idsOf.set(p.spec.id, new Set(scanned.entries.map((e) => `${e.dev}:${e.ino}`)));
-      const enumerated = await enumerateIndependent(fs, p.base, p.rootRel, limits.files);
+      const enumerated = await enumerateIndependent(fs, p.base, p.rootRel, enumQuota);
       // MUTATION-ANCHOR: M-LEAK-ENUM-INDEPENDENT(独立枚举与扫描遍历对账;去掉即漏掉覆盖差异)
       compareEntries(sortEntries(scanned.entries), enumerated);
       ctx.counters.files += scanned.files;
@@ -447,7 +452,7 @@ async function run(i: ScanSurfacesInput): Promise<ScanResult> {
       });
     }
   } catch (e) {
-    if (!(e instanceof HitsFull)) throw e;
+    if (!isHitsFull(e)) throw e;
     truncated = true;
   }
   if (!truncated) {

@@ -1,8 +1,10 @@
-import { FsNotFoundError, identityOf } from '../ports/fs.js';
+import { identityOf } from '../ports/fs.js';
 import type { LeakFsPort } from '../ports/leak-fs.js';
 import type { SecretSource } from '../ports/wire.js';
 import { splitEndpoint } from '../util/endpoint.js';
-import { isCanonicalPath, isWellFormed } from './entries.js';
+import { isLosslessPath, isWellFormed } from './entries.js';
+import { isFsNotFound } from './errid.js';
+import { DEFAULT_DFA_CACHE_BYTES } from './automaton.js';
 import { LeakMatcher } from './match.js';
 import type { LeakRuleTable } from './rules.js';
 import { leakFail, toLeakFail, type WordClass } from './types.js';
@@ -13,12 +15,15 @@ export type WordLimits = {
   readonly words: number;
   readonly wordCodePoints: number;
   readonly compiledStates: number;
+  /** DFA 缓存的内存预算(估算字节;两台自动机各取一半):超出即整体清空缓存继续,不失败。 */
+  readonly dfaCacheBytes: number;
 };
 export const DEFAULT_WORD_LIMITS: WordLimits = Object.freeze({
   samplesBytes: 1 << 20,
   words: 10_000,
   wordCodePoints: 4096,
   compiledStates: 2_000_000,
+  dfaCacheBytes: DEFAULT_DFA_CACHE_BYTES,
 });
 const MIN_WORD_CODEPOINTS = 4;
 const PLACEHOLDER = '[LeakVocabulary]';
@@ -69,7 +74,7 @@ export class CompiledWords {
         yield* v.specs;
       }
     }
-    const m = new LeakMatcher(specs(), limits.compiledStates, ruleTable);
+    const m = new LeakMatcher(specs(), limits.compiledStates, ruleTable, limits.dfaCacheBytes);
     this.#matcher = m;
     this.#counters = {
       words: words.length,
@@ -77,9 +82,10 @@ export class CompiledWords {
       variants_skipped: skipped,
       states: m.nodeCount,
     };
+    Object.freeze(this);
   }
 
-  /** 取匹配器;已 dispose 即抛(`internal`)。 */
+  /** 取匹配器;已 dispose 即抛(`internal`)。只给同模块的扫描入口与匹配器单测用,不经 `LeakVocabulary` 公开。 */
   matcher(): LeakMatcher {
     if (this.#matcher === null) throw leakFail('internal');
     return this.#matcher;
@@ -103,12 +109,17 @@ export class CompiledWords {
     return PLACEHOLDER;
   }
 }
+Object.freeze(CompiledWords.prototype);
 
 const ISSUE = Symbol('leakscan.vocabulary.issue');
 /** 签发登记:按对象身份查(`WeakMap` 不触发任何调用方可覆盖的方法 / 陷阱);扫描入口只信这里的记录。 */
 const ISSUED_VOCABS = new WeakMap<object, CompiledWords>();
 
-/** 取签发句柄背后的编译产物;不是本模块签发的(含原型伪造的对象)-> undefined。 */
+/**
+ * 取签发句柄背后的编译产物;不是本模块签发的(含原型伪造的对象)-> undefined。
+ * **只供 `scan.ts` 使用**(依赖闸 `test/gates/leakscan-deps.test.ts` 钉住:src 里只有它能 import 这个名字);
+ * 句柄本身不再公开匹配器,编译产物与匹配器的实例和原型都已冻结。
+ */
 export function compiledOf(v: unknown): CompiledWords | undefined {
   return typeof v === 'object' && v !== null ? ISSUED_VOCABS.get(v) : undefined;
 }
@@ -124,9 +135,7 @@ export class LeakVocabulary {
     if (token !== ISSUE) throw leakFail('words_missing');
     this.#c = compiled;
     ISSUED_VOCABS.set(this, compiled);
-  }
-  matcher(): LeakMatcher {
-    return this.#c.matcher();
+    Object.freeze(this);
   }
   counters(): WordCounters {
     return this.#c.counters();
@@ -144,6 +153,7 @@ export class LeakVocabulary {
     return PLACEHOLDER;
   }
 }
+Object.freeze(LeakVocabulary.prototype);
 
 export type LoadWordSourcesOptions = {
   readonly fs: LeakFsPort;
@@ -171,6 +181,9 @@ function checkWord(s: unknown, limits: WordLimits): asserts s is string {
 
 /** 路径任一祖先目录含 `.git` -> 在 git 树内(PathGuard.checkOutput 的同一套判定;窄端口不满足其 FsPort 类型,故在此重写)。 */
 async function assertNotInGitTree(fs: LeakFsPort, absPath: string): Promise<void> {
+  // 字符串路径无法无损表示的分量(非 UTF-8 被替换成 U+FFFD 等)会让 `.git` 探测落到别的路径上:先拒,不探测
+  // MUTATION-ANCHOR: M-LEAK-SAMPLE-PATH-LOSSLESS(样本字面路径与每次 realpath 的每个分量都要无损往返)
+  if (!isLosslessPath(absPath)) throw leakFail('words_unsafe');
   const parts = absPath.split('/').filter((c) => c.length > 0);
   for (let n = parts.length - 1; n >= 0; n--) {
     const dir = n === 0 ? '' : '/' + parts.slice(0, n).join('/');
@@ -178,7 +191,7 @@ async function assertNotInGitTree(fs: LeakFsPort, absPath: string): Promise<void
       await fs.lstat(`${dir}/.git`);
       throw leakFail('words_unsafe');
     } catch (e) {
-      if (e instanceof FsNotFoundError) continue;
+      if (isFsNotFound(e)) continue;
       throw e;
     }
   }
@@ -190,12 +203,12 @@ async function readSamples(
   uid: number,
   limits: WordLimits,
 ): Promise<string> {
-  if (!isCanonicalPath(path)) throw leakFail('words_unsafe');
+  if (!isLosslessPath(path)) throw leakFail('words_unsafe');
   let lst;
   try {
     lst = await fs.lstat(path);
   } catch (e) {
-    throw e instanceof FsNotFoundError ? leakFail('words_missing') : leakFail('words_unsafe');
+    throw isFsNotFound(e) ? leakFail('words_missing') : leakFail('words_unsafe');
   }
   const safe = (st: typeof lst): boolean =>
     // MUTATION-ANCHOR: M-LEAK-WORDS-FILE-SAFE(属主 / 权限 / 单链接 / 普通文件任一放宽即漏拒)
@@ -216,7 +229,8 @@ async function readSamples(
       if (c.length === 0) break;
       total += c.length;
       if (total > limits.samplesBytes) throw leakFail('limit');
-      chunks.push(c);
+      // MUTATION-ANCHOR: M-LEAK-SAMPLE-COPY(存块取副本:端口可以复用同一个读缓冲区,不能把引用留到读完之后)
+      chunks.push(Uint8Array.from(c));
     }
     // 读完后在同一 fd 上复核:身份、大小、mtime、安全属性都没变(等长改写也会改 mtime)
     const post = await fs.fstat(fd);
@@ -281,7 +295,11 @@ export async function loadWordSources(o: LoadWordSourcesOptions): Promise<LeakVo
       throw leakFail('words_missing');
     }
     if (typeof key !== 'string' || key.trim().length === 0) throw leakFail('words_missing');
-    add('secret', key);
+    // 首尾带空白的 key:去空白后的写法必入词表(过短判定按它),原样与之不同则原样也入
+    // MUTATION-ANCHOR: M-LEAK-KEY-TRIMMED(key 去首尾空白后的写法必入词表)
+    const trimmed = key.trim();
+    add('secret', trimmed);
+    if (key !== trimmed) add('secret', key);
 
     const ep = typeof o.endpoint === 'string' ? splitEndpoint(o.endpoint) : null;
     if (ep === null) throw leakFail('words_missing');

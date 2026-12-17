@@ -36,6 +36,37 @@ export function metaOf(rel: Buffer, kind: EntryKind, st: StatLite, link: Buffer 
   };
 }
 
+/**
+ * 条目额度(发现时预占):目录列出名单后**立刻**按名单长度预占(待访问的也算),所以内存里同时持有的「已发现未访问」条目数
+ * 永远不超过额度;扫描侧与独立枚举侧各持一个实例,且**跨面累计**(不是每个面重新给满额)。
+ */
+export class EntryQuota {
+  #used = 0;
+  constructor(readonly max: number) {}
+  get remaining(): number {
+    return this.max - this.#used;
+  }
+  reserve(n: number): void {
+    // MUTATION-ANCHOR: M-LEAK-QUOTA-RESERVE(发现时预占条目额度;超额即 limit,不访问后续条目)
+    if (!(n <= this.max - this.#used)) throw leakFail('limit');
+    this.#used += n;
+  }
+}
+
+/** 元数据逐项相同(类型 / 身份 / 权限 / 属主 / 链接数 / 大小 / mtime):目录列出前后用它判「列出期间没有变化」。 */
+export function sameStat(a: StatLite, b: StatLite): boolean {
+  return (
+    a.kind === b.kind &&
+    a.dev === b.dev &&
+    a.ino === b.ino &&
+    a.mode === b.mode &&
+    a.uid === b.uid &&
+    (a.nlink ?? 0) === (b.nlink ?? 0) &&
+    a.size === b.size &&
+    a.mtimeNs === b.mtimeNs
+  );
+}
+
 const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 export const isWellFormed = (s: string): boolean => !LONE_SURROGATE.test(s);
 
@@ -58,6 +89,19 @@ export function checkName(name: string): void {
   )
     throw leakFail('surface_unreadable');
 }
+
+/** 一个路径分量能无损往返 UTF-8(无 NUL / U+FFFD / 孤立代理项,非空,不是 `.` `..`)。 */
+const losslessComponent = (c: string): boolean =>
+  c.length > 0 &&
+  c !== '.' &&
+  c !== '..' &&
+  !c.includes('\0') &&
+  !c.includes('\uFFFD') &&
+  isWellFormed(c);
+
+/** 绝对规范路径且**每个分量都能无损往返**(端口以字符串给路径,非 UTF-8 的分量会被替换成 U+FFFD):样本路径与其 realpath 同一口径。 */
+export const isLosslessPath = (p: unknown): p is string =>
+  isCanonicalPath(p) && p.split('/').slice(1).every(losslessComponent);
 
 /** 绝对规范路径:以 `/` 开头、不是根本身、无空分量(`//`、结尾 `/`)、无 `.` `..` 段、无 NUL。扫描根与样本文件路径同一口径。 */
 export const isCanonicalPath = (p: unknown): p is string =>

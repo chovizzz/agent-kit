@@ -1,4 +1,4 @@
-import { Automaton, Budget } from './automaton.js';
+import { Automaton, Budget, DEFAULT_DFA_CACHE_BYTES, type CacheStats } from './automaton.js';
 import { createRuleSet, type LeakRuleTable, type RuleSet } from './rules.js';
 import type { PatternSpec } from './variants.js';
 
@@ -24,18 +24,30 @@ export class LeakMatcher {
   readonly #budget: Budget;
 
   /** `specs` 可以是惰性序列:边生成边编译,总预算(`cap`)在编译过程中随时拦住,不先把所有变体物化。 */
-  constructor(specs: Iterable<PatternSpec>, cap: number, ruleTable?: LeakRuleTable) {
+  constructor(
+    specs: Iterable<PatternSpec>,
+    cap: number,
+    ruleTable?: LeakRuleTable,
+    dfaCacheBytes: number = DEFAULT_DFA_CACHE_BYTES,
+  ) {
     this.#budget = new Budget(cap);
-    this.#exact = new Automaton(this.#budget);
-    this.#fold = new Automaton(this.#budget);
+    const half = Math.floor(dfaCacheBytes / 2); // 两台各一半:总缓存不超过给定预算
+    this.#exact = new Automaton(this.#budget, half);
+    this.#fold = new Automaton(this.#budget, half);
     for (const s of specs) (s.fold ? this.#fold : this.#exact).add(s.rule_id, s.expr);
     this.#exact.seal();
     this.#fold.seal();
     this.#rules = createRuleSet(ruleTable);
+    Object.freeze(this); // 实例与原型都冻结:拿到句柄的调用方改不了匹配行为(见文件末)
   }
 
   get nodeCount(): number {
     return this.#budget.nodes;
+  }
+
+  /** 两台自动机的 DFA 缓存计量(测试与计数用;只含数字)。 */
+  cacheStats(): readonly CacheStats[] {
+    return [this.#exact.cacheStats, this.#fold.cacheStats];
   }
 
   /** `builtin` 为真时同时跑通用规则(`words+builtin` 档);否则只做词匹配。 */
@@ -52,10 +64,10 @@ export class LeakMatcher {
         for (let i = 0; i < chunk.length; i++, off++) {
           const b = chunk[i] as number;
           s1 = exact.step(s1, b);
-          const a1 = exact.acceptOf(s1);
+          const a1 = s1.acc;
           for (let k = 0; k < a1.length; k++) onHit(a1[k] as string, off);
           s2 = fold.step(s2, b >= 0x41 && b <= 0x5a ? b + 32 : b);
-          const a2 = fold.acceptOf(s2);
+          const a2 = s2.acc;
           for (let k = 0; k < a2.length; k++) onHit(a2[k] as string, off);
           if (rules !== null) rules.feed(b, off, onHit);
         }
@@ -73,3 +85,5 @@ export class LeakMatcher {
     return PLACEHOLDER;
   }
 }
+
+Object.freeze(LeakMatcher.prototype);

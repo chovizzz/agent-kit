@@ -4,6 +4,7 @@ import { FsNotFoundError } from '../../src/ports/fs.js';
 import { DirTooLargeError, type LeakFsPort } from '../../src/ports/leak-fs.js';
 import {
   CompiledWords,
+  compiledOf,
   DEFAULT_WORD_LIMITS,
   type LeakVocabulary,
   loadWordSources,
@@ -43,6 +44,8 @@ export type FsHooks = {
   listdir?: (path: string, call: number, names: string[]) => string[];
   /** 每次 read 之前。 */
   beforeRead?: (path: string, call: number) => void;
+  /** 每次 read 返回的字节改写(返回更短的数据 = 短读 / 提前 EOF;`call` 与 `beforeRead` 同序)。 */
+  readOut?: (path: string, call: number, out: Uint8Array) => Uint8Array;
   /** 每次 fstat 的结果改写(按路径与调用序号)。 */
   fstat?: (path: string, call: number, st: StatLite) => StatLite;
   /** 任意端口调用抛出的错误(带独有标记的异常传播测试)。 */
@@ -278,8 +281,10 @@ export class LeakMemFs implements LeakFsPort {
       const f = this.fds.get(fd);
       if (f === undefined) throw new Error('bad fd');
       this.fail('read', f.path);
-      this.hooks.beforeRead?.(f.path, f.reads++);
-      const out = f.node.data.subarray(f.pos, f.pos + len);
+      const call = f.reads++;
+      this.hooks.beforeRead?.(f.path, call);
+      const full = f.node.data.subarray(f.pos, f.pos + len);
+      const out = this.hooks.readOut?.(f.path, call, full) ?? full;
       f.pos += out.length;
       this.readLog.push({ path: f.path, len, got: out.length });
       return new Uint8Array(out);
@@ -326,8 +331,8 @@ export const REMOTE_ROOTS = {
   remote_job_log: '/w/rjob.log',
 } as const;
 
-export function baseFs(): LeakMemFs {
-  const fs = new LeakMemFs();
+export function baseFs(make: () => LeakMemFs = () => new LeakMemFs()): LeakMemFs {
+  const fs = make();
   fs.mkdirp('/home/u/words', 0o700);
   fs.writeFile(SAMPLES_PATH, `${SAMPLE_A}\n\n  ${SAMPLE_B}  \n`, 0o600);
   for (const d of [
@@ -392,18 +397,20 @@ export function chunked(buf: Uint8Array, sizes: readonly number[]): Uint8Array[]
 
 /** 用匹配器跑一条流,返回去重排序后的 `rule@offset` 列表。 */
 export function runStream(
-  vocab: Pick<CompiledWords, 'matcher'>,
+  vocab: CompiledWords | LeakVocabulary,
   chunks: readonly Uint8Array[],
   builtin = false,
 ): string[] {
   const seen = new Set<string>();
-  const s = vocab.matcher().stream((id, off) => seen.add(`${id}@${off}`), builtin);
+  const words = vocab instanceof CompiledWords ? vocab : compiledOf(vocab);
+  if (words === undefined) throw new Error('not an issued vocabulary');
+  const s = words.matcher().stream((id, off) => seen.add(`${id}@${off}`), builtin);
   for (const c of chunks) s.feed(c);
   s.end();
   return [...seen].sort();
 }
 export const runWhole = (
-  vocab: Pick<CompiledWords, 'matcher'>,
+  vocab: CompiledWords | LeakVocabulary,
   buf: Uint8Array,
   builtin = false,
 ): string[] => runStream(vocab, [buf], builtin);

@@ -1,15 +1,28 @@
 import { describe, expect, it } from 'vitest';
+import { Automaton } from '../../src/leakscan/automaton.js';
+import { EntryQuota } from '../../src/leakscan/entries.js';
 import { enumerateIndependent } from '../../src/leakscan/enumerate.js';
+import { LeakMatcher } from '../../src/leakscan/match.js';
+import { RuleSet } from '../../src/leakscan/rules.js';
 import { scanSurfaces, type ScanSurfacesInput } from '../../src/leakscan/scan.js';
 import {
   CHANNELS,
   LEAK_REASONS,
+  leakFail,
+  mapIo,
+  toLeakFail,
   type CaptureReceipt,
   type ChannelId,
   type RunLocation,
   type ScanResult,
 } from '../../src/leakscan/types.js';
-import { CompiledWords, DEFAULT_WORD_LIMITS, LeakVocabulary } from '../../src/leakscan/words.js';
+import {
+  CompiledWords,
+  compiledOf,
+  DEFAULT_WORD_LIMITS,
+  LeakVocabulary,
+} from '../../src/leakscan/words.js';
+import { FsNotFoundError } from '../../src/ports/fs.js';
 import { KwError } from '../../src/ports/errors.js';
 import { sha256Hex } from '../../src/util/hash.js';
 import { settled, type Settled } from '../helpers/settled.js';
@@ -992,10 +1005,11 @@ describe('自查评审第 2 轮的收紧', () => {
   it('原型伪造的词表(自带 matcher / counters)拿不到 clean:按签发登记识别,不调用对象上的方法', async () => {
     const f = baseFs();
     f.writeFile('/w/data/leak', `x ${PROBE}`);
-    const forged = Object.assign(Object.create(LeakVocabulary.prototype) as object, {
-      matcher: () => vocabOf([]).matcher(),
-      counters: () => ({ words: 1, variants: 1, variants_skipped: 0, states: 1 }),
-    });
+    // 原型已冻结:自有属性只能用 defineProperty 放上去(赋值会被继承的只读属性挡住)
+    const forged = Object.create(LeakVocabulary.prototype, {
+      matcher: { value: () => vocabOf([]).matcher() },
+      counters: { value: () => ({ words: 1, variants: 1, variants_skipped: 0, states: 1 }) },
+    }) as unknown;
     expect(outcome(await go(f, { vocab: forged as LeakVocabulary }))).toEqual(
       failedWith('words_missing'),
     );
@@ -1056,11 +1070,11 @@ describe('自查评审第 2 轮的收紧', () => {
     // 独立枚举直接调用:额度 4,根 1 个条目已计,列目录收到 3;6 个条目超限
     const g = baseFs();
     for (let i = 0; i < 6; i++) g.writeFile(`/w/data/f${i}`, 'x');
-    const e = await rejection(enumerateIndependent(g, '/w/data', '', 4));
+    const e = await rejection(enumerateIndependent(g, '/w/data', '', new EntryQuota(4)));
     expect(failShape(e)).toEqual(failOf('limit'));
     expect(g.listdirMax).toEqual([3]);
     // 对照:额度够时通过
-    const ok = await rejection(enumerateIndependent(g, '/w/data', '', 100));
+    const ok = await rejection(enumerateIndependent(g, '/w/data', '', new EntryQuota(100)));
     expect(ok).toBeUndefined();
   });
 
@@ -1114,5 +1128,302 @@ describe('自查评审第 2 轮的收紧', () => {
       expect(x.detail?.['reason'], op).not.toBe('container');
       expect(JSON.stringify(x.detail) + String(x.message), op).not.toContain(marker);
     }
+  });
+});
+
+describe('验收修复 B1 / B3:列目录前后全部元数据 + 发现时预占额度', () => {
+  const data = (f: LeakMemFs): void => {
+    f.writeFile('/w/data/f.txt', 'same-size-1');
+    f.writeFile('/w/data/hidden.txt', 'x');
+  };
+  const dataOpened = (f: LeakMemFs): string[] => f.opened.filter((p) => p.startsWith('/w/data'));
+
+  it('独立枚举:listdir 返回旧名单后立刻新增文件(目录 mtime / mode 变)-> surface_changed;对照:无干扰时通过', async () => {
+    const control = baseFs();
+    data(control);
+    expect(val(await go(control)).verdict).toBe('clean');
+    for (const change of [
+      (f: LeakMemFs): void => {
+        f.writeFile('/w/data/late', 'y');
+        f.touch('/w/data');
+      },
+      (f: LeakMemFs): void => f.setMode('/w/data', 0o700),
+    ]) {
+      const f = baseFs();
+      data(f);
+      f.hooks.listdir = (p, call, names) => {
+        if (p === '/w/data' && call === 0) change(f);
+        return names; // 旧名单
+      };
+      expect(outcome(await go(f))).toEqual(failedWith('surface_changed'));
+    }
+  });
+
+  it('扫描侧:opendir 列完后目录元数据变了 -> surface_changed,且在访问任何子项之前就停(零打开)', async () => {
+    const control = baseFs();
+    data(control);
+    expect(val(await go(control)).verdict).toBe('clean');
+    expect(dataOpened(control)).toContain('/w/data/f.txt'); // 对照路径里确实会打开子文件
+    const f = baseFs();
+    data(f);
+    f.hooks.readdir = (p, call, names) => {
+      if (p === '/w/data' && call === 0) {
+        f.writeFile('/w/data/late', 'y');
+        f.touch('/w/data');
+      }
+      return names;
+    };
+    expect(outcome(await go(f))).toEqual(failedWith('surface_changed'));
+    expect(dataOpened(f)).toEqual([]);
+  });
+
+  it('多层宽目录:额度在发现时预占(待访问的也算),超额在列到那一层时就失败,之前不打开任何文件', async () => {
+    const mk = (): LeakMemFs => {
+      const f = baseFs();
+      f.mkdirp('/w/data/a');
+      f.mkdirp('/w/data/b');
+      for (let i = 0; i < 8; i++) f.writeFile(`/w/data/a/a${i}`, 'x');
+      f.writeFile('/w/data/b/b0', 'x');
+      return f;
+    };
+    // 条目总数 = data_dir 树 12(根 + a + b + a 的 8 个 + b 的 1 个)+ 其余 9 个面的根 = 21
+    const ok = mk();
+    expect(val(await go(ok, { limits: { files: 21 } })).verdict).toBe('clean');
+    expect(outcome(await go(mk(), { limits: { files: 20 } }))).toEqual(failedWith('limit'));
+    // 额度 10:根 1 + [a, b] 2 = 3,列 a 时再预占 8 -> 11 > 10,此刻失败;a 下的文件一个都没打开
+    const f = mk();
+    expect(outcome(await go(f, { limits: { files: 10 } }))).toEqual(failedWith('limit'));
+    expect(dataOpened(f)).toEqual([]);
+    expect(dataOpened(ok).length).toBeGreaterThan(0); // 对照:放行时确实会打开
+  });
+
+  it('独立枚举同样在发现时预占:列 a 时额度只剩 7,端口收到的上限是 7 而不是「总额 - 已访问」', async () => {
+    const f = baseFs();
+    f.mkdirp('/w/data/a');
+    f.mkdirp('/w/data/b');
+    for (let i = 0; i < 8; i++) f.writeFile(`/w/data/a/a${i}`, 'x');
+    const e = await rejection(enumerateIndependent(f, '/w/data', '', new EntryQuota(10)));
+    expect(failShape(e)).toEqual(failOf('limit'));
+    expect(f.listdirMax).toEqual([9, 7]);
+  });
+
+  it('多个面共用一个额度:每个面单独都放得下,合计超额即 limit(独立枚举不会给每个面重新满额)', async () => {
+    const f = baseFs();
+    for (const d of ['/w/data', '/w/store']) {
+      f.writeFile(`${d}/x1`, 'x');
+      f.writeFile(`${d}/x2`, 'x');
+    }
+    const q = new EntryQuota(5);
+    expect(await rejection(enumerateIndependent(f, '/w/data', '', q))).toBeUndefined();
+    expect(q.remaining).toBe(2);
+    expect(failShape(await rejection(enumerateIndependent(f, '/w/store', '', q)))).toEqual(
+      failOf('limit'),
+    );
+    // 对照:额度够两个面时都通过
+    const q2 = new EntryQuota(6);
+    expect(await rejection(enumerateIndependent(f, '/w/data', '', q2))).toBeUndefined();
+    expect(await rejection(enumerateIndependent(f, '/w/store', '', q2))).toBeUndefined();
+  });
+});
+
+describe('验收修复 B4 / B5:封闭 reason 与不触发陷阱', () => {
+  it('leakFail 运行时按冻结白名单校验 reason:非法值只映射为 internal,输出不含输入原文', () => {
+    const text = `leak-${synth('reason')}`;
+    for (const bad of [text, '', ' container', 42, null, { toString: () => text }, ['limit']]) {
+      const e = leakFail(bad as never);
+      expect(failShape(e), String(bad)).toEqual(failOf('internal'));
+      expect(JSON.stringify({ c: e.code, d: e.detail, m: e.message })).not.toContain(text);
+      expect(failShape(toLeakFail(e))).toEqual(failOf('internal'));
+      expect(failShape(mapIo(new Error(text), bad as never))).toEqual(failOf('internal'));
+    }
+    // 合法值照常
+    expect(failShape(leakFail('limit'))).toEqual(failOf('limit'));
+    // 白名单不能经导出数组被改:冻结,且私有集合是副本
+    expect(Object.isFrozen(LEAK_REASONS)).toBe(true);
+    expect(caught(() => (LEAK_REASONS as unknown as string[]).push(text))).toBeInstanceOf(
+      TypeError,
+    );
+    expect(failShape(leakFail(text as never))).toEqual(failOf('internal'));
+  });
+
+  /** 任何陷阱查找都计数的 Proxy(handler 自己也是 Proxy:引擎每对该对象做一次操作都要先到 handler 上取陷阱)。 */
+  const counting = <T extends object>(target: T): { p: T; traps: () => number } => {
+    let n = 0;
+    const handler = new Proxy(
+      {},
+      {
+        get(): undefined {
+          n++;
+          return undefined;
+        },
+      },
+    ) as ProxyHandler<T>;
+    return { p: new Proxy(target, handler), traps: () => n };
+  };
+
+  it('端口各步骤抛出 Proxy 包装的 FsNotFoundError:陷阱调用数为 0,按「不认识」兜底为 surface_unreadable;真实对象仍按缺失 / 变化分类', async () => {
+    const mk = (): LeakMemFs => {
+      const f = baseFs();
+      f.writeFile('/w/data/f', 'abc');
+      f.symlink('/w/data/l', '/t');
+      return f;
+    };
+    for (const op of ['lstat', 'open', 'readlink', 'opendir', 'listdir']) {
+      const c = counting(new FsNotFoundError('x'));
+      const f = mk();
+      f.hooks.throwOn = (o, p) => (o === op && p.startsWith('/w/') ? c.p : undefined);
+      expect(outcome(await go(f)), op).toEqual(failedWith('surface_unreadable'));
+      expect(c.traps(), op).toBe(0);
+    }
+    // 原型链上带 Proxy 的错误同样不触发陷阱
+    const proto = counting(FsNotFoundError.prototype);
+    const weird = Object.create(proto.p) as Error;
+    const f = mk();
+    f.hooks.throwOn = (o, p) => (o === 'lstat' && p.startsWith('/w/') ? weird : undefined);
+    expect(outcome(await go(f))).toEqual(failedWith('surface_unreadable'));
+    expect(proto.traps()).toBe(0);
+    // 对照:未包装的真实 FsNotFoundError 被认出来
+    const g = mk();
+    g.hooks.throwOn = (o, p) =>
+      o === 'lstat' && p === LOCAL_ROOTS.data_dir ? new FsNotFoundError(p) : undefined;
+    expect(outcome(await go(g))).toEqual(failedWith('surface_missing'));
+    const h = mk();
+    h.hooks.throwOn = (o, p) =>
+      o === 'open' && p === '/w/data/f' ? new FsNotFoundError(p) : undefined;
+    expect(outcome(await go(h))).toEqual(failedWith('surface_changed'));
+  });
+});
+
+describe('验收修复 C1:合法句柄的匹配行为改写不得让扫描漏报', () => {
+  it('改写实例 / 原型 / 编译产物 / 规则集的各种尝试都被拒(TypeError),扫描仍报出命中', async () => {
+    const f = baseFs();
+    f.writeFile('/w/data/leak', `x ${PROBE}`);
+    const vocab = await loadVocab(f);
+    const words = compiledOf(vocab) as CompiledWords;
+    const m = words.matcher();
+    const dead = (): { feed(): void; end(): void } => ({
+      feed: () => undefined,
+      end: () => undefined,
+    });
+    const rec = (o: unknown): Record<string, unknown> => o as Record<string, unknown>;
+    const attempts: Record<string, () => unknown> = {
+      'matcher.stream = ': () => (rec(m)['stream'] = dead),
+      'defineProperty(matcher)': () => Object.defineProperty(m, 'stream', { value: dead }),
+      'setPrototypeOf(matcher)': () => Object.setPrototypeOf(m, { stream: dead }),
+      'LeakMatcher.prototype.stream = ': () => (rec(LeakMatcher.prototype)['stream'] = dead),
+      'words.matcher = ': () => (rec(words)['matcher'] = () => ({ stream: dead })),
+      'CompiledWords.prototype.matcher = ': () =>
+        (rec(CompiledWords.prototype)['matcher'] = () => ({ stream: dead })),
+      'vocab.counters = ': () => (rec(vocab)['counters'] = () => ({})),
+      'LeakVocabulary.prototype.counters = ': () =>
+        (rec(LeakVocabulary.prototype)['counters'] = () => ({})),
+      'Automaton.prototype.step = ': () => (rec(Automaton.prototype)['step'] = () => undefined),
+      'RuleSet.prototype.instantiate = ': () => (rec(RuleSet.prototype)['instantiate'] = dead),
+    };
+    for (const [name, attempt] of Object.entries(attempts))
+      expect(caught(attempt), name).toBeInstanceOf(TypeError);
+    for (const x of [vocab, words, m, LeakMatcher.prototype, CompiledWords.prototype])
+      expect(Object.isFrozen(x)).toBe(true);
+    const v = val(await go(f, { vocab }));
+    expect(v.verdict).toBe('hit');
+    expect(v.hits.some((h) => h.rule_id === 'word:secret:raw')).toBe(true);
+  });
+});
+
+describe('验收修复 D / E:只让一道检查能看出差异的用例', () => {
+  const small = (f: LeakMemFs): void => {
+    f.writeFile('/w/data/f.txt', 'same-size-1');
+  };
+  const readsOf = (f: LeakMemFs, path: string): number =>
+    f.readLog.filter((r) => r.path === path).length;
+
+  it('D1 提前 EOF:元数据全不变,只有读端提前结束 -> surface_changed', async () => {
+    const control = baseFs();
+    small(control);
+    expect(val(await go(control)).verdict).toBe('clean');
+    const f = baseFs();
+    small(f);
+    f.hooks.readOut = (p, call, out) =>
+      p === '/w/data/f.txt' ? (call === 0 ? out.subarray(0, 4) : new Uint8Array(0)) : out;
+    expect(outcome(await go(f))).toEqual(failedWith('surface_changed'));
+  });
+
+  it('D2 路径集合隔离:同一 inode 的两个硬链接名,两侧各见一个(条目数与其余元数据一致)-> coverage_mismatch', async () => {
+    const mk = (): LeakMemFs => {
+      const f = baseFs();
+      f.writeFile('/w/data/a', 'same');
+      f.hardlink('/w/data/a', '/w/data/b');
+      return f;
+    };
+    expect(val(await go(mk())).verdict).toBe('clean'); // 对照:两个名字都看见
+    const f = mk();
+    f.hooks.readdir = (p, _c, names) => (p === '/w/data' ? names.filter((n) => n !== 'b') : names);
+    f.hooks.listdir = (p, _c, names) => (p === '/w/data' ? names.filter((n) => n !== 'a') : names);
+    expect(outcome(await go(f))).toEqual(failedWith('coverage_mismatch'));
+  });
+
+  it('D3 魔数:PK 07 08 也认;魔数被拆成多次读取(每次 1 字节)仍识别:可写面拒、只读面计数', async () => {
+    const magics: Array<[string, number[]]> = [
+      ['PK 07 08', [0x50, 0x4b, 0x07, 0x08, 0x00]],
+      ['gzip', [0x1f, 0x8b, 0x08, 0x00]],
+      ['zip', [0x50, 0x4b, 0x03, 0x04, 0x00]],
+      ['zstd', [0x28, 0xb5, 0x2f, 0xfd, 0x00]],
+    ];
+    const oneByte = (f: LeakMemFs): void => {
+      f.hooks.readOut = (_p, _c, out) => out.subarray(0, 1);
+    };
+    for (const [name, bytes] of magics) {
+      const w = baseFs();
+      w.writeFile('/w/data/c.bin', Buffer.from(bytes));
+      oneByte(w);
+      expect(outcome(await go(w)), name).toEqual(failedWith('container'));
+      const r = baseFs();
+      r.writeFile('/repo/c.bin', Buffer.from(bytes));
+      oneByte(r);
+      const v = val(await go(r));
+      expect(v.counters.uninspected_containers, name).toBe(1);
+    }
+    // 对照:同样的拆读,非魔数字节不算容器
+    const c = baseFs();
+    c.writeFile('/w/data/c.bin', Buffer.from([0x50, 0x4b, 0x07, 0x09, 0x00]));
+    oneByte(c);
+    expect(val(await go(c)).counters.uninspected_containers).toBe(0);
+  });
+
+  it('E fd 属性:读后 fstat 的 mtime 不同(之后的 lstat 都正常)-> surface_changed;对照:不改时通过', async () => {
+    const control = baseFs();
+    small(control);
+    control.hooks.fstat = (_p, _c, st) => st;
+    expect(val(await go(control)).verdict).toBe('clean');
+    const f = baseFs();
+    small(f);
+    f.hooks.fstat = (p, call, st) =>
+      p === '/w/data/f.txt' && call === 1 ? { ...st, mtimeNs: st.mtimeNs + 1n } : st;
+    expect(outcome(await go(f))).toEqual(failedWith('surface_changed'));
+  });
+
+  it('E 读到的字节超过声明大小立即停:超出后不再继续 read', async () => {
+    const control = baseFs();
+    small(control);
+    val(await go(control));
+    expect(readsOf(control, '/w/data/f.txt')).toBe(2); // 对照:数据块 + EOF 各一次
+    const f = baseFs();
+    small(f);
+    f.hooks.readOut = (p, call, out) =>
+      p === '/w/data/f.txt' && call === 0 ? Buffer.concat([out, Buffer.from('extra')]) : out;
+    expect(outcome(await go(f))).toEqual(failedWith('surface_changed'));
+    expect(readsOf(f, '/w/data/f.txt')).toBe(1);
+  });
+
+  it('E 根的 dev:ino 判据:两个根是同一个对象时在扫描开始前就拒(零打开)', async () => {
+    const control = baseFs();
+    val(await go(control));
+    expect(control.opened.filter((p) => p.startsWith('/w/')).length).toBeGreaterThan(0);
+    const f = baseFs();
+    f.hardlink(LOCAL_ROOTS.proc_stdout, '/w/cap/stderr-alias.txt');
+    expect(
+      outcome(await go(f, { roots: { ...LOCAL_ROOTS, proc_stderr: '/w/cap/stderr-alias.txt' } })),
+    ).toEqual(failedWith('surface_overlap'));
+    expect(f.opened.filter((p) => p.startsWith('/w/'))).toEqual([]);
   });
 });

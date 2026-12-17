@@ -1,6 +1,7 @@
 import { inspect } from 'node:util';
 import { describe, expect, it } from 'vitest';
-import { loadWordSources } from '../../src/leakscan/words.js';
+import { compiledOf, loadWordSources } from '../../src/leakscan/words.js';
+import { FsNotFoundError } from '../../src/ports/fs.js';
 import { settled } from '../helpers/settled.js';
 import {
   baseFs,
@@ -76,7 +77,7 @@ describe('词源载入:四类都必须有', () => {
     r.value.dispose();
     const e = (() => {
       try {
-        r.value.matcher();
+        compiledOf(r.value)?.matcher();
         return undefined;
       } catch (x) {
         return x as { code?: string; detail?: unknown };
@@ -139,6 +140,18 @@ describe('样本文件:fail-closed 的每条属性各有一个负例', () => {
     const g = baseFs();
     g.hooks.fstat = (p, _n, st) => (p === SAMPLES_PATH ? { ...st, ino: '999' } : st);
     expect(await failure(g)).toEqual(unsafe);
+  });
+  it('只有打开后的第一次 fstat 不同(读后 fstat 与末次 lstat 都正常)-> 拒:只有 fd 属性核对能拒', async () => {
+    for (const patch of [{ mode: 0o644 }, { uid: 4242 }, { nlink: 2 }, { ino: '999' }]) {
+      const fs = baseFs();
+      fs.hooks.fstat = (p, call, st) =>
+        p === SAMPLES_PATH && call === 0 ? { ...st, ...patch } : st;
+      expect(await failure(fs), JSON.stringify(patch)).toEqual(unsafe);
+    }
+    // 对照:第一次 fstat 恒等时可载入(拒绝确实来自被改的属性)
+    const ok = baseFs();
+    ok.hooks.fstat = (_p, _call, st) => st;
+    expect(await failure(ok)).toEqual({ ok: true });
   });
   it('读取期间祖先里出现 .git -> 拒:读后再按路径核一遍', async () => {
     const fs = baseFs();
@@ -301,5 +314,133 @@ describe('上限:超出即失败,不截断', () => {
     expect(await failure(fs, { limits: { samplesBytes: 1 << 30 } })).toEqual(failed('limit'));
     expect(await failure(baseFs(), { limits: { words: -1 } })).toEqual(failed('internal'));
     expect(await failure(baseFs(), { limits: { words: 1.5 } })).toEqual(failed('internal'));
+  });
+});
+
+describe('验收修复:key 空白 / 样本路径无损 / 读缓冲区复用', () => {
+  const unsafe = failed('words_unsafe');
+  it('key 带首尾空白:去空白后的写法必命中(原样也入词表);过短判定按去空白后的写法', async () => {
+    for (const wrap of [
+      (k: string) => `${k}\n`,
+      (k: string) => ` ${k} `,
+      (k: string) => `\t${k}\r\n`,
+    ]) {
+      const r = await settled(
+        loadWordSources(loadOpts(baseFs(), { keySource: () => wrap(PROBE) })),
+      );
+      expect(r.ok, JSON.stringify(wrap(PROBE))).toBe(true);
+      if (!r.ok) return;
+      expect(ruleOf(runWhole(r.value, buf(`..${PROBE}..`))), JSON.stringify(wrap(PROBE))).toContain(
+        'word:secret:raw',
+      );
+      // 原样写法同样命中
+      expect(ruleOf(runWhole(r.value, buf(`..${wrap(PROBE)}..`)))).toContain('word:secret:raw');
+    }
+    // 去空白后只有 3 个码点:原样虽长,仍然拒
+    expect(await failure(baseFs(), { keySource: () => '  abc  ' })).toEqual(unsafe);
+  });
+
+  const SAMPLES_DIR = '/home/u/words';
+  it('样本字面路径含不能无损往返的分量(U+FFFD)-> words_unsafe;对照:同形的合法分量可载入', async () => {
+    for (const dir of ['/home/u/bad\uFFFDdir', '/home/u/lone\ud800dir']) {
+      const fs = baseFs();
+      fs.mkdirp(dir, 0o700);
+      fs.writeFile(`${dir}/samples.txt`, `${SAMPLE_A}\n`, 0o600);
+      expect(await failure(fs, { samplesPath: `${dir}/samples.txt` }), dir).toEqual(unsafe);
+    }
+    const ok = baseFs();
+    ok.mkdirp('/home/u/gooddir', 0o700);
+    ok.writeFile('/home/u/gooddir/samples.txt', `${SAMPLE_A}\n`, 0o600);
+    expect(await failure(ok, { samplesPath: '/home/u/gooddir/samples.txt' })).toEqual({ ok: true });
+  });
+  it('realpath 解析出的路径含不能无损往返的分量 / 不是规范绝对路径 -> words_unsafe(读前与读后各查一次)', async () => {
+    for (const real of [
+      '/home/u/ba\uFFFDd/samples.txt',
+      '/home/u/x\ud800y/samples.txt',
+      'relative/samples.txt',
+      '/home//u/samples.txt',
+    ]) {
+      const before = baseFs();
+      before.aliases.set(SAMPLES_PATH, real);
+      expect(await failure(before), real).toEqual(unsafe);
+      // 读取期间才变成这个别名:读后的复核同样拒
+      const after = baseFs();
+      after.hooks.beforeRead = (p, call) => {
+        if (p === SAMPLES_PATH && call === 0) after.aliases.set(SAMPLES_PATH, real);
+      };
+      expect(await failure(after), `after ${real}`).toEqual(unsafe);
+    }
+    // 对照:合法别名可载入
+    const ok = baseFs();
+    ok.aliases.set(SAMPLES_PATH, `${SAMPLES_DIR}/samples.txt`);
+    expect(await failure(ok)).toEqual({ ok: true });
+  });
+
+  /** 复用同一个读缓冲区的端口(合规:`read` 只承诺顺序读与至多 len 字节):每次最多 8 字节,都写进同一块内存。 */
+  class ReusingFs extends LeakMemFs {
+    private readonly shared = new Uint8Array(8);
+    override async read(fd: number, len: number): Promise<Uint8Array> {
+      const got = await super.read(fd, Math.min(len, 8));
+      this.shared.set(got);
+      return this.shared.subarray(0, got.length);
+    }
+  }
+  it('端口复用读缓冲区:前后两块里的样本词都命中(存块取副本)', async () => {
+    const fs = baseFs(() => new ReusingFs());
+    fs.writeFile(SAMPLES_PATH, `${SAMPLE_A}\n${SAMPLE_B}\n`, 0o600);
+    const r = await settled(loadWordSources(loadOpts(fs)));
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(ruleOf(runWhole(r.value, buf(`..${SAMPLE_A}..`)))).toContain('word:sample:raw');
+    expect(ruleOf(runWhole(r.value, buf(`..${SAMPLE_B}..`)))).toContain('word:sample:raw');
+    // 复用确实发生了:样本文件至少被分成 3 次读完
+    expect(fs.readLog.filter((x) => x.path === SAMPLES_PATH).length).toBeGreaterThanOrEqual(3);
+  });
+});
+
+describe('验收修复:端口抛出的 Proxy 不被触碰', () => {
+  /** 任何陷阱查找都计数的 Proxy(handler 自己也是 Proxy:引擎每执行一次对象操作都要先到 handler 上取陷阱)。 */
+  const counting = <T extends object>(target: T): { p: T; traps: () => number } => {
+    let n = 0;
+    const handler = new Proxy(
+      {},
+      {
+        get(): undefined {
+          n++;
+          return undefined;
+        },
+      },
+    ) as ProxyHandler<T>;
+    return { p: new Proxy(target, handler), traps: () => n };
+  };
+  it('样本文件各步骤抛出 Proxy 包装的 FsNotFoundError:陷阱调用数为 0,按不认识的错误兜底分类;真实的 FsNotFoundError 仍按缺失处理', async () => {
+    for (const op of ['lstat', 'realpath', 'open']) {
+      const c = counting(new FsNotFoundError('x'));
+      const fs = baseFs();
+      fs.hooks.throwOn = (o, p) => (o === op && p === SAMPLES_PATH ? c.p : undefined);
+      const r = await failure(fs);
+      expect(r, op).toMatchObject({ code: 'E_LEAK_SCAN_FAILED' });
+      expect(c.traps(), op).toBe(0);
+    }
+    // 对照:未包装的真实 FsNotFoundError 在 lstat 上 = 样本文件缺失
+    const plain = baseFs();
+    plain.hooks.throwOn = (o, p) =>
+      o === 'lstat' && p === SAMPLES_PATH ? new FsNotFoundError(p) : undefined;
+    expect(await failure(plain)).toEqual(failed('words_missing'));
+    // Proxy 的话:不认识 -> 兜底 words_unsafe(不是 words_missing)
+    const c2 = counting(new FsNotFoundError('x'));
+    const wrapped = baseFs();
+    wrapped.hooks.throwOn = (o, p) => (o === 'lstat' && p === SAMPLES_PATH ? c2.p : undefined);
+    expect(await failure(wrapped)).toEqual(failed('words_unsafe'));
+    expect(c2.traps()).toBe(0);
+  });
+  it('.git 探测的 lstat 抛出原型链上带 Proxy 的错误:陷阱调用数为 0', async () => {
+    const c = counting(FsNotFoundError.prototype);
+    const weird = Object.create(c.p) as Error;
+    const fs = baseFs();
+    fs.hooks.throwOn = (o, p) => (o === 'lstat' && p.endsWith('/.git') ? weird : undefined);
+    const r = await failure(fs);
+    expect(r).toMatchObject({ code: 'E_LEAK_SCAN_FAILED' });
+    expect(c.traps()).toBe(0);
   });
 });
