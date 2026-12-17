@@ -3,7 +3,7 @@ import { Automaton } from '../../src/leakscan/automaton.js';
 import { EntryQuota } from '../../src/leakscan/entries.js';
 import { enumerateIndependent } from '../../src/leakscan/enumerate.js';
 import { LeakMatcher } from '../../src/leakscan/match.js';
-import { RuleSet } from '../../src/leakscan/rules.js';
+import { createRuleSet, RuleSet } from '../../src/leakscan/rules.js';
 import { scanSurfaces, type ScanSurfacesInput } from '../../src/leakscan/scan.js';
 import {
   CHANNELS,
@@ -23,6 +23,7 @@ import {
   LeakVocabulary,
 } from '../../src/leakscan/words.js';
 import { FsNotFoundError } from '../../src/ports/fs.js';
+import { DirTooLargeError } from '../../src/ports/leak-fs.js';
 import { KwError } from '../../src/ports/errors.js';
 import { sha256Hex } from '../../src/util/hash.js';
 import { settled, type Settled } from '../helpers/settled.js';
@@ -1159,6 +1160,24 @@ describe('验收修复 B1 / B3:列目录前后全部元数据 + 发现时预占�
     }
   });
 
+  it('独立枚举:列目录前后目录消失(后置 lstat 或 listdir 本身 FsNotFound)-> surface_changed,与扫描侧同一分类', async () => {
+    const mk = (): LeakMemFs => {
+      const f = baseFs();
+      data(f);
+      return f;
+    };
+    const gone = mk();
+    gone.hooks.listdir = (p, call, names) => {
+      if (p === '/w/data' && call === 0) gone.remove('/w/data'); // 返回旧名单,随后目录消失
+      return names;
+    };
+    expect(outcome(await go(gone))).toEqual(failedWith('surface_changed'));
+    const nf = mk();
+    nf.hooks.throwOn = (op, p) =>
+      op === 'listdir' && p === '/w/data' ? new FsNotFoundError(p) : undefined;
+    expect(outcome(await go(nf))).toEqual(failedWith('surface_changed'));
+  });
+
   it('扫描侧:opendir 列完后目录元数据变了 -> surface_changed,且在访问任何子项之前就停(零打开)', async () => {
     const control = baseFs();
     data(control);
@@ -1291,6 +1310,16 @@ describe('验收修复 B4 / B5:封闭 reason 与不触发陷阱', () => {
     f.hooks.throwOn = (o, p) => (o === 'lstat' && p.startsWith('/w/') ? weird : undefined);
     expect(outcome(await go(f))).toEqual(failedWith('surface_unreadable'));
     expect(proto.traps()).toBe(0);
+    // DirTooLargeError:真实对象 -> limit;Proxy 包装 -> 不认识(兜底),陷阱数 0
+    const big = mk();
+    big.hooks.throwOn = (o, p) =>
+      o === 'listdir' && p === '/w/data' ? new DirTooLargeError() : undefined;
+    expect(outcome(await go(big))).toEqual(failedWith('limit'));
+    const bigProxy = counting(new DirTooLargeError());
+    const big2 = mk();
+    big2.hooks.throwOn = (o, p) => (o === 'listdir' && p === '/w/data' ? bigProxy.p : undefined);
+    expect(outcome(await go(big2))).toEqual(failedWith('surface_unreadable'));
+    expect(bigProxy.traps()).toBe(0);
     // 对照:未包装的真实 FsNotFoundError 被认出来
     const g = mk();
     g.hooks.throwOn = (o, p) =>
@@ -1331,7 +1360,13 @@ describe('验收修复 C1:合法句柄的匹配行为改写不得让扫描漏报
     };
     for (const [name, attempt] of Object.entries(attempts))
       expect(caught(attempt), name).toBeInstanceOf(TypeError);
-    for (const x of [vocab, words, m, LeakMatcher.prototype, CompiledWords.prototype])
+    // 规则集的实例同样冻结:自有属性覆盖(defineProperty)也被拒
+    const rs = createRuleSet();
+    expect(
+      caught(() => Object.defineProperty(rs, 'instantiate', { value: dead })),
+      'RuleSet instance',
+    ).toBeInstanceOf(TypeError);
+    for (const x of [vocab, words, m, rs, LeakMatcher.prototype, CompiledWords.prototype])
       expect(Object.isFrozen(x)).toBe(true);
     const v = val(await go(f, { vocab }));
     expect(v.verdict).toBe('hit');

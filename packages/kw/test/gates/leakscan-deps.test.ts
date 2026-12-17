@@ -101,6 +101,41 @@ const compiledOfViolations = (rel: string, code: string): string[] => {
   walk(sf);
   return out;
 };
+/** 本文件把导入的 `compiledOf` 再导出(`export { compiledOf }` / `export default compiledOf` / `export const x = compiledOf`)。 */
+const reexportsCompiledOf = (code: string): boolean => {
+  const sf = ts.createSourceFile('x.ts', code, ts.ScriptTarget.Latest, true);
+  let bad = false;
+  const walk = (n: ts.Node): void => {
+    if (
+      ts.isExportDeclaration(n) &&
+      n.moduleSpecifier === undefined &&
+      n.exportClause !== undefined &&
+      ts.isNamedExports(n.exportClause) &&
+      n.exportClause.elements.some((e) => (e.propertyName ?? e.name).text === 'compiledOf')
+    )
+      bad = true;
+    if (
+      ts.isExportAssignment(n) &&
+      ts.isIdentifier(n.expression) &&
+      n.expression.text === 'compiledOf'
+    )
+      bad = true;
+    if (
+      ts.isVariableStatement(n) &&
+      n.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword) === true &&
+      n.declarationList.declarations.some(
+        (d) =>
+          d.initializer !== undefined &&
+          ts.isIdentifier(d.initializer) &&
+          d.initializer.text === 'compiledOf',
+      )
+    )
+      bad = true;
+    ts.forEachChild(n, walk);
+  };
+  walk(sf);
+  return bad;
+};
 const targetOf = (rel: string, spec: string): string =>
   posix.normalize(posix.join(posix.dirname(rel), spec));
 /** 用语法树抽模块说明符:静态 import / export-from / import = require / import() / import 类型;目标不是字符串字面量的一律记为不可判定。 */
@@ -161,6 +196,19 @@ describe('依赖闸:leakscan/(KW5 S5.5-a)', () => {
     expect(all.flatMap((f) => compiledOfViolations(f.rel, f.text))).toEqual([]);
     const scan = all.find((f) => f.rel === COMPILED_OF_USER);
     expect(scan?.text).toContain('compiledOf'); // 对照:唯一的使用者确实在用
+    expect(reexportsCompiledOf(scan?.text ?? '<missing>')).toBe(false); // 唯一的使用者不得再导出它
+  });
+  it('负:再导出被发现(命名导出 / 默认导出 / 导出常量);普通使用不算', () => {
+    for (const code of [
+      "import { compiledOf } from './words.js'; export { compiledOf };",
+      "import { compiledOf } from './words.js'; export { compiledOf as get };",
+      "import { compiledOf } from './words.js'; export default compiledOf;",
+      "import { compiledOf } from './words.js'; export const get = compiledOf;",
+    ])
+      expect(reexportsCompiledOf(code), code).toBe(true);
+    expect(
+      reexportsCompiledOf("import { compiledOf } from './words.js'; const x = compiledOf(v);"),
+    ).toBe(false);
   });
   it('负:compiledOf 的各种外部取法都被发现;scan.ts 自己放行', () => {
     for (const code of [

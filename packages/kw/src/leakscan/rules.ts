@@ -278,6 +278,7 @@ export class RuleSet {
   readonly #makers: readonly Make[];
   constructor(makers: readonly Make[]) {
     this.#makers = makers;
+    Object.freeze(this);
   }
   instantiate(): { feed(b: number, off: number, emit: Emit): void; end(emit: Emit): void } {
     const ms = this.#makers.map((m) => m());

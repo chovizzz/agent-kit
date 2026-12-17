@@ -146,7 +146,7 @@ describe('DFA 缓存:成员集合随输入增长的最坏形态', () => {
     expect(r.hits.length).toBe(want.length);
   });
 
-  it('DFA 状态数不再是失败条件:编译预算恰好够 NFA 时,登记的 DFA 状态数远超它仍不失败,结果与不限预算一致', () => {
+  it('反复重登记不消耗编译预算:NFA 预算恰好够用时,累计登记的 DFA 状态数远超它仍不失败,结果与不限预算一致', () => {
     const used = new CompiledWords(WORDS, DEFAULT_WORD_LIMITS).counters().states;
     const v = new CompiledWords(WORDS, {
       ...DEFAULT_WORD_LIMITS,
@@ -162,6 +162,52 @@ describe('DFA 缓存:成员集合随输入增长的最坏形态', () => {
     expect(got.ok).toBe(true);
     expect(got.hits).toEqual(runWhole(unlimited(), input, true));
     const interned = statsOf(v).reduce((a, s) => a + s.interned, 0);
-    expect(interned).toBeGreaterThan(used); // 对照:确实超过了旧上限
+    expect(interned).toBeGreaterThan(used); // 累计登记数确实远超 NFA 预算(同一成员集合被逐出再登记也计)
+  });
+});
+
+describe('DFA 缓存:计量的独立判据(成员数与接受表都计入,边界精确)', () => {
+  // 一个词 `abcd`(合成标记:只有 raw,区分大小写):状态集合可手算。
+  //   起始 {根}(1 个成员)、a {根,n1}、ab {根,n2}、abc {根,n3}(各 2 个成员)、abcd {根,n4}(2 个成员 + 1 项接受)。
+  // 单状态估算 = 1416 + 8 × 成员数 + 8 × 接受项数(这里按常数独立写出,不引用实现里的函数)。
+  const COSTS = [1416 + 8, 1416 + 16, 1416 + 16, 1416 + 16, 1416 + 16 + 8];
+  const TOTAL = COSTS.reduce((a, b) => a + b, 0); // 7160
+  const mk = (exactCap: number): CompiledWords =>
+    new CompiledWords([{ cls: 'synthetic_marker', text: 'abcd' }], {
+      ...DEFAULT_WORD_LIMITS,
+      dfaCacheBytes: exactCap * 2, // 每台自动机各取一半
+    });
+  const feedAbcd = (v: CompiledWords): void => {
+    const s = v.matcher().stream(() => undefined, false);
+    s.feed(Buffer.from('abcd'));
+    s.end();
+  };
+
+  it('预算恰好容纳五个状态:不清空,计量值 = 手算总和', () => {
+    const v = mk(TOTAL);
+    feedAbcd(v);
+    const exact = statsOf(v)[0];
+    expect(exact).toMatchObject({ bytes: TOTAL, clears: 0, states: 5, interned: 5, cap: TOTAL });
+    expect(exact?.max_state_bytes).toBe(COSTS[4]);
+  });
+
+  it('预算少一个字节:登记第五个状态时清空,之后只剩它自己', () => {
+    const v = mk(TOTAL - 1);
+    feedAbcd(v);
+    const exact = statsOf(v)[0];
+    expect(exact).toMatchObject({
+      bytes: COSTS[4],
+      clears: 1,
+      states: 1,
+      interned: 5,
+    });
+  });
+
+  it('命中不受清空影响(两种预算下 abcd 都在偏移 3 报出)', () => {
+    for (const cap of [TOTAL, TOTAL - 1, 0]) {
+      expect(runWhole(mk(cap), Buffer.from('abcd'), false), String(cap)).toEqual([
+        'word:synthetic_marker:raw@3',
+      ]);
+    }
   });
 });

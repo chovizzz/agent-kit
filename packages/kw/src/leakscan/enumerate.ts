@@ -56,6 +56,8 @@ export async function enumerateIndependent(
       if (!sameStat(st, after)) throw leakFail('surface_changed');
     } catch (e) {
       if (isDirTooLarge(e)) throw leakFail('limit');
+      // 列目录前后目录消失:与扫描侧同一分类
+      if (isFsNotFound(e)) throw leakFail('surface_changed');
       throw mapIo(e, 'surface_unreadable');
     }
     quota.reserve(names.length);
