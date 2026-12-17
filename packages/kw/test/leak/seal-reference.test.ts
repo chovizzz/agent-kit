@@ -198,7 +198,13 @@ describe('authorizeReference:PASS 之后授权后续引用', () => {
     const { fs, run } = await sealedWorld();
     let opens = 0;
     fs.hook = (e): void => {
-      if (e.op === 'open:read' && e.path === '/w/data/a.txt' && ++opens === 2) flip(fs, e.path);
+      if (
+        e.phase === 'before' &&
+        e.op === 'open:read' &&
+        e.path === '/w/data/a.txt' &&
+        ++opens === 2
+      )
+        flip(fs, e.path);
     };
     const r = await auth(fs, run);
     expect(opens).toBe(2); // 第二次读取发生在第二遍

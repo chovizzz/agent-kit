@@ -143,7 +143,10 @@ const PIECE = 1 << 20;
  * `files.json` 的规范 JSON(顶层键按码元序:attempt_id, files, live, manifest, roots, run_id, run_location, schema, seal_id),
  * 逐条累计编码字节,超过 256 MiB 立即停(`limit`),不先整体分配超限内容。返回分块与整体摘要 / 长度(复读比对用)。
  */
-export function encodeFiles(rec: FilesRecord): {
+export function encodeFiles(
+  rec: FilesRecord,
+  max: number = FILES_MAX_BYTES,
+): {
   chunks: Buffer[];
   length: number;
   sha256: string;
@@ -165,7 +168,7 @@ export function encodeFiles(rec: FilesRecord): {
     const n = Buffer.byteLength(s, 'utf8');
     length += n;
     // MUTATION-ANCHOR: M-SEAL-FILES-CAP(files.json 逐条累计编码字节,超 256 MiB 即停,不先整体分配)
-    if (length > FILES_MAX_BYTES) throw leakFail('limit');
+    if (length > max) throw leakFail('limit');
     cur.push(s);
     curBytes += n;
     if (curBytes >= PIECE) flush();

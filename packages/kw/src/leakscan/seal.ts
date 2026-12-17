@@ -175,6 +175,28 @@ function readProof(
   }
 }
 
+/** 自测回执的快照(入参一次性读出,首个 await 之前):读取抛错 -> null(之后按「不符」处理)。 */
+function snapshotSelftest(r: unknown): unknown {
+  try {
+    const x = r as {
+      run_id?: unknown;
+      completed?: unknown;
+      probed?: unknown;
+      readonly_fixture_hit?: unknown;
+      probes_removed?: unknown;
+    };
+    return {
+      run_id: x.run_id,
+      completed: x.completed,
+      probed: Array.isArray(x.probed) ? [...(x.probed as unknown[])] : null,
+      readonly_fixture_hit: x.readonly_fixture_hit,
+      probes_removed: x.probes_removed,
+    };
+  } catch {
+    return null;
+  }
+}
+
 /** 自测回执:标量一次读出;run_id 相符、三个布尔都为 true、probed 恰为适用可写频道集合,否则 `attempt_not_ended`。 */
 function readSelftest(
   r: unknown,
@@ -231,7 +253,7 @@ async function run(i: SealRunInput): Promise<SealOutcome> {
   const given: Record<string, unknown> =
     typeof i.surfaces === 'object' && i.surfaces !== null ? { ...i.surfaces } : {};
   const receipts = snapshotReceipts(i.receipts);
-  const selftestIn = i.selftest;
+  const selftestIn = snapshotSelftest(i.selftest);
   const limits = i.limits === undefined ? undefined : { ...i.limits };
   const maxEntries = i.maxEntries === undefined ? SEAL_MAX_ENTRIES : i.maxEntries;
   if (!Number.isSafeInteger(maxEntries) || maxEntries < 1) throw leakFail('internal');
