@@ -727,7 +727,7 @@ describe('证明与回执里的数组:有界按下标复制,不调用输入对�
   });
   it('自测回执 probed 比适用可写频道多一项 -> 不逐项读就拒,零写入;恰好等长则逐项读并通过', async () => {
     const good = selftestOf(rootsOf('local'));
-    const run1 = async (probed: readonly ChannelId[]) => {
+    const run1 = async (probed: readonly string[]) => {
       const c = { reads: 0 };
       const spy = new Proxy([...probed], {
         get(t, key, rcv): unknown {
@@ -736,7 +736,9 @@ describe('证明与回执里的数组:有界按下标复制,不调用输入对�
         },
       });
       const fs = makeWorld();
-      const { r } = await sealWith(fs, () => undefined, { selftest: { ...good, probed: spy } });
+      const { r } = await sealWith(fs, () => undefined, {
+        selftest: { ...good, probed: spy as ChannelId[] },
+      });
       return { r, fs, reads: c.reads };
     };
     const long = await run1([...good.probed, 'tool_worktree']);
