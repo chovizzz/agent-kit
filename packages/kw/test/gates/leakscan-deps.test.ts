@@ -487,7 +487,17 @@ const restrictedReexports = (
   }
   const rooted = (e: ts.Expression): boolean => {
     let x: ts.Expression = e;
-    while (ts.isPropertyAccessExpression(x) || ts.isElementAccessExpression(x)) x = x.expression;
+    // 属性 / 下标访问,以及不改变运行时值的语法包装(括号、as、satisfies、!、<T>)都剥掉再看根
+    while (
+      ts.isPropertyAccessExpression(x) ||
+      ts.isElementAccessExpression(x) ||
+      ts.isParenthesizedExpression(x) ||
+      ts.isAsExpression(x) ||
+      ts.isSatisfiesExpression(x) ||
+      ts.isNonNullExpression(x) ||
+      ts.isTypeAssertionExpression(x)
+    )
+      x = x.expression;
     return ts.isIdentifier(x) && local.has(x.text);
   };
   for (const st of sf.statements) {
@@ -543,6 +553,9 @@ describe('依赖闸:受限模块不得被再导出（KW5 S5.5-b 修复单 1）',
       "export { publish as p } from './atomic.js';",
       "import { publish } from './atomic.js'; export { publish };",
       "import { publish as p } from './atomic.js'; export { p };",
+      "import { publish } from './atomic.js'; export const p = (publish);",
+      "import { publish } from './atomic.js'; export const p = publish as unknown;",
+      "import { publish } from './atomic.js'; export default publish!;",
       "import * as a from './atomic.js'; export { a };",
       "import a from './atomic.js'; export default a;",
       "import * as a from './atomic.js'; export const f = a.publish;",

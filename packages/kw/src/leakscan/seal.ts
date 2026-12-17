@@ -194,7 +194,7 @@ function readProof(
 }
 
 /** 自测回执的快照(入参一次性读出,首个 await 之前):读取抛错 -> null(之后按「不符」处理)。 */
-function snapshotSelftest(r: unknown): unknown {
+function snapshotSelftest(r: unknown, maxProbed: number): unknown {
   try {
     const x = r as {
       run_id?: unknown;
@@ -206,7 +206,7 @@ function snapshotSelftest(r: unknown): unknown {
     return {
       run_id: x.run_id,
       completed: x.completed,
-      probed: copyArray(x.probed, CHANNELS.length),
+      probed: copyArray(x.probed, maxProbed),
       readonly_fixture_hit: x.readonly_fixture_hit,
       probes_removed: x.probes_removed,
     };
@@ -229,7 +229,7 @@ function readSelftest(
       readonly_fixture_hit?: unknown;
       probes_removed?: unknown;
     };
-    const probed = copyArray(x.probed, CHANNELS.length);
+    const probed = copyArray(x.probed, writable.length);
     const c = {
       run_id: x.run_id,
       completed: x.completed,
@@ -271,13 +271,17 @@ async function run(i: SealRunInput): Promise<SealOutcome> {
   const given: Record<string, unknown> =
     typeof i.surfaces === 'object' && i.surfaces !== null ? { ...i.surfaces } : {};
   const receipts = snapshotReceipts(i.receipts);
-  const selftestIn = snapshotSelftest(i.selftest);
   const limits = i.limits === undefined ? undefined : { ...i.limits };
   const maxEntries = i.maxEntries === undefined ? SEAL_MAX_ENTRIES : i.maxEntries;
   if (!Number.isSafeInteger(maxEntries) || maxEntries < 1) throw leakFail('internal');
   const maxFilesBytes = i.maxFilesBytes === undefined ? FILES_MAX_BYTES : i.maxFilesBytes;
   if (!Number.isSafeInteger(maxFilesBytes) || maxFilesBytes < 1) throw leakFail('internal');
   if (loc !== 'local' && loc !== 'remote') throw leakFail('internal');
+  // 回执按本次适用的可写频道数限长后再逐项复制(仍在首个 await 之前)
+  const selftestIn = snapshotSelftest(
+    i.selftest,
+    CHANNELS.filter((c) => c[loc] && c.kind === 'writable').length,
+  );
   if (typeof run_id !== 'string' || !RUN_ID_RE.test(run_id)) throw leakFail('control_unsafe');
   if (typeof controlRoot !== 'string' || typeof uid !== 'number') throw leakFail('control_unsafe');
   if (!isCanonicalPath(toolRepoRoot)) throw leakFail('control_unsafe');

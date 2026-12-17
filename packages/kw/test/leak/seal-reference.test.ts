@@ -372,6 +372,7 @@ describe('authorizeReference:第二遍覆盖全部适用频道,并与扫描共�
     };
     expect((await auth(fs, run)).ok).toBe(true);
     expect(order.filter((x) => x === 'wt').length).toBe(2); // 扫描一次、第二遍一次
+    expect(order.filter((x) => x === 'data').length).toBe(2);
     expect(order.lastIndexOf('wt')).toBeGreaterThan(order.lastIndexOf('data'));
   });
 
@@ -397,6 +398,24 @@ describe('authorizeReference:第二遍覆盖全部适用频道,并与扫描共�
     expect(c.fs.exists(VOID)).toBe(false);
   });
 
+  it('B:全扫之后工作树链接目标变长、只超单项上限 -> limit,没有 void;对照:不收紧则判 stale', async () => {
+    const swap = (fs: DurableFs) => (): void => {
+      fs.remove('/repo/src/l');
+      fs.symlink('/repo/src/l', 'y'.repeat(60));
+    };
+    const world = async (limits: { fileBytes?: number }) => {
+      const { fs, run } = await sealedWorld();
+      fs.symlink('/repo/src/l', 'x.ts');
+      const fired = armAtSecondListing(fs, '/repo/src', swap(fs));
+      const r = await auth(fs, run, { limits });
+      expect(fired()).toBe(true);
+      expect(fs.exists(VOID)).toBe(false);
+      return outcomeOf(r);
+    };
+    expect(await world({ fileBytes: 50 })).toEqual(failedWith('limit'));
+    expect(await world({})).toEqual(failedWith('stale'));
+  });
+
   it('B:全扫之后增长超过收紧的跨面总上限 -> limit（没有 void）;总上限足够时同样的增长判 stale', async () => {
     const total = [...liveFiles(makeWorld(), rootsOf('local')).values()].reduce(
       (a, b) => a + b.length,
@@ -407,15 +426,19 @@ describe('authorizeReference:第二遍覆盖全部适用频道,并与扫描共�
     const fired = armAtSecondListing(fs, '/w/data', () =>
       fs.append('/w/data/a.txt', 'x'.repeat(100)),
     );
+    const opens = countOpens(fs, '/w/data/a.txt');
     const r = await auth(fs, run, { limits: { totalBytes: total + wt + 10 } });
     expect(fired()).toBe(true);
     expect(outcomeOf(r)).toEqual(failedWith('limit'));
+    expect(opens.n).toBe(1); // 只有扫描读过:累计超额在第二遍打开任何文件之前就被拒
     expect(fs.exists(VOID)).toBe(false);
     const c = await sealedWorld();
     armAtSecondListing(c.fs, '/w/data', () => c.fs.append('/w/data/a.txt', 'x'.repeat(100)));
+    const copens = countOpens(c.fs, '/w/data/a.txt');
     expect(
       outcomeOf(await auth(c.fs, c.run, { limits: { totalBytes: total + wt + 1000 } })),
     ).toEqual(failedWith('stale'));
+    expect(copens.n).toBe(2);
   });
 
   it('B:条目额度用有效 files:恰好够用通过;全扫之后多出一个文件 -> limit,没有 void;额度多一个则判 stale', async () => {
@@ -454,6 +477,8 @@ describe('authorizeReference:第二遍覆盖全部适用频道,并与扫描共�
     }
     expect(ops).toBe(0);
     expect(fs.trace.length).toBe(n);
+    expect(outcomeOf(await auth(fs, run, { limits: { hits: 0 } }))).toEqual(failedWith('internal'));
+    expect(ops).toBe(0);
     ops = 0;
     expect((await auth(fs, run)).ok).toBe(true); // 对照:合法入参会有文件系统操作
     expect(ops).toBeGreaterThan(0);

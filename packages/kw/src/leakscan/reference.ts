@@ -243,7 +243,9 @@ async function authorize(i: AuthorizeReferenceInput): Promise<ReferenceAuthoriza
         if (e.size > limits.fileBytes) throw leakFail('limit');
         planned += e.size;
       } else if (e.kind === 'symlink') {
-        planned += e.link?.length ?? 0;
+        const n = e.link?.length ?? 0;
+        if (n > limits.fileBytes) throw leakFail('limit');
+        planned += n;
       }
       if (planned > limits.totalBytes) throw leakFail('limit');
     }

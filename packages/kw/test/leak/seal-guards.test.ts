@@ -725,6 +725,28 @@ describe('证明与回执里的数组:有界按下标复制,不调用输入对�
     passedOf(ok.r);
     expect(counts.n).toBe(0);
   });
+  it('自测回执 probed 比适用可写频道多一项 -> 不逐项读就拒,零写入;恰好等长则逐项读并通过', async () => {
+    const good = selftestOf(rootsOf('local'));
+    const run1 = async (probed: readonly ChannelId[]) => {
+      const c = { reads: 0 };
+      const spy = new Proxy([...probed], {
+        get(t, key, rcv): unknown {
+          if (typeof key === 'string' && /^\d+$/.test(key)) c.reads++;
+          return Reflect.get(t, key, rcv);
+        },
+      });
+      const fs = makeWorld();
+      const { r } = await sealWith(fs, () => undefined, { selftest: { ...good, probed: spy } });
+      return { r, fs, reads: c.reads };
+    };
+    const long = await run1([...good.probed, 'tool_worktree']);
+    expect(outcomeOf(long.r)).toEqual(failedWith('attempt_not_ended'));
+    expect(long.reads).toBe(0);
+    expect(long.fs.trace).toEqual([]);
+    const exact = await run1(good.probed);
+    passedOf(exact.r);
+    expect(exact.reads).toBe(good.probed.length);
+  });
   it('过长的数组在复制前就被拒（不逐项读）:length 超过适用频道数', async () => {
     const fs = makeWorld();
     let reads = 0;
