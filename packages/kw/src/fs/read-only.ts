@@ -8,10 +8,13 @@
 import { KwError } from '../ports/errors.js';
 import type { FsPort } from '../ports/fs.js';
 
+/** `open` 的类型只收 `'read'`(编译期就拒掉其它模式);运行时仍逐一核对,因为结构类型可被完整 `FsPort` 满足。 */
 export type ReadOnlyFs = Pick<
   FsPort,
-  'lstat' | 'realpath' | 'opendir' | 'open' | 'fstat' | 'read' | 'close'
->;
+  'lstat' | 'realpath' | 'opendir' | 'fstat' | 'read' | 'close'
+> & {
+  open(p: string, mode: 'read', perm?: number): Promise<number>;
+};
 
 const refuse = (): never => {
   throw new KwError('E_REAL_CORPUS_GATE', { reason: 'read_only' });

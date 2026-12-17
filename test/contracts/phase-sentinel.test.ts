@@ -92,23 +92,23 @@ describe('M13-8 builtPhaseOf / parsePhaseSentinelTail', () => {
       ),
     );
   });
-  it('属性的两个分支都显式覆盖:相等 → 返回常量(不是 -1);不相等 → -1(不是任一侧的值);随机生成命中两个分支的次数各自非零', () => {
+  it('属性的两个分支都显式覆盖:相等 → 返回常量(不是 -1);不相等 → -1(不是任一侧的值);小定义域穷举两个分支的组数确定', () => {
     expect(builtPhaseOf(`${PREFIX}0@@`, 0)).toBe(0);
     expect(builtPhaseOf(`${PREFIX}7@@`, 7)).toBe(7);
     expect(builtPhaseOf(`${PREFIX}0@@`, 1)).toBe(-1);
     expect(builtPhaseOf(`${PREFIX}1@@`, 0)).toBe(-1);
+    // 小定义域穷举(不靠随机计数):4 × 4 = 16 组,相等 4 组、不等 12 组
     let equal = 0;
     let unequal = 0;
-    fc.assert(
-      fc.property(fc.integer({ min: 0, max: 3 }), fc.integer({ min: 0, max: 3 }), (n, c) => {
+    for (const n of [0, 1, 2, 3]) {
+      for (const c of [0, 1, 2, 3]) {
         if (n === c) equal++;
         else unequal++;
-        expect(builtPhaseOf(`${PREFIX}${n}@@`, c)).toBe(n === c ? c : -1);
-      }),
-      { numRuns: 200 },
-    );
-    expect(equal).toBeGreaterThan(0);
-    expect(unequal).toBeGreaterThan(0);
+        expect(builtPhaseOf(`${PREFIX}${n}@@`, c), `${n}/${c}`).toBe(n === c ? c : -1);
+      }
+    }
+    expect(equal).toBe(4);
+    expect(unequal).toBe(12);
   });
   it('尾部形态不对(前导零 / 负号 / 小数 / 空 / 无结尾 / 多余尾巴)→ undefined,builtPhaseOf = -1', () => {
     for (const bad of [

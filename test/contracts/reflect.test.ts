@@ -291,13 +291,16 @@ describe('R0-6 checkPatternSafety(ReDoS 保守检查)', () => {
     });
   });
 
-  it('对抗输入下被放行的模式确实很快(实测,不是证明):各放行样例对 4KiB 对抗串 <200ms', () => {
+  it('对抗输入下被放行的模式确实很快(实测,不是证明):各放行样例对 4KiB 对抗串 <200ms CPU 时间', () => {
     const attack = `${'a'.repeat(4000)}!`;
     for (const p of safe) {
       const re = new RegExp(p, 'u');
-      const t0 = Date.now();
+      // 量 CPU 时间而不是墙钟:机器忙时的等待不算;灾难性回溯烧的是 CPU,阈值不变仍会红
+      const c0 = process.cpuUsage();
       re.test(attack);
-      expect(Date.now() - t0, p).toBeLessThan(200);
+      const c = process.cpuUsage(c0);
+      const ms = (c.user + c.system) / 1000;
+      expect(ms, `${p}: ${ms.toFixed(1)}ms CPU`).toBeLessThan(200);
     }
   });
 });
