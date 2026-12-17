@@ -599,14 +599,14 @@ describe('封存复制的字节预算', () => {
     const ok = await seal(c, { limits: { fileBytes: 50 } });
     expect(passedOf(ok.r).outcome).toBe('passed');
   });
-  it('扫描后增长超过收紧的跨面总上限 -> limit;对照:总上限足够时通过', async () => {
+  it('扫描后增长超过收紧的跨面总上限 -> limit;对照:总上限足够时同样的增长判为 stale', async () => {
     const fs = makeWorld();
     grow(fs);
     const r = await seal(fs, { limits: { totalBytes: 160 } });
     expect(outcomeOf(r.r)).toEqual(failedWith('limit'));
     const c = makeWorld();
     grow(c);
-    const ok = await seal(c, { limits: { totalBytes: 1000 } });
-    expect(ok.r.ok).toBe(true);
+    const other = await seal(c, { limits: { totalBytes: 1000 } });
+    expect(outcomeOf(other.r)).toEqual(failedWith('stale')); // 额度够:复制完成,由内容比对发现源已变
   });
 });
