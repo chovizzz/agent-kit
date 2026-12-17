@@ -297,3 +297,159 @@ describe('依赖闸:leakscan/(KW5 S5.5-a)', () => {
     expect(violations('leakscan/x.ts', "const m = await import('node:crypto');")).toEqual([]);
   });
 });
+
+/**
+ * KW5 S5.5-b:封存层的出入口约束。
+ * - `seal.ts`(`sealRun`)只许 leakscan/ 内部导入;S5.5-c 落地时只放行其启动器一个文件(此处列表届时增加一项,不得更多);
+ * - `atomic.ts`(「写全 + fsync + link 不覆盖」两步原语)只许 `seal.ts` 与 `reference.ts` 导入:它不对外成为「提交 PASS」入口;
+ * - `sealedInternals`(句柄登记表里的内部数据)只许 `reference.ts` 取用;发布字节只许来自 `openSealed`。
+ */
+const SEAL_IMPORTERS_OUTSIDE_LEAKSCAN: readonly string[] = [];
+/** 某文件从目标模块导入 / 再导出的绑定名;命名空间、默认、副作用、动态、require、import 类型一律记为 `*`。 */
+const bindingsFrom = (rel: string, code: string, target: string): string[] => {
+  const sf = ts.createSourceFile('x.ts', code, ts.ScriptTarget.Latest, true);
+  const hits = (spec: ts.Node | undefined): boolean =>
+    spec !== undefined &&
+    ts.isStringLiteralLike(spec) &&
+    spec.text.startsWith('.') &&
+    targetOf(rel, spec.text) === target;
+  const out: string[] = [];
+  const walk = (n: ts.Node): void => {
+    if (ts.isImportDeclaration(n) && hits(n.moduleSpecifier)) {
+      const c = n.importClause;
+      const nb = c?.namedBindings;
+      if (c === undefined || c.name !== undefined || (nb !== undefined && ts.isNamespaceImport(nb)))
+        out.push('*');
+      if (nb !== undefined && ts.isNamedImports(nb))
+        for (const e of nb.elements) out.push((e.propertyName ?? e.name).text);
+    } else if (ts.isExportDeclaration(n) && hits(n.moduleSpecifier)) {
+      const c = n.exportClause;
+      if (c === undefined || ts.isNamespaceExport(c)) out.push('*');
+      else for (const e of c.elements) out.push((e.propertyName ?? e.name).text);
+    } else if (
+      ts.isCallExpression(n) &&
+      (n.expression.kind === ts.SyntaxKind.ImportKeyword ||
+        (ts.isIdentifier(n.expression) && n.expression.text === 'require')) &&
+      hits(n.arguments[0])
+    )
+      out.push('*');
+    else if (
+      ts.isImportEqualsDeclaration(n) &&
+      ts.isExternalModuleReference(n.moduleReference) &&
+      hits(n.moduleReference.expression)
+    )
+      out.push('*');
+    else if (ts.isImportTypeNode(n) && ts.isLiteralTypeNode(n.argument) && hits(n.argument.literal))
+      out.push('*');
+    ts.forEachChild(n, walk);
+  };
+  walk(sf);
+  return out;
+};
+/** 某文件导出的**值**名字(函数 / 类 / 变量 / `export { }`;`export type` 与接口、类型别名不算)。 */
+const exportedValues = (code: string): string[] => {
+  const sf = ts.createSourceFile('x.ts', code, ts.ScriptTarget.Latest, true);
+  const out: string[] = [];
+  const exported = (n: ts.Node): boolean =>
+    ts.canHaveModifiers(n) &&
+    (ts.getModifiers(n) ?? []).some((m) => m.kind === ts.SyntaxKind.ExportKeyword);
+  for (const st of sf.statements) {
+    if (ts.isFunctionDeclaration(st) && exported(st) && st.name !== undefined)
+      out.push(st.name.text);
+    else if (ts.isClassDeclaration(st) && exported(st) && st.name !== undefined)
+      out.push(st.name.text);
+    else if (ts.isVariableStatement(st) && exported(st))
+      for (const d of st.declarationList.declarations)
+        if (ts.isIdentifier(d.name)) out.push(d.name.text);
+    if (
+      ts.isExportDeclaration(st) &&
+      !st.isTypeOnly &&
+      st.exportClause !== undefined &&
+      ts.isNamedExports(st.exportClause)
+    )
+      for (const e of st.exportClause.elements) if (!e.isTypeOnly) out.push(e.name.text);
+  }
+  return out.sort();
+};
+
+describe('依赖闸:封存层(KW5 S5.5-b)', () => {
+  const all = srcFiles();
+  const lk = all.filter((f) => f.rel.startsWith('leakscan/'));
+  const importersOf = (target: string): Array<{ rel: string; names: string[] }> =>
+    all
+      .map((f) => ({ rel: f.rel, names: bindingsFrom(f.rel, f.text, target) }))
+      .filter((x) => x.names.length > 0);
+
+  it('封存层各模块都在,依赖零违规(沿用 a 块的允许层)', () => {
+    const names = lk.map((f) => f.rel);
+    for (const n of [
+      'atomic',
+      'control',
+      'freeze',
+      'fsio',
+      'records',
+      'reference',
+      'seal',
+      'sealed-run',
+    ])
+      expect(names, n).toContain(`leakscan/${n}.ts`);
+    expect(lk.flatMap((f) => violations(f.rel, f.text))).toEqual([]);
+    for (const f of lk) expect(globalsOf(f.text), f.rel).toEqual([]);
+  });
+
+  it('seal.ts 只被 leakscan/ 之外的受控文件导入(目前没有任何一个);对外只导出 sealRun', () => {
+    const outside = importersOf('leakscan/seal.js')
+      .map((x) => x.rel)
+      .filter((r) => !r.startsWith('leakscan/'));
+    expect(outside).toEqual([...SEAL_IMPORTERS_OUTSIDE_LEAKSCAN]);
+    const seal = all.find((f) => f.rel === 'leakscan/seal.ts');
+    expect(exportedValues(seal?.text ?? '<missing>')).toEqual(['sealRun']);
+  });
+
+  it('atomic.ts 只被 seal.ts 与 reference.ts 导入;它们确实在用(对照)', () => {
+    const who = importersOf('leakscan/atomic.js');
+    expect(who.map((x) => x.rel).sort()).toEqual(['leakscan/reference.ts', 'leakscan/seal.ts']);
+    expect(who.every((x) => x.names.includes('publish') && x.names.includes('prepare'))).toBe(true);
+  });
+
+  it('sealedInternals 只被 reference.ts 取用;命名空间 / 默认 / 动态取法都算', () => {
+    const who = importersOf('leakscan/sealed-run.js');
+    const bad = who.filter(
+      (x) =>
+        x.rel !== 'leakscan/reference.ts' &&
+        (x.names.includes('sealedInternals') || x.names.includes('*')),
+    );
+    expect(bad).toEqual([]);
+    expect(who.find((x) => x.rel === 'leakscan/reference.ts')?.names).toContain('sealedInternals');
+  });
+
+  it('负:各种导入形态都被 bindingsFrom 发现;无关模块不算', () => {
+    const t = 'leakscan/atomic.js';
+    for (const code of [
+      "import { publish } from './atomic.js';",
+      "import { publish as p } from './atomic.js';",
+      "import * as a from './atomic.js';",
+      "import a from './atomic.js';",
+      "import './atomic.js';",
+      "export * from './atomic.js';",
+      "export { publish } from './atomic.js';",
+      "const m = await import('./atomic.js');",
+      "const m = require('./atomic.js');",
+      "import m = require('./atomic.js');",
+      "type T = import('./atomic.js').Prepared;",
+    ])
+      expect(bindingsFrom('leakscan/x.ts', code, t).length, code).toBeGreaterThan(0);
+    expect(bindingsFrom('leakscan/x.ts', "import { x } from './types.js';", t)).toEqual([]);
+    expect(bindingsFrom('cli/x.ts', "import { publish } from '../leakscan/atomic.js';", t)).toEqual(
+      ['publish'],
+    );
+  });
+
+  it('负:exportedValues 把导出的函数 / 常量 / 类 / export { } 都算作值;类型不算', () => {
+    expect(
+      exportedValues(
+        'export function a() {}\nexport const b = 1;\nexport class C {}\nconst d = 2;\nexport { d };\nexport type T = 1;\nexport interface I {}\nexport type { T as U };',
+      ),
+    ).toEqual(['C', 'a', 'b', 'd']);
+  });
+});

@@ -177,3 +177,37 @@ export function treeDigest(entries: readonly Entry[]): string {
   }
   return h.digest('hex');
 }
+
+/** 可移植内容摘要的输入项:`Entry` 与封存清单项都满足它。 */
+export type ContentItem = {
+  readonly rel: Buffer;
+  readonly kind: EntryKind;
+  readonly size: number;
+  readonly sha: string | null;
+};
+
+/**
+ * 可移植内容摘要(S5.5-b):按路径字节排序,对 `{rel, kind, size(目录记 0), sha(目录为空串)}` 做带长度前缀的 sha256,
+ * 域分隔串 `leakscan-content-v1`;**不含** dev / ino / mode / nlink / mtime(同一内容在活跃面与快照里摘要相同)。
+ * 文件根的 rel 即 basename,目录根的 rel 为空串。扫描与封存共用这一个函数。
+ */
+export function contentDigest(items: readonly ContentItem[]): string {
+  const h = createHash('sha256');
+  const put = (b: Buffer | string): void => {
+    const x = typeof b === 'string' ? Buffer.from(b, 'utf8') : b;
+    const n = Buffer.alloc(8);
+    n.writeBigUInt64BE(BigInt(x.length));
+    h.update(n);
+    h.update(x);
+  };
+  put('leakscan-content-v1');
+  const sorted = [...items].sort((a, b) => Buffer.compare(a.rel, b.rel));
+  for (const e of sorted) {
+    put(e.rel);
+    put(e.kind);
+    // MUTATION-ANCHOR: M-SEAL-CONTENT-DIGEST(摘要必须含类型、大小与内容摘要;目录大小记 0、摘要记空串;不含任何设备相关字段)
+    put(String(e.kind === 'dir' ? 0 : e.size));
+    put(e.kind === 'dir' ? '' : (e.sha ?? ''));
+  }
+  return h.digest('hex');
+}

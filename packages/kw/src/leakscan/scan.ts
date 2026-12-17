@@ -8,6 +8,7 @@ import {
   absJoin,
   checkName,
   compareEntries,
+  contentDigest,
   isCanonicalPath,
   kindOf,
   metaOf,
@@ -136,7 +137,7 @@ type Snapshot = {
 };
 
 /** 凭据的标量字段只读一次(首个 await 之前),此后校验与登记都用这份副本。 */
-function snapshotReceipts(r: unknown): Partial<Record<ChannelId, CaptureReceipt>> {
+export function snapshotReceipts(r: unknown): Partial<Record<ChannelId, CaptureReceipt>> {
   const out: Partial<Record<ChannelId, CaptureReceipt>> = {};
   if (typeof r !== 'object' || r === null) return out;
   const src = r as Record<string, unknown>;
@@ -449,6 +450,7 @@ async function run(i: ScanSurfacesInput): Promise<ScanResult> {
         dirs: scanned.dirs,
         bytes: scanned.bytes,
         tree_sha256: treeDigest(sortEntries(scanned.entries)),
+        content_sha256: contentDigest(scanned.entries),
       });
     }
   } catch (e) {
@@ -487,6 +489,7 @@ async function run(i: ScanSurfacesInput): Promise<ScanResult> {
             dirs: 0,
             bytes: 0,
             tree_sha256: null,
+            content_sha256: null,
           },
       );
   return {

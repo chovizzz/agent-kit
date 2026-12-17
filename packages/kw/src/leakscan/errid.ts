@@ -1,5 +1,5 @@
 import { isProxy } from 'node:util/types';
-import { FsNotFoundError } from '../ports/fs.js';
+import { FsExistsError, FsNotFoundError } from '../ports/fs.js';
 import { DirTooLargeError } from '../ports/leak-fs.js';
 
 /**
@@ -23,3 +23,4 @@ function inChain(e: unknown, proto: object): boolean {
 
 export const isFsNotFound = (e: unknown): boolean => inChain(e, FsNotFoundError.prototype);
 export const isDirTooLarge = (e: unknown): boolean => inChain(e, DirTooLargeError.prototype);
+export const isFsExists = (e: unknown): boolean => inChain(e, FsExistsError.prototype);
