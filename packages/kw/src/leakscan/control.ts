@@ -53,6 +53,7 @@ export async function verifyControlRoot(d: ControlDeps, root: string): Promise<s
       }
     }
     if (d.toolRepoRoot !== null && overlaps(root, d.toolRepoRoot)) throw new Error('repo');
+    // MUTATION-ANCHOR: M-SEAL-CONTROL-GUARD(注入的守卫再核一遍(纵深):它拒绝或给出别的路径都是 control_unsafe)
     if ((await d.guard.checkOutput(root)) !== root) throw new Error('guard');
     await d.guard.checkDirPerms(root);
     return identityOf(st);

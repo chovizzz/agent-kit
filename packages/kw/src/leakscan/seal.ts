@@ -69,6 +69,8 @@ export type SealRunInput = {
   readonly clock: Clock;
   readonly ids: IdSource;
   readonly limits?: Partial<ScanLimits>;
+  /** 封存条目(文件 + 目录)上限;只能收紧(缺省与上限 200 000 取小),非正整数 -> `internal`。 */
+  readonly maxEntries?: number;
 };
 
 export type SealOutcome =
@@ -231,6 +233,8 @@ async function run(i: SealRunInput): Promise<SealOutcome> {
   const receipts = snapshotReceipts(i.receipts);
   const selftestIn = i.selftest;
   const limits = i.limits === undefined ? undefined : { ...i.limits };
+  const maxEntries = i.maxEntries === undefined ? SEAL_MAX_ENTRIES : i.maxEntries;
+  if (!Number.isSafeInteger(maxEntries) || maxEntries < 1) throw leakFail('internal');
   if (loc !== 'local' && loc !== 'remote') throw leakFail('internal');
   if (typeof run_id !== 'string' || !RUN_ID_RE.test(run_id)) throw leakFail('control_unsafe');
   if (typeof controlRoot !== 'string' || typeof uid !== 'number') throw leakFail('control_unsafe');
@@ -289,6 +293,7 @@ async function run(i: SealRunInput): Promise<SealOutcome> {
       given,
       receipts,
       limits,
+      maxEntries: Math.min(SEAL_MAX_ENTRIES, maxEntries),
       clock,
       liveRoots,
       writable: writableIds,
@@ -317,6 +322,7 @@ type SealCtx = {
   given: Record<string, unknown>;
   receipts: Partial<Record<ChannelId, CaptureReceipt>>;
   limits: Partial<ScanLimits> | undefined;
+  maxEntries: number;
   clock: Clock;
   liveRoots: ReadonlyMap<ChannelId, string>;
   writable: readonly ChannelId[];
@@ -351,7 +357,8 @@ async function sealWithLease(c: SealCtx): Promise<SealOutcome> {
     const e = entryOf(m1, id);
     total += e.files + e.dirs;
   }
-  if (total > SEAL_MAX_ENTRIES) throw leakFail('limit');
+  // MUTATION-ANCHOR: M-SEAL-ENTRY-CAP(建封存目录之前就按 L1 清单的 files + dirs 判封存条目上限;超限 -> limit 且零写入)
+  if (total > c.maxEntries) throw leakFail('limit');
 
   // 2. 建封存目录(独占;已存在 -> seal_exists,不复用不续跑),复制全部适用可写面
   const sealDir = `${c.controlRoot}/${c.run_id}.${c.seal_id}`;
@@ -365,7 +372,7 @@ async function sealWithLease(c: SealCtx): Promise<SealOutcome> {
     channel_id: id,
     root: c.liveRoots.get(id) as string,
   }));
-  const frozen = await freezeWritable(fs, sealDir, freezeRoots);
+  const frozen = await freezeWritable(fs, sealDir, freezeRoots, c.maxEntries);
 
   // 3. S1:快照根 + 活跃工作树;快照凭据由 L1 已验证过的凭据派生(只换 root_sha256),不导出派生函数
   const snapSurfaces: Record<string, unknown> = {};

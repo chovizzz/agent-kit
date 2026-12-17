@@ -4,7 +4,7 @@ import { enumerateIndependent } from './enumerate.js';
 import { EntryQuota, contentDigest, type EntryMeta } from './entries.js';
 import { isFsNotFound } from './errid.js';
 import { CHUNK, type SealFs } from './fsio.js';
-import { SEAL_MAX_ENTRIES, type FileRec } from './records.js';
+import type { FileRec } from './records.js';
 import { leakFail, mapIo, type ChannelId } from './types.js';
 
 /**
@@ -105,10 +105,11 @@ export async function freezeWritable(
   fs: SealFs,
   sealDir: string,
   roots: readonly FreezeRoot[],
+  maxEntries: number,
 ): Promise<FrozenChannel[]> {
   const snap = `${sealDir}/snapshot`;
   await writeSide(() => fs.mkdir(snap, 0o700));
-  const quota = new EntryQuota(SEAL_MAX_ENTRIES);
+  const quota = new EntryQuota(maxEntries);
   const out: FrozenChannel[] = [];
   for (const r of roots) {
     const wrap = `${snap}/${r.channel_id}`;

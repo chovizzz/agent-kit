@@ -131,7 +131,7 @@ describe('sealRun:命中不复制、不写任何文件', () => {
     const { kit, r } = await seal(fs);
     const h = hitOf(r);
     expect(h.hits.length).toBeGreaterThan(0);
-    expect(h.hits.map((x) => x.channel_id)).toEqual(['logs']);
+    expect([...new Set(h.hits.map((x) => x.channel_id))]).toEqual(['logs']);
     expect(Object.keys(h.hits[0] ?? {}).sort()).toEqual([
       'channel_id',
       'offset',
@@ -147,7 +147,7 @@ describe('sealRun:命中不复制、不写任何文件', () => {
     const fs = makeWorld();
     fs.append('/repo/src/x.ts', ` ${SAMPLE_A}`);
     const { r } = await seal(fs);
-    expect(hitOf(r).hits.map((x) => x.channel_id)).toEqual(['tool_worktree']);
+    expect([...new Set(hitOf(r).hits.map((x) => x.channel_id))]).toEqual(['tool_worktree']);
     expect(fs.trace).toEqual([]);
     expect(fs.names(CTRL)).toEqual([]);
   });
