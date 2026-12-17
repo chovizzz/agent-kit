@@ -1207,6 +1207,15 @@ describe('验收修复 B1 / B3:列目录前后全部元数据 + 发现时预占�
     expect(f.listdirMax).toEqual([9, 7]);
   });
 
+  it('扫描入口:独立枚举的剩余额度跨面递减(端口收到的上限逐面减少,不是每个面重新满额)', async () => {
+    const f = baseFs();
+    for (const d of ['/w/data', '/w/store'])
+      for (const n of ['x1', 'x2', 'x3']) f.writeFile(`${d}/${n}`, 'x');
+    expect(val(await go(f, { limits: { files: 40 } })).verdict).toBe('clean');
+    // 面序:data_dir(根 1 + 3 个名)、storage_root、external_out、proc_*(文件)、logs、error_output、batch_artifacts、pr_draft、tool_worktree
+    expect(f.listdirMax).toEqual([39, 35, 31, 28, 26, 24]);
+  });
+
   it('多个面共用一个额度:每个面单独都放得下,合计超额即 limit(独立枚举不会给每个面重新满额)', async () => {
     const f = baseFs();
     for (const d of ['/w/data', '/w/store']) {

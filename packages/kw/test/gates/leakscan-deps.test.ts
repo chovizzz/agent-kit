@@ -13,7 +13,7 @@ const BUILTIN_OK = new Set(['node:crypto', 'node:util/types']);
  * 导入之外的全局能力:环境 / 进程 / 全局 fetch / eval / require。用语法树判标识符引用:
  * 字符串里的 `//`、注释里的字样都不会误判 / 漏判;属性名(`x.fetch`、`{ process: 1 }`)不算引用。
  */
-const GLOBAL_NAMES = new Set(['process', 'globalThis', 'fetch', 'eval', 'require']);
+const GLOBAL_NAMES = new Set(['process', 'global', 'globalThis', 'fetch', 'eval', 'require']);
 const isMemberName = (n: ts.Identifier): boolean => {
   const p = n.parent;
   return (
@@ -72,6 +72,27 @@ const compiledOfViolations = (rel: string, code: string): string[] => {
         c === undefined ||
         ts.isNamespaceExport(c) ||
         c.elements.some((e) => (e.propertyName ?? e.name).text === 'compiledOf')
+      )
+        out.push(`${rel}: compiledOf`);
+    } else if (rel !== COMPILED_OF_USER) {
+      // 动态 import / require / import = require / import 类型:取 words 模块一律违规
+      if (
+        ts.isCallExpression(n) &&
+        (n.expression.kind === ts.SyntaxKind.ImportKeyword ||
+          (ts.isIdentifier(n.expression) && n.expression.text === 'require')) &&
+        isWords(n.arguments[0])
+      )
+        out.push(`${rel}: compiledOf`);
+      else if (
+        ts.isImportEqualsDeclaration(n) &&
+        ts.isExternalModuleReference(n.moduleReference) &&
+        isWords(n.moduleReference.expression)
+      )
+        out.push(`${rel}: compiledOf`);
+      else if (
+        ts.isImportTypeNode(n) &&
+        ts.isLiteralTypeNode(n.argument) &&
+        isWords(n.argument.literal as ts.Expression)
       )
         out.push(`${rel}: compiledOf`);
     }
@@ -148,6 +169,10 @@ describe('依赖闸:leakscan/(KW5 S5.5-a)', () => {
       "import * as w from './words.js';",
       "export * from './words.js';",
       "export { compiledOf } from './words.js';",
+      "const m = await import('./words.js');",
+      "const m = require('./words.js');",
+      "import w = require('./words.js');",
+      "type T = import('./words.js').CompiledWords;",
     ])
       expect(compiledOfViolations('leakscan/x.ts', code).length, code).toBe(1);
     expect(
@@ -167,6 +192,8 @@ describe('依赖闸:leakscan/(KW5 S5.5-a)', () => {
       "eval('1');",
       'const r = require(name);',
       'const o = { fetch };',
+      'global.process.env.X;',
+      'global.fetch(x);',
     ])
       expect(globalsOf(code).length, code).toBeGreaterThan(0);
     for (const code of [

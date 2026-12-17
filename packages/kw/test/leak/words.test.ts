@@ -330,11 +330,17 @@ describe('验收修复:key 空白 / 样本路径无损 / 读缓冲区复用', ()
       );
       expect(r.ok, JSON.stringify(wrap(PROBE))).toBe(true);
       if (!r.ok) return;
-      expect(ruleOf(runWhole(r.value, buf(`..${PROBE}..`))), JSON.stringify(wrap(PROBE))).toContain(
-        'word:secret:raw',
+      const wrapped = wrap(PROBE);
+      const lead = wrapped.indexOf(PROBE);
+      const hits = runWhole(r.value, buf(`..${wrapped}..`));
+      // 去空白后的写法:结束偏移在 key 本身的最后一个字节
+      expect(hits, JSON.stringify(wrapped)).toContain(
+        `word:secret:raw@${2 + lead + PROBE.length - 1}`,
       );
-      // 原样写法同样命中
-      expect(ruleOf(runWhole(r.value, buf(`..${wrap(PROBE)}..`)))).toContain('word:secret:raw');
+      // 原样写法(含空白):结束偏移在整段的最后一个字节
+      expect(hits, JSON.stringify(wrapped)).toContain(`word:secret:raw@${2 + wrapped.length - 1}`);
+      // 对照:干净的 key 单独出现也命中
+      expect(ruleOf(runWhole(r.value, buf(`..${PROBE}..`)))).toContain('word:secret:raw');
     }
     // 去空白后只有 3 个码点:原样虽长,仍然拒
     expect(await failure(baseFs(), { keySource: () => '  abc  ' })).toEqual(unsafe);

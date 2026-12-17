@@ -61,7 +61,10 @@ export type CacheStats = {
   /** 见过的最大单个状态的估算字节。恒有 `bytes <= max(cap, max_state_bytes)`。 */
   readonly max_state_bytes: number;
   readonly clears: number;
+  /** 当前缓存里的状态数。 */
   readonly states: number;
+  /** 累计登记过的状态数(含被清空掉的)。 */
+  readonly interned: number;
 };
 
 export class Automaton {
@@ -84,6 +87,7 @@ export class Automaton {
   #bytes = 0;
   #maxState = 0;
   #clears = 0;
+  #interned = 0;
   readonly #dfaCap: number;
   #start: DfaState | null = null;
 
@@ -116,6 +120,7 @@ export class Automaton {
       max_state_bytes: this.#maxState,
       clears: this.#clears,
       states: this.#byId.length,
+      interned: this.#interned,
     };
   }
 
@@ -231,6 +236,7 @@ export class Automaton {
     // MUTATION-ANCHOR: M-LEAK-DFA-METERED(缓存按内存估算计量,超预算整体清空;去掉清空即内存无界)
     if (this.#bytes + cost > this.#dfaCap && this.#byId.length > 0) this.#clear();
     this.#bytes += cost;
+    this.#interned++;
     const st = new DfaState(raw, [...acc], key, this.#gen, this.#byId.length);
     this.#byId.push(st);
     this.#byKey.set(key, st);

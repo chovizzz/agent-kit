@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { stateCost } from '../../src/leakscan/automaton.js';
 import type { WordClass } from '../../src/leakscan/types.js';
 import { CompiledWords, DEFAULT_WORD_LIMITS } from '../../src/leakscan/words.js';
+import { rndOf } from './gen.js';
 import { chunked, runStream, runWhole, synth } from './env.js';
 
 /**
@@ -145,10 +146,22 @@ describe('DFA 缓存:成员集合随输入增长的最坏形态', () => {
     expect(r.hits.length).toBe(want.length);
   });
 
-  it('DFA 状态数不再是失败条件:同一组词在 1 字节预算下可编译、可匹配', () => {
-    const tiny = build(1);
-    expect(runWhole(tiny, Buffer.from(`..${WORDS[0]?.text}..`), false)).toContain(
-      `word:secret:raw@${2 + (WORDS[0]?.text.length ?? 0) - 1}`,
+  it('DFA 状态数不再是失败条件:编译预算恰好够 NFA 时,登记的 DFA 状态数远超它仍不失败,结果与不限预算一致', () => {
+    const used = new CompiledWords(WORDS, DEFAULT_WORD_LIMITS).counters().states;
+    const v = new CompiledWords(WORDS, {
+      ...DEFAULT_WORD_LIMITS,
+      compiledStates: used, // 旧语义:DFA 状态数超过它即 limit
+      dfaCacheBytes: 1,
+    });
+    const rnd = rndOf(7);
+    const alphabet = Buffer.from('abAB.-_Mixed hostexmpl%41\\u');
+    const input = Buffer.from(
+      Array.from({ length: 6000 }, () => alphabet[Math.floor(rnd() * alphabet.length)] as number),
     );
+    const got = runChecked(v, chunked(input, [97]), true);
+    expect(got.ok).toBe(true);
+    expect(got.hits).toEqual(runWhole(unlimited(), input, true));
+    const interned = statsOf(v).reduce((a, s) => a + s.interned, 0);
+    expect(interned).toBeGreaterThan(used); // 对照:确实超过了旧上限
   });
 });
