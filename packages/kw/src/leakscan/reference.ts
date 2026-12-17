@@ -132,6 +132,7 @@ async function authorize(i: AuthorizeReferenceInput): Promise<ReferenceAuthoriza
 
   // 2. 活跃根摘要必须与记录相符(不符 -> coverage_mismatch,不写 void)
   if (loc !== g.files.run_location) throw leakFail('coverage_mismatch');
+  // MUTATION-ANCHOR: M-SEAL-REF-ROOTS(活跃根摘要必须与封存记录相符;不符 -> coverage_mismatch 且不写 void)
   for (const l of g.files.live) {
     const v = given[l.channel_id];
     if (typeof v !== 'string' || sha256Hex(v) !== l.root_sha256)
@@ -143,6 +144,7 @@ async function authorize(i: AuthorizeReferenceInput): Promise<ReferenceAuthoriza
   }));
 
   const writeVoid = async (reason: VoidRecord['reason']): Promise<never> => {
+    // MUTATION-ANCHOR: M-SEAL-VOID-CONTROL-CHECK(写 void 之前重做控制目录完整检查:每个写入事务一次)
     // 每个写入事务一次的控制目录完整检查,在准备临时文件之前
     const deps = { fs, guard, uid, toolRepoRoot };
     const cid = await verifyControlRoot(deps, g.controlRoot);

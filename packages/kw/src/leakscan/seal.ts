@@ -325,7 +325,8 @@ async function run(i: SealRunInput): Promise<SealOutcome> {
       selftest: st,
     });
   } finally {
-    // 租约从冻结前持有到 PASS 提交(或失败)之后;释放失败不改变已提交的 PASS,也不掩盖在途错误
+    // MUTATION-ANCHOR: M-SEAL-LEASE-RELEASE(无论成败都释放租约;释放失败既不改变已提交的 PASS,也不掩盖在途错误)
+    // 租约从冻结前持有到 PASS 提交(或失败)之后
     try {
       if (releaseFn !== null) await releaseFn();
     } catch {
@@ -371,6 +372,7 @@ async function sealWithLease(c: SealCtx): Promise<SealOutcome> {
 
   // 1. L1:活跃面全扫。hit -> 不复制、不写任何文件
   const l1 = await scan(c.given, c.receipts);
+  // MUTATION-ANCHOR: M-SEAL-HIT-NO-WRITE(L1 命中 -> hit 结局,不复制、不建封存目录、不写任何文件)
   if (l1.verdict === 'hit') return hitOf(l1);
   const m1 = manifestOf(l1);
   // 建封存目录之前就按 L1 清单判条目上限(文件 + 目录,跨可写面累计)
@@ -491,6 +493,7 @@ async function sealWithLease(c: SealCtx): Promise<SealOutcome> {
     passBytes,
   );
   try {
+    // MUTATION-ANCHOR: M-SEAL-FSYNC-DIR-BEFORE(link 之前:封存目录 → 控制目录的目录项都已持久化)
     // 在第 5 步之前:封存目录 → 控制目录(目录项持久化),此后到 link 之间没有变更类操作
     await fs.fsyncDir(sealDir);
     await fs.fsyncDir(c.controlRoot);

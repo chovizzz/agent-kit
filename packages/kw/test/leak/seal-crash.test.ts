@@ -157,7 +157,8 @@ function targets(fs: DurableFs, g: Group): { files: string[]; dirs: string[] } {
     ];
     return { files: roots.flatMap((r) => filesUnder(fs, r)), dirs: LIVE_DIRS };
   }
-  if (g === 'worktree') return { files: ['/repo/src/x.ts'], dirs: ['/repo/src'] };
+  if (g === 'worktree')
+    return { files: ['/repo/src/x.ts'].filter((f) => fs.exists(f)), dirs: ['/repo/src'] };
   if (g === 'snapshot') {
     const snap = `${SD}/snapshot`;
     return {
@@ -239,7 +240,7 @@ describe('模型属性:支持的提交模型下 PASS => 快照完整干净', () 
         }
         return true;
       }),
-      { numRuns: 80 },
+      { numRuns: 150 },
     );
     expect(r.failed, JSON.stringify(r.counterexample) + String(r.errorInstance)).toBe(false);
     expect(applied).toBeGreaterThan(20); // 生成器确实在大量用例里施加了改动
@@ -290,7 +291,7 @@ describe('模型属性:PASS 之后篡改,openSealed 只返回绑定字节或拒�
         }
         return true;
       }),
-      { numRuns: 80 },
+      { numRuns: 150 },
     );
     expect(r.failed, JSON.stringify(r.counterexample) + String(r.errorInstance)).toBe(false);
     expect(applied).toBeGreaterThan(40);

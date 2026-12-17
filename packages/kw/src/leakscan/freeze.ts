@@ -69,6 +69,7 @@ async function copyFile(
       const wfd = dfd;
       await writeSide(() => fs.write(wfd, c));
     }
+    // MUTATION-ANCHOR: M-SEAL-COPY-STABLE(复制时源端读前后身份 / size / mtime / 字节数一致,否则 surface_changed)
     const post = await readSide(() => fs.fstat(sfd));
     if (
       identityOf(post) !== identityOf(pre) ||
@@ -77,6 +78,7 @@ async function copyFile(
       total !== pre.size
     )
       throw leakFail('surface_changed');
+    // MUTATION-ANCHOR: M-SEAL-COPY-CHMOD(顺序 = write → chmod 0400 → fsync:mode 与数据一起持久化)
     // 顺序 = write → chmod 0400 → fsync:mode 与数据一起持久化
     await writeSide(() => fs.chmod(dst, 0o400));
     const wfd = dfd;

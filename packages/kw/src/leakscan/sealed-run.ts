@@ -86,6 +86,7 @@ async function load(i: LoadPassInput): Promise<SealedRun> {
   } catch (e) {
     throw isFsNotFound(e) ? leakFail('pass_missing') : mapIo(e, 'seal_io');
   }
+  // MUTATION-ANCHOR: M-SEAL-LOAD-DIR-SAFE(封存目录存在但不安全 -> control_unsafe,不是 pass_missing)
   // 封存目录存在但不安全 -> control_unsafe(不是 pass_missing)
   if (st.kind !== 'dir' || (st.mode & 0o7777) !== 0o700 || st.uid !== uid)
     throw leakFail('control_unsafe');
@@ -183,6 +184,7 @@ async function open(run: unknown, channel_id: string, rel: string): Promise<Uint
     for (let k = 1; k < parts.length; k++) dirs.push(`${rootPath}/${parts.slice(0, k).join('/')}`);
     path = `${rootPath}/${rel}`;
   }
+  // MUTATION-ANCHOR: M-SEAL-OPEN-DIRS(逐级核封存目录到文件的每个目录都是真实目录,链接一律 pass_invalid)
   for (const d of dirs) await assertRealDir(g.fs, d);
   // 打开一次、核身份与大小、有界读满、同 fd 复核未变、字节摘要与清单相等;返回的是读到的那份字节的副本
   const bytes = await readBounded(g.fs, path, entry.size, 'pass_invalid', 'seal_io');
