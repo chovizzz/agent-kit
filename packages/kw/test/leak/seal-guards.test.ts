@@ -610,3 +610,171 @@ describe('封存复制的字节预算', () => {
     expect(outcomeOf(other.r)).toEqual(failedWith('stale')); // 额度够:复制完成,由内容比对发现源已变
   });
 });
+
+describe('成功路径的事件顺序:复读三份记录 -> S2 -> L2 -> stillHeld -> link', () => {
+  it('同一份事件序列钉死顺序;工作树在 S2 与 L2 各被读一次', async () => {
+    const fs = makeWorld();
+    const ev: string[] = [];
+    let link = -1;
+    fs.hook = (e): void => {
+      if (e.phase !== 'before') return;
+      if (e.op === 'open:read') {
+        const p = e.path;
+        const lab =
+          p === `${SD}/files.json`
+            ? 'files.json'
+            : p === `${SD}/seal.json`
+              ? 'seal.json'
+              : p === `${SD}/tmp-${sealIdOf(1)}`
+                ? 'pass-tmp'
+                : p.startsWith(`${SD}/snapshot/`)
+                  ? 'snapshot'
+                  : p.startsWith('/repo')
+                    ? 'worktree'
+                    : 'live';
+        ev.push(lab);
+      } else if (e.op === 'link') {
+        link = ev.length;
+        ev.push('link');
+      } else if (e.op === 'fsyncDir' && e.path === CTRL) ev.push('sync-ctrl');
+    };
+    const kit = await kitOf(fs);
+    kit.lease.onStillHeld = () => ev.push('still-held');
+    passedOf(await settled(sealRun(kit.input)));
+    expect(link).toBeGreaterThan(0);
+    // 最后一次 link 之前的目录同步之后,就是第 5 步
+    const before = ev.slice(0, link);
+    const from = before.lastIndexOf('sync-ctrl');
+    expect(from).toBeGreaterThan(0);
+    const step5 = before.slice(from + 1);
+    const collapsed = step5.filter((x) => x !== 'worktree').filter((x, i, a) => x !== a[i - 1]);
+    expect(collapsed).toEqual([
+      'files.json',
+      'seal.json',
+      'pass-tmp',
+      'snapshot',
+      'live',
+      'still-held',
+    ]);
+    expect(ev[link - 1]).toBe('still-held');
+    // 工作树:S2(快照之后、活跃面之前)与 L2(活跃面之后)各读一次
+    const iLive = step5.indexOf('live');
+    const iSnap = step5.indexOf('snapshot');
+    const wt = step5.map((x, i) => (x === 'worktree' ? i : -1)).filter((i) => i >= 0);
+    expect(wt.length).toBe(2);
+    expect(wt[0] as number).toBeGreaterThan(iSnap);
+    expect(wt[0] as number).toBeLessThan(iLive);
+    expect(wt[1] as number).toBeGreaterThan(step5.lastIndexOf('live'));
+  });
+});
+
+describe('证明与回执里的数组:有界按下标复制,不调用输入对象的 map / 迭代器', () => {
+  const evil = <T>(items: T[], good: unknown[], counts: { n: number }): T[] => {
+    const a = items as unknown as Record<PropertyKey, unknown>;
+    a['map'] = (): unknown[] => {
+      counts.n++;
+      return good;
+    };
+    a[Symbol.iterator] = function* (): Generator<unknown> {
+      counts.n++;
+      yield* good;
+    };
+    return items;
+  };
+  it('空的 surfaces 数组自带覆盖的 map / 迭代器（吐出正确证明）-> attempt_not_ended,零写入;覆盖没有被调用', async () => {
+    const fs = makeWorld();
+    const counts = { n: 0 };
+    const { kit, r } = await sealWith(fs, (k) => {
+      k.lease.mutateProof = (p: AttemptEndProof): unknown => ({
+        ...p,
+        surfaces: evil([], p.surfaces as unknown[], counts),
+      });
+    });
+    expect(outcomeOf(r)).toEqual(failedWith('attempt_not_ended'));
+    expect(fs.trace).toEqual([]);
+    expect(counts.n).toBe(0);
+    expect(kit.lease.holds).toBe(1);
+  });
+  it('对照:内容完整的数组带同样的覆盖（吐出垃圾）仍通过,覆盖同样没有被调用', async () => {
+    const fs = makeWorld();
+    const counts = { n: 0 };
+    const { r } = await sealWith(fs, (k) => {
+      k.lease.mutateProof = (p: AttemptEndProof): unknown => ({
+        ...p,
+        surfaces: evil([...p.surfaces], [{ channel_id: 'x', root_sha256: 'y' }], counts),
+      });
+    });
+    passedOf(r);
+    expect(counts.n).toBe(0);
+  });
+  it('自测回执 probed:空数组自带覆盖的 map / 迭代器 -> attempt_not_ended,零写入;完整数组带覆盖则通过', async () => {
+    const roots = rootsOf('local');
+    const good = selftestOf(roots);
+    const fs = makeWorld();
+    const counts = { n: 0 };
+    const bad = await sealWith(fs, () => undefined, {
+      selftest: { ...good, probed: evil([] as ChannelId[], [...good.probed], counts) },
+    });
+    expect(outcomeOf(bad.r)).toEqual(failedWith('attempt_not_ended'));
+    expect(fs.trace).toEqual([]);
+    expect(counts.n).toBe(0);
+    const fs2 = makeWorld();
+    const ok = await sealWith(fs2, () => undefined, {
+      selftest: { ...good, probed: evil([...good.probed], [], counts) },
+    });
+    passedOf(ok.r);
+    expect(counts.n).toBe(0);
+  });
+  it('过长的数组在复制前就被拒（不逐项读）:length 超过适用频道数', async () => {
+    const fs = makeWorld();
+    let reads = 0;
+    const { r } = await sealWith(fs, (k) => {
+      k.lease.mutateProof = (p: AttemptEndProof): unknown => {
+        const big = new Proxy([...p.surfaces, ...p.surfaces], {
+          get(t, key, rcv): unknown {
+            if (typeof key === 'string' && /^\d+$/.test(key)) reads++;
+            return Reflect.get(t, key, rcv);
+          },
+        });
+        return { ...p, surfaces: big };
+      };
+    });
+    expect(outcomeOf(r)).toEqual(failedWith('attempt_not_ended'));
+    expect(reads).toBe(0);
+    expect(fs.trace).toEqual([]);
+  });
+});
+
+describe('files.json 编码上限（只能收紧）:先有界编码,超限 -> limit 且不写任何记录', () => {
+  const records = (fs: DurableFs): string[] =>
+    fs.exists(SD) ? fs.names(SD).filter((x) => x !== 'snapshot') : [];
+  it('恰好等于上限通过;少一字节 -> limit,三份记录与临时记录都不存在,没有 link', async () => {
+    const dry = makeWorld();
+    passedOf((await seal(dry)).r);
+    const len = dry.bytes(`${SD}/files.json`).length;
+    const ok = makeWorld();
+    passedOf((await seal(ok, { maxFilesBytes: len })).r);
+    const fs = makeWorld();
+    const { r } = await seal(fs, { maxFilesBytes: len - 1 });
+    expect(outcomeOf(r)).toEqual(failedWith('limit'));
+    expect(records(fs)).toEqual([]);
+    expect(linked(fs)).toBe(false);
+  });
+  it('非法上限（0 / 负 / 小数 / NaN）-> internal', async () => {
+    for (const maxFilesBytes of [0, -1, 1.5, Number.NaN]) {
+      const { r } = await seal(makeWorld(), { maxFilesBytes });
+      expect(outcomeOf(r), String(maxFilesBytes)).toEqual(failedWith('internal'));
+    }
+  });
+});
+
+describe('活跃面原样未动:封存失败时内容也不变', () => {
+  it('租约失效（link 前拒）后,全部活跃文件字节与封存前相同', async () => {
+    const fs = makeWorld();
+    const before = hexMap(liveFiles(fs, rootsOf('local')));
+    const { r } = await sealWith(fs, (k) => (k.lease.held = false));
+    expect(outcomeOf(r)).toEqual(failedWith('attempt_not_ended'));
+    expect(hexMap(liveFiles(fs, rootsOf('local')))).toEqual(before);
+    expect(Object.keys(before).length).toBe(9);
+  });
+});

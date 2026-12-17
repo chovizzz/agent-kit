@@ -2,7 +2,7 @@ import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { listSealedFiles, openSealed, type SealedRun } from '../../src/leakscan/sealed-run.js';
 import { settled } from '../helpers/settled.js';
-import type { DurableFs } from './durable-fs.js';
+import { DurableFs } from './durable-fs.js';
 import { SAMPLE_A } from './env.js';
 import {
   failedWith,
@@ -50,18 +50,62 @@ async function state(fs: DurableFs, orig: Record<string, string>, label: string)
   return 'ok';
 }
 
-describe('崩溃模型:每个变更操作前崩溃 ± 撕裂写,重启后只能是 pass_missing 或完整可读', () => {
-  for (const tear of [false, true]) {
+/** 先证明模型:同一个写入点,三种撕裂分支恢复出的字节确实不同(否则下面的矩阵没有区分力)。 */
+async function tornBytes(mode: 'none' | 'lost' | 'prefix'): Promise<string> {
+  const fs = new DurableFs();
+  fs.mkdirp('/m');
+  fs.commit();
+  const fd = await fs.open('/m/f', 'create_excl');
+  await fs.fsyncDir('/m');
+  fs.crashAt = fs.n + 1; // 下一个变更就是这次 write
+  fs.tear = mode !== 'none';
+  fs.tearPersist = mode === 'prefix';
+  const w = await settled(fs.write(fd, Buffer.from('abcdefgh')));
+  expect(w.ok).toBe(false); // 注入确实触发
+  expect(fs.dead).toBe(true);
+  const after = fs.crash();
+  expect(after.exists('/m/f')).toBe(true);
+  return after.text('/m/f');
+}
+
+describe('崩溃模型自检:撕裂写的三个分支恢复出不同字节', () => {
+  it('没有撕裂 -> 空;撕裂但前缀未落盘（全丢）-> 空;撕裂且前缀已落盘 -> 前一半', async () => {
+    const none = await tornBytes('none');
+    const lost = await tornBytes('lost');
+    const prefix = await tornBytes('prefix');
+    expect([none, lost, prefix]).toEqual(['', '', 'abcd']);
+    expect(prefix).not.toBe(none);
+  });
+  it('对照:没有崩溃时同一个写入完整可见', async () => {
+    const fs = new DurableFs();
+    fs.mkdirp('/m');
+    const fd = await fs.open('/m/f', 'create_excl');
+    await fs.write(fd, Buffer.from('abcdefgh'));
+    expect(fs.text('/m/f')).toBe('abcdefgh');
+  });
+});
+
+type TearMode = { name: string; tear: boolean; persist: boolean };
+const TEAR_MODES: TearMode[] = [
+  { name: '无撕裂', tear: false, persist: false },
+  { name: '撕裂-全丢', tear: true, persist: false },
+  { name: '撕裂-前缀已落盘', tear: true, persist: true },
+];
+
+describe('崩溃模型:每个变更操作前崩溃 ± 撕裂写（含前缀已落盘）,重启后只能是 pass_missing 或完整可读', () => {
+  for (const mode of TEAR_MODES) {
+    const tear = mode.name;
     for (const part of [0, 1, 2]) {
-      it(`崩溃点 k % 3 = ${part},撕裂写 = ${tear}`, async () => {
+      it(`崩溃点 k % 3 = ${part},${mode.name}`, async () => {
         const d = await dry();
         for (let k = 1; k <= d.n + 1; k++) {
           if (k % 3 !== part) continue;
           const fs = makeWorld();
           fs.crashAt = k;
-          fs.tear = tear;
+          fs.tear = mode.tear;
+          fs.tearPersist = mode.persist;
           const { r } = await seal(fs);
-          const label = `k=${k} tear=${tear}`;
+          const label = `k=${k} ${tear}`;
           const observed = r.ok && r.value.outcome === 'passed';
           const after = await state(fs.crash(), d.orig, label);
           // 精确预期:link 及其目录同步之前崩溃 -> 缺失;之后 -> 完整可读
@@ -73,6 +117,33 @@ describe('崩溃模型:每个变更操作前崩溃 ± 撕裂写,重启后只能�
       });
     }
   }
+
+  it('撕裂且前缀已落盘:files.json 的写入点崩溃后,重启可见半截记录,但没有 PASS;对照全丢分支没有这半截', async () => {
+    const d = await dry();
+    const probe = makeWorld();
+    await seal(probe);
+    const w = probe.trace.find((t) => t.op === 'write' && t.path.endsWith('/files.json'));
+    expect(w).toBeDefined();
+    const k = w?.n ?? -1;
+    const after: Record<string, number> = {};
+    for (const mode of [TEAR_MODES[1], TEAR_MODES[2]] as TearMode[]) {
+      const fs = makeWorld();
+      fs.crashAt = k;
+      fs.tear = mode.tear;
+      fs.tearPersist = mode.persist;
+      // 崩溃点之前内核已把此前的目录项与数据冲刷下去(模型的一个合法状态);撕裂的前缀是否落盘由分支决定
+      fs.hook = (e): void => {
+        if (e.n === k && e.phase === 'before') fs.commit();
+      };
+      await seal(fs);
+      expect(fs.dead, mode.name).toBe(true); // 注入确实触发
+      const re = fs.crash();
+      after[mode.name] = re.exists(`${SD}/files.json`) ? re.bytes(`${SD}/files.json`).length : -1;
+      expect(await state(re, d.orig, mode.name), mode.name).toBe('missing');
+    }
+    expect(after['撕裂-全丢']).toBe(0);
+    expect(after['撕裂-前缀已落盘']).toBeGreaterThan(0);
+  });
 
   it('已观察到 passed -> 立即断电重启必须 loadPass 成功且能 openSealed 全部文件', async () => {
     const d = await dry();

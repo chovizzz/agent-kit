@@ -71,6 +71,8 @@ export type SealRunInput = {
   readonly limits?: Partial<ScanLimits>;
   /** 封存条目(文件 + 目录)上限;只能收紧(缺省与上限 200 000 取小),非正整数 -> `internal`。 */
   readonly maxEntries?: number;
+  /** `files.json` 编码字节上限;只能收紧(缺省与 256 MiB 取小),非正整数 -> `internal`。超限 -> `limit` 且不写任何记录。 */
+  readonly maxFilesBytes?: number;
 };
 
 export type SealOutcome =
@@ -101,6 +103,20 @@ const manifestOf = (r: ScanResult): SurfaceManifest => {
 
 type Proof = { attempt_id: string; sha256: string };
 
+/**
+ * 不可信数组的有界复制:先核 `Array.isArray`、只取一次 `length` 并与上限比较,再按下标逐项读值;
+ * 不调用输入对象的 `.map` / 迭代器(数组可自带覆盖的方法)。非数组或超限 -> null。
+ */
+function copyArray(v: unknown, max: number): unknown[] | null {
+  // MUTATION-ANCHOR: M-SEAL-PROOF-COPY(证明 / 回执里的数组只按下标有界复制,不调用输入对象的 .map / 迭代器)
+  if (!Array.isArray(v)) return null;
+  const n: unknown = (v as { length: unknown }).length;
+  if (typeof n !== 'number' || !Number.isSafeInteger(n) || n < 0 || n > max) return null;
+  const out: unknown[] = [];
+  for (let k = 0; k < n; k++) out.push((v as unknown[])[k]);
+  return out;
+}
+
 function entryOf(m: SurfaceManifest, id: ChannelId): SurfaceManifestEntry {
   const e = m.find((x) => x.channel_id === id);
   if (e === undefined) throw leakFail('internal');
@@ -127,16 +143,18 @@ function readProof(
       ended?: unknown;
       surfaces?: unknown;
     };
+    const rawSurfaces = copyArray(p.surfaces, roots.size);
     const copy = {
       run_id: p.run_id,
       attempt_id: p.attempt_id,
       ended: p.ended,
-      surfaces: Array.isArray(p.surfaces)
-        ? p.surfaces.map((s: { channel_id?: unknown; root_sha256?: unknown }) => ({
-            channel_id: s.channel_id,
-            root_sha256: s.root_sha256,
-          }))
-        : null,
+      surfaces:
+        rawSurfaces === null
+          ? null
+          : rawSurfaces.map((x) => {
+              const s = x as { channel_id?: unknown; root_sha256?: unknown };
+              return { channel_id: s.channel_id, root_sha256: s.root_sha256 };
+            }),
     };
     if (
       copy.run_id !== run_id ||
@@ -188,7 +206,7 @@ function snapshotSelftest(r: unknown): unknown {
     return {
       run_id: x.run_id,
       completed: x.completed,
-      probed: Array.isArray(x.probed) ? [...(x.probed as unknown[])] : null,
+      probed: copyArray(x.probed, CHANNELS.length),
       readonly_fixture_hit: x.readonly_fixture_hit,
       probes_removed: x.probes_removed,
     };
@@ -211,7 +229,7 @@ function readSelftest(
       readonly_fixture_hit?: unknown;
       probes_removed?: unknown;
     };
-    const probed = Array.isArray(x.probed) ? [...(x.probed as unknown[])] : null;
+    const probed = copyArray(x.probed, CHANNELS.length);
     const c = {
       run_id: x.run_id,
       completed: x.completed,
@@ -257,6 +275,8 @@ async function run(i: SealRunInput): Promise<SealOutcome> {
   const limits = i.limits === undefined ? undefined : { ...i.limits };
   const maxEntries = i.maxEntries === undefined ? SEAL_MAX_ENTRIES : i.maxEntries;
   if (!Number.isSafeInteger(maxEntries) || maxEntries < 1) throw leakFail('internal');
+  const maxFilesBytes = i.maxFilesBytes === undefined ? FILES_MAX_BYTES : i.maxFilesBytes;
+  if (!Number.isSafeInteger(maxFilesBytes) || maxFilesBytes < 1) throw leakFail('internal');
   if (loc !== 'local' && loc !== 'remote') throw leakFail('internal');
   if (typeof run_id !== 'string' || !RUN_ID_RE.test(run_id)) throw leakFail('control_unsafe');
   if (typeof controlRoot !== 'string' || typeof uid !== 'number') throw leakFail('control_unsafe');
@@ -316,6 +336,7 @@ async function run(i: SealRunInput): Promise<SealOutcome> {
       receipts,
       limits,
       maxEntries: Math.min(SEAL_MAX_ENTRIES, maxEntries),
+      maxFilesBytes: Math.min(FILES_MAX_BYTES, maxFilesBytes),
       clock,
       liveRoots,
       writable: writableIds,
@@ -346,6 +367,7 @@ type SealCtx = {
   receipts: Partial<Record<ChannelId, CaptureReceipt>>;
   limits: Partial<ScanLimits> | undefined;
   maxEntries: number;
+  maxFilesBytes: number;
   clock: Clock;
   liveRoots: ReadonlyMap<ChannelId, string>;
   writable: readonly ChannelId[];
@@ -455,16 +477,14 @@ async function sealWithLease(c: SealCtx): Promise<SealOutcome> {
     manifest: m2,
     files: frozen.flatMap((f) => f.files),
   };
+  // 先有界编码(超限 -> limit,此时还没有写任何记录),再把新构造的记录直接交给同一个校验函数(不经 JSON 往返)
+  // MUTATION-ANCHOR: M-SEAL-FILES-ENCODE-FIRST(files.json 先有界编码、再校验刚构造的记录对象;超限 -> limit 且不写任何记录)
+  const files = encodeFiles(rec, c.maxFilesBytes);
   try {
-    validateFiles(JSON.parse(JSON.stringify(rec)) as unknown, {
-      run_id: c.run_id,
-      seal_id: c.seal_id,
-      sealDir,
-    });
+    validateFiles(rec, { run_id: c.run_id, seal_id: c.seal_id, sealDir });
   } catch {
     throw leakFail('internal'); // 写出前也过同一个校验函数:自己产出的东西不合格是实现错误
   }
-  const files = encodeFiles(rec);
   const sealRec: SealRecord = {
     surface_manifest_sha256: sha256Hex(canonicalJson(m2)),
     scanner_version: LEAK_RULES_VERSION,

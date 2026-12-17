@@ -21,6 +21,7 @@ import {
 } from './seal-env.js';
 import { sealRun } from '../../src/leakscan/seal.js';
 import { settled } from '../helpers/settled.js';
+import type { DurableFs } from './durable-fs.js';
 
 const parse = (b: Buffer): Record<string, unknown> =>
   JSON.parse(b.toString('utf8')) as Record<string, unknown>;
@@ -76,6 +77,9 @@ describe('sealRun:通过路径与记录', () => {
   it('快照的 mode:文件 0400、目录 0700、封存目录 0700;活跃面原样未动', async () => {
     const fs = makeWorld();
     const live = fs.walk('/w/data');
+    const liveBytes = hexMap(liveFiles(fs, rootsOf('local')));
+    const worktree = fs.bytes('/repo/src/x.ts').toString('hex');
+    const mtimes = ['/w/data/a.txt', '/w/logs/l.txt', '/repo/src/x.ts'].map((x) => fs.mtimeOf(x));
     const { r } = await seal(fs);
     passedOf(r);
     const dir = sealDirOf();
@@ -84,6 +88,13 @@ describe('sealRun:通过路径与记录', () => {
     expect(fs.modeOf(`${dir}/snapshot/data_dir/data/sub`)).toBe(0o700);
     expect(fs.modeOf(`${dir}/snapshot/proc_stdout/stdout.txt`)).toBe(0o400);
     expect(fs.walk('/w/data')).toEqual(live);
+    // 内容也原样:全部活跃文件的字节、工作树文件的字节与 mtime 都没有变
+    expect(hexMap(liveFiles(fs, rootsOf('local')))).toEqual(liveBytes);
+    expect(Object.keys(liveBytes).length).toBe(9); // 对照:确实比对了全部活跃文件
+    expect(fs.bytes('/repo/src/x.ts').toString('hex')).toBe(worktree);
+    expect(['/w/data/a.txt', '/w/logs/l.txt', '/repo/src/x.ts'].map((x) => fs.mtimeOf(x))).toEqual(
+      mtimes,
+    );
   });
 
   it('link 之前一切都已持久化;对照:更早的时刻确有未持久化的东西', async () => {
@@ -117,6 +128,39 @@ describe('sealRun:通过路径与记录', () => {
     // 对照:之前确有读类操作(最后一次活跃扫描),并且只有一次 link 到 pass.json
     expect(tl.slice(0, i).some((x) => x.startsWith('read:'))).toBe(true);
     expect(tl.filter((x) => x.startsWith('link:')).length).toBe(1);
+  });
+});
+
+describe('sealRun:S2 在 L2 之前（PASS 临时记录落盘之后）', () => {
+  /** 在「PASS 临时记录已复读」之后、S2 首次读快照时,一次性改一个活跃源。 */
+  function armAtFirstS2Read(fs: DurableFs, act: () => void): () => boolean {
+    let tmpReread = false;
+    let fired = false;
+    fs.hook = (e): void => {
+      if (fired || e.phase !== 'before' || e.op !== 'open:read') return;
+      if (e.path === `${sealDirOf()}/tmp-${sealIdOf(1)}`) tmpReread = true;
+      else if (tmpReread && e.path.includes('/snapshot/')) {
+        fired = true;
+        act();
+      }
+    };
+    return () => fired;
+  }
+  it('S2 首次读快照时活跃源被改 -> 失败,从未 link,没有 pass.json（L2 在 S2 之后才会发现）', async () => {
+    const fs = makeWorld();
+    const fired = armAtFirstS2Read(fs, () => fs.append('/w/logs/l.txt', ' clean more'));
+    const { r } = await seal(fs);
+    expect(fired()).toBe(true); // 注入确实触发
+    expect(outcomeOf(r)).toEqual(failedWith('stale'));
+    expect(fs.trace.some((t) => t.op === 'link')).toBe(false);
+    expect(fs.exists(`${sealDirOf()}/pass.json`)).toBe(false);
+  });
+  it('对照:同一个点上的空动作通过,也确实到达该点并 link', async () => {
+    const fs = makeWorld();
+    const fired = armAtFirstS2Read(fs, () => undefined);
+    passedOf((await seal(fs)).r);
+    expect(fired()).toBe(true);
+    expect(fs.trace.filter((t) => t.op === 'link').length).toBe(1);
   });
 });
 

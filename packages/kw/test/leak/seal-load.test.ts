@@ -183,6 +183,62 @@ describe('loadPass:语义坏记录(外层摘要全部重算自洽)逐项 -> pass
   }
 });
 
+describe('loadPass:非规范编码与累计字节上限（外层摘要全部重算自洽）-> pass_invalid', () => {
+  /** 把 files.json / seal.json 换成给定文本,并让 pass 的对应摘要同步(其余记录不动)。 */
+  function putRaw(fs: DurableFs, name: 'files.json' | 'seal.json', text: string): void {
+    const b = Buffer.from(text);
+    fs.overwrite(`${SD}/${name}`, b, true);
+    const pass = rd(fs, 'pass.json');
+    pass[name === 'files.json' ? 'files_sha256' : 'seal_sha256'] = sha256Hex(b);
+    fs.overwrite(`${SD}/pass.json`, Buffer.from(canonicalJson(pass)), true);
+  }
+  const FORMS: Array<[string, (canonical: string, parsed: unknown) => string]> = [
+    ['尾部换行', (c) => `${c}\n`],
+    ['尾部空格', (c) => `${c} `],
+    ['缩进排版', (_c, p) => JSON.stringify(p, null, 2)],
+    ['键间空格', (c) => c.replace('","', '", "')],
+  ];
+  for (const name of ['files.json', 'seal.json'] as const) {
+    for (const [form, f] of FORMS) {
+      it(`${name} 的${form}:摘要同步后仍 pass_invalid;对照:同样的写入路径写规范文本则成功`, async () => {
+        const fs = await sealed();
+        const canonical = fs.text(`${SD}/${name}`);
+        const alt = f(canonical, JSON.parse(canonical));
+        expect(alt).not.toBe(canonical); // 确实是另一种写法
+        expect(JSON.parse(alt)).toEqual(JSON.parse(canonical)); // 语义相同
+        putRaw(fs, name, alt);
+        expect(outcomeOf(await loadOf(fs)), form).toEqual(failedWith('pass_invalid'));
+        putRaw(fs, name, canonical);
+        expect(outcomeOf(await loadOf(fs)), form).toEqual({ ok: true });
+      });
+    }
+  }
+
+  it('manifest 各频道 bytes 累计超过总字节上限（工作树条目声称极大面）-> pass_invalid;未超则成功', async () => {
+    const big = await sealed();
+    rewrite(big, (r) => ((arr(r.files, 'manifest')[11] as Rec)['bytes'] = 2 ** 37));
+    expect(outcomeOf(await loadOf(big))).toEqual(failedWith('pass_invalid'));
+    const ok = await sealed();
+    rewrite(ok, (r) => ((arr(r.files, 'manifest')[11] as Rec)['bytes'] = 2 ** 35));
+    expect(outcomeOf(await loadOf(ok))).toEqual({ ok: true });
+  });
+  it('累计按全部频道相加:合计恰等于上限通过,多一字节 -> pass_invalid', async () => {
+    const probe = await sealed();
+    const man = (JSON.parse(probe.text(`${SD}/files.json`)) as { manifest: Rec[] }).manifest;
+    const others = man
+      .filter((m) => m['channel_id'] !== 'tool_worktree')
+      .reduce((a, m) => a + (m['bytes'] as number), 0);
+    expect(others).toBeGreaterThan(0); // 可写频道的字节确实计入
+    const cap = 64 * 2 ** 30;
+    const edge = await sealed();
+    rewrite(edge, (r) => ((arr(r.files, 'manifest')[11] as Rec)['bytes'] = cap - others));
+    expect(outcomeOf(await loadOf(edge))).toEqual({ ok: true });
+    const over = await sealed();
+    rewrite(over, (r) => ((arr(r.files, 'manifest')[11] as Rec)['bytes'] = cap - others + 1));
+    expect(outcomeOf(await loadOf(over))).toEqual(failedWith('pass_invalid'));
+  });
+});
+
 describe('loadPass:外层摘要与字节级篡改 -> pass_invalid', () => {
   it('files.json 里一处合法的同长改动(attempt_id)-> pass.files_sha256 不符(只有摘要绑定能抓到它)', async () => {
     const fs = await sealed();

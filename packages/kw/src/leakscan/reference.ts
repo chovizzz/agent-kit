@@ -16,7 +16,7 @@ import {
   type FileRec,
   type VoidRecord,
 } from './records.js';
-import { DEFAULT_SCAN_LIMITS, scanSurfaces, snapshotReceipts, type ScanLimits } from './scan.js';
+import { effectiveLimits, scanSurfaces, snapshotReceipts, type ScanLimits } from './scan.js';
 import { sealedInternals, type SealedRun } from './sealed-run.js';
 import {
   leakFail,
@@ -57,6 +57,8 @@ export type ReferenceAuthorization = {
 };
 
 type Live = { size: number; full: string; prefix: string };
+/** 第二遍的读取量计量:跨面累计;单文件与累计都按扫描用的同一份有效上限。 */
+type Meter = { used: number; readonly fileBytes: number; readonly totalBytes: number };
 
 /** 读一遍活跃文件:同时算全文 sha 与前 `prefixLen` 字节的 sha;身份 / 大小 / mtime 前后不变,否则 `surface_changed`。 */
 async function hashLive(
@@ -64,6 +66,7 @@ async function hashLive(
   path: string,
   meta: EntryMeta,
   prefixLen: number,
+  meter: Meter,
 ): Promise<Live> {
   let fd: number;
   try {
@@ -89,6 +92,10 @@ async function hashLive(
       const c = await fs.read(fd, CHUNK);
       if (c.length === 0) break;
       if (total + c.length > pre.size) throw leakFail('surface_changed');
+      // MUTATION-ANCHOR: M-SEAL-REF-READ-METER(第二遍读取时继续计量:单文件与跨面累计超有效上限 -> limit,不写 void)
+      meter.used += c.length;
+      if (total + c.length > meter.fileBytes || meter.used > meter.totalBytes)
+        throw leakFail('limit');
       const room = Math.max(0, Math.min(c.length, prefixLen - total));
       if (room > 0) prefix.update(c.subarray(0, room));
       full.update(c);
@@ -125,7 +132,8 @@ async function authorize(i: AuthorizeReferenceInput): Promise<ReferenceAuthoriza
   const given: Record<string, unknown> =
     typeof i.surfaces === 'object' && i.surfaces !== null ? { ...i.surfaces } : {};
   const receipts = snapshotReceipts(i.receipts);
-  const limits = i.limits === undefined ? undefined : { ...i.limits };
+  // 有效上限在首个 await 之前归一化一次(非法值 -> internal);扫描与第二遍共用这一份
+  const limits = effectiveLimits(i.limits === undefined ? undefined : { ...i.limits });
   const g = sealedInternals(run);
   const sealDir = g.sealDir;
   const voidPath = `${sealDir}/void.json`;
@@ -190,24 +198,32 @@ async function authorize(i: AuthorizeReferenceInput): Promise<ReferenceAuthoriza
     runLocation: loc,
     surfaces: given as Partial<Record<ChannelId, string>>,
     receipts,
-    ...(limits === undefined ? {} : { limits }),
+    limits,
   });
   // MUTATION-ANCHOR: M-SEAL-REF-HIT-VOIDS(活跃面命中 -> 写 void.json 并拒绝,不看前缀证据)
   if (scan.verdict === 'hit') return await writeVoid('hit');
   const manifest = scan.manifest;
   if (manifest === null) throw leakFail('internal');
 
-  // 4. 第二遍:枚举名单逐文件读,同时算全文 sha 与前 size 字节 sha;先收集差异,再决定写不写 void
-  const quota = new EntryQuota(DEFAULT_SCAN_LIMITS.files);
+  // 4. 第二遍:全部适用频道(工作树含在内)按固定顺序先枚举、按枚举大小预检读取预算,再逐文件读;
+  //    同时算全文 sha 与前 size 字节 sha;先收集差异,再决定写不写 void
+  const quota = new EntryQuota(limits.files);
   const sealedBy = new Map<string, Map<string, FileRec>>();
   for (const f of g.files.files) {
     const m = sealedBy.get(f.channel_id) ?? new Map<string, FileRec>();
     m.set(f.rel, f);
     sealedBy.set(f.channel_id, m);
   }
-  let prefixChanged = false;
-  for (const root of g.files.roots) {
-    const livePath = given[root.channel_id] as string;
+  type Round = {
+    channel_id: ChannelId;
+    livePath: string;
+    isDir: boolean;
+    list: EntryMeta[];
+  };
+  const rounds: Round[] = [];
+  let planned = 0;
+  for (const l of g.files.live) {
+    const livePath = given[l.channel_id] as string;
     let lst;
     try {
       lst = await fs.lstat(livePath);
@@ -220,7 +236,24 @@ async function authorize(i: AuthorizeReferenceInput): Promise<ReferenceAuthoriza
       lst.kind === 'dir'
         ? await enumerateIndependent(fs, livePath, '', quota)
         : await enumerateIndependent(fs, livePath.slice(0, cut), livePath.slice(cut + 1), quota);
-    const sealed = sealedBy.get(root.channel_id) ?? new Map<string, FileRec>();
+    // 打开任何文件之前按枚举大小预检单文件与跨面累计字节(链接目标串同口径)
+    // MUTATION-ANCHOR: M-SEAL-REF-BUDGET-PRECHECK(第二遍打开前按枚举大小预检单文件与跨面累计字节;超 -> limit,超额文件不被打开)
+    for (const e of list) {
+      if (e.kind === 'file') {
+        if (e.size > limits.fileBytes) throw leakFail('limit');
+        planned += e.size;
+      } else if (e.kind === 'symlink') {
+        planned += e.link?.length ?? 0;
+      }
+      if (planned > limits.totalBytes) throw leakFail('limit');
+    }
+    rounds.push({ channel_id: l.channel_id, livePath, isDir: lst.kind === 'dir', list });
+  }
+  const meter: Meter = { used: 0, fileBytes: limits.fileBytes, totalBytes: limits.totalBytes };
+  let prefixChanged = false;
+  for (const round of rounds) {
+    const { livePath, list } = round;
+    const sealed = sealedBy.get(round.channel_id) ?? new Map<string, FileRec>();
     const seen = new Map<string, { kind: EntryMeta['kind']; size: number; prefix: string }>();
     const items: ContentItem[] = [];
     for (const e of list) {
@@ -238,20 +271,21 @@ async function authorize(i: AuthorizeReferenceInput): Promise<ReferenceAuthoriza
         seen.set(rel, { kind: 'symlink', size: e.size, prefix: '' });
       } else {
         const want = sealed.get(rel);
-        const path = lst.kind === 'dir' && rel !== '' ? `${livePath}/${rel}` : livePath;
+        const path = round.isDir && rel !== '' ? `${livePath}/${rel}` : livePath;
         const h = await hashLive(
           fs,
           path,
           e,
           want !== undefined && want.kind === 'file' ? want.size : 0,
+          meter,
         );
         items.push({ rel: e.rel, kind: 'file', size: h.size, sha: h.full });
         seen.set(rel, { kind: 'file', size: h.size, prefix: h.prefix });
       }
     }
-    // 扫得 A、第二遍遇 B:全文内容摘要与第 3 步扫描值不等 -> stale(不写 void,可重试)
+    // 扫得 A、第二遍遇 B:全文内容摘要与第 3 步扫描值不等 -> stale(不写 void,可重试)。全部适用频道都核(可写面与工作树),前缀只核可写面
     // MUTATION-ANCHOR: M-SEAL-REF-STALE-NO-VOID(第二遍读到的内容与扫描值不等 -> stale 且不写 void)
-    const scanned = manifest.find((m) => m.channel_id === root.channel_id)?.content_sha256;
+    const scanned = manifest.find((m) => m.channel_id === round.channel_id)?.content_sha256;
     if (scanned === undefined || scanned === null || scanned !== contentDigest(items))
       throw leakFail('stale');
     for (const [rel, f] of sealed) {

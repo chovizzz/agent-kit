@@ -51,6 +51,15 @@ export const DEFAULT_SCAN_LIMITS: ScanLimits = Object.freeze({
   hits: 10_000,
 });
 
+/**
+ * 有效上限的唯一归一化点(只能收紧;非法值 -> `internal`):`scanSurfaces` 与 `authorizeReference` 两遍共用,
+ * 第二遍不得自己抄一份缺省值。
+ */
+export function effectiveLimits(given: Partial<ScanLimits> | undefined): ScanLimits {
+  // MUTATION-ANCHOR: M-SEAL-LIMITS-SHARED(两遍扫描共用同一份归一化的有效上限:缺省与入参取小,非法值 internal)
+  return tighten(DEFAULT_SCAN_LIMITS, given);
+}
+
 const CHUNK = 65536;
 
 export type ScanSurfacesInput = {
@@ -396,7 +405,7 @@ async function run(i: ScanSurfacesInput): Promise<ScanResult> {
   // 只认词源加载器签发的句柄:按对象身份查登记,不调用传入对象上的任何方法(空词表 / 缺类词表 / 原型伪造的对象都拿不到)
   const words = compiledOf(i.vocab);
   if (words === undefined) throw leakFail('words_missing');
-  const limits = tighten(DEFAULT_SCAN_LIMITS, i.limits);
+  const limits = effectiveLimits(i.limits);
   if (limits.hits < 1) throw leakFail('internal'); // 零上限没有定义:至少要能报出一条命中
   const fs = i.fs;
   const matcher = words.matcher();

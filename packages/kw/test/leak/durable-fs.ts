@@ -54,7 +54,7 @@ export type FsEvent = {
  * 能区分「可见」与「已持久化」的内存文件系统(封存测试用;同时实现 `FsPort` 与 `LeakFsPort`):
  * - 文件数据与 mode 只有 `fsync(fd)` 才持久化;目录项只有 `fsyncDir(dir)` 才持久化;
  * - `crash()` 返回「断电重启后」的新实例:丢弃一切未持久化的东西(未同步的数据 / mode、未同步的目录项);
- * - 变更类操作有序号;`crashAt` 在第 n 个变更起「杀进程」(`tear` 时 write 先落一半);`failAt` 让第 n 个变更抛一次 I/O 错误;
+ * - 变更类操作有序号;`crashAt` 在第 n 个变更起「杀进程」(`tear` 时 write 先落一半:默认只可见、断电即丢;`tearPersist` 时前缀同时已落盘);`failAt` 让第 n 个变更抛一次 I/O 错误;
  * - `hook` 在每个操作前后同步调用(可在其中篡改现场;抛错 = 该操作失败)。
  * 路径按字符串;不跟随符号链接(只在末级出现);`bind` 可把同一目录对象挂到另一个名字下(模拟挂载别名)。
  */
@@ -63,7 +63,10 @@ export class DurableFs implements FsPort, LeakFsPort {
   readonly aliases = new Map<string, string>();
   hook: ((e: FsEvent) => void) | null = null;
   crashAt: number | null = null;
+  /** 撕裂写:崩溃点是 write 时,前一半字节先进入「可见」数据(未同步,断电后丢失;「全丢」分支)。 */
   tear = false;
+  /** 与 `tear` 同用:撕裂的前一半字节同时已落盘(断电重启后仍在;「写入前缀已落盘」分支)。 */
+  tearPersist = false;
   failAt: number | null = null;
   dead = false;
   n = 0;
@@ -278,6 +281,7 @@ export class DurableFs implements FsPort, LeakFsPort {
       () => {
         if (f === undefined) return;
         f.node.data = Buffer.concat([f.node.data, data.subarray(0, Math.floor(data.length / 2))]);
+        if (this.tearPersist) f.node.dData = Buffer.from(f.node.data);
       },
     );
   }

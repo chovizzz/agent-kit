@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { authorizeReference, type AuthorizeReferenceInput } from '../../src/leakscan/reference.js';
-import { openSealed, type SealedRun } from '../../src/leakscan/sealed-run.js';
+import { sealRun } from '../../src/leakscan/seal.js';
+import { loadPass, openSealed, type SealedRun } from '../../src/leakscan/sealed-run.js';
 import { sha256Hex } from '../../src/util/hash.js';
 import { settled } from '../helpers/settled.js';
 import type { DurableFs } from './durable-fs.js';
@@ -11,6 +12,7 @@ import {
   guardOf,
   hexMap,
   idsOf,
+  kitOf,
   liveFiles,
   loadOf,
   makeWorld,
@@ -308,5 +310,318 @@ describe('authorizeReference:PASS 之后授权后续引用', () => {
     expect(l.ok ? l.value.pass_sha256 : null).toBe(run.pass_sha256);
     const f = await settled(openSealed(l.ok ? l.value : run, 'logs', 'l.txt'));
     expect(f.ok ? sha256Hex(f.value) : f).toBe(sha256Hex(Buffer.from('delta log\n')));
+  });
+});
+
+/** 第二遍(全部适用频道,含工作树)与读取预算 */
+describe('authorizeReference:第二遍覆盖全部适用频道,并与扫描共用同一份读取预算', () => {
+  /** 事件钩子:统计某路径的 open:read 次数。 */
+  const countOpens = (fs: DurableFs, path: string): { n: number } => {
+    const c = { n: 0 };
+    const prev = fs.hook;
+    fs.hook = (e): void => {
+      prev?.(e);
+      if (e.phase === 'before' && e.op === 'open:read' && e.path === path) c.n++;
+    };
+    return c;
+  };
+  /** 第二遍的枚举 = 某目录第二次 listdir(第一次来自扫描的独立枚举);在它之前注入一次。 */
+  const armAtSecondListing = (fs: DurableFs, dir: string, act: () => void): (() => boolean) => {
+    let seen = 0;
+    let fired = false;
+    const prev = fs.hook;
+    fs.hook = (e): void => {
+      prev?.(e);
+      if (e.phase === 'before' && e.op === 'listdir' && e.path === dir && ++seen === 2) {
+        fired = true;
+        act();
+      }
+    };
+    return () => fired;
+  };
+
+  it('A:全扫之后、第二遍之前向工作树写入并保留 -> stale,没有 void;对照:第二遍确实读了工作树,变更在全扫之前则通过', async () => {
+    const { fs, run } = await sealedWorld();
+    let opens = 0;
+    fs.hook = (e): void => {
+      if (
+        e.phase === 'before' &&
+        e.op === 'open:read' &&
+        e.path === '/repo/src/x.ts' &&
+        ++opens === 2
+      )
+        flip(fs, e.path);
+    };
+    const r = await auth(fs, run);
+    expect(opens).toBe(2); // 第二次读取发生在第二遍(第二遍读到了工作树)
+    expect(outcomeOf(r)).toEqual(failedWith('stale'));
+    expect(fs.exists(VOID)).toBe(false);
+    const c = await sealedWorld();
+    flip(c.fs, '/repo/src/x.ts'); // 全扫之前就已改:两遍一致
+    expect((await auth(c.fs, c.run)).ok).toBe(true);
+    expect(c.fs.exists(VOID)).toBe(false);
+  });
+
+  it('A:第二遍顺序固定:数据面与工作树各读两次（扫描一次、第二遍一次）,工作树排在最后', async () => {
+    const { fs, run } = await sealedWorld();
+    const order: string[] = [];
+    fs.hook = (e): void => {
+      if (e.phase !== 'before' || e.op !== 'open:read') return;
+      if (e.path === '/repo/src/x.ts') order.push('wt');
+      if (e.path === '/w/data/a.txt') order.push('data');
+    };
+    expect((await auth(fs, run)).ok).toBe(true);
+    expect(order.filter((x) => x === 'wt').length).toBe(2); // 扫描一次、第二遍一次
+    expect(order.lastIndexOf('wt')).toBeGreaterThan(order.lastIndexOf('data'));
+  });
+
+  it('B:全扫之后文件增长超过收紧的单文件上限 -> limit,没有 void,增长的文件在第二遍没有被打开;对照:不收紧则判 stale', async () => {
+    const { fs, run } = await sealedWorld();
+    const opens = countOpens(fs, '/w/data/a.txt');
+    const fired = armAtSecondListing(fs, '/w/data', () =>
+      fs.append('/w/data/a.txt', 'x'.repeat(100)),
+    );
+    const r = await auth(fs, run, { limits: { fileBytes: 50 } });
+    expect(fired()).toBe(true);
+    expect(outcomeOf(r)).toEqual(failedWith('limit'));
+    expect(opens.n).toBe(1); // 只有扫描读过,第二遍没有打开超额文件
+    expect(fs.exists(VOID)).toBe(false);
+    const c = await sealedWorld();
+    const copens = countOpens(c.fs, '/w/data/a.txt');
+    const cfired = armAtSecondListing(c.fs, '/w/data', () =>
+      c.fs.append('/w/data/a.txt', 'x'.repeat(100)),
+    );
+    expect(outcomeOf(await auth(c.fs, c.run))).toEqual(failedWith('stale'));
+    expect(cfired()).toBe(true);
+    expect(copens.n).toBe(2); // 对照:没有收紧时第二遍确实会打开它
+    expect(c.fs.exists(VOID)).toBe(false);
+  });
+
+  it('B:全扫之后增长超过收紧的跨面总上限 -> limit（没有 void）;总上限足够时同样的增长判 stale', async () => {
+    const total = [...liveFiles(makeWorld(), rootsOf('local')).values()].reduce(
+      (a, b) => a + b.length,
+      0,
+    );
+    const wt = 'export const x = 1;\n'.length;
+    const { fs, run } = await sealedWorld();
+    const fired = armAtSecondListing(fs, '/w/data', () =>
+      fs.append('/w/data/a.txt', 'x'.repeat(100)),
+    );
+    const r = await auth(fs, run, { limits: { totalBytes: total + wt + 10 } });
+    expect(fired()).toBe(true);
+    expect(outcomeOf(r)).toEqual(failedWith('limit'));
+    expect(fs.exists(VOID)).toBe(false);
+    const c = await sealedWorld();
+    armAtSecondListing(c.fs, '/w/data', () => c.fs.append('/w/data/a.txt', 'x'.repeat(100)));
+    expect(
+      outcomeOf(await auth(c.fs, c.run, { limits: { totalBytes: total + wt + 1000 } })),
+    ).toEqual(failedWith('stale'));
+  });
+
+  it('B:条目额度用有效 files:恰好够用通过;全扫之后多出一个文件 -> limit,没有 void;额度多一个则判 stale', async () => {
+    // 找出这个世界的条目数 U:最小的通过值
+    let used = -1;
+    for (let k = 1; k <= 60 && used < 0; k++) {
+      const w = await sealedWorld();
+      if ((await auth(w.fs, w.run, { limits: { files: k } })).ok) used = k;
+    }
+    expect(used).toBeGreaterThan(5);
+    const { fs, run } = await sealedWorld();
+    const fired = armAtSecondListing(fs, '/w/data', () => fs.writeFile('/w/data/new.txt', 'n'));
+    expect(outcomeOf(await auth(fs, run, { limits: { files: used } }))).toEqual(
+      failedWith('limit'),
+    );
+    expect(fired()).toBe(true);
+    expect(fs.exists(VOID)).toBe(false);
+    const c = await sealedWorld();
+    armAtSecondListing(c.fs, '/w/data', () => c.fs.writeFile('/w/data/new.txt', 'n'));
+    expect(outcomeOf(await auth(c.fs, c.run, { limits: { files: used + 1 } }))).toEqual(
+      failedWith('stale'),
+    );
+  });
+
+  it('B:非法上限 -> internal,在任何文件系统操作之前', async () => {
+    const { fs, run } = await sealedWorld();
+    const n = fs.trace.length;
+    let ops = 0;
+    fs.hook = (): void => {
+      ops++;
+    };
+    for (const files of [-1, 1.5, Number.NaN]) {
+      expect(outcomeOf(await auth(fs, run, { limits: { files } })), String(files)).toEqual(
+        failedWith('internal'),
+      );
+    }
+    expect(ops).toBe(0);
+    expect(fs.trace.length).toBe(n);
+    ops = 0;
+    expect((await auth(fs, run)).ok).toBe(true); // 对照:合法入参会有文件系统操作
+    expect(ops).toBeGreaterThan(0);
+  });
+});
+
+describe('authorizeReference:断电与写前复核', () => {
+  it('G:void 返回后断电重启:重新签发的句柄与清洁的活跃面,仍是 reference_void（void 已持久化,没有用全局 commit 补）', async () => {
+    const { fs, run } = await sealedWorld();
+    fs.append('/w/logs/l.txt', ` ${SAMPLE_A}`);
+    expect(outcomeOf(await auth(fs, run))).toEqual(failedWith('reference_void'));
+    expect(fs.exists(VOID)).toBe(true);
+    const re = fs.crash(); // 未被同步的东西(含活跃面里的词)丢失
+    expect(re.exists(VOID)).toBe(true);
+    expect(re.text('/w/logs/l.txt')).toBe('delta log\n'); // 清洁的活跃面
+    const l = await loadOf(re);
+    expect(l.ok).toBe(true);
+    const run2 = (l.ok ? l.value : null) as SealedRun;
+    expect(run2).not.toBe(run); // 重新签发的句柄
+    expect(outcomeOf(await auth(re, run2))).toEqual(failedWith('reference_void'));
+    // 对照:没有 void 就断电,同样的清洁活跃面授权通过(拒绝来自持久化的 void.json)
+    const c = await sealedWorld();
+    c.fs.append('/w/logs/l.txt', ` ${SAMPLE_A}`);
+    const cre = c.fs.crash();
+    expect(cre.exists(VOID)).toBe(false);
+    const cl = await loadOf(cre);
+    expect((await auth(cre, (cl.ok ? cl.value : null) as SealedRun)).ok).toBe(true);
+  });
+
+  it('J:授权扫描期间注入（控制目录权限被改宽 / 封存子目录被换成链接）-> control_unsafe,没有 tmp-void、没有 void.json', async () => {
+    const injections: Array<[string, (fs: DurableFs) => void]> = [
+      ['权限被改宽', (fs) => fs.setMode('/ctrl', 0o755)],
+      [
+        '封存子目录被换成链接',
+        (fs) => {
+          fs.mkdirp('/elsewhere', 0o700);
+          fs.renameNow(SD, `${SD}.moved`);
+          fs.symlink(SD, '/elsewhere');
+        },
+      ],
+    ];
+    for (const [name, inject] of injections) {
+      const { fs, run } = await sealedWorld();
+      fs.append('/w/logs/l.txt', ` ${SAMPLE_A}`); // 会命中 -> 需要写 void
+      let fired = false;
+      fs.hook = (e): void => {
+        if (!fired && e.phase === 'before' && e.op === 'open:read' && e.path === '/w/data/a.txt') {
+          fired = true;
+          inject(fs);
+        }
+      };
+      const n = fs.n;
+      expect(outcomeOf(await auth(fs, run)), name).toEqual(failedWith('control_unsafe'));
+      expect(fired, name).toBe(true); // 注入确实发生在授权扫描期间
+      expect(fs.n, name).toBe(n); // 零写入
+      expect(fs.exists(VOID), name).toBe(false);
+      expect(fs.exists(TMP_VOID), name).toBe(false);
+      expect(fs.exists('/elsewhere/void.json'), name).toBe(false);
+    }
+    // 对照:没有注入时同样的命中会写 void
+    const c = await sealedWorld();
+    c.fs.append('/w/logs/l.txt', ` ${SAMPLE_A}`);
+    expect(outcomeOf(await auth(c.fs, c.run))).toEqual(failedWith('reference_void'));
+    expect(c.fs.exists(VOID)).toBe(true);
+  });
+});
+
+describe('错误不透传:原始 rejection 没有 cause、没有端口抛出值上的任何属性', () => {
+  const mark = (): Error => {
+    const e = new Error('MARK-MSG', { cause: new Error('MARK-CAUSE') });
+    Object.defineProperty(e, 'hidden', { value: 'MARK-HIDDEN', enumerable: false });
+    Object.assign(e, { visible: 'MARK-VISIBLE' });
+    return e;
+  };
+  /** 取原始 rejection(不经 settled 投影)。 */
+  const rawOf = async (p: Promise<unknown>): Promise<{ threw: boolean; e: unknown }> => {
+    try {
+      await p;
+      return { threw: false, e: undefined };
+    } catch (e) {
+      return { threw: true, e };
+    }
+  };
+  const OWN = ['code', 'detail', 'message', 'name', 'stack'];
+  const closed = (r: { threw: boolean; e: unknown }, reason: string): void => {
+    expect(r.threw).toBe(true);
+    const e = r.e as Record<string, unknown>;
+    expect(Object.getOwnPropertyNames(e).sort()).toEqual(OWN);
+    expect('cause' in e).toBe(false);
+    expect(e['cause']).toBeUndefined();
+    expect(e['detail']).toEqual({ reason });
+    expect(String(e['message'])).toBe('E_LEAK_SCAN_FAILED');
+    expect(String(e['stack'])).not.toContain('MARK');
+    expect(Object.getOwnPropertySymbols(e)).toEqual([]);
+  };
+
+  it('sealRun:封存目录创建时端口抛出带 cause 的值 -> seal_io 的封闭失败', async () => {
+    const fs = makeWorld();
+    let thrown = 0;
+    fs.hook = (e): void => {
+      if (e.phase === 'before' && e.op === 'mkdir' && e.path === SD) {
+        thrown++;
+        throw mark();
+      }
+    };
+    const kit = await kitOf(fs);
+    closed(await rawOf(sealRun(kit.input)), 'seal_io');
+    expect(thrown).toBe(1);
+    // 对照:没有注入时同一入参通过
+    const ok = makeWorld();
+    const k2 = await kitOf(ok);
+    expect((await rawOf(sealRun(k2.input))).threw).toBe(false);
+  });
+
+  it('authorizeReference:扫描读文件时端口抛出带 cause 的值 -> surface_unreadable 的封闭失败', async () => {
+    const { fs, run } = await sealedWorld();
+    let thrown = 0;
+    fs.hook = (e): void => {
+      if (e.phase === 'before' && e.op === 'open:read' && e.path === '/w/data/a.txt') {
+        thrown++;
+        throw mark();
+      }
+    };
+    const roots = rootsOf('local');
+    const input: AuthorizeReferenceInput = {
+      fs,
+      vocab: await sharedVocab(),
+      runLocation: 'local',
+      run,
+      surfaces: roots,
+      receipts: receiptsOf(roots),
+      guard: guardOf(fs),
+      uid: fs.uid,
+      toolRepoRoot: TOOL_REPO,
+      clock: clockOf(),
+      ids: idsOf(500),
+    };
+    closed(await rawOf(authorizeReference(input)), 'surface_unreadable');
+    expect(thrown).toBe(1);
+    fs.hook = null;
+    expect((await rawOf(authorizeReference(input))).threw).toBe(false); // 对照
+  });
+
+  it('loadPass:读 pass.json 时端口抛出带 cause 的值 -> 封闭失败', async () => {
+    const { fs } = await sealedWorld();
+    let thrown = 0;
+    fs.hook = (e): void => {
+      if (e.phase === 'before' && e.op === 'open:read' && e.path === `${SD}/pass.json`) {
+        thrown++;
+        throw mark();
+      }
+    };
+    const input = {
+      fs,
+      guard: guardOf(fs),
+      uid: fs.uid,
+      control_root: '/ctrl',
+      run_id: 'run-a1',
+      seal_id: sealIdOf(1),
+    };
+    const r = await rawOf(loadPass(input));
+    expect(thrown).toBe(1);
+    expect(r.threw).toBe(true);
+    const e = r.e as Record<string, unknown>;
+    expect(Object.getOwnPropertyNames(e).sort()).toEqual(OWN);
+    expect('cause' in e).toBe(false);
+    expect(String(e['stack'])).not.toContain('MARK');
+    fs.hook = null;
+    expect((await rawOf(loadPass(input))).threw).toBe(false); // 对照
   });
 });

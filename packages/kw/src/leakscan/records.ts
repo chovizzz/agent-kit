@@ -346,6 +346,10 @@ export function validateFiles(
     validateEntry(CHANNELS[i] as (typeof CHANNELS)[number], loc, x),
   );
 
+  // 全部适用频道(含工作树)的字节数累计不得超过扫描的总字节上限:外层摘要自洽的坏记录也不能声称更大的面
+  // MUTATION-ANCHOR: M-SEAL-FILES-TOTAL-CAP(manifest 各频道 bytes 累计 > 总字节上限 -> pass_invalid)
+  if (manifest.reduce((a, e) => a + e.bytes, 0) > DEFAULT_SCAN_LIMITS.totalBytes) return bad();
+
   // files:按频道序分组
   const filesRaw = o['files'];
   if (!Array.isArray(filesRaw) || filesRaw.length > SEAL_MAX_ENTRIES) return bad();
