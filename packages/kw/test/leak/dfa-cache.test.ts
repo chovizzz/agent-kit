@@ -121,29 +121,30 @@ describe('DFA 缓存:极小预算与不限预算结果逐条相等(属性)', () 
 });
 
 describe('DFA 缓存:成员集合随输入增长的最坏形态', () => {
-  it('4096 字节的重复字面模式:计量值始终不超预算(与单个状态的量),命中与解析式预期一致', () => {
-    const word = 'a'.repeat(4096);
+  it('1024 字节的重复字面模式:计量值始终不超预算(与单个状态的量),命中与解析式预期一致', () => {
+    const L = 1024; // 开销随长度平方增长:这个长度已让总量数倍于预算(下面断言确实清空过),又不受机器负载影响
+    const word = 'a'.repeat(L);
     const budget = 1 << 20;
     const v = new CompiledWords([{ cls: 'synthetic_marker', text: word }], {
       ...DEFAULT_WORD_LIMITS,
       dfaCacheBytes: budget,
     });
-    const n = 4300;
+    const n = L + 204;
     const input = Buffer.alloc(n, 0x61);
     const r = runChecked(v, chunked(input, [250]), false);
     expect(r.ok).toBe(true);
     const stats = statsOf(v);
     for (const s of stats) expect(s.bytes).toBeLessThanOrEqual(Math.max(s.cap, s.max_state_bytes));
     expect(stats.reduce((a, s) => a + s.cap, 0)).toBeLessThanOrEqual(budget);
-    // 不清空的话:4096 个状态、成员数线性增长,总量远超预算 -> 必然发生过清空
+    // 不清空的话:1024 个状态、成员数线性增长,总量远超预算 -> 必然发生过清空
     expect(stats.some((s) => s.clears > 0)).toBe(true);
-    // 解析式预期:原样写法恰好在偏移 4095 .. n-1 每个位置命中(合成标记只有 raw 变体)
+    // 解析式预期:原样写法恰好在偏移 L-1 .. n-1 每个位置命中(合成标记只有 raw 变体)
     const offs = (rule: string): number[] =>
       r.hits
         .filter((h) => h.startsWith(`${rule}@`))
         .map((h) => Number(h.slice(h.lastIndexOf('@') + 1)))
         .sort((x, y) => x - y);
-    const want = Array.from({ length: n - 4095 }, (_, i) => 4095 + i);
+    const want = Array.from({ length: n - L + 1 }, (_, i) => L - 1 + i);
     expect(offs('word:synthetic_marker:raw')).toEqual(want);
     expect(r.hits.length).toBe(want.length);
   });

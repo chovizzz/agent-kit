@@ -273,6 +273,7 @@ const kinds: Kind[] = ['same_len', 'append', 'add', 'remove', 'rename', 'plant']
 describe('模型属性:支持的提交模型下 PASS => 快照完整干净', () => {
   it('封存期间任一变更点前注入一次改动(活跃面 / 快照 / 工作树 / 记录):凡在 link 之前生效的改动,不得 PASS;若 PASS 则封存字节只会是原始字节或被拒', async () => {
     const d = await dry();
+    expect(d.link).toBeGreaterThan(0); // 通过路径上确有一次 link(提交点)
     const arb = fc.record({
       k: fc.integer({ min: 1, max: d.link }),
       group: fc.constantFrom<Group>('live', 'snapshot', 'worktree', 'records'),

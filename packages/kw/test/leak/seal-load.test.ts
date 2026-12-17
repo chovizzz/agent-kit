@@ -154,6 +154,13 @@ describe('loadPass:语义坏记录(外层摘要全部重算自洽)逐项 -> pass
         }),
     ],
     ['files 为空', (f) => (f['files'] = [])],
+    ...(['..', '.', 'a\0', 'a\uFFFD'].map((rel) => [
+      `files 里顶层分量是 ${JSON.stringify(rel)}(父目录、顺序与内容摘要都自洽)`,
+      (f: Rec) => {
+        (arr(f, 'files')[1] as Rec)['rel'] = rel;
+        resum(f);
+      },
+    ]) as Array<[string, (f: Rec) => void]>),
     [
       'files 里一个文件的父目录不在清单内(计数与内容摘要已重算自洽)',
       (f) => {
@@ -339,7 +346,18 @@ describe('loadPass:外层摘要与字节级篡改 -> pass_invalid', () => {
     expect(outcomeOf(await loadOf(link))).toEqual(failedWith('pass_invalid'));
     const big = await sealed();
     big.append(`${SD}/pass.json`, Buffer.alloc(70 * 1024, 0x20));
+    let opened = 0;
+    big.hook = (e): void => {
+      if (e.phase === 'before' && e.op === 'open:read' && e.path === `${SD}/pass.json`) opened++;
+    };
     expect(outcomeOf(await loadOf(big))).toEqual(failedWith('pass_invalid'));
+    expect(opened).toBe(0); // 超过上限的记录按大小就拒,不打开
+    const ok = await sealed();
+    ok.hook = (e): void => {
+      if (e.phase === 'before' && e.op === 'open:read' && e.path === `${SD}/pass.json`) opened++;
+    };
+    expect(outcomeOf(await loadOf(ok))).toEqual({ ok: true });
+    expect(opened).toBe(1); // 对照:正常大小确实会打开
   });
 });
 

@@ -356,6 +356,12 @@ describe('控制目录:任何写入之前核验,不过 -> control_unsafe 且零�
       },
     });
   });
+  it('某个面的 realpath 是控制目录的祖先(身份对不上,只有路径包含判定能发现)', async () => {
+    const fs = makeWorld();
+    fs.mkdirp('/p/ctl', 0o700);
+    fs.aliases.set('/w/data', '/p');
+    await expectUnsafe(fs, { control_root: '/p/ctl', guard: openGuard });
+  });
   it('dev:ino 判据:面的祖先是控制目录的另一个名字;控制目录的祖先是某个面的另一个名字', async () => {
     const a = makeWorld();
     a.bind(CTRL, '/alias');
@@ -427,6 +433,21 @@ describe('复制阶段:在发现的那一步就停', () => {
     expect(fs.exists(`${SD}/snapshot/data_dir/data/a.txt`)).toBe(false);
     expect(fs.exists(`${SD}/snapshot/pr_draft`)).toBe(false);
     passedOf((await seal(makeWorld(), { limits: { totalBytes: 1000 } })).r); // 对照:不增长则通过
+  });
+
+  it('复制途中源文件被同长改写(只有 mtime 变)-> surface_changed,当场停', async () => {
+    const fs = makeWorld();
+    let fired = false;
+    const dst = `${SD}/snapshot/data_dir/data/a.txt`;
+    fs.hook = (e): void => {
+      if (fired || e.phase !== 'before' || e.op !== 'write' || e.path !== dst) return;
+      fired = true;
+      fs.overwrite('/w/data/a.txt', 'ALPHA data\n');
+    };
+    const { r } = await seal(fs);
+    expect(fired).toBe(true);
+    expect(outcomeOf(r)).toEqual(failedWith('surface_changed'));
+    expect(fs.exists(`${SD}/snapshot/pr_draft`)).toBe(false);
   });
 
   it('可写面里有符号链接 -> unsupported_kind,后续频道没有被复制', async () => {

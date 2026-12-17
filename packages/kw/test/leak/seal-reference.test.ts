@@ -300,7 +300,7 @@ describe('authorizeReference:PASS 之后授权后续引用', () => {
         fs.writeFile(VOID, 'first writer');
     };
     expect(outcomeOf(await auth(fs, run))).toEqual(failedWith('reference_void'));
-    expect(fs.text(VOID)).toBe('first writer');
+    expect(fs.exists(VOID) ? fs.text(VOID) : null).toBe('first writer');
   });
 
   it('作废后装载与打开封存字节不受影响;void 之后的 sha 绑定仍是原 PASS', async () => {
