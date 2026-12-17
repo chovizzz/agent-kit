@@ -3,6 +3,7 @@ import { constants as C } from 'node:fs';
 import { KwError } from '../ports/errors.js';
 import type { DirEntryLite, DirHandle, FsKind, FsPort, OpenMode, StatLite } from '../ports/fs.js';
 import { FsExistsError, FsNotFoundError } from '../ports/fs.js';
+import { DirTooLargeError } from '../ports/leak-fs.js';
 
 const fsp = nodeFs.promises;
 
@@ -73,6 +74,34 @@ export class NodeFs implements FsPort {
     } catch (e) {
       throw mapErr(e, p);
     }
+  }
+  /** 泄露扫描用的窄能力(`LeakFsPort`,不在 `FsPort` 内):符号链接目标的原始字节,不跟随。 */
+  async readlink(p: string): Promise<Uint8Array> {
+    try {
+      return await fsp.readlink(p, { encoding: 'buffer' });
+    } catch (e) {
+      throw mapErr(e, p);
+    }
+  }
+  /** 泄露扫描的独立枚举用(`LeakFsPort.listdir`,不在 `FsPort` 内):只列名字,不经 `opendir` 句柄。 */
+  async listdir(p: string, max: number): Promise<string[]> {
+    let d: nodeFs.Dir;
+    try {
+      d = await fsp.opendir(p);
+    } catch (e) {
+      throw mapErr(e, p);
+    }
+    const out: string[] = [];
+    try {
+      for await (const ent of d) {
+        if (out.length >= max) throw new DirTooLargeError(); // 读到第 max+1 个就停,不物化整个目录
+        out.push(ent.name);
+      }
+    } catch (e) {
+      await d.close().catch(() => undefined);
+      throw mapErr(e, p);
+    }
+    return out;
   }
   async opendir(p: string): Promise<DirHandle> {
     let h: nodeFs.promises.FileHandle;

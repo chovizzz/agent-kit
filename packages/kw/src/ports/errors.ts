@@ -35,6 +35,8 @@ export const EXIT_CODE_OF = {
   E_PATH_LEAF: 3,
   E_PATH_SYMLINK: 3,
   E_REFUSED: 3,
+  E_LEAK_SCAN_HIT: 3, // KW5 S5.5 新增:泄露扫描命中(§19.6;detail 只带固定枚举 / 摘要,不带命中内容)
+  E_LEAK_SCAN_FAILED: 3, // KW5 S5.5 新增:泄露扫描失败(§19.6 / §19.17;detail 只带 reason 封闭枚举,绝不是通过)
   E_EVAL_QUESTIONS_DIGEST: 3, // 1b 新增:冻结题集摘要不符 / 形状非法(eval 拒绝运行)
   E_EVAL_JUDGE_PAIRS: 3, // KW2 S2.5 新增:判定质量对集 / FREEZE 摘要不符 / 形状非法(拒绝运行)
   E_EVAL_FREEZE: 3, // KW4 新增:评测冻结锁 / 题集 / 标准答案 / 语料 / 脚本 / 口径 / 门槛 / 预算任一不符或形状非法(拒绝运行)
