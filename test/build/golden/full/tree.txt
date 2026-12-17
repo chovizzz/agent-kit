@@ -4,11 +4,11 @@ name: diff-reviewer
 description: 只读评审者
 tools: Read, Grep, Glob, Bash
 ---
-<!-- 生成文件,勿手改;源:agent-kit-core@0.4.0 -->
+<!-- 生成文件,勿手改;源:agent-kit-core@0.4.1 -->
 
 你是只读的评审者。
 @@@ claude/home/.claude/rules/agent-kit/org.md 227
-<!-- 生成文件,勿手改;源:agent-kit-core@0.4.0 -->
+<!-- 生成文件,勿手改;源:agent-kit-core@0.4.1 -->
 ## agent-kit 规则(org 层)
 
 ### [should] 示例规则
@@ -19,7 +19,7 @@ tools: Read, Grep, Glob, Bash
 
 **怎么验**: 用某种方式验证。
 @@@ claude/home/.claude/rules/agent-kit/team.md 228
-<!-- 生成文件,勿手改;源:agent-kit-core@0.4.0 -->
+<!-- 生成文件,勿手改;源:agent-kit-core@0.4.1 -->
 ## agent-kit 规则(team 层)
 
 ### [should] 示例规则
@@ -34,11 +34,11 @@ tools: Read, Grep, Glob, Bash
 name: my-skill
 description: 示例技能。
 ---
-<!-- 生成文件,勿手改;源:agent-kit-core@0.4.0 -->
+<!-- 生成文件,勿手改;源:agent-kit-core@0.4.1 -->
 
 技能正文。
 @@@ claude/project/.claude/rules/agent-kit/project.md 231
-<!-- 生成文件,勿手改;源:agent-kit-core@0.4.0 -->
+<!-- 生成文件,勿手改;源:agent-kit-core@0.4.1 -->
 ## agent-kit 规则(project 层)
 
 ### [should] 示例规则
@@ -65,7 +65,7 @@ description: 示例技能。
 name: my-skill
 description: 示例技能。
 ---
-<!-- 生成文件,勿手改;源:agent-kit-core@0.4.0 -->
+<!-- 生成文件,勿手改;源:agent-kit-core@0.4.1 -->
 
 技能正文。
 @@@ codex/home/.codex/AGENTS.md 481
@@ -91,7 +91,7 @@ description: 示例技能。
 **怎么验**: 用某种方式验证。
 <!-- agent-kit:end -->
 @@@ codex/home/.codex/agents/diff-reviewer.toml 187
-# 生成文件,勿手改;源:agent-kit-core@0.4.0
+# 生成文件,勿手改;源:agent-kit-core@0.4.1
 name = "diff-reviewer"
 description = "只读评审者"
 sandbox_mode = "read-only"
@@ -113,7 +113,7 @@ developer_instructions = "你是只读的评审者。"
 name: my-skill
 description: 示例技能。
 ---
-<!-- 生成文件,勿手改;源:agent-kit-core@0.4.0 -->
+<!-- 生成文件,勿手改;源:agent-kit-core@0.4.1 -->
 
 技能正文。
 @@@ kimi/home/.kimi-code/AGENTS.md 481
@@ -148,7 +148,7 @@ tools:
   - Glob
   - Bash
 ---
-<!-- 生成文件,勿手改;源:agent-kit-core@0.4.0 -->
+<!-- 生成文件,勿手改;源:agent-kit-core@0.4.1 -->
 
 你是只读的评审者。
 @@@ kimi/project/AGENTS.md 313
@@ -173,7 +173,7 @@ tools:
       "confidence": "documented",
       "mode": "owned",
       "path": "claude/home/.claude/agents/diff-reviewer.md",
-      "sha256": "f27b8cbc0bedf67823bd8d37617164edd6a5a7dff2cd2e9793849add1510d37c",
+      "sha256": "e12eb211867ad357538084ec5b2b0fac752d08c5c7b11c3dee114fcf8dd471c2",
       "sourceRefs": [
         "agent:diff-reviewer"
       ],
@@ -190,7 +190,7 @@ tools:
       "confidence": "assumed",
       "mode": "owned",
       "path": "claude/home/.claude/rules/agent-kit/org.md",
-      "sha256": "b4cce91f505caf7198e4521e58abc705e41b4c7e62baa60700a50bd1ede1ba6a",
+      "sha256": "ef83decd597a773f1bfc26e0e6a522a4d1f99824490cc092cd24e0b35732bff4",
       "sourceRefs": [],
       "target": "home"
     },
@@ -205,7 +205,7 @@ tools:
       "confidence": "assumed",
       "mode": "owned",
       "path": "claude/home/.claude/rules/agent-kit/team.md",
-      "sha256": "a14765ccb4719492c80cede7c2ad8200d4c7e27f3ff727de0a2fcd899a81d74a",
+      "sha256": "67a34fa6148a229ac265c8ab1b4dc6e1ae595ae4244bd226ff5ac0b259980204",
       "sourceRefs": [],
       "target": "home"
     },
@@ -215,7 +215,7 @@ tools:
       "confidence": "documented",
       "mode": "owned",
       "path": "claude/home/.claude/skills/my-skill/SKILL.md",
-      "sha256": "ad544ac975603ac51388a4a9322f1d345c8947950121c30f6c2f4f5c7dc50627",
+      "sha256": "80a8f3a086dfee1dae18b91e0d22afd3b361ef99c4ed4b1055a95009fb215d13",
       "sourceRefs": [
         "skill:my-skill"
       ],
@@ -233,7 +233,7 @@ tools:
       "confidence": "documented",
       "mode": "owned",
       "path": "claude/project/.claude/rules/agent-kit/project.md",
-      "sha256": "547e4de94241de94380e93498c2bf6f26bb88f01ac4599c5a7e378524e50b7a9",
+      "sha256": "60962d68e4951e3e319e16cca15ef9f3bef1749710272b1ef18a35911c977113",
       "sourceRefs": [],
       "target": "project"
     },
@@ -258,7 +258,7 @@ tools:
       "confidence": "documented",
       "mode": "owned",
       "path": "codex/home/.agents/skills/my-skill/SKILL.md",
-      "sha256": "ad544ac975603ac51388a4a9322f1d345c8947950121c30f6c2f4f5c7dc50627",
+      "sha256": "80a8f3a086dfee1dae18b91e0d22afd3b361ef99c4ed4b1055a95009fb215d13",
       "sourceRefs": [
         "skill:my-skill"
       ],
@@ -289,7 +289,7 @@ tools:
       "confidence": "documented",
       "mode": "owned",
       "path": "codex/home/.codex/agents/diff-reviewer.toml",
-      "sha256": "3500fcf01c7fb828fe078d5f09285d90c5da0c40fa2cd7e16c35586c97a57cfd",
+      "sha256": "295c9b77c11e45eeb3ef5da4ded0cf11d88bf3c9a7025d1bdc79e692a3ca23c7",
       "sourceRefs": [
         "agent:diff-reviewer"
       ],
@@ -316,7 +316,7 @@ tools:
       "confidence": "documented",
       "mode": "owned",
       "path": "kimi/home/.agents/skills/my-skill/SKILL.md",
-      "sha256": "ad544ac975603ac51388a4a9322f1d345c8947950121c30f6c2f4f5c7dc50627",
+      "sha256": "80a8f3a086dfee1dae18b91e0d22afd3b361ef99c4ed4b1055a95009fb215d13",
       "sourceRefs": [
         "skill:my-skill"
       ],
@@ -347,7 +347,7 @@ tools:
       "confidence": "documented",
       "mode": "owned",
       "path": "kimi/home/.kimi-code/agents/diff-reviewer.md",
-      "sha256": "c025a9e3987fa18065a2326c8e2cbab3ed063abb3531aaee6b88b2e83fde9382",
+      "sha256": "cae82eaf038179202ffb6d1930e154012eed0f9b5574c6b541102d2a012e47b2",
       "sourceRefs": [
         "agent:diff-reviewer"
       ],
@@ -408,7 +408,7 @@ tools:
       "confidence": "documented",
       "mode": "owned",
       "path": "pi/home/.agents/skills/my-skill/SKILL.md",
-      "sha256": "ad544ac975603ac51388a4a9322f1d345c8947950121c30f6c2f4f5c7dc50627",
+      "sha256": "80a8f3a086dfee1dae18b91e0d22afd3b361ef99c4ed4b1055a95009fb215d13",
       "sourceRefs": [
         "skill:my-skill"
       ],
@@ -449,7 +449,7 @@ tools:
       "target": "project"
     }
   ],
-  "kit_version": "0.4.0",
+  "kit_version": "0.4.1",
   "schema_version": 1,
   "skippedLayers": [
     {
@@ -497,7 +497,7 @@ tools:
 name: my-skill
 description: 示例技能。
 ---
-<!-- 生成文件,勿手改;源:agent-kit-core@0.4.0 -->
+<!-- 生成文件,勿手改;源:agent-kit-core@0.4.1 -->
 
 技能正文。
 @@@ pi/home/.pi/agent/AGENTS.md 481

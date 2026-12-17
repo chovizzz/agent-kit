@@ -2,7 +2,7 @@
 {
   "channel": "canary",
   "files": [],
-  "kit_version": "0.4.0",
+  "kit_version": "0.4.1",
   "schema_version": 1,
   "skippedLayers": [
     {
