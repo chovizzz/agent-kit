@@ -294,6 +294,7 @@ describe('控制目录:任何写入之前核验,不过 -> control_unsafe 且零�
       `${CTRL}/../ctrl`,
       `${CTRL}//x`,
       '/',
+      ...([undefined, null, 7, {}, ['/ctrl']] as unknown as string[]),
     ]) {
       await expectUnsafe(makeWorld(), { control_root });
     }
@@ -576,5 +577,36 @@ describe('封存期间的注入:任一点上任一种改动都不得 PASS(没有
     const run = await loadOf(fs);
     const all = run.ok ? await openAll(run.value) : run;
     expect(all.ok ? hexMap(all.value) : {}).toEqual(before);
+  });
+});
+
+describe('封存复制的字节预算', () => {
+  const grow = (fs: DurableFs): void => {
+    fs.hook = (e): void => {
+      if (e.phase === 'before' && e.op === 'mkdir' && e.path.includes('/snapshot')) {
+        fs.hook = null;
+        fs.append('/w/data/a.txt', 'x'.repeat(100));
+      }
+    };
+  };
+  it('扫描后文件增长超过收紧的单文件上限 -> limit,增长的文件没有被复制;对照:不增长则通过', async () => {
+    const fs = makeWorld();
+    grow(fs);
+    const r = await seal(fs, { limits: { fileBytes: 50 } });
+    expect(outcomeOf(r.r)).toEqual(failedWith('limit'));
+    expect(fs.walk('/ctrl').some((p) => p.endsWith('/snapshot/data_dir/data/a.txt'))).toBe(false);
+    const c = makeWorld();
+    const ok = await seal(c, { limits: { fileBytes: 50 } });
+    expect(passedOf(ok.r).outcome).toBe('passed');
+  });
+  it('扫描后增长超过收紧的跨面总上限 -> limit;对照:总上限足够时通过', async () => {
+    const fs = makeWorld();
+    grow(fs);
+    const r = await seal(fs, { limits: { totalBytes: 160 } });
+    expect(outcomeOf(r.r)).toEqual(failedWith('limit'));
+    const c = makeWorld();
+    grow(c);
+    const ok = await seal(c, { limits: { totalBytes: 1000 } });
+    expect(ok.r.ok).toBe(true);
   });
 });

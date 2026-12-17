@@ -255,6 +255,22 @@ describe('authorizeReference:PASS 之后授权后续引用', () => {
     expect(c.fs.exists(VOID)).toBe(true);
   });
 
+  it('写 void 之前再核封存子目录:被换成链接 -> control_unsafe,零写入,没有 void;对照:目录未动时写 void', async () => {
+    const { fs, run } = await sealedWorld();
+    fs.append('/w/logs/l.txt', ` ${SAMPLE_A}`);
+    fs.mkdirp('/elsewhere', 0o700);
+    fs.renameNow(SD, `${SD}.moved`);
+    fs.symlink(SD, '/elsewhere');
+    const n = fs.n;
+    expect(outcomeOf(await auth(fs, run))).toEqual(failedWith('control_unsafe'));
+    expect(fs.n).toBe(n);
+    expect(fs.exists('/elsewhere/void.json')).toBe(false);
+    const c = await sealedWorld();
+    c.fs.append('/w/logs/l.txt', ` ${SAMPLE_A}`);
+    expect(outcomeOf(await auth(c.fs, c.run))).toEqual(failedWith('reference_void'));
+    expect(c.fs.exists(VOID)).toBe(true);
+  });
+
   it('void 写入失败 -> seal_io(仍是拒绝);临时名冲突也是 seal_io 而不是 reference_void', async () => {
     const a = await sealedWorld();
     a.fs.append('/w/logs/l.txt', ` ${SAMPLE_A}`);
@@ -286,10 +302,11 @@ describe('authorizeReference:PASS 之后授权后续引用', () => {
   it('作废后装载与打开封存字节不受影响;void 之后的 sha 绑定仍是原 PASS', async () => {
     const { fs, run } = await sealedWorld();
     fs.append('/w/logs/l.txt', ` ${SAMPLE_A}`);
-    await auth(fs, run);
+    expect(outcomeOf(await auth(fs, run))).toEqual(failedWith('reference_void'));
     const l = await loadOf(fs.crash());
     expect(l.ok).toBe(true);
-    const f = await settled(openSealed(run, 'logs', 'l.txt'));
+    expect(l.ok ? l.value.pass_sha256 : null).toBe(run.pass_sha256);
+    const f = await settled(openSealed(l.ok ? l.value : run, 'logs', 'l.txt'));
     expect(f.ok ? sha256Hex(f.value) : f).toBe(sha256Hex(Buffer.from('delta log\n')));
   });
 });

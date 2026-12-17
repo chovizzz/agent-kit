@@ -170,11 +170,13 @@ async function assertRealDir(fs: SealFs, path: string): Promise<void> {
 
 async function open(run: unknown, channel_id: string, rel: string): Promise<Uint8Array> {
   const g = sealedInternals(run);
+  if (typeof channel_id !== 'string' || typeof rel !== 'string') throw leakFail('not_sealed');
   const entry = g.index.get(`${channel_id}\0${rel}`);
   // 清单里没有该文件 / 是目录 / 只读面(清单里没有它)-> not_sealed
   if (entry === undefined || entry.kind !== 'file') throw leakFail('not_sealed');
   const root = g.roots.get(entry.channel_id) as RootRec;
   const rootPath = snapshotRootPath(g.sealDir, entry.channel_id, root.basename);
+  rel = entry.rel; // 之后只用清单里已验证的值
   // 逐级核从封存目录到文件的每个目录都是真实目录(非链接)
   const dirs = [g.sealDir, `${g.sealDir}/snapshot`, `${g.sealDir}/snapshot/${entry.channel_id}`];
   let path = rootPath;

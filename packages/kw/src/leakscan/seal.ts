@@ -26,7 +26,7 @@ import {
   type SealRecord,
 } from './records.js';
 import { isCanonicalPath } from './entries.js';
-import { scanSurfaces, snapshotReceipts, type ScanLimits } from './scan.js';
+import { DEFAULT_SCAN_LIMITS, scanSurfaces, snapshotReceipts, type ScanLimits } from './scan.js';
 import {
   CHANNELS,
   LEAK_RULES_VERSION,
@@ -396,7 +396,10 @@ async function sealWithLease(c: SealCtx): Promise<SealOutcome> {
     channel_id: id,
     root: c.liveRoots.get(id) as string,
   }));
-  const frozen = await freezeWritable(fs, sealDir, freezeRoots, c.maxEntries);
+  const frozen = await freezeWritable(fs, sealDir, freezeRoots, c.maxEntries, {
+    fileBytes: Math.min(DEFAULT_SCAN_LIMITS.fileBytes, c.limits?.fileBytes ?? Infinity),
+    totalBytes: Math.min(DEFAULT_SCAN_LIMITS.totalBytes, c.limits?.totalBytes ?? Infinity),
+  });
 
   // 3. S1:快照根 + 活跃工作树;快照凭据由 L1 已验证过的凭据派生(只换 root_sha256),不导出派生函数
   const snapSurfaces: Record<string, unknown> = {};

@@ -386,6 +386,25 @@ describe('openSealed:取字节', () => {
     const ok = await open(fs, 'data_dir', 'a.txt');
     expect(ok.ok ? Buffer.from(ok.value).toString() : ok).toBe('alpha data\n');
   });
+  it('非字符串入参 -> not_sealed,文件系统零访问;对照:合法入参会读文件', async () => {
+    const fs = await sealed();
+    const l = await loadOf(fs);
+    expect(l.ok).toBe(true);
+    const run = (l.ok ? l.value : null) as SealedRun;
+    let touched = 0;
+    fs.hook = (e) => {
+      if (e.phase === 'before') touched++;
+    };
+    const bad = { toString: () => 'a.txt' } as unknown as string;
+    const r1 = await settled(openSealed(run, 'data_dir', bad));
+    const r2 = await settled(openSealed(run, bad, 'a.txt'));
+    expect(outcomeOf(r1)).toEqual(failedWith('not_sealed'));
+    expect(outcomeOf(r2)).toEqual(failedWith('not_sealed'));
+    expect(touched).toBe(0);
+    const ok = await settled(openSealed(run, 'data_dir', 'a.txt'));
+    expect(ok.ok).toBe(true);
+    expect(touched).toBeGreaterThan(0);
+  });
   it('返回的是副本且不是 Buffer:改它不影响下一次读取', async () => {
     const fs = await sealed();
     const l = await loadOf(fs);

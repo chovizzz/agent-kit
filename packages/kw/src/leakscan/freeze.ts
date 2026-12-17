@@ -108,11 +108,13 @@ export async function freezeWritable(
   sealDir: string,
   roots: readonly FreezeRoot[],
   maxEntries: number,
+  bytes: { readonly fileBytes: number; readonly totalBytes: number },
 ): Promise<FrozenChannel[]> {
   const snap = `${sealDir}/snapshot`;
   await writeSide(() => fs.mkdir(snap, 0o700));
   const quota = new EntryQuota(maxEntries);
   const out: FrozenChannel[] = [];
+  let totalBytes = 0;
   for (const r of roots) {
     const wrap = `${snap}/${r.channel_id}`;
     await writeSide(() => fs.mkdir(wrap, 0o700));
@@ -139,6 +141,10 @@ export async function freezeWritable(
         files.push({ channel_id: r.channel_id, rel, kind: 'dir', size: 0, sha256: null });
         continue;
       }
+      // 字节预算:与扫描同一套(收紧后的)单文件 / 跨面总额度,读写之前预检,超出 -> limit
+      // MUTATION-ANCHOR: M-SEAL-COPY-BYTE-CAP(复制前按枚举大小预检单文件与跨面总字节上限;超出 -> limit 且不写该文件)
+      totalBytes += e.size;
+      if (e.size > bytes.fileBytes || totalBytes > bytes.totalBytes) throw leakFail('limit');
       const c = await copyFile(fs, from, to, e);
       files.push({ channel_id: r.channel_id, rel, kind: 'file', size: c.size, sha256: c.sha });
     }

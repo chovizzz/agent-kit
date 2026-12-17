@@ -8,7 +8,14 @@ import { enumerateIndependent } from './enumerate.js';
 import { contentDigest, EntryQuota, type ContentItem, type EntryMeta } from './entries.js';
 import { isFsNotFound } from './errid.js';
 import { CHUNK, existsNoFollow, type SealFs } from './fsio.js';
-import { encodeSmall, isoOf, SEAL_ID_RE, type FileRec, type VoidRecord } from './records.js';
+import {
+  encodeSmall,
+  isIsoUtc,
+  isoOf,
+  SEAL_ID_RE,
+  type FileRec,
+  type VoidRecord,
+} from './records.js';
 import { DEFAULT_SCAN_LIMITS, scanSurfaces, snapshotReceipts, type ScanLimits } from './scan.js';
 import { sealedInternals, type SealedRun } from './sealed-run.js';
 import {
@@ -149,6 +156,16 @@ async function authorize(i: AuthorizeReferenceInput): Promise<ReferenceAuthoriza
     const deps = { fs, guard, uid, toolRepoRoot };
     const cid = await verifyControlRoot(deps, g.controlRoot);
     await verifyDisjoint(deps, g.controlRoot, cid, surfaceList);
+    // 封存子目录本身也要仍是真实目录(0700、属主相符):防句柄签发后被换成链接而把 void 写到别处
+    // MUTATION-ANCHOR: M-SEAL-VOID-SEALDIR-CHECK(写 void 前核封存子目录仍是真实 0700 目录,否则 control_unsafe 且零写入)
+    let sst;
+    try {
+      sst = await fs.lstat(sealDir);
+    } catch {
+      throw leakFail('control_unsafe');
+    }
+    if (sst.kind !== 'dir' || (sst.mode & 0o7777) !== 0o700 || sst.uid !== uid)
+      throw leakFail('control_unsafe');
     const tmpId = ids.next();
     if (typeof tmpId !== 'string' || !SEAL_ID_RE.test(tmpId)) throw leakFail('internal');
     const rec: VoidRecord = {
@@ -159,6 +176,7 @@ async function authorize(i: AuthorizeReferenceInput): Promise<ReferenceAuthoriza
       reason,
       at: isoOf(clock.now()),
     };
+    if (!isIsoUtc(rec.at)) throw leakFail('internal');
     const prepared = await prepare(fs, `${sealDir}/tmp-void-${tmpId}`, voidPath, encodeSmall(rec));
     // 目标已存在 -> reference_void;其他写失败 -> seal_io(仍是拒绝)
     await publish(fs, prepared, 'reference_void', [sealDir, g.controlRoot]);
