@@ -156,7 +156,7 @@ describe('DFA 缓存:成员集合随输入增长的最坏形态', () => {
     const rnd = rndOf(7);
     const alphabet = Buffer.from('abAB.-_Mixed hostexmpl%41\\u');
     const input = Buffer.from(
-      Array.from({ length: 6000 }, () => alphabet[Math.floor(rnd() * alphabet.length)] as number),
+      Array.from({ length: 20000 }, () => alphabet[Math.floor(rnd() * alphabet.length)] as number),
     );
     const got = runChecked(v, chunked(input, [97]), true);
     expect(got.ok).toBe(true);
