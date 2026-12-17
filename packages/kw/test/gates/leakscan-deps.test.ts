@@ -101,24 +101,27 @@ const compiledOfViolations = (rel: string, code: string): string[] => {
   walk(sf);
   return out;
 };
-/** 本文件把导入的 `compiledOf` 再导出(`export { compiledOf }` / `export default compiledOf` / `export const x = compiledOf`)。 */
+/** 本文件把导入的 `compiledOf`(含 `as` 别名)再导出(`export { compiledOf }` / `export default compiledOf` / `export const x = compiledOf`)。 */
 const reexportsCompiledOf = (code: string): boolean => {
   const sf = ts.createSourceFile('x.ts', code, ts.ScriptTarget.Latest, true);
   let bad = false;
+  // 导入时起的别名同样算
+  const local = new Set(['compiledOf']);
+  for (const st of sf.statements) {
+    const nb = ts.isImportDeclaration(st) ? st.importClause?.namedBindings : undefined;
+    if (nb === undefined || !ts.isNamedImports(nb)) continue;
+    for (const e of nb.elements) if (e.propertyName?.text === 'compiledOf') local.add(e.name.text);
+  }
   const walk = (n: ts.Node): void => {
     if (
       ts.isExportDeclaration(n) &&
       n.moduleSpecifier === undefined &&
       n.exportClause !== undefined &&
       ts.isNamedExports(n.exportClause) &&
-      n.exportClause.elements.some((e) => (e.propertyName ?? e.name).text === 'compiledOf')
+      n.exportClause.elements.some((e) => local.has((e.propertyName ?? e.name).text))
     )
       bad = true;
-    if (
-      ts.isExportAssignment(n) &&
-      ts.isIdentifier(n.expression) &&
-      n.expression.text === 'compiledOf'
-    )
+    if (ts.isExportAssignment(n) && ts.isIdentifier(n.expression) && local.has(n.expression.text))
       bad = true;
     if (
       ts.isVariableStatement(n) &&
@@ -127,7 +130,7 @@ const reexportsCompiledOf = (code: string): boolean => {
         (d) =>
           d.initializer !== undefined &&
           ts.isIdentifier(d.initializer) &&
-          d.initializer.text === 'compiledOf',
+          local.has(d.initializer.text),
       )
     )
       bad = true;
@@ -204,6 +207,8 @@ describe('依赖闸:leakscan/(KW5 S5.5-a)', () => {
       "import { compiledOf } from './words.js'; export { compiledOf as get };",
       "import { compiledOf } from './words.js'; export default compiledOf;",
       "import { compiledOf } from './words.js'; export const get = compiledOf;",
+      "import { compiledOf as c } from './words.js'; export { c };",
+      "import { compiledOf as c } from './words.js'; export const get = c;",
     ])
       expect(reexportsCompiledOf(code), code).toBe(true);
     expect(

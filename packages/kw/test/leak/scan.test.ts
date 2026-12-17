@@ -6,6 +6,7 @@ import { LeakMatcher } from '../../src/leakscan/match.js';
 import { createRuleSet, RuleSet } from '../../src/leakscan/rules.js';
 import { scanSurfaces, type ScanSurfacesInput } from '../../src/leakscan/scan.js';
 import {
+  CHANNEL_IDS,
   CHANNELS,
   LEAK_REASONS,
   leakFail,
@@ -22,7 +23,7 @@ import {
   DEFAULT_WORD_LIMITS,
   LeakVocabulary,
 } from '../../src/leakscan/words.js';
-import { FsNotFoundError } from '../../src/ports/fs.js';
+import { FsNotFoundError, type StatLite } from '../../src/ports/fs.js';
 import { DirTooLargeError } from '../../src/ports/leak-fs.js';
 import { KwError } from '../../src/ports/errors.js';
 import { sha256Hex } from '../../src/util/hash.js';
@@ -161,6 +162,16 @@ describe('逐频道矩阵(封闭表)与清单', () => {
     expect(CHANNELS.map((c) => [c.id, c.kind, c.rules, c.local, c.remote])).toEqual(MATRIX);
     expect(Object.isFrozen(CHANNELS)).toBe(true);
     expect(CHANNELS.every((c) => Object.isFrozen(c))).toBe(true);
+    expect(CHANNEL_IDS).toEqual(MATRIX.map((m) => m[0]));
+  });
+  it('频道 id 名单改不了:加进一个额外频道名被拒,带着它的根表仍按未知频道失败(不会静默漏扫)', async () => {
+    const thrown = caught(() => (CHANNEL_IDS as string[]).push('extra_surface'));
+    expect(thrown).toBeInstanceOf(TypeError);
+    const f = baseFs();
+    f.mkdirp('/extra');
+    f.writeFile('/extra/leak.txt', PROBE);
+    const roots = { ...LOCAL_ROOTS, extra_surface: '/extra' };
+    expect(outcome(await go(f, { roots }))).toEqual(failedWith('coverage_mismatch'));
   });
 
   it('local:清单含全部 12 个频道,远端两项 applicable:false 且不带摘要;结果没有 PASS 字段', async () => {
@@ -1216,6 +1227,24 @@ describe('验收修复 B1 / B3:列目录前后全部元数据 + 发现时预占�
     expect(dataOpened(ok).length).toBeGreaterThan(0); // 对照:放行时确实会打开
   });
 
+  it('扫描侧的额度也跨面累计:差一个额度时,最后一个面里的文件在打开之前就被拒', async () => {
+    const mk = (): LeakMemFs => {
+      const f = baseFs();
+      f.writeFile('/w/data/x', 'x');
+      f.writeFile('/repo/last', 'x');
+      return f;
+    };
+    const ok = mk();
+    const c = val(await go(ok)).counters;
+    expect(ok.opened).toContain('/repo/last'); // 对照:额度足够时会打开
+    const total = c.files + c.dirs;
+    expect(val(await go(mk(), { limits: { files: total } })).verdict).toBe('clean');
+    const f = mk();
+    expect(outcome(await go(f, { limits: { files: total - 1 } }))).toEqual(failedWith('limit'));
+    expect(f.opened).toContain('/w/data/x');
+    expect(f.opened).not.toContain('/repo/last');
+  });
+
   it('独立枚举同样在发现时预占:列 a 时额度只剩 7,端口收到的上限是 7 而不是「总额 - 已访问」', async () => {
     const f = baseFs();
     f.mkdirp('/w/data/a');
@@ -1444,6 +1473,26 @@ describe('验收修复 D / E:只让一道检查能看出差异的用例', () => 
     f.hooks.fstat = (p, call, st) =>
       p === '/w/data/f.txt' && call === 1 ? { ...st, mtimeNs: st.mtimeNs + 1n } : st;
     expect(outcome(await go(f))).toEqual(failedWith('surface_changed'));
+  });
+
+  it('打开后的第一次 fstat 与列出时不符(换对象 / 换类型 / 换大小)-> surface_changed,且目标文件零次读取', async () => {
+    const control = baseFs();
+    small(control);
+    val(await go(control));
+    expect(readsOf(control, '/w/data/f.txt')).toBeGreaterThan(0); // 对照:正常时会读
+    const changes: Array<(st: StatLite) => StatLite> = [
+      (st) => ({ ...st, ino: `${st.ino}9` }),
+      (st) => ({ ...st, kind: 'fifo' }),
+      (st) => ({ ...st, size: st.size + 1 }),
+    ];
+    for (const change of changes) {
+      const f = baseFs();
+      small(f);
+      f.hooks.fstat = (p, call, st) => (p === '/w/data/f.txt' && call === 0 ? change(st) : st);
+      expect(outcome(await go(f))).toEqual(failedWith('surface_changed'));
+      expect(f.opened).toContain('/w/data/f.txt');
+      expect(readsOf(f, '/w/data/f.txt')).toBe(0);
+    }
   });
 
   it('E 读到的字节超过声明大小立即停:超出后不再继续 read', async () => {

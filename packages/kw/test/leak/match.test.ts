@@ -240,7 +240,11 @@ describe('词匹配:上限与不可序列化', () => {
       v,
       buf('zz', target.text, 'zz', (words[3] as { text: string }).text.toUpperCase()),
     );
-    expect(hits.length).toBeGreaterThanOrEqual(2);
+    // 两处各自按偏移断言:同一处会以多个规则 id 报出,只数条数分不清漏了哪个词
+    const firstEnd = 2 + buf(target.text).length - 1;
+    const secondEnd = firstEnd + 2 + buf((words[3] as { text: string }).text).length;
+    expect(hits).toContain(`word:sample:raw@${firstEnd}`);
+    expect(hits).toContain(`word:sample:raw@${secondEnd}`);
     expect(runWhole(v, buf('nothing here'))).toEqual([]);
   });
 });

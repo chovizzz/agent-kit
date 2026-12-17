@@ -369,6 +369,7 @@ describe('验收修复:key 空白 / 样本路径无损 / 读缓冲区复用', ()
       const before = baseFs();
       before.aliases.set(SAMPLES_PATH, real);
       expect(await failure(before), real).toEqual(unsafe);
+      expect(before.opened, real).not.toContain(SAMPLES_PATH); // 读前那次就拒:样本从未被打开
       // 读取期间才变成这个别名:读后的复核同样拒
       const after = baseFs();
       after.hooks.beforeRead = (p, call) => {
@@ -425,7 +426,7 @@ describe('验收修复:端口抛出的 Proxy 不被触碰', () => {
       const fs = baseFs();
       fs.hooks.throwOn = (o, p) => (o === op && p === SAMPLES_PATH ? c.p : undefined);
       const r = await failure(fs);
-      expect(r, op).toMatchObject({ code: 'E_LEAK_SCAN_FAILED' });
+      expect(r, op).toEqual(failed(op === 'lstat' ? 'words_unsafe' : 'internal'));
       expect(c.traps(), op).toBe(0);
     }
     // 对照:未包装的真实 FsNotFoundError 在 lstat 上 = 样本文件缺失
@@ -446,7 +447,7 @@ describe('验收修复:端口抛出的 Proxy 不被触碰', () => {
     const fs = baseFs();
     fs.hooks.throwOn = (o, p) => (o === 'lstat' && p.endsWith('/.git') ? weird : undefined);
     const r = await failure(fs);
-    expect(r).toMatchObject({ code: 'E_LEAK_SCAN_FAILED' });
+    expect(r).toEqual(failed('internal'));
     expect(c.traps()).toBe(0);
   });
 });

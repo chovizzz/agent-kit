@@ -68,7 +68,7 @@ describe('DFA 缓存:极小预算与不限预算结果逐条相等(属性)', () 
     const tiny = build(1);
     const mid = build(60_000);
     let allBounded = true;
-    fc.assert(
+    const r = fc.check(
       fc.property(inputArb, sizesArb, fc.boolean(), (input, sizes, builtin) => {
         const want = runWhole(big, input, builtin);
         for (const v of [tiny, mid]) {
@@ -81,6 +81,7 @@ describe('DFA 缓存:极小预算与不限预算结果逐条相等(属性)', () 
       }),
       { numRuns: 150 },
     );
+    expect(r.failed, r.failed ? fc.defaultReportMessage(r) : '').toBe(false);
     expect(allBounded).toBe(true);
     // 非空洞:极小预算确实反复清空过缓存;不限预算一次都没清
     for (const s of statsOf(tiny)) expect(s.clears).toBeGreaterThan(0);
@@ -91,7 +92,7 @@ describe('DFA 缓存:极小预算与不限预算结果逐条相等(属性)', () 
   it('多个流并存:一个流触发的清空不影响另一个流持有的状态,各自结果等于单独跑', () => {
     const big = unlimited();
     const tiny = build(1);
-    fc.assert(
+    const r = fc.check(
       fc.property(inputArb, inputArb, sizesArb, sizesArb, (a, b, sa, sb) => {
         const hits = (): { sink: Set<string>; on: (id: string, off: number) => void } => {
           const sink = new Set<string>();
@@ -114,6 +115,7 @@ describe('DFA 缓存:极小预算与不限预算结果逐条相等(属性)', () 
       }),
       { numRuns: 100 },
     );
+    expect(r.failed, r.failed ? fc.defaultReportMessage(r) : '').toBe(false);
     expect(bounded(tiny)).toBe(true);
   });
 });

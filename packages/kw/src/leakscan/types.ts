@@ -55,21 +55,19 @@ export function mapIo(e: unknown, fallback: LeakReason): KwError {
   return leakFail(r ?? fallback);
 }
 
-export const CHANNEL_IDS = [
-  'data_dir',
-  'storage_root',
-  'external_out',
-  'proc_stdout',
-  'proc_stderr',
-  'logs',
-  'error_output',
-  'batch_artifacts',
-  'pr_draft',
-  'remote_steps',
-  'remote_job_log',
-  'tool_worktree',
-] as const;
-export type ChannelId = (typeof CHANNEL_IDS)[number];
+export type ChannelId =
+  | 'data_dir'
+  | 'storage_root'
+  | 'external_out'
+  | 'proc_stdout'
+  | 'proc_stderr'
+  | 'logs'
+  | 'error_output'
+  | 'batch_artifacts'
+  | 'pr_draft'
+  | 'remote_steps'
+  | 'remote_job_log'
+  | 'tool_worktree';
 
 export type ChannelSpec = {
   readonly id: ChannelId;
@@ -112,6 +110,12 @@ export const CHANNELS: readonly ChannelSpec[] = Object.freeze([
   ch('remote_job_log', { shape: 'any', receipt: true, local: false }),
   ch('tool_worktree', { shape: 'tree', receipt: false, kind: 'readonly', rules: 'words' }),
 ]);
+/**
+ * 频道 id(按 `CHANNELS` 顺序):**从冻结的封闭表派生并冻结**,未知频道校验、凭据快照与命中排序都用它。
+ * 不另立第二份名单:名单比表多一项,就会出现「给了根却没人扫、仍返回 clean」的面。
+ */
+// MUTATION-ANCHOR: M-LEAK-CHANNEL-IDS-DERIVED(由封闭表派生并冻结;可改写即能让一个未扫的面被静默接受)
+export const CHANNEL_IDS: readonly ChannelId[] = Object.freeze(CHANNELS.map((c) => c.id));
 
 /**
  * 采集凭据(端口类型;由 c 块的真实捕获产出,a 块只校验并在缺失 / 不符时失败):
