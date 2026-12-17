@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { listSealedFiles, loadPass, openSealed, SealedRun } from '../../src/leakscan/sealed-run.js';
+import { contentDigest, type ContentItem } from '../../src/leakscan/entries.js';
 import { canonicalJson, sha256Hex } from '../../src/util/hash.js';
 import { settled } from '../helpers/settled.js';
 import type { DurableFs } from './durable-fs.js';
@@ -50,11 +51,26 @@ async function sealed(): Promise<DurableFs> {
 }
 const arr = (o: Rec, k: string): Rec[] => o[k] as Rec[];
 const HEX = 'f'.repeat(64);
+/** 按 files 重算数据面的目录数与内容摘要(只剩结构上的错)。 */
+function resum(f: Rec): void {
+  const own = arr(f, 'files').filter((e) => e['channel_id'] === 'data_dir');
+  const items = own.map((e) => ({
+    rel: Buffer.from(e['rel'] as string, 'utf8'),
+    kind: e['kind'],
+    size: e['size'],
+    sha: e['sha256'],
+  })) as ContentItem[];
+  const m = arr(f, 'manifest')[0] as Rec;
+  m['dirs'] = own.filter((e) => e['kind'] === 'dir').length;
+  m['content_sha256'] = contentDigest(items);
+}
 
 describe('loadPass:语义坏记录(外层摘要全部重算自洽)逐项 -> pass_invalid', () => {
   it('对照:不改任何字段的 rewrite 仍然装载成功(下面的拒绝来自被改的字段,不是 rewrite 本身)', async () => {
     const fs = await sealed();
     rewrite(fs, () => undefined);
+    expect(outcomeOf(await loadOf(fs))).toEqual({ ok: true });
+    rewrite(fs, (r) => resum(r.files)); // 重算工具本身与产品口径一致
     expect(outcomeOf(await loadOf(fs))).toEqual({ ok: true });
   });
 
@@ -138,6 +154,15 @@ describe('loadPass:语义坏记录(外层摘要全部重算自洽)逐项 -> pass
         }),
     ],
     ['files 为空', (f) => (f['files'] = [])],
+    [
+      'files 里一个文件的父目录不在清单内(计数与内容摘要已重算自洽)',
+      (f) => {
+        f['files'] = arr(f, 'files').filter(
+          (e) => !(e['channel_id'] === 'data_dir' && e['rel'] === 'sub'),
+        );
+        resum(f);
+      },
+    ],
   ];
   for (const [name, mut] of FILES) {
     it(`files.json:${name}`, async () => {
@@ -504,6 +529,31 @@ describe('openSealed:取字节', () => {
       expect(outcomeOf(await open(fs, 'data_dir', 'sub/b.txt')), dir).toEqual(
         failedWith('pass_invalid'),
       );
+    }
+  });
+  it('任一级目录报告为链接、读到的字节却相同 -> 仍 pass_invalid(逐级目录检查本身在起作用);对照:不改报告则成功', async () => {
+    const fs = await sealed();
+    let linkDir = '';
+    const real = fs.lstat.bind(fs);
+    fs.lstat = async (p) => {
+      const st = await real(p);
+      return p === linkDir ? { ...st, kind: 'symlink' } : st;
+    };
+    const l = await loadOf(fs);
+    expect(l.ok).toBe(true);
+    const run = (l.ok ? l.value : null) as SealedRun;
+    const get = async (): Promise<unknown> =>
+      outcomeOf(await settled(openSealed(run, 'data_dir', 'sub/b.txt')));
+    expect(await get()).toEqual({ ok: true });
+    for (const dir of [
+      SD,
+      `${SD}/snapshot`,
+      `${SD}/snapshot/data_dir`,
+      `${SD}/snapshot/data_dir/data`,
+      `${SD}/snapshot/data_dir/data/sub`,
+    ]) {
+      linkDir = dir;
+      expect(await get(), dir).toEqual(failedWith('pass_invalid'));
     }
   });
   it('同字节的另一个 inode 视为合格(复核的是本次打开的对象)', async () => {

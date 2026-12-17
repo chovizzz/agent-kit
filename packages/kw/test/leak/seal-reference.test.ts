@@ -66,8 +66,10 @@ const flip = (fs: DurableFs, p: string): void => {
   b[0] = (b[0] as number) ^ 0x01;
   fs.overwrite(p, b, true);
 };
-const voidRec = (fs: DurableFs): Record<string, unknown> =>
-  JSON.parse(fs.text(VOID)) as Record<string, unknown>;
+const voidRec = (fs: DurableFs): Record<string, unknown> => {
+  expect(fs.exists(VOID)).toBe(true); // 先断言存在再读:缺记录是断言失败,不是读取异常
+  return fs.exists(VOID) ? (JSON.parse(fs.text(VOID)) as Record<string, unknown>) : {};
+};
 
 describe('authorizeReference:PASS 之后授权后续引用', () => {
   it('活跃面没有变化:授权通过,结果只有固定字段,不写任何文件', async () => {
@@ -398,6 +400,22 @@ describe('authorizeReference:第二遍覆盖全部适用频道,并与扫描共�
     expect(c.fs.exists(VOID)).toBe(false);
   });
 
+  it('第二遍期间别处写入了 void.json -> 返回之前再查一次,reference_void;对照:不写则通过', async () => {
+    const world = async (write: boolean): Promise<unknown> => {
+      const { fs, run } = await sealedWorld();
+      let opens = 0;
+      fs.hook = (e): void => {
+        if (e.phase !== 'before' || e.op !== 'open:read' || e.path !== '/repo/src/x.ts') return;
+        if (++opens === 2 && write) fs.writeFile(VOID, '{}');
+      };
+      const r = await auth(fs, run);
+      expect(opens).toBe(2);
+      return outcomeOf(r);
+    };
+    expect(await world(true)).toEqual(failedWith('reference_void'));
+    expect(await world(false)).toEqual({ ok: true });
+  });
+
   it('B:全扫之后工作树链接目标变长、只超单项上限 -> limit,没有 void;对照:不收紧则判 stale', async () => {
     const swap = (fs: DurableFs) => (): void => {
       fs.remove('/repo/src/l');
@@ -406,7 +424,8 @@ describe('authorizeReference:第二遍覆盖全部适用频道,并与扫描共�
     const world = async (limits: { fileBytes?: number }) => {
       const { fs, run } = await sealedWorld();
       fs.symlink('/repo/src/l', 'x.ts');
-      const fired = armAtSecondListing(fs, '/repo/src', swap(fs));
+      // 在更早的频道列目录时换:工作树目录自己的列前列后元数据不变,命中的只能是链接目标长度
+      const fired = armAtSecondListing(fs, '/w/data', swap(fs));
       const r = await auth(fs, run, { limits });
       expect(fired()).toBe(true);
       expect(fs.exists(VOID)).toBe(false);

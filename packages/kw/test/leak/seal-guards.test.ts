@@ -201,6 +201,10 @@ describe('租约与自测回执:不符 -> attempt_not_ended,且在那一步就�
         probed: [...selftestOf(r).probed.slice(1), selftestOf(r).probed[1]],
       }),
     ],
+    [
+      '个数相同、互不重复,但一个可写频道被工作树顶替',
+      (r) => ({ ...selftestOf(r), probed: [...selftestOf(r).probed.slice(1), 'tool_worktree'] }),
+    ],
     ['run_id 不符', (r) => ({ ...selftestOf(r), run_id: 'other-run' })],
     ['completed 不是 true', (r) => ({ ...selftestOf(r), completed: false })],
     ['探针没有清除', (r) => ({ ...selftestOf(r), probes_removed: false })],
@@ -230,6 +234,15 @@ describe('控制目录:任何写入之前核验,不过 -> control_unsafe 且零�
     expect(kit.lease.holds).toBe(hold); // 检查在取租约之前
   };
 
+  /** 永远放行的守卫:用它证明拒绝来自本模块自己的检查,而不是守卫(纵深)兜底。 */
+  const openGuard: SealRunInput['guard'] = {
+    checkOutput: (p: string) => Promise.resolve(p),
+    checkDirPerms: () => Promise.resolve(),
+  };
+
+  it('对照:守卫永远放行时正常场景通过', async () => {
+    passedOf((await seal(makeWorld(), { guard: openGuard })).r);
+  });
   it('控制目录在某个面里(数据面下)', async () => {
     const fs = makeWorld();
     fs.mkdirp('/w/data/ctl', 0o700);
@@ -247,6 +260,7 @@ describe('控制目录:任何写入之前核验,不过 -> control_unsafe 且零�
     const fs = makeWorld();
     fs.aliases.set(CTRL, '/real-ctrl');
     await expectUnsafe(fs, {});
+    await expectUnsafe(fs, { guard: openGuard }); // 守卫放行时本模块自己也拒
   });
   it('权限不是恰好 0700:0755、0770、0500、0710 都拒', async () => {
     for (const mode of [0o755, 0o770, 0o500, 0o710]) {
@@ -263,13 +277,16 @@ describe('控制目录:任何写入之前核验,不过 -> control_unsafe 且零�
     const own = makeWorld();
     own.mkdirp(`${CTRL}/.git`);
     await expectUnsafe(own, {});
+    await expectUnsafe(own, { guard: openGuard }); // 守卫放行时本模块自己也拒
     const anc = makeWorld();
     anc.mkdirp('/g/ctl', 0o700);
     anc.mkdirp('/g/.git');
     await expectUnsafe(anc, { control_root: '/g/ctl' });
+    await expectUnsafe(anc, { control_root: '/g/ctl', guard: openGuard });
     const top = makeWorld();
     top.mkdirp('/.git');
     await expectUnsafe(top, {});
+    await expectUnsafe(top, { guard: openGuard });
   });
   it('在工具仓库内:本模块自己的包含判定', async () => {
     const fs = makeWorld();
@@ -375,6 +392,49 @@ describe('封存条目上限:建封存目录之前按 L1 清单判', () => {
       const { r } = await seal(makeWorld(), { maxEntries });
       expect(outcomeOf(r)).toEqual(failedWith('internal'));
     }
+  });
+});
+
+describe('复制阶段:在发现的那一步就停', () => {
+  /** L1 之后、复制任何字节之前执行一次 `act`(建快照目录之前)。 */
+  const beforeCopy = (fs: DurableFs, act: () => void): (() => boolean) => {
+    let fired = false;
+    fs.hook = (e): void => {
+      if (!fired && e.phase === 'before' && e.op === 'mkdir' && e.path === `${SD}/snapshot`) {
+        fired = true;
+        act();
+      }
+    };
+    return () => fired;
+  };
+
+  it('L1 之后、复制之前同长改写活跃文件 -> stale,且还没有写任何记录(三方相等在写记录之前判)', async () => {
+    const fs = makeWorld();
+    const fired = beforeCopy(fs, () => fs.overwrite('/w/data/a.txt', 'ALPHA data\n'));
+    const { r } = await seal(fs);
+    expect(fired()).toBe(true);
+    expect(outcomeOf(r)).toEqual(failedWith('stale'));
+    expect(fs.exists(`${SD}/snapshot/data_dir/data/a.txt`)).toBe(true); // 复制确实发生过
+    expect([fs.exists(`${SD}/files.json`), fs.exists(`${SD}/seal.json`)]).toEqual([false, false]);
+  });
+
+  it('L1 之后增长到超过跨面总字节上限(单文件上限足够)-> limit,超额文件与后续频道都没有被复制', async () => {
+    const fs = makeWorld();
+    const fired = beforeCopy(fs, () => fs.append('/w/data/a.txt', 'x'.repeat(5000)));
+    const { r } = await seal(fs, { limits: { totalBytes: 1000 } });
+    expect(fired()).toBe(true);
+    expect(outcomeOf(r)).toEqual(failedWith('limit'));
+    expect(fs.exists(`${SD}/snapshot/data_dir/data/a.txt`)).toBe(false);
+    expect(fs.exists(`${SD}/snapshot/pr_draft`)).toBe(false);
+    passedOf((await seal(makeWorld(), { limits: { totalBytes: 1000 } })).r); // 对照:不增长则通过
+  });
+
+  it('可写面里有符号链接 -> unsupported_kind,后续频道没有被复制', async () => {
+    const fs = makeWorld();
+    fs.symlink('/w/data/ln', 'a.txt');
+    const { r } = await seal(fs);
+    expect(outcomeOf(r)).toEqual(failedWith('unsupported_kind'));
+    expect(fs.exists(`${SD}/snapshot/pr_draft`)).toBe(false);
   });
 });
 
