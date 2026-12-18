@@ -83,6 +83,10 @@ describe('依赖闸:采集适配器(KW5 S5.5-c1)', () => {
         ],
       ],
       ['adapters/fs-watch.ts', ['node:fs', 'ports/capture.js']],
+      [
+        'adapters/capture-probe.ts',
+        ['node:fs', 'node:url', 'ports/capture.js', 'adapters/capture-protocol.js'],
+      ],
       ['adapters/capture-protocol.ts', ['ports/capture.js']],
     ];
     for (const [rel, allowed] of cases) {

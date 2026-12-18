@@ -71,11 +71,14 @@ const netAllowed = (rel: string, bare: string): boolean =>
  * `node:fs` 的文件级例外(键 = 相对 src/ 的精确路径;默认只有 `fs/node-fs.ts`)。KW5 S5.5-c1:
  *   adapters/capture-helper.ts  相对名创建需要 openSync / mkdirSync / chdir 后的同步系统调用(`FsPort` 不提供 openat 语义)
  *   adapters/fs-watch.ts        递归文件监视(`fs.watch`;`FsPort` 没有监视能力)
+ *   adapters/capture-probe.ts   (S5.5-c2)探针入口:经被测的真实捕获路径写 stdout / stderr 与目录(同步系统调用)
  * 任何新增条目都是对检查面的改动,须经验收逐条核。
  */
 export const FS_ALLOW: Readonly<Record<string, readonly string[]>> = {
   'adapters/capture-helper.ts': ['fs'],
   'adapters/fs-watch.ts': ['fs'],
+  // KW5 S5.5-c2(CONTRACT §19.20):植入自测的探针入口——向 stdout / stderr 与 4 个目录写标记(writeSync / writeFileSync)
+  'adapters/capture-probe.ts': ['fs'],
 };
 const fsAllowed = (rel: string, bare: string): boolean =>
   rel === 'fs/node-fs.ts' ||

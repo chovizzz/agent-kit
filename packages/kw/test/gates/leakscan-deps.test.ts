@@ -632,3 +632,122 @@ describe('依赖闸:第二遍读取预算与扫描共用同一份归一化上限
     ).toContain('tighten');
   });
 });
+
+/**
+ * KW5 S5.5-c2(CONTRACT §19.20):
+ * - `markerOnlyVocabulary`(仅标记词表,非生产词表)只许 `leakscan/selftest.ts` 导入;
+ * - `cli/` 对 `leakscan/` 的导入只有 `leakscan/runner.ts`(`runSealed` / `verifySealed` / 脱敏映射 / 见证构造);`seal.ts` 仍无 leakscan/ 之外的导入者;
+ * - 自测 / 编排器守同一份依赖面(`leakscan/` 不引 adapters / cli / model / budget),且生产调用校验词表来自生产签发。
+ */
+describe('依赖闸:自测 / 编排器 / CLI(KW5 S5.5-c2)', () => {
+  const all = srcFiles();
+  const importersOfName = (target: string, name: string): string[] =>
+    all
+      .filter((f) => {
+        const b = bindingsFrom(f.rel, f.text, target);
+        return b.includes(name) || b.includes('*');
+      })
+      .map((f) => f.rel)
+      .sort();
+  /** `cli/` 下某文件对 `leakscan/` 的全部导入目标。 */
+  const leakTargets = (rel: string, code: string): string[] =>
+    specsOf(code)
+      .filter((s) => s.startsWith('.'))
+      .map((s) => targetOf(rel, s))
+      .filter((t) => /^leakscan\//.test(t));
+
+  it('markerOnlyVocabulary 只被 leakscan/selftest.ts 取用;words.ts 自己定义;selftest.ts 确实在用(对照)', () => {
+    expect(importersOfName('leakscan/words.js', 'markerOnlyVocabulary')).toEqual([
+      'leakscan/selftest.ts',
+    ]);
+    const words = all.find((f) => f.rel === 'leakscan/words.ts');
+    expect(exportedValues(words?.text ?? '<missing>')).toContain('markerOnlyVocabulary');
+    // 不得被再导出(受限绑定的再导出同样违规)
+    for (const f of all)
+      expect(
+        restrictedReexports(f.rel, f.text, 'leakscan/words.js', ['markerOnlyVocabulary']),
+      ).toEqual([]);
+  });
+  it('负:各种取法都被发现(命名 / 别名 / 命名空间 / 动态 / require);无关名字与其他模块不算', () => {
+    const t = 'leakscan/words.js';
+    const named = (rel: string, code: string): boolean => {
+      const b = bindingsFrom(rel, code, t);
+      return b.includes('markerOnlyVocabulary') || b.includes('*');
+    };
+    for (const code of [
+      "import { markerOnlyVocabulary } from './words.js';",
+      "import { markerOnlyVocabulary as m } from './words.js';",
+      "import * as w from './words.js';",
+      "export { markerOnlyVocabulary } from './words.js';",
+      "const m = await import('./words.js');",
+      "const m = require('./words.js');",
+    ])
+      expect(named('leakscan/runner.ts', code), code).toBe(true);
+    expect(named('leakscan/runner.ts', "import { loadWordSources } from './words.js';")).toBe(
+      false,
+    );
+    expect(named('leakscan/runner.ts', "import { markerOnlyVocabulary } from './types.js';")).toBe(
+      false,
+    );
+  });
+
+  it('cli/ 对 leakscan/ 的导入只有 leakscan/runner.js(host.ts / leak-scan.ts / bin.ts);seal.ts 在 leakscan/ 之外无导入者', () => {
+    const cli = all.filter((f) => f.rel.startsWith('cli/'));
+    const used = new Set(cli.flatMap((f) => leakTargets(f.rel, f.text)));
+    expect([...used].sort()).toEqual(['leakscan/runner.js']);
+    expect(cli.filter((f) => leakTargets(f.rel, f.text).length > 0).map((f) => f.rel)).toEqual(
+      expect.arrayContaining(['cli/bin.ts', 'cli/host.ts', 'cli/leak-scan.ts']),
+    );
+    expect(
+      all
+        .filter(
+          (f) =>
+            !f.rel.startsWith('leakscan/') &&
+            bindingsFrom(f.rel, f.text, 'leakscan/seal.js').length > 0,
+        )
+        .map((f) => f.rel),
+    ).toEqual([]);
+  });
+  it('负:cli/ 引 leakscan 的别的模块(seal / words / scan / selftest)被发现;runner 放行', () => {
+    for (const m of ['seal', 'words', 'scan', 'selftest', 'sealed-run', 'types'])
+      expect(leakTargets('cli/x.ts', `import { a } from '../leakscan/${m}.js';`), m).toEqual([
+        `leakscan/${m}.js`,
+      ]);
+    expect(leakTargets('cli/x.ts', "import { a } from '../leakscan/runner.js';")).toEqual([
+      'leakscan/runner.js',
+    ]);
+    expect(leakTargets('cli/x.ts', "import { a } from '../util/hash.js';")).toEqual([]);
+  });
+
+  it('selftest.ts / runner.ts 在场,依赖零违规(不引 adapters / cli / model / budget),不读全局 process / env', () => {
+    const files = all.filter((f) => ['leakscan/selftest.ts', 'leakscan/runner.ts'].includes(f.rel));
+    expect(files.map((f) => f.rel).sort()).toEqual(['leakscan/runner.ts', 'leakscan/selftest.ts']);
+    expect(files.flatMap((f) => violations(f.rel, f.text))).toEqual([]);
+    for (const f of files) expect(globalsOf(f.text), f.rel).toEqual([]);
+    for (const s of [
+      '../adapters/capture-spawn.js',
+      '../adapters/capture-probe.js',
+      '../cli/leak-scan.js',
+      '../model/pipeline.js',
+      '../budget/gate.js',
+    ])
+      for (const rel of ['leakscan/selftest.ts', 'leakscan/runner.ts'])
+        expect(violations(rel, `import x from '${s}';`), `${rel} ${s}`).toHaveLength(1);
+  });
+
+  it('生产调用校验词表来自生产签发:seal.ts 与 runner.ts 都用 isProductionVocab', () => {
+    for (const rel of ['leakscan/seal.ts', 'leakscan/runner.ts'])
+      expect(
+        bindingsFrom(rel, all.find((f) => f.rel === rel)?.text ?? '', 'leakscan/words.js'),
+        rel,
+      ).toContain('isProductionVocab');
+    // 负:检出器对「不引它」的文件给空
+    expect(
+      bindingsFrom(
+        'leakscan/x.ts',
+        "import { loadWordSources } from './words.js';",
+        'leakscan/words.js',
+      ),
+    ).not.toContain('isProductionVocab');
+  });
+});

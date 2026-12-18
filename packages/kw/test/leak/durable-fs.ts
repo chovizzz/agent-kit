@@ -39,6 +39,8 @@ type Node = {
   /** 持久化后的目录项(fsyncDir 才更新)。 */
   dChildren: Map<string, Node>;
   mtime: bigint;
+  /** 状态变更时间:任何改动(含恢复 mtime)都前进(工作树见证需要)。 */
+  ctime: bigint;
   nlink: number;
 };
 
@@ -100,6 +102,7 @@ export class DurableFs implements FsPort, LeakFsPort {
       children: new Map(),
       dChildren: new Map(),
       mtime: this.tick(),
+      ctime: this.tick(),
       nlink: 1,
     };
   }
@@ -137,6 +140,7 @@ export class DurableFs implements FsPort, LeakFsPort {
       uid: n.uid,
       size: n.kind === 'file' ? n.data.length : n.kind === 'symlink' ? n.target.length : 0,
       mtimeNs: n.mtime,
+      ctimeNs: n.ctime,
       nlink: n.nlink,
     };
   }
@@ -262,7 +266,7 @@ export class DurableFs implements FsPort, LeakFsPort {
       if (dir.children.has(name)) throw new FsExistsError(p);
       const n = this.mk('file', perm);
       dir.children.set(name, n);
-      dir.mtime = this.tick();
+      dir.mtime = dir.ctime = this.tick();
       const fd = this.nextFd++;
       this.fds.set(fd, { node: n, path: p, pos: 0 });
       return fd;
@@ -276,7 +280,7 @@ export class DurableFs implements FsPort, LeakFsPort {
       () => {
         if (f === undefined) throw new Error('bad fd');
         f.node.data = Buffer.concat([f.node.data, data]);
-        f.node.mtime = this.tick();
+        f.node.mtime = f.node.ctime = this.tick();
       },
       () => {
         if (f === undefined) return;
@@ -298,7 +302,7 @@ export class DurableFs implements FsPort, LeakFsPort {
     return this.mut('ftruncate', f?.path ?? '?', () => {
       if (f === undefined) throw new Error('bad fd');
       f.node.data = f.node.data.subarray(0, len);
-      f.node.mtime = this.tick();
+      f.node.mtime = f.node.ctime = this.tick();
     });
   }
   rename(from: string, to: string): Promise<void> {
@@ -309,8 +313,8 @@ export class DurableFs implements FsPort, LeakFsPort {
       const b = this.parentOf(to);
       a.dir.children.delete(a.name);
       b.dir.children.set(b.name, node);
-      a.dir.mtime = this.tick();
-      b.dir.mtime = this.tick();
+      a.dir.mtime = a.dir.ctime = this.tick();
+      b.dir.mtime = b.dir.ctime = this.tick();
     });
   }
   link(from: string, to: string): Promise<void> {
@@ -320,7 +324,7 @@ export class DurableFs implements FsPort, LeakFsPort {
       if (dir.children.has(name)) throw new FsExistsError(to);
       node.nlink++;
       dir.children.set(name, node);
-      dir.mtime = this.tick();
+      dir.mtime = dir.ctime = this.tick();
     });
   }
   unlink(p: string): Promise<void> {
@@ -330,7 +334,7 @@ export class DurableFs implements FsPort, LeakFsPort {
       if (node === undefined) throw new FsNotFoundError(p);
       node.nlink--;
       dir.children.delete(name);
-      dir.mtime = this.tick();
+      dir.mtime = dir.ctime = this.tick();
     });
   }
   mkdir(p: string, mode: number): Promise<void> {
@@ -338,7 +342,7 @@ export class DurableFs implements FsPort, LeakFsPort {
       const { dir, name } = this.parentOf(p);
       if (dir.children.has(name)) throw new FsExistsError(p);
       dir.children.set(name, this.mk('dir', mode));
-      dir.mtime = this.tick();
+      dir.mtime = dir.ctime = this.tick();
     });
   }
   rmdir(p: string): Promise<void> {
@@ -348,7 +352,7 @@ export class DurableFs implements FsPort, LeakFsPort {
       if (node === undefined) throw new FsNotFoundError(p);
       if (node.kind !== 'dir' || node.children.size > 0) throw new Error('ENOTEMPTY');
       dir.children.delete(name);
-      dir.mtime = this.tick();
+      dir.mtime = dir.ctime = this.tick();
     });
   }
   chmod(p: string, mode: number): Promise<void> {
@@ -391,11 +395,12 @@ export class DurableFs implements FsPort, LeakFsPort {
     const m = n.mtime;
     n.data = Buffer.from(data);
     n.mtime = keepMtime ? m : this.tick();
+    n.ctime = this.tick();
   }
   append(p: string, data: Uint8Array | string): void {
     const n = this.need(p);
     n.data = Buffer.concat([n.data, Buffer.from(data)]);
-    n.mtime = this.tick();
+    n.mtime = n.ctime = this.tick();
   }
   /** 换成另一个对象(新 ino)。 */
   replace(p: string, data: Uint8Array | string, mode = 0o600): void {
@@ -407,7 +412,7 @@ export class DurableFs implements FsPort, LeakFsPort {
     const node = dir.children.get(name);
     if (node !== undefined) node.nlink--;
     dir.children.delete(name);
-    dir.mtime = this.tick();
+    dir.mtime = dir.ctime = this.tick();
   }
   renameNow(from: string, to: string): void {
     const a = this.parentOf(from);
@@ -416,8 +421,8 @@ export class DurableFs implements FsPort, LeakFsPort {
     const b = this.parentOf(to);
     a.dir.children.delete(a.name);
     b.dir.children.set(b.name, node);
-    a.dir.mtime = this.tick();
-    b.dir.mtime = this.tick();
+    a.dir.mtime = a.dir.ctime = this.tick();
+    b.dir.mtime = b.dir.ctime = this.tick();
   }
   symlink(p: string, target: string): void {
     const { dir, name } = this.parentOf(p);
@@ -436,6 +441,7 @@ export class DurableFs implements FsPort, LeakFsPort {
     const n = this.need(p);
     n.mode = mode;
     n.dMode = mode;
+    n.ctime = this.tick();
   }
   setUid(p: string, uid: number): void {
     this.need(p).uid = uid;
@@ -444,7 +450,9 @@ export class DurableFs implements FsPort, LeakFsPort {
     return this.need(p).mtime;
   }
   setMtime(p: string, m: bigint): void {
-    this.need(p).mtime = m;
+    const n = this.need(p);
+    n.mtime = m;
+    n.ctime = this.tick();
   }
   exists(p: string): boolean {
     return this.find(p) !== undefined;

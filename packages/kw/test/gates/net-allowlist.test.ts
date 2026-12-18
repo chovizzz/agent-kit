@@ -78,7 +78,7 @@ describe('断网源码断言(offline.test.ts 同源)的例外判定 netImportHit
 
 describe('依赖闸:采集启动助手与启动方的窄例外(KW5 S5.5-c1)', () => {
   const CP = ['adapters/capture-spawn.ts', 'adapters/capture-helper.ts'];
-  const FS = ['adapters/capture-helper.ts', 'adapters/fs-watch.ts'];
+  const FS = ['adapters/capture-helper.ts', 'adapters/capture-probe.ts', 'adapters/fs-watch.ts'];
   it('capture-spawn.ts / capture-helper.ts 可引 node:child_process;例外清单恰好是这两个加上 cli-runner', () => {
     for (const rel of CP)
       expect(bad(rel, "import { spawn } from 'node:child_process';"), rel).toEqual([]);
@@ -100,6 +100,12 @@ describe('依赖闸:采集启动助手与启动方的窄例外(KW5 S5.5-c1)', ()
       'adapters/sub/capture-helper.ts',
       'leakscan/attempt-end.ts',
       'ports/capture.ts',
+      // S5.5-c2:探针入口 / 自测 / 编排器 / CLI / 组合根都不得引 child_process(子进程只经注入的 CapturePort)
+      'adapters/capture-probe.ts',
+      'leakscan/selftest.ts',
+      'leakscan/runner.ts',
+      'cli/leak-scan.ts',
+      'cli/bin.ts',
     ])
       expect(bad(rel, "import { spawn } from 'node:child_process';"), rel).toHaveLength(1);
   });
@@ -118,7 +124,7 @@ describe('依赖闸:采集启动助手与启动方的窄例外(KW5 S5.5-c1)', ()
       ])
         expect(bad(rel, `import x from 'node:${m}';`), `${rel} ${m}`).toHaveLength(1);
   });
-  it('node:fs 的文件级例外:capture-helper.ts / fs-watch.ts 可引 node:fs(两种写法);其余一律仍红', () => {
+  it('node:fs 的文件级例外:capture-helper.ts / capture-probe.ts / fs-watch.ts 可引 node:fs(两种写法);其余一律仍红', () => {
     expect(Object.keys(FS_ALLOW).sort()).toEqual([...FS].sort());
     for (const rel of FS) {
       expect(bad(rel, "import { openSync } from 'node:fs';"), rel).toEqual([]);

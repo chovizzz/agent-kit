@@ -32,6 +32,7 @@ import { assembleRealBuild, assembleRealEval } from './real-gate.js';
 import type { CliHost } from './host.js';
 import { cmdCorpusExport } from './corpus-export.js';
 import { cmdEvalJudge } from './eval-judge.js';
+import { cmdLeakScan } from './leak-scan.js';
 import { cmdMcp } from './mcp.js';
 import { loadConfig, readConfig, statusOf } from './status.js';
 
@@ -160,6 +161,8 @@ async function cmdBuild(
 
 /** CLI 入口:返回退出码(§12);所有环境经 `host` 注入,本函数不读 process。 */
 export async function runCli(argv: readonly string[], host: CliHost): Promise<number> {
+  // `kw leak-scan`:自己的旗标解析与统一脱敏错误映射(不经 `parseArgs`:`--` 之后是目标子命令的参数,其中的 `--config` 不是本命令的)
+  if (argv[0] === 'leak-scan') return await cmdLeakScan(host, argv.slice(1));
   try {
     const p = parseArgs(argv);
     const c = p.command;

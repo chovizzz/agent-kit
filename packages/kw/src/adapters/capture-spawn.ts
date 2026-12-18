@@ -57,7 +57,8 @@ export const DEFAULT_CAPTURE_LIMITS: Readonly<CaptureLimits> = Object.freeze({
 export type CaptureSpawnDeps = {
   /** 只要这三个操作;`mkdir` 须已存在即抛(`FsExistsError`)并忽略 umask(`NodeFs` 满足)。 */
   readonly fs: Pick<FsPort, 'lstat' | 'realpath' | 'mkdir'>;
-  readonly spawn: SpawnFn;
+  /** 缺省真 `spawn`(组装处不必自己引 child_process)。 */
+  readonly spawn?: SpawnFn;
   readonly uid: number;
   /** 助手入口(`capture-helper.js`)的绝对路径。 */
   readonly helperPath: string;
@@ -169,7 +170,7 @@ const ABORTED: LaunchResult = Object.freeze({ kind: 'aborted' });
 export function createCapturePort(deps: CaptureSpawnDeps): CapturePort {
   const d = {
     fs: deps.fs,
-    spawn: deps.spawn,
+    spawn: deps.spawn ?? spawn,
     uid: deps.uid,
     helperPath: deps.helperPath,
     verifyRoot: deps.verifyRoot,
