@@ -199,10 +199,10 @@ async function run(i: RunSealedInput): Promise<RunOutcome> {
       signal: i.signal,
     });
     const surfaces: Partial<Record<ChannelId, string>> = {
+      ...session.roots,
       data_dir: roots.data_dir,
       storage_root: roots.storage_root,
       external_out: roots.external_out,
-      ...session.roots,
       tool_worktree: roots.tool_worktree,
     };
 

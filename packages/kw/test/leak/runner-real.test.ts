@@ -189,6 +189,7 @@ describe('真实采集 + 真子进程 + 植入自测', () => {
       expect(r.ok ? undefined : r.detail).toEqual({ reason: 'selftest_failed', detail });
       expect(ctrl()).toEqual(before);
       expect(probes()).toEqual([]);
+      expect(probeFiles()).toEqual([]);
     },
   );
 });

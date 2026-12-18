@@ -249,6 +249,8 @@ async function prodRootProbes(i: SelfTestInput): Promise<void> {
     } finally {
       vocab.dispose();
     }
+    // 命中数撞上上限:输出被截断,无法证明恰 1 条,按封闭 reason `limit` 失败(而非误报为 missed / worktree_changed)
+    if (res.hits_truncated) throw leakFail('limit');
     const by = markerHits(res.hits);
     for (const ch of by.keys())
       if (!(TREE_PROBES as readonly string[]).includes(ch))
