@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { importsOf, netImportHits, violationsOf } from '../helpers/deps.js';
+import { FS_ALLOW, NET_ALLOW, importsOf, netImportHits, violationsOf } from '../helpers/deps.js';
 
 /**
  * KW2 裁定 3:断网 / 依赖闸的文件级窄例外。禁止集不变;只放行
@@ -72,6 +72,87 @@ describe('断网源码断言(offline.test.ts 同源)的例外判定 netImportHit
     );
     expect(netImportHits([f('adapters/cli-runner.ts', "import h from 'node:https';")])).toEqual([
       'adapters/cli-runner.ts: node:https',
+    ]);
+  });
+});
+
+describe('依赖闸:采集启动助手与启动方的窄例外(KW5 S5.5-c1)', () => {
+  const CP = ['adapters/capture-spawn.ts', 'adapters/capture-helper.ts'];
+  const FS = ['adapters/capture-helper.ts', 'adapters/fs-watch.ts'];
+  it('capture-spawn.ts / capture-helper.ts 可引 node:child_process;例外清单恰好是这两个加上 cli-runner', () => {
+    for (const rel of CP)
+      expect(bad(rel, "import { spawn } from 'node:child_process';"), rel).toEqual([]);
+    expect(
+      Object.keys(NET_ALLOW)
+        .filter((k) => NET_ALLOW[k]?.includes('child_process'))
+        .sort(),
+    ).toEqual([
+      'adapters/capture-helper.ts',
+      'adapters/capture-spawn.ts',
+      'adapters/cli-runner.ts',
+    ]);
+  });
+  it('负例:同目录其他文件 / 子目录同名文件 / 其他目录引 child_process 仍红', () => {
+    for (const rel of [
+      'adapters/capture-protocol.ts',
+      'adapters/fs-watch.ts',
+      'adapters/capture-spawn2.ts',
+      'adapters/sub/capture-helper.ts',
+      'leakscan/attempt-end.ts',
+      'ports/capture.ts',
+    ])
+      expect(bad(rel, "import { spawn } from 'node:child_process';"), rel).toHaveLength(1);
+  });
+  it('负例(交叉):这两个文件引 http / https / net / tls / dns / dgram / worker_threads / cluster / vm 仍红', () => {
+    for (const rel of CP)
+      for (const m of [
+        'http',
+        'https',
+        'net',
+        'tls',
+        'dns',
+        'dgram',
+        'worker_threads',
+        'cluster',
+        'vm',
+      ])
+        expect(bad(rel, `import x from 'node:${m}';`), `${rel} ${m}`).toHaveLength(1);
+  });
+  it('node:fs 的文件级例外:capture-helper.ts / fs-watch.ts 可引 node:fs(两种写法);其余一律仍红', () => {
+    expect(Object.keys(FS_ALLOW).sort()).toEqual([...FS].sort());
+    for (const rel of FS) {
+      expect(bad(rel, "import { openSync } from 'node:fs';"), rel).toEqual([]);
+      expect(bad(rel, "import { openSync } from 'fs';"), rel).toEqual([]);
+    }
+  });
+  it('负例:capture-spawn.ts / capture-protocol.ts / 其他 adapters / leakscan / ports 引 node:fs 仍红;例外文件引 fs/promises 仍红', () => {
+    for (const rel of [
+      'adapters/capture-spawn.ts',
+      'adapters/capture-protocol.ts',
+      'adapters/cli-runner.ts',
+      'adapters/sub/fs-watch.ts',
+      'leakscan/worktree-watch.ts',
+      'ports/capture.ts',
+    ])
+      expect(bad(rel, "import { openSync } from 'node:fs';"), rel).toHaveLength(1);
+    for (const rel of FS)
+      expect(bad(rel, "import { open } from 'node:fs/promises';"), rel).toHaveLength(1);
+  });
+  it('例外不放宽其他规则:这些文件引 budget / approval 仍红;netImportHits 只豁免各自的模块', () => {
+    for (const rel of [...CP, 'adapters/fs-watch.ts'])
+      expect(bad(rel, "import x from '../budget/gate.js';"), rel).toHaveLength(1);
+    const f = (rel: string, text: string): { rel: string; text: string } => ({ rel, text });
+    expect(
+      netImportHits([
+        f('adapters/capture-spawn.ts', "import cp from 'node:child_process';"),
+        f('adapters/capture-helper.ts', "import cp from 'node:child_process';"),
+      ]),
+    ).toEqual([]);
+    expect(
+      netImportHits([f('adapters/fs-watch.ts', "import cp from 'node:child_process';")]),
+    ).toEqual(['adapters/fs-watch.ts: node:child_process']);
+    expect(netImportHits([f('adapters/capture-helper.ts', "import n from 'node:net';")])).toEqual([
+      'adapters/capture-helper.ts: node:net',
     ]);
   });
 });

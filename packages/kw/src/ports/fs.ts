@@ -19,6 +19,8 @@ export interface StatLite {
   readonly uid: number;
   readonly size: number;
   readonly mtimeNs: bigint;
+  /** inode 状态变更时间(用户态不能恢复;只增字段,底层能报时填;工作树见证用它抓「恢复 mtime」的同长改写)。 */
+  readonly ctimeNs?: bigint;
   /** 硬链接数(底层能报时填;封存层用它保守拒绝可能与语料对象共享 inode 的文件)。 */
   readonly nlink?: number;
 }

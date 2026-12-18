@@ -2,6 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { importsOf, srcFiles, violationsOf } from '../helpers/deps.js';
 
 /** KW3:mcp/ 是纯协议与校验逻辑,零运行时依赖;只可相对引用 mcp / ports / util / render/types / publish/types。 */
+const STDIO_RE = /\bprocess\.(stdin|stdout)\b/;
+/** 启动助手是独立进程的组合根(stdin = 控制管道,stdout = 报告行);放行恰好这两个路径,不用通配。 */
+const STDIO_ROOTS: ReadonlySet<string> = new Set(['cli/bin.ts', 'adapters/capture-helper.ts']);
+const stdioStrays = (files: ReadonlyArray<{ rel: string; text: string }>): string[] =>
+  files.filter((f) => STDIO_RE.test(f.text) && !STDIO_ROOTS.has(f.rel)).map((f) => f.rel);
 const bad = (rel: string, code: string): string[] => violationsOf(rel, importsOf(code));
 
 describe('依赖闸:mcp/', () => {
@@ -71,10 +76,31 @@ describe('依赖闸:mcp/', () => {
     expect(bad('mcp/tools.ts', "import x from '../mcp/../util/hash.js';")).toEqual([]);
   });
 
-  it('process.stdin / process.stdout 只出现在组合根 cli/bin.ts', () => {
+  it('process.stdin / process.stdout 只出现在两个组合根:cli/bin.ts 与独立进程入口 adapters/capture-helper.ts(精确匹配)', () => {
     const hits = srcFiles()
-      .filter((f) => /\bprocess\.(stdin|stdout)\b/.test(f.text))
-      .map((f) => f.rel);
-    expect(hits).toEqual(['cli/bin.ts']);
+      .filter((f) => STDIO_RE.test(f.text))
+      .map((f) => f.rel)
+      .sort();
+    expect(hits).toEqual([...STDIO_ROOTS].sort());
+    expect(stdioStrays(srcFiles())).toEqual([]);
+  });
+
+  it('负:其他 adapters 文件(含同目录相邻名 / 后缀名)用 process.stdin / stdout 仍红;放行只对精确路径', () => {
+    const f = (rel: string, text: string) => ({ rel, text });
+    const use = 'process.stdout.write(x);';
+    for (const rel of [
+      'adapters/capture-spawn.ts',
+      'adapters/capture-helper.js',
+      'adapters/capture-helper.ts.bak',
+      'adapters/x/capture-helper.ts',
+      'capture-helper.ts',
+      'adapters/cli-runner.ts',
+      'cli/bin2.ts',
+    ])
+      expect(stdioStrays([f(rel, use)]), rel).toEqual([rel]);
+    expect(stdioStrays([f('adapters/capture-helper.ts', 'process.stdin.on(1);' + use)])).toEqual(
+      [],
+    );
+    expect(stdioStrays([f('cli/bin.ts', use)])).toEqual([]);
   });
 });

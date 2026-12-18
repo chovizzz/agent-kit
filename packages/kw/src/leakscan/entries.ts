@@ -17,6 +17,8 @@ export type EntryMeta = {
   readonly nlink: number;
   readonly size: number;
   readonly mtimeNs: bigint;
+  /** 仅独立枚举在调用方要求时填(工作树见证);不进 `treeDigest` / 扫描清单。 */
+  readonly ctimeNs?: bigint;
   readonly link: Buffer | null;
 };
 /** 扫描遍历产出的条目:另带「扫描实际读到的字节」的摘要(目录为 null)。 */
