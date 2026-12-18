@@ -7,6 +7,7 @@
  */
 import { KwError } from '../ports/errors.js';
 import { canonicalJson, sha256Hex } from '../util/hash.js';
+import type { SyntheticPlan } from './synthetic-plan.js';
 
 export const RUN_PLAN_VERSION = 'kw_run_plan:1';
 
@@ -32,6 +33,12 @@ export type BuildPlan = {
     readonly worst: number;
   };
 };
+
+/**
+ * 运行计划联合(`kw_run_plan:1` 版本键不变,新 `kind` 值只增):`build`(S5.2b-1)与合成批的 `judge_quality` / `smoke`(S5.2c-2,§19.25)。
+ * 已发布的 build 计划摘要不变(有 golden 向量钉住)。
+ */
+export type RunPlan = BuildPlan | SyntheticPlan;
 
 /** 构造计划的入参:派生字段(`per_pass` / `worst` / `curate`)不由调用方给。 */
 export type BuildPlanInput = {
@@ -118,11 +125,11 @@ export function buildPlanOf(i: BuildPlanInput): BuildPlan {
 }
 
 /** 规范 JSON 文本(键序无关)。 */
-export const planCanonical = (p: BuildPlan): string => {
+export const planCanonical = (p: RunPlan): string => {
   // MUTATION-ANCHOR: M-RUNPLAN-PLAN-INCLUDES-ESTIMATE(摘要不含 tokens -> 改提示词 / 上界公式后旧摘要仍相等)
   // MUTATION-ANCHOR: M-RUNPLAN-PLAN-FIELD-COVERAGE(摘要漏任一字段 -> 单点变更属性红)
   // MUTATION-ANCHOR: M-RUNPLAN-PLAN-NO-PATH-TIME(摘要口径混入路径 / 时间 -> 确定性与金丝雀红)
   return canonicalJson(p);
 };
 /** 计划摘要 = sha256(规范 JSON);计划自身不含路径 / 时间,摘要只取计划本身。 */
-export const planDigest = (p: BuildPlan): string => sha256Hex(planCanonical(p));
+export const planDigest = (p: RunPlan): string => sha256Hex(planCanonical(p));

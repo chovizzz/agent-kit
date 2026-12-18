@@ -52,7 +52,7 @@ function absPath(v: unknown, path: string): string {
   if (segs.some((c) => c === '' || c === '.' || c === '..')) return bad(path, 'path_not_canonical');
   return s;
 }
-function exact(o: Record<string, unknown>, path: string, keys: readonly string[]): void {
+export function exact(o: Record<string, unknown>, path: string, keys: readonly string[]): void {
   for (const k of Object.keys(o)) {
     // MUTATION-ANCHOR: M-RC-FACTS-CONSTANT(配置里出现 endpoint_facts 必须拒:四项事实只来自代码常量)
     if (k === 'endpoint_facts') bad(`${path}.${k}`, 'not_configurable');
@@ -62,7 +62,7 @@ function exact(o: Record<string, unknown>, path: string, keys: readonly string[]
   const missing = keys.filter((k) => o[k] === undefined).map((k) => `${path}.${k}`);
   if (missing.length > 0) half(missing);
 }
-function pathOnly(v: unknown, path: string): { path: string } {
+export function pathOnly(v: unknown, path: string): { path: string } {
   if (!isObj(v)) return bad(path, 'not_a_map');
   exact(v, path, ['path']);
   return { path: absPath(v['path'], `${path}.path`) };

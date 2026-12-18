@@ -16,7 +16,7 @@ import type { FsPort } from '../ports/fs.js';
 import { FsExistsError, FsNotFoundError } from '../ports/fs.js';
 import { estimateReportName, renderEstimateReport } from '../realcorpus/estimate-report.js';
 import type { ReportSink } from '../realcorpus/estimate-report.js';
-import type { BuildPlan } from '../realcorpus/run-plan.js';
+import type { RunPlan } from '../realcorpus/run-plan.js';
 import { planDigest } from '../realcorpus/run-plan.js';
 
 export type ReportOutDeps = {
@@ -59,7 +59,7 @@ async function assertExistingEquals(
 
 export async function writeEstimateReport(
   d: ReportOutDeps,
-  plan: BuildPlan,
+  plan: RunPlan,
 ): Promise<{ written: boolean }> {
   const fs = d.fs;
   const dataDir = d.cfg.paths.data_dir;

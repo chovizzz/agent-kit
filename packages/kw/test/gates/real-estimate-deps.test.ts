@@ -201,3 +201,41 @@ describe('依赖闸检查器本身(负例:违规样本必须被发现;类型专�
     ).toBeGreaterThan(0);
   });
 });
+
+/**
+ * S5.2c-2(CONTRACT §19.25):`kw eval-judge --estimate` 的窄入口 `cli/judge-estimate.ts` 同口径的传递闭包闸。
+ * 它复用冻结对集读取(`cli/judge-pairs-load.ts`,不拖入组合根 `cli/eval-judge.ts`)与纯函数上界;闭包里同样不得有传输 / 适配器 / 组合根 / 网络 / env。
+ */
+describe('依赖闸:eval-judge 估算入口的传递闭包(M-SYNBATCH-JUDGE-EST-CLOSURE)', () => {
+  const ENTRY_JUDGE = 'cli/judge-estimate.ts';
+  it('扫描不是空转:闭包含对集读取 / 只读 fs / 纯 codec 上界 / 计划构造;且零违规', () => {
+    const c = closureOf(real, ENTRY_JUDGE);
+    for (const m of [
+      'cli/judge-estimate.ts',
+      'cli/judge-pairs-load.ts',
+      'fs/read-only.ts',
+      'adapters/wire-bound.ts',
+      'adapters/codecs.ts',
+      'realcorpus/synthetic-plan.ts',
+      'model/judge.ts',
+    ])
+      expect(c.modules, m).toContain(m);
+    expect(c.modules).not.toContain('cli/eval-judge.ts');
+    expect(c.violations).toEqual([]);
+  });
+  it('入口不 import CliHost 的运行时值、不引用 process / env 对象', () => {
+    const t = stripComments(real.get(ENTRY_JUDGE) ?? '');
+    expect(
+      runtimeImportsOf(real.get(ENTRY_JUDGE) ?? '').filter((s) => /host\.js$/.test(s)),
+    ).toEqual([]);
+    expect(/\bprocess\b/.test(t)).toBe(false);
+    expect(/\benv\b/.test(t.replace(/endpoint_env|api_key_env/g, ''))).toBe(false);
+  });
+  it('负:若入口改为经组合根 `eval-judge` 取对集,闭包检查器发现违规', () => {
+    const g = new Map([
+      ['cli/judge-estimate.ts', "import { loadFrozenPairs } from './eval-judge.js';"],
+      ['cli/eval-judge.ts', 'export const loadFrozenPairs = 1;'],
+    ]);
+    expect(closureOf(g, 'cli/judge-estimate.ts').violations.length).toBeGreaterThan(0);
+  });
+});

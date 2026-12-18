@@ -5,7 +5,7 @@
  * 文件名只由计划摘要决定:摘要 <-> 字节一一对应。纯函数,零 IO。
  */
 import { canonicalJson } from '../util/hash.js';
-import type { BuildPlan } from './run-plan.js';
+import type { RunPlan } from './run-plan.js';
 import { planDigest } from './run-plan.js';
 
 /**
@@ -13,20 +13,24 @@ import { planDigest } from './run-plan.js';
  * `written:false` = 磁盘上已有逐字节相同的报告(零写入)。
  */
 export interface ReportSink {
-  commit(plan: BuildPlan): Promise<{ written: boolean }>;
+  commit(plan: RunPlan): Promise<{ written: boolean }>;
 }
 
-export const estimateReportName = (kind: 'build', planSha: string): string =>
+export const estimateReportName = (kind: RunPlan['kind'], planSha: string): string =>
   `estimate-${kind}-${planSha}.json`;
 
-export function renderEstimateReport(plan: BuildPlan): Uint8Array {
+export function renderEstimateReport(plan: RunPlan): Uint8Array {
   const body = {
     kw_estimate_report: 1,
     kind: plan.kind,
     plan_sha256: planDigest(plan),
     plan,
     // MUTATION-ANCHOR: M-RUNPLAN-REPORT-LIMITS-OUT(limits / over 入落盘报告 -> 改预算数值后重跑不再幂等,P3 负例红)
-    required: { min_build_max_tokens: plan.tokens.worst },
+    required:
+      plan.kind === 'build'
+        ? { min_build_max_tokens: plan.tokens.worst }
+        : // 合成批(§19.25):同一规则,字节只由计划决定
+          { min_max_tokens: plan.tokens.worst },
     note: 'not_a_budget_confirmation',
   };
   return new TextEncoder().encode(`${canonicalJson(body)}\n`);
