@@ -63,6 +63,8 @@ const isPosInt = (n: unknown, max: number): n is number =>
 
 export type HelperConfig = {
   readonly v: 1;
+  /** 与适配器同一口径的 `run_id`;助手再核一遍,且 `run_dir` 必须以它结尾(目录名 = run_id)。 */
+  readonly run_id: string;
   readonly run_dir: string;
   readonly run_dev: string;
   readonly run_ino: string;
@@ -81,6 +83,7 @@ export type HelperConfig = {
 export function encodeHelperConfig(c: HelperConfig): string {
   return JSON.stringify({
     v: c.v,
+    run_id: c.run_id,
     run_dir: c.run_dir,
     run_dev: c.run_dev,
     run_ino: c.run_ino,
@@ -103,6 +106,7 @@ const CONFIG_KEYS = [
   'kill_wait_ms',
   'run_dev',
   'run_dir',
+  'run_id',
   'run_ino',
   'tool_repo_root',
   'v',
@@ -129,7 +133,10 @@ export function parseHelperConfig(text: unknown): HelperConfig | null {
   const args = raw['child_args'];
   if (
     raw['v'] !== PROTOCOL_VERSION ||
+    typeof raw['run_id'] !== 'string' ||
+    !RUN_ID_RE.test(raw['run_id']) ||
     !isAbsCanonical(raw['run_dir']) ||
+    !raw['run_dir'].endsWith(`/${raw['run_id']}`) ||
     typeof raw['run_dev'] !== 'string' ||
     !DIGITS.test(raw['run_dev']) ||
     typeof raw['run_ino'] !== 'string' ||
@@ -148,6 +155,7 @@ export function parseHelperConfig(text: unknown): HelperConfig | null {
     return null;
   return {
     v: 1,
+    run_id: raw['run_id'],
     run_dir: raw['run_dir'],
     run_dev: raw['run_dev'],
     run_ino: raw['run_ino'],

@@ -193,6 +193,7 @@ describe('S5.5-c1 采集:启动前拒绝与相对创建', () => {
     const st = statSync(dir, { bigint: true });
     const cfg = {
       v: 1 as const,
+      run_id: id,
       run_dir: dir,
       run_dev: st.dev.toString(),
       run_ino: st.ino.toString(),
@@ -251,6 +252,8 @@ describe('S5.5-c1 采集:启动前拒绝与相对创建', () => {
     expect([parseReport(c.line), c.names]).toEqual([refused, []]);
     const d = await mk('hc4', { tool_repo_root: join(w.cap, 'hc4') });
     expect([parseReport(d.line), d.names]).toEqual([refused, []]);
+    const e = await mk('hc6', { run_id: 'zzz' });
+    expect([parseReport(e.line), e.names]).toEqual([refused, []]);
     const good = await mk('hc5', {});
     expect(parseReport(good.line)?.ok).toBe(true);
     expect(good.names).toHaveLength(6);
@@ -477,11 +480,12 @@ describe('S5.5-c1 采集:进程组与中止', () => {
   it('⑤ 超时(AbortSignal.timeout)同样 -> aborted,子进程已死', async () => {
     const id = rid('to');
     const r = await portOf(w).launch(
-      reqOf(w, id, { hang: true }, { signal: AbortSignal.timeout(3000) }),
+      reqOf(w, id, { hang: true }, { signal: AbortSignal.timeout(8000) }),
     );
     expect(r).toEqual({ kind: 'aborted' });
     const m = /HUNG:(\d+)/.exec(readText(join(w.cap, id, 'stdout.cap')));
-    if (m !== null) expect(alive(Number(m[1]))).toBe(false);
+    expect(m, '子进程应已在超时之前启动').not.toBeNull();
+    expect(alive(Number(m?.[1]))).toBe(false);
   });
 
   it('入口信号已中止 -> aborted:不建目录、不启助手', async () => {

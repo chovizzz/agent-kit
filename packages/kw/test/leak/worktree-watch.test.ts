@@ -211,13 +211,17 @@ describe('fs-watch 适配器', () => {
 });
 
 describe('真实 fs.watch + NodeFs', () => {
+  let tmp = '';
   let root = '';
   beforeAll(() => {
-    root = join(tmpRoot('kwwt-'), 'repo');
+    tmp = tmpRoot('kwwt-');
+    root = join(tmp, 'repo');
     mkPrivate(join(root, 'sub'));
     writeFileSync(join(root, 'sub', 'f.txt'), 'abcdef');
   });
-  afterAll(() => rmSync(join(root, '..'), { recursive: true, force: true }));
+  afterAll(() => {
+    if (tmp !== '') rmSync(tmp, { recursive: true, force: true });
+  });
 
   it('⑥ 子目录里「同长改写并恢复 mtime」:前后比较看不见,监视事件能看见(两路证据缺一不可)', async () => {
     const f = join(root, 'sub', 'f.txt');

@@ -214,6 +214,7 @@ export function createCapturePort(deps: CaptureSpawnDeps): CapturePort {
     if (snap.signal.aborted) return ABORTED;
     const cfg: HelperConfig = {
       v: 1,
+      run_id: snap.run_id,
       run_dir: runDir,
       run_dev: ident.dev,
       run_ino: ident.ino,

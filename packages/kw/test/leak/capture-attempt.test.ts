@@ -40,12 +40,18 @@ async function run(mode: ChildMode['worktree'], probe?: () => boolean) {
     fs: w.fs,
     factory: createFsWatchFactory(),
   }).start(w.repo);
-  const r = await portOf(w, probe === undefined ? {} : { probe }).launch(
-    reqOf(w, id, { worktree: mode }),
-  );
-  expect(r.kind).toBe('ok');
-  if (r.kind !== 'ok') throw new Error('launch did not succeed');
-  const session: CaptureSession = r.session;
+  let session: CaptureSession;
+  try {
+    const r = await portOf(w, probe === undefined ? {} : { probe }).launch(
+      reqOf(w, id, { worktree: mode }),
+    );
+    expect(r.kind).toBe('ok');
+    if (r.kind !== 'ok') throw new Error('launch did not succeed');
+    session = r.session;
+  } catch (e) {
+    watch.close(); // 启动失败也不留监视句柄
+    throw e;
+  }
   const ae = createAttemptEnd({
     run_location: 'local',
     run_id: id,

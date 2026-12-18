@@ -88,11 +88,13 @@ export async function captureReceipts(
   } catch {
     throw leakFail('capture_failed');
   }
+  if (typeof got !== 'object' || got === null) throw leakFail('capture_failed');
   const out: Partial<Record<ChannelId, CaptureReceipt>> = {};
   for (const ch of CAPTURE_CHANNELS) {
     const x = (got as Partial<Record<CaptureChannelId, CaptureReceipt>>)[ch];
     if (
-      x === undefined ||
+      typeof x !== 'object' ||
+      x === null ||
       x.channel_id !== ch ||
       x.closed !== true ||
       !/^[0-9a-f]{64}$/.test(x.capture_id) ||

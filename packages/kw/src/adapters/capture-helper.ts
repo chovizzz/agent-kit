@@ -85,17 +85,30 @@ function createAll(): Created {
   const flags = C.O_CREAT | C.O_EXCL | C.O_NOFOLLOW | C.O_WRONLY;
   // MUTATION-ANCHOR: M-CAP-RELATIVE-EXCL(采集文件必须以相对名 O_CREAT|O_EXCL|O_NOFOLLOW 建立:已存在 / 是链接即拒,不复用、不跟随)
   const fdOut = openSync(NAME_OF.proc_stdout, flags, 0o600);
-  const fdErr = openSync(NAME_OF.proc_stderr, flags, 0o600);
-  for (const fd of [fdOut, fdErr]) {
-    const st = fstatSync(fd, { bigint: true });
-    if (!st.isFile() || (Number(st.mode) & 0o7777) !== 0o600) throw new Error('mode');
-  }
-  for (const ch of DIR_CHANNELS) {
-    const n = NAME_OF[ch];
-    mkdirSync(n, { mode: 0o700 });
-    const st = lstatSync(n, { bigint: true });
-    if (!st.isDirectory() || st.isSymbolicLink() || (Number(st.mode) & 0o7777) !== 0o700)
-      throw new Error('dir');
+  let fdErr = -1;
+  try {
+    fdErr = openSync(NAME_OF.proc_stderr, flags, 0o600);
+    for (const fd of [fdOut, fdErr]) {
+      const st = fstatSync(fd, { bigint: true });
+      if (!st.isFile() || (Number(st.mode) & 0o7777) !== 0o600) throw new Error('mode');
+    }
+    for (const ch of DIR_CHANNELS) {
+      const n = NAME_OF[ch];
+      mkdirSync(n, { mode: 0o700 });
+      const st = lstatSync(n, { bigint: true });
+      if (!st.isDirectory() || st.isSymbolicLink() || (Number(st.mode) & 0o7777) !== 0o700)
+        throw new Error('dir');
+    }
+  } catch (e) {
+    // 创建中途失败:不留打开的 fd(助手随后退出,这里只求代码自洽)
+    for (const fd of [fdOut, fdErr]) {
+      try {
+        if (fd >= 0) closeSync(fd);
+      } catch {
+        /* 已关闭 */
+      }
+    }
+    throw e;
   }
   return { fdOut, fdErr };
 }

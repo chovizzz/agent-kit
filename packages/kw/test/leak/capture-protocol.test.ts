@@ -185,6 +185,7 @@ describe('采集协议:报告行(严格解析,重新构造)', () => {
 
 const GOOD_CFG: HelperConfig = {
   v: 1,
+  run_id: 'run-1',
   run_dir: '/c/run-1',
   run_dev: '12',
   run_ino: '34',
@@ -207,6 +208,9 @@ describe('采集协议:助手配置', () => {
     expect(parseHelperConfig(mut({}))).not.toBeNull();
     const bads: Array<Record<string, unknown>> = [
       { v: 2 },
+      { run_id: 'Bad_Id' },
+      { run_id: 'other' },
+      { run_id: 7 },
       { run_dir: 'rel' },
       { run_dir: '/a/../b' },
       { expect_real: '/a//b' },
