@@ -20,8 +20,13 @@ import type { Clock, FsPort } from '../ports/fs.js';
 import { FsNotFoundError } from '../ports/fs.js';
 import type { ModelAdapter } from '../ports/model.js';
 import { assertRealEstimateGate } from '../realcorpus/estimate-gate.js';
+import type { ReportSink } from '../realcorpus/estimate-report.js';
 import { publicExceptionFacts, PUBLIC_EXCEPTION_NOTE } from '../realcorpus/facts.js';
 import { readLockPinOnly, REAL_PIN_ENV_PREFIX } from '../realcorpus/pins.js';
+import { buildPlanOf } from '../realcorpus/run-plan.js';
+import { EXTRACT_PROMPT_VERSION } from '../model/extract.js';
+import { JUDGE_PROMPT_VERSION, VERIFY_OUTPUT_CAP } from '../model/judge.js';
+import { CHUNKER_VERSION } from '../util/versions.js';
 import { sealedReaderFromVerified } from './real-estimate-reader.js';
 
 export type EstimateEnv = {
@@ -41,7 +46,12 @@ export type EstimateHost = {
   toolRepoRoot: string;
 };
 
-export type RealEstimateResult = { fields: Record<string, unknown>; exit: 0 | 4 };
+export type RealEstimateResult = {
+  fields: Record<string, unknown>;
+  exit: 0 | 4;
+  /** 仅在注入了 `ReportSink` 时出现:`written` = 本次落盘,`unchanged` = 磁盘上已有逐字节相同的报告。 */
+  report?: 'written' | 'unchanged';
+};
 
 const ENV_KEYS: readonly string[] = ['clock', 'fs', 'lockPin', 'toolRepoRoot', 'uid'];
 const internal = (reason: string): KwError => new KwError('E_INTERNAL', { reason });
@@ -237,6 +247,8 @@ export async function estimateRealCorpus(
   env: EstimateEnv,
   cfg: ValidatedConfig,
   configPath: string,
+  // MUTATION-ANCHOR: M-S52B-SINK-NOT-IN-ENV(把写端口塞进 EstimateEnv -> 入口五键精确相等的既有断言与新负例红)
+  sink?: ReportSink,
 ): Promise<RealEstimateResult> {
   assertEstimateEnvKeys(env);
   // 一次性取入口快照:再包一层只读(即便调用方的 fs 带写方法,这里之后也只有七个读方法)
@@ -281,7 +293,24 @@ export async function estimateRealCorpus(
     public_exception_note: PUBLIC_EXCEPTION_NOTE,
     note: 'not_a_budget_confirmation',
   };
-  return { fields, exit: est.over.build || est.over.daily || est.over.call ? 4 : 0 };
+  const exit = est.over.build || est.over.daily || est.over.call ? 4 : 0;
+  // 不带写端口 = 现状(零写入,不构造计划):默认路径的行为与 stdout 键集逐字节不变(M-S52B-DEFAULT-ZERO-WRITE)
+  if (sink === undefined) return { fields, exit };
+  const plan = buildPlanOf({
+    corpus_lock_sha256: lockPin,
+    adapter: adapterId,
+    protocol: c.model.protocol ?? null,
+    wire_version: wire,
+    models: { extract: c.model.models.extract, verify: c.model.models.verify },
+    prompt_versions: { extract: EXTRACT_PROMPT_VERSION, verify: JUDGE_PROMPT_VERSION },
+    chunker_version: CHUNKER_VERSION,
+    output_caps: { extract: c.model.params.max_output_tokens, verify: VERIFY_OUTPUT_CAP },
+    retry_max_attempts: c.model.retry.max_attempts,
+    calls: est.calls,
+    tokens: { extract: est.extract_tokens, verify: est.verify_tokens },
+  });
+  const r = await sink.commit(plan);
+  return { fields, exit, report: r.written ? 'written' : 'unchanged' };
 }
 
 /**
@@ -292,6 +321,7 @@ export async function runRealEstimate(
   host: EstimateHost,
   cfg: ValidatedConfig,
   configPath: string,
+  sink?: ReportSink,
 ): Promise<RealEstimateResult> {
   const ee = cfg.model.endpoint_env;
   const ak = cfg.model.api_key_env;
@@ -305,5 +335,6 @@ export async function runRealEstimate(
     { fs: host.fs, clock: host.clock, uid: host.uid, toolRepoRoot: host.toolRepoRoot, lockPin },
     cfg,
     configPath,
+    sink,
   );
 }
