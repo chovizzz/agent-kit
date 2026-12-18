@@ -253,9 +253,14 @@ describe('真实 fs.watch + NodeFs', () => {
       factory: createFsWatchFactory(),
     }).start(root);
     try {
-      appendFileSync(join(root, 'sub', 'f.txt'), '!');
-      writeFileSync(join(root, 'added.txt'), 'x');
-      await vi.waitFor(() => expect(h.triggered()).toBe(true), { timeout: 15_000 });
+      await vi.waitFor(
+        () => {
+          appendFileSync(join(root, 'sub', 'f.txt'), '!');
+          writeFileSync(join(root, 'added.txt'), 'x');
+          expect(h.triggered()).toBe(true);
+        },
+        { timeout: 15_000, interval: 50 },
+      );
       expect(await h.unchanged()).toBe(false);
     } finally {
       h.close();

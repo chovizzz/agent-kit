@@ -347,7 +347,13 @@ export function createCapturePort(deps: CaptureSpawnDeps): CapturePort {
     return Object.freeze({
       roots,
       outcome,
-      groupAlive: (): Promise<boolean> => Promise.resolve(d.probe(pgid)),
+      groupAlive: (): Promise<boolean> => {
+        try {
+          return Promise.resolve(d.probe(pgid));
+        } catch {
+          return Promise.resolve(true); // 探测失败按「仍存在」
+        }
+      },
       receipts: async (): Promise<Readonly<Record<CaptureChannelId, CaptureReceiptData>>> => {
         try {
           // MUTATION-ANCHOR: M-CAP-RECHECK(签发前主进程重新核对运行目录与 6 个根:类型 / 身份 / 权限位 / 属主 / realpath,任一不符即 capture_failed)

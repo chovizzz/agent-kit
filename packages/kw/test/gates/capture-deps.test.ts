@@ -25,13 +25,13 @@ const outsideAllowed = (rel: string, code: string, allowed: readonly string[]): 
     .map((s) => `${rel}: ${s}`);
 
 const cpNames = (code: string): string[] => {
-  const m = /import\s*\{([^}]*)\}\s*from\s*'node:child_process'/.exec(code);
-  return m === null
-    ? []
-    : (m[1] ?? '')
-        .split(',')
-        .map((x) => x.trim().replace(/^type\s+/, ''))
-        .filter((x) => x.length > 0);
+  const ms = [...code.matchAll(/import\s*\{([^}]*)\}\s*from\s*['"]node:child_process['"]/g)];
+  return ms.flatMap((m) =>
+    (m[1] ?? '')
+      .split(',')
+      .map((x) => x.trim().replace(/^type\s+/, ''))
+      .filter((x) => x.length > 0),
+  );
 };
 
 describe('依赖闸:采集适配器(KW5 S5.5-c1)', () => {
