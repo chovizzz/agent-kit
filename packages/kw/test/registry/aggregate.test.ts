@@ -8,7 +8,13 @@ import {
   type AttemptFacts,
 } from '../../src/registry/aggregate.js';
 import { recordResult, recordScan, registerAttemptStart } from '../../src/registry/attempt.js';
-import { digestOf, renderResult, renderStart } from '../../src/registry/records.js';
+import {
+  digestOf,
+  renderResult,
+  renderStart,
+  type LeakScanSummary,
+  type ResultInput,
+} from '../../src/registry/records.js';
 import { decodeStrict } from '../../src/util/hash.js';
 import { holds } from '../helpers/prop.js';
 import {
@@ -165,7 +171,7 @@ describe('aggregateAttempts(落盘)', () => {
   });
 
   it('扫描命中 / 终态非 completed / outcome 不全真 -> 该 attempt fail,最差一次 fail', async () => {
-    const variants = [
+    const variants: Array<{ leak?: LeakScanSummary; result?: ResultInput }> = [
       { leak: leakHit },
       { result: { ...evalOk, terminal: 'aborted' as const } },
       { result: { ...evalOk, outcome: { ...evalOk.outcome, passed: false } } },
