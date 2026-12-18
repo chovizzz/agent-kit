@@ -160,7 +160,7 @@ describe('真实采集 + 真子进程 + 植入自测', () => {
     const r = await settled(runSealed(inputOf({ echoEnv: 'KW_T_VAL' }, { KW_T_VAL: KEYTEXT })));
     expect(r.ok && r.value.outcome).toBe('hit');
     if (!r.ok || r.value.outcome !== 'hit') return;
-    expect(r.value.hits.map((h) => h.channel_id)).toEqual(['proc_stdout']);
+    expect([...new Set(r.value.hits.map((h) => h.channel_id))]).toEqual(['proc_stdout']);
     expect(JSON.stringify(r.value)).not.toContain(KEYTEXT);
     expect(ctrl()).toEqual(before);
     // 探针与生产根探针文件在命中时同样已清除

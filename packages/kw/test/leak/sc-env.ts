@@ -149,7 +149,7 @@ export class FakeCapture implements CapturePort {
     else await this.prod({ fs: this.fs, roots: names, req });
     this.fs.commit();
     const exit = isProbe ? this.probeExit : this.exit;
-    const signal = this.signal;
+    const signal = isProbe ? null : this.signal;
     const alive = this.groupAliveAfter;
     const throws = this.receiptsThrow;
     return {

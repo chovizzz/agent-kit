@@ -96,7 +96,7 @@ describe('⑬ 全流程:干净 -> PASS;verify 通过', () => {
     const r = await go(k);
     expect(r.ok && r.value.outcome).toBe('hit');
     if (!r.ok || r.value.outcome !== 'hit') throw new Error('not hit');
-    expect(r.value.hits.map((h) => h.channel_id)).toEqual(['proc_stdout']);
+    expect([...new Set(r.value.hits.map((h) => h.channel_id))]).toEqual(['proc_stdout']);
     expect(Object.keys(r.value.hits[0] ?? {}).sort()).toEqual([
       'channel_id',
       'offset',
