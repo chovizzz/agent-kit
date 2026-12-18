@@ -146,3 +146,14 @@ export const reseal = (o: Record<string, unknown>): Uint8Array => {
   delete rest['self_sha256'];
   return utf8(`${canonicalJson({ ...rest, self_sha256: sha256Canonical(rest) })}\n`);
 };
+
+/** 同步调用的失败收成 `{code, reason}`(未抛 = null)。 */
+export const thrown = (f: () => unknown): { code?: string; reason?: string } | null => {
+  try {
+    f();
+    return null;
+  } catch (e) {
+    const x = e as { code?: string; detail?: { reason?: string } };
+    return { code: x.code, reason: x.detail?.reason };
+  }
+};

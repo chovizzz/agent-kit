@@ -20,6 +20,7 @@ import {
   REG,
   runAttempt,
   startInput,
+  thrown,
   world,
 } from './env.js';
 
@@ -28,15 +29,6 @@ afterEach(() => vi.useRealTimers());
 
 const RUN = 'run-a1';
 const START = `${REG}/${RUN}/start.json`;
-const thrown = (f: () => void): { code?: string; reason?: string } | null => {
-  try {
-    f();
-    return null;
-  } catch (e) {
-    const x = e as { code?: string; detail?: { reason?: string } };
-    return { code: x.code, reason: x.detail?.reason };
-  }
-};
 
 describe('registerAttemptStart', () => {
   it('成功:start.json 已落盘且已持久化(断电重启仍在);0600;目录 0700;写序固定', async () => {

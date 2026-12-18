@@ -494,6 +494,8 @@ export function renderScan(
 const outcomePasses = (kind: AttemptKind, o: unknown): boolean => {
   if (!isObj(o)) return false;
   if (kind === 'build') return o['published'] === true && o['failed_ratio_ok'] === true;
+  // 未知 kind 一律不过(运行时兜底:不落入 eval 分支)
+  if (kind !== 'eval') return false;
   const t = o['thresholds_passed'];
   if (!isObj(t)) return false;
   const vals = Object.values(t);

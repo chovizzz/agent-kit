@@ -125,16 +125,21 @@ describe('deriveAggregate(纯函数)', () => {
       { numRuns: 300 },
     );
   });
-  it('P8 集合顺序置换不变', async () => {
+  it('P8 集合顺序置换不变(含整体倒序与按种子的随机置换;置换确实改变了顺序)', async () => {
+    const mix = (id: string, seed: number): number =>
+      [...id].reduce((h, c) => (h * 31 + c.charCodeAt(0) + seed) | 0, 7);
+    let moved = 0;
     await holds(
       fc.property(arbFacts, fc.constantFrom('build', 'eval'), fc.integer(), (s, kind, seed) => {
-        const shuffled = [...s].sort(
-          (a, b) => ((a.run_id.charCodeAt(2) * seed) % 7) - ((b.run_id.charCodeAt(2) * seed) % 7),
-        );
-        expect(deriveAggregate(kind, shuffled)).toEqual(deriveAggregate(kind, s));
+        const rnd = [...s].sort((a, b) => mix(a.run_id, seed) - mix(b.run_id, seed));
+        const rev = [...s].reverse();
+        if (rnd.some((x, i) => x.run_id !== s[i]?.run_id)) moved++;
+        expect(deriveAggregate(kind, rnd)).toEqual(deriveAggregate(kind, s));
+        expect(deriveAggregate(kind, rev)).toEqual(deriveAggregate(kind, s));
       }),
       { numRuns: 200 },
     );
+    expect(moved).toBeGreaterThan(20);
   });
   it('P8 备注:字面「加 attempt 永不变好」在 k 不足时不成立(第 3 个 pass 让 fail 变 pass),成立范围见契约', () => {
     const two = [pass('r1'), pass('r2')];
@@ -486,7 +491,6 @@ describe('P9 不丢失:崩溃点枚举 + 随机操作序列', () => {
           if (crash !== null) fs.crashAt = crash;
           const caps = new Map<string, Awaited<ReturnType<typeof registerAttemptStart>>>();
           const started = new Set<string>();
-          let gen = 0;
           const idOf = (i: number, g: number): string => `run-${'abc'[i]}${g}`;
           const cur = [0, 0, 0];
           for (const o of ops) {
@@ -504,13 +508,11 @@ describe('P9 不丢失:崩溃点枚举 + 随机操作序列', () => {
               } else {
                 // 崩溃重启 = 新 run_id,旧的留作失联
                 cur[o.run] = (cur[o.run] as number) + 1;
-                gen++;
               }
             } catch {
               // 失败 / 崩溃后的后续操作照常尝试(崩溃后全部失败)
             }
           }
-          void gen;
           const after = fs.crash();
           const durable = (await aggregateAttempts(depsOf(after), QUERY.eval)).attempts.map(
             (a) => a.run_id,
@@ -522,7 +524,7 @@ describe('P9 不丢失:崩溃点枚举 + 随机操作序列', () => {
             (a) => a.run_id,
           );
           for (const i of [0, 1, 2])
-            for (let g = 0; g < 8; g++) {
+            for (let g = 0; g <= (cur[i] as number); g++) {
               const id = idOf(i, g);
               if (fs.exists(`${REG}/${id}/start.json`)) expect(visible).toContain(id);
             }

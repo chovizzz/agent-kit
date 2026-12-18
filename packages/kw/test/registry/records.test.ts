@@ -14,21 +14,14 @@ import {
   type ResultRecord,
   type StartInput,
 } from '../../src/registry/records.js';
-import { decodeStrict, sha256Canonical, canonicalJson, utf8 } from '../../src/util/hash.js';
+import { decodeStrict } from '../../src/util/hash.js';
 import { holds } from '../helpers/prop.js';
-import { AT, buildOk, evalOk, h64, leakPass, outcome, startInput } from './env.js';
+import { AT, buildOk, evalOk, h64, leakPass, outcome, reseal, startInput } from './env.js';
 
 /** KW5 S5.2b-3(CONTRACT §19.23):三类记录的形状 / 摘要 / 判定。纯函数,零 IO。 */
 
 const parsedOf = (bytes: Uint8Array): Record<string, unknown> =>
   JSON.parse(decodeStrict(bytes)) as Record<string, unknown>;
-/** 改一个字段后重算自摘要:构造「结构合法、自摘要也对」的篡改记录,验证形状 / 常量检查本身。 */
-const reseal = (o: Record<string, unknown>): Uint8Array => {
-  const { self_sha256: _drop, ...rest } = o;
-  void _drop;
-  return utf8(`${canonicalJson({ ...rest, self_sha256: sha256Canonical(rest) })}\n`);
-};
-
 const RUN = 'run-a1';
 const ctx = { kind: 'eval' as AttemptKind, run_id: RUN, start_sha256: h64('s') };
 
@@ -289,6 +282,12 @@ describe('P10 computeRunVerdict:笛卡尔枚举,仅一种组合是 pass', () => 
     expect(passing.length).toBe(1);
     expect(passing[0]).toContain('"completed"');
     expect(passing[0]).toContain('"verdict":"pass"');
+  });
+
+  it('未知 kind(运行时越界取值)一律 fail,不落入 eval 分支', () => {
+    const r = renderResult(ctx, evalOk).record;
+    expect(computeRunVerdict('eval', r, leakPass)).toBe('pass');
+    expect(computeRunVerdict('smoke' as unknown as AttemptKind, r, leakPass)).toBe('fail');
   });
 
   it('属性:随机组合下 pass <=> 终态 completed 且 outcome 全真且扫描 pass(带摘要与面)', async () => {

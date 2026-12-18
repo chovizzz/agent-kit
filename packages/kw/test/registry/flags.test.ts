@@ -6,17 +6,9 @@ import {
   parseRegistryFlags,
 } from '../../src/registry/flags.js';
 import { holds } from '../helpers/prop.js';
+import { thrown } from './env.js';
 
 /** KW5 S5.2b-3(CONTRACT §19.23):`--run-id` / `--registry-root` 的纯解析与同源校验。不接任何现有 CLI。 */
-const thrown = (f: () => unknown): { code?: string; reason?: string } | null => {
-  try {
-    f();
-    return null;
-  } catch (e) {
-    const x = e as { code?: string; detail?: { reason?: string } };
-    return { code: x.code, reason: x.detail?.reason };
-  }
-};
 const reg = (reason: string): { code: string; reason: string } => ({ code: 'E_REGISTRY', reason });
 
 const OK = ['build', '--run-id', 'run-a1', '--registry-root', '/regs/x', '--config', 'c.yaml'];
