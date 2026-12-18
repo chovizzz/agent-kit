@@ -7,6 +7,7 @@ import { canonicalJson, sha256Hex, utf8 } from '../../src/util/hash.js';
 import { cliEnv, readExamples, CONFIG as FIXTURE_CONFIG } from '../helpers/cli-env.js';
 import { DATA_DIR, estimateWorld, isWriteOp, realYaml } from '../helpers/real-estimate-env.js';
 import type { World } from '../helpers/real-estimate-env.js';
+import { OUT } from '../corpus/env.js';
 import { CONFIG_PATH, CTL } from '../real-corpus/env.js';
 
 /**
@@ -196,7 +197,16 @@ describe('P22:不读 egress.synthetic_batch 指向的两个文件(M-SYNBATCH-NO-
         touched.filter((p) => p.includes(n)),
         n,
       ).toEqual([]);
-    expect(w.fsLog.filter((o) => (o.path ?? '').includes('/corpus')).map((o) => `${o.op} ${o.path}`)).toEqual([]);
+    // 语料根只在配置校验期被 realpath / lstat(元数据,与 b-1 同一 readConfig;r1 实测 10 次:根本身 7 次、其父目录 2 次、realpath 3 次),
+    // 估算入口不得 open / opendir / 读其下任何条目:对语料根及其子树的操作只允许 lstat / realpath 且路径恰为根或其父
+    const rootOps = w.fsLog.filter((o) => (o.path ?? '').startsWith(OUT));
+    expect(
+      rootOps.filter(
+        (o) =>
+          !['lstat', 'realpath'].includes(o.op) || ![OUT, `${OUT}/corpus`].includes(o.path ?? ''),
+      ),
+    ).toEqual([]);
+    expect(touched.filter((p) => p.startsWith(`${OUT}/corpus/`))).toEqual([]);
     expect(w.envLog.gets).toEqual([]);
   });
 });
