@@ -13,7 +13,7 @@ import { makeCaptureRootVerifier } from '../../src/leakscan/capture-map.js';
 import { PathGuard } from '../../src/paths/guard.js';
 import type { CapturePort, LaunchRequest } from '../../src/ports/capture.js';
 import { PKG_ROOT } from '../helpers/deps.js';
-import { spawnNodeForCapture, tmpRoot, transpileSrc } from '../helpers/real-process.js';
+import { spawnNodeForCapture, tmpRoot, transpileClosure } from '../helpers/real-process.js';
 
 /** 真实文件系统上的采集世界:控制目录 / 捕获根 / 数据面 / 工具仓库(含 .git 与被忽略文件)互不相交。 */
 export type CapWorld = {
@@ -56,7 +56,7 @@ export function makeCapWorld(): CapWorld {
   writeFileSync(join(repo, 'tracked.txt'), 'tracked content\n');
   writeFileSync(join(repo, '.gitignore'), 'ignored.txt\n');
   writeFileSync(join(repo, 'ignored.txt'), 'ignored content\n');
-  const helperPath = join(transpileSrc(join(tmp, 'h')), 'adapters', 'capture-helper.js');
+  const helperPath = join(transpileClosure(join(tmp, 'h'), 'adapters/capture-helper.ts'), 'adapters', 'capture-helper.js');
   const fs = new NodeFs();
   const uid = process.getuid?.() ?? -1;
   const guard = new PathGuard({ fs, uid, toolRepoRoot: repo, allowInsideGit: false });

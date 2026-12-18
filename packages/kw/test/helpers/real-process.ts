@@ -29,21 +29,51 @@ function listTs(dir: string): string[] {
   });
 }
 
+function transpileOne(f: string, out: string): void {
+  mkdirSync(dirname(out), { recursive: true });
+  const r = ts.transpileModule(readFileSync(f, 'utf8'), {
+    compilerOptions: {
+      module: ts.ModuleKind.ESNext,
+      target: ts.ScriptTarget.ES2023,
+      verbatimModuleSyntax: true,
+    },
+  });
+  writeFileSync(out, r.outputText);
+}
+
+const jsOut = (outDir: string, src: string, f: string): string =>
+  join(outDir, 'src', f.slice(src.length + 1).replace(/\.ts$/, '.js'));
+
 /** 把 src/** 用 typescript.transpileModule 转成 ESM JS(说明符本就是 .js),供子进程 import;不含 yaml 依赖链。 */
 export function transpileSrc(outDir: string): string {
   const src = join(PKG_ROOT, 'src');
-  for (const f of listTs(src)) {
-    const out = join(outDir, 'src', f.slice(src.length + 1).replace(/\.ts$/, '.js'));
-    mkdirSync(dirname(out), { recursive: true });
-    const r = ts.transpileModule(readFileSync(f, 'utf8'), {
-      compilerOptions: {
-        module: ts.ModuleKind.ESNext,
-        target: ts.ScriptTarget.ES2023,
-        verbatimModuleSyntax: true,
-      },
-    });
-    writeFileSync(out, r.outputText);
+  for (const f of listTs(src)) transpileOne(f, jsOut(outDir, src, f));
+  writeFileSync(join(outDir, 'package.json'), '{"type":"module"}');
+  return join(outDir, 'src');
+}
+
+/**
+ * 只转译入口(相对 src 的 .ts 路径)的相对导入闭包(import / export ... from / 动态 import 的相对说明符,`.js` 对应 `.ts`)。
+ * 与 transpileSrc 同一份转译选项与输出布局;入口或任一相对导入找不到源文件时抛错(不静默跳过)。返回输出的 src 目录。
+ */
+export function transpileClosure(outDir: string, entry: string): string {
+  const src = join(PKG_ROOT, 'src');
+  const seen = new Set<string>();
+  const todo = [join(src, entry)];
+  while (todo.length > 0) {
+    const f = todo.pop() as string;
+    if (seen.has(f)) continue;
+    seen.add(f);
+    const text = readFileSync(f, 'utf8'); // 缺失即抛 ENOENT
+    for (const m of ts.preProcessFile(text, true, true).importedFiles) {
+      if (!m.fileName.startsWith('.')) continue;
+      const target = join(dirname(f), m.fileName).replace(/\.js$/, '.ts');
+      if (!target.startsWith(src + '/'))
+        throw new Error(`transpileClosure: import escapes src: ${m.fileName}`);
+      todo.push(target);
+    }
   }
+  for (const f of seen) transpileOne(f, jsOut(outDir, src, f));
   writeFileSync(join(outDir, 'package.json'), '{"type":"module"}');
   return join(outDir, 'src');
 }
