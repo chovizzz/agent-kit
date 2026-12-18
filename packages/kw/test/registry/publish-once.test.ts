@@ -26,7 +26,9 @@ describe('publishOnce', () => {
     expect(fs.text('/d/x.json')).toBe('one');
     expect(fs.modeOf('/d/x.json') & 0o777).toBe(0o600);
     expect(fs.names('/d')).toEqual(['x.json']);
-    expect(fs.crash().text('/d/x.json')).toBe('one');
+    const after = fs.crash();
+    expect(after.exists('/d/x.json'), '断电后目标仍在').toBe(true);
+    expect(after.exists('/d/x.json') ? after.text('/d/x.json') : null).toBe('one');
   });
   it('已存在:返回 exists,原字节不变,不做目录同步,临时名清掉', async () => {
     const fs = mk();

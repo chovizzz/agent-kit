@@ -26,6 +26,7 @@ import {
   h64,
   leakHit,
   leakPass,
+  outcome,
   QUERY,
   REG,
   reseal,
@@ -347,6 +348,21 @@ describe('条目形状 / 摘要链(整体抛 E_REGISTRY,不是忽略)', () => {
     await expectReg(aggregateAttempts(depsOf(fs), QUERY.eval), 'chain');
   });
 
+  it('只有 start + result(无 scan):result.start_sha256 被错接成别的摘要(自摘要合法)-> chain', async () => {
+    const fs = world();
+    const d = depsOf(fs);
+    await runAttempt(d, 'run-a1', 'result');
+    expect(fs.names(`${REG}/run-a1`)).toEqual(['result.json', 'start.json']);
+    fs.overwrite(
+      `${REG}/run-a1/result.json`,
+      renderResult(
+        { kind: 'eval', run_id: 'run-a1', start_sha256: h64('other-start') },
+        evalOk,
+      ).bytes,
+    );
+    await expectReg(aggregateAttempts(d, QUERY.eval), 'chain');
+  });
+
   it('scan.result_sha256 与 result 摘要不符 / result 被删 / scan 先于 result 写而 result 后出现 -> chain', async () => {
     const fs = await two();
     const sha = digestOf(fs.bytes(`${REG}/run-a1/start.json`));
@@ -455,8 +471,12 @@ describe('P9 不丢失:崩溃点枚举 + 随机操作序列', () => {
       await recordScan(d, { run_id: id, leak_scan: leakPass, at: AT });
     }
   };
-  const listed = async (fs: ReturnType<typeof world>): Promise<string[]> =>
-    (await aggregateAttempts(depsOf(fs), QUERY.eval)).attempts.map((a) => a.run_id);
+  // 先断言「聚合不抛」(状态),再取列表:聚合抛 E_REGISTRY 只表现为断言失败
+  const listed = async (fs: ReturnType<typeof world>): Promise<string[]> => {
+    const r = await outcome(aggregateAttempts(depsOf(fs), QUERY.eval));
+    expect(r.ok, '聚合不应抛').toBe(true);
+    return r.ok ? r.value.attempts.map((a) => a.run_id) : [];
+  };
 
   it('每个崩溃点:(a) 可见 start 必被列出,聚合不抛;(b) 断电后已返回能力的 run 必被列出', async () => {
     const dry = world();
@@ -523,15 +543,11 @@ describe('P9 不丢失:崩溃点枚举 + 随机操作序列', () => {
             }
           }
           const after = fs.crash();
-          const durable = (await aggregateAttempts(depsOf(after), QUERY.eval)).attempts.map(
-            (a) => a.run_id,
-          );
+          const durable = await listed(after);
           for (const id of started) expect(durable).toContain(id);
           fs.dead = false;
           fs.crashAt = null;
-          const visible = (await aggregateAttempts(depsOf(fs), QUERY.eval)).attempts.map(
-            (a) => a.run_id,
-          );
+          const visible = await listed(fs);
           for (const i of [0, 1, 2])
             for (let g = 0; g <= (cur[i] as number); g++) {
               const id = idOf(i, g);
