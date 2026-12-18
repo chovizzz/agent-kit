@@ -20,6 +20,16 @@ const REASONS = [
   'receipt_missing',
   'container',
   'internal',
+  // S5.5-b(CONTRACT §19.18)只增
+  'attempt_not_ended',
+  'control_unsafe',
+  'seal_exists',
+  'seal_io',
+  'stale',
+  'pass_missing',
+  'pass_invalid',
+  'not_sealed',
+  'reference_void',
 ] as const;
 export const LEAK_REASONS: typeof REASONS = Object.freeze(REASONS);
 export type LeakReason = (typeof REASONS)[number];
@@ -151,6 +161,11 @@ export type SurfaceManifestEntry = {
   /** 文件内容字节 + 链接目标字节;不含路径名。 */
   readonly bytes: number;
   readonly tree_sha256: string | null;
+  /**
+   * 可移植内容摘要(`entries.ts` 的 `contentDigest`;S5.5-b):不含 dev / ino / mode / nlink / mtime,
+   * 所以「活跃面」与「复制出的快照」可以互相比较。不适用的频道为 null。
+   */
+  readonly content_sha256: string | null;
 };
 export type SurfaceManifest = readonly SurfaceManifestEntry[];
 

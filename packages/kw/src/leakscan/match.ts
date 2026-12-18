@@ -31,7 +31,7 @@ export class LeakMatcher {
     dfaCacheBytes: number = DEFAULT_DFA_CACHE_BYTES,
   ) {
     this.#budget = new Budget(cap);
-    const half = Math.floor(dfaCacheBytes / 2); // 两台各一半:总缓存不超过给定预算
+    const half = Math.floor(dfaCacheBytes / 2); // 两台各取一半预算;单台允许保留一个超预算状态
     this.#exact = new Automaton(this.#budget, half);
     this.#fold = new Automaton(this.#budget, half);
     for (const s of specs) (s.fold ? this.#fold : this.#exact).add(s.rule_id, s.expr);

@@ -8,6 +8,7 @@ import {
   absJoin,
   checkName,
   compareEntries,
+  contentDigest,
   isCanonicalPath,
   kindOf,
   metaOf,
@@ -49,6 +50,17 @@ export const DEFAULT_SCAN_LIMITS: ScanLimits = Object.freeze({
   totalBytes: 64 * 2 ** 30,
   hits: 10_000,
 });
+
+/**
+ * 有效上限的唯一归一化点(只能收紧;非法值 -> `internal`):`scanSurfaces` 与 `authorizeReference` 两遍共用,
+ * 第二遍不得自己抄一份缺省值。
+ */
+export function effectiveLimits(given: Partial<ScanLimits> | undefined): ScanLimits {
+  // MUTATION-ANCHOR: M-SEAL-LIMITS-SHARED(两遍扫描共用同一份归一化的有效上限:缺省与入参取小,非法值 internal)
+  const l = tighten(DEFAULT_SCAN_LIMITS, given);
+  if (l.hits < 1) throw leakFail('internal'); // 零上限没有定义:至少要能报出一条命中
+  return l;
+}
 
 const CHUNK = 65536;
 
@@ -136,7 +148,7 @@ type Snapshot = {
 };
 
 /** 凭据的标量字段只读一次(首个 await 之前),此后校验与登记都用这份副本。 */
-function snapshotReceipts(r: unknown): Partial<Record<ChannelId, CaptureReceipt>> {
+export function snapshotReceipts(r: unknown): Partial<Record<ChannelId, CaptureReceipt>> {
   const out: Partial<Record<ChannelId, CaptureReceipt>> = {};
   if (typeof r !== 'object' || r === null) return out;
   const src = r as Record<string, unknown>;
@@ -395,8 +407,7 @@ async function run(i: ScanSurfacesInput): Promise<ScanResult> {
   // 只认词源加载器签发的句柄:按对象身份查登记,不调用传入对象上的任何方法(空词表 / 缺类词表 / 原型伪造的对象都拿不到)
   const words = compiledOf(i.vocab);
   if (words === undefined) throw leakFail('words_missing');
-  const limits = tighten(DEFAULT_SCAN_LIMITS, i.limits);
-  if (limits.hits < 1) throw leakFail('internal'); // 零上限没有定义:至少要能报出一条命中
+  const limits = effectiveLimits(i.limits);
   const fs = i.fs;
   const matcher = words.matcher();
   const given = i.surfaces as unknown;
@@ -449,6 +460,7 @@ async function run(i: ScanSurfacesInput): Promise<ScanResult> {
         dirs: scanned.dirs,
         bytes: scanned.bytes,
         tree_sha256: treeDigest(sortEntries(scanned.entries)),
+        content_sha256: contentDigest(scanned.entries),
       });
     }
   } catch (e) {
@@ -487,6 +499,7 @@ async function run(i: ScanSurfacesInput): Promise<ScanResult> {
             dirs: 0,
             bytes: 0,
             tree_sha256: null,
+            content_sha256: null,
           },
       );
   return {
