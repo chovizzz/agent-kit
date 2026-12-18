@@ -355,10 +355,8 @@ describe('条目形状 / 摘要链(整体抛 E_REGISTRY,不是忽略)', () => {
     expect(fs.names(`${REG}/run-a1`)).toEqual(['result.json', 'start.json']);
     fs.overwrite(
       `${REG}/run-a1/result.json`,
-      renderResult(
-        { kind: 'eval', run_id: 'run-a1', start_sha256: h64('other-start') },
-        evalOk,
-      ).bytes,
+      renderResult({ kind: 'eval', run_id: 'run-a1', start_sha256: h64('other-start') }, evalOk)
+        .bytes,
     );
     await expectReg(aggregateAttempts(d, QUERY.eval), 'chain');
   });
