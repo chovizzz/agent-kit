@@ -176,14 +176,19 @@ export class FakeCapture implements CapturePort {
 
   private simulateProbe(req: LaunchRequest, roots: Record<CaptureChannelId, string>): void {
     const marker = (ch: CaptureChannelId): string => req.child.env[PROBE_ENV_OF[ch]] as string;
-    const put = (to: CaptureChannelId, text: string): void => {
+    const put = (from: CaptureChannelId, to: CaptureChannelId, text: string): void => {
       if (to === 'proc_stdout' || to === 'proc_stderr') this.fs.append(roots[to], `${text}\n`);
-      else this.fs.writeFile(`${roots[to]}/${PROBE_FILE}`, `${text}\n`, 0o600);
+      else
+        this.fs.writeFile(
+          from === to ? `${roots[to]}/${PROBE_FILE}` : `${roots[to]}/${PROBE_FILE}.from-${from}`,
+          `${text}\n`,
+          0o600,
+        );
     };
     for (const ch of CAPTURE_CHANNELS) {
       if (this.drop.has(ch)) continue;
       const x = this.cross.find((c) => c.from === ch);
-      put(x === undefined ? ch : x.to, marker(ch));
+      put(ch, x === undefined ? ch : x.to, marker(ch));
     }
   }
 }
