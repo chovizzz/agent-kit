@@ -830,9 +830,17 @@ describe('估算入口能力面(写端口不是入口能力)', () => {
     const cfg = await e.w.loadCfg();
     for (const bad of ['', 'xyz', HEX('A'), 'a'.repeat(63)]) {
       e.w.fsLog.length = 0;
-      await expect(
+      // 先断言状态再取字段(变异后闸会走得更远并以别的错误结束,对象比对会丢 AssertionError)
+      const [s] = await Promise.allSettled([
         estimateRealEval(directEnv(e.w), cfg, CONFIG_PATH, { ...args(e), buildPlanSha256: bad }),
-      ).rejects.toMatchObject({ code: 'E_REFUSED', detail: { reason: 'build_plan_required' } });
+      ]);
+      expect(s.status, bad).toBe('rejected');
+      const err = (s as PromiseRejectedResult).reason as {
+        code?: unknown;
+        detail?: { reason?: unknown };
+      };
+      expect(String(err.code), bad).toBe('E_REFUSED');
+      expect(String(err.detail?.reason), bad).toBe('build_plan_required');
       expect(e.w.fsLog).toEqual([]);
     }
   });
