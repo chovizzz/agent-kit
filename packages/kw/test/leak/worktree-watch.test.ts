@@ -131,9 +131,9 @@ describe('WorktreeWatch:启动前基准 + 递归监视', () => {
       void _c;
       return rest;
     };
-    expect(reasonOf(await settled(createWorktreeWatch({ fs: noCtime, factory }).start('/repo')))).toBe(
-      'surface_unreadable',
-    );
+    expect(
+      reasonOf(await settled(createWorktreeWatch({ fs: noCtime, factory }).start('/repo'))),
+    ).toBe('surface_unreadable');
     expect(factory.opened).toEqual([]);
   });
 
@@ -296,14 +296,16 @@ describe('真实 fs.watch + NodeFs', () => {
     const names: string[] = [];
     let events = 0;
     const wrapped = ((r: string, o: object, l: (ev: string, name: unknown) => void) =>
-      (realWatch as unknown as (a: string, b: object, c: (e: string, n: unknown) => void) => ReturnType<typeof realWatch>)(
-        r,
-        o,
-        (ev, name) => {
-          names.push(String(name));
-          l(ev, name);
-        },
-      )) as unknown as WatchFn;
+      (
+        realWatch as unknown as (
+          a: string,
+          b: object,
+          c: (e: string, n: unknown) => void,
+        ) => ReturnType<typeof realWatch>
+      )(r, o, (ev, name) => {
+        names.push(String(name));
+        l(ev, name);
+      })) as unknown as WatchFn;
     const handle = createFsWatchFactory(wrapped).open(
       root,
       () => events++,
