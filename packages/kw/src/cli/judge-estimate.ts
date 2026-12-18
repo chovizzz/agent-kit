@@ -20,7 +20,7 @@ import { KwError } from '../ports/errors.js';
 import type { ReportSink } from '../realcorpus/estimate-report.js';
 import { planDigest } from '../realcorpus/run-plan.js';
 import { qualityPlanOf, smokePlanOf } from '../realcorpus/synthetic-plan.js';
-import type { QualityPlan, SmokePlan } from '../realcorpus/synthetic-plan.js';
+import type { QualityPlan, SmokePlan, SyntheticPlan } from '../realcorpus/synthetic-plan.js';
 import { REAL_PIN_ENV_PREFIX } from '../realcorpus/pins.js';
 // MUTATION-ANCHOR: M-SYNBATCH-JUDGE-EST-CLOSURE(改引组合根 `eval-judge` 取对集 -> 传递闭包依赖闸红)
 import { loadFrozenPairs } from './judge-pairs-load.js';
@@ -41,7 +41,7 @@ const reserved = (n: string | undefined): boolean =>
 export async function runJudgeEstimate(
   host: JudgeEstimateHost,
   cfg: ValidatedConfig,
-  sink?: ReportSink,
+  sink?: ReportSink<SyntheticPlan>,
 ): Promise<JudgeEstimateResult> {
   // 变量名冲突检查先于一切读取(本入口不读 env,检查仍保留:同一配置在 `build --estimate` 下同样被拒,口径一致)
   const ee = cfg.model.endpoint_env;

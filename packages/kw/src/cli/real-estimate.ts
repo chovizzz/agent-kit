@@ -313,6 +313,17 @@ export async function estimateRealCorpus(
   return { fields, exit, report: r.written ? 'written' : 'unchanged' };
 }
 
+/** 变量名冲突检查(读任何环境变量之前):build 估算与 eval 估算共用(S5.2b-2 抽出,行为不变)。 */
+export function assertEstimateNamesDisjoint(cfg: ValidatedConfig): void {
+  const ee = cfg.model.endpoint_env;
+  const ak = cfg.model.api_key_env;
+  const reserved = (n: string | undefined): boolean =>
+    n !== undefined && (n.startsWith(REAL_PIN_ENV_PREFIX) || n === 'KW_CONFIG');
+  // MUTATION-ANCHOR: M-S53B-EST-NAME-CLASH(去掉 -> 配置把密钥 / 端点变量名指向本入口会读的变量)
+  if ((ee !== undefined && ee === ak) || reserved(ee) || reserved(ak))
+    throw new KwError('E_CONFIG', { path: 'model.endpoint_env', reason: 'aliases_key' });
+}
+
 /**
  * 命令入口:先核变量名(读任何环境变量之前),再只读 `KW_REAL_PIN_LOCK` 一个名字,然后交给 `estimateRealCorpus`。
  * 端点 / 密钥变量名只是配置里的字符串,**从不被读取**;它们不得互相同名、不得占用 pin 名或 `KW_CONFIG`(那些名字本入口会读)。
@@ -323,13 +334,7 @@ export async function runRealEstimate(
   configPath: string,
   sink?: ReportSink,
 ): Promise<RealEstimateResult> {
-  const ee = cfg.model.endpoint_env;
-  const ak = cfg.model.api_key_env;
-  const reserved = (n: string | undefined): boolean =>
-    n !== undefined && (n.startsWith(REAL_PIN_ENV_PREFIX) || n === 'KW_CONFIG');
-  // MUTATION-ANCHOR: M-S53B-EST-NAME-CLASH(去掉 -> 配置把密钥 / 端点变量名指向本入口会读的变量)
-  if ((ee !== undefined && ee === ak) || reserved(ee) || reserved(ak))
-    throw new KwError('E_CONFIG', { path: 'model.endpoint_env', reason: 'aliases_key' });
+  assertEstimateNamesDisjoint(cfg);
   const lockPin = readLockPinOnly(host.env);
   return await estimateRealCorpus(
     { fs: host.fs, clock: host.clock, uid: host.uid, toolRepoRoot: host.toolRepoRoot, lockPin },

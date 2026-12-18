@@ -14,6 +14,10 @@ export type Command =
       controlScript: string | undefined;
       out: string | undefined;
       evalMaxTokens: string | undefined;
+      /** S5.2b-2(§19.22):`--estimate`(只估不跑,real 窄入口)、`--write-report`、必带的 `--build-plan-sha256`。 */
+      estimate: boolean;
+      writeReport: boolean;
+      buildPlanSha256: string | undefined;
     }
   | { cmd: 'eval-judge'; estimate: boolean; writeReport: boolean }
   | { cmd: 'export' }
@@ -140,8 +144,16 @@ export function parseArgs(argv: readonly string[]): Parsed {
         '--control-script',
         '--out',
         '--eval-max-tokens',
+        '--build-plan-sha256',
       ] as const;
       for (const n of names) take(n, true);
+      take('--estimate', false);
+      take('--write-report', false);
+      // 只与 `--estimate` 搭配(§19.22):单独出现是参数错(在读配置之前),不被静默忽略
+      if (flags.has('--write-report') && !flags.has('--estimate'))
+        throw bad('write_report_requires_estimate');
+      if (flags.has('--build-plan-sha256') && !flags.has('--estimate'))
+        throw bad('build_plan_requires_estimate');
       const v = (n: (typeof names)[number]): string | undefined => {
         const x = flags.get(n);
         return typeof x === 'string' ? x : undefined;
@@ -154,6 +166,9 @@ export function parseArgs(argv: readonly string[]): Parsed {
         controlScript: v('--control-script'),
         out: v('--out'),
         evalMaxTokens: v('--eval-max-tokens'),
+        estimate: flags.has('--estimate'),
+        writeReport: flags.has('--write-report'),
+        buildPlanSha256: v('--build-plan-sha256'),
       });
     }
     case 'eval-judge': {
