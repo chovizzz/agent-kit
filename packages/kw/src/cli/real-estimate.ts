@@ -247,7 +247,7 @@ export async function estimateRealCorpus(
   env: EstimateEnv,
   cfg: ValidatedConfig,
   configPath: string,
-  // MUTATION-ANCHOR: M-S52B-SINK-NOT-IN-ENV(把写端口塞进 EstimateEnv -> 入口五键精确相等的既有断言与新负例红)
+  // MUTATION-ANCHOR: M-RUNPLAN-SINK-NOT-IN-ENV(把写端口塞进 EstimateEnv -> 入口五键精确相等的既有断言与新负例红)
   sink?: ReportSink,
 ): Promise<RealEstimateResult> {
   assertEstimateEnvKeys(env);
@@ -294,7 +294,7 @@ export async function estimateRealCorpus(
     note: 'not_a_budget_confirmation',
   };
   const exit = est.over.build || est.over.daily || est.over.call ? 4 : 0;
-  // 不带写端口 = 现状(零写入,不构造计划):默认路径的行为与 stdout 键集逐字节不变(M-S52B-DEFAULT-ZERO-WRITE)
+  // 不带写端口 = 现状(零写入,不构造计划):默认路径的行为与 stdout 键集逐字节不变(M-RUNPLAN-DEFAULT-ZERO-WRITE)
   if (sink === undefined) return { fields, exit };
   const plan = buildPlanOf({
     corpus_lock_sha256: lockPin,

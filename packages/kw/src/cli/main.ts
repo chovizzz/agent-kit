@@ -191,7 +191,7 @@ export async function runCli(argv: readonly string[], host: CliHost): Promise<nu
       case 'build': {
         const { cfg, configPath } = await readConfig(host, p.config);
         if (cfg.project.corpus !== 'real') {
-          // MUTATION-ANCHOR: M-S52B-WRITE-REPORT-REAL-ONLY(非 real 带 --write-report 不拒 -> 夹具路径静默忽略旗标,用例红)
+          // MUTATION-ANCHOR: M-RUNPLAN-WRITE-REPORT-REAL-ONLY(非 real 带 --write-report 不拒 -> 夹具路径静默忽略旗标,用例红)
           if (c.writeReport) throw new KwError('E_REFUSED', { reason: 'write_report_real_only' });
           return await cmdBuild(host, cfg, c, p.json);
         }

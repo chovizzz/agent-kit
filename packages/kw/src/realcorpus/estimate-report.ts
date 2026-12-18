@@ -25,7 +25,7 @@ export function renderEstimateReport(plan: BuildPlan): Uint8Array {
     kind: plan.kind,
     plan_sha256: planDigest(plan),
     plan,
-    // MUTATION-ANCHOR: M-S52B-REPORT-LIMITS-OUT(limits / over 入落盘报告 -> 改预算数值后重跑不再幂等,P3 负例红)
+    // MUTATION-ANCHOR: M-RUNPLAN-REPORT-LIMITS-OUT(limits / over 入落盘报告 -> 改预算数值后重跑不再幂等,P3 负例红)
     required: { min_build_max_tokens: plan.tokens.worst },
     note: 'not_a_budget_confirmation',
   };

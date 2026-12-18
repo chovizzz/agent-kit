@@ -78,7 +78,7 @@ export function buildPlanOf(i: BuildPlanInput): BuildPlan {
   const verify = count(i.tokens.verify, 'tokens.verify', 0);
   const retry = count(i.retry_max_attempts, 'retry_max_attempts', 1);
   const perPass = BigInt(extract) + BigInt(verify);
-  // MUTATION-ANCHOR: M-S52B-PLAN-RETRY-MULT(worst 不乘 retry_max_attempts -> 估算低估最坏花费,计划 / 报告数值断言红)
+  // MUTATION-ANCHOR: M-RUNPLAN-PLAN-RETRY-MULT(worst 不乘 retry_max_attempts -> 估算低估最坏花费,计划 / 报告数值断言红)
   const worst = perPass * BigInt(retry);
   if (perPass > MAX_SAFE || worst > MAX_SAFE)
     throw new KwError('E_CONFIG', { path: 'run_plan.tokens', reason: 'overflow' });
@@ -119,9 +119,9 @@ export function buildPlanOf(i: BuildPlanInput): BuildPlan {
 
 /** 规范 JSON 文本(键序无关)。 */
 export const planCanonical = (p: BuildPlan): string => {
-  // MUTATION-ANCHOR: M-S52B-PLAN-INCLUDES-ESTIMATE(摘要不含 tokens -> 改提示词 / 上界公式后旧摘要仍相等)
-  // MUTATION-ANCHOR: M-S52B-PLAN-FIELD-COVERAGE(摘要漏任一字段 -> 单点变更属性红)
-  // MUTATION-ANCHOR: M-S52B-PLAN-NO-PATH-TIME(摘要口径混入路径 / 时间 -> 确定性与金丝雀红)
+  // MUTATION-ANCHOR: M-RUNPLAN-PLAN-INCLUDES-ESTIMATE(摘要不含 tokens -> 改提示词 / 上界公式后旧摘要仍相等)
+  // MUTATION-ANCHOR: M-RUNPLAN-PLAN-FIELD-COVERAGE(摘要漏任一字段 -> 单点变更属性红)
+  // MUTATION-ANCHOR: M-RUNPLAN-PLAN-NO-PATH-TIME(摘要口径混入路径 / 时间 -> 确定性与金丝雀红)
   return canonicalJson(p);
 };
 /** 计划摘要 = sha256(规范 JSON);计划自身不含路径 / 时间,摘要只取计划本身。 */

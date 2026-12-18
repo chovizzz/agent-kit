@@ -146,7 +146,7 @@ describe('写路径:首次落盘', () => {
     const w = await estimateWorld();
     await w.run(WRITE_ARGV);
     const target = reportFile(w);
-    // MUTATION-ANCHOR: M-S52B-REPORT-LINK-PUBLISH(直接 create_excl 写目标 -> 目标路径上出现 open、缺 link)
+    // MUTATION-ANCHOR: M-RUNPLAN-REPORT-LINK-PUBLISH(直接 create_excl 写目标 -> 目标路径上出现 open、缺 link)
     expect(w.fsLog.filter((o) => o.op === 'open' && o.path === target)).toEqual([]);
     const ops = w.fsLog.map((o) => o.op);
     const iLink = ops.indexOf('link');
@@ -171,7 +171,7 @@ describe('P3:幂等', () => {
     const r = await w.run(WRITE_ARGV);
     expect(r.code, r.err).toBe(0);
     expect(r.err).toBe('report unchanged\n');
-    // MUTATION-ANCHOR: M-S52B-REPORT-IDEMPOTENT(重复运行改写 / 补 fsyncDir / 更新 mtime -> 写类调用计数 > 0)
+    // MUTATION-ANCHOR: M-RUNPLAN-REPORT-IDEMPOTENT(重复运行改写 / 补 fsyncDir / 更新 mtime -> 写类调用计数 > 0)
     expect(w.fsLog.filter(isWriteOp)).toEqual([]);
     expect(Buffer.from(w.mem.readBytes(file)).equals(Buffer.from(before))).toBe(true);
     expect(w.mem.list(EVAL_DIR).length).toBe(1);
@@ -185,7 +185,7 @@ describe('P3:幂等', () => {
       w.mem.overwrite(CONFIG_PATH, realYaml(w.s, y));
       w.fsLog.length = 0;
       const r = await w.run(WRITE_ARGV);
-      // MUTATION-ANCHOR: M-S52B-REPORT-LIMITS-OUT(limits / over 入报告 -> 此处 report_exists_mismatch)
+      // MUTATION-ANCHOR: M-RUNPLAN-REPORT-LIMITS-OUT(limits / over 入报告 -> 此处 report_exists_mismatch)
       expect(r.code, r.err).toBe(0);
       expect(r.err).toBe('report unchanged\n');
       expect(w.fsLog.filter(isWriteOp)).toEqual([]);
@@ -310,7 +310,7 @@ describe('默认路径不变与旗标规则', () => {
   it('不带 --write-report:零写入、不创建 data_dir、stderr 为空;stdout 与带旗标时逐字节相同', async () => {
     const a = await estimateWorld();
     const ra = await a.run();
-    // MUTATION-ANCHOR: M-S52B-DEFAULT-ZERO-WRITE(不带旗标也写 -> 写类调用 / data_dir 出现)
+    // MUTATION-ANCHOR: M-RUNPLAN-DEFAULT-ZERO-WRITE(不带旗标也写 -> 写类调用 / data_dir 出现)
     expect(ra.code, ra.err).toBe(0);
     expect(ra.err).toBe('');
     expect(a.fsLog.filter(isWriteOp)).toEqual([]);
@@ -342,7 +342,7 @@ describe('默认路径不变与旗标规则', () => {
   });
 });
 
-describe('位置守卫(M-S52B-REPORT-LOCATION)', () => {
+describe('位置守卫(M-RUNPLAN-REPORT-LOCATION)', () => {
   const plan = (sha: string): BuildPlan =>
     buildPlanOf({
       corpus_lock_sha256: sha,
@@ -403,7 +403,7 @@ describe('位置守卫(M-S52B-REPORT-LOCATION)', () => {
   });
 });
 
-describe('写端口不是估算入口能力(M-S52B-SINK-NOT-IN-ENV)', () => {
+describe('写端口不是估算入口能力(M-RUNPLAN-SINK-NOT-IN-ENV)', () => {
   const directEnv = (w: World): EstimateEnv => ({
     fs: readOnlyFsOf(w.host.fs),
     clock: w.host.clock,

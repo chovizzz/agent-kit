@@ -46,7 +46,7 @@ async function assertExistingEquals(
   // 目标的链接数短暂为 2,拒绝它会把合法并发误判成错误
   const st = await fs.lstat(target);
   // 长度不等必不相等:不读入(也让读取上限恒等于期望长度)
-  // MUTATION-ANCHOR: M-S52B-REPORT-NOCLOBBER(已存在且不等时覆盖 / 删除 -> 磁盘字节变化;此处必须抛而不是放行)
+  // MUTATION-ANCHOR: M-RUNPLAN-REPORT-NOCLOBBER(已存在且不等时覆盖 / 删除 -> 磁盘字节变化;此处必须抛而不是放行)
   if (st.size !== bytes.length) throw gate('report_exists_mismatch');
   let got: Uint8Array | null;
   try {
@@ -75,7 +75,7 @@ export async function writeEstimateReport(
   const real = await guard.checkOutput(dir);
   for (const root of d.cfg.sources.map((s) => s.root)) {
     const realRoot = await guard.resolveTarget(root);
-    // MUTATION-ANCHOR: M-S52B-REPORT-LOCATION(只比字面路径 / 去掉折叠比较 -> 符号链接或大小写别名的 data_dir 把报告写进语料根)
+    // MUTATION-ANCHOR: M-RUNPLAN-REPORT-LOCATION(只比字面路径 / 去掉折叠比较 -> 符号链接或大小写别名的 data_dir 把报告写进语料根)
     if (
       overlaps(dir, root) ||
       overlaps(real, realRoot) ||
@@ -92,7 +92,7 @@ export async function writeEstimateReport(
     if (!(e instanceof FsNotFoundError)) throw e;
     exists = false;
   }
-  // MUTATION-ANCHOR: M-S52B-REPORT-IDEMPOTENT(已存在且相等仍改写 / 更新 mtime / 补 fsyncDir -> 第二次运行的写类调用计数 > 0)
+  // MUTATION-ANCHOR: M-RUNPLAN-REPORT-IDEMPOTENT(已存在且相等仍改写 / 更新 mtime / 补 fsyncDir -> 第二次运行的写类调用计数 > 0)
   if (exists) {
     await assertExistingEquals(fs, guard, target, bytes);
     return { written: false };
@@ -103,7 +103,7 @@ export async function writeEstimateReport(
   try {
     await writeNewFile(fs, tmp, bytes);
     try {
-      // MUTATION-ANCHOR: M-S52B-REPORT-LINK-PUBLISH(改成直接 create_excl 写目标 -> 崩溃留半份报告,下次被当作冲突)
+      // MUTATION-ANCHOR: M-RUNPLAN-REPORT-LINK-PUBLISH(改成直接 create_excl 写目标 -> 崩溃留半份报告,下次被当作冲突)
       await fs.link(tmp, target);
     } catch (e) {
       if (!(e instanceof FsExistsError)) throw e;
