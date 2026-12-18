@@ -16,6 +16,20 @@ export const CAPTURE_CHANNELS = [
 ] as const;
 export type CaptureChannelId = (typeof CAPTURE_CHANNELS)[number];
 
+/**
+ * 植入自测的探针协议(CONTRACT §19.20):探针子进程从这些环境变量取各频道的标记,并把标记写进 stdout / stderr 与 4 个 `KW_CAPTURE_*` 目录
+ * (目录里的文件名固定 `probe.txt`)。名字由自测(`leakscan/`)与探针入口(`adapters/capture-probe.ts`)共用,所以放在端口层。
+ */
+export const PROBE_ENV_OF: Readonly<Record<CaptureChannelId, string>> = Object.freeze({
+  proc_stdout: 'KW_PROBE_PROC_STDOUT',
+  proc_stderr: 'KW_PROBE_PROC_STDERR',
+  logs: 'KW_PROBE_LOGS',
+  error_output: 'KW_PROBE_ERROR_OUTPUT',
+  batch_artifacts: 'KW_PROBE_BATCH_ARTIFACTS',
+  pr_draft: 'KW_PROBE_PR_DRAFT',
+});
+export const PROBE_FILE = 'probe.txt';
+
 /** 采集凭据(与 `leakscan/types.ts` 的 `CaptureReceipt` 结构相同,频道限定为 6 个采集频道)。 */
 export type CaptureReceiptData = {
   readonly channel_id: CaptureChannelId;

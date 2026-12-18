@@ -155,6 +155,39 @@ export class LeakVocabulary {
 }
 Object.freeze(LeakVocabulary.prototype);
 
+/**
+ * 生产词表登记(CONTRACT §19.20):只由 `loadWordSources`(四类词源齐全且已校验)加入;按对象身份查。
+ * 「仅标记词表」(自测专用)不在其中,所以 `sealRun` 与 runner 的生产扫描拒绝它(`words_missing`)。
+ */
+const PRODUCTION = new WeakSet<object>();
+export function isProductionVocab(v: unknown): boolean {
+  // MUTATION-ANCHOR: M-SELFTEST-PROD-VOCAB(生产调用只认 loadWordSources 签发的词表:仅标记词表 / 伪造对象一律不是)
+  return typeof v === 'object' && v !== null && PRODUCTION.has(v);
+}
+
+/**
+ * **仅标记词表**:只含合成标记(`synthetic_marker`,每个 >= 4 码点),自测逐标记隔离扫描用。
+ * 依赖闸钉住:src 里只有 `leakscan/selftest.ts` 能导入它;它**不是**生产词表(不在 `PRODUCTION` 登记),
+ * 所以 `sealRun` / runner 的生产扫描拿它会得到 `words_missing`。
+ */
+export function markerOnlyVocabulary(markers: readonly string[]): LeakVocabulary {
+  try {
+    if (!Array.isArray(markers) || markers.length === 0) throw leakFail('words_missing');
+    const limits = DEFAULT_WORD_LIMITS;
+    const words: Array<{ cls: WordClass; text: string }> = [];
+    const seen = new Set<string>();
+    for (const m of markers) {
+      checkWord(m, limits);
+      if (seen.has(m)) continue;
+      seen.add(m);
+      words.push({ cls: 'synthetic_marker', text: m });
+    }
+    return new LeakVocabulary(ISSUE, new CompiledWords(words, limits));
+  } catch (e) {
+    throw toLeakFail(e);
+  }
+}
+
 export type LoadWordSourcesOptions = {
   readonly fs: LeakFsPort;
   /** 真实敏感词样本文件的绝对规范路径(0600、属主 = uid、单链接普通文件、不在任何 git 树内)。 */
@@ -317,7 +350,9 @@ export async function loadWordSources(o: LoadWordSourcesOptions): Promise<LeakVo
     for (const cls of ['sample', 'secret', 'endpoint_host', 'endpoint_origin'] as const) {
       if (!words.some((x) => x.cls === cls)) throw leakFail('words_missing');
     }
-    return new LeakVocabulary(ISSUE, new CompiledWords(words, limits));
+    const vocab = new LeakVocabulary(ISSUE, new CompiledWords(words, limits));
+    PRODUCTION.add(vocab);
+    return vocab;
   } catch (e) {
     throw toLeakFail(e);
   }

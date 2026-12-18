@@ -8,6 +8,7 @@ import type { HttpTransport } from '../ports/http.js';
 import type { ProcessRunner } from '../ports/process.js';
 import type { HttpAdapterFactory, HttpAdapterId } from '../adapters/registry.js';
 import type { StdioIo } from '../mcp/stdio.js';
+import type { RunSealedInput } from '../leakscan/runner.js';
 
 /** 适配器工厂(测试接缝:T7.11a 用计数工厂断言审批不符时「从未被调用」)。 */
 export type AdapterFactory = (a: {
@@ -56,4 +57,21 @@ export type CliHost = {
   /** 测试接缝:claude-cli 的子进程端口(缺省 = 真 runner)。 */
   processRunnerFactory?: () => ProcessRunner;
   httpAdapterFactories?: Partial<Record<HttpAdapterId, HttpAdapterFactory>>;
+  /**
+   * `kw leak-scan` 的端口(CONTRACT §19.20):缺省 = 本宿主不提供(命令以 `internal` 失败,不降级)。
+   * 真实值只由 `cli/bin.ts` 装配(`NodeFs`、`capture-spawn`、`fs-watch`、真随机标识);测试注入替身。
+   */
+  leakScan?: {
+    fs: RunSealedInput['fs'];
+    ids: RunSealedInput['ids'];
+    watch: RunSealedInput['watch'];
+    makeCapture: RunSealedInput['makeCapture'];
+    /** 探针子进程与目标子命令用的可执行文件(绝对路径)。 */
+    node: string;
+    /** 探针入口脚本(`adapters/capture-probe`;绝对路径)。 */
+    probeEntry: string;
+    /** 目标子命令的启动前缀:`kw` 自身的入口(如 `[bin.js]`);其后接 `build` / `eval` / `eval-judge` 与 `--config <cfg>`。 */
+    childArgsPrefix: readonly string[];
+    signal?: AbortSignal;
+  };
 };

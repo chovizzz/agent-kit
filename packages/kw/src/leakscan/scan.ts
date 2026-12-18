@@ -165,6 +165,88 @@ export function snapshotReceipts(r: unknown): Partial<Record<ChannelId, CaptureR
   return out;
 }
 
+/**
+ * 单个无凭据频道的清单项(CONTRACT §19.20;runner 取启动前的工作树基准,与封存四扫同一套枚举 / 摘要口径):
+ * 只用于 `receipt:false` 的频道(树形面);走与 `scanSurfaces` 相同的扫描遍历 + 独立枚举对账 + 摘要。
+ * 命中达上限而截断时无法给出摘要 -> `limit`(失败,不是通过)。
+ */
+export async function scanOneSurface(i: {
+  readonly fs: LeakFsPort;
+  readonly vocab: LeakVocabulary;
+  readonly channel_id: ChannelId;
+  readonly root: string;
+  readonly limits?: Partial<ScanLimits>;
+}): Promise<{
+  readonly entry: SurfaceManifestEntry;
+  readonly hits: readonly LeakHit[];
+}> {
+  try {
+    const spec = CHANNELS.find((c) => c.id === i.channel_id);
+    if (spec === undefined || spec.receipt || !spec.local) throw leakFail('internal');
+    const words = compiledOf(i.vocab);
+    if (words === undefined) throw leakFail('words_missing');
+    const limits = effectiveLimits(i.limits);
+    const root = i.root;
+    if (!isCanonicalPath(root)) throw leakFail('surface_unreadable');
+    const fs = i.fs;
+    const st = await lstatOrFail(fs, root, 'surface_missing');
+    if (st.kind !== 'dir') throw leakFail('unsupported_kind');
+    let real: string;
+    try {
+      real = await fs.realpath(root);
+    } catch (e) {
+      throw mapIo(e, 'surface_unreadable');
+    }
+    const name = root.slice(root.lastIndexOf('/') + 1);
+    checkName(name);
+    const plan: Plan = { spec, root, real, st, base: root, rootRel: '', name };
+    const vc = words.counters();
+    const ctx: Ctx = {
+      fs,
+      vocabMatcher: words.matcher(),
+      limits,
+      counters: {
+        files: 0,
+        dirs: 0,
+        bytes: 0,
+        hits: 0,
+        variants_skipped: vc.variants_skipped,
+        uninspected_containers: 0,
+      },
+      hits: [],
+      seen: new Set(),
+      quota: new EntryQuota(limits.files),
+    };
+    ctx.quota.reserve(1);
+    let scanned: ChannelScan;
+    try {
+      scanned = await scanChannel(ctx, plan);
+    } catch (e) {
+      if (isHitsFull(e)) throw leakFail('limit');
+      throw e;
+    }
+    const enumerated = await enumerateIndependent(fs, root, '', new EntryQuota(limits.files));
+    compareEntries(sortEntries(scanned.entries), enumerated);
+    return {
+      entry: {
+        channel_id: spec.id,
+        kind: spec.kind,
+        rules: spec.rules,
+        applicable: true,
+        root_sha256: sha256Hex(root),
+        files: scanned.files,
+        dirs: scanned.dirs,
+        bytes: scanned.bytes,
+        tree_sha256: treeDigest(sortEntries(scanned.entries)),
+        content_sha256: contentDigest(scanned.entries),
+      },
+      hits: ctx.hits,
+    };
+  } catch (e) {
+    throw toLeakFail(e);
+  }
+}
+
 async function planSurfaces(i: Snapshot): Promise<Plan[]> {
   const known: ReadonlySet<string> = new Set(CHANNEL_IDS);
   const given = i.given;

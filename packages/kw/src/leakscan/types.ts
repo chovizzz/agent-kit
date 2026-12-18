@@ -34,39 +34,73 @@ const REASONS = [
   'launch_refused',
   'capture_failed',
   'unsupported_location',
+  // S5.5-c2(CONTRACT §19.20)只增
+  'selftest_failed',
+  'worktree_changed',
 ] as const;
 export const LEAK_REASONS: typeof REASONS = Object.freeze(REASONS);
 export type LeakReason = (typeof REASONS)[number];
 /** 运行时白名单:从常量复制一份私有集合(外部改导出数组也不影响它)。 */
 const REASON_SET: ReadonlySet<string> = new Set<string>(REASONS);
 
-/** 本模块签发的失败 -> reason(模块私有;按对象身份查,不读取被捕获值的任何属性:`WeakMap` 查找不触发 Proxy 陷阱)。 */
-const ISSUED = new WeakMap<object, LeakReason>();
+/**
+ * 自测失败的子枚举(CONTRACT §19.20;只随 `selftest_failed` 出现):`crossed` = 串线(某频道检出别的频道的标记),
+ * `missed` = 漏报,`residue` = 探针 / 夹具清除不净,`fixture` = 只读夹具未命中,`probe` = 探针子进程 / 采集自身异常。
+ */
+const DETAILS = ['crossed', 'missed', 'residue', 'fixture', 'probe'] as const;
+export const SELFTEST_DETAILS: typeof DETAILS = Object.freeze(DETAILS);
+export type SelftestDetail = (typeof DETAILS)[number];
+const DETAIL_SET: ReadonlySet<string> = new Set<string>(DETAILS);
 
-export function leakFail(reason: LeakReason): KwError {
+type Issued = { readonly reason: LeakReason; readonly detail?: SelftestDetail };
+/** 本模块签发的失败 -> reason(模块私有;按对象身份查,不读取被捕获值的任何属性:`WeakMap` 查找不触发 Proxy 陷阱)。 */
+const ISSUED = new WeakMap<object, Issued>();
+
+export function leakFail(reason: LeakReason, detail?: SelftestDetail): KwError {
   // MUTATION-ANCHOR: M-LEAK-REASON-CLOSED(签发时按冻结白名单校验 reason;非法值只映射为 internal,不把输入原文带进输出)
   const r: LeakReason =
     typeof reason === 'string' && REASON_SET.has(reason) ? (reason as LeakReason) : 'internal';
-  const e = new KwError('E_LEAK_SCAN_FAILED', { reason: r });
-  ISSUED.set(e, r);
+  // detail 只许跟 selftest_failed 且必须在封闭子枚举内,其余一律丢弃
+  const d: SelftestDetail | undefined =
+    r === 'selftest_failed' && typeof detail === 'string' && DETAIL_SET.has(detail)
+      ? detail
+      : undefined;
+  const e = new KwError(
+    'E_LEAK_SCAN_FAILED',
+    d === undefined ? { reason: r } : { reason: r, detail: d },
+  );
+  ISSUED.set(e, d === undefined ? { reason: r } : { reason: r, detail: d });
   return e;
 }
 
-function issuedReason(e: unknown): LeakReason | undefined {
+function issuedOf(e: unknown): Issued | undefined {
   return typeof e === 'object' && e !== null ? ISSUED.get(e) : undefined;
+}
+
+/**
+ * 任意被捕获的值 -> 封闭 `{reason, detail?}`(CLI / 编排器的统一脱敏映射):本模块签发的取其值,其余一律 `internal`。
+ * 不读取被捕获值的任何属性(不 stack / message / cause)。
+ */
+export function closedFailureOf(e: unknown): {
+  readonly reason: LeakReason;
+  readonly detail?: SelftestDetail;
+} {
+  // MUTATION-ANCHOR: M-CLI-REDACT(非本模块签发的异常一律 internal;读 message / 原样转发即泄露底层文本)
+  const i = issuedOf(e);
+  return i === undefined ? { reason: 'internal' } : i;
 }
 
 // MUTATION-ANCHOR: M-LEAK-OUTPUT-CLOSED(未知异常一律 internal,不传播原值)
 /** 任意被捕获的值 -> 封闭失败:本模块自己签发的重建(不带 cause),其余一律 `internal`;不读取被捕获值的属性。 */
 export function toLeakFail(e: unknown): KwError {
-  const r = issuedReason(e);
-  return leakFail(r ?? 'internal');
+  const i = issuedOf(e);
+  return leakFail(i?.reason ?? 'internal', i?.detail);
 }
 
 /** 端口 / I/O 抛出的值 -> 封闭失败:本模块自己签发的原样重建,其余一律 `fallback`;不带 cause、不带消息。 */
 export function mapIo(e: unknown, fallback: LeakReason): KwError {
-  const r = issuedReason(e);
-  return leakFail(r ?? fallback);
+  const i = issuedOf(e);
+  return i === undefined ? leakFail(fallback) : leakFail(i.reason, i.detail);
 }
 
 export type ChannelId =

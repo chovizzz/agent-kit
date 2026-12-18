@@ -42,7 +42,7 @@ import {
   type SurfaceManifest,
   type SurfaceManifestEntry,
 } from './types.js';
-import type { LeakVocabulary } from './words.js';
+import { isProductionVocab, type LeakVocabulary } from './words.js';
 
 /**
  * 封存(S5.5-b;CONTRACT §19.18):`sealRun` 是对外**唯一**的封存入口,没有可单独调用的「提交 PASS」。
@@ -277,6 +277,8 @@ async function run(i: SealRunInput): Promise<SealOutcome> {
   const maxFilesBytes = i.maxFilesBytes === undefined ? FILES_MAX_BYTES : i.maxFilesBytes;
   if (!Number.isSafeInteger(maxFilesBytes) || maxFilesBytes < 1) throw leakFail('internal');
   if (loc !== 'local' && loc !== 'remote') throw leakFail('internal');
+  // MUTATION-ANCHOR: M-SELFTEST-SEAL-PROD-VOCAB(封存只认生产词表:仅标记词表即使能扫出 clean 也不得签发 PASS)
+  if (!isProductionVocab(vocab)) throw leakFail('words_missing');
   // 回执按本次适用的可写频道数限长后再逐项复制(仍在首个 await 之前)
   const selftestIn = snapshotSelftest(
     i.selftest,
