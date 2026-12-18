@@ -118,11 +118,121 @@ export function buildPlanOf(i: BuildPlanInput): BuildPlan {
 }
 
 /** 规范 JSON 文本(键序无关)。 */
-export const planCanonical = (p: BuildPlan): string => {
+export const planCanonical = (p: RunPlan): string => {
   // MUTATION-ANCHOR: M-RUNPLAN-PLAN-INCLUDES-ESTIMATE(摘要不含 tokens -> 改提示词 / 上界公式后旧摘要仍相等)
   // MUTATION-ANCHOR: M-RUNPLAN-PLAN-FIELD-COVERAGE(摘要漏任一字段 -> 单点变更属性红)
   // MUTATION-ANCHOR: M-RUNPLAN-PLAN-NO-PATH-TIME(摘要口径混入路径 / 时间 -> 确定性与金丝雀红)
   return canonicalJson(p);
 };
 /** 计划摘要 = sha256(规范 JSON);计划自身不含路径 / 时间,摘要只取计划本身。 */
-export const planDigest = (p: BuildPlan): string => sha256Hex(planCanonical(p));
+export const planDigest = (p: RunPlan): string => sha256Hex(planCanonical(p));
+
+/**
+ * `kind:'eval'` 计划(CONTRACT §19.22,S5.2b-2):`kw eval --estimate` 的计划。版本键仍是 `kw_run_plan:1`(只增 `kind`;`build` 的字节不变)。
+ * `attempts_k` 是契约常量 3(§19.5),不取配置、不由调用方给;`judge` 恒 0(`eval_judge` 桶恒空,判分在本地)。
+ * `answer_wiki` / `answer_control` 是**单次尝试**(`retry_max_attempts = 1`)的两臂估算;`per_attempt` = 二者之和;
+ * `worst_per_attempt = per_attempt × retry_max_attempts`;`worst_total = worst_per_attempt × attempts_k`(BigInt 精确,超界 -> overflow)。
+ * 不含路径、时间、主机名与端点 URL;`build_plan_sha256` 绑定对应的 build 计划(来源与核对见 §19.22 第 3 条)。
+ */
+export const EVAL_ATTEMPTS_K = 3;
+
+export type EvalPlan = {
+  readonly kw_run_plan: typeof RUN_PLAN_VERSION;
+  readonly kind: 'eval';
+  readonly build_plan_sha256: string;
+  readonly eval_lock_sha256: string;
+  readonly arms: {
+    readonly model_id: string;
+    readonly budget: { readonly max_tool_calls: number; readonly max_read_chars: number };
+  };
+  readonly answer_model: string;
+  readonly wire_version: string;
+  readonly protocol: string | null;
+  readonly answer_prompt_version: string;
+  readonly output_cap_tokens: number;
+  readonly output_max_bytes: number;
+  readonly retry_max_attempts: number;
+  readonly sample_size: number;
+  readonly rounds: number;
+  readonly attempts_k: typeof EVAL_ATTEMPTS_K;
+  readonly tokens: {
+    readonly answer_wiki: number;
+    readonly answer_control: number;
+    readonly judge: 0;
+    readonly per_attempt: number;
+    readonly worst_per_attempt: number;
+    readonly worst_total: number;
+  };
+};
+
+/** 构造 eval 计划的入参:派生字段(`rounds` / `attempts_k` / `judge` / `per_attempt` / `worst_*`)不由调用方给。 */
+export type EvalPlanInput = {
+  build_plan_sha256: string;
+  eval_lock_sha256: string;
+  arms: { model_id: string; budget: { max_tool_calls: number; max_read_chars: number } };
+  answer_model: string;
+  wire_version: string;
+  protocol: string | null;
+  answer_prompt_version: string;
+  output_cap_tokens: number;
+  output_max_bytes: number;
+  retry_max_attempts: number;
+  sample_size: number;
+  tokens: { answer_wiki: number; answer_control: number };
+};
+
+/** 校验并构造 eval 计划(严格形状;入参一次性读取)。 */
+export function evalPlanOf(i: EvalPlanInput): EvalPlan {
+  obj(i, 'input');
+  for (const k of ['arms', 'tokens'] as const) obj(i[k], k);
+  obj(i.arms.budget, 'arms.budget');
+  for (const k of ['build_plan_sha256', 'eval_lock_sha256'] as const) {
+    const v = i[k];
+    if (typeof v !== 'string' || !HEX64.test(v)) bad(k);
+  }
+  const protocol = i.protocol === null ? null : text(i.protocol, 'protocol');
+  const wiki = count(i.tokens.answer_wiki, 'tokens.answer_wiki', 0);
+  const control = count(i.tokens.answer_control, 'tokens.answer_control', 0);
+  const retry = count(i.retry_max_attempts, 'retry_max_attempts', 1);
+  const toolCalls = count(i.arms.budget.max_tool_calls, 'arms.budget.max_tool_calls', 0);
+  const readChars = count(i.arms.budget.max_read_chars, 'arms.budget.max_read_chars', 0);
+  if (!Number.isSafeInteger(toolCalls + 1)) bad('arms.budget.max_tool_calls');
+  const perAttempt = BigInt(wiki) + BigInt(control);
+  // MUTATION-ANCHOR: M-EVALEST-RETRY-MULT(worst_per_attempt 不乘 retry_max_attempts -> 估算低估最坏花费,计划 / 报告数值与交叉核对红)
+  const worstPer = perAttempt * BigInt(retry);
+  // MUTATION-ANCHOR: M-EVALEST-K-THREE(attempts_k 取配置 / 改值 / worst_total 不乘 k -> worst_total 精确值断言红)
+  const worstTotal = worstPer * BigInt(EVAL_ATTEMPTS_K);
+  if (perAttempt > MAX_SAFE || worstPer > MAX_SAFE || worstTotal > MAX_SAFE)
+    throw new KwError('E_CONFIG', { path: 'run_plan.tokens', reason: 'overflow' });
+  return Object.freeze({
+    kw_run_plan: RUN_PLAN_VERSION,
+    kind: 'eval' as const,
+    build_plan_sha256: i.build_plan_sha256,
+    eval_lock_sha256: i.eval_lock_sha256,
+    arms: Object.freeze({
+      model_id: text(i.arms.model_id, 'arms.model_id'),
+      budget: Object.freeze({ max_tool_calls: toolCalls, max_read_chars: readChars }),
+    }),
+    answer_model: text(i.answer_model, 'answer_model'),
+    wire_version: text(i.wire_version, 'wire_version'),
+    protocol,
+    answer_prompt_version: text(i.answer_prompt_version, 'answer_prompt_version'),
+    output_cap_tokens: count(i.output_cap_tokens, 'output_cap_tokens', 1),
+    output_max_bytes: count(i.output_max_bytes, 'output_max_bytes', 0),
+    retry_max_attempts: retry,
+    sample_size: count(i.sample_size, 'sample_size', 1),
+    rounds: toolCalls + 1,
+    attempts_k: EVAL_ATTEMPTS_K,
+    tokens: Object.freeze({
+      answer_wiki: wiki,
+      answer_control: control,
+      judge: 0 as const,
+      per_attempt: Number(perAttempt),
+      worst_per_attempt: Number(worstPer),
+      worst_total: Number(worstTotal),
+    }),
+  });
+}
+
+/** 运行计划总类型(S5.2c-2 再增质量批 / 冒烟计划)。 */
+export type RunPlan = BuildPlan | EvalPlan;

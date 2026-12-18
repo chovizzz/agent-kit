@@ -16,7 +16,7 @@ const ALLOWED_TARGETS = [
   /^scan\/scanner\.js$/,
   /^approval\/check\.js$/,
   /^source\/glob\.js$/,
-  /^eval\/(freeze|judge-quality|judge-pairs)\.js$/,
+  /^eval\/(freeze|judge-quality|judge-pairs|estimate-input)\.js$/,
   /^config\/(types|real-corpus)\.js$/,
 ];
 const targetOf = (rel: string, spec: string): string =>
@@ -34,6 +34,8 @@ describe('依赖闸:realcorpus/(KW5 S5.2)', () => {
       'approvals',
       'bindings',
       'budget',
+      'build-report-check',
+      'eval-estimate-gate',
       'eval-lock',
       'facts',
       'gate',
@@ -64,7 +66,13 @@ describe('依赖闸:realcorpus/(KW5 S5.2)', () => {
       'node:crypto',
     ])
       expect(violations('realcorpus/x.ts', `import x from '${s}';`), s).toHaveLength(1);
-    for (const s of ['../ports/fs.js', '../util/hash.js', '../corpus/lock.js', '../eval/freeze.js'])
+    for (const s of [
+      '../ports/fs.js',
+      '../util/hash.js',
+      '../corpus/lock.js',
+      '../eval/freeze.js',
+      '../eval/estimate-input.js',
+    ])
       expect(violations('realcorpus/x.ts', `import x from '${s}';`), s).toEqual([]);
   });
 });

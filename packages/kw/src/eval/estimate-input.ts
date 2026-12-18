@@ -1,0 +1,32 @@
+/**
+ * 估算用的题集**投影**(CONTRACT §19.22,S5.2b-2):`kw eval --estimate` 只需要题数与最长问题的字符数。
+ * 题集字节先按锁里的 `questions_sha256` 核对(不符不解析),再严格解析;解析边界之后**只保留两个标量**,
+ * 其余字段(标准答案、`fact_key`、`value`、问题文本本身)即丢弃:返回类型里没有它们,调用方拿不到。
+ * 纯函数,零 IO。
+ */
+import { KwError } from '../ports/errors.js';
+import { sha256Hex } from '../util/hash.js';
+import { parseQuestions } from './questions.js';
+
+export type QuestionProjection = {
+  /** 题数(必须等于锁里的 `sample_size`)。 */
+  readonly count: number;
+  /** 最长问题文本的 UTF-16 码元数。 */
+  readonly question_max_chars: number;
+};
+
+const freezeErr = (reason: string): KwError => new KwError('E_EVAL_FREEZE', { reason });
+
+export function projectQuestionsForEstimate(
+  bytes: Uint8Array,
+  lock: { readonly questions_sha256: string; readonly sample_size: number },
+): QuestionProjection {
+  // MUTATION-ANCHOR: M-EVALEST-QUESTIONS-DIGEST(估算路径不核题集字节摘要 -> 与锁不符的题集被量长度)
+  if (sha256Hex(bytes) !== lock.questions_sha256) throw freezeErr('questions_digest');
+  const qs = parseQuestions(bytes, `${lock.questions_sha256}  questions.json\n`);
+  if (qs.length !== lock.sample_size) throw freezeErr('sample_size_mismatch');
+  let max = 0;
+  // MUTATION-ANCHOR: M-EVALEST-PROJECTION(返回对象带出 expect / source_ref / 问题文本 -> 投影金丝雀与自有键断言红)
+  for (const q of qs) if (q.question.length > max) max = q.question.length;
+  return Object.freeze({ count: qs.length, question_max_chars: max });
+}

@@ -18,6 +18,7 @@ import {
   wirePipeline,
 } from './compose.js';
 import type { RealCorpusPass } from '../realcorpus/gate.js';
+import type { EvalPlan } from '../realcorpus/run-plan.js';
 import {
   outboundNoEntropyScannerOf,
   provenanceOf,
@@ -29,6 +30,8 @@ import {
 import { createEstimateReportSink } from './estimate-report-out.js';
 import { runRealEstimate } from './real-estimate.js';
 import { cmdEvalFake, evalArgsOf, realEvalUnreachable } from './eval-run.js';
+import { evalEstimateArgsOf } from './eval-estimate-args.js';
+import { runRealEvalEstimate } from './real-eval-estimate.js';
 import { assembleRealBuild, assembleRealEval } from './real-gate.js';
 import type { CliHost } from './host.js';
 import { cmdCorpusExport } from './corpus-export.js';
@@ -245,6 +248,38 @@ export async function runCli(argv: readonly string[], host: CliHost): Promise<nu
         await cmdCorpusExport(host, c, (f) => emit(host, p.json, f));
         return 0;
       case 'eval': {
+        // `--estimate`(S5.2b-2,§19.22):只估不跑的窄入口,旗标集合与 `kw eval` 互斥,先于 `evalArgsOf`
+        if (c.estimate) {
+          const ea = evalEstimateArgsOf(c, p.config);
+          const { cfg, configPath } = await readConfig(host, p.config);
+          // MUTATION-ANCHOR: M-EVALEST-REAL-ONLY(非 real 带 --estimate 不拒 -> 夹具路径静默走估算入口)
+          if (cfg.project.corpus !== 'real')
+            throw new KwError('E_REFUSED', { reason: 'eval_estimate_real_only' });
+          const r = await runRealEvalEstimate(
+            {
+              env: host.env,
+              fs: readOnlyFsOf(host.fs),
+              clock: host.clock,
+              uid: host.uid,
+              toolRepoRoot: host.toolRepoRoot,
+            },
+            cfg,
+            configPath,
+            ea,
+            // 写端口只在带 `--write-report` 时构造(默认路径零写入);它不进估算入口的五键能力面
+            c.writeReport
+              ? createEstimateReportSink<EvalPlan>({
+                  fs: host.fs,
+                  uid: host.uid,
+                  toolRepoRoot: host.toolRepoRoot,
+                  cfg,
+                })
+              : undefined,
+          );
+          emit(host, p.json, r.fields);
+          if (r.report !== undefined) host.stderr(`report ${r.report}\n`);
+          return r.exit;
+        }
         // 旗标先校验(缺 -> E_REFUSED,不读配置、不碰 env);`--config` 必须显式给(不回退 KW_CONFIG)
         const a = evalArgsOf(c, p.config);
         const { cfg, configPath } = await readConfig(host, p.config);

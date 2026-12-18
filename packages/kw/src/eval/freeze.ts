@@ -336,6 +336,35 @@ export type FreezeInputs = {
   corpusLockSha256?: string;
 };
 
+export type EstimateLockInputs = {
+  lockBytes: Uint8Array;
+  lockDigestFile: string;
+  /** 已验证的语料锁摘要;锁必须是 v2 且与之相等。 */
+  corpusLockSha256: string;
+};
+
+/**
+ * 估算专用的锁核对(CONTRACT §19.22,S5.2b-2):只验**锁自身**——摘要文件 -> 形状 -> 语料锁绑定 -> 真调用前自检
+ * (v2、`owner_confirmed_real`、门槛无 `null`、种类下限)。**不**核题集字节 / 标准答案 / 语料清单 / 对照脚本(估算入口不读这些:
+ * 没有控制脚本、没有语料正文、没有标准答案);那些由真跑前的 `verifyFreeze` 承担。返回的锁已深冻结。
+ */
+export function verifyEvalLockForEstimate(i: EstimateLockInputs): {
+  lock: Readonly<FreezeLockV2>;
+  lock_sha256: string;
+} {
+  const m = DIGEST_LINE.exec(i.lockDigestFile);
+  // MUTATION-ANCHOR: M-EVALEST-LOCK-DIGEST(估算路径不核锁摘要文件 -> 被改过的锁字节进入估算)
+  if (m === null || m[1] !== sha256Hex(i.lockBytes)) bad('lock_digest');
+  const lock_sha256 = (m as RegExpExecArray)[1] as string;
+  const lock = parseLock(i.lockBytes);
+  // MUTATION-ANCHOR: M-EVALEST-LOCK-CORPUS-BOUND(估算路径不核锁里的语料锁摘要 -> 绑定到别的语料的题集锁被估算)
+  if (lock.kw_eval_lock !== 2) return bad('questions_unconfirmed');
+  if (lock.corpus_lock_sha256 !== i.corpusLockSha256) return bad('corpus_lock_mismatch');
+  // MUTATION-ANCHOR: M-EVALEST-LOCK-REAL-USABLE(估算路径不做真调用前自检 -> draft / 未定门槛的锁被估算)
+  assertRealUsableLock(lock);
+  return { lock: deepFreeze(lock), lock_sha256 };
+}
+
 /**
  * 运行前核对(fail-closed,CONTRACT §18.2):锁摘要 → 锁形状 → 题集字节摘要(通过后才解析)→ 标准答案摘要 →
  * 样本量与各种类数 → 语料清单精确相等 → 对照脚本摘要 → 判分口径摘要。任一不符 `E_EVAL_FREEZE`。

@@ -57,6 +57,26 @@ export type EvalArgs = {
 const refuse = (reason: string, extra: Record<string, string> = {}): KwError =>
   new KwError('E_REFUSED', { reason, ...extra });
 
+/** 必带旗标:缺 -> `E_REFUSED{eval_args_missing, flag}`(`kw eval` 与 `kw eval --estimate` 共用)。 */
+export function evalFlagNeed(flag: string, v: string | undefined): string {
+  if (v === undefined) throw refuse('eval_args_missing', { flag });
+  return v;
+}
+/** 路径旗标:必须是绝对规范路径(无空段 / `.` / `..` / 结尾 `/`)。 */
+export function evalFlagPath(flag: string, v: string | undefined): string {
+  const p = evalFlagNeed(flag, v);
+  if (
+    !p.startsWith('/') ||
+    p.endsWith('/') ||
+    p
+      .split('/')
+      .slice(1)
+      .some((s) => s === '' || s === '.' || s === '..')
+  )
+    throw new KwError('E_CONFIG', { path: flag, reason: 'path_not_canonical' });
+  return p;
+}
+
 /**
  * 旗标校验(在读配置、读任何 env 之前):缺任何一个 -> `E_REFUSED{eval_args_missing, flag}`;路径必须是绝对规范路径;
  * `--eval-max-tokens` 必须是正安全整数。`--config` 也必须显式给(不回退到环境变量)。
@@ -65,23 +85,8 @@ export function evalArgsOf(
   c: Extract<Command, { cmd: 'eval' }>,
   config: string | undefined,
 ): EvalArgs {
-  const need = (flag: string, v: string | undefined): string => {
-    if (v === undefined) throw refuse('eval_args_missing', { flag });
-    return v;
-  };
-  const path = (flag: string, v: string | undefined): string => {
-    const p = need(flag, v);
-    if (
-      !p.startsWith('/') ||
-      p.endsWith('/') ||
-      p
-        .split('/')
-        .slice(1)
-        .some((s) => s === '' || s === '.' || s === '..')
-    )
-      throw new KwError('E_CONFIG', { path: flag, reason: 'path_not_canonical' });
-    return p;
-  };
+  const need = evalFlagNeed;
+  const path = evalFlagPath;
   path('--config', config); // 缺 -> eval_args_missing;相对路径等 -> path_not_canonical(不回退 KW_CONFIG)
   const questions = path('--questions', c.questions);
   const evalLock = path('--eval-lock', c.evalLock);
