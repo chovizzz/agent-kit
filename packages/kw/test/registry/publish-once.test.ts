@@ -26,7 +26,7 @@ describe('publishOnce', () => {
     expect(fs.text('/d/x.json')).toBe('one');
     expect(fs.modeOf('/d/x.json') & 0o777).toBe(0o600);
     expect(fs.names('/d')).toEqual(['x.json']);
-    expect(fs.undurable()).toEqual([]);
+    expect(fs.crash().text('/d/x.json')).toBe('one');
   });
   it('已存在:返回 exists,原字节不变,不做目录同步,临时名清掉', async () => {
     const fs = mk();

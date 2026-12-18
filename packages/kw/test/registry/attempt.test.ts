@@ -44,8 +44,8 @@ describe('registerAttemptStart', () => {
     const cap = await registerAttemptStart(depsOf(fs), startInput(RUN));
     expect(cap.run_id).toBe(RUN);
     expect(cap.kind).toBe('eval');
-    expect(fs.undurable()).toEqual([]);
-    expect(fs.crash().exists(START)).toBe(true);
+    // 断电重启后 start.json 仍在、字节相同(临时名的删除不要求持久化)
+    expect(fs.crash().bytes(START).equals(fs.bytes(START))).toBe(true);
     expect(fs.modeOf(START) & 0o777).toBe(0o600);
     expect(fs.modeOf(`${REG}/${RUN}`) & 0o777).toBe(0o700);
     expect(fs.names(`${REG}/${RUN}`)).toEqual(['start.json']);
@@ -238,7 +238,11 @@ describe('recordResult / recordScan', () => {
     expect(s1.run_verdict).toBe('pass');
     expect(s2.scan_sha256).toBe(s1.scan_sha256);
     expect(fs.names(`${REG}/${RUN}`)).toEqual(['result.json', 'scan.json', 'start.json']);
-    expect(fs.undurable()).toEqual([]);
+    const after = fs.crash();
+    for (const n of ['start.json', 'result.json', 'scan.json'])
+      expect(after.bytes(`${REG}/${RUN}/${n}`).equals(fs.bytes(`${REG}/${RUN}/${n}`)), n).toBe(
+        true,
+      );
     const agg = await aggregateAttempts(d, QUERY.eval);
     expect(agg.attempts).toEqual([{ run_id: RUN, state: 'complete', verdict: 'pass' }]);
   });
