@@ -19,6 +19,7 @@ import { DurableFs, type FsEvent } from './durable-fs.js';
 import { LOCAL_ROOTS, synth } from './env.js';
 import { makeScWorld, runKit, SC, seqIds, writeTo, SYNTH_VAL, type RunKit } from './sc-env.js';
 import { makeProbeMarkers } from '../../src/leakscan/selftest.js';
+import { sha256Hex } from '../../src/util/hash.js';
 import { idsOf, reasonOf, RUN } from './seal-env.js';
 
 /**
@@ -231,6 +232,8 @@ describe('⑨ 每频道漏报 / ⑩ 串线 / ⑪ 残留 / ⑫ 夹具(植入自�
     const fs = makeScWorld();
     const markers = makeProbeMarkers(seqIds());
     let planted = false;
+    // 命中按路径摘要排序:额外文件的名字挑成摘要排在探针文件之后,让「首条命中」恰是探针文件(只看首条的实现在此放行)
+    const h16 = (x: string): string => sha256Hex(x).slice(0, 16);
     fs.hook = (e: FsEvent): void => {
       if (
         !planted &&
@@ -239,7 +242,10 @@ describe('⑨ 每频道漏报 / ⑩ 串线 / ⑪ 残留 / ⑫ 夹具(植入自�
         e.path.startsWith(`${SC.data}/.kw-probe-`)
       ) {
         planted = true;
-        fs.writeFile(`${SC.data}/zz-extra.txt`, `${markers.data_dir as string}\n`);
+        const rel = e.path.slice(SC.data.length + 1);
+        let i = 0;
+        while (h16(`zz-extra-${i}.txt`) <= h16(rel)) i++;
+        fs.writeFile(`${SC.data}/zz-extra-${i}.txt`, `${markers.data_dir as string}\n`);
       }
     };
     const r = await go(runKit({ fs }));

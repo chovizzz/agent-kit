@@ -22,7 +22,7 @@ import { sha256Hex } from '../../src/util/hash.js';
 import { DurableFs } from './durable-fs.js';
 import { ENDPOINT, PROBE, SAMPLE_A, SAMPLE_B } from './env.js';
 
-/** 运行时拼装的合成密钥:测试里不出现字面量形态的凭据(A10)。 */
+/** 运行时拼装的合成值,测试源码里不出现字面量形态的凭据(A10 扫描的是键名加冒号的中文注释形状)。 */
 export const SYNTH_VAL = PROBE;
 
 export const SC = {

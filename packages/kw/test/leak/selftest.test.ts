@@ -226,7 +226,8 @@ describe('runSelfTest(直接调用)', () => {
 
   it('探针运行目录的 id 合规:probe-<32hex>,采集端口收到的 run_id / capture_root / 子进程参数数组', async () => {
     const w = await selfWorld();
-    await runSelfTest(w.input);
+    const done = await settled(runSelfTest(w.input));
+    expect(done.ok).toBe(true);
     const probe = w.cap.launches.find((l) => l.run_id.startsWith('probe-'));
     expect(probe?.run_id).toMatch(/^probe-[0-9a-f]{32}$/);
     expect(probe?.run_id).toMatch(/^[a-z0-9][a-z0-9-]{0,63}$/);
