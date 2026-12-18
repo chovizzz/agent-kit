@@ -1,15 +1,25 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { runSealed, verifySealed, type RunOutcome } from '../../src/leakscan/runner.js';
+import { createAttemptEnd } from '../../src/leakscan/attempt-end.js';
+import {
+  guardLaunch,
+  runSealed,
+  verifySealed,
+  type RunOutcome,
+} from '../../src/leakscan/runner.js';
 import { LEAK_REASONS, type ChannelId } from '../../src/leakscan/types.js';
-import { CAPTURE_CHANNELS, type CaptureChannelId } from '../../src/ports/capture.js';
+import {
+  CAPTURE_CHANNELS,
+  type CaptureChannelId,
+  type CapturePort,
+} from '../../src/ports/capture.js';
 import { holds } from '../helpers/prop.js';
 import { settled, type Settled } from '../helpers/settled.js';
 import { DurableFs, type FsEvent } from './durable-fs.js';
-import { synth } from './env.js';
-import { makeScWorld, runKit, SC, seqIds, writeTo, KEYTEXT, type RunKit } from './sc-env.js';
+import { LOCAL_ROOTS, synth } from './env.js';
+import { makeScWorld, runKit, SC, seqIds, writeTo, SYNTH_VAL, type RunKit } from './sc-env.js';
 import { makeProbeMarkers } from '../../src/leakscan/selftest.js';
-import { reasonOf } from './seal-env.js';
+import { idsOf, reasonOf, RUN } from './seal-env.js';
 
 /**
  * S5.5-c2 编排器 `runSealed`(CONTRACT §19.20)。内存文件系统 + 假采集端口;真实子进程的整条链路见 `runner-real.test.ts`。
@@ -26,6 +36,27 @@ function passedOf(r: Settled<RunOutcome>): Passed {
   expect(r.ok && r.value.outcome, JSON.stringify(r.ok ? r.value : detailOf(r))).toBe('passed');
   if (!r.ok || r.value.outcome !== 'passed') throw new Error('not passed');
   return r.value;
+}
+
+/**
+ * 自测收尾点:第 3 个生产根探针文件删除完成时调用 `cb`(此后只剩封存前 / 后的工作树复核);
+ * 之后的每个文件系统事件交给 `after`。
+ */
+function afterSelfTest(fs: DurableFs, cb: () => void, after?: (e: FsEvent) => void): void {
+  let n = 0;
+  let done = false;
+  fs.hook = (e: FsEvent): void => {
+    if (done) {
+      after?.(e);
+      return;
+    }
+    if (e.op === 'unlink' && e.phase === 'after' && /\/\.kw-probe-[0-9a-f]{32}$/.test(e.path)) {
+      if (++n === 3) {
+        done = true;
+        cb();
+      }
+    }
+  };
 }
 
 /** 控制目录里没有任何条目(零写入)。 */
@@ -90,7 +121,7 @@ describe('⑬ 全流程:干净 -> PASS;verify 通过', () => {
   it('子进程输出含合成密钥 -> HIT(命中在 proc_stdout),没有任何封存目录 / pass.json(零写入)', async () => {
     const k = runKit({
       setup: (c) => {
-        c.prod = ({ fs, roots }) => writeTo(fs, roots, 'proc_stdout', `out ${KEYTEXT}\n`);
+        c.prod = ({ fs, roots }) => writeTo(fs, roots, 'proc_stdout', `out ${SYNTH_VAL}\n`);
       },
     });
     const r = await go(k);
@@ -104,7 +135,7 @@ describe('⑬ 全流程:干净 -> PASS;verify 通过', () => {
       'rule_id',
     ]);
     // 结果里没有密钥原文
-    expect(JSON.stringify(r.value)).not.toContain(KEYTEXT);
+    expect(JSON.stringify(r.value)).not.toContain(SYNTH_VAL);
     expect(ctrlEmpty(k.fs)).toEqual([]);
   });
 });
@@ -185,6 +216,51 @@ describe('⑨ 每频道漏报 / ⑩ 串线 / ⑪ 残留 / ⑫ 夹具(植入自�
     expect(fs.text(`${SC.data}/${left[0]}`)).toContain(markers.data_dir as string);
   });
 
+  it('生产根探针:探针文件删除「成功」但文件仍在(unlink 不生效)-> selftest_failed{residue},不能只看 unlink 没抛错', async () => {
+    const fs = new BlockFs();
+    makeScWorld(fs);
+    fs.ghostUnlink = /\/\.kw-probe-[0-9a-f]{32}$/;
+    const k = runKit({ fs });
+    const r = await go(k);
+    expect(detailOf(r)).toEqual({ reason: 'selftest_failed', detail: 'residue' });
+    expect(ctrlEmpty(fs)).toEqual([]);
+    expect(fs.names(SC.data).filter((n) => n.startsWith('.kw-probe-'))).toHaveLength(1);
+  });
+
+  it('生产根探针:同一个根里命中多于 1 条(探针文件之外还有一个含本次标记的文件)-> selftest_failed{crossed};探针文件仍被清除', async () => {
+    const fs = makeScWorld();
+    const markers = makeProbeMarkers(seqIds());
+    let planted = false;
+    fs.hook = (e: FsEvent): void => {
+      if (
+        !planted &&
+        e.op === 'fsync' &&
+        e.phase === 'after' &&
+        e.path.startsWith(`${SC.data}/.kw-probe-`)
+      ) {
+        planted = true;
+        fs.writeFile(`${SC.data}/zz-extra.txt`, `${markers.data_dir as string}\n`);
+      }
+    };
+    const r = await go(runKit({ fs }));
+    expect(planted).toBe(true);
+    expect(detailOf(r)).toEqual({ reason: 'selftest_failed', detail: 'crossed' });
+    expect(fs.names(SC.data).filter((n) => n.startsWith('.kw-probe-'))).toEqual([]);
+    expect(ctrlEmpty(fs)).toEqual([]);
+  });
+
+  it('生产根探针:恰 1 条命中但不在探针文件上(路径摘要不符)-> selftest_failed{crossed}', async () => {
+    const fs = new BlockFs();
+    makeScWorld(fs);
+    const markers = makeProbeMarkers(seqIds());
+    // 探针文件读出来是空白(本身不命中),旁边一个既有文件含本次标记:该根恰 1 条命中,但路径不对
+    fs.blind = /\/w\/data\/\.kw-probe-[0-9a-f]{32}$/;
+    fs.writeFile(`${SC.data}/other.txt`, `${markers.data_dir as string}\n`);
+    const r = await go(runKit({ fs }));
+    expect(detailOf(r)).toEqual({ reason: 'selftest_failed', detail: 'crossed' });
+    expect(ctrlEmpty(fs)).toEqual([]);
+  });
+
   it('⑫ 只读夹具未命中(夹具文件读出来是空白,等于该规则档不扫)-> selftest_failed{fixture}', async () => {
     const fs = new BlockFs();
     makeScWorld(fs);
@@ -228,7 +304,7 @@ describe('⑨ 每频道漏报 / ⑩ 串线 / ⑪ 残留 / ⑫ 夹具(植入自�
 describe('⑥ / §7.9.1 工作树:见证 + 同口径内容比对,两道都过才算', () => {
   it('启动前工作树里就有命中 -> HIT,子进程未启动、零写入', async () => {
     const fs = makeScWorld();
-    fs.writeFile(`${SC.repo}/src/x.ts`, `const v = '${KEYTEXT}';\n`);
+    fs.writeFile(`${SC.repo}/src/x.ts`, `const v = '${SYNTH_VAL}';\n`);
     const k = runKit({ fs });
     const r = await go(k);
     expect(r.ok && r.value.outcome).toBe('hit');
@@ -295,6 +371,132 @@ describe('⑥ / §7.9.1 工作树:见证 + 同口径内容比对,两道都过才
     const r = await go(k);
     expect(fired).toBe(true);
     expect(reasonOf(r)).toBe('worktree_changed');
+  });
+});
+
+describe('§7.9.1 工作树复核:自测之后、封存之前的每一道检查各自成立', () => {
+  it('见证在自测之后才触发:复核在读任何工作树内容之前就失败(触发检查先于元数据复核与内容扫描)', async () => {
+    const fs = makeScWorld();
+    const k = runKit({ fs });
+    let armed = false;
+    let reads = 0;
+    afterSelfTest(
+      fs,
+      () => {
+        armed = true;
+        k.witness.forceTriggered = true;
+      },
+      (e) => {
+        if (e.phase === 'before' && (e.path === SC.repo || e.path.startsWith(`${SC.repo}/`)))
+          reads++;
+      },
+    );
+    const r = await go(k);
+    expect(armed).toBe(true);
+    expect(reasonOf(r)).toBe('worktree_changed');
+    expect(reads).toBe(0);
+    expect(ctrlEmpty(fs)).toEqual([]);
+  });
+
+  it('自测之后工作树被同长改写并恢复 mtime,见证与元数据复核都说「没变」:只有同口径内容摘要能抓到 -> worktree_changed', async () => {
+    const fs = makeScWorld();
+    const k = runKit({ fs });
+    k.witness.forceSame = true;
+    let armed = false;
+    afterSelfTest(fs, () => {
+      armed = true;
+      fs.overwrite(`${SC.repo}/src/x.ts`, 'export const x = 2;\n', true);
+    });
+    const r = await go(k);
+    expect(armed).toBe(true);
+    expect(reasonOf(r)).toBe('worktree_changed');
+    expect(ctrlEmpty(fs)).toEqual([]);
+  });
+
+  it('复核扫描读文件的过程中文件在变(扫描层 surface_changed)-> 对外原因统一为 worktree_changed', async () => {
+    const fs = makeScWorld();
+    const k = runKit({ fs });
+    let armed = false;
+    let bumped = false;
+    afterSelfTest(
+      fs,
+      () => {
+        armed = true;
+      },
+      (e) => {
+        if (
+          !bumped &&
+          e.op === 'read' &&
+          e.phase === 'before' &&
+          e.path === `${SC.repo}/src/x.ts`
+        ) {
+          bumped = true;
+          fs.append(e.path, '// more\n');
+        }
+      },
+    );
+    const r = await go(k);
+    expect(armed).toBe(true);
+    expect(bumped).toBe(true);
+    expect(detailOf(r)).toEqual({ reason: 'worktree_changed' });
+    expect(ctrlEmpty(fs)).toEqual([]);
+  });
+});
+
+describe('run_id 校验与租约守卫', () => {
+  it.each([
+    ['空串', ''],
+    ['含斜杠', 'a/b'],
+    ['上级目录', '..'],
+    ['超长(65)', 'a'.repeat(65)],
+    ['大写与下划线', 'Bad_Id'],
+    ['非字符串', undefined as unknown as string],
+  ])('非法 run_id(%s)-> launch_refused,未取词表 / 未起见证 / 未采集,零写入', async (_n, bad) => {
+    const k = runKit({ over: { run_id: bad } });
+    const before = k.fs.n;
+    const r = await go(k);
+    expect(reasonOf(r)).toBe('launch_refused');
+    expect(k.made.n).toBe(0);
+    expect(k.witness.starts).toBe(0);
+    expect(k.ids.calls).toBe(0);
+    expect(k.fs.n).toBe(before);
+  });
+
+  it('guardLaunch:持有停写租约期间启动子进程 -> attempt_not_ended 且底层端口未被调用;释放后放行', async () => {
+    const ae = createAttemptEnd({
+      run_location: 'local',
+      run_id: RUN,
+      roots: { ...LOCAL_ROOTS },
+      session: { groupAlive: () => Promise.resolve(false) },
+      watch: { triggered: () => false, unchanged: () => Promise.resolve(true) },
+      ids: idsOf(77),
+    });
+    let calls = 0;
+    const inner: CapturePort = {
+      launch: () => {
+        calls++;
+        return Promise.resolve({ kind: 'refused' });
+      },
+    };
+    const g = guardLaunch(inner, ae);
+    const req = {
+      run_id: 'run-guard',
+      capture_root: SC.cap,
+      tool_repo_root: SC.repo,
+      child: { file: SC.node, args: [], cwd: SC.cap, env: {} },
+      signal: new AbortController().signal,
+    };
+    const before = await settled(g.launch(req));
+    expect(before.ok).toBe(true);
+    expect(calls).toBe(1);
+    const lease = await ae.port.hold(RUN);
+    const during = await settled(g.launch(req));
+    expect(reasonOf(during)).toBe('attempt_not_ended');
+    expect(calls).toBe(1);
+    await lease.release();
+    const after = await settled(g.launch(req));
+    expect(after.ok).toBe(true);
+    expect(calls).toBe(2);
   });
 });
 
@@ -457,7 +659,7 @@ describe('属性', () => {
         const k = runKit({
           setup: (c) => {
             c.prod = ({ fs, roots }) => {
-              for (const ch of sub) writeTo(fs, roots, ch, `v ${KEYTEXT}\n`);
+              for (const ch of sub) writeTo(fs, roots, ch, `v ${SYNTH_VAL}\n`);
             };
           },
         });
@@ -494,6 +696,8 @@ describe('属性', () => {
 class BlockFs extends DurableFs {
   blockUnlink: RegExp | null = null;
   blind: RegExp | null = null;
+  /** 匹配的路径:unlink 报告成功但不生效(文件仍在)。 */
+  ghostUnlink: RegExp | null = null;
   private readonly fdPath = new Map<number, string>();
   override async open(
     p: string,
@@ -511,6 +715,7 @@ class BlockFs extends DurableFs {
   }
   override unlink(p: string): Promise<void> {
     if (this.blockUnlink?.test(p) === true) return Promise.reject(new Error(MARK));
+    if (this.ghostUnlink?.test(p) === true) return Promise.resolve();
     return super.unlink(p);
   }
 }

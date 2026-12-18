@@ -17,13 +17,13 @@ import {
   markerOnlyVocabulary,
 } from '../../src/leakscan/words.js';
 import { PathGuard } from '../../src/paths/guard.js';
-import { CAPTURE_CHANNELS } from '../../src/ports/capture.js';
+import { CAPTURE_CHANNELS, PROBE_ENV_OF } from '../../src/ports/capture.js';
 import { sha256Hex } from '../../src/util/hash.js';
 import { holds } from '../helpers/prop.js';
 import { settled } from '../helpers/settled.js';
 import { DurableFs } from './durable-fs.js';
 import { ENDPOINT, synth } from './env.js';
-import { FakeCapture, KEYTEXT, makeScWorld, SC, seqIds } from './sc-env.js';
+import { FakeCapture, SYNTH_VAL, makeScWorld, SC, seqIds } from './sc-env.js';
 import { kitOf, makeWorld, reasonOf } from './seal-env.js';
 import fc from 'fast-check';
 
@@ -86,7 +86,7 @@ describe('仅标记词表 与 生产词表', () => {
       fs: world,
       samplesPath: SC.samples,
       uid: world.uid,
-      keySource: () => KEYTEXT,
+      keySource: () => SYNTH_VAL,
       endpoint: ENDPOINT,
     });
     expect(isProductionVocab(real)).toBe(true);
@@ -115,7 +115,7 @@ describe('仅标记词表 与 生产词表', () => {
       fs,
       samplesPath: SC.samples,
       uid: fs.uid,
-      keySource: () => KEYTEXT,
+      keySource: () => SYNTH_VAL,
       endpoint: ENDPOINT,
       markers: markerList(markers),
     });
@@ -163,7 +163,7 @@ async function selfWorld(
     fs,
     samplesPath: SC.samples,
     uid: fs.uid,
-    keySource: () => KEYTEXT,
+    keySource: () => SYNTH_VAL,
     endpoint: ENDPOINT,
     markers: markerList(markers),
   });
@@ -278,6 +278,23 @@ describe('runSelfTest(直接调用)', () => {
     const r = await settled(runSelfTest(w.input));
     expect(r.ok ? undefined : (r.detail as { detail?: string }).detail).toBe('crossed');
     expect(w.fs.names(SC.data).filter((n) => n.startsWith('.kw-probe-'))).toEqual([]);
+  });
+
+  it('探针逐标记扫描命中数撞上上限(输出被截断)-> 封闭 reason limit,不进入生产根探针(没有创建任何探针文件)', async () => {
+    const w = await selfWorld(undefined, (c) => {
+      const orig = c.launch.bind(c);
+      c.launch = async (req) => {
+        const r = await orig(req);
+        // 探针会话里,本频道的标记再多写一次:该频道的仅标记扫描出现 2 条命中
+        if (r.kind === 'ok' && req.run_id.startsWith('probe-'))
+          c.fs.append(r.session.roots.proc_stdout, `${req.child.env[PROBE_ENV_OF.proc_stdout]}\n`);
+        return r;
+      };
+    });
+    const r = await settled(runSelfTest({ ...w.input, limits: { hits: 1 } }));
+    expect(reasonOf(r)).toBe('limit');
+    expect(w.fs.trace.filter((t) => t.path.includes('.kw-probe-'))).toEqual([]);
+    expect(w.fs.names(SC.cap)).toEqual([SC.run]);
   });
 
   it('探针结局不是 ok(refused)-> 保持封闭 reason launch_refused,且不碰同名的既有目录', async () => {

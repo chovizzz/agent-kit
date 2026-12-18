@@ -187,6 +187,8 @@ async function probeSession(i: SelfTestInput, probeRunId: string): Promise<void>
     } finally {
       vocab.dispose();
     }
+    // 命中数撞上上限:与生产根探针同口径,按 `limit` 失败
+    if (res.hits_truncated) throw leakFail('limit');
     const by = markerHits(res.hits);
     // MUTATION-ANCHOR: M-SELFTEST-CROSSED(串线:本频道的标记出现在别的频道 -> crossed,不能只看「本频道有命中」)
     for (const other of by.keys()) if (other !== ch) throw leakFail('selftest_failed', 'crossed');

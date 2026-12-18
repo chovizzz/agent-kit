@@ -9,7 +9,7 @@ import { ENDPOINT, synth } from '../leak/env.js';
 import {
   FakeCapture,
   FakeFactory,
-  KEYTEXT,
+  SYNTH_VAL,
   makeScWorld,
   SC,
   seqIds,
@@ -69,7 +69,7 @@ function kitOf(
   const host: CliHost = {
     fs,
     clock: { now: () => new Date(Date.UTC(2026, 11, 18)) },
-    env: o.env ?? { [KEYVAR]: KEYTEXT, [EPVAR]: ENDPOINT, PATH: '/usr/bin' },
+    env: o.env ?? { [KEYVAR]: SYNTH_VAL, [EPVAR]: ENDPOINT, PATH: '/usr/bin' },
     cwd: '/home/u',
     homeDir: '/home/u',
     uid: fs.uid,
@@ -210,7 +210,7 @@ describe('⑬ 全流程', () => {
   it('run:退出 0,stdout 一行固定字段 JSON;verify 通过且摘要一致;目标子命令 = [前缀, 子命令, --config <cfg>, 其余参数],环境只含白名单与 key / 端点变量', async () => {
     const k = kitOf({
       env: {
-        [KEYVAR]: KEYTEXT,
+        [KEYVAR]: SYNTH_VAL,
         [EPVAR]: ENDPOINT,
         PATH: '/usr/bin',
         OTHER_VAR: '1',
@@ -282,7 +282,7 @@ describe('⑬ 全流程', () => {
     async (ch, want) => {
       const k = kitOf({
         setup: (c) => {
-          c.prod = ({ fs, roots }) => writeTo(fs, roots, ch, `${KEYTEXT}\n`);
+          c.prod = ({ fs, roots }) => writeTo(fs, roots, ch, `${SYNTH_VAL}\n`);
         },
       });
       const r = await k.run(runArgv());
@@ -294,7 +294,7 @@ describe('⑬ 全流程', () => {
       ]).toEqual([want]);
       expect(j['hits_truncated']).toBe(false);
       expect(r.err).toBe('error: E_LEAK_SCAN_HIT {}\n');
-      expect(r.out + r.err).not.toContain(KEYTEXT);
+      expect(r.out + r.err).not.toContain(SYNTH_VAL);
       expect(k.fs.names(SC.ctrl)).toEqual([]);
     },
   );
@@ -339,7 +339,7 @@ describe('⑭ 统一脱敏:任何注入的底层异常只出封闭 reason', () =
     ['工作树见证抛带标记的异常', () => kitOf({ watchThrows: true }), 'internal'],
     ['宿主未提供 leakScan 端口', () => kitOf({ leak: false }), 'internal'],
     ['缺 key(环境里没有该变量)', () => kitOf({ env: { [EPVAR]: ENDPOINT } }), 'words_missing'],
-    ['缺端点', () => kitOf({ env: { [KEYVAR]: KEYTEXT } }), 'words_missing'],
+    ['缺端点', () => kitOf({ env: { [KEYVAR]: SYNTH_VAL } }), 'words_missing'],
     [
       '采集端口抛带标记的异常',
       () =>

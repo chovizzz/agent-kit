@@ -7,7 +7,7 @@ import type {
 } from '../ports/capture.js';
 import type { Clock } from '../ports/fs.js';
 import type { SecretSource } from '../ports/wire.js';
-import { createAttemptEnd } from './attempt-end.js';
+import { createAttemptEnd, type AttemptEnd } from './attempt-end.js';
 import {
   assertLocalOnly,
   captureReceipts,
@@ -133,6 +133,27 @@ async function assertWorktreeUnchanged(
   if (handle.triggered() !== false) throw leakFail('worktree_changed');
 }
 
+/**
+ * 租约守卫:每次启动子进程前核对租约状态(持有期间启动即 `attempt_not_ended`)。
+ * 同步抛出的错误转成拒绝的 Promise(`CapturePort.launch` 的调用方只处理 Promise)。
+ */
+export function guardLaunch(
+  port: CapturePort,
+  attempt: Pick<AttemptEnd, 'assertNoLease'>,
+): CapturePort {
+  return {
+    launch: (req) => {
+      try {
+        // MUTATION-ANCHOR: M-RUN-NO-LAUNCH-UNDER-LEASE(每次启动子进程前核对租约状态:持有期间启动即 attempt_not_ended)
+        attempt.assertNoLease();
+      } catch (e) {
+        return Promise.reject(toLeakFail(e));
+      }
+      return port.launch(req);
+    },
+  };
+}
+
 async function run(i: RunSealedInput): Promise<RunOutcome> {
   // ① 入参与位置校验:任何 I/O 之前(`remote` 与未知位置 -> 零写入)
   // MUTATION-ANCHOR: M-RUN-LOCAL-FIRST(位置校验先于词表 / 文件 / 子进程:remote 零写入)
@@ -218,13 +239,7 @@ async function run(i: RunSealedInput): Promise<RunOutcome> {
     const receipts = await captureReceipts(session);
 
     // ⑥ 植入自测(任一失败不进入封存);探针子进程同样走租约守卫:持有期间不得再启动任何子进程
-    const guardedPort: CapturePort = {
-      launch: (req) => {
-        // MUTATION-ANCHOR: M-RUN-NO-LAUNCH-UNDER-LEASE(每次启动子进程前核对租约状态:持有期间启动即 attempt_not_ended)
-        attempt.assertNoLease();
-        return port.launch(req);
-      },
-    };
+    const guardedPort = guardLaunch(port, attempt);
     const selftest = await runSelfTest({
       fs,
       run_id,

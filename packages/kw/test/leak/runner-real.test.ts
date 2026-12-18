@@ -1,4 +1,11 @@
-import { chmodSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createCapturePort } from '../../src/adapters/capture-spawn.js';
@@ -17,7 +24,7 @@ import {
   type ChildMode,
 } from './cap-env.js';
 import { ENDPOINT, SAMPLE_A } from './env.js';
-import { FakeFactory, KEYTEXT, seqIds } from './sc-env.js';
+import { FakeFactory, SYNTH_VAL, seqIds } from './sc-env.js';
 import { reasonOf } from './seal-env.js';
 
 /**
@@ -85,7 +92,7 @@ function inputOf(
     uid: w.uid,
     clock: { now: () => new Date() },
     ids: seqIds(0x10000 * n),
-    keySource: () => KEYTEXT,
+    keySource: () => SYNTH_VAL,
     endpoint: ENDPOINT,
     samplesPath: words,
     capture_root: w.cap,
@@ -147,6 +154,19 @@ describe('真实采集 + 真子进程 + 植入自测', () => {
       }),
     );
     expect(v.ok && v.value.pass_sha256).toBe(r.value.pass_sha256);
+    // 子命令的输出确实落在本次运行的对应采集根里(先断言存在,再取内容)
+    const runDir = join(w.cap, r.value.run_id);
+    expect(existsSync(runDir)).toBe(true);
+    for (const [rel, want] of [
+      ['stdout.cap', 'build ok\n'],
+      ['stderr.cap', 'warn\n'],
+      ['logs/note.txt', 'log line'],
+      ['pr_draft/note.txt', 'draft'],
+    ] as const) {
+      const f = join(runDir, rel);
+      expect(existsSync(f), rel).toBe(true);
+      expect(readFileSync(f, 'utf8'), rel).toBe(want);
+    }
   });
 
   it('子命令非零退出:PASS 仍成立,退出码原样登记', async () => {
@@ -157,11 +177,11 @@ describe('真实采集 + 真子进程 + 植入自测', () => {
 
   it('⑬ 子进程输出含合成密钥(环境变量回显到 stdout)-> HIT(proc_stdout),控制目录没有新增条目', async () => {
     const before = ctrl();
-    const r = await settled(runSealed(inputOf({ echoEnv: 'KW_T_VAL' }, { KW_T_VAL: KEYTEXT })));
+    const r = await settled(runSealed(inputOf({ echoEnv: 'KW_T_VAL' }, { KW_T_VAL: SYNTH_VAL })));
     expect(r.ok && r.value.outcome).toBe('hit');
     if (!r.ok || r.value.outcome !== 'hit') return;
     expect([...new Set(r.value.hits.map((h) => h.channel_id))]).toEqual(['proc_stdout']);
-    expect(JSON.stringify(r.value)).not.toContain(KEYTEXT);
+    expect(JSON.stringify(r.value)).not.toContain(SYNTH_VAL);
     expect(ctrl()).toEqual(before);
     // 探针与生产根探针文件在命中时同样已清除
     expect(probes()).toEqual([]);

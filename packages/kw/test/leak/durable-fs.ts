@@ -357,7 +357,9 @@ export class DurableFs implements FsPort, LeakFsPort {
   }
   chmod(p: string, mode: number): Promise<void> {
     return this.mut('chmod', p, () => {
-      this.need(p).mode = mode;
+      const n = this.need(p);
+      n.mode = mode;
+      n.ctime = this.tick();
     });
   }
   fsyncDir(p: string): Promise<void> {

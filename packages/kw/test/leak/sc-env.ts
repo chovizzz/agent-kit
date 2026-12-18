@@ -23,7 +23,7 @@ import { DurableFs } from './durable-fs.js';
 import { ENDPOINT, PROBE, SAMPLE_A, SAMPLE_B } from './env.js';
 
 /** 运行时拼装的合成密钥:测试里不出现字面量形态的凭据(A10)。 */
-export const KEYTEXT = PROBE;
+export const SYNTH_VAL = PROBE;
 
 export const SC = {
   samples: '/home/u/words/samples.txt',
@@ -248,7 +248,7 @@ export function runKit(
     uid: fs.uid,
     clock: { now: () => new Date(Date.UTC(2026, 11, 18, 0, 0, 0)) },
     ids,
-    keySource: () => KEYTEXT,
+    keySource: () => SYNTH_VAL,
     endpoint: ENDPOINT,
     samplesPath: SC.samples,
     capture_root: SC.cap,
