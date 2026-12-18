@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { createAttemptEnd, type AttemptEndDeps } from '../../src/leakscan/attempt-end.js';
 import { CHANNELS, type ChannelId } from '../../src/leakscan/types.js';
 import { sha256Hex } from '../../src/util/hash.js';
+import { holds } from '../helpers/prop.js';
 import { settled } from '../helpers/settled.js';
 import { LOCAL_ROOTS, REMOTE_ROOTS, synth } from './env.js';
 import { idsOf, makeWorld, reasonOf, rootsOf, RUN, seal, passedOf, sealDirOf } from './seal-env.js';
@@ -16,8 +17,11 @@ class FakeSession {
   throwOn = false;
   /** 第 n 次调用起返回 true(0 = 不启用)。 */
   aliveFromCall = 0;
+  /** 每次调用在返回之前执行(模拟「检查进行中」发生的事)。 */
+  hook: (() => Promise<void>) | null = null;
   groupAlive = async (): Promise<boolean> => {
     this.calls++;
+    await this.hook?.();
     if (this.throwOn) throw new Error(MARK);
     return this.alive || (this.aliveFromCall > 0 && this.calls >= this.aliveFromCall);
   };
@@ -28,7 +32,13 @@ class FakeWatch {
   /** `unchanged()` 执行期间触发(事件在枚举期间到达)。 */
   fireDuringUnchanged = false;
   unchangedCalls = 0;
-  triggered = (): boolean => this.fired;
+  /** `triggered()` 的第 n 次调用起返回 true(0 = 不启用):模拟「封存过程中」才到达的事件。 */
+  firedFromTriggeredCall = 0;
+  triggeredCalls = 0;
+  triggered = (): boolean => {
+    this.triggeredCalls++;
+    return this.fired || (this.firedFromTriggeredCall > 0 && this.triggeredCalls >= this.firedFromTriggeredCall);
+  };
   unchanged = async (): Promise<boolean> => {
     this.unchangedCalls++;
     if (this.fireDuringUnchanged) this.fired = true;
@@ -78,6 +88,13 @@ describe('真实 AttemptEndPort:签发', () => {
     expect(await fails(ae.port.hold(RUN))).toBe('attempt_not_ended');
     session.alive = false;
     await expect(ae.port.hold(RUN)).resolves.toBeDefined();
+  });
+
+  it('⑧ 会话未结束时拒绝发生在见证检查之前:工作树见证没被问过(不是被后面的检查碰巧挡下)', async () => {
+    const k = kit();
+    k.session.alive = true;
+    expect(await fails(k.ae.port.hold(RUN))).toBe('attempt_not_ended');
+    expect([k.watch.triggeredCalls, k.watch.unchangedCalls]).toEqual([0, 0]);
   });
 
   it('run_id 不符 / 见证已触发 / 工作树与基准不同 / 枚举期间又被触发 -> attempt_not_ended', async () => {
@@ -134,6 +151,13 @@ describe('真实 AttemptEndPort:租约', () => {
     await lc.release();
     expect(await lc.stillHeld()).toBe(false);
     await lc.release(); // 幂等
+  });
+
+  it('stillHeld 检查进行中被 release:返回 false(状态位在检查之后还要再看一次)', async () => {
+    const { ae, session } = kit();
+    const lease = await ae.port.hold(RUN);
+    session.hook = (): Promise<void> => lease.release();
+    expect(await lease.stillHeld()).toBe(false);
   });
 
   it('单租约:并发的第二次 hold 被拒;释放之后不能再取', async () => {
@@ -221,7 +245,19 @@ describe('真实 AttemptEndPort 与 sealRun 联动', () => {
     expect(reasonOf(r)).toBe('attempt_not_ended');
   });
 
-  it('⑥ 见证在封存过程中(link 之前)触发 -> stillHeld 为 false -> 不 PASS,无 pass.json', async () => {
+  it('⑥ 工作树见证在封存过程中(hold 之后的租约检查)才触发 -> stillHeld 为 false -> 不 PASS,无 pass.json', async () => {
+    const fs = makeWorld();
+    const watch = new FakeWatch();
+    watch.firedFromTriggeredCall = 3; // hold 内问两次(均安静);第 3 次 = 封存过程中的第一次租约检查
+    const { r } = await seal(fs, {
+      attemptEnd: aeOf(rootsOf('local'), new FakeSession(), watch).port,
+    });
+    expect(reasonOf(r)).toBe('attempt_not_ended');
+    expect(watch.triggeredCalls).toBeGreaterThanOrEqual(3);
+    expect(fs.names(sealDirOf(1))).not.toContain('pass.json');
+  });
+
+  it('⑧ 进程组在封存过程中(link 之前)又出现 -> stillHeld 为 false -> 不 PASS,无 pass.json', async () => {
     const fs = makeWorld();
     const session = new FakeSession();
     session.aliveFromCall = 2; // 第 1 次是 hold;之后任何一次租约检查都看到「进程组又出现了」
@@ -233,7 +269,7 @@ describe('真实 AttemptEndPort 与 sealRun 联动', () => {
   });
 
   it('属性:hold 成功当且仅当 会话已结束 ∧ 见证安静 ∧ 工作树未变(其余任意组合都被拒)', async () => {
-    await fc.assert(
+    await holds(
       fc.asyncProperty(fc.boolean(), fc.boolean(), fc.boolean(), async (alive, fired, same) => {
         const { ae, session, watch } = kit();
         session.alive = alive;

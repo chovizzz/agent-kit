@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events';
 import type { FSWatcher } from 'node:fs';
-import { appendFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { readdirSync, rmSync, utimesSync, watch as realWatch, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import fc from 'fast-check';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -9,6 +9,7 @@ import { NodeFs } from '../../src/fs/node-fs.js';
 import { createWorktreeWatch } from '../../src/leakscan/worktree-watch.js';
 import type { FsWatchFactory, FsWatchHandle } from '../../src/ports/capture.js';
 import { sha256Hex } from '../../src/util/hash.js';
+import { holds } from '../helpers/prop.js';
 import { settled } from '../helpers/settled.js';
 import { mkPrivate } from './cap-env.js';
 import { baseFs, LeakMemFs, synth } from './env.js';
@@ -107,6 +108,50 @@ describe('WorktreeWatch:启动前基准 + 递归监视', () => {
     expect(factory.opened).toEqual([]);
   });
 
+  it('B1 就绪前窗口:同长改写并恢复 mtime(监视事件尚未交付)-> unchanged() 为 false(ctime);对照:不改为 true', async () => {
+    const { fs, factory } = world();
+    const h = await createWorktreeWatch({ fs, factory }).start('/repo');
+    const before = await fs.lstat('/repo/a.txt');
+    expect(await h.unchanged()).toBe(true); // 对照:什么都没动
+    fs.overwrite('/repo/a.txt', 'ALPHA');
+    fs.restoreMtime('/repo/a.txt', before.mtimeNs);
+    const after = await fs.lstat('/repo/a.txt');
+    // 前提钉住:大小、mtime 都与改写前逐项相同,只有 ctime 前进;且监视事件还没交付
+    expect([after.size, after.mtimeNs]).toEqual([before.size, before.mtimeNs]);
+    expect(after.ctimeNs).not.toBe(before.ctimeNs);
+    expect(h.triggered()).toBe(false);
+    expect(await h.unchanged()).toBe(false);
+  });
+
+  it('B1 端口不报 ctime -> start 失败(surface_unreadable,不静默降级);监视未开', async () => {
+    const { fs, factory } = world();
+    const noCtime = Object.create(fs) as LeakMemFs;
+    noCtime.lstat = async (p: string) => {
+      const { ctimeNs: _c, ...rest } = await fs.lstat(p);
+      void _c;
+      return rest;
+    };
+    expect(reasonOf(await settled(createWorktreeWatch({ fs: noCtime, factory }).start('/repo')))).toBe(
+      'surface_unreadable',
+    );
+    expect(factory.opened).toEqual([]);
+  });
+
+  it('B2 基准测量中端口抛出非封闭错误(带独有标记)-> launch_refused,标记不外泄;监视未开', async () => {
+    const { fs, factory } = world();
+    const bad = Object.create(fs) as LeakMemFs;
+    bad.lstat = async () =>
+      ({
+        get kind(): never {
+          throw new Error(MARK);
+        },
+      }) as never;
+    const r = await settled(createWorktreeWatch({ fs: bad, factory }).start('/repo'));
+    expect(reasonOf(r)).toBe('launch_refused');
+    if (!r.ok) expect(JSON.stringify({ d: r.detail, m: r.message, c: r.code })).not.toContain(MARK);
+    expect(factory.opened).toEqual([]);
+  });
+
   const MUTATIONS: Array<[string, (fs: LeakMemFs) => void]> = [
     ['改写同长内容(mtime 前进)', (fs) => fs.overwrite('/repo/a.txt', 'ALPHA')],
     ['追加', (fs) => fs.append('/repo/src/b.ts', 'x')],
@@ -128,7 +173,7 @@ describe('WorktreeWatch:启动前基准 + 递归监视', () => {
     });
 
   it('属性:对任意非空的变更组合 unchanged() 恒为 false;空组合恒为 true', async () => {
-    await fc.assert(
+    await holds(
       fc.asyncProperty(fc.subarray(MUTATIONS.map((_, i) => i)), async (picked) => {
         const { fs, factory } = world();
         const h = await createWorktreeWatch({ fs, factory }).start('/repo');
@@ -223,7 +268,7 @@ describe('真实 fs.watch + NodeFs', () => {
     if (tmp !== '') rmSync(tmp, { recursive: true, force: true });
   });
 
-  it('⑥ 子目录里「同长改写并恢复 mtime」:前后比较看不见,监视事件能看见(两路证据缺一不可)', async () => {
+  it('⑥ 子目录里「同长改写并恢复 mtime」:监视事件能看见,前后比较也看得见(ctime 用户态恢复不了)', async () => {
     const f = join(root, 'sub', 'f.txt');
     // 整秒 mtime:恢复后与原值逐纳秒相等(Date 只有毫秒精度,会让「恢复」本身引入差异)
     utimesSync(f, 1_700_000_000, 1_700_000_000);
@@ -241,9 +286,50 @@ describe('真实 fs.watch + NodeFs', () => {
         },
         { timeout: 15_000, interval: 50 },
       );
-      expect(await h.unchanged()).toBe(true);
+      expect(await h.unchanged()).toBe(false);
     } finally {
       h.close();
+    }
+  });
+
+  it('⑥ 监视确认就绪(同一监视已送达过事件)之后:单次写入必送达,不靠重试写入', async () => {
+    const names: string[] = [];
+    let events = 0;
+    const wrapped = ((r: string, o: object, l: (ev: string, name: unknown) => void) =>
+      (realWatch as unknown as (a: string, b: object, c: (e: string, n: unknown) => void) => ReturnType<typeof realWatch>)(
+        r,
+        o,
+        (ev, name) => {
+          names.push(String(name));
+          l(ev, name);
+        },
+      )) as unknown as WatchFn;
+    const handle = createFsWatchFactory(wrapped).open(
+      root,
+      () => events++,
+      () => undefined,
+    );
+    try {
+      let i = 0;
+      // 就绪判定:只有就绪探针文件的事件到达才算(探针重试只用于「等就绪」)
+      await vi.waitFor(
+        () => {
+          writeFileSync(join(root, `ready-${i++}.txt`), 'r');
+          expect(names.some((n) => n.includes('ready-'))).toBe(true);
+        },
+        { timeout: 15_000, interval: 50 },
+      );
+      const seen = events;
+      writeFileSync(join(root, 'single.txt'), 's'); // 就绪之后只写这一次
+      await vi.waitFor(() => expect(names.some((n) => n.endsWith('single.txt'))).toBe(true), {
+        timeout: 5_000,
+        interval: 20,
+      });
+      expect(events).toBeGreaterThan(seen);
+    } finally {
+      handle.close();
+      for (const n of readdirSync(root))
+        if (n === 'single.txt' || n.startsWith('ready-')) rmSync(join(root, n), { force: true });
     }
   });
 
@@ -255,7 +341,6 @@ describe('真实 fs.watch + NodeFs', () => {
     try {
       await vi.waitFor(
         () => {
-          appendFileSync(join(root, 'sub', 'f.txt'), '!');
           writeFileSync(join(root, 'added.txt'), 'x');
           expect(h.triggered()).toBe(true);
         },
@@ -265,7 +350,6 @@ describe('真实 fs.watch + NodeFs', () => {
     } finally {
       h.close();
       rmSync(join(root, 'added.txt'), { force: true });
-      writeFileSync(join(root, 'sub', 'f.txt'), 'abcdef');
     }
   });
 });

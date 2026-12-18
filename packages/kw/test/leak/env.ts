@@ -34,6 +34,8 @@ type Node = {
   target: Buffer;
   children: Map<string, Node>;
   mtime: bigint;
+  /** 状态变更时间:任何改动(含恢复 mtime、改权限)都前进;用户态不能设回(与真实文件系统一致)。 */
+  ctime: bigint;
   nlink: number;
 };
 
@@ -90,6 +92,7 @@ export class LeakMemFs implements LeakFsPort {
       target: Buffer.alloc(0),
       children: new Map(),
       mtime: (this.clock += 1000n),
+      ctime: this.clock,
       nlink: 1,
     };
   }
@@ -141,11 +144,13 @@ export class LeakMemFs implements LeakFsPort {
     const n = this.need(p);
     n.data = Buffer.from(data);
     n.mtime += 1000n;
+    n.ctime = this.tick();
   }
   append(p: string, data: Uint8Array | string): void {
     const n = this.need(p);
     n.data = Buffer.concat([n.data, Buffer.from(data)]);
     n.mtime += 1000n;
+    n.ctime = this.tick();
   }
   /** 换成另一个对象(新 ino)。 */
   replace(p: string, data: Uint8Array | string): void {
@@ -162,6 +167,7 @@ export class LeakMemFs implements LeakFsPort {
     const n = this.need(p);
     n.target = Buffer.from(target);
     n.mtime += 1000n;
+    n.ctime = this.tick();
   }
   special(p: string, kind: 'fifo' | 'socket' | 'device'): void {
     const { dir, name } = this.parentOf(p);
@@ -172,19 +178,39 @@ export class LeakMemFs implements LeakFsPort {
     const { dir, name } = this.parentOf(p);
     dir.children.set(name, n);
     n.nlink++;
+    n.ctime = this.tick();
   }
   remove(p: string): void {
     const { dir, name } = this.parentOf(p);
     dir.children.delete(name);
   }
   setMode(p: string, mode: number): void {
-    this.need(p).mode = mode;
+    const n = this.need(p);
+    n.mode = mode;
+    n.ctime = this.tick();
   }
   setUid(p: string, uid: number): void {
-    this.need(p).uid = uid;
+    const n = this.need(p);
+    n.uid = uid;
+    n.ctime = this.tick();
   }
   touch(p: string): void {
-    this.need(p).mtime += 1000n;
+    const n = this.need(p);
+    n.mtime += 1000n;
+    n.ctime = this.tick();
+  }
+  /** 把 mtime 设回给定值(`utimes` 式的恢复):mtime 回到旧值,但 ctime 照常前进。 */
+  restoreMtime(p: string, mtimeNs: bigint): void {
+    const n = this.need(p);
+    n.mtime = mtimeNs;
+    n.ctime = this.tick();
+  }
+  /** 当前 mtime(测试取旧值用)。 */
+  mtimeOf(p: string): bigint {
+    return this.need(p).mtime;
+  }
+  private tick(): bigint {
+    return (this.clock += 1000n);
   }
 
   private stat(n: Node): StatLite {
@@ -196,6 +222,7 @@ export class LeakMemFs implements LeakFsPort {
       uid: n.uid,
       size: n.kind === 'file' ? n.data.length : n.kind === 'symlink' ? n.target.length : 0,
       mtimeNs: n.mtime,
+      ctimeNs: n.ctime,
       nlink: n.nlink,
     };
   }

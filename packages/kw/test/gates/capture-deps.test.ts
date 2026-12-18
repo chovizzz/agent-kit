@@ -34,6 +34,20 @@ const cpNames = (code: string): string[] => {
   );
 };
 
+/** child_process 的任何出现(静态 / 默认 / 命名空间 / 动态 / require / 再导出,含无 node: 前缀写法)的次数。 */
+const cpMentions = (code: string): number =>
+  [
+    ...code
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .replace(/^\s*\/\/.*$/gm, '')
+      .matchAll(/['"`](?:node:)?child_process['"`]/g),
+  ].length;
+/** 具名 `import { … } from 'node:child_process'` 语句数(cpNames 实际能解析的那一种)。 */
+const cpNamedStatements = (code: string): number =>
+  [...code.matchAll(/import\s*\{[^}]*\}\s*from\s*['"]node:child_process['"]/g)].length;
+/** 计数一致:每一处提到 child_process 的地方都是 cpNames 解析得了的具名导入;否则名字清单有盲区。 */
+const cpUnparsed = (code: string): number => cpMentions(code) - cpNamedStatements(code);
+
 describe('依赖闸:采集适配器(KW5 S5.5-c1)', () => {
   it('adapters/ 全部文件都不引 leakscan/;ports/capture.ts 没有任何导入', () => {
     const ad = files.filter((f) => f.rel.startsWith('adapters/'));
@@ -95,6 +109,8 @@ describe('依赖闸:采集适配器(KW5 S5.5-c1)', () => {
       const code = byRel(rel);
       const names = cpNames(code);
       expect(names.length, rel).toBeGreaterThan(0);
+      expect(cpMentions(code), rel).toBeGreaterThan(0);
+      expect(cpUnparsed(code), rel).toBe(0);
       expect(
         names.every((n) => n === 'spawn' || n === 'ChildProcess'),
         rel,
@@ -113,6 +129,24 @@ describe('依赖闸:采集适配器(KW5 S5.5-c1)', () => {
       'ChildProcess',
     ]);
     expect(cpNames("import { fork } from 'node:child_process';")).toEqual(['fork']);
+  });
+
+  it('负例:默认 / 命名空间 / 动态 / require / 无前缀 / 再导出写法让计数不一致(红);具名导入一致(绿)', () => {
+    const ok = "import { spawn, type ChildProcess } from 'node:child_process';";
+    expect(cpUnparsed(ok)).toBe(0);
+    expect(cpUnparsed(`/** \`child_process\` 说明 */\n// 'node:child_process'\n${ok}`)).toBe(0);
+    for (const code of [
+      "import cp from 'node:child_process';",
+      "import * as cp from 'node:child_process';",
+      "const cp = await import('node:child_process');",
+      "const cp = require('node:child_process');",
+      "import { spawn } from 'child_process';",
+      'const cp = await import(`node:child_process`);',
+      "export { spawn } from 'node:child_process';",
+      `${ok}\nconst x = await import('node:child_process');`,
+      "import type { ChildProcess } from 'node:child_process';",
+    ])
+      expect(cpUnparsed(code), code).toBeGreaterThan(0);
   });
 
   it('助手只在自己是进程入口时运行(被 import 时无副作用);读 argv / env 只在这个文件', () => {

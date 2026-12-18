@@ -10,7 +10,7 @@ import { sha256Hex } from '../util/hash.js';
 import { EntryQuota, isCanonicalPath, treeDigest } from './entries.js';
 import { enumerateIndependent } from './enumerate.js';
 import { DEFAULT_SCAN_LIMITS } from './scan.js';
-import { leakFail } from './types.js';
+import { leakFail, mapIo } from './types.js';
 
 /**
  * 工作树写操作见证(CONTRACT §19.19;S5.5-c1;`WorktreeWatch` 端口的实现):
@@ -27,7 +27,7 @@ export type WorktreeWatchDeps = {
 
 async function measure(fs: LeakFsPort, root: string): Promise<WorktreeBaseline> {
   const quota = new EntryQuota(DEFAULT_SCAN_LIMITS.files);
-  const entries = await enumerateIndependent(fs, root, '', quota);
+  const entries = await enumerateIndependent(fs, root, '', quota, { ctime: true });
   const first = entries[0];
   // 工作树是目录树:根必须是真实目录(链接 / 文件根一律失败,不跟随)
   if (first === undefined || first.kind !== 'dir' || first.rel.length !== 0)
@@ -42,12 +42,21 @@ async function measure(fs: LeakFsPort, root: string): Promise<WorktreeBaseline> 
       bytes += e.kind === 'symlink' ? (e.link?.length ?? 0) : e.size;
     }
   }
+  // ctime 是用户态不能恢复的状态变更时间:端口不报 ctime 就无法给出这一路证据 -> 失败(不静默降级)
+  const ctimes: string[] = [];
+  for (const e of entries) {
+    if (e.ctimeNs === undefined) throw leakFail('surface_unreadable');
+    ctimes.push(e.ctimeNs.toString());
+  }
   return {
     root_sha256: sha256Hex(root),
     files,
     dirs,
     bytes,
-    meta_sha256: treeDigest(entries.map((e) => ({ ...e, sha: null }))),
+    // MUTATION-ANCHOR: M-CAP-WATCH-CTIME(元数据摘要必须含每项 ctime:就绪前窗口内「同长改写 + 恢复 mtime」只有 ctime 看得见)
+    meta_sha256: sha256Hex(
+      `${treeDigest(entries.map((e) => ({ ...e, sha: null })))}\0ctime\0${ctimes.join(',')}`,
+    ),
   };
 }
 
@@ -63,7 +72,13 @@ export function createWorktreeWatch(deps: WorktreeWatchDeps): WorktreeWatch {
   return {
     async start(root: string): Promise<WorktreeWatchHandle> {
       if (!isCanonicalPath(root)) throw leakFail('launch_refused');
-      const baseline = await measure(fs, root);
+      let baseline: WorktreeBaseline;
+      try {
+        baseline = await measure(fs, root);
+      } catch (e) {
+        // 封闭 reason:本模块签发的失败原样重建,其余任何值(含端口自带的错误)一律 launch_refused,不外泄原文
+        throw mapIo(e, 'launch_refused');
+      }
       let fired = false;
       let watcher: FsWatchHandle;
       try {

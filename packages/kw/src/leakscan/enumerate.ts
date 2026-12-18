@@ -24,6 +24,7 @@ export async function enumerateIndependent(
   root: string,
   rootRel: string,
   quota: EntryQuota,
+  opts: { readonly ctime?: boolean } = {},
 ): Promise<EntryMeta[]> {
   const out: EntryMeta[] = [];
   const stack: string[] = [rootRel];
@@ -46,7 +47,8 @@ export async function enumerateIndependent(
         throw mapIo(e, 'surface_unreadable');
       }
     }
-    out.push(metaOf(Buffer.from(rel, 'utf8'), kind, st, link));
+    const meta = metaOf(Buffer.from(rel, 'utf8'), kind, st, link);
+    out.push(opts.ctime === true && st.ctimeNs !== undefined ? { ...meta, ctimeNs: st.ctimeNs } : meta);
     if (kind !== 'dir') continue;
     let names: string[];
     try {

@@ -23,6 +23,7 @@ import {
   type CaptureSession,
 } from '../../src/ports/capture.js';
 import { sha256Hex } from '../../src/util/hash.js';
+import { holds } from '../helpers/prop.js';
 import { spawnNodeForCapture } from '../helpers/real-process.js';
 import {
   CHILD_SCRIPT,
@@ -50,7 +51,7 @@ afterAll(() => dropCapWorld(w));
 
 let seq = 0;
 const rid = (p: string): string => `${p}-${(++seq).toString(36)}`;
-const SECRET = `kwcap${synth('cap-secret', 16)}`;
+const PAYLOAD = `kwcap${synth('cap-payload', 16)}`;
 const DIR_TABLE = [
   ['KW_CAPTURE_LOGS', 'logs'],
   ['KW_CAPTURE_ERROR_OUTPUT', 'error_output'],
@@ -144,7 +145,7 @@ describe('S5.5-c1 采集:内容落点与凭据', () => {
   });
 
   it('属性:任意内容 / 任意目录频道子集 -> 内容逐字节落在对应根,6 个 capture_id 恒互异', async () => {
-    await fc.assert(
+    await holds(
       fc.asyncProperty(
         fc.string({ maxLength: 40 }),
         fc.string({ maxLength: 40 }),
@@ -162,7 +163,7 @@ describe('S5.5-c1 采集:内容落点与凭据', () => {
           expect(new Set(ids).size).toBe(6);
         },
       ),
-      { numRuns: 6 },
+      { numRuns: 6, endOnFailure: true },
     );
   }, 90_000);
 });
@@ -186,6 +187,7 @@ describe('S5.5-c1 采集:启动前拒绝与相对创建', () => {
     pre: (dir: string) => void,
     over: Partial<Parameters<typeof encodeHelperConfig>[0]> = {},
     flag?: string,
+    preload?: string,
   ) {
     const dir = join(w.cap, id);
     mkPrivate(dir);
@@ -207,7 +209,7 @@ describe('S5.5-c1 采集:启动前拒绝与相对创建', () => {
       ...over,
     };
     return await new Promise<{ line: string; names: string[] }>((resolve) => {
-      const c = spawnNodeForCapture(process.execPath, [w.helperPath, encodeHelperConfig(cfg)], {
+      const c = spawnNodeForCapture(process.execPath, [...(preload === undefined ? [] : ['--require', preload]), w.helperPath, encodeHelperConfig(cfg)], {
         cwd: '/',
         env: {},
         stdio: ['pipe', 'pipe', 'ignore'],
@@ -229,6 +231,52 @@ describe('S5.5-c1 采集:启动前拒绝与相对创建', () => {
     });
     expect(readText(join(w.cap, 'hx1', 'stdout.cap'))).toBe('KEEP');
     expect(existsSync(flag)).toBe(false);
+  });
+
+  it('② 预置的采集文件权限位恰为 0600(模式复核挡不住,只有 O_EXCL 能拒)-> 助手拒绝,原内容不动,子进程未启动', async () => {
+    for (const [id, name] of [
+      ['hx3', 'stdout.cap'],
+      ['hx4', 'stderr.cap'],
+    ] as const) {
+      const flag = join(w.work, `flag-${id}`);
+      const r = await runHelper(
+        id,
+        (d) => {
+          const f = join(d, name);
+          writeFileSync(f, 'KEEP', { mode: 0o600 });
+          chmodSync(f, 0o600);
+        },
+        {},
+        flag,
+      );
+      expect(parseReport(r.line), name).toEqual({
+        v: 1,
+        ok: false,
+        reason: 'launch_refused',
+        group_gone: true,
+      });
+      expect(readText(join(w.cap, id, name)), name).toBe('KEEP');
+      expect(existsSync(flag), name).toBe(false);
+    }
+  });
+
+  it('助手建好目录后复核类型与权限位:umask 使目录不是 0700 -> launch_refused,子进程未启动;对照:同一预加载下 umask 不影响时(0000)成功', async () => {
+    const pre = (mask: string): string => {
+      const f = join(w.tmp, `umask-${mask}.cjs`);
+      writeFileSync(f, `process.umask(0o${mask});\n`);
+      return f;
+    };
+    const flag = join(w.work, 'flag-um1');
+    const r = await runHelper('hum1', () => undefined, {}, flag, pre('100'));
+    expect(parseReport(r.line)).toEqual({
+      v: 1,
+      ok: false,
+      reason: 'launch_refused',
+      group_gone: true,
+    });
+    expect(existsSync(flag)).toBe(false);
+    const good = await runHelper('hum2', () => undefined, {}, undefined, pre('000'));
+    expect(parseReport(good.line)?.ok).toBe(true);
   });
 
   it('② 采集文件位置上是符号链接 -> 助手拒绝(O_NOFOLLOW|O_EXCL),被指向的文件不动', async () => {
@@ -434,27 +482,27 @@ describe('S5.5-c1 采集:进程组与中止', () => {
     const tap = newTap();
     const s = await ok(
       portOf(w, { tap }),
-      reqOf(w, id, { echoEnv: 'KW_TEST_SECRET', exit: 3 }, { env: { KW_TEST_SECRET: SECRET } }),
+      reqOf(w, id, { echoEnv: 'KW_TEST_VAL', exit: 3 }, { env: { KW_TEST_VAL: PAYLOAD } }),
     );
-    expect(readText(s.roots.proc_stdout)).toContain(SECRET);
+    expect(readText(s.roots.proc_stdout)).toContain(PAYLOAD);
     const seen = JSON.stringify({ o: s.outcome, r: s.roots, c: await s.receipts() });
-    expect(seen).not.toContain(SECRET);
-    expect(tap.reports.join('')).not.toContain(SECRET);
-    expect(JSON.stringify(tap.calls.map((c) => c.args))).not.toContain(SECRET);
+    expect(seen).not.toContain(PAYLOAD);
+    expect(tap.reports.join('')).not.toContain(PAYLOAD);
+    expect(JSON.stringify(tap.calls.map((c) => c.args))).not.toContain(PAYLOAD);
     expect(tap.calls[0]?.envKeys).toEqual(
-      expect.arrayContaining(['KW_TEST_SECRET', ...DIR_TABLE.map(([k]) => k)]),
+      expect.arrayContaining(['KW_TEST_VAL', ...DIR_TABLE.map(([k]) => k)]),
     );
   });
 
   it('⑤ 子进程启动失败(可执行文件不存在):refused,结果与报告行不含密钥', async () => {
     const id = rid('sf');
     const tap = newTap();
-    const q = reqOf(w, id, {}, { env: { KW_TEST_SECRET: SECRET } });
+    const q = reqOf(w, id, {}, { env: { KW_TEST_VAL: PAYLOAD } });
     const bad = { ...q, child: { ...q.child, file: join(w.tmp, 'no-such-binary') } };
     const r = await portOf(w, { tap }).launch(bad);
     expect(r).toEqual({ kind: 'refused' });
-    expect(tap.reports.join('')).not.toContain(SECRET);
-    expect(JSON.stringify(r)).not.toContain(SECRET);
+    expect(tap.reports.join('')).not.toContain(PAYLOAD);
+    expect(JSON.stringify(r)).not.toContain(PAYLOAD);
   });
 
   async function hungPid(id: string): Promise<number> {
@@ -463,29 +511,38 @@ describe('S5.5-c1 采集:进程组与中止', () => {
     return Number(/HUNG:(\d+)/.exec(readText(f))?.[1]);
   }
 
-  it('⑤ 中止信号(运行中):助手 SIGKILL 整组并确认消失 -> aborted;结果不含密钥;子进程已死', async () => {
-    const id = rid('ab');
+  /** 受控中止:先确认子进程已启动再中止;适配器等助手退出的上限收紧到 3 秒(助手不响应中止时以断言失败收场,不拖到用例超时)。 */
+  async function abortRun(id: string, reason?: unknown) {
     const ac = new AbortController();
-    const p = portOf(w).launch(
-      reqOf(w, id, { hang: true }, { signal: ac.signal, env: { KW_TEST_SECRET: SECRET } }),
+    const p = portOf(w, { limits: { helper_abort_wait_ms: 3000 } }).launch(
+      reqOf(w, id, { hang: true }, { signal: ac.signal, env: { KW_TEST_VAL: PAYLOAD } }),
     );
     const pid = await hungPid(id);
-    ac.abort();
-    const r = await p;
+    try {
+      ac.abort(reason);
+      return { r: await p, pid };
+    } finally {
+      try {
+        process.kill(-pid, 'SIGKILL'); // 正常路径上已死;助手不响应中止时由测试自己收拾
+      } catch {
+        /* 已退出 */
+      }
+    }
+  }
+
+  it('⑤ 中止信号(运行中):助手 SIGKILL 整组并确认消失 -> aborted;结果不含密钥;子进程已死', async () => {
+    const { r, pid } = await abortRun(rid('ab'));
     expect(r).toEqual({ kind: 'aborted' });
-    expect(JSON.stringify(r)).not.toContain(SECRET);
+    expect(JSON.stringify(r)).not.toContain(PAYLOAD);
     expect(alive(pid)).toBe(false);
   });
 
-  it('⑤ 超时(AbortSignal.timeout)同样 -> aborted,子进程已死', async () => {
+  it('⑤ 超时语义(以 TimeoutError 为原因的中止)同样 -> aborted,子进程已死', async () => {
     const id = rid('to');
-    const r = await portOf(w).launch(
-      reqOf(w, id, { hang: true }, { signal: AbortSignal.timeout(8000) }),
-    );
+    const { r, pid } = await abortRun(id, new DOMException('timed out', 'TimeoutError'));
     expect(r).toEqual({ kind: 'aborted' });
-    const m = /HUNG:(\d+)/.exec(readText(join(w.cap, id, 'stdout.cap')));
-    expect(m, '子进程应已在超时之前启动').not.toBeNull();
-    expect(alive(Number(m?.[1]))).toBe(false);
+    expect(readText(join(w.cap, id, 'stdout.cap'))).toContain(`HUNG:${pid}`);
+    expect(alive(pid)).toBe(false);
   });
 
   it('入口信号已中止 -> aborted:不建目录、不启助手', async () => {
@@ -606,7 +663,7 @@ describe('S5.5-c1 采集:真实捕获的根可被扫描', () => {
     const dirty = await scanOf(
       await ok(
         portOf(w),
-        reqOf(w, rid('sd'), { echoEnv: 'KW_TEST_SECRET' }, { env: { KW_TEST_SECRET: PROBE } }),
+        reqOf(w, rid('sd'), { echoEnv: 'KW_TEST_VAL' }, { env: { KW_TEST_VAL: PROBE } }),
       ),
     );
     expect(dirty.verdict).toBe('hit');
