@@ -638,6 +638,14 @@ describe('S5.5-c1 采集:凭据签发前的复核', () => {
 });
 
 describe('S5.5-c1 采集:真实捕获的根可被扫描', () => {
+  /** 先断言「回执取得成功」(状态),再取字段;失败是断言失败而不是泄漏扫描的异常。 */
+  async function receiptsOf(s: CaptureSession) {
+    const [settled] = await Promise.allSettled([captureReceipts(s)]);
+    expect(settled?.status, 'captureReceipts 取得成功').toBe('fulfilled');
+    if (settled?.status !== 'fulfilled') throw new Error('captureReceipts rejected');
+    return settled.value;
+  }
+
   async function scanOf(s: CaptureSession) {
     const samplesDir = mkPrivate(join(w.tmp, 'words'));
     const samples = join(samplesDir, 'samples.txt');
@@ -661,7 +669,7 @@ describe('S5.5-c1 采集:真实捕获的根可被扫描', () => {
         external_out: w.out,
         tool_worktree: w.repo,
       },
-      receipts: await captureReceipts(s),
+      receipts: await receiptsOf(s),
     });
   }
 
@@ -681,7 +689,8 @@ describe('S5.5-c1 采集:真实捕获的根可被扫描', () => {
   it('launchCapture 把 ok 联合收成会话;captureReceipts 的凭据形状被扫描器接受(上一条已走通)', async () => {
     const r = await launchCapture(portOf(w), reqOf(w, rid('lc')));
     expect(Object.keys(r.roots).sort()).toEqual([...CAPTURE_CHANNELS].sort() as CaptureChannelId[]);
-    const rc = await captureReceipts(r);
+    const rc = await receiptsOf(r);
     expect(Object.keys(rc).sort()).toEqual([...CAPTURE_CHANNELS].sort());
+    expect(new Set(Object.values(rc).map((x) => x.capture_id)).size).toBe(CAPTURE_CHANNELS.length);
   });
 });
