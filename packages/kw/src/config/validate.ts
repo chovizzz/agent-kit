@@ -14,6 +14,7 @@ import { normalizeEndpoint } from '../util/endpoint.js';
 import { compileSafeRegex } from '../util/regex.js';
 import type { Approval, EntityTypeCfg, ValidatedConfig, ValidatedSource } from './types.js';
 import { parseRealCorpusBlock } from './real-corpus.js';
+import { parseSyntheticBatchBlock } from './synthetic-batch.js';
 import { parseStrictYaml } from './yaml.js';
 import type { Format, ScopeRule } from '../ports/types.js';
 
@@ -542,6 +543,7 @@ export async function validateConfig(text: string, deps: ValidateDeps): Promise<
     'scan',
     'approvals',
     'real_corpus',
+    'synthetic_batch',
   ]);
   if (eg['allow_categories'] === undefined) bad('egress.allow_categories', 'required');
   const allow_categories = strList(eg['allow_categories'], 'egress.allow_categories');
@@ -567,6 +569,11 @@ export async function validateConfig(text: string, deps: ValidateDeps): Promise<
   const real_corpus =
     eg['real_corpus'] === undefined ? undefined : parseRealCorpusBlock(eg['real_corpus']);
   if (real_corpus !== undefined && corpus !== 'real') bad('egress.real_corpus', 'not_for_corpus');
+  // KW5 S5.2c-2(§19.25):`egress.synthetic_batch` 与 `corpus` 取值无关;只验形状(键集 / 绝对规范路径字面),不 stat、不读两个文件
+  const synthetic_batch =
+    eg['synthetic_batch'] === undefined
+      ? undefined
+      : parseSyntheticBatchBlock(eg['synthetic_batch']);
 
   // model
   const mo = asObj(top['model'], 'model');
@@ -911,6 +918,7 @@ export async function validateConfig(text: string, deps: ValidateDeps): Promise<
       scan,
       approvals,
       ...(real_corpus !== undefined ? { real_corpus } : {}),
+      ...(synthetic_batch !== undefined ? { synthetic_batch } : {}),
     },
     model: {
       adapter: adapter as ValidatedConfig['model']['adapter'],

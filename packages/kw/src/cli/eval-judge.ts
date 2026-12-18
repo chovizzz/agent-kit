@@ -5,12 +5,10 @@
  */
 import { httpWireVersion } from '../adapters/registry.js';
 import { judgePairs, buildQualityReport } from '../eval/judge-run.js';
-import { assertContractScale, digestOf, parseFreeze, parsePairs } from '../eval/judge-pairs.js';
-import type { Freeze, JudgePair } from '../eval/judge-pairs.js';
 import { verifyQualityReport } from '../eval/judge-quality.js';
 import type { QualityReport } from '../eval/judge-quality.js';
 import type { ValidatedConfig } from '../config/types.js';
-import { mkdirs, readSmallFile, writeNewFile } from '../fs/util.js';
+import { mkdirs, writeNewFile } from '../fs/util.js';
 import {
   createModelSupportJudge,
   JUDGE_PROMPT_VERSION,
@@ -21,32 +19,9 @@ import { isLoopbackHost, splitEndpoint } from '../util/endpoint.js';
 import { canonicalJson, sha256Hex, utf8 } from '../util/hash.js';
 import { approveForJudgeEval, guardOf, JUDGE_EVAL_CATEGORY, wireModel } from './compose.js';
 import type { CliHost } from './host.js';
+import { loadFrozenPairs } from './judge-pairs-load.js';
 
-const bad = (reason: string): never => {
-  throw new KwError('E_EVAL_JUDGE_PAIRS', { reason });
-};
-
-async function readFrozen(host: CliHost, name: string): Promise<Uint8Array> {
-  let b: Uint8Array | null;
-  try {
-    b = await readSmallFile(host.fs, `${host.fixtureRoot}/judge-quality/${name}`);
-  } catch {
-    return bad(`unreadable:${name}`);
-  }
-  return b ?? bad(`missing:${name}`);
-}
-
-/** 读冻结对集:FREEZE.json、PAIRS.sha256、pairs.json 三者互相核对;任何不符 -> E_EVAL_JUDGE_PAIRS(在构造适配器之前)。 */
-export async function loadFrozenPairs(
-  host: CliHost,
-): Promise<{ freeze: Freeze; pairs: JudgePair[] }> {
-  const freeze = parseFreeze(await readFrozen(host, 'FREEZE.json'));
-  const digests = new TextDecoder().decode(await readFrozen(host, 'PAIRS.sha256'));
-  if (digestOf(digests, 'pairs.json') !== freeze.pairs_sha256) bad('digest_file_mismatch');
-  const pairs = parsePairs(await readFrozen(host, 'pairs.json'), freeze.pairs_sha256);
-  assertContractScale(pairs);
-  return { freeze, pairs };
-}
+export { loadFrozenPairs } from './judge-pairs-load.js';
 
 export async function cmdEvalJudge(
   host: CliHost,

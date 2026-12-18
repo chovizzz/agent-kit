@@ -19,6 +19,7 @@ import {
 } from './compose.js';
 import type { RealCorpusPass } from '../realcorpus/gate.js';
 import type { EvalPlan } from '../realcorpus/run-plan.js';
+import type { SyntheticPlan } from '../realcorpus/synthetic-plan.js';
 import {
   outboundNoEntropyScannerOf,
   provenanceOf,
@@ -36,6 +37,7 @@ import { assembleRealBuild, assembleRealEval } from './real-gate.js';
 import type { CliHost } from './host.js';
 import { cmdCorpusExport } from './corpus-export.js';
 import { cmdEvalJudge } from './eval-judge.js';
+import { runJudgeEstimate } from './judge-estimate.js';
 import { cmdLeakScan } from './leak-scan.js';
 import { cmdMcp } from './mcp.js';
 import { loadConfig, readConfig, statusOf } from './status.js';
@@ -241,9 +243,37 @@ export async function runCli(argv: readonly string[], host: CliHost): Promise<nu
       }
       case 'mcp':
         return await cmdMcp(host, await loadConfig(host, p.config), c.release);
-      case 'eval-judge':
+      case 'eval-judge': {
+        // `--estimate`(S5.2c-2,§19.25):合成批计划与估算的窄入口,只收 real 配置;非估算入口对 real 仍经 `loadConfig` 恒拒(`cli_not_wired`)
+        if (c.estimate) {
+          const { cfg } = await readConfig(host, p.config);
+          // MUTATION-ANCHOR: M-SYNBATCH-JUDGE-EST-REAL-ONLY(非 real 带 --estimate 不拒 -> 夹具路径静默出报告,用例红)
+          if (cfg.project.corpus !== 'real')
+            throw new KwError('E_REFUSED', { reason: 'judge_estimate_real_only' });
+          const r = await runJudgeEstimate(
+            { fs: readOnlyFsOf(host.fs), fixtureRoot: host.fixtureRoot },
+            cfg,
+            // 写端口只在带 `--write-report` 时构造(默认路径零写入)
+            c.writeReport
+              ? createEstimateReportSink<SyntheticPlan>({
+                  fs: host.fs,
+                  uid: host.uid,
+                  toolRepoRoot: host.toolRepoRoot,
+                  cfg,
+                })
+              : undefined,
+          );
+          emit(host, p.json, r.fields);
+          if (r.reports !== undefined)
+            host.stderr(
+              `report judge_quality ${r.reports.judge_quality}\nreport smoke ${r.reports.smoke}\n`,
+            );
+          return r.exit;
+        }
+        // MUTATION-ANCHOR: M-SYNBATCH-JUDGE-NONEST-REFUSE(非估算入口对 real 放行 -> `loadConfig` 恒拒用例红;real 的 Q3 代码闸解除属 S5.4)
         await cmdEvalJudge(host, await loadConfig(host, p.config), (f) => emit(host, p.json, f));
         return 0;
+      }
       case 'corpus-export':
         await cmdCorpusExport(host, c, (f) => emit(host, p.json, f));
         return 0;

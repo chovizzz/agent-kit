@@ -19,7 +19,7 @@ export type Command =
       writeReport: boolean;
       buildPlanSha256: string | undefined;
     }
-  | { cmd: 'eval-judge' }
+  | { cmd: 'eval-judge'; estimate: boolean; writeReport: boolean }
   | { cmd: 'export' }
   | {
       cmd: 'corpus-export';
@@ -171,8 +171,19 @@ export function parseArgs(argv: readonly string[]): Parsed {
         buildPlanSha256: v('--build-plan-sha256'),
       });
     }
+    case 'eval-judge': {
+      take('--estimate', false);
+      take('--write-report', false);
+      // `--write-report` 只与 `--estimate` 搭配(S5.2c-2,§19.25):单独出现是参数错
+      if (flags.has('--write-report') && !flags.has('--estimate'))
+        throw bad('write_report_requires_estimate');
+      return done({
+        cmd: 'eval-judge',
+        estimate: flags.has('--estimate'),
+        writeReport: flags.has('--write-report'),
+      });
+    }
     case 'status':
-    case 'eval-judge':
     case 'export':
       return done({ cmd });
     default:
