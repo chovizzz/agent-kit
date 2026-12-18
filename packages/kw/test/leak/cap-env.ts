@@ -56,7 +56,11 @@ export function makeCapWorld(): CapWorld {
   writeFileSync(join(repo, 'tracked.txt'), 'tracked content\n');
   writeFileSync(join(repo, '.gitignore'), 'ignored.txt\n');
   writeFileSync(join(repo, 'ignored.txt'), 'ignored content\n');
-  const helperPath = join(transpileClosure(join(tmp, 'h'), 'adapters/capture-helper.ts'), 'adapters', 'capture-helper.js');
+  const helperPath = join(
+    transpileClosure(join(tmp, 'h'), 'adapters/capture-helper.ts'),
+    'adapters',
+    'capture-helper.js',
+  );
   const fs = new NodeFs();
   const uid = process.getuid?.() ?? -1;
   const guard = new PathGuard({ fs, uid, toolRepoRoot: repo, allowInsideGit: false });
