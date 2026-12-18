@@ -7,6 +7,7 @@
  */
 import { KwError } from '../ports/errors.js';
 import { canonicalJson, sha256Hex } from '../util/hash.js';
+import type { SyntheticPlan } from './synthetic-plan.js';
 
 export const RUN_PLAN_VERSION = 'kw_run_plan:1';
 
@@ -32,6 +33,12 @@ export type BuildPlan = {
     readonly worst: number;
   };
 };
+
+/**
+ * 运行计划联合(`kw_run_plan:1` 版本键不变,新 `kind` 值只增):`build`(S5.2b-1)与合成批的 `judge_quality` / `smoke`(S5.2c-2,§19.25)。
+ * 已发布的 build 计划摘要不变(有 golden 向量钉住)。
+ */
+export type RunPlan = BuildPlan | EvalPlan | SyntheticPlan;
 
 /** 构造计划的入参:派生字段(`per_pass` / `worst` / `curate`)不由调用方给。 */
 export type BuildPlanInput = {
@@ -233,6 +240,3 @@ export function evalPlanOf(i: EvalPlanInput): EvalPlan {
     }),
   });
 }
-
-/** 运行计划总类型(S5.2c-2 再增质量批 / 冒烟计划)。 */
-export type RunPlan = BuildPlan | EvalPlan;
