@@ -232,9 +232,15 @@ describe('真实 fs.watch + NodeFs', () => {
       factory: createFsWatchFactory(),
     }).start(root);
     try {
-      writeFileSync(f, 'zzzzzz');
-      utimesSync(f, 1_700_000_000, 1_700_000_000);
-      await vi.waitFor(() => expect(h.triggered()).toBe(true), { timeout: 15_000 });
+      // 监视流的就绪是异步的(首个监视可能漏掉紧随其后的写入):每轮重做同一「同长改写并恢复」,直到事件被看见
+      await vi.waitFor(
+        () => {
+          writeFileSync(f, 'zzzzzz');
+          utimesSync(f, 1_700_000_000, 1_700_000_000);
+          expect(h.triggered()).toBe(true);
+        },
+        { timeout: 15_000, interval: 50 },
+      );
       expect(await h.unchanged()).toBe(true);
     } finally {
       h.close();

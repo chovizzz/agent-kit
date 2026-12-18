@@ -54,11 +54,13 @@ export function createAttemptEnd(d: AttemptEndDeps): AttemptEnd {
   // MUTATION-ANCHOR: M-CAP-ATTEMPT-SURFACES(证明的频道集合必须恰为全部适用频道(含工作树):多 / 少一个都拒)
   if (keys.length !== applicable.length || !applicable.every((id) => typeof given[id] === 'string'))
     throw leakFail('coverage_mismatch');
-  const surfaces = applicable.map((id) => {
-    const root = given[id];
-    if (!isCanonicalPath(root)) throw leakFail('surface_missing');
-    return Object.freeze({ channel_id: id, root_sha256: sha256Hex(root) });
-  });
+  const surfaces = Object.freeze(
+    applicable.map((id) => {
+      const root = given[id];
+      if (!isCanonicalPath(root)) throw leakFail('surface_missing');
+      return Object.freeze({ channel_id: id, root_sha256: sha256Hex(root) });
+    }),
+  );
   const { session, watch, ids } = d;
   if (
     typeof session?.groupAlive !== 'function' ||

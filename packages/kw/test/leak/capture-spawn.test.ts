@@ -356,12 +356,12 @@ describe('S5.5-c1 采集:启动前拒绝与相对创建', () => {
         expect(tap.calls, name).toHaveLength(0);
         expect(existsSync(join(root, id)), name).toBe(false);
       }
+      expect(await fingerprint(w, w.repo)).toBe(repoBefore);
+      expect(await fingerprint(w, w.data)).toBe(dataBefore);
     } finally {
       rmSync(join(w.repo, 'capin'), { recursive: true, force: true });
       rmSync(join(w.data, 'sub'), { recursive: true, force: true });
     }
-    expect(await fingerprint(w, w.repo)).toBe(repoBefore);
-    expect(await fingerprint(w, w.data)).toBe(dataBefore);
   });
 
   it('调用方 env 含 KW_CAPTURE_* 四个名字之一 -> refused(不静默覆盖),零写入', async () => {
