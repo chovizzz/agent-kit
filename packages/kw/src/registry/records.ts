@@ -122,6 +122,8 @@ const SEAL_ID = /^[0-9a-f]{32}$/;
 // 只校验形状与取值范围(不取时间、不解析成 Date:本模块零时钟依赖)
 const ISO = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])T([01]\d|2[0-3]):[0-5]\d:[0-5]\d\.\d{3}Z$/;
 const NAME = /^[a-z0-9_]{1,40}$/;
+/** 作对象键用的名字:另拒 `__proto__`(普通对象赋值会触发原型 setter 而静默丢键)。 */
+const KEY_NAME = (k: string): boolean => NAME.test(k) && k !== '__proto__';
 const TEXT_MAX = 128;
 const MAP_MAX = 32;
 
@@ -169,7 +171,7 @@ const stringMap = <T extends string>(v: unknown, val: (x: unknown) => T): Record
   if (ks.length < 1 || ks.length > MAP_MAX) throw bad();
   const out: Record<string, T> = {};
   for (const k of ks) {
-    if (!NAME.test(k)) throw bad();
+    if (!KEY_NAME(k)) throw bad();
     out[k] = val(v[k]);
   }
   return out;
@@ -352,7 +354,7 @@ const outcomeOf = (kind: AttemptKind, v: unknown): BuildOutcome | EvalOutcome =>
   if (ks.length < 1 || ks.length > MAP_MAX) throw bad();
   const th: Record<string, boolean> = {};
   for (const k of ks) {
-    if (!NAME.test(k)) throw bad();
+    if (!KEY_NAME(k)) throw bad();
     th[k] = bool(t[k]);
   }
   return Object.freeze({

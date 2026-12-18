@@ -82,6 +82,8 @@ describe('start 记录', () => {
     ['闸状态非 passed', (i) => (i['gates'] = { g1: 'failed' })],
     ['闸为空', (i) => (i['gates'] = {})],
     ['提示词版本为空', (i) => (i['prompt_versions'] = {})],
+    // 普通对象赋值 `__proto__` 会触发原型 setter 而静默丢键(此前会被当成「一个合法版本」放行)
+    ['提示词版本键为 __proto__', (i) => (i['prompt_versions'] = JSON.parse('{"__proto__":"v1"}'))],
     ['预算引用多键', (i) => (i['budget_confirmation_ref'] = { quota_id: h64('q'), x: 1 })],
     ['数值不可序列化', (i) => (i['model'] = Number.NaN)],
   ];

@@ -126,12 +126,21 @@ describe('deriveAggregate(纯函数)', () => {
     );
   });
   it('P8 集合顺序置换不变(含整体倒序与按种子的随机置换;置换确实改变了顺序)', async () => {
-    const mix = (id: string, seed: number): number =>
-      [...id].reduce((h, c) => (h * 31 + c.charCodeAt(0) + seed) | 0, 7);
+    // 按种子的 Fisher–Yates(线性同余);同长 run_id 的多项式哈希加同一偏移不改变次序,不能用来置换
+    const shuffle = <T>(a: readonly T[], seed: number): T[] => {
+      const r = [...a];
+      let x = seed | 0 || 1;
+      for (let i = r.length - 1; i > 0; i--) {
+        x = (Math.imul(x, 1103515245) + 12345) | 0;
+        const j = (x >>> 0) % (i + 1);
+        [r[i], r[j]] = [r[j] as T, r[i] as T];
+      }
+      return r;
+    };
     let moved = 0;
     await holds(
       fc.property(arbFacts, fc.constantFrom('build', 'eval'), fc.integer(), (s, kind, seed) => {
-        const rnd = [...s].sort((a, b) => mix(a.run_id, seed) - mix(b.run_id, seed));
+        const rnd = shuffle(s, seed);
         const rev = [...s].reverse();
         if (rnd.some((x, i) => x.run_id !== s[i]?.run_id)) moved++;
         expect(deriveAggregate(kind, rnd)).toEqual(deriveAggregate(kind, s));
