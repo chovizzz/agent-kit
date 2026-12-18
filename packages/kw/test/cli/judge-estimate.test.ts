@@ -196,7 +196,7 @@ describe('P22:不读 egress.synthetic_batch 指向的两个文件(M-SYNBATCH-NO-
         touched.filter((p) => p.includes(n)),
         n,
       ).toEqual([]);
-    expect(touched.filter((p) => p.includes('/corpus'))).toEqual([]);
+    expect(w.fsLog.filter((o) => (o.path ?? '').includes('/corpus')).map((o) => `${o.op} ${o.path}`)).toEqual([]);
     expect(w.envLog.gets).toEqual([]);
   });
 });
@@ -310,6 +310,8 @@ describe('P18:端到端 -- 只换协议 / 只换对集 / 只换模型 -> 两个�
 describe('拒绝路径(零写入、零工厂、零 env)', () => {
   it('非 real 配置带 --estimate -> E_REFUSED{judge_estimate_real_only}(退出码 3)', async () => {
     const e = cliEnv();
+    // 夹具配置必须先落盘并通过配置校验:否则退出码 2(配置错)掩盖真正要测的拒绝
+    expect((await e.run(['init', '--name', 'demo', '--fixture'])).code).toBe(0);
     const r = await e.run(['eval-judge', '--estimate', '--config', FIXTURE_CONFIG]);
     expect(r.code).toBe(3);
     expect(r.err).toContain('E_REFUSED');
