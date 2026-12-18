@@ -54,6 +54,22 @@ const ANSWER = 'm-x';
 const HEX = (c: string): string => c.repeat(64);
 const code = (e: string): string => /^error: (\S+)/.exec(e)?.[1] ?? 'NONE';
 
+/** 在 `realYaml` 上注入重试次数与答题模型(替换必须真的发生,否则用例静默失效)。 */
+const evalYaml = (
+  w: World,
+  y: YamlOpts | undefined,
+  answer: string | null,
+  retry: number,
+): string => {
+  const a = realYaml(w.s, y);
+  const b = a.replace('  params:\n', `  retry:\n    max_attempts: ${retry}\n  params:\n`);
+  expect(b).not.toBe(a);
+  if (answer === null) return b;
+  const c = b.replace('    curate: m-c\n', `    curate: m-c\n    answer: ${answer}\n`);
+  expect(c).not.toBe(b);
+  return c;
+};
+
 type EW = {
   w: World;
   buildSha: string;
@@ -74,15 +90,9 @@ async function evalWorld(
     ...(o.protectedPresent !== undefined ? { protectedPresent: o.protectedPresent } : {}),
   });
   w.s.sealEval(o.seal);
-  const base = realYaml(w.s, o.yaml).replace(
-    '  params:\n',
-    `  retry:\n    max_attempts: ${o.retry ?? 3}\n  params:\n`,
-  );
   w.mem.overwrite(
     CONFIG_PATH,
-    o.answer === null
-      ? base
-      : base.replace('    curate: m-c\n', `    curate: m-c\n    answer: ${o.answer ?? ANSWER}\n`),
+    evalYaml(w, o.yaml, o.answer === undefined ? ANSWER : o.answer, o.retry ?? 3),
   );
   const r = await w.run(BUILD_ARGV);
   expect(r.code, r.err).toBe(0);
@@ -115,12 +125,7 @@ async function evalWorld(
 
 /** 换配置(预算数值 / 变量名等):保持答题模型与重试;在 build 报告落盘之后才换,所以 build 估算不受影响。 */
 const reconfig = (e: EW, y: YamlOpts): void =>
-  e.w.mem.overwrite(
-    CONFIG_PATH,
-    realYaml(e.w.s, y)
-      .replace('  params:\n', '  retry:\n    max_attempts: 3\n  params:\n')
-      .replace('    curate: m-c\n', `    curate: m-c\n    answer: ${ANSWER}\n`),
-  );
+  e.w.mem.overwrite(CONFIG_PATH, evalYaml(e.w, y, ANSWER, 3));
 
 const evalReportFile = (w: World): string => {
   const hit = w.mem.list(EVAL_DIR).filter((n) => EVAL_NAME.test(n));
@@ -280,7 +285,7 @@ describe('写路径:首次落盘', () => {
     const e = await evalWorld();
     await e.w.run(e.argv(['--write-report']));
     const t = e.w.mem.readText(evalReportFile(e.w));
-    for (const bad of ['/safe', '/data', '/store', 'limits', 'over', 'daily', 'a0', 'm-e'])
+    for (const bad of ['/safe', '/data', '/store', 'limits', 'over', 'daily', '合成问题', 'm-e'])
       expect(t.includes(bad), bad).toBe(false);
     expect(/\d{4}-\d\d-\d\dT\d\d:/.test(t)).toBe(false);
   });
@@ -423,17 +428,18 @@ describe('旗标规则', () => {
       expect(r.out).toBe('');
     },
   );
-  it('缺 --questions -> eval_args_missing;--config 缺失同样拒', async () => {
-    const e = await evalWorld();
-    const argv = e
-      .argv()
-      .filter((a, i, all) => a !== '--questions' && all[i - 1] !== '--questions');
-    const r = await e.w.run(argv);
-    expect(r.code).toBe(3);
-    expect(r.err).toContain('eval_args_missing');
-    const noCfg = e.argv().filter((a, i, all) => a !== '--config' && all[i - 1] !== '--config');
-    expect((await e.w.run(noCfg)).code).toBe(3);
-  });
+  it.each(['--questions', '--eval-lock', '--eval-lock-sha256', '--config'])(
+    '缺 %s -> eval_args_missing(退出码 3),不读配置、无输出',
+    async (flag) => {
+      const e = await evalWorld();
+      const argv = e.argv().filter((a, i, all) => a !== flag && all[i - 1] !== flag);
+      const r = await e.w.run(argv);
+      expect(r.code).toBe(3);
+      expect(r.err).toContain('eval_args_missing');
+      expect(r.out).toBe('');
+      expect(e.w.fsLog).toEqual([]);
+    },
+  );
   it('参数解析:--write-report / --build-plan-sha256 不带 --estimate -> 参数错(退出码 2);带 --estimate 解析成功;老形态默认值不变', async () => {
     const e = await evalWorld();
     for (const extra of [['--write-report'], ['--build-plan-sha256', HEX('a')]]) {
@@ -631,7 +637,9 @@ describe('题集锁核对(只验锁自身;每条各有负例)', () => {
     await expectFreeze(await evalWorld({ seal: { provenance: 'draft' } }), 'questions_unconfirmed');
     const v1 = await evalWorld();
     forge(v1, (o) => {
-      const { provenance: _p, corpus_lock_sha256: _c, ...rest } = o;
+      const rest = { ...o };
+      delete rest['provenance'];
+      delete rest['corpus_lock_sha256'];
       return { ...rest, kw_eval_lock: 1 };
     });
     await expectFreeze(v1, 'questions_unconfirmed');

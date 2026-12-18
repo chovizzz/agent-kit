@@ -1,5 +1,6 @@
 /**
- * 估算报告落盘(CONTRACT §19.21,S5.2b-1;组合根层):`D/eval/estimate-build-<plan_sha256>.json`。
+ * 估算报告落盘(CONTRACT §19.21,S5.2b-1;组合根层):`D/eval/estimate-build-<plan_sha256>.json`;S5.2b-2(§19.22)起对 `RunPlan` 泛化,eval 计划落 `estimate-eval-<plan_sha256>.json`,
+ * 其余口径(位置守卫 / link 发布 / 幂等 / 冲突)完全相同。
  * 文件名只由计划摘要决定(不收用户路径)。位置守卫沿用答题账本目录的口径:`checkOutput`(工具仓库 / git 树 / 符号链接祖先)、
  * 与每个语料根的字面 / realpath / 大小写 + NFC 折叠三种重叠检查、私有目录 0700、父目录与 `data_dir` 的目录项同步。
  * 写入 = 临时文件(create_excl 0600、写全、fsync)-> `link` 到目标(不覆盖)-> `fsyncDir` -> 尽力删本次自己的临时文件:
