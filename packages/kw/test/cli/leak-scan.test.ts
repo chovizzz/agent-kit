@@ -372,7 +372,7 @@ describe('⑭ 统一脱敏:任何注入的底层异常只出封闭 reason', () =
       'seal_io',
     ],
   ];
-  it.each(rows)('%s -> failed{%s},退出 3,stdout / stderr 都没有标记', async (_n, make, reason) => {
+  it.each(rows)('%s -> 封闭 reason,退出 3,stdout / stderr 都没有标记', async (_n, make, reason) => {
     const k = make();
     const r = await k.run(runArgv());
     expect(r.code).toBe(3);
