@@ -5,21 +5,37 @@
  * 文件名只由计划摘要决定:摘要 <-> 字节一一对应。纯函数,零 IO。
  */
 import { canonicalJson } from '../util/hash.js';
-import type { BuildPlan } from './run-plan.js';
+import type { BuildPlan, RunPlan } from './run-plan.js';
 import { planDigest } from './run-plan.js';
 
 /**
  * 写端口(窄):由组合根注入;**不是** `EstimateEnv` 的成员(估算入口的五键能力面不变)。
  * `written:false` = 磁盘上已有逐字节相同的报告(零写入)。
  */
-export interface ReportSink {
-  commit(plan: BuildPlan): Promise<{ written: boolean }>;
+export interface ReportSink<P extends RunPlan = BuildPlan> {
+  commit(plan: P): Promise<{ written: boolean }>;
 }
 
-export const estimateReportName = (kind: 'build', planSha: string): string =>
+export const estimateReportName = (kind: RunPlan['kind'], planSha: string): string =>
   `estimate-${kind}-${planSha}.json`;
 
-export function renderEstimateReport(plan: BuildPlan): Uint8Array {
+export function renderEstimateReport(plan: RunPlan): Uint8Array {
+  // eval 报告(§19.22):键集同 build,只有 `required` 的两个数不同;字节同样只由 plan 决定(预算数值 / 超限只走 stdout)
+  if (plan.kind === 'eval') {
+    // MUTATION-ANCHOR: M-EVALEST-REPORT-LIMITS-OUT(limits / over / eval_max_tokens 入落盘报告 -> 改预算数值后重跑不再幂等,用例红)
+    const evalBody = {
+      kw_estimate_report: 1,
+      kind: plan.kind,
+      plan_sha256: planDigest(plan),
+      plan,
+      required: {
+        min_eval_max_tokens: plan.tokens.worst_total,
+        per_attempt_max_tokens: plan.tokens.worst_per_attempt,
+      },
+      note: 'not_a_budget_confirmation',
+    };
+    return new TextEncoder().encode(`${canonicalJson(evalBody)}\n`);
+  }
   const body = {
     kw_estimate_report: 1,
     kind: plan.kind,

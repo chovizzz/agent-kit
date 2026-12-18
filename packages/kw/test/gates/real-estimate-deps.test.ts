@@ -201,3 +201,42 @@ describe('依赖闸检查器本身(负例:违规样本必须被发现;类型专�
     ).toBeGreaterThan(0);
   });
 });
+
+/**
+ * S5.2b-2(§19.22):`kw eval --estimate`(real)入口 `cli/real-eval-estimate.ts` 的传递闭包同样零违规,
+ * 且模块图里**没有**授权 / 预算 / 验收 / 质量 / 完整闸 / 落盘模块(类型层与运行时都拿不到它们)。
+ */
+describe('依赖闸:real eval 估算入口的传递闭包(M-EVALEST-ZERO-READ)', () => {
+  const ENTRY_EVAL = 'cli/real-eval-estimate.ts';
+  it('扫描不是空转:闭包含 eval 估算闸 / build 报告核对 / 题集投影 / 估算草案函数;且零违规', () => {
+    const c = closureOf(real, ENTRY_EVAL);
+    for (const m of [
+      'cli/real-estimate.ts',
+      'realcorpus/estimate-gate.ts',
+      'realcorpus/eval-estimate-gate.ts',
+      'realcorpus/build-report-check.ts',
+      'realcorpus/run-plan.ts',
+      'eval/estimate-input.ts',
+      'eval/answer-estimate.ts',
+      'eval/answer-prompt.ts',
+      'eval/freeze.ts',
+      'adapters/wire-bound.ts',
+    ])
+      expect(c.modules, m).toContain(m);
+    expect(c.violations).toEqual([]);
+  });
+  it('闭包里没有授权 / 验收 / 预算 / 质量 / 完整闸 / 落盘模块(账本不读由 fs 录制用例钉住)', () => {
+    const c = closureOf(real, ENTRY_EVAL);
+    // MUTATION-ANCHOR: M-EVALEST-ZERO-READ(入口或闸 import 完整闸 / 授权 / 预算 / 账本 / 落盘模块 -> 此处红)
+    const banned =
+      /^(realcorpus\/(gate|records|bindings|budget|quality|eval-lock)|cli\/(estimate-report-out|eval-run|real-gate|compose))\.ts$/;
+    expect(c.modules.filter((m) => banned.test(m))).toEqual([]);
+  });
+  it('入口自己不 import CliHost 的运行时值、不引用 process / env 对象;不引用落盘模块', () => {
+    const text = real.get(ENTRY_EVAL) ?? '';
+    expect(runtimeImportsOf(text).filter((s) => /host\.js$|estimate-report-out/.test(s))).toEqual(
+      [],
+    );
+    expect(/\bprocess\b/.test(stripComments(text))).toBe(false);
+  });
+});
