@@ -72,7 +72,9 @@ export async function todayChargedReadOnly(
 }
 
 /** `kw build --estimate`(§7.7):枚举 / 授权 / 打开 / 扫描 / 切块的 dry-run + 保守上界;不写快照、不分配代际。 */
-export async function estimateBuild(d: EstimateDeps): Promise<Estimate & { chunks: number }> {
+export async function estimateBuild(
+  d: EstimateDeps,
+): Promise<Estimate & { chunks: number; calls: { extract: number; verify: number } }> {
   const snap = await d.source.freeze(d.cfg, 0);
   const m = snap.manifest;
   const plan: CallPlan[] = [];
@@ -119,5 +121,10 @@ export async function estimateBuild(d: EstimateDeps): Promise<Estimate & { chunk
   const today = d.charged !== undefined ? await d.charged() : await todayChargedReadOnly(d);
   const est = estimatePlan(plan, d.cfg.model.budget, today);
   if (!Number.isFinite(est.total)) throw new KwError('E_INTERNAL', { reason: 'estimate' });
-  return { ...est, chunks };
+  // 各用途计划调用数(只增字段;S5.2b-1 的运行计划据此给出 calls)。curate 不计:real 路径恒不发
+  const calls = { extract: 0, verify: 0 };
+  for (const c of plan)
+    if (c.purpose === 'extract') calls.extract++;
+    else if (c.purpose === 'verify') calls.verify++;
+  return { ...est, chunks, calls };
 }

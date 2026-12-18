@@ -2,7 +2,7 @@ import { KwError } from '../ports/errors.js';
 
 export type Command =
   | { cmd: 'init'; name: string | null; out: string | undefined; fixture: boolean; force: boolean }
-  | { cmd: 'build'; rebuild: string | undefined; estimate: boolean }
+  | { cmd: 'build'; rebuild: string | undefined; estimate: boolean; writeReport: boolean }
   | { cmd: 'status' }
   | { cmd: 'mcp'; release: string | undefined }
   | {
@@ -85,11 +85,16 @@ export function parseArgs(argv: readonly string[]): Parsed {
     case 'build': {
       take('--rebuild', true);
       take('--estimate', false);
+      take('--write-report', false);
       const r = flags.get('--rebuild');
+      // `--write-report` 只与 `--estimate` 搭配(S5.2b-1,§19.21):单独出现是参数错
+      if (flags.has('--write-report') && !flags.has('--estimate'))
+        throw bad('write_report_requires_estimate');
       return done({
         cmd: 'build',
         rebuild: typeof r === 'string' ? r : undefined,
         estimate: flags.has('--estimate'),
+        writeReport: flags.has('--write-report'),
       });
     }
     case 'mcp': {

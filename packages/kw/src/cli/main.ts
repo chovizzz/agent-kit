@@ -26,6 +26,7 @@ import {
   sealedFsOf,
   sealedSourceReaderOf,
 } from './real-build.js';
+import { createEstimateReportSink } from './estimate-report-out.js';
 import { runRealEstimate } from './real-estimate.js';
 import { cmdEvalFake, evalArgsOf, realEvalUnreachable } from './eval-run.js';
 import { assembleRealBuild, assembleRealEval } from './real-gate.js';
@@ -189,7 +190,11 @@ export async function runCli(argv: readonly string[], host: CliHost): Promise<nu
       }
       case 'build': {
         const { cfg, configPath } = await readConfig(host, p.config);
-        if (cfg.project.corpus !== 'real') return await cmdBuild(host, cfg, c, p.json);
+        if (cfg.project.corpus !== 'real') {
+          // MUTATION-ANCHOR: M-RUNPLAN-WRITE-REPORT-REAL-ONLY(非 real 带 --write-report 不拒 -> 夹具路径静默忽略旗标,用例红)
+          if (c.writeReport) throw new KwError('E_REFUSED', { reason: 'write_report_real_only' });
+          return await cmdBuild(host, cfg, c, p.json);
+        }
         // 真语料 `--estimate`(S5.3b-1,§19.16):窄入口(只读 fs、只读语料锁一个 pin、不读 key / 端点、无工厂、零写入);
         // `--rebuild` 在它之前拒(估算不复用历史快照)。真 build 必经闸(§19.15),通过物只在闸的回调里存在
         if (c.estimate) {
@@ -205,8 +210,18 @@ export async function runCli(argv: readonly string[], host: CliHost): Promise<nu
             },
             cfg,
             configPath,
+            // 写端口只在带 `--write-report` 时构造(默认路径零写入);它不进估算入口的五键能力面
+            c.writeReport
+              ? createEstimateReportSink({
+                  fs: host.fs,
+                  uid: host.uid,
+                  toolRepoRoot: host.toolRepoRoot,
+                  cfg,
+                })
+              : undefined,
           );
           emit(host, p.json, r.fields);
+          if (r.report !== undefined) host.stderr(`report ${r.report}\n`);
           return r.exit;
         }
         // `--rebuild` 复用历史 staged 快照,不经封存读取器,字节不受本次闸批准 -> 真路径恒拒(§19.15 第 7 条)
