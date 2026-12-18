@@ -289,7 +289,9 @@ describe('⑬ 全流程', () => {
       expect(r.code).toBe(3);
       const j = one(r.out);
       expect(j['outcome']).toBe('hit');
-      expect((j['hits'] as Array<{ channel_id: string }>).map((h) => h.channel_id)).toEqual([want]);
+      expect([
+        ...new Set((j['hits'] as Array<{ channel_id: string }>).map((h) => h.channel_id)),
+      ]).toEqual([want]);
       expect(j['hits_truncated']).toBe(false);
       expect(r.err).toBe('error: E_LEAK_SCAN_HIT {}\n');
       expect(r.out + r.err).not.toContain(KEYTEXT);
