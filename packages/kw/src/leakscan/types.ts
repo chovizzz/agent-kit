@@ -30,6 +30,10 @@ const REASONS = [
   'pass_invalid',
   'not_sealed',
   'reference_void',
+  // S5.5-c1(CONTRACT §19.19)只增
+  'launch_refused',
+  'capture_failed',
+  'unsupported_location',
 ] as const;
 export const LEAK_REASONS: typeof REASONS = Object.freeze(REASONS);
 export type LeakReason = (typeof REASONS)[number];

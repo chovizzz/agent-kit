@@ -414,6 +414,24 @@ export function makeDrillSpawn(inner: SpawnFn): SpawnFn {
 /** 真 git 演练(test/corpus/git-drill.test.ts)用的窄 spawn:不是原始 spawn(与 offline.test 钉住的「谁引用 real-spawn」配合)。 */
 export const spawnGitForDrill: SpawnFn = makeDrillSpawn(realSpawn);
 
+/**
+ * KW5 S5.5-c1:采集适配器真子进程用例用的窄 spawn:**只能**启动 `process.execPath`(启动助手 / 受控的测试子进程脚本),
+ * 强制 `shell: false`;不是通用 spawn(与 offline.test 钉住的「谁引用 real-spawn」配合,不新增引用文件)。
+ */
+export const spawnNodeForCapture: SpawnFn = ((
+  file: string,
+  args: readonly string[],
+  options: object,
+) => {
+  if (file !== process.execPath)
+    throw new Error('spawnNodeForCapture: only process.execPath may be started');
+  return (realSpawn as unknown as (f: string, a: readonly string[], o: object) => unknown)(
+    file,
+    args,
+    { ...options, shell: false },
+  );
+}) as unknown as SpawnFn;
+
 const MKFIFO_CANDIDATES = ['/usr/bin/mkfifo', '/bin/mkfifo'] as const;
 
 /**

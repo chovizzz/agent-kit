@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { importsOf, srcFiles, violationsOf } from '../helpers/deps.js';
+import { FS_ALLOW, importsOf, srcFiles, violationsOf } from '../helpers/deps.js';
 
 describe('依赖闸(§14.2):扫描 src/ 的真实 import', () => {
   const files = srcFiles();
@@ -17,11 +17,17 @@ describe('依赖闸(§14.2):扫描 src/ 的真实 import', () => {
     const users = files
       .filter((f) => importsOf(f.text).some((s) => /^(node:)?fs(\/promises)?$/.test(s)))
       .map((f) => f.rel);
-    expect(users).toEqual(['fs/node-fs.ts']);
+    // KW5 S5.5-c1:另有两个文件级例外(FS_ALLOW;负例见 gates/net-allowlist.test.ts):助手相对名创建、递归监视
+    expect(users).toEqual(['adapters/capture-helper.ts', 'adapters/fs-watch.ts', 'fs/node-fs.ts']);
+    expect(Object.keys(FS_ALLOW).sort()).toEqual([
+      'adapters/capture-helper.ts',
+      'adapters/fs-watch.ts',
+    ]);
   });
   it('配置只在组合根读取:src/ 里只有 cli/bin.ts 读 process.env / process.argv(§14.2:cli 是组合根;不经 index.ts 转口)', () => {
     const hits = files.filter((f) => /\bprocess\.(env|argv)\b/.test(f.text)).map((f) => f.rel);
-    expect(hits).toEqual(['cli/bin.ts']);
+    // 例外:采集启动助手是独立进程入口,argv / env 是它与 capture-spawn 之间的私有协议,不是 kw 配置(负例:别的文件读它们仍红)
+    expect(hits).toEqual(['adapters/capture-helper.ts', 'cli/bin.ts']);
   });
   it('只有 evidence/ 能签发(`.sign(` 调用 / createAuthenticator 引用):其余模块只拿 verify 或类型', () => {
     const signers = files.filter((f) => /\.sign\(/.test(f.text)).map((f) => f.rel);

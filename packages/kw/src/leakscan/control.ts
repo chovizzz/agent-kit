@@ -70,7 +70,10 @@ export async function verifyDisjoint(
   d: ControlDeps,
   root: string,
   rootIdentity: string,
-  surfaces: ReadonlyArray<{ readonly channel_id: ChannelId; readonly root: string }>,
+  surfaces: ReadonlyArray<{
+    readonly channel_id: ChannelId | 'control_root';
+    readonly root: string;
+  }>,
 ): Promise<void> {
   const ctlChain: StatLite[] = [];
   const stat = async (p: string): Promise<StatLite> => {

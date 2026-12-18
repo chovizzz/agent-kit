@@ -60,9 +60,28 @@ const NET_MODS = new Set([
 export const NET_ALLOW: Readonly<Record<string, readonly string[]>> = {
   'adapters/http-transport.ts': ['http', 'https'],
   'adapters/cli-runner.ts': ['child_process'],
+  // KW5 S5.5-c1(CONTRACT §19.19):采集启动助手与它的启动方,各只放行 child_process
+  'adapters/capture-spawn.ts': ['child_process'],
+  'adapters/capture-helper.ts': ['child_process'],
 };
 const netAllowed = (rel: string, bare: string): boolean =>
   Object.prototype.hasOwnProperty.call(NET_ALLOW, rel) && (NET_ALLOW[rel] ?? []).includes(bare);
+
+/**
+ * `node:fs` 的文件级例外(键 = 相对 src/ 的精确路径;默认只有 `fs/node-fs.ts`)。KW5 S5.5-c1:
+ *   adapters/capture-helper.ts  相对名创建需要 openSync / mkdirSync / chdir 后的同步系统调用(`FsPort` 不提供 openat 语义)
+ *   adapters/fs-watch.ts        递归文件监视(`fs.watch`;`FsPort` 没有监视能力)
+ * 任何新增条目都是对检查面的改动,须经验收逐条核。
+ */
+export const FS_ALLOW: Readonly<Record<string, readonly string[]>> = {
+  'adapters/capture-helper.ts': ['fs'],
+  'adapters/fs-watch.ts': ['fs'],
+};
+const fsAllowed = (rel: string, bare: string): boolean =>
+  rel === 'fs/node-fs.ts' ||
+  (Object.prototype.hasOwnProperty.call(FS_ALLOW, rel) &&
+    (FS_ALLOW[rel] ?? []).includes('fs') &&
+    bare === 'fs');
 
 /** 断网源码断言(offline.test.ts):src/ 里引用网络 / 子进程模块的文件(扣除 NET_ALLOW 的精确例外)。 */
 export function netImportHits(files: ReadonlyArray<{ rel: string; text: string }>): string[] {
@@ -82,8 +101,8 @@ export function violationsOf(rel: string, specs: readonly string[]): string[] {
     const bare = strip(s);
     if (NET_MODS.has(bare) && !netAllowed(rel, bare))
       v.push(`${rel}: 禁止 import ${s}(网络 / 子进程 / 线程)`);
-    if (FS_MODS.has(bare) && rel !== 'fs/node-fs.ts')
-      v.push(`${rel}: node:fs 只允许 FsPort 的 Node 实现(fs/node-fs.ts)`);
+    if (FS_MODS.has(bare) && !fsAllowed(rel, bare))
+      v.push(`${rel}: node:fs 只允许 FsPort 的 Node 实现(fs/node-fs.ts)与 FS_ALLOW 的文件级例外`);
     if (['merge', 'render', 'chunk'].includes(top)) {
       if (/(^|\/)(budget|publish|adapters)(\/|$)/.test(s))
         v.push(`${rel}: ${top}/ 不得 import ${s}`);
