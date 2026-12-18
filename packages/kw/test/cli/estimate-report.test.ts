@@ -56,7 +56,6 @@ const reportFile = (w: World): string => {
   return `${EVAL_DIR}/${hit[0] as string}`;
 };
 const readReport = (w: World): Report => JSON.parse(w.mem.readText(reportFile(w))) as Report;
-const writes = (w: World): number => w.fsLog.filter(isWriteOp).length;
 const code = (e: string): string => /^error: (\S+)/.exec(e)?.[1] ?? 'NONE';
 
 describe('写路径:首次落盘', () => {
@@ -113,9 +112,10 @@ describe('写路径:首次落盘', () => {
       'limits',
       'over',
       'daily',
-      '2026-',
     ])
       expect(t.includes(bad), bad).toBe(false);
+    // 时间戳形状(ISO 日期 + 时刻);版本串里的日期不算
+    expect(/\d{4}-\d\d-\d\dT\d\d:/.test(t)).toBe(false);
   });
   it('超限(退出码 4)时报告照样落盘:owner 要靠它定数值', async () => {
     const w = await estimateWorld({ yaml: { call: 512, build: 512, daily: 512 } });

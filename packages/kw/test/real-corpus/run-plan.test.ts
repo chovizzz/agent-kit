@@ -199,6 +199,9 @@ describe('入参校验(负例:一律 E_CONFIG bad_value,不构造)', () => {
       '输出上限为 0',
       (i: BuildPlanInput) => ({ ...i, output_caps: { ...i.output_caps, verify: 0 } }),
     ],
+    ['子对象缺失', (i: BuildPlanInput) => ({ ...i, tokens: undefined as never })],
+    ['子对象为 null', (i: BuildPlanInput) => ({ ...i, models: null as never })],
+    ['子对象为数组', (i: BuildPlanInput) => ({ ...i, calls: [] as never })],
     ['协议为空串', (i: BuildPlanInput) => ({ ...i, protocol: '' })],
   ])('%s', (_name, f) => {
     expect(outcome(() => buildPlanOf(f(base())))).toBe('E_CONFIG:bad_value');

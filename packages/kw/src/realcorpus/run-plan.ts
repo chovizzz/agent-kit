@@ -53,6 +53,9 @@ const MAX_SAFE = BigInt(Number.MAX_SAFE_INTEGER);
 const bad = (field: string): never => {
   throw new KwError('E_CONFIG', { path: `run_plan.${field}`, reason: 'bad_value' });
 };
+const obj = (v: unknown, field: string): void => {
+  if (typeof v !== 'object' || v === null || Array.isArray(v)) bad(field);
+};
 const count = (v: unknown, field: string, min: number): number =>
   typeof v === 'number' && Number.isSafeInteger(v) && v >= min ? v : bad(field);
 // eslint-disable-next-line no-control-regex
@@ -65,7 +68,9 @@ const text = (v: unknown, field: string): string =>
  * `worst` 用 BigInt:`per_pass` 与 `retry_max_attempts` 的乘积超出安全整数 -> overflow(不返回丢精度的数)。
  */
 export function buildPlanOf(i: BuildPlanInput): BuildPlan {
-  if (typeof i !== 'object' || i === null) return bad('input');
+  obj(i, 'input');
+  for (const k of ['models', 'prompt_versions', 'output_caps', 'calls', 'tokens'] as const)
+    obj(i[k], k);
   const sha = i.corpus_lock_sha256;
   if (typeof sha !== 'string' || !HEX64.test(sha)) bad('corpus_lock_sha256');
   const protocol = i.protocol === null ? null : text(i.protocol, 'protocol');

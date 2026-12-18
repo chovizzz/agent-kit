@@ -99,7 +99,6 @@ export async function writeEstimateReport(
   }
   await guard.createPrivateDir(real);
   await fs.fsyncDir(real.slice(0, real.lastIndexOf('/')));
-  await fs.fsyncDir(await guard.resolveTarget(dataDir));
   const tmp = `${real}/.tmp-${(d.nonce ?? (() => randomBytes(8).toString('hex')))()}`;
   try {
     await writeNewFile(fs, tmp, bytes);
