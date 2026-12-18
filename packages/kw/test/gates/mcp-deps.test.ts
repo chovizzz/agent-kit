@@ -98,7 +98,9 @@ describe('依赖闸:mcp/', () => {
       'cli/bin2.ts',
     ])
       expect(stdioStrays([f(rel, use)]), rel).toEqual([rel]);
-    expect(stdioStrays([f('adapters/capture-helper.ts', 'process.stdin.on(1);' + use)])).toEqual([]);
+    expect(stdioStrays([f('adapters/capture-helper.ts', 'process.stdin.on(1);' + use)])).toEqual(
+      [],
+    );
     expect(stdioStrays([f('cli/bin.ts', use)])).toEqual([]);
   });
 });

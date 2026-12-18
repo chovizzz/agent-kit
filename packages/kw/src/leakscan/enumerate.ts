@@ -48,7 +48,9 @@ export async function enumerateIndependent(
       }
     }
     const meta = metaOf(Buffer.from(rel, 'utf8'), kind, st, link);
-    out.push(opts.ctime === true && st.ctimeNs !== undefined ? { ...meta, ctimeNs: st.ctimeNs } : meta);
+    out.push(
+      opts.ctime === true && st.ctimeNs !== undefined ? { ...meta, ctimeNs: st.ctimeNs } : meta,
+    );
     if (kind !== 'dir') continue;
     let names: string[];
     try {

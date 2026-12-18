@@ -37,7 +37,10 @@ class FakeWatch {
   triggeredCalls = 0;
   triggered = (): boolean => {
     this.triggeredCalls++;
-    return this.fired || (this.firedFromTriggeredCall > 0 && this.triggeredCalls >= this.firedFromTriggeredCall);
+    return (
+      this.fired ||
+      (this.firedFromTriggeredCall > 0 && this.triggeredCalls >= this.firedFromTriggeredCall)
+    );
   };
   unchanged = async (): Promise<boolean> => {
     this.unchangedCalls++;

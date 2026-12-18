@@ -209,11 +209,19 @@ describe('S5.5-c1 采集:启动前拒绝与相对创建', () => {
       ...over,
     };
     return await new Promise<{ line: string; names: string[] }>((resolve) => {
-      const c = spawnNodeForCapture(process.execPath, [...(preload === undefined ? [] : ['--require', preload]), w.helperPath, encodeHelperConfig(cfg)], {
-        cwd: '/',
-        env: {},
-        stdio: ['pipe', 'pipe', 'ignore'],
-      });
+      const c = spawnNodeForCapture(
+        process.execPath,
+        [
+          ...(preload === undefined ? [] : ['--require', preload]),
+          w.helperPath,
+          encodeHelperConfig(cfg),
+        ],
+        {
+          cwd: '/',
+          env: {},
+          stdio: ['pipe', 'pipe', 'ignore'],
+        },
+      );
       let line = '';
       c.stdout?.on('data', (b: Buffer) => (line += b.toString('utf8')));
       c.on('close', () => resolve({ line, names: readdirSync(dir).sort() }));
