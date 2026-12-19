@@ -6,7 +6,7 @@ import { createLocalPointerStore } from '../../src/publish/store.js';
 import { verifyPrefix } from '../../src/publish/verify.js';
 import type { ReleaseJson } from '../../src/render/types.js';
 import { canonicalJson, sha256Hex } from '../../src/util/hash.js';
-import { runNode, tmpRoot, transpileSrc } from '../helpers/real-process.js';
+import { runNode, tmpRoot, transpileClosure } from '../helpers/real-process.js';
 
 const roots: string[] = [];
 afterAll(() => {
@@ -32,11 +32,27 @@ function writeRelease(root: string, id: string, gen: number): ReleaseJson {
   return rel;
 }
 
+/**
+ * 只转译子进程脚本动态导入的入口及其相对导入闭包(不再整棵 src 同步转译:后者随 src 增长,在满负载验证机上把用例顶到超时)。
+ * 子进程若导入了清单外的模块，动态 import 直接失败、用例变红(不会静默漏转)。
+ */
+function transpileFor(outDir: string, entries: readonly string[]): string {
+  let src = '';
+  for (const e of entries) src = transpileClosure(outDir, e);
+  return src;
+}
+
 describe('真子进程(NodeFs + 临时目录)', () => {
   it('T6.3 真进程:两个子进程并发提交 g8 / g9,提交序列严格单调,最终 current = g9', async () => {
     const base = tmpRoot('kw-t63-');
     roots.push(base);
-    const src = transpileSrc(join(base, 'dist'));
+    const src = transpileFor(join(base, 'dist'), [
+      'fs/node-fs.ts',
+      'publish/store.ts',
+      'publish/commit.ts',
+      'publish/verify.ts',
+      'publish/release-json.ts',
+    ]);
     const root = join(base, 'store');
     mkdirSync(join(root, 'releases'), { recursive: true, mode: 0o700 });
     chmodSync(root, 0o700);
@@ -104,7 +120,7 @@ describe('真子进程(NodeFs + 临时目录)', () => {
   it('T6.3b 真进程:读者进程无锁循环 read / highWaterMark,同时写者连续 rename 覆盖 current:读者从不见 E_STORE_CORRUPT(KW1h readSmallFile 重试的真盘见证)', async () => {
     const base = tmpRoot('kw-t63b-');
     roots.push(base);
-    const src = transpileSrc(join(base, 'dist'));
+    const src = transpileFor(join(base, 'dist'), ['fs/node-fs.ts', 'publish/store.ts']);
     const root = join(base, 'store');
     mkdirSync(join(root, 'releases'), { recursive: true, mode: 0o700 });
     chmodSync(root, 0o700);
@@ -159,7 +175,11 @@ describe('真子进程(NodeFs + 临时目录)', () => {
   it('T7.5 真进程:两个进程共享 data_dir,每日上限只够其一:合计 charged ≤ daily_max,第二个 Denied(daily)', async () => {
     const base = tmpRoot('kw-t75-');
     roots.push(base);
-    const src = transpileSrc(join(base, 'dist'));
+    const src = transpileFor(join(base, 'dist'), [
+      'fs/node-fs.ts',
+      'budget/ledger.ts',
+      'budget/gate.ts',
+    ]);
     const dir = join(base, 'ledger');
     mkdirSync(dir, { mode: 0o700 });
     const start = join(base, 'go');

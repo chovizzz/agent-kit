@@ -462,6 +462,34 @@ export const spawnNodeForCapture: SpawnFn = ((
   );
 }) as unknown as SpawnFn;
 
+/** 启动脚本用例(test/ops/launch-script.test.ts)允许启动的 shell 与 ps(固定绝对路径,不查 PATH)。 */
+export const LAUNCH_SHELL_CANDIDATES: readonly string[] = Object.freeze([
+  '/bin/sh',
+  '/bin/dash',
+  '/usr/bin/dash',
+  '/bin/bash',
+  '/usr/bin/bash',
+]);
+export const LAUNCH_PS_CANDIDATES: readonly string[] = Object.freeze(['/bin/ps', '/usr/bin/ps']);
+
+/**
+ * KW5 W8:启动脚本真子进程用例用的窄 spawn:**只能**启动上面两张固定表里的程序(shell 跑脚本;ps 抓进程表),
+ * 强制 `shell: false`;不是通用 spawn(与 offline.test 钉住的「谁引用 real-spawn」配合,不新增引用文件)。
+ */
+export const spawnForLaunchTest: SpawnFn = ((
+  file: string,
+  args: readonly string[],
+  options: object,
+) => {
+  if (!LAUNCH_SHELL_CANDIDATES.includes(file) && !LAUNCH_PS_CANDIDATES.includes(file))
+    throw new Error('spawnForLaunchTest: program not in the fixed launch-test table');
+  return (realSpawn as unknown as (f: string, a: readonly string[], o: object) => unknown)(
+    file,
+    args,
+    { ...options, shell: false },
+  );
+}) as unknown as SpawnFn;
+
 const MKFIFO_CANDIDATES = ['/usr/bin/mkfifo', '/bin/mkfifo'] as const;
 
 /**

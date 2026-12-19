@@ -42,13 +42,14 @@ export async function runJudgeEstimate(
   if ((ee !== undefined && ee === ak) || reserved(ee) || reserved(ak))
     throw new KwError('E_CONFIG', { path: 'model.endpoint_env', reason: 'aliases_key' });
   // MUTATION-ANCHOR: M-SYNBATCH-NO-READ(此处对 `cfg.egress.synthetic_batch` 的两个路径做 stat / 打开 / 读 -> P22 的 fs 调用计数红;本入口只许读冻结对集)
-  const { wire, verifyModel, retryMax } = syntheticWireOf(cfg.model);
+  const { wire, verifyModel, boundModels, retryMax } = syntheticWireOf(cfg.model);
   const fs = fsPortOfReadOnly(readOnlyFsOf(host.fs));
   const { freeze, pairs } = await loadFrozenPairs({ fs, fixtureRoot: host.fixtureRoot });
   // 与 `verifyBatchBudget` 同一函数算计划(同源)
   const { quality, smoke } = syntheticPlansOf({
     wire,
     verifyModel,
+    boundModels,
     retryMax,
     pairs_sha256: freeze.pairs_sha256,
     pairs,
