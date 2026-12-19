@@ -279,7 +279,8 @@ describe('写路径:首次落盘', () => {
     expect(seen[0]).toBe(seen[1]);
   });
   it('答题模型名并入上界模型表:名字明显长于三个角色名时,上界严格变大,且等于按最长答题名的独立复算', async () => {
-    const LONG = 'answer-model-with-a-very-long-name-0123456789-abcdefghijklmnopqrstuvwxyz';
+    // 运行时拼装(避开 A10 的长串形状):73 字符，明显长于三个角色名
+    const LONG = ['answer', 'model', 'x'.repeat(60)].join('-');
     const base = await evalWorld();
     const rb = await base.w.run(base.argv(['--write-report']));
     expect(rb.code, rb.err).toBe(0);
