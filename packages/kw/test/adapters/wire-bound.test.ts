@@ -13,6 +13,7 @@ import {
 } from '../../src/adapters/wire-bound.js';
 import type { WireCodec } from '../../src/ports/wire.js';
 import { KwError } from '../../src/ports/errors.js';
+import { holds } from '../helpers/prop.js';
 
 /**
  * S5.3b-1:不经适配器的纯 codec 上界。两块独立的证明:
@@ -48,16 +49,16 @@ describe.each(CODECS)('wireInputUpperBound:%s', (_n, codec, id) => {
     system: fc.string({ unit: 'binary', maxLength: 300 }),
     user: fc.string({ unit: 'binary', maxLength: 300 }),
   });
-  it('(1) 与同编解码适配器的 inputUpperBound 相等(任意字符串,含孤立代理项 / 控制字符)', () => {
-    fc.assert(
+  it('(1) 与同编解码适配器的 inputUpperBound 相等(任意字符串,含孤立代理项 / 控制字符)', async () => {
+    await holds(
       fc.property(arb, (r) => {
         expect(wireInputUpperBound(codec.wire_version, MODELS, r)).toBe(adapter.inputUpperBound(r));
       }),
       { numRuns: 200 },
     );
   });
-  it('(2) 不低于实际编码请求体的字节数(独立基准;最长模型名、温度与输出上限取极端值)', () => {
-    fc.assert(
+  it('(2) 不低于实际编码请求体的字节数(独立基准;最长模型名、温度与输出上限取极端值)', async () => {
+    await holds(
       fc.property(arb, fc.integer({ min: 1, max: 2_000_000 }), (r, cap) => {
         const wire = codec.encode(
           { system: r.system, user: r.user, max_output_tokens: cap },
@@ -70,7 +71,7 @@ describe.each(CODECS)('wireInputUpperBound:%s', (_n, codec, id) => {
       { numRuns: 200 },
     );
   });
-  it('(2) 转义膨胀边界:控制字符 / 引号 / 反斜杠 / 代理对每字符膨胀到 6 字节仍被覆盖', () => {
+  it('(2) 转义膨胀边界:控制字符 / 引号 / 反斜杠 / 代理对每字符膨胀到 6 字节仍被覆盖', async () => {
     for (const s of [
       '\u0000'.repeat(500),
       '"\\'.repeat(250),
@@ -86,7 +87,7 @@ describe.each(CODECS)('wireInputUpperBound:%s', (_n, codec, id) => {
       ).toBeGreaterThanOrEqual(utf8.encode(wire.body).length);
     }
   });
-  it('负:去掉固定信封开销就低于实际请求体(空请求即暴露)——信封常量真的被计入', () => {
+  it('负:去掉固定信封开销就低于实际请求体(空请求即暴露)——信封常量真的被计入', async () => {
     const empty = { system: '', user: '' };
     const wire = codec.encode(
       { system: '', user: '', max_output_tokens: 512 },
@@ -99,7 +100,7 @@ describe.each(CODECS)('wireInputUpperBound:%s', (_n, codec, id) => {
 });
 
 describe('wireInputUpperBound:拒绝不认识的输入', () => {
-  it('real 支持的每个 wire_version(经选择器取得)都认识', () => {
+  it('real 支持的每个 wire_version(经选择器取得)都认识', async () => {
     for (const v of [
       httpWireVersion('gateway'),
       httpWireVersion('gateway', 'responses'),
@@ -107,7 +108,7 @@ describe('wireInputUpperBound:拒绝不认识的输入', () => {
     ])
       expect(() => wireInputUpperBound(v, MODELS, { system: 's', user: 'u' })).not.toThrow();
   });
-  it('未知 wire_version -> E_CONFIG(不退化成缺省上界);空模型名表 -> E_CONFIG_HALF', () => {
+  it('未知 wire_version -> E_CONFIG(不退化成缺省上界);空模型名表 -> E_CONFIG_HALF', async () => {
     for (const v of ['', 'x@1', 'openai-responses@2026-13', gatewayCodec.wire_version + ' ']) {
       let e: unknown;
       try {
@@ -136,9 +137,9 @@ describe('roleModelNames:运行期模型名表(同源)', () => {
     system: fc.string({ maxLength: 120 }),
     user: fc.string({ maxLength: 120 }),
   });
-  it('P-W1a:估算(roleModelNames 表)恒等于真适配器的 inputUpperBound(三个编解码)', () => {
+  it('P-W1a:估算(roleModelNames 表)恒等于真适配器的 inputUpperBound(三个编解码)', async () => {
     for (const [, codec, id] of CODECS)
-      fc.assert(
+      await holds(
         fc.property(models, req, (m, r) => {
           expect(wireInputUpperBound(codec.wire_version, roleModelNames(m), r)).toBe(
             createHttpModelAdapter({
@@ -156,8 +157,8 @@ describe('roleModelNames:运行期模型名表(同源)', () => {
         { numRuns: 60 },
       );
   });
-  it('P-W1b:eval 表(角色名 + 答题模型名)的上界不低于适配器的', () => {
-    fc.assert(
+  it('P-W1b:eval 表(角色名 + 答题模型名)的上界不低于适配器的', async () => {
+    await holds(
       fc.property(models, name, req, (m, a, r) => {
         const v = gatewayCodec.wire_version;
         expect(wireInputUpperBound(v, [...roleModelNames(m), a], r)).toBeGreaterThanOrEqual(
@@ -167,8 +168,8 @@ describe('roleModelNames:运行期模型名表(同源)', () => {
       { numRuns: 100 },
     );
   });
-  it('P-W1c:把任一角色名换成更长串,上界不降;只含三个已知键(多余键不改表)', () => {
-    fc.assert(
+  it('P-W1c:把任一角色名换成更长串,上界不降;只含三个已知键(多余键不改表)', async () => {
+    await holds(
       fc.property(models, fc.constantFrom('extract', 'verify', 'curate'), req, (m, k, r) => {
         const v = gatewayCodec.wire_version;
         const longer = { ...m, [k]: m[k as 'extract'] + 'zz' };
