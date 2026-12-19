@@ -19,6 +19,7 @@ import {
   type ResultInput,
   type ResultRecord,
   type StartInput,
+  type SynthStartInput,
   type StartRecord,
 } from './records.js';
 import {
@@ -67,7 +68,7 @@ function issue(start: StartRecord, start_sha256: string): AttemptStarted {
 
 export async function registerAttemptStart(
   d: RegistryDeps,
-  input: StartInput,
+  input: StartInput | SynthStartInput,
 ): Promise<AttemptStarted> {
   const run_id = (input as { run_id?: unknown } | null)?.run_id;
   checkRunId(run_id);
@@ -81,6 +82,17 @@ export async function registerAttemptStart(
     await publishRecord(d, run_id, 'start.json', bytes, 'run_id_reused');
   });
   return issue(record, digestOf(bytes));
+}
+
+/**
+ * 只读:该 run 是否已登记过 `start`(`leak-scan` 外壳据此区分「目标子命令从未登记」与「写扫描行失败」)。
+ * 不核内容(内容在写扫描行时由 `loadStart` 逐份校验);`start.json` 是符号链接 / 非常规文件 -> `entry`。
+ */
+export async function hasAttemptStart(d: RegistryDeps, run_id: string): Promise<boolean> {
+  checkRunId(run_id);
+  await checkRoot(d);
+  const bytes = await wrapIo('io', () => readRecordBytes(d, run_id, 'start.json'));
+  return bytes !== null;
 }
 
 async function loadStart(
