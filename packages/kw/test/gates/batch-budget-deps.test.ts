@@ -56,14 +56,18 @@ describe('依赖闸:合成批额度端口 / 核对 / 视图无生产导入者', 
     expect(mentioning(files, 'denyAllBatchBudgetPort', BATCH)).toEqual([]);
     for (const rel of [VERIFY, PORT]) {
       const t = code(files.find((f) => f.rel === rel)?.text ?? '');
-      expect(/import\s+(?!type\b)[^;]*from\s*'[^']*batch-budget\.js'/.test(t), rel).toBe(false);
+      expect(/import\s+(?!type\b)[^;]*from\s*['"][^'"]*batch-budget\.js['"]/.test(t), rel).toBe(
+        false,
+      );
     }
   });
   it('真实现 / 核对 / 账本视图:src 内无运行时导入者,名字零引用(核对模块只以类型方式引请求类型)', () => {
     // MUTATION-ANCHOR: M-BATCHQUOTA-PROD-NOT-WIRED(把真实现 / 核对 / 视图接进任一 src 模块 -> 此处红)
     expect(importersOf(files, PORT)).toEqual([VERIFY]);
     const v = code(files.find((f) => f.rel === VERIFY)?.text ?? '');
-    expect(/import\s+(?!type\b)[^;]*from\s*'[^']*batch-budget-port\.js'/.test(v)).toBe(false);
+    expect(/import\s+(?!type\b)[^;]*from\s*['"][^'"]*batch-budget-port\.js['"]/.test(v)).toBe(
+      false,
+    );
     for (const [target, name] of [
       [PORT, 'createBatchQuotaBudgetPort'],
       [VERIFY, 'verifyBatchBudget'],

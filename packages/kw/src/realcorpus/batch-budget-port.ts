@@ -63,9 +63,12 @@ export function createBatchQuotaBudgetPort(deps: { quota: QuotaChargedReader }):
         throw budgetFail('quota_unbound');
       if (plan === undefined || plan === null || plan.kind !== kind)
         throw budgetFail('plan_changed');
+      // 之后的数值一律取自「由自身字段重建且与请求字节全等」的副本(跨 await 不再读调用方持有的对象)
+      let built: SyntheticPlan;
       let same: boolean;
       try {
-        same = planCanonical(rebuilt(plan)) === planCanonical(plan);
+        built = rebuilt(plan);
+        same = planCanonical(built) === planCanonical(plan);
       } catch {
         // 形状非法的计划(含非 KwError 的取值错误)一律按「计划不自洽」拒,不上抛原生异常
         throw budgetFail('plan_changed');
@@ -73,7 +76,7 @@ export function createBatchQuotaBudgetPort(deps: { quota: QuotaChargedReader }):
       // MUTATION-ANCHOR: M-BATCHQUOTA-PLAN-RECOMPUTE(不核计划自洽 / 不比摘要 -> 伪造的小计划或摘要不符仍放行,plan_changed 用例红)
       if (!same || planSha !== planDigest(plan)) throw budgetFail('plan_changed');
       // MUTATION-ANCHOR: M-BATCHQUOTA-ESTIMATE-LE-CAP(估算 > 确认额度仍放行 -> estimate_exceeds 用例红)
-      if (!(plan.tokens.worst <= cap)) throw budgetFail('estimate_exceeds');
+      if (!(built.tokens.worst <= cap)) throw budgetFail('estimate_exceeds');
       let charged: number;
       try {
         charged = await reader.charged(quotaId);
@@ -85,10 +88,10 @@ export function createBatchQuotaBudgetPort(deps: { quota: QuotaChargedReader }):
       const remaining = cap - charged;
       // 一次最小调用:任一预留 n = 输入上界 + output_cap ≥ output_cap,余量低于它则任何一笔预留必被额度层拒(不会误拒的硬下界)
       // MUTATION-ANCHOR: M-BATCHQUOTA-MIN-CALL(n_min 取错 / approve 不判整批需求 -> 余量够一笔不够整批的额度进入装配,P21 红)
-      const nMin = plan.output_cap;
+      const nMin = built.output_cap;
       if (remaining < nMin) throw budgetFail('quota_exhausted');
       // MUTATION-ANCHOR: M-BATCHQUOTA-EXHAUSTED-EARLY(已耗尽 / 不足整批的额度仍进入装配 -> quota_exhausted 用例红)
-      if (remaining < plan.tokens.worst) throw budgetFail('quota_exhausted');
+      if (remaining < built.tokens.worst) throw budgetFail('quota_exhausted');
     },
   };
 }

@@ -314,11 +314,8 @@ describe('合成批受控路径与真语料受控路径互异(主代理加项;�
   const synth = (a: string, b: string): Opts => ({
     synthPaths: { acceptance_record: a, budget_confirmation: b },
   });
-  const opened = (w: W): string[] =>
-    w.rec
-      .ops('open')
-      .map((e) => e.path)
-      .filter((p) => p === ACC || p === BUD);
+  /** 位置校验失败的用例里,核对函数一次 open 都不许发生(世界的 RecordingFs 只记录本次核对的操作)。 */
+  const opened = (w: W): string[] => w.rec.ops('open').map((e) => e.path);
   it('正:与真语料各路径互异时放行', async () => {
     const w = await world({ real: realBlock() });
     expect(await result(w)).toBe('OK');
@@ -329,6 +326,7 @@ describe('合成批受控路径与真语料受控路径互异(主代理加项;�
     expect(opened(w)).toEqual([]);
     const w2 = await world(synth(`${CTL}/dir`, `${CTL}/dir/inner.json`));
     expect(await result(w2)).toBe(BAD('synth_record_paths'));
+    expect(opened(w2)).toEqual([]);
   });
   it('负:合成路径与真语料任一受控路径相同或互相包含 -> synth_record_paths(五个角色逐一)', async () => {
     for (const role of Object.keys(RC) as Array<keyof typeof RC>) {
@@ -339,6 +337,7 @@ describe('合成批受控路径与真语料受控路径互异(主代理加项;�
       const nested = await world({ ...synth(`${RC[role]}/x.json`, BUD), real: realBlock() });
       expect(await result(nested), `nested ${role}`).toBe(BAD('synth_record_paths'));
       expect(opened(same)).toEqual([]);
+      expect(opened(sameB).concat(opened(nested))).toEqual([]);
       expect(same.calls.length + sameB.calls.length + nested.calls.length).toBe(0);
     }
   });
@@ -357,6 +356,6 @@ describe('合成批受控路径与真语料受控路径互异(主代理加项;�
     const inRoot = await world(synth(`${ROOT}/synth-acceptance.json`, BUD));
     expect(await result(inRoot)).toBe(BAD('synth_record_paths'));
     expect(viaLink.calls.length + fold.calls.length + inRoot.calls.length).toBe(0);
-    expect(opened(inRoot)).toEqual([]);
+    expect(opened(inRoot).concat(opened(viaLink), opened(fold))).toEqual([]);
   });
 });

@@ -18,20 +18,19 @@ export type SyntheticRecordPaths = { acceptance_record: string; budget_confirmat
 
 const fold = (p: string): string => p.normalize('NFC').toLowerCase();
 
-/** realpath 化:文件尚不存在 -> 取父目录的 realpath + 末段;仍不可解析 -> 字面值(不抛:位置规则对「尚不存在」的路径同样要生效)。 */
+/** realpath 化:文件尚不存在 -> 逐级向上取最近已存在祖先的 realpath + 剩余段;整条都不可解析 -> 字面值(不抛:位置规则对「尚不存在」的路径同样要生效)。 */
 async function resolved(fs: Pick<FsPort, 'realpath'>, p: string): Promise<string> {
-  try {
-    return await fs.realpath(p);
-  } catch {
-    const i = p.lastIndexOf('/');
-    if (i > 0) {
-      try {
-        return `${await fs.realpath(p.slice(0, i))}/${p.slice(i + 1)}`;
-      } catch {
-        /* 父目录也不可解析:退回字面值 */
-      }
+  let head = p;
+  let tail = '';
+  for (;;) {
+    try {
+      return `${await fs.realpath(head)}${tail}`;
+    } catch {
+      const i = head.lastIndexOf('/');
+      if (i <= 0) return p;
+      tail = `${head.slice(i)}${tail}`;
+      head = head.slice(0, i);
     }
-    return p;
   }
 }
 
