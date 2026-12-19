@@ -4,7 +4,7 @@
  * 纯函数、零 IO:对集由调用方读好传入;输入上界来自不经适配器的 `wireInputUpperBound`;不读任何环境变量。
  */
 import { httpWireVersion } from '../adapters/codecs.js';
-import { wireInputUpperBound } from '../adapters/wire-bound.js';
+import { roleModelNames, wireInputUpperBound } from '../adapters/wire-bound.js';
 import type { ValidatedConfig } from '../config/types.js';
 import type { JudgePair } from '../eval/judge-pairs.js';
 import {
@@ -22,10 +22,11 @@ export type SyntheticModelCfg = Pick<
   'adapter' | 'protocol' | 'models' | 'retry'
 >;
 
-/** 协议版本与判定模型(只取 verify):适配器 / 模型表不合格 -> `E_CONFIG`(先于任何读取)。 */
+/** 协议版本、判定模型(请求体里编码的模型名,只取 verify)与运行期模型名表(三个角色名,与适配器同源):适配器 / 模型表不合格 -> `E_CONFIG`(先于任何读取)。 */
 export function syntheticWireOf(model: SyntheticModelCfg): {
   wire: string;
   verifyModel: string;
+  boundModels: string[];
   retryMax: number;
 } {
   const adapterId = model.adapter;
@@ -37,6 +38,7 @@ export function syntheticWireOf(model: SyntheticModelCfg): {
   return {
     wire: httpWireVersion(adapterId, model.protocol),
     verifyModel: models.verify,
+    boundModels: roleModelNames(models),
     retryMax: model.retry.max_attempts,
   };
 }
@@ -44,13 +46,16 @@ export function syntheticWireOf(model: SyntheticModelCfg): {
 export function syntheticPlansOf(i: {
   wire: string;
   verifyModel: string;
+  /** 运行期模型名表(必带;类型层强制调用方给,来自 `syntheticWireOf`):输入上界取表内最长名,不低于运行期每笔预留。 */
+  boundModels: readonly string[];
   retryMax: number;
   pairs_sha256: string;
   pairs: readonly JudgePair[];
 }): { quality: QualityPlan; smoke: SmokePlan } {
-  // 每个调用的输入上界:与真发送同一请求构造(`judgeUser` + `JUDGE_SYSTEM`)、同一上界公式;模型名只取 verify
+  // 每个调用的输入上界:与真发送同一请求构造(`judgeUser` + `JUDGE_SYSTEM`)、同一上界公式;模型名表 = 运行期三个角色名(extract / curate 名更长时,只取 verify 会让估算低于真实预留)
   const bounds = i.pairs.map((p) =>
-    wireInputUpperBound(i.wire, [i.verifyModel], {
+    // MUTATION-ANCHOR: M-WIRE-BOUND-ROLES(改回只取 verify 名 -> 长 extract / curate 名用例上界偏小红)
+    wireInputUpperBound(i.wire, i.boundModels, {
       system: JUDGE_SYSTEM,
       user: judgeUser({ chunk_text: p.chunk_text, quote: p.quote, fields: p.fields }),
     }),

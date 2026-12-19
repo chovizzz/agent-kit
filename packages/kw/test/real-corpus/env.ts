@@ -76,6 +76,8 @@ export type EvalOpts = {
   questions?: Array<{ id: string; question: string; kind: 'answer' | 'refuse' | 'conflict' }>;
   /** 覆盖锁里的语料锁摘要(默认 = 真语料锁摘要)。 */
   corpusLockSha256?: string;
+  /** 锁里两臂的答题模型名(默认 `m-x`)。 */
+  armsModel?: string;
 };
 
 export const GOOD_THRESHOLDS: Thresholds = {
@@ -307,7 +309,10 @@ export async function scenario(
         corpus,
         controlScriptBytes: utf8('{"script":[]}'),
         thresholds: o.thresholds ?? GOOD_THRESHOLDS,
-        arms: { model_id: 'm-x', budget: { max_read_chars: 1000, max_tool_calls: 8 } },
+        arms: {
+          model_id: o.armsModel ?? 'm-x',
+          budget: { max_read_chars: 1000, max_tool_calls: 8 },
+        },
         provenance: o.provenance ?? 'owner_confirmed_real',
         corpusLockSha256: o.corpusLockSha256 ?? r.lockSha256,
       });
