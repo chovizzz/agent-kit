@@ -159,11 +159,11 @@ export async function runAttempt(
     kind === 'judge_quality' || kind === 'smoke'
       ? synthStartInput(run_id, (o.start ?? {}) as Partial<SynthStartInput>, kind)
       : startInput(run_id, (o.start ?? {}) as Partial<StartInput>, kind);
-  const cap = await registerAttemptStart(d, input);
+  const cap = await settled(registerAttemptStart(d, input));
   if (stage === 'start') return cap;
-  await recordResult(d, cap, o.result ?? okOf(kind));
+  await settled(recordResult(d, cap, o.result ?? okOf(kind)));
   if (stage === 'result') return cap;
-  await recordScan(d, { run_id, leak_scan: o.leak ?? leakPass, at: AT });
+  await settled(recordScan(d, { run_id, leak_scan: o.leak ?? leakPass, at: AT }));
   return cap;
 }
 
@@ -185,6 +185,22 @@ export async function outcome<T>(
   if (x.status === 'fulfilled') return { ok: true, value: x.value };
   const e = x.reason as { code?: string; detail?: { reason?: string } };
   return { ok: false, code: e?.code, reason: e?.detail?.reason };
+}
+
+/** 被测调用必须成功:失败收成断言(不让夹具 / 被测抛的 KwError 成为用例的首行错误),成功返回值。 */
+export async function settled<T>(p: Promise<T>): Promise<T> {
+  const r = await outcome(p);
+  expect(r.ok, r.ok ? '' : `unexpected ${String(r.code)} ${String(r.reason)}`).toBe(true);
+  return (r as { ok: true; value: T }).value;
+}
+/** `settled` 的同步版。 */
+export function ensure<T>(f: () => T): T {
+  let value: T | undefined;
+  const e = thrown(() => {
+    value = f();
+  });
+  expect(e, e === null ? '' : `unexpected ${String(e.code)} ${String(e.reason)}`).toBeNull();
+  return value as T;
 }
 
 export async function expectReg(p: Promise<unknown>, reason: string): Promise<void> {

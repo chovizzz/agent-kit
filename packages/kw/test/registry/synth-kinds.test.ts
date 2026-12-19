@@ -31,6 +31,7 @@ import {
   AT,
   CORPUS_LOCK,
   depsOf,
+  ensure,
   EVAL_LOCK,
   expectReg,
   h40,
@@ -43,7 +44,9 @@ import {
   QUERY,
   REG,
   reseal,
+  thrown,
   runAttempt,
+  settled,
   smokeOk,
   startInput,
   synthStartInput,
@@ -56,8 +59,16 @@ const SYNTH = ['judge_quality', 'smoke'] as const;
 const parsedOf = (bytes: Uint8Array): Record<string, unknown> =>
   JSON.parse(decodeStrict(bytes)) as Record<string, unknown>;
 const RUN = 'run-w1';
+const REC = (reason: string): { code: string; reason: string } => ({
+  code: 'E_REGISTRY',
+  reason,
+});
 // 独立于被测常量表的期望值(契约:build 1 / eval 3 / judge_quality 3 / smoke 1)
 const EXPECT_K: Record<AttemptKind, number> = { build: 1, eval: 3, judge_quality: 3, smoke: 1 };
+
+const settledAgg = (
+  ...a: Parameters<typeof aggregateAttempts>
+): ReturnType<typeof aggregateAttempts> => settled(aggregateAttempts(...a));
 
 describe('既有 build / eval 记录字节不变(golden)', () => {
   const seal = (o: Record<string, unknown>): string =>
@@ -107,8 +118,8 @@ describe('既有 build / eval 记录字节不变(golden)', () => {
 
 describe('合成批 start:按 kind 分键集', () => {
   it.each(SYNTH)('%s:往返;无任何语料键,带 pairs_sha256;冻结', (kind) => {
-    const { bytes, record } = renderStart(synthStartInput(RUN, {}, kind));
-    expect(parseStart(bytes)).toEqual(record);
+    const { bytes, record } = ensure(() => renderStart(synthStartInput(RUN, {}, kind)));
+    expect(ensure(() => parseStart(bytes))).toEqual(record);
     const o = parsedOf(bytes);
     for (const k of ['corpus_commit_sha', 'corpus_lock_sha256', 'eval_lock_sha256'])
       expect(k in o, k).toBe(false);
@@ -153,7 +164,7 @@ describe('合成批 start:按 kind 分键集', () => {
   });
 
   it('解析侧同样按 kind 选键集:把合法记录的 kind 换成另一类并重算自摘要 -> record', () => {
-    const syn = parsedOf(renderStart(synthStartInput(RUN)).bytes);
+    const syn = parsedOf(ensure(() => renderStart(synthStartInput(RUN))).bytes);
     const cor = parsedOf(renderStart(startInput(RUN)).bytes);
     const swaps: Array<[string, Record<string, unknown>]> = [
       ['合成记录改叫 build', { ...syn, kind: 'build' }],
@@ -163,21 +174,28 @@ describe('合成批 start:按 kind 分键集', () => {
       ['合成记录补语料锁', { ...syn, corpus_lock_sha256: CORPUS_LOCK }],
       ['语料记录补 pairs_sha256', { ...cor, pairs_sha256: PAIRS }],
     ];
-    for (const [t, o] of swaps) expect(() => parseStart(reseal(o)), t).toThrow();
+    for (const [t, o] of swaps)
+      expect(
+        thrown(() => parseStart(reseal(o))),
+        t,
+      ).toEqual(REC('record'));
     // 对照:不改任何字段重算自摘要,仍可解析
-    expect(() => parseStart(reseal(syn))).not.toThrow();
-    expect(() => parseStart(reseal(cor))).not.toThrow();
+    expect(ensure(() => parseStart(reseal(syn)))).toBeDefined();
+    expect(ensure(() => parseStart(reseal(cor)))).toBeDefined();
   });
 
   it('pairs_sha256 的每一个字节翻转 -> 自摘要不符被拒', () => {
-    const bytes = renderStart(synthStartInput(RUN)).bytes;
+    const bytes = ensure(() => renderStart(synthStartInput(RUN))).bytes;
     const text = decodeStrict(bytes);
     const at = text.indexOf(PAIRS);
     expect(at).toBeGreaterThan(0);
     for (let n = 0; n < 64; n++) {
       const flipped =
         text.slice(0, at + n) + (text[at + n] === '0' ? '1' : '0') + text.slice(at + n + 1);
-      expect(() => parseStart(utf8(flipped)), `pos ${n}`).toThrow();
+      expect(
+        thrown(() => parseStart(utf8(flipped))),
+        `pos ${n}`,
+      ).toEqual(REC('record'));
     }
   });
 });
@@ -191,14 +209,14 @@ describe('合成批 result:outcome 白名单', () => {
     start_sha256: h64('s'),
   });
   it('judge_quality = {passed, accepted};smoke = {round_trip_ok};往返', () => {
-    const j = renderResult(ctxOf('judge_quality'), judgeOk);
-    expect(parseResult(j.bytes, ctxOf('judge_quality'))).toEqual(j.record);
+    const j = ensure(() => renderResult(ctxOf('judge_quality'), judgeOk));
+    expect(ensure(() => parseResult(j.bytes, ctxOf('judge_quality')))).toEqual(j.record);
     expect(Object.keys(parsedOf(j.bytes)['outcome'] as object).sort()).toEqual([
       'accepted',
       'passed',
     ]);
-    const s = renderResult(ctxOf('smoke'), smokeOk);
-    expect(parseResult(s.bytes, ctxOf('smoke'))).toEqual(s.record);
+    const s = ensure(() => renderResult(ctxOf('smoke'), smokeOk));
+    expect(ensure(() => parseResult(s.bytes, ctxOf('smoke')))).toEqual(s.record);
     expect(Object.keys(parsedOf(s.bytes)['outcome'] as object)).toEqual(['round_trip_ok']);
   });
   it('别的 kind 的形状放进来即拒(解析与渲染两侧),含非布尔值', () => {
@@ -215,13 +233,16 @@ describe('合成批 result:outcome 白名单', () => {
     ];
     for (const [kind, o] of rows) {
       const input = { ...judgeOk, outcome: o } as never;
-      expect(() => renderResult(ctxOf(kind), input), JSON.stringify([kind, o])).toThrow();
-      // 解析侧:同一份错配 outcome 重算自摘要后仍被拒(合法记录的 outcome 换成别的形状)
-      const base = parsedOf(renderResult(ctxOf(kind), okOf(kind)).bytes);
       expect(
-        () => parseResult(reseal({ ...base, outcome: o }), ctxOf(kind)),
+        thrown(() => renderResult(ctxOf(kind), input)),
+        JSON.stringify([kind, o]),
+      ).toEqual(REC('input'));
+      // 解析侧:同一份错配 outcome 重算自摘要后仍被拒(合法记录的 outcome 换成别的形状)
+      const base = parsedOf(ensure(() => renderResult(ctxOf(kind), okOf(kind))).bytes);
+      expect(
+        thrown(() => parseResult(reseal({ ...base, outcome: o }), ctxOf(kind))),
         JSON.stringify(['parse', kind, o]),
-      ).toThrow();
+      ).toEqual(REC('record'));
     }
   });
 });
@@ -260,8 +281,8 @@ describe('computeRunVerdict:合成批仍是「唯一 pass 组合」', () => {
       for (const l of leaks)
         if (computeRunVerdict(kind, r, l) === 'pass')
           passing.push(JSON.stringify({ r: r?.terminal, o: r?.outcome, l: l.verdict }));
-    expect(passing).toHaveLength(1);
-    expect(passing[0]).toContain('"completed"');
+    const okOutcome = kind === 'smoke' ? { round_trip_ok: true } : { passed: true, accepted: true };
+    expect(passing).toEqual([JSON.stringify({ r: 'completed', o: okOutcome, l: 'pass' })]);
   });
   it('别的 kind 的 outcome 形状不会被当成通过(judge_quality 看 smoke 的形状等)', () => {
     const mk = (outcome: object): ResultRecord =>
@@ -325,24 +346,24 @@ describe('合成批 聚合(真登记库)', () => {
     const fs = world();
     const d = depsOf(fs);
     await runAttempt(d, 'run-s1', 'scan', { kind: 'smoke' });
-    expect(await aggregateAttempts(d, QUERY.smoke)).toMatchObject({
+    expect(await settledAgg(d, QUERY.smoke)).toMatchObject({
       worst: 'pass',
       k_required: 1,
       k_complete: 1,
     });
-    expect((await aggregateAttempts(d, QUERY.judge_quality)).attempts).toEqual([]);
-    expect((await aggregateAttempts(d, QUERY.eval)).attempts).toEqual([]);
+    expect((await settledAgg(d, QUERY.judge_quality)).attempts).toEqual([]);
+    expect((await settledAgg(d, QUERY.eval)).attempts).toEqual([]);
     await runAttempt(d, 'run-j1', 'scan', { kind: 'judge_quality' });
     await runAttempt(d, 'run-j2', 'scan', { kind: 'judge_quality' });
-    expect(await aggregateAttempts(d, QUERY.judge_quality)).toMatchObject({
+    expect(await settledAgg(d, QUERY.judge_quality)).toMatchObject({
       worst: 'fail',
       k_required: 3,
       k_complete: 2,
     });
     await runAttempt(d, 'run-j3', 'scan', { kind: 'judge_quality' });
-    expect((await aggregateAttempts(d, QUERY.judge_quality)).worst).toBe('pass');
+    expect((await settledAgg(d, QUERY.judge_quality)).worst).toBe('pass');
     // 语料批的聚合照旧:不计入合成批,也不被合成批干扰
-    expect((await aggregateAttempts(d, QUERY.build)).attempts).toEqual([]);
+    expect((await settledAgg(d, QUERY.build)).attempts).toEqual([]);
   });
 
   it('superseded:pairs_sha256 与当前不同即被取代(列出,不计 k、不计最差一次);不写盘', async () => {
@@ -354,13 +375,13 @@ describe('合成批 聚合(真登记库)', () => {
     for (const id of ['run-n1', 'run-n2', 'run-n3'])
       await runAttempt(d, id, 'scan', { kind: 'judge_quality' });
     const before = fs.walk(REG);
-    const a = await aggregateAttempts(d, QUERY.judge_quality);
+    const a = await settledAgg(d, QUERY.judge_quality);
     expect(a.superseded).toEqual(['run-o1', 'run-o2']);
     expect(a.k_complete).toBe(3);
     expect(a.worst).toBe('pass');
     expect(fs.walk(REG)).toEqual(before);
     // 当前对集换成另一把:全部被取代 -> k 不足 -> fail
-    const b = await aggregateAttempts(d, {
+    const b = await settledAgg(d, {
       kind: 'judge_quality',
       current: { pairs_sha256: h64('newer') },
     });
@@ -373,7 +394,7 @@ describe('合成批 聚合(真登记库)', () => {
     const d = depsOf(fs);
     await runAttempt(d, 'run-s1', 'scan', { kind: 'smoke' });
     await runAttempt(d, 'run-s2', 'start', { kind: 'smoke' });
-    const lost = await aggregateAttempts(d, QUERY.smoke);
+    const lost = await settledAgg(d, QUERY.smoke);
     expect(lost.worst).toBe('fail');
     expect(lost.attempts.find((x) => x.run_id === 'run-s2')).toMatchObject({ state: 'lost' });
     const fs2 = world();
@@ -382,14 +403,14 @@ describe('合成批 聚合(真登记库)', () => {
       kind: 'smoke',
       leak: { ...leakPass, verdict: 'hit', pass_sha256: null },
     });
-    expect((await aggregateAttempts(d2, QUERY.smoke)).worst).toBe('fail');
+    expect((await settledAgg(d2, QUERY.smoke)).worst).toBe('fail');
     const fs3 = world();
     const d3 = depsOf(fs3);
     await runAttempt(d3, 'run-s1', 'scan', {
       kind: 'smoke',
       result: { ...smokeOk, outcome: { round_trip_ok: false } },
     });
-    expect((await aggregateAttempts(d3, QUERY.smoke)).worst).toBe('fail');
+    expect((await settledAgg(d3, QUERY.smoke)).worst).toBe('fail');
   });
 
   it('查询形状:合成批只认 pairs_sha256(混带语料键 / 缺 / 非十六进制 -> current);语料批的既有查询形状不变', async () => {
@@ -428,10 +449,10 @@ describe('登记幂等与 hasAttemptStart', () => {
           const fs = world();
           const d = depsOf(fs);
           const input = synthStartInput(RUN, { pairs_sha256: hex.join('') }, kind);
-          const a = await registerAttemptStart(d, input);
+          const a = await settled(registerAttemptStart(d, input));
           const path = `${REG}/${RUN}/start.json`;
           const before = Buffer.from(fs.bytes(path));
-          const b = await registerAttemptStart(d, { ...input });
+          const b = await settled(registerAttemptStart(d, { ...input }));
           expect(b.start_sha256).toBe(a.start_sha256);
           expect(fs.bytes(path).equals(before)).toBe(true);
           const other = await outcome(registerAttemptStart(d, { ...input, model: 'model-b' }));
@@ -446,15 +467,15 @@ describe('登记幂等与 hasAttemptStart', () => {
   it('recordResult / recordScan 对合成 kind:写一次(重放字节不变,不同 -> write_once);run_verdict 由 kind 的判定派生', async () => {
     const fs = world();
     const d = depsOf(fs);
-    const cap = await registerAttemptStart(d, synthStartInput(RUN, {}, 'smoke'));
-    const r1 = await recordResult(d, cap, smokeOk);
-    expect((await recordResult(d, cap, smokeOk)).result_sha256).toBe(r1.result_sha256);
+    const cap = await settled(registerAttemptStart(d, synthStartInput(RUN, {}, 'smoke')));
+    const r1 = await settled(recordResult(d, cap, smokeOk));
+    expect((await settled(recordResult(d, cap, smokeOk))).result_sha256).toBe(r1.result_sha256);
     await expectReg(
       recordResult(d, cap, { ...smokeOk, outcome: { round_trip_ok: false } }),
       'write_once',
     );
     // 形状错(judge 的形状进 smoke)-> input,磁盘不变
-    const s = await recordScan(d, { run_id: RUN, leak_scan: leakPass, at: AT });
+    const s = await settled(recordScan(d, { run_id: RUN, leak_scan: leakPass, at: AT }));
     expect(s.run_verdict).toBe('pass');
     await expectReg(
       recordScan(d, { run_id: RUN, leak_scan: { ...leakPass, surfaces: ['x_y'] }, at: AT }),
@@ -462,7 +483,7 @@ describe('登记幂等与 hasAttemptStart', () => {
     );
     const fs2 = world();
     const d2 = depsOf(fs2);
-    const cap2 = await registerAttemptStart(d2, synthStartInput(RUN, {}, 'smoke'));
+    const cap2 = await settled(registerAttemptStart(d2, synthStartInput(RUN, {}, 'smoke')));
     await expectReg(recordResult(d2, cap2, judgeOk), 'input');
     expect(fs2.names(`${REG}/${RUN}`)).toEqual(['start.json']);
   });

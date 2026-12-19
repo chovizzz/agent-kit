@@ -10,7 +10,7 @@ import { recordScan, registerAttemptStart } from '../../src/registry/attempt.js'
 import { parseScan } from '../../src/registry/records.js';
 import type { RegistryDeps } from '../../src/registry/store.js';
 import { holds } from '../helpers/prop.js';
-import { QUERY, startInput, synthStartInput } from '../registry/env.js';
+import { ensure, QUERY, settled, startInput, synthStartInput } from '../registry/env.js';
 import { DurableFs } from '../leak/durable-fs.js';
 import { ENDPOINT, synth } from '../leak/env.js';
 import {
@@ -456,8 +456,13 @@ describe('登记模式:同源核对与 scan 行', () => {
     verifyRoot: async () => undefined,
     nonce: () => 'n1',
   });
-  const scanOf = (k: Kit): ReturnType<typeof parseScan> =>
-    parseScan(new Uint8Array(k.fs.bytes(`${REGROOT}/${SC.run}/scan.json`)), { run_id: SC.run });
+  const scanOf = (k: Kit): ReturnType<typeof parseScan> => {
+    // 先断言 scan 行存在,再取字段:没写 scan 行表现为断言失败,不是取空字段的异常
+    expect(k.fs.exists(`${REGROOT}/${SC.run}/scan.json`), 'scan 行已写').toBe(true);
+    return ensure(() =>
+      parseScan(new Uint8Array(k.fs.bytes(`${REGROOT}/${SC.run}/scan.json`)), { run_id: SC.run }),
+    );
+  };
 
   it('真语料 + 同源旗标 + 已登记 start:通过后写 scan 行(pass,带封存与面),stdout 增 registry=recorded;聚合为失联(无终态)', async () => {
     const k = regKit();
@@ -624,11 +629,11 @@ describe('登记模式:同源核对与 scan 行', () => {
         cfg: { ...base.cfg, egress: { synthetic_batch: { acceptance_record: { path: '/a' } } } },
       };
     };
-    await registerAttemptStart(depsOfKit(synth), synthStartInput(SC.run, {}, 'smoke'));
+    await settled(registerAttemptStart(depsOfKit(synth), synthStartInput(SC.run, {}, 'smoke')));
     const a = await synth.run(runArgv(childReg('eval-judge'), withReg()));
     expect(a.code, a.err).toBe(0);
     expect(one(a.out)['registry']).toBe('recorded');
-    expect((await aggregateAttempts(depsOfKit(synth), QUERY.smoke)).attempts).toEqual([
+    expect((await settled(aggregateAttempts(depsOfKit(synth), QUERY.smoke))).attempts).toEqual([
       { run_id: SC.run, state: 'lost', verdict: 'fail' },
     ]);
     // 同一配置但子命令是 build(非 eval-judge、非真语料):夹具模式,带旗标即用法错
@@ -688,6 +693,29 @@ describe('登记模式:同源核对与 scan 行', () => {
         EPVAR,
         KEYVAR,
         'PATH',
+        'KW_SYNTH_PIN_ACCEPTANCE',
+        'KW_SYNTH_PIN_BUDGET',
+        'KW_TOOL_COMMIT_SHA',
+      ].sort(),
+    );
+  });
+
+  it('子进程环境:宿主对任何名字都有值时,传下去的名字集合恰为白名单 + 配置里的两个变量(整表相等)', async () => {
+    const env = new Proxy({} as Record<string, string>, {
+      get: (_t, name) => (typeof name === 'string' ? `v-${name}` : undefined),
+    });
+    const k = kitOf({ env });
+    const r = await k.run(runArgv(['build']));
+    expect(r.code, r.err).toBe(0);
+    expect(Object.keys(k.made.cap?.launches[0]?.child.env ?? {}).sort()).toEqual(
+      [
+        EPVAR,
+        KEYVAR,
+        'HOME',
+        'LANG',
+        'LC_ALL',
+        'PATH',
+        'TMPDIR',
         'KW_SYNTH_PIN_ACCEPTANCE',
         'KW_SYNTH_PIN_BUDGET',
         'KW_TOOL_COMMIT_SHA',
