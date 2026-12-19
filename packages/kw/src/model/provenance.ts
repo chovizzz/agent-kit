@@ -205,14 +205,14 @@ const LAYOUT: Readonly<Partial<Record<SendPurpose, readonly SlotRule[]>>> = {
 };
 
 /** 判定请求 `canonicalJson` 的固定骨架片段(键序固定:chunk_text < fields < quote);装配结果与 `canonicalJson(req)` 逐字节比对。 */
-const VERIFY_FRAGMENTS = {
+export const VERIFY_FRAGMENTS = {
   verify_open: '{"chunk_text":',
   verify_fields: ',"fields":',
   verify_quote: ',"quote":',
   verify_close: '}',
 } as const;
 
-const KEYS_PAYLOAD = [
+export const KEYS_PAYLOAD = [
   'purpose',
   'system',
   'user',
@@ -228,13 +228,13 @@ const KEYS_PAYLOAD = [
   'exempt',
 ].sort();
 /** 自有键集合精确相等(与顺序无关;symbol / 不可枚举键算多余)。 */
-const sameKeys = (o: object, want: readonly string[]): boolean => {
+export const sameKeys = (o: object, want: readonly string[]): boolean => {
   const k = Reflect.ownKeys(o).map(String).sort();
   const w = [...want].sort();
   return k.length === w.length && k.every((x, i) => x === w[i]);
 };
 
-const deepFreeze = <T>(v: T): T => {
+export const deepFreeze = <T>(v: T): T => {
   if (typeof v === 'object' && v !== null && !Object.isFrozen(v)) {
     Object.freeze(v);
     for (const x of Object.values(v)) deepFreeze(x);
@@ -252,7 +252,7 @@ const JUDGE_FIELDS = [
   'scope',
   'supersedes_target',
 ];
-const dataProps = (o: unknown): Record<string, unknown> | null => {
+export const dataProps = (o: unknown): Record<string, unknown> | null => {
   if (typeof o !== 'object' || o === null || Array.isArray(o)) return null;
   // 无原型:普通 `{}` 上给 `__proto__` 赋值不会留下自有键,非法键会在后面的精确键集检查之前被吞掉
   const out = Object.create(null) as Record<string, unknown>;
@@ -264,7 +264,7 @@ const dataProps = (o: unknown): Record<string, unknown> | null => {
   return out;
 };
 /** 判定请求的运行时形状:自有数据属性恰为 `chunk_text` / `fields` / `quote`,`fields` 的键 ∈ 已发布字段名且值全是字符串。 */
-function judgeRequestOf(r: unknown): JudgeRequest | null {
+export function judgeRequestOf(r: unknown): JudgeRequest | null {
   const o = dataProps(r);
   if (o === null || !sameKeys(o, ['chunk_text', 'fields', 'quote'])) return null;
   if (typeof o['chunk_text'] !== 'string' || typeof o['quote'] !== 'string') return null;
@@ -1037,6 +1037,8 @@ export function createProvenance(init: ProvenanceInit): Provenance {
         const t = typeof s.tag === 'object' && s.tag !== null ? tagInfo.get(s.tag) : undefined;
         // MUTATION-ANCHOR: M-S53B-TAG-UNKNOWN-DENY(未登记的标签当作可信 -> 伪造 / 未知标签放行)
         if (t === undefined) return deny('tag');
+        // 合成对标签只属合成实例(`model/synthetic-provenance.ts`):真语料闸显式拒,不靠「登记表里没有」的隐含结论
+        if (t.kind === 'approved_synthetic_pair') return deny('tag');
         if (seen.has(s.tag)) return deny('layout');
         seen.add(s.tag);
         // MUTATION-ANCHOR: M-S53B-TAG-CONTEXT-BOUND(不核上下文 / 用途 / 槽位 / 尝试 -> 跨 grant、跨用途、跨槽或旧尝试的标签复用被放行)

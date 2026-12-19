@@ -1,6 +1,5 @@
 import type { DenyLayer, ModelPipeline, UnauthorizedModelRequest } from '../ports/model.js';
-import type { TaggedModelRequest } from '../ports/provenance.js';
-import type { Provenance } from './provenance.js';
+import type { SendSpec, TaggedModelRequest } from '../ports/provenance.js';
 import type {
   FieldName,
   JudgeRequest,
@@ -74,6 +73,14 @@ const FIELDS: readonly FieldName[] = [
 ];
 const VERDICTS: readonly Verdict[] = ['supported', 'unsupported', 'partial'];
 
+/**
+ * 判定侧对来源标签实例的窄依赖(§19.26-w5):真语料的 `Provenance` 与合成批的 `SyntheticProvenance` 都满足它。
+ * 返回值带 `request`(`call_id` 由它派生);null = 无证据 -> 零请求。
+ */
+export type VerifySendSource = {
+  verifySend(req: JudgeRequest): Extract<SendSpec, { send: 'verify' | 'synthetic_verify' }> | null;
+};
+
 export type ModelJudgeDeps = {
   pipeline: ModelPipeline;
   buildId: string;
@@ -81,7 +88,7 @@ export type ModelJudgeDeps = {
   categories: string[];
   maxOutputTokens: number;
   /** 真路径才给(§19.16):请求只带来源;块 / 候选没有生成记录 -> 零请求、记 `provenance` 拒绝。不给 = 既有行为。 */
-  provenance?: Pick<Provenance, 'verifySend'>;
+  provenance?: VerifySendSource;
 };
 
 /** 经 ModelPipeline 的语义判定器(§5.4);失败语义与 §6 一致。预算 / 审批拒绝记入 denied(Pipeline 据此否决)。 */
