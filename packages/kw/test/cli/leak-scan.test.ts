@@ -435,7 +435,7 @@ describe('登记模式:同源核对与 scan 行', () => {
     };
   };
   const withReg = (flags: string[] = FLAGS): string[] => [...flags, '--registry-root', REGROOT];
-  const childReg = (sub = 'build', run = SC.run, root = REGROOT): string[] => [
+  const childReg = (sub = 'build', run: string = SC.run, root: string = REGROOT): string[] => [
     sub,
     '--run-id',
     run,
