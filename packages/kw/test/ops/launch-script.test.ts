@@ -183,12 +183,35 @@ function launch(fx: Fx, o: LaunchOpts = {}): Launched {
   };
 }
 
-async function until(f: () => boolean, ms = 15_000): Promise<void> {
+/**
+ * 等待期限:明显短于 vitest 用例超时(20s),且一条用例内即使连续几处都踩满也不会碰到它;
+ * 超期一律以断言失败(AssertionError)报告,而不是撞上 Test timed out。
+ * 轮询间隔取小常量,仅用于采样,不是为了凑时间。
+ */
+const BOUND_MS = 5_000;
+const POLL_MS = 25;
+
+/** 有界轮询:条件在期限内成立则返回,超期以断言失败(label 说明在等什么)。 */
+async function until(f: () => boolean, label: string, ms = BOUND_MS): Promise<void> {
   const t0 = Date.now();
-  while (!f()) {
-    if (Date.now() - t0 > ms) throw new Error('until: timeout');
-    await new Promise((r) => setTimeout(r, 25));
+  let ok = f();
+  while (!ok && Date.now() - t0 < ms) {
+    await new Promise((r) => setTimeout(r, POLL_MS));
+    ok = f();
   }
+  expect(ok, label).toBe(true);
+}
+
+/** 有界等待进程退出:期限内未退出以断言失败;残留进程由 afterEach 统一 kill -KILL。 */
+async function exitWithin(p: Promise<Exit>, label: string, ms = BOUND_MS): Promise<Exit> {
+  let timer: NodeJS.Timeout | undefined;
+  const timedOut = new Promise<null>((r) => {
+    timer = setTimeout(() => r(null), ms);
+  });
+  const ex = await Promise.race([p, timedOut]);
+  clearTimeout(timer);
+  expect(ex !== null, label).toBe(true);
+  return ex as Exit;
 }
 
 type Rec = {
@@ -201,8 +224,10 @@ type Rec = {
 };
 async function readRecord(fx: Fx): Promise<Rec> {
   const f = join(fx.out, 'record.json');
-  await until(() => existsSync(f));
-  return JSON.parse(readFileSync(f, 'utf8')) as Rec;
+  await until(() => existsSync(f), 'record.json 在期限内出现');
+  const rec = JSON.parse(readFileSync(f, 'utf8')) as Rec;
+  pids.push(rec.pid); // 断言失败时 afterEach 也清掉 kw 子进程,不留孤儿
+  return rec;
 }
 const events = (fx: Fx): string => {
   const f = join(fx.out, 'events.log');
@@ -328,9 +353,9 @@ describe.each(shells)('ops/kw-run-remote.sh:正例与清理($name)', (sh) => {
     }
 
     run.kill('SIGTERM');
-    const ex = await run.exited;
+    const ex = await exitWithin(run.exited, '脚本在期限内退出');
     expect(ex.code).toBe(143);
-    await until(() => !alive(rec.pid));
+    await until(() => !alive(rec.pid), 'kw 在期限内退出');
     expectNoLeak(fx, run.stdout(), run.stderr(), readAllUnder(fx.out), readAllUnder(fx.tmpParent));
     expect(readdirSync(fx.tmpParent)).toEqual([]);
   });
@@ -345,10 +370,10 @@ describe.each(shells)('ops/kw-run-remote.sh:正例与清理($name)', (sh) => {
     const rec = await readRecord(fx);
     // MUTATION-ANCHOR: M-WIRE-SH-SIGNAL-FORWARD(信号必须转给 kw,否则 kw 成孤儿)
     run.kill(sig);
-    const ex = await run.exited;
+    const ex = await exitWithin(run.exited, '脚本在期限内退出');
     expect(ex.code).toBe(code);
     expect(events(fx)).toContain('got SIGTERM');
-    await until(() => !alive(rec.pid));
+    await until(() => !alive(rec.pid), 'kw 在期限内退出');
     expect(readdirSync(fx.tmpParent)).toEqual([]);
     expectNoLeak(fx, run.stdout(), run.stderr());
   });
@@ -356,7 +381,7 @@ describe.each(shells)('ops/kw-run-remote.sh:正例与清理($name)', (sh) => {
   it.each([0, 3, 7])('kw 退出码 %i 原样返回;stdout / stderr 透传;目录删净', async (n) => {
     const fx = mkFx();
     const run = launch(fx, { shell: sh, mode: 'exit', stubExit: n });
-    const ex = await run.exited;
+    const ex = await exitWithin(run.exited, '脚本在期限内退出');
     // MUTATION-ANCHOR: M-WIRE-SH-WAIT-RC(退出码 = kw 的退出码)
     expect(ex.code).toBe(n);
     expect(run.stdout()).toBe('stub-out\n');
@@ -373,14 +398,14 @@ describe('ops/kw-run-remote.sh:信号细节', () => {
     const run = launch(fx, { mode: 'ignore-term' });
     const rec = await readRecord(fx);
     run.kill('SIGTERM');
-    await until(() => events(fx).includes('got SIGTERM'));
+    await until(() => events(fx).includes('got SIGTERM'), 'kw 在期限内收到 TERM');
     await new Promise((r) => setTimeout(r, 300));
     expect(run.isExited()).toBe(false);
     expect(alive(rec.pid)).toBe(true);
     run.kill('SIGTERM');
-    const ex = await run.exited;
+    const ex = await exitWithin(run.exited, '脚本在期限内退出');
     expect(ex.code).toBe(143);
-    await until(() => !alive(rec.pid));
+    await until(() => !alive(rec.pid), 'kw 在期限内退出');
     expect(readdirSync(fx.tmpParent)).toEqual([]);
   });
 
@@ -389,15 +414,14 @@ describe('ops/kw-run-remote.sh:信号细节', () => {
     const run = launch(fx);
     const rec = await readRecord(fx);
     run.kill('SIGKILL');
-    await run.exitedEarly;
-    pids.push(rec.pid);
+    await exitWithin(run.exitedEarly, '被 KILL 的脚本在期限内退出');
     const left = readdirSync(fx.tmpParent);
     expect(left).toHaveLength(1);
     const dir = join(fx.tmpParent, left[0] as string);
     expect(statSync(dir).mode & 0o777).toBe(0o700);
     expect(statSync(join(dir, 'samples.txt')).mode & 0o777).toBe(0o600);
     process.kill(rec.pid, 'SIGKILL');
-    await until(() => !alive(rec.pid));
+    await until(() => !alive(rec.pid), 'kw 在期限内被 KILL');
   });
 });
 
@@ -518,7 +542,7 @@ describe('ops/kw-run-remote.sh:负例(任一校验失败:退出 64、固定短�
       ...(c.args === undefined ? {} : { args: c.args(fx) }),
       payload: c.raw ?? payload(fx, c.over),
     });
-    const ex = await run.exited;
+    const ex = await exitWithin(run.exited, '脚本在期限内退出');
     // MUTATION-ANCHOR: M-WIRE-SH-ECHO-INPUT(诊断只有固定短码,不回显任何输入)
     expect(ex.code).toBe(64);
     if (c.flags === undefined) expect(run.stderr()).toBe(`kw-run-remote: ${c.code}\n`);
