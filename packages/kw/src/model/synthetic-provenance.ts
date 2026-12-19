@@ -119,6 +119,7 @@ export function createSyntheticProvenance(init: SyntheticProvenanceInit): Synthe
   const byUser = new Map<string, SourceRecord>();
   // MUTATION-ANCHOR: M-WIRE-SYNTH-PAIR-SET(集合成员只在构造时一次建好;放宽为「任意请求都签发」-> 对集外的请求被放行)
   for (const p of init.pairs) {
+    if (typeof p !== 'object' || p === null) return bad('pair_shape');
     const req = judgeRequestOf({ chunk_text: p.chunk_text, quote: p.quote, fields: p.fields });
     if (typeof p.id !== 'string' || p.id === '' || req === null) return bad('pair_shape');
     const user = canonicalJson(req);

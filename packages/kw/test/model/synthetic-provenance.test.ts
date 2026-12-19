@@ -270,6 +270,7 @@ describe('装配时拒绝(fail-closed):重复 id / 重复请求字节 / 坏摘�
     ['pairs_sha256', [pairOf(0)], 'xyz'],
     ['pair_shape', [pairOf(0, { quote: 5 as never })], SHA],
     ['pair_shape', [pairOf(0, { id: '' })], SHA],
+    ['pair_shape', [null as never], SHA],
   ])('%s', (reason, pairs, sha) => {
     let detail: unknown;
     try {

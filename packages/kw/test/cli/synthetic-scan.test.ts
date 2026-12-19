@@ -50,7 +50,7 @@ describe('对集预扫描(M-WIRE-SYNTH-PRESCAN)', () => {
       expect(JSON.stringify(r.detail)).not.toContain(secret);
     },
   );
-  it('命中位置在 system 与 user 拼接处的跨界规则也生效(三份文本都扫)', () => {
+  it('自定义词规则同样生效', () => {
     const scan = { ...BLOCK, custom_terms: ['JUDGE_BOUNDARY_TERM'] };
     const r = prescan([pair(0, { chunk_text: 'JUDGE_BOUNDARY_TERM here', quote: 'here' })], scan);
     expect(r.code).toBe('E_REAL_CORPUS_SCAN_HIT');
