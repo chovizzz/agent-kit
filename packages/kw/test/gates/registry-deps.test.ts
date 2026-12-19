@@ -15,6 +15,7 @@ const ALLOWED = [
   /^realcorpus\/facts\.js$/,
   /^leakscan\/records\.js$/,
 ];
+const WIRED: ReadonlySet<string> = new Set(['cli/leak-scan.ts']);
 const BUILTIN_OK = new Set(['node:crypto']);
 const targetOf = (rel: string, spec: string): string =>
   posix.normalize(posix.join(posix.dirname(rel), spec));
@@ -67,11 +68,23 @@ describe('依赖闸:registry/(KW5 S5.2b-3)', () => {
   });
   it('无生产调用点:registry/ 之外没有任何 src 文件引 registry/', () => {
     const outside = srcFiles().filter((f) => !f.rel.startsWith('registry/'));
+    // 真跑接线块 A2(§19.26-wa2)只放行 leak-scan 外壳(写 scan 行);其余文件仍零导入者
+    const isWired = (rel: string): boolean => WIRED.has(rel);
     // MUTATION-ANCHOR: M-ATTEMPTREG-NO-WIRING(把登记库接进现有 CLI / 管线 -> 本断言红;接线属真跑接线块,另行放行)
     const hits = outside.filter((f) =>
       importsOf(f.text).some((s) => s.startsWith('.') && /^registry\//.test(targetOf(f.rel, s))),
     );
-    expect(hits.map((f) => f.rel)).toEqual([]);
+    expect(hits.map((f) => f.rel).filter((r) => !isWired(r))).toEqual([]);
+    // 放行名单不是空转:leak-scan 外壳确实在引(且只引读写入口,不引 store / 记录渲染的内部)
+    expect(hits.map((f) => f.rel)).toEqual(['cli/leak-scan.ts']);
+    // 负:名单外的 cli 文件引 registry/ 会被发现
+    const probe = [{ rel: 'cli/main.ts', text: "import { x } from '../registry/attempt.js';" }];
+    expect(
+      probe
+        .filter((f) => importsOf(f.text).some((s) => /^registry\//.test(targetOf(f.rel, s))))
+        .map((f) => f.rel)
+        .filter((r) => !isWired(r)),
+    ).toEqual(['cli/main.ts']);
     expect(
       importsOf(`import x from '../registry/index.js';`).map((s) => targetOf('cli/x.ts', s)),
     ).toEqual(['registry/index.js']);

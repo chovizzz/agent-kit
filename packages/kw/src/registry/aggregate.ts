@@ -35,18 +35,30 @@ export type Aggregate = {
   readonly k_complete: number;
   readonly superseded: readonly string[];
 };
-export type AggregateQuery = {
-  readonly kind: AttemptKind;
+export type CorpusAggregateQuery = {
+  readonly kind: 'build' | 'eval';
   readonly current: {
     readonly corpus_lock_sha256: string;
     readonly eval_lock_sha256: string | null;
   };
 };
+/** 合成批:当前冻结对集摘要;`pairs_sha256` 不同的 attempt 一律被取代(§19.26-wa2)。 */
+export type SynthAggregateQuery = {
+  readonly kind: 'judge_quality' | 'smoke';
+  readonly current: { readonly pairs_sha256: string };
+};
+export type AggregateQuery = CorpusAggregateQuery | SynthAggregateQuery;
 
-/** build 一次、eval 三次(§19.5;owner 已定 k = 3,契约常量)。 */
+/**
+ * 各 kind 要求的完整 attempt 数(**唯一落点**;`deriveAggregate` 之外没有第二份):build 一次、eval 三次(§19.5;owner 已定 k = 3,契约常量);
+ * judge_quality 三次(S5.4 真跑批口径,owner 12-18 选「3 次」)、smoke 一次(单次冒烟);二者 owner 可改,改这里即可。
+ */
+// MUTATION-ANCHOR: M-WIRE-REG-K-TABLE(合成批两个 k 取值被改 / 常量表出现第二份 -> k 判定属性与 k_required 用例红)
 export const K_REQUIRED: Readonly<Record<AttemptKind, number>> = Object.freeze({
   build: 1,
   eval: 3,
+  judge_quality: 3,
+  smoke: 1,
 });
 export const MAX_ATTEMPTS = 4096;
 
@@ -98,15 +110,21 @@ async function listDir(
   }
 }
 
+/** 查询形状按 kind 严格:语料批只认语料锁,合成批只认 `pairs_sha256`(混带任一键都拒)。 */
+function validQuery(q: AggregateQuery): boolean {
+  const cur: unknown = (q as { current?: unknown } | null)?.current;
+  if (typeof cur !== 'object' || cur === null) return false;
+  const c = cur as Record<string, unknown>;
+  const hex = (v: unknown): boolean => typeof v === 'string' && HEX64.test(v);
+  if (q.kind === 'judge_quality' || q.kind === 'smoke')
+    return Object.keys(c).length === 1 && hex(c['pairs_sha256']);
+  if (q.kind === 'build') return hex(c['corpus_lock_sha256']);
+  if (q.kind === 'eval') return hex(c['corpus_lock_sha256']) && hex(c['eval_lock_sha256']);
+  return false;
+}
+
 export async function aggregateAttempts(d: RegistryDeps, q: AggregateQuery): Promise<Aggregate> {
-  if (
-    (q.kind !== 'build' && q.kind !== 'eval') ||
-    typeof q.current?.corpus_lock_sha256 !== 'string' ||
-    !HEX64.test(q.current.corpus_lock_sha256) ||
-    (q.kind === 'eval' &&
-      !(typeof q.current.eval_lock_sha256 === 'string' && HEX64.test(q.current.eval_lock_sha256)))
-  )
-    throw regErr('current');
+  if (!validQuery(q)) throw regErr('current');
   await checkRoot(d);
   const top = await wrapIo('io', () => listDir(d, d.root));
   if (top.length > MAX_ATTEMPTS) throw regErr('entry');
@@ -165,8 +183,20 @@ async function readAttempt(
     }
   }
   if (start.kind !== q.kind) return null;
-  const superseded =
-    start.corpus_lock_sha256 !== q.current.corpus_lock_sha256 ||
-    (q.kind === 'eval' && start.eval_lock_sha256 !== q.current.eval_lock_sha256);
+  // MUTATION-ANCHOR: M-WIRE-REG-SYNTH-SUPERSEDED(合成批不按 pairs_sha256 判被取代 -> 换了对集的旧 attempt 仍计入最差一次,取代用例红)
+  let superseded: boolean;
+  if (
+    (start.kind === 'judge_quality' || start.kind === 'smoke') &&
+    (q.kind === 'judge_quality' || q.kind === 'smoke')
+  )
+    superseded = start.pairs_sha256 !== q.current.pairs_sha256;
+  else if (
+    (start.kind === 'build' || start.kind === 'eval') &&
+    (q.kind === 'build' || q.kind === 'eval')
+  )
+    superseded =
+      start.corpus_lock_sha256 !== q.current.corpus_lock_sha256 ||
+      (q.kind === 'eval' && start.eval_lock_sha256 !== q.current.eval_lock_sha256);
+  else throw regErr('chain'); // 不可达(上面已核 start.kind === q.kind);不 fail-open
   return { run_id, state, verdict, superseded };
 }

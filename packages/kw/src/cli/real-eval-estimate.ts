@@ -6,7 +6,7 @@
  * 不读账本(今日已计不进 eval 估算:`over` 只含 `call`)。写端口(`ReportSink`)是独立的可选末位参数,不是 `EstimateEnv` 的成员。
  */
 import { httpWireVersion } from '../adapters/codecs.js';
-import { wireInputUpperBound } from '../adapters/wire-bound.js';
+import { roleModelNames, wireInputUpperBound } from '../adapters/wire-bound.js';
 import type { ValidatedConfig } from '../config/types.js';
 import { readOnlyFsOf, fsPortOfReadOnly } from '../fs/read-only.js';
 import type { QuestionProjection } from '../eval/estimate-input.js';
@@ -65,7 +65,7 @@ export function evalPlanFromEstimate(i: {
     throw new KwError('E_CONFIG', { path: 'model.models', reason: 'missing' });
   // 答题模型必须等于冻结锁声明的两臂模型(缺省不推断:缺 -> E_CONFIG_HALF)
   const answerModel = assertAnswerModelMatchesLock(c, i.lock.arms.model_id);
-  const models = [...Object.values(c.model.models), answerModel];
+  const models = [...roleModelNames(c.model.models), answerModel];
   const bound = (r: { system: string; user: string }): number =>
     wireInputUpperBound(wire, models, r);
   const { count, question_max_chars } = i.projection;

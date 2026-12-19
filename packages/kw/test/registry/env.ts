@@ -5,7 +5,14 @@ import {
   registerAttemptStart,
   type AttemptStarted,
 } from '../../src/registry/attempt.js';
-import type { LeakScanSummary, ResultInput, StartInput } from '../../src/registry/records.js';
+import type {
+  AttemptKind,
+  LeakScanSummary,
+  ResultInput,
+  StartInput,
+  SynthKind,
+  SynthStartInput,
+} from '../../src/registry/records.js';
 import type { RegistryDeps } from '../../src/registry/store.js';
 import { canonicalJson, sha256Canonical, sha256Hex, utf8 } from '../../src/util/hash.js';
 import { DurableFs } from '../leak/durable-fs.js';
@@ -67,6 +74,34 @@ export const startInput = (
   ...over,
 });
 
+export const PAIRS = h64('pairs');
+export const synthStartInput = (
+  run_id: string,
+  over: Partial<SynthStartInput> = {},
+  kind: SynthKind = 'judge_quality',
+): SynthStartInput => ({
+  run_id,
+  kind,
+  run_location: 'local',
+  model: 'model-a',
+  adapter: 'adapter-a',
+  protocol: 'protocol-a',
+  wire_version: 'wire-1',
+  endpoint_origin_sha256: h64('origin'),
+  pairs_sha256: PAIRS,
+  prompt_versions: { judge: 'p1' },
+  started_at: AT,
+  budget_confirmation_ref: {
+    quota_id: h64('quota'),
+    plan_sha256: h64('plan'),
+    confirmation_sha256: h64('confirm'),
+  },
+  gates: { g1: 'passed', g2: 'passed' },
+  tool_version: 'kw-test',
+  tool_commit_sha: h40('tool'),
+  ...over,
+});
+
 export const evalOk: ResultInput = {
   terminal: 'completed',
   tokens_charged: 10,
@@ -79,6 +114,21 @@ export const buildOk: ResultInput = {
   outcome: { published: true, failed_ratio_ok: true },
   ended_at: AT,
 };
+export const judgeOk: ResultInput = {
+  terminal: 'completed',
+  tokens_charged: 10,
+  outcome: { passed: true, accepted: true },
+  ended_at: AT,
+};
+export const smokeOk: ResultInput = {
+  terminal: 'completed',
+  tokens_charged: 10,
+  outcome: { round_trip_ok: true },
+  ended_at: AT,
+};
+/** 各 kind 的「全通过」终态。 */
+export const okOf = (kind: AttemptKind): ResultInput =>
+  kind === 'eval' ? evalOk : kind === 'build' ? buildOk : kind === 'smoke' ? smokeOk : judgeOk;
 export const leakPass: LeakScanSummary = {
   verdict: 'pass',
   seal_id: h64('seal').slice(0, 32),
@@ -98,22 +148,28 @@ export async function runAttempt(
   run_id: string,
   stage: 'start' | 'result' | 'scan',
   o: {
-    kind?: 'build' | 'eval';
-    start?: Partial<StartInput>;
+    kind?: AttemptKind;
+    start?: Partial<StartInput> | Partial<SynthStartInput>;
     result?: ResultInput;
     leak?: LeakScanSummary;
   } = {},
 ): Promise<AttemptStarted> {
   const kind = o.kind ?? 'eval';
-  const cap = await registerAttemptStart(d, startInput(run_id, o.start ?? {}, kind));
+  const input =
+    kind === 'judge_quality' || kind === 'smoke'
+      ? synthStartInput(run_id, (o.start ?? {}) as Partial<SynthStartInput>, kind)
+      : startInput(run_id, (o.start ?? {}) as Partial<StartInput>, kind);
+  const cap = await settled(registerAttemptStart(d, input));
   if (stage === 'start') return cap;
-  await recordResult(d, cap, o.result ?? (kind === 'eval' ? evalOk : buildOk));
+  await settled(recordResult(d, cap, o.result ?? okOf(kind)));
   if (stage === 'result') return cap;
-  await recordScan(d, { run_id, leak_scan: o.leak ?? leakPass, at: AT });
+  await settled(recordScan(d, { run_id, leak_scan: o.leak ?? leakPass, at: AT }));
   return cap;
 }
 
 export const QUERY = {
+  judge_quality: { kind: 'judge_quality', current: { pairs_sha256: PAIRS } },
+  smoke: { kind: 'smoke', current: { pairs_sha256: PAIRS } },
   eval: { kind: 'eval', current: { corpus_lock_sha256: CORPUS_LOCK, eval_lock_sha256: EVAL_LOCK } },
   build: { kind: 'build', current: { corpus_lock_sha256: CORPUS_LOCK, eval_lock_sha256: null } },
 } as const;
@@ -129,6 +185,22 @@ export async function outcome<T>(
   if (x.status === 'fulfilled') return { ok: true, value: x.value };
   const e = x.reason as { code?: string; detail?: { reason?: string } };
   return { ok: false, code: e?.code, reason: e?.detail?.reason };
+}
+
+/** 被测调用必须成功:失败收成断言(不让夹具 / 被测抛的 KwError 成为用例的首行错误),成功返回值。 */
+export async function settled<T>(p: Promise<T>): Promise<T> {
+  const r = await outcome(p);
+  expect(r.ok, r.ok ? '' : `unexpected ${String(r.code)} ${String(r.reason)}`).toBe(true);
+  return (r as { ok: true; value: T }).value;
+}
+/** `settled` 的同步版。 */
+export function ensure<T>(f: () => T): T {
+  let value: T | undefined;
+  const e = thrown(() => {
+    value = f();
+  });
+  expect(e, e === null ? '' : `unexpected ${String(e.code)} ${String(e.reason)}`).toBeNull();
+  return value as T;
 }
 
 export async function expectReg(p: Promise<unknown>, reason: string): Promise<void> {
