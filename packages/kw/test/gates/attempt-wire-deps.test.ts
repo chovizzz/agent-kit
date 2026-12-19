@@ -22,14 +22,20 @@ describe('依赖闸:attempt / 远端 responses 判别(KW5 W4)', () => {
   it('approveForRealBuild 的装配范围:egress gated,不含 allowRemoteResponses', () => {
     const code = src('cli/compose.ts');
     const at = code.indexOf('export function approveForRealBuild');
-    const body = code.slice(at, code.indexOf('export function timerOf'));
+    const end = code.indexOf('export function timerOf');
+    expect(at).toBeGreaterThanOrEqual(0);
+    expect(end).toBeGreaterThan(at);
+    const body = code.slice(at, end);
     expect(body).toMatch(/egress:\s*'gated'/);
     expect(body).not.toMatch(/allowRemoteResponses/);
   });
   it('approveForJudgeEval 的装配范围:egress loopback_replay', () => {
     const code = src('cli/compose.ts');
     const at = code.indexOf('export function approveForJudgeEval');
-    const body = code.slice(at, code.indexOf('const sortedEntries'));
+    const end = code.indexOf('const sortedEntries');
+    expect(at).toBeGreaterThanOrEqual(0);
+    expect(end).toBeGreaterThan(at);
+    const body = code.slice(at, end);
     expect(body).toMatch(/egress:\s*'loopback_replay'/);
   });
   it('wirePipeline 真装配的 attempt:null 只出现在 cli/main.ts', () => {
