@@ -18,8 +18,8 @@ import { holds } from '../helpers/prop.js';
  */
 const QA = 'a'.repeat(64);
 const QB = 'b'.repeat(64);
-const CAP = { [QA]: 1500, [QB]: 900 } as const;
-type Q = typeof QA | typeof QB;
+type Q = string;
+const CAP = (q: Q): number => (q === QA ? 1500 : 900);
 const RUNS = { numRuns: 40, seed: 20261218 } as const;
 const OPEN = {
   ...BUDGET,
@@ -50,7 +50,7 @@ function world(): World {
       corpus: 'fixture',
       adapterBound: 'enforced',
       scheduler: sched,
-      quota: { id: q, maxTokens: CAP[q] },
+      quota: { id: q, maxTokens: CAP(q) },
     });
   return {
     ledger,
@@ -137,7 +137,7 @@ describe('额度层状态机属性(P12 / P14 / P15 / P20):占用 / 释放 / 重�
             const before = model(c.q);
             const r = req(c.q, `n${c.nonce}`, `c${call++}`, c.n);
             const got = await w.gate(c.q, c.proc).reserve(r);
-            const fits = before + c.n <= CAP[c.q];
+            const fits = before + c.n <= CAP(c.q);
             if (got.kind === 'reserved') {
               if (!fits) return false; // 越过确认额度
               live.push({ q: c.q, req: r, res: got, charged: got.tokens, settled: false });
@@ -160,7 +160,7 @@ describe('额度层状态机属性(P12 / P14 / P15 / P20):占用 / 释放 / 重�
           } else w.restart(); // 进程崩溃 / 重启:未结算预留永不结算,全额留账
           for (const q of [QA, QB] as const) {
             const got = await chargedOf(w, q);
-            if (got !== model(q) || got > CAP[q]) return false;
+            if (got !== model(q) || got > CAP(q)) return false;
           }
         }
         return true;
