@@ -6,8 +6,8 @@ import { importsOf, srcFiles } from '../helpers/deps.js';
  * 合成批额度端口的依赖闸(CONTRACT §19.25 / §19.24a,P23 / M-SYNBATCH-DENYALL / M-BATCHQUOTA-PROD-NOT-WIRED):
  * - `realcorpus/batch-budget.ts`(类型 + 恒拒占位):`src/` 内只允许两个导入者——`batch-budget-port.ts`(真实现,只引类型)与
  *   `cli/batch-budget-verify.ts`(`verifyBatchBudget`,只引类型);**没有任何模块引用占位 `denyAllBatchBudgetPort`**(它仍是唯一的生产 / 测试装配取值,换线前不变)。
- * - 真实现 `createBatchQuotaBudgetPort`(`realcorpus/batch-budget-port.ts`)、`verifyBatchBudget`(`cli/batch-budget-verify.ts`)、
- *   账本只读视图(`budget/quota-view.ts`):`src/` 内**零导入者**(S5.6 换线提交才允许放行并改本闸)。
+ * - 真实现 `createBatchQuotaBudgetPort`(`realcorpus/batch-budget-port.ts`;只被核对模块以**类型**方式引用其请求类型)、`verifyBatchBudget`(`cli/batch-budget-verify.ts`)、
+ *   账本只读视图(`budget/quota-view.ts`):名字在 `src/` 内零引用,后两者零导入者(S5.6 换线提交才允许放行并改本闸)。
  * - `build_id` 构造只在 `budget/quota-id.ts`:`realBuildId` 在 `src/` 内除其自身外零出现;其模块只被 accounting / gate 引用。
  */
 const importersOf = (
@@ -59,14 +59,17 @@ describe('依赖闸:合成批额度端口 / 核对 / 视图无生产导入者', 
       expect(/import\s+(?!type\b)[^;]*from\s*'[^']*batch-budget\.js'/.test(t), rel).toBe(false);
     }
   });
-  it('真实现 / 核对 / 账本视图:src 内零导入者,名字零引用', () => {
+  it('真实现 / 核对 / 账本视图:src 内无运行时导入者,名字零引用(核对模块只以类型方式引请求类型)', () => {
     // MUTATION-ANCHOR: M-BATCHQUOTA-PROD-NOT-WIRED(把真实现 / 核对 / 视图接进任一 src 模块 -> 此处红)
+    expect(importersOf(files, PORT)).toEqual([VERIFY]);
+    const v = code(files.find((f) => f.rel === VERIFY)?.text ?? '');
+    expect(/import\s+(?!type\b)[^;]*from\s*'[^']*batch-budget-port\.js'/.test(v)).toBe(false);
     for (const [target, name] of [
       [PORT, 'createBatchQuotaBudgetPort'],
       [VERIFY, 'verifyBatchBudget'],
       [VIEW, 'createQuotaChargedView'],
     ] as const) {
-      expect(importersOf(files, target), target).toEqual([]);
+      if (target !== PORT) expect(importersOf(files, target), target).toEqual([]);
       expect(mentioning(files, name, target), name).toEqual([]);
     }
   });
