@@ -85,7 +85,6 @@ describe('枚举:正常目录', () => {
     expect(await dir.list()).toEqual([]);
     await reserveInto(w, dir, QB, 200);
     await reserveInto(w, dir, QUOTA, 300);
-    w.mem.writeFile(`${ANSWER_DIR}/${QUOTA}.lock`, '{}');
     w.mem.writeFile(`${ANSWER_DIR}/${QUOTA}.lock.tmp-p1-n0`, '{}');
     w.mem.writeFile(`${ANSWER_DIR}/${QUOTA}.jsonl.torn-20260601T080000000Z`, 'x');
     w.mem.mkdirp(`${ANSWER_DIR}/${QUOTA}.lock.reclaim`, 0o700);
@@ -98,6 +97,9 @@ describe('枚举:正常目录', () => {
     expect(await view.charged(QUOTA)).toBe(300);
     expect(await view.charged(QB)).toBe(200);
     expect(await view.charged('c'.repeat(64))).toBe(0);
+    // 锁文件本身(别的进程正持锁时目录里就有它)也是合法附属名;只列目录,不去取这把锁
+    w.mem.writeFile(`${ANSWER_DIR}/${QUOTA}.lock`, '{}');
+    expect(await dir.list()).toEqual([QUOTA, QB].sort());
   });
 
   it('只读:枚举 / 快照 / 视图不追加任何行(账本字节不变)', async () => {

@@ -95,8 +95,11 @@ async function setup(kind: 'build' | 'eval'): Promise<W> {
     report = reportOf(w, 'eval');
   }
   const loaded = await w.loadCfg();
-  // 完整闸需要审批 / 受控记录:取场景配置,只把 model 换成 YAML 读出的那份(与估算用的是同一份配置)
-  const cfg = { ...w.s.cfg, model: loaded.model } as ValidatedConfig;
+  // 完整闸需要审批:取 YAML 经真实校验读出的整份配置(估算用的就是它),只把审批换成场景里自洽的那份
+  const cfg = {
+    ...loaded,
+    egress: { ...loaded.egress, approvals: w.s.cfg.egress.approvals },
+  } as ValidatedConfig;
   w.s.writeQuality();
   w.s.over.budget = {
     plan_sha256: report.plan_sha256,
