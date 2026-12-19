@@ -278,3 +278,34 @@ describe('依赖闸:real eval 估算入口的传递闭包(M-EVALEST-ZERO-READ)',
     expect(/\bprocess\b/.test(stripComments(text))).toBe(false);
   });
 });
+
+/**
+ * S5.2c-1a(§19.24a):`verifyBatchBudget`(`cli/batch-budget-verify.ts`)的传递闭包同口径零违规——重算计划只用只读 fs / 冻结对集 / 纯上界;
+ * 不含传输 / 适配器实现 / 组合根 / 网络 / env,也不含主账本实现(额度占用只经注入的端口)。
+ */
+describe('依赖闸:合成批预算核对的传递闭包(M-BATCHQUOTA-VERIFY-CLOSURE)', () => {
+  const ENTRY_BATCH = 'cli/batch-budget-verify.ts';
+  it('扫描不是空转:闭包含同源计划构造 / 对集读取 / 记录解析 / 位置校验;且零违规;不含账本实现与真语料闸', () => {
+    const c = closureOf(real, ENTRY_BATCH);
+    for (const m of [
+      'cli/synthetic-plans.ts',
+      'cli/judge-pairs-load.ts',
+      'realcorpus/synthetic-records.ts',
+      'realcorpus/synthetic-paths.ts',
+      'realcorpus/locations.ts',
+      'adapters/wire-bound.ts',
+      'fs/read-only.ts',
+    ])
+      expect(c.modules, m).toContain(m);
+    // MUTATION-ANCHOR: M-BATCHQUOTA-VERIFY-CLOSURE(核对模块引主账本实现 / 真语料闸 / 预算 / 组合根 -> 此处红)
+    const banned =
+      /^(budget\/(gate|ledger|answer-gate|answer-ledger)|realcorpus\/(gate|budget)|cli\/(eval-judge|compose|real-gate))\.ts$/;
+    expect(c.modules.filter((m) => banned.test(m))).toEqual([]);
+    expect(c.violations).toEqual([]);
+  });
+  it('入口不 import CliHost 的运行时值、不引用 process / env 对象', () => {
+    const text = real.get(ENTRY_BATCH) ?? '';
+    expect(runtimeImportsOf(text).filter((s) => /host\.js$/.test(s))).toEqual([]);
+    expect(/\bprocess\b/.test(stripComments(text))).toBe(false);
+  });
+});

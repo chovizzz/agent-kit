@@ -1,0 +1,74 @@
+/**
+ * 合成批计划的**唯一**构造点(CONTRACT §19.25 / §19.24a):`kw eval-judge --estimate`(落盘估算)与 `verifyBatchBudget`(G9 位置的重算)
+ * 都从冻结对集经本模块算出 `QualityPlan` / `SmokePlan`——同源是核心不变量(估算报告里的摘要与重算摘要同函数产出,M-BATCHQUOTA-PLAN-SAME-SOURCE)。
+ * 纯函数、零 IO:对集由调用方读好传入;输入上界来自不经适配器的 `wireInputUpperBound`;不读任何环境变量。
+ */
+import { httpWireVersion } from '../adapters/codecs.js';
+import { wireInputUpperBound } from '../adapters/wire-bound.js';
+import type { ValidatedConfig } from '../config/types.js';
+import type { JudgePair } from '../eval/judge-pairs.js';
+import {
+  JUDGE_PROMPT_VERSION,
+  JUDGE_SYSTEM,
+  judgeUser,
+  VERIFY_OUTPUT_CAP,
+} from '../model/judge.js';
+import { KwError } from '../ports/errors.js';
+import { qualityPlanOf, smokePlanOf } from '../realcorpus/synthetic-plan.js';
+import type { QualityPlan, SmokePlan } from '../realcorpus/synthetic-plan.js';
+
+export type SyntheticModelCfg = Pick<
+  ValidatedConfig['model'],
+  'adapter' | 'protocol' | 'models' | 'retry'
+>;
+
+/** 协议版本与判定模型(只取 verify):适配器 / 模型表不合格 -> `E_CONFIG`(先于任何读取)。 */
+export function syntheticWireOf(model: SyntheticModelCfg): {
+  wire: string;
+  verifyModel: string;
+  retryMax: number;
+} {
+  const adapterId = model.adapter;
+  if (adapterId !== 'gateway' && adapterId !== 'claude-api')
+    throw new KwError('E_CONFIG', { path: 'model.adapter', reason: 'wire_version' });
+  const models = model.models;
+  if (models === undefined)
+    throw new KwError('E_CONFIG', { path: 'model.models', reason: 'missing' });
+  return {
+    wire: httpWireVersion(adapterId, model.protocol),
+    verifyModel: models.verify,
+    retryMax: model.retry.max_attempts,
+  };
+}
+
+export function syntheticPlansOf(i: {
+  wire: string;
+  verifyModel: string;
+  retryMax: number;
+  pairs_sha256: string;
+  pairs: readonly JudgePair[];
+}): { quality: QualityPlan; smoke: SmokePlan } {
+  // 每个调用的输入上界:与真发送同一请求构造(`judgeUser` + `JUDGE_SYSTEM`)、同一上界公式;模型名只取 verify
+  const bounds = i.pairs.map((p) =>
+    wireInputUpperBound(i.wire, [i.verifyModel], {
+      system: JUDGE_SYSTEM,
+      user: judgeUser({ chunk_text: p.chunk_text, quote: p.quote, fields: p.fields }),
+    }),
+  );
+  const common = {
+    pairs_sha256: i.pairs_sha256,
+    wire_version: i.wire,
+    judge_prompt_version: JUDGE_PROMPT_VERSION,
+    model: i.verifyModel,
+    output_cap: VERIFY_OUTPUT_CAP,
+    retry_max_attempts: i.retryMax,
+  };
+  const quality = qualityPlanOf({
+    ...common,
+    calls: i.pairs.length,
+    input_tokens: bounds.reduce((a, b) => a + b, 0),
+  });
+  // 冒烟只发 1 次调用,发哪一对不由计划决定 -> 输入上界取全对集的最大值(不低于任何一对的实际上界)
+  const smoke = smokePlanOf({ ...common, calls: 1, input_tokens: Math.max(...bounds) });
+  return { quality, smoke };
+}
