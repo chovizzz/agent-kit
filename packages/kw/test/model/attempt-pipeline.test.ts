@@ -1,6 +1,9 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { attemptGuardOf } from '../../src/cli/attempt-wire.js';
+import { createModelCandidateSource } from '../../src/model/extract.js';
+import type { PipelineResult } from '../../src/ports/model.js';
+import type { Chunk } from '../../src/ports/types.js';
 import { registerAttemptStart } from '../../src/registry/attempt.js';
 import type { AttemptStarted } from '../../src/registry/attempt.js';
 import type { ProvenanceGate } from '../../src/ports/provenance.js';
@@ -30,6 +33,15 @@ const zeroEffects = (e: ReturnType<typeof makeModelEnv>, scans: { scans: number 
   expect(scans.scans).toBe(0);
   expect(ledgerText(e)).toBe('');
 };
+/**
+ * 把 `call` 的结果收成值:resolve -> `{ ok }`,reject -> `{ threw: true }`(不读被抛的值,异常代理不会在断言消息里被求值)。
+ * 「拒而不抛」类断言都先收成值再比较,使拒而不抛失效时以断言错误(而非裸异常)变红。
+ */
+const settle = <T>(p: Promise<T>): Promise<{ ok: T } | { threw: true }> =>
+  p.then(
+    (v) => ({ ok: v }),
+    () => ({ threw: true as const }),
+  );
 const capOf = (run = RUN): Promise<AttemptStarted> =>
   registerAttemptStart(depsOf(world()), startInput(run));
 
@@ -69,7 +81,7 @@ describe('attempt 前置:未签发 / 伪造 / 跨 run 的能力 -> denied{attemp
         outbound: c.scanner,
         attemptGuard: attemptGuardOf({ attempt: attempt as AttemptStarted, run_id: RUN }),
       });
-      expect(await e.call('hello'), String(attempt)).toEqual(DENIED);
+      expect(await settle(e.call('hello')), String(attempt)).toEqual({ ok: DENIED });
       zeroEffects(e, c.n);
     }
   });
@@ -91,7 +103,7 @@ describe('attempt 前置:未签发 / 伪造 / 跨 run 的能力 -> denied{attemp
       },
     });
     // 裸请求在真路径本会因来源标签被拒:attempt 先于它
-    expect(await e.call('hello', { system: 'sys' })).toEqual(DENIED);
+    expect(await settle(e.call('hello', { system: 'sys' }))).toEqual({ ok: DENIED });
     expect(seen).toEqual({ capture: 0, assemble: 0, verify: 0 });
     zeroEffects(e, c.n);
   });
@@ -158,7 +170,7 @@ describe('拒而不抛:任何抛出物 / 非空返回都折成 denied{attempt},�
         outbound: c.scanner,
         attemptGuard: guard as () => void,
       });
-      await expect(e.call('hello')).resolves.toEqual(DENIED);
+      expect(await settle(e.call('hello')), name).toEqual({ ok: DENIED });
       zeroEffects(e, c.n);
     });
 });
@@ -175,7 +187,7 @@ describe('每次重试迭代开头再核(M-WIRE-ATTEMPT-EACH-TRY)', () => {
         if (++n >= 3) throw new Error('revoked');
       },
     });
-    expect(await e.call('hello')).toEqual(DENIED);
+    expect(await settle(e.call('hello'))).toEqual({ ok: DENIED });
     expect(e.adapter.calls).toBe(1);
     expect(e.reserves.n).toBe(1);
     expect(n).toBe(3);
@@ -197,7 +209,7 @@ describe('每次重试迭代开头再核(M-WIRE-ATTEMPT-EACH-TRY)', () => {
         bound();
       },
     });
-    expect(await e.call('hello')).toEqual(DENIED);
+    expect(await settle(e.call('hello'))).toEqual({ ok: DENIED });
     expect(e.adapter.calls).toBe(1);
   });
 });
@@ -225,13 +237,13 @@ describe('start 写路径的每个 fs 失败点:拿不到能力 -> 端到端零�
           outbound: c.scanner,
           attemptGuard: attemptGuardOf({ attempt: cap as AttemptStarted, run_id: RUN }),
         });
-        const r = await e.call('hello');
+        const r = await settle(e.call('hello'));
         if (cap === undefined) {
-          expect(r, `${mode}@${k}`).toEqual(DENIED);
+          expect(r, `${mode}@${k}`).toEqual({ ok: DENIED });
           zeroEffects(e, c.n);
         } else {
           // 拿到能力时 start 已持久化
-          expect(r.kind).toBe('ok');
+          expect(r, `${mode}@${k}`).toMatchObject({ ok: { kind: 'ok' } });
           expect(fs.exists(`/regroot/${RUN}/start.json`)).toBe(true);
         }
       }
@@ -288,9 +300,9 @@ describe('不变量(P-W4):任意 attemptGuard 结果序列下,被拒迭代的适
             }
             sends++;
           }
-          const r = await e.call('hello'); // 不得 reject
-          if (denied) expect(r).toEqual(DENIED);
-          else expect(r.kind).toBe('retryable');
+          const r = await settle(e.call('hello')); // 不得 reject
+          if (denied) expect(r).toEqual({ ok: DENIED });
+          else expect(r).toMatchObject({ ok: { kind: 'retryable' } });
           expect(e.adapter.calls).toBe(sends);
           expect(e.reserves.n).toBe(sends);
           // 每次发送前出站扫描恰好扫三段(system / user / 二者拼接,§19.15);被拒迭代一段都不扫
@@ -302,5 +314,31 @@ describe('不变量(P-W4):任意 attemptGuard 结果序列下,被拒迭代的适
       ),
       { numRuns: 60 },
     );
+  });
+});
+
+describe('抽取阶段的 attempt 拒绝:该块失败(cause attempt),不计入 denied 停机(M-WIRE-ATTEMPT-EXTRACT-MAP)', () => {
+  const chunk = {
+    chunk_id: 'c-1',
+    file: 'docs/a.md',
+    format: 'md',
+    text: 'Alpha status: in-progress.',
+  } as unknown as Chunk;
+  const sourceOf = (r: PipelineResult) =>
+    createModelCandidateSource({
+      pipeline: { call: () => Promise.resolve(r) },
+      buildId: 'b',
+      categoryOf: () => 'docs',
+      maxOutputTokens: 10,
+    });
+  it('denied{attempt} -> failed{attempt};stats.denied 不记层', async () => {
+    const src = sourceOf({ kind: 'denied', layer: 'attempt' });
+    expect(await src.extract(chunk)).toEqual({ kind: 'failed', cause: 'attempt' });
+    expect(src.stats.denied).toEqual([]);
+  });
+  it('对照:预算层拒绝仍记层并映射为 budget_denied(停机信号只来自这一支)', async () => {
+    const src = sourceOf({ kind: 'denied', layer: 'daily' });
+    expect(await src.extract(chunk)).toEqual({ kind: 'failed', cause: 'budget_denied' });
+    expect(src.stats.denied).toEqual(['daily']);
   });
 });
