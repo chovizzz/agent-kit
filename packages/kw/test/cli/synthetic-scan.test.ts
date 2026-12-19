@@ -26,8 +26,10 @@ const run = (f: () => unknown): { code: string; detail: Record<string, unknown> 
 };
 const provOf = (pairs: SyntheticPairFacts[]) =>
   createSyntheticProvenance({ pairsSha256: 'e'.repeat(64), pairs, verifySystem: JUDGE_SYSTEM });
-const prescan = (pairs: SyntheticPairFacts[], scan = BLOCK) =>
-  run(() => prescanSyntheticPairs({ scan, provenance: provOf(pairs), pairs }));
+const prescan = (
+  pairs: SyntheticPairFacts[],
+  scan: Parameters<typeof prescanSyntheticPairs>[0]['scan'] = BLOCK,
+) => run(() => prescanSyntheticPairs({ scan, provenance: provOf(pairs), pairs }));
 
 describe('对集预扫描(M-WIRE-SYNTH-PRESCAN)', () => {
   it('干净的对集通过', () => {
