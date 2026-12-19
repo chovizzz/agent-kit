@@ -24,6 +24,7 @@ import {
 } from '../helpers/real-estimate-env.js';
 import type { FsOp, World } from '../helpers/real-estimate-env.js';
 import { settled } from '../helpers/settled.js';
+import type { Settled } from '../helpers/settled.js';
 
 /**
  * KW5 S5.2c-1b(CONTRACT §19.24b 第 6 条):`createRealPlanRecomputer` 与 `kw build|eval --estimate` 落盘报告**同源**,
@@ -61,7 +62,7 @@ type W = {
   main: ReturnType<typeof createMemoryLedger>;
   seen: BudgetRequest[];
   /** 经真闸 + 真额度端口(内存账本视图)跑一遍;`mut` 可在入口前改配置副本。 */
-  gate(mut?: (cfg: ValidatedConfig) => void): Promise<ReturnType<typeof settled>>;
+  gate(mut?: (cfg: ValidatedConfig) => void): Promise<Settled<unknown>>;
   quotaId(): string;
 };
 
@@ -169,7 +170,7 @@ describe('同源:重算计划 = `--estimate --write-report` 落盘的计划(buil
     expect(t.fsLog.filter(isWriteOp)).toEqual([]);
   });
 
-  it('任一输入变化 -> plan_changed,凭据检查不到(语料锁摘要之外:模型 / 重试 / 输出上限 / 适配器 / 协议)', async () => {
+  it('任一输入变化 -> plan_changed,凭据检查不到(模型 / 重试 / 输出上限 / 协议)', async () => {
     const t = await setup('build');
     const muts: Array<[string, (c: ValidatedConfig) => void]> = [
       ['extract 模型', (c) => void ((c.model.models as { extract: string }).extract = 'm-other')],

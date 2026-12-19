@@ -296,7 +296,10 @@ export function buildPlanFromEstimate(
   wire: string,
   est: Awaited<ReturnType<typeof estimateBuild>>,
 ): BuildPlan {
-  const models = c.model.models as NonNullable<ValidatedConfig['model']['models']>;
+  const models = c.model.models;
+  // 与 `estimateBuildOf` 同口径:没有模型表就没有计划(不依赖调用方先调过 `estimateBuildOf`)
+  if (models === undefined)
+    throw new KwError('E_CONFIG', { path: 'model.models', reason: 'missing' });
   return buildPlanOf({
     corpus_lock_sha256: corpusLockSha256,
     adapter: adapterId,

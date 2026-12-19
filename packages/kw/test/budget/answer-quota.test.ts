@@ -132,7 +132,6 @@ const outcomeOf = (mode: Mode, tokens: number, frac: number): [SettleOutcome, nu
     : [{ kind: 'aborted' }, tokens];
 };
 const isReserved = (x: { kind: string }): boolean => x.kind === 'reserved';
-const rowsOf = (w: World): number => replayAnswerText(w.ans.text(), QUOTA).state.rows.length;
 
 describe('capScope(§19.24b 第 4 条):运行额度的比较范围', () => {
   it('缺省 = run:两个 run 各自拿一份运行额度(现状);quota:同一额度第二个 run 不再另得一份', async () => {
