@@ -170,6 +170,38 @@ describe('逐字节重算(M-WIRE-SYNTH-PAIR-BYTES):任一字节变异必拒', ()
   });
 });
 
+describe('三数据槽绑同一对(same-pair 锚点)', () => {
+  it('同一 call_id / attempt / 令牌下,A 的 chunk 槽拼 B 的 fields / quote 槽(各槽字节与区间都自洽)-> chain', () => {
+    const sp = mk();
+    const c = fresh(CTX_V);
+    const a = fixture(0, c, sp);
+    const b = fixture(1, c, sp);
+    const fromB = new Set(['fields', 'quote']);
+    const cursor = { system: 0, user: 0 };
+    const parts: string[] = [];
+    const tags: PayloadSlot[] = a.payload.tags.map((t) => {
+      const src = fromB.has(t.slot) ? b.payload : a.payload;
+      const st = src.tags.find((x) => x.slot === t.slot) as PayloadSlot;
+      const body = st.target === 'system' ? src.system : src.user;
+      const text = body.slice(st.start, st.end);
+      const start = cursor[st.target];
+      cursor[st.target] += text.length;
+      if (st.target === 'user') parts.push(text);
+      return { slot: st.slot, target: st.target, start, end: start + text.length, tag: st.tag };
+    });
+    const mixed = { ...a.payload, user: parts.join(''), tags };
+    // 前提:拼出的串确实不等于任一对的发送字节,且每个数据槽逐字节等于其所属对的重算值
+    expect(mixed.user).not.toBe(a.payload.user);
+    expect(mixed.user).not.toBe(b.payload.user);
+    const r = sp.gate.verify(mixed);
+    expect(r.ok).toBe(false);
+    expect(reasonOf(r)).toBe('chain');
+    // 对照:各自完整的载荷仍通过(同一上下文下两次装配互不污染)
+    expect(sp.gate.verify(a.payload)).toEqual({ ok: true });
+    expect(sp.gate.verify(b.payload)).toEqual({ ok: true });
+  });
+});
+
 describe('标签结构与上下文', () => {
   it('结构相同的伪造标签 / 缺标签 / 多标签 / 重复同一标签 -> 拒', () => {
     const { sp, payload } = fixture(0);
@@ -248,6 +280,16 @@ describe('互不通用:真语料实例与合成实例(穷尽分支)', () => {
     expect(sp.gate.capture(ok)).not.toBeNull();
     const asm = sp.gate.assemble({ send: 'extract', chunk: {} } as never, fresh(CTX_V));
     expect(reasonOf(asm)).toBe('purpose');
+  });
+  it('合成闸(M-WIRE-SYNTH-NO-BARE):三键规格里 send 取其它值(含 verify)一律 null', () => {
+    const sp = mk();
+    const ok = sp.verifySend(reqOf(PAIRS[0] as SyntheticPairFacts))!;
+    type Spec = Parameters<typeof sp.gate.capture>[0];
+    for (const v of ['verify', 'answer', 'extract', 'synthetic_verifyx', 'SYNTHETIC_VERIFY', ''])
+      expect(
+        sp.gate.capture({ send: v, pair: ok.pair, request: ok.request } as unknown as Spec),
+      ).toBeNull();
+    expect(sp.gate.capture(ok)).not.toBeNull();
   });
 });
 

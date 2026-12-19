@@ -52,6 +52,17 @@ describe('对集预扫描(M-WIRE-SYNTH-PRESCAN)', () => {
       expect(JSON.stringify(r.detail)).not.toContain(secret);
     },
   );
+  it('对集外的对 -> E_REAL_CORPUS_GATE{synth_prescan_not_member}(不跳过、不放行)', () => {
+    const r = run(() =>
+      prescanSyntheticPairs({
+        scan: BLOCK,
+        provenance: provOf([pair(0), pair(1)]),
+        pairs: [pair(0), pair(5), pair(1)],
+      }),
+    );
+    expect(r.code).toBe('E_REAL_CORPUS_GATE');
+    expect(r.detail['reason']).toBe('synth_prescan_not_member');
+  });
   it('自定义词规则同样生效', () => {
     const scan = { ...BLOCK, custom_terms: ['JUDGE_BOUNDARY_TERM'] };
     const r = prescan([pair(0, { chunk_text: 'JUDGE_BOUNDARY_TERM here', quote: 'here' })], scan);
