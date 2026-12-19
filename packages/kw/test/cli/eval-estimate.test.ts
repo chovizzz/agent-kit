@@ -166,10 +166,16 @@ const S_KEYS = [
 async function independentTotals(
   w: World,
   retry: number,
+  names: { answer?: string; withAnswer?: boolean } = {},
 ): Promise<{ wiki: number; control: number; count: number; qmax: number }> {
   const cfg = await w.loadCfg();
   const wire = httpWireVersion('gateway', cfg.model.protocol);
-  const models = ['m-e', 'm-v', 'm-c', ANSWER];
+  const models = [
+    'm-e',
+    'm-v',
+    'm-c',
+    ...(names.withAnswer === false ? [] : [names.answer ?? ANSWER]),
+  ];
   const qs = goodQuestions();
   const qmax = Math.max(...qs.map((q) => q.question.length));
   const mk = (system: string): Parameters<typeof estimateAnswerWiki>[0] => ({
@@ -271,6 +277,24 @@ describe('写路径:首次落盘', () => {
       seen.push(t.per_attempt);
     }
     expect(seen[0]).toBe(seen[1]);
+  });
+  it('答题模型名并入上界模型表:名字明显长于三个角色名时,上界严格变大,且等于按最长答题名的独立复算', async () => {
+    // 运行时拼装(避开 A10 的长串形状):73 字符，明显长于三个角色名
+    const LONG = ['answer', 'model', 'x'.repeat(60)].join('-');
+    const base = await evalWorld();
+    const rb = await base.w.run(base.argv(['--write-report']));
+    expect(rb.code, rb.err).toBe(0);
+    const long = await evalWorld({ answer: LONG, seal: { armsModel: LONG } });
+    const rl = await long.w.run(long.argv(['--write-report']));
+    expect(rl.code, rl.err).toBe(0);
+    const tb = readEvalReport(base.w).plan.tokens;
+    const tl = readEvalReport(long.w).plan.tokens;
+    expect(readEvalReport(long.w).plan.answer_model).toBe(LONG);
+    expect(tl.worst_per_attempt).toBeGreaterThan(tb.worst_per_attempt);
+    const ind = await independentTotals(long.w, 3, { answer: LONG });
+    expect(tl.worst_per_attempt).toBe(ind.wiki + ind.control);
+    const noAnswer = await independentTotals(long.w, 3, { withAnswer: false });
+    expect(tl.worst_per_attempt).toBeGreaterThan(noAnswer.wiki + noAnswer.control);
   });
   it('超限(退出码 4)时报告照样落盘;over 只含 call', async () => {
     const e = await evalWorld();

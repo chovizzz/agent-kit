@@ -7,6 +7,7 @@
  * 纯函数,零 IO;本模块只引端口层与三个纯编解码常量,不引传输 / 适配器实现。
  */
 import { KwError } from '../ports/errors.js';
+import type { ModelPurpose } from '../ports/model.js';
 import { claudeApiCodec } from './wire-claude-api.js';
 import { gatewayCodec } from './wire-gateway.js';
 import { gatewayResponsesCodec } from './wire-gateway-responses.js';
@@ -17,6 +18,18 @@ export const WIRE_OVERHEAD_BYTES = 1024;
 const utf8 = new TextEncoder();
 /** JSON 字符串形态的字节数(含引号与转义膨胀):线上体里文本最坏的占用。 */
 export const jsonBytes = (s: string): number => utf8.encode(JSON.stringify(s)).length;
+
+/**
+ * 运行期适配器的**模型名表**(三个角色名;CONTRACT §19.26-wa1):`createHttpModelAdapter` 的 `inputUpperBound`、`kw build --estimate`、
+ * 合成批计划(`syntheticPlansOf`)与 eval 估算(在其后追加答题模型名)都从这一个函数取表——同源不是「碰巧相同」。
+ * 只取三个已知键(不是 `Object.values`):表里多出的键不会悄悄改变上界。
+ */
+// MUTATION-ANCHOR: M-WIRE-BOUND-SHARED(适配器 / 估算各自手写取表 -> 同源属性与调用方依赖闸红)
+export const roleModelNames = (models: Readonly<Record<ModelPurpose, string>>): string[] => [
+  models.extract,
+  models.verify,
+  models.curate,
+];
 
 /** 模型名表里最长者的 JSON 字节数(适配器与纯函数共用)。 */
 export const maxModelBytes = (models: readonly string[]): number =>
