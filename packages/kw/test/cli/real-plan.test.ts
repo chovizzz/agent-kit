@@ -312,9 +312,9 @@ describe('同源:重算计划 = `--estimate --write-report` 落盘的计划(eval
       answer: ans,
       clock: clk,
       budget: {
-        call_max_tokens: 1e9,
-        build_max_tokens: 1e9,
-        daily_max_tokens: 1e9,
+        call_max_tokens: 1e13,
+        build_max_tokens: 1e13,
+        daily_max_tokens: 1e13,
         max_concurrency: 4,
         timezone: 'UTC',
         unit: 'tokens',
