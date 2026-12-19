@@ -32,6 +32,8 @@ import type { Settled } from '../helpers/settled.js';
  * 全部离线、合成值;重算只读文件系统。
  */
 const CAP = 50_000_000;
+/** eval 的上界含 k = 3 与重试乘数,远大于 build:取一个足够大的安全整数额度(与配置无关,只经确认与旗标传入)。 */
+const EVAL_CAP = 1_000_000_000_000;
 const EVAL_DIR = `${DATA_DIR}/eval`;
 const BUILD_ARGV = ['build', '--estimate', '--write-report', '--config', CONFIG_PATH, '--json'];
 const REPORT = /^estimate-(build|eval)-([0-9a-f]{64})\.json$/;
@@ -104,7 +106,7 @@ async function setup(kind: 'build' | 'eval'): Promise<W> {
   w.s.over.budget = {
     plan_sha256: report.plan_sha256,
     build_max_tokens: CAP,
-    ...(kind === 'eval' ? { eval_max_tokens: CAP } : {}),
+    ...(kind === 'eval' ? { eval_max_tokens: EVAL_CAP } : {}),
   };
   w.s.seal();
   const main = createMemoryLedger(new ManualClock());
@@ -148,7 +150,7 @@ async function setup(kind: 'build' | 'eval'): Promise<W> {
           cfg: c,
           budget: port,
           planOf: createRealPlanRecomputer({ fs: recordFs(w.mem, fsLog), clock }),
-          ...(kind === 'eval' ? { evalBudgetTokens: CAP } : {}),
+          ...(kind === 'eval' ? { evalBudgetTokens: EVAL_CAP } : {}),
         }),
       );
     },
@@ -169,8 +171,9 @@ describe('同源:重算计划 = `--estimate --write-report` 落盘的计划(buil
     expect(req.plan?.digest).toBe(t.report.plan_sha256);
     expect(req.plan?.value).toEqual(t.report.plan);
     // 重算全程没有写类 fs 调用(只读包装 + 报告落盘不在这条路径)
-    expect(t.fsLog.length).toBeGreaterThan(0);
     expect(t.fsLog.filter(isWriteOp)).toEqual([]);
+    // 语料字节来自闸已验证的那一份:重算不再按路径打开任何文件
+    expect(t.fsLog.filter((o) => o.op === 'open')).toEqual([]);
   });
 
   it('任一输入变化 -> plan_changed,凭据检查不到(模型 / 重试 / 输出上限 / 协议)', async () => {
@@ -263,7 +266,7 @@ describe('同源:重算计划 = `--estimate --write-report` 落盘的计划(eval
     const got = await t.gate();
     expect(got.ok, JSON.stringify(got)).toBe(true);
     if (got.ok)
-      expect((got.value as { budget: { cap_tokens: number } }).budget.cap_tokens).toBe(CAP);
+      expect((got.value as { budget: { cap_tokens: number } }).budget.cap_tokens).toBe(EVAL_CAP);
     const req = t.seen[0] as BudgetRequest;
     expect(req.kind).toBe('eval');
     expect(req.plan?.digest).toBe(t.report.plan_sha256);
@@ -316,7 +319,7 @@ describe('同源:重算计划 = `--estimate --write-report` 落盘的计划(eval
         timezone: 'UTC',
         unit: 'tokens',
       },
-      evalMaxTokens: CAP,
+      evalMaxTokens: EVAL_CAP,
       ident: IDENT,
       timeoutMs: 120_000,
       capScope: 'quota',
@@ -327,7 +330,7 @@ describe('同源:重算计划 = `--estimate --write-report` 落盘的计划(eval
       arm: 'wiki',
       call_id: 'c1',
       attempt: 1,
-      input_upper: CAP - need + 1 - 10,
+      input_upper: EVAL_CAP - need + 1 - 10,
       output_cap: 10,
     });
     expect(r.kind).toBe('reserved');
@@ -342,7 +345,7 @@ describe('同源:重算计划 = `--estimate --write-report` 落盘的计划(eval
         cfg: structuredClone(t.cfg),
         budget: port,
         planOf: createRealPlanRecomputer({ fs: t.w.mem, clock }),
-        evalBudgetTokens: CAP,
+        evalBudgetTokens: EVAL_CAP,
       }),
     );
     expect(got.ok).toBe(false);
