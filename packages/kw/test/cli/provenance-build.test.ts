@@ -62,6 +62,7 @@ describe('wirePipeline 带来源标签的整次构建', () => {
       source: sourceReaderOf(e.host, false),
       outbound: { scan: () => [] },
       provenance,
+      attempt: null, // 本组只测来源标签;attempt 前置见 test/model/attempt-pipeline.test.ts
     });
     const current = `${cfg.storage.local.root}/current`;
     return { run: () => runBuild(deps, {}), published: () => e.mem.exists(current) };

@@ -61,6 +61,8 @@ import { canonicalJson, sha256Hex } from '../util/hash.js';
 import type { PipelineDeps } from '../pipeline/pipeline.js';
 import { createScanner } from '../scan/scanner.js';
 import { createSourceReader } from '../source/reader.js';
+import { attemptGuardOf } from './attempt-wire.js';
+import type { RealWire } from './attempt-wire.js';
 import type { AdapterFactory, CliHost } from './host.js';
 
 export const FIXTURE_ACCOUNT = 'fixture';
@@ -238,6 +240,16 @@ type ApprovalScope = {
   /** 给了 = 适配器的 `models` / `protocol` 用这份(真路径:通过物的入口快照,装配后改调用方配置不生效)。 */
   models?: NonNullable<ValidatedConfig['model']['models']>;
   protocol?: ValidatedConfig['model']['protocol'];
+  /**
+   * 出站形态判别(CONTRACT §19.26-w4;缺省 = 既有行为不变):`loopback_replay` = 只许回环端点(旧 eval-judge 路径:无 G9 / 登记 / 出站扫描,
+   * 非回环一律拒);`gated` = 已过受闸入口(真语料通过物;发往非回环仍需其余各闸)。**只增判别,不放宽任何既有闸**。
+   */
+  egress?: 'loopback_replay' | 'gated';
+  /**
+   * 只由合成批受闸入口(后续块)传入:放行 `protocol: responses` 的非回环端点。缺省(含 `approveForRealBuild`、`kw build`)= 非回环 responses 仍被
+   * M-RESP-REMOTE-GATE 拦。装配与逐次发送两处都认它;不是 `egress: 'gated'` 的一刀切推论。
+   */
+  allowRemoteResponses?: true;
 };
 
 /** 判定质量评测的数据类别(CONTRACT §16.6):对集发往真网关属出境,需 egress.approvals 显式覆盖。 */
@@ -281,11 +293,16 @@ function constructHttp(
   // KW5 临时代码闸(CONTRACT §19.11):responses 协议在 S5.2b / S5.2c / S5.5 落地前不得对非回环端点装配
   // (所有真 HTTP 装配 —— build 与 eval-judge —— 都经本函数,在审批 / 凭据 / transport / 工厂之前拒)。回环判定沿用 isLoopbackHost
   // MUTATION-ANCHOR: M-RESP-REMOTE-GATE
-  if (protocol === 'responses' && !isLoopbackHost(ep.hostname))
+  const remoteResponsesOk = scope.allowRemoteResponses === true;
+  if (protocol === 'responses' && !isLoopbackHost(ep.hostname) && !remoteResponsesOk)
     throw new KwError('E_CONFIG', {
       path: 'model.protocol',
       reason: 'responses_remote_blocked',
     });
+  // 旧路径封口(§19.26-w4):`loopback_replay` 的装配对非回环端点一律拒(其后各步零执行:审批 / 凭据 / transport / 工厂都未构造)
+  // MUTATION-ANCHOR: M-WIRE-REMOTE-NEEDS-GATE(去掉 -> 旧 eval-judge 路径对非回环端点仍可无登记装配并发送)
+  if (scope.egress === 'loopback_replay' && !isLoopbackHost(ep.hostname))
+    throw new KwError('E_CONFIG', { path: 'model.endpoint_env', reason: 'remote_requires_gate' });
   const now = host.clock.now();
   const gate = createApprovalGate({ approvals: [...(scope.approvals ?? cfg.egress.approvals)] });
   const account = m.account;
@@ -325,7 +342,14 @@ function constructHttp(
       // 临时代码闸的发送侧(§19.11):装配后 env 被改投到另一个**已获批**的非回环端点,也不得发出 responses 请求;
       // 返回空端点 = 不匹配任何审批 -> denied(approval),零外发(与端点变量被删同一语义)
       // MUTATION-ANCHOR: M-RESP-REMOTE-GATE-SEND
-      if (protocol === 'responses' && !isLoopbackHost(splitEndpoint(cur)?.hostname ?? ''))
+      if (
+        protocol === 'responses' &&
+        !remoteResponsesOk &&
+        !isLoopbackHost(splitEndpoint(cur)?.hostname ?? '')
+      )
+        return { adapter, endpoint: '', account };
+      // 旧路径的发送侧同口径:装配后 env 被改投到非回环端点 -> 空端点(denied approval),零外发
+      if (scope.egress === 'loopback_replay' && !isLoopbackHost(splitEndpoint(cur)?.hostname ?? ''))
         return { adapter, endpoint: '', account };
       return { adapter, endpoint: cur, account };
     },
@@ -509,6 +533,7 @@ export function approveForJudgeEval(cfg: ValidatedConfig, host: CliHost): Approv
   const a = constructHttp(cfg, host, cfg.model.adapter, {
     categories: [JUDGE_EVAL_CATEGORY],
     purposes: ['verify'],
+    egress: 'loopback_replay',
   });
   // 整次跑批固定在装配时核准的目的地:报告里的来源标记取自 `a.dest`,发送也必须只发往它
   // (逐次发送前仍按审批与时钟重新核对;env 在跑批中被改投也不会让一次跑批混入两个来源)
@@ -552,6 +577,7 @@ export function approveForRealBuild(
   return constructHttp(cfg, host, cfg.model.adapter, {
     categories: [pass.corpus.lock.category],
     purposes: pass.purposes,
+    egress: 'gated',
     pinnedEndpoint: pass.endpoint,
     models: pass.models,
     protocol: pass.protocol,
@@ -633,6 +659,11 @@ export function wireModel(
   outboundNoEntropy?: Scanner,
   /** 真语料装配才给:来源标签闸(§19.16)。给了 = 真路径强制来源标签,由装配处决定、不由请求方决定。 */
   provenance?: ProvenanceGate,
+  /**
+   * 真路径的 attempt 绑定(§19.26-w4;**只增在末位**,既有位置参数不动)。给了 = 装配 `attemptGuard`,每次 `call` 入口与每次重试迭代开头核对;
+   * 缺省 = 夹具 / fake / 旧路径(行为不变)。
+   */
+  real?: RealWire,
 ): { budget: BudgetGate; model: ModelPipeline } {
   const D = cfg.paths.data_dir;
   const env = storeEnv(host);
@@ -679,6 +710,7 @@ export function wireModel(
     ...(outboundPath !== undefined ? { outboundPath } : {}),
     ...(outboundNoEntropy !== undefined ? { outboundNoEntropy } : {}),
     ...(provenance !== undefined ? { provenance } : {}),
+    ...(real !== undefined ? { attemptGuard: attemptGuardOf(real) } : {}),
     wireFacts: (p) => ({
       protocol: facts.protocol,
       model: p === 'answer' ? facts.answer : (facts.models?.[p] ?? ''),
@@ -704,8 +736,17 @@ export function wirePipeline(
      * **必填键**:漏传 = 编译失败,不会静默退回裸请求;`null` 只给专测扫描器的夹具装配,生产入口恒传 `provenanceOf(pass)`(依赖闸钉住)。
      */
     provenance: Provenance | null;
+    /**
+     * attempt 登记绑定(§19.26-w4):**必填键**,漏传 = 编译失败,不会静默退回无登记的真装配。`null` 只给专测其它闸的夹具装配与 `cmdBuild`
+     * 尚未接登记的现状(命名残余,由 kw build 真路径接线块替换;生产端口恒拒使其不可达,依赖闸钉住 `attempt: null` 只出现在 cli/main.ts)。
+     */
+    attempt: RealWire | null;
   },
 ): { deps: PipelineDeps; budget: BudgetGate; cacheStats: () => CacheStats | null } {
+  // 真装配必须显式表态 attempt(类型层必填;运行时再核一次,防类型断言 / 动态构造绕过:缺键 = 拒绝装配,不退回无登记)
+  // MUTATION-ANCHOR: M-WIRE-ATTEMPT-REAL-REQUIRED(去掉 -> 真装配漏传 attempt 时静默装配成无登记的发送路径)
+  if (real !== undefined && (real as { attempt?: unknown }).attempt === undefined)
+    throw new KwError('E_CONFIG_HALF', { path: 'real.attempt' });
   const provenance = real?.provenance ?? undefined;
   const D = cfg.paths.data_dir;
   const S = cfg.storage.local.root;
@@ -727,6 +768,7 @@ export function wirePipeline(
     real?.outboundPath,
     real?.outboundNoEntropy,
     provenance?.gate,
+    real?.attempt ?? undefined,
   );
   const categoryOf = (file: string): string =>
     cfg.sources.find((s) => s.id === file.split('/')[0])?.category ?? '';

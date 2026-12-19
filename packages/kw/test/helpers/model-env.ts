@@ -94,6 +94,8 @@ export function makeModelEnv(
     onReserve?: (live: UnauthorizedModelRequest) => void;
     /** 来源标签闸(§19.16):给了 = 真路径强制来源标签;不给 = 既有行为。 */
     provenance?: ProvenanceGate;
+    /** attempt 登记前置(§19.26-w4):给了 = 真路径;不给 = 既有行为。 */
+    attemptGuard?: () => void;
   },
 ): ModelEnv {
   const env = makeBudgetEnv(o);
@@ -158,6 +160,7 @@ export function makeModelEnv(
     ...(o.outboundPath !== undefined ? { outboundPath: o.outboundPath } : {}),
     ...(o.outboundNoEntropy !== undefined ? { outboundNoEntropy: o.outboundNoEntropy } : {}),
     ...(o.provenance !== undefined ? { provenance: o.provenance } : {}),
+    ...(o.attemptGuard !== undefined ? { attemptGuard: o.attemptGuard } : {}),
   });
   let n = 0;
   return {

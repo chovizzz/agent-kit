@@ -680,6 +680,7 @@ describe('闸后装配:审批范围与出站扫描器', () => {
       source: sealedSourceReaderOf(e.host, pass, true),
       outbound: outboundScannerOf(pass),
       provenance: provenanceOf(pass),
+      attempt: null, // 本用例只测整理器零出站;attempt 前置见 test/model/attempt-pipeline.test.ts
     });
     expect(await deps.curator.order([{} as never])).toEqual([]);
     expect(deps.denials.curate()).toEqual([]); // 模型整理器在这里会因审批被拒而记一笔 approval
