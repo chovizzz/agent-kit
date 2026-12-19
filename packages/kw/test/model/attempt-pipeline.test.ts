@@ -293,7 +293,8 @@ describe('不变量(P-W4):任意 attemptGuard 结果序列下,被拒迭代的适
           else expect(r.kind).toBe('retryable');
           expect(e.adapter.calls).toBe(sends);
           expect(e.reserves.n).toBe(sends);
-          expect(c.n.scans).toBe(sends);
+          // 每次发送前出站扫描恰好扫三段(system / user / 二者拼接,§19.15);被拒迭代一段都不扫
+          expect(c.n.scans).toBe(sends * 3);
           expect(e.approvalChecks.n).toBe(sends);
           expect(i).toBe(guards);
           if (sends === 0) expect(ledgerText(e)).toBe('');
