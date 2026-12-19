@@ -34,6 +34,7 @@ unset IFS CDPATH ENV BASH_ENV
 unset HISTFILE
 PATH=/usr/bin:/bin
 rc=0
+sigrc=0
 tmp=
 child=
 cred=
@@ -55,24 +56,20 @@ cleanup() {
 	unset cred || :
 }
 
-# 第二次信号:升级为 KILL(kw 忽略 TERM 时不至于永远挂住)
-hard_kill() {
-	if [ -n "$child" ]; then
+# 收到信号。处理函数只转发、立刻返回(shell 在处理函数运行期间会推迟同类信号,不能在里面等 kw):
+# 第一次转发 TERM(后台任务在非交互 shell 里继承「忽略 INT / QUIT」,所以统一转 TERM)并记下退出码;
+# 第二次升级为 KILL(kw 忽略 TERM 时不会永远挂住)。kw 还没启动时直接清理退出。等待与清理在主流程里。
+on_signal() {
+	if [ -z "$child" ]; then
+		cleanup
+		exit "$1"
+	fi
+	if [ "$sigrc" -eq 0 ]; then
+		sigrc=$1
+		kill -TERM "$child" 2>/dev/null || :
+	else
 		kill -KILL "$child" 2>/dev/null || :
 	fi
-}
-
-# 收到信号:转发 TERM(后台任务在非交互 shell 里继承「忽略 INT / QUIT」,所以统一转 TERM),等 kw 真退出,再清理。
-on_signal() {
-	trap hard_kill HUP INT TERM
-	if [ -n "$child" ]; then
-		kill -TERM "$child" 2>/dev/null || :
-		while kill -0 "$child" 2>/dev/null; do
-			wait "$child" || :
-		done
-	fi
-	cleanup
-	exit "$1"
 }
 
 # 绝对路径,字符集收窄(无空白 / 控制字符 / 引号),无 `.` `..` 空段
@@ -215,6 +212,11 @@ nd=${NODE%/*}
 child=$!
 cred=
 unset cred
+# MUTATION-ANCHOR: M-WIRE-SH-WAIT-LOOP(信号打断 wait 后必须等到 kw 真退出再清理,否则样本删了 kw 还在跑 / 成孤儿)
 wait "$child" || rc=$?
+while kill -0 "$child" 2>/dev/null; do
+	wait "$child" || rc=$?
+done
 cleanup
+[ "$sigrc" -eq 0 ] || rc=$sigrc
 exit "$rc"
