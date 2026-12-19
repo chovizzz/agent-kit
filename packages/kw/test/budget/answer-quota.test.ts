@@ -1,5 +1,5 @@
 import fc from 'fast-check';
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import { dailyCharged } from '../../src/budget/accounting.js';
 import {
   createAnswerDailyReader,
@@ -550,38 +550,50 @@ describe('主侧读答题合计(§19.24b 第 3 条)', () => {
 });
 
 describe('崩溃点枚举(P13 / P14):任意字节处撕裂后重放同一批请求,每个键恰计一次', () => {
-  it('答题账本的每一个字节前缀:重放全部请求后,预留行数 = 键数,额度已计额与无崩溃一致', async () => {
-    const run = async (text: string): Promise<{ text: string; rows: number; charged: number }> => {
-      const w = world({ ansText: text });
-      const g = w.answerGate({ capScope: 'quota' });
-      const keys = ['c1', 'c2'];
-      const got: AnswerReservation[] = [];
-      for (const [i, k] of keys.entries()) {
-        const r = await g.reserve(areq('run-1', k, 100 + i * 50));
-        if (r.kind !== 'reserved') throw new Error('unexpected deny');
-        got.push(r);
-        if (i === 1) {
-          await g.settle(got[0] as AnswerReservation, outcomeOf('exact', got[0]!.tokens, 0.4)[0]);
-        }
+  // 逐字节穷举前缀是 O(n²):按前缀下标对 SHARDS 取余拆成多个用例(全集仍是每一个字节前缀),单个用例在满负载下也远离超时
+  const SHARDS = 8;
+  const run = async (text: string): Promise<{ text: string; rows: number; charged: number }> => {
+    const w = world({ ansText: text });
+    const g = w.answerGate({ capScope: 'quota' });
+    const keys = ['c1', 'c2'];
+    const got: AnswerReservation[] = [];
+    for (const [i, k] of keys.entries()) {
+      const r = await g.reserve(areq('run-1', k, 100 + i * 50));
+      if (r.kind !== 'reserved') throw new Error('unexpected deny');
+      got.push(r);
+      if (i === 1) {
+        await g.settle(got[0] as AnswerReservation, outcomeOf('exact', got[0]!.tokens, 0.4)[0]);
       }
-      await g.settle(got[1] as AnswerReservation, outcomeOf('unknown', got[1]!.tokens, 0)[0]);
-      // 再把整批同键请求重放一遍(幂等)
-      for (const [i, k] of keys.entries()) await g.reserve(areq('run-1', k, 100 + i * 50));
-      const st = replayAnswerText(w.ans.text(), QUOTA).state;
-      return {
-        text: w.ans.text(),
-        rows: st.rows.filter((r) => r.t === 'a_reserve').length,
-        charged: answerQuotaCharged(st),
-      };
-    };
-    const full = await run('');
-    expect(full.rows).toBe(2);
-    // c1 结算 floor(100*0.4) = 40;c2 unknown 全额 150
-    expect(full.charged).toBe(40 + 150);
-    for (let k = 0; k <= full.text.length; k += 1) {
-      const got = await run(full.text.slice(0, k));
-      expect(got.rows, `prefix ${k}`).toBe(2);
-      expect(got.charged, `prefix ${k}`).toBe(full.charged);
     }
+    await g.settle(got[1] as AnswerReservation, outcomeOf('unknown', got[1]!.tokens, 0)[0]);
+    // 再把整批同键请求重放一遍(幂等)
+    for (const [i, k] of keys.entries()) await g.reserve(areq('run-1', k, 100 + i * 50));
+    const st = replayAnswerText(w.ans.text(), QUOTA).state;
+    return {
+      text: w.ans.text(),
+      rows: st.rows.filter((r) => r.t === 'a_reserve').length,
+      charged: answerQuotaCharged(st),
+    };
+  };
+  let full: { text: string; rows: number; charged: number } | undefined;
+  beforeAll(async () => {
+    full = await run('');
   });
+  it('无崩溃基准:预留行数 = 键数,c1 结算 floor(100*0.4) = 40,c2 unknown 全额 150', () => {
+    expect(full).toBeDefined();
+    expect(full?.rows).toBe(2);
+    expect(full?.charged).toBe(40 + 150);
+  });
+  it.each(Array.from({ length: SHARDS }, (_, i) => i))(
+    '答题账本的每一个字节前缀(分片:下标 mod SHARDS = %i):重放全部请求后,预留行数 = 键数,额度已计额与无崩溃一致',
+    async (shard) => {
+      expect(full).toBeDefined();
+      const base = full as { text: string; rows: number; charged: number };
+      for (let k = shard; k <= base.text.length; k += SHARDS) {
+        const got = await run(base.text.slice(0, k));
+        expect(got.rows, `prefix ${k}`).toBe(2);
+        expect(got.charged, `prefix ${k}`).toBe(base.charged);
+      }
+    },
+  );
 });
