@@ -47,11 +47,12 @@ export type Parsed<T> = { value: T; sha256: string };
 
 const HEX64 = /^[0-9a-f]{64}$/;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
-const isObj = (x: unknown): x is Record<string, unknown> =>
+export const isObj = (x: unknown): x is Record<string, unknown> =>
   typeof x === 'object' && x !== null && !Array.isArray(x);
-const isHex = (x: unknown): x is string => typeof x === 'string' && HEX64.test(x);
-const isDate = (x: unknown): x is string => typeof x === 'string' && DATE.test(x) && isIsoDate(x);
-const posInt = (x: unknown): x is number =>
+export const isHex = (x: unknown): x is string => typeof x === 'string' && HEX64.test(x);
+export const isDate = (x: unknown): x is string =>
+  typeof x === 'string' && DATE.test(x) && isIsoDate(x);
+export const posInt = (x: unknown): x is number =>
   typeof x === 'number' && Number.isSafeInteger(x) && x > 0;
 
 /** 解析失败的错误工厂:授权 / 验收记录 -> `E_REAL_CORPUS_GATE{reason:'attestation', part}`;预算 -> `E_REAL_BUDGET_UNCONFIRMED{part}`。 */
@@ -60,7 +61,7 @@ export const attestationFail: Fail = (part) =>
   new KwError('E_REAL_CORPUS_GATE', { reason: 'attestation', part });
 export const budgetFail: Fail = (part) => new KwError('E_REAL_BUDGET_UNCONFIRMED', { part });
 
-function openRecord(
+export function openRecord(
   bytes: Uint8Array,
   pin: string,
   name: string,

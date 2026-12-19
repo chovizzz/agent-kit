@@ -5,25 +5,17 @@
  * 唯一读取:冻结对集三个文件(经 `loadFrozenPairs` 互核);计划的输入上界来自不经适配器的纯函数 `wireInputUpperBound`。
  * 本模块是 `real-estimate.ts` 的兄弟:不引 `compose` / `eval-judge` 等组合根(`test/gates` 钉住传递闭包)。
  */
-import { httpWireVersion } from '../adapters/codecs.js';
-import { wireInputUpperBound } from '../adapters/wire-bound.js';
 import type { ValidatedConfig } from '../config/types.js';
 import { fsPortOfReadOnly, readOnlyFsOf } from '../fs/read-only.js';
 import type { ReadOnlyFs } from '../fs/read-only.js';
-import {
-  JUDGE_PROMPT_VERSION,
-  JUDGE_SYSTEM,
-  judgeUser,
-  VERIFY_OUTPUT_CAP,
-} from '../model/judge.js';
 import { KwError } from '../ports/errors.js';
 import type { ReportSink } from '../realcorpus/estimate-report.js';
 import { planDigest } from '../realcorpus/run-plan.js';
-import { qualityPlanOf, smokePlanOf } from '../realcorpus/synthetic-plan.js';
 import type { QualityPlan, SmokePlan, SyntheticPlan } from '../realcorpus/synthetic-plan.js';
 import { REAL_PIN_ENV_PREFIX } from '../realcorpus/pins.js';
 // MUTATION-ANCHOR: M-SYNBATCH-JUDGE-EST-CLOSURE(改引组合根 `eval-judge` 取对集 -> 传递闭包依赖闸红)
 import { loadFrozenPairs } from './judge-pairs-load.js';
+import { syntheticPlansOf, syntheticWireOf } from './synthetic-plans.js';
 
 /** 宿主侧入参:只读 fs 与对集根;没有 env、时钟、写类 fs 方法。 */
 export type JudgeEstimateHost = { fs: ReadOnlyFs; fixtureRoot: string };
@@ -49,41 +41,17 @@ export async function runJudgeEstimate(
   // MUTATION-ANCHOR: M-SYNBATCH-NAME-CLASH(去掉 -> 配置把密钥 / 端点变量名指向 pin 名或互相同名仍出报告)
   if ((ee !== undefined && ee === ak) || reserved(ee) || reserved(ak))
     throw new KwError('E_CONFIG', { path: 'model.endpoint_env', reason: 'aliases_key' });
-  const adapterId = cfg.model.adapter;
-  if (adapterId !== 'gateway' && adapterId !== 'claude-api')
-    throw new KwError('E_CONFIG', { path: 'model.adapter', reason: 'wire_version' });
-  const models = cfg.model.models;
-  if (models === undefined)
-    throw new KwError('E_CONFIG', { path: 'model.models', reason: 'missing' });
   // MUTATION-ANCHOR: M-SYNBATCH-NO-READ(此处对 `cfg.egress.synthetic_batch` 的两个路径做 stat / 打开 / 读 -> P22 的 fs 调用计数红;本入口只许读冻结对集)
-  const wire = httpWireVersion(adapterId, cfg.model.protocol);
+  const { wire, verifyModel, retryMax } = syntheticWireOf(cfg.model);
   const fs = fsPortOfReadOnly(readOnlyFsOf(host.fs));
   const { freeze, pairs } = await loadFrozenPairs({ fs, fixtureRoot: host.fixtureRoot });
-  // 每个调用的输入上界:与真发送同一请求构造(`judgeUser` + `JUDGE_SYSTEM`)、同一上界公式;模型名只取 verify
-  const bounds = pairs.map((p) =>
-    wireInputUpperBound(wire, [models.verify], {
-      system: JUDGE_SYSTEM,
-      user: judgeUser({ chunk_text: p.chunk_text, quote: p.quote, fields: p.fields }),
-    }),
-  );
-  const common = {
+  // 与 `verifyBatchBudget` 同一函数算计划(同源)
+  const { quality, smoke } = syntheticPlansOf({
+    wire,
+    verifyModel,
+    retryMax,
     pairs_sha256: freeze.pairs_sha256,
-    wire_version: wire,
-    judge_prompt_version: JUDGE_PROMPT_VERSION,
-    model: models.verify,
-    output_cap: VERIFY_OUTPUT_CAP,
-    retry_max_attempts: cfg.model.retry.max_attempts,
-  };
-  const quality: QualityPlan = qualityPlanOf({
-    ...common,
-    calls: pairs.length,
-    input_tokens: bounds.reduce((a, b) => a + b, 0),
-  });
-  // 冒烟只发 1 次调用,发哪一对不由计划决定 -> 输入上界取全对集的最大值(不低于任何一对的实际上界)
-  const smoke: SmokePlan = smokePlanOf({
-    ...common,
-    calls: 1,
-    input_tokens: Math.max(...bounds),
+    pairs,
   });
   const summary = (p: QualityPlan | SmokePlan): Record<string, unknown> => ({
     plan_sha256: planDigest(p),

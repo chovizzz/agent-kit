@@ -3,42 +3,109 @@ import { describe, expect, it } from 'vitest';
 import { importsOf, srcFiles } from '../helpers/deps.js';
 
 /**
- * S5.2c-2(CONTRACT §19.25,P23 的依赖闸,M-SYNBATCH-DENYALL):`realcorpus/batch-budget.ts`(类型 + 恒拒占位)在 `src/` 内除其自身外
- * **零导入者**——本块没有任何调用者,也没有把它接进生产装配的路径;S5.2c-1 的真实现与接线要显式改本闸。
+ * 合成批额度端口的依赖闸(CONTRACT §19.25 / §19.24a,P23 / M-SYNBATCH-DENYALL / M-BATCHQUOTA-PROD-NOT-WIRED):
+ * - `realcorpus/batch-budget.ts`(类型 + 恒拒占位):`src/` 内只允许两个导入者——`batch-budget-port.ts`(真实现,只引类型)与
+ *   `cli/batch-budget-verify.ts`(`verifyBatchBudget`,只引类型);**没有任何模块引用占位 `denyAllBatchBudgetPort`**(它仍是唯一的生产 / 测试装配取值,换线前不变)。
+ * - 真实现 `createBatchQuotaBudgetPort`(`realcorpus/batch-budget-port.ts`;只被核对模块以**类型**方式引用其请求类型)、`verifyBatchBudget`(`cli/batch-budget-verify.ts`)、
+ *   账本只读视图(`budget/quota-view.ts`):名字在 `src/` 内零引用,后两者零导入者(S5.6 换线提交才允许放行并改本闸)。
+ * - `build_id` 构造只在 `budget/quota-id.ts`:`realBuildId` 在 `src/` 内除其自身外零出现;其模块只被 accounting / gate 引用。
  */
-const TARGET = 'realcorpus/batch-budget.ts';
-const importers = (files: ReadonlyArray<{ rel: string; text: string }>): string[] =>
+const importersOf = (
+  files: ReadonlyArray<{ rel: string; text: string }>,
+  target: string,
+): string[] =>
   files
-    .filter((f) => f.rel !== TARGET)
+    .filter((f) => f.rel !== target)
     .filter((f) =>
       importsOf(f.text).some(
         (s) =>
           s.startsWith('.') &&
-          posix.normalize(posix.join(posix.dirname(f.rel), s)).replace(/\.js$/, '.ts') === TARGET,
+          posix.normalize(posix.join(posix.dirname(f.rel), s)).replace(/\.js$/, '.ts') === target,
       ),
     )
     .map((f) => f.rel);
+/** 注释里的提及不算(只看代码):块注释换成空格,行注释去掉。 */
+const code = (s: string): string =>
+  s.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/(^|[^:])\/\/.*$/gm, '$1');
+const mentioning = (
+  files: ReadonlyArray<{ rel: string; text: string }>,
+  name: string,
+  except: string,
+): string[] =>
+  files.filter((f) => f.rel !== except && code(f.text).includes(name)).map((f) => f.rel);
 
-describe('依赖闸:batch-budget 占位无导入者', () => {
-  it('扫描不是空转(模块存在、含恒拒占位名);src 内零导入者', () => {
-    const files = srcFiles();
-    const self = files.find((f) => f.rel === TARGET);
-    expect(self?.text).toContain('denyAllBatchBudgetPort');
+const BATCH = 'realcorpus/batch-budget.ts';
+const PORT = 'realcorpus/batch-budget-port.ts';
+const VERIFY = 'cli/batch-budget-verify.ts';
+const VIEW = 'budget/quota-view.ts';
+const QID = 'budget/quota-id.ts';
+
+describe('依赖闸:合成批额度端口 / 核对 / 视图无生产导入者', () => {
+  const files = srcFiles();
+  it('扫描不是空转:各模块存在、含各自的导出名', () => {
+    const text = (rel: string): string | undefined => files.find((f) => f.rel === rel)?.text;
+    expect(text(BATCH)).toContain('denyAllBatchBudgetPort');
+    expect(text(PORT)).toContain('createBatchQuotaBudgetPort');
+    expect(text(VERIFY)).toContain('verifyBatchBudget');
+    expect(text(VIEW)).toContain('createQuotaChargedView');
+    expect(text(QID)).toContain('realBuildId');
     expect(files.length).toBeGreaterThan(50);
-    expect(importers(files)).toEqual([]);
   });
-  it('负:任一 src 模块(含 type-only 以外的任何写法)引到它都会被发现', () => {
-    const base = [{ rel: TARGET, text: 'export const x = 1;' }];
-    for (const [rel, spec] of [
-      ['cli/main.ts', '../realcorpus/batch-budget.js'],
-      ['realcorpus/gate.ts', './batch-budget.js'],
-      ['cli/x.ts', '../realcorpus/batch-budget.js'],
+  it('占位模块只有两个(只引类型的)导入者,且没有任何模块引用 denyAllBatchBudgetPort', () => {
+    expect(importersOf(files, BATCH).sort()).toEqual([VERIFY, PORT].sort());
+    expect(mentioning(files, 'denyAllBatchBudgetPort', BATCH)).toEqual([]);
+    for (const rel of [VERIFY, PORT]) {
+      const t = code(files.find((f) => f.rel === rel)?.text ?? '');
+      expect(/import\s+(?!type\b)[^;]*from\s*['"][^'"]*batch-budget\.js['"]/.test(t), rel).toBe(
+        false,
+      );
+    }
+  });
+  it('真实现 / 核对 / 账本视图:src 内无运行时导入者,名字零引用(核对模块只以类型方式引请求类型)', () => {
+    // MUTATION-ANCHOR: M-BATCHQUOTA-PROD-NOT-WIRED(把真实现 / 核对 / 视图接进任一 src 模块 -> 此处红)
+    expect(importersOf(files, PORT)).toEqual([VERIFY]);
+    const v = code(files.find((f) => f.rel === VERIFY)?.text ?? '');
+    expect(/import\s+(?!type\b)[^;]*from\s*['"][^'"]*batch-budget-port\.js['"]/.test(v)).toBe(
+      false,
+    );
+    for (const [target, name] of [
+      [PORT, 'createBatchQuotaBudgetPort'],
+      [VERIFY, 'verifyBatchBudget'],
+      [VIEW, 'createQuotaChargedView'],
+    ] as const) {
+      if (target !== PORT) expect(importersOf(files, target), target).toEqual([]);
+      expect(mentioning(files, name, target), name).toEqual([]);
+    }
+  });
+  it('build_id 构造收口:realBuildId 只在 quota-id 模块;其模块只被 accounting / gate 引用', () => {
+    expect(mentioning(files, 'realBuildId', QID)).toEqual([]);
+    expect(importersOf(files, QID).sort()).toEqual(['budget/accounting.ts', 'budget/gate.ts']);
+  });
+  it('负:任一 src 模块引到受钉模块都会被发现;无关引用不误报', () => {
+    const base = [
+      { rel: BATCH, text: 'export const x = 1;' },
+      { rel: PORT, text: 'export const y = 1;' },
+    ];
+    for (const [rel, spec, target] of [
+      ['cli/main.ts', '../realcorpus/batch-budget.js', BATCH],
+      ['realcorpus/gate.ts', './batch-budget-port.js', PORT],
+      ['cli/x.ts', '../realcorpus/batch-budget-port.js', PORT],
     ] as const)
-      expect(importers([...base, { rel, text: `import { x } from '${spec}';` }]), rel).toEqual([
-        rel,
-      ]);
+      expect(importersOf([...base, { rel, text: `import { x } from '${spec}';` }], target)).toEqual(
+        [rel],
+      );
     expect(
-      importers([...base, { rel: 'cli/y.ts', text: "import { z } from '../util/hash.js';" }]),
+      importersOf(
+        [...base, { rel: 'cli/y.ts', text: "import { z } from '../util/hash.js';" }],
+        PORT,
+      ),
     ).toEqual([]);
+    expect(
+      mentioning(
+        [{ rel: 'cli/z.ts', text: 'const a = denyAllBatchBudgetPort;' }],
+        'denyAllBatchBudgetPort',
+        BATCH,
+      ),
+    ).toEqual(['cli/z.ts']);
   });
 });

@@ -8,8 +8,10 @@ import {
   buildCharged,
   dailyCharged,
   dayOf,
+  quotaCharged,
   settleCalc,
 } from './accounting.js';
+import { isQuotaId, quotaOfBuildId } from './quota-id.js';
 import { createVoucherIssuer } from './voucher.js';
 import { randomBytes } from 'node:crypto';
 import type {
@@ -39,6 +41,12 @@ export type BudgetGateDeps = {
   adapterBound: 'enforced' | 'none';
   scheduler: Scheduler;
   gateKey?: Uint8Array;
+  /**
+   * 额度层(CONTRACT §19.24a,S5.2c-1a;可选,缺省 = 行为逐字节不变):`id` = 额度身份(64 位小写十六进制),`maxTokens` = 确认额度。
+   * 带它的闸只接受 `build_id` 前缀归属该额度的预留(`realBuildId`),其余一律拒(层 `build`);额度已计额含未结算预留全额、跨 attempt 求和。
+   * 真路径下 `build` 桶 = 确认额度(复用既有层枚举,不加行类型 / 字段)。
+   */
+  quota?: { id: string; maxTokens: number };
 };
 
 export type UsageReport = {
@@ -69,6 +77,15 @@ export interface BudgetGate {
  * 先落账(fsync)后调用;超时不释放;用量未知保守记账;封口后任何 reserve 一律 Denied(sealed)。
  */
 export function createBudgetGate(d: BudgetGateDeps): BudgetGate {
+  // 额度依赖在装配期校验(fail-closed:半成品额度不得悄悄变成「无额度」)
+  if (d.quota !== undefined) {
+    const q = d.quota;
+    // MUTATION-ANCHOR: M-BATCHQUOTA-QUOTA-DEP-VALID(额度依赖不校验 -> 半成品额度悄悄变成无额度 / NaN 额度,装配期拒绝用例红)
+    if (!isQuotaId(q.id) || !Number.isSafeInteger(q.maxTokens) || q.maxTokens <= 0)
+      throw new KwError('E_CONFIG', { path: 'budget.quota', reason: 'bad_value' });
+  }
+  const quota =
+    d.quota === undefined ? undefined : { id: d.quota.id, maxTokens: d.quota.maxTokens };
   const key = d.gateKey ?? randomBytes(32);
   const pending = new Map<string, number>(); // buildId -> 待落账的旁路次数
   const reportBypass = (buildId: string): void => {
@@ -147,6 +164,13 @@ export function createBudgetGate(d: BudgetGateDeps): BudgetGate {
       // MUTATION-ANCHOR: M-LEDGER-NAN-GUARD
       if (!(n <= d.budget.call_max_tokens)) return deny('call');
       if (!(buildCharged(st, r.build_id) + n <= d.budget.build_max_tokens)) return deny('build');
+      if (quota !== undefined) {
+        // 归属只认 build_id 前缀;不属于本额度的预留不得占用 / 绕过它(M-BATCHQUOTA-BELONGS)
+        // MUTATION-ANCHOR: M-BATCHQUOTA-BELONGS(去掉归属核对 -> 别的额度 / 无前缀 build_id 的预留绕过额度层)
+        if (quotaOfBuildId(r.build_id) !== quota.id) return deny('build');
+        // MUTATION-ANCHOR: M-BATCHQUOTA-CAP(去掉额度层 -> 第 N+1 笔越过确认额度,不超发属性红)
+        if (!(quotaCharged(st, quota.id) + n <= quota.maxTokens)) return deny('build');
+      }
       if (!(dailyCharged(st, day) + n <= d.budget.daily_max_tokens)) return deny('daily');
       if (activeReservations(st, now.getTime()) >= d.budget.max_concurrency)
         return { kind: 'busy' }; // 排队,不是违规;等待超时才记 deny(concurrency)

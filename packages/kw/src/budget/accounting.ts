@@ -1,3 +1,4 @@
+import { quotaOfBuildId } from './quota-id.js';
 import type { SettleOutcome, SettleReason, LedgerState, ResRec } from './types.js';
 
 /**
@@ -45,6 +46,20 @@ export function buildCharged(state: LedgerState, buildId: string): number {
   // MUTATION-ANCHOR: M-BUDGET-RESERVE
   let n = 0;
   for (const r of state.res.values()) if (r.reserve.build_id === buildId) n += chargedOf(r);
+  return n;
+}
+
+/**
+ * 额度层已计额(S5.2c-1a):`build_id` 前缀归属该额度身份的全部预留(跨 attempt、跨进程)的已结算额 + 未结算预留全额。
+ * 归属只由 `quotaOfBuildId` 的前缀派生(M-BATCHQUOTA-PREFIX);未结算按全额计(崩溃遗留不减账,M-BATCHQUOTA-UNSETTLED-FULL)。
+ */
+export function quotaCharged(state: LedgerState, quotaId: string): number {
+  let n = 0;
+  for (const r of state.res.values()) {
+    if (quotaOfBuildId(r.reserve.build_id) !== quotaId) continue;
+    // MUTATION-ANCHOR: M-BATCHQUOTA-UNSETTLED-FULL(未结算预留不计额度 -> 崩溃不减账属性红)
+    n += r.settle !== undefined ? r.settle.charged : r.reserve.tokens;
+  }
   return n;
 }
 
