@@ -24,6 +24,8 @@ import type { ReportSink } from '../realcorpus/estimate-report.js';
 import { publicExceptionFacts, PUBLIC_EXCEPTION_NOTE } from '../realcorpus/facts.js';
 import { readLockPinOnly, REAL_PIN_ENV_PREFIX } from '../realcorpus/pins.js';
 import { buildPlanOf } from '../realcorpus/run-plan.js';
+import type { BuildPlan } from '../realcorpus/run-plan.js';
+import type { SourceReader } from '../source/reader.js';
 import { EXTRACT_PROMPT_VERSION } from '../model/extract.js';
 import { JUDGE_PROMPT_VERSION, VERIFY_OUTPUT_CAP } from '../model/judge.js';
 import { CHUNKER_VERSION } from '../util/versions.js';
@@ -243,6 +245,73 @@ async function strictTodayCharged(
   return dailyCharged(s, dayOf(clock.now(), cfg.model.budget.timezone, s.lastDay));
 }
 
+/**
+ * build 估算的**唯一**计算点(S5.2c-1b 抽出,行为不变):`kw build --estimate`(落盘报告)与完整闸 G9 位置的运行计划重算(`cli/real-plan.ts`)共用,
+ * 两处不可能各用一套估算函数(同源是 `plan_sha256` 能对上的前提)。上界来自不经适配器的纯函数 `wireInputUpperBound`;`source` 由调用方给(已验证语料的封存读取器)。
+ */
+export async function estimateBuildOf(i: {
+  cfg: ValidatedConfig;
+  fs: FsPort;
+  clock: Clock;
+  source: SourceReader;
+  charged: () => Promise<number>;
+}): Promise<{
+  est: Awaited<ReturnType<typeof estimateBuild>>;
+  adapterId: 'gateway' | 'claude-api';
+  wire: string;
+}> {
+  const c = i.cfg;
+  const adapterId = c.model.adapter;
+  if (adapterId !== 'gateway' && adapterId !== 'claude-api')
+    throw new KwError('E_CONFIG', { path: 'model.adapter', reason: 'wire_version' });
+  const wire = httpWireVersion(adapterId, c.model.protocol);
+  // 缺 `model.models` -> 拒(估算的上界取各角色模型的最大值,没有模型表就没有可信上界;不当作空表)
+  if (c.model.models === undefined)
+    throw new KwError('E_CONFIG', { path: 'model.models', reason: 'missing' });
+  const models = Object.values(c.model.models);
+  // 窄实现:只有 `inputUpperBound`,值来自纯函数(不构造传输 / 适配器)
+  const adapter: Pick<ModelAdapter, 'inputUpperBound'> = {
+    inputUpperBound: (r) => wireInputUpperBound(wire, models, r),
+  };
+  const est = await estimateBuild({
+    cfg: c,
+    fs: i.fs,
+    clock: i.clock,
+    source: i.source,
+    adapter,
+    curate: false,
+    charged: i.charged,
+  });
+  return { est, adapterId, wire };
+}
+
+/**
+ * 运行计划的**唯一**构造点(同上,`estimateBuildOf` 的配对):`corpusLockSha256` 是语料锁字节摘要
+ * (估算入口取带外 pin,完整闸取已验证的 `corpus.lockSha256`;两者经 G2 相等)。
+ */
+export function buildPlanFromEstimate(
+  c: ValidatedConfig,
+  corpusLockSha256: string,
+  adapterId: string,
+  wire: string,
+  est: Awaited<ReturnType<typeof estimateBuild>>,
+): BuildPlan {
+  const models = c.model.models as NonNullable<ValidatedConfig['model']['models']>;
+  return buildPlanOf({
+    corpus_lock_sha256: corpusLockSha256,
+    adapter: adapterId,
+    protocol: c.model.protocol ?? null,
+    wire_version: wire,
+    models: { extract: models.extract, verify: models.verify },
+    prompt_versions: { extract: EXTRACT_PROMPT_VERSION, verify: JUDGE_PROMPT_VERSION },
+    chunker_version: CHUNKER_VERSION,
+    output_caps: { extract: c.model.params.max_output_tokens, verify: VERIFY_OUTPUT_CAP },
+    retry_max_attempts: c.model.retry.max_attempts,
+    calls: est.calls,
+    tokens: { extract: est.extract_tokens, verify: est.verify_tokens },
+  });
+}
+
 export async function estimateRealCorpus(
   env: EstimateEnv,
   cfg: ValidatedConfig,
@@ -260,25 +329,11 @@ export async function estimateRealCorpus(
   const fs = fsPortOfReadOnly(ro);
   const pass = await assertRealEstimateGate({ cfg, configPath, fs, uid, toolRepoRoot, lockPin });
   const c = pass.cfg;
-  const adapterId = c.model.adapter;
-  if (adapterId !== 'gateway' && adapterId !== 'claude-api')
-    throw new KwError('E_CONFIG', { path: 'model.adapter', reason: 'wire_version' });
-  const wire = httpWireVersion(adapterId, c.model.protocol);
-  // 缺 `model.models` -> 拒(估算的上界取各角色模型的最大值,没有模型表就没有可信上界;不当作空表)
-  if (c.model.models === undefined)
-    throw new KwError('E_CONFIG', { path: 'model.models', reason: 'missing' });
-  const models = Object.values(c.model.models);
-  // 窄实现:只有 `inputUpperBound`,值来自纯函数(不构造传输 / 适配器)
-  const adapter: Pick<ModelAdapter, 'inputUpperBound'> = {
-    inputUpperBound: (r) => wireInputUpperBound(wire, models, r),
-  };
-  const est = await estimateBuild({
+  const { est, adapterId, wire } = await estimateBuildOf({
     cfg: c,
     fs,
     clock,
     source: sealedReaderFromVerified({ fs, clock }, pass),
-    adapter,
-    curate: false,
     charged: () => strictTodayCharged(fs, c, clock, uid, toolRepoRoot, configPath),
   });
   const fields: Record<string, unknown> = {
@@ -296,19 +351,7 @@ export async function estimateRealCorpus(
   const exit = est.over.build || est.over.daily || est.over.call ? 4 : 0;
   // 不带写端口 = 现状(零写入,不构造计划):默认路径的行为与 stdout 键集逐字节不变(M-RUNPLAN-DEFAULT-ZERO-WRITE)
   if (sink === undefined) return { fields, exit };
-  const plan = buildPlanOf({
-    corpus_lock_sha256: lockPin,
-    adapter: adapterId,
-    protocol: c.model.protocol ?? null,
-    wire_version: wire,
-    models: { extract: c.model.models.extract, verify: c.model.models.verify },
-    prompt_versions: { extract: EXTRACT_PROMPT_VERSION, verify: JUDGE_PROMPT_VERSION },
-    chunker_version: CHUNKER_VERSION,
-    output_caps: { extract: c.model.params.max_output_tokens, verify: VERIFY_OUTPUT_CAP },
-    retry_max_attempts: c.model.retry.max_attempts,
-    calls: est.calls,
-    tokens: { extract: est.extract_tokens, verify: est.verify_tokens },
-  });
+  const plan = buildPlanFromEstimate(c, lockPin, adapterId, wire, est);
   const r = await sink.commit(plan);
   return { fields, exit, report: r.written ? 'written' : 'unchanged' };
 }

@@ -11,6 +11,7 @@ import {
   quotaCharged,
   settleCalc,
 } from './accounting.js';
+import type { AnswerDailyReader } from './answer-daily.js';
 import { isQuotaId, quotaOfBuildId } from './quota-id.js';
 import { createVoucherIssuer } from './voucher.js';
 import { randomBytes } from 'node:crypto';
@@ -47,6 +48,11 @@ export type BudgetGateDeps = {
    * 真路径下 `build` 桶 = 确认额度(复用既有层枚举,不加行类型 / 字段)。
    */
   quota?: { id: string; maxTokens: number };
+  /**
+   * 主侧读答题账本当日合计(CONTRACT §19.24b,S5.2c-1b;可选,缺省 = 主侧只算主账本,行为逐字节不变):`daily_max_tokens` 的已计额 = 主账本当日 + 答题账本当日 + 本笔,
+   * `day` 取两侧末次预留日较大者。读取在持主锁期间发生(锁序 主 -> 答,逐本取锁);读取失败(锁忙 / 目录异常 / 账本损坏)= 该笔 fail-closed,绝不当 0。
+   */
+  answerDaily?: AnswerDailyReader;
 };
 
 export type UsageReport = {
@@ -155,7 +161,15 @@ export function createBudgetGate(d: BudgetGateDeps): BudgetGate {
       // 幂等:本 issuer 签发过则同一 voucher;已结算 / 他进程签发的预留给已作废的凭证(不可再派发,Q2)
       if (existing) return toReservation(existing.reserve, false);
       const n = r.input_upper + r.output_cap;
-      const day = dayOf(now, d.budget.timezone, st.lastDay);
+      // 答题侧合计在幂等返回之后、额度检查之前读(同键重放不因读取失败被拒;读取失败 -> 本笔拒,不放行)
+      const ans = d.answerDaily === undefined ? undefined : await d.answerDaily.snapshot();
+      const lastDay =
+        ans === undefined ||
+        ans.lastDay === null ||
+        (st.lastDay !== null && st.lastDay >= ans.lastDay)
+          ? st.lastDay
+          : ans.lastDay;
+      const day = dayOf(now, d.budget.timezone, lastDay);
       const deny = async (layer: DenyLayer): Promise<Denied> => {
         await tx.append({ t: 'deny', build_id: r.build_id, layer, purpose: r.purpose });
         return { kind: 'denied', layer };
@@ -171,7 +185,9 @@ export function createBudgetGate(d: BudgetGateDeps): BudgetGate {
         // MUTATION-ANCHOR: M-BATCHQUOTA-CAP(去掉额度层 -> 第 N+1 笔越过确认额度,不超发属性红)
         if (!(quotaCharged(st, quota.id) + n <= quota.maxTokens)) return deny('build');
       }
-      if (!(dailyCharged(st, day) + n <= d.budget.daily_max_tokens)) return deny('daily');
+      // MUTATION-ANCHOR: M-QUOTA-DAILY-COMBINED-MAIN(主侧只算主账本当日 -> 两本合计越过 daily_max_tokens 而放行,合并日额度属性红)
+      const dayCharged = dailyCharged(st, day) + (ans === undefined ? 0 : ans.chargedOn(day));
+      if (!(dayCharged + n <= d.budget.daily_max_tokens)) return deny('daily');
       if (activeReservations(st, now.getTime()) >= d.budget.max_concurrency)
         return { kind: 'busy' }; // 排队,不是违规;等待超时才记 deny(concurrency)
       const deadline = new Date(now.getTime() + d.timeoutMs).toISOString();

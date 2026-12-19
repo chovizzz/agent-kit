@@ -25,6 +25,14 @@ export function projectQuestionsForEstimate(
   if (sha256Hex(bytes) !== lock.questions_sha256) throw freezeErr('questions_digest');
   const qs = parseQuestions(bytes, `${lock.questions_sha256}  questions.json\n`);
   if (qs.length !== lock.sample_size) throw freezeErr('sample_size_mismatch');
+  return projectionOf(qs);
+}
+
+/**
+ * 题集 -> 投影(只留题数与最长问题字符数)。`kw eval --estimate` 与完整闸 G9 位置的计划重算(S5.2c-1b,手里是已冻结的 `Frozen.questions`)共用,
+ * 两处的 `sample_size` / `question_max_chars` 不可能各算各的。
+ */
+export function projectionOf(qs: readonly { readonly question: string }[]): QuestionProjection {
   let max = 0;
   // MUTATION-ANCHOR: M-EVALEST-PROJECTION(返回对象带出 expect / source_ref / 问题文本 -> 投影金丝雀与自有键断言红)
   for (const q of qs) if (q.question.length > max) max = q.question.length;

@@ -21,7 +21,7 @@ import { assertRealAdapter, assertRealApprovals } from './approvals.js';
 import type { RealKind, RealPurpose } from './approvals.js';
 import { assertAcceptanceBoundToGrant, assertGrantBoundToLock } from './bindings.js';
 import { verifyBudget } from './budget.js';
-import type { BudgetApproval, BudgetPort } from './budget.js';
+import type { BudgetApproval, BudgetPort, PlanRecomputer } from './budget.js';
 import { EVAL_INPUT_MAX, verifyRealEval } from './eval-lock.js';
 import type { EvalPaths } from './eval-lock.js';
 import { publicExceptionFacts } from './facts.js';
@@ -53,6 +53,11 @@ export type RealCorpusGateInput = {
   quality: QualityInputs;
   /** G9 额度端口;生产接线 `denyAllBudgetPort`(S5.2c 前恒拒)。 */
   budget: BudgetPort;
+  /**
+   * 运行计划重算(S5.2c-1b,§19.24b;可选,缺省 = 现状:请求不带 `plan`,生产接线的恒拒端口不受影响)。
+   * 带它时闸在 G9 位置、本地核对全部通过之后重算一次(只用闸已验证的语料 / 冻结物),结果随请求交给额度端口。
+   */
+  planOf?: PlanRecomputer;
   /** 评测预算(配置里尚无字段,由调用方给;eval 缺值 -> 拒)。 */
   evalBudgetTokens?: number;
   /** 仅 eval:题集锁 v2 所在的四个受控文件。 */
@@ -127,6 +132,7 @@ export async function assertRealCorpusGate(i: RealCorpusGateInput): Promise<Real
   if (kind !== 'build' && kind !== 'eval') throw gate('kind');
   const fs = i.fs;
   const budgetPort = i.budget;
+  const planOf = i.planOf;
   const adapterReady = i.credential; // 局部名避开 A10 cred_assign 的键名形状
   const controlHooks = i.controlHooks;
   const uid = i.uid;
@@ -246,6 +252,12 @@ export async function assertRealCorpusGate(i: RealCorpusGateInput): Promise<Real
     configBuildMaxTokens: cfg.model.budget.build_max_tokens,
     configEvalMaxTokens: evalBudgetTokens,
     port: budgetPort,
+    ...(planOf !== undefined
+      ? {
+          recompute: () =>
+            planOf({ kind, cfg, corpus, ...(frozen !== undefined ? { frozen } : {}) }),
+        }
+      : {}),
   });
 
   // ---- 凭据检查(最后一步,之后才可能构造传输 / 适配器) ----

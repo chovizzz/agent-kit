@@ -4,11 +4,13 @@
  * 与 `real-build.ts` 的 `sealedSourceReaderOf`(收完整闸通过物)是并列的另写版本,**不改旧函数**;三道保护各自带过来:
  * 源列表在入口固定、冻结结果与锁精确相等、路径按组件扫描。`dryRun` 恒真(不写快照、不分配代际)。
  */
+import type { ValidatedConfig } from '../config/types.js';
 import { deepFreeze } from '../eval/freeze.js';
 import { KwError } from '../ports/errors.js';
 import type { Clock, FsPort } from '../ports/fs.js';
 import { isRealEstimatePass } from '../realcorpus/estimate-gate.js';
 import type { RealEstimatePass } from '../realcorpus/estimate-gate.js';
+import type { VerifiedCorpus } from '../realcorpus/verified-corpus.js';
 import { componentPathScanner } from '../realcorpus/scan.js';
 import { createSealedFs } from '../source/sealed-fs.js';
 import { createSourceReader } from '../source/reader.js';
@@ -19,7 +21,18 @@ export function sealedReaderFromVerified(
   pass: RealEstimatePass,
 ): SourceReader {
   if (!isRealEstimatePass(pass)) throw new KwError('E_REAL_CORPUS_GATE', { reason: 'pass' });
-  const corpus = pass.corpus;
+  return sealedReaderOfCorpus(io, pass.corpus, pass.scan);
+}
+
+/**
+ * 同一份读取器,入参是已验证的语料与扫描策略(S5.2c-1b:`kw build|eval` 完整闸的 G9 位置重算运行计划时,手里是 `VerifiedCorpus` 而不是估算通过物)。
+ * 语料字节仍来自已验证的那一份,不按路径重读盘;品牌核对由 `sealedReaderFromVerified` 做,本函数的调用方自己负责入参来自闸。
+ */
+export function sealedReaderOfCorpus(
+  io: { fs: FsPort; clock: Clock },
+  corpus: VerifiedCorpus,
+  scanCfg: ValidatedConfig['egress']['scan'],
+): SourceReader {
   // MUTATION-ANCHOR: M-S53B-EST-SEALED-BYTES(改回 io.fs -> 估算再按路径读盘,闸后换文件即绕过闸)
   const fs = createSealedFs(io.fs, {
     root: corpus.source.root,
@@ -29,7 +42,7 @@ export function sealedReaderFromVerified(
   const inner = createSourceReader({
     fs,
     clock: io.clock,
-    pathScanner: componentPathScanner(pass.scan),
+    pathScanner: componentPathScanner(scanCfg),
     dryRun: true,
   });
   const want = new Map<string, string>(

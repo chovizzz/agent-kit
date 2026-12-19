@@ -4,13 +4,17 @@
  * 经 `BudgetPort` 接入;**生产接线给恒拒实现**(`denyAllBudgetPort`),故 S5.2c 落地前任何真语料 build / eval 都过不了 G9。
  * 缺省 = 拒:没有端口 / 端口未接线 / 值缺失一律 `E_REAL_BUDGET_UNCONFIRMED`,不取缺省值、不猜数值。
  */
+import type { ValidatedConfig } from '../config/types.js';
 import { deepFreeze } from '../eval/freeze.js';
+import type { Frozen } from '../eval/freeze.js';
 import { KwError } from '../ports/errors.js';
 import type { ControlRead } from './locations.js';
 import { sha256Hex } from '../util/hash.js';
 import type { RealKind } from './approvals.js';
 import { parseBudgetConfirmation } from './records.js';
 import type { BudgetConfirmation } from './records.js';
+import type { RunPlan } from './run-plan.js';
+import type { VerifiedCorpus } from './verified-corpus.js';
 
 const unconfirmed = (part: string): KwError => new KwError('E_REAL_BUDGET_UNCONFIRMED', { part });
 
@@ -21,10 +25,28 @@ export const quotaIdentity = (
   // MUTATION-ANCHOR: M-RC-QUOTA-IDENTITY-NO-DATE(把 by / on 并入身份 -> 复制确认文件改日期即得新额度)
   sha256Hex(`${c.plan_sha256}\n${c.grant_sha256}`);
 
+/** 重算出的运行计划与它的摘要(摘要 = `planDigest(value)`;由注入的 `PlanRecomputer` 给出,端口自己再核一遍)。 */
+export type RecomputedPlan = { digest: string; value: RunPlan };
+/**
+ * 运行计划重算端口(CONTRACT §19.24b,S5.2c-1b):闸在 G9 位置、从**已验证**的语料 / 冻结物重算运行计划,**不读**确认文件里的任何数值。
+ * `realcorpus/` 不得引 `pipeline/` / `source/`(依赖闸),所以重算实现(`cli/real-plan.ts`)经本端口注入;它与 `kw build|eval --estimate` 的落盘报告走同一个计划构造(同源)。
+ */
+export type PlanRecomputer = (ctx: {
+  kind: RealKind;
+  cfg: ValidatedConfig;
+  corpus: VerifiedCorpus;
+  frozen?: Frozen;
+}) => Promise<RecomputedPlan>;
+
 export type BudgetRequest = {
   kind: RealKind;
   confirmation: BudgetConfirmation;
   quotaId: string;
+  /**
+   * 只增(S5.2c-1b):闸注入了 `PlanRecomputer` 时带上重算结果(深冻结副本);不注入则缺省 = 现状。
+   * 缺 `plan` 的请求交给真额度端口 -> `plan_unwired`(fail-closed:没有重算就没有「计划与确认一致」)。
+   */
+  plan?: RecomputedPlan;
 };
 /** 额度端口(S5.2c 实现):重算运行计划并核 `plan_sha256`、估算上界 ≤ 确认值、额度未被占用。不满足 -> 抛 `E_REAL_BUDGET_UNCONFIRMED`。 */
 export interface BudgetPort {
@@ -43,6 +65,8 @@ export type BudgetApproval = {
   readonly quota_id: string;
   readonly plan_sha256: string;
   readonly grant_sha256: string;
+  /** 确认额度(build = `build_max_tokens`,eval = `eval_max_tokens`;均已核等于配置值):供装配期传给额度依赖(`quota.maxTokens` / 答题闸 `evalMaxTokens`)。 */
+  readonly cap_tokens: number;
 };
 const issuedBudget = new WeakSet<object>();
 export const isBudgetApproval = (x: unknown): x is BudgetApproval =>
@@ -59,6 +83,8 @@ export async function verifyBudget(i: {
   /** 评测预算:配置里尚无该字段,由调用方提供;eval 缺值 -> 拒(不取缺省)。 */
   configEvalMaxTokens: number | undefined;
   port: BudgetPort;
+  /** 计划重算(闸在 G9 位置闭包 `PlanRecomputer`;缺省 = 不带 `plan`)。在全部本地核对通过之后、端口之前调用一次。 */
+  recompute?: () => Promise<RecomputedPlan>;
 }): Promise<BudgetApproval> {
   // 入口一次性捕获并校验 kind:之后的分支、端口请求与签发只用这个局部值(不重读可变入参)
   const kind: RealKind = i.kind;
@@ -74,15 +100,38 @@ export async function verifyBudget(i: {
     if (rec.eval_max_tokens !== i.configEvalMaxTokens) throw unconfirmed('eval_max_tokens');
   }
   const quotaId = quotaIdentity(rec);
+  const cap = kind === 'eval' ? (rec.eval_max_tokens as number) : rec.build_max_tokens;
   // 端口拿深冻结的副本(改不动);凭证只用调用前已核对并捕获的值签发
   const planSha = rec.plan_sha256;
   const grantSha = rec.grant_sha256;
-  await i.port.approve({ kind, confirmation: deepFreeze({ ...rec }), quotaId });
+  const recompute = i.recompute;
+  let plan: RecomputedPlan | undefined;
+  if (recompute !== undefined) {
+    const got = await recompute();
+    // 重算结果过信任边界:形状在此核(摘要是 64 位小写十六进制、值是对象),之后只用深冻结的副本
+    if (
+      typeof got !== 'object' ||
+      got === null ||
+      typeof got.digest !== 'string' ||
+      !/^[0-9a-f]{64}$/.test(got.digest) ||
+      typeof got.value !== 'object' ||
+      got.value === null
+    )
+      throw unconfirmed('plan_recompute');
+    plan = deepFreeze({ digest: got.digest, value: structuredClone(got.value) });
+  }
+  await i.port.approve({
+    kind,
+    confirmation: deepFreeze({ ...rec }),
+    quotaId,
+    ...(plan !== undefined ? { plan } : {}),
+  });
   const out = Object.freeze({
     kind,
     quota_id: quotaId,
     plan_sha256: planSha,
     grant_sha256: grantSha,
+    cap_tokens: cap,
   }) as unknown as BudgetApproval;
   issuedBudget.add(out);
   return out;
