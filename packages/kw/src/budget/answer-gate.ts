@@ -3,8 +3,13 @@ import type { BudgetCfg } from '../config/types.js';
 import { KwError } from '../ports/errors.js';
 import type { Clock } from '../ports/fs.js';
 import type { DispatchVoucher, VoucherClaimer } from '../ports/model.js';
-import { attemptKey, dailyCharged, dayOf, settleCalc } from './accounting.js';
-import { answerDailyCharged, answerRunCharged } from './answer-ledger.js';
+import { activeReservations, attemptKey, dailyCharged, dayOf, settleCalc } from './accounting.js';
+import {
+  activeAnswerReservations,
+  answerDailyCharged,
+  answerQuotaCharged,
+  answerRunCharged,
+} from './answer-ledger.js';
 import type { AnswerLedgerPort, AnswerLedgerTx } from './answer-ledger.js';
 import { identSha256, isAnswerId } from './answer-row.js';
 import type { AnswerArm, AnswerDenyLayer, AnswerIdent, AnswerReserveRow } from './answer-row.js';
@@ -20,8 +25,8 @@ import { createVoucherIssuer } from './voucher.js';
  * - `usage` 同样按「主 -> 答」取两把锁(要读两本一致的快照);只有 `settle` 单取答题账本锁(结算只改本账本里已有预留的计额);
  * - 任何持有答题账本锁的路径**不得**再去取主账本锁(会与 `reserve` 形成环)。
  * 两个文件各自有「每次只向一本追加」的原子性,没有跨文件原子写;跨文件的正确性由「所有会消耗当日额度的写者在同一锁序下读两本合计再预留」承担——
- * **本块只实现答题侧**。主账本一侧的写者(`BudgetGate.reserve`)尚不读答题账本合计,那是 S5.2c 的接线(同一锁序:主 -> 答);
- * 在它落地之前,本闸只保证「答题侧不会让两本合计越过当日上限」,**不声明生产合并限额已实现**,real 路径本块恒停在预算闸之前,没有真实占用。
+ * 主账本一侧的写者(`BudgetGate.reserve`)经可选依赖 `answerDaily` 读答题账本合计(S5.2c-1b,§19.24b;同一锁序:主 -> 答,逐本取锁);
+ * 不传该依赖时主侧不读答题合计(现状)。**不声明生产合并限额已实现**:生产端口仍恒拒,real 路径恒停在预算闸之前,没有真实占用。
  *
  * 崩溃恢复:预留行 fsync 之后才派发;崩溃遗留的未结算预留按**全额**计入两本合计(没有回收操作);重放同键 `reserve` 幂等(不追加、返回
  * 已有预留 + 一张已作废的凭证,不能再派发一次);撕裂尾部由账本在进锁时修复;`day = max(本地日, 两本账本末次预留日)`,回拨时钟不重置额度。
@@ -41,6 +46,17 @@ export type AnswerGateDeps = {
   /** 预留的 deadline 占位(= `model.timeout`);本块不据它做并发准入。 */
   timeoutMs: number;
   gateKey?: Uint8Array;
+  /**
+   * 运行额度的比较范围(CONTRACT §19.24b,S5.2c-1b;可选,缺省 `'run'` = 行为逐字节不变):
+   * `'run'` = 按 `run_id`(夹具路径);`'quota'` = 本账本文件(= 一个额度身份)内**全部 run** 的已计额(真路径:k 次 attempt 共用同一份额度,
+   * 第 k+1 次 attempt 不再另得一份)。不新增层枚举、行类型或账本版本:`run` 层在真路径下读作「`eval_max_tokens` 桶」。
+   */
+  capScope?: 'run' | 'quota';
+  /**
+   * 并发准入(S5.2c-1b;可选,缺省不设 = 现状):主账本与本答题账本里**未过期的未结算预留数之和** ≥ 它 -> 返回未记账的 `denied{layer:'ledger'}`
+   * (fail-closed,不排队:评测两臂顺序执行,等待没有意义)。
+   */
+  maxConcurrency?: number;
 };
 
 export type AnswerReserveRequest = {
@@ -109,6 +125,13 @@ function assertRequest(r: AnswerReserveRequest): void {
 export function createAnswerGate(d: AnswerGateDeps): AnswerGate {
   if (!isPos(d.evalMaxTokens)) throw new KwError('E_INTERNAL', { reason: 'answer_eval_max' });
   const identDigest = identSha256(d.ident); // 装配错误在构造时就抛
+  // 可选依赖在装配期校验:半成品配置不得悄悄变成缺省(fail-closed)
+  if (d.capScope !== undefined && d.capScope !== 'run' && d.capScope !== 'quota')
+    throw new KwError('E_INTERNAL', { reason: 'answer_cap_scope' });
+  if (d.maxConcurrency !== undefined && !isPos(d.maxConcurrency))
+    throw new KwError('E_INTERNAL', { reason: 'answer_max_concurrency' });
+  const capScope = d.capScope ?? 'run';
+  const maxConcurrency = d.maxConcurrency;
   const key = d.gateKey ?? randomBytes(32);
   let bypass = 0;
   const vouchers = createVoucherIssuer(key, () => {
@@ -185,11 +208,22 @@ export function createAnswerGate(d: AnswerGateDeps): AnswerGate {
       Number.isSafeInteger(total) && total <= max;
     // MUTATION-ANCHOR: M-S53B3-ANSWER-CALL-CAP(去掉单笔上限 -> 超过 call_max_tokens 的答题调用被预留)
     if (!within(n, d.budget.call_max_tokens)) return deny('call');
+    if (capScope === 'quota') {
+      // MUTATION-ANCHOR: M-QUOTA-CAPSCOPE(真路径仍按 run 计 -> 同一额度第 k+1 个 run 越过确认额度而放行)
+      if (!within(answerQuotaCharged(ast) + n, d.evalMaxTokens)) return deny('run');
+    }
     // MUTATION-ANCHOR: M-S53B3-ANSWER-RUN-CAP(去掉运行额度 -> 评测运行越过 eval_max_tokens 仍被预留)
     if (!within(answerRunCharged(ast, r.run_id) + n, d.evalMaxTokens)) return deny('run');
     // MUTATION-ANCHOR: M-S53B3-ANSWER-COMBINED-DAILY(只算答题账本 / 只算主账本 -> 两本合计越过 daily_max_tokens 而放行)
     const combined = dailyCharged(mst, day) + answerDailyCharged(ast, day);
     if (!within(combined + n, d.budget.daily_max_tokens)) return deny('daily');
+    if (maxConcurrency !== undefined) {
+      // 两侧之和:答题调用与主账本调用共用一份并发名额;已拒的请求不占名额,所以放在所有落账拒绝之后,只返回未记账的 ledger 拒
+      // MUTATION-ANCHOR: M-QUOTA-CONCURRENCY(不做并发准入 / 只数一侧 -> 并发预留超过 max_concurrency 仍放行)
+      const active =
+        activeReservations(mst, now.getTime()) + activeAnswerReservations(ast, now.getTime());
+      if (!(active < maxConcurrency)) return { kind: 'denied', layer: 'ledger' };
+    }
     const deadline = new Date(now.getTime() + d.timeoutMs).toISOString();
     await tx.append({
       t: 'a_reserve',

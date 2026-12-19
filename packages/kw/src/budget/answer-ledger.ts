@@ -184,6 +184,24 @@ export function answerRunCharged(st: AnswerState, runId: string): number {
   return n;
 }
 
+/**
+ * 整个账本文件(= 一个额度身份)内全部 run 的已计额:答题闸 `capScope:'quota'` 的比较对象(CONTRACT §19.24b,S5.2c-1b)。
+ * 文件本就按额度身份分文件,所以这里不再按 run 过滤;含未结算预留全额(崩溃遗留不减账)。
+ */
+export function answerQuotaCharged(st: AnswerState): number {
+  let n = 0;
+  for (const r of st.res.values()) n += answerChargedOf(r);
+  return n;
+}
+
+/** 当前未过期的未结算预留数(过期后不占并发名额,但仍占 token 额度;与主账本 `activeReservations` 同口径)。 */
+export function activeAnswerReservations(st: AnswerState, nowMs: number): number {
+  let n = 0;
+  for (const r of st.res.values())
+    if (r.settle === undefined && Date.parse(r.reserve.deadline) > nowMs) n++;
+  return n;
+}
+
 // ---- 端口 ----
 
 export interface AnswerLedgerTx {

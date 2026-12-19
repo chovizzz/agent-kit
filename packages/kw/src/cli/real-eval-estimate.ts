@@ -9,6 +9,8 @@ import { httpWireVersion } from '../adapters/codecs.js';
 import { roleModelNames, wireInputUpperBound } from '../adapters/wire-bound.js';
 import type { ValidatedConfig } from '../config/types.js';
 import { readOnlyFsOf, fsPortOfReadOnly } from '../fs/read-only.js';
+import type { QuestionProjection } from '../eval/estimate-input.js';
+import type { FreezeLockV2 } from '../eval/freeze.js';
 import { assertAnswerModelMatchesLock } from '../eval/answer-model.js';
 import { estimateAnswerControl, estimateAnswerWiki } from '../eval/answer-estimate.js';
 import type { AnswerEstimateInput } from '../eval/answer-estimate.js';
@@ -43,6 +45,73 @@ export type RealEvalEstimateResult = {
   report?: 'written' | 'unchanged';
 };
 
+/**
+ * eval 计划的**唯一**构造点(S5.2c-1b 抽出,行为不变):`kw eval --estimate`(落盘报告)与完整闸 G9 位置的运行计划重算(`cli/real-plan.ts`)共用。
+ * 入参是纯数据(配置、冻结锁的 `arms` / `sample_size`、锁摘要、题集投影、build 计划摘要),不含任何路径或读取能力。
+ */
+export function evalPlanFromEstimate(i: {
+  cfg: ValidatedConfig;
+  lock: { readonly arms: FreezeLockV2['arms']; readonly sample_size: number };
+  lockSha256: string;
+  projection: QuestionProjection;
+  buildPlanSha256: string;
+}): { plan: EvalPlan; wikiOverCall: boolean; controlOverCall: boolean } {
+  const c = i.cfg;
+  const adapterId = c.model.adapter;
+  if (adapterId !== 'gateway' && adapterId !== 'claude-api')
+    throw new KwError('E_CONFIG', { path: 'model.adapter', reason: 'wire_version' });
+  const wire = httpWireVersion(adapterId, c.model.protocol);
+  if (c.model.models === undefined)
+    throw new KwError('E_CONFIG', { path: 'model.models', reason: 'missing' });
+  // 答题模型必须等于冻结锁声明的两臂模型(缺省不推断:缺 -> E_CONFIG_HALF)
+  const answerModel = assertAnswerModelMatchesLock(c, i.lock.arms.model_id);
+  const models = [...roleModelNames(c.model.models), answerModel];
+  const bound = (r: { system: string; user: string }): number =>
+    wireInputUpperBound(wire, models, r);
+  const { count, question_max_chars } = i.projection;
+  const retry = c.model.retry.max_attempts;
+  const outCap = c.model.params.max_output_tokens;
+  const callMax = c.model.budget.call_max_tokens;
+  const input = (system: string): AnswerEstimateInput => ({
+    bound,
+    system,
+    question_count: count,
+    question_max_chars,
+    fixed_user_chars: ANSWER_FIXED_USER_CHARS,
+    max_tool_calls: i.lock.arms.budget.max_tool_calls,
+    max_read_chars: i.lock.arms.budget.max_read_chars,
+    output_cap_tokens: outCap,
+    output_max_bytes: ANSWER_MAX_OUTPUT_BYTES,
+    per_round_framing_chars: ANSWER_PER_ROUND_FRAMING_CHARS,
+    // 计划里存**单次尝试**的两臂数,重试乘数由计划统一乘(与 build 计划同形:`worst = per × retry`)
+    retry_max_attempts: 1,
+    // eval / 日额度不进 eval 估算(`--eval-max-tokens` 在估算入口不接受;不读账本):给「不限」,`over` 只报 `call`
+    limits: {
+      call_max_tokens: callMax,
+      eval_max_tokens: Number.MAX_SAFE_INTEGER,
+      daily_max_tokens: Number.MAX_SAFE_INTEGER,
+      today_charged: 0,
+    },
+  });
+  const wiki = estimateAnswerWiki(input(ANSWER_SYSTEM_WIKI));
+  const control = estimateAnswerControl(input(ANSWER_SYSTEM_CONTROL));
+  const plan = evalPlanOf({
+    build_plan_sha256: i.buildPlanSha256,
+    eval_lock_sha256: i.lockSha256,
+    arms: i.lock.arms,
+    answer_model: answerModel,
+    wire_version: wire,
+    protocol: c.model.protocol ?? null,
+    answer_prompt_version: ANSWER_PROMPT_VERSION,
+    output_cap_tokens: outCap,
+    output_max_bytes: ANSWER_MAX_OUTPUT_BYTES,
+    retry_max_attempts: retry,
+    sample_size: i.lock.sample_size,
+    tokens: { answer_wiki: wiki.tokens, answer_control: control.tokens },
+  });
+  return { plan, wikiOverCall: wiki.over.call, controlOverCall: control.over.call };
+}
+
 export async function estimateRealEval(
   env: EstimateEnv,
   cfg: ValidatedConfig,
@@ -69,60 +138,14 @@ export async function estimateRealEval(
     questions: args.questions,
     buildPlanSha256: args.buildPlanSha256,
   });
-  const c = pass.base.cfg;
-  const adapterId = c.model.adapter;
-  if (adapterId !== 'gateway' && adapterId !== 'claude-api')
-    throw new KwError('E_CONFIG', { path: 'model.adapter', reason: 'wire_version' });
-  const wire = httpWireVersion(adapterId, c.model.protocol);
-  if (c.model.models === undefined)
-    throw new KwError('E_CONFIG', { path: 'model.models', reason: 'missing' });
-  // 答题模型必须等于冻结锁声明的两臂模型(缺省不推断:缺 -> E_CONFIG_HALF)
-  const answerModel = assertAnswerModelMatchesLock(c, pass.lock.arms.model_id);
-  const models = [...roleModelNames(c.model.models), answerModel];
-  const bound = (r: { system: string; user: string }): number =>
-    wireInputUpperBound(wire, models, r);
-  const { count, question_max_chars } = pass.projection;
-  const retry = c.model.retry.max_attempts;
-  const outCap = c.model.params.max_output_tokens;
-  const callMax = c.model.budget.call_max_tokens;
-  const input = (system: string): AnswerEstimateInput => ({
-    bound,
-    system,
-    question_count: count,
-    question_max_chars,
-    fixed_user_chars: ANSWER_FIXED_USER_CHARS,
-    max_tool_calls: pass.lock.arms.budget.max_tool_calls,
-    max_read_chars: pass.lock.arms.budget.max_read_chars,
-    output_cap_tokens: outCap,
-    output_max_bytes: ANSWER_MAX_OUTPUT_BYTES,
-    per_round_framing_chars: ANSWER_PER_ROUND_FRAMING_CHARS,
-    // 计划里存**单次尝试**的两臂数,重试乘数由计划统一乘(与 build 计划同形:`worst = per × retry`)
-    retry_max_attempts: 1,
-    // eval / 日额度不进 eval 估算(`--eval-max-tokens` 在估算入口不接受;不读账本):给「不限」,`over` 只报 `call`
-    limits: {
-      call_max_tokens: callMax,
-      eval_max_tokens: Number.MAX_SAFE_INTEGER,
-      daily_max_tokens: Number.MAX_SAFE_INTEGER,
-      today_charged: 0,
-    },
+  const { plan, wikiOverCall, controlOverCall } = evalPlanFromEstimate({
+    cfg: pass.base.cfg,
+    lock: pass.lock,
+    lockSha256: pass.lockSha256,
+    projection: pass.projection,
+    buildPlanSha256: pass.buildPlanSha256,
   });
-  const wiki = estimateAnswerWiki(input(ANSWER_SYSTEM_WIKI));
-  const control = estimateAnswerControl(input(ANSWER_SYSTEM_CONTROL));
-  const plan = evalPlanOf({
-    build_plan_sha256: pass.buildPlanSha256,
-    eval_lock_sha256: pass.lockSha256,
-    arms: pass.lock.arms,
-    answer_model: answerModel,
-    wire_version: wire,
-    protocol: c.model.protocol ?? null,
-    answer_prompt_version: ANSWER_PROMPT_VERSION,
-    output_cap_tokens: outCap,
-    output_max_bytes: ANSWER_MAX_OUTPUT_BYTES,
-    retry_max_attempts: retry,
-    sample_size: pass.lock.sample_size,
-    tokens: { answer_wiki: wiki.tokens, answer_control: control.tokens },
-  });
-  const overCall = wiki.over.call || control.over.call;
+  const overCall = wikiOverCall || controlOverCall;
   const fields: Record<string, unknown> = {
     estimate_scope: 'eval',
     eval_plan_sha256: planDigest(plan),
