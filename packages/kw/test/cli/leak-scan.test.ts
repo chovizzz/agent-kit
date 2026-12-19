@@ -702,7 +702,14 @@ describe('登记模式:同源核对与 scan 行', () => {
 
   it('子进程环境:宿主对任何名字都有值时,传下去的名字集合恰为白名单 + 配置里的两个变量(整表相等)', async () => {
     const env = new Proxy({} as Record<string, string>, {
-      get: (_t, name) => (typeof name === 'string' ? `v-${name}` : undefined),
+      get: (_t, name) =>
+        name === KEYVAR
+          ? SYNTH_VAL
+          : name === EPVAR
+            ? ENDPOINT
+            : typeof name === 'string'
+              ? `v-${name}`
+              : undefined,
     });
     const k = kitOf({ env });
     const r = await k.run(runArgv(['build']));
