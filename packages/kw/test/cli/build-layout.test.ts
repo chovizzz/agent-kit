@@ -28,14 +28,17 @@ const files = (d: string): string[] =>
     return statSync(p).isDirectory() ? files(p) : [p];
   });
 
+const ENTRY = 'dist/cli/bin.js';
+
 describe('kw 可运行构建', () => {
-  it('package.json:bin.kw 指向 dist/cli/bin.js;build 脚本用 tsconfig.build.json', () => {
-    expect(pkg.bin).toEqual({ kw: './dist/cli/bin.js' });
+  it('package.json:不声明 bin(kw 不进发布面，见 test/isolation);build 脚本用 tsconfig.build.json', () => {
+    expect(pkg.bin).toBeUndefined();
     expect(pkg.scripts?.['build']).toBe('rm -rf dist && tsc -p tsconfig.build.json');
   });
 
   it('入口相对布局:pkgRoot = 包根,夹具根存在,工具仓库根解析到本仓库(不因产物位置漂移)', async () => {
-    const entry = resolve(PKG_ROOT, pkg.bin?.['kw'] ?? 'missing');
+    // 运行入口固定为 dist/cli/bin.js(运行手册用 `node <包根>/dist/cli/bin.js`)
+    const entry = resolve(PKG_ROOT, ENTRY);
     const pkgRoot = join(dirname(entry), '..', '..');
     expect(resolve(pkgRoot)).toBe(PKG_ROOT);
     expect(existsSync(join(pkgRoot, 'examples', 'synthetic'))).toBe(true);
