@@ -32,7 +32,18 @@ export type RegistryReason =
 
 export const regErr = (reason: RegistryReason): KwError => new KwError('E_REGISTRY', { reason });
 
-export type AttemptKind = 'build' | 'eval';
+/** 语料真跑(`start` 带语料锁摘要)。 */
+export type CorpusKind = 'build' | 'eval';
+/** 合成批真跑(`start` 带 `pairs_sha256`,没有语料键;CONTRACT §19.26-wa2)。 */
+export type SynthKind = 'judge_quality' | 'smoke';
+export type AttemptKind = CorpusKind | SynthKind;
+export const CORPUS_KINDS: readonly CorpusKind[] = Object.freeze(['build', 'eval']);
+export const SYNTH_KINDS: readonly SynthKind[] = Object.freeze(['judge_quality', 'smoke']);
+export const ATTEMPT_KINDS: readonly AttemptKind[] = Object.freeze([
+  ...CORPUS_KINDS,
+  ...SYNTH_KINDS,
+]);
+export const isSynthKind = (k: unknown): k is SynthKind => k === 'judge_quality' || k === 'smoke';
 export type RunLocation = 'local' | 'remote';
 export type Terminal = 'completed' | 'aborted' | 'budget_exhausted' | 'failed';
 export type IdentityProof = 'ok' | 'failed' | 'absent';
@@ -45,19 +56,14 @@ export type BudgetRef = {
 };
 
 /** `start` 的调用方输入:固定常量(版本 / 行类型 / 公开例外 / 端点四项事实)不在其中,由本模块写入。 */
-export type StartInput = {
+type StartCommon = {
   readonly run_id: string;
-  readonly kind: AttemptKind;
   readonly run_location: RunLocation;
   readonly model: string;
   readonly adapter: string;
   readonly protocol: string;
   readonly wire_version: string;
   readonly endpoint_origin_sha256: string;
-  readonly corpus_commit_sha: string;
-  readonly corpus_lock_sha256: string;
-  /** build 恒为 null;eval 为题集锁摘要。 */
-  readonly eval_lock_sha256: string | null;
   readonly prompt_versions: Readonly<Record<string, string>>;
   /** 调用方在组合根读一次时钟后传入;本模块任何地方都不取时间。 */
   readonly started_at: string;
@@ -66,14 +72,28 @@ export type StartInput = {
   readonly tool_version: string;
   readonly tool_commit_sha: string;
 };
+/** build / eval 的 `start`(键集与字节自 §19.23 起不变)。 */
+export type StartInput = StartCommon & {
+  readonly kind: CorpusKind;
+  readonly corpus_commit_sha: string;
+  readonly corpus_lock_sha256: string;
+  /** build 恒为 null;eval 为题集锁摘要。 */
+  readonly eval_lock_sha256: string | null;
+};
+/** judge_quality / smoke 的 `start`:没有语料键,增 `pairs_sha256`(冻结对集摘要;§19.26-wa2)。 */
+export type SynthStartInput = StartCommon & {
+  readonly kind: SynthKind;
+  readonly pairs_sha256: string;
+};
 
-export type StartRecord = StartInput & {
+type StartFixed = {
   readonly kw_attempt_registry: 1;
   readonly row: 'start';
   readonly public_exception_authorized: true;
   readonly endpoint_facts: ReturnType<typeof publicExceptionFacts>;
   readonly self_sha256: string;
 };
+export type StartRecord = (StartInput | SynthStartInput) & StartFixed;
 
 export type BuildOutcome = { readonly published: boolean; readonly failed_ratio_ok: boolean };
 export type EvalOutcome = {
@@ -81,10 +101,12 @@ export type EvalOutcome = {
   readonly identity_proof: IdentityProof;
   readonly thresholds_passed: Readonly<Record<string, boolean>>;
 };
+export type JudgeQualityOutcome = { readonly passed: boolean; readonly accepted: boolean };
+export type SmokeOutcome = { readonly round_trip_ok: boolean };
 export type ResultInput = {
   readonly terminal: Terminal;
   readonly tokens_charged: number;
-  readonly outcome: BuildOutcome | EvalOutcome;
+  readonly outcome: BuildOutcome | EvalOutcome | JudgeQualityOutcome | SmokeOutcome;
   readonly ended_at: string;
 };
 export type ResultRecord = ResultInput & {
@@ -177,6 +199,7 @@ const stringMap = <T extends string>(v: unknown, val: (x: unknown) => T): Record
   return out;
 };
 
+// MUTATION-ANCHOR: M-WIRE-REG-OLD-BYTES(build / eval 的 `start` 键集被改动 -> 字节 golden 用例红;只能新增 kind 的键集,不得改这一套)
 const START_KEYS = [
   'kw_attempt_registry',
   'row',
@@ -200,6 +223,13 @@ const START_KEYS = [
   'tool_version',
   'tool_commit_sha',
   'self_sha256',
+] as const;
+/** 合成批 `start`:去掉三个语料键,增 `pairs_sha256`(其余与 `START_KEYS` 同序同名)。 */
+const SYNTH_START_KEYS = [
+  ...START_KEYS.filter(
+    (k) => k !== 'corpus_commit_sha' && k !== 'corpus_lock_sha256' && k !== 'eval_lock_sha256',
+  ),
+  'pairs_sha256',
 ] as const;
 const RESULT_KEYS = [
   'kw_attempt_registry',
@@ -264,12 +294,9 @@ export const digestOf = (bytes: Uint8Array): string => sha256Hex(bytes);
 // ---------------------------------------------------------------- start
 export function parseStart(bytes: Uint8Array): StartRecord {
   const o = decodeRecord(bytes, 'start');
-  exactKeys(o, START_KEYS);
-  const kind = oneOf(o['kind'], ['build', 'eval'] as const);
-  const lock = o['eval_lock_sha256'];
-  // build 没有题集锁;eval 必带
-  const eval_lock_sha256 = kind === 'build' ? null : hex64(lock);
-  if (kind === 'build' && lock !== null) throw bad();
+  const kind = oneOf(o['kind'], ATTEMPT_KINDS);
+  // MUTATION-ANCHOR: M-WIRE-REG-KIND-KEYSET(键集不按 kind 分套 -> 合成批带语料键 / 语料批缺语料键 / 缺 pairs_sha256 仍被接受,键集错配用例红)
+  exactKeys(o, isSynthKind(kind) ? SYNTH_START_KEYS : START_KEYS);
   const ref = o['budget_confirmation_ref'];
   if (!isObj(ref)) throw bad();
   exactKeys(ref, ['quota_id', 'plan_sha256', 'confirmation_sha256']);
@@ -277,20 +304,16 @@ export function parseStart(bytes: Uint8Array): StartRecord {
   // H5:端点四项事实恒为代码常量(四个 unconfirmed),不接受任何别的取值
   if (canonicalJson(o['endpoint_facts']) !== canonicalJson(publicExceptionFacts())) throw bad();
   const gates = stringMap(o['gates'], (x) => oneOf(x, ['passed'] as const));
-  const rec: StartRecord = {
+  const common = {
     kw_attempt_registry: 1,
     row: 'start',
     run_id: runId(o['run_id']),
-    kind,
     run_location: oneOf(o['run_location'], ['local', 'remote'] as const),
     model: text(o['model']),
     adapter: text(o['adapter']),
     protocol: text(o['protocol']),
     wire_version: text(o['wire_version']),
     endpoint_origin_sha256: hex64(o['endpoint_origin_sha256']),
-    corpus_commit_sha: hex40(o['corpus_commit_sha']),
-    corpus_lock_sha256: hex64(o['corpus_lock_sha256']),
-    eval_lock_sha256,
     prompt_versions: Object.freeze(stringMap(o['prompt_versions'], text)),
     started_at: iso(o['started_at']),
     budget_confirmation_ref: Object.freeze({
@@ -304,24 +327,48 @@ export function parseStart(bytes: Uint8Array): StartRecord {
     tool_version: text(o['tool_version']),
     tool_commit_sha: hex40(o['tool_commit_sha']),
     self_sha256: hex64(o['self_sha256']),
-  };
-  return Object.freeze(rec);
+  } as const;
+  if (isSynthKind(kind))
+    return Object.freeze({ ...common, kind, pairs_sha256: hex64(o['pairs_sha256']) });
+  const lock = o['eval_lock_sha256'];
+  // build 没有题集锁;eval 必带
+  const eval_lock_sha256 = kind === 'build' ? null : hex64(lock);
+  if (kind === 'build' && lock !== null) throw bad();
+  return Object.freeze({
+    ...common,
+    kind,
+    corpus_commit_sha: hex40(o['corpus_commit_sha']),
+    corpus_lock_sha256: hex64(o['corpus_lock_sha256']),
+    eval_lock_sha256,
+  });
 }
 
 /** 渲染并**回读校验**:输入里任何多余键 / 非法值在这里就被拒(`input`)。 */
-export function renderStart(i: StartInput): { bytes: Uint8Array; record: StartRecord } {
+export function renderStart(i: StartInput | SynthStartInput): {
+  bytes: Uint8Array;
+  record: StartRecord;
+} {
   if (!isObj(i)) throw regErr('input');
   const ks = Object.keys(i).sort();
-  const want = START_KEYS.filter(
-    (k) =>
-      ![
-        'kw_attempt_registry',
-        'row',
-        'public_exception_authorized',
-        'endpoint_facts',
-        'self_sha256',
-      ].includes(k),
-  ).sort();
+  // 键集按 kind 选(未知 kind -> input;不落入语料键集)
+  const keySet: readonly string[] = isSynthKind(i.kind)
+    ? SYNTH_START_KEYS
+    : i.kind === 'build' || i.kind === 'eval'
+      ? START_KEYS
+      : [];
+  if (keySet.length === 0) throw regErr('input');
+  const want = keySet
+    .filter(
+      (k) =>
+        ![
+          'kw_attempt_registry',
+          'row',
+          'public_exception_authorized',
+          'endpoint_facts',
+          'self_sha256',
+        ].includes(k),
+    )
+    .sort();
   if (ks.length !== want.length || ks.some((k, n) => k !== want[n])) throw regErr('input');
   const bytes = withSelf({
     ...i,
@@ -338,7 +385,7 @@ export function renderStart(i: StartInput): { bytes: Uint8Array; record: StartRe
 }
 
 // ---------------------------------------------------------------- result
-const outcomeOf = (kind: AttemptKind, v: unknown): BuildOutcome | EvalOutcome => {
+const outcomeOf = (kind: AttemptKind, v: unknown): ResultInput['outcome'] => {
   if (!isObj(v)) throw bad();
   if (kind === 'build') {
     exactKeys(v, ['published', 'failed_ratio_ok']);
@@ -347,6 +394,15 @@ const outcomeOf = (kind: AttemptKind, v: unknown): BuildOutcome | EvalOutcome =>
       failed_ratio_ok: bool(v['failed_ratio_ok']),
     });
   }
+  if (kind === 'judge_quality') {
+    exactKeys(v, ['passed', 'accepted']);
+    return Object.freeze({ passed: bool(v['passed']), accepted: bool(v['accepted']) });
+  }
+  if (kind === 'smoke') {
+    exactKeys(v, ['round_trip_ok']);
+    return Object.freeze({ round_trip_ok: bool(v['round_trip_ok']) });
+  }
+  if (kind !== 'eval') throw bad();
   exactKeys(v, ['passed', 'identity_proof', 'thresholds_passed']);
   const t = v['thresholds_passed'];
   if (!isObj(t)) throw bad();
@@ -496,6 +552,9 @@ export function renderScan(
 const outcomePasses = (kind: AttemptKind, o: unknown): boolean => {
   if (!isObj(o)) return false;
   if (kind === 'build') return o['published'] === true && o['failed_ratio_ok'] === true;
+  // MUTATION-ANCHOR: M-WIRE-REG-SYNTH-VERDICT(合成批 outcome 判定放宽 / 漏判 -> 笛卡尔恰一种组合通过的用例红)
+  if (kind === 'judge_quality') return o['passed'] === true && o['accepted'] === true;
+  if (kind === 'smoke') return o['round_trip_ok'] === true;
   // 未知 kind 一律不过(运行时兜底:不落入 eval 分支)
   if (kind !== 'eval') return false;
   const t = o['thresholds_passed'];

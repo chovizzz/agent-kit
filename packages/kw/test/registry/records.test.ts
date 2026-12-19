@@ -71,7 +71,8 @@ describe('start 记录', () => {
     ['多余键', (i) => (i['extra'] = 1)],
     ['缺键', (i) => delete i['model']],
     ['run_id 形状', (i) => (i['run_id'] = 'Bad_ID')],
-    ['kind 未知', (i) => (i['kind'] = 'smoke')],
+    ['kind 未知', (i) => (i['kind'] = 'bogus')],
+    ['语料键集配合成 kind', (i) => (i['kind'] = 'smoke')],
     ['eval 缺题集锁', (i) => (i['eval_lock_sha256'] = null)],
     ['build 带题集锁', (i) => ((i['kind'] = 'build'), (i['eval_lock_sha256'] = h64('x')))],
     ['摘要不是十六进制', (i) => (i['corpus_lock_sha256'] = 'zz')],
@@ -289,7 +290,7 @@ describe('P10 computeRunVerdict:笛卡尔枚举,仅一种组合是 pass', () => 
   it('未知 kind(运行时越界取值)一律 fail,不落入 eval 分支', () => {
     const r = renderResult(ctx, evalOk).record;
     expect(computeRunVerdict('eval', r, leakPass)).toBe('pass');
-    expect(computeRunVerdict('smoke' as unknown as AttemptKind, r, leakPass)).toBe('fail');
+    expect(computeRunVerdict('bogus' as unknown as AttemptKind, r, leakPass)).toBe('fail');
   });
 
   it('属性:随机组合下 pass <=> 终态 completed 且 outcome 全真且扫描 pass(带摘要与面)', async () => {

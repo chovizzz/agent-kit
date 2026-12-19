@@ -47,7 +47,7 @@ const pass = (id: string, sup = false): AttemptFacts => fact(id, 'complete', 'pa
 
 describe('deriveAggregate(纯函数)', () => {
   it('k 完整性:eval 需 3 个完整且全 pass;不足 / 含失联 / 含未完成 / 含 fail 一律 fail', () => {
-    expect(K_REQUIRED).toEqual({ build: 1, eval: 3 });
+    expect(K_REQUIRED).toEqual({ build: 1, eval: 3, judge_quality: 3, smoke: 1 });
     const three = [pass('r1'), pass('r2'), pass('r3')];
     const a = deriveAggregate('eval', three);
     expect([a.worst, a.k_required, a.k_complete]).toEqual(['pass', 3, 3]);
