@@ -8,6 +8,7 @@ import { gatewayResponsesCodec } from '../../src/adapters/wire-gateway-responses
 import {
   WIRE_OVERHEAD_BYTES,
   jsonBytes,
+  roleModelNames,
   wireInputUpperBound,
 } from '../../src/adapters/wire-bound.js';
 import type { WireCodec } from '../../src/ports/wire.js';
@@ -124,5 +125,61 @@ describe('wireInputUpperBound:拒绝不认识的输入', () => {
       h = x;
     }
     expect((h as KwError).code).toBe('E_CONFIG_HALF');
+  });
+});
+
+/** CONTRACT §19.26-wa1:模型名表由 `roleModelNames` 一处产出;适配器 / build / 合成批 / eval 同源。 */
+describe('roleModelNames:运行期模型名表(同源)', () => {
+  const name = fc.string({ minLength: 1, maxLength: 80 });
+  const models = fc.record({ extract: name, verify: name, curate: name });
+  const req = fc.record({
+    system: fc.string({ maxLength: 120 }),
+    user: fc.string({ maxLength: 120 }),
+  });
+  it('P-W1a:估算(roleModelNames 表)恒等于真适配器的 inputUpperBound(三个编解码)', () => {
+    for (const [, codec, id] of CODECS)
+      fc.assert(
+        fc.property(models, req, (m, r) => {
+          expect(wireInputUpperBound(codec.wire_version, roleModelNames(m), r)).toBe(
+            createHttpModelAdapter({
+              id,
+              codec,
+              transport: { post: () => Promise.reject(new Error('unused')) },
+              secret: () => 'unused',
+              models: m,
+              temperature: 0,
+              verifier: {} as never,
+              vouchers: {} as never,
+            }).inputUpperBound(r),
+          );
+        }),
+        { numRuns: 60 },
+      );
+  });
+  it('P-W1b:eval 表(角色名 + 答题模型名)的上界不低于适配器的', () => {
+    fc.assert(
+      fc.property(models, name, req, (m, a, r) => {
+        const v = gatewayCodec.wire_version;
+        expect(wireInputUpperBound(v, [...roleModelNames(m), a], r)).toBeGreaterThanOrEqual(
+          wireInputUpperBound(v, roleModelNames(m), r),
+        );
+      }),
+      { numRuns: 100 },
+    );
+  });
+  it('P-W1c:把任一角色名换成更长串,上界不降;只含三个已知键(多余键不改表)', () => {
+    fc.assert(
+      fc.property(models, fc.constantFrom('extract', 'verify', 'curate'), req, (m, k, r) => {
+        const v = gatewayCodec.wire_version;
+        const longer = { ...m, [k]: m[k as 'extract'] + 'zz' };
+        expect(wireInputUpperBound(v, roleModelNames(longer), r)).toBeGreaterThanOrEqual(
+          wireInputUpperBound(v, roleModelNames(m), r),
+        );
+      }),
+      { numRuns: 100 },
+    );
+    expect(
+      roleModelNames({ extract: 'a', verify: 'b', curate: 'c', answer: 'zzzzzz' } as never),
+    ).toEqual(['a', 'b', 'c']);
   });
 });

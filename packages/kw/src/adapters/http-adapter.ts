@@ -18,7 +18,7 @@ import type {
 import type { SecretSource as SecFn, WireCodec } from '../ports/wire.js';
 import { checkDispatch } from './dispatch.js';
 import type { BypassReport } from './dispatch.js';
-import { WIRE_OVERHEAD_BYTES, envelopeBound, maxModelBytes } from './wire-bound.js';
+import { WIRE_OVERHEAD_BYTES, envelopeBound, maxModelBytes, roleModelNames } from './wire-bound.js';
 import { UNKNOWN, protocolError } from './wire-common.js';
 
 /**
@@ -42,7 +42,7 @@ export type HttpModelAdapterDeps = {
 };
 
 export function createHttpModelAdapter(d: HttpModelAdapterDeps): ModelAdapter {
-  const maxModel = maxModelBytes(Object.values(d.models));
+  const maxModel = maxModelBytes(roleModelNames(d.models));
   // 公式本体在 wire-bound.ts(`envelopeBound`;变异锚点 M-ADAPTER-OVERHEAD 在那一行)
   const inputUpperBound = (r: Pick<ModelRequest, 'system' | 'user'>): number =>
     envelopeBound(maxModel, r);
