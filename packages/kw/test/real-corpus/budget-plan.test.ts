@@ -76,6 +76,7 @@ describe('G9 位置的计划重算', () => {
     expect(cb.frozen).toBeUndefined();
     expect(cb.corpus.lockSha256).toBe(b.lockSha);
     expect(Object.isFrozen(cb.cfg)).toBe(true);
+    expect(b.calls.budget).toHaveLength(1);
     const reqPlan = (b.calls.budget[0] as { plan?: RecomputedPlan }).plan as RecomputedPlan;
     expect(reqPlan.digest).toBe(GOT.digest);
     expect(Object.isFrozen(reqPlan)).toBe(true);
@@ -86,6 +87,7 @@ describe('G9 位置的计划重算', () => {
     const e = await evalScenario();
     const re = recorder();
     await e.run('eval', { planOf: re.planOf });
+    expect(re.ctxs).toHaveLength(1);
     expect(re.ctxs).toHaveLength(1);
     const ce = re.ctxs[0] as Ctx;
     expect(ce.kind).toBe('eval');
@@ -142,6 +144,7 @@ describe('G9 位置的计划重算', () => {
     const mine = { digest: GOT.digest, value: structuredClone(PLAN) as BuildPlan };
     await s.run('build', { planOf: () => Promise.resolve(mine) });
     (mine.value as { adapter: string }).adapter = 'changed';
+    expect(s.calls.budget).toHaveLength(1);
     const req = s.calls.budget[0] as { plan: RecomputedPlan; confirmation: object };
     expect((req.plan.value as BuildPlan).adapter).toBe('gateway');
     expect(Object.isFrozen(req.confirmation)).toBe(true);
@@ -156,6 +159,7 @@ describe('G9 位置的计划重算', () => {
     (cfg.model.retry as { max_attempts: number }).max_attempts = before + 5;
     await p;
     (cfg.model.retry as { max_attempts: number }).max_attempts = before;
+    expect(r.ctxs).toHaveLength(1);
     expect((r.ctxs[0] as Ctx).cfg.model.retry.max_attempts).toBe(before);
   });
 });

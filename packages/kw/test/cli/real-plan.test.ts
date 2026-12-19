@@ -267,6 +267,7 @@ describe('同源:重算计划 = `--estimate --write-report` 落盘的计划(eval
     expect(got.ok, JSON.stringify(got)).toBe(true);
     if (got.ok)
       expect((got.value as { budget: { cap_tokens: number } }).budget.cap_tokens).toBe(EVAL_CAP);
+    expect(t.seen).toHaveLength(1);
     const req = t.seen[0] as BudgetRequest;
     expect(req.kind).toBe('eval');
     expect(req.plan?.digest).toBe(t.report.plan_sha256);

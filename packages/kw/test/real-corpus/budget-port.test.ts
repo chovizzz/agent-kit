@@ -374,8 +374,11 @@ describe('approve 不占额度(结构性保证):真账本上有内容时重复 a
     expect(mainBefore).not.toBe('');
     expect(ansBefore).not.toBe('');
     for (let i = 0; i < 3; i++) {
-      await port.approve(reqOf(b, {}, bc));
-      await port.approve(reqOf(e, {}, ec));
+      const got = await Promise.allSettled([
+        port.approve(reqOf(b, {}, bc)),
+        port.approve(reqOf(e, {}, ec)),
+      ]);
+      expect(got.map((g) => g.status)).toEqual(['fulfilled', 'fulfilled']);
     }
     expect(main.text()).toBe(mainBefore);
     expect(ans.text()).toBe(ansBefore);
@@ -430,6 +433,7 @@ describe('P21 最小调用公式(真账本复核):n_min 是不会误拒的硬下
             answer: NEVER,
           });
           const [s] = await Promise.allSettled([port.approve(reqOf(b, {}, c))]);
+          if (s.status === 'rejected' && !(s.reason instanceof KwError)) return false;
           const approved = s.status === 'fulfilled';
           if (approved !== remaining >= b.tokens.worst) return false;
           const one = await gate.reserve({
@@ -485,7 +489,9 @@ describe('P21 最小调用公式(真账本复核):n_min 是不会误拒的硬下
     const need = e.tokens.worst_per_attempt;
     const approve = async (): Promise<string> => {
       const [s] = await Promise.allSettled([port2.approve(reqOf(e, {}, c))]);
-      return s.status === 'fulfilled' ? 'OK' : String((s.reason as KwError).detail['part']);
+      if (s.status === 'fulfilled') return 'OK';
+      expect(s.reason instanceof KwError, String(s.reason)).toBe(true);
+      return String((s.reason as KwError).detail['part']);
     };
     expect(await approve()).toBe('OK');
     // 用掉 2 个 attempt 的量(分属两个 run):第 3 次恰够

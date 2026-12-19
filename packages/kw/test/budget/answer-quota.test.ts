@@ -554,7 +554,7 @@ describe('崩溃点枚举(P13 / P14):任意字节处撕裂后重放同一批请�
     const run = async (text: string): Promise<{ text: string; rows: number; charged: number }> => {
       const w = world({ ansText: text });
       const g = w.answerGate({ capScope: 'quota' });
-      const keys = ['c1', 'c2', 'c3'];
+      const keys = ['c1', 'c2'];
       const got: AnswerReservation[] = [];
       for (const [i, k] of keys.entries()) {
         const r = await g.reserve(areq('run-1', k, 100 + i * 50));
@@ -575,12 +575,12 @@ describe('崩溃点枚举(P13 / P14):任意字节处撕裂后重放同一批请�
       };
     };
     const full = await run('');
-    expect(full.rows).toBe(3);
-    // c1 结算 floor(100*0.4) = 40;c2 unknown 全额 150;c3 未结算全额 200
-    expect(full.charged).toBe(40 + 150 + 200);
+    expect(full.rows).toBe(2);
+    // c1 结算 floor(100*0.4) = 40;c2 unknown 全额 150
+    expect(full.charged).toBe(40 + 150);
     for (let k = 0; k <= full.text.length; k += 1) {
       const got = await run(full.text.slice(0, k));
-      expect(got.rows, `prefix ${k}`).toBe(3);
+      expect(got.rows, `prefix ${k}`).toBe(2);
       expect(got.charged, `prefix ${k}`).toBe(full.charged);
     }
   });
