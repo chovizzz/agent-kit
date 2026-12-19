@@ -87,8 +87,12 @@ describe('既有 build / eval 记录字节不变(golden)', () => {
   };
   it.each([['build'], ['eval']] as const)('%s:start 字节与手写键集逐字节相等', (kind) => {
     const { bytes } = renderStart(startInput(RUN, {}, kind));
-    const facts = (parsedOf(bytes)['endpoint_facts'] ?? {}) as Record<string, string>;
-    // 端点四项事实的键名取自实现,但值固定;其余键集手写
+    const facts = {
+      retention: 'unconfirmed',
+      logs_include_body: 'unconfirmed',
+      visibility_scope: 'unconfirmed',
+      third_party_forwarding: 'unconfirmed',
+    };
     const want = seal({
       ...common,
       endpoint_facts: facts,
@@ -98,12 +102,6 @@ describe('既有 build / eval 记录字节不变(golden)', () => {
       eval_lock_sha256: kind === 'eval' ? EVAL_LOCK : null,
     });
     expect(decodeStrict(bytes)).toBe(want);
-    expect(Object.values(facts)).toEqual([
-      'unconfirmed',
-      'unconfirmed',
-      'unconfirmed',
-      'unconfirmed',
-    ]);
   });
 });
 
@@ -218,6 +216,12 @@ describe('合成批 result:outcome 白名单', () => {
     for (const [kind, o] of rows) {
       const input = { ...judgeOk, outcome: o } as never;
       expect(() => renderResult(ctxOf(kind), input), JSON.stringify([kind, o])).toThrow();
+      // 解析侧:同一份错配 outcome 重算自摘要后仍被拒(合法记录的 outcome 换成别的形状)
+      const base = parsedOf(renderResult(ctxOf(kind), okOf(kind)).bytes);
+      expect(
+        () => parseResult(reseal({ ...base, outcome: o }), ctxOf(kind)),
+        JSON.stringify(['parse', kind, o]),
+      ).toThrow();
     }
   });
 });
