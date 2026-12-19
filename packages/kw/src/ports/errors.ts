@@ -60,6 +60,7 @@ export const EXIT_CODE_OF = {
   E_SNAPSHOT_EXTRA_FILE: 6,
   E_SNAPSHOT_MISSING_FILE: 6,
   E_RACE: 6,
+  E_REGISTRY: 6, // KW5 S5.2b-3 新增:attempt 登记(§19.23;detail 只带 reason 封闭枚举,不带路径 / 记录内容)
   E_SCAN_FAILED: 6,
   E_REAL_CORPUS_SCAN_HIT: 6, // KW5 S5.2 新增:真语料全量扫描命中(§19.2 G7;detail 不带命中内容)
   // 7:发布与锁
