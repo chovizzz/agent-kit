@@ -116,15 +116,20 @@ async function buildTemplate(
   over: Record<string, string>,
 ): Promise<{ dir: string; commitA: string }> {
   const dir = allocDrillRoot();
-  const repo = join(dir, 'repo');
-  mkdirSync(repo);
-  await git(repo, ['init', '-q', '.']);
-  // 属性过滤:换行转换 + ident 展开,会在 checkout / archive 时改变字节;cat-file 取原始 blob 不受影响
-  writeFileSync(join(repo, '.gitattributes'), '* text eol=crlf\n*.md ident\n');
-  writeCorpus(repo, over);
-  await git(repo, ['add', '.gitattributes', ...KW5_WHITELIST_V1]);
-  await git(repo, ['commit', '-q', '-m', 'A']);
-  return { dir, commitA: await git(repo, ['rev-parse', 'HEAD']) };
+  try {
+    const repo = join(dir, 'repo');
+    mkdirSync(repo);
+    await git(repo, ['init', '-q', '.']);
+    // 属性过滤:换行转换 + ident 展开,会在 checkout / archive 时改变字节;cat-file 取原始 blob 不受影响
+    writeFileSync(join(repo, '.gitattributes'), '* text eol=crlf\n*.md ident\n');
+    writeCorpus(repo, over);
+    await git(repo, ['add', '.gitattributes', ...KW5_WHITELIST_V1]);
+    await git(repo, ['commit', '-q', '-m', 'A']);
+    return { dir, commitA: await git(repo, ['rev-parse', 'HEAD']) };
+  } catch (e) {
+    rmSync(dir, { recursive: true, force: true }); // 建失败不缓存,目录也不留(afterAll 只清成功的模板)
+    throw e;
+  }
 }
 
 async function makeRepo(
