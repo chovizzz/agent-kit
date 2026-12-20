@@ -71,8 +71,15 @@ const envArb: fc.Arbitrary<Env> = fc.record({
   lostKeys: lostArb,
 });
 
+/** fact_id 只取决于 key(值 / 序号不进事实键):按 key 缓存,省去每次为取一个 id 而构造并签名一条记录。 */
+const factIdMemo = new Map<string, string>();
 function factIdOfKey(key: string): string {
-  return factIdFor(PROJECT, kit.rec({ value: 'a', key }));
+  let id = factIdMemo.get(key);
+  if (id === undefined) {
+    id = factIdFor(PROJECT, kit.rec({ value: 'a', key }));
+    factIdMemo.set(key, id);
+  }
+  return id;
 }
 function inputOf(env: Env, records: IssuedRecord[]): Partial<MergeInput> {
   const lost = new Map<string, LostReason[]>();
