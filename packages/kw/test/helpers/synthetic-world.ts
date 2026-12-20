@@ -20,8 +20,7 @@ import type { SyntheticPlan } from '../../src/realcorpus/synthetic-plan.js';
 import { canonicalJson, sha256Hex, utf8 } from '../../src/util/hash.js';
 import { VENDORS } from './http-adapter-env.js';
 import type { Variant } from './http-adapter-env.js';
-import { CONFIG, cliEnv, readExamples } from './cli-env.js';
-import type { CliEnv } from './cli-env.js';
+import { CONFIG, cliEnv } from './cli-env.js';
 import { KEYENV, KEY_ENV_LINE, installSeams } from './real-compose-env.js';
 import type { Counts } from './real-compose-env.js';
 
@@ -37,8 +36,6 @@ export const REG = '/home/u/reg';
 export const COMMIT = 'c'.repeat(40);
 export const KEY_ENV_NAME = KEYENV;
 
-const examples = readExamples();
-const get = (n: string): Uint8Array => examples.get(`judge-quality/${n}`) as Uint8Array;
 const j = (o: unknown): Uint8Array => utf8(canonicalJson(o) + '\n');
 
 export type WorldOpts = {
@@ -72,7 +69,7 @@ export async function syntheticWorld(kind: 'judge_quality' | 'smoke', o: WorldOp
     .join('');
   const synthBlock = `  synthetic_batch:\n    acceptance_record:\n      path: ${ACC}\n    budget_confirmation:\n      path: ${BUD}\n`;
   const patched = yaml
-    .replace('  approvals: []\n', approvals + synthBlock)
+    .replace('  approvals: []\n', '  scan:\n    on_hit: block\n' + approvals + synthBlock)
     .replace(
       /  adapter: fake\n  fake:\n    script: [^\n]*\n    judge_script: [^\n]*\n/,
       `  adapter: gateway\n${variant === 'gateway-responses' ? '  protocol: responses\n' : ''}  endpoint_env: KW_TEST_ENDPOINT\n${KEY_ENV_LINE}\n  account: acct\n  models: {extract: m-x, verify: m-v, curate: m-c}\n`,

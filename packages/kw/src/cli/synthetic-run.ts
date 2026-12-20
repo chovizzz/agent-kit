@@ -163,7 +163,12 @@ export async function runSyntheticBatch(i: SyntheticRunInput): Promise<Synthetic
   try {
     tokens = (await i.budget.usage(i.build_id)).build_charged;
   } catch {
-    terminal = terminal === 'completed' ? 'failed' : terminal;
+    if (terminal === 'completed') {
+      terminal = 'failed';
+      passed = false;
+      accepted = false;
+      roundTrip = false;
+    }
   }
   const outcome: ResultInput['outcome'] =
     i.kind === 'judge_quality' ? { passed, accepted } : { round_trip_ok: roundTrip };
