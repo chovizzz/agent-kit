@@ -38,20 +38,31 @@ function literalsOf(text: string): Set<string> {
 function hasLiteral(text: string, code: string): boolean {
   return literalsOf(text).has(code);
 }
-/** 全 src 每个文件只读一次、只解析一次(两个用例共用):原先每查一个码名就把整棵 src 重新解析一遍。 */
-let srcLiterals: Promise<Array<[string, Set<string>]>> | undefined;
-const allLiterals = (): Promise<Array<[string, Set<string>]>> =>
-  (srcLiterals ??= (async () => {
-    const out: Array<[string, Set<string>]> = [];
-    for (const f of await walk(SRC)) out.push([rel(f), literalsOf(await readText(f))]);
+/**
+ * 全 src 每个文件只读一次;只在「可能含该码名的字面量」时才解析,解析结果按文件缓存供后续码名复用。
+ * 预筛是保守的、不会漏:字面量的值要等于码名,要么原文里就含码名子串,要么靠转义拼出来(原文必含反斜杠);两者都不满足的文件不可能命中。
+ */
+type SrcFile = { rel: string; text: string; lits?: Set<string> };
+let srcFiles: Promise<SrcFile[]> | undefined;
+const allFiles = (): Promise<SrcFile[]> =>
+  (srcFiles ??= (async () => {
+    const out: SrcFile[] = [];
+    for (const f of await walk(SRC)) out.push({ rel: rel(f), text: await readText(f) });
     return out;
   })().catch((e: unknown) => {
-    srcLiterals = undefined; // 失败不缓存
+    srcFiles = undefined; // 失败不缓存
     throw e;
   }));
+function mightMention(text: string, code: string): boolean {
+  return text.includes(code) || text.includes('\\');
+}
 async function mentions(code: string): Promise<string[]> {
   const hits: string[] = [];
-  for (const [f, lits] of await allLiterals()) if (lits.has(code)) hits.push(f);
+  for (const f of await allFiles()) {
+    if (!mightMention(f.text, code)) continue;
+    f.lits ??= literalsOf(f.text);
+    if (f.lits.has(code)) hits.push(f.rel);
+  }
   return hits.sort();
 }
 
@@ -64,6 +75,13 @@ describe('字面量扫描自检', () => {
     expect(hasLiteral('const a = "apply_failed";', 'apply_failed')).toBe(true);
     expect(hasLiteral('const a = `apply_failed`;', 'apply_failed')).toBe(true);
     expect(hasLiteral("const a = 'apply_failed_x';", 'apply_failed')).toBe(false);
+  });
+  it('预筛不漏:转义拼出的码名(原文不含码名子串)仍被解析命中;既无子串又无反斜杠的文件不可能命中', () => {
+    const esc = "const a = 'apply\\u005ffailed';";
+    expect(esc.includes('apply_failed')).toBe(false);
+    expect(mightMention(esc, 'apply_failed')).toBe(true);
+    expect(hasLiteral(esc, 'apply_failed')).toBe(true);
+    expect(mightMention("const a = 'other';", 'apply_failed')).toBe(false);
   });
 });
 
