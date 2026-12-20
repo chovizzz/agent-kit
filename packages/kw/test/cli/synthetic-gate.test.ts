@@ -9,6 +9,7 @@ import {
   productionBatchCredentialReady,
   productionBatchPortsOf,
 } from '../../src/cli/synthetic-gate.js';
+import type { SyntheticGateDeps } from '../../src/cli/synthetic-gate.js';
 import type { ValidatedConfig } from '../../src/config/types.js';
 import { readOnlyFsOf } from '../../src/fs/read-only.js';
 import { KwError } from '../../src/ports/errors.js';
@@ -61,17 +62,27 @@ const ledgerDirMade = (w: SyntheticWorld): boolean => {
   }
 };
 /** 失败点之后的一切都为零:传输 / 工厂 / 登记目录 / 账本行 / 密钥读取。 */
-function expectNothingAfter(w: SyntheticWorld, o: { dirs?: boolean } = {}): void {
+function expectNothingAfter(
+  w: SyntheticWorld,
+  o: { dirs?: boolean; keyReadOnce?: boolean } = {},
+): void {
   expect(w.counts).toEqual({ transports: 0, factories: 0 });
   expect(w.posts.n).toBe(0);
   expect(w.regDirs()).toEqual([]);
   expect(w.ledgerRows()).toEqual([]);
-  expect(keyRead(w)).toBe(false);
+  // 凭据检查(第 7 步)自己会读一次密钥变量;其余步骤一律不读
+  if (o.keyReadOnce === true) expect(w.gets.filter((g) => g === KEY_ENV_NAME)).toHaveLength(1);
+  else expect(keyRead(w)).toBe(false);
   if (o.dirs !== true) expect(ledgerDirMade(w)).toBe(false);
 }
 const probePins = (w: SyntheticWorld): { acceptance: string; budget: string } => ({
   acceptance: w.base['KW_SYNTH_PIN_ACCEPTANCE'] as string,
   budget: w.base['KW_SYNTH_PIN_BUDGET'] as string,
+});
+/** 生产取值(真额度端口 + 真凭据检查);登记根核验器由世界桩(生产的子进程核验器另有覆盖,需要宿主的登记根文件端口)。 */
+const prod = (w: SyntheticWorld): Partial<SyntheticGateDeps> => ({
+  port: productionBatchPortsOf(w.cli.host, w.cfg),
+  credentialReady: () => productionBatchCredentialReady(w.cli.host.env, w.cfg),
 });
 const cfgWithKeyName = (name: string): ValidatedConfig =>
   ({ model: { [['api_key', 'env'].join('_')]: name } }) as unknown as ValidatedConfig;
@@ -210,7 +221,7 @@ describe('受闸入口:顺序与前缀零(P-W6d:失败点之后的记录计数�
       assembleSyntheticBatch(w.cli.host, w.cfg, CONFIG, w.flags('prod-run-1')),
     );
     expect(got).toBe(['E_ADAPTER_CREDENTIAL', 'model.api_key_env'].join(':'));
-    expectNothingAfter(w);
+    expectNothingAfter(w, { keyReadOnce: true });
     expect(JSON.stringify(w.cli.mem.walk('/'))).toBe(before);
     // 密钥变量只在第 7 步被读一次;其余只有两个 pin 与端点变量
     expect(w.gets.filter((g) => g === KEY_ENV_NAME)).toHaveLength(1);
@@ -315,7 +326,7 @@ describe('受闸入口:顺序与前缀零(P-W6d:失败点之后的记录计数�
     expect(
       await outcome(assembleSyntheticBatch(w.cli.host, w.cfg, CONFIG, w.flags('prod-run-3'))),
     ).toBe(['E_ADAPTER_CREDENTIAL', 'model.api_key_env'].join(':'));
-    expectNothingAfter(w);
+    expectNothingAfter(w, { keyReadOnce: true });
   });
 
   it('P-WS:放行当且仅当 剩余额度 ≥ 单次最坏值(任意已计额 × 任意确认额度;账本目录缺 = 0)', async () => {
@@ -355,7 +366,7 @@ describe('受闸入口:顺序与前缀零(P-W6d:失败点之后的记录计数�
 
   it('端到端(生产装配、不预建目录、合成数据):合法记录 + 凭据有值 -> 走到 wireModel、额度实际扣账;同 run_id 二次 -> run_id_reused;额度不足 -> 在登记之前拒', async () => {
     const w = await syntheticWorld('smoke', { maxTokens: (n) => n * 2 });
-    const r1 = await done(assembleSyntheticBatch(w.cli.host, w.cfg, CONFIG, w.flags('e2e-run-1')));
+    const r1 = await done(w.run('e2e-run-1', prod(w)));
     expect(r1.fail).toBeNull();
     expect(r1.fields['terminal']).toBe('completed');
     expect(w.posts.n).toBe(1);
@@ -366,18 +377,16 @@ describe('受闸入口:顺序与前缀零(P-W6d:失败点之后的记录计数�
     ] as Record<string, string>;
     expect(rows[0]?.build_id).toBe(realBuildId(ref['quota_id'] as string, 'e2e-run-1'));
     // 同 run_id 二次:run_id_reused,请求数不变,登记目录不变
-    expect(
-      await outcome(assembleSyntheticBatch(w.cli.host, w.cfg, CONFIG, w.flags('e2e-run-1'))),
-    ).toBe('E_REGISTRY:run_id_reused');
+    expect(await outcome(w.run('e2e-run-1', prod(w)))).toBe('E_REGISTRY:run_id_reused');
     expect(w.posts.n).toBe(1);
     expect(w.regDirs()).toEqual(['e2e-run-1']);
     // 额度不足:确认额度 = 一次最坏值,第一个 attempt 记账后,第二个 run_id 在登记之前被拒
     const w2 = await syntheticWorld('smoke');
-    await done(assembleSyntheticBatch(w2.cli.host, w2.cfg, CONFIG, w2.flags('e2e-run-2a')));
+    await done(w2.run('e2e-run-2a', prod(w2)));
     const n = w2.posts.n;
-    expect(
-      await outcome(assembleSyntheticBatch(w2.cli.host, w2.cfg, CONFIG, w2.flags('e2e-run-2b'))),
-    ).toBe('E_REAL_BUDGET_UNCONFIRMED:quota_exhausted');
+    expect(await outcome(w2.run('e2e-run-2b', prod(w2)))).toBe(
+      'E_REAL_BUDGET_UNCONFIRMED:quota_exhausted',
+    );
     expect(w2.posts.n).toBe(n);
     expect(w2.regDirs()).toEqual(['e2e-run-2a']);
   });

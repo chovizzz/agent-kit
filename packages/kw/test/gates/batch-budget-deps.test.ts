@@ -4,8 +4,8 @@ import { importsOf, srcFiles } from '../helpers/deps.js';
 
 /**
  * 合成批额度端口的依赖闸(CONTRACT §19.25 / §19.24a / §19.26-ws,P23 / M-SYNBATCH-DENYALL):
- * - `realcorpus/batch-budget.ts`(类型 + 恒拒占位):`src/` 内只允许两个导入者——`batch-budget-port.ts`(真实现,只引类型)与 `cli/batch-budget-verify.ts`
- *   (`verifyBatchBudget`,只引类型);占位 `denyAllBatchBudgetPort` 在 `src/` 内零引用(换线后生产装配不再取它)。
+ * - `realcorpus/batch-budget.ts`(类型 + 恒拒占位):`src/` 内只允许三个导入者——`batch-budget-port.ts`、`cli/batch-budget-verify.ts`
+ *   与 `cli/synthetic-gate.ts`,**全部只引类型**(`BatchBudgetPort`);占位 `denyAllBatchBudgetPort` 在 `src/` 内零引用(换线后生产装配不再取它)。
  * - 真实现 `createBatchQuotaBudgetPort`(`realcorpus/batch-budget-port.ts`;核对模块只以**类型**方式引其请求类型)与账本只读视图 `createQuotaChargedView`
  *   (`budget/quota-view.ts`):值导入者恰为 `cli/synthetic-gate.ts`(换线位置,§19.26-ws),名字只在该文件出现。
  * - `verifyBatchBudget`(`cli/batch-budget-verify.ts`):只被 `cli/synthetic-gate.ts` 引用;`cli/compose.ts` 另引其凭证品牌核对 `isBatchBudgetApproval`(不引 `verifyBatchBudget`)。
@@ -53,11 +53,11 @@ describe('依赖闸:合成批额度端口 / 核对 / 视图的导入者只有换
     expect(text(QID)).toContain('realBuildId');
     expect(files.length).toBeGreaterThan(50);
   });
-  it('占位模块有两个导入者(都只引类型);`src/` 内没有任何模块引用 denyAllBatchBudgetPort(换线后生产装配不取占位)', () => {
-    expect(importersOf(files, BATCH).sort()).toEqual([VERIFY, PORT].sort());
+  it('占位模块有三个导入者(全部只引类型:端口 / 核对 / 受闸入口取 BatchBudgetPort 类型);`src/` 内没有任何模块引用 denyAllBatchBudgetPort(换线后生产装配不取占位)', () => {
+    expect(importersOf(files, BATCH).sort()).toEqual([VERIFY, PORT, SYNTH_GATE].sort());
     // MUTATION-ANCHOR: M-WIRE-PROD-NO-DENYALL(synthetic-gate / 别的模块重新引用占位 -> 此处红;换回恒拒即退回换线前)
     expect(mentioning(files, 'denyAllBatchBudgetPort', BATCH)).toEqual([]);
-    for (const rel of [VERIFY, PORT]) {
+    for (const rel of [VERIFY, PORT, SYNTH_GATE]) {
       const t = code(files.find((f) => f.rel === rel)?.text ?? '');
       expect(/import\s+(?!type\b)[^;]*from\s*['"][^'"]*batch-budget\.js['"]/.test(t), rel).toBe(
         false,
