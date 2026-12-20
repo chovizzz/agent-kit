@@ -51,6 +51,8 @@ describe('依赖闸:attempt / 远端 responses 判别(KW5 W4 / W9)', () => {
     expect(oldBody).not.toMatch(/allowRemoteResponses|true/);
     const newBody = code.slice(mid, helperAt);
     expect(newBody).toMatch(/realBuildApproval\(cfg,\s*host,\s*pass,\s*true\)/);
+    // 私有装配函数在 compose 内只有 1 处定义 + 2 处调用(旧入口 false / 受闸入口 true):多出第三个调用点即绕过 Q3 闸
+    expect(strip(code).match(/\brealBuildApproval\(/g)).toHaveLength(3);
     const synthAt = code.indexOf('export function approveForSyntheticBatch');
     expect(code.slice(helperAt, synthAt)).toMatch(/egress:\s*'gated'/);
   });

@@ -1298,7 +1298,12 @@ describe('KW5 W9:Q3 闸(responses + 非回环)对 kw build 的条件解除', () 
     const a = approveForRegisteredBuild(s.cfg, host, pass);
     expect(calls).toEqual(['transport', 'adapter']);
     // 发送侧同口径放行(不是空端点):目的地仍钉死在通过物的端点
-    expect(a.resolveDestination().endpoint).not.toBe('');
+    const dest = a.resolveDestination().endpoint;
+    expect(dest).not.toBe('');
+    expect(dest).toBe(a.dest.endpoint);
+    expect((splitEndpoint(dest) as { origin: string }).origin).toBe(
+      (splitEndpoint(pass.endpoint) as { origin: string }).origin,
+    );
     expect(a.categories).toEqual([pass.corpus.lock.category]);
   });
   it('受闸入口仍核通过物品牌(伪造 -> 拒);正常通过物照常装配', async () => {
