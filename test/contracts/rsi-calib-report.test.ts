@@ -259,10 +259,12 @@ describe('R21-25.7 结论引擎的结构不变量(fail-closed)', () => {
         // 偏置:全 pass / 全 pass 仅一项不同 占一半,否则「complete 且全 pass」边界几乎采不到
         fc.oneof(
           fc.constant(RSI_CALIB_CRITERIA.map(() => 'pass')),
-          fc.tuple(
-            fc.nat(RSI_CALIB_CRITERIA.length - 1),
-            fc.constantFrom(...RSI_CALIB_CRITERION_STATUSES),
-          ).map(([i, s]) => RSI_CALIB_CRITERIA.map((_, j) => (j === i ? s : 'pass'))),
+          fc
+            .tuple(
+              fc.nat(RSI_CALIB_CRITERIA.length - 1),
+              fc.constantFrom(...RSI_CALIB_CRITERION_STATUSES),
+            )
+            .map(([i, s]) => RSI_CALIB_CRITERIA.map((_, j) => (j === i ? s : 'pass'))),
           fc.array(fc.constantFrom(...RSI_CALIB_CRITERION_STATUSES), {
             minLength: RSI_CALIB_CRITERIA.length,
             maxLength: RSI_CALIB_CRITERIA.length,
