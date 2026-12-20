@@ -105,7 +105,12 @@ describe('ReDoS 对抗输入(每条规则的线性写法)', () => {
     basic: mk('basic '),
   };
 
-  it('64K 对抗输入:有限时间内收场(ok 或 fail-closed),不挂起,且每条的耗时与同长良性文本同数量级', () => {
+  // 每条对抗输入各一个用例(各有自己的 20s 用例预算):原先 53 条挤在一个用例里,机器忙时整体墙钟超过用例超时,
+  // 而 CPU 时间只有约 3.5s。总覆盖、阈值、超时均不变;良性基线与脱敏器惰性构造一次,各用例共用(与原先"先测基线再逐条测"同口径)。
+  type Shared = { r: ReturnType<typeof createRedactor>; base: number };
+  let shared: Shared | undefined;
+  const getShared = (): Shared => {
+    if (shared) return shared;
     const r = createRedactor(
       {
         timeout_ms: 60000,
@@ -117,8 +122,15 @@ describe('ReDoS 对抗输入(每条规则的线性写法)', () => {
     const benign = rep('The quick brown fox jumps over the lazy dog 12345. ', N);
     const t0 = cpuNow();
     r.apply(benign);
-    const base = Math.max(cpuNow() - t0, 5);
-    for (const [name, input] of Object.entries(cases)) {
+    shared = { r, base: Math.max(cpuNow() - t0, 5) };
+    return shared;
+  };
+
+  it.each(Object.keys(cases))(
+    '64K 对抗输入 %s:有限时间内收场(ok 或 fail-closed),不挂起,且耗时与同长良性文本同数量级',
+    (name) => {
+      const { r, base } = getShared();
+      const input = cases[name] as string;
       const s = cpuNow();
       const res = r.apply(input);
       const dt = cpuNow() - s;
@@ -127,23 +139,24 @@ describe('ReDoS 对抗输入(每条规则的线性写法)', () => {
       expect(dt, `${name} ${dt.toFixed(0)}ms (base ${base.toFixed(0)}ms)`).toBeLessThan(
         Math.max(base * 100, 1500),
       );
-    }
-  });
+    },
+  );
 
-  it('默认 50ms 预算下对抗输入:要么在预算内完成,要么 fail-closed(timeout),都是有限时间', () => {
-    // 预算与耗时都按 CPU 时间计(经 now 注入):墙钟下机器忙会让 1500ms 上限被排队时间吃掉(50ms 预算只会变成 timeout,本就允许)。默认墙钟接线由「64K 在 50ms 预算内完成」用例覆盖
-    const r = createRedactor(
-      { timeout_ms: 50, allowed_url_hosts: ['github.com'] },
-      { now: cpuNow },
-    );
-    for (const [name, input] of Object.entries(cases)) {
+  // 预算与耗时都按 CPU 时间计(经 now 注入):墙钟下机器忙会让 1500ms 上限被排队时间吃掉(50ms 预算只会变成 timeout,本就允许)。默认墙钟接线由「64K 在 50ms 预算内完成」用例覆盖
+  it.each(Object.keys(cases))(
+    '默认 50ms 预算下对抗输入 %s:要么在预算内完成,要么 fail-closed(timeout),都是有限时间',
+    (name) => {
+      const r = createRedactor(
+        { timeout_ms: 50, allowed_url_hosts: ['github.com'] },
+        { now: cpuNow },
+      );
       const s = cpuNow();
-      const res = r.apply(input);
+      const res = r.apply(cases[name] as string);
       const dt = cpuNow() - s;
       expect(res.ok || ['timeout', 'residual', 'error'].includes(res.reason), name).toBe(true);
       expect(dt, name).toBeLessThan(1500);
-    }
-  });
+    },
+  );
 });
 
 describe('吞吐', () => {
