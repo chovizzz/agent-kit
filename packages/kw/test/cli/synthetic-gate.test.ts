@@ -43,6 +43,13 @@ async function outcome(p: Promise<unknown>): Promise<string> {
   const which = d['which'] === undefined ? '' : `/${String(d['which'])}`;
   return `${e.code}:${String(d['part'] ?? d['reason'] ?? d['path'])}${which}`;
 }
+/** 受闸入口应当跑完(终态可以是失败):抛出时以断言失败呈现,而不是原始异常冒出。 */
+async function done<T>(p: Promise<T>): Promise<T> {
+  const [s] = await Promise.allSettled([p]);
+  expect(s.status).toBe('fulfilled');
+  if (s.status !== 'fulfilled') throw new Error('unreachable');
+  return s.value;
+}
 const keyRead = (w: SyntheticWorld): boolean => w.gets.includes(KEY_ENV_NAME);
 const ledgerDirMade = (w: SyntheticWorld): boolean => {
   try {
@@ -127,7 +134,7 @@ describe('受闸入口:正常路径(桩传输,登记 start 先于发送、终态
 
   it('judge_quality:48 次请求、报告落盘、远端来源 -> accepted;输出只有固定标量字段', async () => {
     const w = await syntheticWorld('judge_quality');
-    const r = await w.run('quality-run-1');
+    const r = await done(w.run('quality-run-1'));
     expect(r.fail).toBeNull();
     expect(Object.keys(r.fields).sort()).toEqual(
       ['accepted', 'kind', 'passed', 'run_id', 'terminal', 'tokens_charged'].sort(),
@@ -147,7 +154,7 @@ describe('受闸入口:正常路径(桩传输,登记 start 先于发送、终态
 
   it('responses 协议 + 非回环端点:只有受闸入口放行(allowRemoteResponses),smoke 正常完成', async () => {
     const w = await syntheticWorld('smoke', { variant: 'gateway-responses' });
-    const r = await w.run('resp-run-1');
+    const r = await done(w.run('resp-run-1'));
     expect(r.fail).toBeNull();
     expect(w.posts.n).toBe(1);
   });
@@ -331,7 +338,7 @@ describe('受闸入口:顺序与前缀零(P-W6d:失败点之后的记录计数�
 
   it('同 run_id 二次 -> run_id_reused,第二次请求数 0(P-W6c;即使时钟同毫秒 start 字节全等)', async () => {
     const w = await syntheticWorld('smoke');
-    await w.run('dup-run-1');
+    await done(w.run('dup-run-1'));
     const n = w.posts.n;
     expect(await outcome(w.run('dup-run-1'))).toBe('E_REGISTRY:run_id_reused');
     expect(w.posts.n).toBe(n);
@@ -348,7 +355,7 @@ describe('受闸入口:顺序与前缀零(P-W6d:失败点之后的记录计数�
         return sentinel;
       },
     });
-    const r = await w.run('reroute-1');
+    const r = await done(w.run('reroute-1'));
     expect(w.posts.n).toBe(0);
     expect(r.fields['terminal']).toBe('failed');
     expect(r.fail).toBe('failed');
@@ -359,7 +366,7 @@ describe('受闸入口:顺序与前缀零(P-W6d:失败点之后的记录计数�
 describe('受闸入口:终态映射(收尾路径内一定登记)', () => {
   it('中途预算耗尽 -> budget_exhausted,不写质量报告,聚合 fail;result 已登记', async () => {
     const w = await syntheticWorld('judge_quality', { usage: { input: 500000, output: 10 } });
-    const r = await w.run('budget-run-1');
+    const r = await done(w.run('budget-run-1'));
     expect(r.fields['terminal']).toBe('budget_exhausted');
     expect(r.fail).toBe('budget_exhausted');
     expect(r.fields).toMatchObject({ passed: false, accepted: false });
@@ -379,7 +386,7 @@ describe('受闸入口:终态映射(收尾路径内一定登记)', () => {
         if (n === 2) ctl.abort();
       },
     });
-    const r = await w.run('abort-run-1', { signal: ctl.signal });
+    const r = await done(w.run('abort-run-1', { signal: ctl.signal }));
     expect(r.fields['terminal']).toBe('aborted');
     expect(r.fail).toBe('aborted');
     expect(w.posts.n).toBe(2);
@@ -390,7 +397,7 @@ describe('受闸入口:终态映射(收尾路径内一定登记)', () => {
     const w = await syntheticWorld('judge_quality', {
       answer: (p) => Object.fromEntries(Object.keys(p.fields).map((k) => [k, 'supported'])),
     });
-    const r = await w.run('weak-run-1');
+    const r = await done(w.run('weak-run-1'));
     expect(r.fields).toMatchObject({ passed: false, terminal: 'completed' });
     expect(r.fail).not.toBeNull();
     expect(w.regFile('weak-run-1', 'result')).toMatchObject({
@@ -405,7 +412,7 @@ describe('额度归属(I-4:一条业务键 = 额度身份 + run_id)', () => {
     const w = await syntheticWorld('smoke');
     await w.prepareDirs();
     const port = w.quotaPort();
-    await w.run('quota-a1', { port });
+    await done(w.run('quota-a1', { port }));
     const n = w.posts.n;
     expect(await outcome(w.run('quota-a2', { port }))).toBe(
       'E_REAL_BUDGET_UNCONFIRMED:quota_exhausted',
@@ -580,12 +587,8 @@ describe('approveForSyntheticBatch:凭证与装配的身份绑定', () => {
 describe('生产包装', () => {
   it('assembleSyntheticBatchWith 与生产包装同一入口:注入放行端口 + 凭据时能跑通(测试专用),生产常量下恒停', async () => {
     const w = await syntheticWorld('smoke');
-    const ok = await assembleSyntheticBatchWith(
-      w.cli.host,
-      w.cfg,
-      CONFIG,
-      w.flags('wrap-1'),
-      w.deps(),
+    const ok = await done(
+      assembleSyntheticBatchWith(w.cli.host, w.cfg, CONFIG, w.flags('wrap-1'), w.deps()),
     );
     expect(ok.fail).toBeNull();
     const w2 = await syntheticWorld('smoke');
