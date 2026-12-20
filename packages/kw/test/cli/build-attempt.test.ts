@@ -306,12 +306,22 @@ describe('runBuildAttempt:登记先于装配与发送,终态一定登记', () =>
     expect(h.spy).toMatchObject({ wired: 0, runs: 0 });
     expect(fs.names(REG)).toEqual([]);
   });
-  it('start 写路径的每个 fs 失败 / 崩溃点:拿不到能力就零装配、零运行;装配时 start 已持久化', async () => {
+  it('start 写路径的每个 fs 失败 / 崩溃点:持久化点(link 后的目录同步)及之前拿不到能力就零装配、零运行;之后(仅尽力清临时名)start 必已完整落盘', async () => {
     const dry = world();
     let nAtWire = 0;
     const dryRun = harness(dry, { inWire: () => void (nAtWire = dry.n) });
     expect(await settle(dryRun.go())).toEqual({ ok: 'summary' });
     expect(nAtWire).toBeGreaterThan(0);
+    // 持久化点:发布 start.json 的 link 之后的第一次目录同步(此后 start 已落盘,register 才可返回能力)
+    const link = dry.trace.find((t) => t.op === 'link' && t.path === startPath(RUN));
+    expect(link).toBeDefined();
+    const sync = dry.trace.find((t) => t.op === 'fsyncDir' && t.n > (link?.n ?? Infinity));
+    expect(sync).toBeDefined();
+    const durableAt = sync?.n ?? 0;
+    expect(durableAt).toBeLessThanOrEqual(nAtWire);
+    // 持久化点之后到装配时刻只剩尽力清理临时名(失败 / 崩溃被吞,不得改变能力)
+    for (const t of dry.trace.filter((x) => x.n > durableAt && x.n <= nAtWire))
+      expect(t.op, `n=${t.n}`).toBe('unlink');
     for (const mode of ['fail', 'crash'] as const)
       for (let k = 1; k <= nAtWire; k++) {
         const fs = world();
@@ -320,11 +330,14 @@ describe('runBuildAttempt:登记先于装配与发送,终态一定登记', () =>
         const h = harness(fs, {});
         const r = await settle(h.go());
         const label = `${mode}@${k}`;
-        if ('ok' in r) {
-          // 失败点落在装配之后的操作(本枚举只到装配时刻,理论上不会走到):拿到能力时 start 必已持久化
-          expect(fs.crash().exists(startPath(RUN)), label).toBe(true);
-        } else {
+        if (k <= durableAt) {
+          // 持久化未完成:不得拿到能力
+          expect('ok' in r, label).toBe(false);
           expect(h.spy, label).toMatchObject({ wired: 0, runs: 0 });
+        } else {
+          // 持久化已完成:能力可发,且断电重启后 start 必已完整在盘
+          expect(fs.crash().exists(startPath(RUN)), label).toBe(true);
+          expect(h.spy.wired, label).toBe(1);
         }
       }
   });
