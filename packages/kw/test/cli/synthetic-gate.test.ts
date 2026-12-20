@@ -171,7 +171,7 @@ describe('受闸入口:顺序与前缀零(P-W6d:失败点之后的记录计数�
   it('变量名冲突(端点变量不在 KW_*_ENDPOINT 命名空间)-> E_CONFIG,在读任何变量之前', async () => {
     const w = await syntheticWorld('smoke');
     const cfg = { ...w.cfg, model: { ...w.cfg.model, endpoint_env: 'DATABASE_URL' } };
-    expect(await outcome(w.run('x1', {}, { cfg }))).toBe('E_CONFIG:model.endpoint_env');
+    expect(await outcome(w.run('x1', {}, { cfg }))).toBe('E_CONFIG:endpoint_env_name');
     expect(w.gets).toEqual([]);
     expectNothingAfter(w);
   });
@@ -187,23 +187,29 @@ describe('受闸入口:顺序与前缀零(P-W6d:失败点之后的记录计数�
   });
 
   it.each([
-    ['缺一个 pin', (b: Record<string, string | undefined>) => void delete b['KW_SYNTH_PIN_BUDGET']],
+    [
+      '缺一个 pin',
+      'bad_budget',
+      (b: Record<string, string | undefined>) => void delete b['KW_SYNTH_PIN_BUDGET'],
+    ],
     [
       '多一个带前缀的未知名',
+      'unknown_name',
       (b: Record<string, string | undefined>) => void (b['KW_SYNTH_PIN_EXTRA'] = 'a'.repeat(64)),
     ],
     [
       '形状错',
+      'bad_acceptance',
       (b: Record<string, string | undefined>) => void (b['KW_SYNTH_PIN_ACCEPTANCE'] = 'XYZ'),
     ],
   ])(
     'pin %s -> 在读任何记录文件之前拒(记录文件已被删除仍报 pins,不是 missing)',
-    async (_n, mutate) => {
+    async (_n, part, mutate) => {
       const w = await syntheticWorld('smoke');
       mutate(w.base);
       await w.cli.host.fs.unlink(ACC);
       await w.cli.host.fs.unlink(BUD);
-      expect(await outcome(w.run('x3'))).toBe('E_REAL_CORPUS_GATE:pins');
+      expect(await outcome(w.run('x3'))).toBe(`E_REAL_CORPUS_GATE:${part}`);
       expect(w.calls).toEqual([]);
       expectNothingAfter(w);
     },
@@ -213,7 +219,7 @@ describe('受闸入口:顺序与前缀零(P-W6d:失败点之后的记录计数�
     const w = await syntheticWorld('smoke');
     delete w.base['KW_TEST_ENDPOINT'];
     await w.cli.host.fs.unlink(ACC);
-    expect(await outcome(w.run('x4'))).toBe('E_CONFIG:model.endpoint_env');
+    expect(await outcome(w.run('x4'))).toBe('E_CONFIG:bad_endpoint');
     expectNothingAfter(w);
   });
 
@@ -285,7 +291,7 @@ describe('受闸入口:顺序与前缀零(P-W6d:失败点之后的记录计数�
   it('工具提交变量缺 / 形状错 -> 拒,不登记', async () => {
     const w = await syntheticWorld('smoke');
     w.base['KW_TOOL_COMMIT_SHA'] = 'DEADBEEF';
-    expect(await outcome(w.run('x11'))).toBe('E_CONFIG:KW_TOOL_COMMIT_SHA');
+    expect(await outcome(w.run('x11'))).toBe('E_CONFIG:bad_value');
     expect(w.regDirs()).toEqual([]);
     expect(w.posts.n).toBe(0);
   });
@@ -443,7 +449,7 @@ describe('approveForSyntheticBatch:凭证与装配的身份绑定', () => {
     const w = await syntheticWorld('smoke');
     const a = await approvalOf(w);
     const approved = approveForSyntheticBatch(w.cfg, w.cli.host, a, EP);
-    expect(approved.dest.endpoint).toBe(EP);
+    expect(approved.dest.endpoint).toBe(`${EP}:443`);
     expect(w.counts.factories).toBe(1);
   });
   it.each([
