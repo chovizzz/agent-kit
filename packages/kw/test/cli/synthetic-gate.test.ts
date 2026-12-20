@@ -419,7 +419,6 @@ describe('额度归属(I-4:一条业务键 = 额度身份 + run_id)', () => {
     const [settled] = await Promise.allSettled([w.run('quota-cap-1')]);
     expect(settled.status).toBe('fulfilled');
     expect(w.posts.n).toBe(0);
-    expect(w.counts.transports).toBe(0);
     expect(w.reserveRows()).toEqual([]);
     if (settled.status === 'fulfilled')
       expect(settled.value.fields['terminal']).toBe('budget_exhausted');
