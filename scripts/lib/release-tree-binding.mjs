@@ -1,5 +1,5 @@
 /**
- * 发版闸的检出核验(docs/contracts.md W0-44 第 14 条):`git status` 干净 + `HEAD === sha` 并不证明「Node 将要执行的闸脚本就是该提交里的内容」。
+ * 发版闸的检出核验(docs/contracts.md W0-44 第 15 条):`git status` 干净 + `HEAD === sha` 并不证明「Node 将要执行的闸脚本就是该提交里的内容」。
  * 本模块在闸运行器起任何构建 / 闸命令之前核对两件事,任何一项不过或读不出都返回一条原因(fail-closed;只有返回 undefined 才算通过):
  * ① 完整检出:`git worktree add` 会继承源 worktree 的 sparse-checkout,被省略的跟踪文件(例如提交根目录的 RELEASE_FREEZE)既不让
  *    `git status` 报脏、HEAD 也仍等于目标 sha。所以拒绝启用了 core.sparseCheckout 的检出,拒绝任何索引条目带 skip-worktree / assume-unchanged 等
@@ -34,7 +34,11 @@ const errText = (e) => {
     return '(无法格式化的错误)';
   }
 };
-const REL_IMPORT = /(?:\bfrom\s*|\bimport\s*\(?\s*)(['"])(\.{1,2}\/[^'"\n]*)\1/g;
+/** 字面量相对说明符:import / export-from / 动态 import / require / createRequire(...)(...);引号含反引号(无替换),先剥注释再扫 */
+const REL_IMPORT =
+  /(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*|\)\s*\(\s*)(['"`])(\.{1,2}\/[^'"`\n$]*)\1/g;
+const stripComments = (t) =>
+  t.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/(^|[^:'"`\\])\/\/[^\n]*/g, '$1');
 
 /** 解析 `git ls-tree -r -z` 输出为 Map<路径, {mode, type, id}>;格式异常抛 */
 function parseTree(out) {
@@ -51,7 +55,7 @@ function parseTree(out) {
 
 /** 读出文件字节(O_NOFOLLOW + 同一 fd 的 fstat):不是单链接的普通文件即抛 */
 function readBound(abs) {
-  const fd = openSync(abs, constants.O_RDONLY | constants.O_NOFOLLOW);
+  const fd = openSync(abs, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const st = fstatSync(fd);
     if (!st.isFile()) throw new Error('不是普通文件');
@@ -73,13 +77,21 @@ const blobId = (bytes, idLen) => {
  */
 export function verifyWorktreeBinding({ dir, sha, exec, env }) {
   try {
+    if (typeof sha !== 'string' || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(sha)) {
+      return 'sha 不是完整小写十六进制提交号';
+    }
     const git = (...a) => exec('git', a, { cwd: dir, env, timeoutMs: 120_000 });
     // ① 完整检出
     const sp = git('config', '--type=bool', '--get', 'core.sparseCheckout');
     if (ok(sp)) {
       if (sp.stdout.trim() !== 'false')
         return '检出启用了 sparse-checkout(被省略的文件不会让 git status 报脏):拒绝';
-    } else if (!(sp.status === 1 && sp.signal === null && sp.error === undefined)) {
+    } else if (!(
+      sp.status === 1 &&
+      sp.signal === null &&
+      sp.error === undefined &&
+      sp.stderr.trim() === ''
+    )) {
       return `无法确认没有启用 sparse-checkout:${first(sp.stderr) || sp.error || `exit ${sp.status}`}`;
     }
     const lsTree = git('ls-tree', '-r', '-z', sha);
@@ -103,7 +115,7 @@ export function verifyWorktreeBinding({ dir, sha, exec, env }) {
     }
     // ② 闸脚本绑定 blob:入口 + 传递 import 闭包 + scripts/lib 下全部文件
     const need = new Set(GATE_ENTRIES);
-    for (const p of tree.keys()) if (p.startsWith(GATE_LIB_DIR)) need.add(p);
+    for (const p of tree.keys()) if (p === 'scripts/lib' || p.startsWith(GATE_LIB_DIR)) need.add(p);
     const realDir = realpathSync(dir);
     const done = new Set();
     const queue = [...need];
@@ -134,7 +146,7 @@ export function verifyWorktreeBinding({ dir, sha, exec, env }) {
       if (blobId(bytes, ent.id.length) !== ent.id)
         return `闸脚本 ${rel} 的内容与目标提交里的 blob 不一致`;
       if (/\.(mjs|js|cjs)$/.test(rel)) {
-        const text = bytes.toString('utf8');
+        const text = stripComments(bytes.toString('utf8'));
         for (const mt of text.matchAll(REL_IMPORT)) {
           const target = path.posix.normalize(path.posix.join(path.posix.dirname(rel), mt[2]));
           if (target.startsWith('../') || path.posix.isAbsolute(target))

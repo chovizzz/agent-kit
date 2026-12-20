@@ -2566,7 +2566,7 @@ describe('M13-8 release-tag:闸运行器(假 exec)', () => {
 });
 
 // ---------------------------------------------------------------------------
-// W10a S4:稀疏检出与闸脚本绑定 blob(W0-44 第 14 条)
+// W10a S4:稀疏检出与闸脚本绑定 blob(W0-44 第 15 条)
 // ---------------------------------------------------------------------------
 describe('W10a S4:闸运行器接线(假核验件)', () => {
   const ok = (stdout = ''): ExecResult => ({ status: 0, signal: null, stdout, stderr: '' });
@@ -2766,6 +2766,32 @@ describe('W10a S4:真实 git 检出核验(verifyWorktreeBinding)', () => {
     });
     const s2 = head(w2.repo);
     expect(verify(checkout(w2.repo, s2), s2)).toMatch(/检出外/);
+  });
+  it('其它字面量加载形态(require / 无替换模板字面量 / 夹注释的 import)同样进入绑定闭包:篡改被引用模块 → 拒', async () => {
+    const forms = [
+      "const r = require('./extra/c.mjs');\n",
+      'await import(`./extra/c.mjs`);\n',
+      "import /* c */ './extra/c.mjs';\n",
+      "createRequire(import.meta.url)('./extra/c.mjs');\n",
+    ];
+    for (const line of forms) {
+      const w = await gateWorld(undefined, {
+        ...FILES,
+        'scripts/check-release-tgz.mjs': line,
+      });
+      const sha = head(w.repo);
+      const dir = checkout(w.repo, sha);
+      expect(verify(dir, sha), line).toBeUndefined();
+      await safe.appendFile(sb.wctx, path.join(dir, 'scripts/extra/c.mjs'), '// tamper\n');
+      expect(verify(dir, sha), line).toMatch(/extra\/c\.mjs.*不一致/);
+    }
+  });
+  it('sha 不是完整小写十六进制 → 拒(不把它交给 git 当选项)', async () => {
+    const w = await gateWorld();
+    const dir = checkout(w.repo, head(w.repo));
+    for (const bad of ['--all', 'HEAD', 'A'.repeat(40), '']) {
+      expect(verify(dir, bad), bad).toMatch(/sha/);
+    }
   });
   it('闸入口缺失(旧提交没有该脚本)→ 拒', async () => {
     const files = { ...FILES };
