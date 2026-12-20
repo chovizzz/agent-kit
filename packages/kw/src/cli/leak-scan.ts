@@ -51,6 +51,11 @@ const ENV_ALLOW = [
   'KW_SYNTH_PIN_ACCEPTANCE',
   'KW_SYNTH_PIN_BUDGET',
   'KW_TOOL_COMMIT_SHA',
+  // 真语料 build 的四个带外摘要(§19.26-w9):精确名,不用前缀通配;子进程的 `readRealPins` 对带前缀的未知名严格拒绝
+  'KW_REAL_PIN_LOCK',
+  'KW_REAL_PIN_OWNER_GRANT',
+  'KW_REAL_PIN_ACCEPTANCE',
+  'KW_REAL_PIN_BUDGET',
 ] as const;
 /** 扫描通过时登记的面清单:外壳自己持有根的四个面(采集面由采集端口决定,runner 不回传,故不在此列)。 */
 const SCAN_SURFACES = ['data_dir', 'external_out', 'storage_root', 'tool_worktree'] as const;

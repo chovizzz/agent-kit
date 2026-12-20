@@ -556,6 +556,28 @@ export function approveForRealBuild(
   host: CliHost,
   pass: RealCorpusPass,
 ): Approved {
+  return realBuildApproval(cfg, host, pass, false);
+}
+
+/**
+ * `kw build` 真路径的受闸装配(CONTRACT §19.26-w9,**唯一**对 build 条件解除 Q3 闸的入口):与 `approveForRealBuild` 同一份装配,差别只有
+ * 放行 `protocol: responses` 的非回环端点。放行的前提由调用方(`cmdBuild` 的真路径)保证:通过物已签发、预算已核对、随后必经 attempt 登记
+ * (管线 `attemptGuard`)与出站扫描(装配必带)才会有请求;`approveForRealBuild`(旧入口 / 其它调用方)仍拦。
+ */
+export function approveForRegisteredBuild(
+  cfg: ValidatedConfig,
+  host: CliHost,
+  pass: RealCorpusPass,
+): Approved {
+  return realBuildApproval(cfg, host, pass, true);
+}
+
+function realBuildApproval(
+  cfg: ValidatedConfig,
+  host: CliHost,
+  pass: RealCorpusPass,
+  remoteResponses: boolean,
+): Approved {
   if (!isRealCorpusPass(pass) || pass.kind !== 'build')
     throw new KwError('E_REAL_CORPUS_GATE', { reason: 'pass' });
   if (cfg.storage.backend !== 'local')
@@ -581,6 +603,8 @@ export function approveForRealBuild(
     categories: [pass.corpus.lock.category],
     purposes: pass.purposes,
     egress: 'gated',
+    // MUTATION-ANCHOR: M-WIRE-BUILD-Q3-SCOPED(approveForRealBuild 也放行 / 受闸入口不放行 -> 旧路径非回环 responses 被放行 / 受闸路径仍被拦,条件解除用例红)
+    ...(remoteResponses ? { allowRemoteResponses: true as const } : {}),
     pinnedEndpoint: pass.endpoint,
     models: pass.models,
     protocol: pass.protocol,
@@ -786,8 +810,8 @@ export function wirePipeline(
      */
     provenance: Provenance | null;
     /**
-     * attempt 登记绑定(§19.26-w4):**必填键**,漏传 = 编译失败,不会静默退回无登记的真装配。`null` 只给专测其它闸的夹具装配与 `cmdBuild`
-     * 尚未接登记的现状(命名残余,由 kw build 真路径接线块替换;生产端口恒拒使其不可达,依赖闸钉住 `attempt: null` 只出现在 cli/main.ts)。
+     * attempt 登记绑定(§19.26-w4):**必填键**,漏传 = 编译失败,不会静默退回无登记的真装配。`null` 只给专测其它闸的夹具装配;
+     * `kw build` 真路径恒传登记库签发的能力(§19.26-w9;依赖闸钉住 `src/` 内零处 `attempt: null`)。
      */
     attempt: RealWire | null;
   },

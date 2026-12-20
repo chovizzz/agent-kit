@@ -9,7 +9,7 @@ import { importsOf, srcFiles } from '../helpers/deps.js';
  * - 真实现 `createBatchQuotaBudgetPort`(`realcorpus/batch-budget-port.ts`;核对模块只以**类型**方式引其请求类型)与账本只读视图 `createQuotaChargedView`
  *   (`budget/quota-view.ts`):值导入者恰为 `cli/synthetic-gate.ts`(换线位置,§19.26-ws),名字只在该文件出现。
  * - `verifyBatchBudget`(`cli/batch-budget-verify.ts`):只被 `cli/synthetic-gate.ts` 引用;`cli/compose.ts` 另引其凭证品牌核对 `isBatchBudgetApproval`(不引 `verifyBatchBudget`)。
- * - `build_id` 构造只在 `budget/quota-id.ts`:`realBuildId` 除其自身外只在 `cli/synthetic-gate.ts` 出现(W6:额度归属键);其模块只被 accounting / gate / synthetic-gate 引用。
+ * - `build_id` 构造只在 `budget/quota-id.ts`:`realBuildId` 除其自身外只在 `cli/synthetic-gate.ts`(W6:额度归属键)与 `cli/build-attempt.ts`(W9:build 真路径同一约定)出现;其模块只被 accounting / gate / synthetic-gate / build-attempt 引用。
  */
 const importersOf = (
   files: ReadonlyArray<{ rel: string; text: string }>,
@@ -41,6 +41,7 @@ const VERIFY = 'cli/batch-budget-verify.ts';
 const VIEW = 'budget/quota-view.ts';
 const QID = 'budget/quota-id.ts';
 const SYNTH_GATE = 'cli/synthetic-gate.ts';
+const BUILD_ATTEMPT = 'cli/build-attempt.ts';
 
 describe('依赖闸:合成批额度端口 / 核对 / 视图的导入者只有换线位置', () => {
   const files = srcFiles();
@@ -84,11 +85,12 @@ describe('依赖闸:合成批额度端口 / 核对 / 视图的导入者只有换
     expect(importersOf(files, VERIFY).sort()).toEqual(['cli/compose.ts', SYNTH_GATE]);
     expect(mentioning(files, 'verifyBatchBudget', VERIFY)).toEqual([SYNTH_GATE]);
   });
-  it('build_id 构造收口:realBuildId 只在 quota-id 模块与 synthetic-gate;其模块只被 accounting / gate / synthetic-gate 引用', () => {
-    expect(mentioning(files, 'realBuildId', QID)).toEqual([SYNTH_GATE]);
+  it('build_id 构造收口:realBuildId 只在 quota-id 模块、synthetic-gate 与 build-attempt(W9);其模块只被 accounting / gate / synthetic-gate / build-attempt 引用', () => {
+    expect(mentioning(files, 'realBuildId', QID).sort()).toEqual([BUILD_ATTEMPT, SYNTH_GATE]);
     expect(importersOf(files, QID).sort()).toEqual([
       'budget/accounting.ts',
       'budget/gate.ts',
+      BUILD_ATTEMPT,
       SYNTH_GATE,
     ]);
   });
