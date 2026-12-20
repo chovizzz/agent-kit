@@ -61,6 +61,9 @@ import { canonicalJson, sha256Hex } from '../util/hash.js';
 import type { PipelineDeps } from '../pipeline/pipeline.js';
 import { createScanner } from '../scan/scanner.js';
 import { createSourceReader } from '../source/reader.js';
+import { deepFreeze } from '../eval/freeze.js';
+import { isBatchBudgetApproval } from './batch-budget-verify.js';
+import type { BatchBudgetApproval } from './batch-budget-verify.js';
 import { attemptGuardOf } from './attempt-wire.js';
 import type { RealWire } from './attempt-wire.js';
 import type { AdapterFactory, CliHost } from './host.js';
@@ -590,6 +593,50 @@ export function approveForRealBuild(
   });
 }
 
+/**
+ * 合成批受闸入口的装配(CONTRACT §19.26-w6):**只收 `verifyBatchBudget` 签发的凭证**(运行时再核品牌),审批范围 = verify × `synthetic-judge-eval`,
+ * 端点钉死为入口给出的(闸前读到的)那个;`models` / `protocol` 取装配入口的深冻结快照,装配后改调用方配置不生效。
+ * 凭证里的「协议版本 / 判定模型名 / 重试上限」必须等于本次装配用的配置(`synth_identity`,先于任何工厂与凭据读取)。
+ * `allowRemoteResponses: true` **只在这里**传入(依赖闸钉住):`kw build` / 旧 eval-judge 路径对非回环 responses 仍被拦(§19.11,条件解除)。
+ * 本函数不读 key 以外的任何东西;key 的存在检查在 `constructHttp` 内,且只有生产凭据检查通过后才会走到这里(`cli/synthetic-gate.ts`)。
+ */
+export function approveForSyntheticBatch(
+  cfg: ValidatedConfig,
+  host: CliHost,
+  approval: BatchBudgetApproval,
+  endpoint: string,
+): Approved {
+  if (!isBatchBudgetApproval(approval))
+    throw new KwError('E_REAL_CORPUS_GATE', { reason: 'synth_approval' });
+  if (cfg.storage.backend !== 'local')
+    throw new KwError('E_BACKEND_UNAVAILABLE', { backend: cfg.storage.backend });
+  const adapter = cfg.model.adapter;
+  if (adapter !== 'gateway' && adapter !== 'claude-api')
+    throw new KwError('E_ADAPTER_UNAVAILABLE', { adapter });
+  const models = cfg.model.models;
+  if (models === undefined) throw new KwError('E_CONFIG_HALF', { path: 'model.models' });
+  const snapshot = deepFreeze(structuredClone({ ...models }));
+  const protocol = cfg.model.protocol;
+  // 凭证与装配的身份绑定:协议版本 / 判定模型 / 重试上限任一不符 -> 拒(换协议后旧确认不得借旧凭证装配)
+  // MUTATION-ANCHOR: M-WIRE-IDENTITY-BOUND(去掉 -> 验证后改协议 / 判定模型 / 重试上限,仍用旧凭证装配并发送)
+  if (
+    approval.wire_version !== httpWireVersion(adapter, protocol) ||
+    approval.model !== snapshot.verify ||
+    approval.retry_max_attempts !== cfg.model.retry.max_attempts
+  )
+    throw new KwError('E_REAL_CORPUS_GATE', { reason: 'synth_identity' });
+  // MUTATION-ANCHOR: M-WIRE-REMOTE-RESPONSES-SYNTH-ONLY(把 allowRemoteResponses 挪到别的装配入口 -> kw build / 旧路径的非回环 responses 被放行)
+  return constructHttp(cfg, host, adapter, {
+    categories: [JUDGE_EVAL_CATEGORY],
+    purposes: ['verify'],
+    egress: 'gated',
+    allowRemoteResponses: true,
+    pinnedEndpoint: endpoint,
+    models: snapshot,
+    ...(protocol !== undefined ? { protocol } : {}),
+  });
+}
+
 export function timerOf(host: Pick<CliHost, 'scheduler'>): Timer {
   return {
     every(ms, fn) {
@@ -689,6 +736,8 @@ export function wireModel(
     corpus: cfg.project.corpus,
     adapterBound: a.adapter.bound,
     scheduler: host.scheduler,
+    // 额度层(§19.26-w6):合成批 / 真路径的额度归属与确认额度;缺省 = 行为不变
+    ...(real?.quota !== undefined ? { quota: real.quota } : {}),
   });
   a.dispatch.bind(budget, buildId);
   // 载荷快照里的协议 / 模型身份在装配时固定一次(之后改配置对象不改变已冻结载荷的记录)

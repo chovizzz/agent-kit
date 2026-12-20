@@ -694,13 +694,13 @@ describe('依赖闸:自测 / 编排器 / CLI(KW5 S5.5-c2)', () => {
   it('cli/ 对 leakscan/ 的导入只有 leakscan/runner.js(host.ts / leak-scan.ts / bin.ts);seal.ts 在 leakscan/ 之外无导入者', () => {
     const cli = all.filter((f) => f.rel.startsWith('cli/'));
     const used = new Set(cli.flatMap((f) => leakTargets(f.rel, f.text)));
-    // KW5 A2(§19.26-wa2):外壳自己核验登记根,另允许 registry-root.js(只此一处引用者:cli/leak-scan.ts)
+    // KW5 A2(§19.26-wa2):外壳自己核验登记根,另允许 registry-root.js;W6:合成批受闸入口(子进程一侧)经 cli/attempt-wire.ts 再核一次——引用者恰这两处
     expect([...used].sort()).toEqual(['leakscan/registry-root.js', 'leakscan/runner.js']);
     expect(
       cli
         .filter((f) => leakTargets(f.rel, f.text).includes('leakscan/registry-root.js'))
         .map((f) => f.rel),
-    ).toEqual(['cli/leak-scan.ts']);
+    ).toEqual(['cli/attempt-wire.ts', 'cli/leak-scan.ts']);
     expect(cli.filter((f) => leakTargets(f.rel, f.text).length > 0).map((f) => f.rel)).toEqual(
       expect.arrayContaining(['cli/bin.ts', 'cli/host.ts', 'cli/leak-scan.ts']),
     );
