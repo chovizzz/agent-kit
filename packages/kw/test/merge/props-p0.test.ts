@@ -11,7 +11,10 @@ import type { RecSpec } from '../helpers/records.js';
  * 对任意输入,把其中若干条替换成「同 id 不同内容」的变体并同时保留原记录,换序后合并结果必须相同。
  * (不改 props.test.ts 的 specArb / envArb:固定种子下改生成器会让既有性质的样本流整体漂移。)
  */
-const RUNS = { numRuns: 1000, seed: 20261210 } as const;
+// 1000 轮分成 4 个用例各 250 轮(种子逐个 +1):总轮数不变,每个用例各自在 20s 上限内有余量;
+// 单个用例 1000 轮在满载机上要 4 倍以上的 CPU 排队才会超限,拆开后同样负载下每个用例只付四分之一。
+const SHARDS = 4;
+const RUNS = (i: number) => ({ numRuns: 1000 / SHARDS, seed: 20261210 + i }) as const;
 const kit = makeKit({ cacheFrozenVerify: true });
 
 const specArb = fc.record({
@@ -71,34 +74,37 @@ function variant(r: IssuedRecord, flip: number): IssuedRecord {
 }
 
 describe('PM2b 同 record_id 不同内容:换序结果相同(P0)', () => {
-  it('变体与原记录同时输入,任意顺序合并结果深度相等', () => {
-    fc.assert(
-      fc.property(
-        fc.array(specArb, { minLength: 1, maxLength: 6 }),
-        fc.array(fc.nat(60), { minLength: 6, maxLength: 6 }),
-        fc.array(fc.nat(), { minLength: 12, maxLength: 12 }),
-        (specs, flips, rnd) => {
-          const base = specs.map((s, n) => recOf(strip(s), n));
-          const vars = base.map((r, i) => variantOf(r, flips[i] as number));
-          // 构造性断言:变体确实与原记录同 id 而内容不同(否则本性质空转)
-          for (let i = 0; i < base.length; i++) {
-            expect(vars[i]?.record_id).toBe(base[i]?.record_id);
-          }
-          const all = [...base, ...vars];
-          const shuffled = all
-            .map((r, i) => ({ r, i, k: rnd[i] as number }))
-            .sort((a, b) => a.k - b.k || a.i - b.i) // 键可重复:以下标破平,排列确定、可复现
-            .map((x) => x.r);
-          expect(shuffled).toHaveLength(all.length); // 是 all 的一个排列(不丢不重)
-          expect(new Set(shuffled).size).toBe(all.length);
-          const expected = kit.merge(all);
-          expect(kit.merge(shuffled)).toEqual(expected);
-          expect(kit.merge([...vars, ...base])).toEqual(expected);
-        },
-      ),
-      RUNS,
-    );
-  });
+  it.each(Array.from({ length: SHARDS }, (_, i) => i))(
+    '变体与原记录同时输入,任意顺序合并结果深度相等(分片 %i)',
+    (shard) => {
+      fc.assert(
+        fc.property(
+          fc.array(specArb, { minLength: 1, maxLength: 6 }),
+          fc.array(fc.nat(60), { minLength: 6, maxLength: 6 }),
+          fc.array(fc.nat(), { minLength: 12, maxLength: 12 }),
+          (specs, flips, rnd) => {
+            const base = specs.map((s, n) => recOf(strip(s), n));
+            const vars = base.map((r, i) => variantOf(r, flips[i] as number));
+            // 构造性断言:变体确实与原记录同 id 而内容不同(否则本性质空转)
+            for (let i = 0; i < base.length; i++) {
+              expect(vars[i]?.record_id).toBe(base[i]?.record_id);
+            }
+            const all = [...base, ...vars];
+            const shuffled = all
+              .map((r, i) => ({ r, i, k: rnd[i] as number }))
+              .sort((a, b) => a.k - b.k || a.i - b.i) // 键可重复:以下标破平,排列确定、可复现
+              .map((x) => x.r);
+            expect(shuffled).toHaveLength(all.length); // 是 all 的一个排列(不丢不重)
+            expect(new Set(shuffled).size).toBe(all.length);
+            const expected = kit.merge(all);
+            expect(kit.merge(shuffled)).toEqual(expected);
+            expect(kit.merge([...vars, ...base])).toEqual(expected);
+          },
+        ),
+        RUNS(shard),
+      );
+    },
+  );
   it('生成器确有「内容不同」的变体(防空转)', () => {
     const r = kit.rec({ value: 'a', authority: 50, eff: true, n: 0 });
     const v = variant(r, 0); // flip%2==0 -> authority 90 != 50
