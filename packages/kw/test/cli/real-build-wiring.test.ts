@@ -1227,6 +1227,8 @@ describe('KW5 W9:kw build 真路径的登记、build_id 与额度绑定', () => 
   it('同 run_id 第二次:E_REGISTRY{run_id_reused},在登记之前:不再装配、不再请求、start 字节不变', async () => {
     const w = await w9World();
     await settle9(w.run());
+    // 先断言第一次已登记(start 已落盘),再取字节:第一次被拒时以断言失败呈现,不让读文件的错误原样冒出
+    expect(w.s.mem.exists(startPathOf())).toBe(true);
     const bytes = Buffer.from(w.s.mem.readBytes(startPathOf()));
     const calls = w.t.adapterCalls;
     const wired = wireSpy.calls.length;
