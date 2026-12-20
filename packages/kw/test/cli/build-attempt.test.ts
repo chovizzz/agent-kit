@@ -194,13 +194,25 @@ describe('build_id 与额度身份同源(P-W9a)', () => {
     .array(fc.constantFrom(...'abcdefghij0123456789-'), { minLength: 1, maxLength: 40 })
     .map((a) => a.join(''))
     .filter((s) => /^[a-z0-9]/.test(s));
+  // 先显式断言「应成功」:换参 / 形状拒绝时以断言失败呈现(而不是抛出的 KwError)
+  const idOf = (q: string, r: string): string => {
+    try {
+      return buildIdOfRun(q, r);
+    } catch {
+      return 'THREW';
+    }
+  };
+  it('固定样例:build_id = q<额度身份>-<run_id>(额度身份在前,run_id 作 nonce 在后)', () => {
+    expect(idOf(h64('q'), RUN)).toBe(`q${h64('q')}-${RUN}`);
+    expect(quotaOfBuildId(idOf(h64('q'), RUN))).toBe(h64('q'));
+  });
   it('属性:buildIdOfRun 由 quota_id 与 run_id 唯一确定;quotaOfBuildId 取回同一个额度身份;任一变则 build_id 变', async () => {
     await holds(
       fc.property(hex, hex, runIdArb, runIdArb, (q1, q2, r1, r2) => {
-        const id = buildIdOfRun(q1, r1);
+        const id = idOf(q1, r1);
         expect(quotaOfBuildId(id)).toBe(q1);
         expect(id.endsWith(`-${r1}`)).toBe(true);
-        expect(buildIdOfRun(q2, r2) === id).toBe(q1 === q2 && r1 === r2);
+        expect(idOf(q2, r2) === id).toBe(q1 === q2 && r1 === r2);
       }),
     );
   });

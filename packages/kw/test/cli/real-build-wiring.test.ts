@@ -1295,7 +1295,13 @@ describe('KW5 W9:Q3 闸(responses + 非回环)对 kw build 的条件解除', () 
     );
     expect(calls).toEqual([]);
     // 受闸入口:放行,构造一次
-    const a = approveForRegisteredBuild(s.cfg, host, pass);
+    // 先显式断言「应放行」:被拒时以断言失败呈现(而不是抛出的 KwError)
+    let a!: ReturnType<typeof approveForRegisteredBuild>;
+    expect(
+      gateReasonOf(() => {
+        a = approveForRegisteredBuild(s.cfg, host, pass);
+      }),
+    ).toBe('NO_ERROR');
     expect(calls).toEqual(['transport', 'adapter']);
     // 发送侧同口径放行(不是空端点):目的地仍钉死在通过物的端点
     const dest = a.resolveDestination().endpoint;
