@@ -14,14 +14,17 @@ import { NO_PAUSE, RSI_RESUME_RECHECK, tripBreaker } from '../../../src/rsi/pers
 import { readDir, readText } from '../../../src/io/read-fs.js';
 
 const SRC = path.resolve(import.meta.dirname, '../../../src');
+/** 目录并发展开:机器忙时顺序 await 的往返延迟会累加成秒级墙钟(工作量不变,只是不再串行排队)。 */
 async function walk(d: string): Promise<string[]> {
-  const out: string[] = [];
-  for (const e of await readDir(d)) {
-    const p = path.join(d, e.name);
-    if (e.isDirectory) out.push(...(await walk(p)));
-    else if (e.isFile && e.name.endsWith('.ts')) out.push(p);
-  }
-  return out;
+  const entries = await readDir(d);
+  const parts = await Promise.all(
+    entries.map(async (e): Promise<string[]> => {
+      const p = path.join(d, e.name);
+      if (e.isDirectory) return walk(p);
+      return e.isFile && e.name.endsWith('.ts') ? [p] : [];
+    }),
+  );
+  return parts.flat();
 }
 const rel = (f: string): string => path.relative(SRC, f).split(path.sep).join('/');
 /** 只数**代码里的字符串字面量**(AST):注释 / 文档里提到码名不算触发点(那会让守卫对文字敏感而不是对接线敏感)。一次解析收齐全部字面量文本。 */
@@ -46,9 +49,8 @@ type SrcFile = { rel: string; text: string; lits?: Set<string> };
 let srcFiles: Promise<SrcFile[]> | undefined;
 const allFiles = (): Promise<SrcFile[]> =>
   (srcFiles ??= (async () => {
-    const out: SrcFile[] = [];
-    for (const f of await walk(SRC)) out.push({ rel: rel(f), text: await readText(f) });
-    return out;
+    const files = (await walk(SRC)).sort();
+    return Promise.all(files.map(async (f) => ({ rel: rel(f), text: await readText(f) })));
   })().catch((e: unknown) => {
     srcFiles = undefined; // 失败不缓存
     throw e;
