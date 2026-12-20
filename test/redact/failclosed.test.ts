@@ -1,13 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { RedactError } from '../../src/redact/types.js';
 import { createRedactor } from '../../src/redact/index.js';
-import { fakeSk, newRedactor, placeholder, prng, rep, randomString, ALNUM } from './helpers.js';
-
-/** CPU 时间钟(毫秒):机器忙时的排队等待不计入;灾难性回溯 / 挂起烧的是 CPU,阈值不变仍会红。 */
-const cpuNow = (): number => {
-  const c = process.cpuUsage();
-  return (c.user + c.system) / 1000;
-};
+import { cpuNow, fakeSk, newRedactor, placeholder, prng, rep, randomString, ALNUM } from './helpers.js';
 
 describe('fail-closed', () => {
   it('超时:注入时钟,第二遍超时 => clean=false + 合成命中(不含文本),apply => timeout', () => {
@@ -128,7 +122,7 @@ describe('ReDoS 对抗输入(每条规则的线性写法)', () => {
   });
 
   it('默认 50ms 预算下对抗输入:要么在预算内完成,要么 fail-closed(timeout),都是有限时间', () => {
-    // 预算与耗时都按 CPU 时间计(经 now 注入):墙钟下机器忙会让 50ms 预算与 1500ms 上限被排队时间吃掉
+    // 预算与耗时都按 CPU 时间计(经 now 注入):墙钟下机器忙会让 1500ms 上限被排队时间吃掉(50ms 预算只会变成 timeout,本就允许)。默认墙钟接线由「64K 在 50ms 预算内完成」用例覆盖
     const r = createRedactor(
       { timeout_ms: 50, allowed_url_hosts: ['github.com'] },
       { now: cpuNow },

@@ -108,7 +108,8 @@ function writeCorpus(root: string, over: Record<string, string> = {}): void {
  */
 const templates = new Map<string, Promise<{ dir: string; commitA: string }>>();
 afterAll(async () => {
-  for (const t of templates.values()) rmSync((await t).dir, { recursive: true, force: true });
+  for (const r of await Promise.allSettled(templates.values()))
+    if (r.status === 'fulfilled') rmSync(r.value.dir, { recursive: true, force: true });
 });
 
 async function buildTemplate(
@@ -134,6 +135,7 @@ async function makeRepo(
   if (t === undefined) {
     t = buildTemplate(over);
     templates.set(key, t);
+    t.catch(() => templates.delete(key)); // 建失败不缓存
   }
   const tpl = await t;
   const repo = join(base(), 'repo');

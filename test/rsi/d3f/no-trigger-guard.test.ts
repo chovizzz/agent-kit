@@ -45,7 +45,10 @@ const allLiterals = (): Promise<Array<[string, Set<string>]>> =>
     const out: Array<[string, Set<string>]> = [];
     for (const f of await walk(SRC)) out.push([rel(f), literalsOf(await readText(f))]);
     return out;
-  })());
+  })().catch((e: unknown) => {
+    srcLiterals = undefined; // 失败不缓存
+    throw e;
+  }));
 async function mentions(code: string): Promise<string[]> {
   const hits: string[] = [];
   for (const [f, lits] of await allLiterals()) if (lits.has(code)) hits.push(f);
