@@ -1,5 +1,6 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
+import { deepFreeze } from '../../src/eval/freeze.js';
 import { factIdFor } from '../../src/merge/merger.js';
 import type {
   Fact,
@@ -15,7 +16,7 @@ import type { RecSpec } from '../helpers/records.js';
 /** 固定种子 + 每条性质 >= 1000 次(ROADMAP 1a 放行线 2)。种子变更须走评审:回归集靠它复现。 */
 const RUNS = { numRuns: 1000, seed: 20261209 } as const;
 
-const kit = makeKit();
+const kit = makeKit({ cacheFrozenVerify: true });
 
 const VALUES = ['a', 'b', 'c', 'd'] as const;
 const KEYS = ['k1', 'k2'] as const;
@@ -36,8 +37,22 @@ const specsArb = fc.array(specArb, { maxLength: 12 });
 
 const stripUndef = (s: Spec): Spec =>
   Object.fromEntries(Object.entries(s).filter(([, v]) => v !== undefined)) as Spec;
-const build = (specs: Spec[]): IssuedRecord[] =>
-  specs.map((s, n) => kit.rec({ ...stripUndef(s), n }));
+/**
+ * 构造缓存(只提速,输入与断言不变):本文件各性质共用同一个固定种子,多数性质的第一个生成器又都是 envArb,
+ * 所以它们按顺序看到的是同一串 specs;逐个性质重复构造(多次摘要 + 一次签名)是纯重复。
+ * 键是规格的完整 JSON,值是深冻结的记录数组,各性质只读使用(派生记录一律展开成新对象再签名);
+ * 合并若改写入参会当场抛 TypeError 而红,不会悄悄污染别的性质。
+ */
+const buildMemo = new Map<string, readonly IssuedRecord[]>();
+const build = (specs: Spec[]): IssuedRecord[] => {
+  const k = JSON.stringify(specs);
+  let r = buildMemo.get(k);
+  if (r === undefined) {
+    r = deepFreeze(specs.map((s, n) => kit.rec({ ...stripUndef(s), n })));
+    buildMemo.set(k, r);
+  }
+  return r as IssuedRecord[];
+};
 
 const hintArb = fc.record({
   key: fc.constantFrom(...KEYS),

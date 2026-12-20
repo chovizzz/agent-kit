@@ -12,7 +12,7 @@ import type { RecSpec } from '../helpers/records.js';
  * (不改 props.test.ts 的 specArb / envArb:固定种子下改生成器会让既有性质的样本流整体漂移。)
  */
 const RUNS = { numRuns: 1000, seed: 20261210 } as const;
-const kit = makeKit();
+const kit = makeKit({ cacheFrozenVerify: true });
 
 const specArb = fc.record({
   value: fc.constantFrom('a', 'b', 'c'),

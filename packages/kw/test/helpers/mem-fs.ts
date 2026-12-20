@@ -106,6 +106,29 @@ export class MemFs implements FsPort {
   }
 
   // ---- 测试辅助 ----
+  /**
+   * 深拷贝整棵树(保留 inode 编号、硬链接共享、mtime 与计数器),供「同一前缀状态上反复做不同分叉」的用例使用,
+   * 省去每个分叉重做相同的前置步骤。只允许在无打开句柄时调用(句柄属于原实例,不随拷贝带走)。
+   * 数据缓冲区在本类里从不就地改写(写入一律换新数组),拷贝时各自 slice 一份,分叉之间互不可见。
+   */
+  clone(): MemFs {
+    if (this.fds.size > 0 || this.dirHandles > 0) throw new Error('MemFs.clone: open handles');
+    const c = new MemFs(this.uid);
+    const seen = new Map<MNode, MNode>();
+    const cp = (n: MNode): MNode => {
+      const hit = seen.get(n);
+      if (hit !== undefined) return hit;
+      const m: MNode = { ...n, data: n.data.slice(), children: new Map() };
+      seen.set(n, m);
+      for (const [k, v] of n.children) m.children.set(k, cp(v));
+      return m;
+    };
+    (c as { root: MNode }).root = cp(this.root);
+    c.nextId = this.nextId;
+    c.clock = this.clock;
+    c.nextFd = this.nextFd;
+    return c;
+  }
   /** 当前仍未关闭的句柄数(文件 fd + 目录句柄):用于断言「不泄漏」。 */
   openHandleCount(): number {
     return this.fds.size + this.dirHandles;

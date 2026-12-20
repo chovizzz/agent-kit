@@ -87,9 +87,12 @@ export function baseConfig(): ValidatedConfig {
 }
 
 export function makeWorld(): World {
-  const mem = new MemFs();
+  return worldOn(new MemFs(), baseConfig());
+}
+
+/** 在已有的 MemFs / 配置上装一个 World(`MemFs.clone()` 之后的分叉用它;配置由调用方保证已是独立副本)。 */
+export function worldOn(mem: MemFs, cfg: ValidatedConfig): World {
   const rec = new RecordingFs(mem);
-  const cfg = baseConfig();
   const w: World = {
     mem,
     rec,

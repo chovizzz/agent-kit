@@ -149,9 +149,14 @@ describe('T6.1 提交前任一点失败 / 杀进程:current 字节不变', () =>
     await base.proc({ fs: probe }).pub.publish(await base.req(2, 0));
     const total = probe.count;
     expect(total).toBeGreaterThan(20);
+    // 每个注入点都从「已发布 g1」这同一个前置状态出发:前置(封存快照、首次发布)只做一次,
+    // 各点在其深拷贝上独立运行(fork 的 mem / 预算 / 时钟各自一份),与逐点重做前置的状态内容相同(仅 inode 编号因快照提前封存而不同,用例不依赖它)。
+    const seed = makePubEnv();
+    await seed.proc().pub.publish(await seed.req(1, 0));
+    await seed.req(2, 0);
+    await seed.req(3, 0);
     for (let k = 0; k < total; k++) {
-      const e = makePubEnv();
-      await e.proc().pub.publish(await e.req(1, 0));
+      const e = seed.fork();
       const before = currentText(e.mem);
       const f = new FaultFs(e.mem);
       let idx = 0;
