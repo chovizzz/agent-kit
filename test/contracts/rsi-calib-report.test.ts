@@ -20,7 +20,14 @@ const crit = (status: string): Crit[] =>
     value: status === 'missing' ? null : 0.5,
     threshold: 0.8,
   }));
-const ni = { target_bound: 1.15, power_at_rr_one: 0.4, calibrated_bound: 1.28, usable: true };
+// 工厂而非共享对象:额外键负例会原地改子对象,共享引用会污染后续所有夹具
+const mkNi = (): Record<string, any> => ({
+  target_bound: 1.15,
+  power_at_rr_one: 0.4,
+  calibrated_bound: 1.28,
+  usable: true,
+});
+const ni = mkNi();
 const base = (): Record<string, any> => ({
   schema_version: 1,
   calib_version: 1,
@@ -59,7 +66,7 @@ const base = (): Record<string, any> => ({
       power_at_target_rr: null,
     },
   ],
-  noninferiority: { c1: ni, c2: ni, c3: ni },
+  noninferiority: { c1: mkNi(), c2: mkNi(), c3: mkNi() },
   label: { conclusion: 'usable', negative_control_sig_share: 0.05, split_spearman: 0.7 },
   missingness: { conclusion: 'negligible', p: 0.4 },
   would_adopt: null,
