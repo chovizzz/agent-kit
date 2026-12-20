@@ -1,7 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import { RedactError } from '../../src/redact/types.js';
 import { createRedactor } from '../../src/redact/index.js';
-import { cpuNow, fakeSk, newRedactor, placeholder, prng, rep, randomString, ALNUM } from './helpers.js';
+import {
+  cpuNow,
+  fakeSk,
+  newRedactor,
+  placeholder,
+  prng,
+  rep,
+  randomString,
+  ALNUM,
+} from './helpers.js';
 
 describe('fail-closed', () => {
   it('超时:注入时钟,第二遍超时 => clean=false + 合成命中(不含文本),apply => timeout', () => {
