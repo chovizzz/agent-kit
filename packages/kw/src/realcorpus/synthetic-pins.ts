@@ -23,8 +23,9 @@ export function readSyntheticPins(
 ): SyntheticPins {
   const known = new Set<string>(Object.values(SYNTH_PIN_ENV));
   // MUTATION-ANCHOR: M-WIRE-PINS-ONLY(带前缀的未知名不拒 / 多读第三个变量 / 缺任一已知变量不拒 -> 合成 pin 用例红)
-  for (const k of Object.keys(env))
+  for (const k of Object.keys(env)) {
     if (k.startsWith(SYNTH_PIN_ENV_PREFIX) && !known.has(k)) throw pinsError('unknown_name');
+  }
   const acceptance = env[SYNTH_PIN_ENV.acceptance];
   const budget = env[SYNTH_PIN_ENV.budget];
   if (typeof acceptance !== 'string' || !HEX64.test(acceptance)) throw pinsError('bad_acceptance');
