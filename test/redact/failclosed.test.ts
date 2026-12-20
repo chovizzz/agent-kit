@@ -3,6 +3,12 @@ import { RedactError } from '../../src/redact/types.js';
 import { createRedactor } from '../../src/redact/index.js';
 import { fakeSk, newRedactor, placeholder, prng, rep, randomString, ALNUM } from './helpers.js';
 
+/** CPU 时间钟(毫秒):机器忙时的排队等待不计入;灾难性回溯 / 挂起烧的是 CPU,阈值不变仍会红。 */
+const cpuNow = (): number => {
+  const c = process.cpuUsage();
+  return (c.user + c.system) / 1000;
+};
+
 describe('fail-closed', () => {
   it('超时:注入时钟,第二遍超时 => clean=false + 合成命中(不含文本),apply => timeout', () => {
     let t = 0;
@@ -103,16 +109,16 @@ describe('ReDoS 对抗输入(每条规则的线性写法)', () => {
         sensitive_words: ['张三科技', 'Acme Corp'],
         allowed_url_hosts: ['github.com'],
       },
-      { internalDomains: ['corp.acme-fake.dev'] },
+      { internalDomains: ['corp.acme-fake.dev'], now: cpuNow },
     );
     const benign = rep('The quick brown fox jumps over the lazy dog 12345. ', N);
-    const t0 = performance.now();
+    const t0 = cpuNow();
     r.apply(benign);
-    const base = Math.max(performance.now() - t0, 5);
+    const base = Math.max(cpuNow() - t0, 5);
     for (const [name, input] of Object.entries(cases)) {
-      const s = performance.now();
+      const s = cpuNow();
       const res = r.apply(input);
-      const dt = performance.now() - s;
+      const dt = cpuNow() - s;
       expect(res.ok === true || res.reason !== undefined, name).toBe(true);
       // 线性写法下对抗输入不应比良性文本慢两个数量级;绝对上限只防"真的挂起"
       expect(dt, `${name} ${dt.toFixed(0)}ms (base ${base.toFixed(0)}ms)`).toBeLessThan(
@@ -122,11 +128,15 @@ describe('ReDoS 对抗输入(每条规则的线性写法)', () => {
   });
 
   it('默认 50ms 预算下对抗输入:要么在预算内完成,要么 fail-closed(timeout),都是有限时间', () => {
-    const r = createRedactor({ timeout_ms: 50, allowed_url_hosts: ['github.com'] });
+    // 预算与耗时都按 CPU 时间计(经 now 注入):墙钟下机器忙会让 50ms 预算与 1500ms 上限被排队时间吃掉
+    const r = createRedactor(
+      { timeout_ms: 50, allowed_url_hosts: ['github.com'] },
+      { now: cpuNow },
+    );
     for (const [name, input] of Object.entries(cases)) {
-      const s = performance.now();
+      const s = cpuNow();
       const res = r.apply(input);
-      const dt = performance.now() - s;
+      const dt = cpuNow() - s;
       expect(res.ok || ['timeout', 'residual', 'error'].includes(res.reason), name).toBe(true);
       expect(dt, name).toBeLessThan(1500);
     }

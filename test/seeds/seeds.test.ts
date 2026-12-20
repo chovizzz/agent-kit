@@ -35,7 +35,9 @@ async function seedFiles(): Promise<Record<string, string>> {
   return out;
 }
 
-const redactor = () => createRedactor({ sensitive_words: [] }, { internalDomains: [] });
+// 本文件验证种子内容与 lint 结果,不是时间预算:时钟冻结 = 预算永不触发(默认 50ms 是墙钟,机器忙时会误 fail-closed)
+const redactor = () =>
+  createRedactor({ sensitive_words: [] }, { internalDomains: [], now: () => 0 });
 const ruleKeys = (f: Record<string, string>): string[] =>
   Object.keys(f)
     .filter((k) => k.startsWith('rules/org/') && k.endsWith('.md'))

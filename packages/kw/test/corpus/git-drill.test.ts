@@ -6,6 +6,7 @@
 import {
   appendFileSync,
   chmodSync,
+  cpSync,
   lstatSync,
   mkdirSync,
   readFileSync,
@@ -16,7 +17,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { createProcessRunner } from '../../src/adapters/cli-runner.js';
 import { exportCorpus } from '../../src/corpus/export.js';
 import { createGitObjects, DENIED_LOCAL_CONFIG_KEYS } from '../../src/corpus/git-process.js';
@@ -100,10 +101,21 @@ function writeCorpus(root: string, over: Record<string, string> = {}): void {
   }
 }
 
-async function makeRepo(
-  over: Record<string, string> = {},
-): Promise<{ repo: string; commitA: string }> {
-  const repo = join(base(), 'repo');
+/**
+ * 基线仓库(init + add + commit + rev-parse,四次真 git 子进程)按 `over` 只建一次,之后每次 `makeRepo` 复制目录树:
+ * 提交时间 / 作者全固定,A 提交号恒定;每个用例仍各得一份独立的可写仓库(之后的改动互不影响)。
+ * 原先每次都重建,一个文件里 15 次 × 4 个子进程,机器忙时子进程启动慢,累计就贴着 20s 上限。
+ */
+const templates = new Map<string, Promise<{ dir: string; commitA: string }>>();
+afterAll(async () => {
+  for (const t of templates.values()) rmSync((await t).dir, { recursive: true, force: true });
+});
+
+async function buildTemplate(
+  over: Record<string, string>,
+): Promise<{ dir: string; commitA: string }> {
+  const dir = allocDrillRoot();
+  const repo = join(dir, 'repo');
   mkdirSync(repo);
   await git(repo, ['init', '-q', '.']);
   // 属性过滤:换行转换 + ident 展开,会在 checkout / archive 时改变字节;cat-file 取原始 blob 不受影响
@@ -111,7 +123,22 @@ async function makeRepo(
   writeCorpus(repo, over);
   await git(repo, ['add', '.gitattributes', ...KW5_WHITELIST_V1]);
   await git(repo, ['commit', '-q', '-m', 'A']);
-  return { repo, commitA: await git(repo, ['rev-parse', 'HEAD']) };
+  return { dir, commitA: await git(repo, ['rev-parse', 'HEAD']) };
+}
+
+async function makeRepo(
+  over: Record<string, string> = {},
+): Promise<{ repo: string; commitA: string }> {
+  const key = JSON.stringify(over);
+  let t = templates.get(key);
+  if (t === undefined) {
+    t = buildTemplate(over);
+    templates.set(key, t);
+  }
+  const tpl = await t;
+  const repo = join(base(), 'repo');
+  cpSync(join(tpl.dir, 'repo'), repo, { recursive: true, preserveTimestamps: true });
+  return { repo, commitA: tpl.commitA };
 }
 
 const exportFrom = async (

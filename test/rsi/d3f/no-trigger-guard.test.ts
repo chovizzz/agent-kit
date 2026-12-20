@@ -24,24 +24,31 @@ async function walk(d: string): Promise<string[]> {
   return out;
 }
 const rel = (f: string): string => path.relative(SRC, f).split(path.sep).join('/');
-/** 只数**代码里的字符串字面量**(AST):注释 / 文档里提到码名不算触发点(那会让守卫对文字敏感而不是对接线敏感) */
-function hasLiteral(text: string, code: string): boolean {
+/** 只数**代码里的字符串字面量**(AST):注释 / 文档里提到码名不算触发点(那会让守卫对文字敏感而不是对接线敏感)。一次解析收齐全部字面量文本。 */
+function literalsOf(text: string): Set<string> {
   const sf = ts.createSourceFile('x.ts', text, ts.ScriptTarget.Latest, true);
-  let found = false;
+  const found = new Set<string>();
   const visit = (n: ts.Node): void => {
-    if (found) return;
-    if ((ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n)) && n.text === code) {
-      found = true;
-      return;
-    }
+    if (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n)) found.add(n.text);
     ts.forEachChild(n, visit);
   };
   visit(sf);
   return found;
 }
+function hasLiteral(text: string, code: string): boolean {
+  return literalsOf(text).has(code);
+}
+/** 全 src 每个文件只读一次、只解析一次(两个用例共用):原先每查一个码名就把整棵 src 重新解析一遍。 */
+let srcLiterals: Promise<Array<[string, Set<string>]>> | undefined;
+const allLiterals = (): Promise<Array<[string, Set<string>]>> =>
+  (srcLiterals ??= (async () => {
+    const out: Array<[string, Set<string>]> = [];
+    for (const f of await walk(SRC)) out.push([rel(f), literalsOf(await readText(f))]);
+    return out;
+  })());
 async function mentions(code: string): Promise<string[]> {
   const hits: string[] = [];
-  for (const f of await walk(SRC)) if (hasLiteral(await readText(f), code)) hits.push(rel(f));
+  for (const [f, lits] of await allLiterals()) if (lits.has(code)) hits.push(f);
   return hits.sort();
 }
 
