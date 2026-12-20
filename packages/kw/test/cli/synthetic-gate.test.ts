@@ -264,6 +264,33 @@ describe('受闸入口:顺序与前缀零(P-W6d:失败点之后的记录计数�
     ).toBe('E_REAL_BUDGET_UNCONFIRMED:quota_exhausted');
   });
 
+  it('目录探测抛出非「不存在」错误 -> 上抛,端口拒为 ledger_unreadable(不当 0、不当目录不存在)', async () => {
+    const w = await syntheticWorld('smoke');
+    const real = w.cli.host.fs;
+    const dir = `${w.cfg.paths.data_dir}/ledger`;
+    const fs = new Proxy(real, {
+      get(t, k) {
+        if (k === 'lstat')
+          return (p: string) => (p === dir ? Promise.reject(new Error('probe-io')) : t.lstat(p));
+        const v = Reflect.get(t, k) as unknown;
+        return typeof v === 'function' ? (v as (...a: unknown[]) => unknown).bind(t) : v;
+      },
+    });
+    const host = { ...w.cli.host, fs };
+    expect(
+      await outcome(
+        verifyBatchBudget({
+          kind: w.kind,
+          cfg: w.cfg,
+          fs: readOnlyFsOf(w.cli.host.fs),
+          fixtureRoot: w.cli.host.fixtureRoot,
+          pins: probePins(w),
+          port: productionBatchPortsOf(host, w.cfg),
+        }),
+      ),
+    ).toBe('E_REAL_BUDGET_UNCONFIRMED:ledger_unreadable');
+  });
+
   it.each([
     ['有值', 'v-set', true],
     ['空串', '', false],
