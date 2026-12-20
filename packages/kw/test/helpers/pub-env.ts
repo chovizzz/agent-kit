@@ -15,7 +15,7 @@ import type { Manifest } from '../../src/ports/types.js';
 import type { RenderedRelease, ReleaseJson } from '../../src/render/types.js';
 import { canonicalJson, sha256Hex, utf8 } from '../../src/util/hash.js';
 import { MemFs } from './mem-fs.js';
-import { makeWorld } from './world.js';
+import { makeWorld, worldOn } from './world.js';
 import type { World } from './world.js';
 
 export const STORE = '/home/u/.kw/demo/store';
@@ -97,6 +97,11 @@ export class FakeBudget implements PublishBudget {
 }
 
 export type PubEnv = {
+  /**
+   * 在当前状态上分叉出一个独立的环境:文件系统深拷贝、预算桩与时钟各自一份,已冻结的快照共享(只读数据)。
+   * 用于「相同前置步骤 + 不同注入点」的枚举:前置只做一次,各分叉互不影响。须在无打开句柄时调用。
+   */
+  fork(): PubEnv;
   mem: MemFs;
   world: World;
   budget: FakeBudget;
@@ -134,17 +139,34 @@ export type PubEnv = {
 
 export function makePubEnv(): PubEnv {
   const w = makeWorld();
+  w.addSource('docs', '/c/docs');
+  w.mem.writeFile('/c/docs/a.md', '# A\nfirst file body line here\n');
+  return assembleEnv(w, new Map(), Date.parse('2026-06-01T08:00:00Z'), new FakeBudget());
+}
+
+function assembleEnv(
+  w: World,
+  snaps: Map<number, { dir: string; manifest: Manifest }>,
+  startMs: number,
+  budget: FakeBudget,
+): PubEnv {
   // 可推进的时钟:锁等待的 sleep 推进它,超时判定才会到达(固定时钟会让等锁死循环)。
-  let nowMs = Date.parse('2026-06-01T08:00:00Z');
+  let nowMs = startMs;
   const clock = { now: () => new Date(nowMs) };
   const mem = w.mem;
-  w.addSource('docs', '/c/docs');
-  mem.writeFile('/c/docs/a.md', '# A\nfirst file body line here\n');
-  const snaps = new Map<number, { dir: string; manifest: Manifest }>();
   const env: PubEnv = {
+    fork() {
+      const forked = new FakeBudget();
+      forked.closed = [...budget.closed];
+      forked.verdicts = [...budget.verdicts];
+      forked.next = budget.next;
+      forked.failClose = budget.failClose;
+      const w2 = worldOn(mem.clone(), { ...w.cfg, sources: [...w.cfg.sources] });
+      return assembleEnv(w2, new Map(snaps), nowMs, forked);
+    },
     mem,
     world: w,
-    budget: new FakeBudget(),
+    budget,
     async snap(gen) {
       const hit = snaps.get(gen);
       if (hit) return hit;

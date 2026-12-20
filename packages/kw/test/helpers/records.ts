@@ -41,24 +41,87 @@ export type Kit = {
   lostFor(records: IssuedRecord[], key?: string): Map<string, LostReason[]>;
 };
 
-export function makeKit(): Kit {
+/** 递归判定是否已冻结(只读判定,不改对象)。 */
+function isDeepFrozen(x: unknown, seen = new Set<object>()): boolean {
+  if (typeof x !== 'object' || x === null) return true;
+  if (!Object.isFrozen(x)) return false;
+  if (seen.has(x)) return true;
+  seen.add(x);
+  for (const v of Object.values(x)) if (!isDeepFrozen(v, seen)) return false;
+  return true;
+}
+
+/**
+ * 验证结果缓存(只提速):对「已深冻结」的记录对象,`verify` 是其内容的纯函数,内容永远不会再变,
+ * 所以同一个对象的验证结果可按对象身份缓存;未冻结的对象(含被篡改的副本)每次都真验。
+ * 合并仍对每条记录调用 `verify`(M-MERGE-MAC 的调用点不变),篡改类负例用未冻结副本,不会命中缓存。
+ */
+function cachedFrozenVerify(auth: RecordAuthenticator): Pick<RecordAuthenticator, 'verify'> {
+  const memo = new WeakMap<object, boolean>();
+  return {
+    verify(r) {
+      const hit = memo.get(r);
+      if (hit !== undefined) return hit;
+      const ok = auth.verify(r);
+      if (isDeepFrozen(r)) memo.set(r, ok);
+      return ok;
+    },
+  };
+}
+
+/** 证据里只取决于 (block, quote) 的纯函数部分(多条记录共用同一 block / quote 时只算一次)。 */
+type EvidencePure = {
+  file_sha256: string;
+  chunk_id: string;
+  source_block_id: string;
+  quote_sha256: string;
+  evidence_id: string;
+};
+const evidenceMemo = new Map<string, EvidencePure>();
+function evidencePure(block: string, quote: string): EvidencePure {
+  const k = `${block}\u0000${quote}`;
+  let e = evidenceMemo.get(k);
+  if (e === undefined) {
+    const file_sha256 = sha256Hex(block);
+    const chunk_id = sha256Hex(`c${block}`).slice(0, 32);
+    const quote_sha256 = sha256Hex(quote);
+    const evidenceBase = {
+      snapshot_id: 'g00000001-aaaaaaaa',
+      file: `docs/${block}.md`,
+      file_sha256,
+      chunk_id,
+      locator: { kind: 'md' as const, start: 0, end: quote.length },
+      quote_sha256,
+    };
+    e = {
+      file_sha256,
+      chunk_id,
+      source_block_id: file_sha256.slice(0, 32),
+      quote_sha256,
+      evidence_id: sha256Canonical(evidenceBase).slice(0, 32),
+    };
+    evidenceMemo.set(k, e);
+  }
+  return e;
+}
+
+export function makeKit(opts: { cacheFrozenVerify?: boolean } = {}): Kit {
   const auth = createAuthenticator();
   const rec = (s: RecSpec): IssuedRecord => {
     const key = s.key ?? 'alpha';
     const block = s.block ?? `blk-${key}-${s.n ?? 0}-${s.value}`;
     const quote = `quote ${s.value} ${s.n ?? 0}`;
-    const evidenceBase = {
+    const pure = evidencePure(block, quote);
+    // 每条记录各持一份新对象(不共享引用):测试里会就地改写记录来造篡改用例。
+    const evidence = {
       snapshot_id: 'g00000001-aaaaaaaa',
       file: `docs/${block}.md`,
-      file_sha256: sha256Hex(block),
-      chunk_id: sha256Hex(`c${block}`).slice(0, 32),
+      file_sha256: pure.file_sha256,
+      chunk_id: pure.chunk_id,
       locator: { kind: 'md' as const, start: 0, end: quote.length },
-      quote_sha256: sha256Hex(quote),
-    };
-    const evidence = {
-      ...evidenceBase,
-      source_block_id: sha256Hex(block).slice(0, 32),
-      evidence_id: sha256Canonical(evidenceBase).slice(0, 32),
+      quote_sha256: pure.quote_sha256,
+      source_block_id: pure.source_block_id,
+      evidence_id: pure.evidence_id,
     };
     const claim: IssuedRecord['claim'] = {
       entity_type: 'task',
@@ -99,7 +162,7 @@ export function makeKit(): Kit {
       verdicts: { entity: 'supported', attribute: 'supported' },
     });
   };
-  const merger = createMerger(auth);
+  const merger = createMerger(opts.cacheFrozenVerify === true ? cachedFrozenVerify(auth) : auth);
   const merge = (records: IssuedRecord[], extra: Partial<MergeInput> = {}): MergeResult =>
     merger.merge({
       records,
