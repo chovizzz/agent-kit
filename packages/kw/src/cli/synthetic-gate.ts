@@ -4,17 +4,20 @@
  *   1 变量名检查(端点 / 密钥名不互相同名、不占 pin / 工具提交 / 配置路径变量名;**读任何环境变量之前**)
  *   2 `egress.synthetic_batch` 缺 -> `synth_unconfigured`
  *   3 两个合成 pin(只读这两个名字)  4 端点(非密)
- *   5 `verifyBatchBudget`(额度端口取自 `productionBatchPortsOf`,生产恒拒,**停在 `port_not_wired`**)
+ *   5 `verifyBatchBudget`(额度端口取自 `productionBatchPortsOf`,生产 = 按额度放行的真端口,§19.26-ws)
  *   6 配置预检(单笔 / 单 attempt / 当日余量)+ 对集预扫描——都先于登记,所以配置不足不产生失联 attempt
- *   7 凭据检查 `productionBatchCredentialReady`(生产恒假;**此前不读任何密钥变量**)
+ *   7 凭据检查 `productionBatchCredentialReady`(生产 = 密钥变量存在且非空;**此前不读任何密钥变量**)
  *   8 `approveForSyntheticBatch`(身份绑定 + 端点钉死)  9 目录准备  10 `registerAttemptStart`(start 落盘后才有能力)
  *   11 `wireModel`(attempt + 额度 + 出站扫描 + 来源标签)  12 跑批  13 终态登记(收尾路径内)
  *
- * **唯一换线位置**:本文件的 `productionBatchPortsOf` 与 `productionBatchCredentialReady`。今天一个恒拒、一个恒假;
- * 换线(预算端口改为 `createBatchQuotaBudgetPort({quota: createQuotaChargedView(ledger)})`、凭据检查改为读环境)是 owner 授权后的**单独提交**,
- * 同时改 `test/gates/batch-budget-deps.test.ts` 与 `test/gates/synthetic-gate-deps.test.ts`。**没有任何运行期开关 / 环境变量 / 旗标能让生产端口放行。**
+ * **唯一换线位置**:本文件的 `productionBatchPortsOf` 与 `productionBatchCredentialReady`(§19.26-ws 已换线:真额度端口 + 真凭据检查)。
+ * **没有任何运行期开关 / 环境变量 / 旗标能让生产端口放行**:授权仍 = owner 签的验收记录 + 预算确认文件 + 两个带外 pin。
  * 测试用 `assembleSyntheticBatchWith` 注入端口 / 凭据检查 / 登记根核验器,生产包装 `assembleSyntheticBatch` 只绑生产常量(与 `assembleAfterGate` 同形)。
  */
+import { createFileLedger } from '../budget/ledger.js';
+import { createQuotaChargedView } from '../budget/quota-view.js';
+import { FsNotFoundError } from '../ports/fs.js';
+import { createBatchQuotaBudgetPort } from '../realcorpus/batch-budget-port.js';
 import { fsPortOfReadOnly, readOnlyFsOf } from '../fs/read-only.js';
 import { mkdirs, writeNewFile } from '../fs/util.js';
 import { strictTodayCharged } from '../budget/today-read.js';
@@ -23,7 +26,6 @@ import type { ValidatedConfig } from '../config/types.js';
 import { JUDGE_PROMPT_VERSION, JUDGE_SYSTEM } from '../model/judge.js';
 import { createSyntheticProvenance } from '../model/synthetic-provenance.js';
 import { KwError } from '../ports/errors.js';
-import { denyAllBatchBudgetPort } from '../realcorpus/batch-budget.js';
 import type { BatchBudgetPort } from '../realcorpus/batch-budget.js';
 import { budgetFail } from '../realcorpus/records.js';
 import { planDigest } from '../realcorpus/run-plan.js';
@@ -38,7 +40,13 @@ import {
   toolCommitShaOf,
 } from './attempt-wire.js';
 import { verifyBatchBudget } from './batch-budget-verify.js';
-import { approveForSyntheticBatch, endpointFromEnv, guardOf, wireModel } from './compose.js';
+import {
+  approveForSyntheticBatch,
+  endpointFromEnv,
+  guardOf,
+  storeEnv,
+  wireModel,
+} from './compose.js';
 import { assertEndpointEnvNames } from './endpoint-names.js';
 import type { CliHost } from './host.js';
 import { loadFrozenPairs } from './judge-pairs-load.js';
@@ -64,17 +72,59 @@ export type SyntheticGateDeps = {
 };
 
 /**
- * 生产额度端口取值点(**换线位置之一**):恒拒占位。`host` / `cfg` 入参是为换线保留的签名(换线时据此建主账本只读视图),今天不使用。
+ * 生产额度端口取值点(**换线位置之一**,§19.26-ws):按额度放行。
+ * 端口 = `createBatchQuotaBudgetPort({quota: createQuotaChargedView(主账本, {ledgerDirExists})})`;账本在 `${data_dir}/ledger`,
+ * 只读(持锁重放,不追加行)。`ledgerDirExists` 经 host.fs 探测:目录**确不存在**(FsNotFoundError)= 尚无任何记账 = 已计额 0;
+ * 其它探测错误上抛(不当 0);目录在但账本损坏 / 不可读仍 `ledger_unreadable`。没有任何运行期开关 / 环境变量能改这个取值。
  */
-// MUTATION-ANCHOR: M-WIRE-PROD-NOT-WIRED(换成放行端口 / 按配置放行 -> 生产装配越过 port_not_wired,N1 用例与 `productionBatchPortsOf === denyAll` 单测红)
-export function productionBatchPortsOf(_host: CliHost, _cfg: ValidatedConfig): BatchBudgetPort {
-  void _host;
-  void _cfg;
-  return denyAllBatchBudgetPort;
+// MUTATION-ANCHOR: M-WIRE-PROD-QUOTA(换回恒拒 / 恒放行端口 / 不经额度视图 -> 生产端口按额度判的用例红:余量足放行、超额拒、已计额计入)
+export function productionBatchPortsOf(host: CliHost, cfg: ValidatedConfig): BatchBudgetPort {
+  const dir = `${cfg.paths.data_dir}/ledger`;
+  const e = storeEnv(host);
+  const guard = guardOf(cfg, host);
+  const ledger = createFileLedger({
+    fs: host.fs,
+    clock: host.clock,
+    dir,
+    lock: {
+      host: e.host,
+      pid: e.pid,
+      isPidAlive: e.isPidAlive,
+      sleep: e.sleep,
+      newNonce: e.newNonce,
+    },
+    checkLeaf: (p) => guard.checkLeaf(p),
+  });
+  return createBatchQuotaBudgetPort({
+    quota: createQuotaChargedView(ledger, {
+      // MUTATION-ANCHOR: M-WIRE-PROD-LEDGER-PROBE(不传探测 / 探测错误当不存在 -> 首次真跑 ledger_unreadable 用例红 / 探测抛错被吞用例红)
+      ledgerDirExists: async () => {
+        try {
+          await host.fs.lstat(dir);
+          return true;
+        } catch (err) {
+          if (err instanceof FsNotFoundError) return false;
+          throw err;
+        }
+      },
+    }),
+  });
 }
 
-/** 生产凭据检查(**换线位置之二**):恒假,且不碰环境(连「有无」都不看)。 */
-export const productionBatchCredentialReady = (): boolean => false;
+/**
+ * 生产凭据检查(**换线位置之二**,§19.26-ws):`cfg.model.api_key_env` 所指变量存在且非空。只在闸序第 7 步被调用(此前不读任何密钥变量);
+ * 只返回布尔,不缓存、不打印、不进错误详情;名字未配 = 假。
+ */
+// MUTATION-ANCHOR: M-WIRE-PROD-CRED-CHECK(恒真 / 不检查空串 / 读错变量 -> 缺 / 空 / 错名变量用例红)
+export function productionBatchCredentialReady(
+  env: Readonly<Record<string, string | undefined>>,
+  cfg: ValidatedConfig,
+): boolean {
+  const name = cfg.model.api_key_env;
+  if (name === undefined) return false;
+  const v = env[name];
+  return v !== undefined && v !== '';
+}
 
 const configBudgetFail = (which: 'call' | 'build' | 'daily'): KwError =>
   new KwError('E_REAL_BUDGET_UNCONFIRMED', { part: 'config_budget', which });
@@ -105,7 +155,7 @@ export async function assembleSyntheticBatchWith(
   const endpoint = endpointFromEnv(cfg, host);
   if (endpoint === null)
     throw new KwError('E_CONFIG', { path: 'model.endpoint_env', reason: 'bad_endpoint' });
-  // 5:预算核对(生产端口恒拒 -> 停在这里;其后各步零执行)
+  // 5:预算核对(额度不足 / 记录不符 -> 停在这里;其后各步零执行)
   // MUTATION-ANCHOR: M-WIRE-GATE-ORDER(把凭据检查 / 装配 / 登记提到 verifyBatchBudget 之前 -> N1:生产装配在 port_not_wired 之前已读密钥 / 已登记,用例红)
   const ro = readOnlyFsOf(host.fs);
   const approval = await verifyBatchBudget({
@@ -167,7 +217,7 @@ export async function assembleSyntheticBatchWith(
   const outbound = syntheticOutboundScanner(cfg.egress.scan);
   // MUTATION-ANCHOR: M-WIRE-PREFLIGHT-SCAN(去掉对集预扫描 -> 带命中内容的对到真发送才被拦,且已登记 attempt)
   prescanSyntheticPairs({ scan: cfg.egress.scan, provenance, pairs });
-  // 7:凭据检查(生产恒假;此前不读任何密钥变量)
+  // 7:凭据检查(此前不读任何密钥变量)
   if (!credentialReady()) throw new KwError('E_ADAPTER_CREDENTIAL', { path: 'model.api_key_env' });
   // 8:装配(身份绑定 + 端点钉死;key 的存在检查在其内)
   const approved = approveForSyntheticBatch(cfg, host, approval, endpoint);
@@ -282,7 +332,7 @@ export async function assembleSyntheticBatchWith(
   });
 }
 
-/** 生产包装:只绑生产常量(恒拒端口、恒假凭据检查、子进程一侧的登记根核验器)。 */
+/** 生产包装:只绑生产取值(真额度端口、真凭据检查、子进程一侧的登记根核验器)。 */
 export function assembleSyntheticBatch(
   host: CliHost,
   cfg: ValidatedConfig,
@@ -291,7 +341,7 @@ export function assembleSyntheticBatch(
 ): Promise<SyntheticRunResult> {
   return assembleSyntheticBatchWith(host, cfg, configPath, flags, {
     port: productionBatchPortsOf(host, cfg),
-    credentialReady: productionBatchCredentialReady,
+    credentialReady: () => productionBatchCredentialReady(host.env, cfg),
     verifyRoot: registryRootVerifierOf(host, cfg),
   });
 }

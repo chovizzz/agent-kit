@@ -1,13 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { quotaOfBuildId, realBuildId } from '../../src/budget/quota-id.js';
+import { createFileLedger } from '../../src/budget/ledger.js';
 import { verifyBatchBudget } from '../../src/cli/batch-budget-verify.js';
-import { approveForSyntheticBatch } from '../../src/cli/compose.js';
+import { approveForSyntheticBatch, guardOf, storeEnv } from '../../src/cli/compose.js';
 import {
   assembleSyntheticBatch,
   assembleSyntheticBatchWith,
   productionBatchCredentialReady,
   productionBatchPortsOf,
 } from '../../src/cli/synthetic-gate.js';
+import type { SyntheticGateDeps } from '../../src/cli/synthetic-gate.js';
 import type { ValidatedConfig } from '../../src/config/types.js';
 import { readOnlyFsOf } from '../../src/fs/read-only.js';
 import { KwError } from '../../src/ports/errors.js';
@@ -60,13 +62,62 @@ const ledgerDirMade = (w: SyntheticWorld): boolean => {
   }
 };
 /** 失败点之后的一切都为零:传输 / 工厂 / 登记目录 / 账本行 / 密钥读取。 */
-function expectNothingAfter(w: SyntheticWorld, o: { dirs?: boolean } = {}): void {
+function expectNothingAfter(
+  w: SyntheticWorld,
+  o: { dirs?: boolean; keyReadOnce?: boolean } = {},
+): void {
   expect(w.counts).toEqual({ transports: 0, factories: 0 });
   expect(w.posts.n).toBe(0);
   expect(w.regDirs()).toEqual([]);
   expect(w.ledgerRows()).toEqual([]);
-  expect(keyRead(w)).toBe(false);
+  // 凭据检查(第 7 步)自己会读一次密钥变量;其余步骤一律不读
+  if (o.keyReadOnce === true) expect(w.gets.filter((g) => g === KEY_ENV_NAME)).toHaveLength(1);
+  else expect(keyRead(w)).toBe(false);
   if (o.dirs !== true) expect(ledgerDirMade(w)).toBe(false);
+}
+const probePins = (w: SyntheticWorld): { acceptance: string; budget: string } => ({
+  acceptance: w.base['KW_SYNTH_PIN_ACCEPTANCE'] as string,
+  budget: w.base['KW_SYNTH_PIN_BUDGET'] as string,
+});
+/** 生产取值(真额度端口 + 真凭据检查);登记根核验器由世界桩(生产的子进程核验器另有覆盖,需要宿主的登记根文件端口)。 */
+const prod = (w: SyntheticWorld): Partial<SyntheticGateDeps> => ({
+  port: productionBatchPortsOf(w.cli.host, w.cfg),
+  credentialReady: () => productionBatchCredentialReady(w.cli.host.env, w.cfg),
+});
+const cfgWithKeyName = (name: string): ValidatedConfig =>
+  ({ model: { [['api_key', 'env'].join('_')]: name } }) as unknown as ValidatedConfig;
+/** 用真文件账本给某额度身份播一笔未结算预留(已计额 = tokens);同时建好账本目录。 */
+async function seedCharged(w: SyntheticWorld, quotaId: string, tokens: number): Promise<void> {
+  await w.prepareDirs();
+  const e = storeEnv(w.cli.host);
+  const guard = guardOf(w.cfg, w.cli.host);
+  const ledger = createFileLedger({
+    fs: w.cli.host.fs,
+    clock: w.cli.host.clock,
+    dir: `${w.cfg.paths.data_dir}/ledger`,
+    lock: {
+      host: e.host,
+      pid: e.pid,
+      isPidAlive: e.isPidAlive,
+      sleep: e.sleep,
+      newNonce: e.newNonce,
+    },
+    checkLeaf: (p) => guard.checkLeaf(p),
+  });
+  await ledger.withLock((tx) =>
+    tx.append({
+      t: 'reserve',
+      build_id: realBuildId(quotaId, 'seeded'),
+      call_id: 'c1',
+      attempt: 1,
+      purpose: 'verify',
+      tokens,
+      input_upper: tokens,
+      output_cap: 0,
+      day: '2026-12-20',
+      deadline: '2026-12-20T01:00:00.000Z',
+    }),
+  );
 }
 const withBudget = (
   cfg: ValidatedConfig,
@@ -161,25 +212,186 @@ describe('受闸入口:正常路径(桩传输,登记 start 先于发送、终态
 });
 
 describe('受闸入口:顺序与前缀零(P-W6d:失败点之后的记录计数恒为 0)', () => {
-  it('生产装配(无注入)+ 完全合法的记录与 pin:停在 port_not_wired;零写入、零传输 / 工厂、不读密钥(N1)', async () => {
+  it('生产装配 + 合法记录与 pin + 账本目录尚不存在 + 凭据变量缺:越过预算核对(探测按 0),停在凭据检查;零写入、零传输 / 工厂、无登记(N1 / ws)', async () => {
     const w = await syntheticWorld('smoke');
+    delete w.base[KEY_ENV_NAME];
     const before = JSON.stringify(w.cli.mem.walk('/'));
+    expect(ledgerDirMade(w)).toBe(false);
     const got = await outcome(
       assembleSyntheticBatch(w.cli.host, w.cfg, CONFIG, w.flags('prod-run-1')),
     );
-    expect(got).toBe('E_REAL_BUDGET_UNCONFIRMED:port_not_wired');
-    expectNothingAfter(w);
+    expect(got).toBe(['E_ADAPTER_CREDENTIAL', 'model.api_key_env'].join(':'));
+    expectNothingAfter(w, { keyReadOnce: true });
     expect(JSON.stringify(w.cli.mem.walk('/'))).toBe(before);
-    // 读过的只有两个 pin 与端点变量
+    // 密钥变量只在第 7 步被读一次;其余只有两个 pin 与端点变量
+    expect(w.gets.filter((g) => g === KEY_ENV_NAME)).toHaveLength(1);
     expect(new Set(w.gets)).toEqual(
-      new Set(['KW_SYNTH_PIN_ACCEPTANCE', 'KW_SYNTH_PIN_BUDGET', 'KW_TEST_ENDPOINT']),
+      new Set(['KW_SYNTH_PIN_ACCEPTANCE', 'KW_SYNTH_PIN_BUDGET', 'KW_TEST_ENDPOINT', KEY_ENV_NAME]),
     );
   });
 
-  it('换线位置只有两个:productionBatchPortsOf 返回恒拒占位、productionBatchCredentialReady 恒假', async () => {
+  it('生产装配 + 确认额度小于估算上界:停在预算核对(estimate_exceeds),此前此后都不读密钥、零写入(N1:密钥读取时点)', async () => {
+    const w = await syntheticWorld('smoke', { maxTokens: (n) => n - 1 });
+    const before = JSON.stringify(w.cli.mem.walk('/'));
+    expect(
+      await outcome(assembleSyntheticBatch(w.cli.host, w.cfg, CONFIG, w.flags('prod-run-2'))),
+    ).toBe('E_REAL_BUDGET_UNCONFIRMED:estimate_exceeds');
+    expectNothingAfter(w);
+    expect(JSON.stringify(w.cli.mem.walk('/'))).toBe(before);
+  });
+
+  it('生产取值:productionBatchPortsOf 是按额度判的真端口(余量够放行、已计额挤占后拒、超额确认拒);凭据检查读 cfg 指名的变量', async () => {
     const w = await syntheticWorld('smoke');
-    expect(productionBatchPortsOf(w.cli.host, w.cfg)).toBe(denyAllBatchBudgetPort);
-    expect(productionBatchCredentialReady()).toBe(false);
+    // 先断言放行(拒绝以断言失败呈现,不让 KwError 原样冒出),再取字段
+    const approval = await done(
+      verifyBatchBudget({
+        kind: w.kind,
+        cfg: w.cfg,
+        fs: readOnlyFsOf(w.cli.host.fs),
+        fixtureRoot: w.cli.host.fixtureRoot,
+        pins: {
+          acceptance: w.base['KW_SYNTH_PIN_ACCEPTANCE'] as string,
+          budget: w.base['KW_SYNTH_PIN_BUDGET'] as string,
+        },
+        port: productionBatchPortsOf(w.cli.host, w.cfg),
+      }),
+    );
+    expect(approval.cap_tokens).toBe(w.plan.tokens.worst);
+    // 恒拒占位不再是生产取值
+    expect(productionBatchPortsOf(w.cli.host, w.cfg)).not.toBe(denyAllBatchBudgetPort);
+    // 已计额 1 之后:余量 < 估算 -> quota_exhausted
+    await seedCharged(w, approval.quota_id, 1);
+    expect(
+      await outcome(
+        verifyBatchBudget({
+          kind: w.kind,
+          cfg: w.cfg,
+          fs: readOnlyFsOf(w.cli.host.fs),
+          fixtureRoot: w.cli.host.fixtureRoot,
+          pins: {
+            acceptance: w.base['KW_SYNTH_PIN_ACCEPTANCE'] as string,
+            budget: w.base['KW_SYNTH_PIN_BUDGET'] as string,
+          },
+          port: productionBatchPortsOf(w.cli.host, w.cfg),
+        }),
+      ),
+    ).toBe('E_REAL_BUDGET_UNCONFIRMED:quota_exhausted');
+  });
+
+  it('目录探测抛出非「不存在」错误 -> 上抛,端口拒为 ledger_unreadable(不当 0、不当目录不存在)', async () => {
+    const w = await syntheticWorld('smoke');
+    const real = w.cli.host.fs;
+    const dir = `${w.cfg.paths.data_dir}/ledger`;
+    const fs = new Proxy(real, {
+      get(t, k) {
+        if (k === 'lstat')
+          return (p: string) => (p === dir ? Promise.reject(new Error('probe-io')) : t.lstat(p));
+        const v = Reflect.get(t, k) as unknown;
+        return typeof v === 'function' ? (v as (...a: unknown[]) => unknown).bind(t) : v;
+      },
+    });
+    const host = { ...w.cli.host, fs };
+    expect(
+      await outcome(
+        verifyBatchBudget({
+          kind: w.kind,
+          cfg: w.cfg,
+          fs: readOnlyFsOf(w.cli.host.fs),
+          fixtureRoot: w.cli.host.fixtureRoot,
+          pins: probePins(w),
+          port: productionBatchPortsOf(host, w.cfg),
+        }),
+      ),
+    ).toBe('E_REAL_BUDGET_UNCONFIRMED:ledger_unreadable');
+  });
+
+  it.each([
+    ['有值', 'v-set', true],
+    ['空串', '', false],
+    ['缺', undefined, false],
+  ] as const)('生产凭据检查:cfg 指名的变量 %s -> %s', (_n, val, want) => {
+    const env = { [KEY_ENV_NAME]: val, OTHER_SET: 'x' };
+    expect(productionBatchCredentialReady(env, cfgWithKeyName(KEY_ENV_NAME))).toBe(want);
+  });
+  it('生产凭据检查:读的是配置里的名字,不是别的变量;名字未配 -> 假', async () => {
+    const w = await syntheticWorld('smoke');
+    const env = { OTHER_SET: 'x', [KEY_ENV_NAME]: undefined };
+    expect(productionBatchCredentialReady(env, w.cfg)).toBe(false);
+    expect(productionBatchCredentialReady({ [KEY_ENV_NAME]: 'v' }, w.cfg)).toBe(true);
+    const bare = { ...w.cfg, model: { ...w.cfg.model } };
+    delete bare.model.api_key_env;
+    expect(productionBatchCredentialReady({ [KEY_ENV_NAME]: 'v' }, bare)).toBe(false);
+  });
+
+  it('生产装配凭据变量为空串 -> 同样停在凭据检查', async () => {
+    const w = await syntheticWorld('smoke');
+    w.base[KEY_ENV_NAME] = '';
+    expect(
+      await outcome(assembleSyntheticBatch(w.cli.host, w.cfg, CONFIG, w.flags('prod-run-3'))),
+    ).toBe(['E_ADAPTER_CREDENTIAL', 'model.api_key_env'].join(':'));
+    expectNothingAfter(w, { keyReadOnce: true });
+  });
+
+  it('P-WS:放行当且仅当 剩余额度 ≥ 单次最坏值(任意已计额 × 任意确认额度;账本目录缺 = 0)', async () => {
+    const probe = await syntheticWorld('smoke');
+    const worst = probe.plan.tokens.worst;
+    await holds(
+      fc.asyncProperty(
+        fc.integer({ min: 0, max: 3 * worst }),
+        fc.integer({ min: 1, max: 3 * worst }),
+        async (charged, cap) => {
+          const w = await syntheticWorld('smoke', { maxTokens: () => cap });
+          const approval = await verifyBatchBudget({
+            kind: w.kind,
+            cfg: w.cfg,
+            fs: readOnlyFsOf(w.cli.host.fs),
+            fixtureRoot: w.cli.host.fixtureRoot,
+            pins: probePins(w),
+            port: w.permissive,
+          });
+          if (charged > 0) await seedCharged(w, approval.quota_id, charged);
+          const [s] = await Promise.allSettled([
+            verifyBatchBudget({
+              kind: w.kind,
+              cfg: w.cfg,
+              fs: readOnlyFsOf(w.cli.host.fs),
+              fixtureRoot: w.cli.host.fixtureRoot,
+              pins: probePins(w),
+              port: productionBatchPortsOf(w.cli.host, w.cfg),
+            }),
+          ]);
+          expect(s.status === 'fulfilled').toBe(cap - charged >= worst);
+        },
+      ),
+      { numRuns: 40, seed: 20261220 },
+    );
+  });
+
+  it('端到端(生产装配、不预建目录、合成数据):合法记录 + 凭据有值 -> 走到 wireModel、额度实际扣账;同 run_id 二次 -> run_id_reused;额度不足 -> 在登记之前拒', async () => {
+    const w = await syntheticWorld('smoke', { maxTokens: (n) => n * 2 });
+    const r1 = await done(w.run('e2e-run-1', prod(w)));
+    expect(r1.fail).toBeNull();
+    expect(r1.fields['terminal']).toBe('completed');
+    expect(w.posts.n).toBe(1);
+    const rows = w.reserveRows();
+    expect(rows).toHaveLength(1);
+    const ref = (w.regFile('e2e-run-1', 'start') as Record<string, Record<string, string>>)[
+      'budget_confirmation_ref'
+    ] as Record<string, string>;
+    expect(rows[0]?.build_id).toBe(realBuildId(ref['quota_id'] as string, 'e2e-run-1'));
+    // 同 run_id 二次:run_id_reused,请求数不变,登记目录不变
+    expect(await outcome(w.run('e2e-run-1', prod(w)))).toBe('E_REGISTRY:run_id_reused');
+    expect(w.posts.n).toBe(1);
+    expect(w.regDirs()).toEqual(['e2e-run-1']);
+    // 额度不足:确认额度 = 一次最坏值,第一个 attempt 记账后,第二个 run_id 在登记之前被拒
+    const w2 = await syntheticWorld('smoke');
+    await done(w2.run('e2e-run-2a', prod(w2)));
+    const n = w2.posts.n;
+    expect(await outcome(w2.run('e2e-run-2b', prod(w2)))).toBe(
+      'E_REAL_BUDGET_UNCONFIRMED:quota_exhausted',
+    );
+    expect(w2.posts.n).toBe(n);
+    expect(w2.regDirs()).toEqual(['e2e-run-2a']);
   });
 
   it.each([
@@ -585,16 +797,17 @@ describe('approveForSyntheticBatch:凭证与装配的身份绑定', () => {
 });
 
 describe('生产包装', () => {
-  it('assembleSyntheticBatchWith 与生产包装同一入口:注入放行端口 + 凭据时能跑通(测试专用),生产常量下恒停', async () => {
+  it('assembleSyntheticBatchWith 与生产包装同一入口:注入放行端口 + 凭据时能跑通(测试专用),生产取值下缺凭据即停', async () => {
     const w = await syntheticWorld('smoke');
     const ok = await done(
       assembleSyntheticBatchWith(w.cli.host, w.cfg, CONFIG, w.flags('wrap-1'), w.deps()),
     );
     expect(ok.fail).toBeNull();
     const w2 = await syntheticWorld('smoke');
+    delete w2.base[KEY_ENV_NAME];
     expect(
       await outcome(assembleSyntheticBatch(w2.cli.host, w2.cfg, CONFIG, w2.flags('wrap-2'))),
-    ).toBe('E_REAL_BUDGET_UNCONFIRMED:port_not_wired');
+    ).toBe(['E_ADAPTER_CREDENTIAL', 'model.api_key_env'].join(':'));
     expect(w2.posts.n).toBe(0);
   });
 });

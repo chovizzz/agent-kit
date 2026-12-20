@@ -1,6 +1,6 @@
 /**
  * `createBatchQuotaBudgetPort`(CONTRACT §19.24a,S5.2c-1a):合成批(`judge_quality` / `smoke`)的额度端口真实现,与恒拒占位
- * `denyAllBatchBudgetPort` 并存;**生产不换线**:`src/` 内除本模块自身外没有导入者(依赖闸钉住,换线是 S5.6 前由 owner 确认预算数值后的单独提交)。
+ * `denyAllBatchBudgetPort` 并存;生产取值点 = `cli/synthetic-gate.ts`(§19.26-ws 已换线;依赖闸钉住值导入者恰为该文件)。
  * `approve` 无副作用(**不占额度**;占用发生在逐笔预留,与「先预留再发送」一致),四步:
  *   1. 请求自洽:计划由其自身字段重建后与请求字节全等(计划不可被调用方伪造 / 改小),`plan_sha256` = 计划摘要;
  *   2. 估算上界:`plan.tokens.worst ≤ max_tokens`,否则 `estimate_exceeds`;
