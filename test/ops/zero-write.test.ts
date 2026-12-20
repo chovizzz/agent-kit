@@ -584,7 +584,12 @@ describe('adapter 元数据取并集(合成 managed-targets.json,L-4)', () => {
 
 describe('自检(--selftest)与真实仓库清单', () => {
   it('--selftest 全部 28 项符合预期(检测器会红也会绿)', () => {
-    const r = runMain(['--selftest', '--tmp', path.join(REPO_ROOT, '.state', 'test-tmp')]);
+    // 子进程超时与用例超时(120s)对齐:默认 60s 的 spawn 超时会在机器忙时杀掉自检,stdout 截断后表现为"没有 28/28"
+    const r = runMain(
+      ['--selftest', '--tmp', path.join(REPO_ROOT, '.state', 'test-tmp')],
+      {},
+      110_000,
+    );
     expect(r.stdout).not.toContain('FAIL');
     expect(r.stdout).toMatch(/selftest: 28\/28/);
     expect(r.status).toBe(0);
