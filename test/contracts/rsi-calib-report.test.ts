@@ -135,6 +135,9 @@ describe('R21-25.4 校准报告 schema', () => {
     const r = base();
     r.model_boundary = ['free text here'];
     expect(ok(r)).toBe(false);
+    const d = base();
+    d.model_boundary = [RSI_CALIB_MODEL_BOUNDARIES[0], RSI_CALIB_MODEL_BOUNDARIES[0]];
+    expect(ok(d), '重复枚举项').toBe(false);
   });
 
   it('R21-25.4 负例:判据缺项 / 多项 / 重复 / 未知 id、版本不符、率越界、insufficient_history 带数值', () => {
@@ -253,10 +256,18 @@ describe('R21-25.7 结论引擎的结构不变量(fail-closed)', () => {
   it('R21-25.7 属性:任意判据状态组合 × status ⇒ 仅「complete 且全 pass」可开;decide_stays_closed 在合法组合下恒被接受', () => {
     fc.assert(
       fc.property(
-        fc.array(fc.constantFrom(...RSI_CALIB_CRITERION_STATUSES), {
-          minLength: RSI_CALIB_CRITERIA.length,
-          maxLength: RSI_CALIB_CRITERIA.length,
-        }),
+        // 偏置:全 pass / 全 pass 仅一项不同 占一半,否则「complete 且全 pass」边界几乎采不到
+        fc.oneof(
+          fc.constant(RSI_CALIB_CRITERIA.map(() => 'pass')),
+          fc.tuple(
+            fc.nat(RSI_CALIB_CRITERIA.length - 1),
+            fc.constantFrom(...RSI_CALIB_CRITERION_STATUSES),
+          ).map(([i, s]) => RSI_CALIB_CRITERIA.map((_, j) => (j === i ? s : 'pass'))),
+          fc.array(fc.constantFrom(...RSI_CALIB_CRITERION_STATUSES), {
+            minLength: RSI_CALIB_CRITERIA.length,
+            maxLength: RSI_CALIB_CRITERIA.length,
+          }),
+        ),
         fc.constantFrom('complete', 'incomplete'),
         fc.constantFrom('decide_stays_closed', 'consider_open_pending_owner'),
         (sts, status, verdict) => {
