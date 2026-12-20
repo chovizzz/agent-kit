@@ -242,17 +242,20 @@ describe('受闸入口:顺序与前缀零(P-W6d:失败点之后的记录计数�
 
   it('生产取值:productionBatchPortsOf 是按额度判的真端口(余量够放行、已计额挤占后拒、超额确认拒);凭据检查读 cfg 指名的变量', async () => {
     const w = await syntheticWorld('smoke');
-    const approval = await verifyBatchBudget({
-      kind: w.kind,
-      cfg: w.cfg,
-      fs: readOnlyFsOf(w.cli.host.fs),
-      fixtureRoot: w.cli.host.fixtureRoot,
-      pins: {
-        acceptance: w.base['KW_SYNTH_PIN_ACCEPTANCE'] as string,
-        budget: w.base['KW_SYNTH_PIN_BUDGET'] as string,
-      },
-      port: productionBatchPortsOf(w.cli.host, w.cfg),
-    });
+    // 先断言放行(拒绝以断言失败呈现,不让 KwError 原样冒出),再取字段
+    const approval = await done(
+      verifyBatchBudget({
+        kind: w.kind,
+        cfg: w.cfg,
+        fs: readOnlyFsOf(w.cli.host.fs),
+        fixtureRoot: w.cli.host.fixtureRoot,
+        pins: {
+          acceptance: w.base['KW_SYNTH_PIN_ACCEPTANCE'] as string,
+          budget: w.base['KW_SYNTH_PIN_BUDGET'] as string,
+        },
+        port: productionBatchPortsOf(w.cli.host, w.cfg),
+      }),
+    );
     expect(approval.cap_tokens).toBe(w.plan.tokens.worst);
     // 恒拒占位不再是生产取值
     expect(productionBatchPortsOf(w.cli.host, w.cfg)).not.toBe(denyAllBatchBudgetPort);
