@@ -12,6 +12,8 @@ import type { ValidatedConfig } from '../../src/config/types.js';
 import { readOnlyFsOf } from '../../src/fs/read-only.js';
 import { KwError } from '../../src/ports/errors.js';
 import { denyAllBatchBudgetPort } from '../../src/realcorpus/batch-budget.js';
+import type { BatchBudgetPort } from '../../src/realcorpus/batch-budget.js';
+import { utf8 } from '../../src/util/hash.js';
 import { holds } from '../helpers/prop.js';
 import fc from 'fast-check';
 import { CONFIG } from '../helpers/cli-env.js';
@@ -73,7 +75,12 @@ describe('受闸入口:正常路径(桩传输,登记 start 先于发送、终态
         return p.expected as Record<string, string>;
       },
     });
-    const r = await w.run('smoke-run-1');
+    const [settled] = await Promise.allSettled([w.run('smoke-run-1')]);
+    // 冒烟恰 1 次请求:多发时在这里以断言失败(而不是让异常冒出)
+    expect(w.posts.n).toBe(1);
+    expect(settled.status).toBe('fulfilled');
+    if (settled.status !== 'fulfilled') return;
+    const r = settled.value;
     expect(r.fail).toBeNull();
     expect(r.fields).toEqual({
       kind: 'smoke',
@@ -168,13 +175,20 @@ describe('受闸入口:顺序与前缀零(P-W6d:失败点之后的记录计数�
     expect(productionBatchCredentialReady()).toBe(false);
   });
 
-  it('变量名冲突(端点变量不在 KW_*_ENDPOINT 命名空间)-> E_CONFIG,在读任何变量之前', async () => {
-    const w = await syntheticWorld('smoke');
-    const cfg = { ...w.cfg, model: { ...w.cfg.model, endpoint_env: 'DATABASE_URL' } };
-    expect(await outcome(w.run('x1', {}, { cfg }))).toBe('E_CONFIG:endpoint_env_name');
-    expect(w.gets).toEqual([]);
-    expectNothingAfter(w);
-  });
+  it.each([
+    ['DATABASE_URL'],
+    // 以 _ENDPOINT 结尾但不在 KW_ 命名空间(运行时拼装)
+    [['FOO', 'ENDPOINT'].join('_')],
+  ])(
+    '变量名冲突(端点变量 %s 不在 KW_*_ENDPOINT 命名空间)-> E_CONFIG,在读任何变量之前',
+    async (name) => {
+      const w = await syntheticWorld('smoke');
+      const cfg = { ...w.cfg, model: { ...w.cfg.model, endpoint_env: name } };
+      expect(await outcome(w.run('x1', {}, { cfg }))).toBe('E_CONFIG:endpoint_env_name');
+      expect(w.gets).toEqual([]);
+      expectNothingAfter(w);
+    },
+  );
 
   it('缺合成批块 -> synth_unconfigured,不读任何变量', async () => {
     const w = await syntheticWorld('smoke');
@@ -232,7 +246,7 @@ describe('受闸入口:顺序与前缀零(P-W6d:失败点之后的记录计数�
   });
 
   it.each([
-    ['单笔上限', 'call', (_w: SyntheticWorld) => ({ call_max_tokens: 100 })],
+    ['单笔上限', 'call', () => ({ call_max_tokens: 100 })],
     [
       '单 attempt 上限',
       'build',
@@ -326,12 +340,12 @@ describe('受闸入口:顺序与前缀零(P-W6d:失败点之后的记录计数�
 
   it('装配后端点变量被改投 -> 每笔发送拒(approval),零请求;终态 failed 且已登记', async () => {
     const w = await syntheticWorld('smoke');
-    const key = ['sk', 'test', 'sentinel', 'only'].join('-');
+    const sentinel = ['sk', 'test', 'sentinel', 'only'].join('-');
     Object.defineProperty(w.base, KEY_ENV_NAME, {
       configurable: true,
       get() {
         w.base['KW_TEST_ENDPOINT'] = 'https://other.example.invalid';
-        return key;
+        return sentinel;
       },
     });
     const r = await w.run('reroute-1');
@@ -398,6 +412,47 @@ describe('额度归属(I-4:一条业务键 = 额度身份 + run_id)', () => {
     );
     expect(w.posts.n).toBe(n);
     expect(w.regDirs()).toEqual(['quota-a1']);
+  });
+
+  it('额度层真生效:确认额度小于一次预留 -> 该次被额度层拒,适配器 0 次、无预留行(装配期 quota 绑定)', async () => {
+    const w = await syntheticWorld('smoke', { maxTokens: () => 1 });
+    const [settled] = await Promise.allSettled([w.run('quota-cap-1')]);
+    expect(settled.status).toBe('fulfilled');
+    expect(w.posts.n).toBe(0);
+    expect(w.counts.transports).toBe(0);
+    expect(w.reserveRows()).toEqual([]);
+    if (settled.status === 'fulfilled')
+      expect(settled.value.fields['terminal']).toBe('budget_exhausted');
+  });
+
+  it('首次运行(账本目录尚不存在,不预建):真额度端口按已计额 0 放行;核对前零写入;其后正常记账', async () => {
+    const w = await syntheticWorld('smoke');
+    const real = w.quotaPort();
+    const before = JSON.stringify(w.cli.mem.walk('/'));
+    let atApprove: string | null = null;
+    const port: BatchBudgetPort = {
+      approve: (req) => {
+        atApprove = JSON.stringify(w.cli.mem.walk('/'));
+        return real.approve(req);
+      },
+    };
+    const [settled] = await Promise.allSettled([w.run('first-run-1', { port })]);
+    expect(settled.status).toBe('fulfilled');
+    expect(atApprove).toBe(before);
+    expect(w.posts.n).toBe(1);
+    expect(w.reserveRows()).toHaveLength(1);
+    if (settled.status === 'fulfilled') expect(settled.value.fields['terminal']).toBe('completed');
+  });
+
+  it('对照:账本目录存在但账本不可读 -> ledger_unreadable(不当 0),零请求、零登记', async () => {
+    const w = await syntheticWorld('smoke');
+    await w.prepareDirs();
+    w.cli.mem.writeFile(`${w.cfg.paths.data_dir}/ledger/usage.jsonl`, utf8('not-a-ledger-row\n'));
+    expect(await outcome(w.run('unreadable-1', { port: w.quotaPort() }))).toBe(
+      'E_REAL_BUDGET_UNCONFIRMED:ledger_unreadable',
+    );
+    expect(w.posts.n).toBe(0);
+    expect(w.regDirs()).toEqual([]);
   });
 
   it('P-W6a:任意合法 run_id 的预留 build_id 反解出同一个额度身份,且恰为 realBuildId(额度, run_id)', async () => {

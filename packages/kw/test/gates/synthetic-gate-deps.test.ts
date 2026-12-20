@@ -25,7 +25,7 @@ describe('依赖闸:合成批受闸入口(换线位置与装配顺序)', () => {
     const t = src(GATE);
     // MUTATION-ANCHOR: M-WIRE-PROD-NOT-WIRED-SRC(换线改动出现在别处 / 取值不再恒拒 -> 此处红;换线提交需同时改本断言)
     expect(
-      /export function productionBatchPortsOf\([^)]*\): BatchBudgetPort \{\s*return denyAllBatchBudgetPort;\s*\}/.test(
+      /export function productionBatchPortsOf\([^)]*\): BatchBudgetPort \{\s*(?:void \w+;\s*)*return denyAllBatchBudgetPort;\s*\}/.test(
         t,
       ),
     ).toBe(true);

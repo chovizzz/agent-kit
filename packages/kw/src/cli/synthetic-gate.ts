@@ -68,6 +68,8 @@ export type SyntheticGateDeps = {
  */
 // MUTATION-ANCHOR: M-WIRE-PROD-NOT-WIRED(换成放行端口 / 按配置放行 -> 生产装配越过 port_not_wired,N1 用例与 `productionBatchPortsOf === denyAll` 单测红)
 export function productionBatchPortsOf(_host: CliHost, _cfg: ValidatedConfig): BatchBudgetPort {
+  void _host;
+  void _cfg;
   return denyAllBatchBudgetPort;
 }
 

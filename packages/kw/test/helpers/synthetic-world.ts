@@ -2,6 +2,7 @@ import { replayText } from '../../src/budget/ledger-core.js';
 import { createFileLedger } from '../../src/budget/ledger.js';
 import type { LedgerRow } from '../../src/budget/types.js';
 import { mkdirs } from '../../src/fs/util.js';
+import { FsNotFoundError } from '../../src/ports/fs.js';
 import { createQuotaChargedView } from '../../src/budget/quota-view.js';
 import { guardOf, storeEnv } from '../../src/cli/compose.js';
 import { syntheticPlansOf, syntheticWireOf } from '../../src/cli/synthetic-plans.js';
@@ -178,7 +179,19 @@ export async function syntheticWorld(kind: 'judge_quality' | 'smoke', o: WorldOp
       },
       checkLeaf: (p) => guard.checkLeaf(p),
     });
-    return createBatchQuotaBudgetPort({ quota: createQuotaChargedView(ledger) });
+    return createBatchQuotaBudgetPort({
+      quota: createQuotaChargedView(ledger, {
+        ledgerDirExists: async () => {
+          try {
+            await cli.host.fs.lstat(`${cfg.paths.data_dir}/ledger`);
+            return true;
+          } catch (e) {
+            if (e instanceof FsNotFoundError) return false;
+            throw e;
+          }
+        },
+      }),
+    });
   };
   const flags = (run_id: string, k: SyntheticFlags['kind'] = kind): SyntheticFlags => ({
     kind: k,
