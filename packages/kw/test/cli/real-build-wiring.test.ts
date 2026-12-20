@@ -141,10 +141,11 @@ function hostOf(s: Scenario, envOver: Record<string, string | undefined> = {}): 
 
 /** 把真冻结对集拷进内存文件系统,并让质量报告与本次运行身份逐项一致(合法的真配置)。 */
 async function legit(
-  over: { origin?: string; verifyModel?: string } = {},
+  over: { origin?: string; verifyModel?: string; protocol?: 'responses' } = {},
 ): Promise<{ s: Scenario } & Host> {
   const s = await scenario();
   withSource(s);
+  if (over.protocol !== undefined) Object.assign(s.cfg.model, { protocol: over.protocol });
   for (const [rel, b] of readExamples(join(EXAMPLES_DIR, 'judge-quality')))
     s.mem.writeFile(`${FX}/judge-quality/${rel}`, b);
   const h = hostOf(s);
@@ -162,7 +163,7 @@ async function legit(
   const identity = {
     adapter: 'gateway',
     model: over.verifyModel ?? 'm-v',
-    wire_version: httpWireVersion('gateway'),
+    wire_version: httpWireVersion('gateway', over.protocol),
     endpoint_origin_sha256: sha256Hex(over.origin ?? origin),
   };
   // 直接调 `s.run` 的用例用 s.quality;经 CLI 接线的用例由 `qualityInputsOf` 自己算——两者必须一致
@@ -650,6 +651,22 @@ describe('闸后装配:审批范围与出站扫描器', () => {
     expect(a.gate.check(dest, [...a.categories], 'curate', NOW).ok).toBe(false);
     expect([...pass.purposes]).not.toContain('curate');
   });
+  it('responses + 非回环端点:kw build 的范围(egress gated、不传 allowRemoteResponses)仍拒 responses_remote_blocked;transport / 工厂零构造', async () => {
+    const { s, host } = await legit({ protocol: 'responses' });
+    const pass = await s.run('build');
+    const calls: string[] = [];
+    Object.assign(host, {
+      httpTransportFactory: () => (calls.push('transport'), {}),
+      httpAdapterFactories: { gateway: () => (calls.push('adapter'), {}) },
+    });
+    expect(() => approveForRealBuild(s.cfg, host, pass)).toThrowError(
+      expect.objectContaining({
+        code: 'E_CONFIG',
+        detail: { path: 'model.protocol', reason: 'responses_remote_blocked' },
+      }) as Error,
+    );
+    expect(calls).toEqual([]);
+  });
   it('配置里存在有效的 curate 审批:真装配的发送授权仍拒 curate 与 answer(build);整理器是空序实现,不发请求', async () => {
     const { s } = await legit();
     const base = s.cfg.egress.approvals[0] as ValidatedConfig['egress']['approvals'][number];
@@ -680,6 +697,7 @@ describe('闸后装配:审批范围与出站扫描器', () => {
       source: sealedSourceReaderOf(e.host, pass, true),
       outbound: outboundScannerOf(pass),
       provenance: provenanceOf(pass),
+      attempt: null, // 本用例只测整理器零出站;attempt 前置见 test/model/attempt-pipeline.test.ts
     });
     expect(await deps.curator.order([{} as never])).toEqual([]);
     expect(deps.denials.curate()).toEqual([]); // 模型整理器在这里会因审批被拒而记一笔 approval

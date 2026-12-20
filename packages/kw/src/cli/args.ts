@@ -19,7 +19,18 @@ export type Command =
       writeReport: boolean;
       buildPlanSha256: string | undefined;
     }
-  | { cmd: 'eval-judge'; estimate: boolean; writeReport: boolean }
+  | {
+      cmd: 'eval-judge';
+      estimate: boolean;
+      writeReport: boolean;
+      /**
+       * 合成批受闸入口的三个旗标(CONTRACT §19.26-w6):解析层只收值,**不校验**——缺 / 非法由 `synthetic-flags.ts` 在读配置、分流之后判定
+       * (先 readConfig 再校验,校验前不读 api_key_env / endpoint_env;`--estimate` 与它们互斥,在读配置之前拒)。
+       */
+      kind: string | undefined;
+      runId: string | undefined;
+      registryRoot: string | undefined;
+    }
   | { cmd: 'export' }
   | {
       cmd: 'corpus-export';
@@ -174,13 +185,29 @@ export function parseArgs(argv: readonly string[]): Parsed {
     case 'eval-judge': {
       take('--estimate', false);
       take('--write-report', false);
+      take('--kind', true);
+      take('--run-id', true);
+      take('--registry-root', true);
       // `--write-report` 只与 `--estimate` 搭配(S5.2c-2,§19.25):单独出现是参数错
       if (flags.has('--write-report') && !flags.has('--estimate'))
         throw bad('write_report_requires_estimate');
+      // `--estimate` 是只估不跑的窄入口:带受闸入口的旗标 = 参数错(不静默忽略)
+      if (
+        flags.has('--estimate') &&
+        (flags.has('--kind') || flags.has('--run-id') || flags.has('--registry-root'))
+      )
+        throw bad('estimate_excludes_registry_flags');
+      const str = (n: string): string | undefined => {
+        const x = flags.get(n);
+        return typeof x === 'string' ? x : undefined;
+      };
       return done({
         cmd: 'eval-judge',
         estimate: flags.has('--estimate'),
         writeReport: flags.has('--write-report'),
+        kind: str('--kind'),
+        runId: str('--run-id'),
+        registryRoot: str('--registry-root'),
       });
     }
     case 'status':

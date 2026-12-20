@@ -119,7 +119,12 @@ export type ExtractResult =
   | {
       kind: 'failed';
       cause:
-        'retries_exhausted' | 'protocol_error' | 'budget_denied' | 'outbound_scan' | 'provenance';
+        | 'retries_exhausted'
+        | 'protocol_error'
+        | 'budget_denied'
+        | 'outbound_scan'
+        | 'provenance'
+        | 'attempt';
     };
 
 export interface CandidateSource {

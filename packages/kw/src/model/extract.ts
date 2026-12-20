@@ -214,6 +214,9 @@ export function createModelCandidateSource(
       // 来源标签校验未过同口径:该块失败(计入既有失败阈值),不是预算 / 审批停机(不记入 `stats.denied`)
       if (r.kind === 'denied' && r.layer === 'provenance')
         return { kind: 'failed', cause: 'provenance' };
+      // attempt 登记前置未过:同口径,该块失败计入既有失败阈值(不记入 `stats.denied`,不触发「denied 停机」);对外不新增错误形态
+      // MUTATION-ANCHOR: M-WIRE-ATTEMPT-EXTRACT-MAP(去掉 -> attempt 拒绝被当作预算拒绝记入 denied,整次构建按 denied 停机而非计入失败阈值)
+      if (r.kind === 'denied' && r.layer === 'attempt') return { kind: 'failed', cause: 'attempt' };
       if (r.kind === 'denied') {
         stats.denied.push(r.layer);
         return { kind: 'failed', cause: 'budget_denied' };

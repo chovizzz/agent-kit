@@ -12,13 +12,19 @@ import type { JudgeRequest } from './types.js';
 
 export type SendPurpose = 'extract' | 'verify' | 'answer';
 export type TagKind =
-  'controlled_template' | 'approved_corpus_chunk' | 'derived_from' | 'frozen_question';
+  | 'controlled_template'
+  | 'approved_corpus_chunk'
+  | 'derived_from'
+  | 'frozen_question'
+  /** 合成批(§19.26-w5):只绑冻结对集内某一对的规范摘要(`model/synthetic-provenance.ts` 签发)。 */
+  | 'approved_synthetic_pair';
 
 declare const recordBrand: unique symbol;
 declare const tagBrand: unique symbol;
 export type SourceRecord = {
   readonly [recordBrand]: true;
-  readonly kind: 'chunk' | 'candidate' | 'question' | 'output' | 'excerpt' | 'wiki' | 'toolerr';
+  readonly kind:
+    'chunk' | 'candidate' | 'question' | 'output' | 'excerpt' | 'wiki' | 'toolerr' | 'pair';
 };
 export type SourceTag = { readonly [tagBrand]: true; readonly kind: TagKind };
 
@@ -42,6 +48,15 @@ export type SendSpec =
       readonly send: 'verify';
       readonly chunk: SourceRecord;
       readonly candidate: SourceRecord;
+      readonly request: JudgeRequest;
+    }
+  | {
+      /**
+       * 合成批判定(§19.26-w5):`pair` = 冻结对集内某一对的生成记录(只由 `SyntheticProvenance` 按对集签发);`request` 必须逐字节等于该对的判定请求。
+       * 与 `verify` 同属 `verify` 用途,但只被合成实例的闸承认;真语料实例对它一律拒(用途不符)。
+       */
+      readonly send: 'synthetic_verify';
+      readonly pair: SourceRecord;
       readonly request: JudgeRequest;
     };
 

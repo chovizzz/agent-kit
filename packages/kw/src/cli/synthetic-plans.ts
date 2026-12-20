@@ -43,7 +43,8 @@ export function syntheticWireOf(model: SyntheticModelCfg): {
   };
 }
 
-export function syntheticPlansOf(i: {
+/** 计划与预检共用的入参(必带 `boundModels`:类型层强制调用方给,来自 `syntheticWireOf`)。 */
+export type SyntheticPlanInput = {
   wire: string;
   verifyModel: string;
   /** 运行期模型名表(必带;类型层强制调用方给,来自 `syntheticWireOf`):输入上界取表内最长名,不低于运行期每笔预留。 */
@@ -51,15 +52,34 @@ export function syntheticPlansOf(i: {
   retryMax: number;
   pairs_sha256: string;
   pairs: readonly JudgePair[];
-}): { quality: QualityPlan; smoke: SmokePlan } {
-  // 每个调用的输入上界:与真发送同一请求构造(`judgeUser` + `JUDGE_SYSTEM`)、同一上界公式;模型名表 = 运行期三个角色名(extract / curate 名更长时,只取 verify 会让估算低于真实预留)
-  const bounds = i.pairs.map((p) =>
+};
+
+/** 每一对的输入上界:与真发送同一请求构造(`judgeUser` + `JUDGE_SYSTEM`)、同一上界公式;模型名表 = 运行期三个角色名(extract / curate 名更长时,只取 verify 会让估算低于真实预留)。 */
+function inputBoundsOf(i: Pick<SyntheticPlanInput, 'wire' | 'boundModels' | 'pairs'>): number[] {
+  return i.pairs.map((p) =>
     // MUTATION-ANCHOR: M-WIRE-BOUND-ROLES(改回只取 verify 名 -> 长 extract / curate 名用例上界偏小红)
     wireInputUpperBound(i.wire, i.boundModels, {
       system: JUDGE_SYSTEM,
       user: judgeUser({ chunk_text: p.chunk_text, quote: p.quote, fields: p.fields }),
     }),
   );
+}
+
+/**
+ * 单笔调用的最大预留(= 最大输入上界 + 输出上限):合成批配置预检用它核 `call_max_tokens`(CONTRACT §19.26-w6)。
+ * 与 `syntheticPlansOf` 共用同一份 `inputBoundsOf`,预检数值与计划里的上界不可能各算一套。
+ */
+export function maxCallBoundOf(
+  i: Pick<SyntheticPlanInput, 'wire' | 'boundModels' | 'pairs'>,
+): number {
+  return Math.max(...inputBoundsOf(i)) + VERIFY_OUTPUT_CAP;
+}
+
+export function syntheticPlansOf(i: SyntheticPlanInput): {
+  quality: QualityPlan;
+  smoke: SmokePlan;
+} {
+  const bounds = inputBoundsOf(i);
   const common = {
     pairs_sha256: i.pairs_sha256,
     wire_version: i.wire,

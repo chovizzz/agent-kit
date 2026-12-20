@@ -262,7 +262,16 @@ async function vetoApprovalDenials(d: PipelineDeps): Promise<void> {
       const unproven = (['verify', 'curate'] as const).find((p) =>
         d.denials[p]().includes('provenance'),
       );
-      if (unproven === undefined) return;
+      if (unproven === undefined) {
+        // attempt 登记前置拒绝(§19.26-w4)同口径:内部层,对外仍是既有 E_BUDGET_VETO 形态
+        // MUTATION-ANCHOR: M-WIRE-ATTEMPT-VETO-MAP(去掉 -> attempt 拒绝的 verify 调用被当作 gap,构建照常发布)
+        const unregistered = (['verify', 'curate'] as const).find((p) =>
+          d.denials[p]().includes('attempt'),
+        );
+        if (unregistered === undefined) return;
+        await d.budget.closeBuild(d.buildId, 'stopped');
+        throw new KwError('E_BUDGET_VETO', { reason: `attempt_in_${unregistered}` });
+      }
       await d.budget.closeBuild(d.buildId, 'stopped');
       throw new KwError('E_BUDGET_VETO', { reason: `provenance_in_${unproven}` });
     }

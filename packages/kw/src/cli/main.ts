@@ -37,6 +37,9 @@ import { assembleRealBuild, assembleRealEval } from './real-gate.js';
 import type { CliHost } from './host.js';
 import { cmdCorpusExport } from './corpus-export.js';
 import { cmdEvalJudge } from './eval-judge.js';
+import { budgetFail } from '../realcorpus/records.js';
+import { assembleSyntheticBatch } from './synthetic-gate.js';
+import { hasRegistryFlags, syntheticFlagsOf } from './synthetic-flags.js';
 import { runJudgeEstimate } from './judge-estimate.js';
 import { cmdLeakScan } from './leak-scan.js';
 import { cmdMcp } from './mcp.js';
@@ -131,6 +134,8 @@ async function cmdBuild(
           outboundPath: outboundPathScannerOf(pass),
           outboundNoEntropy: outboundNoEntropyScannerOf(pass),
           provenance: provenanceOf(pass),
+          // 命名残余(§19.26-w4):kw build 真路径尚未接 attempt 登记(接线块再换成登记库签发的能力);生产预算端口恒拒,本分支生产不可达
+          attempt: null,
         },
   );
   let s;
@@ -244,7 +249,7 @@ export async function runCli(argv: readonly string[], host: CliHost): Promise<nu
       case 'mcp':
         return await cmdMcp(host, await loadConfig(host, p.config), c.release);
       case 'eval-judge': {
-        // `--estimate`(S5.2c-2,§19.25):合成批计划与估算的窄入口,只收 real 配置;非估算入口对 real 仍经 `loadConfig` 恒拒(`cli_not_wired`)
+        // `--estimate`(S5.2c-2,§19.25):合成批计划与估算的窄入口,只收 real 配置;非估算入口见下(§19.26-w6 分流)
         if (c.estimate) {
           const { cfg } = await readConfig(host, p.config);
           // MUTATION-ANCHOR: M-SYNBATCH-JUDGE-EST-REAL-ONLY(非 real 带 --estimate 不拒 -> 夹具路径静默出报告,用例红)
@@ -270,8 +275,23 @@ export async function runCli(argv: readonly string[], host: CliHost): Promise<nu
             );
           return r.exit;
         }
-        // MUTATION-ANCHOR: M-SYNBATCH-JUDGE-NONEST-REFUSE(非估算入口对 real 放行 -> `loadConfig` 恒拒用例红;real 的 Q3 代码闸解除属 S5.4)
-        await cmdEvalJudge(host, await loadConfig(host, p.config), (f) => emit(host, p.json, f));
+        // 非估算入口(§19.26-w6):先读配置(不读 api_key_env / endpoint_env、不触网),再按配置分流:
+        //   带 `egress.synthetic_batch` -> 受闸入口(三个旗标必带;生产装配恒停 port_not_wired);
+        //   无该块的 real 配置 -> `synth_unconfigured`(取代旧的 cli_not_wired;零写入、零工厂);
+        //   无该块的非 real 配置 -> 旧路径(仅回环 + 夹具重放),带任一新旗标 -> `registry_flags_gated_only`。
+        // MUTATION-ANCHOR: M-WIRE-NONEST-REAL(real 配置非估算仍报 cli_not_wired 或放行未经闸 -> 契约订正用例红)
+        const { cfg, configPath } = await readConfig(host, p.config);
+        if (cfg.egress.synthetic_batch !== undefined) {
+          const r = await assembleSyntheticBatch(host, cfg, configPath, syntheticFlagsOf(c));
+          emit(host, p.json, r.fields);
+          if (r.fail !== null) throw new KwError('E_EVAL_JUDGE_FAIL', { reasons: r.fail });
+          return 0;
+        }
+        if (cfg.project.corpus === 'real') throw budgetFail('synth_unconfigured');
+        // MUTATION-ANCHOR: M-WIRE-LEGACY-LOOPBACK-ONLY(旧路径放行新旗标 / 对 real 放行 -> 旗标互斥用例红)
+        if (hasRegistryFlags(c))
+          throw new KwError('E_REFUSED', { reason: 'registry_flags_gated_only' });
+        await cmdEvalJudge(host, cfg, (f) => emit(host, p.json, f));
         return 0;
       }
       case 'corpus-export':

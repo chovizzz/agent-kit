@@ -91,7 +91,6 @@ describe('real 配置在 CLI 入口恒拒', () => {
   it.each([
     ['status', ['status']],
     ['mcp', ['mcp']],
-    ['eval-judge', ['eval-judge']],
   ])(
     '带块且校验通过的 real 配置 + %s -> 退出码 3、E_REAL_CORPUS_GATE{cli_not_wired};文件系统零变化',
     async (_n, argv) => {
@@ -110,6 +109,23 @@ describe('real 配置在 CLI 入口恒拒', () => {
       expect(rec.factories).toEqual([]);
     },
   );
+  // KW5 W6(§19.26-w6,契约订正):real 配置的非估算 eval-judge 不再是 `cli_not_wired`——无 `egress.synthetic_batch` 块时恒为
+  // `E_REAL_BUDGET_UNCONFIRMED{synth_unconfigured}`(仍退出码 3、零写入、零工厂;不是削弱:拒绝形态更具体,且在读任何 env 之前)
+  it('带块的 real 配置(无合成批块)+ eval-judge -> 退出码 3、E_REAL_BUDGET_UNCONFIRMED{synth_unconfigured};文件系统零变化、零工厂', async () => {
+    const rec = recording();
+    const e = cliEnv();
+    e.mem.writeFile(CONFIG, realYaml(true));
+    Object.assign(e.host, rec.host, { fs: recordFs(e.mem, rec.ops) });
+    const before = snapshot(e);
+    const r = await e.run(['eval-judge', '--config', CONFIG]);
+    expect(r.code).toBe(3);
+    expect(r.err).toContain('E_REAL_BUDGET_UNCONFIRMED');
+    expect(r.err).toContain('synth_unconfigured');
+    expect(r.err).not.toContain('cli_not_wired');
+    expect(snapshot(e)).toBe(before);
+    expect(rec.ops).toEqual([]);
+    expect(rec.factories).toEqual([]);
+  });
   // S5.3(§19.15 第 6 条):`build`(非 --estimate)经闸接线,此处无带外摘要 -> 闸的实际 reason `pins`;
   // 退出码 3、零写入、零工厂的断言保留(闸在构造任何传输 / 适配器之前拒)
   it('带块的 real 配置 + build -> 退出码 3、E_REAL_CORPUS_GATE{pins}(经闸,不再是 cli_not_wired);零写入、零工厂', async () => {
