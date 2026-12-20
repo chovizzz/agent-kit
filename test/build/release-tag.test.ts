@@ -2721,7 +2721,11 @@ describe('W10a S4:真实 git 检出核验(verifyWorktreeBinding)', () => {
   });
   it('scripts/lib 下的符号链接(即使没被 import)与 core.symlinks=false 的检出(链接退化成文本文件)都拒', async () => {
     const w = await gateWorld(async (repo) => {
-      await safe.symlink(sb.wctx, '/etc/hosts', path.join(repo, 'scripts/lib/link.mjs'));
+      await safe.symlink(
+        sb.wctx,
+        path.join(sb.dir, 'link-target.txt'),
+        path.join(repo, 'scripts/lib/link.mjs'),
+      );
     });
     const sha = head(w.repo);
     expect(verify(checkout(w.repo, sha), sha)).toMatch(/lib\/link\.mjs.*不是普通 blob/);
