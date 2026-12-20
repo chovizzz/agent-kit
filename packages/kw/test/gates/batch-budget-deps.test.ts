@@ -3,11 +3,11 @@ import { describe, expect, it } from 'vitest';
 import { importsOf, srcFiles } from '../helpers/deps.js';
 
 /**
- * 合成批额度端口的依赖闸(CONTRACT §19.25 / §19.24a,P23 / M-SYNBATCH-DENYALL / M-BATCHQUOTA-PROD-NOT-WIRED):
- * - `realcorpus/batch-budget.ts`(类型 + 恒拒占位):`src/` 内只允许三个导入者——`batch-budget-port.ts`(真实现,只引类型)、`cli/batch-budget-verify.ts`
- *   (`verifyBatchBudget`,只引类型)与 `cli/synthetic-gate.ts`(KW5 W6:生产装配取值 `denyAllBatchBudgetPort`,**唯一**引用占位的模块,换线位置)。
- * - 真实现 `createBatchQuotaBudgetPort`(`realcorpus/batch-budget-port.ts`;只被核对模块以**类型**方式引用其请求类型)与账本只读视图 `createQuotaChargedView`
- *   (`budget/quota-view.ts`):名字在 `src/` 内零引用、零运行时导入者(换线提交才允许放行并改本闸)。
+ * 合成批额度端口的依赖闸(CONTRACT §19.25 / §19.24a / §19.26-ws,P23 / M-SYNBATCH-DENYALL):
+ * - `realcorpus/batch-budget.ts`(类型 + 恒拒占位):`src/` 内只允许两个导入者——`batch-budget-port.ts`(真实现,只引类型)与 `cli/batch-budget-verify.ts`
+ *   (`verifyBatchBudget`,只引类型);占位 `denyAllBatchBudgetPort` 在 `src/` 内零引用(换线后生产装配不再取它)。
+ * - 真实现 `createBatchQuotaBudgetPort`(`realcorpus/batch-budget-port.ts`;核对模块只以**类型**方式引其请求类型)与账本只读视图 `createQuotaChargedView`
+ *   (`budget/quota-view.ts`):值导入者恰为 `cli/synthetic-gate.ts`(换线位置,§19.26-ws),名字只在该文件出现。
  * - `verifyBatchBudget`(`cli/batch-budget-verify.ts`):只被 `cli/synthetic-gate.ts` 引用;`cli/compose.ts` 另引其凭证品牌核对 `isBatchBudgetApproval`(不引 `verifyBatchBudget`)。
  * - `build_id` 构造只在 `budget/quota-id.ts`:`realBuildId` 除其自身外只在 `cli/synthetic-gate.ts` 出现(W6:额度归属键);其模块只被 accounting / gate / synthetic-gate 引用。
  */
@@ -42,7 +42,7 @@ const VIEW = 'budget/quota-view.ts';
 const QID = 'budget/quota-id.ts';
 const SYNTH_GATE = 'cli/synthetic-gate.ts';
 
-describe('依赖闸:合成批额度端口 / 核对 / 视图无生产导入者', () => {
+describe('依赖闸:合成批额度端口 / 核对 / 视图的导入者只有换线位置', () => {
   const files = srcFiles();
   it('扫描不是空转:各模块存在、含各自的导出名', () => {
     const text = (rel: string): string | undefined => files.find((f) => f.rel === rel)?.text;
@@ -53,10 +53,10 @@ describe('依赖闸:合成批额度端口 / 核对 / 视图无生产导入者', 
     expect(text(QID)).toContain('realBuildId');
     expect(files.length).toBeGreaterThan(50);
   });
-  it('占位模块有三个导入者(两个只引类型),只有 cli/synthetic-gate.ts 引用 denyAllBatchBudgetPort(生产装配取值)', () => {
-    expect(importersOf(files, BATCH).sort()).toEqual([VERIFY, PORT, SYNTH_GATE].sort());
-    // MUTATION-ANCHOR: M-WIRE-PROD-DENYALL-ONLY(别的模块也引用占位 / synthetic-gate 不引占位 -> 此处红;换线只许改 synthetic-gate 的两个生产取值函数)
-    expect(mentioning(files, 'denyAllBatchBudgetPort', BATCH)).toEqual([SYNTH_GATE]);
+  it('占位模块有两个导入者(都只引类型);`src/` 内没有任何模块引用 denyAllBatchBudgetPort(换线后生产装配不取占位)', () => {
+    expect(importersOf(files, BATCH).sort()).toEqual([VERIFY, PORT].sort());
+    // MUTATION-ANCHOR: M-WIRE-PROD-NO-DENYALL(synthetic-gate / 别的模块重新引用占位 -> 此处红;换回恒拒即退回换线前)
+    expect(mentioning(files, 'denyAllBatchBudgetPort', BATCH)).toEqual([]);
     for (const rel of [VERIFY, PORT]) {
       const t = code(files.find((f) => f.rel === rel)?.text ?? '');
       expect(/import\s+(?!type\b)[^;]*from\s*['"][^'"]*batch-budget\.js['"]/.test(t), rel).toBe(
@@ -64,20 +64,22 @@ describe('依赖闸:合成批额度端口 / 核对 / 视图无生产导入者', 
       );
     }
   });
-  it('真实现 / 账本视图:名字零引用、无运行时导入者;核对函数只被 synthetic-gate 引用(核对模块只以类型方式引请求类型)', () => {
-    // MUTATION-ANCHOR: M-BATCHQUOTA-PROD-NOT-WIRED(把真实现 / 核对 / 视图接进任一 src 模块 -> 此处红)
-    expect(importersOf(files, PORT)).toEqual([VERIFY]);
+  it('真实现 / 账本视图:值导入者恰为 synthetic-gate(换线位置),名字只在该文件出现;核对模块只以类型方式引请求类型;核对函数只被 synthetic-gate 引用', () => {
+    // MUTATION-ANCHOR: M-WIRE-PROD-QUOTA-IMPORTERS(别的 src 模块也引到真实现 / 视图,或 synthetic-gate 不再引用 -> 此处红)
+    expect(importersOf(files, PORT).sort()).toEqual([VERIFY, SYNTH_GATE].sort());
     const v = code(files.find((f) => f.rel === VERIFY)?.text ?? '');
     expect(/import\s+(?!type\b)[^;]*from\s*['"][^'"]*batch-budget-port\.js['"]/.test(v)).toBe(
       false,
     );
+    const g = code(files.find((f) => f.rel === SYNTH_GATE)?.text ?? '');
+    expect(/import\s+(?!type\b)[^;]*from\s*['"][^'"]*batch-budget-port\.js['"]/.test(g)).toBe(true);
+    expect(importersOf(files, VIEW)).toEqual([SYNTH_GATE]);
+    expect(/import\s+(?!type\b)[^;]*from\s*['"][^'"]*quota-view\.js['"]/.test(g)).toBe(true);
     for (const [target, name] of [
       [PORT, 'createBatchQuotaBudgetPort'],
       [VIEW, 'createQuotaChargedView'],
-    ] as const) {
-      if (target !== PORT) expect(importersOf(files, target), target).toEqual([]);
-      expect(mentioning(files, name, target), name).toEqual([]);
-    }
+    ] as const)
+      expect(mentioning(files, name, target), name).toEqual([SYNTH_GATE]);
     // 核对函数:引用者只有 synthetic-gate;compose 只引品牌核对(isBatchBudgetApproval),不提 verifyBatchBudget
     expect(importersOf(files, VERIFY).sort()).toEqual(['cli/compose.ts', SYNTH_GATE]);
     expect(mentioning(files, 'verifyBatchBudget', VERIFY)).toEqual([SYNTH_GATE]);

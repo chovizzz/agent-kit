@@ -5,7 +5,7 @@
  *   位置校验 + 受控读取两份记录 -> 摘要 / 形状(带外摘要核对)-> 验收记录与预算确认互相绑定 -> 冻结对集重算计划 ->
  *   `acceptance.pairs_sha256` = 对集摘要、`acceptance.<kind>_plan_sha256` = 重算摘要、`confirmation.plan_sha256` = 重算摘要 -> `port.approve` -> 签发凭证。
  * 额度身份 = `sha256(plan_sha256 + "\n" + acceptance_sha256)`;额度数值只来自确认记录的 `max_tokens`(凭证带 `cap_tokens`,供装配期传给主账本 `quota` 依赖)。
- * **没有生产调用者**(依赖闸钉住):生产端口仍是恒拒占位,换线是 S5.6 前由 owner 确认预算后的单独提交。
+ * 调用者只有 `cli/synthetic-gate.ts`(依赖闸钉住);生产端口取值见 §19.26-ws。
  */
 import type { ValidatedConfig } from '../config/types.js';
 import { deepFreeze } from '../eval/freeze.js';

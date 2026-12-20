@@ -2,10 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { srcFiles } from '../helpers/deps.js';
 
 /**
- * KW5 W6(CONTRACT §19.26-w6)的合成批受闸入口依赖闸:
- * - 唯一换线位置 = `cli/synthetic-gate.ts` 的 `productionBatchPortsOf`(今天恒返回恒拒占位)与 `productionBatchCredentialReady`(今天恒假);
- *   换线提交只改这两处函数体并同步改本闸与 `batch-budget-deps.test.ts`;
- * - 本文件不碰进程 / 环境对象本体,不引真额度端口 / 账本视图;
+ * KW5 W6 / ws(CONTRACT §19.26-w6、§19.26-ws)的合成批受闸入口依赖闸:
+ * - 唯一换线位置 = `cli/synthetic-gate.ts` 的 `productionBatchPortsOf`(真额度端口 + 账本只读视图 + 真目录探测)与 `productionBatchCredentialReady`(`api_key_env` 所指变量存在且非空);
+ * - 本文件不碰进程对象;环境对象只在凭据检查函数内按配置指名的变量读一次,其余位置不对环境对象做下标读取;
  * - 装配顺序钉在源码上:预算核对 < 预检 < 凭据检查 < 装配 < 登记 < 管线装配;
  * - 登记库的写入口(registerAttemptStart / recordResult)只在 `cli/attempt-wire.ts` 出现。
  */
@@ -18,20 +17,27 @@ describe('依赖闸:合成批受闸入口(换线位置与装配顺序)', () => {
   it('扫描不是空转:入口存在,含两个生产取值函数', () => {
     const t = src(GATE);
     expect(t).toContain('export function productionBatchPortsOf');
-    expect(t).toContain('export const productionBatchCredentialReady');
+    expect(t).toContain('export function productionBatchCredentialReady');
     expect(t).toContain('export async function assembleSyntheticBatchWith');
   });
-  it('生产取值恒拒:端口函数体只返回 denyAllBatchBudgetPort;凭据检查恒假', () => {
+  it('生产取值:端口函数体接真额度端口 + 账本视图 + 目录探测,不再取恒拒占位;凭据检查读配置指名的变量', () => {
     const t = src(GATE);
-    // MUTATION-ANCHOR: M-WIRE-PROD-NOT-WIRED-SRC(换线改动出现在别处 / 取值不再恒拒 -> 此处红;换线提交需同时改本断言)
-    expect(
-      /export function productionBatchPortsOf\([^)]*\): BatchBudgetPort \{\s*(?:void \w+;\s*)*return denyAllBatchBudgetPort;\s*\}/.test(
-        t,
-      ),
-    ).toBe(true);
-    expect(/export const productionBatchCredentialReady = \(\): boolean => false;/.test(t)).toBe(
-      true,
-    );
+    const at = t.indexOf('export function productionBatchPortsOf');
+    const body = t.slice(at, t.indexOf('export function productionBatchCredentialReady'));
+    // MUTATION-ANCHOR: M-WIRE-PROD-QUOTA-SRC(端口函数体换回恒拒 / 不经额度视图 / 不传目录探测 -> 此处红)
+    expect(body).toContain('createBatchQuotaBudgetPort(');
+    expect(body).toContain('createQuotaChargedView(');
+    expect(body).toMatch(/ledgerDirExists:\s*async/);
+    expect(body).toContain('FsNotFoundError');
+    expect(body).toContain('`${cfg.paths.data_dir}/ledger`');
+    expect(body).not.toContain('denyAllBatchBudgetPort');
+    expect(t).not.toContain('denyAllBatchBudgetPort');
+    // MUTATION-ANCHOR: M-WIRE-PROD-CRED-CHECK-SRC(凭据检查恒真 / 不读配置指名的变量 / 不拒空串 -> 此处红)
+    const cat = t.indexOf('export function productionBatchCredentialReady');
+    const cbody = t.slice(cat, t.indexOf('\n}\n', cat));
+    expect(cbody).toContain('cfg.model.api_key_env');
+    expect(cbody).toMatch(/env\[name\]/);
+    expect(cbody).toMatch(/!==\s*undefined\s*&&\s*\w+\s*!==\s*''/);
   });
   it('生产包装只绑生产取值:assembleSyntheticBatch 里 port / credentialReady 恰为那两个函数', () => {
     const t = src(GATE);
@@ -39,15 +45,19 @@ describe('依赖闸:合成批受闸入口(换线位置与装配顺序)', () => {
     expect(at).toBeGreaterThan(0);
     const body = t.slice(at);
     expect(body).toMatch(/port:\s*productionBatchPortsOf\(host,\s*cfg\)/);
-    expect(body).toMatch(/credentialReady:\s*productionBatchCredentialReady\b/);
+    expect(body).toMatch(
+      /credentialReady:\s*\(\)\s*=>\s*productionBatchCredentialReady\(host\.env,\s*cfg\)/,
+    );
   });
-  it('不引进程 / 真额度端口 / 账本视图;不对环境对象做下标读取(只经三个读取函数)', () => {
+  it('不引进程对象;环境对象下标读取只出现在凭据检查函数里(一处),别处只经三个读取函数', () => {
     const t = src(GATE);
     expect(/\bprocess\b/.test(t)).toBe(false);
-    expect(t).not.toContain('createBatchQuotaBudgetPort');
-    expect(t).not.toContain('createQuotaChargedView');
     expect(/host\.env\s*\[/.test(t)).toBe(false);
-    expect(/\benv\s*\[/.test(t)).toBe(false);
+    const cat = t.indexOf('export function productionBatchCredentialReady');
+    const cend = t.indexOf('\n}\n', cat);
+    const rest = t.slice(0, cat) + t.slice(cend);
+    expect(/\benv\s*\[/.test(rest)).toBe(false);
+    expect(t.match(/\benv\s*\[/g)).toHaveLength(1);
   });
   it('装配顺序(源码位置):预算核对 < 预检 < 预扫描 < 凭据检查 < 装配 < 登记 < 管线装配', () => {
     const t = src(GATE);
