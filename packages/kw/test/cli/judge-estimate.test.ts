@@ -328,11 +328,12 @@ describe('拒绝路径(零写入、零工厂、零 env)', () => {
     expect(r.err).toContain('judge_estimate_real_only');
     expect(r.out).toBe('');
   });
-  it('real 配置的非估算 eval-judge 仍恒拒 cli_not_wired(M-SYNBATCH-JUDGE-NONEST-REFUSE);带 --write-report 而无 --estimate -> 参数错,在读配置之前', async () => {
+  it('real 配置(无合成批块)的非估算 eval-judge 恒拒 synth_unconfigured(M-WIRE-NONEST-REAL;§19.26-w6 订正自 cli_not_wired,仍退出码 3、零写入、零 env);带 --write-report 而无 --estimate -> 参数错,在读配置之前', async () => {
     const w = await world({ protected: true });
     const r = await w.run(['eval-judge', '--config', CONFIG_PATH]);
     expect(r.code).toBe(3);
-    expect(r.err).toContain('cli_not_wired');
+    expect(r.err).toContain('synth_unconfigured');
+    expect(r.err).not.toContain('cli_not_wired');
     expectInert(w);
     const w2 = await world();
     w2.fsLog.length = 0;

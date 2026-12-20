@@ -213,11 +213,11 @@ describe('拒绝路径:先于任何不必要的读取', () => {
       expectInert(w);
     },
   );
-  it('其余 real 入口保持恒拒:status / mcp / eval-judge -> cli_not_wired;--estimate 带 --rebuild -> rebuild;全都不读任何 env', async () => {
+  it('其余 real 入口保持恒拒:status / mcp -> cli_not_wired、eval-judge(无合成批块,§19.26-w6 订正)-> synth_unconfigured;--estimate 带 --rebuild -> rebuild;全都不读任何 env', async () => {
     for (const [argv, reason] of [
       [['status', '--config', CONFIG_PATH], 'cli_not_wired'],
       [['mcp', '--config', CONFIG_PATH], 'cli_not_wired'],
-      [['eval-judge', '--config', CONFIG_PATH], 'cli_not_wired'],
+      [['eval-judge', '--config', CONFIG_PATH], 'synth_unconfigured'],
       [['build', '--estimate', '--rebuild', 'snap-1', '--config', CONFIG_PATH], 'rebuild'],
     ] as const) {
       const w = await estimateWorld({ protectedPresent: true });

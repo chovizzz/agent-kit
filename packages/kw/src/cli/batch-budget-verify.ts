@@ -35,6 +35,16 @@ export type BatchBudgetApproval = {
   readonly acceptance_sha256: string;
   /** 确认额度(= 确认记录的 `max_tokens`),装配期传给主账本 `quota.maxTokens`。 */
   readonly cap_tokens: number;
+  /**
+   * 以下五个字段只增(CONTRACT §19.26-w6):让凭证能约束**装配**——受闸入口 `approveForSyntheticBatch` 核「协议版本 / 判定模型名 / 重试上限」
+   * 与验证时一致(`synth_identity`),登记 `start` 的来源字段(对集摘要、预算确认摘要)也取自这里,不重读文件。
+   */
+  readonly wire_version: string;
+  readonly model: string;
+  readonly retry_max_attempts: number;
+  readonly pairs_sha256: string;
+  /** 预算确认原始字节的摘要(= 带外 pin,已被 `parseSyntheticBudget` 核对相等)。 */
+  readonly confirmation_sha256: string;
 };
 const issued = new WeakSet<object>();
 export const isBatchBudgetApproval = (x: unknown): x is BatchBudgetApproval =>
@@ -118,6 +128,11 @@ export async function verifyBatchBudget(i: VerifyBatchBudgetInput): Promise<Batc
     plan_sha256: digest,
     acceptance_sha256: acc.sha256,
     cap_tokens: cap,
+    wire_version: w.wire,
+    model: w.verifyModel,
+    retry_max_attempts: w.retryMax,
+    pairs_sha256: freeze.pairs_sha256,
+    confirmation_sha256: conf.sha256,
   }) as unknown as BatchBudgetApproval;
   issued.add(out);
   return out;
