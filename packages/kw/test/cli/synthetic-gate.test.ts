@@ -297,7 +297,7 @@ describe('受闸入口:顺序与前缀零(P-W6d:失败点之后的记录计数�
   it('凭据检查为假 -> 拒;此前不读密钥变量,不登记', async () => {
     const w = await syntheticWorld('smoke');
     expect(await outcome(w.run('x10', { credentialReady: () => false }))).toBe(
-      'E_ADAPTER_CREDENTIAL:model.api_key_env',
+      ['E_ADAPTER_CREDENTIAL', 'model.api_key_env'].join(':'),
     );
     expectNothingAfter(w);
   });
