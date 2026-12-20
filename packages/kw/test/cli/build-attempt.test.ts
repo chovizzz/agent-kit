@@ -66,7 +66,7 @@ function harness(
   fs: DurableFs,
   plan: Plan,
   o: { signal?: AbortSignal; verifyRoot?: (r: string) => Promise<void> } = {},
-): { spy: Spy; go: (run?: string) => Promise<string> } {
+): { spy: Spy; go: (run?: string, over?: Partial<ReturnType<typeof facts>>) => Promise<string> } {
   const spy: Spy = { wired: 0, runs: 0, warns: [] };
   const registry = buildRegistryOf({
     fs,
@@ -74,10 +74,10 @@ function harness(
     root: REG,
     verifyRoot: o.verifyRoot ?? (() => Promise.resolve()),
   });
-  const go = (run = RUN): Promise<string> =>
+  const go = (run = RUN, over: Partial<ReturnType<typeof facts>> = {}): Promise<string> =>
     runBuildAttempt<string>({
       registry,
-      start: buildStartInputOf(facts(run)),
+      start: buildStartInputOf({ ...facts(run), ...over }),
       now: () => new Date(AT),
       warn: (l) => void spy.warns.push(l),
       ...(o.signal !== undefined ? { signal: o.signal } : {}),
@@ -294,7 +294,9 @@ describe('runBuildAttempt:登记先于装配与发送,终态一定登记', () =>
     expect(fs.bytes(startPath(RUN)).equals(before)).toBe(true);
     // 字节不同的 start 同样被拒
     const third = harness(fs, {});
-    expect(await settle(third.go())).toMatchObject({ reason: 'run_id_reused' });
+    expect(await settle(third.go(RUN, { model: 'm-other' }))).toMatchObject({
+      reason: 'run_id_reused',
+    });
     expect(third.spy).toMatchObject({ wired: 0, runs: 0 });
   });
   it('登记根核验器拒 -> E_REGISTRY{root}:零装配、零运行、盘上无 run 目录', async () => {

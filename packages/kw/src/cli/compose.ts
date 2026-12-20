@@ -249,7 +249,8 @@ type ApprovalScope = {
    */
   egress?: 'loopback_replay' | 'gated';
   /**
-   * 只由合成批受闸入口(后续块)传入:放行 `protocol: responses` 的非回环端点。缺省(含 `approveForRealBuild`、`kw build`)= 非回环 responses 仍被
+   * 只由两个受闸入口传入:合成批(`approveForSyntheticBatch`)与 build 真路径(`approveForRegisteredBuild`,§19.26-w9):放行 `protocol: responses` 的非回环端点。
+   * 缺省(含 `approveForRealBuild`、夹具路径、旧 eval-judge 路径)= 非回环 responses 仍被
    * M-RESP-REMOTE-GATE 拦。装配与逐次发送两处都认它;不是 `egress: 'gated'` 的一刀切推论。
    */
   allowRemoteResponses?: true;

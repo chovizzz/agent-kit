@@ -1166,15 +1166,14 @@ describe('KW5 W9:kw build 真路径的登记、build_id 与额度绑定', () => 
     });
     expect(start.prompt_versions).toEqual({ extract: 'kw-extract-1', judge: 'kw_verify_v1' });
     expect({ ...start.gates }).toEqual({ ...BUILD_GATES });
-    // 终态一定登记,且与成败一致
+    // 终态一定登记:宿主桩没有 proc,装配在登记之后抛错 -> 终态 failed(不留失联 attempt),原错误上抛
+    expect(r.ok).toBe(false);
     expect(w.s.mem.exists(resultPathOf())).toBe(true);
     const res = parseResult(w.s.mem.readBytes(resultPathOf()), { kind: 'build', run_id: W9_RUN });
     expect(res.start_sha256).toBe(sha256Hex(startBytes));
-    expect(res.terminal === 'completed').toBe(r.ok);
-    expect(res.outcome).toEqual({
-      published: res.terminal === 'completed',
-      failed_ratio_ok: res.terminal === 'completed',
-    });
+    expect(res.terminal).toBe('failed');
+    expect(res.tokens_charged).toBe(0);
+    expect(res.outcome).toEqual({ published: false, failed_ratio_ok: false });
   });
   it('装配实参:build_id = q<额度身份>-<run_id>(取代 b<时间>-<nonce>);attempt 绑定同一 run_id 与登记库能力;额度 = 确认额度', async () => {
     const w = await w9World();
