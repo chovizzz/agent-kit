@@ -32,7 +32,7 @@ describe('依赖闸:attempt / 远端 responses 判别(KW5 W4)', () => {
   it('approveForRealBuild 的装配范围:egress gated,不含 allowRemoteResponses', () => {
     const code = src('cli/compose.ts');
     const at = code.indexOf('export function approveForRealBuild');
-    const end = code.indexOf('export function timerOf');
+    const end = code.indexOf('export function approveForSyntheticBatch');
     expect(at).toBeGreaterThanOrEqual(0);
     expect(end).toBeGreaterThan(at);
     const body = code.slice(at, end);
