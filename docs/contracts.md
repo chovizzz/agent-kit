@@ -8398,3 +8398,13 @@ W9a(判官裁决的纯判定、读端口适配器、`rsi show` 段订正)落地�
   }
 }
 ```
+
+### 21.25 V1.5 评估日志、校准报告与命令面(a1 / a2;编号是占位,合并前 `git grep "### 21.25" origin/*` 再核,以合并顺序定号)
+
+本节**只增不改**:不改 R21-7.1 的任何现值与已发布条款,不改 `W0-CLAUSE-PHASE` 表;`RSI_DECIDE_BETTER_ENABLED` 恒为假不变(R21-7.9)。本节的条款号形如 `R21-25.n`,分期标 `[V1.5]`;追踪方式见 R21-25.12。模拟与报告的实现块(区间构造、模拟内核、功效、标签与缺失、报告)不在本节落地,本节只定 schema、常量、命令面与口径。依据:`docs/design-autonomous-rsi.md` §5.3、§5.4、§10.2 V1.5 行、R21-7.10 – R21-7.13。
+
+#### 评估日志(a1)
+
+- R21-25.1 `[V1.5]` **评估日志的性质**:R21-7.10 要求记录期「只写分组账与评估结果」,而审计(R21-12.10)只记转移与每次查看的种子,没有各指标的 p 值与边界。评估日志是**聚合的旁路记录**:文件 `.state/rsi/eval-journal.jsonl`(0600,只追加,`canonicalJsonLine`),每行一个 `RsiEvalJournalLine`。日志**不取代**审计里的评估行,也**不参与任何判定**:`analysis/**`、`personal/**`、`canary/**` 的决策路径一律不读它,只有校准报告(R21-25.4)读它。常量 `RSI_EVAL_JOURNAL_FILE`。
+- R21-25.2 `[V1.5]` **行 schema**(`RsiEvalJournalLine`,`strictObject`,键集合固定):`schema_version`(1)、`candidate_id`、`segment_seq`(背景段序号,从 0 起)、`look_k`(查看序号,从 1 起)、`info_time`(信息时间 t,0 – 1)、`plan_version`(= `RSI_ANALYSIS_PLAN_VERSION`)、`metrics`(`{c1, c2, c3, c6}`,每项 `{status, p, boundary}`;`status` 取 `tested` / `insufficient` / `no_usable_strata`,`p` 为单侧置换 p 或 `null`,`boundary` 为该次查看的 O'Brien–Fleming 边界;`status = tested` ⇔ `p` 非空)、`arms`(`{treat, control}`,每组 `{sessions, events}`:有观测会话数与主判据事件数)。**没有**任何正向字段(`would_adopt`、`better`、`adopt*`、`positive*` 之类键一律不得出现,schema 为严格对象,多键即拒),**没有**正文、路径、项目键、签名文本、时间戳(行顺序即写入顺序;不含时间戳是为了同一输入重放得到逐字节相同的行)。
+- R21-25.3 `[V1.5]` **写入口径**:每次分析产出带至少一次有效查看时,记**最后一次有效查看**一行;`unavailable` / `paused` / 无有效查看不写。同键 `(candidate_id, segment_seq, look_k)` 只写一行(分析无状态、每轮从头重算,同键重复产出是常态,第二次起跳过)。写入只经注入的窄端口 `journalSink.record(candidateId, outcome)`,**不放进回滚转移的写适配器里**;sink 内部吞 I/O 错误,只记审计 `journal_write_failed`(审计 detail,不是稳定码、不改退出码),**不改变** `StepOutcome`——日志是旁路,写失败不得阻塞或推迟回滚。保留期与该候选的分组账行相同(终态后 90 天)。

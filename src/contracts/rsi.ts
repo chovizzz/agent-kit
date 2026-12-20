@@ -1713,3 +1713,47 @@ export const RSI_AUTO_SUBCOMMAND_CAPS = Object.freeze({
   show: 'cmd_show',
   'rollback --to': 'cmd_rollback_to',
 } as const);
+
+// ---------------------------------------------------------------------------
+// §21.25 V1.5 评估日志(a1;docs/contracts.md §21.25 R21-25.1 – 25.3;编号是占位)
+// 只增不改:本段不改任何既有常量;日志是旁路聚合记录,无正向字段、无正文、不参与判定。
+// ---------------------------------------------------------------------------
+/** 评估日志文件名(`.state/rsi/` 下;R21-25.1) */
+export const RSI_EVAL_JOURNAL_FILE = 'eval-journal.jsonl';
+/** 单项指标的检验状态(与分析核心 `MetricStatus` 同集合;R21-25.2) */
+export const RSI_EVAL_METRIC_STATUSES = Object.freeze([
+  'tested',
+  'insufficient',
+  'no_usable_strata',
+] as const);
+const EvalProb = z.number().min(0).max(1);
+const EvalMetricSchema = z
+  .strictObject({
+    status: z.enum(RSI_EVAL_METRIC_STATUSES),
+    /** 单侧置换 p;未检验 = `null` */
+    p: EvalProb.nullable(),
+    /** 该次查看的 O'Brien–Fleming 累计边界 */
+    boundary: EvalProb,
+  })
+  .refine((m) => (m.status === 'tested') === (m.p !== null), 'status = tested ⇔ p 非空');
+const EvalArmSchema = z.strictObject({ sessions: NonNegInt, events: NonNegInt });
+/**
+ * 评估日志的一行(R21-25.2):`strictObject`,键集合固定;**无**任何正向字段、正文、路径、项目键、时间戳。
+ * 每行 = 一次分析产出里「最后一次有效查看」;同键 `(candidate_id, segment_seq, look_k)` 只写一行(R21-25.3)。
+ */
+export const RsiEvalJournalLineSchema = z.strictObject({
+  schema_version: z.literal(1),
+  candidate_id: RsiCandidateIdSchema,
+  segment_seq: NonNegInt,
+  look_k: z.number().int().positive(),
+  info_time: EvalProb,
+  plan_version: z.literal(RSI_ANALYSIS_PLAN_VERSION),
+  metrics: z.strictObject({
+    c1: EvalMetricSchema,
+    c2: EvalMetricSchema,
+    c3: EvalMetricSchema,
+    c6: EvalMetricSchema,
+  }),
+  arms: z.strictObject({ treat: EvalArmSchema, control: EvalArmSchema }),
+});
+export type RsiEvalJournalLine = z.infer<typeof RsiEvalJournalLineSchema>;
