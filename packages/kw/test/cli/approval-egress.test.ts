@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { registerAttemptStart } from '../../src/registry/attempt.js';
 import type { AttemptStarted } from '../../src/registry/attempt.js';
+import { mkdirs } from '../../src/fs/util.js';
 import { depsOf, startInput, world } from '../registry/env.js';
 import {
   approveAndConstruct,
@@ -114,6 +115,7 @@ describe('wireModel:真装配给了 real 绑定 -> 守卫真的接入管线(M-WI
     const e = cliEnv();
     expect((await e.run(['init', '--name', 'demo', '--fixture'])).code).toBe(0);
     const cfg = await e.cfg();
+    await mkdirs(e.host.fs, `${cfg.paths.data_dir}/ledger`);
     const approved = await approveAndConstruct(cfg, e.host);
     const { model } = wireModel(
       cfg,
