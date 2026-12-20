@@ -1,0 +1,231 @@
+/**
+ * §21.25 a2:校准报告 schema(R21-25.4)与结论引擎的结构不变量(R21-25.7、R21-25.9)。
+ * 变异锚点(表由主代理出):`report_schema_allows_extra_keys`、`report_verdict_open_with_failure`、`report_would_adopt_without_appendix`。
+ */
+/* eslint-disable @typescript-eslint/no-explicit-any -- 测试里按键名动态改 JSON 形状 */
+import * as fc from 'fast-check';
+import { describe, expect, it } from 'vitest';
+import {
+  RSI_CALIB_CRITERIA,
+  RSI_CALIB_CRITERION_STATUSES,
+  RSI_CALIB_MODEL_BOUNDARIES,
+  RsiCalibReportSchema,
+} from '../../src/contracts/rsi.js';
+
+type Crit = { id: string; status: string; value: number | null; threshold: number | null };
+const crit = (status: string): Crit[] =>
+  RSI_CALIB_CRITERIA.map((id) => ({
+    id,
+    status,
+    value: status === 'missing' ? null : 0.5,
+    threshold: 0.8,
+  }));
+const ni = { target_bound: 1.15, power_at_rr_one: 0.4, calibrated_bound: 1.28, usable: true };
+const base = (): Record<string, any> => ({
+  schema_version: 1,
+  calib_version: 1,
+  generated_at: '2026-12-20T08:00:00.000Z',
+  status: 'complete',
+  verdict: 'decide_stays_closed',
+  seed_namespace: 'rsi-calib-v1',
+  record_period: {
+    start_at: '2026-11-01T00:00:00.000Z',
+    utc_days: 49,
+    observed_sessions: 400,
+    random_days: 30,
+  },
+  criteria: crit('fail'),
+  false_adopt: {
+    reps: 4000,
+    strict_null: { adopted: 100, cp_upper: 0.03 },
+    hidden_harm: [{ rr: 1.1, adopted: 80, rolled_back: 20, cp_upper: 0.03 }],
+  },
+  power: [
+    {
+      cluster: '0123456789ab',
+      overlaps_preset: false,
+      sessions_per_arm: 120,
+      status: 'ok',
+      mde_rr: 0.5,
+      power_at_target_rr: 0.3,
+    },
+    {
+      cluster: 'abcdef012345',
+      overlaps_preset: true,
+      sessions_per_arm: 10,
+      status: 'insufficient_history',
+      mde_rr: null,
+      power_at_target_rr: null,
+    },
+  ],
+  noninferiority: { c1: ni, c2: ni, c3: ni },
+  label: { conclusion: 'usable', negative_control_sig_share: 0.05, split_spearman: 0.7 },
+  missingness: { conclusion: 'negligible', p: 0.4 },
+  would_adopt: null,
+  model_boundary: [...RSI_CALIB_MODEL_BOUNDARIES],
+});
+const ok = (r: unknown): boolean => RsiCalibReportSchema.safeParse(r).success;
+const open = (): Record<string, any> => {
+  const r = base();
+  r.criteria = crit('pass');
+  r.verdict = 'consider_open_pending_owner';
+  return r;
+};
+
+describe('R21-25.4 校准报告 schema', () => {
+  it('R21-25.4 合法报告通过(complete 且全 pass 才可 consider_open_pending_owner)', () => {
+    expect(ok(base())).toBe(true);
+    expect(ok(open())).toBe(true);
+    const inc = base();
+    inc.status = 'incomplete';
+    inc.false_adopt = null;
+    inc.noninferiority = null;
+    inc.criteria = crit('missing');
+    expect(ok(inc)).toBe(true);
+  });
+
+  it('R21-25.4 负例:含 path / project_key / text / excerpt 的额外键在任一层都被拒', () => {
+    for (const k of ['path', 'project_key', 'text', 'excerpt', 'signature', 'tool_args']) {
+      const places: Array<(r: Record<string, any>) => Record<string, any>> = [
+        (r) => r,
+        (r) => r.record_period,
+        (r) => r.criteria[0],
+        (r) => r.false_adopt,
+        (r) => r.false_adopt.strict_null,
+        (r) => r.false_adopt.hidden_harm[0],
+        (r) => r.power[0],
+        (r) => r.noninferiority,
+        (r) => r.noninferiority.c1,
+        (r) => r.label,
+        (r) => r.missingness,
+      ];
+      places.forEach((at, i) => {
+        const r = base();
+        at(r)[k] = 'x';
+        expect(ok(r), `${k}@${i}`).toBe(false);
+      });
+    }
+  });
+
+  it('R21-25.4 负例:聚类标识只能是 12 位十六进制短哈希(不能是签名文本 / 路径);种子命名空间受限字符集', () => {
+    for (const bad of [
+      '/work/proj/a.ts',
+      'error: ENOENT foo',
+      '0123456789abc',
+      '0123456789AB',
+      '',
+    ]) {
+      const r = base();
+      r.power[0].cluster = bad;
+      expect(ok(r), bad).toBe(false);
+    }
+    for (const bad of ['has space', 'a'.repeat(33), '/p', '']) {
+      const r = base();
+      r.seed_namespace = bad;
+      expect(ok(r), bad).toBe(false);
+    }
+    const r = base();
+    r.model_boundary = ['free text here'];
+    expect(ok(r)).toBe(false);
+  });
+
+  it('R21-25.4 负例:判据缺项 / 多项 / 重复 / 未知 id、版本不符、率越界、insufficient_history 带数值', () => {
+    const a = base();
+    a.criteria = crit('fail').slice(1);
+    expect(ok(a)).toBe(false);
+    const dup = base();
+    dup.criteria = [...crit('fail').slice(0, 7), crit('fail')[0]];
+    expect(ok(dup)).toBe(false);
+    const unk = base();
+    unk.criteria[0].id = 'would_adopt_rate';
+    expect(ok(unk)).toBe(false);
+    for (const [k, v] of [
+      ['schema_version', 2],
+      ['calib_version', 2],
+      ['generated_at', 'yesterday'],
+    ] as const) {
+      const r = base();
+      r[k] = v;
+      expect(ok(r), k).toBe(false);
+    }
+    const p = base();
+    p.false_adopt.strict_null.cp_upper = 1.2;
+    expect(ok(p)).toBe(false);
+    const h = base();
+    h.power[1].mde_rr = 0.6;
+    expect(ok(h)).toBe(false);
+    const ms = base();
+    ms.criteria[0] = { id: 'false_adopt_rate', status: 'missing', value: 0.1, threshold: 0.05 };
+    expect(ok(ms)).toBe(false);
+  });
+});
+
+describe('R21-25.7 结论引擎的结构不变量(fail-closed)', () => {
+  it('R21-25.7 任一项 fail / missing,或 status = incomplete,不得写 consider_open_pending_owner', () => {
+    for (const bad of ['fail', 'missing']) {
+      for (let i = 0; i < RSI_CALIB_CRITERIA.length; i++) {
+        const r = open();
+        r.criteria[i] = { ...r.criteria[i], status: bad, value: bad === 'missing' ? null : 1 };
+        expect(ok(r), `${bad}@${i}`).toBe(false);
+        r.status = 'incomplete';
+        expect(ok(r), `${bad}@${i} incomplete`).toBe(false);
+      }
+    }
+    const inc = open();
+    inc.status = 'incomplete';
+    expect(ok(inc)).toBe(false);
+  });
+
+  it('R21-25.7 属性:任意判据状态组合 × status ⇒ 仅「complete 且全 pass」可开;decide_stays_closed 在合法组合下恒被接受', () => {
+    fc.assert(
+      fc.property(
+        fc.array(fc.constantFrom(...RSI_CALIB_CRITERION_STATUSES), {
+          minLength: RSI_CALIB_CRITERIA.length,
+          maxLength: RSI_CALIB_CRITERIA.length,
+        }),
+        fc.constantFrom('complete', 'incomplete'),
+        fc.constantFrom('decide_stays_closed', 'consider_open_pending_owner'),
+        (sts, status, verdict) => {
+          const r = base();
+          r.criteria = RSI_CALIB_CRITERIA.map((id, i) => ({
+            id,
+            status: sts[i],
+            value: sts[i] === 'missing' ? null : 0.5,
+            threshold: 0.8,
+          }));
+          r.status = status;
+          r.verdict = verdict;
+          // 与 would_adopt 无关:此处 would_adopt 恒 null
+          const allPass = sts.every((s) => s === 'pass');
+          const anyMissing = sts.includes('missing');
+          const expected =
+            (verdict !== 'consider_open_pending_owner' || (status === 'complete' && allPass)) &&
+            (status !== 'complete' || !anyMissing);
+          return ok(r) === expected;
+        },
+      ),
+      { seed: 7, numRuns: 400 },
+    );
+  });
+
+  it('R21-25.9 would_adopt:附录未通过时只能是 null;附录通过后才允许非负整数(负数 / 小数仍拒)', () => {
+    const r = base();
+    r.would_adopt = 0;
+    expect(ok(r), '附录 fail 时 0 也不行').toBe(false);
+    const a = base();
+    a.criteria = crit('fail').map((c) =>
+      c.id === 'appendix_complete' ? { ...c, status: 'pass' } : c,
+    );
+    a.would_adopt = 3;
+    expect(ok(a)).toBe(true);
+    for (const bad of [-1, 1.5]) {
+      a.would_adopt = bad;
+      expect(ok(a), String(bad)).toBe(false);
+    }
+    const m = base();
+    m.criteria = crit('missing');
+    m.status = 'incomplete';
+    m.would_adopt = 1;
+    expect(ok(m), '附录 missing 时也不行').toBe(false);
+  });
+});

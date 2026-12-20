@@ -1757,3 +1757,192 @@ export const RsiEvalJournalLineSchema = z.strictObject({
   arms: z.strictObject({ treat: EvalArmSchema, control: EvalArmSchema }),
 });
 export type RsiEvalJournalLine = z.infer<typeof RsiEvalJournalLineSchema>;
+
+// ---------------------------------------------------------------------------
+// §21.25 V1.5 校准报告与模拟常量(a2;docs/contracts.md R21-25.4 – 25.12;编号是占位)
+// 只增不改:不改 R21-7.1 的任何现值。标「缺省」的数值是缺省值,V1.5 报告后在场确认(只改值不改结构);
+// `RSI_CALIB_BOUND_CAPS` 是新增假设,待 V1.5 报告在场确认。本段只有常量与 schema,没有模拟器或报告逻辑(后续块实现)。
+// ---------------------------------------------------------------------------
+/** 校准报告 / 模拟常量集的版本(报告里写 `calib_version`) */
+export const RSI_CALIB_VERSION = 1;
+/** 种子命名空间(缺省):场景分片种子 = 命名空间 + 场景名 + 分片序号经固定哈希派生 */
+export const RSI_CALIB_SEED_NAMESPACE = 'rsi-calib-v1';
+/** 报告文件(`.state/rsi/` 下,`rsi calibrate --write` 经临时文件原子改名写入) */
+export const RSI_CALIB_REPORT_FILE = 'calibration/report.json';
+/** 功效目标与参考列(缺省) */
+export const RSI_CALIB_POWER_TARGET = 0.8;
+export const RSI_CALIB_POWER_REFERENCE = Object.freeze([0.5, 0.9] as const);
+/** 「常见聚类」:按预期对照事件数排前 N 且每会话事件率 ≥ 下限(缺省);至少 N 个聚类功效达标才算统计通道可用 */
+export const RSI_CALIB_COMMON_CLUSTER_TOP = 5;
+export const RSI_CALIB_COMMON_CLUSTER_MIN_RATE = 0.1;
+export const RSI_CALIB_MIN_POWERED_CLUSTERS = 1;
+/** 历史不足门槛(缺省;计划编号外补定):低于任一项 → `insufficient_history`,不外推 */
+export const RSI_CALIB_MIN_CLUSTER_SESSIONS = 120;
+export const RSI_CALIB_MIN_HISTORY_DAYS = 30;
+/** 非劣效界限校准封顶(**新增假设,待 V1.5 报告在场确认**);超封顶 → 该指标「不可用」(fail-closed) */
+export const RSI_CALIB_BOUND_CAPS = Object.freeze({ c1_rr: 1.3, c2_gmr: 1.3, c3_rr: 1.5 } as const);
+/** C3 事件门槛 `RSI_MIN_CONTROL_EVENTS_C3` 的校准值域(缺省;值本身仍为 R21-7.1 现值) */
+export const RSI_CALIB_C3_EVENTS_RANGE = Object.freeze([30, 60] as const);
+/** 隐性损害网格(C1 / C3 率比,等权;判 R21-25.7 第二项的场景) */
+export const RSI_CALIB_HIDDEN_HARM_GRID = Object.freeze([1.1, 1.2, 1.3] as const);
+/** 每场景重复次数、Clopper–Pearson 置信度、误生效上限与「每批至多」、回滚比例下限(缺省;后三项数值同 R21-7.12) */
+export const RSI_CALIB_REPS = 4000;
+export const RSI_CALIB_CP_CONFIDENCE = 0.95;
+export const RSI_CALIB_FALSE_ADOPT_MAX = 0.05;
+export const RSI_CALIB_FALSE_ADOPT_BATCH = Object.freeze({ size: 100, max: 5 } as const);
+export const RSI_CALIB_ROLLBACK_SHARE_MIN = 0.5;
+/** 模拟器「非恒不生效」自检(缺省;具体参数待功效试算后在场确认) */
+export const RSI_CALIB_POWER_PROBE = Object.freeze({
+  sessions_per_arm: 120,
+  control_rate: 0.3,
+  true_rr: 0.5,
+  reps: 4000,
+  min_detect: 0.5,
+} as const);
+/** 记录期(缺省):UTC 日数、有观测会话下限、被随机会话的不同 UTC 日数下限 */
+export const RSI_CALIB_RECORD_DAYS = 30;
+export const RSI_CALIB_MIN_OBSERVED_SESSIONS = 150;
+export const RSI_CALIB_MIN_RANDOM_DAYS = 10;
+/** 标签 / 缺失结论的机器判据(缺省) */
+export const RSI_CALIB_NEG_CONTROL_MAX_SIG = 0.1;
+export const RSI_CALIB_SPLIT_SPEARMAN_MIN = 0.5;
+export const RSI_CALIB_MCAR_P_MIN = 0.05;
+/** 验收判据(R21-25.7)的 id,顺序固定 */
+export const RSI_CALIB_CRITERIA = Object.freeze([
+  'false_adopt_rate',
+  'false_adopt_batch_rollback',
+  'mde',
+  'noninferiority_reachable',
+  'label_validity',
+  'missingness',
+  'record_period',
+  'appendix_complete',
+] as const);
+/** 报告「模型边界」栏的封闭枚举(不含自由文本) */
+export const RSI_CALIB_MODEL_BOUNDARIES = Object.freeze([
+  'static_monitor_harm_and_chart_only',
+  'no_background_fp_ex_pairing',
+  'no_codex_deferred_render',
+  'codex_not_simulated',
+  'c5_unavailable',
+] as const);
+export const RSI_CALIB_CRITERION_STATUSES = Object.freeze(['pass', 'fail', 'missing'] as const);
+export const RSI_CALIB_VERDICTS = Object.freeze([
+  'decide_stays_closed',
+  'consider_open_pending_owner',
+] as const);
+
+const CalibCount = z.number().int().nonnegative();
+const CalibProb = z.number().min(0).max(1);
+const CalibCriterionSchema = z
+  .strictObject({
+    id: z.enum(RSI_CALIB_CRITERIA),
+    status: z.enum(RSI_CALIB_CRITERION_STATUSES),
+    value: z.number().nullable(),
+    threshold: z.number().nullable(),
+  })
+  .refine((c) => c.status !== 'missing' || c.value === null, 'missing ⇒ value 为 null');
+const CalibCpScenarioSchema = z.strictObject({
+  adopted: CalibCount,
+  cp_upper: CalibProb,
+});
+const CalibNoninferiorityOneSchema = z.strictObject({
+  target_bound: z.number().positive(),
+  power_at_rr_one: CalibProb,
+  /** 校准值:超封顶 / 无解 = `null`(`usable` 为假) */
+  calibrated_bound: z.number().positive().nullable(),
+  usable: z.boolean(),
+});
+const CalibPowerClusterSchema = z
+  .strictObject({
+    /** 聚类短哈希(12 位十六进制);不含签名文本 / 工具参数 / 项目键 / 路径 */
+    cluster: z.string().regex(/^[0-9a-f]{12}$/),
+    overlaps_preset: z.boolean(),
+    sessions_per_arm: CalibCount,
+    status: z.enum(['ok', 'insufficient_history']),
+    mde_rr: z.number().positive().nullable(),
+    power_at_target_rr: CalibProb.nullable(),
+  })
+  .refine(
+    (c) => c.status === 'ok' || (c.mde_rr === null && c.power_at_target_rr === null),
+    'insufficient_history ⇒ 不外推(mde_rr / power_at_target_rr 为 null)',
+  );
+/**
+ * 校准报告(R21-25.4):`strictObject` 逐层严格,只含聚合数 / 比率 / 枚举 / 十六进制短哈希 / ISO 时间,没有自由文本字段。
+ * 结构不变量:`verdict = consider_open_pending_owner` ⇒ `status = complete` 且 8 项全 pass;`status = complete` ⇒ 没有 missing 项;
+ * 判据 id 恰好是 {@link RSI_CALIB_CRITERIA} 各一次;`appendix_complete` 不是 pass ⇒ `would_adopt = null`(R21-25.9)。
+ */
+export const RsiCalibReportSchema = z
+  .strictObject({
+    schema_version: z.literal(1),
+    calib_version: z.literal(RSI_CALIB_VERSION),
+    generated_at: IsoTimestampSchema,
+    status: z.enum(['complete', 'incomplete']),
+    verdict: z.enum(RSI_CALIB_VERDICTS),
+    seed_namespace: z.string().regex(/^[a-z0-9-]{1,32}$/),
+    record_period: z.strictObject({
+      start_at: IsoTimestampSchema.nullable(),
+      utc_days: CalibCount,
+      observed_sessions: CalibCount,
+      random_days: CalibCount,
+    }),
+    criteria: z.array(CalibCriterionSchema).length(RSI_CALIB_CRITERIA.length),
+    false_adopt: z
+      .strictObject({
+        reps: z.number().int().positive(),
+        strict_null: CalibCpScenarioSchema,
+        hidden_harm: z
+          .array(
+            z.strictObject({
+              rr: z.number().positive(),
+              adopted: CalibCount,
+              rolled_back: CalibCount,
+              cp_upper: CalibProb,
+            }),
+          )
+          .max(16),
+      })
+      .nullable(),
+    power: z.array(CalibPowerClusterSchema).max(256),
+    noninferiority: z
+      .strictObject({
+        c1: CalibNoninferiorityOneSchema,
+        c2: CalibNoninferiorityOneSchema,
+        c3: CalibNoninferiorityOneSchema,
+      })
+      .nullable(),
+    label: z.strictObject({
+      conclusion: z.enum(['usable', 'unusable', 'inconclusive']).nullable(),
+      negative_control_sig_share: CalibProb.nullable(),
+      split_spearman: z.number().min(-1).max(1).nullable(),
+    }),
+    missingness: z.strictObject({
+      conclusion: z
+        .enum(['negligible', 'non_negligible', 'not_applicable', 'inconclusive'])
+        .nullable(),
+      p: CalibProb.nullable(),
+    }),
+    would_adopt: CalibCount.nullable(),
+    model_boundary: z
+      .array(z.enum(RSI_CALIB_MODEL_BOUNDARIES))
+      .max(RSI_CALIB_MODEL_BOUNDARIES.length),
+  })
+  .superRefine((r, ctx) => {
+    const bad = (path: string, message: string): void => {
+      ctx.addIssue({ code: 'custom', path: [path], message });
+    };
+    const ids = r.criteria.map((c) => c.id);
+    if (new Set(ids).size !== ids.length || RSI_CALIB_CRITERIA.some((id) => !ids.includes(id)))
+      bad('criteria', '判据 id 须恰好是 RSI_CALIB_CRITERIA 各一次');
+    if (new Set(r.model_boundary).size !== r.model_boundary.length)
+      bad('model_boundary', '不得重复');
+    const allPass = r.criteria.every((c) => c.status === 'pass');
+    if (r.verdict === 'consider_open_pending_owner' && !(r.status === 'complete' && allPass))
+      bad('verdict', '只有 complete 且 8 项全 pass 才可写 consider_open_pending_owner');
+    if (r.status === 'complete' && r.criteria.some((c) => c.status === 'missing'))
+      bad('status', 'complete ⇒ 没有 missing 项');
+    const appendix = r.criteria.find((c) => c.id === 'appendix_complete');
+    if (appendix?.status !== 'pass' && r.would_adopt !== null)
+      bad('would_adopt', '附录未写入(appendix_complete 非 pass)时 would_adopt 恒为 null');
+  });
+export type RsiCalibReport = z.infer<typeof RsiCalibReportSchema>;
