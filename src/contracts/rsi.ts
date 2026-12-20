@@ -1832,7 +1832,6 @@ export const RSI_CALIB_VERDICTS = Object.freeze([
   'consider_open_pending_owner',
 ] as const);
 
-const CalibCount = z.number().int().nonnegative();
 const CalibProb = z.number().min(0).max(1);
 const CalibCriterionSchema = z
   .strictObject({
@@ -1843,13 +1842,13 @@ const CalibCriterionSchema = z
   })
   .refine((c) => c.status !== 'missing' || c.value === null, 'missing ⇒ value 为 null');
 const CalibCpScenarioSchema = z.strictObject({
-  adopted: CalibCount,
+  adopted: NonNegInt,
   cp_upper: CalibProb,
 });
 const CalibNoninferiorityOneSchema = z.strictObject({
   target_bound: z.number().positive(),
   power_at_rr_one: CalibProb,
-  /** 校准值:超封顶 / 无解 = `null`(`usable` 为假) */
+  /** 校准值:无解 = `null`(`usable` 为假);超封顶的值不得标可用(见报告级 superRefine) */
   calibrated_bound: z.number().positive().nullable(),
   usable: z.boolean(),
 });
@@ -1858,7 +1857,7 @@ const CalibPowerClusterSchema = z
     /** 聚类短哈希(12 位十六进制);不含签名文本 / 工具参数 / 项目键 / 路径 */
     cluster: z.string().regex(/^[0-9a-f]{12}$/),
     overlaps_preset: z.boolean(),
-    sessions_per_arm: CalibCount,
+    sessions_per_arm: NonNegInt,
     status: z.enum(['ok', 'insufficient_history']),
     mde_rr: z.number().positive().nullable(),
     power_at_target_rr: CalibProb.nullable(),
@@ -1866,11 +1865,17 @@ const CalibPowerClusterSchema = z
   .refine(
     (c) => c.status === 'ok' || (c.mde_rr === null && c.power_at_target_rr === null),
     'insufficient_history ⇒ 不外推(mde_rr / power_at_target_rr 为 null)',
+  )
+  .refine(
+    (c) =>
+      c.status !== 'ok' ||
+      (c.power_at_target_rr !== null && c.sessions_per_arm >= RSI_CALIB_MIN_CLUSTER_SESSIONS),
+    'ok ⇒ 有功效值,且聚类会话数不低于历史不足门槛(否则应标 insufficient_history)',
   );
 /**
  * 校准报告(R21-25.4):`strictObject` 逐层严格,只含聚合数 / 比率 / 枚举 / 十六进制短哈希 / ISO 时间,没有自由文本字段。
  * 结构不变量:`verdict = consider_open_pending_owner` ⇒ `status = complete` 且 8 项全 pass;`status = complete` ⇒ 没有 missing 项;
- * 判据 id 恰好是 {@link RSI_CALIB_CRITERIA} 各一次;`appendix_complete` 不是 pass ⇒ `would_adopt = null`(R21-25.9)。
+ * 判据 id 恰好是 {@link RSI_CALIB_CRITERIA} 各一次;complete ⇒ 四块结果非 null;可用的非劣效校准值不超封顶;误生效计数不越界;`appendix_complete` 不是 pass ⇒ `would_adopt = null`(R21-25.9)。
  */
 export const RsiCalibReportSchema = z
   .strictObject({
@@ -1882,9 +1887,11 @@ export const RsiCalibReportSchema = z
     seed_namespace: z.string().regex(/^[a-z0-9-]{1,32}$/),
     record_period: z.strictObject({
       start_at: IsoTimestampSchema.nullable(),
-      utc_days: CalibCount,
-      observed_sessions: CalibCount,
-      random_days: CalibCount,
+      utc_days: NonNegInt,
+      observed_sessions: NonNegInt,
+      random_days: NonNegInt,
+      /** 期间无「熔断后又恢复」、无 `rollback_storm`(R21-25.8) */
+      breaker_clean: z.boolean(),
     }),
     criteria: z.array(CalibCriterionSchema).length(RSI_CALIB_CRITERIA.length),
     false_adopt: z
@@ -1895,13 +1902,19 @@ export const RsiCalibReportSchema = z
           .array(
             z.strictObject({
               rr: z.number().positive(),
-              adopted: CalibCount,
-              rolled_back: CalibCount,
+              adopted: NonNegInt,
+              rolled_back: NonNegInt,
               cp_upper: CalibProb,
             }),
           )
           .max(16),
       })
+      .refine(
+        (f) =>
+          f.strict_null.adopted <= f.reps &&
+          f.hidden_harm.every((h) => h.adopted <= f.reps && h.rolled_back <= h.adopted),
+        '误生效数 ≤ 重复次数;回滚数 ≤ 误生效数',
+      )
       .nullable(),
     power: z.array(CalibPowerClusterSchema).max(256),
     noninferiority: z
@@ -1922,7 +1935,7 @@ export const RsiCalibReportSchema = z
         .nullable(),
       p: CalibProb.nullable(),
     }),
-    would_adopt: CalibCount.nullable(),
+    would_adopt: NonNegInt.nullable(),
     model_boundary: z
       .array(z.enum(RSI_CALIB_MODEL_BOUNDARIES))
       .max(RSI_CALIB_MODEL_BOUNDARIES.length),
@@ -1941,6 +1954,27 @@ export const RsiCalibReportSchema = z
       bad('verdict', '只有 complete 且 8 项全 pass 才可写 consider_open_pending_owner');
     if (r.status === 'complete' && r.criteria.some((c) => c.status === 'missing'))
       bad('status', 'complete ⇒ 没有 missing 项');
+    if (
+      r.status === 'complete' &&
+      (r.false_adopt === null ||
+        r.noninferiority === null ||
+        r.label.conclusion === null ||
+        r.missingness.conclusion === null)
+    )
+      bad('status', 'complete ⇒ 误生效模拟、非劣效、标签、缺失四块结果都在(不得为 null)');
+    if (r.verdict === 'consider_open_pending_owner' && r.record_period.start_at === null)
+      bad('record_period', '可考虑开启判定 ⇒ 记录期起点已确定');
+    if (r.noninferiority !== null) {
+      for (const [key, cap] of [
+        ['c1', RSI_CALIB_BOUND_CAPS.c1_rr],
+        ['c2', RSI_CALIB_BOUND_CAPS.c2_gmr],
+        ['c3', RSI_CALIB_BOUND_CAPS.c3_rr],
+      ] as const) {
+        const n = r.noninferiority[key];
+        if (n.usable && (n.calibrated_bound === null || n.calibrated_bound > cap))
+          bad('noninferiority', `${key}:可用 ⇒ 校准值存在且不超封顶(超封顶 = 不可用,fail-closed)`);
+      }
+    }
     const appendix = r.criteria.find((c) => c.id === 'appendix_complete');
     if (appendix?.status !== 'pass' && r.would_adopt !== null)
       bad('would_adopt', '附录未写入(appendix_complete 非 pass)时 would_adopt 恒为 null');

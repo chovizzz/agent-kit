@@ -180,10 +180,25 @@ describe('R21-25.7 验收口径:8 项判据与结论引擎', () => {
     expect(c).toContain('不得在 V1.5 里放宽判据');
   });
 
-  it('R21-25.7 契约里的枚举 token 都在代码枚举里(判据 / 结论值无漂移)', () => {
+  it('R21-25.4 契约里的枚举 token 与代码枚举一致(结论 / 判据状态 / 报告内各枚举无漂移)', () => {
     const c = clause('R21-25.4');
     for (const v of R.RSI_CALIB_VERDICTS) expect(c, v).toContain(`\`${v}\``);
     for (const v of R.RSI_CALIB_CRITERION_STATUSES) expect(c, v).toContain(`\`${v}\``);
+    for (const v of [
+      'complete',
+      'incomplete',
+      'ok',
+      'insufficient_history',
+      'usable',
+      'unusable',
+      'inconclusive',
+      'negligible',
+      'non_negligible',
+      'not_applicable',
+      'breaker_clean',
+    ])
+      expect(c, v).toContain(`\`${v}\``);
+    expect(c).toContain('RSI_CALIB_MODEL_BOUNDARIES');
   });
 });
 

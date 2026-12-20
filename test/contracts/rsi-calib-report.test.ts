@@ -33,6 +33,7 @@ const base = (): Record<string, any> => ({
     utc_days: 49,
     observed_sessions: 400,
     random_days: 30,
+    breaker_clean: true,
   },
   criteria: crit('fail'),
   false_adopt: {
@@ -157,6 +158,72 @@ describe('R21-25.4 校准报告 schema', () => {
     const ms = base();
     ms.criteria[0] = { id: 'false_adopt_rate', status: 'missing', value: 0.1, threshold: 0.05 };
     expect(ok(ms)).toBe(false);
+  });
+});
+
+describe('R21-25.4 报告的跨字段 fail-closed 不变量', () => {
+  it('R21-25.4 负例:complete 却缺任一块结果(误生效 / 非劣效 / 标签 / 缺失)被拒;incomplete 可缺', () => {
+    for (const mut of [
+      (r: Record<string, any>) => (r.false_adopt = null),
+      (r: Record<string, any>) => (r.noninferiority = null),
+      (r: Record<string, any>) => (r.label.conclusion = null),
+      (r: Record<string, any>) => (r.missingness.conclusion = null),
+    ]) {
+      const r = base();
+      mut(r);
+      expect(ok(r)).toBe(false);
+      r.status = 'incomplete';
+      expect(ok(r)).toBe(true);
+    }
+  });
+
+  it('R21-25.4 负例:可用的非劣效校准值超封顶或为空被拒(fail-closed);不可用时可带超封顶值', () => {
+    for (const [k, over] of [
+      ['c1', 1.31],
+      ['c2', 1.31],
+      ['c3', 1.51],
+    ] as const) {
+      const r = base();
+      r.noninferiority[k] = { ...ni, calibrated_bound: over, usable: true };
+      expect(ok(r), `${k} 超封顶`).toBe(false);
+      r.noninferiority[k] = { ...ni, calibrated_bound: over, usable: false };
+      expect(ok(r), `${k} 不可用`).toBe(true);
+      r.noninferiority[k] = { ...ni, calibrated_bound: null, usable: true };
+      expect(ok(r), `${k} 空值`).toBe(false);
+    }
+    const edge = base();
+    edge.noninferiority.c3 = { ...ni, calibrated_bound: 1.5, usable: true };
+    expect(ok(edge), '恰等于封顶可用').toBe(true);
+  });
+
+  it('R21-25.4 负例:误生效计数越界(adopted > reps、rolled_back > adopted)被拒', () => {
+    const a = base();
+    a.false_adopt.strict_null.adopted = 4001;
+    expect(ok(a)).toBe(false);
+    const b = base();
+    b.false_adopt.hidden_harm[0].adopted = 4001;
+    expect(ok(b)).toBe(false);
+    const c = base();
+    c.false_adopt.hidden_harm[0].rolled_back = 81;
+    expect(ok(c)).toBe(false);
+  });
+
+  it('R21-25.4 负例:功效聚类 ok 却无功效值或会话数低于历史不足门槛被拒', () => {
+    const a = base();
+    a.power[0].power_at_target_rr = null;
+    expect(ok(a)).toBe(false);
+    const b = base();
+    b.power[0].sessions_per_arm = 119;
+    expect(ok(b)).toBe(false);
+    const c = base();
+    c.power[0].mde_rr = null; // 上限内不可达:允许(MDE 为空 = 不可检)
+    expect(ok(c)).toBe(true);
+  });
+
+  it('R21-25.4 负例:可考虑开启判定却无记录期起点被拒', () => {
+    const r = open();
+    r.record_period.start_at = null;
+    expect(ok(r)).toBe(false);
   });
 });
 
