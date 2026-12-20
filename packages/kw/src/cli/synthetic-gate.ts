@@ -258,6 +258,7 @@ export async function assembleSyntheticBatchWith(
     model: wired.model,
     freeze,
     pairs,
+    provenance,
     identity: {
       adapter,
       model: w.verifyModel,

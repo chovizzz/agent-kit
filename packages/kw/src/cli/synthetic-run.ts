@@ -18,6 +18,7 @@ import {
   JUDGE_PROMPT_VERSION,
   VERIFY_OUTPUT_CAP,
 } from '../model/judge.js';
+import type { VerifySendSource } from '../model/judge.js';
 import { KwError } from '../ports/errors.js';
 import type { DenyLayer, ModelPipeline } from '../ports/model.js';
 import type { JudgeResult } from '../ports/types.js';
@@ -38,6 +39,8 @@ export type SyntheticRunInput = {
   model: ModelPipeline;
   freeze: Freeze;
   pairs: readonly JudgePair[];
+  /** 合成来源标签实例(请求只带来源发送;集外 / 形状不符 -> 零请求,记 provenance 拒绝)。 */
+  provenance: VerifySendSource;
   /** 报告里的来源标记(自报字段:组合根按解析出的 origin 写入)。 */
   identity: {
     adapter: 'gateway' | 'claude-api';
@@ -78,6 +81,7 @@ export async function runSyntheticBatch(i: SyntheticRunInput): Promise<Synthetic
     buildId: i.build_id,
     categories: [JUDGE_EVAL_CATEGORY],
     maxOutputTokens: VERIFY_OUTPUT_CAP,
+    provenance: i.provenance,
   });
   let terminal: Terminal = 'failed';
   let passed = false;
