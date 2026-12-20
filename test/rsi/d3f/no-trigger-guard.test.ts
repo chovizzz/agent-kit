@@ -26,7 +26,7 @@ async function walk(d: string): Promise<string[]> {
 const rel = (f: string): string => path.relative(SRC, f).split(path.sep).join('/');
 /** 只数**代码里的字符串字面量**(AST):注释 / 文档里提到码名不算触发点(那会让守卫对文字敏感而不是对接线敏感)。一次解析收齐全部字面量文本。 */
 function literalsOf(text: string): Set<string> {
-  const sf = ts.createSourceFile('x.ts', text, ts.ScriptTarget.Latest, true);
+  const sf = ts.createSourceFile('x.ts', text, ts.ScriptTarget.Latest, false); // 只按子节点遍历字面量,不读 parent
   const found = new Set<string>();
   const visit = (n: ts.Node): void => {
     if (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n)) found.add(n.text);
