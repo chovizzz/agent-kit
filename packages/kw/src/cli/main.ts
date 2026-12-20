@@ -131,6 +131,8 @@ async function cmdBuild(
           outboundPath: outboundPathScannerOf(pass),
           outboundNoEntropy: outboundNoEntropyScannerOf(pass),
           provenance: provenanceOf(pass),
+          // 命名残余(§19.26-w4):kw build 真路径尚未接 attempt 登记(接线块再换成登记库签发的能力);生产预算端口恒拒,本分支生产不可达
+          attempt: null,
         },
   );
   let s;

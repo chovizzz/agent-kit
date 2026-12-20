@@ -854,6 +854,7 @@ describe('出站扫描拒绝的 verify 调用同样否决发布(M-S53-OUTBOUND-V
       source: sourceReaderOf(e.host, false),
       outbound,
       provenance: null, // 本组只测扫描器否决;来源标签否决见 provenance-veto.test.ts
+      attempt: null,
     });
   };
   it('对照:扫描器不命中 -> 构建成功', async () => {

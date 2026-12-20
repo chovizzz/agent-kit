@@ -25,6 +25,7 @@ describe('verify 阶段的 provenance 拒绝 -> E_BUDGET_VETO(provenance_in_veri
       source: sourceReaderOf(e.host, false),
       outbound: { scan: () => [] },
       provenance: null, // 拒绝由下面的 denials 注入;本组只测否决映射
+      attempt: null,
     });
     return {
       ...deps,
@@ -48,6 +49,19 @@ describe('verify 阶段的 provenance 拒绝 -> E_BUDGET_VETO(provenance_in_veri
       detail: { reason: 'provenance_in_verify' },
     });
     // 否决发生在发布之前:current 不变(未发布)
+    expect(e.mem.exists(current) ? e.mem.readText(current) : null).toBe(before);
+  });
+  it('verify 阶段记到 attempt 拒绝(§19.26-w4)-> 同口径否决发布,对外仍是 E_BUDGET_VETO(attempt_in_verify)', async () => {
+    const e = cliEnv();
+    expect((await e.run(['init', '--name', 'demo', '--fixture'])).code).toBe(0);
+    const cfg = await e.cfg();
+    const current = `${cfg.storage.local.root}/current`;
+    const before = e.mem.exists(current) ? e.mem.readText(current) : null;
+    expect(await settled(runBuild(await assemble(e, ['attempt']), {}))).toMatchObject({
+      ok: false,
+      code: 'E_BUDGET_VETO',
+      detail: { reason: 'attempt_in_verify' },
+    });
     expect(e.mem.exists(current) ? e.mem.readText(current) : null).toBe(before);
   });
 });

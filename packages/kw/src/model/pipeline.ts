@@ -43,6 +43,11 @@ export type AnswerBudgetPort = {
 };
 
 export type ModelPipelineDeps = {
+  /**
+   * 真路径的 attempt 前置(§19.26-w4):**由装配处注入**。给了 = 每次 `call` 入口最先、且每次重试迭代开头各调一次(早于来源标签、扫描、预留、适配器);
+   * 抛任何值(含异常代理)或返回非 `undefined` = `denied{attempt}`(拒而不抛,零预留、零账本行、零请求)。不给 = 夹具 / fake 路径,行为不变。
+   */
+  attemptGuard?: () => void;
   budget: Pick<BudgetGate, 'reserve' | 'settle'>;
   /** 答题调用的预算端口(只有评测装配给;缺省 = 答题请求一律 `denied{ledger}`)。 */
   answerBudget?: AnswerBudgetPort;
@@ -218,8 +223,20 @@ export function createModelPipeline(d: ModelPipelineDeps): ModelPipeline {
     if (res.kind === 'denied') return res;
     return { kind: 'reserved', voucher: res.voucher, settle: (o) => d.budget.settle(res, o) };
   };
+  // 登记前置:抛 / 返回非空 / 返回 thenable 一律当拒绝,且不外泄被抛的值(只给层)
+  const attemptDenied = (): boolean => {
+    if (d.attemptGuard === undefined) return false;
+    // MUTATION-ANCHOR: M-WIRE-ATTEMPT-NO-THROW(去掉 try / catch -> 守卫抛出的值(含异常代理)从 call 外泄,拒而不抛失效)
+    try {
+      return d.attemptGuard() !== undefined;
+    } catch {
+      return true;
+    }
+  };
   return {
     async call(reqIn, ctx): Promise<PipelineResult> {
+      // MUTATION-ANCHOR: M-WIRE-ATTEMPT-FIRST(挪到来源标签 / 扫描 / 预留之后或去掉入口检查 -> 未登记的 attempt 先触碰来源或扫描器 / 账本)
+      if (attemptDenied()) return { kind: 'denied', layer: 'attempt' };
       // 入口一次性捕获请求(全是原始值):来源校验、扫描、预算估算与发送用同一份快照,预留等待期间调用方改写原对象不影响待发正文
       // MUTATION-ANCHOR: M-S53-OUTBOUND-SNAPSHOT(改回用可变的入参 -> 扫描之后、预留等待期间改写正文,适配器收到未扫描的值)
       let tagged: boolean;
@@ -263,6 +280,9 @@ export function createModelPipeline(d: ModelPipelineDeps): ModelPipeline {
         usage: { kind: 'unknown' },
       };
       for (let attempt = 1; attempt <= d.maxAttempts; attempt++) {
+        // 每次迭代(含重试)开头再核一次:能力在两次尝试之间被换 / 作废,第 2 次零请求
+        // MUTATION-ANCHOR: M-WIRE-ATTEMPT-EACH-TRY(只在入口检查 -> 重试迭代里被换掉的能力仍能发出第 2 次请求)
+        if (attemptDenied()) return { kind: 'denied', layer: 'attempt' };
         // 每次尝试**一次**生成冻结的最终有效载荷:来源校验、扫描、估算、授权、适配器入参都从它取(重试重新生成并重新校验)
         // MUTATION-ANCHOR: M-S53B-PAYLOAD-SINGLE(校验 / 扫描 / 发送改用不同的对象 -> 预留等待期间改写原请求,适配器收到未校验未扫描的字节)
         const dest = d.resolveDestination();
