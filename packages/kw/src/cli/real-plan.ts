@@ -6,7 +6,7 @@
  * ——与 `kw build|eval --estimate` 落盘报告是**同一组函数**,不存在第二套估算;所以 owner 按报告里的 `plan_sha256` 写下的确认,在语料 / 配置 / 冻结物
  * 不变时恰好等于这里的重算摘要,任何一项变化都会改变摘要(`plan_changed`)。
  * 读取能力:只有入口包成的只读文件系统(写类方法与非 `read` 的 `open` 在触底层之前抛)与时钟;语料字节来自已验证的那一份(封存读取器),不按路径重读盘;
- * 不读账本(今日已计不进计划)、不读 key / 端点、不构造传输 / 适配器、不发网络。**生产不接线**:`productionRealBudgetPort` 仍恒拒,`src/` 内没有导入者。
+ * 不读账本(今日已计不进计划)、不读 key / 端点、不构造传输 / 适配器、不发网络。生产接线(§19.26-wb):唯一导入者是 `cli/real-gate.ts`(只给 build)。
  */
 import { isFrozen } from '../eval/freeze.js';
 import { projectionOf } from '../eval/estimate-input.js';
