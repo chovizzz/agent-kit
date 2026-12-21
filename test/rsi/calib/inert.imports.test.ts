@@ -50,7 +50,11 @@ async function audit(
 
 describe('真实树:calib/ 不在生产闭包里(守卫非空集恒真)', () => {
   it('六类生产根都真实存在,闭包大于根集合;calib/ 无泄漏;没有来源不可知的导入', async () => {
-    const src = await loadTree(REPO_ROOT, 'src');
+    // src 之外只有 adapters/ 会被 src/render/registry.ts 导入,一并读入,闭包才完整(否则这些说明符会落进 unresolved)
+    const src = new Map([
+      ...(await loadTree(REPO_ROOT, 'src')),
+      ...(await loadTree(REPO_ROOT, 'adapters')),
+    ]);
     expect(src.size).toBeGreaterThan(300);
     const a = auditCalibIsolation(src);
     for (const cls of PROD_ROOT_CLASSES) {
