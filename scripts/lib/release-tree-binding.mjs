@@ -35,10 +35,11 @@ const errText = (e) => {
   }
 };
 /** 字面量相对说明符:import / export-from / 动态 import / require / createRequire(...)(...);引号含反引号。扫原文、不剥注释:
- *  剥注释会被字符串里的「/*」「//」骗过而漏扫(fail-open);注释里的相对说明符也一并核验,目标不在树里即拒(宁可误拒) */
+ *  剥注释会被字符串里的「/*」「//」骗过而漏扫(fail-open);注释里的相对说明符也一并核验,目标不在树里即拒(宁可误拒)。
+ *  关键字与引号之间允许空白与块注释(import 后夹一段块注释再跟说明符也能扫到) */
 const REL_IMPORT =
   // MUTATION-ANCHOR: M-BIND-SCAN-RAW
-  /(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*|\)\s*\(\s*)(['"`])(\.{1,2}\/[^'"`\n]*)\1/g;
+  /(?:\bfrom(?:\s|\/\*[\s\S]*?\*\/)*|\bimport(?:\s|\/\*[\s\S]*?\*\/)*\(?(?:\s|\/\*[\s\S]*?\*\/)*|\brequire(?:\s|\/\*[\s\S]*?\*\/)*\((?:\s|\/\*[\s\S]*?\*\/)*|\)(?:\s|\/\*[\s\S]*?\*\/)*\((?:\s|\/\*[\s\S]*?\*\/)*)(['"`])(\.{1,2}\/[^'"`\n]*)\1/g;
 
 /** 解析 `git ls-tree -r -z` 输出为 Map<路径, {mode, type, id}>;格式异常抛 */
 function parseTree(out) {
