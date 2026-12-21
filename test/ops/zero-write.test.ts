@@ -584,7 +584,8 @@ describe('adapter 元数据取并集(合成 managed-targets.json,L-4)', () => {
 
 describe('自检(--selftest)与真实仓库清单', () => {
   it('--selftest 全部 28 项符合预期(检测器会红也会绿)', () => {
-    // 子进程超时与用例超时(120s)对齐:默认 60s 的 spawn 超时会在机器忙时杀掉自检,stdout 截断后表现为"没有 28/28"
+    // 内层 spawn 超时(默认 60s)短于用例自身的 120s,属测试内部口径不一致:机器忙时自检被内层杀掉、stdout 截断,表现为"没有 28/28"。
+    // 这里把内层对齐到略低于用例超时(110s),不是放宽外层用例超时。
     const r = runMain(
       ['--selftest', '--tmp', path.join(REPO_ROOT, '.state', 'test-tmp')],
       {},

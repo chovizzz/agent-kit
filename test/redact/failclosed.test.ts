@@ -2,6 +2,13 @@ import { describe, expect, it } from 'vitest';
 import { RedactError } from '../../src/redact/types.js';
 import { createRedactor } from '../../src/redact/index.js';
 import {
+  REF_BENCH_MS,
+  benchCpuMs,
+  bestMBps,
+  burnCpuMs,
+  thresholdMBps,
+} from './throughput-calibration.js';
+import {
   cpuNow,
   fakeSk,
   newRedactor,
@@ -186,20 +193,42 @@ describe('吞吐', () => {
     const r = createRedactor({ timeout_ms: 20000, max_input_chars: 200000 });
     // 预热,避免把 JIT 与首次惰性初始化算进吞吐
     r.apply(text.slice(0, 5000));
-    // 按 CPU 时间(而非墙钟)计量:apply 是单线程同步计算,CPU 时间反映真实工作量,
-    // 不会被并行子代理/其它进程抢 CPU 拖慢。真回归(算法变慢)照样会让它掉到门槛以下。
-    let res = r.apply(text);
-    let best = 0;
-    for (let i = 0; i < 3; i++) {
-      const c0 = process.cpuUsage();
-      res = r.apply(text);
-      const c = process.cpuUsage(c0);
-      const dt = (c.user + c.system) / 1e6;
-      best = Math.max(best, text.length / 1e6 / Math.max(dt, 1e-6));
-    }
+    // 按 CPU 时间(而非墙钟)计量:apply 是单线程同步计算,CPU 时间反映真实工作量,不会被并行进程抢 CPU 拖慢。
+    // 门槛按机器校准:同进程先跑固定纯 JS 基准,慢机按比例放宽,参考速度及更快的机器仍要求 >= 1 MB/s。
+    const res = r.apply(text);
+    const bench = benchCpuMs();
+    const need = thresholdMBps(bench);
+    const best = bestMBps((t) => r.apply(t), text);
     expect(res.ok).toBe(true);
-    expect(best, `${best.toFixed(2)} MB/s (CPU 时间,3 次取最快)`).toBeGreaterThanOrEqual(1);
+    expect(
+      best,
+      `${best.toFixed(2)} MB/s < 门槛 ${need.toFixed(2)} MB/s(基准 ${bench.toFixed(1)}ms,参考 ${REF_BENCH_MS}ms;CPU 时间,5 次取最快)`,
+    ).toBeGreaterThanOrEqual(need);
     expect(res.ok && res.text.includes(placeholder('api_key'))).toBe(true);
+  });
+
+  it('负例:apply 被人为拖慢(注入 CPU 空转)时,同机同门槛必须判红', () => {
+    const text = rep('alpha beta 配置 12:34:56 path/to/file.ts token key ', 100_000);
+    const r = createRedactor({ timeout_ms: 20000, max_input_chars: 200000 });
+    r.apply(text);
+    const need = thresholdMBps(benchCpuMs());
+    // 每次调用额外空转到总吞吐 <= 门槛的 1/3:无论本机多快,拖慢后都应低于门槛
+    const perCallMs = (text.length / 1e6 / (need / 3)) * 1000;
+    const slow = (t: string): unknown => {
+      const out = r.apply(t);
+      burnCpuMs(perCallMs);
+      return out;
+    };
+    expect(bestMBps(slow, text, 3)).toBeLessThan(need);
+  });
+
+  it('门槛换算:参考速度及更快 => 1 MB/s;更慢按比例放宽;不会超过 1 也不会低于参考换算值', () => {
+    expect(thresholdMBps(REF_BENCH_MS)).toBe(1);
+    expect(thresholdMBps(REF_BENCH_MS / 2)).toBe(1);
+    expect(thresholdMBps(REF_BENCH_MS * 2)).toBeCloseTo(0.5, 10);
+    expect(thresholdMBps(REF_BENCH_MS * 4, REF_BENCH_MS)).toBeCloseTo(0.25, 10);
+    expect(() => thresholdMBps(0)).toThrow();
+    expect(() => thresholdMBps(Number.NaN)).toThrow();
   });
 
   it('默认配置下 64K 的普通文本在 50ms 预算内完成(不因预算误丢)', () => {
