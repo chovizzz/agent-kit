@@ -253,8 +253,21 @@ describe('R21-25.7 结论引擎的结构不变量(fail-closed)', () => {
     expect(ok(inc)).toBe(false);
   });
 
+  it('R21-25.4 complete 报告里任一判据 missing 都拒(结论为 decide_stays_closed 也不行)', () => {
+    for (let i = 0; i < RSI_CALIB_CRITERIA.length; i++) {
+      const r = base();
+      r.criteria[i] = { ...r.criteria[i], status: 'missing', value: null };
+      expect(ok(r), `missing@${i} complete`).toBe(false);
+      r.status = 'incomplete';
+      r.false_adopt = null;
+      r.noninferiority = null;
+      expect(ok(r), `missing@${i} incomplete`).toBe(true);
+    }
+  });
+
   it('R21-25.7 属性:任意判据状态组合 × status ⇒ 仅「complete 且全 pass」可开;decide_stays_closed 在合法组合下恒被接受', () => {
-    fc.assert(
+    // fc.check + expect:反例以断言失败呈现(fc.assert 抛的是普通 Error)
+    const out = fc.check(
       fc.property(
         // 偏置:全 pass / 全 pass 仅一项不同 占一半,否则「complete 且全 pass」边界几乎采不到
         fc.oneof(
@@ -293,6 +306,7 @@ describe('R21-25.7 结论引擎的结构不变量(fail-closed)', () => {
       ),
       { seed: 7, numRuns: 400 },
     );
+    expect(out.failed, fc.defaultReportMessage(out) ?? '').toBe(false);
   });
 
   it('R21-25.9 would_adopt:附录未通过时只能是 null;附录通过后才允许非负整数(负数 / 小数仍拒)', () => {
