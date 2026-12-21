@@ -1,7 +1,26 @@
 import { describe, expect, it } from 'vitest';
 import { RedactError } from '../../src/redact/types.js';
 import { createRedactor } from '../../src/redact/index.js';
-import { fakeSk, newRedactor, placeholder, prng, rep, randomString, ALNUM } from './helpers.js';
+import {
+  BASE_MIN_MBPS,
+  BENCH_SPEC,
+  REF_BENCH_MS,
+  benchCpuMs,
+  bestMBps,
+  burnCpuMs,
+  fastest,
+  thresholdMBps,
+} from './throughput-calibration.js';
+import {
+  cpuNow,
+  fakeSk,
+  newRedactor,
+  placeholder,
+  prng,
+  rep,
+  randomString,
+  ALNUM,
+} from './helpers.js';
 
 describe('fail-closed', () => {
   it('超时:注入时钟,第二遍超时 => clean=false + 合成命中(不含文本),apply => timeout', () => {
@@ -96,41 +115,58 @@ describe('ReDoS 对抗输入(每条规则的线性写法)', () => {
     basic: mk('basic '),
   };
 
-  it('64K 对抗输入:有限时间内收场(ok 或 fail-closed),不挂起,且每条的耗时与同长良性文本同数量级', () => {
+  // 每条对抗输入各一个用例(各有自己的 20s 用例预算):原先全部输入挤在一个用例里,机器忙时整体墙钟超过用例超时,
+  // 而 CPU 时间只有约 3.5s。总覆盖、阈值、超时均不变;良性基线与脱敏器惰性构造一次,各用例共用(与原先"先测基线再逐条测"同口径)。
+  type Shared = { r: ReturnType<typeof createRedactor>; base: number };
+  let shared: Shared | undefined;
+  const getShared = (): Shared => {
+    if (shared) return shared;
     const r = createRedactor(
       {
         timeout_ms: 60000,
         sensitive_words: ['张三科技', 'Acme Corp'],
         allowed_url_hosts: ['github.com'],
       },
-      { internalDomains: ['corp.acme-fake.dev'] },
+      { internalDomains: ['corp.acme-fake.dev'], now: cpuNow },
     );
     const benign = rep('The quick brown fox jumps over the lazy dog 12345. ', N);
-    const t0 = performance.now();
+    const t0 = cpuNow();
     r.apply(benign);
-    const base = Math.max(performance.now() - t0, 5);
-    for (const [name, input] of Object.entries(cases)) {
-      const s = performance.now();
+    shared = { r, base: Math.max(cpuNow() - t0, 5) };
+    return shared;
+  };
+
+  it.each(Object.keys(cases))(
+    '64K 对抗输入 %s:有限时间内收场(ok 或 fail-closed),不挂起,且耗时与同长良性文本同数量级',
+    (name) => {
+      const { r, base } = getShared();
+      const input = cases[name] as string;
+      const s = cpuNow();
       const res = r.apply(input);
-      const dt = performance.now() - s;
+      const dt = cpuNow() - s;
       expect(res.ok === true || res.reason !== undefined, name).toBe(true);
       // 线性写法下对抗输入不应比良性文本慢两个数量级;绝对上限只防"真的挂起"
       expect(dt, `${name} ${dt.toFixed(0)}ms (base ${base.toFixed(0)}ms)`).toBeLessThan(
         Math.max(base * 100, 1500),
       );
-    }
-  });
+    },
+  );
 
-  it('默认 50ms 预算下对抗输入:要么在预算内完成,要么 fail-closed(timeout),都是有限时间', () => {
-    const r = createRedactor({ timeout_ms: 50, allowed_url_hosts: ['github.com'] });
-    for (const [name, input] of Object.entries(cases)) {
-      const s = performance.now();
-      const res = r.apply(input);
-      const dt = performance.now() - s;
+  // 预算与耗时都按 CPU 时间计(经 now 注入):墙钟下机器忙会让 1500ms 上限被排队时间吃掉(50ms 预算只会变成 timeout,本就允许)。默认 now 分支由「64K 在 50ms 预算内完成」等缺省调用走到(墙钟超时本身不在此处断言)
+  it.each(Object.keys(cases))(
+    '默认 50ms 预算下对抗输入 %s:要么在预算内完成,要么 fail-closed(timeout),都是有限时间',
+    (name) => {
+      const r = createRedactor(
+        { timeout_ms: 50, allowed_url_hosts: ['github.com'] },
+        { now: cpuNow },
+      );
+      const s = cpuNow();
+      const res = r.apply(cases[name] as string);
+      const dt = cpuNow() - s;
       expect(res.ok || ['timeout', 'residual', 'error'].includes(res.reason), name).toBe(true);
       expect(dt, name).toBeLessThan(1500);
-    }
-  });
+    },
+  );
 });
 
 describe('吞吐', () => {
@@ -160,20 +196,64 @@ describe('吞吐', () => {
     const r = createRedactor({ timeout_ms: 20000, max_input_chars: 200000 });
     // 预热,避免把 JIT 与首次惰性初始化算进吞吐
     r.apply(text.slice(0, 5000));
-    // 按 CPU 时间(而非墙钟)计量:apply 是单线程同步计算,CPU 时间反映真实工作量,
-    // 不会被并行子代理/其它进程抢 CPU 拖慢。真回归(算法变慢)照样会让它掉到门槛以下。
-    let res = r.apply(text);
-    let best = 0;
-    for (let i = 0; i < 3; i++) {
-      const c0 = process.cpuUsage();
-      res = r.apply(text);
-      const c = process.cpuUsage(c0);
-      const dt = (c.user + c.system) / 1e6;
-      best = Math.max(best, text.length / 1e6 / Math.max(dt, 1e-6));
-    }
+    // 按 CPU 时间(而非墙钟)计量:apply 是单线程同步计算,CPU 时间反映真实工作量,不会被并行进程抢 CPU 拖慢。
+    // 门槛按机器校准:同进程先跑固定纯 JS 基准,慢机按比例放宽,参考速度及更快的机器仍要求 >= 1 MB/s。
+    const res = r.apply(text);
+    const bench = benchCpuMs();
+    const need = thresholdMBps(bench);
+    // 每次计时调用都核 ok:墙钟超时早退的那次耗 CPU 少,不能被当成「最快」
+    const best = bestMBps((t) => {
+      const o = r.apply(t);
+      if (!o.ok) throw new Error('计时调用未成功(早退的调用不计入吞吐)');
+      return o;
+    }, text);
     expect(res.ok).toBe(true);
-    expect(best, `${best.toFixed(2)} MB/s (CPU 时间,3 次取最快)`).toBeGreaterThanOrEqual(1);
+    expect(
+      best,
+      `${best.toFixed(2)} MB/s < 门槛 ${need.toFixed(2)} MB/s(基准 ${bench.toFixed(1)}ms,参考 ${REF_BENCH_MS}ms;CPU 时间,5 次取最快)`,
+    ).toBeGreaterThanOrEqual(need);
     expect(res.ok && res.text.includes(placeholder('api_key'))).toBe(true);
+  });
+
+  it('测量链路负例:注入 CPU 空转到门槛一半时,bestMBps 测得的吞吐低于门槛', () => {
+    // 吞吐闸是「防灾难性回退的下限」,不承诺相对本机基线的固定倍数(各机能抓的倍数约 2~8 倍不等,见 throughput-calibration.ts)。
+    // 这里验证测量链路:真实变慢能被 CPU 时间计量捕获,落到门槛以下即判红。门槛不被放松由下一条的常量钉住。
+    const text = rep('alpha beta 配置 12:34:56 path/to/file.ts token key ', 100_000);
+    const r = createRedactor({ timeout_ms: 20000, max_input_chars: 200000 });
+    r.apply(text);
+    const need = thresholdMBps(benchCpuMs());
+    const base = bestMBps((t) => r.apply(t), text, 3);
+    expect(base, '基线吞吐为正').toBeGreaterThan(0);
+    const factor = Math.max(3, (2 * base) / need);
+    const perCallMs = (factor - 1) * ((text.length / 1e6 / base) * 1000);
+    const slow = (t: string): unknown => {
+      const out = r.apply(t);
+      burnCpuMs(perCallMs);
+      return out;
+    };
+    const slowed = bestMBps(slow, text, 3);
+    expect(
+      slowed,
+      `慢 ${factor.toFixed(1)} 倍后 ${slowed.toFixed(2)} MB/s 未低于门槛 ${need.toFixed(2)} MB/s(基线 ${base.toFixed(2)})`,
+    ).toBeLessThan(need);
+  });
+
+  it('门槛钉住:参考基准 30ms、基线 1 MB/s、基准工作量与「取最快」聚合(改任一项都会改变有效门槛)', () => {
+    expect(REF_BENCH_MS).toBe(30);
+    expect(BASE_MIN_MBPS).toBe(1);
+    expect({ ...BENCH_SPEC }).toEqual({ unitRepeat: 1500, rounds: 12, samples: 7 });
+    expect(fastest([5, 2, 9])).toBe(2);
+    expect(fastest([3])).toBe(3);
+  });
+
+  it('门槛换算:参考速度及更快 => 1 MB/s;更慢按比例放宽;不会超过 1 也不会低于参考换算值', () => {
+    expect(thresholdMBps(REF_BENCH_MS)).toBe(1);
+    expect(thresholdMBps(REF_BENCH_MS / 2)).toBe(1);
+    expect(thresholdMBps(REF_BENCH_MS * 2)).toBeCloseTo(0.5, 10);
+    expect(thresholdMBps(REF_BENCH_MS * 4, REF_BENCH_MS)).toBeCloseTo(0.25, 10);
+    expect(() => thresholdMBps(0)).toThrow();
+    expect(() => thresholdMBps(Number.POSITIVE_INFINITY)).toThrow();
+    expect(() => thresholdMBps(Number.NaN)).toThrow();
   });
 
   it('默认配置下 64K 的普通文本在 50ms 预算内完成(不因预算误丢)', () => {
