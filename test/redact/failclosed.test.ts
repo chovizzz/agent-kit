@@ -207,19 +207,25 @@ describe('吞吐', () => {
     expect(res.ok && res.text.includes(placeholder('api_key'))).toBe(true);
   });
 
-  it('负例:apply 被人为拖慢(注入 CPU 空转)时,同机同门槛必须判红', () => {
+  it('负例:apply 相对本机实测基线慢 3 倍(注入 CPU 空转)时,本机门槛必须判红', () => {
     const text = rep('alpha beta 配置 12:34:56 path/to/file.ts token key ', 100_000);
     const r = createRedactor({ timeout_ms: 20000, max_input_chars: 200000 });
     r.apply(text);
     const need = thresholdMBps(benchCpuMs());
-    // 每次调用额外空转到总吞吐 <= 门槛的 1/3:无论本机多快,拖慢后都应低于门槛
-    const perCallMs = (text.length / 1e6 / (need / 3)) * 1000;
+    // 减速量从本机实测基线推出(不从门槛反推):门槛若被放松到抓不住 3 倍回归,这条就会红
+    const base = bestMBps((t) => r.apply(t), text, 3);
+    expect(base, '基线吞吐为正').toBeGreaterThan(0);
+    const perCallMs = 2 * ((text.length / 1e6 / base) * 1000);
     const slow = (t: string): unknown => {
       const out = r.apply(t);
       burnCpuMs(perCallMs);
       return out;
     };
-    expect(bestMBps(slow, text, 3)).toBeLessThan(need);
+    const slowed = bestMBps(slow, text, 3);
+    expect(
+      slowed,
+      `慢 3 倍后 ${slowed.toFixed(2)} MB/s 未低于门槛 ${need.toFixed(2)} MB/s(基线 ${base.toFixed(2)})`,
+    ).toBeLessThan(need);
   });
 
   it('门槛换算:参考速度及更快 => 1 MB/s;更慢按比例放宽;不会超过 1 也不会低于参考换算值', () => {
@@ -228,6 +234,7 @@ describe('吞吐', () => {
     expect(thresholdMBps(REF_BENCH_MS * 2)).toBeCloseTo(0.5, 10);
     expect(thresholdMBps(REF_BENCH_MS * 4, REF_BENCH_MS)).toBeCloseTo(0.25, 10);
     expect(() => thresholdMBps(0)).toThrow();
+    expect(() => thresholdMBps(Number.POSITIVE_INFINITY)).toThrow();
     expect(() => thresholdMBps(Number.NaN)).toThrow();
   });
 

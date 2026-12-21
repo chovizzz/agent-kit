@@ -15,7 +15,10 @@ export const BASE_MIN_MBPS = 1;
  * 来源(验证机集群实测,同进程先测基准再测 apply,各取最快):较快机上基准最快约 33ms 时 apply 约 1.13 MB/s;
  * 较慢机上基准约 68ms 时 apply 约 0.93~1.0 MB/s;基准耗时 x apply 吞吐的乘积在各机多次实测中落在 31~87(多数 45~70)。
  * 取 30 = 实测最低乘积略低一档:门槛 = REF/本机基准耗时,等价于要求「基准耗时 x 吞吐 >= 30」,
- * 即比实测最差的一次还留约 4% 余量,同时 apply 变慢到 1/5 时在任何实测机上都判红(见 failclosed 的负例)。
+ * 即比实测最差的一次还留约 4% 余量。
+ * 保证范围:能抓住相对本机基线 3 倍及以上的变慢(慢 3 倍判红 ⇔ 基准耗时 x 吞吐 < 90,实测最高 87);
+ * 抓不住 2 倍以内的变慢——这是基准与 apply 相关性有限(乘积 31~87 的波动)的代价,门槛不能再收紧否则慢机误红。
+ * failclosed 的负例按本机实测基线慢 3 倍断言判红,门槛被放松就会变红。
  */
 export const REF_BENCH_MS = 30;
 
@@ -48,7 +51,13 @@ export function benchCpuMs(): number {
 
 /** 本机门槛(MB/s):参考速度及更快 => BASE_MIN_MBPS;更慢 => 按基准耗时之比放宽。 */
 export function thresholdMBps(localBenchMs: number, refBenchMs: number = REF_BENCH_MS): number {
-  if (!(refBenchMs > 0) || !(localBenchMs > 0)) throw new Error('基准耗时必须为正');
+  if (
+    !(refBenchMs > 0) ||
+    !(localBenchMs > 0) ||
+    !Number.isFinite(localBenchMs) ||
+    !Number.isFinite(refBenchMs)
+  )
+    throw new Error('基准耗时必须为有限正数');
   return BASE_MIN_MBPS * Math.min(1, refBenchMs / localBenchMs);
 }
 

@@ -22,12 +22,11 @@ export function runNode(
   args: string[],
   extraEnv: Record<string, string> = {},
   cwd = REPO_ROOT,
-  timeoutMs = 60_000,
 ): Run {
   const r = spawnSync(process.execPath, args, {
     cwd,
     encoding: 'utf8',
-    timeout: timeoutMs,
+    timeout: 60_000,
     env: {
       PATH: `${path.dirname(process.execPath)}:/usr/bin:/bin`,
       KIT_OPS_NO_REAL_HOME: '1',
@@ -37,12 +36,8 @@ export function runNode(
   return { status: r.status, stdout: r.stdout ?? '', stderr: r.stderr ?? '' };
 }
 
-export function runMain(
-  args: string[],
-  extraEnv: Record<string, string> = {},
-  timeoutMs?: number,
-): Run {
-  return runNode([MAIN, ...args], extraEnv, REPO_ROOT, timeoutMs);
+export function runMain(args: string[], extraEnv: Record<string, string> = {}): Run {
+  return runNode([MAIN, ...args], extraEnv);
 }
 
 export interface Fixture {
