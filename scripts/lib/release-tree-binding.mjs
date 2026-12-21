@@ -53,8 +53,8 @@ function parseTree(out) {
   return m;
 }
 
-/** 读出文件字节(O_NOFOLLOW + 同一 fd 的 fstat):不是单链接的普通文件即抛 */
-function readBound(abs) {
+/** 读出文件字节(O_NOFOLLOW + 同一 fd 的 fstat):不是单链接的普通文件即抛。导出仅供单测直接钉住 O_NOFOLLOW / 非普通文件两道防线 */
+export function readBound(abs) {
   const fd = openSync(abs, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const st = fstatSync(fd);

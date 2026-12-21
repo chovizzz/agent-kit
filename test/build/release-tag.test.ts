@@ -19,7 +19,7 @@ import {
   type Exec,
   type ExecResult,
 } from '../../scripts/lib/release-tag-ports.mjs';
-import { verifyWorktreeBinding } from '../../scripts/lib/release-tree-binding.mjs';
+import { readBound, verifyWorktreeBinding } from '../../scripts/lib/release-tree-binding.mjs';
 import { runSync } from '../../src/io/exec.js';
 import { existsSync, readTextSync } from '../../src/io/read-fs.js';
 import * as safe from '../../src/io/safe-fs.js';
@@ -2668,6 +2668,12 @@ describe('W10a S4:真实 git 检出核验(verifyWorktreeBinding)', () => {
       exec: defaultExec,
       env: { ...genv(), GIT_NO_REPLACE_OBJECTS: '1' },
     });
+  /** 期望被拒:先断言返回的是原因字符串(核验被放行时失败为断言,而不是对 undefined 取字段的 TypeError),再交给 toMatch */
+  const refused = (dir: string, sha: string): string => {
+    const r: unknown = verify(dir, sha);
+    expect(typeof r, '核验应返回拒绝原因').toBe('string');
+    return String(r);
+  };
 
   it('对照:完整、普通 blob、未动 → 通过(其余用例的拒绝都不是因为夹具本身有问题)', async () => {
     const w = await gateWorld();
@@ -2683,28 +2689,28 @@ describe('W10a S4:真实 git 检出核验(verifyWorktreeBinding)', () => {
     expect(git(dir, 'status', '--porcelain=v1', '--untracked-files=all')).toBe('');
     expect(git(dir, 'rev-parse', 'HEAD')).toBe(sha);
     expect(existsSync(path.join(dir, 'RELEASE_FREEZE'))).toBe(false);
-    expect(verify(dir, sha)).toMatch(/sparse-checkout/);
+    expect(refused(dir, sha)).toMatch(/sparse-checkout/);
   });
   it('skip-worktree 标志(配置里没开 sparse)也拒;assume-unchanged 同', async () => {
     const w = await gateWorld();
     const sha = head(w.repo);
     const d1 = checkout(w.repo, sha);
     git(d1, 'update-index', '--skip-worktree', 'RELEASE_FREEZE');
-    expect(verify(d1, sha)).toMatch(/非常规标志/);
+    expect(refused(d1, sha)).toMatch(/非常规标志/);
     const d2 = checkout(w.repo, sha);
     git(d2, 'update-index', '--assume-unchanged', 'scripts/lib/a.mjs');
-    expect(verify(d2, sha)).toMatch(/非常规标志/);
+    expect(refused(d2, sha)).toMatch(/非常规标志/);
   });
   it('索引文件集合与树不一致(索引里多一个 / 少一个条目)→ 拒', async () => {
     const w = await gateWorld();
     const sha = head(w.repo);
     const d1 = checkout(w.repo, sha);
     git(d1, 'rm', '-q', '--cached', 'scripts/lib/unused.mjs');
-    expect(verify(d1, sha)).toMatch(/文件集合/);
+    expect(refused(d1, sha)).toMatch(/文件集合/);
     const d2 = checkout(w.repo, sha);
     await safe.writeFile(sb.wctx, path.join(d2, 'extra.txt'), 'x');
     git(d2, 'add', 'extra.txt');
-    expect(verify(d2, sha)).toMatch(/文件集合/);
+    expect(refused(d2, sha)).toMatch(/文件集合/);
   });
   it('提交里的闸入口是指向检出外的符号链接:status 干净 + HEAD = sha 但核验拒(不是普通 blob)', async () => {
     const outside = path.join(sb.dir, `outside-${++seq}.mjs`);
@@ -2717,7 +2723,7 @@ describe('W10a S4:真实 git 检出核验(verifyWorktreeBinding)', () => {
     const dir = checkout(w.repo, sha);
     expect(git(dir, 'status', '--porcelain=v1', '--untracked-files=all')).toBe('');
     expect(git(dir, 'rev-parse', 'HEAD')).toBe(sha);
-    expect(verify(dir, sha)).toMatch(/check-release-tgz\.mjs.*不是普通 blob/);
+    expect(refused(dir, sha)).toMatch(/check-release-tgz\.mjs.*不是普通 blob/);
   });
   it('scripts/lib 下的符号链接(即使没被 import)与 core.symlinks=false 的检出(链接退化成文本文件)都拒', async () => {
     const w = await gateWorld(async (repo) => {
@@ -2728,9 +2734,9 @@ describe('W10a S4:真实 git 检出核验(verifyWorktreeBinding)', () => {
       );
     });
     const sha = head(w.repo);
-    expect(verify(checkout(w.repo, sha), sha)).toMatch(/lib\/link\.mjs.*不是普通 blob/);
+    expect(refused(checkout(w.repo, sha), sha)).toMatch(/lib\/link\.mjs.*不是普通 blob/);
     const flat = checkout(w.repo, sha, '-c', 'core.symlinks=false');
-    expect(verify(flat, sha)).toMatch(/lib\/link\.mjs.*不是普通 blob/);
+    expect(refused(flat, sha)).toMatch(/lib\/link\.mjs.*不是普通 blob/);
   });
   it('提交里入口是子模块条目(mode 160000)→ 拒', async () => {
     const w = await gateWorld();
@@ -2738,20 +2744,20 @@ describe('W10a S4:真实 git 检出核验(verifyWorktreeBinding)', () => {
     git(w.repo, 'update-index', '--add', '--cacheinfo', `160000,${w.first},scripts/tgz-digest.mjs`);
     git(w.repo, 'commit', '-q', '-m', 'gitlink');
     const sha = head(w.repo);
-    expect(verify(checkout(w.repo, sha), sha)).toMatch(/tgz-digest\.mjs.*不是普通 blob/);
+    expect(refused(checkout(w.repo, sha), sha)).toMatch(/tgz-digest\.mjs.*不是普通 blob/);
   });
   it('文件内容被改(未提交):入口与 import 闭包里的模块各一例 → 拒(内容与 blob 不一致)', async () => {
     const w = await gateWorld();
     const sha = head(w.repo);
     const d1 = checkout(w.repo, sha);
     await safe.appendFile(sb.wctx, path.join(d1, 'scripts/check-publish.mjs'), '// tamper\n');
-    expect(verify(d1, sha)).toMatch(/check-publish\.mjs.*不一致/);
+    expect(refused(d1, sha)).toMatch(/check-publish\.mjs.*不一致/);
     const d2 = checkout(w.repo, sha);
     await safe.appendFile(sb.wctx, path.join(d2, 'scripts/lib/a.mjs'), '// tamper\n');
-    expect(verify(d2, sha)).toMatch(/lib\/a\.mjs.*不一致/);
+    expect(refused(d2, sha)).toMatch(/lib\/a\.mjs.*不一致/);
     const d3 = checkout(w.repo, sha);
     await safe.appendFile(sb.wctx, path.join(d3, 'scripts/extra/c.mjs'), '// tamper\n'); // lib 之外、仅靠 import 闭包才纳入
-    expect(verify(d3, sha)).toMatch(/extra\/c\.mjs.*不一致/);
+    expect(refused(d3, sha)).toMatch(/extra\/c\.mjs.*不一致/);
   });
   it('import 的本地模块不在目标提交里 → 拒;import 指向检出外 → 拒', async () => {
     const w1 = await gateWorld(undefined, {
@@ -2759,13 +2765,13 @@ describe('W10a S4:真实 git 检出核验(verifyWorktreeBinding)', () => {
       'scripts/tgz-digest.mjs': "import './nope.mjs';\n",
     });
     const s1 = head(w1.repo);
-    expect(verify(checkout(w1.repo, s1), s1)).toMatch(/nope\.mjs.*不在目标提交/);
+    expect(refused(checkout(w1.repo, s1), s1)).toMatch(/nope\.mjs.*不在目标提交/);
     const w2 = await gateWorld(undefined, {
       ...FILES,
       'scripts/tgz-digest.mjs': "import '../../outside.mjs';\n",
     });
     const s2 = head(w2.repo);
-    expect(verify(checkout(w2.repo, s2), s2)).toMatch(/检出外/);
+    expect(refused(checkout(w2.repo, s2), s2)).toMatch(/检出外/);
   });
   it('其它字面量加载形态(require / 无替换模板字面量 / 夹注释的 import)同样进入绑定闭包:篡改被引用模块 → 拒', async () => {
     const forms = [
@@ -2783,14 +2789,14 @@ describe('W10a S4:真实 git 检出核验(verifyWorktreeBinding)', () => {
       const dir = checkout(w.repo, sha);
       expect(verify(dir, sha), line).toBeUndefined();
       await safe.appendFile(sb.wctx, path.join(dir, 'scripts/extra/c.mjs'), '// tamper\n');
-      expect(verify(dir, sha), line).toMatch(/extra\/c\.mjs.*不一致/);
+      expect(refused(dir, sha), line).toMatch(/extra\/c\.mjs.*不一致/);
     }
   });
   it('sha 不是完整小写十六进制 → 拒(不把它交给 git 当选项)', async () => {
     const w = await gateWorld();
     const dir = checkout(w.repo, head(w.repo));
     for (const bad of ['--all', 'HEAD', 'A'.repeat(40), '']) {
-      expect(verify(dir, bad), bad).toMatch(/sha/);
+      expect(refused(dir, bad), bad).toMatch(/sha/);
     }
   });
   it('闸入口缺失(旧提交没有该脚本)→ 拒', async () => {
@@ -2798,7 +2804,7 @@ describe('W10a S4:真实 git 检出核验(verifyWorktreeBinding)', () => {
     delete files['scripts/tgz-digest.mjs'];
     const w = await gateWorld(undefined, files);
     const sha = head(w.repo);
-    expect(verify(checkout(w.repo, sha), sha)).toMatch(/tgz-digest\.mjs.*不在目标提交/);
+    expect(refused(checkout(w.repo, sha), sha)).toMatch(/tgz-digest\.mjs.*不在目标提交/);
   });
   it('磁盘上文件被换成指向同字节外部文件的符号链接 / 硬链接 → 拒(字节相同也不行)', async () => {
     const w = await gateWorld();
@@ -2808,11 +2814,30 @@ describe('W10a S4:真实 git 检出核验(verifyWorktreeBinding)', () => {
     const d1 = checkout(w.repo, sha);
     await safe.remove(sb.wctx, path.join(d1, 'scripts/lib/a.mjs'));
     await safe.symlink(sb.wctx, same, path.join(d1, 'scripts/lib/a.mjs'));
-    expect(verify(d1, sha)).toMatch(/lib\/a\.mjs/);
+    expect(refused(d1, sha)).toMatch(/lib\/a\.mjs/);
     const d2 = checkout(w.repo, sha);
     await safe.remove(sb.wctx, path.join(d2, 'scripts/lib/a.mjs'));
     await safe.hardlink(sb.wctx, same, path.join(d2, 'scripts/lib/a.mjs'));
-    expect(verify(d2, sha)).toMatch(/lib\/a\.mjs.*硬链接/);
+    expect(refused(d2, sha)).toMatch(/lib\/a\.mjs.*硬链接/);
+  });
+  it('磁盘上文件被换成同名目录 → 拒,原因是「不是普通文件」(不靠读目录时的 EISDIR 碰巧失败)', async () => {
+    const w = await gateWorld();
+    const sha = head(w.repo);
+    const dir = checkout(w.repo, sha);
+    await safe.remove(sb.wctx, path.join(dir, 'scripts/lib/a.mjs'));
+    await safe.mkdirp(sb.wctx, path.join(dir, 'scripts/lib/a.mjs'));
+    expect(refused(dir, sha)).toMatch(/lib\/a\.mjs.*不是可信的普通文件.不是普通文件/);
+  });
+  it('readBound 直接钉住三道防线:符号链接(O_NOFOLLOW → ELOOP)、非普通文件、多硬链接;普通文件返回原字节', async () => {
+    const d = await freshDir('rb');
+    await put(d, 'f.txt', 'bytes\n');
+    expect(readBound(path.join(d, 'f.txt')).toString('utf8')).toBe('bytes\n');
+    await safe.symlink(sb.wctx, path.join(d, 'f.txt'), path.join(d, 'l.txt'));
+    expect(() => readBound(path.join(d, 'l.txt'))).toThrow(/ELOOP/);
+    await safe.mkdirp(sb.wctx, path.join(d, 'sub'));
+    expect(() => readBound(path.join(d, 'sub'))).toThrow(/不是普通文件/);
+    await safe.hardlink(sb.wctx, path.join(d, 'f.txt'), path.join(d, 'h.txt'));
+    expect(() => readBound(path.join(d, 'h.txt'))).toThrow(/硬链接/);
   });
   it('入口所在目录被换成符号链接(指向内容相同的外部目录)→ 拒(真实路径不在原位)', async () => {
     const w = await gateWorld();
@@ -2829,7 +2854,7 @@ describe('W10a S4:真实 git 检出核验(verifyWorktreeBinding)', () => {
     const w = await gateWorld();
     const sha = head(w.repo);
     expect(verify(path.join(sb.dir, 'no-such-dir'), sha)).toBeDefined();
-    expect(verify(checkout(w.repo, sha), 'f'.repeat(40))).toMatch(/ls-tree/);
+    expect(refused(checkout(w.repo, sha), 'f'.repeat(40))).toMatch(/ls-tree/);
   });
 });
 
