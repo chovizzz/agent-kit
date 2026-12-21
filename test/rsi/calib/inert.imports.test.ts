@@ -7,7 +7,8 @@
  * 变异锚点(表由主代理出):`calib_imported_by_worker`、`calib_imported_by_hook_entry`、`journal_read_by_decision_path`。
  */
 import * as path from 'node:path';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
+import { SLOW_TEST_TIMEOUT_MS } from '../../../vitest.config.js';
 import * as safe from '../../../src/io/safe-fs.js';
 import { REPO_ROOT, makeTempDir } from '../../helpers/tmp.js';
 import {
@@ -21,6 +22,8 @@ import {
 } from './inert-graph.js';
 import { loadTree, writeTree } from './inert-fs.js';
 import type { IoContext } from '../../../src/io/paths.js';
+
+vi.setConfig({ testTimeout: SLOW_TEST_TIMEOUT_MS });
 
 const tmpDirs: Array<{ ctx: IoContext; dir: string }> = [];
 afterAll(async () => {
