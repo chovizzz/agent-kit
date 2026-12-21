@@ -470,18 +470,36 @@ describe('M-SNAP-SEAL 封存权限与落盘顺序(T2.5)', () => {
       expect(w.mem.modeOf(`${snap.dir}${f}`), `file ${f}`).toBe(0o400);
     }
   });
-  it('目录封存与 fsync 都是子先父后(files/docs 先于 files 先于 .partial 根)', async () => {
+  it('目录封存与 fsync 都是子先父后(files/docs 先于 files 先于根;根的 chmod 在最终名下、fsync 在 .partial 名下)', async () => {
     const w = twoFiles();
     const snap = await w.freeze();
     const partial = `${STAGED}/${snap.manifest.snapshot_id}.partial`;
-    for (const op of ['chmod', 'fsyncDir']) {
+    // 根目录:fsync 在 .partial 名下(改名前),chmod 在最终名下(改名后,见下一条)
+    const rootOf = { chmod: snap.dir, fsyncDir: partial } as const;
+    for (const op of ['chmod', 'fsyncDir'] as const) {
       const paths = w.rec.ops(op).map((e) => e.path);
       const at = (rel: string): number => paths.indexOf(`${partial}${rel}`);
+      const root = paths.indexOf(rootOf[op]);
+      expect(root, `${op} 根`).toBeGreaterThanOrEqual(0);
       expect(at('/files/docs'), `${op} files/docs`).toBeGreaterThanOrEqual(0);
       expect(at('/files/docs'), `${op}: 子目录先于父目录`).toBeLessThan(at('/files'));
-      expect(at('/files'), `${op}: files 先于根`).toBeLessThan(at(''));
-      expect(at('/private'), `${op}: private 先于根`).toBeLessThan(at(''));
+      expect(at('/files'), `${op}: files 先于根`).toBeLessThan(root);
+      expect(at('/private'), `${op}: private 先于根`).toBeLessThan(root);
     }
+  });
+  it('根目录在改名之后才封 0500(macOS 不允许重命名无写权限的目录);.partial 名下的根从不被 chmod', async () => {
+    const w = twoFiles();
+    const snap = await w.freeze();
+    const partial = `${STAGED}/${snap.manifest.snapshot_id}.partial`;
+    const ev = w.rec.events;
+    const ren = ev.findIndex((e) => e.op === 'rename');
+    const rootChmod = ev.findIndex((e) => e.op === 'chmod' && e.path === snap.dir);
+    expect(ren).toBeGreaterThanOrEqual(0);
+    expect(rootChmod, '根目录 chmod 在改名之后').toBeGreaterThan(ren);
+    expect(ev.some((e) => e.op === 'chmod' && e.path === partial)).toBe(false);
+    // 「重命名之后立即封根,再 fsync 父目录」(§3.4)
+    const parentSync = ev.findIndex((e) => e.op === 'fsyncDir' && e.path === STAGED);
+    expect(parentSync, '封根先于 fsync staged 根').toBeGreaterThan(rootChmod);
   });
   it('rename 之后对 staged 根做 fsyncDir(使最终名目录项落盘)', async () => {
     const w = twoFiles();
