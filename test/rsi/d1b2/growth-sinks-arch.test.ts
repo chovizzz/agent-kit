@@ -16,8 +16,20 @@ import { readDir, readTextSync } from '../../../src/io/read-fs.js';
 import { GROWTH_SINKS, type GrowthSink } from '../../../src/rsi/canary/growth-sinks.js';
 import { ROOT } from '../closure-util.js';
 
-const parse = (file: string, text: string): ts.SourceFile =>
-  ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+/**
+ * 同一份 (文件名, 文本) 只解析一次:下面的扫描用例各自遍历整个 src/rsi,原先每个用例都把几百个文件重新解析一遍。
+ * 各扫描只读 AST、不改节点,共享同一棵树安全;虚拟源码的键含全文,互不串。
+ */
+const parsed = new Map<string, ts.SourceFile>();
+const parse = (file: string, text: string): ts.SourceFile => {
+  const key = `${file}\0${text}`;
+  let sf = parsed.get(key);
+  if (sf === undefined) {
+    sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+    parsed.set(key, sf);
+  }
+  return sf;
+};
 
 /** 属性名的**解码后**文本(`'beforeRefUpdate'` / `beforeRefUpdate` / 转义写法都得同一个键);计算属性名 / 无法静态确认 → null */
 function propName(n: ts.Node | undefined): string | null {
