@@ -220,11 +220,20 @@ describe('R21-7.13 ① C6 区间 = 分层 MN 得分检验参考值的连续接�
       // 紧邻端点的 p 离 alpha 足够远,参考值与实现的数值差(< 1e-9)不会翻转判定
       for (const k of [a, a - 1, b, b + 1].filter((v) => Math.abs(v) <= 199))
         expect(Math.abs(p(k) - c.alpha), `k=${k} 离 alpha 太近`).toBeGreaterThan(1e-8);
-      if (r.lower_k === null)
-        expect(a, '下端 unbounded ⇔ 参考接受段到 -199(且 -200 被接受)').toBe(-199);
-      else expect(r.lower_k).toBe(a);
-      if (r.upper_k === null)
-        expect(b, '上端 unbounded ⇔ 参考接受段到 199(且 200 被接受)').toBe(199);
-      else expect(r.upper_k).toBe(b);
+      // k = ±200(±100pp)只在「每层恰为一组全 1、另一组全 0」时与数据相容(H0 下概率为 1),否则 p = 0:用整数独立判
+      const all = (v: readonly number[], x: number): boolean => v.every((e) => e === x);
+      const compatUp = c.strata.every((s) => all(s.t, 0) && all(s.c, 1));
+      const compatDown = c.strata.every((s) => all(s.t, 1) && all(s.c, 0));
+      if (r.lower_k === null) {
+        expect(a, '下端 unbounded ⇒ 参考接受段到 -199').toBe(-199);
+        expect(compatDown, '下端 unbounded ⇒ -200 与数据相容').toBe(true);
+      } else expect(r.lower_k).toBe(a);
+      if (r.upper_k === null) {
+        expect(b, '上端 unbounded ⇒ 参考接受段到 199').toBe(199);
+        expect(compatUp, '上端 unbounded ⇒ 200 与数据相容').toBe(true);
+      } else expect(r.upper_k).toBe(b);
+      // 反向:参考接受段到 199 且 200 与数据相容 ⇒ 实现必须标 unbounded(不能把 199 当端点)
+      if (b === 199 && compatUp) expect(r.upper_k).toBeNull();
+      if (a === -199 && compatDown) expect(r.lower_k).toBeNull();
     });
 });

@@ -33,14 +33,24 @@ export function restrictedMle(
   delta: number,
 ): { p1: number; p2: number } {
   if (!(delta >= 0 && delta <= 1)) throw new RangeError('restrictedMle: δ 须在 [0, 1] 内');
-  if (!(n1 >= 1 && n2 >= 1)) throw new RangeError('restrictedMle: 每组至少 1 个会话');
+  if (!(Number.isSafeInteger(n1) && Number.isSafeInteger(n2) && n1 >= 1 && n2 >= 1))
+    throw new RangeError('restrictedMle: 每组须为正整数个会话');
+  if (!(
+    Number.isSafeInteger(x1) &&
+    Number.isSafeInteger(x2) &&
+    x1 >= 0 &&
+    x1 <= n1 &&
+    x2 >= 0 &&
+    x2 <= n2
+  ))
+    throw new RangeError('restrictedMle: 取值 1 的个数须为 0..n 的整数');
   if (delta === 0) {
     const p = (x1 + x2) / (n1 + n2);
     return { p1: p, p2: p };
   }
   if (delta === 1) return { p1: 1, p2: 0 };
   // 边界 MLE(三次方程在这里有重根,acos 的条件数差,只有 sqrt(eps) 精度):第 1 组全 1 且似然沿约束线仍上升 → p̃1 = 1;
-  // 第 2 组全 0 且似然沿约束线仍下降 → p̃2 = 0。两个条件都用精确的整数 / 导数符号判。
+  // 第 2 组全 0 且似然沿约束线仍下降 → p̃2 = 0。「全 1 / 全 0」用整数精确判,似然沿约束线的导数符号用浮点算(切点处真 MLE 本身就是边界,数值上无差别)。
   if (x1 === n1 && x1 + (x2 === 0 ? 0 : x2 / (1 - delta)) - (n2 - x2) / delta >= 0)
     return { p1: 1, p2: 1 - delta };
   if (x2 === 0 && (x1 === 0 ? 0 : x1 / delta) - (n1 - x1) / (1 - delta) - n2 <= 0)
@@ -115,7 +125,9 @@ export function mnScoreP(cells: readonly Cell[], theta0: number): number {
     const x1 = swap ? c.s1 : c.s0;
     const n2 = swap ? c.n0 : c.n1;
     const x2 = swap ? c.s0 : c.s1;
-    if (!(n1 >= 1 && n2 >= 1)) throw new RangeError('mnScoreP: 每层每组至少 1 个会话');
+    if (!(Number.isSafeInteger(n1) && Number.isSafeInteger(n2) && n1 >= 1 && n2 >= 1))
+      throw new RangeError('mnScoreP: 每层每组须为正整数个会话');
+    // x 的范围由 restrictedMle 校验
     const n = n1 + n2;
     // MUTATION-ANCHOR: interval_mn_weight
     const w = (n1 * n2) / n;

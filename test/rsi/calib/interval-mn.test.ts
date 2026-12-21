@@ -40,7 +40,7 @@ describe('C6 分层 MN 得分检验 与独立参考实现逐点一致', () => {
   it('[interval_mn_weight][interval_mn_z_denominator][interval_mn_restricted_mle] 多层手写数据:每 7 个网格点,p 与参考值之差 < 1e-9', () => {
     let n = 0;
     for (const ss of MULTI)
-      for (let k = -199; k <= 199; k += 7) {
+      for (const k of [0, ...Array.from({ length: 57 }, (_, i) => -199 + 7 * i)]) {
         const got = mnScoreP(cellsOf(ss), thetaOf(k));
         const want = refMnP(ss, thetaOf(k));
         expect(Math.abs(got - want), `k=${k} 层数=${ss.length}`).toBeLessThan(1e-9);
@@ -56,7 +56,7 @@ describe('C6 分层 MN 得分检验 与独立参考实现逐点一致', () => {
         for (let xt = 0; xt <= nt; xt++)
           for (let xc = 0; xc <= nc; xc++) {
             const ss: RefStratum[] = [{ t: bits(nt, xt), c: bits(nc, xc) }];
-            for (let k = -199; k <= 199; k += 11) {
+            for (const k of [0, ...Array.from({ length: 37 }, (_, i) => -199 + 11 * i)]) {
               const got = mnScoreP(cellsOf(ss), thetaOf(k));
               const want = refMnP(ss, thetaOf(k));
               expect(Math.abs(got - want), `${nt}/${xt} ${nc}/${xc} k=${k}`).toBeLessThan(1e-9);
@@ -129,8 +129,10 @@ describe('受限 MLE(闭式三次方程解)', () => {
 });
 
 describe('正态尾', () => {
-  it('与 Simpson 积分参考一致(< 1e-12),两个求值分支的交界(2.5 / √2)连续,|z| 很大时 p = 0 不是 NaN', () => {
-    for (const z of [0, 0.05, 0.5, 1, 1.645, 1.96, 2.4, 2.49999, 2.5, 2.50001, 3, 4.5, 6, 8])
+  it('与 Simpson 积分参考一致(< 1e-12),两个求值分支的交界(x = 2.5,即 |z| = 2.5·√2)连续,|z| 很大时 p = 0 不是 NaN', () => {
+    for (const z of [
+      0, 0.05, 0.5, 1, 1.645, 1.96, 2.4, 2.49999, 2.5, 2.50001, 3, 3.5355, 3.5356, 4.5, 6, 8,
+    ])
       expect(Math.abs(twoSidedNormalP(z) - refTwoSidedNormal(z)), `z=${z}`).toBeLessThan(1e-12);
     expect(twoSidedNormalP(-1.96)).toBe(twoSidedNormalP(1.96));
     expect(Math.abs(erfcNonNeg(2.5 - 1e-12) - erfcNonNeg(2.5))).toBeLessThan(1e-14);

@@ -36,7 +36,7 @@ export function gridValue(metric: IntervalMetric, k: number): number {
   const g = gridOf(metric);
   if (!Number.isInteger(k) || Math.abs(k) > g.halfSteps)
     throw new RangeError(`gridValue: k=${k} 不在网格内`);
-  return isC6(metric) ? k * g.step : Math.exp(k * g.step);
+  return isC6(metric) ? k * g.step + 0 : Math.exp(k * g.step); // + 0:把 -0 归一成 0
 }
 
 /** 点估计(报告口径:率比 / 几何均值比 / 百分点)落到的最近网格下标;±Infinity / 0(率比的一组零事件)落到网格边界;越界夹到边界 */

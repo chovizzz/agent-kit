@@ -5,12 +5,12 @@
  *  - C1、C3、主判据(MH 率比)与 C2(几何均值比):效应的 sharp 零假设 treat 取值 = control 潜在取值 × θ0(C2 的取值已是 log(1 + len),
  *    所以是加性平移 −ln(θ0))。把 treat 取值按 θ0 还原后,在每层内保持两组人数随机重分组。统计量、分层、置换一律直接调用 analysis/{stats,strata,permute}.ts
  *    (同一份实现,不另写):统计量方向 = 越大越差。双侧 p = min(1, 2 × min(单侧 p「≥ 观测」, 单侧 p「≤ 观测」));「≤」一侧把两组对调后再调同一个置换检验。
- *    每个网格点用同一个 (种子, 标签) 的随机流(公共随机数),所以 90% 与 95% 的接受集严格嵌套;两组对调后的区间严格互为倒数。
+ *    每个网格点用同一个 (种子, 标签) 的随机流(公共随机数),所以 90% 与 95% 的接受集严格嵌套;两组对调后的区间互为倒数(下标取负;率比类的取值量化到 2^-36 的整数倍,量化误差远小于步长,属性测试逐例核对)。
  *  - C6(0/1 取值,control − treat):0/1 数据在 θ0 ≠ 0 时没有 sharp 平移零假设,改用分层 Miettinen–Nurminen 得分检验({@link mnScoreP},mn.ts);
  *    不消耗随机流,审计 `method = 'mn_score'`(其余指标 `'permutation'`)。
  *  - 网格点被接受 ⇔ 双侧 p > alpha(alpha = 双侧显著性水平:0.10 → 双侧 90% 区间,0.05 → 双侧 95% 区间,每侧 alpha / 2)。
  *  - 区间 = 从点估计最近的网格点出发、沿网格向两侧连续接受的最大范围;端点取最外侧被接受的网格点。碰到网格边界仍被接受 → 该侧标 unbounded,端点 `null`,**不截断为边界值**。
- *  - 点估计在网格边界(越界被夹到边界)且该边界点被拒绝 → 整个区间在网格之外:`unbounded` 且 `out_of_grid`(`above` / `below`)。
+ *  - 点估计在网格边界(越界被夹到边界)且该边界点被拒绝 → 整个区间在网格之外:`unbounded` 且 `out_of_grid`(`above` / `below`)。C6 不会出现这种情形(概率差在 ±100pp 内),边界点被拒绝时退到内侧紧邻点。
  * 不可判:没有可用层(R21-7.13 ③)、两组零事件与一组零事件(率比类)、可用层内取值全部相同(`no_variation`,保守处理:率比类与 C2 在 sharp 零假设下效应被「精确识别」,区间宽度为零,不可信;C6 沿用同一规则以保持口径一致)、点估计处的网格点不被接受。
  */
 import { RSI_PERMUTATIONS } from '../../contracts/rsi.js';
@@ -237,7 +237,11 @@ export function constructInterval(
     return a;
   };
   const estimate = estimateOf(metric, strata);
-  const start = nearestIndex(metric, estimate);
+  let start = nearestIndex(metric, estimate);
+  // C6 是概率差,恒在 [-100, 100]pp 内,不存在「整个区间在网格之外」:点估计在 [99.75, 100)pp 被舍入到边界点,而边界点只在「数据与 H0 完全相容」时才被接受;
+  // 边界点被拒绝时退到紧邻的内侧网格点(k = ±199)再沿网格扩展,那一点也被拒绝才不可判
+  // MUTATION-ANCHOR: interval_c6_edge_fallback
+  if (isC6(metric) && Math.abs(start) === half && !accepted(start)) start -= Math.sign(start);
   if (!accepted(start)) {
     if (Math.abs(start) !== half) return undecidable('no_accepted_grid_point');
     return {

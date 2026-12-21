@@ -302,6 +302,36 @@ describe('R21-7.13 ③ 稀疏分层与退化输入(负例)', () => {
     }
   });
 
+  it('[interval_c6_edge_fallback] C6 点估计在 [99.75, 100)pp 被舍入到边界点且边界点被拒绝 → 退到内侧点 k = ±199 继续,不报 out_of_grid', () => {
+    // 每组 500 个会话:处理组 1 个完整、对照组全完整,点估计 99.8pp → 最近网格点 k = 200;k = 200 要求数据完全相容,被拒绝
+    const mk = (
+      tArm: 'treat' | 'control',
+      cArm: 'treat' | 'control',
+    ): ReturnType<typeof unitsOf> => [
+      ...Array.from({ length: 500 }, (_, i) => ({
+        agent: 'claude',
+        project: 'p',
+        arm: tArm,
+        v: i === 0 ? 1 : 0,
+      })),
+      ...Array.from({ length: 500 }, () => ({ agent: 'claude', project: 'p', arm: cArm, v: 1 })),
+    ];
+    const rnd = seededRandom('s');
+    const hi = constructInterval(mk('treat', 'control'), 'c6', rnd, { alpha: 0.1 });
+    const hi95 = constructInterval(mk('treat', 'control'), 'c6', rnd, { alpha: 0.05 });
+    const lo = constructInterval(mk('control', 'treat'), 'c6', rnd, { alpha: 0.1 });
+    expect(found(hi)).toMatchObject({
+      lower_k: 199,
+      upper_k: 199,
+      lower: 99.5,
+      upper: 99.5,
+      out_of_grid: null,
+    });
+    expect(found(hi95)).toMatchObject({ lower_k: 198, upper_k: 199, out_of_grid: null });
+    expect(found(lo)).toMatchObject({ lower_k: -199, upper_k: -199, out_of_grid: null });
+    expect(found(hi).estimate).toBeCloseTo(99.8, 6);
+  });
+
   it('点估计越出网格范围且边界点被拒绝 → out_of_grid:above / below,两端 null 且都标 unbounded', () => {
     const above = found(run(fx('F21')));
     expect(above.out_of_grid).toBe('above');
