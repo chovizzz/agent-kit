@@ -9,3 +9,5 @@ export function verifyWorktreeBinding(input: {
   exec: Exec;
   env: Record<string, string>;
 }): string | undefined;
+/** O_NOFOLLOW 打开后同 fd fstat 读字节;不是单链接普通文件即抛(仅供单测) */
+export function readBound(abs: string): Buffer;

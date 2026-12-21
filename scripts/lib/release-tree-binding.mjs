@@ -34,11 +34,11 @@ const errText = (e) => {
     return '(无法格式化的错误)';
   }
 };
-/** 字面量相对说明符:import / export-from / 动态 import / require / createRequire(...)(...);引号含反引号(无替换),先剥注释再扫 */
+/** 字面量相对说明符:import / export-from / 动态 import / require / createRequire(...)(...);引号含反引号。扫原文、不剥注释:
+ *  剥注释会被字符串里的「/*」「//」骗过而漏扫(fail-open);注释里的相对说明符也一并核验,目标不在树里即拒(宁可误拒) */
 const REL_IMPORT =
-  /(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*|\)\s*\(\s*)(['"`])(\.{1,2}\/[^'"`\n$]*)\1/g;
-const stripComments = (t) =>
-  t.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/(^|[^:'"`\\])\/\/[^\n]*/g, '$1');
+  // MUTATION-ANCHOR: M-BIND-SCAN-RAW
+  /(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*|\)\s*\(\s*)(['"`])(\.{1,2}\/[^'"`\n]*)\1/g;
 
 /** 解析 `git ls-tree -r -z` 输出为 Map<路径, {mode, type, id}>;格式异常抛 */
 function parseTree(out) {
@@ -146,10 +146,10 @@ export function verifyWorktreeBinding({ dir, sha, exec, env }) {
       if (blobId(bytes, ent.id.length) !== ent.id)
         return `闸脚本 ${rel} 的内容与目标提交里的 blob 不一致`;
       if (/\.(mjs|js|cjs)$/.test(rel)) {
-        const text = stripComments(bytes.toString('utf8'));
+        const text = bytes.toString('utf8');
         for (const mt of text.matchAll(REL_IMPORT)) {
           const target = path.posix.normalize(path.posix.join(path.posix.dirname(rel), mt[2]));
-          if (target.startsWith('../') || path.posix.isAbsolute(target))
+          if (target === '..' || target.startsWith('../') || path.posix.isAbsolute(target))
             return `闸脚本 ${rel} import 了检出外的路径 ${mt[2]}`;
           queue.push(target);
         }

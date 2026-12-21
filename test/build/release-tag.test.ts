@@ -2792,6 +2792,39 @@ describe('W10a S4:真实 git 检出核验(verifyWorktreeBinding)', () => {
       expect(refused(dir, sha), line).toMatch(/extra\/c\.mjs.*不一致/);
     }
   });
+  it('字符串里的注释符号与路径里的 $ 骗不过扫描:篡改被引用模块 → 拒(扫原文,不剥注释)', async () => {
+    const forms: Array<[string, string]> = [
+      ['const a = "/*";\nimport \'./extra/c.mjs\';\nconst b = "*/";\n', 'scripts/extra/c.mjs'],
+      ['const a = "foo//bar"; import \'./extra/c.mjs\';\n', 'scripts/extra/c.mjs'],
+      ["import './extra/$c.mjs';\n", 'scripts/extra/$c.mjs'],
+    ];
+    for (const [line, dep] of forms) {
+      const w = await gateWorld(undefined, {
+        ...FILES,
+        'scripts/check-release-tgz.mjs': line,
+        [dep]: 'export const c = 1;\n',
+      });
+      const sha = head(w.repo);
+      const dir = checkout(w.repo, sha);
+      expect(verify(dir, sha), line).toBeUndefined();
+      await safe.appendFile(sb.wctx, path.join(dir, dep), '// tamper\n');
+      expect(refused(dir, sha), line).toMatch(/extra\/\$?c\.mjs.*不一致/);
+    }
+  });
+  it('注释里的相对说明符也核验:指向树里没有的文件 → 拒(宁可误拒);目标恰为 .. → 拒为检出外', async () => {
+    const w = await gateWorld(undefined, {
+      ...FILES,
+      'scripts/check-release-tgz.mjs': "// import './extra/gone.mjs';\nexport const r = 1;\n",
+    });
+    const sha = head(w.repo);
+    expect(refused(checkout(w.repo, sha), sha)).toMatch(/extra\/gone\.mjs/);
+    const w2 = await gateWorld(undefined, {
+      ...FILES,
+      'scripts/tgz-digest.mjs': "import '../..';\n",
+    });
+    const s2 = head(w2.repo);
+    expect(refused(checkout(w2.repo, s2), s2)).toMatch(/检出外/);
+  });
   it('sha 不是完整小写十六进制 → 拒(不把它交给 git 当选项)', async () => {
     const w = await gateWorld();
     const dir = checkout(w.repo, head(w.repo));
@@ -2814,7 +2847,7 @@ describe('W10a S4:真实 git 检出核验(verifyWorktreeBinding)', () => {
     const d1 = checkout(w.repo, sha);
     await safe.remove(sb.wctx, path.join(d1, 'scripts/lib/a.mjs'));
     await safe.symlink(sb.wctx, same, path.join(d1, 'scripts/lib/a.mjs'));
-    expect(refused(d1, sha)).toMatch(/lib\/a\.mjs/);
+    expect(refused(d1, sha)).toMatch(/lib\/a\.mjs.*真实路径/);
     const d2 = checkout(w.repo, sha);
     await safe.remove(sb.wctx, path.join(d2, 'scripts/lib/a.mjs'));
     await safe.hardlink(sb.wctx, same, path.join(d2, 'scripts/lib/a.mjs'));
@@ -2848,12 +2881,12 @@ describe('W10a S4:真实 git 检出核验(verifyWorktreeBinding)', () => {
       await put(copy, `${f}.mjs`, FILES[`scripts/lib/${f}.mjs`] ?? '');
     await safe.remove(sb.wctx, path.join(dir, 'scripts/lib'));
     await safe.symlink(sb.wctx, copy, path.join(dir, 'scripts/lib'));
-    expect(verify(dir, sha)).toBeDefined();
+    expect(refused(dir, sha)).toMatch(/真实路径/);
   });
   it('读取失败一律拒且不抛:git 命令失败 / 目录不存在', async () => {
     const w = await gateWorld();
     const sha = head(w.repo);
-    expect(verify(path.join(sb.dir, 'no-such-dir'), sha)).toBeDefined();
+    expect(refused(path.join(sb.dir, 'no-such-dir'), sha)).toMatch(/\S/);
     expect(refused(checkout(w.repo, sha), 'f'.repeat(40))).toMatch(/ls-tree/);
   });
 });
@@ -2952,7 +2985,6 @@ describe('W10a S4:编排层回归(真实 git / worktree 端口 + 真实核验;�
   it('构建期间(第一次核验之后)闸脚本被改写 → 在跑 check-publish 之前被第二次核验拦下,不建 tag', async () => {
     const { w, sha } = await prepare();
     const p = ports(w, sha, await freshDir('pack'));
-    const inner = p.ports.gate;
     // 假的 pnpm run build 改写 worktree 里的闸脚本(模拟构建步骤篡改)
     const exec: Exec = (cmd, args, o) => {
       if (cmd === 'git') return defaultExec(cmd, args, o);
@@ -2976,7 +3008,6 @@ describe('W10a S4:编排层回归(真实 git / worktree 端口 + 真实核验;�
       removeTmp: () => undefined,
       listTgz: () => ['a.tgz'],
     });
-    expect(inner).toBeDefined();
     const r = await releaseTag({ tag: 'v9.5.3', sha, ports: { ...p.ports, gate } });
     expect(r.code).toBe('TAG_GATE_RED');
     expect(p.fake.some((c) => c.includes('check-publish'))).toBe(false);
