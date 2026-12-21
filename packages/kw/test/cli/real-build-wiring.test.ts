@@ -1186,7 +1186,7 @@ describe('KW5 W9:kw build 真路径的登记、build_id 与额度绑定', () => 
       wire_version: w.pass.judge.wire_version,
       endpoint_origin_sha256: w.pass.judge.endpoint_origin_sha256,
     });
-    expect(start.prompt_versions).toEqual({ extract: 'kw-extract-1', judge: 'kw_verify_v1' });
+    expect(start.prompt_versions).toEqual({ extract: 'kw-extract-2', judge: 'kw_verify_v1' });
     expect({ ...start.gates }).toEqual({ ...BUILD_GATES });
     // 终态一定登记:宿主桩没有 proc,装配在登记之后抛错 -> 终态 failed(不留失联 attempt),原错误上抛
     expect(r.ok).toBe(false);
