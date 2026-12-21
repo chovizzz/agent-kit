@@ -91,7 +91,7 @@ async function leafIsNonRegularUnderTrustedParent(
 }
 
 /** `real`(已 realpath 化的叶子路径)的最深已存在祖先必须是目录;其它类型或非「不存在」的错误 -> ledger_unreadable。 */
-async function assertAncestorDir(fs: FsPort, real: string): Promise<void> {
+export async function assertAncestorDir(fs: FsPort, real: string): Promise<void> {
   let cur = real;
   for (;;) {
     const cut = cur.lastIndexOf('/');

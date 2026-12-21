@@ -17,6 +17,7 @@ import type { EvalPaths } from '../realcorpus/eval-lock.js';
 import { assembleAfterGate } from '../realcorpus/gate.js';
 import type { RealCorpusGateInput, RealCorpusPass } from '../realcorpus/gate.js';
 import { createFileLedger } from '../budget/ledger.js';
+import { assertAncestorDir } from '../budget/today-read.js';
 import { createQuotaChargedView } from '../budget/quota-view.js';
 import { FsNotFoundError } from '../ports/fs.js';
 import { createQuotaBudgetPort } from '../realcorpus/budget-port.js';
@@ -42,7 +43,8 @@ const ENDPOINT_SECRET_WORD = new RegExp(
 /**
  * 生产额度端口(**换线位置之一**,§19.26-wb):build = 真额度端口,eval = 仍恒拒。
  * build 端口 = `createQuotaBudgetPort({main: createQuotaChargedView(主账本, {ledgerDirExists})})`,主账本 = `${data_dir}/ledger`(只读,持锁重放,不追加行);
- * `ledgerDirExists` 经 `host.fs.lstat`:`FsNotFoundError` = 目录确不存在 = 尚无记账 = 已计额 0;其它探测错误上抛(端口按 `ledger_unreadable` 拒,不当 0)。
+ * `ledgerDirExists` 经 `host.fs.lstat`:`FsNotFoundError` = 目录确不存在 = 尚无记账 = 已计额 0;其它探测错误上抛(端口按 `ledger_unreadable` 拒,不当 0);
+ * 祖先链同口径核验:先经 `guard.resolveTarget`(越界 / 悬空链接 -> 拒),目录不存在时最深已存在祖先必须是目录(复用 today-read 的 `assertAncestorDir`,ENOTDIR 不当「账本未建」)。
  * 账本与端口在 `approve` 被调用时才构造(G9 之前零账本 I/O,也不读 `host.proc`);探测要求目录是真目录(符号链接 / 其它类型上抛,不在链接目标里建锁);kind 非 `build` 一律走恒拒。
  */
 // MUTATION-ANCHOR: M-WIRE-BUILD-PROD-QUOTA(换回恒拒 / 恒放行端口 / 不经额度视图 -> 按额度判的用例红:余量足放行、超额拒、已计额计入)
@@ -73,16 +75,32 @@ export function productionRealBudgetPortOf(host: CliHost, cfg: ValidatedConfig):
       const main = createQuotaChargedView(ledger, {
         // MUTATION-ANCHOR: M-WIRE-BUILD-PROD-LEDGER-PROBE(不传探测 / 探测错误当不存在 / 非目录(含符号链接)当存在 -> 首次真跑 ledger_unreadable 用例红 / 探测抛错被吞用例红 / 符号链接账本目录用例红)
         ledgerDirExists: async () => {
+          const unreadable = (): KwError =>
+            new KwError('E_REAL_BUDGET_UNCONFIRMED', { part: 'ledger_unreadable' });
+          // 祖先链:先经路径守卫(任一级链接越出其父目录 / 悬空 -> 拒),取得 realpath 化的账本目录路径
+          // MUTATION-ANCHOR: M-WIRE-BUILD-LEDGER-ANCESTOR-GUARD(去掉守卫解析 -> 祖先是越界符号链接时持锁在链接目标里建锁)
+          let real: string;
+          try {
+            real = await guard.resolveTarget(dir);
+          } catch {
+            throw unreadable();
+          }
           try {
             const st = await host.fs.lstat(dir);
             // 非目录(含符号链接)不得被当作账本目录:持锁重放会在链接目标里建锁文件;一律上抛 -> ledger_unreadable
-            if (st.kind !== 'dir')
-              throw new KwError('E_REAL_BUDGET_UNCONFIRMED', { part: 'ledger_unreadable' });
+            if (st.kind !== 'dir') throw unreadable();
             return true;
           } catch (err) {
-            if (err instanceof FsNotFoundError) return false;
-            throw err;
+            if (!(err instanceof FsNotFoundError)) throw err;
           }
+          // 叶子不存在:最深已存在祖先必须是目录(生产 fs 把 ENOTDIR 也报成「不存在」,不得当作「账本还没建 = 已计 0」);与 today-read 同一份函数
+          // MUTATION-ANCHOR: M-WIRE-BUILD-LEDGER-ANCESTOR-DIR(去掉 -> data_dir 或其祖先是常规文件时按已计 0 放行,闸内先读密钥)
+          try {
+            await assertAncestorDir(host.fs, real);
+          } catch {
+            throw unreadable();
+          }
+          return false;
         },
       });
       // eval 的答题账本读取器不接线:build 分支不会取它;取到即拒(防御纵深)
@@ -205,7 +223,12 @@ async function assembleReal<T>(
   const quality = await qualityInputsOf(host, cfg, endpoint);
   // 局部短名:生产凭据检查(复用 §19.26-ws 的同一函数;只在闸序最后一步被调用);字段值用短小写词,避免长标识符作值被全量脱敏扫描当作口令赋值
   // MUTATION-ANCHOR: M-WIRE-BUILD-PROD-CRED(恒真 / 恒假 / 读错变量 / 另写一份实现 -> 缺 / 空 / 错名变量用例红、依赖闸红)
-  const ready = (): boolean => productionBatchCredentialReady(host.env, cfg);
+  // 不可变最小快照:只含入口已校验的变量名 `ak`,多次 await 之后不再重读可变的 cfg
+  // MUTATION-ANCHOR: M-WIRE-BUILD-CRED-SNAPSHOT(改回读活 cfg -> 闸序期间改写变量名会让检查探测另一个变量)
+  const snap = Object.freeze({
+    model: Object.freeze({ [['api', 'key', 'env'].join('_')]: ak }),
+  }) as unknown as ValidatedConfig;
+  const ready = (): boolean => productionBatchCredentialReady(host.env, snap);
   // MUTATION-ANCHOR: M-S53-CLI-GATE-REQUIRED(绕过 assembleAfterGate 直接装配 -> real 语料不经闸)
   return assembleAfterGate(
     {

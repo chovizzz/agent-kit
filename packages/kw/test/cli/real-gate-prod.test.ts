@@ -7,6 +7,7 @@ import { productionBatchCredentialReady } from '../../src/cli/synthetic-gate.js'
 import type { ValidatedConfig } from '../../src/config/types.js';
 import { mkdirs } from '../../src/fs/util.js';
 import { KwError } from '../../src/ports/errors.js';
+import { FsNotFoundError } from '../../src/ports/fs.js';
 import { quotaIdentity } from '../../src/realcorpus/budget.js';
 import type { BudgetRequest } from '../../src/realcorpus/budget.js';
 import type { BudgetConfirmation } from '../../src/realcorpus/records.js';
@@ -181,6 +182,56 @@ describe('生产额度端口(build 换线):按额度放行,探测语义与 §19.
     const port = productionRealBudgetPortOf(cli.host, cfg);
     expect(await code(() => port.approve(reqOf(plan())))).toBe(U('ledger_unreadable'));
     expect(cli.mem.walk('/').join('\n')).toBe(before);
+  });
+
+  it('data_dir 是常规文件(祖先非目录,ENOTDIR 映射为不存在)-> ledger_unreadable;零 key 读取、零工厂、不写任何东西', async () => {
+    const cli = cliEnv();
+    const cfg = cfgOf();
+    cli.mem.writeFile(DATA, utf8('x'));
+    const before = cli.mem.walk('/').join('\n');
+    // 前置状态:探测确实报成「不存在」(与生产 NodeFs 对 ENOTDIR 的映射同形)
+    await expect(cli.host.fs.lstat(LEDGER)).rejects.toBeInstanceOf(FsNotFoundError);
+    const reads: string[] = [];
+    const env = new Proxy(cli.host.env, {
+      get(t, k) {
+        reads.push(String(k));
+        return Reflect.get(t, k) as unknown;
+      },
+    });
+    const port = productionRealBudgetPortOf({ ...cli.host, env }, cfg);
+    expect(await code(() => port.approve(reqOf(plan())))).toBe(U('ledger_unreadable'));
+    expect(reads).toEqual([]);
+    expect(cli.mem.walk('/').join('\n')).toBe(before);
+  });
+
+  it('data_dir 的祖先是常规文件 -> ledger_unreadable', async () => {
+    const cli = cliEnv();
+    const cfg = cfgOf();
+    cli.mem.writeFile('/data', utf8('x'));
+    const port = productionRealBudgetPortOf(cli.host, cfg);
+    expect(await code(() => port.approve(reqOf(plan())))).toBe(U('ledger_unreadable'));
+  });
+
+  it('data_dir 是指向树外的符号链接(其下 ledger 是目录)-> ledger_unreadable,不在链接目标里建锁', async () => {
+    const cli = cliEnv();
+    const cfg = cfgOf();
+    cli.mem.mkdirp('/elsewhere/ledger', 0o700);
+    cli.mem.mkdirp('/data', 0o700);
+    cli.mem.symlink('/elsewhere', DATA);
+    const before = cli.mem.walk('/').join('\n');
+    const st = await cli.host.fs.lstat(DATA);
+    expect(st.kind).toBe('symlink');
+    const port = productionRealBudgetPortOf(cli.host, cfg);
+    expect(await code(() => port.approve(reqOf(plan())))).toBe(U('ledger_unreadable'));
+    expect(cli.mem.walk('/').join('\n')).toBe(before);
+  });
+
+  it('祖先正常、账本目录不存在 -> 仍按已计 0 放行(原行为)', async () => {
+    const cli = cliEnv();
+    const cfg = cfgOf();
+    await guardOf(cfg, cli.host).createPrivateDir(DATA);
+    const port = productionRealBudgetPortOf(cli.host, cfg);
+    expect(await code(() => port.approve(reqOf(plan())))).toBe('OK');
   });
 
   it('请求自洽核对仍在:估算超过确认额度 -> estimate_exceeds;缺 plan -> plan_unwired', async () => {

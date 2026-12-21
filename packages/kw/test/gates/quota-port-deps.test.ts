@@ -93,8 +93,10 @@ describe('依赖闸:真语料额度端口 / 计划重算只在换线位置;答�
     );
     expect(body).toContain('createQuotaChargedView(');
     expect(body).toMatch(/ledgerDirExists:\s*async/);
-    expect(body).toMatch(/instanceof FsNotFoundError\)\s*return false;\s*throw err;/);
+    expect(body).toMatch(/!\(err instanceof FsNotFoundError\)\)\s*throw err;/);
     expect(body).toMatch(/st\.kind !== 'dir'/);
+    expect(body).toMatch(/guard\.resolveTarget\(dir\)/);
+    expect(body).toMatch(/assertAncestorDir\(host\.fs,\s*real\)/);
     expect(body).toMatch(/approve\(\{\s*\.\.\.req,\s*kind\s*\}\)/);
     expect(body).toContain('`${cfg.paths.data_dir}/ledger`');
     // 恒拒占位全文只在 eval 分支(kind 判断之后的一次调用)出现
@@ -106,7 +108,8 @@ describe('依赖闸:真语料额度端口 / 计划重算只在换线位置;答�
       /kind === 'build'\s*\?\s*\{\s*planOf:\s*productionRealPlanOf\(host\)\s*\}\s*:\s*\{\}/,
     );
     // MUTATION-ANCHOR: M-WIRE-BUILD-PROD-CRED-SRC(凭据检查改成别的实现 / 恒真 / 恒假 -> 此处红;不得复制第二份读取实现)
-    expect(asm).toMatch(/productionBatchCredentialReady\(host\.env,\s*cfg\)/);
+    expect(asm).toMatch(/productionBatchCredentialReady\(host\.env,\s*snap\)/);
+    expect(asm).not.toMatch(/productionBatchCredentialReady\(host\.env,\s*cfg\)/);
     expect(/\bhost\.env\s*\[|\benv\s*\[/.test(p)).toBe(false);
     expect(p.includes('productionAdapterReady')).toBe(false);
     expect(p.includes('productionRealBudgetPort:')).toBe(false);
