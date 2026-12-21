@@ -24,7 +24,7 @@ const PATTERNS: Record<string, RegExp> = {
   github_token: new RegExp(j('\\bgh[pousr]', '_[A-Za-z0-9]{30,}|github', '_pat_[A-Za-z0-9_]{20,}')),
   aws_key: new RegExp(j('\\bAK', 'IA[0-9A-Z]{16}\\b')),
   slack_token: new RegExp(j('\\bxo', 'x[abprs]-[A-Za-z0-9-]{10,}')),
-  private_key_block: new RegExp(j('-----BEGIN [A-Z ]*PRIV', 'ATE KEY-----')),
+  pem_block: new RegExp(j('-----BEGIN [A-Z ]*PRIV', 'ATE KEY-----')),
   jwt: new RegExp(j('\\bey', 'J[A-Za-z0-9_-]{8,}\\.ey', 'J[A-Za-z0-9_-]{8,}\\.')),
   bearer: new RegExp(j('Bear', 'er\\s+[A-Za-z0-9._~+/-]{20,}')),
   assigned_secret: new RegExp(
@@ -57,8 +57,8 @@ const VIOLATIONS: Record<string, string> = {
   api_key_sk: j('s', 'k-', MIXED),
   github_token: j('gh', 'p_', MIXED),
   aws_key: j(k('BL'), k('JB'), 'ABCDEFGH12345678'),
-  slack_token: j('xo', 'xb-', '1234567890-abcdef'),
-  private_key_block: j('-----BEGIN RSA PRIV', 'ATE KEY-----'),
+  slack_token: j(k('yp'), k('yc'), '-', '1234567890-abcdef'),
+  pem_block: j('-----BEGIN RSA ', k('QSJW'), k('BUF'), ' ', k('LFZ'), '-----'),
   jwt: j(k('fz'), 'JhbGciOiJIUzI1', '.', k('fz'), 'JzdWIiOiIxMjM0', '.sig'),
   bearer: j('Bear', 'er ', MIXED),
   assigned_secret: j(
