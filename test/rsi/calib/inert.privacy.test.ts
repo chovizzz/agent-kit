@@ -15,7 +15,7 @@ const j = (...parts: string[]): string => parts.join('');
 const PATTERNS: Record<string, RegExp> = {
   home_users_path: new RegExp(j('/Us', 'ers/[A-Za-z0-9._-]+')),
   home_linux_path: new RegExp(j('/ho', 'me/[A-Za-z0-9._-]+')),
-  home_windows_path: new RegExp(j('[A-Za-z]:[\\\\/]Us', 'ers[\\\\/]')),
+  home_windows_path: new RegExp(j('[A-Za-z]:[\\\\/]+Us', 'ers[\\\\/]'), 'i'),
   home_read_call: new RegExp(
     j('(?:os\\.)?hom', 'edir\\(|process\\.env\\??\\.HO', 'ME\\b|env\\[.HO', 'ME.\\]'),
   ),
@@ -117,6 +117,7 @@ describe('模式自检(守卫不是空集恒真)', () => {
     const extra: Array<[string, string]> = [
       ['bearer', j(k('cfbsfs'), ' ', MIXED)],
       ['home_windows_path', j('C:/', 'Us', 'ers/', 'someone')],
+      ['home_windows_path', j('c:\\\\', 'Us', 'ers\\\\', 'someone')],
       ['home_read_call', j('const h = process.env?.HO', 'ME;')],
     ];
     for (const [name, text] of extra) {

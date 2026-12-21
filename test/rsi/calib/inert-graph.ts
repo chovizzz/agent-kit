@@ -6,8 +6,9 @@
  *  - 边 = 静态 `import` / `export ... from` / `import x = require()` / 字面量 `import('...')` / 字面量 `require('...')`;
  *    纯类型导入也算边(闭包要的是「可达」,不是「运行时可达」)。
  *  - 相对说明符按 `.js` → `.ts`、补 `.ts`、补 `/index.ts` 解析;不以 `.` 开头的说明符是外部包,不进图;
- *    但以 `#`(package imports)、`file:`、`/` 开头的说明符能指回仓库内文件,一律记入 `unresolved`(仓库没有 tsconfig paths / baseUrl / package imports,由 imports 测试断言)。
- *  - 任何 `createRequire` 标识符、以及不是「直接调用」的 `require` 引用(别名、传参、`require.resolve` 等)都记入 `unresolved`:经它们产生的导入看不见。
+ *    但以 `#`(package imports)、`file:`、`data:`(不分大小写)、`/` 开头的说明符能指回仓库内文件,一律记入 `unresolved`(仓库没有 tsconfig paths / baseUrl / package imports,由 imports 测试断言)。
+ *  - 任何 `createRequire` 标识符、以及不是「直接调用」的 `require` 引用(别名、传参、`require.resolve` 等)、`x.require(...)` 属性调用、
+ *    下标 / 计算属性写法的 `['require']` `['createRequire']` 都记入 `unresolved`:经它们产生的导入看不见。
  *  - 相对说明符解析不到文件、或动态导入 / require 的实参不是字面量 → 记入 `unresolved`(来源不可知,fail-closed:调用方须判空)。
  * 局限(如实):静态审计,不证明运行时数据流;经运行时拼出的路径只能靠 `unresolved` 暴露。
  */
@@ -58,6 +59,20 @@ export function specifiersOf(rel: string, text: string): Array<string | null> {
       const isDyn = n.expression.kind === ts.SyntaxKind.ImportKeyword;
       const isReq = ts.isIdentifier(n.expression) && n.expression.text === 'require';
       if (isDyn || isReq) out.push(literalOf(n.arguments[0]) ?? null);
+      // module.require(...) / globalThis.require(...) 这类属性调用:看不见目标
+      else if (
+        ts.isPropertyAccessExpression(n.expression) &&
+        n.expression.name.text === 'require'
+      ) {
+        out.push(null);
+      }
+    } else if (
+      ts.isStringLiteral(n) &&
+      (n.text === 'require' || n.text === 'createRequire') &&
+      (ts.isElementAccessExpression(n.parent) || ts.isComputedPropertyName(n.parent))
+    ) {
+      // mod['createRequire'](...) / globalThis['require'](...) / { ['createRequire']: cr } = mod
+      out.push(null);
     } else if (ts.isIdentifier(n)) {
       if (n.text === 'createRequire') out.push(null);
       else if (n.text === 'require' && isRequireReference(n)) out.push(null);
@@ -100,7 +115,7 @@ export function buildGraph(sources: Sources): GraphEdges {
         unresolved.push(`${rel}: <dynamic>`);
         continue;
       }
-      if (/^(?:#|file:|\/)/.test(spec)) {
+      if (/^(?:#|file:|data:|\/)/i.test(spec)) {
         unresolved.push(`${rel}: ${spec}`);
         continue;
       }

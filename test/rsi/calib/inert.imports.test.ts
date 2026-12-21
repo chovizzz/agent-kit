@@ -256,6 +256,10 @@ describe('守卫能抓到违规(运行时构造的临时夹具树)', () => {
       alias: "const r = require;\nexport const x = r('./calib/sim.js');\n",
       resolveProp: "export const x = require.resolve('./calib/sim.js');\n",
       passed: 'export const x = [1].map(require);\n',
+      moduleRequire: "export const x = module.require('./calib/sim.js');\n",
+      globalRequire: "export const x = globalThis['require']('./calib/sim.js');\n",
+      subscriptCreate:
+        "import * as m from 'node:module';\nexport const x = m['createRequire'](import.meta.url)('./calib/sim.js');\n",
     };
     for (const [name, text] of Object.entries(variants)) {
       const a = await audit({ ...CLEAN, ...CALIB_FILE, 'src/rsi/worker-entry.ts': text });

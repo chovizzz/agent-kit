@@ -200,6 +200,7 @@ const POSITIVE_KEY = /better|adopt|improv/i;
  */
 export function isPositiveValue(v: string): boolean {
   const toks = v
+    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
     .toLowerCase()
     .split(/[^a-z0-9]+/)
     .filter((t) => t !== '');
@@ -538,24 +539,37 @@ export function unionMembers(
     } else other.push(t.getText(sf));
   };
   let found = false;
-  const fromMembers = (members: ts.NodeArray<ts.TypeElement>): void => {
+  /** 属性名(裸标识符、带引号、`['x']` 计算名都按名字取) */
+  const nameOf = (n: ts.PropertyName): string =>
+    ts.isComputedPropertyName(n) && ts.isStringLiteral(n.expression)
+      ? n.expression.text
+      : ts.isIdentifier(n) || ts.isStringLiteral(n)
+        ? n.text
+        : n.getText(sf);
+  /** 返回本组成员里命中 `prop` 的个数 */
+  const fromMembers = (members: ts.NodeArray<ts.TypeElement>): number => {
+    let n = 0;
     for (const m of members) {
-      if (ts.isPropertySignature(m) && m.name.getText(sf) === prop && m.type !== undefined) {
+      if (ts.isPropertySignature(m) && nameOf(m.name) === prop && m.type !== undefined) {
         found = true;
+        n++;
         classify(m.type);
       }
     }
+    return n;
   };
   const fromAlias = (t: ts.TypeNode): void => {
     if (ts.isUnionTypeNode(t)) for (const m of t.types) fromAlias(m);
-    else if (ts.isTypeLiteralNode(t)) fromMembers(t.members);
-    else other.push(t.getText(sf));
+    else if (ts.isTypeLiteralNode(t)) {
+      // 每个内联对象分支都必须恰好有一个 prop 属性,否则「没有 kind 的分支」会静默放过
+      if (fromMembers(t.members) !== 1) other.push(`<分支没有恰好一个 ${prop}: ${t.getText(sf)}>`);
+    } else other.push(t.getText(sf));
   };
   let decl = false;
   const visit = (n: ts.Node): void => {
     if (ts.isInterfaceDeclaration(n) && n.name.text === owner) {
       decl = true;
-      fromMembers(n.members);
+      if (fromMembers(n.members) !== 1) other.push(`<${owner} 里 ${prop} 不是恰好一个>`);
     } else if (ts.isTypeAliasDeclaration(n) && n.name.text === owner) {
       decl = true;
       fromAlias(n.type);
@@ -581,6 +595,11 @@ describe('② 分析结论的 kind 集合不含正向值', () => {
 
   it('AnalysisOutcome 的 kind:除 SegmentAnalysis 外只有 unavailable / paused', async () => {
     const text = await readText(`${REPO_ROOT}/src/rsi/analysis/run.ts`);
+    // 白名单里的 SegmentAnalysis 必须真的来自 analyze.ts(而不是在本文件里本地重定义)
+    expect(text).toMatch(/import\s*\{[^}]*\bSegmentAnalysis\b[^}]*\}\s*from\s*'\.\/analyze\.js'/);
+    expect(unionMembers(text, 'SegmentAnalysis', 'kind', []).other).toEqual([
+      '<找不到声明 SegmentAnalysis>',
+    ]);
     const got = unionMembers(text, 'AnalysisOutcome', 'kind', ["SegmentAnalysis['kind']"]);
     expect(got.other, '出现无法静态确定的联合成员').toEqual([]);
     expect(got.lits).toEqual(["<SegmentAnalysis['kind']>", 'paused', 'unavailable']);
@@ -632,6 +651,22 @@ describe('② 分析结论的 kind 集合不含正向值', () => {
       const src = `type Out = | { kind: 'a' } | BetterOutcome;`;
       expect(unionMembers(src, 'Out', 'kind', []).other).toEqual(['BetterOutcome']);
     });
+    it('带引号 / 计算名的 kind 键同样被抽取;没有 kind 的对象分支 → other 非空', () => {
+      const q = unionMembers(
+        `type Out = | { kind: 'a' } | { 'kind': 'better' } | { ['kind']: 'x' };`,
+        'Out',
+        'kind',
+        [],
+      );
+      expect(q).toEqual({ lits: ['a', 'better', 'x'], other: [] });
+      const miss = unionMembers(
+        `type Out = | { kind: 'a' } | { other: 'better' };`,
+        'Out',
+        'kind',
+        [],
+      );
+      expect(miss.other.length).toBeGreaterThan(0);
+    });
     it('找不到声明或没有该属性 → other 非空(不静默通过)', () => {
       expect(
         unionMembers('interface Other { kind: "x" }', 'SegmentAnalysis', 'kind', []).other.length,
@@ -657,6 +692,10 @@ describe('② 分析结论的 kind 集合不含正向值', () => {
       'improved',
       'improvement',
       'Decided-Better',
+      'decideBetter',
+      'wouldAdopt',
+      'isBetter',
+      'verdictBetter',
     ]) {
       expect(isPositiveValue(v), v).toBe(true);
     }
@@ -665,6 +704,8 @@ describe('② 分析结论的 kind 集合不含正向值', () => {
       'no_better',
       'non_better',
       'never_better',
+      'notBetter',
+      'noBetter',
       'harm',
       'no_harm',
       'no_decision',
@@ -683,7 +724,13 @@ describe('② 分析结论的 kind 集合不含正向值', () => {
     for (const [rel, text] of tree) {
       const sf = ts.createSourceFile(rel, text, ts.ScriptTarget.Latest, true);
       const visit = (n: ts.Node): void => {
-        if (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n)) {
+        if (
+          ts.isStringLiteral(n) ||
+          ts.isNoSubstitutionTemplateLiteral(n) ||
+          ts.isTemplateHead(n) ||
+          ts.isTemplateMiddle(n) ||
+          ts.isTemplateTail(n)
+        ) {
           if (POSITIVE_VALUE.test(n.text)) bad.push(`${rel}: ${n.text}`);
         }
         ts.forEachChild(n, visit);
