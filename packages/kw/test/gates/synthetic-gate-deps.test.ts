@@ -89,7 +89,15 @@ describe('依赖闸:合成批受闸入口(换线位置与装配顺序)', () => {
       ).toBe(false);
     }
   });
-  it('real-gate / realcorpus 的 gate、budget 不被本块改动牵连:real-gate 不引合成批入口', () => {
-    expect(src('cli/real-gate.ts')).not.toMatch(/synthetic-gate|endpoint-names/);
+  it('real-gate 不引合成批入口,唯一例外:凭据检查函数 productionBatchCredentialReady(§19.26-wb:build 换线复用同一份,不抄第二份);不引 endpoint-names', () => {
+    const t = src('cli/real-gate.ts');
+    // 与合成批入口的唯一连接 = 这一条具名值导入
+    expect(t.match(/from\s*['"][^'"]*synthetic-gate\.js['"]/g)).toHaveLength(1);
+    expect(t).toMatch(
+      /import\s*\{\s*productionBatchCredentialReady\s*\}\s*from\s*['"]\.\/synthetic-gate\.js['"]/,
+    );
+    expect(src('cli/real-gate.ts')).not.toMatch(
+      /assembleSyntheticBatch|syntheticGate|endpoint-names/,
+    );
   });
 });

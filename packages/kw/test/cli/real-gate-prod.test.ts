@@ -171,6 +171,18 @@ describe('生产额度端口(build 换线):按额度放行,探测语义与 §19.
     expect(await code(() => port.approve(reqOf(plan())))).toBe(U('ledger_unreadable'));
   });
 
+  it('账本目录是符号链接(或其它非目录)-> ledger_unreadable,不在链接目标里建锁 / 写任何东西', async () => {
+    const cli = cliEnv();
+    const cfg = cfgOf();
+    await guardOf(cfg, cli.host).createPrivateDir(DATA);
+    cli.mem.mkdirp('/elsewhere', 0o700);
+    cli.mem.symlink('/elsewhere', LEDGER);
+    const before = cli.mem.walk('/').join('\n');
+    const port = productionRealBudgetPortOf(cli.host, cfg);
+    expect(await code(() => port.approve(reqOf(plan())))).toBe(U('ledger_unreadable'));
+    expect(cli.mem.walk('/').join('\n')).toBe(before);
+  });
+
   it('请求自洽核对仍在:估算超过确认额度 -> estimate_exceeds;缺 plan -> plan_unwired', async () => {
     const p = plan();
     const cli = cliEnv();
@@ -191,7 +203,9 @@ describe('生产额度端口(build 换线):按额度放行,探测语义与 §19.
         return Reflect.get(t, k) as unknown;
       },
     });
-    const host = { fs: guardFs } as unknown as Parameters<typeof productionRealBudgetPortOf>[0];
+    const host = { ...cliEnv().host, fs: guardFs, proc: undefined } as unknown as Parameters<
+      typeof productionRealBudgetPortOf
+    >[0];
     const port = productionRealBudgetPortOf(host, cfgOf());
     expect(typeof port.approve).toBe('function');
     expect(touched).toEqual([]);

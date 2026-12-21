@@ -478,8 +478,7 @@ describe('CLI 闸接线:合法的真配置恰停在预算闸,零 key、零工厂
     const o = await outcome(
       port.approve({ kind: 'build', confirmation: {}, quotaId: '' } as never),
     );
-    expect(o.code).toBe('E_REAL_BUDGET_UNCONFIRMED');
-    expect(o.detail).not.toEqual({ part: 'port_not_wired' });
+    expect(o).toEqual({ code: 'E_REAL_BUDGET_UNCONFIRMED', detail: { part: 'plan_unwired' } });
   });
   it('闸前任一步不过 -> 更早、更具体的拒绝(带外摘要缺失 / 授权被篡改),不是 port_not_wired', async () => {
     const a = await legit();
@@ -1129,6 +1128,8 @@ async function w9World(over: { protocol?: 'responses' } = {}) {
   s.mem.mkdirp(W9_REG, 0o700);
   s.mem.mkdirp(s.cfg.paths.data_dir, 0o700);
   const { host, reads } = hostOf(s, { KW_TOOL_COMMIT_SHA: W9_COMMIT });
+  // hostOf 默认带 proc(生产额度端口按需构造账本用);本世界要求没有 proc(见上),显式去掉
+  Object.assign(host, { proc: undefined });
   const t = { factories: 0, adapterCalls: 0 };
   const err: string[] = [];
   Object.assign(host, {

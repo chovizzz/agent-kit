@@ -43,19 +43,20 @@ const ENDPOINT_SECRET_WORD = new RegExp(
  * 生产额度端口(**换线位置之一**,§19.26-wb):build = 真额度端口,eval = 仍恒拒。
  * build 端口 = `createQuotaBudgetPort({main: createQuotaChargedView(主账本, {ledgerDirExists})})`,主账本 = `${data_dir}/ledger`(只读,持锁重放,不追加行);
  * `ledgerDirExists` 经 `host.fs.lstat`:`FsNotFoundError` = 目录确不存在 = 尚无记账 = 已计额 0;其它探测错误上抛(端口按 `ledger_unreadable` 拒,不当 0)。
- * 账本与端口在 `approve` 被调用时才构造(G9 之前零账本 I/O,也不读 `host.proc`);kind 非 `build` 一律走恒拒。
+ * 账本与端口在 `approve` 被调用时才构造(G9 之前零账本 I/O,也不读 `host.proc`);探测要求目录是真目录(符号链接 / 其它类型上抛,不在链接目标里建锁);kind 非 `build` 一律走恒拒。
  */
 // MUTATION-ANCHOR: M-WIRE-BUILD-PROD-QUOTA(换回恒拒 / 恒放行端口 / 不经额度视图 -> 按额度判的用例红:余量足放行、超额拒、已计额计入)
 export function productionRealBudgetPortOf(host: CliHost, cfg: ValidatedConfig): BudgetPort {
+  // 入口一次性捕获路径与路径守卫(同步、零 I/O、不碰 host.proc);之后只用局部值
+  const dir = `${cfg.paths.data_dir}/ledger`;
+  const guard = guardOf(cfg, host);
   return {
     approve: (req: BudgetRequest): Promise<void> => {
-      // 入口一次性捕获 kind:只有 build 走真端口,其余(含 eval、形状异常)一律恒拒
+      // 入口一次性捕获 kind:只有 build 走真端口,其余(含 eval、形状异常)一律恒拒;真端口拿到的是固定了 kind 的副本
       const kind = (req as Partial<BudgetRequest> | null | undefined)?.kind;
       // MUTATION-ANCHOR: M-WIRE-BUILD-PROD-EVAL-DENY(eval 也走真端口 -> eval 真路径在题集锁 / 答题账本未接线时越过 G9,eval 恒拒用例红)
       if (kind !== 'build') return denyAllBudgetPort.approve(req);
-      const dir = `${cfg.paths.data_dir}/ledger`;
       const e = storeEnv(host);
-      const guard = guardOf(cfg, host);
       const ledger = createFileLedger({
         fs: host.fs,
         clock: host.clock,
@@ -70,10 +71,13 @@ export function productionRealBudgetPortOf(host: CliHost, cfg: ValidatedConfig):
         checkLeaf: (p) => guard.checkLeaf(p),
       });
       const main = createQuotaChargedView(ledger, {
-        // MUTATION-ANCHOR: M-WIRE-BUILD-PROD-LEDGER-PROBE(不传探测 / 探测错误当不存在 -> 首次真跑 ledger_unreadable 用例红 / 探测抛错被吞用例红)
+        // MUTATION-ANCHOR: M-WIRE-BUILD-PROD-LEDGER-PROBE(不传探测 / 探测错误当不存在 / 非目录(含符号链接)当存在 -> 首次真跑 ledger_unreadable 用例红 / 探测抛错被吞用例红 / 符号链接账本目录用例红)
         ledgerDirExists: async () => {
           try {
-            await host.fs.lstat(dir);
+            const st = await host.fs.lstat(dir);
+            // 非目录(含符号链接)不得被当作账本目录:持锁重放会在链接目标里建锁文件;一律上抛 -> ledger_unreadable
+            if (st.kind !== 'dir')
+              throw new KwError('E_REAL_BUDGET_UNCONFIRMED', { part: 'ledger_unreadable' });
             return true;
           } catch (err) {
             if (err instanceof FsNotFoundError) return false;
@@ -86,7 +90,7 @@ export function productionRealBudgetPortOf(host: CliHost, cfg: ValidatedConfig):
         charged: (): Promise<number> =>
           Promise.reject(new KwError('E_REAL_BUDGET_UNCONFIRMED', { part: 'ledger_unreadable' })),
       };
-      return createQuotaBudgetPort({ main, answer }).approve(req);
+      return createQuotaBudgetPort({ main, answer }).approve({ ...req, kind });
     },
   };
 }

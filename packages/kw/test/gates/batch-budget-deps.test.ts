@@ -66,7 +66,7 @@ describe('依赖闸:合成批额度端口 / 核对 / 视图的导入者只有换
       );
     }
   });
-  it('真实现 / 账本视图:值导入者恰为 synthetic-gate(换线位置),名字只在该文件出现;核对模块只以类型方式引请求类型;核对函数只被 synthetic-gate 引用', () => {
+  it('真实现:值导入者恰为 synthetic-gate;账本视图:值导入者恰为 synthetic-gate 与 real-gate(换线位置),名字只在该文件出现;核对模块只以类型方式引请求类型;核对函数只被 synthetic-gate 引用', () => {
     // MUTATION-ANCHOR: M-WIRE-PROD-QUOTA-IMPORTERS(别的 src 模块也引到真实现 / 视图,或 synthetic-gate 不再引用 -> 此处红)
     expect(importersOf(files, PORT).sort()).toEqual([VERIFY, SYNTH_GATE].sort());
     const v = code(files.find((f) => f.rel === VERIFY)?.text ?? '');

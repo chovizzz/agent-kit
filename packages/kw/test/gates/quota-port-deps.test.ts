@@ -39,7 +39,7 @@ const DAILY = 'budget/answer-daily.ts';
 const GATE = 'budget/gate.ts';
 const PROD = 'cli/real-gate.ts';
 
-describe('依赖闸:真语料额度端口 / 计划重算 / 答题聚合无生产导入者', () => {
+describe('依赖闸:真语料额度端口 / 计划重算只在换线位置;答题聚合无生产导入者', () => {
   const files = srcFiles();
   const text = (rel: string): string => files.find((f) => f.rel === rel)?.text ?? '';
   it('扫描不是空转:各模块存在、含各自的导出名', () => {
@@ -86,14 +86,16 @@ describe('依赖闸:真语料额度端口 / 计划重算 / 答题聚合无生产
     const at = p.indexOf('export function productionRealBudgetPortOf');
     expect(at).toBeGreaterThan(0);
     const body = p.slice(at, p.indexOf('export const productionRealPlanOf'));
-    expect(body).toContain("kind !== 'build'");
+    expect(body).toMatch(/kind !== 'build'\)\s*return denyAllBudgetPort\.approve\(req\)/);
     expect(body.indexOf("kind !== 'build'")).toBeLessThan(body.indexOf('createQuotaBudgetPort('));
     expect(body.indexOf("kind !== 'build'")).toBeLessThan(
       body.indexOf('denyAllBudgetPort.approve('),
     );
     expect(body).toContain('createQuotaChargedView(');
     expect(body).toMatch(/ledgerDirExists:\s*async/);
-    expect(body).toContain('FsNotFoundError');
+    expect(body).toMatch(/instanceof FsNotFoundError\)\s*return false;\s*throw err;/);
+    expect(body).toMatch(/st\.kind !== 'dir'/);
+    expect(body).toMatch(/approve\(\{\s*\.\.\.req,\s*kind\s*\}\)/);
     expect(body).toContain('`${cfg.paths.data_dir}/ledger`');
     // 恒拒占位全文只在 eval 分支(kind 判断之后的一次调用)出现
     expect(p.match(/denyAllBudgetPort/g)?.length).toBe(2); // import + 调用
