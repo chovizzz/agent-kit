@@ -3,10 +3,12 @@ import { RedactError } from '../../src/redact/types.js';
 import { createRedactor } from '../../src/redact/index.js';
 import {
   BASE_MIN_MBPS,
+  BENCH_SPEC,
   REF_BENCH_MS,
   benchCpuMs,
   bestMBps,
   burnCpuMs,
+  fastest,
   thresholdMBps,
 } from './throughput-calibration.js';
 import {
@@ -199,7 +201,12 @@ describe('吞吐', () => {
     const res = r.apply(text);
     const bench = benchCpuMs();
     const need = thresholdMBps(bench);
-    const best = bestMBps((t) => r.apply(t), text);
+    // 每次计时调用都核 ok:墙钟超时早退的那次耗 CPU 少,不能被当成「最快」
+    const best = bestMBps((t) => {
+      const o = r.apply(t);
+      if (!o.ok) throw new Error('计时调用未成功(早退的调用不计入吞吐)');
+      return o;
+    }, text);
     expect(res.ok).toBe(true);
     expect(
       best,
@@ -208,7 +215,7 @@ describe('吞吐', () => {
     expect(res.ok && res.text.includes(placeholder('api_key'))).toBe(true);
   });
 
-  it('负例:apply 变慢到门槛一半(按本机实测基线与门槛注入 CPU 空转)时,吞吐闸必须判红', () => {
+  it('测量链路负例:注入 CPU 空转到门槛一半时,bestMBps 测得的吞吐低于门槛', () => {
     // 吞吐闸是「防灾难性回退的下限」,不承诺相对本机基线的固定倍数(各机能抓的倍数约 2~8 倍不等,见 throughput-calibration.ts)。
     // 这里验证测量链路:真实变慢能被 CPU 时间计量捕获,落到门槛以下即判红。门槛不被放松由下一条的常量钉住。
     const text = rep('alpha beta 配置 12:34:56 path/to/file.ts token key ', 100_000);
@@ -231,9 +238,12 @@ describe('吞吐', () => {
     ).toBeLessThan(need);
   });
 
-  it('门槛常量钉住:参考基准 30ms、基线 1 MB/s(放松任一项都会让吞吐闸更难判红)', () => {
+  it('门槛钉住:参考基准 30ms、基线 1 MB/s、基准工作量与「取最快」聚合(改任一项都会改变有效门槛)', () => {
     expect(REF_BENCH_MS).toBe(30);
     expect(BASE_MIN_MBPS).toBe(1);
+    expect({ ...BENCH_SPEC }).toEqual({ unitRepeat: 1500, rounds: 12, samples: 7 });
+    expect(fastest([5, 2, 9])).toBe(2);
+    expect(fastest([3])).toBe(3);
   });
 
   it('门槛换算:参考速度及更快 => 1 MB/s;更慢按比例放宽;不会超过 1 也不会低于参考换算值', () => {

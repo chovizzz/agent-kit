@@ -4,7 +4,7 @@
  * 绝对门槛 1 MB/s 在慢机(或 SMT 邻居忙)上会因硬件速度而红,与脱敏器是否变慢无关。
  * 做法:同进程先跑一段固定的纯 JS 基准(CPU 时间,取最快),与参考机的基准耗时相比:
  *   门槛 = 1 MB/s × min(1, REF_BENCH_MS / 本机基准耗时)
- * 在参考速度及更快的机器上门槛恒为 1 MB/s;只对更慢的机器按比例放宽,不会低于参考换算值。
+ * 在参考速度及更快的机器上门槛恒为 1 MB/s;更慢的机器按比例放宽,没有独立保底下限。
  */
 
 /** 门槛基线(MB/s):参考速度及更快的机器上就是这个值。 */
@@ -17,9 +17,10 @@ export const BASE_MIN_MBPS = 1;
  * 取 30 = 实测最低乘积略低一档:门槛 = REF/本机基准耗时,等价于要求「基准耗时 x 吞吐 >= 30」,
  * 即比实测最差的一次还留约 4% 余量。
  * 定位:防灾难性回退的**绝对下限**,不承诺相对本机基线的固定倍数。实际能抓的倍数 = 本机吞吐 / 门槛,
- * 随机器而异:慢机约 2 倍起;快机门槛封顶 1 MB/s,吞吐 7~8 MB/s 时要慢约 8 倍才红(验证机与 CI 实测,
+ * 随机器而异:慢机多数约 1.5~2.3 倍(实测最差样本只约 1.03 倍);快机门槛封顶 1 MB/s,吞吐 7~8 MB/s 时要慢约 8 倍才红(验证机与 CI 实测,
  * 基准耗时 x 吞吐的乘积最高见到约 143)。抓小幅回退需要专门的相对基准,不在本闸范围。
- * failclosed 的负例按本机实测基线与门槛注入变慢到门槛一半,验证计量链路;另有用例钉住本常量与 BASE_MIN_MBPS。
+ * failclosed 的负例按本机实测基线与门槛注入变慢到门槛一半,验证计量链路;另有用例钉住本常量、BASE_MIN_MBPS、
+ * 基准工作量 BENCH_SPEC 与「取最快」聚合(改任一项都会改变有效门槛,须同步重标本常量)。
  */
 export const REF_BENCH_MS = 30;
 
@@ -29,12 +30,22 @@ const cpuMs = (): number => {
 };
 
 /** 固定的纯 JS 基准:正则替换 + 切分 + 拼接,与脱敏器的负载形态同类(字符串与正则为主)。工作量固定、与被测代码无关。 */
+/** 基准工作量:改动任一项都会改变基准耗时、从而改变有效门槛,必须同步重标 REF_BENCH_MS(有用例钉住) */
+export const BENCH_SPEC = Object.freeze({ unitRepeat: 1500, rounds: 12, samples: 7 });
+
+/** 多次采样取最快(最小 CPU 毫秒):滤掉邻居进程造成的抖动。改成均值或最大值会放松门槛(有用例钉住) */
+export function fastest(samples: readonly number[]): number {
+  let best = Infinity;
+  for (const x of samples) best = Math.min(best, x);
+  return best;
+}
+
 function benchOnce(): number {
   const unit = 'alpha 12:34:56 path/to/file.ts token_abc v1.2.3 配置 key=value\n';
-  const text = unit.repeat(1500);
+  const text = unit.repeat(BENCH_SPEC.unitRepeat);
   const t0 = cpuMs();
   let acc = 0;
-  for (let i = 0; i < 12; i++) {
+  for (let i = 0; i < BENCH_SPEC.rounds; i++) {
     acc += text.replace(/[a-z]+_?[a-z]*/g, (m) => (m.length > 3 ? '#' : m)).length;
     acc += text.split(/[\s:/=]+/).length;
     acc += text.match(/\d+/g)?.length ?? 0;
@@ -45,9 +56,9 @@ function benchOnce(): number {
 
 export function benchCpuMs(): number {
   benchOnce(); // 预热
-  let best = Infinity;
-  for (let i = 0; i < 7; i++) best = Math.min(best, benchOnce());
-  return best;
+  const samples: number[] = [];
+  for (let i = 0; i < BENCH_SPEC.samples; i++) samples.push(benchOnce());
+  return fastest(samples);
 }
 
 /** 本机门槛(MB/s):参考速度及更快 => BASE_MIN_MBPS;更慢 => 按基准耗时之比放宽。 */
