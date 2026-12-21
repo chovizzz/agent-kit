@@ -70,10 +70,14 @@ describe('真实树:calib/ 不在生产闭包里(守卫非空集恒真)', () => 
     expect(closureOf(g, ['src/rsi/hook-entry.ts']).size).toBeGreaterThan(5);
   });
 
-  it('评估日志不被决策路径读取(analysis / personal / canary,日志模块自己除外)', async () => {
-    const src = await loadTree(REPO_ROOT, 'src');
+  it('评估日志不被决策路径读取(analysis / personal / canary,日志模块自己除外;传递闭包)', async () => {
+    const src = new Map([
+      ...(await loadTree(REPO_ROOT, 'src')),
+      ...(await loadTree(REPO_ROOT, 'adapters')),
+    ]);
     const r = journalReaders(src);
     expect(r.scanned).toBeGreaterThan(50);
+    expect(r.unresolved).toEqual([]);
     expect(r.offenders).toEqual([]);
   });
 });
@@ -232,6 +236,31 @@ describe('评估日志只许校准报告读(R21-25.1)', () => {
     const r = await readers(BASE);
     expect(r.scanned).toBe(3);
     expect(r.offenders).toEqual([]);
+  });
+
+  it('经决策目录之外的中间模块两跳到达日志模块 / 在中间模块里读日志文件名,同样被抓到', async () => {
+    const lit = ['eval', 'journal.jsonl'].join('-');
+    const viaModule = await readers({
+      ...BASE,
+      'src/rsi/personal/p.ts': "import { h } from '../helper.js';\nexport const p = h;\n",
+      'src/rsi/helper.ts':
+        "import { record } from './analysis/journal.js';\nexport const h = record;\n",
+    });
+    expect(viaModule.offenders).toEqual(['src/rsi/personal/p.ts']);
+    const viaLiteral = await readers({
+      ...BASE,
+      'src/rsi/canary/c.ts': "import { h } from '../helper.js';\nexport const c = h;\n",
+      'src/rsi/helper.ts': `export const h = '${lit}';\n`,
+    });
+    expect(viaLiteral.offenders).toEqual(['src/rsi/canary/c.ts']);
+    // 无关的中间模块不牵连
+    const clean = await readers({
+      ...BASE,
+      'src/rsi/personal/p.ts': "import { h } from '../helper.js';\nexport const p = h;\n",
+      'src/rsi/helper.ts': 'export const h = 1;\n',
+    });
+    expect(clean.offenders).toEqual([]);
+    expect(clean.unresolved).toEqual([]);
   });
 
   it('决策路径文件 import 日志模块 / 引用日志常量 / 写日志文件名字面量,各被抓到', async () => {

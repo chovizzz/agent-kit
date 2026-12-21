@@ -14,6 +14,7 @@ import { SLOW_TEST_TIMEOUT_MS } from '../../../vitest.config.js';
 import {
   RSI_AUTO_PHASE_ORDER,
   RSI_DECIDE_BETTER_ENABLED,
+  capabilityAvailable,
   RSI_HARM_METRICS,
   RSI_ROLLBACK_PHASES,
 } from '../../../src/contracts/rsi.js';
@@ -211,8 +212,8 @@ describe('① 整链:分析 → 事件 → 转移引擎(开关为假)', () => {
     expect(RSI_DECIDE_BETTER_ENABLED).toBe(false);
   });
 
-  it('任意(分组账 + 信号 + 查看序列):不产生 decide_better、不进 adopted;转移只在 {harm 回滚, canary_limit 到期, shadow → canary} 内', async () => {
-    const seen = { harm: 0, nonHarm: 0, unavailable: 0, transitioned: 0, refused: 0 };
+  it('任意(分组账 + 信号 + 查看序列):不产生 decide_better、不进 adopted;转移只在 {harm 回滚, canary_limit 到期, shadow → canary} 内(含同一世界里的 shadow 推进)', async () => {
+    const seen = { harm: 0, nonHarm: 0, unavailable: 0, transitioned: 0, refused: 0, promoted: 0 };
     const out = await fc.check(
       fc.asyncProperty(scenarioArb, async (sc) => {
         const cuts = [...new Set(sc.cuts.map((c) => Math.min(c, sc.sessions.length)))].sort(
@@ -420,16 +421,31 @@ describe('① 整链:分析 → 事件 → 转移引擎(开关为假)', () => {
     expect(decideSeen).toBeGreaterThan(10);
   });
 
-  it('decide_better 在每个相位、从 canary 出发都被拒:相位 < V2 是 phase_not_available,之后是 decide_better_disabled', () => {
+  it('decide_better 在每个相位、从 canary 出发都被拒:能力未到期 = phase_not_available,到期后 = decide_better_disabled', () => {
+    let early = 0;
+    let late = 0;
     for (let phase = 0; phase < PHASES; phase++) {
       const r = rec('canary', { deploy: { claude: 'injected', pi: 'none', codex: 'none' } });
       const res = transition(r, E.decide(), ctxFor(r, { phase }));
       expect(isRefusal(res), `phase ${phase}`).toBe(true);
-      if (isRefusal(res)) {
-        expect(['phase_not_available', 'guard_false'], `phase ${phase}`).toContain(res.refused);
-        if (res.refused === 'guard_false') expect(res.guard).toBe('decide_better_disabled');
+      if (!isRefusal(res)) continue;
+      const capsReady =
+        capabilityAvailable('transition_canary_to_adopted', phase) &&
+        capabilityAvailable('decide_better', phase);
+      if (capsReady) {
+        late++;
+        expect(res, `phase ${phase}`).toMatchObject({
+          refused: 'guard_false',
+          guard: 'decide_better_disabled',
+        });
+      } else {
+        early++;
+        expect(res.refused, `phase ${phase}`).toBe('phase_not_available');
       }
     }
+    // 两种拒因都真的走到过
+    expect(early).toBeGreaterThan(0);
+    expect(late).toBeGreaterThan(0);
   });
 });
 
@@ -523,5 +539,19 @@ describe('② 分析结论的 kind 集合不含正向值', () => {
     );
     expect(['no_harm', 'no_decision']).toContain(calm.kind);
     expect(harmEvent(calm)).toBeNull();
+    // 不足一个查看节奏(< 10 个有观测会话)→ 没有有效查看 → no_decision
+    const tiny = await runAnalysis(
+      sourceOf(
+        Array.from({ length: 4 }, (_, k) => ({
+          arm: k % 2 === 0 ? ('control' as const) : ('treat' as const),
+          fails: 1,
+          calls: 0,
+          fp: 1 as const,
+        })),
+      ),
+      REQ,
+    );
+    expect(tiny.kind).toBe('no_decision');
+    expect(harmEvent(tiny)).toBeNull();
   });
 });

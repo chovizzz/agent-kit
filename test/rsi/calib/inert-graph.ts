@@ -162,7 +162,11 @@ export function auditCalibIsolation(sources: Sources): CalibAudit {
 export const JOURNAL_MODULE = /^src\/rsi\/analysis\/journal[^/]*\.ts$/;
 export const DECISION_DIRS = ['src/rsi/analysis/', 'src/rsi/personal/', 'src/rsi/canary/'] as const;
 
-export function journalReaders(sources: Sources): { scanned: number; offenders: string[] } {
+export function journalReaders(sources: Sources): {
+  scanned: number;
+  offenders: string[];
+  unresolved: readonly string[];
+} {
   const g = buildGraph(sources);
   const decision = [...sources.keys()].filter(
     (r) => DECISION_DIRS.some((d) => r.startsWith(d)) && !JOURNAL_MODULE.test(r),
@@ -170,10 +174,21 @@ export function journalReaders(sources: Sources): { scanned: number; offenders: 
   const offenders: string[] = [];
   const nameRe = new RegExp(['RSI_EVAL', 'JOURNAL_FILE'].join('_'));
   const literalRe = new RegExp(['eval', 'journal'].join('-'));
-  for (const f of decision) {
+  const mentions = (f: string): boolean => {
     const text = sources.get(f) as string;
-    const importsJournal = [...(g.edges.get(f) ?? [])].some((t) => JOURNAL_MODULE.test(t));
-    if (importsJournal || nameRe.test(text) || literalRe.test(text)) offenders.push(f);
+    return nameRe.test(text) || literalRe.test(text);
+  };
+  for (const f of decision) {
+    // 传递闭包:经任意中间模块(不论在不在决策目录里)到达日志模块 = 违规;
+    // 闭包里除契约常量定义处与日志模块外,任何文件引用日志文件名常量 / 字面量也算(换个名字读同一个文件)
+    const reach = closureOf(g, [f]);
+    let bad = mentions(f);
+    for (const t of reach) {
+      if (t === f) continue;
+      if (JOURNAL_MODULE.test(t)) bad = true;
+      else if (!t.startsWith('src/contracts/') && mentions(t)) bad = true;
+    }
+    if (bad) offenders.push(f);
   }
-  return { scanned: decision.length, offenders: offenders.sort() };
+  return { scanned: decision.length, offenders: offenders.sort(), unresolved: g.unresolved };
 }

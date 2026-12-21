@@ -264,6 +264,8 @@ describe('校准报告:正向字段只允许顶层 would_adopt 计数位(R21-25.
   });
 
   it('属性:verdict 要写 consider_open_pending_owner,必须 complete 且 8 项全 pass;任何一项 fail / missing 都拒', () => {
+    let accepted = 0;
+    let rejected = 0;
     const out = fc.check(
       fc.property(
         fc.array(fc.constantFrom('pass', 'fail', 'missing'), {
@@ -282,11 +284,17 @@ describe('校准报告:正向字段只允许顶层 would_adopt 计数位(R21-25.
             threshold: 0.8,
           }));
           const allPass = sts.every((s) => s === 'pass');
-          return reportOk(r) === (allPass && status === 'complete');
+          const ok = reportOk(r);
+          if (ok) accepted++;
+          else rejected++;
+          return ok === (allPass && status === 'complete');
         },
       ),
-      { seed: SEED, numRuns: 300 },
+      { seed: SEED, numRuns: 300, examples: [[RSI_CALIB_CRITERIA.map(() => 'pass'), 'complete']] },
     );
     expect(out.failed, fc.defaultReportMessage(out) ?? '').toBe(false);
+    // 两个分支都真的走到:全 pass + complete 被接受(显式样例),其余被拒
+    expect(accepted).toBeGreaterThan(0);
+    expect(rejected).toBeGreaterThan(0);
   });
 });
