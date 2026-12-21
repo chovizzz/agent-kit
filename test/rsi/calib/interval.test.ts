@@ -130,22 +130,19 @@ describe('R21-7.13 ④ 数值夹具:给定输入 → 唯一的区间与判定', 
     expect(checked).toBeGreaterThanOrEqual(8);
   });
 
-  it('[interval_level_ignored][interval_alpha_one_sided] 同一份数据 95% 区间包含 90% 区间且更宽(F01/F02、F03/F04、F05/F06、F08/F09 两端都严格更宽;F10/F11 的下端同为 0,上端更宽)', () => {
+  it('[interval_level_ignored][interval_alpha_one_sided] 同一份数据 95% 区间包含 90% 区间且更宽(F01/F02、F03/F04、F05/F06、F08/F09、F10/F11 两端都严格更宽)', () => {
     for (const [a, b] of [
       ['F01', 'F02'],
       ['F03', 'F04'],
       ['F05', 'F06'],
       ['F08', 'F09'],
+      ['F10', 'F11'],
     ] as const) {
       const r90 = found(run(fx(a)));
       const r95 = found(run(fx(b)));
       expect(r95.lower_k as number, `${a}/${b} 下端`).toBeLessThan(r90.lower_k as number);
       expect(r95.upper_k as number, `${a}/${b} 上端`).toBeGreaterThan(r90.upper_k as number);
     }
-    const c90 = found(run(fx('F10')));
-    const c95 = found(run(fx('F11')));
-    expect(c95.lower_k as number).toBeLessThanOrEqual(c90.lower_k as number);
-    expect(c95.upper_k as number).toBeGreaterThan(c90.upper_k as number);
   });
 
   it('alpha 参数真的在用:同一份数据以 alpha 作调用参数,0.10 与 0.05 与夹具一致,0.20 比 0.10 窄', () => {
@@ -158,7 +155,7 @@ describe('R21-7.13 ④ 数值夹具:给定输入 → 唯一的区间与判定', 
     expect(r10.alpha).toBe(0.1);
   });
 
-  it('C6 方向(control − treat,越大越差):处理组完整率更低 → 点估计与区间为正;两组对调 → 为负', () => {
+  it('[interval_c6_direction_flipped] C6 方向(control − treat,越大越差):处理组完整率更低 → 点估计与区间为正;两组对调 → 为负', () => {
     const pos = found(run(fx('F10')));
     expect(pos.estimate).toBeCloseTo(40, 6); // 对照完整率 80% − 处理 40%
     expect(pos.lower as number).toBeGreaterThanOrEqual(0);
@@ -169,6 +166,9 @@ describe('R21-7.13 ④ 数值夹具:给定输入 → 唯一的区间与判定', 
     expect(neg.upper as number).toBeLessThanOrEqual(0);
     expect(neg.lower_k).toBe(-(pos.upper_k as number) + 0);
     expect(neg.upper_k).toBe(-(pos.lower_k as number) + 0);
+    // 点估计的符号也钉住:F18(处理组全 0、对照组全 1)为 +100,F19 为 −100
+    expect(found(run(fx('F18'))).estimate).toBeCloseTo(100, 6);
+    expect(found(run(fx('F19'))).estimate).toBeCloseTo(-100, 6);
   });
 
   it('点估计与 analysis/stats.ts 同一实现:F01 = MH 率比;F08 = exp(mean_diff);F10 = completeness_diff × 100', () => {
@@ -179,6 +179,13 @@ describe('R21-7.13 ④ 数值夹具:给定输入 → 唯一的区间与判定', 
     expect(est('F03')).toBe(statistic('mh_rr', cells('F03')));
     expect(est('F08')).toBe(Math.exp(statistic('mean_diff', cells('F08'))));
     expect(est('F10')).toBe(statistic('completeness_diff', cells('F10')) * 100);
+  });
+
+  it('审计记方法名:C6 = mn_score(F10 / F18 / F23,含不可判的 F20),其余 = permutation', () => {
+    for (const f of FIXTURES) {
+      const r = run(f);
+      expect(r.method, f.id).toBe(f.metric === 'c6' ? 'mn_score' : 'permutation');
+    }
   });
 
   it('同种子同输入逐字段相同(包括审计字段);不同种子字符串仍给出合法结果', () => {
@@ -323,6 +330,44 @@ describe('R21-7.13 ③ 稀疏分层与退化输入(负例)', () => {
     expect(() => constructInterval(bad(2), 'c6', rnd, { alpha: 0.1 })).toThrow(RangeError);
     expect(() => inversionP(unitsOf(fx('F14')), 'c1', 0, rnd, 99)).toThrow(RangeError);
     expect(() => inversionP(u, 'c1', 301, rnd, 99)).toThrow(RangeError);
+  });
+
+  it('[interval_checkunits_integer] 率比类(c1 / c3 / primary)取值须为非负安全整数;C2 的 log1p 取值不受限', () => {
+    const u = unitsOf(fx('F01'));
+    const rnd = seededRandom('s');
+    const withV = (v: number): ReturnType<typeof unitsOf> => [
+      ...u,
+      { agent: 'claude', project: 'p1', arm: 'treat', v },
+    ];
+    for (const m of ['c1', 'c3', 'primary'] as const)
+      for (const v of [0.5, 1.5, 2 ** 53, 1e20])
+        expect(() => constructInterval(withV(v), m, rnd, { alpha: 0.1 }), `${m} ${v}`).toThrow(
+          RangeError,
+        );
+    expect(() =>
+      constructInterval(withV(3), 'c1', rnd, { alpha: 0.1, permutations: 99 }),
+    ).not.toThrow();
+    expect(() =>
+      constructInterval(withV(0.5), 'c2', rnd, { alpha: 0.1, permutations: 99 }),
+    ).not.toThrow();
+  });
+
+  it('[interval_shift_safe_limit][interval_shift_safe_total] 率比类缩放后的取值与层内总和超出安全整数 → RangeError;恰在上限内不抛', () => {
+    const rnd = seededRandom('s');
+    const mk = (t: number[], c: number[]): ReturnType<typeof unitsOf> => [
+      ...t.map((v) => ({ agent: 'claude', project: 'p', arm: 'treat' as const, v })),
+      ...c.map((v) => ({ agent: 'claude', project: 'p', arm: 'control' as const, v })),
+    ];
+    // 单个取值:k = -300 时缩放因子 e^3 · 2^36 ≈ 1.38e12,7000 × 1.38e12 > 2^53 − 1;k = 300 时因子 e^-3 · 2^36,同样的取值不越界
+    const big = mk([7000, 1], [1, 2]);
+    expect(() => inversionP(big, 'c1', -300, rnd, 9)).toThrow(RangeError);
+    expect(() => inversionP(big, 'c1', 300, rnd, 9)).not.toThrow();
+    // 层内总和:k = 0 时因子 2^36。缩放处理组 + 对照组 = 131071 · 2^36 = 2^53 − 2^36 ≤ MAX_SAFE;131072 · 2^36 = 2^53 > MAX_SAFE
+    expect(() => inversionP(mk([0, 65535], [0, 65536]), 'c1', 0, rnd, 9)).not.toThrow();
+    expect(() => inversionP(mk([0, 65535], [0, 65537]), 'c1', 0, rnd, 9)).toThrow(RangeError);
+    expect(() =>
+      constructInterval(mk([0, 65535], [0, 65537]), 'c1', rnd, { alpha: 0.1, permutations: 9 }),
+    ).toThrow(RangeError);
   });
 
   it('置换次数参数生效:permutations 越小,p 的分辨率越粗(p = (1 + 计数) / (1 + 次数))', () => {

@@ -1,16 +1,17 @@
 /**
- * 分层置换反演求区间(docs/contracts.md §21.7a ①③,R21-7.13)。V1.5 校准用,**不接任何判定**;不得被生产闭包引用。
+ * 网格反演求区间(docs/contracts.md §21.7a ①③,R21-7.13)。V1.5 校准用,**不接任何判定**;不得被生产闭包引用。
  *
  * 做法(对每个网格点 θ0 检验「效应 = θ0」,接受的网格点构成区间):
- *  - 效应的 sharp 零假设:率比类 treat 的取值 = control 潜在取值 × θ0(MH 率比、C2 的几何均值比,C2 的取值已是 log(1 + len),所以是加性平移);
- *    C6 是 control − treat = θ0(treat 取值 + θ0 后与 control 可交换)。把 treat 取值按 θ0 还原后,在每层内保持两组人数随机重分组。
- *  - 统计量、分层、置换一律直接调用 analysis/{stats,strata,permute}.ts(同一份实现,不另写):统计量方向 = 越大越差(C6 = control − treat)。
- *  - 双侧 p = min(1, 2 × min(单侧 p「≥ 观测」, 单侧 p「≤ 观测」));「≤」一侧把两组对调后再调同一个置换检验(统计量对调后取倒数 / 取负)。
- *    网格点被接受 ⇔ 双侧 p > alpha(alpha = 双侧显著性水平:0.10 → 双侧 90% 区间,0.05 → 双侧 95% 区间,每侧 alpha / 2)。
- *  - 每个网格点用同一个 (种子, 标签) 的随机流(公共随机数),所以 90% 与 95% 的接受集严格嵌套;两组对调后的区间严格互为倒数(率比类)。
+ *  - C1、C3、主判据(MH 率比)与 C2(几何均值比):效应的 sharp 零假设 treat 取值 = control 潜在取值 × θ0(C2 的取值已是 log(1 + len),
+ *    所以是加性平移 −ln(θ0))。把 treat 取值按 θ0 还原后,在每层内保持两组人数随机重分组。统计量、分层、置换一律直接调用 analysis/{stats,strata,permute}.ts
+ *    (同一份实现,不另写):统计量方向 = 越大越差。双侧 p = min(1, 2 × min(单侧 p「≥ 观测」, 单侧 p「≤ 观测」));「≤」一侧把两组对调后再调同一个置换检验。
+ *    每个网格点用同一个 (种子, 标签) 的随机流(公共随机数),所以 90% 与 95% 的接受集严格嵌套;两组对调后的区间严格互为倒数。
+ *  - C6(0/1 取值,control − treat):0/1 数据在 θ0 ≠ 0 时没有 sharp 平移零假设,改用分层 Miettinen–Nurminen 得分检验({@link mnScoreP},mn.ts);
+ *    不消耗随机流,审计 `method = 'mn_score'`(其余指标 `'permutation'`)。
+ *  - 网格点被接受 ⇔ 双侧 p > alpha(alpha = 双侧显著性水平:0.10 → 双侧 90% 区间,0.05 → 双侧 95% 区间,每侧 alpha / 2)。
  *  - 区间 = 从点估计最近的网格点出发、沿网格向两侧连续接受的最大范围;端点取最外侧被接受的网格点。碰到网格边界仍被接受 → 该侧标 unbounded,端点 `null`,**不截断为边界值**。
  *  - 点估计在网格边界(越界被夹到边界)且该边界点被拒绝 → 整个区间在网格之外:`unbounded` 且 `out_of_grid`(`above` / `below`)。
- * 不可判:没有可用层(R21-7.13 ③)、两组零事件与一组零事件(率比类)、可用层内取值全部相同(退化:sharp 零假设下效应被「精确识别」,区间宽度为零,不可信)、点估计处的网格点不被接受。
+ * 不可判:没有可用层(R21-7.13 ③)、两组零事件与一组零事件(率比类)、可用层内取值全部相同(`no_variation`,保守处理:率比类与 C2 在 sharp 零假设下效应被「精确识别」,区间宽度为零,不可信;C6 沿用同一规则以保持口径一致)、点估计处的网格点不被接受。
  */
 import { RSI_PERMUTATIONS } from '../../contracts/rsi.js';
 import { permutationP } from '../analysis/permute.js';
@@ -19,6 +20,7 @@ import { cellOf, statistic, totalValue, type StatKind } from '../analysis/stats.
 import { buildStrata, type Stratum } from '../analysis/strata.js';
 import type { Unit } from '../analysis/types.js';
 import { gridOf, isC6, nearestIndex, gridValue, type IntervalMetric } from './grid.js';
+import { mnScoreP } from './mn.js';
 
 const KIND: Readonly<Record<IntervalMetric, StatKind>> = Object.freeze({
   c1: 'mh_rr',
@@ -38,6 +40,8 @@ export interface IntervalOptions {
 
 /** 分层审计(R21-7.4a 同口径):并层 / 剔除的层与会话数 */
 export interface IntervalAudit {
+  /** 网格点检验的方法:C6 = 分层 MN 得分检验(不消耗随机流),其余 = 分层置换 */
+  method: 'mn_score' | 'permutation';
   strata: number;
   pooled_sessions: number;
   dropped_strata: number;
@@ -85,6 +89,9 @@ function checkAlpha(alpha: number): void {
 function checkUnits(metric: IntervalMetric, units: readonly Unit[]): void {
   for (const u of units) {
     if (!Number.isFinite(u.v) || u.v < 0) throw new RangeError('interval: 取值须为非负有限数');
+    // MUTATION-ANCHOR: interval_checkunits_integer
+    if (KIND[metric] === 'mh_rr' && !Number.isSafeInteger(u.v))
+      throw new RangeError('interval: 率比类(c1 / c3 / primary)取值须为非负整数(事件数)');
     if (isC6(metric) && u.v !== 0 && u.v !== 1) throw new RangeError('interval: C6 取值须为 0 / 1');
   }
 }
@@ -100,16 +107,34 @@ function estimateOf(metric: IntervalMetric, strata: readonly Stratum[]): number 
 
 const QUANT = 2 ** 36;
 
-/** 把 treat 取值还原到「效应 = 第 k 点」之下(sharp 零假设);param:对数网格为 ln 比,C6 为小数差 */
-function shiftTreat(kind: StatKind, treat: readonly number[], param: number): number[] {
+/** 把 treat 取值还原到「效应 = 第 k 点」之下(sharp 零假设,仅率比类与 C2);param:ln 比 */
+function shiftTreat(
+  kind: 'mh_rr' | 'mean_diff',
+  treat: readonly number[],
+  control: readonly number[],
+  param: number,
+): number[] {
   if (kind === 'mh_rr') {
     // 取值量化到 2^-36 的整数倍:池里所有数都是二进制小数,任意求和顺序精确,分母为 0 的置换才会被 permute.ts 稳定地数成「无穷」
     // (否则 totals − s1 的浮点残差会随机地把 0 变成 ±1e-17,p 值随两组互换而漂移)。量化误差 < 1.5e-11,远小于网格步长。
+    // 精确的前提:缩放后的每个数与层内(缩放处理组 + 对照组)的总和 × 2^36 都是安全整数;超了就抛错,不静默失精。
     const f = Math.exp(-param) * QUANT;
-    return treat.map((x) => Math.round(x * f) / QUANT);
+    let total = 0;
+    const out = treat.map((x) => {
+      const y = Math.round(x * f);
+      // MUTATION-ANCHOR: interval_shift_safe_limit
+      if (!(y <= Number.MAX_SAFE_INTEGER))
+        throw new RangeError('interval: 缩放后的取值超出安全整数范围');
+      total += y;
+      return y / QUANT;
+    });
+    for (const c of control) total += c * QUANT;
+    // MUTATION-ANCHOR: interval_shift_safe_total
+    if (!(total <= Number.MAX_SAFE_INTEGER))
+      throw new RangeError('interval: 层内取值之和超出安全整数范围(2^-36 量化将失精)');
+    return out;
   }
-  if (kind === 'mean_diff') return treat.map((x) => x - param);
-  return treat.map((x) => x + param);
+  return treat.map((x) => x - param);
 }
 
 const paramOf = (metric: IntervalMetric, k: number): number =>
@@ -123,9 +148,13 @@ function twoSidedP(
   permutations: number,
 ): number {
   const kind = KIND[metric];
-  const label = `calib-interval:${metric}`;
   const param = paramOf(metric, k);
-  const adj: Stratum[] = strata.map((s) => ({ ...s, treat: shiftTreat(kind, s.treat, param) }));
+  if (kind === 'completeness_diff') return mnScoreP(strata.map(cellOf), param);
+  const label = `calib-interval:${metric}`;
+  const adj: Stratum[] = strata.map((s) => ({
+    ...s,
+    treat: shiftTreat(kind, s.treat, s.control, param),
+  }));
   const swapped: Stratum[] = adj.map((s) => ({ ...s, treat: s.control, control: s.treat }));
   const pGe = permutationP(adj, kind, permutations, random.stream(label)).p;
   const pLe = permutationP(swapped, kind, permutations, random.stream(label)).p;
@@ -139,8 +168,9 @@ const hasVariation = (strata: readonly Stratum[]): boolean =>
     return all.some((x) => x !== all[0]);
   });
 
-function auditOf(r: ReturnType<typeof buildStrata>): IntervalAudit {
+function auditOf(metric: IntervalMetric, r: ReturnType<typeof buildStrata>): IntervalAudit {
   return {
+    method: isC6(metric) ? 'mn_score' : 'permutation',
     strata: r.strata.length,
     pooled_sessions: r.pooled_sessions,
     dropped_strata: r.dropped_strata,
@@ -148,7 +178,7 @@ function auditOf(r: ReturnType<typeof buildStrata>): IntervalAudit {
   };
 }
 
-/** 第 k 个网格点的双侧置换 p(k = 网格下标)。与 {@link constructInterval} 用同一实现、同一随机流;没有可用层时抛错 */
+/** 第 k 个网格点的双侧 p(C6:MN 得分检验;其余:置换。k = 网格下标)。与 {@link constructInterval} 用同一实现、同一随机流;没有可用层时抛错 */
 export function inversionP(
   units: readonly Unit[],
   metric: IntervalMetric,
@@ -175,7 +205,7 @@ export function constructInterval(
   const permutations = opts.permutations ?? RSI_PERMUTATIONS;
   checkUnits(metric, units);
   const built = buildStrata(units);
-  const audit = auditOf(built);
+  const audit = auditOf(metric, built);
   const undecidable = (reason: IntervalUndecidableReason): IntervalUndecidable => ({
     status: 'undecidable',
     reason,

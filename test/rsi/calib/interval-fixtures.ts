@@ -82,6 +82,10 @@ const SPARSE_POOLED = [
   st('claude', 't1', [1], [2, 1]),
   st('claude', 't2', [0, 1], [3]),
 ];
+const C6_TWO = [
+  st('claude', 'pA', [1, 1, 0, 1, 0, 1, 1, 0], [1, 1, 1, 1, 0, 1, 1, 1, 1, 0]),
+  st('pi', 'pB', [0, 1, 0, 0, 1, 0], [1, 1, 0, 1, 1, 1, 0]),
+];
 const BIG = [1000, 1200, 900, 1100, 1000, 1300];
 const SMALL = [1, 0, 2, 1, 0, 1];
 const ZERO_CTRL = [1, 2, 0, 1, 3, 1, 0, 2];
@@ -137,7 +141,7 @@ export const FIXTURES: readonly Fixture[] = [
     id: 'F10',
     metric: 'c6',
     alpha: 0.1,
-    note: 'C6:处理组完整率更低,差值为正,90%',
+    note: 'C6(分层 MN 得分检验):处理组完整率更低,差值为正,90%',
     strata: [st('claude', '*', C6_T, C6_C)],
   },
   {
@@ -186,21 +190,21 @@ export const FIXTURES: readonly Fixture[] = [
     id: 'F17',
     metric: 'c1',
     alpha: 0.1,
-    note: '样本很小:上端到网格边界,unbounded',
+    note: '样本很小:两端都到网格边界,unbounded',
     strata: [st('claude', 'p1', [0, 1, 0, 0], [1, 0, 0, 0])],
   },
   {
     id: 'F18',
     metric: 'c6',
     alpha: 0.1,
-    note: 'C6 处理组全不完整、对照组全完整:上端到网格边界,unbounded',
+    note: 'C6 处理组全不完整、对照组全完整:上端到网格边界(+100pp 被接受),unbounded',
     strata: [st('claude', '*', [0, 0, 0, 0, 0, 0], [1, 1, 1, 1, 1, 1])],
   },
   {
     id: 'F19',
     metric: 'c6',
     alpha: 0.1,
-    note: 'C6 两组对调:下端到网格边界,unbounded',
+    note: 'C6 两组对调:下端到网格边界(−100pp 被接受),unbounded',
     strata: [st('claude', '*', [1, 1, 1, 1, 1, 1], [0, 0, 0, 0, 0, 0])],
   },
   {
@@ -224,9 +228,16 @@ export const FIXTURES: readonly Fixture[] = [
     note: 'F21 两组对调:整个区间在网格之下',
     strata: [st('claude', 'p1', SMALL, BIG)],
   },
+  {
+    id: 'F23',
+    metric: 'c6',
+    alpha: 0.1,
+    note: 'C6 两层、层大小与基线率不同(层权重起作用),90%',
+    strata: C6_TWO,
+  },
 ];
 
-/** 期望值(与契约附录 §21.7a ④ 的数值表逐行一致)。F18 / F19 的退化端点按定义推得(只有网格边界点被接受) */
+/** 期望值(与契约附录 §21.7a ④ 的数值表逐行一致)。C6 行(F10 / F11 / F12 / F18 / F19 / F23)是分层 MN 得分检验的值,与测试里独立写的参考实现逐点核对过 */
 export const EXPECTED: Readonly<Record<string, FixtureExpect>> = {
   F01: {
     status: 'ok',
@@ -340,8 +351,8 @@ export const EXPECTED: Readonly<Record<string, FixtureExpect>> = {
     status: 'ok',
     reason: null,
     estimate: 40,
-    lower_k: 0,
-    upper_k: 150,
+    lower_k: 7,
+    upper_k: 134,
     lower_unbounded: false,
     upper_unbounded: false,
     out_of_grid: null,
@@ -352,8 +363,8 @@ export const EXPECTED: Readonly<Record<string, FixtureExpect>> = {
     status: 'ok',
     reason: null,
     estimate: 40,
-    lower_k: 0,
-    upper_k: 160,
+    lower_k: -8,
+    upper_k: 142,
     lower_unbounded: false,
     upper_unbounded: false,
     out_of_grid: null,
@@ -364,8 +375,8 @@ export const EXPECTED: Readonly<Record<string, FixtureExpect>> = {
     status: 'ok',
     reason: null,
     estimate: -40,
-    lower_k: -150,
-    upper_k: 0,
+    lower_k: -134,
+    upper_k: -7,
     lower_unbounded: false,
     upper_unbounded: false,
     out_of_grid: null,
@@ -436,7 +447,7 @@ export const EXPECTED: Readonly<Record<string, FixtureExpect>> = {
     status: 'unbounded',
     reason: null,
     estimate: 100,
-    lower_k: 200,
+    lower_k: 122,
     upper_k: null,
     lower_unbounded: false,
     upper_unbounded: true,
@@ -449,7 +460,7 @@ export const EXPECTED: Readonly<Record<string, FixtureExpect>> = {
     reason: null,
     estimate: -100,
     lower_k: null,
-    upper_k: -200,
+    upper_k: -122,
     lower_unbounded: true,
     upper_unbounded: false,
     out_of_grid: null,
@@ -464,6 +475,18 @@ export const EXPECTED: Readonly<Record<string, FixtureExpect>> = {
     upper_k: null,
     lower_unbounded: null,
     upper_unbounded: null,
+    out_of_grid: null,
+    pooled_sessions: 0,
+    dropped_sessions: 0,
+  },
+  F23: {
+    status: 'ok',
+    reason: null,
+    estimate: 26.1693,
+    lower_k: -5,
+    upper_k: 104,
+    lower_unbounded: false,
+    upper_unbounded: false,
     out_of_grid: null,
     pooled_sessions: 0,
     dropped_sessions: 0,

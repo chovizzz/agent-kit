@@ -1,5 +1,6 @@
 /**
- * V1.5 块 c:区间端点与精确置换反演值的对照(R21-7.13 ①,绑定网格步长)。
+ * V1.5 块 c:区间端点与精确参考值的对照(R21-7.13 ①,绑定网格步长)。
+ * C1 / C2 / 主判据:精确置换反演;C6:分层 MN 得分检验的独立参考实现(mn-reference.ts),逐网格点核对接受集与端点。
  * 样本小到能穷举全部分组:本文件自己用穷举得到「精确双侧 p」,在比网格细 20 倍的连续扫描上找出精确区间 [a, b];
  * 实现的端点是落在 [a, b] 内最靠外的网格点,所以端点与精确值的差必须小于一个网格步长(等价于:端点处的「网格格子中点」与精确值相差不超过半个步长)。
  * 步长在这里写成字面量 0.01 / 0.5(不引用被测常量),粗网格(如步长翻倍)会在两端同时越界。
@@ -10,6 +11,7 @@ import { seededRandom } from '../../../src/rsi/analysis/rng.js';
 import type { Unit } from '../../../src/rsi/analysis/types.js';
 import type { IntervalMetric } from '../../../src/rsi/calib/grid.js';
 import { constructInterval } from '../../../src/rsi/calib/interval.js';
+import { refMnP, type RefStratum } from './mn-reference.js';
 
 const PERMS = 20_000;
 
@@ -30,13 +32,12 @@ function subsetSums(pool: readonly number[], n1: number): number[] {
 
 /** 精确双侧 p:单层时三种统计量都是「处理组取值和」的单调函数,双侧 p = 2 × min(P(S ≥ obs), P(S ≤ obs)) */
 function exactTwoSided(
-  kind: 'ratio' | 'diff' | 'c6',
+  kind: 'ratio' | 'diff',
   treat: readonly number[],
   control: readonly number[],
   x: number,
 ): number {
-  const shift = (v: number): number =>
-    kind === 'ratio' ? v * Math.exp(-x) : kind === 'diff' ? v - x : v + x / 100;
+  const shift = (v: number): number => (kind === 'ratio' ? v * Math.exp(-x) : v - x);
   const adj = treat.map(shift);
   const obs = adj.reduce((a, v) => a + v, 0);
   const sums = subsetSums([...adj, ...control], adj.length);
@@ -48,7 +49,7 @@ function exactTwoSided(
 
 /** 从点估计出发向两侧扫描,取连续被接受的范围 [a, b](x 的单位:率比类为 ln,C6 为百分点) */
 function exactInterval(
-  kind: 'ratio' | 'diff' | 'c6',
+  kind: 'ratio' | 'diff',
   treat: readonly number[],
   control: readonly number[],
   alpha: number,
@@ -72,7 +73,7 @@ const mk = (treat: readonly number[], control: readonly number[]): Unit[] => [
 interface Case {
   name: string;
   metric: IntervalMetric;
-  kind: 'ratio' | 'diff' | 'c6';
+  kind: 'ratio' | 'diff';
   treat: number[];
   control: number[];
   alpha: number;
@@ -111,22 +112,6 @@ const CASES: Case[] = [
     control: [1.1, 1.39, 0.69, 1.1, 1.61],
     alpha: 0.1,
   },
-  {
-    name: 'C6 90%',
-    metric: 'c6',
-    kind: 'c6',
-    treat: [1, 0, 0, 1, 0, 0],
-    control: [1, 1, 0, 1, 1, 1],
-    alpha: 0.1,
-  },
-  {
-    name: 'C6 95%',
-    metric: 'c6',
-    kind: 'c6',
-    treat: [1, 0, 0, 1, 0, 0],
-    control: [1, 1, 0, 1, 1, 1],
-    alpha: 0.05,
-  },
 ];
 
 describe('R21-7.13 ① 区间端点与精确置换反演值之差不超过一个网格步长(半步长格子中点)', () => {
@@ -138,16 +123,14 @@ describe('R21-7.13 ① 区间端点与精确置换反演值之差不超过一个
       });
       expect(r.status === 'ok' || r.status === 'unbounded').toBe(true);
       if (r.status === 'undecidable') return;
-      const c6 = c.metric === 'c6';
-      const step = c6 ? 0.5 : 0.01; // 字面量:不引用被测常量
-      const edge = c6 ? 100 : 3;
+      const step = 0.01; // 字面量:不引用被测常量
+      const edge = 3;
       const fine = step / 20;
-      const x = (v: number): number => (c6 ? v : Math.log(v));
+      const x = (v: number): number => Math.log(v);
       const sum = (a: readonly number[]): number => a.reduce((t, v) => t + v, 0);
       const mt = sum(c.treat) / c.treat.length;
       const mc = sum(c.control) / c.control.length;
-      const x0 =
-        c.kind === 'ratio' ? Math.log(mt / mc) : c.kind === 'diff' ? mt - mc : (mc - mt) * 100;
+      const x0 = c.kind === 'ratio' ? Math.log(mt / mc) : mt - mc;
       const [a, b] = exactInterval(c.kind, c.treat, c.control, c.alpha, x0, fine, edge);
       if (r.lower === null)
         expect(a, '下端 unbounded ⇔ 精确区间到网格边界').toBeLessThanOrEqual(-edge + fine);
@@ -168,4 +151,80 @@ describe('R21-7.13 ① 区间端点与精确置换反演值之差不超过一个
       }
     });
   }
+});
+
+/** C6:分层 MN 得分检验。参考:对 |k| ≤ 199 逐点用独立实现算 p,从点估计最近点沿网格连续接受;k = ±200 是 ±100pp 边界,端点处理见 interval-mn.test.ts */
+describe('R21-7.13 ① C6 区间 = 分层 MN 得分检验参考值的连续接受段(逐网格点,步长字面量 0.5pp)', () => {
+  const bits = (n: number, ones: number): number[] =>
+    Array.from({ length: n }, (_, i) => (i < ones ? 1 : 0));
+  const CASES6: { name: string; strata: RefStratum[]; alpha: number }[] = [
+    { name: '单层 4/10 对 8/10,90%', strata: [{ t: bits(10, 4), c: bits(10, 8) }], alpha: 0.1 },
+    { name: '单层 4/10 对 8/10,95%', strata: [{ t: bits(10, 4), c: bits(10, 8) }], alpha: 0.05 },
+    { name: '单层 2/6 对 5/6,90%', strata: [{ t: bits(6, 2), c: bits(6, 5) }], alpha: 0.1 },
+    {
+      name: '单层 0/6 对 6/6(F18 形态),90%',
+      strata: [{ t: bits(6, 0), c: bits(6, 6) }],
+      alpha: 0.1,
+    },
+    {
+      name: '两层(层大小与基线率不同),90%',
+      strata: [
+        { t: bits(8, 5), c: bits(10, 9) },
+        { t: bits(6, 2), c: bits(7, 5) },
+      ],
+      alpha: 0.1,
+    },
+    {
+      name: '三层,95%',
+      strata: [
+        { t: bits(20, 6), c: bits(5, 4) },
+        { t: bits(4, 1), c: bits(30, 27) },
+        { t: bits(9, 7), c: bits(11, 8) },
+      ],
+      alpha: 0.05,
+    },
+  ];
+  const units6 = (ss: readonly RefStratum[]): Unit[] =>
+    ss.flatMap((s, i) => [
+      ...s.t.map((v) => ({ agent: 'claude', project: `p${i}`, arm: 'treat' as const, v })),
+      ...s.c.map((v) => ({ agent: 'claude', project: `p${i}`, arm: 'control' as const, v })),
+    ]);
+  for (const c of CASES6)
+    it(c.name, () => {
+      const r = constructInterval(units6(c.strata), 'c6', seededRandom('exact'), {
+        alpha: c.alpha,
+      });
+      expect(r.status === 'ok' || r.status === 'unbounded').toBe(true);
+      if (r.status === 'undecidable') return;
+      const sum = (a: readonly number[]): number => a.reduce((t, v) => t + v, 0);
+      let top = 0;
+      let w = 0;
+      for (const s of c.strata) {
+        const n = s.t.length + s.c.length;
+        const wi = (s.t.length * s.c.length) / n;
+        top += wi * (sum(s.c) / s.c.length - sum(s.t) / s.t.length);
+        w += wi;
+      }
+      const estPp = (top / w) * 100;
+      const start = Math.max(
+        -199,
+        Math.min(199, Math.sign(estPp) * Math.round(Math.abs(estPp) / 0.5)),
+      );
+      const p = (k: number): number => refMnP(c.strata, (k * 0.5) / 100);
+      const ok = (k: number): boolean => p(k) > c.alpha;
+      expect(ok(start), '点估计处被接受').toBe(true);
+      let a = start;
+      while (a > -199 && ok(a - 1)) a -= 1;
+      let b = start;
+      while (b < 199 && ok(b + 1)) b += 1;
+      // 紧邻端点的 p 离 alpha 足够远,参考值与实现的数值差(< 1e-9)不会翻转判定
+      for (const k of [a, a - 1, b, b + 1].filter((v) => Math.abs(v) <= 199))
+        expect(Math.abs(p(k) - c.alpha), `k=${k} 离 alpha 太近`).toBeGreaterThan(1e-8);
+      if (r.lower_k === null)
+        expect(a, '下端 unbounded ⇔ 参考接受段到 -199(且 -200 被接受)').toBe(-199);
+      else expect(r.lower_k).toBe(a);
+      if (r.upper_k === null)
+        expect(b, '上端 unbounded ⇔ 参考接受段到 199(且 200 被接受)').toBe(199);
+      else expect(r.upper_k).toBe(b);
+    });
 });

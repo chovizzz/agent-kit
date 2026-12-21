@@ -258,3 +258,77 @@ describe('R21-7.13 ⑥ 真率比 = 1 时区间不含 1 的比例 ≈ 名义水�
     }, 120_000);
   }
 });
+
+describe('R21-7.13 ⑦ C6(二值,分层 MN 得分检验)在真差值 ≠ 0 时的名义覆盖率', () => {
+  /**
+   * 每个场景:各层 (处理组会话数, 对照组会话数, 处理组完整率, 对照组完整率);各层真差值(对照 − 处理)都等于 trueK 个 0.5pp,
+   * 落在网格点上,所以「区间含真值」就是 lower_k ≤ trueK ≤ upper_k。
+   * 容差依据:MN 得分区间在这些样本量下的实际覆盖率与名义值相差通常在 1–2 个百分点内(Miettinen–Nurminen 1985;Newcombe 1998 的比较);
+   * 本测试允许 3 个百分点,约等于 REPS = 2000 次重复下蒙特卡洛标准误(√(0.1 × 0.9 / 2000) ≈ 0.0067)的 4.5 倍,即真实覆盖率恰为名义值时越界的概率 < 1e-5。固定种子,所以结果确定。
+   * 对照:原来的「平移后置换」在这类二值数据上会系统性欠覆盖(例如 6 对 6、真差 +85pp 时,0/6 对 6/6 的概率就有约 39%,区间退化为 [+100pp, ∞))。
+   */
+  const REPS = 2000;
+  const SCENARIOS: { name: string; trueK: number; strata: [number, number, number, number][] }[] = [
+    {
+      name: '真差 +30pp,两层',
+      trueK: 60,
+      strata: [
+        [22, 28, 0.55, 0.85],
+        [15, 15, 0.4, 0.7],
+      ],
+    },
+    {
+      name: '真差 −30pp,两层(处理组更好)',
+      trueK: -60,
+      strata: [
+        [22, 28, 0.8, 0.5],
+        [15, 15, 0.65, 0.35],
+      ],
+    },
+    {
+      name: '真差 +85pp,6 对 6(置换平移欠覆盖的动机场景)',
+      trueK: 170,
+      strata: [[6, 6, 0.1, 0.95]],
+    },
+    { name: '真差 +20pp,40 对 40', trueK: 40, strata: [[40, 40, 0.6, 0.8]] },
+  ];
+  for (const sc of SCENARIOS)
+    for (const alpha of [0.1, 0.05] as const)
+      it(`${sc.name},α = ${alpha}:区间不含真值的比例 ≤ α + 0.03,不可判的比例 ≤ 1%`, () => {
+        const stream = mulberry32(0x6c6 + sc.trueK + Math.round(alpha * 100));
+        let uncovered = 0;
+        let undecidable = 0;
+        for (let rep = 0; rep < REPS; rep++) {
+          const units: Unit[] = [];
+          sc.strata.forEach(([nt, nc, pt, pc], i) => {
+            for (let j = 0; j < nt; j++)
+              units.push({
+                agent: AGENTS[i] as string,
+                project: 'p',
+                arm: 'treat',
+                v: stream.unit() < pt ? 1 : 0,
+              });
+            for (let j = 0; j < nc; j++)
+              units.push({
+                agent: AGENTS[i] as string,
+                project: 'p',
+                arm: 'control',
+                v: stream.unit() < pc ? 1 : 0,
+              });
+          });
+          const r = constructInterval(units, 'c6', seededRandom(`c6cov-${rep}`), { alpha });
+          if (r.status === 'undecidable') {
+            undecidable += 1;
+            uncovered += 1; // 严格口径:不可判也算没覆盖
+            continue;
+          }
+          const covered =
+            r.out_of_grid === null &&
+            (r.lower_k === null || r.lower_k <= sc.trueK) &&
+            (r.upper_k === null || r.upper_k >= sc.trueK);
+          if (!covered) uncovered += 1;
+        }
+        expect(undecidable).toBeLessThanOrEqual(REPS * 0.01);
+        expect(uncovered).toBeLessThanOrEqual(Math.floor(REPS * (alpha + 0.03)));
+      });
+});
