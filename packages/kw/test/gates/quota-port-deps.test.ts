@@ -3,12 +3,11 @@ import { describe, expect, it } from 'vitest';
 import { importsOf, srcFiles } from '../helpers/deps.js';
 
 /**
- * 真语料额度端口的依赖闸(CONTRACT §19.24b 第 9 条,M-QUOTA-PROD-NOT-WIRED):**生产不换线**。
- * - `createQuotaBudgetPort`(`realcorpus/budget-port.ts`)与 `createRealPlanRecomputer`(`cli/real-plan.ts`):`src/` 内零导入者、名字零引用;
+ * 真语料额度端口的依赖闸(CONTRACT §19.24b 第 9 条;build 换线 §19.26-wb):
+ * - `createQuotaBudgetPort`(`realcorpus/budget-port.ts`)与 `createRealPlanRecomputer`(`cli/real-plan.ts`):`src/` 内值导入者恰为 `cli/real-gate.ts`(换线位置),名字只在该文件出现;
  * - 答题账本只读聚合(`budget/answer-daily.ts`):唯一导入者是主账本闸 `budget/gate.ts`,且只以**类型**引用(`AnswerDailyReader`);
- *   三个构造函数(`createAnswerDailyReader` / `createAnswerQuotaChargedView` / `createFileAnswerLedgerDir`)在 `src/` 内零引用;
- * - 生产接线 `cli/real-gate.ts` 仍写死 `denyAllBudgetPort`,不传 `planOf`,不出现上面任何名字。
- * 换线(S5.6 前、owner 确认预算数值后的单独提交)才允许放行并同步改本闸。
+ *   三个构造函数(`createAnswerDailyReader` / `createAnswerQuotaChargedView` / `createFileAnswerLedgerDir`)在 `src/` 内零引用(eval 仍未接线);
+ * - 生产接线 `cli/real-gate.ts`:build 经真端口 + 计划重算;eval 仍走 `denyAllBudgetPort`(`denyAllBudgetPort` 在 `src/` 内只有该文件引用,且只在 kind 非 build 的分支)。
  */
 const importersOf = (
   files: ReadonlyArray<{ rel: string; text: string }>,
@@ -40,7 +39,7 @@ const DAILY = 'budget/answer-daily.ts';
 const GATE = 'budget/gate.ts';
 const PROD = 'cli/real-gate.ts';
 
-describe('依赖闸:真语料额度端口 / 计划重算 / 答题聚合无生产导入者', () => {
+describe('依赖闸:真语料额度端口 / 计划重算只在换线位置;答题聚合无生产导入者', () => {
   const files = srcFiles();
   const text = (rel: string): string => files.find((f) => f.rel === rel)?.text ?? '';
   it('扫描不是空转:各模块存在、含各自的导出名', () => {
@@ -48,18 +47,23 @@ describe('依赖闸:真语料额度端口 / 计划重算 / 答题聚合无生产
     expect(text(PLAN)).toContain('createRealPlanRecomputer');
     expect(text(DAILY)).toContain('createAnswerDailyReader');
     expect(text(DAILY)).toContain('createFileAnswerLedgerDir');
-    expect(text(PROD)).toContain('productionRealBudgetPort');
+    expect(text(PROD)).toContain('productionRealBudgetPortOf');
     expect(files.length).toBeGreaterThan(50);
   });
 
-  it('额度端口 / 计划重算:src 内零导入者,名字零引用', () => {
-    // MUTATION-ANCHOR: M-QUOTA-PROD-NOT-WIRED(把额度端口 / 计划重算接进任一 src 模块 -> 此处红)
+  it('额度端口 / 计划重算:值导入者恰为 real-gate(换线位置),名字只在该文件出现', () => {
+    // MUTATION-ANCHOR: M-WIRE-BUILD-PROD-QUOTA-IMPORTERS(别的 src 模块也引到真端口 / 计划重算,或 real-gate 不再引用 -> 此处红)
     for (const [target, name] of [
       [PORT, 'createQuotaBudgetPort'],
       [PLAN, 'createRealPlanRecomputer'],
     ] as const) {
-      expect(importersOf(files, target), target).toEqual([]);
-      expect(mentioning(files, name, target), name).toEqual([]);
+      expect(importersOf(files, target), target).toEqual([PROD]);
+      expect(mentioning(files, name, target), name).toEqual([PROD]);
+      const g = code(text(PROD));
+      const re = new RegExp(
+        `import\\s+(?!type\\b)[^;]*from\\s*['"][^'"]*${posix.basename(target, '.ts')}\\.js['"]`,
+      );
+      expect(re.test(g), target).toBe(true);
     }
   });
 
@@ -76,18 +80,45 @@ describe('依赖闸:真语料额度端口 / 计划重算 / 答题聚合无生产
       expect(mentioning(files, name, DAILY), name).toEqual([]);
   });
 
-  it('生产接线不变:real-gate 仍是恒拒端口,不传 planOf,不出现换线所需的任何名字', () => {
+  it('生产接线:real-gate 的 build 经真端口 + 计划重算、凭据检查复用合成批那一份;eval 仍恒拒且不传计划重算;恒拒占位只在 eval 分支', () => {
     const p = code(text(PROD));
-    expect(p).toContain('productionRealBudgetPort: BudgetPort = denyAllBudgetPort');
-    for (const name of [
-      'planOf',
-      'createQuotaBudgetPort',
-      'createRealPlanRecomputer',
-      'budget-port',
-      'real-plan',
-      'answer-daily',
-    ])
-      expect(p.includes(name), name).toBe(false);
+    // MUTATION-ANCHOR: M-WIRE-BUILD-PROD-QUOTA-SRC(端口函数换回恒拒 / 不经额度视图 / 不传目录探测 / eval 也走真端口 -> 此处红)
+    const at = p.indexOf('export function productionRealBudgetPortOf');
+    expect(at).toBeGreaterThan(0);
+    const body = p.slice(at, p.indexOf('export const productionRealPlanOf'));
+    expect(body).toMatch(/kind !== 'build'\)\s*return denyAllBudgetPort\.approve\(req\)/);
+    expect(body.indexOf("kind !== 'build'")).toBeLessThan(body.indexOf('createQuotaBudgetPort('));
+    expect(body.indexOf("kind !== 'build'")).toBeLessThan(
+      body.indexOf('denyAllBudgetPort.approve('),
+    );
+    expect(body).toContain('createQuotaChargedView(');
+    expect(body).toMatch(/ledgerDirExists:\s*async/);
+    expect(body).toMatch(/!\(err instanceof FsNotFoundError\)\)\s*throw err;/);
+    expect(body).toMatch(/st\.kind !== 'dir'/);
+    expect(body).toMatch(/guard\.resolveTarget\(dir\)/);
+    expect(body).toMatch(/assertAncestorDir\(host\.fs,\s*real\)/);
+    expect(body).toMatch(/approve\(\{\s*\.\.\.req,\s*kind\s*\}\)/);
+    expect(body).toContain('`${cfg.paths.data_dir}/ledger`');
+    // 恒拒占位全文只在 eval 分支(kind 判断之后的一次调用)出现
+    expect(p.match(/denyAllBudgetPort/g)?.length).toBe(2); // import + 调用
+    // 装配处:build 才带 planOf;凭据检查是合成批那一份的包装;预算端口走工厂,不再有写死常量
+    const asm = p.slice(p.indexOf('async function assembleReal'));
+    expect(asm).toMatch(/budget:\s*productionRealBudgetPortOf\(host,\s*cfg\)/);
+    expect(asm).toMatch(
+      /kind === 'build'\s*\?\s*\{\s*planOf:\s*productionRealPlanOf\(host\)\s*\}\s*:\s*\{\}/,
+    );
+    // MUTATION-ANCHOR: M-WIRE-BUILD-PROD-CRED-SRC(凭据检查改成别的实现 / 恒真 / 恒假 -> 此处红;不得复制第二份读取实现)
+    expect(asm).toMatch(/productionBatchCredentialReady\(host\.env,\s*snap\)/);
+    expect(asm).not.toMatch(/productionBatchCredentialReady\(host\.env,\s*cfg\)/);
+    expect(/\bhost\.env\s*\[|\benv\s*\[/.test(p)).toBe(false);
+    expect(p.includes('productionAdapterReady')).toBe(false);
+    expect(p.includes('productionRealBudgetPort:')).toBe(false);
+    // 不引答题账本聚合(eval 未接线)
+    expect(p.includes('answer-daily')).toBe(false);
+  });
+  it('denyAllBudgetPort 在 src/ 内的引用者只有 real-gate(eval 分支)与其定义模块', () => {
+    // MUTATION-ANCHOR: M-WIRE-BUILD-PROD-NO-DENYALL(别的模块 / build 分支重新引用恒拒占位 -> 此处红)
+    expect(mentioning(files, 'denyAllBudgetPort', 'realcorpus/budget.ts')).toEqual([PROD]);
   });
 
   it('负:任一 src 模块引到受钉模块都会被发现;无关引用不误报', () => {

@@ -2,7 +2,18 @@ import { KwError } from '../ports/errors.js';
 
 export type Command =
   | { cmd: 'init'; name: string | null; out: string | undefined; fixture: boolean; force: boolean }
-  | { cmd: 'build'; rebuild: string | undefined; estimate: boolean; writeReport: boolean }
+  | {
+      cmd: 'build';
+      rebuild: string | undefined;
+      estimate: boolean;
+      writeReport: boolean;
+      /**
+       * 真语料 build 的登记旗标(CONTRACT §19.26-w9):解析层只收值,**不校验**——缺 / 非法由 `build-flags.ts` 在读配置、分流之后判定;
+       * `--estimate` 与它们互斥(在读配置之前拒);夹具路径带它们 = 拒。
+       */
+      runId: string | undefined;
+      registryRoot: string | undefined;
+    }
   | { cmd: 'status' }
   | { cmd: 'mcp'; release: string | undefined }
   | {
@@ -101,15 +112,26 @@ export function parseArgs(argv: readonly string[]): Parsed {
       take('--rebuild', true);
       take('--estimate', false);
       take('--write-report', false);
+      take('--run-id', true);
+      take('--registry-root', true);
       const r = flags.get('--rebuild');
       // `--write-report` 只与 `--estimate` 搭配(S5.2b-1,§19.21):单独出现是参数错
       if (flags.has('--write-report') && !flags.has('--estimate'))
         throw bad('write_report_requires_estimate');
+      // `--estimate` 是只估不跑的窄入口:带登记旗标 = 参数错(不静默忽略;§19.26-w9)
+      if (flags.has('--estimate') && (flags.has('--run-id') || flags.has('--registry-root')))
+        throw bad('estimate_excludes_registry_flags');
+      const str = (n: string): string | undefined => {
+        const x = flags.get(n);
+        return typeof x === 'string' ? x : undefined;
+      };
       return done({
         cmd: 'build',
         rebuild: typeof r === 'string' ? r : undefined,
         estimate: flags.has('--estimate'),
         writeReport: flags.has('--write-report'),
+        runId: str('--run-id'),
+        registryRoot: str('--registry-root'),
       });
     }
     case 'mcp': {

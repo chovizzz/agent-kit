@@ -671,7 +671,7 @@ describe('登记模式:同源核对与 scan 行', () => {
     }
   });
 
-  it('子进程环境:精确名白名单(三个合成批 / 提交变量放行;前缀相近 / KW_REAL_PIN_* / 其余一律不传)', async () => {
+  it('子进程环境:精确名白名单(三个合成批 / 提交变量与四个真语料 pin 放行;前缀相近的名字与其余一律不传)', async () => {
     const k = kitOf({
       env: {
         [KEYVAR]: SYNTH_VAL,
@@ -682,7 +682,13 @@ describe('登记模式:同源核对与 scan 行', () => {
         KW_TOOL_COMMIT_SHA: 'c',
         KW_SYNTH_PIN_OTHER: 'x',
         KW_SYNTH_PIN_BUDGET2: 'x',
-        KW_REAL_PIN_ACCEPTANCE: 'x',
+        KW_REAL_PIN_LOCK: 'l',
+        KW_REAL_PIN_OWNER_GRANT: 'o',
+        KW_REAL_PIN_ACCEPTANCE: 'a',
+        KW_REAL_PIN_BUDGET: 'b',
+        KW_REAL_PIN_OTHER: 'x',
+        KW_REAL_PIN_BUDGET2: 'x',
+        KW_REAL_PIN: 'x',
         KW_TOOL_COMMIT: 'x',
       },
     });
@@ -696,6 +702,10 @@ describe('登记模式:同源核对与 scan 行', () => {
         'KW_SYNTH_PIN_ACCEPTANCE',
         'KW_SYNTH_PIN_BUDGET',
         'KW_TOOL_COMMIT_SHA',
+        'KW_REAL_PIN_LOCK',
+        'KW_REAL_PIN_OWNER_GRANT',
+        'KW_REAL_PIN_ACCEPTANCE',
+        'KW_REAL_PIN_BUDGET',
       ].sort(),
     );
   });
@@ -726,6 +736,10 @@ describe('登记模式:同源核对与 scan 行', () => {
         'KW_SYNTH_PIN_ACCEPTANCE',
         'KW_SYNTH_PIN_BUDGET',
         'KW_TOOL_COMMIT_SHA',
+        'KW_REAL_PIN_LOCK',
+        'KW_REAL_PIN_OWNER_GRANT',
+        'KW_REAL_PIN_ACCEPTANCE',
+        'KW_REAL_PIN_BUDGET',
       ].sort(),
     );
   });

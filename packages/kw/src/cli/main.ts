@@ -12,7 +12,7 @@ import type { Command } from './args.js';
 import { summaryOf, writeDeviationReport } from './deviation-report.js';
 import {
   approveAndConstruct,
-  approveForRealBuild,
+  approveForRegisteredBuild,
   guardOf,
   sourceReaderOf,
   wirePipeline,
@@ -42,6 +42,18 @@ import { assembleSyntheticBatch } from './synthetic-gate.js';
 import { hasRegistryFlags, syntheticFlagsOf } from './synthetic-flags.js';
 import { runJudgeEstimate } from './judge-estimate.js';
 import { cmdLeakScan } from './leak-scan.js';
+import {
+  buildRegistryOf,
+  buildStartInputOf,
+  registryRootVerifierOf,
+  toolCommitShaOf,
+} from './attempt-wire.js';
+import type { RealWire } from './attempt-wire.js';
+import { buildIdOfRun, runBuildAttempt } from './build-attempt.js';
+import { buildFlagsOf, hasBuildRegistryFlags } from './build-flags.js';
+import type { BuildFlags } from './build-flags.js';
+import { EXTRACT_PROMPT_VERSION } from '../model/extract.js';
+import { JUDGE_PROMPT_VERSION } from '../model/judge.js';
 import { cmdMcp } from './mcp.js';
 import { loadConfig, readConfig, statusOf } from './status.js';
 
@@ -62,14 +74,29 @@ function emit(host: CliHost, json: boolean, fields: Record<string, unknown>): vo
   if (text !== '') host.stdout(text);
 }
 
-async function cmdBuild(
+/** 真语料 build 的登记输入(§19.26-w9):旗标(已校验形状)+ 登记根核验器;与 `pass` 成对出现,缺一 = 拒。 */
+export type RealBuildRun = {
+  readonly flags: BuildFlags;
+  /** 登记根核验器(每个登记入口开头核一次);生产 = 子进程一侧的 `registryRootVerifierOf`。 */
+  readonly verifyRoot: (root: string) => Promise<void>;
+  /** 中止信号(缺省 = 无);生产宿主目前没有信号来源。 */
+  readonly signal?: AbortSignal;
+};
+
+export async function cmdBuild(
   hostIn: CliHost,
   cfg: ValidatedConfig,
   c: Extract<Command, { cmd: 'build' }>,
   json: boolean,
   /** 仅真语料:闸签发的通过物(只经 `assembleRealBuild` 的回调到达)。有它 = 审批范围取 `pass.purposes`、读封存字节、带出站扫描。 */
   pass?: RealCorpusPass,
+  /** 仅真语料:登记输入(与 `pass` 成对;真路径没有它 = 没有登记 = 拒,不退回无登记的真装配)。 */
+  real?: RealBuildRun,
 ): Promise<number> {
+  // 成对核对先于一切(含适配器装配):真路径必带登记输入,夹具路径不得带
+  // MUTATION-ANCHOR: M-WIRE-BUILD-REAL-PAIRED(去掉 -> 真路径漏传登记输入时静默退回无登记的真装配)
+  if ((pass === undefined) !== (real === undefined))
+    throw new KwError('E_REAL_CORPUS_GATE', { reason: 'attempt_wiring' });
   // 真路径:整个构建(状态锁 / 账本 / 缓存 / 日志 / 快照 / 发布)的文件 I/O 都经封存覆盖层:根下只读、根外先过输出别名检查
   // MUTATION-ANCHOR: M-S53-BUILD-IO-GUARDED(改回 hostIn -> data_dir/state 等子目录预置为指向语料根的链接时,构建写入落进语料根)
   const host: CliHost =
@@ -78,7 +105,7 @@ async function cmdBuild(
   const approved =
     pass === undefined
       ? await approveAndConstruct(cfg, host)
-      : approveForRealBuild(cfg, host, pass);
+      : approveForRegisteredBuild(cfg, host, pass);
   const readerOf = (dryRun: boolean): ReturnType<typeof sourceReaderOf> =>
     pass === undefined ? sourceReaderOf(host, dryRun) : sealedSourceReaderOf(host, pass, dryRun);
   if (c.estimate) {
@@ -107,8 +134,11 @@ async function cmdBuild(
   await guard.createPrivateDir(cfg.paths.data_dir);
   await guard.createPrivateDir(cfg.storage.local.root);
   await mkdirs(host.fs, `${cfg.paths.data_dir}/ledger`);
-  const stamp = host.clock.now().toISOString().replace(/\D/g, '').slice(0, 14);
-  const buildId = `b${stamp}-${host.proc.newNonce()}`;
+  // 真路径:build_id = buildIdOfRun(额度身份, run_id)(取代 b<时间>-<nonce>);夹具路径沿用旧形
+  const buildId =
+    pass !== undefined && real !== undefined
+      ? buildIdOfRun(pass.budget.quota_id, real.flags.run_id)
+      : `b${host.clock.now().toISOString().replace(/\D/g, '').slice(0, 14)}-${host.proc.newNonce()}`;
   // 估算(上界)在构建前取一次;取不到则不写报告(报告是尽力而为,不影响构建)
   // --rebuild 复用历史快照:这里的估算只会读当前源,与账本里的实绩不是同一输入,所以不出报告
   const est =
@@ -121,36 +151,104 @@ async function cmdBuild(
           source: readerOf(true),
           adapter: approved.adapter,
         }).catch(() => null);
-  const { deps, cacheStats } = wirePipeline(
-    cfg,
-    host,
-    approved,
-    buildId,
-    pass === undefined
-      ? undefined
-      : {
-          source: readerOf(false),
-          outbound: outboundScannerOf(pass),
-          outboundPath: outboundPathScannerOf(pass),
-          outboundNoEntropy: outboundNoEntropyScannerOf(pass),
-          provenance: provenanceOf(pass),
-          // 命名残余(§19.26-w4):kw build 真路径尚未接 attempt 登记(接线块再换成登记库签发的能力);生产预算端口恒拒,本分支生产不可达
-          attempt: null,
-        },
-  );
-  let s;
-  try {
-    s = await runBuild(deps, c.rebuild !== undefined ? { rebuildSnapshotId: c.rebuild } : {});
-  } catch (e) {
-    // 失败路径也写报告(例如抽取阶段预算耗尽);写失败不得盖掉原错误
-    // MUTATION-ANCHOR: M-DEV-REPORT(失败路径不写报告)
-    if (est !== null) await writeDeviationReport(host, cfg, buildId, est, cacheStats()?.hits ?? 0);
-    throw e;
+  const pipelineOf = (attempt: RealWire | null): ReturnType<typeof wirePipeline> =>
+    wirePipeline(
+      cfg,
+      host,
+      approved,
+      buildId,
+      pass === undefined
+        ? undefined
+        : {
+            source: readerOf(false),
+            outbound: outboundScannerOf(pass),
+            outboundPath: outboundPathScannerOf(pass),
+            outboundNoEntropy: outboundNoEntropyScannerOf(pass),
+            provenance: provenanceOf(pass),
+            attempt,
+          },
+    );
+  const exec = async ({
+    deps,
+    cacheStats,
+  }: ReturnType<typeof wirePipeline>): Promise<{
+    s: Awaited<ReturnType<typeof runBuild>>;
+    dev: Awaited<ReturnType<typeof writeDeviationReport>> | null;
+  }> => {
+    let s;
+    try {
+      s = await runBuild(deps, c.rebuild !== undefined ? { rebuildSnapshotId: c.rebuild } : {});
+    } catch (e) {
+      // 失败路径也写报告(例如抽取阶段预算耗尽);写失败不得盖掉原错误
+      // MUTATION-ANCHOR: M-DEV-REPORT(失败路径不写报告)
+      if (est !== null)
+        await writeDeviationReport(host, cfg, buildId, est, cacheStats()?.hits ?? 0);
+      throw e;
+    }
+    const dev =
+      est === null
+        ? null
+        : await writeDeviationReport(host, cfg, buildId, est, cacheStats()?.hits ?? 0);
+    return { s, dev };
+  };
+  let out;
+  if (pass === undefined || real === undefined) {
+    out = await exec(pipelineOf(null));
+  } else {
+    const p = pass;
+    const flags = real.flags;
+    const startedAt = host.clock.now().toISOString();
+    const commit = toolCommitShaOf(host.env);
+    const start = buildStartInputOf({
+      run_id: flags.run_id,
+      model: p.models.extract,
+      adapter: p.judge.adapter,
+      protocol: p.protocol ?? 'default',
+      wire_version: p.judge.wire_version,
+      endpoint_origin_sha256: p.judge.endpoint_origin_sha256,
+      extract_prompt_version: EXTRACT_PROMPT_VERSION,
+      judge_prompt_version: JUDGE_PROMPT_VERSION,
+      started_at: startedAt,
+      quota_id: p.budget.quota_id,
+      plan_sha256: p.budget.plan_sha256,
+      confirmation_sha256: p.budget.confirmation_sha256,
+      corpus_commit_sha: p.grant.commit_sha,
+      corpus_lock_sha256: p.corpus.lockSha256,
+      tool_commit_sha: commit,
+    });
+    // 登记写入经封存覆盖层的 fs:登记根若落在语料根之内(只读)则写不进去,fail-closed
+    const registry = buildRegistryOf({
+      fs: host.fs,
+      uid: host.uid,
+      root: flags.registry_root,
+      verifyRoot: real.verifyRoot,
+    });
+    out = await runBuildAttempt({
+      registry,
+      start,
+      now: () => host.clock.now(),
+      warn: (line) => host.stderr(line),
+      ...(real.signal !== undefined ? { signal: real.signal } : {}),
+      wire: (cap) => {
+        const wired = pipelineOf({
+          attempt: cap,
+          run_id: flags.run_id,
+          // MUTATION-ANCHOR: M-WIRE-BUILD-QUOTA-DEP(不给主账本闸传 quota / 传别的额度 -> 额度层不生效,同源属性红)
+          quota: { id: p.budget.quota_id, maxTokens: p.budget.cap_tokens },
+        });
+        return {
+          run: () => exec(wired),
+          denied: () => [
+            ...wired.deps.denials.extract(),
+            ...wired.deps.denials.verify(),
+            ...wired.deps.denials.curate(),
+          ],
+          charged: async () => (await wired.budget.usage(buildId)).build_charged,
+        };
+      },
+    });
   }
-  const dev =
-    est === null
-      ? null
-      : await writeDeviationReport(host, cfg, buildId, est, cacheStats()?.hits ?? 0);
+  const { s, dev } = out;
   emit(host, json, {
     release_id: s.release_id,
     facts: s.counts,
@@ -203,6 +301,9 @@ export async function runCli(argv: readonly string[], host: CliHost): Promise<nu
         if (cfg.project.corpus !== 'real') {
           // MUTATION-ANCHOR: M-RUNPLAN-WRITE-REPORT-REAL-ONLY(非 real 带 --write-report 不拒 -> 夹具路径静默忽略旗标,用例红)
           if (c.writeReport) throw new KwError('E_REFUSED', { reason: 'write_report_real_only' });
+          // MUTATION-ANCHOR: M-WIRE-BUILD-FIXTURE-NO-FLAGS(夹具路径带登记旗标不拒 -> 旗标被静默忽略,用例红)
+          if (hasBuildRegistryFlags(c))
+            throw new KwError('E_REFUSED', { reason: 'registry_flags_gated_only' });
           return await cmdBuild(host, cfg, c, p.json);
         }
         // 真语料 `--estimate`(S5.3b-1,§19.16):窄入口(只读 fs、只读语料锁一个 pin、不读 key / 端点、无工厂、零写入);
@@ -237,8 +338,11 @@ export async function runCli(argv: readonly string[], host: CliHost): Promise<nu
         // `--rebuild` 复用历史 staged 快照,不经封存读取器,字节不受本次闸批准 -> 真路径恒拒(§19.15 第 7 条)
         // MUTATION-ANCHOR: M-S53-REAL-NO-REBUILD(放行 --rebuild -> 历史快照的字节绕过本次闸的锁绑定)
         if (c.rebuild !== undefined) throw new KwError('E_REAL_CORPUS_GATE', { reason: 'rebuild' });
+        // 登记旗标(§19.26-w9):先于 assembleRealBuild——校验失败时没有读过任何环境变量(pin / 端点 / key)
+        const flags = buildFlagsOf(c);
+        const verifyRoot = registryRootVerifierOf(host, cfg);
         return await assembleRealBuild(host, cfg, configPath, (pass) =>
-          cmdBuild(host, cfg, c, p.json, pass),
+          cmdBuild(host, cfg, c, p.json, pass, { flags, verifyRoot }),
         );
       }
       case 'status': {

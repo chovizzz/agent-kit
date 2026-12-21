@@ -3,8 +3,14 @@ import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { httpWireVersion } from '../../src/adapters/registry.js';
 import { createApprovalGate } from '../../src/approval/gate.js';
-import { approveForRealBuild, wirePipeline } from '../../src/cli/compose.js';
-import { runCli } from '../../src/cli/main.js';
+import {
+  approveForRealBuild,
+  approveForRegisteredBuild,
+  wirePipeline,
+} from '../../src/cli/compose.js';
+import { BUILD_GATES } from '../../src/cli/attempt-wire.js';
+import { cmdBuild, runCli } from '../../src/cli/main.js';
+import { parseResult, parseStart } from '../../src/registry/records.js';
 import type { CliHost } from '../../src/cli/host.js';
 import { loadFrozenPairs } from '../../src/cli/eval-judge.js';
 import {
@@ -15,13 +21,9 @@ import {
   sealedFsOf,
   sealedSourceReaderOf,
 } from '../../src/cli/real-build.js';
-import {
-  assembleRealBuild,
-  productionAdapterReady,
-  productionRealBudgetPort,
-} from '../../src/cli/real-gate.js';
+import { assembleRealBuild, productionRealBudgetPortOf } from '../../src/cli/real-gate.js';
+import { productionBatchCredentialReady } from '../../src/cli/synthetic-gate.js';
 import { KW5_WHITELIST_V1 } from '../../src/corpus/whitelist.js';
-import { denyAllBudgetPort } from '../../src/realcorpus/budget.js';
 import type { FsPort } from '../../src/ports/fs.js';
 import { componentPathScanner } from '../../src/realcorpus/scan.js';
 import { createScanner } from '../../src/scan/scanner.js';
@@ -34,6 +36,7 @@ import { syntheticAwsKey } from '../helpers/synthetic-keys.js';
 import { cliEnv, EXAMPLES_DIR, readExamples } from '../helpers/cli-env.js';
 import { OUT, TOOL_REPO } from '../corpus/env.js';
 import {
+  BUILD_MAX,
   CONFIG_PATH,
   CTL,
   ENDPOINT,
@@ -76,6 +79,19 @@ vi.mock('../../src/cli/real-gate.js', async (orig) => {
   };
 });
 
+// KW5 W9:记录 `wirePipeline` 的实参(其余原样转发),用来断言真路径装配时传入的 build_id / attempt / 额度绑定
+const wireSpy = vi.hoisted(() => ({ calls: [] as unknown[][] }));
+vi.mock('../../src/cli/compose.js', async (orig) => {
+  const actual = await orig<typeof import('../../src/cli/compose.js')>();
+  return {
+    ...actual,
+    wirePipeline: ((...a: Parameters<typeof actual.wirePipeline>) => {
+      wireSpy.calls.push(a);
+      return actual.wirePipeline(...a);
+    }) as typeof actual.wirePipeline,
+  };
+});
+
 /** 同步取 KwError 的闸拒绝原因(message 只含 code,不含 detail,不能用 toThrow(/原因/) 断言)。 */
 function gateReason(f: () => unknown): string {
   try {
@@ -89,11 +105,14 @@ function gateReason(f: () => unknown): string {
 }
 
 const FX = '/fx';
+// KW5 W9(§19.26-w9):真语料 build 必带的登记旗标(这些既有用例的拒绝点都在登记之前,旗标值只需形状合法)
+const REG_FLAGS = ['--run-id', 'run-w9', '--registry-root', '/reg-w9'];
 const KEY_VAR = 'KW_TEST_API_KEY';
 // 配置键名运行时拼装:对象字面量里不出现「键名 + 冒号 + 值」的赋值形态(A10 全量脱敏扫描)
 const KEY_FIELD = ['api', 'key', 'env'].join('_');
-// 恒假凭据检查的局部别名:短小写词作值,避免 `credential: <长标识符>` 的赋值形态
-const ready = productionAdapterReady;
+// 生产凭据检查的局部别名(§19.26-wb):短小写词作值,避免 `credential: <长标识符>` 的赋值形态
+const readyOf = (env: Record<string, string | undefined>, cfg: ValidatedConfig) => (): boolean =>
+  productionBatchCredentialReady(env, cfg);
 const synthKey = ['syn', 'thetic', 'placeholder'].join('-'); // 运行时拼装,仅用于证明「没被读」
 
 const withSource = (s: Scenario): void => {
@@ -135,6 +154,14 @@ function hostOf(s: Scenario, envOver: Record<string, string | undefined> = {}): 
     uid: 1000,
     toolRepoRoot: TOOL_REPO,
     fixtureRoot: FX,
+    // 生产额度端口按需构造账本(§19.26-wb):只需要这几个进程能力,全部离线
+    proc: {
+      pid: 4242,
+      host: 'h',
+      isPidAlive: () => true,
+      sleep: () => Promise.resolve(),
+      newNonce: () => 'n1',
+    },
   } as unknown as CliHost;
   return { host, reads };
 }
@@ -189,7 +216,7 @@ async function legit(
 }
 
 describe('CLI 闸接线:合法的真配置恰停在预算闸,零 key、零工厂', () => {
-  it('assembleRealBuild:E_REAL_BUDGET_UNCONFIRMED{port_not_wired};装配回调未进入;key 变量从未被读', async () => {
+  it('assembleRealBuild:合法真配置经生产接线(真额度端口 + 计划重算)停在 G9 的 plan_changed(场景确认的计划摘要不等于重算值);装配回调未进入;key 变量从未被读', async () => {
     const { s, host, reads } = await legit();
     // 预算拒绝期间不得有任何写类文件系统操作(open 非 read、write、rename、unlink、chmod、mkdir、link、ftruncate、rmdir)
     const writes: string[] = [];
@@ -227,14 +254,14 @@ describe('CLI 闸接线:合法的真配置恰停在预算闸,零 key、零工厂
       }),
     );
     // 精确停在预算端口:不是前面某个闸碰巧拒(质量前置、G1–G8 全部通过才会走到这里)
-    expect(o).toEqual({ code: 'E_REAL_BUDGET_UNCONFIRMED', detail: { part: 'port_not_wired' } });
+    expect(o).toEqual({ code: 'E_REAL_BUDGET_UNCONFIRMED', detail: { part: 'plan_changed' } });
     expect(entered).toBe(0);
     expect(factories).toEqual([]);
     expect(reads).not.toContain(KEY_VAR);
     expect(reads).toContain('KW_TEST_ENDPOINT'); // 对照:env 代理确实在记录
     expect(writes).toEqual([]);
   });
-  it('runCli 端到端:合法的真配置 + build 经 CLI 走过全部闸,恰停在 port_not_wired;零写入、零工厂、零 key 读取', async () => {
+  it('runCli 端到端:合法的真配置 + build 经 CLI 走过全部闸,恰停在 G9 的 plan_changed(不再是 port_not_wired);零写入、零工厂、零 key 读取', async () => {
     const { s, host, reads } = await legit();
     const out: string[] = [];
     const err: string[] = [];
@@ -254,13 +281,13 @@ describe('CLI 闸接线:合法的真配置恰停在预算闸,零 key、零工厂
     const before = s.mem.walk('/').join('\n');
     cfgOverride.value = { cfg: s.cfg, configPath: CONFIG_PATH };
     try {
-      const code = await runCli(['build', '--config', CONFIG_PATH], host);
+      const code = await runCli(['build', '--config', CONFIG_PATH, ...REG_FLAGS], host);
       expect(code).toBe(3);
     } finally {
       cfgOverride.value = undefined;
     }
     // 精确的错误码与 part:前面任何一道闸拒都不会是这个值(普通 build 退化成固定的 pins / 不过闸,这里都会红)
-    expect(err.join('')).toBe('error: E_REAL_BUDGET_UNCONFIRMED {"part":"port_not_wired"}\n');
+    expect(err.join('')).toBe('error: E_REAL_BUDGET_UNCONFIRMED {"part":"plan_changed"}\n');
     expect(out).toEqual([]);
     expect(factories).toEqual([]);
     expect(reads).not.toContain(KEY_VAR);
@@ -317,7 +344,7 @@ describe('CLI 闸接线:合法的真配置恰停在预算闸,零 key、零工厂
     Object.assign(noPin.host, { stdout: () => undefined, stderr: (t: string) => void err.push(t) });
     cfgOverride.value = { cfg: a.s.cfg, configPath: CONFIG_PATH };
     try {
-      expect(await runCli(['build', '--config', CONFIG_PATH], noPin.host)).toBe(3);
+      expect(await runCli(['build', '--config', CONFIG_PATH, ...REG_FLAGS], noPin.host)).toBe(3);
     } finally {
       cfgOverride.value = undefined;
     }
@@ -429,13 +456,27 @@ describe('CLI 闸接线:合法的真配置恰停在预算闸,零 key、零工厂
     env2['KW_TEST_ENDPOINT'] = other;
     expect(a.resolveDestination().endpoint).toBe('');
   });
-  it('生产端口与凭据检查就是恒拒实现;凭据检查恒假(即便额度端口放行也过不了)且不接触环境', async () => {
-    expect(productionRealBudgetPort).toBe(denyAllBudgetPort);
-    expect(productionAdapterReady.length).toBe(0);
-    expect(productionAdapterReady()).toBe(false);
-    const { s } = await legit();
-    const o = await outcome(s.run('build', { credential: ready }));
-    expect(o.code).toBe('E_ADAPTER_CREDENTIAL'); // 额度端口放行(场景自带)时,只剩恒假的凭据检查拦下
+  it('生产凭据检查(§19.26-wb):额度端口放行(场景自带)时,缺 / 空变量 -> E_ADAPTER_CREDENTIAL;变量有值 -> 过闸', async () => {
+    const miss = await legit();
+    const rd1 = readyOf({ KW_TEST_ENDPOINT: ENDPOINT }, miss.s.cfg);
+    const o1 = await outcome(miss.s.run('build', { credential: rd1 }));
+    expect(o1.code).toBe('E_ADAPTER_CREDENTIAL');
+    const empty = await legit();
+    const rd2 = readyOf({ [KEY_VAR]: '' }, empty.s.cfg);
+    const o2 = await outcome(empty.s.run('build', { credential: rd2 }));
+    expect(o2.code).toBe('E_ADAPTER_CREDENTIAL');
+    const ok = await legit();
+    const rd3 = readyOf({ [KEY_VAR]: synthKey }, ok.s.cfg);
+    const o3 = await outcome(ok.s.run('build', { credential: rd3 }));
+    expect(o3.code).toBe('NO_ERROR');
+  });
+  it('生产额度端口工厂不是恒拒:build 的 approve 不再恒 port_not_wired(缺 plan -> 真端口的 plan_unwired)', async () => {
+    const { s, host } = await legit();
+    const port = productionRealBudgetPortOf(host, s.cfg);
+    const o = await outcome(
+      port.approve({ kind: 'build', confirmation: {}, quotaId: '' } as never),
+    );
+    expect(o).toEqual({ code: 'E_REAL_BUDGET_UNCONFIRMED', detail: { part: 'plan_unwired' } });
   });
   it('闸前任一步不过 -> 更早、更具体的拒绝(带外摘要缺失 / 授权被篡改),不是 port_not_wired', async () => {
     const a = await legit();
@@ -1038,7 +1079,7 @@ describe('闸后装配:身份 / 摘要 / 构建 I/O 的独立约束', () => {
     cfgOverride.value = { cfg: s.cfg, configPath: CONFIG_PATH };
     gateOverride.pass = pass;
     try {
-      expect(await runCli(['build', '--config', CONFIG_PATH], host)).toBe(3);
+      expect(await runCli(['build', '--config', CONFIG_PATH, ...REG_FLAGS], host)).toBe(3);
     } finally {
       gateOverride.pass = undefined;
       cfgOverride.value = undefined;
@@ -1046,5 +1087,346 @@ describe('闸后装配:身份 / 摘要 / 构建 I/O 的独立约束', () => {
     expect(err.join('')).toContain('output_alias');
     expect(s.mem.walk(`${OUT}/corpus`).join('|')).toBe(before);
     expect(bytesOf()).toBe(bytesBefore); // 语料文件字节前后相等(不只目录项)
+  });
+});
+
+// ---------------------------------------------------------------- KW5 W9(CONTRACT §19.26-w9):kw build 真路径的登记
+const W9_REG = '/reg-w9';
+const W9_RUN = 'run-w9';
+const W9_COMMIT = 'c'.repeat(40);
+const W9_CMD: Parameters<typeof cmdBuild>[2] = {
+  cmd: 'build',
+  rebuild: undefined,
+  estimate: false,
+  writeReport: false,
+  runId: undefined,
+  registryRoot: undefined,
+};
+const startPathOf = (run = W9_RUN): string => `${W9_REG}/${run}/start.json`;
+const resultPathOf = (run = W9_RUN): string => `${W9_REG}/${run}/result.json`;
+/** 把一次调用收成数据(成功 / 失败都是值),不读被抛的值本身。 */
+async function settle9(
+  p: Promise<unknown>,
+): Promise<{ ok: true } | { ok: false; code: string | undefined; reason: unknown }> {
+  const r = await Promise.allSettled([p]);
+  const x = r[0];
+  if (x.status === 'fulfilled') return { ok: true };
+  const e = x.reason as { code?: string; detail?: { reason?: unknown } };
+  return { ok: false, code: e?.code, reason: e?.detail?.reason };
+}
+
+/**
+ * 真路径世界:合法的真配置 + 离线通过物 + 已建好的登记根;适配器是计数桩(调用即抛,从不外发)。
+ * 宿主桩刻意没有 proc / scheduler:管线装配在**登记之后**抛 TypeError,终态落 failed(同时覆盖「装配抛错也登记终态」),不进入真构建。
+ */
+async function w9World(over: { protocol?: 'responses' } = {}) {
+  wireSpy.calls.length = 0;
+  const { s } = await legit(over);
+  const pass = await s.run('build');
+  s.mem.mkdirp(W9_REG, 0o700);
+  s.mem.mkdirp(s.cfg.paths.data_dir, 0o700);
+  const { host, reads } = hostOf(s, { KW_TOOL_COMMIT_SHA: W9_COMMIT });
+  // hostOf 默认带 proc(生产额度端口按需构造账本用);本世界要求没有 proc(见上),显式去掉
+  Object.assign(host, { proc: undefined });
+  const t = { factories: 0, adapterCalls: 0 };
+  const err: string[] = [];
+  Object.assign(host, {
+    stdout: () => undefined,
+    stderr: (x: string) => void err.push(x),
+    httpTransportFactory: () => ({}),
+    httpAdapterFactories: {
+      gateway: () => (
+        t.factories++,
+        {
+          id: 'x',
+          bound: 'enforced',
+          inputUpperBound: () => 0,
+          call: async () => {
+            t.adapterCalls++;
+            throw new Error('stub');
+          },
+        }
+      ),
+    },
+  });
+  const run = (
+    verifyRoot: (root: string) => Promise<void> = () => Promise.resolve(),
+    run_id = W9_RUN,
+  ): Promise<number> =>
+    cmdBuild(host, s.cfg, W9_CMD, true, pass, {
+      flags: { run_id, registry_root: W9_REG },
+      verifyRoot,
+    });
+  return { s, pass, host, reads, t, err, run };
+}
+
+describe('KW5 W9:kw build 真路径的登记、build_id 与额度绑定', () => {
+  it('登记先于运行:start 记 build 键集的全部事实(额度 / 计划 / 确认摘要 / 语料锁与提交 / 提示版本 / 工具提交),result 的 start 链接一致;终态与是否成功一致', async () => {
+    const w = await w9World();
+    const r = await settle9(w.run());
+    expect(w.s.mem.exists(startPathOf())).toBe(true);
+    const startBytes = w.s.mem.readBytes(startPathOf());
+    const start = parseStart(startBytes);
+    expect(start.kind).toBe('build');
+    expect(start.run_id).toBe(W9_RUN);
+    expect(start.run_location).toBe('local');
+    expect(start.budget_confirmation_ref).toEqual({
+      quota_id: w.pass.budget.quota_id,
+      plan_sha256: w.pass.budget.plan_sha256,
+      confirmation_sha256: w.s.pins.budget_confirmation,
+    });
+    expect(start).toMatchObject({
+      corpus_lock_sha256: w.pass.corpus.lockSha256,
+      corpus_commit_sha: w.pass.grant.commit_sha,
+      eval_lock_sha256: null,
+      tool_commit_sha: W9_COMMIT,
+      model: 'm-e',
+      adapter: w.pass.judge.adapter,
+      wire_version: w.pass.judge.wire_version,
+      endpoint_origin_sha256: w.pass.judge.endpoint_origin_sha256,
+    });
+    expect(start.prompt_versions).toEqual({ extract: 'kw-extract-1', judge: 'kw_verify_v1' });
+    expect({ ...start.gates }).toEqual({ ...BUILD_GATES });
+    // 终态一定登记:宿主桩没有 proc,装配在登记之后抛错 -> 终态 failed(不留失联 attempt),原错误上抛
+    expect(r.ok).toBe(false);
+    expect(w.s.mem.exists(resultPathOf())).toBe(true);
+    const res = parseResult(w.s.mem.readBytes(resultPathOf()), { kind: 'build', run_id: W9_RUN });
+    expect(res.start_sha256).toBe(sha256Hex(startBytes));
+    expect(res.terminal).toBe('failed');
+    expect(res.tokens_charged).toBe(0);
+    expect(res.outcome).toEqual({ published: false, failed_ratio_ok: false });
+  });
+  it('装配实参:build_id = q<额度身份>-<run_id>(取代 b<时间>-<nonce>);attempt 绑定同一 run_id 与登记库能力;额度 = 确认额度', async () => {
+    const w = await w9World();
+    await settle9(w.run());
+    expect(wireSpy.calls).toHaveLength(1);
+    const a = wireSpy.calls[0] as unknown[];
+    expect(a[3]).toBe(`q${w.pass.budget.quota_id}-${W9_RUN}`);
+    const real = a[4] as {
+      attempt: { run_id: string; attempt: { run_id: string; kind: string }; quota: unknown };
+    };
+    expect(real.attempt.run_id).toBe(W9_RUN);
+    expect(real.attempt.attempt).toMatchObject({ run_id: W9_RUN, kind: 'build' });
+    expect(real.attempt.quota).toEqual({
+      id: w.pass.budget.quota_id,
+      maxTokens: w.pass.budget.cap_tokens,
+    });
+    expect(w.pass.budget.cap_tokens).toBe(BUILD_MAX);
+  });
+  it('登记根核验器拒:E_REGISTRY{root},零装配(wirePipeline 未调用)、零适配器请求、没有 start / run 目录', async () => {
+    const w = await w9World();
+    const r = await settle9(w.run(() => Promise.reject(new Error('no'))));
+    expect(r).toEqual({ ok: false, code: 'E_REGISTRY', reason: 'root' });
+    expect(wireSpy.calls).toHaveLength(0);
+    expect(w.t.adapterCalls).toBe(0);
+    expect(w.s.mem.exists(startPathOf())).toBe(false);
+    expect(w.s.mem.exists(`${W9_REG}/${W9_RUN}`)).toBe(false);
+  });
+  it('登记落盘失败(写登记根下的任一路径):E_REGISTRY{start_io},零装配、零请求、没有 result', async () => {
+    const w = await w9World();
+    const inner = w.s.mem;
+    const failing = new Proxy(inner, {
+      get(t, k, r) {
+        const v = Reflect.get(t, k, r) as unknown;
+        if (typeof v !== 'function') return v;
+        return (...a: unknown[]) => {
+          const writes =
+            k === 'mkdir' || k === 'link' || k === 'rename' || (k === 'open' && a[1] !== 'read');
+          if (writes && String(a[0]).startsWith(W9_REG)) return Promise.reject(new Error('io'));
+          return (v as (...x: unknown[]) => unknown).apply(t, a);
+        };
+      },
+    });
+    w.host.fs = failing;
+    const r = await settle9(w.run());
+    expect(r).toEqual({ ok: false, code: 'E_REGISTRY', reason: 'start_io' });
+    expect(wireSpy.calls).toHaveLength(0);
+    expect(w.t.adapterCalls).toBe(0);
+    expect(inner.exists(startPathOf())).toBe(false);
+    expect(inner.exists(resultPathOf())).toBe(false);
+  });
+  it('同 run_id 第二次:E_REGISTRY{run_id_reused},在登记之前:不再装配、不再请求、start 字节不变', async () => {
+    const w = await w9World();
+    await settle9(w.run());
+    // 先断言第一次已登记(start 已落盘),再取字节:第一次被拒时以断言失败呈现,不让读文件的错误原样冒出
+    expect(w.s.mem.exists(startPathOf())).toBe(true);
+    const bytes = Buffer.from(w.s.mem.readBytes(startPathOf()));
+    const calls = w.t.adapterCalls;
+    const wired = wireSpy.calls.length;
+    expect(wired).toBe(1);
+    const r = await settle9(w.run());
+    expect(r).toEqual({ ok: false, code: 'E_REGISTRY', reason: 'run_id_reused' });
+    expect(wireSpy.calls).toHaveLength(wired);
+    expect(w.t.adapterCalls).toBe(calls);
+    expect(Buffer.from(w.s.mem.readBytes(startPathOf())).equals(bytes)).toBe(true);
+  });
+  it('成对核对:真通过物不带登记输入 / 登记输入不带通过物 -> 拒,零适配器工厂', async () => {
+    const w = await w9World();
+    const noReal = await settle9(cmdBuild(w.host, w.s.cfg, W9_CMD, true, w.pass));
+    expect(noReal).toEqual({ ok: false, code: 'E_REAL_CORPUS_GATE', reason: 'attempt_wiring' });
+    const noPass = await settle9(
+      cmdBuild(w.host, w.s.cfg, W9_CMD, true, undefined, {
+        flags: { run_id: W9_RUN, registry_root: W9_REG },
+        verifyRoot: () => Promise.resolve(),
+      }),
+    );
+    expect(noPass).toEqual({ ok: false, code: 'E_REAL_CORPUS_GATE', reason: 'attempt_wiring' });
+    expect(w.t.factories).toBe(0);
+    expect(wireSpy.calls).toHaveLength(0);
+    expect(w.s.mem.exists(startPathOf())).toBe(false);
+  });
+  it('工具提交变量缺失 / 形状错:在登记之前拒(E_CONFIG),零 start、零装配', async () => {
+    for (const bad of [undefined, 'XYZ', 'C'.repeat(40)]) {
+      const w = await w9World();
+      const h = hostOf(w.s, { KW_TOOL_COMMIT_SHA: bad });
+      Object.assign(h.host, {
+        stdout: () => undefined,
+        stderr: () => undefined,
+        httpTransportFactory: () => ({}),
+        httpAdapterFactories: { gateway: w.host.httpAdapterFactories?.gateway },
+      });
+      const r = await settle9(
+        cmdBuild(h.host, w.s.cfg, W9_CMD, true, w.pass, {
+          flags: { run_id: W9_RUN, registry_root: W9_REG },
+          verifyRoot: () => Promise.resolve(),
+        }),
+      );
+      expect(r, String(bad)).toEqual({ ok: false, code: 'E_CONFIG', reason: 'bad_value' });
+      expect(w.s.mem.exists(startPathOf()), String(bad)).toBe(false);
+      expect(wireSpy.calls, String(bad)).toHaveLength(0);
+    }
+  });
+});
+
+describe('KW5 W9:Q3 闸(responses + 非回环)对 kw build 的条件解除', () => {
+  it('受闸入口 approveForRegisteredBuild 放行并按审批装配;旧入口 approveForRealBuild 对同一通过物仍拒 responses_remote_blocked(零工厂)', async () => {
+    const { s, host } = await legit({ protocol: 'responses' });
+    const pass = await s.run('build');
+    const calls: string[] = [];
+    Object.assign(host, {
+      httpTransportFactory: () => (calls.push('transport'), {}),
+      httpAdapterFactories: {
+        gateway: () => (
+          calls.push('adapter'),
+          { id: 'x', bound: 'enforced', inputUpperBound: () => 0, call: async () => ({}) }
+        ),
+      },
+    });
+    // 旧入口先试:拒绝且零构造
+    expect(gateReasonOf(() => approveForRealBuild(s.cfg, host, pass))).toBe(
+      'responses_remote_blocked',
+    );
+    expect(calls).toEqual([]);
+    // 受闸入口:放行,构造一次
+    // 先显式断言「应放行」:被拒时以断言失败呈现(而不是抛出的 KwError)
+    let a!: ReturnType<typeof approveForRegisteredBuild>;
+    expect(
+      gateReasonOf(() => {
+        a = approveForRegisteredBuild(s.cfg, host, pass);
+      }),
+    ).toBe('NO_ERROR');
+    expect(calls).toEqual(['transport', 'adapter']);
+    // 发送侧同口径放行(不是空端点):目的地仍钉死在通过物的端点
+    const dest = a.resolveDestination().endpoint;
+    expect(dest).not.toBe('');
+    expect(dest).toBe(a.dest.endpoint);
+    expect((splitEndpoint(dest) as { origin: string }).origin).toBe(
+      (splitEndpoint(pass.endpoint) as { origin: string }).origin,
+    );
+    expect(a.categories).toEqual([pass.corpus.lock.category]);
+  });
+  it('受闸入口仍核通过物品牌(伪造 -> 拒);正常通过物照常装配', async () => {
+    const { s, host } = await legit();
+    const pass = await s.run('build');
+    Object.assign(host, {
+      httpTransportFactory: () => ({}),
+      httpAdapterFactories: { gateway: () => ({}) },
+    });
+    const fake = { kind: 'build', corpus: { source: s.cfg.sources[0], files: new Map() } };
+    expect(gateReasonOf(() => approveForRegisteredBuild(s.cfg, host, fake as never))).toBe('pass');
+    expect(() => approveForRegisteredBuild(s.cfg, host, pass)).not.toThrow();
+  });
+});
+
+/** `E_CONFIG{model.protocol,...}` 与 `E_REAL_CORPUS_GATE{reason}` 的原因取值。 */
+function gateReasonOf(f: () => unknown): string {
+  try {
+    f();
+  } catch (e) {
+    const x = e as { detail?: Record<string, unknown> };
+    return String(x.detail?.['reason']);
+  }
+  return 'NO_ERROR';
+}
+
+describe('KW5 W9:runCli 的 build 真路径旗标', () => {
+  const rows: Array<[string, string[], string, string]> = [
+    ['缺 --run-id', ['--registry-root', W9_REG], 'build_args_missing', '--run-id'],
+    ['缺 --registry-root', ['--run-id', W9_RUN], 'build_args_missing', '--registry-root'],
+    ['两个都缺', [], 'build_args_missing', '--run-id'],
+    [
+      'run_id 形状错',
+      ['--run-id', 'Bad_ID', '--registry-root', W9_REG],
+      'build_args_invalid',
+      '--run-id',
+    ],
+    [
+      '登记根相对路径',
+      ['--run-id', W9_RUN, '--registry-root', 'reg'],
+      'build_args_invalid',
+      '--registry-root',
+    ],
+  ];
+  it.each(rows)(
+    '%s -> E_REFUSED(退出码 3):任何环境变量读取次数为 0(pin / 端点 / key 都没碰)、零写入、零工厂',
+    async (_n, flags, reason, flag) => {
+      const { s, host, reads } = await legit();
+      const out: string[] = [];
+      const err: string[] = [];
+      const factories: string[] = [];
+      const spy = (n: string) => (): never => {
+        factories.push(n);
+        throw new Error(`factory called: ${n}`);
+      };
+      Object.assign(host, {
+        stdout: (t: string) => void out.push(t),
+        stderr: (t: string) => void err.push(t),
+        httpTransportFactory: spy('transport'),
+        httpAdapterFactories: { gateway: spy('gateway'), 'claude-api': spy('claude-api') },
+      });
+      const before = s.mem.walk('/').join('\n');
+      cfgOverride.value = { cfg: s.cfg, configPath: CONFIG_PATH };
+      let code: number;
+      try {
+        code = await runCli(['build', '--config', CONFIG_PATH, ...flags], host);
+      } finally {
+        cfgOverride.value = undefined;
+      }
+      expect(code).toBe(3);
+      expect(err.join('')).toContain('E_REFUSED');
+      expect(err.join('')).toContain(reason);
+      expect(err.join('')).toContain(flag);
+      expect(out).toEqual([]);
+      expect(reads).toEqual([]);
+      expect(factories).toEqual([]);
+      expect(s.mem.walk('/').join('\n')).toBe(before);
+    },
+  );
+  it('旗标齐全且合法:通过旗标校验后才读带外摘要(env 读取开始),生产预算端口按额度核对(场景确认的计划摘要不符):退出码 3、plan_changed,登记根下零写入', async () => {
+    const { s, host, reads } = await legit();
+    s.mem.mkdirp(W9_REG, 0o700);
+    const err: string[] = [];
+    Object.assign(host, { stdout: () => undefined, stderr: (t: string) => void err.push(t) });
+    const before = s.mem.walk('/').join('\n');
+    cfgOverride.value = { cfg: s.cfg, configPath: CONFIG_PATH };
+    try {
+      expect(await runCli(['build', '--config', CONFIG_PATH, ...REG_FLAGS], host)).toBe(3);
+    } finally {
+      cfgOverride.value = undefined;
+    }
+    expect(err.join('')).toBe('error: E_REAL_BUDGET_UNCONFIRMED {"part":"plan_changed"}\n');
+    expect(reads).toContain('KW_REAL_PIN_LOCK');
+    expect(s.mem.walk('/').join('\n')).toBe(before);
+    expect(s.mem.exists(`${W9_REG}/${W9_RUN}`)).toBe(false);
   });
 });

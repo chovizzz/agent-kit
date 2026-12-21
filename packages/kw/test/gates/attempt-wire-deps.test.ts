@@ -3,15 +3,16 @@ import { srcFiles } from '../helpers/deps.js';
 
 /**
  * KW5 W4(CONTRACT §19.26-w4)的接线依赖闸:
- * - `allowRemoteResponses: true` 只有一个传入点:`cli/compose.ts` 的 `approveForSyntheticBatch`(合成批受闸入口,W6);`approveForRealBuild` 不传、egress 为 gated。
- * - 真装配的 `attempt: null`(未接登记)只许出现在 cli/main.ts 一处,接线块换成真能力后应归零。
+ * - `allowRemoteResponses: true` 只有两个传入点,都在 `cli/compose.ts`:`approveForSyntheticBatch`(合成批受闸入口,W6)与私有的 `realBuildApproval`
+ *   (按布尔位条件传入,KW5 W9 对 build 的条件解除);`approveForRealBuild` 恒传 false(旧入口仍拦),只有 `approveForRegisteredBuild` 传 true,且它的唯一调用方是 cli/main.ts。
+ * - 真装配的 `attempt: null`(未接登记)在 W9 之后 `src/` 内归零(`kw build` 真路径恒传登记库签发的能力)。
  */
 const strip = (s: string): string =>
   s.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/(^|[^:])\/\/.*$/gm, '$1');
 const src = (rel: string): string => strip(srcFiles().find((f) => f.rel === rel)?.text ?? '');
 
-describe('依赖闸:attempt / 远端 responses 判别(KW5 W4)', () => {
-  it('只有 compose 的 approveForSyntheticBatch 传入 allowRemoteResponses: true;compose 里另有类型声明与读取', () => {
+describe('依赖闸:attempt / 远端 responses 判别(KW5 W4 / W9)', () => {
+  it('allowRemoteResponses: true 只在 compose 的两处传入:合成批入口与 build 的条件位(realBuildApproval);compose 里另有类型声明与读取', () => {
     const passers = srcFiles()
       .filter((f) => /\ballowRemoteResponses\s*:\s*true\b/.test(strip(f.text)))
       .map((f) => f.rel);
@@ -19,25 +20,53 @@ describe('依赖闸:attempt / 远端 responses 判别(KW5 W4)', () => {
     expect(passers).toEqual(['cli/compose.ts']);
     const code = src('cli/compose.ts');
     expect(code).toMatch(/allowRemoteResponses\?:\s*true/);
-    const at = code.indexOf('export function approveForSyntheticBatch');
-    const end = code.indexOf('export function timerOf');
-    expect(at).toBeGreaterThanOrEqual(0);
-    expect(end).toBeGreaterThan(at);
-    // 传入点恰一处,且在合成批入口的函数体内
+    const synthAt = code.indexOf('export function approveForSyntheticBatch');
+    const synthEnd = code.indexOf('export function timerOf');
+    const realAt = code.indexOf('function realBuildApproval');
+    expect(synthAt).toBeGreaterThanOrEqual(0);
+    expect(synthEnd).toBeGreaterThan(synthAt);
+    expect(realAt).toBeGreaterThanOrEqual(0);
+    expect(synthAt).toBeGreaterThan(realAt);
     const all = [...code.matchAll(/\ballowRemoteResponses\s*:\s*true\b/g)].map((m) => m.index);
-    expect(all).toHaveLength(1);
-    expect(all[0]).toBeGreaterThan(at);
-    expect(all[0]).toBeLessThan(end);
+    expect(all).toHaveLength(2);
+    // 传入点各一处:一处在 build 的条件位函数体内,一处在合成批入口的函数体内
+    expect(all[0]).toBeGreaterThan(realAt);
+    expect(all[0]).toBeLessThan(synthAt);
+    expect(all[1]).toBeGreaterThan(synthAt);
+    expect(all[1]).toBeLessThan(synthEnd);
+    // build 一侧是条件传入(布尔位),不是无条件
+    const helper = code.slice(realAt, synthAt);
+    expect(helper).toMatch(/remoteResponses\s*\?\s*\{\s*allowRemoteResponses\s*:\s*true/);
   });
-  it('approveForRealBuild 的装配范围:egress gated,不含 allowRemoteResponses', () => {
+  it('approveForRealBuild 恒传 false(旧入口仍拦);approveForRegisteredBuild 传 true;二者共用 egress gated 的同一份装配', () => {
     const code = src('cli/compose.ts');
     const at = code.indexOf('export function approveForRealBuild');
-    const end = code.indexOf('export function approveForSyntheticBatch');
+    const mid = code.indexOf('export function approveForRegisteredBuild');
+    const helperAt = code.indexOf('function realBuildApproval');
     expect(at).toBeGreaterThanOrEqual(0);
-    expect(end).toBeGreaterThan(at);
-    const body = code.slice(at, end);
-    expect(body).toMatch(/egress:\s*'gated'/);
-    expect(body).not.toMatch(/allowRemoteResponses/);
+    expect(mid).toBeGreaterThan(at);
+    expect(helperAt).toBeGreaterThan(mid);
+    const oldBody = code.slice(at, mid);
+    expect(oldBody).toMatch(/realBuildApproval\(cfg,\s*host,\s*pass,\s*false\)/);
+    expect(oldBody).not.toMatch(/allowRemoteResponses|true/);
+    const newBody = code.slice(mid, helperAt);
+    expect(newBody).toMatch(/realBuildApproval\(cfg,\s*host,\s*pass,\s*true\)/);
+    // 私有装配函数在 compose 内只有 1 处定义 + 2 处调用(旧入口 false / 受闸入口 true):多出第三个调用点即绕过 Q3 闸
+    expect(strip(code).match(/\brealBuildApproval\(/g)).toHaveLength(3);
+    const synthAt = code.indexOf('export function approveForSyntheticBatch');
+    expect(code.slice(helperAt, synthAt)).toMatch(/egress:\s*'gated'/);
+  });
+  it('approveForRegisteredBuild 的调用方只有 cli/main.ts', () => {
+    const callers = srcFiles()
+      .filter((f) => /\bapproveForRegisteredBuild\b/.test(strip(f.text)))
+      .map((f) => f.rel)
+      .sort();
+    expect(callers).toEqual(['cli/compose.ts', 'cli/main.ts']);
+    // 对照:旧入口 approveForRealBuild 在 src 内只有 compose 自己(main 不再直接用)
+    const old = srcFiles()
+      .filter((f) => /\bapproveForRealBuild\b/.test(strip(f.text)))
+      .map((f) => f.rel);
+    expect(old).toEqual(['cli/compose.ts']);
   });
   it('approveForJudgeEval 的装配范围:egress loopback_replay', () => {
     const code = src('cli/compose.ts');
@@ -48,15 +77,28 @@ describe('依赖闸:attempt / 远端 responses 判别(KW5 W4)', () => {
     const body = code.slice(at, end);
     expect(body).toMatch(/egress:\s*'loopback_replay'/);
   });
-  it('wirePipeline 真装配的 attempt:null 只出现在 cli/main.ts', () => {
+  it('wirePipeline 真装配的 attempt:null 在 src 内零处(W9:kw build 真路径已接登记)', () => {
+    // MUTATION-ANCHOR: M-WIRE-BUILD-NO-NULL-ATTEMPT(main.ts 的真路径退回 attempt: null -> 本断言红)
     const nulls = srcFiles()
       .filter((f) => /\battempt\s*:\s*null\b/.test(strip(f.text)))
       .map((f) => f.rel);
-    expect(nulls).toEqual(['cli/main.ts']);
+    expect(nulls).toEqual([]);
+    // 检查器负例:有 null 的源文本会被发现
+    expect(/\battempt\s*:\s*null\b/.test(strip('const r = { attempt: null };'))).toBe(true);
+    expect(/\battempt\s*:\s*null\b/.test(strip('// attempt: null 只在注释里'))).toBe(false);
   });
   it('registry/attempt 的值导入者:cli/leak-scan.ts 与 cli/attempt-wire.ts;compose 只经 attempt-wire 取守卫', () => {
     const compose = srcFiles().find((f) => f.rel === 'cli/compose.ts')?.text ?? '';
     expect(/from\s+'\.\.\/registry\//.test(compose)).toBe(false);
     expect(/from\s+'\.\/attempt-wire\.js'/.test(compose)).toBe(true);
+  });
+  it('build 真路径的登记 / 终态模块不直接引 registry/(只经 attempt-wire 的类型与注入端口)', () => {
+    for (const rel of ['cli/build-attempt.ts', 'cli/build-flags.ts', 'cli/main.ts']) {
+      const code = src(rel);
+      expect(/from\s+'\.\.\/registry\//.test(code), rel).toBe(false);
+      expect(/\b(registerAttemptStart|recordResult|assertAttemptCurrent)\b/.test(code), rel).toBe(
+        false,
+      );
+    }
   });
 });
