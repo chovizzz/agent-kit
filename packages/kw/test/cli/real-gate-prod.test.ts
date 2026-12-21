@@ -172,6 +172,29 @@ describe('生产额度端口(build 换线):按额度放行,探测语义与 §19.
     expect(await code(() => port.approve(reqOf(plan())))).toBe(U('ledger_unreadable'));
   });
 
+  it('守卫解析时探测正常、重探账本目录时才抛非「不存在」错误 -> 上抛,端口拒为 ledger_unreadable(不当 0)', async () => {
+    const cli = cliEnv();
+    const cfg = cfgOf();
+    await guardOf(cfg, cli.host).createPrivateDir(DATA);
+    let hits = 0;
+    const real = cli.host.fs;
+    const fs = new Proxy(real, {
+      get(t, k) {
+        if (k === 'lstat')
+          return (p: string) => {
+            if (p !== LEDGER) return t.lstat(p);
+            hits += 1;
+            return hits >= 2 ? Promise.reject(new Error('probe-io')) : t.lstat(p);
+          };
+        const v = Reflect.get(t, k) as unknown;
+        return typeof v === 'function' ? (v as (...a: unknown[]) => unknown).bind(t) : v;
+      },
+    });
+    const port = productionRealBudgetPortOf({ ...cli.host, fs }, cfg);
+    expect(await code(() => port.approve(reqOf(plan())))).toBe(U('ledger_unreadable'));
+    expect(hits).toBe(2);
+  });
+
   it('账本目录是符号链接(或其它非目录)-> ledger_unreadable,不在链接目标里建锁 / 写任何东西', async () => {
     const cli = cliEnv();
     const cfg = cfgOf();
