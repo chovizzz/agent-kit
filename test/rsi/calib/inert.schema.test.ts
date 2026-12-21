@@ -130,6 +130,8 @@ const REPORT_PLACES: Place[] = [
   { name: 'missingness', at: (r) => r.missingness },
 ];
 
+type AppendixStatus = 'pass' | 'fail' | 'missing';
+
 describe('评估日志:任一层、任一正向键名都被拒(R21-25.2)', () => {
   it('基线合法;键集合里没有任何正向字样', () => {
     expect(journalOk(journalLine())).toBe(true);
@@ -147,22 +149,20 @@ describe('评估日志:任一层、任一正向键名都被拒(R21-25.2)', () =>
   });
 
   it('属性:在随机一层插入随机正向键(任意取值)→ 一律拒绝;不插入则仍通过', () => {
-    const out = fc.check(
-      fc.property(
-        fc.constantFrom(...POSITIVE_KEYS),
-        fc.constantFrom(...JOURNAL_PLACES),
-        fc.oneof(fc.integer(), fc.boolean(), fc.constant(null), fc.string({ maxLength: 8 })),
-        (key, place, value) => {
-          const clean = journalLine();
-          expect(journalOk(clean)).toBe(true);
+    // 键 × 位置的有限笛卡尔积:确定性全遍历(不靠随机采样)
+    let n = 0;
+    for (const key of POSITIVE_KEYS) {
+      for (const place of JOURNAL_PLACES) {
+        for (const value of [1, true, null, 'x']) {
+          expect(journalOk(journalLine()), `${place.name}.${key}`).toBe(true);
           const dirty = journalLine();
           place.at(dirty)[key] = value;
-          return !journalOk(dirty);
-        },
-      ),
-      { seed: SEED, numRuns: 300 },
-    );
-    expect(out.failed, fc.defaultReportMessage(out) ?? '').toBe(false);
+          expect(journalOk(dirty), `${place.name}.${key}=${String(value)} 应被拒`).toBe(false);
+          n++;
+        }
+      }
+    }
+    expect(n).toBe(POSITIVE_KEYS.length * JOURNAL_PLACES.length * 4);
   });
 
   it('日志里的计数只有会话数与主判据事件数,没有「采纳」类计数(arms 键集合固定)', () => {
@@ -199,23 +199,28 @@ describe('校准报告:正向字段只允许顶层 would_adopt 计数位(R21-25.
   });
 
   it('属性:任一嵌套层插入任意正向键 → 拒绝(含 would_adopt 出现在非顶层)', () => {
-    const out = fc.check(
-      fc.property(
-        fc.constantFrom(...POSITIVE_KEYS),
-        fc.constantFrom(...REPORT_PLACES),
-        fc.oneof(fc.integer({ min: 0, max: 9 }), fc.boolean(), fc.constant(null)),
-        (key, place, value) => {
+    // 确定性全遍历
+    let tested = 0;
+    let skipped = 0;
+    for (const key of POSITIVE_KEYS) {
+      for (const place of REPORT_PLACES) {
+        for (const value of [0, 1, true, null]) {
           const dirty = report();
           const target = place.at(dirty);
           // 契约本来就有的计数键(如 false_adopt 块里的 adopted)不是「插入」,跳过
-          if (key in target) return true;
+          if (key in target) {
+            skipped++;
+            continue;
+          }
           target[key] = value;
-          return !reportOk(dirty);
-        },
-      ),
-      { seed: SEED, numRuns: 400 },
-    );
-    expect(out.failed, fc.defaultReportMessage(out) ?? '').toBe(false);
+          expect(reportOk(dirty), `${place.name}.${key}=${String(value)} 应被拒`).toBe(false);
+          tested++;
+        }
+      }
+    }
+    // 跳过的恰是契约自带的 adopted 计数位(strict_null / hidden_harm[0] 各 4 个取值),其余全测
+    expect(skipped).toBe(8);
+    expect(tested).toBe(POSITIVE_KEYS.length * REPORT_PLACES.length * 4 - 8);
   });
 
   it('属性:顶层插入 would_adopt 以外的正向键 → 拒绝', () => {
@@ -245,11 +250,14 @@ describe('校准报告:正向字段只允许顶层 would_adopt 计数位(R21-25.
           fc.boolean(),
           fc.constant('3'),
         ),
-        (appendixStatus, value) => {
+        fc.constantFrom<'complete' | 'incomplete'>('complete', 'incomplete'),
+        (appendixStatus, value, status) => {
           const r = report();
-          r.status = 'incomplete';
-          r.false_adopt = null;
-          r.noninferiority = null;
+          r.status = status;
+          if (status === 'incomplete') {
+            r.false_adopt = null;
+            r.noninferiority = null;
+          }
           r.criteria = RSI_CALIB_CRITERIA.map((id) => ({
             id,
             status: id === 'appendix_complete' ? appendixStatus : 'fail',
@@ -258,11 +266,28 @@ describe('校准报告:正向字段只允许顶层 would_adopt 计数位(R21-25.
           }));
           r.would_adopt = value;
           const isNonNegInt = typeof value === 'number' && Number.isInteger(value) && value >= 0;
-          const expected = value === null || (appendixStatus === 'pass' && isNonNegInt);
+          const wouldAdoptOk = value === null || (appendixStatus === 'pass' && isNonNegInt);
+          // 契约另有一条:complete ⇒ 没有 missing 项(与 would_adopt 规则相互独立,这里一并算进期望)
+          const expected = wouldAdoptOk && !(status === 'complete' && appendixStatus === 'missing');
           return reportOk(r) === expected;
         },
       ),
-      { seed: SEED, numRuns: 400 },
+      {
+        seed: SEED,
+        numRuns: 400,
+        examples: (['complete', 'incomplete'] as const).flatMap((st) =>
+          (
+            [
+              ['pass', 0],
+              ['pass', -1],
+              ['fail', 0],
+              ['missing', 0],
+              ['pass', 1.5],
+              ['pass', 3],
+            ] as const
+          ).map(([a, v]): [AppendixStatus, number, 'complete' | 'incomplete'] => [a, v, st]),
+        ),
+      },
     );
     expect(out.failed, fc.defaultReportMessage(out) ?? '').toBe(false);
   });
@@ -294,7 +319,22 @@ describe('校准报告:正向字段只允许顶层 would_adopt 计数位(R21-25.
           return ok === (allPass && status === 'complete');
         },
       ),
-      { seed: SEED, numRuns: 300, examples: [[RSI_CALIB_CRITERIA.map(() => 'pass'), 'complete']] },
+      {
+        seed: SEED,
+        numRuns: 300,
+        examples: [
+          // 8 项全 pass:complete 被接受,incomplete 被拒
+          [RSI_CALIB_CRITERIA.map(() => 'pass'), 'complete'],
+          [RSI_CALIB_CRITERIA.map(() => 'pass'), 'incomplete'],
+          // 8 组单点非 pass(其余 pass)+ complete:任何一项漏检都会被抓到
+          ...RSI_CALIB_CRITERIA.flatMap((_, i) =>
+            (['fail', 'missing'] as const).map((s): [string[], string] => [
+              RSI_CALIB_CRITERIA.map((__, j) => (i === j ? s : 'pass')),
+              'complete',
+            ]),
+          ),
+        ],
+      },
     );
     expect(out.failed, fc.defaultReportMessage(out) ?? '').toBe(false);
     // 两个分支都真的走到:全 pass + complete 被接受(显式样例),其余被拒

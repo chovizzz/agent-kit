@@ -256,6 +256,13 @@ describe('守卫能抓到违规(运行时构造的临时夹具树)', () => {
       alias: "const r = require;\nexport const x = r('./calib/sim.js');\n",
       resolveProp: "export const x = require.resolve('./calib/sim.js');\n",
       passed: 'export const x = [1].map(require);\n',
+      templateKey: "export const x = globalThis[`require`]('./calib/sim.js');\n",
+      bindingString: "const { 'createRequire': c } = globalThis;\nexport const x = c;\n",
+      bindingRequire: 'const { require: r } = globalThis;\nexport const x = r;\n',
+      importString: "import { 'createRequire' as c } from 'node:module';\nexport const x = c;\n",
+      exportString: "export { 'createRequire' as c } from 'node:module';\n",
+      aliasedProp: "const r = module.require;\nexport const x = r('./calib/sim.js');\n",
+      commaCall: "export const x = (0, globalThis.require)('./calib/sim.js');\n",
       moduleRequire: "export const x = module.require('./calib/sim.js');\n",
       globalRequire: "export const x = globalThis['require']('./calib/sim.js');\n",
       subscriptCreate:
@@ -269,7 +276,7 @@ describe('守卫能抓到违规(运行时构造的临时夹具树)', () => {
     const direct = await audit({
       ...CLEAN,
       'src/rsi/worker-entry.ts':
-        "import { shared } from './shared.js';\nexport const x = [shared, require('./shared.js'), { require: 1 }.require];\n",
+        "import { shared } from './shared.js';\nexport const x = [shared, require('./shared.js'), { require: 1 }];\n",
     });
     expect(direct.unresolved).toEqual([]);
   });

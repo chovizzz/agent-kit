@@ -10,6 +10,12 @@
  *  - 任何 `createRequire` 标识符、以及不是「直接调用」的 `require` 引用(别名、传参、`require.resolve` 等)、`x.require(...)` 属性调用、
  *    下标 / 计算属性写法的 `['require']` `['createRequire']` 都记入 `unresolved`:经它们产生的导入看不见。
  *  - 相对说明符解析不到文件、或动态导入 / require 的实参不是字面量 → 记入 `unresolved`(来源不可知,fail-closed:调用方须判空)。
+ *  - 任何名为 `require` 的属性读取(`x.require`、`module.require`、`(0, globalThis.require)(...)`)一律记入 `unresolved`,不论接收方是什么、是否被调用;
+ *    取舍:`{ require: 1 }.require` 这类无害读取也会被报(宁可多报;仓库真实树里没有任何 `require` 引用,由 imports 测试的真实树用例保证 `unresolved` 为空)。
+ *    对象字面量里的 `require` 键、方法名、声明名本身不报。
+ *  - 字符串 / 无插值模板键 `'require'` `'createRequire'` 出现在下标、计算属性名、解构的 propertyName、import / export specifier 的 propertyName 位置,同样记入 `unresolved`。
+ * 威胁模型(如实):防的是「误接线」(有人顺手把 calib/ 接进生产闭包),不是对抗性混淆;能写出任意拼接 / eval 的人不在本审计的防护范围内。
+ * 正向判定在运行期的惰性由常量 `RSI_DECIDE_BETTER_ENABLED` 恒为假兜底,本审计与它互补、不替代。
  * 局限(如实):静态审计,不证明运行时数据流;经运行时拼出的路径只能靠 `unresolved` 暴露。
  */
 import * as path from 'node:path';
@@ -59,19 +65,18 @@ export function specifiersOf(rel: string, text: string): Array<string | null> {
       const isDyn = n.expression.kind === ts.SyntaxKind.ImportKeyword;
       const isReq = ts.isIdentifier(n.expression) && n.expression.text === 'require';
       if (isDyn || isReq) out.push(literalOf(n.arguments[0]) ?? null);
-      // module.require(...) / globalThis.require(...) 这类属性调用:看不见目标
-      else if (
-        ts.isPropertyAccessExpression(n.expression) &&
-        n.expression.name.text === 'require'
-      ) {
-        out.push(null);
-      }
+      // 属性型 `x.require`(调用与否)由下面的标识符分支统一处理
     } else if (
-      ts.isStringLiteral(n) &&
+      (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n)) &&
       (n.text === 'require' || n.text === 'createRequire') &&
-      (ts.isElementAccessExpression(n.parent) || ts.isComputedPropertyName(n.parent))
+      ((ts.isElementAccessExpression(n.parent) && n.parent.argumentExpression === n) ||
+        ts.isComputedPropertyName(n.parent) ||
+        ((ts.isBindingElement(n.parent) ||
+          ts.isImportSpecifier(n.parent) ||
+          ts.isExportSpecifier(n.parent)) &&
+          n.parent.propertyName === n))
     ) {
-      // mod['createRequire'](...) / globalThis['require'](...) / { ['createRequire']: cr } = mod
+      // mod['createRequire'](...) / globalThis[`require`] / { ['createRequire']: cr } = mod / { 'require': r } = g / import { 'createRequire' as c }
       out.push(null);
     } else if (ts.isIdentifier(n)) {
       if (n.text === 'createRequire') out.push(null);
@@ -83,11 +88,10 @@ export function specifiersOf(rel: string, text: string): Array<string | null> {
   return out;
 }
 
-/** `require` 标识符是否是「值引用」(而非直接调用的被调方、属性名、声明名) */
+/** `require` 标识符是否是「值引用」(而非直接调用的被调方、对象字面量键 / 方法名 / 声明名;`x.require` 属性读取算引用) */
 function isRequireReference(n: ts.Identifier): boolean {
   const p = n.parent;
   if (ts.isCallExpression(p) && p.expression === n) return false;
-  if (ts.isPropertyAccessExpression(p) && p.name === n) return false;
   if (
     (ts.isVariableDeclaration(p) ||
       ts.isParameter(p) ||

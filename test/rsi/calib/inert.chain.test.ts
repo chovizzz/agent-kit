@@ -189,7 +189,10 @@ const CALM_EXAMPLE: Scenario = {
 /** 深度遍历,收集 [路径, 值];遇到函数值直接记录(断言实际值里不含函数) */
 function walk(v: unknown, at: string, out: Array<[string, unknown]>, depth = 0): void {
   out.push([at, v]);
-  if (depth > 12 || v === null || typeof v !== 'object') return;
+  if (v === null || typeof v !== 'object') return;
+  // fail-closed:看不见的容器 / 过深的嵌套直接让断言失败,不静默跳过
+  if (v instanceof Map || v instanceof Set) throw new Error(`${at}: walk 不遍历 Map / Set`);
+  if (depth > 32) throw new Error(`${at}: 嵌套超过 32 层`);
   for (const [k, x] of Object.entries(v)) walk(x, `${at}.${k}`, out, depth + 1);
 }
 const POSITIVE_KEY = /better|adopt|improv/i;
@@ -582,6 +585,37 @@ export function unionMembers(
   return { lits: lits.sort(), other: other.sort() };
 }
 
+/** 文件里恰有一个名为 SegmentAnalysis 的导入,且是 `./analyze.js` 的具名导入(无别名),且没有同名本地声明 */
+export function segmentAnalysisFromAnalyze(text: string): boolean {
+  const sf = ts.createSourceFile('x.ts', text, ts.ScriptTarget.Latest, true);
+  let named = 0;
+  let good = 0;
+  let declared = 0;
+  for (const st of sf.statements) {
+    if (
+      ts.isInterfaceDeclaration(st) ||
+      ts.isTypeAliasDeclaration(st) ||
+      ts.isClassDeclaration(st)
+    ) {
+      if (st.name?.text === 'SegmentAnalysis') declared++;
+    }
+    if (!ts.isImportDeclaration(st) || st.importClause === undefined) continue;
+    const c = st.importClause;
+    const from = ts.isStringLiteral(st.moduleSpecifier) ? st.moduleSpecifier.text : '';
+    if (c.name?.text === 'SegmentAnalysis') named++;
+    const nb = c.namedBindings;
+    if (nb !== undefined && ts.isNamespaceImport(nb) && nb.name.text === 'SegmentAnalysis') named++;
+    if (nb !== undefined && ts.isNamedImports(nb)) {
+      for (const el of nb.elements) {
+        if (el.name.text !== 'SegmentAnalysis') continue;
+        named++;
+        if (from === './analyze.js' && el.propertyName === undefined) good++;
+      }
+    }
+  }
+  return named === 1 && good === 1 && declared === 0;
+}
+
 describe('② 分析结论的 kind 集合不含正向值', () => {
   it('SegmentAnalysis.kind 恰为 {harm, no_harm, no_decision},positive 恰为 not_decidable(静态抽取自类型声明)', async () => {
     const text = await readText(`${REPO_ROOT}/src/rsi/analysis/analyze.ts`);
@@ -596,7 +630,7 @@ describe('② 分析结论的 kind 集合不含正向值', () => {
   it('AnalysisOutcome 的 kind:除 SegmentAnalysis 外只有 unavailable / paused', async () => {
     const text = await readText(`${REPO_ROOT}/src/rsi/analysis/run.ts`);
     // 白名单里的 SegmentAnalysis 必须真的来自 analyze.ts(而不是在本文件里本地重定义)
-    expect(text).toMatch(/import\s*\{[^}]*\bSegmentAnalysis\b[^}]*\}\s*from\s*'\.\/analyze\.js'/);
+    expect(segmentAnalysisFromAnalyze(text)).toBe(true);
     expect(unionMembers(text, 'SegmentAnalysis', 'kind', []).other).toEqual([
       '<找不到声明 SegmentAnalysis>',
     ]);
@@ -676,6 +710,33 @@ describe('② 分析结论的 kind 集合不含正向值', () => {
           .length,
       ).toBeGreaterThan(0);
     });
+  });
+
+  it('SegmentAnalysis 导入核对(AST):别名导入、注释伪造、错误来源、重复同名、本地重定义都不通过', () => {
+    const ok = "import { analyzeSegment, type SegmentAnalysis } from './analyze.js';\n";
+    expect(segmentAnalysisFromAnalyze(ok)).toBe(true);
+    for (const bad of [
+      "import { Other as SegmentAnalysis } from './analyze.js';\n",
+      "// import { SegmentAnalysis } from './analyze.js';\nimport { x } from './analyze.js';\n",
+      "import { SegmentAnalysis } from './other.js';\n",
+      `${ok}import type { SegmentAnalysis } from './other.js';\n`,
+      `${ok}type SegmentAnalysis = { kind: 'better' };\n`,
+      "import SegmentAnalysis from './analyze.js';\n",
+      "import * as SegmentAnalysis from './analyze.js';\n",
+      '',
+    ]) {
+      expect(segmentAnalysisFromAnalyze(bad), bad).toBe(false);
+    }
+  });
+
+  it('walk 自检:Map / Set / 过深嵌套抛错,普通对象正常', () => {
+    const out: Array<[string, unknown]> = [];
+    expect(() => walk({ a: new Map([[1, 2]]) }, '$', out)).toThrow();
+    expect(() => walk({ a: new Set([1]) }, '$', out)).toThrow();
+    let deep: Record<string, unknown> = {};
+    for (let i = 0; i < 40; i++) deep = { x: deep };
+    expect(() => walk(deep, '$', out)).toThrow();
+    expect(() => walk({ a: [1, { b: 'c' }] }, '$', [])).not.toThrow();
   });
 
   it('正向取值判定自检:decided_better / is_better / verdict_better 等命中,not_better / no_better 等不命中', () => {
