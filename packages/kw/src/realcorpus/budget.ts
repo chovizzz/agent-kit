@@ -67,6 +67,11 @@ export type BudgetApproval = {
   readonly grant_sha256: string;
   /** 确认额度(build = `build_max_tokens`,eval = `eval_max_tokens`;均已核等于配置值):供装配期传给额度依赖(`quota.maxTokens` / 答题闸 `evalMaxTokens`)。 */
   readonly cap_tokens: number;
+  /**
+   * 预算确认原始字节的摘要(= 已被 `parseBudgetConfirmation` 核对相等的带外 pin;只增,KW5 W9):供 attempt `start` 的 `budget_confirmation_ref`。
+   * 取自解析函数返回的摘要,不重读文件、不另算。
+   */
+  readonly confirmation_sha256: string;
 };
 const issuedBudget = new WeakSet<object>();
 export const isBudgetApproval = (x: unknown): x is BudgetApproval =>
@@ -90,7 +95,9 @@ export async function verifyBudget(i: {
   const kind: RealKind = i.kind;
   if (kind !== 'build' && kind !== 'eval') throw unconfirmed('kind');
   if (!i.read.ok) throw unconfirmed(i.read.why);
-  const rec = parseBudgetConfirmation(i.read.bytes, i.pin, kind).value;
+  const parsed = parseBudgetConfirmation(i.read.bytes, i.pin, kind);
+  const rec = parsed.value;
+  const confirmationSha = parsed.sha256;
   // MUTATION-ANCHOR: M-RC-ATTESTATION-BOUND-BUDGET(确认不绑 grant -> 换授权后旧确认仍有效)
   if (rec.grant_sha256 !== i.grantSha256) throw unconfirmed('grant_binding');
   // MUTATION-ANCHOR: M-RC-BUDGET-BEFORE-CALL(相等改成「不超过」/ 不比 -> 配置预算与确认值脱钩)
@@ -132,6 +139,7 @@ export async function verifyBudget(i: {
     plan_sha256: planSha,
     grant_sha256: grantSha,
     cap_tokens: cap,
+    confirmation_sha256: confirmationSha,
   }) as unknown as BudgetApproval;
   issuedBudget.add(out);
   return out;

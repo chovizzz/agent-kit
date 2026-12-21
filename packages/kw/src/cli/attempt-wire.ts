@@ -14,12 +14,18 @@ import {
 } from '../registry/attempt.js';
 import type { AttemptStarted } from '../registry/attempt.js';
 import { parseRegistryFlags } from '../registry/flags.js';
-import type { ResultInput, SynthKind, SynthStartInput, Terminal } from '../registry/records.js';
+import type {
+  ResultInput,
+  StartInput,
+  SynthKind,
+  SynthStartInput,
+  Terminal,
+} from '../registry/records.js';
 import type { RegistryDeps } from '../registry/store.js';
 import { TOOL_VERSION } from '../util/versions.js';
 import type { CliHost } from './host.js';
 // 登记库的类型出口:受闸入口的其它模块只经本文件取登记类型(依赖闸:registry/ 的导入者只有本文件与 leak-scan 外壳)
-export type { AttemptStarted, ResultInput, SynthKind, Terminal };
+export type { AttemptStarted, ResultInput, StartInput, SynthKind, Terminal };
 
 /** 真装配的 attempt 绑定:能力 + 本次期望的 run_id(与能力自带的 run_id 独立传入,核对才有意义)。 */
 export type RealWire = {
@@ -147,20 +153,33 @@ export function registryRootVerifierOf(
   };
 }
 
+/** 登记写入口(合成批与 build 共用同一份实现;两个窄类型只是各自的入参收窄)。 */
+type AttemptRegistry = {
+  has(run_id: string): Promise<boolean>;
+  register(input: StartInput | SynthStartInput): Promise<AttemptStarted>;
+  result(cap: AttemptStarted, input: ResultInput): Promise<{ result_sha256: string }>;
+};
 export type SyntheticRegistry = {
   /** 该 run 是否已有 `start`(同 run_id 重放一律拒,不依赖「字节恰好不同」)。 */
   has(run_id: string): Promise<boolean>;
   register(input: SynthStartInput): Promise<AttemptStarted>;
   result(cap: AttemptStarted, input: ResultInput): Promise<{ result_sha256: string }>;
 };
+/** build 真路径的登记写入口(CONTRACT §19.26-w9):形状同合成批,`register` 只收 build 的 `start`。 */
+export type BuildRegistry = {
+  has(run_id: string): Promise<boolean>;
+  register(input: StartInput): Promise<AttemptStarted>;
+  result(cap: AttemptStarted, input: ResultInput): Promise<{ result_sha256: string }>;
+};
 
-/** 绑定登记根后的写入口:`register` 在 `start.json` 落盘(含目录同步)后才返回能力;`result` 只收能力。 */
-export function syntheticRegistryOf(deps: {
+type RegistryPorts = {
   fs: FsPort;
   uid: number;
   root: string;
   verifyRoot: (root: string) => Promise<void>;
-}): SyntheticRegistry {
+};
+
+function registryOfPorts(deps: RegistryPorts): AttemptRegistry {
   const d: RegistryDeps = {
     fs: deps.fs,
     uid: deps.uid,
@@ -171,6 +190,85 @@ export function syntheticRegistryOf(deps: {
     has: (run_id) => hasAttemptStart(d, run_id),
     register: (input) => registerAttemptStart(d, input),
     result: (cap, input) => recordResult(d, cap, input),
+  };
+}
+
+/** 绑定登记根后的写入口:`register` 在 `start.json` 落盘(含目录同步)后才返回能力;`result` 只收能力。 */
+export function syntheticRegistryOf(deps: RegistryPorts): SyntheticRegistry {
+  return registryOfPorts(deps);
+}
+
+/** build 真路径的写入口(同上;`register` 在类型上只收 build / eval 的 `start`)。 */
+export function buildRegistryOf(deps: RegistryPorts): BuildRegistry {
+  return registryOfPorts(deps);
+}
+
+// ---------------------------------------------------------------- build 真路径的 start(CONTRACT §19.26-w9)
+
+/** build 装配实际通过的闸名(固定表:逐项 `passed`;`start` 的 `gates` 字段)。取值只增不改。 */
+export const BUILD_GATES: Readonly<Record<string, 'passed'>> = Object.freeze({
+  pins: 'passed',
+  lock: 'passed',
+  grant: 'passed',
+  approvals: 'passed',
+  scan: 'passed',
+  quality: 'passed',
+  budget: 'passed',
+  credential: 'passed',
+  identity: 'passed',
+});
+
+export type BuildStartFacts = {
+  readonly run_id: string;
+  /** build 的请求横跨三个角色;`start.model` 记抽取角色的模型名(其余角色名由 `wire_version` + 判定器身份核对绑定)。 */
+  readonly model: string;
+  readonly adapter: string;
+  readonly protocol: string;
+  readonly wire_version: string;
+  readonly endpoint_origin_sha256: string;
+  readonly extract_prompt_version: string;
+  readonly judge_prompt_version: string;
+  /** 组合根 `host.clock.now()` 读一次:登记库内部不取时间。 */
+  readonly started_at: string;
+  readonly quota_id: string;
+  readonly plan_sha256: string;
+  readonly confirmation_sha256: string;
+  /** 语料提交与锁摘要:取自闸通过物(已验证),不取调用方配置。 */
+  readonly corpus_commit_sha: string;
+  readonly corpus_lock_sha256: string;
+  readonly tool_commit_sha: string;
+};
+
+/**
+ * build 真路径 `start` 的输入(§19.26-w9;与合成批同一个来源单点风格):`run_location` 恒 `local`,`eval_lock_sha256` 恒 null,
+ * `prompt_versions = {extract, judge}`(空格以 `_` 代替)。键集以 `registerAttemptStart` 的严格校验为准,多 / 缺键在登记处拒。
+ */
+export function buildStartInputOf(f: BuildStartFacts): StartInput {
+  return {
+    run_id: f.run_id,
+    kind: 'build',
+    run_location: 'local',
+    model: f.model,
+    adapter: f.adapter,
+    protocol: f.protocol,
+    wire_version: f.wire_version,
+    endpoint_origin_sha256: f.endpoint_origin_sha256,
+    corpus_commit_sha: f.corpus_commit_sha,
+    corpus_lock_sha256: f.corpus_lock_sha256,
+    eval_lock_sha256: null,
+    prompt_versions: {
+      extract: registryTokenOf(f.extract_prompt_version),
+      judge: registryTokenOf(f.judge_prompt_version),
+    },
+    started_at: f.started_at,
+    budget_confirmation_ref: {
+      quota_id: f.quota_id,
+      plan_sha256: f.plan_sha256,
+      confirmation_sha256: f.confirmation_sha256,
+    },
+    gates: BUILD_GATES,
+    tool_version: TOOL_VERSION,
+    tool_commit_sha: f.tool_commit_sha,
   };
 }
 

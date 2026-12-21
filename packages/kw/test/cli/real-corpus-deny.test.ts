@@ -134,7 +134,15 @@ describe('real 配置在 CLI 入口恒拒', () => {
     e.mem.writeFile(CONFIG, realYaml(true));
     Object.assign(e.host, rec.host, { fs: recordFs(e.mem, rec.ops) });
     const before = snapshot(e);
-    const r = await e.run(['build', '--config', CONFIG]);
+    const r = await e.run([
+      'build',
+      '--config',
+      CONFIG,
+      '--run-id',
+      'run-deny',
+      '--registry-root',
+      '/reg-deny',
+    ]);
     expect(r.code).toBe(3);
     expect(r.err).toContain('E_REAL_CORPUS_GATE');
     expect(r.err).toContain('pins');
