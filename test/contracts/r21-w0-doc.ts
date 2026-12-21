@@ -56,7 +56,11 @@ export function clausePhaseMap(md: string = SEC24): Map<string, string> {
 export function clauseTags(md: string = FULL): Map<string, string> {
   const out = new Map<string, string>();
   const start = md.indexOf('## 21. 自主 RSI 契约');
-  const body = md.slice(start, md.indexOf('### 21.24 '));
+  // R21-25.12:扫描范围含 §21.25(V1.5 条款);§21.24 是订正叙述,不含条款行
+  const i25 = md.indexOf('### 21.25 ');
+  const next25 = i25 < 0 ? -1 : md.slice(i25 + 1).search(/\n#{2,3} /);
+  const sec25 = i25 < 0 ? '' : md.slice(i25, next25 < 0 ? undefined : i25 + 1 + next25);
+  const body = md.slice(start, md.indexOf('### 21.24 ')) + '\n' + sec25;
   for (const m of body.matchAll(/^- (R21-\d+\.\d+a?) `\[([^\]]+)\]`/gm)) {
     if (out.has(m[1] as string)) throw new Error(`条款 ${m[1]} 出现多次`);
     out.set(m[1] as string, m[2] as string);
