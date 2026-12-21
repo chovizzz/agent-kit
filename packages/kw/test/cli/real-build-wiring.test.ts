@@ -458,18 +458,16 @@ describe('CLI 闸接线:合法的真配置恰停在预算闸,零 key、零工厂
   });
   it('生产凭据检查(§19.26-wb):额度端口放行(场景自带)时,缺 / 空变量 -> E_ADAPTER_CREDENTIAL;变量有值 -> 过闸', async () => {
     const miss = await legit();
-    const missEnv = { KW_TEST_ENDPOINT: ENDPOINT };
-    const o1 = await outcome(miss.s.run('build', { credential: readyOf(missEnv, miss.s.cfg) }));
+    const rd1 = readyOf({ KW_TEST_ENDPOINT: ENDPOINT }, miss.s.cfg);
+    const o1 = await outcome(miss.s.run('build', { credential: rd1 }));
     expect(o1.code).toBe('E_ADAPTER_CREDENTIAL');
     const empty = await legit();
-    const o2 = await outcome(
-      empty.s.run('build', { credential: readyOf({ [KEY_VAR]: '' }, empty.s.cfg) }),
-    );
+    const rd2 = readyOf({ [KEY_VAR]: '' }, empty.s.cfg);
+    const o2 = await outcome(empty.s.run('build', { credential: rd2 }));
     expect(o2.code).toBe('E_ADAPTER_CREDENTIAL');
     const ok = await legit();
-    const o3 = await outcome(
-      ok.s.run('build', { credential: readyOf({ [KEY_VAR]: synthKey }, ok.s.cfg) }),
-    );
+    const rd3 = readyOf({ [KEY_VAR]: synthKey }, ok.s.cfg);
+    const o3 = await outcome(ok.s.run('build', { credential: rd3 }));
     expect(o3.code).toBe('NO_ERROR');
   });
   it('生产额度端口工厂不是恒拒:build 的 approve 不再恒 port_not_wired(缺 plan -> 真端口的 plan_unwired)', async () => {
