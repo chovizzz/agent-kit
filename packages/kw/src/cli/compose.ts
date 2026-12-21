@@ -29,7 +29,11 @@ import { buildExtractKey } from '../cache/key.js';
 import { createFsCandidateCache } from '../cache/candidate-cache.js';
 import { createCachedExtractor } from '../cache/cached-extractor.js';
 import type { CacheStats } from '../cache/cached-extractor.js';
-import { createModelCandidateSource } from '../model/extract.js';
+import {
+  createModelCandidateSource,
+  extractPromptCfgOf,
+  extractSystemOf,
+} from '../model/extract.js';
 import type { OnExactCandidates } from '../model/extract.js';
 import { createModelSupportJudge, VERIFY_OUTPUT_CAP } from '../model/judge.js';
 import { createModelPipeline } from '../model/pipeline.js';
@@ -846,9 +850,11 @@ export function wirePipeline(
   );
   const categoryOf = (file: string): string =>
     cfg.sources.find((s) => s.id === file.split('/')[0])?.category ?? '';
+  const extractSystem = extractSystemOf(extractPromptCfgOf(cfg));
   const makeExtractor = (onExact?: OnExactCandidates) =>
     createModelCandidateSource({
       pipeline: model,
+      system: extractSystem,
       buildId,
       categoryOf,
       maxOutputTokens: cfg.model.params.max_output_tokens,
@@ -868,6 +874,7 @@ export function wirePipeline(
           temperature: cfg.model.params.temperature,
           max_output_tokens: cfg.model.params.max_output_tokens,
           endpoint,
+          system: extractSystem,
         });
   const extractor =
     realAdapter && extractModel !== undefined

@@ -52,7 +52,7 @@ import type { RealWire } from './attempt-wire.js';
 import { buildIdOfRun, runBuildAttempt } from './build-attempt.js';
 import { buildFlagsOf, hasBuildRegistryFlags } from './build-flags.js';
 import type { BuildFlags } from './build-flags.js';
-import { EXTRACT_PROMPT_VERSION } from '../model/extract.js';
+import { EXTRACT_PROMPT_VERSION, extractPromptCfgOf, extractSystemOf } from '../model/extract.js';
 import { JUDGE_PROMPT_VERSION } from '../model/judge.js';
 import { cmdMcp } from './mcp.js';
 import { loadConfig, readConfig, statusOf } from './status.js';
@@ -164,7 +164,7 @@ export async function cmdBuild(
             outbound: outboundScannerOf(pass),
             outboundPath: outboundPathScannerOf(pass),
             outboundNoEntropy: outboundNoEntropyScannerOf(pass),
-            provenance: provenanceOf(pass),
+            provenance: provenanceOf(pass, extractSystemOf(extractPromptCfgOf(cfg))),
             attempt,
           },
     );

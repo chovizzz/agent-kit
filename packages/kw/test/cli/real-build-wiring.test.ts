@@ -30,6 +30,7 @@ import { createScanner } from '../../src/scan/scanner.js';
 import type { ValidatedConfig } from '../../src/config/types.js';
 import { splitEndpoint } from '../../src/util/endpoint.js';
 import { sha256Hex } from '../../src/util/hash.js';
+import { extractPromptCfgOf, extractSystemOf } from '../../src/model/extract.js';
 import { TOOL_VERSION } from '../../src/util/versions.js';
 import { PKG_ROOT } from '../helpers/deps.js';
 import { syntheticAwsKey } from '../helpers/synthetic-keys.js';
@@ -606,7 +607,7 @@ describe('闸后装配:同一份已验证字节(前置 a)', () => {
     const pass = await s.run('build');
     const reader = sealedSourceReaderOf({ fs: s.mem, clock: { now: () => NOW } }, pass, true);
     const snap = await reader.freeze(s.cfg, 0);
-    const prov = provenanceOf(pass);
+    const prov = provenanceOf(pass, extractSystemOf(extractPromptCfgOf(s.cfg)));
     const rec = (file: string, file_sha256: string) =>
       prov.recordChunk({
         chunk_id: 'c',
@@ -737,7 +738,7 @@ describe('闸后装配:审批范围与出站扫描器', () => {
     const { deps } = wirePipeline(s.cfg, e.host, a, 'b-1', {
       source: sealedSourceReaderOf(e.host, pass, true),
       outbound: outboundScannerOf(pass),
-      provenance: provenanceOf(pass),
+      provenance: provenanceOf(pass, extractSystemOf(extractPromptCfgOf(s.cfg))),
       attempt: null, // 本用例只测整理器零出站;attempt 前置见 test/model/attempt-pipeline.test.ts
     });
     expect(await deps.curator.order([{} as never])).toEqual([]);

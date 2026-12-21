@@ -28,7 +28,7 @@ import { verifyFreeze } from '../eval/freeze.js';
 import { runEvaluation } from '../eval/harness.js';
 import { alwaysPresent, rawCitations, releaseFactOracle, wikiCitations } from '../eval/judge.js';
 import { mkdirs, readSmallFile, writeNewFile } from '../fs/util.js';
-import { EXTRACT_SYSTEM } from '../model/extract.js';
+import { extractPromptCfgOf, extractSystemOf } from '../model/extract.js';
 import { JUDGE_SYSTEM } from '../model/judge.js';
 import { createAnswerSender } from '../model/answer-send.js';
 import { createModelPipeline } from '../model/pipeline.js';
@@ -290,7 +290,10 @@ export async function cmdEvalFake(
     grantSha256: sha256Hex('kw-eval-fixture-grant'),
     corpusSha256: frozen.lock_sha256,
     files: new Map(frozen.lock.corpus.map((e) => [e.path, e.sha256])),
-    templates: { extract_system: EXTRACT_SYSTEM, verify_system: JUDGE_SYSTEM },
+    templates: {
+      extract_system: extractSystemOf(extractPromptCfgOf(cfg)),
+      verify_system: JUDGE_SYSTEM,
+    },
     answer: {
       templates: ANSWER_TEMPLATES,
       questions: new Map(frozen.questions.map((q) => [q.id, q.question])),

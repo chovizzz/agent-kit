@@ -1,3 +1,4 @@
+import { EXTRACT_SYSTEM } from '../helpers/extract-system.js';
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { attemptGuardOf } from '../../src/cli/attempt-wire.js';
@@ -326,6 +327,7 @@ describe('抽取阶段的 attempt 拒绝:该块失败(cause attempt),不计入 d
   } as unknown as Chunk;
   const sourceOf = (r: PipelineResult) =>
     createModelCandidateSource({
+      system: EXTRACT_SYSTEM,
       pipeline: { call: () => Promise.resolve(r) },
       buildId: 'b',
       categoryOf: () => 'docs',

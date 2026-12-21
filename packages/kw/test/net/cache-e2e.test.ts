@@ -1,6 +1,10 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { buildExtractKey } from '../../src/cache/key.js';
-import { EXTRACT_PROMPT_VERSION } from '../../src/model/extract.js';
+import {
+  EXTRACT_PROMPT_VERSION,
+  extractPromptCfgOf,
+  extractSystemOf,
+} from '../../src/model/extract.js';
 import { canonicalJson, sha256Hex } from '../../src/util/hash.js';
 import { CHUNKER_VERSION, CONTRACT_VERSION } from '../../src/util/versions.js';
 import { normalizeEndpoint } from '../../src/util/endpoint.js';
@@ -254,6 +258,7 @@ describe('协议 × 抽取缓存键(经 wirePipeline)', () => {
       temperature: cfgG.model.params.temperature,
       max_output_tokens: cfgG.model.params.max_output_tokens,
       endpoint: A.origin,
+      system: extractSystemOf(extractPromptCfgOf(cfgG)),
     };
     const kDefault = buildExtractKey(chunk('x'), run);
     const kResp = buildExtractKey(chunk('x'), { ...run, protocol: 'responses' });
@@ -270,6 +275,7 @@ describe('协议 × 抽取缓存键(经 wirePipeline)', () => {
         temperature: run.temperature,
         max_output_tokens: run.max_output_tokens,
         destination_sha256: sha256Hex(normalizeEndpoint(A.origin) ?? ''),
+        system_sha256: sha256Hex(run.system),
         protocol: 'responses',
       }),
     );

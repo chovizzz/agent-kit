@@ -48,7 +48,7 @@ describe('来源标签依赖闸', () => {
 });
 
 describe('组合根接线(§19.16 第 19b 条)', () => {
-  it('cmdBuild 里 real 装配的 wirePipeline 调用实参带 provenanceOf(pass)(去掉注释后在调用括号内)', () => {
+  it('cmdBuild 里 real 装配的 wirePipeline 调用实参带 provenanceOf(pass, 按配置生成的抽取模板)(去掉注释后在调用括号内)', () => {
     const main = srcFiles().find((f) => f.rel === 'cli/main.ts');
     expect(main).toBeDefined();
     const code = (main?.text ?? '').replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
@@ -65,7 +65,11 @@ describe('组合根接线(§19.16 第 19b 条)', () => {
       }
     }
     const call = code.slice(at, end);
-    expect(/provenance:\s*provenanceOf\(pass\)/.test(call)).toBe(true);
+    expect(
+      /provenance:\s*provenanceOf\(pass,\s*extractSystemOf\(extractPromptCfgOf\(cfg\)\)\)/.test(
+        call,
+      ),
+    ).toBe(true);
     // 且只在 pass 存在(real)的分支里给:缺省分支不得带
     expect(/pass\s*===\s*undefined\s*\?\s*undefined/.test(call)).toBe(true);
   });

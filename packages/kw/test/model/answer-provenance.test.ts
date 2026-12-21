@@ -6,7 +6,7 @@ import {
   ANSWER_SYSTEM_CONTROL,
   ANSWER_TEMPLATES,
 } from '../../src/eval/answer-prompt.js';
-import { EXTRACT_SYSTEM } from '../../src/model/extract.js';
+import { EXTRACT_SYSTEM } from '../helpers/extract-system.js';
 import { JUDGE_SYSTEM } from '../../src/model/judge.js';
 import { ANSWER_MAX_TURNS, createProvenance } from '../../src/model/provenance.js';
 import type { Provenance } from '../../src/model/provenance.js';

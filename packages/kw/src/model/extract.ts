@@ -7,19 +7,80 @@ import type {
 } from '../ports/model.js';
 import type { TaggedModelRequest } from '../ports/provenance.js';
 import type { Provenance } from './provenance.js';
+import type { EntityTypeCfg } from '../config/types.js';
 import type { Candidate, CandidateSource, Chunk, ExtractResult, FieldRef } from '../ports/types.js';
 import { canonicalJson, sha256Hex } from '../util/hash.js';
 
-export const EXTRACT_PROMPT_VERSION = 'kw-extract-1';
+export const EXTRACT_PROMPT_VERSION = 'kw-extract-2';
 /** 每块候选数上界(§7.7 candidates_per_chunk_max)。 */
 export const CANDIDATES_PER_CHUNK_MAX = 8;
 
-export const EXTRACT_SYSTEM = [
-  `kw extract v1. Read the block and return JSON only: {"candidates":[...]}.`,
-  'Each candidate: quote (verbatim), statement_type, entity_type, entity_key, attribute, value, statement,',
-  'optional scope, effective_claimed, effective_date (YYYY-MM-DD), supersedes {target_value, quote}, field.',
-  'Do not declare paths, hashes or byte ranges.',
-].join('\n');
+/** 解析层与提示词共用的 statement_type 枚举(顺序即提示词里的列举顺序);bind 用的配置枚举是它的子集。 */
+export const STATEMENT_TYPES = ['status', 'decision', 'reason', 'pitfall', 'location'] as const;
+
+const STATEMENT_TYPE_MEANING: Readonly<Record<(typeof STATEMENT_TYPES)[number], string>> = {
+  status: 'the current state of the entity (for example in use, planned, retired)',
+  decision: 'a choice that was made about the entity',
+  reason: 'why something is the way it is',
+  pitfall: 'a known trap, caveat or failure mode',
+  location: 'where the entity can be found or is kept',
+};
+
+/** 提示词生成所需的配置视图:与 bind 校验用的同一份实体表与 statement_type 枚举(`egress.statement_types`)。 */
+export type ExtractPromptCfg = {
+  entity_types: Readonly<Record<string, EntityTypeCfg>>;
+  statement_types: readonly string[];
+};
+
+export function extractPromptCfgOf(cfg: {
+  project: { entity_types: Record<string, EntityTypeCfg> };
+  egress: { statement_types: readonly string[] };
+}): ExtractPromptCfg {
+  return { entity_types: cfg.project.entity_types, statement_types: cfg.egress.statement_types };
+}
+
+/**
+ * 抽取系统提示词:由已校验配置确定性生成的纯函数(同一配置 -> 逐字节相同;不依赖对象键插入顺序)。
+ * 只含结构规格与配置里的类型名 / 属性名 / 键模式,不含任何语料内容。估算、真实请求、来源模板、缓存键都用它的输出。
+ */
+export function extractSystemOf(p: ExtractPromptCfg): string {
+  const allowed = new Set(p.statement_types);
+  const types = STATEMENT_TYPES.filter((t) => allowed.has(t));
+  const lines: string[] = [
+    'kw extract v2. Read the block and return a single JSON object and nothing else: no prose, no markdown, no code fences.',
+    'Shape: {"candidates":[...]}. If the block has nothing to extract, return {"candidates":[]}.',
+    `Return at most ${CANDIDATES_PER_CHUNK_MAX} candidates per block; keep the most important ones.`,
+    'Every candidate is an object with these required fields, and EVERY required field is a JSON string (never a number, object, array, boolean or null):',
+    '- quote: text copied verbatim from the block, character for character, and occurring exactly once in the block.',
+    '- statement_type: exactly one of the values listed below.',
+    '- entity_type: exactly one of the entity types listed below.',
+    '- entity_key: the key of the entity, following the key rule of its entity type.',
+    '- attribute: exactly one of the attributes listed for that entity type.',
+    '- value: the value of the attribute, as a plain string.',
+    '- statement: one short sentence that states the fact.',
+    'Allowed statement_type values:',
+    ...types.map((t) => `- ${t}: ${STATEMENT_TYPE_MEANING[t]}`),
+    'Allowed entity types (use only these entity_type and attribute combinations):',
+  ];
+  for (const name of Object.keys(p.entity_types).sort()) {
+    const et = p.entity_types[name] as EntityTypeCfg;
+    const attrs = [...new Set(et.attributes)].sort();
+    lines.push(
+      `- entity_type ${JSON.stringify(name)}: attributes ${attrs.map((a) => JSON.stringify(a)).join(', ')}; entity_key must match the regular expression ${JSON.stringify(et.key.pattern)}`,
+    );
+  }
+  lines.push(
+    'Optional fields: include one only when you know it; otherwise OMIT it. Never write null for any field.',
+    '- scope: string.',
+    '- effective_claimed: boolean (true or false, not a string).',
+    '- effective_date: string in the form YYYY-MM-DD.',
+    '- supersedes: object {"target_value": string, "quote": string} naming the older value this fact replaces and verbatim text showing it.',
+    'The block header line "format:" tells the block kind. For markdown and text blocks, never give a field.',
+    'For json and csv record blocks only, give field when the quote comes from a record value: {"kind":"json","record_index":<integer>,"pointer":"<JSON pointer string>"} or {"kind":"csv","record_index":<integer>,"column":<integer>}; the same shape is allowed inside supersedes as its own optional field.',
+    'Do not declare paths, hashes or byte ranges.',
+  );
+  return lines.join('\n');
+}
 
 /** 抽取请求的 user 部分(估算与真实调用共用同一份模板,保证上界不低于实际)。 */
 export function extractUser(chunk: Pick<Chunk, 'chunk_id' | 'file' | 'format' | 'text'>): string {
@@ -34,13 +95,19 @@ export type ExtractStats = {
   candidates_truncated: number;
 };
 
-const STATEMENT_TYPES = ['status', 'decision', 'reason', 'pitfall', 'location'];
 const isObj = (x: unknown): x is Record<string, unknown> =>
   typeof x === 'object' && x !== null && !Array.isArray(x);
 
-function parseField(v: unknown): FieldRef | null | undefined {
+/** 可选字段:`null` 视同缺省(模型常把不知道的可选字段写成 null);必填字段不走这里。 */
+// MUTATION-ANCHOR: M-EXT2-NULL-AS-ABSENT(改回 null 不视同缺省 -> 带 null 可选字段的候选整块 protocol_error,null 正例红)
+const optional = (v: unknown): unknown => (v === null ? undefined : v);
+
+const BAD_FIELD = Symbol('bad-field');
+
+function parseField(v0: unknown): FieldRef | typeof BAD_FIELD | undefined {
+  const v = optional(v0);
   if (v === undefined) return undefined;
-  if (!isObj(v)) return null;
+  if (!isObj(v)) return BAD_FIELD;
   if (
     v['kind'] === 'json' &&
     Number.isInteger(v['record_index']) &&
@@ -53,7 +120,7 @@ function parseField(v: unknown): FieldRef | null | undefined {
       record_index: v['record_index'] as number,
       column: v['column'] as number,
     };
-  return null;
+  return BAD_FIELD;
 }
 
 /** 模型输出是信任边界:严格校验形状;任一候选畸形 -> 整个响应 protocol_error(返回 null)。 */
@@ -84,7 +151,8 @@ export function parseCandidates(
     if (
       quote === null ||
       st === null ||
-      !STATEMENT_TYPES.includes(st) ||
+      // MUTATION-ANCHOR: M-EXT2-STATEMENT-ENUM(去掉枚举校验 -> 自编 statement_type 的候选被放行,越界负例红)
+      !(STATEMENT_TYPES as readonly string[]).includes(st) ||
       et === null ||
       ek === null ||
       at === null ||
@@ -94,7 +162,7 @@ export function parseCandidates(
       return null;
     if ('span' in raw || 'start' in raw || 'end' in raw) stats.model_declared_span_ignored++;
     const field = parseField(raw['field']);
-    if (field === null) return null;
+    if (field === BAD_FIELD) return null;
     const c: Candidate = {
       chunk_id: chunkId, // 模型给的 chunk_id 一律丢弃
       quote,
@@ -106,19 +174,22 @@ export function parseCandidates(
       statement,
       ...(field ? { field } : {}),
     };
-    if (raw['scope'] !== undefined) {
-      if (typeof raw['scope'] !== 'string') return null;
-      c.scope = raw['scope'];
+    const scope = optional(raw['scope']);
+    if (scope !== undefined) {
+      if (typeof scope !== 'string') return null;
+      c.scope = scope;
     }
-    if (raw['effective_claimed'] !== undefined) {
-      if (typeof raw['effective_claimed'] !== 'boolean') return null;
-      c.effective_claimed = raw['effective_claimed'];
+    const claimed = optional(raw['effective_claimed']);
+    if (claimed !== undefined) {
+      if (typeof claimed !== 'boolean') return null;
+      c.effective_claimed = claimed;
     }
-    if (raw['effective_date'] !== undefined) {
-      if (typeof raw['effective_date'] !== 'string') return null;
-      c.effective_date = raw['effective_date'];
+    const edate = optional(raw['effective_date']);
+    if (edate !== undefined) {
+      if (typeof edate !== 'string') return null;
+      c.effective_date = edate;
     }
-    const sup = raw['supersedes'];
+    const sup = optional(raw['supersedes']);
     if (sup !== undefined) {
       if (
         !isObj(sup) ||
@@ -127,7 +198,7 @@ export function parseCandidates(
       )
         return null;
       const sf = parseField(sup['field']);
-      if (sf === null) return null;
+      if (sf === BAD_FIELD) return null;
       c.supersedes = {
         target_value: sup['target_value'],
         quote: sup['quote'],
@@ -153,6 +224,8 @@ export type OnExactCandidates = (
 
 export type ModelCandidateSourceDeps = {
   pipeline: ModelPipeline;
+  /** 抽取系统提示词(`extractSystemOf(配置)` 的输出;估算 / 来源模板 / 缓存键同源)。 */
+  system: string;
   buildId: string;
   /** 块所在源的类别(审批核对 categories)。 */
   categoryOf: (file: string) => string;
@@ -196,7 +269,7 @@ export function createModelCandidateSource(
             }
           : {
               purpose: 'extract',
-              system: EXTRACT_SYSTEM,
+              system: d.system,
               user: extractUser(chunk),
               max_output_tokens: d.maxOutputTokens,
               call_id: callId,
