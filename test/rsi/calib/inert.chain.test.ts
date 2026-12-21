@@ -5,6 +5,8 @@
  *    {harm 回滚, canary_limit 到期, shadow → canary} 内;
  *  ② 分析结论的 kind 集合不含正向值(运行时观测 + 对 `analyze.ts` / `run.ts` 类型的静态抽取)。
  * 生成式整链用真实的 `runAnalysis`(2000 次置换)与真实的 `transition`,不 mock 判定;世界很小(≤ 50 会话,≤ 3 个查看点),重复次数固定、种子固定。
+ * 覆盖范围(如实):生成器的分类 / 漂移 / 采集截止 / C4 字节数是固定值,信号只有 tool_call 与 tool_result_failed,所以生成式整链只走 C1 的 harm / no_harm / no_decision;
+ * paused(载荷漂移)与 unavailable(采集截止未知)由下面两条显式构造样例各断言一次;C2 / C3 / C4 / C6 通道不在本生成器内(由各自的单元测试管)。
  * 变异锚点(表由主代理出):`analysis_kind_gains_better`、`transition_accepts_better_event`。
  */
 import * as fc from 'fast-check';
@@ -62,6 +64,8 @@ interface Scenario {
   /** 额外喂给引擎的 canary_limit:已到达的每组会话数 / 距进入 canary 的天数偏移 */
   limitArm: number;
   nowDays: number;
+  /** 起点:canary,或 shadow(先喂一个推进事件,走 shadow → canary 之后才进查看序列) */
+  start: 'canary' | 'shadow';
 }
 
 let sigN = 0;
@@ -140,6 +144,7 @@ const scenarioArb: fc.Arbitrary<Scenario> = fc.record({
   phase: fc.integer({ min: 0, max: PHASES - 1 }),
   limitArm: fc.integer({ min: 0, max: 200 }),
   nowDays: fc.integer({ min: 0, max: 200 }),
+  start: fc.constantFrom<'canary' | 'shadow'>('canary', 'shadow'),
 });
 
 /** 一个必然触发 C1 变差的 120 会话世界(处理组每会话 3 次失败,对照几乎为 0),作显式样例:保证属性里确有 harm 路径 */
@@ -157,6 +162,25 @@ const HARM_EXAMPLE: Scenario = {
   phase: PHASES - 1,
   limitArm: 120,
   nowDays: 0,
+  start: 'canary',
+};
+
+/** 同一个变差世界,但从 shadow 起步:整链必须先走 shadow → canary,再走 harm 回滚(相位取默认值,推进事件在其下被接受) */
+const SHADOW_EXAMPLE: Scenario = { ...HARM_EXAMPLE, phase: 2, start: 'shadow' };
+
+/** 无失败、两臂对称的 20 会话世界:保证 no_harm / no_decision 通道被走到 */
+const CALM_EXAMPLE: Scenario = {
+  sessions: Array.from({ length: 20 }, (_, k) => ({
+    arm: k % 2 === 0 ? ('control' as const) : ('treat' as const),
+    fails: 0,
+    calls: 0,
+    fp: 1 as const,
+  })),
+  cuts: [10, 20],
+  phase: 2,
+  limitArm: 0,
+  nowDays: 0,
+  start: 'canary',
 };
 
 // ---------------------------------------------------------------------------
@@ -169,7 +193,23 @@ function walk(v: unknown, at: string, out: Array<[string, unknown]>, depth = 0):
   for (const [k, x] of Object.entries(v)) walk(x, `${at}.${k}`, out, depth + 1);
 }
 const POSITIVE_KEY = /better|adopt|improv/i;
-const POSITIVE_VALUE = /^(better|adopt|adopted|would_adopt|decide_better|improved)$/i;
+/**
+ * 正向取值:按词元判。`better` 词元(decided_better / is_better / verdict_better / better 本身)算正向,
+ * 但前一个词元是否定词(not / no / non / never)时不算(not_better / no_better 是否定结论);
+ * adopt* / improv* 词元一律算正向。
+ */
+export function isPositiveValue(v: string): boolean {
+  const toks = v
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((t) => t !== '');
+  return toks.some((t, i) => {
+    if (/^(?:adopt|adopts|adopted|improve|improves|improved|improvement)$/.test(t)) return true;
+    if (t !== 'better') return false;
+    return !/^(?:not|no|non|never)$/.test(toks[i - 1] ?? '');
+  });
+}
+const POSITIVE_VALUE = { test: isPositiveValue };
 
 function expectNoPositive(v: unknown): void {
   const all: Array<[string, unknown]> = [];
@@ -213,20 +253,57 @@ describe('① 整链:分析 → 事件 → 转移引擎(开关为假)', () => {
   });
 
   it('任意(分组账 + 信号 + 查看序列):不产生 decide_better、不进 adopted;转移只在 {harm 回滚, canary_limit 到期, shadow → canary} 内(含同一世界里的 shadow 推进)', async () => {
-    const seen = { harm: 0, nonHarm: 0, unavailable: 0, transitioned: 0, refused: 0, promoted: 0 };
+    const seen = { harm: 0, nonHarm: 0, transitioned: 0, refused: 0, promoted: 0 };
     const out = await fc.check(
       fc.asyncProperty(scenarioArb, async (sc) => {
         const cuts = [...new Set(sc.cuts.map((c) => Math.min(c, sc.sessions.length)))].sort(
           (a, b) => a - b,
         );
-        let r = rec('canary', { deploy: { claude: 'injected', pi: 'none', codex: 'none' } });
+        let r =
+          sc.start === 'shadow'
+            ? rec('shadow')
+            : rec('canary', { deploy: { claude: 'injected', pi: 'none', codex: 'none' } });
+        // 从 shadow 起步时,进 canary 的日子就是 now(而不是夹具的 CANARY_AT),到期日期的独立重算不适用
+        let viaShadow = false;
+        const now = new Date(Date.parse(NOW) + sc.nowDays * DAY)
+          .toISOString()
+          .replace(/\.\d{3}Z$/, 'Z');
+        const feed = (ev: TransitionEvent): void => {
+          const pre = r;
+          const res = transition(pre, ev, ctxFor(pre, { phase: sc.phase, now }));
+          if (ev.kind === 'decide_better') {
+            expect(isRefusal(res), 'decide_better 一律被拒').toBe(true);
+            return;
+          }
+          if (isRefusal(res)) {
+            seen.refused++;
+            return;
+          }
+          if (res.outcome === 'transitioned') {
+            seen.transitioned++;
+            expect(res.next.lifecycle).not.toBe('adopted');
+            for (const en of res.entries) expectAllowedEntry(en, ev.kind);
+            if (pre.lifecycle === 'shadow' && res.next.lifecycle === 'canary') {
+              seen.promoted++;
+              viaShadow = true;
+            }
+            if (ev.kind === 'canary_limit' && pre.lifecycle === 'canary') {
+              // 独立重算到期条件:每组会话数 ≥ 120,或距进入 canary ≥ 90 个 UTC 日(NOW 比 CANARY_AT 晚 9 天)
+              expect(Date.parse(NOW) - Date.parse(CANARY_AT)).toBe(9.5 * DAY);
+              expect(sc.limitArm >= 120 || (!viaShadow && 9 + sc.nowDays >= 90)).toBe(true);
+            }
+            r = res.next;
+          } else {
+            expect(res.entries).toEqual([]);
+          }
+        };
+        if (sc.start === 'shadow') feed(E.promote('pro'));
         for (const n of cuts) {
           const o = await runAnalysis(sourceOf(sc.sessions.slice(0, n)), REQ);
           // 先断言状态 / 存在性,再取字段
           expect(OUTCOME_KINDS).toContain(o.kind);
           const events: TransitionEvent[] = [];
           if (o.kind === 'unavailable' || o.kind === 'paused') {
-            seen.unavailable++;
             expect(harmEvent(o)).toBeNull();
           } else {
             expect(o.analysis).toBeDefined();
@@ -248,45 +325,30 @@ describe('① 整链:分析 → 事件 → 转移引擎(开关为假)', () => {
           // 同一查看点后再喂:到期事件(每组会话数 / 日数由生成器给)与一个对抗的 decide_better
           events.push(E.limit('lim', sc.limitArm));
           events.push(E.decide('dec'));
-          for (const ev of events) {
-            const pre = r;
-            const now = new Date(Date.parse(NOW) + sc.nowDays * DAY)
-              .toISOString()
-              .replace(/\.\d{3}Z$/, 'Z');
-            const res = transition(pre, ev, ctxFor(pre, { phase: sc.phase, now }));
-            if (ev.kind === 'decide_better') {
-              expect(isRefusal(res), 'decide_better 一律被拒').toBe(true);
-              continue;
-            }
-            if (isRefusal(res)) {
-              seen.refused++;
-              continue;
-            }
-            if (res.outcome === 'transitioned') {
-              seen.transitioned++;
-              expect(res.next.lifecycle).not.toBe('adopted');
-              for (const en of res.entries) expectAllowedEntry(en, ev.kind);
-              if (ev.kind === 'canary_limit' && pre.lifecycle === 'canary') {
-                // 独立重算到期条件:每组会话数 ≥ 120,或距进入 canary ≥ 90 个 UTC 日(NOW 比 CANARY_AT 晚 9 天)
-                expect(Date.parse(NOW) - Date.parse(CANARY_AT)).toBe(9.5 * DAY);
-                expect(sc.limitArm >= 120 || 9 + sc.nowDays >= 90).toBe(true);
-              }
-              r = res.next;
-            } else {
-              expect(res.entries).toEqual([]);
-            }
-          }
+          for (const ev of events) feed(ev);
           expect(r.lifecycle).not.toBe('adopted');
         }
         return true;
       }),
-      { seed: SEED, numRuns: 12, examples: [[HARM_EXAMPLE]] },
+      { seed: SEED, numRuns: 12, examples: [[HARM_EXAMPLE], [SHADOW_EXAMPLE], [CALM_EXAMPLE]] },
     );
     expect(out.failed, fc.defaultReportMessage(out) ?? '').toBe(false);
     // 非空集恒真:显式样例保证 harm 路径确实被走到,转移确实发生过
     expect(seen.harm).toBeGreaterThan(0);
-    expect(seen.nonHarm + seen.unavailable).toBeGreaterThan(0);
+    expect(seen.nonHarm).toBeGreaterThan(0);
     expect(seen.transitioned).toBeGreaterThan(0);
+    // 显式 shadow 样例保证 shadow → canary 确实发生过
+    expect(seen.promoted).toBeGreaterThan(0);
+  });
+
+  it('paused(载荷漂移)与 unavailable(采集截止未知)的显式构造样例:不产生 harm 事件、没有分析结论', async () => {
+    const base = sourceOf(HARM_EXAMPLE.sessions);
+    const paused = await runAnalysis({ ...base, payloadDrift: async () => 'drifted' }, REQ);
+    expect(paused.kind).toBe('paused');
+    expect(harmEvent(paused)).toBeNull();
+    const na = await runAnalysis({ ...base, collectedThrough: async () => null }, REQ);
+    expect(na.kind).toBe('unavailable');
+    expect(harmEvent(na)).toBeNull();
   });
 
   // 任意事件序列(含对抗事件)× 任意相位 × 任意起点:从不进 adopted,从不出现 decided_better 条目
@@ -450,57 +512,168 @@ describe('① 整链:分析 → 事件 → 转移引擎(开关为假)', () => {
 });
 
 // ---------------------------------------------------------------------------
-describe('② 分析结论的 kind 集合不含正向值', () => {
-  const read = async (rel: string): Promise<ts.SourceFile> =>
-    ts.createSourceFile(rel, await readText(`${REPO_ROOT}/${rel}`), ts.ScriptTarget.Latest, true);
-
-  /** 取接口 / 类型字面量里名为 `prop` 的成员的类型里出现的全部字符串字面量 */
-  function literalsOf(sf: ts.SourceFile, owner: string, prop: string): string[] {
-    const out: string[] = [];
-    const visit = (n: ts.Node): void => {
-      if (ts.isInterfaceDeclaration(n) && n.name.text === owner) {
-        for (const m of n.members) {
-          if (ts.isPropertySignature(m) && m.name.getText(sf) === prop && m.type !== undefined) {
-            const grab = (t: ts.Node): void => {
-              if (ts.isLiteralTypeNode(t) && ts.isStringLiteral(t.literal))
-                out.push(t.literal.text);
-              ts.forEachChild(t, grab);
-            };
-            grab(m.type);
-          }
-        }
+/**
+ * 从类型声明(`interface X { prop: ... }` 或 `type X = { prop: ... } | ...`)抽取属性 `prop` 的联合成员。
+ * 字符串字面量进 `lits`;白名单(`allowRefs`,按源码原文)内的引用以 `<原文>` 进 `lits`;其余一切(类型引用、索引访问、
+ * 非内联对象、非字面量类型、找不到声明 / 属性)进 `other`,调用方须断言 `other` 为空(fail-closed)。
+ */
+export function unionMembers(
+  text: string,
+  owner: string,
+  prop: string,
+  allowRefs: readonly string[],
+): { lits: string[]; other: string[] } {
+  const sf = ts.createSourceFile('x.ts', text, ts.ScriptTarget.Latest, true);
+  const lits: string[] = [];
+  const other: string[] = [];
+  const classify = (t: ts.TypeNode): void => {
+    if (ts.isParenthesizedTypeNode(t) && !allowRefs.includes(t.getText(sf))) {
+      other.push(t.getText(sf));
+    } else if (ts.isUnionTypeNode(t)) {
+      for (const m of t.types) classify(m);
+    } else if (ts.isLiteralTypeNode(t) && ts.isStringLiteral(t.literal)) {
+      lits.push(t.literal.text);
+    } else if (allowRefs.includes(t.getText(sf))) {
+      lits.push(`<${t.getText(sf)}>`);
+    } else other.push(t.getText(sf));
+  };
+  let found = false;
+  const fromMembers = (members: ts.NodeArray<ts.TypeElement>): void => {
+    for (const m of members) {
+      if (ts.isPropertySignature(m) && m.name.getText(sf) === prop && m.type !== undefined) {
+        found = true;
+        classify(m.type);
       }
-      ts.forEachChild(n, visit);
-    };
-    visit(sf);
-    return out.sort();
-  }
+    }
+  };
+  const fromAlias = (t: ts.TypeNode): void => {
+    if (ts.isUnionTypeNode(t)) for (const m of t.types) fromAlias(m);
+    else if (ts.isTypeLiteralNode(t)) fromMembers(t.members);
+    else other.push(t.getText(sf));
+  };
+  let decl = false;
+  const visit = (n: ts.Node): void => {
+    if (ts.isInterfaceDeclaration(n) && n.name.text === owner) {
+      decl = true;
+      fromMembers(n.members);
+    } else if (ts.isTypeAliasDeclaration(n) && n.name.text === owner) {
+      decl = true;
+      fromAlias(n.type);
+    }
+    ts.forEachChild(n, visit);
+  };
+  visit(sf);
+  if (!decl) other.push(`<找不到声明 ${owner}>`);
+  else if (!found) other.push(`<${owner} 里没有属性 ${prop}>`);
+  return { lits: lits.sort(), other: other.sort() };
+}
 
+describe('② 分析结论的 kind 集合不含正向值', () => {
   it('SegmentAnalysis.kind 恰为 {harm, no_harm, no_decision},positive 恰为 not_decidable(静态抽取自类型声明)', async () => {
-    const sf = await read('src/rsi/analysis/analyze.ts');
-    expect(literalsOf(sf, 'SegmentAnalysis', 'kind')).toEqual(['harm', 'no_decision', 'no_harm']);
-    expect(literalsOf(sf, 'SegmentAnalysis', 'positive')).toEqual(['not_decidable']);
+    const text = await readText(`${REPO_ROOT}/src/rsi/analysis/analyze.ts`);
+    const kind = unionMembers(text, 'SegmentAnalysis', 'kind', []);
+    expect(kind.other, '出现无法静态确定的联合成员').toEqual([]);
+    expect(kind.lits).toEqual(['harm', 'no_decision', 'no_harm']);
+    const positive = unionMembers(text, 'SegmentAnalysis', 'positive', []);
+    expect(positive.other).toEqual([]);
+    expect(positive.lits).toEqual(['not_decidable']);
   });
 
   it('AnalysisOutcome 的 kind:除 SegmentAnalysis 外只有 unavailable / paused', async () => {
-    const sf = await read('src/rsi/analysis/run.ts');
-    const lits: string[] = [];
-    const visit = (n: ts.Node): void => {
-      if (ts.isTypeAliasDeclaration(n) && n.name.text === 'AnalysisOutcome') {
-        const grab = (t: ts.Node): void => {
-          if (ts.isPropertySignature(t) && t.name.getText(sf) === 'kind' && t.type !== undefined) {
-            if (ts.isLiteralTypeNode(t.type) && ts.isStringLiteral(t.type.literal)) {
-              lits.push(t.type.literal.text);
-            } else lits.push(`<${t.type.getText(sf)}>`);
-          }
-          ts.forEachChild(t, grab);
-        };
-        grab(n.type);
+    const text = await readText(`${REPO_ROOT}/src/rsi/analysis/run.ts`);
+    const got = unionMembers(text, 'AnalysisOutcome', 'kind', ["SegmentAnalysis['kind']"]);
+    expect(got.other, '出现无法静态确定的联合成员').toEqual([]);
+    expect(got.lits).toEqual(["<SegmentAnalysis['kind']>", 'paused', 'unavailable']);
+  });
+
+  // 抽取函数的负例:喂内存里的 TS 源串,证明追加联合成员时断言会红(守卫不是恒真)
+  describe('抽取函数自检(内存源串)', () => {
+    const KIND = (u: string): string =>
+      `type BetterKind = 'better';\ninterface SegmentAnalysis { kind: ${u}; positive: 'not_decidable' }\n`;
+    const base = "'harm' | 'no_harm' | 'no_decision'";
+    it('基线:接口形式的三个字面量,无未知成员', () => {
+      const g = unionMembers(KIND(base), 'SegmentAnalysis', 'kind', []);
+      expect(g).toEqual({ lits: ['harm', 'no_decision', 'no_harm'], other: [] });
+    });
+    it('追加类型引用 | BetterKind → other 非空(真实检查里即失败)', () => {
+      const g = unionMembers(KIND(`${base} | BetterKind`), 'SegmentAnalysis', 'kind', []);
+      expect(g.other).toEqual(['BetterKind']);
+    });
+    it('追加索引访问 / 括号包裹的引用 / 非字面量类型 → other 非空', () => {
+      for (const extra of ["Foo['kind']", '(BetterKind)', 'string', 'typeof x']) {
+        const g = unionMembers(KIND(`${base} | ${extra}`), 'SegmentAnalysis', 'kind', []);
+        expect(g.other.length, extra).toBeGreaterThan(0);
       }
-      ts.forEachChild(n, visit);
-    };
-    visit(sf);
-    expect(lits.sort()).toEqual(["<SegmentAnalysis['kind']>", 'paused', 'unavailable']);
+    });
+    it('追加字符串字面量 → lits 多出一个(精确等值断言会红)', () => {
+      const g = unionMembers(KIND(`${base} | 'better'`), 'SegmentAnalysis', 'kind', []);
+      expect(g.lits).toContain('better');
+      expect(g.lits).not.toEqual(['harm', 'no_decision', 'no_harm']);
+    });
+    it('白名单里的引用被接受,白名单外的不被接受', () => {
+      const src = `type Out = | { kind: 'a' } | { kind: Seg['kind'] };`;
+      expect(unionMembers(src, 'Out', 'kind', ["Seg['kind']"])).toEqual({
+        lits: ["<Seg['kind']>", 'a'],
+        other: [],
+      });
+      expect(unionMembers(src, 'Out', 'kind', []).other).toEqual(["Seg['kind']"]);
+    });
+    it('类型别名形式 type X = { kind: ... } 同样被抽取', () => {
+      const g = unionMembers(
+        `type SegmentAnalysis = { kind: ${base} | BetterKind };`,
+        'SegmentAnalysis',
+        'kind',
+        [],
+      );
+      expect(g.lits).toEqual(['harm', 'no_decision', 'no_harm']);
+      expect(g.other).toEqual(['BetterKind']);
+    });
+    it('别名的并集里追加非内联对象成员(| BetterOutcome)→ other 非空', () => {
+      const src = `type Out = | { kind: 'a' } | BetterOutcome;`;
+      expect(unionMembers(src, 'Out', 'kind', []).other).toEqual(['BetterOutcome']);
+    });
+    it('找不到声明或没有该属性 → other 非空(不静默通过)', () => {
+      expect(
+        unionMembers('interface Other { kind: "x" }', 'SegmentAnalysis', 'kind', []).other.length,
+      ).toBeGreaterThan(0);
+      expect(
+        unionMembers('interface SegmentAnalysis { z: "x" }', 'SegmentAnalysis', 'kind', []).other
+          .length,
+      ).toBeGreaterThan(0);
+    });
+  });
+
+  it('正向取值判定自检:decided_better / is_better / verdict_better 等命中,not_better / no_better 等不命中', () => {
+    for (const v of [
+      'better',
+      'decide_better',
+      'decided_better',
+      'is_better',
+      'verdict_better',
+      'better_than_control',
+      'adopt',
+      'adopted',
+      'would_adopt',
+      'improved',
+      'improvement',
+      'Decided-Better',
+    ]) {
+      expect(isPositiveValue(v), v).toBe(true);
+    }
+    for (const v of [
+      'not_better',
+      'no_better',
+      'non_better',
+      'never_better',
+      'harm',
+      'no_harm',
+      'no_decision',
+      'not_decidable',
+      'bettering',
+      'letter',
+    ]) {
+      expect(isPositiveValue(v), v).toBe(false);
+    }
   });
 
   it('analysis/** 的源码里没有任何取值为正向词的字符串字面量', async () => {

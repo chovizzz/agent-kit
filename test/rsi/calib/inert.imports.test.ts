@@ -7,9 +7,11 @@
  * 变异锚点(表由主代理出):`calib_imported_by_worker`、`calib_imported_by_hook_entry`、`journal_read_by_decision_path`。
  */
 import * as path from 'node:path';
+import ts from 'typescript';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import { SLOW_TEST_TIMEOUT_MS } from '../../../vitest.config.js';
 import * as safe from '../../../src/io/safe-fs.js';
+import { readText } from '../../../src/io/read-fs.js';
 import { REPO_ROOT, makeTempDir } from '../../helpers/tmp.js';
 import {
   CALIB_DIR,
@@ -212,6 +214,62 @@ describe('守卫能抓到违规(运行时构造的临时夹具树)', () => {
     ]);
   });
 
+  it('非相对说明符:#(package imports)/ file: / 绝对路径记入 unresolved;外部包与 node: 内建不进图也不报', () => {
+    const files = new Map([
+      ['src/rsi/a.ts', "import x from '#internal/calib';\nexport const a = x;\n"],
+      [
+        'src/rsi/b.ts',
+        "const m = import('file:///repo/src/rsi/calib/sim.ts');\nexport const b = m;\n",
+      ],
+      ['src/rsi/c.ts', "export * from '/abs/calib/sim.js';\n"],
+      [
+        'src/rsi/d.ts',
+        "import z from 'zod';\nimport fs from 'node:fs';\nexport const d = [z, fs];\n",
+      ],
+    ]);
+    expect(buildGraph(files).unresolved).toEqual([
+      'src/rsi/a.ts: #internal/calib',
+      'src/rsi/b.ts: file:///repo/src/rsi/calib/sim.ts',
+      'src/rsi/c.ts: /abs/calib/sim.js',
+    ]);
+  });
+
+  it('仓库没有 tsconfig paths / baseUrl / package imports(上一条「外部包不进图」的前提)', async () => {
+    for (const f of ['tsconfig.json', 'tsconfig.build.json']) {
+      const parsed = ts.parseConfigFileTextToJson(f, await readText(`${REPO_ROOT}/${f}`));
+      expect(parsed.error, f).toBeUndefined();
+      const co =
+        (parsed.config as { compilerOptions?: Record<string, unknown> }).compilerOptions ?? {};
+      expect(co.paths, `${f} 出现 paths`).toBeUndefined();
+      expect(co.baseUrl, `${f} 出现 baseUrl`).toBeUndefined();
+    }
+    const pkg = JSON.parse(await readText(`${REPO_ROOT}/package.json`)) as Record<string, unknown>;
+    expect(pkg.imports, 'package.json 出现 imports').toBeUndefined();
+  });
+
+  it('createRequire 与 require 别名:经它们产生的导入看不见,必须记入 unresolved(fail-closed)', async () => {
+    const variants: Record<string, string> = {
+      createRequire:
+        "import { createRequire } from 'node:module';\nconst r = createRequire(import.meta.url);\nexport const x = r('./calib/sim.js');\n",
+      namespaceCreateRequire:
+        "import * as m from 'node:module';\nexport const x = m.createRequire(import.meta.url)('./calib/sim.js');\n",
+      alias: "const r = require;\nexport const x = r('./calib/sim.js');\n",
+      resolveProp: "export const x = require.resolve('./calib/sim.js');\n",
+      passed: 'export const x = [1].map(require);\n',
+    };
+    for (const [name, text] of Object.entries(variants)) {
+      const a = await audit({ ...CLEAN, ...CALIB_FILE, 'src/rsi/worker-entry.ts': text });
+      expect(a.unresolved.length, name).toBeGreaterThan(0);
+    }
+    // 直接调用 require('字面量') 与无关的 .require 属性 / 声明名不误报
+    const direct = await audit({
+      ...CLEAN,
+      'src/rsi/worker-entry.ts':
+        "import { shared } from './shared.js';\nexport const x = [shared, require('./shared.js'), { require: 1 }.require];\n",
+    });
+    expect(direct.unresolved).toEqual([]);
+  });
+
   it('calib 目录常量就是 src/rsi/calib/(守卫与计划口径一致)', () => {
     expect(CALIB_DIR).toBe('src/rsi/calib/');
   });
@@ -264,6 +322,24 @@ describe('评估日志只许校准报告读(R21-25.1)', () => {
     });
     expect(clean.offenders).toEqual([]);
     expect(clean.unresolved).toEqual([]);
+  });
+
+  it('日志文件名豁免只限常量定义文件:同在 src/contracts/ 的其他文件提到日志文件名,仍被抓到', async () => {
+    const cst = ['RSI_EVAL', 'JOURNAL_FILE'].join('_');
+    const viaDefinition = await readers({
+      ...BASE,
+      'src/contracts/rsi.ts': `export const ${cst} = 'x';\n`,
+      'src/rsi/personal/p.ts':
+        "import * as c from '../../contracts/rsi.js';\nexport const p = c;\n",
+    });
+    expect(viaDefinition.offenders).toEqual([]);
+    const viaOther = await readers({
+      ...BASE,
+      'src/contracts/other.ts': `export const ${cst} = 'x';\n`,
+      'src/rsi/personal/p.ts':
+        "import * as c from '../../contracts/other.js';\nexport const p = c;\n",
+    });
+    expect(viaOther.offenders).toEqual(['src/rsi/personal/p.ts']);
   });
 
   it('决策路径文件 import 日志模块 / 引用日志常量 / 写日志文件名字面量,各被抓到', async () => {

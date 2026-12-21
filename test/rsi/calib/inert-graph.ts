@@ -5,7 +5,9 @@
  * 口径(保守,宁可多报):
  *  - 边 = 静态 `import` / `export ... from` / `import x = require()` / 字面量 `import('...')` / 字面量 `require('...')`;
  *    纯类型导入也算边(闭包要的是「可达」,不是「运行时可达」)。
- *  - 相对说明符按 `.js` → `.ts`、补 `.ts`、补 `/index.ts` 解析;不以 `.` 开头的说明符是外部包,不进图。
+ *  - 相对说明符按 `.js` → `.ts`、补 `.ts`、补 `/index.ts` 解析;不以 `.` 开头的说明符是外部包,不进图;
+ *    但以 `#`(package imports)、`file:`、`/` 开头的说明符能指回仓库内文件,一律记入 `unresolved`(仓库没有 tsconfig paths / baseUrl / package imports,由 imports 测试断言)。
+ *  - 任何 `createRequire` 标识符、以及不是「直接调用」的 `require` 引用(别名、传参、`require.resolve` 等)都记入 `unresolved`:经它们产生的导入看不见。
  *  - 相对说明符解析不到文件、或动态导入 / require 的实参不是字面量 → 记入 `unresolved`(来源不可知,fail-closed:调用方须判空)。
  * 局限(如实):静态审计,不证明运行时数据流;经运行时拼出的路径只能靠 `unresolved` 暴露。
  */
@@ -56,11 +58,34 @@ export function specifiersOf(rel: string, text: string): Array<string | null> {
       const isDyn = n.expression.kind === ts.SyntaxKind.ImportKeyword;
       const isReq = ts.isIdentifier(n.expression) && n.expression.text === 'require';
       if (isDyn || isReq) out.push(literalOf(n.arguments[0]) ?? null);
+    } else if (ts.isIdentifier(n)) {
+      if (n.text === 'createRequire') out.push(null);
+      else if (n.text === 'require' && isRequireReference(n)) out.push(null);
     }
     ts.forEachChild(n, walk);
   };
   walk(sf);
   return out;
+}
+
+/** `require` 标识符是否是「值引用」(而非直接调用的被调方、属性名、声明名) */
+function isRequireReference(n: ts.Identifier): boolean {
+  const p = n.parent;
+  if (ts.isCallExpression(p) && p.expression === n) return false;
+  if (ts.isPropertyAccessExpression(p) && p.name === n) return false;
+  if (
+    (ts.isVariableDeclaration(p) ||
+      ts.isParameter(p) ||
+      ts.isBindingElement(p) ||
+      ts.isPropertyAssignment(p) ||
+      ts.isPropertySignature(p) ||
+      ts.isMethodDeclaration(p) ||
+      ts.isFunctionDeclaration(p)) &&
+    p.name === n
+  ) {
+    return false;
+  }
+  return true;
 }
 
 export function buildGraph(sources: Sources): GraphEdges {
@@ -73,6 +98,10 @@ export function buildGraph(sources: Sources): GraphEdges {
     for (const spec of specifiersOf(rel, text)) {
       if (spec === null) {
         unresolved.push(`${rel}: <dynamic>`);
+        continue;
+      }
+      if (/^(?:#|file:|\/)/.test(spec)) {
+        unresolved.push(`${rel}: ${spec}`);
         continue;
       }
       if (!spec.startsWith('.')) continue;
@@ -160,6 +189,8 @@ export function auditCalibIsolation(sources: Sources): CalibAudit {
  * 任何文件不得 import 日志模块、不得引用日志文件名常量或其字面量。返回违规文件。
  */
 export const JOURNAL_MODULE = /^src\/rsi\/analysis\/journal[^/]*\.ts$/;
+/** 日志文件名常量的定义处:只有这一个文件可以在闭包里提到日志文件名(不是整个 `src/contracts/`) */
+export const JOURNAL_NAME_DEFINITIONS: readonly string[] = ['src/contracts/rsi.ts'];
 export const DECISION_DIRS = ['src/rsi/analysis/', 'src/rsi/personal/', 'src/rsi/canary/'] as const;
 
 export function journalReaders(sources: Sources): {
@@ -180,13 +211,13 @@ export function journalReaders(sources: Sources): {
   };
   for (const f of decision) {
     // 传递闭包:经任意中间模块(不论在不在决策目录里)到达日志模块 = 违规;
-    // 闭包里除契约常量定义处与日志模块外,任何文件引用日志文件名常量 / 字面量也算(换个名字读同一个文件)
+    // 闭包里除常量定义文件(JOURNAL_NAME_DEFINITIONS)与日志模块外,任何文件引用日志文件名常量 / 字面量也算(换个名字读同一个文件)
     const reach = closureOf(g, [f]);
     let bad = mentions(f);
     for (const t of reach) {
       if (t === f) continue;
       if (JOURNAL_MODULE.test(t)) bad = true;
-      else if (!t.startsWith('src/contracts/') && mentions(t)) bad = true;
+      else if (!JOURNAL_NAME_DEFINITIONS.includes(t) && mentions(t)) bad = true;
     }
     if (bad) offenders.push(f);
   }

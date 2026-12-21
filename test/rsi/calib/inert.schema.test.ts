@@ -108,6 +108,8 @@ const JOURNAL_PLACES: Place[] = [
   { name: 'top', at: (r) => r },
   { name: 'metrics', at: (r) => r.metrics },
   { name: 'metrics.c1', at: (r) => r.metrics.c1 },
+  { name: 'metrics.c2', at: (r) => r.metrics.c2 },
+  { name: 'metrics.c3', at: (r) => r.metrics.c3 },
   { name: 'metrics.c6', at: (r) => r.metrics.c6 },
   { name: 'arms', at: (r) => r.arms },
   { name: 'arms.treat', at: (r) => r.arms.treat },
@@ -122,6 +124,8 @@ const REPORT_PLACES: Place[] = [
   { name: 'power[0]', at: (r) => r.power[0] },
   { name: 'noninferiority', at: (r) => r.noninferiority },
   { name: 'noninferiority.c1', at: (r) => r.noninferiority.c1 },
+  { name: 'noninferiority.c2', at: (r) => r.noninferiority.c2 },
+  { name: 'noninferiority.c3', at: (r) => r.noninferiority.c3 },
   { name: 'label', at: (r) => r.label },
   { name: 'missingness', at: (r) => r.missingness },
 ];
