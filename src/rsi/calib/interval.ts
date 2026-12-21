@@ -1,0 +1,238 @@
+/**
+ * 分层置换反演求区间(docs/contracts.md §21.7a ①③,R21-7.13)。V1.5 校准用,**不接任何判定**;不得被生产闭包引用。
+ *
+ * 做法(对每个网格点 θ0 检验「效应 = θ0」,接受的网格点构成区间):
+ *  - 效应的 sharp 零假设:率比类 treat 的取值 = control 潜在取值 × θ0(MH 率比、C2 的几何均值比,C2 的取值已是 log(1 + len),所以是加性平移);
+ *    C6 是 control − treat = θ0(treat 取值 + θ0 后与 control 可交换)。把 treat 取值按 θ0 还原后,在每层内保持两组人数随机重分组。
+ *  - 统计量、分层、置换一律直接调用 analysis/{stats,strata,permute}.ts(同一份实现,不另写):统计量方向 = 越大越差(C6 = control − treat)。
+ *  - 双侧 p = min(1, 2 × min(单侧 p「≥ 观测」, 单侧 p「≤ 观测」));「≤」一侧把两组对调后再调同一个置换检验(统计量对调后取倒数 / 取负)。
+ *    网格点被接受 ⇔ 双侧 p > alpha(alpha = 双侧显著性水平:0.10 → 双侧 90% 区间,0.05 → 双侧 95% 区间,每侧 alpha / 2)。
+ *  - 每个网格点用同一个 (种子, 标签) 的随机流(公共随机数),所以 90% 与 95% 的接受集严格嵌套;两组对调后的区间严格互为倒数(率比类)。
+ *  - 区间 = 从点估计最近的网格点出发、沿网格向两侧连续接受的最大范围;端点取最外侧被接受的网格点。碰到网格边界仍被接受 → 该侧标 unbounded,端点 `null`,**不截断为边界值**。
+ *  - 一组零事件(率比为 0 或无穷)不特判:照样走网格;所有网格点都被拒绝 → 点估计在边界且边界被拒 = `unbounded` 且 `out_of_grid`。
+ * 不可判:没有可用层(R21-7.13 ③)、两组零事件(率比类)、可用层内取值全部相同(退化:sharp 零假设下效应被「精确识别」,区间宽度为零,不可信)、点估计处的网格点不被接受。
+ */
+import { RSI_PERMUTATIONS } from '../../contracts/rsi.js';
+import { permutationP } from '../analysis/permute.js';
+import type { AnalysisRandom } from '../analysis/rng.js';
+import { cellOf, statistic, totalValue, type StatKind } from '../analysis/stats.js';
+import { buildStrata, type Stratum } from '../analysis/strata.js';
+import type { Unit } from '../analysis/types.js';
+import { gridOf, isC6, nearestIndex, gridValue, type IntervalMetric } from './grid.js';
+
+const KIND: Readonly<Record<IntervalMetric, StatKind>> = Object.freeze({
+  c1: 'mh_rr',
+  c2: 'mean_diff',
+  c3: 'mh_rr',
+  primary: 'mh_rr',
+  // MUTATION-ANCHOR: interval_c6_direction_flipped
+  c6: 'completeness_diff',
+});
+
+export interface IntervalOptions {
+  /** 双侧显著性水平,(0, 0.5) 内:0.10 = 双侧 90%,0.05 = 双侧 95% */
+  alpha: number;
+  /** 置换次数,缺省 `RSI_PERMUTATIONS` */
+  permutations?: number;
+}
+
+/** 分层审计(R21-7.4a 同口径):并层 / 剔除的层与会话数 */
+export interface IntervalAudit {
+  strata: number;
+  pooled_sessions: number;
+  dropped_strata: number;
+  dropped_sessions: number;
+}
+
+export type IntervalUndecidableReason =
+  'no_usable_strata' | 'zero_events' | 'no_variation' | 'no_accepted_grid_point';
+
+export interface IntervalUndecidable extends IntervalAudit {
+  status: 'undecidable';
+  reason: IntervalUndecidableReason;
+  metric: IntervalMetric;
+  alpha: number;
+}
+
+export interface IntervalFound extends IntervalAudit {
+  /** `ok`:两端都在网格内;`unbounded`:至少一端碰到网格边界(该端 `null`) */
+  status: 'ok' | 'unbounded';
+  metric: IntervalMetric;
+  alpha: number;
+  /** 点估计,报告口径:率比 / 几何均值比(一组零事件时为 0 或 Infinity)/ C6 百分点(control − treat,越大越差) */
+  estimate: number;
+  lower: number | null;
+  upper: number | null;
+  /** 端点的网格下标(`null` = unbounded) */
+  lower_k: number | null;
+  upper_k: number | null;
+  lower_unbounded: boolean;
+  upper_unbounded: boolean;
+  /** 整个区间落在网格之外:点估计在网格边界,且边界点被拒绝 */
+  out_of_grid: 'above' | 'below' | null;
+}
+
+export type IntervalResult = IntervalFound | IntervalUndecidable;
+
+function checkAlpha(alpha: number): void {
+  if (!(alpha > 0 && alpha < 0.5)) throw new RangeError('interval: alpha 须在 (0, 0.5) 内');
+}
+
+function checkUnits(metric: IntervalMetric, units: readonly Unit[]): void {
+  for (const u of units) {
+    if (!Number.isFinite(u.v) || u.v < 0) throw new RangeError('interval: 取值须为非负有限数');
+    if (isC6(metric) && u.v !== 0 && u.v !== 1) throw new RangeError('interval: C6 取值须为 0 / 1');
+  }
+}
+
+/** 点估计(报告口径) */
+function estimateOf(metric: IntervalMetric, strata: readonly Stratum[]): number {
+  const cells = strata.map(cellOf);
+  const kind = KIND[metric];
+  const v = statistic(kind, cells);
+  if (kind === 'mean_diff') return Math.exp(v);
+  return kind === 'completeness_diff' ? v * 100 : v;
+}
+
+/** 把 treat 取值还原到「效应 = 第 k 点」之下(sharp 零假设);param:对数网格为 ln 比,C6 为小数差 */
+function shiftTreat(kind: StatKind, treat: readonly number[], param: number): number[] {
+  if (kind === 'mh_rr') {
+    const f = Math.exp(-param);
+    return treat.map((x) => x * f);
+  }
+  if (kind === 'mean_diff') return treat.map((x) => x - param);
+  return treat.map((x) => x + param);
+}
+
+const paramOf = (metric: IntervalMetric, k: number): number =>
+  isC6(metric) ? (k * gridOf(metric).step) / 100 : k * gridOf(metric).step;
+
+function twoSidedP(
+  strata: readonly Stratum[],
+  metric: IntervalMetric,
+  k: number,
+  random: AnalysisRandom,
+  permutations: number,
+): number {
+  const kind = KIND[metric];
+  const label = `calib-interval:${metric}`;
+  const param = paramOf(metric, k);
+  const adj: Stratum[] = strata.map((s) => ({ ...s, treat: shiftTreat(kind, s.treat, param) }));
+  const swapped: Stratum[] = adj.map((s) => ({ ...s, treat: s.control, control: s.treat }));
+  const pGe = permutationP(adj, kind, permutations, random.stream(label)).p;
+  const pLe = permutationP(swapped, kind, permutations, random.stream(label)).p;
+  // MUTATION-ANCHOR: interval_alpha_one_sided
+  return Math.min(1, 2 * Math.min(pGe, pLe));
+}
+
+const hasVariation = (strata: readonly Stratum[]): boolean =>
+  strata.some((s) => {
+    const all = [...s.treat, ...s.control];
+    return all.some((x) => x !== all[0]);
+  });
+
+function auditOf(r: ReturnType<typeof buildStrata>): IntervalAudit {
+  return {
+    strata: r.strata.length,
+    pooled_sessions: r.pooled_sessions,
+    dropped_strata: r.dropped_strata,
+    dropped_sessions: r.dropped_sessions,
+  };
+}
+
+/** 第 k 个网格点的双侧置换 p(k = 网格下标)。与 {@link constructInterval} 用同一实现、同一随机流;没有可用层时抛错 */
+export function inversionP(
+  units: readonly Unit[],
+  metric: IntervalMetric,
+  k: number,
+  random: AnalysisRandom,
+  permutations: number = RSI_PERMUTATIONS,
+): number {
+  checkUnits(metric, units);
+  gridValue(metric, k); // 校验下标在网格内
+  const built = buildStrata(units);
+  if (built.strata.length === 0) throw new RangeError('inversionP: 没有可用的层');
+  return twoSidedP(built.strata, metric, k, random, permutations);
+}
+
+export function constructInterval(
+  units: readonly Unit[],
+  metric: IntervalMetric,
+  random: AnalysisRandom,
+  opts: IntervalOptions,
+): IntervalResult {
+  checkAlpha(opts.alpha);
+  // MUTATION-ANCHOR: interval_level_ignored
+  const alpha = opts.alpha;
+  const permutations = opts.permutations ?? RSI_PERMUTATIONS;
+  checkUnits(metric, units);
+  const built = buildStrata(units);
+  const audit = auditOf(built);
+  const undecidable = (reason: IntervalUndecidableReason): IntervalUndecidable => ({
+    status: 'undecidable',
+    reason,
+    metric,
+    alpha,
+    ...audit,
+  });
+  // MUTATION-ANCHOR: interval_sparse_stratum_kept
+  if (built.strata.length === 0) return undecidable('no_usable_strata');
+  const strata = built.strata;
+  if (KIND[metric] === 'mh_rr' && totalValue(strata.map(cellOf)) === 0)
+    return undecidable('zero_events');
+  if (!hasVariation(strata)) return undecidable('no_variation');
+
+  const half = gridOf(metric).halfSteps;
+  const cache = new Map<number, boolean>();
+  const accepted = (k: number): boolean => {
+    let a = cache.get(k);
+    if (a === undefined) {
+      a = twoSidedP(strata, metric, k, random, permutations) > alpha;
+      cache.set(k, a);
+    }
+    return a;
+  };
+  const estimate = estimateOf(metric, strata);
+  const start = nearestIndex(metric, estimate);
+  if (!accepted(start)) {
+    if (Math.abs(start) !== half) return undecidable('no_accepted_grid_point');
+    return {
+      status: 'unbounded',
+      metric,
+      alpha,
+      estimate,
+      lower: null,
+      upper: null,
+      lower_k: null,
+      upper_k: null,
+      lower_unbounded: true,
+      upper_unbounded: true,
+      out_of_grid: start > 0 ? 'above' : 'below',
+      ...audit,
+    };
+  }
+  let kLo = start;
+  while (kLo > -half && accepted(kLo - 1)) kLo -= 1;
+  let kHi = start;
+  while (kHi < half && accepted(kHi + 1)) kHi += 1;
+  // MUTATION-ANCHOR: interval_unbounded_truncated
+  const atEdge = (k: number): boolean => Math.abs(k) === half;
+  const lowerUnbounded = atEdge(kLo);
+  const upperUnbounded = atEdge(kHi);
+  // MUTATION-ANCHOR: interval_swap_upper_lower
+  const ends = { lower_k: lowerUnbounded ? null : kLo, upper_k: upperUnbounded ? null : kHi };
+  return {
+    status: lowerUnbounded || upperUnbounded ? 'unbounded' : 'ok',
+    metric,
+    alpha,
+    estimate,
+    lower: ends.lower_k === null ? null : gridValue(metric, ends.lower_k),
+    upper: ends.upper_k === null ? null : gridValue(metric, ends.upper_k),
+    lower_k: ends.lower_k,
+    upper_k: ends.upper_k,
+    lower_unbounded: lowerUnbounded,
+    upper_unbounded: upperUnbounded,
+    out_of_grid: null,
+    ...audit,
+  };
+}
