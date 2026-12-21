@@ -58,7 +58,7 @@ async function ensureDir(fs: FsPort, path: string, mode: number): Promise<void> 
   }
 }
 
-/** 封存 = 把 `.partial` 目录整体重命名为最终名(之前权限已封好)。§3.4 */
+/** 封存 = 把 `.partial` 目录整体重命名为最终名(子目录与文件之前已封好,根目录改名后封)。§3.4 */
 export async function sealSnapshot(
   fs: FsPort,
   stagedRoot: string,
@@ -87,7 +87,7 @@ export async function sealSnapshot(
   }
   await writeNew(fs, `${partial}/private/${PRIVATE_HASHES}`, p.privateHashes);
   await writeNew(fs, `${partial}/${MANIFEST}`, utf8(canonicalJson(p.manifest)));
-  // 重命名之前把权限封好:文件 0400,目录 0500(子先父后)
+  // 重命名之前封好文件 0400 与根以下各级目录 0500(子先父后);根目录在改名之后封(见下)
   for (const logical of order) await fs.chmod(`${partial}/files/${logical}`, 0o400);
   await fs.chmod(`${partial}/private/${PRIVATE_HASHES}`, 0o400);
   await fs.chmod(`${partial}/${MANIFEST}`, 0o400);
@@ -96,8 +96,12 @@ export async function sealSnapshot(
     await fs.chmod(d, 0o500);
   }
   await fs.fsyncDir(partial);
-  await fs.chmod(partial, 0o500);
+  // 根目录在改名**之后**才封 0500:macOS(APFS / HFS+)不允许重命名没有写权限的目录(要改写它的 `..`),
+  // 先封再改名在真实文件系统上恒为 EACCES。子目录与文件仍在改名前封好;改名与封根之间崩溃只会留下根 0700 的快照,
+  // 读取侧按内容摘要核验,不依赖根目录权限;这种残留不会被自动补封(只读语义靠子目录与文件)。
+  // MUTATION-ANCHOR: M-SNAP-SEAL-ROOT-AFTER-RENAME(根目录改回改名前封 -> 真实文件系统用例在 macOS 上红)
   await fs.rename(partial, final);
+  await fs.chmod(final, 0o500);
   await fs.fsyncDir(stagedRoot);
   return final;
 }
