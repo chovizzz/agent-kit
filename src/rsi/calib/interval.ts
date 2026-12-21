@@ -98,11 +98,15 @@ function estimateOf(metric: IntervalMetric, strata: readonly Stratum[]): number 
   return kind === 'completeness_diff' ? v * 100 : v;
 }
 
+const QUANT = 2 ** 36;
+
 /** 把 treat 取值还原到「效应 = 第 k 点」之下(sharp 零假设);param:对数网格为 ln 比,C6 为小数差 */
 function shiftTreat(kind: StatKind, treat: readonly number[], param: number): number[] {
   if (kind === 'mh_rr') {
-    const f = Math.exp(-param);
-    return treat.map((x) => x * f);
+    // 取值量化到 2^-36 的整数倍:池里所有数都是二进制小数,任意求和顺序精确,分母为 0 的置换才会被 permute.ts 稳定地数成「无穷」
+    // (否则 totals − s1 的浮点残差会随机地把 0 变成 ±1e-17,p 值随两组互换而漂移)。量化误差 < 1.5e-11,远小于网格步长。
+    const f = Math.exp(-param) * QUANT;
+    return treat.map((x) => Math.round(x * f) / QUANT);
   }
   if (kind === 'mean_diff') return treat.map((x) => x - param);
   return treat.map((x) => x + param);
