@@ -8,6 +8,7 @@ import { hasErrors } from '../../src/contracts/diagnostics.js';
 import { ExitCode } from '../../src/contracts/exit-codes.js';
 import { ManifestSchema } from '../../src/contracts/render.js';
 import { createRedactor } from '../../src/redact/index.js';
+import { cpuNow } from '../redact/helpers.js';
 import { readDir, readText } from '../../src/io/read-fs.js';
 import { REPO_ROOT } from '../helpers/tmp.js';
 import { outTree, resetBuildDeps, runBuild, makeSandbox, writeRepo } from '../build/helpers.js';
@@ -35,7 +36,9 @@ async function seedFiles(): Promise<Record<string, string>> {
   return out;
 }
 
-const redactor = () => createRedactor({ sensitive_words: [] }, { internalDomains: [] });
+// 默认 50ms 预算是墙钟,机器忙时排队时间会让 lintRepo 误 fail-closed;改按 CPU 时间计,预算仍在(种子真变慢仍会红)
+const redactor = () =>
+  createRedactor({ sensitive_words: [] }, { internalDomains: [], now: cpuNow });
 const ruleKeys = (f: Record<string, string>): string[] =>
   Object.keys(f)
     .filter((k) => k.startsWith('rules/org/') && k.endsWith('.md'))
