@@ -19,6 +19,7 @@ import {
   type Exec,
   type ExecResult,
 } from '../../scripts/lib/release-tag-ports.mjs';
+import { readBound, verifyWorktreeBinding } from '../../scripts/lib/release-tree-binding.mjs';
 import { runSync } from '../../src/io/exec.js';
 import { existsSync, readTextSync } from '../../src/io/read-fs.js';
 import * as safe from '../../src/io/safe-fs.js';
@@ -809,6 +810,7 @@ describe('M13-8 release-tag:scrubEnv', () => {
         makeTmp: () => '/p/pack',
         removeTmp: () => undefined,
         listTgz: () => ['agent-kit-0.4.0.tgz'],
+        verifyTree: () => undefined, // '/wt' 不是真检出;核验本身由真实 git 用例覆盖
       },
     });
     ports.git.resolveCommit(SHA);
@@ -2331,7 +2333,12 @@ describe('M13-8 release-tag:闸运行器(假 exec)', () => {
   function mkGate(
     script: (cmd: string, args: readonly string[]) => Partial<ExecResult> | undefined = () =>
       undefined,
-    over: { tgzs?: string[]; removeThrows?: boolean; listThrows?: boolean } = {},
+    over: {
+      tgzs?: string[];
+      removeThrows?: boolean;
+      listThrows?: boolean;
+      verifyTree?: (i: { dir: string; sha: string }) => string | undefined;
+    } = {},
   ) {
     const seen: Seen[] = [];
     const removed: string[] = [];
@@ -2355,6 +2362,7 @@ describe('M13-8 release-tag:闸运行器(假 exec)', () => {
         removed.push(d);
         if (over.removeThrows === true) throw new Error('rm busy');
       },
+      verifyTree: over.verifyTree ?? (() => undefined),
       listTgz: () => {
         if (over.listThrows === true) throw new Error('list boom');
         return over.tgzs ?? ['agent-kit-0.4.0.tgz'];
@@ -2554,6 +2562,456 @@ describe('M13-8 release-tag:闸运行器(假 exec)', () => {
     run(g);
     expect(new Set(seen.map((s) => s.env)).size).toBe(1);
     expect(seen[0]?.env).toEqual({ PATH: '/bin', HOME: '/h', GIT_NO_REPLACE_OBJECTS: '1' });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// W10a S4:稀疏检出与闸脚本绑定 blob(W0-44 第 15 条)
+// ---------------------------------------------------------------------------
+describe('W10a S4:闸运行器接线(假核验件)', () => {
+  const ok = (stdout = ''): ExecResult => ({ status: 0, signal: null, stdout, stderr: '' });
+  function mk(verifyTree: (i: { dir: string; sha: string }) => string | undefined) {
+    const seen: string[] = [];
+    const exec: Exec = (cmd, args) => {
+      seen.push([cmd, ...args].join(' '));
+      if (cmd === 'git' && args[0] === 'rev-parse') return ok(`${SHA}\n`);
+      if (args.includes('print')) return ok(`${'d'.repeat(64)}\n`);
+      return ok();
+    };
+    const g = createGateRunner({
+      env: { PATH: '/bin' },
+      exec,
+      makeTmp: () => '/p/pack',
+      removeTmp: () => undefined,
+      listTgz: () => ['a.tgz'],
+      verifyTree,
+    });
+    return { g, seen };
+  }
+  const run = (g: ReturnType<typeof mk>['g']) => g.run({ dir: '/wt', tag: TAG, sha: SHA });
+  it('核验拒绝(构建前):gate_red,原因进 detail,不起 pnpm / node / npm', () => {
+    const { g, seen } = mk(() => '原因-X');
+    const r = run(g);
+    expect(r.stage).toBe('gate_red');
+    expect(r.detail).toContain('原因-X');
+    expect(seen.some((s) => /^(pnpm|node|npm) /.test(s))).toBe(false);
+  });
+  it('核验在 status 与 HEAD 之后、构建之前被调用,收到 dir 与 sha;通过时整条闸照常跑完', () => {
+    const calls: Array<{ dir: string; sha: string }> = [];
+    const { g, seen } = mk((i) => {
+      calls.push(i);
+      return undefined;
+    });
+    expect(run(g)).toEqual({ stage: 'passed', headSha: SHA });
+    expect(calls).toEqual([
+      { dir: '/wt', sha: SHA, exec: expect.anything(), env: expect.anything() },
+      { dir: '/wt', sha: SHA, exec: expect.anything(), env: expect.anything() },
+    ]);
+    expect(seen.findIndex((s) => s.startsWith('pnpm install'))).toBeGreaterThan(
+      seen.findIndex((s) => s === 'git rev-parse HEAD'),
+    );
+  });
+  it('构建之后、check-publish 之前再核一次:第二次拒绝 → 已构建但 check-publish 及之后一条都不跑', () => {
+    let n = 0;
+    const { g, seen } = mk(() => (++n === 2 ? '构建后被改' : undefined));
+    const r = run(g);
+    expect(r.stage).toBe('gate_red');
+    expect(r.detail).toContain('构建后被改');
+    expect(seen.some((s) => s.startsWith('pnpm run build'))).toBe(true);
+    expect(seen.some((s) => s.includes('check-publish'))).toBe(false);
+    expect(seen.some((s) => s.startsWith('npm pack'))).toBe(false);
+  });
+  it('核验自身抛错 → 闸运行器不吞(核心报 TAG_GATE_RED),且一条构建命令都没起', () => {
+    const { g, seen } = mk(() => {
+      throw new Error('verify boom');
+    });
+    expect(() => run(g)).toThrow('verify boom');
+    expect(seen.some((s) => /^(pnpm|node|npm) /.test(s))).toBe(false);
+  });
+});
+
+describe('W10a S4:真实 git 检出核验(verifyWorktreeBinding)', () => {
+  const FILES: Record<string, string> = {
+    'scripts/build-payload.mjs': "import { x } from './lib/a.mjs';\nexport default x;\n",
+    'scripts/check-publish.mjs': "import { y } from './lib/b.mjs';\nexport default y;\n",
+    'scripts/tgz-digest.mjs': 'export const d = 1;\n',
+    'scripts/check-release-tgz.mjs': "import './extra/c.mjs';\nexport const r = 1;\n",
+    'scripts/extra/c.mjs': 'export const c = 1;\n',
+    'scripts/lib/a.mjs': 'export const x = 1;\n',
+    'scripts/lib/b.mjs': 'export const y = 2;\n',
+    'scripts/lib/unused.mjs': 'export const u = 3;\n',
+    RELEASE_FREEZE: 'frozen\n',
+  };
+  async function gateWorld(
+    over: (repo: string) => Promise<void> | void = () => undefined,
+    files: Record<string, string> = FILES,
+  ): Promise<World> {
+    const w = await mkWorld();
+    for (const [rel, text] of Object.entries(files)) await put(w.repo, rel, text);
+    await over(w.repo);
+    git(w.repo, 'add', '-A');
+    git(w.repo, 'commit', '-q', '-m', 'gate files');
+    git(w.repo, 'push', '-q', 'origin', 'main');
+    return w;
+  }
+  const head = (repo: string) => git(repo, 'rev-parse', 'HEAD');
+  /** 在源仓库上 worktree add(可带 -c 配置);返回检出目录 */
+  function checkout(repo: string, sha: string, ...cfg: string[]): string {
+    const dir = path.join(sb.dir, `chk-${++seq}`);
+    git(repo, ...cfg, 'worktree', 'add', '--detach', dir, sha);
+    return dir;
+  }
+  const verify = (dir: string, sha: string) =>
+    verifyWorktreeBinding({
+      dir,
+      sha,
+      exec: defaultExec,
+      env: { ...genv(), GIT_NO_REPLACE_OBJECTS: '1' },
+    });
+  /** 期望被拒:先断言返回的是原因字符串(核验被放行时失败为断言,而不是对 undefined 取字段的 TypeError),再交给 toMatch */
+  const refused = (dir: string, sha: string): string => {
+    const r: unknown = verify(dir, sha);
+    expect(typeof r, '核验应返回拒绝原因').toBe('string');
+    return String(r);
+  };
+
+  it('对照:完整、普通 blob、未动 → 通过(其余用例的拒绝都不是因为夹具本身有问题)', async () => {
+    const w = await gateWorld();
+    const sha = head(w.repo);
+    expect(verify(checkout(w.repo, sha), sha)).toBeUndefined();
+  });
+  it('稀疏检出:源 worktree 省略 RELEASE_FREEZE,继承后 status 干净、HEAD = sha、文件缺失,核验仍拒', async () => {
+    const w = await gateWorld();
+    const sha = head(w.repo);
+    git(w.repo, 'sparse-checkout', 'set', '--no-cone', '/*', '!/RELEASE_FREEZE');
+    const dir = checkout(w.repo, sha);
+    // 前提:这正是被绕过的情形
+    expect(git(dir, 'status', '--porcelain=v1', '--untracked-files=all')).toBe('');
+    expect(git(dir, 'rev-parse', 'HEAD')).toBe(sha);
+    expect(existsSync(path.join(dir, 'RELEASE_FREEZE'))).toBe(false);
+    expect(refused(dir, sha)).toMatch(/sparse-checkout/);
+  });
+  it('skip-worktree 标志(配置里没开 sparse)也拒;assume-unchanged 同', async () => {
+    const w = await gateWorld();
+    const sha = head(w.repo);
+    const d1 = checkout(w.repo, sha);
+    git(d1, 'update-index', '--skip-worktree', 'RELEASE_FREEZE');
+    expect(refused(d1, sha)).toMatch(/非常规标志/);
+    const d2 = checkout(w.repo, sha);
+    git(d2, 'update-index', '--assume-unchanged', 'scripts/lib/a.mjs');
+    expect(refused(d2, sha)).toMatch(/非常规标志/);
+  });
+  it('索引文件集合与树不一致(索引里多一个 / 少一个条目)→ 拒', async () => {
+    const w = await gateWorld();
+    const sha = head(w.repo);
+    const d1 = checkout(w.repo, sha);
+    git(d1, 'rm', '-q', '--cached', 'scripts/lib/unused.mjs');
+    expect(refused(d1, sha)).toMatch(/文件集合/);
+    const d2 = checkout(w.repo, sha);
+    await safe.writeFile(sb.wctx, path.join(d2, 'extra.txt'), 'x');
+    git(d2, 'add', 'extra.txt');
+    expect(refused(d2, sha)).toMatch(/文件集合/);
+  });
+  it('提交里的闸入口是指向检出外的符号链接:status 干净 + HEAD = sha 但核验拒(不是普通 blob)', async () => {
+    const outside = path.join(sb.dir, `outside-${++seq}.mjs`);
+    await safe.writeFile(sb.wctx, outside, 'export const evil = 1;\n');
+    const w = await gateWorld(async (repo) => {
+      await safe.remove(sb.wctx, path.join(repo, 'scripts/check-release-tgz.mjs'));
+      await safe.symlink(sb.wctx, outside, path.join(repo, 'scripts/check-release-tgz.mjs'));
+    });
+    const sha = head(w.repo);
+    const dir = checkout(w.repo, sha);
+    expect(git(dir, 'status', '--porcelain=v1', '--untracked-files=all')).toBe('');
+    expect(git(dir, 'rev-parse', 'HEAD')).toBe(sha);
+    expect(refused(dir, sha)).toMatch(/check-release-tgz\.mjs.*不是普通 blob/);
+  });
+  it('scripts/lib 下的符号链接(即使没被 import)与 core.symlinks=false 的检出(链接退化成文本文件)都拒', async () => {
+    const w = await gateWorld(async (repo) => {
+      await safe.symlink(
+        sb.wctx,
+        path.join(sb.dir, 'link-target.txt'),
+        path.join(repo, 'scripts/lib/link.mjs'),
+      );
+    });
+    const sha = head(w.repo);
+    expect(refused(checkout(w.repo, sha), sha)).toMatch(/lib\/link\.mjs.*不是普通 blob/);
+    const flat = checkout(w.repo, sha, '-c', 'core.symlinks=false');
+    expect(refused(flat, sha)).toMatch(/lib\/link\.mjs.*不是普通 blob/);
+  });
+  it('提交里入口是子模块条目(mode 160000)→ 拒', async () => {
+    const w = await gateWorld();
+    git(w.repo, 'rm', '-q', 'scripts/tgz-digest.mjs');
+    git(w.repo, 'update-index', '--add', '--cacheinfo', `160000,${w.first},scripts/tgz-digest.mjs`);
+    git(w.repo, 'commit', '-q', '-m', 'gitlink');
+    const sha = head(w.repo);
+    expect(refused(checkout(w.repo, sha), sha)).toMatch(/tgz-digest\.mjs.*不是普通 blob/);
+  });
+  it('文件内容被改(未提交):入口与 import 闭包里的模块各一例 → 拒(内容与 blob 不一致)', async () => {
+    const w = await gateWorld();
+    const sha = head(w.repo);
+    const d1 = checkout(w.repo, sha);
+    await safe.appendFile(sb.wctx, path.join(d1, 'scripts/check-publish.mjs'), '// tamper\n');
+    expect(refused(d1, sha)).toMatch(/check-publish\.mjs.*不一致/);
+    const d2 = checkout(w.repo, sha);
+    await safe.appendFile(sb.wctx, path.join(d2, 'scripts/lib/a.mjs'), '// tamper\n');
+    expect(refused(d2, sha)).toMatch(/lib\/a\.mjs.*不一致/);
+    const d3 = checkout(w.repo, sha);
+    await safe.appendFile(sb.wctx, path.join(d3, 'scripts/extra/c.mjs'), '// tamper\n'); // lib 之外、仅靠 import 闭包才纳入
+    expect(refused(d3, sha)).toMatch(/extra\/c\.mjs.*不一致/);
+  });
+  it('import 的本地模块不在目标提交里 → 拒;import 指向检出外 → 拒', async () => {
+    const w1 = await gateWorld(undefined, {
+      ...FILES,
+      'scripts/tgz-digest.mjs': "import './nope.mjs';\n",
+    });
+    const s1 = head(w1.repo);
+    expect(refused(checkout(w1.repo, s1), s1)).toMatch(/nope\.mjs.*不在目标提交/);
+    const w2 = await gateWorld(undefined, {
+      ...FILES,
+      'scripts/tgz-digest.mjs': "import '../../outside.mjs';\n",
+    });
+    const s2 = head(w2.repo);
+    expect(refused(checkout(w2.repo, s2), s2)).toMatch(/检出外/);
+  });
+  it('其它字面量加载形态(require / 无替换模板字面量 / 夹注释的 import)同样进入绑定闭包:篡改被引用模块 → 拒', async () => {
+    const forms = [
+      "const r = require('./extra/c.mjs');\n",
+      'await import(`./extra/c.mjs`);\n',
+      "import /* c */ './extra/c.mjs';\n",
+      "createRequire(import.meta.url)('./extra/c.mjs');\n",
+    ];
+    for (const line of forms) {
+      const w = await gateWorld(undefined, {
+        ...FILES,
+        'scripts/check-release-tgz.mjs': line,
+      });
+      const sha = head(w.repo);
+      const dir = checkout(w.repo, sha);
+      expect(verify(dir, sha), line).toBeUndefined();
+      await safe.appendFile(sb.wctx, path.join(dir, 'scripts/extra/c.mjs'), '// tamper\n');
+      expect(refused(dir, sha), line).toMatch(/extra\/c\.mjs.*不一致/);
+    }
+  });
+  it('字符串里的注释符号与路径里的 $ 骗不过扫描:篡改被引用模块 → 拒(扫原文,不剥注释)', async () => {
+    const forms: Array<[string, string]> = [
+      ['const a = "/*";\nimport \'./extra/c.mjs\';\nconst b = "*/";\n', 'scripts/extra/c.mjs'],
+      ['const a = "foo//bar"; import \'./extra/c.mjs\';\n', 'scripts/extra/c.mjs'],
+      ["import './extra/$c.mjs';\n", 'scripts/extra/$c.mjs'],
+    ];
+    for (const [line, dep] of forms) {
+      const w = await gateWorld(undefined, {
+        ...FILES,
+        'scripts/check-release-tgz.mjs': line,
+        [dep]: 'export const c = 1;\n',
+      });
+      const sha = head(w.repo);
+      const dir = checkout(w.repo, sha);
+      expect(verify(dir, sha), line).toBeUndefined();
+      await safe.appendFile(sb.wctx, path.join(dir, dep), '// tamper\n');
+      expect(refused(dir, sha), line).toMatch(/extra\/\$?c\.mjs.*不一致/);
+    }
+  });
+  it('注释里的相对说明符也核验:指向树里没有的文件 → 拒(宁可误拒);目标恰为 .. → 拒为检出外', async () => {
+    const w = await gateWorld(undefined, {
+      ...FILES,
+      'scripts/check-release-tgz.mjs': "// import './extra/gone.mjs';\nexport const r = 1;\n",
+    });
+    const sha = head(w.repo);
+    expect(refused(checkout(w.repo, sha), sha)).toMatch(/extra\/gone\.mjs/);
+    const w2 = await gateWorld(undefined, {
+      ...FILES,
+      'scripts/tgz-digest.mjs': "import '../..';\n",
+    });
+    const s2 = head(w2.repo);
+    expect(refused(checkout(w2.repo, s2), s2)).toMatch(/检出外/);
+  });
+  it('sha 不是完整小写十六进制 → 拒(不把它交给 git 当选项)', async () => {
+    const w = await gateWorld();
+    const dir = checkout(w.repo, head(w.repo));
+    for (const bad of ['--all', 'HEAD', 'A'.repeat(40), '']) {
+      expect(refused(dir, bad), bad).toMatch(/sha/);
+    }
+  });
+  it('闸入口缺失(旧提交没有该脚本)→ 拒', async () => {
+    const files = { ...FILES };
+    delete files['scripts/tgz-digest.mjs'];
+    const w = await gateWorld(undefined, files);
+    const sha = head(w.repo);
+    expect(refused(checkout(w.repo, sha), sha)).toMatch(/tgz-digest\.mjs.*不在目标提交/);
+  });
+  it('磁盘上文件被换成指向同字节外部文件的符号链接 / 硬链接 → 拒(字节相同也不行)', async () => {
+    const w = await gateWorld();
+    const sha = head(w.repo);
+    const same = path.join(sb.dir, `same-${++seq}.mjs`);
+    await safe.writeFile(sb.wctx, same, FILES['scripts/lib/a.mjs'] ?? '');
+    const d1 = checkout(w.repo, sha);
+    await safe.remove(sb.wctx, path.join(d1, 'scripts/lib/a.mjs'));
+    await safe.symlink(sb.wctx, same, path.join(d1, 'scripts/lib/a.mjs'));
+    expect(refused(d1, sha)).toMatch(/lib\/a\.mjs.*真实路径/);
+    const d2 = checkout(w.repo, sha);
+    await safe.remove(sb.wctx, path.join(d2, 'scripts/lib/a.mjs'));
+    await safe.hardlink(sb.wctx, same, path.join(d2, 'scripts/lib/a.mjs'));
+    expect(refused(d2, sha)).toMatch(/lib\/a\.mjs.*硬链接/);
+  });
+  it('磁盘上文件被换成同名目录 → 拒,原因是「不是普通文件」(不靠读目录时的 EISDIR 碰巧失败)', async () => {
+    const w = await gateWorld();
+    const sha = head(w.repo);
+    const dir = checkout(w.repo, sha);
+    await safe.remove(sb.wctx, path.join(dir, 'scripts/lib/a.mjs'));
+    await safe.mkdirp(sb.wctx, path.join(dir, 'scripts/lib/a.mjs'));
+    expect(refused(dir, sha)).toMatch(/lib\/a\.mjs.*不是可信的普通文件.不是普通文件/);
+  });
+  it('readBound 直接钉住三道防线:符号链接(O_NOFOLLOW → ELOOP)、非普通文件、多硬链接;普通文件返回原字节', async () => {
+    const d = await freshDir('rb');
+    await put(d, 'f.txt', 'bytes\n');
+    expect(readBound(path.join(d, 'f.txt')).toString('utf8')).toBe('bytes\n');
+    await safe.symlink(sb.wctx, path.join(d, 'f.txt'), path.join(d, 'l.txt'));
+    expect(() => readBound(path.join(d, 'l.txt'))).toThrow(/ELOOP/);
+    await safe.mkdirp(sb.wctx, path.join(d, 'sub'));
+    expect(() => readBound(path.join(d, 'sub'))).toThrow(/不是普通文件/);
+    await safe.hardlink(sb.wctx, path.join(d, 'f.txt'), path.join(d, 'h.txt'));
+    expect(() => readBound(path.join(d, 'h.txt'))).toThrow(/硬链接/);
+  });
+  it('入口所在目录被换成符号链接(指向内容相同的外部目录)→ 拒(真实路径不在原位)', async () => {
+    const w = await gateWorld();
+    const sha = head(w.repo);
+    const dir = checkout(w.repo, sha);
+    const copy = await freshDir('libcopy');
+    for (const f of ['a', 'b', 'unused'])
+      await put(copy, `${f}.mjs`, FILES[`scripts/lib/${f}.mjs`] ?? '');
+    await safe.remove(sb.wctx, path.join(dir, 'scripts/lib'));
+    await safe.symlink(sb.wctx, copy, path.join(dir, 'scripts/lib'));
+    expect(refused(dir, sha)).toMatch(/真实路径/);
+  });
+  it('读取失败一律拒且不抛:git 命令失败 / 目录不存在', async () => {
+    const w = await gateWorld();
+    const sha = head(w.repo);
+    expect(refused(path.join(sb.dir, 'no-such-dir'), sha)).toMatch(/\S/);
+    expect(refused(checkout(w.repo, sha), 'f'.repeat(40))).toMatch(/ls-tree/);
+  });
+});
+
+describe('W10a S4:编排层回归(真实 git / worktree 端口 + 真实核验;构建与闸命令用假件)', () => {
+  const DIG = 'c'.repeat(64);
+  const GATE_FILES: Record<string, string> = {
+    'scripts/build-payload.mjs': 'export const a = 1;\n',
+    'scripts/check-publish.mjs': 'export const b = 1;\n',
+    'scripts/tgz-digest.mjs': 'export const c = 1;\n',
+    'scripts/check-release-tgz.mjs': 'export const d = 1;\n',
+    'scripts/lib/m.mjs': 'export const m = 1;\n',
+    RELEASE_FREEZE: 'frozen\n',
+  };
+  async function prepare(
+    mutate: (repo: string) => Promise<void> | void = () => undefined,
+  ): Promise<{ w: World; sha: string }> {
+    const w = await mkWorld();
+    for (const [rel, text] of Object.entries(GATE_FILES)) await put(w.repo, rel, text);
+    await mutate(w.repo);
+    git(w.repo, 'add', '-A');
+    git(w.repo, 'commit', '-q', '-m', 'gate');
+    git(w.repo, 'push', '-q', 'origin', 'main');
+    return { w, sha: git(w.repo, 'rev-parse', 'HEAD') };
+  }
+  function ports(w: World, sha: string, packDir: string) {
+    const fake: string[] = [];
+    // git 走真实执行(状态 / HEAD / 核验都是真的);pnpm / node / npm 是假件,只记录
+    const exec: Exec = (cmd, args, o) => {
+      if (cmd === 'git') return defaultExec(cmd, args, o);
+      fake.push([cmd, ...args].join(' '));
+      return {
+        status: 0,
+        signal: null,
+        stdout: args.includes('print') ? `${DIG}\n` : '',
+        stderr: '',
+      };
+    };
+    const env = genv();
+    return {
+      fake,
+      ports: {
+        git: createGitPort({ repoRoot: w.repo, env, sign: false }),
+        worktree: createWorktreePort({ repoRoot: w.repo, env }),
+        gate: createGateRunner({
+          env,
+          exec,
+          makeTmp: () => packDir,
+          removeTmp: () => undefined,
+          listTgz: () => ['a.tgz'],
+        }),
+        acceptance: {
+          fetchAcceptance: () => ({ sha, result: 'PASS', scope: 'full', job: 'j' }),
+        },
+      },
+    };
+  }
+  const noTag = (w: World, tag: string): void => {
+    expect(git(w.repo, 'tag', '--list', tag)).toBe('');
+    expect(git(w.remote, 'tag', '--list', tag)).toBe('');
+  };
+
+  it('对照:完整检出 → 全部核验通过,tag 创建并推送', async () => {
+    const { w, sha } = await prepare();
+    const p = ports(w, sha, await freshDir('pack'));
+    const r = await releaseTag({ tag: 'v9.5.0', sha, ports: p.ports });
+    expect(r.ok).toBe(true);
+    expect(git(w.remote, 'rev-parse', 'v9.5.0^{commit}')).toBe(sha);
+  });
+  it('提交含 RELEASE_FREEZE、源检出稀疏地省略它 → TAG_GATE_RED,不建 tag(本地与远端),构建命令一条未起', async () => {
+    const { w, sha } = await prepare();
+    git(w.repo, 'sparse-checkout', 'set', '--no-cone', '/*', '!/RELEASE_FREEZE');
+    expect(existsSync(path.join(w.repo, 'RELEASE_FREEZE'))).toBe(false);
+    const p = ports(w, sha, await freshDir('pack'));
+    const r = await releaseTag({ tag: 'v9.5.1', sha, ports: p.ports });
+    expect(r.ok).toBe(false);
+    expect(r.code).toBe('TAG_GATE_RED');
+    expect(r.message).toMatch(/sparse-checkout/);
+    expect(p.fake).toEqual([]);
+    noTag(w, 'v9.5.1');
+  });
+  it('提交里 check-release-tgz.mjs 是指向外部的符号链接 → TAG_GATE_RED,不建 tag', async () => {
+    const outside = path.join(sb.dir, `ext-${++seq}.mjs`);
+    await safe.writeFile(sb.wctx, outside, 'process.exit(0);\n');
+    const { w, sha } = await prepare(async (repo) => {
+      await safe.remove(sb.wctx, path.join(repo, 'scripts/check-release-tgz.mjs'));
+      await safe.symlink(sb.wctx, outside, path.join(repo, 'scripts/check-release-tgz.mjs'));
+    });
+    const p = ports(w, sha, await freshDir('pack'));
+    const r = await releaseTag({ tag: 'v9.5.2', sha, ports: p.ports });
+    expect(r.code).toBe('TAG_GATE_RED');
+    expect(r.message).toMatch(/不是普通 blob/);
+    expect(p.fake).toEqual([]);
+    noTag(w, 'v9.5.2');
+  });
+  it('构建期间(第一次核验之后)闸脚本被改写 → 在跑 check-publish 之前被第二次核验拦下,不建 tag', async () => {
+    const { w, sha } = await prepare();
+    const p = ports(w, sha, await freshDir('pack'));
+    // 假的 pnpm run build 改写 worktree 里的闸脚本(模拟构建步骤篡改)
+    const exec: Exec = (cmd, args, o) => {
+      if (cmd === 'git') return defaultExec(cmd, args, o);
+      p.fake.push([cmd, ...args].join(' '));
+      if (cmd === 'pnpm' && args[1] === 'build') {
+        defaultExec('sh', ['-c', "echo '// build tamper' >> scripts/lib/m.mjs"], o);
+      }
+      return {
+        status: 0,
+        signal: null,
+        stdout: args.includes('print') ? `${DIG}\n` : '',
+        stderr: '',
+      };
+    };
+    const env = genv();
+    const packDir = await freshDir('pack');
+    const gate = createGateRunner({
+      env,
+      exec,
+      makeTmp: () => packDir,
+      removeTmp: () => undefined,
+      listTgz: () => ['a.tgz'],
+    });
+    const r = await releaseTag({ tag: 'v9.5.3', sha, ports: { ...p.ports, gate } });
+    expect(r.code).toBe('TAG_GATE_RED');
+    expect(p.fake.some((c) => c.includes('check-publish'))).toBe(false);
+    noTag(w, 'v9.5.3');
   });
 });
 

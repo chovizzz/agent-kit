@@ -55,6 +55,13 @@ export function createGateRunner(opts: {
   makeTmp?: (prefix: string) => string;
   removeTmp?: (dir: string) => void;
   listTgz?: (dir: string) => string[];
+  /** 检出核验(完整检出 + 闸脚本绑定 blob);缺省真实核验,返回 undefined = 通过,否则原因 */
+  verifyTree?: (input: {
+    dir: string;
+    sha: string;
+    exec: Exec;
+    env: Record<string, string>;
+  }) => string | undefined;
 }): SyncGatePort;
 /** git / worktree / gate 的真实端口;没有 acceptance */
 export function createLocalPorts(opts: {
@@ -67,6 +74,12 @@ export function createLocalPorts(opts: {
     makeTmp?: (prefix: string) => string;
     removeTmp?: (dir: string) => void;
     listTgz?: (dir: string) => string[];
+    verifyTree?: (input: {
+      dir: string;
+      sha: string;
+      exec: Exec;
+      env: Record<string, string>;
+    }) => string | undefined;
   };
 }): {
   git: SyncGitPort;
