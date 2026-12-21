@@ -216,9 +216,9 @@ export function constructInterval(
   let kHi = start;
   while (kHi < half && accepted(kHi + 1)) kHi += 1;
   // MUTATION-ANCHOR: interval_unbounded_truncated
-  const atEdge = (k: number): boolean => Math.abs(k) === half;
-  const lowerUnbounded = atEdge(kLo);
-  const upperUnbounded = atEdge(kHi);
+  const reachedEdge = (k: number, edge: number): boolean => k === edge;
+  const lowerUnbounded = reachedEdge(kLo, -half);
+  const upperUnbounded = reachedEdge(kHi, half);
   // MUTATION-ANCHOR: interval_swap_upper_lower
   const ends = { lower_k: lowerUnbounded ? null : kLo, upper_k: upperUnbounded ? null : kHi };
   return {

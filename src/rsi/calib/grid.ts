@@ -49,5 +49,7 @@ export function nearestIndex(metric: IntervalMetric, estimate: number): number {
   else x = Math.log(estimate) / g.step;
   if (x === Infinity) return g.halfSteps;
   if (x === -Infinity) return -g.halfSteps;
-  return Math.max(-g.halfSteps, Math.min(g.halfSteps, Math.round(x))) + 0;
+  // 对称舍入(.5 远离 0):互换两组后下标恰好取负,与网格对称一致
+  const k = Math.sign(x) * Math.round(Math.abs(x));
+  return Math.max(-g.halfSteps, Math.min(g.halfSteps, k)) + 0;
 }
