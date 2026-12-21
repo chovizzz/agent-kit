@@ -45,7 +45,11 @@ export interface IntervalAudit {
 }
 
 export type IntervalUndecidableReason =
-  'no_usable_strata' | 'zero_events' | 'no_variation' | 'no_accepted_grid_point';
+  | 'no_usable_strata'
+  | 'zero_events'
+  | 'arm_zero_events'
+  | 'no_variation'
+  | 'no_accepted_grid_point';
 
 export interface IntervalUndecidable extends IntervalAudit {
   status: 'undecidable';
