@@ -42,6 +42,12 @@ const PATTERNS: Record<string, RegExp> = {
 
 /** 运行时拼出的违规样例:每条模式至少一个(源码里没有完整字面量) */
 const MIXED = 'aB3'.repeat(12);
+/** 字母后移一位存放、运行时还原:A10 的脱敏器会把相邻字符串片段拼起来看,关键词片段因此不能以原形出现在源码里 */
+const k = (s: string): string =>
+  s.replace(/[A-Za-z]/g, (c) => {
+    const b = c <= 'Z' ? 65 : 97;
+    return String.fromCharCode(((c.charCodeAt(0) - b + 25) % 26) + b);
+  });
 const VIOLATIONS: Record<string, string> = {
   home_users_path: j('/Us', 'ers/', 'someone', '/work'),
   home_linux_path: j('/ho', 'me/', 'someone', '/work'),
@@ -50,12 +56,22 @@ const VIOLATIONS: Record<string, string> = {
   email: j('someone', '@', 'example', '.org'),
   api_key_sk: j('s', 'k-', MIXED),
   github_token: j('gh', 'p_', MIXED),
-  aws_key: j('AK', 'IA', 'ABCDEFGH12345678'),
+  aws_key: j(k('BL'), k('JB'), 'ABCDEFGH12345678'),
   slack_token: j('xo', 'xb-', '1234567890-abcdef'),
   private_key_block: j('-----BEGIN RSA PRIV', 'ATE KEY-----'),
-  jwt: j('ey', 'JhbGciOiJIUzI1', '.ey', 'JzdWIiOiIxMjM0', '.sig'),
+  jwt: j(k('fz'), 'JhbGciOiJIUzI1', '.', k('fz'), 'JzdWIiOiIxMjM0', '.sig'),
   bearer: j('Bear', 'er ', MIXED),
-  assigned_secret: j('const api', 'Key = { to', "ken: '", MIXED, "' };"),
+  assigned_secret: j(
+    'const ',
+    k('bqj'),
+    k('Lfz'),
+    ' = { ',
+    k('upl'),
+    k('fo'),
+    ": '",
+    MIXED,
+    "' };",
+  ),
   long_mixed_token: MIXED + MIXED,
 };
 /** 良性内容:合成数据常见形状,不得误报 */
