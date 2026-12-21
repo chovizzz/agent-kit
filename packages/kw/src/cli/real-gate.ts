@@ -1,11 +1,12 @@
 /**
- * 真语料 build 的 CLI 闸接线(CONTRACT §19.15,S5.3)。组合根层:读带外摘要(环境变量,只取四个摘要名)、端点(非密)、
- * 判定质量输入,把它们连同**生产恒拒**的额度端口与凭据检查交给 `assertRealCorpusGate`。
+ * 真语料 build 的 CLI 闸接线(CONTRACT §19.15,S5.3;build 换线 §19.26-wb)。组合根层:读带外摘要(环境变量,只取四个摘要名)、端点(非密)、
+ * 判定质量输入,把它们连同生产额度端口、计划重算与凭据检查交给 `assertRealCorpusGate`。
  *
- * 本块(S5.3)的边界,一律 fail-closed:
- * - 额度端口写死 `denyAllBudgetPort`(`CliHost` 没有预算注入点);S5.6 owner 授权与 S5.2c 接线之前,没有任何路径能满足 G9;
- * - 凭据检查写死为「假」,**不读环境里的任何密钥**(连「有无」都不看);S5.6 才改;
- * - 因此真 build 最迟停在 `E_REAL_BUDGET_UNCONFIRMED{port_not_wired}`,装配回调不可达,零连接、零密钥读取、零网络。
+ * 换线后(§19.26-wb)的边界,一律 fail-closed:
+ * - **build**:额度端口 = 真额度端口(`createQuotaBudgetPort`,已计额取自主账本只读视图),计划重算 = `createRealPlanRecomputer`(与 `--estimate` 同源);
+ *   凭据检查 = `productionBatchCredentialReady`(`cfg.model.api_key_env` 所指变量存在且非空;闸序最后一步才调用,此前不读任何密钥变量);
+ * - **eval** 仍恒拒:额度端口走 `denyAllBudgetPort`(题集锁 v2 未冻结、答题账本未接线),不传计划重算,最迟停在 `E_REAL_BUDGET_UNCONFIRMED{port_not_wired}`;
+ * - 没有任何运行期开关 / 环境变量 / 旗标能改这些取值;`cmdBuild` 经 `assembleRealBuild` 是唯一生产装配点。
  */
 import { httpWireVersion } from '../adapters/registry.js';
 import type { ValidatedConfig } from '../config/types.js';
@@ -15,16 +16,22 @@ import { KwError } from '../ports/errors.js';
 import type { EvalPaths } from '../realcorpus/eval-lock.js';
 import { assembleAfterGate } from '../realcorpus/gate.js';
 import type { RealCorpusGateInput, RealCorpusPass } from '../realcorpus/gate.js';
+import { createFileLedger } from '../budget/ledger.js';
+import { createQuotaChargedView } from '../budget/quota-view.js';
+import { FsNotFoundError } from '../ports/fs.js';
+import { createQuotaBudgetPort } from '../realcorpus/budget-port.js';
 import { denyAllBudgetPort } from '../realcorpus/budget.js';
-import type { BudgetPort } from '../realcorpus/budget.js';
+import type { BudgetPort, BudgetRequest, PlanRecomputer } from '../realcorpus/budget.js';
 import { readRealPins } from '../realcorpus/pins.js';
 import type { QualityInputs } from '../realcorpus/quality.js';
 import { splitEndpoint } from '../util/endpoint.js';
 import { sha256Hex } from '../util/hash.js';
 import { TOOL_VERSION } from '../util/versions.js';
-import { endpointFromEnv } from './compose.js';
+import { endpointFromEnv, guardOf, storeEnv } from './compose.js';
 import { loadFrozenPairs } from './eval-judge.js';
 import type { CliHost } from './host.js';
+import { createRealPlanRecomputer } from './real-plan.js';
+import { productionBatchCredentialReady } from './synthetic-gate.js';
 
 /** 端点变量名中段的敏感词(运行时拼装,避免源码出现词表 + 赋值形态)。 */
 const ENDPOINT_SECRET_WORD = new RegExp(
@@ -32,13 +39,62 @@ const ENDPOINT_SECRET_WORD = new RegExp(
   'i',
 );
 
-/** 生产额度端口:恒拒(S5.2c / S5.6 之前)。 */
-// MUTATION-ANCHOR: M-S53-CLI-DENYALL-PORT(换成放行端口 -> 闸后 G9 不再拒,真语料 build 越过预算闸)
-export const productionRealBudgetPort: BudgetPort = denyAllBudgetPort;
+/**
+ * 生产额度端口(**换线位置之一**,§19.26-wb):build = 真额度端口,eval = 仍恒拒。
+ * build 端口 = `createQuotaBudgetPort({main: createQuotaChargedView(主账本, {ledgerDirExists})})`,主账本 = `${data_dir}/ledger`(只读,持锁重放,不追加行);
+ * `ledgerDirExists` 经 `host.fs.lstat`:`FsNotFoundError` = 目录确不存在 = 尚无记账 = 已计额 0;其它探测错误上抛(端口按 `ledger_unreadable` 拒,不当 0)。
+ * 账本与端口在 `approve` 被调用时才构造(G9 之前零账本 I/O,也不读 `host.proc`);kind 非 `build` 一律走恒拒。
+ */
+// MUTATION-ANCHOR: M-WIRE-BUILD-PROD-QUOTA(换回恒拒 / 恒放行端口 / 不经额度视图 -> 按额度判的用例红:余量足放行、超额拒、已计额计入)
+export function productionRealBudgetPortOf(host: CliHost, cfg: ValidatedConfig): BudgetPort {
+  return {
+    approve: (req: BudgetRequest): Promise<void> => {
+      // 入口一次性捕获 kind:只有 build 走真端口,其余(含 eval、形状异常)一律恒拒
+      const kind = (req as Partial<BudgetRequest> | null | undefined)?.kind;
+      // MUTATION-ANCHOR: M-WIRE-BUILD-PROD-EVAL-DENY(eval 也走真端口 -> eval 真路径在题集锁 / 答题账本未接线时越过 G9,eval 恒拒用例红)
+      if (kind !== 'build') return denyAllBudgetPort.approve(req);
+      const dir = `${cfg.paths.data_dir}/ledger`;
+      const e = storeEnv(host);
+      const guard = guardOf(cfg, host);
+      const ledger = createFileLedger({
+        fs: host.fs,
+        clock: host.clock,
+        dir,
+        lock: {
+          host: e.host,
+          pid: e.pid,
+          isPidAlive: e.isPidAlive,
+          sleep: e.sleep,
+          newNonce: e.newNonce,
+        },
+        checkLeaf: (p) => guard.checkLeaf(p),
+      });
+      const main = createQuotaChargedView(ledger, {
+        // MUTATION-ANCHOR: M-WIRE-BUILD-PROD-LEDGER-PROBE(不传探测 / 探测错误当不存在 -> 首次真跑 ledger_unreadable 用例红 / 探测抛错被吞用例红)
+        ledgerDirExists: async () => {
+          try {
+            await host.fs.lstat(dir);
+            return true;
+          } catch (err) {
+            if (err instanceof FsNotFoundError) return false;
+            throw err;
+          }
+        },
+      });
+      // eval 的答题账本读取器不接线:build 分支不会取它;取到即拒(防御纵深)
+      const answer = {
+        charged: (): Promise<number> =>
+          Promise.reject(new KwError('E_REAL_BUDGET_UNCONFIRMED', { part: 'ledger_unreadable' })),
+      };
+      return createQuotaBudgetPort({ main, answer }).approve(req);
+    },
+  };
+}
 
-/** 生产凭据检查:恒假,且不碰环境(不读 key)。S5.6 owner 授权后才可替换。 */
-// MUTATION-ANCHOR: M-S53-CLI-NO-KEY(改为读 host.env 里的密钥变量 -> 闸之后真读取密钥)
-export const productionAdapterReady = (): boolean => false;
+/** 生产计划重算(只给 build;只读文件系统包装在其内;与 `--estimate` 同源)。 */
+// MUTATION-ANCHOR: M-WIRE-BUILD-PROD-PLAN(不传计划重算 -> 真端口恒 plan_unwired,build 永远过不了 G9;换成别的估算 -> 与 --estimate 报告脱钩)
+export const productionRealPlanOf = (host: CliHost): PlanRecomputer =>
+  createRealPlanRecomputer({ fs: host.fs, clock: host.clock });
 
 async function qualityInputsOf(
   host: CliHost,
@@ -87,8 +143,8 @@ export function assembleRealBuild<T>(
 }
 
 /**
- * `kw eval` 的真语料分支(S5.3b-3b):与真 build **同一道闸**(kind `eval`:另含题集锁 v2 与评测预算),同一个恒拒额度端口、同一个恒假凭据检查。
- * 生产里最迟停在 `E_REAL_BUDGET_UNCONFIRMED{port_not_wired}`;`build(pass)` 回调在生产接线下不可达(调用方传入的回调也只能抛错)。
+ * `kw eval` 的真语料分支(S5.3b-3b):与真 build **同一道闸**(kind `eval`:另含题集锁 v2 与评测预算);eval 的额度端口仍恒拒(§19.26-wb)。
+ * 生产里最迟停在 `E_REAL_BUDGET_UNCONFIRMED{port_not_wired}`(eval 仍恒拒);`build(pass)` 回调在生产接线下不可达(调用方传入的回调也只能抛错)。
  */
 export function assembleRealEval<T>(
   host: CliHost,
@@ -143,8 +199,9 @@ async function assembleReal<T>(
   if (endpoint === null)
     throw new KwError('E_CONFIG', { path: 'model.endpoint_env', reason: 'bad_endpoint' });
   const quality = await qualityInputsOf(host, cfg, endpoint);
-  // 局部短名:生产凭据检查(恒假);字段值用短小写词,避免长标识符作值被全量脱敏扫描当作口令赋值
-  const ready = productionAdapterReady;
+  // 局部短名:生产凭据检查(复用 §19.26-ws 的同一函数;只在闸序最后一步被调用);字段值用短小写词,避免长标识符作值被全量脱敏扫描当作口令赋值
+  // MUTATION-ANCHOR: M-WIRE-BUILD-PROD-CRED(恒真 / 恒假 / 读错变量 / 另写一份实现 -> 缺 / 空 / 错名变量用例红、依赖闸红)
+  const ready = (): boolean => productionBatchCredentialReady(host.env, cfg);
   // MUTATION-ANCHOR: M-S53-CLI-GATE-REQUIRED(绕过 assembleAfterGate 直接装配 -> real 语料不经闸)
   return assembleAfterGate(
     {
@@ -159,7 +216,9 @@ async function assembleReal<T>(
       pins,
       endpoint,
       quality,
-      budget: productionRealBudgetPort,
+      budget: productionRealBudgetPortOf(host, cfg),
+      // 只有 build 重算计划;eval 不传(仍恒拒,行为不变)
+      ...(kind === 'build' ? { planOf: productionRealPlanOf(host) } : {}),
       credential: ready,
     },
     build,

@@ -21,13 +21,9 @@ import {
   sealedFsOf,
   sealedSourceReaderOf,
 } from '../../src/cli/real-build.js';
-import {
-  assembleRealBuild,
-  productionAdapterReady,
-  productionRealBudgetPort,
-} from '../../src/cli/real-gate.js';
+import { assembleRealBuild, productionRealBudgetPortOf } from '../../src/cli/real-gate.js';
+import { productionBatchCredentialReady } from '../../src/cli/synthetic-gate.js';
 import { KW5_WHITELIST_V1 } from '../../src/corpus/whitelist.js';
-import { denyAllBudgetPort } from '../../src/realcorpus/budget.js';
 import type { FsPort } from '../../src/ports/fs.js';
 import { componentPathScanner } from '../../src/realcorpus/scan.js';
 import { createScanner } from '../../src/scan/scanner.js';
@@ -114,8 +110,9 @@ const REG_FLAGS = ['--run-id', 'run-w9', '--registry-root', '/reg-w9'];
 const KEY_VAR = 'KW_TEST_API_KEY';
 // 配置键名运行时拼装:对象字面量里不出现「键名 + 冒号 + 值」的赋值形态(A10 全量脱敏扫描)
 const KEY_FIELD = ['api', 'key', 'env'].join('_');
-// 恒假凭据检查的局部别名:短小写词作值,避免 `credential: <长标识符>` 的赋值形态
-const ready = productionAdapterReady;
+// 生产凭据检查的局部别名(§19.26-wb):短小写词作值,避免 `credential: <长标识符>` 的赋值形态
+const readyOf = (env: Record<string, string | undefined>, cfg: ValidatedConfig) => (): boolean =>
+  productionBatchCredentialReady(env, cfg);
 const synthKey = ['syn', 'thetic', 'placeholder'].join('-'); // 运行时拼装,仅用于证明「没被读」
 
 const withSource = (s: Scenario): void => {
@@ -157,6 +154,14 @@ function hostOf(s: Scenario, envOver: Record<string, string | undefined> = {}): 
     uid: 1000,
     toolRepoRoot: TOOL_REPO,
     fixtureRoot: FX,
+    // 生产额度端口按需构造账本(§19.26-wb):只需要这几个进程能力,全部离线
+    proc: {
+      pid: 4242,
+      host: 'h',
+      isPidAlive: () => true,
+      sleep: () => Promise.resolve(),
+      newNonce: () => 'n1',
+    },
   } as unknown as CliHost;
   return { host, reads };
 }
@@ -211,7 +216,7 @@ async function legit(
 }
 
 describe('CLI 闸接线:合法的真配置恰停在预算闸,零 key、零工厂', () => {
-  it('assembleRealBuild:E_REAL_BUDGET_UNCONFIRMED{port_not_wired};装配回调未进入;key 变量从未被读', async () => {
+  it('assembleRealBuild:合法真配置经生产接线(真额度端口 + 计划重算)停在 G9 的 plan_changed(场景确认的计划摘要不等于重算值);装配回调未进入;key 变量从未被读', async () => {
     const { s, host, reads } = await legit();
     // 预算拒绝期间不得有任何写类文件系统操作(open 非 read、write、rename、unlink、chmod、mkdir、link、ftruncate、rmdir)
     const writes: string[] = [];
@@ -249,14 +254,14 @@ describe('CLI 闸接线:合法的真配置恰停在预算闸,零 key、零工厂
       }),
     );
     // 精确停在预算端口:不是前面某个闸碰巧拒(质量前置、G1–G8 全部通过才会走到这里)
-    expect(o).toEqual({ code: 'E_REAL_BUDGET_UNCONFIRMED', detail: { part: 'port_not_wired' } });
+    expect(o).toEqual({ code: 'E_REAL_BUDGET_UNCONFIRMED', detail: { part: 'plan_changed' } });
     expect(entered).toBe(0);
     expect(factories).toEqual([]);
     expect(reads).not.toContain(KEY_VAR);
     expect(reads).toContain('KW_TEST_ENDPOINT'); // 对照:env 代理确实在记录
     expect(writes).toEqual([]);
   });
-  it('runCli 端到端:合法的真配置 + build 经 CLI 走过全部闸,恰停在 port_not_wired;零写入、零工厂、零 key 读取', async () => {
+  it('runCli 端到端:合法的真配置 + build 经 CLI 走过全部闸,恰停在 G9 的 plan_changed(不再是 port_not_wired);零写入、零工厂、零 key 读取', async () => {
     const { s, host, reads } = await legit();
     const out: string[] = [];
     const err: string[] = [];
@@ -282,7 +287,7 @@ describe('CLI 闸接线:合法的真配置恰停在预算闸,零 key、零工厂
       cfgOverride.value = undefined;
     }
     // 精确的错误码与 part:前面任何一道闸拒都不会是这个值(普通 build 退化成固定的 pins / 不过闸,这里都会红)
-    expect(err.join('')).toBe('error: E_REAL_BUDGET_UNCONFIRMED {"part":"port_not_wired"}\n');
+    expect(err.join('')).toBe('error: E_REAL_BUDGET_UNCONFIRMED {"part":"plan_changed"}\n');
     expect(out).toEqual([]);
     expect(factories).toEqual([]);
     expect(reads).not.toContain(KEY_VAR);
@@ -451,13 +456,30 @@ describe('CLI 闸接线:合法的真配置恰停在预算闸,零 key、零工厂
     env2['KW_TEST_ENDPOINT'] = other;
     expect(a.resolveDestination().endpoint).toBe('');
   });
-  it('生产端口与凭据检查就是恒拒实现;凭据检查恒假(即便额度端口放行也过不了)且不接触环境', async () => {
-    expect(productionRealBudgetPort).toBe(denyAllBudgetPort);
-    expect(productionAdapterReady.length).toBe(0);
-    expect(productionAdapterReady()).toBe(false);
-    const { s } = await legit();
-    const o = await outcome(s.run('build', { credential: ready }));
-    expect(o.code).toBe('E_ADAPTER_CREDENTIAL'); // 额度端口放行(场景自带)时,只剩恒假的凭据检查拦下
+  it('生产凭据检查(§19.26-wb):额度端口放行(场景自带)时,缺 / 空变量 -> E_ADAPTER_CREDENTIAL;变量有值 -> 过闸', async () => {
+    const miss = await legit();
+    const missEnv = { KW_TEST_ENDPOINT: ENDPOINT };
+    const o1 = await outcome(miss.s.run('build', { credential: readyOf(missEnv, miss.s.cfg) }));
+    expect(o1.code).toBe('E_ADAPTER_CREDENTIAL');
+    const empty = await legit();
+    const o2 = await outcome(
+      empty.s.run('build', { credential: readyOf({ [KEY_VAR]: '' }, empty.s.cfg) }),
+    );
+    expect(o2.code).toBe('E_ADAPTER_CREDENTIAL');
+    const ok = await legit();
+    const o3 = await outcome(
+      ok.s.run('build', { credential: readyOf({ [KEY_VAR]: synthKey }, ok.s.cfg) }),
+    );
+    expect(o3.code).toBe('NO_ERROR');
+  });
+  it('生产额度端口工厂不是恒拒:build 的 approve 不再恒 port_not_wired(缺 plan -> 真端口的 plan_unwired)', async () => {
+    const { s, host } = await legit();
+    const port = productionRealBudgetPortOf(host, s.cfg);
+    const o = await outcome(
+      port.approve({ kind: 'build', confirmation: {}, quotaId: '' } as never),
+    );
+    expect(o.code).toBe('E_REAL_BUDGET_UNCONFIRMED');
+    expect(o.detail).not.toEqual({ part: 'port_not_wired' });
   });
   it('闸前任一步不过 -> 更早、更具体的拒绝(带外摘要缺失 / 授权被篡改),不是 port_not_wired', async () => {
     const a = await legit();
@@ -1391,7 +1413,7 @@ describe('KW5 W9:runCli 的 build 真路径旗标', () => {
       expect(s.mem.walk('/').join('\n')).toBe(before);
     },
   );
-  it('旗标齐全且合法:通过旗标校验后才读带外摘要(env 读取开始),生产预算端口恒拒:退出码 3、port_not_wired,登记根下零写入', async () => {
+  it('旗标齐全且合法:通过旗标校验后才读带外摘要(env 读取开始),生产预算端口按额度核对(场景确认的计划摘要不符):退出码 3、plan_changed,登记根下零写入', async () => {
     const { s, host, reads } = await legit();
     s.mem.mkdirp(W9_REG, 0o700);
     const err: string[] = [];
@@ -1403,7 +1425,7 @@ describe('KW5 W9:runCli 的 build 真路径旗标', () => {
     } finally {
       cfgOverride.value = undefined;
     }
-    expect(err.join('')).toBe('error: E_REAL_BUDGET_UNCONFIRMED {"part":"port_not_wired"}\n');
+    expect(err.join('')).toBe('error: E_REAL_BUDGET_UNCONFIRMED {"part":"plan_changed"}\n');
     expect(reads).toContain('KW_REAL_PIN_LOCK');
     expect(s.mem.walk('/').join('\n')).toBe(before);
     expect(s.mem.exists(`${W9_REG}/${W9_RUN}`)).toBe(false);
