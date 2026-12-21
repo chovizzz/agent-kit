@@ -54,12 +54,13 @@ function exactInterval(
   alpha: number,
   x0: number,
   fine: number,
+  edge: number,
 ): [number, number] {
   const ok = (x: number): boolean => exactTwoSided(kind, treat, control, x) > alpha;
   let a = x0;
-  while (ok(a - fine)) a -= fine;
+  while (a - fine >= -edge && ok(a - fine)) a -= fine;
   let b = x0;
-  while (ok(b + fine)) b += fine;
+  while (b + fine <= edge && ok(b + fine)) b += fine;
   return [a, b];
 }
 
@@ -135,28 +136,36 @@ describe('R21-7.13 ① 区间端点与精确置换反演值之差不超过一个
         alpha: c.alpha,
         permutations: PERMS,
       });
-      expect(r.status).toBe('ok');
-      if (r.status !== 'ok') return;
+      expect(r.status === 'ok' || r.status === 'unbounded').toBe(true);
+      if (r.status === 'undecidable') return;
       const c6 = c.metric === 'c6';
       const step = c6 ? 0.5 : 0.01; // 字面量:不引用被测常量
+      const edge = c6 ? 100 : 3;
       const fine = step / 20;
       const x = (v: number): number => (c6 ? v : Math.log(v));
-      const sum = (a: readonly number[]): number => a.reduce((s, v) => s + v, 0);
+      const sum = (a: readonly number[]): number => a.reduce((t, v) => t + v, 0);
       const mt = sum(c.treat) / c.treat.length;
       const mc = sum(c.control) / c.control.length;
       const x0 =
         c.kind === 'ratio' ? Math.log(mt / mc) : c.kind === 'diff' ? mt - mc : (mc - mt) * 100;
-      const [a, b] = exactInterval(c.kind, c.treat, c.control, c.alpha, x0, fine);
-      const lo = x(r.lower as number);
-      const hi = x(r.upper as number);
-      // 端点 = 落在精确区间内最靠外的网格点:lo ∈ [a, a + 步长),hi ∈ (b − 步长, b]
-      expect(lo).toBeGreaterThanOrEqual(a - fine);
-      expect(lo - a).toBeLessThan(step + fine);
-      expect(hi).toBeLessThanOrEqual(b + fine);
-      expect(b - hi).toBeLessThan(step + fine);
-      // 半步长口径:往外半格的边界与精确值相差不超过半个步长
-      expect(Math.abs(lo - step / 2 - a)).toBeLessThanOrEqual(step / 2 + fine);
-      expect(Math.abs(hi + step / 2 - b)).toBeLessThanOrEqual(step / 2 + fine);
+      const [a, b] = exactInterval(c.kind, c.treat, c.control, c.alpha, x0, fine, edge);
+      if (r.lower === null)
+        expect(a, '下端 unbounded ⇔ 精确区间到网格边界').toBeLessThanOrEqual(-edge + fine);
+      else {
+        const lo = x(r.lower);
+        // 端点 = 落在精确区间内最靠外的网格点:lo ∈ [a, a + 步长)
+        expect(lo).toBeGreaterThanOrEqual(a - fine);
+        expect(lo - a).toBeLessThan(step + fine);
+        expect(Math.abs(lo - step / 2 - a)).toBeLessThanOrEqual(step / 2 + fine);
+      }
+      if (r.upper === null)
+        expect(b, '上端 unbounded ⇔ 精确区间到网格边界').toBeGreaterThanOrEqual(edge - fine);
+      else {
+        const hi = x(r.upper);
+        expect(hi).toBeLessThanOrEqual(b + fine);
+        expect(b - hi).toBeLessThan(step + fine);
+        expect(Math.abs(hi + step / 2 - b)).toBeLessThanOrEqual(step / 2 + fine);
+      }
     });
   }
 });

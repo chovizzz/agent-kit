@@ -170,14 +170,14 @@ export const FIXTURES: readonly Fixture[] = [
     id: 'F15',
     metric: 'c1',
     alpha: 0.1,
-    note: '对照组零事件(率比无穷)',
+    note: '对照组零事件(率比无穷),不可判',
     strata: [st('claude', 'p1', ZERO_CTRL, ZEROS8)],
   },
   {
     id: 'F16',
     metric: 'c1',
     alpha: 0.1,
-    note: '处理组零事件(率比为 0)',
+    note: '处理组零事件(率比为 0),不可判',
     strata: [st('claude', 'p1', ZEROS8, ZERO_CTRL)],
   },
   {

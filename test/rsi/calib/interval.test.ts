@@ -288,16 +288,12 @@ describe('R21-7.13 ③ 稀疏分层与退化输入(负例)', () => {
     }
   });
 
-  it('一组零事件:率比为无穷 / 0,点估计落在网格边界且被拒绝 → unbounded 且 out_of_grid,两端都是 null', () => {
-    const above = found(run(fx('F15')));
-    expect(above.estimate).toBe(Infinity);
-    expect(above.out_of_grid).toBe('above');
-    expect([above.lower, above.upper]).toEqual([null, null]);
-    expect([above.lower_unbounded, above.upper_unbounded]).toEqual([true, true]);
-    const below = found(run(fx('F16')));
-    expect(below.estimate).toBe(0);
-    expect(below.out_of_grid).toBe('below');
-    expect([below.lower, below.upper]).toEqual([null, null]);
+  it('率比类一组零事件(率比无穷 / 0)→ 不可判 arm_zero_events,不构造区间', () => {
+    for (const id of ['F15', 'F16']) {
+      const r = run(fx(id));
+      expect(r.status, id).toBe('undecidable');
+      expect(r.status === 'undecidable' && r.reason, id).toBe('arm_zero_events');
+    }
   });
 
   it('非法输入快速失败:alpha 越界、取值为负 / 非有限、C6 取值不是 0 / 1、inversionP 无可用层', () => {

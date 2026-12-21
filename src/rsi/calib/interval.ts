@@ -10,7 +10,7 @@
  *  - 每个网格点用同一个 (种子, 标签) 的随机流(公共随机数),所以 90% 与 95% 的接受集严格嵌套;两组对调后的区间严格互为倒数(率比类)。
  *  - 区间 = 从点估计最近的网格点出发、沿网格向两侧连续接受的最大范围;端点取最外侧被接受的网格点。碰到网格边界仍被接受 → 该侧标 unbounded,端点 `null`,**不截断为边界值**。
  *  - 一组零事件(率比为 0 或无穷)不特判:照样走网格;所有网格点都被拒绝 → 点估计在边界且边界被拒 = `unbounded` 且 `out_of_grid`。
- * 不可判:没有可用层(R21-7.13 ③)、两组零事件(率比类)、可用层内取值全部相同(退化:sharp 零假设下效应被「精确识别」,区间宽度为零,不可信)、点估计处的网格点不被接受。
+ * 不可判:没有可用层(R21-7.13 ③)、两组零事件与一组零事件(率比类)、可用层内取值全部相同(退化:sharp 零假设下效应被「精确识别」,区间宽度为零,不可信)、点估计处的网格点不被接受。
  */
 import { RSI_PERMUTATIONS } from '../../contracts/rsi.js';
 import { permutationP } from '../analysis/permute.js';
@@ -180,6 +180,12 @@ export function constructInterval(
   const strata = built.strata;
   if (KIND[metric] === 'mh_rr' && totalValue(strata.map(cellOf)) === 0)
     return undecidable('zero_events');
+  // 一组零事件(率比为 0 或无穷):统计量对网格点不敏感,且分母为 0 的置换计数受浮点残差影响,不构造
+  if (KIND[metric] === 'mh_rr') {
+    const cells = strata.map(cellOf);
+    if (cells.every((c) => c.s1 === 0) || cells.every((c) => c.s0 === 0))
+      return undecidable('arm_zero_events');
+  }
   if (!hasVariation(strata)) return undecidable('no_variation');
 
   const half = gridOf(metric).halfSteps;
