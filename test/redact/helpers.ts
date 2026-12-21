@@ -38,3 +38,9 @@ export function randomString(rand: () => number, alphabet: string, n: number): s
 }
 
 export const ALNUM = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+
+/** CPU 时间钟(毫秒):机器忙时的排队等待不计入;灾难性回溯 / 挂起烧的是 CPU,阈值不变仍会红。 */
+export const cpuNow = (): number => {
+  const c = process.cpuUsage();
+  return (c.user + c.system) / 1000;
+};

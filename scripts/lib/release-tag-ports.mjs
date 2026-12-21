@@ -11,6 +11,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, lstatSync, mkdtempSync, readdirSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import * as path from 'node:path';
+import { verifyWorktreeBinding } from './release-tree-binding.mjs';
 
 const ENV_ALLOW = /^(PATH|HOME|LANG|TZ|TMPDIR|LC_[A-Z_]+)$/;
 
@@ -479,6 +480,7 @@ export function createGateRunner({
   makeTmp = (prefix) => mkdtempSync(path.join(tmpdir(), prefix)),
   removeTmp = (dir) => rmSync(dir, { recursive: true, force: true }),
   listTgz = (dir) => readdirSync(dir).filter((f) => f.endsWith('.tgz')),
+  verifyTree = verifyWorktreeBinding,
 }) {
   const env = noReplace(baseEnv);
   return {
@@ -492,6 +494,13 @@ export function createGateRunner({
       const headSha = head.stdout.trim();
       if (headSha !== sha)
         return { stage: 'sha_mismatch', headSha, detail: '检出 SHA 与待打 SHA 不符' };
+      // 完整检出 + 闸脚本绑定到目标提交的 blob(release-tree-binding.mjs):构建前核一次,构建后、跑闸前再核一次
+      const bind = () => {
+        const why = verifyTree({ dir, sha, exec, env });
+        return why === undefined ? undefined : { stage: 'gate_red', headSha, detail: why };
+      };
+      const bound0 = bind();
+      if (bound0 !== undefined) return bound0;
       const build = [
         ['pnpm', ['install', '--frozen-lockfile', '--ignore-scripts']],
         ['pnpm', ['run', 'build']],
@@ -501,6 +510,8 @@ export function createGateRunner({
         if (!ok(sh(c, a)))
           return { stage: 'build_failed', headSha, detail: `${c} ${a.join(' ')} 失败` };
       }
+      const bound1 = bind();
+      if (bound1 !== undefined) return bound1;
       if (!ok(sh('node', ['scripts/check-publish.mjs', '--tag', tag]))) {
         return { stage: 'gate_red', headSha, detail: 'check-publish 未过' };
       }

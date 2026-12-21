@@ -393,11 +393,13 @@ describe('tar 读取器:限制与压缩炸弹', () => {
   });
 
   it('压缩炸弹:几百 KB 的输入解出远超解压比 → TAR_RATIO,且不会真的分配出整个大小', () => {
-    const bomb = gzipSync(Buffer.alloc(300 * 1024 * 1024)); // 全零 300 MiB,压缩后约 300 KB
+    const bomb = gzipSync(Buffer.alloc(300 * 1024 * 1024)); // 全零 300 MiB,压缩后约 300 KB(默认等级;level 1 会超过 1 MiB)
     expect(bomb.length).toBeLessThan(1024 * 1024);
-    const t0 = Date.now();
+    // 耗时按 CPU 时间计:读取器是同步计算,墙钟会被机器排队吃掉;真挂起 / 全量展开仍会超过 10s CPU
+    const c0 = process.cpuUsage();
     expect(code(() => readTgz(bomb))).toBe('TAR_RATIO');
-    expect(Date.now() - t0).toBeLessThan(10_000);
+    const c = process.cpuUsage(c0);
+    expect((c.user + c.system) / 1000).toBeLessThan(10_000);
   });
 
   it('中等炸弹:解出 20 MiB(远低于总量上限)但解压比 > 200 → 只有解压比限制能拦住它', () => {
