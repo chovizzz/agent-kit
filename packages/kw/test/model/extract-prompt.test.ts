@@ -318,8 +318,7 @@ describe('parseCandidates:可选字段 null 视同缺省;必填与错型仍整�
     const out = fc.check(
       fc.property(fc.subarray(optKeys), fc.subarray(optKeys), (nulls, omitted) => {
         const o: Record<string, unknown> = {};
-        for (const k of nulls) o[k] = null;
-        for (const k of omitted) delete o[k];
+        for (const k of nulls) if (!omitted.includes(k)) o[k] = null;
         const r = parse(wrap(cand(o)));
         if (r === null || r.length !== 1) return false;
         const c = r[0] as unknown as Record<string, unknown>;

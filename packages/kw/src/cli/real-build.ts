@@ -118,8 +118,8 @@ export function outboundScannerOf(pass: RealCorpusPass): Scanner {
 }
 
 /**
- * 真路径的来源标签实例(§19.16,G11 前半):上下文 = 闸通过物里的 grant 摘要 + 已验证语料(锁)摘要;锁内文件集合与受控模板
- * 都取自通过物 / 源码常量;抽取模板是调用方按已校验配置生成的 `extractSystemOf(...)` 输出(与估算 / 真实请求同源)。每次装配新建一个实例 = 登记为空(不持久化来源证据)。
+ * 真路径的来源标签实例(§19.16,G11 前半):上下文 = 闸通过物里的 grant 摘要 + 已验证语料(锁)摘要;锁内文件集合与判定模板
+ * 取自通过物 / 源码常量;抽取模板是调用方按已校验配置生成的 `extractSystemOf(...)` 输出(与估算 / 真实请求同源)。每次装配新建一个实例 = 登记为空(不持久化来源证据)。
  */
 export function provenanceOf(pass: RealCorpusPass, extractSystem: string): Provenance {
   if (!isRealCorpusPass(pass)) throw badPass();
