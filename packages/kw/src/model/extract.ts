@@ -102,19 +102,19 @@ const isObj = (x: unknown): x is Record<string, unknown> =>
 // MUTATION-ANCHOR: M-EXT2-NULL-AS-ABSENT(改回 null 不视同缺省 -> 带 null 可选字段的候选整块 protocol_error,null 正例红)
 const optional = (v: unknown): unknown => (v === null ? undefined : v);
 
+/** record_index / column 必须是非负安全整数(负数、小数、NaN 一律拒;定位在绑定阶段再按块核对)。 */
+const nonNegInt = (x: unknown): boolean =>
+  typeof x === 'number' && Number.isSafeInteger(x) && x >= 0;
+
 const BAD_FIELD = Symbol('bad-field');
 
 function parseField(v0: unknown): FieldRef | typeof BAD_FIELD | undefined {
   const v = optional(v0);
   if (v === undefined) return undefined;
   if (!isObj(v)) return BAD_FIELD;
-  if (
-    v['kind'] === 'json' &&
-    Number.isInteger(v['record_index']) &&
-    typeof v['pointer'] === 'string'
-  )
+  if (v['kind'] === 'json' && nonNegInt(v['record_index']) && typeof v['pointer'] === 'string')
     return { kind: 'json', record_index: v['record_index'] as number, pointer: v['pointer'] };
-  if (v['kind'] === 'csv' && Number.isInteger(v['record_index']) && Number.isInteger(v['column']))
+  if (v['kind'] === 'csv' && nonNegInt(v['record_index']) && nonNegInt(v['column']))
     return {
       kind: 'csv',
       record_index: v['record_index'] as number,

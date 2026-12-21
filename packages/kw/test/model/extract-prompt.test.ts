@@ -295,6 +295,11 @@ describe('parseCandidates:可选字段 null 视同缺省;必填与错型仍整�
     ['supersedes.quote null', { supersedes: { target_value: 'a', quote: null } }],
     ['field 字符串(诊断形状)', { field: '/color' }],
     ['field 数字', { field: 3 }],
+    ['json field 负 record_index', { field: { kind: 'json', record_index: -1, pointer: '/a' } }],
+    ['json field 小数 record_index', { field: { kind: 'json', record_index: 0.5, pointer: '/a' } }],
+    ['csv field 负 column', { field: { kind: 'csv', record_index: 0, column: -1 } }],
+    ['csv field 小数 column', { field: { kind: 'csv', record_index: 0, column: 1.5 } }],
+    ['csv field 负 record_index', { field: { kind: 'csv', record_index: -2, column: 0 } }],
     ['supersedes.field 字符串', { supersedes: { target_value: 'a', quote: 'q', field: 'x' } }],
   ])('可选字段错型(%s)-> 整块拒', (_n, o) => {
     expect(parse(wrap(cand(o)))).toBeNull();

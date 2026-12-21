@@ -351,6 +351,7 @@ describe('位置守卫(M-RUNPLAN-REPORT-LOCATION)', () => {
       wire_version: 'wire-v1',
       models: { extract: 'm-e', verify: 'm-v' },
       prompt_versions: { extract: 'pe-1', verify: 'pv-1' },
+      templates_sha256: { extract: 'e'.repeat(64), verify: 'f'.repeat(64) },
       chunker_version: 'chunker-1',
       output_caps: { extract: 512, verify: 256 },
       retry_max_attempts: 3,
