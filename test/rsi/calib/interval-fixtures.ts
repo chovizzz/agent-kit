@@ -13,8 +13,8 @@ export type FixtureStatus = 'ok' | 'unbounded' | 'undecidable';
 export interface FixtureExpect {
   status: FixtureStatus;
   reason: string | null;
-  /** 点估计(报告口径),4 位小数;零事件的一侧为 0 / Infinity 时写 'inf' / 0 */
-  estimate: number | 'inf' | null;
+  /** 点估计(报告口径),比较到 4 位小数;`null` = 不比较(不可判或数值极端) */
+  estimate: number | null;
   lower_k: number | null;
   upper_k: number | null;
   lower_unbounded: boolean | null;
@@ -82,6 +82,8 @@ const SPARSE_POOLED = [
   st('claude', 't1', [1], [2, 1]),
   st('claude', 't2', [0, 1], [3]),
 ];
+const BIG = [1000, 1200, 900, 1100, 1000, 1300];
+const SMALL = [1, 0, 2, 1, 0, 1];
 const ZERO_CTRL = [1, 2, 0, 1, 3, 1, 0, 2];
 const ZEROS8 = [0, 0, 0, 0, 0, 0, 0, 0];
 
@@ -207,6 +209,20 @@ export const FIXTURES: readonly Fixture[] = [
     alpha: 0.1,
     note: 'C6 两组全部完整:无变化,不可判',
     strata: [st('claude', '*', [1, 1, 1, 1], [1, 1, 1, 1])],
+  },
+  {
+    id: 'F21',
+    metric: 'c2',
+    alpha: 0.1,
+    note: 'C2 均值差远超网格范围,边界点被拒绝:整个区间在网格之上',
+    strata: [st('claude', 'p1', BIG, SMALL)],
+  },
+  {
+    id: 'F22',
+    metric: 'c2',
+    alpha: 0.1,
+    note: 'F21 两组对调:整个区间在网格之下',
+    strata: [st('claude', 'p1', SMALL, BIG)],
   },
 ];
 
@@ -380,8 +396,30 @@ export const EXPECTED: Readonly<Record<string, FixtureExpect>> = {
     pooled_sessions: 0,
     dropped_sessions: 6,
   },
-  F15: { status: 'undecidable', reason: 'arm_zero_events', estimate: null, lower_k: null, upper_k: null, lower_unbounded: null, upper_unbounded: null, out_of_grid: null, pooled_sessions: 0, dropped_sessions: 0 },
-  F16: { status: 'undecidable', reason: 'arm_zero_events', estimate: null, lower_k: null, upper_k: null, lower_unbounded: null, upper_unbounded: null, out_of_grid: null, pooled_sessions: 0, dropped_sessions: 0 },
+  F15: {
+    status: 'undecidable',
+    reason: 'arm_zero_events',
+    estimate: null,
+    lower_k: null,
+    upper_k: null,
+    lower_unbounded: null,
+    upper_unbounded: null,
+    out_of_grid: null,
+    pooled_sessions: 0,
+    dropped_sessions: 0,
+  },
+  F16: {
+    status: 'undecidable',
+    reason: 'arm_zero_events',
+    estimate: null,
+    lower_k: null,
+    upper_k: null,
+    lower_unbounded: null,
+    upper_unbounded: null,
+    out_of_grid: null,
+    pooled_sessions: 0,
+    dropped_sessions: 0,
+  },
   F17: {
     status: 'unbounded',
     reason: null,
@@ -427,6 +465,30 @@ export const EXPECTED: Readonly<Record<string, FixtureExpect>> = {
     lower_unbounded: null,
     upper_unbounded: null,
     out_of_grid: null,
+    pooled_sessions: 0,
+    dropped_sessions: 0,
+  },
+  F21: {
+    status: 'unbounded',
+    reason: null,
+    estimate: null,
+    lower_k: null,
+    upper_k: null,
+    lower_unbounded: true,
+    upper_unbounded: true,
+    out_of_grid: 'above',
+    pooled_sessions: 0,
+    dropped_sessions: 0,
+  },
+  F22: {
+    status: 'unbounded',
+    reason: null,
+    estimate: null,
+    lower_k: null,
+    upper_k: null,
+    lower_unbounded: true,
+    upper_unbounded: true,
+    out_of_grid: 'below',
     pooled_sessions: 0,
     dropped_sessions: 0,
   },

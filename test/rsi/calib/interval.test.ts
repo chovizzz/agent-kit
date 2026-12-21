@@ -98,8 +98,7 @@ describe('R21-7.13 ④ 数值夹具:给定输入 → 唯一的区间与判定', 
         return;
       }
       expect(want.reason).toBeNull();
-      if (want.estimate === 'inf') expect(r.estimate).toBe(Infinity);
-      else expect(r.estimate).toBeCloseTo(want.estimate as number, 4);
+      if (want.estimate !== null) expect(r.estimate).toBeCloseTo(want.estimate, 4);
       expect(r.lower_k).toBe(want.lower_k);
       expect(r.upper_k).toBe(want.upper_k);
       expect(r.lower_unbounded).toBe(want.lower_unbounded);
@@ -293,6 +292,19 @@ describe('R21-7.13 ③ 稀疏分层与退化输入(负例)', () => {
       const r = run(fx(id));
       expect(r.status, id).toBe('undecidable');
       expect(r.status === 'undecidable' && r.reason, id).toBe('arm_zero_events');
+    }
+  });
+
+  it('点估计越出网格范围且边界点被拒绝 → out_of_grid:above / below,两端 null 且都标 unbounded', () => {
+    const above = found(run(fx('F21')));
+    expect(above.out_of_grid).toBe('above');
+    expect(above.estimate).toBeGreaterThan(Math.exp(3));
+    const below = found(run(fx('F22')));
+    expect(below.out_of_grid).toBe('below');
+    expect(below.estimate).toBeLessThan(Math.exp(-3));
+    for (const r of [above, below]) {
+      expect([r.lower, r.upper, r.lower_k, r.upper_k]).toEqual([null, null, null, null]);
+      expect([r.lower_unbounded, r.upper_unbounded]).toEqual([true, true]);
     }
   });
 
