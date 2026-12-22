@@ -218,14 +218,18 @@ describe('R21-7.13 ⑥ 真率比 = 1 时区间不含 1 的比例 ≈ 名义水�
     return k;
   };
 
+  // 400 次重复分 4 片(每片一个用例),总次数、数据流与判定不变;单个用例的墙钟降到约 1/4。末尾用例对合计值断言。
+  const SHARDS = 4;
+  const PER = REPS / SHARDS;
+
   for (const [alpha, label] of [
     [0.1, '双侧 90%'],
     [0.05, '双侧 95%'],
   ] as const) {
-    it(`${label}:${REPS} 次重复的「不含 1」次数落在 Bin(${REPS}, ${alpha}) 的 99.9% 上界之内,且不低于 Bin(${REPS}, ${alpha / 2}) 的 0.1% 下界`, () => {
+    describe(label, () => {
+      // 全部数据按原顺序从同一条流一次生成,分片只分计算
       const stream = mulberry32(0x5eed + Math.round(alpha * 100));
-      let excl = 0;
-      let undecidable = 0;
+      const data: Unit[][] = [];
       for (let rep = 0; rep < REPS; rep++) {
         const units: Unit[] = [];
         for (const arm of ['treat', 'control'] as const)
@@ -236,31 +240,58 @@ describe('R21-7.13 ⑥ 真率比 = 1 时区间不含 1 的比例 ≈ 名义水�
               arm,
               v: poisson(() => stream.unit(), 1.2),
             });
-        const r = constructInterval(units, 'c1', seededRandom(`cov-${rep}`), {
-          alpha,
-          permutations: B,
-        });
-        if (r.status === 'undecidable') {
-          undecidable += 1;
-          continue;
-        }
-        const inside =
-          r.out_of_grid === null &&
-          (r.lower_k === null || r.lower_k <= 0) &&
-          (r.upper_k === null || r.upper_k >= 0);
-        if (!inside) excl += 1;
+        data.push(units);
       }
-      const up = binomTails(REPS, alpha);
-      let maxOk = 0;
-      while (up.upper(maxOk + 1) > 1e-3) maxOk += 1;
-      maxOk += 1; // 第一个 P(X ≥ x) ≤ 1e-3 的 x 视为越界
-      expect(undecidable).toBeLessThanOrEqual(REPS * 0.01);
-      expect(excl).toBeLessThan(maxOk);
-      const lowRate = binomTails(REPS, alpha / 2);
-      let minOk = 0;
-      while (lowRate.lower(minOk) < 1e-3) minOk += 1; // 第一个 P(X ≤ x) ≥ 1e-3 的 x
-      expect(excl).toBeGreaterThanOrEqual(minOk);
-    }, 120_000);
+      const shards: ({ reps: number; excl: number; undecidable: number } | undefined)[] = [];
+
+      for (let shard = 0; shard < SHARDS; shard++)
+        it(`分片 ${shard + 1}/${SHARDS}:第 ${shard * PER}–${(shard + 1) * PER - 1} 次重复`, () => {
+          const acc = { reps: 0, excl: 0, undecidable: 0 };
+          for (let rep = shard * PER; rep < (shard + 1) * PER; rep++) {
+            const r = constructInterval(data[rep] as Unit[], 'c1', seededRandom(`cov-${rep}`), {
+              alpha,
+              permutations: B,
+            });
+            acc.reps += 1;
+            if (r.status === 'undecidable') {
+              acc.undecidable += 1;
+              continue;
+            }
+            const inside =
+              r.out_of_grid === null &&
+              (r.lower_k === null || r.lower_k <= 0) &&
+              (r.upper_k === null || r.upper_k >= 0);
+            if (!inside) acc.excl += 1;
+          }
+          expect(acc.reps).toBe(PER);
+          shards[shard] = acc;
+        }, 120_000);
+
+      it(`${REPS} 次重复的「不含 1」次数落在 Bin(${REPS}, ${alpha}) 的 99.9% 上界之内,且不低于 Bin(${REPS}, ${alpha / 2}) 的 0.1% 下界`, () => {
+        // 任一分片没跑完(失败 / 超时 / 被 -t 过滤掉)这里都必须红,不能拿部分合计判过
+        let reps = 0;
+        let excl = 0;
+        let undecidable = 0;
+        for (let shard = 0; shard < SHARDS; shard++) {
+          const acc = shards[shard];
+          expect(acc, `分片 ${shard + 1} 没有结果`).toBeDefined();
+          reps += acc?.reps ?? 0;
+          excl += acc?.excl ?? 0;
+          undecidable += acc?.undecidable ?? 0;
+        }
+        expect(reps).toBe(REPS);
+        const up = binomTails(REPS, alpha);
+        let maxOk = 0;
+        while (up.upper(maxOk + 1) > 1e-3) maxOk += 1;
+        maxOk += 1; // 第一个 P(X ≥ x) ≤ 1e-3 的 x 视为越界
+        expect(undecidable).toBeLessThanOrEqual(REPS * 0.01);
+        expect(excl).toBeLessThan(maxOk);
+        const lowRate = binomTails(REPS, alpha / 2);
+        let minOk = 0;
+        while (lowRate.lower(minOk) < 1e-3) minOk += 1; // 第一个 P(X ≤ x) ≥ 1e-3 的 x
+        expect(excl).toBeGreaterThanOrEqual(minOk);
+      });
+    });
   }
 });
 

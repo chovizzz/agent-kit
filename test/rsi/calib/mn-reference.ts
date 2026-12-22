@@ -1,7 +1,7 @@
 /**
  * 分层 MN 得分检验的独立参考实现(只给测试用;不 import src/rsi/calib/mn.ts,公式从定义直接写):
  *  - 受限 MLE:不用闭式三次方程,直接对二项对数似然的导数做二分(似然关于 p_treat 严格凹,导数单调递减);
- *  - 正态尾:Simpson 数值积分,不用 erfc 展开;
+ *  - 正态尾:Simpson 数值积分(节点上的累积值预先算好),不用 erfc 展开;
  *  - 不做「率更高的组放第 1 组」的对调:始终以对照组为第 1 组、θ0 带符号,所以顺带检验被测实现的对调对称。
  * 返回双侧 p。θ0 是小数(不是百分点)。
  */
@@ -40,16 +40,44 @@ export function refRestricted(
   return { pc: pt + theta0, pt };
 }
 
-/** 双侧正态尾 2(1 − Φ(z)) = 2 ∫_z^∞ φ,Simpson,[z, z + 14],24000 段 */
+const phi = (x: number): number => Math.exp((-x * x) / 2) / Math.sqrt(2 * Math.PI);
+
+/** Simpson 积分 ∫_a^b φ,n 为偶数段数 */
+function simpson(a: number, b: number, n: number): number {
+  const h = (b - a) / n;
+  let s = phi(a) + phi(b);
+  for (let i = 1; i < n; i++) s += phi(a + i * h) * (i % 2 === 1 ? 4 : 2);
+  return (s * h) / 3;
+}
+
+/** 双侧正态尾的直接算法:[z, z + 14],24000 段。一次约 24000 个 exp,只给下面的累积表做对照与 |z| 超出表时兜底 */
+export function refTwoSidedNormalDirect(z: number): number {
+  const a = Math.abs(z);
+  return Math.min(1, 2 * simpson(a, a + 14, 24_000));
+}
+
+/**
+ * 同一个 Simpson 参考的累积表版本:∫_{x_i}^{28} φ 在节点 x_i = 0.01 i 上预先算一次(从远端向近端累加),
+ * 任意 |z| < 14 只需再积 [|z|, 下一节点] 这一小段。单元宽 0.01、4 段 Simpson 的截断误差约 1e-15,与直接算法一致(见 interval-mn.test.ts 的对照用例)。
+ */
+const STEP = 0.01;
+const NODES = 2800;
+let table: Float64Array | undefined;
+function tailTable(): Float64Array {
+  if (table !== undefined) return table;
+  const t = new Float64Array(NODES + 1);
+  for (let i = NODES - 1; i >= 0; i--)
+    t[i] = (t[i + 1] as number) + simpson(i * STEP, (i + 1) * STEP, 4);
+  table = t;
+  return t;
+}
+
+/** 双侧正态尾 2(1 − Φ(z)) = 2 ∫_z^∞ φ,Simpson */
 export function refTwoSidedNormal(z: number): number {
   const a = Math.abs(z);
-  const b = a + 14;
-  const n = 24_000;
-  const h = (b - a) / n;
-  const f = (x: number): number => Math.exp((-x * x) / 2) / Math.sqrt(2 * Math.PI);
-  let s = f(a) + f(b);
-  for (let i = 1; i < n; i++) s += f(a + i * h) * (i % 2 === 1 ? 4 : 2);
-  return Math.min(1, 2 * ((s * h) / 3));
+  if (!(a < 14)) return refTwoSidedNormalDirect(a);
+  const i = Math.ceil(a / STEP);
+  return Math.min(1, 2 * ((tailTable()[i] as number) + simpson(a, i * STEP, 4)));
 }
 
 export function refMnP(strata: readonly RefStratum[], theta0: number): number {

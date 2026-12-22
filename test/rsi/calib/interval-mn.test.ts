@@ -9,7 +9,13 @@ import type { Cell } from '../../../src/rsi/analysis/stats.js';
 import type { Unit } from '../../../src/rsi/analysis/types.js';
 import { constructInterval, inversionP } from '../../../src/rsi/calib/interval.js';
 import { erfcNonNeg, mnScoreP, restrictedMle, twoSidedNormalP } from '../../../src/rsi/calib/mn.js';
-import { refMnP, refRestricted, refTwoSidedNormal, type RefStratum } from './mn-reference.js';
+import {
+  refMnP,
+  refRestricted,
+  refTwoSidedNormal,
+  refTwoSidedNormalDirect,
+  type RefStratum,
+} from './mn-reference.js';
 
 const sum = (a: readonly number[]): number => a.reduce((x, y) => x + y, 0);
 const cellsOf = (ss: readonly RefStratum[]): Cell[] =>
@@ -138,6 +144,17 @@ describe('正态尾', () => {
     expect(Math.abs(erfcNonNeg(2.5 - 1e-12) - erfcNonNeg(2.5))).toBeLessThan(1e-14);
     expect(twoSidedNormalP(1e9)).toBe(0);
     expect(twoSidedNormalP(0)).toBe(1);
+  });
+});
+
+describe('参考实现自检', () => {
+  it('累积表版正态尾与直接 Simpson(24000 段)逐点一致(< 1e-13),覆盖节点、节点两侧与表尾', () => {
+    const zs = [0, 1e-9, 0.01, 0.0100001, 2.5, 13.99, 13.999999, 14, 14.5, -1.96];
+    for (let i = 0; i < 150; i++) zs.push(i * 0.0537);
+    for (const z of zs)
+      expect(Math.abs(refTwoSidedNormal(z) - refTwoSidedNormalDirect(z)), `z=${z}`).toBeLessThan(
+        1e-13,
+      );
   });
 });
 

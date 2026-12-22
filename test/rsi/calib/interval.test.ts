@@ -26,8 +26,22 @@ import {
 import { FULL, tableAfter } from '../../contracts/r21-w0-doc.js';
 import { EXPECTED, FIXTURES, FIXTURE_SEED, unitsOf, type Fixture } from './interval-fixtures.js';
 
-const run = (f: Fixture, alpha: number = f.alpha): IntervalResult =>
+const compute = (f: Fixture, alpha: number = f.alpha): IntervalResult =>
   constructInterval(unitsOf(f), f.metric, seededRandom(FIXTURE_SEED), { alpha });
+/**
+ * 同一 (夹具, alpha) 在本文件里只算一次:多个用例遍历整张夹具表,重复计算(缺省置换次数)是高负载下超时的来源。
+ * 结果只读;验证「重算结果相同」的用例必须直接调 compute,不得走缓存(否则是拿对象和它自己比)。
+ */
+const memo = new Map<string, IntervalResult>();
+const run = (f: Fixture, alpha: number = f.alpha): IntervalResult => {
+  const key = `${f.id}@${alpha}`;
+  let r = memo.get(key);
+  if (r === undefined) {
+    r = Object.freeze(compute(f, alpha));
+    memo.set(key, r);
+  }
+  return r;
+};
 const fx = (id: string): Fixture => {
   const f = FIXTURES.find((x) => x.id === id);
   if (f === undefined) throw new Error(`没有夹具 ${id}`);
@@ -190,7 +204,7 @@ describe('R21-7.13 ④ 数值夹具:给定输入 → 唯一的区间与判定', 
 
   it('同种子同输入逐字段相同(包括审计字段);不同种子字符串仍给出合法结果', () => {
     const f = fx('F03');
-    expect(run(f)).toEqual(run(f));
+    expect(compute(f)).toEqual(compute(f));
     const other = constructInterval(unitsOf(f), f.metric, seededRandom('another-seed'), {
       alpha: f.alpha,
     });
