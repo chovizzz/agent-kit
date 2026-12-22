@@ -17,6 +17,7 @@ import { ExitCode } from '../contracts/exit-codes.js';
 import { RSI_P1_RESERVED_SUBCOMMANDS } from '../contracts/rsi.js';
 import {
   autoSubcommand,
+  calibrateSubcommand,
   reportSubcommand,
   rollbackSubcommand,
   showSubcommand,
@@ -69,6 +70,8 @@ export function routeRsi(
   name: string | undefined,
   rest: readonly string[],
 ): RsiSubcommand | undefined {
+  // V1.5 `rsi calibrate`(R21-25.5):相位闸在 `rsi/auto/entry.ts`;不进 P0 子命令表(与 `status --ack` 同样按路由分发)
+  if (name === 'calibrate') return calibrateSubcommand;
   if (name === 'status' && rest.includes('--ack')) return statusAck;
   if (name === 'projects' && rest.includes('--rebuild-index') && rest.includes('--write')) {
     return projectsRebuild;
