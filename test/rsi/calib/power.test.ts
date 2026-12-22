@@ -3,7 +3,7 @@
  * 变异锚点:power_dispersion_ignored、power_cap_not_applied、power_target_inverted、power_history_floor_ignored、power_bound_cap_ignored。
  */
 import * as fc from 'fast-check';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { RSI_MAX_SESSIONS_PER_ARM } from '../../../src/contracts/rsi.js';
 import { seededRandom } from '../../../src/rsi/analysis/rng.js';
 import { generateSessions } from '../../../src/rsi/calib/generate.js';
@@ -26,6 +26,12 @@ import {
 } from '../../../src/rsi/calib/power.js';
 import { simDecide } from '../../../src/rsi/calib/sim-decide.js';
 import { POWER_TEST_CONFIG, SINCE, historyRows, sourceOf } from './power-fixtures.js';
+
+// 透传的间谍:行为与真实现一致,只为看到 detectionRate 实际喂给判定的会话
+vi.mock('../../../src/rsi/calib/sim-decide.js', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../../../src/rsi/calib/sim-decide.js')>();
+  return { ...real, simDecide: vi.fn(real.simDecide) };
+});
 
 const FC = { seed: 20261221, numRuns: 100 } as const;
 const OPTS: PowerOptions = {
@@ -166,6 +172,30 @@ describe('检出率(与误生效率同一个函数)', () => {
     };
     expect(detectionRate(input).adopted).toBeGreaterThan(0);
     expect(detectionRate({ ...input, retryMeasured: 0 }).adopted).toBe(0);
+  });
+
+  it('喂给判定的未测重试链是 null 而不是 0;已测的取值原样', () => {
+    const spy = vi.mocked(simDecide);
+    spy.mockClear();
+    const input = {
+      spec: specFor(profile(20), 1, 0.9),
+      seed: 'v15-power:mask',
+      reps: 1,
+      c4Bytes: 500,
+      config: { ...AT_CAP, maxPerArm: 20 },
+    };
+    for (const retryMeasured of [1, 0.5, 0]) detectionRate({ ...input, retryMeasured });
+    expect(spy).toHaveBeenCalledTimes(3);
+    const [full = [], half = [], none = []] = spy.mock.calls.map(([call]) =>
+      call.sessions.map((s) => s.retry_chain_max),
+    );
+    expect([full.length, half.length, none.length]).toEqual([40, 40, 40]);
+    expect(full).not.toContain(null);
+    expect(none).toEqual(Array.from({ length: 40 }, () => null));
+    const kept = half.flatMap((v, i) => (v === null ? [] : [[v, full[i]]]));
+    expect(kept.length).toBeGreaterThan(0);
+    expect(kept.length).toBeLessThan(40);
+    for (const [got, original] of kept) expect(got).toBe(original);
   });
 
   it('clusterMde:同种子同结果', () => {
