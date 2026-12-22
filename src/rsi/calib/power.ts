@@ -28,7 +28,7 @@ import {
   RSI_MAX_SESSIONS_PER_ARM,
   RSI_RR_BETTER_UPPER,
 } from '../../contracts/rsi.js';
-import { seededRandom } from '../analysis/rng.js';
+import { checkedUnit, seededRandom, type AnalysisRandom } from '../analysis/rng.js';
 import { cellOf } from '../analysis/stats.js';
 import { buildStrata } from '../analysis/strata.js';
 import type { Arm, Unit } from '../analysis/types.js';
@@ -57,6 +57,8 @@ export interface DetectionInput {
   reps: number;
   /** 每个 treat 会话的注入字节数;`null` = 取不到(恒不生效) */
   c4Bytes: number | null;
+  /** C2(重试链)有观测的会话比例,缺省 1;其余会话记「未测」(`null`),不是 0 */
+  retryMeasured?: number;
   config?: Partial<SimConfig>;
 }
 
@@ -72,15 +74,26 @@ function checkReps(reps: number): void {
   if (!Number.isSafeInteger(reps) || reps < 1) throw new RangeError('power: reps 须为正整数');
 }
 
+function maskRetry(sessions: SimSession[], measured: number, random: AnalysisRandom): SimSession[] {
+  if (measured === 1) return sessions;
+  const stream = random.stream('power:retry-measured');
+  return sessions.map((s) =>
+    // MUTATION-ANCHOR: power_unmeasured_as_zero
+    checkedUnit(stream) < measured ? s : { ...s, retry_chain_max: null },
+  );
+}
+
 /** 给定生成参数 → 跑 `reps` 次 `simDecide` → 生效比例。第 i 次的种子 = `<seed>:rep:<i>`,同输入逐比特一致 */
 export function detectionRate(input: DetectionInput): DetectionResult {
   checkReps(input.reps);
+  const measured = input.retryMeasured ?? 1;
+  if (!(measured >= 0 && measured <= 1)) throw new RangeError('power: retryMeasured 须在 [0, 1]');
   let adopted = 0;
   let harmed = 0;
   for (let i = 0; i < input.reps; i++) {
     const random = seededRandom(`${input.seed}:rep:${i}`);
     const d = simDecide({
-      sessions: generateSessions(input.spec, random),
+      sessions: maskRetry(generateSessions(input.spec, random), measured, random),
       random,
       c4Bytes: input.c4Bytes,
       ...(input.config === undefined ? {} : { config: input.config }),
@@ -101,19 +114,21 @@ export function scenarioSeed(scenario: string, shard = 0): string {
 
 // --- MDE ---
 
-const MAX_RR_STEP = 99;
+/** 粗扫的率比档(百分之一),从最弱效应到最强 */
+const RR_LADDER = [99, 90, 80, 70, 60, 50, 40, 30, 20, 10, 1] as const;
 
 /**
- * 功效 ≥ `target` 的最大率比(网格 0.01 – 0.99,二分;假定功效随率比趋近 1 单调不增)。最强效应也达不到 = `null`。
+ * 功效 ≥ `target` 的最大率比(网格 0.01 – 0.99)。功效**不保证**单调:效应极强时处理组可能零事件,区间不可判,功效反而下降;
+ * 所以从最弱效应往强处按档找第一个达标点,再在它与上一档(不达标)之间二分。宽度不足一档的达标区间可能漏掉(偏保守,记 `null`)。
  */
 export function searchMde(powerAt: (rr: number) => number, target: number): number | null {
   if (!(target > 0 && target <= 1)) throw new RangeError('power: target 须在 (0, 1] 内');
   // MUTATION-ANCHOR: power_target_inverted
   const meets = (k: number): boolean => powerAt(k / 100) >= target;
-  if (!meets(1)) return null;
-  if (meets(MAX_RR_STEP)) return MAX_RR_STEP / 100;
-  let lo = 1;
-  let hi = MAX_RR_STEP;
+  const rung = RR_LADDER.findIndex((k) => meets(k));
+  if (rung < 0) return null;
+  let lo: number = RR_LADDER[rung] as number;
+  let hi: number = rung === 0 ? lo : (RR_LADDER[rung - 1] as number);
   while (hi - lo > 1) {
     const mid = (lo + hi) >> 1;
     if (meets(mid)) lo = mid;
@@ -156,18 +171,20 @@ export interface ClusterProfile {
   c1: RateEstimate;
   c3: RateEstimate;
   retry_chain: RateEstimate;
+  /** 重试链有观测的历史会话比例 */
+  retry_measured: number;
   tool_calls: RateEstimate;
 }
 
 export function profileOf(rows: readonly SampleRow[], perArm: number): ClusterProfile {
+  const retry = rows.flatMap((r) => (r.retry_chain_max === null ? [] : [r.retry_chain_max]));
   return {
     strata: allocateStrata(rows, perArm),
     primary: estimateRate(rows.map((r) => r.primary)),
     c1: estimateRate(rows.map((r) => r.c1)),
     c3: estimateRate(rows.map((r) => r.c3)),
-    retry_chain: estimateRate(
-      rows.flatMap((r) => (r.retry_chain_max === null ? [] : [r.retry_chain_max])),
-    ),
+    retry_chain: estimateRate(retry),
+    retry_measured: rows.length === 0 ? 0 : retry.length / rows.length,
     tool_calls: estimateRate(rows.map((r) => r.tool_calls)),
   };
 }
@@ -228,6 +245,7 @@ export function clusterMde(
               seed,
               reps,
               c4Bytes: opts.assumptions.c4Bytes,
+              retryMeasured: profile.retry_measured,
               config: { ...opts.config, maxPerArm: perArm },
             }).rate;
       cache.set(rr, p);
@@ -327,13 +345,12 @@ export function niResult(
   const power = reach(target);
   let calibrated: number | null = target;
   if (power < RSI_CALIB_POWER_TARGET) {
-    // 上界落在区间网格上,所以能过某个上界的最小界限是它的下一个网格点(有限的上界不在网格边缘,下一格一定存在)
-    const next = uppers
-      .filter((u): u is number => u !== null)
-      .sort((a, b) => a - b)
-      .map((u) => gridValue(metric, nearestIndex(metric, u) + 1))
-      .find((bound) => reach(bound) >= RSI_CALIB_POWER_TARGET);
-    calibrated = next ?? null;
+    // 要过 ⌈目标 × 次数⌉ 个试验,界限须严格大于该次序统计量;上界落在区间网格上,即它的下一个网格点
+    // (有限的上界不在网格边缘,下一格一定存在)
+    const finite = uppers.filter((u): u is number => u !== null).sort((a, b) => a - b);
+    const u = finite[Math.ceil(RSI_CALIB_POWER_TARGET * uppers.length - 1e-9) - 1];
+    const next = u === undefined ? null : gridValue(metric, nearestIndex(metric, u) + 1);
+    calibrated = next !== null && reach(next) >= RSI_CALIB_POWER_TARGET ? next : null;
   }
   return {
     target_bound: target,

@@ -38,6 +38,37 @@ describe('SimHistorySource:逐行校验,任一行不合规整体失败', () => {
     expect(h.sessions.map((s) => s.tsMs)).toEqual([...h.sessions.map((s) => s.tsMs)].sort());
   });
 
+  it('乱序输入按 (时间, session_ref) 排序;重复引用只取第一行', async () => {
+    const rows = historyRows(6, 1);
+    const first = rows.stats[0] as { agent: string; stat: Record<string, unknown> };
+    const later = { ...first, stat: { ...first.stat, ts: '2026-01-02T00:00:00Z' } };
+    const same = (rows.stats as { stat: Record<string, unknown> }[]).map((r) => ({
+      ...r,
+      stat: { ...r.stat, ts: '2026-01-01T00:00:00Z' },
+    }));
+    const h = await loadSimHistory(
+      sourceOf({ stats: [later, ...[...same].reverse()], signals: rows.signals }),
+      { sinceIso: SINCE },
+    );
+    expect(h.sessions.map((s) => s.tsMs)).toEqual(Array(6).fill(Date.parse(SINCE)));
+    expect(h.sessions.map((s) => s.tool_calls)).toEqual([4, 5, 6, 4, 5, 6]);
+  });
+
+  it('信号读取下限取整到 UTC 日再回退 30 天(与资格口径一致)', async () => {
+    const asked: string[] = [];
+    await loadSimHistory(
+      {
+        ...sourceOf(good),
+        signals: async (since) => {
+          asked.push(since);
+          return [];
+        },
+      },
+      { sinceIso: '2026-01-31T12:00:00Z' },
+    );
+    expect(asked).toEqual(['2026-01-01T00:00:00.000Z']);
+  });
+
   it('任意位置插一条坏行(会话行 / 信号行 / 预置签名)→ 整体失败,不少计', async () => {
     const out = await fc.check(
       fc.asyncProperty(

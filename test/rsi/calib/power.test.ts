@@ -39,6 +39,7 @@ function profile(perArm: number, rate = 1, dispersion = 0): ClusterProfile {
     c1: e,
     c3: e,
     retry_chain: e,
+    retry_measured: 1,
     tool_calls: { rate: 5, dispersion: 0 },
   };
 }
@@ -63,6 +64,11 @@ describe('MDE 搜索', () => {
       FC,
     );
     expect(out.failed, fc.defaultReportMessage(out) ?? '').toBe(false);
+  });
+
+  it('功效不单调(两端不达标、中间达标)→ 仍找到最大达标率比', () => {
+    const band = (rr: number) => (rr >= 0.2 && rr <= 0.55 ? 0.9 : 0.1);
+    expect(searchMde(band, 0.8)).toBe(0.55);
   });
 
   it('功效逐点更高 ⇒ MDE 的率比不更小(效应量不更大)', () => {
@@ -114,6 +120,19 @@ describe('检出率(与误生效率同一个函数)', () => {
     expect(power(0.4, 100)).toBeGreaterThan(power(0.4, 30));
     expect(power(0.4, 60, 1.5)).toBeGreaterThan(power(0.4, 60, 0.3));
     expect(power(0.4, 60, 1, 0)).toBeGreaterThan(power(0.4, 60, 1, 3));
+  });
+
+  it('重试链未测不当作 0:全部未测 → C2 不可判,恒不生效', () => {
+    const spec = specFor(profile(60), 0.3, 0.9);
+    const input = {
+      spec,
+      seed: 'v15-power:retry',
+      reps: 8,
+      c4Bytes: 500,
+      config: { ...POWER_TEST_CONFIG, maxPerArm: 60 },
+    };
+    expect(detectionRate(input).adopted).toBeGreaterThan(0);
+    expect(detectionRate({ ...input, retryMeasured: 0 }).adopted).toBe(0);
   });
 
   it('clusterMde:同种子同结果;每组 0 个会话 → 不可检', () => {
@@ -252,6 +271,6 @@ describe('整个研究', () => {
     }
     expect(Object.keys(s.noninferiority ?? {})).toEqual(['c1', 'c2', 'c3']);
     const text = JSON.stringify(s);
-    for (const leak of ['Bash', 'pnpm', 'p1', 'p2']) expect(text).not.toContain(`"${leak}"`);
+    for (const leak of ['Bash', 'timeout', 'pnpm', 'p1', 'p2']) expect(text).not.toContain(leak);
   });
 });

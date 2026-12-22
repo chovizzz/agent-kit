@@ -81,7 +81,10 @@ export async function loadSimHistory(
   const sinceMs = Date.parse(opts.sinceIso);
   if (!Number.isFinite(sinceMs)) throw new SimHistoryError('since');
   const sinceIso = new Date(sinceMs).toISOString();
-  const signalsSince = new Date(sinceMs - ELIGIBILITY_DAYS * DAY_MS).toISOString();
+  // 资格按 UTC 日算(`makeEligibility`):信号下限先取整到日零点再回退,否则窗口首日上午的命中读不到
+  const signalsSince = new Date(
+    (Math.floor(sinceMs / DAY_MS) - ELIGIBILITY_DAYS) * DAY_MS,
+  ).toISOString();
 
   const stats = parseRows(StatRowSchema, await source.stats(sinceIso), 'stats');
   const rawSignals: Signal[] = parseRows(
