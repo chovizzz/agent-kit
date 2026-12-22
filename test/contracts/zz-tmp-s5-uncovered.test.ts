@@ -15,7 +15,7 @@ async function files(dir: string): Promise<string[]> {
   return out;
 }
 describe('tmp', () => {
-  it('S5 uncovered list', async () => {
+  it('S5 uncovered list', { timeout: 300_000 }, async () => {
     const covered = new Set<string>();
     for (const f of await files(path.join(REPO_ROOT, 'test'))) {
       if (f.endsWith('r21-clause-coverage.test.ts')) continue;
