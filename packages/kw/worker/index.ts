@@ -238,15 +238,19 @@ export function createWorker(d: WorkerDeps): Worker {
         seen.releaseId = null;
         res = fixed(FIXED.unavailable);
       }
-      d.log(
-        logLine({
-          nowMs: d.now(),
-          tool: seen.tool,
-          status: res.status,
-          recordId: seen.recordId,
-          releaseId: seen.releaseId,
-        }),
-      );
+      try {
+        d.log(
+          logLine({
+            nowMs: d.now(),
+            tool: seen.tool,
+            status: res.status,
+            recordId: seen.recordId,
+            releaseId: seen.releaseId,
+          }),
+        );
+      } catch {
+        /* 日志出口失败不改变应答 */
+      }
       return res;
     },
   };
