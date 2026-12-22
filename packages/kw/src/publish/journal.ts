@@ -138,9 +138,7 @@ export async function readJournal(fs: FsPort, path: string): Promise<Journal> {
   let bytes: Uint8Array | null;
   try {
     bytes = await readSmallFile(fs, path);
-  } catch (e) {
-    // eslint-disable-next-line no-console
-    console.error('ZZJOURNAL', String((e as { stack?: unknown })?.stack ?? e).split('\n').slice(0, 6).join(' | '));
+  } catch {
     throw corrupt('journal_not_regular');
   }
   return parseJournal(bytes);

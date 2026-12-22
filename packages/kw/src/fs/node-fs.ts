@@ -53,8 +53,6 @@ function mapErr(e: unknown, p: string): unknown {
   const c = errCode(e);
   if (c === 'ENOENT') return new FsNotFoundError(p);
   if (c === 'EEXIST') return new FsExistsError(p);
-  // eslint-disable-next-line no-console
-  console.error('ZZFS', c, (e as { syscall?: unknown })?.syscall, p);
   return e;
 }
 

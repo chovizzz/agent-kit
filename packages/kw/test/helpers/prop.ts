@@ -11,23 +11,5 @@ export async function holds<T>(
   params?: fc.Parameters<T>,
 ): Promise<void> {
   const r = await fc.check(prop as fc.IAsyncProperty<T>, params);
-  if (r.failed) {
-    const e = r.errorInstance as {
-      code?: unknown;
-      detail?: unknown;
-      message?: unknown;
-      stack?: unknown;
-    };
-    console.log(
-      'ZZDIAG prop',
-      JSON.stringify({
-        code: e?.code,
-        detail: e?.detail,
-        message: String(e?.message).slice(0, 2000),
-        stack: String(e?.stack).split('\n').slice(0, 12),
-      }),
-      fc.stringify(r.counterexample),
-    );
-  }
   expect(r.failed, r.failed ? `counterexample: ${fc.stringify(r.counterexample)}` : '').toBe(false);
 }

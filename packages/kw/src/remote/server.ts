@@ -343,8 +343,6 @@ export async function serveRemoteStore(io: RemoteStoreIo, d: RemoteStoreDeps): P
   const writeErr = async (id: number, e: unknown): Promise<void> => {
     let code: string = 'E_INTERNAL';
     let reason: string | undefined = 'remote_internal';
-    // eslint-disable-next-line no-console
-    console.error('ZZREMOTE', String((e as { stack?: unknown })?.stack ?? e).split('\n').slice(0, 8).join(' | '));
     if (e instanceof KwError) {
       code = e.code;
       reason = wireReason(e.detail['reason']);
