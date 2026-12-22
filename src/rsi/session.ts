@@ -3,11 +3,13 @@
  *
  * - 第一阶段 = 静态校验(`RsiSessionSchema`,strictObject):布尔 / 枚举 / 日历日期 / 未知字段;L-base 的 `RsiBaseSchema.session` 仍是「表或缺省」的占位。
  * - 第二阶段 = 动态判定(本文件):`agents ⊆ [rsi] agents`、`今天 < expires ≤ 今天 + 90 天`(「今天」由调用方取一次 UTC 日并全程沿用)、声明的 `--agent` 在 `agents` 里。
+ * - `auto` 缺省(R21-2.3):用户没写 `auto` 时按 agent 现算——自动循环有效时 claude / pi 为 `s2`,codex 保持 `s1`;写了就以写的为准。
  * - 现读现判,**不缓存**:每次 digest / ingest 调用都从 {@link RsiConfigOn} 重新判。L-session 失败只让会话授权不可用,不影响 L0 / worker / 其它命令(它们不调用本文件)。
  * 本文件只读、不碰文件系统,可被只读入口 import。
  */
 import { createHash } from 'node:crypto';
 import {
+  BUILT_PHASE,
   RSI_SESSION_MAX_DAYS,
   RsiSessionSchema,
   type RsiAgentId,
@@ -15,6 +17,7 @@ import {
   type RsiSessionReason,
 } from '../contracts/rsi.js';
 import { canonicalJson } from '../io/canonical-json.js';
+import { isAutoLoopEffective, resolveAutoConfig } from './auto-config.js';
 import { buildRsiPolicy, type RsiConfigOn } from './config.js';
 
 export type SessionJudgement =
@@ -31,6 +34,21 @@ function addDays(date: string, n: number): string {
 }
 
 /**
+ * R21-2.3:`[rsi.session] auto` 省略时的缺省。「开启自动循环」= R21-2.2 的有效条件;`confirmed` 由调用方的状态闸保证
+ * (digest / ingest 在非 `confirmed` 时先被拒,不会用到本值)。只决定授权档位,S2 的次数上限不在这里。
+ */
+export function defaultSessionAuto(
+  config: RsiConfigOn,
+  agent: RsiAgentId,
+  phase: number = BUILT_PHASE,
+): RsiSession['auto'] {
+  // MUTATION-ANCHOR: session_auto_default_codex_stays_s_one
+  if (agent === 'codex') return 's1';
+  // MUTATION-ANCHOR: session_auto_default_needs_auto_loop
+  return isAutoLoopEffective(true, resolveAutoConfig(config), phase) ? 's2' : 's1';
+}
+
+/**
  * R20-16.3:按顺序取第一个命中——①表缺失或 `enabled` 恰为 `false` → `off`;②过不了 `RsiSessionSchema` → `invalid`;③`agents ⊄ [rsi] agents` → `invalid`;
  * ④不满足「今天 < expires ≤ 今天 + 90 天」→ `expired`;⑤`--agent` 不在 `agents` → `agent_not_authorized`;⑥`ok`。
  */
@@ -38,10 +56,13 @@ export function judgeSession(
   config: RsiConfigOn,
   agent: RsiAgentId,
   today: string,
+  phase: number = BUILT_PHASE,
 ): SessionJudgement {
   const raw = config.session;
   if (raw === undefined || raw === null) return { kind: 'denied', reason: 'off' };
   if (raw['enabled'] === false) return { kind: 'denied', reason: 'off' };
+  // 解析前只读一次「用户写没写 auto」(解析后 schema 缺省会抹掉区别)
+  const autoOmitted = raw['auto'] === undefined;
   const parsed = RsiSessionSchema.safeParse(raw);
   if (!parsed.success) return { kind: 'denied', reason: 'invalid' };
   const s = parsed.data;
@@ -51,7 +72,9 @@ export function judgeSession(
     return { kind: 'denied', reason: 'expired' };
   }
   if (!s.agents.includes(agent)) return { kind: 'denied', reason: 'agent_not_authorized' };
-  return { kind: 'ok', session: s };
+  // MUTATION-ANCHOR: session_auto_explicit_wins
+  const auto = autoOmitted ? defaultSessionAuto(config, agent, phase) : s.auto;
+  return { kind: 'ok', session: { ...s, auto } };
 }
 
 /**

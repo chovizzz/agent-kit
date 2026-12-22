@@ -2,7 +2,7 @@
  * `agent-kit rsi session --print`(契约 §20.10 A5 行;R20-2.1、§20.16-1;A5)。
  *
  * 只打印一段可粘贴的 `[rsi.session]` 配置:**kit 不写用户配置**(R20-2.1),本命令不读不写任何文件、不建上下文、不看 `[rsi]` 状态(状态无关)。
- * 打印的值能过 `RsiSessionSchema`(测试对拍):`enabled = true`、三家 agent、`expires` = UTC 今天 + 30 天(R20-16.3 ④ 要求 ≤ 90 天)、`auto = "s1"`。
+ * 打印的值能过 `RsiSessionSchema`(测试对拍):`enabled = true`、三家 agent、`expires` = UTC 今天 + 30 天(R20-16.3 ④ 要求 ≤ 90 天)、不写 `auto`(写死 `s1` 会盖掉 R21-2.3 的缺省)。
  * `agents` 必须是用户配置里 `[rsi] agents` 的子集(R20-16.3 ③),本命令不读配置,所以在注释里写明让用户自己删到合适的子集。
  */
 import { ExitCode } from '../contracts/exit-codes.js';
@@ -24,13 +24,14 @@ export function sessionSnippet(now: Date): string {
   const agents = RSI_AGENT_IDS.map((a) => JSON.stringify(a)).join(', ');
   return [
     '# 把下面这段粘贴进 ~/.config/agent-kit/config.toml;agent-kit 不会替你写这个文件。',
-    `# agents 须是 [rsi] agents 的子集(不需要的删掉);expires 须晚于今天、最多 ${RSI_SESSION_MAX_DAYS} 天;auto 目前只校验、不消费。`,
+    `# agents 须是 [rsi] agents 的子集(不需要的删掉);expires 须晚于今天、最多 ${RSI_SESSION_MAX_DAYS} 天;`,
+    '# auto 可省略:自动循环开启且生效时 claude / pi 缺省 "s2"、codex 为 "s1";否则缺省 "s1";写了就以写的为准。',
     '# 授权不是安全边界:它只决定 agent-kit 是否把脱敏摘录交给会话、是否接收会话交回的提案。',
     '[rsi.session]',
     'enabled = true',
     `agents = [${agents}]`,
     `expires = "${expires}"`,
-    'auto = "s1"',
+    // MUTATION-ANCHOR: session_print_omits_auto
     '',
   ].join('\n');
 }
@@ -44,7 +45,6 @@ export function sessionSnippetValues(now: Date): unknown {
     enabled: true,
     agents: [...RSI_AGENT_IDS],
     expires,
-    auto: 's1',
   });
 }
 

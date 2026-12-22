@@ -14,6 +14,8 @@
  *
  * `--canary`(R21-6.2 / R21-6.10 / R21-6.11,V1b):`--agent <id> --format <f> --canary`(必须带 `--format`;纯文本模式不走矩阵)。读集合再追加 `.state/rsi/{canary.json,
  * canary-admission.json,AUTO_PAUSE,AUTO_PAUSE_BREAKER}` 与 HOME 侧 `rsi-personal/revocations.jsonl`(只读,见 `canary/permit-read.ts`);唯一多出的写入是分组账一行(`O_APPEND` + `fsync`)与探针票占用文件。
+ * 周报行(R21-13.2):自动循环有效时,每个 UTC 周(周一起)第一次要输出计数行时改出周报行(替换,仍 ≤ 200 字节);
+ * 读集合追加物化视图 `.state/rsi/auto-view.json`(只读;缺失 / 损坏 → 照常出计数行、不占本周名额),写入追加 `.state/rsi/hint/week-<ISO 周>` 独占标记。
  * 计数行与 canary 部分**独立判定**、合并成一个 `additionalContext`(计数行 ≤ 200 + canary 部分 ≤ 1536 = 1736 字节)。
  *
  * 输出:模板之一加 `\n`,经唯一出口 {@link finalizeHint}(> 200 字节 → 空串);计数显示 `min(n, 9999)`,超过写 `9999+`。
@@ -52,6 +54,7 @@ import { getRealHome, type WriteAudit } from '../io/paths.js';
 import { lstat } from '../io/read-fs.js';
 import { createExclusive, mkdirp } from '../io/safe-fs.js';
 import type { AttributionProbe, IndexStatus } from './attribution.js';
+import { interpretView } from './auto/read/view-read.js';
 import { isAutoLoopEffective, resolveAutoConfig } from './auto-config.js';
 import { runCanaryPart } from './canary/canary-hint.js';
 import { makePermitPort } from './canary/permit-read.js';
@@ -63,6 +66,7 @@ import { rsiDir } from './rsi-dir.js';
 import { windowIndex } from './services/breaker.js';
 import { readDismissed, scanPending } from './pending.js';
 import { projectStats } from './project-stats.js';
+import { readRsiFixed } from './services/attribution.js';
 import { openRsiIo, type OpenRsiIoDeps } from './services/open.js';
 import { autoSkip } from './skip.js';
 import { readVerified } from './snapshot-read.js';
@@ -70,6 +74,9 @@ import { loadRepoIdentity, parseRsiStateDoc, rsiStateOf } from './state.js';
 import type { RsiSubcommand } from './types.js';
 
 type Env = Readonly<Record<string, string | undefined>>;
+
+/** 周报读物化视图的字节上限 */
+const WEEKLY_VIEW_MAX_BYTES = 1024 * 1024;
 
 /** hint 读的固定文件(清单只核对这三个) */
 export const HINT_READ_NAMES = ['state.json', 'projects.json', 'counts.json'] as const;
@@ -124,6 +131,60 @@ export function armedTemplate(p: number): string {
   return `agent-kit RSI: 待确认,将采集 ${showCount(p)} 个项目。仅在用户要求时运行 agent-kit rsi confirm。`;
 }
 
+export interface WeeklyCounts {
+  /** 生效(adopted + stable) */
+  a: number;
+  /** 回滚(近 30 个 UTC 日,与 `rsi status` 的 `pipeline` 同口径) */
+  r: number;
+  /** 灰度中 */
+  c: number;
+  /** 待授权扩展(V5 之前恒 0) */
+  x: number;
+  /** 投稿草稿(V4 之前恒 0) */
+  d: number;
+  /** 自动配额占用百分比 */
+  q: number;
+}
+
+export function weeklyTemplate(w: WeeklyCounts): string {
+  return `agent-kit RSI 周报: 生效 ${showCount(w.a)}、回滚 ${showCount(w.r)}、灰度中 ${showCount(w.c)}、待授权扩展 ${showCount(w.x)}、投稿草稿 ${showCount(w.d)}、配额 ${w.q}%。仅在用户要求时使用技能 agent-kit-rsi。`;
+}
+
+/** ISO 周标签 `YYYY-Www`(UTC,周一起;年份取该周周四所在年) */
+export function isoWeekLabel(now: Date): string {
+  const t = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  t.setUTCDate(t.getUTCDate() + 4 - (t.getUTCDay() || 7));
+  const year = t.getUTCFullYear();
+  const week = Math.ceil(((t.getTime() - Date.UTC(year, 0, 1)) / 86_400_000 + 1) / 7);
+  return `${year}-W${String(week).padStart(2, '0')}`;
+}
+
+/** 周报行候选(已过 `finalizeHint`);视图缺失 / 损坏 / 读失败 → `null`(照常出计数行) */
+async function weeklyLine(io: Parameters<typeof rsiDir>[0], now: Date): Promise<string | null> {
+  try {
+    const f = await readRsiFixed(io, 'auto-view.json', WEEKLY_VIEW_MAX_BYTES);
+    const v = interpretView(
+      f.kind === 'ok' ? { kind: 'ok', text: f.bytes.toString('utf8') } : { kind: 'absent' },
+      now,
+    );
+    if (v.state !== 'fresh' && v.state !== 'stale') return null;
+    const { states, last30d } = v.view.pipeline;
+    const out = finalizeHint(
+      weeklyTemplate({
+        a: (states['adopted'] ?? 0) + (states['stable'] ?? 0),
+        r: last30d.rolled_back,
+        c: states['canary'] ?? 0,
+        x: 0,
+        d: 0,
+        q: Math.round(v.view.budget.used_pct),
+      }),
+    );
+    return out === '' ? null : out;
+  } catch {
+    return null;
+  }
+}
+
 function parseJson(b: Buffer): unknown {
   try {
     return JSON.parse(b.toString('utf8'));
@@ -164,6 +225,8 @@ async function exists(file: string): Promise<boolean> {
 interface Composed {
   /** 计数行(已过 `finalizeHint`);空串 = 本次没有计数行(只在 `--canary` 调用里出现,普通调用此时返回 null) */
   text: string;
+  /** 本周首次时替换计数行的周报行;`null` = 本次不适用 */
+  weekly: string | null;
   agent: RsiAgentId;
   format: HintFormat | undefined;
   io: Parameters<typeof rsiDir>[0];
@@ -226,6 +289,12 @@ async function compose(
     doc.kind === 'ok' || doc.kind === 'confirm_schema_invalid' ? doc.state : null;
 
   if (st.state !== 'armed' && st.state !== 'confirmed') return null;
+  // R21-2.2:自动循环不生效时只出计数行
+  const weeklyEnabled =
+    st.state === 'confirmed' &&
+    isAutoLoopEffective(true, resolveAutoConfig(config), deps.phase ?? BUILT_PHASE);
+  // 只有 `confirmedTemplate` 是计数行(满区提示与 armed 提示不被周报替换)
+  let isCountLine = false;
   // 计数行(R20-3.3):`null` = 本次没有计数行(计数侧的任何失败 / 不够显示)。普通调用此时整体返回 null;
   // `--canary` 调用里它**不影响** canary 部分(R21-6.11:两部分独立判定)
   const count = await (async (): Promise<string | null> => {
@@ -291,15 +360,24 @@ async function compose(
         };
         if (!(c.K >= RSI_HINT_MIN_CLUSTERS || c.M >= 1 || c.n >= 1)) return null;
         text = confirmedTemplate(c);
+        isCountLine = true;
       }
     }
     const out = finalizeHint(text);
     return out === '' ? null : out;
   })();
+  // MUTATION-ANCHOR: weekly_line_needs_auto_loop
+  const weekly =
+    count !== null && isCountLine && weeklyEnabled
+      ? await weeklyLine(io, (deps.now ?? ((): Date => new Date()))())
+      : null;
   if (over()) return null;
-  if (!wantCanary) return count === null ? null : { text: count, agent, format, io, canary: null };
+  if (!wantCanary) {
+    return count === null ? null : { text: count, weekly, agent, format, io, canary: null };
+  }
   return {
     text: count ?? '',
+    weekly,
     agent,
     format,
     io,
@@ -344,7 +422,15 @@ async function dedupedCount(c: Composed, nowMs: number): Promise<string> {
   } catch {
     return '';
   }
-  return c.text;
+  if (c.weekly === null) return c.text;
+  try {
+    // MUTATION-ANCHOR: weekly_marker_exclusive
+    const week = `week-${isoWeekLabel(new Date(nowMs))}`;
+    await createExclusive(c.io, path.join(hintDir, week), '', RSI_FILE_MODE);
+  } catch {
+    return c.text; // 本周已报(EEXIST)或写不下 → 照常输出计数行
+  }
+  return c.weekly;
 }
 
 /** 返回要写到 stdout 的文本(空串 = 不输出)。从不抛错 */
