@@ -47,8 +47,9 @@ const A = 'a'.repeat(64);
 const ID = 'ra_0123456789ab';
 
 describe('R21-0.1 相位闸:有序表只追加、整数 = 下标,文档表与代码双向一致', () => {
-  it('R21-0.1 W0 落地时 RSI_AUTO_PHASE = 0(变异:提前提升 → 红);判定开关恒假(R21-7.9)', () => {
-    expect(RSI_AUTO_PHASE).toBe(0);
+  it('R21-0.1 V1a 提相位后 RSI_AUTO_PHASE = 1(W0 落地时为 0;变异:提前提升到 V1b → 红);判定开关恒假(R21-7.9)', () => {
+    expect(RSI_AUTO_PHASE).toBe(phaseIndex('V1a'));
+    expect(RSI_AUTO_PHASE).toBe(1);
     expect(RSI_DECIDE_BETTER_ENABLED).toBe(false);
   });
 
@@ -63,7 +64,9 @@ describe('R21-0.1 相位闸:有序表只追加、整数 = 下标,文档表与代
     expect(phaseIndex('V1a')).toBe(1);
     expect(phaseIndex('V1b')).toBe(2);
     expect(phaseAtLeast('V0')).toBe(true);
-    expect(phaseAtLeast('V1a')).toBe(false); // W0:相位 0
+    expect(phaseAtLeast('V1a')).toBe(true); // V1a 提相位后:缺省相位 1
+    expect(phaseAtLeast('V1b')).toBe(false); // V1b 另一个 PR 提升(R21-0.2)
+    expect(phaseAtLeast('V1a', 0)).toBe(false); // 注入相位 0:仍不到 V1a
     expect(phaseAtLeast('V1a', 1)).toBe(true);
     expect(phaseAtLeast('V1b', 1)).toBe(false);
     expect(phaseAtLeast('V1b', 2)).toBe(true);
@@ -86,14 +89,20 @@ describe('W0-1 能力表:默认拒绝;文档表 ↔ RSI_CAPABILITY_PHASE 双向�
     }
   });
 
-  it('R21-0.1 能力默认拒绝:不在表里 = 不可用;相位 0 时全部不可用;到期后只放行本期及更早', () => {
+  it('R21-0.1 能力默认拒绝:不在表里 = 不可用;相位 0 时全部不可用;缺省相位(V1a)只放行 V1a 及更早;到期后只放行本期及更早', () => {
     expect(capabilityAvailable('no_such_capability', 9)).toBe(false); // 变异:缺省放行 → 红
     // 原型链上的键不是能力(普通对象查表的陷阱):toString / constructor / __proto__ 任何相位都不可用
     for (const k of ['toString', 'constructor', '__proto__', 'hasOwnProperty', 'valueOf']) {
       expect(capabilityAvailable(k, 9), k).toBe(false);
     }
     for (const k of Object.keys(RSI_CAPABILITY_PHASE))
-      expect(capabilityAvailable(k), k).toBe(false);
+      expect(capabilityAvailable(k, 0), k).toBe(false);
+    // 缺省相位 = 构建相位(V1a):恰好放行最早期 ≤ V1a 的能力,V1b 及更晚的一律拒绝(变异:提前提升到 V1b → 红)
+    for (const [k, p] of Object.entries(RSI_CAPABILITY_PHASE)) {
+      expect(capabilityAvailable(k), k).toBe(phaseIndex(p) <= phaseIndex('V1a'));
+    }
+    expect(Object.values(RSI_CAPABILITY_PHASE)).toContain('V1a'); // 防空转:至少一项因提相位而放行
+    expect(Object.values(RSI_CAPABILITY_PHASE)).toContain('V1b'); // 防空转:至少一项仍被拒
     expect(capabilityAvailable('candidate_create', 1)).toBe(true);
     expect(capabilityAvailable('transition_shadow_to_canary', 1)).toBe(false);
     expect(capabilityAvailable('transition_shadow_to_canary', 2)).toBe(true);

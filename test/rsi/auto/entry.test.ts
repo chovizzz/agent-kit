@@ -1,6 +1,6 @@
 /**
  * 命令面入口(W8a):二级路由、`--write` 分流、能力闸(`RSI_AUTO_SUBCOMMAND_CAPS` + `capabilityAvailable`)。
- * 相位当前恒为 0:生产上全部是桩;处理函数只经注入的 `phase` 被调用。能力未到期 = 桩 64,**不解析参数、不构造端口**(未到期的命令不读任何东西)。
+ * V1a 提相位 PR 起缺省相位为 1:V1a 命令过闸、V1b 命令仍是桩;相位 0 的桩行为经注入的 `phase` 钉住。能力未到期 = 桩 64,**不解析参数、不构造端口**(未到期的命令不读任何东西)。
  */
 import * as path from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -11,7 +11,7 @@ import {
   capabilityAvailable,
   phaseIndex,
 } from '../../../src/contracts/rsi.js';
-import { runAutoFamily } from '../../../src/rsi/auto/entry.js';
+import { runAutoFamily, type AutoWriteHandler } from '../../../src/rsi/auto/entry.js';
 import { routeAuto, type AutoCanonical, type AutoFamily } from '../../../src/rsi/auto/route.js';
 import { AutoUsageError, type AutoReadPorts } from '../../../src/rsi/auto/read/ports.js';
 import type { RsiEarlyContext } from '../../../src/rsi/types.js';
@@ -117,16 +117,48 @@ describe('能力闸', () => {
     ['show', ['ra_aaaaaaaaaaaa'], 'show'],
   ];
 
-  it('生产相位恒为 0:全部是桩;规范名取表里的键', async () => {
-    expect(RSI_AUTO_PHASE).toBe(0);
+  it('生产缺省相位 = 1(V1a):V1a 命令过能力闸、V1b 的 rollback --to 仍是桩;注入相位 0 时全部是桩;规范名取表里的键', async () => {
+    expect(RSI_AUTO_PHASE).toBe(1);
+    // 注入相位 0(W0):全部是桩
     for (const [family, argv, canonical] of CASES) {
       const s = makeSink();
-      const code = await runAutoFamily(family, ctxOf(argv, s));
-      expect([code, s.text()], `${family} ${argv.join(' ')}`).toEqual([
+      const code = await runAutoFamily(family, ctxOf(argv, s), { phase: 0 });
+      expect([code, s.text()], `phase 0: ${family} ${argv.join(' ')}`).toEqual([
         64,
         { out: '', err: `RSI_NOT_IMPLEMENTED subcommand=${canonical}\n` },
       ]);
     }
+    // 缺省相位(不注入):V1b 的 rollback --to 仍是桩;V1a 的命令越过能力闸——写命令进注入的处理函数,读命令走到参数解析 / 端口装配(端口探针抛错,不读任何东西)
+    const reached: string[] = [];
+    for (const [family, argv, canonical] of CASES) {
+      const s = makeSink();
+      const write: Partial<Record<AutoCanonical, AutoWriteHandler>> = {};
+      write[canonical] = async () => (reached.push(`write ${canonical}`), 0);
+      const code = await runAutoFamily(family, ctxOf(argv, s), {
+        ports: async () => {
+          reached.push(`ports ${canonical}`);
+          throw new Error('ports-probe');
+        },
+        write,
+      });
+      const label = `${family} ${argv.join(' ')}`;
+      if (RSI_CAPABILITY_PHASE[RSI_AUTO_SUBCOMMAND_CAPS[canonical]] === 'V1a') {
+        expect(s.text().err, label).not.toContain('RSI_NOT_IMPLEMENTED');
+      } else {
+        expect([code, s.text()], label).toEqual([
+          64,
+          { out: '', err: `RSI_NOT_IMPLEMENTED subcommand=${canonical}\n` },
+        ]);
+      }
+    }
+    expect(reached.filter((r) => r.startsWith('write '))).toEqual([
+      'write auto pause',
+      'write auto resume',
+      'write auto clear',
+      'write auto rebase-baseline',
+      'write veto',
+    ]);
+    expect(reached.filter((r) => r.endsWith('rollback --to'))).toEqual([]);
   });
 
   it('未到期的命令不构造端口、不解析参数(坏参数照样是桩)、不调用写处理函数', async () => {

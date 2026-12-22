@@ -9,7 +9,7 @@ import { acquirePersonalLock } from '../../../src/rsi/personal/personal-lock.js'
 import { makeWorld } from '../personal/repo-helpers.js';
 
 describe('锁序守卫', () => {
-  it('先 personal 后 rsi → internal(反向取锁);rsi 锁文件没有被创建', async () => {
+  it('R21-3.3 先 personal 后 rsi → internal(反向取锁);rsi 锁文件没有被创建', async () => {
     const w = await makeWorld('w7-order-');
     const p = await acquirePersonalLock(w.h);
     try {
@@ -21,7 +21,7 @@ describe('锁序守卫', () => {
     expect(personalLockHeldInProcess()).toBe(false);
   });
 
-  it('正向顺序 rsi → personal 允许;释放 personal 后再取 rsi 允许(守卫随释放解除)', async () => {
+  it('R21-3.3 正向顺序 rsi → personal 允许;释放 personal 后再取 rsi 允许(守卫随释放解除)', async () => {
     const w = await makeWorld('w7-order2-');
     const r = await acquireRsiLock(w.io);
     const p = await acquirePersonalLock(w.h);

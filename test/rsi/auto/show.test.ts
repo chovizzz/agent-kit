@@ -80,7 +80,7 @@ describe('参数与 TTY 顺序(都在读取之前判)', () => {
 });
 
 describe('输出边界', () => {
-  it('每处正文前带 RSI_AUTO_LABEL(只引用常量);正文逐行带「| 」前缀;一致性口径是 double-read,不写「原子」', async () => {
+  it('R21-12.8 每处正文前带 RSI_AUTO_LABEL(只引用常量);正文逐行带「| 」前缀;一致性口径是 double-read,不写「原子」', async () => {
     const r = await show(worldWith());
     expect(r.code).toBe(0);
     const lines = r.out.split('\n');

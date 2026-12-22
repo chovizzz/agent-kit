@@ -449,6 +449,7 @@ async function publishLocked<D>(
     project: d.cfg.project.name,
     corpusClass: 'real',
     backend: kind,
+    buckets: d.backend.ownerBuckets,
   });
   const head = assertHeadShape(await d.backend.source.readHead());
   const tuple: Anchor = {

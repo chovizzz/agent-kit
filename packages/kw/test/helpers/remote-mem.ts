@@ -272,6 +272,7 @@ export class RemoteMem {
 
     return {
       kind: 'ssh',
+      ownerBuckets: null,
       target,
       source: {
         targetId: mem.targetId,

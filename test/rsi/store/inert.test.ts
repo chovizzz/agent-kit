@@ -2,12 +2,17 @@
  * B1a:**生产惰性**的证明(设计稿 v3 §D.8 / §F ⑧)——B1a 合并后,没有任何生产入口首次写账 / 写审计 / 写压缩文件:
  *  ① 生产入口的运行时 import 闭包不含 `src/rsi/store/**`(没有装配,就没有写者);
  *  ② `older_build_has_no_writer`:`src/rsi/store/**` 与契约文件之外,没有对三个文件名的写调用(读者 deps.ts / report.ts / ports.ts 只读);
- *  ③ 相位常量仍为 0,W8 写命令全被相位闸挡在桩之前。
+ *  ③ 相位闸:W8 写命令经能力闸 `capabilityAvailable(cap, phase)`;相位 0 时全被挡在桩之前,V1a 提相位 PR(本 PR,相位 1)起 V1a 写命令过闸、V1b 写命令仍是桩。
  * 每条都有正向对照(虚拟入口 import 存储核时同一检查必须变红)。
  */
 import * as path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { RSI_AUTO_PHASE } from '../../../src/contracts/rsi.js';
+import {
+  RSI_AUTO_PHASE,
+  RSI_AUTO_SUBCOMMAND_CAPS,
+  RSI_CAPABILITY_PHASE,
+  capabilityAvailable,
+} from '../../../src/contracts/rsi.js';
 import { existsSync, readDir, readTextSync } from '../../../src/io/read-fs.js';
 import { SLOW_TEST_TIMEOUT_MS } from '../../../vitest.config.js';
 import { ROOT, closureOf } from '../closure-util.js';
@@ -165,8 +170,13 @@ describe('生产惰性(B1a)', () => {
     ).toEqual(['src/rsi/personal/evil.ts']);
   });
 
-  it('相位常量保持 0:W8 写命令(V1a / V1b)在相位 0 全被闸挡在桩之前,首次生产写入 = 提相位 PR', () => {
-    expect(RSI_AUTO_PHASE).toBe(0);
+  it('相位常量为 1(V1a 提相位 PR = 首次生产写入):W8 写命令经能力闸;相位 0 时 V1a / V1b 全被闸挡在桩之前,相位 1 只放行 V1a、V1b 仍是桩', () => {
+    expect(RSI_AUTO_PHASE).toBe(1);
+    for (const [canonical, cap] of Object.entries(RSI_AUTO_SUBCOMMAND_CAPS)) {
+      expect(capabilityAvailable(cap, 0), canonical).toBe(false);
+      expect(capabilityAvailable(cap), canonical).toBe(RSI_CAPABILITY_PHASE[cap] === 'V1a');
+    }
+    expect(capabilityAvailable(RSI_AUTO_SUBCOMMAND_CAPS['rollback --to'])).toBe(false);
     const entry = readTextSync(path.join(ROOT, 'src/rsi/auto/entry.ts'));
     expect(entry).toContain(
       'capabilityAvailable(RSI_AUTO_SUBCOMMAND_CAPS[route.canonical], phase)',

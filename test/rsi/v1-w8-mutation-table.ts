@@ -56,11 +56,12 @@ export const V1_W8_MUTATIONS: readonly V1W8Mutation[] = [
       ),
     ],
     tests: ['rsi/auto/entry.test.ts'],
+    // V1a 提相位 PR(2026-12-22):杀手用例改名(相位 0 改为注入),用标题里不随相位变的「全部是桩;规范名取表里的键」定位
     expectRed: [
-      '生产相位恒为 0:全部是桩',
+      '全部是桩;规范名取表里的键',
       '未到期的命令不构造端口、不解析参数(坏参数照样是桩)、不调用写处理函数',
     ],
-    mustKill: ['生产相位恒为 0:全部是桩'],
+    mustKill: ['全部是桩;规范名取表里的键'],
   },
   {
     id: 'write_not_stub',

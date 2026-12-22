@@ -597,7 +597,7 @@ describe('命令面:干跑 / 幂等 / 稳定码 / 不泄漏', () => {
     expect(await retireDirs(w)).toEqual([]);
   });
 
-  it('层:personal / org / project → 退出 2(稳定码,与 promote 一致)', async () => {
+  it('R21-3.9 层:personal / org / project → 退出 2(稳定码,与 promote 一致)', async () => {
     for (const [dir, reason] of [
       ['personal', 'PERSONAL_LAYER_P2'],
       ['org', 'ORG_LAYER_NOT_PROMOTABLE'],

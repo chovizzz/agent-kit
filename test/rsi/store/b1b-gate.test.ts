@@ -40,8 +40,8 @@ describe('RSI_PHASE_REQUIRES(相位 → 必备能力)', () => {
     }
   });
 
-  it('生产惰性:相位常量 0、生产装配只注入已交付的 worker_safety_skeleton / taint_scan / gitdir_tight / gitpath_wired(D3b);当前相位无缺口(提相位前恒成立)', () => {
-    expect(RSI_AUTO_PHASE).toBe(0);
+  it('相位常量 1(V1a 提相位 PR)、生产装配只注入已交付的 worker_safety_skeleton / taint_scan / gitdir_tight / gitpath_wired(D3b)等能力;当前相位无缺口(提相位后同样成立)', () => {
+    expect(RSI_AUTO_PHASE).toBe(V1A);
     expect([...RSI_PRODUCTION_WIRED_CAPS].sort()).toEqual([
       'audit_appender',
       'audit_compaction',
@@ -64,8 +64,9 @@ describe('RSI_PHASE_REQUIRES(相位 → 必备能力)', () => {
     ]);
     expect(missingPhaseCaps(RSI_AUTO_PHASE)).toEqual([]);
     expect(() => assertPhaseCaps(RSI_AUTO_PHASE)).not.toThrow();
-    // 提相位的 PR 必须同时让生产装配带齐能力:相位 ≥ V1a 时缺口必须为空(现在为 0,不触发)
-    if (RSI_AUTO_PHASE >= V1A) expect(missingPhaseCaps(RSI_AUTO_PHASE)).toEqual([]);
+    // 提相位的 PR 必须同时让生产装配带齐能力:相位 ≥ V1a 时缺口必须为空(V1a 提相位 PR 起触发)
+    expect(RSI_AUTO_PHASE >= V1A).toBe(true);
+    expect(missingPhaseCaps(RSI_AUTO_PHASE)).toEqual([]);
   });
 
   it('phase_raise_blocked_without_near_fp_producer:相位提到 V1a 而生产装配未注入能力 → 缺 near_fp_producer 等,assertPhaseCaps 抛 PhaseCapsMissingError', () => {
@@ -99,8 +100,8 @@ describe('RSI_PHASE_REQUIRES(相位 → 必备能力)', () => {
     }
   });
 
-  it('phase_gap_empty_after_near_fp_producer:生产集合下相位提到 V1a 的能力缺口为空、assertPhaseCaps 不抛;相位常量仍 0(提相位的门不在能力闸)', () => {
-    expect(RSI_AUTO_PHASE).toBe(0);
+  it('phase_gap_empty_after_near_fp_producer:生产集合下相位提到 V1a 的能力缺口为空、assertPhaseCaps 不抛;相位常量已为 1(提相位的门不在能力闸)', () => {
+    expect(RSI_AUTO_PHASE).toBe(V1A);
     expect(missingPhaseCaps(V1A)).toEqual([]);
     expect(() => assertPhaseCaps(V1A)).not.toThrow();
     expect(RSI_PRODUCTION_WIRED_CAPS.has('near_fp_producer')).toBe(true);
