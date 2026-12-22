@@ -17,7 +17,7 @@ import {
   RSI_CALIB_HIDDEN_HARM_GRID,
   RSI_CALIB_SEED_NAMESPACE,
 } from '../../contracts/rsi.js';
-import { seededRandom, type AnalysisRandom } from '../analysis/rng.js';
+import { checkedUnit, seededRandom, type AnalysisRandom } from '../analysis/rng.js';
 import { generateSessions, type GenSpec } from './generate.js';
 import { resampleSessions } from './resample.js';
 import { simDecide, type SimConfig, type SimDecision } from './sim-decide.js';
@@ -233,6 +233,50 @@ export function estimateAdoptRate(input: AdoptRateInput): AdoptRateResult {
     cp_upper: clopperPearsonUpper(adopted, input.reps),
     adopted_reps: adoptedReps,
   };
+}
+
+export interface DetectionInput {
+  spec: GenSpec;
+  seed: string;
+  reps: number;
+  /** 每个 treat 会话的注入字节数;`null` = 取不到(恒不生效) */
+  c4Bytes: number | null;
+  /** C2(重试链)有观测的会话比例,缺省 1;其余会话记「未测」(`null`),不是 0 */
+  retryMeasured?: number;
+  config?: Partial<SimConfig>;
+}
+
+export interface DetectionResult {
+  reps: number;
+  adopted: number;
+  harmed: number;
+  /** adopted / reps */
+  rate: number;
+}
+
+/**
+ * 生成参数 → `reps` 次判定 → 生效比例(真率比 = 1 时即误生效率)。与块 f 的同名函数同签名同语义(第 i 次种子 `<seed>:rep:<i>`,
+ * 同一条缺失随机流),合并时两份收成一份;本实现只是 {@link estimateAdoptRate} 的薄包装。
+ */
+export function detectionRate(input: DetectionInput): DetectionResult {
+  const measured = input.retryMeasured ?? 1;
+  if (!(measured >= 0 && measured <= 1))
+    throw new RangeError('detectionRate: retryMeasured 须在 [0, 1]');
+  const maskRetry: MissingnessModel = (sessions, random) => {
+    const stream = random.stream('power:retry-measured');
+    return sessions.map((s) =>
+      checkedUnit(stream) < measured ? s : { ...s, retry_chain_max: null },
+    );
+  };
+  const r = estimateAdoptRate({
+    source: generatedSource(input.spec),
+    seed: input.seed,
+    reps: input.reps,
+    c4Bytes: input.c4Bytes,
+    ...(measured === 1 ? {} : { missingness: maskRetry }),
+    ...(input.config === undefined ? {} : { config: input.config }),
+  });
+  return { reps: r.reps, adopted: r.adopted, harmed: r.harmed, rate: r.rate };
 }
 
 export interface BatchCounts {

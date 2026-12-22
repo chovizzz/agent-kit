@@ -18,6 +18,7 @@ import {
   batchCounts,
   calibSeed,
   clopperPearsonUpper,
+  detectionRate,
   estimateAdoptRate,
   evaluateCandidate,
   generatedSource,
@@ -256,6 +257,37 @@ describe('误生效率与检出率(同一函数)', () => {
     expect(() =>
       estimateAdoptRate({ ...base, reps: 3, firstRep: Number.MAX_SAFE_INTEGER }),
     ).toThrow(RangeError);
+  });
+});
+
+describe('detectionRate(与功效模拟同签名同语义)', () => {
+  const input = { spec: EFFECTIVE_SPEC, seed: 'null-sim:detect', reps: 4, c4Bytes: 500 };
+
+  it('第 i 次 = 种子 <seed>:rep:<i> 下生成后直接调 simDecide', () => {
+    const outcomes = [0, 1, 2, 3].map((i) => {
+      const random = seededRandom(`${input.seed}:rep:${i}`);
+      return simDecide({
+        sessions: generateSessions(input.spec, random),
+        random,
+        c4Bytes: input.c4Bytes,
+        config: CFG,
+      }).outcome;
+    });
+    const adopted = outcomes.filter((o) => o === 'adopt').length;
+    const harmed = outcomes.filter((o) => o === 'harm').length;
+    expect(adopted).toBeGreaterThan(0);
+    expect(detectionRate({ ...input, config: CFG })).toEqual({
+      reps: 4,
+      adopted,
+      harmed,
+      rate: adopted / 4,
+    });
+  });
+
+  it('retryMeasured = 0:C2 全部未测 → 不生效;域外值抛 RangeError', () => {
+    expect(detectionRate({ ...input, config: CFG, retryMeasured: 0 }).adopted).toBe(0);
+    for (const retryMeasured of [-0.1, 1.1, Number.NaN])
+      expect(() => detectionRate({ ...input, retryMeasured })).toThrow(RangeError);
   });
 });
 
