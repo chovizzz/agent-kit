@@ -1,0 +1,780 @@
+/**
+ * KW6 §20.5 ssh 远端助手(`kw remote-store --stdio` 的业务实现)。在远端文件系统上运行 §11 的 `local` 实现:
+ * 条件更新、锁、journal、崩溃恢复都是既有代码,远端进程即提交串行点;本文件只做协议、会话状态与远端自校验。
+ *
+ * 不变量(失败时的行为):
+ *  - 每个入参经 `protocol.ts: parseRequest` 运行时校验后只用那一份;违反操作表或次序表 → 回 `fatal` 帧、断开、清本会话暂存。
+ *  - `dir` 只经握手帧传入,过 PathGuard 与权限检查(属主、`0700`、无符号链接、不在工具仓库或 git 树内)与祖先 `owner` 检查;
+ *    不合 → 错误应答后断开,零写。
+ *  - 条件令牌、证明只在本会话内有效(逻辑 id → 本进程对象);新会话无法复用旧证明(FM12)。
+ *  - 应答只带封闭码与 reason 枚举、摘要与计数;不回显路径、主机、账号、内容。
+ */
+import { readSmallFile, writeNewFile } from '../fs/util.js';
+import { PathGuard } from '../paths/guard.js';
+import { KwError, isKwError } from '../ports/errors.js';
+import type { Clock, FsPort } from '../ports/fs.js';
+import { FsExistsError, FsNotFoundError } from '../ports/fs.js';
+import type { Anchor, Pointer, RenderedRelease, ReleaseJson } from '../ports/release.js';
+import type { Head, PublishTarget } from '../ports/remote.js';
+import { checkRendered } from '../publish/checks.js';
+import { parseJournal, pendingOf, parsePointer, tupleEq } from '../publish/journal.js';
+import { layout } from '../publish/layout.js';
+import { createLocalPublishTarget } from '../publish/local-target.js';
+import { parseReleaseJson } from '../publish/release-json.js';
+import { acquireStoreLock } from '../publish/store.js';
+import type { RepairReport, VerifiedRelease } from '../publish/types.js';
+import { PostLinearizationError } from '../publish/types.js';
+import { canonicalJson, sha256Hex, utf8 } from '../util/hash.js';
+import {
+  FrameDecoder,
+  IDLE_TIMEOUT_MS,
+  OP_TIMEOUT_MS,
+  PROTO,
+  ProtoViolation,
+  WIRE_LIMITS,
+  allowedIn,
+  assertUploadPaths,
+  encodeFrame,
+  isRemoteDirShape,
+  parseRequest,
+  partHeaders,
+  splitPayload,
+  wireReason,
+} from './protocol.js';
+import type { Frame, Request, SessionState, SetupRecord } from './protocol.js';
+import { anchorOf, checkReleaseSize } from './resolve.js';
+
+/** 远端目录里归属、初始化与分配记录的文件名(I9)。 */
+export const REMOTE_FILES = Object.freeze({
+  owner: 'owner',
+  ready: 'ready',
+  alloc: 'alloc.json',
+});
+/** `setup` 写入的固定内容:分配记录初值与 `ready`。 */
+export const ALLOC_INITIAL = canonicalJson({ v: 1, generation_last: 0, revisions: {} });
+export const READY_RECORD = canonicalJson({ v: 1 });
+
+export type RemoteStoreIo = {
+  /** 标准输入的字节流;结束 = 对端关闭。 */
+  input: AsyncIterable<Uint8Array>;
+  /** 写标准输出(按序)。 */
+  write(b: Uint8Array): Promise<void>;
+};
+
+export type RemoteStoreDeps = {
+  fs: FsPort;
+  uid: number;
+  /** 远端 `kw` 所在的工具仓库树根(`dir` 不得在其内)。 */
+  toolRepoRoot: string;
+  clock: Clock;
+  host: string;
+  pid: number;
+  isPidAlive: (pid: number) => boolean;
+  sleep: (ms: number) => Promise<void>;
+  newNonce: () => string;
+  /** 定时器缝(单操作超时与空闲上限);返回取消函数。 */
+  after: (ms: number, fn: () => void) => () => void;
+  /** 测试缝:单操作超时(缺省 60 秒)。 */
+  opTimeoutMs?: number;
+};
+
+export type ServeEnd =
+  | { kind: 'closed' }
+  | { kind: 'violation'; reason: string }
+  | { kind: 'timeout'; reason: 'op_timeout' | 'idle' };
+
+const err = (code: ConstructorParameters<typeof KwError>[0], reason?: string): KwError =>
+  new KwError(code, reason === undefined ? {} : { reason });
+
+/**
+ * 握手时的目录核验(§20.5 远端自校验 + §20.13 第 3 条嵌套目录):
+ *  - 文法不合 → `E_CONFIG{dir_shape}`;
+ *  - 在工具仓库或 git 树内 → `E_PATH_IN_TOOL_REPO` / `E_PATH_IN_GIT_TREE`;路径含符号链接 → `E_PATH_SYMLINK`;
+ *  - 任一祖先目录带 `owner` → `E_BACKEND_UNAVAILABLE{nested_dir}`;
+ *  - 目录在:须是目录、属主为本账号、权限恰 `0700`、祖先对组 / 其他不可写;目录缺:父目录须在(返回 `absent`,只许 setup 建)。
+ */
+export async function guardRemoteDir(
+  d: Pick<RemoteStoreDeps, 'fs' | 'uid' | 'toolRepoRoot'>,
+  dir: string,
+): Promise<'present' | 'absent'> {
+  // MUTATION-ANCHOR: M-SSH-ROOT-GUARD
+  if (!isRemoteDirShape(dir)) throw err('E_CONFIG', 'dir_shape');
+  const guard = new PathGuard({
+    fs: d.fs,
+    uid: d.uid,
+    toolRepoRoot: d.toolRepoRoot,
+    allowInsideGit: false,
+  });
+  const real = await guard.checkOutput(dir);
+  if (real !== dir) throw err('E_PATH_SYMLINK', 'symlink');
+  const parts = dir.split('/').filter((s) => s.length > 0);
+  for (let n = parts.length - 1; n >= 0; n--) {
+    const anc = n === 0 ? '' : `/${parts.slice(0, n).join('/')}`;
+    try {
+      await d.fs.lstat(`${anc}/${REMOTE_FILES.owner}`);
+      // MUTATION-ANCHOR: M-RC-NESTED-DIR
+      throw err('E_BACKEND_UNAVAILABLE', 'nested_dir');
+    } catch (e) {
+      if (!(e instanceof FsNotFoundError)) throw e;
+    }
+  }
+  let st;
+  try {
+    st = await d.fs.lstat(dir);
+  } catch (e) {
+    if (!(e instanceof FsNotFoundError)) throw e;
+    const parent = `/${parts.slice(0, -1).join('/')}`;
+    const ps = await d.fs.lstat(parent).catch(() => null);
+    if (ps === null || ps.kind !== 'dir') throw err('E_PATH_PERMS', 'parent_missing');
+    await guard.checkDirPerms(dir);
+    return 'absent';
+  }
+  if (st.kind !== 'dir') throw err('E_PATH_PERMS', 'not_dir');
+  if (st.uid !== d.uid) throw err('E_PATH_PERMS', 'owner');
+  if ((st.mode & 0o777) !== 0o700) throw err('E_PATH_PERMS', 'mode');
+  await guard.checkDirPerms(dir);
+  return 'present';
+}
+
+/** 版本前缀下的全部文件(相对路径,排序)。前缀不存在 → 空。 */
+async function walkFiles(fs: FsPort, root: string, rel = ''): Promise<string[]> {
+  let dh;
+  try {
+    dh = await fs.opendir(rel === '' ? root : `${root}/${rel}`);
+  } catch (e) {
+    if (e instanceof FsNotFoundError && rel === '') return [];
+    throw e;
+  }
+  let ents;
+  try {
+    ents = await dh.readdir();
+  } finally {
+    await dh.close();
+  }
+  const out: string[] = [];
+  for (const e of ents) {
+    const p = rel === '' ? e.name : `${rel}/${e.name}`;
+    if (e.kind === 'dir') out.push(...(await walkFiles(fs, root, p)));
+    else out.push(p);
+  }
+  return out.sort();
+}
+
+async function exists(fs: FsPort, p: string): Promise<boolean> {
+  try {
+    await fs.lstat(p);
+    return true;
+  } catch (e) {
+    if (e instanceof FsNotFoundError) return false;
+    throw e;
+  }
+}
+
+/** `createIfAbsent` 为 owner 写的临时文件名。 */
+const isOwnerTmp = (n: string): boolean => n.startsWith(`.${REMOTE_FILES.owner}.tmp-`);
+
+/** 以「不存在」条件创建(内容完整后才可见:先写临时文件再 link)。已存在 → false。 */
+async function createIfAbsent(
+  d: RemoteStoreDeps,
+  dir: string,
+  name: string,
+  bytes: Uint8Array,
+): Promise<boolean> {
+  const tmp = `${dir}/.${name}.tmp-${d.newNonce()}`;
+  await writeNewFile(d.fs, tmp, bytes);
+  try {
+    await d.fs.link(tmp, `${dir}/${name}`);
+    await d.fs.fsyncDir(dir);
+    return true;
+  } catch (e) {
+    if (e instanceof FsExistsError) return false;
+    throw e;
+  } finally {
+    await d.fs.unlink(tmp).catch(() => undefined);
+  }
+}
+
+/** `setup_put` 的内容形状(远端自校验):owner 封闭形状;alloc / ready 只接受初值。 */
+function checkSetupBody(name: SetupRecord, body: Uint8Array): void {
+  const text = new TextDecoder('utf-8', { fatal: false }).decode(body);
+  if (name === 'alloc') {
+    if (text !== ALLOC_INITIAL) throw err('E_STATE_CORRUPT', 'alloc_initial');
+    return;
+  }
+  if (name === 'ready') {
+    if (text !== READY_RECORD) throw err('E_STATE_CORRUPT', 'ready_shape');
+    return;
+  }
+  let o: Record<string, unknown>;
+  try {
+    o = JSON.parse(text) as Record<string, unknown>;
+  } catch {
+    throw err('E_STORE_CORRUPT', 'owner_shape');
+  }
+  if (
+    typeof o !== 'object' ||
+    o === null ||
+    Array.isArray(o) ||
+    Object.keys(o).sort().join(',') !== 'corpus_class,project,proto,v' ||
+    o['v'] !== 1 ||
+    o['proto'] !== PROTO ||
+    typeof o['project'] !== 'string' ||
+    !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(o['project']) ||
+    (o['corpus_class'] !== 'fixture' && o['corpus_class'] !== 'real') ||
+    canonicalJson(o) !== text
+  )
+    throw err('E_STORE_CORRUPT', 'owner_shape');
+}
+
+type Staging = {
+  release_id: string;
+  files: number;
+  bytes: number;
+  done: Map<string, Uint8Array>;
+  cur: { path: string; seq: number; chunks: Uint8Array[]; size: number } | null;
+  total: number;
+};
+
+const concat = (chunks: readonly Uint8Array[], size: number): Uint8Array => {
+  const out = new Uint8Array(size);
+  let off = 0;
+  for (const c of chunks) {
+    out.set(c, off);
+    off += c.length;
+  }
+  return out;
+};
+
+/**
+ * 跑一个会话(直到对端关闭、违例或超时)。远端进程在它返回后退出。
+ * 每个请求恰一个应答;应答前收到下一帧 = 违例(一次只有一个在途请求)。
+ */
+export async function serveRemoteStore(io: RemoteStoreIo, d: RemoteStoreDeps): Promise<ServeEnd> {
+  const opTimeout = d.opTimeoutMs ?? OP_TIMEOUT_MS;
+  const decoder = new FrameDecoder();
+  const queue: Frame[] = [];
+  let busy = false;
+  let ended = false;
+  let fatal: string | null = null;
+  let wake: (() => void) | null = null;
+  const poke = (): void => {
+    const w = wake;
+    wake = null;
+    w?.();
+  };
+  void (async () => {
+    try {
+      for await (const chunk of io.input) {
+        let frames: Frame[];
+        try {
+          frames = decoder.push(chunk);
+        } catch (e) {
+          fatal = e instanceof ProtoViolation ? e.reason : 'frame';
+          break;
+        }
+        if (frames.length > 0 && (busy || queue.length > 0 || frames.length > 1)) {
+          fatal = 'in_flight';
+          break;
+        }
+        queue.push(...frames);
+        if (fatal !== null) break;
+        poke();
+      }
+    } catch {
+      /* 输入流出错 = 对端断开 */
+    }
+    ended = true;
+    poke();
+  })();
+
+  // 会话状态
+  let state: SessionState = 'init';
+  let lastId = 0;
+  let dir = '';
+  let target: PublishTarget<RepairReport> | null = null;
+  const conds = new Map<string, Head>();
+  const allocConds = new Map<string, string | null>();
+  let condSeq = 0;
+  let allocSeq = 0;
+  let proofSeq = 0;
+  let proof: { id: string; value: VerifiedRelease; anchor: Anchor } | null = null;
+  let commitSig: string | null = null;
+  let staging: Staging | null = null;
+  let staged: { release: ReleaseJson; rendered: RenderedRelease } | null = null;
+
+  const storeEnv = {
+    fs: d.fs,
+    clock: d.clock,
+    host: d.host,
+    pid: d.pid,
+    isPidAlive: d.isPidAlive,
+    sleep: d.sleep,
+    newNonce: d.newNonce,
+  };
+  const openTarget = (): PublishTarget<RepairReport> =>
+    createLocalPublishTarget({ ...storeEnv, root: dir });
+  const clearStage = (): void => {
+    staging = null;
+    staged = null;
+  };
+
+  /**
+   * 写一个应答的全部帧。最后一帧写出之前清 `busy`:应答没写完之前到达的下一帧是违例(一次只有一个在途请求),
+   * 最后一帧开始写之后到达的帧才合法。
+   */
+  const respond = async (frames: readonly Uint8Array[]): Promise<void> => {
+    for (let i = 0; i < frames.length - 1; i++) await io.write(frames[i] as Uint8Array);
+    busy = false;
+    await io.write(frames[frames.length - 1] as Uint8Array);
+  };
+  const writeOk = async (
+    id: number,
+    fields: Record<string, unknown>,
+    payload?: Uint8Array,
+  ): Promise<void> => {
+    const p = payload ?? new Uint8Array(0);
+    const parts = splitPayload(p);
+    const heads = partHeaders(id, p);
+    await respond([
+      encodeFrame({ t: 'ok', id, ...fields, parts: parts.length }),
+      ...parts.map((b, i) => encodeFrame(heads[i] as Record<string, unknown>, b)),
+    ]);
+  };
+  const writeErr = async (id: number, e: unknown): Promise<void> => {
+    let code: string = 'E_INTERNAL';
+    let reason: string | undefined = 'remote_internal';
+    if (e instanceof KwError) {
+      code = e.code;
+      reason = wireReason(e.detail['reason']);
+    }
+    await respond([
+      encodeFrame({ t: 'err', id, code, ...(reason === undefined ? {} : { reason }) }),
+    ]);
+  };
+
+  /** 读头:指针、令牌、已提交历史;指针在读 journal 前后一致才采用(无锁、零写)。 */
+  async function readHead(): Promise<{ head: Head; history: Anchor[] }> {
+    const t = target as PublishTarget<RepairReport>;
+    const l = layout(dir);
+    for (let i = 0; i < 8; i++) {
+      const head = await t.pointer.read();
+      let jb: Uint8Array | null;
+      try {
+        jb = await readSmallFile(d.fs, l.journal);
+      } catch {
+        throw err('E_STORE_CORRUPT', 'journal_not_regular');
+      }
+      const journal = parseJournal(jb);
+      let again: Pointer | null;
+      try {
+        const pb = await readSmallFile(d.fs, l.current);
+        again = pb === null ? null : parsePointer(pb);
+      } catch (e) {
+        if (isKwError(e)) throw e;
+        throw err('E_STORE_CORRUPT', 'pointer_not_regular');
+      }
+      const same =
+        head.pointer === null ? again === null : again !== null && tupleEq(head.pointer, again);
+      if (!same) continue;
+      const history = journal.rows.filter((r) => r.t === 'done').map((r) => anchorOf(r));
+      const pend = pendingOf(journal.rows);
+      // C3:指针已线性化到未决 intent 而 done 未写 = 已提交
+      if (pend !== null && head.pointer !== null && tupleEq(head.pointer, pend))
+        history.push(anchorOf(pend));
+      // CF09:指针缺失而有曾提交证据
+      if (head.pointer === null && history.length > 0)
+        throw err('E_STORE_CORRUPT', 'pointer_missing_with_history');
+      return { head, history };
+    }
+    throw err('E_BACKEND_IO', 'head_unstable');
+  }
+
+  async function handle(r: Request): Promise<void> {
+    const id = r.id;
+    switch (r.op) {
+      case 'hello': {
+        // MUTATION-ANCHOR: M-SSH-PROTO
+        if (r.proto !== PROTO) throw err('E_BACKEND_PROTO', 'proto');
+        const st = await guardRemoteDir(d, r.dir);
+        dir = r.dir;
+        if (st === 'present') target = openTarget();
+        state = st === 'present' ? 'open' : 'absent';
+        await writeOk(id, { proto: PROTO, dir_state: st });
+        return;
+      }
+      case 'setup_mkdir': {
+        const guard = new PathGuard({
+          fs: d.fs,
+          uid: d.uid,
+          toolRepoRoot: d.toolRepoRoot,
+          allowInsideGit: false,
+        });
+        await guard.createPrivateDir(dir);
+        await d.fs.chmod(dir, 0o700);
+        if ((await guardRemoteDir(d, dir)) !== 'present') throw err('E_PATH_PERMS', 'mkdir');
+        target = openTarget();
+        state = 'open';
+        await writeOk(id, {});
+        return;
+      }
+      case 'init_read': {
+        const owner = await readSmallFile(
+          d.fs,
+          `${dir}/${REMOTE_FILES.owner}`,
+          WIRE_LIMITS.recordBytes,
+        ).catch((e: unknown) => {
+          if (isKwError(e)) throw e;
+          throw err('E_STORE_CORRUPT', 'owner_not_regular');
+        });
+        const ready = await exists(d.fs, `${dir}/${REMOTE_FILES.ready}`);
+        const alloc = await exists(d.fs, `${dir}/${REMOTE_FILES.alloc}`);
+        const dh = await d.fs.opendir(dir);
+        let names: string[];
+        try {
+          names = (await dh.readdir()).map((e) => e.name);
+        } finally {
+          await dh.close();
+        }
+        // 与 setup_put 同一口径:认领中途崩溃留下的 owner 临时文件不算「非空」(否则重跑永远冲突)
+        const nonEmpty = names.some((n) => n !== REMOTE_FILES.owner && !isOwnerTmp(n));
+        await writeOk(
+          id,
+          { owner: owner !== null, ready, alloc, non_empty: nonEmpty },
+          owner ?? undefined,
+        );
+        return;
+      }
+      case 'head_read': {
+        const { head, history } = await readHead();
+        const cid = `c${++condSeq}`;
+        conds.set(cid, head);
+        await writeOk(id, { cond: cid }, utf8(canonicalJson({ pointer: head.pointer, history })));
+        return;
+      }
+      case 'high_water': {
+        const { history } = await readHead();
+        const last = history[history.length - 1];
+        await writeOk(id, {
+          key: last === undefined ? null : { generation: last.generation, revision: last.revision },
+        });
+        return;
+      }
+      case 'alloc_read': {
+        const b = await readSmallFile(
+          d.fs,
+          `${dir}/${REMOTE_FILES.alloc}`,
+          WIRE_LIMITS.recordBytes,
+        ).catch((e: unknown) => {
+          if (isKwError(e)) throw e;
+          throw err('E_STATE_CORRUPT', 'alloc_not_regular');
+        });
+        const aid = `a${++allocSeq}`;
+        allocConds.set(aid, b === null ? null : sha256Hex(b));
+        await writeOk(id, { cond: aid, record: b !== null }, b ?? undefined);
+        return;
+      }
+      case 'alloc_write': {
+        if (!allocConds.has(r.cond)) throw err('E_INTERNAL', 'cond_token');
+        const want = allocConds.get(r.cond) ?? null;
+        // 分配记录缺失不补建(I9):只有 setup 写初值
+        if (want === null) throw err('E_STATE_CORRUPT', 'alloc_missing');
+        let fact: 'applied' | 'not_applied';
+        const lock = await acquireStoreLock({ ...storeEnv, root: dir });
+        try {
+          const path = `${dir}/${REMOTE_FILES.alloc}`;
+          const cur = await readSmallFile(d.fs, path, WIRE_LIMITS.recordBytes);
+          // MUTATION-ANCHOR: M-SSH-ALLOC-CAS
+          if (cur === null || sha256Hex(cur) !== want) fact = 'not_applied';
+          else {
+            const tmp = `${dir}/.alloc.tmp-${d.newNonce()}`;
+            await writeNewFile(d.fs, tmp, r.body);
+            await lock.assertHeld();
+            await d.fs.rename(tmp, path);
+            await d.fs.fsyncDir(dir);
+            fact = 'applied';
+          }
+        } finally {
+          await lock.release();
+        }
+        await writeOk(id, { fact });
+        return;
+      }
+      case 'get': {
+        const b = await readSmallFile(
+          d.fs,
+          `${layout(dir).release(r.release_id)}/${r.path}`,
+          WIRE_LIMITS.fileBytes,
+        ).catch((e: unknown) => {
+          if (e instanceof FsNotFoundError) return null;
+          throw err('E_RELEASE_TAMPERED', 'not_regular');
+        });
+        if (b === null) throw err('E_RELEASE_GONE');
+        await writeOk(id, {}, b);
+        return;
+      }
+      case 'list': {
+        const files = await walkFiles(d.fs, layout(dir).release(r.release_id));
+        await writeOk(id, {}, utf8(canonicalJson(files)));
+        return;
+      }
+      case 'repair': {
+        const rep = await (target as PublishTarget<RepairReport>).repair();
+        await writeOk(id, {}, utf8(canonicalJson(rep.diagnostics)));
+        return;
+      }
+      case 'stage_begin': {
+        clearStage();
+        proof = null;
+        commitSig = null;
+        staging = {
+          release_id: r.release_id,
+          files: r.files,
+          bytes: r.bytes,
+          done: new Map(),
+          cur: null,
+          total: 0,
+        };
+        state = 'staging';
+        await writeOk(id, {});
+        return;
+      }
+      case 'stage_part': {
+        const s = staging as Staging;
+        if (s.cur === null) {
+          if (r.seq !== 0) throw new ProtoViolation('part_order');
+          if (s.done.size >= s.files) throw new ProtoViolation('stage_overflow');
+          assertUploadPaths([...s.done.keys(), r.path]);
+          s.cur = { path: r.path, seq: 0, chunks: [], size: 0 };
+        } else if (r.path !== s.cur.path || r.seq !== s.cur.seq + 1)
+          throw new ProtoViolation('part_order');
+        s.cur.seq = r.seq;
+        s.cur.chunks.push(r.body);
+        s.cur.size += r.body.length;
+        s.total += r.body.length;
+        // I8:远端接收独立执行上限
+        if (s.cur.size > WIRE_LIMITS.fileBytes || s.total > s.bytes)
+          throw new ProtoViolation('stage_overflow');
+        if (r.last) {
+          const bytes = concat(s.cur.chunks, s.cur.size);
+          if (sha256Hex(bytes) !== r.sha256) throw new ProtoViolation('part_digest');
+          s.done.set(s.cur.path, bytes);
+          s.cur = null;
+          if (s.done.size > s.files) throw new ProtoViolation('stage_overflow');
+          if (s.done.size === s.files) {
+            if (s.total !== s.bytes) throw new ProtoViolation('stage_bytes');
+            state = 'staged';
+          }
+        }
+        await writeOk(id, {});
+        return;
+      }
+      case 'prefix_write': {
+        const s = staging as Staging;
+        try {
+          const relBytes = s.done.get('RELEASE.json');
+          if (relBytes === undefined) throw err('E_RENDER_INCONSISTENT', 'no_release_json');
+          let release: ReleaseJson;
+          try {
+            release = parseReleaseJson(relBytes);
+          } catch {
+            throw err('E_RENDER_INCONSISTENT', 'release_json');
+          }
+          if (release.release_id !== s.release_id) throw err('E_RENDER_INCONSISTENT', 'release_id');
+          const files = [...s.done].map(([path, bytes]) => ({ path, bytes }));
+          files.sort((a, b) => (a.path < b.path ? -1 : 1));
+          checkReleaseSize(files);
+          const rendered: RenderedRelease = {
+            files,
+            release,
+            notes: { curator_unknown_id: 0, evidence_folded: 0 },
+            factPages: new Map(),
+          };
+          checkRendered(rendered);
+          await (target as PublishTarget<RepairReport>).writePrefix(rendered);
+          staging = null;
+          staged = { release, rendered };
+        } catch (e) {
+          clearStage();
+          state = 'open';
+          throw e;
+        }
+        state = 'written';
+        await writeOk(id, {});
+        return;
+      }
+      case 'verify': {
+        const st = staged;
+        let issued: { id: string; value: VerifiedRelease; anchor: Anchor };
+        try {
+          if (
+            st === null ||
+            st.release.release_id !== r.release_id ||
+            st.release.release_sha256 !== r.release_sha256
+          )
+            throw err('E_INTERNAL', 'verify_without_write');
+          const v = await (target as PublishTarget<RepairReport>).verify(r.release_id, st.release);
+          issued = { id: `p${++proofSeq}`, value: v, anchor: anchorOf(st.release) };
+        } catch (e) {
+          clearStage();
+          state = 'open';
+          throw e;
+        }
+        proof = issued;
+        staged = null;
+        commitSig = null;
+        state = 'verified';
+        await writeOk(id, { proof: issued.id });
+        return;
+      }
+      case 'commit': {
+        const sig = canonicalJson({ cond: r.cond, proof: r.proof, next: r.next });
+        // 同一 expect / next / proof 可原样重发(§20.7);内容不同的第二次提交 = 重复提交
+        // MUTATION-ANCHOR: M-SSH-DUP-COMMIT
+        if (commitSig !== null && commitSig !== sig) throw new ProtoViolation('dup_commit');
+        commitSig = sig;
+        const head = conds.get(r.cond);
+        if (head === undefined) throw err('E_INTERNAL', 'cond_token');
+        if (proof === null || proof.id !== r.proof) throw err('E_INTERNAL', 'proof');
+        let fact: 'applied' | 'not_applied';
+        let post = false;
+        try {
+          const res = await (target as PublishTarget<RepairReport>).pointer.commit(
+            head,
+            r.next,
+            proof.value,
+          );
+          fact = res.fact === 'applied' ? 'applied' : 'not_applied';
+        } catch (e) {
+          if (e instanceof PostLinearizationError) {
+            fact = 'applied';
+            post = true;
+          } else if (isKwError(e, 'E_STALE_REJECTED')) fact = 'not_applied';
+          else throw e;
+        }
+        await writeOk(id, post ? { fact, post: true } : { fact });
+        return;
+      }
+      case 'setup_put': {
+        checkSetupBody(r.name, r.body);
+        const ownerPath = `${dir}/${REMOTE_FILES.owner}`;
+        if (r.name === 'owner') {
+          const cur = await readSmallFile(d.fs, ownerPath, WIRE_LIMITS.recordBytes);
+          if (cur === null) {
+            const dh = await d.fs.opendir(dir);
+            let names: string[];
+            try {
+              names = (await dh.readdir()).map((e) => e.name);
+            } finally {
+              await dh.close();
+            }
+            // I9:非空而无 owner → 拒(不认领别人留下的目录)
+            if (names.some((n) => !isOwnerTmp(n))) throw err('E_STORE_CORRUPT', 'not_owned');
+          }
+        } else if (!(await exists(d.fs, ownerPath))) throw err('E_STORE_CORRUPT', 'not_owned');
+        if (r.name === 'ready' && !(await exists(d.fs, `${dir}/${REMOTE_FILES.alloc}`)))
+          throw err('E_STATE_CORRUPT', 'alloc_missing');
+        const name = REMOTE_FILES[r.name];
+        const created = await createIfAbsent(d, dir, name, r.body);
+        let result: 'created' | 'same' | 'present' = 'created';
+        if (!created) {
+          const cur = await readSmallFile(d.fs, `${dir}/${name}`, WIRE_LIMITS.recordBytes);
+          const same = cur !== null && sha256Hex(cur) === sha256Hex(r.body);
+          // 分配记录可能已被发布推进:在即算完成;owner / ready 内容不同即冲突
+          if (!same && r.name !== 'alloc') throw err('E_STORE_CORRUPT', `${r.name}_differs`);
+          result = same ? 'same' : 'present';
+        }
+        await writeOk(id, { result });
+        return;
+      }
+    }
+  }
+
+  const finish = (end: ServeEnd): ServeEnd => {
+    clearStage();
+    conds.clear();
+    allocConds.clear();
+    proof = null;
+    return end;
+  };
+
+  for (;;) {
+    if (fatal === null && queue.length === 0 && !ended) {
+      let idle = false;
+      await new Promise<void>((resolve) => {
+        const cancel = d.after(IDLE_TIMEOUT_MS, () => {
+          idle = true;
+          resolve();
+        });
+        wake = () => {
+          cancel();
+          resolve();
+        };
+      });
+      wake = null;
+      if (idle) return finish({ kind: 'timeout', reason: 'idle' });
+    }
+    if (fatal !== null) {
+      await io.write(encodeFrame({ t: 'fatal', reason: fatal })).catch(() => undefined);
+      return finish({ kind: 'violation', reason: fatal });
+    }
+    const f = queue.shift();
+    if (f === undefined) {
+      if (ended) return finish({ kind: 'closed' });
+      continue;
+    }
+    busy = true;
+    let req: Request;
+    let reason: string | null = null;
+    try {
+      req = parseRequest(f);
+      if (req.id <= lastId) throw new ProtoViolation('id_order');
+      lastId = req.id;
+      if (!allowedIn(state, req.op)) throw new ProtoViolation('order');
+    } catch (e) {
+      reason = e instanceof ProtoViolation ? e.reason : 'frame';
+      busy = false;
+      await io.write(encodeFrame({ t: 'fatal', reason })).catch(() => undefined);
+      return finish({ kind: 'violation', reason });
+    }
+    let timedOut = false;
+    let cancel: () => void = () => undefined;
+    const timeout = new Promise<'timeout'>((resolve) => {
+      cancel = d.after(opTimeout, () => {
+        timedOut = true;
+        resolve('timeout');
+      });
+    });
+    // 应答在 handle 内写(respond 在最后一帧之前清 busy)
+    const run = (async (): Promise<'done' | 'violation' | 'refused'> => {
+      try {
+        await handle(req);
+        return 'done';
+      } catch (e) {
+        if (e instanceof ProtoViolation) {
+          reason = e.reason;
+          return 'violation';
+        }
+        await writeErr(req.id, e);
+        // 握手被拒(版本不符、目录不合):错误应答后断开,零写
+        return req.op === 'hello' ? 'refused' : 'done';
+      }
+    })();
+    const out = await Promise.race([run, timeout]);
+    cancel();
+    busy = false;
+    if (out === 'timeout' || timedOut) {
+      await io.write(encodeFrame({ t: 'fatal', reason: 'op_timeout' })).catch(() => undefined);
+      return finish({ kind: 'timeout', reason: 'op_timeout' });
+    }
+    if (out === 'refused') return finish({ kind: 'violation', reason: 'hello_refused' });
+    if (out === 'violation') {
+      await io.write(encodeFrame({ t: 'fatal', reason: reason ?? 'frame' })).catch(() => undefined);
+      return finish({ kind: 'violation', reason: reason ?? 'frame' });
+    }
+  }
+}
+
+/** 远端目录初始化的文件内容(测试夹具与 setup 共用同一份字节)。 */
+export function ownerRecord(project: string, corpusClass: 'fixture' | 'real'): Uint8Array {
+  return utf8(canonicalJson({ v: 1, project, proto: PROTO, corpus_class: corpusClass }));
+}

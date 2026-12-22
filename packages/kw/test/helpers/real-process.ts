@@ -17,6 +17,7 @@ import { realSpawn } from '../setup/real-spawn.js';
 import { DENIED_LOCAL_CONFIG_KEYS } from '../../src/corpus/git-process.js';
 import { isStrictAbsPath } from '../../src/corpus/path-shape.js';
 import { PKG_ROOT } from './deps.js';
+import type { Spawned } from '../../src/remote/ssh-transport.js';
 
 /** 临时目录:KIT_TMP 优先,否则 os.tmpdir()。 */
 export const tmpRoot = (prefix: string): string =>
@@ -544,4 +545,61 @@ export async function makeFifoForTest(path: string): Promise<void> {
       code === 0 ? resolve() : reject(new Error(`mkfifo exited with ${String(code)}`)),
     );
   });
+}
+
+/**
+ * KW6 6a3:ssh 用例的字节流子进程(`remote/ssh-transport.ts` 的 `Spawned` 形状)。stderr 丢弃,`shell: false`。
+ * 不是通用 spawn:只有下面两个窄出口用它。
+ */
+function piped(c: ReturnType<typeof realSpawn>): Spawned {
+  let exited = false;
+  const cbs: Array<(code: number | null) => void> = [];
+  const fire = (code: number | null): void => {
+    if (exited) return;
+    exited = true;
+    for (const cb of cbs) cb(code);
+  };
+  c.on('error', () => fire(null));
+  c.on('close', (code) => fire(code));
+  c.stdin?.on('error', () => undefined);
+  return {
+    write: (b) => void c.stdin?.write(b),
+    end: () => void c.stdin?.end(),
+    kill: () => void c.kill('SIGKILL'),
+    onData: (cb) => void c.stdout?.on('data', (d: Uint8Array) => cb(new Uint8Array(d))),
+    onExit: (cb) => {
+      if (exited) cb(null);
+      else cbs.push(cb);
+    },
+  };
+}
+
+/** 只能启动 `process.execPath`,且无条件带断网桩(与 runNode 同):ssh-loopback 的远端助手子进程。 */
+export function spawnNodePiped(script: string, args: readonly string[]): Spawned {
+  return piped(
+    realSpawn(
+      process.execPath,
+      ['--import', pathToFileURL(OFFLINE_PRELOAD).href, script, ...args],
+      {
+        stdio: ['pipe', 'pipe', 'ignore'],
+        shell: false,
+      },
+    ),
+  );
+}
+
+/** ssh-sshd 用例允许启动的 ssh(固定绝对路径,不查 PATH)。 */
+export const SSH_CANDIDATES: readonly string[] = Object.freeze([
+  '/usr/bin/ssh',
+  '/opt/homebrew/bin/ssh',
+  '/usr/local/bin/ssh',
+]);
+
+/** 只能启动固定表里的 ssh,环境由调用方完整给出:ssh-sshd 的真连接。 */
+export function spawnSshPiped(args: readonly string[], env: Record<string, string>): Spawned {
+  const file = SSH_CANDIDATES.find((p) => defaultIsExecutableFile(p));
+  if (file === undefined) throw new Error('spawnSshPiped: ssh not found in the fixed table');
+  return piped(
+    realSpawn(file, [...args], { stdio: ['pipe', 'pipe', 'ignore'], env, shell: false }),
+  );
 }

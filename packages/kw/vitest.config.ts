@@ -2,7 +2,7 @@ import { defineConfig } from 'vitest/config';
 
 /**
  * 两个 project(KW2 裁定 3):
- * - offline(默认):严格断网,现有全部用例;排除 test/net/**。
+ * - offline(默认):严格断网,现有全部用例;排除 test/net/** 与 test/sshd/**(重型,只由 test/sshd/run.sh 经 vitest.sshd.config.ts 跑)。
  * - net:只含 test/net/**,装 loopback-net(只放行回环 IP 字面量的连接 / 监听,dns / 子进程 / fetch 仍打桩)。
  * 二者的 setupFiles 互斥:net project 不装 offline.ts(桩由 loopback-net.ts 自己装)。
  */
@@ -17,7 +17,7 @@ export default defineConfig({
         test: {
           name: 'offline',
           include: ['test/**/*.test.ts'],
-          exclude: ['test/fixtures/**', 'node_modules/**', 'test/net/**'],
+          exclude: ['test/fixtures/**', 'node_modules/**', 'test/net/**', 'test/sshd/**'],
           setupFiles: ['test/setup/offline.ts', 'test/setup/fault-hooks.ts'],
         },
       },

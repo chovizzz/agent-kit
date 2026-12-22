@@ -1,0 +1,51 @@
+/**
+ * KW6 §20.2 `ssh-loopback` harness(缺省套件):被测业务实现 = 远端公共编排 + ssh 传输 + 远端助手(真子进程、真 NodeFs
+ * 上的 `local` 实现);只把「经 ssh 到达远端」换成本机子进程。用例体与 `remote-mem` 同一份(`conformance.ts`),
+ * 另跑 ssh 专属的 FM12。
+ */
+import { afterAll } from 'vitest';
+import { makePubEnv } from '../helpers/pub-env.js';
+import type { PubEnv } from '../helpers/pub-env.js';
+import { sshBenchOf, tempDirFactory } from '../helpers/ssh-bench.js';
+import { LoopbackPool, loopbackBase } from '../helpers/ssh-loopback.js';
+import { describePublishConformance } from './conformance.js';
+
+let seed: Promise<PubEnv> | undefined;
+async function seeded(): Promise<PubEnv> {
+  seed ??= (async () => {
+    const e = makePubEnv();
+    for (let g = 1; g <= 6; g++) await e.snap(g);
+    return e;
+  })();
+  return (await seed).fork();
+}
+
+const pool = new LoopbackPool(4);
+const base = loopbackBase();
+const opened: Array<{ kill(): void; close(): void }> = [];
+afterAll(() => {
+  for (const b of opened.splice(0).reverse()) b.close();
+  pool.closeAll();
+});
+
+describePublishConformance({
+  name: 'ssh-loopback',
+  strategy: 'base_bound',
+  backend: 'ssh',
+  timeoutMs: 3_600_000,
+  create: async (onReach) => {
+    // 上一个 bench 的会话全部结束(远端进程随 stdin 关闭退出)
+    for (const b of opened.splice(0).reverse()) b.close();
+    return sshBenchOf(
+      await seeded(),
+      onReach,
+      {
+        spawn: pool.spawn,
+        host: 'store.example.invalid',
+        port: 22,
+        newDir: tempDirFactory(base, base),
+      },
+      opened,
+    );
+  },
+});

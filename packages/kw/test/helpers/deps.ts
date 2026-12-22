@@ -63,6 +63,8 @@ export const NET_ALLOW: Readonly<Record<string, readonly string[]>> = {
   // KW5 S5.5-c1(CONTRACT §19.19):采集启动助手与它的启动方,各只放行 child_process
   'adapters/capture-spawn.ts': ['child_process'],
   'adapters/capture-helper.ts': ['child_process'],
+  // KW6 6a3(CONTRACT §20.5):ssh 传输,只以参数数组启动 `ssh`(不经 shell)
+  'remote/ssh-transport.ts': ['child_process'],
 };
 const netAllowed = (rel: string, bare: string): boolean =>
   Object.prototype.hasOwnProperty.call(NET_ALLOW, rel) && (NET_ALLOW[rel] ?? []).includes(bare);

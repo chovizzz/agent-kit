@@ -126,7 +126,9 @@ const parentOf = (p: string): string => p.slice(0, p.lastIndexOf('/')) || '/';
  * 配置决定凭据发往何处:文件须属当前用户且他人不可写,各级父目录不得对组 / 其他可写(sticky 除外)。
  * 在读内容、读环境变量、联网之前做;写入另有更严的一套(`assertWritable`)。
  */
-async function assertTrusted(d: GatewayDeps): Promise<void> {
+export async function assertTrusted(
+  d: Pick<GatewayDeps, 'fs' | 'uid' | 'configPath'>,
+): Promise<void> {
   const st = await d.fs.lstat(d.configPath).catch(() => null);
   if (st === null) return; // 不存在 / 读不到:由随后的读取给出原因
   if (st.kind !== 'file') throw new StepError('config_unreadable');

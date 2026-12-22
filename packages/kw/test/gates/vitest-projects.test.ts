@@ -14,6 +14,7 @@ describe('vitest projects:严格离线是默认,回环放行只给 test/net/**',
     const off = projects[0]?.test;
     expect(off?.include).toEqual(['test/**/*.test.ts']);
     expect(off?.exclude).toContain('test/net/**');
+    expect(off?.exclude).toContain('test/sshd/**');
     expect(off?.exclude).toContain('test/fixtures/**');
     expect(off?.setupFiles).toContain('test/setup/offline.ts');
     expect(off?.setupFiles?.some((s) => /loopback-net/.test(s))).toBe(false);
@@ -23,5 +24,14 @@ describe('vitest projects:严格离线是默认,回环放行只给 test/net/**',
     expect(net?.include).toEqual(['test/net/**/*.test.ts']);
     expect(net?.setupFiles).toContain('test/setup/loopback-net.ts');
     expect(net?.setupFiles?.some((s) => /(^|\/)offline\.ts$/.test(s))).toBe(false);
+  });
+});
+
+describe('ssh-sshd 配置:只含 test/sshd/**,同样装离线桩', () => {
+  it('include / setupFiles', async () => {
+    const sshd = (await import('../../vitest.sshd.config.js')).default as Proj;
+    expect(sshd.test?.include).toEqual(['test/sshd/**/*.test.ts']);
+    expect(sshd.test?.setupFiles).toContain('test/setup/offline.ts');
+    expect(sshd.test?.setupFiles?.some((s) => /loopback-net/.test(s))).toBe(false);
   });
 });

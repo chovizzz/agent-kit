@@ -7,6 +7,8 @@
  * FM11 / FM19(对象)、FM12(ssh)不属于公共编排,随各自后端登记。
  */
 export type Strategy = 'reread_retry' | 'base_bound';
+/** 后端专属项的适用标签(6a3 起):只对声明了该后端的 harness 适用。 */
+export type BackendTag = 'ssh';
 
 export type Point =
   | 'before_upload'
@@ -23,7 +25,7 @@ export type Point =
   | 'during_mirror_install';
 
 export type FrozenCase = {
-  applies: readonly Strategy[];
+  applies: readonly (Strategy | BackendTag)[];
   points: readonly Point[];
   checks: readonly string[];
 };
@@ -91,6 +93,12 @@ export const FROZEN: Readonly<Record<string, FrozenCase>> = {
   FM08: { applies: BOTH, points: ALL_POINTS, checks: ['runs', 'invariants'] },
   FM09: { applies: REMOTE, points: ['during_alloc'], checks: ['generation', 'revision'] },
   FM10: { applies: REMOTE, points: [], checks: ['generation', 'revision'] },
+  // 6a3(ssh):响应丢失且远端助手进程退出;新会话重读仲裁,旧证明不可复用
+  FM12: {
+    applies: ['ssh'],
+    points: ['commit_response_lost', 'commit_request_lost'],
+    checks: ['reread_applied', 'old_proof_refused'],
+  },
   FM13: { applies: REMOTE, points: ['commit_delayed'], checks: ['unknown_no_resend'] },
   FM14: { applies: BOTH, points: [], checks: ['unconfirmed', 'next_ok'] },
   FM15: {

@@ -29,6 +29,16 @@ const code = await runCli(process.argv.slice(2), {
   get mcpIo() {
     return { input: process.stdin, write: (t: string) => void process.stdout.write(t) };
   },
+  // 惰性取流:只有 `kw remote-store --stdio` 才会访问(stdout 是帧通道)
+  get remoteStoreIo() {
+    return {
+      input: process.stdin,
+      write: (b: Uint8Array) =>
+        new Promise<void>((resolve, reject) =>
+          process.stdout.write(b, (e) => (e ? reject(e) : resolve())),
+        ),
+    };
+  },
   stdout: (t) => void process.stdout.write(t),
   stderr: (t) => void process.stderr.write(t),
   proc: {
