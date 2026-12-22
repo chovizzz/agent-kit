@@ -1,0 +1,314 @@
+/**
+ * V1.5 块 e:全链模拟 canary → adopted(20% 留出)→ stable → 静态监视回滚(docs/contracts.md R21-7.5、R21-7.12、R21-8.4、R21-25.7)。
+ * V1.5 校准用,**不接任何判定**;不得被生产闭包引用。
+ *
+ *  - 注入阶段 = {@link evaluateCandidate}(逐段 `simDecide`),与无效果模拟、功效模拟同一实现。
+ *  - 留出阶段:变差序贯复用 `simDecide`(把样本门槛调到不可达,使它只跑变差序贯,检查点取它的 `harm_trace`);非劣效查看在「留出组首次 ≥ 门槛」与「到上限」两处,
+ *    区间用 `constructInterval`,判据用 `protectiveFailures`。「到上限」与 `simDecide` 同口径:任一组到 `maxPerArm`(缺省下注入组 120 时留出组约 30)。
+ *    这个口径下留出组的信息时间 t = 留出会话数 / 上限 ≤ 0.25,OBF 边界约 1e-5,变差序贯在留出阶段实际检不出、非劣效在契约界限下也凑不齐;
+ *    状态机文字「留出组到上限(120 会话)」是另一种读法,需要 `simDecide` 支持「按对照组计上限」,本模块不另写序贯。`adoptedConfig` 可做敏感性分析。
+ *  - 静态阶段 = `simMonitor`:转后 = 全部注入;转前缺省 = 此前两阶段的全部会话(含注入的,R21-8.4「转前 vs 转后」);
+ *    `monitorBaseline: 'uninjected_pre'` 只取此前未注入的会话(敏感性分析)。
+ *  - 回滚比例 = 在 stable 监视期被回滚的候选 / 注入阶段生效的候选(R21-7.12);留出阶段的回滚与到期单独计数,不进分子。
+ * 模型边界:见块 d 的 `SIM_MODEL_BOUNDARIES`;另不模拟 90 天日历上限。
+ */
+import type { AnalysisRandom } from '../analysis/rng.js';
+import { cellOf } from '../analysis/stats.js';
+import { buildStrata } from '../analysis/strata.js';
+import type { Unit } from '../analysis/types.js';
+import { generateSessions, type GenSpec } from './generate.js';
+import { constructInterval } from './interval.js';
+import { clopperPearsonUpper, evaluateCandidate, repRandom } from './null-sim.js';
+import {
+  DEFAULT_SIM_CONFIG,
+  protectiveFailures,
+  simDecide,
+  type Bounds,
+  type ProtectiveEvidence,
+  type SimConfig,
+  type SimFailure,
+} from './sim-decide.js';
+import { simMonitor, type MonitorConfig, type MonitorSession } from './sim-monitor.js';
+import type { SimSession } from './sim-types.js';
+
+/** 留出比例(R21-7.5:注入 0.8 / 留出 0.2) */
+export const SIM_HOLDOUT_SHARE = 0.2;
+
+function stageRandom(random: AnalysisRandom, stage: string): AnalysisRandom {
+  return { seed: `${random.seed}:${stage}`, stream: (l) => random.stream(`${stage}:${l}`) };
+}
+
+function mergeConfig(over: Partial<SimConfig> | undefined): SimConfig {
+  return {
+    ...DEFAULT_SIM_CONFIG,
+    ...over,
+    bounds: { ...DEFAULT_SIM_CONFIG.bounds, ...over?.bounds },
+  };
+}
+
+function unitsOf(
+  sessions: readonly SimSession[],
+  value: (s: SimSession) => number | null,
+  pooledProject = false,
+): Unit[] {
+  const out: Unit[] = [];
+  for (const s of sessions) {
+    const v = value(s);
+    if (v !== null)
+      out.push({ agent: s.agent, project: pooledProject ? '*' : s.project, arm: s.arm, v });
+  }
+  return out;
+}
+
+/**
+ * 保护指标的区间证据。单位构造与 `simDecide` 同口径(C2 = log(1 + 值);C6 按 agent 分层;C3 对照事件不足 → 不构造);
+ * 测试用「同一随机源、同一前缀下与 `simDecide` 的查看证据逐位相等」锁住,两处漂移即红。
+ */
+export function protectiveEvidence(
+  sessions: readonly SimSession[],
+  random: AnalysisRandom,
+  cfg: SimConfig,
+): ProtectiveEvidence {
+  const c3Units = unitsOf(sessions, (s) => s.c3);
+  const c3Events = buildStrata(c3Units)
+    .strata.map(cellOf)
+    .reduce((a, c) => a + c.s0, 0);
+  const interval = (metric: 'c1' | 'c2' | 'c3' | 'c6', units: Unit[]): Bounds | null => {
+    const r = constructInterval(units, metric, random, {
+      alpha: 2 * cfg.alphaLook,
+      permutations: cfg.permutations,
+    });
+    return r.status === 'undecidable' ? null : { lower: r.lower, upper: r.upper };
+  };
+  return {
+    c1: interval(
+      'c1',
+      unitsOf(sessions, (s) => s.c1),
+    ),
+    c2: interval(
+      'c2',
+      unitsOf(sessions, (s) => (s.retry_chain_max === null ? null : Math.log1p(s.retry_chain_max))),
+    ),
+    c3: c3Events < cfg.minControlEventsC3 ? null : interval('c3', c3Units),
+    c6: interval(
+      'c6',
+      unitsOf(sessions, (s) => (s.complete === null ? null : s.complete ? 1 : 0), true),
+    ),
+    control_c3_events: c3Events,
+  };
+}
+
+export interface HoldoutResult {
+  outcome: 'stable' | 'rolled_back' | 'expired' | 'pending';
+  /** 定局时已经历的会话数 */
+  sessions_used: number;
+  failed: readonly SimFailure[];
+}
+
+/** 留出阶段(`treat` = 注入组,`control` = 留出组;时间顺序) */
+export function evaluateHoldout(input: {
+  sessions: readonly SimSession[];
+  random: AnalysisRandom;
+  c4Bytes: number | null;
+  config?: Partial<SimConfig>;
+}): HoldoutResult {
+  const cfg = mergeConfig(input.config);
+  const harmRun = simDecide({
+    sessions: input.sessions,
+    random: input.random,
+    c4Bytes: input.c4Bytes,
+    // 样本门槛不可达 → simDecide 只跑变差序贯,不做任何正向查看
+    config: { ...input.config, minSessionsPerArm: Number.MAX_SAFE_INTEGER },
+  });
+  const harmed = harmRun.outcome === 'harm';
+  if (harmed && harmRun.harm?.metric === 'c4')
+    return { outcome: 'rolled_back', sessions_used: 0, failed: [] };
+  // 同一检查点上变差优先:越界的那个检查点不再做非劣效查看
+  const trace = harmed ? harmRun.harm_trace.slice(0, -1) : harmRun.harm_trace;
+  let looked = false;
+  let failed: readonly SimFailure[] = ['sessions_below_min'];
+  for (const [i, t] of trace.entries()) {
+    const prefix = input.sessions.slice(0, t.n);
+    const holdout = prefix.filter((s) => s.arm === 'control').length;
+    const isCap = !harmed && harmRun.cap_reached && i === trace.length - 1;
+    const isFirst = !looked && holdout >= cfg.minSessionsPerArm;
+    if (!isFirst && !isCap) continue;
+    looked = true;
+    failed =
+      holdout < cfg.minSessionsPerArm
+        ? ['sessions_below_min']
+        : protectiveFailures(protectiveEvidence(prefix, input.random, cfg), cfg);
+    if (failed.length === 0) return { outcome: 'stable', sessions_used: t.n, failed };
+  }
+  if (harmed)
+    return {
+      outcome: 'rolled_back',
+      sessions_used: harmRun.harm_trace.at(-1)?.n ?? 0,
+      failed: [],
+    };
+  return {
+    outcome: harmRun.cap_reached ? 'expired' : 'pending',
+    sessions_used: input.sessions.length,
+    failed,
+  };
+}
+
+/** 按注入阶段的层比例造另一阶段的层规格:注入组合计 ≥ `treat`,留出组合计 ≥ `control` */
+function stageStrata(spec: GenSpec, treat: number, control: number): GenSpec['strata'] {
+  const total = spec.strata.reduce((a, s) => a + s.n_treat + s.n_control, 0);
+  if (total === 0) throw new RangeError('chain: 生成规格没有任何会话');
+  return spec.strata.map((s) => {
+    const share = (s.n_treat + s.n_control) / total;
+    return {
+      agent: s.agent,
+      project: s.project,
+      n_treat: Math.ceil(share * treat),
+      n_control: Math.ceil(share * control),
+    };
+  });
+}
+
+export type ChainOutcome =
+  | 'canary_no_adopt'
+  | 'canary_harm'
+  | 'adopted_rolled_back'
+  | 'adopted_expired'
+  | 'adopted_pending'
+  | 'stable_rolled_back'
+  | 'stable_survived';
+
+export interface ChainInput {
+  /** 注入阶段的生成规格(层与各组人数、各指标发生率与率比) */
+  spec: GenSpec;
+  /** 静态阶段的效应(缺省 = `spec`;层比例仍取 `spec`) */
+  staticSpec?: GenSpec;
+  seed: string;
+  reps: number;
+  firstRep?: number;
+  c4Bytes: number | null;
+  config?: Partial<SimConfig>;
+  /** 留出阶段的接缝(缺省 = `config`) */
+  adoptedConfig?: Partial<SimConfig>;
+  monitorConfig?: Partial<MonitorConfig>;
+  monitorBaseline?: 'all_pre' | 'uninjected_pre';
+  /** 静态阶段转后会话数(缺省 = 监视期上限的两倍,之后部分进控制图) */
+  postSessions?: number;
+}
+
+const toMonitor = (s: SimSession, phase: 'pre' | 'post'): MonitorSession => ({
+  agent: s.agent,
+  project: s.project,
+  phase,
+  c1: s.c1,
+  c3: s.c3,
+  retry_chain_max: s.retry_chain_max,
+  complete: s.complete,
+});
+
+/** 一个候选走完全链 */
+export function runChainCandidate(
+  input: Omit<ChainInput, 'reps' | 'firstRep'>,
+  rep: number,
+): ChainOutcome {
+  const random = repRandom(input.seed, rep);
+  const canary = generateSessions(input.spec, random, 'gen');
+  const first = evaluateCandidate({
+    sessions: canary,
+    random,
+    c4Bytes: input.c4Bytes,
+    ...(input.config === undefined ? {} : { config: input.config }),
+  });
+  if (first.outcome !== 'adopt')
+    return first.outcome === 'harm' ? 'canary_harm' : 'canary_no_adopt';
+
+  const adoptedConfig = input.adoptedConfig ?? input.config;
+  const cap = mergeConfig(adoptedConfig).maxPerArm;
+  const adoptedSpec: GenSpec = {
+    ...input.spec,
+    strata: stageStrata(input.spec, cap, (cap * SIM_HOLDOUT_SHARE) / (1 - SIM_HOLDOUT_SHARE)),
+  };
+  const adopted = generateSessions(adoptedSpec, random, 'adopted');
+  const holdout = evaluateHoldout({
+    sessions: adopted,
+    random: stageRandom(random, 'holdout'),
+    c4Bytes: input.c4Bytes,
+    ...(adoptedConfig === undefined ? {} : { config: adoptedConfig }),
+  });
+  if (holdout.outcome !== 'stable') return `adopted_${holdout.outcome}`;
+
+  const post = input.postSessions ?? 2 * mergeConfig(adoptedConfig).maxPerArm;
+  const staticSpec = input.staticSpec ?? input.spec;
+  const staticSessions = generateSessions(
+    { ...staticSpec, strata: stageStrata(input.spec, post, 0) },
+    random,
+    'static',
+  );
+  const before = [
+    ...canary.slice(0, first.sessions_used),
+    ...adopted.slice(0, holdout.sessions_used),
+  ];
+  const pre =
+    input.monitorBaseline === 'uninjected_pre' ? before.filter((s) => s.arm === 'control') : before;
+  const monitor = simMonitor({
+    sessions: [
+      ...pre.map((s) => toMonitor(s, 'pre')),
+      ...staticSessions.map((s) => toMonitor(s, 'post')),
+    ],
+    random: stageRandom(random, 'static'),
+    ...(input.monitorConfig === undefined ? {} : { config: input.monitorConfig }),
+  });
+  // MUTATION-ANCHOR: chain_sim_monitor_disabled
+  return monitor.rolled_back ? 'stable_rolled_back' : 'stable_survived';
+}
+
+export interface ChainSummary {
+  reps: number;
+  /** 注入阶段生效的候选数(无效果场景下 = 误生效数) */
+  adopted: number;
+  canary_harm: number;
+  adopted_rolled_back: number;
+  adopted_expired: number;
+  adopted_pending: number;
+  stable: number;
+  /** stable 监视期内被回滚的候选数 */
+  rolled_back: number;
+  /** `rolled_back / adopted`;没有生效候选时为 `null`(不是 0,也不是通过) */
+  rollback_share: number | null;
+  /** 生效率的单侧 Clopper–Pearson 上界 */
+  cp_upper: number;
+}
+
+export function summarizeChain(outcomes: readonly ChainOutcome[]): ChainSummary {
+  const n = (o: ChainOutcome): number => outcomes.filter((x) => x === o).length;
+  const rolledBack = n('stable_rolled_back');
+  const stable = rolledBack + n('stable_survived');
+  const adoptedRolledBack = n('adopted_rolled_back');
+  const expired = n('adopted_expired');
+  const pending = n('adopted_pending');
+  const adopted = stable + adoptedRolledBack + expired + pending;
+  return {
+    reps: outcomes.length,
+    adopted,
+    canary_harm: n('canary_harm'),
+    adopted_rolled_back: adoptedRolledBack,
+    adopted_expired: expired,
+    adopted_pending: pending,
+    stable,
+    rolled_back: rolledBack,
+    // MUTATION-ANCHOR: chain_sim_rollback_denominator_wrong
+    rollback_share: adopted === 0 ? null : rolledBack / adopted,
+    cp_upper: clopperPearsonUpper(adopted, outcomes.length),
+  };
+}
+
+export function runChain(input: ChainInput): ChainSummary & { seed: string } {
+  const first = input.firstRep ?? 0;
+  if (!(Number.isSafeInteger(input.reps) && input.reps >= 1))
+    throw new RangeError('runChain: reps 须为正整数');
+  if (!(Number.isSafeInteger(first) && first >= 0))
+    throw new RangeError('runChain: firstRep 须为非负整数');
+  const outcomes: ChainOutcome[] = [];
+  for (let rep = first; rep < first + input.reps; rep++)
+    outcomes.push(runChainCandidate(input, rep));
+  return { seed: input.seed, ...summarizeChain(outcomes) };
+}

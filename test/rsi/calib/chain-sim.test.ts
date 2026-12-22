@@ -1,0 +1,201 @@
+/**
+ * V1.5 块 e:全链模拟(canary → adopted 20% 留出 → stable → 静态监视回滚;R21-7.5、R21-7.12、R21-8.4)。合成数据、固定种子。
+ * 规模写死(单文件 < 60s):置换 99 次;全链场景每组 8 个候选。为让链条走到静态阶段,场景里用接缝放宽非劣效界限与 C3 事件门槛(机制测试,不是判据结论)。
+ * 变异锚点:chain_sim_monitor_disabled、chain_sim_rollback_denominator_wrong。
+ */
+import * as fc from 'fast-check';
+import { describe, expect, it } from 'vitest';
+import { seededRandom } from '../../../src/rsi/analysis/rng.js';
+import {
+  SIM_HOLDOUT_SHARE,
+  evaluateHoldout,
+  protectiveEvidence,
+  runChain,
+  summarizeChain,
+  type ChainOutcome,
+} from '../../../src/rsi/calib/chain-sim.js';
+import { generateSessions, type GenSpec } from '../../../src/rsi/calib/generate.js';
+import { nullSpec } from '../../../src/rsi/calib/null-sim.js';
+import { DEFAULT_SIM_CONFIG, simDecide } from '../../../src/rsi/calib/sim-decide.js';
+import { EFFECTIVE_SPEC, SIM_PERMS, effectiveSessions } from './sim-fixtures.js';
+
+const LOOSE = {
+  permutations: SIM_PERMS,
+  lookEvery: 20,
+  minControlEventsC3: 0,
+  bounds: { c1_rr: 100, c2_gmr: 100, c3_rr: 100, c6_pp: 100 },
+};
+
+/** 只有主判据有效应(让注入阶段能生效),其余无效果 */
+const PRIMARY_ONLY: GenSpec = {
+  ...nullSpec(EFFECTIVE_SPEC),
+  primary: { ...EFFECTIVE_SPEC.primary },
+};
+
+/** 留出阶段的数据:注入组 120、留出组 30 */
+function holdoutData(spec: GenSpec, seed: string) {
+  return generateSessions(
+    { ...spec, strata: [{ agent: 'claude', project: 'p1', n_treat: 120, n_control: 30 }] },
+    seededRandom(seed),
+    'gen',
+  );
+}
+
+describe('汇总口径', () => {
+  it('回滚比例的分母是全部生效候选(含留出阶段回滚与到期),不只是进了 stable 的', () => {
+    const s = summarizeChain([
+      'adopted_expired',
+      'stable_rolled_back',
+      'stable_survived',
+      'canary_no_adopt',
+      'canary_harm',
+    ]);
+    expect([s.reps, s.adopted, s.stable, s.rolled_back, s.canary_harm]).toEqual([5, 3, 2, 1, 1]);
+    expect(s.rollback_share).toBeCloseTo(1 / 3, 12);
+  });
+
+  it('没有生效候选时回滚比例为 null', () => {
+    expect(summarizeChain(['canary_no_adopt', 'canary_harm']).rollback_share).toBeNull();
+  });
+
+  it('性质:rolled_back ≤ stable ≤ adopted ≤ reps,比例在 [0, 1]', () => {
+    const outcome = fc.constantFrom<ChainOutcome>(
+      'canary_no_adopt',
+      'canary_harm',
+      'adopted_rolled_back',
+      'adopted_expired',
+      'adopted_pending',
+      'stable_rolled_back',
+      'stable_survived',
+    );
+    const out = fc.check(
+      fc.property(fc.array(outcome, { minLength: 1, maxLength: 40 }), (xs) => {
+        const s = summarizeChain(xs);
+        expect(s.rolled_back).toBeLessThanOrEqual(s.stable);
+        expect(s.stable).toBeLessThanOrEqual(s.adopted);
+        expect(s.adopted).toBeLessThanOrEqual(s.reps);
+        if (s.adopted > 0) {
+          expect(s.rollback_share).toBeGreaterThanOrEqual(0);
+          expect(s.rollback_share).toBeLessThanOrEqual(1);
+        }
+      }),
+      { seed: 20261222, numRuns: 100 },
+    );
+    expect(out.failed, fc.defaultReportMessage(out) ?? '').toBe(false);
+  });
+});
+
+describe('留出阶段(R21-7.5)', () => {
+  it('留出比例 0.2', () => {
+    expect(SIM_HOLDOUT_SHARE).toBe(0.2);
+  });
+
+  it('保护指标证据与 simDecide 的查看证据逐位相等(同一随机源、同一前缀)', () => {
+    const sessions = effectiveSessions();
+    const config = { permutations: SIM_PERMS };
+    const d = simDecide({ sessions, random: seededRandom('chain:eq'), c4Bytes: 500, config });
+    const look = d.look_trace.at(-1);
+    expect(look?.evidence.c1).toBeDefined();
+    const mine = protectiveEvidence(sessions.slice(0, look?.n), seededRandom('chain:eq'), {
+      ...DEFAULT_SIM_CONFIG,
+      ...config,
+    });
+    for (const k of ['c1', 'c2', 'c3', 'c6', 'control_c3_events'] as const)
+      expect(mine[k], k).toEqual(look?.evidence[k]);
+  });
+
+  it('真实界限下无效果数据凑不齐非劣效 → 到上限作废', () => {
+    const r = evaluateHoldout({
+      sessions: holdoutData(nullSpec(EFFECTIVE_SPEC), 'chain:null'),
+      random: seededRandom('chain:null'),
+      c4Bytes: 500,
+      config: { permutations: SIM_PERMS },
+    });
+    expect(r.outcome).toBe('expired');
+    expect(r.failed.length).toBeGreaterThan(0);
+  });
+
+  it('放宽界限 → stable,且只在留出组达到门槛之后', () => {
+    const sessions = holdoutData(nullSpec(EFFECTIVE_SPEC), 'chain:loose');
+    const r = evaluateHoldout({
+      sessions,
+      random: seededRandom('chain:loose'),
+      c4Bytes: 500,
+      config: LOOSE,
+    });
+    expect(r.outcome).toBe('stable');
+    const holdout = sessions.slice(0, r.sessions_used).filter((s) => s.arm === 'control').length;
+    expect(holdout).toBeGreaterThanOrEqual(DEFAULT_SIM_CONFIG.minSessionsPerArm);
+  });
+
+  it('注入组 C1 是留出组 5 倍 → 回滚(变差序贯;两组各 120,信息时间走满,不做非劣效查看)', () => {
+    const data = generateSessions(
+      {
+        ...nullSpec(EFFECTIVE_SPEC, 5),
+        strata: [{ agent: 'claude', project: 'p1', n_treat: 120, n_control: 120 }],
+      },
+      seededRandom('chain:harm'),
+      'gen',
+    );
+    const r = evaluateHoldout({
+      sessions: data,
+      random: seededRandom('chain:harm'),
+      c4Bytes: 500,
+      config: { ...LOOSE, minSessionsPerArm: 121 },
+    });
+    expect(r.outcome).toBe('rolled_back');
+    expect(r.sessions_used).toBeGreaterThan(0);
+  });
+
+  it('缺省上限口径下留出组约 30,变差序贯的信息时间 ≤ 0.25,边界低到检不出(登记现状,见模块头注)', () => {
+    const r = evaluateHoldout({
+      sessions: holdoutData(nullSpec(EFFECTIVE_SPEC, 5), 'chain:starved'),
+      random: seededRandom('chain:starved'),
+      c4Bytes: 500,
+      config: { permutations: SIM_PERMS, minSessionsPerArm: 121 },
+    });
+    expect(r.outcome).toBe('expired');
+  });
+});
+
+describe('全链:隐性损害越大,stable 监视期回滚比例不降', () => {
+  const run = (delta: number) =>
+    runChain({
+      spec: PRIMARY_ONLY,
+      staticSpec: nullSpec(EFFECTIVE_SPEC, delta),
+      seed: 'chain:monotone',
+      reps: 8,
+      c4Bytes: 500,
+      config: LOOSE,
+      monitorConfig: { permutations: SIM_PERMS },
+    });
+
+  it('δ = 1 / 2 / 5:注入与留出阶段逐位相同,回滚比例单调不减,大损害几乎全部回滚', () => {
+    const [a, b, c] = [run(1), run(2), run(5)];
+    expect(a.stable).toBeGreaterThan(0);
+    for (const s of [b, c]) expect([s.adopted, s.stable]).toEqual([a.adopted, a.stable]);
+    expect(b.rolled_back).toBeGreaterThanOrEqual(a.rolled_back);
+    expect(c.rolled_back).toBeGreaterThanOrEqual(b.rolled_back);
+    expect(c.rolled_back, `stable=${c.stable}`).toBe(c.stable);
+    expect(c.rollback_share).toBeGreaterThanOrEqual(0.5);
+  });
+
+  it('真实判据下严格无效果:没有生效候选,回滚比例为 null;同种子两次相同', () => {
+    const input = {
+      spec: nullSpec(EFFECTIVE_SPEC),
+      seed: 'chain:strict',
+      reps: 4,
+      c4Bytes: 500,
+      config: { permutations: SIM_PERMS, lookEvery: 40 },
+    };
+    const r = runChain(input);
+    expect([r.adopted, r.rollback_share]).toEqual([0, null]);
+    expect(runChain(input)).toEqual(r);
+  });
+
+  it('非法 reps / firstRep 抛 RangeError', () => {
+    const base = { spec: PRIMARY_ONLY, seed: 's', c4Bytes: 500 };
+    expect(() => runChain({ ...base, reps: 0 })).toThrow(RangeError);
+    expect(() => runChain({ ...base, reps: 1, firstRep: -1 })).toThrow(RangeError);
+  });
+});
