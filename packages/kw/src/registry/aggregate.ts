@@ -13,6 +13,8 @@ import {
   regErr,
   type AttemptKind,
   type ResultRecord,
+  type ScanRecord,
+  type StartRecord,
   type Verdict,
 } from './records.js';
 import { checkRoot, readRecordBytes, runDirOf, wrapIo, type RegistryDeps } from './store.js';
@@ -123,19 +125,87 @@ function validQuery(q: AggregateQuery): boolean {
   return false;
 }
 
-export async function aggregateAttempts(d: RegistryDeps, q: AggregateQuery): Promise<Aggregate> {
+type ReadFacts = AttemptFacts & { readonly release_sha256: string | null };
+
+async function readAll(d: RegistryDeps, q: AggregateQuery): Promise<ReadFacts[]> {
   if (!validQuery(q)) throw regErr('current');
   await checkRoot(d);
   const top = await wrapIo('io', () => listDir(d, d.root));
   if (top.length > MAX_ATTEMPTS) throw regErr('entry');
-  const facts: AttemptFacts[] = [];
+  const facts: ReadFacts[] = [];
   for (const e of top) {
     // MUTATION-ANCHOR: M-ATTEMPTREG-NO-DROP(跳过非 run_id 形状 / 非目录 / 无法解析的条目 -> 不丢失属性与条目用例红)
     if (e.kind !== 'dir' || !RUN_ID_RE.test(e.name)) throw regErr('entry');
     const f = await wrapIo('io', () => readAttempt(d, e.name, q));
     if (f !== null) facts.push(f);
   }
-  return deriveAggregate(q.kind, facts);
+  return facts;
+}
+
+export async function aggregateAttempts(d: RegistryDeps, q: AggregateQuery): Promise<Aggregate> {
+  return deriveAggregate(q.kind, await readAll(d, q));
+}
+
+/**
+ * 发布前置 `judged_missing` 的两项事实(CONTRACT §20.13 第 5 条),出自**同一次**读取:
+ * `aggregate` = 现行聚合(规则一字不改,其他版本的失败照样计入);`release_passes` = 未被取代、完整且 pass、
+ * `start.release_sha256` 等于给定值的 attempt 数(不带该键的 attempt 不计)。
+ */
+export async function aggregateEvalForRelease(
+  d: RegistryDeps,
+  q: CorpusAggregateQuery & { readonly kind: 'eval' },
+  release_sha256: string,
+): Promise<{ readonly aggregate: Aggregate; readonly release_passes: number }> {
+  if (typeof release_sha256 !== 'string' || !HEX64.test(release_sha256)) throw regErr('current');
+  const facts = await readAll(d, q);
+  // MUTATION-ANCHOR: M-RC-JUDGED-BIND(只数本版本:同一冻结身份下 release_sha256 相等、完整、pass、未被取代)
+  const release_passes = facts.filter(
+    (f) =>
+      !f.superseded &&
+      f.state === 'complete' &&
+      f.verdict === 'pass' &&
+      f.release_sha256 === release_sha256,
+  ).length;
+  return { aggregate: deriveAggregate(q.kind, facts), release_passes };
+}
+
+/** 一个 run 的登记链(只读):三份记录逐份校验、摘要链与存盘 `run_verdict` 重算都核过;缺的记录为 null。坏链 -> `E_REGISTRY`。 */
+export type AttemptChain = {
+  readonly start: StartRecord | null;
+  readonly result: ResultRecord | null;
+  readonly scan: ScanRecord | null;
+};
+
+export async function loadAttemptChain(d: RegistryDeps, run_id: string): Promise<AttemptChain> {
+  if (typeof run_id !== 'string' || !RUN_ID_RE.test(run_id)) throw regErr('input');
+  await checkRoot(d);
+  return wrapIo('io', async () => {
+    const startBytes = await readRecordBytes(d, run_id, 'start.json');
+    const resultBytes = await readRecordBytes(d, run_id, 'result.json');
+    const scanBytes = await readRecordBytes(d, run_id, 'scan.json');
+    if (startBytes === null) {
+      if (resultBytes !== null || scanBytes !== null) throw regErr('chain');
+      return { start: null, result: null, scan: null };
+    }
+    const start = parseStart(startBytes);
+    if (start.run_id !== run_id) throw regErr('chain');
+    const startSha = digestOf(startBytes);
+    let result: ResultRecord | null = null;
+    let resultSha: string | null = null;
+    if (resultBytes !== null) {
+      result = parseResult(resultBytes, { kind: start.kind, run_id });
+      if (result.start_sha256 !== startSha) throw regErr('chain');
+      resultSha = digestOf(resultBytes);
+    }
+    let scan: ScanRecord | null = null;
+    if (scanBytes !== null) {
+      scan = parseScan(scanBytes, { run_id });
+      if (scan.start_sha256 !== startSha || scan.result_sha256 !== resultSha) throw regErr('chain');
+      if (scan.run_verdict !== computeRunVerdict(start.kind, result, scan.leak_scan))
+        throw regErr('chain');
+    }
+    return { start, result, scan };
+  });
 }
 
 /** 一个 run 目录:null = 目录里没有 start(从未进入发送路径,且无任何记录)或种类不同(只做了校验,不计入)。 */
@@ -143,7 +213,7 @@ async function readAttempt(
   d: RegistryDeps,
   run_id: string,
   q: AggregateQuery,
-): Promise<AttemptFacts | null> {
+): Promise<ReadFacts | null> {
   const entries = await listDir(d, runDirOf(d, run_id));
   for (const e of entries) {
     if (ALLOWED.has(e.name)) {
@@ -198,5 +268,7 @@ async function readAttempt(
       start.corpus_lock_sha256 !== q.current.corpus_lock_sha256 ||
       (q.kind === 'eval' && start.eval_lock_sha256 !== q.current.eval_lock_sha256);
   else throw regErr('chain'); // 不可达(上面已核 start.kind === q.kind);不 fail-open
-  return { run_id, state, verdict, superseded };
+  const release_sha256 =
+    start.kind === 'eval' && start.release_sha256 !== undefined ? start.release_sha256 : null;
+  return { run_id, state, verdict, superseded, release_sha256 };
 }

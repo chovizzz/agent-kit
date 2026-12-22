@@ -34,6 +34,7 @@ import { render, summarize } from '../render/renderer.js';
 import type { Curator, GapReport } from '../render/types.js';
 import type { Anchor, Publisher, ReleaseReader } from '../publish/types.js';
 import type { RemoteBuildHooks } from '../remote/orchestrate.js';
+import type { PendingStage } from '../remote/pending.js';
 import { canonicalJson, utf8 } from '../util/hash.js';
 
 export type PipelineDeps = {
@@ -66,6 +67,11 @@ export type PipelineDeps = {
    * 且上一版快照不可用时停用丢源的「新证据」解除(§20.1 跨机丢源)。分配器与 `previous`(镜像读者)由装配换成远端实现。
    */
   remote?: RemoteBuildHooks;
+  /**
+   * KW6 §20.13 第 2 条:远端后端的真语料构建**不上传**,渲染结果暂存到 `data_dir/pending/<run_id>/`(`staged_remote`)。
+   * 只有真语料远端装配给;给了即不调用 Publisher(零版本内容写),也不做发布后的镜像再同步。
+   */
+  stage?: PendingStage;
 };
 
 export type BuildOptions = {
@@ -91,6 +97,8 @@ export type BuildSummary = {
   usage: { build_charged: number; day_charged: number; build_max: number; daily_max: number };
   /** 远端后端才有:发布成功后镜像再同步的结果(失败不改变发布结果,§20.4)。 */
   mirror?: 'fresh' | 'stale';
+  /** 真语料远端构建(`staged_remote`):已暂存、未上传;`pending_sha256` 供 build 登记。 */
+  staged?: { run_id: string; pending_sha256: string };
 };
 
 const SNAPSHOT_ID_RE = /^g\d{8}-[0-9a-f]{8}$/;
@@ -307,6 +315,10 @@ async function execute(
   ev: (name: string, extra?: Record<string, string | number>) => void,
 ): Promise<BuildSummary> {
   const cfg = d.cfg;
+  // 真语料走远端:必须暂存(§20.13 第 2 条);暂存只属于真语料远端装配。任一不成对 -> 零模型调用即拒
+  // MUTATION-ANCHOR: M-RC-BUILD-STAGE-PAIRED(真语料远端未给暂存 / 非真语料远端给了暂存 -> 拒;去掉即真语料构建可能走到上传)
+  if ((cfg.project.corpus === 'real' && d.remote !== undefined) !== (d.stage !== undefined))
+    throw new KwError('E_INTERNAL', { reason: 'stage_wiring' });
   await d.budget.openBuild(d.buildId);
 
   // 2. 代际 -> 快照闸
@@ -494,6 +506,31 @@ async function execute(
     gaps,
   });
   ev('render', { files: rendered.files.length });
+
+  // 8'. 真语料远端:暂存,不发布(零版本内容写;远端提交另由 `kw publish` 完成,其成败不回写本次 build)
+  // MUTATION-ANCHOR: M-RC-BUILD-NO-UPLOAD(真语料远端构建只暂存:改成照常发布即在构建里上传版本内容)
+  if (d.stage !== undefined) {
+    const staged = await d.stage({ rendered, manifest, base: prev.base });
+    ev('stage', { files: rendered.files.length });
+    const u0 = await d.budget.usage(d.buildId);
+    return {
+      release_id: releaseId,
+      snapshot_id: manifest.snapshot_id,
+      counts: rendered.release.counts,
+      gaps: gapCounts,
+      planned_chunks: chunks.length,
+      failed_chunks: failed,
+      rejected_files: rejectedFiles.size,
+      parse_params_drift: drift,
+      usage: {
+        build_charged: u0.build_charged,
+        day_charged: u0.day_charged,
+        build_max: u0.build_max,
+        daily_max: u0.daily_max,
+      },
+      staged: { run_id: staged.run_id, pending_sha256: staged.pending_sha256 },
+    };
+  }
 
   // 8. 发布(Publisher PRECHECK 自己调用 verdict,不信任这里的任何结论)
   const published = exitOnPublish(
