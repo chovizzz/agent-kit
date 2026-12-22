@@ -59,7 +59,7 @@ const KNOWN_WIRE_VERSIONS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * 某 `wire_version` 下一次请求的输入上界(字节;1 字节 ≤ 1 token,§16.4)。
+ * 某 `wire_version` 下一次请求的输入上界(token 上界:JSON 字节数(1 字节 ≤ 1 token)加服务端余量 PROVIDER_OVERHEAD_TOKENS,§16.4 订正)。
  * 未知的 `wire_version`(含 claude-cli / fake 的版本)-> `E_CONFIG`,不退化成缺省上界;空模型名表 -> `E_CONFIG_HALF`。
  */
 export function wireInputUpperBound(
