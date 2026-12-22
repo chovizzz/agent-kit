@@ -6,19 +6,28 @@ import { verifySnapshot } from '../source/snapshot.js';
 import { KwError } from '../ports/errors.js';
 import type { KwErrorCode } from '../ports/errors.js';
 import type { FsPort } from '../ports/fs.js';
-import type { PublishTarget } from '../ports/remote.js';
+import type { Head, PublishTarget } from '../ports/remote.js';
+import type { Manifest } from '../ports/types.js';
 import { canonicalJson } from '../util/hash.js';
 import { checkRendered } from './checks.js';
 import { afterCommitPoint, commitWithReread } from './commit.js';
+import type { CommitStrategy } from './commit.js';
 import { isSafeId } from './layout.js';
 import type { Pointer, PublishBudget, PublishOutcome, PublishRequest } from './types.js';
 import { PostLinearizationError } from './types.js';
 
-export type TargetPublisherDeps<D> = {
+export type TargetPublisherDeps<D, H extends Head = Head> = {
   /** 只用于读本机已封存快照。 */
   fs: FsPort;
   budget: PublishBudget;
-  target: PublishTarget<D>;
+  target: PublishTarget<D, H>;
+  /**
+   * PRECHECK ⑥ 的后端准入(KW6 §20.0 / §20.9):远端组装处注入(开门表、真语料、审批、归属与类别)。
+   * 缺省 = 只放行 local,其余 E_BACKEND_UNAVAILABLE(不看注入的是什么目标)。入参快照清单是 ① 核验过的那一份。
+   */
+  admit?: (req: PublishRequest, manifest: Manifest) => Promise<void>;
+  /** 提交策略(§20.1);缺省 `reread_retry`。 */
+  commit?: CommitStrategy<H>;
 };
 
 export type TargetPublisher<D> = {
@@ -38,8 +47,11 @@ function codeOf(e: unknown): KwErrorCode {
   return e instanceof KwError ? e.code : 'E_INTERNAL';
 }
 
-export function createTargetPublisher<D>(d: TargetPublisherDeps<D>): TargetPublisher<D> {
+export function createTargetPublisher<D, H extends Head = Head>(
+  d: TargetPublisherDeps<D, H>,
+): TargetPublisher<D> {
   const { target } = d;
+  const commitStrategy: CommitStrategy<H> = d.commit ?? commitWithReread;
 
   async function repair(): Promise<D> {
     return (await target.repair()).diagnostics;
@@ -67,8 +79,9 @@ export function createTargetPublisher<D>(d: TargetPublisherDeps<D>): TargetPubli
     for (const f of req.rendered.files)
       if (f.path.endsWith('.md')) pages.set(f.path, new TextDecoder().decode(f.bytes));
     checkLinks(pages);
-    // ⑥ storage 用途审批:local 豁免;其余后端的审批闸与开门表由后续子块给出,在那之前一律拒(不看注入的是什么目标)
-    if (req.backend !== 'local')
+    // ⑥ storage 用途审批与后端准入:local 豁免;其余后端只经注入的准入(开门表、真语料、审批、归属),缺省一律拒(不看注入的是什么目标)
+    if (d.admit !== undefined) await d.admit(req, manifest);
+    else if (req.backend !== 'local')
       throw new KwError('E_BACKEND_UNAVAILABLE', { backend: req.backend });
     // ⑦ repair() 已完成(§11.5)
     await repair();
@@ -97,7 +110,7 @@ export function createTargetPublisher<D>(d: TargetPublisherDeps<D>): TargetPubli
     // COMMITTING
     let pointer: Pointer;
     try {
-      const r = await commitWithReread(
+      const r = await commitStrategy(
         target.pointer,
         {
           v: 1,
@@ -107,11 +120,18 @@ export function createTargetPublisher<D>(d: TargetPublisherDeps<D>): TargetPubli
           release_sha256: rel.release_sha256,
         },
         proof,
+        req,
       );
       if (r.kind === 'stale') {
         await best(() => d.budget.closeBuild(req.buildId, 'failed'));
-        return { kind: 'rejected_stale', release_id: id, code: 'E_STALE_REJECTED' };
+        return {
+          kind: 'rejected_stale',
+          release_id: id,
+          code: 'E_STALE_REJECTED',
+          ...(r.reason === undefined ? {} : { reason: r.reason }),
+        };
       }
+      // 结果不确定:不 closeBuild(§20.14 第 3 条:封口行已在 PRECHECK ② 写下,published / failed 都是对未知结果的断言)
       // MUTATION-ANCHOR: M-PORT-UNKNOWN
       if (r.kind === 'unknown') return afterCommitPoint(id, r);
       if (r.kind === 'exhausted') throw new KwError('E_CAS_EXHAUSTED');

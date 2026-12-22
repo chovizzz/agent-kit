@@ -1,33 +1,71 @@
-import { isKwError } from '../ports/errors.js';
-import type { CondToken, ConditionalPointer } from '../ports/remote.js';
+import { KwError, isKwError } from '../ports/errors.js';
+import type { CondToken, ConditionalPointer, Head } from '../ports/remote.js';
 import { keyOf, staleCheck } from './order.js';
-import type { Expect, Pointer, PointerStore, PublishOutcome, VerifiedRelease } from './types.js';
+import type {
+  Expect,
+  Pointer,
+  PointerStore,
+  PublishOutcome,
+  PublishRequest,
+  VerifiedRelease,
+} from './types.js';
 
 export type CommitResult =
   | { kind: 'ok'; pointer: Pointer }
-  | { kind: 'stale' }
+  | { kind: 'stale'; reason?: 'base_moved' | 'stale_key' }
   | { kind: 'exhausted' }
   | { kind: 'unknown' };
 
 export const MAX_CAS_TRIES = 5;
 
-/** `PointerStore` -> 条件指针端口:令牌就是本次读到的 CAS 期望,随 `Head` 带走,适配层不留状态。 */
+/**
+ * 条件令牌的实例私有登记(§20.14 第 1 条)。`mint` 发出冻结的空对象;`redeem` 只按对象身份查本登记,
+ * 查不到(手造、展开复制、另一登记签发)-> `E_INTERNAL{reason:'cond_token'}`。一个条件指针实例一份登记。
+ */
+export function createCondTokens<T>(): { mint(v: T): CondToken; redeem(t: unknown): T } {
+  const issued = new WeakMap<object, T>();
+  return {
+    mint(v) {
+      const t = Object.freeze({});
+      issued.set(t, v);
+      return t as unknown as CondToken;
+    },
+    redeem(t) {
+      const v = typeof t === 'object' && t !== null ? issued.get(t) : undefined;
+      // MUTATION-ANCHOR: M-PORT-TOKEN-OWN
+      if (v === undefined) throw new KwError('E_INTERNAL', { reason: 'cond_token' });
+      return v;
+    },
+  };
+}
+
+/** `PointerStore` -> 条件指针端口:令牌背后是本次读到的 CAS 期望,只存在本实例登记里,适配层不留「上次读到的」状态。 */
 export function conditionalPointerOf(store: PointerStore): ConditionalPointer {
+  const tokens = createCondTokens<Expect>();
   return {
     async read() {
       const pointer = await store.read();
       // MUTATION-ANCHOR: M-PORT-TOKEN
       const expect: Expect =
         pointer === null ? { absent: true } : { commit_seq: pointer.commit_seq };
-      return { pointer, cond: expect as unknown as CondToken };
+      return Object.freeze({ pointer, cond: tokens.mint(Object.freeze(expect)) });
     },
     highWater: () => store.highWaterMark(),
     async commit(head, next, proof) {
-      const r = await store.compareAndSet(head.cond as unknown as Expect, next, proof);
+      const expect = tokens.redeem(head.cond);
+      const r = await store.compareAndSet(expect, next, proof);
       return { fact: r.ok ? 'applied' : 'not_applied' };
     },
   };
 }
+
+/** 提交策略(§20.1):`reread_retry`(local)= `commitWithReread`;`base_bound` 由远端编排注入。 */
+export type CommitStrategy<H extends Head = Head> = (
+  target: ConditionalPointer<H>,
+  next: Omit<Pointer, 'commit_seq'>,
+  proof: VerifiedRelease,
+  req: PublishRequest,
+) => Promise<CommitResult>;
 
 /**
  * 提交策略 `reread_retry`(§11.4,最多 5 次):读指针与高水位 -> 预检 -> 条件写;条件失败则重读重比(旧快照在此被拒)。
