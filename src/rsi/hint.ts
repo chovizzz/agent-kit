@@ -15,11 +15,12 @@
  * `--canary`(R21-6.2 / R21-6.10 / R21-6.11,V1b):`--agent <id> --format <f> --canary`(必须带 `--format`;纯文本模式不走矩阵)。读集合再追加 `.state/rsi/{canary.json,
  * canary-admission.json,AUTO_PAUSE,AUTO_PAUSE_BREAKER}` 与 HOME 侧 `rsi-personal/revocations.jsonl`(只读,见 `canary/permit-read.ts`);唯一多出的写入是分组账一行(`O_APPEND` + `fsync`)与探针票占用文件。
  * 周报行(R21-13.2):自动循环有效时,每个 UTC 周(周一起)第一次要输出计数行时改出周报行(替换,仍 ≤ 200 字节);
- * 读集合追加物化视图 `.state/rsi/auto-view.json`(只读;缺失 / 损坏 / 陈旧 → 照常出计数行、不占本周名额),写入追加 `.state/rsi/hint/week-<ISO 周>` 独占标记。
+ * 读集合追加物化视图 `.state/rsi/auto-view.json`(只读;缺失 / 损坏 / 陈旧 / 读超预算 → 照常出计数行、不占本周名额),写入追加 `.state/rsi/hint/week-<ISO 周>` 独占标记。
+ * 视图只在计数行已过去重、canary 部分已完成、本周标记不在时才读(见 {@link withWeekly}),所以读得慢或读失败都丢不掉已算出的计数行与 canary 部分。
  * 计数行与 canary 部分**独立判定**、合并成一个 `additionalContext`(计数行 ≤ 200 + canary 部分 ≤ 1536 = 1736 字节)。
  *
  * 输出:模板之一加 `\n`,经唯一出口 {@link finalizeHint}(> 200 字节 → 空串);计数显示 `min(n, 9999)`,超过写 `9999+`。
- * 全部计算、字节校验与预算检查在去重写入**之前**完成;去重标记(`.state/rsi/hint/<agent>-<窗口>`,独占创建,`EEXIST` → 空串)是唯一的写入,
+ * 计数行与 canary 的计算、字节校验与预算检查在去重写入**之前**完成(周报行是唯一例外,见上);计数侧写入只有去重标记(`.state/rsi/hint/<agent>-<窗口>`,独占创建,`EEXIST` → 空串)与周标记,
  * 输出空串的调用零写入。
  */
 import * as path from 'node:path';
@@ -226,8 +227,8 @@ async function exists(file: string): Promise<boolean> {
 interface Composed {
   /** 计数行(已过 `finalizeHint`);空串 = 本次没有计数行(只在 `--canary` 调用里出现,普通调用此时返回 null) */
   text: string;
-  /** 本周首次时替换计数行的周报行;`null` = 本次不适用 */
-  weekly: string | null;
+  /** 计数行本周首次时可换成周报行(R21-13.2):有计数行(非满区 / armed 提示)且自动循环有效 */
+  weeklyEligible: boolean;
   agent: RsiAgentId;
   format: HintFormat | undefined;
   io: Parameters<typeof rsiDir>[0];
@@ -368,17 +369,14 @@ async function compose(
     return out === '' ? null : out;
   })();
   // MUTATION-ANCHOR: weekly_line_needs_auto_loop
-  const weekly =
-    count !== null && isCountLine && weeklyEnabled
-      ? await weeklyLine(io, (deps.now ?? ((): Date => new Date()))())
-      : null;
+  const weeklyEligible = count !== null && isCountLine && weeklyEnabled;
   if (over()) return null;
   if (!wantCanary) {
-    return count === null ? null : { text: count, weekly, agent, format, io, canary: null };
+    return count === null ? null : { text: count, weeklyEligible, agent, format, io, canary: null };
   }
   return {
     text: count ?? '',
-    weekly,
+    weeklyEligible,
     agent,
     format,
     io,
@@ -423,15 +421,29 @@ async function dedupedCount(c: Composed, nowMs: number): Promise<string> {
   } catch {
     return '';
   }
-  if (c.weekly === null) return c.text;
+  return c.text;
+}
+
+/**
+ * 本周首次把计数行换成周报行(R21-13.2)。只在计数行已过 30 分钟去重之后调用;从不抛错,任何不成 → 原计数行、不占本周名额。
+ * `now` 与去重窗口是同一次取时:视图新鲜度与周标记不会跨周撕裂。
+ */
+async function withWeekly(c: Composed, now: Date, over: () => boolean): Promise<string> {
   try {
+    const ro = await rsiDirReadonly(c.io);
+    if (ro.kind !== 'ok') return c.text;
+    const marker = path.join(ro.dir, 'hint', `week-${isoWeekLabel(now)}`);
+    // MUTATION-ANCHOR: weekly_view_read_only_without_week_marker
+    if (await exists(marker)) return c.text;
+    const line = await weeklyLine(c.io, now);
+    // MUTATION-ANCHOR: weekly_slow_view_keeps_count
+    if (line === null || over()) return c.text;
     // MUTATION-ANCHOR: weekly_marker_exclusive
-    const week = `week-${isoWeekLabel(new Date(nowMs))}`;
-    await createExclusive(c.io, path.join(hintDir, week), '', RSI_FILE_MODE);
+    await createExclusive(c.io, marker, '', RSI_FILE_MODE);
+    return line;
   } catch {
-    return c.text; // 本周已报(EEXIST)或写不下 → 照常输出计数行
+    return c.text; // 本周刚被别的会话占用(EEXIST)或写不下 → 照常输出计数行
   }
-  return c.weekly;
 }
 
 /** 返回要写到 stdout 的文本(空串 = 不输出)。从不抛错 */
@@ -445,8 +457,9 @@ export async function runHint(argv: readonly string[], deps: RunHintDeps = {}): 
     if (c === null) return '';
     const now = deps.now ?? ((): Date => new Date());
     let countOut = '';
+    const countAt = now();
     try {
-      countOut = await dedupedCount(c, now().getTime());
+      countOut = await dedupedCount(c, countAt.getTime());
     } catch {
       // 计数行的写入失败只丢计数行;`--canary` 部分独立判定(R21-6.11)。普通调用此时 canary 部分不存在,结果仍是空串
       if (c.canary === null) return '';
@@ -472,6 +485,9 @@ export async function runHint(argv: readonly string[], deps: RunHintDeps = {}): 
         over,
       });
     }
+    // 周报放在最后:读视图耗掉的时间影响不到已落账的 canary 部分
+    // MUTATION-ANCHOR: weekly_only_after_dedup
+    if (countOut !== '' && c.weeklyEligible) countOut = await withWeekly(c, countAt, over);
     const combined = countOut + canaryOut;
     if (combined === '') return '';
     // 合计 ≤ 200 + 1536(R21-6.11);两部分各自已受限,这里是最后一道(超限不输出)

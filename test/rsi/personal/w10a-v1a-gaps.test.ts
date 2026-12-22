@@ -3,13 +3,21 @@
  */
 import * as path from 'node:path';
 import fc from 'fast-check';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { RSI_HINT_DEDUP_MS } from '../../../src/contracts/rsi.js';
 import type { PersonalLifecycleRecord } from '../../../src/contracts/rsi-personal.js';
 import { EMPTY_EFFECTS_LEDGER, type RsiEffectsLedger } from '../../../src/contracts/rsi-store.js';
 import { exists } from '../../../src/io/read-fs.js';
 import { writeFile } from '../../../src/io/safe-fs.js';
 import type { RsiConfigOn } from '../../../src/rsi/config.js';
-import { finalizeHint, isoWeekLabel, runHint, weeklyTemplate } from '../../../src/rsi/hint.js';
+import { buildRsiPolicy, loadRsiConfig, policyFingerprint } from '../../../src/rsi/config.js';
+import {
+  finalizeHint,
+  isoWeekLabel,
+  runHint,
+  weeklyTemplate,
+  type RunHintDeps,
+} from '../../../src/rsi/hint.js';
 import { legacyKeyedEffects } from '../../../src/rsi/personal/effects-adapter.js';
 import { newLayerRecorder } from '../../../src/rsi/personal/effects-layers.js';
 import { recoverTerminalEffects } from '../../../src/rsi/personal/effects-recover.js';
@@ -20,6 +28,7 @@ import {
   streakEffectKey,
 } from '../../../src/rsi/personal/terminal-effects.js';
 import { isRefusal, transition } from '../../../src/rsi/personal/transition.js';
+import { windowIndex } from '../../../src/rsi/services/breaker.js';
 import { sessionSnippet } from '../../../src/rsi/session-print.js';
 import { judgeSession } from '../../../src/rsi/session.js';
 import { planLedgerBatch } from '../../../src/rsi/store/ledger-plan.js';
@@ -37,8 +46,23 @@ import {
   seed,
   validConfirm,
 } from '../ro-fixture.js';
+import { adm, admitted, canaryDoc } from '../canary/w5-fixture.js';
 import { E, FACTS, ctxFor, entry, rec } from './transition-fixture.js';
 import { MemStore } from './w3-fixture.js';
+
+/** 视图读取的观测与故障注入:只拦 `auto-view.json`,其余原样透传 */
+const viewRead = vi.hoisted(() => ({ calls: 0, during: null as null | (() => void) }));
+vi.mock('../../../src/rsi/services/attribution.js', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../../../src/rsi/services/attribution.js')>();
+  const readRsiFixed: typeof real.readRsiFixed = async (io, name, maxBytes) => {
+    if (name === 'auto-view.json') {
+      viewRead.calls += 1;
+      viewRead.during?.();
+    }
+    return real.readRsiFixed(io, name, maxBytes);
+  };
+  return { ...real, readRsiFixed };
+});
 
 // ---------------------------------------------------------------------------
 // R21-2.3
@@ -363,6 +387,15 @@ const hint = (f: TickFx, agent: string, nowMs: number, phase = 1): Promise<strin
     clockMs: () => 0,
     phase,
   });
+const hintWith = (f: TickFx, over: Partial<RunHintDeps>): Promise<string> =>
+  runHint(['--agent', 'claude'], {
+    env: f.env,
+    writeAudit: (op, p) => void f.audit.push({ op, path: p }),
+    now: () => new Date(NOW_MS),
+    clockMs: () => 0,
+    phase: 1,
+    ...over,
+  });
 const weekMarker = (f: TickFx, nowMs: number): Promise<boolean> =>
   exists(path.join(f.rsiDir, 'hint', `week-${isoWeekLabel(new Date(nowMs))}`));
 const isCountLine = (s: string): boolean => s.startsWith('agent-kit RSI: 新信号 ');
@@ -385,12 +418,114 @@ describe('R21-13.2 周报行', () => {
     expect(await hint(f, 'claude', NOW_MS + 7 * DAY)).toBe(WEEKLY);
   });
 
-  it('R21-13.2 30 分钟去重命中时空串且不占本周名额', async () => {
-    const f = await hintWorld();
-    expect(await hint(f, 'claude', NOW_MS)).toBe(WEEKLY);
+  it('R21-13.2 30 分钟去重命中:空串、不读视图、零写入,本周名额留给下一个窗口', async () => {
+    const f = await hintWorld({ view: null });
+    expect(isCountLine(await hint(f, 'claude', NOW_MS))).toBe(true);
+    await writeFile(f.io, path.join(f.rsiDir, 'auto-view.json'), JSON.stringify(viewDoc()), {
+      mode: 0o600,
+    });
     const before = await treeOf(f.io.stateDir);
+    viewRead.calls = 0;
     expect(await hint(f, 'claude', NOW_MS)).toBe('');
+    expect(viewRead.calls).toBe(0);
     expect(await treeOf(f.io.stateDir)).toEqual(before);
+    expect(await hint(f, 'claude', NOW_MS + RSI_HINT_DEDUP_MS)).toBe(WEEKLY);
+  });
+
+  it('R21-13.2 本周标记已在时不再读视图', async () => {
+    const f = await hintWorld();
+    viewRead.calls = 0;
+    expect(await hint(f, 'claude', NOW_MS)).toBe(WEEKLY);
+    expect(viewRead.calls).toBe(1);
+    expect(isCountLine(await hint(f, 'pi', NOW_MS))).toBe(true);
+    expect(viewRead.calls).toBe(1);
+  });
+
+  it('R21-13.2 负例:视图读取超预算 → 照常计数行,不建周标记;下个窗口仍能出周报', async () => {
+    const f = await hintWorld();
+    let clock = 0;
+    viewRead.during = () => {
+      clock = 5000;
+    };
+    try {
+      expect(isCountLine(await hintWith(f, { clockMs: () => clock }))).toBe(true);
+    } finally {
+      viewRead.during = null;
+    }
+    expect(clock).toBe(5000);
+    expect(await weekMarker(f, NOW_MS)).toBe(false);
+    expect(await hint(f, 'claude', NOW_MS + RSI_HINT_DEDUP_MS)).toBe(WEEKLY);
+  });
+
+  it('R21-13.2 负例:视图读取抛错 → 照常计数行,不建周标记', async () => {
+    const f = await hintWorld();
+    viewRead.during = () => {
+      throw new Error('view_io');
+    };
+    try {
+      expect(isCountLine(await hint(f, 'claude', NOW_MS))).toBe(true);
+    } finally {
+      viewRead.during = null;
+    }
+    expect(await weekMarker(f, NOW_MS)).toBe(false);
+  });
+
+  it('R21-13.2 负例:--canary 下视图读取超预算,计数行与 canary 部分都照出', async () => {
+    const f = await hintWorld();
+    const cfg = await loadRsiConfig({ home: f.home });
+    if (cfg.status !== 'on') throw new Error('off');
+    const policyFp = policyFingerprint(await buildRsiPolicy(cfg));
+    for (const [name, doc] of [
+      ['canary.json', canaryDoc({ policy_fp: policyFp })],
+      ['canary-admission.json', adm(admitted())],
+    ] as const) {
+      await writeFile(f.io, path.join(f.rsiDir, name), JSON.stringify(doc), { mode: 0o600 });
+    }
+    let clock = 0;
+    viewRead.calls = 0;
+    viewRead.during = () => {
+      clock = 5000;
+    };
+    let out = '';
+    try {
+      out = await runHint(['--agent', 'claude', '--format', 'claude-json', '--canary'], {
+        env: f.env,
+        writeAudit: (op, p) => void f.audit.push({ op, path: p }),
+        now: () => new Date(NOW_MS),
+        clockMs: () => clock,
+        phase: 2,
+        home: f.home,
+        agentVersion: () => '2.1.0',
+        random: () => 0.9,
+        randomBytes: (k) => new Uint8Array(k).fill(7),
+      });
+    } finally {
+      viewRead.during = null;
+    }
+    expect(viewRead.calls).toBe(1);
+    expect(out).toContain('agent-kit RSI: 新信号 ');
+    expect(out).toContain('agent-kit RSI 关联标记:');
+  });
+
+  it('R21-13.2 视图新鲜度与周标记用同一次取时:取时之后跨周不撕裂', async () => {
+    const sunday = Date.parse('2026-11-08T23:59:59.000Z');
+    const monday = sunday + 2000;
+    const f = await hintWorld({
+      view: JSON.stringify({ ...viewDoc(), as_of: new Date(sunday).toISOString() }),
+    });
+    const dedup = path.join(f.rsiDir, 'hint', `claude-${windowIndex(sunday, RSI_HINT_DEDUP_MS)}`);
+    // 去重标记一开始写,墙钟就翻到周一
+    let wall = sunday;
+    const out = await hintWith(f, {
+      now: () => new Date(wall),
+      writeAudit: (_op, p) => {
+        if (p === dedup) wall = monday;
+      },
+    });
+    expect(wall).toBe(monday);
+    expect(out).toBe(WEEKLY);
+    expect(await weekMarker(f, sunday)).toBe(true);
+    expect(await weekMarker(f, monday)).toBe(false);
   });
 
   const negatives: [string, { auto?: boolean; view?: string | null }, number][] = [
