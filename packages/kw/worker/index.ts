@@ -26,7 +26,7 @@ import type { ReleaseReader } from '../src/publish/types.js';
 import { REMOTE_LIMITS, checkReleaseSize } from '../src/remote/resolve.js';
 import type { CorpusClass } from '../src/remote/resolve.js';
 import { createSourceReader } from '../src/remote/source-reader.js';
-import { normalizeStorageEndpoint } from '../src/util/endpoint.js';
+import { cloudflareTargetId } from '../src/util/endpoint.js';
 import { AUTH_HEADER, authenticate, checkNamespace, parseBearer, parseTokensDoc } from './auth.js';
 import type { NamespaceRecords, WorkerScope } from './auth.js';
 import { logLine } from './log.js';
@@ -347,12 +347,11 @@ export function workerConfigOf(env: Readonly<Record<string, unknown>>): {
     throw new KwError('E_CONFIG', { key: WORKER_ENV.endpoint, reason: 'shape' });
   const bucket = envString(env, WORKER_ENV.bucket);
   const authBucket = `${bucket}-auth`;
-  const normalized =
+  const targetId =
     BUCKET_RE.test(bucket) && BUCKET_RE.test(authBucket)
-      ? normalizeStorageEndpoint(`${origin}/${bucket}`)
+      ? cloudflareTargetId(origin, bucket)
       : null;
-  if (normalized === null)
-    throw new KwError('E_CONFIG', { key: WORKER_ENV.bucket, reason: 'shape' });
+  if (targetId === null) throw new KwError('E_CONFIG', { key: WORKER_ENV.bucket, reason: 'shape' });
   const id = env[WORKER_ENV.readId];
   const value = env[WORKER_ENV.readValue];
   if (typeof id !== 'string' || id === '' || typeof value !== 'string' || value === '')
@@ -361,7 +360,7 @@ export function workerConfigOf(env: Readonly<Record<string, unknown>>): {
   return {
     scope: Object.freeze({ project, corpusClass, bucket, authBucket }),
     origin,
-    targetId: `cloudflare:${normalized}`,
+    targetId,
     reader: { id, value },
   };
 }

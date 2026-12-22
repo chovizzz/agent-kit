@@ -1,6 +1,8 @@
 /** Worker 鉴权、命名空间、部署配置与日志的纯判定(每条不变量配负例)。 */
 import { describe, expect, it } from 'vitest';
 import { KEYS } from '../../src/object/port.js';
+import { cloudflareBinding } from '../../src/object/publish-target.js';
+import { cloudflareTargetId } from '../../src/util/endpoint.js';
 import { canonicalJson, utf8 } from '../../src/util/hash.js';
 import {
   MAX_TOKEN_RECORDS,
@@ -249,7 +251,33 @@ describe('部署配置(fail-closed)', () => {
       bucket: 'kw-demo',
       authBucket: 'kw-demo-auth',
     });
-    expect(c.targetId).toBe('cloudflare:https://store.example.invalid/kw-demo');
+    expect(c.targetId).toBe('cloudflare:https://store.example.invalid:443/kw-demo');
+  });
+  it.each([
+    ['https://store.example.invalid', 'kw-demo'],
+    ['https://store.example.invalid:8443', 'kw-demo'],
+    ['https://objects.example.invalid', 'kw-x1-y2'],
+  ])('同一 origin 加桶:Worker 与发布方的 targetId 逐字节相同(%s %s)', (origin, bucket) => {
+    const w = workerConfigOf({
+      ...env,
+      [WORKER_ENV.endpoint]: origin,
+      [WORKER_ENV.bucket]: bucket,
+    });
+    const p = cloudflareBinding(
+      {
+        endpoint: origin,
+        bucket,
+        accountId: 'acct-test',
+        accessKeyId: 'ID1',
+        secretAccessKey: 'v',
+      },
+      {
+        send: async () => ({ status: 200, headers: {}, body: new Uint8Array(0) }),
+        clock: { now: () => new Date(0) },
+      },
+    );
+    expect(w.targetId).toBe(p.targetId);
+    expect(w.targetId).toBe(cloudflareTargetId(origin, bucket));
   });
   it.each([WORKER_ENV.project, WORKER_ENV.corpusClass, WORKER_ENV.endpoint, WORKER_ENV.bucket])(
     '缺 %s -> E_CONFIG_HALF',
