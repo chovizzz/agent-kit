@@ -1,3 +1,4 @@
+import { EXTRACT_SYSTEM } from '../helpers/extract-system.js';
 import { describe, expect, it } from 'vitest';
 import { createFsCandidateCache } from '../../src/cache/candidate-cache.js';
 import { createCachedExtractor } from '../../src/cache/cached-extractor.js';
@@ -77,6 +78,7 @@ function setup(
     ...(over.writeKeyOf ? { writeKeyOf: over.writeKeyOf } : {}),
     makeInner: (onExact) =>
       createModelCandidateSource({
+        system: EXTRACT_SYSTEM,
         pipeline,
         buildId: 'b',
         categoryOf: () => 'docs',
@@ -232,6 +234,7 @@ describe('C5.6 损坏条目 = 未命中并重新调用,不抛;自愈', () => {
       keyOf: () => 'k',
       makeInner: (onExact) =>
         createModelCandidateSource({
+          system: EXTRACT_SYSTEM,
           pipeline: { call: async () => ({ kind: 'ok', text: modelText(['q']), usage: exact }) },
           buildId: 'b',
           categoryOf: () => 'docs',

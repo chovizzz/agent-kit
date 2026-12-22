@@ -23,6 +23,7 @@ const PLAN: BuildPlan = buildPlanOf({
   wire_version: 'wire-v1',
   models: { extract: 'model-e', verify: 'model-v' },
   prompt_versions: { extract: 'pe-1', verify: 'pv-1' },
+  templates_sha256: { extract: 'e'.repeat(64), verify: 'f'.repeat(64) },
   chunker_version: 'ch-1',
   output_caps: { extract: 512, verify: 128 },
   retry_max_attempts: 2,

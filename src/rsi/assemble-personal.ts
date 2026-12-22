@@ -23,6 +23,7 @@ import type { IoContext } from '../io/paths.js';
 import { lstat, readDir, readFileSafe, statDirSafe } from '../io/read-fs.js';
 import { mkdirp } from '../io/safe-fs.js';
 import { makeAnalysisSource } from './analysis/read.js';
+import { flushJournal, type JournalSink } from './analysis/journal.js';
 import { runAnalysis, type AnalysisOutcome } from './analysis/run.js';
 import { makeAnalysisReadPorts } from './analysis/source-ports.js';
 import { isAutoLoopEffective, resolveAutoConfig } from './auto-config.js';
@@ -172,6 +173,11 @@ export interface StepsAssemblyDeps {
    * 覆盖层追加的模型族校验不过 → `not_verified` → 不收紧(只会少收紧,不会多放行)。与 `rsi show` 的展示端(未接线)接线时须绑同一份。
    */
   readonly judgeVendorOverrides?: Readonly<Record<string, string>>;
+  /**
+   * V1.5 块 b 评估日志的旁路写口(R21-25.3):缺省 = 不记。只在 `runAnalysisStep` 里、所有转移做完之后调用;
+   * 不属于任何写适配器的转移逻辑,sink 抛错 / 慢 / 丢写都不改变 `StepOutcome`。
+   */
+  readonly journalSink?: JournalSink;
 }
 
 // ---------------------------------------------------------------------------
@@ -899,6 +905,7 @@ export function makeRoundAssembly(
         }),
       });
       let out: StepOutcome = { kind: 'done' };
+      const journaled: Array<{ id: string; o: AnalysisOutcome }> = [];
       for (const rec of canary) {
         const sig = rec.cluster_signature ?? wcs.get(rec.id)?.cluster_signature;
         const start = canaryStartOf(rec);
@@ -912,6 +919,7 @@ export function makeRoundAssembly(
           windowStartIso: start,
         });
         if (o.kind === 'unavailable' || o.kind === 'paused') continue; // 不判、不转移
+        journaled.push({ id: rec.id, o });
         if (o.kind === 'harm') {
           budget.charge('startRollback');
           const r = await onAnalysisOutcome(k.rd, o, rec);
@@ -924,6 +932,9 @@ export function makeRoundAssembly(
           if (s.kind !== 'done') out = s;
         }
       }
+      // 评估日志是旁路(R21-25.3):所有回滚 / 到限转移都做完之后才记,慢 / 抛错的 sink 不推迟任何回滚,也不改 `out`
+      // MUTATION-ANCHOR journal_flush_before_rollback: 把本行挪到上面的 for 循环之前
+      await flushJournal(deps.journalSink, journaled);
       return out;
     },
   );
