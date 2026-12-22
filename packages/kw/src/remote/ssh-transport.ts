@@ -655,6 +655,7 @@ export function createSshBackend(
 
   const backend: RemoteBackend<SshDiag> & { close(): void; kill(): void } = {
     kind: 'ssh',
+    ownerBuckets: null,
     target,
     source: {
       targetId,
