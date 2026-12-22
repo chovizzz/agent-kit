@@ -5,7 +5,7 @@
  *  - 旁路不变量(属性):sink 抛错 / 慢 / 丢写 / 审计也抛错时,调用点的结果与无 sink 逐字段相同。
  *  - 调用点守卫:`assemble-personal.ts` 只有一处 `flushJournal(deps.journalSink, …)`,排在所有回滚 / 到限转移之后、`return out` 之前。
  * 变异锚点(表由主代理出):journal_skip_no_harm、journal_unavailable_written、journal_write_includes_project_key、journal_dedupe_off、
- * journal_sink_rethrows、journal_failure_blocks_rollback、journal_flush_before_rollback。
+ * journal_sink_rethrows、journal_failure_blocks_rollback、journal_flush_before_rollback、journal_arms_raw_prefix。
  * 端口一律内存假件;假件与生产实现同契约(读不了 / 写不了 = 抛错,missing = `{kind:'missing'}`)。
  */
 import * as fc from 'fast-check';
