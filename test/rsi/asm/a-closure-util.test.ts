@@ -92,3 +92,15 @@ describe('closureOf:每种引入模块的语法都被识别', () => {
     expect(c.unresolved).toEqual([`${ENTRY} -> ./__l2_nowhere.js`]);
   });
 });
+
+describe('closureOf:解析缓存只提速,不改结果', () => {
+  it('同一路径换了源码必须重新解析;标识符集合被调用方改动不影响下一次', () => {
+    const withImport = { [ENTRY]: `import ${SPEC};\nexport const x = 1;\n` };
+    const without = { [ENTRY]: 'export const y = 1;\n' };
+    expect(closureOf([ENTRY], { virtual: withImport }).files.has(SAFE_FS)).toBe(true);
+    expect(closureOf([ENTRY], { virtual: without }).files.has(SAFE_FS)).toBe(false);
+    const first = closureOf([ENTRY], { virtual: without });
+    first.idents.get(ENTRY)?.clear();
+    expect(closureOf([ENTRY], { virtual: without }).idents.get(ENTRY)?.has('y')).toBe(true);
+  });
+});

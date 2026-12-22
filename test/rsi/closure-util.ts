@@ -86,6 +86,21 @@ function scan(file: string, source: string, includeTypes: boolean): Scan {
   return { specs, idents, dynamic };
 }
 
+/**
+ * 解析结果缓存(只提速,不改判定):闭包类断言对同一批源文件反复求闭包。`scan` 只取决于「路径 + 源码文本 + includeTypes」,
+ * 三者全部参与命中判定——文本变了(virtual 替换、盘上改动)就重新解析。返回值按只读对待,标识符集合交出去前复制。
+ */
+const SCANNED = new Map<string, { source: string; scan: Scan }>();
+
+function scanCached(file: string, source: string, includeTypes: boolean): Scan {
+  const key = `${includeTypes ? 't' : 'r'}\u0000${file}`;
+  const hit = SCANNED.get(key);
+  if (hit !== undefined && hit.source === source) return hit.scan;
+  const result = scan(file, source, includeTypes);
+  SCANNED.set(key, { source, scan: result });
+  return result;
+}
+
 function resolveRelative(
   fromAbs: string,
   spec: string,
@@ -116,8 +131,8 @@ export function closureOf(
     const rel = path.relative(ROOT, abs).split(path.sep).join('/');
     if (c.files.has(rel)) continue;
     c.files.add(rel);
-    const s = scan(abs, virtual[rel] ?? readTextSync(abs), includeTypes);
-    c.idents.set(rel, s.idents);
+    const s = scanCached(abs, virtual[rel] ?? readTextSync(abs), includeTypes);
+    c.idents.set(rel, new Set(s.idents));
     c.dynamic.push(...s.dynamic.map((d) => d.replace(abs, rel)));
     for (const spec of s.specs) {
       if (spec.startsWith('.')) {

@@ -218,18 +218,14 @@ describe('R21-7.13 ⑥ 真率比 = 1 时区间不含 1 的比例 ≈ 名义水�
     return k;
   };
 
-  // 400 次重复分 4 片(每片一个用例),总次数、数据流与判定不变;单个用例的墙钟降到约 1/4。末尾用例对合计值断言。
-  const SHARDS = 4;
-  const PER = REPS / SHARDS;
-
   for (const [alpha, label] of [
     [0.1, '双侧 90%'],
     [0.05, '双侧 95%'],
   ] as const) {
-    describe(label, () => {
-      // 全部数据按原顺序从同一条流一次生成,分片只分计算
+    it(`${label}:${REPS} 次重复的「不含 1」次数落在 Bin(${REPS}, ${alpha}) 的 99.9% 上界之内,且不低于 Bin(${REPS}, ${alpha / 2}) 的 0.1% 下界`, () => {
       const stream = mulberry32(0x5eed + Math.round(alpha * 100));
-      const data: Unit[][] = [];
+      let excl = 0;
+      let undecidable = 0;
       for (let rep = 0; rep < REPS; rep++) {
         const units: Unit[] = [];
         for (const arm of ['treat', 'control'] as const)
@@ -240,63 +236,31 @@ describe('R21-7.13 ⑥ 真率比 = 1 时区间不含 1 的比例 ≈ 名义水�
               arm,
               v: poisson(() => stream.unit(), 1.2),
             });
-        data.push(units);
+        const r = constructInterval(units, 'c1', seededRandom(`cov-${rep}`), {
+          alpha,
+          permutations: B,
+        });
+        if (r.status === 'undecidable') {
+          undecidable += 1;
+          continue;
+        }
+        const inside =
+          r.out_of_grid === null &&
+          (r.lower_k === null || r.lower_k <= 0) &&
+          (r.upper_k === null || r.upper_k >= 0);
+        if (!inside) excl += 1;
       }
-      // 分片结果按需计算并缓存:分片用例各算一片;合计用例缺哪片补算哪片,所以它不依赖执行顺序,单独跑(-t)也算满 400 次
-      type Acc = { reps: number; excl: number; undecidable: number };
-      const done: (Acc | undefined)[] = [];
-      const shardOf = (shard: number): Acc => {
-        const hit = done[shard];
-        if (hit !== undefined) return hit;
-        const acc: Acc = { reps: 0, excl: 0, undecidable: 0 };
-        for (let rep = shard * PER; rep < (shard + 1) * PER; rep++) {
-          const r = constructInterval(data[rep] as Unit[], 'c1', seededRandom(`cov-${rep}`), {
-            alpha,
-            permutations: B,
-          });
-          acc.reps += 1;
-          if (r.status === 'undecidable') {
-            acc.undecidable += 1;
-            continue;
-          }
-          const inside =
-            r.out_of_grid === null &&
-            (r.lower_k === null || r.lower_k <= 0) &&
-            (r.upper_k === null || r.upper_k >= 0);
-          if (!inside) acc.excl += 1;
-        }
-        done[shard] = acc;
-        return acc;
-      };
-
-      for (let shard = 0; shard < SHARDS; shard++)
-        it(`分片 ${shard + 1}/${SHARDS}:第 ${shard * PER}–${(shard + 1) * PER - 1} 次重复`, () => {
-          expect(shardOf(shard).reps).toBe(PER);
-        }, 120_000);
-
-      it(`${REPS} 次重复的「不含 1」次数落在 Bin(${REPS}, ${alpha}) 的 99.9% 上界之内,且不低于 Bin(${REPS}, ${alpha / 2}) 的 0.1% 下界`, () => {
-        let reps = 0;
-        let excl = 0;
-        let undecidable = 0;
-        for (let shard = 0; shard < SHARDS; shard++) {
-          const acc = shardOf(shard);
-          reps += acc.reps;
-          excl += acc.excl;
-          undecidable += acc.undecidable;
-        }
-        expect(reps).toBe(REPS);
-        const up = binomTails(REPS, alpha);
-        let maxOk = 0;
-        while (up.upper(maxOk + 1) > 1e-3) maxOk += 1;
-        maxOk += 1; // 第一个 P(X ≥ x) ≤ 1e-3 的 x 视为越界
-        expect(undecidable).toBeLessThanOrEqual(REPS * 0.01);
-        expect(excl).toBeLessThan(maxOk);
-        const lowRate = binomTails(REPS, alpha / 2);
-        let minOk = 0;
-        while (lowRate.lower(minOk) < 1e-3) minOk += 1; // 第一个 P(X ≤ x) ≥ 1e-3 的 x
-        expect(excl).toBeGreaterThanOrEqual(minOk);
-      }, 120_000);
-    });
+      const up = binomTails(REPS, alpha);
+      let maxOk = 0;
+      while (up.upper(maxOk + 1) > 1e-3) maxOk += 1;
+      maxOk += 1; // 第一个 P(X ≥ x) ≤ 1e-3 的 x 视为越界
+      expect(undecidable).toBeLessThanOrEqual(REPS * 0.01);
+      expect(excl).toBeLessThan(maxOk);
+      const lowRate = binomTails(REPS, alpha / 2);
+      let minOk = 0;
+      while (lowRate.lower(minOk) < 1e-3) minOk += 1; // 第一个 P(X ≤ x) ≥ 1e-3 的 x
+      expect(excl).toBeGreaterThanOrEqual(minOk);
+    }, 120_000);
   }
 });
 
