@@ -284,3 +284,23 @@ describe('不依赖 DNS', () => {
     }
   });
 });
+
+describe('传输:只读 GET(KW6 6c 连通检查)', () => {
+  it('GET 无请求体、带凭据头;传输安全规则与 post 同一套', async () => {
+    const A = await start({ steps: [{ respond: { status: 200, body: '{"data":[]}' } }] });
+    const req = { path: '/models', headers: { accept: 'application/json' } };
+    const signal = new AbortController().signal;
+    const r = await transport().get(`${A.origin}/v1`, req, CRED, signal, {
+      maxResponseBytes: CAP,
+    });
+    expect(r.status).toBe(200);
+    expect(A.requests[0]).toMatchObject({ method: 'GET', path: '/v1/models', credOk: true });
+    expect(A.requests[0]?.headerNames).not.toContain('content-length');
+    expect(
+      await kindOf(
+        transport(false).get(`${A.origin}/v1`, req, CRED, signal, { maxResponseBytes: CAP }),
+      ),
+    ).toBe('insecure_origin');
+    expect(A.requests).toHaveLength(1);
+  });
+});

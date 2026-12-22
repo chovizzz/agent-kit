@@ -2564,6 +2564,18 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 
 锚点:M-SETUP-SKIP-EXISTING、M-SETUP-CONFLICT-REFUSE、M-SETUP-CHECK-NOWRITE、M-SETUP-RECHECK、M-SETUP-NO-ROTATE、M-SETUP-STORE-BEFORE-REGISTER、M-SETUP-SECRET-SINK(令牌与凭证值在全部输出、落盘文件、子进程 argv 零命中)。
 
+**6c 增补(步骤框架与 `setup gateway`)**:
+
+- `setup gateway` 可经旗标补齐 `model` 段:`--endpoint-env`、`--api-key-env`(只写变量名),`--account`、`--extract-model`、`--verify-model`、`--curate-model`、`--answer-model`。只补缺:配置里已有且不同 → `conflict`(`reason:'field_differs'`),零写;相同 → 不写。取值不合形状或包含端点 / 凭据当前取值 → `reason:'value_refused'`,零写、不回显。补齐后整份配置仍须通过校验,否则一字不写。语料根与 `egress.real_corpus` 不代填。
+- 步骤号与文档锚点见 `SETUP-gateway.md`;M-SETUP-DOC-SYNC 要求代码与文档的步骤号、锚点集合相等。
+- 增补锚点:M-SETUP-ENDPOINT-NAME、M-SETUP-CONFIG-TRUSTED、M-SETUP-ANCESTOR-RESOLVED、M-SETUP-NO-OVERWRITE、M-SETUP-VALUE-REFUSED、M-SETUP-VALUE-NO-OVERWRITE、M-SETUP-NEXT-SIZE、M-SETUP-TMP-OWNED、M-SETUP-CONCURRENT-EDIT、M-SETUP-ATOMIC-REPLACE、M-SETUP-HTTPS-ONLY、M-SETUP-CHECK-THROW、M-SETUP-MODEL-EXISTS、M-SETUP-MODEL-SHAPE、M-SETUP-DOC-SYNC。
+
+**6c 订正(真语料配置下的 `setup`;只增,上文不改)**:§19.15 第 6 条的「未接线入口恒拒」名单是 `build --estimate`、`status`、`mcp`、`eval-judge`,不含 `setup`;§20.13 第 3 条要求 `setup` 按 `project.corpus` 写 `owner.corpus_class`,即 `setup` 本就要在真语料配置上运行。故 `setup`(各目标)对 `corpus: real` 的配置**可用**,不经 `loadConfig` 的命令入口闸,规则如下:
+- 加载走 `setup` 自己的路径:先核配置文件可信度,解析出 `model` 段,补齐后整份交配置校验(只判合法);校验通过后只保留白名单字段(`project.corpus`、`paths.allow_inside_git`、`model.adapter`、`model.models`、`model.answer_model`、`model.timeout_ms`),语料根、`egress.real_corpus`、审批、存储等字段不进入后续步骤。
+- 对语料只做配置校验本身的元数据查询(源根 `realpath` / `lstat`),不打开、不枚举语料文件,不读 `egress.real_corpus` 指向的任何文件;网关请求只有只读的模型查询,不带请求体。
+- `loadConfig` 对真语料配置的恒拒(M-RC-CLI-DENY-REAL)不变:同一份配置在 `setup` 之后,`status` 等入口照旧 `E_REAL_CORPUS_GATE{reason:'cli_not_wired'}`。
+- 见证:`test/kw-setup/gateway.test.ts`「真语料配置」三例(回环 http 仍拒;源根只有元数据查询、锁与授权文件零触碰、请求只有模型查询;`setup` 之后 `status` 与 `loadConfig` 仍拒)。增补锚点:M-SETUP-REAL-VIEW(白名单投影里的 `corpus` 取值;改为恒 `'fixture'` 则真语料配置下的回环 http 端点被放行,由「真语料配置下回环 http 端点同样拒」一例判红)。
+
 ### 20.12 放行线对照(各后端单独放行)
 
 公共项(任一后端开门前都要过):§20.2 的 `local` 与 `remote-mem`、§20.9 负例、`setup gateway`。

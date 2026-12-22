@@ -68,7 +68,6 @@ const obj = (v: unknown, field: string): void => {
 };
 const count = (v: unknown, field: string, min: number): number =>
   typeof v === 'number' && Number.isSafeInteger(v) && v >= min ? v : bad(field);
-// eslint-disable-next-line no-control-regex
 const NO_CONTROL = /^[^\u0000-\u001f\u007f]{1,128}$/;
 const text = (v: unknown, field: string): string =>
   typeof v === 'string' && NO_CONTROL.test(v) ? v : bad(field);
