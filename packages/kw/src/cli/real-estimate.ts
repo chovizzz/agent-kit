@@ -22,8 +22,9 @@ import { readLockPinOnly, REAL_PIN_ENV_PREFIX } from '../realcorpus/pins.js';
 import { buildPlanOf } from '../realcorpus/run-plan.js';
 import type { BuildPlan } from '../realcorpus/run-plan.js';
 import type { SourceReader } from '../source/reader.js';
-import { EXTRACT_PROMPT_VERSION } from '../model/extract.js';
-import { JUDGE_PROMPT_VERSION, VERIFY_OUTPUT_CAP } from '../model/judge.js';
+import { EXTRACT_PROMPT_VERSION, extractPromptCfgOf, extractSystemOf } from '../model/extract.js';
+import { JUDGE_PROMPT_VERSION, JUDGE_SYSTEM, VERIFY_OUTPUT_CAP } from '../model/judge.js';
+import { sha256Hex } from '../util/hash.js';
 import { CHUNKER_VERSION } from '../util/versions.js';
 import { sealedReaderFromVerified } from './real-estimate-reader.js';
 
@@ -166,6 +167,10 @@ export function buildPlanFromEstimate(
     wire_version: wire,
     models: { extract: models.extract, verify: models.verify },
     prompt_versions: { extract: EXTRACT_PROMPT_VERSION, verify: JUDGE_PROMPT_VERSION },
+    templates_sha256: {
+      extract: sha256Hex(extractSystemOf(extractPromptCfgOf(c))),
+      verify: sha256Hex(JUDGE_SYSTEM),
+    },
     chunker_version: CHUNKER_VERSION,
     output_caps: { extract: c.model.params.max_output_tokens, verify: VERIFY_OUTPUT_CAP },
     retry_max_attempts: c.model.retry.max_attempts,

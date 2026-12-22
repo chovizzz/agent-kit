@@ -1,10 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createCachedExtractor } from '../../src/cache/cached-extractor.js';
-import {
-  createModelCandidateSource,
-  EXTRACT_SYSTEM,
-  extractUser,
-} from '../../src/model/extract.js';
+import { createModelCandidateSource, extractUser } from '../../src/model/extract.js';
+import { EXTRACT_SYSTEM } from '../helpers/extract-system.js';
 import { createModelSupportJudge, JUDGE_SYSTEM, judgeUser } from '../../src/model/judge.js';
 import type { ModelPipeline, PipelineResult } from '../../src/ports/model.js';
 import type { Candidate, Chunk } from '../../src/ports/types.js';
@@ -59,6 +56,7 @@ describe('抽取:带来源发送,字节与既有请求相同', () => {
       provenance: p.gate,
     });
     const src = createModelCandidateSource({
+      system: EXTRACT_SYSTEM,
       pipeline: viaTagged(e),
       buildId: 'b',
       categoryOf: () => 'docs',
@@ -78,6 +76,7 @@ describe('抽取:带来源发送,字节与既有请求相同', () => {
       provenance: p.gate,
     });
     const src = createModelCandidateSource({
+      system: EXTRACT_SYSTEM,
       pipeline: viaTagged(e),
       buildId: 'b',
       categoryOf: () => 'docs',
@@ -98,6 +97,7 @@ describe('抽取:带来源发送,字节与既有请求相同', () => {
     const inner = viaTagged(e);
     let calls = 0;
     const src = createModelCandidateSource({
+      system: EXTRACT_SYSTEM,
       pipeline: { call: (r, c) => (calls++, inner.call(r, c)) },
       buildId: 'b',
       categoryOf: () => 'docs',
@@ -118,6 +118,7 @@ describe('抽取:带来源发送,字节与既有请求相同', () => {
       call: async (): Promise<PipelineResult> => ({ kind: 'denied', layer: 'provenance' }),
     };
     const src = createModelCandidateSource({
+      system: EXTRACT_SYSTEM,
       pipeline: stub,
       buildId: 'b',
       categoryOf: () => 'docs',
@@ -138,6 +139,7 @@ describe('判定:带来源发送;链断 / 重启后零请求', () => {
     });
     const pipeline = viaTagged(e);
     await createModelCandidateSource({
+      system: EXTRACT_SYSTEM,
       pipeline,
       buildId: 'b',
       categoryOf: () => 'docs',
@@ -322,6 +324,7 @@ describe('缓存装饰器接真实证据查询(与组合根同一钩子形态)',
       writeKeyOf: () => 'k',
       makeInner: (onExact) =>
         createModelCandidateSource({
+          system: EXTRACT_SYSTEM,
           pipeline: viaTagged(e),
           buildId: 'b',
           categoryOf: () => 'docs',

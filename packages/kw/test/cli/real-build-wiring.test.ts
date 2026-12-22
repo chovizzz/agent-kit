@@ -30,6 +30,7 @@ import { createScanner } from '../../src/scan/scanner.js';
 import type { ValidatedConfig } from '../../src/config/types.js';
 import { splitEndpoint } from '../../src/util/endpoint.js';
 import { sha256Hex } from '../../src/util/hash.js';
+import { extractPromptCfgOf } from '../../src/model/extract.js';
 import { TOOL_VERSION } from '../../src/util/versions.js';
 import { PKG_ROOT } from '../helpers/deps.js';
 import { syntheticAwsKey } from '../helpers/synthetic-keys.js';
@@ -606,7 +607,7 @@ describe('闸后装配:同一份已验证字节(前置 a)', () => {
     const pass = await s.run('build');
     const reader = sealedSourceReaderOf({ fs: s.mem, clock: { now: () => NOW } }, pass, true);
     const snap = await reader.freeze(s.cfg, 0);
-    const prov = provenanceOf(pass);
+    const prov = provenanceOf(pass, extractPromptCfgOf(s.cfg));
     const rec = (file: string, file_sha256: string) =>
       prov.recordChunk({
         chunk_id: 'c',
@@ -737,7 +738,7 @@ describe('闸后装配:审批范围与出站扫描器', () => {
     const { deps } = wirePipeline(s.cfg, e.host, a, 'b-1', {
       source: sealedSourceReaderOf(e.host, pass, true),
       outbound: outboundScannerOf(pass),
-      provenance: provenanceOf(pass),
+      provenance: provenanceOf(pass, extractPromptCfgOf(s.cfg)),
       attempt: null, // 本用例只测整理器零出站;attempt 前置见 test/model/attempt-pipeline.test.ts
     });
     expect(await deps.curator.order([{} as never])).toEqual([]);
@@ -1185,7 +1186,7 @@ describe('KW5 W9:kw build 真路径的登记、build_id 与额度绑定', () => 
       wire_version: w.pass.judge.wire_version,
       endpoint_origin_sha256: w.pass.judge.endpoint_origin_sha256,
     });
-    expect(start.prompt_versions).toEqual({ extract: 'kw-extract-1', judge: 'kw_verify_v1' });
+    expect(start.prompt_versions).toEqual({ extract: 'kw-extract-2', judge: 'kw_verify_v1' });
     expect({ ...start.gates }).toEqual({ ...BUILD_GATES });
     // 终态一定登记:宿主桩没有 proc,装配在登记之后抛错 -> 终态 failed(不留失联 attempt),原错误上抛
     expect(r.ok).toBe(false);

@@ -1,3 +1,4 @@
+import { EXTRACT_SYSTEM } from '../helpers/extract-system.js';
 import { describe, expect, it } from 'vitest';
 import { createModelCandidateSource, extractUser } from '../../src/model/extract.js';
 import type { UnauthorizedModelRequest } from '../../src/ports/model.js';
@@ -432,6 +433,7 @@ describe('抽取阶段对 outbound_scan 的映射', () => {
   });
   const sourceOf = (layer: 'outbound_scan' | 'daily', seen?: UnauthorizedModelRequest[]) =>
     createModelCandidateSource({
+      system: EXTRACT_SYSTEM,
       pipeline: stubOf(layer, seen),
       buildId: 'b',
       categoryOf: () => 'docs',
