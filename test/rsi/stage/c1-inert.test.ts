@@ -9,7 +9,7 @@
  *  ② 新模块顶层无副作用(只有声明;顶层初始化只允许冻结 / 空登记表的构造),且全部为纯逻辑:无 fs 写用法、不 import 任何写出口;
  *  ③ 依赖收敛:对锁句柄具体类型 / 存储核的依赖只在 `lock-identity.ts`(且不含 `src/rsi/store/**`);不复制 W9 判决逻辑(不 import judge 逻辑模块);
  *  ④ 回合内部状态只在 stage 目录内可达(`roundInternals` / `markRoundUnsettled` 的引用面);
- *  ⑤ 相位常量仍为 0。
+ *  ⑤ 相位常量为 1(V1a 提相位 PR 起;其余条是静态闭包 / 源码不变量,与相位取值无关)。
  * 每条检查都有正向对照(违规的虚拟文件必须被同一检查报出)。
  */
 import * as path from 'node:path';
@@ -206,8 +206,8 @@ describe('生产惰性(C1a)', () => {
     expect(importsOf('worker.ts', worker)).toContain('./worker-personal-port.js');
   });
 
-  it('相位常量仍为 0(本块不提相位)', () => {
-    expect(RSI_AUTO_PHASE).toBe(0);
+  it('相位常量为 1(V1a 提相位 PR;本文件其余不变量与相位取值无关)', () => {
+    expect(RSI_AUTO_PHASE).toBe(1);
   });
 });
 

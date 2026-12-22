@@ -129,12 +129,13 @@ describe('production_capability_table_matches_delivered', () => {
     ]);
   });
 
-  it('生产装配在 V1a 相位 + 契约生产集合下能力齐全(缺口为空):assertPhaseCaps 不抛;相位常量仍 0,缺省装配不 eligible;剥离任一能力 → 抛 / 不 eligible', () => {
-    // D3-nf(W0-50 占位):最后一个未接线键翻真,能力闸不再拦提相位;提相位仍由 `RSI_AUTO_PHASE`(恒 0)与发版闸 W10a 掌握
-    expect(RSI_AUTO_PHASE).toBe(0);
+  it('生产装配在 V1a 相位 + 契约生产集合下能力齐全(缺口为空):assertPhaseCaps 不抛;相位常量为 1(V1a 提相位 PR),缺省装配 eligible、注入相位 0 不 eligible;剥离任一能力 → 抛 / 不 eligible', () => {
+    // D3-nf(W0-50 占位):最后一个未接线键翻真,能力闸不再拦提相位;提相位由 `RSI_AUTO_PHASE`(V1a 提相位 PR 起为 1)与发版闸 W10a 掌握
+    expect(RSI_AUTO_PHASE).toBe(1);
     expect(missingPhaseCaps(1, wiredFromTable())).toEqual([]);
     expect(() => assertPhaseCaps(1, wiredFromTable())).not.toThrow();
-    expect(assembleWorkerStage().eligible()).toBe(false);
+    expect(assembleWorkerStage().eligible()).toBe(true);
+    expect(assembleWorkerStage({ phase: 0 }).eligible()).toBe(false);
     expect(assembleWorkerStage({ phase: 1 }).eligible()).toBe(true);
     expect(assembleWorkerStage({ phase: 9 }).eligible()).toBe(true);
     for (const k of RSI_ASSEMBLY_CAPS) {
@@ -148,9 +149,10 @@ describe('production_capability_table_matches_delivered', () => {
 });
 
 describe('相位 / 能力资格', () => {
-  it('生产缺省(不传参数):RSI_AUTO_PHASE=0 → 不 eligible', () => {
-    expect(RSI_AUTO_PHASE).toBe(0);
-    expect(assembleWorkerStage().eligible()).toBe(false);
+  it('生产缺省(不传参数):RSI_AUTO_PHASE=1 且生产能力齐全 → eligible;只注入相位 0(能力仍取生产集合)→ 不 eligible', () => {
+    expect(RSI_AUTO_PHASE).toBe(1);
+    expect(assembleWorkerStage().eligible()).toBe(true);
+    expect(assembleWorkerStage({ phase: 0 }).eligible()).toBe(false);
   });
   it('测试缝:相位 ≥ V1a 且能力齐全才 eligible;相位 0 + 能力齐全 = 假;V1a + 缺一项 = 假', () => {
     expect(assembleWorkerStage({ phase: 1, wired: ALL_CAPS }).eligible()).toBe(true);

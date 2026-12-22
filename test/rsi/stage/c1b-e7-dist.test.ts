@@ -3,6 +3,9 @@
  * 相位 0 下,**构建产物**起的真 hook / worker 子进程,输出(退出码 / stdout / stderr)与落盘字节与改动前基线逐字节一致。
  *
  *  - 基线 = main 167c496 的源码(`git archive`)在沙箱里用 vite 真构建出的 dist;当前 = 本检出真构建出的 dist。基线对象取不到 / 构建失败 = 测试红(不跳过)。
+ *  - 相位 0 注入(V1a 提相位 PR 起):本检出的相位常量已为 1,本文件钉的是「相位 0 下」的不变量,所以「当前」改为把本检出的构建输入
+ *    (`cli.ts`、`src/`、`adapters/`、`package.json`、`vite.config.ts`、`tsconfig*.json`)拷进沙箱、只把 `src/contracts/rsi.ts` 的相位常量行改成 0(恰一处,否则红)再真构建;
+ *    除这一个字面量外源码逐字节同本检出。相位 1 的行为由各消费方的单测与条款探针覆盖,不在本文件。
  *  - 版本号对齐:L0 的 cursor 指纹按设计含完整 `KIT_VERSION`(R20-6.9 / D9-A),提版后 cursor.json / snapshot.json 必然与基线不同。构建基线前把基线源码里的版本号(meta.ts 与 package.json 各恰一处)
  *    换成当前版本,其余源码一字不动;于是「版本号」是唯一被排除的差异,别的任何字节差异仍使测试变红(不做事后规范化)。
  *  - W4 追加键对齐(W0-51):基线 167c496 在任何相位都写信号 / 计数行的五个追加键,现在相位 < V1a 不写。同样在构建前把基线的三处产出条件各改一处关掉(锚点恰一次,否则红);
@@ -16,6 +19,7 @@ import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import * as path from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
+import { extractPhaseSentinels } from '../../../scripts/lib/phase-gate.mjs';
 import { KIT_VERSION } from '../../../src/contracts/meta.js';
 import { exists, lstat, readBytes, readDir, readText } from '../../../src/io/read-fs.js';
 import { chmod, mkdirp, remove, writeFile } from '../../../src/io/safe-fs.js';
@@ -86,6 +90,29 @@ const sh = (cmd: string, args: string[], cwd: string, timeout = 600_000): void =
 
 /** 基线(167c496)的版本号 */
 const BASE_VERSION = '0.3.4';
+
+/** 相位常量行(顶层 `export const RSI_AUTO_PHASE = <n>;`);当前构建输入里必须恰好一处 */
+const PHASE_LINE = /^export const RSI_AUTO_PHASE = (?:0|[1-9][0-9]*);$/gm;
+/** 把沙箱里的当前源码注入相位 0:相位常量行恰一处,改成 0(其余字节不动) */
+async function injectPhase0(abs: string): Promise<void> {
+  const text = await readText(abs);
+  expect(text.match(PHASE_LINE)?.length ?? 0, `${abs} 里的相位常量行恰一处`).toBe(1);
+  await writeFile(
+    wideCtx(sandbox),
+    abs,
+    text.replace(PHASE_LINE, 'export const RSI_AUTO_PHASE = 0;'),
+  );
+}
+/** 当前检出的构建输入(vite.config.ts 的入口 + src 的仓库内 import 目标 + 配置) */
+const CUR_INPUTS = [
+  'cli.ts',
+  'src',
+  'adapters',
+  'package.json',
+  'vite.config.ts',
+  'tsconfig.json',
+  'tsconfig.build.json',
+] as const;
 
 /** 把基线源码里某文件的版本号声明换成当前版本;声明必须恰好出现一次(否则红,不静默跳过) */
 async function alignVersion(abs: string, decl: (v: string) => string): Promise<void> {
@@ -266,15 +293,23 @@ beforeAll(async () => {
   );
   sh('cp', [path.join(baseSrc, 'package.json'), path.join(basePkg, 'package.json')], sandbox);
   sh('node', [VITE_BIN, 'build', '--outDir', path.join(basePkg, 'dist'), '--emptyOutDir'], baseSrc);
-  // 当前:本检出的源码 → 真构建
+  // 当前:本检出的源码(只把相位常量注入为 0)→ 真构建
+  const curSrc = path.join(sandbox, 'cur-src');
   curPkg = path.join(sandbox, 'cur-pkg');
-  sh('mkdir', ['-p', curPkg], sandbox);
-  sh('cp', [path.join(REPO_ROOT, 'package.json'), path.join(curPkg, 'package.json')], sandbox);
+  sh('mkdir', ['-p', curSrc, curPkg], sandbox);
+  for (const rel of CUR_INPUTS) sh('cp', ['-R', path.join(REPO_ROOT, rel), curSrc], sandbox);
+  await injectPhase0(path.join(curSrc, 'src', 'contracts', 'rsi.ts'));
   sh(
-    'node',
-    [VITE_BIN, 'build', '--outDir', path.join(curPkg, 'dist'), '--emptyOutDir'],
-    REPO_ROOT,
+    'ln',
+    ['-s', path.join(REPO_ROOT, 'node_modules'), path.join(curSrc, 'node_modules')],
+    sandbox,
   );
+  sh('cp', [path.join(REPO_ROOT, 'package.json'), path.join(curPkg, 'package.json')], sandbox);
+  sh('node', [VITE_BIN, 'build', '--outDir', path.join(curPkg, 'dist'), '--emptyOutDir'], curSrc);
+  // 注入生效:当前产物里恰一个相位哨兵且为 0(与发版闸同一提取函数)
+  const curDist = await walk(curPkg);
+  const packFiles = [...curDist.bytes].map(([rel, bytes]) => ({ path: rel, bytes }));
+  expect(extractPhaseSentinels(packFiles), '当前产物已注入相位 0').toEqual(['0']);
   expect(await exists(path.join(basePkg, 'dist', 'cli.js'))).toBe(true);
   expect(await exists(path.join(curPkg, 'dist', 'cli.js'))).toBe(true);
 

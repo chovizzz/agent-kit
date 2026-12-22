@@ -9,7 +9,7 @@
  *  ②' 仓库里 import fp/ 或 facts/ 的**非新目录**源文件恰为 {assemble-near.ts, assemble-growth.ts}(其余仍零)。
  *  ③ 新模块自身的运行时闭包不含增影响汇点(`grantCanary` / `stepAdmission` / `applyEvent` / 提交 / 建仓)与 near 草案之外的语料工具;
  *  ④ 语料工具与 near 草案计算只在 `test/tools/**`,不在任何生产入口闭包内(`near_draft_compute_not_in_production_closure`);
- *  ⑤ 相位常量仍为 0。
+ *  ⑤ 相位常量为 1(V1a 提相位 PR 起;①–④ 是静态闭包不变量,与相位取值无关)。
  * 每条都有正向对照(虚拟入口 import 新模块时同一检查必须变红)。
  */
 import * as path from 'node:path';
@@ -266,7 +266,7 @@ describe('生产惰性(D1a)', () => {
     expect([...c.externals].map((e) => e.split('\u0000')[0])).toEqual(['node:crypto']);
   });
 
-  it('相位常量保持 0', () => {
-    expect(RSI_AUTO_PHASE).toBe(0);
+  it('相位常量为 1(V1a 提相位 PR;闭包不变量与相位取值无关)', () => {
+    expect(RSI_AUTO_PHASE).toBe(1);
   });
 });

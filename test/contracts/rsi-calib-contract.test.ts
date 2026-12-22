@@ -155,7 +155,9 @@ describe('R21-25.6 模拟常量:文档表 ↔ 代码双向一致', () => {
       c6_pp: 5,
     });
     expect(R.RSI_DECIDE_BETTER_ENABLED).toBe(false);
-    expect(R.RSI_AUTO_PHASE).toBe(0);
+    // V1a 提相位 PR 起相位为 1;校准入口要求 V1.5,本块不提到 V1.5
+    expect(R.RSI_AUTO_PHASE).toBe(1);
+    expect(R.phaseAtLeast('V1.5')).toBe(false);
   });
 });
 

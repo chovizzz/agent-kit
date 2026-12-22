@@ -92,9 +92,12 @@ describe('R21-2.2 开启自动循环的有效条件(四合一;相位经注入)',
     exec: 'off',
   } as const;
 
-  it('R21-2.2 W0 相位为 0:任何配置下自动循环都无效(变异:提前把相位当 1 → 红)', () => {
-    expect(RSI_AUTO_PHASE).toBe(0);
-    expect(isAutoLoopEffective(true, ok)).toBe(false);
+  it('R21-2.2 缺省相位 = 构建相位(V1a = 1):四个条件满足即有效;注入 W0 相位为 0 时任何配置下自动循环都无效(变异:去掉相位一项 → 红)', () => {
+    expect(RSI_AUTO_PHASE).toBe(1);
+    expect(isAutoLoopEffective(true, ok)).toBe(true);
+    expect(isAutoLoopEffective(false, ok)).toBe(false); // 缺省相位下其余条件照样必需
+    expect(isAutoLoopEffective(true, { ...ok, enabled: false })).toBe(false);
+    expect(isAutoLoopEffective(true, ok, 0)).toBe(false);
   });
 
   it('R21-2.2 四个条件缺一不可;相位到 V1a(1)且其余满足才有效', () => {
