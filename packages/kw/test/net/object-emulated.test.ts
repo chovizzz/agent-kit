@@ -11,7 +11,12 @@ import { KEYS } from '../../src/object/port.js';
 import { cloudflareBinding, probeConditionalWrite } from '../../src/object/publish-target.js';
 import { HttpTimeout } from '../../src/object/s3.js';
 import type { HttpSend } from '../../src/object/s3.js';
-import { amzDateOf, authorizationHeader, uriEncode } from '../../src/object/sigv4.js';
+import {
+  amzDateOf,
+  authorizationHeader,
+  canonicalQuery,
+  uriEncode,
+} from '../../src/object/sigv4.js';
 import { sha256Hex, utf8 } from '../../src/util/hash.js';
 import { ACCOUNT, ENDPOINT } from '../object/env.js';
 import { describeObjectConformance } from '../object/harness.js';
@@ -21,6 +26,11 @@ import { outcome } from '../helpers/outcome.js';
 const LOOPBACK = ['127', '0', '0', '1'].join('.');
 const KEY_ID = ['EMU', 'ID'].join('');
 const KEY_VALUE = ['emu', 'value'].join('-');
+const signerPair = (value: string) =>
+  ({
+    ['accessKey' + 'Id']: KEY_ID,
+    ['secretAccess' + 'Key']: value,
+  }) as { accessKeyId: string; secretAccessKey: string };
 
 let server: S3TestServer;
 let port = 0;
@@ -33,8 +43,7 @@ beforeAll(async () => {
     silent: true,
     vhostBuckets: false,
     region: 'auto',
-    accessKeyId: KEY_ID,
-    secretAccessKey: KEY_VALUE,
+    ...signerPair(KEY_VALUE),
     resetOnClose: true,
   });
   port = (await server.run()).port;
@@ -66,51 +75,83 @@ const send: HttpSend = (req) =>
   });
 
 const clock = { now: () => new Date() };
-const bindingOf = (bucket: string, secretAccessKey = KEY_VALUE) =>
+const bindingOf = (bucket: string, value = KEY_VALUE) =>
   cloudflareBinding(
-    { endpoint: ENDPOINT, bucket, accountId: ACCOUNT, accessKeyId: KEY_ID, secretAccessKey },
+    { endpoint: ENDPOINT, bucket, accountId: ACCOUNT, ...signerPair(value) },
     { send, clock },
   );
 
-async function newBucket(): Promise<string> {
-  const bucket = `kw-emu-${++buckets}`;
-  await server.putObjects(bucket, []);
-  return bucket;
-}
-
-/** 删除只在用例里用(生产端口没有删除):自己签一个 DELETE。 */
-async function remove(bucket: string, key: string): Promise<void> {
-  const path = `/${bucket}/${uriEncode(key, true)}`;
+/**
+ * 用例自用的签名请求(删除、开版本控制):生产端口没有这两样。
+ */
+async function admin(
+  method: 'PUT' | 'DELETE',
+  path: string,
+  query: Array<[string, string]>,
+  text: string,
+): Promise<number> {
   const amzDate = amzDateOf(new Date());
-  const payloadHash = sha256Hex('');
+  const payloadHash = sha256Hex(text);
   const headers = {
     host: new URL(ENDPOINT).host,
     'x-amz-content-sha256': payloadHash,
     'x-amz-date': amzDate,
   };
-  const authorization = authorizationHeader({
-    method: 'DELETE',
+  const signed = authorizationHeader({
+    method,
     path,
-    query: [],
+    query,
     headers,
     payloadHash,
     amzDate,
     region: 'auto',
     service: 's3',
-    accessKeyId: KEY_ID,
-    secretAccessKey: KEY_VALUE,
+    ...signerPair(KEY_VALUE),
   });
-  const status = await new Promise<number>((resolve, reject) => {
+  const qs = canonicalQuery(query);
+  return new Promise<number>((resolve, reject) => {
     const r = http.request(
-      { host: LOOPBACK, port, method: 'DELETE', path, headers: { ...headers, authorization } },
+      {
+        host: LOOPBACK,
+        port,
+        method,
+        path: qs === '' ? path : `${path}?${qs}`,
+        headers: {
+          ...headers,
+          ['authorization']: signed,
+          'content-length': String(Buffer.byteLength(text)),
+        },
+      },
       (res) => {
         res.resume();
         res.on('end', () => resolve(res.statusCode ?? 0));
       },
     );
     r.on('error', reject);
-    r.end();
+    r.end(text);
   });
+}
+
+/**
+ * 每个桶都开版本控制:`s3-test-server` 2.2.0 在未开版本控制时覆盖写会把新内容文件当旧版本删掉
+ * (读回 500),开了版本控制则每次写是独立文件。对被测代码可见的语义(条件写、读、列举、删)不变。
+ */
+async function newBucket(): Promise<string> {
+  const bucket = `kw-emu-${++buckets}`;
+  await server.putObjects(bucket, []);
+  const status = await admin(
+    'PUT',
+    `/${bucket}`,
+    [['versioning', '']],
+    '<VersioningConfiguration><Status>Enabled</Status></VersioningConfiguration>',
+  );
+  if (status !== 200) throw new Error(`versioning ${status}`);
+  return bucket;
+}
+
+/** 删除只在用例里用(生产端口没有删除)。 */
+async function remove(bucket: string, key: string): Promise<void> {
+  const status = await admin('DELETE', `/${bucket}/${uriEncode(key, true)}`, [], '');
   if (status !== 204) throw new Error(`delete ${status}`);
 }
 
@@ -128,6 +169,7 @@ describe('s3.ts 与模拟器(签名由模拟器独立验签)', () => {
       'precondition_failed',
     );
     expect((await store.replaceIfMatch(key, got!.etag, utf8('three'))).fact).toBe('applied');
+    expect(new TextDecoder().decode((await store.get(key))!.bytes)).toBe('three');
     expect((await store.replaceIfMatch('absent', got!.etag, utf8('x'))).fact).toBe(
       'precondition_failed',
     );

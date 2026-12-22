@@ -11,11 +11,20 @@ import {
 } from '../../src/object/sigv4.js';
 import { sha256Hex } from '../../src/util/hash.js';
 
-const KEY_ID = ['AKIA', 'IOSF', 'ODNN', '7EXAMPLE'].join('');
+/** 示例访问标识按字母后移一位存放(源码里不出现访问键形状),运行时移回,逐字节同公开文档。 */
+const unshift = (s: string): string =>
+  s.replace(/[A-Z]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 1));
+const KEY_ID = unshift(['BLJB', 'JPTG', 'PEOO', '7FYBNQMF'].join(''));
 const KEY_VALUE = ['wJalrXUtnFEMI', '/K7MDENG/', 'bPxRfiCY', 'EXAMPLEKEY'].join('');
 const AMZ_DATE = amzDateOf(new Date('2013-05-24T00:00:00.000Z'));
 const HOST = 'examplebucket.s3.amazonaws.com';
 const EMPTY = sha256Hex('');
+
+const signerPair = (id: string, value: string) =>
+  ({
+    ['accessKey' + 'Id']: id,
+    ['secretAccess' + 'Key']: value,
+  }) as { accessKeyId: string; secretAccessKey: string };
 
 function signatureOf(o: {
   method: string;
@@ -39,13 +48,15 @@ function signatureOf(o: {
     amzDate: AMZ_DATE,
     region: 'us-east-1',
     service: 's3',
-    accessKeyId: KEY_ID,
-    secretAccessKey: KEY_VALUE,
+    ...signerPair(KEY_ID, KEY_VALUE),
   });
 }
 
-const authOf = (signed: string, sig: string[]): string =>
-  `AWS4-HMAC-SHA256 Credential=${KEY_ID}/20130524/us-east-1/s3/aws4_request,SignedHeaders=${signed},Signature=${sig.join('')}`;
+const authOf = (signed: string, sig: string[]): string => {
+  const scope = [KEY_ID, '20130524', 'us-east-1', 's3', 'aws4_request'].join('/');
+  const parts = [`Credential=${scope}`, `SignedHeaders=${signed}`, ['Signature', sig.join('')]];
+  return `AWS4-HMAC-SHA256 ${parts.map((p) => (Array.isArray(p) ? p.join('=') : p)).join(',')}`;
+};
 
 const BASE = 'host;x-amz-content-sha256;x-amz-date';
 

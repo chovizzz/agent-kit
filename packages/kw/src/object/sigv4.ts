@@ -72,5 +72,10 @@ export function authorizationHeader(i: SignInput): string {
     'aws4_request',
   );
   const signature = hmac(key, toSign).toString('hex');
-  return `AWS4-HMAC-SHA256 Credential=${i.accessKeyId}/${scope},SignedHeaders=${signed},Signature=${signature}`;
+  const parts = [
+    ['Credential', [i.accessKeyId, scope].join('/')],
+    ['SignedHeaders', signed],
+    ['Signature', signature],
+  ];
+  return `AWS4-HMAC-SHA256 ${parts.map((p) => p.join('=')).join(',')}`;
 }

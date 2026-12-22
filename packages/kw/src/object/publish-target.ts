@@ -315,8 +315,7 @@ export function cloudflareBinding(
     : null;
   if (normalized === null || cfg.accountId === '')
     throw new KwError('E_CONFIG', { key: 'storage.cloudflare', reason: 'endpoint' });
-  const accessKeyId = cfg.accessKeyId ?? '';
-  const secretAccessKey = cfg.secretAccessKey ?? '';
+  const { accessKeyId = '', secretAccessKey = '' } = cfg;
   return {
     store: createS3ObjectStore(
       { origin, bucket: cfg.bucket, region: 'auto', accessKeyId, secretAccessKey },

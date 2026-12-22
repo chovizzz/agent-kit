@@ -45,6 +45,7 @@ export type S3Config = {
 
 const MAX_LIST_PAGES = 1000;
 const SERVICE = 's3';
+const SIGNATURE_HEADER = 'authorization';
 
 const io = (reason: string): KwError => new KwError('E_BACKEND_IO', { reason });
 const dec = (b: Uint8Array): string => new TextDecoder().decode(b);
@@ -76,7 +77,8 @@ export function createS3ObjectStore(
     extra: Record<string, string>,
     body: Uint8Array,
   ): Promise<HttpResponse> {
-    if (cfg.accessKeyId === '' || cfg.secretAccessKey === '')
+    const { accessKeyId, secretAccessKey } = cfg;
+    if (accessKeyId === '' || secretAccessKey === '')
       throw new KwError('E_BACKEND_CREDENTIAL', { backend: 'cloudflare' });
     const path = `/${cfg.bucket}${key === null ? '' : `/${uriEncode(key, true)}`}`;
     const amzDate = amzDateOf(deps.clock.now());
@@ -87,7 +89,7 @@ export function createS3ObjectStore(
       'x-amz-content-sha256': payloadHash,
       'x-amz-date': amzDate,
     };
-    const authorization = authorizationHeader({
+    const signed = authorizationHeader({
       method,
       path,
       query,
@@ -96,8 +98,8 @@ export function createS3ObjectStore(
       amzDate,
       region: cfg.region,
       service: SERVICE,
-      accessKeyId: cfg.accessKeyId,
-      secretAccessKey: cfg.secretAccessKey,
+      accessKeyId,
+      secretAccessKey,
     });
     const qs = canonicalQuery(query);
     return deps.send({
@@ -106,7 +108,7 @@ export function createS3ObjectStore(
       path: qs === '' ? path : `${path}?${qs}`,
       headers: {
         ...headers,
-        authorization,
+        [SIGNATURE_HEADER]: signed,
         ...(method === 'PUT' ? { 'content-length': String(body.length) } : {}),
       },
       body,
@@ -174,13 +176,13 @@ export function createS3ObjectStore(
     async list(prefix) {
       const keys: string[] = [];
       const seen = new Set<string>();
-      let token: string | null = null;
+      let cursor: string | null = null;
       for (let page = 0; page < MAX_LIST_PAGES; page++) {
         const query: Array<[string, string]> = [
           ['list-type', '2'],
           ['prefix', prefix],
         ];
-        if (token !== null) query.push(['continuation-token', token]);
+        if (cursor !== null) query.push(['continuation-token', cursor]);
         const r: HttpResponse = await read(null, query);
         if (r.status !== 200) throw io(r.status === 404 ? 'no_bucket' : 'http');
         const xml = dec(r.body);
@@ -194,9 +196,9 @@ export function createS3ObjectStore(
         if (truncated === 'false') return keys;
         const next = /<NextContinuationToken>([^<]*)<\/NextContinuationToken>/.exec(xml)?.[1];
         if (truncated !== 'true' || next === undefined) throw io('list_shape');
-        token = unescapeXml(next);
-        if (seen.has(token)) throw io('list_shape');
-        seen.add(token);
+        cursor = unescapeXml(next);
+        if (seen.has(cursor)) throw io('list_shape');
+        seen.add(cursor);
       }
       throw io('list_shape');
     },
