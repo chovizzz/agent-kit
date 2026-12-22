@@ -133,3 +133,13 @@ export function normalizeStorageEndpoint(endpoint: string): string | null {
   if (s === null || !/^\/[^/]+$/.test(s.basePath)) return null;
   return n;
 }
+
+/**
+ * 对象存储目标身份(KW6 §20.9 / §20.15):`cloudflare:` 加 `normalizeStorageEndpoint(origin/桶)`。发布方与只读 Worker
+ * 共用这一个推导,同一 origin 加桶名逐字节同值,owner / 证明的绑定不会错配。不可规范化 -> null。
+ */
+export function cloudflareTargetId(origin: string, bucket: string): string | null {
+  const n = normalizeStorageEndpoint(`${origin}/${bucket}`);
+  // MUTATION-ANCHOR: M-WK-TARGET-ID-SHARED
+  return n === null ? null : `cloudflare:${n}`;
+}

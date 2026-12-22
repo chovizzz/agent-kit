@@ -35,6 +35,9 @@ export function setupRecords(bucket: string): Array<[string, Uint8Array]> {
   ];
 }
 
+/** 配置的两个桶名(owner 记录里的取值须与之相同)。 */
+export const ownerBucketsOf = (bucket: string) => ({ bucket, authBucket: `${bucket}-auth` });
+
 export const destinationOf = (bucket: string) => ({
   adapter: 'cloudflare',
   endpoint: `${ENDPOINT}/${bucket}`,
@@ -60,6 +63,7 @@ export function objectEnv(o: { wrap?: (s: ObjectStore) => ObjectStore } = {}) {
       store: o.wrap ? o.wrap(base) : base,
       targetId: TARGET_ID,
       destination: destinationOf(BUCKET),
+      ownerBuckets: ownerBucketsOf(BUCKET),
       credentialsPresent: () => true,
       newNonce: () => `nonce${n++}`,
     });

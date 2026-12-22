@@ -120,6 +120,7 @@ function admitOf<D>(d: RemoteDeps<D>) {
       project: d.cfg.project.name,
       corpusClass: d.cfg.project.corpus,
       backend: d.backend.kind,
+      buckets: d.backend.ownerBuckets,
     });
     // I8 历史:已满则在上传之前拒(提交处再核一次)
     // MUTATION-ANCHOR: M-RS-I8-HISTORY-ADMIT
@@ -265,6 +266,7 @@ export function remotePull<D>(
         project: d.cfg.project.name,
         corpusClass: d.cfg.project.corpus,
         backend: d.backend.kind,
+        buckets: d.backend.ownerBuckets,
       },
     },
     o,

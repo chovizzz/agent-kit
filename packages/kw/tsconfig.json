@@ -6,6 +6,7 @@
   "include": [
     "src/**/*.ts",
     "test/**/*.ts",
+    "worker/**/*.ts",
     "vitest.config.ts",
     "vitest.object-emulated.config.ts"
   ],

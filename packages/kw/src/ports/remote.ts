@@ -145,5 +145,12 @@ export type RemoteBackend<D = unknown> = {
     readonly endpoint: string;
     readonly account: string;
   };
+  /**
+   * `owner` 记录里桶名应有的取值(I9 cloudflare 形状的 `bucket` / `auth_bucket`,6b2 起核取值):cloudflare 必给,ssh 为 null。
+   */
+  readonly ownerBuckets: OwnerBuckets | null;
   credentialsPresent(): boolean;
 };
+
+/** 部署配置里的两个桶名(授权桶 = 版本桶名加 `-auth`,§20.6)。 */
+export type OwnerBuckets = { readonly bucket: string; readonly authBucket: string };

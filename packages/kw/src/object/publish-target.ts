@@ -7,6 +7,7 @@ import { KwError, isKwError } from '../ports/errors.js';
 import type { Clock } from '../ports/fs.js';
 import type { Anchor, Pointer, ReleaseJson, RenderedRelease } from '../ports/release.js';
 import type {
+  OwnerBuckets,
   RemoteAllocStore,
   RemoteBackend,
   RemoteHead,
@@ -24,7 +25,7 @@ import {
 import { PostLinearizationError } from '../publish/types.js';
 import type { VerifiedRelease } from '../publish/types.js';
 import { anchorOf } from '../remote/resolve.js';
-import { normalizeStorageEndpoint } from '../util/endpoint.js';
+import { cloudflareTargetId } from '../util/endpoint.js';
 import { canonicalJson, sha256Hex, utf8 } from '../util/hash.js';
 import { KEYS, claimKey, releasePrefix, versionKey } from './port.js';
 import type { ObjectStore, ObjectWrite } from './port.js';
@@ -43,6 +44,8 @@ export type ObjectBackendDeps = {
   /** 稳定的目标身份(证明与镜像来源记录绑它);不含凭证。 */
   targetId: string;
   destination: RemoteBackend['destination'];
+  /** `owner` 记录里桶名应有的取值(配置的版本桶与授权桶)。 */
+  ownerBuckets: OwnerBuckets;
   credentialsPresent: () => boolean;
   /** 探针键用:须跨进程唯一,撞上旧探针对象会被判成条件写不可用。 */
   newNonce: () => string;
@@ -285,6 +288,7 @@ export function createObjectBackend(d: ObjectBackendDeps): RemoteBackend<ObjectD
     init: createObjectInitReader(store),
     alloc,
     destination: d.destination,
+    ownerBuckets: d.ownerBuckets,
     credentialsPresent: d.credentialsPresent,
   };
 }
@@ -310,10 +314,8 @@ export function cloudflareBinding(
   deps: { send: HttpSend; clock: Clock },
 ): Omit<ObjectBackendDeps, 'newNonce'> {
   const origin = cfg.endpoint.replace(/\/$/, '');
-  const normalized = BUCKET.test(cfg.bucket)
-    ? normalizeStorageEndpoint(`${origin}/${cfg.bucket}`)
-    : null;
-  if (normalized === null || cfg.accountId === '')
+  const targetId = BUCKET.test(cfg.bucket) ? cloudflareTargetId(origin, cfg.bucket) : null;
+  if (targetId === null || cfg.accountId === '')
     throw new KwError('E_CONFIG', { key: 'storage.cloudflare', reason: 'endpoint' });
   const { accessKeyId = '', secretAccessKey = '' } = cfg;
   return {
@@ -321,7 +323,8 @@ export function cloudflareBinding(
       { origin, bucket: cfg.bucket, region: 'auto', accessKeyId, secretAccessKey },
       deps,
     ),
-    targetId: `cloudflare:${normalized}`,
+    targetId,
+    ownerBuckets: { bucket: cfg.bucket, authBucket: `${cfg.bucket}-auth` },
     destination: {
       adapter: 'cloudflare',
       endpoint: `${origin}/${cfg.bucket}`,
