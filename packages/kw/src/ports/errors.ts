@@ -30,6 +30,8 @@ export const EXIT_CODE_OF = {
   E_ADAPTER_CREDENTIAL: 3, // KW2 新增:api_key_env 变量未设或值为空(构建前拒绝,适配器 / 传输未构造)
   E_BACKEND_UNAVAILABLE: 3,
   E_SETUP_STEP: 3, // KW6 6c 新增:setup 某步失败或资源冲突(§20.8;detail 只带步骤号与 reason 枚举)
+  E_BACKEND_CREDENTIAL: 3, // KW6 6a2 新增(§20.8):后端凭证环境变量未设或为空;零连接
+  E_BACKEND_CAPABILITY: 3, // KW6 6a2 新增(§20.1 I8):远端版本或历史超出上限;detail 只带 reason / limit 枚举
   E_PATH_IN_TOOL_REPO: 3,
   E_PATH_IN_GIT_TREE: 3,
   E_PATH_PERMS: 3,
@@ -74,6 +76,7 @@ export const EXIT_CODE_OF = {
   E_RELEASE_UNPUBLISHED: 7,
   E_RELEASE_TAMPERED: 7,
   E_RELEASE_GONE: 7,
+  E_BACKEND_IO: 7, // KW6 6a2 新增(§20.8):远端传输失败且本次远端写确定未生效 / 分配响应丢失(号码作废);detail 只带 reason 枚举
   E_PAGE_UNKNOWN: 7, // 1b 新增:readPage 逻辑 id 不在 RELEASE.json.files
   E_FACT_UNKNOWN: 7, // 1b 新增:readFact 事实 id 不存在
   E_STATE_CORRUPT: 7,

@@ -1,4 +1,5 @@
 import { EXPERIMENTAL_NOTE } from '../adapters/claude-cli.js';
+import { cmdPull } from './pull.js';
 import { readOnlyFsOf } from '../fs/read-only.js';
 import { mkdirs } from '../fs/util.js';
 import { runInit } from '../init/init.js';
@@ -353,6 +354,8 @@ export async function runCli(argv: readonly string[], host: CliHost): Promise<nu
       }
       case 'setup':
         return await cmdSetup(host, p.config, c.target, c.args, (f) => emit(host, p.json, f));
+      case 'pull':
+        return await cmdPull(await loadConfig(host, p.config));
       case 'mcp':
         return await cmdMcp(host, await loadConfig(host, p.config), c.release);
       case 'eval-judge': {

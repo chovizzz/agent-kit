@@ -15,6 +15,7 @@ export type Command =
       registryRoot: string | undefined;
     }
   | { cmd: 'status' }
+  | { cmd: 'pull' }
   | { cmd: 'mcp'; release: string | undefined }
   | {
       cmd: 'eval';
@@ -240,6 +241,7 @@ export function parseArgs(argv: readonly string[]): Parsed {
       return done({ cmd: 'setup', target, args: rest.splice(0) });
     }
     case 'status':
+    case 'pull':
     case 'export':
       return done({ cmd });
     default:
