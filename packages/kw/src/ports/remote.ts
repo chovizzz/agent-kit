@@ -3,8 +3,14 @@
  * 本块(6a1)只有 `local` 实现(`publish/local-target.ts`),语义与抽取前逐字节相同。
  * 代际 / 修订号分配沿用既有的两个接口,不在此重复;只读端口 `ReleaseSource` 随 `pull` 一起在后续子块定义。
  */
-import type { Anchor, Key, Pointer, VerifiedRelease } from '../publish/types.js';
-import type { RenderedRelease, ReleaseJson } from '../render/types.js';
+import type {
+  Anchor,
+  Key,
+  Pointer,
+  RenderedRelease,
+  ReleaseJson,
+  VerifiedRelease,
+} from './release.js';
 
 declare const condToken: unique symbol;
 /** 不透明条件令牌:只由 `read()` 产生、只交回给同一实例的 `commit()`;实现内不保留「上次读到的」状态。 */

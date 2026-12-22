@@ -97,6 +97,24 @@ async function invariants(b: Bench, seen: Map<string, string>): Promise<void> {
   }
 }
 
+/** 用例名单独成表:名字与注册都不取决于 `conform` 是否收到用例体。 */
+const TITLES: Readonly<Record<string, string>> = {
+  CF01: '两个首次创建用同一「不存在」条件:恰一次成功,另一个按策略处理',
+  CF02: '顺序两次发布:旧版仍可读且字节不变',
+  CF03: '旧快照晚到:REJECTED_STALE,指针字节不变',
+  CF04: '两发布者读到同一指针后交错:同一期望恰一次成功',
+  CF05a: '低代际先提交、高代际后提交:成功',
+  CF06: '前缀已存在且内容不同:E_RELEASE_EXISTS,原对象不变',
+  CF07: '核验前对象被改、缺失、多出:不提交',
+  CF08: '页面 / 清单与历史不符 / 指针与历史结构非法:读取拒绝',
+  CF09: '指针缺失但存放端留有曾提交证据:E_STORE_CORRUPT',
+  CF10: '显式读取未提交 / 孤儿版本:E_RELEASE_UNPUBLISHED',
+  FM01: '两发布者在每个注入点交错:不变量成立',
+  FM02: '上传途中与提交前杀进程:残留不可读,下次成功',
+  FM08: '随机序列性质:不变量 + I5,oracle 按 reread_retry',
+  FM14: '提交成功后 closeBuild 失败:committed_unconfirmed',
+};
+
 export function describePublishConformance(harness: Harness): void {
   const applicable = Object.entries(FROZEN)
     .filter(([, c]) => c.applies.includes(harness.strategy))
@@ -104,21 +122,30 @@ export function describePublishConformance(harness: Harness): void {
   const ledger = new Map<string, { done: number; points: Set<Point>; checks: Set<string> }>();
 
   type Ctx = { bench(): Promise<Bench>; checked(name: string): void };
-  const conform = (id: string, title: string, body: (c: Ctx) => Promise<void>): void => {
+  type Body = (c: Ctx) => Promise<void>;
+  const bodies = new Map<string, Body>();
+  const conform = (id: string, body: Body): void => {
     if (!applicable.includes(id)) return;
-    it(`${id} ${title}`, { timeout: 600_000 }, async () => {
-      const e = ledger.get(id) ?? { done: 0, points: new Set<Point>(), checks: new Set<string>() };
-      ledger.set(id, e);
-      await body({
-        bench: () => harness.create((p) => e.points.add(p)),
-        checked: (n) => void e.checks.add(n),
-      });
-      e.done++; // 只在最后一个业务断言之后记
+    bodies.set(id, body);
+  };
+  /**
+   * 按冻结表注册用例(不按 `conform` 的调用):漏登记任一适用 ID 时它的用例照样在、以断言失败,
+   * 而不是整条用例消失。
+   */
+  const run = async (id: string): Promise<void> => {
+    const body = bodies.get(id);
+    expect(body, `${id} 没有登记用例体`).toBeDefined();
+    const e = ledger.get(id) ?? { done: 0, points: new Set<Point>(), checks: new Set<string>() };
+    ledger.set(id, e);
+    await body!({
+      bench: () => harness.create((p) => e.points.add(p)),
+      checked: (n) => void e.checks.add(n),
     });
+    e.done++; // 只在最后一个业务断言之后记
   };
 
   describe(`发布一致性套件 [${harness.name} / ${harness.strategy}]`, () => {
-    conform('CF01', '两个首次创建用同一「不存在」条件:恰一次成功,另一个按策略处理', async (c) => {
+    conform('CF01', async (c) => {
       for (const [mine, other, check] of [
         [3, 2, 'loser_newer_retries'],
         [2, 3, 'loser_older_rejected'],
@@ -149,7 +176,7 @@ export function describePublishConformance(harness: Harness): void {
       }
     });
 
-    conform('CF02', '顺序两次发布:旧版仍可读且字节不变', async (c) => {
+    conform('CF02', async (c) => {
       const b = await c.bench();
       await b.proc({ pid: 100 }).publish({ gen: 1, rev: 0 });
       const before = canonicalJson(b.raw.files('r-g1-v0'));
@@ -161,7 +188,7 @@ export function describePublishConformance(harness: Harness): void {
       c.checked('old_readable_unchanged');
     });
 
-    conform('CF03', '旧快照晚到:REJECTED_STALE,指针字节不变', async (c) => {
+    conform('CF03', async (c) => {
       const b = await c.bench();
       await b.proc({ pid: 100 }).publish({ gen: 3, rev: 0 });
       const before = b.raw.pointer();
@@ -171,7 +198,7 @@ export function describePublishConformance(harness: Harness): void {
       c.checked('stale_pointer_unchanged');
     });
 
-    conform('CF04', '两发布者读到同一指针后交错:同一期望恰一次成功', async (c) => {
+    conform('CF04', async (c) => {
       const b = await c.bench();
       await b.proc({ pid: 100 }).publish({ gen: 1, rev: 0 });
       const q = b.proc({ pid: 200 });
@@ -186,7 +213,7 @@ export function describePublishConformance(harness: Harness): void {
       c.checked('one_success_per_expectation');
     });
 
-    conform('CF05a', '低代际先提交、高代际后提交:成功', async (c) => {
+    conform('CF05a', async (c) => {
       const b = await c.bench();
       await b.proc({ pid: 100 }).publish({ gen: 1, rev: 0 });
       const low = b.proc({ pid: 200 });
@@ -203,7 +230,7 @@ export function describePublishConformance(harness: Harness): void {
       c.checked('higher_commits');
     });
 
-    conform('CF06', '前缀已存在且内容不同:E_RELEASE_EXISTS,原对象不变', async (c) => {
+    conform('CF06', async (c) => {
       const b = await c.bench();
       await b.proc({ pid: 100 }).publish({ gen: 1, rev: 0 });
       const before = canonicalJson(b.raw.files('r-g1-v0'));
@@ -217,7 +244,7 @@ export function describePublishConformance(harness: Harness): void {
       c.checked('exists_untouched');
     });
 
-    conform('CF07', '核验前对象被改、缺失、多出:不提交', async (c) => {
+    conform('CF07', async (c) => {
       const tamper = {
         modified: (b: Bench) => b.raw.write('r-g2-v0', 'index.md', 'tampered'),
         missing: (b: Bench) => b.raw.remove('r-g2-v0', 'index.md'),
@@ -236,7 +263,7 @@ export function describePublishConformance(harness: Harness): void {
       }
     });
 
-    conform('CF08', '页面 / 清单与历史不符 / 指针与历史结构非法:读取拒绝', async (c) => {
+    conform('CF08', async (c) => {
       const fresh = async (): Promise<Bench> => {
         const b = await c.bench();
         await b.proc({ pid: 100 }).publish({ gen: 1, rev: 0 });
@@ -274,7 +301,7 @@ export function describePublishConformance(harness: Harness): void {
       }
     });
 
-    conform('CF09', '指针缺失但存放端留有曾提交证据:E_STORE_CORRUPT', async (c) => {
+    conform('CF09', async (c) => {
       const b = await c.bench();
       await b.proc({ pid: 100 }).publish({ gen: 1, rev: 0 });
       b.raw.setPointer(null);
@@ -286,7 +313,7 @@ export function describePublishConformance(harness: Harness): void {
       c.checked('read_refused');
     });
 
-    conform('CF10', '显式读取未提交 / 孤儿版本:E_RELEASE_UNPUBLISHED', async (c) => {
+    conform('CF10', async (c) => {
       const b = await c.bench();
       await b.proc({ pid: 100 }).publish({ gen: 3, rev: 0 });
       await b.proc({ pid: 101, crash: { point: 'before_commit' } }).publish({ gen: 4, rev: 0 });
@@ -304,7 +331,7 @@ export function describePublishConformance(harness: Harness): void {
       c.checked('stale_orphan');
     });
 
-    conform('FM01', '两发布者在每个注入点交错:不变量成立', async (c) => {
+    conform('FM01', async (c) => {
       for (const point of FROZEN['FM01']!.points) {
         for (const [mine, other, check] of [
           [2, 3, 'other_newer'],
@@ -343,7 +370,7 @@ export function describePublishConformance(harness: Harness): void {
       }
     });
 
-    conform('FM02', '上传途中与提交前杀进程:残留不可读,下次成功', async (c) => {
+    conform('FM02', async (c) => {
       const crashes = [
         { point: 'mid_upload', k: 1 },
         { point: 'mid_upload', k: 3 },
@@ -375,7 +402,7 @@ export function describePublishConformance(harness: Harness): void {
       }
     });
 
-    conform('FM08', '随机序列性质:不变量 + I5,oracle 按 reread_retry', async (c) => {
+    conform('FM08', async (c) => {
       const gen = fc.record({ gen: fc.integer({ min: 1, max: 6 }), rev: fc.nat(2) });
       const point = fc.constantFrom(...FROZEN['FM08']!.points);
       const op = fc.record({
@@ -458,7 +485,7 @@ export function describePublishConformance(harness: Harness): void {
       c.checked('invariants');
     });
 
-    conform('FM14', '提交成功后 closeBuild 失败:committed_unconfirmed', async (c) => {
+    conform('FM14', async (c) => {
       const b = await c.bench();
       const out = await b.proc({ pid: 100, failClose: true }).publish({ gen: 1, rev: 0 });
       expect(out.kind).toBe('committed_unconfirmed');
@@ -467,6 +494,8 @@ export function describePublishConformance(harness: Harness): void {
       expect((await b.proc({ pid: 101 }).publish({ gen: 2, rev: 0 })).kind).toBe('committed');
       c.checked('next_ok');
     });
+
+    for (const id of applicable) it(`${id} ${TITLES[id]}`, { timeout: 600_000 }, () => run(id));
 
     it('M-CONF-NO-SKIP:每个适用 ID 恰完成一次,必达注入点与检查点齐全', () => {
       expect([...ledger.keys()].sort()).toEqual([...applicable].sort());

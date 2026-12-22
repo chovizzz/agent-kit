@@ -1,6 +1,7 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { FaultFs } from '../helpers/fault-fs.js';
+import { holds } from '../helpers/prop.js';
 import { STORE, currentText, journalRows, makePubEnv } from '../helpers/pub-env.js';
 import type { PubEnv } from '../helpers/pub-env.js';
 
@@ -42,7 +43,7 @@ describe('故障注入属性:任意崩溃点(含撕裂写)之后', () => {
     async (kind) => {
       const n = await opsOf(kind);
       expect(n).toBeGreaterThan(15);
-      await fc.assert(
+      await holds(
         fc.asyncProperty(fc.integer({ min: 0, max: n - 1 }), fc.boolean(), async (k, tear) => {
           const e = await base(kind);
           const before = currentText(e.mem);
@@ -107,7 +108,7 @@ describe('故障注入属性:任意崩溃点(含撕裂写)之后', () => {
 describe('故障注入属性:I/O 失败(进程继续)', () => {
   it('任意点失败:不返回「指针不变」伪装的失败——要么 current 不变且 aborted,要么 current 已是新版且 committed / unconfirmed', async () => {
     const n = await opsOf('next');
-    await fc.assert(
+    await holds(
       fc.asyncProperty(fc.integer({ min: 0, max: n - 1 }), async (k) => {
         const e = await base('next');
         const before = currentText(e.mem);

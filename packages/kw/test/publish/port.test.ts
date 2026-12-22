@@ -61,8 +61,13 @@ describe('PublishTarget(local)', () => {
     expect((await pub.publish(req)).kind).toBe('committed');
     const rel = req.rendered.release;
     const wrong = { ...rel, release_sha256: '0'.repeat(64) };
-    for (const t of [target, createLocalPublishTarget(deps)])
-      await expect(t.verify(rel.release_id, wrong)).rejects.toMatchObject({ code: 'E_INTERNAL' });
+    for (const t of [target, createLocalPublishTarget(deps)]) {
+      const err = await t.verify(rel.release_id, wrong).then(
+        () => undefined,
+        (e: unknown) => e as { code?: string },
+      );
+      expect(err?.code).toBe('E_INTERNAL');
+    }
     expect(e.mem.list(`${STORE}/releases`)).toEqual([rel.release_id]);
     const h = await e.proc().reader().open();
     await expect(h.readPage('index.md')).resolves.toMatchObject({ release_id: rel.release_id });

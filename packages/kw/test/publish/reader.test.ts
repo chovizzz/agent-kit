@@ -22,7 +22,8 @@ const rel = (id: string): string => `${STORE}/releases/${id}`;
 async function published(n = 1) {
   const e = makePubEnv();
   const p = e.proc();
-  for (let g = 1; g <= n; g++) await p.pub.publish(await e.req(g, 0));
+  for (let g = 1; g <= n; g++)
+    expect((await p.pub.publish(await e.req(g, 0))).kind).toBe('committed');
   return { e, p };
 }
 
