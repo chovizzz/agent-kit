@@ -34,6 +34,11 @@ const HALF_SPEC: GenSpec = {
   })),
 };
 const FC = { seed: 20261222, numRuns: 50 } as const;
+/**
+ * 固定种子:按 `null-sim:detect:N`(N = 0, 1, 2, …)顺序取第一个在 HALF_SPEC、CFG80、4 个候选内至少一次生效的
+ * (N = 0..2 无生效者,N = 3 的第 1 个候选生效)。区间随机流的派生方式一变就要按同一挑法重挑。
+ */
+const DETECT_SEED = 'null-sim:detect:3';
 
 function check<T>(prop: fc.IProperty<T>, params: fc.Parameters<T> = FC as fc.Parameters<T>): void {
   const out = fc.check(prop, params);
@@ -140,7 +145,7 @@ describe('分片与整跑', () => {
     estimateAdoptRate({
       source: generatedSource(HALF_SPEC),
       // 与下面 detectionRate 同一组种子与规格(那里断言有生效者,所以这里比的不是两个空列表)
-      seed: 'null-sim:detect',
+      seed: DETECT_SEED,
       reps,
       firstRep,
       c4Bytes: 500,
@@ -171,7 +176,7 @@ describe('分片与整跑', () => {
 });
 
 describe('detectionRate(与功效模拟同签名同语义)', () => {
-  const input = { spec: HALF_SPEC, seed: 'null-sim:detect', reps: 4, c4Bytes: 500 };
+  const input = { spec: HALF_SPEC, seed: DETECT_SEED, reps: 4, c4Bytes: 500 };
   const direct = memo((i) => {
     const random = seededRandom(`${input.seed}:rep:${i}`);
     return simDecide({
