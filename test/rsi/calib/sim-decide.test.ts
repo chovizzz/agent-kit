@@ -193,6 +193,29 @@ describe('判据谓词:绑定边界', () => {
   });
 });
 
+describe('判据谓词:NaN / Infinity 一律不满足', () => {
+  const nan = Number.NaN;
+  it.each([
+    ['treat_sessions', { treat_sessions: nan }, 'sessions_below_min'],
+    ['control_primary_events', { control_primary_events: nan }, 'primary_events_below_min'],
+    ['ci90', { ci90: ci(nan, nan) }, 'primary_ci_too_wide'],
+    ['ci90 Infinity', { ci90: ci(0.2, Infinity) }, 'primary_ci_too_wide'],
+    ['primary_p', { primary_p: nan }, 'primary_not_significant'],
+    ['primary_ci95', { primary_ci95: ci(0.2, nan) }, 'primary_upper_too_high'],
+    ['c1', { c1: ci(0.5, nan) }, 'c1_not_noninferior'],
+    ['c2', { c2: ci(0.5, Infinity) }, 'c2_not_noninferior'],
+    ['c3', { c3: ci(0.5, nan) }, 'c3_not_noninferior'],
+    ['c6', { c6: ci(0, nan) }, 'c6_not_noninferior'],
+    ['control_c3_events', { control_c3_events: nan }, 'c3_events_below_floor'],
+    ['c4_bytes', { c4_bytes: nan }, 'c4_unavailable'],
+    ['c4_bytes Infinity', { c4_bytes: Infinity }, 'c4_exceeded'],
+    ['tool_drop', { tool_drop: nan }, 'toolcalls_unavailable'],
+    ['tool_drop Infinity', { tool_drop: Infinity }, 'toolcalls_drop_too_large'],
+  ] as const)('%s', (_name, over, code) => {
+    expect(judge(over)).toContain(code);
+  });
+});
+
 describe('性质', () => {
   const numArb = fc.double({ min: 0, max: 3, noNaN: true });
   const boundsArb: fc.Arbitrary<Bounds | null> = fc.option(
@@ -404,16 +427,39 @@ describe('simDecide(整套规则)', () => {
     expect(d.harm?.p).not.toBeNull();
   });
 
-  it.each(['primary', 'c1', 'c3', 'retry_chain_max', 'tool_calls', 'complete'] as const)(
-    '负例:缺任一输入(指标缺失:%s)→ 证据不足,不生效',
-    (f) => {
+  it.each(['c2', 'c3', 'c6'] as const)(
+    '变差序贯:处理组 %s 明显恶化 → 对应的 harm 失败码(归因不串位)',
+    (metric) => {
       const { sessions } = baseline();
-      const d = decide(mapSessions(sessions, () => ({ [f]: null })));
-      expect(d.outcome, `缺 ${f}`).toBe('no_adopt');
-      expect(d.reason, `缺 ${f}`).toBe('insufficient_evidence');
-      expect(d.failed.length, `缺 ${f}`).toBeGreaterThan(0);
+      const d = decide(
+        mapSessions(sessions, (s) => {
+          if (s.arm !== 'treat') return {};
+          if (metric === 'c2') return { retry_chain_max: (s.retry_chain_max as number) * 4 + 4 };
+          if (metric === 'c3') return { c3: (s.c3 as number) * 4 + 2 };
+          return { complete: false };
+        }),
+      );
+      expect(d.outcome).toBe('harm');
+      expect(d.reason).toBe(`harm_${metric}`);
+      expect(d.harm?.metric).toBe(metric);
+      expect(d.harm?.p).not.toBeNull();
     },
   );
+
+  it.each([
+    ['primary', 'primary_events_below_min'],
+    ['c1', 'c1_undecidable'],
+    ['c3', 'c3_events_below_floor'],
+    ['retry_chain_max', 'c2_undecidable'],
+    ['tool_calls', 'toolcalls_unavailable'],
+    ['complete', 'c6_undecidable'],
+  ] as const)('负例:缺任一输入(指标缺失:%s)→ 证据不足,失败码 %s', (f, code) => {
+    const { sessions } = baseline();
+    const d = decide(mapSessions(sessions, () => ({ [f]: null })));
+    expect(d.outcome, `缺 ${f}`).toBe('no_adopt');
+    expect(d.reason, `缺 ${f}`).toBe('insufficient_evidence');
+    expect(d.failed, `缺 ${f}`).toContain(code);
+  });
 
   it('负例:两组零事件 → 不生效(证据不足)', () => {
     const { sessions } = baseline();
@@ -470,6 +516,76 @@ describe('simDecide(整套规则)', () => {
       decide(sessions, { config: { bounds: { ...DEFAULT_SIM_CONFIG.bounds, c1_rr: Infinity } } }),
     ).toThrow(RangeError);
     expect(() => decide(bad({ agent: 'codex' as 'claude' }))).toThrow(RangeError);
+  });
+
+  it.each(['c1', 'c3', 'retry_chain_max', 'tool_calls'] as const)(
+    '负例:%s 为负数 / 非整数 / NaN / Infinity → 抛错',
+    (f) => {
+      const { sessions } = baseline();
+      for (const v of [-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+        const input = mapSessions(sessions, (_s, i) => (i === 0 ? { [f]: v } : {}));
+        expect(() => decide(input), `${f}=${v}`).toThrow(RangeError);
+      }
+    },
+  );
+
+  it('负例:complete 非布尔、c4Bytes 为 Infinity → 抛错', () => {
+    const { sessions } = baseline();
+    const input = mapSessions(sessions, (_s, i) =>
+      i === 0 ? { complete: 'yes' as unknown as boolean } : {},
+    );
+    expect(() => decide(input)).toThrow(RangeError);
+    expect(() => decide(sessions, { c4Bytes: Number.POSITIVE_INFINITY })).toThrow(RangeError);
+  });
+
+  it('负例:对照组工具调用全为 0(降幅分母为 0)→ 取不到,不生效', () => {
+    const { sessions } = baseline();
+    const d = decide(mapSessions(sessions, (s) => (s.arm === 'control' ? { tool_calls: 0 } : {})));
+    expect(d.outcome).toBe('no_adopt');
+    expect(d.reason).toBe('insufficient_evidence');
+    expect(d.failed).toContain('toolcalls_unavailable');
+  });
+
+  it('负例:没有任何会话 → 不生效、pending、不查看', () => {
+    const d = decide([]);
+    expect(d.outcome).toBe('no_adopt');
+    expect(d.reason).toBe('pending');
+    expect(d.failed).toEqual(['sessions_below_min']);
+    expect(d.looks).toBe(0);
+  });
+
+  it('C4 越限的早退也如实报告是否到上限', () => {
+    const d = decide(baseline().sessions, { c4Bytes: 1537 });
+    expect(d.reason).toBe('harm_c4');
+    expect(d.cap_reached).toBe(true);
+  });
+
+  it('区间随机流按检查点派生:不同检查点标签互异、首个随机数互异', () => {
+    const labels = new Set<string>();
+    const base = seededRandom('sim-decide:streams');
+    // 宽度门槛设为 0:恒不查看,但每个过了计数门槛的检查点都要构造 90% 区间
+    simDecide({
+      sessions: baseline().sessions.slice(0, 80),
+      random: {
+        seed: base.seed,
+        stream: (label) => {
+          labels.add(label);
+          return base.stream(label);
+        },
+      },
+      c4Bytes: 500,
+      config: { ...cfg, maxWidth90: 0 },
+    });
+    const intervals = [...labels].filter((l) => l.includes('calib-interval:'));
+    const ks = new Set<string>();
+    for (const l of intervals) {
+      const m = /^sim-ci:(\d+):calib-interval:/.exec(l);
+      expect(m, l).not.toBeNull();
+      ks.add(m?.[1] ?? '');
+    }
+    expect(ks.size).toBeGreaterThanOrEqual(2);
+    const firstDraws = intervals.map((l) => base.stream(l).unit());
+    expect(new Set(firstDraws).size).toBe(intervals.length);
   });
 
   it('不到上限、门槛都未满足时:不生效且原因为 pending(不是证据不足的终局)', () => {

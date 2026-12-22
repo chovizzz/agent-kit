@@ -177,6 +177,15 @@ describe('生成器:层人数、可复现、校验', () => {
   });
 });
 
+describe('生成器:伽马混合后的泊松均值有上界', () => {
+  it('μ = 1e6、离散度 1:混合均值超过 1e6 时抛错(不做超长抽样、不截断)', () => {
+    const stream = seededRandom('sim-generate:lambda').stream('x');
+    expect(() => {
+      for (let i = 0; i < 20; i++) sampleCount(1e6, 1, stream);
+    }).toThrow(/泊松均值超出/);
+  });
+});
+
 describe('重抽样器:保持每层两组人数', () => {
   const sessionArb: fc.Arbitrary<SimSession> = fc.record({
     agent: fc.constantFrom('claude' as const, 'pi' as const),

@@ -13,6 +13,7 @@
  *  - 变差序贯(与生产同一份计算):每个检查点对 C1、C2、C3、C6 做单侧置换检验,边界取 OBF 累计 α*(t),每项 α = `ALPHA_PER_METRIC`;越界 → `harm`(不生效)。
  * 分层、统计量、置换、OBF 一律直接调用 `analysis/{strata,stats,permute,math}.ts`,区间一律调用 `calib/interval.ts`,本文件**不另写统计**。
  * 随机源经 {@link AnalysisRandom} 注入,种子写进结果;同种子同输入同结论。缺任一输入(指标缺失、两组零事件)一律「证据不足」,不生效。
+ * 随机流:每个检查点单独派生区间随机源({@link simIntervalRandom}),置换检验的标签带检查点 / 查看序号。
  * 简化(契约未定处):查看节奏按总会话数每 10 个一次;主判据事件与 C3 事件按分层后可用层计;所有会话资格成立。
  */
 import {
@@ -208,6 +209,7 @@ export function protectiveFailures(
   };
   push(noninferior(e.c1, cfg.bounds.c1_rr), 'c1_undecidable', 'c1_not_noninferior');
   push(noninferior(e.c2, cfg.bounds.c2_gmr), 'c2_undecidable', 'c2_not_noninferior');
+  if (Number.isNaN(e.control_c3_events)) out.push('c3_events_below_floor');
   // MUTATION-ANCHOR: sim_c3_floor_ignored
   if (e.control_c3_events < cfg.minControlEventsC3) out.push('c3_events_below_floor');
   else push(noninferior(e.c3, cfg.bounds.c3_rr), 'c3_undecidable', 'c3_not_noninferior');
@@ -222,9 +224,9 @@ export function guardFailures(
   cfg: SimConfig = DEFAULT_SIM_CONFIG,
 ): SimFailure[] {
   const out: SimFailure[] = [];
-  if (c4Bytes === null) out.push('c4_unavailable');
+  if (c4Bytes === null || Number.isNaN(c4Bytes)) out.push('c4_unavailable');
   else if (c4Bytes > cfg.c4LimitBytes) out.push('c4_exceeded');
-  if (toolDrop === null) out.push('toolcalls_unavailable');
+  if (toolDrop === null || Number.isNaN(toolDrop)) out.push('toolcalls_unavailable');
   // MUTATION-ANCHOR: sim_toolcall_drop_ignored
   else if (toolDrop > cfg.toolcallDropMax) out.push('toolcalls_drop_too_large');
   return out;
@@ -366,6 +368,8 @@ function checkSessions(sessions: readonly SimSession[]): void {
       isCount(s.tool_calls)
     ))
       throw new RangeError('simDecide: 计数取值须为非负整数或 null');
+    if (s.complete !== null && typeof s.complete !== 'boolean')
+      throw new RangeError('simDecide: complete 须为布尔或 null');
   }
 }
 
@@ -393,6 +397,14 @@ function c6Units(sessions: readonly SimSession[]): Unit[] {
     if (s.complete !== null)
       out.push({ agent: s.agent, project: '*', arm: s.arm, v: s.complete ? 1 : 0 });
   return out;
+}
+
+/**
+ * 第 `k` 个检查点上区间构造用的随机源:`constructInterval` 按指标取固定标签,不加前缀会让各检查点复用同一串随机数。
+ * 同一检查点的 90% 与 95% 区间**故意**共用(公共随机数,保证两者嵌套)。
+ */
+export function simIntervalRandom(random: AnalysisRandom, k: number): AnalysisRandom {
+  return { seed: random.seed, stream: (label) => random.stream(`sim-ci:${k}:${label}`) };
 }
 
 const boundsOf = (r: IntervalResult): Bounds | null =>
@@ -449,16 +461,6 @@ export function simDecide(input: SimDecideInput): SimDecision {
     look_trace: lookTrace,
   });
 
-  // C4 绝对上限:越限即变差(不看别的)
-  const anyTreat = sessions.some((s) => s.arm === 'treat');
-  if (anyTreat && input.c4Bytes !== null && input.c4Bytes > cfg.c4LimitBytes)
-    return done('harm', 'harm_c4', {
-      looks: 0,
-      checkpoints: 0,
-      capReached: false,
-      harm: { metric: 'c4', k: 0, p: null, boundary: null },
-    });
-
   // 到上限:任一组会话数到 maxPerArm 的那个前缀
   let capLen: number | null = null;
   const seen = { treat: 0, control: 0 };
@@ -469,6 +471,16 @@ export function simDecide(input: SimDecideInput): SimDecision {
       break;
     }
   }
+  // C4 绝对上限:越限即变差(不看别的)
+  const anyTreat = sessions.some((s) => s.arm === 'treat');
+  if (anyTreat && input.c4Bytes !== null && input.c4Bytes > cfg.c4LimitBytes)
+    return done('harm', 'harm_c4', {
+      looks: 0,
+      checkpoints: 0,
+      capReached: capLen !== null,
+      harm: { metric: 'c4', k: 0, p: null, boundary: null },
+    });
+
   const horizon = capLen ?? sessions.length;
   const checkpoints: number[] = [];
   for (let n = cfg.lookEvery; n <= horizon; n += cfg.lookEvery) checkpoints.push(n);
@@ -532,8 +544,10 @@ export function simDecide(input: SimDecideInput): SimDecision {
     }
     const alpha2 = 2 * cfg.alphaLook;
     const primaryUnits = unitsOf(prefix, PICK.primary);
+    // MUTATION-ANCHOR: sim_interval_stream_shared
+    const ciRandom = simIntervalRandom(random, k);
     const ci90 = boundsOf(
-      constructInterval(primaryUnits, 'primary', random, {
+      constructInterval(primaryUnits, 'primary', ciRandom, {
         alpha: INTERVAL_ALPHA_90,
         permutations: cfg.permutations,
       }),
@@ -574,7 +588,7 @@ export function simDecide(input: SimDecideInput): SimDecision {
       stage = primaryPFailures(p, cfg);
       if (stage.length === 0) {
         const ci95 = boundsOf(
-          constructInterval(primaryUnits, 'primary', random, {
+          constructInterval(primaryUnits, 'primary', ciRandom, {
             alpha: alpha2,
             permutations: cfg.permutations,
           }),
@@ -588,7 +602,7 @@ export function simDecide(input: SimDecideInput): SimDecision {
         const c3Events = c3Built.strata.map(cellOf).reduce((a, c) => a + c.s0, 0);
         const interval = (metric: 'c1' | 'c2' | 'c3' | 'c6', units: Unit[]): Bounds | null =>
           boundsOf(
-            constructInterval(units, metric, random, {
+            constructInterval(units, metric, ciRandom, {
               alpha: alpha2,
               permutations: cfg.permutations,
             }),
