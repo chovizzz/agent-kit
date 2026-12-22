@@ -200,6 +200,8 @@ describeObjectConformance({
   // FM08 的 1000 个随机序列在网络模拟器上很慢
   timeoutMs: 3_300_000,
   async lab() {
+    // 上一个用例台的桶此后不再用:逐台清掉,否则上千个桶的文件全压到 afterAll 的清理里(超出钩子时限)
+    await server.reset();
     const bucket = await newBucket();
     return {
       bucket,

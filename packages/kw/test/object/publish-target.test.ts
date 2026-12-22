@@ -174,6 +174,9 @@ describe('M-RS-PROOF-TARGET:证明绑定目标实例', () => {
       [a, { ...proof }, next],
       [other, proof, next],
       [a, proof, { ...next, revision: 1 }],
+      [a, proof, { ...next, generation: 2 }],
+      [a, proof, { ...next, release_id: 'r-g2-v0' }],
+      [a, proof, { ...next, release_sha256: 'f'.repeat(64) }],
     ] as const) {
       const head = await target.pointer.read();
       expect(await outcome(target.pointer.commit(head, n, p as typeof proof))).toMatchObject({
@@ -184,6 +187,34 @@ describe('M-RS-PROOF-TARGET:证明绑定目标实例', () => {
     expect(r.objects.objects.has(KEYS.current)).toBe(false);
     const head = await a.pointer.read();
     expect(await a.pointer.commit(head, next, proof)).toEqual({ fact: 'applied' });
+  });
+  it('另一个目标的后端签发的证明:指针写之前 E_INTERNAL', async () => {
+    const r = objectEnv();
+    const rel = await releaseOf(r, 1);
+    const elsewhere = createObjectBackend({
+      store: r.objects.store(),
+      targetId: `${TARGET_ID}-other`,
+      destination: destinationOf(BUCKET),
+      credentialsPresent: () => true,
+      newNonce: () => 'other',
+    }).target;
+    await elsewhere.writePrefix(rel);
+    const proof = await elsewhere.verify('r-g1-v0', rel.release);
+    const next = {
+      v: 1 as const,
+      release_id: 'r-g1-v0',
+      generation: 1,
+      revision: 0,
+      release_sha256: rel.release.release_sha256,
+      commit_seq: 1,
+    };
+    const a = r.backend().target;
+    const head = await a.pointer.read();
+    expect(await outcome(a.pointer.commit(head, next, proof))).toMatchObject({
+      code: 'E_INTERNAL',
+      reason: 'proof',
+    });
+    expect(r.objects.objects.has(KEYS.current)).toBe(false);
   });
   it('未经本实例 writePrefix 的版本不可核验', async () => {
     const r = objectEnv();
@@ -301,7 +332,28 @@ describe('条件写的次序与条件', () => {
       credentialsPresent: () => true,
       newNonce: () => 'n',
     }).source;
-    expect((await source.readHead()).pointer?.release_id).toBe(rel.release.release_id);
+    const seen = await source.readHead().then(
+      (h) => h.pointer?.release_id,
+      (e: unknown) => String(e),
+    );
+    expect(seen).toBe(rel.release.release_id);
+  });
+  it('分配记录条件写结果不确定:回 unknown,不当成已生效(建与替换两条路)', async () => {
+    for (const absent of [false, true]) {
+      const r = objectEnv({
+        wrap: (s) => ({
+          ...s,
+          createIfAbsent: async (k, b) =>
+            k === KEYS.alloc ? { fact: 'unknown' } : s.createIfAbsent(k, b),
+          replaceIfMatch: async (k, t, b) =>
+            k === KEYS.alloc ? { fact: 'unknown' } : s.replaceIfMatch(k, t, b),
+        }),
+      });
+      if (absent) r.objects.objects.delete(KEYS.alloc);
+      const alloc = r.backend().alloc;
+      const read = await alloc.read();
+      expect(await alloc.write(read.cond, utf8('next'))).toEqual({ fact: 'unknown' });
+    }
   });
   it('M-OBJ-ALLOC-COND:分配记录在读之后被别人改过 -> not_applied,不覆盖', async () => {
     const r = objectEnv();

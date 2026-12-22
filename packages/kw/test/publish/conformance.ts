@@ -843,7 +843,9 @@ export function describePublishConformance(harness: Harness): void {
       const m = r.mirror('m1');
       await m.pull();
       await b.proc({ pid: 101 }).publish({ gen: 2, rev: 0 });
-      await expect(m.pull({ crash: 'during_mirror_install' })).rejects.toBeDefined();
+      expect(await outcome(m.pull({ crash: 'during_mirror_install' }))).toMatchObject({
+        ok: false,
+      });
       expect(m.localPointer()).toBe('r-g1-v0');
       const h = await m.reader().open();
       expect(h.release_id).toBe('r-g1-v0');
@@ -851,7 +853,9 @@ export function describePublishConformance(harness: Harness): void {
       c.checked('old_readable');
       // 期间远端推进,再崩一次:每个边界旧版仍可读,最终收敛
       await b.proc({ pid: 102 }).publish({ gen: 3, rev: 0 });
-      await expect(m.pull({ crash: 'during_mirror_install' })).rejects.toBeDefined();
+      expect(await outcome(m.pull({ crash: 'during_mirror_install' }))).toMatchObject({
+        ok: false,
+      });
       expect(m.localPointer()).toBe('r-g1-v0');
       const h2 = await m.reader().open();
       expect(h2.release_id).toBe('r-g1-v0');
