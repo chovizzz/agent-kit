@@ -7,6 +7,7 @@
  * `import()` 本文件后注入——依赖倒置:钩子入口不认识装配,装配在部署组装处接上。
  */
 import { personalPurgePortFactory } from './assemble-purge.js';
+import { makeViewRefresher } from './assemble-view.js';
 import { assembleWorkerStage, bindWorkerPersonal } from './assemble-worker.js';
 import { runWorker } from './worker.js';
 
@@ -17,7 +18,8 @@ export async function runAssembledWorker(env: Env): Promise<void> {
   // purge 续做点的私有仓库改写端口也在这里注入(W0-33;与个人步同一个部署组装处)
   await runWorker({
     env,
-    personal: bindWorkerPersonal(assembleWorkerStage()),
+    // MUTATION-ANCHOR: view-wired-in-production
+    personal: bindWorkerPersonal(assembleWorkerStage(), makeViewRefresher()),
     purge: personalPurgePortFactory(),
   });
 }
