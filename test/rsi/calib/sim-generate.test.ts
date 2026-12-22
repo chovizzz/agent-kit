@@ -169,6 +169,8 @@ describe('生成器:层人数、可复现、校验', () => {
         r,
       ),
     ).toThrow(RangeError);
+    expect(() => generateSessions({ ...ok, primary: rate(1e7, 1, 0) }, r)).toThrow(RangeError);
+    expect(() => generateSessions({ ...ok, primary: rate(1, 1, 1e-12) }, r)).toThrow(RangeError);
     expect(() =>
       generateSessions({ ...ok, c6: { control_complete: 1.1, treat_complete: 0 } }, r),
     ).toThrow(RangeError);
@@ -235,6 +237,24 @@ describe('重抽样器:保持每层两组人数', () => {
     const out = resampleSessions(input, seededRandom('r'));
     expect(out.filter((s) => s.arm === 'treat').length).toBe(15);
     for (const s of out) expect((s.primary as number) >= 100).toBe(s.arm === 'treat');
+  });
+
+  it('不同种子给出不同的重抽样结果,且确有放回(取值互异的 30 个会话里出现重复)', () => {
+    const input: SimSession[] = Array.from({ length: 30 }, (_x, i) => ({
+      agent: 'claude' as const,
+      project: 'p',
+      arm: i % 2 === 0 ? ('treat' as const) : ('control' as const),
+      primary: i,
+      c1: 0,
+      c3: 0,
+      retry_chain_max: 0,
+      tool_calls: 0,
+      complete: true,
+    }));
+    const a = resampleSessions(input, seededRandom('s1'));
+    const b = resampleSessions(input, seededRandom('s2'));
+    expect(JSON.stringify(a)).not.toBe(JSON.stringify(b));
+    expect(new Set(a.map((s) => s.primary)).size).toBeLessThan(30);
   });
 
   it('空输入得空输出', () => {

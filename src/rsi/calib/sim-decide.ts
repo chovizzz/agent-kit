@@ -36,7 +36,7 @@ import { buildStrata, type Stratum } from '../analysis/strata.js';
 import { ALPHA_PER_METRIC, type Unit } from '../analysis/types.js';
 import { INTERVAL_ALPHA_90 } from './grid.js';
 import { constructInterval, type IntervalResult } from './interval.js';
-import type { SimSession } from './sim-types.js';
+import { SIM_AGENTS, type SimSession } from './sim-types.js';
 
 /** 契约常量的集合(R21-7.1:不可配置)。**仅为模拟的接缝**:校准扫界限 / 用小置换次数跑夹具;缺省全取契约常量 */
 export interface SimConfig {
@@ -293,7 +293,7 @@ export interface LookTrace {
   look: number;
   k: number;
   n: number;
-  /** 本次查看的证据(逐阶段短路:没算到的区间为 `null`,并以 `failed` 为准) */
+  /** 本次查看的证据(逐阶段短路:没算到的字段缺键,以 `failed` 为准) */
   evidence: Partial<LookEvidence>;
   failed: readonly SimFailure[];
   primary_p_label: string;
@@ -306,7 +306,9 @@ export interface SimDecision {
   failed: readonly SimFailure[];
   /** 已做的正向查看次数(0–2) */
   looks: number;
+  /** 按数据排出的检查点总数(计划值,提前退出时大于实际执行到的个数;实际执行到的见 `harm_trace.length`) */
   checkpoints: number;
+  /** 数据里是否有一组到了上限(`maxPerArm`);与「是否执行到上限查看」无关 */
   cap_reached: boolean;
   seed: string;
   harm: {
@@ -341,6 +343,9 @@ function resolveConfig(over: Partial<SimConfig> | undefined): SimConfig {
       throw new RangeError(`simDecide: config.${k} 须为非负整数`);
   if (!(cfg.alphaLook > 0 && cfg.alphaLook < 0.25))
     throw new RangeError('simDecide: config.alphaLook 须在 (0, 0.25) 内');
+  for (const k of ['c1_rr', 'c2_gmr', 'c3_rr', 'c6_pp'] as const)
+    if (!Number.isFinite(cfg.bounds[k]))
+      throw new RangeError(`simDecide: config.bounds.${k} 须为有限数`);
   for (const k of ['maxWidth90', 'betterUpper', 'toolcallDropMax', 'c4LimitBytes'] as const)
     if (!Number.isFinite(cfg[k]) || cfg[k] < 0)
       throw new RangeError(`simDecide: config.${k} 须为非负有限数`);
@@ -351,6 +356,7 @@ const isCount = (x: number | null): boolean => x === null || (Number.isSafeInteg
 
 function checkSessions(sessions: readonly SimSession[]): void {
   for (const s of sessions) {
+    if (!SIM_AGENTS.includes(s.agent)) throw new RangeError('simDecide: 只模拟 claude 与 pi');
     if (s.arm !== 'treat' && s.arm !== 'control') throw new RangeError('simDecide: 未知的组别');
     if (!(
       isCount(s.primary) &&
@@ -415,6 +421,8 @@ export function simDecide(input: SimDecideInput): SimDecision {
   const cfg = resolveConfig(input.config);
   const { sessions, random } = input;
   checkSessions(sessions);
+  if (input.c4Bytes !== null && !(Number.isFinite(input.c4Bytes) && input.c4Bytes >= 0))
+    throw new RangeError('simDecide: c4Bytes 须为非负有限数或 null');
   const base = { seed: random.seed };
   const harmTrace: HarmTrace[] = [];
   const lookTrace: LookTrace[] = [];

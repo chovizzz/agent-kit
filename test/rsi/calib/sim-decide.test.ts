@@ -139,8 +139,8 @@ describe('判据谓词:绑定边界', () => {
   });
 
   it('区间宽度:≤ 0.6 满足;任一端 null 不满足;整体不可判不满足', () => {
-    expect(gateWidthFailures(ci(0.2, 0.8))).toEqual([]);
-    expect(gateWidthFailures(ci(0.2, 0.8001))).toEqual(['primary_ci_too_wide']);
+    expect(gateWidthFailures(ci(0.25, 0.85))).toEqual([]);
+    expect(gateWidthFailures(ci(0.25, 0.8501))).toEqual(['primary_ci_too_wide']);
     expect(gateWidthFailures(ci(null, 0.8))).toEqual(['primary_ci_too_wide']);
     expect(gateWidthFailures(ci(0.2, null))).toEqual(['primary_ci_too_wide']);
     expect(gateWidthFailures(null)).toEqual(['primary_ci_undecidable']);
@@ -349,45 +349,38 @@ describe('simDecide(整套规则)', () => {
     expect(none.reason).toBe('insufficient_evidence');
   });
 
-  it('④ 工具调用降幅 > 40% 恒不生效(处理组每会话 a 次、对照组每会话 5 次,a ≤ 2);恰 40% 仍可生效', () => {
+  it('④ 工具调用降幅 > 40% 恒不生效(处理组每会话 a ∈ {0, 1, 2} 次、对照组每会话 5 次,逐个穷举);恰 40% 仍可生效', () => {
     const { sessions } = baseline();
-    const out = fc.check(
-      fc.property(fc.integer({ min: 0, max: 2 }), (a) => {
-        const d = decide(mapSessions(sessions, (s) => ({ tool_calls: s.arm === 'treat' ? a : 5 })));
-        return d.outcome === 'no_adopt' && d.failed.includes('toolcalls_drop_too_large');
-      }),
-      { ...FC, numRuns: 3 },
-    );
-    expect(out.failed, fc.defaultReportMessage(out) ?? '').toBe(false);
+    for (const a of [0, 1, 2]) {
+      const d = decide(mapSessions(sessions, (s) => ({ tool_calls: s.arm === 'treat' ? a : 5 })));
+      expect(d.outcome, `a=${a}`).toBe('no_adopt');
+      expect(d.failed, `a=${a}`).toContain('toolcalls_drop_too_large');
+    }
     expect(1 - 3 / 5).toBe(0.4);
     const edge = decide(mapSessions(sessions, (s) => ({ tool_calls: s.arm === 'treat' ? 3 : 5 })));
     expect(edge.outcome, JSON.stringify(edge.failed)).toBe('adopt');
   });
 
-  it('④ 保护指标不满足恒不生效:C1 / C3 / C6 被处理组恶化(任意倍数)都不会生效', () => {
+  it('④ 保护指标不满足恒不生效:C1 / C2 / C3 / C6 被处理组恶化(倍数 3 与 6)都不会生效(逐个穷举)', () => {
     const { sessions } = baseline();
-    const out = fc.check(
-      fc.property(
-        fc.constantFrom('c1', 'c3', 'complete'),
-        fc.integer({ min: 3, max: 6 }),
-        (metric, mult) => {
-          const d = decide(
-            mapSessions(sessions, (s) => {
-              if (s.arm !== 'treat') return {};
-              if (metric === 'c1') return { c1: (s.c1 as number) * mult + 1 };
-              if (metric === 'c3') return { c3: (s.c3 as number) * mult + 1 };
-              return { complete: false };
-            }),
-          );
-          return d.outcome !== 'adopt';
-        },
-      ),
-      { ...FC, numRuns: 6 },
-    );
-    expect(out.failed, fc.defaultReportMessage(out) ?? '').toBe(false);
+    for (const metric of ['c1', 'c2', 'c3', 'complete'] as const) {
+      for (const mult of [3, 6]) {
+        const d = decide(
+          mapSessions(sessions, (s) => {
+            if (s.arm !== 'treat') return {};
+            if (metric === 'c1') return { c1: (s.c1 as number) * mult + 1 };
+            if (metric === 'c2')
+              return { retry_chain_max: (s.retry_chain_max as number) * mult + 1 };
+            if (metric === 'c3') return { c3: (s.c3 as number) * mult + 1 };
+            return { complete: false };
+          }),
+        );
+        expect(d.outcome, `${metric} x${mult}`).not.toBe('adopt');
+      }
+    }
   });
 
-  it('变差序贯:处理组 C1 明显恶化 → harm_c1(不是静默不生效),且发生在到上限之前或之时', () => {
+  it('变差序贯:处理组 C1 明显恶化 → harm_c1(不是静默不生效)', () => {
     const { sessions } = baseline();
     const d = decide(
       mapSessions(sessions, (s) => (s.arm === 'treat' ? { c1: (s.c1 as number) * 4 + 2 } : {})),
@@ -450,6 +443,12 @@ describe('simDecide(整套规则)', () => {
     expect(() => decide(bad({ c1: 1.5 }))).toThrow(RangeError);
     expect(() => decide(sessions, { config: { permutations: 0 } })).toThrow(RangeError);
     expect(() => decide(sessions, { config: { alphaLook: 0.5 } })).toThrow(RangeError);
+    expect(() => decide(sessions, { c4Bytes: Number.NaN })).toThrow(RangeError);
+    expect(() => decide(sessions, { c4Bytes: -1 })).toThrow(RangeError);
+    expect(() =>
+      decide(sessions, { config: { bounds: { ...DEFAULT_SIM_CONFIG.bounds, c1_rr: Infinity } } }),
+    ).toThrow(RangeError);
+    expect(() => decide(bad({ agent: 'codex' as 'claude' }))).toThrow(RangeError);
   });
 
   it('不到上限、门槛都未满足时:不生效且原因为 pending(不是证据不足的终局)', () => {

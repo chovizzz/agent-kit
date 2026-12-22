@@ -5,7 +5,10 @@
  */
 import { describe, expect, it } from 'vitest';
 import { RSI_CALIB_MODEL_BOUNDARIES } from '../../../src/contracts/rsi.js';
+import { informationTime, obfCumulativeAlpha } from '../../../src/rsi/analysis/math.js';
 import { seededRandom } from '../../../src/rsi/analysis/rng.js';
+import { ALPHA_PER_METRIC, type Unit } from '../../../src/rsi/analysis/types.js';
+import { constructInterval } from '../../../src/rsi/calib/interval.js';
 import type { AnalysisAgent } from '../../../src/rsi/analysis/types.js';
 import {
   SIM_CHART_WINDOW,
@@ -77,6 +80,43 @@ describe('R21-8.4① 伤害检出(转后 / 转前率比下界 > 1,块 c 的区�
     expect(d.rolled_back).toBe(true);
   });
 
+  it('同输入同统计量:回滚时的下界逐位等于 constructInterval(转后 = 处理侧)在同一前缀、同一水平上的下界', () => {
+    const claude = sessionsOf('claude', { pre: 120, post: 120, c1Post: (i) => 3 * pat(i) });
+    const c = of(run(claude), 'claude');
+    expect(c.cause?.kind).toBe('harm');
+    if (c.cause?.kind !== 'harm') return;
+    const n = c.cause.post_sessions;
+    const units: Unit[] = [
+      ...claude
+        .filter((s) => s.phase === 'pre')
+        .map((s) => ({
+          agent: s.agent,
+          project: s.project,
+          arm: 'control' as const,
+          v: s.c1 as number,
+        })),
+      ...claude
+        .filter((s) => s.phase === 'post')
+        .slice(0, n)
+        .map((s) => ({
+          agent: s.agent,
+          project: s.project,
+          arm: 'treat' as const,
+          v: s.c1 as number,
+        })),
+    ];
+    const base = seededRandom('sim-monitor:t');
+    const boundary = obfCumulativeAlpha(ALPHA_PER_METRIC, informationTime(n, 120));
+    expect(c.cause.boundary).toBe(boundary);
+    const r = constructInterval(
+      units,
+      'c1',
+      { seed: 'x', stream: (label: string) => base.stream(`sim-monitor:claude:${label}`) },
+      { alpha: 2 * boundary, permutations: CFG.permutations },
+    );
+    expect(r.status === 'undecidable' ? null : r.lower).toBe(c.cause.lower);
+  });
+
   it('对称:只有 pi 恶化 → 只回滚 pi', () => {
     const pi = sessionsOf('pi', { pre: 120, post: 120, c1Post: (i) => 3 * pat(i) });
     const d = run([...sessionsOf('claude', { pre: 60, post: 60 }), ...pi]);
@@ -115,7 +155,7 @@ describe('R21-8.4① 伤害检出(转后 / 转前率比下界 > 1,块 c 的区�
     }
   });
 
-  it('负例:C6 完整率只掉 3pp(低于 5pp 界限)→ 不回滚', () => {
+  it('负例:C6 完整率只掉 2.5pp(低于 5pp 界限)→ 不回滚', () => {
     const d = run(
       sessionsOf('claude', {
         pre: 120,

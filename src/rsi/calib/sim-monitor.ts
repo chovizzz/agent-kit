@@ -10,17 +10,23 @@
  * 伤害检出(R21-8.4①,依赖块 c 的区间):转后 ≥ 20 个会话起每 10 个会话查一次(R21-8.5);转前 = 对照侧,转后 = 处理侧,所以 MH 率比 = 转后 / 转前,
  * C6 差值 = 转前 − 转后(与 `analysis/stats.ts` 同向)。序贯与 α 分配同 R21-7.4:信息时间 t = 转后会话数 / 上限,边界取 OBF 累计 α*(t),每项 α = `ALPHA_PER_METRIC`;
  * 区间的双侧水平 = 2 × 边界(单侧边界);C1–C3 区间下界 > 1,或 C6 区间下界 > `RSI_PROTECT_BOUNDS.c6_pp`(5 个百分点)→ 回滚。区间任一端 `null`(unbounded)= 不满足。
- * 优化(与不优化严格等价):点估计不超过阈值时区间下界必不超过阈值(区间包含点估计),不构造;置换类指标在 2·边界 < 2 / (1 + 置换次数) 时
+ * 优化(与不优化严格等价):点估计不超过阈值时区间下界必不超过阈值(区间含最近网格点;率比类的阈值 1 是网格点,C6 留半个步长的余量),不构造;置换类指标在 2·边界 < 2 / (1 + 置换次数) 时
  * 双侧 p 恒大于 2·边界,区间必然两端 unbounded,不构造。
  * 控制图(R21-8.7):监视期 = 转后前 `monitorPostSessions` 个会话,用它估计每会话均值 m 与标准差 s;监视期之后,C1–C3 的 28 会话滚动和超过
- * 28·m + z·√28·s(z = 标准正态 99% 分位,中心极限近似;C2 的取值 = log(1 + retry_chain_max))→ 回滚。窗口与分位是代码常量(契约:「控制图常量为代码常量」)。
+ * 28·m + z·√28·s(z = 标准正态 99% 分位,中心极限近似;C2 的取值 = log(1 + retry_chain_max))→ 回滚(加 1e-9 相对容差防浮点 1 ulp 误报)。
+ * 监视期里某指标全为 0 时阈值为 0,监视期后出现事件即回滚(保守,是该估计式的特性)。窗口与分位是代码常量(契约:「控制图常量为代码常量」)。
  */
-import { RSI_MAX_SESSIONS_PER_ARM, RSI_PROTECT_BOUNDS } from '../../contracts/rsi.js';
+import {
+  RSI_MAX_SESSIONS_PER_ARM,
+  RSI_PERMUTATIONS,
+  RSI_PROTECT_BOUNDS,
+} from '../../contracts/rsi.js';
 import { informationTime, normalUpperQuantile, obfCumulativeAlpha } from '../analysis/math.js';
 import type { AnalysisRandom } from '../analysis/rng.js';
 import { cellOf, statistic, totalValue } from '../analysis/stats.js';
 import { buildStrata } from '../analysis/strata.js';
 import { ALPHA_PER_METRIC, type AnalysisAgent, type Unit } from '../analysis/types.js';
+import { C6_GRID_PP } from './grid.js';
 import { constructInterval } from './interval.js';
 import { SIM_AGENTS } from './sim-types.js';
 
@@ -52,7 +58,7 @@ export interface MonitorConfig {
 }
 
 export const DEFAULT_MONITOR_CONFIG: MonitorConfig = Object.freeze({
-  permutations: 2000,
+  permutations: RSI_PERMUTATIONS,
   maxPost: RSI_MAX_SESSIONS_PER_ARM,
   monitorPostSessions: RSI_MAX_SESSIONS_PER_ARM,
   c6Pp: RSI_PROTECT_BOUNDS.c6_pp,
@@ -160,7 +166,9 @@ function harmLook(
       if (!(statistic('mh_rr', cells) > threshold)) continue;
     } else if (m === 'c2') {
       if (!(statistic('mean_diff', cells) > 0)) continue;
-    } else if (!(statistic('completeness_diff', cells) * 100 > threshold)) continue;
+    } else if (!(statistic('completeness_diff', cells) * 100 + C6_GRID_PP.step / 2 > threshold)) {
+      continue;
+    }
     if (m !== 'c6' && alpha < 2 / (1 + cfg.permutations)) continue;
     const r = constructInterval(units, m, random, { alpha, permutations: cfg.permutations });
     if (r.status === 'undecidable') continue;
@@ -202,11 +210,11 @@ function chartCheck(
     });
     if (vals.length < SIM_CHART_WINDOW) continue;
     armed = true;
-    let sum = 0;
-    for (let i = 0; i < vals.length; i++) {
-      sum += (vals[i] as { v: number }).v;
-      if (i >= SIM_CHART_WINDOW) sum -= (vals[i - SIM_CHART_WINDOW] as { v: number }).v;
-      if (i >= SIM_CHART_WINDOW - 1 && sum > limit)
+    for (let i = SIM_CHART_WINDOW - 1; i < vals.length; i++) {
+      let sum = 0;
+      for (let j = i - SIM_CHART_WINDOW + 1; j <= i; j++) sum += (vals[j] as { v: number }).v;
+      // 浮点容差:基线为常数(标准差 0)时,28 个相同取值的和与 28·均值可差 1 ulp,不能因此误报
+      if (sum > limit + 1e-9 * Math.max(1, Math.abs(limit)))
         return {
           armed,
           cause: {
@@ -229,6 +237,9 @@ export function simMonitor(input: SimMonitorInput): MonitorDecision {
     if (!SIM_AGENTS.includes(s.agent))
       throw new RangeError('simMonitor: 只模拟 claude 与 pi(codex 不模拟)');
     if (s.phase !== 'pre' && s.phase !== 'post') throw new RangeError('simMonitor: 未知的阶段');
+    for (const v of [s.c1, s.c3, s.retry_chain_max])
+      if (v !== null && !(Number.isSafeInteger(v) && v >= 0))
+        throw new RangeError('simMonitor: 计数取值须为非负整数或 null');
   }
   const agents: AgentMonitorResult[] = [];
   for (const agent of SIM_AGENTS) {

@@ -2,7 +2,7 @@
  * V1.5 块 d:合成会话生成器(docs/contracts.md R21-25.6 / R21-7.11)。V1.5 校准用,**不接任何判定**;不得被生产闭包引用。
  *
  * 计数用伽马–泊松(负二项)混合:均值 μ、离散度 φ ≥ 0,方差 = μ + φ·μ²(φ = 0 退化为泊松);伽马的形状 1/φ、尺度 φ·μ。
- * 随机源经 {@link AnalysisRandom} 注入(种子写进结果),每个指标一条独立的随机流;会话顺序 = 各层按人数展开后的 Fisher–Yates 洗牌(时间顺序)。
+ * 随机源经 {@link AnalysisRandom} 注入(同种子同规格逐比特一致;种子由调用方写进自己的结果),每个指标一条独立的随机流;会话顺序 = 各层按人数展开后的 Fisher–Yates 洗牌(时间顺序)。
  * 简化(见 sim-types 的 SIM_MODEL_BOUNDARIES 注):各指标相互独立;每个会话一条 C6 账行。
  */
 import { checkedUnit, type AnalysisRandom, type UnitStream } from '../analysis/rng.js';
@@ -35,6 +35,10 @@ export interface GenSpec {
 }
 
 const MAX_DIRECT_POISSON = 30;
+/** 参数域上限(防 Infinity / 次正规数让伽马采样死循环或泊松无限递归) */
+const MAX_MEAN = 1e6;
+const MIN_DISPERSION = 1e-9;
+const MAX_DISPERSION = 1e6;
 
 function unit(s: UnitStream): number {
   return checkedUnit(s);
@@ -77,9 +81,13 @@ function poisson(mean: number, s: UnitStream): number {
 
 /** 一个负二项计数(均值 mu,离散度 dispersion:方差 = mu + dispersion·mu²) */
 export function sampleCount(mu: number, dispersion: number, s: UnitStream): number {
-  if (!(Number.isFinite(mu) && mu >= 0)) throw new RangeError('sampleCount: 均值须为非负有限数');
-  if (!(Number.isFinite(dispersion) && dispersion >= 0))
-    throw new RangeError('sampleCount: 离散度须为非负有限数');
+  if (!(Number.isFinite(mu) && mu >= 0 && mu <= MAX_MEAN))
+    throw new RangeError('sampleCount: 均值须在 [0, 1e6] 内');
+  if (!(
+    Number.isFinite(dispersion) &&
+    (dispersion === 0 || (dispersion >= MIN_DISPERSION && dispersion <= MAX_DISPERSION))
+  ))
+    throw new RangeError('sampleCount: 离散度须为 0 或在 [1e-9, 1e6] 内');
   if (mu === 0) return 0;
   // MUTATION-ANCHOR: sim_generate_dispersion_ignored
   if (dispersion === 0) return poisson(mu, s);
@@ -92,6 +100,7 @@ function checkRate(name: string, r: RateSpec): void {
     throw new RangeError(`generate: ${name}.control_rate 须为非负有限数`);
   if (!(Number.isFinite(r.rate_ratio) && r.rate_ratio >= 0))
     throw new RangeError(`generate: ${name}.rate_ratio 须为非负有限数`);
+  // 均值与离散度的域由 sampleCount 在抽样时校验(同一份规则);这里只挡 NaN / 负数,保持报错信息指向字段
   if (!(Number.isFinite(r.dispersion) && r.dispersion >= 0))
     throw new RangeError(`generate: ${name}.dispersion 须为非负有限数`);
 }
