@@ -19,13 +19,19 @@ export type WireCredential = { name: string; value: string };
 export type TransportErrorKind =
   'network' | 'aborted' | 'body_too_large' | 'insecure_origin' | 'bad_request';
 
-/** 只带 kind(固定消息):不得携带底层错误文本,底层错误可能回显请求头(含凭据)。 */
+/**
+ * 只带 kind(固定消息):不得携带底层错误文本,底层错误可能回显请求头(含凭据)。
+ * `notSent`(§19.26-ng,只增):`true` 仅当传输层**可证明**请求体一个字节都未写出(连接 / TLS 握手完成之前失败,或零连接的本地拒绝);
+ * 缺省 `false` = 可能已写出(拿不准一律 false)。`kind` 集合不变。
+ */
 export class TransportError extends Error {
   readonly kind: TransportErrorKind;
-  constructor(kind: TransportErrorKind) {
+  readonly notSent: boolean;
+  constructor(kind: TransportErrorKind, opts?: { notSent?: boolean }) {
     super(`transport:${kind}`);
     this.name = 'TransportError';
     this.kind = kind;
+    this.notSent = opts?.notSent === true;
   }
 }
 

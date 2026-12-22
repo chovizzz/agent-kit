@@ -19,7 +19,7 @@ import type { SecretSource as SecFn, WireCodec } from '../ports/wire.js';
 import { checkDispatch } from './dispatch.js';
 import type { BypassReport } from './dispatch.js';
 import { WIRE_OVERHEAD_BYTES, envelopeBound, maxModelBytes, roleModelNames } from './wire-bound.js';
-import { UNKNOWN, protocolError } from './wire-common.js';
+import { NOT_SENT, UNKNOWN, protocolError } from './wire-common.js';
 
 /**
  * 请求体里除 system / user 文本之外的固定开销的上界。常量只此一份(`wire-bound.ts`:`kw build --estimate` 对 real 语料的
@@ -79,11 +79,17 @@ export function createHttpModelAdapter(d: HttpModelAdapterDeps): ModelAdapter {
       return d.codec.decode(res);
     } catch (e) {
       if (e instanceof TransportError) {
+        // §19.26-ng:只有传输层明确声明「未写出」才带 not_sent;其余(含 notSent 非真值)保持 unknown
+        // MUTATION-ANCHOR: M-NETGUARD-ADAPTER-MAP(不看 notSent / 恒带 not_sent -> 已写出后的网络失败按 0 结算)
+        const usage = e.notSent === true ? NOT_SENT : UNKNOWN;
         switch (e.kind) {
           case 'network':
-            return { kind: 'retryable', cause: 'network', usage: UNKNOWN };
+            return { kind: 'retryable', cause: 'network', usage };
           case 'aborted':
             return timeout;
+          case 'bad_request':
+          case 'insecure_origin':
+            return protocolError(e.kind, usage);
           default:
             return protocolError(e.kind);
         }
