@@ -7,7 +7,11 @@
  *  - 行 = `RsiEvalJournalLineSchema`(严格对象;无正向字段、正文、路径、项目键、时间戳):写前、读后都过一遍 schema。
  *  - 决策路径(`analysis/**` 其余文件、`personal/**`、`canary/**`)不得引用本模块;读口只给校准报告(块 h)用。
  */
-import { RsiEvalJournalLineSchema, type RsiEvalJournalLine } from '../../contracts/rsi.js';
+import {
+  RsiCandidateIdSchema,
+  RsiEvalJournalLineSchema,
+  type RsiEvalJournalLine,
+} from '../../contracts/rsi.js';
 import { canonicalJsonLine } from '../../io/canonical-json.js';
 import type { LookResult } from './analyze.js';
 import type { AnalysisOutcome } from './run.js';
@@ -23,7 +27,8 @@ export type JournalFailureCause = 'build' | 'read' | 'append';
 /** 审计端口:记一条 `journal_write_failed`(审计 detail;不是稳定码、不改退出码)。只带候选 id 与失败阶段,不带原因文本 */
 export interface JournalAuditPort {
   journalWriteFailed(info: {
-    candidate_id: string;
+    /** `cause = build` 且 id 未过 `RsiCandidateIdSchema` 时为 `null`(不透传原始文本) */
+    candidate_id: string | null;
     cause: JournalFailureCause;
   }): Promise<void> | void;
 }
@@ -46,7 +51,7 @@ const lastValidLook = (looks: readonly LookResult[]): LookResult | null => {
 /**
  * 分析产出 → 一行(R21-25.3:最后一次有效查看)。`unavailable` / `paused` / 无有效查看 → `null`(不写)。
  * 产出形状不合 schema(如指标缺项)→ 抛错,由 sink 记 `journal_write_failed`。
- * `arms`:本段(当前背景段)的有观测会话数与主判据事件数,取分析产出时的值。
+ * `arms`:该次查看前缀上、与主判据同一批分层数据的会话数 / 事件数(`LookResult.arms`),不随后续会话变化。
  */
 export function buildJournalLine(
   candidateId: string,
@@ -72,10 +77,8 @@ export function buildJournalLine(
     info_time: look.t,
     plan_version: a.plan_version,
     metrics: { c1: metric('c1'), c2: metric('c2'), c3: metric('c3'), c6: metric('c6') },
-    arms: {
-      treat: { sessions: a.treat_observed, events: a.primary.treat_events },
-      control: { sessions: a.control_observed, events: a.primary.control_events },
-    },
+    // MUTATION-ANCHOR journal_arms_whole_segment: 改回取整段 a.treat_observed / a.primary 计数(不随该次查看前缀)
+    arms: look.arms,
   });
 }
 
@@ -142,7 +145,10 @@ export function makeJournalSink(file: JournalFilePort, audit: JournalAuditPort):
     } catch {
       // MUTATION-ANCHOR journal_sink_rethrows: 在本 catch 末尾 throw(sink 违约抛错)
       try {
-        await audit.journalWriteFailed({ candidate_id: candidateId, cause });
+        await audit.journalWriteFailed({
+          candidate_id: RsiCandidateIdSchema.safeParse(candidateId).success ? candidateId : null,
+          cause,
+        });
       } catch {
         /* 审计也写不了:吞掉,日志是旁路 */
       }

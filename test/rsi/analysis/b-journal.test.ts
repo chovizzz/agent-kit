@@ -24,6 +24,11 @@ import {
 } from '../../../src/rsi/analysis/journal.js';
 import type { AnalysisOutcome } from '../../../src/rsi/analysis/run.js';
 import { readTextSync } from '../../../src/io/read-fs.js';
+import { analyzeSegment, DEFAULT_ANALYSIS_CONFIG } from '../../../src/rsi/analysis/analyze.js';
+import { seededRandom } from '../../../src/rsi/analysis/rng.js';
+import { canonicalJsonLine } from '../../../src/io/canonical-json.js';
+import { alternating, assembled } from './w6-fixture.js';
+import { loadTree } from '../calib/inert-fs.js';
 import { REPO_ROOT } from '../../helpers/tmp.js';
 import * as path from 'node:path';
 
@@ -38,13 +43,15 @@ interface LookSpec {
   boundary: number;
   t: number;
 }
-function look(k: number, s: LookSpec): SegmentAnalysis['looks'][number] {
+function look(k: number, s: LookSpec, o: OutSpec): SegmentAnalysis['looks'][number] {
   return {
     k,
     observed: k * 20,
     control_observed: k * 10,
     t: s.t,
     valid: s.valid,
+    // 该次查看前缀的计数:随 k 变化,且与整段计数(下面 +1000)不同
+    arms: armsFor(o, k),
     metrics: METRIC_NAMES.map((metric) => ({
       metric,
       status: s.valid ? 'tested' : 'insufficient',
@@ -59,6 +66,10 @@ function look(k: number, s: LookSpec): SegmentAnalysis['looks'][number] {
     })),
   } as SegmentAnalysis['looks'][number];
 }
+const armsFor = (o: OutSpec, k: number) => ({
+  treat: { sessions: o.treat + k, events: o.te + k },
+  control: { sessions: o.control + k, events: o.ce + k },
+});
 interface OutSpec {
   kind: 'harm' | 'no_harm' | 'no_decision' | 'unavailable' | 'paused';
   cid: number;
@@ -77,11 +88,16 @@ function outcomeOf(s: OutSpec): AnalysisOutcome {
     kind: s.kind,
     plan_version: 1,
     positive: 'not_decidable',
-    looks: s.looks.map((l, i) => look(i + 1, l)),
+    looks: s.looks.map((l, i) => look(i + 1, l, s)),
     sensitivity: Array.from({ length: s.segs }, (_x, i) => ({ run: i })),
-    treat_observed: s.treat,
-    control_observed: s.control,
-    primary: { rr: null, treat_events: s.te, control_events: s.ce, insufficient: false },
+    treat_observed: s.treat + 1000,
+    control_observed: s.control + 1000,
+    primary: {
+      rr: null,
+      treat_events: s.te + 1000,
+      control_events: s.ce + 1000,
+      insufficient: false,
+    },
   } as unknown as SegmentAnalysis;
   return { kind: s.kind, analysis, audit: {} as never };
 }
@@ -157,6 +173,7 @@ describe('buildJournalLine', () => {
     ce: 9,
   };
   it('取最后一次有效查看;段序号 = 更早段数;arms 为本段计数', () => {
+    expect(() => buildJournalLine(cidOf(1), outcomeOf(base))).not.toThrow();
     const line = buildJournalLine(cidOf(1), outcomeOf(base));
     expect(line).toEqual({
       schema_version: 1,
@@ -168,19 +185,22 @@ describe('buildJournalLine', () => {
       metrics: Object.fromEntries(
         METRIC_NAMES.map((m) => [m, { status: 'tested', p: 0.6, boundary: 0.02 }]),
       ),
-      arms: { treat: { sessions: 40, events: 5 }, control: { sessions: 38, events: 9 } },
+      arms: { treat: { sessions: 42, events: 7 }, control: { sessions: 40, events: 11 } },
     });
   });
   for (const kind of ['harm', 'no_harm', 'no_decision'] as const) {
     it(`${kind} 照写一行(旁路记录与判定结果无关)`, () => {
+      expect(() => buildJournalLine(cidOf(1), outcomeOf({ ...base, kind }))).not.toThrow();
       expect(buildJournalLine(cidOf(1), outcomeOf({ ...base, kind }))).not.toBeNull();
     });
   }
   it('unavailable / paused / 无有效查看不写', () => {
     for (const kind of ['unavailable', 'paused'] as const) {
+      expect(() => buildJournalLine(cidOf(1), outcomeOf({ ...base, kind }))).not.toThrow();
       expect(buildJournalLine(cidOf(1), outcomeOf({ ...base, kind }))).toBeNull();
     }
     const none = { ...base, looks: base.looks.map((l) => ({ ...l, valid: false })) };
+    expect(() => buildJournalLine(cidOf(1), outcomeOf(none))).not.toThrow();
     expect(buildJournalLine(cidOf(1), outcomeOf(none))).toBeNull();
     expect(buildJournalLine(cidOf(1), outcomeOf({ ...base, looks: [] }))).toBeNull();
   });
@@ -189,6 +209,7 @@ describe('buildJournalLine', () => {
   });
   it('行的键集合恰为契约集合:不含路径 / 项目键 / 时间戳 / 正文 / 正向字段', () => {
     const line = buildJournalLine(cidOf(1), outcomeOf(base));
+    expect(() => buildJournalLine(cidOf(1), outcomeOf(base))).not.toThrow();
     const keys = new Set<string>();
     const walk = (v: unknown): void => {
       if (typeof v !== 'object' || v === null) return;
@@ -304,8 +325,12 @@ describe('makeJournalSink', () => {
           const audit = new Audit(auditThrows);
           const sink = makeJournalSink(f, audit);
           for (const s of seq) {
-            const r = await sink.record(cidOf(s.cid), outcomeOf(s)); // 不得 reject
-            if (r !== undefined) return false;
+            try {
+              const r = await sink.record(cidOf(s.cid), outcomeOf(s)); // 不得 reject
+              if (r !== undefined) return false;
+            } catch {
+              return false;
+            }
           }
           if (fault === 'read_throws' || fault === 'append_throws') {
             // 每个应写的产出各记一次失败(同键不会因为失败而被「已写」跳过);没有行落盘
@@ -337,8 +362,14 @@ describe('makeJournalSink', () => {
       ['none', 'bad id', 'build'],
     ] as const) {
       const audit = new Audit();
-      await makeJournalSink(new MemFile(fault), audit).record(cid, o);
-      expect(audit.failed, fault).toEqual([{ candidate_id: cid, cause }]);
+      await expect(
+        makeJournalSink(new MemFile(fault), audit).record(cid, o),
+        fault,
+      ).resolves.toBeUndefined();
+      // build 阶段且 id 不合 schema:不透传原始文本
+      expect(audit.failed, fault).toEqual([
+        { candidate_id: cause === 'build' ? null : cid, cause },
+      ]);
     }
   });
 
@@ -431,9 +462,12 @@ describe('旁路不变量:sink 抛错 / 慢 / 丢写时调用点结果与无 sin
       const out = await fc.check(
         fc.asyncProperty(seqArb, async (seq) => {
           const bare = await stepWith(undefined, seq);
-          const withSink = await stepWith(mk(), seq);
-          expect(withSink).toEqual(bare);
-          return true;
+          try {
+            const withSink = await stepWith(mk(), seq);
+            return JSON.stringify(withSink) === JSON.stringify(bare);
+          } catch {
+            return false;
+          }
         }),
         { seed: SEED, numRuns: NUM_RUNS },
       );
@@ -458,11 +492,13 @@ describe('旁路不变量:sink 抛错 / 慢 / 丢写时调用点结果与无 sin
       te: 0,
       ce: 0,
     });
-    await flushJournal(sink, [
-      { id: cidOf(1), o },
-      { id: cidOf(2), o },
-      { id: cidOf(3), o },
-    ]);
+    await expect(
+      flushJournal(sink, [
+        { id: cidOf(1), o },
+        { id: cidOf(2), o },
+        { id: cidOf(3), o },
+      ]),
+    ).resolves.toBeUndefined();
     expect(seen).toEqual([cidOf(1), cidOf(2), cidOf(3)]);
   });
 });
@@ -497,5 +533,163 @@ describe('assemble-personal.ts 调用点:只有一处,排在所有转移之后',
   it('sink 不进任何转移 / 回滚写适配器的参数', () => {
     expect(body).not.toMatch(/rollback\([^)]*journal/i);
     expect(body).not.toMatch(/onAnalysisOutcome\([^)]*journal/i);
+  });
+});
+
+// ---------------------------------------------------------------- arms 取该次查看前缀(真实分析核心)
+describe('arms = 最后有效查看前缀上、与主判据同一批分层数据的计数', () => {
+  const analyze = (n: number, f: (i: number, arm: 'treat' | 'control') => number) =>
+    analyzeSegment({
+      assembled: assembled(
+        alternating(n, (i, arm) => {
+          const v = f(i, arm);
+          return { c1: v, primary: v };
+        }),
+      ),
+      random: seededRandom('b-journal'),
+      c4Bytes: 100,
+      config: { ...DEFAULT_ANALYSIS_CONFIG, permutations: 200 },
+    });
+  const outcomeFrom = (a: ReturnType<typeof analyze>): AnalysisOutcome => ({
+    kind: a.kind,
+    analysis: a,
+    audit: {} as never,
+  });
+  /** 独立口径:前 prefix 个会话(偶数序号 control、奇数 treat,同一项目一层) */
+  const expectArms = (prefix: number, f: (i: number, arm: 'treat' | 'control') => number) => {
+    const r = {
+      treat: { sessions: 0, events: 0 },
+      control: { sessions: 0, events: 0 },
+    };
+    for (let i = 0; i < prefix; i++) {
+      const arm = i % 2 === 0 ? 'control' : 'treat';
+      r[arm].sessions++;
+      r[arm].events += f(i, arm);
+    }
+    return r;
+  };
+  const f = (i: number, arm: 'treat' | 'control') => (arm === 'treat' ? 2 : i % 4 === 0 ? 1 : 0);
+
+  it('尾段会话:25 个会话、每 10 个一次查看 → 行是第 2 次查看(前缀 20),不计尾部 5 个', () => {
+    const a = analyze(25, f);
+    const line = buildJournalLine(cidOf(1), outcomeFrom(a)) as NonNullable<
+      ReturnType<typeof buildJournalLine>
+    >;
+    expect(line.look_k).toBe(2);
+    expect(line.arms).toEqual(expectArms(20, f));
+  });
+  it('harm 早停:行的 look_k 是越界那次,会话数是该前缀而不是整段 120', () => {
+    const a = analyze(120, f);
+    expect(a.kind).toBe('harm');
+    const line = buildJournalLine(cidOf(1), outcomeFrom(a)) as NonNullable<
+      ReturnType<typeof buildJournalLine>
+    >;
+    expect(line.look_k).toBe(a.harm?.k);
+    expect(line.arms).toEqual(expectArms(line.look_k * 10, f));
+    expect(line.arms.treat.sessions + line.arms.control.sessions).toBeLessThan(120);
+  });
+  it('末查看无效回退:行取更早的有效查看的计数(分析核心的查看序列单调,这里用该核心给的 looks 改末项为无效)', () => {
+    const a = analyze(30, f);
+    const looks = a.looks.map((l, i) => (i === a.looks.length - 1 ? { ...l, valid: false } : l));
+    const line = buildJournalLine(cidOf(1), outcomeFrom({ ...a, looks })) as NonNullable<
+      ReturnType<typeof buildJournalLine>
+    >;
+    expect(line.look_k).toBe(a.looks.length - 1);
+    expect(line.arms).toEqual(expectArms((a.looks.length - 1) * 10, f));
+  });
+  it('属性:同键重放逐字节相同——同一查看之后再多的会话,行不变', async () => {
+    const out = await fc.check(
+      fc.property(
+        fc.array(fc.integer({ min: 0, max: 3 }), { minLength: 40, maxLength: 40 }),
+        fc.integer({ min: 2, max: 3 }),
+        fc.integer({ min: 0, max: 9 }),
+        fc.integer({ min: 0, max: 9 }),
+        (vals, d, r1, r2) => {
+          const g = (i: number) => vals[i] as number;
+          const lineAt = (n: number): string => {
+            const a = analyze(n, (i) => g(i));
+            const l = buildJournalLine(cidOf(1), outcomeFrom(a));
+            return l === null ? 'null' : canonicalJsonLine(l);
+          };
+          return lineAt(10 * d + r1) === lineAt(10 * d + r2);
+        },
+      ),
+      { seed: SEED, numRuns: 40 },
+    );
+    expect(out.failed, fc.defaultReportMessage(out) ?? '').toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------- 决策路径 / 生产闭包不引用读口
+const JOURNAL_IMPORT =
+  /import\s+(type\s+)?\{([^}]*)\}\s+from\s+'([^']*\/journal(?:-file)?(?:\.js)?)'/g;
+const ALLOWED_IN_ASSEMBLE = new Set(['flushJournal', 'JournalSink']);
+const SCOPE = /^src\/rsi\/(analysis\/|personal\/|canary\/|worker[^/]*\.ts$|hook-entry\.ts$|l0\/)/;
+const OWN = /^src\/rsi\/analysis\/journal(?:-file)?\.ts$/;
+/** 违规:范围内的文件(日志自己除外)任何 import 日志模块;assemble-personal 只许 flushJournal / JournalSink */
+function journalImportOffenders(sources: ReadonlyMap<string, string>): string[] {
+  const bad = new Set<string>();
+  for (const [file, text] of sources) {
+    if (OWN.test(file)) continue;
+    const isAssemble = file === 'src/rsi/assemble-personal.ts';
+    if (!isAssemble && !SCOPE.test(file)) continue;
+    // 任何指向日志模块的说明符(命名 / 命名空间 / 默认 / 动态导入 / 再导出)
+    if (!SPEC.test(text)) continue;
+    if (!isAssemble) {
+      bad.add(file);
+      continue;
+    }
+    // assemble-personal:只许 `import { flushJournal, type JournalSink } from …`
+    const named = [...text.matchAll(JOURNAL_IMPORT)];
+    const specCount = [...text.matchAll(new RegExp(SPEC.source, 'g'))].length;
+    const okNames = named.every((m) =>
+      (m[2] as string)
+        .split(',')
+        .map((x) => x.trim().replace(/^type\s+/, ''))
+        .filter((x) => x !== '')
+        .every((n) => ALLOWED_IN_ASSEMBLE.has(n)),
+    );
+    if (named.length !== specCount || !okNames) bad.add(file);
+  }
+  return [...bad].sort();
+}
+const SPEC = /(?:from\s+|import\s*\(\s*|require\(\s*)'[^']*\/journal(?:-file)?(?:\.js)?'/;
+describe('日志读口不被决策路径 / worker / hook-entry 引用', () => {
+  it('真实树:无违规;assemble-personal 只导入 flushJournal 与 JournalSink', async () => {
+    const src = await loadTree(REPO_ROOT, 'src');
+    expect([...src.keys()].some((k) => k === 'src/rsi/analysis/journal.ts')).toBe(true);
+    expect(journalImportOffenders(src)).toEqual([]);
+  });
+  it('负例:内存源串里各类违规都被抓到', () => {
+    const imp = (n: string, from = '../analysis/journal.js') =>
+      `import { ${n} } from '${from}';\nexport const x = ${n.split(',')[0]?.trim()};\n`;
+    const bad = journalImportOffenders(
+      new Map([
+        ['src/rsi/personal/a.ts', imp('readJournal')],
+        ['src/rsi/canary/b.ts', imp('parseJournal')],
+        ['src/rsi/worker-entry.ts', imp('makeJournalFilePort', './analysis/journal-file.js')],
+        ['src/rsi/hook-entry.ts', imp('readJournal', './analysis/journal.js')],
+        ['src/rsi/analysis/run.ts', imp('buildJournalLine', './journal.js')],
+        ['src/rsi/assemble-personal.ts', imp('flushJournal, readJournal', './analysis/journal.js')],
+        ['src/rsi/personal/ok.ts', 'export const y = 1;\n'],
+      ]),
+    );
+    expect(bad).toEqual([
+      'src/rsi/analysis/run.ts',
+      'src/rsi/assemble-personal.ts',
+      'src/rsi/canary/b.ts',
+      'src/rsi/hook-entry.ts',
+      'src/rsi/personal/a.ts',
+      'src/rsi/worker-entry.ts',
+    ]);
+    const okAssemble = journalImportOffenders(
+      new Map([
+        [
+          'src/rsi/assemble-personal.ts',
+          "import { flushJournal, type JournalSink } from './analysis/journal.js';\n",
+        ],
+      ]),
+    );
+    expect(okAssemble).toEqual([]);
   });
 });

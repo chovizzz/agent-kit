@@ -90,9 +90,11 @@ describe('journal-file(真实文件系统)', () => {
     await expect(port.append('x\n')).rejects.toThrow();
     await expect(port.read()).rejects.toThrow(/journal_unsafe/);
     const failed: string[] = [];
-    await makeJournalSink(port, {
-      journalWriteFailed: (i) => void failed.push(i.cause),
-    }).record(CID, OUTCOME);
+    await expect(
+      makeJournalSink(port, {
+        journalWriteFailed: (i) => void failed.push(i.cause),
+      }).record(CID, OUTCOME),
+    ).resolves.toBeUndefined();
     expect(failed).toEqual(['read']);
     expect(await readText(target)).toBe('');
   });

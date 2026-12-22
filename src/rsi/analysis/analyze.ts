@@ -84,6 +84,14 @@ export interface LookResult {
   /** 至少有一项真正做了检验(R21-7.4a:无层可用 = 本次不判定、不消耗 α) */
   valid: boolean;
   metrics: readonly MetricLook[];
+  /**
+   * 该次查看前缀上、与主判据(`primaryReport`)同一批分层数据的各组会话数 / 事件数(分层剔除后;评估日志 R21-25.2 的 `arms` 取这里,
+   * 同键重放不随后续会话漂移)。只增字段,不参与任何判定。
+   */
+  arms: {
+    treat: { sessions: number; events: number };
+    control: { sessions: number; events: number };
+  };
 }
 
 export interface C6WorstCase {
@@ -287,6 +295,24 @@ function primaryReport(sessions: readonly ObservedSession[]): PrimaryReport {
   };
 }
 
+function armsOf(sessions: readonly ObservedSession[]): LookResult['arms'] {
+  const built = buildStrata(
+    sessions.map((x): Unit => ({
+      agent: x.agent,
+      project: x.project_key,
+      arm: x.arm,
+      v: x.primary,
+    })),
+  );
+  const cells = built.strata.map(cellOf);
+  const sum = (f: (c: (typeof cells)[number]) => number): number =>
+    cells.reduce((a, c) => a + f(c), 0);
+  return {
+    treat: { sessions: sum((c) => c.n1), events: sum((c) => c.s1) },
+    control: { sessions: sum((c) => c.n0), events: sum((c) => c.s0) },
+  };
+}
+
 function sensitivityOf(
   run: number,
   fp: string,
@@ -367,6 +393,7 @@ export function analyzeSegment(input: AnalyzeInput): SegmentAnalysis {
       t,
       valid: metrics.some((m) => m.status === 'tested'),
       metrics,
+      arms: armsOf(elig),
     };
     looks.push(look);
     const hit = metrics.find((m) => m.crossed);
