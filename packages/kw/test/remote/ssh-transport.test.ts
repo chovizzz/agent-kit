@@ -18,9 +18,11 @@ import {
   sshEnvOf,
 } from '../../src/remote/ssh-transport.js';
 import type { SpawnPort, Spawned, SshDest } from '../../src/remote/ssh-transport.js';
-import { sha256Hex } from '../../src/util/hash.js';
+import { canonicalJson, sha256Hex, utf8 } from '../../src/util/hash.js';
+import { outcome } from '../helpers/outcome.js';
 import { holds } from '../helpers/prop.js';
 import { makePubEnv } from '../helpers/pub-env.js';
+import { settled } from '../helpers/settled.js';
 import {
   REMOTE_DIR,
   after,
@@ -426,7 +428,10 @@ describe('提交:不确定与会话绑定(§20.7 / FM12)', () => {
     const { b, head, proof, next } = await prepared(c.spawn);
     c.arm();
     // MUTATION-ANCHOR(测试侧): M-SSH-COMMIT-UNKNOWN
-    expect(await b.target.pointer.commit(head, next, proof)).toEqual({ fact: 'unknown' });
+    expect(await settled(b.target.pointer.commit(head, next, proof))).toEqual({
+      ok: true,
+      value: { fact: 'unknown' },
+    });
     expect((await b.source.readHead()).pointer).toBeNull();
   });
 
@@ -434,7 +439,10 @@ describe('提交:不确定与会话绑定(§20.7 / FM12)', () => {
     const c = cutAtCommit('response');
     const { b, head, proof, next } = await prepared(c.spawn);
     c.arm();
-    expect(await b.target.pointer.commit(head, next, proof)).toEqual({ fact: 'unknown' });
+    expect(await settled(b.target.pointer.commit(head, next, proof))).toEqual({
+      ok: true,
+      value: { fact: 'unknown' },
+    });
     expect((await b.source.readHead()).pointer).toMatchObject({ commit_seq: 1 });
   });
 
@@ -473,6 +481,58 @@ describe('提交:不确定与会话绑定(§20.7 / FM12)', () => {
       await codeOf(one.b.target.pointer.commit(one.head, { ...one.next, revision: 9 }, one.proof)),
     ).toEqual({ code: 'E_INTERNAL', reason: 'proof' });
     expect((await one.b.target.pointer.commit(one.head, one.next, one.proof)).fact).toBe('applied');
+  });
+
+  it('next 与证明任一分量不符 -> E_INTERNAL{proof},不发 commit 帧', async () => {
+    const fs = remoteMachine();
+    initMem(fs);
+    const inner = inprocSpawn(() => remoteDeps(fs));
+    const ops: string[] = [];
+    const spawn: SpawnPort = (file, args, env) => {
+      const p = inner.spawn(file, args, env);
+      const dec = new FrameDecoder();
+      return {
+        ...p,
+        write: (b) => {
+          for (const f of dec.push(b)) ops.push(String(f.header['op']));
+          p.write(b);
+        },
+      };
+    };
+    const { b, head, proof, next } = await prepared(spawn);
+    const overs: Array<Partial<Pointer>> = [
+      { release_id: `${next.release_id}x` },
+      { release_sha256: sha256Hex('other') },
+      { generation: next.generation + 1 },
+      { revision: next.revision + 1 },
+    ];
+    // MUTATION-ANCHOR(测试侧): M-SSH-PROOF-BIND(逐分量)
+    for (const over of overs)
+      expect({
+        over,
+        got: await outcome(b.target.pointer.commit(head, { ...next, ...over }, proof)),
+      }).toEqual({ over, got: { ok: false, code: 'E_INTERNAL', reason: 'proof' } });
+    expect(ops.filter((op) => op === 'commit')).toEqual([]);
+    // 正例:同一证明配原 next 可提交,且确实经过这条记录帧的通道
+    expect((await b.target.pointer.commit(head, next, proof)).fact).toBe('applied');
+    expect(ops.filter((op) => op === 'commit')).toEqual(['commit']);
+  });
+
+  it('分配记录比较交换:读后记录被别的会话改写 -> 旧令牌写 not_applied,记录保持对方的值', async () => {
+    const fs = remoteMachine();
+    initMem(fs);
+    const inner = inprocSpawn(() => remoteDeps(fs));
+    const one = createSshBackend({ dest: DEST, spawn: inner.spawn, env: {}, after });
+    const two = createSshBackend({ dest: DEST, spawn: inner.spawn, env: {}, after });
+    const record = (n: number): Uint8Array =>
+      utf8(canonicalJson({ v: 1, generation_last: n, revisions: {} }));
+    const stale = await one.alloc.read();
+    const fresh = await two.alloc.read();
+    expect(await two.alloc.write(fresh.cond, record(7))).toEqual({ fact: 'applied' });
+    // MUTATION-ANCHOR(测试侧): M-SSH-ALLOC-CAS
+    expect(await one.alloc.write(stale.cond, record(3))).toEqual({ fact: 'not_applied' });
+    const now = (await two.alloc.read()).record;
+    expect(new TextDecoder().decode(now as Uint8Array)).toBe(new TextDecoder().decode(record(7)));
   });
 
   it('进程内全程:读 -> 暂存 -> 落前缀 -> 核验 -> 提交 -> 读回逐字节相同', async () => {
