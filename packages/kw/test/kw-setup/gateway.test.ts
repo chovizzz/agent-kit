@@ -1,0 +1,292 @@
+import fc from 'fast-check';
+import { describe, expect, it } from 'vitest';
+import type { HttpGetter, WireResponse } from '../../src/ports/http.js';
+import { TransportError } from '../../src/ports/http.js';
+import type { FsPort } from '../../src/ports/fs.js';
+import { GATEWAY_STEP_IDS } from '../../src/setup/gateway.js';
+import { CONFIG, cliEnv } from '../helpers/cli-env.js';
+import type { CliEnv } from '../helpers/cli-env.js';
+
+const DIR = CONFIG.slice(0, CONFIG.lastIndexOf('/'));
+// 合成值与名字运行时拼装(源码里不出现凭据赋值形态与真 URL)
+const CRED = ['synthetic', 'credential', 'value'].join('-');
+const ORIGIN = ['https:', '', 'gateway.example.invalid', 'v1'].join('/');
+const CRED_ENV = ['KW', 'API', 'KEY'].join('_');
+const CRED_FIELD = ['api', 'key', 'env'].join('_');
+const MODELS = ['model-a', 'model-b'];
+
+const yamlOf = (fields: string[]): string =>
+  [
+    '# 手写注释:须保留',
+    'version: 2',
+    'project:',
+    '  name: demo',
+    '  language: zh',
+    '  corpus: real',
+    '  entity_types:',
+    '    task:',
+    '      attributes: [status, owner]',
+    'sources:',
+    '  - id: docs',
+    '    category: docs',
+    '    root: /data/corpus',
+    "    include: ['**/*.md']",
+    '    format: markdown',
+    'egress:',
+    '  allow_categories: [docs]',
+    '  real_corpus:',
+    '    scope: public_only',
+    '    lock: /data/lock/corpus.lock.json',
+    '    named_record: /data/lock/named.json',
+    '    quality_reports: [/data/lock/quality.json]',
+    '    quality_set: /data/lock/set',
+    '    leak_scan_record: /data/lock/leak.json',
+    '    budget_confirmation: /data/lock/budget.json',
+    'model:',
+    '  adapter: gateway',
+    ...fields,
+    '  account: synthetic-account',
+    '  models:',
+    `    extract: ${MODELS[0]}`,
+    `    verify: ${MODELS[1]}`,
+    `    curate: ${MODELS[0]}`,
+    '  budget:',
+    '    call_max_tokens: 8192',
+    '    build_max_tokens: 200000',
+    '    daily_max_tokens: 1000000',
+    '    max_concurrency: 4',
+    '',
+  ].join('\n');
+
+const BARE = yamlOf([]);
+const WIRED = yamlOf(['  endpoint_env: KW_ENDPOINT', `  ${CRED_FIELD}: ${CRED_ENV}`]);
+
+type Gate = { status: number; ids: string[]; network?: boolean; seen: string[] };
+
+function env(text = BARE, over: Partial<Gate> = {}, vars?: Record<string, string>) {
+  const gate: Gate = { status: 200, ids: MODELS, seen: [], ...over };
+  const getter: HttpGetter = {
+    async get(endpoint, req, cred): Promise<WireResponse> {
+      gate.seen.push(`${endpoint}${req.path}|${cred.value.includes(CRED)}`);
+      // 错误文本带凭据:任何地方回显都会被扫描抓到
+      if (gate.network) throw new TransportError('network');
+      return {
+        status: gate.status,
+        headers: {},
+        body: new TextEncoder().encode(
+          JSON.stringify({ data: gate.ids.map((id) => ({ id })), echo: CRED }),
+        ),
+      };
+    },
+  };
+  const e = cliEnv({
+    host: {
+      env: vars ?? { KW_ENDPOINT: ORIGIN, [CRED_ENV]: CRED },
+      httpGetterFactory: () => getter,
+    },
+  });
+  e.mem.mkdirp('/data/corpus');
+  e.mem.writeFile(CONFIG, text, 0o600);
+  e.mem.setMode(DIR, 0o700);
+  return { e, gate };
+}
+
+const run = (e: CliEnv, ...extra: string[]) =>
+  e.run(['setup', 'gateway', '--config', CONFIG, '--json', ...extra]);
+
+const outcomes = (out: string): string[] =>
+  (JSON.parse(out) as { steps: Array<{ outcome: string }> }).steps.map((s) => s.outcome);
+
+/** 目录树里每个文件的字节 + 本次输出都不含凭据值与端点。 */
+function assertNoLeak(e: CliEnv, ...texts: string[]): void {
+  for (const rel of e.mem.walk('/'))
+    if (!rel.endsWith('/')) {
+      const body = e.mem.readText(`/${rel}`);
+      expect(body, rel).not.toContain(CRED);
+      expect(body, rel).not.toContain('gateway.example.invalid');
+    }
+  for (const t of texts) {
+    expect(t).not.toContain(CRED);
+    expect(t).not.toContain('gateway.example.invalid');
+  }
+}
+
+describe('kw setup gateway(§20.11)', () => {
+  it('写入两个变量名并保留注释;第二次全部跳过、字节不变', async () => {
+    const { e, gate } = env();
+    const one = await run(e);
+    expect(one.err).toBe('');
+    expect(one.code).toBe(0);
+    expect(outcomes(one.out)).toEqual(['applied', 'skipped', 'skipped']);
+    const text = e.mem.readText(CONFIG);
+    expect(text).toContain('# 手写注释:须保留');
+    expect(text).toContain('endpoint_env: KW_ENDPOINT');
+    expect(text).toContain(`${CRED_FIELD}: ${CRED_ENV}`);
+    expect(e.mem.modeOf(CONFIG)).toBe(0o600);
+    expect(e.mem.list(DIR)).toEqual(['kw.yaml']);
+    expect(
+      gate.seen.every((s) => s === `${ORIGIN.replace('.invalid/', '.invalid:443/')}/models|true`),
+    ).toBe(true);
+    const two = await run(e);
+    expect(two.code).toBe(0);
+    expect(outcomes(two.out)).toEqual(['skipped', 'skipped', 'skipped']);
+    expect(e.mem.readText(CONFIG)).toBe(text);
+    assertNoLeak(e, one.out, one.err, two.out, two.err);
+  });
+
+  it('--check 零写;缺字段 -> 退出码 3', async () => {
+    const { e } = env();
+    const r = await run(e, '--check');
+    expect(r.code).toBe(3);
+    expect(outcomes(r.out)).toEqual(['missing', 'skipped', 'skipped']);
+    expect(e.mem.readText(CONFIG)).toBe(BARE);
+    expect(r.err).toContain('E_SETUP_STEP');
+  });
+
+  it('缺环境变量:字段已写、给手动步骤;设上后重跑续完', async () => {
+    const vars: Record<string, string> = {};
+    const { e, gate } = env(BARE, {}, vars);
+    const r = await run(e);
+    expect(r.code).toBe(3);
+    expect(r.err).toContain(`manual [${GATEWAY_STEP_IDS[1]}]`);
+    expect(r.err).toContain('docs/SETUP-gateway.md#gateway-env');
+    expect(r.err).toContain('endpoint_env_unset');
+    expect(gate.seen).toEqual([]);
+    const written = e.mem.readText(CONFIG);
+    expect(written).not.toBe(BARE);
+    Object.assign(vars, { KW_ENDPOINT: ORIGIN, [CRED_ENV]: CRED });
+    const again = await run(e);
+    expect(again.code).toBe(0);
+    expect(outcomes(again.out)).toEqual(['skipped', 'skipped', 'skipped']);
+    expect(e.mem.readText(CONFIG)).toBe(written);
+  });
+
+  it.each([
+    ['unauthorized', { status: 401 }],
+    ['bad_response', { status: 302 }],
+    ['model_missing', { ids: ['model-a'] }],
+    ['unreachable', { network: true }],
+  ] as const)('连通检查失败 %s:固定 reason,不回显响应', async (reason, over) => {
+    const { e } = env(WIRED, over as Partial<Gate>);
+    const r = await run(e);
+    expect(r.code).toBe(3);
+    expect(r.err).toContain(`"reason":"${reason}"`);
+    expect(r.err).toContain(`"step":"${GATEWAY_STEP_IDS[2]}"`);
+    assertNoLeak(e, r.out, r.err);
+  });
+
+  it('非回环 http 端点:拒,零请求', async () => {
+    const { e, gate } = env(
+      WIRED,
+      {},
+      {
+        KW_ENDPOINT: ORIGIN.replace('https:', 'http:'),
+        [CRED_ENV]: CRED,
+      },
+    );
+    const r = await run(e);
+    expect(r.code).toBe(3);
+    expect(r.err).toContain('endpoint_insecure');
+    expect(gate.seen).toEqual([]);
+  });
+
+  it('已有不同的变量名:冲突,零写', async () => {
+    const { e } = env(WIRED);
+    const r = await run(e, '--endpoint-env', 'KW_OTHER_ENDPOINT');
+    expect(r.code).toBe(3);
+    expect(r.err).toContain('field_differs');
+    expect(e.mem.readText(CONFIG)).toBe(WIRED);
+  });
+
+  it.each([
+    ['--api-key-env', ['sk', 'synthetic', 'pasted'].join('-')],
+    ['--api-key-env', 'PASTEDVALUE'],
+    ['--api-key-env', 'KW_CONFIG'],
+    ['--endpoint-env', 'KW_SECRET_ENDPOINT'],
+    ['--endpoint-env', 'OTHER_ENDPOINT'],
+  ])('%s %s:拒,零写、零请求、不回显', async (flag, value) => {
+    const { e, gate } = env();
+    const r = await run(e, flag, value);
+    expect(r.code).toBe(3);
+    expect(r.err).toContain('env_name_refused');
+    expect(e.mem.readText(CONFIG)).toBe(BARE);
+    expect(gate.seen).toEqual([]);
+    expect(r.out + r.err).not.toContain(value);
+  });
+
+  it('权限过宽的配置:冲突,零写', async () => {
+    const { e } = env();
+    e.mem.setMode(CONFIG, 0o644);
+    const r = await run(e);
+    expect(r.code).toBe(3);
+    expect(r.err).toContain('config_unsafe_path');
+    expect(e.mem.readText(CONFIG)).toBe(BARE);
+  });
+
+  it('写入期间配置被改:不覆盖,临时文件清掉', async () => {
+    const { e } = env();
+    const edited = `${BARE}# 并发修改\n`;
+    const real: FsPort = e.host.fs;
+    e.host.fs = new Proxy(real, {
+      get(t, k) {
+        if (k === 'fsync')
+          return async (fd: number) => {
+            e.mem.overwrite(CONFIG, edited);
+            return t.fsync(fd);
+          };
+        const v = Reflect.get(t, k) as unknown;
+        return typeof v === 'function' ? v.bind(t) : v;
+      },
+    });
+    const r = await run(e);
+    expect(r.code).toBe(3);
+    expect(r.err).toContain('config_changed');
+    expect(e.mem.readText(CONFIG)).toBe(edited);
+    expect(e.mem.list(DIR)).toEqual(['kw.yaml']);
+  });
+
+  it('未知目标 / 未知旗标:拒', async () => {
+    const { e } = env();
+    expect((await e.run(['setup', 'nothing'])).code).toBe(3);
+    expect((await e.run(['setup'])).code).toBe(2);
+    expect((await run(e, '--bogus', 'x')).code).toBe(2);
+  });
+
+  it('属性:任一写类 fs 调用处中断后重跑,终态与不中断一致', async () => {
+    const clean = env();
+    await run(clean.e);
+    const want = clean.e.mem.readText(CONFIG);
+    const out = await fc.check(
+      fc.asyncProperty(
+        fc.constantFrom('open', 'write', 'fsync', 'rename', 'fsyncDir'),
+        async (op) => {
+          const { e } = env();
+          const real: FsPort = e.host.fs;
+          let armed = true;
+          e.host.fs = new Proxy(real, {
+            get(t, k) {
+              const v = Reflect.get(t, k) as unknown;
+              if (typeof v !== 'function') return v;
+              return (...a: unknown[]) => {
+                if (armed && k === op && !(op === 'open' && a[1] === 'read')) {
+                  armed = false;
+                  return Promise.reject(new Error('interrupted'));
+                }
+                return (v as (...x: unknown[]) => unknown).apply(t, a);
+              };
+            },
+          });
+          await run(e);
+          expect(armed).toBe(false);
+          expect([BARE, want]).toContain(e.mem.readText(CONFIG));
+          const again = await run(e);
+          expect(again.code).toBe(0);
+          expect(e.mem.readText(CONFIG)).toBe(want);
+          expect(e.mem.list(DIR)).toEqual(['kw.yaml']);
+        },
+      ),
+      { numRuns: 25 },
+    );
+    expect(out.failed, fc.defaultReportMessage(out) ?? '').toBe(false);
+  });
+});

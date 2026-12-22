@@ -1,0 +1,302 @@
+/**
+ * `kw setup gateway`(CONTRACT §20.11):三步——配置字段、环境变量、连通与模型名。
+ *
+ *  - 写进 kw.yaml 的只有两个**环境变量名**;端点与凭据的值只在本进程内现读现用,不落盘、不进任何输出。
+ *  - 已有且不同的变量名不覆盖(`conflict`);其余字节不动的场合一律不写。
+ *  - 连通检查只做只读的模型清单 / 模型查询,不发任何语料字节,不要求 `storage` 审批(§20.9)。
+ */
+import { parseDocument } from 'yaml';
+import type { ValidatedConfig } from '../config/types.js';
+import { SECRET_NAME_WORDS, validateConfig } from '../config/validate.js';
+import type { ValidateDeps } from '../config/validate.js';
+import { parseStrictYaml } from '../config/yaml.js';
+import { readSmallFile, writeNewFile } from '../fs/util.js';
+import { PathGuard } from '../paths/guard.js';
+import { KwError } from '../ports/errors.js';
+import type { FsPort } from '../ports/fs.js';
+import { utf8 } from '../util/hash.js';
+import { isLoopbackHost, normalizeEndpoint, splitEndpoint } from '../util/endpoint.js';
+import { StepError } from './steps.js';
+import type { CheckResult, SetupStep } from './steps.js';
+
+export const GATEWAY_STEP_IDS = ['gateway.config', 'gateway.env', 'gateway.connectivity'] as const;
+
+/** 与 `kw init` 骨架同名。 */
+const DEFAULT_ENDPOINT_ENV = 'KW_ENDPOINT';
+const DEFAULT_CREDENTIAL_ENV = 'KW_API_KEY';
+
+/** 连通检查端口:只回答「这些模型名在该网关上是否都存在」,不回传任何响应内容。 */
+export type GatewayProbe = (q: {
+  adapter: 'gateway' | 'claude-api';
+  endpoint: string;
+  credential: string;
+  models: readonly string[];
+  allowLoopbackHttp: boolean;
+  timeoutMs: number;
+}) => Promise<'ok' | 'unreachable' | 'unauthorized' | 'bad_response' | 'model_missing'>;
+
+export type GatewayDeps = {
+  fs: FsPort;
+  uid: number;
+  env: Readonly<Record<string, string | undefined>>;
+  configPath: string;
+  validate: Omit<ValidateDeps, 'fs' | 'configDir' | 'uid'>;
+  toolRepoRoot: string;
+  newNonce: () => string;
+  probe: GatewayProbe;
+  /** 显式给出的变量名;缺省 = 沿用配置里已有的,配置里也没有则用默认名。 */
+  endpointEnv?: string;
+  credentialEnv?: string;
+};
+
+// 至少两段、全大写、有长度上限:把值误粘到变量名位置时拒绝,而不是写进文件
+const ENV_NAME = /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/;
+const ENDPOINT_NAME = /^KW_(?:[A-Z0-9]+_)*ENDPOINT$/;
+const RESERVED_NAME = /^KW_(?:CONFIG$|TOOL_COMMIT_SHA$|REAL_|SYNTH_)/;
+const SECRET_WORD = new RegExp([...SECRET_NAME_WORDS, 'pass', 'auth', 'cred'].join('|'), 'i');
+
+function namesOk(endpointName: string, credentialName: string): boolean {
+  return (
+    [endpointName, credentialName].every(
+      (n) => n.length <= 64 && ENV_NAME.test(n) && !RESERVED_NAME.test(n),
+    ) &&
+    // 端点变量只许 kw 自有命名空间且不含敏感词:避免把凭据变量当端点读出来并拿去连接
+    // MUTATION-ANCHOR: M-SETUP-ENDPOINT-NAME
+    ENDPOINT_NAME.test(endpointName) &&
+    !SECRET_WORD.test(endpointName) &&
+    endpointName !== credentialName
+  );
+}
+
+type Loaded = {
+  original: Uint8Array;
+  /** 应有的文件内容;与 `original` 相同 = 字段已就位。 */
+  next: string;
+  changed: boolean;
+  cfg: ValidatedConfig;
+  endpointName: string;
+  credentialName: string;
+};
+
+const obj = (v: unknown): Record<string, unknown> =>
+  typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
+
+/** 读配置并算出目标内容;任何问题都以 `StepError` 结束,不带配置内容。 */
+async function load(d: GatewayDeps): Promise<Loaded> {
+  const bytes = await readSmallFile(d.fs, d.configPath, 1_048_576).catch(() => {
+    throw new StepError('config_unreadable');
+  });
+  if (bytes === null) throw new StepError('config_not_found');
+  let text: string;
+  let model: Record<string, unknown>;
+  try {
+    text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    model = obj(parseStrictYaml(text)['model']);
+  } catch {
+    throw new StepError('config_invalid');
+  }
+  const adapter = model['adapter'] ?? 'gateway';
+  if (adapter !== 'gateway' && adapter !== 'claude-api')
+    throw new StepError('adapter_not_supported');
+  const pick = (current: unknown, asked: string | undefined, fallback: string): string => {
+    // 已有的不同名字不覆盖
+    // MUTATION-ANCHOR: M-SETUP-NO-OVERWRITE
+    if (current !== undefined && asked !== undefined && current !== asked)
+      throw new StepError('field_differs');
+    if (typeof current === 'string') return current;
+    if (current !== undefined) throw new StepError('config_invalid');
+    return asked ?? fallback;
+  };
+  const endpointName = pick(model['endpoint_env'], d.endpointEnv, DEFAULT_ENDPOINT_ENV);
+  const credentialName = pick(model['api_key_env'], d.credentialEnv, DEFAULT_CREDENTIAL_ENV);
+  if (!namesOk(endpointName, credentialName)) throw new StepError('env_name_refused');
+  const changed = model['endpoint_env'] === undefined || model['api_key_env'] === undefined;
+  let next = text;
+  if (changed) {
+    const doc = parseDocument(text);
+    if (model['endpoint_env'] === undefined) doc.setIn(['model', 'endpoint_env'], endpointName);
+    if (model['api_key_env'] === undefined) doc.setIn(['model', 'api_key_env'], credentialName);
+    next = doc.toString({ lineWidth: 0 });
+  }
+  let cfg: ValidatedConfig;
+  try {
+    cfg = await validateConfig(next, {
+      ...d.validate,
+      fs: d.fs,
+      uid: d.uid,
+      configDir: d.configPath.slice(0, d.configPath.lastIndexOf('/')) || '/',
+    });
+  } catch (e) {
+    // 只带错误码(封闭码表),不带 detail:未知键名等内容可能来自使用者误粘
+    if (e instanceof KwError) throw new StepError(e.code.toLowerCase());
+    throw e;
+  }
+  return { original: bytes, next, changed, cfg, endpointName, credentialName };
+}
+
+/** 写入前的位置与权限核对(与 `kw init` 同一套规则)。 */
+async function assertWritable(d: GatewayDeps, cfg: ValidatedConfig): Promise<void> {
+  const guard = new PathGuard({
+    fs: d.fs,
+    uid: d.uid,
+    toolRepoRoot: d.toolRepoRoot,
+    allowInsideGit: cfg.paths.allow_inside_git,
+  });
+  try {
+    await guard.checkOutput(d.configPath);
+    await guard.checkLeaf(d.configPath);
+    await guard.checkDirPerms(d.configPath.slice(0, d.configPath.lastIndexOf('/')) || '/');
+  } catch (e) {
+    if (e instanceof KwError) throw new StepError('config_unsafe_path');
+    throw e;
+  }
+}
+
+const sameBytes = (a: Uint8Array, b: Uint8Array): boolean =>
+  a.length === b.length && a.every((x, i) => x === b[i]);
+
+/** 临时文件 + fsync + 复核原文件未变 + rename:中断时原文件保持原样。 */
+async function replaceFile(d: GatewayDeps, l: Loaded): Promise<void> {
+  const tmp = `${d.configPath}.kw-setup-${d.newNonce()}`;
+  try {
+    await writeNewFile(d.fs, tmp, utf8(l.next));
+    const now = await readSmallFile(d.fs, d.configPath, 1_048_576);
+    // MUTATION-ANCHOR: M-SETUP-CONCURRENT-EDIT
+    if (now === null || !sameBytes(now, l.original)) throw new StepError('config_changed');
+    // MUTATION-ANCHOR: M-SETUP-ATOMIC-REPLACE
+    await d.fs.rename(tmp, d.configPath);
+    await d.fs.fsyncDir(d.configPath.slice(0, d.configPath.lastIndexOf('/')) || '/');
+  } finally {
+    // 改名成功后临时名已不存在;失败路径清掉自己建的这一个
+    await d.fs.unlink(tmp).catch(() => undefined);
+  }
+}
+
+/** env 里的端点与凭据;缺任一即抛(值只返回给调用方,不进任何消息)。 */
+function liveValues(d: GatewayDeps, l: Loaded): { endpoint: string; credential: string } {
+  const raw = d.env[l.endpointName];
+  const credential = d.env[l.credentialName];
+  if (raw === undefined || raw === '') throw new StepError('endpoint_env_unset');
+  if (credential === undefined || credential === '') throw new StepError('credential_env_unset');
+  const endpoint = normalizeEndpoint(raw);
+  const parts = endpoint === null ? null : splitEndpoint(endpoint);
+  if (endpoint === null || parts === null) throw new StepError('endpoint_invalid');
+  // MUTATION-ANCHOR: M-SETUP-HTTPS-ONLY
+  if (
+    parts.scheme === 'http' &&
+    !(l.cfg.project.corpus === 'fixture' && isLoopbackHost(parts.hostname))
+  )
+    throw new StepError('endpoint_insecure');
+  return { endpoint, credential };
+}
+
+const missing = (e: unknown): CheckResult => {
+  if (e instanceof StepError) return { state: 'missing', reason: e.reason };
+  throw e;
+};
+
+const ANCHOR = (id: string): string => `docs/SETUP-gateway.md#${id.replace('.', '-')}`;
+
+const CONFIG_MANUAL: Readonly<Record<string, string>> = {
+  config_not_found: '先运行 kw init 生成 kw.yaml,或用 --config 指向已有文件。',
+  config_unreadable: '确认 kw.yaml 是当前用户可读的常规文件(不是符号链接)。',
+  config_invalid: 'kw.yaml 须是严格 YAML(无锚点与自定义标签),model 段字段须为字符串;改好后重跑。',
+  adapter_not_supported: 'model.adapter 须为 gateway 或 claude-api。',
+  field_differs: 'kw.yaml 里已有不同的变量名:手动修改该字段,或去掉对应旗标后重跑。',
+  env_name_refused:
+    '端点变量名须形如 KW_<名称>_ENDPOINT 或 KW_ENDPOINT;另一个变量名须全大写、带下划线且与之不同。',
+  config_unsafe_path: '执行 chmod 600 于 kw.yaml、chmod 700 于所在目录,并确认不在 git 工作树内。',
+  config_changed: 'kw.yaml 在写入期间被改动:确认内容后重跑。',
+};
+
+export function gatewaySteps(d: GatewayDeps): SetupStep[] {
+  const [configId, envId, connId] = GATEWAY_STEP_IDS;
+  return [
+    {
+      id: configId,
+      anchor: ANCHOR(configId),
+      manual: (r) => [
+        CONFIG_MANUAL[r] ??
+          (r.startsWith('e_')
+            ? 'kw.yaml 未通过校验(reason 即错误码):补齐或改正对应字段(model.account、model.models 等),然后重跑。'
+            : '手动在 kw.yaml 的 model 段写入两个环境变量名字段(只写变量名),然后重跑。'),
+      ],
+      async check() {
+        try {
+          const l = await load(d);
+          if (!l.changed) return { state: 'done' };
+          await assertWritable(d, l.cfg);
+          return { state: 'missing', reason: 'fields_missing' };
+        } catch (e) {
+          if (e instanceof StepError) return { state: 'conflict', reason: e.reason };
+          throw e;
+        }
+      },
+      async apply() {
+        const l = await load(d);
+        if (!l.changed) return;
+        await assertWritable(d, l.cfg);
+        await replaceFile(d, l);
+      },
+    },
+    {
+      id: envId,
+      anchor: ANCHOR(envId),
+      manual: () => [
+        '在运行 kw 的 shell 里 export kw.yaml 中写明的两个环境变量:一个放网关地址(https),一个放访问凭据。',
+        '不要把取值写进 kw.yaml 或任何受版本控制的文件;然后重跑 kw setup gateway。',
+      ],
+      async check() {
+        try {
+          liveValues(d, await load(d));
+          return { state: 'done' };
+        } catch (e) {
+          return missing(e);
+        }
+      },
+      // 本进程无法替使用者设置环境变量:恒以手动步骤结束
+      async apply() {
+        liveValues(d, await load(d));
+      },
+    },
+    {
+      id: connId,
+      anchor: ANCHOR(connId),
+      manual: (r) => [
+        r === 'model_missing'
+          ? '网关上找不到 model.models 里的某个模型名:改成网关提供的名字后重跑。'
+          : r === 'unauthorized'
+            ? '网关拒绝了访问凭据:换一个有效的凭据后重跑。'
+            : '确认网关地址可达、协议与 model.adapter 一致,然后重跑。',
+      ],
+      async check() {
+        try {
+          const l = await load(d);
+          const v = liveValues(d, l);
+          const m = l.cfg.model;
+          const adapter = m.adapter;
+          if (m.models === undefined || (adapter !== 'gateway' && adapter !== 'claude-api'))
+            throw new StepError('config_invalid');
+          const names = new Set<string>(Object.values(m.models));
+          if (m.answer_model !== undefined) names.add(m.answer_model);
+          const r = await d.probe({
+            adapter,
+            endpoint: v.endpoint,
+            credential: v.credential,
+            models: [...names],
+            allowLoopbackHttp: l.cfg.project.corpus === 'fixture',
+            timeoutMs: Math.min(m.timeout_ms, 30_000),
+          });
+          return r === 'ok' ? { state: 'done' } : { state: 'missing', reason: r };
+        } catch (e) {
+          return missing(e);
+        }
+      },
+      // 连通检查没有可写的东西:重探一次,仍不过就给出原因
+      async apply() {
+        const r = await this.check();
+        if (r.state !== 'done') throw new StepError(r.reason ?? 'unreachable');
+      },
+    },
+  ];
+}

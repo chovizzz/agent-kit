@@ -39,3 +39,14 @@ export interface HttpTransport {
     limits: { maxResponseBytes: number },
   ): Promise<WireResponse>;
 }
+
+/** 只读 GET(KW6 6c:`setup gateway` 的连通检查):无请求体;与 `post` 同一套传输规则;失败一律抛 `TransportError`。 */
+export interface HttpGetter {
+  get(
+    endpoint: string,
+    req: { path: string; headers: Record<string, string> },
+    cred: WireCredential,
+    signal: AbortSignal,
+    limits: { maxResponseBytes: number },
+  ): Promise<WireResponse>;
+}

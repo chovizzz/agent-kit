@@ -4,7 +4,7 @@ import type { Clock, FsPort } from '../ports/fs.js';
 import type { ValidatedConfig } from '../config/types.js';
 import type { FakeScript } from '../adapters/fake.js';
 import type { SupportJudge } from '../ports/types.js';
-import type { HttpTransport } from '../ports/http.js';
+import type { HttpGetter, HttpTransport } from '../ports/http.js';
 import type { ProcessRunner } from '../ports/process.js';
 import type { HttpAdapterFactory, HttpAdapterId } from '../adapters/registry.js';
 import type { StdioIo } from '../mcp/stdio.js';
@@ -54,6 +54,8 @@ export type CliHost = {
   adapterFactory?: AdapterFactory;
   /** 测试接缝(T7.11a 的「构造前拒绝」对真适配器同样适用:审批不符时二者都不得被调用)。缺省 = 真传输 / 注册表。 */
   httpTransportFactory?: (o: { allowLoopbackHttp: boolean }) => HttpTransport;
+  /** 测试接缝:`kw setup gateway` 连通检查的只读端口(缺省 = 真传输)。 */
+  httpGetterFactory?: (o: { allowLoopbackHttp: boolean }) => HttpGetter;
   /** 测试接缝:claude-cli 的子进程端口(缺省 = 真 runner)。 */
   processRunnerFactory?: () => ProcessRunner;
   httpAdapterFactories?: Partial<Record<HttpAdapterId, HttpAdapterFactory>>;
