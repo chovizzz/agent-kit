@@ -2,6 +2,7 @@
  * 组合根(§14.2):唯一允许 new 具体实现、创建签发端、读环境的层。
  * 夹具 + fake 的内置审批只在这里产生,且要求 `corpus: fixture` 与 `adapter: fake` 同时成立。
  */
+import { assertBackendOpen } from './backends.js';
 import { FakeModelAdapter, parseFakeScript } from '../adapters/fake.js';
 import { createClaudeCliAdapter } from '../adapters/claude-cli.js';
 import { createProcessRunner } from '../adapters/cli-runner.js';
@@ -439,8 +440,7 @@ async function constructCli(cfg: ValidatedConfig, host: CliHost): Promise<Approv
  * 构建前一次核对(§6.3 边界 (a))之后才构造适配器:适配器 / 后端不可用、审批缺失或目的地不符 -> 抛错,工厂**未被调用**(T7.11a)。
  */
 export async function approveAndConstruct(cfg: ValidatedConfig, host: CliHost): Promise<Approved> {
-  if (cfg.storage.backend !== 'local')
-    throw new KwError('E_BACKEND_UNAVAILABLE', { backend: cfg.storage.backend });
+  assertBackendOpen(cfg.storage.backend);
   if (cfg.model.adapter === 'gateway' || cfg.model.adapter === 'claude-api')
     return constructHttp(cfg, host, cfg.model.adapter);
   if (cfg.model.adapter === 'claude-cli') return constructCli(cfg, host);
@@ -487,8 +487,7 @@ export async function approveForEval(
   // MUTATION-ANCHOR: M-S53B3B-EVAL-ADAPTER-FAKE-ONLY(放行非 fake 适配器 -> 非 real 的 HTTP 配置也能驱动评测答题,在授权前联网)
   if (cfg.model.adapter !== 'fake' || cfg.project.corpus !== 'fixture')
     throw new KwError('E_REFUSED', { reason: 'eval_adapter_not_fake' });
-  if (cfg.storage.backend !== 'local')
-    throw new KwError('E_BACKEND_UNAVAILABLE', { backend: cfg.storage.backend });
+  assertBackendOpen(cfg.storage.backend);
   const now = host.clock.now();
   const gate = createApprovalGate({
     approvals: [...cfg.egress.approvals, ...evalFixtureApprovals(cfg, now)],
@@ -527,8 +526,7 @@ export async function approveForEval(
  * 审批范围 = verify × `synthetic-judge-eval`。凭据 / 审批 / 传输安全的顺序与规则同构建(constructHttp)。
  */
 export function approveForJudgeEval(cfg: ValidatedConfig, host: CliHost): Approved {
-  if (cfg.storage.backend !== 'local')
-    throw new KwError('E_BACKEND_UNAVAILABLE', { backend: cfg.storage.backend });
+  assertBackendOpen(cfg.storage.backend);
   if (cfg.model.adapter !== 'gateway' && cfg.model.adapter !== 'claude-api')
     throw new KwError('E_ADAPTER_UNAVAILABLE', { adapter: cfg.model.adapter });
   // 缺端点变量 = 缺 env(契约 §16.6:退出码 3);非空但格式非法仍由 constructHttp 报 E_CONFIG
@@ -585,8 +583,7 @@ function realBuildApproval(
 ): Approved {
   if (!isRealCorpusPass(pass) || pass.kind !== 'build')
     throw new KwError('E_REAL_CORPUS_GATE', { reason: 'pass' });
-  if (cfg.storage.backend !== 'local')
-    throw new KwError('E_BACKEND_UNAVAILABLE', { backend: cfg.storage.backend });
+  assertBackendOpen(cfg.storage.backend);
   if (cfg.model.adapter !== 'gateway' && cfg.model.adapter !== 'claude-api')
     throw new KwError('E_ADAPTER_UNAVAILABLE', { adapter: cfg.model.adapter });
   // 判定器身份绑定:质量前置核过的身份(adapter / verify 模型 / wire_version)与整份 `model.models`、`protocol` 必须等于
@@ -637,8 +634,7 @@ export function approveForSyntheticBatch(
 ): Approved {
   if (!isBatchBudgetApproval(approval))
     throw new KwError('E_REAL_CORPUS_GATE', { reason: 'synth_approval' });
-  if (cfg.storage.backend !== 'local')
-    throw new KwError('E_BACKEND_UNAVAILABLE', { backend: cfg.storage.backend });
+  assertBackendOpen(cfg.storage.backend);
   const adapter = cfg.model.adapter;
   if (adapter !== 'gateway' && adapter !== 'claude-api')
     throw new KwError('E_ADAPTER_UNAVAILABLE', { adapter });

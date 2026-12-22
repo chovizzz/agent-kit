@@ -1,9 +1,10 @@
 /**
  * KW6 §20.2 冻结的用例表(与用例文件分开,**不从用例文件生成**):每个 ID 的适用策略、必须真正注入(故障或交错实际执行)的点、断言检查点。
- * 本块只有 `reread_retry`(local);`base_bound` 的专属项(CF05b、FM03 等)随远端编排一起登记。
+ * 6a1 登记 `reread_retry`(local);6a2 登记 `base_bound`(远端公共编排)的专属项(CF05b、FM03–FM07、FM09、FM10、FM13、FM15–FM18)。
  *
  * local 没有独立请求 / 响应的提交,§20.7 的 commit_request_lost / commit_response_lost / commit_delayed /
- * during_pull / during_alloc / during_mirror_install 在 local 上没有对应步骤(随远端后端登记)。
+ * during_pull / during_alloc / during_mirror_install 在 local 上没有对应步骤,只出现在 `base_bound` 的项里。
+ * FM11 / FM19(对象)、FM12(ssh)不属于公共编排,随各自后端登记。
  */
 export type Strategy = 'reread_retry' | 'base_bound';
 
@@ -13,7 +14,13 @@ export type Point =
   | 'after_upload'
   | 'before_verify'
   | 'before_commit'
-  | 'after_commit';
+  | 'after_commit'
+  | 'commit_request_lost'
+  | 'commit_response_lost'
+  | 'commit_delayed'
+  | 'during_pull'
+  | 'during_alloc'
+  | 'during_mirror_install';
 
 export type FrozenCase = {
   applies: readonly Strategy[];
@@ -22,6 +29,7 @@ export type FrozenCase = {
 };
 
 const BOTH: readonly Strategy[] = ['reread_retry', 'base_bound'];
+const REMOTE: readonly Strategy[] = ['base_bound'];
 const ALL_POINTS: readonly Point[] = [
   'before_upload',
   'mid_upload',
@@ -47,6 +55,7 @@ export const FROZEN: Readonly<Record<string, FrozenCase>> = {
     checks: ['one_success_per_expectation'],
   },
   CF05a: { applies: ['reread_retry'], points: ['before_commit'], checks: ['higher_commits'] },
+  CF05b: { applies: REMOTE, points: ['before_commit'], checks: ['base_moved'] },
   CF06: { applies: BOTH, points: [], checks: ['exists_untouched'] },
   CF07: {
     applies: BOTH,
@@ -70,6 +79,26 @@ export const FROZEN: Readonly<Record<string, FrozenCase>> = {
     points: ['mid_upload', 'after_upload', 'before_verify', 'before_commit'],
     checks: ['unreadable', 'recovered'],
   },
+  FM03: {
+    applies: REMOTE,
+    points: ['commit_request_lost'],
+    checks: ['resent_committed', 'next_ok'],
+  },
+  FM04: { applies: REMOTE, points: ['commit_response_lost'], checks: ['applied_no_resend'] },
+  FM05: { applies: REMOTE, points: ['commit_delayed'], checks: ['sticky_applied'] },
+  FM06: { applies: REMOTE, points: ['commit_response_lost'], checks: ['applied_after_other'] },
+  FM07: { applies: REMOTE, points: ['during_pull'], checks: ['pinned_consistent', 'next_pull'] },
   FM08: { applies: BOTH, points: ALL_POINTS, checks: ['runs', 'invariants'] },
+  FM09: { applies: REMOTE, points: ['during_alloc'], checks: ['generation', 'revision'] },
+  FM10: { applies: REMOTE, points: [], checks: ['generation', 'revision'] },
+  FM13: { applies: REMOTE, points: ['commit_delayed'], checks: ['unknown_no_resend'] },
   FM14: { applies: BOTH, points: [], checks: ['unconfirmed', 'next_ok'] },
+  FM15: {
+    applies: REMOTE,
+    points: ['during_mirror_install'],
+    checks: ['old_readable', 'converges', 'twice_advanced'],
+  },
+  FM16: { applies: REMOTE, points: ['during_pull'], checks: ['pull_pull', 'pull_build'] },
+  FM17: { applies: REMOTE, points: [], checks: ['same_seq_other_digest', 'target_changed'] },
+  FM18: { applies: REMOTE, points: ['mid_upload'], checks: ['refused_before_commit'] },
 };

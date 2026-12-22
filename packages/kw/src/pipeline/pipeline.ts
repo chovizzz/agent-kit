@@ -32,7 +32,8 @@ import type { SourceReader } from '../source/reader.js';
 import { openSealed, verifySnapshot } from '../source/snapshot.js';
 import { render, summarize } from '../render/renderer.js';
 import type { Curator, GapReport } from '../render/types.js';
-import type { Publisher, ReleaseReader } from '../publish/types.js';
+import type { Anchor, Publisher, ReleaseReader } from '../publish/types.js';
+import type { RemoteBuildHooks } from '../remote/orchestrate.js';
 import { canonicalJson, utf8 } from '../util/hash.js';
 
 export type PipelineDeps = {
@@ -44,7 +45,7 @@ export type PipelineDeps = {
   source: SourceReader;
   generations: GenerationAllocator;
   revisions: RevisionAllocator;
-  publisher: Publisher;
+  publisher: Pick<Publisher, 'publish'>;
   /** 读上一版 contrib.json(只读;没有 current -> 首次构建)。 */
   previous: ReleaseReader;
   extractor: CandidateSource;
@@ -60,6 +61,11 @@ export type PipelineDeps = {
   };
   /** 构建锁(D/state/build.lock,等待 0)的环境注入。 */
   lock: Omit<OwnedLockOptions, 'fs' | 'clock' | 'path' | 'timeoutMs'>;
+  /**
+   * KW6 远端后端(§20.4):分配之前的闸与镜像同步、发布后的再同步。只有远端装配给;给了即按 `base_bound` 带基版发布,
+   * 且上一版快照不可用时停用丢源的「新证据」解除(§20.1 跨机丢源)。分配器与 `previous`(镜像读者)由装配换成远端实现。
+   */
+  remote?: RemoteBuildHooks;
 };
 
 export type BuildOptions = {
@@ -83,6 +89,8 @@ export type BuildSummary = {
   rejected_files: number;
   parse_params_drift: number;
   usage: { build_charged: number; day_charged: number; build_max: number; daily_max: number };
+  /** 远端后端才有:发布成功后镜像再同步的结果(失败不改变发布结果,§20.4)。 */
+  mirror?: 'fresh' | 'stale';
 };
 
 const SNAPSHOT_ID_RE = /^g\d{8}-[0-9a-f]{8}$/;
@@ -112,16 +120,23 @@ async function loadPrevious(d: PipelineDeps): Promise<{
   contrib: ContribIndex | null;
   releaseId: string | null;
   snapshotId: string | null;
+  /** 丢源比较实际读取的版本元组(§20.1 基版);首次 = null。 */
+  base: Anchor | null;
 }> {
   let h;
   try {
     h = await d.previous.open();
   } catch (e) {
     if (e instanceof KwError && e.code === 'E_RELEASE_UNPUBLISHED')
-      return { contrib: null, releaseId: null, snapshotId: null };
+      return { contrib: null, releaseId: null, snapshotId: null, base: null };
     throw e;
   }
   try {
+    // 基版取自本次打开的同一个句柄(不另读一次指针);远端装配要求句柄给出信任锚
+    // MUTATION-ANCHOR: M-RS-BASE-SAME-HANDLE
+    const base = h.anchor ?? null;
+    if (d.remote !== undefined && base === null)
+      throw new KwError('E_INTERNAL', { reason: 'previous_anchor' });
     const page = await h.readPage('contrib.json');
     const j = JSON.parse(page.text) as ContribIndex;
     if (typeof j !== 'object' || j === null || typeof j.keys !== 'object' || j.keys === null) {
@@ -129,7 +144,7 @@ async function loadPrevious(d: PipelineDeps): Promise<{
     }
     const id = h.release_id;
     const at = id.lastIndexOf('.r');
-    return { contrib: j, releaseId: id, snapshotId: at < 0 ? null : id.slice(0, at) };
+    return { contrib: j, releaseId: id, snapshotId: at < 0 ? null : id.slice(0, at), base };
   } finally {
     await h.close();
   }
@@ -164,7 +179,11 @@ function exitOnPublish(o: Awaited<ReturnType<Publisher['publish']>>): string {
     case 'committed_unconfirmed':
       throw new KwError('E_COMMIT_UNKNOWN', { release_id: o.release_id });
     case 'rejected_stale':
-      throw new KwError('E_STALE_REJECTED', { release_id: o.release_id });
+      // §20.1:`base_bound` 的 reason(base_moved / stale_key)原样带到 CLI
+      throw new KwError('E_STALE_REJECTED', {
+        release_id: o.release_id,
+        ...(o.reason === undefined ? {} : { reason: o.reason }),
+      });
     case 'aborted':
       throw new KwError(o.code as KwErrorCode, { release_id: o.release_id });
   }
@@ -310,7 +329,11 @@ async function execute(
     snap = await openSealed(stagedDir(cfg, opts.rebuildSnapshotId), d.fs);
     if (snap.manifest.snapshot_id !== opts.rebuildSnapshotId)
       throw new KwError('E_SNAPSHOT_MISMATCH', { reason: 'snapshot_id' });
+    // 远端:旧快照的语料类别在任何连接之前核(§20.0 (b)),之后同步镜像,再分配修订号
+    if (d.remote !== undefined) await d.remote.prepare(snap.manifest);
   } else {
+    // 远端:连接前的闸 + 镜像同步,先于分配代际(§20.4;失败 -> 构建失败且零模型调用)
+    if (d.remote !== undefined) await d.remote.prepare(null);
     const gen = await d.generations.allocate();
     snap = await d.source.freeze(cfg, gen);
   }
@@ -413,6 +436,8 @@ async function execute(
   // 6. 丢源 -> 合并
   const prev = await loadPrevious(d);
   let renamed = new Map<string, string>();
+  // 上一版快照可用(同快照重建,或本机封存目录核验通过);不可用 -> 改名按删除处理
+  let prevSnapshotOk = prev.snapshotId === manifest.snapshot_id;
   if (prev.snapshotId !== null && prev.snapshotId !== manifest.snapshot_id) {
     try {
       const pdir = stagedDir(cfg, prev.snapshotId);
@@ -423,6 +448,7 @@ async function execute(
         await loadHashes(d.fs, pdir),
         await loadHashes(d.fs, snap.dir),
       ).renamed_paths;
+      prevSnapshotOk = true;
     } catch (e) {
       if (!(e instanceof KwError)) throw e; // 上一版快照不可用:保守按删除处理(不判改名)
     }
@@ -451,6 +477,9 @@ async function execute(
     snapshot_date: manifest.created_at.slice(0, 10),
     sinceRelease: releaseId,
     project: cfg.project.name,
+    // §20.1 跨机丢源:远端且存在上一版而其快照不可用 -> 本次停用「新证据」解除
+    // MUTATION-ANCHOR: M-RS-LOST-NO-NEWS-WIRE
+    disableNewEvidence: d.remote !== undefined && prev.contrib !== null && !prevSnapshotOk,
   });
   const merged = d.merger.merge({
     records,
@@ -491,8 +520,10 @@ async function execute(
       buildId: d.buildId,
       incomplete: false,
       backend: cfg.storage.backend,
+      ...(d.remote !== undefined ? { base: prev.base } : {}),
     }),
   );
+  const mirror = d.remote === undefined ? undefined : await d.remote.afterPublish();
   const u = await d.budget.usage(d.buildId);
   return {
     release_id: published,
@@ -509,5 +540,6 @@ async function execute(
       build_max: u.build_max,
       daily_max: u.daily_max,
     },
+    ...(mirror === undefined ? {} : { mirror }),
   };
 }
