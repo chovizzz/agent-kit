@@ -481,7 +481,7 @@ describe('promote --run:逐条判据与退出码', () => {
     expect(r.out).toContain('drop C5:JUDGE_MISSING=1');
   });
 
-  it('personal 层 → 退出 2 PERSONAL_LAYER_P2,不写', async () => {
+  it('R21-3.9 personal 层 → 退出 2 PERSONAL_LAYER_P2,不写', async () => {
     const s = await stagedRun(false);
     const r = await promote(s.w, ['--run', RUN_ID, '--write']);
     expect(r.code).toBe(ExitCode.USAGE);

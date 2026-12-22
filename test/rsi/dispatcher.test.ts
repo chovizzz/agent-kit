@@ -64,7 +64,7 @@ const IMPLEMENTED = [
 ];
 /** A3 实装的钩子:经分发器(进程内 main)同样恒退 0、无输出;行为测试在 a3-poke / a3-hint / a3-entry / a3-dist */
 const HOOKS = ['poke', 'hint'];
-/** §21 W8:命令面家族(二级路由 + 能力闸;相位 0 下全部是桩,但桩的规范名与二级路由与一级桩不同,行为测试见下方 describe) */
+/** §21 W8:命令面家族(二级路由 + 能力闸;相位 0 下全部是桩,相位 1 起 V1a 命令过闸;桩的规范名与二级路由与一级桩不同,行为测试见下方 describe) */
 const W8_FAMILY = ['auto', 'veto', 'rollback', 'report', 'show'];
 const STUBBED = ALL.filter(
   (n) => !IMPLEMENTED.includes(n) && !HOOKS.includes(n) && !W8_FAMILY.includes(n),
@@ -86,30 +86,42 @@ describe('rsi 分发器', () => {
     });
   }
 
-  // §21 W8(契约驱动的更新:`auto` / `rollback` 的桩带规范名,`auto` 缺二级命令是用法错误):相位 0 下命令面全部是桩,桩不解析参数,零写审计
-  it('§21 W8 命令面:相位 0 下全部是桩(规范名取 RSI_AUTO_SUBCOMMAND_CAPS 的键),多余 / 非法参数不改变桩行为', async () => {
-    const cases: [string[], string][] = [
-      [['rsi', 'auto', 'status'], 'auto status'],
-      [['rsi', 'auto', 'pause'], 'auto pause'],
-      [['rsi', 'auto', 'resume'], 'auto resume'],
-      [['rsi', 'auto', 'clear'], 'auto clear'],
-      [['rsi', 'auto', 'clear', '--write'], 'auto clear'],
-      [['rsi', 'auto', 'rebase-baseline', '--adopt-owner'], 'auto rebase-baseline'],
-      [['rsi', 'veto', 'ra_aaaaaaaaaaaa'], 'veto'],
-      [['rsi', 'veto'], 'veto'],
+  // §21 W8(契约驱动的更新:`auto` / `rollback` 的桩带规范名,`auto` 缺二级命令是用法错误)。V1a 提相位 PR 起缺省相位为 1:
+  // V1b 的 `rollback --to` 仍是桩(桩不解析参数,零写审计);V1a 的命令越过能力闸。相位 0 下全部是桩由 auto/entry.test.ts 注入相位 0 钉住(经分发器无相位注入口)
+  it('§21 W8 命令面:缺省相位 1 下 V1b 的 rollback --to 仍是桩(规范名取 RSI_AUTO_SUBCOMMAND_CAPS 的键),多余 / 非法参数不改变桩行为;V1a 命令越过能力闸', async () => {
+    const stubbed: [string[], string][] = [
       [['rsi', 'rollback'], 'rollback --to'],
+      [['rsi', 'rollback', '--to', '2026-11-01'], 'rollback --to'],
       [['rsi', 'rollback', '--to', '2026-11-01', '--write'], 'rollback --to'],
-      [['rsi', 'report'], 'report'],
-      [['rsi', 'report', '--since', 'not-a-date', '--bogus'], 'report'],
-      [['rsi', 'show'], 'show'],
-      [['rsi', 'show', 'ra_aaaaaaaaaaaa', '--bogus'], 'show'],
+      [['rsi', 'rollback', '--to', 'not-a-date', '--bogus'], 'rollback --to'],
     ];
-    for (const [argv, name] of cases) {
+    for (const [argv, name] of stubbed) {
       const r = await run(argv);
       expect(r.code, argv.join(' ')).toBe(64);
       expect(r.err, argv.join(' ')).toBe(`RSI_NOT_IMPLEMENTED subcommand=${name}\n`);
       expect(r.out).toBe('');
       expect(r.audit).toEqual([]);
+    }
+    // V1a:不再是桩(之后的行为由各命令自己的闸决定,行为测试在 test/rsi/auto/ 与 test/rsi/asm/);在空临时目录里跑,假 HOME 也在其内
+    const { dir } = await makeTempDir('rsi-w8-v1a-');
+    const env = { KIT_TMP: dir, KIT_REAL_HOME_OVERRIDE: path.join(dir, 'no-home') };
+    for (const argv of [
+      ['rsi', 'auto', 'status'],
+      ['rsi', 'auto', 'pause'],
+      ['rsi', 'auto', 'resume'],
+      ['rsi', 'auto', 'clear'],
+      ['rsi', 'auto', 'clear', '--write'],
+      ['rsi', 'auto', 'rebase-baseline', '--adopt-owner'],
+      ['rsi', 'veto', 'ra_aaaaaaaaaaaa'],
+      ['rsi', 'veto'],
+      ['rsi', 'report'],
+      ['rsi', 'report', '--since', 'not-a-date', '--bogus'],
+      ['rsi', 'show'],
+      ['rsi', 'show', 'ra_aaaaaaaaaaaa', '--bogus'],
+    ]) {
+      const r = await run(argv, env, dir);
+      expect(r.err, argv.join(' ')).not.toContain('RSI_NOT_IMPLEMENTED');
+      expect(r.code, argv.join(' ')).not.toBe(64);
     }
   });
 

@@ -369,7 +369,7 @@ describe('R21-9.5 验收①④:对账(原仓库恢复、配置重新启用后)',
 });
 
 describe('R21-3.3 锁序:clear 在 personal/lock 之内再取 sync 锁,从不取 rsi/lock', () => {
-  it('sync 锁取不到(抛 locked)→ 不写任何东西', async () => {
+  it('R21-3.3 sync 锁取不到(抛 locked)→ 不写任何东西', async () => {
     const w = await makeWorld('w7-clear-sync-');
     await setup(w, shadowRec());
     await expect(

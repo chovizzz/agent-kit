@@ -25,7 +25,7 @@ async function run(
 }
 
 describe('参数与区间', () => {
-  it('--week = 当前 UTC 周的周一起;--since D 必须是真实日历日;--week 与 --since 互斥', () => {
+  it('R21-13.3 --week = 当前 UTC 周的周一起;--since D 必须是真实日历日;--week 与 --since 互斥', () => {
     expect(weekStart(new Date('2026-11-13T09:00:00Z'))).toBe('2026-11-09'); // 周五 → 周一
     expect(weekStart(new Date('2026-11-09T00:00:00Z'))).toBe('2026-11-09'); // 周一当天
     expect(weekStart(new Date('2026-11-15T23:59:59Z'))).toBe('2026-11-09'); // 周日
@@ -121,7 +121,7 @@ describe('四类情形', () => {
 });
 
 describe('聚合(只算区间内的已观察行)', () => {
-  it('转移 / 回滚 / 到期 / 灰度计数与 id;注入字节与 S2 次数求和;区间外的行不计', async () => {
+  it('R21-13.3 转移 / 回滚 / 到期 / 灰度计数与 id;注入字节与 S2 次数求和;区间外的行不计', async () => {
     const text = [
       line({ id: 'ra_aaaaaaaaaaaa', dim: 'lifecycle', from: 'shadow', to: 'canary' }),
       line({ id: 'ra_aaaaaaaaaaaa', dim: 'lifecycle', from: 'canary', to: 'rolling_back' }),

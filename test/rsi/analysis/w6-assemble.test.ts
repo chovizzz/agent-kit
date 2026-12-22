@@ -223,7 +223,7 @@ describe('R21-1.7 有观测会话与 C6 的可判范围', () => {
     expect(r.lines.map((l) => l.judgeable)).toEqual([true, false]);
     expect(r.audit.unjudgeable_lines).toBe(1);
   });
-  it('不属采集中的项目:关联成功(账行完整)但不是有观测会话', () => {
+  it('R21-1.7 不属采集中的项目:关联成功(账行完整)但不是有观测会话', () => {
     const r = run({
       ledger: [assign(1, 'treat')],
       stats: [stat(1, { project: 'excluded_proj' })],
@@ -233,7 +233,7 @@ describe('R21-1.7 有观测会话与 C6 的可判范围', () => {
     expect(r.lines[0]?.complete).toBe(true);
     expect(r.audit.not_collecting_project).toBe(1);
   });
-  it('资格不成立的会话仍是有观测会话(只带 eligible=false),审计计数', () => {
+  it('R21-1.7 资格不成立的会话仍是有观测会话(只带 eligible=false),审计计数', () => {
     const r = run({ ledger: [assign(1, 'treat')], stats: [stat(1)], eligible: () => false });
     expect(r.observed.map((s) => s.eligible)).toEqual([false]);
     expect(r.audit.not_eligible).toBe(1);

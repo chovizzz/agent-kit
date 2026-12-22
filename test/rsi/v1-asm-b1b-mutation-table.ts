@@ -1270,13 +1270,14 @@ export const V1_ASM_B1B_MUTATIONS: readonly V1AsmB1bMutation[] = [
       ),
     ],
     tests: ['rsi/store/b1b-gate.test.ts'],
+    // V1a 提相位 PR(2026-12-22):杀手用例标题里的「生产惰性:相位常量 0」随相位改成「相位常量 1」,改用同一用例标题里不随相位变的「当前相位无缺口」定位
     expectRed: [
-      '生产惰性:相位常量 0',
+      '当前相位无缺口',
       'RSI_PHASE_REQUIRES(相位 → 必备能力)',
       'near_fp_empty_valid_until_producer_wired',
       'B1b 合并后的生产惰性',
     ],
-    mustKill: ['生产惰性:相位常量 0'],
+    mustKill: ['当前相位无缺口'],
   },
   {
     id: 'busy_thrown',

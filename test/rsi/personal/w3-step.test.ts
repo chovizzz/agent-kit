@@ -174,7 +174,7 @@ describe('闸结果 → 转移(R21-5.2)', () => {
     expect(rec?.transitions.at(-1)?.reason).toBe('g4_tombstone');
     expect(w.effects.some((e) => e.type === 'write_tombstone')).toBe(true);
   });
-  it('闸内部错误 → gate_internal 熔断、候选停在 proposed、不记 rejected', async () => {
+  it('R21-5.2 闸内部错误 → gate_internal 熔断、候选停在 proposed、不记 rejected', async () => {
     const w = world3();
     const id = withNewProposal(w);
     w.gateFacts.fn = async () => {

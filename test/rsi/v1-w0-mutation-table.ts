@@ -40,17 +40,18 @@ const PERSONAL = 'src/contracts/rsi-personal.ts';
 export const V1_W0_MUTATIONS: readonly V1W0Mutation[] = [
   {
     id: 'phase-promoted-early',
+    // V1a 提相位 PR(2026-12-22):相位已为 1,「提前提升」改为提前到 V1b(1 → 2);锚点就是常量行原文(phase-step 要求相位 PR 只改数值,不加锚点注释)
     clause: 'R21-0.1:把 RSI_AUTO_PHASE 提前而未实现对应条款 → 验收红',
     edits: [
       {
         file: RSI,
-        anchor: 'export const RSI_AUTO_PHASE = 0;',
-        replacement: 'export const RSI_AUTO_PHASE = 1;',
+        anchor: 'export const RSI_AUTO_PHASE = 1;',
+        replacement: 'export const RSI_AUTO_PHASE = 2;',
       },
     ],
     tests: [W0, AUTO],
-    expectRed: ['W0 落地时 RSI_AUTO_PHASE = 0', 'W0 相位为 0', '能力默认拒绝', 'phaseAtLeast'],
-    mustKill: ['W0 落地时 RSI_AUTO_PHASE = 0'],
+    expectRed: ['V1a 提相位后 RSI_AUTO_PHASE = 1', 'W0 相位为 0', '能力默认拒绝', 'phaseAtLeast'],
+    mustKill: ['V1a 提相位后 RSI_AUTO_PHASE = 1'],
   },
   {
     id: 'decide-better-default-true',
@@ -63,8 +64,8 @@ export const V1_W0_MUTATIONS: readonly V1W0Mutation[] = [
       },
     ],
     tests: [W0],
-    expectRed: ['W0 落地时 RSI_AUTO_PHASE = 0'],
-    mustKill: ['W0 落地时 RSI_AUTO_PHASE = 0'],
+    expectRed: ['V1a 提相位后 RSI_AUTO_PHASE = 1'],
+    mustKill: ['V1a 提相位后 RSI_AUTO_PHASE = 1'],
   },
   {
     id: 'capability-default-allow',
@@ -490,20 +491,23 @@ export const V1_W0_MUTATIONS: readonly V1W0Mutation[] = [
 /**
  * 实测结果(主代理在验证机上执行;作业 r21w0-mut2 @ 550c1df(验证机),BASE 136 条全过,26/26 被杀、逐文件 sha256 还原核对通过)。
  * lint-personal-read-not-carved-out:除必杀用例外多红 1 条表外用例(lint 全量正向对照 120 秒超时,机器负载所致;单条重跑 r21w0-mut3 必杀用例同样红)。
+ * V1a 提相位 PR(2026-12-22)改了杀手用例的标题与相位断言(= 1):「W0 落地时 RSI_AUTO_PHASE = 0」改名为「V1a 提相位后 RSI_AUTO_PHASE = 1 …」,
+ * 下面两行的 killedBy 随之改名。decide-better-default-true 的变异与它杀的判定开关断言都没变,只是改名;
+ * phase-promoted-early 的变异已从 0 → 1 改成 1 → 2,本行的 failed / killedBy 仍是 r21w0-mut2 对 0 → 1 版本的实测,1 → 2 版本待变异波次重测后更新。
  */
 export const V1_W0_RESULTS: readonly V1W0Result[] = [
   {
     id: 'phase-promoted-early',
     failed: 4,
     skipped: 0,
-    killedBy: ['W0 落地时 RSI_AUTO_PHASE = 0'],
+    killedBy: ['V1a 提相位后 RSI_AUTO_PHASE = 1'],
     restored: true,
   },
   {
     id: 'decide-better-default-true',
     failed: 1,
     skipped: 0,
-    killedBy: ['W0 落地时 RSI_AUTO_PHASE = 0'],
+    killedBy: ['V1a 提相位后 RSI_AUTO_PHASE = 1'],
     restored: true,
   },
   {

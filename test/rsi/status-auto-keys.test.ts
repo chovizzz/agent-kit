@@ -24,7 +24,7 @@ const INERT = {
 };
 
 describe('rsi status --json:R21-13.1 追加键', () => {
-  it('[rsi] 关闭(off):惰性值,V1 的视图派生键全是 null,auto 未启用 / 未暂停,phase 取当前相位', async () => {
+  it('R21-13.1 [rsi] 关闭(off):惰性值,V1 的视图派生键全是 null,auto 未启用 / 未暂停,phase 取当前相位', async () => {
     const f = await makeRoFx('st-ak-off-');
     await writeFile(f.fx, f.cfgFile, '[rsi]\nenabled = false\n', { mode: 0o600 });
     const r = await run(f);
@@ -49,7 +49,7 @@ describe('rsi status --json:R21-13.1 追加键', () => {
     expect(d).toMatchObject(INERT);
   });
 
-  it('on 而没有视图(missing):V1 的视图派生键是 null(绝不显示成全零);[rsi.auto] 启用与 profile 如实报告,相位低于 V3 时 profile_effective 恒 lite', async () => {
+  it('R21-13.1 on 而没有视图(missing):V1 的视图派生键是 null(绝不显示成全零);[rsi.auto] 启用与 profile 如实报告,相位低于 V3 时 profile_effective 恒 lite', async () => {
     const f = await makeRoFx('st-ak-missing-', '\n[rsi.auto]\nenabled = true\nprofile = "heavy"\n');
     await seed(f, { state: baseState({ confirm: await validConfirm(f) }) });
     const d = doc((await run(f)).out);
@@ -64,7 +64,7 @@ describe('rsi status --json:R21-13.1 追加键', () => {
     expect(d).toMatchObject(INERT);
   });
 
-  it('fresh 视图:pipeline / budget / cost / canary / last_rollback 取自视图;stale(超过 48 小时)同样照出', async () => {
+  it('R21-13.1 fresh 视图:pipeline / budget / cost / canary / last_rollback 取自视图;stale(超过 48 小时)同样照出', async () => {
     for (const asOf of ['2026-11-13T08:00:00.000Z', '2026-11-01T08:00:00.000Z']) {
       const f = await makeRoFx('st-ak-view-');
       const view = viewOf({

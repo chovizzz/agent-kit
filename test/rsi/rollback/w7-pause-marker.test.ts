@@ -403,7 +403,7 @@ describe('H3 持久化(R21-12.2):标记文件与父目录 fsync 之后才写 sta
   const MARKER_OPS = ['syncFile', 'fsyncDir', 'state.write'];
   const pick = (ops: string[]): string[] => ops.filter((o) => MARKER_OPS.includes(o));
 
-  it('新建标记:文件 fsync → 父目录 fsync → state.write(顺序)', async () => {
+  it('R21-12.2 新建标记:文件 fsync → 父目录 fsync → state.write(顺序)', async () => {
     const ops: string[] = [];
     const r = await rig('w7-marker-dur-a-', ops);
     await tripAndMute(r.d, 'gate_internal');

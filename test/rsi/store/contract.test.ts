@@ -167,8 +167,8 @@ describe('码表(§E 第 9 项)', () => {
 });
 
 describe('W0-26 文档落地与相位', () => {
-  it('RSI_AUTO_PHASE 仍为 0(B1a 不提相位)', () => {
-    expect(RSI_AUTO_PHASE).toBe(0);
+  it('RSI_AUTO_PHASE 为 1(V1a 提相位 PR;B1a 本身不提相位)', () => {
+    expect(RSI_AUTO_PHASE).toBe(1);
   });
   it('§21.24 W0-26 正文存在,写明取代关系、无存量与三个文件、水位线保证', async () => {
     const md = await readText(new URL('../../../docs/contracts.md', import.meta.url).pathname);

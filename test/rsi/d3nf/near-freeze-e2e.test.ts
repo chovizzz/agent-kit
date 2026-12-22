@@ -3,7 +3,7 @@
  *  真 `makeNearFpCapabilitySource` → `ready` → 真 `makeNearFpSource.forVeto`(HEAD 原子文件重算草图)→ 落账形状的黑名单项 → 真 `makeProductionFactsProvider.promoteFacts`:
  *  原文 / 扩写 / 大小写标点扰动的候选被近似匹配(blacklisted = true),无关候选不被匹配;对照臂(显式传未冻结 `algo`)只做精确匹配。
  * 装配形状:`assemble-growth.ts` 构造 FactsProvider 时传 `near` 且不带 `threshold` 覆写、`assemble-near.ts` 的 `makeNearSourceFor` 调用不传 `algo`(读真源码,带负例)。
- * 生产能力表 / 契约集合里 `near_fp_producer` 为真;相位常量不动(`RSI_AUTO_PHASE` 恒 0)。
+ * 生产能力表 / 契约集合里 `near_fp_producer` 为真;相位常量由 V1a 提相位 PR 提到 1(本块不动它)。
  */
 import * as path from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -153,8 +153,8 @@ describe('翻真:能力表 / 契约集合 / 相位常量', () => {
     expect(missingPhaseCaps(1)).toEqual([]);
   });
 
-  it('相位常量不动:RSI_AUTO_PHASE 恒 0(能力闸不再拦;提相位的门不在本块)', () => {
-    expect(RSI_AUTO_PHASE).toBe(0);
+  it('相位常量:RSI_AUTO_PHASE = 1(V1a 提相位 PR;能力闸不再拦,缺口为空见上一条)', () => {
+    expect(RSI_AUTO_PHASE).toBe(1);
   });
 
   it('装配形状:FactsProvider 的 near 不带 threshold 覆写;makeNearSourceFor 的调用不传 algo(读真源码)', () => {

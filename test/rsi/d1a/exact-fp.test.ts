@@ -12,7 +12,7 @@ describe('精确指纹 fp_hmac', () => {
       '9540ae934766fbd9',
     );
   });
-  it('确定性;内容变一个字节则不同;换密钥则不同(带密钥)', () => {
+  it('R21-11.2 确定性;内容变一个字节则不同;换密钥则不同(带密钥)', () => {
     expect(fp('hello\nworld\nverify')).toBe(fp('hello\nworld\nverify'));
     expect(fp('hello\nworld\nverifz')).not.toBe(fp('hello\nworld\nverify'));
     const other = makeFingerprint(Uint8Array.from(TEST_KEY, (b) => b ^ 0xff));

@@ -595,7 +595,7 @@ describe('端口缺失一律 fail-closed(不推进、不假装完成)', () => {
 });
 
 describe('熔断不阻挡撤销路径(R21-10.1)', () => {
-  it('auto_paused=true、自动循环无效:回滚照常走完(只禁增加影响)', async () => {
+  it('R21-10.1 auto_paused=true、自动循环无效:回滚照常走完(只禁增加影响)', async () => {
     const w = world7();
     w.env.autoPaused = true;
     w.env.autoLoopEffective = false;

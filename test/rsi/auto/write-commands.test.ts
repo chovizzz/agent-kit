@@ -17,7 +17,7 @@ const ID2 = 'ra_bbbbbbbbbbbb';
 const SHA2 = 'b'.repeat(64);
 
 describe('rsi auto pause(R21-12.2):独占创建用户暂停文件', () => {
-  it('pause 创建 U:不拿锁、不要 TTY、只碰 U(不写 state、不 bump、不碰熔断标记)', async () => {
+  it('R21-12.2 pause 创建 U:不拿锁、不要 TTY、只碰 U(不写 state、不 bump、不碰熔断标记)', async () => {
     const fx = makeFx();
     const r = await runWrite('auto', ['pause'], fx, { tty: false });
     expect(r.code).toBe(0);
@@ -52,7 +52,7 @@ describe('rsi auto pause(R21-12.2):独占创建用户暂停文件', () => {
 });
 
 describe('rsi auto resume(R21-12.3 / W0-22 第 1、2 条 / W0-23):线性化与结果表', () => {
-  it('resume 清掉条件已不成立的人工码,写解除证据,bump,按指纹删 U;B 在 → PENDING 退 0,不得输出 RESUMED,不碰 B', async () => {
+  it('R21-12.3 resume 清掉条件已不成立的人工码,写解除证据,bump,按指纹删 U;B 在 → PENDING 退 0,不得输出 RESUMED,不碰 B', async () => {
     const fx = makeFx();
     fx.pause.state = { reasons: ['redaction_changed'], diverged: false, owner_changed: false };
     fx.breaker.marker = B_MARKER();
@@ -266,7 +266,7 @@ describe('rsi auto resume(R21-12.3 / W0-22 第 1、2 条 / W0-23):线性化与�
 });
 
 describe('rsi auto clear --write(R21-12.4 / R21-9.5 缩减入口):只拿 personal → sync', () => {
-  it('clear 撤销成功:退 0,RSI_CLEAR_DONE 先逐行输出,只拿 personal → sync(不取 rsi/lock),不要求 [rsi] 可用', async () => {
+  it('R21-12.4 clear 撤销成功:退 0,RSI_CLEAR_DONE 先逐行输出,只拿 personal → sync(不取 rsi/lock),不要求 [rsi] 可用', async () => {
     const w7 = world7({ record: canaryRec() });
     const fx = makeFx(w7);
     fx.rsiOn.value = false;
@@ -359,7 +359,7 @@ describe('输出归并(emitOutcomes):完整性先于归并、同身份才消除�
 });
 
 describe('rsi veto(R21-12.6 / R21-11.3):三把锁,持锁后重读再判', () => {
-  it('veto 已部署候选:startRollback(kind=rollback, reason=vetoed, by=veto),三把锁,黑名单落 E1 键', async () => {
+  it('R21-11.3 R21-12.6 veto 已部署候选:startRollback(kind=rollback, reason=vetoed, by=veto),三把锁,黑名单落 E1 键', async () => {
     const w7 = world7({ record: canaryRec() });
     const fx = makeFx(w7);
     const r = await runWrite('veto', [ID], fx);
@@ -374,7 +374,7 @@ describe('rsi veto(R21-12.6 / R21-11.3):三把锁,持锁后重读再判', () => 
     ]);
   });
 
-  it('veto 未部署(shadow)候选:引擎 veto 事件直接 rejected(vetoed),终态批次 E2 整批落地,不写撤销凭据', async () => {
+  it('R21-12.6 veto 未部署(shadow)候选:引擎 veto 事件直接 rejected(vetoed),终态批次 E2 整批落地,不写撤销凭据', async () => {
     const w7 = world7({ record: rec('shadow') });
     const fx = makeFx(w7);
     const r = await runWrite('veto', [ID], fx);
@@ -534,7 +534,7 @@ describe('rsi veto(R21-12.6 / R21-11.3):三把锁,持锁后重读再判', () => 
     expect(fx.locks.log).toEqual([]);
   });
 
-  it('veto --lift 只调黑名单解除端口:记录与 journal 不动', async () => {
+  it('R21-11.3 veto --lift 只调黑名单解除端口:记录与 journal 不动', async () => {
     const w7 = world7({ record: rec('rejected') });
     const fx = makeFx(w7);
     const r = await runWrite('veto', ['--lift', ID], fx);
@@ -698,7 +698,7 @@ describe('rsi rollback --to <日期> --write(R21-12.7 / W0-22 第 4 条)', () =>
 });
 
 describe('rsi auto rebase-baseline(R21-12.5):只在分叉 / 换主可用,确认后才改写', () => {
-  it('分叉:展示带标签的相对路径清单,输入 yes 才改写 head.json,并清 diverged 标志;三把锁', async () => {
+  it('R21-12.5 分叉:展示带标签的相对路径清单,输入 yes 才改写 head.json,并清 diverged 标志;三把锁', async () => {
     const fx = makeFx();
     fx.pause.state = { reasons: [], diverged: true, owner_changed: false };
     const r = await runWrite('auto', ['rebase-baseline'], fx, { input: ['yes'] });

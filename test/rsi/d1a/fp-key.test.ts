@@ -69,7 +69,7 @@ runFpKeyContract('内存假件', fakeHarness);
 runFpKeyContract('真实现(文件系统)', realHarness);
 
 describe('FpKeyPort 真实现:文件与目录', () => {
-  it('首建后 fp.key 为 0600、32 字节普通文件,rsi 目录 0700', async () => {
+  it('R21-11.2 首建后 fp.key 为 0600、32 字节普通文件,rsi 目录 0700', async () => {
     const { w, file, port } = await realWorld();
     expect(await port.ensure(heldOk())).toBe('created');
     const st = await lstat(file);

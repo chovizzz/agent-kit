@@ -140,7 +140,7 @@ describe('tripBreaker:码表、幂等、按期过滤', () => {
 });
 
 describe('isAutoPaused:只看「有暂停原因」,diverged / owner_changed 与 AUTO_PAUSE 标记同样算', () => {
-  it('四种来源各自成立,全无则不暂停', () => {
+  it('R21-10.3 四种来源各自成立,全无则不暂停', () => {
     expect(isAutoPaused(NO_PAUSE)).toBe(false);
     expect(isAutoPaused(S(['gate_internal']))).toBe(true);
     expect(isAutoPaused(S([], { diverged: true }))).toBe(true);
@@ -150,7 +150,7 @@ describe('isAutoPaused:只看「有暂停原因」,diverged / owner_changed 与 
 });
 
 describe('R21-10.1 只禁「增加影响」,撤销 / 减少影响的转移不受阻挡(与转移引擎联动)', () => {
-  it('auto_paused=true:canary 上的 harm / veto / clear 仍进入 rolling_back', () => {
+  it('R21-10.1 auto_paused=true:canary 上的 harm / veto / clear 仍进入 rolling_back', () => {
     const c = rec('canary');
     for (const ev of [
       { kind: 'harm', evidence: 'e', metric: 'c1', worse: true },
@@ -165,13 +165,13 @@ describe('R21-10.1 只禁「增加影响」,撤销 / 减少影响的转移不受
 });
 
 describe('R21-10.4 自动解除与 resume 的区分', () => {
-  it('worker 自动解除:只清条件已不成立的自动码;人工码不动;条件仍成立的自动码保留', () => {
+  it('R21-10.4 worker 自动解除:只清条件已不成立的自动码;人工码不动;条件仍成立的自动码保留', () => {
     const s = S(['rollback_storm', 'budget_high_legacy', 'no_observation', 'cost_high_legacy']);
     const r = autoRelease(s, (c) => c === 'no_observation');
     expect(r.released.sort()).toEqual(['budget_high_legacy', 'cost_high_legacy']);
     expect(r.state.reasons).toEqual(['rollback_storm', 'no_observation']);
   });
-  it('resume 只清人工码;自动码保留(交给 worker);diverged / owner_changed 不动', () => {
+  it('R21-10.3 R21-10.4 resume 只清人工码;自动码保留(交给 worker);diverged / owner_changed 不动', () => {
     const s = S(['redaction_changed', 'budget_high_legacy', 'user_vetoes'], {
       diverged: true,
       owner_changed: true,
@@ -181,7 +181,7 @@ describe('R21-10.4 自动解除与 resume 的区分', () => {
     expect(r.state).toEqual(S(['budget_high_legacy'], { diverged: true, owner_changed: true }));
     expect(r.blocked).toEqual([]);
   });
-  it('resume:rollback_storm 重查四项,任一仍成立 → 保留并报 blocked(reason = 仍成立的码);都不成立 → 清除', () => {
+  it('R21-10.4 resume:rollback_storm 重查四项,任一仍成立 → 保留并报 blocked(reason = 仍成立的码);都不成立 → 清除', () => {
     for (const holding of [
       'gate_internal',
       'apply_failed',
