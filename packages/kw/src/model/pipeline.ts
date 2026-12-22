@@ -1,4 +1,5 @@
 import { authorizeSend } from '../approval/gate.js';
+import { isNotSent } from '../budget/accounting.js';
 import type { BudgetGate } from '../budget/gate.js';
 import type { SettleOutcome } from '../budget/types.js';
 import type { Clock } from '../ports/fs.js';
@@ -9,6 +10,7 @@ import type {
   ProvenanceGate,
   TaggedModelRequest,
 } from '../ports/provenance.js';
+import { createConnectBreaker } from './breaker.js';
 import { reservationOf } from './reservation.js';
 import type {
   ApprovalGate,
@@ -199,6 +201,8 @@ function outboundHit(
  * 调用方不自己处理重试 / 结算;适配器拿不到 BudgetGate 与审批的写端口。
  */
 export function createModelPipeline(d: ModelPipelineDeps): ModelPipeline {
+  // 连接熔断(§19.26-ng):每个管线实例一份,内部创建、不经依赖注入(装配处无法漏给或关掉)
+  const breaker = createConnectBreaker();
   type Held = {
     kind: 'reserved';
     voucher: DispatchVoucher;
@@ -283,6 +287,9 @@ export function createModelPipeline(d: ModelPipelineDeps): ModelPipeline {
         // 每次迭代(含重试)开头再核一次:能力在两次尝试之间被换 / 作废,第 2 次零请求
         // MUTATION-ANCHOR: M-WIRE-ATTEMPT-EACH-TRY(只在入口检查 -> 重试迭代里被换掉的能力仍能发出第 2 次请求)
         if (attemptDenied()) return { kind: 'denied', layer: 'attempt' };
+        // 熔断已打开:来源 / 扫描 / 预检 / 预留之前拒绝(零预留、零账本行、零请求)
+        // MUTATION-ANCHOR: M-NETGUARD-BREAKER-BEFORE-RESERVE(去掉 / 挪到预留之后 -> 熔断后仍有新预留或新请求)
+        if (breaker.isOpen()) return { kind: 'denied', layer: 'unreachable' };
         // 每次尝试**一次**生成冻结的最终有效载荷:来源校验、扫描、估算、授权、适配器入参都从它取(重试重新生成并重新校验)
         // MUTATION-ANCHOR: M-S53B-PAYLOAD-SINGLE(校验 / 扫描 / 发送改用不同的对象 -> 预留等待期间改写原请求,适配器收到未校验未扫描的字节)
         const dest = d.resolveDestination();
@@ -414,10 +421,16 @@ export function createModelPipeline(d: ModelPipelineDeps): ModelPipeline {
           // 超时:不释放预留(charged = reserved);晚到的响应被丢弃
           await resv.settle({ kind: 'aborted' });
           last = { kind: 'retryable', cause: 'timeout', usage: { kind: 'unknown' } };
+          breaker.record(false);
         } else {
           await resv.settle(got);
           last = got;
+          // 与结算同一判据:本次按 not_sent 结算才计入连续未发出
+          // MUTATION-ANCHOR: M-NETGUARD-BREAKER-SAME-PREDICATE(改用别的判据 -> 熔断计数与账面 not_sent 不一致)
+          breaker.record(isNotSent(got));
         }
+        // 本次尝试使熔断打开:不再重试,直接停(该尝试已结算)
+        if (breaker.isOpen()) return { kind: 'denied', layer: 'unreachable' };
         if (last.kind !== 'retryable' || attempt >= d.maxAttempts)
           return last.kind === 'ok' ? { ...last, sent_to: auth.destination } : last;
         const wait = Math.min(last.retry_after_ms ?? 0, MAX_RETRY_AFTER_MS);

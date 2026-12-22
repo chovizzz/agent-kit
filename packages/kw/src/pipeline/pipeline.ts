@@ -309,6 +309,18 @@ async function vetoApprovalDenials(d: PipelineDeps): Promise<void> {
   throw new KwError('E_BUDGET_VETO', { reason: `approval_denied_in_${phase}` });
 }
 
+/**
+ * verify / curate 阶段的连接熔断(§19.26-ng):判定器 / 整理器把被拒尝试退化为 gap / 空序,构建本会继续发布;
+ * 此处据 denials 停机(构建不完整,退出码 5,不发布)。排在审批类否决之后(那些是退出码 4 的违规,优先)。
+ */
+async function stopOnUnreachable(d: PipelineDeps): Promise<void> {
+  // MUTATION-ANCHOR: M-NETGUARD-LATE-STOP(去掉 -> 核对阶段熔断后被拒的判定当作 gap,构建照常发布)
+  const phase = (['verify', 'curate'] as const).find((p) => d.denials[p]().includes('unreachable'));
+  if (phase === undefined) return;
+  await d.budget.closeBuild(d.buildId, 'stopped');
+  throw new KwError('E_BUILD_INCOMPLETE', { stop: 'unreachable', phase });
+}
+
 async function execute(
   d: PipelineDeps,
   opts: BuildOptions,
@@ -357,7 +369,7 @@ async function execute(
   const status = new Map<string, ChunkStatus>();
   const candidates = new Map<string, Candidate[]>();
   let streak = 0;
-  let stop: 'none' | 'policy' | 'denied' = 'none';
+  let stop: 'none' | 'policy' | 'denied' | 'unreachable' = 'none';
   for (const c of chunks) {
     if (stop !== 'none') {
       status.set(c.chunk_id, 'failed');
@@ -376,6 +388,9 @@ async function execute(
       status.set(c.chunk_id, 'failed');
       streak = 0;
       if (r.cause === 'budget_denied' && d.denials.extract().length > 0) stop = 'denied';
+      // 连接熔断(§19.26-ng):剩余块不再发请求,按 failed 计;构建不完整(退出码 5)
+      // MUTATION-ANCHOR: M-NETGUARD-BUILD-STOP(不停机 -> 熔断后仍逐块调用管线,构建可能越过失败阈值继续)
+      if (r.cause === 'unreachable') stop = 'unreachable';
     }
   }
   const failed = chunks.filter((c) => status.get(c.chunk_id) === 'failed').length;
@@ -394,6 +409,7 @@ async function execute(
   const extractRate = chunks.length === 0 ? 0 : failed / chunks.length;
   if (
     stop === 'policy' ||
+    stop === 'unreachable' ||
     extractRate > cfg.model.failure.max_rate ||
     fileRate > cfg.model.failure.max_rate
   ) {
@@ -490,6 +506,7 @@ async function execute(
   // 7. 渲染
   const curatorIds = await d.curator.order(merged.facts.map(summarize));
   await vetoApprovalDenials(d);
+  await stopOnUnreachable(d);
   const gaps: GapReport = {
     counts: gapCounts,
     block_ids: Object.fromEntries(Object.entries(gapBlocks).map(([k, v]) => [k, [...v].sort(cmp)])),
