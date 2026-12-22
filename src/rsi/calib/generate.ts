@@ -35,7 +35,10 @@ export interface GenSpec {
 }
 
 const MAX_DIRECT_POISSON = 30;
-/** 参数域上限(防 Infinity / 次正规数让伽马采样死循环或泊松无限递归) */
+/**
+ * 参数域上限(防 Infinity / 次正规数让伽马采样死循环)。`MAX_MEAN` 同时约束 μ 与**伽马混合后的泊松均值**:
+ * {@link poisson} 的耗时是 O(均值),最坏一次抽样约 1e6 次取随机数、递归深度约 16;超界抛错,不截断。
+ */
 const MAX_MEAN = 1e6;
 const MIN_DISPERSION = 1e-9;
 const MAX_DISPERSION = 1e6;
@@ -79,7 +82,7 @@ function poisson(mean: number, s: UnitStream): number {
   }
 }
 
-/** 一个负二项计数(均值 mu,离散度 dispersion:方差 = mu + dispersion·mu²) */
+/** 一个负二项计数(均值 mu,离散度 dispersion:方差 = mu + dispersion·mu²);混合后的泊松均值超过 1e6 抛 `RangeError` */
 export function sampleCount(mu: number, dispersion: number, s: UnitStream): number {
   if (!(Number.isFinite(mu) && mu >= 0 && mu <= MAX_MEAN))
     throw new RangeError('sampleCount: 均值须在 [0, 1e6] 内');
@@ -92,7 +95,10 @@ export function sampleCount(mu: number, dispersion: number, s: UnitStream): numb
   // MUTATION-ANCHOR: sim_generate_dispersion_ignored
   if (dispersion === 0) return poisson(mu, s);
   const shape = 1 / dispersion;
-  return poisson(mu * (gammaUnit(shape, s) / shape), s);
+  const lambda = mu * (gammaUnit(shape, s) / shape);
+  // MUTATION-ANCHOR: sim_generate_lambda_unbounded
+  if (!(lambda <= MAX_MEAN)) throw new RangeError('sampleCount: 伽马混合后的泊松均值超出 1e6');
+  return poisson(lambda, s);
 }
 
 function checkRate(name: string, r: RateSpec): void {

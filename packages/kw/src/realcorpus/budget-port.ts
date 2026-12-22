@@ -35,6 +35,7 @@ function rebuilt(plan: BuildPlan | EvalPlan): BuildPlan | EvalPlan {
       wire_version: plan.wire_version,
       models: plan.models,
       prompt_versions: plan.prompt_versions,
+      templates_sha256: plan.templates_sha256,
       chunker_version: plan.chunker_version,
       output_caps: plan.output_caps,
       retry_max_attempts: plan.retry_max_attempts,

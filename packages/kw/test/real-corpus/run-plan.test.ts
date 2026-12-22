@@ -19,6 +19,7 @@ const base = (): BuildPlanInput => ({
   wire_version: ['wire', 'v1'].join('-'),
   models: { extract: 'model-e', verify: 'model-v' },
   prompt_versions: { extract: 'pe-1', verify: 'pv-1' },
+  templates_sha256: { extract: 'e'.repeat(64), verify: 'f'.repeat(64) },
   chunker_version: 'chunker-1',
   output_caps: { extract: 512, verify: 256 },
   retry_max_attempts: 3,
@@ -43,7 +44,9 @@ describe('计划字节与字段(golden)', () => {
         `"corpus_lock_sha256":"${HEX('a')}","kind":"build","kw_run_plan":"kw_run_plan:1",` +
         '"models":{"extract":"model-e","verify":"model-v"},"output_caps":{"extract":512,"verify":256},' +
         '"prompt_versions":{"extract":"pe-1","verify":"pv-1"},"protocol":"chat_completions",' +
-        '"retry_max_attempts":3,"tokens":{"curate":0,"extract":1000,"per_pass":3000,"verify":2000,"worst":9000},' +
+        '"retry_max_attempts":3,' +
+        `"templates_sha256":{"extract":"${'e'.repeat(64)}","verify":"${'f'.repeat(64)}"},` +
+        '"tokens":{"curate":0,"extract":1000,"per_pass":3000,"verify":2000,"worst":9000},' +
         '"wire_version":"wire-v1"}',
     );
     expect(planDigest(p)).toBe(createHash('sha256').update(planCanonical(p)).digest('hex'));
@@ -114,6 +117,8 @@ describe('P1:摘要对每个字段敏感、对键序不敏感、不含路径 / �
     (i) => ({ ...i, models: { ...i.models, verify: `${i.models.verify}2` } }),
     (i) => ({ ...i, prompt_versions: { ...i.prompt_versions, extract: 'pe-2' } }),
     (i) => ({ ...i, prompt_versions: { ...i.prompt_versions, verify: 'pv-2' } }),
+    (i) => ({ ...i, templates_sha256: { ...i.templates_sha256, extract: 'a'.repeat(64) } }),
+    (i) => ({ ...i, templates_sha256: { ...i.templates_sha256, verify: 'a'.repeat(64) } }),
     (i) => ({ ...i, chunker_version: 'chunker-2' }),
     (i) => ({ ...i, output_caps: { ...i.output_caps, extract: i.output_caps.extract + 1 } }),
     (i) => ({ ...i, output_caps: { ...i.output_caps, verify: i.output_caps.verify + 1 } }),
@@ -131,6 +136,10 @@ describe('P1:摘要对每个字段敏感、对键序不敏感、不含路径 / �
     wire_version: nameArb,
     models: fc.record({ extract: nameArb, verify: nameArb }),
     prompt_versions: fc.record({ extract: nameArb, verify: nameArb }),
+    templates_sha256: fc.record({
+      extract: fc.stringMatching(/^[0-9a-f]{64}$/),
+      verify: fc.stringMatching(/^[0-9a-f]{64}$/),
+    }),
     chunker_version: nameArb,
     output_caps: fc.record({
       extract: fc.integer({ min: 1, max: 9999 }),
@@ -203,6 +212,61 @@ describe('入参校验(负例:一律 E_CONFIG bad_value,不构造)', () => {
     ['子对象为 null', (i: BuildPlanInput) => ({ ...i, models: null as never })],
     ['子对象为数组', (i: BuildPlanInput) => ({ ...i, calls: [] as never })],
     ['协议为空串', (i: BuildPlanInput) => ({ ...i, protocol: '' })],
+    [
+      '模板摘要非 64 位 hex',
+      (i: BuildPlanInput) => ({ ...i, templates_sha256: { ...i.templates_sha256, extract: 'zz' } }),
+    ],
+    [
+      '模板摘要大写',
+      (i: BuildPlanInput) => ({
+        ...i,
+        templates_sha256: { ...i.templates_sha256, verify: HEX('A') },
+      }),
+    ],
+    ['模板摘要缺失', (i: BuildPlanInput) => ({ ...i, templates_sha256: undefined as never })],
+    ['模板摘要为 null', (i: BuildPlanInput) => ({ ...i, templates_sha256: null as never })],
+    [
+      '模板摘要 63 位小写 hex(extract)',
+      (i: BuildPlanInput) => ({
+        ...i,
+        templates_sha256: { ...i.templates_sha256, extract: 'a'.repeat(63) },
+      }),
+    ],
+    [
+      '模板摘要 65 位小写 hex(extract)',
+      (i: BuildPlanInput) => ({
+        ...i,
+        templates_sha256: { ...i.templates_sha256, extract: 'a'.repeat(65) },
+      }),
+    ],
+    [
+      '模板摘要 63 位小写 hex(verify)',
+      (i: BuildPlanInput) => ({
+        ...i,
+        templates_sha256: { ...i.templates_sha256, verify: 'a'.repeat(63) },
+      }),
+    ],
+    [
+      '模板摘要 65 位小写 hex(verify)',
+      (i: BuildPlanInput) => ({
+        ...i,
+        templates_sha256: { ...i.templates_sha256, verify: 'a'.repeat(65) },
+      }),
+    ],
+    [
+      '模板摘要缺 extract 子键',
+      (i: BuildPlanInput) => ({
+        ...i,
+        templates_sha256: { verify: i.templates_sha256.verify } as never,
+      }),
+    ],
+    [
+      '模板摘要缺 verify 子键',
+      (i: BuildPlanInput) => ({
+        ...i,
+        templates_sha256: { extract: i.templates_sha256.extract } as never,
+      }),
+    ],
   ])('%s', (_name, f) => {
     expect(outcome(() => buildPlanOf(f(base())))).toBe('E_CONFIG:bad_value');
   });

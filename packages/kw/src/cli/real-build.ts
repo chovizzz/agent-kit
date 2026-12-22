@@ -16,8 +16,9 @@ import { createSourceReader } from '../source/reader.js';
 import type { SourceReader } from '../source/reader.js';
 import { createProvenance } from '../model/provenance.js';
 import type { Provenance } from '../model/provenance.js';
-import { EXTRACT_SYSTEM } from '../model/extract.js';
 import { JUDGE_SYSTEM } from '../model/judge.js';
+import { extractSystemOf } from '../model/extract.js';
+import type { ExtractPromptCfg } from '../model/extract.js';
 import type { FsPort } from '../ports/fs.js';
 import type { CliHost } from './host.js';
 
@@ -119,10 +120,10 @@ export function outboundScannerOf(pass: RealCorpusPass): Scanner {
 }
 
 /**
- * 真路径的来源标签实例(§19.16,G11 前半):上下文 = 闸通过物里的 grant 摘要 + 已验证语料(锁)摘要;锁内文件集合与受控模板
- * 都取自通过物 / 源码常量,不取调用方可变的配置或入参。每次装配新建一个实例 = 登记为空(不持久化来源证据)。
+ * 真路径的来源标签实例(§19.16,G11 前半):上下文 = 闸通过物里的 grant 摘要 + 已验证语料(锁)摘要;锁内文件集合与判定模板
+ * 取自通过物 / 源码常量;抽取模板由本函数按调用方给的已校验配置视图经 `extractSystemOf` 生成(与估算 / 真实请求同源;入参是配置视图而不是任意文本)。每次装配新建一个实例 = 登记为空(不持久化来源证据)。
  */
-export function provenanceOf(pass: RealCorpusPass): Provenance {
+export function provenanceOf(pass: RealCorpusPass, extractCfg: ExtractPromptCfg): Provenance {
   if (!isRealCorpusPass(pass)) throw badPass();
   return createProvenance({
     grantSha256: pass.grant_sha256,
@@ -133,6 +134,7 @@ export function provenanceOf(pass: RealCorpusPass): Provenance {
         f.sha256,
       ]),
     ),
-    templates: { extract_system: EXTRACT_SYSTEM, verify_system: JUDGE_SYSTEM },
+    // MUTATION-ANCHOR: M-EXT2-PROVENANCE-TEMPLATE-INSIDE(改回收调用方给的任意串 / 取别的模板 -> 来源模板与真实请求脱钩;拦截靠类型、provenance-deps 依赖闸与 provenance-build 的来源模板断言)
+    templates: { extract_system: extractSystemOf(extractCfg), verify_system: JUDGE_SYSTEM },
   });
 }

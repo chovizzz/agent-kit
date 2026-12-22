@@ -1,3 +1,4 @@
+import { EXTRACT_SYSTEM } from '../helpers/extract-system.js';
 import { describe, expect, it } from 'vitest';
 import { FakeModelAdapter } from '../../src/adapters/fake.js';
 import { createApprovalGate } from '../../src/approval/gate.js';
@@ -209,6 +210,7 @@ const usage = { kind: 'exact', input_tokens: 1, output_tokens: 1 } as const;
 describe('createModelCandidateSource 结果映射', () => {
   const run = (r: PipelineResult) =>
     createModelCandidateSource({
+      system: EXTRACT_SYSTEM,
       pipeline: stubPipeline(r),
       buildId: 'b',
       categoryOf: () => 'docs',
@@ -230,6 +232,7 @@ describe('createModelCandidateSource 结果映射', () => {
       cause: 'retries_exhausted',
     });
     const src = createModelCandidateSource({
+      system: EXTRACT_SYSTEM,
       pipeline: stubPipeline({ kind: 'denied', layer: 'daily' }),
       buildId: 'b',
       categoryOf: () => 'docs',

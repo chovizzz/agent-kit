@@ -105,13 +105,17 @@ describe('R21-8.4① 伤害检出(转后 / 转前率比下界 > 1,块 c 的区�
           v: s.c1 as number,
         })),
     ];
+    const lookK = c.cause.look_k;
     const base = seededRandom('sim-monitor:t');
     const boundary = obfCumulativeAlpha(ALPHA_PER_METRIC, informationTime(n, 120));
     expect(c.cause.boundary).toBe(boundary);
     const r = constructInterval(
       units,
       'c1',
-      { seed: 'x', stream: (label: string) => base.stream(`sim-monitor:claude:${label}`) },
+      {
+        seed: 'x',
+        stream: (label: string) => base.stream(`sim-monitor:claude:look-${lookK}:${label}`),
+      },
       { alpha: 2 * boundary, permutations: CFG.permutations },
     );
     expect(r.status === 'undecidable' ? null : r.lower).toBe(c.cause.lower);
@@ -243,6 +247,56 @@ describe('R21-8.7 控制图(28 会话滚动)', () => {
 });
 
 describe('范围与可复现', () => {
+  it('各次伤害查看用互不相同的随机流(区间构造的标签带查看序号)', () => {
+    const labels = new Set<string>();
+    const base = seededRandom('sim-monitor:streams');
+    simMonitor({
+      sessions: sessionsOf('claude', {
+        pre: 120,
+        post: 120,
+        c1Post: (i) => pat(i) + (i % 10 === 0 ? 1 : 0),
+      }),
+      random: {
+        seed: base.seed,
+        stream: (label) => {
+          labels.add(label);
+          return base.stream(label);
+        },
+      },
+      config: CFG,
+    });
+    const intervals = [...labels].filter((l) => l.includes('calib-interval:'));
+    const looks = new Set<string>();
+    for (const l of intervals) {
+      const m = /^sim-monitor:claude:look-(\d+):calib-interval:/.exec(l);
+      expect(m, l).not.toBeNull();
+      looks.add(m?.[1] ?? '');
+    }
+    expect(looks.size).toBeGreaterThanOrEqual(2);
+    const firstDraws = intervals.map((l) => base.stream(l).unit());
+    expect(new Set(firstDraws).size).toBe(intervals.length);
+  });
+
+  it('控制图报告最早越界的指标:C3 在 147 越界、C1 更晚 → 归因 C3', () => {
+    const sessions = sessionsOf('claude', {
+      pre: 120,
+      post: 200,
+      c1Post: (i) => (i < 160 ? pat(i) : 9),
+    }).map((s, i) => (i >= 240 ? { ...s, c3: 9 } : s));
+    const c = of(run(sessions), 'claude');
+    expect(c.cause?.kind).toBe('chart');
+    if (c.cause?.kind !== 'chart') return;
+    expect(c.cause.metric).toBe('c3');
+    expect(c.cause.post_index).toBe(147);
+  });
+
+  it('complete 不是布尔或 null → 抛错', () => {
+    const s = sessionsOf('claude', { pre: 30, post: 30 });
+    expect(() =>
+      run([{ ...(s[0] as MonitorSession), complete: 'yes' as unknown as true }]),
+    ).toThrow(RangeError);
+  });
+
   it('codex 不模拟:传入 codex 会话直接抛错;未知阶段抛错', () => {
     const s = sessionsOf('claude', { pre: 30, post: 30 });
     expect(() => run([...s, { ...(s[0] as MonitorSession), agent: 'codex' as 'claude' }])).toThrow(
