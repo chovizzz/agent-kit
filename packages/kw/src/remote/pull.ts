@@ -8,32 +8,18 @@ import type { OwnedLockOptions } from '../lock/owned-lock.js';
 import { KwError, isKwError } from '../ports/errors.js';
 import type { FsPort } from '../ports/fs.js';
 import { FsNotFoundError } from '../ports/fs.js';
-import type {
-  Anchor,
-  Pointer,
-  ReleaseFileEntry,
-  ReleaseJson,
-  RenderedRelease,
-} from '../ports/release.js';
+import type { Anchor, Pointer, RenderedRelease } from '../ports/release.js';
 import type { HeadView, ReleaseSource, RemoteInitReader } from '../ports/remote.js';
-import type { FactRecord } from '../render/types.js';
-import {
-  checkRendered,
-  parseAnchoredRelease,
-  parseFactsJson,
-  verifyFactsBytes,
-  verifyPageBytes,
-} from '../publish/checks.js';
+import { checkRendered, parseAnchoredRelease, verifyPageBytes } from '../publish/checks.js';
 import { layout } from '../publish/layout.js';
 import { createLocalPublishTarget } from '../publish/local-target.js';
 import type { LocalTargetDeps } from '../publish/local-target.js';
 import { cmpKey, keyOf } from '../publish/order.js';
 import { isSafeRelPath } from '../publish/release-json.js';
 import { releasePathsOk } from '../publish/release-path.js';
-import type { ReleaseHandle, ReleaseReader } from '../publish/types.js';
+import type { ReleaseReader } from '../publish/types.js';
 import { PostLinearizationError } from '../publish/types.js';
 import { sealReadOnly, verifyPrefix } from '../publish/verify.js';
-import { parseFactRecord } from '../util/facts-shape.js';
 import { canonicalJson, utf8 } from '../util/hash.js';
 import { anchorOf, assertHeadShape, checkInit, sameAnchor } from './resolve.js';
 import type { CorpusClass } from './resolve.js';
@@ -79,64 +65,8 @@ export async function fetchRelease(
   return rendered;
 }
 
-/**
- * 只读源上的版本读者(§20.1 `ReleaseSource`;6b2 Worker 同一口径):每次 `open` 读头一次并过结构校验,
- * 缺省取指针,显式 `release_id` 须在历史里,否则 `E_RELEASE_UNPUBLISHED`;之后只读这一版。无租约、无写。
- */
-export function createSourceReader(source: ReleaseSource): ReleaseReader {
-  return {
-    async open(opts): Promise<ReleaseHandle> {
-      const view = assertHeadShape(await source.readHead());
-      const id = opts?.release_id ?? view.pointer?.release_id;
-      if (id === undefined) throw new KwError('E_RELEASE_UNPUBLISHED', { reason: 'no_current' });
-      const anchor = view.history.find((a) => a.release_id === id);
-      // MUTATION-ANCHOR: M-RS-SOURCE-ELIGIBLE
-      if (anchor === undefined)
-        throw new KwError('E_RELEASE_UNPUBLISHED', { reason: 'not_in_history' });
-      const rel: ReleaseJson = parseAnchoredRelease(await source.get(id, 'RELEASE.json'), anchor);
-      const files = new Map<string, ReleaseFileEntry>(rel.files.map((f) => [f.path, f]));
-      const bytesOf = async (logical: string, kind: 'page' | 'facts'): Promise<Uint8Array> => {
-        const e = files.get(logical);
-        if (e === undefined)
-          throw new KwError(kind === 'page' ? 'E_PAGE_UNKNOWN' : 'E_FACT_UNKNOWN');
-        const b = await source.get(id, e.path);
-        if (kind === 'page') verifyPageBytes(e, b);
-        else verifyFactsBytes(e, b);
-        return b;
-      };
-      const loadFacts = async (): Promise<Record<string, unknown>> => {
-        if (!files.has('facts.json')) throw tampered('no_facts_json');
-        return parseFactsJson(await bytesOf('facts.json', 'facts'), id);
-      };
-      return {
-        release_id: id,
-        anchor: Object.freeze(anchorOf(anchor)),
-        snapshot_created_at: rel.snapshot_created_at,
-        async readPage(logical) {
-          const b = await bytesOf(logical, 'page');
-          try {
-            return { text: new TextDecoder('utf-8', { fatal: true }).decode(b), release_id: id };
-          } catch {
-            throw tampered('page_utf8');
-          }
-        },
-        async readFact(factId): Promise<FactRecord> {
-          const facts = await loadFacts();
-          if (!Object.hasOwn(facts, factId)) throw new KwError('E_FACT_UNKNOWN');
-          return parseFactRecord(facts[factId]);
-        },
-        listFiles: () => rel.files.map((f) => ({ path: f.path, bytes: f.bytes })),
-        async readAllFacts() {
-          const facts = await loadFacts();
-          const out: Record<string, FactRecord> = {};
-          for (const k of Object.keys(facts)) out[k] = parseFactRecord(facts[k]);
-          return out;
-        },
-        close: async () => undefined,
-      };
-    },
-  };
-}
+/** 只读源上的版本读者:见 `source-reader.ts`(Worker 只引那一个文件,不带上 pull 的写端依赖)。 */
+export { createSourceReader } from './source-reader.js';
 
 // --------------------------------------------------------------------------------------------
 // 镜像来源记录(§20.4 第 3 / 5 步)
