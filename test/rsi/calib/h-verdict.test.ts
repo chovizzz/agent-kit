@@ -11,6 +11,7 @@ import {
   RsiCalibReportSchema,
 } from '../../../src/contracts/rsi.js';
 import { clopperPearsonUpper } from '../../../src/rsi/calib/null-sim.js';
+import { renderCalibText } from '../../../src/rsi/calib/render.js';
 import {
   APPENDIX_COMPLETE,
   conclude,
@@ -170,11 +171,15 @@ describe('结论引擎:全部达标才可考虑开启', () => {
     [
       'false_adopt_batch_rollback',
       (d) => {
-        d.false_adopt!.hidden_harm[1] = {
-          ...d.false_adopt!.hidden_harm[1]!,
-          adopted: 0,
-          rolled_back: 0,
-        };
+        d.false_adopt!.reps = RSI_CALIB_REPS - 1;
+      },
+    ],
+    [
+      'false_adopt_batch_rollback',
+      (d) => {
+        for (const h of d.false_adopt!.hidden_harm)
+          Object.assign(h, { adopted: 0, cp_upper: 0, rolled_back: 0 });
+        d.false_adopt!.hidden_harm.pop();
       },
     ],
     [
@@ -223,6 +228,50 @@ describe('结论引擎:全部达标才可考虑开启', () => {
     expect(
       statusOf(passingDetails(), 'record_period', { ...PASSING_CTX, recordKnown: false }),
     ).toBe('missing');
+  });
+
+  const noAdopt = (h: { adopted: number; cp_upper: number; rolled_back: number }): void =>
+    void Object.assign(h, {
+      adopted: 0,
+      cp_upper: clopperPearsonUpper(0, RSI_CALIB_REPS),
+      rolled_back: 0,
+    });
+
+  it('零误生效的格不参与回滚比例:其余格达标 → pass;其余格回滚 < 0.5 → fail', () => {
+    const id = 'false_adopt_batch_rollback';
+    const good = patch((d) => noAdopt(d.false_adopt!.hidden_harm[1]!));
+    const criterion = deriveCriteria(good, PASSING_CTX).find((c) => c.id === id);
+    expect([criterion?.status, criterion?.value]).toEqual(['pass', 0.6]);
+    const bad = patch((d) => {
+      noAdopt(d.false_adopt!.hidden_harm[1]!);
+      for (const h of d.false_adopt!.hidden_harm) h.rolled_back = Math.min(9, h.adopted);
+    });
+    expect(statusOf(bad, id)).toBe('fail');
+    expect(run(bad).verdict).toBe('decide_stays_closed');
+  });
+
+  it('所有格零误生效:误生效率通过 → 空真 pass、报告写明、读取侧一致;误生效率不过 → 不记 pass', () => {
+    const id = 'false_adopt_batch_rollback';
+    const zero = patch((d) => d.false_adopt!.hidden_harm.forEach(noAdopt));
+    const criterion = deriveCriteria(zero, PASSING_CTX).find((c) => c.id === id);
+    expect([criterion?.status, criterion?.value]).toEqual(['pass', null]);
+    const report = reportOf(zero);
+    expect(report.status).toBe('complete');
+    expect(RsiCalibReportSchema.safeParse(report).success).toBe(true);
+    expect(crossCheck(report, { appendixComplete: true })).toEqual([]);
+    const line = 'false_adopt_batch_rollback: 0 个误生效,回滚比例无定义(空真)';
+    expect(renderCalibText(report)).toContain(line);
+    expect(renderCalibText(reportOf(passingDetails()))).not.toContain(line);
+
+    const rateFails = patch((d) => {
+      d.false_adopt!.hidden_harm.forEach(noAdopt);
+      d.false_adopt!.strict_null = {
+        adopted: 400,
+        cp_upper: clopperPearsonUpper(400, RSI_CALIB_REPS),
+      };
+    });
+    expect(statusOf(rateFails, id)).toBe('missing');
+    expect(run(rateFails).verdict).toBe('decide_stays_closed');
   });
 
   it('超限批次 → fail(即使总比例不超)', () => {

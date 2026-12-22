@@ -1,14 +1,15 @@
 /**
  * V1.5 块 h:校准报告的文本形(docs/contracts.md R21-25.4、R21-25.5)。纯函数;只用报告里的枚举、数值、短哈希与时间,外加固定说明句。
  */
-import type { RsiCalibReport } from '../../contracts/rsi.js';
+import { RSI_MAX_CANARY_DAYS, type RsiCalibReport } from '../../contracts/rsi.js';
 
 /** 固定的模型边界说明(JSON 的 `model_boundary` 是封闭枚举,这些细节只在文本里给) */
 export const CALIB_TEXT_NOTES: readonly string[] = Object.freeze([
   '每组会话数不足 120 时,模拟的信息时间分母偏大、变差边界偏松,功效会被低估(偏保守)',
   '无效果模拟只用预期对照事件数最高的一个常见聚类的画像',
   '缺失不可忽略时的最坏情形复核未实现,按不通过计',
-  '熔断历史只看状态里的当前熔断与解除痕迹、暂停标记与审计,解除过一次即记为不干净',
+  '熔断历史只看状态里的当前熔断与解除痕迹、暂停标记与审计,不设时间窗,解除过一次即记为不干净',
+  `功效模拟只用最近 ${2 * RSI_MAX_CANARY_DAYS} 天的历史`,
 ]);
 
 const num = (v: number | null): string => (v === null ? '-' : String(Number(v.toFixed(6))));
@@ -33,6 +34,12 @@ export function renderCalibText(r: RsiCalibReport): string[] {
       ),
     );
   }
+  if (
+    f !== null &&
+    f.hidden_harm.every((h) => h.adopted === 0) &&
+    r.criteria.some((c) => c.id === 'false_adopt_batch_rollback' && c.status === 'pass')
+  )
+    lines.push('false_adopt_batch_rollback: 0 个误生效,回滚比例无定义(空真)');
   lines.push(
     ...r.power.map(
       (c) =>

@@ -6,9 +6,9 @@
 import * as path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { RSI_CALIB_REPORT_FILE, phaseIndex } from '../../../src/contracts/rsi.js';
-import { canonicalJsonLine } from '../../../src/io/canonical-json.js';
+import { canonicalJson, canonicalJsonLine } from '../../../src/io/canonical-json.js';
 import { readText } from '../../../src/io/read-fs.js';
-import { mkdirp, writeFile } from '../../../src/io/safe-fs.js';
+import { mkdirp, remove, writeFile } from '../../../src/io/safe-fs.js';
 import { productionCalibrateDeps } from '../../../src/rsi/auto/calibrate-source.js';
 import { runAutoFamily } from '../../../src/rsi/auto/entry.js';
 import { routeAuto } from '../../../src/rsi/auto/route.js';
@@ -140,11 +140,60 @@ describe('零写入与写入', () => {
 
     const shown = await call(f, 'report', ['--calibration', '--json']);
     expect(shown.code, shown.err).toBe(0);
-    expect(shown.out).toBe(await readText(reportFile(f)));
+    // 落盘是单行 canonical JSON,`--json` 输出与其它读命令同为缩进形:逐字节 = 同一份内容的缩进序列化
+    expect(shown.out).toBe(canonicalJson(JSON.parse(await readText(reportFile(f)))));
     for (const text of [dry.out, wrote.out, shown.out]) {
       expect(text).not.toContain(f.dir);
     }
     expect(await treeOf(f.dir)).toEqual(after);
+  });
+
+  it('--write 中断后重跑从头算、不留半文件(计算中途中断;落盘时 rename 失败)', async () => {
+    const f = await makeRoFx('calib-interrupt-');
+    await seed(f, { side: { 'canary-ledger.jsonl': '' } });
+    const handler = makeCalibrateHandler((c) => productionCalibrateDeps(c), {
+      full: scale,
+      preview: scale,
+    });
+    const attempt = async (breakAt?: string): Promise<{ code: number; progress: string[] }> => {
+      const progress: string[] = [];
+      let broken = false;
+      const ctx = ctxOf(f, ['--write'], {
+        ...makeSink(),
+        stderr: (t: string) => {
+          if (!t.startsWith('calibrate: ')) return;
+          progress.push(t);
+          if (!broken && t === breakAt) {
+            broken = true;
+            throw new Error('interrupted');
+          }
+        },
+      });
+      const code = await runAutoFamily('calibrate', ctx, {
+        phase: V15,
+        write: { calibrate: handler },
+      });
+      return { code, progress };
+    };
+
+    const before = await treeOf(f.dir);
+    const cut = await attempt('calibrate: missingness\n');
+    expect([cut.code, cut.progress.at(-1)]).toEqual([3, 'calibrate: missingness\n']);
+    expect(await treeOf(f.dir)).toEqual(before);
+
+    const again = await attempt();
+    expect(again.code).toBe(0);
+    expect(again.progress.slice(0, cut.progress.length)).toEqual(cut.progress);
+    expect(again.progress.length).toBeGreaterThan(cut.progress.length);
+    expect(await readText(reportFile(f))).toMatch(/"verdict":"decide_stays_closed"/);
+
+    // 落盘阶段失败(目标位置是非空目录,rename 不成):临时文件被删掉
+    await remove(f.io, reportFile(f));
+    await mkdirp(f.io, reportFile(f), 0o700);
+    await writeFile(f.io, path.join(reportFile(f), 'keep'), 'x', { mode: 0o600 });
+    const planted = await treeOf(f.dir);
+    expect((await attempt()).code).toBe(3);
+    expect(await treeOf(f.dir)).toEqual(planted);
   });
 
   it('读取侧:硬写的「可考虑开启」、坏 JSON、多键 → 3 state_invalid,stdout 空,零写入', async () => {

@@ -1,19 +1,13 @@
 /**
  * `rsi calibrate` 的生产组装(V1.5 块 h;SOLID 的 D:业务依赖 {@link CalibrateDeps},具体实现在这里注入)。
- * 取数全部只读;**读不到的部分记 `null`**(结论引擎记 `missing`),不静默当空。唯一的写出口是 `write`(只在 `--write` 时调用)。
+ * 取数全部只读;**读不到的部分记 `null`**(结论引擎记 `missing`),不静默当空。唯一的写出口是 `write`(实现在 `calibrate-store.ts`,只在 `--write` 时调用);本文件只读。
  * 只经写侧装配入口 `commands.ts` 进来,读侧闭包不含本文件。
  */
 import * as path from 'node:path';
-import {
-  RSI_CALIB_REPORT_FILE,
-  RSI_DIR_MODE,
-  RSI_FILE_MODE,
-  RSI_MAX_CANARY_DAYS,
-} from '../../contracts/rsi.js';
+import { RSI_MAX_CANARY_DAYS } from '../../contracts/rsi.js';
 import { RsiAuditLineSchema } from '../../contracts/rsi-personal.js';
 import { getRealHome, type IoContext } from '../../io/paths.js';
-import { lstat, readFileSafe } from '../../io/read-fs.js';
-import { createExclusive, mkdirp, remove, rename } from '../../io/safe-fs.js';
+import { readFileSafe } from '../../io/read-fs.js';
 import { makeAnalysisSource } from '../analysis/read.js';
 import { makeAnalysisReadPorts } from '../analysis/source-ports.js';
 import { ELIGIBILITY_DAYS, READ_LOOKBACK_DAYS } from '../analysis/types.js';
@@ -29,7 +23,6 @@ import type { ClusterSignature } from '../personal/gate-types.js';
 import { makeGitReadonly } from '../personal/read/git-readonly.js';
 import { makeHomeReadPort } from '../personal/read/home-reads.js';
 import { unwiredRecordedRead } from '../personal/read/recorded-port.js';
-import { rsiDir } from '../rsi-dir.js';
 import { classifierFor } from '../services/attribution.js';
 import { openRsiIo } from '../services/open.js';
 import { parseRsiStateDoc } from '../state.js';
@@ -41,6 +34,7 @@ import {
   productionGitSpawn,
   untrustedReason,
 } from './deps.js';
+import { writeCalibReport } from './calibrate-store.js';
 import { resolveWiredGitPath } from './git-path.js';
 import { makePeekRecords } from './read/peek.js';
 import { AutoUsageError } from './read/ports.js';
@@ -224,26 +218,6 @@ export async function loadCalibInputs(d: LoadCtx): Promise<CalibInputs> {
   };
 }
 
-/** `calibration/report.json` 的原子写:独占建临时文件(0600)→ `rename`(提交点);失败删临时文件 */
-export async function writeCalibReport(io: IoContext, text: string): Promise<void> {
-  const base = await rsiDir(io);
-  const dest = path.join(base, ...RSI_CALIB_REPORT_FILE.split('/'));
-  const dir = path.dirname(dest);
-  const pre = await lstat(dir).catch(() => undefined);
-  if (pre !== undefined && (pre.isSymbolicLink() || !pre.isDirectory()))
-    throw new RsiFailClosedError('state_dir_unsafe');
-  await mkdirp(io, dir, RSI_DIR_MODE);
-  const tmp = `${dest}.${process.pid}.tmp`;
-  await remove(io, tmp);
-  try {
-    await createExclusive(io, tmp, text, RSI_FILE_MODE);
-    await rename(io, tmp, dest);
-  } catch (e) {
-    await remove(io, tmp).catch(() => undefined);
-    throw e;
-  }
-}
-
 export async function productionCalibrateDeps(
   ctx: RsiEarlyContext,
   opts: { now?: () => Date } = {},
@@ -252,7 +226,7 @@ export async function productionCalibrateDeps(
   const cfg = await loadRsiConfig({ ...(env !== undefined ? { env } : {}) });
   if (cfg.status === 'off' && !LEGIT_OFF.has(cfg.reason))
     throw new RsiFailClosedError(untrustedReason(cfg.reason));
-  const now = opts.now ?? ((): Date => new Date());
+  const at = (opts.now ?? ((): Date => new Date()))();
   const home = getRealHome(env);
   const gitDir = path.join(home, ...PERSONAL_GIT_DIR_REL.split('/'));
   if (cfg.status !== 'on') {
@@ -261,7 +235,7 @@ export async function productionCalibrateDeps(
     };
     return {
       rsiOn: false,
-      now,
+      generatedAt: at,
       load: off,
       write: off,
       outputForbidden: forbiddenExtra(ctx, null, null, gitDir),
@@ -273,8 +247,8 @@ export async function productionCalibrateDeps(
   const io = open.ctx.io;
   return {
     rsiOn: true,
-    now,
-    load: () => loadCalibInputs({ io, home, cfg, now: now() }),
+    generatedAt: at,
+    load: () => loadCalibInputs({ io, home, cfg, now: at }),
     write: (text) => writeCalibReport(io, text),
     outputForbidden: forbiddenExtra(ctx, io, cfg.repo, gitDir),
   };

@@ -8,8 +8,9 @@
  *
  * 口径(契约未定处,一律取偏严):
  *  - 误生效率:严格无效果与隐性损害网格每一格的单侧上界都须达标;上界取「报告值」与「由 adopted / reps 重算值」里较大者。
- *  - 批次 / 回滚:网格每一格的生效数不超过 `max / size` 比例(有分批计数时另须没有超限批次);回滚比例 = 各格 `rolled_back / adopted` 的等权平均;
- *    任一格没有生效候选时比例无定义 → `missing`(不当作通过)。
+ *  - 批次 / 回滚:网格每一格的生效数不超过 `max / size` 比例(有分批计数时另须没有超限批次);回滚比例 = 有误生效的各格 `rolled_back / adopted`
+ *    的等权平均,零误生效的格不参与。所有格都零误生效:`false_adopt_rate` 通过 → 本项 `pass`(空真,`value` 记 `null`);否则 `missing`。
+ *    模拟次数与网格不齐一律 `missing`。
  *  - 缺失:`negligible`(p ≥ 阈值)与 `not_applicable`(没有缺失行)通过;`non_negligible` 不通过(最坏情形敏感性下的复核未实现)。
  */
 import {
@@ -100,9 +101,13 @@ function batchRollback(d: CalibDetails, ctx: VerdictContext): CalibCriterion {
     (ctx.batchOver !== null && ctx.batchOver > 0) ||
     f.hidden_harm.some((h) => h.adopted * size > max * f.reps);
   if (tooMany) return out(id, 'fail', null, threshold);
-  if (f.hidden_harm.some((h) => h.adopted === 0)) return out(id, 'missing', null, threshold);
-  const share =
-    f.hidden_harm.reduce((a, h) => a + h.rolled_back / h.adopted, 0) / f.hidden_harm.length;
+  const adopting = f.hidden_harm.filter((h) => h.adopted > 0);
+  if (adopting.length === 0) {
+    // MUTATION-ANCHOR: verdict_vacuous_ignores_rate
+    const vacuous = falseAdoptRate(d, ctx).status === 'pass';
+    return out(id, vacuous ? 'pass' : 'missing', null, threshold);
+  }
+  const share = adopting.reduce((a, h) => a + h.rolled_back / h.adopted, 0) / adopting.length;
   return out(id, passIf(share >= threshold), share, threshold);
 }
 

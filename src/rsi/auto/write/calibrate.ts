@@ -19,7 +19,8 @@ import type { WriteHandler } from './ports.js';
 export interface CalibrateDeps {
   /** `[rsi]` 是否可用(配置不可信由装配抛 fail-closed) */
   rsiOn: boolean;
-  now(): Date;
+  /** 报告的生成时刻:组装处取一次时钟,与取数窗口同一时刻(`write/**` 不取时钟) */
+  generatedAt: Date;
   /** 只读取数;读不到的部分记 `null`,绝不用缺省值冒充 */
   load(): Promise<CalibInputs>;
   /** 原子写 `.state/rsi/calibration/report.json`;只有 `--write` 路径调用 */
@@ -39,7 +40,7 @@ export function makeCalibrateHandler(
     if (!d.rsiOn) return notRun(ctx, 'off');
     const inputs = await d.load();
     const report = buildCalibReport(inputs, {
-      now: d.now(),
+      now: d.generatedAt,
       scale: write ? scales.full : scales.preview,
       progress: (line) => ctx.stderr(`calibrate: ${line}\n`),
     });

@@ -30,7 +30,7 @@ import { parseReportArgs, runReport } from './read/report.js';
 import { parseRollbackToArgs, runRollbackDry } from './read/rollback-dry.js';
 import { checkShowArgs, runShow } from './read/show.js';
 import { runAutoStatus } from './read/status.js';
-import { routeAuto, type AutoFamily, type AutoRoute, type AutoRouteName } from './route.js';
+import { routeAuto, type AutoFamily, type AutoRouteName } from './route.js';
 
 /** 写命令的处理函数(`write/` 下的 W8b 实现经 `commands.ts` 注入;`deps.write` 里没有的规范名 = 未实现桩) */
 export type AutoWriteHandler = (ctx: RsiEarlyContext, rest: readonly string[]) => Promise<number>;
@@ -59,8 +59,17 @@ export async function runAutoFamily(
   const route = routeAuto(family, ctx.argv);
   if (route === undefined) return usage(ctx, 'unknown_subcommand');
   const phase = deps.phase ?? BUILT_PHASE;
+  // V1.5 的两个入口(`rsi calibrate`、`rsi report --calibration`,R21-25.5)另要求相位 ≥ V1.5:能力表行由相位提升块追加,这里不动能力表
+  const calib =
+    route.canonical === 'calibrate' ||
+    (route.canonical === 'report' && route.rest.includes('--calibration'));
+  if (calib && !phaseAtLeast('V1.5', phase)) return rsiStubExit(ctx, route.canonical);
   // 能力闸先于参数解析:未到期 = 桩(默认拒绝:不在表里也是桩)
-  if (!released(route, phase)) return rsiStubExit(ctx, route.canonical);
+  if (route.canonical !== 'calibrate') {
+    if (!capabilityAvailable(RSI_AUTO_SUBCOMMAND_CAPS[route.canonical], phase)) {
+      return rsiStubExit(ctx, route.canonical);
+    }
+  }
   try {
     if (route.write) {
       const h = (deps.write ?? {})[route.canonical];
@@ -80,19 +89,6 @@ export async function runAutoFamily(
     if (e instanceof AutoUsageError) return usage(ctx, e.reason);
     return failExit(ctx.stderr, e);
   }
-}
-
-/**
- * 能力闸。V1.5 的两个入口(`rsi calibrate`、`rsi report --calibration`,R21-25.5)另要求相位 ≥ V1.5:能力表行由相位提升块追加,这里不动能力表。
- */
-function released(route: AutoRoute, phase: number): boolean {
-  if (route.canonical === 'calibrate') return phaseAtLeast('V1.5', phase);
-  if (!capabilityAvailable(RSI_AUTO_SUBCOMMAND_CAPS[route.canonical], phase)) return false;
-  return (
-    route.canonical !== 'report' ||
-    !route.rest.includes('--calibration') ||
-    phaseAtLeast('V1.5', phase)
-  );
 }
 
 type Sink = { stdout(t: string): void; stderr(t: string): void };

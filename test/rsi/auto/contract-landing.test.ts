@@ -77,7 +77,14 @@ describe('码表与命令名', () => {
   });
 
   it('命令名:V1 真命令进 RSI_SUBCOMMANDS(只追加、不重排),V4–V6 的命令名注册为桩', () => {
-    expect(RSI_SUBCOMMANDS.slice(-5)).toEqual(['auto', 'veto', 'rollback', 'report', 'show']);
+    expect(RSI_SUBCOMMANDS.slice(-6)).toEqual([
+      'auto',
+      'veto',
+      'rollback',
+      'report',
+      'show',
+      'calibrate',
+    ]);
     expect(RSI_SUBCOMMANDS.slice(0, 12).at(-1)).toBe('dismiss');
     expect([...RSI_P1_RESERVED_SUBCOMMANDS]).toEqual([
       'should-continue',
