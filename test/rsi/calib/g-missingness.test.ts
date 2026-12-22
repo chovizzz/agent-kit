@@ -2,8 +2,9 @@
  * V1.5 块 g:C6 缺失机制。手算夹具 + 属性(MCAR 拒绝率受控、MNAR 检出)+ 负例(全关联 / 样本不足 / 全缺失)。
  * 容差依据:MCAR 下每次检验的拒绝概率 ≤ 名义 α(置换检验精确有效,Bonferroni 只会更保守),
  * 所以 N 次独立数据集里的拒绝数 ≤ Bin(N, α) 的 1 − 1e-6 上分位;MNAR 用远大于噪声的差(0.15 对 0.45,每臂 100),真功效接近 1,要求检出率 > 0.8。
- * 置换次数在属性里取 99(速度);判据本身只用契约常量。
- * 变异锚点(表由主代理出):missingness_ignores_arm、missingness_p_one_sided_wrong_direction、missingness_threshold_inverted。
+ * 置换次数在属性里取 399(99 次时 3 个维度的最小可达合并 p 是 0.06,检验没有功效);判据本身只用契约常量。
+ * 变异锚点(表由主代理出):missingness_ignores_arm、missingness_p_one_sided_wrong_direction、missingness_threshold_inverted、
+ * missingness_underpowered_permutations_negligible、missingness_retained_unchecked。
  */
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
@@ -14,8 +15,10 @@ import {
 import { permutationP } from '../../../src/rsi/analysis/permute.js';
 import { seededRandom } from '../../../src/rsi/analysis/rng.js';
 import { buildStrata } from '../../../src/rsi/analysis/strata.js';
+import { AnalysisInputError } from '../../../src/rsi/analysis/types.js';
 import {
   assessMissingness,
+  exactFloorReachable,
   worstCaseRateRatio,
   type C6Line,
 } from '../../../src/rsi/calib/missingness.js';
@@ -84,7 +87,7 @@ describe('worstCaseRateRatio(手算)', () => {
           max_events_per_session: 0,
         },
       }),
-    ).toThrow();
+    ).toThrow(AnalysisInputError);
   });
 });
 
@@ -135,9 +138,9 @@ describe('assessMissingness 负例与边界', () => {
     const lines = genLines(6, 100, { treat: 0, control: 0 });
     const r = assessMissingness(lines, { random: rnd('t'), unjudgeableLines: 50 });
     expect(r.truncation.share).toBeCloseTo(50 / 250, 12);
-    expect(() => assessMissingness(lines, { unjudgeableLines: -1 })).toThrow();
+    expect(() => assessMissingness(lines, { unjudgeableLines: -1 })).toThrow(AnalysisInputError);
     const bad = [{ ...(lines[0] as C6Line), day: 1.5 }];
-    expect(() => assessMissingness(bad)).toThrow();
+    expect(() => assessMissingness(bad)).toThrow(AnalysisInputError);
   });
   it('空输入 → inconclusive(不是 not_applicable)', () => {
     expect(assessMissingness([]).conclusion).toBe('inconclusive');
@@ -182,6 +185,7 @@ describe('assessMissingness 负例与边界', () => {
       permutations: PERMS,
       arms,
     });
+    expect(r.p).not.toBeNull();
     expect(r.p as number).toBeGreaterThanOrEqual(RSI_CALIB_MCAR_P_MIN);
     expect(r.conclusion).toBe('negligible');
     expect(r.worst_case?.upper).toBeCloseTo(11 / 12, 12);
@@ -191,8 +195,51 @@ describe('assessMissingness 负例与边界', () => {
       random: rnd('thr'),
       permutations: PERMS,
     });
+    expect(r.p).not.toBeNull();
     expect(r.p as number).toBeLessThan(RSI_CALIB_MCAR_P_MIN);
     expect(r.conclusion).toBe('non_negligible');
+  });
+});
+
+describe('分层后的有效样本', () => {
+  /** claude 195 / 1:control 不足 2,整层丢弃;pi 每组 `pi` 行。缺失与 arm 无关的固定花样 */
+  const skewed = (pi: number): C6Line[] => {
+    const lines: C6Line[] = [];
+    const push = (agent: string, arm: 'treat' | 'control', n: number): void => {
+      for (let i = 0; i < n; i++)
+        lines.push({ agent, arm, project: null, day: lines.length % 14, complete: i % 3 !== 0 });
+    };
+    push('claude', 'treat', 199 - 2 * pi);
+    push('claude', 'control', 1);
+    push('pi', 'treat', pi);
+    push('pi', 'control', pi);
+    return lines;
+  };
+  it.each([2, 10])('pi 每组 %i:arm 维度只剩几行 → insufficient,结论不得是 negligible', (pi) => {
+    const lines = skewed(pi);
+    expect(lines).toHaveLength(200);
+    const r = assessMissingness(lines, { random: rnd(`skew${pi}`), permutations: PERMS });
+    const arm = r.dimensions.find((d) => d.dimension === 'arm');
+    expect(arm?.status).toBe('insufficient');
+    expect(arm?.p).toBeNull();
+    expect(arm?.dropped_sessions).toBe(200 - 2 * pi);
+    expect(r.conclusion).not.toBe('negligible');
+  });
+  it('精确置换空间:2 对 2 单层达不到(1/6),三层(1/216)与 10 对 10 达得到', () => {
+    const layer = (n: number) => ({
+      agent: 'a',
+      project: null,
+      treat: Array<number>(n).fill(0),
+      control: Array<number>(n).fill(1),
+    });
+    expect(exactFloorReachable([layer(2)], 4, RSI_CALIB_MCAR_P_MIN)).toBe(false);
+    expect(exactFloorReachable([layer(2), layer(2), layer(2)], 4, RSI_CALIB_MCAR_P_MIN)).toBe(true);
+    expect(exactFloorReachable([layer(10)], 4, RSI_CALIB_MCAR_P_MIN)).toBe(true);
+  });
+  it('permutations 非正整数 → 抛错(零缺失、不跑置换的路径也一样)', () => {
+    const lines = genLines(10, 100, { treat: 0, control: 0 });
+    for (const permutations of [Number.NaN, -2, 0, 1.5])
+      expect(() => assessMissingness(lines, { permutations })).toThrow(AnalysisInputError);
   });
 });
 
@@ -212,6 +259,7 @@ describe('属性', () => {
   it('MCAR 生成器:拒绝数不超过 Bin(N, α) 的 1−1e-6 上分位', () => {
     const REPS = 30;
     let rejects = 0;
+    let decided = 0;
     let total = 0;
     const out = fc.check(
       fc.property(
@@ -225,6 +273,7 @@ describe('属性', () => {
               permutations: PERMS,
             });
             total += 1;
+            if (r.conclusion === 'non_negligible' || r.conclusion === 'negligible') decided += 1;
             if (r.conclusion === 'non_negligible') rejects += 1;
           }
         },
@@ -233,6 +282,8 @@ describe('属性', () => {
     );
     expect(out.failed, fc.defaultReportMessage(out) ?? '').toBe(false);
     expect(total).toBe(REPS * 10);
+    // 守卫:检验须真的下了结论(大量 inconclusive 会让「拒绝数少」恒真)
+    expect(decided).toBeGreaterThan(0.9 * total);
     expect(rejects).toBeLessThanOrEqual(binomUpper(total, RSI_CALIB_MCAR_P_MIN, 1e-6));
   });
 

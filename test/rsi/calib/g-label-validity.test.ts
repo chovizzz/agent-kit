@@ -13,6 +13,8 @@ import {
   RSI_LESSON_JACCARD,
 } from '../../../src/contracts/rsi.js';
 import { seededRandom } from '../../../src/rsi/analysis/rng.js';
+import { buildStrata } from '../../../src/rsi/analysis/strata.js';
+import { AnalysisInputError } from '../../../src/rsi/analysis/types.js';
 import {
   assessLabelValidity,
   averageRanks,
@@ -38,7 +40,7 @@ describe('spearman / averageRanks(手算)', () => {
   it('无定义:长度 < 3 或一侧全相同 → null;长度不等抛错', () => {
     expect(spearman([1, 2], [1, 2])).toBeNull();
     expect(spearman([1, 1, 1], [1, 2, 3])).toBeNull();
-    expect(() => spearman([1, 2, 3], [1, 2])).toThrow();
+    expect(() => spearman([1, 2, 3], [1, 2])).toThrow(AnalysisInputError);
   });
   it('属性:两半完全相同 ⇒ 1(非常数时);恒在 [−1, 1];对称', () => {
     const out = fc.check(
@@ -47,12 +49,15 @@ describe('spearman / averageRanks(手算)', () => {
         fc.array(fc.integer({ min: 0, max: 20 }), { minLength: 12, maxLength: 12 }),
         (a, b0) => {
           const b = b0.slice(0, a.length);
-          if (new Set(a).size > 1) expect(spearman(a, a) as number).toBeCloseTo(1, 9);
-          else expect(spearman(a, a)).toBeNull();
+          if (new Set(a).size > 1) {
+            expect(spearman(a, a)).not.toBeNull();
+            expect(spearman(a, a) as number).toBeCloseTo(1, 9);
+          } else expect(spearman(a, a)).toBeNull();
           const s = spearman(a, b);
           if (s !== null) {
             expect(s).toBeGreaterThanOrEqual(-1 - 1e-9);
             expect(s).toBeLessThanOrEqual(1 + 1e-9);
+            expect(spearman(b, a)).not.toBeNull();
             expect(spearman(b, a) as number).toBeCloseTo(s, 9);
           }
         },
@@ -101,9 +106,11 @@ describe('assessLabelValidity', () => {
       { random: rnd('usable'), permutations: PERMS },
     );
     expect(r.negative_control.tested).toBeGreaterThanOrEqual(10);
+    expect(r.negative_control.sig_share).not.toBeNull();
     expect(r.negative_control.sig_share as number).toBeLessThanOrEqual(
       RSI_CALIB_NEG_CONTROL_MAX_SIG,
     );
+    expect(r.split.spearman).not.toBeNull();
     expect(r.split.spearman as number).toBeGreaterThanOrEqual(RSI_CALIB_SPLIT_SPEARMAN_MIN);
     expect(r.conclusion).toBe('usable');
     expect(r.seed).toBe('g-test:usable');
@@ -121,6 +128,7 @@ describe('assessLabelValidity', () => {
       { sessions, targetClusters: tg, negativeClusters: negIds(20) },
       { random: rnd('dirty'), permutations: PERMS },
     );
+    expect(r.negative_control.sig_share).not.toBeNull();
     expect(r.negative_control.sig_share as number).toBeGreaterThan(RSI_CALIB_NEG_CONTROL_MAX_SIG);
     expect(r.conclusion).toBe('unusable');
   });
@@ -137,6 +145,7 @@ describe('assessLabelValidity', () => {
       { sessions, targetClusters: tg, negativeClusters: negIds(20) },
       { random: rnd('unstable'), permutations: PERMS },
     );
+    expect(r.split.spearman).not.toBeNull();
     expect(r.split.spearman as number).toBeLessThan(RSI_CALIB_SPLIT_SPEARMAN_MIN);
     expect(r.conclusion).toBe('unusable');
   });
@@ -201,7 +210,7 @@ describe('assessLabelValidity', () => {
         { sessions, targetClusters: tg, negativeClusters: negIds(12) },
         { random: rnd('lowperm'), permutations: 30 },
       ),
-    ).toThrow();
+    ).toThrow(AnalysisInputError);
   });
   it('重复聚类 id → 抛错(不得靠重复抬高可检验数)', () => {
     expect(() =>
@@ -210,10 +219,10 @@ describe('assessLabelValidity', () => {
         targetClusters: ['T0', 'T0', 'T1'],
         negativeClusters: [],
       }),
-    ).toThrow();
+    ).toThrow(AnalysisInputError);
     expect(() =>
       assessLabelValidity({ sessions: [], targetClusters: ['T0'], negativeClusters: ['N0', 'N0'] }),
-    ).toThrow();
+    ).toThrow(AnalysisInputError);
   });
   it('分层后没有任何可用层(只有一个臂)→ 阴性对照全部 skipped → inconclusive', () => {
     const sessions = genLabelSessions(108, {
@@ -231,6 +240,48 @@ describe('assessLabelValidity', () => {
     expect(r.negative_control.tested).toBe(0);
     expect(r.negative_control.skipped).toBe(12);
     expect(r.conclusion).toBe('inconclusive');
+  });
+  it('dropped_sessions 是一次分层丢掉的会话数,不随阴性聚类个数累加', () => {
+    const base = genLabelSessions(111, {
+      n: 400,
+      targetRates: RATES,
+      targetTreatMult: 1,
+      negatives: 12,
+      negRate: 0.3,
+      negTreatMult: 1,
+    });
+    // 3 个只有处理组的会话自成一个 agent:它的层与「其它」层都不可用
+    const lone = base.slice(0, 3).map((s) => ({ ...s, agent: 'lone', arm: 'treat' as const }));
+    const sessions = [...base, ...lone];
+    const r = assessLabelValidity(
+      { sessions, targetClusters: tg, negativeClusters: negIds(12) },
+      { random: rnd('drop'), permutations: PERMS },
+    );
+    const once = buildStrata(
+      sessions.map((s) => ({ agent: s.agent, project: s.project, arm: s.arm, v: 0 })),
+    ).dropped_sessions;
+    expect(once).toBe(3);
+    expect(r.negative_control.dropped_sessions).toBe(once);
+    expect(r.negative_control.dropped_sessions).toBeLessThanOrEqual(r.sessions);
+  });
+  it('counts:缺键记 0;显式 null / undefined / 字符串 / 数组型 counts → 抛错', () => {
+    const one = (counts: unknown) => ({
+      sessions: [{ agent: 'claude', project: 'p', arm: 'treat' as const, counts: counts as never }],
+      targetClusters: ['T0'],
+      negativeClusters: ['N0'],
+    });
+    expect(() => assessLabelValidity(one({}))).not.toThrow();
+    for (const bad of [{ T0: null }, { N0: undefined }, { T0: '1' }, [], null])
+      expect(() => assessLabelValidity(one(bad))).toThrow(AnalysisInputError);
+  });
+  it('permutations 非正整数 → 抛错(没有任何阴性聚类、不跑置换时也一样)', () => {
+    for (const permutations of [Number.NaN, -2, 0, 1.5])
+      expect(() =>
+        assessLabelValidity(
+          { sessions: [], targetClusters: [], negativeClusters: [] },
+          { permutations },
+        ),
+      ).toThrow(AnalysisInputError);
   });
   it('描述性输入透传、不影响结论', () => {
     const sessions = genLabelSessions(109, {
@@ -260,7 +311,7 @@ describe('assessLabelValidity', () => {
         targetClusters: ['T0', 'T1', 'T2'],
         negativeClusters: ['T1'],
       }),
-    ).toThrow();
+    ).toThrow(AnalysisInputError);
   });
   it('同种子同输入逐比特同结果', () => {
     const sessions = genLabelSessions(107, {

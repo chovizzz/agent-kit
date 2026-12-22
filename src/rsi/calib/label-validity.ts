@@ -73,8 +73,11 @@ const NEG_ALPHA = RSI_CALIB_NEG_CONTROL_MAX_SIG / 2;
 const MIN_NEG_TESTED = Math.ceil(1 / RSI_CALIB_NEG_CONTROL_MAX_SIG - 1e-9);
 
 function countOf(s: LabelSession, id: string): number {
-  const v = s.counts[id] ?? 0;
-  if (!Number.isFinite(v) || v < 0) throw new AnalysisInputError('label count');
+  // 缺键 = 0;显式给了的值(含 null / undefined)必须是合法计数
+  if (!Object.hasOwn(s.counts, id)) return 0;
+  const v: unknown = s.counts[id];
+  if (typeof v !== 'number' || !Number.isFinite(v) || v < 0)
+    throw new AnalysisInputError('label count');
   return v;
 }
 
@@ -164,18 +167,13 @@ function negativeControl(
   let tested = 0;
   let significant = 0;
   let skipped = 0;
-  let dropped = 0;
+  const toUnits = (value: (s: LabelSession) => number): Unit[] =>
+    sessions.map((s) => ({ agent: s.agent, project: s.project, arm: s.arm, v: value(s) }));
+  // 分层与丢弃只看 (agent, project, arm),与取值无关:只算一次,不按阴性聚类数累加
+  const dropped = buildStrata(toUnits(() => 0)).dropped_sessions;
   // MUTATION-ANCHOR: negative_control_uses_target_signature(循环改成遍历目标聚类:阴性对照吃进真效应,显著比例虚高)
   for (const id of negatives) {
-    const units: Unit[] = sessions.map((s) => ({
-      agent: s.agent,
-      project: s.project,
-      arm: s.arm,
-      v: countOf(s, id),
-    }));
-    const built = buildStrata(units);
-    const strata = built.strata;
-    dropped += built.dropped_sessions;
+    const { strata } = buildStrata(toUnits((x) => countOf(x, id)));
     const retained = strata.reduce((n, x) => n + x.treat.length + x.control.length, 0);
     if (
       retained < RSI_CALIB_MIN_OBSERVED_SESSIONS ||
@@ -238,6 +236,7 @@ export function assessLabelValidity(input: LabelInput, options: LabelOptions = {
   const perms = options.permutations ?? RSI_PERMUTATIONS;
   const splits = options.splits ?? 25;
   if (!Number.isInteger(splits) || splits < 1) throw new AnalysisInputError('splits');
+  if (!Number.isInteger(perms) || perms < 1) throw new AnalysisInputError('permutations');
   if (new Set(input.targetClusters).size !== input.targetClusters.length)
     throw new AnalysisInputError('duplicate target cluster');
   if (new Set(input.negativeClusters).size !== input.negativeClusters.length)
@@ -256,7 +255,7 @@ export function assessLabelValidity(input: LabelInput, options: LabelOptions = {
       throw new AnalysisInputError('label session stratum');
   }
   for (const s of input.sessions) {
-    if (typeof s.counts !== 'object' || s.counts === null)
+    if (typeof s.counts !== 'object' || s.counts === null || Array.isArray(s.counts))
       throw new AnalysisInputError('label counts');
     for (const id of [...input.targetClusters, ...input.negativeClusters]) countOf(s, id);
   }

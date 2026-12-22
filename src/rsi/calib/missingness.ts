@@ -7,6 +7,7 @@
  *      agent:以 arm 分层,排序第一的 agent 对其余 agent;
  *      时间:以 agent × arm 分层,UTC 日中位数以前(含)对以后;
  *      项目:仅当每行都有项目(缺失会话通常关联不上项目,此时不可观测)且 ≥ 2 个项目:行数最多的项目对其余。
+ *    分层后保留的会话数 < `RSI_CALIB_MIN_OBSERVED_SESSIONS`,或按层内人数算出的精确置换空间达不到阈值 → 该维度 `insufficient`(不算已检验)。
  *    各维度 p 做 Bonferroni(× 已检验的维度数,封顶 1)得总 p。
  *  - 结论(判据只引用块 a2 常量,不另设阈值):
  *      没有缺失行 → `not_applicable`,不输出 p;
@@ -19,7 +20,7 @@
  */
 import { AnalysisInputError, type Arm, type Unit } from '../analysis/types.js';
 import { seededRandom, type AnalysisRandom } from '../analysis/rng.js';
-import { buildStrata } from '../analysis/strata.js';
+import { buildStrata, type Stratum } from '../analysis/strata.js';
 import {
   RSI_CALIB_MCAR_P_MIN,
   RSI_CALIB_MIN_OBSERVED_SESSIONS,
@@ -105,6 +106,24 @@ const unit = (stratum: string, role: boolean, complete: boolean): Unit => ({
   v: complete ? 1 : 0,
 });
 
+/**
+ * 精确置换空间够不够:单侧 p 不可能小于 1 / ∏C(层内人数, 处理组人数),双侧 ×2、Bonferroni × `dimensions` 后须仍能低于 `threshold`。
+ * 在现值下「保留会话数 ≥ 下限且每层每组 ≥ 2」已蕴含可达(∏C ≥ C(150, 2)),这里是常量改动时的兜底。
+ */
+export function exactFloorReachable(
+  strata: readonly Stratum[],
+  dimensions: number,
+  threshold: number,
+): boolean {
+  let logSpace = 0;
+  for (const s of strata) {
+    const n1 = s.treat.length;
+    const n = n1 + s.control.length;
+    for (let i = 1; i <= n1; i++) logSpace += Math.log((n - n1 + i) / i);
+  }
+  return Math.log(2 * dimensions) - logSpace < Math.log(threshold);
+}
+
 function testDimension(
   dimension: MissingnessDimension,
   units: readonly Unit[],
@@ -119,6 +138,11 @@ function testDimension(
     dropped_sessions: built.dropped_sessions,
   };
   if (built.strata.length === 0) return insufficient;
+  const retained = built.strata.reduce((n, s) => n + s.treat.length + s.control.length, 0);
+  // MUTATION-ANCHOR: missingness_retained_unchecked(删掉下一行:分层丢掉大半行后仅剩几行也算已检验,可静默 negligible)
+  if (retained < RSI_CALIB_MIN_OBSERVED_SESSIONS) return insufficient;
+  if (!exactFloorReachable(built.strata, MISSINGNESS_DIMENSIONS.length, RSI_CALIB_MCAR_P_MIN))
+    return insufficient;
   const t = twoSidedPermutationP(
     built.strata,
     'completeness_diff',
@@ -198,6 +222,7 @@ export function assessMissingness(
   validate(lines);
   const random = options.random ?? seededRandom('rsi-calib-v1:missingness');
   const perms = options.permutations ?? RSI_PERMUTATIONS;
+  if (!Number.isInteger(perms) || perms < 1) throw new AnalysisInputError('permutations');
   const unjudgeable = options.unjudgeableLines ?? 0;
   if (!Number.isInteger(unjudgeable) || unjudgeable < 0)
     throw new AnalysisInputError('unjudgeableLines');
