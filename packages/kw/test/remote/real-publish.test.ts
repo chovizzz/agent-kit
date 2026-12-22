@@ -6,9 +6,11 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { createRemotePublisher, remoteGates, remotePull } from '../../src/remote/orchestrate.js';
+import { replayText } from '../../src/budget/ledger-core.js';
 import { realBuildId } from '../../src/budget/quota-id.js';
 import type { Manifest } from '../../src/ports/types.js';
 import { utf8 } from '../../src/util/hash.js';
+import { makeBudgetEnv, type BudgetEnv } from '../helpers/budget-env.js';
 import { outcome } from '../helpers/outcome.js';
 import { holds } from '../helpers/prop.js';
 import { MemFs } from '../helpers/mem-fs.js';
@@ -139,6 +141,86 @@ describe('RC15 幂等(M-RC-IDEMPOTENT)', () => {
     const out = await w.publish().catch(() => null);
     expect(out).toMatchObject({ kind: 'noop' });
     expect(w.mem.view().history.length).toBe(1);
+  });
+});
+
+describe('预算收尾用生产账本(§20.13a 实现落细 11)', () => {
+  const BID = realBuildId(h64('quota'), RUN);
+  const closes = (b: BudgetEnv) =>
+    replayText(b.mem.readText(b.ledgerPath)).state.rows.flatMap((r) =>
+      r.t === 'build_close' && r.build_id === BID ? [r.outcome] : [],
+    );
+  const req = (call_id: string) => ({
+    build_id: BID,
+    call_id,
+    attempt: 1,
+    purpose: 'extract' as const,
+    input_upper: 100,
+    output_cap: 50,
+  });
+  /** 构建期:同一 build_id 开账、预留(settle = 是否结算);暂存路径不收尾。 */
+  async function built(settle: boolean): Promise<BudgetEnv> {
+    const b = makeBudgetEnv();
+    await b.gate.openBuild(BID);
+    const r = await b.gate.reserve(req('c1'));
+    expect(r.kind).toBe('reserved');
+    if (r.kind === 'reserved' && settle) await b.gate.settle(r, { kind: 'aborted' });
+    expect(closes(b)).toEqual([]);
+    return b;
+  }
+
+  it('发布:PRECHECK 封口、提交后 published;同一版本再跑空操作不收尾;新进程重放后 reserve 拒', async () => {
+    const w = await realWorld();
+    const b = await built(true);
+    expect(await outcome(w.publish({ budget: b.gate }))).toEqual({
+      ok: true,
+      code: undefined,
+      reason: undefined,
+    });
+    expect(closes(b)).toEqual(['sealed', 'published']);
+    const out = await w.publish({ budget: b.gate }).catch(() => null);
+    expect(out).toMatchObject({ kind: 'noop' });
+    expect(closes(b)).toEqual(['sealed', 'published']);
+    const next = makeBudgetEnv({ mem: b.mem, pid: 101, clock: b.clock });
+    expect(await next.gate.reserve(req('c2'))).toEqual({ kind: 'denied', layer: 'sealed' });
+  });
+
+  it('首次发布在写入前失败(failed)后重跑成功:同一 build_id 第二次收尾 published 被生产账本接受', async () => {
+    const w = await realWorld();
+    const b = await built(true);
+    const r1 = await outcome(
+      w.publish({
+        budget: b.gate,
+        proc: {
+          onPut: async () => {
+            throw new Error('link down');
+          },
+        },
+      }),
+    );
+    expect([r1.ok, w.mem.objects.size, w.mem.view().pointer]).toEqual([false, 0, null]);
+    expect(closes(b)).toEqual(['sealed', 'failed']);
+    expect((await outcome(w.publish({ budget: b.gate }))).ok).toBe(true);
+    expect(w.mem.view().pointer?.release_id).toBe(w.rendered.release.release_id);
+    expect(closes(b)).toEqual(['sealed', 'failed', 'published']);
+    // 账本整体可重放(重复 build_close 不是损坏)
+    const next = makeBudgetEnv({ mem: b.mem, pid: 102, clock: b.clock });
+    expect(await next.gate.reserve(req('c3'))).toEqual({ kind: 'denied', layer: 'sealed' });
+  });
+
+  it('构建留有未结算预留 -> E_BUDGET_VETO,零版本内容写;已收尾后重跑否决不失效', async () => {
+    const w = await realWorld();
+    const b = await built(false);
+    const got = [];
+    for (let i = 0; i < 2; i++) {
+      const r = await outcome(w.publish({ budget: b.gate }));
+      got.push([r.code, w.mem.objects.size, w.mem.calls.includes('commit')]);
+    }
+    expect(got).toEqual([
+      ['E_BUDGET_VETO', 0, false],
+      ['E_BUDGET_VETO', 0, false],
+    ]);
+    expect(closes(b)).toEqual(['sealed', 'vetoed', 'vetoed']);
   });
 });
 

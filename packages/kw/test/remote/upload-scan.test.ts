@@ -102,19 +102,28 @@ describe('scanUploadSet', () => {
   });
 
   it('M-RC-SCAN-PATHS:内容 / 路径名 / 项目名里的凭证值各自命中;命中只带摘要', async () => {
-    const got: string[][] = [];
-    for (const [extra, project] of [
-      [{ 'n.md': `v ${CRED}\n` }, 'demo'],
-      [{ [`p-${CRED}.md`]: 'clean\n' }, 'demo'],
-      [undefined, `x-${CRED}`],
+    // 植入处之外(RELEASE.json 清单、索引页等)也会带出同一个值,命中条数不定;逐例只钉「植入处本身被报出」与封闭通道
+    const got: Array<[boolean, string[]]> = [];
+    for (const [extra, project, at] of [
+      [{ 'n.md': `v ${CRED}\n` }, 'demo', 'n.md'],
+      [{ [`p-${CRED}.md`]: 'clean\n' }, 'demo', `p-${CRED}.md`],
+      [undefined, `x-${CRED}`, `x-${CRED}`],
     ] as const) {
       const r = await scanUploadSet(input(await releaseOf(extra), { project }));
       expect(r.kind).toBe('hit');
       if (r.kind !== 'hit') continue;
       expect(JSON.stringify(r.hits).includes(CRED)).toBe(false);
-      got.push(r.hits.map((h) => h.channel_id));
+      const locus = sha256Hex(at).slice(0, 16);
+      got.push([
+        r.hits.some((h) => h.path_sha256_16 === locus),
+        [...new Set(r.hits.map((h) => h.channel_id))],
+      ]);
     }
-    expect(got).toEqual([['upload_set'], ['upload_set'], ['upload_set']]);
+    expect(got).toEqual([
+      [true, ['upload_set']],
+      [true, ['upload_set']],
+      [true, ['upload_set']],
+    ]);
   });
 
   it('M-RC-SCAN-COVER:清单列出的文件不在上传集合 / 缺 RELEASE.json -> coverage_mismatch', async () => {

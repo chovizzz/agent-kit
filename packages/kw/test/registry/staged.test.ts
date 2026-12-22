@@ -56,7 +56,7 @@ describe('build 暂存形状(M-RC-BUILD-STAGED-SHAPE)', () => {
         }),
       ),
     ];
-    expect(got.map((g) => [g.code, g.reason])).toEqual([
+    expect(got.map((g) => (g.ok ? ['ok'] : [g.code, g.reason]))).toEqual([
       ['E_REGISTRY', 'input'],
       ['E_REGISTRY', 'input'],
       ['E_REGISTRY', 'input'],
@@ -69,20 +69,20 @@ describe('build 暂存形状(M-RC-BUILD-STAGED-SHAPE)', () => {
     const { pending_sha256: _q, ...rest } = rec;
     void _q;
     const parsed = await run(() => parseResult(reseal(rest), ctx));
-    expect(parsed.code).toBe('E_REGISTRY');
+    expect(parsed.ok ? 'ok' : parsed.code).toBe('E_REGISTRY');
   });
   it('只有 build 可用暂存形状:eval 结果带 staged -> 拒', async () => {
     const r = await outcome(
       Promise.resolve().then(() => renderResult({ ...ctx, kind: 'eval' }, staged)),
     );
-    expect(r.code).toBe('E_REGISTRY');
+    expect(r.ok ? 'ok' : r.code).toBe('E_REGISTRY');
   });
 });
 
 describe('eval start 的 release_sha256', () => {
   it('eval 可带、往返;build 带 -> 拒;非十六进制 -> 拒', async () => {
     const e = renderStart(startInput('r1', { release_sha256: REL }, 'eval'));
-    expect(parseStart(e.bytes).release_sha256).toBe(REL);
+    expect(parseStart(e.bytes)).toMatchObject({ kind: 'eval', release_sha256: REL });
     const plain = renderStart(startInput('r1', {}, 'eval'));
     expect(Object.keys(parseStart(plain.bytes))).not.toContain('release_sha256');
     const run = (f: () => unknown) => outcome(Promise.resolve().then(f));
@@ -90,7 +90,7 @@ describe('eval start 的 release_sha256', () => {
       await run(() => renderStart(startInput('r1', { release_sha256: REL }, 'build'))),
       await run(() => renderStart(startInput('r1', { release_sha256: 'xyz' }, 'eval'))),
     ];
-    expect(got.map((g) => g.code)).toEqual(['E_REGISTRY', 'E_REGISTRY']);
+    expect(got.map((g) => (g.ok ? 'ok' : g.code))).toEqual(['E_REGISTRY', 'E_REGISTRY']);
   });
 });
 
@@ -120,7 +120,7 @@ describe('aggregateEvalForRelease(M-RC-JUDGED-BIND)', () => {
     const a = await aggregateEvalForRelease(d, QUERY.eval, REL);
     expect(a.release_passes).toBe(0);
     const r = await outcome(aggregateEvalForRelease(d, QUERY.eval, 'nothex'));
-    expect([r.code, r.reason]).toEqual(['E_REGISTRY', 'current']);
+    expect(r.ok ? ['ok'] : [r.code, r.reason]).toEqual(['E_REGISTRY', 'current']);
   });
 });
 
@@ -142,9 +142,9 @@ describe('loadAttemptChain', () => {
     >;
     fs.overwrite(`${REG}/r1/result.json`, reseal({ ...rec, start_sha256: h64('x') }));
     const r = await outcome(loadAttemptChain(d, 'r1'));
-    expect(r.code).toBe('E_REGISTRY');
+    expect(r.ok ? 'ok' : r.code).toBe('E_REGISTRY');
     const bad = await outcome(loadAttemptChain(d, '../x'));
-    expect(bad.code).toBe('E_REGISTRY');
+    expect(bad.ok ? 'ok' : bad.code).toBe('E_REGISTRY');
   });
 });
 

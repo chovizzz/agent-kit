@@ -2725,6 +2725,7 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 8. 逐对象审批:真语料类别下,目标拿到的待写文件序列在交出每一个对象之前核一次 `storage` 审批;到期即抛,之后零写。残余:后端实现须按序取用该序列,不得先整体复制再写。
 9. 上传扫描的词源另加 `credentialSources`(发布进程持有的后端发布凭证值),任一取不到或为空 → `E_LEAK_SCAN_FAILED{reason:'words_missing'}`。
 10. 空操作:上传扫描之后、任何版本内容写之前,先核远端归属与类别,再读远端历史;版本元组已在历史里 → 成功空操作,零写、不收尾预算。
+11. 预算收尾(2026-12-22 核生产账本 `budget/gate.ts` 的结论):真语料远端构建暂存成功时不写 `build_close`(构建中途停机照旧写 `stopped`,之后也不会有 pending 可发布);封口行由发布 PRECHECK ② 的 `verdict` 写(`sealed`),提交回读后写 `published`,与 `local` 同一口径。同一 `build_id` 多次收尾是生产账本允许的:`closeBuild` 只追加一行 `build_close`,重放只把该构建记入封口集合,不判重复;已封口的构建再跑 `verdict` 不重复写封口行与违规行,但仍按账本重算违规,否决不因先前收尾而失效。故发布失败后对同一 pending 重跑,账本依次出现 `sealed`、`failed`(或 `vetoed`)、`published`,不改为独立事件。终态行只作审计,按账本顺序以最后一行终态为准;预留闸只看封口集合。空操作与提交不确定(§20.14 第 3 条)都不收尾。用例在 `test/remote/real-publish.test.ts`「预算收尾用生产账本」,用生产 `createBudgetGate` 与文件账本。
 
 **拒绝次序(Q3:不短路,由先到的闸拒绝,用例按实际次序断言)**:
 - 生产 `kw publish`:旗标(`E_CONFIG{publish_usage}`)→ 配置载入与校验(既有错误码)→ `project.corpus` 不是 `real` → `E_CONFIG{path:'project.corpus', reason:'not_for_corpus'}` → 后端开门表(`E_BACKEND_UNAVAILABLE`)→ 真语料开门表(初始为空,`E_BACKEND_UNAVAILABLE{reason:'real_corpus'}`)→ 证据端口未接线 `E_REAL_CORPUS_GATE{reason:'cli_not_wired'}`。KW5 真评测与泄露扫描生产接线完成前,生产恒拒;这三种都是拒绝,零连接、零读写登记与封存目录。

@@ -6,7 +6,7 @@
  * 三种拒绝都在任何连接、登记读取与封存目录读取之前。发布库(`remote/publish-real.ts`)只经测试装配开门。
  */
 import type { ValidatedConfig } from '../config/types.js';
-import { RUN_ID_RE, SEAL_ID_RE } from '../leakscan/records.js';
+import { RUN_ID_RE, SEAL_ID_RE } from '../leakscan/runner.js';
 import { KwError } from '../ports/errors.js';
 import type { RealPublishFlags } from '../remote/publish-real.js';
 import { PUBLISH_FLAGS } from './args.js';
