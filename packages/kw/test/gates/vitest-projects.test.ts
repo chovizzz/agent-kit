@@ -1,5 +1,8 @@
+import { existsSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import config from '../../vitest.config.js';
+import { parse } from 'yaml';
+import config, { OBJECT_EMULATED } from '../../vitest.config.js';
+import emulated from '../../vitest.object-emulated.config.js';
 
 type Proj = {
   test?: { name?: string; include?: string[]; exclude?: string[]; setupFiles?: string[] };
@@ -23,5 +26,57 @@ describe('vitest projects:严格离线是默认,回环放行只给 test/net/**',
     expect(net?.include).toEqual(['test/net/**/*.test.ts']);
     expect(net?.setupFiles).toContain('test/setup/loopback-net.ts');
     expect(net?.setupFiles?.some((s) => /(^|\/)offline\.ts$/.test(s))).toBe(false);
+  });
+});
+
+type Step = { uses?: string; run?: string; with?: Record<string, unknown> } & Record<
+  string,
+  unknown
+>;
+type Job = { steps: Step[] } & Record<string, unknown>;
+const text = (rel: string): string => readFileSync(new URL(rel, import.meta.url), 'utf8');
+
+describe('object-emulated 从缺省测试拆出后不许静默丢掉', () => {
+  const jobs = (
+    parse(text('../../../../.github/workflows/ci.yml')) as { jobs: Record<string, Job> }
+  ).jobs;
+
+  it('缺省配置排除它;专用配置只跑它,且装与 net 相同的 setup', () => {
+    expect(OBJECT_EMULATED).toBe('test/net/object-emulated.test.ts');
+    expect(existsSync(new URL(`../../${OBJECT_EMULATED}`, import.meta.url))).toBe(true);
+    expect(projects[1]?.test?.exclude).toContain(OBJECT_EMULATED);
+    const own = (emulated as Proj).test;
+    expect(own?.include).toEqual([OBJECT_EMULATED]);
+    expect(own?.exclude).toBeUndefined();
+    expect(own?.setupFiles).toEqual(projects[1]?.test?.setupFiles);
+    const { scripts } = JSON.parse(text('../../package.json')) as {
+      scripts: Record<string, string>;
+    };
+    expect(scripts['test']).toBe('vitest run');
+    expect(scripts['test:object-emulated']).toBe(
+      'vitest run --config vitest.object-emulated.config.ts',
+    );
+  });
+
+  it('ci.yml 的 kw-object-emulated job 无条件运行它;安装与版本同 verify;verify 仍跑缺省 kw 测试', () => {
+    const job = jobs['kw-object-emulated'];
+    const verify = jobs['verify'];
+    const runs = (j: Job | undefined): unknown[] => (j?.steps ?? []).map((s) => s.run);
+    expect(runs(verify)).toContain('pnpm --filter @chovizzz/kw run test');
+    expect(runs(job)).toContain('pnpm --filter @chovizzz/kw run test:object-emulated');
+    expect(runs(job)).toContain('pnpm install --frozen-lockfile --ignore-scripts');
+    for (const key of ['if', 'needs', 'continue-on-error', 'strategy'])
+      expect(job?.[key], key).toBeUndefined();
+    for (const step of job?.steps ?? []) {
+      expect(step['if']).toBeUndefined();
+      expect(step['continue-on-error']).toBeUndefined();
+    }
+    expect(typeof job?.['timeout-minutes']).toBe('number');
+    const setup = (j: Job | undefined): unknown[] =>
+      (j?.steps ?? [])
+        .filter((s) => s.uses !== undefined && !s.uses.startsWith('actions/checkout@'))
+        .map((s) => [s.uses, s.with]);
+    expect(setup(job)).toHaveLength(2);
+    expect(setup(job)).toEqual(setup(verify));
   });
 });

@@ -161,6 +161,8 @@ const ENTRY_SITES: Registry = [
   ],
   ['src/rsi/assemble-worker.ts#resolveWiredGitPath()', 1],
   ['src/rsi/assemble-write.ts#consumersFor()', 1],
+  // V1.5 `rsi calibrate` 的只读取数:与读侧 `deps.ts` 同形,不传实参(缺省取契约能力集合)
+  ['src/rsi/auto/calibrate-source.ts#resolveWiredGitPath()', 1],
   ['src/rsi/auto/commands.ts#productionClearWritePorts(ctx)', 1],
   ['src/rsi/auto/commands.ts#productionWritePorts(ctx)', 1],
   ['src/rsi/auto/commands.ts#runAutoFamily(name, ctx, {})', 1],

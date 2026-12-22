@@ -91,6 +91,8 @@ export interface AutoReadPorts {
   audit(): Promise<RawRead>;
   /** `.state/rsi/audit-compaction.json` 原文(压缩与水位线;缺失 = 虚拟 `gen: 0`,合法) */
   compaction(): Promise<RawRead>;
+  /** `.state/rsi/calibration/report.json` 原文(R21-25.5;缺失 = 还没生成过) */
+  calibration(): Promise<RawRead>;
   /** 账 / 状态是否显示曾有转移(`rsi report` 的缺失 / 空审计文件判定) */
   priorActivity(): Promise<boolean>;
   home: HomeReadPort;

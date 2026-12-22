@@ -57,6 +57,9 @@ importers:
       fast-check:
         specifier: 4.11.0
         version: 4.11.0
+      s3-test-server:
+        specifier: 2.2.0
+        version: 2.2.0
       typescript:
         specifier: 6.0.3
         version: 6.0.3
@@ -838,6 +841,11 @@ packages:
   rolldown@1.2.13:
     resolution: {integrity: sha512-/5apOkwWxtACcQtZ5WlrAsKS4JwXVThQPJZ3RqIruRY9UG9M8e0VlXN068xum/JRKA4aIUoJ13ghe/kGCvidiQ==}
     engines: {node: ^20.19.0 || >=22.12.0}
+    hasBin: true
+
+  s3-test-server@2.2.0:
+    resolution: {integrity: sha512-Nj3wY+bTzGw/oHrp9jNKGzY9te9rDwoS5UwGW/SE47hKABpQYOVYULYjiF8srGBe3aMFbONGgshVU2NywiJbRg==}
+    engines: {node: '>=20.0.0'}
     hasBin: true
 
   safer-buffer@2.1.2:
@@ -1795,6 +1803,8 @@ snapshots:
       '@rolldown/binding-openharmony-arm64': 1.2.13
       '@rolldown/binding-win32-arm64-msvc': 1.2.13
       '@rolldown/binding-win32-x64-msvc': 1.2.13
+
+  s3-test-server@2.2.0: {}
 
   safer-buffer@2.1.2:
     optional: true
