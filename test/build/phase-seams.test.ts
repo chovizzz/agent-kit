@@ -170,10 +170,13 @@ const ENTRY_SITES: Registry = [
   ['src/rsi/auto/read/status-keys.ts#offAutoKeys(phase)', 1],
   [
     'src/rsi/hint.ts#isAutoLoopEffective(true, resolveAutoConfig(config), deps.phase ?? BUILT_PHASE)',
-    1,
+    // 周报资格(R21-13.2)与 canary 部分各一处,实参相同
+    2,
   ],
   ['src/rsi/hint.ts#runHint(ctx.argv, {})', 1],
   ['src/rsi/hook-entry.ts#runHint(shape.rest, {})', 1],
+  // 会话授权缺省(R21-2.3):不传相位,取 isAutoLoopEffective 自带的 BUILT_PHASE
+  ['src/rsi/session.ts#isAutoLoopEffective(true, resolveAutoConfig(config))', 1],
   ['src/rsi/status.ts#autoStatusKeys({})', 1],
   ['src/rsi/status.ts#offAutoKeys()', 1],
   ['src/rsi/worker-entry.ts#assembleWorkerStage()', 1],
@@ -195,7 +198,7 @@ const DEFAULT_EXPRS: Registry = [
   ['src/rsi/auto/git-path.ts#resolveWiredGitPath.wired=RSI_PRODUCTION_WIRED_CAPS', 1],
   ['src/rsi/auto/read/status-keys.ts#a.phase ?? BUILT_PHASE', 1],
   ['src/rsi/auto/read/status-keys.ts#offAutoKeys.phase=BUILT_PHASE', 1],
-  ['src/rsi/hint.ts#deps.phase ?? BUILT_PHASE', 2],
+  ['src/rsi/hint.ts#deps.phase ?? BUILT_PHASE', 3],
   // 与相位闸无关:清除日志的 journal.phase(字符串相位名)
   ['src/rsi/services/taint.ts#journal?.phase ?? null', 1],
 ];
