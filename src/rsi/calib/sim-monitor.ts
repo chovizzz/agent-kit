@@ -87,7 +87,7 @@ export interface AgentMonitorResult {
   rolled_back: boolean;
   cause: MonitorCause | null;
   harm_looks: number;
-  /** 监视期内转后会话不足 2 个有值会话 / 没有监视期之后的会话时,控制图未启用 */
+  /** 任一指标的监视期有 ≥ 2 个有值会话且监视期后有 ≥ 28 个有值会话时为真;检出伤害回滚后不再看控制图(假) */
   chart_armed: boolean;
 }
 
@@ -155,6 +155,12 @@ function harmLook(
   const boundary = obfCumulativeAlpha(ALPHA_PER_METRIC, t);
   if (!(boundary > 0)) return null;
   const alpha = 2 * boundary;
+  // 每次查看一组独立的随机流:`constructInterval` 按指标取固定标签,不加前缀会让各次查看复用同一串随机数
+  // MUTATION-ANCHOR: sim_monitor_look_stream_shared
+  const lookRandom: AnalysisRandom = {
+    seed: random.seed,
+    stream: (label) => random.stream(`look-${look}:${label}`),
+  };
   for (const m of METRICS) {
     const units = unitsOf(m, pre, postPrefix);
     const built = buildStrata(units);
@@ -170,7 +176,7 @@ function harmLook(
       continue;
     }
     if (m !== 'c6' && alpha < 2 / (1 + cfg.permutations)) continue;
-    const r = constructInterval(units, m, random, { alpha, permutations: cfg.permutations });
+    const r = constructInterval(units, m, lookRandom, { alpha, permutations: cfg.permutations });
     if (r.status === 'undecidable') continue;
     // MUTATION-ANCHOR: sim_monitor_harm_lower_inverted
     if (r.lower !== null && r.lower > threshold)
@@ -193,6 +199,8 @@ function chartCheck(
 ): { armed: boolean; cause: MonitorCause | null } {
   const z = normalUpperQuantile(1 - SIM_CHART_QUANTILE);
   let armed = false;
+  // 三个指标里最早越界的那个(同一位置按 c1、c2、c3 顺序)
+  let first: (MonitorCause & { kind: 'chart' }) | null = null;
   for (const m of ['c1', 'c2', 'c3'] as const) {
     const base: number[] = [];
     for (const s of baseline) {
@@ -214,20 +222,16 @@ function chartCheck(
       let sum = 0;
       for (let j = i - SIM_CHART_WINDOW + 1; j <= i; j++) sum += (vals[j] as { v: number }).v;
       // 浮点容差:基线为常数(标准差 0)时,28 个相同取值的和与 28·均值可差 1 ulp,不能因此误报
-      if (sum > limit + 1e-9 * Math.max(1, Math.abs(limit)))
-        return {
-          armed,
-          cause: {
-            kind: 'chart',
-            metric: m,
-            post_index: (vals[i] as { idx: number }).idx,
-            window_sum: sum,
-            threshold: limit,
-          },
-        };
+      if (sum > limit + 1e-9 * Math.max(1, Math.abs(limit))) {
+        const idx = (vals[i] as { idx: number }).idx;
+        // MUTATION-ANCHOR: sim_monitor_chart_not_earliest
+        if (first === null || idx < first.post_index)
+          first = { kind: 'chart', metric: m, post_index: idx, window_sum: sum, threshold: limit };
+        break;
+      }
     }
   }
-  return { armed, cause: null };
+  return { armed, cause: first };
 }
 
 export function simMonitor(input: SimMonitorInput): MonitorDecision {
@@ -240,6 +244,8 @@ export function simMonitor(input: SimMonitorInput): MonitorDecision {
     for (const v of [s.c1, s.c3, s.retry_chain_max])
       if (v !== null && !(Number.isSafeInteger(v) && v >= 0))
         throw new RangeError('simMonitor: 计数取值须为非负整数或 null');
+    if (s.complete !== null && typeof s.complete !== 'boolean')
+      throw new RangeError('simMonitor: complete 须为布尔或 null');
   }
   const agents: AgentMonitorResult[] = [];
   for (const agent of SIM_AGENTS) {

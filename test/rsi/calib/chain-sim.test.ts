@@ -24,6 +24,7 @@ import { clopperPearsonUpper, nullSpec } from '../../../src/rsi/calib/null-sim.j
 import {
   DEFAULT_SIM_CONFIG,
   simDecide,
+  simIntervalRandom,
   type LookTrace,
 } from '../../../src/rsi/calib/sim-decide.js';
 import type { MonitorCause, MonitorDecision } from '../../../src/rsi/calib/sim-monitor.js';
@@ -192,7 +193,8 @@ describe('留出阶段(R21-7.5)', () => {
 
     it('与 simDecide 的查看证据逐位相等(同一随机源、同一前缀)', () => {
       expect(look?.evidence.c1).toBeDefined();
-      const mine = protectiveEvidence(sessions.slice(0, look?.n), seededRandom('chain:eq'), {
+      const random = simIntervalRandom(seededRandom('chain:eq'), look?.k ?? 0);
+      const mine = protectiveEvidence(sessions.slice(0, look?.n), random, {
         ...DEFAULT_SIM_CONFIG,
         ...config,
       });

@@ -8,7 +8,7 @@ import { readTextSync } from '../../../src/io/read-fs.js';
 import { REPO_ROOT } from '../../helpers/tmp.js';
 import { informationTime, obfCumulativeAlpha } from '../../../src/rsi/analysis/math.js';
 import { permutationP } from '../../../src/rsi/analysis/permute.js';
-import { seededRandom } from '../../../src/rsi/analysis/rng.js';
+import { seededRandom, type AnalysisRandom } from '../../../src/rsi/analysis/rng.js';
 import { cellOf, type StatKind } from '../../../src/rsi/analysis/stats.js';
 import { buildStrata } from '../../../src/rsi/analysis/strata.js';
 import { ALPHA_PER_METRIC, type Unit } from '../../../src/rsi/analysis/types.js';
@@ -78,6 +78,12 @@ function unitsFor(
   return out;
 }
 
+/** 第 k 个检查点的区间随机源(在测试里独立写出标签规则,不导入被测实现) */
+const ciRandom = (k: number): AnalysisRandom => ({
+  seed: SEED,
+  stream: (label) => seededRandom(SEED).stream(`sim-ci:${k}:${label}`),
+});
+
 describe('同输入同统计量:追踪里的 p 与区间等于 analysis / interval 独立重算', () => {
   const sessions = effectiveSessions('sim-decide-stats:data');
   const decision: SimDecision = simDecide({
@@ -135,7 +141,7 @@ describe('同输入同统计量:追踪里的 p 与区间等于 analysis / interv
         expect(lk.evidence.primary_p).toBe(r.p);
       }
       const bounds = (alpha: number) => {
-        const r = constructInterval(units, 'primary', seededRandom(SEED), {
+        const r = constructInterval(units, 'primary', ciRandom(lk.k), {
           alpha,
           permutations: SIM_PERMS,
         });
@@ -147,12 +153,20 @@ describe('同输入同统计量:追踪里的 p 与区间等于 analysis / interv
     }
   });
 
+  it('生效查看一定带主判据 p 与 95% 区间(上面的对照没有被跳过)', () => {
+    const lk = decision.look_trace[decision.look_trace.length - 1];
+    expect(lk?.failed).toEqual([]);
+    expect(typeof lk?.evidence.primary_p).toBe('number');
+    expect(lk?.evidence.primary_ci95).toBeDefined();
+    expect(lk?.evidence.primary_ci95).not.toBeNull();
+  });
+
   it('保护指标的 95% 区间端点来自 constructInterval(C6 用 MN 得分检验,同一入口)', () => {
     const lk = decision.look_trace[decision.look_trace.length - 1];
     expect(lk).toBeDefined();
     const prefix = sessions.slice(0, lk?.n ?? 0);
     for (const m of ['c1', 'c2', 'c3', 'c6'] as const) {
-      const r = constructInterval(unitsFor(m, prefix), m, seededRandom(SEED), {
+      const r = constructInterval(unitsFor(m, prefix), m, ciRandom(lk?.k ?? 0), {
         alpha: 0.05,
         permutations: SIM_PERMS,
       });

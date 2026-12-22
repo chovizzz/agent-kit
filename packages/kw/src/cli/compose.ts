@@ -29,7 +29,11 @@ import { buildExtractKey } from '../cache/key.js';
 import { createFsCandidateCache } from '../cache/candidate-cache.js';
 import { createCachedExtractor } from '../cache/cached-extractor.js';
 import type { CacheStats } from '../cache/cached-extractor.js';
-import { createModelCandidateSource } from '../model/extract.js';
+import {
+  createModelCandidateSource,
+  extractPromptCfgOf,
+  extractSystemOf,
+} from '../model/extract.js';
 import type { OnExactCandidates } from '../model/extract.js';
 import { createModelSupportJudge, VERIFY_OUTPUT_CAP } from '../model/judge.js';
 import { createModelPipeline } from '../model/pipeline.js';
@@ -807,7 +811,7 @@ export function wirePipeline(
     outboundNoEntropy?: Scanner;
     /**
      * 来源标签签发 / 校验(§19.16):抽取与判定带来源发送;缓存命中缺证据即重抽。
-     * **必填键**:漏传 = 编译失败,不会静默退回裸请求;`null` 只给专测扫描器的夹具装配,生产入口恒传 `provenanceOf(pass)`(依赖闸钉住)。
+     * **必填键**:漏传 = 编译失败,不会静默退回裸请求;`null` 只给专测扫描器的夹具装配,生产入口恒传 `provenanceOf(pass, extractPromptCfgOf(cfg))`(依赖闸钉住)。
      */
     provenance: Provenance | null;
     /**
@@ -846,9 +850,11 @@ export function wirePipeline(
   );
   const categoryOf = (file: string): string =>
     cfg.sources.find((s) => s.id === file.split('/')[0])?.category ?? '';
+  const extractSystem = extractSystemOf(extractPromptCfgOf(cfg));
   const makeExtractor = (onExact?: OnExactCandidates) =>
     createModelCandidateSource({
       pipeline: model,
+      system: extractSystem,
       buildId,
       categoryOf,
       maxOutputTokens: cfg.model.params.max_output_tokens,
@@ -868,6 +874,7 @@ export function wirePipeline(
           temperature: cfg.model.params.temperature,
           max_output_tokens: cfg.model.params.max_output_tokens,
           endpoint,
+          system: extractSystem,
         });
   const extractor =
     realAdapter && extractModel !== undefined

@@ -24,6 +24,7 @@ import {
   DEFAULT_SIM_CONFIG,
   protectiveFailures,
   simDecide,
+  simIntervalRandom,
   type Bounds,
   type ProtectiveEvidence,
   type SimConfig,
@@ -156,7 +157,10 @@ export function evaluateHoldout(input: {
     failed =
       holdout < cfg.minSessionsPerArm
         ? ['sessions_below_min']
-        : protectiveFailures(protectiveEvidence(prefix, input.random, cfg), cfg);
+        : protectiveFailures(
+            protectiveEvidence(prefix, simIntervalRandom(input.random, t.k), cfg),
+            cfg,
+          );
     if (failed.length === 0) return { outcome: 'stable', sessions_used: t.n, failed };
   }
   if (harmed)
