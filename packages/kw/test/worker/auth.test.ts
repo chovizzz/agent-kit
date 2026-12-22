@@ -301,7 +301,7 @@ describe('日志行(M-WK-LOG-FIELDS)', () => {
       releaseId: 'r-1',
     });
     expect(l).toEqual({
-      ts: '2026-06-01T08:00:00.000Z',
+      ts: new Date(START_MS).toISOString(),
       tool: 'kw_page',
       status: 200,
       token_id: 't1',

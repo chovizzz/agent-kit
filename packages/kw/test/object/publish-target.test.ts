@@ -11,7 +11,7 @@ import {
 import { canonicalJson, utf8 } from '../../src/util/hash.js';
 import { buildRelease } from '../helpers/pub-env.js';
 import { outcome } from '../helpers/outcome.js';
-import { BUCKET, TARGET_ID, destinationOf, objectEnv, ownerRecord } from './env.js';
+import { BUCKET, TARGET_ID, destinationOf, objectEnv, ownerBucketsOf, ownerRecord } from './env.js';
 import { MemObjects } from './mem-store.js';
 
 const releaseOf = async (
@@ -195,6 +195,7 @@ describe('M-RS-PROOF-TARGET:证明绑定目标实例', () => {
       store: r.objects.store(),
       targetId: `${TARGET_ID}-other`,
       destination: destinationOf(BUCKET),
+      ownerBuckets: ownerBucketsOf(BUCKET),
       credentialsPresent: () => true,
       newNonce: () => 'other',
     }).target;
@@ -263,6 +264,7 @@ describe('归属与语料类别(I9 / §20.13 第 3 条)', () => {
         store: objects.store(),
         targetId: TARGET_ID,
         destination: destinationOf(BUCKET),
+        ownerBuckets: ownerBucketsOf(BUCKET),
         credentialsPresent: () => true,
         newNonce: () => 'n',
       }).init.readInit();
@@ -329,6 +331,7 @@ describe('条件写的次序与条件', () => {
       store,
       targetId: TARGET_ID,
       destination: destinationOf(BUCKET),
+      ownerBuckets: ownerBucketsOf(BUCKET),
       credentialsPresent: () => true,
       newNonce: () => 'n',
     }).source;

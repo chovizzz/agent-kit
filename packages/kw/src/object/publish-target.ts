@@ -7,6 +7,7 @@ import { KwError, isKwError } from '../ports/errors.js';
 import type { Clock } from '../ports/fs.js';
 import type { Anchor, Pointer, ReleaseJson, RenderedRelease } from '../ports/release.js';
 import type {
+  OwnerBuckets,
   RemoteAllocStore,
   RemoteBackend,
   RemoteHead,
@@ -43,6 +44,8 @@ export type ObjectBackendDeps = {
   /** 稳定的目标身份(证明与镜像来源记录绑它);不含凭证。 */
   targetId: string;
   destination: RemoteBackend['destination'];
+  /** `owner` 记录里桶名应有的取值(配置的版本桶与授权桶)。 */
+  ownerBuckets: OwnerBuckets;
   credentialsPresent: () => boolean;
   /** 探针键用:须跨进程唯一,撞上旧探针对象会被判成条件写不可用。 */
   newNonce: () => string;
@@ -285,6 +288,7 @@ export function createObjectBackend(d: ObjectBackendDeps): RemoteBackend<ObjectD
     init: createObjectInitReader(store),
     alloc,
     destination: d.destination,
+    ownerBuckets: d.ownerBuckets,
     credentialsPresent: d.credentialsPresent,
   };
 }
@@ -322,6 +326,7 @@ export function cloudflareBinding(
       deps,
     ),
     targetId: `cloudflare:${normalized}`,
+    ownerBuckets: { bucket: cfg.bucket, authBucket: `${cfg.bucket}-auth` },
     destination: {
       adapter: 'cloudflare',
       endpoint: `${origin}/${cfg.bucket}`,

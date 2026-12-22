@@ -5,7 +5,7 @@
  */
 import { KwError } from '../ports/errors.js';
 import type { Anchor, Key, Pointer } from '../ports/release.js';
-import type { HeadView } from '../ports/remote.js';
+import type { HeadView, OwnerBuckets } from '../ports/remote.js';
 import { isSafeId } from '../publish/layout.js';
 import { cmpKey, keyOf, staleCheck } from '../publish/order.js';
 
@@ -199,17 +199,27 @@ export function resolveUncertain(
 
 export type CorpusClass = 'fixture' | 'real';
 
+/** `checkInit` 的期望:项目、类别、后端,以及 cloudflare 的两个桶名(ssh 为 null)。 */
+export type InitWant = {
+  readonly project: string;
+  readonly corpusClass: CorpusClass;
+  readonly backend: 'ssh' | 'cloudflare';
+  readonly buckets: OwnerBuckets | null;
+};
+
 /**
  * 版本端 `owner` 记录(I9;§20.13 第 3 条增 `corpus_class`)。形状封闭:`{v:1, project, proto, corpus_class}`,
  * cloudflare 另有 `bucket` / `auth_bucket`。类别核对先于其余完整性判定(§20.13 第 10 条:类别记录 → 存储完整性)。
  *  - 无 owner:存放端非空 -> `E_STORE_CORRUPT{reason:'not_owned'}`;空 -> `E_STORE_CORRUPT{reason:'not_initialized'}`(只有 setup 能建);
  *  - 类别缺键 / 取值不认识 / 与配置类别不等 -> `E_BACKEND_UNAVAILABLE{reason:'corpus_class'}`;
  *  - 项目不符 -> `E_STORE_CORRUPT{reason:'not_owned'}`;其余形状不符 -> `E_STORE_CORRUPT{reason:'owner_shape'}`;
+ *  - cloudflare:`bucket` / `auth_bucket` 的取值与部署配置不符 -> `E_STORE_CORRUPT{reason:'not_owned'}`(6b2;
+ *    装配漏给配置桶名 -> `E_INTERNAL{reason:'owner_buckets'}`);
  *  - `ready` 缺 -> `E_STORE_CORRUPT{reason:'not_ready'}`(只有 setup 可续做)。
  */
 export function checkInit(
   init: { owner: Uint8Array | null; ready: boolean; nonEmpty: boolean },
-  want: { project: string; corpusClass: CorpusClass; backend: 'ssh' | 'cloudflare' },
+  want: InitWant,
 ): void {
   if (init.owner === null) throw corrupt(init.nonEmpty ? 'not_owned' : 'not_initialized');
   let j: unknown;
@@ -228,6 +238,12 @@ export function checkInit(
       : 'auth_bucket,bucket,corpus_class,project,proto,v';
   if (o['project'] !== want.project) throw corrupt('not_owned');
   if (keys !== shape || o['v'] !== 1 || o['proto'] !== 1) throw corrupt('owner_shape');
+  if (want.backend === 'cloudflare') {
+    const b = want.buckets;
+    if (b === null) throw new KwError('E_INTERNAL', { reason: 'owner_buckets' });
+    // MUTATION-ANCHOR: M-RS-OWNER-BUCKETS
+    if (o['bucket'] !== b.bucket || o['auth_bucket'] !== b.authBucket) throw corrupt('not_owned');
+  }
   if (!init.ready) throw corrupt('not_ready');
 }
 

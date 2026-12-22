@@ -169,6 +169,7 @@ export function createWorker(d: WorkerDeps): Worker {
     seen: { tool: LogTool; recordId: string | null; releaseId: string | null },
   ): Promise<Response> {
     // 1. 方法与查询串:固定应答,不看头、不读任何键
+    // MUTATION-ANCHOR: M-WK-METHOD
     if (req.method !== 'POST') return fixed(FIXED.method);
     // MUTATION-ANCHOR: M-WK-URL-TOKEN
     if (req.url.includes('?')) return fixed(FIXED.query);

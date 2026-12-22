@@ -40,7 +40,12 @@ export type Stores = {
 export type WorkerLab = { name: string; fresh(): Promise<Stores> };
 
 export const PROJECT = 'demo';
-export const START_MS = Date.parse('2026-06-01T08:00:00Z');
+/**
+ * Worker 的注入时钟起点:取真实时间(整秒)。Worker 用同一时钟给 S3 接口请求签名,模拟器可能按时间偏差拒签,
+ * 所以用例里的时钟只做秒级前移;令牌时间都相对它给出。发布者的时钟另取固定值(审批有效期按它判)。
+ */
+export const START_MS = Math.floor(Date.now() / 1000) * 1000;
+const PUBLISH_CLOCK_MS = Date.parse('2026-06-01T08:00:00Z');
 const DAY = 24 * 60 * 60 * 1000;
 
 /** 页面与事实里的标记:日志与错误应答里都不得出现。 */
@@ -137,12 +142,13 @@ export async function makeBench(lab: WorkerLab): Promise<Bench> {
         store: stores.versions,
         targetId: `cloudflare:${endpoint}`,
         destination: { adapter: 'cloudflare', endpoint, account: 'acct-test' },
+        ownerBuckets: { bucket, authBucket: `${bucket}-auth` },
         credentialsPresent: () => true,
         newNonce: () => `wk${nonce++}`,
       }),
       openBackends: ['local', 'cloudflare'],
       cfg: gateCfg(endpoint),
-      clock: { now: () => new Date(START_MS) },
+      clock: { now: () => new Date(PUBLISH_CLOCK_MS) },
       fs: e.mem,
       budget: e.budget,
     });

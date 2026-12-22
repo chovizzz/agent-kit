@@ -118,11 +118,11 @@ export function describeWorkerSuite(lab: WorkerLab): void {
       });
 
       it('WK04 过期:到期前一毫秒成功,到期那一刻起 401', async () => {
-        const b = await ready(lab, [{ id: 't1', bearer: T1, expires_at: START_MS + DAY }]);
+        const b = await ready(lab, [{ id: 't1', bearer: T1, expires_at: START_MS + 1000 }]);
         const w = b.worker();
-        b.clock.ms = START_MS + DAY - 1;
+        b.clock.ms = START_MS + 999;
         expectContent(tool, await call(w, { tool, bearer: T1 }), 1);
-        b.clock.ms = START_MS + DAY;
+        b.clock.ms = START_MS + 1000;
         const s = await call(w, { tool, bearer: T1 });
         expect([s.status, s.text]).toEqual([401, denyText]);
       });

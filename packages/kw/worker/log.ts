@@ -49,14 +49,3 @@ export function logLine(o: {
     ]),
   ) as WorkerLogLine;
 }
-
-/** 部署用的出口:一行规范 JSON。 */
-export function jsonLineSink(write: (s: string) => void): LogSink {
-  return (line) => {
-    try {
-      write(JSON.stringify(line));
-    } catch {
-      /* 日志写失败不影响应答 */
-    }
-  };
-}

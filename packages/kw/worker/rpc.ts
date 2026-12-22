@@ -3,7 +3,7 @@
  * 无会话(因此不要求先 `initialize`,也不发 `Mcp-Session-Id`)。工具面、参数校验、结果构造、错误白名单与限额
  * 全部复用 `src/mcp/`(与本机 stdio 服务同一份),本文件只做无状态的分派。
  */
-import { MAX_RESPONSE_BYTES } from '../src/mcp/limits.js';
+import { MAX_ID_STRING_CHARS, MAX_RESPONSE_BYTES } from '../src/mcp/limits.js';
 import {
   PROTOCOL_VERSIONS,
   SERVER_NAME,
@@ -78,7 +78,7 @@ export async function handleRpc(bytes: Uint8Array, reader: ReleaseReader): Promi
     return { status: 202, body: null, tool: null };
   const rawId = msg['id'];
   const idOk =
-    (typeof rawId === 'string' && rawId.length <= 256) ||
+    (typeof rawId === 'string' && rawId.length <= MAX_ID_STRING_CHARS) ||
     (typeof rawId === 'number' && Number.isSafeInteger(rawId));
   if (!idOk) return rpcError(null, -32600, 'invalid_id');
   const id = rawId as Id;

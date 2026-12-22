@@ -189,8 +189,8 @@ const equalBytes = (a: Uint8Array, b: Uint8Array): boolean =>
   a.length === b.length && a.every((x, i) => x === b[i]);
 
 /**
- * 命名空间核对。次序:撤销记录(先于 I9 的 ready 与完整性判定)-> 版本桶 owner 形状 / 项目 / 类别 = 部署类别 / ready
- * (公共 `checkInit`)-> 授权桶 owner 与版本桶 owner 字节相同 -> owner 里的桶名与部署配置相同。
+ * 命名空间核对。次序:撤销记录(先于 I9 的 ready 与完整性判定)-> 版本桶 owner 的类别 = 部署类别、项目、形状、
+ * 两个桶名 = 部署配置、ready(公共 `checkInit`,与发布者和 pull 同一份)-> 授权桶 owner 与版本桶 owner 字节相同。
  * 任一不符 -> `refused`;通过返回 owner 的类别(随后与令牌类别比)。
  */
 export function checkNamespace(
@@ -202,16 +202,18 @@ export function checkNamespace(
   try {
     checkInit(
       { owner: r.versionOwner, ready: r.ready, nonEmpty: true },
-      { project: scope.project, corpusClass: scope.corpusClass, backend: 'cloudflare' },
+      {
+        project: scope.project,
+        corpusClass: scope.corpusClass,
+        backend: 'cloudflare',
+        buckets: { bucket: scope.bucket, authBucket: scope.authBucket },
+      },
     );
   } catch {
     return 'refused';
   }
-  const owner = r.versionOwner as Uint8Array;
   // MUTATION-ANCHOR: M-WK-OWNER-BOTH
-  if (r.authOwner === null || !equalBytes(owner, r.authOwner)) return 'refused';
-  const o = JSON.parse(new TextDecoder().decode(owner)) as Record<string, unknown>;
-  // MUTATION-ANCHOR: M-WK-OWNER-BUCKETS
-  if (o['bucket'] !== scope.bucket || o['auth_bucket'] !== scope.authBucket) return 'refused';
+  if (r.authOwner === null || !equalBytes(r.versionOwner as Uint8Array, r.authOwner))
+    return 'refused';
   return Object.freeze({ ownerClass: scope.corpusClass });
 }

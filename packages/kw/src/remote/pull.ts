@@ -22,7 +22,7 @@ import { PostLinearizationError } from '../publish/types.js';
 import { sealReadOnly, verifyPrefix } from '../publish/verify.js';
 import { canonicalJson, utf8 } from '../util/hash.js';
 import { anchorOf, assertHeadShape, checkInit, sameAnchor } from './resolve.js';
-import type { CorpusClass } from './resolve.js';
+import type { CorpusClass, InitWant } from './resolve.js';
 
 const tampered = (reason: string): KwError => new KwError('E_RELEASE_TAMPERED', { reason });
 const corrupt = (reason: string): KwError => new KwError('E_STORE_CORRUPT', { reason });
@@ -174,7 +174,7 @@ export type PullDeps = {
   init: RemoteInitReader;
   /** 连接前的全部闸(开门表、真语料、审批、凭证);抛即零连接。由远端编排注入。 */
   beforeConnect(): void;
-  want: { project: string; corpusClass: CorpusClass; backend: 'ssh' | 'cloudflare' };
+  want: InitWant;
   /** 镜像 = `storage.local.root` 上的 local 布局。 */
   mirror: LocalTargetDeps;
   /** `data_dir/state`:来源记录与 build.lock 所在目录。 */
