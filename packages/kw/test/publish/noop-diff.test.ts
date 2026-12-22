@@ -1,0 +1,36 @@
+/**
+ * 「只抽端口、local 行为零变化」的差分用例。
+ * 发布层观测值与抽取前源码上记录的基准(`noop-diff.golden.json`)逐项相等;
+ * build + 发布全链路跑两次相等。设 `KW_DIFF_OUT` 时把两组观测写出,供在两棵源码树之间比对。
+ * 基准只在发布的字节或读写序列**有意**改变时重生成(取 `KW_DIFF_OUT` 文件里的 `publish`)。
+ */
+import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { differences, observeBuild, observePublish } from '../helpers/publish-noop.js';
+import type { Observed } from '../helpers/publish-noop.js';
+
+const dump = (part: string, o: Observed): void => {
+  const to = process.env['KW_DIFF_OUT'];
+  if (to !== undefined) writeFileSync(`${to}.${part}.json`, `${JSON.stringify(o, null, 2)}\n`);
+};
+
+describe('发布行为差分', () => {
+  it('发布层:各分支与逐操作点故障,差异清单为空', { timeout: 120_000 }, async () => {
+    const got = await observePublish();
+    dump('publish', got);
+    const golden = JSON.parse(
+      readFileSync(join(import.meta.dirname, 'noop-diff.golden.json'), 'utf8'),
+    ) as Observed;
+    expect(Object.keys(golden).length).toBeGreaterThan(100);
+    expect(differences(golden, got)).toEqual([]);
+  });
+
+  it('build + 发布(合成语料):存储树含 RELEASE.json 逐字节确定', { timeout: 120_000 }, async () => {
+    const a = await observeBuild();
+    dump('build', a);
+    expect([a['build1/code'], a['build2/code']]).toEqual(['0', '0']);
+    expect(Object.keys(a).filter((k) => k.endsWith('/RELEASE.json')).length).toBeGreaterThan(1);
+    expect(differences(a, await observeBuild())).toEqual([]);
+  });
+});

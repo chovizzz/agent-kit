@@ -1,41 +1,71 @@
 import { isKwError } from '../ports/errors.js';
+import type { CondToken, ConditionalPointer } from '../ports/remote.js';
 import { keyOf, staleCheck } from './order.js';
-import type { Pointer, PointerStore, PublishOutcome, VerifiedRelease } from './types.js';
+import type { Expect, Pointer, PointerStore, PublishOutcome, VerifiedRelease } from './types.js';
 
 export type CommitResult =
-  { kind: 'ok'; pointer: Pointer } | { kind: 'stale' } | { kind: 'exhausted' };
+  | { kind: 'ok'; pointer: Pointer }
+  | { kind: 'stale' }
+  | { kind: 'exhausted' }
+  | { kind: 'unknown' };
 
 export const MAX_CAS_TRIES = 5;
 
+/** `PointerStore` -> 条件指针端口:令牌就是本次读到的 CAS 期望,随 `Head` 带走,适配层不留状态。 */
+export function conditionalPointerOf(store: PointerStore): ConditionalPointer {
+  return {
+    async read() {
+      const pointer = await store.read();
+      // MUTATION-ANCHOR: M-PORT-TOKEN
+      const expect: Expect =
+        pointer === null ? { absent: true } : { commit_seq: pointer.commit_seq };
+      return { pointer, token: expect as unknown as CondToken };
+    },
+    highWater: () => store.highWaterMark(),
+    async commit(head, next, proof) {
+      const r = await store.compareAndSet(head.token as unknown as Expect, next, proof);
+      return { fact: r.ok ? 'applied' : 'not_applied' };
+    },
+  };
+}
+
 /**
- * 提交循环(§11.4,最多 5 次):读 current 与高水位 -> 预检 -> compareAndSet;条件失败则重读重比(旧快照在此被拒)。
+ * 提交策略 `reread_retry`(§11.4,最多 5 次):读指针与高水位 -> 预检 -> 条件写;条件失败则重读重比(旧快照在此被拒)。
  * 预检与锁内复核共用 `staleCheck`(order.ts)。`PostLinearizationError` 不在此处理,向上抛给 Publisher 归类。
  */
-export async function commitLoop(
-  store: PointerStore,
+export async function commitWithReread(
+  target: ConditionalPointer,
   next: Omit<Pointer, 'commit_seq'>,
   proof: VerifiedRelease,
 ): Promise<CommitResult> {
   for (let i = 0; i < MAX_CAS_TRIES; i++) {
-    const cur = await store.read();
-    const hwm = await store.highWaterMark();
+    const head = await target.read();
+    const cur = head.pointer;
+    const hwm = await target.highWater();
     if (staleCheck(keyOf(next), cur === null ? null : keyOf(cur)) || staleCheck(keyOf(next), hwm)) {
       return { kind: 'stale' };
     }
     const pointer: Pointer = { ...next, commit_seq: (cur?.commit_seq ?? 0) + 1 };
     try {
-      const r = await store.compareAndSet(
-        cur === null ? { absent: true } : { commit_seq: cur.commit_seq },
-        pointer,
-        proof,
-      );
-      if (r.ok) return { kind: 'ok', pointer };
+      const r = await target.commit(head, pointer, proof);
+      if (r.fact === 'applied') return { kind: 'ok', pointer };
+      // MUTATION-ANCHOR: M-PORT-UNKNOWN-NORETRY
+      if (r.fact === 'unknown') return { kind: 'unknown' };
     } catch (e) {
       if (isKwError(e, 'E_STALE_REJECTED')) return { kind: 'stale' };
       throw e;
     }
   }
   return { kind: 'exhausted' };
+}
+
+/** 同上,直接作用在 `PointerStore` 上。 */
+export function commitLoop(
+  store: PointerStore,
+  next: Omit<Pointer, 'commit_seq'>,
+  proof: VerifiedRelease,
+): Promise<CommitResult> {
+  return commitWithReread(conditionalPointerOf(store), next, proof);
 }
 
 /**
