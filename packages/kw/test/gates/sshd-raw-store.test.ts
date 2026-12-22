@@ -5,7 +5,7 @@
  *  - 容器内常驻进程(`raw-store-serve.mjs`)与进程内实现(`raw-store.mjs`)对同一组操作给出同一结果,
  *    路径越界两边都拒。这里用本机 node 子进程跑同一个常驻脚本(容器里跑的就是它)。
  */
-import { readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { copyFileSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { PKG_ROOT, SRC_ROOT, isolationViolationsOf, srcFiles } from '../helpers/deps.js';
@@ -66,11 +66,21 @@ describe('原始存储读写:常驻进程与进程内实现同一契约', () => 
     for (const p of procs.splice(0)) p.close();
     for (const r of roots.splice(0)) rmSync(r, { recursive: true, force: true });
   });
-  const SERVE = join(PKG_ROOT, 'test', 'sshd', 'raw-store-serve.mjs');
+  // 与 run.sh 拷进镜像的布局一致:常驻脚本与 raw-store.mjs 同目录(脚本按相对路径引入它)
+  const serveDir = (): string => {
+    const dir = tmpRoot('kw-raw-bin-');
+    roots.push(dir);
+    copyFileSync(join(PKG_ROOT, 'test', 'helpers', 'raw-store.mjs'), join(dir, 'raw-store.mjs'));
+    copyFileSync(
+      join(PKG_ROOT, 'test', 'sshd', 'raw-store-serve.mjs'),
+      join(dir, 'raw-store-serve.mjs'),
+    );
+    return dir;
+  };
   const viaProcess = (): RawStore => {
     const root = tmpRoot('kw-raw-');
     roots.push(root);
-    const c = rawStoreOverProcess(spawnNodePiped(SERVE, [root]));
+    const c = rawStoreOverProcess(spawnNodePiped(join(serveDir(), 'raw-store-serve.mjs'), [root]));
     procs.push(c);
     return c;
   };
