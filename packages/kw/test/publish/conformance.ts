@@ -295,7 +295,8 @@ export function describePublishConformance(harness: Harness): void {
         code: 'E_RELEASE_UNPUBLISHED',
       });
       c.checked('killed_uncommitted');
-      await b.proc({ pid: 102 }).publish({ gen: 2, rev: 0 });
+      const late = await b.proc({ pid: 102 }).publish({ gen: 2, rev: 0 });
+      expect(late.kind).toBe('rejected_stale');
       expect(b.raw.files('r-g2-v0')).not.toBeNull();
       await expect(b.reader().open({ release_id: 'r-g2-v0' })).rejects.toMatchObject({
         code: 'E_RELEASE_UNPUBLISHED',
