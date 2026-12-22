@@ -5,6 +5,7 @@
  */
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
+import type { Anchor } from '../../src/ports/release.js';
 import type { PublishOutcome, ReleaseReader } from '../../src/publish/types.js';
 import { canonicalJson, sha256Hex } from '../../src/util/hash.js';
 import { outcome } from '../helpers/outcome.js';
@@ -60,9 +61,18 @@ export type RemoteBench = {
    */
   allocators(name: string): AllocBench & { fault(f: 'response_lost' | 'local_write'): void };
   /** 存放端改写:最新一条的摘要换掉而序号不变(同序异摘要)。 */
-  forgeSameSeq(): void;
+  forgeSameSeq(): Awaitable<void>;
   /** 存放端改换目标身份。 */
   retarget(): void;
+};
+/** 原始存储读写:内存 harness 同步返回,经网络的 harness 返回 Promise;用例一律 await。 */
+export type Awaitable<T> = T | Promise<T>;
+/** 对象后端专属能力(FM11 / FM19)。 */
+export type ObjectBench = {
+  /** 「曾提交」标记是否在存放端。 */
+  marker(): Awaitable<boolean>;
+  /** 直接写一份结构合法的 `current`(指针 = 末项)与标记。 */
+  seedHistory(history: readonly Anchor[]): Awaitable<void>;
 };
 export type Row = {
   release_id: string;
@@ -75,23 +85,28 @@ export type Bench = {
   proc(o: ProcOpts): Proc;
   reader(): ReleaseReader;
   remote?: RemoteBench;
+  object?: ObjectBench;
   raw: {
-    pointer(): string | null;
+    pointer(): Awaitable<string | null>;
     /** 存放端记录的已提交历史(旧到新)。 */
-    history(): Row[];
+    history(): Awaitable<Row[]>;
     /** 版本前缀下全部文件:相对路径 -> 文本;前缀不存在 -> null。 */
-    files(id: string): Record<string, string> | null;
-    write(id: string, path: string, text: string): void;
-    remove(id: string, path: string): void;
-    setPointer(text: string | null): void;
-    setHistory(text: string): void;
+    files(id: string): Awaitable<Record<string, string> | null>;
+    write(id: string, path: string, text: string): Awaitable<void>;
+    remove(id: string, path: string): Awaitable<void>;
+    setPointer(text: string | null): Awaitable<void>;
+    setHistory(text: string): Awaitable<void>;
     /** 暂存残留名。 */
-    staging(): string[];
+    staging(): Awaitable<string[]>;
   };
 };
 export type Harness = {
   name: string;
   strategy: Strategy;
+  /** 后端族:`object` 另跑对象专属用例。 */
+  family?: 'object';
+  /** 单条用例超时;缺省 600_000。 */
+  timeoutMs?: number;
   create(onReach: (p: Point) => void): Promise<Bench>;
 };
 
@@ -99,12 +114,12 @@ type Key = { gen: number; rev: number };
 const newer = (a: Key, b: Key | null): boolean =>
   b === null || a.gen > b.gen || (a.gen === b.gen && a.rev > b.rev);
 const idOf = (s: Spec): string => s.id ?? `r-g${s.gen}-v${s.rev}`;
-const ids = (b: Bench): string[] => b.raw.history().map((r) => r.release_id);
+const ids = async (b: Bench): Promise<string[]> => (await b.raw.history()).map((r) => r.release_id);
 
 /** 首次见到某个已提交版本时记下它的字节,此后每次都比对(I1:前缀内绝不覆盖)。 */
-function frozenBytes(b: Bench, seen: Map<string, string>): void {
-  for (const r of b.raw.history()) {
-    const bytes = canonicalJson(b.raw.files(r.release_id));
+async function frozenBytes(b: Bench, seen: Map<string, string>): Promise<void> {
+  for (const r of await b.raw.history()) {
+    const bytes = canonicalJson(await b.raw.files(r.release_id));
     const before = seen.get(r.release_id);
     if (before === undefined) seen.set(r.release_id, bytes);
     // MUTATION-ANCHOR: M-CONF-HISTORY-BYTES
@@ -114,7 +129,7 @@ function frozenBytes(b: Bench, seen: Map<string, string>): void {
 
 /** 历史与指针的不变量(I1 / I3 / I5)。 */
 async function invariants(b: Bench, seen: Map<string, string>): Promise<void> {
-  const h = b.raw.history();
+  const h = await b.raw.history();
   h.forEach((r, i) => expect(r.commit_seq).toBe(i + 1));
   for (let i = 1; i < h.length; i++) {
     const a = h[i - 1] as Row;
@@ -124,10 +139,10 @@ async function invariants(b: Bench, seen: Map<string, string>): Promise<void> {
     ).toBe(true);
   }
   const last = h[h.length - 1];
-  const ptr = b.raw.pointer();
+  const ptr = await b.raw.pointer();
   if (last === undefined) expect(ptr).toBeNull();
   else expect(JSON.parse(ptr as string)).toMatchObject({ ...last });
-  frozenBytes(b, seen);
+  await frozenBytes(b, seen);
   for (const r of h) {
     const handle = await b.reader().open({ release_id: r.release_id });
     for (const f of handle.listFiles()) await handle.readPage(f.path);
@@ -158,17 +173,23 @@ const TITLES: Readonly<Record<string, string>> = {
   FM08: '随机序列性质:不变量 + I5(base_bound 另加 I6),oracle 按策略',
   FM09: '分配生效而响应丢失:号码作废不复用',
   FM10: '分配后本机回写失败:号码作废不复用',
+  FM11: '指针建成、「曾提交」标记未写即崩:下次补写',
   FM13: '迟到提交期间审批过期:不重发,unknown',
   FM14: '提交成功后 closeBuild 失败:committed_unconfirmed',
   FM15: '来源记录写完、本机指针未换即崩:旧版可读,重拉收敛',
   FM16: '两个 pull / pull 与构建并发:锁拒后到者',
   FM17: '远端同序异摘要或目标身份改变:拒绝',
   FM18: '上传中审批过期:提交前拒,指针不变',
+  FM19: '历史 999 / 1000 边界两发布者交错:不超限不丢项',
 };
 
 export function describePublishConformance(harness: Harness): void {
   const applicable = Object.entries(FROZEN)
-    .filter(([, c]) => c.applies.includes(harness.strategy))
+    .filter(
+      ([, c]) =>
+        c.applies.includes(harness.strategy) &&
+        (c.family === undefined || c.family === harness.family),
+    )
     .map(([id]) => id);
   const ledger = new Map<string, { done: number; points: Set<Point>; checks: Set<string> }>();
 
@@ -208,7 +229,7 @@ export function describePublishConformance(harness: Harness): void {
           at: {
             point: 'before_commit',
             run: async () => {
-              expect(b.raw.pointer()).toBeNull();
+              expect(await b.raw.pointer()).toBeNull();
               expect((await q.publish({ gen: other, rev: 0 })).kind).toBe('committed');
             },
           },
@@ -219,12 +240,12 @@ export function describePublishConformance(harness: Harness): void {
         // reread_retry:代际更高者重读后继续提交;base_bound:基版(不存在)已被占,一律 base_moved
         if (mine > other && harness.strategy === 'reread_retry') {
           expect(out.kind).toBe('committed');
-          expect(ids(b)).toEqual([`r-g${other}-v0`, `r-g${mine}-v0`]);
+          expect(await ids(b)).toEqual([`r-g${other}-v0`, `r-g${mine}-v0`]);
         } else {
           expect(out.kind).toBe('rejected_stale');
           if (harness.strategy === 'base_bound')
             expect(out).toMatchObject({ reason: 'base_moved' });
-          expect(ids(b)).toEqual([`r-g${other}-v0`]);
+          expect(await ids(b)).toEqual([`r-g${other}-v0`]);
         }
         c.checked(check);
       }
@@ -233,9 +254,9 @@ export function describePublishConformance(harness: Harness): void {
     conform('CF02', async (c) => {
       const b = await c.bench();
       await b.proc({ pid: 100 }).publish({ gen: 1, rev: 0 });
-      const before = canonicalJson(b.raw.files('r-g1-v0'));
+      const before = canonicalJson(await b.raw.files('r-g1-v0'));
       expect((await b.proc({ pid: 101 }).publish({ gen: 2, rev: 0 })).kind).toBe('committed');
-      expect(canonicalJson(b.raw.files('r-g1-v0'))).toBe(before);
+      expect(canonicalJson(await b.raw.files('r-g1-v0'))).toBe(before);
       const h = await b.reader().open({ release_id: 'r-g1-v0' });
       expect((await h.readPage('index.md')).text).toContain('r-g1-v0');
       await h.close();
@@ -245,10 +266,10 @@ export function describePublishConformance(harness: Harness): void {
     conform('CF03', async (c) => {
       const b = await c.bench();
       await b.proc({ pid: 100 }).publish({ gen: 3, rev: 0 });
-      const before = b.raw.pointer();
+      const before = await b.raw.pointer();
       const out = await b.proc({ pid: 101 }).publish({ gen: 2, rev: 0 });
       expect(out.kind).toBe('rejected_stale');
-      expect(b.raw.pointer()).toBe(before);
+      expect(await b.raw.pointer()).toBe(before);
       c.checked('stale_pointer_unchanged');
     });
 
@@ -263,7 +284,7 @@ export function describePublishConformance(harness: Harness): void {
       const out = await p.publish({ gen: 2, rev: 0 });
       expect([p.facts, q.facts]).toEqual([['not_applied'], ['applied']]);
       expect(out.kind).toBe('rejected_stale');
-      expect(ids(b)).toEqual(['r-g1-v0', 'r-g3-v0']);
+      expect(await ids(b)).toEqual(['r-g1-v0', 'r-g3-v0']);
       c.checked('one_success_per_expectation');
     });
 
@@ -280,7 +301,7 @@ export function describePublishConformance(harness: Harness): void {
       });
       expect((await high.publish({ gen: 3, rev: 0 })).kind).toBe('committed');
       expect(high.facts).toEqual(['not_applied', 'applied']);
-      expect(ids(b)).toEqual(['r-g1-v0', 'r-g2-v0', 'r-g3-v0']);
+      expect(await ids(b)).toEqual(['r-g1-v0', 'r-g2-v0', 'r-g3-v0']);
       c.checked('higher_commits');
     });
 
@@ -295,28 +316,28 @@ export function describePublishConformance(harness: Harness): void {
           run: async () => void (await low.publish({ gen: 2, rev: 0 })),
         },
       });
-      const before = b.raw.pointer();
+      const before = await b.raw.pointer();
       const out = await high.publish({ gen: 3, rev: 0 });
       expect(out).toMatchObject({ kind: 'rejected_stale', reason: 'base_moved' });
       expect(high.base).toBe('r-g1-v0');
       // 条件写失败后不换期望值重试:恰一次条件写
       expect(high.facts).toEqual(['not_applied']);
-      expect(ids(b)).toEqual(['r-g1-v0', 'r-g2-v0']);
-      expect(b.raw.pointer()).not.toBe(before);
+      expect(await ids(b)).toEqual(['r-g1-v0', 'r-g2-v0']);
+      expect(await b.raw.pointer()).not.toBe(before);
       c.checked('base_moved');
     });
 
     conform('CF06', async (c) => {
       const b = await c.bench();
       await b.proc({ pid: 100 }).publish({ gen: 1, rev: 0 });
-      const before = canonicalJson(b.raw.files('r-g1-v0'));
-      const ptr = b.raw.pointer();
+      const before = canonicalJson(await b.raw.files('r-g1-v0'));
+      const ptr = await b.raw.pointer();
       const out = await b
         .proc({ pid: 101 })
         .publish({ gen: 2, rev: 0, id: 'r-g1-v0', salt: 'other' });
       expect(out).toMatchObject({ kind: 'aborted', code: 'E_RELEASE_EXISTS' });
-      expect(canonicalJson(b.raw.files('r-g1-v0'))).toBe(before);
-      expect(b.raw.pointer()).toBe(ptr);
+      expect(canonicalJson(await b.raw.files('r-g1-v0'))).toBe(before);
+      expect(await b.raw.pointer()).toBe(ptr);
       c.checked('exists_untouched');
     });
 
@@ -329,12 +350,12 @@ export function describePublishConformance(harness: Harness): void {
       for (const [name, f] of Object.entries(tamper)) {
         const b = await c.bench();
         await b.proc({ pid: 100 }).publish({ gen: 1, rev: 0 });
-        const ptr = b.raw.pointer();
+        const ptr = await b.raw.pointer();
         const p = b.proc({ pid: 101, at: { point: 'before_verify', run: async () => f(b) } });
         const out = await p.publish({ gen: 2, rev: 0 });
         expect(out, name).toMatchObject({ kind: 'aborted', code: 'E_RELEASE_TAMPERED' });
         expect(p.facts).toEqual([]);
-        expect(b.raw.pointer()).toBe(ptr);
+        expect(await b.raw.pointer()).toBe(ptr);
         c.checked(name);
       }
     });
@@ -346,7 +367,7 @@ export function describePublishConformance(harness: Harness): void {
         return b;
       };
       const a = await fresh();
-      a.raw.write('r-g1-v0', 'index.md', 'tampered');
+      await a.raw.write('r-g1-v0', 'index.md', 'tampered');
       const h = await a.reader().open();
       await expect(h.readPage('index.md')).rejects.toMatchObject({ code: 'E_RELEASE_TAMPERED' });
       await h.close();
@@ -354,11 +375,11 @@ export function describePublishConformance(harness: Harness): void {
 
       const b = await fresh();
       const rel = JSON.parse(
-        (b.raw.files('r-g1-v0') as Record<string, string>)['RELEASE.json']!,
+        ((await b.raw.files('r-g1-v0')) as Record<string, string>)['RELEASE.json']!,
       ) as Record<string, unknown>;
       const body: Record<string, unknown> = { ...rel, merger_version: 'rewritten' };
       delete body['release_sha256'];
-      b.raw.write(
+      await b.raw.write(
         'r-g1-v0',
         'RELEASE.json',
         canonicalJson({ ...body, release_sha256: sha256Hex(canonicalJson(body)) }),
@@ -371,7 +392,7 @@ export function describePublishConformance(harness: Harness): void {
         ['history_shape', (x: Bench) => x.raw.setHistory('not-json\n')],
       ] as const) {
         const x = await fresh();
-        f(x);
+        await f(x);
         const got = await outcome(x.reader().open());
         expect({ name, ...got }).toMatchObject({ name, ok: false, code: 'E_STORE_CORRUPT' });
         c.checked(name);
@@ -381,10 +402,10 @@ export function describePublishConformance(harness: Harness): void {
     conform('CF09', async (c) => {
       const b = await c.bench();
       await b.proc({ pid: 100 }).publish({ gen: 1, rev: 0 });
-      b.raw.setPointer(null);
+      await b.raw.setPointer(null);
       const out = await b.proc({ pid: 101 }).publish({ gen: 2, rev: 0 });
       expect(out).toMatchObject({ kind: 'aborted', code: 'E_STORE_CORRUPT' });
-      expect(b.raw.pointer()).toBeNull();
+      expect(await b.raw.pointer()).toBeNull();
       c.checked('publish_refused');
       await expect(b.reader().open()).rejects.toMatchObject({ code: 'E_STORE_CORRUPT' });
       c.checked('read_refused');
@@ -394,14 +415,14 @@ export function describePublishConformance(harness: Harness): void {
       const b = await c.bench();
       await b.proc({ pid: 100 }).publish({ gen: 3, rev: 0 });
       await b.proc({ pid: 101, crash: { point: 'before_commit' } }).publish({ gen: 4, rev: 0 });
-      expect(b.raw.files('r-g4-v0')).not.toBeNull();
+      expect(await b.raw.files('r-g4-v0')).not.toBeNull();
       await expect(b.reader().open({ release_id: 'r-g4-v0' })).rejects.toMatchObject({
         code: 'E_RELEASE_UNPUBLISHED',
       });
       c.checked('killed_uncommitted');
       const late = await b.proc({ pid: 102 }).publish({ gen: 2, rev: 0 });
       expect(late.kind).toBe('rejected_stale');
-      expect(b.raw.files('r-g2-v0')).not.toBeNull();
+      expect(await b.raw.files('r-g2-v0')).not.toBeNull();
       await expect(b.reader().open({ release_id: 'r-g2-v0' })).rejects.toMatchObject({
         code: 'E_RELEASE_UNPUBLISHED',
       });
@@ -417,7 +438,7 @@ export function describePublishConformance(harness: Harness): void {
           const b = await c.bench();
           await b.proc({ pid: 100 }).publish({ gen: 1, rev: 0 });
           const seen = new Map<string, string>();
-          frozenBytes(b, seen);
+          await frozenBytes(b, seen);
           const q = b.proc({ pid: 200 });
           let theirs: PublishOutcome | undefined;
           const p = b.proc({
@@ -439,7 +460,7 @@ export function describePublishConformance(harness: Harness): void {
           expect(kinds, `${point} ${check}`).toEqual(
             otherFirst ? [want(second), 'committed'] : ['committed', want(second)],
           );
-          expect(ids(b)).toEqual(
+          expect(await ids(b)).toEqual(
             ['r-g1-v0', `r-g${firstGen}-v0`].concat(second ? [`r-g${secondGen}-v0`] : []),
           );
           await invariants(b, seen);
@@ -460,22 +481,22 @@ export function describePublishConformance(harness: Harness): void {
         const b = await c.bench();
         await b.proc({ pid: 100 }).publish({ gen: 1, rev: 0 });
         const seen = new Map<string, string>();
-        frozenBytes(b, seen);
-        const ptr = b.raw.pointer();
+        await frozenBytes(b, seen);
+        const ptr = await b.raw.pointer();
         const p = b.proc({ pid: 101, crash });
         await p.publish({ gen: 2, rev: 0 });
         expect(p.reached.has(crash.point)).toBe(true);
         // local 的残留是暂存目录;远端的部分上传是孤儿前缀(保留,不可读,§20.6)
         if (crash.point === 'mid_upload' && harness.strategy === 'reread_retry')
-          expect(b.raw.staging()).not.toEqual([]);
-        expect(b.raw.pointer()).toBe(ptr);
+          expect(await b.raw.staging()).not.toEqual([]);
+        expect(await b.raw.pointer()).toBe(ptr);
         await expect(b.reader().open({ release_id: 'r-g2-v0' })).rejects.toMatchObject({
           code: 'E_RELEASE_UNPUBLISHED',
         });
         c.checked('unreadable');
         const n = b.proc({ pid: 300 });
         await n.repair();
-        if (harness.strategy === 'reread_retry') expect(b.raw.staging()).toEqual([]);
+        if (harness.strategy === 'reread_retry') expect(await b.raw.staging()).toEqual([]);
         expect((await n.publish({ gen: 3, rev: 0 })).kind).toBe('committed');
         await invariants(b, seen);
         c.checked('recovered');
@@ -573,12 +594,12 @@ export function describePublishConformance(harness: Harness): void {
               noteBase(p, mine, out.kind);
               expect(out.kind).toBe(apply(mine));
             }
-            expect(ids(b)).toEqual(model);
-            frozenBytes(b, seen);
+            expect(await ids(b)).toEqual(model);
+            await frozenBytes(b, seen);
           }
           await invariants(b, seen);
           if (harness.strategy === 'base_bound') {
-            const h = ids(b);
+            const h = await ids(b);
             h.forEach((id, i) => {
               expect(bases.has(id), id).toBe(true);
               // MUTATION-ANCHOR: M-CONF-I6
@@ -593,11 +614,78 @@ export function describePublishConformance(harness: Harness): void {
       c.checked('invariants');
     });
 
+    /** 对象后端专属项;缺能力即红。 */
+    const objectOf = (b: Bench): ObjectBench => {
+      expect(b.object, `${harness.name} 没有提供对象能力`).toBeDefined();
+      return b.object as ObjectBench;
+    };
+
+    conform('FM11', async (c) => {
+      const b = await c.bench();
+      const o = objectOf(b);
+      const p = b.proc({ pid: 100, crash: { point: 'before_marker' } });
+      const out = await p.publish({ gen: 1, rev: 0 });
+      expect(p.reached.has('before_marker')).toBe(true);
+      expect(out.kind).toBe('committed_unconfirmed');
+      expect(await ids(b)).toEqual(['r-g1-v0']);
+      expect(await o.marker()).toBe(false);
+      c.checked('unconfirmed_no_marker');
+      await b.proc({ pid: 101 }).repair();
+      expect(await o.marker()).toBe(true);
+      expect((await b.proc({ pid: 102 }).publish({ gen: 2, rev: 0 })).kind).toBe('committed');
+      c.checked('repaired');
+      await b.raw.setPointer(null);
+      await expect(b.reader().open()).rejects.toMatchObject({ code: 'E_STORE_CORRUPT' });
+      c.checked('marker_effective');
+    });
+
+    conform('FM19', async (c) => {
+      const seedOf = (n: number): Anchor[] =>
+        Array.from({ length: n }, (_, i) => ({
+          release_id: `r-s${i}`,
+          generation: 0,
+          revision: i,
+          release_sha256: sha256Hex(`seed ${i}`),
+        }));
+      for (const seeded of [999, 998] as const) {
+        const b = await c.bench();
+        const seed = seedOf(seeded);
+        await objectOf(b).seedHistory(seed);
+        const q = b.proc({ pid: 200 });
+        let theirs: PublishOutcome | undefined;
+        const p = b.proc({
+          pid: 101,
+          at: {
+            point: 'before_commit',
+            run: async () => void (theirs = await q.publish({ gen: 3, rev: 0 })),
+          },
+        });
+        const out = await p.publish({ gen: 2, rev: 0 });
+        expect(theirs?.kind).toBe('committed');
+        expect(out).toMatchObject({ kind: 'rejected_stale', reason: 'base_moved' });
+        const h = await ids(b);
+        expect(h).toEqual([...seed.map((a) => a.release_id), 'r-g3-v0']);
+        expect(h.length).toBeLessThanOrEqual(1000);
+        c.checked('nothing_lost');
+        const last = await b.proc({ pid: 300 }).publish({ gen: 4, rev: 0 });
+        if (seeded === 999) {
+          // 已有 1000 条:在任何上传之前拒,历史不动
+          expect(last).toMatchObject({ kind: 'aborted', code: 'E_BACKEND_CAPABILITY' });
+          expect(await b.raw.files('r-g4-v0')).toBeNull();
+          expect(await ids(b)).toHaveLength(1000);
+        } else {
+          expect(last.kind).toBe('committed');
+          expect(await ids(b)).toHaveLength(1000);
+        }
+        c.checked('no_overflow');
+      }
+    });
+
     conform('FM14', async (c) => {
       const b = await c.bench();
       const out = await b.proc({ pid: 100, failClose: true }).publish({ gen: 1, rev: 0 });
       expect(out.kind).toBe('committed_unconfirmed');
-      expect(ids(b)).toEqual(['r-g1-v0']);
+      expect(await ids(b)).toEqual(['r-g1-v0']);
       c.checked('unconfirmed');
       expect((await b.proc({ pid: 101 }).publish({ gen: 2, rev: 0 })).kind).toBe('committed');
       c.checked('next_ok');
@@ -625,7 +713,7 @@ export function describePublishConformance(harness: Harness): void {
       const { b, p, out } = await committedTwo(c, 'commit_request_lost');
       expect(out.kind).toBe('committed');
       expect(p.facts).toEqual(['unknown', 'applied']);
-      expect(ids(b)).toEqual(['r-g1-v0', 'r-g2-v0']);
+      expect(await ids(b)).toEqual(['r-g1-v0', 'r-g2-v0']);
       c.checked('resent_committed');
       expect((await b.proc({ pid: 102 }).publish({ gen: 3, rev: 0 })).kind).toBe('committed');
       c.checked('next_ok');
@@ -635,7 +723,7 @@ export function describePublishConformance(harness: Harness): void {
       const { b, p, out } = await committedTwo(c, 'commit_response_lost');
       expect(out.kind).toBe('committed');
       expect(p.facts).toEqual(['unknown']);
-      expect(ids(b)).toEqual(['r-g1-v0', 'r-g2-v0']);
+      expect(await ids(b)).toEqual(['r-g1-v0', 'r-g2-v0']);
       c.checked('applied_no_resend');
     });
 
@@ -644,7 +732,7 @@ export function describePublishConformance(harness: Harness): void {
       // 首次请求在重读之后才生效;重发收到条件失败,必须回到历史仲裁(已在历史里),不得先报未提交
       expect(out.kind).toBe('committed');
       expect(p.facts).toEqual(['unknown', 'not_applied']);
-      expect(ids(b)).toEqual(['r-g1-v0', 'r-g2-v0']);
+      expect(await ids(b)).toEqual(['r-g1-v0', 'r-g2-v0']);
       c.checked('sticky_applied');
     });
 
@@ -665,7 +753,7 @@ export function describePublishConformance(harness: Harness): void {
       expect(theirs?.kind).toBe('committed');
       expect(out.kind).toBe('committed');
       expect(p.facts).toEqual(['unknown']);
-      expect(ids(b)).toEqual(['r-g1-v0', 'r-g2-v0', 'r-g3-v0']);
+      expect(await ids(b)).toEqual(['r-g1-v0', 'r-g2-v0', 'r-g3-v0']);
       c.checked('applied_after_other');
     });
 
@@ -676,7 +764,7 @@ export function describePublishConformance(harness: Harness): void {
       expect(out.kind).toBe('committed_unconfirmed');
       // 审批已过期:不重发;迟到的首次请求仍可能生效,如实归 unknown
       expect(p.facts).toEqual(['unknown']);
-      expect(ids(b)).toEqual(['r-g1-v0', 'r-g2-v0']);
+      expect(await ids(b)).toEqual(['r-g1-v0', 'r-g2-v0']);
       c.checked('unknown_no_resend');
     });
 
@@ -684,7 +772,7 @@ export function describePublishConformance(harness: Harness): void {
       const b = await c.bench();
       const r = remoteOf(b);
       await b.proc({ pid: 100 }).publish({ gen: 1, rev: 0 });
-      const ptr = b.raw.pointer();
+      const ptr = await b.raw.pointer();
       const p = b.proc({
         pid: 101,
         at: { point: 'mid_upload', k: 2, run: async () => r.expireApproval() },
@@ -693,7 +781,7 @@ export function describePublishConformance(harness: Harness): void {
       expect(p.reached.has('mid_upload')).toBe(true);
       expect(out).toMatchObject({ kind: 'aborted', code: 'E_APPROVAL_DESTINATION' });
       expect(p.facts).toEqual([]);
-      expect(b.raw.pointer()).toBe(ptr);
+      expect(await b.raw.pointer()).toBe(ptr);
       c.checked('refused_before_commit');
     });
 
@@ -706,7 +794,7 @@ export function describePublishConformance(harness: Harness): void {
       await m.pull({
         at: { point: 'during_pull', run: async () => void (await q.publish({ gen: 2, rev: 0 })) },
       });
-      expect(ids(b)).toEqual(['r-g1-v0', 'r-g2-v0']);
+      expect(await ids(b)).toEqual(['r-g1-v0', 'r-g2-v0']);
       expect(m.localPointer()).toBe('r-g1-v0');
       const h = await m.reader().open();
       expect(h.release_id).toBe('r-g1-v0');
@@ -811,7 +899,7 @@ export function describePublishConformance(harness: Harness): void {
       await m.pull();
       const m2 = r.mirror('m2');
       await m2.pull();
-      r.forgeSameSeq();
+      await r.forgeSameSeq();
       await expect(m.pull()).rejects.toMatchObject({
         code: 'E_STORE_CORRUPT',
         detail: { reason: 'remote_regressed' },
@@ -826,7 +914,8 @@ export function describePublishConformance(harness: Harness): void {
       c.checked('target_changed');
     });
 
-    for (const id of applicable) it(`${id} ${TITLES[id]}`, { timeout: 600_000 }, () => run(id));
+    const timeout = harness.timeoutMs ?? 600_000;
+    for (const id of applicable) it(`${id} ${TITLES[id]}`, { timeout }, () => run(id));
 
     it('M-CONF-NO-SKIP:每个适用 ID 恰完成一次,必达注入点与检查点齐全', () => {
       expect([...ledger.keys()].sort()).toEqual([...applicable].sort());
