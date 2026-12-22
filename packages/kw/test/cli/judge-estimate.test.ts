@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { WIRE_OVERHEAD_BYTES } from '../../src/adapters/wire-bound.js';
+import { PROVIDER_OVERHEAD_TOKENS, WIRE_OVERHEAD_BYTES } from '../../src/adapters/wire-bound.js';
 import { JUDGE_SYSTEM, judgeUser } from '../../src/model/judge.js';
 import { planDigest } from '../../src/realcorpus/run-plan.js';
 import type { SyntheticPlan } from '../../src/realcorpus/synthetic-plan.js';
@@ -135,7 +135,8 @@ describe('估算(默认路径:零写入)', () => {
       jb(JUDGE_SYSTEM) +
       jb(judgeUser({ chunk_text: p.chunk_text, quote: p.quote, fields: p.fields })) +
       jb('m-v') +
-      WIRE_OVERHEAD_BYTES;
+      WIRE_OVERHEAD_BYTES +
+      PROVIDER_OVERHEAD_TOKENS;
     const bounds = pairs.map(bound);
     const retry = (await w.loadCfg()).model.retry.max_attempts;
     expect(q.tokens.input).toBe(bounds.reduce((a, b) => a + b, 0));

@@ -15,6 +15,14 @@ import { gatewayResponsesCodec } from './wire-gateway-responses.js';
 /** 请求体里除 system / user 文本之外的固定开销(键名、角色标记、数字、模型名之外的部分)的上界。 */
 export const WIRE_OVERHEAD_BYTES = 1024;
 
+/**
+ * 服务端余量:供应商侧可能在请求体之外另计输入 token,按内容算的上界覆盖不到。
+ * **经验余量,不是严格上界**——服务端加得更多时仍会超,照旧走 `overrun` 否决发布。
+ * 来源:一次真跑中网关对 1101 字节(system + user)的请求计了 3813 个输入 token。
+ * 只进预留 / 估算的上界;不开放配置,改值即改计划摘要,需重做预算确认。
+ */
+export const PROVIDER_OVERHEAD_TOKENS = 4096;
+
 const utf8 = new TextEncoder();
 /** JSON 字符串形态的字节数(含引号与转义膨胀):线上体里文本最坏的占用。 */
 export const jsonBytes = (s: string): number => utf8.encode(JSON.stringify(s)).length;
@@ -38,7 +46,9 @@ export const maxModelBytes = (models: readonly string[]): number =>
 /** 上界公式本体(`createHttpModelAdapter` 的 `inputUpperBound` 与纯函数 `wireInputUpperBound` 共用这一份)。 */
 export function envelopeBound(maxModel: number, r: { system: string; user: string }): number {
   // MUTATION-ANCHOR: M-S53B-EST-WIRE-BOUND(漏掉固定信封开销 / 模型名 -> 上界低于实际请求体,估算偏小;同一行也是适配器的 M-ADAPTER-OVERHEAD)
-  return jsonBytes(r.system) + jsonBytes(r.user) + maxModel + WIRE_OVERHEAD_BYTES;
+  const envelope = jsonBytes(r.system) + jsonBytes(r.user) + maxModel + WIRE_OVERHEAD_BYTES;
+  // MUTATION-ANCHOR: M-WIRE-PROVIDER-OVERHEAD(漏掉服务端余量 -> 小请求的预留低于实跑计量,余量用例红)
+  return envelope + PROVIDER_OVERHEAD_TOKENS;
 }
 
 /** real 下支持的线上协议版本(封闭集;来自三个编解码常量,不手写字符串)。 */
