@@ -51,10 +51,13 @@ const isNat = (x: unknown): x is number =>
 const RESULT_KEYS = ['ok', 'policy_refusal', 'retryable', 'protocol_error', 'usage_unknown'];
 const CAUSES = ['timeout', 'rate_limit', 'server_error', 'network'];
 
-/** usage:`{kind:'unknown'}` 或 `{kind:'exact', input_tokens, output_tokens}`(均为非负安全整数;正数超额是合法脚本,§6.5)。 */
-function checkUsage(u: unknown, path: string): void {
+/**
+ * usage:`{kind:'unknown'}` 或 `{kind:'exact', input_tokens, output_tokens}`(均为非负安全整数;正数超额是合法脚本,§6.5)。
+ * `{kind:'not_sent'}`(§19.26-ng)只在 `allowNotSent`(retryable 步骤)时接受;其余步骤一律拒。
+ */
+function checkUsage(u: unknown, path: string, allowNotSent = false): void {
   if (!isObjR(u)) throw bad(path);
-  if (u['kind'] === 'unknown') {
+  if (u['kind'] === 'unknown' || (allowNotSent && u['kind'] === 'not_sent')) {
     if (Object.keys(u).length !== 1) throw bad(path);
     return;
   }
@@ -103,7 +106,7 @@ function parseStep(s: unknown, path: string): void {
       throw bad(`${path}.retryable.cause`);
     if (o['retry_after_ms'] !== undefined && !isNat(o['retry_after_ms']))
       throw bad(`${path}.retryable.retry_after_ms`);
-    if (o['usage'] !== undefined) checkUsage(o['usage'], `${path}.retryable.usage`);
+    if (o['usage'] !== undefined) checkUsage(o['usage'], `${path}.retryable.usage`, true);
   }
 }
 

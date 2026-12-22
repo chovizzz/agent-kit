@@ -104,7 +104,7 @@ const nonEmpty = isAnswerId;
 const isCount = (x: unknown): x is number =>
   typeof x === 'number' && Number.isSafeInteger(x) && x >= 0;
 const isPosInt = (x: unknown): x is number => isCount(x) && x >= 1;
-const REASONS = new Set(['exact', 'unknown_full', 'overrun', 'timeout_full']);
+const REASONS = new Set(['exact', 'unknown_full', 'overrun', 'timeout_full', 'not_sent']);
 const ARMS = new Set(['wiki', 'control']);
 const LAYERS = new Set(['call', 'run', 'daily']);
 
@@ -191,6 +191,9 @@ export function validateAnswerRow(row: AnswerRow): void {
       }
       const exactish = r['reason'] === 'exact' || r['reason'] === 'overrun';
       if (exactish !== (a !== undefined)) bad('actual');
+      // §19.26-ng:not_sent 必须恰为 0(无 actual 已由上一行保证)
+      // MUTATION-ANCHOR: M-NETGUARD-AROW-ZERO(去掉 -> 带非零 charged 的 not_sent 行可写入 / 可重放)
+      if (r['reason'] === 'not_sent' && r['charged'] !== 0) bad('charged');
       if (a !== undefined) {
         const sum = (a as { in: number }).in + (a as { out: number }).out;
         if (!Number.isSafeInteger(sum) || sum !== r['charged']) bad('charged');
