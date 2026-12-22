@@ -7,6 +7,7 @@ import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import type { PublishOutcome, ReleaseReader } from '../../src/publish/types.js';
 import { canonicalJson, sha256Hex } from '../../src/util/hash.js';
+import { outcome } from '../helpers/outcome.js';
 import { holds } from '../helpers/prop.js';
 import { FM08_RUNS, FROZEN } from './conformance.frozen.js';
 import type { Point, Strategy } from './conformance.frozen.js';
@@ -371,7 +372,8 @@ export function describePublishConformance(harness: Harness): void {
       ] as const) {
         const x = await fresh();
         f(x);
-        await expect(x.reader().open(), name).rejects.toMatchObject({ code: 'E_STORE_CORRUPT' });
+        const got = await outcome(x.reader().open());
+        expect({ name, ...got }).toMatchObject({ name, ok: false, code: 'E_STORE_CORRUPT' });
         c.checked(name);
       }
     });

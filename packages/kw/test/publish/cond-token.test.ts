@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Head } from '../../src/ports/remote.js';
 import { createLocalPublishTarget } from '../../src/publish/local-target.js';
+import { outcome } from '../helpers/outcome.js';
 import { STORE, currentText, makePubEnv } from '../helpers/pub-env.js';
 
 async function ready() {
@@ -39,9 +40,10 @@ describe('条件令牌只认本实例签发', () => {
   ])('%s -> E_INTERNAL{cond_token},存放端不变', async (_n, forge) => {
     const { e, target, proof, next } = await ready();
     const head = await target.pointer.read();
-    await expect(target.pointer.commit(forge(head), next, proof)).rejects.toMatchObject({
+    expect(await outcome(target.pointer.commit(forge(head), next, proof))).toEqual({
+      ok: false,
       code: 'E_INTERNAL',
-      detail: { reason: 'cond_token' },
+      reason: 'cond_token',
     });
     expect(currentText(e.mem)).toBeNull();
     expect(e.mem.list(`${STORE}/releases`)).toEqual(['r-g1-v0']);
@@ -51,9 +53,10 @@ describe('条件令牌只认本实例签发', () => {
     const { e, deps, target, proof, next } = await ready();
     const other = createLocalPublishTarget(deps);
     const foreign = await other.pointer.read();
-    await expect(target.pointer.commit(foreign, next, proof)).rejects.toMatchObject({
+    expect(await outcome(target.pointer.commit(foreign, next, proof))).toEqual({
+      ok: false,
       code: 'E_INTERNAL',
-      detail: { reason: 'cond_token' },
+      reason: 'cond_token',
     });
     expect(currentText(e.mem)).toBeNull();
     const head = await target.pointer.read();

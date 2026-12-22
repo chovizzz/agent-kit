@@ -5,6 +5,7 @@ import { createRemoteAllocators } from '../../src/alloc/remote.js';
 import type { RemoteAllocStore } from '../../src/ports/remote.js';
 import { canonicalJson, utf8 } from '../../src/util/hash.js';
 import { MemFs } from '../helpers/mem-fs.js';
+import { outcome } from '../helpers/outcome.js';
 import { holds } from '../helpers/prop.js';
 import { baseOf, remoteEnv } from '../helpers/remote-env.js';
 import { RemoteMem } from '../helpers/remote-mem.js';
@@ -75,12 +76,14 @@ describe('远端分配', () => {
     const r = remoteEnv();
     await r.publisher().publish(await r.req(3, 1, null));
     setAlloc(r.mem, { v: 1, generation_last: 2, revisions: {} });
-    await expect(allocOn(r.mem).generations.allocate()).rejects.toMatchObject({
-      detail: { reason: 'behind_history' },
+    expect(await outcome(allocOn(r.mem).generations.allocate())).toMatchObject({
+      ok: false,
+      reason: 'behind_history',
     });
     setAlloc(r.mem, { v: 1, generation_last: 3, revisions: { '3': 0 } });
-    await expect(allocOn(r.mem).revisions.allocate(3)).rejects.toMatchObject({
-      detail: { reason: 'behind_history' },
+    expect(await outcome(allocOn(r.mem).revisions.allocate(3))).toMatchObject({
+      ok: false,
+      reason: 'behind_history',
     });
   });
 

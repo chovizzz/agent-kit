@@ -5,6 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import { canonicalJson, sha256Hex, utf8 } from '../../src/util/hash.js';
 import { originPath, readOrigin } from '../../src/remote/pull.js';
+import { outcome } from '../helpers/outcome.js';
 import { baseOf, remoteEnv } from '../helpers/remote-env.js';
 
 async function published(gens: number[]) {
@@ -65,9 +66,10 @@ describe('kw pull', () => {
   it('M-RS-MIRROR-FOREIGN:镜像非空而无来源记录 -> mirror_foreign', async () => {
     const r = await published([1]);
     r.fs.mkdirp(`${r.root}/releases/stray`);
-    await expect(r.pull()).rejects.toMatchObject({
+    expect(await outcome(r.pull())).toEqual({
+      ok: false,
       code: 'E_STORE_CORRUPT',
-      detail: { reason: 'mirror_foreign' },
+      reason: 'mirror_foreign',
     });
   });
 

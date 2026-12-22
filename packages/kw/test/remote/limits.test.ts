@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import type { Anchor } from '../../src/ports/release.js';
 import type { HeadView, RemoteBackend } from '../../src/ports/remote.js';
 import { KwError, exitCodeOf } from '../../src/ports/errors.js';
+import { outcome } from '../helpers/outcome.js';
 import { REMOTE_LIMITS, checkHistoryRoom, checkReleaseSize } from '../../src/remote/resolve.js';
 import { baseOf, remoteEnv } from '../helpers/remote-env.js';
 import type { MemDiag } from '../helpers/remote-mem.js';
@@ -153,9 +154,10 @@ describe('I8 在公共编排里:上传之前拒,假件不替它做', () => {
         readHead: async () => (reads++ === 0 ? b.source.readHead() : viewOf(1000)),
       },
     };
-    await expect(r.hooks(filling).prepare(null)).rejects.toMatchObject({
+    expect(await outcome(r.hooks(filling).prepare(null))).toEqual({
+      ok: false,
       code: 'E_BACKEND_CAPABILITY',
-      detail: { reason: 'history_full' },
+      reason: 'history_full',
     });
     expect(reads).toBe(2);
     // 未满:正常通过
