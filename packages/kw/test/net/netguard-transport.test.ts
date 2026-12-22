@@ -25,9 +25,12 @@ const sig = (): AbortSignal => new AbortController().signal;
 
 const replays: ReplayServer[] = [];
 const raws: net.Server[] = [];
+const rawSocks = new Set<net.Socket>();
 const envs: HttpEnv[] = [];
 afterEach(async () => {
   for (const s of replays.splice(0)) await s.close({ allowMismatch: true }).catch(() => undefined);
+  for (const s of rawSocks) s.destroy();
+  rawSocks.clear();
   for (const s of raws.splice(0)) await new Promise<void>((r) => s.close(() => r()));
   for (const e of envs.splice(0))
     await e.server.close({ allowMismatch: true }).catch(() => undefined);
@@ -41,6 +44,7 @@ async function rawServer(
   let conns = 0;
   const srv = net.createServer((s) => {
     conns++;
+    rawSocks.add(s);
     s.on('data', (c: Buffer) => got.push(c));
     s.on('error', () => undefined);
     onConn(s);

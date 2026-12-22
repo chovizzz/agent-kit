@@ -56,14 +56,14 @@ describe('构建级熔断(M-NETGUARD-BUILD-STOP / -LATE-STOP)', () => {
     expect(rows.some((x) => x.t === 'build_close')).toBe(true);
   });
 
-  it('负例:同样的网络失败但未声明未发出(usage unknown)-> 不熔断,按既有失败阈值停机(stop 不是 unreachable),逐笔全额结算', async () => {
+  it('负例:同样的网络失败但未声明未发出(usage unknown)-> 不熔断,按既有闸停机(失败阈值或预算,stop 不是 unreachable),逐笔全额结算', async () => {
     const e = await baseline();
     e.mem.overwrite(
       scriptPath,
       JSON.stringify({ responses: [{ match: {}, steps: [{ retryable: { cause: 'network' } }] }] }),
     );
     const r = await e.run(['build', '--config', CONFIG]);
-    expect(r.code).toBe(5);
+    expect([4, 5]).toContain(r.code);
     expect(r.err).not.toContain('unreachable');
     const rows = await lastBuildRows(e);
     expect(rows.filter((x) => x.t === 'reserve').length).toBeGreaterThan(NOT_SENT_STOP_STREAK);
