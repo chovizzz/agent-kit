@@ -64,6 +64,18 @@ vi.mock('../../../src/rsi/services/attribution.js', async (importOriginal) => {
   return { ...real, readRsiFixed };
 });
 
+/**
+ * 相位注入:`judgeSession` 不开相位缝(M13-8 缝白名单),这里只在调用方没传相位时代入用例指定值;
+ * `undefined` = 原样走生产缺省,显式传了相位的调用(hint)不受影响。
+ */
+const autoPhase = vi.hoisted(() => ({ value: undefined as number | undefined }));
+vi.mock('../../../src/rsi/auto-config.js', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../../../src/rsi/auto-config.js')>();
+  const isAutoLoopEffective: typeof real.isAutoLoopEffective = (confirmed, auto, phase) =>
+    real.isAutoLoopEffective(confirmed, auto, phase ?? autoPhase.value);
+  return { ...real, isAutoLoopEffective };
+});
+
 // ---------------------------------------------------------------------------
 // R21-2.3
 // ---------------------------------------------------------------------------
@@ -81,9 +93,14 @@ const sessionCfg = (
   }) as unknown as RsiConfigOn;
 
 const levelOf = (cfg: RsiConfigOn, agent: (typeof AGENTS)[number], phase: number): string => {
-  const j = judgeSession(cfg, agent, TODAY, phase);
-  expect(j.kind).toBe('ok');
-  return j.kind === 'ok' ? j.session.auto : '';
+  autoPhase.value = phase;
+  try {
+    const j = judgeSession(cfg, agent, TODAY);
+    expect(j.kind).toBe('ok');
+    return j.kind === 'ok' ? j.session.auto : '';
+  } finally {
+    autoPhase.value = undefined;
+  }
 };
 
 describe('R21-2.3 会话授权缺省', () => {

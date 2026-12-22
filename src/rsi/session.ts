@@ -9,7 +9,6 @@
  */
 import { createHash } from 'node:crypto';
 import {
-  BUILT_PHASE,
   RSI_SESSION_MAX_DAYS,
   RsiSessionSchema,
   type RsiAgentId,
@@ -37,15 +36,11 @@ function addDays(date: string, n: number): string {
  * R21-2.3:`[rsi.session] auto` 省略时的缺省。「开启自动循环」= R21-2.2 的有效条件;`confirmed` 由调用方的状态闸保证
  * (digest / ingest 在非 `confirmed` 时先被拒,不会用到本值)。只决定授权档位,S2 的次数上限不在这里。
  */
-export function defaultSessionAuto(
-  config: RsiConfigOn,
-  agent: RsiAgentId,
-  phase: number = BUILT_PHASE,
-): RsiSession['auto'] {
+export function defaultSessionAuto(config: RsiConfigOn, agent: RsiAgentId): RsiSession['auto'] {
   // MUTATION-ANCHOR: session_auto_default_codex_stays_s_one
   if (agent === 'codex') return 's1';
   // MUTATION-ANCHOR: session_auto_default_needs_auto_loop
-  return isAutoLoopEffective(true, resolveAutoConfig(config), phase) ? 's2' : 's1';
+  return isAutoLoopEffective(true, resolveAutoConfig(config)) ? 's2' : 's1';
 }
 
 /**
@@ -56,7 +51,6 @@ export function judgeSession(
   config: RsiConfigOn,
   agent: RsiAgentId,
   today: string,
-  phase: number = BUILT_PHASE,
 ): SessionJudgement {
   const raw = config.session;
   if (raw === undefined || raw === null) return { kind: 'denied', reason: 'off' };
@@ -73,7 +67,7 @@ export function judgeSession(
   }
   if (!s.agents.includes(agent)) return { kind: 'denied', reason: 'agent_not_authorized' };
   // MUTATION-ANCHOR: session_auto_explicit_wins
-  const auto = autoOmitted ? defaultSessionAuto(config, agent, phase) : s.auto;
+  const auto = autoOmitted ? defaultSessionAuto(config, agent) : s.auto;
   return { kind: 'ok', session: { ...s, auto } };
 }
 
