@@ -13,28 +13,41 @@ import { configPathOf } from './status.js';
 
 export type SetupContext = { host: CliHost; configPath: string };
 
-/** 参数不认识时抛 `E_CONFIG`(不回显参数内容)。 */
-export type SetupProvider = (ctx: SetupContext, args: readonly string[]) => SetupStep[];
+/** 参数不认识时抛 `E_CONFIG`(不回显参数内容)。`--check` 是各目标通用的布尔旗标。 */
+export type SetupProvider = (
+  ctx: SetupContext,
+  args: readonly string[],
+) => { steps: SetupStep[]; checkOnly: boolean };
 
 const badArgs = (reason: string): KwError => new KwError('E_CONFIG', { path: 'argv', reason });
 
-function valueFlags(args: readonly string[], allowed: readonly string[]): Map<string, string> {
-  const out = new Map<string, string>();
-  for (let i = 0; i < args.length; i += 2) {
+function parseFlags(
+  args: readonly string[],
+  allowed: readonly string[],
+): { values: Map<string, string>; checkOnly: boolean } {
+  const values = new Map<string, string>();
+  let checkOnly = false;
+  for (let i = 0; i < args.length; i++) {
     const name = args[i] as string;
-    const value = args[i + 1];
+    if (name === '--check') {
+      if (checkOnly) throw badArgs('flag_repeated');
+      checkOnly = true;
+      continue;
+    }
     if (!allowed.includes(name)) throw badArgs('unexpected_argument');
-    if (value === undefined || value.startsWith('--') || out.has(name)) throw badArgs('flag_value');
-    out.set(name, value);
+    const value = args[++i];
+    if (value === undefined || value.startsWith('--') || values.has(name))
+      throw badArgs('flag_value');
+    values.set(name, value);
   }
-  return out;
+  return { values, checkOnly };
 }
 
 const gateway: SetupProvider = ({ host, configPath }, args) => {
-  const flags = valueFlags(args, ['--endpoint-env', '--api-key-env']);
-  const endpointName = flags.get('--endpoint-env');
-  const credentialName = flags.get('--api-key-env');
-  return gatewaySteps({
+  const { values, checkOnly } = parseFlags(args, ['--endpoint-env', '--api-key-env']);
+  const endpointName = values.get('--endpoint-env');
+  const credentialName = values.get('--api-key-env');
+  const steps = gatewaySteps({
     fs: host.fs,
     uid: host.uid,
     env: host.env,
@@ -49,6 +62,7 @@ const gateway: SetupProvider = ({ host, configPath }, args) => {
     ...(endpointName !== undefined ? { endpointEnv: endpointName } : {}),
     ...(credentialName !== undefined ? { credentialEnv: credentialName } : {}),
   });
+  return { steps, checkOnly };
 };
 
 export const SETUP_PROVIDERS: Readonly<Record<string, SetupProvider>> = { gateway };
@@ -62,9 +76,8 @@ export async function cmdSetup(
 ): Promise<number> {
   const provider = Object.hasOwn(SETUP_PROVIDERS, target) ? SETUP_PROVIDERS[target] : undefined;
   if (provider === undefined) throw new KwError('E_REFUSED', { reason: 'setup_target_unknown' });
-  const checkOnly = args.includes('--check');
-  const rest = args.filter((a) => a !== '--check');
-  const steps = provider({ host, configPath: configPathOf(host, configFlag) }, rest);
+  const ctx = { host, configPath: configPathOf(host, configFlag) };
+  const { steps, checkOnly } = provider(ctx, args);
   const report = await runSetup(steps, { checkOnly });
   emit({ setup: target, check_only: checkOnly, steps: report.steps });
   const f = report.failure;

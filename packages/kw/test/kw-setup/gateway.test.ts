@@ -223,6 +223,55 @@ describe('kw setup gateway(§20.11)', () => {
     expect(e.mem.readText(CONFIG)).toBe(BARE);
   });
 
+  it.each([
+    ['字段缺失', BARE],
+    ['字段齐全', WIRED],
+  ])('他人可写的配置(%s):零请求、零写', async (_n, text) => {
+    const { e, gate } = env(text);
+    e.mem.setMode(CONFIG, 0o666);
+    const r = await run(e);
+    expect(r.code).toBe(3);
+    expect(r.err).toContain('config_unsafe_path');
+    expect(gate.seen).toEqual([]);
+    expect(e.mem.readText(CONFIG)).toBe(text);
+  });
+
+  it('父目录他人可写:零请求', async () => {
+    const { e, gate } = env(WIRED);
+    e.mem.setMode(DIR, 0o777);
+    const r = await run(e);
+    expect(r.err).toContain('config_unsafe_path');
+    expect(gate.seen).toEqual([]);
+  });
+
+  it('补齐字段后超过读取上限:冲突,原文件不变', async () => {
+    const pad = 1_048_576 - new TextEncoder().encode(BARE).length - 10;
+    const big = `${BARE}#${'x '.repeat(pad / 2).slice(0, pad)}\n`;
+    const { e } = env(big);
+    const r = await run(e);
+    expect(r.code).toBe(3);
+    expect(r.err).toContain('config_too_large');
+    expect(e.mem.readText(CONFIG)).toBe(big);
+  });
+
+  it('同名临时文件已存在:不删它,原配置不变', async () => {
+    const { e } = env();
+    e.host.proc.newNonce = () => 'fixed';
+    const other = `${CONFIG}.kw-setup-fixed`;
+    e.mem.writeFile(other, 'other', 0o600);
+    const r = await run(e);
+    expect(r.code).toBe(3);
+    expect(e.mem.readText(other)).toBe('other');
+    expect(e.mem.readText(CONFIG)).toBe(BARE);
+  });
+
+  it('重复的 --check / 插在取值旗标中间:参数错', async () => {
+    const { e } = env();
+    expect((await run(e, '--check', '--check')).code).toBe(2);
+    expect((await run(e, '--endpoint-env', '--check', 'KW_ENDPOINT')).code).toBe(2);
+    expect(e.mem.readText(CONFIG)).toBe(BARE);
+  });
+
   it('写入期间配置被改:不覆盖,临时文件清掉', async () => {
     const { e } = env();
     const edited = `${BARE}# 并发修改\n`;

@@ -13,6 +13,7 @@ import { parseStrictYaml } from '../config/yaml.js';
 import { readSmallFile, writeNewFile } from '../fs/util.js';
 import { PathGuard } from '../paths/guard.js';
 import { KwError } from '../ports/errors.js';
+import { FsExistsError } from '../ports/fs.js';
 import type { FsPort } from '../ports/fs.js';
 import { utf8 } from '../util/hash.js';
 import { isLoopbackHost, normalizeEndpoint, splitEndpoint } from '../util/endpoint.js';
@@ -81,9 +82,32 @@ type Loaded = {
 const obj = (v: unknown): Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
 
+/** 读与写共用的配置大小上限:写出的内容必须还能读回来。 */
+const MAX_CONFIG_BYTES = 1_048_576;
+
+const parentOf = (p: string): string => p.slice(0, p.lastIndexOf('/')) || '/';
+
+/**
+ * 配置决定凭据发往何处:文件须属当前用户且他人不可写,各级父目录不得对组 / 其他可写(sticky 除外)。
+ * 在读内容、读环境变量、联网之前做;写入另有更严的一套(`assertWritable`)。
+ */
+async function assertTrusted(d: GatewayDeps): Promise<void> {
+  const st = await d.fs.lstat(d.configPath).catch(() => null);
+  if (st === null) return; // 不存在 / 读不到:由随后的读取给出原因
+  if (st.kind !== 'file') throw new StepError('config_unreadable');
+  // MUTATION-ANCHOR: M-SETUP-CONFIG-TRUSTED
+  if (st.uid !== d.uid || (st.mode & 0o022) !== 0) throw new StepError('config_unsafe_path');
+  for (let dir = parentOf(d.configPath); dir !== '/'; dir = parentOf(dir)) {
+    const a = await d.fs.lstat(dir);
+    if (a.kind === 'dir' && (a.mode & 0o022) !== 0 && (a.mode & 0o1000) === 0)
+      throw new StepError('config_unsafe_path');
+  }
+}
+
 /** 读配置并算出目标内容;任何问题都以 `StepError` 结束,不带配置内容。 */
 async function load(d: GatewayDeps): Promise<Loaded> {
-  const bytes = await readSmallFile(d.fs, d.configPath, 1_048_576).catch(() => {
+  await assertTrusted(d);
+  const bytes = await readSmallFile(d.fs, d.configPath, MAX_CONFIG_BYTES).catch(() => {
     throw new StepError('config_unreadable');
   });
   if (bytes === null) throw new StepError('config_not_found');
@@ -117,6 +141,8 @@ async function load(d: GatewayDeps): Promise<Loaded> {
     if (model['endpoint_env'] === undefined) doc.setIn(['model', 'endpoint_env'], endpointName);
     if (model['api_key_env'] === undefined) doc.setIn(['model', 'api_key_env'], credentialName);
     next = doc.toString({ lineWidth: 0 });
+    // MUTATION-ANCHOR: M-SETUP-NEXT-SIZE
+    if (utf8(next).length > MAX_CONFIG_BYTES) throw new StepError('config_too_large');
   }
   let cfg: ValidatedConfig;
   try {
@@ -124,7 +150,7 @@ async function load(d: GatewayDeps): Promise<Loaded> {
       ...d.validate,
       fs: d.fs,
       uid: d.uid,
-      configDir: d.configPath.slice(0, d.configPath.lastIndexOf('/')) || '/',
+      configDir: parentOf(d.configPath),
     });
   } catch (e) {
     // 只带错误码(封闭码表),不带 detail:未知键名等内容可能来自使用者误粘
@@ -145,7 +171,7 @@ async function assertWritable(d: GatewayDeps, cfg: ValidatedConfig): Promise<voi
   try {
     await guard.checkOutput(d.configPath);
     await guard.checkLeaf(d.configPath);
-    await guard.checkDirPerms(d.configPath.slice(0, d.configPath.lastIndexOf('/')) || '/');
+    await guard.checkDirPerms(parentOf(d.configPath));
   } catch (e) {
     if (e instanceof KwError) throw new StepError('config_unsafe_path');
     throw e;
@@ -158,17 +184,23 @@ const sameBytes = (a: Uint8Array, b: Uint8Array): boolean =>
 /** 临时文件 + fsync + 复核原文件未变 + rename:中断时原文件保持原样。 */
 async function replaceFile(d: GatewayDeps, l: Loaded): Promise<void> {
   const tmp = `${d.configPath}.kw-setup-${d.newNonce()}`;
+  let ours = true;
   try {
-    await writeNewFile(d.fs, tmp, utf8(l.next));
-    const now = await readSmallFile(d.fs, d.configPath, 1_048_576);
+    await writeNewFile(d.fs, tmp, utf8(l.next)).catch((e: unknown) => {
+      // 同名文件已存在 = 不是本次建的,清理时不得删它
+      // MUTATION-ANCHOR: M-SETUP-TMP-OWNED
+      if (e instanceof FsExistsError) ours = false;
+      throw e;
+    });
+    const now = await readSmallFile(d.fs, d.configPath, MAX_CONFIG_BYTES);
     // MUTATION-ANCHOR: M-SETUP-CONCURRENT-EDIT
     if (now === null || !sameBytes(now, l.original)) throw new StepError('config_changed');
     // MUTATION-ANCHOR: M-SETUP-ATOMIC-REPLACE
     await d.fs.rename(tmp, d.configPath);
-    await d.fs.fsyncDir(d.configPath.slice(0, d.configPath.lastIndexOf('/')) || '/');
+    await d.fs.fsyncDir(parentOf(d.configPath));
   } finally {
     // 改名成功后临时名已不存在;失败路径清掉自己建的这一个
-    await d.fs.unlink(tmp).catch(() => undefined);
+    if (ours) await d.fs.unlink(tmp).catch(() => undefined);
   }
 }
 
@@ -207,6 +239,7 @@ const CONFIG_MANUAL: Readonly<Record<string, string>> = {
     '端点变量名须形如 KW_<名称>_ENDPOINT 或 KW_ENDPOINT;另一个变量名须全大写、带下划线且与之不同。',
   config_unsafe_path: '执行 chmod 600 于 kw.yaml、chmod 700 于所在目录,并确认不在 git 工作树内。',
   config_changed: 'kw.yaml 在写入期间被改动:确认内容后重跑。',
+  config_too_large: '补齐字段后 kw.yaml 会超过 1 MiB:先删减内容再重跑。',
 };
 
 export function gatewaySteps(d: GatewayDeps): SetupStep[] {

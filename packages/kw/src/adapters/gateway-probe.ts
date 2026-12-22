@@ -1,6 +1,6 @@
 /**
  * 网关连通检查的 HTTP 实现(KW6 6c):只发 GET,不发请求体;响应只用来判断模型名是否存在,不向外返回。
- * gateway:`GET /models` 的 `data[].id`;claude-api:逐个 `GET /v1/models/<名>`。
+ * gateway:`GET /models` 的 `data[].id`;claude-api:逐个 `GET /v1/models/<名>`,应答须是模型对象(别名可解析成别的 id,不比对)。
  */
 import type { HttpGetter, WireResponse } from '../ports/http.js';
 import { httpCodec } from './codecs.js';
@@ -12,20 +12,28 @@ const MODEL_IN_PATH = /^[A-Za-z0-9._:@-]+$/;
 const statusOf = (r: WireResponse): ProbeResult | null =>
   r.status === 200 ? null : r.status === 401 || r.status === 403 ? 'unauthorized' : 'bad_response';
 
-function modelIds(body: Uint8Array): Set<string> | null {
+function parsed(body: Uint8Array): unknown {
   try {
-    const j: unknown = JSON.parse(new TextDecoder().decode(body));
-    const data = (j as { data?: unknown } | null)?.data;
-    if (!Array.isArray(data)) return null;
-    return new Set(
-      data.flatMap((x: unknown) => {
-        const id = (x as { id?: unknown } | null)?.id;
-        return typeof id === 'string' ? [id] : [];
-      }),
-    );
+    return JSON.parse(new TextDecoder().decode(body));
   } catch {
     return null;
   }
+}
+
+function isModelObject(j: unknown): boolean {
+  const o = j as { type?: unknown; id?: unknown } | null;
+  return o?.type === 'model' && typeof o.id === 'string' && o.id !== '';
+}
+
+function modelIds(j: unknown): Set<string> | null {
+  const data = (j as { data?: unknown } | null)?.data;
+  if (!Array.isArray(data)) return null;
+  return new Set(
+    data.flatMap((x: unknown) => {
+      const id = (x as { id?: unknown } | null)?.id;
+      return typeof id === 'string' ? [id] : [];
+    }),
+  );
 }
 
 export function createGatewayProbe(o: {
@@ -57,7 +65,7 @@ export function createGatewayProbe(o: {
         const res = await get('/models');
         const bad = statusOf(res);
         if (bad !== null) return bad;
-        const ids = modelIds(res.body);
+        const ids = modelIds(parsed(res.body));
         if (ids === null) return 'bad_response';
         // MUTATION-ANCHOR: M-SETUP-MODEL-EXISTS
         return q.models.every((m) => ids.has(m)) ? 'ok' : 'model_missing';
@@ -68,6 +76,8 @@ export function createGatewayProbe(o: {
         if (res.status === 404) return 'model_missing';
         const bad = statusOf(res);
         if (bad !== null) return bad;
+        // MUTATION-ANCHOR: M-SETUP-MODEL-SHAPE
+        if (!isModelObject(parsed(res.body))) return 'bad_response';
       }
       return 'ok';
     } catch {
