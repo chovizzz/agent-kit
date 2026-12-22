@@ -3,17 +3,31 @@ import { KwError } from '../ports/errors.js';
 import type { FsPort } from '../ports/fs.js';
 import { FsNotFoundError } from '../ports/fs.js';
 import type { FactRecord, ReleaseFileEntry, ReleaseJson } from '../render/types.js';
-import { canonicalJson, sha256Hex, utf8 } from '../util/hash.js';
-import { factsMapOf, parseFactRecord } from '../util/facts-shape.js';
+import { canonicalJson, utf8 } from '../util/hash.js';
+import { parseFactRecord } from '../util/facts-shape.js';
+import {
+  anchorFor,
+  isEligible,
+  parseAnchoredRelease,
+  parseFactsJson,
+  verifyFactsBytes,
+  verifyPageBytes,
+} from './checks.js';
 import { isSafeId, layout } from './layout.js';
 import type { Layout } from './layout.js';
-import { parseReleaseJson, recomputeReleaseSha, sameReleaseTuple } from './release-json.js';
 import { assertConsistent, loadState } from './state.js';
-import type { StoreState } from './state.js';
 import type { Anchor, Pointer, ReleaseHandle, ReleaseReader, StoreEnv, Timer } from './types.js';
 
 const LEASE_TTL_MS = 10 * 60_000;
 export const LEASE_RENEW_MS = 60_000;
+
+export {
+  anchorFor,
+  isEligible,
+  matchesAnchor,
+  verifyFactsBytes,
+  verifyPageBytes,
+} from './checks.js';
 
 const tampered = (reason: string): KwError => new KwError('E_RELEASE_TAMPERED', { reason });
 
@@ -23,47 +37,6 @@ export type ReaderDeps = Pick<StoreEnv, 'clock' | 'host' | 'pid' | 'newNonce'> &
   /** 租约续期的定时器(注入;不在库里留真 setInterval)。 */
   timer: Timer;
 };
-
-/** 读取资格(§11.7):显式 release_id 必须是已提交历史(journal 有其 done 行)或就是 current 指向的版本。 */
-export function isEligible(id: string, st: StoreState): boolean {
-  // MUTATION-ANCHOR: M-READ-ELIGIBLE
-  if (st.pointer !== null && st.pointer.release_id === id) return true;
-  return st.journal.rows.some((r) => r.t === 'done' && r.release_id === id);
-}
-
-/** 信任锚:该版本 done 行的元组;C3(done 未写而它就是 current 指向的版本)取 current 的元组。 */
-export function anchorFor(id: string, st: StoreState): Anchor | null {
-  const pick = (t: Pointer | Anchor): Anchor => ({
-    release_id: t.release_id,
-    generation: t.generation,
-    revision: t.revision,
-    release_sha256: t.release_sha256,
-  });
-  for (let i = st.journal.rows.length - 1; i >= 0; i--) {
-    const r = st.journal.rows[i];
-    if (r !== undefined && r.t === 'done' && r.release_id === id) return pick(r);
-  }
-  if (st.pointer !== null && st.pointer.release_id === id) return pick(st.pointer);
-  return null;
-}
-
-/** 与信任锚逐字段核对(只自洽不够:页面与清单被一起重写后仍自洽,但与信任锚不符)。 */
-export function matchesAnchor(rel: ReleaseJson, a: Anchor): boolean {
-  // MUTATION-ANCHOR: M-READ-ANCHOR
-  return sameReleaseTuple(rel, a);
-}
-
-/** readPage 的读时摘要校验。 */
-export function verifyPageBytes(e: ReleaseFileEntry, bytes: Uint8Array): void {
-  // MUTATION-ANCHOR: M-READ-VERIFY
-  if (bytes.length !== e.bytes || sha256Hex(bytes) !== e.sha256) throw tampered('page_digest');
-}
-
-/** readFact 的读时摘要校验(与 readPage 分开:只校验解析前的那一份字节)。 */
-export function verifyFactsBytes(e: ReleaseFileEntry, bytes: Uint8Array): void {
-  // MUTATION-ANCHOR: M-READ-FACT
-  if (bytes.length !== e.bytes || sha256Hex(bytes) !== e.sha256) throw tampered('facts_digest');
-}
 
 /** 读者固定版本:每次读都用打开时固定的 release_id,永不重读 current。 */
 export async function pinnedReleaseId(
@@ -136,9 +109,7 @@ export function createReleaseReader(d: ReaderDeps): ReleaseReader {
       let rel: ReleaseJson;
       try {
         const relBytes = await readRegular(`${l.release(id)}/RELEASE.json`);
-        rel = parseReleaseJson(relBytes);
-        if (recomputeReleaseSha(rel) !== rel.release_sha256) throw tampered('release_sha256_self');
-        if (!matchesAnchor(rel, anchor)) throw tampered('release_anchor');
+        rel = parseAnchoredRelease(relBytes, anchor);
       } catch (e) {
         await dropLease();
         throw e;
@@ -186,27 +157,13 @@ export function createReleaseReader(d: ReaderDeps): ReleaseReader {
       const loadFacts = async (): Promise<Record<string, unknown>> => {
         if (!files.has('facts.json')) throw tampered('no_facts_json');
         const b = await bytesOf('facts.json', 'facts');
-        let j: unknown;
-        try {
-          j = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(b));
-        } catch {
-          throw tampered('facts_json_unparsable');
-        }
-        const o = j as { release_id?: unknown; facts?: unknown } | null;
-        if (
-          o === null ||
-          typeof o !== 'object' ||
-          o.release_id !== id ||
-          o.facts === null ||
-          typeof o.facts !== 'object'
-        ) {
-          throw tampered('facts_json_shape');
-        }
-        return factsMapOf(o.facts);
+        return parseFactsJson(b, id);
       };
 
+      const pinnedAnchor: Anchor = Object.freeze({ ...anchor });
       return {
         release_id: id,
+        anchor: pinnedAnchor,
         snapshot_created_at: release.snapshot_created_at,
         async readPage(logical_id: string): Promise<{ text: string; release_id: string }> {
           const b = await bytesOf(logical_id, 'page');

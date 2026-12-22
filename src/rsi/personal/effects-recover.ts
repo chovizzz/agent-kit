@@ -22,6 +22,7 @@ import { auditOf } from './transition.js';
 import {
   PROTECTION_UNCLASSIFIED_REASON,
   PROTECTION_UNKNOWN_REASON,
+  rejectStreakBatches,
   terminalEffectKey,
   terminalEffectsOf,
   vetoEffectKey,
@@ -186,6 +187,17 @@ export async function recoverTerminalEffects(d: {
     } catch (e) {
       if (e instanceof RsiLockError && e.kind === 'lock_lost') throw e;
       out.failed.push({ id: rec.id, why: e instanceof Error ? e.message : 'error' });
+    }
+  }
+  // R21-11.1:rejected 连续 5 次的冷却(跨记录,单独成批);未落地并入 `deferred` / `failed`,下一轮重做
+  for (const s of rejectStreakBatches(all.value)) {
+    try {
+      // MUTATION-ANCHOR: streak_cooldown_landed
+      const r = await d.effects.applyOnce(s.key, s.effects);
+      if (r === 'deferred' && !out.deferred.includes(s.id)) out.deferred.push(s.id);
+    } catch (e) {
+      if (e instanceof RsiLockError && e.kind === 'lock_lost') throw e;
+      out.failed.push({ id: s.id, why: e instanceof Error ? e.message : 'error' });
     }
   }
   // 第二遍(E1):回滚已提交、仍在 rolling_back 且原因是 vetoed → 补即时黑名单(此前该窗口在终态之前没有黑名单)

@@ -6,7 +6,12 @@ import { chunkFile } from '../chunk/chunker.js';
 import type { ValidatedConfig } from '../config/types.js';
 import { readSmallFile } from '../fs/util.js';
 import { CURATE_SYSTEM, curateUser } from '../model/curate.js';
-import { CANDIDATES_PER_CHUNK_MAX, EXTRACT_SYSTEM, extractUser } from '../model/extract.js';
+import {
+  CANDIDATES_PER_CHUNK_MAX,
+  extractPromptCfgOf,
+  extractSystemOf,
+  extractUser,
+} from '../model/extract.js';
 import {
   JUDGE_SYSTEM,
   VERIFY_OUTPUT_CAP,
@@ -80,6 +85,8 @@ export async function estimateBuild(
   const plan: CallPlan[] = [];
   let chunks = 0;
   const out = d.cfg.model.params.max_output_tokens;
+  // MUTATION-ANCHOR: M-EXT2-ESTIMATE-SAME-SOURCE(估算改用别的系统提示词 -> 估算与真实请求不同源,同源用例红)
+  const extractSystem = extractSystemOf(extractPromptCfgOf(d.cfg));
   for (const f of m.files) {
     const b = await snap.readVerified(f.path);
     let cs;
@@ -100,7 +107,7 @@ export async function estimateBuild(
       chunks++;
       plan.push({
         purpose: 'extract',
-        ...reservationOf(d.adapter, { system: EXTRACT_SYSTEM, user: extractUser(c) }, out),
+        ...reservationOf(d.adapter, { system: extractSystem, user: extractUser(c) }, out),
       });
       const one = reservationOf(
         d.adapter,

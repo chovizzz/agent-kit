@@ -1,4 +1,5 @@
 import { EXPERIMENTAL_NOTE } from '../adapters/claude-cli.js';
+import { cmdPull } from './pull.js';
 import { readOnlyFsOf } from '../fs/read-only.js';
 import { mkdirs } from '../fs/util.js';
 import { runInit } from '../init/init.js';
@@ -52,9 +53,10 @@ import type { RealWire } from './attempt-wire.js';
 import { buildIdOfRun, runBuildAttempt } from './build-attempt.js';
 import { buildFlagsOf, hasBuildRegistryFlags } from './build-flags.js';
 import type { BuildFlags } from './build-flags.js';
-import { EXTRACT_PROMPT_VERSION } from '../model/extract.js';
+import { EXTRACT_PROMPT_VERSION, extractPromptCfgOf } from '../model/extract.js';
 import { JUDGE_PROMPT_VERSION } from '../model/judge.js';
 import { cmdMcp } from './mcp.js';
+import { cmdSetup } from './setup.js';
 import { loadConfig, readConfig, statusOf } from './status.js';
 
 /** `kw status` 在「配置有效而尚无已发布版本」时的退出码(§12.3)。 */
@@ -164,7 +166,7 @@ export async function cmdBuild(
             outbound: outboundScannerOf(pass),
             outboundPath: outboundPathScannerOf(pass),
             outboundNoEntropy: outboundNoEntropyScannerOf(pass),
-            provenance: provenanceOf(pass),
+            provenance: provenanceOf(pass, extractPromptCfgOf(cfg)),
             attempt,
           },
     );
@@ -350,6 +352,10 @@ export async function runCli(argv: readonly string[], host: CliHost): Promise<nu
         emit(host, p.json, r.fields);
         return r.exit === 9 ? EXIT_NO_RELEASE : r.exit;
       }
+      case 'setup':
+        return await cmdSetup(host, p.config, c.target, c.args, (f) => emit(host, p.json, f));
+      case 'pull':
+        return await cmdPull(await loadConfig(host, p.config));
       case 'mcp':
         return await cmdMcp(host, await loadConfig(host, p.config), c.release);
       case 'eval-judge': {

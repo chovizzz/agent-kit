@@ -96,3 +96,40 @@ export function isLoopbackHost(hostname: string): boolean {
   }
   return octets[0] === '127';
 }
+
+const SSH_HOST = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+const SSH_SCHEME = 'ssh://';
+const SSH_DIR = /^\/[A-Za-z0-9._/-]*$/;
+
+/**
+ * KW6 §20.9:存放审批(`purpose: storage`)的目的地规范化,**只给存放审批比较用**。
+ * 只认两种形状:`ssh://<主机>[:<端口>]<绝对目录>`(端口缺省 22;主机字符集同 §20.5,小写;目录字符集 `[A-Za-z0-9._/-]`,
+ * 无 `//`、无 `.` / `..` 段、不是根,去掉一个尾斜杠)与对象存储的 `https` origin 加 `/<桶>`(其余规则同 `normalizeEndpoint`)。
+ * `normalizeEndpoint` / `splitEndpoint` 对 `ssh://` 仍返回 null:HTTP 传输端对它一律不可连接。
+ */
+export function normalizeStorageEndpoint(endpoint: string): string | null {
+  if (typeof endpoint !== 'string') return null;
+  if (endpoint.slice(0, SSH_SCHEME.length).toLowerCase() === SSH_SCHEME) {
+    const rest = endpoint.slice(SSH_SCHEME.length);
+    const slash = rest.indexOf('/');
+    if (slash <= 0) return null;
+    const authority = rest.slice(0, slash);
+    let dir = rest.slice(slash);
+    const colon = authority.indexOf(':');
+    const host = colon < 0 ? authority : authority.slice(0, colon);
+    const portText = colon < 0 ? '22' : authority.slice(colon + 1);
+    // MUTATION-ANCHOR: M-RS-SSH-DEST-SHAPE
+    if (!SSH_HOST.test(host) || !/^[1-9]\d{0,4}$/.test(portText) || Number(portText) > 65535)
+      return null;
+    if (!SSH_DIR.test(dir) || dir.includes('//')) return null;
+    if (dir.length > 1 && dir.endsWith('/')) dir = dir.slice(0, -1);
+    if (dir === '/') return null;
+    for (const seg of dir.split('/').slice(1)) if (seg === '.' || seg === '..') return null;
+    return `${SSH_SCHEME}${host.toLowerCase()}:${portText}${dir}`;
+  }
+  const n = normalizeEndpoint(endpoint);
+  if (n === null || !n.startsWith('https://')) return null;
+  const s = splitEndpoint(n);
+  if (s === null || !/^\/[^/]+$/.test(s.basePath)) return null;
+  return n;
+}

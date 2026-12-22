@@ -83,6 +83,8 @@ export interface RsiPurgeDeps {
 
 /** 固定说明(R20-3.8.2):不含路径 / key */
 const NOTE_OUT_OF_SCOPE = '已合进 git、发成 PR 或 git apply 到工作树的内容不在 kit 管辖范围';
+/** R21-11.6:`--write` 的报告固定附带(契约原文) */
+const NOTE_BACKUPS = '备份与系统级快照不在 kit 管辖范围';
 const NOTE_SALVAGE = '未删除任何信号;请重新运行 rsi purge --excluded --write';
 
 type ReportMode = 'dry' | 'write' | 'resume';
@@ -271,7 +273,7 @@ async function writeRun(
     const pre = await resolvePurgeKeys(sctx.io, sctx.config, mode);
     if (pre.notExcluded) return notExcluded(ctx);
     if (pre.keys.length === 0) {
-      return emitReport(ctx, sctx, zeroReport('write'), json, [NOTE_OUT_OF_SCOPE]);
+      return emitReport(ctx, sctx, zeroReport('write'), json, [NOTE_OUT_OF_SCOPE, NOTE_BACKUPS]);
     }
   }
   const out = await withRsiLockIfGated(
@@ -342,7 +344,7 @@ async function writeRun(
     case 'not_excluded':
       return notExcluded(ctx);
     case 'empty':
-      return emitReport(ctx, sctx, zeroReport('write'), json, [NOTE_OUT_OF_SCOPE]);
+      return emitReport(ctx, sctx, zeroReport('write'), json, [NOTE_OUT_OF_SCOPE, NOTE_BACKUPS]);
     case 'purged': {
       const stay = out.result.personal;
       if (stay !== undefined) return stayExit(ctx, stay);
@@ -352,7 +354,8 @@ async function writeRun(
         sctx,
         { ...rep, mode: mode.kind === 'resume' ? 'resume' : 'write' },
         json,
-        [NOTE_OUT_OF_SCOPE],
+        // MUTATION-ANCHOR: purge_report_backups_note
+        [NOTE_OUT_OF_SCOPE, NOTE_BACKUPS],
       );
     }
     case 'salvaged': {
@@ -362,7 +365,7 @@ async function writeRun(
         taint_promotes: out.promotes,
         done: true,
       };
-      return emitReport(ctx, sctx, rep, json, [NOTE_SALVAGE]);
+      return emitReport(ctx, sctx, rep, json, [NOTE_SALVAGE, NOTE_BACKUPS]);
     }
   }
 }

@@ -6,6 +6,7 @@ import { claudeApiCodec } from '../../src/adapters/wire-claude-api.js';
 import { gatewayCodec } from '../../src/adapters/wire-gateway.js';
 import { gatewayResponsesCodec } from '../../src/adapters/wire-gateway-responses.js';
 import {
+  PROVIDER_OVERHEAD_TOKENS,
   WIRE_OVERHEAD_BYTES,
   jsonBytes,
   roleModelNames,
@@ -94,8 +95,30 @@ describe.each(CODECS)('wireInputUpperBound:%s', (_n, codec, id) => {
       { model: MODELS[1], temperature: 0 },
     );
     const bound = wireInputUpperBound(codec.wire_version, MODELS, empty);
-    expect(bound).toBe(jsonBytes('') * 2 + jsonBytes(MODELS[1]) + WIRE_OVERHEAD_BYTES);
-    expect(bound - WIRE_OVERHEAD_BYTES).toBeLessThan(utf8.encode(wire.body).length);
+    expect(bound).toBe(
+      jsonBytes('') * 2 + jsonBytes(MODELS[1]) + WIRE_OVERHEAD_BYTES + PROVIDER_OVERHEAD_TOKENS,
+    );
+    expect(bound - PROVIDER_OVERHEAD_TOKENS - WIRE_OVERHEAD_BYTES).toBeLessThan(
+      utf8.encode(wire.body).length,
+    );
+  });
+  it('M-WIRE-PROVIDER-OVERHEAD:内容很小时上界也不小于服务端余量 + 内容', () => {
+    expect(PROVIDER_OVERHEAD_TOKENS).toBe(4096);
+    // 合成的中英混排判定形状请求,system + user 约 1.1 KB(实跑中同量级请求计了 3813 个输入 token)
+    const shaped = {
+      system: 'Judge whether the quote supports each field. '.repeat(4),
+      user: '合成证据 synthetic evidence line 01;'.repeat(22),
+    };
+    const size = utf8.encode(shaped.system).length + utf8.encode(shaped.user).length;
+    expect(size).toBeGreaterThan(1000);
+    expect(size).toBeLessThan(1200);
+    for (const r of [{ system: '', user: '' }, { system: 's', user: '短' }, shaped]) {
+      const content = utf8.encode(r.system).length + utf8.encode(r.user).length;
+      expect(wireInputUpperBound(codec.wire_version, MODELS, r)).toBeGreaterThanOrEqual(
+        PROVIDER_OVERHEAD_TOKENS + content,
+      );
+    }
+    expect(wireInputUpperBound(codec.wire_version, MODELS, shaped)).toBeGreaterThanOrEqual(3813);
   });
 });
 

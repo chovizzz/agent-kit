@@ -1,6 +1,8 @@
 import type { ContribIndex } from '../merge/lost.js';
 import type { Fact, FactId, Manifest } from '../ports/types.js';
-import type { ContractVersion } from '../util/versions.js';
+import type { ReleaseFileEntry, ReleaseJson, RenderedRelease } from '../ports/release.js';
+
+export type { ReleaseFileEntry, ReleaseJson, RenderedRelease };
 
 export const RENDERER_VERSION = 'kw-render-1';
 export const MAX_PAGE_BYTES = 102_400;
@@ -38,36 +40,6 @@ export type RenderContext = {
   curator_ids: string[];
   contrib: ContribIndex;
   gaps: GapReport;
-};
-
-export type ReleaseFileEntry = { path: string; sha256: string; bytes: number };
-export type ReleaseJson = {
-  kw_contract: ContractVersion;
-  release_id: string;
-  snapshot_id: string;
-  generation: number;
-  revision: number;
-  snapshot_created_at: string;
-  merger_version: string;
-  renderer_version: string;
-  files: ReleaseFileEntry[];
-  counts: {
-    facts: number;
-    current: number;
-    conflict: number;
-    unconfirmed: number;
-    superseded: number;
-  };
-  release_sha256: string;
-};
-
-export type RenderedRelease = {
-  /** 全部文件(含 RELEASE.json),按 path 排序。 */
-  files: Array<{ path: string; bytes: Uint8Array }>;
-  release: ReleaseJson;
-  notes: { curator_unknown_id: number; evidence_folded: number };
-  /** fact_id -> 所在分页与锚点(与 facts.json 一致)。 */
-  factPages: Map<FactId, { page: string; anchor: string }>;
 };
 
 /** facts.json 里一个事实的记录(`kw_fact` 的数据源,§10.2)。 */

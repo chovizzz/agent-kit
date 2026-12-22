@@ -103,6 +103,11 @@ export type LostInput = {
   /** 本次构建将产出的 release 标识,写入新墓碑的 since_release。 */
   sinceRelease: string;
   project: string;
+  /**
+   * KW6 §20.1 跨机丢源:远端后端存在上一版发布而其快照不可用时为 true,本次停用解除条件 (b)「新证据」,
+   * 只认 (a) 块恢复与 (c) `lost_ack`(改名判不出,改名后的块会被当作新证据)。缺省 false = 现行行为。
+   */
+  disableNewEvidence?: boolean;
 };
 
 /**
@@ -194,12 +199,15 @@ export function computeLostSources(input: LostInput): Map<FactId, LostReason[]> 
       return !(prevBlockKeys.has(`${bid}\0${sha}`) || prevTombIds.has(bid));
     });
     for (const [id, t] of [...keep]) {
-      const byEvidence = news.some(
-        (r) =>
-          r.authority >= t.authority &&
-          (t.latest_date === null ||
-            (r.claim.effective_date !== undefined && r.claim.effective_date >= t.latest_date)),
-      );
+      // MUTATION-ANCHOR: M-RS-LOST-NO-NEWS
+      const byEvidence =
+        input.disableNewEvidence !== true &&
+        news.some(
+          (r) =>
+            r.authority >= t.authority &&
+            (t.latest_date === null ||
+              (r.claim.effective_date !== undefined && r.claim.effective_date >= t.latest_date)),
+        );
       const byAck = input.ack.some(
         (a) =>
           a.fact_id === factId &&
