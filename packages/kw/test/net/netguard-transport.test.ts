@@ -40,7 +40,6 @@ afterEach(async () => {
 /** 原始 TCP 桩:接受连接后按 `onConn` 处理;记录收到的全部字节。 */
 async function rawServer(
   onConn: (s: net.Socket) => void,
-  host: string = LOOP,
 ): Promise<{ origin: (scheme: string) => string; bytes: () => Buffer; conns: () => number }> {
   const got: Buffer[] = [];
   let conns = 0;
@@ -52,10 +51,10 @@ async function rawServer(
     onConn(s);
   });
   raws.push(srv);
-  await new Promise<void>((r) => srv.listen(0, host, () => r()));
+  await new Promise<void>((r) => srv.listen(0, LOOP, () => r()));
   const port = (srv.address() as net.AddressInfo).port;
   return {
-    origin: (scheme) => `${scheme}://${host}:${port}`,
+    origin: (scheme) => `${scheme}://${LOOP}:${port}`,
     bytes: () => Buffer.concat(got),
     conns: () => conns,
   };
@@ -182,7 +181,7 @@ describe('传输层:未发出只限 network 且界前(M-NETGUARD-TRANSPORT-NETWO
   it('TCP 已连上、TLS 握手未完成时 abort:aborted,notSent = false', async () => {
     let gotHello = (): void => undefined;
     const hello = new Promise<void>((r) => (gotHello = r));
-    const s = await rawServer((sock) => sock.once('data', () => gotHello()), 'localhost'); // 永不回应握手
+    const s = await rawServer((sock) => sock.once('data', () => gotHello())); // 永不回应握手
     const ac = new AbortController();
     const out = outcomeOf(post(s.origin('https'), ac.signal));
     await hello;
@@ -191,9 +190,9 @@ describe('传输层:未发出只限 network 且界前(M-NETGUARD-TRANSPORT-NETWO
     expect(s.bytes().toString('latin1')).not.toContain(MARKER); // 确实停在界前
   });
   it('拿到的套接字已连接完成(复用形态):随后的网络失败 notSent = false', async () => {
-    const s = await rawServer((sock) => sock.once('data', () => sock.destroy()), 'localhost');
+    const s = await rawServer((sock) => sock.once('data', () => sock.destroy()));
     const origin = s.origin('https');
-    const sock = net.connect({ host: 'localhost', port: Number(new URL(origin).port) });
+    const sock = net.connect({ host: LOOP, port: Number(new URL(origin).port) });
     rawSocks.add(sock);
     await new Promise<void>((r, j) => sock.once('connect', () => r()).once('error', j));
     // 传输层自建 keepAlive:false 的 Agent、无注入口:从原型上把已连上的套接字交给它
