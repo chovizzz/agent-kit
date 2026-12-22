@@ -43,7 +43,9 @@ const entityTableOf = (system: string): Record<string, EntityRow> => {
   for (const line of system.split('\n')) {
     const m = ENTITY_LINE.exec(line);
     if (m === null) continue;
-    out[JSON.parse(m[1] as string) as string] = {
+    const name = JSON.parse(m[1] as string) as string;
+    if (Object.hasOwn(out, name)) throw new Error(`duplicate entity row: ${name}`);
+    out[name] = {
       attributes: JSON.parse(`[${m[2] as string}]`) as string[],
       pattern: JSON.parse(m[3] as string) as string,
     };
@@ -159,6 +161,10 @@ describe('抽取提示词按配置生成:确定性与包含性', () => {
       expect(s).toContain(`- ${f}: `);
     expect(s).toContain('YYYY-MM-DD');
     expect(s).toContain('For markdown and text blocks, never give a field');
+    // 数字位置的文案与解析口径(非负安全整数)一致
+    expect(s).toContain('"record_index":<non-negative integer>,"pointer"');
+    expect(s).toContain('"record_index":<non-negative integer>,"column":<non-negative integer>');
+    expect(s).not.toMatch(/<integer>/);
     expect(s).toContain(`at most ${CANDIDATES_PER_CHUNK_MAX} candidates`);
     expect(s).toContain('{"candidates":[]}');
     expect(s).toContain('Do not declare paths, hashes or byte ranges');
@@ -190,6 +196,21 @@ describe('抽取提示词按配置生成:确定性与包含性', () => {
         };
         const s = extractSystemOf(cfg);
         if (extractSystemOf(structuredClone(cfg)) !== s) return false;
+        // 键序 / 属性序置换后不变,且实体表归属逐实体成立
+        const shuffled: ExtractPromptCfg = {
+          ...cfg,
+          entity_types: Object.fromEntries(
+            Object.entries(cfg.entity_types)
+              .reverse()
+              .map(([k, v]) => [k, { ...v, attributes: [...v.attributes].reverse() }]),
+          ),
+        };
+        if (extractSystemOf(shuffled) !== s) return false;
+        const got = entityTableOf(s);
+        const want = expectedTableOf(cfg);
+        if (Object.keys(got).length !== Object.keys(want).length) return false;
+        if (!Object.keys(want).every((k) => JSON.stringify(got[k]) === JSON.stringify(want[k])))
+          return false;
         return Object.entries(cfg.entity_types).every(
           ([k, v]) =>
             s.includes(JSON.stringify(k)) &&
@@ -299,7 +320,9 @@ describe('估算上界与真实调用同源(逐字节;真实请求经生产组�
     const sys = wire.messages.filter((m) => m.role === 'system');
     expect(sys).toHaveLength(1);
     const sent = sys[0]?.content ?? '';
-    expect(sent).toBe(extractSystemOf(extractPromptCfgOf(cfg)));
+    // 配置视图本身独立钉住(不让估算侧与发送侧同错时自证)
+    expect(extractPromptCfgOf(cfg)).toEqual(CFG);
+    expect(sent).toBe(extractSystemOf(CFG));
     expect(sent).toContain('"widget"');
     expect(extractUser(chunk).length).toBeGreaterThan(0);
     for (const x of seen) expect(x).toBe(sent);
@@ -418,7 +441,7 @@ describe('parseCandidates:可选字段 null 视同缺省;必填与错型仍整�
   it('supersedes.field 为 null -> 视同缺省', () => {
     const r = parse(wrap(cand({ supersedes: { target_value: 'a', quote: 'q', field: null } })));
     expect(r).not.toBeNull();
-    expect(r?.[0]?.supersedes).toEqual({ target_value: 'a', quote: 'q' });
+    expect(r?.[0]?.supersedes).toStrictEqual({ target_value: 'a', quote: 'q' });
   });
 
   it.each([

@@ -59,7 +59,7 @@ const run: ExtractRun = {
 };
 
 describe('S5.0 抽取缓存键与协议(CONTRACT §19.11)', () => {
-  it('缺省协议的键与旧版逐字节相同(协议键只在 responses 时出现)', () => {
+  it('缺省协议的键 = 不含协议字段的手算键(协议键只在 responses 时出现)', () => {
     // 独立于实现:按不含协议键的字段集合手算
     const old = sha256Hex(
       canonicalJson({
