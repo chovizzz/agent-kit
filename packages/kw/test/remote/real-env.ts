@@ -13,7 +13,13 @@ import type { Manifest } from '../../src/ports/types.js';
 import type { RenderedRelease } from '../../src/ports/release.js';
 import { recordResult, recordScan, registerAttemptStart } from '../../src/registry/attempt.js';
 import type { RegistryDeps } from '../../src/registry/store.js';
-import { createPendingStage } from '../../src/remote/pending.js';
+import {
+  createPendingStage,
+  parsePending,
+  PENDING_FILE,
+  renderPending,
+  type Pending,
+} from '../../src/remote/pending.js';
 import {
   publishReal,
   sealedReleaseSource,
@@ -21,7 +27,7 @@ import {
   type RealPublishFlags,
   type VerifiedGrantFacts,
 } from '../../src/remote/publish-real.js';
-import { sha256Hex } from '../../src/util/hash.js';
+import { sha256Hex, utf8 } from '../../src/util/hash.js';
 import { DurableFs } from '../leak/durable-fs.js';
 import { ENDPOINT, PROBE, SAMPLE_A, SAMPLE_B, SAMPLES_PATH, synth } from '../leak/env.js';
 import {
@@ -42,7 +48,15 @@ import {
   type MemDiag,
   type MemProcOpts,
 } from '../helpers/remote-mem.js';
-import { AT, CORPUS_LOCK, EVAL_LOCK, evalOk, h64, startInput } from '../registry/env.js';
+import {
+  AT,
+  CORPUS_LOCK,
+  EVAL_LOCK,
+  evalOk,
+  h64,
+  outcome as settle,
+  startInput,
+} from '../registry/env.js';
 
 export const RUN = 'run-a1';
 export const CTRL = '/ctrl';
@@ -86,6 +100,8 @@ export type WorldOpts = {
   extra?: Record<string, string>;
   /** build 登记的 outcome(缺省 `{staged:true, failed_ratio_ok:true}`)。 */
   buildOutcome?: { staged: boolean; failed_ratio_ok: boolean };
+  /** 封存之前改写 `pending.json`;登记的 `pending_sha256` 随改写后的字节走(摘要仍相符)。 */
+  editPending?: (p: Pending) => Pending;
   /** 封存之前对文件系统的改动(例如往快照或暂存目录多放一个文件)。 */
   beforeSeal?: (fs: DurableFs) => void;
   /** 目标(内存远端)。 */
@@ -143,6 +159,13 @@ export async function realWorld(o: WorldOpts = {}) {
     corpus_lock_sha256: CORPUS_LOCK,
   });
   const st = await stage({ rendered, manifest, base: null });
+  let pendingSha = st.pending_sha256;
+  if (o.editPending !== undefined) {
+    const file = `${PENDING}/${PENDING_FILE}`;
+    const bytes = renderPending(o.editPending(parsePending(utf8(fs.text(file)))));
+    fs.overwrite(file, bytes);
+    pendingSha = sha256Hex(bytes);
+  }
   o.beforeSeal?.(fs);
   fs.commit();
 
@@ -194,14 +217,19 @@ export async function realWorld(o: WorldOpts = {}) {
   const buildMode = o.build ?? 'full';
   if (buildMode !== 'none') {
     const cap = await registerAttemptStart(reg(), startInput(RUN, {}, 'build'));
-    if (buildMode !== 'start')
-      await recordResult(reg(), cap, {
-        terminal: 'completed',
-        tokens_charged: 10,
-        outcome: o.buildOutcome ?? { staged: true, failed_ratio_ok: true },
-        ended_at: AT,
-        pending_sha256: st.pending_sha256,
-      });
+    if (buildMode !== 'start') {
+      // 装配本身的成败也只表现为断言:登记拒收暂存形状时红在这里
+      const rr = await settle(
+        recordResult(reg(), cap, {
+          terminal: 'completed',
+          tokens_charged: 10,
+          outcome: o.buildOutcome ?? { staged: true, failed_ratio_ok: true },
+          ended_at: AT,
+          pending_sha256: pendingSha,
+        }),
+      );
+      expect(rr).toMatchObject({ ok: true });
+    }
     if (buildMode === 'full')
       await recordScan(reg(), {
         run_id: RUN,

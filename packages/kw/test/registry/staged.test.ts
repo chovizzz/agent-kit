@@ -33,8 +33,11 @@ const staged = {
 const ctx = { kind: 'build' as const, run_id: 'r1', start_sha256: h64('start') };
 
 describe('build 暂存形状(M-RC-BUILD-STAGED-SHAPE)', () => {
-  it('暂存形状往返;已发布形状字节不变', () => {
-    const r = renderResult(ctx, staged);
+  it('暂存形状往返;已发布形状字节不变', async () => {
+    const made = await outcome(Promise.resolve().then(() => renderResult(ctx, staged)));
+    expect(made).toMatchObject({ ok: true });
+    if (!made.ok) return;
+    const r = made.value;
     expect(r.record).toMatchObject({ outcome: { staged: true }, pending_sha256: h64('pending') });
     expect(parseResult(r.bytes, ctx).pending_sha256).toBe(h64('pending'));
     const legacy = renderResult(ctx, buildOk);
@@ -62,10 +65,10 @@ describe('build 暂存形状(M-RC-BUILD-STAGED-SHAPE)', () => {
       ['E_REGISTRY', 'input'],
     ]);
     // 存盘记录被改成混用形状(自摘要重算自洽)-> 解析拒
-    const rec = JSON.parse(decodeStrict(renderResult(ctx, staged).bytes)) as Record<
-      string,
-      unknown
-    >;
+    const made = await outcome(Promise.resolve().then(() => renderResult(ctx, staged)));
+    expect(made).toMatchObject({ ok: true });
+    if (!made.ok) return;
+    const rec = JSON.parse(decodeStrict(made.value.bytes)) as Record<string, unknown>;
     const { pending_sha256: _q, ...rest } = rec;
     void _q;
     const parsed = await run(() => parseResult(reseal(rest), ctx));
@@ -132,7 +135,7 @@ describe('loadAttemptChain', () => {
     const cap = await registerAttemptStart(d, startInput('r1', {}, 'build'));
     const c1 = await loadAttemptChain(d, 'r1');
     expect([c1.start?.kind, c1.result, c1.scan]).toEqual(['build', null, null]);
-    await recordResult(d, cap, staged);
+    expect(await outcome(recordResult(d, cap, staged))).toMatchObject({ ok: true });
     const c2 = await loadAttemptChain(d, 'r1');
     expect(c2.result?.pending_sha256).toBe(h64('pending'));
     // 结果记录被换成另一份自洽记录(start 摘要不接)-> chain

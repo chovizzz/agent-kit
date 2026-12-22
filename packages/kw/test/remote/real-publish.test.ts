@@ -458,6 +458,11 @@ describe('RC06b 登记链与身份(M-RC-BUILD-RECORD / M-RC-BUILD-SEAL-BIND / M-
     expect(got).toEqual([gate('build_record'), gate('build_record'), gate('build_record')]);
     expect(untouched(w)).toEqual(UNTOUCHED);
   });
+  it('pending.run_id 与旗标不同(封存 / 登记的 run_id 与旗标相同、pending 摘要相符)-> identity,零版本内容写', async () => {
+    const w = await realWorld({ editPending: (p) => ({ ...p, run_id: 'run-b2' }) });
+    expect(await outcome(w.publish())).toEqual(gate('identity'));
+    expect(untouched(w)).toEqual(UNTOUCHED);
+  });
   it('跨目标复用 pending -> identity,零版本内容写', async () => {
     const w = await realWorld();
     const other = new RemoteMem({ targetId: 'mem:other', corpusClass: 'real' });

@@ -15,7 +15,7 @@ import { sha256Hex } from '../../src/util/hash.js';
 import { cliEnv } from '../helpers/cli-env.js';
 import { outcome } from '../helpers/outcome.js';
 import { RemoteMem, storageApproval } from '../helpers/remote-mem.js';
-import { h64 } from '../registry/env.js';
+import { h64, outcome as settle } from '../registry/env.js';
 
 const RUN = 'run-s1';
 
@@ -120,7 +120,10 @@ describe('RC02 真语料远端构建只暂存', () => {
   it('staged:pending/<run_id>/ 有渲染产物与 pending.json;零版本内容写、零提交、不调 Publisher', async () => {
     const mem = new RemoteMem({ corpusClass: 'real' });
     const a = await machine(mem, { corpus: 'real', stage: true });
-    const s = await runBuild(a.deps);
+    const built = await settle(runBuild(a.deps));
+    expect(built).toMatchObject({ ok: true });
+    if (!built.ok) return;
+    const s = built.value;
     expect(s.staged?.run_id).toBe(RUN);
     const dir = `${a.cfg.paths.data_dir}/pending/${RUN}`;
     const pj = a.e.mem.readBytes(`${dir}/pending.json`);

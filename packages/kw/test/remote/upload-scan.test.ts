@@ -22,7 +22,7 @@ import { outcome } from '../helpers/outcome.js';
 import { buildRelease, makePubEnv } from '../helpers/pub-env.js';
 import { DurableFs } from '../leak/durable-fs.js';
 import { ENDPOINT, PROBE, SAMPLE_A, SAMPLE_B, SAMPLES_PATH, synth } from '../leak/env.js';
-import { h64 } from '../registry/env.js';
+import { h64, outcome as settle } from '../registry/env.js';
 
 const CRED = `c${synth('scan-cred', 14)}Z`;
 const flip = (b: Uint8Array | undefined): void => {
@@ -65,9 +65,16 @@ function input(release: RenderedRelease, over: Partial<UploadScanInput> = {}): U
     ...over,
   };
 }
+/** 扫描本身抛错也只表现为断言(不让原始异常冒出用例)。 */
+async function scanned(i: UploadScanInput) {
+  const r = await settle(scanUploadSet(i));
+  expect(r).toMatchObject({ ok: true });
+  if (!r.ok) throw new Error('unreachable');
+  return r.value;
+}
 async function issued(targetId = 'mem:demo') {
   const rel = await releaseOf();
-  const r = await scanUploadSet(input(rel, { targetId }));
+  const r = await scanned(input(rel, { targetId }));
   expect(r.kind).toBe('clean');
   if (r.kind !== 'clean') throw new Error('unreachable');
   return { rel, set: r.set };
@@ -91,7 +98,7 @@ function recTarget(targetId = 'mem:demo') {
 describe('scanUploadSet', () => {
   it('干净 -> 签发冻结版本对象;扫描用副本(扫描后改原字节不影响签发物)', async () => {
     const rel = await releaseOf();
-    const r = await scanUploadSet(input(rel));
+    const r = await scanned(input(rel));
     expect(r.kind).toBe('clean');
     if (r.kind !== 'clean') return;
     expect(Object.isFrozen(r.set.release)).toBe(true);
@@ -109,7 +116,7 @@ describe('scanUploadSet', () => {
       [{ [`p-${CRED}.md`]: 'clean\n' }, 'demo', `p-${CRED}.md`],
       [undefined, `x-${CRED}`, `x-${CRED}`],
     ] as const) {
-      const r = await scanUploadSet(input(await releaseOf(extra), { project }));
+      const r = await scanned(input(await releaseOf(extra), { project }));
       expect(r.kind).toBe('hit');
       if (r.kind !== 'hit') continue;
       expect(JSON.stringify(r.hits).includes(CRED)).toBe(false);
@@ -153,6 +160,32 @@ describe('scanUploadSet', () => {
       ],
     ])
       got.push(await outcome(scanUploadSet(input(rel, { credentialSources }))));
+    expect(got.map((g) => [g.code, g.reason])).toEqual([
+      ['E_LEAK_SCAN_FAILED', 'words_missing'],
+      ['E_LEAK_SCAN_FAILED', 'words_missing'],
+      ['E_LEAK_SCAN_FAILED', 'words_missing'],
+    ]);
+  });
+
+  it('M-RC-SCAN-WORDS:loadWordSources 给了凭证源但为空表 / 非数组 -> words_missing;发布缺凭证源同拒', async () => {
+    const fs = wordsFs();
+    const load = (credentialSources: unknown) =>
+      outcome(
+        loadWordSources({
+          fs,
+          samplesPath: SAMPLES_PATH,
+          uid: fs.uid,
+          keySource: () => PROBE,
+          endpoint: ENDPOINT,
+          credentialSources: credentialSources as never,
+        }),
+      );
+    const rel = await releaseOf();
+    const got = [
+      await load([]),
+      await load({}),
+      await outcome(scanUploadSet(input(rel, { credentialSources: undefined as never }))),
+    ];
     expect(got.map((g) => [g.code, g.reason])).toEqual([
       ['E_LEAK_SCAN_FAILED', 'words_missing'],
       ['E_LEAK_SCAN_FAILED', 'words_missing'],
