@@ -1,8 +1,9 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
-import config, { OBJECT_EMULATED } from '../../vitest.config.js';
+import config, { OBJECT_EMULATED, SSH_CONFORMANCE } from '../../vitest.config.js';
 import emulated from '../../vitest.object-emulated.config.js';
+import sshConformance from '../../vitest.ssh-conformance.config.js';
 
 type Proj = {
   test?: { name?: string; include?: string[]; exclude?: string[]; setupFiles?: string[] };
@@ -74,6 +75,49 @@ describe('object-emulated 从缺省测试拆出后不许静默丢掉', () => {
     const runs = (j: Job | undefined): unknown[] => (j?.steps ?? []).map((s) => s.run);
     expect(runs(verify)).toContain('pnpm --filter @chovizzz/kw run test');
     expect(runs(job)).toContain('pnpm --filter @chovizzz/kw run test:object-emulated');
+    expect(runs(job)).toContain('pnpm install --frozen-lockfile --ignore-scripts');
+    for (const key of ['if', 'needs', 'continue-on-error', 'strategy'])
+      expect(job?.[key], key).toBeUndefined();
+    for (const step of job?.steps ?? []) {
+      expect(step['if']).toBeUndefined();
+      expect(step['continue-on-error']).toBeUndefined();
+    }
+    expect(typeof job?.['timeout-minutes']).toBe('number');
+    const setup = (j: Job | undefined): unknown[] =>
+      (j?.steps ?? [])
+        .filter((s) => s.uses !== undefined && !s.uses.startsWith('actions/checkout@'))
+        .map((s) => [s.uses, s.with]);
+    expect(setup(job)).toHaveLength(2);
+    expect(setup(job)).toEqual(setup(verify));
+  });
+});
+
+describe('ssh-conformance 从缺省测试拆出后不许静默丢掉', () => {
+  const jobs = (
+    parse(text('../../../../.github/workflows/ci.yml')) as { jobs: Record<string, Job> }
+  ).jobs;
+
+  it('缺省配置排除它;专用配置只跑它,且装与 offline 相同的 setup', () => {
+    expect(SSH_CONFORMANCE).toBe('test/publish/conformance.ssh-loopback.test.ts');
+    expect(existsSync(new URL(`../../${SSH_CONFORMANCE}`, import.meta.url))).toBe(true);
+    expect(projects[0]?.test?.exclude).toContain(SSH_CONFORMANCE);
+    const own = (sshConformance as Proj).test;
+    expect(own?.include).toEqual([SSH_CONFORMANCE]);
+    expect(own?.exclude).toBeUndefined();
+    expect(own?.setupFiles).toEqual(projects[0]?.test?.setupFiles);
+    const { scripts } = JSON.parse(text('../../package.json')) as {
+      scripts: Record<string, string>;
+    };
+    expect(scripts['test:ssh-conformance']).toBe(
+      'vitest run --config vitest.ssh-conformance.config.ts',
+    );
+  });
+
+  it('ci.yml 的 kw-ssh-conformance job 无条件运行它;安装与版本同 verify', () => {
+    const job = jobs['kw-ssh-conformance'];
+    const verify = jobs['verify'];
+    const runs = (j: Job | undefined): unknown[] => (j?.steps ?? []).map((s) => s.run);
+    expect(runs(job)).toContain('pnpm --filter @chovizzz/kw run test:ssh-conformance');
     expect(runs(job)).toContain('pnpm install --frozen-lockfile --ignore-scripts');
     for (const key of ['if', 'needs', 'continue-on-error', 'strategy'])
       expect(job?.[key], key).toBeUndefined();

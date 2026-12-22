@@ -9,7 +9,8 @@
     "worker/**/*.ts",
     "vitest.config.ts",
     "vitest.sshd.config.ts",
-    "vitest.object-emulated.config.ts"
+    "vitest.object-emulated.config.ts",
+    "vitest.ssh-conformance.config.ts"
   ],
   "exclude": ["node_modules", "dist", "test/fixtures"]
 }

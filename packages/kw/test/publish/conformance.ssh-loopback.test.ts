@@ -1,5 +1,5 @@
 /**
- * KW6 §20.2 `ssh-loopback` harness(缺省套件):被测业务实现 = 远端公共编排 + ssh 传输 + 远端助手(真子进程、真 NodeFs
+ * KW6 §20.2 `ssh-loopback` harness(单独配置 `vitest.ssh-conformance.config.ts`,缺省套件不跑):被测业务实现 = 远端公共编排 + ssh 传输 + 远端助手(真子进程、真 NodeFs
  * 上的 `local` 实现);只把「经 ssh 到达远端」换成本机子进程。用例体与 `remote-mem` 同一份(`conformance.ts`),
  * 另跑 ssh 专属的 FM12。
  */
