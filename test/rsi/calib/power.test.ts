@@ -104,10 +104,11 @@ describe('MDE 搜索', () => {
 });
 
 describe('检出率(与误生效率同一个函数)', () => {
+  // 带过度离散(φ = 3);12 次里有生效也有不生效,相等断言两类都覆盖到
   const sameInput = () => ({
-    spec: specFor(profile(40), 0.3, 0.9),
-    seed: 'v15-power:same',
-    reps: 6,
+    spec: specFor(profile(40, 1, 3), 0.4, 0.9),
+    seed: 'v15-power:t',
+    reps: 12,
     c4Bytes: 500,
     config: { ...AT_CAP, maxPerArm: 40 },
   });
@@ -116,8 +117,8 @@ describe('检出率(与误生效率同一个函数)', () => {
     const { spec, config } = sameInput();
     const got = detectionRate(sameInput());
     let adopted = 0;
-    for (let i = 0; i < 6; i++) {
-      const random = seededRandom(`v15-power:same:rep:${i}`);
+    for (let i = 0; i < 12; i++) {
+      const random = seededRandom(`v15-power:t:rep:${i}`);
       const d = simDecide({
         sessions: generateSessions(spec, random),
         random,
@@ -126,7 +127,9 @@ describe('检出率(与误生效率同一个函数)', () => {
       });
       if (d.outcome === 'adopt') adopted += 1;
     }
-    expect([got.adopted, got.rate]).toEqual([adopted, adopted / 6]);
+    expect(adopted).toBeGreaterThan(0);
+    expect(adopted).toBeLessThan(12);
+    expect([got.adopted, got.rate]).toEqual([adopted, adopted / 12]);
   });
 
   it('同种子同结果', () => {
