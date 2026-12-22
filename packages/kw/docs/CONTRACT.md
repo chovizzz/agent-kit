@@ -2309,12 +2309,17 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 
 本节只新增,不改 §0–§19 的任何原文。拆块与文件范围见 `KW6-PLAN.md`。需要项目负责人拍板的项在该文件「待定清单」,本节按**缺省的严格取值**书写;放宽须先订正本节。
 
+> **冻结后订正(2026-12-22,owner D6)**:负责人拍板「首版就允许(带审批)」发布真语料产物到远端。原条款文字保留,受影响处以同名注记指向 §20.13;注记与原文冲突时以 §20.13 为准,§20.13 未提到的原条款全部照旧。
+
 ### 20.0 范围与开门条件
 
 - 做:`ssh` 与 `cloudflare` 两个存放后端的发布与读取;cloudflare 的只读远端 MCP(Worker);`kw setup cloudflare | gateway | ssh`;新命令 `kw pull`。
 - 不做:`kw export`(仍为 `E_REFUSED`);版本回收(任何后端都**不删除版本**);技能上架与安装分发(第 7 块)。
+  - **冻结后订正(2026-12-22,owner D6)**:「不删除版本」增唯一例外,即 §20.13 第 8 条的撤销清除。
 - **只发合成语料**:远端后端下,(a) `project.corpus: real` → 拒;(b) 参与发布的**快照清单** `corpus` 字段 ≠ `fixture` → 拒(`--rebuild` 旧快照同样核,只看当前配置挡不住)。两者都是 `E_BACKEND_UNAVAILABLE{reason:'real_corpus'}`,发生在任何远端连接、分配、模型调用之前(M-RS-REAL-CONFIG、M-RS-REAL-SNAPSHOT:真语料旧快照加当前合法夹具配置,零连接零调用零上传)。解除须另起订正段,至少写明远端面如何纳入 §19.6 泄露扫描、发布端只读已封存且 PASS 的不可变字节(§19.18)。
+  - **冻结后订正(2026-12-22,owner D6)**:本条不再是最终规则。某后端未列入 §20.13 的真语料开门表时,本条的行为(错误码、`reason`、零连接、两个锚点)原样有效;列入后由 §20.13 的门槛取代。
 - **开门**:生产装配里有一张「已放行后端」常量表(初始只有 `local`);不在表里的后端一律 `E_BACKEND_UNAVAILABLE`、零远端调用(用例自动化断言)。某后端在 §20.12 的整列(含它的 `setup`)通过后,才以单独提交把它加进表。子块合入不等于放行。
+  - **冻结后订正(2026-12-22,owner D6)**:普通开门只要求 §20.12 第 1–6 行;第 7 行只决定 §20.13 第 1 条的真语料表,不阻塞合成语料放行。§20 开头所称「待定清单」现为 `KW6-PLAN.md`「已定事项」。
 
 ### 20.1 不变量与端口
 
@@ -2340,6 +2345,7 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 - I5 任何时刻远端只接受严格更大的 `(generation, revision)`。
 - I8 远端后端的版本大小有上限:单文件 ≤ 16 MiB、单版本 ≤ 20000 个文件且 ≤ 512 MiB、历史 ≤ 1000 条;超限在任何上传之前拒(`E_BACKEND_CAPABILITY`,历史超限的 `reason:'history_full'`,其余 `too_large`)。各上限测 N-1 / N / N+1。
 - I9 **归属与初始化状态机**:`empty → claimed → ready`。`claimed` = 有 `owner`,它不可覆盖、以「不存在」条件创建,形状封闭:ssh 为 `{v:1, project, proto}`;cloudflare 为 `{v:1, project, proto, bucket, auth_bucket}`,两桶各一份、内容相同。`ready` = 另有以「不存在」条件创建的 `ready` 记录。`setup` 在资源建出后按固定次序写:版本端 `owner` → 授权桶 `owner`(仅 cloudflare)→ 分配记录 → `ready`,每个都可在崩溃后续做。非空而无 `owner`、或 `owner` 与本项目不符 → 拒;`owner` 相符而无 `ready` → 只有 `setup` 可续做,其余操作拒;`ready` 在而分配记录缺失 → `E_STATE_CORRUPT`,不补建。核验按角色:发布者与 `pull` 只读版本端的 `owner` / `ready`(不需要授权桶权限),Worker 与 `setup` 核两桶且内容一致。每个写入边界各一条崩溃用例,另测两个项目并发认领(M-RS-OWNER、M-RS-INIT-STATE)。
+- **冻结后订正(2026-12-22,owner D6)**:I9 的 `owner` 形状增必填键 `corpus_class`,见 §20.13 第 3 条。
 - I7 远端凭据与查询令牌的值不进 argv、配置、`data_dir`、日志、错误消息(交付例外见 §20.11)。
 
 **提交策略**(能力差异在此声明,harness 不得自行决定):
@@ -2517,6 +2523,7 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 - `endpoint` 只增两种形状:`ssh://<主机>:<端口><绝对目录>`(规范化同 §16.2;HTTP 传输端对它一律不可连接)与对象存储实际连接的 `https` origin 加 `/<版本桶名>`。
 - `export` 与 `storage` 审批互不顶替,模型类用途二者都不顶替。`kw export` 仍 `E_REFUSED`,将来实现须单独核 `purpose: export`。
 - `setup` 的资源管理操作(建桶、部署、归属与分配记录、令牌记录、建远端目录、版本握手)与 `setup gateway` 的连通检查不传语料字节,不要求 `storage` 审批,对真语料配置也可运行;此外无豁免。
+- **冻结后订正(2026-12-22,owner D6)**:真语料类别下,查询令牌的登记与增发**不在**上条豁免内,见 §20.13 第 7 条。
 
 负例逐条独立:缺记录、过期、换主机 / 端口 / 目录 / 桶、账号不符、类别缺一、用途 `export` / `extract`、另一后端的记录,全部 `E_APPROVAL_*` 且传输端零连接。锚点 M-APPR-PURPOSE、M-APPR-ID-BOUND、M-APPR-CATEGORIES、M-APPR-BEFORE-CONNECT、M-APPR-BEFORE-COMMIT。
 
@@ -2569,5 +2576,78 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 | 4 Worker | 不适用 | WK01–WK13;真环境下权限矩阵拒绝项与撤销 |
 | 5 `kw setup` | `setup ssh` | `setup cloudflare`(真账号从零走通并重跑一次) |
 | 6 审批分离 | §20.9 对 ssh | §20.9 对 cloudflare |
+| 7 真语料(§20.13,可晚于 1–6) | §20.13 对 ssh 全部用例 | §20.13 对 cloudflare 全部用例 |
 
 变异闸规则同 §13.0(基线先绿、替换恰好一次、判红须为业务断言失败、`cmp` 还原)。
+
+### 20.13 冻结后订正(2026-12-22,owner D6):真语料远端发布门槛
+
+**范围**。本节只决定「已被 §19 接纳的真语料,其构建产物能否放到远端」。**不扩大可接纳的语料**:仍只有 §19.1 的公开仓库固定提交(`scope: public_only`),§19.2 各闸与 §19.3 四项 `unconfirmed` 原样。本节所称真语料按**快照清单** `corpus: real` 判定,不只看当前配置。合成语料(`fixture`)的发布路径不变。
+
+**1. 单独开门**。生产装配另有常量表「已放行真语料的后端」,初始为空。后端须先进 §20.0 的开门表(只要求 §20.12 第 1–6 行),且第 7 行(本节全部用例)对它通过,才以单独提交加入本表。不在表里 → §20.0 原条款行为(`E_BACKEND_UNAVAILABLE{reason:'real_corpus'}`,零连接零调用零上传)。
+
+**2. 两段式发布与身份链**。远端后端的真语料 `kw build` **不上传版本内容**:须经 `kw leak-scan run` 以登记模式执行,照常做镜像同步、基版绑定与分配,渲染结果落 `data_dir/pending/<run_id>/`(待发文件加一份 `pending.json` = `{v:1, run_id, target_id_sha256, release_id, release_sha256, snapshot_id, generation, revision, base, corpus_class, grant_sha256, corpus_lock_sha256}`),退出码 0;对 `claims/`、版本对象、指针、`initialized` 的写调用数为 0。
+- build 登记如实记「已暂存」:这类 build 的 `outcome` 键集为 `{staged, failed_ratio_ok}`(不填 `published`),`result` 增键 `pending_sha256`;`computeRunVerdict` 对它按两布尔全真判。`local` 与合成语料的键集、字节与语义不变。远端提交成败另记,不回写 build 终态。
+- 发布是单独命令 `kw publish --run-id <id> --seal-id <id> --registry-root <dir> --control-root <dir>`(敏感词样本路径只经环境变量),持 `data_dir/state/build.lock`。登记根过 §19.23 第 2 条同一核验。
+- **登记根唯一**(否则在另一个合法根里留下失败、在本根只留通过,即可绕过「最差一次」):§19.2 的 `acceptance_record` 为此只增键 `registry_root_sha256`(登记根规范路径的摘要,由验收方出具并带外钉住)。记录带此键时,凡用它的真语料 `build` 与 `eval` 在登记**之前**核 `--registry-root`,不符即拒、零登记零请求;`kw publish` 要求该键存在且相符,缺键或不符 → `E_REMOTE_REAL_GATE{reason:'grant'}`。残余:在不带此键的旧验收记录下做过的 attempt 工具看不到,由验收方出具新记录时核对并自报。
+- 下列必须逐项相等,来源全部是封存字节与登记链,任一不等 → `E_REMOTE_REAL_GATE{reason:'identity'}`:命令行 `run_id` = 封存 `run_id` = build 登记目录 = `pending.run_id`;`sha256(pending.json)` = `result.pending_sha256`;`pending` 的 `release_id` / `release_sha256` / `snapshot_id` / `generation` / `revision` = `RELEASE.json` 复算与字段;`target_id_sha256` = 本次连接目标。
+- 版本元组 `(release_id, release_sha256, generation, revision)` 已在远端历史里 → 成功空操作(仍须先过类别、审批与撤销记录核对)。基版已移动 → `E_STALE_REJECTED{reason:'base_moved'}`,须重新构建。
+
+**3. 命名空间隔离**。`owner` 记录增必填键 `corpus_class: 'fixture' | 'real'`,由 `setup` 按 `project.corpus` 写入,写后不可改。一个 ssh 目录、或一对版本桶与授权桶,只属于一个类别;两类须用不同目录或不同的桶,审批因此天然分开。任何读写版本内容的操作(发布、`pull`、`status --remote`、Worker)在内容读写前核:`owner.corpus_class` = 配置类别 = 快照清单或 `pending.json` 的类别;缺键、取值不认识、不相等 → 拒(`setup` 报 `E_SETUP_STEP{reason:'corpus_class'}`,其余报 `E_BACKEND_UNAVAILABLE{reason:'corpus_class'}`,Worker 固定错误应答)。ssh 远端助手在**每次握手**(不只 `setup`)拒绝任一祖先目录带 `owner` 的 `dir`;父目录后认领由 I9「非空而无 `owner`」拒,两个认领并发时由子目录此后的每次握手拒。本机镜像来源记录同样记类别。
+
+**4. 审批**。沿用 §20.9 与 §1.5:`purpose: storage`,每个后端、每个目标各一条记录,`endpoint` 与 `account` 逐字匹配,无通配,有到期(距今 ≤ 366 天)。`kw publish` 在首次连接前、**每一次发起版本内容写之前**(`claims/`、每个对象或分段、重试、并发队列出队)、每次提交发送前各核一次;到期即停止派发,已在途的请求是命名残余。模型类与 `export` 审批不能顶替。
+
+**5. 发布前置(§19 各闸不旁路)**。下列在任何版本内容写之前全部成立,不成立 → `E_REMOTE_REAL_GATE{reason}`(新码,退出码 3,`reason` 为封闭枚举 `build_record | not_sealed | identity | grant | upload_set | judged_missing`,`identity` 见第 2 条)。证据分阶段装载,后一阶段的输入取自前一阶段,按此次序报第一个不成立者、其后不执行:① `build_record`(只读登记链,缺 `scan`、缺 `result`、两者都缺均报它);② `not_sealed`(`loadPass`、`authorizeReference`,取得封存输入;登记链完好而 PASS 记录缺失报它);③ `identity`;④ `grant`;⑤ `upload_set`;⑥ `judged_missing`。下列条目按内容排列,不代表次序:
+- `grant`:按 §19.2 G1 / G2(含 G1b)重验语料锁、`OwnerGrant`、验收核对记录及其带外摘要;`pending.json` 的 `grant_sha256` / `corpus_lock_sha256` 与之相等;快照清单的 `(path, frozen_sha256)` 集合与锁 `files` 按 §19.16 前置 a 的映射精确相等。
+- `build_record`:**封存 PASS 不等于运行 PASS**(§19.20 第 6 条)。该 `run_id` 的登记链须 `kind = build`、`start` / `result` / `scan` 三者齐且链完整、终态 `completed`、重算 `run_verdict = pass`,且 `scan.leak_scan` 的 `seal_id` / `pass_sha256` 与本次使用的封存逐字相等,`start.corpus_lock_sha256` 与 `pending` 相等。只有 `pass.json` 不算。
+- `not_sealed`:§19.18 的 `loadPass` 成功、`authorizeReference` 通过。上传字节**只许**来自 `openSealed` 读 `data_dir` 频道下 `pending/<run_id>/`;禁止按路径重读、禁止重渲染。依赖闸随之只放行发布模块导入 §19.18 的读取与引用入口,`seal.ts` 仍不放行。错误映射:已有作废记录、面不符、记录或字节不符 → `not_sealed`;本次引用扫描新发现命中 → `E_LEAK_SCAN_HIT`(作废记录由 §19.18 第 9 条写)。现有入口对这几种情形都抛 `reference_void`,故 `leakscan/reference.ts` 只增一个内部判别结果 `already_void | new_hit | prefix_changed`(`new_hit` 以本次调用成功原子写入作废记录为准,不事后读 `void.json` 推断),§19 既有公开错误不变;历史命中作废、首次命中、并发作废各一例。
+- `upload_set`:`pending/<run_id>/` 下的封存文件集合(除 `pending.json`)恰等于 `RELEASE.json.files` 加 `RELEASE.json`,复算 `release_sha256` 相等,且过 I4 路径文法与 I8 上限(超限仍报 I8 的 `E_BACKEND_CAPABILITY`)。
+- `judged_missing`:§19.2 第(3)段「发布要求通过的判分」适用,且**两个条件同时成立**:(a) 现行聚合 `aggregateAttempts`(kind `eval`,当前语料锁与当前题集锁)结论 `worst === 'pass'`,「最差一次」、被取代、失联、登记损坏的规则一律不改,其他版本的失败照样计入;(b) 在同一冻结身份下,`release_sha256` 等于本版本的完整 `pass` attempt ≥ 3 个。当前题集锁须与 `OwnerGrant.eval` 相符。为此,评测暂存版本的 `eval` 的 `start` 记录增键 `release_sha256`(取自已核验的读取端,不收调用方自报;失联 attempt 也带着它),读取经只读 `ReleaseSource` 实现,数据只来自 `openSealed`。真模型评测未接线前本条恒不满足,即真语料远端发布恒拒。
+
+**6. 上传前扫描**。第 5 条通过后、第一个版本内容写(`claims/` 或 `writePrefix`)之前,对**将要上传的同一批内存字节**跑 §19.6 的扫描核心,不落新副本:
+- 扫描对象 = 全部待传文件内容、每个相对路径名、项目名;规则档 `words+builtin`;覆盖对账 = 扫描到的 `(路径, sha256)` 集合与上传集合精确相等。
+- 词源按 §19.6 现取(合成敏感标记、本机真实敏感词样本、模型密钥与端点值),另加**发布进程本身持有**的后端发布凭证值;本机恰好可取得的查询令牌一并计入。不为扫描向发布者分发管理凭证或他人的查询令牌。样本缺失或空、任一应取的值取不到 → `E_LEAK_SCAN_FAILED`。
+- 植入自测:向独立探针缓冲区与探针路径名各植入合成标记(不上传),须逐个报出,否则 `E_LEAK_SCAN_FAILED`。
+- 命中 → `E_LEAK_SCAN_HIT`,并按 §19.18 第 9 条为该 run 写作废记录(`reason:'hit'`)。
+- 通过才签发私有登记的 `ScannedUploadSet`(绑定目标身份、`release_sha256`、逐文件摘要、扫描器版本);真语料类别下 `writePrefix` 只接受它,伪造、复制、换目标、换字节 → `E_INTERNAL`。不跨进程、不持久化,每次 `kw publish` 重扫。
+- 失败时版本内容写为零。命中使该 run 作废,号码弃用(§20.3 允许空洞);扫描自身的读取或词源故障可修复后对同一 `pending` 重跑。
+
+**7. Worker 与查询令牌(真语料类别)**。令牌记录增 `corpus_class`;鉴权分两段(订正 §20.10 固定顺序):先只凭令牌记录完成基础鉴权(`scope:'read'`、`project` = 本部署项目、未撤销未过期、带合法 `corpus_class`);通过后、读请求体之前,读两桶 `owner` 与版本桶撤销记录:`corpus_class` ≠ `owner` 类别 → 401,应答与第 3 步字节相同;读失败 → 503;有撤销记录 → 固定拒绝。无效令牌对 `tokens` 之外零读取;合法令牌在读任何版本内容前完成上述核对(调用轨迹断言,M-RC-WK-ORDER)。登记与 `--rotate` 时须有未过期的 `storage` 审批,`expires_at` = min(缺省 90 天, 审批到期),故审批到期后 Worker 自动拒绝。Worker 仍只持只读凭证(§20.6 权限矩阵)。
+
+**8. 撤销与远端清除**。触发:负责人撤回 `OwnerGrant`、撤销 `storage` 审批、或发布后发现泄露。仅审批到期不触发清除,只停止服务与发布。命令 `kw remote-purge --confirm <项目名>`,用管理凭证(cloudflare)或 ssh 账号。**本命令不要求 `storage` 审批**(订正 §20.9 的唯一另一豁免):只许写撤销记录与令牌撤销、列举、删除,目标须过 `owner` 的项目与类别核对,不读版本内容。固定次序,每步幂等、可中断后续做:
+1. 全部查询令牌写 `revoked_at`;
+2. 版本端以「不存在」条件写撤销记录 `revoked` = `{v:1, project, at}`,永不删除;此后该命名空间作废,发布、`pull`、Worker 一律拒(`E_REMOTE_REVOKED`,退出码 3;Worker 固定错误应答),`setup` 不得复用或续做。撤销记录的判定**先于** I9 的 `ready` 与分配记录完整性判定;
+3. 停掉写入者:ssh 由远端助手在同一把锁内「先核撤销记录、再写」,清除持锁执行,无迟到写;对象后端须按文档手动撤销发布者与只读成员的平台凭证,工具无法核实,须以 `--writers-stopped` 声明(记为自报),未声明则结果为 `purge_pending`、非零退出;
+4. 删除版本对象、`claims/`、指针、`initialized`、`alloc`、`ready`、探针对象(ssh 为对应目录内容);版本端只留 `owner` 与 `revoked`,授权桶保留 `owner` 与已撤销的令牌记录;
+5. 重新列举核验只剩上述项,否则失败且可重跑。
+
+时限:决定撤销后 1 小时内完成第 1、2 步;撤销记录写成起 24 小时内完成第 5 步。`kw status --remote` 对已撤销的命名空间**每次现列举**(管理凭证或 ssh 账号,不需审批),不缓存「已清净」:有残留 → `purge_incomplete`,超过 24 小时 → `purge_overdue`,均非零退出;连不上或无权列举 → 报查不到,不得报无残留。删除端口是单独的 `PurgePort`,只有本命令可导入(依赖闸)。
+命名残余:对象后端在凭证撤销声明不实或已在途请求迟到时,对象可能在清除后再现(靠下一次 `status --remote` 发现);已 `pull` 到成员机器的镜像、查询方已读到的内容、平台内部备份收不回。`pull` 看到撤销记录 → 把本机镜像来源记录标为已撤销,读者拒读;从不再同步的成员机器察觉不到。
+
+**9. 日志与错误不回显正文**。本节新增的全部错误、日志、进度、帧应答与 Worker 应答只含封闭枚举、摘要与计数;扫描命中只报 `{channel_id, rule_id, offset, path_sha256_16}`(上传扫描的 `channel_id` 固定为 `upload_set`);不回显正文、引文、路径名、主机、账号、外部工具或平台的原始输出。
+
+**10. 次序**(订正 §20.8):配置 → 后端未放行 → 真语料开门与类别配置 → §20.13 第 5 条 → 审批 → 凭证 → 上传扫描 → 传输 → 协议 → 能力 → 远端撤销与类别记录 → 存储完整性;提交不确定时 §20.7 仍压过全部。第 6 条扫描须取凭证值,故排在凭证之后,且不建立连接即可完成。
+
+**11. 必过用例与锚点**(`remote-mem` 跑公共编排,ssh / object 各 harness 再跑适用项;只替换外部端口,不得用开关跳过任何证据核对)。负例按失败阶段断言:连接前 → 零连接零版本内容写;首次上传前 → 零版本内容写;上传中审批过期 → 不再发起写、零提交、指针不变;提交结果未知 → 按 §20.7;清除过程 → 只有管理性变更,无新增版本内容。
+
+| 用例 | 场景 → 必须出现 | 变异锚点 |
+| --- | --- | --- |
+| RC01 | 后端未进真语料开门表 → `real_corpus` | M-RC-OPEN-TABLE |
+| RC02 | 正常真语料 `kw build` → `staged_remote`,零版本内容写;`--rebuild` 沿用 §19.15 第 7 条恒拒(零远端连接、零模型调用) | M-RC-BUILD-NO-UPLOAD |
+| RC03 | `fixture` 目标发真语料、`real` 目标发合成语料、`owner` 缺类别键、ssh 嵌套目录,逐条拒 | M-RC-CLASS-OWNER、M-RC-CLASS-SNAPSHOT、M-RC-NESTED-DIR |
+| RC04 | 审批缺、过期、换目标、用途 `export` → `E_APPROVAL_*`,零连接;注入时钟使审批在第一个对象写后到期 → 其后新增写调用数为 0、不提交 | M-RC-APPR-REQUIRED、M-RC-APPR-EACH-WRITE |
+| RC05 | grant 或锁或验收记录不符、清单与锁多 / 少 / 改一文件 → `grant` | M-RC-GRANT、M-RC-LOCK-EXACT |
+| RC06 | 登记链完好但 PASS 记录缺失、已有作废记录、封存后 `pending` 被改 → `not_sealed`;伪造句柄 → 拒 | M-RC-SEALED-ONLY、M-RC-REF-AUTH |
+| RC06b | 封后工作树变化但 PASS 已落盘、子进程非零而封存成功、缺 `result`、缺 `scan`、`scan` 指向别的封存 → `build_record`;跨 run 借封存、换登记根、跨目标复用 `pending` → `identity` 或 `build_record` | M-RC-BUILD-RECORD、M-RC-BUILD-SEAL-BIND、M-RC-IDENTITY |
+| RC07 | 上传集合多 / 少一文件 → `upload_set` | M-RC-UPLOAD-EXACT |
+| RC08 | 判分缺、本版本只有 2 次、当前冻结身份下含一次 `fail`(含别的版本的)、混用题集锁、仅 `start`、缺 `scan`、链损坏 → `judged_missing`;合法根 A 三次通过后试图在合法根 B 另起 attempt → 登记前拒;验收记录缺登记根键 → 发布拒 | M-RC-JUDGED、M-RC-JUDGED-BIND、M-RC-JUDGED-WORST、M-RC-REGISTRY-PIN |
+| RC09 | 封存后新增样本词命中活跃面 → `E_LEAK_SCAN_HIT` 且写作废记录;对上传扫描单独构造只有它能见到的命中(内容、路径名、凭证值)→ 同码同作废 | M-RC-SCAN-BEFORE-WRITE、M-RC-SCAN-PATHS、M-RC-SCAN-VOID |
+| RC10 | 样本缺失 / 空、自测漏报、覆盖不等、伪造 `ScannedUploadSet` → 拒 | M-RC-SCAN-WORDS、M-RC-SCAN-SELFTEST、M-RC-SCAN-COVER、M-RC-SCAN-CAP |
+| RC11 | 他项目 / 他类别 / 非 `read` 令牌 → 401;审批到期后旧令牌 401;无审批登记令牌被拒 | M-RC-WK-CLASS、M-RC-TOKEN-TTL、M-RC-TOKEN-APPR |
+| RC12 | 撤销记录在 → 发布、`pull`、Worker、`setup` 全拒;审批已撤销时清除仍可执行;清除每步中断后续做;在途写与提交、清除后迟到写、未声明停写 → `purge_pending` 或残留可见;超时报 `purge_overdue`;连不上不报无残留 | M-RC-REVOKED-GATE、M-RC-PURGE-ORDER、M-RC-PURGE-VERIFY、M-RC-PURGE-PENDING、M-RC-PURGE-OVERDUE |
+| RC13 | 正文植入标记后逐条触发上述错误与成功路径,stdout、stderr、日志、帧、应答零命中 | M-RC-NOECHO |
+| RC14 | 正向:独立进程 build 并封存 → 三次合格 eval → 另一进程 `kw publish` → 远端字节恰等于封存集合、指针前进、`pull`(与 Worker)可读 | M-RC-POSITIVE |
+| RC15 | 正向:同一版本重跑发布为空操作;提交响应丢失按历史仲裁,不产生第二个版本 | M-RC-IDEMPOTENT |
+| RC16 | 封存后活跃面合法追加仍可发布;改写既有字节、换目标、换字节 → 拒 | M-RC-APPEND-ONLY |
+
+**RC14 是实现前置演练**。`authorizeReference` 要求原活跃面与采集凭据,且 `eval` 会写账本与状态:实现块**先**证明这条链能走通(发布进程如何取得输入、评测写入是否只追加)。走不通 → 停下汇报并另行订正,不得手造凭据、置空扫描面或跳过。
