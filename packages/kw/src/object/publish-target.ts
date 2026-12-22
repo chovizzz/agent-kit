@@ -44,6 +44,7 @@ export type ObjectBackendDeps = {
   targetId: string;
   destination: RemoteBackend['destination'];
   credentialsPresent: () => boolean;
+  /** 探针键用:须跨进程唯一,撞上旧探针对象会被判成条件写不可用。 */
   newNonce: () => string;
 };
 

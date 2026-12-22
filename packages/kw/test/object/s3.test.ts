@@ -112,6 +112,14 @@ describe('P5:结果可区分', () => {
   });
 });
 
+describe('应答体是对象内容', () => {
+  it('M-OBJ-ERROR-BODY:200 的对象正文里写着错误码,照样原样读回', async () => {
+    const text = '<Error><Code>SlowDown</Code></Error>';
+    const got = await env(() => reply(200, text, { etag: '"e"' })).store.get('k');
+    expect(new TextDecoder().decode(got!.bytes)).toBe(text);
+  });
+});
+
 describe('列举', () => {
   const page = (keys: string[], next?: string) =>
     reply(

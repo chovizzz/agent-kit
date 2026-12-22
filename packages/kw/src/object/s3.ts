@@ -20,6 +20,7 @@ export type HttpRequest = {
 };
 export type HttpResponse = {
   status: number;
+  /** 键一律小写(`etag`)。 */
   headers: Readonly<Record<string, string | undefined>>;
   body: Uint8Array;
 };
@@ -125,7 +126,10 @@ export function createS3ObjectStore(
       throw io(e instanceof HttpTimeout ? 'timeout' : 'network');
     }
     if (r.status === 401 || r.status === 403) throw io('auth');
-    if (r.status === 429 || errorCode(r.body) === 'SlowDown') throw io('throttled');
+    // 错误码只从非 200 应答体里读:200 的应答体是对象内容,里面写着什么都不算
+    // MUTATION-ANCHOR: M-OBJ-ERROR-BODY
+    if (r.status === 429 || (r.status !== 200 && errorCode(r.body) === 'SlowDown'))
+      throw io('throttled');
     return r;
   }
 
