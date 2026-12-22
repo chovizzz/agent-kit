@@ -15,6 +15,19 @@ import { leakFail, type CaptureReceipt, type ChannelId, type LeakReason } from '
  * 本模块只经端口与 `control.ts`,不碰 `adapters/`;真实适配器在部署组装处注入。
  */
 
+/**
+ * 采集根在运行目录下的固定名(CONTRACT §20.13a A):与采集适配器(`adapters/capture-protocol.ts` 的 `NAME_OF`)逐项相同。
+ * 本目录不引适配器,故另写一份;测试钉两份相等(改一处不改另一处即红)。
+ */
+export const CAPTURE_ROOT_NAMES: Readonly<Record<CaptureChannelId, string>> = Object.freeze({
+  proc_stdout: 'stdout.cap',
+  proc_stderr: 'stderr.cap',
+  logs: 'logs',
+  error_output: 'error_output',
+  batch_artifacts: 'batch_artifacts',
+  pr_draft: 'pr_draft',
+});
+
 /** 只支持本机运行:`remote` 在任何写入之前即 `unsupported_location`(远端两频道的采集待 S5.6 的运行地点 / 密钥送达)。 */
 export function assertLocalOnly(loc: unknown): asserts loc is 'local' {
   // MUTATION-ANCHOR: M-CAP-LOCAL-ONLY(只支持 local:remote(以及任何其它值)一律 unsupported_location,先于任何写入)

@@ -15,8 +15,13 @@ const ALLOWED = [
   /^realcorpus\/facts\.js$/,
   /^leakscan\/records\.js$/,
 ];
-// 接线放行名单(只增):leak-scan 外壳(写 scan 行,§19.26-wa2)与 attempt-wire(把能力变成管线守卫,§19.26-w4)
-const WIRED: ReadonlySet<string> = new Set(['cli/leak-scan.ts', 'cli/attempt-wire.ts']);
+// 接线放行名单(只增):leak-scan 外壳(写 scan 行,§19.26-wa2)与 attempt-wire(把能力变成管线守卫,§19.26-w4);
+// KW6 6r1:真语料远端发布只读登记链与聚合(§20.13 第 5 条 ① / ⑥;只引读入口,不写)
+const WIRED: ReadonlySet<string> = new Set([
+  'cli/leak-scan.ts',
+  'cli/attempt-wire.ts',
+  'remote/publish-real.ts',
+]);
 const BUILTIN_OK = new Set(['node:crypto']);
 const targetOf = (rel: string, spec: string): string =>
   posix.normalize(posix.join(posix.dirname(rel), spec));
@@ -77,7 +82,19 @@ describe('依赖闸:registry/(KW5 S5.2b-3)', () => {
     );
     expect(hits.map((f) => f.rel).filter((r) => !isWired(r))).toEqual([]);
     // 放行名单不是空转:两个放行文件确实在引(且只引读写入口,不引 store / 记录渲染的内部)
-    expect(hits.map((f) => f.rel).sort()).toEqual(['cli/attempt-wire.ts', 'cli/leak-scan.ts']);
+    expect(hits.map((f) => f.rel).sort()).toEqual([
+      'cli/attempt-wire.ts',
+      'cli/leak-scan.ts',
+      'remote/publish-real.ts',
+    ]);
+    // 发布模块只读:不引写入口(attempt / store)
+    const pr = outside.find((f) => f.rel === 'remote/publish-real.ts');
+    expect(
+      importsOf(pr?.text ?? '')
+        .map((s) => targetOf('remote/publish-real.ts', s))
+        .filter((t) => t.startsWith('registry/')),
+    ).toEqual(['registry/index.js']);
+    expect(pr?.text ?? '').not.toMatch(/\b(registerAttemptStart|recordResult|recordScan)\b/);
     // 负:名单外的 cli 文件引 registry/ 会被发现
     const probe = [{ rel: 'cli/main.ts', text: "import { x } from '../registry/attempt.js';" }];
     expect(

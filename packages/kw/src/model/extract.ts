@@ -290,6 +290,10 @@ export function createModelCandidateSource(
       // attempt 登记前置未过:同口径,该块失败计入既有失败阈值(不记入 `stats.denied`,不触发「denied 停机」);对外不新增错误形态
       // MUTATION-ANCHOR: M-WIRE-ATTEMPT-EXTRACT-MAP(去掉 -> attempt 拒绝被当作预算拒绝记入 denied,整次构建按 denied 停机而非计入失败阈值)
       if (r.kind === 'denied' && r.layer === 'attempt') return { kind: 'failed', cause: 'attempt' };
+      // 连接熔断(§19.26-ng):不是预算拒绝(不记入 `stats.denied`,不按退出码 4 停机);抽取循环据此按 `unreachable` 停机
+      // MUTATION-ANCHOR: M-NETGUARD-EXTRACT-MAP(去掉 -> 熔断被当作预算拒绝,整次构建按 denied_in_extract 退出码 4)
+      if (r.kind === 'denied' && r.layer === 'unreachable')
+        return { kind: 'failed', cause: 'unreachable' };
       if (r.kind === 'denied') {
         stats.denied.push(r.layer);
         return { kind: 'failed', cause: 'budget_denied' };

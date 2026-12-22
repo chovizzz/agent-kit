@@ -43,6 +43,8 @@ const QID = 'budget/quota-id.ts';
 const SYNTH_GATE = 'cli/synthetic-gate.ts';
 const PROD_GATE = 'cli/real-gate.ts';
 const BUILD_ATTEMPT = 'cli/build-attempt.ts';
+/** 真语料发布(KW6 6r1,§20.13a 实现落细 3):按已核验的 start 额度身份与 run_id 重算同源 build_id。 */
+const PUBLISH_REAL = 'remote/publish-real.ts';
 
 describe('依赖闸:合成批额度端口 / 核对 / 视图的导入者只有换线位置', () => {
   const files = srcFiles();
@@ -88,14 +90,13 @@ describe('依赖闸:合成批额度端口 / 核对 / 视图的导入者只有换
     expect(importersOf(files, VERIFY).sort()).toEqual(['cli/compose.ts', SYNTH_GATE]);
     expect(mentioning(files, 'verifyBatchBudget', VERIFY)).toEqual([SYNTH_GATE]);
   });
-  it('build_id 构造收口:realBuildId 只在 quota-id 模块、synthetic-gate 与 build-attempt(W9);其模块只被 accounting / gate / synthetic-gate / build-attempt 引用', () => {
-    expect(mentioning(files, 'realBuildId', QID).sort()).toEqual([BUILD_ATTEMPT, SYNTH_GATE]);
-    expect(importersOf(files, QID).sort()).toEqual([
-      'budget/accounting.ts',
-      'budget/gate.ts',
-      BUILD_ATTEMPT,
-      SYNTH_GATE,
-    ]);
+  it('build_id 构造收口:realBuildId 只在 quota-id 模块、synthetic-gate、build-attempt(W9)与真语料发布(6r1);其模块只被 accounting / gate / synthetic-gate / build-attempt / publish-real 引用', () => {
+    expect(mentioning(files, 'realBuildId', QID).sort()).toEqual(
+      [BUILD_ATTEMPT, SYNTH_GATE, PUBLISH_REAL].sort(),
+    );
+    expect(importersOf(files, QID).sort()).toEqual(
+      ['budget/accounting.ts', 'budget/gate.ts', BUILD_ATTEMPT, SYNTH_GATE, PUBLISH_REAL].sort(),
+    );
   });
   it('负:任一 src 模块引到受钉模块都会被发现;无关引用不误报', () => {
     const base = [

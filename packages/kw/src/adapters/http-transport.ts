@@ -6,6 +6,9 @@
  *  - 响应体流式累计,超限立即 destroy;abort 立即 destroy。
  *  - 非回环 http 一律拒;回环 http 仅在构造时显式允许(corpus: fixture 的录放桩)。
  *  - 错误只抛 `TransportError{kind}`(固定消息),不转述底层错误文本(可能回显请求头)。
+ *  - 「未发出」判定(§19.26-ng):请求体经 `end(body)` 进 ClientRequest 缓冲,套接字连上之前不写出;TLS 套接字在握手完成
+ *    (`secureConnect`)之前不发应用数据(不启用 0-RTT)。故以「https 的 `secureConnect` / http 的 `connect`」为界:界前的失败
+ *    带 `notSent:true`,界后(及拿不准:`socket` 事件时已非连接中)一律视为可能已写出。不以 request `finish` 为界(它晚于首字节上线)。
  */
 import http from 'node:http';
 import https from 'node:https';
@@ -61,8 +64,9 @@ export function createHttpTransport(opts: HttpTransportOptions = {}): HttpTransp
     signal: AbortSignal,
     limits: { maxResponseBytes: number },
   ): Promise<WireResponse> => {
+    // 本函数内 `lib.request` 之前的拒绝全部零连接:可证明未发出
     const reject = (kind: TransportErrorKind): Promise<never> =>
-      Promise.reject(new TransportError(kind));
+      Promise.reject(new TransportError(kind, { notSent: kind !== 'aborted' }));
     if (signal.aborted) return reject('aborted');
     const ep = splitEndpoint(endpoint);
     if (ep === null) return reject('bad_request');
@@ -81,6 +85,8 @@ export function createHttpTransport(opts: HttpTransportOptions = {}): HttpTransp
     };
     return new Promise<WireResponse>((resolve, rejectP) => {
       let settled = false;
+      // 请求体是否可能已写出:只会由 false 变 true;拿不准的路径都置 true(fail-closed)
+      let mayHaveSent = false;
       let r: http.ClientRequest | undefined;
       let res: http.IncomingMessage | undefined;
       const onAbort = (): void => fail('aborted');
@@ -94,7 +100,8 @@ export function createHttpTransport(opts: HttpTransportOptions = {}): HttpTransp
         // MUTATION-ANCHOR: M-HTTP-TIMEOUT-DESTROY
         res?.destroy();
         r?.destroy();
-        rejectP(new TransportError(kind));
+        // MUTATION-ANCHOR: M-NETGUARD-TRANSPORT-NETWORK-ONLY(未发出标记扩到 aborted / body_too_large -> 超时与超限的尝试按 0 结算)
+        rejectP(new TransportError(kind, { notSent: kind === 'network' && !mayHaveSent }));
       }
       signal.addEventListener('abort', onAbort, { once: true });
       try {
@@ -139,6 +146,18 @@ export function createHttpTransport(opts: HttpTransportOptions = {}): HttpTransp
             });
           },
         );
+        r.on('socket', (sock) => {
+          // 已连上 / 复用的套接字(keepAlive:false 下不应出现):立即视为可能已写出
+          // MUTATION-ANCHOR: M-NETGUARD-TRANSPORT-CONNECTED-SOCKET(去掉 -> 已连上的套接字上失败仍报未发出)
+          if (sock.connecting !== true) {
+            mayHaveSent = true;
+            return;
+          }
+          // MUTATION-ANCHOR: M-NETGUARD-TRANSPORT-BOUNDARY(不置位 / 改成更晚的事件 -> 已写出请求体后的失败被报为未发出)
+          sock.once(ep.scheme === 'https' ? 'secureConnect' : 'connect', () => {
+            mayHaveSent = true;
+          });
+        });
         r.on('error', () => fail('network'));
         if (method === 'POST') r.end(body);
         else r.end();

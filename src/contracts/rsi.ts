@@ -1029,6 +1029,8 @@ export const RSI_SUBCOMMANDS = Object.freeze([
   'rollback',
   'report',
   'show',
+  /** V1.5(R21-25.5):`rsi calibrate [--write]`(写类;相位闸 ≥ V1.5) */
+  'calibrate',
 ] as const);
 /** P1 预留子命令(§20.3 末段):注册为命令桩,退出 64;不建入口文件。A6 起 `dismiss` 已是真子命令 */
 export const RSI_P1_RESERVED_SUBCOMMANDS = Object.freeze([

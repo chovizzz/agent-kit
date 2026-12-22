@@ -29,6 +29,7 @@ import { createLocalPublishTarget } from '../publish/local-target.js';
 import type { LocalTargetDeps } from '../publish/local-target.js';
 import { cmpKey, keyOf } from '../publish/order.js';
 import { isSafeRelPath } from '../publish/release-json.js';
+import { releasePathsOk } from '../publish/release-path.js';
 import type { ReleaseHandle, ReleaseReader } from '../publish/types.js';
 import { PostLinearizationError } from '../publish/types.js';
 import { sealReadOnly, verifyPrefix } from '../publish/verify.js';
@@ -50,10 +51,11 @@ export async function fetchRelease(
 ): Promise<RenderedRelease> {
   const rel = parseAnchoredRelease(await source.get(anchor.release_id, 'RELEASE.json'), anchor);
   const files: Array<{ path: string; bytes: Uint8Array }> = [];
-  const seen = new Set<string>();
+  // I4:落盘与上传同一份路径文法,整个清单在取任何文件之前核
+  // MUTATION-ANCHOR: M-RS-PATH-GRAMMAR-PULL
+  if (!releasePathsOk(rel.files.map((f) => f.path))) throw tampered('path');
   for (const e of rel.files) {
-    if (!isSafeRelPath(e.path) || seen.has(e.path.toLowerCase())) throw tampered('path');
-    seen.add(e.path.toLowerCase());
+    if (!isSafeRelPath(e.path)) throw tampered('path');
     // MUTATION-ANCHOR: M-RS-PULL-LISTED-ONLY
     const b = await source.get(anchor.release_id, e.path);
     if (b.length !== e.bytes) throw tampered('file_digest');

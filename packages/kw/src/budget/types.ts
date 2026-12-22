@@ -29,7 +29,8 @@ export type LedgerEntry =
   | { t: 'build_close'; build_id: string; outcome: BuildOutcome }
   | { t: 'violation'; build_id: string; code: ViolationCode; count: number };
 
-export type SettleReason = 'exact' | 'unknown_full' | 'overrun' | 'timeout_full';
+/** `not_sent`(§19.26-ng,只增):可证明未发出的尝试,`charged = 0`、无 `actual`。 */
+export type SettleReason = 'exact' | 'unknown_full' | 'overrun' | 'timeout_full' | 'not_sent';
 export type BuildOutcome = 'published' | 'vetoed' | 'stopped' | 'failed' | 'sealed';
 export type ViolationCode =
   | 'overrun'

@@ -6,6 +6,8 @@ import type { WireResponse } from '../ports/http.js';
 import type { ModelResult, Usage } from '../ports/model.js';
 
 export const UNKNOWN: Usage = { kind: 'unknown' };
+/** 传输层可证明未写出请求体(§19.26-ng);只由适配器在 `TransportError.notSent === true` 时使用。 */
+export const NOT_SENT: Usage = { kind: 'not_sent' };
 export const protocolError = (code: string, usage: Usage = UNKNOWN): ModelResult => ({
   kind: 'protocol_error',
   code,

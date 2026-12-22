@@ -2307,6 +2307,32 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 8. **订正**:§19.24b 第 9 条「生产不换线」、§19.26-w9 开头「`productionRealBudgetPort` 恒拒、`productionAdapterReady` 恒假仍原样」对 build 不再成立,以本节为准;`kw build` 的既有 `plan_changed` / `quota_exhausted` / `ledger_unreadable` 等拒绝码与 attempt 登记语义不变。
 9. **锚点**(变异表由验收方出;代码里以 `MUTATION-ANCHOR` 标出):M-WIRE-BUILD-PROD-QUOTA(端口取值)、M-WIRE-BUILD-PROD-EVAL-DENY(非 build 恒拒)、M-WIRE-BUILD-PROD-LEDGER-PROBE(目录探测)、M-WIRE-BUILD-PROD-PLAN(计划重算)、M-WIRE-BUILD-PROD-CRED(凭据检查装配)、M-WIRE-BUILD-LEDGER-ANCESTOR-GUARD(祖先链守卫解析)、M-WIRE-BUILD-LEDGER-ANCESTOR-DIR(最深祖先须为目录)、M-WIRE-BUILD-CRED-SNAPSHOT(凭据检查用入口快照);依赖闸侧 M-WIRE-BUILD-PROD-QUOTA-IMPORTERS、M-WIRE-BUILD-PROD-QUOTA-SRC、M-WIRE-BUILD-PROD-CRED-SRC、M-WIRE-BUILD-PROD-NO-DENYALL。**退役**:M-S53-CLI-DENYALL-PORT、M-S53-CLI-NO-KEY、M-QUOTA-PROD-NOT-WIRED(其断言「恒拒 / 无导入者 / 恒假」随换线改为上列正向断言)。
 
+### 19.26-ng 网络护栏:未发出结算与连接熔断(只增;§0–§19.26-wb 的既有条文不改,本节**订正** §7.3「仅此一种情形释放」与 §7.4 `reason` 枚举;节号是占位,以合并序重排)
+
+起因:真跑中运行机到网关的 TLS 握手全部失败(对端约 0.4 秒断开),每块重试满次数,每次都按 `unknown_full` 记预留全额,而请求体一个字节都没发出。本节让账面区分「可证明未发出」与「结果未知」,并在连接持续失败时停止整次构建。
+
+1. **不变量**
+   - I1 只有**可证明请求体未写出**的尝试结算为 0(`reason = not_sent`);其余一律沿用 §7.3。拿不准一律 `unknown_full`。
+   - I2 同一 `ModelPipeline` 实例(一次构建 / 一次批各一个)内,按尝试结算顺序连续 `NOT_SENT_STOP_STREAK = 5` 次 `not_sent` 即熔断。熔断后任何尝试在来源校验、出站扫描、审批预检、预留之前被拒:零预留、零账本行、零请求。熔断不会自行恢复。阈值是常量,无配置键、无开关。
+   - I3 预算三层与并发准入、`overrun` / `over_cap_component` 判定、§7.6 违规码全部不变。
+2. **传输层判据**(`adapters/http-transport.ts`)
+   - Node `http.ClientRequest` 先把 `end(body)` 的请求体放进自身缓冲,套接字连上之后才写出;https 的 TLS 套接字在握手完成(`secureConnect`)之前不发应用数据(Node 不启用 0-RTT)。
+   - 分界:`request` 的 `'socket'` 事件里,若 `socket.connecting !== true`(已连上或复用),立即记「可能已写出」;否则在 https 的 `'secureConnect'` / http 的 `'connect'` 事件时记。之后任何失败都按可能已写出处理。
+   - 分界之前的 `'error'`(DNS 失败、连接被拒、TLS 握手失败或被掐断、`request` 同步抛错)抛 `TransportError('network', {notSent: true})`。`lib.request` 之前的零连接拒绝(`bad_request` / `insecure_origin`)同样带 `notSent: true`。`aborted`、`body_too_large` 一律不带。
+   - 不以 request 的 `'finish'` 为界:`finish` 表示全部字节已交给内核,首字节可能早已上线;以它为界会把部分写出误判为未发出。
+   - `TransportError` 新增只读字段 `notSent: boolean`(缺省 `false`,构造参数只认布尔真值)。`kind` 集合不变,连接被拒仍是 `network`。
+3. **结果映射**(`adapters/http-adapter.ts`):`Usage` 新增 `{kind:'not_sent'}`(只增)。`TransportError.notSent === true` 时,`network` 映射为 `retryable{cause:'network', usage:not_sent}`,`bad_request` / `insecure_origin` 映射为 `protocol_error{code, usage:not_sent}`;其余与 §16.3 / §16.11 相同。fake 脚本只在 `retryable.usage` 上接受 `{kind:'not_sent'}`(单键),其余步骤仍拒。
+4. **结算**(`budget/accounting.ts`):`isNotSent(outcome)` 是唯一判据,结算与熔断共用。只认两种形状,且 usage 恰为单键 `{kind:'not_sent'}`:`retryable` 且 `cause = network`;`protocol_error` 且 `code ∈ {bad_request, insecure_origin}`。满足则 `charged = 0`、`reason = not_sent`、不带 `actual`。`ok` / `policy_refusal` / 其它 cause / 其它 code 带 `not_sent` 一律 `unknown_full`;`aborted`(超时)先判,恒 `timeout_full`。§7.3「差额返还仅此一种情形」订正为两种:exact 未超额与 not_sent。
+5. **账本**(§7.4 / §15.2 订正):settle 行 `reason` 增 `not_sent`;写入端与重放端共用校验:`not_sent` 必须 `charged = 0` 且无 `actual`,否则 `E_LEDGER_CORRUPT{row_settle_charged | row_settle_actual}`。答题账本 `a_settle` 同规则。含 `not_sent` 行的账本不能被本节之前的版本重放(那些版本会报 `E_LEDGER_CORRUPT`),只能前向使用。偏差报告(§16.7)不加字段,not_sent 按 0 计入 `actual`。
+6. **熔断位置**(`model/breaker.ts` + `model/pipeline.ts`):熔断器由 `createModelPipeline` 内部创建,不经依赖注入,装配处无法漏给或关闭。每次尝试迭代开头、attempt 前置检查之后先查熔断;每次结算之后按 `isNotSent` 记一笔(超时记为非未发出)。使熔断打开的那次尝试结算后,该次调用直接返回 `denied{unreachable}`,不再重试。`unreachable` 是内部拒绝层,不落账,先例同 `provenance`。
+7. **构建出口**(`pipeline/pipeline.ts`):
+   - 抽取:`denied{unreachable}` 映射为块 `failed`(cause `unreachable`),不记入预算拒绝。抽取循环见到即停,剩余块按 `failed` 计,`closeBuild(stopped)`,抛 `E_BUILD_INCOMPLETE{stop:'unreachable', failed_chunks, planned_chunks, rejected_files}`,退出码 5,不发布。
+   - 核对 / 整理:判定器与整理器把 `unreachable` 记入各自的拒绝层;发布之前(审批类否决之后)若出现,`closeBuild(stopped)` 并抛 `E_BUILD_INCOMPLETE{stop:'unreachable', phase}`,退出码 5,不发布。
+   - 选 `E_BUILD_INCOMPLETE` 而不新增错误码:网络不可达不是预算或审批违规,不应走退出码 4;它和「策略拒绝连续停机」(`stop:'policy'`)同属构建未完成,已有 `stop` 字段承载原因。attempt 登记把它映射为 `failed`(不是 `budget_exhausted`),与既有映射一致。
+   - 合成批与评测答题用的是同一管线,熔断同样生效;被拒尝试按各自既有的 `denied` 路径处理,本节不另加出口。
+8. **不在本节**:运行前连通探测不进产品(运行环境脚本自行处理);读取密钥的次序不变;连接阶段的超时仍按 `timeout_full` 全额(无法区分是否已写出,取保守)。
+9. **锚点**(变异表由验收方出):M-NETGUARD-NOTSENT-SHAPE、M-NETGUARD-NOTSENT-USAGE、M-NETGUARD-SETTLE-ZERO、M-NETGUARD-ROW-ZERO、M-NETGUARD-AROW-ZERO、M-NETGUARD-TRANSPORT-BOUNDARY、M-NETGUARD-TRANSPORT-CONNECTED-SOCKET、M-NETGUARD-TRANSPORT-NETWORK-ONLY、M-NETGUARD-ADAPTER-MAP、M-NETGUARD-BREAKER-STREAK、M-NETGUARD-BREAKER-RESET、M-NETGUARD-BREAKER-BEFORE-RESERVE、M-NETGUARD-BREAKER-SAME-PREDICATE、M-NETGUARD-EXTRACT-MAP、M-NETGUARD-BUILD-STOP、M-NETGUARD-LATE-STOP。属性用例:任意「未发出 / 未知网络失败 / 成功」序列下,未发出尝试账面恒为 0,熔断恰在第一段连续 N 次未发出之后打开,之后零新增预留(`test/model/netguard-breaker.test.ts`);任意结果形状下 `not_sent` 当且仅当 `isNotSent`(`test/budget/netguard-settle.test.ts`)。
+
 ## 20. KW6 块契约:远端存放(ssh 与 cloudflare)(只增不改;节号是占位,以合并序重排)
 
 本节只新增,不改 §0–§19 的任何原文。拆块与文件范围见 `KW6-PLAN.md`。需要项目负责人拍板的项在该文件「待定清单」,本节按**缺省的严格取值**书写;放宽须先订正本节。
@@ -2602,7 +2628,7 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 
 **2. 两段式发布与身份链**。远端后端的真语料 `kw build` **不上传版本内容**:须经 `kw leak-scan run` 以登记模式执行,照常做镜像同步、基版绑定与分配,渲染结果落 `data_dir/pending/<run_id>/`(待发文件加一份 `pending.json` = `{v:1, run_id, target_id_sha256, release_id, release_sha256, snapshot_id, generation, revision, base, corpus_class, grant_sha256, corpus_lock_sha256}`),退出码 0;对 `claims/`、版本对象、指针、`initialized` 的写调用数为 0。
 - build 登记如实记「已暂存」:这类 build 的 `outcome` 键集为 `{staged, failed_ratio_ok}`(不填 `published`),`result` 增键 `pending_sha256`;`computeRunVerdict` 对它按两布尔全真判。`local` 与合成语料的键集、字节与语义不变。远端提交成败另记,不回写 build 终态。
-- 发布是单独命令 `kw publish --run-id <id> --seal-id <id> --registry-root <dir> --control-root <dir>`(敏感词样本路径只经环境变量),持 `data_dir/state/build.lock`。登记根过 §19.23 第 2 条同一核验。
+- 发布是单独命令 `kw publish --run-id <id> --seal-id <id> --registry-root <dir> --control-root <dir>`(敏感词样本路径只经环境变量),持 `data_dir/state/build.lock`。登记根过 §19.23 第 2 条同一核验。(注记:旗标增补与发布后不同步镜像见 §20.13a 的 A、C。)
 - **登记根唯一**(否则在另一个合法根里留下失败、在本根只留通过,即可绕过「最差一次」):§19.2 的 `acceptance_record` 为此只增键 `registry_root_sha256`(登记根规范路径的摘要,由验收方出具并带外钉住)。记录带此键时,凡用它的真语料 `build` 与 `eval` 在登记**之前**核 `--registry-root`,不符即拒、零登记零请求;`kw publish` 要求该键存在且相符,缺键或不符 → `E_REMOTE_REAL_GATE{reason:'grant'}`。残余:在不带此键的旧验收记录下做过的 attempt 工具看不到,由验收方出具新记录时核对并自报。
 - 下列必须逐项相等,来源全部是封存字节与登记链,任一不等 → `E_REMOTE_REAL_GATE{reason:'identity'}`:命令行 `run_id` = 封存 `run_id` = build 登记目录 = `pending.run_id`;`sha256(pending.json)` = `result.pending_sha256`;`pending` 的 `release_id` / `release_sha256` / `snapshot_id` / `generation` / `revision` = `RELEASE.json` 复算与字段;`target_id_sha256` = 本次连接目标。
 - 版本元组 `(release_id, release_sha256, generation, revision)` 已在远端历史里 → 成功空操作(仍须先过类别、审批与撤销记录核对)。基版已移动 → `E_STALE_REJECTED{reason:'base_moved'}`,须重新构建。
@@ -2614,7 +2640,7 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 **5. 发布前置(§19 各闸不旁路)**。下列在任何版本内容写之前全部成立,不成立 → `E_REMOTE_REAL_GATE{reason}`(新码,退出码 3,`reason` 为封闭枚举 `build_record | not_sealed | identity | grant | upload_set | judged_missing`,`identity` 见第 2 条)。证据分阶段装载,后一阶段的输入取自前一阶段,按此次序报第一个不成立者、其后不执行:① `build_record`(只读登记链,缺 `scan`、缺 `result`、两者都缺均报它);② `not_sealed`(`loadPass`、`authorizeReference`,取得封存输入;登记链完好而 PASS 记录缺失报它);③ `identity`;④ `grant`;⑤ `upload_set`;⑥ `judged_missing`。下列条目按内容排列,不代表次序:
 - `grant`:按 §19.2 G1 / G2(含 G1b)重验语料锁、`OwnerGrant`、验收核对记录及其带外摘要;`pending.json` 的 `grant_sha256` / `corpus_lock_sha256` 与之相等;快照清单的 `(path, frozen_sha256)` 集合与锁 `files` 按 §19.16 前置 a 的映射精确相等。
 - `build_record`:**封存 PASS 不等于运行 PASS**(§19.20 第 6 条)。该 `run_id` 的登记链须 `kind = build`、`start` / `result` / `scan` 三者齐且链完整、终态 `completed`、重算 `run_verdict = pass`,且 `scan.leak_scan` 的 `seal_id` / `pass_sha256` 与本次使用的封存逐字相等,`start.corpus_lock_sha256` 与 `pending` 相等。只有 `pass.json` 不算。
-- `not_sealed`:§19.18 的 `loadPass` 成功、`authorizeReference` 通过。上传字节**只许**来自 `openSealed` 读 `data_dir` 频道下 `pending/<run_id>/`;禁止按路径重读、禁止重渲染。依赖闸随之只放行发布模块导入 §19.18 的读取与引用入口,`seal.ts` 仍不放行。错误映射:已有作废记录、面不符、记录或字节不符 → `not_sealed`;本次引用扫描新发现命中 → `E_LEAK_SCAN_HIT`(作废记录由 §19.18 第 9 条写)。现有入口对这几种情形都抛 `reference_void`,故 `leakscan/reference.ts` 只增一个内部判别结果 `already_void | new_hit | prefix_changed`(`new_hit` 以本次调用成功原子写入作废记录为准,不事后读 `void.json` 推断),§19 既有公开错误不变;历史命中作废、首次命中、并发作废各一例。
+- `not_sealed`:§19.18 的 `loadPass` 成功、`authorizeReference` 通过。上传字节**只许**来自 `openSealed` 读 `data_dir` 频道下 `pending/<run_id>/`;禁止按路径重读、禁止重渲染。依赖闸随之只放行发布模块导入 §19.18 的读取与引用入口,`seal.ts` 仍不放行。错误映射:已有作废记录、面不符、记录或字节不符 → `not_sealed`;本次引用扫描新发现命中 → `E_LEAK_SCAN_HIT`(作废记录由 §19.18 第 9 条写)。现有入口对这几种情形都抛 `reference_void`,故 `leakscan/reference.ts` 只增一个内部判别结果 `already_void | new_hit | prefix_changed`(`new_hit` 以本次调用成功原子写入作废记录为准,不事后读 `void.json` 推断),§19 既有公开错误不变;历史命中作废、首次命中、并发作废各一例。(注记:另一进程的发布拿不到采集凭据,事后引用入口见 §20.13a 的 B。)
 - `upload_set`:`pending/<run_id>/` 下的封存文件集合(除 `pending.json`)恰等于 `RELEASE.json.files` 加 `RELEASE.json`,复算 `release_sha256` 相等,且过 I4 路径文法与 I8 上限(超限仍报 I8 的 `E_BACKEND_CAPABILITY`)。
 - `judged_missing`:§19.2 第(3)段「发布要求通过的判分」适用,且**两个条件同时成立**:(a) 现行聚合 `aggregateAttempts`(kind `eval`,当前语料锁与当前题集锁)结论 `worst === 'pass'`,「最差一次」、被取代、失联、登记损坏的规则一律不改,其他版本的失败照样计入;(b) 在同一冻结身份下,`release_sha256` 等于本版本的完整 `pass` attempt ≥ 3 个。当前题集锁须与 `OwnerGrant.eval` 相符。为此,评测暂存版本的 `eval` 的 `start` 记录增键 `release_sha256`(取自已核验的读取端,不收调用方自报;失联 attempt 也带着它),读取经只读 `ReleaseSource` 实现,数据只来自 `openSealed`。真模型评测未接线前本条恒不满足,即真语料远端发布恒拒。
 
@@ -2664,7 +2690,47 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 | RC15 | 正向:同一版本重跑发布为空操作;提交响应丢失按历史仲裁,不产生第二个版本 | M-RC-IDEMPOTENT |
 | RC16 | 封存后活跃面合法追加仍可发布;改写既有字节、换目标、换字节 → 拒 | M-RC-APPEND-ONLY |
 
-**RC14 是实现前置演练**。`authorizeReference` 要求原活跃面与采集凭据,且 `eval` 会写账本与状态:实现块**先**证明这条链能走通(发布进程如何取得输入、评测写入是否只追加)。走不通 → 停下汇报并另行订正,不得手造凭据、置空扫描面或跳过。
+**RC14 是实现前置演练**。`authorizeReference` 要求原活跃面与采集凭据,且 `eval` 会写账本与状态:实现块**先**证明这条链能走通(发布进程如何取得输入、评测写入是否只追加)。走不通 → 停下汇报并另行订正,不得手造凭据、置空扫描面或跳过。(注记:演练结论与订正见 §20.13a。)
+
+### 20.13a 冻结后订正(2026-12-22,6r1 演练结论 A–E;只增;§20.13 原文不改,只在相关条目末尾加注记;节号是占位,以合并序重排)
+
+6r1 按 §20.13 末段先做 RC14 演练(读码静态核对),得出两处走不通、一处非追加写。下列 A–E 由主会话 2026-12-22 拍板全部采纳,只增、fail-closed;拒绝次序见本节末。
+
+**演练结论**。(1)`authorizeReference` 对 `local` 的 6 个采集频道要求 `CaptureReceipt`,凭据只由活的采集会话签发(含不落盘的随机成分),build 那次 `kw leak-scan run` 结束后,别的进程拿不到合法凭据;自造即「手造凭据」,去掉频道即「置空扫描面」,都禁止。(2)§20.13 第 2 条的 `kw publish` 只有四个旗标,给不出 `external_out`、`tool_worktree` 与采集根,`files.live` 只有摘要,反推不出路径。(3)真评测未接线,「评测写入只追加」只能静态核:评测报告新建文件不覆盖、两本账本追加;非追加写有三处:账本撕裂尾修复的截断、另一次 `kw build` / `kw pull` 改写状态与镜像文件、`kw publish` 若在提交后同步镜像。
+
+**A. `kw publish` 增三个必填旗标**。命令行为 `kw publish --run-id <id> --seal-id <id> --registry-root <dir> --control-root <dir> --capture-root <dir> --tool-worktree <dir> --external-out <dir>`。新增三个旗标与 `kw leak-scan run` 同一校验(绝对规范路径);`data_dir`、`storage_root` 取自配置;6 个采集根按固定布局 `<capture_root>/<run_id>/{stdout.cap, stderr.cap, logs, error_output, batch_artifacts, pr_draft}` 推出(与采集适配器同名;测试钉两份名字相等)。任一根的摘要与 `files.live` 不符 → `E_REMOTE_REAL_GATE{reason:'not_sealed'}`(内部为 `coverage_mismatch`,不写作废记录)。缺任一旗标或形状不符 → `E_CONFIG{path:'argv', reason:'publish_usage'}`,退出码 2,零读写。
+
+**B. 事后引用入口**。`leakscan/reference.ts` 只增 `authorizeReferenceAfterRun`,不改 `authorizeReference`:
+- 采集频道**不收调用方凭据**。本入口自己核 `<capture_root>/<run_id>/`,规则与采集会话签发凭据时相同:`capture_root` 过控制目录同一套核验(真实目录、0700、属主、字面路径 = realpath、不在任何 git 树或工具仓库内),且与控制根、全部面根互不包含(与 `makeCaptureRootVerifier` 同一实现);运行目录是 0700 的真实目录、属主相符、realpath = 字面;6 个根的类型(两个输出流为文件,其余为目录)、权限(文件 0600、目录 0700)、属主、realpath = 字面逐个相符。任一不符 → `receipt_missing`。核过后由本模块在内部生成 6 份凭据交给扫描核心,凭据不出模块,调用方无从构造。
+- 之后的步骤与 `authorizeReference` 是同一份实现:作废记录粘性、按 `files.live` 核根摘要、全扫、第二遍前缀与 `stale`、写作废记录。
+- 理由:采集会话已结束,封存 PASS 已证明当时的采集覆盖;事后只需证明「同一批根、只追加、新增字节零命中」。
+- 命名残余:事后复核不能证明采集助手之外没有别人往采集根追加过。追加的内容照扫,前缀照核。
+- 内部判别(§20.13 第 5 条 `not_sealed`):两个入口各有一个返回判别结果的变体,`{kind:'authorized'}` 或 `{kind:'void', cause: 'already_void' | 'new_hit' | 'prefix_changed'}`。`new_hit` / `prefix_changed` 以本次调用原子写入作废记录成功为准;写入时目标已存在(并发作废)记为 `already_void`。`authorizeReference` 的公开行为不变。
+- 另增 `voidRunForUploadHit`:上传前扫描命中时为该 run 写作废记录(`reason:'hit'`),与引用路径共用同一个写入原语与写前的控制目录检查。
+
+**C. `kw publish` 提交后不同步镜像**。摘要输出 `mirror: 'not_synced'`,并提示另行运行 `kw pull`。工作流约束(写进文档):从 build 封存到 publish 完成之间,同一 `data_dir` 不得运行 `kw build`、`kw pull`、`--rebuild`,否则该 run 的引用作废,须重新构建;`kw pull` 之后对同一 run 再发布会作废(版本已在远端,不影响已提交的结果)。
+
+**D. 账本撕裂尾修复**。撕裂尾在 build 封存时已存在、之后被修复截断时,触发 `prefix_changed` 作废,须重新构建。这是命名残余,不另设例外。
+
+**E. RC14 用例形状**(`remote-mem`):测试采集替身按 A 的固定布局建采集根,独立 `sealRun` 封存 build 的输出(`pending/<run_id>/` 与快照目录在 `data_dir` 频道下);按 §19.23 的库入口登记 build attempt(结果为暂存形状)与三次 eval attempt(`start` 带 `release_sha256`,取自对封存字节的只读读取端);再由一个新的发布实例只经 `loadPass`、事后引用入口与 `openSealed` 取输入,发布到 `remote-mem`。真评测 CLI 与 `kw build` 真语料远端路径的登记仍属 KW5 接线,本块只交付库与测试装配。
+
+**实现落细(随 A–E 一并定下)**:
+1. 暂存布局:`data_dir/pending/<run_id>/` 下是渲染产物的全部文件(含 `RELEASE.json`)与 `pending.json`。`pending.json` 是规范 JSON,键集严格等于 §20.13 第 2 条所列;`base` 为基版元组或 `null`;`target_id_sha256` = 后端目标身份字符串的 sha256。
+2. 快照清单与快照字节一律经 `openSealed` 读 `data_dir` 频道下 `staged/<snapshot_id>/`,发布状态机的快照核对在这份封存字节组成的只读视图上进行,不按路径重读。
+3. `build_id` = `buildIdOfRun(start.budget_confirmation_ref.quota_id, run_id)`,与构建同源。
+4. build 登记的暂存形状:`outcome` 键集 `{staged, failed_ratio_ok}`,`result` 带 `pending_sha256`;已有形状(`{published, failed_ratio_ok}`、无 `pending_sha256`)字节与语义不变,两种形状混用一律 `E_REGISTRY{record}`。
+5. `eval` 的 `start` 可选键 `release_sha256`:只许 `kind = eval`;不带此键的 eval attempt 照常计入「最差一次」,但不计入 §20.13 第 5 条(b) 的「本版本 ≥ 3 个」。
+6. 登记根钉住:`acceptance_record` 可选键 `registry_root_sha256`。真语料 `build` 在登记之前核,不符 → `E_REAL_CORPUS_GATE{reason:'registry_root'}`,零登记零请求;`eval` 的同一核对在 KW5 接线时调用同一函数。`kw publish` 要求此键存在且相符,否则 `E_REMOTE_REAL_GATE{reason:'grant'}`。
+7. `ScannedUploadSet` 的执行点在远端公共编排:真语料类别下目标的 `writePrefix` 只接受上传扫描签发的版本对象,且须绑定同一目标身份、同一 `release_sha256`、逐文件摘要不变;否则 `E_INTERNAL{reason:'upload_set_cap'}`,零版本内容写。
+8. 逐对象审批:真语料类别下,目标拿到的待写文件序列在交出每一个对象之前核一次 `storage` 审批;到期即抛,之后零写。残余:后端实现须按序取用该序列,不得先整体复制再写。
+9. 上传扫描的词源另加 `credentialSources`(发布进程持有的后端发布凭证值),任一取不到或为空 → `E_LEAK_SCAN_FAILED{reason:'words_missing'}`。
+10. 空操作:上传扫描之后、任何版本内容写之前,先核远端归属与类别,再读远端历史;版本元组已在历史里 → 成功空操作,零写、不收尾预算。
+11. 预算收尾(2026-12-22 核生产账本 `budget/gate.ts` 的结论):真语料远端构建暂存成功时不写 `build_close`(构建中途停机照旧写 `stopped`,之后也不会有 pending 可发布);封口行由发布 PRECHECK ② 的 `verdict` 写(`sealed`),提交回读后写 `published`,与 `local` 同一口径。同一 `build_id` 多次收尾是生产账本允许的:`closeBuild` 只追加一行 `build_close`,重放只把该构建记入封口集合,不判重复;已封口的构建再跑 `verdict` 不重复写封口行与违规行,但仍按账本重算违规,否决不因先前收尾而失效。故发布失败后对同一 pending 重跑,账本依次出现 `sealed`、`failed`(或 `vetoed`)、`published`,不改为独立事件。终态行只作审计,按账本顺序以最后一行终态为准;预留闸只看封口集合。空操作与提交不确定(§20.14 第 3 条)都不收尾。用例在 `test/remote/real-publish.test.ts`「预算收尾用生产账本」,用生产 `createBudgetGate` 与文件账本。
+
+**拒绝次序(Q3:不短路,由先到的闸拒绝,用例按实际次序断言)**:
+- 生产 `kw publish`:旗标(`E_CONFIG{publish_usage}`)→ 配置载入与校验(既有错误码)→ `project.corpus` 不是 `real` → `E_CONFIG{path:'project.corpus', reason:'not_for_corpus'}` → 后端开门表(`E_BACKEND_UNAVAILABLE`)→ 真语料开门表(初始为空,`E_BACKEND_UNAVAILABLE{reason:'real_corpus'}`)→ 证据端口未接线 `E_REAL_CORPUS_GATE{reason:'cli_not_wired'}`。KW5 真评测与泄露扫描生产接线完成前,生产恒拒;这三种都是拒绝,零连接、零读写登记与封存目录。
+- 发布库(测试装配开门):后端开门表 → 真语料开门表与类别配置 → §20.13 第 5 条 ①–⑥(只读本机证据,零连接)→ `storage` 审批 → 凭证 → 上传扫描 → 远端归属与类别 → 空操作判定 → 发布状态机(I8、逐对象审批、核验、提交前审批、提交)。
+- 拒绝时的写入面:任何拒绝路径零上传、零指针提交;作废记录只在 `new_hit`、`prefix_changed` 与上传扫描命中时写,其余拒绝路径不写。
 
 ### 20.14 6a2 订正:条件令牌、`Head.history` 与提交不确定时的预算收尾(只增;§20.1 / §20.7 原文不改;节号是占位,以合并序重排)
 

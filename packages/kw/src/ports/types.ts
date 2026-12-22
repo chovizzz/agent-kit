@@ -124,7 +124,9 @@ export type ExtractResult =
         | 'budget_denied'
         | 'outbound_scan'
         | 'provenance'
-        | 'attempt';
+        | 'attempt'
+        /** 连接熔断已打开(§19.26-ng):抽取循环据此停机(`E_BUILD_INCOMPLETE{stop:'unreachable'}`)。 */
+        | 'unreachable';
     };
 
 export interface CandidateSource {

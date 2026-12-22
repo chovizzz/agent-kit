@@ -17,6 +17,7 @@ import { ExitCode } from '../contracts/exit-codes.js';
 import { RSI_P1_RESERVED_SUBCOMMANDS } from '../contracts/rsi.js';
 import {
   autoSubcommand,
+  calibrateSubcommand,
   reportSubcommand,
   rollbackSubcommand,
   showSubcommand,
@@ -59,6 +60,8 @@ export const RSI_SUBCOMMAND_TABLE: readonly RsiSubcommand[] = [
   rollbackSubcommand,
   reportSubcommand,
   showSubcommand,
+  // V1.5 `rsi calibrate`(R21-25.5):相位闸在 `rsi/auto/entry.ts`
+  calibrateSubcommand,
 ];
 
 /**
