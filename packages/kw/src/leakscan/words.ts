@@ -199,6 +199,11 @@ export type LoadWordSourcesOptions = {
   readonly endpoint: string | undefined | null;
   /** 可选的合成标记(自测用;生产词表里保留)。 */
   readonly markers?: readonly string[];
+  /**
+   * 可选:发布进程本身持有的后端发布凭证值(CONTRACT §20.13 第 6 条,上传前扫描另加的词源)。给了就每个都必须取到非空值,
+   * 任一取不到 / 为空 -> `words_missing`(与 key 同口径:去首尾空白的写法必入词表)。
+   */
+  readonly credentialSources?: readonly SecretSource[];
   readonly limits?: Partial<WordLimits>;
 };
 
@@ -345,6 +350,22 @@ export async function loadWordSources(o: LoadWordSourcesOptions): Promise<LeakVo
       add('endpoint_origin', host);
     }
     for (const m of o.markers ?? []) add('synthetic_marker', m);
+    // MUTATION-ANCHOR: M-RC-SCAN-WORDS(发布凭证值必入词表:任一取不到 / 为空即 words_missing,不静默少一类词)
+    const creds = o.credentialSources;
+    if (creds !== undefined) {
+      if (!Array.isArray(creds) || creds.length === 0) throw leakFail('words_missing');
+      for (const src of creds) {
+        let v: unknown;
+        try {
+          v = (src as SecretSource)();
+        } catch {
+          throw leakFail('words_missing');
+        }
+        if (typeof v !== 'string' || v.trim().length === 0) throw leakFail('words_missing');
+        add('secret', v.trim());
+        if (v !== v.trim()) add('secret', v);
+      }
+    }
 
     // 四类词源齐全:样本 / 密钥 / 域名 / origin 各至少一个(上面逐类校验过,这里再按类核一遍,不依赖控制流)
     for (const cls of ['sample', 'secret', 'endpoint_host', 'endpoint_origin'] as const) {

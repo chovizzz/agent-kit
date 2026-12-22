@@ -30,6 +30,11 @@ export type AcceptanceRecord = {
   grant_sha256: string;
   reachability_evidence_sha256: string;
   public_reachable: true;
+  /**
+   * 可选(CONTRACT §20.13 第 2 条,只增):登记根规范路径的 sha256,由验收方出具并带外钉住。带此键时真语料 build / eval
+   * 在登记之前核 `--registry-root`;`kw publish` 要求此键存在且相符。
+   */
+  registry_root_sha256?: string;
 };
 
 export type BudgetKind = 'build' | 'eval';
@@ -173,7 +178,7 @@ export function parseAcceptanceRecord(bytes: Uint8Array, pin: string): Parsed<Ac
       'reachability_evidence_sha256',
       'public_reachable',
     ],
-    [],
+    ['registry_root_sha256'],
     fail,
   );
   if (
@@ -181,7 +186,8 @@ export function parseAcceptanceRecord(bytes: Uint8Array, pin: string): Parsed<Ac
     !isDate(o['accepted_on']) ||
     !isHex(o['grant_sha256']) ||
     !isHex(o['reachability_evidence_sha256']) ||
-    o['public_reachable'] !== true
+    o['public_reachable'] !== true ||
+    ('registry_root_sha256' in o && !isHex(o['registry_root_sha256']))
   )
     throw fail('acceptance_shape');
   return {
@@ -192,8 +198,25 @@ export function parseAcceptanceRecord(bytes: Uint8Array, pin: string): Parsed<Ac
       grant_sha256: o['grant_sha256'],
       reachability_evidence_sha256: o['reachability_evidence_sha256'],
       public_reachable: true,
+      ...(isHex(o['registry_root_sha256'])
+        ? { registry_root_sha256: o['registry_root_sha256'] }
+        : {}),
     },
   };
+}
+
+/**
+ * 登记根钉住(CONTRACT §20.13 第 2 条 / §20.13a 第 6 条):`required` = 发布(缺键即拒);`optional` = build / eval(带键才核)。
+ * 比较对象是登记根规范路径字面的 sha256。返回是否相符;调用方按各自错误码拒绝,零登记零请求。
+ */
+export function registryRootPinned(
+  pin: string | null | undefined,
+  registryRoot: string,
+  mode: 'required' | 'optional',
+): boolean {
+  // MUTATION-ANCHOR: M-RC-REGISTRY-PIN(登记根钉住:发布缺键即拒、带键时 build / eval / 发布都核摘要相等)
+  if (pin === undefined || pin === null) return mode === 'optional';
+  return isHex(pin) && sha256Hex(registryRoot) === pin;
 }
 
 /** 预算确认(按 kind 键集严格):build = {by,on,plan_sha256,grant_sha256,build_max_tokens};eval = build + eval_max_tokens。 */

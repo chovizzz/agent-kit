@@ -31,6 +31,8 @@ export interface World {
   view: RawRead;
   markers: MarkerRead;
   audit: RawRead;
+  /** `calibration/report.json` 原文 */
+  calibration: RawRead;
   /** `audit-compaction.json` 原文 */
   compaction: RawRead;
   /** 第 n 次(从 1 起)读取的覆盖值:给了就用它代替 `compaction`(「两次读取之间」变化) */
@@ -72,6 +74,7 @@ export function makeWorld(over: Partial<World> = {}): World {
     view: { kind: 'absent' },
     markers: { user: 'absent', breaker: 'absent' },
     audit: { kind: 'absent' },
+    calibration: { kind: 'absent' },
     compaction: { kind: 'absent' },
     compactionReads: 0,
     prior: false,
@@ -130,6 +133,7 @@ export function portsOf(w: World): AutoReadPorts {
       return done('markers', w.markers);
     },
     audit: async () => w.audit,
+    calibration: async () => w.calibration,
     compaction: async () => {
       w.compactionReads += 1;
       const v = w.compactionAt?.(w.compactionReads) ?? w.compaction;

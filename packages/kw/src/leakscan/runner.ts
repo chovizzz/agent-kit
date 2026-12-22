@@ -331,3 +331,5 @@ export async function verifySealed(
 export { closedFailureOf as redactedFailure };
 /** 组装处(`cli/bin.ts`)构造工作树见证用:CLI 只从本模块取 leakscan 的能力。 */
 export { createWorktreeWatch } from './worktree-watch.js';
+/** `kw publish` 旗标校验用(§20.13a A:与封存同一 id 文法):CLI 只从本模块取 leakscan 的能力。 */
+export { RUN_ID_RE, SEAL_ID_RE };

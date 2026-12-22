@@ -16,6 +16,10 @@ export type Command =
     }
   | { cmd: 'status' }
   | { cmd: 'pull' }
+  /**
+   * `kw publish`(CONTRACT §20.13 第 2 条 / §20.13a A):七个旗标,解析层只收值;缺 / 非法由 `cli/publish.ts` 在读配置之前判定。
+   */
+  | { cmd: 'publish'; flags: Readonly<Record<string, string | undefined>> }
   | { cmd: 'mcp'; release: string | undefined }
   | {
       cmd: 'eval';
@@ -61,6 +65,17 @@ export type Command =
 export type Parsed = { config: string | undefined; json: boolean; command: Command };
 
 const bad = (reason: string): KwError => new KwError('E_CONFIG', { path: 'argv', reason });
+
+/** `kw publish` 的七个旗标(§20.13a A)。 */
+export const PUBLISH_FLAGS = [
+  '--run-id',
+  '--seal-id',
+  '--registry-root',
+  '--control-root',
+  '--capture-root',
+  '--tool-worktree',
+  '--external-out',
+] as const;
 
 /** 参数解析:未知命令 / 未知旗标 / 缺值一律 E_CONFIG(退出码 2);不吞多余参数。 */
 export function parseArgs(argv: readonly string[]): Parsed {
@@ -234,6 +249,15 @@ export function parseArgs(argv: readonly string[]): Parsed {
         runId: str('--run-id'),
         registryRoot: str('--registry-root'),
       });
+    }
+    case 'publish': {
+      const out: Record<string, string | undefined> = {};
+      for (const n of PUBLISH_FLAGS) {
+        take(n, true);
+        const x = flags.get(n);
+        out[n] = typeof x === 'string' ? x : undefined;
+      }
+      return done({ cmd: 'publish', flags: out });
     }
     case 'setup': {
       const target = rest.shift();

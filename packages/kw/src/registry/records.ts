@@ -79,6 +79,11 @@ export type StartInput = StartCommon & {
   readonly corpus_lock_sha256: string;
   /** build 恒为 null;eval 为题集锁摘要。 */
   readonly eval_lock_sha256: string | null;
+  /**
+   * 仅 eval、可选(CONTRACT §20.13 第 5 条 / §20.13a 第 5 条):评测的暂存版本摘要,取自已核验的读取端,不收调用方自报。
+   * 不带此键的 eval attempt 照常计入「最差一次」,但不计入「本版本 ≥ 3 个」。build 不得带。
+   */
+  readonly release_sha256?: string;
 };
 /** judge_quality / smoke 的 `start`:没有语料键,增 `pairs_sha256`(冻结对集摘要;§19.26-wa2)。 */
 export type SynthStartInput = StartCommon & {
@@ -95,7 +100,10 @@ type StartFixed = {
 };
 export type StartRecord = (StartInput | SynthStartInput) & StartFixed;
 
-export type BuildOutcome = { readonly published: boolean; readonly failed_ratio_ok: boolean };
+export type BuildOutcome =
+  | { readonly published: boolean; readonly failed_ratio_ok: boolean }
+  /** 远端真语料的暂存形状(§20.13 第 2 条):不填 `published`;`result` 另带 `pending_sha256`。 */
+  | { readonly staged: boolean; readonly failed_ratio_ok: boolean };
 export type EvalOutcome = {
   readonly passed: boolean;
   readonly identity_proof: IdentityProof;
@@ -108,6 +116,8 @@ export type ResultInput = {
   readonly tokens_charged: number;
   readonly outcome: BuildOutcome | EvalOutcome | JudgeQualityOutcome | SmokeOutcome;
   readonly ended_at: string;
+  /** 只随 build 的暂存形状出现(= sha256(pending.json 字节));其余形状不得带。 */
+  readonly pending_sha256?: string;
 };
 export type ResultRecord = ResultInput & {
   readonly kw_attempt_registry: 1;
@@ -242,6 +252,10 @@ const RESULT_KEYS = [
   'ended_at',
   'self_sha256',
 ] as const;
+/** build 暂存形状的 `result`:`RESULT_KEYS` 加 `pending_sha256`(只增;已有形状的字节不变)。 */
+const STAGED_RESULT_KEYS = [...RESULT_KEYS, 'pending_sha256'] as const;
+/** eval `start` 的可选键(只增;不带时字节与 §19.23 起相同)。 */
+const EVAL_START_KEYS = [...START_KEYS, 'release_sha256'] as const;
 const SCAN_KEYS = [
   'kw_attempt_registry',
   'row',
@@ -296,7 +310,14 @@ export function parseStart(bytes: Uint8Array): StartRecord {
   const o = decodeRecord(bytes, 'start');
   const kind = oneOf(o['kind'], ATTEMPT_KINDS);
   // MUTATION-ANCHOR: M-WIRE-REG-KIND-KEYSET(键集不按 kind 分套 -> 合成批带语料键 / 语料批缺语料键 / 缺 pairs_sha256 仍被接受,键集错配用例红)
-  exactKeys(o, isSynthKind(kind) ? SYNTH_START_KEYS : START_KEYS);
+  exactKeys(
+    o,
+    isSynthKind(kind)
+      ? SYNTH_START_KEYS
+      : kind === 'eval' && 'release_sha256' in o
+        ? EVAL_START_KEYS
+        : START_KEYS,
+  );
   const ref = o['budget_confirmation_ref'];
   if (!isObj(ref)) throw bad();
   exactKeys(ref, ['quota_id', 'plan_sha256', 'confirmation_sha256']);
@@ -340,6 +361,7 @@ export function parseStart(bytes: Uint8Array): StartRecord {
     corpus_commit_sha: hex40(o['corpus_commit_sha']),
     corpus_lock_sha256: hex64(o['corpus_lock_sha256']),
     eval_lock_sha256,
+    ...('release_sha256' in o ? { release_sha256: hex64(o['release_sha256']) } : {}),
   });
 }
 
@@ -353,9 +375,11 @@ export function renderStart(i: StartInput | SynthStartInput): {
   // 键集按 kind 选(未知 kind -> input;不落入语料键集)
   const keySet: readonly string[] = isSynthKind(i.kind)
     ? SYNTH_START_KEYS
-    : i.kind === 'build' || i.kind === 'eval'
-      ? START_KEYS
-      : [];
+    : i.kind === 'eval' && 'release_sha256' in i
+      ? EVAL_START_KEYS
+      : i.kind === 'build' || i.kind === 'eval'
+        ? START_KEYS
+        : [];
   if (keySet.length === 0) throw regErr('input');
   const want = keySet
     .filter(
@@ -388,6 +412,13 @@ export function renderStart(i: StartInput | SynthStartInput): {
 const outcomeOf = (kind: AttemptKind, v: unknown): ResultInput['outcome'] => {
   if (!isObj(v)) throw bad();
   if (kind === 'build') {
+    if ('staged' in v) {
+      exactKeys(v, ['staged', 'failed_ratio_ok']);
+      return Object.freeze({
+        staged: bool(v['staged']),
+        failed_ratio_ok: bool(v['failed_ratio_ok']),
+      });
+    }
     exactKeys(v, ['published', 'failed_ratio_ok']);
     return Object.freeze({
       published: bool(v['published']),
@@ -425,7 +456,13 @@ export function parseResult(
   ctx: { kind: AttemptKind; run_id: string },
 ): ResultRecord {
   const o = decodeRecord(bytes, 'result');
-  exactKeys(o, RESULT_KEYS);
+  // 暂存形状(build 的 outcome 带 staged)恰带 pending_sha256;其余形状不得带(两种形状混用即拒)
+  // MUTATION-ANCHOR: M-RC-BUILD-STAGED-SHAPE(暂存结果必须带 pending_sha256、已发布形状不得带;混用被接受 -> 发布前置可绕过身份链)
+  const staged =
+    ctx.kind === 'build' &&
+    isObj(o['outcome']) &&
+    'staged' in (o['outcome'] as Record<string, unknown>);
+  exactKeys(o, staged ? STAGED_RESULT_KEYS : RESULT_KEYS);
   const tokens = o['tokens_charged'];
   if (typeof tokens !== 'number' || !Number.isSafeInteger(tokens) || tokens < 0) throw bad();
   const id = runId(o['run_id']);
@@ -439,6 +476,7 @@ export function parseResult(
     tokens_charged: tokens,
     outcome: outcomeOf(ctx.kind, o['outcome']),
     ended_at: iso(o['ended_at']),
+    ...(staged ? { pending_sha256: hex64(o['pending_sha256']) } : {}),
     self_sha256: hex64(o['self_sha256']),
   };
   return Object.freeze(rec);
@@ -451,7 +489,12 @@ export function renderResult(
   if (!isObj(i)) throw regErr('input');
   // 输入键集严格;固定字段(run_id / start_sha256)放在最后,调用方塞同名键也盖不掉
   try {
-    exactKeys(i as Record<string, unknown>, ['terminal', 'tokens_charged', 'outcome', 'ended_at']);
+    exactKeys(
+      i as Record<string, unknown>,
+      'pending_sha256' in i
+        ? ['terminal', 'tokens_charged', 'outcome', 'ended_at', 'pending_sha256']
+        : ['terminal', 'tokens_charged', 'outcome', 'ended_at'],
+    );
   } catch {
     throw regErr('input');
   }
@@ -551,7 +594,9 @@ export function renderScan(
 // ---------------------------------------------------------------- verdict
 const outcomePasses = (kind: AttemptKind, o: unknown): boolean => {
   if (!isObj(o)) return false;
-  if (kind === 'build') return o['published'] === true && o['failed_ratio_ok'] === true;
+  // 已发布形状与暂存形状(§20.13 第 2 条)各按两布尔全真判;形状在解析时已按键集严格区分
+  if (kind === 'build')
+    return (o['published'] === true || o['staged'] === true) && o['failed_ratio_ok'] === true;
   // MUTATION-ANCHOR: M-WIRE-REG-SYNTH-VERDICT(合成批 outcome 判定放宽 / 漏判 -> 笛卡尔恰一种组合通过的用例红)
   if (kind === 'judge_quality') return o['passed'] === true && o['accepted'] === true;
   if (kind === 'smoke') return o['round_trip_ok'] === true;

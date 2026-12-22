@@ -8,16 +8,17 @@
  */
 import * as path from 'node:path';
 import {
+  RSI_CALIB_REPORT_FILE,
   RSI_FAIL_CLOSED_REASONS,
   RsiAutoSchema,
   type RsiFailClosedReason,
 } from '../../contracts/rsi.js';
 import { runGitClosed } from '../../io/exec.js';
 import { getRealHome } from '../../io/paths.js';
-import { lstat, readFileSafe } from '../../io/read-fs.js';
+import { lstat, readFileSafe, statDirSafe } from '../../io/read-fs.js';
 import { CANARY_FILES } from '../canary/files.js';
 import { loadRsiConfig, type RsiOffReason } from '../config.js';
-import { RSI_FILE_OWNER, rsiDirReadonly } from '../lock-read.js';
+import { RSI_DIR_OWNER, RSI_FILE_OWNER, rsiDirReadonly } from '../lock-read.js';
 import { makeGitReadonly, type GitSpawn } from '../personal/read/git-readonly.js';
 import { makeHomeReadPort } from '../personal/read/home-reads.js';
 import { unwiredRecordedRead } from '../personal/read/recorded-port.js';
@@ -182,6 +183,18 @@ export async function productionAutoPorts(
     view: () => fixed('auto-view.json'),
     markers,
     audit: () => fixed('audit.jsonl'),
+    // 子目录也要是安全目录(符号链接等 = 读不出);缺失 = 没生成过
+    async calibration() {
+      if (io === null) return { kind: 'absent' };
+      const d = await rsiDirReadonly(io);
+      if (d.kind === 'missing') return { kind: 'absent' };
+      if (d.kind === 'unsafe') return { kind: 'unreadable' };
+      const sub = await statDirSafe(path.join(d.dir, path.dirname(RSI_CALIB_REPORT_FILE)), {
+        owner: RSI_DIR_OWNER,
+      });
+      if (sub.kind === 'missing') return { kind: 'absent' };
+      return sub.kind === 'unsafe' ? { kind: 'unreadable' } : fixed(RSI_CALIB_REPORT_FILE);
+    },
     // 压缩文件必须严格 UTF-8 解码(与存储核 `parseCompactionBytes` 同一口径):非法字节序列 = 读不出,不静默替换后放行
     async compaction() {
       try {
