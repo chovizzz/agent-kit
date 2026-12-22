@@ -259,8 +259,8 @@ describe('B 写入方:锁与来源', () => {
           ...ctx.lock,
           assertHeld: async () => {
             if (n++ === k) {
-              // `withRealHome` 内 `e.home` 按真实 HOME 保护,`fx` 写口会拒删(抛错 = 锁根本没丢,用例空过):删的这一下换掉记号
-              vi.stubEnv('KIT_REAL_HOME_OVERRIDE', e.w.s.rsi);
+              // `withRealHome` 内 `fx` 写根是「真实 HOME」的上级,写口会拒删(抛错 = 锁根本没丢,用例空过):删的这一下撤掉记号
+              vi.unstubAllEnvs();
               try {
                 await remove(e.w.s.f.fx, lockPath);
               } finally {
