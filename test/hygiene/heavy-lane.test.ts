@@ -140,7 +140,8 @@ export function raisesTimeout(source: string): boolean {
     /\}, (\d[\d_]*)\)/g,
     /(?:testTimeout|hookTimeout): (\d[\d_]*)/g,
     /\{ timeout: (\d[\d_]*) \}/g,
-    /\n\s*(\d[\d_]*),?\n\s*\);/g,
+    // 多行调用里独占一行的末位实参(行首 = 文件开头或换行之后)
+    /^[ \t]*(\d[\d_]*),?\n\s*\);/gm,
   ];
   return forms.some((re) =>
     [...source.matchAll(re)].some((m) => Number((m[1] as string).replaceAll('_', '')) > DEFAULT_MS),

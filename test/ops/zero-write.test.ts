@@ -4,7 +4,7 @@ import { runSync } from '../../src/io/exec.js';
 import { readText } from '../../src/io/read-fs.js';
 import * as safe from '../../src/io/safe-fs.js';
 import { GIT_NO_AUTO_ARGS, GIT_NO_AUTO_CONFIG } from '../helpers/git-quiet.js';
-import { REPO_ROOT } from '../helpers/tmp.js';
+import { makeTempDir, REPO_ROOT } from '../helpers/tmp.js';
 import { makeFixture, runMain, runNode } from './helpers.js';
 import type { Fixture } from './helpers.js';
 
@@ -583,8 +583,11 @@ describe('adapter 元数据取并集(合成 managed-targets.json,L-4)', () => {
 });
 
 describe('自检(--selftest)与真实仓库清单', () => {
-  it('--selftest 全部 28 项符合预期(检测器会红也会绿)', () => {
-    const r = runMain(['--selftest', '--tmp', path.join(REPO_ROOT, '.state', 'test-tmp')]);
+  it('--selftest 全部 28 项符合预期(检测器会红也会绿)', async () => {
+    // 自检的合成仓库放在 KIT_TMP 下(仓库外):放在本仓库的 .state 里时,每轮前后的 git status 会扫整个检出,
+    // 既慢(28 项 × 2 次),又会把并行用例对检出的写入算进来
+    const { dir } = await makeTempDir('zw-selftest-');
+    const r = runMain(['--selftest', '--tmp', dir]);
     expect(r.stdout).not.toContain('FAIL');
     expect(r.stdout).toMatch(/selftest: 28\/28/);
     expect(r.status).toBe(0);

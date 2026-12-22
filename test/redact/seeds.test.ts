@@ -8,6 +8,7 @@ import {
   selftestRedactor,
   SEED,
 } from '../../src/redact/index.js';
+import type { SelftestResult } from '../../src/redact/selftest.js';
 import { SEED_CATEGORIES } from '../../src/redact/seeds.js';
 import { readText } from '../../src/io/read-fs.js';
 import { REPO_ROOT } from '../helpers/tmp.js';
@@ -144,6 +145,10 @@ describe('A3:变异自检', () => {
     }
   });
 
+  // 变异自检是确定性的(固定 seed)且是本文件最贵的计算:两条用例对同一份输出断言,只算一次
+  let mutated: SelftestResult | undefined;
+  const mutateRun = (): SelftestResult => (mutated ??= runSelftest({ mutate: true }));
+
   it('变异自检本身有效:禁用 prefix_sk 后 plain.real.sk 与前缀种子确实变红', () => {
     const r = selftestRedactor(['prefix_sk']);
     const s = seeds.find((x) => x.id === 'plain.prefix.sk');
@@ -153,14 +158,14 @@ describe('A3:变异自检', () => {
   });
 
   it('--selftest --mutate 退出 0', () => {
-    const res = runSelftest({ mutate: true });
+    const res = mutateRun();
     expect(res.lines.filter((l) => l.startsWith('FAIL'))).toEqual([]);
     expect(res.exitCode).toBe(ExitCode.OK);
     expect(res.lines.join('\n')).toMatch(/mutation killed: (\d+)\/\1\b/);
   });
 
   it('selftest 输出里不含任何种子内容', () => {
-    const out = runSelftest({ mutate: true }).lines.join('\n');
+    const out = mutateRun().lines.join('\n');
     for (const s of buildSeeds())
       for (const n of s.needles) expect(out.includes(n), s.id).toBe(false);
   });

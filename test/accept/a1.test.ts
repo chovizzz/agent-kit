@@ -49,6 +49,10 @@ async function setup(mode: string): Promise<{ fx: Fx; cli: string }> {
 const a1 = (fx: Fx, cli: string) =>
   runScript('a1-determinism.sh', ['--root', fx.root, '--cli', cli], fx.env());
 
+// 脚本只把长于 3 个字符的禁用串打成「禁用串」,恰为 3 个字符的原样打印(如用户名 3 个字符的机器)。
+// user 模式的 out/ 里只有用户名这一个禁用串,两种文案都说明它被抓到
+const USER_HIT = /含 (禁用串|[^\s(]{3})\(/;
+
 describe('A1 确定性', () => {
   it('确定性的构建 => 退出 0(正向控制),且做了 5 次构建', async () => {
     const { fx, cli } = await setup('ok');
@@ -63,13 +67,13 @@ describe('A1 确定性', () => {
     ['cwd', '树哈希不一致'],
     ['ts', '时间戳'],
     ['abs', '禁用串'],
-    ['user', '禁用串'],
+    ['user', USER_HIT],
     ['home', '禁用串'],
-  ])('故意制造不确定性:%s => 退出 1', async (mode, msg) => {
+  ] as [string, string | RegExp][])('故意制造不确定性:%s => 退出 1', async (mode, msg) => {
     const { fx, cli } = await setup(mode);
     const r = a1(fx, cli);
     expect(r.status, r.stdout).toBe(1);
-    expect(r.stdout).toContain(msg);
+    expect(r.stdout).toMatch(msg);
   });
   it.each([
     ['ts-slash', 'YYYY/MM/DD'],

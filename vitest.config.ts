@@ -53,6 +53,7 @@ export const HEAVY_TEST_FILES: readonly string[] = [
   'test/rsi/calib/interval-mn.test.ts',
   'test/rsi/calib/interval-props.test.ts',
   'test/rsi/calib/interval.test.ts',
+  'test/redact/seeds.test.ts',
   // 断言墙钟或内部时间预算(2s 退出、redact 超时等),对争用最敏感
   'test/build/phase-seams-dist.test.ts',
   'test/build/release-digest.test.ts',

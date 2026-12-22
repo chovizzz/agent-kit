@@ -15,6 +15,8 @@
    没有做成 1 个 worker:全串行会让 CI(4 核,30 分钟上限)与 A12(单次全量 20 分钟上限)逼近总时限。
 2. `test/rsi/closure-util.ts` 按「路径 + 源码文本 + 口径」缓存解析结果,闭包类断言不再反复解析同一批文件。
 3. `test/rsi/calib/` 缓存重复的区间计算,参照侧正态尾改查表。
+4. `test/redact/seeds` 的变异自检(固定 seed,确定性)两条用例共用一次计算。
+5. `test/ops/zero-write` 的 `--selftest` 把合成仓库放在 KIT_TMP 下。原先放在本仓库 `.state/test-tmp` 里,自检每轮前后的 `git status --untracked-files=all` 会扫整个检出,19 次运行、每轮前后各一次,合计数十次;并行用例对检出的写入也会混进这项比较。
 
 ## 根因分类
 
@@ -70,6 +72,7 @@
 | rsi/calib/interval-mn.test.ts         | CPU 统计 | 17s / 20s       |     |
 | rsi/calib/interval-props.test.ts      | CPU 统计 | 100s / 120s     |     |
 | rsi/calib/interval.test.ts            | CPU 统计 | 32s / 20s       | 2   |
+| redact/seeds.test.ts                  | CPU 统计 | 26s / 20s       | 1   |
 | build/phase-seams-dist.test.ts        | 墙钟断言 | 21s / 300s      | 1   |
 | build/release-digest.test.ts          | 墙钟断言 | 20s / 20s       | 1   |
 | commands/promote-rsi-gate.test.ts     | 墙钟断言 | 14s / 20s       |     |
@@ -79,14 +82,23 @@
 
 同一取样里最慢用例超过自身超时 30%、未红且不到 80% 的文件(括号内为 秒/超时秒)。移走重文件后主车道争用变小;这些里再出超时红,就移进重车道。
 
-lint/zero-net-update(15/20)、rsi/d3f/no-trigger-guard(14/20)、redact/seeds(14/20)、commands/b5d-staged(14/20)、rsi/b5c-engine(167/240)、hygiene/no-host-names(13/20)、rsi/store/compactor(81/120)、sync/safe(13/20)、build/release-tag(13/20)、commands/promote-frozen(12/20)、readers/pi/pi-reader(11/20)、rsi/l0-collect-read(69/120)、rsi/b5c-rework(10/20)、commands/retire(11/20)、reflect/gc-personal-ancestors(10/20)、guards/g3(10/20)、doctor/safety(10/20)、sync/snapshot(10/20)、seeds/seeds(10/20)、rsi/l0-crash-matrix(155/300)、rsi/asm/a-closure-util(10/20)、rsi/a4-session(10/20)、update/tar(9/20)、rsi/store/ledger-plan(9/20)、rsi/jv1-host-ingest(9/20)、guards/jv1-host-path-guard(9/20)、ops/zero-write-args(9/20)、guards/path-guard(9/20)、ops/zero-write-b20(9/20)、accept/a2(9/20)、rsi/personal/judge-closure(9/20)、guards/g2(8/20)、rsi/d1a/inert(133/300)、rsi/d1a/near-corpus(8/20)、reflect/before-write(8/20)、reflect/backends/no-leak(8/20)、ops/inventory-refresh(125/300)、io/safe-fs-audit(8/20)、rsi/d3d/ed1-lint-rescan(124/300)、guards/g4(8/20)、build/release-acceptance-ci(8/20)、update/autosync(8/20)、reflect/evidence-prompt(7/20)、guards/calibration(70/180)、commands/wiring(7/20)、rsi/l0-write-faults(67/180)、rsi/l0-closure(7/20)、reflect/backends/cli-backends(7/20)、redact/repo-scan(7/20)、ops/zero-write-exit-decl(7/20)、guards/n4-self-reported-t2(7/20)、commands/r5-e2e(7/20)、update/worker(6/20)、rsi/d4/d4-closure(6/20)、commands/promote-adopt(6/20)、build/write(6/20)、accept/a15(6/20)、rsi/l0-full-scan-4001(100/300)、guards/a4-provenance(6/20)、accept/a4(6/20)、update/provenance-tuf(6/20)、rsi/b5b-confirm-proc(38/120)、rsi/b5-zero-write(6/20)、judge/run(6/20)、accept/entry(6/20)、rsi/stage/c1-inert(92/300)、ops/snapshot(6/20)、io/llm-exec(6/20)、guards/n4-path-guard(6/20)、rsi/taint(89/300)、rsi/d3nf/near-freeze-rule(89/300)、redact/cmd(6/20)、commands/judge(6/20)
+lint/zero-net-update(15/20)、rsi/d3f/no-trigger-guard(14/20)、commands/b5d-staged(14/20)、rsi/b5c-engine(167/240)、hygiene/no-host-names(13/20)、rsi/store/compactor(81/120)、sync/safe(13/20)、build/release-tag(13/20)、commands/promote-frozen(12/20)、readers/pi/pi-reader(11/20)、rsi/l0-collect-read(69/120)、rsi/b5c-rework(10/20)、commands/retire(11/20)、reflect/gc-personal-ancestors(10/20)、guards/g3(10/20)、doctor/safety(10/20)、sync/snapshot(10/20)、seeds/seeds(10/20)、rsi/l0-crash-matrix(155/300)、rsi/asm/a-closure-util(10/20)、rsi/a4-session(10/20)、update/tar(9/20)、rsi/store/ledger-plan(9/20)、rsi/jv1-host-ingest(9/20)、guards/jv1-host-path-guard(9/20)、ops/zero-write-args(9/20)、guards/path-guard(9/20)、ops/zero-write-b20(9/20)、accept/a2(9/20)、rsi/personal/judge-closure(9/20)、guards/g2(8/20)、rsi/d1a/inert(133/300)、rsi/d1a/near-corpus(8/20)、reflect/before-write(8/20)、reflect/backends/no-leak(8/20)、ops/inventory-refresh(125/300)、io/safe-fs-audit(8/20)、rsi/d3d/ed1-lint-rescan(124/300)、guards/g4(8/20)、build/release-acceptance-ci(8/20)、update/autosync(8/20)、reflect/evidence-prompt(7/20)、guards/calibration(70/180)、commands/wiring(7/20)、rsi/l0-write-faults(67/180)、rsi/l0-closure(7/20)、reflect/backends/cli-backends(7/20)、redact/repo-scan(7/20)、ops/zero-write-exit-decl(7/20)、guards/n4-self-reported-t2(7/20)、commands/r5-e2e(7/20)、update/worker(6/20)、rsi/d4/d4-closure(6/20)、commands/promote-adopt(6/20)、build/write(6/20)、accept/a15(6/20)、rsi/l0-full-scan-4001(100/300)、guards/a4-provenance(6/20)、accept/a4(6/20)、update/provenance-tuf(6/20)、rsi/b5b-confirm-proc(38/120)、rsi/b5-zero-write(6/20)、judge/run(6/20)、accept/entry(6/20)、rsi/stage/c1-inert(92/300)、ops/snapshot(6/20)、io/llm-exec(6/20)、guards/n4-path-guard(6/20)、rsi/taint(89/300)、rsi/d3nf/near-freeze-rule(89/300)、redact/cmd(6/20)、commands/judge(6/20)
 
 ## 名单解决不了的项
 
-| 项                                        | 现象                                                               | 建议                                      |
-| ----------------------------------------- | ------------------------------------------------------------------ | ----------------------------------------- |
-| rsi/a3-dist「stdin 永不关闭时 2s 内退出」 | 超订时 2038ms,超线 38ms                                            | 断言的是产品时限;机器外部负载下仍可能红   |
-| commands/promote-rsi-gate 锁复核          | redact 内部时间预算超时(REDACT_FAIL_CLOSED reasons timeout)        | 预算在 src;要改需单独立项                 |
-| commands/calibrate 零写入钩子             | 比对真实 HOME 目录清单,别的进程写 HOME 就红                        | 与耗时无关;应改为只比受管路径             |
-| ops/zero-write --selftest                 | 超订时 28 项未全部符合                                             | 重车道后复看;仍红则按静置时长问题单独立项 |
-| rsi/calib/interval-exact C1 90% / 95%     | 被测实现 2×20000 次置换 × 上百网格点,空闲机约占 20s 超时的一半以上 | 置换次数不降;要根治需在 src 做 p(k) 缓存  |
+| 项                                        | 现象                                                                                  | 建议                                                    |
+| ----------------------------------------- | ------------------------------------------------------------------------------------- | ------------------------------------------------------- |
+| rsi/a3-dist「stdin 永不关闭时 2s 内退出」 | 超订时 2038ms,超线 38ms                                                               | 断言的是产品时限;机器外部负载下仍可能红                 |
+| commands/promote-rsi-gate 锁复核          | redact 内部时间预算超时(REDACT_FAIL_CLOSED reasons timeout)                           | 预算在 src;要改需单独立项                               |
+| commands/calibrate 零写入钩子             | 比对真实 HOME 目录清单,别的进程写 HOME 就红                                           | 与耗时无关;应改为只比受管路径                           |
+| ops/zero-write --selftest                 | 子进程被 `test/ops/helpers.ts` 的 60s spawn 上限杀掉,输出停在半截(不是检测项判错)     | 先看第 5 条改动后的耗时;仍超 60s 再查每轮的 `ps -axeww` |
+| rsi/b5c-salvage「暂存 run 超过 5000」     | 用例里逐个建 4999 个目录再跑 3 次 purge,超订时超过 120s                               | 未拆分耗时,没有改                                       |
+| commands/calibrate 两条多世界用例         | 每个世界都是真 git 提交,单条约 200s,超订时超过 240s                                   | 未改                                                    |
+| 超时后的连带红(如 calibrate 的 ENOTEMPTY) | vitest 判超时后不会中止用例体,它继续建仓库;下一条用例的清理删目录时目录里又出现新文件 | 先消除前面的超时,连带红随之消失                         |
+| rsi/calib/interval-exact C1 90% / 95%     | 被测实现 2×20000 次置换 × 上百网格点,空闲机约占 20s 超时的一半以上                    | 置换次数不降;要根治需在 src 做 p(k) 缓存                |
+
+## 验证队列层面的建议
+
+在同时跑着约 6 个其他作业的执行机上,重车道以 2 个 worker 单独跑,名单里的文件照样超时;同一批文件在改动前的主线普查里也是红的。套件内部的分组只能消除套件自身的争用,机器整体超订时 20s 默认超时挡不住。
+
+建议在队列层面处理:全量 vitest 作业只在 load1 / 核数 低于 0.5 的机器上开跑,开跑前达不到就排队等;一台机器同一时刻只跑一份全量 vitest。这一条要在队列工具里实现,本仓库改不了。
