@@ -1,5 +1,6 @@
+import https from 'node:https';
 import net from 'node:net';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createHttpTransport } from '../../src/adapters/http-transport.js';
 import { TransportError } from '../../src/ports/http.js';
 import type { HttpTransport, WireRequest } from '../../src/ports/http.js';
@@ -39,6 +40,7 @@ afterEach(async () => {
 /** 原始 TCP 桩:接受连接后按 `onConn` 处理;记录收到的全部字节。 */
 async function rawServer(
   onConn: (s: net.Socket) => void,
+  host: string = LOOP,
 ): Promise<{ origin: (scheme: string) => string; bytes: () => Buffer; conns: () => number }> {
   const got: Buffer[] = [];
   let conns = 0;
@@ -50,10 +52,10 @@ async function rawServer(
     onConn(s);
   });
   raws.push(srv);
-  await new Promise<void>((r) => srv.listen(0, LOOP, () => r()));
+  await new Promise<void>((r) => srv.listen(0, host, () => r()));
   const port = (srv.address() as net.AddressInfo).port;
   return {
-    origin: (scheme) => `${scheme}://${LOOP}:${port}`,
+    origin: (scheme) => `${scheme}://${host}:${port}`,
     bytes: () => Buffer.concat(got),
     conns: () => conns,
   };
@@ -165,6 +167,44 @@ describe('传输层:界后失败 = 可能已写出(fail-closed)', () => {
       }),
     );
     expect([e.kind, e.notSent]).toEqual(['body_too_large', false]);
+  });
+});
+
+/** 结局收成纯数据再断言:成功与非 TransportError 也落到 AssertionError 上。 */
+const outcomeOf = (p: Promise<unknown>): Promise<unknown> =>
+  p.then(
+    () => 'resolved',
+    (e: unknown) => (e instanceof TransportError ? [e.kind, e.notSent] : ['other', String(e)]),
+  );
+
+describe('传输层:未发出只限 network 且界前(M-NETGUARD-TRANSPORT-NETWORK-ONLY / CONNECTED-SOCKET)', () => {
+  // body_too_large 只在响应回调里产生(必在连上之后),界前不可能出现,故只覆盖 aborted
+  it('TCP 已连上、TLS 握手未完成时 abort:aborted,notSent = false', async () => {
+    let gotHello = (): void => undefined;
+    const hello = new Promise<void>((r) => (gotHello = r));
+    const s = await rawServer((sock) => sock.once('data', () => gotHello()), 'localhost'); // 永不回应握手
+    const ac = new AbortController();
+    const out = outcomeOf(post(s.origin('https'), ac.signal));
+    await hello;
+    ac.abort();
+    expect(await out).toEqual(['aborted', false]);
+    expect(s.bytes().toString('latin1')).not.toContain(MARKER); // 确实停在界前
+  });
+  it('拿到的套接字已连接完成(复用形态):随后的网络失败 notSent = false', async () => {
+    const s = await rawServer((sock) => sock.once('data', () => sock.destroy()), 'localhost');
+    const origin = s.origin('https');
+    const sock = net.connect({ host: 'localhost', port: Number(new URL(origin).port) });
+    rawSocks.add(sock);
+    await new Promise<void>((r, j) => sock.once('connect', () => r()).once('error', j));
+    // 传输层自建 keepAlive:false 的 Agent、无注入口:从原型上把已连上的套接字交给它
+    const spy = vi.spyOn(https.Agent.prototype, 'createConnection').mockReturnValue(sock);
+    try {
+      expect(await outcomeOf(post(origin))).toEqual(['network', false]);
+      expect(spy).toHaveBeenCalledTimes(1);
+      expect(s.bytes().toString('latin1')).toContain(MARKER); // 请求体确已到达对端
+    } finally {
+      spy.mockRestore();
+    }
   });
 });
 
