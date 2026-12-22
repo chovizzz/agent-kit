@@ -242,13 +242,16 @@ describe('估算上界与真实调用同源(逐字节;真实请求经生产组�
       },
     };
     installSeams(cli, 'gateway', counts, transport);
-    const endpoint = 'http://127.0.0.1:9';
+    const endpoint = 'https://gw.example.test';
     (cli.host as { env: unknown }).env = { KW_TEST_ENDPOINT: endpoint, KW_TEST_API_KEY: KEY };
     const base = await realCfg(cli, 'gateway', endpoint);
     const cfg: ValidatedConfig = {
       ...base,
       project: { ...base.project, entity_types: CFG.entity_types },
-      egress: { ...base.egress, statement_types: CFG.statement_types },
+      egress: {
+        ...base.egress,
+        statement_types: [...CFG.statement_types] as typeof base.egress.statement_types,
+      },
       model: {
         ...base.model,
         budget: {
