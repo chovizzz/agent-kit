@@ -129,6 +129,7 @@ describe('误生效率与检出率(同一函数)', () => {
       config: CFG,
     });
     expect(r.reps).toBe(100);
+    expect([r.rate, r.cp_upper]).toEqual([r.adopted / 100, clopperPearsonUpper(r.adopted, 100)]);
     expect(r.cp_upper, `adopted=${r.adopted}`).toBeLessThanOrEqual(RSI_CALIB_FALSE_ADOPT_MAX);
   });
 
@@ -143,6 +144,7 @@ describe('误生效率与检出率(同一函数)', () => {
     const lower = 1 - clopperPearsonUpper(r.reps - r.adopted, r.reps);
     expect(lower, `adopted=${r.adopted}`).toBeGreaterThanOrEqual(0.5);
     expect(r.adopted_reps.length).toBe(r.adopted);
+    expect([r.rate, r.cp_upper]).toEqual([r.adopted / 20, clopperPearsonUpper(r.adopted, 20)]);
   });
 
   it('对照组与处理组是同一份数据 → 不生效', () => {

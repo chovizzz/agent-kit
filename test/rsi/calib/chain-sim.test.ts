@@ -12,13 +12,15 @@ import {
   protectiveEvidence,
   runChain,
   stageStrata,
+  staticOutcome,
   staticStrata,
   summarizeChain,
   type ChainOutcome,
 } from '../../../src/rsi/calib/chain-sim.js';
 import { generateSessions, type GenSpec } from '../../../src/rsi/calib/generate.js';
-import { nullSpec } from '../../../src/rsi/calib/null-sim.js';
+import { clopperPearsonUpper, nullSpec } from '../../../src/rsi/calib/null-sim.js';
 import { DEFAULT_SIM_CONFIG, simDecide } from '../../../src/rsi/calib/sim-decide.js';
+import type { MonitorCause, MonitorDecision } from '../../../src/rsi/calib/sim-monitor.js';
 import { EFFECTIVE_SPEC, SIM_PERMS, effectiveSessions } from './sim-fixtures.js';
 
 const LOOSE = {
@@ -47,13 +49,18 @@ describe('汇总口径', () => {
   it('回滚比例的分母是全部生效候选(含留出阶段回滚与到期),不只是进了 stable 的', () => {
     const s = summarizeChain([
       'adopted_expired',
+      'adopted_rolled_back',
+      'adopted_pending',
       'stable_rolled_back',
+      'stable_chart_rolled_back',
       'stable_survived',
       'canary_no_adopt',
       'canary_harm',
     ]);
-    expect([s.reps, s.adopted, s.stable, s.rolled_back, s.canary_harm]).toEqual([5, 3, 2, 1, 1]);
-    expect(s.rollback_share).toBeCloseTo(1 / 3, 12);
+    expect([s.reps, s.adopted, s.stable, s.rolled_back, s.canary_harm]).toEqual([8, 6, 3, 1, 1]);
+    expect(s.chart_rolled_back).toBe(1);
+    expect(s.rollback_share).toBeCloseTo(1 / 6, 12);
+    expect(s.cp_upper).toBe(clopperPearsonUpper(6, 8));
   });
 
   it('没有生效候选时回滚比例为 null', () => {
@@ -68,22 +75,59 @@ describe('汇总口径', () => {
       'adopted_expired',
       'adopted_pending',
       'stable_rolled_back',
+      'stable_chart_rolled_back',
       'stable_survived',
     );
     const out = fc.check(
       fc.property(fc.array(outcome, { minLength: 1, maxLength: 40 }), (xs) => {
         const s = summarizeChain(xs);
+        const adopted = xs.filter((x) => !x.startsWith('canary_')).length;
+        const rolled = xs.filter((x) => x === 'stable_rolled_back').length;
+        expect([s.adopted, s.rolled_back]).toEqual([adopted, rolled]);
+        expect(s.rollback_share).toBe(adopted === 0 ? null : rolled / adopted);
         expect(s.rolled_back).toBeLessThanOrEqual(s.stable);
         expect(s.stable).toBeLessThanOrEqual(s.adopted);
         expect(s.adopted).toBeLessThanOrEqual(s.reps);
-        if (s.adopted > 0) {
-          expect(s.rollback_share).toBeGreaterThanOrEqual(0);
-          expect(s.rollback_share).toBeLessThanOrEqual(1);
-        }
       }),
       { seed: 20261222, numRuns: 100 },
     );
     expect(out.failed, fc.defaultReportMessage(out) ?? '').toBe(false);
+  });
+});
+
+describe('静态监视结果归类(R21-7.12:只有监视期内的回滚进分子)', () => {
+  const decision = (...causes: Array<MonitorCause | null>): MonitorDecision => ({
+    seed: 's',
+    agents: causes.map((cause, i) => ({
+      agent: i === 0 ? ('claude' as const) : ('pi' as const),
+      rolled_back: cause !== null,
+      cause,
+      harm_looks: 1,
+      chart_armed: true,
+    })),
+    rolled_back: causes.some((c) => c !== null),
+  });
+  const harm: MonitorCause = {
+    kind: 'harm',
+    metric: 'c1',
+    look_k: 1,
+    post_sessions: 100,
+    lower: 1.2,
+    boundary: 0.01,
+  };
+  const chart: MonitorCause = {
+    kind: 'chart',
+    metric: 'c1',
+    post_index: 150,
+    window_sum: 60,
+    threshold: 50,
+  };
+
+  it('监视期内检出伤害 → 进分子;监视期正常、之后控制图越限 → 单列;都没有 → 存活', () => {
+    expect(staticOutcome(decision(harm, null))).toBe('stable_rolled_back');
+    expect(staticOutcome(decision(chart, harm))).toBe('stable_rolled_back');
+    expect(staticOutcome(decision(null, chart))).toBe('stable_chart_rolled_back');
+    expect(staticOutcome(decision(null, null))).toBe('stable_survived');
   });
 });
 
@@ -159,6 +203,32 @@ describe('留出阶段(R21-7.5)', () => {
     });
     expect(r.outcome).toBe('expired');
     expect(r.failed.length).toBeGreaterThan(0);
+  });
+
+  it('到期时的会话数停在上限处,不把之后的会话算进去', () => {
+    const sessions = holdoutData(nullSpec(EFFECTIVE_SPEC), 'chain:cap');
+    const r = evaluateHoldout({
+      sessions,
+      random: seededRandom('chain:cap'),
+      c4Bytes: 500,
+      config: { permutations: SIM_PERMS, maxPerArm: 40, minSessionsPerArm: 121 },
+    });
+    expect(r.outcome).toBe('expired');
+    const prefix = sessions.slice(0, r.sessions_used);
+    expect(prefix.filter((s) => s.arm === 'treat').length).toBe(40);
+    expect(r.sessions_used).toBeLessThan(sessions.length);
+  });
+
+  it('非法样本门槛在覆盖前就被拒绝', () => {
+    for (const minSessionsPerArm of [Number.NaN, -1, 0, 1.5])
+      expect(() =>
+        evaluateHoldout({
+          sessions: holdoutData(nullSpec(EFFECTIVE_SPEC), 'chain:cfg'),
+          random: seededRandom('chain:cfg'),
+          c4Bytes: 500,
+          config: { permutations: SIM_PERMS, minSessionsPerArm },
+        }),
+      ).toThrow(RangeError);
   });
 
   it('放宽界限 → stable,且只在留出组达到门槛之后', () => {

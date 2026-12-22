@@ -9,7 +9,8 @@
  *    状态机文字「留出组到上限(120 会话)」是另一种读法,需要 `simDecide` 支持「按对照组计上限」,本模块不另写序贯。`adoptedConfig` 可做敏感性分析。
  *  - 静态阶段 = `simMonitor`:转后 = 全部注入;转前缺省 = 此前两阶段的全部会话(含注入的,R21-8.4「转前 vs 转后」);
  *    `monitorBaseline: 'uninjected_pre'` 只取此前未注入的会话(敏感性分析)。
- *  - 回滚比例 = 在 stable 监视期被回滚的候选 / 注入阶段生效的候选(R21-7.12);留出阶段的回滚与到期单独计数,不进分子。
+ *  - 回滚比例 = 在 stable 监视期被回滚的候选 / 注入阶段生效的候选(R21-7.12);监视期 = 伤害检出(R21-8.4①)那一段。监视期结束后的控制图回滚(R21-8.7)、
+ *    留出阶段的回滚与到期都单独计数,不进分子。
  * 模型边界:见块 d 的 `SIM_MODEL_BOUNDARIES`;另不模拟 90 天日历上限。
  */
 import type { AnalysisRandom } from '../analysis/rng.js';
@@ -32,6 +33,7 @@ import {
   DEFAULT_MONITOR_CONFIG,
   simMonitor,
   type MonitorConfig,
+  type MonitorDecision,
   type MonitorSession,
 } from './sim-monitor.js';
 import { SIM_AGENTS, type SimSession } from './sim-types.js';
@@ -118,6 +120,13 @@ export function evaluateHoldout(input: {
   config?: Partial<SimConfig>;
 }): HoldoutResult {
   const cfg = mergeConfig(input.config);
+  // 下面要覆盖 minSessionsPerArm,所以先让块 d 校验一遍调用者给的原始配置(空会话,不做任何计算)
+  simDecide({
+    sessions: [],
+    random: input.random,
+    c4Bytes: input.c4Bytes,
+    ...(input.config === undefined ? {} : { config: input.config }),
+  });
   const harmRun = simDecide({
     sessions: input.sessions,
     random: input.random,
@@ -151,11 +160,9 @@ export function evaluateHoldout(input: {
       sessions_used: harmRun.harm_trace.at(-1)?.n ?? 0,
       failed: [],
     };
-  return {
-    outcome: harmRun.cap_reached ? 'expired' : 'pending',
-    sessions_used: input.sessions.length,
-    failed,
-  };
+  if (!harmRun.cap_reached)
+    return { outcome: 'pending', sessions_used: input.sessions.length, failed };
+  return { outcome: 'expired', sessions_used: harmRun.harm_trace.at(-1)?.n ?? 0, failed };
 }
 
 /** 按权重把 `total` 个名额分给各项(最大余数法:合计恰为 `total`,每项与精确份额差 < 1;余数相同取靠前者) */
@@ -200,7 +207,17 @@ export type ChainOutcome =
   | 'adopted_expired'
   | 'adopted_pending'
   | 'stable_rolled_back'
+  | 'stable_chart_rolled_back'
   | 'stable_survived';
+
+/** 静态监视结果归类:任一 agent 在监视期内检出伤害 → 进回滚比例分子;只有控制图(监视期之后)越限 → 单列 */
+export function staticOutcome(
+  monitor: MonitorDecision,
+): 'stable_rolled_back' | 'stable_chart_rolled_back' | 'stable_survived' {
+  // MUTATION-ANCHOR: chain_sim_monitor_disabled
+  if (monitor.agents.some((a) => a.cause?.kind === 'harm')) return 'stable_rolled_back';
+  return monitor.rolled_back ? 'stable_chart_rolled_back' : 'stable_survived';
+}
 
 export interface ChainInput {
   /** 注入阶段的生成规格(层与各组人数、各指标发生率与率比) */
@@ -280,8 +297,7 @@ export function runChainCandidate(
     random: stageRandom(random, 'static'),
     ...(input.monitorConfig === undefined ? {} : { config: input.monitorConfig }),
   });
-  // MUTATION-ANCHOR: chain_sim_monitor_disabled
-  return monitor.rolled_back ? 'stable_rolled_back' : 'stable_survived';
+  return staticOutcome(monitor);
 }
 
 export interface ChainSummary {
@@ -295,6 +311,8 @@ export interface ChainSummary {
   stable: number;
   /** stable 监视期内被回滚的候选数 */
   rolled_back: number;
+  /** 监视期之后被控制图回滚的候选数(不进回滚比例) */
+  chart_rolled_back: number;
   /** `rolled_back / adopted`;没有生效候选时为 `null`(不是 0,也不是通过) */
   rollback_share: number | null;
   /** 生效率的单侧 Clopper–Pearson 上界 */
@@ -304,7 +322,8 @@ export interface ChainSummary {
 export function summarizeChain(outcomes: readonly ChainOutcome[]): ChainSummary {
   const n = (o: ChainOutcome): number => outcomes.filter((x) => x === o).length;
   const rolledBack = n('stable_rolled_back');
-  const stable = rolledBack + n('stable_survived');
+  const chartRolledBack = n('stable_chart_rolled_back');
+  const stable = rolledBack + chartRolledBack + n('stable_survived');
   const adoptedRolledBack = n('adopted_rolled_back');
   const expired = n('adopted_expired');
   const pending = n('adopted_pending');
@@ -318,6 +337,7 @@ export function summarizeChain(outcomes: readonly ChainOutcome[]): ChainSummary 
     adopted_pending: pending,
     stable,
     rolled_back: rolledBack,
+    chart_rolled_back: chartRolledBack,
     // MUTATION-ANCHOR: chain_sim_rollback_denominator_wrong
     rollback_share: adopted === 0 ? null : rolledBack / adopted,
     cp_upper: clopperPearsonUpper(adopted, outcomes.length),
