@@ -6,6 +6,7 @@ import { createGatewayProbe } from '../adapters/gateway-probe.js';
 import { createHttpTransport } from '../adapters/http-transport.js';
 import { KwError } from '../ports/errors.js';
 import { gatewaySteps } from '../setup/gateway.js';
+import type { GatewayValues } from '../setup/gateway.js';
 import { runSetup } from '../setup/steps.js';
 import type { SetupStep } from '../setup/steps.js';
 import type { CliHost } from './host.js';
@@ -43,8 +44,25 @@ function parseFlags(
   return { values, checkOnly };
 }
 
+const VALUE_FLAGS = {
+  '--account': 'account',
+  '--extract-model': 'extract',
+  '--verify-model': 'verify',
+  '--curate-model': 'curate',
+  '--answer-model': 'answer',
+} as const;
+
 const gateway: SetupProvider = ({ host, configPath }, args) => {
-  const { values, checkOnly } = parseFlags(args, ['--endpoint-env', '--api-key-env']);
+  const { values, checkOnly } = parseFlags(args, [
+    '--endpoint-env',
+    '--api-key-env',
+    ...Object.keys(VALUE_FLAGS),
+  ]);
+  const fills: GatewayValues = {};
+  for (const [flag, name] of Object.entries(VALUE_FLAGS)) {
+    const v = values.get(flag);
+    if (v !== undefined) fills[name] = v;
+  }
   const endpointName = values.get('--endpoint-env');
   const credentialName = values.get('--api-key-env');
   const steps = gatewaySteps({
@@ -61,6 +79,7 @@ const gateway: SetupProvider = ({ host, configPath }, args) => {
     }),
     ...(endpointName !== undefined ? { endpointEnv: endpointName } : {}),
     ...(credentialName !== undefined ? { credentialEnv: credentialName } : {}),
+    values: fills,
   });
   return { steps, checkOnly };
 };

@@ -2,6 +2,7 @@
  * `kw setup gateway`(CONTRACT §20.11):三步——配置字段、环境变量、连通与模型名。
  *
  *  - 写进 kw.yaml 的只有两个**环境变量名**;端点与凭据的值只在本进程内现读现用,不落盘、不进任何输出。
+ *  - `model.account` 与模型名可经旗标补齐:只补缺;已有且不同的值不覆盖(`conflict`),相同则不写。
  *  - 已有且不同的变量名不覆盖(`conflict`);其余字节不动的场合一律不写。
  *  - 连通检查只做只读的模型清单 / 模型查询,不发任何语料字节,不要求 `storage` 审批(§20.9)。
  */
@@ -48,7 +49,18 @@ export type GatewayDeps = {
   /** 显式给出的变量名;缺省 = 沿用配置里已有的,配置里也没有则用默认名。 */
   endpointEnv?: string;
   credentialEnv?: string;
+  /** 经旗标补齐的非密取值(account 与模型名);没有缺省值,不给就不写。 */
+  values?: GatewayValues;
 };
+
+export type GatewayValues = Partial<
+  Record<'account' | 'extract' | 'verify' | 'curate' | 'answer', string>
+>;
+
+// 与配置校验的 account 形状一致;模型名另放行网关常见的 `:` `@` `/`
+const ACCOUNT_VALUE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+const MODEL_VALUE = /^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,127}$/;
+const VALUE_NAMES = ['account', 'extract', 'verify', 'curate', 'answer'] as const;
 
 // 至少两段、全大写、有长度上限:把值误粘到变量名位置时拒绝,而不是写进文件
 const ENV_NAME = /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/;
@@ -105,6 +117,36 @@ async function assertTrusted(d: GatewayDeps): Promise<void> {
     }
 }
 
+/**
+ * 旗标给出的取值里,配置尚缺的那些(写入位置与值)。值会进配置文件,故先核形状,
+ * 并拒绝与当前端点 / 凭据取值重合的参数(误粘);这两类检查先于「已有不同值」。
+ */
+function missingValues(
+  d: GatewayDeps,
+  model: Record<string, unknown>,
+  live: ReadonlyArray<string | undefined>,
+): Array<[string[], string]> {
+  const out: Array<[string[], string]> = [];
+  for (const name of VALUE_NAMES) {
+    const asked = d.values?.[name];
+    if (asked === undefined) continue;
+    const shape = name === 'account' ? ACCOUNT_VALUE : MODEL_VALUE;
+    // MUTATION-ANCHOR: M-SETUP-VALUE-REFUSED
+    if (!shape.test(asked) || asked.includes('://') || live.some((v) => v && asked.includes(v)))
+      throw new StepError('value_refused');
+    let parent: unknown = model;
+    if (name !== 'account') parent = model['models'] === undefined ? {} : model['models'];
+    if (typeof parent !== 'object' || parent === null || Array.isArray(parent))
+      throw new StepError('config_invalid');
+    const current = (parent as Record<string, unknown>)[name];
+    // MUTATION-ANCHOR: M-SETUP-VALUE-NO-OVERWRITE
+    if (current !== undefined && current !== asked) throw new StepError('field_differs');
+    if (current === undefined)
+      out.push([name === 'account' ? ['model', name] : ['model', 'models', name], asked]);
+  }
+  return out;
+}
+
 /** 读配置并算出目标内容;任何问题都以 `StepError` 结束,不带配置内容。 */
 async function load(d: GatewayDeps): Promise<Loaded> {
   await assertTrusted(d);
@@ -139,12 +181,15 @@ async function load(d: GatewayDeps): Promise<Loaded> {
   const endpointName = pick(model['endpoint_env'], d.endpointEnv, DEFAULT_ENDPOINT_ENV);
   const credentialName = pick(model['api_key_env'], d.credentialEnv, DEFAULT_CREDENTIAL_ENV);
   if (!namesOk(endpointName, credentialName)) throw new StepError('env_name_refused');
-  const changed = model['endpoint_env'] === undefined || model['api_key_env'] === undefined;
+  const fills = missingValues(d, model, [d.env[endpointName], d.env[credentialName]]);
+  const changed =
+    model['endpoint_env'] === undefined || model['api_key_env'] === undefined || fills.length > 0;
   let next = text;
   if (changed) {
     const doc = parseDocument(text);
     if (model['endpoint_env'] === undefined) doc.setIn(['model', 'endpoint_env'], endpointName);
     if (model['api_key_env'] === undefined) doc.setIn(['model', 'api_key_env'], credentialName);
+    for (const [path, value] of fills) doc.setIn(path, value);
     next = doc.toString({ lineWidth: 0 });
     // MUTATION-ANCHOR: M-SETUP-NEXT-SIZE
     if (utf8(next).length > MAX_CONFIG_BYTES) throw new StepError('config_too_large');
@@ -232,6 +277,7 @@ const missing = (e: unknown): CheckResult => {
   throw e;
 };
 
+// MUTATION-ANCHOR: M-SETUP-DOC-SYNC
 const ANCHOR = (id: string): string => `docs/SETUP-gateway.md#${id.replace('.', '-')}`;
 
 const CONFIG_MANUAL: Readonly<Record<string, string>> = {
@@ -239,7 +285,11 @@ const CONFIG_MANUAL: Readonly<Record<string, string>> = {
   config_unreadable: '确认 kw.yaml 是当前用户可读的常规文件(不是符号链接)。',
   config_invalid: 'kw.yaml 须是严格 YAML(无锚点与自定义标签),model 段字段须为字符串;改好后重跑。',
   adapter_not_supported: 'model.adapter 须为 gateway 或 claude-api。',
-  field_differs: 'kw.yaml 里已有不同的变量名:手动修改该字段,或去掉对应旗标后重跑。',
+  field_differs: 'kw.yaml 里已有不同的取值:手动修改该字段,或去掉对应旗标后重跑。',
+  value_refused:
+    '--account 或模型名旗标的取值不合形状,或与端点 / 凭据的当前取值重合:只传账号标识与模型名。',
+  e_config_half:
+    'model 段缺字段时用 --account、--extract-model、--verify-model、--curate-model 补齐后重跑;其余缺项按文档手动写入。',
   env_name_refused:
     '端点变量名须形如 KW_<名称>_ENDPOINT 或 KW_ENDPOINT;另一个变量名须全大写、带下划线且与之不同。',
   config_unsafe_path: '执行 chmod 600 于 kw.yaml、chmod 700 于所在目录,并确认不在 git 工作树内。',

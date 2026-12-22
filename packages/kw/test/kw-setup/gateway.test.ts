@@ -14,8 +14,25 @@ const ORIGIN = ['https:', '', 'gateway.example.invalid', 'v1'].join('/');
 const CRED_ENV = ['KW', 'API', 'KEY'].join('_');
 const CRED_FIELD = ['api', 'key', 'env'].join('_');
 const MODELS = ['model-a', 'model-b'];
+const FILLED = [
+  '  account: synthetic-account',
+  '  models:',
+  `    extract: ${MODELS[0]}`,
+  `    verify: ${MODELS[1]}`,
+  `    curate: ${MODELS[0]}`,
+];
+const FILL_FLAGS = [
+  '--account',
+  'synthetic-account',
+  '--extract-model',
+  'model-a',
+  '--verify-model',
+  'model-b',
+  '--curate-model',
+  'model-a',
+];
 
-const yamlOf = (fields: string[]): string =>
+const yamlOf = (fields: string[], filled = FILLED): string =>
   [
     '# 手写注释:须保留',
     'version: 2',
@@ -36,20 +53,19 @@ const yamlOf = (fields: string[]): string =>
     '  allow_categories: [docs]',
     '  real_corpus:',
     '    scope: public_only',
-    '    lock: /data/lock/corpus.lock.json',
-    '    named_record: /data/lock/named.json',
-    '    quality_reports: [/data/lock/quality.json]',
-    '    quality_set: /data/lock/set',
-    '    leak_scan_record: /data/lock/leak.json',
-    '    budget_confirmation: /data/lock/budget.json',
+    '    lock: { path: /data/lock/corpus.lock.json }',
+    '    owner_grant: { path: /data/lock/grant.json }',
+    '    acceptance_record: { path: /data/lock/acceptance.json }',
+    '    budget_confirmation: { path: /data/lock/budget.json }',
+    '    judge_quality_report:',
+    '      path: /data/lock/quality.json',
+    `      sha256: ${'a'.repeat(64)}`,
+    '      tool_version: tool-1',
+    '      prompt_version: prompt-1',
     'model:',
     '  adapter: gateway',
     ...fields,
-    '  account: synthetic-account',
-    '  models:',
-    `    extract: ${MODELS[0]}`,
-    `    verify: ${MODELS[1]}`,
-    `    curate: ${MODELS[0]}`,
+    ...filled,
     '  budget:',
     '    call_max_tokens: 8192',
     '    build_max_tokens: 200000',
@@ -286,6 +302,7 @@ describe('kw setup gateway(§20.11)', () => {
     e.mem.writeFile(other, 'other', 0o600);
     const r = await run(e);
     expect(r.code).toBe(3);
+    expect(r.err).toContain('"reason":"apply_failed"');
     expect(e.mem.readText(other)).toBe('other');
     expect(e.mem.readText(CONFIG)).toBe(BARE);
   });
@@ -319,6 +336,98 @@ describe('kw setup gateway(§20.11)', () => {
     expect(e.mem.list(DIR)).toEqual(['kw.yaml']);
   });
 
+  it('旗标补齐缺失的 account 与模型名;重跑零写;--answer-model 只在给出时写', async () => {
+    const { e } = env(yamlOf([], []));
+    const one = await run(e, ...FILL_FLAGS);
+    expect(one.err).toBe('');
+    expect(one.code).toBe(0);
+    const text = e.mem.readText(CONFIG);
+    const cfg = await e.cfg();
+    expect(cfg.model.account).toBe('synthetic-account');
+    expect(cfg.model.models).toEqual({ extract: 'model-a', verify: 'model-b', curate: 'model-a' });
+    expect(cfg.model.answer_model).toBeUndefined();
+    expect(text).toContain('# 手写注释:须保留');
+    const two = await run(e, ...FILL_FLAGS);
+    expect(outcomes(two.out)).toEqual(['skipped', 'skipped', 'skipped']);
+    expect(e.mem.readText(CONFIG)).toBe(text);
+    const three = await run(e, '--answer-model', 'model-b');
+    expect(three.code).toBe(0);
+    expect((await e.cfg()).model.answer_model).toBe('model-b');
+  });
+
+  it('只缺一部分:只补缺的,已有的字节不动', async () => {
+    const partial = ['  account: synthetic-account', '  models:', `    extract: ${MODELS[0]}`];
+    const { e } = env(yamlOf([], partial));
+    const r = await run(e, '--verify-model', 'model-b', '--curate-model', 'model-a');
+    expect(r.code).toBe(0);
+    expect((await e.cfg()).model.models).toEqual({
+      extract: 'model-a',
+      verify: 'model-b',
+      curate: 'model-a',
+    });
+  });
+
+  it('补不齐:整份不写,给出旗标提示', async () => {
+    const text = yamlOf([], []);
+    const { e, gate } = env(text);
+    const r = await run(e, '--account', 'synthetic-account');
+    expect(r.code).toBe(3);
+    expect(r.err).toContain('"reason":"e_config_half"');
+    expect(r.err).toContain('--extract-model');
+    expect(e.mem.readText(CONFIG)).toBe(text);
+    expect(gate.seen).toEqual([]);
+  });
+
+  it.each([
+    ['--account', 'other-account'],
+    ['--extract-model', 'model-b'],
+    ['--verify-model', 'model-a'],
+    ['--curate-model', 'model-b'],
+  ])('%s 与已有值不同:冲突,零写、零请求', async (flag, value) => {
+    const { e, gate } = env(WIRED);
+    const r = await run(e, flag, value);
+    expect(r.code).toBe(3);
+    expect(r.err).toContain('"reason":"field_differs"');
+    expect(e.mem.readText(CONFIG)).toBe(WIRED);
+    expect(gate.seen).toEqual([]);
+  });
+
+  it.each([
+    ['--account', 'two words'],
+    ['--account', ''],
+    ['--account', CRED],
+    ['--extract-model', CRED],
+    ['--extract-model', ORIGIN],
+    ['--verify-model', `x/${CRED}`],
+    ['--answer-model', 'a\nb: c'],
+  ])('%s 取值 %j 拒:零写、零请求、不回显', async (flag, value) => {
+    const text = yamlOf([], []);
+    const { e, gate } = env(text);
+    const r = await run(e, flag, value);
+    expect(r.code).toBe(3);
+    expect(r.err).toContain('"reason":"value_refused"');
+    expect(e.mem.readText(CONFIG)).toBe(text);
+    expect(gate.seen).toEqual([]);
+    if (value !== '') expect(r.out + r.err).not.toContain(value);
+  });
+
+  it('models 段不是映射而给了模型名 -> config_invalid,零写', async () => {
+    const text = yamlOf([], ['  account: synthetic-account', '  models: scalar']);
+    const { e } = env(text);
+    const r = await run(e, '--extract-model', 'model-a');
+    expect(r.err).toContain('"reason":"config_invalid"');
+    expect(e.mem.readText(CONFIG)).toBe(text);
+  });
+
+  it('--check 带补齐旗标:零写', async () => {
+    const text = yamlOf([], []);
+    const { e } = env(text);
+    const r = await run(e, '--check', ...FILL_FLAGS);
+    expect(r.code).toBe(3);
+    expect(outcomes(r.out)[0]).toBe('missing');
+    expect(e.mem.readText(CONFIG)).toBe(text);
+  });
+
   it('未知目标 / 未知旗标:拒', async () => {
     const { e } = env();
     expect((await e.run(['setup', 'nothing'])).code).toBe(3);
@@ -328,8 +437,9 @@ describe('kw setup gateway(§20.11)', () => {
 
   it('属性:任一写类 fs 调用处中断后重跑,终态与不中断一致', async () => {
     const clean = env();
-    await run(clean.e);
+    expect((await run(clean.e)).code).toBe(0);
     const want = clean.e.mem.readText(CONFIG);
+    expect(want).not.toBe(BARE);
     const out = await fc.check(
       fc.asyncProperty(
         fc.constantFrom('open', 'write', 'fsync', 'rename', 'fsyncDir'),

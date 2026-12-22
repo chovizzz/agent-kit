@@ -2564,6 +2564,12 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 
 锚点:M-SETUP-SKIP-EXISTING、M-SETUP-CONFLICT-REFUSE、M-SETUP-CHECK-NOWRITE、M-SETUP-RECHECK、M-SETUP-NO-ROTATE、M-SETUP-STORE-BEFORE-REGISTER、M-SETUP-SECRET-SINK(令牌与凭证值在全部输出、落盘文件、子进程 argv 零命中)。
 
+**6c 增补(步骤框架与 `setup gateway`)**:
+
+- `setup gateway` 可经旗标补齐 `model` 段:`--endpoint-env`、`--api-key-env`(只写变量名),`--account`、`--extract-model`、`--verify-model`、`--curate-model`、`--answer-model`。只补缺:配置里已有且不同 → `conflict`(`reason:'field_differs'`),零写;相同 → 不写。取值不合形状或与端点 / 凭据当前取值重合 → `reason:'value_refused'`,零写、不回显。补齐后整份配置仍须通过校验,否则一字不写。语料根与 `egress.real_corpus` 不代填。
+- 步骤号与文档锚点见 `SETUP-gateway.md`;M-SETUP-DOC-SYNC 要求代码与文档的步骤号、锚点集合相等。
+- 增补锚点:M-SETUP-ENDPOINT-NAME、M-SETUP-CONFIG-TRUSTED、M-SETUP-ANCESTOR-RESOLVED、M-SETUP-NO-OVERWRITE、M-SETUP-VALUE-REFUSED、M-SETUP-VALUE-NO-OVERWRITE、M-SETUP-NEXT-SIZE、M-SETUP-TMP-OWNED、M-SETUP-CONCURRENT-EDIT、M-SETUP-ATOMIC-REPLACE、M-SETUP-HTTPS-ONLY、M-SETUP-CHECK-THROW、M-SETUP-MODEL-EXISTS、M-SETUP-MODEL-SHAPE、M-SETUP-DOC-SYNC。
+
 ### 20.12 放行线对照(各后端单独放行)
 
 公共项(任一后端开门前都要过):§20.2 的 `local` 与 `remote-mem`、§20.9 负例、`setup gateway`。
