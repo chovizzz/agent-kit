@@ -6,7 +6,7 @@ import {
   wirePipeline,
 } from '../../src/cli/compose.js';
 import { mkdirs } from '../../src/fs/util.js';
-import { EXTRACT_SYSTEM } from '../../src/model/extract.js';
+import { extractPromptCfgOf, extractSystemOf } from '../../src/model/extract.js';
 import { JUDGE_SYSTEM } from '../../src/model/judge.js';
 import { createProvenance } from '../../src/model/provenance.js';
 import type { FinalPayload } from '../../src/ports/provenance.js';
@@ -41,7 +41,10 @@ describe('wirePipeline 带来源标签的整次构建', () => {
             grantSha256: sha256Hex('grant'),
             corpusSha256: sha256Hex('corpus'),
             files: mode === 'empty-lock' ? new Map() : files,
-            templates: { extract_system: EXTRACT_SYSTEM, verify_system: JUDGE_SYSTEM },
+            templates: {
+              extract_system: extractSystemOf(extractPromptCfgOf(cfg)),
+              verify_system: JUDGE_SYSTEM,
+            },
           });
     // 真装配、真签发,只让**最终校验**拒绝判定载荷:拒绝必须自己从管线经判定器传到构建否决
     const provenance =

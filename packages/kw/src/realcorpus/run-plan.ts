@@ -21,6 +21,8 @@ export type BuildPlan = {
   readonly wire_version: string;
   readonly models: { readonly extract: string; readonly verify: string };
   readonly prompt_versions: { readonly extract: string; readonly verify: string };
+  /** 抽取 / 核对系统提示词全文的 sha256(提示词随配置变化,签字的预算绑定计划摘要,摘要必须跟着变)。 */
+  readonly templates_sha256: { readonly extract: string; readonly verify: string };
   readonly chunker_version: string;
   readonly output_caps: { readonly extract: number; readonly verify: number };
   readonly retry_max_attempts: number;
@@ -48,6 +50,7 @@ export type BuildPlanInput = {
   wire_version: string;
   models: { extract: string; verify: string };
   prompt_versions: { extract: string; verify: string };
+  templates_sha256: { extract: string; verify: string };
   chunker_version: string;
   output_caps: { extract: number; verify: number };
   retry_max_attempts: number;
@@ -69,6 +72,8 @@ const count = (v: unknown, field: string, min: number): number =>
 const NO_CONTROL = /^[^\u0000-\u001f\u007f]{1,128}$/;
 const text = (v: unknown, field: string): string =>
   typeof v === 'string' && NO_CONTROL.test(v) ? v : bad(field);
+const hex64 = (v: unknown, field: string): string =>
+  typeof v === 'string' && HEX64.test(v) ? v : bad(field);
 
 /**
  * 校验并构造计划(严格键集;入参一次性读取)。
@@ -76,7 +81,14 @@ const text = (v: unknown, field: string): string =>
  */
 export function buildPlanOf(i: BuildPlanInput): BuildPlan {
   obj(i, 'input');
-  for (const k of ['models', 'prompt_versions', 'output_caps', 'calls', 'tokens'] as const)
+  for (const k of [
+    'models',
+    'prompt_versions',
+    'templates_sha256',
+    'output_caps',
+    'calls',
+    'tokens',
+  ] as const)
     obj(i[k], k);
   const sha = i.corpus_lock_sha256;
   if (typeof sha !== 'string' || !HEX64.test(sha)) bad('corpus_lock_sha256');
@@ -103,6 +115,10 @@ export function buildPlanOf(i: BuildPlanInput): BuildPlan {
     prompt_versions: Object.freeze({
       extract: text(i.prompt_versions.extract, 'prompt_versions.extract'),
       verify: text(i.prompt_versions.verify, 'prompt_versions.verify'),
+    }),
+    templates_sha256: Object.freeze({
+      extract: hex64(i.templates_sha256.extract, 'templates_sha256.extract'),
+      verify: hex64(i.templates_sha256.verify, 'templates_sha256.verify'),
     }),
     chunker_version: text(i.chunker_version, 'chunker_version'),
     output_caps: Object.freeze({

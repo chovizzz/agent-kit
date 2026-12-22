@@ -6,7 +6,7 @@ import { EXTRACT_PROMPT_VERSION } from '../../src/model/extract.js';
 import { canonicalJson, sha256Hex } from '../../src/util/hash.js';
 import type { Chunk } from '../../src/ports/types.js';
 
-/** C5.1:键由 10 项构成(固定判别 kind: 'extract' + 下面 9 项输入);各变一项 -> 键变;账号 / 凭据不在键里(构造不出)。 */
+/** C5.1:键由 11 项构成(固定判别 kind: 'extract' + 下面 10 项输入);各变一项 -> 键变;账号 / 凭据不在键里(构造不出)。 */
 const base: ExtractKeyInput = {
   chunk_text_sha256: sha256Hex('块文本'),
   chunker_version: 'ck-1',
@@ -17,6 +17,7 @@ const base: ExtractKeyInput = {
   temperature: 0,
   max_output_tokens: 512,
   destination_sha256: sha256Hex('https://gw.example/v1'),
+  system_sha256: sha256Hex('system-1'),
 };
 
 describe('C5.1 抽取缓存键:各变一项 -> 键变', () => {
@@ -34,13 +35,14 @@ describe('C5.1 抽取缓存键:各变一项 -> 键变', () => {
     ['模型名', { model: 'm-y' }],
     ['temperature', { temperature: 0.2 }],
     ['max_output_tokens', { max_output_tokens: 513 }],
+    ['抽取系统提示词摘要(换实体表 / 枚举)', { system_sha256: sha256Hex('system-2') }],
     ['目的地摘要(换网关或换路径)', { destination_sha256: sha256Hex('https://gw.example/v2') }],
   ];
   for (const [name, over] of variants)
     it(`变 ${name} -> 键变`, () => {
       expect(extractCacheKey({ ...base, ...over })).not.toBe(k0);
     });
-  it('键只由这 9 项决定:多传的字段(账号 / 凭据 / 端点)构造不出也不影响(运行时忽略)', () => {
+  it('键只由这 10 项决定:多传的字段(账号 / 凭据 / 端点)构造不出也不影响(运行时忽略)', () => {
     const polluted = { ...base, account: 'acct-2', api_key: 'k', endpoint: 'https' + '://x' };
     expect(extractCacheKey(polluted as ExtractKeyInput)).toBe(k0);
   });
@@ -53,11 +55,12 @@ const run: ExtractRun = {
   temperature: 0,
   max_output_tokens: 512,
   endpoint: 'https://gw.example/v1',
+  system: 'system-1',
 };
 
 describe('S5.0 抽取缓存键与协议(CONTRACT §19.11)', () => {
-  it('缺省协议的键与旧版逐字节相同(协议键只在 responses 时出现)', () => {
-    // 独立于实现:按改动前的 10 项字段集合手算
+  it('缺省协议的键 = 不含协议字段的手算键(协议键只在 responses 时出现)', () => {
+    // 独立于实现:按不含协议键的字段集合手算
     const old = sha256Hex(
       canonicalJson({
         kind: 'extract',
@@ -70,6 +73,7 @@ describe('S5.0 抽取缓存键与协议(CONTRACT §19.11)', () => {
         temperature: base.temperature,
         max_output_tokens: base.max_output_tokens,
         destination_sha256: base.destination_sha256,
+        system_sha256: base.system_sha256,
       }),
     );
     expect(extractCacheKey(base)).toBe(old);
@@ -103,6 +107,7 @@ describe('buildExtractKey:常量版本与目的地规范化(M-CACHE-KEY-VERSIONS
       temperature: 0,
       max_output_tokens: 512,
       destination_sha256: sha256Hex('https://gw.example:443/v1'),
+      system_sha256: sha256Hex('system-1'),
     });
     expect(buildExtractKey(chunk('块文本'), run)).toBe(want);
   });
@@ -137,6 +142,7 @@ describe('buildExtractKey:常量版本与目的地规范化(M-CACHE-KEY-VERSIONS
       temperature: 0,
       max_output_tokens: 512,
       destination_sha256: sha256Hex('https://gw.example:443/v1'),
+      system_sha256: sha256Hex('system-1'),
     });
     expect(noChunker).not.toBe(full);
     expect(CHUNKER_VERSION).not.toBe('');
