@@ -7,7 +7,7 @@ import * as path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { RSI_EVAL_JOURNAL_FILE } from '../../../src/contracts/rsi.js';
 import * as safe from '../../../src/io/safe-fs.js';
-import { readText, stat } from '../../../src/io/read-fs.js';
+import { exists, readText, stat } from '../../../src/io/read-fs.js';
 import {
   makeJournalFilePort,
   JOURNAL_READ_MAX_BYTES,
@@ -65,6 +65,7 @@ describe('journal-file(真实文件系统)', () => {
     const sink = makeJournalSink(port, noop);
     await sink.record(CID, OUTCOME);
     await sink.record(CID, OUTCOME);
+    expect(await exists(t.file)).toBe(true);
     expect((await stat(t.file)).mode & 0o777).toBe(0o600);
     const r = await readJournal(port);
     expect(r.bad).toBe(0);
@@ -91,11 +92,15 @@ describe('journal-file(真实文件系统)', () => {
     await expect(port.append('x\n')).rejects.toThrow();
     await expect(port.read()).rejects.toThrow(/journal_unsafe/);
     const failed: string[] = [];
-    await expect(
-      makeJournalSink(port, {
+    let err: unknown;
+    try {
+      await makeJournalSink(port, {
         journalWriteFailed: (i) => void failed.push(i.cause),
-      }).record(CID, OUTCOME),
-    ).resolves.toBeUndefined();
+      }).record(CID, OUTCOME);
+    } catch (e) {
+      err = e;
+    }
+    expect(err).toBeUndefined();
     expect(failed).toEqual(['read']);
     expect(await readText(target)).toBe('');
   });

@@ -173,8 +173,14 @@ describe('buildJournalLine', () => {
     ce: 9,
   };
   it('取最后一次有效查看;段序号 = 更早段数;arms 为本段计数', () => {
-    expect(() => buildJournalLine(cidOf(1), outcomeOf(base))).not.toThrow();
-    const line = buildJournalLine(cidOf(1), outcomeOf(base));
+    let err: unknown;
+    let line: ReturnType<typeof buildJournalLine> = null;
+    try {
+      line = buildJournalLine(cidOf(1), outcomeOf(base));
+    } catch (e) {
+      err = e;
+    }
+    expect(err).toBeUndefined();
     expect(line).toEqual({
       schema_version: 1,
       candidate_id: cidOf(1),
@@ -190,26 +196,62 @@ describe('buildJournalLine', () => {
   });
   for (const kind of ['harm', 'no_harm', 'no_decision'] as const) {
     it(`${kind} 照写一行(旁路记录与判定结果无关)`, () => {
-      expect(() => buildJournalLine(cidOf(1), outcomeOf({ ...base, kind }))).not.toThrow();
-      expect(buildJournalLine(cidOf(1), outcomeOf({ ...base, kind }))).not.toBeNull();
+      let err: unknown;
+      let line: ReturnType<typeof buildJournalLine> = null;
+      try {
+        line = buildJournalLine(cidOf(1), outcomeOf({ ...base, kind }));
+      } catch (e) {
+        err = e;
+      }
+      expect(err).toBeUndefined();
+      expect(line).not.toBeNull();
     });
   }
   it('unavailable / paused / 无有效查看不写', () => {
     for (const kind of ['unavailable', 'paused'] as const) {
-      expect(() => buildJournalLine(cidOf(1), outcomeOf({ ...base, kind }))).not.toThrow();
-      expect(buildJournalLine(cidOf(1), outcomeOf({ ...base, kind }))).toBeNull();
+      let err: unknown;
+      let line: ReturnType<typeof buildJournalLine> = null;
+      try {
+        line = buildJournalLine(cidOf(1), outcomeOf({ ...base, kind }));
+      } catch (e) {
+        err = e;
+      }
+      expect(err).toBeUndefined();
+      expect(line).toBeNull();
     }
     const none = { ...base, looks: base.looks.map((l) => ({ ...l, valid: false })) };
-    expect(() => buildJournalLine(cidOf(1), outcomeOf(none))).not.toThrow();
-    expect(buildJournalLine(cidOf(1), outcomeOf(none))).toBeNull();
-    expect(buildJournalLine(cidOf(1), outcomeOf({ ...base, looks: [] }))).toBeNull();
+    let noneErr: unknown;
+    let noneLine: ReturnType<typeof buildJournalLine> = null;
+    try {
+      noneLine = buildJournalLine(cidOf(1), outcomeOf(none));
+    } catch (e) {
+      noneErr = e;
+    }
+    expect(noneErr).toBeUndefined();
+    expect(noneLine).toBeNull();
+    let emptyErr: unknown;
+    let emptyLine: ReturnType<typeof buildJournalLine> = null;
+    try {
+      emptyLine = buildJournalLine(cidOf(1), outcomeOf({ ...base, looks: [] }));
+    } catch (e) {
+      emptyErr = e;
+    }
+    expect(emptyErr).toBeUndefined();
+    expect(emptyLine).toBeNull();
   });
   it('候选 id 不合 schema → 抛错(由 sink 记 journal_write_failed),不产出坏行', () => {
     expect(() => buildJournalLine('bad id', outcomeOf(base))).toThrow();
   });
   it('行的键集合恰为契约集合:不含路径 / 项目键 / 时间戳 / 正文 / 正向字段', () => {
-    const line = buildJournalLine(cidOf(1), outcomeOf(base));
-    expect(() => buildJournalLine(cidOf(1), outcomeOf(base))).not.toThrow();
+    let err: unknown;
+    let line: ReturnType<typeof buildJournalLine> = null;
+    try {
+      line = buildJournalLine(cidOf(1), outcomeOf(base));
+    } catch (e) {
+      err = e;
+    }
+    expect(err).toBeUndefined();
+    expect(line).not.toBeNull();
     const keys = new Set<string>();
     const walk = (v: unknown): void => {
       if (typeof v !== 'object' || v === null) return;
@@ -362,10 +404,13 @@ describe('makeJournalSink', () => {
       ['none', 'bad id', 'build'],
     ] as const) {
       const audit = new Audit();
-      await expect(
-        makeJournalSink(new MemFile(fault), audit).record(cid, o),
-        fault,
-      ).resolves.toBeUndefined();
+      let err: unknown;
+      try {
+        await makeJournalSink(new MemFile(fault), audit).record(cid, o);
+      } catch (e) {
+        err = e;
+      }
+      expect(err, fault).toBeUndefined();
       // build 阶段且 id 不合 schema:不透传原始文本
       expect(audit.failed, fault).toEqual([
         { candidate_id: cause === 'build' ? null : cid, cause },
@@ -492,13 +537,17 @@ describe('旁路不变量:sink 抛错 / 慢 / 丢写时调用点结果与无 sin
       te: 0,
       ce: 0,
     });
-    await expect(
-      flushJournal(sink, [
+    let err: unknown;
+    try {
+      await flushJournal(sink, [
         { id: cidOf(1), o },
         { id: cidOf(2), o },
         { id: cidOf(3), o },
-      ]),
-    ).resolves.toBeUndefined();
+      ]);
+    } catch (e) {
+      err = e;
+    }
+    expect(err).toBeUndefined();
     expect(seen).toEqual([cidOf(1), cidOf(2), cidOf(3)]);
   });
 });
@@ -576,30 +625,48 @@ describe('arms = 最后有效查看前缀上、与主判据同一批分层数据
 
   it('尾段会话:25 个会话、每 10 个一次查看 → 行是第 2 次查看(前缀 20),不计尾部 5 个', () => {
     const a = analyze(25, f);
-    const line = buildJournalLine(cidOf(1), outcomeFrom(a)) as NonNullable<
-      ReturnType<typeof buildJournalLine>
-    >;
-    expect(line.look_k).toBe(2);
-    expect(line.arms).toEqual(expectArms(20, f));
+    let err: unknown;
+    let line: ReturnType<typeof buildJournalLine> = null;
+    try {
+      line = buildJournalLine(cidOf(1), outcomeFrom(a));
+    } catch (e) {
+      err = e;
+    }
+    expect(err).toBeUndefined();
+    expect(line).not.toBeNull();
+    expect(line!.look_k).toBe(2);
+    expect(line!.arms).toEqual(expectArms(20, f));
   });
   it('harm 早停:行的 look_k 是越界那次,会话数是该前缀而不是整段 120', () => {
     const a = analyze(120, f, DEFAULT_ANALYSIS_CONFIG.permutations);
     expect(a.kind).toBe('harm');
-    const line = buildJournalLine(cidOf(1), outcomeFrom(a)) as NonNullable<
-      ReturnType<typeof buildJournalLine>
-    >;
-    expect(line.look_k).toBe(a.harm?.k);
-    expect(line.arms).toEqual(expectArms(line.look_k * 10, f));
-    expect(line.arms.treat.sessions + line.arms.control.sessions).toBeLessThan(120);
+    let err: unknown;
+    let line: ReturnType<typeof buildJournalLine> = null;
+    try {
+      line = buildJournalLine(cidOf(1), outcomeFrom(a));
+    } catch (e) {
+      err = e;
+    }
+    expect(err).toBeUndefined();
+    expect(line).not.toBeNull();
+    expect(line!.look_k).toBe(a.harm?.k);
+    expect(line!.arms).toEqual(expectArms(line!.look_k * 10, f));
+    expect(line!.arms.treat.sessions + line!.arms.control.sessions).toBeLessThan(120);
   });
   it('末查看无效回退:行取更早的有效查看的计数(分析核心的查看序列单调,这里用该核心给的 looks 改末项为无效)', () => {
     const a = analyze(30, f);
     const looks = a.looks.map((l, i) => (i === a.looks.length - 1 ? { ...l, valid: false } : l));
-    const line = buildJournalLine(cidOf(1), outcomeFrom({ ...a, looks })) as NonNullable<
-      ReturnType<typeof buildJournalLine>
-    >;
-    expect(line.look_k).toBe(a.looks.length - 1);
-    expect(line.arms).toEqual(expectArms((a.looks.length - 1) * 10, f));
+    let err: unknown;
+    let line: ReturnType<typeof buildJournalLine> = null;
+    try {
+      line = buildJournalLine(cidOf(1), outcomeFrom({ ...a, looks }));
+    } catch (e) {
+      err = e;
+    }
+    expect(err).toBeUndefined();
+    expect(line).not.toBeNull();
+    expect(line!.look_k).toBe(a.looks.length - 1);
+    expect(line!.arms).toEqual(expectArms((a.looks.length - 1) * 10, f));
   });
   it('属性:同键重放逐字节相同——同一查看之后再多的会话,行不变', async () => {
     const out = await fc.check(
