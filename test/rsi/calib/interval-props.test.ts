@@ -242,42 +242,47 @@ describe('R21-7.13 ⑥ 真率比 = 1 时区间不含 1 的比例 ≈ 名义水�
             });
         data.push(units);
       }
-      const shards: ({ reps: number; excl: number; undecidable: number } | undefined)[] = [];
+      // 分片结果按需计算并缓存:分片用例各算一片;合计用例缺哪片补算哪片,所以它不依赖执行顺序,单独跑(-t)也算满 400 次
+      type Acc = { reps: number; excl: number; undecidable: number };
+      const done: (Acc | undefined)[] = [];
+      const shardOf = (shard: number): Acc => {
+        const hit = done[shard];
+        if (hit !== undefined) return hit;
+        const acc: Acc = { reps: 0, excl: 0, undecidable: 0 };
+        for (let rep = shard * PER; rep < (shard + 1) * PER; rep++) {
+          const r = constructInterval(data[rep] as Unit[], 'c1', seededRandom(`cov-${rep}`), {
+            alpha,
+            permutations: B,
+          });
+          acc.reps += 1;
+          if (r.status === 'undecidable') {
+            acc.undecidable += 1;
+            continue;
+          }
+          const inside =
+            r.out_of_grid === null &&
+            (r.lower_k === null || r.lower_k <= 0) &&
+            (r.upper_k === null || r.upper_k >= 0);
+          if (!inside) acc.excl += 1;
+        }
+        done[shard] = acc;
+        return acc;
+      };
 
       for (let shard = 0; shard < SHARDS; shard++)
         it(`分片 ${shard + 1}/${SHARDS}:第 ${shard * PER}–${(shard + 1) * PER - 1} 次重复`, () => {
-          const acc = { reps: 0, excl: 0, undecidable: 0 };
-          for (let rep = shard * PER; rep < (shard + 1) * PER; rep++) {
-            const r = constructInterval(data[rep] as Unit[], 'c1', seededRandom(`cov-${rep}`), {
-              alpha,
-              permutations: B,
-            });
-            acc.reps += 1;
-            if (r.status === 'undecidable') {
-              acc.undecidable += 1;
-              continue;
-            }
-            const inside =
-              r.out_of_grid === null &&
-              (r.lower_k === null || r.lower_k <= 0) &&
-              (r.upper_k === null || r.upper_k >= 0);
-            if (!inside) acc.excl += 1;
-          }
-          expect(acc.reps).toBe(PER);
-          shards[shard] = acc;
+          expect(shardOf(shard).reps).toBe(PER);
         }, 120_000);
 
       it(`${REPS} 次重复的「不含 1」次数落在 Bin(${REPS}, ${alpha}) 的 99.9% 上界之内,且不低于 Bin(${REPS}, ${alpha / 2}) 的 0.1% 下界`, () => {
-        // 任一分片没跑完(失败 / 超时 / 被 -t 过滤掉)这里都必须红,不能拿部分合计判过
         let reps = 0;
         let excl = 0;
         let undecidable = 0;
         for (let shard = 0; shard < SHARDS; shard++) {
-          const acc = shards[shard];
-          expect(acc, `分片 ${shard + 1} 没有结果`).toBeDefined();
-          reps += acc?.reps ?? 0;
-          excl += acc?.excl ?? 0;
-          undecidable += acc?.undecidable ?? 0;
+          const acc = shardOf(shard);
+          reps += acc.reps;
+          excl += acc.excl;
+          undecidable += acc.undecidable;
         }
         expect(reps).toBe(REPS);
         const up = binomTails(REPS, alpha);
@@ -290,7 +295,7 @@ describe('R21-7.13 ⑥ 真率比 = 1 时区间不含 1 的比例 ≈ 名义水�
         let minOk = 0;
         while (lowRate.lower(minOk) < 1e-3) minOk += 1; // 第一个 P(X ≤ x) ≥ 1e-3 的 x
         expect(excl).toBeGreaterThanOrEqual(minOk);
-      });
+      }, 120_000);
     });
   }
 });

@@ -58,7 +58,7 @@ export function refTwoSidedNormalDirect(z: number): number {
 
 /**
  * 同一个 Simpson 参考的累积表版本:∫_{x_i}^{28} φ 在节点 x_i = 0.01 i 上预先算一次(从远端向近端累加),
- * 任意 |z| < 14 只需再积 [|z|, 下一节点] 这一小段。单元宽 0.01、4 段 Simpson 的截断误差约 1e-15,与直接算法一致(见 interval-mn.test.ts 的对照用例)。
+ * 任意 |z| < 14 只需再积 [|z|, 下一节点] 这一小段。单元宽 0.01、每段 8 份,累积截断误差约 1.5e-14,与直接算法一致(见 interval-mn.test.ts 的对照用例)。
  */
 const STEP = 0.01;
 const NODES = 2800;
@@ -67,7 +67,7 @@ function tailTable(): Float64Array {
   if (table !== undefined) return table;
   const t = new Float64Array(NODES + 1);
   for (let i = NODES - 1; i >= 0; i--)
-    t[i] = (t[i + 1] as number) + simpson(i * STEP, (i + 1) * STEP, 4);
+    t[i] = (t[i + 1] as number) + simpson(i * STEP, (i + 1) * STEP, 8);
   table = t;
   return t;
 }
@@ -77,7 +77,7 @@ export function refTwoSidedNormal(z: number): number {
   const a = Math.abs(z);
   if (!(a < 14)) return refTwoSidedNormalDirect(a);
   const i = Math.ceil(a / STEP);
-  return Math.min(1, 2 * ((tailTable()[i] as number) + simpson(a, i * STEP, 4)));
+  return Math.min(1, 2 * ((tailTable()[i] as number) + simpson(a, i * STEP, 8)));
 }
 
 export function refMnP(strata: readonly RefStratum[], theta0: number): number {
