@@ -13,3 +13,16 @@ export function assertBackendOpen(backend: Backend): void {
   // MUTATION-ANCHOR: M-RS-OPEN-TABLE-CLI
   if (!OPEN_BACKENDS.includes(backend)) throw new KwError('E_BACKEND_UNAVAILABLE', { backend });
 }
+
+/**
+ * KW6 §20.13 第 1 条:「已放行真语料的后端」常量表,**初始为空**。后端须先在 `OPEN_BACKENDS` 里,且 §20.13 第 11 条全部用例对它通过,
+ * 才以单独提交加入本表。不在表里 -> `E_BACKEND_UNAVAILABLE{reason:'real_corpus'}`,零连接零调用零上传。测试经装配传入自己的表开门。
+ */
+export const REAL_CORPUS_OPEN_BACKENDS: readonly Backend[] = Object.freeze([] as Backend[]);
+
+/** 生产入口的真语料开门判定(`kw publish` 在任何证据读取与连接之前调用)。 */
+export function assertRealCorpusOpen(backend: Backend): void {
+  // MUTATION-ANCHOR: M-RC-OPEN-TABLE
+  if (!REAL_CORPUS_OPEN_BACKENDS.includes(backend))
+    throw new KwError('E_BACKEND_UNAVAILABLE', { backend, reason: 'real_corpus' });
+}

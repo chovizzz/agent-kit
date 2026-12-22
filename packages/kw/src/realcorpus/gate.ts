@@ -81,6 +81,8 @@ export type RealCorpusPass = {
   readonly grant: OwnerGrant;
   readonly grant_sha256: string;
   readonly acceptance_sha256: string;
+  /** 验收记录带登记根钉住时才有(CONTRACT §20.13 第 2 条,只增):登记之前核 `--registry-root`。 */
+  readonly registry_root_sha256?: string;
   readonly public_exception_authorized: true;
   readonly endpoint_facts: EndpointFacts;
   /** 允许发起的用途;**不含 `curate`**(§19.12 ①)。 */
@@ -271,6 +273,9 @@ export async function assertRealCorpusGate(i: RealCorpusGateInput): Promise<Real
     grant: deepFreeze(grant.value),
     grant_sha256: grant.sha256,
     acceptance_sha256: acceptance.sha256,
+    ...(acceptance.value.registry_root_sha256 !== undefined
+      ? { registry_root_sha256: acceptance.value.registry_root_sha256 }
+      : {}),
     public_exception_authorized: true as const,
     endpoint_facts: publicExceptionFacts(),
     purposes: Object.freeze([...purposes]),

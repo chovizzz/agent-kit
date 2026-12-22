@@ -1,5 +1,6 @@
 import { EXPERIMENTAL_NOTE } from '../adapters/claude-cli.js';
 import { cmdPull } from './pull.js';
+import { cmdPublish, publishFlagsOf } from './publish.js';
 import { readOnlyFsOf } from '../fs/read-only.js';
 import { mkdirs } from '../fs/util.js';
 import { runInit } from '../init/init.js';
@@ -38,7 +39,7 @@ import { assembleRealBuild, assembleRealEval } from './real-gate.js';
 import type { CliHost } from './host.js';
 import { cmdCorpusExport } from './corpus-export.js';
 import { cmdEvalJudge } from './eval-judge.js';
-import { budgetFail } from '../realcorpus/records.js';
+import { budgetFail, registryRootPinned } from '../realcorpus/records.js';
 import { assembleSyntheticBatch } from './synthetic-gate.js';
 import { hasRegistryFlags, syntheticFlagsOf } from './synthetic-flags.js';
 import { runJudgeEstimate } from './judge-estimate.js';
@@ -218,6 +219,9 @@ export async function cmdBuild(
       corpus_lock_sha256: p.corpus.lockSha256,
       tool_commit_sha: commit,
     });
+    // 登记根钉住(§20.13 第 2 条):验收记录带登记根摘要时,登记之前核 --registry-root,不符即拒(零登记零请求)
+    if (!registryRootPinned(p.registry_root_sha256, flags.registry_root, 'optional'))
+      throw new KwError('E_REAL_CORPUS_GATE', { reason: 'registry_root' });
     // 登记写入经封存覆盖层的 fs:登记根若落在语料根之内(只读)则写不进去,fail-closed
     const registry = buildRegistryOf({
       fs: host.fs,
@@ -356,6 +360,11 @@ export async function runCli(argv: readonly string[], host: CliHost): Promise<nu
         return await cmdSetup(host, p.config, c.target, c.args, (f) => emit(host, p.json, f));
       case 'pull':
         return await cmdPull(await loadConfig(host, p.config));
+      case 'publish': {
+        // 旗标先于读配置(§20.13a A:缺 / 非法 -> E_CONFIG{publish_usage},零读写)
+        const flags = publishFlagsOf(c.flags);
+        return await cmdPublish(await loadConfig(host, p.config), flags);
+      }
       case 'mcp':
         return await cmdMcp(host, await loadConfig(host, p.config), c.release);
       case 'eval-judge': {

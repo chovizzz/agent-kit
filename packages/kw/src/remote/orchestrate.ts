@@ -28,6 +28,7 @@ import {
   resolveUncertain,
 } from './resolve.js';
 import type { CorpusClass } from './resolve.js';
+import { guardRealTarget } from './upload-scan.js';
 
 /** 重发同一 expect / next / base 的上限(§20.7)。 */
 export const MAX_RESENDS = 2;
@@ -45,6 +46,11 @@ export type RemoteDeps<D> = {
   backend: RemoteBackend<D>;
   /** 组合根注入的「已放行后端」常量表(生产 = `cli/backends.ts` 的 `OPEN_BACKENDS`;测试装配可开门)。 */
   openBackends: readonly string[];
+  /**
+   * 「已放行真语料的后端」表(§20.13 第 1 条;生产 = `cli/backends.ts` 的 `REAL_CORPUS_OPEN_BACKENDS`,初始为空)。
+   * 缺省 = 空表:真语料一律 `real_corpus`。测试装配可开门。
+   */
+  realOpenBackends?: readonly string[];
   cfg: RemoteGateCfg;
   clock: Clock;
 };
@@ -67,18 +73,24 @@ export function remoteGates<D>(d: RemoteDeps<D>): {
     );
     if (!r.ok) throw new KwError(r.code, { purpose: 'storage' });
   };
+  const realOpen = d.realOpenBackends ?? [];
   return {
     approval,
     beforeConnect(manifest) {
       // MUTATION-ANCHOR: M-RS-OPEN-TABLE
       if (!d.openBackends.includes(kind))
         throw new KwError('E_BACKEND_UNAVAILABLE', { backend: kind });
+      // 真语料只在后端进了「已放行真语料」表时才可连(§20.13 第 1 条);合成语料不受此表影响
       // MUTATION-ANCHOR: M-RS-REAL-CONFIG
-      if (d.cfg.project.corpus !== 'fixture')
+      if (d.cfg.project.corpus !== 'fixture' && !realOpen.includes(kind))
         throw new KwError('E_BACKEND_UNAVAILABLE', { backend: kind, reason: 'real_corpus' });
       // MUTATION-ANCHOR: M-RS-REAL-SNAPSHOT
-      if (manifest !== undefined && manifest.corpus !== 'fixture')
+      if (manifest !== undefined && manifest.corpus !== 'fixture' && !realOpen.includes(kind))
         throw new KwError('E_BACKEND_UNAVAILABLE', { backend: kind, reason: 'real_corpus' });
+      // 快照类别 = 配置类别(§20.13 第 3 条;owner 类别在归属核对处另核)
+      // MUTATION-ANCHOR: M-RC-CLASS-SNAPSHOT-CONFIG
+      if (manifest !== undefined && manifest.corpus !== d.cfg.project.corpus)
+        throw new KwError('E_BACKEND_UNAVAILABLE', { backend: kind, reason: 'corpus_class' });
       // MUTATION-ANCHOR: M-APPR-BEFORE-CONNECT
       approval();
       if (!d.backend.credentialsPresent())
@@ -207,10 +219,16 @@ async function settleUncertain(
 export function createRemotePublisher<D>(
   d: RemoteDeps<D> & { fs: FsPort; budget: PublishBudget },
 ): TargetPublisher<D> {
+  // 真语料类别:目标的 writePrefix 只收上传扫描签发的版本对象,且逐对象核审批(§20.13 第 4 / 6 条)
+  // MUTATION-ANCHOR: M-RC-SCAN-CAP-WIRE(真语料类别的目标不经守卫 -> 未经上传扫描的版本可写入)
+  const target =
+    d.cfg.project.corpus === 'fixture'
+      ? d.backend.target
+      : guardRealTarget(d.backend.target, remoteGates(d).approval);
   return createTargetPublisher<D, RemoteHead>({
     fs: d.fs,
     budget: d.budget,
-    target: d.backend.target,
+    target,
     admit: admitOf(d),
     commit: baseBound(d),
   });
