@@ -22,7 +22,7 @@ import {
 import { isRefusal, transition } from '../../../src/rsi/personal/transition.js';
 import { sessionSnippet } from '../../../src/rsi/session-print.js';
 import { judgeSession } from '../../../src/rsi/session.js';
-import { planBatch } from '../../../src/rsi/store/ledger-merge.js';
+import { planLedgerBatch } from '../../../src/rsi/store/ledger-plan.js';
 import type { ApplyOnceResult } from '../../../src/rsi/store/ports.js';
 import { makeSc, purge } from '../b5c-fixture.js';
 import { makeTickFx, type TickFx } from '../b5a-fixture.js';
@@ -137,12 +137,11 @@ function ledgerOf(records: PersonalLifecycleRecord[], today: string): RsiEffects
     expect(source).toBeDefined();
     const at = source?.transitions.at(-1)?.at;
     expect(at).toBeDefined();
-    const plan = planBatch(
+    const plan = planLedgerBatch(
       ledger,
       b.key,
-      b.effects as never,
+      b.effects,
       { event_at: at as string, fp_hmac: '0123456789abcdef', near_fp: [] },
-      'replay',
       { today, registerSatisfiedKey: true },
     );
     if (plan.kind === 'commit') ledger = plan.next;
@@ -199,7 +198,8 @@ describe('R21-11.1 rejected 连续 5 次冷却 7 天', () => {
       'pending',
       'unwired',
     );
-    fc.assert(
+    // fc.check 而不是 fc.assert:反例要以 AssertionError 呈现(变异判定只认断言失败)
+    const out = fc.check(
       fc.property(
         fc.array(kindArb, { minLength: 1, maxLength: 24 }),
         fc.nat(12),
@@ -232,6 +232,7 @@ describe('R21-11.1 rejected 连续 5 次冷却 7 天', () => {
       ),
       { numRuns: 300 },
     );
+    expect(out.failed, fc.defaultReportMessage(out) ?? '').toBe(false);
   });
 
   it('R21-11.1 recover 落地批次;deferred 并入结果,下一轮按同键重做', async () => {
@@ -274,9 +275,19 @@ describe('R21-11.1 rejected 连续 5 次冷却 7 天', () => {
       store,
       recorder: newLayerRecorder(),
     });
-    const [batch] = rejectStreakBatches(records);
-    expect(batch).toBeDefined();
-    expect(await sink.applyOnce(batch?.key ?? '', batch?.effects ?? [])).toBe('applied');
+    const batches = rejectStreakBatches(records);
+    // 先断言批次落在库里这条记录上,否则下面读不到记录会抛 StoreError 而不是断言失败
+    expect(batches.map((b) => b.id)).toEqual([idOf(5)]);
+    const [batch] = batches;
+    let result: unknown;
+    let err: unknown;
+    try {
+      result = await sink.applyOnce(batch?.key ?? '', batch?.effects ?? []);
+    } catch (e) {
+      err = e;
+    }
+    expect(err).toBeUndefined();
+    expect(result).toBe('applied');
     expect(metas).toEqual([{ event_at: dayIso(4), fp_hmac: '0123456789abcdef', near_fp: [] }]);
   });
 });
@@ -288,16 +299,18 @@ const BACKUPS = '备份与系统级快照不在 kit 管辖范围';
 
 describe('R21-11.6 purge 报告', () => {
   it('R21-11.6 --write 报告带「备份与系统级快照不在 kit 管辖范围」;干跑不带', async () => {
-    const sc = await makeSc('w10a-purge-');
+    // minimal:本条只看报告行;索引里仍有两个排除项目(走完整阶段机),不造信号库 / 暂存目录(删数与 taint 归 b5c)
+    const sc = await makeSc('w10a-purge-', { minimal: true });
     const dry = await purge(sc, ['--excluded']);
     expect(dry.code).toBe(0);
     expect(dry.out).not.toContain(BACKUPS);
     const done = await purge(sc, ['--excluded', '--write']);
     expect(done.code).toBe(0);
-    expect(done.out.split('\n')).toContain(BACKUPS);
+    // keys=2:确认走的是真正清除的那条分支,而不是「无事可做」分支
+    expect(done.out.split('\n')).toEqual(expect.arrayContaining(['done=true', 'keys=2', BACKUPS]));
     const again = await purge(sc, ['--excluded', '--write']);
     expect(again.code).toBe(0);
-    expect(again.out.split('\n')).toContain(BACKUPS);
+    expect(again.out.split('\n')).toEqual(expect.arrayContaining(['keys=0', BACKUPS]));
   });
 });
 
