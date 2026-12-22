@@ -1,13 +1,13 @@
 /**
  * §21 V1 装配块 C2——个人步 S1 / S2 / 压缩 / 污染扫描的**生产适配器**(照 `assemble-write.ts`:本文件是拿真实写出口的装配层;`personal/steps/*` 的纯编排经端口注入它)。
- * 只被 `assemble-worker.ts` import;S0 的工具箱由 assemble-worker 注入(`PersonalToolkit`,避免与它循环 import)。
+ * 只被 `assemble-worker.ts` 与 `assemble-view.ts`(只取权威读取与工作副本口)import;S0 的工具箱由 assemble-worker 注入(`PersonalToolkit`,避免与它循环 import)。
  *
  * 惰性 / 边界:
  *  - 工厂求值零 IO;端口方法被调用时才有 I/O(`kit` 惰性构造:存储核、仓库依赖、回滚依赖);
  *  - **写端口只在最外层包装**(`round.writeAdapter`):每个对外端口方法各一个包装;包装内部调用的叶子端口(工作副本、审计、凭据写、journal)**不再包装**(写适配器单飞:嵌套 = `internal`);
  *  - 个人锁:端口收**被包装的句柄**(`wrapPersonalLock`:丢失转型为 `PersonalLockLost`,不会被 worker 映射成 UNRECORDABLE);存储核要的 `LockCap` 是对原始句柄的委托壳(`assertHeld` 同样转型);
  *  - 不装配任何增影响能力(没有 `grantCanary`、`runPersonalStep`、建仓、创建提交):S1 的 `openPersonalRepo` 只用 `{mode:'complete_only'}`;`mode:'bootstrap'` 在本文件里没有调用方;
- *  - 不装配的事实源(不臆测,只少一道熔断 / 只少一项展示):`budget_high_legacy` / `cost_high_legacy` / `redaction_changed` / 上线代理事件日;`rollback_stalled` / `protection_marks`(D 的 auto-view 写者消费)。
+ *  - 不装配的事实源(不臆测,只少一道熔断 / 只少一项展示):`budget_high_legacy` / `cost_high_legacy` / `redaction_changed` / 上线代理事件日;`rollback_stalled` / `protection_marks`(auto-view 写者在 `assemble-view.ts`,自行从记录与审计取)。
  */
 import * as path from 'node:path';
 import { KIT_VERSION } from '../contracts/meta.js';
@@ -237,7 +237,24 @@ export function fullRsiHandle(lock: PersonalCtx['lock']): RsiLockHandle {
   return lock as RsiLockHandle;
 }
 
-const COPY_NAME = /^(ra_[0-9a-f]{12})\.json$/;
+export const COPY_NAME = /^(ra_[0-9a-f]{12})\.json$/;
+
+// ---------------------------------------------------------------------------
+// auto-view 写者(`assemble-view.ts`)的权威读取:它到存储核的路径只经本组合根,不另立组合根
+// ---------------------------------------------------------------------------
+/** 由权威记录派生保护标记行;记录不合规(`StoreError`)= `null` */
+export async function deriveViewMarks(all: Awaited<ReturnType<PureRecordsReader['readAll']>>) {
+  try {
+    const source = createReconcileSource({ records: { readAll: async () => all } });
+    const derived = await source.derivedThrough('9999-12-31');
+    return derived.filter((d) => d.locator.kind === 'protection').map((d) => d.row);
+  } catch (e) {
+    if (e instanceof StoreError) return null;
+    throw e;
+  }
+}
+
+export { readViewAudit } from './store/audit-view-read.js';
 
 // ---------------------------------------------------------------------------
 // 工作副本 / 环境(生产适配器;D1b 要求 C2 先合)
