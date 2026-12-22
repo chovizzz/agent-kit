@@ -1,0 +1,257 @@
+/**
+ * V1.5 块 f:功效模拟(检出率、MDE 搜索、按聚类估计、非劣效可达性、整个研究)。合成数据、固定种子;小样本配置见 power-fixtures。
+ * 变异锚点:power_dispersion_ignored、power_cap_not_applied、power_target_inverted、power_history_floor_ignored、power_bound_cap_ignored。
+ */
+import * as fc from 'fast-check';
+import { describe, expect, it } from 'vitest';
+import { RSI_MAX_SESSIONS_PER_ARM } from '../../../src/contracts/rsi.js';
+import { seededRandom } from '../../../src/rsi/analysis/rng.js';
+import { generateSessions } from '../../../src/rsi/calib/generate.js';
+import { gridValue } from '../../../src/rsi/calib/grid.js';
+import { estimateRate } from '../../../src/rsi/calib/history-clusters.js';
+import { loadSimHistory } from '../../../src/rsi/calib/history-port.js';
+import {
+  allocateStrata,
+  armCapacity,
+  clusterMde,
+  detectionRate,
+  niResult,
+  powerStudy,
+  searchMde,
+  specFor,
+  type ClusterProfile,
+  type PowerOptions,
+} from '../../../src/rsi/calib/power.js';
+import { simDecide } from '../../../src/rsi/calib/sim-decide.js';
+import { POWER_TEST_CONFIG, SINCE, historyRows, sourceOf } from './power-fixtures.js';
+
+const FC = { seed: 20261221, numRuns: 100 } as const;
+const OPTS: PowerOptions = {
+  assumptions: { c4Bytes: 500, c6Complete: 0.9 },
+  config: POWER_TEST_CONFIG,
+};
+
+function profile(perArm: number, rate = 1, dispersion = 0): ClusterProfile {
+  const e = { rate: 1, dispersion: 0 };
+  return {
+    strata: [{ agent: 'claude', project: 'p1', n_treat: perArm, n_control: perArm }],
+    primary: { rate, dispersion },
+    c1: e,
+    c3: e,
+    retry_chain: e,
+    tool_calls: { rate: 5, dispersion: 0 },
+  };
+}
+
+const power = (rr: number, perArm: number, rate = 1, dispersion = 0): number =>
+  detectionRate({
+    spec: specFor(profile(perArm, rate, dispersion), rr, 0.9),
+    seed: 'v15-power:t',
+    reps: 16,
+    c4Bytes: 500,
+    config: { ...POWER_TEST_CONFIG, maxPerArm: perArm },
+  }).rate;
+
+describe('MDE 搜索', () => {
+  const stepPower = (edge: number) => (rr: number) => (Math.round(rr * 100) <= edge ? 0.9 : 0.1);
+
+  it('阶跃功效 → 恰好是最大的达标率比;最强效应也达不到 → null', () => {
+    const out = fc.check(
+      fc.property(fc.integer({ min: 0, max: 99 }), (edge) => {
+        return searchMde(stepPower(edge), 0.8) === (edge === 0 ? null : edge / 100);
+      }),
+      FC,
+    );
+    expect(out.failed, fc.defaultReportMessage(out) ?? '').toBe(false);
+  });
+
+  it('功效逐点更高 ⇒ MDE 的率比不更小(效应量不更大)', () => {
+    const curve = fc
+      .array(fc.double({ min: 0, max: 1, noNaN: true }), { minLength: 100, maxLength: 100 })
+      .map((a) => [...a].sort((x, y) => y - x));
+    const out = fc.check(
+      fc.property(curve, fc.double({ min: 0, max: 0.5, noNaN: true }), (c, lift) => {
+        const lo = searchMde((rr) => c[Math.round(rr * 100)] as number, 0.8);
+        const hi = searchMde((rr) => Math.min(1, (c[Math.round(rr * 100)] as number) + lift), 0.8);
+        return (hi ?? 0) >= (lo ?? 0);
+      }),
+      FC,
+    );
+    expect(out.failed, fc.defaultReportMessage(out) ?? '').toBe(false);
+  });
+});
+
+describe('检出率(与误生效率同一个函数)', () => {
+  it('等于逐次 simDecide 的生效比例;同种子同结果', () => {
+    const spec = specFor(profile(40), 0.3, 0.9);
+    const config = { ...POWER_TEST_CONFIG, maxPerArm: 40 };
+    const got = detectionRate({ spec, seed: 'v15-power:same', reps: 6, c4Bytes: 500, config });
+    let adopted = 0;
+    for (let i = 0; i < 6; i++) {
+      const random = seededRandom(`v15-power:same:rep:${i}`);
+      const d = simDecide({
+        sessions: generateSessions(spec, random),
+        random,
+        c4Bytes: 500,
+        config,
+      });
+      if (d.outcome === 'adopt') adopted += 1;
+    }
+    expect([got.adopted, got.rate]).toEqual([adopted, adopted / 6]);
+    expect(detectionRate({ spec, seed: 'v15-power:same', reps: 6, c4Bytes: 500, config })).toEqual(
+      got,
+    );
+  });
+
+  it('真率比 = 1 时很少生效,强效应时常生效', () => {
+    const none = power(1, 60);
+    const strong = power(0.3, 60);
+    expect(none).toBeLessThanOrEqual(0.2);
+    expect(strong).toBeGreaterThanOrEqual(0.6);
+  });
+
+  it('功效随每组会话数、对照发生率增大不降,随过度离散增大不升', () => {
+    expect(power(0.4, 100)).toBeGreaterThan(power(0.4, 30));
+    expect(power(0.4, 60, 1.5)).toBeGreaterThan(power(0.4, 60, 0.3));
+    expect(power(0.4, 60, 1, 0)).toBeGreaterThan(power(0.4, 60, 1, 3));
+  });
+
+  it('clusterMde:同种子同结果;每组 0 个会话 → 不可检', () => {
+    const opts = { ...OPTS, reps: 4 };
+    const a = clusterMde(profile(30), 30, 'v15-power:mde', opts);
+    expect(clusterMde(profile(30), 30, 'v15-power:mde', opts)).toEqual(a);
+    expect(clusterMde(profile(0), 0, 'v15-power:mde', opts)).toEqual({
+      mde_rr: null,
+      power_at_target_rr: 0,
+      reference: [
+        { target: 0.5, mde_rr: null },
+        { target: 0.9, mde_rr: null },
+      ],
+    });
+  });
+});
+
+describe('估计与上限', () => {
+  it('过度离散 = 矩估计;不足泊松记 0', () => {
+    // 均值 2,样本方差 (4+4+4+4)/3 = 16/3,φ = (16/3 − 2) / 4
+    const got = estimateRate([0, 4, 0, 4]);
+    expect(got.rate).toBe(2);
+    expect(got.dispersion).toBeCloseTo(5 / 6, 12);
+    expect(estimateRate([2, 2, 2]).dispersion).toBe(0);
+    expect(estimateRate([])).toEqual({ rate: 0, dispersion: 0 });
+    const spec = specFor({ ...profile(10), primary: got }, 0.5, 0.9);
+    expect(spec.primary).toEqual({ control_rate: 2, rate_ratio: 0.5, dispersion: got.dispersion });
+  });
+
+  it('每组会话数不超过上限,流量不足时按 90 天两组平分', () => {
+    const out = fc.check(
+      fc.property(fc.nat(100_000), fc.integer({ min: 1, max: 400 }), (sessions, days) => {
+        const n = armCapacity(sessions, days);
+        return n <= RSI_MAX_SESSIONS_PER_ARM && n <= (sessions * 90) / days / 2;
+      }),
+      FC,
+    );
+    expect(out.failed, fc.defaultReportMessage(out) ?? '').toBe(false);
+    expect(armCapacity(10_000, 30)).toBe(RSI_MAX_SESSIONS_PER_ARM);
+    expect(armCapacity(100, 90)).toBe(50);
+  });
+
+  it('层分配:合计恰为每组会话数', () => {
+    const out = fc.check(
+      fc.property(
+        fc.array(fc.constantFrom('a', 'b', 'c', 'd'), { minLength: 1, maxLength: 60 }),
+        fc.nat(120),
+        (projects, perArm) => {
+          const strata = allocateStrata(
+            projects.map((project) => ({
+              agent: 'claude' as const,
+              project,
+              primary: 0,
+              c1: 0,
+              c3: 0,
+              retry_chain_max: null,
+              tool_calls: 0,
+            })),
+            perArm,
+          );
+          return (
+            strata.reduce((a, s) => a + s.n_treat, 0) === perArm &&
+            strata.every((s) => s.n_treat === s.n_control)
+          );
+        },
+      ),
+      FC,
+    );
+    expect(out.failed, fc.defaultReportMessage(out) ?? '').toBe(false);
+  });
+});
+
+describe('非劣效界限可达性', () => {
+  const at = (...ks: number[]) => ks.map((k) => gridValue('c1', k));
+
+  it('目标界限可达 → 不改;不可达 → 最小可达网格点;超封顶 → 不可用', () => {
+    expect(niResult('c1', at(5, 5, 5, 5, 30))).toEqual({
+      target_bound: 1.15,
+      power_at_rr_one: 0.8,
+      calibrated_bound: 1.15,
+      usable: true,
+    });
+    const moved = niResult('c1', at(10, 11, 13, 18, 18));
+    expect(moved.power_at_rr_one).toBe(0.6);
+    expect(moved.calibrated_bound).toBe(gridValue('c1', 19));
+    expect(moved.usable).toBe(true);
+    const capped = niResult('c1', at(40, 40, 40, 40, 40));
+    expect(capped.calibrated_bound).toBe(gridValue('c1', 41));
+    expect(capped.usable).toBe(false);
+  });
+
+  it('不可判的试验算达不到', () => {
+    expect(niResult('c3', [null, null, 1])).toMatchObject({
+      calibrated_bound: null,
+      usable: false,
+    });
+  });
+});
+
+describe('整个研究', () => {
+  const study = async (sessions: number, days: number, preset: unknown[] = []) =>
+    powerStudy(
+      await loadSimHistory(sourceOf(historyRows(sessions, days), preset), { sinceIso: SINCE }),
+      { ...OPTS, reps: 2, config: { ...POWER_TEST_CONFIG, permutations: 49, lookEvery: 60 } },
+    );
+
+  it('历史跨度不足 → insufficient_history,不外推,非劣效缺', async () => {
+    const s = await study(200, 20);
+    expect(s.clusters.length).toBeGreaterThan(0);
+    for (const c of s.clusters)
+      expect([c.status, c.mde_rr, c.power_at_target_rr]).toEqual([
+        'insufficient_history',
+        null,
+        null,
+      ]);
+    expect(s.noninferiority).toBeNull();
+    expect(s.channel_usable).toBe(false);
+  });
+
+  it('聚类会话数不足 → insufficient_history', async () => {
+    const s = await study(100, 40);
+    expect(s.clusters.map((c) => c.status)).toContain('insufficient_history');
+    expect(s.clusters.every((c) => c.status === 'insufficient_history')).toBe(true);
+  });
+
+  it('历史够 → 给出每个常见聚类的功效与三项非劣效;overlaps_preset 排在后面单列;输出不含签名与项目名', async () => {
+    const tool = { kind: 'tool', tool_name: 'Bash', tool_error_class: 'timeout' };
+    const s = await study(160, 40, [tool]);
+    expect(s.clusters.map((c) => [c.status, c.overlaps_preset])).toEqual([
+      ['ok', false],
+      ['ok', true],
+    ]);
+    for (const c of s.clusters) {
+      expect(c.arm_sessions).toBe(RSI_MAX_SESSIONS_PER_ARM);
+      expect(c.power_at_target_rr).not.toBeNull();
+    }
+    expect(Object.keys(s.noninferiority ?? {})).toEqual(['c1', 'c2', 'c3']);
+    const text = JSON.stringify(s);
+    for (const leak of ['Bash', 'pnpm', 'p1', 'p2']) expect(text).not.toContain(`"${leak}"`);
+  });
+});
