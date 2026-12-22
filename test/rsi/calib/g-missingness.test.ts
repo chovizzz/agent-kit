@@ -2,9 +2,11 @@
  * V1.5 块 g:C6 缺失机制。手算夹具 + 属性(MCAR 拒绝率受控、MNAR 检出)+ 负例(全关联 / 样本不足 / 全缺失)。
  * 容差依据:MCAR 下每次检验的拒绝概率 ≤ 名义 α(置换检验精确有效,Bonferroni 只会更保守),
  * 所以 N 次独立数据集里的拒绝数 ≤ Bin(N, α) 的 1 − 1e-6 上分位;MNAR 用远大于噪声的差(0.15 对 0.45,每臂 100),真功效接近 1,要求检出率 > 0.8。
+ * Bonferroni 有单独的端到端夹具(见下)。
  * 置换次数在属性里取 399(99 次时 3 个维度的最小可达合并 p 是 0.06,检验没有功效);判据本身只用契约常量。
  * 变异锚点(表由主代理出):missingness_ignores_arm、missingness_p_one_sided_wrong_direction、missingness_threshold_inverted、
- * missingness_underpowered_permutations_negligible、missingness_retained_unchecked。
+ * missingness_underpowered_permutations_negligible、missingness_retained_unchecked、
+ * missingness_bonferroni_dropped。
  */
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
@@ -255,60 +257,100 @@ describe('置换次数不足', () => {
   });
 });
 
-describe('属性', () => {
-  it('MCAR 生成器:拒绝数不超过 Bin(N, α) 的 1−1e-6 上分位', () => {
-    const REPS = 30;
-    let rejects = 0;
-    let decided = 0;
-    let total = 0;
-    const out = fc.check(
-      fc.property(
-        fc.integer({ min: 1, max: 1_000_000 }),
-        fc.double({ min: 0.1, max: 0.6, noNaN: true }),
-        (seed, pm) => {
-          for (let k = 0; k < REPS; k++) {
-            const lines = genLines(seed * 100 + k, 100, { treat: pm, control: pm });
-            const r = assessMissingness(lines, {
-              random: rnd(`mcar${seed}:${k}`),
-              permutations: PERMS,
-            });
-            total += 1;
-            if (r.conclusion === 'non_negligible' || r.conclusion === 'negligible') decided += 1;
-            if (r.conclusion === 'non_negligible') rejects += 1;
-          }
-        },
-      ),
-      { numRuns: 10, seed: 20261221 },
-    );
-    expect(out.failed, fc.defaultReportMessage(out) ?? '').toBe(false);
-    expect(total).toBe(REPS * 10);
-    // 守卫:检验须真的下了结论(大量 inconclusive 会让「拒绝数少」恒真)
-    expect(decided).toBeGreaterThan(0.9 * total);
-    expect(rejects).toBeLessThanOrEqual(binomUpper(total, RSI_CALIB_MCAR_P_MIN, 1e-6));
+/**
+ * Bonferroni 端到端:arm 维度的 p 落在 [α/k, α)(k = 4 个已检验维度),合并后应 ≥ α。
+ * 构造:agent × arm 四个格子各 52 行,格内按 日(1/2)× 项目(p0/p1)均分 4 组;处理组每组缺 3、控制组每组缺 5。
+ * agent / 时间 / 项目三个维度两侧缺失数完全相同(观测差恰为 0,双侧 p 封顶 1);arm 维度的精确双侧 p(超几何卷积)= 0.0242。
+ */
+describe('Bonferroni 合并', () => {
+  const lines: C6Line[] = [];
+  for (const agent of ['claude', 'pi'])
+    for (const arm of ['treat', 'control'] as const)
+      for (const day of [1, 2])
+        for (const project of ['p0', 'p1'])
+          for (let i = 0; i < 13; i++)
+            lines.push({ agent, arm, day, project, complete: i >= (arm === 'treat' ? 3 : 5) });
+
+  it('单维 p < α 但 × 维度数后 ≥ α → negligible', () => {
+    const r = assessMissingness(lines, { random: rnd('bonf'), permutations: 3999 });
+    expect(r.dimensions.map((d) => d.status)).toEqual(['tested', 'tested', 'tested', 'tested']);
+    const byDim = new Map(r.dimensions.map((d) => [d.dimension, d.p as number]));
+    const armP = byDim.get('arm') as number;
+    // 前提:夹具确实落在合并会改变结论的窗口里
+    expect(armP).toBeGreaterThanOrEqual(RSI_CALIB_MCAR_P_MIN / r.dimensions.length);
+    expect(armP).toBeLessThan(RSI_CALIB_MCAR_P_MIN);
+    expect([byDim.get('agent'), byDim.get('time'), byDim.get('project')]).toEqual([1, 1, 1]);
+    expect(r.conclusion).toBe('negligible');
+    expect(r.p).toBeCloseTo(armP * r.dimensions.length, 12);
+  });
+});
+
+/*
+ * 两条统计属性按数据集切成小用例(单用例超时余量),累计后在最后一条里做与整体相同的断言;
+ * 数据集由 fc.sample 按固定种子抽取;随机流标签规则、置换次数与总重复数不变。最后一条同时要求每个切片都跑完。
+ */
+const REPS = 30;
+const CHUNK = 5;
+const CHUNKS = Array.from({ length: REPS / CHUNK }, (_, c) => c);
+
+describe('属性:MCAR 生成器', () => {
+  const samples = fc.sample(
+    fc.record({
+      seed: fc.integer({ min: 1, max: 1_000_000 }),
+      pm: fc.double({ min: 0.1, max: 0.6, noNaN: true }),
+    }),
+    { numRuns: 10, seed: 20261221 },
+  );
+  const cases = samples.flatMap((s, n) => CHUNKS.map((c) => ({ ...s, n, c })));
+  const tally = { chunks: 0, total: 0, decided: 0, rejects: 0 };
+
+  it.each(cases)('数据集组 $n 切片 $c', ({ seed, pm, c }) => {
+    for (let k = c * CHUNK; k < (c + 1) * CHUNK; k++) {
+      const lines = genLines(seed * 100 + k, 100, { treat: pm, control: pm });
+      const r = assessMissingness(lines, {
+        random: rnd(`mcar${seed}:${k}`),
+        permutations: PERMS,
+      });
+      tally.total += 1;
+      if (r.conclusion === 'non_negligible' || r.conclusion === 'negligible') tally.decided += 1;
+      if (r.conclusion === 'non_negligible') tally.rejects += 1;
+    }
+    tally.chunks += 1;
   });
 
-  it('MNAR(缺失率随 arm 变,两个方向):检出率 > 0.8', () => {
-    const REPS = 30;
-    for (const [pt, pc] of [
-      [0.15, 0.45],
-      [0.45, 0.15],
-    ] as const) {
-      let hit = 0;
-      const out = fc.check(
-        fc.property(fc.integer({ min: 1, max: 1_000_000 }), (seed) => {
-          for (let k = 0; k < REPS; k++) {
-            const lines = genLines(seed * 100 + k, 100, { treat: pt, control: pc });
-            const r = assessMissingness(lines, {
-              random: rnd(`mnar${seed}:${k}`),
-              permutations: PERMS,
-            });
-            if (r.conclusion === 'non_negligible') hit += 1;
-          }
-        }),
-        { numRuns: 2, seed: 7 },
-      );
-      expect(out.failed, fc.defaultReportMessage(out) ?? '').toBe(false);
-      expect(hit / (REPS * 2)).toBeGreaterThan(0.8);
+  it('拒绝数不超过 Bin(N, α) 的 1−1e-6 上分位', () => {
+    expect(tally.chunks).toBe(cases.length);
+    expect(tally.total).toBe(REPS * samples.length);
+    // 守卫:检验须真的下了结论(大量 inconclusive 会让「拒绝数少」恒真)
+    expect(tally.decided).toBeGreaterThan(0.9 * tally.total);
+    expect(tally.rejects).toBeLessThanOrEqual(binomUpper(tally.total, RSI_CALIB_MCAR_P_MIN, 1e-6));
+  });
+});
+
+describe.each([
+  [0.15, 0.45],
+  [0.45, 0.15],
+] as const)('属性:MNAR(处理组缺失率 %f,控制组 %f)', (pt, pc) => {
+  const seeds = fc.sample(fc.integer({ min: 1, max: 1_000_000 }), { numRuns: 2, seed: 7 });
+  const cases = seeds.flatMap((seed, n) => CHUNKS.map((c) => ({ seed, n, c })));
+  const tally = { chunks: 0, total: 0, hit: 0 };
+
+  it.each(cases)('数据集组 $n 切片 $c', ({ seed, c }) => {
+    for (let k = c * CHUNK; k < (c + 1) * CHUNK; k++) {
+      const lines = genLines(seed * 100 + k, 100, { treat: pt, control: pc });
+      const r = assessMissingness(lines, {
+        random: rnd(`mnar${seed}:${k}`),
+        permutations: PERMS,
+      });
+      tally.total += 1;
+      if (r.conclusion === 'non_negligible') tally.hit += 1;
     }
+    tally.chunks += 1;
+  });
+
+  it('检出率 > 0.8', () => {
+    expect(tally.chunks).toBe(cases.length);
+    expect(tally.total).toBe(REPS * seeds.length);
+    expect(tally.hit / tally.total).toBeGreaterThan(0.8);
   });
 });

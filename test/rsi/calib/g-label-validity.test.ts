@@ -333,35 +333,42 @@ describe('assessLabelValidity', () => {
   });
 });
 
+// 按数据集切成小用例(单用例超时余量),累计后在最后一条里断言;数据集由 fc.sample 按固定种子抽取;随机流标签规则与总重复数不变
 describe('属性:A/A 阴性对照', () => {
+  const NEG = 20;
+  const REPS = 8;
+  const CHUNK = 2;
+  const seeds = fc.sample(fc.integer({ min: 1, max: 1_000_000 }), { numRuns: 6, seed: 20261222 });
+  const cases = seeds.flatMap((seed, n) =>
+    Array.from({ length: REPS / CHUNK }, (_, c) => ({ seed, n, c })),
+  );
+  const tally = { chunks: 0, sig: 0, tested: 0 };
+
+  it.each(cases)('数据集组 $n 切片 $c', ({ seed, c }) => {
+    for (let k = c * CHUNK; k < (c + 1) * CHUNK; k++) {
+      const sessions = genLabelSessions(seed * 100 + k, {
+        n: 160,
+        targetRates: RATES,
+        targetTreatMult: 1,
+        negatives: NEG,
+        negRate: 0.3,
+        negTreatMult: 1,
+      });
+      const r = assessLabelValidity(
+        { sessions, targetClusters: targetIds(RATES.length), negativeClusters: negIds(NEG) },
+        { random: rnd(`aa${seed}:${k}`), permutations: PERMS, splits: 1 },
+      );
+      tally.sig += r.negative_control.significant;
+      tally.tested += r.negative_control.tested;
+    }
+    tally.chunks += 1;
+  });
+
   it('显著总数不超过 Bin(T, α) 的 1−1e-6 上分位(显著比例 ≈ α)', () => {
-    const NEG = 20;
-    const REPS = 8;
-    let sig = 0;
-    let tested = 0;
-    const out = fc.check(
-      fc.property(fc.integer({ min: 1, max: 1_000_000 }), (seed) => {
-        for (let k = 0; k < REPS; k++) {
-          const sessions = genLabelSessions(seed * 100 + k, {
-            n: 160,
-            targetRates: RATES,
-            targetTreatMult: 1,
-            negatives: NEG,
-            negRate: 0.3,
-            negTreatMult: 1,
-          });
-          const r = assessLabelValidity(
-            { sessions, targetClusters: targetIds(RATES.length), negativeClusters: negIds(NEG) },
-            { random: rnd(`aa${seed}:${k}`), permutations: PERMS, splits: 1 },
-          );
-          sig += r.negative_control.significant;
-          tested += r.negative_control.tested;
-        }
-      }),
-      { numRuns: 6, seed: 20261222 },
+    expect(tally.chunks).toBe(cases.length);
+    expect(tally.tested).toBeGreaterThan(0.9 * NEG * REPS * seeds.length);
+    expect(tally.sig).toBeLessThanOrEqual(
+      binomUpper(tally.tested, RSI_CALIB_NEG_CONTROL_MAX_SIG / 2, 1e-6),
     );
-    expect(out.failed, fc.defaultReportMessage(out) ?? '').toBe(false);
-    expect(tested).toBeGreaterThan(0.9 * NEG * REPS * 6);
-    expect(sig).toBeLessThanOrEqual(binomUpper(tested, RSI_CALIB_NEG_CONTROL_MAX_SIG / 2, 1e-6));
   });
 });
