@@ -9,7 +9,7 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import ts from 'typescript';
@@ -549,7 +549,7 @@ export async function makeFifoForTest(path: string): Promise<void> {
 
 /**
  * KW6 6a3:ssh 用例的字节流子进程(`remote/ssh-transport.ts` 的 `Spawned` 形状)。stderr 丢弃,`shell: false`。
- * 不是通用 spawn:只有下面两个窄出口用它。
+ * 不是通用 spawn:只有下面三个窄出口用它。
  */
 function piped(c: ReturnType<typeof realSpawn>): Spawned {
   let exited = false;
@@ -601,5 +601,58 @@ export function spawnSshPiped(args: readonly string[], env: Record<string, strin
   if (file === undefined) throw new Error('spawnSshPiped: ssh not found in the fixed table');
   return piped(
     realSpawn(file, [...args], { stdio: ['pipe', 'pipe', 'ignore'], env, shell: false }),
+  );
+}
+
+/** ssh-sshd 用例允许启动的 docker 客户端(固定绝对路径,不查 PATH)。 */
+export const DOCKER_CANDIDATES: readonly string[] = Object.freeze([
+  '/usr/bin/docker',
+  '/usr/local/bin/docker',
+  '/opt/homebrew/bin/docker',
+  join(homedir(), '.local', 'bin', 'docker'),
+]);
+/** docker 客户端只继承这几个环境变量(找守护进程与客户端配置所需)。 */
+const DOCKER_ENV_KEYS: readonly string[] = Object.freeze([
+  'HOME',
+  'PATH',
+  'DOCKER_HOST',
+  'DOCKER_CONTEXT',
+  'DOCKER_CONFIG',
+  'DOCKER_CERT_PATH',
+  'DOCKER_TLS_VERIFY',
+]);
+/** run.sh 起的一次性容器名(`kw-sshd-<小写字母数字>-<进程号>`)。 */
+export const SSHD_CONTAINER = /^kw-sshd-[a-z0-9]{1,32}-[0-9]{1,10}$/;
+
+/**
+ * 只能在 run.sh 起的一次性 sshd 容器里,以 `kwpub` 身份启动镜像内固定的原始存储读写进程
+ * (`/opt/kw/raw-store-serve.mjs /srv/kw`):argv 除容器名外全部固定,容器名须合 `SSHD_CONTAINER`。
+ * 只供 test/sshd/ 的原始存储断言用;src/** 引用 test/** 由隔离闸拒绝。
+ */
+export function spawnDockerExecPiped(container: string): Spawned {
+  if (!SSHD_CONTAINER.test(container)) throw new Error('spawnDockerExecPiped: container name');
+  const file = DOCKER_CANDIDATES.find((p) => defaultIsExecutableFile(p));
+  if (file === undefined)
+    throw new Error('spawnDockerExecPiped: docker not found in the fixed table');
+  const env: Record<string, string> = {};
+  for (const k of DOCKER_ENV_KEYS) {
+    const v = process.env[k];
+    if (typeof v === 'string' && v !== '') env[k] = v;
+  }
+  return piped(
+    realSpawn(
+      file,
+      [
+        'exec',
+        '-i',
+        '-u',
+        'kwpub',
+        container,
+        '/usr/local/bin/node',
+        '/opt/kw/raw-store-serve.mjs',
+        '/srv/kw',
+      ],
+      { stdio: ['pipe', 'pipe', 'ignore'], env, shell: false },
+    ),
   );
 }

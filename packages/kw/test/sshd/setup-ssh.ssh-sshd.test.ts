@@ -1,15 +1,8 @@
 /**
  * KW6 6a3 重型:`kw setup ssh` 在一次性 sshd 容器上从零、重跑、逐步注入失败后续跑;真 ssh 的指纹固定(未知 / 不符
- * 指纹 = E_BACKEND_IO,远端零写)。本机配置在 MemFs,远端目录经挂载在本机可读。
+ * 指纹 = E_BACKEND_IO,远端零写)。本机配置在 MemFs;远端目录在容器内的命名卷上,经容器内读写进程核对。
  */
-import {
-  chmodSync,
-  mkdtempSync,
-  readFileSync,
-  readdirSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs';
+import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { KwError } from '../../src/ports/errors.js';
@@ -18,42 +11,28 @@ import { ALLOC_INITIAL, READY_RECORD, REMOTE_FILES, ownerRecord } from '../../sr
 import { createSshBackend, sshDestOf } from '../../src/remote/ssh-transport.js';
 import type { SpawnPort } from '../../src/remote/ssh-transport.js';
 import { CONFIG, cliEnv } from '../helpers/cli-env.js';
-import { removeTreeForce } from '../helpers/ssh-bench.js';
+import { tmpRoot } from '../helpers/real-process.js';
 import { sshdEnv } from './env.js';
 
 const env = sshdEnv();
+const raw = env.raw();
 const made: string[] = [];
-afterAll(() => {
-  for (const d of made.splice(0)) removeTreeForce(d);
+const hostMade: string[] = [];
+afterAll(async () => {
+  for (const d of made.splice(0)) await raw.rmtree(d);
+  for (const d of hostMade.splice(0)) rmSync(d, { recursive: true, force: true });
+  env.closeRaw();
 });
 
-/** 一个新的空父目录(0700);返回本机路径与容器内的 `storage.ssh.dir`。 */
-function freshDir(): { local: string; remote: string } {
-  const parent = mkdtempSync(join(env.localBase, 'kw-setup-'));
-  chmodSync(parent, 0o700);
-  made.push(parent);
-  const name = parent.slice(env.localBase.length + 1);
-  return { local: join(parent, 'demo'), remote: `${env.remoteBase}/${name}/demo` };
+/** 一个新的空父目录(0700);返回存放目录相对存放根的路径与容器内的 `storage.ssh.dir`。 */
+async function freshDir(): Promise<{ rel: string; remote: string }> {
+  const name = await raw.mkdtemp('kw-setup-');
+  made.push(name);
+  return { rel: `${name}/demo`, remote: `${env.remoteBase}/${name}/demo` };
 }
 
-function tree(dir: string): Record<string, string> {
-  const out: Record<string, string> = {};
-  let names: string[];
-  try {
-    names = readdirSync(dir).sort();
-  } catch {
-    return out;
-  }
-  out['.'] = `d${(statSync(dir).mode & 0o777).toString(8)}`;
-  for (const n of names) {
-    const p = join(dir, n);
-    const st = statSync(p);
-    out[n] = st.isDirectory()
-      ? 'dir'
-      : `f${(st.mode & 0o777).toString(8)}:${readFileSync(p, 'utf8')}`;
-  }
-  return out;
-}
+/** 一层快照(目录权限、文件权限与文本);目录不存在 -> {}。 */
+const tree = async (rel: string): Promise<Record<string, string>> => await raw.snapshot(rel);
 
 const yamlOf = (dir: string) =>
   [
@@ -113,7 +92,7 @@ const outcomes = (out: string): string[] =>
 
 describe('ssh-sshd:kw setup ssh', () => {
   it('从零 -> 全部完成;重跑零 apply、字节不变;--check 零写', async () => {
-    const d = freshDir();
+    const d = await freshDir();
     const w = world(d.remote);
     const one = await w.run();
     expect(one.err).toBe('');
@@ -126,39 +105,40 @@ describe('ssh-sshd:kw setup ssh', () => {
       'applied',
       'applied',
     ]);
-    expect(statSync(d.local).mode & 0o777).toBe(0o700);
-    expect(readFileSync(join(d.local, REMOTE_FILES.owner), 'utf8')).toBe(
+    const after = await tree(d.rel);
+    expect(after['.']).toBe('d700');
+    expect(await raw.read(`${d.rel}/${REMOTE_FILES.owner}`)).toBe(
       new TextDecoder().decode(ownerRecord('demo', 'fixture')),
     );
-    expect(readFileSync(join(d.local, REMOTE_FILES.alloc), 'utf8')).toBe(ALLOC_INITIAL);
-    expect(readFileSync(join(d.local, REMOTE_FILES.ready), 'utf8')).toBe(READY_RECORD);
-    const before = tree(d.local);
+    expect(await raw.read(`${d.rel}/${REMOTE_FILES.alloc}`)).toBe(ALLOC_INITIAL);
+    expect(await raw.read(`${d.rel}/${REMOTE_FILES.ready}`)).toBe(READY_RECORD);
+    const before = await tree(d.rel);
     w.ops.length = 0;
     const two = await w.run();
     expect(two.code).toBe(0);
     expect(outcomes(two.out)).toEqual(Array(6).fill('skipped'));
     expect(w.ops.filter((o) => o.startsWith('setup_'))).toEqual([]);
-    expect(tree(d.local)).toEqual(before);
+    expect(await tree(d.rel)).toEqual(before);
     expect((await w.run('--check')).code).toBe(0);
-    expect(tree(d.local)).toEqual(before);
+    expect(await tree(d.rel)).toEqual(before);
   });
 
   it('--check 从零:零写,退出码 3', async () => {
-    const d = freshDir();
+    const d = await freshDir();
     const w = world(d.remote);
     const r = await w.run('--check');
     expect(r.code).toBe(3);
     expect(r.err).toContain('E_SETUP_STEP');
-    expect(tree(d.local)).toEqual({});
+    expect(await tree(d.rel)).toEqual({});
   });
 
   it.each(['setup_mkdir', 'setup_put:owner', 'setup_put:alloc', 'setup_put:ready'])(
     '会话在 %s 到达远端前断开:失败;重跑续完,终态与不中断一致',
     async (at) => {
-      const clean = freshDir();
+      const clean = await freshDir();
       expect((await world(clean.remote).run()).code).toBe(0);
-      const want = tree(clean.local);
-      const d = freshDir();
+      const want = await tree(clean.rel);
+      const d = await freshDir();
       const w = world(d.remote);
       w.cutAt(at);
       const one = await w.run();
@@ -166,21 +146,24 @@ describe('ssh-sshd:kw setup ssh', () => {
       expect(outcomes(one.out)).toContain('failed');
       const two = await w.run();
       expect(two.code).toBe(0);
-      expect(tree(d.local)).toEqual(want);
+      expect(await tree(d.rel)).toEqual(want);
     },
   );
 
   it('别的语料类别已登记:冲突,零写', async () => {
-    const other = freshDir();
+    const other = await freshDir();
     const w0 = world(other.remote);
     expect((await w0.run()).code).toBe(0);
-    chmodSync(join(other.local, REMOTE_FILES.owner), 0o600);
-    writeFileSync(join(other.local, REMOTE_FILES.owner), ownerRecord('demo', 'real'));
-    const before = tree(other.local);
+    await raw.write(
+      `${other.rel}/${REMOTE_FILES.owner}`,
+      new TextDecoder().decode(ownerRecord('demo', 'real')),
+      true,
+    );
+    const before = await tree(other.rel);
     const r = await world(other.remote).run();
     expect(r.code).toBe(3);
     expect(r.err).toContain('"reason":"corpus_class"');
-    expect(tree(other.local)).toEqual(before);
+    expect(await tree(other.rel)).toEqual(before);
   });
 });
 
@@ -198,14 +181,16 @@ describe('ssh-sshd:指纹固定(M-SSH-HOSTKEY-STRICT)', () => {
     [
       '未知主机(known_hosts 为空)',
       () => {
-        const p = join(mkdtempSync(join(env.localBase, 'kw-kh-')), 'known_hosts');
-        made.push(p.slice(0, p.lastIndexOf('/')));
+        // known_hosts 由本机 ssh 客户端读:放本机临时目录
+        const dir = tmpRoot('kw-kh-');
+        hostMade.push(dir);
+        const p = join(dir, 'known_hosts');
         writeFileSync(p, '', { mode: 0o600 });
         return p;
       },
     ],
   ])('%s -> E_BACKEND_IO{ssh},远端零写', async (_n, knownHosts) => {
-    const d = freshDir();
+    const d = await freshDir();
     const b = createSshBackend({
       dest: sshDestOf({ host: env.host, port: env.port, user: env.user, dir: d.remote }),
       spawn: env.spawn,
@@ -218,6 +203,6 @@ describe('ssh-sshd:指纹固定(M-SSH-HOSTKEY-STRICT)', () => {
     });
     expect(await codeOf(b.source.readHead())).toBe('E_BACKEND_IO:ssh');
     b.close();
-    expect(tree(d.local)).toEqual({});
+    expect(await tree(d.rel)).toEqual({});
   });
 });

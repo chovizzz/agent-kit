@@ -6,7 +6,9 @@
 import { afterAll } from 'vitest';
 import { makePubEnv } from '../helpers/pub-env.js';
 import type { PubEnv } from '../helpers/pub-env.js';
-import { sshBenchOf, tempDirFactory } from '../helpers/ssh-bench.js';
+import { rawStoreOps } from '../helpers/raw-store.mjs';
+import { sshBenchOf } from '../helpers/ssh-bench.js';
+import type { Live } from '../helpers/ssh-bench.js';
 import { LoopbackPool, loopbackBase } from '../helpers/ssh-loopback.js';
 import { describePublishConformance } from './conformance.js';
 
@@ -22,9 +24,9 @@ async function seeded(): Promise<PubEnv> {
 
 const pool = new LoopbackPool(4);
 const base = loopbackBase();
-const opened: Array<{ kill(): void; close(): void }> = [];
-afterAll(() => {
-  for (const b of opened.splice(0).reverse()) b.close();
+const opened: Live[] = [];
+afterAll(async () => {
+  for (const b of opened.splice(0).reverse()) await b.close();
   pool.closeAll();
 });
 
@@ -35,15 +37,16 @@ describePublishConformance({
   timeoutMs: 3_600_000,
   create: async (onReach) => {
     // 上一个 bench 的会话全部结束(远端进程随 stdin 关闭退出)
-    for (const b of opened.splice(0).reverse()) b.close();
-    return sshBenchOf(
+    for (const b of opened.splice(0).reverse()) await b.close();
+    return await sshBenchOf(
       await seeded(),
       onReach,
       {
         spawn: pool.spawn,
         host: 'store.example.invalid',
         port: 22,
-        newDir: tempDirFactory(base, base),
+        remoteBase: base,
+        raw: rawStoreOps(base),
         // 回环不解析主机名:换主机名仍到达同一个远端助手与目录
         retarget: (cur) => ({ host: `other-${cur.host}`, remote: cur.remote }),
       },

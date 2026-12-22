@@ -1,21 +1,9 @@
 /**
  * KW6 6a3 ssh harness 的公共部分(`ssh-loopback` 与 `ssh-sshd` 共用):被测业务实现 = 远端公共编排 + ssh 传输
  * (`remote/ssh-transport.ts`)+ 远端助手(`remote/server.ts`,在真子进程 / 真 sshd 后面跑 `local` 实现)。
- * 两个 harness 只在「怎样启动远端助手」与「远端目录在本机的路径」上不同。注入靠包装端口(同 remote-mem):
+ * 两个 harness 只在「怎样启动远端助手」与「怎样直接读写远端存放目录」(`RawStore`)上不同。注入靠包装端口(同 remote-mem):
  * 提交请求丢失 / 响应丢失 / 迟到生效、上传第 k 个对象、拉取与分配的命名点;「杀进程」= 结束本进程的 ssh 会话。
  */
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  readdirSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs';
-import { join } from 'node:path';
 import { createRemoteAllocators } from '../../src/alloc/remote.js';
 import { acquireOwnedLock } from '../../src/lock/owned-lock.js';
 import type { Approval } from '../../src/config/types.js';
@@ -32,6 +20,7 @@ import type { SpawnPort, SshDest, SshDiag, SshTrustFiles } from '../../src/remot
 import { canonicalJson } from '../../src/util/hash.js';
 import type {
   AllocBench,
+  Awaitable,
   Bench,
   MirrorBench,
   Proc,
@@ -41,21 +30,29 @@ import type {
 } from '../publish/conformance.js';
 import type { Point } from '../publish/conformance.frozen.js';
 import { MemFs } from './mem-fs.js';
+import type { RawOps } from './raw-store.mjs';
 import type { PubEnv } from './pub-env.js';
 import { MemCrash } from './remote-mem.js';
 
 export const SSH_USER = 'kwpub';
 
-/** 远端目录:本机可直接读写的路径(原始存储断言用)与远端助手看到的路径(配置里的 `storage.ssh.dir`)。 */
-export type RemoteDir = { local: string; remote: string };
+/**
+ * 远端存放目录的原始读写(原始存储断言与篡改用,不经被测代码),操作与语义见 `raw-store.mjs`:
+ * 回环 harness 直接在本机调用(同步),sshd harness 经容器内常驻进程(异步)。路径相对 `remoteBase`。
+ */
+export type RawStore = {
+  [K in keyof RawOps]: (...a: Parameters<RawOps[K]>) => Awaitable<ReturnType<RawOps[K]>>;
+};
 
 export type SshHarnessEnv = {
   spawn: SpawnPort;
   trust?: SshTrustFiles;
   host: string;
   port: number;
-  /** 新建一个空的远端父目录下的存放目录位置(目录本身不建)。 */
-  newDir(): RemoteDir;
+  /** 远端助手看到的根目录(其下每个 bench 新建一个 0700 父目录,存放目录 = `<父目录>/store`)。 */
+  remoteBase: string;
+  /** 同一根目录的原始读写。 */
+  raw: RawStore;
   /**
    * `retarget` 用的另一个目的地:须仍到达**同一个**存放目录(远端照常可读),只是目标身份不同。
    * 不真解析主机名的 harness(回环)可换主机名;真 sshd 换成同一目录的另一个挂载路径(换主机名会连不上,
@@ -64,28 +61,18 @@ export type SshHarnessEnv = {
   retarget(cur: { host: string; remote: string }): { host: string; remote: string };
 };
 
+const text = (v: string | Uint8Array): string =>
+  typeof v === 'string' ? v : new TextDecoder().decode(v);
+
 /** 按 setup 的固定次序与字节写好归属、分配记录与 ready(夹具;与 `setup ssh` 写的字节相同)。 */
-export function initRemoteDir(
-  local: string,
+export const initFiles = (
   project = 'demo',
   corpus: 'fixture' | 'real' = 'fixture',
-) {
-  mkdirSync(local, { mode: 0o700 });
-  chmodSync(local, 0o700);
-  writeFileSync(join(local, REMOTE_FILES.owner), ownerRecord(project, corpus), { mode: 0o600 });
-  writeFileSync(join(local, REMOTE_FILES.alloc), ALLOC_INITIAL, { mode: 0o600 });
-  writeFileSync(join(local, REMOTE_FILES.ready), READY_RECORD, { mode: 0o600 });
-}
-
-/** 一个 mkdtemp 出来的父目录下的存放目录(父目录 0700,本身不建)。 */
-export function tempDirFactory(base: string, remoteBase: string): () => RemoteDir {
-  return () => {
-    const parent = mkdtempSync(join(base, 'kw-ssh-'));
-    chmodSync(parent, 0o700);
-    const name = parent.slice(base.length + 1);
-    return { local: join(parent, 'store'), remote: `${remoteBase}/${name}/store` };
-  };
-}
+): Array<[string, string]> => [
+  [REMOTE_FILES.owner, text(ownerRecord(project, corpus))],
+  [REMOTE_FILES.alloc, ALLOC_INITIAL],
+  [REMOTE_FILES.ready, READY_RECORD],
+];
 
 export function sshApproval(dest: SshDest, over: Record<string, unknown> = {}): Approval {
   return {
@@ -108,10 +95,9 @@ const after = (ms: number, fn: () => void): (() => void) => {
   return () => clearTimeout(t);
 };
 
-function rawRows(local: string): Row[] {
-  const p = join(local, 'journal.jsonl');
-  if (!existsSync(p)) return [];
-  return readFileSync(p, 'utf8')
+function rawRows(journal: string | null): Row[] {
+  if (journal === null) return [];
+  return journal
     .split('\n')
     .filter((l) => l.length > 0)
     .map((l) => JSON.parse(l) as Row & { t: string })
@@ -125,56 +111,27 @@ function rawRows(local: string): Row[] {
     }));
 }
 
-function walk(dir: string, rel = ''): string[] {
-  const here = rel === '' ? dir : join(dir, rel);
-  return readdirSync(here).flatMap((n) => {
-    const r = rel === '' ? n : `${rel}/${n}`;
-    return statSync(join(dir, r)).isDirectory() ? walk(dir, r) : [r];
-  });
-}
-
-/** 让被只读封存的路径可写(原始存储篡改用):沿路径各级加 u+w。 */
-function makeWritable(local: string, path: string): void {
-  let cur = local;
-  for (const seg of path.split('/')) {
-    if (existsSync(cur)) chmodSync(cur, statSync(cur).mode | 0o200);
-    cur = join(cur, seg);
-  }
-  if (existsSync(cur)) chmodSync(cur, statSync(cur).mode | 0o200);
-}
-
-type Live = { kill(): void; close(): void };
-
-/** 删除一个测试目录树(版本目录被只读封存:先逐级加 u+rwx)。 */
-export function removeTreeForce(dir: string): void {
-  if (!existsSync(dir)) return;
-  const fix = (p: string): void => {
-    const st = statSync(p);
-    if (st.isDirectory()) {
-      chmodSync(p, 0o700);
-      for (const n of readdirSync(p)) fix(join(p, n));
-    }
-  };
-  fix(dir);
-  rmSync(dir, { recursive: true, force: true });
-}
+/** 本 bench 建过、下一次 create 时关闭的东西(会话;最后是存放目录本身)。 */
+export type Live = { kill(): void; close(): Awaitable<void> };
 
 /**
  * 一个 bench。`opened` 收集本 bench 建过的后端(下一次 create 时关闭,不留远端进程)。
  */
-export function sshBenchOf(
+export async function sshBenchOf(
   e: PubEnv,
   onReach: (p: Point) => void,
   env: SshHarnessEnv,
   opened: Live[],
-): Bench {
-  const where = env.newDir();
-  initRemoteDir(where.local);
+): Promise<Bench> {
+  const disk = env.raw;
+  const parent = await disk.mkdtemp('kw-ssh-');
+  const store = `${parent}/store`;
+  await disk.init(store, initFiles());
   // 目录随 bench 关闭一并删除(调用方按逆序关闭:先关会话,最后删目录)
-  const parent = where.local.slice(0, where.local.lastIndexOf('/'));
-  opened.push({ kill: () => undefined, close: () => removeTreeForce(parent) });
+  opened.push({ kill: () => undefined, close: () => disk.rmtree(parent) });
+  const at = (rel: string): string => `${store}/${rel}`;
   let host = env.host;
-  let remoteDir = where.remote;
+  let remoteDir = `${env.remoteBase}/${store}`;
   const destOf = (): SshDest => sshDestOf({ host, port: env.port, user: SSH_USER, dir: remoteDir });
   let nowMs = Date.parse('2026-06-01T08:00:00Z');
   const clock = { now: () => new Date(nowMs) };
@@ -313,8 +270,8 @@ export function sshBenchOf(
       facts,
       reached,
       async publish(s) {
-        const cur = join(where.local, 'current');
-        const last = existsSync(cur) ? (JSON.parse(readFileSync(cur, 'utf8')) as Row) : null;
+        const cur = await disk.read(at('current'));
+        const last = cur === null ? null : (JSON.parse(cur) as Row);
         const base =
           last === null
             ? null
@@ -476,15 +433,20 @@ export function sshBenchOf(
       allocs.set(name, hit);
       return hit;
     },
-    forgeSameSeq() {
+    async forgeSameSeq() {
       // 最新一条的摘要换掉而序号不变:指针与 journal 的 intent / done 同改(结构仍自洽)
       const forged = 'f'.repeat(64);
-      const cur = join(where.local, 'current');
-      const p = JSON.parse(readFileSync(cur, 'utf8')) as Row & { v: 1 };
+      const cur = await disk.read(at('current'));
+      const journal = await disk.read(at('journal.jsonl'));
+      if (cur === null || journal === null) throw new Error('ssh-bench: nothing to forge');
+      const p = JSON.parse(cur) as Row & { v: 1 };
       const old = p.release_sha256;
-      writeFileSync(cur, canonicalJson({ ...p, release_sha256: forged }) + '\n');
-      const jp = join(where.local, 'journal.jsonl');
-      const lines = readFileSync(jp, 'utf8').split('\n');
+      await disk.write(
+        at('current'),
+        canonicalJson({ ...p, release_sha256: forged }) + '\n',
+        false,
+      );
+      const lines = journal.split('\n');
       const fixed = lines.map((l) => {
         if (l === '') return l;
         const r = JSON.parse(l) as Row & { t: string };
@@ -492,7 +454,7 @@ export function sshBenchOf(
           ? canonicalJson({ ...r, release_sha256: forged })
           : l;
       });
-      writeFileSync(jp, fixed.join('\n'));
+      await disk.write(at('journal.jsonl'), fixed.join('\n'), false);
     },
     retarget() {
       // 换一个仍到达同一存放目录的目的地(目标身份随之改变);审批同步改到新目的地,
@@ -511,36 +473,15 @@ export function sshBenchOf(
     reader: () => createSourceReader(reading().source),
     remote,
     raw: {
-      pointer: () => {
-        const p = join(where.local, 'current');
-        return existsSync(p) ? readFileSync(p, 'utf8') : null;
-      },
-      history: () => rawRows(where.local),
-      files(id) {
-        const dir = join(where.local, 'releases', id);
-        if (!existsSync(dir)) return null;
-        return Object.fromEntries(
-          walk(dir)
-            .sort()
-            .map((p) => [p, readFileSync(join(dir, p), 'utf8')]),
-        );
-      },
-      write(id, path, text) {
-        makeWritable(join(where.local, 'releases'), `${id}/${path}`);
-        const p = join(where.local, 'releases', id, path);
-        writeFileSync(p, text);
-      },
-      remove(id, path) {
-        makeWritable(join(where.local, 'releases'), `${id}/${path}`);
-        rmSync(join(where.local, 'releases', id, path), { recursive: true, force: true });
-      },
-      setPointer(text) {
-        const p = join(where.local, 'current');
-        if (text === null) rmSync(p, { force: true });
-        else writeFileSync(p, text);
-      },
-      setHistory: (text) => writeFileSync(join(where.local, 'journal.jsonl'), text),
-      staging: () => readdirSync(where.local).filter((n) => n.startsWith('.tmp-')),
+      pointer: () => disk.read(at('current')),
+      history: async () => rawRows(await disk.read(at('journal.jsonl'))),
+      files: (id) => disk.tree(at(`releases/${id}`)),
+      write: (id, path, body) => disk.write(at(`releases/${id}/${path}`), body, true),
+      remove: (id, path) => disk.remove(at(`releases/${id}/${path}`), true),
+      setPointer: (body) =>
+        body === null ? disk.remove(at('current'), false) : disk.write(at('current'), body, false),
+      setHistory: (body) => disk.write(at('journal.jsonl'), body, false),
+      staging: async () => (await disk.list(store)).filter((n) => n.startsWith('.tmp-')),
     },
   };
 }

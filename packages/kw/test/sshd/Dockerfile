@@ -1,5 +1,6 @@
 # KW6 6a3 ssh-sshd:一次性 sshd 容器(只供 test/sshd/run.sh 使用;只绑回环,跑完删除)。
-# 远端 kw = 构建产物 + 与 ssh-loopback 相同的入口脚本;账号 uid 与宿主相同(挂载目录的属主核对)。
+# 远端 kw = 构建产物 + 与 ssh-loopback 相同的入口脚本;另带测试用的原始存储读写进程(raw-store*.mjs)。
+# 存放目录在命名卷上(/srv/kw 与 /srv/kw-alt 是同一卷),账号 uid 沿用宿主的(无宿主目录挂载,不再依赖它)。
 FROM node:22-alpine
 ARG KW_UID=1000
 RUN sed -i 's#dl-cdn.alpinelinux.org#mirrors.aliyun.com#' /etc/apk/repositories \
