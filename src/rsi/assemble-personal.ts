@@ -18,7 +18,6 @@ import {
   type CandidateWorkingCopy,
   type PersonalLifecycleRecord,
 } from '../contracts/rsi-personal.js';
-import { RSI_AUDIT_FILE, RSI_AUDIT_READ_MAX_BYTES } from '../contracts/rsi-store.js';
 import { RSI_DIR_MODE, RSI_MAX_SESSIONS_PER_ARM, RsiCountsSchema } from '../contracts/rsi.js';
 import type { IoContext } from '../io/paths.js';
 import { lstat, readDir, readFileSafe, statDirSafe } from '../io/read-fs.js';
@@ -128,7 +127,6 @@ import { readPurgeJournal } from './services/purge-journal.js';
 import { isStagingId, listStaging, probeStagingDir, readMark } from './services/staging.js';
 import { taintNewlyExcludedReportWith } from './services/taint.js';
 import { parseRsiStateDoc } from './state.js';
-import { classifyAuditFile } from './store/audit-classify.js';
 import { sweepDerivedAudits } from './store/audit-sweep.js';
 import { compactorOf } from './store/compactor.js';
 import { StoreError } from './store/errors.js';
@@ -256,15 +254,7 @@ export async function deriveViewMarks(all: Awaited<ReturnType<PureRecordsReader[
   }
 }
 
-/** 审计账只读分类(不修尾);不安全的文件 = `null` */
-export async function readViewAudit(rsiDir: string) {
-  const audit = await readFileSafe(path.join(rsiDir, RSI_AUDIT_FILE), {
-    maxBytes: RSI_AUDIT_READ_MAX_BYTES,
-    owner: RSI_FILE_OWNER,
-  });
-  if (audit.kind === 'unsafe') return null;
-  return classifyAuditFile(audit.kind === 'ok' ? audit.bytes.toString('utf8') : '');
-}
+export { readViewAudit } from './store/audit-view-read.js';
 
 // ---------------------------------------------------------------------------
 // 工作副本 / 环境(生产适配器;D1b 要求 C2 先合)
