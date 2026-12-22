@@ -187,22 +187,41 @@ describe('buildJournalLine', () => {
   it('候选 id 不合 schema → 抛错(由 sink 记 journal_write_failed),不产出坏行', () => {
     expect(() => buildJournalLine('bad id', outcomeOf(base))).toThrow();
   });
-  it('行文本不含路径 / 项目键 / 时间戳 / 正向字段的键', () => {
-    const text = JSON.stringify(buildJournalLine(cidOf(1), outcomeOf(base)));
-    for (const bad of [
-      'path',
-      'project',
-      'text',
-      'excerpt',
-      'at"',
-      'ts"',
-      'would_adopt',
-      'better',
-      'adopt',
-      'positive',
-    ]) {
-      expect(text, bad).not.toContain(bad);
-    }
+  it('行的键集合恰为契约集合:不含路径 / 项目键 / 时间戳 / 正文 / 正向字段', () => {
+    const line = buildJournalLine(cidOf(1), outcomeOf(base));
+    const keys = new Set<string>();
+    const walk = (v: unknown): void => {
+      if (typeof v !== 'object' || v === null) return;
+      for (const [k, x] of Object.entries(v)) {
+        keys.add(k);
+        walk(x);
+      }
+    };
+    walk(line);
+    expect([...keys].sort()).toEqual(
+      [
+        'arms',
+        'boundary',
+        'c1',
+        'c2',
+        'c3',
+        'c6',
+        'candidate_id',
+        'control',
+        'events',
+        'info_time',
+        'look_k',
+        'metrics',
+        'p',
+        'plan_version',
+        'schema_version',
+        'segment_seq',
+        'sessions',
+        'status',
+        'treat',
+      ].sort(),
+    );
+    expect(JSON.stringify(line)).not.toMatch(/\/|project|would_adopt|better/);
   });
 });
 
