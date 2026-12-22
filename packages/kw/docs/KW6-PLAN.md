@@ -16,7 +16,7 @@
 
 ## 2. 块划分
 
-顺序:6a1 → 6a2 → 6a3;6b1 依赖 6a2,之后 6b2 → 6b3;6c 收尾(`setup gateway` 无依赖,可提前)。比派活建议的三块拆得细:端口抽取会动已放行的发布代码,单独一块便于用「既有用例一字不改仍绿」验收;对象后端按「无账号可验」与「需要真账号」切开。
+顺序:6a1 → 6a2 → 6a3;6b1 依赖 6a2,之后 6b2 → 6b3;6c(`setup` 步骤框架与 `setup gateway`)不依赖 6a / 6b,要在 6a3 与 6b3 之前完成。比派活建议的三块拆得细:端口抽取会动已放行的发布代码,单独一块便于用「既有用例一字不改仍绿」验收;对象后端按「无账号可验」与「需要真账号」切开。
 
 规模是相对量(小 / 中 / 大);耗时主要取决于验证队列、评审往返和外部阻塞(账号、真环境),本文不给时间估计。子块合入**不等于**后端放行(§20.0 开门条件)。
 
@@ -24,11 +24,11 @@
 | --- | --- | --- | --- | --- |
 | 6a1 | 只做抽取:`PublishTarget`、共享纯校验模块、提交事实与收尾分层;`local` 行为零变化 | 改 `src/publish/*`;新 `src/ports/remote.ts`、`test/publish/conformance*`(`local`) | 无 | 中 / 无 |
 | 6a2 | 远端公共编排:基版绑定、远端分配、镜像与 `kw pull`、后端审批闸、开门常量表、故障判定 | 改 `src/pipeline/`、`src/alloc/`、`src/approval/`、`src/ports/errors.ts`、`src/util/endpoint.ts`、`src/cli/`;新 `src/remote/{orchestrate,pull,resolve}.ts`、内存目标假件 | 6a1 | 大 / 无 |
-| 6a3 | `ssh` 传输与远端助手、sshd 容器、`setup ssh` 与 `setup` 步骤框架、ssh 文档 | 新 `src/remote/{protocol,server,ssh-transport}.ts`、`src/cli/{remote-store,setup}.ts`、`src/setup/{steps,ssh}.ts`、`test/remote/`、`docs/SETUP-ssh.md` | 6a2 | 大 / 无 |
+| 6a3 | `ssh` 传输与远端助手、sshd 容器、`setup ssh`、ssh 文档 | 新 `src/remote/{protocol,server,ssh-transport}.ts`、`src/cli/{remote-store,setup}.ts`、`src/setup/ssh.ts`、`test/remote/`、`docs/SETUP-ssh.md` | 6a2、6c | 大 / 无 |
 | 6b1 | 对象原语端口、对象发布实现、内存假件、本地模拟器 | 新 `src/object/{port,s3,sigv4,publish-target,release-source}.ts`、`test/object/`;模拟器为新的开发依赖(改锁文件) | 6a2 | 中 / 无 |
 | 6b2 | Worker、鉴权、授权桶、依赖闸 | 新 `worker/{index,auth,log}.ts`、`test/worker/` | 6b1 | 中 / 无 |
-| 6b3 | 真 R2:P1–P5、`object-real`、权限矩阵、部署、`setup cloudflare`、令牌增发撤销 | 新 `test/object-real/`、`src/setup/{cloudflare,secret-store}.ts`、`docs/SETUP-cloudflare.md` | 6b2、账号(D1) | 中 / 账号 |
-| 6c | `setup gateway`、公共配置文档、放行登记 | `src/setup/gateway.ts`、`docs/SETUP-gateway.md` | 6a3 的步骤框架 | 小 / 无 |
+| 6b3 | 真 R2:P1–P5、`object-real`、权限矩阵、部署、`setup cloudflare`、令牌增发撤销 | 新 `test/object-real/`、`src/setup/{cloudflare,secret-store}.ts`、`docs/SETUP-cloudflare.md` | 6b2、6c、账号(D1) | 中 / 账号 |
+| 6c | `setup` 步骤框架、`setup gateway`、其文档 | `src/setup/{steps,gateway}.ts`、`src/cli/setup.ts`、`docs/SETUP-gateway.md` | 无 | 小 / 无 |
 
 若真 R2 缺 P2 / P4,协调提交者**另立子块**(新的可信写服务,单独设计、评审、验收),不并进 6b3。
 
@@ -36,11 +36,11 @@
 
 - **6a1**:既有 `test/publish/*`、`test/cli/*` 零改动全绿;`local` harness 跑 CF(适用项)与 FM01 / 02 / 08 / 14 全绿;既有发布锚点搬移后仍恰好命中一次并变红(变异脚本的目标路径随之改,属预期);依赖闸:`publish/` 不 import 任何后端实现。事项:无。
 - **6a2**:`remote-mem` 跑全部远端适用的 CF / FM(由远端公共编排真代码执行,假件只替换目标端口);§20.1 跨机丢源用例、§20.0 真语料两条负例、§20.9 负例全绿且零连接;相应锚点全红;开门表仍只有 `local`。事项:D6、D9。
-- **6a3**:`ssh-loopback`(缺省套件)与 `ssh-sshd`(重型,一次性容器只绑回环,跑完清掉)全绿;协议表生成的非法输入 / 迁移全拒;`setup ssh` 在容器上从零、重跑、逐步注入失败后续跑;`test/offline.test.ts` 与网络白名单闸保持有效,新增子进程调用点进窄名单。完成且 6c 的 `setup gateway` 通过后,单独提交把 `ssh` 加进开门表。事项:D2、D5、D9。
+- **6a3**:`ssh-loopback`(缺省套件)与 `ssh-sshd`(重型,一次性容器只绑回环,跑完清掉)全绿;协议表生成的非法输入 / 迁移全拒;`setup ssh` 在容器上从零、重跑、逐步注入失败后续跑;`test/offline.test.ts` 与网络白名单闸保持有效,新增子进程调用点进窄名单。完成(6c 已先通过)后,单独提交把 `ssh` 加进开门表。事项:D2、D5、D9。
 - **6b1**:`object-fake`、`object-emulated` 适用 CF / FM 全绿;§20.6 锚点全红。事项:D7。
 - **6b2**:WK01–WK13 在模拟器上全绿;打包产物依赖闸;§20.10 锚点全红。事项:D3、D4、D8、D10。
 - **6b3**:`object-real` 原语与套件、权限矩阵拒绝项、撤销生效、部署后逐工具冒烟、`setup cloudflare` 从零与重跑;缺开关或凭据不得生成放行记录;测试桶专用、合成语料、跑完按文档删除。任一原语不成立即停下汇报实测结果。事项:D1、D3。
-- **6c**:三条子命令的重跑零 `apply`、冲突零 `apply`、凭证零命中;文档步骤 ID 与代码一致。事项:D4。
+- **6c**:步骤框架用假步骤覆盖重跑零 `apply`、冲突零 `apply`、`--check` 零写、逐步失败后续跑;`setup gateway` 凭证零命中;文档步骤 ID 与代码一致。6a3、6b3 各自的子命令沿用同一组框架用例。无 cloudflare 账号时 `ssh` 的放行记录可完整生成。事项:无。
 
 ### 没有 cloudflare 账号时能做到哪一步
 
@@ -77,5 +77,6 @@
 - 持发布凭证者可直接改写版本桶或远端目录(含整体一致改写);读时校验只发现不自洽的篡改。
 - 版本不回收,远端占用只增;`history` 到 1000 条后需要回收设计(另起)。
 - 本机镜像靠手动 `kw pull`(两个后端都一样),查询端可能落后。
-- 跨机构建判不出改名,会多出墓碑,需人工 `lost_ack`。
+- 跨机构建判不出改名,且停用「新证据自动解除墓碑」,需人工 `lost_ack`。
+- 设计时读出的既有问题(`local`,不在本块改):上一版快照不可用时改名块会被当作新证据解除别的墓碑,建议另起修复。
 - 从远端换回 `local`、多项目共用一个远端目录或桶,不在支持范围(分配器单调只保证号码不倒退,不是迁移支持)。
