@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest';
 import type { HttpGetter, WireResponse } from '../../src/ports/http.js';
 import { TransportError } from '../../src/ports/http.js';
 import type { FsPort } from '../../src/ports/fs.js';
+import { readConfig } from '../../src/cli/status.js';
+import type { ValidatedConfig } from '../../src/config/types.js';
 import { GATEWAY_STEP_IDS } from '../../src/setup/gateway.js';
 import { CONFIG, cliEnv } from '../helpers/cli-env.js';
 import type { CliEnv } from '../helpers/cli-env.js';
@@ -106,6 +108,12 @@ function env(text = BARE, over: Partial<Gate> = {}, vars?: Record<string, string
   e.mem.setMode(DIR, 0o700);
   return { e, gate };
 }
+
+/**
+ * 读回写入后的配置。夹具是 `corpus: real`:命令入口的 `loadConfig`(即 `e.cfg()`)对它恒拒(M-RC-CLI-DENY-REAL),
+ * 这里只为检查字段,用同一套校验、不带入口闸的 `readConfig`。
+ */
+const cfgOf = async (e: CliEnv): Promise<ValidatedConfig> => (await readConfig(e.host, CONFIG)).cfg;
 
 const run = (e: CliEnv, ...extra: string[]) =>
   e.run(['setup', 'gateway', '--config', CONFIG, '--json', ...extra]);
@@ -342,7 +350,7 @@ describe('kw setup gateway(§20.11)', () => {
     expect(one.err).toBe('');
     expect(one.code).toBe(0);
     const text = e.mem.readText(CONFIG);
-    const cfg = await e.cfg();
+    const cfg = await cfgOf(e);
     expect(cfg.model.account).toBe('synthetic-account');
     expect(cfg.model.models).toEqual({ extract: 'model-a', verify: 'model-b', curate: 'model-a' });
     expect(cfg.model.answer_model).toBeUndefined();
@@ -352,7 +360,7 @@ describe('kw setup gateway(§20.11)', () => {
     expect(e.mem.readText(CONFIG)).toBe(text);
     const three = await run(e, '--answer-model', 'model-b');
     expect(three.code).toBe(0);
-    expect((await e.cfg()).model.answer_model).toBe('model-b');
+    expect((await cfgOf(e)).model.answer_model).toBe('model-b');
   });
 
   it('只缺一部分:只补缺的,已有的字节不动', async () => {
@@ -360,7 +368,7 @@ describe('kw setup gateway(§20.11)', () => {
     const { e } = env(yamlOf([], partial));
     const r = await run(e, '--verify-model', 'model-b', '--curate-model', 'model-a');
     expect(r.code).toBe(0);
-    expect((await e.cfg()).model.models).toEqual({
+    expect((await cfgOf(e)).model.models).toEqual({
       extract: 'model-a',
       verify: 'model-b',
       curate: 'model-a',
@@ -472,5 +480,75 @@ describe('kw setup gateway(§20.11)', () => {
       { numRuns: 25 },
     );
     expect(out.failed, fc.defaultReportMessage(out) ?? '').toBe(false);
+  });
+});
+
+describe('kw setup gateway:真语料配置(§20.11 6c 订正)', () => {
+  const CORPUS_MARK = 'synthetic corpus body';
+  /** 记录每次带 `/data/` 路径参数的 fs 调用(方法名 + 路径)。 */
+  function watched(e: CliEnv): string[] {
+    e.mem.writeFile('/data/corpus/a.md', `# a\n${CORPUS_MARK}\n`);
+    for (const n of ['corpus.lock', 'grant', 'acceptance', 'budget', 'quality'])
+      e.mem.writeFile(`/data/lock/${n}.json`, '{}');
+    const calls: string[] = [];
+    const real: FsPort = e.host.fs;
+    e.host.fs = new Proxy(real, {
+      get(t, k) {
+        const v = Reflect.get(t, k) as unknown;
+        if (typeof v !== 'function') return v;
+        return (...a: unknown[]) => {
+          for (const x of a)
+            if (typeof x === 'string' && x.startsWith('/data/')) calls.push(`${String(k)} ${x}`);
+          return (v as (...x: unknown[]) => unknown).apply(t, a);
+        };
+      },
+    });
+    return calls;
+  }
+
+  it('补齐并连通;语料根只有元数据查询,锁与授权文件零触碰,请求只有模型查询', async () => {
+    const { e, gate } = env(yamlOf([], []));
+    const calls = watched(e);
+    const r = await run(e, ...FILL_FLAGS);
+    expect(r.err).toBe('');
+    expect(r.code).toBe(0);
+    expect((await cfgOf(e)).project.corpus).toBe('real');
+    // 配置校验只对源根做 realpath / lstat(根存在且是目录);不打开、不枚举语料,不碰 egress.real_corpus 的任何文件
+    expect(calls.length).toBeGreaterThan(0);
+    for (const c of calls) expect(c).toMatch(/^(?:lstat|realpath) \/data\/corpus$/);
+    // 端口只有 GET(无请求体);每次请求都是模型清单,且不含语料内容
+    expect(gate.seen.length).toBeGreaterThan(0);
+    for (const s of gate.seen) {
+      expect(s).toMatch(/\/models\|true$/);
+      expect(s).not.toContain(CORPUS_MARK);
+    }
+    expect(r.out).not.toContain(CORPUS_MARK);
+    assertNoLeak(e, r.out, r.err);
+  });
+
+  it('真语料配置下回环 http 端点同样拒(M-SETUP-REAL-VIEW):零请求', async () => {
+    const loopback = `http://${['127', '0', '0', '1'].join('.')}:8080/v1`;
+    const { e, gate } = env(WIRED, {}, { KW_ENDPOINT: loopback, [CRED_ENV]: CRED });
+    const r = await run(e);
+    expect(r.code).toBe(3);
+    expect(r.err).toContain('endpoint_insecure');
+    expect(gate.seen).toEqual([]);
+  });
+
+  it('setup 之后,同一份真语料配置的其余命令入口照旧恒拒(M-RC-CLI-DENY-REAL)', async () => {
+    const { e } = env(yamlOf([], []));
+    expect((await run(e, ...FILL_FLAGS)).code).toBe(0);
+    const text = e.mem.readText(CONFIG);
+    const calls = watched(e);
+    const s = await e.run(['status', '--config', CONFIG]);
+    expect(s.code).toBe(3);
+    expect(s.err).toContain('E_REAL_CORPUS_GATE');
+    expect(s.err).toContain('cli_not_wired');
+    await expect(e.cfg()).rejects.toMatchObject({
+      code: 'E_REAL_CORPUS_GATE',
+      detail: { reason: 'cli_not_wired' },
+    });
+    expect(e.mem.readText(CONFIG)).toBe(text);
+    for (const c of calls) expect(c).toMatch(/^(?:lstat|realpath) \/data\/corpus$/);
   });
 });

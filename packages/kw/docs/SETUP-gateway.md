@@ -87,6 +87,14 @@ kw setup gateway --config <kw.yaml 路径> \
 | `bad_response` | 确认网关协议与 `model.adapter` 一致 |
 | `model_missing` | 改成网关提供的模型名 |
 
+## 真语料配置
+
+`project.corpus: real` 的配置也能用本命令,规则见 `CONTRACT.md` §20.11 的 6c 订正。
+
+- 命令只看 `model` 段,再把整份配置交校验。对语料根只确认目录存在,不打开、不列出语料文件,也不读 `egress.real_corpus` 指向的文件。
+- 网关地址必须是 https,本机回环地址的 http 也不行。
+- 命令跑完以后,`kw status`、`kw mcp` 等命令对这份配置仍然报 `E_REAL_CORPUS_GATE`(`cli_not_wired`)。这是预期行为,本命令不会放开它们。
+
 ## 权限、撤销、删除、费用
 
 - 本步骤的凭据只需要读模型清单的权限;之后构建与评测还需要模型调用权限。

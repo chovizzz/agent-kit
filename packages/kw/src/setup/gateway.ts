@@ -82,12 +82,37 @@ function namesOk(endpointName: string, credentialName: string): boolean {
   );
 }
 
+/**
+ * 校验通过后 `setup gateway` 只保留这几项(显式白名单,§20.11 6c 订正):整份配置只用于「补齐后仍合法」的判定,
+ * 语料根、`egress.real_corpus`、审批、存储等字段不进入后续步骤。真语料配置也走这条路径,不经 `loadConfig`
+ * 的命令入口闸(M-RC-CLI-DENY-REAL 对 status / mcp 等照旧生效);本命令不读语料内容、不发语料字节。
+ */
+type SetupView = {
+  corpus: ValidatedConfig['project']['corpus'];
+  allowInsideGit: boolean;
+  adapter: ValidatedConfig['model']['adapter'];
+  models: ValidatedConfig['model']['models'];
+  answerModel: string | undefined;
+  timeoutMs: number;
+};
+
+const viewOf = (cfg: ValidatedConfig): SetupView => ({
+  // 真语料配置不享受夹具的回环 http 豁免:类别取自校验后的配置
+  // MUTATION-ANCHOR: M-SETUP-REAL-VIEW
+  corpus: cfg.project.corpus,
+  allowInsideGit: cfg.paths.allow_inside_git,
+  adapter: cfg.model.adapter,
+  models: cfg.model.models,
+  answerModel: cfg.model.answer_model,
+  timeoutMs: cfg.model.timeout_ms,
+});
+
 type Loaded = {
   original: Uint8Array;
   /** 应有的文件内容;与 `original` 相同 = 字段已就位。 */
   next: string;
   changed: boolean;
-  cfg: ValidatedConfig;
+  view: SetupView;
   endpointName: string;
   credentialName: string;
 };
@@ -208,16 +233,16 @@ async function load(d: GatewayDeps): Promise<Loaded> {
     if (e instanceof KwError) throw new StepError(e.code.toLowerCase());
     throw e;
   }
-  return { original: bytes, next, changed, cfg, endpointName, credentialName };
+  return { original: bytes, next, changed, view: viewOf(cfg), endpointName, credentialName };
 }
 
 /** 写入前的位置与权限核对(与 `kw init` 同一套规则)。 */
-async function assertWritable(d: GatewayDeps, cfg: ValidatedConfig): Promise<void> {
+async function assertWritable(d: GatewayDeps, view: SetupView): Promise<void> {
   const guard = new PathGuard({
     fs: d.fs,
     uid: d.uid,
     toolRepoRoot: d.toolRepoRoot,
-    allowInsideGit: cfg.paths.allow_inside_git,
+    allowInsideGit: view.allowInsideGit,
   });
   try {
     await guard.checkOutput(d.configPath);
@@ -265,10 +290,7 @@ function liveValues(d: GatewayDeps, l: Loaded): { endpoint: string; auth: string
   const parts = endpoint === null ? null : splitEndpoint(endpoint);
   if (endpoint === null || parts === null) throw new StepError('endpoint_invalid');
   // MUTATION-ANCHOR: M-SETUP-HTTPS-ONLY
-  if (
-    parts.scheme === 'http' &&
-    !(l.cfg.project.corpus === 'fixture' && isLoopbackHost(parts.hostname))
-  )
+  if (parts.scheme === 'http' && !(l.view.corpus === 'fixture' && isLoopbackHost(parts.hostname)))
     throw new StepError('endpoint_insecure');
   return { endpoint, auth };
 }
@@ -304,19 +326,19 @@ export function gatewaySteps(d: GatewayDeps): SetupStep[] {
     try {
       const l = await load(d);
       const v = liveValues(d, l);
-      const m = l.cfg.model;
+      const m = l.view;
       const adapter = m.adapter;
       if (m.models === undefined || (adapter !== 'gateway' && adapter !== 'claude-api'))
         throw new StepError('config_invalid');
       const names = new Set<string>(Object.values(m.models));
-      if (m.answer_model !== undefined) names.add(m.answer_model);
+      if (m.answerModel !== undefined) names.add(m.answerModel);
       const r = await d.probe({
         adapter,
         endpoint: v.endpoint,
         auth: v.auth,
         models: [...names],
-        allowLoopbackHttp: l.cfg.project.corpus === 'fixture',
-        timeoutMs: Math.min(m.timeout_ms, 30_000),
+        allowLoopbackHttp: m.corpus === 'fixture',
+        timeoutMs: Math.min(m.timeoutMs, 30_000),
       });
       return r === 'ok' ? { state: 'done' } : { state: 'missing', reason: r };
     } catch (e) {
@@ -337,7 +359,7 @@ export function gatewaySteps(d: GatewayDeps): SetupStep[] {
         try {
           const l = await load(d);
           if (!l.changed) return { state: 'done' };
-          await assertWritable(d, l.cfg);
+          await assertWritable(d, l.view);
           return { state: 'missing', reason: 'fields_missing' };
         } catch (e) {
           if (e instanceof StepError) return { state: 'conflict', reason: e.reason };
@@ -347,7 +369,7 @@ export function gatewaySteps(d: GatewayDeps): SetupStep[] {
       async apply() {
         const l = await load(d);
         if (!l.changed) return;
-        await assertWritable(d, l.cfg);
+        await assertWritable(d, l.view);
         await replaceFile(d, l);
       },
     },
