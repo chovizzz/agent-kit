@@ -244,6 +244,31 @@ describe('kw setup gateway(§20.11)', () => {
     expect(gate.seen).toEqual([]);
   });
 
+  it.each(['model: scalar', 'model: [a]'])('%s -> config_invalid,零写', async (line) => {
+    const text = `${BARE.slice(0, BARE.indexOf('model:'))}${line}\n`;
+    const { e } = env(text);
+    const r = await run(e);
+    expect(r.err).toContain('"reason":"config_invalid"');
+    expect(e.mem.readText(CONFIG)).toBe(text);
+  });
+
+  it('既有配置超过读取上限 -> config_too_large', async () => {
+    const { e, gate } = env(`${WIRED}#${'x '.repeat(524_288)}\n`);
+    const r = await run(e);
+    expect(r.err).toContain('config_too_large');
+    expect(gate.seen).toEqual([]);
+  });
+
+  it('经软链父目录而目标处上级他人可写:零请求', async () => {
+    const { e, gate } = env(WIRED);
+    e.mem.mkdirp('/open', 0o777);
+    e.mem.writeFile('/open/inner/kw.yaml', WIRED, 0o600);
+    e.mem.symlink('/open/inner', '/home/u/link');
+    const r = await e.run(['setup', 'gateway', '--config', '/home/u/link/kw.yaml']);
+    expect(r.err).toContain('config_unsafe_path');
+    expect(gate.seen).toEqual([]);
+  });
+
   it('补齐字段后超过读取上限:冲突,原文件不变', async () => {
     const pad = 1_048_576 - new TextEncoder().encode(BARE).length - 10;
     const big = `${BARE}#${'x '.repeat(pad / 2).slice(0, pad)}\n`;

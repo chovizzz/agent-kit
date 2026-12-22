@@ -79,9 +79,6 @@ type Loaded = {
   credentialName: string;
 };
 
-const obj = (v: unknown): Record<string, unknown> =>
-  typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
-
 /** 读与写共用的配置大小上限:写出的内容必须还能读回来。 */
 const MAX_CONFIG_BYTES = 1_048_576;
 
@@ -97,11 +94,15 @@ async function assertTrusted(d: GatewayDeps): Promise<void> {
   if (st.kind !== 'file') throw new StepError('config_unreadable');
   // MUTATION-ANCHOR: M-SETUP-CONFIG-TRUSTED
   if (st.uid !== d.uid || (st.mode & 0o022) !== 0) throw new StepError('config_unsafe_path');
-  for (let dir = parentOf(d.configPath); dir !== '/'; dir = parentOf(dir)) {
-    const a = await d.fs.lstat(dir);
-    if (a.kind === 'dir' && (a.mode & 0o022) !== 0 && (a.mode & 0o1000) === 0)
-      throw new StepError('config_unsafe_path');
-  }
+  if (st.size > MAX_CONFIG_BYTES) throw new StepError('config_too_large');
+  // 字面路径与解析后的路径两条链都核:中间级是符号链接时,链接所在处与目标处都不能被他人改写
+  // MUTATION-ANCHOR: M-SETUP-ANCESTOR-RESOLVED
+  for (const path of [d.configPath, await d.fs.realpath(d.configPath)])
+    for (let dir = parentOf(path); dir !== '/'; dir = parentOf(dir)) {
+      const at = await d.fs.lstat(dir);
+      if (at.kind === 'dir' && (at.mode & 0o022) !== 0 && (at.mode & 0o1000) === 0)
+        throw new StepError('config_unsafe_path');
+    }
 }
 
 /** 读配置并算出目标内容;任何问题都以 `StepError` 结束,不带配置内容。 */
@@ -115,7 +116,11 @@ async function load(d: GatewayDeps): Promise<Loaded> {
   let model: Record<string, unknown>;
   try {
     text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-    model = obj(parseStrictYaml(text)['model']);
+    const section = parseStrictYaml(text)['model'];
+    if (section !== undefined && (typeof section !== 'object' || section === null))
+      throw new StepError('config_invalid');
+    if (Array.isArray(section)) throw new StepError('config_invalid');
+    model = (section ?? {}) as Record<string, unknown>;
   } catch {
     throw new StepError('config_invalid');
   }
@@ -239,11 +244,34 @@ const CONFIG_MANUAL: Readonly<Record<string, string>> = {
     '端点变量名须形如 KW_<名称>_ENDPOINT 或 KW_ENDPOINT;另一个变量名须全大写、带下划线且与之不同。',
   config_unsafe_path: '执行 chmod 600 于 kw.yaml、chmod 700 于所在目录,并确认不在 git 工作树内。',
   config_changed: 'kw.yaml 在写入期间被改动:确认内容后重跑。',
-  config_too_large: '补齐字段后 kw.yaml 会超过 1 MiB:先删减内容再重跑。',
+  config_too_large: 'kw.yaml(含补齐的字段)不得超过 1 MiB:先删减内容再重跑。',
 };
 
 export function gatewaySteps(d: GatewayDeps): SetupStep[] {
   const [configId, envId, connId] = GATEWAY_STEP_IDS;
+  const checkConnectivity = async (): Promise<CheckResult> => {
+    try {
+      const l = await load(d);
+      const v = liveValues(d, l);
+      const m = l.cfg.model;
+      const adapter = m.adapter;
+      if (m.models === undefined || (adapter !== 'gateway' && adapter !== 'claude-api'))
+        throw new StepError('config_invalid');
+      const names = new Set<string>(Object.values(m.models));
+      if (m.answer_model !== undefined) names.add(m.answer_model);
+      const r = await d.probe({
+        adapter,
+        endpoint: v.endpoint,
+        credential: v.credential,
+        models: [...names],
+        allowLoopbackHttp: l.cfg.project.corpus === 'fixture',
+        timeoutMs: Math.min(m.timeout_ms, 30_000),
+      });
+      return r === 'ok' ? { state: 'done' } : { state: 'missing', reason: r };
+    } catch (e) {
+      return missing(e);
+    }
+  };
   return [
     {
       id: configId,
@@ -302,32 +330,10 @@ export function gatewaySteps(d: GatewayDeps): SetupStep[] {
             ? '网关拒绝了访问凭据:换一个有效的凭据后重跑。'
             : '确认网关地址可达、协议与 model.adapter 一致,然后重跑。',
       ],
-      async check() {
-        try {
-          const l = await load(d);
-          const v = liveValues(d, l);
-          const m = l.cfg.model;
-          const adapter = m.adapter;
-          if (m.models === undefined || (adapter !== 'gateway' && adapter !== 'claude-api'))
-            throw new StepError('config_invalid');
-          const names = new Set<string>(Object.values(m.models));
-          if (m.answer_model !== undefined) names.add(m.answer_model);
-          const r = await d.probe({
-            adapter,
-            endpoint: v.endpoint,
-            credential: v.credential,
-            models: [...names],
-            allowLoopbackHttp: l.cfg.project.corpus === 'fixture',
-            timeoutMs: Math.min(m.timeout_ms, 30_000),
-          });
-          return r === 'ok' ? { state: 'done' } : { state: 'missing', reason: r };
-        } catch (e) {
-          return missing(e);
-        }
-      },
+      check: checkConnectivity,
       // 连通检查没有可写的东西:重探一次,仍不过就给出原因
       async apply() {
-        const r = await this.check();
+        const r = await checkConnectivity();
         if (r.state !== 'done') throw new StepError(r.reason ?? 'unreachable');
       },
     },
