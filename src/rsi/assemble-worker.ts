@@ -48,6 +48,7 @@ import { runEnforceLadder, type S0Ports, type S0StateKind } from './personal/sta
 import { createPersonalStage } from './personal/stage/personal-stage.js';
 import type { BothRound } from './personal/stage/round.js';
 import { makeGrowthStep } from './assemble-growth.js';
+import { makeViewRefresher } from './assemble-view.js';
 import {
   makeRoundAssembly,
   makeSafetyPort,
@@ -78,6 +79,7 @@ import type {
   PortPersonalCtx,
   PortRoundView,
   WorkerPersonalPort,
+  WorkerViewPort,
 } from './worker-personal-port.js';
 
 // ---------- 能力表 ----------
@@ -411,9 +413,13 @@ export type PortDriftChecks = [
 ];
 
 /** 把个人步与真实协调器装成 worker 的 `personal` 注入物(`worker-entry.ts` 与测试共用;类型兼容由赋值检查保证) */
-export function bindWorkerPersonal(stage: PersonalStage): WorkerPersonalPort {
+export function bindWorkerPersonal(
+  stage: PersonalStage,
+  view?: WorkerViewPort,
+): WorkerPersonalPort {
   return {
     stage,
+    ...(view !== undefined ? { view } : {}),
     runtime: {
       newTrack: newFallbackTrack,
       runFallbackOnce,
@@ -421,4 +427,13 @@ export function bindWorkerPersonal(stage: PersonalStage): WorkerPersonalPort {
       isLockLost: isRsiLockLost,
     },
   };
+}
+
+/** 生产装配(个人步 + 兜底协调器 + 物化视图写入方);`worker-entry.ts` 只经它 */
+export function assembleWorkerPersonal(d: AssembleWorkerDeps = {}): WorkerPersonalPort {
+  // MUTATION-ANCHOR: view-wired-in-production
+  return bindWorkerPersonal(
+    assembleWorkerStage(d),
+    makeViewRefresher(d.lock ? { lock: d.lock } : {}),
+  );
 }

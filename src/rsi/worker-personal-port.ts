@@ -80,8 +80,26 @@ export interface PersonalRuntime {
   isLockLost(e: unknown): boolean;
 }
 
-/** `RsiWorkerRunDeps.personal` 的形状:个人步 + 它的运行时。两者必须一起注入(没有「只有 stage 没有运行时」的半配置) */
+export interface PortViewCtx {
+  readonly sctx: RsiServiceCtx;
+  readonly lock: RsiLockHandle;
+  readonly now: () => Date;
+}
+
+/** `auto-view.json` 一次刷新的结局;`skipped` = 无可写(常态),`failed` = 旧视图保留并记一行日志 */
+export type PortViewRefresh =
+  | { readonly kind: 'written' }
+  | { readonly kind: 'skipped'; readonly why: string }
+  | { readonly kind: 'failed'; readonly why: string };
+
+/** 物化视图写入方(W0-22 第 7 条);只在 rsi 锁丢失时抛出 */
+export interface WorkerViewPort {
+  refresh(ctx: PortViewCtx): Promise<PortViewRefresh>;
+}
+
+/** `RsiWorkerRunDeps.personal` 的形状:个人步 + 它的运行时。两者必须一起注入(没有「只有 stage 没有运行时」的半配置);`view` 缺省 = 不写视图 */
 export interface WorkerPersonalPort {
   readonly stage: WorkerPersonalStage;
   readonly runtime: PersonalRuntime;
+  readonly view?: WorkerViewPort;
 }
