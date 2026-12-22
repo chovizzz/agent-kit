@@ -410,7 +410,7 @@ export const RSI_AUTO_PHASE_ORDER = Object.freeze([
 ] as const);
 export type RsiAutoPhaseName = (typeof RSI_AUTO_PHASE_ORDER)[number];
 /** 分期闸(R21-0.1):代码常量,由实现块提升,不读配置。W0 落地时为 0(V0);V1a / V1b 各自一个 PR 提升(R21-0.2) */
-export const RSI_AUTO_PHASE = 0;
+export const RSI_AUTO_PHASE = 1;
 /**
  * 构建期相位哨兵(W0-44):由 {@link RSI_AUTO_PHASE} 模板化生成的唯一字符串,并被 {@link BUILT_PHASE} **真实引用**(否则打包器会摇掉它)。
  * 发版闸(`scripts/lib/phase-gate.mjs`)在 tarball 的 `dist/**` 里恰好数到一个、值合法且不为 1 才放行。
