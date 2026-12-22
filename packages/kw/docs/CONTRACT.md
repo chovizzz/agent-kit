@@ -2665,3 +2665,11 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 | RC16 | 封存后活跃面合法追加仍可发布;改写既有字节、换目标、换字节 → 拒 | M-RC-APPEND-ONLY |
 
 **RC14 是实现前置演练**。`authorizeReference` 要求原活跃面与采集凭据,且 `eval` 会写账本与状态:实现块**先**证明这条链能走通(发布进程如何取得输入、评测写入是否只追加)。走不通 → 停下汇报并另行订正,不得手造凭据、置空扫描面或跳过。
+
+### 20.14 6a2 订正:条件令牌、`Head.history` 与提交不确定时的预算收尾(只增;§20.1 / §20.7 原文不改;节号是占位,以合并序重排)
+
+6a1 抽取端口时留下三处与 §20.1 / §20.7 字面不符或未定的语义,本节在远端公共编排(6a2)动代码之前定下。三条都写成检查,不只写注释。
+
+1. **条件令牌只认本实例签发**(订正 §20.1「不透明条件令牌」的落细)。每个 `ConditionalPointer` 实例自带一份私有登记(实例内 `WeakMap`,键是冻结的空对象,值是该实例内部的条件);`read()` 返回冻结的 `Head` 与冻结的令牌,令牌上不带任何可读字段。`commit()` 先按对象身份查本实例登记:查不到(手造对象、展开复制、另一实例或另一进程签发)→ `E_INTERNAL{reason:'cond_token'}`,不读不写存放端。同一令牌可再次交回(第二次条件写按条件判定,`local` 得 `not_applied`)。登记按实例而不是按模块:同进程里两个目标实例互不认对方的令牌。锚点 M-PORT-TOKEN-OWN;负例:手造、展开复制、他实例令牌各一条,断言存放端字节不变。
+2. **`Head.history` 按提交策略二选一**(订正 §20.1 端口表「`read() -> Head`(指针、历史、……)」)。`base_bound` 的端口类型 `RemoteHead` 中 `history` 必填,远端编排在任何条件写之前对它做 §20.6 的同一份结构校验(`history` 长度 = `pointer.commit_seq`、末项逐字段等于指针元组、`(generation, revision)` 严格递增、`release_id` 不重复;指针为空当且仅当历史为空);缺失或任一不符 → `E_STORE_CORRUPT{reason:'head_shape'}`,零条件写(锚点 M-RS-HEAD-SHAPE)。`reread_retry`(`local`)的 `Head` 不含 `history`:§11.4 的 `local` 提交没有 `unknown`,判定不需要历史;读 journal 会改变 6a1 冻结的读写序列(`test/publish/noop-diff.golden.json`)。`local` 的已提交历史仍由 journal 的 `done` 行表达(读者资格与信任锚照旧)。
+3. **提交结果 `unknown` 时不调用 `closeBuild`**(落细 §20.7「`unknown` → `committed_unconfirmed`」的预算侧)。理由:PRECHECK ② 的 `verdict` 已写封口行(`sealed`),此后预算不可再预留;剩下可写的终态只有 `published` 与 `failed`,两者都是对未知结果的断言,其中 `failed` 即「失败且指针不变」,§20.7 禁止。这与 `local` 线性化点之后失败(C3')不调用 `closeBuild` 同一口径。该构建在账本里保留封口行而无终态行,下一次构建用新的 `build_id`,不受影响。`test/publish/port.test.ts` 的「条件写结果不确定」用例钉住 `closed = []` 的期望由此成立,不改。远端编排另加:一旦进入不确定,之后重读失败、审批或目标身份复核失败、重发抛错,一律仍报 `committed_unconfirmed`(锚点 M-RS-UNKNOWN-STICKY-CODE),预算侧同样不收尾。
