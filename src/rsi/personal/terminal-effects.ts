@@ -12,7 +12,7 @@
  *     撤销、墓碑、清理照常完成,不因分类失败而阻塞。
  * 本文件不 import `transition.ts` 的值(只取类型),避免引擎与恢复互相依赖。
  */
-import { RSI_COOLDOWN_DAYS } from '../../contracts/rsi.js';
+import { RSI_COOLDOWN_DAYS, RSI_COOLDOWN_REJECT_STREAK } from '../../contracts/rsi.js';
 import type { PersonalLifecycleRecord, RsiAuditLine } from '../../contracts/rsi-personal.js';
 import { idemKey } from './ids.js';
 import type { TransitionEffect } from './transition.js';
@@ -143,6 +143,90 @@ export function terminalEffectsOf(rec: PersonalLifecycleRecord): TransitionEffec
   if (markReason !== null) {
     const mark = protectionAudit(rec, markReason);
     if (mark !== null) out.push(mark);
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// R21-11.1:同一聚类 `rejected` 连续 5 次 → 冷却 7 天
+// ---------------------------------------------------------------------------
+/**
+ * 不并进 E2:E2 的内容只许由本记录决定(即时 / 恢复 / 对账同键同内容),而连续计数依赖同聚类的其它记录,所以单独成批、单独的键。
+ * 批内容同样只由本记录决定(聚类 + 常量天数),`event_at` = 本记录的终态时间,重放幂等。
+ */
+export const streakEffectKey = (
+  rec: Pick<PersonalLifecycleRecord, 'id' | 'content_sha256'>,
+): string => `streak:${rec.id}:${rec.content_sha256}`;
+
+export interface RejectStreakBatch {
+  id: string;
+  key: string;
+  effects: TransitionEffect[];
+}
+
+interface Outcome {
+  at: number;
+  rec: PersonalLifecycleRecord;
+  rejected: boolean;
+}
+
+/**
+ * 一条记录对连续计数的贡献:终态 `rejected` = 计一次;其它终态、以及进入过 `adopted` / `stable` = 归零;其余(在途)不计也不归零。
+ * 「能力未接通」的拒绝(W0-40 第 14 条,不起冷却)不计也不归零。
+ */
+function outcomesOf(rec: PersonalLifecycleRecord): Outcome[] {
+  const out: Outcome[] = [];
+  for (const e of rec.transitions) {
+    if (e.dim === 'lifecycle' && (e.to === 'adopted' || e.to === 'stable')) {
+      out.push({ at: Date.parse(e.at), rec, rejected: false });
+    }
+  }
+  if (!isTerminalLifecycle(rec.lifecycle)) return out;
+  const unwired = rejectedForUnwiredCapability(rec);
+  // MUTATION-ANCHOR: streak_unwired_rejection_neutral
+  if (unwired) return out;
+  const last =
+    [...rec.transitions].reverse().find((e) => e.dim === 'lifecycle' && e.to === rec.lifecycle) ??
+    rec.transitions[rec.transitions.length - 1];
+  if (last === undefined) return out;
+  out.push({ at: Date.parse(last.at), rec, rejected: rec.lifecycle === 'rejected' });
+  return out;
+}
+
+/**
+ * 按聚类、按终态时间(同刻按 id)数连续 `rejected`;第 5 次及之后每一次各出一批(保持「最近一次起 7 天」)。
+ * 本记录的 E2 已带更长的冷却(90 / 30 天)时不再出(冷却至多一条、取强)。纯函数。
+ */
+export function rejectStreakBatches(
+  records: readonly PersonalLifecycleRecord[],
+): RejectStreakBatch[] {
+  const byCluster = new Map<string, Outcome[]>();
+  for (const rec of records) {
+    const list = byCluster.get(rec.cluster_id) ?? [];
+    list.push(...outcomesOf(rec));
+    byCluster.set(rec.cluster_id, list);
+  }
+  const out: RejectStreakBatch[] = [];
+  for (const list of byCluster.values()) {
+    list.sort((a, b) => a.at - b.at || (a.rec.id < b.rec.id ? -1 : a.rec.id > b.rec.id ? 1 : 0));
+    let streak = 0;
+    for (const o of list) {
+      if (!o.rejected) {
+        // MUTATION-ANCHOR: streak_reset_on_non_rejected
+        streak = 0;
+        continue;
+      }
+      streak += 1;
+      // MUTATION-ANCHOR: streak_threshold
+      if (streak < RSI_COOLDOWN_REJECT_STREAK) continue;
+      // MUTATION-ANCHOR: streak_yields_to_stronger_cooldown
+      if (terminalEffectsOf(o.rec).some((e) => e.type === 'start_cooldown')) continue;
+      out.push({
+        id: o.rec.id,
+        key: streakEffectKey(o.rec),
+        effects: [cooldown(o.rec, 'rejected_streak')],
+      });
+    }
   }
   return out;
 }

@@ -1,20 +1,10 @@
 import type { BudgetVerdict, BuildOutcome } from '../budget/types.js';
 import type { KwErrorCode } from '../ports/errors.js';
 import type { Clock } from '../ports/fs.js';
+import type { Anchor, Key, Pointer, VerifiedRelease } from '../ports/release.js';
 import type { RenderedRelease, FactRecord } from '../render/types.js';
 
-/** `S/current` 的内容(§11.1,规范 JSON)。 */
-export type Pointer = {
-  v: 1;
-  release_id: string;
-  generation: number;
-  revision: number;
-  release_sha256: string;
-  commit_seq: number;
-};
-
-/** 提交序键(§11.2):字典序 (generation, revision),唯一排序依据。 */
-export type Key = { generation: number; revision: number };
+export type { Anchor, Key, Pointer, VerifiedRelease };
 
 export type Expect = { absent: true } | { commit_seq: number };
 export type CasResult = { ok: true } | { ok: false; actual: Pointer | null };
@@ -27,14 +17,6 @@ export type JournalRow = {
   generation: number;
   revision: number;
   release_sha256: string;
-};
-
-declare const verifiedBrand: unique symbol;
-/** VERIFIED 通过的证明(只有 `publish/verify.ts: verifyPrefix` 能签发;§11.4:next 指向的版本必须已通过 VERIFIED)。 */
-export type VerifiedRelease = {
-  readonly [verifiedBrand]: true;
-  readonly release_id: string;
-  readonly release_sha256: string;
 };
 
 /**
@@ -68,14 +50,25 @@ export type PublishRequest = {
   buildId: string;
   /** 构建报告的「不完整」标记(§8.3)。 */
   incomplete: boolean;
-  /** 本块只有 local;其余 -> E_BACKEND_UNAVAILABLE。 */
+  /** local 由 Publisher 自己放行;其余后端只有注入了远端准入(`remote/orchestrate.ts`)才可能通过,否则 E_BACKEND_UNAVAILABLE。 */
   backend: 'local' | 'ssh' | 'cloudflare';
+  /**
+   * KW6 §20.1 基版(`base_bound` 才用):丢源比较实际读取的上一版元组,取自 `loadPrevious` 打开的同一个句柄;`null` = 首次(不存在)。
+   * `reread_retry`(local)忽略此字段。远端缺省(undefined)-> E_INTERNAL。
+   */
+  base?: Anchor | null;
 };
 
 export type PublishOutcome =
   | { kind: 'committed'; release_id: string; pointer: Pointer }
   | { kind: 'committed_unconfirmed'; release_id: string }
-  | { kind: 'rejected_stale'; release_id: string; code: 'E_STALE_REJECTED' }
+  | {
+      kind: 'rejected_stale';
+      release_id: string;
+      code: 'E_STALE_REJECTED';
+      /** KW6 §20.1:`base_bound` 才带(封闭枚举);local 的回退拒绝不带。 */
+      reason?: 'base_moved' | 'stale_key';
+    }
   | { kind: 'aborted'; release_id: string; code: KwErrorCode };
 
 export interface Publisher {
@@ -111,15 +104,10 @@ export interface Inspector {
   inspect(): Promise<InspectReport>;
 }
 
-export type Anchor = {
-  release_id: string;
-  generation: number;
-  revision: number;
-  release_sha256: string;
-};
-
 export interface ReleaseHandle {
   readonly release_id: string;
+  /** KW6 §20.1:打开时核对过的信任锚元组(远端基版绑定取自这里,不另读);不提供的实现不可用于 `base_bound`。 */
+  readonly anchor?: Anchor;
   readonly snapshot_created_at: string;
   readPage(logical_id: string): Promise<{ text: string; release_id: string }>;
   readFact(fact_id: string): Promise<FactRecord>;

@@ -1065,7 +1065,7 @@ const uniqueItems = (a: readonly string[]): boolean => new Set(a).size === a.len
 
 /**
  * `[rsi.session]` 的 L-session 层(R20-16.2;strictObject,只做静态校验)。有效期范围与「`agents` ⊆ `[rsi] agents`」属 R20-16.3 的第二阶段判定,不在这里。
- * `auto` 缺省 `s1`;A4 只校验、不消费。L-base 的 `RsiBaseSchema.session` 占位保持不变。
+ * `auto` 解析缺省 `s1`(schema 不变);用户省略时的实际缺省按 agent 与自动循环现算,见 `rsi/session.ts` 的 `defaultSessionAuto`(R21-2.3)。L-base 的 `RsiBaseSchema.session` 占位保持不变。
  */
 export const RsiSessionSchema = z.strictObject({
   enabled: z.boolean(),

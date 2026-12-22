@@ -5,8 +5,10 @@
  * - 配置文件只接受 `CONFIG_VERSION`(2),旧 1 拒绝并给迁移提示(配置 `version` 不随 `kw_contract` 变)。
  * 其余值(0 / 4 / 字符串 "3" / 2.5 / null / 缺失 / 数组 …)一律 fail-closed。
  */
+import type { ContractVersion } from '../ports/release.js';
+
+export type { ContractVersion };
 export const CONTRACT_VERSION = 3 as const;
-export type ContractVersion = 1 | 2 | 3;
 /** 读侧可接受的 kw_contract 集合(只增:将来加 4 要同时改读写口径与 CONTRACT)。 */
 export const READ_CONTRACT_VERSIONS: readonly ContractVersion[] = [1, 2, 3];
 /** 配置文件 `version` 唯一接受的值。 */

@@ -15,6 +15,7 @@ export type Command =
       registryRoot: string | undefined;
     }
   | { cmd: 'status' }
+  | { cmd: 'pull' }
   | { cmd: 'mcp'; release: string | undefined }
   | {
       cmd: 'eval';
@@ -43,6 +44,8 @@ export type Command =
       registryRoot: string | undefined;
     }
   | { cmd: 'export' }
+  /** `kw setup <目标> …`(§20.11):目标之后的参数原样交给该目标的提供者自己解析(注册口,见 `cli/setup.ts`)。 */
+  | { cmd: 'setup'; target: string; args: string[] }
   | {
       cmd: 'corpus-export';
       repo: string;
@@ -232,7 +235,13 @@ export function parseArgs(argv: readonly string[]): Parsed {
         registryRoot: str('--registry-root'),
       });
     }
+    case 'setup': {
+      const target = rest.shift();
+      if (target === undefined || target.startsWith('--')) throw bad('setup_target_required');
+      return done({ cmd: 'setup', target, args: rest.splice(0) });
+    }
     case 'status':
+    case 'pull':
     case 'export':
       return done({ cmd });
     default:

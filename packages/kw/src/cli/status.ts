@@ -17,13 +17,18 @@ export const DEFENSE_SCOPE =
 export const APPROVAL_NOTE =
   'Approvals are an audit record, not a technical proof of what the vendor retains.';
 
+/** 配置文件的绝对路径:`--config` > `KW_CONFIG` > `<cwd>/kw.yaml`。 */
+export function configPathOf(host: CliHost, flag: string | undefined): string {
+  const path = flag ?? host.env['KW_CONFIG'] ?? `${host.cwd}/kw.yaml`;
+  return path.startsWith('/') ? path : `${host.cwd}/${path}`;
+}
+
 /** 读取并校验配置;同时返回配置文件的绝对路径(真语料闸 G8 要对它做位置检查)。**不**拒 real:调用方必须自己过闸或拒。 */
 export async function readConfig(
   host: CliHost,
   flag: string | undefined,
 ): Promise<{ cfg: ValidatedConfig; configPath: string }> {
-  const path = flag ?? host.env['KW_CONFIG'] ?? `${host.cwd}/kw.yaml`;
-  const abs = path.startsWith('/') ? path : `${host.cwd}/${path}`;
+  const abs = configPathOf(host, flag);
   let bytes: Uint8Array | null;
   try {
     bytes = await readSmallFile(host.fs, abs);

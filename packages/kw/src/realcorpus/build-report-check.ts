@@ -28,7 +28,12 @@ export function verifyBuildReport(i: {
     const j: unknown = JSON.parse(decodeStrict(i.bytes));
     if (!isObj(j) || !isObj(j['plan']) || j['kind'] !== 'build') throw mismatch();
     const p = j['plan'];
-    if (!isObj(p['models']) || !isObj(p['prompt_versions']) || !isObj(p['tokens']))
+    if (
+      !isObj(p['models']) ||
+      !isObj(p['prompt_versions']) ||
+      !isObj(p['templates_sha256']) ||
+      !isObj(p['tokens'])
+    )
       throw mismatch();
     if (!isObj(p['output_caps']) || !isObj(p['calls'])) throw mismatch();
     plan = buildPlanOf({
@@ -38,6 +43,7 @@ export function verifyBuildReport(i: {
       wire_version: p['wire_version'] as string,
       models: p['models'] as BuildPlan['models'],
       prompt_versions: p['prompt_versions'] as BuildPlan['prompt_versions'],
+      templates_sha256: p['templates_sha256'] as BuildPlan['templates_sha256'],
       chunker_version: p['chunker_version'] as string,
       output_caps: p['output_caps'] as BuildPlan['output_caps'],
       retry_max_attempts: p['retry_max_attempts'] as number,

@@ -53,7 +53,7 @@ describe('计划字节与字段(golden)', () => {
     expect(planDigest(p)).not.toBe(planDigest(qualityPlanOf(qBase())));
     expect(Object.keys(p).sort()).toEqual(Object.keys(qualityPlanOf(qBase())).sort());
   });
-  it('既有 build 计划的摘要不变(RunPlan 联合只增成员;golden 向量由 run-plan.test.ts 逐字节钉住,这里再钉摘要)', () => {
+  it('build 计划仍以键序固定的规范 JSON 起头(RunPlan 联合只增成员;golden 向量由 run-plan.test.ts 逐字节钉住)', () => {
     const p = buildPlanOf({
       corpus_lock_sha256: HEX('a'),
       adapter: 'gateway',
@@ -61,6 +61,7 @@ describe('计划字节与字段(golden)', () => {
       wire_version: 'wire-v1',
       models: { extract: 'model-e', verify: 'model-v' },
       prompt_versions: { extract: 'pe-1', verify: 'pv-1' },
+      templates_sha256: { extract: 'e'.repeat(64), verify: 'f'.repeat(64) },
       chunker_version: 'chunker-1',
       output_caps: { extract: 512, verify: 256 },
       retry_max_attempts: 3,

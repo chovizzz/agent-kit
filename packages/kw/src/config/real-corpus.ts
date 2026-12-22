@@ -46,7 +46,6 @@ function str(v: unknown, path: string): string {
 /** 绝对且规范的路径:无 `.` / `..` / 空段 / 控制字符(字符串级包含判定不可被绕过)。 */
 function absPath(v: unknown, path: string): string {
   const s = str(v, path);
-  // eslint-disable-next-line no-control-regex
   if (!s.startsWith('/') || /[\u0000-\u001f\u007f]/.test(s)) return bad(path, 'path_not_canonical');
   const segs = s.split('/').slice(1);
   if (segs.some((c) => c === '' || c === '.' || c === '..')) return bad(path, 'path_not_canonical');
