@@ -5,7 +5,7 @@
  */
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { remoteGates, remotePull } from '../../src/remote/orchestrate.js';
+import { createRemotePublisher, remoteGates, remotePull } from '../../src/remote/orchestrate.js';
 import { realBuildId } from '../../src/budget/quota-id.js';
 import type { Manifest } from '../../src/ports/types.js';
 import { utf8 } from '../../src/util/hash.js';
@@ -90,6 +90,29 @@ describe('RC14 正向(M-RC-POSITIVE)', () => {
       release_id: w.rendered.release.release_id,
       mirror: 'not_synced',
     });
+  });
+});
+
+describe('M-RC-SCAN-CAP-WIRE:真语料类别的公共编排只收上传扫描签发物', () => {
+  it('绕过 publishReal 直接交未扫描的版本 -> aborted E_INTERNAL,零版本内容写', async () => {
+    const w = await realWorld();
+    const snap = await w.e.snap(1);
+    const out = await createRemotePublisher({ ...w.deps(), fs: w.e.mem, budget: w.budget })
+      .publish({
+        rendered: w.rendered,
+        snapshotDir: snap.dir,
+        buildId: 'b-cap-1',
+        incomplete: false,
+        backend: 'ssh',
+        base: null,
+      })
+      .catch(() => null);
+    expect(out).toEqual({
+      kind: 'aborted',
+      release_id: w.rendered.release.release_id,
+      code: 'E_INTERNAL',
+    });
+    expect([w.mem.objects.size, w.mem.calls.includes('commit')]).toEqual([0, false]);
   });
 });
 

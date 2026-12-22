@@ -397,11 +397,9 @@ async function publishLocked<D>(
   if (!lockExact) throw gate('grant');
 
   // ⑤ upload_set:封存的待发文件(除 pending.json)恰等于 RELEASE.json.files + RELEASE.json,复算相等,过 I4 文法与 I8 上限
-  const listed = new Set([...rel.files.map((f) => f.path), 'RELEASE.json']);
-  // MUTATION-ANCHOR: M-RC-UPLOAD-EXACT(上传集合与清单精确相等:多 / 少一个文件都拒)
-  if (staged.files.size !== listed.size || [...staged.files.keys()].some((p) => !listed.has(p)))
-    throw gate('upload_set');
+  // `checkRendered` 即「待发文件集合 = RELEASE.json.files + RELEASE.json、逐文件摘要与字节数、复算」的精确核对(与 PRECHECK ④ 同一实现)
   try {
+    // MUTATION-ANCHOR: M-RC-UPLOAD-EXACT(上传集合与清单精确相等:多 / 少一个文件都拒为 upload_set)
     checkRendered(rendered);
   } catch {
     throw gate('upload_set');
