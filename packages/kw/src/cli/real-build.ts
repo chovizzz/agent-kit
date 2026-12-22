@@ -134,7 +134,7 @@ export function provenanceOf(pass: RealCorpusPass, extractCfg: ExtractPromptCfg)
         f.sha256,
       ]),
     ),
-    // MUTATION-ANCHOR: M-EXT2-PROVENANCE-TEMPLATE-INSIDE(改回收调用方给的任意串 / 取别的模板 -> 来源模板与真实请求脱钩,wiring 与依赖闸红)
+    // MUTATION-ANCHOR: M-EXT2-PROVENANCE-TEMPLATE-INSIDE(改回收调用方给的任意串 / 取别的模板 -> 来源模板与真实请求脱钩;拦截靠类型、provenance-deps 依赖闸与 provenance-build 的来源模板断言)
     templates: { extract_system: extractSystemOf(extractCfg), verify_system: JUDGE_SYSTEM },
   });
 }

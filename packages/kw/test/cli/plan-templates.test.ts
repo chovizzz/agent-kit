@@ -40,4 +40,19 @@ describe('运行计划绑定按配置生成的提示词(templates_sha256)', () =
     expect(pa.templates_sha256.extract).not.toBe(pb.templates_sha256.extract);
     expect(pa.templates_sha256.verify).toBe(pb.templates_sha256.verify);
   });
+  it('只改 statement_type 白名单(估算数值相同)-> 抽取模板摘要随之改变', async () => {
+    const a = await cfgWith(BASE_YAML);
+    const b = await cfgWith(
+      patch(
+        'egress:\n  allow_categories: [docs]',
+        'egress:\n  allow_categories: [docs]\n  statement_types: [status, decision]',
+      ),
+    );
+    expect(b.egress.statement_types).toEqual(['status', 'decision']);
+    expect(a.egress.statement_types).not.toEqual(b.egress.statement_types);
+    const pa = buildPlanFromEstimate(a, LOCK, 'gateway', 'w1', EST);
+    const pb = buildPlanFromEstimate(b, LOCK, 'gateway', 'w1', EST);
+    expect(pa.templates_sha256.extract).not.toBe(pb.templates_sha256.extract);
+    expect(pa.templates_sha256.verify).toBe(pb.templates_sha256.verify);
+  });
 });
