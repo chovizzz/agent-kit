@@ -187,6 +187,22 @@ describe('assessLabelValidity', () => {
     expect(r.split.spearman).toBeNull();
     expect(r.conclusion).toBe('inconclusive');
   });
+  it('置换次数使双侧 p 下限超过 α → 抛错,不静默得 0 显著', () => {
+    const sessions = genLabelSessions(110, {
+      n: 200,
+      targetRates: RATES,
+      targetTreatMult: 1,
+      negatives: 12,
+      negRate: 0.3,
+      negTreatMult: 1,
+    });
+    expect(() =>
+      assessLabelValidity(
+        { sessions, targetClusters: tg, negativeClusters: negIds(12) },
+        { random: rnd('lowperm'), permutations: 30 },
+      ),
+    ).toThrow();
+  });
   it('重复聚类 id → 抛错(不得靠重复抬高可检验数)', () => {
     expect(() =>
       assessLabelValidity({

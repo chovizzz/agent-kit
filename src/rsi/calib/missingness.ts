@@ -11,6 +11,7 @@
  *  - 结论(判据只引用块 a2 常量,不另设阈值):
  *      没有缺失行 → `not_applicable`,不输出 p;
  *      行数 < `RSI_CALIB_MIN_OBSERVED_SESSIONS`、全部缺失、没有任何可检验维度 → `inconclusive`;
+ *      置换次数太少、使最小可达合并 p(2·维度数/(1+B))≥ `RSI_CALIB_MCAR_P_MIN` → `inconclusive`(检验无功效,不得记可忽略);
  *      总 p < `RSI_CALIB_MCAR_P_MIN` → `non_negligible`;
  *      否则 arm 维度不可检验 → `inconclusive`(MNAR 最关键的一侧没查过,不记可忽略),否则 `negligible`。
  *  - `worstCaseRateRatio`:Manski 式最坏情形边界(未分层的粗率比,只是敏感性,不是判据)。
@@ -236,6 +237,11 @@ export function assessMissingness(
   // MUTATION-ANCHOR: missingness_ignores_arm(arm 维度的 p 不进最小值:只检其余维度,arm 相关缺失被放过)
   const minP = Math.min(...tested.map((d) => d.p as number));
   const p = Math.min(1, minP * tested.length);
+  // 置换 p 的下限 = (1 + 0)/(1 + B);双侧 ×2,Bonferroni ×维度数。下限 ≥ 阈值时检验永远拒绝不了,
+  // 此时「p ≥ 阈值」不是证据,静默记 negligible 即漏检:fail-closed 记 inconclusive(置换次数须由调用方调大)。
+  // MUTATION-ANCHOR: missingness_underpowered_permutations_negligible(删掉下面这个 if:置换次数不足时静默 negligible)
+  if ((2 * tested.length) / (1 + perms) >= RSI_CALIB_MCAR_P_MIN)
+    return done('inconclusive', p, dimensions);
   // MUTATION-ANCHOR: missingness_threshold_inverted(< 改成 >= :显著反记可忽略)
   if (p < RSI_CALIB_MCAR_P_MIN) return done('non_negligible', p, dimensions);
   const armTested = dimensions.some((d) => d.dimension === 'arm' && d.status === 'tested');

@@ -260,6 +260,9 @@ export function assessLabelValidity(input: LabelInput, options: LabelOptions = {
       throw new AnalysisInputError('label counts');
     for (const id of [...input.targetClusters, ...input.negativeClusters]) countOf(s, id);
   }
+  // 双侧置换 p 的下限 2/(1+B) > α 时没有任何阴性聚类能显著,显著比例恒 0 会静默放行:fail-closed 抛错
+  if (input.negativeClusters.length > 0 && 2 / (1 + perms) > NEG_ALPHA)
+    throw new AnalysisInputError('permutations too few for negative-control alpha');
   const sp0 = splitSpearman(input.sessions, input.targetClusters, splits, random);
   // 多数次分半有定义才采信中位数(稀疏聚类下少数几次有定义的分半不足以下结论)
   const sp = sp0.used * 2 > splits ? sp0 : { spearman: null, used: sp0.used };

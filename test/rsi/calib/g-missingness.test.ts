@@ -22,7 +22,7 @@ import {
 import { twoSidedPermutationP } from '../../../src/rsi/calib/two-sided.js';
 import { binomUpper, genLines } from './g-fixture.js';
 
-const PERMS = 99;
+const PERMS = 399; // 最小可达合并 p = 2·3/400 = 0.015 < 0.05(99 次时是 0.06,永远拒绝不了)
 const rnd = (s: string) => seededRandom(`g-test:${s}`);
 
 describe('twoSidedPermutationP', () => {
@@ -193,6 +193,18 @@ describe('assessMissingness 负例与边界', () => {
     });
     expect(r.p as number).toBeLessThan(RSI_CALIB_MCAR_P_MIN);
     expect(r.conclusion).toBe('non_negligible');
+  });
+});
+
+describe('置换次数不足', () => {
+  it('最小可达合并 p ≥ 阈值时,即便缺失与 arm 强相关也不得静默返回 negligible', () => {
+    const lines = genLines(7, 100, { treat: 0.1, control: 0.6 });
+    const few = assessMissingness(lines, { random: rnd('thr'), permutations: 99 });
+    const tested = few.dimensions.filter((d) => d.status === 'tested').length;
+    expect((2 * tested) / (1 + 99)).toBeGreaterThanOrEqual(RSI_CALIB_MCAR_P_MIN);
+    expect(few.conclusion).toBe('inconclusive');
+    const enough = assessMissingness(lines, { random: rnd('thr'), permutations: PERMS });
+    expect(enough.conclusion).toBe('non_negligible');
   });
 });
 
