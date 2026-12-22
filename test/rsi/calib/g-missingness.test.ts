@@ -150,7 +150,8 @@ describe('assessMissingness 负例与边界', () => {
   it('时间维度:中位日并列到最大日时仍被检验(早日全缺失 / 晚日全完整)能检出', () => {
     const lines: C6Line[] = [];
     for (let i = 0; i < 200; i++) {
-      const early = i % 2 === 0;
+      // 早日 80 行、晚日 120 行:下中位数落在最大日上,走并列分支
+      const early = i % 5 < 2;
       lines.push({
         agent: i % 4 < 2 ? 'claude' : 'pi',
         project: null,
@@ -161,6 +162,7 @@ describe('assessMissingness 负例与边界', () => {
     }
     const r = assessMissingness(lines, { random: rnd('tie'), permutations: PERMS });
     expect(r.dimensions.find((d) => d.dimension === 'time')?.status).toBe('tested');
+    expect(r.dimensions.find((d) => d.dimension === 'time')?.p).toBeLessThan(RSI_CALIB_MCAR_P_MIN);
     expect(r.conclusion).toBe('non_negligible');
   });
   it('arm 维度无法检验(只有一个臂)且其余无证据 → inconclusive,不记 negligible', () => {
