@@ -1,0 +1,249 @@
+/**
+ * V1.5 块 g:标签有效性。手算夹具 + 属性(分半稳定性、A/A 阴性对照显著比例受控)+ 负例与边界。
+ * 容差依据:A/A 且阴性聚类彼此独立时,每个阴性聚类的双侧置换检验显著概率 ≤ α = RSI_CALIB_NEG_CONTROL_MAX_SIG / 2,
+ * 显著总数 ≤ Bin(T, α) 的 1 − 1e-6 上分位。置换次数在属性里取 99(速度)。
+ * 变异锚点(表由主代理出):label_split_reuses_same_half、negative_control_uses_target_signature、label_threshold_inverted。
+ */
+import fc from 'fast-check';
+import { describe, expect, it } from 'vitest';
+import {
+  RSI_CALIB_MIN_OBSERVED_SESSIONS,
+  RSI_CALIB_NEG_CONTROL_MAX_SIG,
+  RSI_LESSON_JACCARD,
+} from '../../../src/contracts/rsi.js';
+import { seededRandom } from '../../../src/rsi/analysis/rng.js';
+import {
+  assessLabelValidity,
+  averageRanks,
+  jaccardSensitivity,
+  retryPairConsistency,
+  spearman,
+} from '../../../src/rsi/calib/label-validity.js';
+import { binomUpper, genLabelSessions, negIds, targetIds } from './g-fixture.js';
+
+const PERMS = 99;
+const rnd = (s: string) => seededRandom(`g-test:${s}`);
+const RATES = [0.02, 0.05, 0.1, 0.2, 0.4, 0.8];
+
+describe('spearman / averageRanks(手算)', () => {
+  it('平均秩', () => {
+    expect(averageRanks([10, 20, 20, 30])).toEqual([1, 2.5, 2.5, 4]);
+  });
+  it('单调一致 = 1,反序 = −1,带并列 = 0.8660254', () => {
+    expect(spearman([1, 2, 3], [5, 6, 9])).toBeCloseTo(1, 12);
+    expect(spearman([1, 2, 3], [3, 2, 1])).toBeCloseTo(-1, 12);
+    expect(spearman([1, 1, 2], [1, 2, 3])).toBeCloseTo(1.5 / Math.sqrt(3), 12);
+  });
+  it('无定义:长度 < 3 或一侧全相同 → null;长度不等抛错', () => {
+    expect(spearman([1, 2], [1, 2])).toBeNull();
+    expect(spearman([1, 1, 1], [1, 2, 3])).toBeNull();
+    expect(() => spearman([1, 2, 3], [1, 2])).toThrow();
+  });
+  it('属性:两半完全相同 ⇒ 1(非常数时);恒在 [−1, 1];对称', () => {
+    const out = fc.check(
+      fc.property(
+        fc.array(fc.integer({ min: 0, max: 20 }), { minLength: 3, maxLength: 12 }),
+        fc.array(fc.integer({ min: 0, max: 20 }), { minLength: 12, maxLength: 12 }),
+        (a, b0) => {
+          const b = b0.slice(0, a.length);
+          if (new Set(a).size > 1) expect(spearman(a, a) as number).toBeCloseTo(1, 9);
+          else expect(spearman(a, a)).toBeNull();
+          const s = spearman(a, b);
+          if (s !== null) {
+            expect(s).toBeGreaterThanOrEqual(-1 - 1e-9);
+            expect(s).toBeLessThanOrEqual(1 + 1e-9);
+            expect(spearman(b, a) as number).toBeCloseTo(s, 9);
+          }
+        },
+      ),
+      { numRuns: 200, seed: 11 },
+    );
+    expect(out.failed, fc.defaultReportMessage(out) ?? '').toBe(false);
+  });
+});
+
+describe('描述性输出(手算,不进结论)', () => {
+  it('重试对一致性:只数两端类都已知的对', () => {
+    expect(
+      retryPairConsistency([
+        { first: 'e1', second: 'e1' },
+        { first: 'e1', second: 'e2' },
+        { first: null, second: 'e1' },
+      ]),
+    ).toEqual({ both_known: 2, consistent: 1, share: 0.5 });
+    expect(retryPairConsistency([]).share).toBeNull();
+  });
+  it('Jaccard 敏感性:阈值围绕契约常量,命中数随阈值单调不增', () => {
+    const s = jaccardSensitivity(
+      [['a', 'b'], ['a', 'b', 'c'], ['a', 'x', 'y', 'z'], ['q']],
+      ['a', 'b'],
+    );
+    // 相似度:1、2/3、1/5、0
+    expect(s.thresholds[2]).toBe(RSI_LESSON_JACCARD);
+    expect(s.hits).toEqual([2, 2, 2, 2, 1]);
+  });
+});
+
+describe('assessLabelValidity', () => {
+  const tg = targetIds(RATES.length);
+  it('隔离数据:目标聚类有强真效应、阴性聚类无效应 → usable(阴性不吃目标效应)', () => {
+    const sessions = genLabelSessions(101, {
+      n: 400,
+      targetRates: RATES,
+      targetTreatMult: 0.3,
+      negatives: 20,
+      negRate: 0.3,
+      negTreatMult: 1,
+    });
+    const r = assessLabelValidity(
+      { sessions, targetClusters: tg, negativeClusters: negIds(20) },
+      { random: rnd('usable'), permutations: PERMS },
+    );
+    expect(r.negative_control.tested).toBeGreaterThanOrEqual(10);
+    expect(r.negative_control.sig_share as number).toBeLessThanOrEqual(
+      RSI_CALIB_NEG_CONTROL_MAX_SIG,
+    );
+    expect(r.split.spearman as number).toBeGreaterThanOrEqual(0.5);
+    expect(r.conclusion).toBe('usable');
+    expect(r.seed).toBe('g-test:usable');
+  });
+  it('阴性聚类被污染(处理组率 ×0.2)→ 显著比例超限 → unusable', () => {
+    const sessions = genLabelSessions(102, {
+      n: 400,
+      targetRates: RATES,
+      targetTreatMult: 1,
+      negatives: 20,
+      negRate: 0.5,
+      negTreatMult: 0.2,
+    });
+    const r = assessLabelValidity(
+      { sessions, targetClusters: tg, negativeClusters: negIds(20) },
+      { random: rnd('dirty'), permutations: PERMS },
+    );
+    expect(r.negative_control.sig_share as number).toBeGreaterThan(RSI_CALIB_NEG_CONTROL_MAX_SIG);
+    expect(r.conclusion).toBe('unusable');
+  });
+  it('目标聚类在两半间不稳定(各聚类同一事件率,秩只是噪声)→ unusable', () => {
+    const sessions = genLabelSessions(103, {
+      n: 400,
+      targetRates: RATES.map(() => 0.3),
+      targetTreatMult: 1,
+      negatives: 20,
+      negRate: 0.3,
+      negTreatMult: 1,
+    });
+    const r = assessLabelValidity(
+      { sessions, targetClusters: tg, negativeClusters: negIds(20) },
+      { random: rnd('unstable'), permutations: PERMS },
+    );
+    expect(r.split.spearman as number).toBeLessThan(0.5);
+    expect(r.conclusion).toBe('unusable');
+  });
+  it('样本不足 → inconclusive,不记 usable', () => {
+    const sessions = genLabelSessions(104, {
+      n: RSI_CALIB_MIN_OBSERVED_SESSIONS - 2,
+      targetRates: RATES,
+      targetTreatMult: 1,
+      negatives: 20,
+      negRate: 0.3,
+      negTreatMult: 1,
+    });
+    const r = assessLabelValidity(
+      { sessions, targetClusters: tg, negativeClusters: negIds(20) },
+      { random: rnd('few'), permutations: PERMS },
+    );
+    expect(r.conclusion).toBe('inconclusive');
+  });
+  it('阴性聚类太少(分辨率粗于判据)→ inconclusive', () => {
+    const sessions = genLabelSessions(105, {
+      n: 400,
+      targetRates: RATES,
+      targetTreatMult: 1,
+      negatives: 5,
+      negRate: 0.3,
+      negTreatMult: 1,
+    });
+    const r = assessLabelValidity(
+      { sessions, targetClusters: tg, negativeClusters: negIds(5) },
+      { random: rnd('fewneg'), permutations: PERMS },
+    );
+    expect(r.negative_control.tested).toBe(5);
+    expect(r.conclusion).toBe('inconclusive');
+  });
+  it('目标聚类 < 3 → 分半无定义 → 结论只能是 inconclusive 或 unusable,绝不 usable', () => {
+    const sessions = genLabelSessions(106, {
+      n: 400,
+      targetRates: [0.1, 0.4],
+      targetTreatMult: 1,
+      negatives: 20,
+      negRate: 0.3,
+      negTreatMult: 1,
+    });
+    const r = assessLabelValidity(
+      { sessions, targetClusters: targetIds(2), negativeClusters: negIds(20) },
+      { random: rnd('two'), permutations: PERMS },
+    );
+    expect(r.split.spearman).toBeNull();
+    expect(r.conclusion).toBe('inconclusive');
+  });
+  it('阴性对照与目标签名重叠 → 抛错(fail-closed)', () => {
+    expect(() =>
+      assessLabelValidity({
+        sessions: [],
+        targetClusters: ['T0', 'T1', 'T2'],
+        negativeClusters: ['T1'],
+      }),
+    ).toThrow();
+  });
+  it('同种子同输入逐比特同结果', () => {
+    const sessions = genLabelSessions(107, {
+      n: 200,
+      targetRates: RATES,
+      targetTreatMult: 1,
+      negatives: 12,
+      negRate: 0.3,
+      negTreatMult: 1,
+    });
+    const run = () =>
+      JSON.stringify(
+        assessLabelValidity(
+          { sessions, targetClusters: tg, negativeClusters: negIds(12) },
+          { random: rnd('rep'), permutations: PERMS },
+        ),
+      );
+    expect(run()).toBe(run());
+  });
+});
+
+describe('属性:A/A 阴性对照', () => {
+  it('显著总数不超过 Bin(T, α) 的 1−1e-6 上分位(显著比例 ≈ α)', () => {
+    const NEG = 20;
+    const REPS = 8;
+    let sig = 0;
+    let tested = 0;
+    const out = fc.check(
+      fc.property(fc.integer({ min: 1, max: 1_000_000 }), (seed) => {
+        for (let k = 0; k < REPS; k++) {
+          const sessions = genLabelSessions(seed * 100 + k, {
+            n: 160,
+            targetRates: RATES,
+            targetTreatMult: 1,
+            negatives: NEG,
+            negRate: 0.3,
+            negTreatMult: 1,
+          });
+          const r = assessLabelValidity(
+            { sessions, targetClusters: targetIds(RATES.length), negativeClusters: negIds(NEG) },
+            { random: rnd(`aa${seed}:${k}`), permutations: PERMS, splits: 1 },
+          );
+          sig += r.negative_control.significant;
+          tested += r.negative_control.tested;
+        }
+      }),
+      { numRuns: 6, seed: 20261222 },
+    );
+    expect(out.failed, fc.defaultReportMessage(out) ?? '').toBe(false);
+    expect(tested).toBeGreaterThan(0.9 * NEG * REPS * 6);
+    expect(sig).toBeLessThanOrEqual(binomUpper(tested, RSI_CALIB_NEG_CONTROL_MAX_SIG / 2, 1e-6));
+  });
+});

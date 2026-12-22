@@ -1,0 +1,204 @@
+/**
+ * V1.5 块 g:C6 缺失机制。手算夹具 + 属性(MCAR 拒绝率受控、MNAR 检出)+ 负例(全关联 / 样本不足 / 全缺失)。
+ * 容差依据:MCAR 下每次检验的拒绝概率 ≤ 名义 α(置换检验精确有效,Bonferroni 只会更保守),
+ * 所以 N 次独立数据集里的拒绝数 ≤ Bin(N, α) 的 1 − 1e-6 上分位;MNAR 用远大于噪声的差(0.15 对 0.45,每臂 100),真功效接近 1,要求检出率 > 0.8。
+ * 置换次数在属性里取 99(速度);判据本身只用契约常量。
+ * 变异锚点(表由主代理出):missingness_ignores_arm、missingness_p_one_sided_wrong_direction、missingness_threshold_inverted。
+ */
+import fc from 'fast-check';
+import { describe, expect, it } from 'vitest';
+import {
+  RSI_CALIB_MCAR_P_MIN,
+  RSI_CALIB_MIN_OBSERVED_SESSIONS,
+} from '../../../src/contracts/rsi.js';
+import { permutationP } from '../../../src/rsi/analysis/permute.js';
+import { seededRandom } from '../../../src/rsi/analysis/rng.js';
+import { buildStrata } from '../../../src/rsi/analysis/strata.js';
+import {
+  assessMissingness,
+  worstCaseRateRatio,
+  type C6Line,
+} from '../../../src/rsi/calib/missingness.js';
+import { twoSidedPermutationP } from '../../../src/rsi/calib/two-sided.js';
+import { binomUpper, genLines } from './g-fixture.js';
+
+const PERMS = 99;
+const rnd = (s: string) => seededRandom(`g-test:${s}`);
+
+describe('twoSidedPermutationP', () => {
+  it('= min(1, 2·min(原方向, 互换方向)),两次用 :hi / :lo 标签的流(独立重算)', () => {
+    const units = [
+      ...[1, 1, 0, 1, 1].map((v) => ({ agent: 'a', project: '-', arm: 'treat' as const, v })),
+      ...[0, 1, 0, 0, 1].map((v) => ({ agent: 'a', project: '-', arm: 'control' as const, v })),
+    ];
+    const { strata } = buildStrata(units);
+    const random = rnd('two');
+    const got = twoSidedPermutationP(strata, 'completeness_diff', 499, random, 'x');
+    const hi = permutationP(strata, 'completeness_diff', 499, random.stream('x:hi'));
+    const sw = strata.map((s) => ({ ...s, treat: s.control, control: s.treat }));
+    const lo = permutationP(sw, 'completeness_diff', 499, random.stream('x:lo'));
+    expect(got.p).toBe(Math.min(1, 2 * Math.min(hi.p, lo.p)));
+    expect(hi.observed).toBeCloseTo(-0.4, 12); // control 完整率 0.4 − treat 0.8
+  });
+
+  it('极端夹具(处理组全 1、控制组全 0,每组 4):真 p = 2 / 70 ≈ 0.0286', () => {
+    const units = [
+      ...[1, 1, 1, 1].map((v) => ({ agent: 'a', project: '-', arm: 'treat' as const, v })),
+      ...[0, 0, 0, 0].map((v) => ({ agent: 'a', project: '-', arm: 'control' as const, v })),
+    ];
+    const { strata } = buildStrata(units);
+    const t = twoSidedPermutationP(strata, 'completeness_diff', 4000, rnd('ext'), 'e');
+    expect(t.p).toBeGreaterThan(0.015);
+    expect(t.p).toBeLessThan(0.045);
+  });
+});
+
+describe('worstCaseRateRatio(手算)', () => {
+  it('处理组缺 2 个会话、单会话上界 3', () => {
+    const w = worstCaseRateRatio({
+      treat: { observed_sessions: 10, events: 5, missing_sessions: 2, max_events_per_session: 3 },
+      control: {
+        observed_sessions: 10,
+        events: 10,
+        missing_sessions: 0,
+        max_events_per_session: 3,
+      },
+    });
+    expect(w.observed_only).toBeCloseTo(0.5, 12);
+    expect(w.upper).toBeCloseTo(11 / 12, 12);
+    expect(w.lower).toBeCloseTo(5 / 12 / 1, 12);
+  });
+  it('控制组零事件、处理组有事件 → 上界 Infinity;负数输入抛错', () => {
+    const w = worstCaseRateRatio({
+      treat: { observed_sessions: 5, events: 2, missing_sessions: 0, max_events_per_session: 1 },
+      control: { observed_sessions: 5, events: 0, missing_sessions: 0, max_events_per_session: 1 },
+    });
+    expect(w.upper).toBe(Infinity);
+    expect(() =>
+      worstCaseRateRatio({
+        treat: { observed_sessions: -1, events: 0, missing_sessions: 0, max_events_per_session: 0 },
+        control: {
+          observed_sessions: 1,
+          events: 0,
+          missing_sessions: 0,
+          max_events_per_session: 0,
+        },
+      }),
+    ).toThrow();
+  });
+});
+
+describe('assessMissingness 负例与边界', () => {
+  it('C6 全部关联成功 → not_applicable,不输出 p,不跑检验', () => {
+    const lines = genLines(1, 100, { treat: 0, control: 0 });
+    const r = assessMissingness(lines, { random: rnd('na'), permutations: PERMS });
+    expect(r.conclusion).toBe('not_applicable');
+    expect(r.p).toBeNull();
+    expect(r.dimensions).toEqual([]);
+    expect(r.seed).toBe('g-test:na');
+  });
+  it('样本不足(< 契约下限)→ inconclusive,不记 negligible', () => {
+    const lines = genLines(2, RSI_CALIB_MIN_OBSERVED_SESSIONS / 2 - 1, {
+      treat: 0.3,
+      control: 0.3,
+    });
+    expect(lines.length).toBeLessThan(RSI_CALIB_MIN_OBSERVED_SESSIONS);
+    const r = assessMissingness(lines, { random: rnd('few'), permutations: PERMS });
+    expect(r.conclusion).toBe('inconclusive');
+    expect(r.p).toBeNull();
+  });
+  it('全部缺失 → inconclusive', () => {
+    const lines = genLines(3, 100, { treat: 1, control: 1 });
+    expect(assessMissingness(lines, { random: rnd('all'), permutations: PERMS }).conclusion).toBe(
+      'inconclusive',
+    );
+  });
+  it('缺失会话无项目:项目维度记 insufficient,其余维度照常检验', () => {
+    const lines = genLines(4, 100, { treat: 0.3, control: 0.3 });
+    const r = assessMissingness(lines, { random: rnd('proj'), permutations: PERMS });
+    const byDim = Object.fromEntries(r.dimensions.map((d) => [d.dimension, d.status]));
+    expect(byDim).toEqual({
+      arm: 'tested',
+      agent: 'tested',
+      time: 'tested',
+      project: 'insufficient',
+    });
+  });
+  it('同种子同输入逐比特同结果;种子写进结果', () => {
+    const lines = genLines(5, 100, { treat: 0.2, control: 0.3 });
+    const a = assessMissingness(lines, { random: rnd('rep'), permutations: PERMS });
+    const b = assessMissingness(lines, { random: rnd('rep'), permutations: PERMS });
+    expect(JSON.stringify(a)).toBe(JSON.stringify(b));
+    expect(a.seed).toBe('g-test:rep');
+  });
+  it('截断占比 = 不可判行 /(行 + 不可判行);非法输入抛错', () => {
+    const lines = genLines(6, 100, { treat: 0, control: 0 });
+    const r = assessMissingness(lines, { random: rnd('t'), unjudgeableLines: 50 });
+    expect(r.truncation.share).toBeCloseTo(50 / 250, 12);
+    expect(() => assessMissingness(lines, { unjudgeableLines: -1 })).toThrow();
+    const bad = [{ ...(lines[0] as C6Line), day: 1.5 }];
+    expect(() => assessMissingness(bad)).toThrow();
+  });
+  it('阈值取自契约:p 恰在常量两侧时结论相反(夹具:arm 缺失差极大 → non_negligible)', () => {
+    const r = assessMissingness(genLines(7, 100, { treat: 0.1, control: 0.6 }), {
+      random: rnd('thr'),
+      permutations: PERMS,
+    });
+    expect(r.p as number).toBeLessThan(RSI_CALIB_MCAR_P_MIN);
+    expect(r.conclusion).toBe('non_negligible');
+  });
+});
+
+describe('属性', () => {
+  it('MCAR 生成器:拒绝数不超过 Bin(N, α) 的 1−1e-6 上分位', () => {
+    const REPS = 30;
+    let rejects = 0;
+    let total = 0;
+    const out = fc.check(
+      fc.property(
+        fc.integer({ min: 1, max: 1_000_000 }),
+        fc.double({ min: 0.1, max: 0.6, noNaN: true }),
+        (seed, pm) => {
+          for (let k = 0; k < REPS; k++) {
+            const lines = genLines(seed * 100 + k, 100, { treat: pm, control: pm });
+            const r = assessMissingness(lines, {
+              random: rnd(`mcar${seed}:${k}`),
+              permutations: PERMS,
+            });
+            total += 1;
+            if (r.conclusion === 'non_negligible') rejects += 1;
+          }
+        },
+      ),
+      { numRuns: 10, seed: 20261221 },
+    );
+    expect(out.failed, fc.defaultReportMessage(out) ?? '').toBe(false);
+    expect(total).toBe(REPS * 10);
+    expect(rejects).toBeLessThanOrEqual(binomUpper(total, RSI_CALIB_MCAR_P_MIN, 1e-6));
+  });
+
+  it('MNAR(缺失率随 arm 变,两个方向):检出率 > 0.8', () => {
+    const REPS = 30;
+    for (const [pt, pc] of [
+      [0.15, 0.45],
+      [0.45, 0.15],
+    ] as const) {
+      let hit = 0;
+      const out = fc.check(
+        fc.property(fc.integer({ min: 1, max: 1_000_000 }), (seed) => {
+          for (let k = 0; k < REPS; k++) {
+            const lines = genLines(seed * 100 + k, 100, { treat: pt, control: pc });
+            const r = assessMissingness(lines, {
+              random: rnd(`mnar${seed}:${k}`),
+              permutations: PERMS,
+            });
+            if (r.conclusion === 'non_negligible') hit += 1;
+          }
+        }),
+        { numRuns: 2, seed: 7 },
+      );
+      expect(out.failed, fc.defaultReportMessage(out) ?? '').toBe(false);
+      expect(hit / (REPS * 2)).toBeGreaterThan(0.8);
+    }
+  });
+});
