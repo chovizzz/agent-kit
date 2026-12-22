@@ -94,9 +94,10 @@ describe('SimHistorySource:逐行校验,任一行不合规整体失败', () => {
     expect(await failureOf(loadSimHistory(notArray, { sinceIso: SINCE }))).toBeInstanceOf(
       SimHistoryError,
     );
-    expect(await failureOf(loadSimHistory(sourceOf(good), { sinceIso: 'x' }))).toBeInstanceOf(
-      SimHistoryError,
-    );
+    for (const sinceIso of ['x', '2026-02-30T00:00:00Z', '2026-02-01T00:00:00'])
+      expect(await failureOf(loadSimHistory(sourceOf(good), { sinceIso }))).toBeInstanceOf(
+        SimHistoryError,
+      );
   });
 });
 

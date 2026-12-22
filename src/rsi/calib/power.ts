@@ -8,6 +8,8 @@
  *  - MDE = 功效 ≥ 目标时**离 1 最近**的真率比(处理 / 对照,步长 0.01);效应量 1 − mde_rr 越小越灵敏。最强效应 0.01 也达不到 → `null`。
  *  - 真值:只有主判据按给定率比变化,C1 / C2 / C3 / 工具调用数两组相同;C6 两组完整率相同,取值由调用方给(历史里没有分组账,估不出)。
  *  - 每组会话数 = min(`RSI_MAX_SESSIONS_PER_ARM`, ⌊每日资格会话数 × `RSI_MAX_CANARY_DAYS` / 2⌋);它同时是模拟里的「到上限」。
+ *    `SimConfig.maxPerArm` 同时是变差序贯信息时间的分母,所以每组会话数 < 120 时信息时间偏大(R21-7.4 的分母是 120)、变差边界偏松,
+ *    功效只会低估;解耦要改块 d 的接缝。
  *  - 层 = agent × 项目,按历史占比分配每组会话数(最大余数法);各层同一套发生率。
  *  - 常见聚类 = 每会话事件率 ≥ 门槛的聚类里,按预期对照事件数(率 × 每组会话数)排前 N;`overlaps_preset` 另排一组单列,不计入通道可用性。
  *  - 历史不足(跨度 < `RSI_CALIB_MIN_HISTORY_DAYS` 或聚类资格会话 < `RSI_CALIB_MIN_CLUSTER_SESSIONS`)→ `insufficient_history`,不外推。
@@ -119,7 +121,8 @@ const RR_LADDER = [99, 90, 80, 70, 60, 50, 40, 30, 20, 10, 1] as const;
 
 /**
  * 功效 ≥ `target` 的最大率比(网格 0.01 – 0.99)。功效**不保证**单调:效应极强时处理组可能零事件,区间不可判,功效反而下降;
- * 所以从最弱效应往强处按档找第一个达标点,再在它与上一档(不达标)之间二分。宽度不足一档的达标区间可能漏掉(偏保守,记 `null`)。
+ * 有限次模拟也有噪声。所以从最弱效应往强处按档找第一个达标档,再从它上一档往下逐格找最大的达标点。
+ * 返回值一定是实测达标的点;比它更弱的一侧若有窄于一档、且整段落在两个不达标档之间的达标区间会漏掉——只会偏保守(要求更强的效应),不会高估灵敏度。
  */
 export function searchMde(powerAt: (rr: number) => number, target: number): number | null {
   if (!(target > 0 && target <= 1)) throw new RangeError('power: target 须在 (0, 1] 内');
@@ -127,14 +130,10 @@ export function searchMde(powerAt: (rr: number) => number, target: number): numb
   const meets = (k: number): boolean => powerAt(k / 100) >= target;
   const rung = RR_LADDER.findIndex((k) => meets(k));
   if (rung < 0) return null;
-  let lo: number = RR_LADDER[rung] as number;
-  let hi: number = rung === 0 ? lo : (RR_LADDER[rung - 1] as number);
-  while (hi - lo > 1) {
-    const mid = (lo + hi) >> 1;
-    if (meets(mid)) lo = mid;
-    else hi = mid;
-  }
-  return lo / 100;
+  const found = RR_LADDER[rung] as number;
+  if (rung > 0)
+    for (let k = (RR_LADDER[rung - 1] as number) - 1; k > found; k--) if (meets(k)) return k / 100;
+  return found / 100;
 }
 
 /** 按历史层占比分配每组会话数(最大余数法;并列按层键升序) */
@@ -270,7 +269,7 @@ export function armCapacity(sessions: number, spanDays: number): number {
   return Math.min(RSI_MAX_SESSIONS_PER_ARM, reachable);
 }
 
-const historySufficient = (sessions: number, spanDays: number): boolean =>
+export const historySufficient = (sessions: number, spanDays: number): boolean =>
   // MUTATION-ANCHOR: power_history_floor_ignored
   spanDays >= RSI_CALIB_MIN_HISTORY_DAYS && sessions >= RSI_CALIB_MIN_CLUSTER_SESSIONS;
 

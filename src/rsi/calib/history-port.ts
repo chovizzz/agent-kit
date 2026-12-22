@@ -5,7 +5,7 @@
  * 错误信息只带种类,不带行内容)。校验后只用解析结果,不再读原对象。项目归属的过滤(只要采集中项目)在适配器里做。
  */
 import { z } from 'zod';
-import { AgentIdSchema } from '../../contracts/common.js';
+import { AgentIdSchema, IsoTimestampSchema } from '../../contracts/common.js';
 import { RsiClusterSignatureSchema } from '../../contracts/rsi-personal.js';
 import { SessionStatSchema } from '../../contracts/session-stat.js';
 import { SignalSchema, type Signal } from '../../contracts/signal.js';
@@ -78,8 +78,9 @@ export async function loadSimHistory(
   source: SimHistorySource,
   opts: { sinceIso: string },
 ): Promise<SimHistory> {
-  const sinceMs = Date.parse(opts.sinceIso);
-  if (!Number.isFinite(sinceMs)) throw new SimHistoryError('since');
+  const since = IsoTimestampSchema.safeParse(opts.sinceIso);
+  if (!since.success) throw new SimHistoryError('since');
+  const sinceMs = Date.parse(since.data);
   const sinceIso = new Date(sinceMs).toISOString();
   // 资格按 UTC 日算(`makeEligibility`):信号下限先取整到日零点再回退,否则窗口首日上午的命中读不到
   const signalsSince = new Date(

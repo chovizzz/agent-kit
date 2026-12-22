@@ -15,8 +15,10 @@ import {
   armCapacity,
   clusterMde,
   detectionRate,
+  historySufficient,
   niResult,
   powerStudy,
+  profileOf,
   searchMde,
   specFor,
   type ClusterProfile,
@@ -69,6 +71,13 @@ describe('MDE 搜索', () => {
   it('功效不单调(两端不达标、中间达标)→ 仍找到最大达标率比', () => {
     const band = (rr: number) => (rr >= 0.2 && rr <= 0.55 ? 0.9 : 0.1);
     expect(searchMde(band, 0.8)).toBe(0.55);
+  });
+
+  it('达标区间之上还有一个达标点(同一档内)→ 取更大的那个;整段夹在两档之间的窄区间偏保守', () => {
+    const two = (rr: number) => (rr <= 0.7 || (rr >= 0.77 && rr <= 0.78) ? 0.9 : 0.1);
+    expect(searchMde(two, 0.8)).toBe(0.78);
+    const narrow = (rr: number) => (rr >= 0.73 && rr <= 0.77 ? 0.9 : 0.1);
+    expect(searchMde(narrow, 0.8)).toBeNull();
   });
 
   it('功效逐点更高 ⇒ MDE 的率比不更小(效应量不更大)', () => {
@@ -160,6 +169,26 @@ describe('估计与上限', () => {
     expect(estimateRate([])).toEqual({ rate: 0, dispersion: 0 });
     const spec = specFor({ ...profile(10), primary: got }, 0.5, 0.9);
     expect(spec.primary).toEqual({ control_rate: 2, rate_ratio: 0.5, dispersion: got.dispersion });
+  });
+
+  it('历史门槛:恰好 30 天、120 个资格会话即够,各少一即不够', () => {
+    expect(historySufficient(120, 30)).toBe(true);
+    expect(historySufficient(119, 30)).toBe(false);
+    expect(historySufficient(120, 29)).toBe(false);
+  });
+
+  it('画像:未测的重试链不进发生率,实测 0 算已测', () => {
+    const row = (retry: number | null) => ({
+      agent: 'claude' as const,
+      project: 'p',
+      primary: 0,
+      c1: 0,
+      c3: 0,
+      retry_chain_max: retry,
+      tool_calls: 1,
+    });
+    const got = profileOf([row(null), row(0), row(4), row(null)], 2);
+    expect([got.retry_measured, got.retry_chain.rate]).toEqual([0.5, 2]);
   });
 
   it('每组会话数不超过上限,流量不足时按 90 天两组平分', () => {
