@@ -30,6 +30,7 @@ import { recoverUnderLock } from '../../../src/rsi/services/commit.js';
 import { planPurgeTargets } from '../../../src/rsi/services/purge-plan.js';
 import type { PortViewCtx, WorkerViewPort } from '../../../src/rsi/worker-personal-port.js';
 import { runWorker, type RsiWorkerRunDeps } from '../../../src/rsi/worker.js';
+import { makeA4World } from '../a4-fixture.js';
 import { makeTickFx, type TickFx } from '../b5a-fixture.js';
 import { makeSc } from '../b5c-fixture.js';
 import {
@@ -69,7 +70,7 @@ async function tick(e: Ed1World, nowMs: number, personal: RsiWorkerRunDeps['pers
   );
 }
 
-async function seedRecords(e: Ed1World, rs: PersonalLifecycleRecord[]): Promise<void> {
+async function seedRecords(e: Ed1World, rs: PersonalLifecycleRecord[], txn = '3'): Promise<void> {
   const h = personalHome(e.w.s.io, e.home);
   const deps = {
     h,
@@ -84,7 +85,7 @@ async function seedRecords(e: Ed1World, rs: PersonalLifecycleRecord[]): Promise<
       expect(open.kind).toBe('ready');
       const res = await commitPersonal(deps, locks, {
         kind: 'transition',
-        txnId: '3'.padEnd(16, '0'),
+        txnId: txn.padEnd(16, '0'),
         candidateIds: rs.map((r) => r.id),
         upserts: rs.map((r) => ({ path: `lifecycle/${r.id}.json`, content: canonicalJson(r) })),
       });
@@ -93,6 +94,34 @@ async function seedRecords(e: Ed1World, rs: PersonalLifecycleRecord[]): Promise<
       await lock.release();
     }
   });
+}
+
+/**
+ * A 用的最小世界:A4 世界(auto 开、无信号、无暂存提案、无观测会话)+ 库入口建好的私有仓库。
+ * 不用 ED1 世界:它的第 1 轮只建仓、按设计不产生任何记录(G6 `taint_unavailable`,见 `ed1-e2e` E1-a),「与权威记录一致」会变成空比较。
+ */
+async function makeRepoWorld(prefix: string): Promise<Ed1World> {
+  const w = await makeA4World(prefix, {
+    noSignals: true,
+    rsiExtra: '\n[rsi.auto]\nenabled = true\nprofile = "lite"\n',
+  });
+  const e: Ed1World = { w, home: w.s.f.home, atomId: '', evidenceSigs: [] };
+  const h = personalHome(w.s.io, e.home);
+  const fps = await ownerRepoFingerprints(w.s.f.repo);
+  await withRealHome(e.home, async () => {
+    const lock = await acquirePersonalLock(h);
+    try {
+      const open = await openPersonalRepo(
+        { h, ownerRepoFp: fps.current, ownerRepoFpLegacy: fps.legacy, now: () => new Date(T1) },
+        { personal: lock },
+        { mode: 'bootstrap', auth: { authorize: async () => undefined } },
+      );
+      expect(open.kind).toBe('ready');
+    } finally {
+      await lock.release();
+    }
+  });
+  return e;
 }
 
 function expectMatchesAuthority(e: Ed1World, v: AutoView): void {
@@ -126,12 +155,16 @@ describe('A 生产装配:worker 一轮写出视图', () => {
   it(
     'w10a_view_written_0600_and_matches_authoritative_records',
     async () => {
-      const e = await makeEd1World('w10a-view-');
+      const e = await makeRepoWorld('w10a-view-');
+      const kept = rec('rejected', { id: 'ra_0000000000aa' });
+      await seedRecords(e, [kept], '2');
+      expect(await exists(viewFile(e.w.s.rsi)), '前置:跑之前没有视图').toBe(false);
       const personal = assembleWorkerPersonal({ phase: 1, wired: CAPS });
       const r1 = await tick(e, T1, personal);
       expect(r1).toMatchObject({ kind: 'ran', outcome: 'ok' });
       expect(((await stat(viewFile(e.w.s.rsi))).mode & 0o777).toString(8)).toBe('600');
       expectMatchesAuthority(e, await readView(e.w.s.rsi));
+      expect(lifecycleFiles(e)).toHaveLength(1);
 
       const gone = rec('rolled_back', {
         terminal_reason: 'auto_rollback',
@@ -142,6 +175,7 @@ describe('A 生产装配:worker 一轮写出视图', () => {
       expect(r2).toMatchObject({ kind: 'ran', outcome: 'ok' });
       const v = await readView(e.w.s.rsi);
       expectMatchesAuthority(e, v);
+      expect(lifecycleFiles(e)).toHaveLength(2);
       expect(v.as_of).toBe(new Date(T2).toISOString());
       expect(v.last_rollback).toMatchObject({ id: gone.id });
       expect(v.pipeline.last30d.rolled_back).toBe(1);
