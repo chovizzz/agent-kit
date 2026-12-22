@@ -7,7 +7,7 @@
  *      agent:以 arm 分层,排序第一的 agent 对其余 agent;
  *      时间:以 agent × arm 分层,UTC 日中位数以前(含)对以后;
  *      项目:仅当每行都有项目(缺失会话通常关联不上项目,此时不可观测)且 ≥ 2 个项目:行数最多的项目对其余。
- *    分层后保留的会话数 < `RSI_CALIB_MIN_OBSERVED_SESSIONS`,或按层内人数算出的精确置换空间达不到阈值 → 该维度 `insufficient`(不算已检验)。
+ *    保留层内 `complete` 全部恒定(含没有保留层)、分层后保留的会话数 < `RSI_CALIB_MIN_OBSERVED_SESSIONS`,或按层内人数算出的精确置换空间达不到阈值 → 该维度 `insufficient`(不算已检验)。
  *    各维度 p 做 Bonferroni(× 已检验的维度数,封顶 1)得总 p。
  *  - 结论(判据只引用块 a2 常量,不另设阈值):
  *      没有缺失行 → `not_applicable`,不输出 p;
@@ -26,7 +26,7 @@ import {
   RSI_CALIB_MIN_OBSERVED_SESSIONS,
   RSI_PERMUTATIONS,
 } from '../../contracts/rsi.js';
-import { twoSidedPermutationP } from './two-sided.js';
+import { hasWithinStratumVariation, twoSidedPermutationP } from './two-sided.js';
 
 export interface C6Line {
   agent: string;
@@ -137,7 +137,8 @@ function testDimension(
     p: null,
     dropped_sessions: built.dropped_sessions,
   };
-  if (built.strata.length === 0) return insufficient;
+  // MUTATION-ANCHOR: missingness_constant_strata_tested(删掉下一行:保留层内 complete 全恒定也算已检验,缺失行全被丢掉时静默 negligible)
+  if (!hasWithinStratumVariation(built.strata)) return insufficient;
   const retained = built.strata.reduce((n, s) => n + s.treat.length + s.control.length, 0);
   // MUTATION-ANCHOR: missingness_retained_unchecked(删掉下一行:分层丢掉大半行后仅剩几行也算已检验,可静默 negligible)
   if (retained < RSI_CALIB_MIN_OBSERVED_SESSIONS) return insufficient;

@@ -2,7 +2,7 @@
  * V1.5 块 g:标签有效性。手算夹具 + 属性(分半稳定性、A/A 阴性对照显著比例受控)+ 负例与边界。
  * 容差依据:A/A 且阴性聚类彼此独立时,每个阴性聚类的双侧置换检验显著概率 ≤ α = RSI_CALIB_NEG_CONTROL_MAX_SIG / 2,
  * 显著总数 ≤ Bin(T, α) 的 1 − 1e-6 上分位。置换次数在属性里取 99(速度)。
- * 变异锚点(表由主代理出):label_split_reuses_same_half、negative_control_uses_target_signature、label_threshold_inverted。
+ * 变异锚点(表由主代理出):label_split_reuses_same_half、negative_control_uses_target_signature、label_threshold_inverted、negative_control_constant_tested。
  */
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
@@ -114,6 +114,29 @@ describe('assessLabelValidity', () => {
     expect(r.split.spearman as number).toBeGreaterThanOrEqual(RSI_CALIB_SPLIT_SPEARMAN_MIN);
     expect(r.conclusion).toBe('usable');
     expect(r.seed).toBe('g-test:usable');
+  });
+  it('恒定命中的阴性聚类记 skipped,不能凑够可检验数而得出 usable', () => {
+    // 与上一条「隔离数据」同一批会话、同一随机源(分半达标),只把阴性对照换成每个会话恰好命中一次的聚类
+    const constant = Array.from({ length: 10 }, (_, k) => `C${k}`);
+    const sessions = genLabelSessions(101, {
+      n: 400,
+      targetRates: RATES,
+      targetTreatMult: 0.3,
+      negatives: 20,
+      negRate: 0.3,
+      negTreatMult: 1,
+    }).map((s) => ({
+      ...s,
+      counts: { ...s.counts, ...Object.fromEntries(constant.map((c) => [c, 1])) },
+    }));
+    const r = assessLabelValidity(
+      { sessions, targetClusters: tg, negativeClusters: constant },
+      { random: rnd('usable'), permutations: PERMS },
+    );
+    expect(r.negative_control.tested).toBe(0);
+    expect(r.negative_control.skipped).toBe(constant.length);
+    expect(r.negative_control.sig_share).toBeNull();
+    expect(r.conclusion).toBe('inconclusive');
   });
   it('阴性聚类被污染(处理组率 ×0.2)→ 显著比例超限 → unusable', () => {
     const sessions = genLabelSessions(102, {

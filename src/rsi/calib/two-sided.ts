@@ -9,6 +9,14 @@ import { permutationP } from '../analysis/permute.js';
 import type { StatKind } from '../analysis/stats.js';
 import type { Stratum } from '../analysis/strata.js';
 
+/**
+ * 是否至少有一层内取值不全相同。全部层内取值恒定时,任何重分组的统计量都不变、p 恒为 1:这不是证据,调用方须按「没检验」处理。
+ * 没有任何层时同样为 `false`。
+ */
+export function hasWithinStratumVariation(strata: readonly Stratum[]): boolean {
+  return strata.some((s) => new Set([...s.treat, ...s.control]).size > 1);
+}
+
 export interface TwoSidedResult {
   observed: number;
   p: number;

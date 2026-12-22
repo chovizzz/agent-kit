@@ -4,6 +4,7 @@
  *  - 分半稳定性:会话随机分成**不相交**的两半,各目标聚类在两半里的事件率做 Spearman(平均秩);重复 `splits` 次取中位数。聚类数 < 3 无定义(2 点只能是 ±1)→ `null`。
  *  - 阴性对照:一批与目标签名**不相交**的随机无关聚类,在(A/A)数据上做双侧分层置换检验(复用 `analysis/{strata,stats,permute}.ts`),
  *    显著 = 双侧 p ≤ α,α = `RSI_CALIB_NEG_CONTROL_MAX_SIG` / 2(判据是「名义 α 的两倍」)。显著比例 = 显著数 / 可检验数。
+ *    保留层内取值全部恒定(含零事件、没有保留层)的阴性聚类记 `skipped`,不计入可检验数。
  *    可检验数须 ≥ ⌈1 / `RSI_CALIB_NEG_CONTROL_MAX_SIG`⌉(比例的分辨率不得粗于判据本身;这是由判据推出的下限,不是新常量)。
  *  - 结论:有观测会话 < `RSI_CALIB_MIN_OBSERVED_SESSIONS` → `inconclusive`;分半 Spearman < `RSI_CALIB_SPLIT_SPEARMAN_MIN` 或显著比例 > `RSI_CALIB_NEG_CONTROL_MAX_SIG` → `unusable`
  *    (任一项有足够数据地不达标即不可用);否则任一项缺数据 → `inconclusive`;两项都达标 → `usable`。
@@ -18,9 +19,8 @@ import {
 } from '../../contracts/rsi.js';
 import { checkedUnit, seededRandom, type AnalysisRandom } from '../analysis/rng.js';
 import { buildStrata } from '../analysis/strata.js';
-import { statistic, totalValue, cellOf } from '../analysis/stats.js';
 import { AnalysisInputError, type Arm, type Unit } from '../analysis/types.js';
-import { twoSidedPermutationP } from './two-sided.js';
+import { hasWithinStratumVariation, twoSidedPermutationP } from './two-sided.js';
 
 export interface LabelSession {
   agent: string;
@@ -175,12 +175,8 @@ function negativeControl(
   for (const id of negatives) {
     const { strata } = buildStrata(toUnits((x) => countOf(x, id)));
     const retained = strata.reduce((n, x) => n + x.treat.length + x.control.length, 0);
-    if (
-      retained < RSI_CALIB_MIN_OBSERVED_SESSIONS ||
-      strata.length === 0 ||
-      Number.isNaN(statistic('mh_rr', strata.map(cellOf))) ||
-      totalValue(strata.map(cellOf)) === 0
-    ) {
+    // MUTATION-ANCHOR: negative_control_constant_tested(下面的层内变异判断换成 strata.length === 0:恒定命中的聚类凑够可检验数,静默 usable)
+    if (retained < RSI_CALIB_MIN_OBSERVED_SESSIONS || !hasWithinStratumVariation(strata)) {
       skipped += 1;
       continue;
     }

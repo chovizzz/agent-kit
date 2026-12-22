@@ -6,7 +6,7 @@
  * 置换次数在属性里取 399(99 次时 3 个维度的最小可达合并 p 是 0.06,检验没有功效);判据本身只用契约常量。
  * 变异锚点(表由主代理出):missingness_ignores_arm、missingness_p_one_sided_wrong_direction、missingness_threshold_inverted、
  * missingness_underpowered_permutations_negligible、missingness_retained_unchecked、
- * missingness_bonferroni_dropped。
+ * missingness_bonferroni_dropped、missingness_constant_strata_tested。
  */
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
@@ -143,6 +143,25 @@ describe('assessMissingness 负例与边界', () => {
     expect(() => assessMissingness(lines, { unjudgeableLines: -1 })).toThrow(AnalysisInputError);
     const bad = [{ ...(lines[0] as C6Line), day: 1.5 }];
     expect(() => assessMissingness(bad)).toThrow(AnalysisInputError);
+  });
+  it('缺失行全在被丢弃的层、保留层内全部完整 → 没有可检验维度,不得记 negligible', () => {
+    const lines: C6Line[] = [];
+    const push = (agent: string, arm: 'treat' | 'control', n: number, complete: boolean): void => {
+      for (let i = 0; i < n; i++) lines.push({ agent, arm, project: null, day: 1, complete });
+    };
+    push('claude', 'treat', 75, true);
+    push('claude', 'control', 75, true);
+    push('pi', 'treat', 50, false);
+    const r = assessMissingness(lines, { random: rnd('const'), permutations: PERMS });
+    expect(r.dimensions.map((d) => d.status)).toEqual([
+      'insufficient',
+      'insufficient',
+      'insufficient',
+      'insufficient',
+    ]);
+    expect(r.dimensions[0]?.dropped_sessions).toBe(50);
+    expect(r.conclusion).toBe('inconclusive');
+    expect(r.p).toBeNull();
   });
   it('空输入 → inconclusive(不是 not_applicable)', () => {
     expect(assessMissingness([]).conclusion).toBe('inconclusive');
