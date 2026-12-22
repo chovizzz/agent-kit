@@ -9,6 +9,7 @@ import { seededRandom } from '../../../src/rsi/analysis/rng.js';
 import {
   SIM_HOLDOUT_SHARE,
   evaluateHoldout,
+  holdoutSessions,
   protectiveEvidence,
   runChain,
   stageStrata,
@@ -178,6 +179,7 @@ describe('阶段层规格', () => {
 describe('留出阶段(R21-7.5)', () => {
   it('留出比例 0.2', () => {
     expect(SIM_HOLDOUT_SHARE).toBe(0.2);
+    expect([120, 40, 25].map(holdoutSessions)).toEqual([30, 10, 6]);
   });
 
   it('保护指标证据与 simDecide 的查看证据逐位相等(同一随机源、同一前缀)', () => {

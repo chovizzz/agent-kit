@@ -149,7 +149,8 @@ export function evaluateCandidate(input: CandidateInput): CandidateResult {
   for (const [i, seg] of segments.entries()) {
     const decision = simDecide({
       sessions: seg.part,
-      random: segments.length === 1 ? input.random : derived(input.random, `seg-${i}`),
+      // 按段序号取流(不按总段数):后面有没有别的段,不改变本段的判定
+      random: i === 0 ? input.random : derived(input.random, `seg-${i}`),
       c4Bytes: input.c4Bytes,
       ...(input.config === undefined ? {} : { config: input.config }),
     });
@@ -251,6 +252,15 @@ export function batchCounts(
     throw new RangeError('batchCounts: size 须为正整数');
   if (!(Number.isSafeInteger(batch.max) && batch.max >= 0))
     throw new RangeError('batchCounts: max 须为非负整数');
+  checkShard('batchCounts', result.reps, result.first_rep);
+  const end = result.first_rep + result.reps;
+  if (
+    !result.adopted_reps.every(
+      (r) => Number.isSafeInteger(r) && r >= result.first_rep && r < end,
+    ) ||
+    new Set(result.adopted_reps).size !== result.adopted_reps.length
+  )
+    throw new RangeError('batchCounts: adopted_reps 须为分片范围内互不相同的全局序号');
   const batches = Math.floor(result.reps / batch.size);
   if (batches === 0) return null;
   const counts = new Array<number>(batches).fill(0);
@@ -261,7 +271,7 @@ export function batchCounts(
   return {
     batches,
     over: counts.filter((c) => c > batch.max).length,
-    max_in_batch: Math.max(...counts),
+    max_in_batch: counts.reduce((a, c) => Math.max(a, c), 0),
   };
 }
 

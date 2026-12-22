@@ -41,6 +41,11 @@ import { SIM_AGENTS, type SimSession } from './sim-types.js';
 /** 留出比例(R21-7.5:注入 0.8 / 留出 0.2) */
 export const SIM_HOLDOUT_SHARE = 0.2;
 
+/** 注入组上限为 `treatCap` 时对应的留出组人数(注入 0.8 / 留出 0.2) */
+export function holdoutSessions(treatCap: number): number {
+  return Math.round((treatCap * SIM_HOLDOUT_SHARE) / (1 - SIM_HOLDOUT_SHARE));
+}
+
 function stageRandom(random: AnalysisRandom, stage: string): AnalysisRandom {
   return { seed: `${random.seed}:${stage}`, stream: (l) => random.stream(`${stage}:${l}`) };
 }
@@ -263,8 +268,10 @@ export function runChainCandidate(
 
   const adoptedConfig = input.adoptedConfig ?? input.config;
   const cap = mergeConfig(adoptedConfig).maxPerArm;
-  const holdoutCap = Math.round((cap * SIM_HOLDOUT_SHARE) / (1 - SIM_HOLDOUT_SHARE));
-  const adoptedSpec: GenSpec = { ...input.spec, strata: stageStrata(input.spec, cap, holdoutCap) };
+  const adoptedSpec: GenSpec = {
+    ...input.spec,
+    strata: stageStrata(input.spec, cap, holdoutSessions(cap)),
+  };
   const adopted = generateSessions(adoptedSpec, random, 'adopted');
   const holdout = evaluateHoldout({
     sessions: adopted,

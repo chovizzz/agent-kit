@@ -68,6 +68,10 @@ describe('Clopper–Pearson 单侧上界', () => {
     );
   });
 
+  it('缺省置信度是 0.95', () => {
+    expect(clopperPearsonUpper(0, 100)).toBeCloseTo(1 - Math.pow(0.05, 1 / 100), 10);
+  });
+
   it('非法输入抛 RangeError', () => {
     for (const [k, n, c] of [
       [-1, 10, 0.95],
@@ -89,19 +93,27 @@ describe('场景构造', () => {
     const rr = fc.double({ min: 0, max: 3, noNaN: true });
     check(
       fc.property(rr, rr, rr, (effect, other, harm) => {
+        const rate = (n: number, rate_ratio: number) => ({
+          control_rate: n,
+          rate_ratio,
+          dispersion: n / 10,
+        });
         const base: GenSpec = {
-          ...EFFECTIVE_SPEC,
-          primary: { ...EFFECTIVE_SPEC.primary, rate_ratio: effect },
-          c1: { ...EFFECTIVE_SPEC.c1, rate_ratio: other },
+          strata: EFFECTIVE_SPEC.strata,
+          primary: rate(1, effect),
+          c1: rate(2, other),
+          c3: rate(3, effect),
+          retry_chain: rate(4, other),
+          tool_calls: rate(5, effect),
           c6: { control_complete: 0.9, treat_complete: 0.5 },
         };
         const s = nullSpec(base, harm);
         expect(s.strata).toEqual(base.strata);
-        expect([s.primary.rate_ratio, s.retry_chain.rate_ratio, s.tool_calls.rate_ratio]).toEqual([
-          1, 1, 1,
-        ]);
-        expect([s.c1.rate_ratio, s.c3.rate_ratio]).toEqual([harm, harm]);
-        expect(s.primary.control_rate).toBe(base.primary.control_rate);
+        for (const key of ['primary', 'c1', 'c3', 'retry_chain', 'tool_calls'] as const)
+          expect(s[key], key).toEqual({
+            ...base[key],
+            rate_ratio: key === 'c1' || key === 'c3' ? harm : 1,
+          });
         expect(s.c6).toEqual({ control_complete: 0.9, treat_complete: 0.9 });
       }),
     );
@@ -268,6 +280,17 @@ describe('每批至多 N 个误生效', () => {
       expect(() => batchCounts(result, batch)).toThrow(RangeError);
   });
 
+  it('局部序号 / 越界 / 重复 / 非整数的序号抛 RangeError(不静默漏计)', () => {
+    for (const adopted_reps of [[0, 1], [125], [101, 101], [100.5]])
+      expect(() => batchCounts({ reps: 25, first_rep: 100, adopted_reps })).toThrow(RangeError);
+  });
+
+  it('批次数很多时也能求最大值', () => {
+    expect(
+      batchCounts({ reps: 500_000, first_rep: 0, adopted_reps: [7] }, { size: 1, max: 0 }),
+    ).toEqual({ batches: 500_000, over: 1, max_in_batch: 1 });
+  });
+
   it('没有完整批次 → null(不是通过)', () => {
     expect(batchCounts(result)).toBeNull();
   });
@@ -318,6 +341,19 @@ describe('background_fp 换段(R21-7.7)', () => {
     expect(n).toBeDefined();
     expect(r.sessions_used).toBe(30 + (n as number));
     expect(r.decision.harm_trace[0]?.n).toBe(10);
+  });
+
+  it('首段的判定不受后面有没有别的段影响(逐位相同)', () => {
+    const sessions = generateSessions(nullSpec(EFFECTIVE_SPEC), seededRandom('seg:pre'), 'gen');
+    const run = (part: typeof sessions, segmentLengths?: number[]) =>
+      evaluateCandidate({
+        sessions: part,
+        random: seededRandom('seg:pre'),
+        c4Bytes: 500,
+        config: { permutations: SIM_PERMS, maxPerArm: 25 },
+        ...(segmentLengths === undefined ? {} : { segmentLengths }),
+      }).decision;
+    expect(run(sessions, [80])).toEqual(run(sessions.slice(0, 80)));
   });
 
   it('某段到上限仍未生效 → 候选结束,不进下一段', () => {
