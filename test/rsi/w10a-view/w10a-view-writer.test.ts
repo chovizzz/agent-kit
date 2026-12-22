@@ -5,7 +5,7 @@
  *  C worker:写入时机(S 阶段末;purge 续做后再一次)与失败处置(记一行、其余步骤照常)。
  */
 import * as path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { SLOW_TEST_TIMEOUT_MS } from '../../../vitest.config.js';
 import { RSI_ASSEMBLY_CAPS } from '../../../src/contracts/rsi-phase-caps.js';
 import type { AutoView, PersonalLifecycleRecord } from '../../../src/contracts/rsi-personal.js';
@@ -166,6 +166,8 @@ describe('A 生产装配:worker 一轮写出视图', () => {
       const personal = assembleWorkerPersonal({ phase: 1, wired: CAPS });
       const r1 = await tick(e, T1, personal);
       expect(r1).toMatchObject({ kind: 'ran', outcome: 'ok' });
+      // 先断言存在性:没接写入方时应在断言上失败,而不是 stat 抛 ENOENT
+      expect(await exists(viewFile(e.w.s.rsi)), '本轮写出了视图').toBe(true);
       expect(((await stat(viewFile(e.w.s.rsi))).mode & 0o777).toString(8)).toBe('600');
       expectMatchesAuthority(e, await readView(e.w.s.rsi));
       expect(lifecycleFiles(e)).toHaveLength(1);
@@ -257,14 +259,21 @@ describe('B 写入方:锁与来源', () => {
           ...ctx.lock,
           assertHeld: async () => {
             if (n++ === k) {
-              removed = true;
-              await remove(e.w.s.f.fx, lockPath);
+              // `withRealHome` 内 `e.home` 按真实 HOME 保护,`fx` 写口会拒删(抛错 = 锁根本没丢,用例空过):删的这一下换掉记号
+              vi.stubEnv('KIT_REAL_HOME_OVERRIDE', e.w.s.rsi);
+              try {
+                await remove(e.w.s.f.fx, lockPath);
+              } finally {
+                vi.stubEnv('KIT_REAL_HOME_OVERRIDE', e.home);
+              }
+              removed = !(await exists(lockPath));
             }
           },
         };
         const out = await refresh({ ...ctx, lock, now: () => new Date(T2 + 60_000) });
         if (!removed) {
-          expect(out).toEqual({ kind: 'written' });
+          // 走完了所有复核点;删锁本身若抛错,这里拿到的是 failed 而不是 written
+          expect(out, `k=${k}`).toEqual({ kind: 'written' });
           break;
         }
         removedRuns += 1;
