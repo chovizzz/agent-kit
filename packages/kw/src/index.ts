@@ -23,8 +23,6 @@ export { ScriptedCandidateSource } from './candidates/scripted.js';
 export { createRevisionAllocator } from './alloc/revision.js';
 export { createPublisher, createInspector } from './publish/publisher.js';
 export { createLocalPointerStore } from './publish/store.js';
-export { createLocalPublishTarget } from './publish/local-target.js';
-export { createTargetPublisher } from './publish/orchestrate.js';
 export type * from './ports/remote.js';
 export { createReleaseReader } from './publish/reader.js';
 export type * from './publish/types.js';

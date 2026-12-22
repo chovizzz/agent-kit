@@ -1,7 +1,8 @@
 /**
  * 「只抽端口、local 行为零变化」的差分用例。
  * 发布层观测值与抽取前源码上记录的基准(`noop-diff.golden.json`)逐项相等;
- * build + 发布全链路跑两次相等。设 `KW_DIFF_OUT` 时把两组观测写出,供在两棵源码树之间比对。
+ * build + 发布全链路在本用例里只核确定性(产物随渲染器演进,不冻结基准);跨版本比对是验收步骤:
+ * 设 `KW_DIFF_OUT` 时把两组观测写出,在改前、改后两棵源码树上各跑一次后逐项比对。
  * 基准只在发布的字节或读写序列**有意**改变时重生成(取 `KW_DIFF_OUT` 文件里的 `publish`)。
  */
 import { readFileSync, writeFileSync } from 'node:fs';

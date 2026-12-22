@@ -63,7 +63,7 @@ export interface PublishTarget<D = unknown> {
   writePrefix(release: RenderedRelease): Promise<void>;
   /**
    * 从存放端重读字节并复算摘要,通过才签发绑定本实例的证明。
-   * 前置:`writePrefix` 成功。失败时版本被隔离(不可再被指向),抛出原错误;不可对同一前缀重试。
+   * 前置:本实例的 `writePrefix` 刚为该版本成功返回,且尚未核验过;不满足 -> `E_INTERNAL`,存储不动。失败时版本被隔离(不可再被指向),抛出原错误;不可对同一前缀重试。
    * 注入点:`before_verify`。
    */
   verify(releaseId: string, expected: ReleaseJson): Promise<VerifiedRelease>;

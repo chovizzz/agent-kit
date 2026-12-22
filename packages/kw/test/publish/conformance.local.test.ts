@@ -33,7 +33,8 @@ function benchOf(e: PubEnv, onReach: (p: Point) => void): Bench {
     let ran = false;
     const reach = async (p: Point): Promise<void> => {
       reached.add(p);
-      onReach(p);
+      // 只有注入动作真的执行了才记到账本:普通路过某个阶段不算覆盖
+      if (o.crash?.point === p || (o.at?.point === p && !ran)) onReach(p);
       if (o.crash?.point === p) {
         dead.add(o.pid);
         f.dead = true;

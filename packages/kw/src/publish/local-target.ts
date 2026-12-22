@@ -49,6 +49,8 @@ export function createLocalPublishTarget(d: LocalTargetDeps): PublishTarget<Repa
   const l: Layout = layout(d.root);
   const renv: RecoverEnv = d;
   const store = d.store ?? createLocalPointerStore(d);
+  /** 本实例 writePrefix 成功落位、尚未核验过的版本:只有它们可核验(核验失败会把目录挪去隔离)。 */
+  const unverified = new Set<string>();
 
   async function stage(
     release: RenderedRelease,
@@ -119,6 +121,7 @@ export function createLocalPublishTarget(d: LocalTargetDeps): PublishTarget<Repa
           await best(() => lock.release());
         }
         if (st.owner !== null) await best(() => d.fs.unlink(st.owner as string));
+        unverified.add(id);
       } catch (e) {
         if (st.tmp !== null) {
           const t = st.tmp;
@@ -134,6 +137,10 @@ export function createLocalPublishTarget(d: LocalTargetDeps): PublishTarget<Repa
 
     // VERIFIED:从磁盘重读,通过后才设只读并有资格被指向
     async verify(releaseId, expected) {
+      // 别人写的 / 已核验过的版本(可能已提交、正被指针指向)一律不碰
+      // MUTATION-ANCHOR: M-PORT-VERIFY-OWN
+      if (!unverified.delete(releaseId))
+        throw new KwError('E_INTERNAL', { reason: 'verify_without_write' });
       const dst = l.release(releaseId);
       try {
         const proof = await verifyPrefix(d.fs, dst, expected);

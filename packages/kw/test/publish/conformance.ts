@@ -63,7 +63,18 @@ const newer = (a: Key, b: Key | null): boolean =>
 const idOf = (s: Spec): string => s.id ?? `r-g${s.gen}-v${s.rev}`;
 const ids = (b: Bench): string[] => b.raw.history().map((r) => r.release_id);
 
-/** 历史与指针的不变量(I1 / I3 / I5);`seen` 累积已提交版本的字节,之后不许变。 */
+/** 首次见到某个已提交版本时记下它的字节,此后每次都比对(I1:前缀内绝不覆盖)。 */
+function frozenBytes(b: Bench, seen: Map<string, string>): void {
+  for (const r of b.raw.history()) {
+    const bytes = canonicalJson(b.raw.files(r.release_id));
+    const before = seen.get(r.release_id);
+    if (before === undefined) seen.set(r.release_id, bytes);
+    // MUTATION-ANCHOR: M-CONF-HISTORY-BYTES
+    else expect(bytes).toBe(before);
+  }
+}
+
+/** 历史与指针的不变量(I1 / I3 / I5)。 */
 async function invariants(b: Bench, seen: Map<string, string>): Promise<void> {
   const h = b.raw.history();
   h.forEach((r, i) => expect(r.commit_seq).toBe(i + 1));
@@ -78,11 +89,8 @@ async function invariants(b: Bench, seen: Map<string, string>): Promise<void> {
   const ptr = b.raw.pointer();
   if (last === undefined) expect(ptr).toBeNull();
   else expect(JSON.parse(ptr as string)).toMatchObject({ ...last });
+  frozenBytes(b, seen);
   for (const r of h) {
-    const bytes = canonicalJson(b.raw.files(r.release_id));
-    const before = seen.get(r.release_id);
-    if (before === undefined) seen.set(r.release_id, bytes);
-    else expect(bytes).toBe(before);
     const handle = await b.reader().open({ release_id: r.release_id });
     for (const f of handle.listFiles()) await handle.readPage(f.path);
     await handle.close();
@@ -303,6 +311,8 @@ export function describePublishConformance(harness: Harness): void {
         ] as const) {
           const b = await c.bench();
           await b.proc({ pid: 100 }).publish({ gen: 1, rev: 0 });
+          const seen = new Map<string, string>();
+          frozenBytes(b, seen);
           const q = b.proc({ pid: 200 });
           let theirs: PublishOutcome | undefined;
           const p = b.proc({
@@ -326,7 +336,7 @@ export function describePublishConformance(harness: Harness): void {
           expect(ids(b)).toEqual(
             ['r-g1-v0', `r-g${firstGen}-v0`].concat(second ? [`r-g${secondGen}-v0`] : []),
           );
-          await invariants(b, new Map());
+          await invariants(b, seen);
           c.checked(check);
         }
       }
@@ -343,6 +353,8 @@ export function describePublishConformance(harness: Harness): void {
       for (const crash of crashes) {
         const b = await c.bench();
         await b.proc({ pid: 100 }).publish({ gen: 1, rev: 0 });
+        const seen = new Map<string, string>();
+        frozenBytes(b, seen);
         const ptr = b.raw.pointer();
         const p = b.proc({ pid: 101, crash });
         await p.publish({ gen: 2, rev: 0 });
@@ -357,7 +369,7 @@ export function describePublishConformance(harness: Harness): void {
         await n.repair();
         expect(b.raw.staging()).toEqual([]);
         expect((await n.publish({ gen: 3, rev: 0 })).kind).toBe('committed');
-        await invariants(b, new Map());
+        await invariants(b, seen);
         c.checked('recovered');
       }
     });
@@ -434,6 +446,7 @@ export function describePublishConformance(harness: Harness): void {
               expect((await p.publish(mine)).kind).toBe(apply(mine));
             }
             expect(ids(b)).toEqual(model);
+            frozenBytes(b, seen);
           }
           await invariants(b, seen);
         }),
@@ -459,6 +472,7 @@ export function describePublishConformance(harness: Harness): void {
       for (const id of applicable) {
         const e = ledger.get(id)!;
         const f = FROZEN[id]!;
+        // MUTATION-ANCHOR: M-CONF-NO-SKIP
         expect(e.done, id).toBe(1);
         expect(
           f.points.filter((p) => !e.points.has(p)),

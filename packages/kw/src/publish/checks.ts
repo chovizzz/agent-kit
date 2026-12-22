@@ -12,8 +12,13 @@ import {
   recomputeReleaseSha,
   sameReleaseTuple,
 } from './release-json.js';
-import type { StoreState } from './state.js';
-import type { Anchor, Pointer } from './types.js';
+import type { Anchor, JournalRow, Pointer } from './types.js';
+
+/** 资格与信任锚只需要这两样(本机读者传 `StoreState`;别的来源按同一形状给出)。 */
+export type CommittedView = {
+  readonly pointer: Pointer | null;
+  readonly journal: { readonly rows: readonly JournalRow[] };
+};
 
 const tampered = (reason: string): KwError => new KwError('E_RELEASE_TAMPERED', { reason });
 const inconsistent = (reason: string): KwError => new KwError('E_RENDER_INCONSISTENT', { reason });
@@ -49,14 +54,14 @@ export function checkRendered(r: RenderedRelease): void {
 }
 
 /** 读取资格(§11.7):显式 release_id 必须是已提交历史(journal 有其 done 行)或就是 current 指向的版本。 */
-export function isEligible(id: string, st: StoreState): boolean {
+export function isEligible(id: string, st: CommittedView): boolean {
   // MUTATION-ANCHOR: M-READ-ELIGIBLE
   if (st.pointer !== null && st.pointer.release_id === id) return true;
   return st.journal.rows.some((r) => r.t === 'done' && r.release_id === id);
 }
 
 /** 信任锚:该版本 done 行的元组;C3(done 未写而它就是 current 指向的版本)取 current 的元组。 */
-export function anchorFor(id: string, st: StoreState): Anchor | null {
+export function anchorFor(id: string, st: CommittedView): Anchor | null {
   const pick = (t: Pointer | Anchor): Anchor => ({
     release_id: t.release_id,
     generation: t.generation,

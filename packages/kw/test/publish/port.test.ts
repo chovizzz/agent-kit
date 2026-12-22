@@ -54,6 +54,21 @@ describe('PublishTarget(local)', () => {
     });
   });
 
+  it('verify 只认本实例刚写的版本:对已提交版本误调不隔离、不改指针', async () => {
+    const { e, deps, target } = setup();
+    const pub = createTargetPublisher({ fs: deps.fs, budget: e.budget, target });
+    const req = await e.req(1, 0);
+    expect((await pub.publish(req)).kind).toBe('committed');
+    const rel = req.rendered.release;
+    const wrong = { ...rel, release_sha256: '0'.repeat(64) };
+    for (const t of [target, createLocalPublishTarget(deps)])
+      await expect(t.verify(rel.release_id, wrong)).rejects.toMatchObject({ code: 'E_INTERNAL' });
+    expect(e.mem.list(`${STORE}/releases`)).toEqual([rel.release_id]);
+    const h = await e.proc().reader().open();
+    await expect(h.readPage('index.md')).resolves.toMatchObject({ release_id: rel.release_id });
+    await h.close();
+  });
+
   it('条件写结果不确定:committed_unconfirmed,不重试、不收尾为失败', async () => {
     const { e, deps, target } = setup();
     let commits = 0;
@@ -96,13 +111,10 @@ describe('依赖闸:发布编排只依赖端口', () => {
   const specs = (f: string): string[] => importsOf(readFileSync(join(SRC_ROOT, f), 'utf8'));
   const IMPL = /\/(local-target|store|recover|tmp|samefs|state|journal|verify|reader)\.js$/;
 
-  it('orchestrate / commit / checks 不引 local 实现模块(类型引用 state 除外)', () => {
+  it('orchestrate / commit / checks 不引 local 实现模块', () => {
     expect(specs('publish/orchestrate.ts').filter((s) => IMPL.test(s))).toEqual([]);
     expect(specs('publish/commit.ts').filter((s) => IMPL.test(s))).toEqual([]);
-    expect(specs('publish/checks.ts').filter((s) => IMPL.test(s))).toEqual(['./state.js']);
-    expect(readFileSync(join(SRC_ROOT, 'publish/checks.ts'), 'utf8')).toContain(
-      "import type { StoreState } from './state.js';",
-    );
+    expect(specs('publish/checks.ts').filter((s) => IMPL.test(s))).toEqual([]);
     expect(specs('publish/checks.ts').filter((s) => /\/fs(\/|\.js)/.test(s))).toEqual([]);
   });
 
