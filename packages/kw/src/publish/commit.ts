@@ -19,11 +19,11 @@ export function conditionalPointerOf(store: PointerStore): ConditionalPointer {
       // MUTATION-ANCHOR: M-PORT-TOKEN
       const expect: Expect =
         pointer === null ? { absent: true } : { commit_seq: pointer.commit_seq };
-      return { pointer, token: expect as unknown as CondToken };
+      return { pointer, cond: expect as unknown as CondToken };
     },
     highWater: () => store.highWaterMark(),
     async commit(head, next, proof) {
-      const r = await store.compareAndSet(head.token as unknown as Expect, next, proof);
+      const r = await store.compareAndSet(head.cond as unknown as Expect, next, proof);
       return { fact: r.ok ? 'applied' : 'not_applied' };
     },
   };

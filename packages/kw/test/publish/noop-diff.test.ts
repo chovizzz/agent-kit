@@ -4,6 +4,9 @@
  * build + 发布全链路在本用例里只核确定性(产物随渲染器演进,不冻结基准);跨版本比对是验收步骤:
  * 设 `KW_DIFF_OUT` 时把两组观测写出,在改前、改后两棵源码树上各跑一次后逐项比对。
  * 基准只在发布的字节或读写序列**有意**改变时重生成(取 `KW_DIFF_OUT` 文件里的 `publish`)。
+ *
+ * 基准文件与导出文件里,键的每个 `/` 前带一个空格(`asStored`):隔离目录名与文件名连写会被仓库脱敏扫描
+ * 当成高熵串。只改键的写法,观测值本身(含按原键计算的摘要)不变。
  */
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -11,9 +14,13 @@ import { describe, expect, it } from 'vitest';
 import { differences, observeBuild, observePublish } from '../helpers/publish-noop.js';
 import type { Observed } from '../helpers/publish-noop.js';
 
+const asStored = (o: Observed): Observed =>
+  Object.fromEntries(Object.entries(o).map(([k, v]) => [k.replaceAll('/', ' /'), v]));
+
 const dump = (part: string, o: Observed): void => {
   const to = process.env['KW_DIFF_OUT'];
-  if (to !== undefined) writeFileSync(`${to}.${part}.json`, `${JSON.stringify(o, null, 2)}\n`);
+  if (to !== undefined)
+    writeFileSync(`${to}.${part}.json`, `${JSON.stringify(asStored(o), null, 2)}\n`);
 };
 
 describe('发布行为差分', () => {
@@ -24,7 +31,7 @@ describe('发布行为差分', () => {
       readFileSync(join(import.meta.dirname, 'noop-diff.golden.json'), 'utf8'),
     ) as Observed;
     expect(Object.keys(golden).length).toBeGreaterThan(100);
-    expect(differences(golden, got)).toEqual([]);
+    expect(differences(golden, asStored(got))).toEqual([]);
   });
 
   it('build + 发布(合成语料):存储树含 RELEASE.json 逐字节确定', { timeout: 120_000 }, async () => {

@@ -12,7 +12,7 @@ export type CondToken = { readonly [condToken]: true };
 
 export type Head = {
   readonly pointer: Pointer | null;
-  readonly token: CondToken;
+  readonly cond: CondToken;
   /** 提交历史:`base_bound` 后端(远端)判定提交结果时必填;`local` 不提供(读它会改变现行读写序列)。 */
   readonly history?: readonly Anchor[];
 };
