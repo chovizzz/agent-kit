@@ -377,6 +377,7 @@ describe('R21-13.2 周报行', () => {
     ['未开自动循环', { auto: false }, 1],
     ['视图缺失', { view: null }, 1],
     ['视图损坏', { view: '{"schema_version":1}' }, 1],
+    ['视图陈旧', { view: JSON.stringify({ ...viewDoc(), as_of: '2026-01-01T00:00:00.000Z' }) }, 1],
   ];
   for (const [name, world, phase] of negatives) {
     it(`R21-13.2 负例:${name} → 照常计数行,不建周标记`, async () => {

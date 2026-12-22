@@ -25,7 +25,7 @@ export function sessionSnippet(now: Date): string {
   return [
     '# 把下面这段粘贴进 ~/.config/agent-kit/config.toml;agent-kit 不会替你写这个文件。',
     `# agents 须是 [rsi] agents 的子集(不需要的删掉);expires 须晚于今天、最多 ${RSI_SESSION_MAX_DAYS} 天;`,
-    '# auto 可省略:自动循环开启且生效时 claude / pi 缺省 "s2"、codex 为 "s1";否则缺省 "s1";写了就以写的为准。',
+    '# auto 可省略:自动循环开启且生效时 claude / pi 缺省 "s2"、codex 为 "s1";否则缺省 "s1";写了就以写的为准。kit 目前不据此自动续跑会话。',
     '# 授权不是安全边界:它只决定 agent-kit 是否把脱敏摘录交给会话、是否接收会话交回的提案。',
     '[rsi.session]',
     'enabled = true',

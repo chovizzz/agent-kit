@@ -15,7 +15,7 @@
  * `--canary`(R21-6.2 / R21-6.10 / R21-6.11,V1b):`--agent <id> --format <f> --canary`(必须带 `--format`;纯文本模式不走矩阵)。读集合再追加 `.state/rsi/{canary.json,
  * canary-admission.json,AUTO_PAUSE,AUTO_PAUSE_BREAKER}` 与 HOME 侧 `rsi-personal/revocations.jsonl`(只读,见 `canary/permit-read.ts`);唯一多出的写入是分组账一行(`O_APPEND` + `fsync`)与探针票占用文件。
  * 周报行(R21-13.2):自动循环有效时,每个 UTC 周(周一起)第一次要输出计数行时改出周报行(替换,仍 ≤ 200 字节);
- * 读集合追加物化视图 `.state/rsi/auto-view.json`(只读;缺失 / 损坏 → 照常出计数行、不占本周名额),写入追加 `.state/rsi/hint/week-<ISO 周>` 独占标记。
+ * 读集合追加物化视图 `.state/rsi/auto-view.json`(只读;缺失 / 损坏 / 陈旧 → 照常出计数行、不占本周名额),写入追加 `.state/rsi/hint/week-<ISO 周>` 独占标记。
  * 计数行与 canary 部分**独立判定**、合并成一个 `additionalContext`(计数行 ≤ 200 + canary 部分 ≤ 1536 = 1736 字节)。
  *
  * 输出:模板之一加 `\n`,经唯一出口 {@link finalizeHint}(> 200 字节 → 空串);计数显示 `min(n, 9999)`,超过写 `9999+`。
@@ -159,7 +159,7 @@ export function isoWeekLabel(now: Date): string {
   return `${year}-W${String(week).padStart(2, '0')}`;
 }
 
-/** 周报行候选(已过 `finalizeHint`);视图缺失 / 损坏 / 读失败 → `null`(照常出计数行) */
+/** 周报行候选(已过 `finalizeHint`);视图缺失 / 损坏 / 陈旧 / 读失败 → `null`(照常出计数行,不占本周名额) */
 async function weeklyLine(io: Parameters<typeof rsiDir>[0], now: Date): Promise<string | null> {
   try {
     const f = await readRsiFixed(io, 'auto-view.json', WEEKLY_VIEW_MAX_BYTES);
@@ -167,7 +167,8 @@ async function weeklyLine(io: Parameters<typeof rsiDir>[0], now: Date): Promise<
       f.kind === 'ok' ? { kind: 'ok', text: f.bytes.toString('utf8') } : { kind: 'absent' },
       now,
     );
-    if (v.state !== 'fresh' && v.state !== 'stale') return null;
+    // MUTATION-ANCHOR: weekly_line_fresh_view_only
+    if (v.state !== 'fresh') return null;
     const { states, last30d } = v.view.pipeline;
     const out = finalizeHint(
       weeklyTemplate({
