@@ -8,6 +8,7 @@ import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import {
   RSI_CALIB_MIN_OBSERVED_SESSIONS,
+  RSI_CALIB_SPLIT_SPEARMAN_MIN,
   RSI_CALIB_NEG_CONTROL_MAX_SIG,
   RSI_LESSON_JACCARD,
 } from '../../../src/contracts/rsi.js';
@@ -103,7 +104,7 @@ describe('assessLabelValidity', () => {
     expect(r.negative_control.sig_share as number).toBeLessThanOrEqual(
       RSI_CALIB_NEG_CONTROL_MAX_SIG,
     );
-    expect(r.split.spearman as number).toBeGreaterThanOrEqual(0.5);
+    expect(r.split.spearman as number).toBeGreaterThanOrEqual(RSI_CALIB_SPLIT_SPEARMAN_MIN);
     expect(r.conclusion).toBe('usable');
     expect(r.seed).toBe('g-test:usable');
   });
@@ -136,7 +137,7 @@ describe('assessLabelValidity', () => {
       { sessions, targetClusters: tg, negativeClusters: negIds(20) },
       { random: rnd('unstable'), permutations: PERMS },
     );
-    expect(r.split.spearman as number).toBeLessThan(0.5);
+    expect(r.split.spearman as number).toBeLessThan(RSI_CALIB_SPLIT_SPEARMAN_MIN);
     expect(r.conclusion).toBe('unusable');
   });
   it('样本不足 → inconclusive,不记 usable', () => {
@@ -185,6 +186,56 @@ describe('assessLabelValidity', () => {
     );
     expect(r.split.spearman).toBeNull();
     expect(r.conclusion).toBe('inconclusive');
+  });
+  it('重复聚类 id → 抛错(不得靠重复抬高可检验数)', () => {
+    expect(() =>
+      assessLabelValidity({
+        sessions: [],
+        targetClusters: ['T0', 'T0', 'T1'],
+        negativeClusters: [],
+      }),
+    ).toThrow();
+    expect(() =>
+      assessLabelValidity({ sessions: [], targetClusters: ['T0'], negativeClusters: ['N0', 'N0'] }),
+    ).toThrow();
+  });
+  it('分层后没有任何可用层(只有一个臂)→ 阴性对照全部 skipped → inconclusive', () => {
+    const sessions = genLabelSessions(108, {
+      n: 400,
+      targetRates: RATES,
+      targetTreatMult: 1,
+      negatives: 12,
+      negRate: 0.3,
+      negTreatMult: 1,
+    }).map((s) => ({ ...s, arm: 'control' as const }));
+    const r = assessLabelValidity(
+      { sessions, targetClusters: tg, negativeClusters: negIds(12) },
+      { random: rnd('sparse'), permutations: PERMS },
+    );
+    expect(r.negative_control.tested).toBe(0);
+    expect(r.negative_control.skipped).toBe(12);
+    expect(r.conclusion).toBe('inconclusive');
+  });
+  it('描述性输入透传、不影响结论', () => {
+    const sessions = genLabelSessions(109, {
+      n: 400,
+      targetRates: RATES,
+      targetTreatMult: 0.3,
+      negatives: 20,
+      negRate: 0.3,
+      negTreatMult: 1,
+    });
+    const inp = { sessions, targetClusters: tg, negativeClusters: negIds(20) };
+    const a = assessLabelValidity(inp, { random: rnd('d'), permutations: PERMS });
+    const b = assessLabelValidity(inp, {
+      random: rnd('d'),
+      permutations: PERMS,
+      retryPairs: [{ first: 'x', second: 'x' }],
+      jaccard: { candidates: [['a']], signature: ['a'] },
+    });
+    expect(b.conclusion).toBe(a.conclusion);
+    expect(b.retry_consistency?.share).toBe(1);
+    expect(b.jaccard_sensitivity?.hits[0]).toBe(1);
   });
   it('阴性对照与目标签名重叠 → 抛错(fail-closed)', () => {
     expect(() =>

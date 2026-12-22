@@ -139,6 +139,53 @@ describe('assessMissingness 负例与边界', () => {
     const bad = [{ ...(lines[0] as C6Line), day: 1.5 }];
     expect(() => assessMissingness(bad)).toThrow();
   });
+  it('空输入 → inconclusive(不是 not_applicable)', () => {
+    expect(assessMissingness([]).conclusion).toBe('inconclusive');
+  });
+  it('时间维度:中位日并列到最大日时仍被检验(早日全缺失 / 晚日全完整)能检出', () => {
+    const lines: C6Line[] = [];
+    for (let i = 0; i < 200; i++) {
+      const early = i % 2 === 0;
+      lines.push({
+        agent: i % 4 < 2 ? 'claude' : 'pi',
+        project: null,
+        arm: i % 8 < 4 ? 'treat' : 'control',
+        day: early ? 1 : 2,
+        complete: !early || i % 10 === 0,
+      });
+    }
+    const r = assessMissingness(lines, { random: rnd('tie'), permutations: PERMS });
+    expect(r.dimensions.find((d) => d.dimension === 'time')?.status).toBe('tested');
+    expect(r.conclusion).toBe('non_negligible');
+  });
+  it('arm 维度无法检验(只有一个臂)且其余无证据 → inconclusive,不记 negligible', () => {
+    const lines = genLines(8, 100, { treat: 0.3, control: 0.3 }).map((l) => ({
+      ...l,
+      arm: 'treat' as const,
+    }));
+    const r = assessMissingness(lines, { random: rnd('onearm'), permutations: PERMS });
+    expect(r.dimensions.find((d) => d.dimension === 'arm')?.status).toBe('insufficient');
+    expect(r.conclusion).not.toBe('negligible');
+  });
+  it('可忽略一侧:MCAR 夹具总 p ≥ 常量 → negligible;arms 选项透传最坏情形', () => {
+    const arms = {
+      treat: { observed_sessions: 10, events: 5, missing_sessions: 2, max_events_per_session: 3 },
+      control: {
+        observed_sessions: 10,
+        events: 10,
+        missing_sessions: 0,
+        max_events_per_session: 3,
+      },
+    };
+    const r = assessMissingness(genLines(9, 100, { treat: 0.3, control: 0.3 }), {
+      random: rnd('ok'),
+      permutations: PERMS,
+      arms,
+    });
+    expect(r.p as number).toBeGreaterThanOrEqual(RSI_CALIB_MCAR_P_MIN);
+    expect(r.conclusion).toBe('negligible');
+    expect(r.worst_case?.upper).toBeCloseTo(11 / 12, 12);
+  });
   it('阈值取自契约:p 恰在常量两侧时结论相反(夹具:arm 缺失差极大 → non_negligible)', () => {
     const r = assessMissingness(genLines(7, 100, { treat: 0.1, control: 0.6 }), {
       random: rnd('thr'),

@@ -62,6 +62,7 @@ export interface LabelResult {
     tested: number;
     significant: number;
     skipped: number;
+    dropped_sessions: number;
     sig_share: number | null;
   };
   retry_consistency: { both_known: number; consistent: number; share: number | null } | null;
@@ -163,6 +164,7 @@ function negativeControl(
   let tested = 0;
   let significant = 0;
   let skipped = 0;
+  let dropped = 0;
   // MUTATION-ANCHOR: negative_control_uses_target_signature(循环改成遍历目标聚类:阴性对照吃进真效应,显著比例虚高)
   for (const id of negatives) {
     const units: Unit[] = sessions.map((s) => ({
@@ -171,8 +173,12 @@ function negativeControl(
       arm: s.arm,
       v: countOf(s, id),
     }));
-    const { strata } = buildStrata(units);
+    const built = buildStrata(units);
+    const strata = built.strata;
+    dropped += built.dropped_sessions;
+    const retained = strata.reduce((n, x) => n + x.treat.length + x.control.length, 0);
     if (
+      retained < RSI_CALIB_MIN_OBSERVED_SESSIONS ||
       strata.length === 0 ||
       Number.isNaN(statistic('mh_rr', strata.map(cellOf))) ||
       totalValue(strata.map(cellOf)) === 0
@@ -189,6 +195,7 @@ function negativeControl(
     tested,
     significant,
     skipped,
+    dropped_sessions: dropped,
     sig_share: tested === 0 ? null : significant / tested,
   };
 }
@@ -231,15 +238,31 @@ export function assessLabelValidity(input: LabelInput, options: LabelOptions = {
   const perms = options.permutations ?? RSI_PERMUTATIONS;
   const splits = options.splits ?? 25;
   if (!Number.isInteger(splits) || splits < 1) throw new AnalysisInputError('splits');
+  if (new Set(input.targetClusters).size !== input.targetClusters.length)
+    throw new AnalysisInputError('duplicate target cluster');
+  if (new Set(input.negativeClusters).size !== input.negativeClusters.length)
+    throw new AnalysisInputError('duplicate negative cluster');
   const targets = new Set(input.targetClusters);
   if (input.negativeClusters.some((c) => targets.has(c)))
     throw new AnalysisInputError('negative control overlaps target signature');
   for (const s of input.sessions) {
     if (s.arm !== 'treat' && s.arm !== 'control') throw new AnalysisInputError('label session arm');
-    if (typeof s.agent !== 'string' || typeof s.project !== 'string')
+    if (
+      typeof s.agent !== 'string' ||
+      s.agent === '' ||
+      typeof s.project !== 'string' ||
+      s.project === ''
+    )
       throw new AnalysisInputError('label session stratum');
   }
-  const sp = splitSpearman(input.sessions, input.targetClusters, splits, random);
+  for (const s of input.sessions) {
+    if (typeof s.counts !== 'object' || s.counts === null)
+      throw new AnalysisInputError('label counts');
+    for (const id of [...input.targetClusters, ...input.negativeClusters]) countOf(s, id);
+  }
+  const sp0 = splitSpearman(input.sessions, input.targetClusters, splits, random);
+  // 多数次分半有定义才采信中位数(稀疏聚类下少数几次有定义的分半不足以下结论)
+  const sp = sp0.used * 2 > splits ? sp0 : { spearman: null, used: sp0.used };
   const nc = negativeControl(input.sessions, input.negativeClusters, perms, random);
   const result = (conclusion: LabelConclusion): LabelResult => ({
     conclusion,

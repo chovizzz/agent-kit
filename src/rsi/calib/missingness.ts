@@ -91,6 +91,8 @@ function validate(lines: readonly C6Line[]): void {
       throw new AnalysisInputError('c6 line agent');
     if (l.arm !== 'treat' && l.arm !== 'control') throw new AnalysisInputError('c6 line arm');
     if (!Number.isInteger(l.day)) throw new AnalysisInputError('c6 line day');
+    if (l.project !== null && (typeof l.project !== 'string' || l.project === ''))
+      throw new AnalysisInputError('c6 line project');
     if (typeof l.complete !== 'boolean') throw new AnalysisInputError('c6 line complete');
   }
 }
@@ -136,8 +138,10 @@ function dimensionUnits(dimension: MissingnessDimension, lines: readonly C6Line[
   if (dimension === 'time') {
     const days = lines.map((l) => l.day).sort((a, b) => a - b);
     const cut = days[Math.floor((days.length - 1) / 2)] as number;
-    if (days[days.length - 1] === cut) return null;
-    return lines.map((l) => unit(`${l.agent}/${l.arm}`, l.day <= cut, l.complete));
+    // 中位日并列到最大日时改按「严格早于中位日」切,避免整个时间维度被跳过
+    if (days[0] === days[days.length - 1]) return null;
+    const early = (d: number): boolean => (days[days.length - 1] === cut ? d < cut : d <= cut);
+    return lines.map((l) => unit(`${l.agent}/${l.arm}`, early(l.day), l.complete));
   }
   if (lines.some((l) => l.project === null)) return null;
   const counts = new Map<string, number>();
@@ -169,6 +173,9 @@ export function worstCaseRateRatio(arms: {
     for (const v of [a.observed_sessions, a.events, a.missing_sessions, a.max_events_per_session])
       if (!Number.isFinite(v) || v < 0) throw new AnalysisInputError('arm counts');
   }
+  for (const a of [arms.treat, arms.control])
+    if (a.events > a.observed_sessions * a.max_events_per_session)
+      throw new AnalysisInputError('arm events exceed observed × max');
   const { treat: t, control: c } = arms;
   const nT = t.observed_sessions + t.missing_sessions;
   const nC = c.observed_sessions + c.missing_sessions;
@@ -209,6 +216,8 @@ export function assessMissingness(
     p: number | null,
     dimensions: DimensionResult[],
   ): MissingnessResult => ({ ...base, conclusion, p, dimensions });
+  // 没有任何行:无从判断
+  if (lines.length === 0) return done('inconclusive', null, []);
   // 没有缺失:不检验、不输出 p(此时检验统计量退化,任何 p 都没有意义)
   if (missing === 0) return done('not_applicable', null, []);
   if (lines.length < RSI_CALIB_MIN_OBSERVED_SESSIONS || missing === lines.length)
@@ -229,6 +238,6 @@ export function assessMissingness(
   const p = Math.min(1, minP * tested.length);
   // MUTATION-ANCHOR: missingness_threshold_inverted(< 改成 >= :显著反记可忽略)
   if (p < RSI_CALIB_MCAR_P_MIN) return done('non_negligible', p, dimensions);
-  const armTested = dimensions[0]?.status === 'tested';
+  const armTested = dimensions.some((d) => d.dimension === 'arm' && d.status === 'tested');
   return done(armTested ? 'negligible' : 'inconclusive', p, dimensions);
 }
