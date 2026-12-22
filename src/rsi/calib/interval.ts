@@ -96,6 +96,12 @@ function checkUnits(metric: IntervalMetric, units: readonly Unit[]): void {
   }
 }
 
+/** 置换次数须为正整数(C6 不用置换也校验,fail-closed) */
+function checkPermutations(permutations: number): void {
+  if (!Number.isInteger(permutations) || permutations < 1)
+    throw new RangeError('interval: permutations 须为正整数');
+}
+
 /** 点估计(报告口径) */
 function estimateOf(metric: IntervalMetric, strata: readonly Stratum[]): number {
   const cells = strata.map(cellOf);
@@ -117,14 +123,11 @@ function shiftTreat(
   if (kind === 'mh_rr') {
     // 取值量化到 2^-36 的整数倍:池里所有数都是二进制小数,任意求和顺序精确,分母为 0 的置换才会被 permute.ts 稳定地数成「无穷」
     // (否则 totals − s1 的浮点残差会随机地把 0 变成 ±1e-17,p 值随两组互换而漂移)。量化误差 < 1.5e-11,远小于网格步长。
-    // 精确的前提:缩放后的每个数与层内(缩放处理组 + 对照组)的总和 × 2^36 都是安全整数;超了就抛错,不静默失精。
+    // 精确的前提:层内(缩放处理组 + 对照组)的总和 × 2^36 是安全整数(各值非负,总和已涵盖单值);超了就抛错,不静默失精。
     const f = Math.exp(-param) * QUANT;
     let total = 0;
     const out = treat.map((x) => {
       const y = Math.round(x * f);
-      // MUTATION-ANCHOR: interval_shift_safe_limit
-      if (!(y <= Number.MAX_SAFE_INTEGER))
-        throw new RangeError('interval: 缩放后的取值超出安全整数范围');
       total += y;
       return y / QUANT;
     });
@@ -186,6 +189,7 @@ export function inversionP(
   random: AnalysisRandom,
   permutations: number = RSI_PERMUTATIONS,
 ): number {
+  checkPermutations(permutations);
   checkUnits(metric, units);
   gridValue(metric, k); // 校验下标在网格内
   const built = buildStrata(units);
@@ -203,6 +207,7 @@ export function constructInterval(
   // MUTATION-ANCHOR: interval_level_ignored
   const alpha = opts.alpha;
   const permutations = opts.permutations ?? RSI_PERMUTATIONS;
+  checkPermutations(permutations);
   checkUnits(metric, units);
   const built = buildStrata(units);
   const audit = auditOf(metric, built);

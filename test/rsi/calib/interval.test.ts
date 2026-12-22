@@ -382,13 +382,13 @@ describe('R21-7.13 ③ 稀疏分层与退化输入(负例)', () => {
     ).not.toThrow();
   });
 
-  it('[interval_shift_safe_limit][interval_shift_safe_total] 率比类缩放后的取值与层内总和超出安全整数 → RangeError;恰在上限内不抛', () => {
+  it('[interval_shift_safe_total] 率比类缩放后的层内总和超出安全整数 → RangeError;恰在上限内不抛', () => {
     const rnd = seededRandom('s');
     const mk = (t: number[], c: number[]): ReturnType<typeof unitsOf> => [
       ...t.map((v) => ({ agent: 'claude', project: 'p', arm: 'treat' as const, v })),
       ...c.map((v) => ({ agent: 'claude', project: 'p', arm: 'control' as const, v })),
     ];
-    // 单个取值:k = -300 时缩放因子 e^3 · 2^36 ≈ 1.38e12,7000 × 1.38e12 > 2^53 − 1;k = 300 时因子 e^-3 · 2^36,同样的取值不越界
+    // 总和含单值:k = -300 时缩放因子 e^3 · 2^36 ≈ 1.38e12,7000 × 1.38e12 > 2^53 − 1;k = 300 时因子 e^-3 · 2^36,同样的取值不越界
     const big = mk([7000, 1], [1, 2]);
     expect(() => inversionP(big, 'c1', -300, rnd, 9)).toThrow(RangeError);
     expect(() => inversionP(big, 'c1', 300, rnd, 9)).not.toThrow();
@@ -398,6 +398,24 @@ describe('R21-7.13 ③ 稀疏分层与退化输入(负例)', () => {
     expect(() =>
       constructInterval(mk([0, 65535], [0, 65537]), 'c1', rnd, { alpha: 0.1, permutations: 9 }),
     ).toThrow(RangeError);
+  });
+
+  it('permutations 非正整数 → RangeError(含 C6 路径,fail-closed)', () => {
+    const rnd = seededRandom('s');
+    const u = unitsOf(fx('F01'));
+    const c6 = unitsOf(fx('F10'));
+    for (const bad of [0, -1, 1.5, Number.NaN, Infinity]) {
+      expect(
+        () => constructInterval(u, 'c1', rnd, { alpha: 0.1, permutations: bad }),
+        String(bad),
+      ).toThrow(RangeError);
+      expect(
+        () => constructInterval(c6, 'c6', rnd, { alpha: 0.1, permutations: bad }),
+        String(bad),
+      ).toThrow(RangeError);
+      expect(() => inversionP(u, 'c1', 0, rnd, bad), String(bad)).toThrow(RangeError);
+      expect(() => inversionP(c6, 'c6', 0, rnd, bad), String(bad)).toThrow(RangeError);
+    }
   });
 
   it('置换次数参数生效:permutations 越小,p 的分辨率越粗(p = (1 + 计数) / (1 + 次数))', () => {

@@ -66,6 +66,6 @@ export function refMnP(strata: readonly RefStratum[], theta0: number): number {
     const { pc, pt } = refRestricted(nc, xc, nt, xt, theta0);
     den += w * w * (n / (n - 1)) * ((pc * (1 - pc)) / nc + (pt * (1 - pt)) / nt);
   }
-  if (den === 0) return num === 0 ? 1 : 0; // 退化(每层两组取值相同且 θ0 = 0):H0 下数据概率为 1
+  if (den === 0) return num === 0 ? 1 : 0; // 退化:θ0 = ±1(受限 MLE 钉死)或 θ0 = 0 且每层取值全 0 / 全 1;分子为 0 即相容,H0 下数据概率为 1
   return refTwoSidedNormal(num / Math.sqrt(den));
 }

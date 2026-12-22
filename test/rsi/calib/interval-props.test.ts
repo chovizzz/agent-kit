@@ -225,6 +225,7 @@ describe('R21-7.13 ⑥ 真率比 = 1 时区间不含 1 的比例 ≈ 名义水�
     it(`${label}:${REPS} 次重复的「不含 1」次数落在 Bin(${REPS}, ${alpha}) 的 99.9% 上界之内,且不低于 Bin(${REPS}, ${alpha / 2}) 的 0.1% 下界`, () => {
       const stream = mulberry32(0x5eed + Math.round(alpha * 100));
       let excl = 0;
+      let undecidable = 0;
       for (let rep = 0; rep < REPS; rep++) {
         const units: Unit[] = [];
         for (const arm of ['treat', 'control'] as const)
@@ -239,7 +240,10 @@ describe('R21-7.13 ⑥ 真率比 = 1 时区间不含 1 的比例 ≈ 名义水�
           alpha,
           permutations: B,
         });
-        if (r.status === 'undecidable') continue;
+        if (r.status === 'undecidable') {
+          undecidable += 1;
+          continue;
+        }
         const inside =
           r.out_of_grid === null &&
           (r.lower_k === null || r.lower_k <= 0) &&
@@ -250,6 +254,7 @@ describe('R21-7.13 ⑥ 真率比 = 1 时区间不含 1 的比例 ≈ 名义水�
       let maxOk = 0;
       while (up.upper(maxOk + 1) > 1e-3) maxOk += 1;
       maxOk += 1; // 第一个 P(X ≥ x) ≤ 1e-3 的 x 视为越界
+      expect(undecidable).toBeLessThanOrEqual(REPS * 0.01);
       expect(excl).toBeLessThan(maxOk);
       const lowRate = binomTails(REPS, alpha / 2);
       let minOk = 0;
@@ -263,8 +268,10 @@ describe('R21-7.13 ⑦ C6(二值,分层 MN 得分检验)在真差值 ≠ 0 时�
   /**
    * 每个场景:各层 (处理组会话数, 对照组会话数, 处理组完整率, 对照组完整率);各层真差值(对照 − 处理)都等于 trueK 个 0.5pp,
    * 落在网格点上,所以「区间含真值」就是 lower_k ≤ trueK ≤ upper_k。
-   * 容差依据:MN 得分区间在这些样本量下的实际覆盖率与名义值相差通常在 1–2 个百分点内(Miettinen–Nurminen 1985;Newcombe 1998 的比较);
-   * 本测试允许 3 个百分点,约等于 REPS = 2000 次重复下蒙特卡洛标准误(√(0.1 × 0.9 / 2000) ≈ 0.0067)的 4.5 倍,即真实覆盖率恰为名义值时越界的概率 < 1e-5。固定种子,所以结果确定。
+   * 容差 = 方法偏差预算 + 蒙特卡洛 SE 预算,只设单侧上界(不覆盖的比例 ≤ α + 0.03),因为要防的是欠覆盖;过保守(覆盖率偏高)不违反名义水平,不在此判:
+   *  - 方法偏差预算:MN 得分区间在这些样本量下的实际覆盖率与名义值相差通常在 1–2 个百分点内(Miettinen–Nurminen 1985;Newcombe 1998 的比较),另加网格取整(0.5pp)与「不可判算未覆盖」的口径,合计留 2 个百分点。
+   *  - 蒙特卡洛 SE 预算:REPS = 2000 次重复下标准误 √(0.1 × 0.9 / 2000) ≈ 0.0067,留 1 个百分点(约 1.5 倍 SE,单侧)。
+   * 固定种子,所以结果确定;两部分预算合计 3 个百分点,是经验余量,不是严格置信界。
    * 对照:原来的「平移后置换」在这类二值数据上会系统性欠覆盖(例如 6 对 6、真差 +85pp 时,0/6 对 6/6 的概率就有约 39%,区间退化为 [+100pp, ∞))。
    */
   const REPS = 2000;

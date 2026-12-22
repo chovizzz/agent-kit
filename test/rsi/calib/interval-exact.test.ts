@@ -13,6 +13,7 @@ import type { IntervalMetric } from '../../../src/rsi/calib/grid.js';
 import { constructInterval } from '../../../src/rsi/calib/interval.js';
 import { refMnP, type RefStratum } from './mn-reference.js';
 
+// 置换次数:精确置换分布的蒙特卡洛近似,p 的分辨率约 1/PERMS;端点比较已留半个网格步长(fine)的余量吸收这一误差
 const PERMS = 20_000;
 
 /** 全部 n1-子集的取值和 */
@@ -132,8 +133,10 @@ describe('R21-7.13 ① 区间端点与精确置换反演值之差不超过一个
       const mc = sum(c.control) / c.control.length;
       const x0 = c.kind === 'ratio' ? Math.log(mt / mc) : mt - mc;
       const [a, b] = exactInterval(c.kind, c.treat, c.control, c.alpha, x0, fine, edge);
+      // 下端 unbounded ⇔ 精确区间抵边界:两个方向都断言
+      if (a <= -edge + fine) expect(r.lower, '精确区间抵下边界 ⇒ 实现端为 null').toBeNull();
       if (r.lower === null)
-        expect(a, '下端 unbounded ⇔ 精确区间到网格边界').toBeLessThanOrEqual(-edge + fine);
+        expect(a, '下端 unbounded ⇒ 精确区间到网格边界').toBeLessThanOrEqual(-edge + fine);
       else {
         const lo = x(r.lower);
         // 端点 = 落在精确区间内最靠外的网格点:lo ∈ [a, a + 步长)
@@ -141,8 +144,9 @@ describe('R21-7.13 ① 区间端点与精确置换反演值之差不超过一个
         expect(lo - a).toBeLessThan(step + fine);
         expect(Math.abs(lo - step / 2 - a)).toBeLessThanOrEqual(step / 2 + fine);
       }
+      if (b >= edge - fine) expect(r.upper, '精确区间抵上边界 ⇒ 实现端为 null').toBeNull();
       if (r.upper === null)
-        expect(b, '上端 unbounded ⇔ 精确区间到网格边界').toBeGreaterThanOrEqual(edge - fine);
+        expect(b, '上端 unbounded ⇒ 精确区间到网格边界').toBeGreaterThanOrEqual(edge - fine);
       else {
         const hi = x(r.upper);
         expect(hi).toBeLessThanOrEqual(b + fine);
