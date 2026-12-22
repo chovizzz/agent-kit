@@ -2307,6 +2307,32 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 8. **订正**:§19.24b 第 9 条「生产不换线」、§19.26-w9 开头「`productionRealBudgetPort` 恒拒、`productionAdapterReady` 恒假仍原样」对 build 不再成立,以本节为准;`kw build` 的既有 `plan_changed` / `quota_exhausted` / `ledger_unreadable` 等拒绝码与 attempt 登记语义不变。
 9. **锚点**(变异表由验收方出;代码里以 `MUTATION-ANCHOR` 标出):M-WIRE-BUILD-PROD-QUOTA(端口取值)、M-WIRE-BUILD-PROD-EVAL-DENY(非 build 恒拒)、M-WIRE-BUILD-PROD-LEDGER-PROBE(目录探测)、M-WIRE-BUILD-PROD-PLAN(计划重算)、M-WIRE-BUILD-PROD-CRED(凭据检查装配)、M-WIRE-BUILD-LEDGER-ANCESTOR-GUARD(祖先链守卫解析)、M-WIRE-BUILD-LEDGER-ANCESTOR-DIR(最深祖先须为目录)、M-WIRE-BUILD-CRED-SNAPSHOT(凭据检查用入口快照);依赖闸侧 M-WIRE-BUILD-PROD-QUOTA-IMPORTERS、M-WIRE-BUILD-PROD-QUOTA-SRC、M-WIRE-BUILD-PROD-CRED-SRC、M-WIRE-BUILD-PROD-NO-DENYALL。**退役**:M-S53-CLI-DENYALL-PORT、M-S53-CLI-NO-KEY、M-QUOTA-PROD-NOT-WIRED(其断言「恒拒 / 无导入者 / 恒假」随换线改为上列正向断言)。
 
+### 19.26-ng 网络护栏:未发出结算与连接熔断(只增;§0–§19.26-wb 的既有条文不改,本节**订正** §7.3「仅此一种情形释放」与 §7.4 `reason` 枚举;节号是占位,以合并序重排)
+
+起因:真跑中运行机到网关的 TLS 握手全部失败(对端约 0.4 秒断开),每块重试满次数,每次都按 `unknown_full` 记预留全额,而请求体一个字节都没发出。本节让账面区分「可证明未发出」与「结果未知」,并在连接持续失败时停止整次构建。
+
+1. **不变量**
+   - I1 只有**可证明请求体未写出**的尝试结算为 0(`reason = not_sent`);其余一律沿用 §7.3。拿不准一律 `unknown_full`。
+   - I2 同一 `ModelPipeline` 实例(一次构建 / 一次批各一个)内,按尝试结算顺序连续 `NOT_SENT_STOP_STREAK = 5` 次 `not_sent` 即熔断。熔断后任何尝试在来源校验、出站扫描、审批预检、预留之前被拒:零预留、零账本行、零请求。熔断不会自行恢复。阈值是常量,无配置键、无开关。
+   - I3 预算三层与并发准入、`overrun` / `over_cap_component` 判定、§7.6 违规码全部不变。
+2. **传输层判据**(`adapters/http-transport.ts`)
+   - Node `http.ClientRequest` 先把 `end(body)` 的请求体放进自身缓冲,套接字连上之后才写出;https 的 TLS 套接字在握手完成(`secureConnect`)之前不发应用数据(Node 不启用 0-RTT)。
+   - 分界:`request` 的 `'socket'` 事件里,若 `socket.connecting !== true`(已连上或复用),立即记「可能已写出」;否则在 https 的 `'secureConnect'` / http 的 `'connect'` 事件时记。之后任何失败都按可能已写出处理。
+   - 分界之前的 `'error'`(DNS 失败、连接被拒、TLS 握手失败或被掐断、`request` 同步抛错)抛 `TransportError('network', {notSent: true})`。`lib.request` 之前的零连接拒绝(`bad_request` / `insecure_origin`)同样带 `notSent: true`。`aborted`、`body_too_large` 一律不带。
+   - 不以 request 的 `'finish'` 为界:`finish` 表示全部字节已交给内核,首字节可能早已上线;以它为界会把部分写出误判为未发出。
+   - `TransportError` 新增只读字段 `notSent: boolean`(缺省 `false`,构造参数只认布尔真值)。`kind` 集合不变,连接被拒仍是 `network`。
+3. **结果映射**(`adapters/http-adapter.ts`):`Usage` 新增 `{kind:'not_sent'}`(只增)。`TransportError.notSent === true` 时,`network` 映射为 `retryable{cause:'network', usage:not_sent}`,`bad_request` / `insecure_origin` 映射为 `protocol_error{code, usage:not_sent}`;其余与 §16.3 / §16.11 相同。fake 脚本只在 `retryable.usage` 上接受 `{kind:'not_sent'}`(单键),其余步骤仍拒。
+4. **结算**(`budget/accounting.ts`):`isNotSent(outcome)` 是唯一判据,结算与熔断共用。只认两种形状,且 usage 恰为单键 `{kind:'not_sent'}`:`retryable` 且 `cause = network`;`protocol_error` 且 `code ∈ {bad_request, insecure_origin}`。满足则 `charged = 0`、`reason = not_sent`、不带 `actual`。`ok` / `policy_refusal` / 其它 cause / 其它 code 带 `not_sent` 一律 `unknown_full`;`aborted`(超时)先判,恒 `timeout_full`。§7.3「差额返还仅此一种情形」订正为两种:exact 未超额与 not_sent。
+5. **账本**(§7.4 / §15.2 订正):settle 行 `reason` 增 `not_sent`;写入端与重放端共用校验:`not_sent` 必须 `charged = 0` 且无 `actual`,否则 `E_LEDGER_CORRUPT{row_settle_charged | row_settle_actual}`。答题账本 `a_settle` 同规则。含 `not_sent` 行的账本不能被本节之前的版本重放(那些版本会报 `E_LEDGER_CORRUPT`),只能前向使用。偏差报告(§16.7)不加字段,not_sent 按 0 计入 `actual`。
+6. **熔断位置**(`model/breaker.ts` + `model/pipeline.ts`):熔断器由 `createModelPipeline` 内部创建,不经依赖注入,装配处无法漏给或关闭。每次尝试迭代开头、attempt 前置检查之后先查熔断;每次结算之后按 `isNotSent` 记一笔(超时记为非未发出)。使熔断打开的那次尝试结算后,该次调用直接返回 `denied{unreachable}`,不再重试。`unreachable` 是内部拒绝层,不落账,先例同 `provenance`。
+7. **构建出口**(`pipeline/pipeline.ts`):
+   - 抽取:`denied{unreachable}` 映射为块 `failed`(cause `unreachable`),不记入预算拒绝。抽取循环见到即停,剩余块按 `failed` 计,`closeBuild(stopped)`,抛 `E_BUILD_INCOMPLETE{stop:'unreachable', failed_chunks, planned_chunks, rejected_files}`,退出码 5,不发布。
+   - 核对 / 整理:判定器与整理器把 `unreachable` 记入各自的拒绝层;发布之前(审批类否决之后)若出现,`closeBuild(stopped)` 并抛 `E_BUILD_INCOMPLETE{stop:'unreachable', phase}`,退出码 5,不发布。
+   - 选 `E_BUILD_INCOMPLETE` 而不新增错误码:网络不可达不是预算或审批违规,不应走退出码 4;它和「策略拒绝连续停机」(`stop:'policy'`)同属构建未完成,已有 `stop` 字段承载原因。attempt 登记把它映射为 `failed`(不是 `budget_exhausted`),与既有映射一致。
+   - 合成批与评测答题用的是同一管线,熔断同样生效;被拒尝试按各自既有的 `denied` 路径处理,本节不另加出口。
+8. **不在本节**:运行前连通探测不进产品(运行环境脚本自行处理);读取密钥的次序不变;连接阶段的超时仍按 `timeout_full` 全额(无法区分是否已写出,取保守)。
+9. **锚点**(变异表由验收方出):M-NETGUARD-NOTSENT-SHAPE、M-NETGUARD-NOTSENT-USAGE、M-NETGUARD-SETTLE-ZERO、M-NETGUARD-ROW-ZERO、M-NETGUARD-AROW-ZERO、M-NETGUARD-TRANSPORT-BOUNDARY、M-NETGUARD-TRANSPORT-CONNECTED-SOCKET、M-NETGUARD-TRANSPORT-NETWORK-ONLY、M-NETGUARD-ADAPTER-MAP、M-NETGUARD-BREAKER-STREAK、M-NETGUARD-BREAKER-RESET、M-NETGUARD-BREAKER-BEFORE-RESERVE、M-NETGUARD-BREAKER-SAME-PREDICATE、M-NETGUARD-EXTRACT-MAP、M-NETGUARD-BUILD-STOP、M-NETGUARD-LATE-STOP。属性用例:任意「未发出 / 未知网络失败 / 成功」序列下,未发出尝试账面恒为 0,熔断恰在第一段连续 N 次未发出之后打开,之后零新增预留(`test/model/netguard-breaker.test.ts`);任意结果形状下 `not_sent` 当且仅当 `isNotSent`(`test/budget/netguard-settle.test.ts`)。
+
 ## 20. KW6 块契约:远端存放(ssh 与 cloudflare)(只增不改;节号是占位,以合并序重排)
 
 本节只新增,不改 §0–§19 的任何原文。拆块与文件范围见 `KW6-PLAN.md`。需要项目负责人拍板的项在该文件「待定清单」,本节按**缺省的严格取值**书写;放宽须先订正本节。

@@ -96,6 +96,38 @@ export function exceedsReservation(actual: number, reserved: number): boolean {
   return actual > reserved;
 }
 
+/** 零连接的本地拒绝里,可按未发出结算的协议错误码(传输层在 `lib.request` 之前拒绝;封闭集合)。 */
+const NOT_SENT_LOCAL_CODES: ReadonlySet<string> = new Set(['bad_request', 'insecure_origin']);
+
+/**
+ * 「可证明未发出」的唯一判据(§19.26-ng):结算(`settleCalc`)与连接熔断共用。fail-closed:只认下列两种形状,且 usage 恰为单键
+ * `{kind:'not_sent'}`;ok / policy_refusal / usage_unknown / 其它 cause / 其它 code 带 not_sent 一律不算(结算按 `unknown_full`)。
+ */
+export function isNotSent(outcome: SettleOutcome): boolean {
+  try {
+    // MUTATION-ANCHOR: M-NETGUARD-NOTSENT-SHAPE(放宽结果种类 / cause / code -> 已收到响应或原因不明的尝试也按 0 结算)
+    if (outcome.kind !== 'retryable' && outcome.kind !== 'protocol_error') return false;
+    if (outcome.kind === 'retryable' && outcome.cause !== 'network') return false;
+    if (outcome.kind === 'protocol_error' && !NOT_SENT_LOCAL_CODES.has(outcome.code)) return false;
+    const u = (outcome as { usage?: unknown }).usage;
+    // MUTATION-ANCHOR: M-NETGUARD-NOTSENT-USAGE(不看 usage -> 传输层未声明「未发出」的网络失败也按 0 结算)
+    return (
+      typeof u === 'object' &&
+      u !== null &&
+      Object.keys(u).length === 1 &&
+      (u as { kind?: unknown }).kind === 'not_sent'
+    );
+  } catch {
+    return false;
+  }
+}
+
+/** 未发出:零外发,结算 0(M-NETGUARD-SETTLE-ZERO:变异后按预留全额计,未发出用例红)。 */
+export function notSentCharge(): number {
+  // MUTATION-ANCHOR: M-NETGUARD-SETTLE-ZERO
+  return 0;
+}
+
 export type SettleCalc = {
   charged: number;
   reason: SettleReason;
@@ -106,7 +138,8 @@ const isTokenCount = (n: unknown): n is number =>
   typeof n === 'number' && Number.isSafeInteger(n) && n >= 0;
 
 /**
- * 由结果算出结算额(§7.3):未知 / 超时 / 中止 -> 预留全额;已知用量 -> 实际用量(超额则 overrun 且仍按实际计)。
+ * 由结果算出结算额(§7.3):未知 / 超时 / 中止 -> 预留全额;已知用量 -> 实际用量(超额则 overrun 且仍按实际计);
+ * 可证明未发出(`isNotSent`,§19.26-ng)-> 0(`not_sent`)。
  * KW1h #3:exact 用量必须是非负安全整数且和不溢出,否则降级为 unknown_full(无论适配器是谁,负 / NaN charged 都进不了账本)。
  */
 export function settleCalc(reserved: number, outcome: SettleOutcome): SettleCalc {
@@ -116,6 +149,8 @@ export function settleCalc(reserved: number, outcome: SettleOutcome): SettleCalc
   if (outcome.kind === 'usage_unknown') {
     return { charged: unknownCharge(reserved), reason: 'unknown_full' };
   }
+  // §19.26-ng:可证明未发出 -> 0;超时(aborted)已在上面先判,恒按全额
+  if (isNotSent(outcome)) return { charged: notSentCharge(), reason: 'not_sent' };
   const usage = (outcome as { usage?: unknown }).usage as
     { kind?: unknown; input_tokens?: unknown; output_tokens?: unknown } | null | undefined;
   // MUTATION-ANCHOR: M-SETTLE-USAGE-VALID
