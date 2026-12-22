@@ -1551,6 +1551,8 @@ verdict 封口后到达的旁路上报（`double_dispatch` 等）仍无处落账
 
 `inputUpperBound = utf8(system) + utf8(user) + WIRE_OVERHEAD_BYTES`，常量 **1024**（覆盖角色标记 / 对话模板开销；每 token ≥ 1 字节仍是依据；不开放配置）。契约套件断言「对任意 system / user，上界 ≥ 字节数 + 常量」；**并须有用例证明录放桩在其全部应答形态下，估算的输入上界 ≥ 线上实际发出的请求体字节数**（KW2 裁定 6）。供应商计量仍超预留 → 走既有 `overrun` → 否决发布（fail-closed），并在偏差报告里可见。
 
+**订正（2026-12-22，owner 定）**：HTTP 适配器与 `wireInputUpperBound` 共用的 `envelopeBound` 另加服务端余量 `PROVIDER_OVERHEAD_TOKENS` = **4096**（公式里的文本按 JSON 字节计，另加最长模型名）。它是经验余量，**不是严格上界**：一次真跑中网关对 1101 字节的请求计了 3813 个输入 token，内容算不出这部分。预算闸与 `overrun` 判定不变；估算与计划摘要随之改变，须重做预算确认。本订正同样适用于 §16.11「16.4 输入上界的实现口径」与估算闸实现订正「上界不经适配器」一条：两处公式末尾都另加 `PROVIDER_OVERHEAD_TOKENS`。`kw init` 生成的非 fixture 配置 `call_max_tokens` 缺省由 8192 改为 12288，保持加余量前单笔可容纳的内容量。
+
 ### 16.5 抽取缓存（落点 S2.4）
 
 - 位置 `D/cache/extract/<key 前两位>/<key>.json`（受 PathGuard 约束，权限 0600，写入 = 临时文件 + 重命名）。
