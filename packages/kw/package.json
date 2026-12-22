@@ -11,7 +11,8 @@
   "scripts": {
     "build": "rm -rf dist && tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:object-emulated": "vitest run --config vitest.object-emulated.config.ts"
   },
   "dependencies": {
     "yaml": "2.9.1"
