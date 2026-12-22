@@ -180,6 +180,7 @@ describe('B 写入方:锁与来源', () => {
 
       // 第 k 次复核起丢 rsi 锁(k 遍历):一律上抛 lock_lost,且不写
       let failures = 0;
+      let reached = false;
       for (let k = 0; k < 40; k++) {
         let n = 0;
         const lock = {
@@ -198,6 +199,7 @@ describe('B 写入方:锁与来源', () => {
         }
         if (err === undefined) {
           expect(out).toEqual({ kind: 'written' });
+          reached = true;
           break;
         }
         failures += 1;
@@ -205,20 +207,58 @@ describe('B 写入方:锁与来源', () => {
         expect(await readText(file), `k=${k}`).toBe(first);
       }
       expect(failures).toBeGreaterThan(2);
+      expect(reached, '遍历走到了成功提交').toBe(true);
+
+      // 第 k 次复核时个人锁丢失(k 遍历):丢失之后一律不提交
+      const stable = await readText(file);
+      let removedRuns = 0;
+      for (let k = 0; k < 40; k++) {
+        let n = 0;
+        let removed = false;
+        const lock = {
+          ...ctx.lock,
+          assertHeld: async () => {
+            if (n++ === k) {
+              removed = true;
+              await remove(e.w.s.f.fx, lockPath);
+            }
+          },
+        };
+        const out = await refresh({ ...ctx, lock, now: () => new Date(T2 + 60_000) });
+        if (!removed) {
+          expect(out).toEqual({ kind: 'written' });
+          break;
+        }
+        removedRuns += 1;
+        expect(out.kind, `k=${k}`).toBe('failed');
+        expect(await readText(file), `k=${k}`).toBe(stable);
+      }
+      expect(removedRuns).toBeGreaterThan(2);
 
       // 来源损坏:保留旧视图
       const before = await readText(file);
-      for (const [name, why] of [
-        ['canary-ledger.jsonl', 'ledger_invalid'],
-        ['audit.jsonl', 'audit_invalid'],
+      for (const [name, bad, why] of [
+        ['canary-ledger.jsonl', 'not json\n', 'ledger_invalid'],
+        ['audit.jsonl', 'not json\n', 'audit_invalid'],
+        ['audit.jsonl', '{"at":"2026-11-01T00:00:00Z"', 'audit_invalid'],
       ] as const) {
         const p = path.join(e.w.s.rsi, name);
         const old = (await exists(p)) ? await readText(p) : '';
-        await writeFile(e.w.s.f.fx, p, 'not json\n', { mode: 0o600 });
+        await writeFile(e.w.s.f.fx, p, bad, { mode: 0o600 });
         expect(await refresh(ctx), name).toEqual({ kind: 'failed', why });
         expect(await readText(file), name).toBe(before);
         await writeFile(e.w.s.f.fx, p, old, { mode: 0o600 });
       }
+
+      // 未来时间戳的上一版视图(读侧判 corrupt):其中的标记不接续
+      const forged = JSON.parse(before) as AutoView;
+      forged.as_of = '2027-01-01T00:00:00.000Z';
+      forged.protection_marks = [
+        { id: 'ra_0000000000ff', mark: 'protection_unknown', at: '2026-11-09T00:00:00Z' },
+      ];
+      await writeFile(e.w.s.f.fx, file, JSON.stringify(forged), { mode: 0o600 });
+      expect(await refresh(ctx)).toEqual({ kind: 'written' });
+      expect((await readView(e.w.s.rsi)).protection_marks).toEqual([]);
     },
     SLOW_TEST_TIMEOUT_MS,
   );
