@@ -132,7 +132,7 @@ describe('计数与首次达标日', () => {
       Array.from({ length: total }, (_, i) => sess(i + 1)),
       hitSessions.flatMap((s) => retry(s)),
     );
-  it('首次达标日 = 同时满足 ≥ 20 会话且命中 ≥ 2 的最早 UTC 日', () => {
+  it('R21-1.6 首次达标日 = 同时满足 ≥ 20 会话且命中 ≥ 2 的最早 UTC 日', () => {
     expect(firstReadyDay(TOOL, world([3, 5], 25))).toBe('2026-10-20');
     expect(firstReadyDay(TOOL, world([22, 23], 25))).toBe('2026-10-23');
   });
@@ -375,7 +375,7 @@ describe('真实来源适配器(会话计数库 + 信号库)', () => {
   }
   const SINCE = '2026-11-02T00:00:00Z';
 
-  it('「有观测会话」资格:窗口之后、采集中项目、非多标记、被随机的会话能在分组账里关联;缺键 / 0 个标记照计', async () => {
+  it('R21-1.7 「有观测会话」资格:窗口之后、采集中项目、非多标记、被随机的会话能在分组账里关联;缺键 / 0 个标记照计', async () => {
     const w = await setup(
       'w5-observe-',
       [

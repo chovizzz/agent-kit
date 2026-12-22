@@ -540,7 +540,7 @@ describe('R21-4.1 正向合法链(每步通过)', () => {
     expect(dims.filter((d) => d === 'rollback')).toHaveLength(3);
   });
 
-  it('shadow → expired(limit_reached):排队满 30 个 UTC 日,终态理由 auto_expired,冷却 30 日', () => {
+  it('R21-1.6 shadow → expired(limit_reached):排队满 30 个 UTC 日,终态理由 auto_expired,冷却 30 日', () => {
     const r = rec('shadow');
     const res = step(r, E.queueExpired('2026-10-11'));
     expect(res.next.lifecycle).toBe('expired');
@@ -574,7 +574,7 @@ describe('R21-4.1 正向合法链(每步通过)', () => {
     expect(r.terminal_reason).toBe('auto_expired');
   });
 
-  it('R21-4.1 canary 限期 90 个 UTC 日:进入 canary 第 89 日不触发,第 90 日触发(两侧各一例)', () => {
+  it('R21-1.6 R21-4.1 canary 限期 90 个 UTC 日:进入 canary 第 89 日不触发,第 90 日触发(两侧各一例)', () => {
     const at = (iso: string): TransitionCtx => ctxFor(injected(), { now: iso });
     const c = injected();
     expect(CANARY_AT).toBe('2026-11-01T00:00:00Z');

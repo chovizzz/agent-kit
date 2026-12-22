@@ -99,7 +99,7 @@ describe('R21-3.6 commitPersonal', () => {
       expect(await snapshot(w)).toEqual(before);
     });
 
-    it('同一路径重复(不区分大小写)/ 文件与目录同名 / 非法 txn_id', async () => {
+    it('R21-3.1 同一路径重复(不区分大小写)/ 文件与目录同名 / 非法 txn_id', async () => {
       const w = await makeWorld('pc-dup-');
       await setupRepo(w);
       const run = (files: { path: string; content: string }[], txn = '2') =>
@@ -166,7 +166,7 @@ describe('R21-3.6 commitPersonal', () => {
       expect(ok.status).toBe('committed');
     });
 
-    it('正向对照:合法路径(含深层目录、点与连字符)通过,且全部是 100644', async () => {
+    it('R21-3.1 正向对照:合法路径(含深层目录、点与连字符)通过,且全部是 100644', async () => {
       const w = await makeWorld('pc-good-');
       await setupRepo(w);
       const files = [

@@ -623,3 +623,33 @@ describe('R21-4.1 / W0-1 能力相位逐行对照(手写的最早相位)', () =>
     expect(isRefusal(res) && res.refused).toBe('phase_not_available');
   });
 });
+
+describe('R21-11.5 taint 扩展:证据项目被排除或 purge 命中', () => {
+  it('R21-11.5 proposed / shadow 候选直接 rejected(tainted);已部署的 canary 候选进 rolling_back(tainted → rolled_back);相位 1 下 canary 行未到期(V1b)', () => {
+    for (const from of [proposed, shadow]) {
+      const r0 = from();
+      const out = transition(deepFreeze(r0), E.taint(), ctxOf(r0));
+      expect(isRefusal(out), `${r0.lifecycle}:${JSON.stringify(out)}`).toBe(false);
+      const t = out as Transitioned;
+      expect(t.outcome).toBe('transitioned');
+      expect(t.next.lifecycle).toBe('rejected');
+      expect(t.next.terminal_reason).toBe('tainted');
+      expect(t.entries[0]).toMatchObject({ dim: 'lifecycle', to: 'rejected', reason: 'tainted' });
+    }
+    const c0 = canary();
+    const dep = transition(deepFreeze(c0), E.taint(), ctxOf(c0));
+    expect(isRefusal(dep), JSON.stringify(dep)).toBe(false);
+    const d = dep as Transitioned;
+    expect(d.next.lifecycle).toBe('rolling_back');
+    expect(d.next.rollback).toEqual({
+      phase: 'rollback_requested',
+      reason: 'tainted',
+      target_terminal: 'rolled_back',
+    });
+    expect(d.next.terminal_reason).toBeNull();
+    // 负例:相位 1 时已部署候选的回滚行属 V1b,拒绝且入参不变
+    const refused = transition(deepFreeze(c0), E.taint(), ctxOf(c0, { phase: 1 }));
+    expect(isRefusal(refused)).toBe(true);
+    if (isRefusal(refused)) expect(refused.refused).toBe('phase_not_available');
+  });
+});

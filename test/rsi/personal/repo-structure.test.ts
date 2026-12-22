@@ -135,7 +135,7 @@ describe('R21-3.4 结构校验', () => {
     });
   });
 
-  it('R21-3.4 ⑤ 有 remote(旧式 .git/remotes/ 定义,不经 config 键)', async () => {
+  it('R21-1.1 R21-3.4 ⑤ 有 remote(旧式 .git/remotes/ 定义,不经 config 键)', async () => {
     const w = await makeWorld('p-struct-remote-');
     await setupRepo(w);
     await safe.mkdirp(w.io, path.join(w.h.repoDir, '.git', 'remotes'), 0o700);
