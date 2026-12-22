@@ -29,6 +29,7 @@ export const EXIT_CODE_OF = {
   E_ADAPTER_NO_BOUND: 3,
   E_ADAPTER_CREDENTIAL: 3, // KW2 新增:api_key_env 变量未设或值为空(构建前拒绝,适配器 / 传输未构造)
   E_BACKEND_UNAVAILABLE: 3,
+  E_SETUP_STEP: 3, // KW6 6c 新增:setup 某步失败或资源冲突(§20.8;detail 只带步骤号与 reason 枚举)
   E_PATH_IN_TOOL_REPO: 3,
   E_PATH_IN_GIT_TREE: 3,
   E_PATH_PERMS: 3,

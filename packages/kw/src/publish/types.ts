@@ -1,20 +1,10 @@
 import type { BudgetVerdict, BuildOutcome } from '../budget/types.js';
 import type { KwErrorCode } from '../ports/errors.js';
 import type { Clock } from '../ports/fs.js';
+import type { Anchor, Key, Pointer, VerifiedRelease } from '../ports/release.js';
 import type { RenderedRelease, FactRecord } from '../render/types.js';
 
-/** `S/current` 的内容(§11.1,规范 JSON)。 */
-export type Pointer = {
-  v: 1;
-  release_id: string;
-  generation: number;
-  revision: number;
-  release_sha256: string;
-  commit_seq: number;
-};
-
-/** 提交序键(§11.2):字典序 (generation, revision),唯一排序依据。 */
-export type Key = { generation: number; revision: number };
+export type { Anchor, Key, Pointer, VerifiedRelease };
 
 export type Expect = { absent: true } | { commit_seq: number };
 export type CasResult = { ok: true } | { ok: false; actual: Pointer | null };
@@ -27,14 +17,6 @@ export type JournalRow = {
   generation: number;
   revision: number;
   release_sha256: string;
-};
-
-declare const verifiedBrand: unique symbol;
-/** VERIFIED 通过的证明(只有 `publish/verify.ts: verifyPrefix` 能签发;§11.4:next 指向的版本必须已通过 VERIFIED)。 */
-export type VerifiedRelease = {
-  readonly [verifiedBrand]: true;
-  readonly release_id: string;
-  readonly release_sha256: string;
 };
 
 /**
@@ -110,13 +92,6 @@ export interface Inspector {
   /** 只读:不持锁、不改任何东西(§11.5)。 */
   inspect(): Promise<InspectReport>;
 }
-
-export type Anchor = {
-  release_id: string;
-  generation: number;
-  revision: number;
-  release_sha256: string;
-};
 
 export interface ReleaseHandle {
   readonly release_id: string;

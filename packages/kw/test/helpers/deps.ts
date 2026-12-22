@@ -152,6 +152,8 @@ export function violationsOf(rel: string, specs: readonly string[]): string[] {
         )
       )
         v.push(`${rel}: publish/ 不得 import ${s}`);
+      // KW6 6a1:发布层不引任何远端后端实现(端口在 ports/remote,实现由组装处注入)
+      if (/(^|\/)(remote|object)\//.test(s)) v.push(`${rel}: publish/ 不得 import 后端实现 ${s}`);
       if (/(^|\/)budget\/(?!types(\.js)?$)/.test(s))
         v.push(`${rel}: publish/ 只可 import budget/types(窄端口注入),不得 import ${s}`);
     }

@@ -55,6 +55,7 @@ import type { BuildFlags } from './build-flags.js';
 import { EXTRACT_PROMPT_VERSION, extractPromptCfgOf } from '../model/extract.js';
 import { JUDGE_PROMPT_VERSION } from '../model/judge.js';
 import { cmdMcp } from './mcp.js';
+import { cmdSetup } from './setup.js';
 import { loadConfig, readConfig, statusOf } from './status.js';
 
 /** `kw status` 在「配置有效而尚无已发布版本」时的退出码(§12.3)。 */
@@ -350,6 +351,8 @@ export async function runCli(argv: readonly string[], host: CliHost): Promise<nu
         emit(host, p.json, r.fields);
         return r.exit === 9 ? EXIT_NO_RELEASE : r.exit;
       }
+      case 'setup':
+        return await cmdSetup(host, p.config, c.target, c.args, (f) => emit(host, p.json, f));
       case 'mcp':
         return await cmdMcp(host, await loadConfig(host, p.config), c.release);
       case 'eval-judge': {
