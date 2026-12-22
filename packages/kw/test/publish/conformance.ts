@@ -26,6 +26,42 @@ export type Proc = {
   /** 本进程每次条件写返回的事实,按序。 */
   facts: string[];
   reached: Set<Point>;
+  /** `base_bound`:最近一次发布携带的基版 release_id(首次为 null);`reread_retry` 不填。 */
+  base?: string | null;
+};
+
+/** `base_bound` harness 另给的远端能力(镜像、分配、审批时钟、存放端改写);单一来源的 FM 用例只经它驱动。 */
+export type MirrorBench = {
+  /** 拉取一次(持 build.lock)。`at`:到达注入点时执行一次;`crash`:到达该点即「杀进程」。 */
+  pull(o?: {
+    at?: { point: 'during_pull' | 'during_mirror_install'; run: () => Promise<void> };
+    crash?: 'during_mirror_install';
+  }): Promise<{ kind: string }>;
+  /** 镜像读者(核来源记录)。 */
+  reader(): ReleaseReader;
+  /** 本机镜像指针指向的 release_id。 */
+  localPointer(): string | null;
+  /** 以「构建」身份持有 build.lock,返回释放函数。 */
+  holdLock(): Promise<() => Promise<void>>;
+};
+export type AllocBench = {
+  generation(): Promise<number>;
+  revision(gen: number): Promise<number>;
+};
+export type RemoteBench = {
+  /** 让存放审批过期(推进注入时钟)。 */
+  expireApproval(): void;
+  /** 一个独立 `data_dir` 上的镜像(同名复用)。 */
+  mirror(name: string): MirrorBench;
+  /**
+   * 一个独立 `data_dir` 上的分配器。`fault`:`response_lost` = 条件写生效而响应丢失(到达 during_alloc);
+   * `local_write` = 远端写成功后本机回写失败。只作用于下一次分配。
+   */
+  allocators(name: string): AllocBench & { fault(f: 'response_lost' | 'local_write'): void };
+  /** 存放端改写:最新一条的摘要换掉而序号不变(同序异摘要)。 */
+  forgeSameSeq(): void;
+  /** 存放端改换目标身份。 */
+  retarget(): void;
 };
 export type Row = {
   release_id: string;
@@ -37,6 +73,7 @@ export type Row = {
 export type Bench = {
   proc(o: ProcOpts): Proc;
   reader(): ReleaseReader;
+  remote?: RemoteBench;
   raw: {
     pointer(): string | null;
     /** 存放端记录的已提交历史(旧到新)。 */
@@ -104,6 +141,7 @@ const TITLES: Readonly<Record<string, string>> = {
   CF03: '旧快照晚到:REJECTED_STALE,指针字节不变',
   CF04: '两发布者读到同一指针后交错:同一期望恰一次成功',
   CF05a: '低代际先提交、高代际后提交:成功',
+  CF05b: '低代际先提交、高代际后提交:base_moved',
   CF06: '前缀已存在且内容不同:E_RELEASE_EXISTS,原对象不变',
   CF07: '核验前对象被改、缺失、多出:不提交',
   CF08: '页面 / 清单与历史不符 / 指针与历史结构非法:读取拒绝',
@@ -111,8 +149,20 @@ const TITLES: Readonly<Record<string, string>> = {
   CF10: '显式读取未提交 / 孤儿版本:E_RELEASE_UNPUBLISHED',
   FM01: '两发布者在每个注入点交错:不变量成立',
   FM02: '上传途中与提交前杀进程:残留不可读,下次成功',
-  FM08: '随机序列性质:不变量 + I5,oracle 按 reread_retry',
+  FM03: '提交请求丢失:重读见原条件仍成立,重发同一请求后提交',
+  FM04: '提交响应丢失:重读见已在历史里,判已提交且不重发',
+  FM05: '迟到生效:重发得条件失败,粘性重读判已提交,不先报未提交',
+  FM06: '响应丢失后另一方又提交:仍判已提交',
+  FM07: '拉取中远端切换:装的是固定版本且自洽',
+  FM08: '随机序列性质:不变量 + I5(base_bound 另加 I6),oracle 按策略',
+  FM09: '分配生效而响应丢失:号码作废不复用',
+  FM10: '分配后本机回写失败:号码作废不复用',
+  FM13: '迟到提交期间审批过期:不重发,unknown',
   FM14: '提交成功后 closeBuild 失败:committed_unconfirmed',
+  FM15: '来源记录写完、本机指针未换即崩:旧版可读,重拉收敛',
+  FM16: '两个 pull / pull 与构建并发:锁拒后到者',
+  FM17: '远端同序异摘要或目标身份改变:拒绝',
+  FM18: '上传中审批过期:提交前拒,指针不变',
 };
 
 export function describePublishConformance(harness: Harness): void {
@@ -165,11 +215,14 @@ export function describePublishConformance(harness: Harness): void {
         const out = await p.publish({ gen: mine, rev: 0 });
         expect(q.facts).toEqual(['applied']);
         expect(p.facts[0]).toBe('not_applied');
-        if (mine > other) {
+        // reread_retry:代际更高者重读后继续提交;base_bound:基版(不存在)已被占,一律 base_moved
+        if (mine > other && harness.strategy === 'reread_retry') {
           expect(out.kind).toBe('committed');
           expect(ids(b)).toEqual([`r-g${other}-v0`, `r-g${mine}-v0`]);
         } else {
           expect(out.kind).toBe('rejected_stale');
+          if (harness.strategy === 'base_bound')
+            expect(out).toMatchObject({ reason: 'base_moved' });
           expect(ids(b)).toEqual([`r-g${other}-v0`]);
         }
         c.checked(check);
@@ -228,6 +281,28 @@ export function describePublishConformance(harness: Harness): void {
       expect(high.facts).toEqual(['not_applied', 'applied']);
       expect(ids(b)).toEqual(['r-g1-v0', 'r-g2-v0', 'r-g3-v0']);
       c.checked('higher_commits');
+    });
+
+    conform('CF05b', async (c) => {
+      const b = await c.bench();
+      await b.proc({ pid: 100 }).publish({ gen: 1, rev: 0 });
+      const low = b.proc({ pid: 200 });
+      const high = b.proc({
+        pid: 101,
+        at: {
+          point: 'before_commit',
+          run: async () => void (await low.publish({ gen: 2, rev: 0 })),
+        },
+      });
+      const before = b.raw.pointer();
+      const out = await high.publish({ gen: 3, rev: 0 });
+      expect(out).toMatchObject({ kind: 'rejected_stale', reason: 'base_moved' });
+      expect(high.base).toBe('r-g1-v0');
+      // 条件写失败后不换期望值重试:恰一次条件写
+      expect(high.facts).toEqual(['not_applied']);
+      expect(ids(b)).toEqual(['r-g1-v0', 'r-g2-v0']);
+      expect(b.raw.pointer()).not.toBe(before);
+      c.checked('base_moved');
     });
 
     conform('CF06', async (c) => {
@@ -355,7 +430,8 @@ export function describePublishConformance(harness: Harness): void {
           const otherFirst = point !== 'after_commit';
           const firstGen = otherFirst ? other : mine;
           const secondGen = otherFirst ? mine : other;
-          const second = secondGen > firstGen;
+          // base_bound:另一方先提交 -> 本方基版已移动,无论代际高低都不提交
+          const second = secondGen > firstGen && !(otherFirst && harness.strategy === 'base_bound');
           const kinds = [out.kind, theirs?.kind];
           const want = (first: boolean): string => (first ? 'committed' : 'rejected_stale');
           expect(kinds, `${point} ${check}`).toEqual(
@@ -387,7 +463,9 @@ export function describePublishConformance(harness: Harness): void {
         const p = b.proc({ pid: 101, crash });
         await p.publish({ gen: 2, rev: 0 });
         expect(p.reached.has(crash.point)).toBe(true);
-        if (crash.point === 'mid_upload') expect(b.raw.staging()).not.toEqual([]);
+        // local 的残留是暂存目录;远端的部分上传是孤儿前缀(保留,不可读,§20.6)
+        if (crash.point === 'mid_upload' && harness.strategy === 'reread_retry')
+          expect(b.raw.staging()).not.toEqual([]);
         expect(b.raw.pointer()).toBe(ptr);
         await expect(b.reader().open({ release_id: 'r-g2-v0' })).rejects.toMatchObject({
           code: 'E_RELEASE_UNPUBLISHED',
@@ -395,7 +473,7 @@ export function describePublishConformance(harness: Harness): void {
         c.checked('unreadable');
         const n = b.proc({ pid: 300 });
         await n.repair();
-        expect(b.raw.staging()).toEqual([]);
+        if (harness.strategy === 'reread_retry') expect(b.raw.staging()).toEqual([]);
         expect((await n.publish({ gen: 3, rev: 0 })).kind).toBe('committed');
         await invariants(b, seen);
         c.checked('recovered');
@@ -436,15 +514,27 @@ export function describePublishConformance(harness: Harness): void {
             return 'committed';
           };
           const named = (s: Key): Spec => ({ ...s, id: `r-n${serial++}` });
+          /** I6(base_bound):每个提交的版本,它在历史里的前一项恰是它发布时携带的基版。 */
+          const bases = new Map<string, string | null>();
+          const noteBase = (p: Proc, s: Spec, kind: string): void => {
+            if (harness.strategy === 'base_bound' && kind === 'committed') {
+              expect(p.base).not.toBeUndefined();
+              bases.set(idOf(s), p.base ?? null);
+            }
+          };
           for (const o of ops) {
             const mine = named(o.spec);
             const ev = o.event;
             if (ev?.kind === 'crash' && restarts < 2) {
               const p = b.proc({ pid: pids[o.who] as number, crash: { point: ev.point, k: 2 } });
               const out = await p.publish(mine);
+              noteBase(p, mine, out.kind);
               if (!p.reached.has(ev.point)) expect(out.kind).toBe(apply(mine));
               else {
-                if (ev.point === 'after_commit') apply(mine);
+                if (ev.point === 'after_commit') {
+                  apply(mine);
+                  if (harness.strategy === 'base_bound') bases.set(idOf(mine), p.base ?? null);
+                }
                 restarts++;
                 pids[o.who] = 1000 + restarts;
               }
@@ -461,22 +551,38 @@ export function describePublishConformance(harness: Harness): void {
                 },
               });
               const out = await p.publish(mine);
+              noteBase(p, mine, out.kind);
+              noteBase(q, theirs, got ?? '');
               if (!p.reached.has(ev.point)) expect(out.kind).toBe(apply(mine));
               else if (ev.point === 'after_commit') {
                 expect(out.kind).toBe(apply(mine));
                 expect(got).toBe(apply(theirs));
               } else {
-                expect(got).toBe(apply(theirs));
-                expect(out.kind).toBe(apply(mine));
+                const theirsKind = apply(theirs);
+                expect(got).toBe(theirsKind);
+                // base_bound:另一方在本方基版之后提交了 -> 本方 base_moved,不论代际
+                if (harness.strategy === 'base_bound' && theirsKind === 'committed')
+                  expect(out.kind).toBe('rejected_stale');
+                else expect(out.kind).toBe(apply(mine));
               }
             } else {
               const p = b.proc({ pid: pids[o.who] as number });
-              expect((await p.publish(mine)).kind).toBe(apply(mine));
+              const out = await p.publish(mine);
+              noteBase(p, mine, out.kind);
+              expect(out.kind).toBe(apply(mine));
             }
             expect(ids(b)).toEqual(model);
             frozenBytes(b, seen);
           }
           await invariants(b, seen);
+          if (harness.strategy === 'base_bound') {
+            const h = ids(b);
+            h.forEach((id, i) => {
+              expect(bases.has(id), id).toBe(true);
+              // MUTATION-ANCHOR: M-CONF-I6
+              expect(bases.get(id), id).toBe(i === 0 ? null : h[i - 1]);
+            });
+          }
         }),
         { numRuns: FM08_RUNS, seed: 20261221 },
       );
@@ -493,6 +599,229 @@ export function describePublishConformance(harness: Harness): void {
       c.checked('unconfirmed');
       expect((await b.proc({ pid: 101 }).publish({ gen: 2, rev: 0 })).kind).toBe('committed');
       c.checked('next_ok');
+    });
+
+    /** `base_bound` 专属项都要 harness 给出远端能力;缺了即红(不跳过)。 */
+    const remoteOf = (b: Bench): RemoteBench => {
+      expect(b.remote, `${harness.name} 没有提供远端能力`).toBeDefined();
+      return b.remote as RemoteBench;
+    };
+    const committedTwo = async (
+      c: Ctx,
+      point: Point,
+      run: (b: Bench) => Promise<void> = async () => undefined,
+    ) => {
+      const b = await c.bench();
+      await b.proc({ pid: 100 }).publish({ gen: 1, rev: 0 });
+      const p = b.proc({ pid: 101, at: { point, run: () => run(b) } });
+      const out = await p.publish({ gen: 2, rev: 0 });
+      expect(p.reached.has(point), point).toBe(true);
+      return { b, p, out };
+    };
+
+    conform('FM03', async (c) => {
+      const { b, p, out } = await committedTwo(c, 'commit_request_lost');
+      expect(out.kind).toBe('committed');
+      expect(p.facts).toEqual(['unknown', 'applied']);
+      expect(ids(b)).toEqual(['r-g1-v0', 'r-g2-v0']);
+      c.checked('resent_committed');
+      expect((await b.proc({ pid: 102 }).publish({ gen: 3, rev: 0 })).kind).toBe('committed');
+      c.checked('next_ok');
+    });
+
+    conform('FM04', async (c) => {
+      const { b, p, out } = await committedTwo(c, 'commit_response_lost');
+      expect(out.kind).toBe('committed');
+      expect(p.facts).toEqual(['unknown']);
+      expect(ids(b)).toEqual(['r-g1-v0', 'r-g2-v0']);
+      c.checked('applied_no_resend');
+    });
+
+    conform('FM05', async (c) => {
+      const { b, p, out } = await committedTwo(c, 'commit_delayed');
+      // 首次请求在重读之后才生效;重发收到条件失败,必须回到历史仲裁(已在历史里),不得先报未提交
+      expect(out.kind).toBe('committed');
+      expect(p.facts).toEqual(['unknown', 'not_applied']);
+      expect(ids(b)).toEqual(['r-g1-v0', 'r-g2-v0']);
+      c.checked('sticky_applied');
+    });
+
+    conform('FM06', async (c) => {
+      let theirs: PublishOutcome | undefined;
+      const b = await c.bench();
+      await b.proc({ pid: 100 }).publish({ gen: 1, rev: 0 });
+      const q = b.proc({ pid: 200 });
+      const p = b.proc({
+        pid: 101,
+        at: {
+          point: 'commit_response_lost',
+          run: async () => void (theirs = await q.publish({ gen: 3, rev: 0 })),
+        },
+      });
+      const out = await p.publish({ gen: 2, rev: 0 });
+      expect(p.reached.has('commit_response_lost')).toBe(true);
+      expect(theirs?.kind).toBe('committed');
+      expect(out.kind).toBe('committed');
+      expect(p.facts).toEqual(['unknown']);
+      expect(ids(b)).toEqual(['r-g1-v0', 'r-g2-v0', 'r-g3-v0']);
+      c.checked('applied_after_other');
+    });
+
+    conform('FM13', async (c) => {
+      const { b, p, out } = await committedTwo(c, 'commit_delayed', async (x) =>
+        remoteOf(x).expireApproval(),
+      );
+      expect(out.kind).toBe('committed_unconfirmed');
+      // 审批已过期:不重发;迟到的首次请求仍可能生效,如实归 unknown
+      expect(p.facts).toEqual(['unknown']);
+      expect(ids(b)).toEqual(['r-g1-v0', 'r-g2-v0']);
+      c.checked('unknown_no_resend');
+    });
+
+    conform('FM18', async (c) => {
+      const b = await c.bench();
+      const r = remoteOf(b);
+      await b.proc({ pid: 100 }).publish({ gen: 1, rev: 0 });
+      const ptr = b.raw.pointer();
+      const p = b.proc({
+        pid: 101,
+        at: { point: 'mid_upload', k: 2, run: async () => r.expireApproval() },
+      });
+      const out = await p.publish({ gen: 2, rev: 0 });
+      expect(p.reached.has('mid_upload')).toBe(true);
+      expect(out).toMatchObject({ kind: 'aborted', code: 'E_APPROVAL_DESTINATION' });
+      expect(p.facts).toEqual([]);
+      expect(b.raw.pointer()).toBe(ptr);
+      c.checked('refused_before_commit');
+    });
+
+    conform('FM07', async (c) => {
+      const b = await c.bench();
+      const r = remoteOf(b);
+      await b.proc({ pid: 100 }).publish({ gen: 1, rev: 0 });
+      const m = r.mirror('m1');
+      const q = b.proc({ pid: 200 });
+      await m.pull({
+        at: { point: 'during_pull', run: async () => void (await q.publish({ gen: 2, rev: 0 })) },
+      });
+      expect(ids(b)).toEqual(['r-g1-v0', 'r-g2-v0']);
+      expect(m.localPointer()).toBe('r-g1-v0');
+      const h = await m.reader().open();
+      expect(h.release_id).toBe('r-g1-v0');
+      for (const f of h.listFiles()) await h.readPage(f.path);
+      await h.close();
+      c.checked('pinned_consistent');
+      await m.pull();
+      expect(m.localPointer()).toBe('r-g2-v0');
+      c.checked('next_pull');
+    });
+
+    conform('FM09', async (c) => {
+      const b = await c.bench();
+      const r = remoteOf(b);
+      const a = r.allocators('d1');
+      a.fault('response_lost');
+      await expect(a.generation()).rejects.toMatchObject({ code: 'E_BACKEND_IO' });
+      expect(await a.generation()).toBe(2);
+      expect(await r.allocators('d2').generation()).toBe(3);
+      c.checked('generation');
+      a.fault('response_lost');
+      await expect(a.revision(3)).rejects.toMatchObject({ code: 'E_BACKEND_IO' });
+      expect(await a.revision(3)).toBe(1);
+      c.checked('revision');
+    });
+
+    conform('FM10', async (c) => {
+      const b = await c.bench();
+      const r = remoteOf(b);
+      const a = r.allocators('d1');
+      a.fault('local_write');
+      await expect(a.generation()).rejects.toBeDefined();
+      expect(await a.generation()).toBe(2);
+      expect(await r.allocators('d2').generation()).toBe(3);
+      c.checked('generation');
+      a.fault('local_write');
+      await expect(a.revision(3)).rejects.toBeDefined();
+      expect(await a.revision(3)).toBe(1);
+      c.checked('revision');
+    });
+
+    conform('FM15', async (c) => {
+      const b = await c.bench();
+      const r = remoteOf(b);
+      await b.proc({ pid: 100 }).publish({ gen: 1, rev: 0 });
+      const m = r.mirror('m1');
+      await m.pull();
+      await b.proc({ pid: 101 }).publish({ gen: 2, rev: 0 });
+      await expect(m.pull({ crash: 'during_mirror_install' })).rejects.toBeDefined();
+      expect(m.localPointer()).toBe('r-g1-v0');
+      const h = await m.reader().open();
+      expect(h.release_id).toBe('r-g1-v0');
+      await h.close();
+      c.checked('old_readable');
+      // 期间远端推进,再崩一次:每个边界旧版仍可读,最终收敛
+      await b.proc({ pid: 102 }).publish({ gen: 3, rev: 0 });
+      await expect(m.pull({ crash: 'during_mirror_install' })).rejects.toBeDefined();
+      expect(m.localPointer()).toBe('r-g1-v0');
+      const h2 = await m.reader().open();
+      expect(h2.release_id).toBe('r-g1-v0');
+      await h2.close();
+      c.checked('twice_advanced');
+      await m.pull();
+      expect(m.localPointer()).toBe('r-g3-v0');
+      const h3 = await m.reader().open();
+      for (const f of h3.listFiles()) await h3.readPage(f.path);
+      await h3.close();
+      c.checked('converges');
+    });
+
+    conform('FM16', async (c) => {
+      const b = await c.bench();
+      const r = remoteOf(b);
+      await b.proc({ pid: 100 }).publish({ gen: 1, rev: 0 });
+      const m = r.mirror('m1');
+      let inner: unknown;
+      await m.pull({
+        at: {
+          point: 'during_pull',
+          run: async () => {
+            inner = await m.pull().then(
+              () => 'ok',
+              (e: { code?: string }) => e.code,
+            );
+          },
+        },
+      });
+      expect(inner).toBe('E_BUILD_LOCKED');
+      c.checked('pull_pull');
+      const release = await m.holdLock();
+      await expect(m.pull()).rejects.toMatchObject({ code: 'E_BUILD_LOCKED' });
+      await release();
+      await m.pull();
+      c.checked('pull_build');
+    });
+
+    conform('FM17', async (c) => {
+      const b = await c.bench();
+      const r = remoteOf(b);
+      await b.proc({ pid: 100 }).publish({ gen: 1, rev: 0 });
+      const m = r.mirror('m1');
+      await m.pull();
+      const m2 = r.mirror('m2');
+      await m2.pull();
+      r.forgeSameSeq();
+      await expect(m.pull()).rejects.toMatchObject({
+        code: 'E_STORE_CORRUPT',
+        detail: { reason: 'remote_regressed' },
+      });
+      expect(m.localPointer()).toBe('r-g1-v0');
+      c.checked('same_seq_other_digest');
+      r.retarget();
+      await expect(m2.pull()).rejects.toMatchObject({
+        code: 'E_STORE_CORRUPT',
+        detail: { reason: 'target_changed' },
+      });
+      c.checked('target_changed');
     });
 
     for (const id of applicable) it(`${id} ${TITLES[id]}`, { timeout: 600_000 }, () => run(id));

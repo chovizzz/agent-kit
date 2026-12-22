@@ -16,7 +16,7 @@ import {
 import { isSafeId, layout } from './layout.js';
 import type { Layout } from './layout.js';
 import { assertConsistent, loadState } from './state.js';
-import type { Pointer, ReleaseHandle, ReleaseReader, StoreEnv, Timer } from './types.js';
+import type { Anchor, Pointer, ReleaseHandle, ReleaseReader, StoreEnv, Timer } from './types.js';
 
 const LEASE_TTL_MS = 10 * 60_000;
 export const LEASE_RENEW_MS = 60_000;
@@ -160,8 +160,10 @@ export function createReleaseReader(d: ReaderDeps): ReleaseReader {
         return parseFactsJson(b, id);
       };
 
+      const pinnedAnchor: Anchor = Object.freeze({ ...anchor });
       return {
         release_id: id,
+        anchor: pinnedAnchor,
         snapshot_created_at: release.snapshot_created_at,
         async readPage(logical_id: string): Promise<{ text: string; release_id: string }> {
           const b = await bytesOf(logical_id, 'page');

@@ -1,7 +1,7 @@
 /**
  * KW6 §20.1 发布端口。发布编排(`publish/orchestrate.ts`)只依赖本文件;具体后端在组装处注入。
- * 本块(6a1)只有 `local` 实现(`publish/local-target.ts`),语义与抽取前逐字节相同。
- * 代际 / 修订号分配沿用既有的两个接口,不在此重复;只读端口 `ReleaseSource` 随 `pull` 一起在后续子块定义。
+ * `local` 实现在 `publish/local-target.ts`;远端公共编排(`remote/orchestrate.ts`)用下半部分的远端端口。
+ * 代际 / 修订号分配沿用既有的两个接口(`alloc/`),远端实现在组合根注入。
  */
 import type {
   Anchor,
@@ -13,15 +13,22 @@ import type {
 } from './release.js';
 
 declare const condToken: unique symbol;
-/** 不透明条件令牌:只由 `read()` 产生、只交回给同一实例的 `commit()`;实现内不保留「上次读到的」状态。 */
+/**
+ * 不透明条件令牌(§20.14 第 1 条):只由 `read()` 产生、冻结、不带可读字段;只有签发它的那个实例的 `commit()` 认
+ * (实例私有登记,按对象身份查),手造 / 复制 / 他实例签发 -> `E_INTERNAL{reason:'cond_token'}`。
+ */
 export type CondToken = { readonly [condToken]: true };
 
+/**
+ * `reread_retry`(local)的读头结果:不含历史(§20.14 第 2 条:local 提交没有 unknown,读 journal 会改变冻结的读写序列)。
+ */
 export type Head = {
   readonly pointer: Pointer | null;
   readonly cond: CondToken;
-  /** 提交历史:`base_bound` 后端(远端)判定提交结果时必填;`local` 不提供(读它会改变现行读写序列)。 */
-  readonly history?: readonly Anchor[];
 };
+
+/** `base_bound`(远端)的读头结果:`history` 必填,编排层在任何条件写之前做 §20.6 结构校验。 */
+export type RemoteHead = Head & { readonly history: readonly Anchor[] };
 
 /**
  * 提交结果第一层事实(§20.7)。收尾(回读、closeBuild)由编排层另做,收尾失败仍报 committed_unconfirmed。
@@ -31,12 +38,12 @@ export type Head = {
  */
 export type CommitResponse = { readonly fact: 'applied' | 'not_applied' | 'unknown' };
 
-export interface ConditionalPointer {
+export interface ConditionalPointer<H extends Head = Head> {
   /**
    * 读指针与本次条件令牌。无前置条件,无残留,可重试。指针损坏 -> E_STORE_CORRUPT。
    * 注入点:与 `commit` 之间即 `before_commit`。
    */
-  read(): Promise<Head>;
+  read(): Promise<H>;
   /** 已提交序键的高水位(回退拒绝用)。只读,可重试。 */
   highWater(): Promise<Key | null>;
   /**
@@ -49,11 +56,11 @@ export interface ConditionalPointer {
    * 重试:`not_applied` 后须重新 `read()`;`unknown` 不由编排层重试。
    * 注入点:`before_commit`、`commit_request_lost`、`commit_response_lost`、`commit_delayed`、`after_commit`。
    */
-  commit(head: Head, next: Pointer, proof: VerifiedRelease): Promise<CommitResponse>;
+  commit(head: H, next: Pointer, proof: VerifiedRelease): Promise<CommitResponse>;
 }
 
 /** `D` = 后端诊断部分(对象存储不伪造本地文件状态)。 */
-export interface PublishTarget<D = unknown> {
+export interface PublishTarget<D = unknown, H extends Head = Head> {
   /**
    * 收拾上一进程的残局。无前置条件;失败可能留下部分清理过的现场;可重入、可重试。
    */
@@ -73,5 +80,70 @@ export interface PublishTarget<D = unknown> {
    * 注入点:`before_verify`。
    */
   verify(releaseId: string, expected: ReleaseJson): Promise<VerifiedRelease>;
-  readonly pointer: ConditionalPointer;
+  readonly pointer: ConditionalPointer<H>;
 }
+
+// ---------------------------------------------------------------------------------------------
+// 远端端口(§20.1 / §20.3 / §20.4 / §20.6 / I9)。实现:ssh(6a3)、对象存储(6b1);6a2 只有测试里的内存假件。
+// ---------------------------------------------------------------------------------------------
+
+/** 远端存放的读头视图(不带条件令牌):`pull`、只读读者、分配器用。 */
+export type HeadView = { readonly pointer: Pointer | null; readonly history: readonly Anchor[] };
+
+/** 远端发布目标:条件指针返回 `RemoteHead`;`targetId` 是稳定的目标身份(证明、镜像来源记录都绑它)。 */
+export interface RemotePublishTarget<D = unknown> extends PublishTarget<D, RemoteHead> {
+  readonly targetId: string;
+}
+
+/**
+ * 只读源(§20.1):无任何写方法;`pull` 与(6b2)Worker 只依赖它。
+ *  - `readHead()`:读一次 `{指针, 历史}`;结构由调用方用公共校验核对。指针缺失而存放端有「曾提交」证据 -> `E_STORE_CORRUPT`。
+ *  - `get(id, path)`:版本前缀下一个对象的字节;不存在 -> `E_RELEASE_GONE`。
+ *  - `list(id)`:版本前缀下全部相对路径(诊断与核验用)。
+ * 均无残留、可重试;传输失败 -> `E_BACKEND_IO`。注入点 `during_pull`。
+ */
+export interface ReleaseSource {
+  readonly targetId: string;
+  readHead(): Promise<HeadView>;
+  get(releaseId: string, path: string): Promise<Uint8Array>;
+  list(releaseId: string): Promise<readonly string[]>;
+}
+
+/**
+ * 版本端的归属与初始化记录(I9)。发布者与 `pull` 只读版本端的这两项(不需要授权桶权限)。
+ * `owner` 为原始字节(形状由公共编排核对);`nonEmpty` = 存放端有 `owner` 之外的任何对象。只读,可重试。
+ */
+export interface RemoteInitReader {
+  readInit(): Promise<{
+    readonly owner: Uint8Array | null;
+    readonly ready: boolean;
+    readonly nonEmpty: boolean;
+  }>;
+}
+
+/**
+ * 远端分配记录(§20.3)的条件读写:`{v:1, generation_last, revisions:{"<gen>": last}}` 规范 JSON。
+ *  - `read()`:记录字节(缺失为 null)与本实例签发的条件令牌;
+ *  - `write(cond, bytes)`:条件写;`applied` / `not_applied` / `unknown`(响应丢失,号码作废)。没有无条件写。
+ * 注入点 `during_alloc`。
+ */
+export interface RemoteAllocStore {
+  read(): Promise<{ readonly record: Uint8Array | null; readonly cond: CondToken }>;
+  write(cond: CondToken, bytes: Uint8Array): Promise<CommitResponse>;
+}
+
+/** 一个远端后端在组合根给出的全部端口。`credentialsPresent` 只看凭证变量是否就绪,不连接。 */
+export type RemoteBackend<D = unknown> = {
+  readonly kind: 'ssh' | 'cloudflare';
+  readonly target: RemotePublishTarget<D>;
+  readonly source: ReleaseSource;
+  readonly init: RemoteInitReader;
+  readonly alloc: RemoteAllocStore;
+  /** 审批目的地(§20.9):`adapter` = 后端名,`endpoint` = ssh://… 或 https origin + /<桶>,`account`。 */
+  readonly destination: {
+    readonly adapter: string;
+    readonly endpoint: string;
+    readonly account: string;
+  };
+  credentialsPresent(): boolean;
+};

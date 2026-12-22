@@ -1,6 +1,6 @@
 import type { Approval } from '../config/types.js';
 import { KwError } from '../ports/errors.js';
-import { normalizeEndpoint } from '../util/endpoint.js';
+import { normalizeEndpoint, normalizeStorageEndpoint } from '../util/endpoint.js';
 
 export type Destination = { adapter: string; endpoint: string; account: string };
 export type Purpose = Approval['purpose'];
@@ -61,4 +61,34 @@ export function assertApproved(
 ): void {
   const r = checkApproval(approvals, dest, categories, purpose, now);
   if (!r.ok) throw new KwError(r.code, { purpose });
+}
+
+/**
+ * KW6 §20.9 存放审批:**先**按配置里该后端的 `approval_id` 取出唯一记录,**再**只对这一条做 §1.5 判定
+ * (不先任意匹配再看编号;两条同目的地记录换序结果不变)。没有该编号(或编号不唯一)-> `E_APPROVAL_MISSING`;
+ * 用途不是 `storage`、后端名 / 目的地 / 账号不符、类别不覆盖、已过期 -> `E_APPROVAL_DESTINATION`。
+ * 目的地按 `normalizeStorageEndpoint` 比较(ssh:// 与 https origin + /桶)。纯函数。
+ */
+export function checkStorageApproval(
+  approvals: readonly Approval[],
+  approvalId: string,
+  dest: Destination,
+  categories: readonly string[],
+  now: Date,
+): ApprovalResult {
+  // MUTATION-ANCHOR: M-APPR-ID-BOUND
+  const hits = approvals.filter((a) => a.id === approvalId);
+  const a = hits.length === 1 ? hits[0] : undefined;
+  if (a === undefined) return { ok: false, code: 'E_APPROVAL_MISSING' };
+  const deny = { ok: false, code: 'E_APPROVAL_DESTINATION' } as const;
+  // MUTATION-ANCHOR: M-APPR-PURPOSE
+  if (a.purpose !== 'storage') return deny;
+  if (a.adapter !== dest.adapter || a.account !== dest.account) return deny;
+  const want = normalizeStorageEndpoint(dest.endpoint);
+  const have = normalizeStorageEndpoint(a.endpoint);
+  if (want === null || have === null || want !== have) return deny;
+  // MUTATION-ANCHOR: M-APPR-CATEGORIES
+  if (!categories.every((c) => a.categories.includes(c))) return deny;
+  if (!(now.getTime() < Date.parse(a.expires_at))) return deny;
+  return { ok: true, approval_id: a.id };
 }
