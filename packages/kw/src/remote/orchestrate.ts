@@ -1,7 +1,8 @@
 /**
  * KW6 远端公共编排(6a2):ssh 与对象存储共用。只依赖端口(`ports/remote.ts`)与纯判定(`remote/resolve.ts`);
  * 具体后端在组合根注入。发布状态机仍是 `publish/orchestrate.ts` 那一份,这里只注入:
- *  - 准入(PRECHECK ⑥):开门表 → 真语料(配置 / 快照)→ 存放审批 → 凭证 → 归属与类别(§20.0 / §20.8 / §20.9 / I9);
+ *  - 准入(PRECHECK ⑥):开门表 → 真语料(配置 / 快照)→ 存放审批 → 凭证 → I8 版本大小 → 归属与类别 → I8 历史
+ *    (§20.0 / §20.8 / §20.9 / I9 / I8);
  *  - 提交策略 `base_bound`(§20.1 I6)与提交不确定的粘性判定(§20.7)。
  * 构建侧的钩子(连接前的闸 + 镜像同步)也在这里组装,管线只看到两个方法。
  */
@@ -18,7 +19,14 @@ import type { TargetPublisher } from '../publish/orchestrate.js';
 import type { PublishBudget, PublishRequest } from '../publish/types.js';
 import { pullMirror } from './pull.js';
 import type { PullDeps, PullResult } from './pull.js';
-import { assertHeadShape, baseCheck, checkInit, resolveUncertain } from './resolve.js';
+import {
+  assertHeadShape,
+  baseCheck,
+  checkHistoryRoom,
+  checkInit,
+  checkReleaseSize,
+  resolveUncertain,
+} from './resolve.js';
 import type { CorpusClass } from './resolve.js';
 
 /** 重发同一 expect / next / base 的上限(§20.7)。 */
@@ -93,11 +101,17 @@ function admitOf<D>(d: RemoteDeps<D>) {
     if (!manifest.sources.every((s) => d.cfg.allowCategories.includes(s.category)))
       throw new KwError('E_APPROVAL_DESTINATION', { purpose: 'storage', reason: 'categories' });
     if (req.base === undefined) throw new KwError('E_INTERNAL', { reason: 'base' });
+    // I8 版本大小:在任何远端调用与上传之前(纯判定,零连接);后端与假件都不替这里做
+    // MUTATION-ANCHOR: M-RS-I8-BEFORE-UPLOAD
+    checkReleaseSize(req.rendered.files);
     checkInit(await d.backend.init.readInit(), {
       project: d.cfg.project.name,
       corpusClass: d.cfg.project.corpus,
       backend: d.backend.kind,
     });
+    // I8 历史:已满则在上传之前拒(提交处再核一次)
+    // MUTATION-ANCHOR: M-RS-I8-HISTORY-ADMIT
+    checkHistoryRoom(assertHeadShape(await d.backend.source.readHead()));
   };
 }
 
@@ -118,6 +132,9 @@ function baseBound<D>(d: RemoteDeps<D>): CommitStrategy<RemoteHead> {
     const view = assertHeadShape(head);
     const pre = baseCheck(base, view, next);
     if (pre !== 'ok') return { kind: 'stale', reason: pre };
+    // I8 历史:提交处再核(准入之后到提交之间别的机器可能已写满)
+    // MUTATION-ANCHOR: M-RS-I8-HISTORY-COMMIT
+    checkHistoryRoom(view);
     const pointer: Pointer = { ...next, commit_seq: view.history.length + 1 };
     // MUTATION-ANCHOR: M-APPR-BEFORE-COMMIT
     g.approval();
@@ -244,6 +261,9 @@ export function createRemoteBuildHooks<D>(d: RemotePullDeps<D>): RemoteBuildHook
       g.beforeConnect(manifest ?? undefined);
       // MUTATION-ANCHOR: M-RS-MIRROR-BEFORE-BUILD
       await pull();
+      // I8 历史已满:在分配代际 / 修订号之前拒,零模型调用
+      // MUTATION-ANCHOR: M-RS-I8-HISTORY-PREPARE
+      checkHistoryRoom(assertHeadShape(await d.backend.source.readHead()));
     },
     async afterPublish() {
       try {

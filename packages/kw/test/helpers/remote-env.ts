@@ -80,7 +80,7 @@ export function remoteEnv(o: RemoteEnvOpts = {}) {
       gen: number,
       rev: number,
       base: Anchor | null | undefined,
-      extra: { salt?: string; id?: string } = {},
+      extra: { salt?: string; id?: string; extra?: Record<string, string> } = {},
     ): Promise<PublishRequest> {
       const r = await e.req(gen, rev, extra);
       return { ...r, backend: 'ssh', ...(base === undefined ? {} : { base }) };

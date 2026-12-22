@@ -186,7 +186,7 @@ describe('远端构建全链路(测试装配开门)', () => {
   it('rebuild:旧快照清单在分配修订号之前交给闸(真语料旧快照由闸拒,见 gates.test.ts)', async () => {
     const mem = new RemoteMem();
     const a = await machine(mem);
-    const snap = await sourceReaderOf(a.e.host, true).freeze(a.cfg, 1);
+    const snap = await sourceReaderOf(a.e.host, false).freeze(a.cfg, 1);
     const stop = new KwError('E_INTERNAL', { reason: 'test_stop' });
     const deps: PipelineDeps = {
       ...a.deps,

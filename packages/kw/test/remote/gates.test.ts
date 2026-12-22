@@ -13,7 +13,7 @@ import {
   normalizeStorageEndpoint,
   splitEndpoint,
 } from '../../src/util/endpoint.js';
-import { cliEnv } from '../helpers/cli-env.js';
+import { CONFIG, cliEnv } from '../helpers/cli-env.js';
 import { remoteEnv } from '../helpers/remote-env.js';
 import { MEM_ACCOUNT, MEM_ENDPOINT, RemoteMem, storageApproval } from '../helpers/remote-mem.js';
 
@@ -70,7 +70,7 @@ describe('§20.0 开门表', () => {
     });
     const e = cliEnv();
     expect((await e.run(['init', '--name', 'demo', '--fixture'])).code).toBe(0);
-    const r = await e.run(['pull']);
+    const r = await e.run(['pull', '--config', CONFIG]);
     expect(r.code).toBe(3);
     expect(r.err).toContain('E_REFUSED');
   });

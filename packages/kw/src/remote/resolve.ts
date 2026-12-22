@@ -115,6 +115,47 @@ export function historyHighWater(view: HeadView): Key | null {
   return last === undefined ? null : keyOf(last);
 }
 
+/** I8(§20.1):远端版本与历史的大小上限。各后端共用,假件与真后端都不替公共编排做这道检查。 */
+export const REMOTE_LIMITS = Object.freeze({
+  fileBytes: 16 * 1024 * 1024,
+  releaseFiles: 20000,
+  releaseBytes: 512 * 1024 * 1024,
+  history: 1000,
+});
+
+const capability = (reason: 'too_large' | 'history_full', what?: string): KwError =>
+  new KwError('E_BACKEND_CAPABILITY', what === undefined ? { reason } : { reason, limit: what });
+
+/**
+ * I8 版本大小(上传前):待上传的全部对象(含 `RELEASE.json`)逐个 ≤ 16 MiB,个数 ≤ 20000,合计 ≤ 512 MiB。
+ * 超限 -> `E_BACKEND_CAPABILITY{reason:'too_large'}`。只看字节长度,不读内容。
+ */
+export function checkReleaseSize(
+  files: readonly { readonly bytes: { readonly length: number } }[],
+): void {
+  // MUTATION-ANCHOR: M-RS-I8-FILES
+  if (files.length > REMOTE_LIMITS.releaseFiles) throw capability('too_large', 'files');
+  let total = 0;
+  for (const f of files) {
+    const n = f.bytes.length;
+    // MUTATION-ANCHOR: M-RS-I8-FILE-BYTES
+    if (!Number.isSafeInteger(n) || n < 0 || n > REMOTE_LIMITS.fileBytes)
+      throw capability('too_large', 'file_bytes');
+    total += n;
+  }
+  // MUTATION-ANCHOR: M-RS-I8-RELEASE-BYTES
+  if (total > REMOTE_LIMITS.releaseBytes) throw capability('too_large', 'release_bytes');
+}
+
+/**
+ * I8 历史上限:再提交一次后的历史长度须 ≤ 1000(第 1000 次可提交;已有 1000 条即拒)。
+ * 分配之前、上传之前、提交处各核一次;超限 -> `E_BACKEND_CAPABILITY{reason:'history_full'}`。
+ */
+export function checkHistoryRoom(view: HeadView): void {
+  // MUTATION-ANCHOR: M-RS-I8-HISTORY
+  if (view.history.length >= REMOTE_LIMITS.history) throw capability('history_full');
+}
+
 export type BaseVerdict = 'ok' | 'base_moved' | 'stale_key';
 
 /**
