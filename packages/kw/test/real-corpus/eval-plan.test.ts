@@ -256,6 +256,7 @@ describe('eval 估算报告字节与 build 报告字节不变', () => {
       wire_version: 'wire-v1',
       models: { extract: 'model-e', verify: 'model-v' },
       prompt_versions: { extract: 'pe-1', verify: 'pv-1' },
+      templates_sha256: { extract: 'e'.repeat(64), verify: 'f'.repeat(64) },
       chunker_version: 'chunker-1',
       output_caps: { extract: 512, verify: 256 },
       retry_max_attempts: 3,

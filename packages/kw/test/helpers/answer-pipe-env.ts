@@ -8,7 +8,7 @@ import type { AnswerSender } from '../../src/eval/arms-model.js';
 import type { WikiView } from '../../src/eval/answerer.js';
 import type { Arm } from '../../src/eval/arms.js';
 import { createAnswerSender } from '../../src/model/answer-send.js';
-import { EXTRACT_SYSTEM } from '../../src/model/extract.js';
+import { EXTRACT_SYSTEM } from './extract-system.js';
 import { JUDGE_SYSTEM } from '../../src/model/judge.js';
 import { createModelPipeline } from '../../src/model/pipeline.js';
 import { createProvenance } from '../../src/model/provenance.js';

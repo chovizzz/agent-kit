@@ -1,4 +1,4 @@
-import { EXTRACT_SYSTEM } from '../../src/model/extract.js';
+import { EXTRACT_SYSTEM } from './extract-system.js';
 import { JUDGE_SYSTEM } from '../../src/model/judge.js';
 import { createProvenance } from '../../src/model/provenance.js';
 import type { ChunkFacts, Provenance } from '../../src/model/provenance.js';
