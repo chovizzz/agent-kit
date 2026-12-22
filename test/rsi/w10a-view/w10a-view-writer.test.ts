@@ -156,7 +156,11 @@ describe('A 生产装配:worker 一轮写出视图', () => {
     'w10a_view_written_0600_and_matches_authoritative_records',
     async () => {
       const e = await makeRepoWorld('w10a-view-');
-      const kept = rec('rejected', { id: 'ra_0000000000aa' });
+      // 终态记录必须带进入该终态的转移,否则汇总按 history_incomplete 拒绝产出视图
+      const kept = rec('rejected', {
+        id: 'ra_0000000000aa',
+        transitions: [entry(1), entry(2, 'rejected', '2026-11-05T00:00:00Z')],
+      });
       await seedRecords(e, [kept], '2');
       expect(await exists(viewFile(e.w.s.rsi)), '前置:跑之前没有视图').toBe(false);
       const personal = assembleWorkerPersonal({ phase: 1, wired: CAPS });
