@@ -120,7 +120,7 @@ async function assertTrusted(d: GatewayDeps): Promise<void> {
 
 /**
  * 旗标给出的取值里,配置尚缺的那些(写入位置与值)。值会进配置文件,故先核形状,
- * 并拒绝与当前端点 / 凭据取值重合的参数(误粘);这两类检查先于「已有不同值」。
+ * 并拒绝包含当前端点 / 凭据取值的参数(误粘);这两类检查先于「已有不同值」。
  */
 function missingValues(
   d: GatewayDeps,
@@ -288,7 +288,7 @@ const CONFIG_MANUAL: Readonly<Record<string, string>> = {
   adapter_not_supported: 'model.adapter 须为 gateway 或 claude-api。',
   field_differs: 'kw.yaml 里已有不同的取值:手动修改该字段,或去掉对应旗标后重跑。',
   value_refused:
-    '--account 或模型名旗标的取值不合形状,或与端点 / 凭据的当前取值重合:只传账号标识与模型名。',
+    '--account 或模型名旗标的取值不合形状,或包含端点 / 凭据的当前取值:只传账号标识与模型名。',
   e_config_half:
     'model 段缺字段时用 --account、--extract-model、--verify-model、--curate-model 补齐后重跑;其余缺项按文档手动写入。',
   env_name_refused:

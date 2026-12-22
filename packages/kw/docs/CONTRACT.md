@@ -2566,7 +2566,7 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 
 **6c 增补(步骤框架与 `setup gateway`)**:
 
-- `setup gateway` 可经旗标补齐 `model` 段:`--endpoint-env`、`--api-key-env`(只写变量名),`--account`、`--extract-model`、`--verify-model`、`--curate-model`、`--answer-model`。只补缺:配置里已有且不同 → `conflict`(`reason:'field_differs'`),零写;相同 → 不写。取值不合形状或与端点 / 凭据当前取值重合 → `reason:'value_refused'`,零写、不回显。补齐后整份配置仍须通过校验,否则一字不写。语料根与 `egress.real_corpus` 不代填。
+- `setup gateway` 可经旗标补齐 `model` 段:`--endpoint-env`、`--api-key-env`(只写变量名),`--account`、`--extract-model`、`--verify-model`、`--curate-model`、`--answer-model`。只补缺:配置里已有且不同 → `conflict`(`reason:'field_differs'`),零写;相同 → 不写。取值不合形状或包含端点 / 凭据当前取值 → `reason:'value_refused'`,零写、不回显。补齐后整份配置仍须通过校验,否则一字不写。语料根与 `egress.real_corpus` 不代填。
 - 步骤号与文档锚点见 `SETUP-gateway.md`;M-SETUP-DOC-SYNC 要求代码与文档的步骤号、锚点集合相等。
 - 增补锚点:M-SETUP-ENDPOINT-NAME、M-SETUP-CONFIG-TRUSTED、M-SETUP-ANCESTOR-RESOLVED、M-SETUP-NO-OVERWRITE、M-SETUP-VALUE-REFUSED、M-SETUP-VALUE-NO-OVERWRITE、M-SETUP-NEXT-SIZE、M-SETUP-TMP-OWNED、M-SETUP-CONCURRENT-EDIT、M-SETUP-ATOMIC-REPLACE、M-SETUP-HTTPS-ONLY、M-SETUP-CHECK-THROW、M-SETUP-MODEL-EXISTS、M-SETUP-MODEL-SHAPE、M-SETUP-DOC-SYNC。
 
