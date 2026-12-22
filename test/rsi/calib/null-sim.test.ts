@@ -1,6 +1,6 @@
 /**
  * V1.5 块 e:无效果模拟的构造与口径(R21-7.12、R21-25.6 / 25.7)。合成数据、固定种子。
- * 置换 99 次(接缝,只为省时;判据常量全取契约值)。误生效率在 null-sim-rate.test.ts,检出率与否决在 null-sim-power.test.ts。
+ * 置换 99 次(接缝,只为省时;判据常量全取契约值)。误生效率在 null-sim-rate.test.ts,检出率在 null-sim-power.test.ts,否决路径在 null-sim-veto.test.ts。
  * 变异锚点:null_sim_always_reject、null_sim_labels_effect_as_null。
  */
 import * as fc from 'fast-check';
@@ -139,7 +139,8 @@ describe('分片与整跑', () => {
   const run = (reps: number, firstRep: number) =>
     estimateAdoptRate({
       source: generatedSource(HALF_SPEC),
-      seed: 'null-sim:shard',
+      // 与下面 detectionRate 同一组种子与规格(那里断言有生效者,所以这里比的不是两个空列表)
+      seed: 'null-sim:detect',
       reps,
       firstRep,
       c4Bytes: 500,
