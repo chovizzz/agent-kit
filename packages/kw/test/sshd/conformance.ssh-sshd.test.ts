@@ -28,7 +28,7 @@ afterAll(() => {
 describePublishConformance({
   name: 'ssh-sshd',
   strategy: 'base_bound',
-  backend: 'ssh',
+  family: 'ssh',
   timeoutMs: 4 * 3_600_000,
   create: async (onReach) => {
     for (const b of opened.splice(0).reverse()) b.close();

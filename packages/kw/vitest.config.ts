@@ -1,6 +1,12 @@
 import { defineConfig } from 'vitest/config';
 
 /**
+ * 耗时用例(FM08 经 HTTP 跑 1000 个随机序列,数分钟):缺省 `vitest run` 不跑,
+ * 由 `vitest.object-emulated.config.ts`(`test:object-emulated`)单独跑,CI 为它开独立 job `kw-object-emulated`。
+ */
+export const OBJECT_EMULATED = 'test/net/object-emulated.test.ts';
+
+/**
  * 两个 project(KW2 裁定 3):
  * - offline(默认):严格断网,现有全部用例;排除 test/net/** 与 test/sshd/**(重型,只由 test/sshd/run.sh 经 vitest.sshd.config.ts 跑)。
  * - net:只含 test/net/**,装 loopback-net(只放行回环 IP 字面量的连接 / 监听,dns / 子进程 / fetch 仍打桩)。
@@ -26,7 +32,7 @@ export default defineConfig({
         test: {
           name: 'net',
           include: ['test/net/**/*.test.ts'],
-          exclude: ['test/fixtures/**', 'node_modules/**'],
+          exclude: ['test/fixtures/**', 'node_modules/**', OBJECT_EMULATED],
           setupFiles: ['test/setup/loopback-net.ts', 'test/setup/fault-hooks.ts'],
         },
       },

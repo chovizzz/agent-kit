@@ -593,3 +593,97 @@ async function run(i: ScanSurfacesInput): Promise<ScanResult> {
     counters: ctx.counters,
   };
 }
+
+// ------------------------------------------------------------------------------------------------
+// 内存字节扫描(CONTRACT §20.13 第 6 条:上传前扫描「将要上传的同一批内存字节」,不落新副本)
+// ------------------------------------------------------------------------------------------------
+
+/** 一个待扫的内存对象:`name` 是它的相对路径(路径名同样过扫描),`bytes` 是内容。 */
+export type MemoryItem = { readonly name: string; readonly bytes: Uint8Array };
+
+/** 命中:`where` 区分内容 / 路径名 / 附加名;`index` 是在各自输入数组里的下标。不带正文。 */
+export type MemoryHit = {
+  readonly where: 'content' | 'name' | 'label';
+  readonly index: number;
+  readonly rule_id: string;
+  readonly offset: number;
+};
+
+export type MemoryScanResult = {
+  readonly hits: readonly MemoryHit[];
+  /** 实际扫过的对象 `(name, sha256)`,与输入顺序一致;调用方据此做覆盖对账并绑定签发物。 */
+  readonly scanned: ReadonlyArray<{ readonly name: string; readonly sha256: string }>;
+};
+
+/**
+ * 对内存里的一批对象跑扫描核心(规则档 `words+builtin`:词 + 通用规则):逐个内容、逐个路径名、逐个附加名(项目名等)。
+ * 先把输入的名字与字节复制一份,扫描与摘要都用这份副本(调用方在扫描中改原数组不影响结论)。
+ * 容器魔数按可写面口径失败(`container`)。词表只认 `loadWordSources` / 标记词表签发的句柄(`words_missing`)。
+ */
+export function scanMemory(i: {
+  readonly vocab: LeakVocabulary;
+  readonly items: readonly MemoryItem[];
+  readonly labels?: readonly string[];
+  readonly limits?: Partial<ScanLimits>;
+}): MemoryScanResult {
+  try {
+    const words = compiledOf(i.vocab);
+    if (words === undefined) throw leakFail('words_missing');
+    const limits = effectiveLimits(i.limits);
+    const src = i.items as unknown;
+    if (!Array.isArray(src)) throw leakFail('internal');
+    const n = (src as { length: number }).length;
+    if (!Number.isSafeInteger(n) || n < 0 || n > limits.files) throw leakFail('limit');
+    const items: Array<{ name: string; bytes: Buffer }> = [];
+    let total = 0;
+    for (let k = 0; k < n; k++) {
+      const it = (src as unknown[])[k] as { name?: unknown; bytes?: unknown } | null;
+      if (typeof it !== 'object' || it === null) throw leakFail('internal');
+      const name = it.name;
+      const bytes = it.bytes;
+      if (typeof name !== 'string' || !(bytes instanceof Uint8Array)) throw leakFail('internal');
+      if (bytes.length > limits.fileBytes) throw leakFail('limit');
+      total += bytes.length;
+      if (total > limits.totalBytes) throw leakFail('limit');
+      items.push({ name, bytes: Buffer.from(bytes) });
+    }
+    const labelsIn = i.labels ?? [];
+    if (!Array.isArray(labelsIn)) throw leakFail('internal');
+    const labels = labelsIn.map((l) => {
+      if (typeof l !== 'string') throw leakFail('internal');
+      return l;
+    });
+    const matcher = words.matcher();
+    const hits: MemoryHit[] = [];
+    const add = (h: MemoryHit): void => {
+      hits.push(h);
+      if (hits.length >= limits.hits) throw leakFail('limit');
+    };
+    const scanName = (where: 'name' | 'label', index: number, text: string): void => {
+      if (text.length === 0) return;
+      const s = matcher.stream(
+        (id) => add({ where, index, rule_id: `path:${id}`, offset: 0 }),
+        true,
+      );
+      s.feed(Buffer.from(text, 'utf8'));
+      s.end();
+    };
+    const scanned: Array<{ name: string; sha256: string }> = [];
+    items.forEach((it, index) => {
+      // MUTATION-ANCHOR: M-RC-SCAN-PATHS(路径名与附加名同样过扫描:只扫内容即漏掉路径名里的敏感词)
+      scanName('name', index, it.name);
+      if (hasContainerMagic(it.bytes.subarray(0, 4))) throw leakFail('container');
+      const s = matcher.stream(
+        (id, offset) => add({ where: 'content', index, rule_id: id, offset }),
+        true,
+      );
+      s.feed(it.bytes);
+      s.end();
+      scanned.push({ name: it.name, sha256: createHash('sha256').update(it.bytes).digest('hex') });
+    });
+    labels.forEach((l, index) => scanName('label', index, l));
+    return Object.freeze({ hits: Object.freeze(hits), scanned: Object.freeze(scanned) });
+  } catch (e) {
+    throw toLeakFail(e);
+  }
+}

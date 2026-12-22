@@ -31,7 +31,7 @@ afterAll(() => {
 describePublishConformance({
   name: 'ssh-loopback',
   strategy: 'base_bound',
-  backend: 'ssh',
+  family: 'ssh',
   timeoutMs: 3_600_000,
   create: async (onReach) => {
     // 上一个 bench 的会话全部结束(远端进程随 stdin 关闭退出)

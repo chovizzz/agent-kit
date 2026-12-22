@@ -3,6 +3,12 @@
   "compilerOptions": {
     "rootDir": "."
   },
-  "include": ["src/**/*.ts", "test/**/*.ts", "vitest.config.ts", "vitest.sshd.config.ts"],
+  "include": [
+    "src/**/*.ts",
+    "test/**/*.ts",
+    "vitest.config.ts",
+    "vitest.sshd.config.ts",
+    "vitest.object-emulated.config.ts"
+  ],
   "exclude": ["node_modules", "dist", "test/fixtures"]
 }
