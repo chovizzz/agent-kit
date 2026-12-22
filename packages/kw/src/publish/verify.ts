@@ -1,44 +1,12 @@
 import { readSmallFile } from '../fs/util.js';
 import { KwError } from '../ports/errors.js';
 import type { FsPort } from '../ports/fs.js';
-import type { RenderedRelease, ReleaseJson } from '../render/types.js';
+import type { ReleaseJson } from '../render/types.js';
 import { canonicalJson, sha256Hex, utf8 } from '../util/hash.js';
-import { isSafeRelPath, parseReleaseJson, recomputeReleaseSha } from './release-json.js';
+import { parseReleaseJson, recomputeReleaseSha } from './release-json.js';
 import type { VerifiedRelease } from './types.js';
 
 const tampered = (reason: string): KwError => new KwError('E_RELEASE_TAMPERED', { reason });
-const inconsistent = (reason: string): KwError => new KwError('E_RENDER_INCONSISTENT', { reason });
-
-/** PRECHECK ④:渲染产物自洽(RELEASE.json.files 与待写文件集合恰好相同、摘要与字节数复算相等、自身摘要复算相等)。 */
-export function checkRendered(r: RenderedRelease): void {
-  const byPath = new Map<string, Uint8Array>();
-  for (const f of r.files) {
-    if (!isSafeRelPath(f.path) || byPath.has(f.path)) throw inconsistent('path');
-    byPath.set(f.path, f.bytes);
-  }
-  const relBytes = byPath.get('RELEASE.json');
-  if (relBytes === undefined) throw inconsistent('no_release_json');
-  const dirs = new Set<string>();
-  for (const p of byPath.keys()) {
-    const parts = p.split('/');
-    for (let i = 1; i < parts.length; i++) dirs.add(parts.slice(0, i).join('/'));
-  }
-  for (const p of byPath.keys()) if (dirs.has(p)) throw inconsistent('file_dir_clash');
-  const rel = r.release;
-  const listed = new Set(rel.files.map((f) => f.path));
-  if (listed.size !== rel.files.length || listed.has('RELEASE.json'))
-    throw inconsistent('files_dup');
-  if (listed.size + 1 !== byPath.size) throw inconsistent('file_set');
-  for (const e of rel.files) {
-    const b = byPath.get(e.path);
-    if (b === undefined) throw inconsistent('file_missing');
-    if (b.length !== e.bytes || sha256Hex(b) !== e.sha256) throw inconsistent('file_digest');
-  }
-  if (recomputeReleaseSha(rel) !== rel.release_sha256) throw inconsistent('release_sha256');
-  if (new TextDecoder().decode(relBytes) !== canonicalJson(rel))
-    throw inconsistent('release_json_bytes');
-}
-
 async function walk(
   fs: FsPort,
   root: string,
