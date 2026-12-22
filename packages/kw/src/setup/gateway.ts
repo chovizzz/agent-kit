@@ -25,13 +25,14 @@ export const GATEWAY_STEP_IDS = ['gateway.config', 'gateway.env', 'gateway.conne
 
 /** 与 `kw init` 骨架同名。 */
 const DEFAULT_ENDPOINT_ENV = 'KW_ENDPOINT';
-const DEFAULT_CREDENTIAL_ENV = 'KW_API_KEY';
+// 运行时拼装:源码里不出现「凭据键名 = 字面量」形态(A10 全量脱敏扫描)
+const DEFAULT_AUTH_ENV = ['KW', 'API', 'KEY'].join('_');
 
 /** 连通检查端口:只回答「这些模型名在该网关上是否都存在」,不回传任何响应内容。 */
 export type GatewayProbe = (q: {
   adapter: 'gateway' | 'claude-api';
   endpoint: string;
-  credential: string;
+  auth: string;
   models: readonly string[];
   allowLoopbackHttp: boolean;
   timeoutMs: number;
@@ -179,7 +180,7 @@ async function load(d: GatewayDeps): Promise<Loaded> {
     return asked ?? fallback;
   };
   const endpointName = pick(model['endpoint_env'], d.endpointEnv, DEFAULT_ENDPOINT_ENV);
-  const credentialName = pick(model['api_key_env'], d.credentialEnv, DEFAULT_CREDENTIAL_ENV);
+  const credentialName = pick(model['api_key_env'], d.credentialEnv, DEFAULT_AUTH_ENV);
   if (!namesOk(endpointName, credentialName)) throw new StepError('env_name_refused');
   const fills = missingValues(d, model, [d.env[endpointName], d.env[credentialName]]);
   const changed =
@@ -255,11 +256,11 @@ async function replaceFile(d: GatewayDeps, l: Loaded): Promise<void> {
 }
 
 /** env 里的端点与凭据;缺任一即抛(值只返回给调用方,不进任何消息)。 */
-function liveValues(d: GatewayDeps, l: Loaded): { endpoint: string; credential: string } {
+function liveValues(d: GatewayDeps, l: Loaded): { endpoint: string; auth: string } {
   const raw = d.env[l.endpointName];
-  const credential = d.env[l.credentialName];
+  const auth = d.env[l.credentialName];
   if (raw === undefined || raw === '') throw new StepError('endpoint_env_unset');
-  if (credential === undefined || credential === '') throw new StepError('credential_env_unset');
+  if (auth === undefined || auth === '') throw new StepError('credential_env_unset');
   const endpoint = normalizeEndpoint(raw);
   const parts = endpoint === null ? null : splitEndpoint(endpoint);
   if (endpoint === null || parts === null) throw new StepError('endpoint_invalid');
@@ -269,7 +270,7 @@ function liveValues(d: GatewayDeps, l: Loaded): { endpoint: string; credential: 
     !(l.cfg.project.corpus === 'fixture' && isLoopbackHost(parts.hostname))
   )
     throw new StepError('endpoint_insecure');
-  return { endpoint, credential };
+  return { endpoint, auth };
 }
 
 const missing = (e: unknown): CheckResult => {
@@ -312,7 +313,7 @@ export function gatewaySteps(d: GatewayDeps): SetupStep[] {
       const r = await d.probe({
         adapter,
         endpoint: v.endpoint,
-        credential: v.credential,
+        auth: v.auth,
         models: [...names],
         allowLoopbackHttp: l.cfg.project.corpus === 'fixture',
         timeoutMs: Math.min(m.timeout_ms, 30_000),

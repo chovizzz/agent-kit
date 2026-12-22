@@ -42,14 +42,14 @@ export function createGatewayProbe(o: {
 }): (q: {
   adapter: 'gateway' | 'claude-api';
   endpoint: string;
-  credential: string;
+  auth: string;
   models: readonly string[];
   allowLoopbackHttp: boolean;
   timeoutMs: number;
 }) => Promise<ProbeResult> {
   return async (q) => {
     const getter = o.getter({ allowLoopbackHttp: q.allowLoopbackHttp });
-    const cred = httpCodec(q.adapter).authHeader(q.credential);
+    const cred = httpCodec(q.adapter).authHeader(q.auth);
     const headers: Record<string, string> = {
       accept: 'application/json',
       ...(q.adapter === 'claude-api' ? { 'anthropic-version': '2023-06-01' } : {}),

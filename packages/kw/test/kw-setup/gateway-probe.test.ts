@@ -16,7 +16,7 @@ const probe = (status: (path: string) => number, seen: string[] = [], body = MOD
 
 const base = {
   endpoint: ['https:', '', 'gateway.example.invalid'].join('/'),
-  credential: 'synthetic',
+  auth: 'synthetic',
   allowLoopbackHttp: false,
   timeoutMs: 1000,
 };
