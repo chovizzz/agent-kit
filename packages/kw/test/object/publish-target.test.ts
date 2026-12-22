@@ -140,6 +140,9 @@ describe('版本前缀声明与上传', () => {
     for (const extra of [
       { 'ledger.jsonl': 'x' },
       { 'private/a.bin': 'x' },
+      // 首段 private(大小写不敏感)即使是合法页面名也不上传
+      { 'private/x.md': 'x' },
+      { 'Private/x.md': 'x' },
       { 'a/b/c/d/e.md': 'x' },
       { 'Index.md': 'x' },
     ] as Array<Record<string, string>>) {

@@ -1,6 +1,7 @@
 /**
  * KW6 §20.5 ssh 帧协议(`proto: 1`,开工前冻结;任何改动升 `proto`)。纯模块:帧编解码、操作表(封闭判别联合)、
- * 合法次序表、分段与发布产物路径文法(I4);零 IO。本机客户端(`ssh-transport.ts`)与远端助手(`server.ts`)共用这一份。
+ * 合法次序表、分段,发布产物路径文法(I4)复用 `publish/release-path.ts`;零 IO。
+ * 本机客户端(`ssh-transport.ts`)与远端助手(`server.ts`)共用这一份。
  *
  * 帧 = 4 字节大端头长 + JSON 头(≤ 64 KiB,对象,必带 `blen`)+ 二进制体(`blen` 字节,≤ 1 MiB)。
  *  - 请求头:`{op, id, blen, ...字段}`;`id` 是本会话严格递增的正整数;一次只有一个在途请求。
@@ -8,10 +9,10 @@
  *    `{t:'part', id, seq, last, sha256?}` 分段帧,`seq` 从 0 连续,末段带整段载荷的摘要。
  *  - 违反本表(未知操作或字段、超长、乱序、重复提交)→ 远端回一帧 `{t:'fatal', reason}` 后断开并清本会话暂存。
  */
-import { checkPageId } from '../mcp/ids.js';
 import { EXIT_CODE_OF, KwError } from '../ports/errors.js';
 import type { KwErrorCode } from '../ports/errors.js';
 import { isSafeId } from '../publish/layout.js';
+import { isReleasePath } from '../publish/release-path.js';
 import { sha256Hex } from '../util/hash.js';
 
 export const PROTO = 1;
@@ -129,20 +130,16 @@ export function isRemoteDirShape(dir: unknown): dir is string {
 }
 
 // ---------------------------------------------------------------------------------------------
-// 发布产物路径文法(I4;上传、远端接收共用)
+// 发布产物路径文法(I4;上传、远端接收共用,规则本体在 publish/release-path.ts)
 // ---------------------------------------------------------------------------------------------
 
 /**
- * I4:版本前缀下允许的对象路径 = §17.1 页面文法的 `.md`、`facts.json`、`contrib.json`、`RELEASE.json`。
- * 其余(快照、缓存、账本、日志、`private/` 下的文件)一律不是发布对象。
+ * I4:版本前缀下允许的对象路径。文法只有一份(`publish/release-path.ts`,对象后端与 `pull` 落盘共用);
+ * 这里只把线上收到的未知值收窄成字符串后交给它。
  */
 export function isReleaseObjectPath(p: unknown): p is string {
-  if (typeof p !== 'string') return false;
   // MUTATION-ANCHOR: M-RS-PATH-GRAMMAR
-  if (p === 'RELEASE.json' || p === 'facts.json' || p === 'contrib.json') return true;
-  // `private/` 永不是发布对象(折叠大小写后比较:大小写不敏感的文件系统上是同一目录)
-  if (p.split('/')[0]?.toLowerCase() === 'private') return false;
-  return checkPageId(p).ok;
+  return typeof p === 'string' && isReleasePath(p);
 }
 
 /**
