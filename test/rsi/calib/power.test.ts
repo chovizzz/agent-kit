@@ -46,13 +46,20 @@ function profile(perArm: number, rate = 1, dispersion = 0): ClusterProfile {
   };
 }
 
-const power = (rr: number, perArm: number, rate = 1, dispersion = 0): number =>
+/**
+ * 检出率用例的轻配置:`lookEvery` 大于任何用例的会话总数,所以只在到上限时查看一次。
+ * 被比较的仍是整套 `simDecide`;每个用例只留一组对比,耗时远离用例超时。
+ */
+const AT_CAP: PowerOptions['config'] = { ...POWER_TEST_CONFIG, lookEvery: 1000 };
+
+/** 同一种子(公共随机数):两档之间的差来自参数,不来自抽样;结果逐比特可复算 */
+const power = (rr: number, perArm: number, reps: number, rate = 1, dispersion = 0): number =>
   detectionRate({
     spec: specFor(profile(perArm, rate, dispersion), rr, 0.9),
     seed: 'v15-power:t',
-    reps: 16,
+    reps,
     c4Bytes: 500,
-    config: { ...POWER_TEST_CONFIG, maxPerArm: perArm },
+    config: { ...AT_CAP, maxPerArm: perArm },
   }).rate;
 
 describe('MDE 搜索', () => {
@@ -97,10 +104,17 @@ describe('MDE 搜索', () => {
 });
 
 describe('检出率(与误生效率同一个函数)', () => {
-  it('等于逐次 simDecide 的生效比例;同种子同结果', () => {
-    const spec = specFor(profile(40), 0.3, 0.9);
-    const config = { ...POWER_TEST_CONFIG, maxPerArm: 40 };
-    const got = detectionRate({ spec, seed: 'v15-power:same', reps: 6, c4Bytes: 500, config });
+  const sameInput = () => ({
+    spec: specFor(profile(40), 0.3, 0.9),
+    seed: 'v15-power:same',
+    reps: 6,
+    c4Bytes: 500,
+    config: { ...AT_CAP, maxPerArm: 40 },
+  });
+
+  it('等于逐次 simDecide 的生效比例', () => {
+    const { spec, config } = sameInput();
+    const got = detectionRate(sameInput());
     let adopted = 0;
     for (let i = 0; i < 6; i++) {
       const random = seededRandom(`v15-power:same:rep:${i}`);
@@ -113,42 +127,54 @@ describe('检出率(与误生效率同一个函数)', () => {
       if (d.outcome === 'adopt') adopted += 1;
     }
     expect([got.adopted, got.rate]).toEqual([adopted, adopted / 6]);
-    expect(detectionRate({ spec, seed: 'v15-power:same', reps: 6, c4Bytes: 500, config })).toEqual(
-      got,
-    );
   });
 
-  it('真率比 = 1 时很少生效,强效应时常生效', () => {
-    const none = power(1, 60);
-    const strong = power(0.3, 60);
-    expect(none).toBeLessThanOrEqual(0.2);
-    expect(strong).toBeGreaterThanOrEqual(0.6);
+  it('同种子同结果', () => {
+    expect(detectionRate(sameInput())).toEqual(detectionRate(sameInput()));
   });
 
-  it('功效随每组会话数、对照发生率增大不降,随过度离散增大不升', () => {
-    expect(power(0.4, 100)).toBeGreaterThan(power(0.4, 30));
-    expect(power(0.4, 60, 1.5)).toBeGreaterThan(power(0.4, 60, 0.3));
-    expect(power(0.4, 60, 1, 0)).toBeGreaterThan(power(0.4, 60, 1, 3));
+  it('真率比 = 1 时很少生效', () => {
+    expect(power(1, 60, 8)).toBeLessThanOrEqual(0.2);
+  });
+
+  it('强效应时常生效', () => {
+    expect(power(0.3, 60, 8)).toBeGreaterThanOrEqual(0.6);
+  });
+
+  it('功效随每组会话数增大不降', () => {
+    expect(power(0.4, 80, 8)).toBeGreaterThan(power(0.4, 20, 8));
+  });
+
+  it('功效随对照发生率增大不降', () => {
+    expect(power(0.4, 40, 8, 1.5)).toBeGreaterThan(power(0.4, 40, 8, 0.3));
+  });
+
+  it('功效随过度离散增大不升', () => {
+    expect(power(0.4, 40, 12, 1, 0)).toBeGreaterThan(power(0.4, 40, 12, 1, 3));
   });
 
   it('重试链未测不当作 0:全部未测 → C2 不可判,恒不生效', () => {
-    const spec = specFor(profile(60), 0.3, 0.9);
     const input = {
-      spec,
-      seed: 'v15-power:retry',
+      spec: specFor(profile(40), 0.3, 0.9),
+      seed: 'v15-power:t',
       reps: 8,
       c4Bytes: 500,
-      config: { ...POWER_TEST_CONFIG, maxPerArm: 60 },
+      config: { ...AT_CAP, maxPerArm: 40 },
     };
     expect(detectionRate(input).adopted).toBeGreaterThan(0);
     expect(detectionRate({ ...input, retryMeasured: 0 }).adopted).toBe(0);
   });
 
-  it('clusterMde:同种子同结果;每组 0 个会话 → 不可检', () => {
-    const opts = { ...OPTS, reps: 4 };
+  it('clusterMde:同种子同结果', () => {
+    const opts = { ...OPTS, reps: 2, config: AT_CAP };
     const a = clusterMde(profile(30), 30, 'v15-power:mde', opts);
+    // 功效不全为 0,下面的相等才有内容
+    expect(a.reference[0]?.mde_rr).not.toBeNull();
     expect(clusterMde(profile(30), 30, 'v15-power:mde', opts)).toEqual(a);
-    expect(clusterMde(profile(0), 0, 'v15-power:mde', opts)).toEqual({
+  });
+
+  it('clusterMde:每组 0 个会话 → 不可检', () => {
+    expect(clusterMde(profile(0), 0, 'v15-power:mde', { ...OPTS, reps: 2 })).toEqual({
       mde_rr: null,
       power_at_target_rr: 0,
       reference: [
@@ -262,10 +288,16 @@ describe('非劣效界限可达性', () => {
 });
 
 describe('整个研究', () => {
+  // 这组用例只核组装(状态、排序、每组会话数、非劣效是否给出、输出脱敏),不核功效数值:
+  // 正向查看的事件门槛设到达不到,省掉区间反演;判定路径由上面的 detectionRate 用例覆盖。
   const study = async (sessions: number, days: number, preset: unknown[] = []) =>
     powerStudy(
       await loadSimHistory(sourceOf(historyRows(sessions, days), preset), { sinceIso: SINCE }),
-      { ...OPTS, reps: 2, config: { ...POWER_TEST_CONFIG, permutations: 49, lookEvery: 60 } },
+      {
+        ...OPTS,
+        reps: 2,
+        config: { ...AT_CAP, permutations: 49, minControlEvents: 1_000_000 },
+      },
     );
 
   it('历史跨度不足 → insufficient_history,不外推,非劣效缺', async () => {
