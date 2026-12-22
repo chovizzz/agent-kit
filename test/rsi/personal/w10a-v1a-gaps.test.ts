@@ -361,6 +361,14 @@ describe('R21-13.2 周报行', () => {
     expect(await weekMarker(f, NOW_MS)).toBe(true);
     expect(isCountLine(await hint(f, 'pi', NOW_MS))).toBe(true);
     expect(isCountLine(await hint(f, 'claude', NOW_MS + 3_600_000))).toBe(true);
+    // 下周:worker 已重写视图(as_of 跟上),否则陈旧视图按负例不出周报
+    const nextWeek = new Date(NOW_MS + 7 * DAY).toISOString();
+    await writeFile(
+      f.io,
+      path.join(f.rsiDir, 'auto-view.json'),
+      JSON.stringify({ ...viewDoc(), as_of: nextWeek }),
+      { mode: 0o600 },
+    );
     expect(await hint(f, 'claude', NOW_MS + 7 * DAY)).toBe(WEEKLY);
   });
 
