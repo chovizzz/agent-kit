@@ -18,6 +18,8 @@ export type SshdEnv = {
   /** 挂进容器的数据目录:本机路径与容器内路径。 */
   localBase: string;
   remoteBase: string;
+  /** 同一数据目录在容器里的第二个挂载点(目标身份改变的用例用)。 */
+  remoteAltBase: string;
   spawn: SpawnPort;
   argvSeen: string[][];
 };
@@ -40,6 +42,9 @@ export function sshdEnv(): SshdEnv {
   if (!statSync(localBase).isDirectory()) throw new Error('ssh-sshd: work dir');
   const remoteBase = need('KW_SSHD_REMOTE_BASE');
   if (!/^\/[A-Za-z0-9._/-]+$/.test(remoteBase)) throw new Error('ssh-sshd: remote base');
+  const remoteAltBase = need('KW_SSHD_REMOTE_ALT_BASE');
+  if (!/^\/[A-Za-z0-9._/-]+$/.test(remoteAltBase) || remoteAltBase === remoteBase)
+    throw new Error('ssh-sshd: remote alt base');
   const argvSeen: string[][] = [];
   const spawn: SpawnPort = (file, args, env) => {
     argvSeen.push([file, ...args]);
@@ -56,6 +61,7 @@ export function sshdEnv(): SshdEnv {
     wrongKnownHosts: need('KW_SSHD_WRONG_KNOWN_HOSTS'),
     localBase,
     remoteBase,
+    remoteAltBase,
     spawn,
     argvSeen,
   };

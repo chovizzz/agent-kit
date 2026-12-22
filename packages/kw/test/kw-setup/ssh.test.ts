@@ -280,7 +280,7 @@ describe('kw setup ssh(§20.11 / I9)', () => {
     ['后端不是 ssh', { yaml: yamlOf({ backend: 'local' }) }, 'backend_not_ssh'],
     ['目录形状不合', { yaml: yamlOf({ dir: '/srv/kw/../x' }) }, 'ssh_shape'],
   ])('配置步冲突(%s):零连接', async (_n, o, reason) => {
-    const w = world(o.yaml === undefined ? {} : { yaml: o.yaml });
+    const w = world('yaml' in o ? { yaml: o.yaml } : {});
     const argv =
       'argHost' in o
         ? ['setup', 'ssh', ...(o.argHost === null ? [] : [o.argHost]), '--config', CONFIG, '--json']

@@ -44,6 +44,8 @@ describePublishConformance({
         host: 'store.example.invalid',
         port: 22,
         newDir: tempDirFactory(base, base),
+        // 回环不解析主机名:换主机名仍到达同一个远端助手与目录
+        retarget: (cur) => ({ host: `other-${cur.host}`, remote: cur.remote }),
       },
       opened,
     );

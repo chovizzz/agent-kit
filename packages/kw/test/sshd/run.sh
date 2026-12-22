@@ -41,7 +41,7 @@ trap cleanup EXIT
 mkdir -p "$WORK/ctx/kw" "$WORK/keys" "$WORK/data"
 chmod 0700 "$WORK/keys" "$WORK/data"
 "$KEYGEN" -q -t ed25519 -N '' -C kw-sshd-client -f "$WORK/keys/client"
-"$KEYGEN" -q -t ed25519 -N '' -C kw-sshd-host -f "$WORK/ctx/ssh_host_ed25519_key"
+"$KEYGEN" -q -t ed25519 -N '' -C kw-sshd-host -f "$WORK/ctx/host_key"
 "$KEYGEN" -q -t ed25519 -N '' -C kw-sshd-other -f "$WORK/keys/other_host"
 cp "$WORK/keys/client.pub" "$WORK/ctx/authorized_keys"
 cp "$HERE/Dockerfile" "$HERE/sshd_config" "$HERE/kw-wrapper.sh" "$WORK/ctx/"
@@ -56,7 +56,8 @@ printf '{"type":"module"}\n' >"$WORK/ctx/kw/package.json"
 
 # 只绑回环(地址分段拼出),宿主端口随机
 LO="$(printf '%d.%d.%d.%d' 127 0 0 1)"
-"$DOCKER" run -d --name "$NAME" -p "$LO::22" -v "$WORK/data:/srv/kw" "$TAG" >/dev/null
+# 同一数据目录挂两处:/srv/kw 与 /srv/kw-alt(目标身份改变的用例经第二处到达同一存放目录)
+"$DOCKER" run -d --name "$NAME" -p "$LO::22" -v "$WORK/data:/srv/kw" -v "$WORK/data:/srv/kw-alt" "$TAG" >/dev/null
 PORT="$("$DOCKER" port "$NAME" 22/tcp | head -1 | sed 's/.*://')"
 case "$PORT" in
   '' | *[!0-9]*)
@@ -65,7 +66,7 @@ case "$PORT" in
     ;;
 esac
 
-printf '[localhost]:%s %s\n' "$PORT" "$(cut -d' ' -f1,2 "$WORK/ctx/ssh_host_ed25519_key.pub")" >"$WORK/keys/known_hosts"
+printf '[localhost]:%s %s\n' "$PORT" "$(cut -d' ' -f1,2 "$WORK/ctx/host_key.pub")" >"$WORK/keys/known_hosts"
 printf '[localhost]:%s %s\n' "$PORT" "$(cut -d' ' -f1,2 "$WORK/keys/other_host.pub")" >"$WORK/keys/wrong_known_hosts"
 
 # 等 sshd 就绪(固定指纹、固定身份,不读用户的 ssh 配置)
@@ -94,6 +95,7 @@ KW_SSHD_PORT="$PORT" \
   KW_SSHD_WRONG_KNOWN_HOSTS="$WORK/keys/wrong_known_hosts" \
   KW_SSHD_WORK="$WORK/data" \
   KW_SSHD_REMOTE_BASE=/srv/kw \
+  KW_SSHD_REMOTE_ALT_BASE=/srv/kw-alt \
   pnpm exec vitest run --config vitest.sshd.config.ts "$@" || rc=$?
 if [ "$rc" != 0 ]; then "$DOCKER" logs --tail 40 "$NAME" >&2 || true; fi
 exit "$rc"

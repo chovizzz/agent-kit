@@ -56,6 +56,12 @@ export type SshHarnessEnv = {
   port: number;
   /** 新建一个空的远端父目录下的存放目录位置(目录本身不建)。 */
   newDir(): RemoteDir;
+  /**
+   * `retarget` 用的另一个目的地:须仍到达**同一个**存放目录(远端照常可读),只是目标身份不同。
+   * 不真解析主机名的 harness(回环)可换主机名;真 sshd 换成同一目录的另一个挂载路径(换主机名会连不上,
+   * 拒绝就来自连接失败而不是目标身份核对)。
+   */
+  retarget(cur: { host: string; remote: string }): { host: string; remote: string };
 };
 
 /** 按 setup 的固定次序与字节写好归属、分配记录与 ready(夹具;与 `setup ssh` 写的字节相同)。 */
@@ -168,11 +174,11 @@ export function sshBenchOf(
   const parent = where.local.slice(0, where.local.lastIndexOf('/'));
   opened.push({ kill: () => undefined, close: () => removeTreeForce(parent) });
   let host = env.host;
-  const destOf = (): SshDest =>
-    sshDestOf({ host, port: env.port, user: SSH_USER, dir: where.remote });
+  let remoteDir = where.remote;
+  const destOf = (): SshDest => sshDestOf({ host, port: env.port, user: SSH_USER, dir: remoteDir });
   let nowMs = Date.parse('2026-06-01T08:00:00Z');
   const clock = { now: () => new Date(nowMs) };
-  const cfg: RemoteGateCfg = {
+  const cfg: RemoteGateCfg & { approvals: Approval[] } = {
     project: { name: 'demo', corpus: 'fixture' },
     allowCategories: ['docs'],
     approvals: [sshApproval(destOf())],
@@ -489,9 +495,14 @@ export function sshBenchOf(
       writeFileSync(jp, fixed.join('\n'));
     },
     retarget() {
-      // 换一个目的地名字(目标身份随之改变);审批同步改到新目的地,确保拒绝来自目标身份核对而不是审批
-      host = `other-${host}`;
-      (cfg as { approvals: Approval[] }).approvals = [sshApproval(destOf())];
+      // 换一个仍到达同一存放目录的目的地(目标身份随之改变);审批同步改到新目的地,
+      // 确保拒绝来自目标身份核对,而不是审批或连接
+      const next = env.retarget({ host, remote: remoteDir });
+      if (next.host === host && next.remote === remoteDir)
+        throw new Error('ssh-bench: retarget must change the destination');
+      host = next.host;
+      remoteDir = next.remote;
+      cfg.approvals = [sshApproval(destOf())];
     },
   };
 

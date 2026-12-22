@@ -147,7 +147,7 @@ describe('目的地 = 配置字面量(§20.5)', () => {
     expect(sshDestOf({ host: 'h.example.invalid', user: 'u', dir: REMOTE_DIR }).port).toBe(22);
   });
 
-  it('审批端点形状 ssh://主机:端口目录', () => {
+  it('审批端点形状:ssh 方案 + 主机:端口 + 目录', () => {
     expect(sshEndpointOf(DEST)).toBe(
       `${['ssh', '//'].join(':')}store.example.invalid:2222${REMOTE_DIR}`,
     );

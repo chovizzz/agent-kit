@@ -41,6 +41,15 @@ describePublishConformance({
         host: env.host,
         port: env.port,
         newDir: tempDirFactory(env.localBase, env.remoteBase),
+        // 真 sshd 会解析主机名:换成同一数据目录在容器里的第二个挂载点(同一存放目录,目标身份不同)
+        retarget: (cur) => {
+          if (!cur.remote.startsWith(`${env.remoteBase}/`))
+            throw new Error('ssh-sshd: retarget from unexpected dir');
+          return {
+            host: cur.host,
+            remote: env.remoteAltBase + cur.remote.slice(env.remoteBase.length),
+          };
+        },
       },
       opened,
     );
