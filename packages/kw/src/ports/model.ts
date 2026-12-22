@@ -14,8 +14,14 @@ export type ModelPurpose = 'extract' | 'verify' | 'curate';
  */
 export type PipelinePurpose = ModelPurpose | 'answer';
 
+/**
+ * `not_sent`(KW5 网络护栏,§19.26-ng;只增):传输层**可证明**请求体未写出(连接 / TLS 握手完成之前失败,或零连接的本地拒绝)。
+ * 只在 `retryable{cause:'network'}` 与 `protocol_error{bad_request|insecure_origin}` 上有效;其它组合结算一律按 `unknown_full`。
+ */
 export type Usage =
-  { kind: 'exact'; input_tokens: number; output_tokens: number } | { kind: 'unknown' };
+  | { kind: 'exact'; input_tokens: number; output_tokens: number }
+  | { kind: 'unknown' }
+  | { kind: 'not_sent' };
 
 /** 一次性派发凭证(§7.3):由 BudgetGate 在 reserve 成功时签出,适配器在 call 入口 consume()。 */
 export type DispatchVoucher = {
@@ -131,7 +137,12 @@ export type DenyLayer =
    * 真路径的 attempt 登记前置未过(CONTRACT §19.26-w4;**内部类型,不落账**,先例同 `provenance`):`attemptGuard` 抛任何值或返回非空,
    * 发生在来源 / 扫描 / 预留 / 适配器之前,零预留、零账本行、零请求;对外经 `E_BUDGET_VETO{attempt_in_<阶段>}` / 抽取失败阈值映射,不新增外部错误形态。
    */
-  | 'attempt';
+  | 'attempt'
+  /**
+   * 连接熔断已打开(§19.26-ng;**内部类型,不落账**,先例同 `provenance`):同一管线连续 `NOT_SENT_STOP_STREAK` 次尝试结算为 `not_sent`
+   * 之后,任何尝试在来源 / 扫描 / 预检 / 预留之前被拒,零预留、零账本行、零请求。对外经 `E_BUILD_INCOMPLETE{stop:'unreachable'}` 映射。
+   */
+  | 'unreachable';
 /**
  * `ok` 额外带 `sent_to`:最后一次(成功的)尝试**实际签发**的目的地(= 随请求发出的授权凭证里的目的地)。
  * 缓存写入端按它派生键,不在写时重新现取目的地(现取值在响应等待期间可能已被改投)。

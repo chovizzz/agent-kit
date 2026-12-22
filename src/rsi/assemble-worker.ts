@@ -78,6 +78,7 @@ import type {
   PortPersonalCtx,
   PortRoundView,
   WorkerPersonalPort,
+  WorkerViewPort,
 } from './worker-personal-port.js';
 
 // ---------- 能力表 ----------
@@ -411,9 +412,13 @@ export type PortDriftChecks = [
 ];
 
 /** 把个人步与真实协调器装成 worker 的 `personal` 注入物(`worker-entry.ts` 与测试共用;类型兼容由赋值检查保证) */
-export function bindWorkerPersonal(stage: PersonalStage): WorkerPersonalPort {
+export function bindWorkerPersonal(
+  stage: PersonalStage,
+  view?: WorkerViewPort,
+): WorkerPersonalPort {
   return {
     stage,
+    ...(view !== undefined ? { view } : {}),
     runtime: {
       newTrack: newFallbackTrack,
       runFallbackOnce,

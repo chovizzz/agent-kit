@@ -69,6 +69,7 @@ import type {
   PersonalRuntime,
   WorkerPersonalPort,
   WorkerPersonalStage,
+  WorkerViewPort,
 } from './worker-personal-port.js';
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -411,6 +412,9 @@ async function underLock(
         track,
       );
       await appendPersonalSummary(mctx, lock, round, track, rt);
+      // 物化视图(W0-22 第 7 条):S 阶段末写一次(本轮的回滚 / 到期 / 终态已落记录)
+      // MUTATION-ANCHOR: view-refresh-after-stage
+      await refreshAutoView(deps.personal?.view, mctx, lock, now, track, rt);
       // purge 续做 / taint 续做仍让位给 update(与现状一致)
       if (busy) return finish(mctx, lock, 'skipped_update_busy', false, now, track);
     }
@@ -424,6 +428,11 @@ async function underLock(
         });
       } catch (e) {
         throw mapPurgeResumeError(e);
+      }
+      // purge 改写了权威记录:再写一次(个人步不可用时不写,与未装配同行为)
+      if (personalOn && rt !== undefined) {
+        // MUTATION-ANCHOR: view-refresh-after-purge
+        await refreshAutoView(deps.personal?.view, mctx, lock, now, track, rt);
       }
     }
     await resumeTaintWith(mctx, lock, hooks);
@@ -604,6 +613,39 @@ async function runPersonalStep(
   }
   track.pCompleted = true;
   return round;
+}
+
+/**
+ * 刷新物化视图:失败只记一行日志(不计熔断、不阻断其余步骤,旧视图原样变陈旧);rsi 失锁上抛。
+ */
+async function refreshAutoView(
+  view: WorkerViewPort | undefined,
+  sctx: RsiServiceCtx,
+  lock: RsiLockHandle,
+  now: () => Date,
+  track: Track,
+  rt: PersonalRuntime,
+): Promise<void> {
+  if (view === undefined) return;
+  let why: string;
+  try {
+    const r = await view.refresh({ sctx, lock, now });
+    if (r.kind !== 'failed') return;
+    why = r.why;
+  } catch (e) {
+    if (rt.isLockLost(e)) throw e;
+    why = 'internal';
+  }
+  try {
+    track.logged = true;
+    // MUTATION-ANCHOR: view-failure-logged
+    await commitLogOnly(sctx, lock, {
+      action: 'failed',
+      code: `auto_view_${why}`.slice(0, 64),
+    });
+  } catch (e) {
+    if (rt.isLockLost(e)) throw e;
+  }
 }
 
 /** 非常态才写的一行日志摘要(优先级 safety_fault > personal_fault > personal_locked;常态零行);普通失败吞,rsi 失锁上抛 */
