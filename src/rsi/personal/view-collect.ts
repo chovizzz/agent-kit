@@ -1,6 +1,6 @@
 /**
  * `auto-view.json` 的快照汇总(契约 §21.24 W0-22 第 7 条;口径登记见 W0-52 注记)。
- * **纯函数**:不读盘、不读时钟;输入是装配层(`assemble-view.ts`)在 `rsi/lock` + `personal/lock` 内一次读出的权威记录、分组账、审计行与上一版视图。
+ * **纯函数**:不读盘、不读时钟;输入是装配层(`assemble-view.ts`)在 `rsi/lock` + `personal/lock` 内一次读出的权威记录(含由它派生的保护标记行)、分组账、审计行与上一版视图。
  */
 import type {
   AutoView,
@@ -20,6 +20,8 @@ export interface ViewSources {
   working: readonly Pick<CandidateWorkingCopy, 'stats'>[];
   ledger: readonly RsiCanaryLedgerLine[];
   audit: readonly RsiAuditLine[];
+  /** 权威记录派生的保护标记行(不依赖审计行是否还在:容量压缩可能删掉 90 日内的行) */
+  authorityMarks: readonly RsiAuditLine[];
   /** 上一版合法视图(缺失 / 损坏 = `null`):审计压缩会删掉旧行,90 日内的保护标记从这里接续 */
   previous: AutoView | null;
 }
@@ -86,8 +88,13 @@ export function collectViewSnapshot(x: ViewSources): ViewCollect {
       groupCounts,
       budgetUsedPct: 0,
       cost: { injectedBytesMean: observed === 0 ? 0 : bytes / observed, s2Count },
-      // MUTATION-ANCHOR: view-marks-carry-over
-      protectionMarks: [...marksOfAudit(x.audit), ...(x.previous?.protection_marks ?? [])],
+      protectionMarks: [
+        ...marksOfAudit(x.audit),
+        // MUTATION-ANCHOR: view-marks-from-authority
+        ...marksOfAudit(x.authorityMarks),
+        // MUTATION-ANCHOR: view-marks-carry-over
+        ...(x.previous?.protection_marks ?? []),
+      ],
     },
   };
 }

@@ -35,6 +35,7 @@ const sources = (over: Partial<ViewSources> = {}): ViewSources => ({
   working: [],
   ledger: [],
   audit: [],
+  authorityMarks: [],
   previous: null,
   ...over,
 });
@@ -124,6 +125,13 @@ describe('汇总口径', () => {
       { at: '2026-11-03T00:00:00Z', kind: 'reconcile', id: cid(4), reason: 'vetoed' },
     ];
     const v = viewOf(sources({ audit, previous }));
+    expect(v.protection_marks.map((m) => m.id)).toEqual([cid(2), cid(1)]);
+  });
+
+  it('保护标记:权威记录派生行与审计行合并,审计已删且无上一版也在;同一标记不重复', () => {
+    const audit = [mark(2, '2026-11-02T00:00:00Z')];
+    const authorityMarks = [mark(1, '2026-11-01T00:00:00Z'), mark(2, '2026-11-02T00:00:00Z')];
+    const v = viewOf(sources({ audit, authorityMarks }));
     expect(v.protection_marks.map((m) => m.id)).toEqual([cid(2), cid(1)]);
   });
 

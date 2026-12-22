@@ -2,7 +2,7 @@
  * `auto-view.json` 的**生产装配**(契约 §21.24 W0-22 第 7 条:写入方 = worker;口径与写入时机见 W0-52 注记)。
  * 只被 `assemble-worker.ts` import;worker 经叶子端口 `WorkerViewPort` 调它(依赖倒置:`worker.ts` 不认识个人层)。
  *
- * 一次 `refresh`:(调用方已持 `rsi/lock`)试取 `personal/lock` → **纯读**权威记录(零写;不恢复 journal、不改仓库)→ 读分组账 / 审计 / 上一版视图
+ * 一次 `refresh`:(调用方已持 `rsi/lock`)试取 `personal/lock` → **纯读**权威记录(零写;不恢复 journal、不改仓库)→ 由权威记录派生保护标记 → 读分组账 / 审计 / 工作副本 / 上一版视图
  * → 纯汇总 → `buildAutoView` → `writeAutoView`(每个写点复核两把锁)。
  *
  * fail-closed:任何来源读不出 / 不合规 = 不写,旧视图原样保留、`as_of` 不前进(读侧仍按既有陈旧阈值判定)。
@@ -12,13 +12,13 @@ import * as path from 'node:path';
 import type { AutoView } from '../contracts/rsi-personal.js';
 import { RSI_AUDIT_FILE, RSI_AUDIT_READ_MAX_BYTES } from '../contracts/rsi-store.js';
 import { RSI_AUTO_VIEW_FILE } from '../contracts/rsi.js';
-import { readFileSafe } from '../io/read-fs.js';
+import { readDir, readFileSafe, statDirSafe } from '../io/read-fs.js';
 import { interpretView } from './auto/read/view-read.js';
-import { makeWorkingStore } from './assemble-personal.js';
+import { COPY_NAME, makeWorkingStore } from './assemble-personal.js';
 import { readLedger } from './canary/ledger-read.js';
 import { RsiLockError } from './lock-error.js';
 import type { RsiLockDeps } from './lock.js';
-import { RSI_FILE_OWNER, rsiDirReadonly } from './lock-read.js';
+import { RSI_DIR_OWNER, RSI_FILE_OWNER, rsiDirReadonly } from './lock-read.js';
 import { personalRepoPureReader } from './personal/candidate-repo.js';
 import { ownerRepoFingerprints, personalHome } from './personal/home-state.js';
 import { acquirePersonalLock, type PersonalLockHandle } from './personal/personal-lock.js';
@@ -28,6 +28,8 @@ import { buildAutoView } from './personal/view-build.js';
 import { carryTruncated, collectViewSnapshot } from './personal/view-collect.js';
 import { writeAutoView } from './personal/view-write.js';
 import { classifyAuditFile } from './store/audit-classify.js';
+import { StoreError } from './store/errors.js';
+import { createReconcileSource } from './store/reconcile-source.js';
 import type { PortViewCtx, PortViewRefresh, WorkerViewPort } from './worker-personal-port.js';
 
 /** 视图文件读取上限(两个列表各至多 64 条,远小于此) */
@@ -56,6 +58,16 @@ async function previousView(
   const v = interpretView({ kind: 'ok', text: r.bytes.toString('utf8') }, now);
   // MUTATION-ANCHOR: view-previous-trust
   return { ok: true, view: v.state === 'fresh' || v.state === 'stale' ? v.view : null };
+}
+
+/** 候选文件名下的链接 / 目录:`list()` 会静默跳过它们,统计就不完整了 */
+async function hasUnsafeCopy(dir: string): Promise<boolean> {
+  const st = await statDirSafe(dir, { owner: RSI_DIR_OWNER });
+  if (st.kind === 'missing') return false;
+  if (st.kind === 'unsafe') return true;
+  return (await readDir(dir)).some(
+    (e) => COPY_NAME.test(e.name) && (!e.isFile || e.isSymbolicLink),
+  );
 }
 
 /**
@@ -115,6 +127,16 @@ async function refreshLocked(
   if (all.kind === 'bootstrap_pending') return skipped('bootstrap_pending');
   if (all.kind !== 'ok') return failed('records_invalid');
 
+  let derived;
+  try {
+    const source = createReconcileSource({ records: { readAll: async () => all } });
+    derived = await source.derivedThrough('9999-12-31');
+  } catch (e) {
+    if (e instanceof StoreError) return failed('records_invalid');
+    throw e;
+  }
+  const authorityMarks = derived.filter((d) => d.locator.kind === 'protection').map((d) => d.row);
+
   const ledger = await readLedger(rsiDir);
   if (ledger.kind === 'invalid') return failed('ledger_invalid');
   const audit = await readFileSafe(path.join(rsiDir, RSI_AUDIT_FILE), {
@@ -130,6 +152,8 @@ async function refreshLocked(
   // 只读:`list()` 不写;任一副本不合规整体抛错
   let working;
   try {
+    // MUTATION-ANCHOR: view-working-unsafe-entry
+    if (await hasUnsafeCopy(path.join(rsiDir, 'candidates'))) return failed('working_invalid');
     working = await makeWorkingStore(io, ctx.lock, rsiDir).list();
   } catch (e) {
     if (isRsiLockLost(e)) throw e;
@@ -147,6 +171,7 @@ async function refreshLocked(
     working,
     ledger: ledger.kind === 'ok' ? ledger.lines : [],
     audit: cls.rows,
+    authorityMarks,
     previous,
   });
   if (!collected.ok) return failed(collected.why);

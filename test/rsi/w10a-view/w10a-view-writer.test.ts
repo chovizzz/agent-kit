@@ -12,7 +12,7 @@ import type { AutoView, PersonalLifecycleRecord } from '../../../src/contracts/r
 import { RSI_LIFECYCLE_STATES } from '../../../src/contracts/rsi.js';
 import { canonicalJson } from '../../../src/io/canonical-json.js';
 import { exists, readText, stat } from '../../../src/io/read-fs.js';
-import { mkdirp, remove, rename, writeFile } from '../../../src/io/safe-fs.js';
+import { mkdirp, remove, rename, symlink, writeFile } from '../../../src/io/safe-fs.js';
 import {
   assembleWorkerPersonal,
   assembleWorkerStage,
@@ -267,6 +267,68 @@ describe('B 写入方:锁与来源', () => {
       await writeFile(e.w.s.f.fx, file, JSON.stringify(forged), { mode: 0o600 });
       expect(await refresh(ctx)).toEqual({ kind: 'written' });
       expect((await readView(e.w.s.rsi)).protection_marks).toEqual([]);
+    },
+    SLOW_TEST_TIMEOUT_MS,
+  );
+});
+
+describe('B2 写入方:来源完整性', () => {
+  it(
+    'w10a_view_protection_marks_survive_audit_compaction',
+    async () => {
+      const e = await makeEd1World('w10a-view-marks-');
+      const ctx = await capture(e);
+      const file = viewFile(e.w.s.rsi);
+      // 回滚记录里找不到进入回滚的条目:权威记录派生 protection_unclassified
+      const at = '2026-11-10T10:00:00Z';
+      const marked = rec('rolled_back', {
+        terminal_reason: 'auto_rollback',
+        rollback: { phase: 'rollback_complete', reason: 'vetoed', target_terminal: 'rolled_back' },
+        transitions: [entry(1), entry(2, 'rolled_back', at)],
+      });
+      await seedRecords(e, [marked]);
+      // 审计行已被压缩掉;上一版视图内容损坏(不可接续)
+      const audit = path.join(e.w.s.rsi, 'audit.jsonl');
+      await writeFile(e.w.s.f.fx, audit, '', { mode: 0o600 });
+      await writeFile(e.w.s.f.fx, file, 'not json', { mode: 0o600 });
+      const out = await withRealHome(e.home, () =>
+        makeViewRefresher().refresh({ ...ctx, now: () => new Date(T2) }),
+      );
+      expect(out).toEqual({ kind: 'written' });
+      expect((await readView(e.w.s.rsi)).protection_marks).toEqual([
+        { id: marked.id, mark: 'protection_unclassified', at },
+      ]);
+    },
+    SLOW_TEST_TIMEOUT_MS,
+  );
+
+  it(
+    'w10a_view_not_written_when_a_copy_name_is_not_a_regular_file',
+    async () => {
+      const e = await makeEd1World('w10a-view-copy-');
+      const ctx = await capture(e);
+      const file = viewFile(e.w.s.rsi);
+      const before = await readText(file);
+      const dir = path.join(e.w.s.rsi, 'candidates');
+      await mkdirp(e.w.s.f.fx, dir, 0o700);
+      const refresh = () =>
+        withRealHome(e.home, () =>
+          makeViewRefresher().refresh({ ...ctx, now: () => new Date(T2) }),
+        );
+      const bad = path.join(dir, 'ra_000000000abc.json');
+      const target = path.join(dir, 'elsewhere');
+      await writeFile(e.w.s.f.fx, target, '{}', { mode: 0o600 });
+      for (const [name, plant] of [
+        ['symlink', () => symlink(e.w.s.f.fx, target, bad)],
+        ['directory', () => mkdirp(e.w.s.f.fx, bad, 0o700)],
+      ] as const) {
+        await plant();
+        expect(await refresh(), name).toEqual({ kind: 'failed', why: 'working_invalid' });
+        expect(await readText(file), name).toBe(before);
+        await rename(e.w.s.f.fx, bad, path.join(dir, `aside-${name}`));
+      }
+      // 无关文件名(上面挪开的链接 / 目录、elsewhere)照常忽略
+      expect(await refresh()).toEqual({ kind: 'written' });
     },
     SLOW_TEST_TIMEOUT_MS,
   );

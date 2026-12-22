@@ -231,7 +231,7 @@ export function fullRsiHandle(lock: PersonalCtx['lock']): RsiLockHandle {
   return lock as RsiLockHandle;
 }
 
-const COPY_NAME = /^(ra_[0-9a-f]{12})\.json$/;
+export const COPY_NAME = /^(ra_[0-9a-f]{12})\.json$/;
 
 // ---------------------------------------------------------------------------
 // 工作副本 / 环境(生产适配器;D1b 要求 C2 先合)
