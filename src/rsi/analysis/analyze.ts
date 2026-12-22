@@ -393,6 +393,7 @@ export function analyzeSegment(input: AnalyzeInput): SegmentAnalysis {
       t,
       valid: metrics.some((m) => m.status === 'tested'),
       metrics,
+      // MUTATION-ANCHOR journal_arms_raw_prefix: 把 armsOf(elig) 改回 armsOf(prefix)
       arms: armsOf(elig),
     };
     looks.push(look);
