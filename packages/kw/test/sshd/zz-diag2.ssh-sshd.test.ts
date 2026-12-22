@@ -109,24 +109,6 @@ it('zz-diag2 stress', { timeout: 1_200_000 }, async () => {
         }
       }
     }
-    const a = b.remote!.allocators('d');
-    for (let i = 0; i < 3; i++) {
-      try {
-        await a.generation();
-      } catch (e) {
-        bad++;
-        const x = e as { code?: unknown; detail?: unknown; stack?: unknown };
-        console.log(
-          'ZZALLOC',
-          benches,
-          JSON.stringify({
-            code: x.code,
-            detail: x.detail,
-            stack: String(x.stack).split('\n').slice(0, 6),
-          }),
-        );
-      }
-    }
     for (const o of opened.splice(0).reverse()) o.close();
   }
   console.log('ZZSUM', JSON.stringify({ benches, sessions, anomalies, bad, ms: Date.now() - t0 }));
