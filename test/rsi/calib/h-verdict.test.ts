@@ -98,6 +98,13 @@ describe('结论引擎:全部达标才可考虑开启', () => {
       },
     ],
     [
+      'false_adopt_rate',
+      '报告的上界高于由 adopted / reps 重算值,以高者为准',
+      (d) => {
+        d.false_adopt!.strict_null.cp_upper = 0.2;
+      },
+    ],
+    [
       'false_adopt_batch_rollback',
       '回滚比例不足',
       (d) => {
@@ -289,6 +296,11 @@ describe('结论引擎:全部达标才可考虑开启', () => {
         expect(conclude(one, d).verdict).toBe('decide_stays_closed');
       }
     }
+    // 判据全 pass 但记录期没有起点(判据与明细不同源):仍不得开启
+    const noStart = patch((x) => {
+      x.record_period.start_at = null;
+    });
+    expect(conclude(all, noStart).verdict).toBe('decide_stays_closed');
   });
 });
 
@@ -371,7 +383,8 @@ describe('属性:任一判据不满足 ⇒ decide_stays_closed', () => {
   });
 
   it('任意明细与上下文', () => {
-    fc.assert(
+    // 用 check 而不是 assert:反例要红在 AssertionError 上,而不是 fast-check 抛的普通 Error
+    const checked = fc.check(
       fc.property(details, context, (d, ctx) => {
         const r = run(d, ctx);
         if (r.criteria.some((c) => c.status !== 'pass'))
@@ -386,5 +399,6 @@ describe('属性:任一判据不满足 ⇒ decide_stays_closed', () => {
       }),
       { numRuns: 500, seed: 20261222 },
     );
+    expect(checked.failed, fc.defaultReportMessage(checked)).toBe(false);
   });
 });

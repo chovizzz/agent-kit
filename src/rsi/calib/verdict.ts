@@ -1,5 +1,5 @@
 /**
- * V1.5 块 h:校准结论引擎(docs/contracts.md R21-25.4、R21-25.7、R21-25.8)。纯函数、无 I/O;V1.5 校准用,**不接任何判定**;不得被生产闭包引用。
+ * V1.5 块 h:校准结论引擎(docs/contracts.md R21-25.4、R21-25.7、R21-25.8)。纯函数、无 I/O;V1.5 校准用,**不接任何放行判定**(读侧只做交叉核对)。
  *
  *  - {@link deriveCriteria}:8 项判据只由**明细块**与常量算出;缺输入 / 证据规模不足 = `missing`,不达标 = `fail`。
  *  - {@link conclude}:任一项不是 `pass` ⇒ `decide_stays_closed`;有 `missing` 或任一明细块缺 ⇒ `incomplete`。

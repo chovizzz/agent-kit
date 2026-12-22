@@ -64,17 +64,30 @@ async function inputs(): Promise<CalibInputs> {
   };
 }
 
+/** 抛错收成错误名再断言:产出不过 schema 时红在 AssertionError 上,而不是原始 ZodError */
+function built(...args: Parameters<typeof buildCalibReport>) {
+  let report: ReturnType<typeof buildCalibReport> | undefined;
+  let thrown: string | null = null;
+  try {
+    report = buildCalibReport(...args);
+  } catch (e) {
+    thrown = (e as Error).name;
+  }
+  expect(thrown).toBeNull();
+  return report!;
+}
+
 describe('buildCalibReport', () => {
   it('过 schema;模拟段都算出;同输入同输出;规模不足不得开启;进度只含固定词与计数', async () => {
     const i = await inputs();
     const progress: string[] = [];
-    const a = buildCalibReport(i, {
+    const a = built(i, {
       now: NOW,
       scale: TINY,
       appendixComplete: true,
       progress: (l) => progress.push(l),
     });
-    const b = buildCalibReport(i, { now: NOW, scale: TINY, appendixComplete: true });
+    const b = built(i, { now: NOW, scale: TINY, appendixComplete: true });
     expect(canonicalJson(a)).toBe(canonicalJson(b));
     expect(RsiCalibReportSchema.safeParse(a).success).toBe(true);
     expect(crossCheck(a, { appendixComplete: true })).toEqual([]);
@@ -99,7 +112,7 @@ describe('buildCalibReport', () => {
       { ...i, history: null },
       { ...i, c6Complete: null },
     ]) {
-      const r = buildCalibReport(lacking, { now: NOW, scale: TINY });
+      const r = built(lacking, { now: NOW, scale: TINY });
       expect(r.false_adopt).toBeNull();
       expect(r.noninferiority).toBeNull();
       expect(r.power).toEqual([]);
@@ -110,7 +123,7 @@ describe('buildCalibReport', () => {
 
   it('标签输入不合法(阴性聚类与目标重叠)→ 该段缺,不抛', async () => {
     const i = await inputs();
-    const r = buildCalibReport(
+    const r = built(
       {
         ...i,
         history: null,
