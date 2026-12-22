@@ -250,11 +250,15 @@ const toMonitor = (s: SimSession, phase: 'pre' | 'post'): MonitorSession => ({
   complete: s.complete,
 });
 
-/** 一个候选走完全链 */
-export function runChainCandidate(
-  input: Omit<ChainInput, 'reps' | 'firstRep'>,
-  rep: number,
-): ChainOutcome {
+/** 静态阶段之前的结果:候选已在注入 / 留出阶段定局,或进了 stable(带两阶段实际经历的会话) */
+export type ChainPrefix =
+  | { done: Exclude<ChainOutcome, `stable_${string}`> }
+  | { done: null; before: readonly SimSession[] };
+
+type CandidateChainInput = Omit<ChainInput, 'reps' | 'firstRep'>;
+
+/** 注入 + 留出两阶段(不读 `staticSpec` / `monitorConfig` / `monitorBaseline`) */
+export function runChainPrefix(input: CandidateChainInput, rep: number): ChainPrefix {
   const random = repRandom(input.seed, rep);
   const canary = generateSessions(input.spec, random, 'gen');
   const first = evaluateCandidate({
@@ -264,7 +268,7 @@ export function runChainCandidate(
     ...(input.config === undefined ? {} : { config: input.config }),
   });
   if (first.outcome !== 'adopt')
-    return first.outcome === 'harm' ? 'canary_harm' : 'canary_no_adopt';
+    return { done: first.outcome === 'harm' ? 'canary_harm' : 'canary_no_adopt' };
 
   const adoptedConfig = input.adoptedConfig ?? input.config;
   const cap = mergeConfig(adoptedConfig).maxPerArm;
@@ -279,8 +283,20 @@ export function runChainCandidate(
     c4Bytes: input.c4Bytes,
     ...(adoptedConfig === undefined ? {} : { config: adoptedConfig }),
   });
-  if (holdout.outcome !== 'stable') return `adopted_${holdout.outcome}`;
+  if (holdout.outcome !== 'stable') return { done: `adopted_${holdout.outcome}` };
+  return {
+    done: null,
+    before: [...canary.slice(0, first.sessions_used), ...adopted.slice(0, holdout.sessions_used)],
+  };
+}
 
+/** 静态监视阶段。随机源只由 (seed, rep) 按标签派生,所以与前两阶段是否在同一次调用里算无关 */
+export function runStaticStage(
+  input: CandidateChainInput,
+  rep: number,
+  before: readonly SimSession[],
+): ChainOutcome {
+  const random = repRandom(input.seed, rep);
   // 每个 agent 的转后会话 = 监视期的两倍:前一半做伤害检出,后一半进控制图
   const monitorPost =
     input.monitorConfig?.monitorPostSessions ?? DEFAULT_MONITOR_CONFIG.monitorPostSessions;
@@ -290,10 +306,6 @@ export function runChainCandidate(
     random,
     'static',
   );
-  const before = [
-    ...canary.slice(0, first.sessions_used),
-    ...adopted.slice(0, holdout.sessions_used),
-  ];
   const pre =
     input.monitorBaseline === 'uninjected_pre' ? before.filter((s) => s.arm === 'control') : before;
   const monitor = simMonitor({
@@ -305,6 +317,12 @@ export function runChainCandidate(
     ...(input.monitorConfig === undefined ? {} : { config: input.monitorConfig }),
   });
   return staticOutcome(monitor);
+}
+
+/** 一个候选走完全链 */
+export function runChainCandidate(input: CandidateChainInput, rep: number): ChainOutcome {
+  const prefix = runChainPrefix(input, rep);
+  return prefix.done ?? runStaticStage(input, rep, prefix.before);
 }
 
 export interface ChainSummary {

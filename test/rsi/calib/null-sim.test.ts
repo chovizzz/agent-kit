@@ -1,16 +1,11 @@
 /**
- * V1.5 块 e:无效果模拟(R21-7.12、R21-25.6 / 25.7)。合成数据、固定种子。
- * 规模写死(单文件 < 60s):置换 99 次、查看节奏每 40 个会话(接缝,只为省时;判据常量全取契约值)。
- * 二项上界口径:单侧 95% Clopper–Pearson。100 个候选里误生效 k ≤ 1 时上界 ≤ 0.047,k = 2 时 0.062,所以「上界 ≤ 5%」等价于 k ≤ 1;
- * 检出率下界 = 1 − upper(reps − adopted, reps),20 个候选里 ≥ 15 个生效时下界 ≥ 0.54。
+ * V1.5 块 e:无效果模拟的构造与口径(R21-7.12、R21-25.6 / 25.7)。合成数据、固定种子。
+ * 置换 99 次(接缝,只为省时;判据常量全取契约值)。误生效率在 null-sim-rate.test.ts,检出率与否决在 null-sim-power.test.ts。
  * 变异锚点:null_sim_always_reject、null_sim_labels_effect_as_null。
  */
 import * as fc from 'fast-check';
-import { describe, expect, it } from 'vitest';
-import {
-  RSI_CALIB_FALSE_ADOPT_MAX,
-  RSI_CALIB_HIDDEN_HARM_GRID,
-} from '../../../src/contracts/rsi.js';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { RSI_CALIB_HIDDEN_HARM_GRID } from '../../../src/contracts/rsi.js';
 import { seededRandom } from '../../../src/rsi/analysis/rng.js';
 import { generateSessions, type GenSpec } from '../../../src/rsi/calib/generate.js';
 import {
@@ -23,13 +18,21 @@ import {
   evaluateCandidate,
   generatedSource,
   nullSpec,
-  resampledSource,
-  type SimSessionSource,
 } from '../../../src/rsi/calib/null-sim.js';
 import { simDecide } from '../../../src/rsi/calib/sim-decide.js';
 import { EFFECTIVE_SPEC, SIM_PERMS, effectiveSessions } from './sim-fixtures.js';
+import { indices, memo } from './sim-shards.js';
 
-const CFG = { permutations: SIM_PERMS, lookEvery: 40 };
+const CFG80 = { permutations: SIM_PERMS, lookEvery: 80 };
+/** 人数减半的强效应规格:用于「两条调用路径相等」类断言(与样本量无关),省时 */
+const HALF_SPEC: GenSpec = {
+  ...EFFECTIVE_SPEC,
+  strata: EFFECTIVE_SPEC.strata.map((s) => ({
+    ...s,
+    n_treat: s.n_treat / 2,
+    n_control: s.n_control / 2,
+  })),
+};
 const FC = { seed: 20261222, numRuns: 50 } as const;
 
 function check<T>(prop: fc.IProperty<T>, params: fc.Parameters<T> = FC as fc.Parameters<T>): void {
@@ -132,122 +135,28 @@ describe('场景构造', () => {
   });
 });
 
-describe('误生效率与检出率(同一函数)', () => {
-  it('严格无效果(基底带强效应,经 nullSpec 抹掉):100 个候选的单侧 95% 上界 ≤ 5%', () => {
-    const r = estimateAdoptRate({
-      source: generatedSource(nullSpec(EFFECTIVE_SPEC)),
-      seed: calibSeed('strict_null:1', 0),
-      reps: 100,
+describe('分片与整跑', () => {
+  const run = (reps: number, firstRep: number) =>
+    estimateAdoptRate({
+      source: generatedSource(HALF_SPEC),
+      seed: 'null-sim:shard',
+      reps,
+      firstRep,
       c4Bytes: 500,
-      config: CFG,
+      config: CFG80,
     });
-    expect(r.reps).toBe(100);
-    expect([r.rate, r.cp_upper]).toEqual([r.adopted / 100, clopperPearsonUpper(r.adopted, 100)]);
-    expect(r.cp_upper, `adopted=${r.adopted}`).toBeLessThanOrEqual(RSI_CALIB_FALSE_ADOPT_MAX);
+  let whole: ReturnType<typeof run>;
+  beforeAll(() => {
+    whole = run(4, 0);
   });
 
-  it('真效应有功效:20 个候选的检出率单侧下界 ≥ 50%(模拟器不是恒不生效)', () => {
-    const r = estimateAdoptRate({
-      source: generatedSource(EFFECTIVE_SPEC),
-      seed: 'null-sim:power',
-      reps: 20,
-      c4Bytes: 500,
-      config: CFG,
-    });
-    const lower = 1 - clopperPearsonUpper(r.reps - r.adopted, r.reps);
-    expect(lower, `adopted=${r.adopted}`).toBeGreaterThanOrEqual(0.5);
-    expect(r.adopted_reps.length).toBe(r.adopted);
-    expect([r.rate, r.cp_upper]).toEqual([r.adopted / 20, clopperPearsonUpper(r.adopted, 20)]);
+  it('分片拼起来与一次跑完逐位一致', () => {
+    expect(whole.adopted).toBeGreaterThan(0);
+    expect([...run(2, 0).adopted_reps, ...run(2, 2).adopted_reps]).toEqual(whole.adopted_reps);
   });
 
-  it('对照组与处理组是同一份数据 → 不生效', () => {
-    const mirrored: SimSessionSource = (random) =>
-      generateSessions(nullSpec(EFFECTIVE_SPEC), random, 'gen')
-        .filter((s) => s.arm === 'control')
-        .flatMap((s) => [s, { ...s, arm: 'treat' as const }]);
-    const r = estimateAdoptRate({
-      source: mirrored,
-      seed: 'null-sim:mirrored',
-      reps: 10,
-      c4Bytes: 500,
-      config: CFG,
-    });
-    expect(r.adopted).toBe(0);
-  });
-
-  it('变差检验确实在否决:C1 / C3 隐性损害 3 倍时多数候选按 harm 结束', () => {
-    const r = estimateAdoptRate({
-      source: generatedSource(nullSpec(EFFECTIVE_SPEC, 3)),
-      seed: 'null-sim:harm',
-      reps: 10,
-      c4Bytes: 500,
-      config: CFG,
-    });
-    expect(r.harmed).toBeGreaterThanOrEqual(8);
-    expect(r.adopted).toBe(0);
-  });
-
-  it('C4 越限:全部 harm,不生效', () => {
-    const r = estimateAdoptRate({
-      source: generatedSource(EFFECTIVE_SPEC),
-      seed: 'null-sim:c4',
-      reps: 3,
-      c4Bytes: 1_000_000,
-      config: CFG,
-    });
-    expect([r.adopted, r.harmed]).toEqual([0, 3]);
-  });
-
-  it('分片拼起来与一次跑完逐位一致;同种子两次结果相同', () => {
-    const run = (reps: number, firstRep: number) =>
-      estimateAdoptRate({
-        source: generatedSource(EFFECTIVE_SPEC),
-        seed: 'null-sim:shard',
-        reps,
-        firstRep,
-        c4Bytes: 500,
-        config: CFG,
-      });
-    const whole = run(4, 0);
-    const a = run(2, 0);
-    const b = run(2, 2);
-    expect([...a.adopted_reps, ...b.adopted_reps]).toEqual(whole.adopted_reps);
+  it('同种子两次结果相同', () => {
     expect(run(4, 0)).toEqual(whole);
-  });
-
-  it('缺失模型接口:主判据全缺 → 不生效', () => {
-    const r = estimateAdoptRate({
-      source: generatedSource(EFFECTIVE_SPEC),
-      seed: 'null-sim:missing',
-      reps: 3,
-      c4Bytes: 500,
-      config: CFG,
-      missingness: (sessions) => sessions.map((s) => ({ ...s, primary: null })),
-    });
-    expect(r.adopted).toBe(0);
-  });
-
-  it('稀疏层(每个项目每组 1 个会话,并入「其它」层)无效果时不生效;重抽样来源可用', () => {
-    const sparse: GenSpec = {
-      ...nullSpec(EFFECTIVE_SPEC),
-      strata: Array.from({ length: 120 }, (_, i) => ({
-        agent: 'claude' as const,
-        project: `q${i}`,
-        n_treat: 1,
-        n_control: 1,
-      })),
-    };
-    const base = generateSessions(sparse, seededRandom('null-sim:sparse-base'), 'gen');
-    for (const source of [generatedSource(sparse), resampledSource(base)]) {
-      const r = estimateAdoptRate({
-        source,
-        seed: 'null-sim:sparse',
-        reps: 4,
-        c4Bytes: 500,
-        config: CFG,
-      });
-      expect(r.adopted).toBe(0);
-    }
   });
 
   it('非法 reps / firstRep(含两者之和越安全整数)抛 RangeError', () => {
@@ -261,22 +170,27 @@ describe('误生效率与检出率(同一函数)', () => {
 });
 
 describe('detectionRate(与功效模拟同签名同语义)', () => {
-  const input = { spec: EFFECTIVE_SPEC, seed: 'null-sim:detect', reps: 4, c4Bytes: 500 };
+  const input = { spec: HALF_SPEC, seed: 'null-sim:detect', reps: 4, c4Bytes: 500 };
+  const direct = memo((i) => {
+    const random = seededRandom(`${input.seed}:rep:${i}`);
+    return simDecide({
+      sessions: generateSessions(input.spec, random),
+      random,
+      c4Bytes: input.c4Bytes,
+      config: CFG80,
+    }).outcome;
+  });
+
+  it.each(indices(4))('直接调 simDecide:种子 <seed>:rep:%i', (i) => {
+    expect(direct(i)).toBeDefined();
+  });
 
   it('第 i 次 = 种子 <seed>:rep:<i> 下生成后直接调 simDecide', () => {
-    const outcomes = [0, 1, 2, 3].map((i) => {
-      const random = seededRandom(`${input.seed}:rep:${i}`);
-      return simDecide({
-        sessions: generateSessions(input.spec, random),
-        random,
-        c4Bytes: input.c4Bytes,
-        config: CFG,
-      }).outcome;
-    });
+    const outcomes = indices(4).map(direct);
     const adopted = outcomes.filter((o) => o === 'adopt').length;
     const harmed = outcomes.filter((o) => o === 'harm').length;
     expect(adopted).toBeGreaterThan(0);
-    expect(detectionRate({ ...input, config: CFG })).toEqual({
+    expect(detectionRate({ ...input, config: CFG80 })).toEqual({
       reps: 4,
       adopted,
       harmed,
@@ -284,8 +198,19 @@ describe('detectionRate(与功效模拟同签名同语义)', () => {
     });
   });
 
-  it('retryMeasured = 0:C2 全部未测 → 不生效;域外值抛 RangeError', () => {
-    expect(detectionRate({ ...input, config: CFG, retryMeasured: 0 }).adopted).toBe(0);
+  it.each(indices(4))('retryMeasured = 0:C2 全部未测 → 不生效(第 %i 组)', (i) => {
+    const r = detectionRate({
+      spec: EFFECTIVE_SPEC,
+      seed: `null-sim:detect-unmeasured:${i}`,
+      reps: 1,
+      c4Bytes: 500,
+      config: CFG80,
+      retryMeasured: 0,
+    });
+    expect(r.adopted).toBe(0);
+  });
+
+  it('retryMeasured 域外值抛 RangeError', () => {
     for (const retryMeasured of [-0.1, 1.1, Number.NaN])
       expect(() => detectionRate({ ...input, retryMeasured })).toThrow(RangeError);
   });
@@ -336,28 +261,31 @@ describe('background_fp 换段(R21-7.7)', () => {
     bounds: { c1_rr: 100, c2_gmr: 100, c3_rr: 100, c6_pp: 100 },
   };
 
-  /** 主判据效应极强:第二段里唯一的首次查看必过 */
+  /**
+   * 主判据效应很强,让第二段的查看通过。不能强到区间下界掉出网格(下限 e^-3 ≈ 0.05):那一端记 `null`,宽度门槛按不满足处理。
+   */
   const STRONG: GenSpec = {
     ...EFFECTIVE_SPEC,
-    primary: { ...EFFECTIVE_SPEC.primary, rate_ratio: 0.1 },
+    primary: { ...EFFECTIVE_SPEC.primary, rate_ratio: 0.2 },
   };
 
-  it('不分段时与直接调 simDecide 逐位相同', () => {
+  describe('不分段', () => {
     const sessions = effectiveSessions();
-    const a = evaluateCandidate({
+    const input = () => ({
       sessions,
       random: seededRandom('seg:t'),
       c4Bytes: 500,
       config: loose,
     });
-    const b = simDecide({
-      sessions,
-      random: seededRandom('seg:t'),
-      c4Bytes: 500,
-      config: loose,
+    let whole: ReturnType<typeof evaluateCandidate>;
+    beforeAll(() => {
+      whole = evaluateCandidate(input());
     });
-    expect(a.decision).toEqual(b);
-    expect(a.segment).toBe(0);
+
+    it('与直接调 simDecide 逐位相同', () => {
+      expect(whole.decision).toEqual(simDecide(input()));
+      expect(whole.segment).toBe(0);
+    });
   });
 
   it('首段太短未定 → 新段从 t = 0 重新计,生效发生在第二段,会话数按全程累计', () => {

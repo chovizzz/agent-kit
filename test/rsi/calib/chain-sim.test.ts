@@ -1,10 +1,11 @@
 /**
  * V1.5 块 e:全链模拟(canary → adopted 20% 留出 → stable → 静态监视回滚;R21-7.5、R21-7.12、R21-8.4)。合成数据、固定种子。
- * 规模写死(单文件 < 60s):置换 99 次;全链场景每组 6 个候选。为让链条走到静态阶段,场景里用接缝放宽非劣效界限与 C3 事件门槛(机制测试,不是判据结论)。
+ * 规模写死:置换 99 次。为让链条走到静态阶段,场景里用接缝放宽非劣效界限与 C3 事件门槛(机制测试,不是判据结论)。
+ * δ 单调性在 chain-sim-monotone.test.ts。
  * 变异锚点:chain_sim_monitor_disabled、chain_sim_rollback_denominator_wrong。
  */
 import * as fc from 'fast-check';
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import { seededRandom } from '../../../src/rsi/analysis/rng.js';
 import {
   SIM_HOLDOUT_SHARE,
@@ -20,7 +21,11 @@ import {
 } from '../../../src/rsi/calib/chain-sim.js';
 import { generateSessions, type GenSpec } from '../../../src/rsi/calib/generate.js';
 import { clopperPearsonUpper, nullSpec } from '../../../src/rsi/calib/null-sim.js';
-import { DEFAULT_SIM_CONFIG, simDecide } from '../../../src/rsi/calib/sim-decide.js';
+import {
+  DEFAULT_SIM_CONFIG,
+  simDecide,
+  type LookTrace,
+} from '../../../src/rsi/calib/sim-decide.js';
 import type { MonitorCause, MonitorDecision } from '../../../src/rsi/calib/sim-monitor.js';
 import { EFFECTIVE_SPEC, SIM_PERMS, effectiveSessions } from './sim-fixtures.js';
 
@@ -29,12 +34,6 @@ const LOOSE = {
   lookEvery: 20,
   minControlEventsC3: 0,
   bounds: { c1_rr: 100, c2_gmr: 100, c3_rr: 100, c6_pp: 100 },
-};
-
-/** 只有主判据有效应(让注入阶段能生效),其余无效果 */
-const PRIMARY_ONLY: GenSpec = {
-  ...nullSpec(EFFECTIVE_SPEC),
-  primary: { ...EFFECTIVE_SPEC.primary },
 };
 
 /** 留出阶段的数据:注入组 120、留出组 30 */
@@ -182,18 +181,24 @@ describe('留出阶段(R21-7.5)', () => {
     expect([120, 40, 25].map(holdoutSessions)).toEqual([30, 10, 6]);
   });
 
-  it('保护指标证据与 simDecide 的查看证据逐位相等(同一随机源、同一前缀)', () => {
+  describe('保护指标证据', () => {
     const sessions = effectiveSessions();
     const config = { permutations: SIM_PERMS };
-    const d = simDecide({ sessions, random: seededRandom('chain:eq'), c4Bytes: 500, config });
-    const look = d.look_trace.at(-1);
-    expect(look?.evidence.c1).toBeDefined();
-    const mine = protectiveEvidence(sessions.slice(0, look?.n), seededRandom('chain:eq'), {
-      ...DEFAULT_SIM_CONFIG,
-      ...config,
+    let look: LookTrace | undefined;
+    beforeAll(() => {
+      const d = simDecide({ sessions, random: seededRandom('chain:eq'), c4Bytes: 500, config });
+      look = d.look_trace.at(-1);
     });
-    for (const k of ['c1', 'c2', 'c3', 'c6', 'control_c3_events'] as const)
-      expect(mine[k], k).toEqual(look?.evidence[k]);
+
+    it('与 simDecide 的查看证据逐位相等(同一随机源、同一前缀)', () => {
+      expect(look?.evidence.c1).toBeDefined();
+      const mine = protectiveEvidence(sessions.slice(0, look?.n), seededRandom('chain:eq'), {
+        ...DEFAULT_SIM_CONFIG,
+        ...config,
+      });
+      for (const k of ['c1', 'c2', 'c3', 'c6', 'control_c3_events'] as const)
+        expect(mine[k], k).toEqual(look?.evidence[k]);
+    });
   });
 
   it('真实界限下无效果数据凑不齐非劣效 → 到上限作废', () => {
@@ -266,31 +271,8 @@ describe('留出阶段(R21-7.5)', () => {
   });
 });
 
-describe('全链:隐性损害越大,stable 监视期回滚比例不降', () => {
-  const run = (delta: number) =>
-    runChain({
-      spec: PRIMARY_ONLY,
-      staticSpec: nullSpec(EFFECTIVE_SPEC, delta),
-      seed: 'chain:monotone',
-      reps: 6,
-      c4Bytes: 500,
-      config: LOOSE,
-      monitorConfig: { permutations: SIM_PERMS },
-    });
-
-  it('δ = 1 / 2 / 5:注入与留出阶段逐位相同,回滚比例单调不减,大损害几乎全部回滚', () => {
-    const [a, b, c] = [run(1), run(2), run(5)];
-    expect(a.stable).toBeGreaterThan(0);
-    for (const s of [b, c]) expect([s.adopted, s.stable]).toEqual([a.adopted, a.stable]);
-    expect(b.rolled_back).toBeGreaterThanOrEqual(a.rolled_back);
-    expect(c.rolled_back).toBeGreaterThanOrEqual(b.rolled_back);
-    expect(c.rolled_back, `stable=${c.stable}`).toBe(c.stable);
-    // 反向约束:无损害时须有存活者(监视器不是恒回滚)
-    expect(a.rolled_back, `stable=${a.stable}`).toBeLessThan(c.rolled_back);
-    expect(c.rollback_share).toBeGreaterThanOrEqual(0.5);
-  });
-
-  it('真实判据下严格无效果:没有生效候选,回滚比例为 null;同种子两次相同', () => {
+describe('全链入口', () => {
+  describe('真实判据下严格无效果', () => {
     const input = {
       spec: nullSpec(EFFECTIVE_SPEC),
       seed: 'chain:strict',
@@ -298,13 +280,22 @@ describe('全链:隐性损害越大,stable 监视期回滚比例不降', () => {
       c4Bytes: 500,
       config: { permutations: SIM_PERMS, lookEvery: 40 },
     };
-    const r = runChain(input);
-    expect([r.adopted, r.rollback_share]).toEqual([0, null]);
-    expect(runChain(input)).toEqual(r);
+    let first: ReturnType<typeof runChain>;
+    beforeAll(() => {
+      first = runChain(input);
+    });
+
+    it('没有生效候选,回滚比例为 null', () => {
+      expect([first.adopted, first.rollback_share]).toEqual([0, null]);
+    });
+
+    it('同种子两次相同', () => {
+      expect(runChain(input)).toEqual(first);
+    });
   });
 
   it('非法 reps / firstRep(含两者之和越安全整数)抛 RangeError', () => {
-    const base = { spec: PRIMARY_ONLY, seed: 's', c4Bytes: 500 };
+    const base = { spec: EFFECTIVE_SPEC, seed: 's', c4Bytes: 500 };
     expect(() => runChain({ ...base, reps: 0 })).toThrow(RangeError);
     expect(() => runChain({ ...base, reps: 1, firstRep: -1 })).toThrow(RangeError);
     expect(() => runChain({ ...base, reps: 3, firstRep: Number.MAX_SAFE_INTEGER })).toThrow(
