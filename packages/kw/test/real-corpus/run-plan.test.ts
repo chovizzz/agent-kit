@@ -224,6 +224,49 @@ describe('入参校验(负例:一律 E_CONFIG bad_value,不构造)', () => {
       }),
     ],
     ['模板摘要缺失', (i: BuildPlanInput) => ({ ...i, templates_sha256: undefined as never })],
+    ['模板摘要为 null', (i: BuildPlanInput) => ({ ...i, templates_sha256: null as never })],
+    [
+      '模板摘要 63 位小写 hex(extract)',
+      (i: BuildPlanInput) => ({
+        ...i,
+        templates_sha256: { ...i.templates_sha256, extract: 'a'.repeat(63) },
+      }),
+    ],
+    [
+      '模板摘要 65 位小写 hex(extract)',
+      (i: BuildPlanInput) => ({
+        ...i,
+        templates_sha256: { ...i.templates_sha256, extract: 'a'.repeat(65) },
+      }),
+    ],
+    [
+      '模板摘要 63 位小写 hex(verify)',
+      (i: BuildPlanInput) => ({
+        ...i,
+        templates_sha256: { ...i.templates_sha256, verify: 'a'.repeat(63) },
+      }),
+    ],
+    [
+      '模板摘要 65 位小写 hex(verify)',
+      (i: BuildPlanInput) => ({
+        ...i,
+        templates_sha256: { ...i.templates_sha256, verify: 'a'.repeat(65) },
+      }),
+    ],
+    [
+      '模板摘要缺 extract 子键',
+      (i: BuildPlanInput) => ({
+        ...i,
+        templates_sha256: { verify: i.templates_sha256.verify } as never,
+      }),
+    ],
+    [
+      '模板摘要缺 verify 子键',
+      (i: BuildPlanInput) => ({
+        ...i,
+        templates_sha256: { extract: i.templates_sha256.extract } as never,
+      }),
+    ],
   ])('%s', (_name, f) => {
     expect(outcome(() => buildPlanOf(f(base())))).toBe('E_CONFIG:bad_value');
   });

@@ -76,7 +76,7 @@ export function extractSystemOf(p: ExtractPromptCfg): string {
     '- effective_date: string in the form YYYY-MM-DD.',
     '- supersedes: object {"target_value": string, "quote": string} naming the older value this fact replaces and verbatim text showing it.',
     'The block header line "format:" tells the block kind. For markdown and text blocks, never give a field.',
-    'For json and csv record blocks only, give field when the quote comes from a record value: {"kind":"json","record_index":<integer>,"pointer":"<JSON pointer string>"} or {"kind":"csv","record_index":<integer>,"column":<integer>}; the same shape is allowed inside supersedes as its own optional field.',
+    'For json and csv record blocks only, give field when the quote comes from a record value: {"kind":"json","record_index":<non-negative integer>,"pointer":"<JSON pointer string>"} or {"kind":"csv","record_index":<non-negative integer>,"column":<non-negative integer>}; the same shape is allowed inside supersedes as its own optional field.',
     'Do not declare paths, hashes or byte ranges.',
   );
   return lines.join('\n');

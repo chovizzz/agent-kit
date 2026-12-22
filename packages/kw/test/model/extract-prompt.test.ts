@@ -4,7 +4,6 @@ import type { EntityTypeCfg, ValidatedConfig } from '../../src/config/types.js';
 import {
   CANDIDATES_PER_CHUNK_MAX,
   EXTRACT_PROMPT_VERSION,
-  createModelCandidateSource,
   extractPromptCfgOf,
   extractSystemOf,
   extractUser,
@@ -12,9 +11,13 @@ import {
 } from '../../src/model/extract.js';
 import type { ExtractPromptCfg, ExtractStats } from '../../src/model/extract.js';
 import { estimateBuild } from '../../src/pipeline/estimate.js';
-import type { ModelPipeline } from '../../src/ports/model.js';
+import { approveAndConstruct, wirePipeline } from '../../src/cli/compose.js';
+import type { HttpTransport, WireRequest } from '../../src/ports/http.js';
 import type { Chunk } from '../../src/ports/types.js';
 import type { SourceReader } from '../../src/source/reader.js';
+import { cliEnv } from '../helpers/cli-env.js';
+import { KEY, VENDORS } from '../helpers/http-adapter-env.js';
+import { installSeams, realCfg } from '../helpers/real-compose-env.js';
 import { MemFs } from '../helpers/mem-fs.js';
 
 const et = (pattern: string, attributes: string[]): EntityTypeCfg => ({
@@ -30,6 +33,30 @@ const CFG: ExtractPromptCfg = {
   },
   statement_types: ['status', 'decision', 'reason', 'pitfall', 'location'],
 };
+
+/** 解析提示词里嵌入的实体表(每行一个实体类型;名字 / 属性 / 键模式都是 JSON 字符串)。 */
+const ENTITY_LINE =
+  /^- entity_type ("(?:[^"\\]|\\.)*"): attributes ((?:"(?:[^"\\]|\\.)*"(?:, )?)+); entity_key must match the regular expression ("(?:[^"\\]|\\.)*")$/;
+type EntityRow = { attributes: string[]; pattern: string };
+const entityTableOf = (system: string): Record<string, EntityRow> => {
+  const out: Record<string, EntityRow> = {};
+  for (const line of system.split('\n')) {
+    const m = ENTITY_LINE.exec(line);
+    if (m === null) continue;
+    out[JSON.parse(m[1] as string) as string] = {
+      attributes: JSON.parse(`[${m[2] as string}]`) as string[],
+      pattern: JSON.parse(m[3] as string) as string,
+    };
+  }
+  return out;
+};
+const expectedTableOf = (c: ExtractPromptCfg): Record<string, EntityRow> =>
+  Object.fromEntries(
+    Object.entries(c.entity_types).map(([k, v]) => [
+      k,
+      { attributes: [...new Set(v.attributes)].sort(), pattern: v.key.pattern },
+    ]),
+  );
 
 const stats = (): ExtractStats => ({
   denied: [],
@@ -69,6 +96,36 @@ describe('抽取提示词按配置生成:确定性与包含性', () => {
       expect(s).toContain(JSON.stringify(v.key.pattern));
     }
     for (const t of CFG.statement_types) expect(s).toContain(`- ${t}: `);
+  });
+
+  // MUTATION-ANCHOR: M-EXT2-PROMPT-ENTITY-ATTRIBUTION(提示词把属性 / 键模式挂到别的实体类型下 -> 归属用例红)
+  it('嵌入的实体表按实体逐个解析:每个实体的属性集与键模式都归属于它自己', () => {
+    const table = entityTableOf(extractSystemOf(CFG));
+    expect(table).toEqual(expectedTableOf(CFG));
+    expect(table['widget']).toEqual({ attributes: ['color', 'weight'], pattern: '^w-[0-9]+$' });
+    expect(table['gadget']).toEqual({ attributes: ['owner'], pattern: '^[a-z]+$' });
+  });
+
+  it('负例:两个实体互换属性 / 键模式 -> 解析出的实体表与原配置期望不等(归属断言能区分)', () => {
+    const w = CFG.entity_types['widget']!;
+    const g = CFG.entity_types['gadget']!;
+    const swappedAttrs: ExtractPromptCfg = {
+      ...CFG,
+      entity_types: {
+        widget: { ...w, attributes: g.attributes },
+        gadget: { ...g, attributes: w.attributes },
+      },
+    };
+    expect(entityTableOf(extractSystemOf(swappedAttrs))).not.toEqual(expectedTableOf(CFG));
+    expect(entityTableOf(extractSystemOf(swappedAttrs))).toEqual(expectedTableOf(swappedAttrs));
+    const swappedPatterns: ExtractPromptCfg = {
+      ...CFG,
+      entity_types: {
+        widget: { ...w, key: g.key },
+        gadget: { ...g, key: w.key },
+      },
+    };
+    expect(entityTableOf(extractSystemOf(swappedPatterns))).not.toEqual(expectedTableOf(CFG));
   });
 
   it('不含配置外的类型 / 属性 / 枚举值', () => {
@@ -145,23 +202,42 @@ describe('抽取提示词按配置生成:确定性与包含性', () => {
   });
 });
 
-describe('估算上界与真实调用同源(逐字节)', () => {
-  it('估算里每次抽取调用的 system 与真实抽取请求的 system 逐字节相同', async () => {
-    const cfg = {
-      paths: { data_dir: '/data' },
-      project: { entity_types: CFG.entity_types },
-      egress: { statement_types: CFG.statement_types },
+describe('估算上界与真实调用同源(逐字节;真实请求经生产组合根发出)', () => {
+  // MUTATION-ANCHOR: M-EXT2-COMPOSE-SYSTEM-PASSTHROUGH(组合根把别的 system 交给抽取器 / 改回常量 -> 网关收到的 system 与估算侧不等)
+  it('估算里每次抽取调用的 system 与 wirePipeline 装配出的抽取器真正发给网关的 system 逐字节相同', async () => {
+    const cli = cliEnv();
+    const counts = { transports: 0, factories: 0 };
+    const posted: WireRequest[] = [];
+    const v = VENDORS.gateway;
+    const transport: HttpTransport = {
+      post: (_endpoint, req) => {
+        posted.push(req);
+        const text = JSON.stringify({ candidates: [] });
+        return Promise.resolve({
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+          body: new TextEncoder().encode(JSON.stringify(v.ok(text, v.usage(7, 3)))),
+        });
+      },
+    };
+    installSeams(cli, 'gateway', counts, transport);
+    const endpoint = 'http://127.0.0.1:9';
+    (cli.host as { env: unknown }).env = { KW_TEST_ENDPOINT: endpoint, KW_TEST_API_KEY: KEY };
+    const base = await realCfg(cli, 'gateway', endpoint);
+    const cfg: ValidatedConfig = {
+      ...base,
+      project: { ...base.project, entity_types: CFG.entity_types },
+      egress: { ...base.egress, statement_types: CFG.statement_types },
       model: {
-        params: { max_output_tokens: 256 },
+        ...base.model,
         budget: {
-          call_max_tokens: 1_000_000,
-          build_max_tokens: 10_000_000,
-          daily_max_tokens: 10_000_000,
-          timezone: 'UTC',
-          unit: 'tokens',
+          ...base.model.budget,
+          call_max_tokens: 10 ** 6,
+          build_max_tokens: 10 ** 7,
+          daily_max_tokens: 10 ** 8,
         },
       },
-    } as unknown as ValidatedConfig;
+    };
     const bytes = new TextEncoder().encode('# T\nAlpha is blue.\n');
     const source = {
       freeze: () =>
@@ -196,35 +272,37 @@ describe('估算上界与真实调用同源(逐字节)', () => {
       curate: false,
     });
     expect(est.chunks).toBeGreaterThan(0);
+    expect(est.calls.extract).toBeGreaterThan(0);
     expect(seen.length).toBe(est.calls.extract);
 
-    const sent: string[] = [];
-    const pipeline: ModelPipeline = {
-      call: (req) => {
-        if ('system' in req) sent.push(req.system);
-        return Promise.resolve({
-          kind: 'ok',
-          text: '{"candidates":[]}',
-          usage: { kind: 'unknown' },
-        } as never);
-      },
-    };
+    // 真实一侧:生产组合根(approveAndConstruct + wirePipeline)装配的抽取器,经真适配器编码后由假网关捕获线上请求
+    const approved = await approveAndConstruct(cfg, cli.host);
+    cli.mem.mkdirp(`${cfg.paths.data_dir}/ledger`, 0o700);
+    const { deps } = wirePipeline(cfg, cli.host, approved, 'b-1');
     const chunk = {
       chunk_id: 'c-1',
+      source_block_id: 'sb',
       file: 'docs/a.md',
+      file_sha256: 'f'.repeat(64),
       format: 'markdown',
-      text: 'x',
+      span: { start: 0, end: 1 },
+      text: 'Alpha is blue.',
+      context: {},
+      blocks: [],
     } as unknown as Chunk;
-    await createModelCandidateSource({
-      system: extractSystemOf(extractPromptCfgOf(cfg)),
-      pipeline,
-      buildId: 'b',
-      categoryOf: () => 'docs',
-      maxOutputTokens: 256,
-    }).extract(chunk);
-    expect(sent).toHaveLength(1);
+    const r = await deps.extractor.extract(chunk);
+    expect(r.kind).toBe('ok');
+    expect(posted).toHaveLength(1);
+    const wire = JSON.parse(posted[0]?.body ?? '{}') as {
+      messages: Array<{ role: string; content: string }>;
+    };
+    const sys = wire.messages.filter((m) => m.role === 'system');
+    expect(sys).toHaveLength(1);
+    const sent = sys[0]?.content ?? '';
+    expect(sent).toBe(extractSystemOf(extractPromptCfgOf(cfg)));
+    expect(sent).toContain('"widget"');
     expect(extractUser(chunk).length).toBeGreaterThan(0);
-    for (const s of seen) expect(s).toBe(sent[0]);
+    for (const x of seen) expect(x).toBe(sent);
   });
 });
 
@@ -245,6 +323,77 @@ describe('parseCandidates:可选字段 null 视同缺省;必填与错型仍整�
     expect(r).toHaveLength(2);
     expect(r?.[0]?.scope).toBe('prod');
     expect(r?.[0]?.effective_claimed).toBe(true);
+    expect(r?.[0]?.effective_date).toBe('2026-01-02');
+    expect(r?.[0]?.supersedes).toEqual({ target_value: 'red', quote: 'Alpha was red.' });
+    expect(r?.[0]?.field).toBeUndefined();
+    expect(r?.[1]?.field).toEqual({ kind: 'json', record_index: 0, pointer: '/color' });
+  });
+
+  it('同一候选里一部分可选字段非空、另一部分为 null:非空的全部保留,null 的不出现', () => {
+    const r = parse(
+      wrap(
+        cand({
+          scope: 'prod',
+          effective_claimed: null,
+          effective_date: '2026-01-02',
+          supersedes: null,
+          field: { kind: 'csv', record_index: 1, column: 2 },
+        }),
+        cand({
+          scope: null,
+          effective_claimed: false,
+          effective_date: null,
+          supersedes: {
+            target_value: 'red',
+            quote: 'q',
+            field: { kind: 'json', record_index: 3, pointer: '/x' },
+          },
+          field: null,
+        }),
+      ),
+    );
+    expect(r).toHaveLength(2);
+    const a = r?.[0] as unknown as Record<string, unknown>;
+    expect(a['scope']).toBe('prod');
+    expect(a['effective_date']).toBe('2026-01-02');
+    expect(a['field']).toEqual({ kind: 'csv', record_index: 1, column: 2 });
+    expect('effective_claimed' in a).toBe(false);
+    expect('supersedes' in a).toBe(false);
+    const b = r?.[1] as unknown as Record<string, unknown>;
+    expect(b['effective_claimed']).toBe(false);
+    expect(b['supersedes']).toEqual({
+      target_value: 'red',
+      quote: 'q',
+      field: { kind: 'json', record_index: 3, pointer: '/x' },
+    });
+    expect('scope' in b).toBe(false);
+    expect('effective_date' in b).toBe(false);
+    expect('field' in b).toBe(false);
+  });
+
+  it('属性:任意「一部分给值、其余 null」的组合 -> 给值的原样保留,null 的缺席', () => {
+    const vals: Record<string, unknown> = {
+      scope: 'prod',
+      effective_claimed: true,
+      effective_date: '2026-02-03',
+      supersedes: { target_value: 'a', quote: 'b' },
+      field: { kind: 'csv', record_index: 0, column: 0 },
+    };
+    const keys = Object.keys(vals);
+    const out = fc.check(
+      fc.property(fc.subarray(keys), (given) => {
+        const o: Record<string, unknown> = {};
+        for (const k of keys) o[k] = given.includes(k) ? vals[k] : null;
+        const r = parse(wrap(cand(o)));
+        if (r === null || r.length !== 1) return false;
+        const c = r[0] as unknown as Record<string, unknown>;
+        return keys.every((k) =>
+          given.includes(k) ? JSON.stringify(c[k]) === JSON.stringify(vals[k]) : !(k in c),
+        );
+      }),
+      { numRuns: 100 },
+    );
+    expect(out.failed, fc.defaultReportMessage(out) ?? '').toBe(false);
   });
 
   it('可选字段为 null -> 视同缺省(候选被接受,字段不出现)', () => {
@@ -301,6 +450,51 @@ describe('parseCandidates:可选字段 null 视同缺省;必填与错型仍整�
     ['csv field 小数 column', { field: { kind: 'csv', record_index: 0, column: 1.5 } }],
     ['csv field 负 record_index', { field: { kind: 'csv', record_index: -2, column: 0 } }],
     ['supersedes.field 字符串', { supersedes: { target_value: 'a', quote: 'q', field: 'x' } }],
+    ['supersedes.target_value 缺失', { supersedes: { quote: 'q' } }],
+    ['supersedes.target_value 数字', { supersedes: { target_value: 3, quote: 'q' } }],
+    ['supersedes.target_value 对象', { supersedes: { target_value: {}, quote: 'q' } }],
+    ['supersedes.quote 缺失', { supersedes: { target_value: 'a' } }],
+    ['supersedes.quote 数字', { supersedes: { target_value: 'a', quote: 3 } }],
+    ['supersedes.quote 数组', { supersedes: { target_value: 'a', quote: ['q'] } }],
+    [
+      'supersedes.field json 负 record_index',
+      {
+        supersedes: {
+          target_value: 'a',
+          quote: 'q',
+          field: { kind: 'json', record_index: -1, pointer: '/a' },
+        },
+      },
+    ],
+    [
+      'supersedes.field csv 负 column',
+      {
+        supersedes: {
+          target_value: 'a',
+          quote: 'q',
+          field: { kind: 'csv', record_index: 0, column: -1 },
+        },
+      },
+    ],
+    [
+      'supersedes.field 未知 kind',
+      {
+        supersedes: { target_value: 'a', quote: 'q', field: { kind: 'xml', record_index: 0 } },
+      },
+    ],
+    ['supersedes.field 数组', { supersedes: { target_value: 'a', quote: 'q', field: [] } }],
+    ['csv field 小数 record_index', { field: { kind: 'csv', record_index: 0.5, column: 0 } }],
+    ['csv field column 缺失', { field: { kind: 'csv', record_index: 0 } }],
+    ['csv field column 字符串', { field: { kind: 'csv', record_index: 0, column: '1' } }],
+    ['json field pointer 数字', { field: { kind: 'json', record_index: 0, pointer: 5 } }],
+    ['json field pointer 缺失', { field: { kind: 'json', record_index: 0 } }],
+    ['json field pointer null', { field: { kind: 'json', record_index: 0, pointer: null } }],
+    ['field 数组', { field: [] }],
+    ['field 布尔', { field: true }],
+    ['supersedes 数组', { supersedes: [] }],
+    ['supersedes 数组(含合法对象)', { supersedes: [{ target_value: 'a', quote: 'q' }] }],
+    ['supersedes true', { supersedes: true }],
+    ['supersedes false', { supersedes: false }],
   ])('可选字段错型(%s)-> 整块拒', (_n, o) => {
     expect(parse(wrap(cand(o)))).toBeNull();
   });

@@ -811,7 +811,7 @@ export function wirePipeline(
     outboundNoEntropy?: Scanner;
     /**
      * 来源标签签发 / 校验(§19.16):抽取与判定带来源发送;缓存命中缺证据即重抽。
-     * **必填键**:漏传 = 编译失败,不会静默退回裸请求;`null` 只给专测扫描器的夹具装配,生产入口恒传 `provenanceOf(pass)`(依赖闸钉住)。
+     * **必填键**:漏传 = 编译失败,不会静默退回裸请求;`null` 只给专测扫描器的夹具装配,生产入口恒传 `provenanceOf(pass, extractPromptCfgOf(cfg))`(依赖闸钉住)。
      */
     provenance: Provenance | null;
     /**
