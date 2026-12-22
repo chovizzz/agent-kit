@@ -301,6 +301,28 @@ describe('makeJournalSink', () => {
     expect(out.failed, fc.defaultReportMessage(out) ?? '').toBe(false);
   });
 
+  it('失败阶段:读失败记 read、追加失败记 append、行构造失败记 build', async () => {
+    const o = outcomeOf({
+      kind: 'no_harm',
+      cid: 1,
+      segs: 0,
+      looks: [{ valid: true, p: 0.5, boundary: 0.1, t: 0.1 }],
+      treat: 1,
+      control: 1,
+      te: 0,
+      ce: 0,
+    });
+    for (const [fault, cid, cause] of [
+      ['read_throws', cidOf(1), 'read'],
+      ['append_throws', cidOf(1), 'append'],
+      ['none', 'bad id', 'build'],
+    ] as const) {
+      const audit = new Audit();
+      await makeJournalSink(new MemFile(fault), audit).record(cid, o);
+      expect(audit.failed, fault).toEqual([{ candidate_id: cid, cause }]);
+    }
+  });
+
   it('撕裂尾(上次写到一半):新行不接在残行后面;残行算 bad,不阻断其它行', async () => {
     const f = new MemFile();
     f.text = '{"schema_version":1,"candi';
@@ -445,6 +467,13 @@ describe('assemble-personal.ts 调用点:只有一处,排在所有转移之后',
     expect(flush).toBeGreaterThan(body.lastIndexOf('await limitRollback('));
     expect(flush).toBeLessThan(body.indexOf('return out;', flush));
     expect(body.indexOf('journaled.push(')).toBeGreaterThan(body.indexOf("o.kind === 'paused'"));
+    // flush 不在 for 循环体里:缩进与 `let out` 同级(循环体里会更深),且在循环闭合之后
+    const indentOf = (needle: string): number => {
+      const i = body.indexOf(needle);
+      return i - (body.lastIndexOf('\n', i) + 1);
+    };
+    expect(indentOf('await flushJournal(')).toBe(indentOf('let out: StepOutcome'));
+    expect(indentOf('for (const rec of canary)')).toBe(indentOf('let out: StepOutcome'));
   });
   it('sink 不进任何转移 / 回滚写适配器的参数', () => {
     expect(body).not.toMatch(/rollback\([^)]*journal/i);
