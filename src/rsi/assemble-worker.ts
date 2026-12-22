@@ -48,7 +48,6 @@ import { runEnforceLadder, type S0Ports, type S0StateKind } from './personal/sta
 import { createPersonalStage } from './personal/stage/personal-stage.js';
 import type { BothRound } from './personal/stage/round.js';
 import { makeGrowthStep } from './assemble-growth.js';
-import { makeViewRefresher } from './assemble-view.js';
 import {
   makeRoundAssembly,
   makeSafetyPort,
@@ -427,13 +426,4 @@ export function bindWorkerPersonal(
       isLockLost: isRsiLockLost,
     },
   };
-}
-
-/** 生产装配(个人步 + 兜底协调器 + 物化视图写入方);`worker-entry.ts` 只经它 */
-export function assembleWorkerPersonal(d: AssembleWorkerDeps = {}): WorkerPersonalPort {
-  // MUTATION-ANCHOR: view-wired-in-production
-  return bindWorkerPersonal(
-    assembleWorkerStage(d),
-    makeViewRefresher(d.lock ? { lock: d.lock } : {}),
-  );
 }

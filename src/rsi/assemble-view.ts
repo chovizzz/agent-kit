@@ -1,6 +1,6 @@
 /**
  * `auto-view.json` 的**生产装配**(契约 §21.24 W0-22 第 7 条:写入方 = worker;口径与写入时机见 W0-52 注记)。
- * 只被 `assemble-worker.ts` import;worker 经叶子端口 `WorkerViewPort` 调它(依赖倒置:`worker.ts` 不认识个人层)。
+ * 只被生产组装处 `worker-entry.ts` import(存储核经 `assemble-personal.ts` 到达,本文件不直接引存储核);worker 经叶子端口 `WorkerViewPort` 调它(依赖倒置:`worker.ts` 不认识个人层)。
  *
  * 一次 `refresh`:(调用方已持 `rsi/lock`)试取 `personal/lock` → **纯读**权威记录(零写;不恢复 journal、不改仓库)→ 由权威记录派生保护标记 → 读分组账 / 审计 / 工作副本 / 上一版视图
  * → 纯汇总 → `buildAutoView` → `writeAutoView`(每个写点复核两把锁)。
@@ -10,11 +10,15 @@
  */
 import * as path from 'node:path';
 import type { AutoView } from '../contracts/rsi-personal.js';
-import { RSI_AUDIT_FILE, RSI_AUDIT_READ_MAX_BYTES } from '../contracts/rsi-store.js';
 import { RSI_AUTO_VIEW_FILE } from '../contracts/rsi.js';
 import { readDir, readFileSafe, statDirSafe } from '../io/read-fs.js';
 import { interpretView } from './auto/read/view-read.js';
-import { COPY_NAME, makeWorkingStore } from './assemble-personal.js';
+import {
+  COPY_NAME,
+  deriveViewMarks,
+  makeWorkingStore,
+  readViewAudit,
+} from './assemble-personal.js';
 import { readLedger } from './canary/ledger-read.js';
 import { RsiLockError } from './lock-error.js';
 import type { RsiLockDeps } from './lock.js';
@@ -27,9 +31,6 @@ import { wrapPersonalLock } from './personal/stage/lock-identity.js';
 import { buildAutoView } from './personal/view-build.js';
 import { carryTruncated, collectViewSnapshot } from './personal/view-collect.js';
 import { writeAutoView } from './personal/view-write.js';
-import { classifyAuditFile } from './store/audit-classify.js';
-import { StoreError } from './store/errors.js';
-import { createReconcileSource } from './store/reconcile-source.js';
 import type { PortViewCtx, PortViewRefresh, WorkerViewPort } from './worker-personal-port.js';
 
 /** 视图文件读取上限(两个列表各至多 64 条,远小于此) */
@@ -127,24 +128,13 @@ async function refreshLocked(
   if (all.kind === 'bootstrap_pending') return skipped('bootstrap_pending');
   if (all.kind !== 'ok') return failed('records_invalid');
 
-  let derived;
-  try {
-    const source = createReconcileSource({ records: { readAll: async () => all } });
-    derived = await source.derivedThrough('9999-12-31');
-  } catch (e) {
-    if (e instanceof StoreError) return failed('records_invalid');
-    throw e;
-  }
-  const authorityMarks = derived.filter((d) => d.locator.kind === 'protection').map((d) => d.row);
+  const authorityMarks = await deriveViewMarks(all);
+  if (authorityMarks === null) return failed('records_invalid');
 
   const ledger = await readLedger(rsiDir);
   if (ledger.kind === 'invalid') return failed('ledger_invalid');
-  const audit = await readFileSafe(path.join(rsiDir, RSI_AUDIT_FILE), {
-    maxBytes: RSI_AUDIT_READ_MAX_BYTES,
-    owner: RSI_FILE_OWNER,
-  });
-  if (audit.kind === 'unsafe') return failed('audit_invalid');
-  const cls = classifyAuditFile(audit.kind === 'ok' ? audit.bytes.toString('utf8') : '');
+  const cls = await readViewAudit(rsiDir);
+  if (cls === null) return failed('audit_invalid');
   // 撕裂尾也不接受:本写入方只读、不修尾,少一行就可能少一个保护标记
   // MUTATION-ANCHOR: view-audit-complete
   if (cls.kind !== 'ok') return failed('audit_invalid');

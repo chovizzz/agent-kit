@@ -1,6 +1,6 @@
 /**
  * §21 V1 装配块 C2——个人步 S1 / S2 / 压缩 / 污染扫描的**生产适配器**(照 `assemble-write.ts`:本文件是拿真实写出口的装配层;`personal/steps/*` 的纯编排经端口注入它)。
- * 只被 `assemble-worker.ts` import;S0 的工具箱由 assemble-worker 注入(`PersonalToolkit`,避免与它循环 import)。
+ * 只被 `assemble-worker.ts` 与 `assemble-view.ts`(只取权威读取与工作副本口)import;S0 的工具箱由 assemble-worker 注入(`PersonalToolkit`,避免与它循环 import)。
  *
  * 惰性 / 边界:
  *  - 工厂求值零 IO;端口方法被调用时才有 I/O(`kit` 惰性构造:存储核、仓库依赖、回滚依赖);
@@ -18,6 +18,7 @@ import {
   type CandidateWorkingCopy,
   type PersonalLifecycleRecord,
 } from '../contracts/rsi-personal.js';
+import { RSI_AUDIT_FILE, RSI_AUDIT_READ_MAX_BYTES } from '../contracts/rsi-store.js';
 import { RSI_DIR_MODE, RSI_MAX_SESSIONS_PER_ARM, RsiCountsSchema } from '../contracts/rsi.js';
 import type { IoContext } from '../io/paths.js';
 import { lstat, readDir, readFileSafe, statDirSafe } from '../io/read-fs.js';
@@ -127,6 +128,7 @@ import { readPurgeJournal } from './services/purge-journal.js';
 import { isStagingId, listStaging, probeStagingDir, readMark } from './services/staging.js';
 import { taintNewlyExcludedReportWith } from './services/taint.js';
 import { parseRsiStateDoc } from './state.js';
+import { classifyAuditFile } from './store/audit-classify.js';
 import { sweepDerivedAudits } from './store/audit-sweep.js';
 import { compactorOf } from './store/compactor.js';
 import { StoreError } from './store/errors.js';
@@ -238,6 +240,31 @@ export function fullRsiHandle(lock: PersonalCtx['lock']): RsiLockHandle {
 }
 
 export const COPY_NAME = /^(ra_[0-9a-f]{12})\.json$/;
+
+// ---------------------------------------------------------------------------
+// auto-view 写者(`assemble-view.ts`)的权威读取:它到存储核的路径只经本组合根,不另立组合根
+// ---------------------------------------------------------------------------
+/** 由权威记录派生保护标记行;记录不合规(`StoreError`)= `null` */
+export async function deriveViewMarks(all: Awaited<ReturnType<PureRecordsReader['readAll']>>) {
+  try {
+    const source = createReconcileSource({ records: { readAll: async () => all } });
+    const derived = await source.derivedThrough('9999-12-31');
+    return derived.filter((d) => d.locator.kind === 'protection').map((d) => d.row);
+  } catch (e) {
+    if (e instanceof StoreError) return null;
+    throw e;
+  }
+}
+
+/** 审计账只读分类(不修尾);不安全的文件 = `null` */
+export async function readViewAudit(rsiDir: string) {
+  const audit = await readFileSafe(path.join(rsiDir, RSI_AUDIT_FILE), {
+    maxBytes: RSI_AUDIT_READ_MAX_BYTES,
+    owner: RSI_FILE_OWNER,
+  });
+  if (audit.kind === 'unsafe') return null;
+  return classifyAuditFile(audit.kind === 'ok' ? audit.bytes.toString('utf8') : '');
+}
 
 // ---------------------------------------------------------------------------
 // 工作副本 / 环境(生产适配器;D1b 要求 C2 先合)

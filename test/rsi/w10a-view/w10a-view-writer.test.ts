@@ -1,6 +1,6 @@
 /**
  * `auto-view.json` 的生产接线(W0-22 第 7 条 / W0-52):
- *  A 组装出的 worker(`assembleWorkerPersonal`,仅 phase / wired 两个测试缝)+ 真私有仓库 → 视图生成、0600、内容与权威记录一致;
+ *  A 组装出的 worker(与 `worker-entry` 同形:`bindWorkerPersonal(stage, makeViewRefresher())`,仅 phase / wired 两个测试缝;入口本身的接线见 `w10a-view-entry.test.ts`)+ 真私有仓库 → 视图生成、0600、内容与权威记录一致;
  *  B 写入方:个人锁占用不写、rsi 失锁不写且上抛、来源损坏保留旧视图;
  *  C worker:写入时机(S 阶段末;purge 续做后再一次)与失败处置(记一行、其余步骤照常)。
  */
@@ -13,11 +13,7 @@ import { RSI_LIFECYCLE_STATES } from '../../../src/contracts/rsi.js';
 import { canonicalJson } from '../../../src/io/canonical-json.js';
 import { exists, readText, stat } from '../../../src/io/read-fs.js';
 import { mkdirp, remove, rename, symlink, writeFile } from '../../../src/io/safe-fs.js';
-import {
-  assembleWorkerPersonal,
-  assembleWorkerStage,
-  bindWorkerPersonal,
-} from '../../../src/rsi/assemble-worker.js';
+import { assembleWorkerStage, bindWorkerPersonal } from '../../../src/rsi/assemble-worker.js';
 import { makeViewRefresher } from '../../../src/rsi/assemble-view.js';
 import { interpretView } from '../../../src/rsi/auto/read/view-read.js';
 import { RsiLockError } from '../../../src/rsi/lock-error.js';
@@ -163,7 +159,10 @@ describe('A 生产装配:worker 一轮写出视图', () => {
       });
       await seedRecords(e, [kept], '2');
       expect(await exists(viewFile(e.w.s.rsi)), '前置:跑之前没有视图').toBe(false);
-      const personal = assembleWorkerPersonal({ phase: 1, wired: CAPS });
+      const personal = bindWorkerPersonal(
+        assembleWorkerStage({ phase: 1, wired: CAPS }),
+        makeViewRefresher(),
+      );
       const r1 = await tick(e, T1, personal);
       expect(r1).toMatchObject({ kind: 'ran', outcome: 'ok' });
       // 先断言存在性:没接写入方时应在断言上失败,而不是 stat 抛 ENOENT
