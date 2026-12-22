@@ -2304,3 +2304,263 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 7. **依赖闸**:`createQuotaBudgetPort` / `createRealPlanRecomputer` 的值导入者恰为 `{cli/real-gate.ts}`,名字只在该文件出现;`createQuotaChargedView` 的值导入者由 `{cli/synthetic-gate.ts}` 扩为恰好 `{cli/synthetic-gate.ts, cli/real-gate.ts}`;`denyAllBudgetPort` 在 `src/` 内的引用者除其定义模块外恰为 `cli/real-gate.ts`(且在 kind 判断之后);答题聚合的三个构造函数仍零引用;`real-gate` 不出现环境对象下标读取;`real-gate` 与合成批入口的唯一连接 = 对 `productionBatchCredentialReady` 的一条具名值导入(`synthetic-gate-deps.test.ts` 原「real-gate 不引合成批入口」收窄为此,不放宽到别的名字,也不引 `endpoint-names`)。账本目录探测另要求目录是真目录:`lstat` 的 kind 非 `dir`(含符号链接)上抛 -> `ledger_unreadable`,不在链接目标里建锁;祖先链同口径:先经 `guard.resolveTarget(dir)`(越界 / 悬空链接 -> `ledger_unreadable`),目录不存在时最深已存在祖先必须是目录(复用 `today-read.ts` 导出的 `assertAncestorDir`,`ENOTDIR` 不当「账本未建」)(合成批侧同样的既有写法不在本块范围,见汇报)。
 8. **订正**:§19.24b 第 9 条「生产不换线」、§19.26-w9 开头「`productionRealBudgetPort` 恒拒、`productionAdapterReady` 恒假仍原样」对 build 不再成立,以本节为准;`kw build` 的既有 `plan_changed` / `quota_exhausted` / `ledger_unreadable` 等拒绝码与 attempt 登记语义不变。
 9. **锚点**(变异表由验收方出;代码里以 `MUTATION-ANCHOR` 标出):M-WIRE-BUILD-PROD-QUOTA(端口取值)、M-WIRE-BUILD-PROD-EVAL-DENY(非 build 恒拒)、M-WIRE-BUILD-PROD-LEDGER-PROBE(目录探测)、M-WIRE-BUILD-PROD-PLAN(计划重算)、M-WIRE-BUILD-PROD-CRED(凭据检查装配)、M-WIRE-BUILD-LEDGER-ANCESTOR-GUARD(祖先链守卫解析)、M-WIRE-BUILD-LEDGER-ANCESTOR-DIR(最深祖先须为目录)、M-WIRE-BUILD-CRED-SNAPSHOT(凭据检查用入口快照);依赖闸侧 M-WIRE-BUILD-PROD-QUOTA-IMPORTERS、M-WIRE-BUILD-PROD-QUOTA-SRC、M-WIRE-BUILD-PROD-CRED-SRC、M-WIRE-BUILD-PROD-NO-DENYALL。**退役**:M-S53-CLI-DENYALL-PORT、M-S53-CLI-NO-KEY、M-QUOTA-PROD-NOT-WIRED(其断言「恒拒 / 无导入者 / 恒假」随换线改为上列正向断言)。
+
+## 20. KW6 块契约:远端存放(ssh 与 cloudflare)(只增不改;节号是占位,以合并序重排)
+
+本节只新增,不改 §0–§19 的任何原文。拆块与文件范围见 `KW6-PLAN.md`。需要项目负责人拍板的项在该文件「待定清单」,本节按**缺省的严格取值**书写;放宽须先订正本节。
+
+### 20.0 范围与开门条件
+
+- 做:`ssh` 与 `cloudflare` 两个存放后端的发布与读取;cloudflare 的只读远端 MCP(Worker);`kw setup cloudflare | gateway | ssh`;新命令 `kw pull`。
+- 不做:`kw export`(仍为 `E_REFUSED`);版本回收(任何后端都**不删除版本**);技能上架与安装分发(第 7 块)。
+- **只发合成语料**:远端后端下,(a) `project.corpus: real` → 拒;(b) 参与发布的**快照清单** `corpus` 字段 ≠ `fixture` → 拒(`--rebuild` 旧快照同样核,只看当前配置挡不住)。两者都是 `E_BACKEND_UNAVAILABLE{reason:'real_corpus'}`,发生在任何远端连接、分配、模型调用之前(M-RS-REAL-CONFIG、M-RS-REAL-SNAPSHOT:真语料旧快照加当前合法夹具配置,零连接零调用零上传)。解除须另起订正段,至少写明远端面如何纳入 §19.6 泄露扫描、发布端只读已封存且 PASS 的不可变字节(§19.18)。
+- **开门**:生产装配里有一张「已放行后端」常量表(初始只有 `local`);不在表里的后端一律 `E_BACKEND_UNAVAILABLE`、零远端调用(用例自动化断言)。某后端在 §20.12 的整列(含它的 `setup`)通过后,才以单独提交把它加进表。子块合入不等于放行。
+
+### 20.1 不变量与端口
+
+三种后端共用同一套发布编排(§11.3 的 7 个状态)、同一份提交预检(`staleCheck`)与同一份**纯校验模块**(清单解析、版本资格、摘要与事实解析;从现有 `publish/` 提出,本机读者、`pull`、Worker 都用它,不各写一份)。后端差异只在端口实现与下表的**提交策略**里。
+
+| 端口 | 窄接口 | 说明 |
+| --- | --- | --- |
+| `PublishTarget` | `repair()`、`writePrefix(release)`、`verify(releaseId, expected) -> VerifiedRelease`、`pointer` | `local` 实现 = 现有行为原样搬移(既有用例一字不改地仍绿) |
+| 条件指针 | `read() -> Head`(指针、历史、**不透明条件令牌**)、`commit(head, next, proof)` | 令牌随读取结果显式传入,实现内不保留「上次读到的」可变状态 |
+| 代际 / 修订分配 | 沿用现有两个接口 | 远端后端在组合根注入远端实现(§20.3) |
+| `ReleaseSource`(只读) | `readHead()`、`get(releaseId, path)`、`list(releaseId)` | 无任何写方法;`pull` 与 Worker 只依赖它 |
+
+每个端口方法在类型注释里写明前置条件、成功后置条件、失败后可能残留什么、能否重试,以及它对应哪些故障注入点。`repair()` 的报告分公共部分与后端诊断部分,对象存储不伪造本地文件状态。
+
+`VerifiedRelease` 只能由目标实例的 `verify` 签发(私有登记,照 §15.5),绑定目标身份与 `(release_id, release_sha256, generation, revision)`;伪造对象、复制对象、跨目标、元组被换、新进程复用旧证明,一律在指针写入前 `E_INTERNAL`(M-RS-PROOF-TARGET)。证明不跨进程、不上线缆。
+
+所有后端都成立(ROADMAP KW1b 放行线 3 的四条照旧,另加):
+
+- I1 唯一版本前缀 `releases/<release_id>/`;前缀内任何对象**绝不覆盖**。
+- I2 指针的每一次写入都是条件写,首次创建也带条件。**没有任何代码路径能无条件写指针。**
+- I3 指针只能指向经本次 `verify` 从**存放端重读字节并复算摘要**通过的版本。
+- I4 上传对象 = `RELEASE.json.files` 加 `RELEASE.json`,**且**每个路径都在发布产物路径文法内(§17.1 页面文法的 `.md`、`facts.json`、`contrib.json`、`RELEASE.json`)。清单合法但含别的路径、重复路径或折叠大小写后冲突 → `E_RENDER_INCONSISTENT`。上传、远端接收、`pull` 落盘用同一份规则(M-RS-PATH-GRAMMAR)。快照、缓存、账本、日志、`private/` 因此永不上传。
+- I5 任何时刻远端只接受严格更大的 `(generation, revision)`。
+- I7 远端凭据与查询令牌的值不进 argv、配置、`data_dir`、日志、错误消息(交付例外见 §20.11)。
+
+**提交策略**(能力差异在此声明,harness 不得自行决定):
+
+| 策略 | 用于 | 条件失败后 |
+| --- | --- | --- |
+| `reread_retry` | `local`(§11.4 原样,语义不变) | 重读重比,代际更高者可继续提交 |
+| `base_bound` | 远端后端 | **基版绑定 I6**:指针当前元组 ≠ `base` → `E_STALE_REJECTED{reason:'base_moved'}`,不换期望值重试,须重新构建 |
+
+`base` = 丢源比较实际读取的那个版本的元组 `{release_id, generation, revision, release_sha256}`(首次为「不存在」),**取自 `loadPrevious` 打开的同一个句柄**,不另读一次(M-RS-BASE-BIND、M-RS-BASE-SAME-HANDLE)。理由:多发布者没有共享的 `build.lock`,只比代际会让丢源比较漏掉中间版本(§8.4)。
+`reason` 须从端口传到 CLI:`rejected_stale` 结果增封闭枚举 `reason`,`exitOnPublish` 保留它;CLI 用例断言 code、退出码、reason。
+
+**跨机丢源**:上一版快照与 `private/` 不上传,故另一台机器判不出改名;沿用现行「上一版快照不可用 → 改名按删除处理」(更保守:多出墓碑,不会少)。必过用例:两个 `data_dir` 对同一组语料变化(改名、删除、源不可读、解析参数变化)连续构建,第二台机器的墓碑集合 ⊇ 同机连续构建的集合,且墓碑键在两边都不出「现行」(M-RS-LOST-SUPERSET)。
+
+### 20.2 发布协议一致性套件
+
+单一来源:一个导出 `describePublishConformance(harness)` 的用例文件;各后端只提供 harness(建空存储、建发布者与读者、按命名点注入故障、直接读原始存储、声明提交策略),harness 不得模拟预期结果、跳过或改写用例。
+
+| harness | 被测业务实现 | 运行方式 |
+| --- | --- | --- |
+| `local` | 现有实现 | 缺省套件 |
+| `remote-mem`(远端编排 + 内存目标端口) | 远端公共编排 | 缺省套件 |
+| `ssh-loopback`(传输换成本机子进程跑同一个远端助手) | ssh | 缺省套件 |
+| `ssh-sshd`(真 `ssh` 连一次性容器) | ssh | 重型作业 |
+| `object-fake`(内存对象原语,按 §20.6) | 对象后端(真实现,只换原语) | 缺省套件 |
+| `object-emulated`(本地模拟器) | 同上 | 重型作业 |
+| `object-real`(真 R2) | 同上 | 仅显式环境变量开启 |
+
+元测试(M-CONF-NO-SKIP):期望的用例 ID 与各策略适用矩阵放在**独立冻结文件**里(不从用例文件生成);每个 harness 跑完核对每个适用 ID **完成次数恰为 1**,跳过、todo、提前返回都算红。`object-real` 缺开关或缺凭据时放行脚本不得生成放行记录。模拟器不支持的原语不得由 harness 补齐后算作模拟器通过;其版本锁定,能力范围开工前查清。
+判定用的 oracle 不得复用被测的 `staleCheck` 或 §20.7 函数。
+
+| ID | 适用 | 场景 → 必须出现 | 变异锚点 |
+| --- | --- | --- | --- |
+| CF01 | 全部 | 两个首次创建用同一「不存在」条件提交 → 恰一次条件写成功,另一个按策略处理 | M-CONF-CREATE-COND |
+| CF02 | 全部 | 顺序两次发布 → 旧版按 `release_id` 仍可读且字节不变 | M-CONF-HISTORY |
+| CF03 | 全部 | 旧快照晚到 → `REJECTED_STALE`,指针字节不变 | M-STALE-CHECK |
+| CF04 | 全部 | 两发布者读到同一指针后交错 → 同一期望恰一次成功 | M-UNCOND-CURRENT、M-RS-REMOTE-CAS |
+| CF05a | `reread_retry` | 低代际先提交、高代际后提交 → 成功 | (既有行为) |
+| CF05b | `base_bound` | 同上 → `base_moved` | M-RS-BASE-BIND |
+| CF06 | 全部 | 前缀已存在且内容不同 → `E_RELEASE_EXISTS`,原对象不变 | M-RS-PREFIX-NOCLOBBER |
+| CF07 | 全部 | 核验前对象被改、缺失、多出 → 不提交 | M-RS-VERIFY-REMOTE |
+| CF08 | 全部 | 页面被改;指针与清单被改而与历史不符;指针与历史结构非法 → 读取拒绝 | M-READ-VERIFY、M-READ-ANCHOR、M-RS-HEAD-SHAPE |
+| CF09 | 全部 | 指针缺失但存放端留有「曾提交」证据(journal 或 `initialized`)→ `E_STORE_CORRUPT` | M-RS-CURRENT-LOST |
+| CF10 | 全部 | 显式读取未提交 / 孤儿版本 → `E_RELEASE_UNPUBLISHED` | M-READ-ELIGIBLE |
+
+持发布凭证者把指针、历史、清单、页面**整体一致地改写**不在任何用例的防御范围内。
+
+### 20.3 代际与修订号(订正 §11.2 问题 Q3 的待定部分)
+
+远端后端以**存放端**为权威。远端分配记录是一个规范 JSON `{v:1, generation_last, revisions:{"<gen>": last}}`,以条件写更新(冲突重读,最多 5 次,耗尽 `E_CAS_EXHAUSTED`)。`generation = max(远端记录, 本机记录, 远端指针代际) + 1`;某代际在 `revisions` 里没有条目是正常的(从 0 起,但若历史里已有该代际则从其最大修订 +1)。结果写回本机记录。记录整体缺失而历史非空、或记录小于历史高水位、或不可解析 → `E_STATE_CORRUPT`,不重置。到达安全整数上限即拒。不读时钟。分配响应丢失或本机回写失败:号码作废、构建失败,**永不复用**,允许空洞。`--estimate` 不分配。
+锚点:M-RS-ALLOC-REMOTE(两个 `data_dir` 并发分配两两不同)、M-RS-ALLOC-NORESET。
+
+### 20.4 本机镜像与 `kw pull`
+
+远端后端的本机读者(`status`、`mcp`、技能)读 `storage.local.root` 镜像,从不直接读远端、从不自动同步,因此可能落后(按快照时间判龄照常)。`kw build` 在分配代际之前先同步镜像,失败 → 构建失败且零模型调用;发布成功后再同步一次,失败不改变发布结果,摘要输出 `mirror: stale`。
+`pull`(含构建内的同步)持 `data_dir/state/build.lock`,与构建和另一个 `pull` 互斥(占用 → `E_BUILD_LOCKED`;构建内同步复用已持有的锁)。
+
+顺序:
+
+1. 审批(§20.9)与凭据核对;
+2. **读远端 head 一次**,固定 `(指针元组, 远端 commit_seq)`;此后不再读指针;
+3. 对照**镜像来源记录** `{target_id, remote_commit_seq, anchor}`(持久化,按远端目标身份隔离):远端序更小、同序不同元组、序更大但 `(generation, revision)` 变小 → `E_STORE_CORRUPT{reason:'remote_regressed'}`;目标身份变了 → `E_STORE_CORRUPT{reason:'target_changed'}`。本机指针自己的 `commit_seq` 与远端序**不比较**;
+4. 取 `RELEASE.json`,按纯校验模块与固定元组核对;只取清单列出的文件进暂存,逐个核字节数与摘要;
+5. 先持久化来源记录,再按 §11.4 提交到本机指针;相同元组已安装 → 无操作成功。两步之间崩溃,重拉同一版本即收敛。
+
+本机指针线性化之前的失败:本机指针不变;之后的失败按 §11.4(`E_COMMIT_UNKNOWN`)。
+锚点:M-RS-PULL-PIN、M-RS-PULL-LISTED-ONLY、M-RS-PULL-REGRESS、M-RS-PULL-LOCK、M-RS-MIRROR-BEFORE-BUILD。
+
+### 20.5 ssh 后端
+
+**形态**:远端装同一协议版本的 `kw`;本机经 `ssh` 启动固定命令 `kw remote-store --stdio`。远端助手在远端文件系统上运行 §11 的 `local` 实现,因此条件更新、锁、journal、崩溃恢复都是既有代码,远端进程即提交串行点。禁止用远端 shell 片段拼装文件操作。
+
+**目的地 = 配置字面量**:不读用户与系统的 ssh 客户端配置(`-F none`),主机、端口、用户只来自 `storage.ssh.host` / `port`(缺省 22)/ `user`(后两个是新增可选键,`user` 使用时必填,缺失 → `E_CONFIG_HALF`)。固定附加:`BatchMode=yes`、`StrictHostKeyChecking=yes`、`ForwardAgent=no`、`ClearAllForwardings=yes`、`PermitLocalCommand=no`、`ProxyCommand=none`、`ProxyJump=none`、`ControlMaster=no`、`ControlPath=none`、`CanonicalizeHostname=no`。别名、跳板、代理因此不支持。密钥取自代理进程或默认身份文件;指纹取自使用者的 known_hosts,未知或不符 → `E_BACKEND_IO`,零业务帧。
+`host` 匹配 `^[A-Za-z0-9][A-Za-z0-9._-]*$`、`user` 匹配 `^[a-z_][a-z0-9_-]*$`(首字符 `-` 即拒);`dir` 绝对路径、字符集 `[A-Za-z0-9._/-]`、无 `..`。`dir` 与一切数据只经帧传送,不进命令行;本机以 argv 启动,不经 shell。
+
+**帧协议**(开工前冻结,改动升 `proto`):4 字节大端长度 + JSON 头(≤ 64 KiB)+ 可选二进制体(≤ 1 MiB);大文件分段带序号与末段摘要;单文件 ≤ 16 MiB、单版本 ≤ 20000 个文件且 ≤ 512 MiB;一次只有一个在途请求;单操作超时 60 秒。握手带 `proto: 1` 并固定本会话的 `dir`,之后的帧只带逻辑 id 与相对路径。操作是封闭判别联合,合法次序成表(握手 → 读/分配/暂存 → 写 → 落前缀 → 核验 → 提交);未知操作或字段、超长、乱序、重复提交 → 断开并清本会话暂存。测试从协议表生成非法输入与非法迁移。
+**远端自己校验**:每个入参运行时校验后只用那一份解析结果;`dir` 过与本机同级的 PathGuard 与权限检查(属主、`0700`、无符号链接、不在工具仓库或 git 树内);直接对助手发协议帧的负例不经本机预校验。命名残余:持该 ssh 账号者本就能直接改文件,助手不是对它的授权边界。
+
+锚点:M-SSH-DEST-LITERAL、M-SSH-NO-ARGV-DATA、M-SSH-HOSTKEY-STRICT、M-SSH-FRAME-STRICT、M-SSH-FRAME-ORDER、M-SSH-ROOT-GUARD、M-SSH-PROTO。
+
+### 20.6 cloudflare 后端:对象存储条件写接口契约
+
+两个桶:**版本桶**(`releases/<release_id>/<path>`、`current`、`initialized`、`alloc`、`probe/`)与**授权桶**(名 = 版本桶名加 `-auth`,只有 `tokens`)。
+
+`current` 是单个规范 JSON `{v:1, pointer: Pointer, history: Anchor[]}`,指针与历史在**同一次**条件写里更新,没有 intent / done 两步。读者、Publisher、`pull`、Worker 共用一个结构校验:`history` 长度 = `pointer.commit_seq`;末项逐字段等于指针元组;`(generation, revision)` 严格递增;`release_id` 不重复。任一不符 → `E_STORE_CORRUPT`。
+`history` 上限 1000:第 1000 次可提交;已有 1000 条时在**分配代际之前**拒(`E_BACKEND_CAPABILITY{reason:'history_full'}`),提交处再核一次。
+`initialized` 在首次建 `current` 成功**之后**以「不存在」条件写入,两步间崩溃由下一次发布补写。指针缺失而标记在 → `E_STORE_CORRUPT`。命名残余:标记写成之前指针即被外部删除,察觉不到(CF09 不覆盖此窗口)。
+
+| 原语 | 要求 |
+| --- | --- |
+| P1 create-if-absent | `If-None-Match: *`;键已存在 → 可区分的「前置条件失败」,内容不变 |
+| P2 replace-if-match | `If-Match: <读到的对象标签>`;不符 → 同上 |
+| P3 写后读一致 | 写成功返回后,读与列举立即可见新内容 |
+| P4 并发唯一 | 同一前置条件的 N(≥ 8)个并发写恰一个成功 |
+| P5 错误可区分 | 前置条件失败、鉴权失败、限流、超时分属不同结果 |
+
+- 原语以探针与真环境测试验证,不以厂商文档为证据。**探针**在本次任何依赖条件写的操作(含分配)之前跑,用随机键于 `probe/`:P1 创建成功 → 再次 P1 返回前置条件失败 → 正确标签 P2 成功 → 错误标签 P2 返回前置条件失败 → 读回字节是预期值。任一步不符(含把鉴权失败当条件生效)→ `E_BACKEND_CAPABILITY{reason:'no_conditional_write'}`,零版本对象、零指针与分配写。探针对象不删除(写明增长)。锚点 M-OBJ-PROBE。
+- 写端口只有 `createIfAbsent`、`replaceIfMatch`、`get`、`list`,**没有**无条件写与删除;依赖闸断言别处不引用底层写接口。锚点 M-OBJ-IF-NONE-MATCH、M-OBJ-IF-MATCH。
+- 版本对象用 P1 上传;自己的重试撞到前置条件失败时读回摘要相同才算成功。不模拟目录重命名:版本可见性只由 `history` 决定。部分上传的前缀是孤儿,保留并由 `status --remote` 报出。
+- **缺原语时**:只缺 P2 / P4(指针与分配的并发条件)→ 可走**协调提交者**:独立于查询 Worker 的串行写服务,实现同一指针与分配端口,发布者只能经它改 `current` 与 `alloc`,且平台权限上拒绝直写。它是新的可信写服务,另起子块设计、评审、验收(含整份套件与直写被拒用例)。缺 P1 / P3 / P5 时协调者解决不了,后端保持不可用。**永不退化为无条件写。**
+- 配置只增两个可选键 `storage.cloudflare.publish_id_env` / `publish_secret_env`(版本桶对象凭证所在环境变量**名**):一半即 `E_CONFIG_HALF`;发布、`pull`、`status --remote` 时缺失 → `E_BACKEND_CREDENTIAL`。§1.8 既有的 `token_env` = `setup` 用的平台管理 API 凭证变量名;远端查询令牌沿用 `serve.remote.token_env`(§1.9),`project_scope` 须等于 `project.name`。
+
+**权限矩阵**(平台层落实,真环境用例各验一条拒绝):
+
+| 角色 | 版本桶 | 授权桶 |
+| --- | --- | --- |
+| 发布者 | 读写 | 无 |
+| 只拉取的成员 | 只读 | 无 |
+| 查询 Worker | 只读 | 只读 |
+| `setup` / 令牌管理(平台管理凭证) | 建桶与部署 | 读写 |
+
+对象存储没有按对象只读:持发布凭证者可改写版本桶内任何对象(含整体一致改写),本块不防。
+
+### 20.7 故障模型与「提交结果未知」
+
+提交结果分两层。第一层是端口报告的事实 `applied | not_applied | unknown`;第二层是既有收尾(回读、`closeBuild`、返回途中)——**收尾失败仍按 §11.4 报 `committed_unconfirmed`,即使事实层为 `applied`;`local` 的 `PostLinearizationError` 语义不变。**
+
+只有提交响应不确定时才重读判定(单一纯函数;M-RS-RESOLVE):
+
+| 重读所见 | 结论 |
+| --- | --- |
+| `next` 元组在已提交历史里 | `applied` |
+| 不在历史里,且原期望条件已不成立 | `not_applied` → 按过期或 `base_moved` 处理 |
+| 不在历史里,原期望条件仍成立 | 可重发**同一** `expect` / `next` / `base`(至多 2 次);仍无结论 → `unknown` |
+| 重读失败 | `unknown` |
+
+`unknown` → `committed_unconfirmed`,退出码 7 `E_COMMIT_UNKNOWN`。重发前重新核审批与目标身份,ssh 下新进程从存放端重新核验并签发新证明;做不到 → `unknown`。**一旦进入不确定,之后的凭证、审批、连接错误都不得覆盖 `E_COMMIT_UNKNOWN`**,也不得报「失败且指针不变」。审批边界 = 请求**发出**时;已在途的请求可能在审批过期后生效,如实归 `unknown`。
+
+注入点:`before_upload`、`mid_upload(k)`、`after_upload`、`before_verify`、`before_commit`、`commit_request_lost`、`commit_response_lost`、`commit_delayed`、`after_commit`、`during_pull`、`during_alloc`、`during_mirror_install`。某后端无对应步骤时在冻结文件里写明映射,不省略。
+
+每条 FM 除结论外还断言:注入点确被走到、原始存储状态、错误码、下一次发布能成功。
+
+| ID | 适用 | 场景 → 要求 |
+| --- | --- | --- |
+| FM01 | 全部 | 两发布者在每个注入点交错;不变量成立 |
+| FM02 | 全部 | 上传中途杀进程;残留不可读,下次成功 |
+| FM03 / FM04 | 远端 | 提交请求丢失 / 响应丢失;按上表 |
+| FM05 | 远端 | 迟到生效;不得先报「未提交」 |
+| FM06 | 远端 | 响应丢失后另一方又提交;仍判 `applied` |
+| FM07 | 远端 | 拉取中远端切换;装的是固定版本且自洽 |
+| FM08 | 全部 | 随机序列性质测试:固定种子集,≥ 1000 次,序列 ≤ 30,发布者 ≤ 3,重启 ≤ 2;KW1b 四条不变量加 I5、I6 |
+| FM09 / FM10 | 远端 | 分配生效而响应丢失 / 本机回写失败;号码不复用 |
+| FM11 | 对象 | 指针建成、标记未写即崩;下次补写 |
+| FM12 | ssh | 响应丢失且助手进程退出;旧证明不可复用 |
+| FM13 | 远端 | 迟到提交期间审批过期;不重发,`unknown` |
+| FM14 | 全部 | 提交成功后 `closeBuild` 失败;`E_COMMIT_UNKNOWN` |
+| FM15 | 远端 | 来源记录写完、本机指针未换即崩;重拉收敛 |
+| FM16 | 远端 | 两个 `pull` / `pull` 与构建并发;锁拒后到者 |
+| FM17 | 远端 | 远端同序异摘要或目标身份改变;拒绝 |
+| FM18 | 远端 | 上传中审批过期或凭证被撤;提交前拒,指针不变 |
+| FM19 | 对象 | 历史 999 / 1000 边界两发布者并发;不超限不丢项 |
+
+### 20.8 错误码(只增)与优先级
+
+| 码 | 退出码 | 含义 |
+| --- | --- | --- |
+| `E_BACKEND_CREDENTIAL` | 3 | 后端凭证环境变量未设或为空;零连接 |
+| `E_BACKEND_PROTO` | 3 | 远端无 `kw`、版本不符或对端违反帧协议 |
+| `E_BACKEND_CAPABILITY` | 3 | 缺条件写原语 / 历史已满 |
+| `E_SETUP_STEP` | 3 | `setup` 某步失败或资源冲突(包住底层原因为 `reason`) |
+| `E_BACKEND_IO` | 7 | **确定未提交**的远端传输失败(连接、超时、指纹) |
+
+提交与存储沿用既有码(`E_STALE_REJECTED`、`E_CAS_EXHAUSTED`、`E_COMMIT_UNKNOWN`、`E_STORE_CORRUPT`、`E_STATE_CORRUPT`、`E_RELEASE_EXISTS`、`E_RELEASE_TAMPERED`、`E_APPROVAL_*`),不改义。审批缺失或没有该 `approval_id` → `E_APPROVAL_MISSING`;记录在但任一字段不匹配或过期 → `E_APPROVAL_DESTINATION`。
+同时成立时的次序:配置 → 后端未放行 → 真语料 → 审批 → 凭证 → 传输 → 协议 → 能力 → 存储完整性;提交不确定时 §20.7 压过全部。每个新码至少一条 CLI 退出码用例。`detail` 只带键名与枚举,不带主机、路径、账号、内容。
+
+### 20.9 审批:`storage` 与 `export` 分离
+
+- 任何读写版本内容、指针、分配记录的远端操作之前都要核 `storage` 审批,缺失则**零连接**;上传前、每次提交发送前再各核一次。
+- 匹配:**先**按配置里该后端的 `approval_id` 取出唯一记录,**再**对这一条做 §1.5 判定(不得先任意匹配再看编号;两条同目的地记录换序结果不变)。`purpose: storage`;`adapter` = 后端名;`account` = `storage.ssh.user` / cloudflare 账号标识。
+- 类别:一切远端操作要求 `categories` ⊇ 当前 `egress.allow_categories`;上传与提交另要求快照清单里的全部来源类别 ⊆ `egress.allow_categories`(`--rebuild` 时二者可能不同)。`pull` 是取回而非出境,不再按取回内容复核。
+- `endpoint` 只增两种形状:`ssh://<主机>:<端口><绝对目录>`(规范化同 §16.2;HTTP 传输端对它一律不可连接)与对象存储实际连接的 `https` origin 加 `/<版本桶名>`。
+- `export` 与 `storage` 审批互不顶替,模型类用途二者都不顶替。`kw export` 仍 `E_REFUSED`,将来实现须单独核 `purpose: export`。
+- `setup` 的资源管理操作(建桶、部署、令牌记录、建远端目录、版本握手、探针)与 `setup gateway` 的连通检查不传语料字节,不要求 `storage` 审批,对真语料配置也可运行;此外无豁免。
+
+负例逐条独立:缺记录、过期、换主机 / 端口 / 目录 / 桶、账号不符、类别缺一、用途 `export` / `extract`、另一后端的记录,全部 `E_APPROVAL_*` 且传输端零连接。锚点 M-APPR-PURPOSE、M-APPR-ID-BOUND、M-APPR-CATEGORIES、M-APPR-BEFORE-CONNECT、M-APPR-BEFORE-COMMIT。
+
+### 20.10 Worker(远端只读 MCP)
+
+**权限**:不持任何可写凭证或可写绑定;用两桶的**只读**凭证访问(平台拒写),代码只注入 `ReleaseSource` 与令牌记录读取口。一个项目一套桶与一个 Worker。依赖闸查**打包产物的传递依赖**,不含发布、预算、审批、账本、快照、`node:fs`。锚点 M-WK-READONLY-PORT。
+**工具面**:恰为 §17.1 四个,复用同一份参数校验与结果构造;限额同 §17.5。协议为 MCP Streamable HTTP 最小子集(仅 `POST`,JSON 应答,无会话)。
+
+**处理顺序(固定)**:
+
+1. 非 `POST` → 405;URL 带任何查询串 → 400(即使请求头正确);两者固定应答且不记 URL;
+2. 只读 `Authorization` 头,须恰一个 `Bearer` 值(重复或畸形即拒),取摘要与授权桶 `tokens` 记录定长比较;记录 `{token_id, sha256, project, scope:'read', created_at, expires_at}`,不存明文;
+3. 缺头 / 畸形 / 无匹配 / 已撤销 / 过期 / 错项目 / 错 `scope` → 401,应答字节完全相同;
+4. 通过后扣限速令牌(§17.5 的容量与速率,实例内,注入时钟),超限固定应答;
+5. 之后才读请求体、解析、校验参数、读版本。
+
+鉴权前不读请求体,不读 `tokens` 之外的任何键;`tokens` 每次现读不缓存,撤销即时生效;读失败或不可解析 → 503。
+**版本固定**:每请求读 head 一次并过 §20.6 结构校验;缺省取指针;显式 `release_id` 须在历史里,否则 `E_RELEASE_UNPUBLISHED`,不换版;清单、页面、事实按纯校验模块核对后才解析。
+**缓存与日志**:**全部**应答(含 4xx / 5xx)带 `Cache-Control: no-store` 与 `Vary: Authorization`;不用平台缓存接口,不跨请求缓存版本内容(静态闸)。日志只含 `{ts, tool, status, token_id, release_id}`:`tool` 是封闭枚举,`token_id` / `release_id` 只记已验证值,鉴权前后两字段为 null;不含头、URL、体、引文、查询词。部署缺省关平台请求日志。限速**不是**全局配额,文档写明。
+
+必过用例,WK01–WK10 **逐工具**:WK01 无令牌;WK02 错项目;WK03 撤销(撤销前同令牌成功);WK04 过期;WK05 合法请求后立即发同体无令牌请求 → 401 且零版本读取;WK06 令牌只放 URL / URL 与头同放;WK07 鉴权失败时体为非法 JSON 或超大 → 应答相同且体未被读;WK08 日志里搜不到令牌、查询词、引文标记;WK09 处理中指针切换,单应答内自洽;WK10 版本对象被改 → 错误且无内容。另:WK11 `tokens` 读失败 / 损坏 → 503;WK12 非 `POST`、错 `scope`、双 `Authorization`;WK13 超限速。
+锚点:M-WK-AUTH-FIRST、M-WK-PROJECT-SCOPE、M-WK-SCOPE-READ、M-WK-REVOKED、M-WK-EXPIRY、M-WK-URL-TOKEN、M-WK-UNIFORM-DENY、M-WK-TOKENS-FAILCLOSED、M-WK-NO-STORE、M-WK-LOG-FIELDS、M-WK-RATE、M-WK-PIN-PER-REQUEST、M-WK-READ-VERIFY。
+
+### 20.11 `kw setup`
+
+`setup cloudflare`、`setup gateway`、`setup ssh <主机>`;读同一份 `kw.yaml`(`<主机>` 须等于 `storage.ssh.host`)。
+
+- 步骤 `{id, check() -> done | missing | conflict | unverified, apply()}`,每步写明判定资源身份的依据与失败后状态。`done` → `skipped`;`apply` 后再 `check` 为 `done` 才算成功。
+- **全部**步骤先跑一遍只读 `check`,有任一 `conflict` 即停、零 `apply`。`--check` 只做这一遍,**零写**;需要写才能验证的项(能力探针)标 `unverified`;有 `missing` / `conflict` → 退出码 3。
+- **可重复执行**:连跑两次,第二次零 `apply`、远端资源与本机凭据字节不变;任一步中断后再跑能接着完成。
+- `conflict`(同名资源属别的项目、桶公开、远端 `kw` 版本不符、目录权限过宽)与任一步失败 → `E_SETUP_STEP{step, reason}`,不改既有资源,打印步骤号、手动操作与文档锚点(固定文本,不回显外部工具输出)。
+- **查询令牌**:来源只有两种:本机钥匙串里由 `setup` 生成的 32 字节随机值,或使用者放进 `serve.remote.token_env` 的值(须为 64 位小写十六进制)。**任何情况都不在终端或文件里显示明文**;两者都没有且无可用钥匙串 → 失败并给手动步骤。顺序固定:先存本机(经标准输入交给系统工具)→ 再登记摘要;中间崩溃,重跑读到本机值补登记。
+- `--rotate` 增发新记录(旧记录保留到 `--revoke <token_id>` 删除或过期);重复 `--revoke` 是成功空操作;普通重跑不换令牌。缺省有效期 90 天,过期后 `check` 为 `missing`。授权桶记录用条件写改。
+- `setup gateway` 只做连通与模型名存在性检查,不发语料字节。
+- 外部工具经窄端口调用,测试用假端口;缺工具 → 该步失败并给安装说明。
+- 逐步文档含各角色最小权限、撤销令牌、删除全部资源、费用提示;步骤 ID 与文档一一对应(M-SETUP-DOC-SYNC)。
+
+锚点:M-SETUP-SKIP-EXISTING、M-SETUP-CONFLICT-REFUSE、M-SETUP-CHECK-NOWRITE、M-SETUP-RECHECK、M-SETUP-NO-ROTATE、M-SETUP-STORE-BEFORE-REGISTER、M-SETUP-SECRET-SINK(令牌与凭证值在全部输出、落盘文件、子进程 argv 零命中)。
+
+### 20.12 放行线对照(各后端单独放行)
+
+公共项(任一后端开门前都要过):§20.2 的 `local` 与 `remote-mem`、§20.9 负例、`setup gateway`。
+
+| ROADMAP KW6 | ssh | cloudflare |
+| --- | --- | --- |
+| 1 一致性套件 | `ssh-loopback`、`ssh-sshd` | `object-fake`、`object-emulated`、`object-real` |
+| 2 故障用例 | 适用的 FM 全绿 | 适用的 FM 全绿 |
+| 3 条件写接口契约 | 不适用 | P1–P5 在真 R2 通过,或 §20.6 协调者子块通过 |
+| 4 Worker | 不适用 | WK01–WK13;真环境下权限矩阵拒绝项与撤销 |
+| 5 `kw setup` | `setup ssh` | `setup cloudflare`(真账号从零走通并重跑一次) |
+| 6 审批分离 | §20.9 对 ssh | §20.9 对 cloudflare |
+
+变异闸规则同 §13.0(基线先绿、替换恰好一次、判红须为业务断言失败、`cmp` 还原)。
