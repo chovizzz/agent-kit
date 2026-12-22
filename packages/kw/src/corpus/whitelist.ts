@@ -27,7 +27,6 @@ const gate = (reason: string, extra: Record<string, string> = {}): KwError =>
 /** 路径形状:非空、无前导 `/`、无反斜杠、无控制字符、无 `.` / `..` / 空段。对**原始**字符串判定,不先清洗。 */
 export function safeRelPath(p: string): boolean {
   if (p === '' || p.startsWith('/') || p.includes('\\')) return false;
-  // eslint-disable-next-line no-control-regex
   if (/[\u0000-\u001f\u007f]/.test(p)) return false;
   return p.split('/').every((seg) => seg !== '' && seg !== '.' && seg !== '..');
 }

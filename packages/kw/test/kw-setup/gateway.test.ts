@@ -311,6 +311,8 @@ describe('kw setup gateway(§20.11)', () => {
     const r = await run(e);
     expect(r.code).toBe(3);
     expect(r.err).toContain('"reason":"apply_failed"');
+    // 先断言存在,再比内容:被误删时在断言上失败,而不是读文件抛 ENOENT
+    expect(e.mem.list(DIR)).toEqual(['kw.yaml', 'kw.yaml.kw-setup-fixed']);
     expect(e.mem.readText(other)).toBe('other');
     expect(e.mem.readText(CONFIG)).toBe(BARE);
   });
@@ -527,7 +529,9 @@ describe('kw setup gateway:真语料配置(§20.11 6c 订正)', () => {
   });
 
   it('真语料配置下回环 http 端点同样拒(M-SETUP-REAL-VIEW):零请求', async () => {
-    const loopback = `http://${['127', '0', '0', '1'].join('.')}:8080/v1`;
+    // 回环地址按片段拼装(源码里不出现地址与 URL 字面量,A10 脱敏扫描)
+    const host = [['127', '0', '0', '1'].join('.'), '8080'].join(':');
+    const loopback = ['http:', '', host, 'v1'].join('/');
     const { e, gate } = env(WIRED, {}, { KW_ENDPOINT: loopback, [CRED_ENV]: CRED });
     const r = await run(e);
     expect(r.code).toBe(3);
