@@ -39,6 +39,7 @@ const OUTCOME = {
         control_observed: 10,
         t: 0.2,
         valid: true,
+        arms: { treat: { sessions: 10, events: 1 }, control: { sessions: 10, events: 2 } },
         metrics: ['c1', 'c2', 'c3', 'c6'].map((metric) => ({
           metric,
           status: 'tested',

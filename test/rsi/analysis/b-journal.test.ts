@@ -538,7 +538,11 @@ describe('assemble-personal.ts 调用点:只有一处,排在所有转移之后',
 
 // ---------------------------------------------------------------- arms 取该次查看前缀(真实分析核心)
 describe('arms = 最后有效查看前缀上、与主判据同一批分层数据的计数', () => {
-  const analyze = (n: number, f: (i: number, arm: 'treat' | 'control') => number) =>
+  const analyze = (
+    n: number,
+    f: (i: number, arm: 'treat' | 'control') => number,
+    permutations = 200,
+  ) =>
     analyzeSegment({
       assembled: assembled(
         alternating(n, (i, arm) => {
@@ -548,7 +552,7 @@ describe('arms = 最后有效查看前缀上、与主判据同一批分层数据
       ),
       random: seededRandom('b-journal'),
       c4Bytes: 100,
-      config: { ...DEFAULT_ANALYSIS_CONFIG, permutations: 200 },
+      config: { ...DEFAULT_ANALYSIS_CONFIG, permutations },
     });
   const outcomeFrom = (a: ReturnType<typeof analyze>): AnalysisOutcome => ({
     kind: a.kind,
@@ -568,7 +572,7 @@ describe('arms = 最后有效查看前缀上、与主判据同一批分层数据
     }
     return r;
   };
-  const f = (i: number, arm: 'treat' | 'control') => (arm === 'treat' ? 2 : i % 4 === 0 ? 1 : 0);
+  const f = (i: number, arm: 'treat' | 'control') => (arm === 'treat' ? 3 : i % 4 === 0 ? 1 : 0);
 
   it('尾段会话:25 个会话、每 10 个一次查看 → 行是第 2 次查看(前缀 20),不计尾部 5 个', () => {
     const a = analyze(25, f);
@@ -579,7 +583,7 @@ describe('arms = 最后有效查看前缀上、与主判据同一批分层数据
     expect(line.arms).toEqual(expectArms(20, f));
   });
   it('harm 早停:行的 look_k 是越界那次,会话数是该前缀而不是整段 120', () => {
-    const a = analyze(120, f);
+    const a = analyze(120, f, DEFAULT_ANALYSIS_CONFIG.permutations);
     expect(a.kind).toBe('harm');
     const line = buildJournalLine(cidOf(1), outcomeFrom(a)) as NonNullable<
       ReturnType<typeof buildJournalLine>
