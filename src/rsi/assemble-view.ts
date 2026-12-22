@@ -36,17 +36,59 @@ const VIEW_READ_MAX_BYTES = 256 * 1024;
 const skipped = (why: string): PortViewRefresh => ({ kind: 'skipped', why });
 const failed = (why: string): PortViewRefresh => ({ kind: 'failed', why });
 
-/** 上一版视图按读侧同一套判定取用(`interpretView`):损坏 / 未来时间戳的视图不接续 */
-async function previousView(file: string, now: Date): Promise<AutoView | null> {
+/**
+ * 上一版视图按读侧同一套判定取用(`interpretView`):内容损坏 / 未来时间戳 = 不接续(`view: null`,本轮覆盖掉它)。
+ * **读不出**(I/O 错误、不安全的文件)≠ 没有历史:审计压缩后它可能是保护标记的唯一来源,所以不覆盖。
+ */
+async function previousView(
+  file: string,
+  now: Date,
+): Promise<{ ok: true; view: AutoView | null } | { ok: false }> {
+  let r;
   try {
-    const r = await readFileSafe(file, { maxBytes: VIEW_READ_MAX_BYTES, owner: RSI_FILE_OWNER });
-    if (r.kind !== 'ok') return null;
-    const v = interpretView({ kind: 'ok', text: r.bytes.toString('utf8') }, now);
-    // MUTATION-ANCHOR: view-previous-trust
-    return v.state === 'fresh' || v.state === 'stale' ? v.view : null;
+    r = await readFileSafe(file, { maxBytes: VIEW_READ_MAX_BYTES, owner: RSI_FILE_OWNER });
   } catch {
-    return null; // 视图不是权威:上一版读不出只是没有可接续的标记
+    return { ok: false };
   }
+  if (r.kind === 'missing') return { ok: true, view: null };
+  // MUTATION-ANCHOR: view-previous-unreadable
+  if (r.kind !== 'ok') return { ok: false };
+  const v = interpretView({ kind: 'ok', text: r.bytes.toString('utf8') }, now);
+  // MUTATION-ANCHOR: view-previous-trust
+  return { ok: true, view: v.state === 'fresh' || v.state === 'stale' ? v.view : null };
+}
+
+/**
+ * rsi 锁复核失败记住第一次:下游会把异常折叠成返回值(纯读口 → `invalid`,写端口 → 原因码),而下一次复核可能又读成功。
+ * 只要失过一次,整次刷新就以那次异常抛给 worker。
+ */
+async function withStickyRsiLock(
+  ctx: PortViewCtx,
+  run: (c: PortViewCtx) => Promise<PortViewRefresh>,
+): Promise<PortViewRefresh> {
+  const lost: unknown[] = [];
+  const lock: PortViewCtx['lock'] = {
+    ...ctx.lock,
+    async assertHeld(): Promise<void> {
+      try {
+        await ctx.lock.assertHeld();
+      } catch (e) {
+        lost.push(e);
+        throw e;
+      }
+    },
+  };
+  let out: PortViewRefresh | undefined;
+  let thrown: unknown;
+  try {
+    out = await run({ ...ctx, lock });
+  } catch (e) {
+    thrown = e;
+  }
+  // MUTATION-ANCHOR: view-lock-lost-sticky
+  if (lost.length > 0) throw lost[0];
+  if (out === undefined) throw thrown;
+  return out;
 }
 
 async function refreshLocked(
@@ -68,8 +110,6 @@ async function refreshLocked(
     { personal: held, rsi: ctx.lock },
   );
   const all = await reader.readAll();
-  // 纯读口会把部分抛错折叠成 `invalid`:先分清是不是 rsi 失锁(失锁 = 抛给 worker,不记成坏记录)
-  await ctx.lock.assertHeld();
   if (all.kind === 'absent') return skipped('repo_absent');
   if (all.kind === 'deferred') return skipped('repo_deferred');
   if (all.kind === 'bootstrap_pending') return skipped('bootstrap_pending');
@@ -97,7 +137,9 @@ async function refreshLocked(
   }
 
   const now = ctx.now();
-  const previous = await previousView(path.join(rsiDir, RSI_AUTO_VIEW_FILE), now);
+  const prev = await previousView(path.join(rsiDir, RSI_AUTO_VIEW_FILE), now);
+  if (!prev.ok) return failed('previous_view_unreadable');
+  const previous = prev.view;
   const collected = collectViewSnapshot({
     now,
     recordOid: all.head,
@@ -123,11 +165,7 @@ async function refreshLocked(
     { io, rsiDir, locks: { rsi: both } },
     carryTruncated(built.view, previous, now),
   );
-  if (w.ok) return { kind: 'written' };
-  // rsi 失锁交给 worker 既有处置(抛出);仍持有则只是本次写失败
-  // MUTATION-ANCHOR: view-lock-lost-rethrow
-  if (w.why === 'lock_lost') await ctx.lock.assertHeld();
-  return failed(w.why);
+  return w.ok ? { kind: 'written' } : failed(w.why);
 }
 
 export function makeViewRefresher(d: { lock?: RsiLockDeps } = {}): WorkerViewPort {
@@ -148,7 +186,7 @@ export function makeViewRefresher(d: { lock?: RsiLockDeps } = {}): WorkerViewPor
           throw e;
         }
         try {
-          return await refreshLocked(ctx, dir.dir, home, raw);
+          return await withStickyRsiLock(ctx, (c) => refreshLocked(c, dir.dir, home, raw));
         } finally {
           await raw.release().catch(() => undefined);
         }

@@ -12,7 +12,7 @@ import type { AutoView, PersonalLifecycleRecord } from '../../../src/contracts/r
 import { RSI_LIFECYCLE_STATES } from '../../../src/contracts/rsi.js';
 import { canonicalJson } from '../../../src/io/canonical-json.js';
 import { exists, readText, stat } from '../../../src/io/read-fs.js';
-import { remove, writeFile } from '../../../src/io/safe-fs.js';
+import { mkdirp, remove, rename, writeFile } from '../../../src/io/safe-fs.js';
 import {
   assembleWorkerPersonal,
   assembleWorkerStage,
@@ -178,7 +178,7 @@ describe('B 写入方:锁与来源', () => {
       expect(busy).toEqual({ kind: 'skipped', why: 'personal_busy' });
       expect(await readText(file)).toBe(first);
 
-      // 第 k 次复核起丢 rsi 锁(k 遍历):一律上抛 lock_lost,且不写
+      // 只有第 k 次 rsi 复核失败(之后又读得出,k 遍历):一律上抛 lock_lost,且不写
       let failures = 0;
       let reached = false;
       for (let k = 0; k < 40; k++) {
@@ -186,7 +186,7 @@ describe('B 写入方:锁与来源', () => {
         const lock = {
           ...ctx.lock,
           assertHeld: async () => {
-            if (n++ >= k) throw new RsiLockError('lock_lost');
+            if (n++ === k) throw new RsiLockError('lock_lost');
           },
         };
         const later = { ...ctx, lock, now: () => new Date(T2) };
@@ -249,6 +249,14 @@ describe('B 写入方:锁与来源', () => {
         expect(await readText(file), name).toBe(before);
         await writeFile(e.w.s.f.fx, p, old, { mode: 0o600 });
       }
+
+      // 上一版视图读不出(路径被目录占住):不当成「没有历史」
+      const bytes = await readText(file);
+      await remove(e.w.s.f.fx, file);
+      await mkdirp(e.w.s.f.fx, file, 0o700);
+      expect(await refresh(ctx)).toEqual({ kind: 'failed', why: 'previous_view_unreadable' });
+      await rename(e.w.s.f.fx, file, `${file}.aside`);
+      await writeFile(e.w.s.f.fx, file, bytes, { mode: 0o600 });
 
       // 未来时间戳的上一版视图(读侧判 corrupt):其中的标记不接续
       const forged = JSON.parse(before) as AutoView;
