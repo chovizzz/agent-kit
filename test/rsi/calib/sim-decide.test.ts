@@ -312,6 +312,7 @@ describe('性质', () => {
   });
 });
 
+// 每个用例至多做一两次整套判定(一次全程判定要跑网格反演,重):高负载的验证机上,一个用例里串多次会撞超时。
 describe('simDecide(整套规则)', () => {
   it('基线:全面优于对照的合成数据在到上限前后至少一次正向查看生效,且生效时的主判据 p ≤ 0.025', () => {
     const { decision } = baseline();
@@ -332,7 +333,7 @@ describe('simDecide(整套规则)', () => {
     expect(a.seed).toBe('seed-A');
   });
 
-  it('负例:C4 越限 → 变差(harm_c4),任意越限字节数都不生效;恰 1536 仍可生效', () => {
+  it('负例:C4 越限 → 变差(harm_c4),任意越限字节数都不生效', () => {
     const { sessions } = baseline();
     const out = fc.check(
       fc.property(fc.integer({ min: 1537, max: 1_000_000 }), (bytes) => {
@@ -342,42 +343,54 @@ describe('simDecide(整套规则)', () => {
       { ...FC, numRuns: 60 },
     );
     expect(out.failed, fc.defaultReportMessage(out) ?? '').toBe(false);
+  });
+
+  it('C4 恰 1536 仍可生效', () => {
+    const { sessions } = baseline();
     expect(decide(sessions, { c4Bytes: 1536 }).outcome).toBe('adopt');
+  });
+
+  it('负例:C4 取不到(null)→ 证据不足,不生效', () => {
+    const { sessions } = baseline();
     const none = decide(sessions, { c4Bytes: null });
     expect(none.outcome).toBe('no_adopt');
     expect(none.failed).toContain('c4_unavailable');
     expect(none.reason).toBe('insufficient_evidence');
   });
 
-  it('④ 工具调用降幅 > 40% 恒不生效(处理组每会话 a ∈ {0, 1, 2} 次、对照组每会话 5 次,逐个穷举);恰 40% 仍可生效', () => {
-    const { sessions } = baseline();
-    for (const a of [0, 1, 2]) {
+  it.each([0, 1, 2])(
+    '④ 工具调用降幅 > 40% 恒不生效(处理组每会话 %i 次、对照组每会话 5 次)',
+    (a) => {
+      const { sessions } = baseline();
       const d = decide(mapSessions(sessions, (s) => ({ tool_calls: s.arm === 'treat' ? a : 5 })));
       expect(d.outcome, `a=${a}`).toBe('no_adopt');
       expect(d.failed, `a=${a}`).toContain('toolcalls_drop_too_large');
-    }
+    },
+  );
+
+  it('④ 工具调用降幅恰 40% 仍可生效', () => {
+    const { sessions } = baseline();
     expect(1 - 3 / 5).toBe(0.4);
     const edge = decide(mapSessions(sessions, (s) => ({ tool_calls: s.arm === 'treat' ? 3 : 5 })));
     expect(edge.outcome, JSON.stringify(edge.failed)).toBe('adopt');
   });
 
-  it('④ 保护指标不满足恒不生效:C1 / C2 / C3 / C6 被处理组恶化(倍数 3 与 6)都不会生效(逐个穷举)', () => {
+  it.each(
+    (['c1', 'c2', 'c3', 'complete'] as const).flatMap((metric) =>
+      [3, 6].map((mult) => ({ metric, mult })),
+    ),
+  )('④ 保护指标不满足恒不生效:处理组恶化 $metric x$mult 不会生效', ({ metric, mult }) => {
     const { sessions } = baseline();
-    for (const metric of ['c1', 'c2', 'c3', 'complete'] as const) {
-      for (const mult of [3, 6]) {
-        const d = decide(
-          mapSessions(sessions, (s) => {
-            if (s.arm !== 'treat') return {};
-            if (metric === 'c1') return { c1: (s.c1 as number) * mult + 1 };
-            if (metric === 'c2')
-              return { retry_chain_max: (s.retry_chain_max as number) * mult + 1 };
-            if (metric === 'c3') return { c3: (s.c3 as number) * mult + 1 };
-            return { complete: false };
-          }),
-        );
-        expect(d.outcome, `${metric} x${mult}`).not.toBe('adopt');
-      }
-    }
+    const d = decide(
+      mapSessions(sessions, (s) => {
+        if (s.arm !== 'treat') return {};
+        if (metric === 'c1') return { c1: (s.c1 as number) * mult + 1 };
+        if (metric === 'c2') return { retry_chain_max: (s.retry_chain_max as number) * mult + 1 };
+        if (metric === 'c3') return { c3: (s.c3 as number) * mult + 1 };
+        return { complete: false };
+      }),
+    );
+    expect(d.outcome, `${metric} x${mult}`).not.toBe('adopt');
   });
 
   it('变差序贯:处理组 C1 明显恶化 → harm_c1(不是静默不生效)', () => {
@@ -391,16 +404,16 @@ describe('simDecide(整套规则)', () => {
     expect(d.harm?.p).not.toBeNull();
   });
 
-  it('负例:缺任一输入(指标缺失)→ 证据不足,不生效', () => {
-    const { sessions } = baseline();
-    const fields = ['primary', 'c1', 'c3', 'retry_chain_max', 'tool_calls', 'complete'] as const;
-    for (const f of fields) {
+  it.each(['primary', 'c1', 'c3', 'retry_chain_max', 'tool_calls', 'complete'] as const)(
+    '负例:缺任一输入(指标缺失:%s)→ 证据不足,不生效',
+    (f) => {
+      const { sessions } = baseline();
       const d = decide(mapSessions(sessions, () => ({ [f]: null })));
       expect(d.outcome, `缺 ${f}`).toBe('no_adopt');
       expect(d.reason, `缺 ${f}`).toBe('insufficient_evidence');
       expect(d.failed.length, `缺 ${f}`).toBeGreaterThan(0);
-    }
-  });
+    },
+  );
 
   it('负例:两组零事件 → 不生效(证据不足)', () => {
     const { sessions } = baseline();
@@ -410,28 +423,36 @@ describe('simDecide(整套规则)', () => {
     expect(d.failed).toContain('primary_events_below_min');
   });
 
-  it('绑定:对照组 C3 事件 29 → 不可判不生效(失败集含 c3_events_below_floor);30 → 生效', () => {
-    const { sessions } = baseline();
-    const withC3 = (control: number): SimSession[] => {
-      let tc = 0;
-      let tt = 0;
-      return mapSessions(sessions, (s) => {
-        if (s.arm === 'control') return { c3: tc++ < control ? 1 : 0 };
-        return { c3: tt++ < 10 ? 1 : 0 };
-      });
-    };
-    const d29 = decide(withC3(29));
+  /** 对照组前 `control` 个会话各记 1 个 C3 事件,处理组固定前 10 个 */
+  const withC3 = (sessions: readonly SimSession[], control: number): SimSession[] => {
+    let tc = 0;
+    let tt = 0;
+    return mapSessions(sessions, (s) => {
+      if (s.arm === 'control') return { c3: tc++ < control ? 1 : 0 };
+      return { c3: tt++ < 10 ? 1 : 0 };
+    });
+  };
+
+  it('绑定:对照组 C3 事件 29 → 不可判不生效(失败集含 c3_events_below_floor)', () => {
+    const d29 = decide(withC3(baseline().sessions, 29));
     expect(d29.outcome).toBe('no_adopt');
     expect(d29.failed).toContain('c3_events_below_floor');
-    const d30 = decide(withC3(30));
+  });
+
+  it('绑定:对照组 C3 事件 30 → 生效', () => {
+    const d30 = decide(withC3(baseline().sessions, 30));
     expect(d30.outcome, JSON.stringify(d30.failed)).toBe('adopt');
   });
 
-  it('绑定:C5 输入存在也被忽略(有无 C5 结论逐位相同,包括极端值)', () => {
+  it.each([
+    { label: 'rr 99', c5: { rr: 99 } },
+    { label: 'rr 0', c5: { rr: 0 } },
+    { label: '字符串', c5: 'x' },
+    { label: '数组', c5: [1, 2, 3] },
+    { label: 'null', c5: null },
+  ])('绑定:C5 输入存在也被忽略(有无 C5 结论逐位相同):$label', ({ c5 }) => {
     const { sessions, decision } = baseline();
-    for (const c5 of [{ rr: 99 }, { rr: 0 }, 'x', [1, 2, 3], null]) {
-      expect(JSON.stringify(decide(sessions, { c5 }))).toBe(JSON.stringify(decision));
-    }
+    expect(JSON.stringify(decide(sessions, { c5 }))).toBe(JSON.stringify(decision));
   });
 
   it('负例:非法输入 fail-closed(未知组别、负数 / 非整数计数、非法配置)', () => {
