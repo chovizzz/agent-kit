@@ -193,12 +193,17 @@ export function repRandom(seed: string, rep: number): AnalysisRandom {
   return seededRandom(`${seed}:rep:${rep}`);
 }
 
+/** 分片范围校验:`[firstRep, firstRep + reps)` 全部须为安全整数(否则循环序号不再前进) */
+export function checkShard(caller: string, reps: number, first: number): void {
+  if (!(Number.isSafeInteger(reps) && reps >= 1))
+    throw new RangeError(`${caller}: reps 须为正整数`);
+  if (!(Number.isSafeInteger(first) && first >= 0 && Number.isSafeInteger(first + reps)))
+    throw new RangeError(`${caller}: firstRep 须为非负整数且 firstRep + reps 不越安全整数`);
+}
+
 export function estimateAdoptRate(input: AdoptRateInput): AdoptRateResult {
   const first = input.firstRep ?? 0;
-  if (!(Number.isSafeInteger(input.reps) && input.reps >= 1))
-    throw new RangeError('estimateAdoptRate: reps 须为正整数');
-  if (!(Number.isSafeInteger(first) && first >= 0))
-    throw new RangeError('estimateAdoptRate: firstRep 须为非负整数');
+  checkShard('estimateAdoptRate', input.reps, first);
   const adoptedReps: number[] = [];
   let harmed = 0;
   for (let rep = first; rep < first + input.reps; rep++) {
@@ -244,6 +249,8 @@ export function batchCounts(
 ): BatchCounts | null {
   if (!(Number.isSafeInteger(batch.size) && batch.size >= 1))
     throw new RangeError('batchCounts: size 须为正整数');
+  if (!(Number.isSafeInteger(batch.max) && batch.max >= 0))
+    throw new RangeError('batchCounts: max 须为非负整数');
   const batches = Math.floor(result.reps / batch.size);
   if (batches === 0) return null;
   const counts = new Array<number>(batches).fill(0);

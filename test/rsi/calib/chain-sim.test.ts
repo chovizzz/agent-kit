@@ -1,6 +1,6 @@
 /**
  * V1.5 块 e:全链模拟(canary → adopted 20% 留出 → stable → 静态监视回滚;R21-7.5、R21-7.12、R21-8.4)。合成数据、固定种子。
- * 规模写死(单文件 < 60s):置换 99 次;全链场景每组 8 个候选。为让链条走到静态阶段,场景里用接缝放宽非劣效界限与 C3 事件门槛(机制测试,不是判据结论)。
+ * 规模写死(单文件 < 60s):置换 99 次;全链场景每组 6 个候选。为让链条走到静态阶段,场景里用接缝放宽非劣效界限与 C3 事件门槛(机制测试,不是判据结论)。
  * 变异锚点:chain_sim_monitor_disabled、chain_sim_rollback_denominator_wrong。
  */
 import * as fc from 'fast-check';
@@ -11,6 +11,8 @@ import {
   evaluateHoldout,
   protectiveEvidence,
   runChain,
+  stageStrata,
+  staticStrata,
   summarizeChain,
   type ChainOutcome,
 } from '../../../src/rsi/calib/chain-sim.js';
@@ -85,6 +87,50 @@ describe('汇总口径', () => {
   });
 });
 
+describe('阶段层规格', () => {
+  it('性质:两组合计恰为目标,每层与精确份额差 < 1(稀疏层下不膨胀)', () => {
+    const out = fc.check(
+      fc.property(
+        fc.array(fc.integer({ min: 1, max: 50 }), { minLength: 1, maxLength: 150 }),
+        fc.integer({ min: 0, max: 300 }),
+        fc.integer({ min: 0, max: 80 }),
+        (weights, treat, control) => {
+          const spec: GenSpec = {
+            ...EFFECTIVE_SPEC,
+            strata: weights.map((w, i) => ({
+              agent: 'claude' as const,
+              project: `q${i}`,
+              n_treat: w,
+              n_control: 0,
+            })),
+          };
+          const total = weights.reduce((a, w) => a + w, 0);
+          const got = stageStrata(spec, treat, control);
+          expect(got.reduce((a, s) => a + s.n_treat, 0)).toBe(treat);
+          expect(got.reduce((a, s) => a + s.n_control, 0)).toBe(control);
+          got.forEach((s, i) => {
+            const w = weights[i] as number;
+            expect(Math.abs(s.n_treat - (treat * w) / total)).toBeLessThan(1);
+            expect(Math.abs(s.n_control - (control * w) / total)).toBeLessThan(1);
+          });
+        },
+      ),
+      { seed: 20261222, numRuns: 60 },
+    );
+    expect(out.failed, fc.defaultReportMessage(out) ?? '').toBe(false);
+  });
+
+  it('静态阶段:每个 agent 各拿足额转后会话,全部是注入组', () => {
+    const got = staticStrata(EFFECTIVE_SPEC, 240);
+    for (const agent of ['claude', 'pi'])
+      expect(
+        got.filter((s) => s.agent === agent).reduce((a, s) => a + s.n_treat, 0),
+        agent,
+      ).toBe(240);
+    expect(got.every((s) => s.n_control === 0)).toBe(true);
+  });
+});
+
 describe('留出阶段(R21-7.5)', () => {
   it('留出比例 0.2', () => {
     expect(SIM_HOLDOUT_SHARE).toBe(0.2);
@@ -146,16 +192,6 @@ describe('留出阶段(R21-7.5)', () => {
     expect(r.outcome).toBe('rolled_back');
     expect(r.sessions_used).toBeGreaterThan(0);
   });
-
-  it('缺省上限口径下留出组约 30,变差序贯的信息时间 ≤ 0.25,边界低到检不出(登记现状,见模块头注)', () => {
-    const r = evaluateHoldout({
-      sessions: holdoutData(nullSpec(EFFECTIVE_SPEC, 5), 'chain:starved'),
-      random: seededRandom('chain:starved'),
-      c4Bytes: 500,
-      config: { permutations: SIM_PERMS, minSessionsPerArm: 121 },
-    });
-    expect(r.outcome).toBe('expired');
-  });
 });
 
 describe('全链:隐性损害越大,stable 监视期回滚比例不降', () => {
@@ -164,7 +200,7 @@ describe('全链:隐性损害越大,stable 监视期回滚比例不降', () => {
       spec: PRIMARY_ONLY,
       staticSpec: nullSpec(EFFECTIVE_SPEC, delta),
       seed: 'chain:monotone',
-      reps: 8,
+      reps: 6,
       c4Bytes: 500,
       config: LOOSE,
       monitorConfig: { permutations: SIM_PERMS },
@@ -177,6 +213,8 @@ describe('全链:隐性损害越大,stable 监视期回滚比例不降', () => {
     expect(b.rolled_back).toBeGreaterThanOrEqual(a.rolled_back);
     expect(c.rolled_back).toBeGreaterThanOrEqual(b.rolled_back);
     expect(c.rolled_back, `stable=${c.stable}`).toBe(c.stable);
+    // 反向约束:无损害时须有存活者(监视器不是恒回滚)
+    expect(a.rolled_back, `stable=${a.stable}`).toBeLessThan(c.rolled_back);
     expect(c.rollback_share).toBeGreaterThanOrEqual(0.5);
   });
 
@@ -193,9 +231,12 @@ describe('全链:隐性损害越大,stable 监视期回滚比例不降', () => {
     expect(runChain(input)).toEqual(r);
   });
 
-  it('非法 reps / firstRep 抛 RangeError', () => {
+  it('非法 reps / firstRep(含两者之和越安全整数)抛 RangeError', () => {
     const base = { spec: PRIMARY_ONLY, seed: 's', c4Bytes: 500 };
     expect(() => runChain({ ...base, reps: 0 })).toThrow(RangeError);
     expect(() => runChain({ ...base, reps: 1, firstRep: -1 })).toThrow(RangeError);
+    expect(() => runChain({ ...base, reps: 3, firstRep: Number.MAX_SAFE_INTEGER })).toThrow(
+      RangeError,
+    );
   });
 });

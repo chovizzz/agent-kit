@@ -52,12 +52,14 @@ describe('Clopper–Pearson 单侧上界', () => {
     for (const n of [1, 20, 59, 100, 4000])
       expect(clopperPearsonUpper(0, n, 0.95)).toBeCloseTo(1 - Math.pow(0.05, 1 / n), 10);
     expect(clopperPearsonUpper(7, 7)).toBe(1);
+    for (const n of [2, 20, 300])
+      expect(clopperPearsonUpper(n - 1, n, 0.95)).toBeCloseTo(Math.pow(0.95, 1 / n), 10);
   });
 
   it('性质:上界处 P(X ≤ k) = 1 − 置信度;上界 > k/n;随 k 单调增', () => {
     check(
       fc.property(fc.integer({ min: 2, max: 300 }), fc.nat(), (n, raw) => {
-        const k = raw % (n - 1);
+        const k = raw % n;
         const u = clopperPearsonUpper(k, n, 0.95);
         expect(binomCdf(n, k, u)).toBeCloseTo(0.05, 8);
         expect(u).toBeGreaterThan(k / n);
@@ -233,10 +235,13 @@ describe('误生效率与检出率(同一函数)', () => {
     }
   });
 
-  it('非法 reps / firstRep 抛 RangeError', () => {
+  it('非法 reps / firstRep(含两者之和越安全整数)抛 RangeError', () => {
     const base = { source: generatedSource(EFFECTIVE_SPEC), seed: 's', c4Bytes: 500 };
     expect(() => estimateAdoptRate({ ...base, reps: 0 })).toThrow(RangeError);
     expect(() => estimateAdoptRate({ ...base, reps: 1, firstRep: -1 })).toThrow(RangeError);
+    expect(() =>
+      estimateAdoptRate({ ...base, reps: 3, firstRep: Number.MAX_SAFE_INTEGER }),
+    ).toThrow(RangeError);
   });
 });
 
@@ -250,6 +255,15 @@ describe('每批至多 N 个误生效', () => {
       max_in_batch: 3,
     });
     expect(batchCounts(result, { size: 10, max: 3 })?.over).toBe(0);
+  });
+
+  it('非法批次参数抛 RangeError(不能静默报「没有超限批次」)', () => {
+    for (const batch of [
+      { size: 0, max: 2 },
+      { size: 10, max: Number.NaN },
+      { size: 10, max: -1 },
+    ])
+      expect(() => batchCounts(result, batch)).toThrow(RangeError);
   });
 
   it('没有完整批次 → null(不是通过)', () => {

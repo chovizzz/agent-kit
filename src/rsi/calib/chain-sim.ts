@@ -18,7 +18,7 @@ import { buildStrata } from '../analysis/strata.js';
 import type { Unit } from '../analysis/types.js';
 import { generateSessions, type GenSpec } from './generate.js';
 import { constructInterval } from './interval.js';
-import { clopperPearsonUpper, evaluateCandidate, repRandom } from './null-sim.js';
+import { checkShard, clopperPearsonUpper, evaluateCandidate, repRandom } from './null-sim.js';
 import {
   DEFAULT_SIM_CONFIG,
   protectiveFailures,
@@ -28,8 +28,13 @@ import {
   type SimConfig,
   type SimFailure,
 } from './sim-decide.js';
-import { simMonitor, type MonitorConfig, type MonitorSession } from './sim-monitor.js';
-import type { SimSession } from './sim-types.js';
+import {
+  DEFAULT_MONITOR_CONFIG,
+  simMonitor,
+  type MonitorConfig,
+  type MonitorSession,
+} from './sim-monitor.js';
+import { SIM_AGENTS, type SimSession } from './sim-types.js';
 
 /** 留出比例(R21-7.5:注入 0.8 / 留出 0.2) */
 export const SIM_HOLDOUT_SHARE = 0.2;
@@ -153,18 +158,38 @@ export function evaluateHoldout(input: {
   };
 }
 
-/** 按注入阶段的层比例造另一阶段的层规格:注入组合计 ≥ `treat`,留出组合计 ≥ `control` */
-function stageStrata(spec: GenSpec, treat: number, control: number): GenSpec['strata'] {
-  const total = spec.strata.reduce((a, s) => a + s.n_treat + s.n_control, 0);
-  if (total === 0) throw new RangeError('chain: 生成规格没有任何会话');
-  return spec.strata.map((s) => {
-    const share = (s.n_treat + s.n_control) / total;
-    return {
-      agent: s.agent,
-      project: s.project,
-      n_treat: Math.ceil(share * treat),
-      n_control: Math.ceil(share * control),
-    };
+/** 按权重把 `total` 个名额分给各项(最大余数法:合计恰为 `total`,每项与精确份额差 < 1;余数相同取靠前者) */
+function apportion(total: number, weights: readonly number[]): number[] {
+  const sum = weights.reduce((a, w) => a + w, 0);
+  const exact = weights.map((w) => (total * w) / sum);
+  const out = exact.map(Math.floor);
+  const order = exact
+    .map((x, i) => ({ i, rest: x - Math.floor(x) }))
+    .sort((a, b) => b.rest - a.rest || a.i - b.i);
+  const left = total - out.reduce((a, x) => a + x, 0);
+  for (const { i } of order.slice(0, left)) out[i] = (out[i] as number) + 1;
+  return out;
+}
+
+/** 按注入阶段的层比例造另一阶段的层规格:注入组合计恰为 `treat`,留出组合计恰为 `control` */
+export function stageStrata(spec: GenSpec, treat: number, control: number): GenSpec['strata'] {
+  const weights = spec.strata.map((s) => s.n_treat + s.n_control);
+  if (!weights.some((w) => w > 0)) throw new RangeError('chain: 生成规格没有任何会话');
+  const t = apportion(treat, weights);
+  const c = apportion(control, weights);
+  return spec.strata.map((s, i) => ({
+    agent: s.agent,
+    project: s.project,
+    n_treat: t[i] as number,
+    n_control: c[i] as number,
+  }));
+}
+
+/** 静态阶段的层规格:全部注入;每个出现过的 agent 各 `perAgent` 个转后会话(`simMonitor` 按 agent 独立监视) */
+export function staticStrata(spec: GenSpec, perAgent: number): GenSpec['strata'] {
+  return SIM_AGENTS.flatMap((agent) => {
+    const strata = spec.strata.filter((s) => s.agent === agent && s.n_treat + s.n_control > 0);
+    return strata.length === 0 ? [] : stageStrata({ ...spec, strata }, perAgent, 0);
   });
 }
 
@@ -191,8 +216,6 @@ export interface ChainInput {
   adoptedConfig?: Partial<SimConfig>;
   monitorConfig?: Partial<MonitorConfig>;
   monitorBaseline?: 'all_pre' | 'uninjected_pre';
-  /** 静态阶段转后会话数(缺省 = 监视期上限的两倍,之后部分进控制图) */
-  postSessions?: number;
 }
 
 const toMonitor = (s: SimSession, phase: 'pre' | 'post'): MonitorSession => ({
@@ -223,10 +246,8 @@ export function runChainCandidate(
 
   const adoptedConfig = input.adoptedConfig ?? input.config;
   const cap = mergeConfig(adoptedConfig).maxPerArm;
-  const adoptedSpec: GenSpec = {
-    ...input.spec,
-    strata: stageStrata(input.spec, cap, (cap * SIM_HOLDOUT_SHARE) / (1 - SIM_HOLDOUT_SHARE)),
-  };
+  const holdoutCap = Math.round((cap * SIM_HOLDOUT_SHARE) / (1 - SIM_HOLDOUT_SHARE));
+  const adoptedSpec: GenSpec = { ...input.spec, strata: stageStrata(input.spec, cap, holdoutCap) };
   const adopted = generateSessions(adoptedSpec, random, 'adopted');
   const holdout = evaluateHoldout({
     sessions: adopted,
@@ -236,10 +257,12 @@ export function runChainCandidate(
   });
   if (holdout.outcome !== 'stable') return `adopted_${holdout.outcome}`;
 
-  const post = input.postSessions ?? 2 * mergeConfig(adoptedConfig).maxPerArm;
+  // 每个 agent 的转后会话 = 监视期的两倍:前一半做伤害检出,后一半进控制图
+  const monitorPost =
+    input.monitorConfig?.monitorPostSessions ?? DEFAULT_MONITOR_CONFIG.monitorPostSessions;
   const staticSpec = input.staticSpec ?? input.spec;
   const staticSessions = generateSessions(
-    { ...staticSpec, strata: stageStrata(input.spec, post, 0) },
+    { ...staticSpec, strata: staticStrata(input.spec, 2 * monitorPost) },
     random,
     'static',
   );
@@ -303,10 +326,7 @@ export function summarizeChain(outcomes: readonly ChainOutcome[]): ChainSummary 
 
 export function runChain(input: ChainInput): ChainSummary & { seed: string } {
   const first = input.firstRep ?? 0;
-  if (!(Number.isSafeInteger(input.reps) && input.reps >= 1))
-    throw new RangeError('runChain: reps 须为正整数');
-  if (!(Number.isSafeInteger(first) && first >= 0))
-    throw new RangeError('runChain: firstRep 须为非负整数');
+  checkShard('runChain', input.reps, first);
   const outcomes: ChainOutcome[] = [];
   for (let rep = first; rep < first + input.reps; rep++)
     outcomes.push(runChainCandidate(input, rep));
