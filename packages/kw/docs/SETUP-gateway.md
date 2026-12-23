@@ -95,6 +95,16 @@ kw setup gateway --config <kw.yaml 路径> \
 - 网关地址必须是 https,本机回环地址的 http 也不行。
 - 命令跑完以后,`kw status`、`kw mcp` 等命令对这份配置仍然报 `E_REAL_CORPUS_GATE`(`cli_not_wired`)。这是预期行为,本命令不会放开它们。
 
+## 成员自备端点
+
+团队使用时,kw 不提供团队网关,也不新增团队限额;`model.budget` 是单机护栏,账本是本机项目级文件,不跨机器。每位成员用自己的端点和自己的额度(`CONTRACT.md` §21.7)。
+
+- 端点与访问凭据只来自成员自己的环境变量,`kw.yaml` 里只写变量名;kw 不内置任何端点,团队之间不共享凭据。
+- `model.account` 填成员在自己端点上的非密账号标识。
+- 审批:每位成员为自己的端点写自己的 `egress.approvals`。`gateway` 适配器下即使只用合成语料,也要显式覆盖 `extract`、`verify`、`curate` 三个用途;`endpoint` 与实际地址逐字匹配(同一主机换路径须重新审批);`account` 等于 `model.account`;`expires_at` 距今不超过 366 天。存放到 ssh 另要一条 `purpose: storage` 的记录。一位成员的审批不对另一位成员的端点生效。
+- 留存确认:`approved_by` 是确认过该端点数据留存条款的人,`approved_on` 是确认日期,由成员本人或负责人填写。审批只是记录,不证明供应商留存行为。换成自备端点不改变 `CONTRACT.md` §19 对真语料范围与端点事实的要求。
+- 起点模板:源码仓库的 `packages/kw/examples/kw.member.example.yaml`(不在安装包内)。模板原样无法通过校验,需把空值逐项填完。
+
 ## 权限、撤销、删除、费用
 
 - 本步骤的凭据只需要读模型清单的权限;之后构建与评测还需要模型调用权限。
