@@ -388,11 +388,9 @@ export function checkPack(input) {
     }
   }
 
-  // 文本扫描:全部文本条目(前 8 KiB 无 NUL)
+  // 文本扫描:全部条目都按文本扫(含 NUL 的条目也扫,不以「像二进制」为由跳过)
   // MUTATION-ANCHOR: M-DIST-PACK-SCAN(跳过扫描 / 吞掉命中 -> 合成私有路径或凭据形状进包不判红)
-  for (const [rel, e] of byPath) {
-    if (e.data.subarray(0, 8192).includes(0)) continue;
+  for (const [rel, e] of byPath)
     problems.push(...scanEntry(input.rules, rel, e.data.toString('utf8')));
-  }
   return { ok: problems.length === 0, sha256, entries: byPath.size, problems };
 }

@@ -257,6 +257,13 @@ describe('M-DIST-PACK-SCAN:包内文本零私有信息,规则缺失即拒', () =
       problemsAfter((m) => void m.set('README.md', { data: `see ${SYN_PRIVATE_PATH}\n` })),
     ).toContain('scan:private_path:README.md');
   });
+  it('含 NUL 的条目照样扫描(不按二进制跳过)', () => {
+    expect(
+      problemsAfter(
+        (m) => void m.set('examples/synthetic/alpha.md', { data: `\0\0${SYN_TOKEN}\n` }),
+      ),
+    ).toContain('scan:credential_token:examples/synthetic/alpha.md');
+  });
   it('合成凭据形状 -> scan:credential_token', () => {
     expect(
       problemsAfter((m) => void m.set('dist/cli/bin.js', { data: `const k = '${SYN_TOKEN}';\n` })),
