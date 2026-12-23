@@ -395,7 +395,9 @@ describe('顺序与拒绝传播', () => {
       ...p,
       deploy: async (rec_, agent) => {
         const out = await p.deploy(rec_, agent);
-        return agent === 'claude' ? { ...out, effectsFailed: 'audit_eio' } : out;
+        return agent === 'claude' && out.kind === 'injected'
+          ? { kind: 'injected', effectsFailed: 'audit_eio' }
+          : out;
       },
     });
     expect(r.deployed.map((d) => d.agent)).toEqual(['claude', 'pi']);
