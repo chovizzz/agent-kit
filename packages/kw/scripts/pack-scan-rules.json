@@ -1,0 +1,54 @@
+{
+  "version": 1,
+  "rules": [
+    {
+      "id": "private_path",
+      "kind": "regex",
+      "pattern": "/(?:Users|home)/[A-Za-z0-9._-]+|[A-Za-z]:\\\\(?:Users)\\\\|/var/folders/[A-Za-z0-9_]+",
+      "flags": ""
+    },
+    {
+      "id": "email",
+      "kind": "regex",
+      "pattern": "[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)*\\.[A-Za-z]{2,}",
+      "flags": ""
+    },
+    {
+      "id": "internal_host",
+      "kind": "regex",
+      "pattern": "\\b[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)*\\.(?:internal|lan|corp|intranet|home\\.arpa|ts\\.net)\\b|(?:https?|ssh)://[A-Za-z0-9.-]+\\.local\\b",
+      "flags": "i"
+    },
+    {
+      "id": "private_ipv4",
+      "kind": "regex",
+      "pattern": "(?<![0-9.])(?:(?:10|127)(?:\\.\\d{1,3}){3}|192\\.168(?:\\.\\d{1,3}){2}|172\\.(?:1[6-9]|2\\d|3[01])(?:\\.\\d{1,3}){2}|169\\.254(?:\\.\\d{1,3}){2}|100\\.(?:6[4-9]|[7-9]\\d|1[01]\\d|12[0-7])(?:\\.\\d{1,3}){2})(?![0-9])(?!\\.\\d)",
+      "flags": ""
+    },
+    {
+      "id": "credential_pem",
+      "kind": "regex",
+      "pattern": "-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----",
+      "flags": ""
+    },
+    {
+      "id": "credential_token",
+      "kind": "regex",
+      "pattern": "\\b(?:(?:AKIA|ASIA)[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|npm_[A-Za-z0-9]{30,}|sk-[A-Za-z0-9_-]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|glpat-[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{35})",
+      "flags": ""
+    },
+    {
+      "id": "long_mixed_run",
+      "kind": "mixed_run",
+      "min_length": 24,
+      "exempt_lower_hex_lengths": [40, 64]
+    }
+  ],
+  "allow": [
+    {
+      "rule": "email",
+      "path_prefix": "node_modules/yaml/",
+      "sha256_prefix16": "77ae22ae1f20b65e"
+    }
+  ]
+}

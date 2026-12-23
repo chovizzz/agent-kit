@@ -1,12 +1,34 @@
 {
   "name": "@chovizzz/kw",
   "version": "0.0.0",
-  "private": true,
-  "description": "kw: knowledge-wiki library (block 1a: snapshot gate, chunker, evidence verifier, merger).",
+  "description": "kw: build a cited knowledge wiki from a local corpus and serve it to agents over MCP.",
   "license": "MIT",
   "type": "module",
+  "bin": {
+    "kw": "bin/kw.mjs"
+  },
+  "files": [
+    "bin/kw.mjs",
+    "dist/",
+    "examples/synthetic/",
+    "skill/",
+    "docs/INSTALL.md",
+    "docs/SETUP-gateway.md",
+    "docs/SETUP-ssh.md",
+    "README.md",
+    "LICENSE"
+  ],
   "engines": {
     "node": ">=22"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/chovizzz/agent-kit.git",
+    "directory": "packages/kw"
   },
   "scripts": {
     "build": "rm -rf dist && tsc -p tsconfig.build.json",
@@ -18,6 +40,9 @@
   "dependencies": {
     "yaml": "2.9.1"
   },
+  "bundleDependencies": [
+    "yaml"
+  ],
   "devDependencies": {
     "@types/node": "22.20.5",
     "fast-check": "4.11.0",

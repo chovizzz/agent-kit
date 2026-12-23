@@ -1,0 +1,26 @@
+/**
+ * KW7 7a:`files` 列出的文件在仓库里都存在(npm 会静默跳过缺失项,§21.1 第 2 条按「少一个」拒);
+ * kw 的 LICENSE 与仓库根同一份 MIT 文本。
+ */
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { PKG_ROOT, REPO_ROOT } from '../helpers/deps.js';
+
+const pkg = JSON.parse(readFileSync(join(PKG_ROOT, 'package.json'), 'utf8')) as { files: string[] };
+
+describe('发布包文件', () => {
+  it('files 的每一项在包目录里存在(dist/ 是构建产物,由打包门禁核)', () => {
+    expect(pkg.files).toContain('dist/');
+    for (const f of pkg.files.filter((x) => x !== 'dist/')) {
+      const p = join(PKG_ROOT, f);
+      expect(existsSync(p), f).toBe(true);
+      expect(statSync(p).isDirectory(), f).toBe(f.endsWith('/'));
+    }
+  });
+  it('LICENSE 与仓库根逐字节相同', () => {
+    expect(readFileSync(join(PKG_ROOT, 'LICENSE'))).toEqual(
+      readFileSync(join(REPO_ROOT, 'LICENSE')),
+    );
+  });
+});
