@@ -8,12 +8,22 @@
  * - M-DIST-MAIN-UNTOUCHED(工作流部分):kw 工作流不提主包发布面与冻结字样;
  * - ci.yml 的 kw 打包演练 job 只新增,不进 if / needs / continue-on-error。
  */
-import { readFileSync, readdirSync } from 'node:fs';
+import {
+  copyFileSync,
+  linkSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import { KW_TAG_RE } from '../../scripts/lib/publish-gate.mjs';
 import { REPO_ROOT } from '../helpers/deps.js';
+import { tmpRoot } from '../helpers/real-process.js';
 import { workflowMainViolations } from '../install/main-surface.mjs';
 import { runBash } from './run-bash.js';
 import { TAG_SAMPLES } from './tag-samples.js';
@@ -397,5 +407,76 @@ describe('ci.yml 的 kw 打包演练 job(只新增,非必需检查)', () => {
         .filter((s) => s.uses !== undefined && !s.uses.startsWith('actions/checkout@'))
         .map((s) => [s.uses, s.with]);
     expect(setup(job)).toEqual(setup(ci.jobs['verify']));
+  });
+});
+
+describe('打包输入只有常规文件:两处安装逐个复制文件,打包前核内置 yaml 无多链接文件', () => {
+  const rel = wf(KW_RELEASE).jobs['kw-publish'] as Job;
+  const ci = wf('ci.yml').jobs['kw-pack-dry-run'] as Job;
+  const INSTALL = 'pnpm install --frozen-lockfile --ignore-scripts --package-import-method=copy';
+  const installRun = (j: Job): string[] =>
+    j.steps.map((s) => s.run ?? '').filter((r) => r.startsWith('pnpm install'));
+  const packRun = (j: Job): string[] =>
+    (j.steps.find((s) => (s.run ?? '').includes('npm pack'))?.run ?? '').split('\n');
+  const LINK_CHECK = packRun(rel).filter((l) => l.includes('KW_LINKED'));
+
+  it('两处安装同为逐个复制(copy),不用硬链接导入', () => {
+    expect(installRun(rel)).toEqual([INSTALL]);
+    expect(installRun(ci)).toEqual([INSTALL]);
+  });
+  it('两处打包步从第一行到打包门禁逐行相同;无多链接检查在 npm pack 之前', () => {
+    const upToGate = (j: Job): string[] => {
+      const lines = packRun(j);
+      return lines.slice(0, lines.findIndex((l) => l.includes('scripts/pack-check.mjs')) + 1);
+    };
+    expect(upToGate(rel).length).toBeGreaterThan(4);
+    expect(upToGate(ci)).toEqual(upToGate(rel));
+    expect(LINK_CHECK).toHaveLength(2);
+    const lines = packRun(rel);
+    const packAt = lines.findIndex((l) => l.includes('npm pack'));
+    for (const l of LINK_CHECK) expect(lines.indexOf(l)).toBeLessThan(packAt);
+  });
+
+  /** 在临时目录里按 pnpm 的布局放内置 yaml(符号链接指向真实目录),执行打包步的两行检查。 */
+  async function linkCheck(layout: 'hardlink' | 'copy' | 'missing'): Promise<{
+    code: number | null;
+    err: string;
+  }> {
+    const root = tmpRoot('kw-linkcheck-');
+    try {
+      const real = join(root, 'store', 'yaml');
+      mkdirSync(join(real, 'dist', 'core'), { recursive: true });
+      mkdirSync(join(real, 'dist', 'yaml-1.1'), { recursive: true });
+      writeFileSync(join(real, 'dist', 'core', 'float.d.ts'), 'export {};\n');
+      if (layout === 'hardlink')
+        linkSync(
+          join(real, 'dist', 'core', 'float.d.ts'),
+          join(real, 'dist', 'yaml-1.1', 'float.d.ts'),
+        );
+      else
+        copyFileSync(
+          join(real, 'dist', 'core', 'float.d.ts'),
+          join(real, 'dist', 'yaml-1.1', 'float.d.ts'),
+        );
+      mkdirSync(join(root, 'packages', 'kw', 'node_modules'), { recursive: true });
+      if (layout !== 'missing')
+        symlinkSync(real, join(root, 'packages', 'kw', 'node_modules', 'yaml'), 'dir');
+      const r = await runBash(LINK_CHECK.join('\n'), {}, root);
+      return { code: r.code, err: r.err };
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+  it('内置 yaml 里两个文件共用 inode -> 打包前就失败并列出文件', async () => {
+    const r = await linkCheck('hardlink');
+    expect(r.code).not.toBe(0);
+    expect(r.err).toContain('dist/core/float.d.ts');
+    expect(r.err).toContain('dist/yaml-1.1/float.d.ts');
+  });
+  it('内容相同但各自独立的文件 -> 通过', async () => {
+    expect(await linkCheck('copy')).toEqual({ code: 0, err: '' });
+  });
+  it('内置 yaml 不存在 -> 失败(不因 find 出错而空转放行)', async () => {
+    expect((await linkCheck('missing')).code).not.toBe(0);
   });
 });

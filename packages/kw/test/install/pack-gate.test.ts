@@ -168,6 +168,25 @@ describe('M-DIST-PACK-ENTRY-KIND:条目全为常规文件,入口 0755', () => {
       'kind:dist',
     );
   });
+  it('内置 yaml 里内容相同的两个文件,第二个写成指向第一个的硬链接(Linux 上 pnpm 硬链接布局打出的形状)-> 仍判 kind', () => {
+    // 规则不按「目标在包内、内容相同」放行:任何链接条目都拒,安装端须把文件逐个复制(见两处工作流)
+    const body = 'export {};\n';
+    for (const linkname of [
+      'package/node_modules/yaml/dist/schema/core/float.d.ts',
+      'node_modules/yaml/dist/schema/core/float.d.ts',
+    ]) {
+      const p = problemsAfter((m) => {
+        m.set('node_modules/yaml/dist/schema/core/float.d.ts', { data: body });
+        m.set('node_modules/yaml/dist/schema/yaml-1.1/float.d.ts', { type: '1', linkname });
+      });
+      expect(p).toEqual(['kind:node_modules/yaml/dist/schema/yaml-1.1/float.d.ts']);
+    }
+    // 同样两个文件都写成常规条目 -> 通过(比对不是空转)
+    const m = goodEntries();
+    m.set('node_modules/yaml/dist/schema/core/float.d.ts', { data: body });
+    m.set('node_modules/yaml/dist/schema/yaml-1.1/float.d.ts', { data: body });
+    expect(check(tgzOf(m)).problems).toEqual([]);
+  });
   it('入口 mode 为 0644 -> mode', () => {
     expect(
       problemsAfter(

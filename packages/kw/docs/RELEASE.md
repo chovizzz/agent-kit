@@ -30,4 +30,5 @@
 - 发布步骤报红:先 `npm view @chovizzz/kw@<版本>` 看 registry 上是否已有该版本,再决定是否重跑。npm 拒绝重复发布同一版本。
 - 发错了版本:`npm deprecate @chovizzz/kw@<版本> "<原因>"`,再发一个修订版本。不用 `npm unpublish`。
 - tag 打错(形状不对、不在 main 上、版本不符):工作流在前置步骤失败,没有发布。删掉远端 tag 后重新打。
+- 打包步报 `kind:node_modules/yaml/...` 或「hard-linked files in bundled yaml」:安装时没有逐个复制文件。pnpm 在 Linux 上缺省从存储硬链接,内容相同的两个文件共用一个 inode,打进 tgz 后成了硬链接条目,门禁按非常规文件拒。两处工作流的安装都带 `--package-import-method=copy`;在 Linux 上自己打包也要带。
 - 主包冻结期间 kw 照常可发。需要连 kw 一起停时,不打 `kw-v*` tag,或在仓库设置里停用 `kw-release` 工作流。

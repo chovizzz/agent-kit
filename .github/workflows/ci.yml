@@ -208,14 +208,18 @@ jobs:
           node-version: 22
           cache: pnpm
 
+      # copy:pnpm 缺省在 Linux 上把文件从存储硬链接进 node_modules,内容相同的两个文件会共用一个 inode,
+      # 打进 tgz 后第二个成了 tar 硬链接条目,打包门禁按非常规文件拒。逐个复制后每个文件都是常规条目。
       - name: Install (frozen lockfile, no lifecycle scripts)
-        run: pnpm install --frozen-lockfile --ignore-scripts
+        run: pnpm install --frozen-lockfile --ignore-scripts --package-import-method=copy
 
       - name: kw build
         run: pnpm --filter @chovizzz/kw run build
 
       - name: kw pack, gate and publish dry-run
         run: |
+          KW_LINKED="$(find -L packages/kw/node_modules/yaml -type f -links +1)"
+          test -z "$KW_LINKED" || { printf 'kw: hard-linked files in bundled yaml\n%s\n' "$KW_LINKED" >&2; exit 1; }
           PACK_DIR="$(mktemp -d "${RUNNER_TEMP}/kw-pack.XXXXXX")"
           (cd packages/kw && npm pack --ignore-scripts --pack-destination "$PACK_DIR")
           test "$(ls -A "$PACK_DIR" | wc -l)" -eq 1
