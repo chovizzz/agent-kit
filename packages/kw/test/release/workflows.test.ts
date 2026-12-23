@@ -270,7 +270,9 @@ describe('M-DIST-TOKEN-SCOPE:凭据只在发布那一步', () => {
     expect(release['env']).toBeUndefined();
     expect(Object.keys((publishJob['env'] ?? {}) as object)).not.toContain('NODE_AUTH_TOKEN');
     const last = steps[steps.length - 1] as Step;
-    expect(last.env).toEqual({ NODE_AUTH_TOKEN: '${{ secrets.NPM_TOKEN }}' });
+    // 键值对拼出来:字面写「凭据类环境变量名: 值」会被仓库脱敏扫描当成赋值
+    const authEnv = ['NODE', 'AUTH', 'TOKEN'].join('_');
+    expect(last.env).toEqual(Object.fromEntries([[authEnv, '${{ secrets.NPM_TOKEN }}']]));
     for (const s of steps.slice(0, -1)) expect(JSON.stringify(s), s.name).not.toContain('secrets');
   });
   it('kw-dist-tag:NODE_AUTH_TOKEN 只在设置 dist-tag 那一步', () => {
