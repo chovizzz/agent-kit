@@ -215,20 +215,20 @@
 
 根：`D = paths.data_dir`（缺省 `~/.kw/<project>`），`S = storage.local.root`（缺省 `D/store`）。**所有产物位置都由 PathGuard（§1.3）约束**；写入前先校验，失败即停。
 
-| 产物                       | 位置                                                                    | 内容                                                                           | 敏感度           | 去向 / 生命周期                                                                                               |
-| -------------------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------ | ---------------- | ------------------------------------------------------------------------------------------------------------- |
-| 配置                       | `D/kw.yaml`（`kw init` 缺省）或 `--config`                              | 配置，仅环境变量名                                                             | 低               | 用户保管；不入工具仓库                                                                                        |
-| 快照（冻结）               | `D/staged/<snapshot_id>/files/…` + `MANIFEST.json`                      | 脱敏后的语料副本、清单                                                         | **高**（语料）   | 构建后保留；`kw` 不自动同步；删除由使用者决定；封存后 mode `0400`/`0500`（根目录在改名后封，崩溃残留可能为 `0700`，见 §3.4）                                      |
-| 快照脱敏映射（可选，私有） | `D/staged/<snapshot_id>/private/redaction-map.json`                     | 脱敏前位置映射                                                                 | **高**           | **永不进入 releases，永不被 Renderer 读取**；默认不生成（`scan.keep_map: false`，第 1 块不实现生成）          |
-| 临时文件                   | `D/tmp/<build_id>/`                                                     | 复制 / 渲染中间物                                                              | 高               | 构建结束（成功或失败）清理；崩溃残留由下次启动清理（`kw status` 报残留数）                                    |
-| 抽取缓存                   | `D/cache/extract/`                                                      | 候选缓存（第 2 块）                                                            | 高               | 第 1 块不创建；定义：只复用候选，证据每次按当前快照重绑                                                       |
-| 构建日志                   | `D/logs/build-<build_id>.jsonl`                                         | 事件：阶段、计数、错误 `code`、块 id                                           | 中               | **不存原值、不存原始请求体、不存引文**；只存 id、计数、`code`、长度；保留 30 天（`kw status` 提示，不自动删） |
-| 错误日志                   | 同上（`level: error`）                                                  | 同上                                                                           | 中               | 同上；异常消息经脱敏器过滤；**禁止**把请求 / 响应体写入                                                       |
-| 用量账本                   | `D/ledger/usage.jsonl` + `D/ledger/ledger.lock`                         | 预留与结算（§7.4）                                                             | 低               | 追加式、项目级、跨构建与进程共享；永不截断                                                                    |
-| 状态                       | `D/state/`                                                              | 代际分配器 `generation.json`、修订分配器 `revisions.json`、构建锁 `build.lock` | 低               | 永久                                                                                                          |
-| 产物（发布）               | `S/releases/<release_id>/…`、`S/current`、`S/journal.jsonl`、`S/.lock`  | wiki 页面、`RELEASE.json`、`facts.json`、`contrib.json`                        | **高**（含引文） | 读者可读；备份 / 同步由使用者显式决定                                                                         |
-| 导出                       | `kw export`（第 4+ 块）目标，**须单独授权**（`purpose: export` 的审批） | 页面包                                                                         | 高               | 第 1 块不实现；`export` 命令存在即返回 `E_REFUSED`（保留命令名）                                              |
-| 题集与评测结果             | 项目自带；评测输出写 `D/eval/`                                          | 题集（冻结）、分数                                                             | 中               | 第 1 块仅合成题集（§13.4 / ROADMAP 1b）                                                                       |
+| 产物                       | 位置                                                                    | 内容                                                                           | 敏感度           | 去向 / 生命周期                                                                                                              |
+| -------------------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------ | ---------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| 配置                       | `D/kw.yaml`（`kw init` 缺省）或 `--config`                              | 配置，仅环境变量名                                                             | 低               | 用户保管；不入工具仓库                                                                                                       |
+| 快照（冻结）               | `D/staged/<snapshot_id>/files/…` + `MANIFEST.json`                      | 脱敏后的语料副本、清单                                                         | **高**（语料）   | 构建后保留；`kw` 不自动同步；删除由使用者决定；封存后 mode `0400`/`0500`（根目录在改名后封，崩溃残留可能为 `0700`，见 §3.4） |
+| 快照脱敏映射（可选，私有） | `D/staged/<snapshot_id>/private/redaction-map.json`                     | 脱敏前位置映射                                                                 | **高**           | **永不进入 releases，永不被 Renderer 读取**；默认不生成（`scan.keep_map: false`，第 1 块不实现生成）                         |
+| 临时文件                   | `D/tmp/<build_id>/`                                                     | 复制 / 渲染中间物                                                              | 高               | 构建结束（成功或失败）清理；崩溃残留由下次启动清理（`kw status` 报残留数）                                                   |
+| 抽取缓存                   | `D/cache/extract/`                                                      | 候选缓存（第 2 块）                                                            | 高               | 第 1 块不创建；定义：只复用候选，证据每次按当前快照重绑                                                                      |
+| 构建日志                   | `D/logs/build-<build_id>.jsonl`                                         | 事件：阶段、计数、错误 `code`、块 id                                           | 中               | **不存原值、不存原始请求体、不存引文**；只存 id、计数、`code`、长度；保留 30 天（`kw status` 提示，不自动删）                |
+| 错误日志                   | 同上（`level: error`）                                                  | 同上                                                                           | 中               | 同上；异常消息经脱敏器过滤；**禁止**把请求 / 响应体写入                                                                      |
+| 用量账本                   | `D/ledger/usage.jsonl` + `D/ledger/ledger.lock`                         | 预留与结算（§7.4）                                                             | 低               | 追加式、项目级、跨构建与进程共享；永不截断                                                                                   |
+| 状态                       | `D/state/`                                                              | 代际分配器 `generation.json`、修订分配器 `revisions.json`、构建锁 `build.lock` | 低               | 永久                                                                                                                         |
+| 产物（发布）               | `S/releases/<release_id>/…`、`S/current`、`S/journal.jsonl`、`S/.lock`  | wiki 页面、`RELEASE.json`、`facts.json`、`contrib.json`                        | **高**（含引文） | 读者可读；备份 / 同步由使用者显式决定                                                                                        |
+| 导出                       | `kw export`（第 4+ 块）目标，**须单独授权**（`purpose: export` 的审批） | 页面包                                                                         | 高               | 第 1 块不实现；`export` 命令存在即返回 `E_REFUSED`（保留命令名）                                                             |
+| 题集与评测结果             | 项目自带；评测输出写 `D/eval/`                                          | 题集（冻结）、分数                                                             | 中               | 第 1 块仅合成题集（§13.4 / ROADMAP 1b）                                                                                      |
 
 禁止输出通道（任何一个出现合成敏感标记即视为违规，测试逐个扫）：工具仓库树、stdout / stderr（除非显式 `--print-page`）、日志、临时目录残留、未授权的网络出站（第 1 块进程级断网断言：测试里把 `net`/`http`/`https`/`dns`/`child_process` 打桩为抛错）。
 
@@ -728,7 +728,6 @@ settle(reservation, result):
 
 `estimate(chunks) → {extract_tokens, verify_tokens, curate_tokens, total, over: {call, build, daily}}`：**保守上界**，不是点估计。输入 = 经 SourceReader **dry-run** 得到的已授权、已扫描、已脱敏的内存字节（`--estimate` 走完枚举 / 授权 / 打开 / 扫描 / 切块，**不写快照、不分配代际、不写任何 `D/` 下文件**，只读账本）。每块：抽取一次 = `inputUpperBound(提示模板上界 + 块文本) + max_output_tokens`；核对每候选一次，候选数上界 `candidates_per_chunk_max = 8`，每次输入上界 = `提示模板上界 + 块文本 + 2×quote 上限(1000 字)`，输出 = `max_output_tokens`；整理一次，输入 = 全部事实摘要行（每事实 ≤ 200 字）上界。**单次调用预留量只有一个来源**（`model/reservation.ts: reservationOf`）：`ModelPipeline` 每次 reserve 与本估算的每个单次值都经它产出；核对 / 整理两类调用在估算时无真实请求，改用字段上界填满的保守上界请求，并经**与真实调用相同的序列化函数**计量。同一请求在估算与 reserve 处的数值必然相等（有用例）。`total > build_max_tokens` → `kw build --estimate` 退出码 4。
 
-
 **网关可能不执行 `max_output_tokens`（登记，不改预算算法）**：实测有网关对超出 `max_output_tokens` 的输出照常返回 completed。此时单次结算的实际用量可超出预留（按 §7.3 记 overrun，按实际计），因此估算里的输出上界在该情形下**不是硬上界**；本节与 §7.3 的算法不变。
 
 ---
@@ -1185,7 +1184,7 @@ interface ReleaseHandle {
 | §8 变异                                     | 锚点 ID                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              | 位置（函数）                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               | 变红用例                                                                                                       |
 | ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
 | 关掉出处校验                                | M-VER-DECODED、M-VER-UNIQUE、M-VER-INCHUNK                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           | `evidence/bindEvidence`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    | T3.4–3.6、T3.8、T3.9、T3.11                                                                                    |
-| 关掉快照闸                                  | M-SNAP-VERIFY、M-SNAP-EXTRA、M-SNAP-SEAL、M-SNAP-SEAL-ROOT-AFTER-RENAME、M-SNAP-READONCE                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            | `snapshot/verifySnapshot`、`snapshot/seal`、`snapshot/readOnce`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            | T2.1–T2.5、`test/source/snapshot-realfs.test.ts`（仅 macOS 能红）                                                                                                      |
+| 关掉快照闸                                  | M-SNAP-VERIFY、M-SNAP-EXTRA、M-SNAP-SEAL、M-SNAP-SEAL-ROOT-AFTER-RENAME、M-SNAP-READONCE                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | `snapshot/verifySnapshot`、`snapshot/seal`、`snapshot/readOnce`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            | T2.1–T2.5、`test/source/snapshot-realfs.test.ts`（仅 macOS 能红）                                              |
 | 合并器把「已取代」当现行                    | M-MERGE-SUPERSEDED                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   | `merge/classifyRows`（R1 行）                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              | 判定表单例 + PM5、PM9                                                                                          |
 | 真引文假结论                                | M-JUDGE-SKIP、M-JUDGE-DATE、M-JUDGE-COVER                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            | `evidence/issue`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           | T4.1–T4.3、T4.6                                                                                                |
 | 丢源仍报现行                                | M-LOST、M-HINT、M-RENAME                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | `merge/computeLostSources`、`merge/rejectedHints`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          | T5.1–T5.4、PM6、PM11                                                                                           |
@@ -2357,12 +2356,12 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 
 三种后端共用同一套发布编排(§11.3 的 7 个状态)、同一份提交预检(`staleCheck`)与同一份**纯校验模块**(清单解析、版本资格、摘要与事实解析;从现有 `publish/` 提出,本机读者、`pull`、Worker 都用它,不各写一份)。后端差异只在端口实现与下表的**提交策略**里。
 
-| 端口 | 窄接口 | 说明 |
-| --- | --- | --- |
-| `PublishTarget` | `repair()`、`writePrefix(release)`、`verify(releaseId, expected) -> VerifiedRelease`、`pointer` | `local` 实现 = 现有行为原样搬移(既有用例一字不改地仍绿) |
-| 条件指针 | `read() -> Head`(指针、历史、**不透明条件令牌**)、`commit(head, next, proof)` | 令牌随读取结果显式传入,实现内不保留「上次读到的」可变状态 |
-| 代际 / 修订分配 | 沿用现有两个接口 | 远端后端在组合根注入远端实现(§20.3) |
-| `ReleaseSource`(只读) | `readHead()`、`get(releaseId, path)`、`list(releaseId)` | 无任何写方法;`pull` 与 Worker 只依赖它 |
+| 端口                  | 窄接口                                                                                          | 说明                                                      |
+| --------------------- | ----------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
+| `PublishTarget`       | `repair()`、`writePrefix(release)`、`verify(releaseId, expected) -> VerifiedRelease`、`pointer` | `local` 实现 = 现有行为原样搬移(既有用例一字不改地仍绿)   |
+| 条件指针              | `read() -> Head`(指针、历史、**不透明条件令牌**)、`commit(head, next, proof)`                   | 令牌随读取结果显式传入,实现内不保留「上次读到的」可变状态 |
+| 代际 / 修订分配       | 沿用现有两个接口                                                                                | 远端后端在组合根注入远端实现(§20.3)                       |
+| `ReleaseSource`(只读) | `readHead()`、`get(releaseId, path)`、`list(releaseId)`                                         | 无任何写方法;`pull` 与 Worker 只依赖它                    |
 
 每个端口方法在类型注释里写明前置条件、成功后置条件、失败后可能残留什么、能否重试,以及它对应哪些故障注入点。`repair()` 的报告分公共部分与后端诊断部分,对象存储不伪造本地文件状态。
 
@@ -2382,10 +2381,10 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 
 **提交策略**(能力差异在此声明,harness 不得自行决定):
 
-| 策略 | 用于 | 条件失败后 |
-| --- | --- | --- |
-| `reread_retry` | `local`(§11.4 原样,语义不变) | 重读重比,代际更高者可继续提交 |
-| `base_bound` | 远端后端 | **基版绑定 I6**:指针当前元组 ≠ `base` → `E_STALE_REJECTED{reason:'base_moved'}`,不换期望值重试,须重新构建 |
+| 策略           | 用于                         | 条件失败后                                                                                                |
+| -------------- | ---------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `reread_retry` | `local`(§11.4 原样,语义不变) | 重读重比,代际更高者可继续提交                                                                             |
+| `base_bound`   | 远端后端                     | **基版绑定 I6**:指针当前元组 ≠ `base` → `E_STALE_REJECTED{reason:'base_moved'}`,不换期望值重试,须重新构建 |
 
 `base` = 丢源比较实际读取的那个版本的元组 `{release_id, generation, revision, release_sha256}`(首次为「不存在」),**取自 `loadPrevious` 打开的同一个句柄**,不另读一次(M-RS-BASE-BIND、M-RS-BASE-SAME-HANDLE)。理由:多发布者没有共享的 `build.lock`,只比代际会让丢源比较漏掉中间版本(§8.4)。
 `reason` 是封闭枚举 `base_moved | stale_key`。`base_bound` 下两者同时成立时一律报 `base_moved`(预检、条件写失败、重读判定三个入口同一次序);基版相符而代际不够大才报 `stale_key`。`reason` 须从端口传到 CLI:`rejected_stale` 结果增封闭枚举 `reason`,`exitOnPublish` 保留它;CLI 用例断言 code、退出码、reason。
@@ -2396,32 +2395,32 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 
 单一来源:一个导出 `describePublishConformance(harness)` 的用例文件;各后端只提供 harness(建空存储、建发布者与读者、按命名点注入故障、直接读原始存储、声明提交策略),harness 不得模拟预期结果、跳过或改写用例。
 
-| harness | 被测业务实现 | 运行方式 |
-| --- | --- | --- |
-| `local` | 现有实现 | 缺省套件 |
-| `remote-mem`(远端编排 + 内存目标端口) | 远端公共编排 | 缺省套件 |
-| `ssh-loopback`(传输换成本机子进程跑同一个远端助手) | ssh | 独立 CI 作业(`kw-ssh-conformance`;FM08 次数多、耗时长,移出缺省套件) |
-| `ssh-sshd`(真 `ssh` 连一次性容器) | ssh | 重型作业 |
-| `object-fake`(内存对象原语,按 §20.6) | 对象后端(真实现,只换原语) | 缺省套件 |
-| `object-emulated`(本地模拟器) | 同上 | 重型作业 |
-| `object-real`(真 R2) | 同上 | 仅显式环境变量开启 |
+| harness                                            | 被测业务实现              | 运行方式                                                            |
+| -------------------------------------------------- | ------------------------- | ------------------------------------------------------------------- |
+| `local`                                            | 现有实现                  | 缺省套件                                                            |
+| `remote-mem`(远端编排 + 内存目标端口)              | 远端公共编排              | 缺省套件                                                            |
+| `ssh-loopback`(传输换成本机子进程跑同一个远端助手) | ssh                       | 独立 CI 作业(`kw-ssh-conformance`;FM08 次数多、耗时长,移出缺省套件) |
+| `ssh-sshd`(真 `ssh` 连一次性容器)                  | ssh                       | 重型作业                                                            |
+| `object-fake`(内存对象原语,按 §20.6)               | 对象后端(真实现,只换原语) | 缺省套件                                                            |
+| `object-emulated`(本地模拟器)                      | 同上                      | 重型作业                                                            |
+| `object-real`(真 R2)                               | 同上                      | 仅显式环境变量开启                                                  |
 
 元测试(M-CONF-NO-SKIP):期望的用例 ID 与各策略适用矩阵放在**独立冻结文件**里(不从用例文件生成);每个 harness 跑完核对每个适用 ID **完成次数恰为 1**,跳过、todo、提前返回都算红:冻结文件另列每个用例必达的注入点与断言检查点,完成标记只在最后一个业务断言之后记。元变异至少三种:提前返回、少跑一个子场景、少跑一个种子。`object-real` 缺开关或缺凭据时放行脚本不得生成放行记录。模拟器不支持的原语不得由 harness 补齐后算作模拟器通过;其版本锁定,能力范围开工前查清。
 判定用的 oracle 不得复用被测的 `staleCheck` 或 §20.7 函数。
 
-| ID | 适用 | 场景 → 必须出现 | 变异锚点 |
-| --- | --- | --- | --- |
-| CF01 | 全部 | 两个首次创建用同一「不存在」条件提交 → 恰一次条件写成功,另一个按策略处理 | M-CONF-CREATE-COND |
-| CF02 | 全部 | 顺序两次发布 → 旧版按 `release_id` 仍可读且字节不变 | M-CONF-HISTORY |
-| CF03 | 全部 | 旧快照晚到 → `REJECTED_STALE`,指针字节不变 | M-STALE-CHECK |
-| CF04 | 全部 | 两发布者读到同一指针后交错 → 同一期望恰一次成功 | M-UNCOND-CURRENT、M-RS-REMOTE-CAS |
-| CF05a | `reread_retry` | 低代际先提交、高代际后提交 → 成功 | (既有行为) |
-| CF05b | `base_bound` | 同上 → `base_moved` | M-RS-BASE-BIND |
-| CF06 | 全部 | 前缀已存在且内容不同 → `E_RELEASE_EXISTS`,原对象不变 | M-RS-PREFIX-NOCLOBBER |
-| CF07 | 全部 | 核验前对象被改、缺失、多出 → 不提交 | M-RS-VERIFY-REMOTE |
-| CF08 | 全部 | 页面被改;指针与清单被改而与历史不符;指针与历史结构非法 → 读取拒绝 | M-READ-VERIFY、M-READ-ANCHOR、M-RS-HEAD-SHAPE |
-| CF09 | 全部 | 指针缺失但存放端留有「曾提交」证据(journal 或 `initialized`)→ `E_STORE_CORRUPT` | M-RS-CURRENT-LOST |
-| CF10 | 全部 | 显式读取未提交 / 孤儿版本 → `E_RELEASE_UNPUBLISHED` | M-READ-ELIGIBLE |
+| ID    | 适用           | 场景 → 必须出现                                                                 | 变异锚点                                      |
+| ----- | -------------- | ------------------------------------------------------------------------------- | --------------------------------------------- |
+| CF01  | 全部           | 两个首次创建用同一「不存在」条件提交 → 恰一次条件写成功,另一个按策略处理        | M-CONF-CREATE-COND                            |
+| CF02  | 全部           | 顺序两次发布 → 旧版按 `release_id` 仍可读且字节不变                             | M-CONF-HISTORY                                |
+| CF03  | 全部           | 旧快照晚到 → `REJECTED_STALE`,指针字节不变                                      | M-STALE-CHECK                                 |
+| CF04  | 全部           | 两发布者读到同一指针后交错 → 同一期望恰一次成功                                 | M-UNCOND-CURRENT、M-RS-REMOTE-CAS             |
+| CF05a | `reread_retry` | 低代际先提交、高代际后提交 → 成功                                               | (既有行为)                                    |
+| CF05b | `base_bound`   | 同上 → `base_moved`                                                             | M-RS-BASE-BIND                                |
+| CF06  | 全部           | 前缀已存在且内容不同 → `E_RELEASE_EXISTS`,原对象不变                            | M-RS-PREFIX-NOCLOBBER                         |
+| CF07  | 全部           | 核验前对象被改、缺失、多出 → 不提交                                             | M-RS-VERIFY-REMOTE                            |
+| CF08  | 全部           | 页面被改;指针与清单被改而与历史不符;指针与历史结构非法 → 读取拒绝               | M-READ-VERIFY、M-READ-ANCHOR、M-RS-HEAD-SHAPE |
+| CF09  | 全部           | 指针缺失但存放端留有「曾提交」证据(journal 或 `initialized`)→ `E_STORE_CORRUPT` | M-RS-CURRENT-LOST                             |
+| CF10  | 全部           | 显式读取未提交 / 孤儿版本 → `E_RELEASE_UNPUBLISHED`                             | M-READ-ELIGIBLE                               |
 
 持发布凭证者把指针、历史、清单、页面**整体一致地改写**不在任何用例的防御范围内。
 
@@ -2483,13 +2482,13 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 `history` 上限 1000:第 1000 次可提交;已有 1000 条时在**分配代际之前**拒(`E_BACKEND_CAPABILITY{reason:'history_full'}`),提交处再核一次。
 `initialized` 在首次建 `current` 成功**之后**以「不存在」条件写入,两步间崩溃由下一次发布补写。指针缺失而标记在 → `E_STORE_CORRUPT`。命名残余:标记写成之前指针即被外部删除,察觉不到(CF09 不覆盖此窗口)。
 
-| 原语 | 要求 |
-| --- | --- |
+| 原语                | 要求                                                            |
+| ------------------- | --------------------------------------------------------------- |
 | P1 create-if-absent | `If-None-Match: *`;键已存在 → 可区分的「前置条件失败」,内容不变 |
-| P2 replace-if-match | `If-Match: <读到的对象标签>`;不符 → 同上 |
-| P3 写后读一致 | 写成功返回后,读与列举立即可见新内容 |
-| P4 并发唯一 | 同一前置条件的 N(≥ 8)个并发写恰一个成功 |
-| P5 错误可区分 | 前置条件失败、鉴权失败、限流、超时分属不同结果 |
+| P2 replace-if-match | `If-Match: <读到的对象标签>`;不符 → 同上                        |
+| P3 写后读一致       | 写成功返回后,读与列举立即可见新内容                             |
+| P4 并发唯一         | 同一前置条件的 N(≥ 8)个并发写恰一个成功                         |
+| P5 错误可区分       | 前置条件失败、鉴权失败、限流、超时分属不同结果                  |
 
 - 原语以探针与真环境测试验证,不以厂商文档为证据。**探针**在每次发布中任何依赖条件写的操作(含分配)之前跑(`setup` 写归属、分配、`ready` 与令牌记录不跑探针:后端若忽略条件头,首次发布即被拒;两个 `setup` 在这种后端上并发互相覆盖是命名残余),用随机键于 `probe/`:P1 创建成功 → 再次 P1 返回前置条件失败 → 正确标签 P2 成功 → 错误标签 P2 返回前置条件失败 → 读回字节是预期值。任一步不符(含把鉴权失败当条件生效)→ `E_BACKEND_CAPABILITY{reason:'no_conditional_write'}`,零版本对象、零指针与分配写。探针对象不删除(写明增长)。锚点 M-OBJ-PROBE。
 - 写端口只有 `createIfAbsent`、`replaceIfMatch`、`get`、`list`,**没有**无条件写与删除;依赖闸断言别处不引用底层写接口。锚点 M-OBJ-IF-NONE-MATCH、M-OBJ-IF-MATCH。
@@ -2499,12 +2498,12 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 
 **权限矩阵**(平台层落实,真环境用例各验一条拒绝):
 
-| 角色 | 版本桶 | 授权桶 |
-| --- | --- | --- |
-| 发布者 | 读写 | 无 |
-| 只拉取的成员 | 只读 | 无 |
-| 查询 Worker | 只读 | 只读 |
-| `setup` / 令牌管理(平台管理凭证) | 建桶与部署 | 读写 |
+| 角色                             | 版本桶     | 授权桶 |
+| -------------------------------- | ---------- | ------ |
+| 发布者                           | 读写       | 无     |
+| 只拉取的成员                     | 只读       | 无     |
+| 查询 Worker                      | 只读       | 只读   |
+| `setup` / 令牌管理(平台管理凭证) | 建桶与部署 | 读写   |
 
 对象存储没有按对象只读:持发布凭证者可改写版本桶内任何对象(含整体一致改写),本块不防。
 
@@ -2514,12 +2513,12 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 
 只有提交响应不确定时才重读判定(单一纯函数;M-RS-RESOLVE):
 
-| 重读所见 | 结论 |
-| --- | --- |
-| `next` 元组在已提交历史里 | `applied` |
-| 不在历史里,且原期望条件已不成立 | `not_applied` → 按过期或 `base_moved` 处理 |
-| 不在历史里,原期望条件仍成立 | 可重发**同一** `expect` / `next` / `base`(至多 2 次);仍无结论 → `unknown` |
-| 重读失败 | `unknown` |
+| 重读所见                        | 结论                                                                      |
+| ------------------------------- | ------------------------------------------------------------------------- |
+| `next` 元组在已提交历史里       | `applied`                                                                 |
+| 不在历史里,且原期望条件已不成立 | `not_applied` → 按过期或 `base_moved` 处理                                |
+| 不在历史里,原期望条件仍成立     | 可重发**同一** `expect` / `next` / `base`(至多 2 次);仍无结论 → `unknown` |
+| 重读失败                        | `unknown`                                                                 |
 
 **不确定状态有粘性**:一次提交进入不确定后,重发收到的「前置条件失败」不得直接走 §20.1 的 `base_moved` / `stale_key`,必须重读历史先找完整的 `next` 元组;在历史里 = `applied`,不在且原条件已失效 = `not_applied`,否则 `unknown`。用例:首次请求延迟 → 重读见原条件仍成立 → 首次请求生效 → 重发得条件失败 → 结果须为已提交(M-RS-RESOLVE-STICKY,记作 FM05 的子场景)。
 
@@ -2529,35 +2528,35 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 
 每条 FM 除结论外还断言:注入点确被走到、原始存储状态、错误码、下一次发布能成功。
 
-| ID | 适用 | 场景 → 要求 |
-| --- | --- | --- |
-| FM01 | 全部 | 两发布者在每个注入点交错;不变量成立 |
-| FM02 | 全部 | 上传中途杀进程;残留不可读,下次成功 |
-| FM03 / FM04 | 远端 | 提交请求丢失 / 响应丢失;按上表 |
-| FM05 | 远端 | 迟到生效;不得先报「未提交」 |
-| FM06 | 远端 | 响应丢失后另一方又提交;仍判 `applied` |
-| FM07 | 远端 | 拉取中远端切换;装的是固定版本且自洽 |
-| FM08 | 全部 | 随机序列性质测试:固定种子集,≥ 1000 次,序列 ≤ 30,发布者 ≤ 3,重启 ≤ 2;KW1b 四条不变量加 I5,`base_bound` 另加 I6;两种策略各自的 oracle |
-| FM09 / FM10 | 远端 | 分配生效而响应丢失 / 本机回写失败;号码不复用 |
-| FM11 | 对象 | 指针建成、标记未写即崩;下次补写 |
-| FM12 | ssh | 响应丢失且助手进程退出;旧证明不可复用 |
-| FM13 | 远端 | 迟到提交期间审批过期;不重发,`unknown` |
-| FM14 | 全部 | 提交成功后 `closeBuild` 失败;`E_COMMIT_UNKNOWN` |
-| FM15 | 远端 | 来源记录写完、本机指针未换即崩;重拉收敛 |
-| FM16 | 远端 | 两个 `pull` / `pull` 与构建并发;锁拒后到者 |
-| FM17 | 远端 | 远端同序异摘要或目标身份改变;拒绝 |
-| FM18 | 远端 | 上传中审批过期(对象后端另含凭证被撤);提交前拒,指针不变 |
-| FM19 | 对象 | 历史 999 / 1000 边界两发布者并发;不超限不丢项 |
+| ID          | 适用 | 场景 → 要求                                                                                                                         |
+| ----------- | ---- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| FM01        | 全部 | 两发布者在每个注入点交错;不变量成立                                                                                                 |
+| FM02        | 全部 | 上传中途杀进程;残留不可读,下次成功                                                                                                  |
+| FM03 / FM04 | 远端 | 提交请求丢失 / 响应丢失;按上表                                                                                                      |
+| FM05        | 远端 | 迟到生效;不得先报「未提交」                                                                                                         |
+| FM06        | 远端 | 响应丢失后另一方又提交;仍判 `applied`                                                                                               |
+| FM07        | 远端 | 拉取中远端切换;装的是固定版本且自洽                                                                                                 |
+| FM08        | 全部 | 随机序列性质测试:固定种子集,≥ 1000 次,序列 ≤ 30,发布者 ≤ 3,重启 ≤ 2;KW1b 四条不变量加 I5,`base_bound` 另加 I6;两种策略各自的 oracle |
+| FM09 / FM10 | 远端 | 分配生效而响应丢失 / 本机回写失败;号码不复用                                                                                        |
+| FM11        | 对象 | 指针建成、标记未写即崩;下次补写                                                                                                     |
+| FM12        | ssh  | 响应丢失且助手进程退出;旧证明不可复用                                                                                               |
+| FM13        | 远端 | 迟到提交期间审批过期;不重发,`unknown`                                                                                               |
+| FM14        | 全部 | 提交成功后 `closeBuild` 失败;`E_COMMIT_UNKNOWN`                                                                                     |
+| FM15        | 远端 | 来源记录写完、本机指针未换即崩;重拉收敛                                                                                             |
+| FM16        | 远端 | 两个 `pull` / `pull` 与构建并发;锁拒后到者                                                                                          |
+| FM17        | 远端 | 远端同序异摘要或目标身份改变;拒绝                                                                                                   |
+| FM18        | 远端 | 上传中审批过期(对象后端另含凭证被撤);提交前拒,指针不变                                                                              |
+| FM19        | 对象 | 历史 999 / 1000 边界两发布者并发;不超限不丢项                                                                                       |
 
 ### 20.8 错误码(只增)与优先级
 
-| 码 | 退出码 | 含义 |
-| --- | --- | --- |
-| `E_BACKEND_CREDENTIAL` | 3 | 后端凭证环境变量未设或为空;零连接 |
-| `E_BACKEND_PROTO` | 3 | 远端无 `kw`、版本不符或对端违反帧协议 |
-| `E_BACKEND_CAPABILITY` | 3 | 缺条件写原语 / 历史已满 |
-| `E_SETUP_STEP` | 3 | `setup` 某步失败或资源冲突(包住底层原因为 `reason`) |
-| `E_BACKEND_IO` | 7 | **确定未提交**的远端传输失败(连接、超时、指纹) |
+| 码                     | 退出码 | 含义                                                |
+| ---------------------- | ------ | --------------------------------------------------- |
+| `E_BACKEND_CREDENTIAL` | 3      | 后端凭证环境变量未设或为空;零连接                   |
+| `E_BACKEND_PROTO`      | 3      | 远端无 `kw`、版本不符或对端违反帧协议               |
+| `E_BACKEND_CAPABILITY` | 3      | 缺条件写原语 / 历史已满                             |
+| `E_SETUP_STEP`         | 3      | `setup` 某步失败或资源冲突(包住底层原因为 `reason`) |
+| `E_BACKEND_IO`         | 7      | **确定未提交**的远端传输失败(连接、超时、指纹)      |
 
 提交与存储沿用既有码(`E_STALE_REJECTED`、`E_CAS_EXHAUSTED`、`E_COMMIT_UNKNOWN`、`E_STORE_CORRUPT`、`E_STATE_CORRUPT`、`E_RELEASE_EXISTS`、`E_RELEASE_TAMPERED`、`E_APPROVAL_*`),不改义。审批缺失或没有该 `approval_id` → `E_APPROVAL_MISSING`;记录在但任一字段不匹配或过期 → `E_APPROVAL_DESTINATION`。
 同时成立时的次序:配置 → 后端未放行 → 真语料 → 审批 → 凭证 → 传输 → 协议 → 能力 → 存储完整性;提交不确定时 §20.7 压过全部。每个新码至少一条 CLI 退出码用例。`detail` 只带键名与枚举,不带主机、路径、账号、内容。
@@ -2618,6 +2617,7 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 - 增补锚点:M-SETUP-ENDPOINT-NAME、M-SETUP-CONFIG-TRUSTED、M-SETUP-ANCESTOR-RESOLVED、M-SETUP-NO-OVERWRITE、M-SETUP-VALUE-REFUSED、M-SETUP-VALUE-NO-OVERWRITE、M-SETUP-NEXT-SIZE、M-SETUP-TMP-OWNED、M-SETUP-CONCURRENT-EDIT、M-SETUP-ATOMIC-REPLACE、M-SETUP-HTTPS-ONLY、M-SETUP-CHECK-THROW、M-SETUP-MODEL-EXISTS、M-SETUP-MODEL-SHAPE、M-SETUP-DOC-SYNC。
 
 **6c 订正(真语料配置下的 `setup`;只增,上文不改)**:§19.15 第 6 条的「未接线入口恒拒」名单是 `build --estimate`、`status`、`mcp`、`eval-judge`,不含 `setup`;§20.13 第 3 条要求 `setup` 按 `project.corpus` 写 `owner.corpus_class`,即 `setup` 本就要在真语料配置上运行。故 `setup`(各目标)对 `corpus: real` 的配置**可用**,不经 `loadConfig` 的命令入口闸,规则如下:
+
 - 加载走 `setup` 自己的路径:先核配置文件可信度,解析出 `model` 段,补齐后整份交配置校验(只判合法);校验通过后只保留白名单字段(`project.corpus`、`paths.allow_inside_git`、`model.adapter`、`model.models`、`model.answer_model`、`model.timeout_ms`),语料根、`egress.real_corpus`、审批、存储等字段不进入后续步骤。
 - 对语料只做配置校验本身的元数据查询(源根 `realpath` / `lstat`),不打开、不枚举语料文件,不读 `egress.real_corpus` 指向的任何文件;网关请求只有只读的模型查询,不带请求体。
 - `loadConfig` 对真语料配置的恒拒(M-RC-CLI-DENY-REAL)不变:同一份配置在 `setup` 之后,`status` 等入口照旧 `E_REAL_CORPUS_GATE{reason:'cli_not_wired'}`。
@@ -2627,15 +2627,15 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 
 公共项(任一后端开门前都要过):§20.2 的 `local` 与 `remote-mem`、§20.9 负例、`setup gateway`。
 
-| ROADMAP KW6 | ssh | cloudflare |
-| --- | --- | --- |
-| 1 一致性套件 | `ssh-loopback`、`ssh-sshd` | `object-fake`、`object-emulated`、`object-real` |
-| 2 故障用例 | 适用的 FM 全绿 | 适用的 FM 全绿 |
-| 3 条件写接口契约 | 不适用 | P1–P5 在真 R2 通过,或 §20.6 协调者子块通过 |
-| 4 Worker | 不适用 | WK01–WK13;真环境下权限矩阵拒绝项与撤销 |
-| 5 `kw setup` | `setup ssh` | `setup cloudflare`(真账号从零走通并重跑一次) |
-| 6 审批分离 | §20.9 对 ssh | §20.9 对 cloudflare |
-| 7 真语料(§20.13,可晚于 1–6) | §20.13 对 ssh 全部用例 | §20.13 对 cloudflare 全部用例 |
+| ROADMAP KW6                 | ssh                        | cloudflare                                      |
+| --------------------------- | -------------------------- | ----------------------------------------------- |
+| 1 一致性套件                | `ssh-loopback`、`ssh-sshd` | `object-fake`、`object-emulated`、`object-real` |
+| 2 故障用例                  | 适用的 FM 全绿             | 适用的 FM 全绿                                  |
+| 3 条件写接口契约            | 不适用                     | P1–P5 在真 R2 通过,或 §20.6 协调者子块通过      |
+| 4 Worker                    | 不适用                     | WK01–WK13;真环境下权限矩阵拒绝项与撤销          |
+| 5 `kw setup`                | `setup ssh`                | `setup cloudflare`(真账号从零走通并重跑一次)    |
+| 6 审批分离                  | §20.9 对 ssh               | §20.9 对 cloudflare                             |
+| 7 真语料(§20.13,可晚于 1–6) | §20.13 对 ssh 全部用例     | §20.13 对 cloudflare 全部用例                   |
 
 变异闸规则同 §13.0(基线先绿、替换恰好一次、判红须为业务断言失败、`cmp` 还原)。
 
@@ -2646,6 +2646,7 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 **1. 单独开门**。生产装配另有常量表「已放行真语料的后端」,初始为空。后端须先进 §20.0 的开门表(只要求 §20.12 第 1–6 行),且第 7 行(本节全部用例)对它通过,才以单独提交加入本表。不在表里 → §20.0 原条款行为(`E_BACKEND_UNAVAILABLE{reason:'real_corpus'}`,零连接零调用零上传)。
 
 **2. 两段式发布与身份链**。远端后端的真语料 `kw build` **不上传版本内容**:须经 `kw leak-scan run` 以登记模式执行,照常做镜像同步、基版绑定与分配,渲染结果落 `data_dir/pending/<run_id>/`(待发文件加一份 `pending.json` = `{v:1, run_id, target_id_sha256, release_id, release_sha256, snapshot_id, generation, revision, base, corpus_class, grant_sha256, corpus_lock_sha256}`),退出码 0;对 `claims/`、版本对象、指针、`initialized` 的写调用数为 0。
+
 - build 登记如实记「已暂存」:这类 build 的 `outcome` 键集为 `{staged, failed_ratio_ok}`(不填 `published`),`result` 增键 `pending_sha256`;`computeRunVerdict` 对它按两布尔全真判。`local` 与合成语料的键集、字节与语义不变。远端提交成败另记,不回写 build 终态。
 - 发布是单独命令 `kw publish --run-id <id> --seal-id <id> --registry-root <dir> --control-root <dir>`(敏感词样本路径只经环境变量),持 `data_dir/state/build.lock`。登记根过 §19.23 第 2 条同一核验。(注记:旗标增补与发布后不同步镜像见 §20.13a 的 A、C。)
 - **登记根唯一**(否则在另一个合法根里留下失败、在本根只留通过,即可绕过「最差一次」):§19.2 的 `acceptance_record` 为此只增键 `registry_root_sha256`(登记根规范路径的摘要,由验收方出具并带外钉住)。记录带此键时,凡用它的真语料 `build` 与 `eval` 在登记**之前**核 `--registry-root`,不符即拒、零登记零请求;`kw publish` 要求该键存在且相符,缺键或不符 → `E_REMOTE_REAL_GATE{reason:'grant'}`。残余:在不带此键的旧验收记录下做过的 attempt 工具看不到,由验收方出具新记录时核对并自报。
@@ -2657,6 +2658,7 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 **4. 审批**。沿用 §20.9 与 §1.5:`purpose: storage`,每个后端、每个目标各一条记录,`endpoint` 与 `account` 逐字匹配,无通配,有到期(距今 ≤ 366 天)。`kw publish` 在首次连接前、**每一次发起版本内容写之前**(`claims/`、每个对象或分段、重试、并发队列出队)、每次提交发送前各核一次;到期即停止派发,已在途的请求是命名残余。模型类与 `export` 审批不能顶替。
 
 **5. 发布前置(§19 各闸不旁路)**。下列在任何版本内容写之前全部成立,不成立 → `E_REMOTE_REAL_GATE{reason}`(新码,退出码 3,`reason` 为封闭枚举 `build_record | not_sealed | identity | grant | upload_set | judged_missing`,`identity` 见第 2 条)。证据分阶段装载,后一阶段的输入取自前一阶段,按此次序报第一个不成立者、其后不执行:① `build_record`(只读登记链,缺 `scan`、缺 `result`、两者都缺均报它);② `not_sealed`(`loadPass`、`authorizeReference`,取得封存输入;登记链完好而 PASS 记录缺失报它);③ `identity`;④ `grant`;⑤ `upload_set`;⑥ `judged_missing`。下列条目按内容排列,不代表次序:
+
 - `grant`:按 §19.2 G1 / G2(含 G1b)重验语料锁、`OwnerGrant`、验收核对记录及其带外摘要;`pending.json` 的 `grant_sha256` / `corpus_lock_sha256` 与之相等;快照清单的 `(path, frozen_sha256)` 集合与锁 `files` 按 §19.16 前置 a 的映射精确相等。
 - `build_record`:**封存 PASS 不等于运行 PASS**(§19.20 第 6 条)。该 `run_id` 的登记链须 `kind = build`、`start` / `result` / `scan` 三者齐且链完整、终态 `completed`、重算 `run_verdict = pass`,且 `scan.leak_scan` 的 `seal_id` / `pass_sha256` 与本次使用的封存逐字相等,`start.corpus_lock_sha256` 与 `pending` 相等。只有 `pass.json` 不算。
 - `not_sealed`:§19.18 的 `loadPass` 成功、`authorizeReference` 通过。上传字节**只许**来自 `openSealed` 读 `data_dir` 频道下 `pending/<run_id>/`;禁止按路径重读、禁止重渲染。依赖闸随之只放行发布模块导入 §19.18 的读取与引用入口,`seal.ts` 仍不放行。错误映射:已有作废记录、面不符、记录或字节不符 → `not_sealed`;本次引用扫描新发现命中 → `E_LEAK_SCAN_HIT`(作废记录由 §19.18 第 9 条写)。现有入口对这几种情形都抛 `reference_void`,故 `leakscan/reference.ts` 只增一个内部判别结果 `already_void | new_hit | prefix_changed`(`new_hit` 以本次调用成功原子写入作废记录为准,不事后读 `void.json` 推断),§19 既有公开错误不变;历史命中作废、首次命中、并发作废各一例。(注记:另一进程的发布拿不到采集凭据,事后引用入口见 §20.13a 的 B。)
@@ -2664,6 +2666,7 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 - `judged_missing`:§19.2 第(3)段「发布要求通过的判分」适用,且**两个条件同时成立**:(a) 现行聚合 `aggregateAttempts`(kind `eval`,当前语料锁与当前题集锁)结论 `worst === 'pass'`,「最差一次」、被取代、失联、登记损坏的规则一律不改,其他版本的失败照样计入;(b) 在同一冻结身份下,`release_sha256` 等于本版本的完整 `pass` attempt ≥ 3 个。当前题集锁须与 `OwnerGrant.eval` 相符。为此,评测暂存版本的 `eval` 的 `start` 记录增键 `release_sha256`(取自已核验的读取端,不收调用方自报;失联 attempt 也带着它),读取经只读 `ReleaseSource` 实现,数据只来自 `openSealed`。真模型评测未接线前本条恒不满足,即真语料远端发布恒拒。
 
 **6. 上传前扫描**。第 5 条通过后、第一个版本内容写(`claims/` 或 `writePrefix`)之前,对**将要上传的同一批内存字节**跑 §19.6 的扫描核心,不落新副本:
+
 - 扫描对象 = 全部待传文件内容、每个相对路径名、项目名;规则档 `words+builtin`;覆盖对账 = 扫描到的 `(路径, sha256)` 集合与上传集合精确相等。
 - 词源按 §19.6 现取(合成敏感标记、本机真实敏感词样本、模型密钥与端点值),另加**发布进程本身持有**的后端发布凭证值;本机恰好可取得的查询令牌一并计入。不为扫描向发布者分发管理凭证或他人的查询令牌。样本缺失或空、任一应取的值取不到 → `E_LEAK_SCAN_FAILED`。
 - 植入自测:向独立探针缓冲区与探针路径名各植入合成标记(不上传),须逐个报出,否则 `E_LEAK_SCAN_FAILED`。
@@ -2674,6 +2677,7 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 **7. Worker 与查询令牌(真语料类别)**。令牌记录增 `corpus_class`;鉴权分两段(订正 §20.10 固定顺序):先只凭令牌记录完成基础鉴权(`scope:'read'`、`project` = 本部署项目、未撤销未过期、带合法 `corpus_class`);通过后、读请求体之前,读两桶 `owner` 与版本桶撤销记录:`corpus_class` ≠ `owner` 类别 → 401,应答与第 3 步字节相同;读失败 → 503;有撤销记录 → 固定拒绝。无效令牌对 `tokens` 之外零读取;合法令牌在读任何版本内容前完成上述核对(调用轨迹断言,M-RC-WK-ORDER)。登记与 `--rotate` 时须有未过期的 `storage` 审批,`expires_at` = min(缺省 90 天, 审批到期),故审批到期后 Worker 自动拒绝。Worker 仍只持只读凭证(§20.6 权限矩阵)。
 
 **8. 撤销与远端清除**。触发:负责人撤回 `OwnerGrant`、撤销 `storage` 审批、或发布后发现泄露。仅审批到期不触发清除,只停止服务与发布。命令 `kw remote-purge --confirm <项目名>`,用管理凭证(cloudflare)或 ssh 账号。**本命令不要求 `storage` 审批**(订正 §20.9 的唯一另一豁免):只许写撤销记录与令牌撤销、列举、删除,目标须过 `owner` 的项目与类别核对,不读版本内容。固定次序,每步幂等、可中断后续做:
+
 1. 全部查询令牌写 `revoked_at`;
 2. 版本端以「不存在」条件写撤销记录 `revoked` = `{v:1, project, at}`,永不删除;此后该命名空间作废,发布、`pull`、Worker 一律拒(`E_REMOTE_REVOKED`,退出码 3;Worker 固定错误应答),`setup` 不得复用或续做。撤销记录的判定**先于** I9 的 `ready` 与分配记录完整性判定;
 3. 停掉写入者:ssh 由远端助手在同一把锁内「先核撤销记录、再写」,清除持锁执行,无迟到写;对象后端须按文档手动撤销发布者与只读成员的平台凭证,工具无法核实,须以 `--writers-stopped` 声明(记为自报),未声明则结果为 `purge_pending`、非零退出;
@@ -2689,25 +2693,25 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 
 **11. 必过用例与锚点**(`remote-mem` 跑公共编排,ssh / object 各 harness 再跑适用项;只替换外部端口,不得用开关跳过任何证据核对)。负例按失败阶段断言:连接前 → 零连接零版本内容写;首次上传前 → 零版本内容写;上传中审批过期 → 不再发起写、零提交、指针不变;提交结果未知 → 按 §20.7;清除过程 → 只有管理性变更,无新增版本内容。
 
-| 用例 | 场景 → 必须出现 | 变异锚点 |
-| --- | --- | --- |
-| RC01 | 后端未进真语料开门表 → `real_corpus` | M-RC-OPEN-TABLE |
-| RC02 | 正常真语料 `kw build` → `staged_remote`,零版本内容写;`--rebuild` 沿用 §19.15 第 7 条恒拒(零远端连接、零模型调用) | M-RC-BUILD-NO-UPLOAD |
-| RC03 | `fixture` 目标发真语料、`real` 目标发合成语料、`owner` 缺类别键、ssh 嵌套目录,逐条拒 | M-RC-CLASS-OWNER、M-RC-CLASS-SNAPSHOT、M-RC-NESTED-DIR |
-| RC04 | 审批缺、过期、换目标、用途 `export` → `E_APPROVAL_*`,零连接;注入时钟使审批在第一个对象写后到期 → 其后新增写调用数为 0、不提交 | M-RC-APPR-REQUIRED、M-RC-APPR-EACH-WRITE |
-| RC05 | grant 或锁或验收记录不符、清单与锁多 / 少 / 改一文件 → `grant` | M-RC-GRANT、M-RC-LOCK-EXACT |
-| RC06 | 登记链完好但 PASS 记录缺失、已有作废记录、封存后 `pending` 被改 → `not_sealed`;伪造句柄 → 拒 | M-RC-SEALED-ONLY、M-RC-REF-AUTH |
-| RC06b | 封后工作树变化但 PASS 已落盘、子进程非零而封存成功、缺 `result`、缺 `scan`、`scan` 指向别的封存 → `build_record`;跨 run 借封存、换登记根、跨目标复用 `pending` → `identity` 或 `build_record` | M-RC-BUILD-RECORD、M-RC-BUILD-SEAL-BIND、M-RC-IDENTITY |
-| RC07 | 上传集合多 / 少一文件 → `upload_set` | M-RC-UPLOAD-EXACT |
-| RC08 | 判分缺、本版本只有 2 次、当前冻结身份下含一次 `fail`(含别的版本的)、混用题集锁、仅 `start`、缺 `scan`、链损坏 → `judged_missing`;合法根 A 三次通过后试图在合法根 B 另起 attempt → 登记前拒;验收记录缺登记根键 → 发布拒 | M-RC-JUDGED、M-RC-JUDGED-BIND、M-RC-JUDGED-WORST、M-RC-REGISTRY-PIN |
-| RC09 | 封存后新增样本词命中活跃面 → `E_LEAK_SCAN_HIT` 且写作废记录;对上传扫描单独构造只有它能见到的命中(内容、路径名、凭证值)→ 同码同作废 | M-RC-SCAN-BEFORE-WRITE、M-RC-SCAN-PATHS、M-RC-SCAN-VOID |
-| RC10 | 样本缺失 / 空、自测漏报、覆盖不等、伪造 `ScannedUploadSet` → 拒 | M-RC-SCAN-WORDS、M-RC-SCAN-SELFTEST、M-RC-SCAN-COVER、M-RC-SCAN-CAP |
-| RC11 | 他项目 / 他类别 / 非 `read` 令牌 → 401;审批到期后旧令牌 401;无审批登记令牌被拒 | M-RC-WK-CLASS、M-RC-TOKEN-TTL、M-RC-TOKEN-APPR |
-| RC12 | 撤销记录在 → 发布、`pull`、Worker、`setup` 全拒;审批已撤销时清除仍可执行;清除每步中断后续做;在途写与提交、清除后迟到写、未声明停写 → `purge_pending` 或残留可见;超时报 `purge_overdue`;连不上不报无残留 | M-RC-REVOKED-GATE、M-RC-PURGE-ORDER、M-RC-PURGE-VERIFY、M-RC-PURGE-PENDING、M-RC-PURGE-OVERDUE |
-| RC13 | 正文植入标记后逐条触发上述错误与成功路径,stdout、stderr、日志、帧、应答零命中 | M-RC-NOECHO |
-| RC14 | 正向:独立进程 build 并封存 → 三次合格 eval → 另一进程 `kw publish` → 远端字节恰等于封存集合、指针前进、`pull`(与 Worker)可读 | M-RC-POSITIVE |
-| RC15 | 正向:同一版本重跑发布为空操作;提交响应丢失按历史仲裁,不产生第二个版本 | M-RC-IDEMPOTENT |
-| RC16 | 封存后活跃面合法追加仍可发布;改写既有字节、换目标、换字节 → 拒 | M-RC-APPEND-ONLY |
+| 用例  | 场景 → 必须出现                                                                                                                                                                                                        | 变异锚点                                                                                       |
+| ----- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| RC01  | 后端未进真语料开门表 → `real_corpus`                                                                                                                                                                                   | M-RC-OPEN-TABLE                                                                                |
+| RC02  | 正常真语料 `kw build` → `staged_remote`,零版本内容写;`--rebuild` 沿用 §19.15 第 7 条恒拒(零远端连接、零模型调用)                                                                                                       | M-RC-BUILD-NO-UPLOAD                                                                           |
+| RC03  | `fixture` 目标发真语料、`real` 目标发合成语料、`owner` 缺类别键、ssh 嵌套目录,逐条拒                                                                                                                                   | M-RC-CLASS-OWNER、M-RC-CLASS-SNAPSHOT、M-RC-NESTED-DIR                                         |
+| RC04  | 审批缺、过期、换目标、用途 `export` → `E_APPROVAL_*`,零连接;注入时钟使审批在第一个对象写后到期 → 其后新增写调用数为 0、不提交                                                                                          | M-RC-APPR-REQUIRED、M-RC-APPR-EACH-WRITE                                                       |
+| RC05  | grant 或锁或验收记录不符、清单与锁多 / 少 / 改一文件 → `grant`                                                                                                                                                         | M-RC-GRANT、M-RC-LOCK-EXACT                                                                    |
+| RC06  | 登记链完好但 PASS 记录缺失、已有作废记录、封存后 `pending` 被改 → `not_sealed`;伪造句柄 → 拒                                                                                                                           | M-RC-SEALED-ONLY、M-RC-REF-AUTH                                                                |
+| RC06b | 封后工作树变化但 PASS 已落盘、子进程非零而封存成功、缺 `result`、缺 `scan`、`scan` 指向别的封存 → `build_record`;跨 run 借封存、换登记根、跨目标复用 `pending` → `identity` 或 `build_record`                          | M-RC-BUILD-RECORD、M-RC-BUILD-SEAL-BIND、M-RC-IDENTITY                                         |
+| RC07  | 上传集合多 / 少一文件 → `upload_set`                                                                                                                                                                                   | M-RC-UPLOAD-EXACT                                                                              |
+| RC08  | 判分缺、本版本只有 2 次、当前冻结身份下含一次 `fail`(含别的版本的)、混用题集锁、仅 `start`、缺 `scan`、链损坏 → `judged_missing`;合法根 A 三次通过后试图在合法根 B 另起 attempt → 登记前拒;验收记录缺登记根键 → 发布拒 | M-RC-JUDGED、M-RC-JUDGED-BIND、M-RC-JUDGED-WORST、M-RC-REGISTRY-PIN                            |
+| RC09  | 封存后新增样本词命中活跃面 → `E_LEAK_SCAN_HIT` 且写作废记录;对上传扫描单独构造只有它能见到的命中(内容、路径名、凭证值)→ 同码同作废                                                                                     | M-RC-SCAN-BEFORE-WRITE、M-RC-SCAN-PATHS、M-RC-SCAN-VOID                                        |
+| RC10  | 样本缺失 / 空、自测漏报、覆盖不等、伪造 `ScannedUploadSet` → 拒                                                                                                                                                        | M-RC-SCAN-WORDS、M-RC-SCAN-SELFTEST、M-RC-SCAN-COVER、M-RC-SCAN-CAP                            |
+| RC11  | 他项目 / 他类别 / 非 `read` 令牌 → 401;审批到期后旧令牌 401;无审批登记令牌被拒                                                                                                                                         | M-RC-WK-CLASS、M-RC-TOKEN-TTL、M-RC-TOKEN-APPR                                                 |
+| RC12  | 撤销记录在 → 发布、`pull`、Worker、`setup` 全拒;审批已撤销时清除仍可执行;清除每步中断后续做;在途写与提交、清除后迟到写、未声明停写 → `purge_pending` 或残留可见;超时报 `purge_overdue`;连不上不报无残留                | M-RC-REVOKED-GATE、M-RC-PURGE-ORDER、M-RC-PURGE-VERIFY、M-RC-PURGE-PENDING、M-RC-PURGE-OVERDUE |
+| RC13  | 正文植入标记后逐条触发上述错误与成功路径,stdout、stderr、日志、帧、应答零命中                                                                                                                                          | M-RC-NOECHO                                                                                    |
+| RC14  | 正向:独立进程 build 并封存 → 三次合格 eval → 另一进程 `kw publish` → 远端字节恰等于封存集合、指针前进、`pull`(与 Worker)可读                                                                                           | M-RC-POSITIVE                                                                                  |
+| RC15  | 正向:同一版本重跑发布为空操作;提交响应丢失按历史仲裁,不产生第二个版本                                                                                                                                                  | M-RC-IDEMPOTENT                                                                                |
+| RC16  | 封存后活跃面合法追加仍可发布;改写既有字节、换目标、换字节 → 拒                                                                                                                                                         | M-RC-APPEND-ONLY                                                                               |
 
 **RC14 是实现前置演练**。`authorizeReference` 要求原活跃面与采集凭据,且 `eval` 会写账本与状态:实现块**先**证明这条链能走通(发布进程如何取得输入、评测写入是否只追加)。走不通 → 停下汇报并另行订正,不得手造凭据、置空扫描面或跳过。(注记:演练结论与订正见 §20.13a。)
 
@@ -2720,6 +2724,7 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 **A. `kw publish` 增三个必填旗标**。命令行为 `kw publish --run-id <id> --seal-id <id> --registry-root <dir> --control-root <dir> --capture-root <dir> --tool-worktree <dir> --external-out <dir>`。新增三个旗标与 `kw leak-scan run` 同一校验(绝对规范路径);`data_dir`、`storage_root` 取自配置;6 个采集根按固定布局 `<capture_root>/<run_id>/{stdout.cap, stderr.cap, logs, error_output, batch_artifacts, pr_draft}` 推出(与采集适配器同名;测试钉两份名字相等)。任一根的摘要与 `files.live` 不符 → `E_REMOTE_REAL_GATE{reason:'not_sealed'}`(内部为 `coverage_mismatch`,不写作废记录)。缺任一旗标或形状不符 → `E_CONFIG{path:'argv', reason:'publish_usage'}`,退出码 2,零读写。
 
 **B. 事后引用入口**。`leakscan/reference.ts` 只增 `authorizeReferenceAfterRun`,不改 `authorizeReference`:
+
 - 采集频道**不收调用方凭据**。本入口自己核 `<capture_root>/<run_id>/`,规则与采集会话签发凭据时相同:`capture_root` 过控制目录同一套核验(真实目录、0700、属主、字面路径 = realpath、不在任何 git 树或工具仓库内),且与控制根、全部面根互不包含(与 `makeCaptureRootVerifier` 同一实现);运行目录是 0700 的真实目录、属主相符、realpath = 字面;6 个根的类型(两个输出流为文件,其余为目录)、权限(文件 0600、目录 0700)、属主、realpath = 字面逐个相符。任一不符 → `receipt_missing`。核过后由本模块在内部生成 6 份凭据交给扫描核心,凭据不出模块,调用方无从构造。
 - 之后的步骤与 `authorizeReference` 是同一份实现:作废记录粘性、按 `files.live` 核根摘要、全扫、第二遍前缀与 `stale`、写作废记录。
 - 理由:采集会话已结束,封存 PASS 已证明当时的采集覆盖;事后只需证明「同一批根、只追加、新增字节零命中」。
@@ -2734,6 +2739,7 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 **E. RC14 用例形状**(`remote-mem`):测试采集替身按 A 的固定布局建采集根,独立 `sealRun` 封存 build 的输出(`pending/<run_id>/` 与快照目录在 `data_dir` 频道下);按 §19.23 的库入口登记 build attempt(结果为暂存形状)与三次 eval attempt(`start` 带 `release_sha256`,取自对封存字节的只读读取端);再由一个新的发布实例只经 `loadPass`、事后引用入口与 `openSealed` 取输入,发布到 `remote-mem`。真评测 CLI 与 `kw build` 真语料远端路径的登记仍属 KW5 接线,本块只交付库与测试装配。
 
 **实现落细(随 A–E 一并定下)**:
+
 1. 暂存布局:`data_dir/pending/<run_id>/` 下是渲染产物的全部文件(含 `RELEASE.json`)与 `pending.json`。`pending.json` 是规范 JSON,键集严格等于 §20.13 第 2 条所列;`base` 为基版元组或 `null`;`target_id_sha256` = 后端目标身份字符串的 sha256。
 2. 快照清单与快照字节一律经 `openSealed` 读 `data_dir` 频道下 `staged/<snapshot_id>/`,发布状态机的快照核对在这份封存字节组成的只读视图上进行,不按路径重读。
 3. `build_id` = `buildIdOfRun(start.budget_confirmation_ref.quota_id, run_id)`,与构建同源(订正措辞:发布侧实现直接调用 `realBuildId`;构建侧的 `buildIdOfRun` 只是它的同参转调,二者是同一函数,依赖方向上库不引 cli 层)。
@@ -2747,6 +2753,7 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 11. 预算收尾(2026-12-22 核生产账本 `budget/gate.ts` 的结论):真语料远端构建暂存成功时不写 `build_close`(构建中途停机照旧写 `stopped`,之后也不会有 pending 可发布);封口行由发布 PRECHECK ② 的 `verdict` 写(`sealed`),提交回读后写 `published`,与 `local` 同一口径。同一 `build_id` 多次收尾是生产账本允许的:`closeBuild` 只追加一行 `build_close`,重放只把该构建记入封口集合,不判重复;已封口的构建再跑 `verdict` 不重复写封口行与违规行,但仍按账本重算违规,否决不因先前收尾而失效。故发布失败后对同一 pending 重跑,账本依次出现 `sealed`、`failed`(或 `vetoed`)、`published`,不改为独立事件。终态行只作审计,按账本顺序以最后一行终态为准;预留闸只看封口集合。空操作与提交不确定(§20.14 第 3 条)都不收尾。用例在 `test/remote/real-publish.test.ts`「预算收尾用生产账本」,用生产 `createBudgetGate` 与文件账本。
 
 **拒绝次序(Q3:不短路,由先到的闸拒绝,用例按实际次序断言)**:
+
 - 生产 `kw publish`:旗标(`E_CONFIG{publish_usage}`)→ 配置载入与校验(既有错误码)→ `project.corpus` 不是 `real` → `E_CONFIG{path:'project.corpus', reason:'not_for_corpus'}` → 后端开门表(`E_BACKEND_UNAVAILABLE`)→ 真语料开门表(初始为空,`E_BACKEND_UNAVAILABLE{reason:'real_corpus'}`)→ 证据端口未接线 `E_REAL_CORPUS_GATE{reason:'cli_not_wired'}`。KW5 真评测与泄露扫描生产接线完成前,生产恒拒;这三种都是拒绝,零连接、零读写登记与封存目录。
 - 发布库(测试装配开门):后端开门表 → 真语料开门表与类别配置 → §20.13 第 5 条 ①–⑥(只读本机证据,零连接)→ `storage` 审批 → 凭证 → 上传扫描 → 远端归属与类别 → 空操作判定 → 发布状态机(I8、逐对象审批、核验、提交前审批、提交)。
 - 拒绝时的写入面:任何拒绝路径零上传、零指针提交;作废记录只在 `new_hit`、`prefix_changed` 与上传扫描命中时写,其余拒绝路径不写。
@@ -2804,6 +2811,27 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 11. **对象存储删除请求**。`ObjectPurgeStore` / `ObjectAuthPurgeStore` 只有端口、内存实现与 `object-fake` 用例;S3 `DELETE` 请求随 6b3 实现。§20.6 的发布端原语仍是 4 个,没有删除。
 12. **`pull`**。远端有撤销记录时 `pull` 把本机镜像来源记录加 `revoked: true`(只在目标身份相符时),之后报 `E_REMOTE_REVOKED`;镜像读者看到这个标记拒读;再次 `pull` 在读远端之前看到本机标记就拒。
 13. **依赖闸**。`remote/purge.ts` 只许 `cli/remote-purge.ts` 与两个删除端口引用,两个删除端口只许 `cli/remote-purge.ts` 引用;`ObjectPurgeStore` 类型只出现在 `object/port.ts` 与 `object/purge.ts`;帧操作 `purge_delete` 只出现在协议表、远端助手与 ssh 删除端口;远端助手里递归删除只在 `purge_delete` 分支里调用;Worker 不引用清除代码(`test/gates/purge-deps.test.ts`)。
+
+### 20.18 6r3 落细,`kw status --remote`(只增;§20.13 第 8 条与 §20.17 原文不改;节号是占位,以合并序重排)
+
+接上 §20.17 第 9 条留下的命令入口。代码在 `src/cli/remote-purge.ts`(`cmdRemoteStatus`)。
+
+1. **形状**。`kw status --remote [--config <路径>]`。只报远端命名空间的撤销清除状态,不报本机版本、用量与缺口;不带 `--remote` 的 `kw status` 不变。`--remote` 只属于 `status`。
+2. **次序**。读配置(同 `remote-purge`,不经 `loadConfig` 的 `cli_not_wired`,本命令不读语料)→ `local` 报 `E_REFUSED{reason:'status_local_backend'}` → §20.0 开门表(`E_BACKEND_UNAVAILABLE`)→ 装配只读端口 → 现列举。现列举内部次序为归属(`owner`,与清除的目标核对同口径)→ 撤销记录 → 残留计数。不要求 `storage` 审批,不需要 `--confirm`。
+3. **生产装配**。只接 ssh,经删除端口的 `purge_records` 与 `purge_list` 两个操作,交出的端口对象上没有写撤销记录与删除的方法;列举时远端助手照常短暂持有存储锁,不改任何记录与内容。cloudflare 在开门表处拒,开门而无装配报 `E_BACKEND_UNAVAILABLE{reason:'not_wired'}`。删除端口的生产装配仍按 §20.17 第 8 条:生产装配 ssh 清除端口只交出 `readRecords` / `countResidue` 两个读方法,删除方法不可达,不算 §20.17 第 8 条所说的删除端口接线。
+4. **输出**。stdout 恒为一行规范 JSON(带不带 `--json` 一样)。`{purge:'not_revoked'}`、`{purge:'unreachable'}`,或 `{purge, revoked_at, residue, live_tokens}`(`purge` 取 `purged` / `purge_incomplete` / `purge_overdue`)。
+5. **退出码**。`not_revoked`、`purged` 退出 0;`purge_incomplete`、`purge_overdue`、`unreachable` 退出 7。连不上、无权列举、记录读不到、远端协议不符都归 `unreachable`,不报无残留。读到记录后先核归属,不论有无撤销记录:`owner` 缺失或项目、类别不符时按既有归属错误码拒(§20.17 第 3 条的 `checkOwner`),没有输出,不报 `not_revoked`。
+6. **锚点**(用例在 `test/cli/status-remote.test.ts`)。
+
+| 锚点                         | 所守                                      |
+| ---------------------------- | ----------------------------------------- |
+| M-ST-REMOTE-DISPATCH         | `--remote` 走远端分支,不落到本机 `status` |
+| M-ST-REMOTE-LOCAL            | `local` 后端拒                            |
+| M-ST-REMOTE-OPEN             | 开门表先于装配                            |
+| M-ST-REMOTE-READONLY         | 生产端口只有两个读方法                    |
+| M-ST-REMOTE-UNREACHABLE-EXIT | 查不到时非零退出                          |
+| M-ST-REMOTE-CLOSE            | 成功与失败都关闭会话                      |
+| M-ST-REMOTE-OWNER            | 归属核对先于撤销记录与计数                |
 
 ## 21. KW7 块契约:团队分发(只增不改;节号是占位,以合并序重排)
 

@@ -60,7 +60,7 @@ import { EXTRACT_PROMPT_VERSION, extractPromptCfgOf } from '../model/extract.js'
 import { JUDGE_PROMPT_VERSION } from '../model/judge.js';
 import { cmdMcp } from './mcp.js';
 import { runRemoteStoreMain } from './remote-store.js';
-import { cmdRemotePurge, remotePurgeFlagsOf } from './remote-purge.js';
+import { cmdRemotePurge, cmdRemoteStatus, remotePurgeFlagsOf } from './remote-purge.js';
 import { cmdSetup } from './setup.js';
 import { loadConfig, readConfig, statusOf } from './status.js';
 import { versionRequestOf, versionText } from './version.js';
@@ -398,6 +398,10 @@ export async function runCli(argv: readonly string[], host: CliHost): Promise<nu
         );
       }
       case 'status': {
+        // `--remote`(§20.18):只报撤销清除状态;同 remote-purge 经 `readConfig`(不读语料),不读本机存放目录
+        // MUTATION-ANCHOR: M-ST-REMOTE-DISPATCH
+        if (c.remote === true)
+          return await cmdRemoteStatus((await readConfig(host, p.config)).cfg, { host });
         const r = await statusOf(host, await loadConfig(host, p.config));
         emit(host, p.json, r.fields);
         return r.exit === 9 ? EXIT_NO_RELEASE : r.exit;

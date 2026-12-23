@@ -191,26 +191,33 @@ export type PurgeInspection =
     };
 
 /**
- * 已撤销命名空间的现列举(§20.13 第 8 条「`kw status --remote` 每次现列举,不缓存已清净」)。不写任何东西。
- * 连不上、无权列举、记录读不到 -> `unreachable`(不得报无残留);没有撤销记录 -> `not_revoked`。
+ * 远端命名空间的现列举(§20.13 第 8 条「`kw status --remote` 每次现列举,不缓存已清净」)。不写任何东西。
+ * 次序(§20.18):归属(`checkTarget`,与 `runPurge` 同口径,不符即抛)→ 撤销记录 → 计数。
+ * 连不上、无权列举、记录读不到 -> `unreachable`(不得报无残留);归属相符且没有撤销记录 -> `not_revoked`。
  */
 export async function inspectPurge(
   port: PurgeInspectPort,
   want: InitWant,
   clock: Clock,
 ): Promise<PurgeInspection> {
+  // MUTATION-ANCHOR: M-RC-PURGE-UNREACHABLE
+  const unreachable = Object.freeze({ state: 'unreachable' } as const);
   let rec: PurgeRecords;
-  let counts: { residue: number; liveTokens: number };
   try {
     rec = await port.readRecords();
-    if (rec.revoked === null) return Object.freeze({ state: 'not_revoked' });
+  } catch {
+    return unreachable;
+  }
+  // MUTATION-ANCHOR: M-ST-REMOTE-OWNER
+  checkTarget(rec, want);
+  if (rec.revoked === null) return Object.freeze({ state: 'not_revoked' });
+  const at = revokedAtOf(rec.revoked, want.project);
+  let counts: { residue: number; liveTokens: number };
+  try {
     counts = await port.countResidue();
   } catch {
-    // MUTATION-ANCHOR: M-RC-PURGE-UNREACHABLE
-    return Object.freeze({ state: 'unreachable' });
+    return unreachable;
   }
-  checkTarget(rec, want);
-  const at = revokedAtOf(rec.revoked, want.project);
   return Object.freeze({
     state: purgeVerdict(counts, at, clock.now()),
     revoked_at: at,

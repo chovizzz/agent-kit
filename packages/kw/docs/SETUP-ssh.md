@@ -40,15 +40,15 @@ storage:
 
 只读 `kw.yaml`,不改它。
 
-| reason | 处理 |
-| --- | --- |
-| `config_not_found`、`config_unreadable` | 确认路径,文件须是可读的常规文件 |
-| `config_unsafe_path` | 文件改 0600、目录改 0700,上级目录不得对他人可写 |
-| `config_invalid` | 改为严格 YAML;`project.name` 与 `project.corpus` 须合法 |
-| `backend_not_ssh` | `storage.backend` 改为 `ssh` |
-| `user_missing` | 写上 `storage.ssh.user` |
-| `ssh_shape` | 主机只含字母数字与 `.` `_` `-` 且不以 `-` 开头;用户名小写;端口 1 到 65535;目录是绝对路径,只含字母数字与 `.` `_` `/` `-`,不含 `..` |
-| `host_arg_missing`、`host_mismatch` | 命令行的 `<主机>` 写成与 `storage.ssh.host` 相同 |
+| reason                                  | 处理                                                                                                                              |
+| --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `config_not_found`、`config_unreadable` | 确认路径,文件须是可读的常规文件                                                                                                   |
+| `config_unsafe_path`                    | 文件改 0600、目录改 0700,上级目录不得对他人可写                                                                                   |
+| `config_invalid`                        | 改为严格 YAML;`project.name` 与 `project.corpus` 须合法                                                                           |
+| `backend_not_ssh`                       | `storage.backend` 改为 `ssh`                                                                                                      |
+| `user_missing`                          | 写上 `storage.ssh.user`                                                                                                           |
+| `ssh_shape`                             | 主机只含字母数字与 `.` `_` `-` 且不以 `-` 开头;用户名小写;端口 1 到 65535;目录是绝对路径,只含字母数字与 `.` `_` `/` `-`,不含 `..` |
+| `host_arg_missing`、`host_mismatch`     | 命令行的 `<主机>` 写成与 `storage.ssh.host` 相同                                                                                  |
 
 <a id="ssh-connect"></a>
 
@@ -56,13 +56,13 @@ storage:
 
 连上远端,启动远端的 `kw remote-store --stdio`,核对协议版本,并由远端自己检查目录位置。
 
-| reason | 处理 |
-| --- | --- |
-| `connect` | ssh 连接、指纹或认证失败。用 `ssh -p <端口> <用户>@<主机> true` 自查;指纹不符时先确认主机身份再更新 known_hosts |
-| `remote_kw` | 远端找不到 `kw`,或版本与本机不同。两端装同一版本 |
-| `nested_dir` | `storage.ssh.dir` 位于另一个 kw 存储目录之内。换一个不在其他存储目录下的位置 |
-| `dir_unsafe` | 目录已存在但权限不是 0700、属主不是该账号、经过符号链接,或位于 git 工作树、kw 安装目录之内 |
-| `remote_refused`、`remote_failed` | 远端拒绝或内部错误,按 `kw remote-store` 所在主机的情况排查后重跑 |
+| reason                            | 处理                                                                                                            |
+| --------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `connect`                         | ssh 连接、指纹或认证失败。用 `ssh -p <端口> <用户>@<主机> true` 自查;指纹不符时先确认主机身份再更新 known_hosts |
+| `remote_kw`                       | 远端找不到 `kw`,或版本与本机不同。两端装同一版本                                                                |
+| `nested_dir`                      | `storage.ssh.dir` 位于另一个 kw 存储目录之内。换一个不在其他存储目录下的位置                                    |
+| `dir_unsafe`                      | 目录已存在但权限不是 0700、属主不是该账号、经过符号链接,或位于 git 工作树、kw 安装目录之内                      |
+| `remote_refused`、`remote_failed` | 远端拒绝或内部错误,按 `kw remote-store` 所在主机的情况排查后重跑                                                |
 
 <a id="ssh-dir"></a>
 
@@ -70,10 +70,10 @@ storage:
 
 目录不存在时以 0700 建立。上级目录不存在时不代建。
 
-| reason | 处理 |
-| --- | --- |
+| reason       | 处理                                          |
+| ------------ | --------------------------------------------- |
 | `dir_unsafe` | 建好上级目录,属主为该账号、对组和其他人不可写 |
-| `connect` | 建目录途中连接断开,重跑即可 |
+| `connect`    | 建目录途中连接断开,重跑即可                   |
 
 <a id="ssh-owner"></a>
 
@@ -81,12 +81,12 @@ storage:
 
 在目录下以「不存在才创建」的方式写 `owner`,内容是项目名、协议版本和语料类别(`corpus_class`,取 `project.corpus`,缺省 `real`)。语料类别写入后不能改。
 
-| reason | 处理 |
-| --- | --- |
-| `not_owned` | 目录属于别的项目,或目录非空却没有 `owner`。给本项目换一个新的空目录 |
+| reason         | 处理                                                                    |
+| -------------- | ----------------------------------------------------------------------- |
+| `not_owned`    | 目录属于别的项目,或目录非空却没有 `owner`。给本项目换一个新的空目录     |
 | `corpus_class` | 目录登记的语料类别与 `project.corpus` 不同。换一个新目录,不要改 `owner` |
-| `owner_shape` | `owner` 文件内容不合规。确认目录来源后换新目录 |
-| `revoked` | 目录已被 `kw remote-purge` 撤销清除,不能再用。给项目换一个新的空目录 |
+| `owner_shape`  | `owner` 文件内容不合规。确认目录来源后换新目录                          |
+| `revoked`      | 目录已被 `kw remote-purge` 撤销清除,不能再用。给项目换一个新的空目录    |
 
 中途被强制结束时目录里可能留下 `.owner.tmp-*` 临时文件,不影响重跑,可以删除。
 
@@ -96,8 +96,8 @@ storage:
 
 `owner` 之后写分配记录 `alloc.json` 的初值。已存在时保持原样(发布会推进它)。
 
-| reason | 处理 |
-| --- | --- |
+| reason          | 处理                                                                                                                         |
+| --------------- | ---------------------------------------------------------------------------------------------------------------------------- |
 | `alloc_missing` | 目录已有 `ready` 却没有分配记录。命令不会重建它,否则可能重复分配已用过的版本号。从备份恢复 `alloc.json`,或给项目换一个新目录 |
 
 <a id="ssh-ready"></a>
@@ -106,8 +106,8 @@ storage:
 
 最后写 `ready`。发布只认已有 `ready` 的目录。
 
-| reason | 处理 |
-| --- | --- |
+| reason                     | 处理                      |
+| -------------------------- | ------------------------- |
 | `connect`、`remote_failed` | 重跑,各步会从停下处接着做 |
 
 ## 发布与拉取
@@ -120,12 +120,12 @@ egress:
     - id: <审批记录编号>
       purpose: storage
       adapter: ssh
-      endpoint: "ssh://<主机>:<端口><目录>"
+      endpoint: 'ssh://<主机>:<端口><目录>'
       account: <storage.ssh.user>
       categories: [<egress.allow_categories 的全部类别>]
-      expires_at: "<到期时间,距今不超过 366 天>"
+      expires_at: '<到期时间,距今不超过 366 天>'
       approved_by: <批准人>
-      approved_on: "<批准日期>"
+      approved_on: '<批准日期>'
 ```
 
 `endpoint` 里的主机、端口、目录与 `storage.ssh` 相同。缺这条记录时 `build` 与 `pull` 在连接前停止,报 `E_APPROVAL_MISSING`;字段不符或已过期报 `E_APPROVAL_DESTINATION`。
@@ -149,6 +149,7 @@ egress:
 
 - 次序:在目录里写撤销记录 `revoked`,再删除除 `owner` 与 `revoked` 外的全部内容,最后重新列举核对。三步都在远端的存储锁内做,发布的写入在锁内先看撤销记录,所以 ssh 不需要 `--writers-stopped`。
 - 时限:决定撤销后 1 小时内跑这个命令(工具不知道决定的时间,由操作人掌握);撤销记录写成后 24 小时内要核对到零残留。
+- 复查:`kw status --remote` 每次现列举撤销状态,不删除任何东西。没有撤销记录报 `not_revoked`,清净报 `purged`(都退出 0);有残留或连不上(`unreachable`)退出 7。目录的 `owner` 缺失或项目、类别与配置不符时按归属错误拒,不报 `not_revoked`。
 - 结果:`purged` 退出 0。还有残留时,24 小时内报 `purge_incomplete`,超过 24 小时报 `purge_overdue`,都退出 7,重跑即可。连不上时报错退出,不报清净。
 - 之后:发布、`pull` 与 `setup ssh` 遇到这个目录都报撤销(退出码 3)。成员机器下次 `pull` 时把本机镜像标为已撤销,之后本机读取也拒;不再 `pull` 的机器察觉不到,已读到的内容收不回。
-- 当前状态:ssh 后端还没有放行,命令对 ssh 配置报 `E_BACKEND_UNAVAILABLE`,随 ssh 后端放行一起接通。
+- 当前状态:ssh 后端已放行,`kw status --remote` 可用;`kw remote-purge` 的删除端口还没有生产接线,对 ssh 配置报 `E_BACKEND_UNAVAILABLE`(`not_wired`)。
