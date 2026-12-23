@@ -1,0 +1,72 @@
+# 团队成员自备端点的 kw.yaml 模板(CONTRACT §21.7)。
+#
+# 这份文件原样无法通过校验,这是故意的:所有写着 '' 的位置都要由你本人填写。
+# kw 不内置任何端点,也不提供团队网关或团队额度;端点、账号、审批记录都是你自己的,不与别人共用。
+# 配置里只写环境变量名,不写任何取值。填好后放在仓库之外,文件权限 0600、目录 0700。
+# 下面审批里的 example.invalid 是占位域名,换成你自己端点的实际地址
+# (须与环境变量 KW_ENDPOINT 的取值逐字一致,同一主机换路径也要重新审批)。
+version: 2
+project:
+  name: member-wiki
+  language: zh
+  # 成员可用语料:合成语料与 CONTRACT §19 已接纳的公开语料。这份模板按合成语料写。
+  corpus: fixture
+  entity_types:
+    task:
+      attributes: [status, owner]
+sources:
+  - id: docs
+    category: docs
+    # TODO: 合成语料目录(安装目录下的 examples/synthetic,绝对路径)
+    root: ''
+    include: ['**/*.md']
+    format: markdown
+egress:
+  allow_categories: [docs]
+  # 每个用途一条审批。approved_by 是确认过该端点数据留存条款的人,approved_on 是确认日期。
+  # 审批只是记录,不证明供应商留存行为。expires_at 距今不超过 366 天。
+  # 存放到 ssh 时另加一条 purpose 为 storage 的记录(CONTRACT §20.9)。
+  approvals:
+    - id: extract-own
+      purpose: extract
+      adapter: gateway
+      endpoint: https://llm.example.invalid/v1
+      account: '' # TODO: 与 model.account 相同
+      categories: [docs]
+      expires_at: '' # TODO: 例 2030-01-01T00:00:00Z
+      approved_by: '' # TODO: 确认留存条款的人
+      approved_on: '' # TODO: 确认日期,YYYY-MM-DD
+    - id: verify-own
+      purpose: verify
+      adapter: gateway
+      endpoint: https://llm.example.invalid/v1
+      account: '' # TODO
+      categories: [docs]
+      expires_at: '' # TODO
+      approved_by: '' # TODO
+      approved_on: '' # TODO
+    - id: curate-own
+      purpose: curate
+      adapter: gateway
+      endpoint: https://llm.example.invalid/v1
+      account: '' # TODO
+      categories: [docs]
+      expires_at: '' # TODO
+      approved_by: '' # TODO
+      approved_on: '' # TODO
+model:
+  adapter: gateway
+  endpoint_env: KW_ENDPOINT
+  api_key_env: KW_API_KEY
+  account: '' # TODO: 你在自己端点上的账号标识(非密)
+  models:
+    extract: '' # TODO: 你的端点提供的模型名
+    verify: '' # TODO
+    curate: '' # TODO
+  # 单机护栏,账本是本机项目级文件、不跨机器。团队总额与按人额度不在 kw 之内。
+  budget:
+    call_max_tokens: 12288
+    build_max_tokens: 200000
+    daily_max_tokens: 1000000
+    max_concurrency: 4
+    timezone: UTC
