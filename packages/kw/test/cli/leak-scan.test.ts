@@ -562,6 +562,42 @@ describe('登记模式:同源核对与 scan 行', () => {
     expect(k.fs.bytes(`${REGROOT}/${SC.run}/scan.json`).equals(before)).toBe(true);
   });
 
+  /** 先写下一条与本次运行结论不同的 scan 行,使随后的写入撞 write_once;返回已有字节。 */
+  const occupyScanRow = async (k: Kit, verdict: 'failed' | 'hit'): Promise<Buffer> => {
+    const d = depsOfKit(k);
+    await registerAttemptStart(d, startInput(SC.run, {}, 'build'));
+    await recordScan(d, {
+      run_id: SC.run,
+      leak_scan: { verdict, seal_id: null, pass_sha256: null, surfaces: [] },
+      at: '2026-12-18T00:00:00.000Z',
+    });
+    return Buffer.from(k.fs.bytes(`${REGROOT}/${SC.run}/scan.json`));
+  };
+
+  it('命中路径 scan 行写入失败:registry=failed,退出码与 stderr 仍是命中,不改成 E_REGISTRY;已有字节不变', async () => {
+    const k = regKit({
+      setup: (c) => {
+        c.prod = ({ fs, roots }) => writeTo(fs, roots, 'data_dir', `${SYNTH_VAL}\n`);
+      },
+    });
+    const before = await occupyScanRow(k, 'failed');
+    const r = await k.run(runArgv(childReg(), withReg()));
+    expect(r.code).toBe(3);
+    expect(one(r.out)['registry']).toBe('failed');
+    expect(r.err).toBe('error: E_LEAK_SCAN_HIT {}\n');
+    expect(k.fs.bytes(`${REGROOT}/${SC.run}/scan.json`).equals(before)).toBe(true);
+  });
+
+  it('扫描失败路径 scan 行写入失败:registry=failed,退出码与 stderr 仍是扫描失败;已有字节不变', async () => {
+    const k = regKit({ env: { [EPVAR]: ENDPOINT } });
+    const before = await occupyScanRow(k, 'hit');
+    const r = await k.run(runArgv(childReg(), withReg()));
+    expect(r.code).toBe(3);
+    expect(one(r.out)).toEqual({ outcome: 'failed', reason: 'words_missing', registry: 'failed' });
+    expect(r.err).toBe('error: E_LEAK_SCAN_FAILED {"reason":"words_missing"}\n');
+    expect(k.fs.bytes(`${REGROOT}/${SC.run}/scan.json`).equals(before)).toBe(true);
+  });
+
   const mismatch: Array<[string, string[], string[]]> = [
     ['子命令行 run_id 不同', childReg('build', 'run-zz'), withReg()],
     ['子命令行登记根不同', childReg('build', SC.run, '/reg2'), withReg()],

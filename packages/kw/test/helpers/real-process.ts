@@ -56,9 +56,13 @@ export function transpileSrc(outDir: string): string {
 /**
  * 只转译入口(相对 src 的 .ts 路径)的相对导入闭包(import / export ... from / 动态 import 的相对说明符,`.js` 对应 `.ts`)。
  * 与 transpileSrc 同一份转译选项与输出布局;入口或任一相对导入找不到源文件时抛错(不静默跳过)。返回输出的 src 目录。
+ * `src` 缺省是本包的 src/;只有闭包用例自己造的临时源码树传别的目录。
  */
-export function transpileClosure(outDir: string, entry: string): string {
-  const src = join(PKG_ROOT, 'src');
+export function transpileClosure(
+  outDir: string,
+  entry: string,
+  src: string = join(PKG_ROOT, 'src'),
+): string {
   const seen = new Set<string>();
   const todo = [join(src, entry)];
   while (todo.length > 0) {

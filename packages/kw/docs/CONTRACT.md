@@ -2732,7 +2732,7 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 **实现落细(随 A–E 一并定下)**:
 1. 暂存布局:`data_dir/pending/<run_id>/` 下是渲染产物的全部文件(含 `RELEASE.json`)与 `pending.json`。`pending.json` 是规范 JSON,键集严格等于 §20.13 第 2 条所列;`base` 为基版元组或 `null`;`target_id_sha256` = 后端目标身份字符串的 sha256。
 2. 快照清单与快照字节一律经 `openSealed` 读 `data_dir` 频道下 `staged/<snapshot_id>/`,发布状态机的快照核对在这份封存字节组成的只读视图上进行,不按路径重读。
-3. `build_id` = `buildIdOfRun(start.budget_confirmation_ref.quota_id, run_id)`,与构建同源。
+3. `build_id` = `buildIdOfRun(start.budget_confirmation_ref.quota_id, run_id)`,与构建同源(订正措辞:发布侧实现直接调用 `realBuildId`;构建侧的 `buildIdOfRun` 只是它的同参转调,二者是同一函数,依赖方向上库不引 cli 层)。
 4. build 登记的暂存形状:`outcome` 键集 `{staged, failed_ratio_ok}`,`result` 带 `pending_sha256`;已有形状(`{published, failed_ratio_ok}`、无 `pending_sha256`)字节与语义不变,两种形状混用一律 `E_REGISTRY{record}`。
 5. `eval` 的 `start` 可选键 `release_sha256`:只许 `kind = eval`;不带此键的 eval attempt 照常计入「最差一次」,但不计入 §20.13 第 5 条(b) 的「本版本 ≥ 3 个」。
 6. 登记根钉住:`acceptance_record` 可选键 `registry_root_sha256`。真语料 `build` 在登记之前核,不符 → `E_REAL_CORPUS_GATE{reason:'registry_root'}`,零登记零请求;`eval` 的同一核对在 KW5 接线时调用同一函数。`kw publish` 要求此键存在且相符,否则 `E_REMOTE_REAL_GATE{reason:'grant'}`。

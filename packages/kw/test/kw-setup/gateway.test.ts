@@ -421,6 +421,25 @@ describe('kw setup gateway(§20.11)', () => {
     if (value !== '') expect(r.out + r.err).not.toContain(value);
   });
 
+  // 现行为说明:只判「参数包含当前取值」这一个方向。短取值因此会误杀碰巧含它的合法账号;反方向(参数是取值的一段)放行
+  it('短凭据取值:账号标识碰巧包含它 -> value_refused,零写', async () => {
+    const text = yamlOf([], []);
+    const { e, gate } = env(text, {}, { KW_ENDPOINT: ORIGIN, [CRED_ENV]: 'count' });
+    const r = await run(e, '--account', 'synthetic-account');
+    expect(r.code).toBe(3);
+    expect(r.err).toContain('"reason":"value_refused"');
+    expect(e.mem.readText(CONFIG)).toBe(text);
+    expect(gate.seen).toEqual([]);
+  });
+
+  it('参数只是凭据取值的一段(反方向包含)-> 不拒,照常写入', async () => {
+    const { e } = env(yamlOf([], []), {}, { KW_ENDPOINT: ORIGIN, [CRED_ENV]: CRED });
+    const part = CRED.slice(0, CRED.lastIndexOf('-'));
+    const r = await run(e, '--account', part, ...FILL_FLAGS.slice(2));
+    expect(r.code).toBe(0);
+    expect((await cfgOf(e)).model.account).toBe(part);
+  });
+
   it('models 段不是映射而给了模型名 -> config_invalid,零写', async () => {
     const text = yamlOf([], ['  account: synthetic-account', '  models: scalar']);
     const { e } = env(text);
