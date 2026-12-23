@@ -16,7 +16,7 @@
 import { readSmallFile, writeNewFile } from '../fs/util.js';
 import { PathGuard } from '../paths/guard.js';
 import { KwError, isKwError } from '../ports/errors.js';
-import type { Clock, FsPort } from '../ports/fs.js';
+import type { Clock, DirHandle, FsPort } from '../ports/fs.js';
 import { FsExistsError, FsNotFoundError } from '../ports/fs.js';
 import type { Anchor, Pointer, RenderedRelease, ReleaseJson } from '../ports/release.js';
 import type { Head, PublishTarget } from '../ports/remote.js';
@@ -352,8 +352,14 @@ export async function serveRemoteStore(io: RemoteStoreIo, d: RemoteStoreDeps): P
   let state: SessionState = 'init';
   let lastId = 0;
   let dir = '';
-  /** 握手(或本会话建目录)时核验过的目录对象身份 `dev:ino`;清除的读、写、删、列举只对这一个目录对象做(§20.19)。 */
-  let dirId: string | null = null;
+  /**
+   * 握手(或本会话建目录)时核验过的存放目录的打开句柄,会话结束才关(§20.19 第 4 条)。清除的读、写、删、列举只对这一个
+   * 目录对象做:每次核验拿路径的 `lstat` 身份与句柄的身份(打开时 `fstat` 所得)比。持有句柄期间原目录的 inode 不会被回收,
+   * 原目录即使被删,文件系统也不能把同一个 `dev:ino` 分给路径上新建的目录,只存身份值做不到这一点。
+   */
+  let held: DirHandle | null = null;
+  /** 会话已结束(句柄已关):之后才完成的绑定不再持有句柄。 */
+  let over = false;
   /**
    * 本会话清除所针对的项目(§20.19 第 4 条):`purge_revoke` 在锁内核过 `owner` 之后绑定,一个会话只绑一个项目;
    * `purge_delete` 要求 `owner` 与撤销记录的项目都等于它,未绑定不删。
@@ -432,6 +438,30 @@ export async function serveRemoteStore(io: RemoteStoreIo, d: RemoteStoreDeps): P
     return { st, id };
   };
   /**
+   * 绑定存放目录(握手、本会话建目录;§20.19 第 4 条):先以只读、不跟随方式打开目录句柄,再做 `guardBound`,句柄身份须等于
+   * 核验得到的身份才持有它。句柄在核验之前就打开,核验期间原 inode 同样不会被复用。目录缺失 -> `absent`,不持有;
+   * 打开与核验之间目录被换 -> `E_PATH_PERMS{dir_replaced}`。文法不合时不打开该路径,由 `guardRemoteDir` 报。
+   */
+  const bindDir = async (p: string): Promise<'present' | 'absent'> => {
+    const h = isRemoteDirShape(p) ? await d.fs.opendir(p).catch(() => null) : null;
+    let keep = false;
+    try {
+      const g = await guardBound(p);
+      if (g.st === 'absent') return 'absent';
+      // MUTATION-ANCHOR: M-RP-SSH-HOLD-SAME
+      if (h === null || h.identity !== g.id) throw err('E_PATH_PERMS', 'dir_replaced');
+      if (over) throw err('E_BACKEND_IO', 'closed');
+      // 一个会话只绑定一次(握手见 absent 才有 setup_mkdir);防御:换绑时关掉旧句柄
+      if (held !== null) await held.close().catch(() => undefined);
+      held = h;
+      // MUTATION-ANCHOR: M-RP-SSH-HOLD
+      keep = true;
+      return 'present';
+    } finally {
+      if (!keep && h !== null) await h.close().catch(() => undefined);
+    }
+  };
+  /**
    * 清除前的目录核验(§20.19 第 4 条):重过握手时的 `guardRemoteDir`,且目录对象仍是握手时绑定的那一个。
    * 握手之后目录被换成符号链接 -> `E_PATH_SYMLINK`;被移走 -> `E_STORE_CORRUPT{not_initialized}`(父目录也没了 ->
    * `E_PATH_PERMS`);换成另一个合规目录 -> `E_PATH_PERMS{dir_replaced}`。只读,零写。
@@ -440,7 +470,7 @@ export async function serveRemoteStore(io: RemoteStoreIo, d: RemoteStoreDeps): P
     const g = await guardBound(dir);
     if (g.st !== 'present') throw err('E_STORE_CORRUPT', 'not_initialized');
     // MUTATION-ANCHOR: M-RP-SSH-DIR-IDENTITY
-    if (dirId === null || g.id !== dirId) throw err('E_PATH_PERMS', 'dir_replaced');
+    if (held === null || g.id !== held.identity) throw err('E_PATH_PERMS', 'dir_replaced');
   };
   /**
    * 持存储锁(不做撤销核对)执行;清除的写、删、列举都经这里。取锁之前核目录(不在换掉的目录里取锁、回收陈旧锁),
@@ -580,12 +610,9 @@ export async function serveRemoteStore(io: RemoteStoreIo, d: RemoteStoreDeps): P
       case 'hello': {
         // MUTATION-ANCHOR: M-SSH-PROTO
         if (r.proto !== PROTO) throw err('E_BACKEND_PROTO', 'proto');
-        const { st, id: bound } = await guardBound(r.dir);
+        const st = await bindDir(r.dir);
         dir = r.dir;
-        if (st === 'present') {
-          dirId = bound;
-          target = openTarget();
-        }
+        if (st === 'present') target = openTarget();
         state = st === 'present' ? 'open' : 'absent';
         // MUTATION-ANCHOR: M-RP-SSH-CAP-HELPER
         await writeOk(id, { proto: PROTO, dir_state: st, purge_cap: PURGE_CAP });
@@ -600,9 +627,7 @@ export async function serveRemoteStore(io: RemoteStoreIo, d: RemoteStoreDeps): P
         });
         await guard.createPrivateDir(dir);
         await d.fs.chmod(dir, 0o700);
-        const made = await guardBound(dir);
-        if (made.st !== 'present') throw err('E_PATH_PERMS', 'mkdir');
-        dirId = made.id;
+        if ((await bindDir(dir)) !== 'present') throw err('E_PATH_PERMS', 'mkdir');
         target = openTarget();
         state = 'open';
         await writeOk(id, {});
@@ -955,11 +980,17 @@ export async function serveRemoteStore(io: RemoteStoreIo, d: RemoteStoreDeps): P
     }
   }
 
-  const finish = (end: ServeEnd): ServeEnd => {
+  const finish = async (end: ServeEnd): Promise<ServeEnd> => {
     clearStage();
     conds.clear();
     allocConds.clear();
     proof = null;
+    // 会话结束释放目录句柄(§20.19 第 4 条)
+    over = true;
+    const h = held;
+    held = null;
+    // MUTATION-ANCHOR: M-RP-SSH-HOLD-RELEASE
+    if (h !== null) await h.close().catch(() => undefined);
     return end;
   };
 

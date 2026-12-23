@@ -15,8 +15,9 @@ import type { FsPort } from '../../src/ports/fs.js';
 import type { PurgePort } from '../../src/remote/purge.js';
 import { FrameDecoder, encodeFrame } from '../../src/remote/protocol.js';
 import { REMOTE_FILES, ownerRecord, revokedRecord } from '../../src/remote/server.js';
+import type { RemoteStoreDeps, ServeEnd } from '../../src/remote/server.js';
 import { createSshPurgePort } from '../../src/remote/ssh-purge.js';
-import { sshDestOf } from '../../src/remote/ssh-transport.js';
+import { Session, sshDestOf } from '../../src/remote/ssh-transport.js';
 import type { SpawnPort, Spawned } from '../../src/remote/ssh-transport.js';
 import { canonicalJson } from '../../src/util/hash.js';
 import { CONFIG, cliEnv } from '../helpers/cli-env.js';
@@ -96,12 +97,16 @@ function seededRemote(o: { project?: string; corpus?: 'fixture' | 'real' } = {})
   return r;
 }
 
+/** 握手应答里没有 `purge_cap` 字段(6r4 之前的 2 版远端助手)。 */
+const MISSING = Symbol('missing');
+
 /**
- * 6r4 之前的 2 版远端助手:帧协议相同,只是握手应答里没有 `purge_cap`(§20.19 第 1 条)。
- * 用真助手的应答逐帧解开、去掉这一个字段再编回去,其余字节语义不变。
+ * 改写握手应答的 `purge_cap`(§20.19 第 1 条):`MISSING` = 去掉这个字段(6r4 之前的 2 版助手),其余 = 换成给定值
+ * (不认识的版本、错误类型)。用真助手的应答逐帧解开、只改握手应答(带 `dir_state` 的那一帧)这一个字段再编回去,
+ * 其余字节语义不变。
  */
-function withoutPurgeCap(spawn: SpawnPort): SpawnPort {
-  return (file, args, env) => {
+function withPurgeCap(cap: unknown): (spawn: SpawnPort) => SpawnPort {
+  return (spawn) => (file, args, env) => {
     const p = spawn(file, args, env);
     const dec = new FrameDecoder();
     return {
@@ -110,13 +115,17 @@ function withoutPurgeCap(spawn: SpawnPort): SpawnPort {
         p.onData((b) => {
           for (const f of dec.push(b)) {
             const h: Record<string, unknown> = { ...f.header };
-            delete h['purge_cap'];
+            if ('dir_state' in h) {
+              if (cap === MISSING) delete h['purge_cap'];
+              else h['purge_cap'] = cap;
+            }
             cb(encodeFrame(h, f.body));
           }
         }),
     };
   };
 }
+const withoutPurgeCap = withPurgeCap(MISSING);
 
 /** 本机:`kw init --fixture` 之后改成 ssh 配置;ssh 子进程换成进程内远端(远端文件系统可逐会话替换)。 */
 async function machineOf(remote: MemFs, o: { exitCode?: number; oldHelper?: boolean } = {}) {
@@ -410,6 +419,42 @@ const portOf = (remote: MemFs) =>
     after,
   });
 
+/**
+ * 清除端口连同它起的进程内会话:`sent` = 本机发出的每个请求帧的 op(按发出次序,从字节解出);`ended()` = 有界等待
+ * (不读时钟)到此为止起过的会话都已结束,返回会话结局(`ServeEnd`,远端助手自己报的);没结束 -> `pending`。
+ * `wrap` 可以改写远端应答(模拟旧版助手),`over` 改远端助手的依赖(进程号、进程存活判定)。
+ */
+function sessionPort(
+  fs: FsPort,
+  o: { over?: Partial<RemoteStoreDeps>; wrap?: (s: SpawnPort) => SpawnPort } = {},
+) {
+  const inner = inprocSpawn(() => remoteDeps(fs, o.over));
+  const base = o.wrap === undefined ? inner.spawn : o.wrap(inner.spawn);
+  const sent: string[] = [];
+  const spawn: SpawnPort = (file, args, env) => {
+    const p = base(file, args, env);
+    const dec = new FrameDecoder();
+    return {
+      ...p,
+      write: (b) => {
+        for (const f of dec.push(b)) sent.push(String(f.header['op']));
+        p.write(b);
+      },
+    };
+  };
+  const port = createSshPurgePort({ dest: DEST, spawn, env: {}, after });
+  return {
+    port,
+    sent,
+    sessions: () => inner.sessions,
+    ended: async (): Promise<ServeEnd[] | 'pending'> => {
+      for (let i = 0; i < 2000 && inner.ends.length < inner.sessions; i++)
+        await new Promise<void>((r) => setImmediate(r));
+      return inner.ends.length < inner.sessions ? 'pending' : [...inner.ends];
+    },
+  };
+}
+
 describe('远端助手的删除范围(§20.19 第 4 条)', () => {
   // MUTATION-ANCHOR(测试侧): M-RP-NOFOLLOW
   it('符号链接只删链接本身:目录外的目标逐字节不变', async () => {
@@ -501,27 +546,44 @@ describe('远端助手的删除范围(§20.19 第 4 条)', () => {
     },
   );
 
+  const refusalReason = { link: 'symlink', dir: 'dir_replaced' } as const;
+
   // MUTATION-ANCHOR(测试侧): M-RP-SSH-GUARD-BEFORE-LOCK
-  it('目录被换成带陈旧锁的另一个目录 -> 取锁之前就拒,对方的陈旧锁不被回收', async () => {
-    const remote = seededRemote();
-    addVictim(remote, { revoked: true, staleLock: true });
-    const port = portOf(remote);
-    expect(await port.createRevoked(revokedRecord('demo', AT0))).toBe('created');
-    const before = await treeOf(remote, VICTIM);
-    expect(before).toContain(
-      `.lock = ${canonicalJson({ host: 'remote', nonce: 'stale', pid: 1, ts: '2026-06-01T07:00:00.000Z' })}`,
-    );
-    const where = await swap(remote, 'link');
-    expect((await outcome(port.deleteResidue())).ok).toBe(false);
-    expect(await treeOf(remote, where)).toEqual(before);
-    port.close();
-  });
+  it.each(['link', 'dir'] as const)(
+    '目录被换成带陈旧锁的另一个目录(%s)-> 取锁之前就拒,对方的陈旧锁字节不变、不被回收',
+    async (how) => {
+      const remote = seededRemote();
+      addVictim(remote, { revoked: true, staleLock: true });
+      const port = portOf(remote);
+      expect(await port.createRevoked(revokedRecord('demo', AT0))).toBe('created');
+      const staleLock = canonicalJson({
+        host: 'remote',
+        nonce: 'stale',
+        pid: 1,
+        ts: '2026-06-01T07:00:00.000Z',
+      });
+      const before = await treeOf(remote, VICTIM);
+      expect(before).toContain(`.lock = ${staleLock}`);
+      const where = await swap(remote, how);
+      const r = await outcome(port.deleteResidue());
+      expect(r.ok).toBe(false);
+      expect(r.code).toMatch(refusal[how]);
+      expect(r.reason).toBe(refusalReason[how]);
+      expect(remote.readText(`${where}/.lock`)).toBe(staleLock);
+      expect(await treeOf(remote, where)).toEqual(before);
+      port.close();
+    },
+  );
 
   /**
    * 远端文件系统代理:`arm()` 之后,下一次取存储锁(link 到 `.lock`、再删掉锁的临时文件)一完成就执行 `onTaken`
    * (此时已持锁、锁内核验尚未开始)。
    */
-  function lockHook(remote: MemFs, onTaken: () => Promise<void>) {
+  function lockHook(
+    remote: MemFs,
+    onTaken: () => Promise<void>,
+    over: Partial<RemoteStoreDeps> = {},
+  ) {
     let armed = false;
     let linked = false;
     let fired = false;
@@ -547,20 +609,26 @@ describe('远端助手的删除范围(§20.19 第 4 条)', () => {
         return f;
       },
     });
-    const port = createSshPurgePort({
-      dest: DEST,
-      spawn: inprocSpawn(() => remoteDeps(fs)).spawn,
-      env: {},
-      after,
-    });
-    return { port, arm: () => void ((armed = true), (linked = false)), fired: () => fired };
+    const s = sessionPort(fs, { over });
+    return {
+      port: s.port,
+      ended: s.ended,
+      arm: () => void ((armed = true), (linked = false)),
+      fired: () => fired,
+    };
   }
 
   // MUTATION-ANCHOR(测试侧): M-RP-SSH-GUARD-IN-LOCK
-  it('取得存储锁的那一刻目录被换掉 -> 锁内复核拒,零删除', async () => {
+  it('取得存储锁的那一刻目录被换掉 -> 锁内复核拒,零删除;原会话退出之后新会话重跑清净', async () => {
     const remote = seededRemote();
     addVictim(remote, { revoked: true });
-    const h = lockHook(remote, async () => void (await swap(remote, 'dir')));
+    // 远端进程存活表:第一个会话(进程 900)在,直到它退出;重跑的会话是另一个进程(901)
+    const alive = new Set([900]);
+    const isPidAlive = (pid: number): boolean => alive.has(pid);
+    const h = lockHook(remote, async () => void (await swap(remote, 'dir')), {
+      pid: 900,
+      isPidAlive,
+    });
     expect(await h.port.createRevoked(revokedRecord('demo', AT0))).toBe('created');
     const before = await treeOf(remote, VICTIM);
     h.arm();
@@ -580,14 +648,22 @@ describe('远端助手的删除范围(§20.19 第 4 条)', () => {
       pid: 900,
     });
     expect(remote.exists(`${MOVED}/current`)).toBe(true);
-    // 原目录挪回原路径之后,同一会话(仍绑定原目录对象与项目)重跑:回收那把陈旧锁,删到只剩 owner 与 revoked
+    // 原会话关闭并确认已退出(远端助手自己报 closed),它的进程从存活表里去掉
+    h.port.close();
+    expect(await h.ended()).toEqual([{ kind: 'closed' }]);
+    alive.delete(900);
+    // 原目录挪回原路径之后,新起的会话(另一个进程)从头重跑:写撤销记录(已在)、回收那把遗留锁、删到只剩 owner 与 revoked
     await remote.rename(REMOTE_DIR, VICTIM);
     await remote.rename(MOVED, REMOTE_DIR);
-    expect(await h.port.deleteResidue()).toBe(6);
+    const again = sessionPort(remote, { over: { pid: 901, isPidAlive } });
+    alive.add(901);
+    expect(await again.port.createRevoked(revokedRecord('demo', AT0))).toBe('present');
+    expect(await again.port.deleteResidue()).toBe(6);
     expect(remote.list(REMOTE_DIR)).toEqual([REMOTE_FILES.owner, REMOTE_FILES.revoked]);
-    expect(await h.port.countResidue()).toEqual({ residue: 0, liveTokens: 0 });
+    expect(await again.port.countResidue()).toEqual({ residue: 0, liveTokens: 0 });
     expect(await treeOf(remote, VICTIM)).toEqual(before);
-    h.port.close();
+    again.port.close();
+    expect(await again.ended()).toEqual([{ kind: 'closed' }]);
   });
 
   // MUTATION-ANCHOR(测试侧): M-RP-SSH-REVOKE-OWNER
@@ -608,7 +684,7 @@ describe('远端助手的删除范围(§20.19 第 4 条)', () => {
     h.port.close();
   });
 
-  // MUTATION-ANCHOR(测试侧): M-RP-SSH-BIND-SAME
+  // M-RP-SSH-BIND-SAME 与 M-RP-SSH-HOLD-SAME 同时去掉才红(单独去掉一条由另一条拦住;各自的用例见下两条)
   it('握手核验期间目录被换掉 -> 握手拒 E_PATH_PERMS{dir_replaced},不绑定换进来的目录', async () => {
     const remote = seededRemote();
     addVictim(remote, { revoked: true });
@@ -645,6 +721,181 @@ describe('远端助手的删除范围(§20.19 第 4 条)', () => {
     expect(armed).toBe(false);
     port.close();
   });
+
+  /** 只把对存放目录本身的 `lstat` / `opendir` 交给钩子(`n` = 这是对它的第几次 lstat,从 1 数),其余原样转发。 */
+  function dirHooks(
+    remote: MemFs,
+    h: { lstat?: (n: number) => Promise<void>; opendir?: () => Promise<void> },
+  ): FsPort {
+    let n = 0;
+    return new Proxy(remote as unknown as FsPort, {
+      get(t, key, r) {
+        const v = Reflect.get(t, key, r) as unknown;
+        if (typeof v !== 'function') return v;
+        const f = (v as (...a: unknown[]) => Promise<unknown>).bind(t);
+        if (key === 'lstat' && h.lstat !== undefined)
+          return async (p: string) => {
+            if (p === REMOTE_DIR) await h.lstat?.(++n);
+            return f(p);
+          };
+        if (key === 'opendir' && h.opendir !== undefined)
+          return async (p: string) => {
+            const out = await f(p);
+            if (p === REMOTE_DIR) await h.opendir?.();
+            return out;
+          };
+        return f;
+      },
+    });
+  }
+
+  // MUTATION-ANCHOR(测试侧): M-RP-SSH-HOLD-SAME
+  it('握手打开目录句柄之后、核验之前目录被换掉 -> 握手即拒 E_PATH_PERMS{dir_replaced}(会话以 hello_refused 结束,不发后续帧)', async () => {
+    const remote = seededRemote();
+    addVictim(remote, { revoked: true });
+    let armed = true;
+    const fs = dirHooks(remote, {
+      opendir: async () => {
+        if (!armed) return;
+        armed = false;
+        await swap(remote, 'dir');
+      },
+    });
+    const s = sessionPort(fs);
+    expect(await outcome(s.port.readRecords())).toEqual({
+      ok: false,
+      code: 'E_PATH_PERMS',
+      reason: 'dir_replaced',
+    });
+    expect(armed).toBe(false);
+    s.port.close();
+    expect(await s.ended()).toEqual([{ kind: 'violation', reason: 'hello_refused' }]);
+    expect(s.sent).toEqual(['hello']);
+  });
+
+  // MUTATION-ANCHOR(测试侧): M-RP-SSH-BIND-SAME
+  it('握手核验期间目录被换走、核验完又换回(核验的是另一个目录)-> 握手拒 E_PATH_PERMS{dir_replaced},不绑定未经核验的原目录', async () => {
+    // 先数一次正常握手里对存放目录本身的 lstat 次数 N:第 1 次 = 核验前取身份,第 N 次 = 核验后取身份
+    let total = 0;
+    const probe = new Session({
+      spawn: inprocSpawn(() =>
+        remoteDeps(dirHooks(seededRemote(), { lstat: async () => void total++ })),
+      ).spawn,
+      file: 'ssh',
+      args: [],
+      env: {},
+      after,
+    });
+    expect(await probe.hello(REMOTE_DIR)).toBe('present');
+    probe.close();
+    expect(total).toBeGreaterThan(2);
+    // 原目录权限不合(0755):核验它必拒。打开句柄之后换成合规的受害目录,第 N 次 lstat 之前换回原目录
+    const remote = seededRemote();
+    remote.setMode(REMOTE_DIR, 0o755);
+    addVictim(remote, { revoked: true });
+    let swapped = false;
+    let back = false;
+    const fs = dirHooks(remote, {
+      opendir: async () => {
+        if (swapped) return;
+        swapped = true;
+        await swap(remote, 'dir');
+      },
+      lstat: async (n) => {
+        if (!swapped || back || n !== total) return;
+        await remote.rename(REMOTE_DIR, VICTIM);
+        await remote.rename(MOVED, REMOTE_DIR);
+        back = true;
+      },
+    });
+    const s = sessionPort(fs);
+    expect(await outcome(s.port.readRecords())).toEqual({
+      ok: false,
+      code: 'E_PATH_PERMS',
+      reason: 'dir_replaced',
+    });
+    expect(back).toBe(true);
+    s.port.close();
+    expect(await s.ended()).toEqual([{ kind: 'violation', reason: 'hello_refused' }]);
+    expect(s.sent).toEqual(['hello']);
+  });
+
+  // MUTATION-ANCHOR(测试侧): M-RP-SSH-HOLD
+  // MUTATION-ANCHOR(测试侧): M-RP-SSH-HOLD-RELEASE
+  it.each(['revoke', 'delete'] as const)(
+    '原目录被删、文件系统把同一 dev:ino 分配给新建的合规替代目录(%s 之前)-> 拒 E_PATH_PERMS{dir_replaced},替代目录不变;会话结束释放句柄',
+    async (when) => {
+      const remote = seededRemote();
+      const id = remote.identity(REMOTE_DIR);
+      const s = sessionPort(remote);
+      if (when === 'revoke') expect((await s.port.readRecords()).revoked).toBeNull();
+      else expect(await s.port.createRevoked(revokedRecord('demo', AT0))).toBe('created');
+      // 删掉原目录,请文件系统把原 inode 编号分给下一个新建的对象,再在原路径建一个同项目、同属主、同权限的目录
+      remote.removeTree(REMOTE_DIR);
+      remote.reuseIdentity(id);
+      initMem(remote, REMOTE_DIR, 'demo');
+      remote.writeFile(`${REMOTE_DIR}/current`, '{"release_id":"x1"}', 0o600);
+      remote.writeFile(`${REMOTE_DIR}/releases/x1/index.md`, '# x1\n', 0o600);
+      if (when === 'delete')
+        remote.writeFile(
+          `${REMOTE_DIR}/${REMOTE_FILES.revoked}`,
+          revokedRecord('demo', AT0),
+          0o600,
+        );
+      const before = await treeOf(remote, REMOTE_PARENT);
+      const r = await outcome(
+        when === 'revoke'
+          ? s.port.createRevoked(revokedRecord('demo', AT0))
+          : s.port.deleteResidue(),
+      );
+      expect(r).toEqual({ ok: false, code: 'E_PATH_PERMS', reason: 'dir_replaced' });
+      expect(await treeOf(remote, REMOTE_PARENT)).toEqual(before);
+      // 会话持有原目录的句柄:原 inode 没被回收,替代目录拿不到同一身份
+      expect(remote.identity(REMOTE_DIR)).not.toBe(id);
+      s.port.close();
+      expect(await s.ended()).toEqual([{ kind: 'closed' }]);
+      expect(remote.openHandleCount()).toBe(0);
+      // 句柄释放之后这个编号才可再分配(对照:证明上面的「拿不到」来自持有句柄)
+      remote.removeTree(REMOTE_DIR);
+      remote.reuseIdentity(id);
+      remote.mkdirp(REMOTE_DIR, 0o700);
+      expect(remote.identity(REMOTE_DIR)).toBe(id);
+    },
+  );
+
+  // MUTATION-ANCHOR(测试侧): M-RP-SSH-BIND-PROJECT(绑定只在归属核过、撤销记录写成之后)
+  it.each(['归属不符', '写撤销记录时远端 I/O 失败'] as const)(
+    'purge_revoke 失败(%s)之后,同一会话直接删除 -> E_INTERNAL{purge_order},残留不变(即使合法撤销记录已另行备好)',
+    async (how) => {
+      const remote = seededRemote();
+      const ownerPath = `${REMOTE_DIR}/${REMOTE_FILES.owner}`;
+      const ownerBytes = remote.readText(ownerPath);
+      if (how === '归属不符') remote.overwrite(ownerPath, ownerRecord('other', 'fixture'));
+      const faulty = faultyFs(remote, how === '归属不符' ? -1 : 0);
+      const s = sessionPort(faulty.fs);
+      const r = await outcome(s.port.createRevoked(revokedRecord('demo', AT0)));
+      if (how === '归属不符')
+        expect(r).toEqual({ ok: false, code: 'E_STORE_CORRUPT', reason: 'not_owned' });
+      else {
+        expect(faulty.fired()).toBe(true);
+        expect(r).toMatchObject({ ok: false, code: 'E_INTERNAL' });
+      }
+      expect(remote.exists(`${REMOTE_DIR}/${REMOTE_FILES.revoked}`)).toBe(false);
+      // 另行备好合法、项目相符的 owner 与撤销记录(只差本会话没有成功的 purge_revoke)
+      remote.overwrite(ownerPath, ownerBytes);
+      remote.writeFile(`${REMOTE_DIR}/${REMOTE_FILES.revoked}`, revokedRecord('demo', AT0), 0o600);
+      const before = await treeOf(remote, REMOTE_PARENT);
+      expect(await outcome(s.port.deleteResidue())).toEqual({
+        ok: false,
+        code: 'E_INTERNAL',
+        reason: 'purge_order',
+      });
+      expect(await treeOf(remote, REMOTE_PARENT)).toEqual(before);
+      expect(residueOf(remote)).toBe(6);
+      expect(s.sent).toEqual(['hello', 'purge_revoke', 'purge_delete']);
+      s.port.close();
+    },
+  );
 
   // MUTATION-ANCHOR(测试侧): M-RP-SSH-GUARD-RECORDS
   it('读记录之前目录被换掉 -> 拒,不交出另一个目录的记录', async () => {
@@ -793,6 +1044,90 @@ describe('远端助手的删除范围(§20.19 第 4 条)', () => {
     });
     expect(await treeOf(remote, REMOTE_PARENT)).toEqual(before);
     port.close();
+  });
+});
+
+describe('安全清除能力协商(§20.19 第 1 条):两个变更操作各自独立核对,只读操作不核', () => {
+  const CAPS: Array<[string, unknown]> = [
+    ['缺失(旧版助手)', MISSING],
+    ['未知版本 2', 2],
+    ['字符串 "1"', '1'],
+    ['布尔 true', true],
+    ['null', null],
+  ];
+
+  // MUTATION-ANCHOR(测试侧): M-RP-SSH-CAP
+  it.each(CAPS)(
+    '握手应答 purge_cap %s -> createRevoked 直接拒 E_BACKEND_PROTO{purge_capability},purge_revoke 帧未发出,远端零写',
+    async (_n, cap) => {
+      const remote = seededRemote();
+      const before = await treeOf(remote, REMOTE_PARENT);
+      const s = sessionPort(remote, { wrap: withPurgeCap(cap) });
+      expect(await outcome(s.port.createRevoked(revokedRecord('demo', AT0)))).toEqual({
+        ok: false,
+        code: 'E_BACKEND_PROTO',
+        reason: 'purge_capability',
+      });
+      expect(s.sent).toEqual(['hello']);
+      expect(await treeOf(remote, REMOTE_PARENT)).toEqual(before);
+      s.port.close();
+    },
+  );
+
+  it.each(CAPS)(
+    '握手应答 purge_cap %s -> deleteResidue 直接拒 E_BACKEND_PROTO{purge_capability},purge_delete 帧未发出,远端零删除(撤销记录早已在)',
+    async (_n, cap) => {
+      const remote = seededRemote();
+      remote.writeFile(`${REMOTE_DIR}/${REMOTE_FILES.revoked}`, revokedRecord('demo', AT0), 0o600);
+      const before = await treeOf(remote, REMOTE_PARENT);
+      const s = sessionPort(remote, { wrap: withPurgeCap(cap) });
+      expect(await outcome(s.port.deleteResidue())).toEqual({
+        ok: false,
+        code: 'E_BACKEND_PROTO',
+        reason: 'purge_capability',
+      });
+      expect(s.sent).toEqual(['hello']);
+      expect(await treeOf(remote, REMOTE_PARENT)).toEqual(before);
+      s.port.close();
+    },
+  );
+
+  it.each(CAPS)(
+    '握手应答 purge_cap %s -> 两个只读操作照常(purge_records、purge_list 帧照发)',
+    async (_n, cap) => {
+      const remote = seededRemote();
+      remote.writeFile(`${REMOTE_DIR}/${REMOTE_FILES.revoked}`, revokedRecord('demo', AT0), 0o600);
+      const s = sessionPort(remote, { wrap: withPurgeCap(cap) });
+      expect((await s.port.readRecords()).revoked).not.toBeNull();
+      expect(await s.port.countResidue()).toEqual({ residue: 6, liveTokens: 0 });
+      expect(s.sent).toEqual(['hello', 'purge_records', 'purge_list']);
+      s.port.close();
+    },
+  );
+
+  it('对照:握手应答 purge_cap 恰为 1 -> 两种变更帧照发', async () => {
+    const remote = seededRemote();
+    const s = sessionPort(remote);
+    expect(await s.port.createRevoked(revokedRecord('demo', AT0))).toBe('created');
+    expect(await s.port.deleteResidue()).toBe(6);
+    expect(s.sent).toEqual(['hello', 'purge_revoke', 'purge_delete']);
+    s.port.close();
+  });
+
+  it('旧版助手、远端已有撤销记录与残留 -> status --remote 照常列举:purge_incomplete,残留 6,退出码 7,远端零删除', async () => {
+    const remote = seededRemote();
+    const m = await machineOf(remote, { oldHelper: true });
+    remote.writeFile(`${REMOTE_DIR}/${REMOTE_FILES.revoked}`, revokedRecord('demo', m.at), 0o600);
+    const before = await treeOf(remote, REMOTE_PARENT);
+    const s = await m.status();
+    expect(s.code).toBe(7);
+    expect(JSON.parse(s.out)).toEqual({
+      purge: 'purge_incomplete',
+      revoked_at: m.at,
+      residue: 6,
+      live_tokens: 0,
+    });
+    expect(await treeOf(remote, REMOTE_PARENT)).toEqual(before);
   });
 });
 

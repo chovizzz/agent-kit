@@ -34,14 +34,20 @@ export class MemFs implements FsPort {
   private readonly fds = new Map<number, { node: MNode; pos: number; write: boolean }>();
   private nextFd = 3;
   private dirHandles = 0;
+  /** 打开着的句柄(文件 fd 与目录句柄)引用的节点编号 -> 引用数。被引用的 inode 不会被回收复用(POSIX 语义)。 */
+  private readonly heldIds = new Map<number, number>();
+  /** `reuseIdentity` 登记的编号:下一次分配节点时复用(若那时它已被回收)。 */
+  private reuseNext: number | null = null;
 
   constructor(readonly uid = 1000) {
     this.root = this.mk('dir', 0o755, 0);
   }
 
   private mk(kind: FsKind, mode: number, uid: number): MNode {
+    const want = this.reuseNext;
+    this.reuseNext = null;
     return {
-      id: this.nextId++,
+      id: want !== null && !this.live(want) ? want : this.nextId++,
       kind,
       mode,
       uid,
@@ -51,6 +57,28 @@ export class MemFs implements FsPort {
       target: '',
       nlink: 1,
     };
+  }
+
+  /** 该编号的 inode 还没被回收:仍有目录项指向它(从根可达),或仍有打开的句柄引用它。 */
+  private live(id: number): boolean {
+    if (this.heldIds.has(id)) return true;
+    const seen = new Set<MNode>();
+    const rec = (n: MNode): boolean => {
+      if (n.id === id) return true;
+      if (seen.has(n)) return false;
+      seen.add(n);
+      for (const c of n.children.values()) if (rec(c)) return true;
+      return false;
+    };
+    return rec(this.root);
+  }
+  private hold(n: MNode): void {
+    this.heldIds.set(n.id, (this.heldIds.get(n.id) ?? 0) + 1);
+  }
+  private unhold(n: MNode): void {
+    const k = (this.heldIds.get(n.id) ?? 0) - 1;
+    if (k > 0) this.heldIds.set(n.id, k);
+    else this.heldIds.delete(n.id);
   }
 
   private comps(p: string): string[] {
@@ -127,7 +155,18 @@ export class MemFs implements FsPort {
     c.nextId = this.nextId;
     c.clock = this.clock;
     c.nextFd = this.nextFd;
+    c.reuseNext = this.reuseNext;
     return c;
+  }
+  /**
+   * 模拟文件系统回收并复用 inode:下一次分配的节点(mkdir / mkdirp / writeFile / 新建文件 / 符号链接)取 `identity`
+   * (`1:<编号>`,取自 `identity()`)的编号,前提是那时这个 inode 已被回收(没有目录项指向它,也没有打开的句柄引用它);
+   * 未回收则照常分配新编号。登记只对下一次分配有效。
+   */
+  reuseIdentity(identity: string): void {
+    const m = /^1:(\d+)$/.exec(identity);
+    if (m === null) throw new Error(`MemFs.reuseIdentity: ${identity}`);
+    this.reuseNext = Number(m[1]);
   }
   /** 当前仍未关闭的句柄数(文件 fd + 目录句柄):用于断言「不泄漏」。 */
   openHandleCount(): number {
@@ -248,6 +287,7 @@ export class MemFs implements FsPort {
     if (r.node.kind !== 'dir') throw new Error('ENOTDIR');
     const n = r.node;
     this.dirHandles++;
+    this.hold(n);
     let closed = false;
     return {
       identity: `1:${n.id}`,
@@ -257,6 +297,7 @@ export class MemFs implements FsPort {
         if (closed) return;
         closed = true;
         this.dirHandles--;
+        this.unhold(n);
       },
     };
   }
@@ -266,6 +307,7 @@ export class MemFs implements FsPort {
       if (r.node.kind === 'symlink') throw new Error('ELOOP');
       const fd = this.nextFd++;
       this.fds.set(fd, { node: r.node, pos: 0, write: false });
+      this.hold(r.node);
       return fd;
     }
     if (mode === 'append') {
@@ -274,6 +316,7 @@ export class MemFs implements FsPort {
       if (r.node.kind !== 'file') throw new Error('EISDIR/ENXIO');
       const fd = this.nextFd++;
       this.fds.set(fd, { node: r.node, pos: 0, write: true });
+      this.hold(r.node);
       return fd;
     }
     const parts = this.comps(p);
@@ -284,6 +327,7 @@ export class MemFs implements FsPort {
     dir.children.set(name, n);
     const fd = this.nextFd++;
     this.fds.set(fd, { node: n, pos: 0, write: true });
+    this.hold(n);
     return fd;
   }
   private fdEnt(fd: number): { node: MNode; pos: number; write: boolean } {
@@ -302,6 +346,8 @@ export class MemFs implements FsPort {
     return out;
   }
   async close(fd: number): Promise<void> {
+    const e = this.fds.get(fd);
+    if (e !== undefined) this.unhold(e.node);
     this.fds.delete(fd);
   }
   async write(fd: number, data: Uint8Array): Promise<void> {
