@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest';
 import type { Anchor } from '../../src/ports/release.js';
 import type { PublishOutcome, ReleaseReader } from '../../src/publish/types.js';
 import { canonicalJson, sha256Hex } from '../../src/util/hash.js';
+import { scopedCreate } from '../helpers/case-scope.js';
 import { outcome } from '../helpers/outcome.js';
 import { holds } from '../helpers/prop.js';
 import { FM08_RUNS, FROZEN } from './conformance.frozen.js';
@@ -207,15 +208,16 @@ export function describePublishConformance(harness: Harness): void {
    * 按冻结表注册用例(不按 `conform` 的调用):漏登记任一适用 ID 时它的用例照样在、以断言失败,
    * 而不是整条用例消失。
    */
-  const run = async (id: string): Promise<void> => {
+  const run = async (id: string, signal: AbortSignal): Promise<void> => {
     const body = bodies.get(id);
     expect(body, `${id} 没有登记用例体`).toBeDefined();
     const e = ledger.get(id) ?? { done: 0, points: new Set<Point>(), checks: new Set<string>() };
     ledger.set(id, e);
     await body!({
-      bench: () => harness.create((p) => e.points.add(p)),
+      bench: scopedCreate(() => harness.create((p) => e.points.add(p)), signal),
       checked: (n) => void e.checks.add(n),
     });
+    signal.throwIfAborted(); // 超时后才跑完的用例体不算完成
     e.done++; // 只在最后一个业务断言之后记
   };
 
@@ -958,7 +960,8 @@ export function describePublishConformance(harness: Harness): void {
     });
 
     const timeout = harness.timeoutMs ?? 600_000;
-    for (const id of applicable) it(`${id} ${TITLES[id]}`, { timeout }, () => run(id));
+    for (const id of applicable)
+      it(`${id} ${TITLES[id]}`, { timeout }, ({ signal }) => run(id, signal));
 
     it('M-CONF-NO-SKIP:每个适用 ID 恰完成一次,必达注入点与检查点齐全', () => {
       expect([...ledger.keys()].sort()).toEqual([...applicable].sort());

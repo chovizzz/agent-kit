@@ -52,7 +52,8 @@ describe('kw 可运行构建', () => {
     const cfgPath = join(PKG_ROOT, 'tsconfig.build.json');
     const parsed = ts.getParsedCommandLineOfConfigFile(
       cfgPath,
-      { outDir: out },
+      // 只核产物布局:跳过类型检查(类型检查归 `typecheck`;它不改产物,却占本用例绝大部分 CPU)
+      { outDir: out, noCheck: true },
       {
         ...ts.sys,
         onUnRecoverableConfigFileDiagnostic: (d) => {
