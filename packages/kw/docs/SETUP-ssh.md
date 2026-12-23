@@ -145,7 +145,7 @@ egress:
 
 ## 撤销清除
 
-负责人撤回授权、撤销 `storage` 审批或发现发布后泄露时,运行 `kw remote-purge --confirm <项目名>`。命令不要求 `storage` 审批,用同一个 ssh 账号连接。
+负责人撤回授权、撤销 `storage` 审批或发现发布后泄露时,运行 `kw remote-purge --confirm <项目名>`。命令不要求 `storage` 审批,用同一个 ssh 账号连接。当前版本的清除端口还没有生产接线,命令在连接之前报 `E_BACKEND_UNAVAILABLE`(`not_wired`);接线之前按上一节手动删除。
 
 - 次序:在目录里写撤销记录 `revoked`,再删除除 `owner` 与 `revoked` 外的全部内容,最后重新列举核对。三步都在远端的存储锁内做,发布的写入在锁内先看撤销记录,所以 ssh 不需要 `--writers-stopped`。
 - 时限:决定撤销后 1 小时内跑这个命令(工具不知道决定的时间,由操作人掌握);撤销记录写成后 24 小时内要核对到零残留。
