@@ -5,6 +5,9 @@
 //   newfiles --list <文件> --allow <目录> [--allow …] [--ignore <路径> …]
 //            起点标记之后新增的文件只落在许可目录下(M-DIST-WALK-HOME-DIFF);列表是 find 的输出,一行一个路径。
 //   remote   --list <文件>   存放目录第一层只有发布产物与 setup 的三份记录。
+//   since    --mark <文件> --root <目录> [--root …] [--exclude <目录> …]
+//            列出 ctime 晚于标记文件的常规文件与符号链接,一行一个(newfiles 的输入)。不用容器里的 find:
+//            busybox find 没有按 ctime 与文件比较的谓词,而 npm 解包把 mtime 设成 tgz 里的固定时间。
 // 退出码:0 通过;1 有命中或违例;2 用法或读不到输入(读不到 = 拒,不当作零命中)。
 import { lstatSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
@@ -63,6 +66,43 @@ export function remoteLayoutProblems(names) {
   return out;
 }
 
+/**
+ * 目录树里 ctime 晚于 markNs 的常规文件与符号链接(不跟随链接;排除的目录整棵跳过)。
+ * 遍历中消失的条目跳过;其余读错误一律抛(读不全 = 拒,不当作没有新文件)。
+ * @param {string} root @param {bigint} markNs @param {readonly string[]} [exclude]
+ */
+export function changedSince(root, markNs, exclude = []) {
+  /** @type {string[]} */
+  const out = [];
+  const gone = (/** @type {unknown} */ e) =>
+    /** @type {{ code?: unknown }} */ (e)?.code === 'ENOENT';
+  const walk = (/** @type {string} */ d) => {
+    if (exclude.some((x) => under(d, x))) return;
+    let names;
+    try {
+      names = readdirSync(d);
+    } catch (e) {
+      if (d !== root && gone(e)) return;
+      throw e;
+    }
+    for (const n of names) {
+      const p = join(d, n);
+      let st;
+      try {
+        st = lstatSync(p, { bigint: true });
+      } catch (e) {
+        if (gone(e)) continue;
+        throw e;
+      }
+      if (st.isDirectory()) walk(p);
+      // MUTATION-ANCHOR: M-DIST-WALK-SINCE(改比 mtime -> 解包出来的旧 mtime 文件漏列)
+      else if ((st.isFile() || st.isSymbolicLink()) && st.ctimeNs > markNs) out.push(p);
+    }
+  };
+  walk(root);
+  return out;
+}
+
 /** 目录树里的常规文件(不跟随符号链接;排除的目录整棵跳过)。 */
 function filesUnder(/** @type {string} */ root, /** @type {readonly string[]} */ exclude) {
   /** @type {string[]} */
@@ -84,7 +124,14 @@ function filesUnder(/** @type {string} */ root, /** @type {readonly string[]} */
 function main(argv) {
   const [verb, ...rest] = argv;
   /** @type {Record<string, string[]>} */
-  const flags = { '--root': [], '--exclude': [], '--allow': [], '--ignore': [], '--list': [] };
+  const flags = {
+    '--root': [],
+    '--exclude': [],
+    '--allow': [],
+    '--ignore': [],
+    '--list': [],
+    '--mark': [],
+  };
   for (let i = 0; i < rest.length; i += 2) {
     const k = rest[i];
     const v = rest[i + 1];
@@ -111,6 +158,16 @@ function main(argv) {
       }
     process.stdout.write(`walk-scan: needles files=${files} hits=${hits}\n`);
     return hits === 0 ? 0 : 1;
+  }
+  if (verb === 'since') {
+    if (flags['--mark'].length !== 1 || flags['--root'].length === 0) {
+      process.stderr.write('walk-scan: usage\n');
+      return 2;
+    }
+    const markNs = lstatSync(flags['--mark'][0], { bigint: true }).ctimeNs;
+    for (const r of flags['--root'])
+      for (const p of changedSince(r, markNs, flags['--exclude'])) process.stdout.write(`${p}\n`);
+    return 0;
   }
   if (flags['--list'].length !== 1) {
     process.stderr.write('walk-scan: --list required\n');

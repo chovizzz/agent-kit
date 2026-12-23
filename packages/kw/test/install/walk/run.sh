@@ -193,9 +193,13 @@ ids_of() {
   [ -n "$IDS" ] || fail "empty walk plan for $1"
 }
 
-# 起点标记之后新增的文件清单(以 root 列全盘,排除伪文件系统)。按 ctime 比:npm 解包会把 mtime 设成 tgz 里的固定时间。$1 容器 $2 输出文件
+# 起点标记之后新增的文件清单(以 root 走全盘,排除伪文件系统;按 ctime 比,见 walk-scan.mjs 的 since)。
+# 列清单前先写一个哨兵文件,清单里必须有它:空清单或列不全时「零新增文件」不得空过。$1 容器 $2 输出文件
 new_files() {
-  "$DOCKER" exec -u 0 "$1" sh -c 'find / \( -path /proc -o -path /sys -o -path /dev \) -prune -o -cnewer /tmp/.kw-walk-mark \( -type f -o -type l \) -print 2>/dev/null; true' >"$2"
+  "$DOCKER" exec -u 0 "$1" touch /tmp/.kw-walk-sentinel || fail "new-file sentinel"
+  "$DOCKER" exec -u 0 "$1" node /opt/kw-walk/walk-scan.mjs since --mark /tmp/.kw-walk-mark --root / \
+    --exclude /proc --exclude /sys --exclude /dev >"$2" || fail "new-file listing"
+  grep -qx '/tmp/.kw-walk-sentinel' "$2" || fail "new-file listing is blind: sentinel missing"
 }
 mark() {
   "$DOCKER" exec -u 0 "$1" touch /tmp/.kw-walk-mark
@@ -236,7 +240,7 @@ c1() {
   new_files "$C" "$WORK/c1-new.txt"
   grep -q '^/kwhome/.npm-global/lib/node_modules/@chovizzz/kw/bin/kw.mjs$' "$WORK/c1-new.txt" || fail "new-file listing did not see the install"
   "$NODE" "$HERE/walk-scan.mjs" newfiles --list "$WORK/c1-new.txt" --allow /kwhome/.kw --allow /kwhome/.npm-global \
-    --allow /kwhome/.npm --ignore /tmp/.kw-walk-mark >"$LOGS/c1-newfiles.log" 2>&1 || {
+    --allow /kwhome/.npm --ignore /tmp/.kw-walk-sentinel >"$LOGS/c1-newfiles.log" 2>&1 || {
     show newfiles "$LOGS/c1-newfiles.log"
     fail "files outside allowed dirs"
   }
@@ -263,7 +267,7 @@ c3() {
     [ ! -s "$STEP_OUT" ] || fail "user/$id: stdout not empty"
   done
   new_files "$C" "$WORK/c3-new.txt"
-  "$NODE" "$HERE/walk-scan.mjs" newfiles --list "$WORK/c3-new.txt" --ignore /tmp/.kw-walk-mark >"$LOGS/c3-newfiles.log" 2>&1 || {
+  "$NODE" "$HERE/walk-scan.mjs" newfiles --list "$WORK/c3-new.txt" --ignore /tmp/.kw-walk-sentinel >"$LOGS/c3-newfiles.log" 2>&1 || {
     show newfiles "$LOGS/c3-newfiles.log"
     fail "old Node wrote files"
   }

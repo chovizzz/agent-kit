@@ -4,8 +4,24 @@
  * - M-DIST-WALK-HOME-DIFF:起点标记之后新增的文件只落在许可目录下(逐段匹配前缀);
  * - 存放目录第一层只有发布产物与 setup 的记录。
  */
+import {
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { countNeedles, newFileProblems, remoteLayoutProblems } from './walk/walk-scan.mjs';
+import {
+  changedSince,
+  countNeedles,
+  newFileProblems,
+  remoteLayoutProblems,
+} from './walk/walk-scan.mjs';
 
 const enc = (s: string): Uint8Array => new TextEncoder().encode(s);
 const KEY = ['kwwalk', 'synthetic', 'value', 'one'].join('-');
@@ -56,6 +72,34 @@ describe('M-DIST-WALK-HOME-DIFF:新增文件只落在许可目录', () => {
   it('许可目录不是绝对路径或为根 = 拒', () => {
     expect(() => newFileProblems([], ['/'])).toThrow();
     expect(() => newFileProblems([], ['kwhome'])).toThrow();
+  });
+});
+
+describe('新增文件清单按 ctime 列', () => {
+  // MUTATION-ANCHOR(测试侧): M-DIST-WALK-SINCE
+  it('mtime 早于标记的文件照样列出;链接列出、目录不列;排除目录整棵跳过', () => {
+    const root = mkdtempSync(join(tmpdir(), 'kw-since-'));
+    try {
+      mkdirSync(join(root, 'sub'));
+      mkdirSync(join(root, 'skip'));
+      const old = join(root, 'sub', 'unpacked');
+      writeFileSync(old, 'x');
+      utimesSync(old, 0, 0);
+      symlinkSync('unpacked', join(root, 'sub', 'link'));
+      writeFileSync(join(root, 'skip', 'y'), 'y');
+      const ctime = lstatSync(old, { bigint: true }).ctimeNs;
+      const mark = ctime - 1_000_000_000n;
+      expect(changedSince(root, mark, [join(root, 'skip')]).sort()).toEqual([
+        join(root, 'sub', 'link'),
+        old,
+      ]);
+      expect(changedSince(root, ctime + 60_000_000_000n)).toEqual([]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+  it('根读不到 = 抛(不当作没有新文件)', () => {
+    expect(() => changedSince(join(tmpdir(), 'kw-since-absent', 'x'), 0n)).toThrow();
   });
 });
 

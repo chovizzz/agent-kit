@@ -139,7 +139,7 @@ describe('编辑块落在 kw init --fixture 的真实骨架上', () => {
   const d = parseInstall(INSTALL);
   const frag = (id: string): string => resolve(d.edits.get(id) as string, SUBS);
 
-  it('成员 A:三处编辑各恰好命中一次,结果是合法 YAML,字段到位', () => {
+  it('成员 A:四处编辑各恰好命中一次,结果是合法 YAML,字段到位', () => {
     let t = skeleton;
     for (const id of PLAN['c2']?.['a']?.filter((x) => x.startsWith('edit-')) ?? [])
       t = applyEdit(t, id, frag(id));
@@ -150,6 +150,7 @@ describe('编辑块落在 kw init --fixture 的真实骨架上', () => {
     };
     expect(y.model['adapter']).toBe('gateway');
     expect(y.model['fake']).toBeUndefined();
+    expect(y.model['budget']).toMatchObject({ call_max_tokens: 98304 });
     expect(y.egress.approvals.map((a) => a.purpose)).toEqual([
       'extract',
       'verify',

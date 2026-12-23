@@ -98,13 +98,20 @@ kw build --rebuild <snapshot_id> --config ~/.kw/demo/kw.yaml
 
 ### 成员 A
 
-按「安装」与「本机后端」第 1 步装好 kw 并生成配置,再手动编辑 `~/.kw/demo/kw.yaml` 三处。
+按「安装」与「本机后端」第 1 步装好 kw 并生成配置,再手动编辑 `~/.kw/demo/kw.yaml` 四处。
 
 在 `model:` 下,把 `adapter: fake` 和紧随其后的 `fake:` 三行换成这一行(其余字段由 `kw setup gateway` 补):
 
 <!-- kw-edit: edit-model -->
 ```yaml
   adapter: gateway
+```
+
+在 `model:` 的 `budget:` 下,把单次调用上限 `call_max_tokens` 从 65536 提到 98304。`--fixture` 生成的缺省值按 `fake` 模型设定;换成网关后,每次请求的输入上界另含请求信封与服务端余量,最大的一次调用(整理调用)会超过缺省值,`kw build --estimate` 以退出码 4 结束,输出里 `over.call` 为 `true`。
+
+<!-- kw-edit: edit-budget -->
+```yaml
+    call_max_tokens: 98304
 ```
 
 把 `egress:` 下的 `approvals: []` 换成下面四条审批。前三条对应网关的三种用途,`endpoint` 与 `KW_ENDPOINT` 的取值逐字相同;第四条对应存放主机,`endpoint` 里的主机、端口、目录与 `storage.ssh` 相同。`expires_at` 距今不超过 366 天,`approved_by` 是确认过该端点数据留存条款的人。审批只是记录,不证明供应商的留存行为。

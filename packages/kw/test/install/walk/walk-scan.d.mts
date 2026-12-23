@@ -6,3 +6,8 @@ export declare function newFileProblems(
 ): string[];
 export declare const REMOTE_TOP: readonly string[];
 export declare function remoteLayoutProblems(names: readonly string[]): string[];
+export declare function changedSince(
+  root: string,
+  markNs: bigint,
+  exclude?: readonly string[],
+): string[];
