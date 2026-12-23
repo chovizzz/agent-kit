@@ -64,7 +64,14 @@ export async function acquireOwnedLock(o: OwnedLockOptions): Promise<LockHandle>
     const nonce = o.newNonce();
     const tmp = `${o.path}.tmp-${nonce}`;
     const owner: LockOwner = { pid: o.pid, host: o.host, nonce, ts: o.clock.now().toISOString() };
-    await writeNewFile(o.fs, tmp, utf8(canonicalJson(owner)));
+    try {
+      await writeNewFile(o.fs, tmp, utf8(canonicalJson(owner)));
+    } catch (e) {
+      // 写锁临时文件失败(锁未取得):把半截临时文件删掉再抛原错误,不在存放目录留下锁的残片
+      // MUTATION-ANCHOR: M-LOCK-TMP-CLEANUP
+      await o.fs.unlink(tmp).catch(() => undefined);
+      throw e;
+    }
     let got = false;
     try {
       await o.fs.link(tmp, o.path);

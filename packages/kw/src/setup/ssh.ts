@@ -203,13 +203,16 @@ export function sshSteps(d: SshSetupDeps): { steps: SetupStep[]; close(): void }
         guarded(async () => {
           if (!(await present())) return { state: 'missing' };
           const init = await (await remote()).readInit();
-          // MUTATION-ANCHOR: M-SETUP-SSH-REVOKED
-          if (init.revoked) return { state: 'conflict', reason: 'revoked' };
           if (init.owner === null)
             return init.nonEmpty
               ? { state: 'conflict', reason: 'not_owned' }
               : { state: 'missing' };
-          return ownerVerdict(init.owner, await ownerBytes());
+          // 次序与 checkInit 相同(§20.13b 第 3 条):归属先于撤销记录
+          const verdict = ownerVerdict(init.owner, await ownerBytes());
+          // MUTATION-ANCHOR: M-SETUP-SSH-REVOKED
+          if (verdict.state === 'done' && init.revoked)
+            return { state: 'conflict', reason: 'revoked' };
+          return verdict;
         }),
       // MUTATION-ANCHOR: M-SETUP-SSH-OWNER-FIRST
       apply: apply(async () => void (await (await remote()).put('owner', await ownerBytes()))),

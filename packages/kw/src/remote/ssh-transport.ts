@@ -679,11 +679,13 @@ export function createSshBackend(
       async readInit() {
         const { r } = await call('init_read', {});
         const owner = asBool(r.header['owner']);
+        // 撤销记录随同一次 init_read 应答带回(不另加往返);形状在这里就核
+        const revoked = asBool(r.header['revoked']);
         return {
           owner: owner ? r.payload : null,
           ready: asBool(r.header['ready']),
           nonEmpty: asBool(r.header['non_empty']),
-          revoked: asBool(r.header['revoked']),
+          readRevoked: () => Promise.resolve(revoked),
         };
       },
     },

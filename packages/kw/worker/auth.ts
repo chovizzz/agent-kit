@@ -7,7 +7,7 @@
  *  - `tokens` 不可解析或形状不符 -> 抛 `TokensInvalid`(503);
  *  - 命名空间:有撤销记录、owner 缺失 / 不符 / 两桶不一致 / 桶名与部署配置不符、未 ready、owner 类别 ≠ 部署类别 -> `refused`(固定应答)。
  */
-import { checkInit } from '../src/remote/resolve.js';
+import { checkOwner, checkReady } from '../src/remote/resolve.js';
 import type { CorpusClass } from '../src/remote/resolve.js';
 import { sha256Hex, utf8 } from '../src/util/hash.js';
 import { RECORD_ID_RE } from './log.js';
@@ -190,7 +190,8 @@ const equalBytes = (a: Uint8Array, b: Uint8Array): boolean =>
 
 /**
  * 命名空间核对。次序:撤销记录(先于 I9 的 ready 与完整性判定)-> 版本桶 owner 的类别 = 部署类别、项目、形状、
- * 两个桶名 = 部署配置、ready(公共 `checkInit`,与发布者和 pull 同一份)-> 授权桶 owner 与版本桶 owner 字节相同。
+ * 两个桶名 = 部署配置、ready(公共 `checkOwner` / `checkReady`,与发布者和 pull 的 `checkInit` 同一份)-> 授权桶 owner
+ * 与版本桶 owner 字节相同。
  * 任一不符 -> `refused`;通过返回 owner 的类别(随后与令牌类别比)。
  */
 export function checkNamespace(
@@ -200,16 +201,14 @@ export function checkNamespace(
   // MUTATION-ANCHOR: M-WK-REVOKED-NAMESPACE
   if (r.revoked) return 'refused';
   try {
-    checkInit(
-      // 撤销记录已在上一行判过(Worker 的固定拒绝应答);这里交 false,使上一行仍是唯一判定处
-      { owner: r.versionOwner, ready: r.ready, nonEmpty: true, revoked: false },
-      {
-        project: scope.project,
-        corpusClass: scope.corpusClass,
-        backend: 'cloudflare',
-        buckets: { bucket: scope.bucket, authBucket: scope.authBucket },
-      },
-    );
+    // 撤销记录已在上一行判过(Worker 的固定拒绝应答,§20.15 第 2 条的次序)
+    checkOwner(r.versionOwner, true, {
+      project: scope.project,
+      corpusClass: scope.corpusClass,
+      backend: 'cloudflare',
+      buckets: { bucket: scope.bucket, authBucket: scope.authBucket },
+    });
+    checkReady(r.ready);
   } catch {
     return 'refused';
   }

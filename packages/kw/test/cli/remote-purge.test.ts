@@ -9,7 +9,7 @@ import { cmdRemotePurge, remotePurgeFlagsOf } from '../../src/cli/remote-purge.j
 import type { PurgeAssembly } from '../../src/cli/remote-purge.js';
 import type { ValidatedConfig } from '../../src/config/types.js';
 import { canonicalJson, utf8 } from '../../src/util/hash.js';
-import { cliEnv } from '../helpers/cli-env.js';
+import { CONFIG, cliEnv } from '../helpers/cli-env.js';
 import { outcome } from '../helpers/outcome.js';
 import { RemoteMem, memPurgePort } from '../helpers/remote-mem.js';
 import { baseConfig } from '../helpers/world.js';
@@ -23,6 +23,22 @@ const cfgOf = (backend: 'local' | 'ssh' | 'cloudflare', name = 'demo'): Cfg => {
   } as unknown as Cfg;
 };
 const NOW = Date.parse('2026-06-01T08:00:00.000Z');
+/** ssh 后端的最小配置(合成主机名与目录;与 `test/kw-setup/ssh.test.ts` 同一形状)。 */
+const SSH_YAML = [
+  'version: 2',
+  'project:',
+  '  name: demo',
+  '  corpus: fixture',
+  'storage:',
+  '  backend: ssh',
+  '  ssh:',
+  '    host: store.example.invalid',
+  '    port: 2222',
+  '    user: kwpub',
+  '    dir: /srv/kw/demo',
+  '    approval_id: appr-ssh-1',
+  '',
+].join('\n');
 const flagsOf = (argv: string[]) => {
   const p = parseArgs(['remote-purge', ...argv]);
   if (p.command.cmd !== 'remote-purge') throw new Error('not remote-purge');
@@ -125,13 +141,33 @@ describe('拒绝次序(生产)', () => {
     ).toEqual({ ok: false, code: 'E_BACKEND_UNAVAILABLE', reason: 'not_wired' });
   });
 
-  it('命令入口(真配置读取):ssh 配置 -> 退出码非 0 且零输出到 stdout', async () => {
+  it('命令入口(真配置读取):local 配置 -> E_REFUSED,退出码非 0 且零输出到 stdout', async () => {
     const e = cliEnv();
-    const r = await e.run(['remote-purge', '--confirm', 'demo']);
-    // 夹具配置是 local:E_REFUSED
+    expect((await e.run(['init', '--name', 'demo', '--fixture'])).code).toBe(0);
+    const r = await e.run(['remote-purge', '--confirm', 'demo', '--config', CONFIG]);
     expect(r.code).not.toBe(0);
     expect(r.out).toBe('');
     expect(r.err).toContain('E_REFUSED');
+    expect(r.err).toContain('purge_local_backend');
+  });
+
+  it('命令入口(真配置读取):ssh 配置 -> 生产开门表拒(E_BACKEND_UNAVAILABLE),退出码非 0 且零输出到 stdout', async () => {
+    const e = cliEnv();
+    e.mem.writeFile(CONFIG, SSH_YAML, 0o600);
+    e.mem.setMode(CONFIG.slice(0, CONFIG.lastIndexOf('/')), 0o700);
+    const r = await e.run(['remote-purge', '--confirm', 'demo', '--config', CONFIG]);
+    expect(r.code).not.toBe(0);
+    expect(r.out).toBe('');
+    expect(r.err).toContain('E_BACKEND_UNAVAILABLE');
+  });
+
+  it('命令入口:配置文件不存在 -> E_CONFIG{config},先于后端判定', async () => {
+    const e = cliEnv();
+    const r = await e.run(['remote-purge', '--confirm', 'demo', '--config', CONFIG]);
+    expect(r.code).not.toBe(0);
+    expect(r.out).toBe('');
+    expect(r.err).toContain('E_CONFIG');
+    expect(r.err).not.toContain('E_REFUSED');
   });
 });
 

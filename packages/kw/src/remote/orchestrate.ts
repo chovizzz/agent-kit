@@ -116,7 +116,7 @@ function admitOf<D>(d: RemoteDeps<D>) {
     // I8 版本大小:在任何远端调用与上传之前(纯判定,零连接);后端与假件都不替这里做
     // MUTATION-ANCHOR: M-RS-I8-BEFORE-UPLOAD
     checkReleaseSize(req.rendered.files);
-    checkInit(await d.backend.init.readInit(), {
+    await checkInit(await d.backend.init.readInit(), {
       project: d.cfg.project.name,
       corpusClass: d.cfg.project.corpus,
       backend: d.backend.kind,

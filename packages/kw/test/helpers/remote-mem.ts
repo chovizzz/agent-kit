@@ -306,7 +306,8 @@ export class RemoteMem {
             owner: mem.owner,
             ready: mem.ready,
             nonEmpty: mem.objects.size > 0 || mem.doc !== null || mem.alloc !== null,
-            revoked: mem.revoked !== null,
+            // 撤销记录按需现读(与对象实现同一语义);不进 calls,归属不符时公共编排不调它
+            readRevoked: () => Promise.resolve(mem.revoked !== null),
           };
         },
       },

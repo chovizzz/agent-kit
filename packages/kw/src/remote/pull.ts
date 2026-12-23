@@ -247,15 +247,19 @@ async function pullLocked(d: PullDeps): Promise<PullResult> {
   const origin = await readOrigin(fs, d.stateDir);
   // 本机已记下撤销:不再拉(撤销记录永不删除,命名空间不会复用)
   if (origin?.revoked === true) throw revokedErr();
-  const init = await d.init.readInit();
-  if (init.revoked) {
-    // §20.13 第 8 条:pull 看到撤销记录 -> 把本机镜像来源记录标为已撤销(同一目标才标),读者随之拒读
+  try {
+    await checkInit(await d.init.readInit(), d.want);
+  } catch (e) {
+    // §20.13 第 8 条:pull 看到撤销记录(归属核对已过)-> 把本机镜像来源记录标为已撤销(同一目标才标),读者随之拒读
     // MUTATION-ANCHOR: M-RC-REVOKED-PULL
-    if (origin !== null && origin.target_id === d.source.targetId)
+    if (
+      isKwError(e, 'E_REMOTE_REVOKED') &&
+      origin !== null &&
+      origin.target_id === d.source.targetId
+    )
       await writeOrigin(fs, d.stateDir, { ...origin, revoked: true }, d.mirror.newNonce());
-    throw revokedErr();
+    throw e;
   }
-  checkInit(init, d.want);
   // MUTATION-ANCHOR: M-RS-PULL-PIN
   const view: HeadView = assertHeadShape(await d.source.readHead());
   const seq = view.history.length;

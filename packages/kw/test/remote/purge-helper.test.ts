@@ -79,9 +79,9 @@ describe('撤销记录在:会话拒绝读写(§20.13 第 8 条第 3 步)', () =>
     const b = createSshBackend({ dest: DEST, spawn: inner.spawn, env: {}, after });
     // 撤销之前同一会话可读
     expect((await b.source.readHead()).pointer).toBeNull();
-    expect((await b.init.readInit()).revoked).toBe(false);
+    expect(await (await b.init.readInit()).readRevoked()).toBe(false);
     fs.writeFile(at(REMOTE_FILES.revoked), REVOKED, 0o600);
-    expect((await b.init.readInit()).revoked).toBe(true);
+    expect(await (await b.init.readInit()).readRevoked()).toBe(true);
     // MUTATION-ANCHOR(测试侧): M-RC-REVOKED-HELPER
     expect(await codeOf(b.source.readHead())).toEqual({
       code: 'E_REMOTE_REVOKED',

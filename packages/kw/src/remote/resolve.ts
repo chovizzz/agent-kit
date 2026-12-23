@@ -5,7 +5,7 @@
  */
 import { KwError } from '../ports/errors.js';
 import type { Anchor, Key, Pointer } from '../ports/release.js';
-import type { HeadView, OwnerBuckets } from '../ports/remote.js';
+import type { HeadView, OwnerBuckets, RemoteInitView } from '../ports/remote.js';
 import { isSafeId } from '../publish/layout.js';
 import { cmpKey, keyOf, staleCheck } from '../publish/order.js';
 
@@ -208,8 +208,8 @@ export type InitWant = {
 };
 
 /**
- * 撤销记录(§20.13 第 8 条):版本端有 `revoked` -> `E_REMOTE_REVOKED`。判定先于 I9 的归属、`ready` 与分配记录完整性;
- * 只看是否存在,不解析内容(内容损坏同样拒)。
+ * 撤销记录(§20.13 第 8 条):版本端有 `revoked` -> `E_REMOTE_REVOKED`。判定在归属核对(`checkOwner`)之后、
+ * `ready` 与分配记录完整性之前(§20.13b 第 3 条);只看是否存在,不解析内容(内容损坏同样拒)。
  */
 export function assertNotRevoked(revoked: boolean): void {
   // MUTATION-ANCHOR: M-RC-REVOKED-GATE
@@ -252,18 +252,24 @@ export function checkOwner(owner: Uint8Array | null, nonEmpty: boolean, want: In
   }
 }
 
+/** I9:`ready` 缺 -> `E_STORE_CORRUPT{reason:'not_ready'}`(只有 setup 可续做)。 */
+export function checkReady(ready: boolean): void {
+  if (!ready) throw corrupt('not_ready');
+}
+
 /**
- * 发布者、`pull`、Worker 共用的命名空间核对(I9 + §20.13 第 8 条),次序:撤销记录 → 归属(`checkOwner`)→ `ready`。
- *  - 有撤销记录 -> `E_REMOTE_REVOKED`(先于其余一切);
- *  - `ready` 缺 -> `E_STORE_CORRUPT{reason:'not_ready'}`(只有 setup 可续做)。
+ * 发布者与 `pull` 共用的命名空间核对(I9 + §20.13 第 8 条),次序(§20.13b 第 3 条):
+ * 归属(`checkOwner`:类别、项目、形状、桶名)→ 撤销记录 → `ready`。
+ *  - 归属不符时不调 `readRevoked`:不属于本目标的存放端不再读别的对象;
+ *  - 有撤销记录 -> `E_REMOTE_REVOKED`(先于 `ready` 与分配记录完整性);
+ *  - `ready` 缺 -> `E_STORE_CORRUPT{reason:'not_ready'}`。
+ * Worker 用 `checkOwner` 与 `checkReady`,撤销记录按 §20.15 第 2 条自己的次序判。
  */
-export function checkInit(
-  init: { owner: Uint8Array | null; ready: boolean; nonEmpty: boolean; revoked: boolean },
-  want: InitWant,
-): void {
-  assertNotRevoked(init.revoked);
+export async function checkInit(init: RemoteInitView, want: InitWant): Promise<void> {
+  // MUTATION-ANCHOR: M-RC-REVOKED-AFTER-OWNER
   checkOwner(init.owner, init.nonEmpty, want);
-  if (!init.ready) throw corrupt('not_ready');
+  assertNotRevoked(await init.readRevoked());
+  checkReady(init.ready);
 }
 
 /**
