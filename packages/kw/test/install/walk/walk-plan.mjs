@@ -36,7 +36,11 @@ export const PLAN = Object.freeze({
       'pull',
       'status',
       'mcp',
+      'mcp-register',
+      'skill-copy',
     ]),
+    // 成员 A 容器里收尾:撤销清除(§20.13 第 8 条)。ssh 的删除端口未接线,清除步预期拒绝,前后两次读状态
+    revoke: Object.freeze(['status-remote', 'remote-purge', 'status-remote']),
   }),
   c3: Object.freeze({
     user: Object.freeze(['install', 'version', 'init']),

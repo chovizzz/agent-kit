@@ -11,3 +11,5 @@ export declare function changedSince(
   markNs: bigint,
   exclude?: readonly string[],
 ): string[];
+export declare function claudeArgvProblems(argv: readonly string[], cfg: string): string[];
+export declare function revokeProblems(id: string, rc: number, out: string, err: string): string[];

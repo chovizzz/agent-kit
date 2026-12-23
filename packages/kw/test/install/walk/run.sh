@@ -101,7 +101,7 @@ ctx_with_walk() {
   mkdir "$1" "$1/walk"
   cp "$TGZ" "$1/kw.tgz"
   cp "$HERE/walk-plan.mjs" "$HERE/walk-edit.mjs" "$HERE/walk-scan.mjs" "$HERE/gateway-stub.mjs" \
-    "$HERE/mcp-probe.mjs" "$1/walk/"
+    "$HERE/mcp-probe.mjs" "$HERE/fake-claude.sh" "$1/walk/"
 }
 
 IMG_CLIENT="$PFX-client"
@@ -415,7 +415,33 @@ c2() {
       mcp)
         grep -q "^mcp-probe: release_id=$rid_a " "$STEP_OUT" || fail "kw_index over MCP did not report $rid_a"
         ;;
+      mcp-register)
+        # 镜像里的 claude 是假件,只把参数逐行记到成员 HOME;这里核命令形状
+        "$DOCKER" exec -u 1000 "$B" cat /kwhome/kw-walk-claude.argv >"$WORK/claude-argv.txt" || fail "fake claude recorded nothing"
+        "$NODE" "$HERE/walk-scan.mjs" claudeargv --list "$WORK/claude-argv.txt" --config "$CFG" >"$LOGS/claude-argv.log" 2>&1 || {
+          show claude-argv "$LOGS/claude-argv.log"
+          fail "claude registration argv"
+        }
+        show claude-argv "$LOGS/claude-argv.log"
+        ;;
+      skill-copy)
+        "$DOCKER" exec -u 1000 "$B" cmp /kwhome/.claude/skills/kw/SKILL.md \
+          /kwhome/.npm-global/lib/node_modules/@chovizzz/kw/skill/kw/SKILL.md || fail "copied skill differs from the package"
+        say "skill copied, SKILL.md equals the package copy"
+        ;;
     esac
+  done
+
+  # 成员 A:撤销清除。之后的存放目录布局检查同时证明清除步没删任何东西
+  ids_of revoke
+  for id in $IDS; do
+    step a "$A" 1000 /kwhome "$id" -e KW_API_KEY -e KW_ENDPOINT
+    "$NODE" "$HERE/walk-scan.mjs" revoke --id "$id" --rc "$STEP_RC" --out "$STEP_OUT" --err "$STEP_ERR" \
+      >"$LOGS/revoke-$STEP_N.log" 2>&1 || {
+      show revoke "$LOGS/revoke-$STEP_N.log"
+      fail "a/$id: unexpected result"
+    }
+    show revoke "$LOGS/revoke-$STEP_N.log"
   done
 
   # 录放桩:零失配、零鉴权失败,连通检查与抽取都走过桩

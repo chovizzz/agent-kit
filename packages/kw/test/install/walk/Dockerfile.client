@@ -13,6 +13,8 @@ COPY kw.tgz /opt/kw-dist/kw.tgz
 COPY walk/ /opt/kw-walk/
 RUN chown -R root:root /opt/kw-dist /opt/kw-walk \
  && chmod 0755 /opt/kw-dist /opt/kw-walk \
- && chmod 0444 /opt/kw-dist/kw.tgz /opt/kw-walk/*
+ && chmod 0444 /opt/kw-dist/kw.tgz /opt/kw-walk/* \
+ && cp /opt/kw-walk/fake-claude.sh /usr/local/bin/claude \
+ && chmod 0555 /usr/local/bin/claude
 USER 1000:1000
 CMD ["tail", "-f", "/dev/null"]
