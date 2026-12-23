@@ -57,7 +57,7 @@ egress:
 model:
   adapter: gateway
   endpoint_env: KW_ENDPOINT
-  api_key_env: KW_API_KEY
+  api_key_env: '' # TODO: 放访问凭据的环境变量名(缺省名见 SETUP-gateway.md)
   account: '' # TODO: 你在自己端点上的账号标识(非密)
   models:
     extract: '' # TODO: 你的端点提供的模型名

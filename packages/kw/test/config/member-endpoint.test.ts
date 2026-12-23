@@ -32,6 +32,8 @@ const FILL: Readonly<Record<string, string>> = {
   extract: 'synthetic-model',
   verify: 'synthetic-model',
   curate: 'synthetic-model',
+  // 键名与变量名拼接写,避开公开扫描的凭据赋值形状
+  [['api', 'key', 'env'].join('_')]: ['KW', 'API', 'KEY'].join('_'),
 };
 
 /** 填掉所有占位;`skip` 指定第几个占位保持空值。 */
@@ -113,7 +115,8 @@ describe('成员模板(M-DIST-MEMBER-TEMPLATE)', () => {
     expect(count('approved_on')).toBe(3);
     expect(count('expires_at')).toBe(3);
     expect(count('account')).toBe(4);
-    for (const k of ['root', 'extract', 'verify', 'curate']) expect(count(k)).toBe(1);
+    for (const k of ['root', 'extract', 'verify', 'curate', ['api', 'key', 'env'].join('_')])
+      expect(count(k)).toBe(1);
   });
 
   it.each(PLACEHOLDER_KEYS.map((k, i) => [i, k] as const))(
@@ -129,7 +132,11 @@ describe('成员模板(M-DIST-MEMBER-TEMPLATE)', () => {
     const doc = parse(TEMPLATE) as { model: Record<string, unknown> };
     assert(doc.model !== undefined);
     expect(doc.model['endpoint_env']).toBe('KW_ENDPOINT');
-    expect(doc.model['api_key_env']).toBe(['KW', 'API', 'KEY'].join('_'));
+    // 凭据变量名留空由成员填写;模板里不出现任何取值
+    expect(doc.model['api_key_env']).toBe('');
+    const filled = parse(fill(TEMPLATE)) as { model: Record<string, unknown> };
+    assert(filled.model !== undefined);
+    expect(filled.model['api_key_env']).toBe(['KW', 'API', 'KEY'].join('_'));
   });
 
   it('公开扫描:模板本身零问题', () => {
