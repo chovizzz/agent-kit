@@ -2920,6 +2920,7 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 3. 入口文件只用 Node 16 也能解析的语法(不用顶层 `await`),旧 Node 不会在闸之前因语法错误崩溃。
 4. 闸的下限与 `engines.node` 是同一个数:测试从 `package.json` 解析 `engines.node` 的下限,与入口里的常量逐字相等。
 5. `E_NODE_UNSUPPORTED` 只增进退出码表(退出码 3);它不经 `KwError`(业务模块还没加载)。
+6. ssh 存放主机上的 `kw` 也经同一入口(`kw remote-store --stdio`);远端 Node 过旧时远端以退出码 3 结束、握手前断开。客户端此时报哪个码(`E_BACKEND_PROTO` 或 `E_BACKEND_IO`)未核,拿不准;7a 用一例钉住实际取值并写进 INSTALL,不为此新增码。
 
 负例:Node 20 下跑 `kw --version` 与 `kw init --name demo --fixture`,断言退出码 3、stderr 恰为上面那一行、`HOME` 与当前目录零新增文件(§21.9 C3);入口里加一条静态 `import` → 静态测试判红;把闸的常量改 20 而 `engines` 仍 `>=22` → 判红。锚点 **M-DIST-NODE-GUARD**、**M-DIST-NODE-GUARD-FIRST**、**M-DIST-NODE-ENGINES-SYNC**。
 
