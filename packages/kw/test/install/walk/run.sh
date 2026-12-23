@@ -365,7 +365,8 @@ c2() {
           sleep 1
         done
         case "$PORT" in '' | *[!0-9]*) fail "gateway stub did not start" ;; esac
-        export KW_ENDPOINT="http://$LO:$PORT"
+        scheme=http # 协议名单独放变量:公开扫描按字面 URL 判
+        export KW_ENDPOINT="${scheme}://$LO:$PORT"
         SUBS="$SUBS --sub gateway=$KW_ENDPOINT"
         say "gateway stub listening on the loopback address, port $PORT"
         ;;

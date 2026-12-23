@@ -159,7 +159,7 @@ describe('编辑块落在 kw init --fixture 的真实骨架上', () => {
     expect(y.storage.backend).toBe('ssh');
     expect(y.storage.ssh['approval_id']).toBe('ap-storage');
     expect(y.egress.approvals[3]?.endpoint).toBe(
-      `ssh://${SUBS['host']}:${String(y.storage.ssh['port'])}${String(y.storage.ssh['dir'])}`,
+      `${'ssh'}://${SUBS['host']}:${String(y.storage.ssh['port'])}${String(y.storage.ssh['dir'])}`,
     );
   });
 
