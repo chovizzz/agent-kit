@@ -60,6 +60,7 @@ import { EXTRACT_PROMPT_VERSION, extractPromptCfgOf } from '../model/extract.js'
 import { JUDGE_PROMPT_VERSION } from '../model/judge.js';
 import { cmdMcp } from './mcp.js';
 import { runRemoteStoreMain } from './remote-store.js';
+import { cmdRemotePurge, remotePurgeFlagsOf } from './remote-purge.js';
 import { cmdSetup } from './setup.js';
 import { loadConfig, readConfig, statusOf } from './status.js';
 
@@ -396,6 +397,15 @@ export async function runCli(argv: readonly string[], host: CliHost): Promise<nu
         // 旗标先于读配置(§20.13a A:缺 / 非法 -> E_CONFIG{publish_usage},零读写)
         const flags = publishFlagsOf(c.flags);
         return await cmdPublish(await loadConfig(host, p.config), flags);
+      }
+      case 'remote-purge': {
+        // 旗标先于读配置;清除不读语料,真语料配置同样可用(不经 loadConfig 的 cli_not_wired)
+        const flags = remotePurgeFlagsOf(c);
+        const { cfg } = await readConfig(host, p.config);
+        return await cmdRemotePurge(cfg, flags, {
+          clock: host.clock,
+          emit: (f) => emit(host, p.json, f),
+        });
       }
       case 'mcp':
         return await cmdMcp(host, await loadConfig(host, p.config), c.release);

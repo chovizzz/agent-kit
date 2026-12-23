@@ -20,6 +20,11 @@ export type Command =
    * `kw publish`(CONTRACT §20.13 第 2 条 / §20.13a A):七个旗标,解析层只收值;缺 / 非法由 `cli/publish.ts` 在读配置之前判定。
    */
   | { cmd: 'publish'; flags: Readonly<Record<string, string | undefined>> }
+  /**
+   * `kw remote-purge --confirm <项目名> [--writers-stopped]`(CONTRACT §20.13 第 8 条):解析层只收值;
+   * `--confirm` 缺失由 `cli/remote-purge.ts` 在读配置之前判定。
+   */
+  | { cmd: 'remote-purge'; confirm: string | undefined; writersStopped: boolean }
   | { cmd: 'mcp'; release: string | undefined }
   | {
       cmd: 'eval';
@@ -258,6 +263,16 @@ export function parseArgs(argv: readonly string[]): Parsed {
         out[n] = typeof x === 'string' ? x : undefined;
       }
       return done({ cmd: 'publish', flags: out });
+    }
+    case 'remote-purge': {
+      take('--confirm', true);
+      take('--writers-stopped', false);
+      const confirm = flags.get('--confirm');
+      return done({
+        cmd: 'remote-purge',
+        confirm: typeof confirm === 'string' ? confirm : undefined,
+        writersStopped: flags.has('--writers-stopped'),
+      });
     }
     case 'setup': {
       const target = rest.shift();

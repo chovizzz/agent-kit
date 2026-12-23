@@ -132,4 +132,9 @@ export type StoreEnv = {
   sleep: (ms: number) => Promise<void>;
   newNonce: () => string;
   lockTimeoutMs?: number;
+  /**
+   * 取得存储锁之后、交还调用方之前在锁内执行的核对(ssh 远端助手用:§20.13 第 8 条「同一把锁内先核撤销记录、再写」)。
+   * 抛错 -> 先释放锁再抛原错误,调用方一个字节都没写。`local` 不传(行为不变)。
+   */
+  lockedCheck?: () => Promise<void>;
 };

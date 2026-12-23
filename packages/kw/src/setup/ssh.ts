@@ -5,6 +5,7 @@
  *  - 远端操作全部经远端助手的帧协议(不拼 shell 片段);资源管理不传语料字节,不要求 `storage` 审批(§20.9)。
  *  - I9 固定次序:目录 → `owner`(以「不存在」条件认领)→ 分配记录 → `ready`,每步可在崩溃后续做。
  *  - `owner.corpus_class` 按 `project.corpus` 写入,写后不可改;已有 `owner` 属别的项目 / 别的类别 → `conflict`,零写。
+ *  - 目录有撤销记录(§20.13 第 8 条)→ `conflict{revoked}`,零写:已撤销的命名空间不复用、不续做(远端助手同样拒写)。
  */
 import { parseStrictYaml } from '../config/yaml.js';
 import { readSmallFile } from '../fs/util.js';
@@ -93,6 +94,7 @@ function stepReason(e: unknown): StepError {
     if (e.code === 'E_BACKEND_IO') return new StepError('connect');
     if (e.code === 'E_BACKEND_PROTO') return new StepError('remote_kw');
     if (e.code === 'E_BACKEND_UNAVAILABLE') return new StepError('nested_dir');
+    if (e.code === 'E_REMOTE_REVOKED') return new StepError('revoked');
     if (e.code.startsWith('E_PATH_') || e.code === 'E_CONFIG') return new StepError('dir_unsafe');
     return new StepError('remote_refused');
   }
@@ -194,7 +196,7 @@ export function sshSteps(d: SshSetupDeps): { steps: SetupStep[]; close(): void }
       id: 'ssh.owner',
       anchor: `${DOC}ssh-owner`,
       manual: manual([
-        'storage.ssh.dir belongs to another project or corpus class, or is not empty',
+        'storage.ssh.dir belongs to another project or corpus class, is not empty, or was revoked',
         'use a new empty directory for this project and corpus class',
       ]),
       check: () =>
@@ -205,7 +207,12 @@ export function sshSteps(d: SshSetupDeps): { steps: SetupStep[]; close(): void }
             return init.nonEmpty
               ? { state: 'conflict', reason: 'not_owned' }
               : { state: 'missing' };
-          return ownerVerdict(init.owner, await ownerBytes());
+          // 次序与 checkInit 相同(§20.17 第 3 条):归属先于撤销记录
+          const verdict = ownerVerdict(init.owner, await ownerBytes());
+          // MUTATION-ANCHOR: M-SETUP-SSH-REVOKED
+          if (verdict.state === 'done' && init.revoked)
+            return { state: 'conflict', reason: 'revoked' };
+          return verdict;
         }),
       // MUTATION-ANCHOR: M-SETUP-SSH-OWNER-FIRST
       apply: apply(async () => void (await (await remote()).put('owner', await ownerBytes()))),

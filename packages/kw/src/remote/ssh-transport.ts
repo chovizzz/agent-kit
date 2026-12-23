@@ -448,12 +448,12 @@ export type SshDiag = RepairReport;
 type CondRef = { session: Session; id: string };
 type ProofMeta = { session: Session; id: string; anchor: Anchor; targetId: string };
 
-const asBool = (v: unknown): boolean => {
+export const asBool = (v: unknown): boolean => {
   if (typeof v !== 'boolean') throw proto('response_shape');
   return v;
 };
 
-function parseJson(b: Uint8Array): unknown {
+export function parseJson(b: Uint8Array): unknown {
   try {
     return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(b));
   } catch {
@@ -482,7 +482,7 @@ function parseRepair(b: Uint8Array): RepairReport {
 }
 
 /** 把会话层错误换成端口错误:传输失败 → 其 KwError(`E_BACKEND_IO` / `E_BACKEND_PROTO`)。 */
-const portError = (e: unknown): unknown => (e instanceof TransportError ? e.kw : e);
+export const portError = (e: unknown): unknown => (e instanceof TransportError ? e.kw : e);
 
 /**
  * ssh 后端的全部端口(一个实例 = 一个本机进程的视角)。会话惰性建立;断开后下一次调用建新会话(新握手)。
@@ -701,10 +701,13 @@ export function createSshBackend(
       async readInit() {
         const { r } = await call('init_read', {});
         const owner = asBool(r.header['owner']);
+        // 撤销记录随同一次 init_read 应答带回(不另加往返);形状在这里就核
+        const revoked = asBool(r.header['revoked']);
         return {
           owner: owner ? r.payload : null,
           ready: asBool(r.header['ready']),
           nonEmpty: asBool(r.header['non_empty']),
+          readRevoked: () => Promise.resolve(revoked),
         };
       },
     },
@@ -766,6 +769,7 @@ export type SshSetupClient = {
     ready: boolean;
     alloc: boolean;
     nonEmpty: boolean;
+    revoked: boolean;
   }>;
   put(name: SetupRecord, bytes: Uint8Array): Promise<'created' | 'same' | 'present'>;
   close(): void;
@@ -820,6 +824,7 @@ export function createSshSetupClient(d: SshBackendDeps): SshSetupClient {
         ready: asBool(r.header['ready']),
         alloc: asBool(r.header['alloc']),
         nonEmpty: asBool(r.header['non_empty']),
+        revoked: asBool(r.header['revoked']),
       };
     },
     async put(name, bytes) {

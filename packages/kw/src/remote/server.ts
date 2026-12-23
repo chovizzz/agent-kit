@@ -8,6 +8,8 @@
  *    不合 → 错误应答后断开,零写。
  *  - 条件令牌、证明只在本会话内有效(逻辑 id → 本进程对象);新会话无法复用旧证明(FM12)。
  *  - 应答只带封闭码与 reason 枚举、摘要与计数;不回显路径、主机、账号、内容。
+ *  - 撤销记录(§20.13 第 8 条):目录里有 `revoked` 时,除握手、`init_read` 与撤销清除操作外一律 `E_REMOTE_REVOKED`;
+ *    写入者在取得存储锁之后、写之前在锁内再核一次;清除持同一把锁写撤销记录、删除与列举,故锁内看不到迟到的写。
  */
 import { readSmallFile, writeNewFile } from '../fs/util.js';
 import { PathGuard } from '../paths/guard.js';
@@ -22,6 +24,7 @@ import { layout } from '../publish/layout.js';
 import { createLocalPublishTarget } from '../publish/local-target.js';
 import { parseReleaseJson } from '../publish/release-json.js';
 import { acquireStoreLock } from '../publish/store.js';
+import { removeTree } from '../publish/tmp.js';
 import type { RepairReport, VerifiedRelease } from '../publish/types.js';
 import { PostLinearizationError } from '../publish/types.js';
 import { canonicalJson, sha256Hex, utf8 } from '../util/hash.js';
@@ -49,7 +52,26 @@ export const REMOTE_FILES = Object.freeze({
   owner: 'owner',
   ready: 'ready',
   alloc: 'alloc.json',
+  /** 撤销记录(§20.13 第 8 条):只由撤销清除以「不存在」条件创建,永不删除。 */
+  revoked: 'revoked',
 });
+/** `owner` 记录里的 `proto`:I9 记录形状的版本,恒为 1(与帧协议版本 `PROTO` 无关)。 */
+const OWNER_PROTO = 1;
+/** 撤销清除读取 `owner` / `revoked` 的上限(两者都只由本协议以 ≤ 4096 字节的体写入)。 */
+const PURGE_RECORD_BYTES = 4096;
+/** 清除后目录里允许留下的名字(另有清除自己持有的锁文件)。 */
+const PURGE_KEEP: ReadonlySet<string> = new Set([REMOTE_FILES.owner, REMOTE_FILES.revoked]);
+/** 撤销记录在时仍放行的操作:握手、归属读取与撤销清除本身。 */
+const REVOKED_EXEMPT: ReadonlySet<string> = new Set([
+  'hello',
+  'init_read',
+  'setup_mkdir',
+  'purge_records',
+  'purge_revoke',
+  'purge_delete',
+  'purge_list',
+]);
+const ISO_MS = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 /** `setup` 写入的固定内容:分配记录初值与 `ready`。 */
 export const ALLOC_INITIAL = canonicalJson({ v: 1, generation_last: 0, revisions: {} });
 export const READY_RECORD = canonicalJson({ v: 1 });
@@ -217,7 +239,7 @@ function checkSetupBody(name: SetupRecord, body: Uint8Array): void {
     Array.isArray(o) ||
     Object.keys(o).sort().join(',') !== 'corpus_class,project,proto,v' ||
     o['v'] !== 1 ||
-    o['proto'] !== PROTO ||
+    o['proto'] !== OWNER_PROTO ||
     typeof o['project'] !== 'string' ||
     !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(o['project']) ||
     (o['corpus_class'] !== 'fixture' && o['corpus_class'] !== 'real') ||
@@ -338,7 +360,10 @@ export async function serveRemoteStore(io: RemoteStoreIo, d: RemoteStoreDeps): P
   let staging: Staging | null = null;
   let staged: { release: ReleaseJson; rendered: RenderedRelease } | null = null;
 
-  const storeEnv = {
+  /** 撤销记录是否在(只看存在,不解析)。 */
+  const revokedNow = (): Promise<boolean> => exists(d.fs, `${dir}/${REMOTE_FILES.revoked}`);
+  /** 撤销清除用的存储环境:同一把锁,锁内不做撤销核对(清除正是在撤销之后执行)。 */
+  const purgeEnv = {
     fs: d.fs,
     clock: d.clock,
     host: d.host,
@@ -347,8 +372,50 @@ export async function serveRemoteStore(io: RemoteStoreIo, d: RemoteStoreDeps): P
     sleep: d.sleep,
     newNonce: d.newNonce,
   };
+  /** 写入者的存储环境:取得存储锁之后、写之前先核撤销记录(§20.13 第 8 条第 3 步)。 */
+  const storeEnv = {
+    ...purgeEnv,
+    lockedCheck: async (): Promise<void> => {
+      // MUTATION-ANCHOR: M-RC-REVOKED-LOCKED
+      if (await revokedNow()) throw err('E_REMOTE_REVOKED');
+    },
+  };
   const openTarget = (): PublishTarget<RepairReport> =>
     createLocalPublishTarget({ ...storeEnv, root: dir });
+  /** 撤销清除读 `owner` / `revoked`:缺失 -> null;不是普通文件、超限或不是 UTF-8 -> `E_STORE_CORRUPT{record_shape}`。 */
+  const purgeRecord = async (name: string): Promise<string | null> => {
+    let b: Uint8Array | null;
+    try {
+      b = await readSmallFile(d.fs, `${dir}/${name}`, PURGE_RECORD_BYTES);
+    } catch {
+      throw err('E_STORE_CORRUPT', 'record_shape');
+    }
+    if (b === null) return null;
+    try {
+      return new TextDecoder('utf-8', { fatal: true }).decode(b);
+    } catch {
+      throw err('E_STORE_CORRUPT', 'record_shape');
+    }
+  };
+  /** 持存储锁(不做撤销核对)执行;清除的写、删、列举都经这里。 */
+  const underPurgeLock = async <T>(f: () => Promise<T>): Promise<T> => {
+    const lock = await acquireStoreLock({ ...purgeEnv, root: dir });
+    try {
+      return await f();
+    } finally {
+      await lock.release();
+    }
+  };
+  const topNames = async (): Promise<string[]> => {
+    const dh = await d.fs.opendir(dir);
+    try {
+      return (await dh.readdir()).map((e) => e.name);
+    } finally {
+      await dh.close();
+    }
+  };
+  /** 清除后允许留下的名字:owner、revoked 与清除此刻持有的锁文件。 */
+  const kept = (n: string): boolean => PURGE_KEEP.has(n) || n === '.lock';
   const clearStage = (): void => {
     staging = null;
     staged = null;
@@ -427,6 +494,15 @@ export async function serveRemoteStore(io: RemoteStoreIo, d: RemoteStoreDeps): P
 
   async function handle(r: Request): Promise<void> {
     const id = r.id;
+    // 撤销记录在:除握手、归属读取与清除外一律拒(读也拒);暂存清空
+    // MUTATION-ANCHOR: M-RC-REVOKED-HELPER
+    if (!REVOKED_EXEMPT.has(r.op) && (await revokedNow())) {
+      if (state === 'staging' || state === 'staged' || state === 'written') {
+        clearStage();
+        state = 'open';
+      }
+      throw err('E_REMOTE_REVOKED');
+    }
     switch (r.op) {
       case 'hello': {
         // MUTATION-ANCHOR: M-SSH-PROTO
@@ -473,9 +549,10 @@ export async function serveRemoteStore(io: RemoteStoreIo, d: RemoteStoreDeps): P
         }
         // 与 setup_put 同一口径:认领中途崩溃留下的 owner 临时文件不算「非空」(否则重跑永远冲突)
         const nonEmpty = names.some((n) => n !== REMOTE_FILES.owner && !isOwnerTmp(n));
+        const revoked = names.includes(REMOTE_FILES.revoked);
         await writeOk(
           id,
-          { owner: owner !== null, ready, alloc, non_empty: nonEmpty },
+          { owner: owner !== null, ready, alloc, non_empty: nonEmpty, revoked },
           owner ?? undefined,
         );
         return;
@@ -710,7 +787,18 @@ export async function serveRemoteStore(io: RemoteStoreIo, d: RemoteStoreDeps): P
         if (r.name === 'ready' && !(await exists(d.fs, `${dir}/${REMOTE_FILES.alloc}`)))
           throw err('E_STATE_CORRUPT', 'alloc_missing');
         const name = REMOTE_FILES[r.name];
-        const created = await createIfAbsent(d, dir, name, r.body);
+        // 分配记录与 ready 在存储锁内写(锁内先核撤销记录);owner 只在目录无 owner 时才可能新建,清除要求 owner 在
+        const created =
+          r.name === 'owner'
+            ? await createIfAbsent(d, dir, name, r.body)
+            : await (async () => {
+                const lock = await acquireStoreLock({ ...storeEnv, root: dir });
+                try {
+                  return await createIfAbsent(d, dir, name, r.body);
+                } finally {
+                  await lock.release();
+                }
+              })();
         let result: 'created' | 'same' | 'present' = 'created';
         if (!created) {
           const cur = await readSmallFile(d.fs, `${dir}/${name}`, WIRE_LIMITS.recordBytes);
@@ -720,6 +808,61 @@ export async function serveRemoteStore(io: RemoteStoreIo, d: RemoteStoreDeps): P
           result = same ? 'same' : 'present';
         }
         await writeOk(id, { result });
+        return;
+      }
+      case 'purge_records': {
+        const owner = await purgeRecord(REMOTE_FILES.owner);
+        const revoked = await purgeRecord(REMOTE_FILES.revoked);
+        await writeOk(
+          id,
+          { owner: owner !== null, revoked: revoked !== null },
+          utf8(canonicalJson({ owner, revoked })),
+        );
+        return;
+      }
+      case 'purge_revoke': {
+        const project = parseRevokedBody(r.body);
+        const owner = await purgeRecord(REMOTE_FILES.owner);
+        if (owner === null) throw err('E_STORE_CORRUPT', 'not_initialized');
+        let ownerProject: unknown;
+        try {
+          ownerProject = (JSON.parse(owner) as Record<string, unknown>)['project'];
+        } catch {
+          throw err('E_STORE_CORRUPT', 'owner_shape');
+        }
+        if (ownerProject !== project) throw err('E_STORE_CORRUPT', 'not_owned');
+        const created = await underPurgeLock(() =>
+          createIfAbsent(d, dir, REMOTE_FILES.revoked, r.body),
+        );
+        await writeOk(id, { result: created ? 'created' : 'present' });
+        return;
+      }
+      case 'purge_delete': {
+        const deleted = await underPurgeLock(async () => {
+          // 删除只在撤销记录写成之后(§20.13 第 8 条固定次序);锁内核
+          // MUTATION-ANCHOR: M-RC-PURGE-ORDER-SSH
+          if (!(await revokedNow())) throw err('E_INTERNAL', 'purge_order');
+          let n = 0;
+          for (const name of await topNames()) {
+            if (kept(name)) continue;
+            try {
+              await removeTree(d.fs, `${dir}/${name}`);
+              n++;
+            } catch (e) {
+              if (!(e instanceof FsNotFoundError)) throw e;
+            }
+          }
+          await d.fs.fsyncDir(dir);
+          return n;
+        });
+        await writeOk(id, { deleted });
+        return;
+      }
+      case 'purge_list': {
+        const residue = await underPurgeLock(
+          async () => (await topNames()).filter((n) => !kept(n)).length,
+        );
+        await writeOk(id, { residue });
         return;
       }
     }
@@ -817,5 +960,41 @@ export async function serveRemoteStore(io: RemoteStoreIo, d: RemoteStoreDeps): P
 
 /** 远端目录初始化的文件内容(测试夹具与 setup 共用同一份字节)。 */
 export function ownerRecord(project: string, corpusClass: 'fixture' | 'real'): Uint8Array {
-  return utf8(canonicalJson({ v: 1, project, proto: PROTO, corpus_class: corpusClass }));
+  return utf8(canonicalJson({ v: 1, project, proto: OWNER_PROTO, corpus_class: corpusClass }));
+}
+
+/** 撤销记录的字节(§20.13 第 8 条 `{v:1, project, at}`,规范 JSON;清除端与测试夹具共用)。 */
+export function revokedRecord(project: string, at: string): Uint8Array {
+  return utf8(canonicalJson({ v: 1, project, at }));
+}
+
+/**
+ * `purge_revoke` 的体(远端自校验):规范 JSON `{at, project, v:1}`,`at` 是 `toISOString` 形态,`project` 同 owner 文法。
+ * 不合 -> `E_INTERNAL{reason:'revoked_shape'}`(零写)。返回项目名。
+ */
+function parseRevokedBody(body: Uint8Array): string {
+  const bad = (): KwError => err('E_INTERNAL', 'revoked_shape');
+  let text: string;
+  let o: Record<string, unknown>;
+  try {
+    text = new TextDecoder('utf-8', { fatal: true }).decode(body);
+    o = JSON.parse(text) as Record<string, unknown>;
+  } catch {
+    throw bad();
+  }
+  if (
+    typeof o !== 'object' ||
+    o === null ||
+    Array.isArray(o) ||
+    Object.keys(o).sort().join(',') !== 'at,project,v' ||
+    o['v'] !== 1 ||
+    typeof o['project'] !== 'string' ||
+    !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(o['project']) ||
+    typeof o['at'] !== 'string' ||
+    !ISO_MS.test(o['at']) ||
+    new Date(o['at']).toISOString() !== o['at'] ||
+    canonicalJson(o) !== text
+  )
+    throw bad();
+  return o['project'];
 }

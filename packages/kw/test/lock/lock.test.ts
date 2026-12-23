@@ -133,6 +133,41 @@ describe('OwnedLock(§0)', () => {
   });
 });
 
+describe('写锁临时文件失败', () => {
+  // MUTATION-ANCHOR(测试侧): M-LOCK-TMP-CLEANUP
+  it.each(['write', 'fsync'])('%s 失败:抛原错误,锁未取得,不留临时文件;再取照常', async (op) => {
+    const e = env();
+    let armed = true;
+    const fs = new Proxy(e.mem, {
+      get(t, k) {
+        const v = Reflect.get(t, k) as unknown;
+        if (typeof v !== 'function') return v;
+        return (...a: unknown[]) => {
+          if (armed && k === op) {
+            armed = false;
+            return Promise.reject(new Error('injected'));
+          }
+          return (v as (...x: unknown[]) => unknown).apply(t, a);
+        };
+      },
+    });
+    await expect(acquireOwnedLock(e.mk({ pid: 10, fs }))).rejects.toThrow('injected');
+    expect(e.mem.list('/s')).toEqual([]);
+    const h = await acquireOwnedLock(e.mk({ pid: 11 }));
+    expect(e.mem.list('/s')).toEqual(['.lock']);
+    await h.release();
+  });
+  it('临时文件名已被占用(create_excl 失败):抛错,不删那个不是自己建的文件', async () => {
+    const e = env();
+    e.mem.writeFile('/s/.lock.tmp-n1', 'other');
+    await expect(acquireOwnedLock(e.mk({ pid: 10 }))).rejects.toThrow();
+    // 先断言文件还在:被删时红在断言上,而不是读取抛错
+    expect(e.mem.exists('/s/.lock.tmp-n1')).toBe(true);
+    expect(e.mem.readText('/s/.lock.tmp-n1')).toBe('other');
+    expect(e.mem.exists('/s/.lock')).toBe(false);
+  });
+});
+
 describe('回收目录被占用时不空转', () => {
   it('陈旧锁 + 已有 .reclaim 目录:受总超时约束,抛 E_LOCK_TIMEOUT', async () => {
     const e = env();

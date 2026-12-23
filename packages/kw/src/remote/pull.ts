@@ -79,7 +79,12 @@ export type MirrorOrigin = {
   remote_commit_seq: number;
   installed: Anchor | null;
   previous: Anchor | null;
+  /** 6r2(§20.13 第 8 条):`pull` 见过远端撤销记录。键只在为真时出现;此后读者拒读、`pull` 拒拉。 */
+  revoked?: true;
 };
+
+const ORIGIN_KEYS = 'corpus_class,installed,previous,remote_commit_seq,target_id,v';
+const revokedErr = (): KwError => new KwError('E_REMOTE_REVOKED');
 
 export const originPath = (stateDir: string): string => `${stateDir}/mirror-origin.json`;
 
@@ -106,9 +111,10 @@ export async function readOrigin(fs: FsPort, stateDir: string): Promise<MirrorOr
       string,
       unknown
     >;
+    const keys = Object.keys(o).filter((k) => k !== 'revoked');
     if (
-      Object.keys(o).sort().join(',') !==
-        'corpus_class,installed,previous,remote_commit_seq,target_id,v' ||
+      keys.sort().join(',') !== ORIGIN_KEYS ||
+      (Object.hasOwn(o, 'revoked') && o['revoked'] !== true) ||
       o['v'] !== 1 ||
       typeof o['target_id'] !== 'string' ||
       (o['corpus_class'] !== 'fixture' && o['corpus_class'] !== 'real') ||
@@ -124,6 +130,7 @@ export async function readOrigin(fs: FsPort, stateDir: string): Promise<MirrorOr
       remote_commit_seq: o['remote_commit_seq'] as number,
       installed: parseAnchorOrNull(o['installed']),
       previous: parseAnchorOrNull(o['previous']),
+      ...(o['revoked'] === true ? { revoked: true as const } : {}),
     };
   } catch {
     throw corrupt('mirror_origin');
@@ -237,13 +244,27 @@ export async function pullMirror(d: PullDeps, o: { lockHeld?: boolean } = {}): P
 
 async function pullLocked(d: PullDeps): Promise<PullResult> {
   const fs = d.mirror.fs;
-  checkInit(await d.init.readInit(), d.want);
+  const origin = await readOrigin(fs, d.stateDir);
+  // 本机已记下撤销:不再拉(撤销记录永不删除,命名空间不会复用)
+  if (origin?.revoked === true) throw revokedErr();
+  try {
+    await checkInit(await d.init.readInit(), d.want);
+  } catch (e) {
+    // §20.13 第 8 条:pull 看到撤销记录(归属核对已过)-> 把本机镜像来源记录标为已撤销(同一目标才标),读者随之拒读
+    // MUTATION-ANCHOR: M-RC-REVOKED-PULL
+    if (
+      isKwError(e, 'E_REMOTE_REVOKED') &&
+      origin !== null &&
+      origin.target_id === d.source.targetId
+    )
+      await writeOrigin(fs, d.stateDir, { ...origin, revoked: true }, d.mirror.newNonce());
+    throw e;
+  }
   // MUTATION-ANCHOR: M-RS-PULL-PIN
   const view: HeadView = assertHeadShape(await d.source.readHead());
   const seq = view.history.length;
   const remote = view.pointer === null ? null : anchorOf(view.pointer);
 
-  const origin = await readOrigin(fs, d.stateDir);
   const local = createLocalPublishTarget(d.mirror);
   const localHead = await local.pointer.read();
   const l = layout(d.mirror.root);
@@ -351,12 +372,15 @@ export type MirrorCheck = {
 
 /**
  * 镜像来源核对(`createMirrorReader` 与 `kw status` 共用,只读、不取锁):来源记录的目标身份须等于本后端,
- * 本机指针元组须是记录里的 `installed` 或 `previous`。
+ * 来源记录未标撤销(否则 `E_REMOTE_REVOKED`),本机指针元组须是记录里的 `installed` 或 `previous`。
  */
 export async function assertMirrorOrigin(d: MirrorCheck): Promise<void> {
   const origin = await readOrigin(d.fs, d.stateDir);
   // MUTATION-ANCHOR: M-RS-MIRROR-ORIGIN
   if (origin === null || origin.target_id !== d.targetId) throw corrupt('mirror_foreign');
+  // §20.13 第 8 条:pull 见过撤销记录的镜像拒读
+  // MUTATION-ANCHOR: M-RC-REVOKED-MIRROR
+  if (origin.revoked === true) throw revokedErr();
   const ptr = (await createLocalPublishTarget(d.mirror).pointer.read()).pointer;
   if (
     ptr !== null &&
