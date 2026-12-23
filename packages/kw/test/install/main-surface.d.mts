@@ -11,3 +11,4 @@ export declare function mainDiffProblems(input: {
   ciHead?: string;
 }): string[];
 export declare function mainUntouchedViolations(relDir: string, text: string): string[];
+export declare function workflowMainViolations(text: string): string[];

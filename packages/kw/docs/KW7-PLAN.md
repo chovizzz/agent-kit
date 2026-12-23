@@ -56,5 +56,6 @@
 ## 5. 未决
 
 - 7c 是否在 `ci.yml` 加一个「kw 打包门禁 dry-run」的独立 job(每个 PR 证明能打包)。加的话只新增 job,不改 `ci.yml` 既有步骤(§21.3)。
+  - 已定(M4,2026-12-23):加。7c 在 `ci.yml` 末尾新增 job `kw-pack-dry-run`,不进分支保护的必需检查。
 - `bundleDependencies` 在 pnpm 工作区下能否直接打进实体文件,7a 开工先核(§21.1 第 2 条给了替代做法)。
 - C5(macOS 隔离 `HOME`)不纳入放行证据;是否作为可选项另定。

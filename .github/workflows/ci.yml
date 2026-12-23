@@ -187,3 +187,42 @@ jobs:
       # A11:精确版本、lockfile 入库、audit(需要网络,失败即 4 => 步骤失败)、许可证清单
       - name: A11 supply chain
         run: ops/accept-p0.sh --only A11
+
+  # kw 打包演练(KW7 7c,packages/kw/docs/CONTRACT.md §21.2):每个 PR 证明 kw 能打包并通过打包门禁与发布核对,
+  # `npm publish` 只走 --dry-run(无凭据、不发布)。不进分支保护的必需检查;只新增本 job,不改上面任何既有步骤(§21.3)。
+  kw-pack-dry-run:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@a7487c7e89a18df4991f7f222e4898a00d66ddda # v4.1.0
+
+      - name: Setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install (frozen lockfile, no lifecycle scripts)
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: kw build
+        run: pnpm --filter @chovizzz/kw run build
+
+      - name: kw pack, gate and publish dry-run
+        run: |
+          PACK_DIR="$(mktemp -d "${RUNNER_TEMP}/kw-pack.XXXXXX")"
+          (cd packages/kw && npm pack --ignore-scripts --pack-destination "$PACK_DIR")
+          test "$(ls -A "$PACK_DIR" | wc -l)" -eq 1
+          KW_TGZ="$(ls "$PACK_DIR"/*.tgz)"
+          KW_TGZ_SHA256="$(sha256sum "$KW_TGZ" | cut -d ' ' -f 1)"
+          test "${#KW_TGZ_SHA256}" -eq 64
+          node packages/kw/scripts/pack-check.mjs --tgz "$KW_TGZ" --sha256 "$KW_TGZ_SHA256"
+          KW_TAG="kw-v$(node -p "require('./packages/kw/package.json').version")"
+          node packages/kw/scripts/check-kw-publish.mjs tgz --tgz "$KW_TGZ" --sha256 "$KW_TGZ_SHA256" --tag "$KW_TAG"
+          cd packages/kw && npm publish "$KW_TGZ" --dry-run --access public --ignore-scripts --tag rc
