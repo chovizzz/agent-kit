@@ -2,6 +2,7 @@
  * ssh 后端的 `PurgePort`(§20.13 第 8 条,6r2):经帧协议的四个 `purge_*` 操作,由远端助手持存储锁执行写撤销记录、
  * 删除与列举;写入者在同一把锁内先核撤销记录(`server.ts`),故停写方式为 `locked`。ssh 没有查询令牌,第 1 步为空操作。
  * 只许 `cli/remote-purge.ts` 导入(依赖闸)。
+ * 一个实例只起一个会话(§20.19 第 2 条):会话断开后的调用报 `E_BACKEND_IO{closed}`,不重连;重跑由命令从头做。
  */
 import { KwError } from '../ports/errors.js';
 import type { PurgePort, PurgeRecords } from './purge.js';
@@ -22,9 +23,15 @@ export function createSshPurgePort(
   const argv = sshArgv(d.dest, d.trust);
   const env = sshEnvOf(d.env);
   let cur: Session | null = null;
+  /** 本实例是否已起过会话:一个清除端口实例只用一个会话(§20.19 第 2 条)。 */
+  let started = false;
 
   async function session(): Promise<Session> {
     if (cur !== null && cur.alive) return cur;
+    // 会话断了不重连:新会话会重新握手、重新绑定目录,本机此前的归属核对与撤销记录读回就不再对应同一个目录
+    // MUTATION-ANCHOR: M-RP-SSH-ONE-SESSION
+    if (started) throw new KwError('E_BACKEND_IO', { reason: 'closed' });
+    started = true;
     const s = new Session({
       spawn: d.spawn,
       file: d.sshFile ?? 'ssh',

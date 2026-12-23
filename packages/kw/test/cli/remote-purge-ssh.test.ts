@@ -14,7 +14,9 @@ import type { PurgeAssembly } from '../../src/cli/remote-purge.js';
 import type { FsPort } from '../../src/ports/fs.js';
 import type { PurgePort } from '../../src/remote/purge.js';
 import { REMOTE_FILES, ownerRecord, revokedRecord } from '../../src/remote/server.js';
-import { createSshPurgePort, sshDestOf } from '../../src/remote/ssh-transport.js';
+import { createSshPurgePort } from '../../src/remote/ssh-purge.js';
+import { sshDestOf } from '../../src/remote/ssh-transport.js';
+import type { SpawnPort, Spawned } from '../../src/remote/ssh-transport.js';
 import { canonicalJson } from '../../src/util/hash.js';
 import { CONFIG, cliEnv } from '../helpers/cli-env.js';
 import type { MemFs } from '../helpers/mem-fs.js';
@@ -97,7 +99,14 @@ function seededRemote(o: { project?: string; corpus?: 'fixture' | 'real' } = {})
 async function machineOf(remote: MemFs, o: { exitCode?: number } = {}) {
   let active: FsPort = remote;
   const inner = inprocSpawn(() => remoteDeps(active), { exitCode: () => o.exitCode ?? null });
-  const e = cliEnv({ host: { sshPorts: () => ({ spawn: inner.spawn }) } });
+  /** 起过的 ssh 子进程(按起的次序;测试可以杀掉某一个来模拟会话中途断开)。 */
+  const procs: Spawned[] = [];
+  const spawn: SpawnPort = (file, args, env) => {
+    const p = inner.spawn(file, args, env);
+    procs.push(p);
+    return p;
+  };
+  const e = cliEnv({ host: { sshPorts: () => ({ spawn }) } });
   expect((await e.run(['init', '--name', 'demo', '--fixture'])).code).toBe(0);
   const y = e.mem.readText(CONFIG);
   if (!y.includes('  approvals: []')) assert.fail('init 模板变了');
@@ -105,6 +114,7 @@ async function machineOf(remote: MemFs, o: { exitCode?: number } = {}) {
   return {
     e,
     inner,
+    procs,
     at: e.host.clock.now().toISOString(),
     /** 之后新起的会话用这份远端文件系统(故障注入用)。 */
     useFs: (fs: FsPort) => void (active = fs),
@@ -228,6 +238,58 @@ describe('命令入口(生产装配,进程内 ssh 远端)', () => {
     expect(r.err).toContain('E_BACKEND_IO');
     expect(r.out).toBe('');
     expect(await treeOf(remote, REMOTE_PARENT)).toEqual(before);
+  });
+
+  // MUTATION-ANCHOR(测试侧): M-RP-SSH-ONE-SESSION
+  it('读回撤销记录之后会话断开、原路径换成另一个已撤销目录 -> 不重连,E_BACKEND_IO,只起过一个 ssh 子进程,另一个目录零删除', async () => {
+    const remote = seededRemote();
+    // 另一个合规、已撤销的目录(别的项目):断线之后被挪到原路径
+    const victim = `${REMOTE_PARENT}/victim`;
+    initMem(remote, victim, 'other');
+    remote.writeFile(`${victim}/current`, '{"release_id":"v1"}', 0o600);
+    remote.writeFile(
+      `${victim}/${REMOTE_FILES.revoked}`,
+      revokedRecord('other', '2026-06-01T07:00:00.000Z'),
+      0o600,
+    );
+    const m = await machineOf(remote);
+    const before = await treeOf(remote, victim);
+    const prod = purgeAssemblyOf(m.e.host);
+    let reads = 0;
+    // 生产装配原样,只在第二次 readRecords(写撤销记录之后的读回)返回之后杀掉会话并换目录
+    const assemble: PurgeAssembly = (c) => {
+      const x = prod(c);
+      return {
+        ...x,
+        port: {
+          ...x.port,
+          readRecords: async () => {
+            const r = await x.port.readRecords();
+            if (++reads === 2) {
+              (m.procs[0] as Spawned).kill();
+              await remote.rename(REMOTE_DIR, `${REMOTE_PARENT}/moved`);
+              await remote.rename(victim, REMOTE_DIR);
+            }
+            return r;
+          },
+        },
+      };
+    };
+    const r = await settled(
+      cmdRemotePurge(
+        await m.e.cfg(),
+        remotePurgeFlagsOf({ confirm: 'demo', writersStopped: false }),
+        {
+          clock: m.e.host.clock,
+          emit: () => undefined,
+          assemble,
+        },
+      ),
+    );
+    expect(reads).toBe(2);
+    expect(r).toMatchObject({ ok: false, code: 'E_BACKEND_IO' });
+    expect(m.procs).toHaveLength(1);
+    expect(await treeOf(remote, REMOTE_DIR)).toEqual(before);
   });
 
   it('cloudflare 配置 -> 开门表处拒,零 ssh 子进程(删除装配随 6b3)', async () => {
@@ -545,13 +607,19 @@ const CALLS = 6;
  * 本机在第 `at` 次调用(从 0 数)处中断:`before` = 发出之前退出;`after` = 远端做完、应答丢失(调用照常执行,结果作废)。
  * 之后的调用一律抛错(会话随命令结束关闭)。
  */
-function crashing(p: PurgePort, at: number, when: 'before' | 'after'): PurgePort {
+function crashing(
+  p: PurgePort,
+  at: number,
+  when: 'before' | 'after',
+  onFire: () => void,
+): PurgePort {
   let n = 0;
   let dead = false;
   const gate = async <T>(f: () => Promise<T>): Promise<T> => {
     if (dead) throw new Error('client_crash');
     if (n++ !== at) return f();
     dead = true;
+    onFire();
     if (when === 'after') await f();
     throw new Error('client_crash');
   };
@@ -638,18 +706,23 @@ async function worldOf() {
   return {
     remote,
     m,
-    async attempt(a: Attempt): Promise<{ fired: boolean }> {
+    /** `fired` = 故障确已注入;`ok` = 这次命令是否正常结束。 */
+    async attempt(a: Attempt): Promise<{ fired: boolean; ok: boolean }> {
+      let clientFired = false;
       const assemble: PurgeAssembly =
         a.t === 'remote'
           ? prod
           : (c) => {
               const x = prod(c);
-              return { ...x, port: crashing(x.port, a.at, a.when) };
+              return {
+                ...x,
+                port: crashing(x.port, a.at, a.when, () => void (clientFired = true)),
+              };
             };
       const faulty = a.t === 'remote' ? faultyFs(remote, a.k) : null;
       m.useFs(faulty?.fs ?? remote);
       const now = new Date(Date.parse(m.at) + ++tick * 60_000);
-      await settled(
+      const res = await settled(
         cmdRemotePurge(cfg, flags, { clock: { now: () => now }, emit: () => undefined, assemble }),
       );
       m.useFs(remote);
@@ -669,7 +742,7 @@ async function worldOf() {
         });
       }
       expect(s.code).toBe(seen['purge'] === 'purge_incomplete' ? 7 : 0);
-      return { fired: faulty?.fired() ?? true };
+      return { fired: faulty === null ? clientFired : faulty.fired(), ok: res.ok };
     },
     /** 收尾:重跑到清净,除撤销记录外与参照逐行相同,撤销记录是第一次写成的字节;再跑零删除、树不变。 */
     async finish(want: string[]): Promise<void> {
@@ -708,7 +781,11 @@ describe('中断后重跑(逐个故障点):最终状态与一次跑完相同', (
     for (let at = 0; at < CALLS; at++)
       for (const when of ['before', 'after'] as const) {
         const w = await worldOf();
-        await w.attempt({ t: 'client', at, when });
+        // 每个调用点都真的到达并中断了这次命令
+        expect(await w.attempt({ t: 'client', at, when }), `${at}/${when}`).toEqual({
+          fired: true,
+          ok: false,
+        });
         await w.finish(want);
       }
   }, 120_000);
@@ -724,7 +801,7 @@ describe('中断后重跑(逐个故障点):最终状态与一次跑完相同', (
     expect(total).toBeGreaterThan(10);
     for (let k = 0; k < total; k++) {
       const w = await worldOf();
-      expect(await w.attempt({ t: 'remote', k }), `k=${k}`).toEqual({ fired: true });
+      expect((await w.attempt({ t: 'remote', k })).fired, `k=${k}`).toBe(true);
       await w.finish(want);
     }
   }, 180_000);

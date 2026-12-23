@@ -453,17 +453,18 @@ export async function serveRemoteStore(io: RemoteStoreIo, d: RemoteStoreDeps): P
     }
   };
   /**
-   * 删除范围核对(§20.19 第 4 条,锁内、删除之前):`owner` 在,撤销记录(若在)的项目等于 `owner` 的项目。
-   * 撤销记录缺失只由 `purge_delete` 分支里的次序核对拒(M-RC-PURGE-ORDER-SSH,唯一判定处)。
+   * 删除之前(锁内)读一次撤销记录与 `owner`,以这一次读取为准(§20.19 第 4 条):撤销记录缺失 -> `E_INTERNAL{purge_order}`
+   * (§20.13 第 8 条固定次序,唯一判定处);`owner` 缺失 -> `not_initialized`;两者项目不同 -> `not_owned`。
    * 不依赖本机先做过的归属核对(帧可以不经本机直接发来)。
    */
   const assertPurgeScope = async (): Promise<void> => {
+    const revoked = await purgeRecord(REMOTE_FILES.revoked);
+    // MUTATION-ANCHOR: M-RC-PURGE-ORDER-SSH
+    if (revoked === null) throw err('E_INTERNAL', 'purge_order');
     const owner = await purgeRecord(REMOTE_FILES.owner);
     if (owner === null) throw err('E_STORE_CORRUPT', 'not_initialized');
-    const revoked = await purgeRecord(REMOTE_FILES.revoked);
-    const revokedProject = revoked === null ? null : recordProject(revoked, 'revoked_shape');
     // MUTATION-ANCHOR: M-RP-SSH-DELETE-OWNER
-    if (revokedProject !== null && revokedProject !== recordProject(owner, 'owner_shape'))
+    if (recordProject(revoked, 'revoked_shape') !== recordProject(owner, 'owner_shape'))
       throw err('E_STORE_CORRUPT', 'not_owned');
   };
   const topNames = async (): Promise<string[]> => {
@@ -908,10 +909,7 @@ export async function serveRemoteStore(io: RemoteStoreIo, d: RemoteStoreDeps): P
       }
       case 'purge_delete': {
         const deleted = await underPurgeLock(async () => {
-          // 删除只在撤销记录写成之后(§20.13 第 8 条固定次序);锁内核
-          // MUTATION-ANCHOR: M-RC-PURGE-ORDER-SSH
-          if (!(await revokedNow())) throw err('E_INTERNAL', 'purge_order');
-          // 删除范围:目录仍是握手时那个,owner 与撤销记录属同一项目;不符零删除
+          // 删除只在撤销记录写成之后(§20.13 第 8 条固定次序),且 owner 与撤销记录属同一项目;锁内读一次,不符零删除
           await assertPurgeScope();
           let n = 0;
           for (const name of await topNames()) {
