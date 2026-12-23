@@ -2837,8 +2837,13 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 
 本节取代 §20.17 第 8 条「删除端口没有生产装配:ssh 配置过了开门表之后报 `E_BACKEND_UNAVAILABLE{reason:'not_wired'}`」一句中 ssh 的部分。cloudflare 照旧在开门表处拒,删除装配随 6b3。§20.18 第 3 条对 `kw status --remote` 照旧(只交出两个读方法)。代码在 `src/cli/remote-purge.ts`(`purgeAssemblyOf`)、`src/cli/main.ts`(命令入口注入)、`src/remote/server.ts`(远端助手的锁内范围核对)。
 
-1. **协议**。复用帧协议 2 版(§20.17 第 1 条)的 `purge_records`、`purge_revoke`、`purge_delete`、`purge_list`,不新增操作、帧字段与错误码,`PROTO` 仍为 2,`owner.proto` 仍为 1。远端助手只在 4 个操作内部加第 4 条的核对,拒绝时用既有错误码;唯一新增的是 `E_PATH_PERMS` 的 `reason` 取值 `dir_replaced`(只增)。远端装的是 6r4 之前的 2 版 `kw` 时没有这些锁内核对,本机侧的核对(第 5 条)照常生效;要第 4 条的保证须先更新远端 `kw`。
-2. **装配**。`kw remote-purge` 的命令入口注入 `purgeAssemblyOf(host)`。目的地只取 `storage.ssh`,经 `sshDestFromCfg` 校验(缺 `user` → `E_CONFIG_HALF`,形状不合 → `E_CONFIG`),在起 ssh 子进程之前;ssh 参数、known_hosts 与密钥规则同 §20.5。目标期望是 `{project: project.name, corpusClass: project.corpus, backend:'ssh', buckets:null}`,与 `status --remote` 同一份。一次命令至多一个 ssh 会话,成功与失败都关闭;会话中途断开后,本次命令的后续调用报 `E_BACKEND_IO{closed}`,不重连(重连会重新握手、绑定当时路径上的目录,本机此前的归属核对与撤销记录读回就不再对应同一个目录),重跑由使用者从头做。锚点 M-RP-SSH-ONE-SESSION。库函数 `cmdRemotePurge` 未注入装配时仍报 `E_BACKEND_UNAVAILABLE{reason:'not_wired'}`,不退回别的实现。依赖闸(§20.17 第 13 条)不变。锚点 M-RP-WIRE。
+1. **协议与能力协商**。复用帧协议 2 版(§20.17 第 1 条)的 `purge_records`、`purge_revoke`、`purge_delete`、`purge_list`,不新增操作、请求帧字段与错误码,`PROTO` 仍为 2(不升号,发布、拉取与 `setup ssh` 不受牵连),`owner.proto` 仍为 1。远端助手只在 4 个操作内部加第 4 条的核对,拒绝时用既有错误码。
+   - `hello` 的应答只增一个字段 `purge_cap`,值为安全清除能力版本,6r4 定为 `1`(`src/remote/protocol.ts` 的 `PURGE_CAP`):远端助手实现了第 4 条全部核对才发这个值。旧客户端忽略多出的应答字段。
+   - 本机清除端口在发 `purge_revoke` 与 `purge_delete` 之前核握手应答里的 `purge_cap` 恰为 `1`;缺失(6r4 之前的 2 版助手)或是不认识的值 → `E_BACKEND_PROTO{purge_capability}`(退出码 3),该帧不发出,远端零写零删。命令在此之前只发过只读的 `purge_records`。锚点 M-RP-SSH-CAP(本机核对)、M-RP-SSH-CAP-HELPER(助手发送)。
+   - 只读的 `purge_records`、`purge_list` 不核这项能力,`kw status --remote`(§20.18)对旧版助手照常读回。
+   - 新增的 `reason` 取值(只增):`E_PATH_PERMS{dir_replaced}`、`E_BACKEND_PROTO{purge_capability}`。
+   - 没有这项能力的远端上不做任何清除写:第 4 条的保证只由远端助手给出,本机侧核对(第 5 条)替代不了。
+2. **装配**。`kw remote-purge` 的命令入口注入 `purgeAssemblyOf(host)`。目的地只取 `storage.ssh`,经 `sshDestFromCfg` 校验(缺 `user` → `E_CONFIG_HALF`,形状不合 → `E_CONFIG`),在起 ssh 子进程之前;ssh 参数、known_hosts 与密钥规则同 §20.5。目标期望是 `{project: project.name, corpusClass: project.corpus, backend:'ssh', buckets:null}`,与 `status --remote` 同一份。一次命令至多一个 ssh 会话,成功与失败(含归属拒绝、远端报错)都关闭,锚点 M-RP-SSH-CLOSE;会话中途断开后,本次命令的后续调用报 `E_BACKEND_IO{closed}`,不重连(重连会重新握手、绑定当时路径上的目录,本机此前的归属核对与撤销记录读回就不再对应同一个目录),重跑由使用者从头做。锚点 M-RP-SSH-ONE-SESSION。库函数 `cmdRemotePurge` 未注入装配时仍报 `E_BACKEND_UNAVAILABLE{reason:'not_wired'}`,不退回别的实现。依赖闸(§20.17 第 13 条)不变。锚点 M-RP-WIRE。
 3. **次序、中断与幂等**。次序是 §20.13 第 8 条与 §20.17 的 `runPurge`:读 `owner` 与撤销记录 → 核归属 → 令牌(ssh 没有令牌,空操作)→ `purge_revoke` 以「不存在」条件写 `revoked` → 读回并再核归属,读不到撤销记录不删 → `purge_delete` → `purge_list` 现列举核验。任一步中断(本机进程在两步之间退出、应答丢失、远端某次文件操作失败),都从头重跑:
    - 撤销记录已在时 `purge_revoke` 返回 `present`、不覆盖,`revoked_at` 沿用第一次写成的值;
    - `purge_delete` 删剩下的名字,已不在的名字跳过不报错;中断留下的临时文件(含写撤销记录时的临时文件)不在保留名单里,按残留删除;
@@ -2848,11 +2853,14 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
    - 范围是握手固定的 `dir`,它过 §20.5 的目录文法(本机 `sshDestOf` 与远端 `isRemoteDirShape` 同一规则)与 `guardRemoteDir`。4 个 `purge_*` 帧都不带路径;删除的名字只来自远端对 `dir` 顶层的现列举(单段名字),除 `owner`、`revoked` 与清除自己持有的 `.lock` 外全部递归删除。
    - I4 路径文法管版本内容的相对路径。清除不按清单路径删除,而是删顶层全部非保留名字,所以不再套 I4 文法;套上的话,不合文法的残留会删不掉,只能一直报 `purge_incomplete`。
    - 握手(或本会话 `setup_mkdir`)时记下目录对象的身份 `dev:ino`,身份与 `guardRemoteDir` 是同一次观察(核验前后各取一次,不等 → `E_PATH_PERMS{dir_replaced}`,锚点 M-RP-SSH-BIND-SAME)。4 个 `purge_*` 操作都先重过 `guardRemoteDir` 并核身份未变;`purge_revoke`、`purge_delete`、`purge_list` 在取存储锁之前核一次(不在换掉的目录里取锁或回收别人的陈旧锁),取得锁之后在锁内再核一次。握手之后 `dir` 被换成符号链接 → `E_PATH_SYMLINK`;被移走 → `E_STORE_CORRUPT{not_initialized}`(父目录也没了 → `E_PATH_PERMS`);换成另一个路径、属主、权限都合规的目录 → `E_PATH_PERMS{dir_replaced}`。均零写零删。锚点 M-RP-SSH-DIR-IDENTITY、M-RP-SSH-GUARD-BEFORE-LOCK、M-RP-SSH-GUARD-IN-LOCK、M-RP-SSH-GUARD-RECORDS。
-   - `purge_revoke` 在锁内、目录核验之后读 `owner` 并核项目等于撤销记录的项目(否则 `E_STORE_CORRUPT{not_owned}`,零写);等锁期间 `owner` 被换掉也看得到。锚点 M-RP-SSH-REVOKE-OWNER。
-   - 删除之前在锁内读一次撤销记录与 `owner`,以这一次读取为准:撤销记录缺失 → `E_INTERNAL{purge_order}`(M-RC-PURGE-ORDER-SSH 的判定改在这次读取上,唯一判定处);`owner` 缺失 → `E_STORE_CORRUPT{not_initialized}`;两者须是带字符串 `project` 的 JSON 对象(否则 `E_STORE_CORRUPT{owner_shape | revoked_shape}`),且撤销记录的 `project` 等于 `owner` 的 `project`(否则 `E_STORE_CORRUPT{not_owned}`)。不符零删除。这一条不依赖本机先做过的归属核对。锚点 M-RP-SSH-DELETE-OWNER。
+   - `purge_revoke` 在锁内、目录核验之后读 `owner` 并核项目等于撤销记录的项目(否则 `E_STORE_CORRUPT{not_owned}`,零写);等锁期间 `owner` 被换掉也看得到。`owner` 的解析与删除前同一份规则:不是 JSON、不是对象(含数组与 `null`)、缺 `project` 或 `project` 不是字符串 → `E_STORE_CORRUPT{owner_shape}`,零写。锚点 M-RP-SSH-REVOKE-OWNER、M-RP-SSH-REVOKE-SHAPE。
+   - **会话绑定清除项目**:`purge_revoke` 在锁内核过 `owner` 并写成(或发现已在)撤销记录之后,远端会话记下本次请求体里的项目,作为本会话清除的项目;一个会话只绑一个项目,已绑定之后再以别的项目发 `purge_revoke` → `E_STORE_CORRUPT{not_owned}`,零写,绑定不变。绑定只存在于远端会话内,帧不带项目名,会话断开即失效(本机不重连,第 2 条)。`runPurge` 每次都先发 `purge_revoke`(撤销记录已在时返回 `present`),所以重跑照常绑定。锚点 M-RP-SSH-BIND-PROJECT、M-RP-SSH-REBIND。
+   - 删除之前在锁内读一次撤销记录与 `owner`,以这一次读取为准,依次核:撤销记录缺失 → `E_INTERNAL{purge_order}`(M-RC-PURGE-ORDER-SSH 的判定在这次读取上,唯一判定处);`owner` 缺失 → `E_STORE_CORRUPT{not_initialized}`;两者须是带字符串 `project` 的 JSON 对象(否则 `E_STORE_CORRUPT{revoked_shape | owner_shape}`);本会话没有绑定项目(没有先成功发过 `purge_revoke`)→ `E_INTERNAL{purge_order}`;`owner` 的 `project` 与撤销记录的 `project` 都须等于绑定的项目,任一不等 → `E_STORE_CORRUPT{not_owned}`。不符零删除。所以写撤销记录并读回之后,即使两份记录被同时改成另一个项目、目录对象不变,删除也拒绝。这一条不依赖本机先做过的归属核对。锚点 M-RP-SSH-DELETE-BOUND、M-RP-SSH-DELETE-OWNER、M-RP-SSH-DELETE-REVOKED。
    - 递归删除按 `lstat` 判类型:符号链接只删链接本身,不跟随;目录以不跟随符号链接的方式打开。链接指向的 `dir` 之外的内容不动。锚点 M-RP-NOFOLLOW。
    - 名字不是合法 UTF-8 的条目:文件系统端口按 UTF-8 字符串列举,这类名字可能删不掉;列举照常数到它,结果是 `purge_incomplete` / `purge_overdue`,不会报清净,须由持该 ssh 账号者手工删除。`kw` 自己只写 ASCII 名字,这类条目只可能来自绕过 `kw` 的直写。
    - 命名残余:持该 ssh 账号者在锁内核验与逐项删除之间换掉 `dir` 或其子目录,仍在 §20.5 的命名残余里;在取锁前核验与取锁之间换掉 `dir` 时,锁会建在换进来的目录里,随后锁内核验拒绝并释放。
+   - 命名残余:取得锁之后、锁内核验之前 `dir` 被整体挪走并换进另一个目录时,锁内核验拒绝,锁按路径释放;本次持有的锁文件随原目录一起被挪走,按路径找不到,留在被挪走的目录里,换进来的目录不留锁。远端助手进程退出后它是同主机死进程的陈旧锁,原目录挪回原路径后,下一次取锁按 §0 OwnedLock 回收,重跑照常清净。
+   - 命名残余:递归删除 `removeTree` 对每个条目按路径先 `lstat`、再 `chmod`、再以不跟随符号链接方式 `opendir`,三步之间各有窗口;持该 ssh 账号者在 `lstat` 之后把子目录换成符号链接,`chmod` 可能作用到链接目标的权限(`opendir` 不跟随,不会删目录外内容)。消除它要改成基于目录句柄的相对操作,本块不改。
 5. **本机侧核对**(均先于任何远端写):旗标与 `--confirm`(§20.17 第 8 条;`--confirm` 不等于项目名 → `E_CONFIG{purge_confirm}`,不起 ssh 子进程);归属按 `checkOwner`(`owner` 缺失 `E_STORE_CORRUPT{not_initialized}`,别的项目 `E_STORE_CORRUPT{not_owned}`,别的类别 `E_BACKEND_UNAVAILABLE{corpus_class}`,形状不合 `E_STORE_CORRUPT{owner_shape}`),零写。
 6. **结果、退出码与错误**。成功输出同 §20.17 第 7 条,ssh 的 `writers` 恒为 `locked`,不会出现 `purge_pending`。
 
@@ -2863,27 +2871,35 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 | 旗标缺失或文法不合、`--confirm` 不符 | `E_CONFIG{purge_usage \| purge_confirm}` | 2 |
 | 配置缺 `storage.ssh` 或 `user` | `E_CONFIG_HALF` | 2 |
 | `local` 后端 / cloudflare | `E_REFUSED{purge_local_backend}` / `E_BACKEND_UNAVAILABLE` | 3 |
-| 归属类别不符;远端 `kw` 协议版本不符 | `E_BACKEND_UNAVAILABLE{corpus_class}`;`E_BACKEND_PROTO` | 3 |
+| 归属类别不符;远端 `kw` 协议版本不符;远端助手没有安全清除能力 | `E_BACKEND_UNAVAILABLE{corpus_class}`;`E_BACKEND_PROTO`;`E_BACKEND_PROTO{purge_capability}` | 3 |
 | 握手或清除前目录核验不过(含目录对象被换) | `E_PATH_SYMLINK` / `E_PATH_PERMS{dir_replaced}` 等 `E_PATH_*` | 3 |
 | ssh 自身失败(连接、指纹、认证)、会话中断 | `E_BACKEND_IO` | 7 |
 | 目录未 setup、归属或撤销记录不符、记录形状不合 | `E_STORE_CORRUPT{not_initialized \| not_owned \| owner_shape \| revoked_shape \| record_shape}` | 7 |
-| 撤销记录读不到就要删除;远端内部错误 | `E_INTERNAL{purge_order \| remote_internal}` | 1 |
+| 撤销记录读不到就要删除、本会话未经 `purge_revoke` 绑定项目就删除;远端内部错误 | `E_INTERNAL{purge_order \| remote_internal}` | 1 |
 
    端口错误时没有 stdout 输出,重跑按第 3 条续做。
 7. **`kw status --remote` 读回**(§20.18,不改):从未清除 → `not_revoked`(0);清除中断于写撤销记录之前 → `not_revoked`(0);写成之后、删除未完成 → `purge_incomplete`(7),超过 24 小时 → `purge_overdue`(7);清净 → `purged`(0),`revoked_at` 等于 `kw remote-purge` 输出的值;连不上 → `unreachable`(7)。第 4 条的目录核验在 `purge_records`、`purge_list` 上拒绝时,`status --remote` 同样报 `unreachable`,不报无残留。
-8. **用例与锚点**。用例在 `test/cli/remote-purge-ssh.test.ts`(命令入口端到端、删除范围负例、逐个故障点各跑一遍并核故障确已注入,另有 fast-check 属性:本机在任一次调用之前退出或该次应答丢失、远端任一次文件写失败(含撤销记录临时文件的建、写、落盘;存储锁自己的文件不计),任意组合之后重跑,除撤销记录外最终目录与一次跑完逐字节相同,撤销记录恒为第一次写成的字节,目录外不变,每次中断后 `status --remote` 读回的状态、`revoked_at` 与残留数与远端实际状态精确一致)。
+8. **用例与锚点**。用例在 `test/cli/remote-purge-ssh.test.ts`(命令入口端到端、旧版助手零写拒绝、成功 / 归属拒绝 / 远端报错三条路径的会话关闭、删除范围负例(含两份记录同时改成另一项目、本会话未绑定就删除、`owner` 形状不合)、逐个故障点各跑一遍并核故障确已注入,另有 fast-check 属性:本机在任一次调用之前退出或该次应答丢失、远端任一次文件写失败(含撤销记录临时文件的建、写、落盘;存储锁自己的文件不计),任意组合之后重跑,除撤销记录外最终目录与一次跑完逐字节相同,撤销记录恒为第一次写成的字节,目录外不变,每次中断后 `status --remote` 读回的状态、`revoked_at` 与残留数与远端实际状态精确一致)。
 
 | 锚点 | 所守 |
 | --- | --- |
 | M-RP-WIRE | 命令入口注入 ssh 生产装配 |
 | M-RP-SSH-ONE-SESSION | 清除端口会话断开后不重连 |
+| M-RP-SSH-CLOSE | 生产装配的 `close` 关闭清除会话 |
+| M-RP-SSH-CAP | 写撤销记录与删除之前核远端 `purge_cap` |
+| M-RP-SSH-CAP-HELPER | 远端助手在握手应答里发 `purge_cap` |
 | M-RP-SSH-DIR-IDENTITY | 目录对象身份与握手时相同 |
 | M-RP-SSH-GUARD-BEFORE-LOCK | 取存储锁之前核目录 |
 | M-RP-SSH-GUARD-IN-LOCK | 取得存储锁之后在锁内再核目录 |
 | M-RP-SSH-GUARD-RECORDS | 读 `owner` 与撤销记录之前核目录 |
 | M-RP-SSH-BIND-SAME | 握手核验与绑定的目录身份是同一次观察 |
 | M-RP-SSH-REVOKE-OWNER | 写撤销记录前在锁内核 `owner` 的项目 |
-| M-RP-SSH-DELETE-OWNER | 删除前锁内核撤销记录与 `owner` 同属一个项目 |
+| M-RP-SSH-REVOKE-SHAPE | 写撤销记录前的 `owner` 解析与删除前同一份规则 |
+| M-RP-SSH-BIND-PROJECT | `purge_revoke` 核过归属后绑定本会话的清除项目 |
+| M-RP-SSH-REBIND | 一个会话只绑一个项目 |
+| M-RP-SSH-DELETE-BOUND | 本会话未绑定项目不删除 |
+| M-RP-SSH-DELETE-OWNER | 删除前锁内核 `owner` 的项目等于绑定的项目 |
+| M-RP-SSH-DELETE-REVOKED | 删除前锁内核撤销记录的项目等于绑定的项目 |
 | M-RP-NOFOLLOW | 递归删除不跟随符号链接 |
 
 ## 21. KW7 块契约:团队分发(只增不改;节号是占位,以合并序重排)

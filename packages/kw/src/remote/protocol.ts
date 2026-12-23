@@ -20,6 +20,12 @@ import { sha256Hex } from '../util/hash.js';
  * 与 `owner` 记录里的 `proto`(I9 记录形状版本,恒为 1)无关。
  */
 export const PROTO = 2;
+/**
+ * 远端助手的安全清除能力版本(§20.19 第 1 条):`hello` 应答只增字段 `purge_cap`,不升 `PROTO`(帧形状与操作表不变)。
+ * 1 = 6r4:清除的写、删、列举在锁内核目录对象身份,删除核 `owner`、撤销记录与本会话绑定的项目三者一致。
+ * 本机发 `purge_revoke` / `purge_delete` 之前要求应答里恰为此值;缺失或不认识 -> 拒(`ssh-purge.ts`)。
+ */
+export const PURGE_CAP = 1;
 export const MAX_HEADER = 64 * 1024;
 export const MAX_BODY = 1024 * 1024;
 /** 单操作超时(客户端与远端各自执行)。 */

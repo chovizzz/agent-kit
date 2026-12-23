@@ -141,6 +141,7 @@ const sshWantOf = (cfg: Pick<ValidatedConfig, 'project'>): InitWant => ({
 export function purgeAssemblyOf(host: CliHost): PurgeAssembly {
   return (cfg) => {
     const port = sshPurgePortOf(host, cfg);
+    // MUTATION-ANCHOR: M-RP-SSH-CLOSE
     return { port, want: sshWantOf(cfg), close: () => port.close() };
   };
 }
