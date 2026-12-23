@@ -20,6 +20,7 @@ import { MemFs } from '../helpers/mem-fs.js';
 import { outcome } from '../helpers/outcome.js';
 import { makePubEnv } from '../helpers/pub-env.js';
 import { MemCrash, storageApproval } from '../helpers/remote-mem.js';
+import { settled } from '../helpers/settled.js';
 
 /** 一个后端在一次用例里给出的全部东西。 */
 export type PurgeKit = {
@@ -350,7 +351,11 @@ export function describePurge(h: PurgeHarness): void {
         expect(await w.publish(1, 0)).toMatchObject({ kind: 'committed' });
         expect(await w.purge()).toMatchObject({ state: 'purged' });
         await kit.stray();
-        expect(await w.inspect(kit.unreachablePort())).toEqual({ state: 'unreachable' });
+        // MUTATION-ANCHOR(测试侧): M-RC-PURGE-UNREACHABLE
+        expect(await settled(w.inspect(kit.unreachablePort()))).toEqual({
+          ok: true,
+          value: { state: 'unreachable' },
+        });
         expect(await outcome(w.purge({ port: kit.unreachablePort() }))).toMatchObject({
           ok: false,
         });

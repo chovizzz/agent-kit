@@ -161,6 +161,8 @@ describe('写锁临时文件失败', () => {
     const e = env();
     e.mem.writeFile('/s/.lock.tmp-n1', 'other');
     await expect(acquireOwnedLock(e.mk({ pid: 10 }))).rejects.toThrow();
+    // 先断言文件还在:被删时红在断言上,而不是读取抛错
+    expect(e.mem.exists('/s/.lock.tmp-n1')).toBe(true);
     expect(e.mem.readText('/s/.lock.tmp-n1')).toBe('other');
     expect(e.mem.exists('/s/.lock')).toBe(false);
   });

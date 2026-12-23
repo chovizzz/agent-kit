@@ -158,3 +158,16 @@ describe('kw pull', () => {
     });
   });
 });
+
+describe('pull 见到撤销记录时只标记同一目标的镜像', () => {
+  // MUTATION-ANCHOR(测试侧): M-RC-REVOKED-PULL
+  it('本机来源记录属另一目标 + 远端已撤销 -> E_REMOTE_REVOKED,来源记录字节不变', async () => {
+    const r = await published([1]);
+    await r.pull();
+    const before = r.fs.readText(originPath(r.stateDir));
+    r.mem.targetId = 'mem:elsewhere';
+    r.mem.revoked = utf8('{"at":"2026-06-01T08:00:00.000Z","project":"demo","v":1}');
+    expect(await outcome(r.pull())).toMatchObject({ ok: false, code: 'E_REMOTE_REVOKED' });
+    expect(r.fs.readText(originPath(r.stateDir))).toBe(before);
+  });
+});

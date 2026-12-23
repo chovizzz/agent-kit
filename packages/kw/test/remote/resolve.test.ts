@@ -8,10 +8,12 @@ import type { Anchor, Pointer } from '../../src/ports/release.js';
 import {
   assertHeadShape,
   baseCheck,
+  checkInit,
   parseCurrentDoc,
   resolveUncertain,
 } from '../../src/remote/resolve.js';
 import { canonicalJson, utf8 } from '../../src/util/hash.js';
+import { outcome } from '../helpers/outcome.js';
 import { holds } from '../helpers/prop.js';
 
 const sha = (n: number): string => n.toString(16).padStart(64, '0');
@@ -150,5 +152,33 @@ describe('提交不确定的重读判定(M-RS-RESOLVE)', () => {
       }),
       { numRuns: 500, seed: 20261222 },
     );
+  });
+});
+
+describe('命名空间核对次序(§20.17 第 3 条)', () => {
+  // MUTATION-ANCHOR(测试侧): M-RC-REVOKED-AFTER-OWNER
+  it('归属不符且有撤销记录 -> 归属错误(不是 E_REMOTE_REVOKED),不读撤销记录', async () => {
+    let reads = 0;
+    const init = {
+      owner: utf8(canonicalJson({ v: 1, project: 'other', proto: 1, corpus_class: 'fixture' })),
+      ready: true,
+      nonEmpty: true,
+      readRevoked: () => {
+        reads++;
+        return Promise.resolve(true);
+      },
+    };
+    const want = {
+      project: 'demo',
+      corpusClass: 'fixture',
+      backend: 'ssh',
+      buckets: null,
+    } as const;
+    expect(await outcome(checkInit(init, want))).toEqual({
+      ok: false,
+      code: 'E_STORE_CORRUPT',
+      reason: 'not_owned',
+    });
+    expect(reads).toBe(0);
   });
 });

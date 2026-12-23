@@ -17,7 +17,7 @@ import {
 } from '../../src/remote/protocol.js';
 import type { Frame, OpName, SessionState } from '../../src/remote/protocol.js';
 import { layout } from '../../src/publish/layout.js';
-import { serveRemoteStore } from '../../src/remote/server.js';
+import { REMOTE_FILES, revokedRecord, serveRemoteStore } from '../../src/remote/server.js';
 import type { ServeEnd } from '../../src/remote/server.js';
 import { sha256Hex } from '../../src/util/hash.js';
 import { MemFs } from '../helpers/mem-fs.js';
@@ -613,5 +613,34 @@ describe('属性:随机操作序列与独立次序模型一致(fast-check)', () 
       }),
       { numRuns: 150, seed: 20261222 },
     );
+  });
+});
+
+describe('会话中途出现撤销记录:清暂存并回到 open', () => {
+  // MUTATION-ANCHOR(测试侧): M-RC-REVOKED-HELPER
+  it.each([
+    ['staging', 'stage_part'],
+    ['staged', 'prefix_write'],
+    ['written', 'verify'],
+  ] as const)('%s:%s 得 E_REMOTE_REVOKED,同一操作再发即次序违例', async (state, op) => {
+    const { s, fs } = await driveTo(state);
+    fs.writeFile(
+      `${REMOTE_DIR}/${REMOTE_FILES.revoked}`,
+      revokedRecord('demo', '2026-06-01T08:00:00.000Z'),
+      0o600,
+    );
+    const { fields, body } = sample(op);
+    const first = await s.req(op, fields, body);
+    expect({ t: first.t, code: first.header['code'] }).toEqual({
+      t: 'err',
+      code: 'E_REMOTE_REVOKED',
+    });
+    const second = await s.req(op, fields, body);
+    expect({ t: second.t, reason: second.header['reason'] }).toEqual({
+      t: 'fatal',
+      reason: 'order',
+    });
+    s.close();
+    await s.done;
   });
 });

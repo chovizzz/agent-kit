@@ -4,7 +4,7 @@
  */
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { runPurge } from '../../src/remote/purge.js';
+import { inspectPurge, runPurge } from '../../src/remote/purge.js';
 import { utf8 } from '../../src/util/hash.js';
 import { holds } from '../helpers/prop.js';
 import { outcome } from '../helpers/outcome.js';
@@ -115,5 +115,55 @@ describe('清除端口桩自检', () => {
     const p = memPurgePort(new RemoteMem(), { crashAt: 'readRecords' });
     await expect(p.readRecords()).rejects.toBeInstanceOf(MemCrash);
     await expect(p.countResidue()).rejects.toBeInstanceOf(MemCrash);
+  });
+});
+
+describe('核验与删除次序的单点负例', () => {
+  const clock = { now: () => new Date('2026-06-01T08:00:00Z') };
+
+  // MUTATION-ANCHOR(测试侧): M-RC-PURGE-VERIFY
+  it('零残留但还有未撤销令牌 -> 未逾期时 purge_incomplete', async () => {
+    const mem = new RemoteMem();
+    const r = remoteEnv({ mem });
+    expect(await r.publisher().publish(await r.req(1, 0, null))).toMatchObject({
+      kind: 'committed',
+    });
+    const port = memPurgePort(mem);
+    await runPurge({ port, want: wantOf(), clock, writersStopped: true });
+    mem.tokens.push({ id: 't-late' });
+    expect(await inspectPurge(memPurgePort(mem), wantOf(), clock)).toMatchObject({
+      state: 'purge_incomplete',
+      residue: 0,
+      live_tokens: 1,
+    });
+  });
+
+  // MUTATION-ANCHOR(测试侧): M-RC-PURGE-ORDER
+  it('写撤销记录后读回为空 -> E_INTERNAL{purge_order},不调用删除', async () => {
+    const mem = new RemoteMem();
+    const r = remoteEnv({ mem });
+    expect(await r.publisher().publish(await r.req(1, 0, null))).toMatchObject({
+      kind: 'committed',
+    });
+    const real = memPurgePort(mem);
+    let deletes = 0;
+    // 删除端口本身不核次序:拦住删除的只能是公共编排
+    const port = {
+      writerStop: 'locked' as const,
+      readRecords: () => real.readRecords(),
+      revokeTokens: (a: string) => real.revokeTokens(a),
+      createRevoked: () => Promise.resolve('created' as const),
+      countResidue: () => real.countResidue(),
+      deleteResidue: () => {
+        deletes++;
+        return Promise.resolve(0);
+      },
+    };
+    expect(await outcome(runPurge({ port, want: wantOf(), clock, writersStopped: true }))).toEqual({
+      ok: false,
+      code: 'E_INTERNAL',
+      reason: 'purge_order',
+    });
+    expect(deletes).toBe(0);
   });
 });
