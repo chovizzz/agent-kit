@@ -2860,6 +2860,7 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
    - 名字不是合法 UTF-8 的条目:文件系统端口按 UTF-8 字符串列举,这类名字可能删不掉;列举照常数到它,结果是 `purge_incomplete` / `purge_overdue`,不会报清净,须由持该 ssh 账号者手工删除。`kw` 自己只写 ASCII 名字,这类条目只可能来自绕过 `kw` 的直写。
    - 命名残余:持该 ssh 账号者在锁内核验与逐项删除之间换掉 `dir` 或其子目录,仍在 §20.5 的命名残余里;在取锁前核验与取锁之间换掉 `dir` 时,锁会建在换进来的目录里,随后锁内核验拒绝并释放。
    - 命名残余:取得锁之后、锁内核验之前 `dir` 被整体挪走并换进另一个目录时,锁内核验拒绝,锁按路径释放;本次持有的锁文件随原目录一起被挪走,按路径找不到,留在被挪走的目录里,换进来的目录不留锁。远端助手进程退出后它是同主机死进程的陈旧锁,原目录挪回原路径后,下一次取锁按 §0 OwnedLock 回收,重跑照常清净。
+   - 命名残余:目录核验本身按路径取样(前后两次 `lstat` 夹着 `guardRemoteDir`);持该 ssh 账号者在核验进行中把路径换成另一个仍存活的目录再换回(A→B→A),中间那次权限与路径核验看到的是 B。持有句柄只堵住 inode 回收复用,不堵这条。能做到这一点的人本就持有该账号对存放目录的全部写权限,可以直接删改目录内容,额外核验不提升边界;消除它要改成基于句柄的逐级核验,本块不改。
    - 命名残余:递归删除 `removeTree` 对每个条目按路径先 `lstat`、再 `chmod`、再以不跟随符号链接方式 `opendir`,三步之间各有窗口;持该 ssh 账号者在 `lstat` 之后把子目录换成符号链接,`chmod` 可能作用到链接目标的权限(`opendir` 不跟随,不会删目录外内容)。消除它要改成基于目录句柄的相对操作,本块不改。
 5. **本机侧核对**(均先于任何远端写):旗标与 `--confirm`(§20.17 第 8 条;`--confirm` 不等于项目名 → `E_CONFIG{purge_confirm}`,不起 ssh 子进程);归属按 `checkOwner`(`owner` 缺失 `E_STORE_CORRUPT{not_initialized}`,别的项目 `E_STORE_CORRUPT{not_owned}`,别的类别 `E_BACKEND_UNAVAILABLE{corpus_class}`,形状不合 `E_STORE_CORRUPT{owner_shape}`),零写。
 6. **结果、退出码与错误**。成功输出同 §20.17 第 7 条,ssh 的 `writers` 恒为 `locked`,不会出现 `purge_pending`。
