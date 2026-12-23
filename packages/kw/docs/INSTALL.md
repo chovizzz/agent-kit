@@ -1,6 +1,233 @@
 # 安装 kw
 
-安装步骤、成员端点接入与 ssh 存放主机的准备在后续版本补齐。本页先给出版本对应关系与两条已知行为。
+本页给出两条路径:只用本机目录的 local 后端,和几位成员共用一台 ssh 存放主机的 ssh 后端。两条都从 `kw init` 开始,经 `kw build --estimate` 与 `kw build` 发布;ssh 路径里其他成员用 `kw pull` 取到同一个版本。
+
+文中尖括号是要换成你自己取值的占位,例如 `<tgz>` 是发布包文件的路径。示例项目名是 `demo`,配置在 `~/.kw/demo/kw.yaml`。
+
+## 开始之前(手动做)
+
+<!-- kw-manual: node22 -->
+- 装好 Node.js 22 或更高版本(带 npm)。低版本的行为见「Node 版本」一节。
+
+<!-- kw-manual: npm-prefix -->
+- npm 全局安装目录要对当前用户可写。不用 root 安装时,把它设到自己的 HOME 下,例如 `export NPM_CONFIG_PREFIX=~/.npm-global`,再把 `~/.npm-global/bin` 加进 `PATH`。
+
+## 安装
+
+从发布包文件安装,不需要访问 registry:
+
+<!-- kw-step: install -->
+```sh
+npm i -g --offline <tgz>
+```
+
+从 npm 安装(首个版本发布之后可用):
+
+<!-- kw-nowalk: registry-install -->
+```sh
+npm i -g @chovizzz/kw@<version>
+```
+
+确认版本:
+
+<!-- kw-step: version -->
+```sh
+kw --version
+```
+
+输出一行 `kw <版本> (proto <P>, kw_contract <C>)`,与「版本对应」一节的表核对。
+
+## 本机后端
+
+用包里自带的合成语料和 `fake` 模型走一遍,不需要网关、不产生费用。
+
+1. 生成配置。配置文件权限 0600、所在目录 0700,不要放进 git 工作树。
+
+<!-- kw-step: init -->
+```sh
+kw init --name demo --fixture
+```
+
+2. 估算用量。超出 `model.budget` 时退出码 4,不发任何请求。
+
+<!-- kw-step: estimate -->
+```sh
+kw build --estimate --config ~/.kw/demo/kw.yaml
+```
+
+3. 构建并发布。
+
+<!-- kw-step: build -->
+```sh
+kw build --config ~/.kw/demo/kw.yaml
+```
+
+4. 查看当前版本,输出里有 `release_id` 与 `snapshot_id`。
+
+<!-- kw-step: status -->
+```sh
+kw status --config ~/.kw/demo/kw.yaml
+```
+
+5. 用同一份快照重建,得到同一代的新修订号;已发布的旧修订不会被改写。
+
+<!-- kw-step: rebuild -->
+```sh
+kw build --rebuild <snapshot_id> --config ~/.kw/demo/kw.yaml
+```
+
+数据都在 `~/.kw/demo/` 下(`store/` 是发布的版本)。
+
+## ssh 存放主机
+
+成员 A 构建并发布到存放主机,成员 B 从存放主机拉取同一个版本。存放主机的准备细节与报错处理见 `SETUP-ssh.md`,网关字段见 `SETUP-gateway.md`。
+
+### 开始之前(手动做)
+
+<!-- kw-manual: remote-account -->
+- 存放主机上为 kw 建一个专用账号(下文用 `kwpub`),建好存放目录的上级目录 `/srv/kw`,属主是该账号、权限 0700。
+
+<!-- kw-manual: remote-path -->
+- 存放主机上用「安装」一节的命令装与成员相同版本的 `kw`,`kw` 与 `node` 在该账号经 ssh 登录后的 `PATH` 上。
+
+<!-- kw-manual: ssh-trust -->
+- 每位成员的 `~/.ssh/known_hosts` 里有存放主机的指纹,登录私钥放在默认身份文件(如 `~/.ssh/id_ed25519`)或已载入 ssh-agent;公钥加进存放主机该账号的授权列表。kw 以 `BatchMode=yes`、`StrictHostKeyChecking=yes` 连接,不会提示输入,也不会自动接受新指纹。
+
+<!-- kw-manual: endpoint-env -->
+- 成员 A 在运行 kw 的 shell 里设好两个环境变量:`KW_ENDPOINT` 放自己的网关地址,`KW_API_KEY` 放访问凭据。取值不写进 `kw.yaml` 或任何受版本控制的文件。端点与凭据由成员自备,审批与留存确认按 `CONTRACT.md` §21.7。
+
+### 成员 A
+
+按「安装」与「本机后端」第 1 步装好 kw 并生成配置,再手动编辑 `~/.kw/demo/kw.yaml` 三处。
+
+在 `model:` 下,把 `adapter: fake` 和紧随其后的 `fake:` 三行换成这一行(其余字段由 `kw setup gateway` 补):
+
+<!-- kw-edit: edit-model -->
+```yaml
+  adapter: gateway
+```
+
+把 `egress:` 下的 `approvals: []` 换成下面四条审批。前三条对应网关的三种用途,`endpoint` 与 `KW_ENDPOINT` 的取值逐字相同;第四条对应存放主机,`endpoint` 里的主机、端口、目录与 `storage.ssh` 相同。`expires_at` 距今不超过 366 天,`approved_by` 是确认过该端点数据留存条款的人。审批只是记录,不证明供应商的留存行为。
+
+<!-- kw-edit: edit-approvals-a -->
+```yaml
+  approvals:
+    - id: ap-extract
+      purpose: extract
+      adapter: gateway
+      endpoint: "<gateway>"
+      account: <account>
+      categories: [docs]
+      expires_at: "<expires_at>"
+      approved_by: <approved_by>
+      approved_on: "<approved_on>"
+    - id: ap-verify
+      purpose: verify
+      adapter: gateway
+      endpoint: "<gateway>"
+      account: <account>
+      categories: [docs]
+      expires_at: "<expires_at>"
+      approved_by: <approved_by>
+      approved_on: "<approved_on>"
+    - id: ap-curate
+      purpose: curate
+      adapter: gateway
+      endpoint: "<gateway>"
+      account: <account>
+      categories: [docs]
+      expires_at: "<expires_at>"
+      approved_by: <approved_by>
+      approved_on: "<approved_on>"
+    - id: ap-storage
+      purpose: storage
+      adapter: ssh
+      endpoint: "ssh://<host>:22/srv/kw/demo"
+      account: kwpub
+      categories: [docs]
+      expires_at: "<expires_at>"
+      approved_by: <approved_by>
+      approved_on: "<approved_on>"
+```
+
+在文件末尾加上 `storage` 段,`<host>` 是存放主机的主机名:
+
+<!-- kw-edit: edit-storage -->
+```yaml
+storage:
+  backend: ssh
+  ssh:
+    host: <host>
+    port: 22
+    user: kwpub
+    dir: /srv/kw/demo
+    approval_id: ap-storage
+```
+
+补齐网关字段。配置里只写变量名 `KW_ENDPOINT`、`KW_API_KEY`,不写取值:
+
+<!-- kw-step: setup-gateway -->
+```sh
+kw setup gateway --config ~/.kw/demo/kw.yaml --account <account> --extract-model <extract_model> --verify-model <verify_model> --curate-model <curate_model>
+```
+
+只检查、不写文件,确认网关可达、模型名都在(只读查询模型清单,不发送语料):
+
+<!-- kw-step: setup-gateway-check -->
+```sh
+kw setup gateway --check --config ~/.kw/demo/kw.yaml
+```
+
+在存放主机上准备存放目录。重复运行是安全的,已完成的步骤记为 `skipped`:
+
+<!-- kw-step: setup-ssh -->
+```sh
+kw setup ssh <host> --config ~/.kw/demo/kw.yaml
+```
+
+然后按「本机后端」第 2 到 4 步估算、构建、查看。`kw build` 先把存放主机上的当前版本拉到本机,再发布,发布后再拉一次;`kw status` 读本机副本。
+
+### 成员 B
+
+成员 B 只拉取,不需要网关。按「安装」与「本机后端」第 1 步装好 kw 并生成配置,在文件末尾加上与成员 A 相同的 `storage` 段,再把 `approvals: []` 换成一条存放审批:
+
+<!-- kw-edit: edit-approvals-b -->
+```yaml
+  approvals:
+    - id: ap-storage
+      purpose: storage
+      adapter: ssh
+      endpoint: "ssh://<host>:22/srv/kw/demo"
+      account: kwpub
+      categories: [docs]
+      expires_at: "<expires_at>"
+      approved_by: <approved_by>
+      approved_on: "<approved_on>"
+```
+
+拉取存放主机上的当前版本:
+
+<!-- kw-step: pull -->
+```sh
+kw pull --config ~/.kw/demo/kw.yaml
+```
+
+再按「本机后端」第 4 步查看,`release_id` 与成员 A 发布的相同。`kw status` 与 `kw mcp` 读本机副本,不自动同步;成员 A 再发布后,成员 B 重新 `kw pull`。
+
+## 接入 MCP 客户端
+
+MCP 客户端以下面这条命令启动 kw 的本机 stdio 服务,工具 `kw_index` 列出当前版本的页面:
+
+<!-- kw-step: mcp -->
+```sh
+kw mcp --config ~/.kw/demo/kw.yaml
+```
+
+## 撤销与删除
+
+- 撤销成员对存放主机的访问:从存放主机该账号的授权列表删除该成员的公钥。
+- 撤回授权或发现泄露时清除存放目录:见 `SETUP-ssh.md`「撤销清除」。
+- 删除本机数据:删掉 `~/.kw/demo/` 整个目录,再用 `npm rm -g @chovizzz/kw` 卸载。
 
 ## 版本对应
 

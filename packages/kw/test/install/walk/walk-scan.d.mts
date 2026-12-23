@@ -1,0 +1,8 @@
+export declare function countNeedles(bytes: Uint8Array, needles: readonly string[]): number;
+export declare function newFileProblems(
+  paths: readonly string[],
+  allow: readonly string[],
+  ignore?: readonly string[],
+): string[];
+export declare const REMOTE_TOP: readonly string[];
+export declare function remoteLayoutProblems(names: readonly string[]): string[];
