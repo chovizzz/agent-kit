@@ -67,9 +67,10 @@ export async function acquireOwnedLock(o: OwnedLockOptions): Promise<LockHandle>
     try {
       await writeNewFile(o.fs, tmp, utf8(canonicalJson(owner)));
     } catch (e) {
-      // 写锁临时文件失败(锁未取得):把半截临时文件删掉再抛原错误,不在存放目录留下锁的残片
+      // 写锁临时文件失败(锁未取得):把本次建出的半截临时文件删掉再抛原错误,不在存放目录留下锁的残片。
+      // 同名文件已存在(open 的 create_excl 失败)时那个文件不是本次建的,不删。
       // MUTATION-ANCHOR: M-LOCK-TMP-CLEANUP
-      await o.fs.unlink(tmp).catch(() => undefined);
+      if (!(e instanceof FsExistsError)) await o.fs.unlink(tmp).catch(() => undefined);
       throw e;
     }
     let got = false;

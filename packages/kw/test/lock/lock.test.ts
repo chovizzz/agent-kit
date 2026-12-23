@@ -157,6 +157,13 @@ describe('写锁临时文件失败', () => {
     expect(e.mem.list('/s')).toEqual(['.lock']);
     await h.release();
   });
+  it('临时文件名已被占用(create_excl 失败):抛错,不删那个不是自己建的文件', async () => {
+    const e = env();
+    e.mem.writeFile('/s/.lock.tmp-n1', 'other');
+    await expect(acquireOwnedLock(e.mk({ pid: 10 }))).rejects.toThrow();
+    expect(e.mem.readText('/s/.lock.tmp-n1')).toBe('other');
+    expect(e.mem.exists('/s/.lock')).toBe(false);
+  });
 });
 
 describe('回收目录被占用时不空转', () => {
