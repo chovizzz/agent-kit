@@ -78,6 +78,8 @@
 6. **已有对象与自定义根同样受检**：每次**打开写入 / 追加**的文件（账本、journal、`current`、日志、状态文件）先 `lstat` 叶子：必须是常规文件、非符号链接、属主为当前用户、mode 不宽于 `0600`，否则 `E_PATH_LEAF`（不打开）；`storage.local.root` 与 `data_dir` 同等做目录权限检查（`0700`）与祖先检查（祖先目录不得对组/其他可写，否则 `E_PATH_PERMS`）；输出祖先在检查与使用之间被替换属于 §3.6 同级的残余窗口（只保证每次写入前复核，不保证无竞态）。
 7. 例外：仓库内 `examples/` 与测试夹具**作为输入**（`sources[].root`）允许位于工具仓库树内（`corpus: fixture`，§1.7），**输出**永不允许。
 
+> **冻结后订正(2026-12-23,KW7)**:规则 2 的「npm 安装时」在包装进使用者 git 仓库的 `node_modules` 时另有判定,见 §21.4;检出形态不变。
+
 ### 1.4 `sources[]`
 
 | 键                     | 类型                                    | 必填 | 缺省           | 校验                                                                                                                                                        |
@@ -1052,6 +1054,8 @@ interface ReleaseHandle {
 ### 12.1 `kw init --name <project> [--out <path>] [--fixture] [--force]`
 
 生成 `kw.yaml` 骨架（缺省 `~/.kw/<name>/kw.yaml`，经 PathGuard：写入工具仓库树 → 退出码 3）。不联网、不读语料。骨架含全部第 1 块字段与注释，非 fixture 骨架带 `TODO` 占位（`sources[].root: ""`），**故意无法通过校验**直到填写；`--fixture` 骨架指向 `examples/synthetic/`、`corpus: fixture`、`adapter: fake`，**可直接 `kw build`**。交互式逐项提问不在第 1 块（第 7 块）。
+
+> **冻结后订正(2026-12-23,KW7)**:交互式逐项提问不在 KW7 做(放行线不要求),靠 `kw setup gateway` 的旗标与成员模板补齐,见 §21.0、§21.7;要做另立块。
 
 | 退出码 | 条件                                                          |
 | ------ | ------------------------------------------------------------- |
@@ -2782,3 +2786,262 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
    - `eval-judge`、合成批、`setup`、`corpus-export`、`leak-scan` 不读写版本内容,行为不变。
    - 真语料配置下的 `build`(非估算):在闸读取任何材料之前按两张开门表拒(真语料表为空 → `E_BACKEND_UNAVAILABLE{reason:'real_corpus'}`);装配层另拒一次,真语料表将来加项也停在 `not_wired`,直到暂存装配(§20.13 第 2 条)接线。锚点 M-WIRE-REAL-REMOTE-EARLY、M-WIRE-REMOTE-REAL-REFUSED。
 5. **装配约束**。ssh 传输只在一个装配函数里构造,目的地只取 `storage.ssh`,缺 `user` → `E_CONFIG_HALF`,均在启动子进程之前;远端闸用生产常量表(锚点 M-WIRE-REMOTE-PROD-REAL-TABLE);构建与 `pull` 结束时(含失败)关闭会话。
+
+## 21. KW7 块契约:团队分发(只增不改;节号是占位,以合并序重排)
+
+本节只新增,不改 §0–§20 的任何原文;需要订正的既有条文只在原处加「冻结后订正」注记并指向本节。拆块、依赖与验证计划见 `KW7-PLAN.md`(块表放在那里而不是本节末尾:本节是规范,块表会随块推进改状态)。本节每条「必须」都配一条负向用例与一个锚点名 `M-DIST-*`;锚点由对应实现块落进代码与测试,本节只定名字、判定与负例,实现块不得改名或合并锚点(要改先订正本节)。
+
+### 21.0 范围、已定事项与不做
+
+**已定事项**(2026-12-23;负责人拍板四项,其余由主会话按缺省的严格取值定):
+
+| 编号 | 事项 | 结论 |
+| --- | --- | --- |
+| Q1 | 发布渠道 | 公开 npm,包名 `@chovizzz/kw` |
+| Q2 | 主包重新冻结时 kw 怎么办 | kw 不读主包 `RELEASE_FREEZE`,只保证不改主包五处冻结机制(§21.3);与 DESIGN「不受主包 RELEASE_FREEZE 影响」一致 |
+| Q3 | 团队网关与限额 | 不提供团队网关;成员自备端点与额度(§21.7),kw 不新增团队限额 |
+| Q4 | 技能分发 | 上架 skills-hub(§21.8);上架动作在执行前先在状态页落「将要」 |
+| Q5 | 发布凭据 | 复用主包现有的发布环境 `npm-publish` 与 `NPM_TOKEN`(§21.2) |
+| Q6 | 干净机器走通做到多真 | 全自动:合成语料 + 回环录放桩网关 + 容器内 ssh 存放主机(§21.9);真网关走通涉及花费,另行请示 |
+| Q7 | 成员可用的语料范围 | 不扩大:合成语料与 §19 已接纳的公开语料;私有语料另起块 |
+| Q8 | 放行次数 | 两次:第一次 = local / ssh + 发布流程 + 成员自备端点说明 + skills-hub;第二次 = cloudflare(等 6b3) |
+| M1 | `test/isolation/main-package.test.ts` 第 2 例 | 改为更严的精确断言(§21.10),与 `package.json` 的改动同一提交;不放宽 |
+
+- 做:可安装的发布包形态、入口版本闸、`kw --version` 与版本对应表、安装形态下的 `ToolRepoRoot`、kw 自己的发布工作流、成员自备端点的审批与留存确认说明、skills-hub 上架材料、干净机器走通。
+- 不做:扩大真语料范围(§19.1 不变);跨机器或跨成员的额度汇总;团队共用凭据;版本回收(npm 已发版本只能弃用,§21.2 第 8 条);`kw init` 的交互式逐项提问(§12.1 所称「第 7 块」不在 KW7 做,见该处注记);kw 自带的技能安装命令;cloudflare 安装路径(第二次放行)。
+- **全局失败行为**:KW7 不新增任何能放宽既有闸的开关、环境变量或配置键;新增检查读不到输入、输入不合形状、只给一半,一律按拒绝处理;发布链路任何一步红,零 `npm publish`。
+
+### 21.1 发布物
+
+**1. `packages/kw/package.json` 的发布面字段**(逐字;7a 落地,§21.10 的隔离测试逐字断言,多一个键、少一个键、顺序以外的任何差异都判红):
+
+```json
+{
+  "name": "@chovizzz/kw",
+  "bin": { "kw": "bin/kw.mjs" },
+  "files": [
+    "bin/kw.mjs",
+    "dist/",
+    "examples/synthetic/",
+    "skill/",
+    "docs/INSTALL.md",
+    "docs/SETUP-gateway.md",
+    "docs/SETUP-ssh.md",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": { "node": ">=22" },
+  "publishConfig": { "access": "public", "registry": "https://registry.npmjs.org/" },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/chovizzz/agent-kit.git",
+    "directory": "packages/kw"
+  },
+  "bundleDependencies": ["yaml"]
+}
+```
+
+- `private` 键**不存在**(不是 `false`,是没有这个键)。
+- `dependencies` 恰为 `{"yaml": "<精确版本>"}`(当前 `2.9.1`,不带范围符);生产依赖只此一个,新增生产依赖属契约订正。
+- `scripts` 里不得有安装期生命周期脚本:`preinstall`、`install`、`postinstall`、`prepare`、`prepack`、`postpack`、`prepublish`、`prepublishOnly`、`publish`、`postpublish` 一律不得出现(安装者的机器上不跑 kw 的任何脚本;发布侧的检查全部在工作流里显式执行,不靠生命周期)。
+- `repository` 是 npm 来源证明(provenance)核对来源仓库所需;`directory` 指向本包。
+- `version` 在首发前保持 `0.0.0`,与 `src/util/versions.ts` 的 `TOOL_VERSION` 逐字相等(既有测试已钉);发版时两处同一提交改。
+- 负例:加回 `private: true`;`bin` 指向 `dist/cli/bin.js`(绕过版本闸);`files` 多一项 `docs/` 或少一项 `examples/synthetic/`;`publishConfig.access` 改 `restricted`;`dependencies.yaml` 写成 `^2.9.1`;加一个 `postinstall`。锚点 **M-DIST-PKG-FIELDS**、**M-DIST-NO-LIFECYCLE**。
+
+**2. 包内文件白名单**(按 `npm pack` 产出的 tgz 判,不按 `files` 字段判;7a 的打包门禁 `packages/kw/scripts/pack-check.mjs` 执行,7c 的工作流对待发 tgz 再跑一次)。tgz 内条目(去掉 `package/` 前缀)的集合必须**恰好**等于下列集合之并,多一个、少一个都拒:
+
+| 来源 | 允许的条目 |
+| --- | --- |
+| 清单 | `package.json`、`README.md`、`LICENSE` |
+| 入口 | `bin/kw.mjs`(只此一个文件;tar 头里的 mode 恰为 `0755`) |
+| 构建产物 | `dist/` 下的 `*.js`,且集合 = `src/` 下 `*.ts`(去掉 `*.d.ts`)按 `tsconfig.build.json` 一一映射的集合;不得有 `.map`、`.d.ts`、`.ts`、`.tsbuildinfo` |
+| 合成夹具 | `examples/synthetic/` 下的文件,集合 = tag 提交上 `git ls-files packages/kw/examples/synthetic` 的集合(含 `.kw-fixture` 这类点开头的标记文件;`examples/synthetic-b/` 与 `examples/README.md` 不进包) |
+| 技能 | `skill/` 下的文件,集合 = tag 提交上 `git ls-files packages/kw/skill` 的集合 |
+| 用户文档 | `docs/INSTALL.md`、`docs/SETUP-gateway.md`、`docs/SETUP-ssh.md` |
+| 内置依赖 | `node_modules/yaml/` 下的文件;`node_modules/yaml/package.json` 的 `version` 等于 `dependencies.yaml`;`node_modules/` 下没有别的包 |
+
+- 每个条目必须是常规文件(tar 类型 `0` 或 `\0`);符号链接、硬链接、目录以外的特殊条目、带 setuid / setgid 位的条目一律拒。
+- 明确不进包(上表已排除,此处列出便于审查):`test/`、`src/`、`worker/`、`ops/`、`scripts/`、`docs/CONTRACT.md`、`docs/DESIGN.md`、`docs/ROADMAP.md`、`docs/REVIEW-*.md`、`docs/KW*-PLAN.md`、`.sshd-work-*`、任何 `.env*`、任何 `kw.yaml`。
+- `files` 里列了而仓库里不存在的文件(npm 会静默跳过)按「少一个」拒:7a 须同时新增 `packages/kw/README.md`、`packages/kw/LICENSE`(与仓库根同一份 MIT 文本)与 `docs/INSTALL.md`(7a 只写标题、§21.6 的「版本对应」一节与「其余待 7b」一句,7b 写正文)。
+- `bundleDependencies` 在 pnpm 工作区里依赖目录是符号链接,`npm pack` 能否打进实体文件未核(拿不准)。不行时 7a 在包目录的临时副本里用 `npm install --omit=dev --no-package-lock --ignore-scripts` 装出实体依赖再打包;无论用哪种做法,门禁只认 tgz 里的实体文件与版本。
+- 负例(各一例,全部判拒且不产出「通过」记录):往打包目录塞 `test/x.ts`;`dist/` 里多一个 `.map`;`examples/synthetic/` 缺 `.kw-fixture`;放一个指向包外的符号链接;放一个 `.env`;`node_modules/` 里多一个包;`bin/kw.mjs` 的 mode 为 `0644`。锚点 **M-DIST-PACK-WHITELIST**、**M-DIST-PACK-ENTRY-KIND**、**M-DIST-PACK-BUNDLED**。
+
+**3. 包内不含私有信息**。门禁对 tgz 解包后的全部文本条目做公开仓库同款扫描(私有路径前缀、邮箱形状、内部主机名形状、凭据形状、长的字母数字混排串);扫描规则读不到或执行出错 → 拒(不当作零命中)。负例:植入一个合成私有路径前缀、一个合成凭据形状串,各判红;删掉规则文件 → 判红。锚点 **M-DIST-PACK-SCAN**。
+
+**4. 检查过的 tgz 就是被发布的 tgz**。打包后先算 sha256;门禁核对该摘要;发布前对同一路径的字节再复核一次;摘要变量为空或未设置同样拒。tgz 内 `package.json` 的 `name` 必须恰为 `@chovizzz/kw`、`version` 必须等于 tag 版本(第 21.2 节第 3 条),否则拒——同一把发布凭据可发两个包(Q5),这一条保证 kw 工作流发不出主包。负例:门禁后替换 tgz;tgz 的 `name` 为 `@chovizzz/agent-kit`;摘要变量为空。锚点 **M-DIST-TGZ-DIGEST**、**M-DIST-PUBLISH-NAME**。
+
+### 21.2 tag 命名空间与 kw 发布工作流
+
+1. **tag 互斥**。kw 只认 `kw-v<semver>`,完整文法 `^kw-v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.(0|[1-9][0-9]*))?$`;kw 工作流的触发模式恰为 `kw-v*`;主包 `release.yml` 的触发模式 `v*` 原样不动。GitHub 的 tag 过滤从头匹配,`v*` 不命中 `kw-v…`,`kw-v*` 不命中 `v…`。kw 的版本 tag 永远不以 `v` 开头。负例(结构测试解析两份工作流 yaml,对样本集各自求命中集合并断言不相交,且每个样本恰好落在预期一侧或两侧都不中):`v0.5.0`、`v0.1.0-rc.1`、`kw-v0.1.0`、`kw-v0.1.0-rc.0`、`kwv0.1.0`、`kw-0.1.0`、`kw-v0.1`、`kw-v01.0.0`、`kw-v0.1.0-beta.1`、`v-kw0.1.0`。锚点 **M-DIST-TAG-NAMESPACE**。
+2. **tag 形状在工作流第一步核**:不合上面文法(命中 `kw-v*` 但形状不对,如 `kw-v0.1`)→ 第一步失败,后续步骤不跑,零 `npm publish`。锚点 **M-DIST-TAG-SHAPE**。
+3. **发布前置**(任一不成立 → job 失败,零 `npm publish`):① tag 指向的提交是 `origin/main` 的祖先;② tag 去掉 `kw-v` 后与 `packages/kw/package.json` 的 `version` 逐字相等,且与 `TOOL_VERSION` 相等;③ kw 的类型检查、构建、`pnpm --filter @chovizzz/kw` 的三组测试(缺省、`test:object-emulated`、`test:ssh-conformance`,与 `ci.yml` 里 kw 的三个 job 同一组命令)、对 kw 文件的 lint 与格式检查全绿;④ §21.1 第 2–4 条的打包门禁通过。负例:tag 不在 main 上;tag 版本与 `package.json` 不符;`TOOL_VERSION` 漏改。锚点 **M-DIST-TAG-ON-MAIN**、**M-DIST-TAG-VERSION-MATCH**。
+4. **工作流独立**。kw 的发布工作流是新文件 `.github/workflows/kw-release.yml`,必须满足(结构测试逐条断言):不被任何其他工作流以 `workflow_call` / `workflow_run` 引用,也不引用别的工作流;不出现 `needs` 指向别的工作流的 job;`concurrency.group` 以 `kw-release-` 开头(与主包的 `release-` 组不重名),`cancel-in-progress: false`;工作流级权限只有 `contents: read`,`id-token: write` 只授给发布 job;没有 `pull_request_target`;全部 action 按提交 SHA 钉版;`NODE_AUTH_TOKEN` 只出现在发布那一步;`npm publish` 恰出现一次,在最后一步,参数只用门禁检查过的 tgz 路径,带 `--provenance --access public --ignore-scripts` 与 `--tag`(预发布版本只进 `rc`,其余进 `latest`,与主包同规则);工作流不写仓库、不打 tag、不推分支、不改 dist-tag。kw 发布失败只让 kw 这次运行红,主包的发布、dist-tag 与 CI 作业不读它的结果。负例:往 kw 工作流加一个 `needs` 指向主包 job;`NODE_AUTH_TOKEN` 挪到工作流级 `env`;多一条 `npm publish`;action 改用标签钉版;`concurrency.group` 写成 `release-${{ github.ref }}`。锚点 **M-DIST-WORKFLOW-ISOLATED**、**M-DIST-TOKEN-SCOPE**。
+5. **环境与凭据**(Q5)。发布 job 声明 `environment: npm-publish`,读 `secrets.NPM_TOKEN`;不新增 secret,不新增环境。前提由负责人在仓库与 npm 设置里确认:该环境若配了「只允许某些 tag」的部署规则,须加上 `kw-v*`(否则 kw 发布被环境拒,这是失败关闭,主包不受影响);`NPM_TOKEN` 须对 `@chovizzz` 范围有发布权且能发新包(细粒度令牌若只授权了已存在的包,首发会被 registry 拒,拿不准,首发前核)。残余:同一把凭据可发两个包,kw 工作流出错能波及主包发布权;§21.1 第 4 条的包名核对只防「kw 工作流发出主包」,不防凭据外泄。
+6. **dist-tag**。主包的 `dist-tag.yml` 把包名写死为 `@chovizzz/agent-kit`,kw 不改它;kw 的 rc 晋升 `latest` 走新文件 `.github/workflows/kw-dist-tag.yml`(仅 `workflow_dispatch`,包名写死 `@chovizzz/kw`,输入校验与主包同形,同一环境)。负例:输入包名参数化;版本或标签输入不合形状。锚点 **M-DIST-DISTTAG-PINNED**。
+7. **人与代理的边界**。打 tag、批准环境部署、执行发布由负责人做;代理不打 tag、不执行 `npm publish`、不改 dist-tag(沿用主包 `docs/npm-first-publish.md` 的规矩)。首发先发 `0.1.0-rc.0`(进 `rc`),§21.9 的 C4 通过后再发 `0.1.0`。
+8. **回滚**。npm 不能覆盖已发版本;发错只能 `npm deprecate` 该版本并发新补丁,不用 `npm unpublish`。发布步骤报红时先 `npm view @chovizzz/kw@<版本>` 核 registry 状态,再决定是否重跑,不盲目重跑。
+
+### 21.3 不改主包发布面与五处冻结机制
+
+**主包五处冻结机制**(KW7 任何分支都不得改动;Q2 a:kw 不读、不依赖它们):
+
+| # | 位置 | 作用 |
+| --- | --- | --- |
+| 1 | `scripts/check-publish.mjs`(`PUBLISH_FROZEN`,含 `--freeze-only`)及其引用的 `scripts/lib/freeze-gate.mjs` | 发布前置的第一道冻结检查 |
+| 2 | `.github/workflows/release.yml` 的 `Release freeze must be lifted` 步骤 | CI 里独立的第二道冻结检查 |
+| 3 | 仓库根 `package.json` 的 `scripts.prepublishOnly` | 本机 `npm publish` 时的冻结检查 |
+| 4 | `.github/workflows/ci.yml` 的 `Release freeze keeps version at 0.1.0` 步骤与 `scripts/check-freeze-version.mjs` | 冻结期版本锁 |
+| 5 | `test/build/publish-freeze.test.ts` | 冻结机制的测试 |
+
+**主包发布面**(同样不改):仓库根 `package.json` 整个文件、`.github/workflows/release.yml` 整个文件、`.github/workflows/dist-tag.yml`、`scripts/check-publish.mjs`、`scripts/check-release-tgz.mjs`、`scripts/tgz-digest.mjs`、`scripts/release-tag.mjs`、`scripts/lib/` 全部、`test/build/release-*.test.ts`、仓库根的 `RELEASE_FREEZE`(存在与否都不由 KW7 改)。`ci.yml` 只允许**新增** kw 的 job 或步骤,上表第 4 行那一步逐字节不变。
+
+判定分两层(不用主包文件摘要表钉:主包每次发版都改版本号,摘要表会让 kw 的测试随主包发版变红,是错误耦合):
+
+- **常驻静态扫描**(kw 测试的一部分):`kw-release.yml`、`kw-dist-tag.yml` 与 `packages/kw/scripts/` 下的文件不引用上列任何路径,不出现 `RELEASE_FREEZE` 字样,不 import 仓库根 `scripts/`(kw 的门禁脚本独立实现,不复用根 `scripts/lib/`,主包改脚本时不连带 kw)。负例:在 kw 工作流里加一步写根 `package.json`;kw 门禁脚本 import 根 `scripts/lib/tgz-digest.mjs`;kw 工作流读 `RELEASE_FREEZE`。锚点 **M-DIST-MAIN-UNTOUCHED**。
+- **分支交集为空**(每个 KW7 分支的验证作业加一步):`git diff --name-only <基线>...HEAD` 与上列路径集合的交集为空;`ci.yml` 有改动时,第 4 行那一步的文本块与基线逐字节相等。负例:分支上改 `release.yml` 一个字符;改 `ci.yml` 冻结步骤的注释。锚点 **M-DIST-MAIN-DIFF-EMPTY**。
+- **重新冻结时的确定行为**:仓库根存在 `RELEASE_FREEZE` 时,kw 的打包门禁与发布前置的结果与不存在时逐字相同(退出码与输出)。主包冻结期间 kw 照样能发;若冻结是仓库层面的原因(如供应链事件)要连 kw 一起停,由负责人不打 `kw-v*` tag 或在仓库设置里停用 kw 工作流,不靠代码。负例:在临时仓库副本根放一个 `RELEASE_FREEZE`,kw 门禁结果须与不放时相同(若实现偷读该文件则判红)。锚点 **M-DIST-FREEZE-INDEPENDENT**。
+
+### 21.4 安装形态下的 `ToolRepoRoot`(订正 §1.3 规则 2)
+
+§1.3 规则 2 的「npm 安装时不存在则为包目录自身」没覆盖「包装在使用者自己的 git 仓库的 `node_modules` 里」:按原规则向上找 `.git` 会把使用者整个仓库当成工具仓库树,`leak-scan` 的 `tool_worktree` 通道会去扫使用者的仓库。订正为:
+
+1. 取包目录(`dist/cli/` 往上两级)的 `realpath`。其路径组件中**任一**组件恰为 `node_modules` → 安装形态,`ToolRepoRoot = 该 realpath`,不再向上找 `.git`。
+2. 否则(仓库检出形态,包目录在 `packages/kw`)→ 规则 2 原样:向上找第一个含 `.git` 的目录,找不到为包目录自身。
+3. 判定只经一个纯函数(输入:包目录路径与 `lstat` / `realpath` 端口;输出:`{form: 'installed' | 'checkout', root}`),`src/cli/bin.ts` 只调它。`realpath` 失败 → 启动失败,不退回「包目录自身」。
+4. 结果:安装形态下 `kw init --fixture` 指向的 `examples/synthetic/` 在 `ToolRepoRoot` 内,X1 夹具资格照常成立;输出目标仍受规则 2(不得落在包目录内)与规则 3(`allow_inside_git=false` 时不得落在任何 git 工作树内)约束,装在使用者仓库里不会因此放宽输出位置。
+5. 残余:有人把仓库检出放在名为 `node_modules` 的目录下,会被判为安装形态,`ToolRepoRoot` 缩到包目录;输出仍受规则 3 约束。写进 INSTALL。
+
+负例:把包放进「外层有 `.git` 的目录/`node_modules/@chovizzz/kw`」,断言 `ToolRepoRoot` 等于包目录、`leak-scan` 的 `tool_worktree` 根等于包目录、使用者仓库里的文件一个都不被打开;经符号链接指向 `node_modules` 内的包目录,按 realpath 判;`realpath` 抛错 → 启动失败;检出形态的既有用例一字不改仍绿。锚点 **M-DIST-TOOLROOT-INSTALLED**。
+
+### 21.5 入口 Node 版本闸
+
+1. 发布包的入口是 `bin/kw.mjs`(包内唯一的 `bin`)。它不得有任何静态 `import`;先读 `process.versions.node`,取主版本号,主版本 `< 22` 或解析不出数字 → 向 stderr 写**恰好一行** `E_NODE_UNSUPPORTED: kw requires Node.js >= 22` 加换行,以退出码 3 结束;通过后才动态 `import('../dist/cli/bin.js')`。
+2. 版本闸不看 argv(`kw --version` 在旧 Node 上同样退出码 3)、不读环境变量、不读配置、不写任何文件、不联网。
+3. 入口文件只用 Node 16 也能解析的语法(不用顶层 `await`),旧 Node 不会在闸之前因语法错误崩溃。
+4. 闸的下限与 `engines.node` 是同一个数:测试从 `package.json` 解析 `engines.node` 的下限,与入口里的常量逐字相等。
+5. `E_NODE_UNSUPPORTED` 只增进退出码表(退出码 3);它不经 `KwError`(业务模块还没加载)。
+
+负例:Node 20 下跑 `kw --version` 与 `kw init --name demo --fixture`,断言退出码 3、stderr 恰为上面那一行、`HOME` 与当前目录零新增文件(§21.9 C3);入口里加一条静态 `import` → 静态测试判红;把闸的常量改 20 而 `engines` 仍 `>=22` → 判红。锚点 **M-DIST-NODE-GUARD**、**M-DIST-NODE-GUARD-FIRST**、**M-DIST-NODE-ENGINES-SYNC**。
+
+### 21.6 `kw --version` 与版本对应表
+
+1. **命令**。argv 恰为 `--version`,或恰为 `--version` 与 `--json` 两项(任意顺序)时输出版本;`--version` 与任何其他参数同时出现 → `E_CONFIG{path:'argv'}`,退出码 2。不读配置、不读 `KW_CONFIG`、不写文件、不联网,退出码 0。
+   - 人读输出恰一行:`kw <version> (proto <P>, kw_contract <C>)`。
+   - `--json` 输出规范 JSON(§0)一行:`{"config_version":<V>,"kw":"<version>","kw_contract":<C>,"kw_contract_read":[…],"proto":<P>}`。
+   - 取值的唯一来源:`version` = `TOOL_VERSION`,`proto` = `src/remote/protocol.ts` 的 `PROTO`,`kw_contract` = `src/util/versions.ts` 的 `CONTRACT_VERSION`,`kw_contract_read` = `READ_CONTRACT_VERSIONS`,`config_version` = `CONFIG_VERSION`。`src/index.ts` 里的 `KW_CONTRACT` 是早期冒烟常量,**不是** `kw_contract` 的来源,不得引用。
+   - 负例:`kw --version build`;`kw build --version`;`--version` 输出的 `proto` 写死为字面量而不引用常量(改 `PROTO` 后输出不变 → 判红)。锚点 **M-DIST-VERSION-OUTPUT**。
+2. **对应表**。代码里一张常量表(7a 新增 `src/util/compat.ts`),每行 `{version, proto, kw_contract, kw_contract_read, config_version}`;`docs/INSTALL.md` 的「版本对应」一节是同一张表的人读形态。测试断言:表的最后一行逐字段等于当前常量;INSTALL 里的表与代码表逐行相等;已有的行只增不改(O)。负例:只改 `PROTO` 不加行;INSTALL 少一行;改动一条旧行。锚点 **M-DIST-COMPAT-TABLE**。
+3. **初始行**(本节写成时的基线取值,7a 按合入时的常量填,不以本行为准):`0.0.0`(未发布)→ `proto 1`、`kw_contract 3`、读 `[1,2,3]`、`config_version 2`。6r2 把 `PROTO` 升到 2;7a 若先于 6r2 合入,6r2 合并时 M-DIST-COMPAT-TABLE 会判红,须同步加行。
+4. **升号规则**。`proto`、`CONTRACT_VERSION`、`CONFIG_VERSION` 任一变化 → 0.x 期升次版本号(1.0 之后升主版本号);其余变化升修订号。`READ_CONTRACT_VERSIONS` 只增。
+5. **兼容判定**(沿用既有行为,不新增):ssh 两端按 `hello.proto` 逐字相等判兼容,不等 → `E_BACKEND_PROTO`(`setup ssh` 报 `remote_kw`);读版本内容按 §16.16 的读侧集合判。INSTALL 写明:`proto` 或 `kw_contract` 升级时,全体成员与存放主机先一起升级,再构建。
+
+### 21.7 成员自备端点:审批与留存确认(Q3)
+
+1. **不提供团队网关,不新增团队限额**。KW7 不新增任何 `kw.yaml` 键;`model.budget` 三层与并发仍是单机护栏,账本是本机项目级文件、不跨机器;团队总额与按人额度不在 kw 之内(既有残余)。负例:配置里写 `model.team_budget` 或任何未登记键 → 既有未知键规则拒,退出码 2;测试钉住 KW7 前后 `kw.yaml` 的键集合相等。锚点 **M-DIST-NO-TEAM-QUOTA**。
+2. **端点只来自成员自己的环境变量**。`model.endpoint_env` / `model.api_key_env` 只写变量名(§0、§16.2);`model.account` 填成员自己在其端点上的非密账号标识。kw 不内置任何端点,团队之间不共享凭据。
+3. **审批**(沿用 §1.5、§16.1 X1 订正、§16.2 与 §20.9,不新增字段):每位成员为自己的每个端点写自己的审批记录;`gateway` 适配器下即使是合成语料也要显式覆盖 `extract / verify / curate`;`endpoint` 按 `normalizeEndpoint` 逐字匹配(同 origin 换路径须重新审批);`account` 等于 `model.account`;`expires_at` 距今 ≤ 366 天;存放到 ssh 另要 `purpose: storage` 的记录(§20.9)。一位成员的审批不对另一位成员的端点生效(端点或账号不同,§1.5 判定自然不匹配)。
+4. **留存确认**。`approved_by` 是**确认过该端点数据留存条款的人**,`approved_on` 是确认日期;成员自备端点时由成员本人或负责人填,INSTALL 写明「审批只是记录,不证明供应商留存行为」(§1.5 原句)。真语料仍只在 §19 范围内,§19.3 的端点事实四项照旧 `unconfirmed`,不因换成成员自己的端点而变。
+5. **模板**。7e 新增 `examples/kw.member.example.yaml`:端点与凭据只有变量名;审批里的端点只用 `example.invalid` 下的名字;`approved_by` / `account` 为 `TODO` 占位,**故意无法通过校验**,直到填写(与 `kw init` 非 fixture 骨架同口径)。负例:模板原样跑配置校验 → 拒;模板里出现非 `example.invalid` 的主机名或凭据形状 → 公开扫描判红。锚点 **M-DIST-MEMBER-TEMPLATE**。
+6. 走通里「接入自己的端点」一步只跑 `kw setup gateway --check`(连回环录放桩,零语料字节);真网关走通另行请示(Q6)。
+
+### 21.8 skills-hub 上架材料(Q4)
+
+1. **材料范围**(恰为下列各项):技能名 `kw`;`skill/kw/SKILL.md` 的字节,取自**已发布 tgz** 里的 `package/skill/kw/SKILL.md`;对应的包版本与 tgz 摘要;来源(npm 包名加版本、该版本 tag 对应的仓库提交短号);许可证 `MIT`;前置说明(Node ≥ 22,`npm i -g @chovizzz/kw@<版本>`,注册本机 MCP 的命令,链接 INSTALL 的对应节)。登记格式以 skills-hub 自己的要求为准,7h 开工时核,格式要求超出上述范围的项先停下请示。
+2. **不进材料**:CONTRACT 与其他内部文档、任何端点、账号、审批记录、`kw.yaml` 实例、验证作业日志、机器名。
+3. **同源**:材料里的 `SKILL.md` 与该版本 tgz 里的逐字节相等(比摘要);材料对应的版本必须已在 npm 上存在。负例:材料里的 `SKILL.md` 改一个字;材料指向未发布的版本。锚点 **M-DIST-HUB-SKILL-DIGEST**。
+4. **公开扫描**:材料全文过 §21.1 第 3 条同一套扫描,零命中。负例:植入合成私有路径。锚点 **M-DIST-HUB-SCAN**。
+5. **共管目录**:`~/.claude/skills` 由多方共管(主包同步遇 skills-hub 同名条目拒绝,`SYNC_TARGET_FOREIGN`)。上架前核:主包与 skills-hub 现有条目里没有名为 `kw` 的技能;有则停下请示,不覆盖。
+6. **动作边界**:上架在首版发布(7i)之后;执行前先在状态页落「将要」;升级技能时随包版本一起更新登记,登记版本与包版本不一致的窗口写进 INSTALL。
+
+### 21.9 干净机器验证 C1–C4(Q6)
+
+**「干净」的定义**:客户端环境只有 Node 22 与 OpenSSH 客户端;没有仓库检出、没有 pnpm、没有 `node_modules`、没有 `~/.kw`、没有 `~/.claude`;`HOME` 是全新目录;安装来源只有一个 tgz 文件(C4 改为 registry)。
+
+**容器与网络约束**(验证机是共用的;harness 脚本静态测试逐条断言,负例为往脚本里加对应字样各一例,锚点 **M-DIST-HARNESS-SHAPE**):
+
+- 只用缺省 bridge 网络,或 `--network container:<本次自己起的容器>` 共享其网络命名空间;不建、不删 docker 网络或网桥;不发布端口(无 `-p` / `--publish` / `-P`);不用 `--privileged`、`--cap-add`、`--device`;不加载或卸载内核模块;不跑任何 `prune`。
+- 容器、命名卷、镜像标签都带本次唯一后缀并由脚本自己起、自己删;清理用 trap 覆盖成功、失败与中断,只删带本次后缀的对象。
+- 命名卷先由一次性容器把属主改为成员 uid、权限改 `0700`;成员容器以非 root uid 运行。
+
+**C1 本机后端最小走通**(local + fake,合成语料):构建 → `npm pack` → 打包门禁并记下摘要 → 客户端容器里只执行从 INSTALL 抽出的命令块:`npm i -g --offline` 装该 tgz(空缓存下离线安装成功,证明不需要 registry)、`kw --version`、`kw init --name demo --fixture`、`kw build --estimate`、`kw build`、`kw status`、`kw build --rebuild <id>`。断言:每步退出码;`kw status` 有 `release_id`;重建后旧修订字节不变;起点标记之后新增的文件全部落在 `~/.kw`、npm 前缀目录与 npm 缓存目录下。锚点 **M-DIST-WALK-HOME-DIFF**。
+
+**C2 ssh 后端走通**(两位成员 + 一台存放主机,合成语料,回环录放桩网关):
+- 存放主机容器沿用 `test/sshd/` 的账号与 sshd 配置做法,但远端 `kw` 由 `npm i -g --offline` 装同一个 tgz 得到(不用包装脚本),存放目录在命名卷上;不发布端口。
+- 成员 A 容器 `--network container:<存放主机容器>`,以回环地址的 22 端口连 sshd;录放桩网关是成员 A 容器内只监听回环地址随机端口的进程,代码从检出的测试目录只读挂入,不进发布包。`adapter: gateway` + `corpus: fixture` + 回环桩的配置形状以 `test/net/build-e2e.test.ts` 为准,不自创。
+- `known_hosts` 与登录凭据由 harness 预先放进成员 `HOME`,对应 INSTALL「开始之前(手动做)」的步骤;这些步骤在文档里标为手动,同源闸把它们列为「harness 代做」并钉住集合。
+- 成员 A:安装、`kw init`、写 `storage.ssh` 段与 `purpose: storage` 的审批(目的地 `ssh://<回环地址>:22/<目录>`,§20.16 第 3 条)、`kw setup gateway`(只写变量名)、`kw setup ssh <回环地址>`、`kw build --estimate`、`kw build`、`kw status`;再跑一遍 `kw setup ssh`,断言全部 `skipped`、零 `apply`。
+- 成员 B:另一个客户端容器,同样共享存放主机的网络命名空间,全新 `HOME`,同项目名同存放配置 → `kw pull` → `kw status` 的 `release_id` 与成员 A 相同;起 `kw mcp`,用 MCP 客户端假件调一次 `kw_index`。
+- 另断言:存放目录(只读列出)只有发布产物。
+
+**C3 旧 Node 负例**:官方 Node 20 镜像里装同一个 tgz,跑 `kw --version` 与 `kw init`,断言 §21.5 的退出码、stderr 与零新增文件。
+
+**C4 首发后冒烟**(7i,负责人打 tag 并发布之后):同 C1,但从 registry 安装 `@chovizzz/kw@<版本>`,容器走缺省 bridge 出网;只做 local + fake 一条路径;registry 上该版本 tgz 的摘要等于发布工作流门禁记录的摘要。
+
+**同源与不留密**:
+- INSTALL 里标了步骤号的命令块集合 = 走通脚本实际执行的命令集合(逐字),「harness 代做」集合另行钉住。负例:文档多一步而脚本不跑;脚本多跑一步而文档没有。锚点 **M-DIST-DOC-WALK-SYNC**。
+- 合成凭据值(录放桩的假凭据、ssh 登录凭据)在走通产生的全部输出、两位成员的 `HOME`、`/tmp` 与远端存放目录里零命中;扫描自测:把同一合成值植入一条日志 → 判红。锚点 **M-DIST-WALK-NO-SECRET**。
+
+**证据格式**:每个 C 一个作业,标重型、单步超时 3600 秒;日志逐步打印命令与退出码、扫描命中数(应为 0)、tgz 摘要;证据只认「作业输出首行的提交号等于分支最终提交且结果为通过」。未覆盖:真实网络、跳板、代理(首版不支持)、真网关、macOS(不纳入放行证据;如需另立可选项)。
+
+### 21.10 隔离测试订正(M1;订正 `test/isolation/main-package.test.ts` 第 2 例)
+
+该例原为「kw 包不声明 bin / publishConfig,且 private」。Q1 选公开 npm 后它必然要变;改法是**换成更严的精确断言**,不是删除或放宽,且与 `package.json` 的改动在同一提交(7a):
+
+- 主包 `bin` 仍恰为 `{"agent-kit": "dist/cli.js"}`(不变)。
+- kw 的 `name` 恰为 `@chovizzz/kw`;`private` 键不存在;`bin`、`files`、`engines`、`publishConfig`、`repository`、`bundleDependencies` 与 §21.1 第 1 条逐字相等(深相等,`files` 按所列顺序);`dependencies` 恰为一个精确版本的 `yaml`;`scripts` 不含 §21.1 第 1 条所列的生命周期脚本。
+- 主包仍不引用 kw(第 1 例原样)。
+- 第 1、3、4、5 例一字不改。
+
+负例:§21.1 第 1 条的各负例,每个都必须让本例判红。锚点同 **M-DIST-PKG-FIELDS**、**M-DIST-NO-LIFECYCLE**。
+
+### 21.11 错误码与锚点索引(只增)
+
+| 码 | 退出码 | 含义 |
+| --- | --- | --- |
+| `E_NODE_UNSUPPORTED` | 3 | Node 主版本低于 22 或解析不出;入口闸在加载任何业务模块之前给出,不经 `KwError` |
+
+| 锚点 | 判定 | 负例(摘要) | 落点块 |
+| --- | --- | --- | --- |
+| M-DIST-PKG-FIELDS | `package.json` 发布面逐字 | 加回 `private`、`bin` 绕过闸、`files` 增减 | 7a |
+| M-DIST-NO-LIFECYCLE | 无安装期 / 发布期生命周期脚本 | 加 `postinstall` | 7a |
+| M-DIST-PACK-WHITELIST | tgz 条目集合恰等于白名单 | 塞 `test/x.ts`、多 `.map`、缺 `.kw-fixture` | 7a |
+| M-DIST-PACK-ENTRY-KIND | 条目全为常规文件,入口 0755 | 符号链接、入口 0644 | 7a |
+| M-DIST-PACK-BUNDLED | 内置 `yaml` 是实体文件且版本相符,别无他包 | 多一个包、版本不符 | 7a |
+| M-DIST-PACK-SCAN | 包内文本零私有信息,规则缺失即拒 | 合成私有路径、合成凭据形状、删规则 | 7a |
+| M-DIST-TGZ-DIGEST | 检查过的 tgz 即发布的 tgz | 门禁后替换、摘要为空 | 7a / 7c |
+| M-DIST-PUBLISH-NAME | tgz 内包名恰为 kw | 名为主包 | 7c |
+| M-DIST-TAG-NAMESPACE | 两工作流 tag 命中集合不相交 | 10 个样本 | 7c |
+| M-DIST-TAG-SHAPE | 第一步核 tag 文法 | `kw-v0.1` | 7c |
+| M-DIST-TAG-ON-MAIN | tag 提交在 main 上 | 分支上的提交 | 7c |
+| M-DIST-TAG-VERSION-MATCH | tag 版本 = `package.json` = `TOOL_VERSION` | 任一不符 | 7c |
+| M-DIST-WORKFLOW-ISOLATED | kw 工作流独立、不连带主包 | 加 `needs`、并发组重名 | 7c |
+| M-DIST-TOKEN-SCOPE | 凭据只在发布那一步 | 挪到工作流级 | 7c |
+| M-DIST-DISTTAG-PINNED | kw dist-tag 包名写死 | 参数化包名 | 7c |
+| M-DIST-MAIN-UNTOUCHED | kw 文件不引用主包发布面与冻结文件 | 引用根 `scripts/lib/` | 7a(门禁脚本)/ 7c(工作流) |
+| M-DIST-MAIN-DIFF-EMPTY | 分支改动与主包发布面交集为空 | 改 `release.yml` | 全部 KW7 块 |
+| M-DIST-FREEZE-INDEPENDENT | 根有无 `RELEASE_FREEZE` 结果相同 | 放冻结文件 | 7c |
+| M-DIST-TOOLROOT-INSTALLED | 安装形态 `ToolRepoRoot` = 包目录 | 外层有 `.git` 的 `node_modules` | 7a |
+| M-DIST-NODE-GUARD | 旧 Node 退出码 3、一行、零写 | Node 20 | 7a |
+| M-DIST-NODE-GUARD-FIRST | 入口无静态 import | 加一条静态 import | 7a |
+| M-DIST-NODE-ENGINES-SYNC | 闸下限 = `engines` 下限 | 两者不等 | 7a |
+| M-DIST-VERSION-OUTPUT | `--version` 取值来自常量、参数组合严格 | `--version build` | 7a |
+| M-DIST-COMPAT-TABLE | 对应表与常量、INSTALL 同步,旧行不改 | 只改 `PROTO` | 7a / 7b |
+| M-DIST-NO-TEAM-QUOTA | KW7 不新增 `kw.yaml` 键 | `model.team_budget` | 7e |
+| M-DIST-MEMBER-TEMPLATE | 模板只有变量名与 `example.invalid`,原样不通过校验 | 模板原样校验 | 7e |
+| M-DIST-HUB-SKILL-DIGEST | 上架的 `SKILL.md` 与已发布 tgz 逐字节相等 | 改一个字 | 7h |
+| M-DIST-HUB-SCAN | 上架材料零私有信息 | 合成私有路径 | 7h |
+| M-DIST-HARNESS-SHAPE | 走通脚本不建网络、不发布端口、不 privileged | 加 `-p` | 7b |
+| M-DIST-DOC-WALK-SYNC | INSTALL 命令块 = 走通脚本命令 | 两侧各多一步 | 7b |
+| M-DIST-WALK-NO-SECRET | 合成凭据值零命中 | 植入同值 | 7b |
+| M-DIST-WALK-HOME-DIFF | 新增文件只落在许可目录 | 写到 `HOME` 别处 | 7b |
+
+变异闸规则同 §13.0(基线先绿、替换恰好一次、判红须为业务断言失败、`cmp` 还原)。
+
+### 21.12 放行线对照
+
+| ROADMAP KW7 放行线 | 承担的块 | 第几次放行 |
+| --- | --- | --- |
+| 安装说明在干净机器上从零走通 | 7a + 7b + 7d(local / ssh);7f(cloudflare) | local / ssh 第一次;cloudflare 第二次 |
+| 版本发布流程(遵守主包 RELEASE_FREEZE 边界,不改主包) | 7c(机制)+ 7i(首发证据,C4) | 第一次 |
+| 团队网关访问与限额分配方案 | 7e(成员自备端点,§21.7) | 第一次 |
+| 登记 skills-hub(上架前问负责人;已同意) | 7h | 第一次(首版发布之后) |

@@ -122,6 +122,8 @@
 
 放行线：安装说明在干净机器上从零走通（`kw init` → `kw setup …` → `kw build --estimate` → `kw build`）；版本发布流程（agent-kit 工作区包发布，遵守主包 RELEASE_FREEZE 的边界，不改主包）；团队网关访问与限额分配方案（owner 定）；登记 skills-hub **上架前问 owner**。
 
+拆块、验证计划与偏离「KW6 → KW7」顺序的理由见 `KW7-PLAN.md`;块契约见 `CONTRACT.md` §21。
+
 ## 依赖与顺序
 
 KW1a → KW1b → KW2 → KW3 / KW4（可并行：二者都直接依赖 KW1b 的 `ReleaseReader`；KW4 答题器不依赖 KW3 的 MCP 工具）→ KW5（依赖 KW2、KW4）→ KW6（依赖 KW1b 的发布状态机，与 KW5 可并行）→ KW7。偏离此顺序须写理由。
