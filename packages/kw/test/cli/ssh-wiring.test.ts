@@ -80,7 +80,8 @@ async function machine(remote: MemFs, o: { approval?: boolean; user?: boolean } 
 /** 准备步骤的结局先收成数据:配置载入 / 装配抛错表现为断言失败(带错误码),不是原始异常。 */
 async function valueOf<T>(p: Promise<T>): Promise<T> {
   const r = await settled(p);
-  assert(r.ok, JSON.stringify(r));
+  // 失败时才拼消息:成功值可能含 BigInt 等不可序列化字段
+  if (!r.ok) assert.fail(`${r.code ?? 'no_code'}: ${r.message}`);
   return r.value;
 }
 
