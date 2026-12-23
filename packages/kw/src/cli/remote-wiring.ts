@@ -46,7 +46,8 @@ export function sshPortsOf(host: CliHost): { spawn: SpawnPort; trust?: SshTrustF
   return host.sshPorts?.() ?? { spawn: nodeSpawnPort() };
 }
 
-function sshDestFromCfg(cfg: Cfg): SshDest {
+/** 配置的 ssh 目的地(经 `sshDestOf` 校验);非 ssh -> `not_wired`。 */
+export function sshDestFromCfg(cfg: Cfg): SshDest {
   const s = cfg.storage.ssh;
   if (cfg.storage.backend !== 'ssh') throw notWired(cfg.storage.backend);
   if (s === undefined) throw new KwError('E_CONFIG_HALF', { keys: 'storage.ssh' });
