@@ -14,7 +14,8 @@ export type Command =
       runId: string | undefined;
       registryRoot: string | undefined;
     }
-  | { cmd: 'status' }
+  /** `--remote`(CONTRACT §20.18):只报远端撤销清除状态;不带时不出现该键。 */
+  | { cmd: 'status'; remote?: true }
   | { cmd: 'pull' }
   /**
    * `kw publish`(CONTRACT §20.13 第 2 条 / §20.13a A):七个旗标,解析层只收值;缺 / 非法由 `cli/publish.ts` 在读配置之前判定。
@@ -279,7 +280,10 @@ export function parseArgs(argv: readonly string[]): Parsed {
       if (target === undefined || target.startsWith('--')) throw bad('setup_target_required');
       return done({ cmd: 'setup', target, args: rest.splice(0) });
     }
-    case 'status':
+    case 'status': {
+      take('--remote', false);
+      return done(flags.has('--remote') ? { cmd, remote: true } : { cmd });
+    }
     case 'pull':
     case 'export':
       return done({ cmd });
