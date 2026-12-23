@@ -118,3 +118,21 @@ export function mainUntouchedViolations(relDir, text) {
   }
   return out;
 }
+
+/**
+ * 常驻静态扫描(M-DIST-MAIN-UNTOUCHED,工作流部分,7c):kw 的发布 / dist-tag 工作流不提主包发布面与冻结字样,
+ * 不调仓库根 `scripts/`、不碰根 `package.json`(只许 `packages/kw/` 下的),不引用本仓库的其他工作流或本地 action。
+ * @param {string} text
+ */
+export function workflowMainViolations(text) {
+  // MUTATION-ANCHOR: M-DIST-MAIN-UNTOUCHED(工作流扫描放过根脚本 / 冻结字样 -> kw 工作流读冻结文件或调主包发布脚本不判红)
+  const out = [];
+  for (const w of FORBIDDEN_MENTIONS) if (text.includes(w)) out.push(`mention:${w}`);
+  for (const m of text.matchAll(/(?:^|[^A-Za-z0-9_./-])((?:[A-Za-z0-9_.-]+\/)*)scripts\//g))
+    if (m[1] !== 'packages/kw/') out.push(`root_scripts:${m[1]}scripts/`);
+  for (const m of text.matchAll(/(?:^|[^A-Za-z0-9_./-])((?:[A-Za-z0-9_.-]+\/)*)package\.json/g))
+    if (m[1] !== 'packages/kw/' && m[1] !== './packages/kw/')
+      out.push(`root_package_json:${m[1]}package.json`);
+  if (/\buses:\s*['"]?\.\//.test(text)) out.push('uses:local');
+  return out;
+}

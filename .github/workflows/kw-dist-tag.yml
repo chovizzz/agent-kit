@@ -1,0 +1,54 @@
+# kw 的 npm dist-tag(KW7 7c,packages/kw/docs/CONTRACT.md §21.2 第 6 条):把 @chovizzz/kw 的某个已发布版本指到某个标签,
+# 例如把 rc 晋升为 latest。包名写死,不接受包名参数;只做 `npm dist-tag add`,不发布、不删版本。
+# 仅 workflow_dispatch(人触发);与 kw 发布工作流同一环境与凭据,发布凭据只出现在最后一步。
+name: kw-dist-tag
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: '要指向的 kw 版本(必须已存在于 npm),例如 0.1.0 或 0.1.0-rc.0'
+        required: true
+      tag:
+        description: 'dist-tag 名称,例如 latest 或 rc'
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kw-dist-tag
+  cancel-in-progress: false
+
+jobs:
+  kw-dist-tag:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: npm-publish
+    steps:
+      # 整串匹配(bash [[ =~ ]]),输入里带换行也拒
+      - name: Validate inputs
+        env:
+          VERSION: ${{ inputs.version }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          KW_VERSION_RE='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.(0|[1-9][0-9]*))?$'
+          KW_DIST_TAG_RE='^[a-z][a-z0-9-]{0,30}$'
+          [[ "$VERSION" =~ $KW_VERSION_RE ]] || { echo "bad version" >&2; exit 2; }
+          [[ "$TAG" =~ $KW_DIST_TAG_RE ]] || { echo "bad tag" >&2; exit 2; }
+
+      - name: Setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+
+      # MUTATION-ANCHOR: M-DIST-DISTTAG-PINNED(包名写死为 @chovizzz/kw)
+      - name: Set kw dist-tag
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          VERSION: ${{ inputs.version }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          npm dist-tag add "@chovizzz/kw@${VERSION}" "${TAG}"
+          npm dist-tag ls @chovizzz/kw

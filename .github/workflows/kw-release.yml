@@ -1,0 +1,124 @@
+# kw 发布(KW7 7c,packages/kw/docs/CONTRACT.md §21.2):`kw-v<semver>` tag 触发 → 发布前置 → kw 全门禁 → 打包门禁 → 发布到 npm。
+#
+# 独立于主包发布:只由 `kw-v*` tag 触发(主包是 `v*`,两者互斥,结构测试钉住);不引用、也不被任何别的工作流引用;
+# 并发组 `kw-release-`;kw 发布失败只让本次运行红,主包的发布、dist-tag 与 CI 不读它的结果。
+# 凭据:复用环境 `npm-publish` 与 `NPM_TOKEN`(负责人拍板 Q5);发布凭据只出现在最后的发布步骤。
+# 发布前置(任一不成立 → 失败,不发布):
+#   1. 第一步核 tag 文法(`kw-v0.1` 这类命中触发模式但形状不对的 tag 在这里停);
+#   2. tag 提交是 `origin/main` 的祖先;tag 版本 = packages/kw/package.json 的 version = TOOL_VERSION;
+#   3. kw 的类型检查、三组测试(与 ci.yml 里 kw 的三个 job 同一组命令)、lint、格式检查;
+#   4. 打包门禁:pack 后先算 sha256,门禁核对;发布前对同一路径再复核摘要、包名与版本;发布的就是被检查的那个 tgz。
+# 不做的事:不打 tag、不推分支、不写仓库、不改 dist-tag(rc 晋升走 kw-dist-tag.yml)。
+# 发布步骤报红时先 `npm view @chovizzz/kw@<版本>` 核 registry 状态,再决定是否重跑(见 packages/kw/docs/RELEASE.md)。
+name: kw-release
+
+# MUTATION-ANCHOR: M-DIST-TAG-NAMESPACE(触发模式只许 kw-v*,与主包 v* 互斥)
+on:
+  push:
+    tags:
+      - 'kw-v*'
+
+# 工作流级只给读权限;`id-token: write`(npm provenance 的 OIDC)只授给发布 job。
+permissions:
+  contents: read
+
+# MUTATION-ANCHOR: M-DIST-WORKFLOW-ISOLATED(并发组、单 job、无跨工作流引用)
+concurrency:
+  group: kw-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  kw-publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    environment: npm-publish
+    permissions:
+      contents: read
+      id-token: write # npm provenance(公开仓库 + OIDC);仅发布 job
+    env:
+      KW_TAG: ${{ github.ref_name }}
+      KW_REF: ${{ github.ref }}
+    steps:
+      # MUTATION-ANCHOR: M-DIST-TAG-SHAPE(第一步核 tag 文法)
+      - name: kw tag shape
+        run: |
+          KW_TAG_RE='^kw-v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc\.(0|[1-9][0-9]*))?$'
+          if [ "$KW_REF" != "refs/tags/$KW_TAG" ] || ! [[ "$KW_TAG" =~ $KW_TAG_RE ]]; then
+            echo "kw tag shape: refusing ref ${KW_REF}" >&2
+            exit 1
+          fi
+
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@a7487c7e89a18df4991f7f222e4898a00d66ddda # v4.1.0
+
+      - name: Setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+
+      - name: kw publish preflight (tag on main, versions match)
+        run: |
+          git fetch --no-tags origin main
+          node packages/kw/scripts/check-kw-publish.mjs preflight --tag "$KW_TAG" --commit "$GITHUB_SHA"
+
+      # copy:pnpm 缺省在 Linux 上把文件从存储硬链接进 node_modules,内容相同的两个文件会共用一个 inode,
+      # 打进 tgz 后第二个成了 tar 硬链接条目,打包门禁按非常规文件拒。逐个复制后每个文件都是常规条目。
+      - name: Install (frozen lockfile, no lifecycle scripts)
+        run: pnpm install --frozen-lockfile --ignore-scripts --package-import-method=copy
+
+      - name: kw typecheck
+        run: pnpm --filter @chovizzz/kw run typecheck
+
+      - name: kw tests
+        run: pnpm --filter @chovizzz/kw run test
+
+      - name: kw object-emulated tests
+        run: pnpm --filter @chovizzz/kw run test:object-emulated
+
+      - name: kw ssh-loopback conformance tests
+        run: pnpm --filter @chovizzz/kw run test:ssh-conformance
+
+      - name: kw lint
+        run: pnpm exec eslint packages/kw
+
+      - name: kw format check
+        run: pnpm exec prettier --check packages/kw .github/workflows/kw-release.yml .github/workflows/kw-dist-tag.yml
+
+      - name: kw build
+        run: pnpm --filter @chovizzz/kw run build
+
+      - name: Pack and gate the kw tarball
+        run: |
+          KW_LINKED="$(find -L packages/kw/node_modules/yaml -type f -links +1)"
+          test -z "$KW_LINKED" || { printf 'kw: hard-linked files in bundled yaml\n%s\n' "$KW_LINKED" >&2; exit 1; }
+          PACK_DIR="$(mktemp -d "${RUNNER_TEMP}/kw-pack.XXXXXX")"
+          (cd packages/kw && npm pack --ignore-scripts --pack-destination "$PACK_DIR")
+          test "$(ls -A "$PACK_DIR" | wc -l)" -eq 1
+          KW_TGZ="$(ls "$PACK_DIR"/*.tgz)"
+          KW_TGZ_SHA256="$(sha256sum "$KW_TGZ" | cut -d ' ' -f 1)"
+          test "${#KW_TGZ_SHA256}" -eq 64
+          node packages/kw/scripts/pack-check.mjs --tgz "$KW_TGZ" --sha256 "$KW_TGZ_SHA256"
+          node packages/kw/scripts/check-kw-publish.mjs tgz --tgz "$KW_TGZ" --sha256 "$KW_TGZ_SHA256" --tag "$KW_TAG"
+          echo "KW_TGZ=$KW_TGZ" >> "$GITHUB_ENV"
+          echo "KW_TGZ_SHA256=$KW_TGZ_SHA256" >> "$GITHUB_ENV"
+
+      # 发布前对同一路径的字节复核摘要、包名与版本(门禁之后被替换 → 拒);摘要变量为空同样拒。
+      - name: Re-verify kw tarball before publish
+        run: node packages/kw/scripts/check-kw-publish.mjs tgz --tgz "$KW_TGZ" --sha256 "$KW_TGZ_SHA256" --tag "$KW_TAG"
+
+      - name: Publish kw to npm
+        # 预发布版本(-rc.N)只进 rc,其余进 latest;发布的是上一步复核过的那个 tgz
+        working-directory: packages/kw
+        # MUTATION-ANCHOR: M-DIST-TOKEN-SCOPE(发布凭据只在这一步)
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          case "$KW_TAG" in kw-v*-*) KW_DIST_TAG=rc ;; *) KW_DIST_TAG=latest ;; esac
+          npm publish "$KW_TGZ" --provenance --access public --ignore-scripts --tag "$KW_DIST_TAG"
