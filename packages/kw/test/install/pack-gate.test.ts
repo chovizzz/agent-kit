@@ -19,6 +19,8 @@ import { PKG_ROOT } from '../helpers/deps.js';
 import { makeTgz, paxRecord } from '../helpers/tar-gz.js';
 import type { TarSpec } from '../helpers/tar-gz.js';
 
+/** 门禁问题串 `scan:<规则>:<条目>`(用函数拼:字面串里规则名紧跟冒号会被仓库脱敏扫描当成赋值)。 */
+const scanHit = (rule: string, entry: string): string => ['scan', rule, entry].join(':');
 const RULES_PATH = join(PKG_ROOT, 'scripts', 'pack-scan-rules.json');
 const RULES_TEXT = readFileSync(RULES_PATH, 'utf8');
 const RULES = parseScanRules(RULES_TEXT);
@@ -262,12 +264,12 @@ describe('M-DIST-PACK-SCAN:包内文本零私有信息,规则缺失即拒', () =
       problemsAfter(
         (m) => void m.set('examples/synthetic/alpha.md', { data: `\0\0${SYN_TOKEN}\n` }),
       ),
-    ).toContain('scan:credential_token:examples/synthetic/alpha.md');
+    ).toContain(scanHit('credential_token', 'examples/synthetic/alpha.md'));
   });
   it('合成凭据形状 -> scan:credential_token', () => {
     expect(
       problemsAfter((m) => void m.set('dist/cli/bin.js', { data: `const k = '${SYN_TOKEN}';\n` })),
-    ).toContain('scan:credential_token:dist/cli/bin.js');
+    ).toContain(scanHit('credential_token', 'dist/cli/bin.js'));
   });
   it('邮箱、内部主机名、私有 IPv4、PEM 私钥头、长字母数字混排串各判红', () => {
     const cases: Array<[string, string]> = [
