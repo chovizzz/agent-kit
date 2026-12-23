@@ -6,7 +6,7 @@ export type GuardOptions = {
   fs: FsPort;
   /** 当前用户 uid(叶子属主检查)。 */
   uid: number;
-  /** 工具仓库树根:从 kw 包安装目录向上找到的第一个含 .git 的目录(没有则为包目录自身)。 */
+  /** 工具仓库树根:由 `resolveToolRepoRoot` 判定(安装形态 = 包目录 realpath;检出形态 = 向上第一个含 .git 的目录,没有则为包目录)。 */
   toolRepoRoot: string;
   allowInsideGit: boolean;
 };
@@ -27,7 +27,10 @@ export function overlaps(a: string, b: string): boolean {
 }
 
 /** 从某目录向上找第一个含 `.git` 的目录;找不到返回 startDir 本身。 */
-export async function findToolRepoRoot(fs: FsPort, startDir: string): Promise<string> {
+export async function findToolRepoRoot(
+  fs: Pick<FsPort, 'lstat'>,
+  startDir: string,
+): Promise<string> {
   const parts = comps(startDir);
   for (let n = parts.length; n >= 1; n--) {
     const dir = join(parts.slice(0, n));
@@ -39,6 +42,26 @@ export async function findToolRepoRoot(fs: FsPort, startDir: string): Promise<st
     }
   }
   return startDir;
+}
+
+/** 包目录的形态与据此得到的 `ToolRepoRoot`(CONTRACT §21.4)。 */
+export type ToolRoot = { readonly form: 'installed' | 'checkout'; readonly root: string };
+
+/**
+ * `ToolRepoRoot` 的唯一判定(CONTRACT §21.4,订正 §1.3 规则 2):
+ * - 包目录的 realpath 里任一路径组件恰为 `node_modules` → 安装形态,`ToolRepoRoot` = 该 realpath,不再向上找 `.git`
+ *   (装在使用者自己的 git 仓库里时,不把使用者的仓库当工具树);
+ * - 否则(仓库检出)→ 规则 2 原样:从包目录向上找第一个含 `.git` 的目录,找不到为包目录自身。
+ * realpath 失败直接抛出(启动失败),不退回「包目录自身」。
+ */
+export async function resolveToolRepoRoot(
+  fs: Pick<FsPort, 'lstat' | 'realpath'>,
+  pkgDir: string,
+): Promise<ToolRoot> {
+  const real = await fs.realpath(pkgDir);
+  // MUTATION-ANCHOR: M-DIST-TOOLROOT-INSTALLED(去掉安装形态分支 -> 外层有 .git 的 node_modules 里把使用者仓库当工具树)
+  if (comps(real).includes('node_modules')) return { form: 'installed', root: real };
+  return { form: 'checkout', root: await findToolRepoRoot(fs, pkgDir) };
 }
 
 /**

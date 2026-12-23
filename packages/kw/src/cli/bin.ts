@@ -8,12 +8,19 @@ import { createCapturePort } from '../adapters/capture-spawn.js';
 import { createFsWatchFactory } from '../adapters/fs-watch.js';
 import { NodeFs } from '../fs/node-fs.js';
 import { createWorktreeWatch } from '../leakscan/runner.js';
-import { findToolRepoRoot } from '../paths/guard.js';
+import { resolveToolRepoRoot } from '../paths/guard.js';
 import { runCli } from './main.js';
 
 const fs = new NodeFs();
 const pkgRoot = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
-const toolRepoRoot = await findToolRepoRoot(fs, pkgRoot);
+// 安装形态(包目录 realpath 含 node_modules 组件)= 包目录;检出形态 = 向上找 .git(CONTRACT §21.4)。realpath 失败 = 启动失败
+const toolRepoRoot = await resolveToolRepoRoot(fs, pkgRoot).then(
+  (r) => r.root,
+  () => {
+    process.stderr.write('error: E_INTERNAL {"reason":"tool_root"}\n');
+    process.exit(1);
+  },
+);
 const selfFile = fileURLToPath(import.meta.url);
 const uid = process.getuid?.() ?? 0;
 const code = await runCli(process.argv.slice(2), {

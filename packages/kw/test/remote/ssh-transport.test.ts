@@ -254,6 +254,14 @@ describe('传输失败的归类(§20.8)', () => {
     });
   });
 
+  it('远端 Node 过旧(入口闸退出码 3,握手前断开)-> E_BACKEND_PROTO{no_helper}(CONTRACT §21.5 第 6 条钉住的取值,INSTALL 同写)', async () => {
+    const s = scripted(() => [], { exitAtStart: 3 });
+    expect(await codeOf(backendOf(s.spawn).source.readHead())).toEqual({
+      code: 'E_BACKEND_PROTO',
+      reason: 'no_helper',
+    });
+  });
+
   it('远端协议版本不符 -> E_BACKEND_PROTO{proto},零业务帧', async () => {
     const ops: string[] = [];
     const s = scripted((h) => {

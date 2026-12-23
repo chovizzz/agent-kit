@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { describe, expect, it } from 'vitest';
 import { REPO_ROOT, PKG_ROOT, isolationViolationsOf, listTs } from '../helpers/deps.js';
 
@@ -7,6 +8,65 @@ const readJson = (p: string): Record<string, unknown> =>
   JSON.parse(readFileSync(p, 'utf8')) as Record<string, unknown>;
 const root = readJson(join(REPO_ROOT, 'package.json'));
 const kw = readJson(join(PKG_ROOT, 'package.json'));
+
+/** CONTRACT §21.1 第 1 条的发布面字段(逐字;`files` 按所列顺序)。 */
+const KW_PUBLISH_FIELDS = {
+  name: '@chovizzz/kw',
+  bin: { kw: 'bin/kw.mjs' },
+  files: [
+    'bin/kw.mjs',
+    'dist/',
+    'examples/synthetic/',
+    'skill/',
+    'docs/INSTALL.md',
+    'docs/SETUP-gateway.md',
+    'docs/SETUP-ssh.md',
+    'README.md',
+    'LICENSE',
+  ],
+  engines: { node: '>=22' },
+  publishConfig: { access: 'public', registry: 'https://registry.npmjs.org/' },
+  repository: {
+    type: 'git',
+    url: 'git+https://github.com/chovizzz/agent-kit.git',
+    directory: 'packages/kw',
+  },
+  bundleDependencies: ['yaml'],
+} as const;
+/** §21.1 第 1 条:安装期 / 发布期生命周期脚本一律不得出现。 */
+const KW_LIFECYCLE_SCRIPTS = [
+  'preinstall',
+  'install',
+  'postinstall',
+  'prepare',
+  'prepack',
+  'postpack',
+  'prepublish',
+  'prepublishOnly',
+  'publish',
+  'postpublish',
+] as const;
+
+/** kw 发布面的精确判定(§21.10);返回不符项,空 = 通过。 */
+function kwPublishProblems(p: Record<string, unknown>): string[] {
+  const out: string[] = [];
+  // MUTATION-ANCHOR(测试侧): M-DIST-PKG-FIELDS
+  for (const [k, want] of Object.entries(KW_PUBLISH_FIELDS))
+    if (!isDeepStrictEqual(p[k], want)) out.push(`field:${k}`);
+  if ('private' in p) out.push('private');
+  const deps = p['dependencies'];
+  if (
+    typeof deps !== 'object' ||
+    deps === null ||
+    JSON.stringify(Object.keys(deps)) !== '["yaml"]' ||
+    !/^\d+\.\d+\.\d+$/.test(String((deps as Record<string, unknown>)['yaml']))
+  )
+    out.push('dependencies');
+  // MUTATION-ANCHOR(测试侧): M-DIST-NO-LIFECYCLE
+  const scripts = (p['scripts'] ?? {}) as Record<string, unknown>;
+  for (const n of KW_LIFECYCLE_SCRIPTS) if (n in scripts) out.push(`script:${n}`);
+  return out;
+}
 
 describe('主包不受影响:kw 是独立工作区包,不进主包发布面', () => {
   it('主包 `files` 白名单不含 packages/ 或 kw;不声明 workspaces;无运行时依赖(打包闸要求 dependencies 为空)', () => {
@@ -23,12 +83,46 @@ describe('主包不受影响:kw 是独立工作区包,不进主包发布面', ()
     expect(root['dependencies'] ?? {}).toEqual({});
     expect(JSON.stringify(root)).not.toMatch(/@chovizzz\/kw/);
   });
-  it('主包 bin 仍只有 agent-kit;kw 包不声明 bin / publishConfig,且 private', () => {
+  it('主包 bin 仍只有 agent-kit;kw 包的发布面字段与 CONTRACT §21.1 第 1 条逐字相等,无 private 键,无生命周期脚本(§21.10)', () => {
     expect(root['bin']).toEqual({ 'agent-kit': 'dist/cli.js' });
-    expect(kw['private']).toBe(true);
-    expect(kw['bin']).toBeUndefined();
-    expect(kw['publishConfig']).toBeUndefined();
-    expect(kw['name']).toBe('@chovizzz/kw');
+    expect(kwPublishProblems(kw)).toEqual([]);
+  });
+  it('§21.10 判定不空转:§21.1 第 1 条的各负例都让上一例判红', () => {
+    const bad: Array<[string, (p: Record<string, unknown>) => void]> = [
+      ['private_true', (p) => void (p['private'] = true)],
+      ['private_false', (p) => void (p['private'] = false)],
+      ['bin_bypass', (p) => void (p['bin'] = { kw: 'dist/cli/bin.js' })],
+      ['files_more', (p) => void (p['files'] = [...(p['files'] as string[]), 'docs/'])],
+      [
+        'files_less',
+        (p) =>
+          void (p['files'] = (p['files'] as string[]).filter((f) => f !== 'examples/synthetic/')),
+      ],
+      ['files_order', (p) => void (p['files'] = [...(p['files'] as string[])].reverse())],
+      [
+        'restricted',
+        (p) =>
+          void (p['publishConfig'] = {
+            access: 'restricted',
+            registry: 'https://registry.npmjs.org/',
+          }),
+      ],
+      ['yaml_range', (p) => void (p['dependencies'] = { yaml: '^2.9.1' })],
+      ['dep_more', (p) => void (p['dependencies'] = { yaml: '2.9.1', other: '1.0.0' })],
+      ['engines', (p) => void (p['engines'] = { node: '>=20' })],
+      ['repo_dir', (p) => void delete (p['repository'] as Record<string, unknown>)['directory']],
+      ['bundle_none', (p) => void delete p['bundleDependencies']],
+      ['name', (p) => void (p['name'] = '@chovizzz/agent-kit')],
+      ...KW_LIFECYCLE_SCRIPTS.map((n): [string, (p: Record<string, unknown>) => void] => [
+        `script_${n}`,
+        (p) => void (p['scripts'] = { ...(p['scripts'] as Record<string, string>), [n]: 'true' }),
+      ]),
+    ];
+    for (const [name, edit] of bad) {
+      const p = structuredClone(kw);
+      edit(p);
+      expect(kwPublishProblems(p), name).not.toEqual([]);
+    }
   });
   it('工作区只登记 packages/*,根 tsconfig.build.json 的 include 不覆盖 packages(主包 tsc 产物不含 kw)', () => {
     expect(readFileSync(join(REPO_ROOT, 'pnpm-workspace.yaml'), 'utf8').trim()).toBe(

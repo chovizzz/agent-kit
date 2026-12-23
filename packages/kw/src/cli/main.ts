@@ -63,6 +63,7 @@ import { runRemoteStoreMain } from './remote-store.js';
 import { cmdRemotePurge, cmdRemoteStatus, remotePurgeFlagsOf } from './remote-purge.js';
 import { cmdSetup } from './setup.js';
 import { loadConfig, readConfig, statusOf } from './status.js';
+import { versionRequestOf, versionText } from './version.js';
 
 /** `kw status` 在「配置有效而尚无已发布版本」时的退出码(§12.3)。 */
 export const EXIT_NO_RELEASE = 9;
@@ -288,6 +289,18 @@ export async function cmdBuild(
 
 /** CLI 入口:返回退出码(§12);所有环境经 `host` 注入,本函数不读 process。 */
 export async function runCli(argv: readonly string[], host: CliHost): Promise<number> {
+  // `kw --version`(§21.6):先于一切分派;只写 stdout,不读配置 / 环境 / 文件。带别的参数 = E_CONFIG(退出码 2)
+  try {
+    const v = versionRequestOf(argv);
+    if (v !== null) {
+      host.stdout(versionText(v));
+      return 0;
+    }
+  } catch (e) {
+    if (!(e instanceof KwError)) throw e;
+    host.stderr(`error: ${e.code} ${canonicalJson(e.detail)}\n`);
+    return e.exitCode;
+  }
   // `kw leak-scan`:自己的旗标解析与统一脱敏错误映射(不经 `parseArgs`:`--` 之后是目标子命令的参数,其中的 `--config` 不是本命令的)
   if (argv[0] === 'leak-scan') return await cmdLeakScan(host, argv.slice(1));
   // `kw remote-store --stdio`(§20.5):stdout 是帧通道,不经统一错误输出

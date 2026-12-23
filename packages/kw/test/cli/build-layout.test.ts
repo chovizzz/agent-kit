@@ -31,8 +31,8 @@ const files = (d: string): string[] =>
 const ENTRY = 'dist/cli/bin.js';
 
 describe('kw 可运行构建', () => {
-  it('package.json:不声明 bin(kw 不进发布面，见 test/isolation);build 脚本用 tsconfig.build.json', () => {
-    expect(pkg.bin).toBeUndefined();
+  it('package.json:bin 恰为发布入口 bin/kw.mjs(版本闸后动态加载 dist/cli/bin.js,CONTRACT §21.5;发布面见 test/isolation);build 脚本用 tsconfig.build.json', () => {
+    expect(pkg.bin).toEqual({ kw: 'bin/kw.mjs' });
     expect(pkg.scripts?.['build']).toBe('rm -rf dist && tsc -p tsconfig.build.json');
   });
 
