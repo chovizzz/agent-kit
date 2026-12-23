@@ -6,6 +6,7 @@
  * 生产能力表 / 契约集合里 `near_fp_producer` 为真;相位常量由 V1a 提相位 PR 提到 1(本块不动它)。
  */
 import * as path from 'node:path';
+import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 import type { RsiBlacklistItem } from '../../../src/contracts/rsi-store.js';
 import {
@@ -79,17 +80,40 @@ async function blacklistedFor(
   return (await p.promoteFacts(w.rec, w.wc))?.blacklisted;
 }
 
-/** `name(` 之后到配平的 `)` 之前的实参文本(括号 / 花括号一起配平);每处调用一项 */
+/**
+ * 与原文等长的「只剩代码」副本:注释、字符串 / 模板文字段、正则都抹成空格(模板里的 `${}` 表达式保留),
+ * 这样找名字与配平括号时不会被它们干扰。
+ */
+function codeOnly(src: string): string {
+  const sf = ts.createSourceFile('x.ts', src, ts.ScriptTarget.Latest, true);
+  const out = Array.from({ length: src.length }, () => ' ');
+  const literal = (k: ts.SyntaxKind): boolean =>
+    k === ts.SyntaxKind.StringLiteral ||
+    k === ts.SyntaxKind.RegularExpressionLiteral ||
+    (k >= ts.SyntaxKind.NoSubstitutionTemplateLiteral && k <= ts.SyntaxKind.TemplateTail);
+  const visit = (n: ts.Node): void => {
+    if (n.kind >= ts.SyntaxKind.FirstJSDocNode && n.kind <= ts.SyntaxKind.LastJSDocNode) return;
+    const children = n.getChildren(sf);
+    if (children.length > 0) return children.forEach(visit);
+    if (literal(n.kind)) return;
+    for (let i = n.getStart(sf); i < n.getEnd(); i++) out[i] = src[i] as string;
+  };
+  visit(sf);
+  return out.join('');
+}
+
+/** `name(` 之后到配平的 `)` 之前的实参原文(括号 / 花括号一起配平;注释与字符串里的不算);每处调用一项 */
 function callArgs(src: string, name: string): string[] {
+  const code = codeOnly(src);
   const out: string[] = [];
   let from = 0;
   for (;;) {
-    const i = src.indexOf(name, from);
+    const i = code.indexOf(name, from);
     if (i < 0) return out;
     let depth = 1;
     let j = i + name.length;
-    for (; j < src.length && depth > 0; j++) {
-      const c = src[j];
+    for (; j < code.length && depth > 0; j++) {
+      const c = code[j];
       if (c === '(' || c === '{' || c === '[') depth++;
       else if (c === ')' || c === '}' || c === ']') depth--;
     }

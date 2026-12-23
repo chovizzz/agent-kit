@@ -654,6 +654,7 @@ export function makeGrowthStep(d: GrowthAssemblyDeps): GrowthStepFn {
         deploy: deployViaApply(stepDeps),
       });
       report.denied.push(...sub.denied);
+      report.effectsFailed.push(...sub.effectsFailed);
       if (sub.halted !== null) report.halted = sub.halted;
     }
     return report;
