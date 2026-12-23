@@ -10,7 +10,7 @@ import type { WlSource } from '../source/whitelist.js';
 import { CATEGORY_RE } from '../util/category.js';
 import { CLI_ACCOUNT } from '../util/cli-dest.js';
 import { CONFIG_VERSION, CONTRACT_VERSION } from '../util/versions.js';
-import { normalizeEndpoint } from '../util/endpoint.js';
+import { normalizeEndpoint, normalizeStorageEndpoint } from '../util/endpoint.js';
 import { compileSafeRegex } from '../util/regex.js';
 import type { Approval, EntityTypeCfg, ValidatedConfig, ValidatedSource } from './types.js';
 import { parseRealCorpusBlock } from './real-corpus.js';
@@ -334,8 +334,11 @@ function validateApproval(raw: unknown, i: number, now: Date): Approval {
   if (!['extract', 'verify', 'curate', 'storage', 'export', 'answer'].includes(purpose))
     bad(`${p}.purpose`, 'bad_enum');
   const endpoint = asStr(o['endpoint'], `${p}.endpoint`);
-  // 审批绑定 = origin + base_path(KW2 裁定 9);userinfo / query / 歧义路径在这里就拒
-  if (normalizeEndpoint(endpoint) === null) bad(`${p}.endpoint`, 'bad_origin');
+  // 审批绑定 = origin + base_path(KW2 裁定 9);userinfo / query / 歧义路径在这里就拒。
+  // KW6 6a4(§20.9):`purpose: storage` 另认存放目的地的两种形状(ssh 目的地、https origin 加 /<桶>);模型类用途与 export 不认
+  // MUTATION-ANCHOR: M-WIRE-APPROVAL-STORAGE-SHAPE(对所有用途放行存放形状 -> 模型类审批可写 ssh 目的地)
+  const storageShape = purpose === 'storage' && normalizeStorageEndpoint(endpoint) !== null;
+  if (normalizeEndpoint(endpoint) === null && !storageShape) bad(`${p}.endpoint`, 'bad_origin');
   const expires = asStr(o['expires_at'], `${p}.expires_at`);
   const t = Date.parse(expires);
   if (Number.isNaN(t) || !/^\d{4}-\d{2}-\d{2}T/.test(expires)) bad(`${p}.expires_at`, 'bad_time');
@@ -877,7 +880,10 @@ export async function validateConfig(text: string, deps: ValidateDeps): Promise<
   await guard.checkOutput(storeRoot);
 
   // ---- 第 1 块策略规则(退出码 3 一组)。顺序:X5 → X4 → 适配器可用 → X2 → X1 ----
-  if (backend !== 'local') throw new KwError('E_BACKEND_UNAVAILABLE', { backend });
+  // X5(KW6 6a4 订正):ssh 有生产装配,放行;cloudflare 的生产装配未接(6b3),仍拒。通过集合须等于 `cli/backends.ts` 的开门表(测试钉住)
+  // MUTATION-ANCHOR: M-WIRE-X5(放行 cloudflare / 仍拒 ssh -> X5 与开门表不一致)
+  if (backend !== 'local' && backend !== 'ssh')
+    throw new KwError('E_BACKEND_UNAVAILABLE', { backend });
   if (adapter === 'claude-cli' && corpus === 'real') throw new KwError('E_ADAPTER_EXPERIMENTAL');
   assertCorpusRealRule(corpus, real_corpus);
   if (adapter === 'claude-cli') {
@@ -940,7 +946,8 @@ export async function validateConfig(text: string, deps: ValidateDeps): Promise<
       ...(fake ? { fake } : {}),
     },
     storage: {
-      backend: 'local',
+      // MUTATION-ANCHOR: M-WIRE-X5-CARRIED(硬写 local -> ssh 配置过校验后被当作 local 构建)
+      backend,
       local: { root: realStore, keep_releases },
       ...(ssh ? { ssh } : {}),
       ...(cloudflare ? { cloudflare } : {}),

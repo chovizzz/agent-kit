@@ -354,28 +354,38 @@ function originOf(
  * 镜像读者(§20.4,M-RS-MIRROR-ORIGIN):打开版本前核来源记录的目标身份,且本机指针元组须是记录里的
  * `installed` 或 `previous`;否则 `E_STORE_CORRUPT{reason:'mirror_foreign' | 'mirror_origin'}`。读者从不直接读远端、从不自动同步。
  */
-export function createMirrorReader(d: {
-  inner: ReleaseReader;
+export function createMirrorReader(d: MirrorCheck & { inner: ReleaseReader }): ReleaseReader {
+  return {
+    async open(opts) {
+      await assertMirrorOrigin(d);
+      return d.inner.open(opts);
+    },
+  };
+}
+
+export type MirrorCheck = {
   fs: FsPort;
   stateDir: string;
   mirror: LocalTargetDeps;
   targetId: string;
-}): ReleaseReader {
-  return {
-    async open(opts) {
-      const origin = await readOrigin(d.fs, d.stateDir);
-      // MUTATION-ANCHOR: M-RS-MIRROR-ORIGIN
-      if (origin === null || origin.target_id !== d.targetId) throw corrupt('mirror_foreign');
-      // MUTATION-ANCHOR: M-RC-REVOKED-MIRROR
-      if (origin.revoked === true) throw revokedErr();
-      const ptr = (await createLocalPublishTarget(d.mirror).pointer.read()).pointer;
-      if (
-        ptr !== null &&
-        !sameAnchor(anchorOf(ptr), origin.installed) &&
-        !sameAnchor(anchorOf(ptr), origin.previous)
-      )
-        throw corrupt('mirror_origin');
-      return d.inner.open(opts);
-    },
-  };
+};
+
+/**
+ * 镜像来源核对(`createMirrorReader` 与 `kw status` 共用,只读、不取锁):来源记录的目标身份须等于本后端,
+ * 来源记录未标撤销(否则 `E_REMOTE_REVOKED`),本机指针元组须是记录里的 `installed` 或 `previous`。
+ */
+export async function assertMirrorOrigin(d: MirrorCheck): Promise<void> {
+  const origin = await readOrigin(d.fs, d.stateDir);
+  // MUTATION-ANCHOR: M-RS-MIRROR-ORIGIN
+  if (origin === null || origin.target_id !== d.targetId) throw corrupt('mirror_foreign');
+  // §20.13 第 8 条:pull 见过撤销记录的镜像拒读
+  // MUTATION-ANCHOR: M-RC-REVOKED-MIRROR
+  if (origin.revoked === true) throw revokedErr();
+  const ptr = (await createLocalPublishTarget(d.mirror).pointer.read()).pointer;
+  if (
+    ptr !== null &&
+    !sameAnchor(anchorOf(ptr), origin.installed) &&
+    !sameAnchor(anchorOf(ptr), origin.previous)
+  )
+    throw corrupt('mirror_origin');
 }

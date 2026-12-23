@@ -1,6 +1,6 @@
 /**
  * KW6 6r2 `kw remote-purge`(CONTRACT §20.13 第 8 条):旗标先于读配置;`--confirm` 须等于项目名;`local` 没有远端;
- * 生产开门表只有 `local`,远端清除端口未接线 -> 恒拒,零连接。测试装配经注入的开门表与端口驱动 `runPurge` 真代码,
+ * 生产开门表是 `local`、`ssh`,远端清除端口未接线 -> ssh 在装配处恒拒(not_wired),cloudflare 在开门表处拒,零连接。测试装配经注入的开门表与端口驱动 `runPurge` 真代码,
  * 核对输出字段与退出码(清净 0、待停写 3、未清净 / 超期 7)。
  */
 import { describe, expect, it } from 'vitest';
@@ -23,22 +23,35 @@ const cfgOf = (backend: 'local' | 'ssh' | 'cloudflare', name = 'demo'): Cfg => {
   } as unknown as Cfg;
 };
 const NOW = Date.parse('2026-06-01T08:00:00.000Z');
-/** ssh 后端的最小配置(合成主机名与目录;与 `test/kw-setup/ssh.test.ts` 同一形状)。 */
-const SSH_YAML = [
-  'version: 2',
-  'project:',
-  '  name: demo',
-  '  corpus: fixture',
-  'storage:',
-  '  backend: ssh',
-  '  ssh:',
-  '    host: store.example.invalid',
-  '    port: 2222',
-  '    user: kwpub',
-  '    dir: /srv/kw/demo',
-  '    approval_id: appr-ssh-1',
-  '',
-].join('\n');
+/** 把 `kw init --fixture` 写的配置改成 ssh 后端(合成主机与目录;与 `test/cli/ssh-wiring.test.ts` 同一形状)。 */
+const SSH_DEST = `${['ssh', '//'].join(':')}store.example.invalid:2222/srv/kw/demo`;
+function toSsh(y: string): string {
+  if (!y.includes('  approvals: []')) throw new Error('init 模板变了');
+  const approvals = [
+    '  approvals:',
+    '    - id: st-1',
+    '      purpose: storage',
+    '      adapter: ssh',
+    `      endpoint: "${SSH_DEST}"`,
+    '      account: kwpub',
+    '      categories: [docs]',
+    '      expires_at: "2026-07-01T00:00:00Z"',
+    '      approved_by: owner',
+    '      approved_on: "2026-05-01"',
+  ].join('\n');
+  const storage = [
+    'storage:',
+    '  backend: ssh',
+    '  ssh:',
+    '    host: store.example.invalid',
+    '    port: 2222',
+    '    user: kwpub',
+    '    dir: /srv/kw/demo',
+    '    approval_id: st-1',
+    '',
+  ].join('\n');
+  return y.replace('  approvals: []', approvals) + storage;
+}
 const flagsOf = (argv: string[]) => {
   const p = parseArgs(['remote-purge', ...argv]);
   if (p.command.cmd !== 'remote-purge') throw new Error('not remote-purge');
@@ -112,22 +125,28 @@ describe('拒绝次序(生产)', () => {
     ).toEqual({ ok: false, code: 'E_REFUSED', reason: 'purge_local_backend' });
   });
 
-  it('生产开门表只有 local:ssh / cloudflare -> E_BACKEND_UNAVAILABLE,不装配', async () => {
-    for (const b of ['ssh', 'cloudflare'] as const) {
-      let assembled = false;
-      expect(
-        await outcome(
-          cmdRemotePurge(cfgOf(b), flagsOf(['--confirm', 'demo']), {
-            ...o,
-            assemble: () => {
-              assembled = true;
-              throw new Error('unreachable');
-            },
-          }),
-        ),
-      ).toEqual({ ok: false, code: 'E_BACKEND_UNAVAILABLE', reason: undefined });
-      expect(assembled).toBe(false);
-    }
+  it('生产开门表不含 cloudflare -> E_BACKEND_UNAVAILABLE,不装配', async () => {
+    let assembled = false;
+    expect(
+      await outcome(
+        cmdRemotePurge(cfgOf('cloudflare'), flagsOf(['--confirm', 'demo']), {
+          ...o,
+          assemble: () => {
+            assembled = true;
+            throw new Error('unreachable');
+          },
+        }),
+      ),
+    ).toEqual({ ok: false, code: 'E_BACKEND_UNAVAILABLE', reason: undefined });
+    expect(assembled).toBe(false);
+  });
+
+  it('生产开门表含 ssh(§20.16)、生产装配未接线 -> ssh 仍拒 E_BACKEND_UNAVAILABLE{not_wired}', async () => {
+    expect(await outcome(cmdRemotePurge(cfgOf('ssh'), flagsOf(['--confirm', 'demo']), o))).toEqual({
+      ok: false,
+      code: 'E_BACKEND_UNAVAILABLE',
+      reason: 'not_wired',
+    });
   });
 
   it('开门之后生产装配未接线 -> E_BACKEND_UNAVAILABLE{not_wired}', async () => {
@@ -151,14 +170,15 @@ describe('拒绝次序(生产)', () => {
     expect(r.err).toContain('purge_local_backend');
   });
 
-  it('命令入口(真配置读取):ssh 配置 -> 生产开门表拒(E_BACKEND_UNAVAILABLE),退出码非 0 且零输出到 stdout', async () => {
+  it('命令入口(真配置读取):ssh 配置 -> 生产装配未接线(E_BACKEND_UNAVAILABLE{not_wired}),退出码非 0 且零输出到 stdout', async () => {
     const e = cliEnv();
-    e.mem.writeFile(CONFIG, SSH_YAML, 0o600);
-    e.mem.setMode(CONFIG.slice(0, CONFIG.lastIndexOf('/')), 0o700);
+    expect((await e.run(['init', '--name', 'demo', '--fixture'])).code).toBe(0);
+    e.mem.writeFile(CONFIG, toSsh(e.mem.readText(CONFIG)), 0o600);
     const r = await e.run(['remote-purge', '--confirm', 'demo', '--config', CONFIG]);
     expect(r.code).not.toBe(0);
     expect(r.out).toBe('');
     expect(r.err).toContain('E_BACKEND_UNAVAILABLE');
+    expect(r.err).toContain('not_wired');
   });
 
   it('命令入口:配置文件不存在 -> E_CONFIG{config},先于后端判定', async () => {

@@ -68,7 +68,7 @@ describe('checkInit:cloudflare 的两个桶名取值', () => {
   });
 });
 
-describe('checkInit 次序:归属先于撤销记录,撤销记录先于 ready(§20.13b 第 3 条)', () => {
+describe('checkInit 次序:归属先于撤销记录,撤销记录先于 ready(§20.17 第 3 条)', () => {
   const view = (bytes: Uint8Array, revoked: boolean, ready = true) => {
     let reads = 0;
     return {

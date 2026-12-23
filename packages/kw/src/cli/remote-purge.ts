@@ -5,7 +5,8 @@
  * 次序:旗标(`--confirm` 缺失 -> `E_CONFIG{purge_usage}`,零读写)→ 配置(调用方读;不拒真语料配置,清除不读语料)
  * → `--confirm` 须等于 `project.name`(`E_CONFIG{purge_confirm}`)→ `local` 没有远端(`E_REFUSED`)→ 开门表
  * → 装配清除端口 → `runPurge`。不要求 `storage` 审批,不读审批记录。
- * 生产装配:开门表只有 `local`,远端清除端口的生产接线随后端放行(ssh 6a4、cloudflare 6b3)一并做,此前恒拒。
+ * 生产装配:开门表是 `local`、`ssh`(§20.16),但远端清除端口没有生产接线:ssh 过了开门表之后在装配处恒拒
+ * (`E_BACKEND_UNAVAILABLE{not_wired}`),cloudflare 在开门表处拒。
  *
  * 退出码:清净 0;`purge_pending`(对象存储未声明停写)3;`purge_incomplete` / `purge_overdue` 7;端口错误按其码。
  */

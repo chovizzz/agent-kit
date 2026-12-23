@@ -113,7 +113,7 @@ export interface ReleaseSource {
  * 版本端的归属与初始化记录(I9)。发布者与 `pull` 只读版本端的这几项(不需要授权桶权限)。
  * `owner` 为原始字节(形状由公共编排核对);`nonEmpty` = 存放端有 `owner` 之外的任何对象;
  * `readRevoked` = 版本端有没有撤销记录(§20.13 第 8 条,6r2):按需读,`checkInit` 在归属核对通过之后才调,
- * 归属不符的存放端不再读别的对象(§20.13b 第 3 条)。ssh 随 `init_read` 同一次应答带回(不另加往返),对象存储现读
+ * 归属不符的存放端不再读别的对象(§20.17 第 3 条)。ssh 随 `init_read` 同一次应答带回(不另加往返),对象存储现读
  * `revoked` 键。只读,可重试。
  */
 export type RemoteInitView = {

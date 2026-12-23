@@ -9,8 +9,10 @@ import { createInspector } from '../publish/publisher.js';
 import { KwError } from '../ports/errors.js';
 import { FsNotFoundError } from '../ports/fs.js';
 import { STDIO_BOUNDARY_NOTE } from '../mcp/boundary.js';
+import { assertMirrorOrigin } from '../remote/pull.js';
 import { storeEnv } from './compose.js';
 import type { CliHost } from './host.js';
+import { mirrorCheckOf } from './remote-wiring.js';
 
 export const DEFENSE_SCOPE =
   'Defense scope: kw reads only whitelisted paths with component-level matching, freezes a scanned and redacted copy, and refuses symlinks, special files and races. It is not a sandbox against a malicious local user, and approvals are records, not technical proof of vendor retention.';
@@ -115,6 +117,8 @@ export type StatusReport = { exit: 0 | 7 | 9; fields: Record<string, unknown> };
 /** `kw status`(§12.3):只读;不取锁、不改任何东西;配置无效在 loadConfig 处以 E_CONFIG(2)抛出。 */
 export async function statusOf(host: CliHost, cfg: ValidatedConfig): Promise<StatusReport> {
   const S = cfg.storage.local.root;
+  // 远端后端:本机存放目录是镜像,读版本内容前核来源记录(§20.4;local = null,不核)
+  const mirror = mirrorCheckOf(cfg, host, storeEnv(host));
   const rep = await createInspector({ ...storeEnv(host), fs: host.fs, root: S }).inspect();
   const fields: Record<string, unknown> = {
     config: 'valid',
@@ -133,6 +137,8 @@ export async function statusOf(host: CliHost, cfg: ValidatedConfig): Promise<Sta
   if (rep.status === 'corrupt')
     return { exit: 7, fields: { ...fields, store: 'corrupt', code: 'E_STORE_CORRUPT' } };
   if (rep.current === null) return { exit: 9, fields: { ...fields, release: 'none' } };
+  // MUTATION-ANCHOR: M-WIRE-STATUS-MIRROR(去掉 -> 别的目标 / 从 local 切过来的镜像被当作本目标的版本报告)
+  if (mirror !== null) await assertMirrorOrigin(mirror);
   const c = rep.current;
   const bytes = await readSmallFile(host.fs, `${S}/releases/${c.release_id}/RELEASE.json`).catch(
     () => null,

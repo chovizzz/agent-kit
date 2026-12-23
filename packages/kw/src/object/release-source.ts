@@ -63,7 +63,7 @@ export function createObjectInitReader(reader: ObjectReader): RemoteInitReader {
       const ready = (await reader.get(KEYS.ready)) !== null;
       // 「非空」只在没有 owner 时有意义(区分未认领与非本项目),有 owner 时不列举整桶
       const nonEmpty = owner !== null || (await reader.list('')).some((k) => k !== KEYS.owner);
-      // 撤销记录按需现读:`checkInit` 在归属核对通过之后才调(§20.13b 第 3 条),归属不符时零读
+      // 撤销记录按需现读:`checkInit` 在归属核对通过之后才调(§20.17 第 3 条),归属不符时零读
       const readRevoked = async (): Promise<boolean> => (await reader.get(KEYS.revoked)) !== null;
       return { owner, ready, nonEmpty, readRevoked };
     },

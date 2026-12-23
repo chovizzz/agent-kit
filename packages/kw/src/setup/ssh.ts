@@ -207,7 +207,7 @@ export function sshSteps(d: SshSetupDeps): { steps: SetupStep[]; close(): void }
             return init.nonEmpty
               ? { state: 'conflict', reason: 'not_owned' }
               : { state: 'missing' };
-          // 次序与 checkInit 相同(§20.13b 第 3 条):归属先于撤销记录
+          // 次序与 checkInit 相同(§20.17 第 3 条):归属先于撤销记录
           const verdict = ownerVerdict(init.owner, await ownerBytes());
           // MUTATION-ANCHOR: M-SETUP-SSH-REVOKED
           if (verdict.state === 'done' && init.revoked)

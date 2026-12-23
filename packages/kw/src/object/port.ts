@@ -1,6 +1,6 @@
 /**
  * KW6 §20.6 对象存储原语端口。写端口只有 `createIfAbsent`(P1)与 `replaceIfMatch`(P2),**没有**无条件写与删除
- * (撤销清除另有 `ObjectPurgeStore`,见 CONTRACT §20.13b);
+ * (撤销清除另有 `ObjectPurgeStore`,见 CONTRACT §20.17);
  * 读者只拿 `ObjectReader`(接口隔离)。错误可区分(P5):前置条件失败是结果值,不确定是结果值,鉴权 / 限流 / 超时是
  * `E_BACKEND_IO{reason}`(且只在「确定未生效」时抛)。
  */

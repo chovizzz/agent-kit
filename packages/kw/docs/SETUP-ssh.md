@@ -32,7 +32,7 @@ storage:
 
 六步按顺序执行,已经完成的步骤记为 `skipped`,重复运行是安全的,中断后重跑会从停下的那一步接着做。全部完成退出码 0;任一步失败或冲突退出码 3(`E_SETUP_STEP`),并打印步骤号、手动操作和本文锚点。参数写错退出码 2。遇到冲突时命令在远端零写入。
 
-本命令只管理远端资源,不传语料内容,不需要 `storage` 审批;发布、`pull` 与 `status --remote` 需要。
+本命令只管理远端资源,不传语料内容,不需要 `storage` 审批;`build` 与 `pull` 需要,写法见「发布与拉取」。
 
 <a id="ssh-config"></a>
 
@@ -109,6 +109,31 @@ storage:
 | reason | 处理 |
 | --- | --- |
 | `connect`、`remote_failed` | 重跑,各步会从停下处接着做 |
+
+## 发布与拉取
+
+`setup` 完成后,在 `egress.approvals` 加一条 `storage` 审批,`id` 与 `storage.ssh.approval_id` 相同:
+
+```yaml
+egress:
+  approvals:
+    - id: <审批记录编号>
+      purpose: storage
+      adapter: ssh
+      endpoint: "ssh://<主机>:<端口><目录>"
+      account: <storage.ssh.user>
+      categories: [<egress.allow_categories 的全部类别>]
+      expires_at: "<到期时间,距今不超过 366 天>"
+      approved_by: <批准人>
+      approved_on: "<批准日期>"
+```
+
+`endpoint` 里的主机、端口、目录与 `storage.ssh` 相同。缺这条记录时 `build` 与 `pull` 在连接前停止,报 `E_APPROVAL_MISSING`;字段不符或已过期报 `E_APPROVAL_DESTINATION`。
+
+- `kw build`:构建前先把远端当前版本拉到本机,发布到远端目录,发布后再拉一次。输出 `mirror: stale` 表示远端已发布、本机副本没跟上,之后运行 `kw pull`。
+- `kw pull`:把远端当前版本装进本机的 `storage.local.root`。`status` 与 `mcp` 读这份本机副本,不直接读远端,也不自动同步。
+- `storage.local.root` 里有 local 后端时期发布的版本,`status`、`mcp`、`pull` 报 `E_STORE_CORRUPT`(`mirror_foreign`)。换一个空目录。
+- `project.corpus: real` 的构建暂不能发到 ssh 目录,`build` 报 `E_BACKEND_UNAVAILABLE`(`real_corpus`)。
 
 ## 权限、撤销、删除、费用
 

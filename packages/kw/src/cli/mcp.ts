@@ -3,8 +3,7 @@ import { checkReleaseId } from '../mcp/ids.js';
 import { createMcpServer } from '../mcp/server.js';
 import { serveStdio } from '../mcp/stdio.js';
 import { KwError } from '../ports/errors.js';
-import { createReleaseReader } from '../publish/reader.js';
-import { storeEnv, timerOf } from './compose.js';
+import { localReaderOf } from './compose.js';
 import type { CliHost } from './host.js';
 
 /**
@@ -25,16 +24,8 @@ export async function cmdMcp(
     if (!c.ok) throw new KwError('E_CONFIG', { path: 'argv', reason: 'release_id_grammar' });
     pin = c.value;
   }
-  const env = storeEnv(host);
-  const source = createReleaseReader({
-    fs: host.fs,
-    root: cfg.storage.local.root,
-    clock: host.clock,
-    host: env.host,
-    pid: env.pid,
-    newNonce: env.newNonce,
-    timer: timerOf(host),
-  });
+  // 远端后端下读的是镜像,打开版本前核来源记录(§20.4)
+  const source = localReaderOf(cfg, host);
   const server = createMcpServer({
     source,
     ...(pin !== undefined ? { pin } : {}),

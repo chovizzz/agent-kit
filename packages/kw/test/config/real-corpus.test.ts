@@ -3,7 +3,7 @@ import { parseRealCorpusBlock } from '../../src/config/real-corpus.js';
 import { scanSecretLiterals } from '../../src/config/validate.js';
 import { exitCodeOf } from '../../src/ports/errors.js';
 import type { KwErrorCode } from '../../src/ports/errors.js';
-import { BASE_YAML, cfgEnv, codeOf, patch } from '../helpers/cfg-env.js';
+import { BASE_YAML, CLOUDFLARE_STORAGE, cfgEnv, codeOf, patch } from '../helpers/cfg-env.js';
 
 /** KW5 S5.2 §19.2:`egress.real_corpus` 块的形状、X2 订正与三类错误的优先级。 */
 
@@ -152,8 +152,7 @@ describe('egress.real_corpus:形状', () => {
 
 describe('优先级:X5 → X4 → 适配器可用 → X2(含带块)', () => {
   it('带块的 real + 非 local 后端 -> E_BACKEND_UNAVAILABLE(X5 在先)', async () => {
-    const y =
-      withBlock() + 'storage:\n  backend: ssh\n  ssh: {host: h, dir: /d, approval_id: a1}\n';
+    const y = withBlock() + CLOUDFLARE_STORAGE;
     expect((await codeOf(cfgEnv().validate(y))).code).toBe('E_BACKEND_UNAVAILABLE');
   });
   it('带块的 real + claude-cli -> E_ADAPTER_EXPERIMENTAL(X4 在先)', async () => {
@@ -164,15 +163,20 @@ describe('优先级:X5 → X4 → 适配器可用 → X2(含带块)', () => {
     expect((await codeOf(cfgEnv().validate(y))).code).toBe('E_ADAPTER_EXPERIMENTAL');
   });
   it('带块的 real + 错 scope + 非 local 后端 -> 仍先报 E_BACKEND_UNAVAILABLE(scope 字面量属 X2 段,排在 X5 之后)', async () => {
-    const y =
-      withBlock(BLOCK.replace('scope: public_only', 'scope: other')) +
-      'storage:\n  backend: ssh\n  ssh: {host: h, dir: /d, approval_id: a1}\n';
+    const y = withBlock(BLOCK.replace('scope: public_only', 'scope: other')) + CLOUDFLARE_STORAGE;
     expect((await codeOf(cfgEnv().validate(y))).code).toBe('E_BACKEND_UNAVAILABLE');
   });
+  it('KW6 6a4:X5 放行 ssh 后,带块的 real + ssh 走到 X2 段(错 scope -> E_REAL_CORPUS_GATE{scope});无块 -> E_CORPUS_REAL_UNAVAILABLE', async () => {
+    const ssh = 'storage:\n  backend: ssh\n  ssh: {host: h, dir: /d, approval_id: a1}\n';
+    const wrong = await codeOf(
+      cfgEnv().validate(withBlock(BLOCK.replace('scope: public_only', 'scope: other')) + ssh),
+    );
+    expect(wrong).toMatchObject({ code: 'E_REAL_CORPUS_GATE', detail: { reason: 'scope' } });
+    const none = await codeOf(cfgEnv().validate(patch('corpus: fixture', 'corpus: real') + ssh));
+    expect(none.code).toBe('E_CORPUS_REAL_UNAVAILABLE');
+  });
   it('无块 + 非 local 后端 -> E_BACKEND_UNAVAILABLE;无块 real 的 X2 不被带块路径取代', async () => {
-    const y =
-      patch('corpus: fixture', 'corpus: real') +
-      'storage:\n  backend: ssh\n  ssh: {host: h, dir: /d, approval_id: a1}\n';
+    const y = patch('corpus: fixture', 'corpus: real') + CLOUDFLARE_STORAGE;
     expect((await codeOf(cfgEnv().validate(y))).code).toBe('E_BACKEND_UNAVAILABLE');
   });
 });

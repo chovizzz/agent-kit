@@ -43,7 +43,9 @@ import { createRevisionAllocator } from '../alloc/revision.js';
 import { PathGuard } from '../paths/guard.js';
 import { createPublisher } from '../publish/publisher.js';
 import { createReleaseReader } from '../publish/reader.js';
-import type { Timer } from '../publish/types.js';
+import type { ReleaseReader, Timer } from '../publish/types.js';
+import { createMirrorReader } from '../remote/pull.js';
+import { mirrorCheckOf, remoteBuildOf } from './remote-wiring.js';
 import { KwError } from '../ports/errors.js';
 import { FsExistsError } from '../ports/fs.js';
 import type { FsPort } from '../ports/fs.js';
@@ -701,6 +703,26 @@ export function storeEnv(host: CliHost): {
   };
 }
 
+/**
+ * 本机版本读者(构建的上一版、`kw mcp`、`kw eval`):`storage.local.root` 上的 local 布局。远端后端下它是镜像(§20.4),
+ * 打开版本前先核来源记录(M-RS-MIRROR-ORIGIN);`src/cli` 里构造本机读者只经这里(依赖闸钉住)。
+ */
+export function localReaderOf(cfg: ValidatedConfig, host: CliHost): ReleaseReader {
+  const env = storeEnv(host);
+  const inner = createReleaseReader({
+    fs: host.fs,
+    root: cfg.storage.local.root,
+    clock: host.clock,
+    host: env.host,
+    pid: env.pid,
+    newNonce: env.newNonce,
+    timer: timerOf(host),
+  });
+  const check = mirrorCheckOf(cfg, host, env);
+  // MUTATION-ANCHOR: M-WIRE-READER-MIRROR(远端后端也返回裸读者 -> 别的目标 / 从 local 切过来的镜像照常被读)
+  return check === null ? inner : createMirrorReader({ ...check, inner });
+}
+
 export function guardOf(cfg: ValidatedConfig, host: CliHost): PathGuard {
   return new PathGuard({
     fs: host.fs,
@@ -816,7 +838,13 @@ export function wirePipeline(
      */
     attempt: RealWire | null;
   },
-): { deps: PipelineDeps; budget: BudgetGate; cacheStats: () => CacheStats | null } {
+): {
+  deps: PipelineDeps;
+  budget: BudgetGate;
+  cacheStats: () => CacheStats | null;
+  /** 结束远端会话(local = 空操作);调用方在构建结束时(含失败)调用。 */
+  close: () => void;
+} {
   // 真装配必须显式表态 attempt(类型层必填;运行时再核一次,防类型断言 / 动态构造绕过:缺键 = 拒绝装配,不退回无登记)
   // MUTATION-ANCHOR: M-WIRE-ATTEMPT-REAL-REQUIRED(去掉 -> 真装配漏传 attempt 时静默装配成无登记的发送路径)
   if (real !== undefined && (real as { attempt?: unknown }).attempt === undefined)
@@ -920,6 +948,9 @@ export function wirePipeline(
           categories: a.categories,
           maxOutputTokens: cfg.model.params.max_output_tokens,
         });
+  // 存放后端(KW6 6a4):local = 既有本机分配器与发布者;远端 = 远端分配器、远端发布者与镜像同步钩子(上一版读镜像)
+  // MUTATION-ANCHOR: M-WIRE-BUILD-REMOTE(远端配置也装配本机发布者 -> ssh 配置的构建发到本机存放目录)
+  const remote = cfg.storage.backend === 'local' ? null : remoteBuildOf(cfg, host, env, budget);
   const deps: PipelineDeps = {
     cfg,
     fs: host.fs,
@@ -927,18 +958,11 @@ export function wirePipeline(
     buildId,
     budget,
     source: real?.source ?? sourceReaderOf(host, false),
-    generations: createGenerationAllocator(alloc),
-    revisions: createRevisionAllocator(alloc),
-    publisher: createPublisher({ ...env, fs: host.fs, root: S, budget }),
-    previous: createReleaseReader({
-      fs: host.fs,
-      root: S,
-      clock: host.clock,
-      host: env.host,
-      pid: env.pid,
-      newNonce: env.newNonce,
-      timer: timerOf(host),
-    }),
+    generations: remote?.generations ?? createGenerationAllocator(alloc),
+    revisions: remote?.revisions ?? createRevisionAllocator(alloc),
+    publisher: remote?.publisher ?? createPublisher({ ...env, fs: host.fs, root: S, budget }),
+    previous: localReaderOf(cfg, host),
+    ...(remote !== null ? { remote: remote.remote } : {}),
     extractor,
     verifier: createEvidenceVerifier({ cfg, judge, auth, scanner: createScanner(cfg.egress.scan) }),
     merger: createMerger({ verify: (r) => auth.verify(r) }),
@@ -955,5 +979,6 @@ export function wirePipeline(
     budget,
     // 偏差报告取 cache_hits:未装缓存(fake / claude-cli)= null
     cacheStats: () => ('cacheStats' in extractor ? (extractor.cacheStats as CacheStats) : null),
+    close: () => remote?.close(),
   };
 }

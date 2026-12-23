@@ -16,7 +16,7 @@ import { isReleasePath } from '../publish/release-path.js';
 import { sha256Hex } from '../util/hash.js';
 
 /**
- * 帧协议版本。1 = 6a3 冻结版;2 = 6r2(§20.13b):`init_read` 应答增 `revoked`,增四个撤销清除操作(`purge_*`)。
+ * 帧协议版本。1 = 6a3 冻结版;2 = 6r2(§20.17):`init_read` 应答增 `revoked`,增四个撤销清除操作(`purge_*`)。
  * 与 `owner` 记录里的 `proto`(I9 记录形状版本,恒为 1)无关。
  */
 export const PROTO = 2;

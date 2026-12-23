@@ -2753,7 +2753,22 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 7. **部署绑定名**(6b3 定稿前是占位):`KW_PROJECT`、`KW_CORPUS_CLASS`、`KW_OBJECT_ENDPOINT`、`KW_BUCKET`、`KW_READ_ID`、`KW_READ_VALUE`。缺失或为空 → `E_CONFIG_HALF`,形状不合 → `E_CONFIG`,只读凭证缺一半 → `E_BACKEND_CREDENTIAL`。生产发送端与部署接线归 6b3,接线前缺省导出对一切请求回 503。
 8. **依赖闸**。从 `worker/index.ts` 按打包口径(类型导入不计)求传递闭包,与 `test/worker/deps.test.ts` 的冻结清单逐项相等;包说明符只许 `node:crypto`。`createSourceReader` 为此从 `remote/pull.ts` 移到 `remote/source-reader.ts`(`pull.ts` 原样转出)。
 
-### 20.13b 6r2 落细,撤销清除的形状(只增;§20.13 第 8 条原文不改;节号是占位,以合并序重排)
+### 20.16 6a4 订正:ssh 的生产接线与 X5(只增;§2 X5 行、§20.0 开门表原文不改;节号是占位,以合并序重排)
+
+6a3 交付了 ssh 传输、远端助手与 `setup ssh`,生产装配没有接上:配置为 ssh 时 X5 拒绝,`pull` 报未接线。本节写下接线后的规则。真语料开门表(§20.13 第 1 条)不在本节,仍为空。
+
+1. **X5 订正**。`storage.backend` 为 `ssh` 时 X5 放行,校验结果的 `storage.backend` 取配置值(不再恒为 `local`);`cloudflare` 照旧 `E_BACKEND_UNAVAILABLE`(生产发送端与装配属 6b3)。X5 的放行集合须等于开门表(用例钉住),两者分开写是因为配置层不依赖命令层。锚点 M-WIRE-X5、M-WIRE-X5-CARRIED。
+2. **开门表**。合成语料的开门表(§20.0)为 `local`、`ssh`,以单独提交加入。各后端的放行线对照见 §20.12;真语料开门表不动。
+3. **审批里的存放目的地**。配置校验对 `purpose: storage` 的审批额外接受 §20.9 的两种存放目的地形状(`ssh://<主机>:<端口><绝对目录>`、https origin 加 `/<桶>`);其余用途照旧只认 HTTP 端点,写存放形状 → `E_CONFIG{reason:'bad_origin'}`。锚点 M-WIRE-APPROVAL-STORAGE-SHAPE。
+4. **各命令在 ssh 配置下的行为**。
+   - `build`:远端分配器(§20.3)、远端发布者(准入与 `base_bound`)、构建前后的镜像同步(§20.4)、上一版读镜像。摘要增 `mirror: fresh | stale`。锚点 M-WIRE-BUILD-REMOTE。
+   - `pull`:连接前的闸(开门表、真语料、审批、凭证)先于任何本机写,之后建镜像目录并持 `build.lock` 拉取。输出 `{pull: empty | noop | installed, release_id?}`。锚点 M-WIRE-PULL-GATE-FIRST。
+   - `status`、`mcp`、`eval`:本机存放目录是镜像,读版本内容之前核来源记录(M-RS-MIRROR-ORIGIN 同一实现);不符 → `E_STORE_CORRUPT{reason:'mirror_foreign' | 'mirror_origin'}`。`src/cli` 里构造本机读者只经一个函数。锚点 M-WIRE-STATUS-MIRROR、M-WIRE-READER-MIRROR。
+   - `eval-judge`、合成批、`setup`、`corpus-export`、`leak-scan` 不读写版本内容,行为不变。
+   - 真语料配置下的 `build`(非估算):在闸读取任何材料之前按两张开门表拒(真语料表为空 → `E_BACKEND_UNAVAILABLE{reason:'real_corpus'}`);装配层另拒一次,真语料表将来加项也停在 `not_wired`,直到暂存装配(§20.13 第 2 条)接线。锚点 M-WIRE-REAL-REMOTE-EARLY、M-WIRE-REMOTE-REAL-REFUSED。
+5. **装配约束**。ssh 传输只在一个装配函数里构造,目的地只取 `storage.ssh`,缺 `user` → `E_CONFIG_HALF`,均在启动子进程之前;远端闸用生产常量表(锚点 M-WIRE-REMOTE-PROD-REAL-TABLE);构建与 `pull` 结束时(含失败)关闭会话。
+
+### 20.17 6r2 落细,撤销清除的形状(只增;§20.13 第 8 条原文不改;节号是占位,以合并序重排)
 
 下列各条把 6r2 实现时定下的形状写下来。代码在 `src/remote/purge.ts`(次序与核验)、`src/remote/ssh-purge.ts`、`src/object/purge.ts`(两个删除端口)与 `src/cli/remote-purge.ts`(命令入口)。
 
@@ -2764,8 +2779,8 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 5. **删除范围**。ssh 删除存放目录顶层除 `owner`、`revoked` 与清除自己持有的 `.lock` 之外的名字(递归)。对象存储删除版本桶除 `owner`、`revoked` 之外的键,授权桶除 `owner`、`tokens` 之外的键;`tokens` 只把未撤销的记录补上 `revoked_at`(条件替换,至多重试 5 次,之后 `E_CAS_EXHAUSTED`),已撤销的记录不改。`tokens` 形状不合时在第 1 步停下,报 `E_STORE_CORRUPT{reason:'tokens_shape'}`、零写。删除端口在删除前自己再核撤销记录已写成,没写成报 `E_INTERNAL{reason:'purge_order'}`。
 6. **停写方式**。ssh 是 `locked`(第 4 条),`--writers-stopped` 给了也只记录。对象存储是 `declared`:没有 `--writers-stopped` 时做完第 1、2 步后停下,结果 `purge_pending`、不删除;给了才删除,记为自报。
 7. **结果与退出码**。`kw remote-purge` 输出一份 `{purge, revoked_at, tokens_revoked, deleted, residue, live_tokens, writers}`。`purged` 退出 0;`purge_pending` 退出 3;核验有残留或未撤销令牌时,撤销记录写成不满 24 小时报 `purge_incomplete`,超过 24 小时报 `purge_overdue`,都退出 7。端口错误按错误码退出,重跑从头做,已完成的步骤是空操作。
-8. **命令次序**。旗标(缺 `--confirm` 或不是项目名文法 → `E_CONFIG{path:'argv', reason:'purge_usage'}`,不读配置)→ 读配置(不经 `loadConfig` 的 `cli_not_wired`,清除不读语料)→ `--confirm` 等于 `project.name`(否则 `E_CONFIG{reason:'purge_confirm'}`)→ `local` 报 `E_REFUSED{reason:'purge_local_backend'}` → §20.0 开门表 → 装配删除端口。生产开门表只有 `local`,删除端口的生产装配随 ssh(6a4)与 cloudflare(6b3)的放行一起接,在那之前报 `E_BACKEND_UNAVAILABLE`。
-9. **`kw status --remote`**。本块只交付库函数 `inspectPurge`:读撤销记录、现列举、按第 7 条判 `purged` / `purge_incomplete` / `purge_overdue`,连不上报 `unreachable`,没有撤销记录报 `not_revoked`。`kw status` 目前没有远端模式,接到命令上归 6a4 的生产接线。
+8. **命令次序**。旗标(缺 `--confirm` 或不是项目名文法 → `E_CONFIG{path:'argv', reason:'purge_usage'}`,不读配置)→ 读配置(不经 `loadConfig` 的 `cli_not_wired`,清除不读语料)→ `--confirm` 等于 `project.name`(否则 `E_CONFIG{reason:'purge_confirm'}`)→ `local` 报 `E_REFUSED{reason:'purge_local_backend'}` → §20.0 开门表 → 装配删除端口。生产开门表是 `local`、`ssh`(§20.16 第 2 条)。删除端口没有生产装配:ssh 配置过了开门表之后报 `E_BACKEND_UNAVAILABLE{reason:'not_wired'}`,cloudflare 在开门表处报 `E_BACKEND_UNAVAILABLE`;删除端口的生产装配另立子块,cloudflare 随 6b3。
+9. **`kw status --remote`**。本块只交付库函数 `inspectPurge`:读撤销记录、现列举、按第 7 条判 `purged` / `purge_incomplete` / `purge_overdue`,连不上报 `unreachable`,没有撤销记录报 `not_revoked`。`kw status` 目前没有远端模式,接到命令上归 6r3。
 10. **1 小时时限**。工具不知道撤销决定的时间,第 1、2 步的 1 小时时限只写在操作文档里,不在代码里判。24 小时从撤销记录的 `at` 起算。
 11. **对象存储删除请求**。`ObjectPurgeStore` / `ObjectAuthPurgeStore` 只有端口、内存实现与 `object-fake` 用例;S3 `DELETE` 请求随 6b3 实现。§20.6 的发布端原语仍是 4 个,没有删除。
 12. **`pull`**。远端有撤销记录时 `pull` 把本机镜像来源记录加 `revoked: true`(只在目标身份相符时),之后报 `E_REMOTE_REVOKED`;镜像读者看到这个标记拒读;再次 `pull` 在读远端之前看到本机标记就拒。

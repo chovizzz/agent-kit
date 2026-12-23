@@ -209,7 +209,7 @@ export type InitWant = {
 
 /**
  * 撤销记录(§20.13 第 8 条):版本端有 `revoked` -> `E_REMOTE_REVOKED`。判定在归属核对(`checkOwner`)之后、
- * `ready` 与分配记录完整性之前(§20.13b 第 3 条);只看是否存在,不解析内容(内容损坏同样拒)。
+ * `ready` 与分配记录完整性之前(§20.17 第 3 条);只看是否存在,不解析内容(内容损坏同样拒)。
  */
 export function assertNotRevoked(revoked: boolean): void {
   // MUTATION-ANCHOR: M-RC-REVOKED-GATE
@@ -258,7 +258,7 @@ export function checkReady(ready: boolean): void {
 }
 
 /**
- * 发布者与 `pull` 共用的命名空间核对(I9 + §20.13 第 8 条),次序(§20.13b 第 3 条):
+ * 发布者与 `pull` 共用的命名空间核对(I9 + §20.13 第 8 条),次序(§20.17 第 3 条):
  * 归属(`checkOwner`:类别、项目、形状、桶名)→ 撤销记录 → `ready`。
  *  - 归属不符时不调 `readRevoked`:不属于本目标的存放端不再读别的对象;
  *  - 有撤销记录 -> `E_REMOTE_REVOKED`(先于 `ready` 与分配记录完整性);
