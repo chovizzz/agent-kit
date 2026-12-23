@@ -180,4 +180,18 @@ describe('翻真:能力表 / 契约集合 / 相位常量', () => {
       )[0],
     ).toMatch(/\balgo\b/);
   });
+
+  it('装配形状检测器跳过注释、字符串、模板与正则里的括号和同名文本', () => {
+    for (const src of [
+      "f({ a: ')', algo: X })",
+      'f({ a, // )\n algo: X })',
+      'f({ a, /* }) */ algo: X })',
+      'f({ a: `)${g(")")}`, algo: X })',
+      'f({ a: /\\)/, algo: X })',
+    ]) {
+      expect(callArgs(src, 'f('), src).toEqual([src.slice(2, -1)]);
+    }
+    const mentioned = "// f(1)\nconst s = 'f(2)'; /* f(3) */ f(4)";
+    expect(callArgs(mentioned, 'f(')).toEqual(['4']);
+  });
 });

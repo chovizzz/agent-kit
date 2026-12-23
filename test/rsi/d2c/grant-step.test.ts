@@ -386,6 +386,22 @@ describe('顺序与拒绝传播', () => {
     expect(m.calls.filter((c) => c.startsWith('deploy:'))).toEqual(['deploy:claude']);
   });
 
+  it('deploy 已提交但落地失败(effectsFailed):照常记 deployed,同时上报 effectsFailed;无失败时为空', async () => {
+    const clean = await run(newModel());
+    expect(clean.effectsFailed).toEqual([]);
+    const m = newModel();
+    const p = portsOf(m);
+    const r = await runGrantStep({
+      ...p,
+      deploy: async (rec_, agent) => {
+        const out = await p.deploy(rec_, agent);
+        return agent === 'claude' ? { ...out, effectsFailed: 'audit_eio' } : out;
+      },
+    });
+    expect(r.deployed.map((d) => d.agent)).toEqual(['claude', 'pi']);
+    expect(r.effectsFailed).toEqual([`${ID}:claude:audit_eio`]);
+  });
+
   it('records 读不出:拒绝且零后续端口调用', async () => {
     const m = newModel();
     const p = portsOf(m);
