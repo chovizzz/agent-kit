@@ -236,12 +236,15 @@ describe('连接前的拒绝:零子进程、零远端写', () => {
   it('缺 storage.ssh.user -> build / pull / status 都 E_CONFIG_HALF(退出码 2),零子进程', async () => {
     const remote = fresh();
     const a = await machine(remote, { user: false });
+    const cfg = await a.e.cfg();
     for (const cmd of ['build', 'pull', 'status']) {
       const r = await a.run(cmd);
       expect(r.code, cmd).toBe(2);
       expect(r.err, cmd).toContain('E_CONFIG_HALF');
     }
     expect(a.inner.argv).toEqual([]);
+    // 目的地在任何本机写之前核:镜像目录没有被建
+    expect(a.e.mem.exists(cfg.storage.local.root)).toBe(false);
   });
 
   it('M-WIRE-REAL-REMOTE-EARLY:真语料 + ssh 的 build -> E_BACKEND_UNAVAILABLE{real_corpus},先于闸读取材料;零子进程', async () => {

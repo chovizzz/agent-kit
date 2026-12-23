@@ -1,6 +1,7 @@
 import { EXPERIMENTAL_NOTE } from '../adapters/claude-cli.js';
 import { assertBackendOpen, assertRealCorpusOpen } from './backends.js';
 import { cmdPull } from './pull.js';
+import { remoteTargetIdOf } from './remote-wiring.js';
 import { cmdPublish, publishFlagsOf } from './publish.js';
 import { readOnlyFsOf } from '../fs/read-only.js';
 import { mkdirs } from '../fs/util.js';
@@ -133,6 +134,8 @@ export async function cmdBuild(
     // 构建/每日/单次调用任一上限超限 -> 4(fail-closed:构建时该调用必被 Denied(call))
     return est.over.build || est.over.daily || est.over.call ? 4 : 0;
   }
+  // 远端后端:目的地形状(缺 user -> E_CONFIG_HALF 等)在任何本机写之前核;传输在装配处构造(remote-wiring.ts)
+  if (cfg.storage.backend !== 'local') remoteTargetIdOf(cfg);
   // 真正要跑了才做有副作用的准备(claude-cli 的本次运行专用沙箱);--estimate 在上面已返回
   await approved.prepare?.();
   const guard = guardOf(cfg, host);
