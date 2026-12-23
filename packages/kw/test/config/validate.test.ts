@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { OPEN_BACKENDS } from '../../src/cli/backends.js';
 import type { ValidatedSource } from '../../src/config/types.js';
 import { checkFixtureConditions, requireRealApprovals } from '../../src/config/validate.js';
 import { EXIT_CODE_OF, KwError, exitCodeOf } from '../../src/ports/errors.js';
@@ -480,6 +481,23 @@ describe('第 1 块策略规则(退出码 3)', () => {
     expect(c.storage.backend).toBe('ssh');
     expect(c.storage.ssh).toEqual({ host: 'h', dir: '/d', approval_id: 'a1' });
     expect((await e.validate(BASE_YAML)).storage.backend).toBe('local');
+  });
+  it('M-WIRE-X5:X5 的放行集合等于开门表(OPEN_BACKENDS);两处分开写,这里钉住一致', async () => {
+    const e = cfgEnv();
+    const yamlOf: Record<string, string> = {
+      local: BASE_YAML,
+      ssh: BASE_YAML + 'storage:\n  backend: ssh\n  ssh: {host: h, dir: /d, approval_id: a1}\n',
+      cloudflare:
+        BASE_YAML +
+        'storage:\n  backend: cloudflare\n  cloudflare: {account_id_env: KW_CF_ACCOUNT, bucket: b, worker_name: w, token_env: KW_CF_TOKEN, approval_id: a1}\n',
+    };
+    const passed: string[] = [];
+    for (const b of ['local', 'ssh', 'cloudflare']) {
+      const r = await codeOf(e.validate(yamlOf[b] as string));
+      if (r.code === 'NO_ERROR') passed.push(b);
+      else expect(r.code, b).toBe('E_BACKEND_UNAVAILABLE');
+    }
+    expect(passed).toEqual([...OPEN_BACKENDS]);
   });
   describe('审批 endpoint 的存放形状(KW6 6a4,§20.9)', () => {
     const SCHEME = ['ssh', '//'].join(':');
