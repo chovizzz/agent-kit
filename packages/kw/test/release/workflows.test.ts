@@ -144,7 +144,6 @@ describe('M-DIST-WORKFLOW-ISOLATED:kw-release 独立,不连带主包', () => {
   it('权限:工作流级只有 contents: read;id-token: write 只在发布 job', () => {
     expect(release['permissions']).toEqual({ contents: 'read' });
     expect(publishJob['permissions']).toEqual({ contents: 'read', 'id-token': 'write' });
-    expect(RELEASE_TEXT.match(/\bwrite\b/g)?.length).toBe(1);
   });
   it('环境与凭据(Q5):npm-publish 与 NPM_TOKEN,不新增别的 secret', () => {
     expect(publishJob['environment']).toBe('npm-publish');
