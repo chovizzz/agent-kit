@@ -5,7 +5,7 @@
  */
 import * as fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { seededRandom } from '../../../src/rsi/analysis/rng.js';
+import { AnalysisRngError, seededRandom } from '../../../src/rsi/analysis/rng.js';
 import {
   generateSessions,
   sampleCount,
@@ -98,6 +98,15 @@ describe('生成器:负二项(伽马–泊松)', () => {
     );
     const k = g.filter((s) => s.complete === true).length;
     expect(binomTwoSided(20_000, k, 0.9)).toBeGreaterThan(1e-6);
+  });
+
+  it('判据本身在 p = 0 / 1 的退化分布上:只有唯一可能值不算偏离,其余尾概率为 0', () => {
+    expect([binomTwoSided(10, 0, 0), binomTwoSided(10, 1, 0), binomTwoSided(10, 10, 0)]).toEqual([
+      1, 0, 0,
+    ]);
+    expect([binomTwoSided(10, 10, 1), binomTwoSided(10, 9, 1), binomTwoSided(10, 0, 1)]).toEqual([
+      1, 0, 0,
+    ]);
   });
 });
 
@@ -269,4 +278,23 @@ describe('重抽样器:保持每层两组人数', () => {
   it('空输入得空输出', () => {
     expect(resampleSessions([], seededRandom('r'))).toEqual([]);
   });
+
+  it.each([1, -0.1, Number.NaN, Infinity])(
+    '非法随机数 %s:抛 AnalysisRngError,不静默取样',
+    (bad) => {
+      const one: SimSession = {
+        agent: 'claude',
+        project: 'p',
+        arm: 'treat',
+        primary: 1,
+        c1: 0,
+        c3: 0,
+        retry_chain_max: 0,
+        tool_calls: 0,
+        complete: true,
+      };
+      const random = { seed: 'bad', stream: () => ({ unit: () => bad }) };
+      expect(() => resampleSessions([one], random)).toThrow(AnalysisRngError);
+    },
+  );
 });

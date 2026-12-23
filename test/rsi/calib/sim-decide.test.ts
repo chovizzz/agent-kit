@@ -217,10 +217,10 @@ describe('判据谓词:NaN / Infinity 一律不满足', () => {
 });
 
 describe('性质', () => {
-  const numArb = fc.double({ min: 0, max: 3, noNaN: true });
   const boundsArb: fc.Arbitrary<Bounds | null> = fc.option(
     fc.record({
-      lower: fc.option(numArb, { nil: null }),
+      // 下界含负值:C6 是百分点差,区间下界可以为负
+      lower: fc.option(fc.double({ min: -20, max: 3, noNaN: true }), { nil: null }),
       upper: fc.option(fc.double({ min: -20, max: 30, noNaN: true }), { nil: null }),
     }),
     { nil: null },

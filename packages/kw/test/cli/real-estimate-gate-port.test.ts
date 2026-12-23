@@ -7,8 +7,9 @@ import { TOOL_REPO } from '../corpus/env.js';
 import { CONFIG_PATH, estimateWorld, isWriteOp } from '../helpers/real-estimate-env.js';
 
 /**
- * S5.3b-1:核心入口把「再包一层只读」后的端口交给估算闸(之后的读取层都用同一个端口)。
- * 正常路径从不写,所以单看「零写类调用」分不出入口有没有再包一层;这里在闸的入口处截下它收到的端口,直接验它拒写。
+ * S5.3b-1:核心入口交给估算闸的端口拒写(之后的读取层都用同一个端口)。
+ * 正常路径从不写,单看「零写类调用」验不到这一点;这里在闸的入口处截下它收到的端口,直接验它拒写。
+ * 本用例只钉「端口拒写」,不区分入口包了几层只读。
  * 截取只是旁路记录,真函数照常执行。
  */
 const seen = vi.hoisted(() => ({ fs: [] as unknown[] }));
@@ -26,7 +27,7 @@ vi.mock('../../src/realcorpus/estimate-gate.js', async (importOriginal) => {
 });
 
 describe('estimateRealCorpus:交给估算闸的端口', () => {
-  it('调用方传进来的是带写方法的完整 fs,闸收到的端口仍拒绝一切写类调用且底层零变化(M-S53B-EST-READONLY-REWRAP)', async () => {
+  it('调用方传进来的是带写方法的完整 fs,闸收到的端口仍拒绝一切写类调用且底层零变化(M-S53B-EST-GATE-PORT-READONLY)', async () => {
     seen.fs.length = 0;
     const w = await estimateWorld();
     const cfg = await w.loadCfg();

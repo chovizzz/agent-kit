@@ -23,7 +23,10 @@ export class LeakMatcher {
   readonly #rules: RuleSet;
   readonly #budget: Budget;
 
-  /** `specs` 可以是惰性序列:边生成边编译,总预算(`cap`)在编译过程中随时拦住,不先把所有变体物化。 */
+  /**
+   * `specs` 可以是惰性序列:边生成边编译,不先把所有变体物化。两个预算分开:`cap` 是编译出的 NFA 节点总数上限(两台自动机合计),
+   * 编译过程中随时拦住;`dfaCacheBytes` 是扫描期 DFA 状态缓存的字节上限(超了清空重建,不拒扫)。
+   */
   constructor(
     specs: Iterable<PatternSpec>,
     cap: number,

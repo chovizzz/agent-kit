@@ -8,6 +8,8 @@
  *  - 请求发出之前的任何传输失败都是「确定未提交」(`E_BACKEND_IO`);提交 / 分配请求发出之后会话断开或超时 → `unknown`。
  *  - 条件令牌与证明绑定签发它的会话:会话断开后,新会话不接受旧令牌 / 旧证明(`E_INTERNAL`,不发送)。
  *  - 远端应答逐帧校验(id、分段序号与摘要、载荷上限、字段形状);不合 → `E_BACKEND_PROTO` 并断开。
+ *  - 远端只在有在途请求时说话:没有在途请求时到达的帧 → 立即 `E_BACKEND_PROTO{unsolicited}` 并断开;
+ *    一个应答收完后缓冲里还有帧 → `E_BACKEND_PROTO{trailing}` 并断开(该请求按「已发出」处理)。不等下一个请求才发现。
  */
 import { spawn } from 'node:child_process';
 import { KwError } from '../ports/errors.js';
@@ -238,15 +240,24 @@ export class Session {
   private nextId = 1;
   private chain: Promise<unknown> = Promise.resolve();
   private greeted = false;
+  /** 有请求已写出、应答未收完。 */
+  private inFlight = false;
   dirState: 'present' | 'absent' | null = null;
 
   constructor(private readonly d: SessionDeps) {
     this.proc = d.spawn(d.file, d.args, d.env);
     this.proc.onData((b) => {
+      if (this.failure !== null) return;
       try {
         this.frames.push(...this.dec.push(b));
       } catch {
         this.fail(proto('response_frame'));
+        return;
+      }
+      // MUTATION-ANCHOR: M-SSH-CLIENT-UNSOLICITED
+      if (!this.inFlight) {
+        this.fail(proto('unsolicited'));
+        return;
       }
       this.poke();
     });
@@ -333,6 +344,7 @@ export class Session {
       deadline.hit = true;
       this.fail(io('timeout'));
     });
+    this.inFlight = true;
     try {
       this.proc.write(encodeFrame({ op, id, ...fields }, body));
       let first: Frame;
@@ -353,6 +365,7 @@ export class Session {
         if (!isWireErrorCode(code) || !/^blen,code,id,(reason,)?t$/.test(keys)) return this.bad();
         const reason = wireReason(h['reason']);
         if (h['reason'] !== undefined && reason === undefined) return this.bad();
+        this.drained();
         throw new KwError(code as KwErrorCode, reason === undefined ? {} : { reason });
       }
       if (h['t'] !== 'ok') return this.bad();
@@ -384,21 +397,30 @@ export class Session {
             off += c.length;
           }
           if (p['sha256'] !== sha256Hex(all)) return this.bad();
+          this.drained();
           return { header: h, payload: all };
         }
       }
+      this.drained();
       return { header: h, payload: new Uint8Array(0) };
     } catch (e) {
       if (e instanceof TransportError || e instanceof KwError) throw e;
       throw new TransportError(true, proto('response'));
     } finally {
+      this.inFlight = false;
       cancel();
     }
   }
 
-  private bad(): never {
-    this.fail(proto('response'));
-    throw new TransportError(true, proto('response'));
+  /** 应答收完时缓冲须为空:多出的帧(同一块字节里跟在应答后面)= 违例,不留给下一个请求。 */
+  private drained(): void {
+    // MUTATION-ANCHOR: M-SSH-CLIENT-TRAILING
+    if (this.frames.length > 0 || this.dec.pending > 0) this.bad('trailing');
+  }
+
+  private bad(reason = 'response'): never {
+    this.fail(proto(reason));
+    throw new TransportError(true, proto(reason));
   }
 }
 

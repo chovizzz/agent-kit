@@ -64,8 +64,8 @@ describe('RSI_PHASE_REQUIRES(相位 → 必备能力)', () => {
     ]);
     expect(missingPhaseCaps(RSI_AUTO_PHASE)).toEqual([]);
     expect(() => assertPhaseCaps(RSI_AUTO_PHASE)).not.toThrow();
-    // 提相位的 PR 必须同时让生产装配带齐能力:相位 ≥ V1a 时缺口必须为空(V1a 提相位 PR 起触发)
-    expect(RSI_AUTO_PHASE >= V1A).toBe(true);
+    // 提相位的 PR 必须同时让生产装配带齐能力:当前相位(钉具体值 V1a)下缺口必须为空(V1a 提相位 PR 起触发;下一次提相位要改这里)
+    expect(RSI_AUTO_PHASE).toBe(V1A);
     expect(missingPhaseCaps(RSI_AUTO_PHASE)).toEqual([]);
   });
 

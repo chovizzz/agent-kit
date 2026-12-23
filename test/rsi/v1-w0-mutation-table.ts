@@ -493,12 +493,13 @@ export const V1_W0_MUTATIONS: readonly V1W0Mutation[] = [
  * lint-personal-read-not-carved-out:除必杀用例外多红 1 条表外用例(lint 全量正向对照 120 秒超时,机器负载所致;单条重跑 r21w0-mut3 必杀用例同样红)。
  * V1a 提相位 PR(2026-12-22)改了杀手用例的标题与相位断言(= 1):「W0 落地时 RSI_AUTO_PHASE = 0」改名为「V1a 提相位后 RSI_AUTO_PHASE = 1 …」,
  * 下面两行的 killedBy 随之改名。decide-better-default-true 的变异与它杀的判定开关断言都没变,只是改名;
- * phase-promoted-early 的变异已从 0 → 1 改成 1 → 2,本行的 failed / killedBy 仍是 r21w0-mut2 对 0 → 1 版本的实测,1 → 2 版本待变异波次重测后更新。
+ * phase-promoted-early 的变异已从 0 → 1 改成 1 → 2,本行的 failed 已按 V1a 提相位 PR(#189)的变异实测回填:1 → 2 杀 16 条;
+ * 同批另测的 1 → 0(退回 V0,不在本表)杀 21 条。那一批跑的是与相位联动的全部测试文件,比本行 `tests` 宽,所以 16 不能和其它行的 failed 直接比较。
  */
 export const V1_W0_RESULTS: readonly V1W0Result[] = [
   {
     id: 'phase-promoted-early',
-    failed: 4,
+    failed: 16,
     skipped: 0,
     killedBy: ['V1a 提相位后 RSI_AUTO_PHASE = 1'],
     restored: true,
