@@ -201,7 +201,8 @@ export function checkNamespace(
   if (r.revoked) return 'refused';
   try {
     checkInit(
-      { owner: r.versionOwner, ready: r.ready, nonEmpty: true },
+      // 撤销记录已在上一行判过(Worker 的固定拒绝应答);这里交 false,使上一行仍是唯一判定处
+      { owner: r.versionOwner, ready: r.ready, nonEmpty: true, revoked: false },
       {
         project: scope.project,
         corpusClass: scope.corpusClass,

@@ -48,6 +48,11 @@ const LEGAL: Readonly<Record<SessionState, readonly OpName[]>> = {
     'repair',
     'setup_put',
     'stage_begin',
+    // 6r2(proto 2):撤销清除只在 open 下合法
+    'purge_records',
+    'purge_revoke',
+    'purge_delete',
+    'purge_list',
   ],
   staging: ['stage_part'],
   staged: ['prefix_write'],
@@ -164,6 +169,11 @@ function sample(op: OpName): { fields: Record<string, unknown>; body?: Uint8Arra
       return { fields: { cond: 'c1', proof: 'p1', next: NEXT } };
     case 'setup_put':
       return { fields: { name: 'ready' }, body: new TextEncoder().encode('{"v":1}') };
+    case 'purge_revoke':
+      return {
+        fields: {},
+        body: new TextEncoder().encode('{"at":"2026-06-01T08:00:00.000Z","project":"demo","v":1}'),
+      };
     default:
       return { fields: {} };
   }

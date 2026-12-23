@@ -2752,3 +2752,21 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 6. **读取侧 I8**。每次打开版本前核历史不超过 1000 条,打开后按已核清单核文件数与字节数;超限是工具错误 `E_INTERNAL`,不含版本内容。
 7. **部署绑定名**(6b3 定稿前是占位):`KW_PROJECT`、`KW_CORPUS_CLASS`、`KW_OBJECT_ENDPOINT`、`KW_BUCKET`、`KW_READ_ID`、`KW_READ_VALUE`。缺失或为空 → `E_CONFIG_HALF`,形状不合 → `E_CONFIG`,只读凭证缺一半 → `E_BACKEND_CREDENTIAL`。生产发送端与部署接线归 6b3,接线前缺省导出对一切请求回 503。
 8. **依赖闸**。从 `worker/index.ts` 按打包口径(类型导入不计)求传递闭包,与 `test/worker/deps.test.ts` 的冻结清单逐项相等;包说明符只许 `node:crypto`。`createSourceReader` 为此从 `remote/pull.ts` 移到 `remote/source-reader.ts`(`pull.ts` 原样转出)。
+
+### 20.13b 6r2 落细,撤销清除的形状(只增;§20.13 第 8 条原文不改;节号是占位,以合并序重排)
+
+下列各条把 6r2 实现时定下的形状写下来。代码在 `src/remote/purge.ts`(次序与核验)、`src/remote/ssh-purge.ts`、`src/object/purge.ts`(两个删除端口)与 `src/cli/remote-purge.ts`(命令入口)。
+
+1. **帧协议版本升到 2**(§20.5「协议有改动就升版本」)。新增 4 个操作 `purge_records`、`purge_revoke`、`purge_delete`、`purge_list`,只在 `open` 态可发。`owner` 记录里的 `proto` 是 I9 记录形状的版本,保持 1,与帧协议版本分开;已 setup 的目录不需要重写 `owner`。远端助手是 1 版的机器要先更新 `kw`,本机按 §20.5 报 `E_BACKEND_PROTO`。
+2. **撤销记录**。ssh 是存放目录里的文件 `revoked`,对象存储是版本桶的键 `revoked`。字节是规范 JSON `{at, project, v:1}`,`at` 取 `toISOString` 形态。只由清除以「不存在」条件创建,已存在时保留原字节(重跑沿用第一次的 `at`)。`project` 须等于 `owner` 的项目,否则 `E_STORE_CORRUPT{reason:'not_owned'}`、零写。
+3. **判定位置**。`RemoteInitReader.readInit` 增 `revoked`。`checkInit` 先判撤销(`E_REMOTE_REVOKED`,退出码 3),再判 owner,最后判 `ready`。发布者、`pull`、`setup ssh` 经同一个 `checkInit`;Worker 沿用 §20.15 第 2 条自己的次序与 403。`setup ssh` 在 `ssh.owner` 一步遇到撤销记录报冲突 `revoked`,零写。
+4. **远端助手的拒绝**。会话里每个请求先看撤销记录:在的话,除 `hello`、`init_read`、`setup_mkdir` 与 4 个清除操作外都报 `E_REMOTE_REVOKED`(读也拒),并丢掉本会话的暂存。写入者(提交、分配记录写入、修复、版本前缀落盘、`setup` 写分配记录与 `ready`)取得存储锁之后、写之前在锁内再看一次(`StoreEnv.lockedCheck`),在就释放锁并拒。清除的写、删、列举持同一把锁执行,所以锁内看不到迟到的写。锁外写的暂存临时文件由写入者被拒时自己清理;写入者进程在这之间崩溃留下的临时文件,由第 5 步核验列为残留。
+5. **删除范围**。ssh 删除存放目录顶层除 `owner`、`revoked` 与清除自己持有的 `.lock` 之外的名字(递归)。对象存储删除版本桶除 `owner`、`revoked` 之外的键,授权桶除 `owner`、`tokens` 之外的键;`tokens` 只把未撤销的记录补上 `revoked_at`(条件替换,至多重试 5 次,之后 `E_CAS_EXHAUSTED`),已撤销的记录不改。`tokens` 形状不合时在第 1 步停下,报 `E_STORE_CORRUPT{reason:'tokens_shape'}`、零写。删除端口在删除前自己再核撤销记录已写成,没写成报 `E_INTERNAL{reason:'purge_order'}`。
+6. **停写方式**。ssh 是 `locked`(第 4 条),`--writers-stopped` 给了也只记录。对象存储是 `declared`:没有 `--writers-stopped` 时做完第 1、2 步后停下,结果 `purge_pending`、不删除;给了才删除,记为自报。
+7. **结果与退出码**。`kw remote-purge` 输出一份 `{purge, revoked_at, tokens_revoked, deleted, residue, live_tokens, writers}`。`purged` 退出 0;`purge_pending` 退出 3;核验有残留或未撤销令牌时,撤销记录写成不满 24 小时报 `purge_incomplete`,超过 24 小时报 `purge_overdue`,都退出 7。端口错误按错误码退出,重跑从头做,已完成的步骤是空操作。
+8. **命令次序**。旗标(缺 `--confirm` 或不是项目名文法 → `E_CONFIG{path:'argv', reason:'purge_usage'}`,不读配置)→ 读配置(不经 `loadConfig` 的 `cli_not_wired`,清除不读语料)→ `--confirm` 等于 `project.name`(否则 `E_CONFIG{reason:'purge_confirm'}`)→ `local` 报 `E_REFUSED{reason:'purge_local_backend'}` → §20.0 开门表 → 装配删除端口。生产开门表只有 `local`,删除端口的生产装配随 ssh(6a4)与 cloudflare(6b3)的放行一起接,在那之前报 `E_BACKEND_UNAVAILABLE`。
+9. **`kw status --remote`**。本块只交付库函数 `inspectPurge`:读撤销记录、现列举、按第 7 条判 `purged` / `purge_incomplete` / `purge_overdue`,连不上报 `unreachable`,没有撤销记录报 `not_revoked`。`kw status` 目前没有远端模式,接到命令上归 6a4 的生产接线。
+10. **1 小时时限**。工具不知道撤销决定的时间,第 1、2 步的 1 小时时限只写在操作文档里,不在代码里判。24 小时从撤销记录的 `at` 起算。
+11. **对象存储删除请求**。`ObjectPurgeStore` / `ObjectAuthPurgeStore` 只有端口、内存实现与 `object-fake` 用例;S3 `DELETE` 请求随 6b3 实现。§20.6 的发布端原语仍是 4 个,没有删除。
+12. **`pull`**。远端有撤销记录时 `pull` 把本机镜像来源记录加 `revoked: true`(只在目标身份相符时),之后报 `E_REMOTE_REVOKED`;镜像读者看到这个标记拒读;再次 `pull` 在读远端之前看到本机标记就拒。
+13. **依赖闸**。`remote/purge.ts` 只许 `cli/remote-purge.ts` 与两个删除端口引用,两个删除端口只许 `cli/remote-purge.ts` 引用;`ObjectPurgeStore` 类型只出现在 `object/port.ts` 与 `object/purge.ts`;帧操作 `purge_delete` 只出现在协议表、远端助手与 ssh 删除端口;远端助手里递归删除只在 `purge_delete` 分支里调用;Worker 不引用清除代码(`test/gates/purge-deps.test.ts`)。

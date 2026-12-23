@@ -208,23 +208,29 @@ export type InitWant = {
 };
 
 /**
+ * 撤销记录(§20.13 第 8 条):版本端有 `revoked` -> `E_REMOTE_REVOKED`。判定先于 I9 的归属、`ready` 与分配记录完整性;
+ * 只看是否存在,不解析内容(内容损坏同样拒)。
+ */
+export function assertNotRevoked(revoked: boolean): void {
+  // MUTATION-ANCHOR: M-RC-REVOKED-GATE
+  if (revoked) throw new KwError('E_REMOTE_REVOKED');
+}
+
+/**
  * 版本端 `owner` 记录(I9;§20.13 第 3 条增 `corpus_class`)。形状封闭:`{v:1, project, proto, corpus_class}`,
  * cloudflare 另有 `bucket` / `auth_bucket`。类别核对先于其余完整性判定(§20.13 第 10 条:类别记录 → 存储完整性)。
  *  - 无 owner:存放端非空 -> `E_STORE_CORRUPT{reason:'not_owned'}`;空 -> `E_STORE_CORRUPT{reason:'not_initialized'}`(只有 setup 能建);
  *  - 类别缺键 / 取值不认识 / 与配置类别不等 -> `E_BACKEND_UNAVAILABLE{reason:'corpus_class'}`;
  *  - 项目不符 -> `E_STORE_CORRUPT{reason:'not_owned'}`;其余形状不符 -> `E_STORE_CORRUPT{reason:'owner_shape'}`;
  *  - cloudflare:`bucket` / `auth_bucket` 的取值与部署配置不符 -> `E_STORE_CORRUPT{reason:'not_owned'}`(6b2;
- *    装配漏给配置桶名 -> `E_INTERNAL{reason:'owner_buckets'}`);
- *  - `ready` 缺 -> `E_STORE_CORRUPT{reason:'not_ready'}`(只有 setup 可续做)。
+ *    装配漏给配置桶名 -> `E_INTERNAL{reason:'owner_buckets'}`)。
+ * 不看 `ready` 与撤销记录:发布、`pull` 经 `checkInit`;撤销清除(6r2)只核归属,在已撤销、已删 `ready` 的命名空间上也可用。
  */
-export function checkInit(
-  init: { owner: Uint8Array | null; ready: boolean; nonEmpty: boolean },
-  want: InitWant,
-): void {
-  if (init.owner === null) throw corrupt(init.nonEmpty ? 'not_owned' : 'not_initialized');
+export function checkOwner(owner: Uint8Array | null, nonEmpty: boolean, want: InitWant): void {
+  if (owner === null) throw corrupt(nonEmpty ? 'not_owned' : 'not_initialized');
   let j: unknown;
   try {
-    j = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(init.owner));
+    j = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(owner));
   } catch {
     throw corrupt('owner_shape');
   }
@@ -244,6 +250,19 @@ export function checkInit(
     // MUTATION-ANCHOR: M-RS-OWNER-BUCKETS
     if (o['bucket'] !== b.bucket || o['auth_bucket'] !== b.authBucket) throw corrupt('not_owned');
   }
+}
+
+/**
+ * 发布者、`pull`、Worker 共用的命名空间核对(I9 + §20.13 第 8 条),次序:撤销记录 → 归属(`checkOwner`)→ `ready`。
+ *  - 有撤销记录 -> `E_REMOTE_REVOKED`(先于其余一切);
+ *  - `ready` 缺 -> `E_STORE_CORRUPT{reason:'not_ready'}`(只有 setup 可续做)。
+ */
+export function checkInit(
+  init: { owner: Uint8Array | null; ready: boolean; nonEmpty: boolean; revoked: boolean },
+  want: InitWant,
+): void {
+  assertNotRevoked(init.revoked);
+  checkOwner(init.owner, init.nonEmpty, want);
   if (!init.ready) throw corrupt('not_ready');
 }
 

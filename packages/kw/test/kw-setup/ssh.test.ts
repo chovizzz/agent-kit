@@ -244,6 +244,23 @@ describe('kw setup ssh(§20.11 / I9)', () => {
       'nested_dir',
     ],
     ['目录权限过宽', (fs: MemFs) => fs.mkdirp(REMOTE_DIR, 0o755), 'ssh.connect', 'dir_unsafe'],
+    // 6r2(§20.13 第 8 条):撤销清除之后的目录只剩 owner 与 revoked,不复用、不续做
+    // MUTATION-ANCHOR(测试侧): M-SETUP-SSH-REVOKED
+    [
+      '已撤销的命名空间',
+      (fs: MemFs) => {
+        initMem(fs);
+        fs.removeTree(`${REMOTE_DIR}/${REMOTE_FILES.alloc}`);
+        fs.removeTree(`${REMOTE_DIR}/${REMOTE_FILES.ready}`);
+        fs.writeFile(
+          `${REMOTE_DIR}/${REMOTE_FILES.revoked}`,
+          '{"at":"2026-06-01T08:00:00.000Z","project":"demo","v":1}',
+          0o600,
+        );
+      },
+      'ssh.owner',
+      'revoked',
+    ],
   ])('冲突(%s):零写,退出码 3', async (_n, setup, step, reason) => {
     const remote = remoteMachine();
     setup(remote);

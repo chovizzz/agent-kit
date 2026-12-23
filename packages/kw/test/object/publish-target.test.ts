@@ -271,9 +271,9 @@ describe('归属与语料类别(I9 / §20.13 第 3 条)', () => {
         credentialsPresent: () => true,
         newNonce: () => 'n',
       }).init.readInit();
-    expect(await init()).toEqual({ owner: null, ready: false, nonEmpty: false });
+    expect(await init()).toEqual({ owner: null, ready: false, nonEmpty: false, revoked: false });
     objects.set('stray', utf8('x'));
-    expect(await init()).toEqual({ owner: null, ready: false, nonEmpty: true });
+    expect(await init()).toEqual({ owner: null, ready: false, nonEmpty: true, revoked: false });
   });
 });
 

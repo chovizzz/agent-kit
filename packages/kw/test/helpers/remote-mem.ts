@@ -14,6 +14,7 @@ import type {
 import { createCondTokens } from '../../src/publish/commit.js';
 import { parseReleaseJson, recomputeReleaseSha } from '../../src/publish/release-json.js';
 import type { VerifiedRelease } from '../../src/publish/types.js';
+import type { PurgePort } from '../../src/remote/purge.js';
 import { anchorOf, parseCurrentDoc } from '../../src/remote/resolve.js';
 import { canonicalJson, sha256Hex, utf8 } from '../../src/util/hash.js';
 
@@ -49,6 +50,10 @@ export class RemoteMem {
   allocVer = 0;
   owner: Uint8Array | null;
   ready: boolean;
+  /** 撤销记录(§20.13 第 8 条,6r2);由清除端口以「不存在」条件写,永不删除。 */
+  revoked: Uint8Array | null = null;
+  /** 查询令牌记录(内存假件只记是否已撤销;ssh 形态没有令牌,测试按需放入)。 */
+  tokens: Array<{ id: string; revoked_at?: string }> = [];
   /** 每次端口调用的方法名(零连接断言)。 */
   calls: string[] = [];
   /** 每次 `get` 的 (id, path)(只取清单列出的文件)。 */
@@ -301,6 +306,7 @@ export class RemoteMem {
             owner: mem.owner,
             ready: mem.ready,
             nonEmpty: mem.objects.size > 0 || mem.doc !== null || mem.alloc !== null,
+            revoked: mem.revoked !== null,
           };
         },
       },
@@ -321,6 +327,78 @@ export class RemoteMem {
       credentialsPresent: () => o.credentials ?? true,
     };
   }
+}
+
+/**
+ * 内存假件的清除端口(§20.13 第 8 条;6r2 `remote-mem`):只替换删除端口,次序、超期与核验由 `remote/purge.ts` 的真代码执行。
+ * `declared` = 停写只能自报(同对象存储);假件不拦迟到写,迟到写落地后由核验发现。
+ * `calls` 记录每一步(次序断言);`crashAt` 在该步之前「杀进程」(之后本实例的调用一律抛 MemCrash)。
+ */
+export function memPurgePort(
+  mem: RemoteMem,
+  o: { crashAt?: string; alive?: () => boolean; unreachable?: boolean } = {},
+): PurgePort & { calls: string[] } {
+  const calls: string[] = [];
+  let dead = false;
+  const step = (name: string): void => {
+    if (o.unreachable === true) throw new KwError('E_BACKEND_IO', { reason: 'ssh' });
+    if (dead || (o.alive !== undefined && !o.alive())) throw new MemCrash();
+    if (o.crashAt === name) {
+      dead = true;
+      throw new MemCrash();
+    }
+    calls.push(name);
+  };
+  const residue = (): number =>
+    mem.objects.size +
+    (mem.doc === null ? 0 : 1) +
+    (mem.initialized ? 1 : 0) +
+    (mem.alloc === null ? 0 : 1) +
+    (mem.ready ? 1 : 0);
+  return {
+    calls,
+    writerStop: 'declared',
+    async readRecords() {
+      step('readRecords');
+      return { owner: mem.owner, revoked: mem.revoked };
+    },
+    async revokeTokens(at) {
+      step('revokeTokens');
+      let n = 0;
+      mem.tokens = mem.tokens.map((t) => {
+        if (t.revoked_at !== undefined) return t;
+        n++;
+        return { ...t, revoked_at: at };
+      });
+      return n;
+    },
+    async createRevoked(bytes) {
+      step('createRevoked');
+      if (mem.revoked !== null) return 'present';
+      mem.revoked = bytes;
+      return 'created';
+    },
+    async deleteResidue() {
+      step('deleteResidue');
+      if (mem.revoked === null) throw new KwError('E_INTERNAL', { reason: 'purge_order' });
+      const n = residue();
+      mem.objects.clear();
+      mem.doc = null;
+      mem.docVer++;
+      mem.initialized = false;
+      mem.alloc = null;
+      mem.allocVer++;
+      mem.ready = false;
+      return n;
+    },
+    async countResidue() {
+      step('countResidue');
+      return {
+        residue: residue(),
+        liveTokens: mem.tokens.filter((t) => t.revoked_at === undefined).length,
+      };
+    },
+  };
 }
 
 /** 存放审批夹具(§20.9):与内存目标的目的地逐字匹配。 */

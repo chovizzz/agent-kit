@@ -15,7 +15,11 @@ import { isSafeId } from '../publish/layout.js';
 import { isReleasePath } from '../publish/release-path.js';
 import { sha256Hex } from '../util/hash.js';
 
-export const PROTO = 1;
+/**
+ * 帧协议版本。1 = 6a3 冻结版;2 = 6r2(§20.13b):`init_read` 应答增 `revoked`,增四个撤销清除操作(`purge_*`)。
+ * 与 `owner` 记录里的 `proto`(I9 记录形状版本,恒为 1)无关。
+ */
+export const PROTO = 2;
 export const MAX_HEADER = 64 * 1024;
 export const MAX_BODY = 1024 * 1024;
 /** 单操作超时(客户端与远端各自执行)。 */
@@ -194,7 +198,11 @@ export type Request =
   | { op: 'verify'; id: number; release_id: string; release_sha256: string }
   | { op: 'commit'; id: number; cond: string; proof: string; next: PointerWire }
   | { op: 'setup_mkdir'; id: number }
-  | { op: 'setup_put'; id: number; name: SetupRecord; body: Uint8Array };
+  | { op: 'setup_put'; id: number; name: SetupRecord; body: Uint8Array }
+  | { op: 'purge_records'; id: number }
+  | { op: 'purge_revoke'; id: number; body: Uint8Array }
+  | { op: 'purge_delete'; id: number }
+  | { op: 'purge_list'; id: number };
 
 export type OpName = Request['op'];
 
@@ -268,6 +276,10 @@ export const OPS: Readonly<Record<OpName, OpSpec>> = {
     required: { name: (v) => v === 'owner' || v === 'alloc' || v === 'ready' },
     maxBody: 4096,
   },
+  purge_records: { required: {}, maxBody: 0 },
+  purge_revoke: { required: {}, maxBody: 4096 },
+  purge_delete: { required: {}, maxBody: 0 },
+  purge_list: { required: {}, maxBody: 0 },
 };
 
 export const OP_NAMES = Object.keys(OPS) as OpName[];
@@ -309,6 +321,8 @@ export type SessionState =
   'init' | 'absent' | 'open' | 'staging' | 'staged' | 'written' | 'verified';
 
 const READS: readonly OpName[] = ['init_read', 'head_read', 'high_water', 'get', 'list'];
+/** 撤销清除(§20.13 第 8 条):只在 `open` 下合法,不与发布的暂存 / 核验交错。 */
+const PURGE: readonly OpName[] = ['purge_records', 'purge_revoke', 'purge_delete', 'purge_list'];
 
 /**
  * 每个状态下允许的操作。表外的(状态, 操作)一律违例。结果状态由远端按应答决定:
@@ -320,7 +334,7 @@ const READS: readonly OpName[] = ['init_read', 'head_read', 'high_water', 'get',
 export const ORDER: Readonly<Record<SessionState, readonly OpName[]>> = {
   init: ['hello'],
   absent: ['setup_mkdir'],
-  open: [...READS, 'alloc_read', 'alloc_write', 'repair', 'setup_put', 'stage_begin'],
+  open: [...READS, 'alloc_read', 'alloc_write', 'repair', 'setup_put', 'stage_begin', ...PURGE],
   staging: ['stage_part'],
   staged: ['prefix_write'],
   written: ['verify'],
@@ -355,6 +369,10 @@ export const PAYLOAD_CAP: Readonly<Record<OpName, number>> = {
   commit: 0,
   setup_mkdir: 0,
   setup_put: 0,
+  purge_records: 3 * WIRE_LIMITS.recordBytes,
+  purge_revoke: 0,
+  purge_delete: 0,
+  purge_list: 0,
 };
 
 /** 载荷按 1 MiB 切段(至少 0 段:空载荷不发段)。 */

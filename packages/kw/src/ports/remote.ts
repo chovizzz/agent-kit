@@ -110,14 +110,16 @@ export interface ReleaseSource {
 }
 
 /**
- * 版本端的归属与初始化记录(I9)。发布者与 `pull` 只读版本端的这两项(不需要授权桶权限)。
- * `owner` 为原始字节(形状由公共编排核对);`nonEmpty` = 存放端有 `owner` 之外的任何对象。只读,可重试。
+ * 版本端的归属与初始化记录(I9)。发布者与 `pull` 只读版本端的这几项(不需要授权桶权限)。
+ * `owner` 为原始字节(形状由公共编排核对);`nonEmpty` = 存放端有 `owner` 之外的任何对象;
+ * `revoked` = 版本端有撤销记录(§20.13 第 8 条,6r2;其判定先于其余各项)。只读,可重试。
  */
 export interface RemoteInitReader {
   readInit(): Promise<{
     readonly owner: Uint8Array | null;
     readonly ready: boolean;
     readonly nonEmpty: boolean;
+    readonly revoked: boolean;
   }>;
 }
 

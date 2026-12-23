@@ -59,11 +59,13 @@ export function createObjectReleaseSource(reader: ObjectReader, targetId: string
 export function createObjectInitReader(reader: ObjectReader): RemoteInitReader {
   return {
     async readInit() {
+      // 撤销记录先读(§20.13 第 8 条:判定先于归属与 ready;与 Worker 的读取次序相同)
+      const revoked = (await reader.get(KEYS.revoked)) !== null;
       const owner = (await reader.get(KEYS.owner))?.bytes ?? null;
       const ready = (await reader.get(KEYS.ready)) !== null;
       // 「非空」只在没有 owner 时有意义(区分未认领与非本项目),有 owner 时不列举整桶
       const nonEmpty = owner !== null || (await reader.list('')).some((k) => k !== KEYS.owner);
-      return { owner, ready, nonEmpty };
+      return { owner, ready, nonEmpty, revoked };
     },
   };
 }

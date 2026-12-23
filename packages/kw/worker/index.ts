@@ -15,7 +15,7 @@
  */
 import { DEFAULT_LIMITS, MAX_LINE_BYTES, TokenBucket } from '../src/mcp/limits.js';
 import type { Limits } from '../src/mcp/limits.js';
-import { KEYS } from '../src/object/port.js';
+import { AUTH_KEYS as OBJECT_AUTH_KEYS, KEYS } from '../src/object/port.js';
 import type { ObjectReader } from '../src/object/port.js';
 import { createObjectReleaseSource } from '../src/object/release-source.js';
 import { createS3ObjectStore } from '../src/object/s3.js';
@@ -34,8 +34,8 @@ import type { LogSink, LogTool } from './log.js';
 import { handleRpc } from './rpc.js';
 
 /** 授权桶里的令牌记录键,与版本桶的撤销记录键(§20.6 / §20.13 第 8 条)。 */
-export const AUTH_KEYS = Object.freeze({ tokens: 'tokens', owner: 'owner' });
-export const REVOKED_KEY = 'revoked';
+export const AUTH_KEYS = OBJECT_AUTH_KEYS;
+export const REVOKED_KEY = KEYS.revoked;
 
 /**
  * 令牌与命名空间记录的只读口(§20.10「代码只注入 `ReleaseSource` 与令牌记录读取口」)。每次调用都现读,不缓存。

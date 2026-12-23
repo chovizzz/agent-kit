@@ -22,7 +22,11 @@ const want: InitWant = {
   buckets: ownerBucketsOf(BUCKET),
 };
 const run = (bytes: Uint8Array, w: InitWant = want, ready = true) =>
-  outcome(Promise.resolve().then(() => checkInit({ owner: bytes, ready, nonEmpty: true }, w)));
+  outcome(
+    Promise.resolve().then(() =>
+      checkInit({ owner: bytes, ready, nonEmpty: true, revoked: false }, w),
+    ),
+  );
 
 describe('checkInit:cloudflare 的两个桶名取值', () => {
   it('相同 -> 通过', async () => {
