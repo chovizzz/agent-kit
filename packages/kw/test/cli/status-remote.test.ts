@@ -194,6 +194,37 @@ describe('状态、退出码与输出', () => {
     expect(x.closed).toBe(1);
   });
 
+  const ownerBytes = (project: string, corpus: string): Uint8Array =>
+    utf8(canonicalJson({ v: 1, project, proto: 1, corpus_class: corpus }));
+  const badOwners = [
+    ['别的项目', ownerBytes('other', 'fixture'), 'E_STORE_CORRUPT', 'not_owned'],
+    ['owner 缺失', null, 'E_STORE_CORRUPT', 'not_initialized'],
+    ['类别不符', ownerBytes('demo', 'real'), 'E_BACKEND_UNAVAILABLE', 'corpus_class'],
+  ] as const;
+
+  // MUTATION-ANCHOR(测试侧): M-ST-REMOTE-OWNER
+  it.each(badOwners)(
+    '无撤销记录而归属不符(%s) -> 归属错误,不报 not_revoked,不列举',
+    async (_n, owner, code, reason) => {
+      const mem = new RemoteMem();
+      mem.owner = owner;
+      const x = await runMem(mem);
+      expect(x.r).toMatchObject({ ok: false, code, detail: { reason } });
+      expect(x.out).toEqual([]);
+      expect(x.calls).toEqual(['readRecords']);
+      expect(x.closed).toBe(1);
+    },
+  );
+
+  it.each(badOwners)('已撤销而归属不符(%s) -> 归属错误,不列举', async (_n, owner, code, reason) => {
+    const mem = clean(RECENT);
+    mem.owner = owner;
+    const x = await runMem(mem);
+    expect(x.r).toMatchObject({ ok: false, code, detail: { reason } });
+    expect(x.out).toEqual([]);
+    expect(x.calls).toEqual(['readRecords']);
+  });
+
   // MUTATION-ANCHOR(测试侧): M-ST-REMOTE-CLOSE
   it('已撤销而归属不符 -> 拒,零输出,仍关闭', async () => {
     const mem = clean(RECENT);
