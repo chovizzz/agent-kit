@@ -2813,10 +2813,10 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 接上 §20.17 第 9 条留下的命令入口。代码在 `src/cli/remote-purge.ts`(`cmdRemoteStatus`)。
 
 1. **形状**。`kw status --remote [--config <路径>]`。只报远端命名空间的撤销清除状态,不报本机版本、用量与缺口;不带 `--remote` 的 `kw status` 不变。`--remote` 只属于 `status`。
-2. **次序**。读配置(同 `remote-purge`,不经 `loadConfig` 的 `cli_not_wired`,本命令不读语料)→ `local` 报 `E_REFUSED{reason:'status_local_backend'}` → §20.0 开门表(`E_BACKEND_UNAVAILABLE`)→ 装配只读端口 → 现列举。不要求 `storage` 审批,不需要 `--confirm`。
-3. **生产装配**。只接 ssh,经删除端口的 `purge_records` 与 `purge_list` 两个操作,交出的端口对象上没有写撤销记录与删除的方法;列举时远端助手照常短暂持有存储锁,不改任何记录与内容。cloudflare 在开门表处拒,开门而无装配报 `E_BACKEND_UNAVAILABLE{reason:'not_wired'}`。删除端口的生产装配仍按 §20.17 第 8 条。
+2. **次序**。读配置(同 `remote-purge`,不经 `loadConfig` 的 `cli_not_wired`,本命令不读语料)→ `local` 报 `E_REFUSED{reason:'status_local_backend'}` → §20.0 开门表(`E_BACKEND_UNAVAILABLE`)→ 装配只读端口 → 现列举。现列举内部次序为归属(`owner`,与清除的目标核对同口径)→ 撤销记录 → 残留计数。不要求 `storage` 审批,不需要 `--confirm`。
+3. **生产装配**。只接 ssh,经删除端口的 `purge_records` 与 `purge_list` 两个操作,交出的端口对象上没有写撤销记录与删除的方法;列举时远端助手照常短暂持有存储锁,不改任何记录与内容。cloudflare 在开门表处拒,开门而无装配报 `E_BACKEND_UNAVAILABLE{reason:'not_wired'}`。删除端口的生产装配仍按 §20.17 第 8 条:生产装配 ssh 清除端口只交出 `readRecords` / `countResidue` 两个读方法,删除方法不可达,不算 §20.17 第 8 条所说的删除端口接线。
 4. **输出**。stdout 恒为一行规范 JSON(带不带 `--json` 一样)。`{purge:'not_revoked'}`、`{purge:'unreachable'}`,或 `{purge, revoked_at, residue, live_tokens}`(`purge` 取 `purged` / `purge_incomplete` / `purge_overdue`)。
-5. **退出码**。`not_revoked`、`purged` 退出 0;`purge_incomplete`、`purge_overdue`、`unreachable` 退出 7。连不上、无权列举、记录读不到、远端协议不符都归 `unreachable`,不报无残留。已撤销而 `owner` 的类别、项目不符时按既有错误码拒(§20.17 第 3 条的 `checkOwner`),没有输出。
+5. **退出码**。`not_revoked`、`purged` 退出 0;`purge_incomplete`、`purge_overdue`、`unreachable` 退出 7。连不上、无权列举、记录读不到、远端协议不符都归 `unreachable`,不报无残留。读到记录后先核归属,不论有无撤销记录:`owner` 缺失或项目、类别不符时按既有归属错误码拒(§20.17 第 3 条的 `checkOwner`),没有输出,不报 `not_revoked`。
 6. **锚点**(用例在 `test/cli/status-remote.test.ts`)。
 
 | 锚点                         | 所守                                      |
@@ -2827,3 +2827,4 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 | M-ST-REMOTE-READONLY         | 生产端口只有两个读方法                    |
 | M-ST-REMOTE-UNREACHABLE-EXIT | 查不到时非零退出                          |
 | M-ST-REMOTE-CLOSE            | 成功与失败都关闭会话                      |
+| M-ST-REMOTE-OWNER            | 归属核对先于撤销记录与计数                |
