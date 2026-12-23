@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { FS_ALLOW, NET_ALLOW, importsOf, netImportHits, violationsOf } from '../helpers/deps.js';
+import {
+  FS_ALLOW,
+  NET_ALLOW,
+  importsOf,
+  netImportHits,
+  srcFiles,
+  violationsOf,
+} from '../helpers/deps.js';
 
 /**
  * KW2 裁定 3:断网 / 依赖闸的文件级窄例外。禁止集不变;只放行
@@ -90,6 +97,7 @@ describe('依赖闸:采集启动助手与启动方的窄例外(KW5 S5.5-c1)', ()
       'adapters/capture-helper.ts',
       'adapters/capture-spawn.ts',
       'adapters/cli-runner.ts',
+      'remote/ssh-transport.ts',
     ]);
   });
   it('负例:同目录其他文件 / 子目录同名文件 / 其他目录引 child_process 仍红', () => {
@@ -160,5 +168,68 @@ describe('依赖闸:采集启动助手与启动方的窄例外(KW5 S5.5-c1)', ()
     expect(netImportHits([f('adapters/capture-helper.ts', "import n from 'node:net';")])).toEqual([
       'adapters/capture-helper.ts: node:net',
     ]);
+  });
+});
+
+describe('依赖闸:ssh 传输的窄例外(KW6 6a3)', () => {
+  it('remote/ssh-transport.ts 可引 node:child_process(两种写法)', () => {
+    expect(bad('remote/ssh-transport.ts', "import { spawn } from 'node:child_process';")).toEqual(
+      [],
+    );
+    expect(bad('remote/ssh-transport.ts', "const c = require('child_process');")).toEqual([]);
+  });
+  it('负例:同目录其他文件 / 子目录同名文件 / 组合根与 setup 引 child_process 仍红', () => {
+    for (const rel of [
+      'remote/server.ts',
+      'remote/protocol.ts',
+      'remote/orchestrate.ts',
+      'remote/sub/ssh-transport.ts',
+      'remote/ssh-transport2.ts',
+      'cli/remote-store.ts',
+      'cli/setup.ts',
+      'setup/ssh.ts',
+    ])
+      expect(bad(rel, "import { spawn } from 'node:child_process';"), rel).toHaveLength(1);
+  });
+  it('负例(交叉):ssh-transport.ts 引 http / https / net / tls / dns / dgram / worker_threads 仍红', () => {
+    for (const m of ['http', 'https', 'net', 'tls', 'dns', 'dgram', 'worker_threads'])
+      expect(bad('remote/ssh-transport.ts', `import x from 'node:${m}';`), m).toHaveLength(1);
+  });
+  it('netImportHits 只豁免它的 child_process', () => {
+    const f = (rel: string, text: string): { rel: string; text: string } => ({ rel, text });
+    expect(
+      netImportHits([f('remote/ssh-transport.ts', "import { spawn } from 'node:child_process';")]),
+    ).toEqual([]);
+    expect(netImportHits([f('remote/ssh-transport.ts', "import n from 'node:net';")])).toEqual([
+      'remote/ssh-transport.ts: node:net',
+    ]);
+    expect(netImportHits([f('remote/server.ts', "import cp from 'node:child_process';")])).toEqual([
+      'remote/server.ts: node:child_process',
+    ]);
+  });
+});
+
+describe('依赖闸:ssh 信任文件测试缝只在传输层与测试装配(KW6 6a3)', () => {
+  const files = srcFiles();
+  it('固定 known_hosts / 身份文件的选项只出现在 remote/ssh-transport.ts', () => {
+    const hits = files
+      .filter((f) =>
+        /UserKnownHostsFile|GlobalKnownHostsFile|IdentityAgent|IdentitiesOnly/.test(f.text),
+      )
+      .map((f) => f.rel);
+    expect(hits).toEqual(['remote/ssh-transport.ts']);
+  });
+  it('生产组合根(cli/bin.ts)不设 sshPorts 测试缝;读它的只有 cli/setup.ts', () => {
+    const bin = files.find((f) => f.rel === 'cli/bin.ts');
+    expect(bin).toBeDefined();
+    expect(bin?.text).not.toMatch(/sshPorts/);
+    const readers = files
+      .filter((f) => f.rel !== 'cli/host.ts' && /\bsshPorts\b/.test(f.text))
+      .map((f) => f.rel);
+    expect(readers).toEqual(['cli/setup.ts']);
+  });
+  it('ssh 的参数只在 sshArgv 组装:别处不出现 StrictHostKeyChecking', () => {
+    const hits = files.filter((f) => /StrictHostKeyChecking/.test(f.text)).map((f) => f.rel);
+    expect(hits).toEqual(['remote/ssh-transport.ts']);
   });
 });

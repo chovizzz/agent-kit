@@ -733,7 +733,8 @@ export async function validateConfig(text: string, deps: ValidateDeps): Promise<
   let cloudflare: ValidatedConfig['storage']['cloudflare'];
   if (backend === 'ssh') {
     const s = st['ssh'] === undefined ? {} : asObj(st['ssh'], 'storage.ssh');
-    noUnknown(s, 'storage.ssh', ['host', 'dir', 'approval_id']);
+    // KW6 6a3(§20.5):`port`(缺省 22)与 `user` 是新增可选键;`user` 在使用 ssh 后端时必填(连接前 E_CONFIG_HALF)
+    noUnknown(s, 'storage.ssh', ['host', 'dir', 'approval_id', 'port', 'user']);
     const missing = ['host', 'dir', 'approval_id']
       .filter((k) => s[k] === undefined)
       .map((k) => `storage.ssh.${k}`);
@@ -742,6 +743,8 @@ export async function validateConfig(text: string, deps: ValidateDeps): Promise<
       host: asStr(s['host'], 'storage.ssh.host'),
       dir: asStr(s['dir'], 'storage.ssh.dir'),
       approval_id: asStr(s['approval_id'], 'storage.ssh.approval_id'),
+      ...(s['port'] === undefined ? {} : { port: asInt(s['port'], 'storage.ssh.port', 1, 65535) }),
+      ...(s['user'] === undefined ? {} : { user: asStr(s['user'], 'storage.ssh.user') }),
     };
   } else if (st['ssh'] !== undefined) bad('storage.ssh', 'backend_mismatch');
   if (backend === 'cloudflare') {

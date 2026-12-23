@@ -106,7 +106,7 @@ export type ValidatedConfig = {
   storage: {
     backend: 'local' | 'ssh' | 'cloudflare';
     local: { root: string; keep_releases: number };
-    ssh?: { host: string; dir: string; approval_id: string };
+    ssh?: { host: string; dir: string; approval_id: string; port?: number; user?: string };
     cloudflare?: {
       account_id_env: string;
       bucket: string;

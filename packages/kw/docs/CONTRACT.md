@@ -2396,7 +2396,7 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 | --- | --- | --- |
 | `local` | 现有实现 | 缺省套件 |
 | `remote-mem`(远端编排 + 内存目标端口) | 远端公共编排 | 缺省套件 |
-| `ssh-loopback`(传输换成本机子进程跑同一个远端助手) | ssh | 缺省套件 |
+| `ssh-loopback`(传输换成本机子进程跑同一个远端助手) | ssh | 独立 CI 作业(`kw-ssh-conformance`;FM08 次数多、耗时长,移出缺省套件) |
 | `ssh-sshd`(真 `ssh` 连一次性容器) | ssh | 重型作业 |
 | `object-fake`(内存对象原语,按 §20.6) | 对象后端(真实现,只换原语) | 缺省套件 |
 | `object-emulated`(本地模拟器) | 同上 | 重型作业 |

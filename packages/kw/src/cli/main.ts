@@ -57,6 +57,7 @@ import type { BuildFlags } from './build-flags.js';
 import { EXTRACT_PROMPT_VERSION, extractPromptCfgOf } from '../model/extract.js';
 import { JUDGE_PROMPT_VERSION } from '../model/judge.js';
 import { cmdMcp } from './mcp.js';
+import { runRemoteStoreMain } from './remote-store.js';
 import { cmdSetup } from './setup.js';
 import { loadConfig, readConfig, statusOf } from './status.js';
 
@@ -278,6 +279,21 @@ export async function cmdBuild(
 export async function runCli(argv: readonly string[], host: CliHost): Promise<number> {
   // `kw leak-scan`:自己的旗标解析与统一脱敏错误映射(不经 `parseArgs`:`--` 之后是目标子命令的参数,其中的 `--config` 不是本命令的)
   if (argv[0] === 'leak-scan') return await cmdLeakScan(host, argv.slice(1));
+  // `kw remote-store --stdio`(§20.5):stdout 是帧通道,不经统一错误输出
+  if (argv[0] === 'remote-store')
+    return await runRemoteStoreMain(argv.slice(1), {
+      io: host.remoteStoreIo,
+      fs: host.fs,
+      uid: host.uid,
+      toolRepoRoot: host.toolRepoRoot,
+      clock: host.clock,
+      host: host.proc.host,
+      pid: host.proc.pid,
+      isPidAlive: (p) => host.proc.isPidAlive(p),
+      sleep: (ms) => host.proc.sleep(ms),
+      newNonce: () => host.proc.newNonce(),
+      after: (ms, fn) => host.scheduler.after(ms, fn),
+    });
   try {
     const p = parseArgs(argv);
     const c = p.command;

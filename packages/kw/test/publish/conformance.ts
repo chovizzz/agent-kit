@@ -11,7 +11,7 @@ import { canonicalJson, sha256Hex } from '../../src/util/hash.js';
 import { outcome } from '../helpers/outcome.js';
 import { holds } from '../helpers/prop.js';
 import { FM08_RUNS, FROZEN } from './conformance.frozen.js';
-import type { Point, Strategy } from './conformance.frozen.js';
+import type { Family, Point, Strategy } from './conformance.frozen.js';
 
 export type Spec = { gen: number; rev: number; id?: string; salt?: string };
 export type ProcOpts = {
@@ -21,6 +21,8 @@ export type ProcOpts = {
   /** 到达该点时「杀进程」:之后本进程的一切存储操作失败。 */
   crash?: { point: Point; k?: number };
   failClose?: boolean;
+  /** 到达提交类注入点时同时结束远端助手进程(ssh FM12);其他 harness 不适用。 */
+  exitHelper?: boolean;
 };
 export type Proc = {
   publish(s: Spec): Promise<PublishOutcome>;
@@ -103,9 +105,9 @@ export type Bench = {
 export type Harness = {
   name: string;
   strategy: Strategy;
-  /** 后端族:`object` 另跑对象专属用例。 */
-  family?: 'object';
-  /** 单条用例超时;缺省 600_000。 */
+  /** 后端族:`object` 另跑 FM11 / FM19,`ssh` 另跑 FM12;不给 = 只跑按策略适用的项。 */
+  family?: Family;
+  /** 单条用例超时;缺省 600_000(真子进程 / 真 ssh 的 harness 可放宽,不影响用例内容)。 */
   timeoutMs?: number;
   create(onReach: (p: Point) => void): Promise<Bench>;
 };
@@ -174,6 +176,7 @@ const TITLES: Readonly<Record<string, string>> = {
   FM09: '分配生效而响应丢失:号码作废不复用',
   FM10: '分配后本机回写失败:号码作废不复用',
   FM11: '指针建成、「曾提交」标记未写即崩:下次补写',
+  FM12: '响应丢失且远端助手退出:新会话重读仲裁;旧证明不可复用',
   FM13: '迟到提交期间审批过期:不重发,unknown',
   FM14: '提交成功后 closeBuild 失败:committed_unconfirmed',
   FM15: '来源记录写完、本机指针未换即崩:旧版可读,重拉收敛',
@@ -755,6 +758,39 @@ export function describePublishConformance(harness: Harness): void {
       expect(p.facts).toEqual(['unknown']);
       expect(await ids(b)).toEqual(['r-g1-v0', 'r-g2-v0', 'r-g3-v0']);
       c.checked('applied_after_other');
+    });
+
+    conform('FM12', async (c) => {
+      // 响应丢失且助手退出:首次提交已生效;新会话重读历史 -> 已提交,不重发
+      const b = await c.bench();
+      await b.proc({ pid: 100 }).publish({ gen: 1, rev: 0 });
+      const p = b.proc({
+        pid: 101,
+        exitHelper: true,
+        at: { point: 'commit_response_lost', run: async () => undefined },
+      });
+      const out = await p.publish({ gen: 2, rev: 0 });
+      expect(p.reached.has('commit_response_lost')).toBe(true);
+      expect(out.kind).toBe('committed');
+      expect(p.facts).toEqual(['unknown']);
+      expect(await ids(b)).toEqual(['r-g1-v0', 'r-g2-v0']);
+      c.checked('reread_applied');
+      // 请求丢失且助手退出:原条件仍成立,但旧会话的证明不能在新会话上重发 -> 不确定,指针不变
+      const before = await b.raw.pointer();
+      const q = b.proc({
+        pid: 102,
+        exitHelper: true,
+        at: { point: 'commit_request_lost', run: async () => undefined },
+      });
+      const out2 = await q.publish({ gen: 3, rev: 0 });
+      expect(q.reached.has('commit_request_lost')).toBe(true);
+      expect(out2.kind).toBe('committed_unconfirmed');
+      expect(q.facts).toEqual(['unknown']);
+      expect(await b.raw.pointer()).toBe(before);
+      expect(await ids(b)).toEqual(['r-g1-v0', 'r-g2-v0']);
+      c.checked('old_proof_refused');
+      // 之后新进程照常发布
+      expect((await b.proc({ pid: 103 }).publish({ gen: 4, rev: 0 })).kind).toBe('committed');
     });
 
     conform('FM13', async (c) => {

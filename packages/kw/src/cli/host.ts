@@ -8,6 +8,8 @@ import type { HttpGetter, HttpTransport } from '../ports/http.js';
 import type { ProcessRunner } from '../ports/process.js';
 import type { HttpAdapterFactory, HttpAdapterId } from '../adapters/registry.js';
 import type { StdioIo } from '../mcp/stdio.js';
+import type { RemoteStoreIo } from '../remote/server.js';
+import type { SpawnPort, SshTrustFiles } from '../remote/ssh-transport.js';
 import type { RunSealedInput } from '../leakscan/runner.js';
 
 /** 适配器工厂(测试接缝:T7.11a 用计数工厂断言审批不符时「从未被调用」)。 */
@@ -41,6 +43,8 @@ export type CliHost = {
   fixtureRoot: string;
   /** `kw mcp` 的协议通道(stdin 行入、stdout 行出);缺省 = 本宿主不提供(命令退出码 3)。只有 bin.ts 装配真实流。 */
   mcpIo?: StdioIo;
+  /** `kw remote-store --stdio` 的字节通道(§20.5);缺省 = 本宿主不提供(退出码 3)。只有 bin.ts 装配真实流。 */
+  remoteStoreIo?: RemoteStoreIo;
   stdout(text: string): void;
   stderr(text: string): void;
   proc: {
@@ -56,6 +60,11 @@ export type CliHost = {
   httpTransportFactory?: (o: { allowLoopbackHttp: boolean }) => HttpTransport;
   /** 测试接缝:`kw setup gateway` 连通检查的只读端口(缺省 = 真传输)。 */
   httpGetterFactory?: (o: { allowLoopbackHttp: boolean }) => HttpGetter;
+  /**
+   * 测试接缝:ssh 后端的子进程端口与(一次性容器用的)known_hosts / 身份文件。缺省 = 真 `ssh`、使用者自己的配置。
+   * bin.ts 不装配它。
+   */
+  sshPorts?: () => { spawn: SpawnPort; trust?: SshTrustFiles };
   /** 测试接缝:claude-cli 的子进程端口(缺省 = 真 runner)。 */
   processRunnerFactory?: () => ProcessRunner;
   httpAdapterFactories?: Partial<Record<HttpAdapterId, HttpAdapterFactory>>;
