@@ -47,25 +47,30 @@ async function refusedEverywhere(
 }
 
 describe('§20.0 开门表', () => {
-  it('生产常量表只有 local,且不可改', () => {
-    expect(OPEN_BACKENDS).toEqual(['local']);
+  it('生产常量表为 local 与 ssh(6a4 接线后加入),cloudflare 不在表里,且不可改', () => {
+    expect(OPEN_BACKENDS).toEqual(['local', 'ssh']);
     expect(Object.isFrozen(OPEN_BACKENDS)).toBe(true);
-    expect(() => assertBackendOpen('local')).not.toThrow();
-    for (const b of ['ssh', 'cloudflare'] as const)
-      expect(() => assertBackendOpen(b)).toThrow(
-        expect.objectContaining({ code: 'E_BACKEND_UNAVAILABLE' }),
-      );
+    for (const b of ['local', 'ssh'] as const) expect(() => assertBackendOpen(b)).not.toThrow();
+    expect(() => assertBackendOpen('cloudflare')).toThrow(
+      expect.objectContaining({ code: 'E_BACKEND_UNAVAILABLE' }),
+    );
   });
   it('远端编排按注入的表开门:表里没有该后端 -> E_BACKEND_UNAVAILABLE,零连接', async () => {
     await refusedEverywhere({ open: ['local'] }, 'E_BACKEND_UNAVAILABLE');
-    await refusedEverywhere({ open: OPEN_BACKENDS }, 'E_BACKEND_UNAVAILABLE');
+    await refusedEverywhere({ open: ['local', 'cloudflare'] }, 'E_BACKEND_UNAVAILABLE');
   });
-  it('kw pull:local 后端无远端可拉 -> E_REFUSED;远端后端在开门表之外 -> E_BACKEND_UNAVAILABLE', async () => {
-    await expect(cmdPull({ storage: { backend: 'local' } } as never)).rejects.toMatchObject({
+  it('kw pull:local 后端无远端可拉 -> E_REFUSED;后端在开门表之外(cloudflare)-> E_BACKEND_UNAVAILABLE', async () => {
+    const h = cliEnv().host;
+    const none = (): void => undefined;
+    await expect(
+      cmdPull(h, { storage: { backend: 'local' } } as never, none),
+    ).rejects.toMatchObject({
       code: 'E_REFUSED',
       detail: { reason: 'pull_local_backend' },
     });
-    await expect(cmdPull({ storage: { backend: 'ssh' } } as never)).rejects.toMatchObject({
+    await expect(
+      cmdPull(h, { storage: { backend: 'cloudflare' } } as never, none),
+    ).rejects.toMatchObject({
       code: 'E_BACKEND_UNAVAILABLE',
     });
     const e = cliEnv();

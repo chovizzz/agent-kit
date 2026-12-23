@@ -84,7 +84,7 @@ describe('kw publish 旗标(§20.13a A)', () => {
 });
 
 describe('生产拒绝次序(M-RC-OPEN-TABLE)', () => {
-  const cfgOf = (corpus: 'fixture' | 'real', backend: 'local' | 'ssh') => {
+  const cfgOf = (corpus: 'fixture' | 'real', backend: 'local' | 'ssh' | 'cloudflare') => {
     const c = baseConfig();
     return {
       project: { ...c.project, corpus },
@@ -100,12 +100,14 @@ describe('生产拒绝次序(M-RC-OPEN-TABLE)', () => {
   it('合成语料 -> not_for_corpus;后端未开门 -> 无 reason;已开门后端不在真语料表 -> real_corpus', async () => {
     const got = [
       await outcome(cmdPublish(cfgOf('fixture', 'local'), flags)),
-      await outcome(cmdPublish(cfgOf('real', 'ssh'), flags)),
+      await outcome(cmdPublish(cfgOf('real', 'cloudflare'), flags)),
       await outcome(cmdPublish(cfgOf('real', 'local'), flags)),
+      await outcome(cmdPublish(cfgOf('real', 'ssh'), flags)),
     ];
     expect(got).toEqual([
       { ok: false, code: 'E_CONFIG', reason: 'not_for_corpus' },
       { ok: false, code: 'E_BACKEND_UNAVAILABLE', reason: undefined },
+      { ok: false, code: 'E_BACKEND_UNAVAILABLE', reason: 'real_corpus' },
       { ok: false, code: 'E_BACKEND_UNAVAILABLE', reason: 'real_corpus' },
     ]);
     for (const b of ['local', 'ssh', 'cloudflare'] as const)

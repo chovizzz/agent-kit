@@ -219,14 +219,14 @@ describe('依赖闸:ssh 信任文件测试缝只在传输层与测试装配(KW6 
       .map((f) => f.rel);
     expect(hits).toEqual(['remote/ssh-transport.ts']);
   });
-  it('生产组合根(cli/bin.ts)不设 sshPorts 测试缝;读它的只有 cli/setup.ts', () => {
+  it('生产组合根(cli/bin.ts)不设 sshPorts 测试缝;读它的只有 cli/remote-wiring.ts(sshPortsOf,setup 与远端装配共用)', () => {
     const bin = files.find((f) => f.rel === 'cli/bin.ts');
     expect(bin).toBeDefined();
     expect(bin?.text).not.toMatch(/sshPorts/);
     const readers = files
       .filter((f) => f.rel !== 'cli/host.ts' && /\bsshPorts\b/.test(f.text))
       .map((f) => f.rel);
-    expect(readers).toEqual(['cli/setup.ts']);
+    expect(readers).toEqual(['cli/remote-wiring.ts']);
   });
   it('ssh 的参数只在 sshArgv 组装:别处不出现 StrictHostKeyChecking', () => {
     const hits = files.filter((f) => /StrictHostKeyChecking/.test(f.text)).map((f) => f.rel);

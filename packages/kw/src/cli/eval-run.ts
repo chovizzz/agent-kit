@@ -36,13 +36,12 @@ import { createProvenance } from '../model/provenance.js';
 import { overlaps } from '../paths/guard.js';
 import { KwError } from '../ports/errors.js';
 import { FsExistsError, FsNotFoundError } from '../ports/fs.js';
-import { createReleaseReader } from '../publish/reader.js';
 import type { RealCorpusPass } from '../realcorpus/gate.js';
 import { enumerateSource, openAuthorized } from '../source/whitelist.js';
 import type { WlSource } from '../source/whitelist.js';
 import { canonicalJson, sha256Hex, utf8 } from '../util/hash.js';
 import type { Command } from './args.js';
-import { approveForEval, guardOf, storeEnv, timerOf } from './compose.js';
+import { approveForEval, guardOf, localReaderOf, storeEnv } from './compose.js';
 import type { CliHost } from './host.js';
 
 export type EvalArgs = {
@@ -330,15 +329,8 @@ export async function cmdEvalFake(
       ...(withCorpus ? { corpus: corpus.text } : {}),
     });
 
-  const reader = createReleaseReader({
-    fs: host.fs,
-    root: cfg.storage.local.root,
-    clock: host.clock,
-    host: sysEnv.host,
-    pid: sysEnv.pid,
-    newNonce: sysEnv.newNonce,
-    timer: timerOf(host),
-  });
+  // 远端后端下读的是镜像,打开版本前核来源记录(§20.4)
+  const reader = localReaderOf(cfg, host);
   const release = await reader.open();
   const failures: Array<{ arm: string; id: string; why: string }> = [];
   const hooks = {

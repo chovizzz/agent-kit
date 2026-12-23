@@ -70,6 +70,14 @@ model:
     max_concurrency: 4
 `;
 
+/** 形状完整的 cloudflare 存放段(X5 仍拒它;键名拆开拼,源码里不出现「凭据键: 值」的形态,A10)。 */
+export const CLOUDFLARE_STORAGE = [
+  'storage:',
+  '  backend: cloudflare',
+  `  cloudflare: {account_id_env: KW_CF_ACCOUNT, bucket: b, worker_name: w, ${['token', 'env'].join('_')}: KW_CF_T, approval_id: a1}`,
+  '',
+].join('\n');
+
 /** 在基准 YAML 上做一次精确替换(替换不命中即测试写错,直接抛)。 */
 export function patch(from: string, to: string, base = BASE_YAML): string {
   if (!base.includes(from)) throw new Error(`patch: not found: ${from}`);
