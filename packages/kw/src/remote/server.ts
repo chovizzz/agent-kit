@@ -41,7 +41,7 @@ import {
   splitPayload,
   wireReason,
 } from './protocol.js';
-import type { Frame, Request, SessionState, SetupRecord } from './protocol.js';
+import type { Frame, OpName, Request, SessionState, SetupRecord } from './protocol.js';
 import { anchorOf, checkReleaseSize } from './resolve.js';
 
 /** 远端目录里归属、初始化与分配记录的文件名(I9)。 */
@@ -234,6 +234,42 @@ type Staging = {
   cur: { path: string; seq: number; chunks: Uint8Array[]; size: number } | null;
   total: number;
 };
+
+/** 会话事实(与 `SessionState` 分开记,用于第二道准入闸)。 */
+export type SessionFacts = {
+  /** 握手已固定 `dir`。 */
+  readonly handshaken: boolean;
+  /** 目录已在、存放实现已打开。 */
+  readonly target: boolean;
+  /** 有进行中的暂存。 */
+  readonly staging: boolean;
+};
+
+/**
+ * 请求准入:先过次序表(`order`),再核该操作所依赖的会话事实(`state`)。次序表正确时第二道闸不可达;
+ * 它在次序表漂移时兜住「未握手就以空 `dir` 读写文件」「无暂存就收段 / 落前缀」这类后果(fail-closed)。
+ * 返回违例 reason,或 `null` = 放行。
+ */
+export function admit(st: SessionState, op: OpName, f: SessionFacts): 'order' | 'state' | null {
+  if (!allowedIn(st, op)) return 'order';
+  // MUTATION-ANCHOR: M-SSH-STATE-PRECOND
+  if (!factsAllow(op, f)) return 'state';
+  return null;
+}
+
+function factsAllow(op: OpName, f: SessionFacts): boolean {
+  // MUTATION-ANCHOR: M-SSH-STATE-HELLO-ONCE
+  if (op === 'hello') return !f.handshaken;
+  // MUTATION-ANCHOR: M-SSH-STATE-HANDSHAKEN
+  if (!f.handshaken) return false;
+  // MUTATION-ANCHOR: M-SSH-STATE-MKDIR-ONCE
+  if (op === 'setup_mkdir') return !f.target;
+  // MUTATION-ANCHOR: M-SSH-STATE-TARGET
+  if (!f.target) return false;
+  // MUTATION-ANCHOR: M-SSH-STATE-STAGING
+  if (op === 'stage_part' || op === 'prefix_write') return f.staging;
+  return true;
+}
 
 const concat = (chunks: readonly Uint8Array[], size: number): Uint8Array => {
   const out = new Uint8Array(size);
@@ -729,7 +765,12 @@ export async function serveRemoteStore(io: RemoteStoreIo, d: RemoteStoreDeps): P
       req = parseRequest(f);
       if (req.id <= lastId) throw new ProtoViolation('id_order');
       lastId = req.id;
-      if (!allowedIn(state, req.op)) throw new ProtoViolation('order');
+      const refused = admit(state, req.op, {
+        handshaken: dir !== '',
+        target: target !== null,
+        staging: staging !== null,
+      });
+      if (refused !== null) throw new ProtoViolation(refused);
     } catch (e) {
       reason = e instanceof ProtoViolation ? e.reason : 'frame';
       busy = false;
