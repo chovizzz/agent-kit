@@ -6,8 +6,9 @@
  * 次序:旗标(`--confirm` 缺失 -> `E_CONFIG{purge_usage}`,零读写)→ 配置(调用方读;不拒真语料配置,清除不读语料)
  * → `--confirm` 须等于 `project.name`(`E_CONFIG{purge_confirm}`)→ `local` 没有远端(`E_REFUSED`)→ 开门表
  * → 装配清除端口 → `runPurge`。不要求 `storage` 审批,不读审批记录。
- * 生产装配:开门表是 `local`、`ssh`(§20.16),但远端清除端口没有生产接线:ssh 过了开门表之后在装配处恒拒
- * (`E_BACKEND_UNAVAILABLE{not_wired}`),cloudflare 在开门表处拒。
+ * 生产装配(§20.19,取代 §20.17 第 8 条里 ssh 的 `not_wired`):命令入口(`main.ts`)注入 `purgeAssemblyOf(host)`,
+ * ssh 经帧协议的 4 个 `purge_*` 操作清除;cloudflare 在开门表处拒(删除装配随 6b3)。库函数未注入装配时仍报
+ * `E_BACKEND_UNAVAILABLE{not_wired}`(fail-closed,不会退回别的实现)。
  *
  * 退出码:清净 0;`purge_pending`(对象存储未声明停写)3;`purge_incomplete` / `purge_overdue` 7;端口错误按其码。
  */
@@ -37,13 +38,14 @@ export function remotePurgeFlagsOf(c: {
   return Object.freeze({ confirm: c.confirm, writersStopped: c.writersStopped });
 }
 
-/** 由配置装配远端清除端口与目标期望(测试装配注入;生产未接线)。 */
+/** 由配置装配远端清除端口与目标期望(生产 = `purgeAssemblyOf`,由命令入口注入;测试可换端口)。 */
 export type PurgeAssembly = (cfg: Pick<ValidatedConfig, 'storage' | 'project'>) => {
   port: PurgePort;
   want: InitWant;
   close(): void;
 };
 
+/** 未注入装配时的缺省:拒(库层 fail-closed;生产装配只由命令入口注入)。 */
 const notWired: PurgeAssembly = (cfg) => {
   throw new KwError('E_BACKEND_UNAVAILABLE', { backend: cfg.storage.backend, reason: 'not_wired' });
 };
@@ -105,27 +107,52 @@ export type InspectAssembly = (cfg: InspectCfg) => {
   close(): void;
 };
 
+/**
+ * ssh 清除端口(清除与现列举共用):目的地只取 `storage.ssh`,经 `sshDestFromCfg` 校验,失败在起子进程之前;
+ * 非 ssh 后端 -> `not_wired`。构造不连接,会话在第一次调用时才起。
+ */
+function sshPurgePortOf(
+  host: CliHost,
+  cfg: Pick<ValidatedConfig, 'storage'>,
+): ReturnType<typeof createSshPurgePort> {
+  const dest = sshDestFromCfg(cfg);
+  const ports = sshPortsOf(host);
+  return createSshPurgePort({
+    dest,
+    spawn: ports.spawn,
+    env: host.env,
+    after: (ms, fn) => host.scheduler.after(ms, fn),
+    ...(ports.trust === undefined ? {} : { trust: ports.trust }),
+  });
+}
+
+/** ssh 目标的期望归属:配置的项目名与语料类别(与 `setup ssh` 写进 `owner` 的同一对值)。 */
+const sshWantOf = (cfg: Pick<ValidatedConfig, 'project'>): InitWant => ({
+  project: cfg.project.name,
+  corpusClass: cfg.project.corpus,
+  backend: 'ssh',
+  buckets: null,
+});
+
+/**
+ * `kw remote-purge` 的生产装配(§20.19):只接 ssh,交出完整删除端口(停写方式 `locked`);其余后端 -> `not_wired`
+ * (cloudflare 先在开门表处拒)。只由命令入口注入。
+ */
+export function purgeAssemblyOf(host: CliHost): PurgeAssembly {
+  return (cfg) => {
+    const port = sshPurgePortOf(host, cfg);
+    return { port, want: sshWantOf(cfg), close: () => port.close() };
+  };
+}
+
 /** 生产装配:只接 ssh(其余后端由 `sshDestFromCfg` 报 `not_wired`);交出的端口对象上没有任何写与删的方法。 */
 export function inspectAssemblyOf(host: CliHost): InspectAssembly {
   return (cfg) => {
-    const dest = sshDestFromCfg(cfg);
-    const ports = sshPortsOf(host);
-    const full = createSshPurgePort({
-      dest,
-      spawn: ports.spawn,
-      env: host.env,
-      after: (ms, fn) => host.scheduler.after(ms, fn),
-      ...(ports.trust === undefined ? {} : { trust: ports.trust }),
-    });
+    const full = sshPurgePortOf(host, cfg);
     return {
       // MUTATION-ANCHOR: M-ST-REMOTE-READONLY
       port: { readRecords: () => full.readRecords(), countResidue: () => full.countResidue() },
-      want: {
-        project: cfg.project.name,
-        corpusClass: cfg.project.corpus,
-        backend: 'ssh',
-        buckets: null,
-      },
+      want: sshWantOf(cfg),
       close: () => full.close(),
     };
   };

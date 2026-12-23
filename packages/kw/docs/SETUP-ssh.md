@@ -145,11 +145,13 @@ egress:
 
 ## 撤销清除
 
-负责人撤回授权、撤销 `storage` 审批或发现发布后泄露时,运行 `kw remote-purge --confirm <项目名>`。命令不要求 `storage` 审批,用同一个 ssh 账号连接。当前版本的清除端口还没有生产接线,命令在连接之前报 `E_BACKEND_UNAVAILABLE`(`not_wired`);接线之前按上一节手动删除。
+负责人撤回授权、撤销 `storage` 审批或发现发布后泄露时,运行 `kw remote-purge --confirm <项目名>`。命令不要求 `storage` 审批,用 `storage.ssh` 里的同一个 ssh 账号连接。`--confirm` 与 `project.name` 不同时在连接之前报 `E_CONFIG`(`purge_confirm`)。目录的 `owner` 缺失或项目、类别与配置不符时按归属错误拒,不写撤销记录,不删除。
 
 - 次序:在目录里写撤销记录 `revoked`,再删除除 `owner` 与 `revoked` 外的全部内容,最后重新列举核对。三步都在远端的存储锁内做,发布的写入在锁内先看撤销记录,所以 ssh 不需要 `--writers-stopped`。
+- 范围:只删 `storage.ssh.dir` 这一个目录里的内容。目录里的符号链接只删链接本身,链接指向的目录外内容不动。远端 `kw` 在写撤销记录与删除之前再核一次目录;连接之后目录被换成符号链接、移走或权限变了就拒绝,一个文件也不删。这次复核要求远端 `kw` 与本机同一版本,远端是旧版本时先更新。
+- 中断:命令在任一步中断(网络断开、本机退出、远端文件操作失败)都可以直接重跑。撤销记录已在时沿用第一次写成的时间,已删掉的跳过,剩下的接着删。
 - 时限:决定撤销后 1 小时内跑这个命令(工具不知道决定的时间,由操作人掌握);撤销记录写成后 24 小时内要核对到零残留。
 - 复查:`kw status --remote` 每次现列举撤销状态,不删除任何东西。没有撤销记录报 `not_revoked`,清净报 `purged`(都退出 0);有残留或连不上(`unreachable`)退出 7。目录的 `owner` 缺失或项目、类别与配置不符时按归属错误拒,不报 `not_revoked`。
 - 结果:`purged` 退出 0。还有残留时,24 小时内报 `purge_incomplete`,超过 24 小时报 `purge_overdue`,都退出 7,重跑即可。连不上时报错退出,不报清净。
 - 之后:发布、`pull` 与 `setup ssh` 遇到这个目录都报撤销(退出码 3)。成员机器下次 `pull` 时把本机镜像标为已撤销,之后本机读取也拒;不再 `pull` 的机器察觉不到,已读到的内容收不回。
-- 当前状态:ssh 后端已放行,`kw status --remote` 可用;`kw remote-purge` 的删除端口还没有生产接线,对 ssh 配置报 `E_BACKEND_UNAVAILABLE`(`not_wired`)。
+- 当前状态:ssh 后端的 `kw remote-purge` 与 `kw status --remote` 都可用。cloudflare 后端的清除还不能用,报 `E_BACKEND_UNAVAILABLE`。

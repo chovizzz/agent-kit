@@ -10,6 +10,8 @@
  *  - 应答只带封闭码与 reason 枚举、摘要与计数;不回显路径、主机、账号、内容。
  *  - 撤销记录(§20.13 第 8 条):目录里有 `revoked` 时,除握手、`init_read` 与撤销清除操作外一律 `E_REMOTE_REVOKED`;
  *    写入者在取得存储锁之后、写之前在锁内再核一次;清除持同一把锁写撤销记录、删除与列举,故锁内看不到迟到的写。
+ *  - 清除的删除范围(§20.19):帧不带路径,只删握手固定的 `dir` 顶层现列举到的名字(`owner`、`revoked`、`.lock` 除外);
+ *    写撤销记录与删除之前在锁内重过目录核验,删除之前另核撤销记录与 `owner` 同属一个项目;递归删除不跟随符号链接。
  */
 import { readSmallFile, writeNewFile } from '../fs/util.js';
 import { PathGuard } from '../paths/guard.js';
@@ -405,6 +407,29 @@ export async function serveRemoteStore(io: RemoteStoreIo, d: RemoteStoreDeps): P
     } finally {
       await lock.release();
     }
+  };
+  /**
+   * 锁内再过一次握手时的目录核验(§20.19 第 4 条):握手之后目录被换成符号链接、移走或改了属主与权限 -> 拒,零写零删。
+   * 握手只核一次,清除的写与删在锁内以这一次为准。
+   */
+  const guardPresent = async (): Promise<void> => {
+    if ((await guardRemoteDir(d, dir)) !== 'present')
+      throw err('E_STORE_CORRUPT', 'not_initialized');
+  };
+  /**
+   * 删除范围核对(§20.19 第 4 条,锁内、删除之前):目录核验 + `owner` 在 + 撤销记录在,且撤销记录的项目等于 `owner` 的项目。
+   * 不依赖本机先做过的归属核对(帧可以不经本机直接发来)。
+   */
+  const assertPurgeScope = async (): Promise<void> => {
+    // MUTATION-ANCHOR: M-RP-SSH-REGUARD-DELETE
+    await guardPresent();
+    const owner = await purgeRecord(REMOTE_FILES.owner);
+    if (owner === null) throw err('E_STORE_CORRUPT', 'not_initialized');
+    const revoked = await purgeRecord(REMOTE_FILES.revoked);
+    if (revoked === null) throw err('E_INTERNAL', 'purge_order');
+    // MUTATION-ANCHOR: M-RP-SSH-DELETE-OWNER
+    if (recordProject(revoked, 'revoked_shape') !== recordProject(owner, 'owner_shape'))
+      throw err('E_STORE_CORRUPT', 'not_owned');
   };
   const topNames = async (): Promise<string[]> => {
     const dh = await d.fs.opendir(dir);
@@ -831,9 +856,11 @@ export async function serveRemoteStore(io: RemoteStoreIo, d: RemoteStoreDeps): P
           throw err('E_STORE_CORRUPT', 'owner_shape');
         }
         if (ownerProject !== project) throw err('E_STORE_CORRUPT', 'not_owned');
-        const created = await underPurgeLock(() =>
-          createIfAbsent(d, dir, REMOTE_FILES.revoked, r.body),
-        );
+        const created = await underPurgeLock(async () => {
+          // MUTATION-ANCHOR: M-RP-SSH-REGUARD-REVOKE
+          await guardPresent();
+          return createIfAbsent(d, dir, REMOTE_FILES.revoked, r.body);
+        });
         await writeOk(id, { result: created ? 'created' : 'present' });
         return;
       }
@@ -842,6 +869,8 @@ export async function serveRemoteStore(io: RemoteStoreIo, d: RemoteStoreDeps): P
           // 删除只在撤销记录写成之后(§20.13 第 8 条固定次序);锁内核
           // MUTATION-ANCHOR: M-RC-PURGE-ORDER-SSH
           if (!(await revokedNow())) throw err('E_INTERNAL', 'purge_order');
+          // 删除范围:目录仍是握手时那个,owner 与撤销记录属同一项目;不符零删除
+          await assertPurgeScope();
           let n = 0;
           for (const name of await topNames()) {
             if (kept(name)) continue;
@@ -966,6 +995,24 @@ export function ownerRecord(project: string, corpusClass: 'fixture' | 'real'): U
 /** 撤销记录的字节(§20.13 第 8 条 `{v:1, project, at}`,规范 JSON;清除端与测试夹具共用)。 */
 export function revokedRecord(project: string, at: string): Uint8Array {
   return utf8(canonicalJson({ v: 1, project, at }));
+}
+
+/**
+ * 清除的锁内范围核对用:记录文本里的 `project`。不是 JSON 对象或没有字符串 `project` -> `E_STORE_CORRUPT{reason}`。
+ */
+function recordProject(text: string, reason: 'owner_shape' | 'revoked_shape'): string {
+  let o: unknown;
+  try {
+    o = JSON.parse(text);
+  } catch {
+    throw err('E_STORE_CORRUPT', reason);
+  }
+  const p =
+    typeof o === 'object' && o !== null && !Array.isArray(o)
+      ? (o as Record<string, unknown>)['project']
+      : undefined;
+  if (typeof p !== 'string') throw err('E_STORE_CORRUPT', reason);
+  return p;
 }
 
 /**

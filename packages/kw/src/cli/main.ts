@@ -60,7 +60,12 @@ import { EXTRACT_PROMPT_VERSION, extractPromptCfgOf } from '../model/extract.js'
 import { JUDGE_PROMPT_VERSION } from '../model/judge.js';
 import { cmdMcp } from './mcp.js';
 import { runRemoteStoreMain } from './remote-store.js';
-import { cmdRemotePurge, cmdRemoteStatus, remotePurgeFlagsOf } from './remote-purge.js';
+import {
+  cmdRemotePurge,
+  cmdRemoteStatus,
+  purgeAssemblyOf,
+  remotePurgeFlagsOf,
+} from './remote-purge.js';
 import { cmdSetup } from './setup.js';
 import { loadConfig, readConfig, statusOf } from './status.js';
 import { versionRequestOf, versionText } from './version.js';
@@ -422,6 +427,9 @@ export async function runCli(argv: readonly string[], host: CliHost): Promise<nu
         return await cmdRemotePurge(cfg, flags, {
           clock: host.clock,
           emit: (f) => emit(host, p.json, f),
+          // 生产删除端口(§20.19):ssh 经帧协议清除;不注入 -> 库层缺省 not_wired
+          // MUTATION-ANCHOR: M-RP-WIRE
+          assemble: purgeAssemblyOf(host),
         });
       }
       case 'mcp':
