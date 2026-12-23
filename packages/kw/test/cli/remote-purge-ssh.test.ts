@@ -224,7 +224,8 @@ describe('命令入口(生产装配,进程内 ssh 远端)', () => {
     const before = await treeOf(remote, REMOTE_PARENT);
     const m = await machineOf(remote, { exitCode: 255 });
     const r = await m.purge();
-    expect(r.code).not.toBe(0);
+    expect(r.code).toBe(7);
+    expect(r.err).toContain('E_BACKEND_IO');
     expect(r.out).toBe('');
     expect(await treeOf(remote, REMOTE_PARENT)).toEqual(before);
   });
@@ -376,14 +377,14 @@ describe('远端助手的删除范围(§20.19 第 4 条)', () => {
     port.close();
   });
 
-  // MUTATION-ANCHOR(测试侧): M-RP-SSH-GUARD-IN-LOCK
-  it('取得存储锁的那一刻目录被换掉 -> 锁内复核拒,零删除', async () => {
-    const remote = seededRemote();
-    addVictim(remote, { revoked: true });
+  /**
+   * 远端文件系统代理:`arm()` 之后,下一次取存储锁(link 到 `.lock`、再删掉锁的临时文件)一完成就执行 `onTaken`
+   * (此时已持锁、锁内核验尚未开始)。
+   */
+  function lockHook(remote: MemFs, onTaken: () => Promise<void>) {
     let armed = false;
     let linked = false;
     let fired = false;
-    // 远端文件系统代理:装好之后,取锁(link 到 .lock、再删掉锁的临时文件)一完成就把受害目录挪到原路径
     const fs = new Proxy(remote as unknown as FsPort, {
       get(t, key, r) {
         const v = Reflect.get(t, key, r) as unknown;
@@ -400,7 +401,7 @@ describe('远端助手的删除范围(§20.19 第 4 条)', () => {
             if (armed && linked && p.startsWith(`${REMOTE_DIR}/.lock.tmp-`)) {
               armed = false;
               fired = true;
-              await swap(remote, 'dir');
+              await onTaken();
             }
           };
         return f;
@@ -412,16 +413,80 @@ describe('远端助手的删除范围(§20.19 第 4 条)', () => {
       env: {},
       after,
     });
-    expect(await port.createRevoked(revokedRecord('demo', AT0))).toBe('created');
+    return { port, arm: () => void ((armed = true), (linked = false)), fired: () => fired };
+  }
+
+  // MUTATION-ANCHOR(测试侧): M-RP-SSH-GUARD-IN-LOCK
+  it('取得存储锁的那一刻目录被换掉 -> 锁内复核拒,零删除', async () => {
+    const remote = seededRemote();
+    addVictim(remote, { revoked: true });
+    const h = lockHook(remote, async () => void (await swap(remote, 'dir')));
+    expect(await h.port.createRevoked(revokedRecord('demo', AT0))).toBe('created');
     const before = await treeOf(remote, VICTIM);
-    armed = true;
-    expect(await outcome(port.deleteResidue())).toMatchObject({
+    h.arm();
+    expect(await outcome(h.port.deleteResidue())).toMatchObject({
       ok: false,
       code: 'E_PATH_PERMS',
       reason: 'dir_replaced',
     });
-    expect(fired).toBe(true);
+    expect(h.fired()).toBe(true);
     expect(await treeOf(remote, REMOTE_DIR)).toEqual(before);
+    h.port.close();
+  });
+
+  // MUTATION-ANCHOR(测试侧): M-RP-SSH-REVOKE-OWNER
+  it('等锁期间 owner 被换成别的项目(目录不变)-> 锁内读归属拒 E_STORE_CORRUPT{not_owned},不写撤销记录', async () => {
+    const remote = seededRemote();
+    const h = lockHook(remote, async () =>
+      remote.overwrite(`${REMOTE_DIR}/${REMOTE_FILES.owner}`, ownerRecord('other', 'fixture')),
+    );
+    expect((await h.port.readRecords()).revoked).toBeNull();
+    h.arm();
+    expect(await outcome(h.port.createRevoked(revokedRecord('demo', AT0)))).toEqual({
+      ok: false,
+      code: 'E_STORE_CORRUPT',
+      reason: 'not_owned',
+    });
+    expect(h.fired()).toBe(true);
+    expect(remote.exists(`${REMOTE_DIR}/${REMOTE_FILES.revoked}`)).toBe(false);
+    h.port.close();
+  });
+
+  // MUTATION-ANCHOR(测试侧): M-RP-SSH-BIND-SAME
+  it('握手核验期间目录被换掉 -> 握手拒 E_PATH_PERMS{dir_replaced},不绑定换进来的目录', async () => {
+    const remote = seededRemote();
+    addVictim(remote, { revoked: true });
+    let armed = true;
+    // 握手里对存放目录本身的第一次 lstat(取身份)一返回,就把受害目录挪到原路径
+    const fs = new Proxy(remote as unknown as FsPort, {
+      get(t, key, r) {
+        const v = Reflect.get(t, key, r) as unknown;
+        if (typeof v !== 'function') return v;
+        const f = (v as (...a: unknown[]) => Promise<unknown>).bind(t);
+        if (key === 'lstat')
+          return async (p: string) => {
+            const st = await f(p);
+            if (armed && p === REMOTE_DIR) {
+              armed = false;
+              await swap(remote, 'dir');
+            }
+            return st;
+          };
+        return f;
+      },
+    });
+    const port = createSshPurgePort({
+      dest: DEST,
+      spawn: inprocSpawn(() => remoteDeps(fs)).spawn,
+      env: {},
+      after,
+    });
+    expect(await outcome(port.readRecords())).toEqual({
+      ok: false,
+      code: 'E_PATH_PERMS',
+      reason: 'dir_replaced',
+    });
+    expect(armed).toBe(false);
     port.close();
   });
 
@@ -473,158 +538,222 @@ describe('远端助手的删除范围(§20.19 第 4 条)', () => {
   });
 });
 
-const STEPS = [
-  'readRecords',
-  'revokeTokens',
-  'createRevoked',
-  'deleteResidue',
-  'countResidue',
-] as const;
-type Step = (typeof STEPS)[number];
+/** 一次完整清除在本机发出的调用序列(`runPurge` 的固定次序;第二次 `readRecords` 是写撤销记录之后的读回)。 */
+const CALLS = 6;
 
 /**
- * 本机在某一步中断:`before` = 那一步发出之前退出;`after` = 那一步在远端做完、应答丢失(调用照常执行,结果作废)。
+ * 本机在第 `at` 次调用(从 0 数)处中断:`before` = 发出之前退出;`after` = 远端做完、应答丢失(调用照常执行,结果作废)。
  * 之后的调用一律抛错(会话随命令结束关闭)。
  */
-function crashing(p: PurgePort, at: Step, when: 'before' | 'after'): PurgePort {
+function crashing(p: PurgePort, at: number, when: 'before' | 'after'): PurgePort {
+  let n = 0;
   let dead = false;
-  const gate = async <T>(name: Step, f: () => Promise<T>): Promise<T> => {
+  const gate = async <T>(f: () => Promise<T>): Promise<T> => {
     if (dead) throw new Error('client_crash');
-    if (name !== at) return f();
+    if (n++ !== at) return f();
     dead = true;
     if (when === 'after') await f();
     throw new Error('client_crash');
   };
   return {
     writerStop: p.writerStop,
-    readRecords: () => gate('readRecords', () => p.readRecords()),
-    revokeTokens: (a) => gate('revokeTokens', () => p.revokeTokens(a)),
-    createRevoked: (b) => gate('createRevoked', () => p.createRevoked(b)),
-    deleteResidue: () => gate('deleteResidue', () => p.deleteResidue()),
-    countResidue: () => gate('countResidue', () => p.countResidue()),
+    readRecords: () => gate(() => p.readRecords()),
+    revokeTokens: (a) => gate(() => p.revokeTokens(a)),
+    createRevoked: (b) => gate(() => p.createRevoked(b)),
+    deleteResidue: () => gate(() => p.deleteResidue()),
+    countResidue: () => gate(() => p.countResidue()),
   };
 }
 
-/** 远端文件写操作(不含存储锁自己的文件):第 k 次(从 0 数)抛 I/O 错误,只抛一次;`fired()` 报是否真的抛过。 */
-const FAULTABLE = new Set(['unlink', 'rmdir', 'chmod', 'link', 'rename', 'mkdir', 'fsyncDir']);
-function faultyFs(fs: MemFs, k: number): { fs: FsPort; fired(): boolean } {
+/**
+ * 远端文件写操作的故障注入:第 k 次(从 0 数)抛 I/O 错误,只抛一次;`k < 0` 只计数不注入。计入的操作:按路径的
+ * unlink / rmdir / chmod / link / rename / mkdir / fsyncDir,以写方式 open,以及这些 open 得到的句柄上的 write / fsync。
+ * 存储锁自己的文件(`.lock*`)不计入:锁原语的中断恢复由 test/lock 覆盖,远端时钟在本文件里是固定的,锁回收目录残留会让
+ * 取锁空转到用例超时,而不是给出断言失败。
+ */
+const BY_PATH = new Set(['unlink', 'rmdir', 'chmod', 'link', 'rename', 'mkdir', 'fsyncDir']);
+const BY_FD = new Set(['write', 'fsync']);
+function faultyFs(fs: MemFs, k: number): { fs: FsPort; fired(): boolean; count(): number } {
   let n = 0;
   let hit = false;
+  const fds = new Set<number>();
+  const counted = (p: unknown): boolean => typeof p === 'string' && !p.includes('/.lock');
+  const tick = (): boolean => {
+    const fire = n++ === k;
+    if (fire) hit = true;
+    return fire;
+  };
+  const eio = (): Promise<never> => Promise.reject(new Error('EIO'));
   const proxy = new Proxy(fs as unknown as FsPort, {
     get(t, key, r) {
       const v = Reflect.get(t, key, r) as unknown;
-      if (typeof v !== 'function') return v;
-      const f = (v as (...a: unknown[]) => unknown).bind(t);
-      if (typeof key !== 'string' || !FAULTABLE.has(key)) return f;
-      return (...a: unknown[]) => {
-        const p = a[0];
-        if (typeof p === 'string' && !p.includes('/.lock') && n++ === k) {
-          hit = true;
-          return Promise.reject(new Error('EIO'));
-        }
-        return f(...a);
-      };
+      if (typeof v !== 'function' || typeof key !== 'string') return v;
+      const f = (v as (...a: unknown[]) => Promise<unknown>).bind(t);
+      if (key === 'open')
+        return async (...a: unknown[]) => {
+          if (a[1] === 'read' || !counted(a[0])) return f(...a);
+          if (tick()) return eio();
+          const fd = (await f(...a)) as number;
+          fds.add(fd);
+          return fd;
+        };
+      if (BY_FD.has(key))
+        return (...a: unknown[]) => (fds.has(a[0] as number) && tick() ? eio() : f(...a));
+      if (key === 'close')
+        return (...a: unknown[]) => {
+          fds.delete(a[0] as number);
+          return f(...a);
+        };
+      if (BY_PATH.has(key)) return (...a: unknown[]) => (counted(a[0]) && tick() ? eio() : f(...a));
+      return f;
     },
   });
-  return { fs: proxy, fired: () => hit };
+  return { fs: proxy, fired: () => hit, count: () => n };
 }
 
-type Attempt = { t: 'client'; at: Step; when: 'before' | 'after' } | { t: 'remote'; k: number };
+type Attempt = { t: 'client'; at: number; when: 'before' | 'after' } | { t: 'remote'; k: number };
 
 /** 树里撤销记录那一行单独比(它的时间取决于第一次写成的时刻),其余逐行比。 */
 const REVOKED_LINE = `demo/${REMOTE_FILES.revoked} = `;
 const withoutRevoked = (t: string[]): string[] => t.filter((l) => !l.startsWith(REVOKED_LINE));
+const REVOKED_PATH = `${REMOTE_DIR}/${REMOTE_FILES.revoked}`;
 
-describe('属性(fast-check):任意步骤中断后重跑,最终状态与一次跑完相同', () => {
-  it('本机在任一步前后中断、或远端任一次文件写失败,之后重跑清净;撤销时间取第一次写成的值;再跑零删除;目录外不变;status --remote 每步读回一致', async () => {
-    // 参照:同一初始远端一次跑完
-    const ref = seededRemote();
-    const refM = await machineOf(ref);
-    expect((await refM.purge()).code).toBe(0);
-    const want = withoutRevoked(await treeOf(ref, REMOTE_PARENT));
-    let faultsFired = 0;
+/** 存放目录里除保留名字之外的顶层名字数(原始列举,不经被测代码)。 */
+const residueOf = (remote: MemFs): number =>
+  remote.list(REMOTE_DIR).filter((n) => !['owner', 'revoked', '.lock'].includes(n)).length;
 
+/**
+ * 一个世界:种好的远端 + 本机;`attempt` 跑一次可能中断的清除(时钟每次往后走一分钟,重跑若覆写撤销记录时间就会变),
+ * 之后核:撤销记录一经写成字节不再变;目录外不变;`status --remote` 的读回与远端实际状态精确一致。
+ */
+async function worldOf() {
+  const remote = seededRemote();
+  const outside = await treeOf(remote, OUTSIDE);
+  const m = await machineOf(remote);
+  const cfg = await m.e.cfg();
+  const flags = remotePurgeFlagsOf({ confirm: 'demo', writersStopped: false });
+  const prod = purgeAssemblyOf(m.e.host);
+  let first: string | null = null;
+  let tick = 0;
+  return {
+    remote,
+    m,
+    async attempt(a: Attempt): Promise<{ fired: boolean }> {
+      const assemble: PurgeAssembly =
+        a.t === 'remote'
+          ? prod
+          : (c) => {
+              const x = prod(c);
+              return { ...x, port: crashing(x.port, a.at, a.when) };
+            };
+      const faulty = a.t === 'remote' ? faultyFs(remote, a.k) : null;
+      m.useFs(faulty?.fs ?? remote);
+      const now = new Date(Date.parse(m.at) + ++tick * 60_000);
+      await settled(
+        cmdRemotePurge(cfg, flags, { clock: { now: () => now }, emit: () => undefined, assemble }),
+      );
+      m.useFs(remote);
+      if (first === null && remote.exists(REVOKED_PATH)) first = remote.readText(REVOKED_PATH);
+      if (first !== null) expect(remote.readText(REVOKED_PATH)).toBe(first);
+      expect(await treeOf(remote, OUTSIDE)).toEqual(outside);
+      const s = await m.status();
+      const seen = JSON.parse(s.out) as Record<string, unknown>;
+      if (first === null) expect(seen).toEqual({ purge: 'not_revoked' });
+      else {
+        const residue = residueOf(remote);
+        expect(seen).toEqual({
+          purge: residue === 0 ? 'purged' : 'purge_incomplete',
+          revoked_at: (JSON.parse(first) as { at: string }).at,
+          residue,
+          live_tokens: 0,
+        });
+      }
+      expect(s.code).toBe(seen['purge'] === 'purge_incomplete' ? 7 : 0);
+      return { fired: faulty?.fired() ?? true };
+    },
+    /** 收尾:重跑到清净,除撤销记录外与参照逐行相同,撤销记录是第一次写成的字节;再跑零删除、树不变。 */
+    async finish(want: string[]): Promise<void> {
+      const at = first === null ? m.at : (JSON.parse(first) as { at: string }).at;
+      const done = await m.purge();
+      expect(`${done.code}|${done.err}`).toBe('0|');
+      expect(JSON.parse(done.out)).toMatchObject({
+        purge: 'purged',
+        revoked_at: at,
+        residue: 0,
+        writers: 'locked',
+      });
+      const final = await treeOf(remote, REMOTE_PARENT);
+      expect(withoutRevoked(final)).toEqual(want);
+      expect(final.filter((l) => l.startsWith(REVOKED_LINE))).toEqual([
+        `${REVOKED_LINE}${new TextDecoder().decode(revokedRecord('demo', at))}`,
+      ]);
+      const again = await m.purge();
+      expect(JSON.parse(again.out)).toMatchObject({ purge: 'purged', deleted: 0, revoked_at: at });
+      expect(await treeOf(remote, REMOTE_PARENT)).toEqual(final);
+    },
+  };
+}
+
+/** 参照:同一初始远端一次跑完(撤销记录行另比)。 */
+async function referenceTree(): Promise<string[]> {
+  const ref = seededRemote();
+  const m = await machineOf(ref);
+  expect((await m.purge()).code).toBe(0);
+  return withoutRevoked(await treeOf(ref, REMOTE_PARENT));
+}
+
+describe('中断后重跑(逐个故障点):最终状态与一次跑完相同', () => {
+  it('本机在 6 次调用的每一次之前退出、或该次应答丢失,之后重跑清净', async () => {
+    const want = await referenceTree();
+    for (let at = 0; at < CALLS; at++)
+      for (const when of ['before', 'after'] as const) {
+        const w = await worldOf();
+        await w.attempt({ t: 'client', at, when });
+        await w.finish(want);
+      }
+  }, 120_000);
+
+  it('远端每一次文件写操作分别失败一次(逐个确认真的注入了),之后重跑清净', async () => {
+    const want = await referenceTree();
+    // 先数一次完整清除里计入的写操作有多少个
+    const probe = await worldOf();
+    const counter = faultyFs(probe.remote, -1);
+    probe.m.useFs(counter.fs);
+    expect((await probe.m.purge()).code).toBe(0);
+    const total = counter.count();
+    expect(total).toBeGreaterThan(10);
+    for (let k = 0; k < total; k++) {
+      const w = await worldOf();
+      expect(await w.attempt({ t: 'remote', k }), `k=${k}`).toEqual({ fired: true });
+      await w.finish(want);
+    }
+  }, 180_000);
+});
+
+describe('属性(fast-check):任意中断序列后重跑,最终状态与一次跑完相同', () => {
+  it('本机在任一次调用前后中断、或远端任一次文件写失败,任意组合 1–4 次之后重跑清净;撤销时间取第一次写成的值;再跑零删除;目录外不变;status --remote 每步读回与远端状态一致', async () => {
+    const want = await referenceTree();
     await holds(
       fc.asyncProperty(
         fc.array(
           fc.oneof(
             fc
               .tuple(
-                fc.constantFrom(...STEPS),
+                fc.integer({ min: 0, max: CALLS - 1 }),
                 fc.constantFrom('before' as const, 'after' as const),
               )
               .map(([at, when]): Attempt => ({ t: 'client', at, when })),
-            fc.integer({ min: 0, max: 24 }).map((k): Attempt => ({ t: 'remote', k })),
+            fc.integer({ min: 0, max: 30 }).map((k): Attempt => ({ t: 'remote', k })),
           ),
           { minLength: 1, maxLength: 4 },
         ),
         async (attempts) => {
-          const remote = seededRemote();
-          const outside = await treeOf(remote, OUTSIDE);
-          const m = await machineOf(remote);
-          const cfg = await m.e.cfg();
-          const flags = remotePurgeFlagsOf({ confirm: 'demo', writersStopped: false });
-          const prod = purgeAssemblyOf(m.e.host);
-          const revokedPath = `${REMOTE_DIR}/${REMOTE_FILES.revoked}`;
-          let first: string | null = null;
-          for (const [i, a] of attempts.entries()) {
-            const crash = a.t === 'client' ? a : null;
-            const assemble: PurgeAssembly =
-              crash === null
-                ? prod
-                : (c) => {
-                    const x = prod(c);
-                    return { ...x, port: crashing(x.port, crash.at, crash.when) };
-                  };
-            const faulty = a.t === 'remote' ? faultyFs(remote, a.k) : null;
-            m.useFs(faulty?.fs ?? remote);
-            // 每次尝试的时钟往后走一分钟:重跑若覆写撤销记录,时间就会变
-            const now = new Date(Date.parse(m.at) + (i + 1) * 60_000);
-            await settled(
-              cmdRemotePurge(cfg, flags, {
-                clock: { now: () => now },
-                emit: () => undefined,
-                assemble,
-              }),
-            );
-            m.useFs(remote);
-            if (faulty?.fired() === true) faultsFired++;
-            if (first === null && remote.exists(revokedPath)) first = remote.readText(revokedPath);
-            // 每次中断之后:撤销记录一经写成不再改;目录外不变;现列举读回与撤销记录在否一致
-            if (first !== null) expect(remote.readText(revokedPath)).toBe(first);
-            expect(await treeOf(remote, OUTSIDE)).toEqual(outside);
-            const s = await m.status();
-            const seen = JSON.parse(s.out) as { purge: string };
-            if (first !== null) expect(['purged', 'purge_incomplete']).toContain(seen.purge);
-            else expect(seen.purge).toBe('not_revoked');
-            expect(s.code).toBe(seen.purge === 'purge_incomplete' ? 7 : 0);
-          }
-          const firstAt = first === null ? m.at : (JSON.parse(first) as { at: string }).at;
-          const done = await m.purge();
-          expect(`${done.code}|${done.err}`).toBe('0|');
-          expect(JSON.parse(done.out)).toMatchObject({
-            purge: 'purged',
-            revoked_at: firstAt,
-            residue: 0,
-            writers: 'locked',
-          });
-          const final = await treeOf(remote, REMOTE_PARENT);
-          expect(withoutRevoked(final)).toEqual(want);
-          expect(final.filter((l) => l.startsWith(REVOKED_LINE))).toEqual([
-            `${REVOKED_LINE}${new TextDecoder().decode(revokedRecord('demo', firstAt))}`,
-          ]);
-          const again = await m.purge();
-          expect(JSON.parse(again.out)).toMatchObject({
-            purge: 'purged',
-            deleted: 0,
-            revoked_at: firstAt,
-          });
-          expect(await treeOf(remote, REMOTE_PARENT)).toEqual(final);
+          const w = await worldOf();
+          for (const a of attempts) await w.attempt(a);
+          await w.finish(want);
         },
       ),
       { numRuns: 40, seed: 20261223 },
     );
-    // 远端故障真的注入过(属性不是只在没出错的路径上成立)
-    expect(faultsFired).toBeGreaterThanOrEqual(5);
   }, 240_000);
 });

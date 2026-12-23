@@ -190,8 +190,9 @@ describe('拒绝次序(生产)', () => {
     expect((await e.run(['init', '--name', 'demo', '--fixture'])).code).toBe(0);
     e.mem.writeFile(CONFIG, toSsh(e.mem.readText(CONFIG)), 0o600);
     const r = await e.run(['remote-purge', '--confirm', 'demo', '--config', CONFIG]);
-    expect(r.code).not.toBe(0);
+    expect(r.code).toBe(7);
     expect(r.out).toBe('');
+    expect(r.err).toContain('E_BACKEND_IO');
     expect(r.err).not.toContain('not_wired');
     expect(spawned).toHaveLength(1);
   });

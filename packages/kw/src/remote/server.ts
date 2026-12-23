@@ -401,21 +401,40 @@ export async function serveRemoteStore(io: RemoteStoreIo, d: RemoteStoreDeps): P
       throw err('E_STORE_CORRUPT', 'record_shape');
     }
   };
-  /** 目录对象身份(`lstat` 不跟随符号链接)。 */
-  const idOf = async (p: string): Promise<string> => {
-    const st = await d.fs.lstat(p);
-    return `${st.dev}:${st.ino}`;
+  /** 目录对象身份(`lstat` 不跟随符号链接);不存在或读不到 -> null。 */
+  const idOf = async (p: string): Promise<string | null> => {
+    try {
+      const st = await d.fs.lstat(p);
+      return `${st.dev}:${st.ino}`;
+    } catch {
+      return null;
+    }
   };
   /**
-   * 清除前的目录核验(§20.19 第 4 条):重过握手时的 `guardRemoteDir`,且目录对象仍是握手时那一个。
+   * 目录核验与身份是同一次观察(§20.19 第 4 条):`guardRemoteDir` 前后各取一次身份,两次相同才返回该身份;
+   * 核验期间目录被换 -> `E_PATH_PERMS{dir_replaced}`。文法不合时不先读该路径,由 `guardRemoteDir` 报 `dir_shape`。
+   */
+  const guardBound = async (
+    p: string,
+  ): Promise<{ st: 'present' | 'absent'; id: string | null }> => {
+    const before = isRemoteDirShape(p) ? await idOf(p) : null;
+    const st = await guardRemoteDir(d, p);
+    if (st === 'absent') return { st, id: null };
+    const id = await idOf(p);
+    // MUTATION-ANCHOR: M-RP-SSH-BIND-SAME
+    if (id === null || before !== id) throw err('E_PATH_PERMS', 'dir_replaced');
+    return { st, id };
+  };
+  /**
+   * 清除前的目录核验(§20.19 第 4 条):重过握手时的 `guardRemoteDir`,且目录对象仍是握手时绑定的那一个。
    * 握手之后目录被换成符号链接 -> `E_PATH_SYMLINK`;被移走 -> `E_STORE_CORRUPT{not_initialized}`(父目录也没了 ->
    * `E_PATH_PERMS`);换成另一个合规目录 -> `E_PATH_PERMS{dir_replaced}`。只读,零写。
    */
   const guardPresent = async (): Promise<void> => {
-    if ((await guardRemoteDir(d, dir)) !== 'present')
-      throw err('E_STORE_CORRUPT', 'not_initialized');
+    const g = await guardBound(dir);
+    if (g.st !== 'present') throw err('E_STORE_CORRUPT', 'not_initialized');
     // MUTATION-ANCHOR: M-RP-SSH-DIR-IDENTITY
-    if (dirId === null || (await idOf(dir)) !== dirId) throw err('E_PATH_PERMS', 'dir_replaced');
+    if (dirId === null || g.id !== dirId) throw err('E_PATH_PERMS', 'dir_replaced');
   };
   /**
    * 持存储锁(不做撤销核对)执行;清除的写、删、列举都经这里。取锁之前核目录(不在换掉的目录里取锁、回收陈旧锁),
@@ -548,10 +567,10 @@ export async function serveRemoteStore(io: RemoteStoreIo, d: RemoteStoreDeps): P
       case 'hello': {
         // MUTATION-ANCHOR: M-SSH-PROTO
         if (r.proto !== PROTO) throw err('E_BACKEND_PROTO', 'proto');
-        const st = await guardRemoteDir(d, r.dir);
+        const { st, id: bound } = await guardBound(r.dir);
         dir = r.dir;
         if (st === 'present') {
-          dirId = await idOf(dir);
+          dirId = bound;
           target = openTarget();
         }
         state = st === 'present' ? 'open' : 'absent';
@@ -567,8 +586,9 @@ export async function serveRemoteStore(io: RemoteStoreIo, d: RemoteStoreDeps): P
         });
         await guard.createPrivateDir(dir);
         await d.fs.chmod(dir, 0o700);
-        if ((await guardRemoteDir(d, dir)) !== 'present') throw err('E_PATH_PERMS', 'mkdir');
-        dirId = await idOf(dir);
+        const made = await guardBound(dir);
+        if (made.st !== 'present') throw err('E_PATH_PERMS', 'mkdir');
+        dirId = made.id;
         target = openTarget();
         state = 'open';
         await writeOk(id, {});
@@ -869,18 +889,20 @@ export async function serveRemoteStore(io: RemoteStoreIo, d: RemoteStoreDeps): P
       }
       case 'purge_revoke': {
         const project = parseRevokedBody(r.body);
-        const owner = await purgeRecord(REMOTE_FILES.owner);
-        if (owner === null) throw err('E_STORE_CORRUPT', 'not_initialized');
-        let ownerProject: unknown;
-        try {
-          ownerProject = (JSON.parse(owner) as Record<string, unknown>)['project'];
-        } catch {
-          throw err('E_STORE_CORRUPT', 'owner_shape');
-        }
-        if (ownerProject !== project) throw err('E_STORE_CORRUPT', 'not_owned');
-        const created = await underPurgeLock(() =>
-          createIfAbsent(d, dir, REMOTE_FILES.revoked, r.body),
-        );
+        const created = await underPurgeLock(async () => {
+          // 归属在锁内、目录核验之后读(§20.19 第 4 条):等锁期间 owner 被换成别的项目也看得到,零写
+          const owner = await purgeRecord(REMOTE_FILES.owner);
+          if (owner === null) throw err('E_STORE_CORRUPT', 'not_initialized');
+          let ownerProject: unknown;
+          try {
+            ownerProject = (JSON.parse(owner) as Record<string, unknown>)['project'];
+          } catch {
+            throw err('E_STORE_CORRUPT', 'owner_shape');
+          }
+          // MUTATION-ANCHOR: M-RP-SSH-REVOKE-OWNER
+          if (ownerProject !== project) throw err('E_STORE_CORRUPT', 'not_owned');
+          return createIfAbsent(d, dir, REMOTE_FILES.revoked, r.body);
+        });
         await writeOk(id, { result: created ? 'created' : 'present' });
         return;
       }
