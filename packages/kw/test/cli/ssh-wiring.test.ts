@@ -4,7 +4,7 @@
  *  - `kw pull` 把远端版本装进另一台机器的镜像;`status` / `mcp` 读镜像前核来源记录;
  *  - 连接前的拒绝(缺审批、缺 user、真语料)零子进程、零远端写;`pull` 的闸先于任何本机写。
  */
-import { describe, expect, it, vi } from 'vitest';
+import { assert, describe, expect, it, vi } from 'vitest';
 import { remoteBuildOf, remoteWiringOf } from '../../src/cli/remote-wiring.js';
 import { localReaderOf, storeEnv } from '../../src/cli/compose.js';
 import { KwError } from '../../src/ports/errors.js';
@@ -20,6 +20,7 @@ import {
   remoteDeps,
   remoteMachine,
 } from '../helpers/ssh-inproc.js';
+import { settled } from '../helpers/settled.js';
 
 const HOST = 'store.example.invalid';
 const PORT = 2222;
@@ -76,13 +77,34 @@ async function machine(remote: MemFs, o: { approval?: boolean; user?: boolean } 
   };
 }
 
+/** 准备步骤的结局先收成数据:配置载入 / 装配抛错表现为断言失败(带错误码),不是原始异常。 */
+async function valueOf<T>(p: Promise<T>): Promise<T> {
+  const r = await settled(p);
+  assert(r.ok, JSON.stringify(r));
+  return r.value;
+}
+
+const cfgOf = (m: Machine) => valueOf(m.e.cfg());
+
+const wiringOf = (cfg: Parameters<typeof remoteWiringOf>[0], m: Machine) =>
+  valueOf(Promise.resolve().then(() => remoteWiringOf(cfg, m.e.host, storeEnv(m.e.host))));
+
+/** CLI 成功输出:先断言退出码与 stderr、stdout 非空,再解析。 */
+function jsonOf<T = unknown>(r: { code: number; out: string; err: string }): T {
+  expect(`${r.code}|${r.err}`).toBe('0|');
+  expect(r.out).not.toBe('');
+  return JSON.parse(r.out) as T;
+}
+
+type Released = { release_id: string };
+
 const remoteCurrent = (remote: MemFs): string | null =>
   remote.exists(`${REMOTE_DIR}/current`)
     ? (JSON.parse(remote.readText(`${REMOTE_DIR}/current`)) as { release_id: string }).release_id
     : null;
 
 async function localCurrent(m: Machine): Promise<string | null> {
-  const root = (await m.e.cfg()).storage.local.root;
+  const root = (await cfgOf(m)).storage.local.root;
   return m.e.mem.exists(`${root}/current`)
     ? (JSON.parse(m.e.mem.readText(`${root}/current`)) as { release_id: string }).release_id
     : null;
@@ -135,9 +157,7 @@ describe('kw build / pull 配置为 ssh(生产装配,M-WIRE-BUILD-REMOTE)', () =
     const remote = fresh();
     const a = await machine(remote);
     const r = await a.run('build');
-    expect(r.err).toBe('');
-    expect(r.code).toBe(0);
-    const out = JSON.parse(r.out) as { release_id: string; mirror?: string };
+    const out = jsonOf<{ release_id: string; mirror?: string }>(r);
     expect(out.mirror).toBe('fresh');
     expect(remoteCurrent(remote)).toBe(out.release_id);
     expect(await localCurrent(a)).toBe(out.release_id);
@@ -168,26 +188,23 @@ describe('kw build / pull 配置为 ssh(生产装配,M-WIRE-BUILD-REMOTE)', () =
     const remote = fresh();
     const a = await machine(remote);
     const ra = await a.run('build');
-    expect(`${ra.code}|${ra.err}`).toBe('0|');
-    const id1 = (JSON.parse(ra.out) as { release_id: string }).release_id;
+    const id1 = jsonOf<Released>(ra).release_id;
 
     const b = await machine(remote);
     const p = await b.run('pull');
-    expect(`${p.code}|${p.err}`).toBe('0|');
-    expect(JSON.parse(p.out)).toEqual({ pull: 'installed', release_id: id1 });
+    expect(jsonOf(p)).toEqual({ pull: 'installed', release_id: id1 });
     expect(await localCurrent(b)).toBe(id1);
     await sessionsClosed(b);
 
     const rb = await b.run('build');
-    expect(`${rb.code}|${rb.err}`).toBe('0|');
-    const id2 = (JSON.parse(rb.out) as { release_id: string }).release_id;
+    const id2 = jsonOf<Released>(rb).release_id;
     expect(id2).not.toBe(id1);
     expect(remoteCurrent(remote)).toBe(id2);
 
     const p2 = await a.run('pull');
-    expect(JSON.parse(p2.out)).toEqual({ pull: 'installed', release_id: id2 });
+    expect(jsonOf(p2)).toEqual({ pull: 'installed', release_id: id2 });
     const p3 = await a.run('pull');
-    expect(JSON.parse(p3.out)).toEqual({ pull: 'noop', release_id: id2 });
+    expect(jsonOf(p3)).toEqual({ pull: 'noop', release_id: id2 });
     await sessionsClosed(a);
   });
 
@@ -195,8 +212,7 @@ describe('kw build / pull 配置为 ssh(生产装配,M-WIRE-BUILD-REMOTE)', () =
     const remote = fresh();
     const a = await machine(remote);
     const p = await a.run('pull');
-    expect(`${p.code}|${p.err}`).toBe('0|');
-    expect(JSON.parse(p.out)).toEqual({ pull: 'empty' });
+    expect(jsonOf(p)).toEqual({ pull: 'empty' });
     expect((await a.run('status')).code).toBe(9);
   });
 
@@ -204,10 +220,9 @@ describe('kw build / pull 配置为 ssh(生产装配,M-WIRE-BUILD-REMOTE)', () =
     const remote = fresh();
     const a = await machine(remote);
     const r = await a.run('build');
-    const id = (JSON.parse(r.out) as { release_id: string }).release_id;
+    const id = jsonOf<Released>(r).release_id;
     const s = await a.run('status');
-    expect(`${s.code}|${s.err}`).toBe('0|');
-    expect((JSON.parse(s.out) as { release_id: string }).release_id).toBe(id);
+    expect(jsonOf<Released>(s).release_id).toBe(id);
     const io = ioOf([INIT]);
     a.e.host.mcpIo = io.io;
     const m = await a.e.run(['mcp', '--release', id, '--config', CONFIG]);
@@ -220,7 +235,7 @@ describe('连接前的拒绝:零子进程、零远端写', () => {
     const remote = fresh();
     const before = remoteTree(remote);
     const a = await machine(remote, { approval: false });
-    const cfg = await a.e.cfg();
+    const cfg = await cfgOf(a);
     const p = await a.run('pull');
     expect(p.code).toBe(3);
     expect(p.err).toContain('E_APPROVAL_MISSING');
@@ -236,7 +251,7 @@ describe('连接前的拒绝:零子进程、零远端写', () => {
   it('缺 storage.ssh.user -> build / pull / status 都 E_CONFIG_HALF(退出码 2),零子进程', async () => {
     const remote = fresh();
     const a = await machine(remote, { user: false });
-    const cfg = await a.e.cfg();
+    const cfg = await cfgOf(a);
     for (const cmd of ['build', 'pull', 'status']) {
       const r = await a.run(cmd);
       expect(r.code, cmd).toBe(2);
@@ -299,8 +314,7 @@ describe('镜像来源核对(M-RS-MIRROR-ORIGIN 的生产接线)', () => {
     const m = await machine(remote);
     m.e.mem.writeFile(CONFIG, m.localYaml, 0o600);
     const b = await m.run('build');
-    expect(`${b.code}|${b.err}`).toBe('0|');
-    const id = (JSON.parse(b.out) as { release_id: string }).release_id;
+    const id = jsonOf<Released>(b).release_id;
     m.e.mem.writeFile(CONFIG, toSsh(m.localYaml), 0o600);
     return { m, id };
   }
@@ -320,8 +334,10 @@ describe('镜像来源核对(M-RS-MIRROR-ORIGIN 的生产接线)', () => {
     expect(r.code).toBe(7);
     expect(r.err).toContain('mirror_foreign');
     expect(io.out).toEqual([]);
-    const cfg = await m.e.cfg();
-    await expect(localReaderOf(cfg, m.e.host).open()).rejects.toMatchObject({
+    const cfg = await cfgOf(m);
+    const opened = await settled(Promise.resolve().then(() => localReaderOf(cfg, m.e.host).open()));
+    expect(opened).toMatchObject({
+      ok: false,
       code: 'E_STORE_CORRUPT',
       detail: { reason: 'mirror_foreign' },
     });
@@ -331,14 +347,16 @@ describe('镜像来源核对(M-RS-MIRROR-ORIGIN 的生产接线)', () => {
 
 describe('装配层(remote-wiring.ts)', () => {
   const realOf = async (m: Machine) => {
-    const cfg = await m.e.cfg();
+    const cfg = await cfgOf(m);
     return { ...cfg, project: { ...cfg.project, corpus: 'real' as const } };
   };
   it('M-WIRE-REMOTE-PROD-REAL-TABLE:真语料配置经生产表 -> pull 的闸 real_corpus,零子进程', async () => {
     const m = await machine(fresh());
-    const w = remoteWiringOf(await realOf(m), m.e.host, storeEnv(m.e.host));
+    const w = await wiringOf(await realOf(m), m);
     try {
-      await expect(remotePull({ ...w.deps, pull: w.pull })).rejects.toMatchObject({
+      const pulled = await settled(remotePull({ ...w.deps, pull: w.pull }));
+      expect(pulled).toMatchObject({
+        ok: false,
         code: 'E_BACKEND_UNAVAILABLE',
         detail: { reason: 'real_corpus' },
       });
@@ -362,7 +380,7 @@ describe('装配层(remote-wiring.ts)', () => {
   });
   it('cloudflare(生产装配未接)-> not_wired;装配不建会话', async () => {
     const m = await machine(fresh());
-    const cfg = await m.e.cfg();
+    const cfg = await cfgOf(m);
     const cf = { ...cfg, storage: { ...cfg.storage, backend: 'cloudflare' as const } };
     expect(() => remoteWiringOf(cf, m.e.host, storeEnv(m.e.host))).toThrow(
       expect.objectContaining({
@@ -370,7 +388,7 @@ describe('装配层(remote-wiring.ts)', () => {
         detail: expect.objectContaining({ reason: 'not_wired' }),
       }),
     );
-    const w = remoteWiringOf(cfg, m.e.host, storeEnv(m.e.host));
+    const w = await wiringOf(cfg, m);
     w.close();
     expect(m.inner.argv).toEqual([]);
   });

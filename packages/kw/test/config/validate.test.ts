@@ -1,10 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { assert, describe, expect, it } from 'vitest';
 import { OPEN_BACKENDS } from '../../src/cli/backends.js';
 import type { ValidatedSource } from '../../src/config/types.js';
 import { checkFixtureConditions, requireRealApprovals } from '../../src/config/validate.js';
 import { EXIT_CODE_OF, KwError, exitCodeOf } from '../../src/ports/errors.js';
 import type { KwErrorCode } from '../../src/ports/errors.js';
 import { BASE_YAML, CLOUDFLARE_STORAGE, cfgEnv, codeOf, patch } from '../helpers/cfg-env.js';
+import { settled } from '../helpers/settled.js';
 
 describe('kw.yaml 校验:通过与缺省补全', () => {
   it('合法 fixture 配置通过;缺省值在内存中补全', async () => {
@@ -472,9 +473,13 @@ describe('第 1 块策略规则(退出码 3)', () => {
     const e = cfgEnv();
     const cf = BASE_YAML + CLOUDFLARE_STORAGE;
     expect((await codeOf(e.validate(cf))).code).toBe('E_BACKEND_UNAVAILABLE');
-    const c = await e.validate(
-      BASE_YAML + 'storage:\n  backend: ssh\n  ssh: {host: h, dir: /d, approval_id: a1}\n',
+    const r = await settled(
+      e.validate(
+        BASE_YAML + 'storage:\n  backend: ssh\n  ssh: {host: h, dir: /d, approval_id: a1}\n',
+      ),
     );
+    assert(r.ok, JSON.stringify(r));
+    const c = r.value;
     // M-WIRE-X5-CARRIED:结果里的后端是配置写的 ssh,不是硬写的 local
     expect(c.storage.backend).toBe('ssh');
     expect(c.storage.ssh).toEqual({ host: 'h', dir: '/d', approval_id: 'a1' });
@@ -516,7 +521,9 @@ describe('第 1 块策略规则(退出码 3)', () => {
       );
     const SSH_EP = `${SCHEME}store.example.invalid:2222/srv/kw/demo`;
     it('purpose: storage + ssh 目的地 -> 通过,endpoint 原样登记', async () => {
-      const c = await cfgEnv().validate(withApproval('storage', SSH_EP));
+      const r = await settled(cfgEnv().validate(withApproval('storage', SSH_EP)));
+      assert(r.ok, JSON.stringify(r));
+      const c = r.value;
       expect(c.egress.approvals.map((a) => [a.purpose, a.endpoint])).toEqual([['storage', SSH_EP]]);
     });
     it.each(['extract', 'verify', 'curate', 'answer', 'export'])(
