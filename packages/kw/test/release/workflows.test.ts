@@ -325,12 +325,12 @@ describe('M-DIST-DISTTAG-PINNED:kw-dist-tag 包名写死、输入校验', () => 
   const validate = (VERSION: string, TAG: string): ReturnType<typeof runBash> =>
     runBash(job.steps[0]?.run ?? 'exit 99', { VERSION, TAG });
   it('合形状的输入通过', async () => {
-    for (const [v, tag] of [
+    const ok: Array<[string, string]> = [
       ['0.1.0', 'latest'],
       ['0.1.0-rc.0', 'rc'],
       ['12.0.3', 'next-1'],
-    ])
-      expect((await validate(v, tag)).code, `${v} ${tag}`).toBe(0);
+    ];
+    for (const [v, tag] of ok) expect((await validate(v, tag)).code, `${v} ${tag}`).toBe(0);
   });
   it.each([
     ['0.1', 'latest'],

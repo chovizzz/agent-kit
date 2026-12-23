@@ -116,5 +116,5 @@ jobs:
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
-          case "$KW_TAG" in *-*) KW_DIST_TAG=rc ;; *) KW_DIST_TAG=latest ;; esac
+          case "$KW_TAG" in kw-v*-*) KW_DIST_TAG=rc ;; *) KW_DIST_TAG=latest ;; esac
           npm publish "$KW_TGZ" --provenance --access public --ignore-scripts --tag "$KW_DIST_TAG"
