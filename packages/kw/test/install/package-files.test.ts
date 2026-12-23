@@ -18,6 +18,10 @@ describe('发布包文件', () => {
       expect(statSync(p).isDirectory(), f).toBe(f.endsWith('/'));
     }
   });
+  it('examples/ 的说明文件不进包(npm 会顺带收进 files 条目上层目录的 README)', () => {
+    const ignore = readFileSync(join(PKG_ROOT, 'examples/.npmignore'), 'utf8');
+    expect(ignore.split('\n')).toContain('README.md');
+  });
   it('LICENSE 与仓库根逐字节相同', () => {
     expect(readFileSync(join(PKG_ROOT, 'LICENSE'))).toEqual(
       readFileSync(join(REPO_ROOT, 'LICENSE')),

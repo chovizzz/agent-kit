@@ -313,6 +313,25 @@ describe('M-DIST-PACK-SCAN:包内文本零私有信息,规则缺失即拒', () =
       'scan:email:node_modules/yaml/LICENSE',
     ]);
   });
+  it('内置 yaml 词法器的字符集字面量按路径 + 命中串放行;同路径别的长混排串、别的路径同一串仍报', () => {
+    // 运行时拼出,源码里不出现长混排字面量
+    const span = (from: string, n: number): string =>
+      Array.from({ length: n }, (_, i) => String.fromCharCode(from.charCodeAt(0) + i)).join('');
+    const charset = span('0', 10) + span('A', 26) + span('a', 26);
+    const other = span('a', 26) + span('0', 10);
+    const at = (path: string, text: string): string[] => {
+      const m = goodEntries();
+      m.set(path, { data: `const s = '${text}';\n` });
+      return check(tgzOf(m)).problems;
+    };
+    for (const rel of ['dist/parse/lexer.js', 'browser/dist/parse/lexer.js']) {
+      const path = `node_modules/yaml/${rel}`;
+      expect(at(path, charset), path).toEqual([]);
+      expect(at(path, other), path).toEqual([`scan:long_mixed_run:${path}`]);
+    }
+    const elsewhere = 'node_modules/yaml/dist/parse/parser.js';
+    expect(at(elsewhere, charset)).toEqual([`scan:long_mixed_run:${elsewhere}`]);
+  });
   it('规则文件形状不符、正则编译失败、缺必需规则 -> 解析即抛', () => {
     expect(() => parseScanRules('not json')).toThrow('rules:json');
     expect(() => parseScanRules(JSON.stringify({ version: 1, rules: [] }))).toThrow('rules:shape');

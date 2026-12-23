@@ -49,6 +49,16 @@
       "rule": "email",
       "path_prefix": "node_modules/yaml/",
       "sha256_prefix16": "77ae22ae1f20b65e"
+    },
+    {
+      "rule": "long_mixed_run",
+      "path_prefix": "node_modules/yaml/dist/parse/lexer.js",
+      "sha256_prefix16": "a58bba2cc561bddb"
+    },
+    {
+      "rule": "long_mixed_run",
+      "path_prefix": "node_modules/yaml/browser/dist/parse/lexer.js",
+      "sha256_prefix16": "a58bba2cc561bddb"
     }
   ]
 }

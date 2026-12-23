@@ -2,7 +2,7 @@
  * `kw --version`(CONTRACT §21.6 第 1 条)。argv 恰为 `--version`,或恰为 `--version` 与 `--json` 两项(任意顺序);
  * `--version` 与其他参数同时出现 → `E_CONFIG{path:'argv'}`(退出码 2)。只看 `--` 之前的参数
  * (`kw leak-scan … -- <子命令参数>` 里 `--` 之后属于目标子命令)。
- * 不读配置、不读 `KW_CONFIG`、不写文件、不联网;取值只来自下列常量(`src/index.ts` 的 `KW_CONTRACT` 不是来源)。
+ * 不读配置、不读 `KW_CONFIG`、不写文件、不联网;取值只来自下列常量(不引用 `src/index.ts` 里早期冒烟测试的契约常量)。
  */
 import { KwError } from '../ports/errors.js';
 import { PROTO } from '../remote/protocol.js';
