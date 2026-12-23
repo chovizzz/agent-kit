@@ -61,11 +61,15 @@ describe('§20.0 开门表', () => {
     await refusedEverywhere({ open: OPEN_BACKENDS }, 'E_BACKEND_UNAVAILABLE');
   });
   it('kw pull:local 后端无远端可拉 -> E_REFUSED;远端后端在开门表之外 -> E_BACKEND_UNAVAILABLE', async () => {
-    await expect(cmdPull({ storage: { backend: 'local' } } as never)).rejects.toMatchObject({
+    const h = cliEnv().host;
+    const none = (): void => undefined;
+    await expect(
+      cmdPull(h, { storage: { backend: 'local' } } as never, none),
+    ).rejects.toMatchObject({
       code: 'E_REFUSED',
       detail: { reason: 'pull_local_backend' },
     });
-    await expect(cmdPull({ storage: { backend: 'ssh' } } as never)).rejects.toMatchObject({
+    await expect(cmdPull(h, { storage: { backend: 'ssh' } } as never, none)).rejects.toMatchObject({
       code: 'E_BACKEND_UNAVAILABLE',
     });
     const e = cliEnv();

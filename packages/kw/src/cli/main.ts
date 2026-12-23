@@ -1,4 +1,5 @@
 import { EXPERIMENTAL_NOTE } from '../adapters/claude-cli.js';
+import { assertBackendOpen, assertRealCorpusOpen } from './backends.js';
 import { cmdPull } from './pull.js';
 import { cmdPublish, publishFlagsOf } from './publish.js';
 import { readOnlyFsOf } from '../fs/read-only.js';
@@ -175,6 +176,7 @@ export async function cmdBuild(
   const exec = async ({
     deps,
     cacheStats,
+    close,
   }: ReturnType<typeof wirePipeline>): Promise<{
     s: Awaited<ReturnType<typeof runBuild>>;
     dev: Awaited<ReturnType<typeof writeDeviationReport>> | null;
@@ -188,6 +190,9 @@ export async function cmdBuild(
       if (est !== null)
         await writeDeviationReport(host, cfg, buildId, est, cacheStats()?.hits ?? 0);
       throw e;
+    } finally {
+      // 远端会话随构建结束(含失败)关闭;local = 空操作
+      close();
     }
     const dev =
       est === null
@@ -267,6 +272,8 @@ export async function cmdBuild(
       daily_max: s.usage.daily_max,
     },
     parse_params_drift: s.parse_params_drift,
+    // 远端后端:发布后镜像再同步的结果(§20.4;stale 不改变发布结果)
+    ...(s.mirror !== undefined ? { mirror: s.mirror } : {}),
     ...(dev === null
       ? {}
       : { deviation_report: dev.path, deviation_summary: summaryOf(dev.report) }),
@@ -360,6 +367,12 @@ export async function runCli(argv: readonly string[], host: CliHost): Promise<nu
         // `--rebuild` 复用历史 staged 快照,不经封存读取器,字节不受本次闸批准 -> 真路径恒拒(§19.15 第 7 条)
         // MUTATION-ANCHOR: M-S53-REAL-NO-REBUILD(放行 --rebuild -> 历史快照的字节绕过本次闸的锁绑定)
         if (c.rebuild !== undefined) throw new KwError('E_REAL_CORPUS_GATE', { reason: 'rebuild' });
+        // 远端后端的真语料构建(§20.0 / §20.13 第 1 条,§20.8 次序):在闸读取任何材料、任何连接之前按两张开门表拒
+        // MUTATION-ANCHOR: M-WIRE-REAL-REMOTE-EARLY(去掉 -> 真语料 + ssh 先走闸读取材料,拒绝来得更晚)
+        if (cfg.storage.backend !== 'local') {
+          assertBackendOpen(cfg.storage.backend);
+          assertRealCorpusOpen(cfg.storage.backend);
+        }
         // 登记旗标(§19.26-w9):先于 assembleRealBuild——校验失败时没有读过任何环境变量(pin / 端点 / key)
         const flags = buildFlagsOf(c);
         const verifyRoot = registryRootVerifierOf(host, cfg);
@@ -375,7 +388,7 @@ export async function runCli(argv: readonly string[], host: CliHost): Promise<nu
       case 'setup':
         return await cmdSetup(host, p.config, c.target, c.args, (f) => emit(host, p.json, f));
       case 'pull':
-        return await cmdPull(await loadConfig(host, p.config));
+        return await cmdPull(host, await loadConfig(host, p.config), (f) => emit(host, p.json, f));
       case 'publish': {
         // 旗标先于读配置(§20.13a A:缺 / 非法 -> E_CONFIG{publish_usage},零读写)
         const flags = publishFlagsOf(c.flags);

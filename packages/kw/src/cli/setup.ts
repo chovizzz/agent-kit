@@ -7,11 +7,11 @@ import { createHttpTransport } from '../adapters/http-transport.js';
 import { KwError } from '../ports/errors.js';
 import { gatewaySteps } from '../setup/gateway.js';
 import type { GatewayValues } from '../setup/gateway.js';
-import { nodeSpawnPort } from '../remote/ssh-transport.js';
 import { sshClientFactory, sshSteps } from '../setup/ssh.js';
 import { runSetup } from '../setup/steps.js';
 import type { SetupStep } from '../setup/steps.js';
 import type { CliHost } from './host.js';
+import { sshPortsOf } from './remote-wiring.js';
 import { configPathOf } from './status.js';
 
 export type SetupContext = { host: CliHost; configPath: string };
@@ -88,7 +88,7 @@ const gateway: SetupProvider = ({ host, configPath }, args) => {
 
 /**
  * `kw setup ssh <主机>`:`<主机>` 是唯一的位置参数(须等于 `storage.ssh.host`,由 `ssh.config` 步核对);旗标只有 `--check`。
- * 远端客户端:生产 = 真 `ssh`(参数数组,不经 shell);测试经 `host.sshPorts` 注入回环子进程或一次性容器。
+ * 远端客户端:生产 = 真 `ssh`(参数数组,不经 shell);测试缝见 `remote-wiring.ts` 的 `sshPortsOf`。
  */
 const ssh: SetupProvider = ({ host, configPath }, args) => {
   let hostArg: string | undefined;
@@ -98,7 +98,7 @@ const ssh: SetupProvider = ({ host, configPath }, args) => {
     else rest.push(a);
   }
   const { checkOnly } = parseFlags(rest, []);
-  const ports = host.sshPorts?.() ?? { spawn: nodeSpawnPort() };
+  const ports = sshPortsOf(host);
   const built = sshSteps({
     fs: host.fs,
     uid: host.uid,

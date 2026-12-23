@@ -467,10 +467,60 @@ describe('第 1 块策略规则(退出码 3)', () => {
     );
     expect((await codeOf(e.validate(cli))).code).toBe('E_ADAPTER_EXPERIMENTAL');
   });
-  it('X5:storage.backend 非 local -> E_BACKEND_UNAVAILABLE(形状缺项则退出码 2)', async () => {
+  it('X5(KW6 6a4 订正):cloudflare -> E_BACKEND_UNAVAILABLE;ssh 通过且结果带 backend: ssh(形状缺项则退出码 2)', async () => {
     const e = cfgEnv();
-    const y = BASE_YAML + 'storage:\n  backend: ssh\n  ssh: {host: h, dir: /d, approval_id: a1}\n';
-    expect((await codeOf(e.validate(y))).code).toBe('E_BACKEND_UNAVAILABLE');
+    const cf =
+      BASE_YAML +
+      'storage:\n  backend: cloudflare\n  cloudflare: {account_id_env: KW_CF_ACCOUNT, bucket: b, worker_name: w, token_env: KW_CF_TOKEN, approval_id: a1}\n';
+    expect((await codeOf(e.validate(cf))).code).toBe('E_BACKEND_UNAVAILABLE');
+    const c = await e.validate(
+      BASE_YAML + 'storage:\n  backend: ssh\n  ssh: {host: h, dir: /d, approval_id: a1}\n',
+    );
+    // M-WIRE-X5-CARRIED:结果里的后端是配置写的 ssh,不是硬写的 local
+    expect(c.storage.backend).toBe('ssh');
+    expect(c.storage.ssh).toEqual({ host: 'h', dir: '/d', approval_id: 'a1' });
+    expect((await e.validate(BASE_YAML)).storage.backend).toBe('local');
+  });
+  describe('审批 endpoint 的存放形状(KW6 6a4,§20.9)', () => {
+    const SCHEME = ['ssh', '//'].join(':');
+    const withApproval = (purpose: string, endpoint: string): string =>
+      patch(
+        'allow_categories: [docs]',
+        [
+          'allow_categories: [docs]',
+          '  approvals:',
+          '    - id: a1',
+          `      purpose: ${purpose}`,
+          '      adapter: ssh',
+          `      endpoint: "${endpoint}"`,
+          '      account: kwpub',
+          '      categories: [docs]',
+          '      expires_at: "2026-07-01T00:00:00Z"',
+          '      approved_by: owner',
+          '      approved_on: "2026-05-01"',
+        ].join('\n'),
+      );
+    const SSH_EP = `${SCHEME}store.example.invalid:2222/srv/kw/demo`;
+    it('purpose: storage + ssh 目的地 -> 通过,endpoint 原样登记', async () => {
+      const c = await cfgEnv().validate(withApproval('storage', SSH_EP));
+      expect(c.egress.approvals.map((a) => [a.purpose, a.endpoint])).toEqual([['storage', SSH_EP]]);
+    });
+    it.each(['extract', 'verify', 'curate', 'answer', 'export'])(
+      'M-WIRE-APPROVAL-STORAGE-SHAPE:purpose: %s + ssh 目的地 -> E_CONFIG{bad_origin}',
+      async (purpose) => {
+        const r = await codeOf(cfgEnv().validate(withApproval(purpose, SSH_EP)));
+        expect(r).toMatchObject({ code: 'E_CONFIG', detail: { reason: 'bad_origin' } });
+      },
+    );
+    it.each([
+      `${SCHEME}-bad.example.invalid:22/srv/kw/demo`,
+      `${SCHEME}store.example.invalid:22/srv/../kw`,
+      `${SCHEME}store.example.invalid:0/srv/kw`,
+      `${SCHEME}store.example.invalid:22`,
+    ])('purpose: storage + 不合形状的 ssh 目的地 %s -> E_CONFIG{bad_origin}', async (ep) => {
+      const r = await codeOf(cfgEnv().validate(withApproval('storage', ep)));
+      expect(r).toMatchObject({ code: 'E_CONFIG', detail: { reason: 'bad_origin' } });
+    });
   });
   it('X3(第 2 块起生效的判定函数):real 缺覆盖审批 -> E_APPROVAL_MISSING,有覆盖通过', async () => {
     const e = cfgEnv();

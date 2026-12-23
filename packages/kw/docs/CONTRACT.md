@@ -2752,3 +2752,18 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 6. **读取侧 I8**。每次打开版本前核历史不超过 1000 条,打开后按已核清单核文件数与字节数;超限是工具错误 `E_INTERNAL`,不含版本内容。
 7. **部署绑定名**(6b3 定稿前是占位):`KW_PROJECT`、`KW_CORPUS_CLASS`、`KW_OBJECT_ENDPOINT`、`KW_BUCKET`、`KW_READ_ID`、`KW_READ_VALUE`。缺失或为空 → `E_CONFIG_HALF`,形状不合 → `E_CONFIG`,只读凭证缺一半 → `E_BACKEND_CREDENTIAL`。生产发送端与部署接线归 6b3,接线前缺省导出对一切请求回 503。
 8. **依赖闸**。从 `worker/index.ts` 按打包口径(类型导入不计)求传递闭包,与 `test/worker/deps.test.ts` 的冻结清单逐项相等;包说明符只许 `node:crypto`。`createSourceReader` 为此从 `remote/pull.ts` 移到 `remote/source-reader.ts`(`pull.ts` 原样转出)。
+
+### 20.16 6a4 订正:ssh 的生产接线与 X5(只增;§2 X5 行、§20.0 开门表原文不改;节号是占位,以合并序重排)
+
+6a3 交付了 ssh 传输、远端助手与 `setup ssh`,生产装配没有接上:配置为 ssh 时 X5 拒绝,`pull` 报未接线。本节写下接线后的规则。真语料开门表(§20.13 第 1 条)不在本节,仍为空。
+
+1. **X5 订正**。`storage.backend` 为 `ssh` 时 X5 放行,校验结果的 `storage.backend` 取配置值(不再恒为 `local`);`cloudflare` 照旧 `E_BACKEND_UNAVAILABLE`(生产发送端与装配属 6b3)。X5 的放行集合须等于开门表(用例钉住),两者分开写是因为配置层不依赖命令层。锚点 M-WIRE-X5、M-WIRE-X5-CARRIED。
+2. **开门表**。合成语料的开门表(§20.0)为 `local`、`ssh`,以单独提交加入。各后端的放行线对照见 §20.12;真语料开门表不动。
+3. **审批里的存放目的地**。配置校验对 `purpose: storage` 的审批额外接受 §20.9 的两种存放目的地形状(`ssh://<主机>:<端口><绝对目录>`、https origin 加 `/<桶>`);其余用途照旧只认 HTTP 端点,写存放形状 → `E_CONFIG{reason:'bad_origin'}`。锚点 M-WIRE-APPROVAL-STORAGE-SHAPE。
+4. **各命令在 ssh 配置下的行为**。
+   - `build`:远端分配器(§20.3)、远端发布者(准入与 `base_bound`)、构建前后的镜像同步(§20.4)、上一版读镜像。摘要增 `mirror: fresh | stale`。锚点 M-WIRE-BUILD-REMOTE。
+   - `pull`:连接前的闸(开门表、真语料、审批、凭证)先于任何本机写,之后建镜像目录并持 `build.lock` 拉取。输出 `{pull: empty | noop | installed, release_id?}`。锚点 M-WIRE-PULL-GATE-FIRST。
+   - `status`、`mcp`、`eval`:本机存放目录是镜像,读版本内容之前核来源记录(M-RS-MIRROR-ORIGIN 同一实现);不符 → `E_STORE_CORRUPT{reason:'mirror_foreign' | 'mirror_origin'}`。`src/cli` 里构造本机读者只经一个函数。锚点 M-WIRE-STATUS-MIRROR、M-WIRE-READER-MIRROR。
+   - `eval-judge`、合成批、`setup`、`corpus-export`、`leak-scan` 不读写版本内容,行为不变。
+   - 真语料配置下的 `build`(非估算):在闸读取任何材料之前按两张开门表拒(真语料表为空 → `E_BACKEND_UNAVAILABLE{reason:'real_corpus'}`);装配层另拒一次,真语料表将来加项也停在 `not_wired`,直到暂存装配(§20.13 第 2 条)接线。锚点 M-WIRE-REAL-REMOTE-EARLY、M-WIRE-REMOTE-REAL-REFUSED。
+5. **装配约束**。ssh 传输只在一个装配函数里构造,目的地只取 `storage.ssh`,缺 `user` → `E_CONFIG_HALF`,均在启动子进程之前;远端闸用生产常量表(锚点 M-WIRE-REMOTE-PROD-REAL-TABLE);构建与 `pull` 结束时(含失败)关闭会话。
