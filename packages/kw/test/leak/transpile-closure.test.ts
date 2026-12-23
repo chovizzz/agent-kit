@@ -1,4 +1,12 @@
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import ts from 'typescript';
@@ -47,7 +55,26 @@ describe('transpileClosure(助手入口的相对导入闭包)', () => {
     expect(count(out, '.js')).toBeLessThan(count(join(PKG_ROOT, 'src'), '.ts'));
   });
 
-  it('入口不存在 / 相对导入缺失即抛错(不静默跳过)', () => {
+  it('入口不存在即抛错(不静默跳过)', () => {
     expect(() => transpileClosure(mk(), 'adapters/no-such-entry.ts')).toThrow();
+  });
+
+  /** 临时源码树 `<临时目录>/src/entry.ts`,正文由用例给出。 */
+  const srcWith = (entry: string): string => {
+    const src = join(mk(), 'src');
+    mkdirSync(src);
+    writeFileSync(join(src, 'entry.ts'), entry);
+    return src;
+  };
+
+  it('入口存在但相对导入缺失即抛错', () => {
+    const src = srcWith("import './no-such-dep.js';\n");
+    expect(() => transpileClosure(mk(), 'entry.ts', src)).toThrow(/no-such-dep/);
+  });
+
+  it('相对导入越界出 src 即抛错(越界目标存在也不放行)', () => {
+    const src = srcWith("import '../outside.js';\n");
+    writeFileSync(join(src, '..', 'outside.ts'), 'export {};\n');
+    expect(() => transpileClosure(mk(), 'entry.ts', src)).toThrow(/import escapes src/);
   });
 });

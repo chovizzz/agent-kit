@@ -219,7 +219,8 @@ export function describePublishConformance(harness: Harness): void {
     e.done++; // 只在最后一个业务断言之后记
   };
 
-  describe(`发布一致性套件 [${harness.name} / ${harness.strategy}]`, () => {
+  // 末尾的 M-CONF-NO-SKIP 核对前面各用例写下的账本:显式钉住声明顺序,开了随机顺序也不打乱
+  describe(`发布一致性套件 [${harness.name} / ${harness.strategy}]`, { shuffle: false }, () => {
     conform('CF01', async (c) => {
       for (const [mine, other, check] of [
         [3, 2, 'loser_newer_retries'],
@@ -239,6 +240,7 @@ export function describePublishConformance(harness: Harness): void {
         });
         const out = await p.publish({ gen: mine, rev: 0 });
         expect(q.facts).toEqual(['applied']);
+        // MUTATION-ANCHOR: M-CONF-CREATE-COND
         expect(p.facts[0]).toBe('not_applied');
         // reread_retry:代际更高者重读后继续提交;base_bound:基版(不存在)已被占,一律 base_moved
         if (mine > other && harness.strategy === 'reread_retry') {
@@ -259,6 +261,7 @@ export function describePublishConformance(harness: Harness): void {
       await b.proc({ pid: 100 }).publish({ gen: 1, rev: 0 });
       const before = canonicalJson(await b.raw.files('r-g1-v0'));
       expect((await b.proc({ pid: 101 }).publish({ gen: 2, rev: 0 })).kind).toBe('committed');
+      // MUTATION-ANCHOR: M-CONF-HISTORY
       expect(canonicalJson(await b.raw.files('r-g1-v0'))).toBe(before);
       const h = await b.reader().open({ release_id: 'r-g1-v0' });
       expect((await h.readPage('index.md')).text).toContain('r-g1-v0');

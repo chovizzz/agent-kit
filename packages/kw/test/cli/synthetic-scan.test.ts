@@ -63,6 +63,13 @@ describe('对集预扫描(M-WIRE-SYNTH-PRESCAN)', () => {
     expect(r.code).toBe('E_REAL_CORPUS_GATE');
     expect(r.detail['reason']).toBe('synth_prescan_not_member');
   });
+  // 现行为说明:空对集不靠预扫描拦(它只遍历传入的对),靠 provenance 构造拒绝
+  it('空对集:预扫描本身不报错;provenance 构造拒绝', () => {
+    const provenance = provOf([pair(0)]);
+    const r = run(() => prescanSyntheticPairs({ scan: BLOCK, provenance, pairs: [] }));
+    expect(r.code).toBe('NO_ERROR');
+    expect(run(() => provOf([])).code).toBe('E_EVAL_JUDGE_PAIRS');
+  });
   it('自定义词规则同样生效', () => {
     const scan = { ...BLOCK, custom_terms: ['JUDGE_BOUNDARY_TERM'] };
     const r = prescan([pair(0, { chunk_text: 'JUDGE_BOUNDARY_TERM here', quote: 'here' })], scan);

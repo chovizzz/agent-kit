@@ -112,7 +112,10 @@ async function listDir(
   }
 }
 
-/** 查询形状按 kind 严格:语料批只认语料锁,合成批只认 `pairs_sha256`(混带任一键都拒)。 */
+/**
+ * 查询形状按 kind 核:合成批(judge_quality / smoke)的 `current` 只许 `pairs_sha256` 一个键(混带任一键即拒);
+ * 语料批只要求本 kind 需要的锁摘要在场且合形(build:语料锁;eval:语料锁与题集锁),多带的键这里不拒。
+ */
 function validQuery(q: AggregateQuery): boolean {
   const cur: unknown = (q as { current?: unknown } | null)?.current;
   if (typeof cur !== 'object' || cur === null) return false;

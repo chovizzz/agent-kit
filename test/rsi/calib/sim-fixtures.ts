@@ -37,6 +37,9 @@ export function mapSessions(
 
 /** 精确二项双侧尾概率:2 × min(P(X ≤ k), P(X ≥ k)),上限 1(对数阶乘表,n ≤ 1e5) */
 export function binomTwoSided(n: number, k: number, p: number): number {
+  // 退化分布单列:下面的对数式在 p = 0 / 1 处是 0 × −∞ = NaN
+  if (p === 0) return k === 0 ? 1 : 0;
+  if (p === 1) return k === n ? 1 : 0;
   const lf = new Float64Array(n + 1);
   for (let i = 2; i <= n; i++) lf[i] = (lf[i - 1] as number) + Math.log(i);
   const f = (m: number): number => lf[m] as number;
