@@ -26,8 +26,24 @@ import { proofMetaOf } from './verify.js';
 
 export type StoreDeps = StoreEnv & { fs: FsPort; root: string };
 
-/** 取 S/.lock(§0 OwnedLock);超时 -> E_LOCK_TIMEOUT(退出码 7)。 */
-export function acquireStoreLock(d: StoreDeps): Promise<LockHandle> {
+/**
+ * 取 S/.lock(§0 OwnedLock);超时 -> E_LOCK_TIMEOUT(退出码 7)。
+ * 给了 `lockedCheck` 就在锁内先跑它:抛错则释放锁、抛原错误(此时调用方尚未写任何东西)。
+ */
+export async function acquireStoreLock(d: StoreDeps): Promise<LockHandle> {
+  const lock = await lockOf(d);
+  if (d.lockedCheck !== undefined) {
+    try {
+      await d.lockedCheck();
+    } catch (e) {
+      await lock.release().catch(() => undefined);
+      throw e;
+    }
+  }
+  return lock;
+}
+
+function lockOf(d: StoreDeps): Promise<LockHandle> {
   return acquireOwnedLock({
     fs: d.fs,
     clock: d.clock,

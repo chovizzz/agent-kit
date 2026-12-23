@@ -445,7 +445,7 @@ async function publishLocked<D>(
   }
 
   // 远端归属与类别 → 空操作判定(元组已在远端历史里;零写、不收尾预算)
-  checkInit(await d.backend.init.readInit(), {
+  await checkInit(await d.backend.init.readInit(), {
     project: d.cfg.project.name,
     corpusClass: 'real',
     backend: kind,

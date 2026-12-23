@@ -22,7 +22,11 @@ const want: InitWant = {
   buckets: ownerBucketsOf(BUCKET),
 };
 const run = (bytes: Uint8Array, w: InitWant = want, ready = true) =>
-  outcome(Promise.resolve().then(() => checkInit({ owner: bytes, ready, nonEmpty: true }, w)));
+  outcome(
+    Promise.resolve().then(() =>
+      checkInit({ owner: bytes, ready, nonEmpty: true, readRevoked: async () => false }, w),
+    ),
+  );
 
 describe('checkInit:cloudflare 的两个桶名取值', () => {
   it('相同 -> 通过', async () => {
@@ -61,6 +65,50 @@ describe('checkInit:cloudflare 的两个桶名取值', () => {
   it('ssh 形状不带桶名,不核', async () => {
     const ssh = utf8(canonicalJson({ v: 1, project: 'demo', proto: 1, corpus_class: 'fixture' }));
     expect(await run(ssh, { ...want, backend: 'ssh', buckets: null })).toMatchObject({ ok: true });
+  });
+});
+
+describe('checkInit 次序:归属先于撤销记录,撤销记录先于 ready(§20.17 第 3 条)', () => {
+  const view = (bytes: Uint8Array, revoked: boolean, ready = true) => {
+    let reads = 0;
+    return {
+      init: {
+        owner: bytes,
+        ready,
+        nonEmpty: true,
+        readRevoked: async () => {
+          reads++;
+          return revoked;
+        },
+      },
+      reads: () => reads,
+    };
+  };
+  // MUTATION-ANCHOR(测试侧): M-RC-REVOKED-AFTER-OWNER
+  it.each([
+    ['桶名不符', { bucket: 'kw-other' }, 'E_STORE_CORRUPT', 'not_owned'],
+    ['项目不符', { project: 'other' }, 'E_STORE_CORRUPT', 'not_owned'],
+    ['类别不符', { corpus_class: 'real' }, 'E_BACKEND_UNAVAILABLE', 'corpus_class'],
+  ])('%s 且有撤销记录:按归属拒,撤销记录一次也没读', async (_n, over, code, reason) => {
+    const v = view(owner(over), true);
+    expect(await outcome(checkInit(v.init, want))).toEqual({ ok: false, code, reason });
+    expect(v.reads()).toBe(0);
+  });
+  it('归属相符、有撤销记录、ready 已删 -> E_REMOTE_REVOKED(先于 not_ready),撤销记录读一次', async () => {
+    const v = view(owner(), true, false);
+    expect(await outcome(checkInit(v.init, want))).toMatchObject({
+      ok: false,
+      code: 'E_REMOTE_REVOKED',
+    });
+    expect(v.reads()).toBe(1);
+  });
+  it('对照:归属相符、无撤销记录、ready 缺 -> not_ready', async () => {
+    const v = view(owner(), false, false);
+    expect(await outcome(checkInit(v.init, want))).toEqual({
+      ok: false,
+      code: 'E_STORE_CORRUPT',
+      reason: 'not_ready',
+    });
   });
 });
 

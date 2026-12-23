@@ -1,4 +1,7 @@
-/** 依赖闸(§20.6):对象写请求只在 `object/s3.ts` 发出,只有两个条件写原语,没有删除。 */
+/**
+ * 依赖闸(§20.6):对象写请求只在 `object/s3.ts` 发出,只有两个条件写原语,没有删除。
+ * 6r2 的删除端口(`object/purge.ts` 用的 `ObjectPurgeStore`)只有端口与内存实现,S3 删除请求留到 6b3(闸见 `test/gates/purge-deps.test.ts`)。
+ */
 import { describe, expect, it } from 'vitest';
 import { importsOf, srcFiles } from '../helpers/deps.js';
 import { MemObjects } from './mem-store.js';
@@ -12,6 +15,7 @@ describe('依赖闸:对象写接口', () => {
     expect(files.filter((f) => f.rel.startsWith('object/')).map((f) => f.rel)).toEqual([
       'object/port.ts',
       'object/publish-target.ts',
+      'object/purge.ts',
       'object/release-source.ts',
       'object/s3.ts',
       'object/sigv4.ts',

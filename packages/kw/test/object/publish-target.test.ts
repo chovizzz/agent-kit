@@ -271,9 +271,18 @@ describe('归属与语料类别(I9 / §20.13 第 3 条)', () => {
         credentialsPresent: () => true,
         newNonce: () => 'n',
       }).init.readInit();
-    expect(await init()).toEqual({ owner: null, ready: false, nonEmpty: false });
+    const shown = async () => {
+      const v = await init();
+      return {
+        owner: v.owner,
+        ready: v.ready,
+        nonEmpty: v.nonEmpty,
+        revoked: await v.readRevoked(),
+      };
+    };
+    expect(await shown()).toEqual({ owner: null, ready: false, nonEmpty: false, revoked: false });
     objects.set('stray', utf8('x'));
-    expect(await init()).toEqual({ owner: null, ready: false, nonEmpty: true });
+    expect(await shown()).toEqual({ owner: null, ready: false, nonEmpty: true, revoked: false });
   });
 });
 

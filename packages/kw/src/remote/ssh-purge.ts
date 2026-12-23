@@ -1,0 +1,93 @@
+/**
+ * ssh 后端的 `PurgePort`(§20.13 第 8 条,6r2):经帧协议的四个 `purge_*` 操作,由远端助手持存储锁执行写撤销记录、
+ * 删除与列举;写入者在同一把锁内先核撤销记录(`server.ts`),故停写方式为 `locked`。ssh 没有查询令牌,第 1 步为空操作。
+ * 只许 `cli/remote-purge.ts` 导入(依赖闸)。
+ */
+import { KwError } from '../ports/errors.js';
+import type { PurgePort, PurgeRecords } from './purge.js';
+import { Session, asBool, parseJson, portError, sshArgv, sshEnvOf } from './ssh-transport.js';
+import type { SshBackendDeps } from './ssh-transport.js';
+import type { OpName } from './protocol.js';
+
+const shape = (): KwError => new KwError('E_BACKEND_PROTO', { reason: 'response_shape' });
+
+const nat = (v: unknown): number => {
+  if (typeof v !== 'number' || !Number.isSafeInteger(v) || v < 0) throw shape();
+  return v;
+};
+
+export function createSshPurgePort(
+  d: Omit<SshBackendDeps, 'onPut'>,
+): PurgePort & { close(): void } {
+  const argv = sshArgv(d.dest, d.trust);
+  const env = sshEnvOf(d.env);
+  let cur: Session | null = null;
+
+  async function session(): Promise<Session> {
+    if (cur !== null && cur.alive) return cur;
+    const s = new Session({
+      spawn: d.spawn,
+      file: d.sshFile ?? 'ssh',
+      args: argv,
+      env,
+      after: d.after,
+      ...(d.opTimeoutMs === undefined ? {} : { opTimeoutMs: d.opTimeoutMs }),
+    });
+    try {
+      // 目录缺失 = 从未 setup 过,没有可清除的命名空间
+      if ((await s.hello(d.dest.dir)) !== 'present') {
+        s.close();
+        throw new KwError('E_STORE_CORRUPT', { reason: 'not_initialized' });
+      }
+    } catch (e) {
+      s.kill();
+      throw portError(e);
+    }
+    cur = s;
+    return s;
+  }
+
+  async function call(op: OpName, body?: Uint8Array) {
+    const s = await session();
+    try {
+      return await s.request(op, {}, body);
+    } catch (e) {
+      throw portError(e);
+    }
+  }
+
+  return {
+    writerStop: 'locked',
+    async readRecords(): Promise<PurgeRecords> {
+      const r = await call('purge_records');
+      const j = parseJson(r.payload) as Record<string, unknown> | null;
+      if (typeof j !== 'object' || j === null || Array.isArray(j)) throw shape();
+      const text = (k: 'owner' | 'revoked'): Uint8Array | null => {
+        const v = j[k];
+        const has = asBool(r.header[k]);
+        if (v === null && !has) return null;
+        if (typeof v !== 'string' || !has) throw shape();
+        return new TextEncoder().encode(v);
+      };
+      return { owner: text('owner'), revoked: text('revoked') };
+    },
+    async revokeTokens() {
+      return 0;
+    },
+    async createRevoked(bytes) {
+      const res = (await call('purge_revoke', bytes)).header['result'];
+      if (res !== 'created' && res !== 'present') throw shape();
+      return res;
+    },
+    async deleteResidue() {
+      return nat((await call('purge_delete')).header['deleted']);
+    },
+    async countResidue() {
+      return { residue: nat((await call('purge_list')).header['residue']), liveTokens: 0 };
+    },
+    close() {
+      cur?.close();
+      cur = null;
+    },
+  };
+}
