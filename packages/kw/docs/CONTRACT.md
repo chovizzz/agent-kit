@@ -2454,6 +2454,21 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 
 锚点:M-SSH-DEST-LITERAL、M-SSH-NO-ARGV-DATA、M-SSH-HOSTKEY-STRICT、M-SSH-FRAME-STRICT、M-SSH-FRAME-ORDER、M-SSH-ROOT-GUARD、M-SSH-PROTO。
 
+**违例立即拒绝(6a3 订正,只增;上文原文不改)**:协议两端遇到违例都当场拒绝并断开,不等下一帧、不等对端关闭、不靠单操作超时兜底。
+
+| 锚点 | 端 | 拒绝分支 → 结果 | 负向用例 |
+| --- | --- | --- | --- |
+| M-SSH-STATE-PRECOND | 远端 | 次序表之外的第二道准入闸:操作依赖的会话事实(已握手、存放实现已开、有进行中的暂存)不在 → `fatal{state}` 后断开。次序表正确时不可达;防止次序表漂移时以空 `dir` 读写文件 | `test/remote/frame-order.test.ts`「准入第二道闸」 |
+| M-SSH-STATE-HELLO-ONCE | 远端 | 已握手再 `hello` → `fatal{state}` | 同上「已握手再 hello」 |
+| M-SSH-STATE-HANDSHAKEN | 远端 | 未握手的任何非 `hello` 操作 → `fatal{state}` | 同上「未握手读 / 未握手建目录」 |
+| M-SSH-STATE-MKDIR-ONCE | 远端 | 存放实现已开时 `setup_mkdir` → `fatal{state}` | 同上「目录已开再建目录」 |
+| M-SSH-STATE-TARGET | 远端 | 存放实现未开时读、写分配、暂存、提交 → `fatal{state}` | 同上「无存放实现……」 |
+| M-SSH-STATE-STAGING | 远端 | 无进行中的暂存时 `stage_part` / `prefix_write` → `fatal{state}` | 同上「无暂存收段 / 无暂存落前缀」 |
+| M-SSH-CLIENT-UNSOLICITED | 本机 | 没有在途请求时收到任何字节(整帧或半帧)→ 当场断开,本会话之后的请求 `E_BACKEND_PROTO{unsolicited}`,零业务帧 | 同文件「没有在途请求时远端说话」 |
+| M-SSH-CLIENT-TRAILING | 本机 | 一个应答(ok / 段 / err)收完时缓冲里还有字节 → `E_BACKEND_PROTO{trailing}` 并断开;该请求按「已发出」处理(提交 / 分配 → `unknown`) | 同文件「应答之后多出字节」 |
+
+乱序请求在输入保持打开时也须在有界轮数内得到 `fatal{order}` 并结束会话(`frame-order.test.ts`「远端助手:乱序请求……」,M-SSH-FRAME-ORDER 的有界负例);应答收到一半流结束 → `E_BACKEND_IO{closed}`(既有行为,同文件有回归用例)。
+
 ### 20.6 cloudflare 后端:对象存储条件写接口契约
 
 两个桶:**版本桶**(`releases/<release_id>/<path>`、`claims/<release_id>`、`current`、`initialized`、`alloc`、`owner`、`probe/`)与**授权桶**(名 = 版本桶名加 `-auth`,只有 `tokens`、`owner`)。
