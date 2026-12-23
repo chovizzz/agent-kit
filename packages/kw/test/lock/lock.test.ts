@@ -90,6 +90,33 @@ describe('OwnedLock(§0)', () => {
     expect(await codeOf(acquireOwnedLock(e.mk({ pid: 11 })))).toBe('E_LOCK_UNCLASSIFIED');
     expect(e.mem.readText('/s/.lock')).toBe('garbage');
   });
+  // MUTATION-ANCHOR(测试侧): M-LOCK-NONCE-GRAMMAR
+  it.each([['../../x'], ['a/b'], ['a.b'], [''], ['x'.repeat(65)]])(
+    '陈旧锁的 nonce 不合文法 %j -> E_LOCK_UNCLASSIFIED,不回收、不在别处建删文件',
+    async (nonce) => {
+      const e = env();
+      const body = JSON.stringify({ host: 'h1', nonce, pid: 9, ts: '2026-06-01T00:00:00.000Z' });
+      e.mem.writeFile('/s/.lock', body, 0o600);
+      const dead = (): boolean => false;
+      expect(await codeOf(acquireOwnedLock(e.mk({ pid: 11, isPidAlive: dead })))).toBe(
+        'E_LOCK_UNCLASSIFIED',
+      );
+      expect(e.mem.readText('/s/.lock')).toBe(body);
+      expect(e.mem.list('/s')).toEqual(['.lock']);
+    },
+  );
+  it('陈旧锁的 nonce 合文法(字母数字、_、-,64 个以内)-> 照常回收', async () => {
+    const e = env();
+    const nonce = `A_b-9${'z'.repeat(59)}`;
+    e.mem.writeFile(
+      '/s/.lock',
+      JSON.stringify({ host: 'h1', nonce, pid: 9, ts: '2026-06-01T00:00:00.000Z' }),
+      0o600,
+    );
+    const h = await acquireOwnedLock(e.mk({ pid: 11, isPidAlive: (p) => p !== 9 }));
+    expect((JSON.parse(e.mem.readText('/s/.lock')) as { nonce: string }).nonce).toBe(h.nonce);
+    expect(e.mem.list('/s')).toEqual(['.lock']);
+  });
   it('屏障:两个回收者读到同一陈旧锁 A,其一回收并由继任者持新锁 B,另一个因 nonce 不符放弃', async () => {
     const e = env();
     await acquireOwnedLock(e.mk({ pid: 10 })); // A,持有者将被判死
