@@ -4,7 +4,7 @@ import type { ValidatedSource } from '../../src/config/types.js';
 import { checkFixtureConditions, requireRealApprovals } from '../../src/config/validate.js';
 import { EXIT_CODE_OF, KwError, exitCodeOf } from '../../src/ports/errors.js';
 import type { KwErrorCode } from '../../src/ports/errors.js';
-import { BASE_YAML, cfgEnv, codeOf, patch } from '../helpers/cfg-env.js';
+import { BASE_YAML, CLOUDFLARE_STORAGE, cfgEnv, codeOf, patch } from '../helpers/cfg-env.js';
 
 describe('kw.yaml 校验:通过与缺省补全', () => {
   it('合法 fixture 配置通过;缺省值在内存中补全', async () => {
@@ -470,9 +470,7 @@ describe('第 1 块策略规则(退出码 3)', () => {
   });
   it('X5(KW6 6a4 订正):cloudflare -> E_BACKEND_UNAVAILABLE;ssh 通过且结果带 backend: ssh(形状缺项则退出码 2)', async () => {
     const e = cfgEnv();
-    const cf =
-      BASE_YAML +
-      'storage:\n  backend: cloudflare\n  cloudflare: {account_id_env: KW_CF_ACCOUNT, bucket: b, worker_name: w, token_env: KW_CF_TOKEN, approval_id: a1}\n';
+    const cf = BASE_YAML + CLOUDFLARE_STORAGE;
     expect((await codeOf(e.validate(cf))).code).toBe('E_BACKEND_UNAVAILABLE');
     const c = await e.validate(
       BASE_YAML + 'storage:\n  backend: ssh\n  ssh: {host: h, dir: /d, approval_id: a1}\n',
@@ -487,9 +485,7 @@ describe('第 1 块策略规则(退出码 3)', () => {
     const yamlOf: Record<string, string> = {
       local: BASE_YAML,
       ssh: BASE_YAML + 'storage:\n  backend: ssh\n  ssh: {host: h, dir: /d, approval_id: a1}\n',
-      cloudflare:
-        BASE_YAML +
-        'storage:\n  backend: cloudflare\n  cloudflare: {account_id_env: KW_CF_ACCOUNT, bucket: b, worker_name: w, token_env: KW_CF_TOKEN, approval_id: a1}\n',
+      cloudflare: BASE_YAML + CLOUDFLARE_STORAGE,
     };
     const passed: string[] = [];
     for (const b of ['local', 'ssh', 'cloudflare']) {
