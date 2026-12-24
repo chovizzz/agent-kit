@@ -4,6 +4,9 @@ import type { Clock, FsPort } from '../ports/fs.js';
 import { FsExistsError } from '../ports/fs.js';
 import { canonicalJson, utf8 } from '../util/hash.js';
 
+/** 锁文件里的 nonce 文法:只许字母数字、下划线与连字符,1–64 个;回收时它会拼进同目录的文件名。 */
+const NONCE_RE = /^[A-Za-z0-9_-]{1,64}$/;
+
 export type LockOwner = { pid: number; host: string; nonce: string; ts: string };
 
 export type OwnedLockOptions = {
@@ -42,6 +45,8 @@ async function readOwner(fs: FsPort, path: string): Promise<LockOwner | null> {
       typeof j.pid === 'number' &&
       typeof j.host === 'string' &&
       typeof j.nonce === 'string' &&
+      // MUTATION-ANCHOR: M-LOCK-NONCE-GRAMMAR(nonce 会拼进 .stale-<nonce> 路径;含 / 或 . 的不认,fail-closed)
+      NONCE_RE.test(j.nonce) &&
       typeof j.ts === 'string'
     ) {
       return { pid: j.pid, host: j.host, nonce: j.nonce, ts: j.ts };
