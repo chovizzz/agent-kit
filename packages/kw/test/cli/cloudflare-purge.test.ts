@@ -225,6 +225,27 @@ describe('清除端到端(假 cloudflare)', () => {
     expect(f.bytes(B, 'revoked')).toBeUndefined();
   });
 
+  // MUTATION-ANCHOR(测试侧): M-OBJ-PURGE-KEY
+  it('不能原样删除的残留键(含空段)-> remote-purge 每次报 E_STORE_CORRUPT{key_shape} 不出终态,不删它;status 报 purge_incomplete', async () => {
+    const f = seeded({ files: 0, stray: 0 });
+    f.put(B, 'releases/r1//x', utf8('x'));
+    for (const now of [T0, T0 + HOUR]) {
+      const p = await purge(f, { now });
+      expect(p.r).toMatchObject({
+        ok: false,
+        code: 'E_STORE_CORRUPT',
+        detail: { reason: 'key_shape' },
+      });
+      expect(p.emitted).toEqual([]);
+    }
+    expect(f.keys(B)).toContain('releases/r1//x');
+    expect(f.seen.some((r) => r.method === 'DELETE' && r.path.includes('%2F%2F'))).toBe(false);
+    expect(f.seen.some((r) => r.method === 'DELETE' && r.path.includes('r1//'))).toBe(false);
+    const s = await status(f, { now: T0 + 2 * HOUR });
+    expect(s.r).toEqual({ ok: true, value: 7 });
+    expect(JSON.parse(s.out)).toMatchObject({ purge: 'purge_incomplete', residue: 1 });
+  });
+
   it('端口错误不回显:错误里没有令牌值、派生签名值、令牌标识、账号与主机', async () => {
     const f = seeded();
     f.faults = ['before'];
@@ -284,11 +305,40 @@ describe('status --remote(cloudflare)', () => {
     s = await status(f);
     expect(JSON.parse(s.out)).toEqual({ purge: 'unreachable' });
     f.tokenStatus = 'active';
+    // 核验通过、请求确实到了对象存储,但签名被拒
+    f.rejectSignatures = true;
+    const before = f.r2Requests();
+    s = await status(f);
+    expect(f.r2Requests()).toBeGreaterThan(before);
+    expect(s.r).toEqual({ ok: true, value: 7 });
+    expect(JSON.parse(s.out)).toEqual({ purge: 'unreachable' });
+    f.rejectSignatures = false;
     // 对象存储断连
     f.faults = ['before'];
     s = await status(f);
     expect(s.r).toEqual({ ok: true, value: 7 });
     expect(JSON.parse(s.out)).toEqual({ purge: 'unreachable' });
+  });
+
+  // MUTATION-ANCHOR(测试侧): M-OBJ-LIST-CLOSED
+  it('列举应答截断(含 IsTruncated=false、少了键、根元素不闭合)-> 清除不删、不报清净;status 报 unreachable', async () => {
+    const f = seeded();
+    await purge(f, { writersStopped: false });
+    const residue = actual(f);
+    f.truncatedLists = true;
+    const p = await purge(f, { now: T0 + HOUR });
+    expect(p.r).toMatchObject({
+      ok: false,
+      code: 'E_BACKEND_IO',
+      detail: { reason: 'list_shape' },
+    });
+    expect(p.emitted).toEqual([]);
+    expect(f.seen.filter((r) => r.method === 'DELETE')).toEqual([]);
+    const s = await status(f);
+    expect(s.r).toEqual({ ok: true, value: 7 });
+    expect(JSON.parse(s.out)).toEqual({ purge: 'unreachable' });
+    f.truncatedLists = false;
+    expect(actual(f)).toEqual(residue);
   });
 });
 

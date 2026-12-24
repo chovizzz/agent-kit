@@ -34,7 +34,9 @@ import { canonicalJson, sha256Hex, utf8 } from '../../src/util/hash.js';
 import { sanitizeUnexpected } from '../object/primitives.js';
 import {
   ObjectRealCleanupError,
+  confirmCleanup,
   hookError,
+  inflightTracker,
   prefixedStore,
   readObjectRealEnv,
   runNamespace,
@@ -48,6 +50,9 @@ const env = readObjectRealEnv(process.env);
 const DAY_MS = 24 * 60 * 60 * 1000;
 const HOOK_TIMEOUT_MS = 600_000;
 const CLEANUP_DEADLINE_MS = 540_000;
+/** 有结局不确定的写时,清理的复查轮数与间隔(与 `primitives.test.ts` 同口径)。 */
+const CLEANUP_RECHECKS = 3;
+const CLEANUP_WAIT_MS = 20_000;
 const clock = { now: () => new Date() };
 
 if (env.kind === 'off') {
@@ -60,6 +65,10 @@ if (env.kind === 'off') {
   const ns = runNamespace(new Date(), randomBytes(4).toString('hex'));
   const buckets = [cfg.bucket, cfg.authBucket];
   let requests = 0;
+  /** 用例发出的写(PUT / DELETE)里结局不确定的个数(抛错、409、5xx):清理据此复查。 */
+  let uncertain = 0;
+  /** 用例侧的在途登记:清理前先封口(之后零发送即拒)再等已发出的收敛,超时用例的迟到调用不会与清扫交错。 */
+  const inflight = inflightTracker();
   /** 每个用例之间的中断开关:剩几次 DELETE 之后零发送拒(模拟进程在删除中途退出)。 */
   let cutAfterDeletes = Infinity;
   const counted =
@@ -70,9 +79,23 @@ if (env.kind === 'off') {
       requests++;
       return s(req);
     };
+  const tracked =
+    (s: PurgeHttpSend): PurgeHttpSend =>
+    (req) =>
+      inflight.track(async () => {
+        const write = req.method !== 'GET';
+        try {
+          const r = await s(req);
+          if (write && (r.status === 409 || r.status >= 500)) uncertain++;
+          return r;
+        } catch (e) {
+          if (write) uncertain++;
+          throw e;
+        }
+      });
   const purgeSend = createHttpsPurgeSend();
-  const runSend = counted(
-    nsGuard(purgeSend, { origin: cfg.origin, buckets, scope: { kind: 'run', ns } }),
+  const runSend = tracked(
+    counted(nsGuard(purgeSend, { origin: cfg.origin, buckets, scope: { kind: 'run', ns } })),
   );
   const sweepSend = counted(
     nsGuard(purgeSend, { origin: cfg.origin, buckets, scope: { kind: 'any-run' } }),
@@ -94,7 +117,7 @@ if (env.kind === 'off') {
   const views = prefixedPurgeStores(raw, ns);
   const w = realWorld(cfg);
   /** 发布者视图(版本桶,`<ns>v/`):种子与迟到写用发布者凭证。 */
-  const publisher = prefixedStore(w.publisherVersions(), `${ns}v/`);
+  const publisher = inflight.wrap(prefixedStore(w.publisherVersions(), `${ns}v/`));
   const want: InitWant = {
     project: 'demo',
     corpusClass: 'fixture',
@@ -136,9 +159,11 @@ if (env.kind === 'off') {
     const pair = Object.values(await credential()) as string[];
     return [...cfg.secrets, admin, sha256Hex(utf8(admin)), ...pair];
   };
-  const noEcho = async (x: unknown): Promise<void> => {
+  /** 只向断言传布尔值:失败报告里不出现任何一个值。`extra` 是用例自己造出的敏感值。 */
+  const noEcho = async (x: unknown, extra: readonly string[] = []): Promise<void> => {
     const text = [JSON.stringify(x), String((x as { message?: unknown })?.message)].join('\n');
-    for (const v of await secretsOf()) expect(text.includes(v)).toBe(false);
+    const leaked = [...(await secretsOf()), ...extra].filter((v) => text.includes(v)).length;
+    expect(leaked).toBe(0);
   };
 
   async function runPurgeCmd(writersStopped: boolean, now = new Date()) {
@@ -219,9 +244,22 @@ if (env.kind === 'off') {
   afterAll(
     hookSafe('run', async (signal) => {
       cutAfterDeletes = Infinity;
-      const r = await sweep(ns, signal);
-      console.log(`PURGE-CLEANUP ns=${ns} found=${r.found} left=${r.left} requests=${requests}`);
-      if (r.left > 0) throw new ObjectRealCleanupError('run', r.left);
+      // 先封口再等用例侧在途请求收敛,然后清扫;有结局不确定的写(本用例的与发布者的)时有界复查
+      inflight.close();
+      await inflight.drain();
+      const pending = (): number => uncertain + w.uncertainWrites();
+      const v = await confirmCleanup({
+        sweep: () => sweep(ns, signal),
+        uncertainWrites: pending,
+        rechecks: CLEANUP_RECHECKS,
+        waitMs: CLEANUP_WAIT_MS,
+        sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+        signal,
+      });
+      console.log(
+        `PURGE-CLEANUP ${v.status} ns=${ns} uncertain_writes=${pending()} rechecks=${v.rechecks} late_found=${v.lateFound} left=${v.left} requests=${requests}`,
+      );
+      if (v.left > 0) throw new ObjectRealCleanupError('run', v.left);
     }),
     HOOK_TIMEOUT_MS,
   );
@@ -230,11 +268,12 @@ if (env.kind === 'off') {
     let first: Uint8Array | undefined;
 
     it('派生:端点只由账号推出;管理凭证经真平台核验派生出 32 / 64 位小写十六进制的一对', async () => {
-      expect(r2OriginOf(cfg.account)).toBe(cfg.origin);
+      // 只向断言传布尔值:端点含账号,派生值可直接签名,失败报告里都不能出现
+      expect(r2OriginOf(cfg.account) === cfg.origin).toBe(true);
       const pair: S3Pair = await credential();
       const [id, value] = Object.values(pair) as [string, string];
       expect(/^[0-9a-f]{32}$/.test(id)).toBe(true);
-      expect(value).toBe(sha256Hex(utf8(admin)));
+      expect(value === sha256Hex(utf8(admin))).toBe(true);
       step('derive');
     });
 
@@ -297,7 +336,7 @@ if (env.kind === 'off') {
       step('pending');
     });
 
-    it('撤销后发布者与 pull 的命名空间核对拒:E_REMOTE_REVOKED', async () => {
+    it('撤销后共用的命名空间核对(checkInit,发布与 pull 都经它)读回真 R2 上的撤销记录即拒:E_REMOTE_REVOKED', async () => {
       let code: unknown;
       try {
         await checkInit(await createObjectInitReader(publisher).readInit(), want);
@@ -374,8 +413,8 @@ if (env.kind === 'off') {
       } catch (e) {
         readErr = e;
       }
+      await noEcho(readErr, [badValue]);
       expect(readErr).toMatchObject({ code: 'E_BACKEND_IO', detail: { reason: 'auth' } });
-      await noEcho(readErr);
       const s = await statusCmd({ v: bad });
       expect(s).toEqual({ code: 7, out: { purge: 'unreachable' } });
       step('unreachable');

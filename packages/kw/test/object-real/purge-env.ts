@@ -5,7 +5,7 @@
  * 管理凭证(平台 API 令牌)派生出的 S3 凭证是**整账户** R2 读写(测试账号与别的桶同一账户),所以本用例的发送端在
  * `env.ts` 的两桶闸之外再包一层命名空间闸:
  *  - 对象请求(GET / PUT / DELETE)的键须在本次运行命名空间 `ns` 之下,且能原样删除(没有空段与 `.` / `..` 段);
- *  - 列举只许 GET `list-type=2`,前缀在 `ns` 之下;
+ *  - 列举只许 GET `list-type=2`,前缀在 `ns` 之下,查询参数只认列举客户端生成的三个(解码失败同样拒);
  *  - 清扫用的那一份闸(`scope: 'any-run'`)放宽到「任一运行命名空间之下」,列举前缀另认 `itest/` 与运行命名空间本身;
  *  - 平台 API 只许 GET 两个令牌核验路径。
  * 不合即零发送拒(`E_INTERNAL{object_real_guard}`)。开关为 1 时管理凭证必填,缺失或形状不合 -> 加载即抛,只列变量名。
@@ -31,15 +31,23 @@ export function readAdminValue(env: Readonly<Record<string, string | undefined>>
   return v;
 }
 
-/** 列举请求的查询参数(解码后);不是列举 -> null。 */
+/** 列举客户端(`object/s3.ts`)实际生成的查询参数;别的参数一律不放行。 */
+const LIST_PARAMS: ReadonlySet<string> = new Set(['list-type', 'prefix', 'continuation-token']);
+
+/** 列举请求的查询参数(解码后);不是列举、有别的参数、重复或解码失败 -> null。 */
 function listQuery(qs: string): Map<string, string> | null {
   if (qs === '') return null;
   const q = new Map<string, string>();
-  for (const kv of qs.split('&')) {
-    const i = kv.indexOf('=');
-    const k = decodeURIComponent(i < 0 ? kv : kv.slice(0, i));
-    if (q.has(k)) return null;
-    q.set(k, decodeURIComponent(i < 0 ? '' : kv.slice(i + 1)));
+  try {
+    for (const kv of qs.split('&')) {
+      const i = kv.indexOf('=');
+      const k = decodeURIComponent(i < 0 ? kv : kv.slice(0, i));
+      // MUTATION-ANCHOR: M-OREAL-PURGE-LIST-PARAMS
+      if (q.has(k) || !LIST_PARAMS.has(k)) return null;
+      q.set(k, decodeURIComponent(i < 0 ? '' : kv.slice(i + 1)));
+    }
+  } catch {
+    return null;
   }
   return q;
 }

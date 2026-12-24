@@ -109,6 +109,11 @@ describe('命名空间闸(run)', () => {
       req('DELETE', `/${B}?list-type=2&prefix=${encodeURIComponent(NS)}`),
       req('GET', '/'),
       req('GET', `/${B}/%E0%A4%A`),
+      // 列举客户端不生成的参数(哪怕前缀在命名空间里)与解码失败的查询
+      req('GET', `/${B}?delimiter=%2F&list-type=2&prefix=${encodeURIComponent(NS)}`),
+      req('GET', `/${B}?list-type=2&max-keys=1000&prefix=${encodeURIComponent(NS)}`),
+      req('GET', `/${B}?list-type=2&prefix=${encodeURIComponent(NS)}%E0%A4%A`),
+      req('GET', `/${B}?list-type=2&%E0%A4%A=1&prefix=${encodeURIComponent(NS)}`),
     ];
     for (const r of bad)
       expect(await outcome(e.send(r)), `${r.method} ${r.origin} ${r.path}`).toEqual({

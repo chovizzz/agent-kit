@@ -47,6 +47,10 @@ export class S3HttpFake {
   verifyOn: ReadonlySet<'account' | 'user'> = new Set(['account']);
   /** 核验应答的令牌状态。 */
   tokenStatus = 'active';
+  /** 对象存储的签名一律判不符(核验接口照常):模拟平台换了签名值。 */
+  rejectSignatures = false;
+  /** 列举应答只回到 `IsTruncated=false` 为止、不带键、根元素不闭合(截断的一页)。 */
+  truncatedLists = false;
   private version = 0;
 
   constructor(
@@ -131,7 +135,7 @@ export class S3HttpFake {
   }
 
   private s3(req: PurgeHttpRequest): HttpResponse {
-    if (!this.signed(req)) return s3err(403, 'SignatureDoesNotMatch');
+    if (this.rejectSignatures || !this.signed(req)) return s3err(403, 'SignatureDoesNotMatch');
     const [path, qs = ''] = req.path.split('?') as [string, string?];
     const m = /^\/([^/]+)(?:\/(.*))?$/.exec(path);
     if (m === null) return s3err(400, 'InvalidRequest');
@@ -143,6 +147,8 @@ export class S3HttpFake {
       const q = new Map(
         qs.split('&').map((kv) => kv.split('=').map(decodeURIComponent) as [string, string]),
       );
+      if (this.truncatedLists)
+        return reply(200, '<ListBucketResult><IsTruncated>false</IsTruncated>');
       const prefix = q.get('prefix') ?? '';
       const all = [...b.keys()].filter((k) => k.startsWith(prefix)).sort();
       const from = Number(q.get('continuation-token') ?? '0');
