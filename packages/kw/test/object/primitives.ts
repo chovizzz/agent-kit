@@ -1,0 +1,778 @@
+/**
+ * KW6 §20.6 对象原语 P1–P5 与权限矩阵拒绝项:**单一来源**的用例文件。各 harness 只提供「一个空命名空间」与
+ * (object-real)同一命名空间在别的凭证下的视图;判定全部由真平台(或按 §20.6 实现的内存原语)作出,harness 不得
+ * 模拟结果、跳过或改写用例。适用矩阵与检查点在独立冻结文件 `primitives.frozen.ts`。
+ *
+ * 断言只比较投影后的纯数据(code / reason / fact / 字节),不把原始错误对象交给断言库:断言失败时打印的差异里
+ * 不会带出错误里可能夹带的凭证值;凭证不回显另由 `no_echo` 检查点按布尔判定。
+ */
+import { describe, expect, it } from 'vitest';
+import type { ObjectStore, ObjectWrite } from '../../src/object/port.js';
+import { probeConditionalWrite } from '../../src/object/publish-target.js';
+import { utf8 } from '../../src/util/hash.js';
+import {
+  P3_PAGED_KEYS,
+  P3_PAGED_MAX_UNKNOWN,
+  P4_ROUNDS,
+  P4_WRITERS,
+  PRIM_FROZEN,
+} from './primitives.frozen.js';
+import type { PrimCase, PrimHarnessName } from './primitives.frozen.js';
+
+/** 平台应答的投影:状态码与白名单内的服务端错误码(认不出的记 `other`,无错误码 `-`,不带原文)。 */
+export type PlatformAnswer = { readonly status: number; readonly code: string };
+/** 删除请求的应答。 */
+export type DeleteAnswer = PlatformAnswer;
+
+/** 只有真平台能判的视图(都落在同一个命名空间上)。 */
+export type RealViews = {
+  /** 发布者的访问标识配错误的签名值 / 不存在的访问标识。 */
+  badValue: ObjectStore;
+  badId: ObjectStore;
+  /** 发布者凭证,发送时限 1 毫秒。 */
+  tight: ObjectStore;
+  /** 查询端凭证,版本桶。 */
+  readerVersions: ObjectStore;
+  /** 授权桶上的同名命名空间:发布者凭证 / 查询端凭证。 */
+  publisherAuth: ObjectStore;
+  readerAuth: ObjectStore;
+  /** 查询端凭证签名的删除请求(版本桶,命名空间内的键)。 */
+  readerDelete(key: string): Promise<DeleteAnswer>;
+  /** 只拉取成员的凭证:版本桶 / 授权桶。 */
+  pullVersions: ObjectStore;
+  pullAuth: ObjectStore;
+  /** 只拉取成员凭证签名的删除请求(版本桶,命名空间内的键)。 */
+  pullDelete(key: string): Promise<DeleteAnswer>;
+  /** 只拉取成员凭证签名的删除请求(授权桶,命名空间内的键)。 */
+  pullAuthDelete(key: string): Promise<DeleteAnswer>;
+  /** 不得出现在任何错误文本里的值(凭证、账号标识、端点主机)。 */
+  secrets: readonly string[];
+  /** 取走经该视图最近一次收到的平台应答(取后清空);没有应答(传输失败 / 未发出)-> undefined。 */
+  takeAnswer(view: ObjectStore): PlatformAnswer | undefined;
+};
+
+export type Space = {
+  /** 版本桶上的一个空命名空间,发布者凭证。 */
+  store: ObjectStore;
+  real?: RealViews;
+};
+
+export type PrimHarness = {
+  name: PrimHarnessName;
+  /** 单条用例超时;缺省 120_000。 */
+  timeoutMs?: number;
+  space(): Promise<Space>;
+};
+
+/** 逐字节相等(不经解码:不同的非法 UTF-8 序列解码后都是替换字符)。 */
+export function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.byteLength !== b.byteLength) return false;
+  for (let i = 0; i < a.byteLength; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
+type Settled = { ok: boolean; code?: string; reason?: string; raw: unknown };
+function settledFields(e: unknown): { code?: string; reason?: string } {
+  const x = (e ?? {}) as { code?: unknown; detail?: { reason?: unknown } };
+  return {
+    ...(typeof x.code === 'string' ? { code: x.code } : {}),
+    ...(typeof x.detail?.reason === 'string' ? { reason: x.detail.reason } : {}),
+  };
+}
+async function settle(p: Promise<unknown>): Promise<Settled> {
+  try {
+    await p;
+    return { ok: true, raw: undefined };
+  } catch (e) {
+    return { ok: false, ...settledFields(e), raw: e };
+  }
+}
+/**
+ * 交给断言库的投影只含封闭枚举:认不出的 code / reason 一律变成 `<other>`,断言失败时打印的差异里不会出现
+ * 被拼进错误的任意字符串(包括凭证)。
+ */
+const CODES: ReadonlySet<string> = new Set([
+  'E_BACKEND_IO',
+  'E_BACKEND_CREDENTIAL',
+  'E_BACKEND_CAPABILITY',
+  'E_CONFIG',
+  'E_INTERNAL',
+]);
+const REASONS: ReadonlySet<string> = new Set([
+  'auth',
+  'timeout',
+  'throttled',
+  'network',
+  'no_bucket',
+  'http',
+  'no_etag',
+  'list_shape',
+  'object_key',
+  'object_real_guard',
+]);
+const enumOf = (v: string | undefined, known: ReadonlySet<string>): string | undefined =>
+  v === undefined ? undefined : known.has(v) ? v : '<other>';
+// MUTATION-ANCHOR: M-PRIM-SHAPE-ENUM
+const shape = (s: Settled) => ({
+  ok: s.ok,
+  code: enumOf(s.code, CODES),
+  reason: enumOf(s.reason, REASONS),
+});
+const AUTH = { ok: false, code: 'E_BACKEND_IO', reason: 'auth' };
+
+/**
+ * 拒绝原因(实测 12-24):角色无权 = 403 `AccessDenied`;签名值错 = 403 `SignatureDoesNotMatch`;两者在生产分类里都是
+ * `auth`,但权限矩阵只认前者——签错的请求说明不了角色没有这项权限。
+ */
+export const NO_PERMISSION: PlatformAnswer = { status: 403, code: 'AccessDenied' };
+export const BAD_SIGNATURE: PlatformAnswer = { status: 403, code: 'SignatureDoesNotMatch' };
+/** 不存在的(等长)访问标识:平台的具体拒绝码未经实测钉死,只认鉴权类拒绝;参数错误(400)不算。 */
+const UNKNOWN_ID_CODES: ReadonlySet<string> = new Set([
+  'InvalidAccessKeyId',
+  'AccessDenied',
+  'Unauthorized',
+  'SignatureDoesNotMatch',
+]);
+export type AnswerCheck = (a: PlatformAnswer | undefined) => void;
+export const answerIs =
+  (want: PlatformAnswer): AnswerCheck =>
+  (a) =>
+    expect(a, '平台应答').toEqual(want);
+const unknownIdAnswer: AnswerCheck = (a) => {
+  expect(a, '平台应答').toBeDefined();
+  expect([401, 403], '平台应答状态').toContain(a!.status);
+  expect(UNKNOWN_ID_CODES.has(a!.code), `平台应答错误码 ${a!.code}`).toBe(true);
+};
+
+/**
+ * 被拒的操作:必须是抛出的鉴权失败(不是「前置条件失败」结果值或「已生效」),且平台给的拒绝原因符合 `want`。
+ * 逐个调用(`op` 是函数):不会有同时在途的另一个拒绝变成未处理。
+ */
+export async function denied(
+  r: Pick<RealViews, 'takeAnswer'>,
+  view: ObjectStore,
+  op: () => Promise<unknown>,
+  want: AnswerCheck,
+): Promise<Settled> {
+  r.takeAnswer(view);
+  const s = await settle(op());
+  expect(shape(s)).toEqual(AUTH);
+  // MUTATION-ANCHOR: M-PRIM-DENY-REASON
+  want(r.takeAnswer(view));
+  return s;
+}
+
+/**
+ * 错误的全部可见文本(含 `cause` 链,至多 5 层;`cause` 默认不可枚举,JSON 序列化看不到它)。`complete` 为 false:
+ * 有字段转不成文本(循环引用、取值抛错等),看不全就不能断言没带出配置值。
+ */
+export function inspectError(e: unknown): { text: string; complete: boolean } {
+  const parts: string[] = [];
+  let complete = true;
+  const add = (f: () => string | undefined): void => {
+    try {
+      parts.push(f() ?? '');
+    } catch {
+      complete = false;
+    }
+  };
+  // 广度遍历 `cause` 与聚合错误的 `errors`(两者都不可枚举,字符串与 JSON 都看不到),至多 5 层、32 个
+  const seen = new Set<unknown>();
+  let level: unknown[] = [e];
+  for (let depth = 0; depth < 5 && level.length > 0; depth++) {
+    const next: unknown[] = [];
+    for (const cur of level) {
+      if (cur === undefined || cur === null || seen.has(cur)) continue;
+      if (seen.size >= 32) {
+        complete = false;
+        continue;
+      }
+      seen.add(cur);
+      const x = cur as { stack?: unknown; detail?: unknown; cause?: unknown; errors?: unknown };
+      add(() => String(cur));
+      add(() => String(x.stack ?? ''));
+      add(() => JSON.stringify(cur));
+      add(() => JSON.stringify(x.detail));
+      if (typeof cur !== 'object' && typeof cur !== 'function') continue;
+      try {
+        next.push(x.cause);
+        if (x.errors !== undefined) {
+          if (!Array.isArray(x.errors)) complete = false;
+          else next.push(...(x.errors as unknown[]));
+        }
+      } catch {
+        complete = false;
+      }
+    }
+    level = next;
+  }
+  // 比上限还深:没看到的那几层可能带值,不算看全
+  if (level.some((v) => v !== undefined && v !== null && !seen.has(v))) complete = false;
+  return { text: parts.join('\n'), complete };
+}
+
+export const errorText = (e: unknown): string => inspectError(e).text;
+
+/**
+ * 错误的全部可见文本里不含任一配置值(只报布尔,不打印值)。看不全的错误按失败处理(fail-closed)。
+ */
+export function expectNoEcho(
+  errors: readonly { raw: unknown }[],
+  secrets: readonly string[],
+): void {
+  expect(errors.length).toBeGreaterThan(0);
+  expect(secrets.length).toBeGreaterThan(0);
+  for (const s of errors) {
+    const seen = inspectError(s.raw);
+    // MUTATION-ANCHOR: M-PRIM-NOECHO-COMPLETE
+    expect(seen.complete, '错误有字段转不成文本,无法核对不回显').toBe(true);
+    const leaked = secrets.filter((v) => v !== '' && seen.text.includes(v)).length;
+    expect(leaked, '错误文本带出了配置值(值不打印)').toBe(0);
+  }
+}
+
+/**
+ * 本套件断言失败抛出的错误类(由一次必败的断言取到;取不到则为空,断言失败也一律脱敏)。只认这个类本身,
+ * 不按名字认:被测代码或依赖抛出的同名错误不放行。
+ */
+const ASSERTION_CLASSES: ReadonlySet<unknown> = new Set(
+  [() => expect(0).toBe(1), () => expect({ a: 0 }).toEqual({ a: 1 })].flatMap((f) => {
+    try {
+      f();
+    } catch (e) {
+      return e instanceof Error ? [e.constructor] : [];
+    }
+    return [];
+  }),
+);
+/** `e` 是不是本套件断言库抛出的断言失败(按类,不按名字)。 */
+export const isSuiteAssertion = (e: unknown): boolean =>
+  e instanceof Error && ASSERTION_CLASSES.has(Object.getPrototypeOf(e)?.constructor);
+
+/**
+ * 用例体里意外抛出的非断言错误换成只含封闭枚举的错误再交给测试框架:原错误(及其 `cause`)不进报告。
+ * 断言失败原样上抛(断言只比较投影后的纯数据)。
+ */
+export function sanitizeUnexpected(e: unknown, abortReason?: unknown): unknown {
+  // 用例超时的中止只认本用例信号的原因对象本身(不按名字认)
+  if (abortReason !== undefined && e === abortReason) return e;
+  // 断言失败原样上抛:断言只比较投影后的纯数据与布尔值。只认断言库的类本身,同名的别的错误照样脱敏
+  // MUTATION-ANCHOR: M-PRIM-SANITIZE-CLASS
+  if (isSuiteAssertion(e)) return e;
+  const s = shape({ ok: false, ...settledFields(e), raw: undefined });
+  return new Error(`unexpected error: code=${s.code ?? '-'} reason=${s.reason ?? '-'}`);
+}
+
+/**
+ * 有界并发执行。首个失败后停止派发,并等已派发的全部收敛再抛出:用例失败时不会有迟到的写与清理并发。
+ */
+export async function pool<T>(
+  n: number,
+  jobs: ReadonlyArray<() => Promise<T>>,
+  signal?: AbortSignal,
+): Promise<T[]> {
+  const out = new Array<T>(jobs.length);
+  const failures: unknown[] = [];
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(n, jobs.length) }, async () => {
+      // 用例超时(signal 中止)后不再领取新任务
+      while (failures.length === 0 && signal?.aborted !== true && next < jobs.length) {
+        const i = next++;
+        try {
+          out[i] = await (jobs[i] as () => Promise<T>)();
+        } catch (e) {
+          failures.push(e);
+        }
+      }
+    }),
+  );
+  if (failures.length > 0) throw failures[0];
+  signal?.throwIfAborted();
+  return out;
+}
+
+/** 同时发出的一批请求:全部收敛后才返回或抛出(不留在途请求)。 */
+async function settledAll<T>(ps: ReadonlyArray<Promise<T>>): Promise<T[]> {
+  const rs = await Promise.allSettled(ps);
+  const bad = rs.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+  if (bad !== undefined) throw bad.reason;
+  return rs.map((r) => (r as PromiseFulfilledResult<T>).value);
+}
+
+const sorted = (xs: readonly string[]): string[] => [...xs].sort();
+/**
+ * 交给断言库的只有投影:写结果投影成封闭枚举(多出任何字段也算 `<other>`),对象内容与键集合只给比较结果的布尔。
+ * 后端回归时把签名头或错误正文塞进返回值,失败报告里也不会出现它们。
+ */
+const WRITE_FACTS: ReadonlySet<string> = new Set(['applied', 'precondition_failed', 'unknown']);
+export function factOf(w: unknown): string {
+  if (typeof w !== 'object' || w === null) return '<other>';
+  const keys = Object.keys(w);
+  const f = (w as { fact?: unknown }).fact;
+  return keys.length === 1 && typeof f === 'string' && WRITE_FACTS.has(f) ? f : '<other>';
+}
+/** 读到的对象存在且字节等于 `want` 的 UTF-8 编码。 */
+export const bytesAre = (v: { bytes: Uint8Array } | null, want: string): boolean =>
+  v !== null && sameBytes(v.bytes, utf8(want));
+/** 两个键集合相同(不计顺序、不许重复)。 */
+export function sameKeys(got: readonly string[], want: readonly string[]): boolean {
+  const a = sorted(got);
+  const b = sorted(want);
+  return a.length === b.length && a.every((k, i) => k === b[i]);
+}
+/** 对象不应存在:只断言布尔(失败时不把读到的字节与标签交给断言库)。 */
+async function expectAbsent(p: Promise<unknown>, what: string): Promise<void> {
+  expect((await p) === null, `${what}: 对象不应存在`).toBe(true);
+}
+/** 列举应为空:只断言个数(失败时不打印键)。 */
+async function expectEmptyList(p: Promise<readonly string[]>, what: string): Promise<void> {
+  expect((await p).length, `${what}: 列举应为空`).toBe(0);
+}
+
+export type Ctx = { space(): Promise<Space>; checked(name: string): void; signal: AbortSignal };
+export type Body = (c: Ctx) => Promise<void>;
+/** 每个 ID 的完成记录。 */
+export type LedgerEntry = { done: number; checks: Set<string> };
+
+/**
+ * 跑一个用例体:意外错误脱敏后上抛(不记完成);超时后才跑完的不算完成;只有正常跑完才记一次完成。
+ */
+export async function runCase(body: Body, ctx: Ctx, entry: LedgerEntry): Promise<void> {
+  const { signal } = ctx;
+  try {
+    await body(ctx);
+  } catch (err) {
+    // MUTATION-ANCHOR: M-PRIM-SANITIZE
+    throw sanitizeUnexpected(err, signal.reason);
+  }
+  signal.throwIfAborted(); // 超时后才跑完的用例体不算完成
+  entry.done++; // 只在最后一个业务断言之后记
+}
+
+/** NO-SKIP 元测的判定:登记的 ID 集合等于适用集合,每个恰完成一次,检查点与冻结表一致。 */
+export function checkLedger(
+  applicable: readonly string[],
+  ledger: ReadonlyMap<string, LedgerEntry>,
+  frozen: Readonly<Record<string, PrimCase>> = PRIM_FROZEN,
+): void {
+  expect(applicable.length).toBeGreaterThan(0);
+  expect([...ledger.keys()].sort()).toEqual([...applicable].sort());
+  for (const id of applicable) {
+    const e = ledger.get(id)!;
+    // MUTATION-ANCHOR: M-PRIM-NO-SKIP
+    expect(e.done, id).toBe(1);
+    expect([...e.checks].sort(), id).toEqual([...(frozen[id]?.checks ?? [])].sort());
+  }
+}
+
+/**
+ * P4 一轮竞态的判定(§20.6;Q2 口径,12-24 定):每个写者的结局都在封闭枚举内(`applied` / `precondition_failed` /
+ * `unknown`),`applied` 至多一个。有一个时落盘字节须逐字节等于它的;一个都没有时按重读判定:对象须在,且落盘字节
+ * 恰等于某一个 `unknown` 写者的(写者内容两两不同,故「恰好一个写者的内容落盘」)。返回本轮 `unknown` 个数。
+ */
+export function judgeRace(
+  results: readonly ObjectWrite[],
+  landed: Uint8Array | null,
+  bytesOf: (writer: number) => Uint8Array,
+  label: string,
+): number {
+  const FACTS: ReadonlySet<string> = new Set(['applied', 'precondition_failed', 'unknown']);
+  // MUTATION-ANCHOR: M-PRIM-P4-OUTCOMES
+  expect(
+    results.map((r) => (FACTS.has(r.fact) ? r.fact : '<other>')).filter((f) => f === '<other>'),
+    `${label}: 结局须在封闭枚举内`,
+  ).toEqual([]);
+  const idx = (fact: string): number[] => results.flatMap((r, i) => (r.fact === fact ? [i] : []));
+  const winners = idx('applied');
+  const unknown = idx('unknown');
+  expect(winners.length, `${label}: applied 至多一个`).toBeLessThanOrEqual(1);
+  expect(landed !== null, `${label}: 竞态后对象须在`).toBe(true);
+  if (winners.length === 1) {
+    expect(sameBytes(landed!, bytesOf(winners[0]!)), `${label}: 落盘字节是赢家的`).toBe(true);
+  } else {
+    // MUTATION-ANCHOR: M-PRIM-P4-REREAD
+    expect(
+      unknown.filter((i) => sameBytes(landed!, bytesOf(i))).length,
+      `${label}: 无 applied 时落盘字节须恰是某个 unknown 写者的`,
+    ).toBe(1);
+  }
+  return unknown.length;
+}
+
+function realOf(s: Space): RealViews {
+  expect(s.real, 'object-real 必须提供真平台视图').toBeDefined();
+  return s.real as RealViews;
+}
+
+/**
+ * 结局为 `unknown` 的新键创建,按 §20.6 的口径由重读判定:读到了就核字节;没读到就再做一次条件创建,直到读到
+ * 或尝试用尽(用尽即失败)。不把 `unknown` 当成已生效。
+ */
+export async function resolveUnknownCreate(
+  store: ObjectStore,
+  key: string,
+  bytes: Uint8Array,
+): Promise<void> {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const got = await store.get(key);
+    if (got !== null) {
+      // MUTATION-ANCHOR: M-PRIM-PAGED-UNKNOWN
+      expect(sameBytes(got.bytes, bytes), `${key}: 重读字节逐字节相等`).toBe(true);
+      return;
+    }
+    // 结局不论(applied / precondition_failed / unknown),下一轮重读为准
+    await store.createIfAbsent(key, bytes);
+  }
+  const last = await store.get(key);
+  expect(last !== null, `${key}: unknown 后三次重读与重建仍无对象`).toBe(true);
+  expect(sameBytes(last!.bytes, bytes), `${key}: 重读字节逐字节相等`).toBe(true);
+}
+
+/** 对版本桶只读的角色:读与列举放行,条件写、条件替换与删除都拒,对象不变。 */
+async function readOnlyVersionBucket(
+  c: Ctx,
+  s: Space,
+  r: RealViews,
+  view: ObjectStore,
+  del: (key: string) => Promise<DeleteAnswer>,
+): Promise<void> {
+  expect(factOf(await s.store.createIfAbsent('mx/v', utf8('orig')))).toBe('applied');
+  const orig = await s.store.get('mx/v');
+  const seen = await view.get('mx/v');
+  expect(bytesAre(seen, 'orig'), 'seen 内容').toBe(true);
+  c.checked('get_allowed');
+  expect(sameKeys(await view.list('mx/'), ['mx/v']), '列举键集合').toBe(true);
+  c.checked('list_allowed');
+  const errors: Settled[] = [];
+  const deny = answerIs(NO_PERMISSION);
+  errors.push(await denied(r, view, () => view.createIfAbsent('mx/new', utf8('evil')), deny));
+  c.checked('create_denied');
+  errors.push(
+    await denied(r, view, () => view.replaceIfMatch('mx/v', orig!.etag, utf8('evil')), deny),
+  );
+  c.checked('replace_denied');
+  expect(await del('mx/v')).toEqual(NO_PERMISSION);
+  c.checked('delete_denied');
+  const after = await s.store.get('mx/v');
+  expect(bytesAre(after, 'orig'), 'after 内容').toBe(true);
+  expect(after!.etag === orig!.etag, '标签未变(值不打印)').toBe(true);
+  await expectAbsent(s.store.get('mx/new'), 'mx/new');
+  c.checked('bytes_unchanged');
+  expectNoEcho(errors, r.secrets);
+  c.checked('no_echo');
+}
+
+/**
+ * 对授权桶无权的角色:读、列举、条件写都拒(鉴权失败),授权桶上什么也没写下(由查询端核对)。给了 `del` 时另核
+ * 条件替换与删除也拒(Q4,12-24 定):套件里没有能写授权桶的角色,替换只能对不存在的键带伪造标签发出——平台先判
+ * 权限,拒绝原因须是 403 `AccessDenied`,不是前置条件失败。
+ */
+async function noAccessAuthBucket(
+  c: Ctx,
+  r: RealViews,
+  view: ObjectStore,
+  del?: (key: string) => Promise<DeleteAnswer>,
+): Promise<void> {
+  const errors: Settled[] = [];
+  const deny = answerIs(NO_PERMISSION);
+  errors.push(await denied(r, view, () => view.get('mx/k'), deny));
+  c.checked('get_denied');
+  errors.push(await denied(r, view, () => view.list(''), deny));
+  c.checked('list_denied');
+  errors.push(await denied(r, view, () => view.createIfAbsent('mx/k', utf8('evil')), deny));
+  c.checked('create_denied');
+  if (del !== undefined) {
+    errors.push(
+      await denied(r, view, () => view.replaceIfMatch('mx/k', '"0"', utf8('evil')), deny),
+    );
+    c.checked('replace_denied');
+    expect(await del('mx/k')).toEqual(NO_PERMISSION);
+    c.checked('delete_denied');
+  }
+  await expectAbsent(r.readerAuth.get('mx/k'), 'auth mx/k');
+  await expectEmptyList(r.readerAuth.list(''), 'auth');
+  c.checked('nothing_written');
+  expectNoEcho(errors, r.secrets);
+  c.checked('no_echo');
+}
+
+export function describeObjectPrimitives(harness: PrimHarness): void {
+  const applicable = Object.entries(PRIM_FROZEN)
+    .filter(([, c]) => c.applies.includes(harness.name))
+    .map(([id]) => id);
+  const ledger = new Map<string, LedgerEntry>();
+  const bodies = new Map<string, Body>();
+  const prim = (id: string, body: Body): void => {
+    if (!applicable.includes(id)) return;
+    bodies.set(id, body);
+  };
+  const run = async (id: string, signal: AbortSignal): Promise<void> => {
+    const body = bodies.get(id);
+    expect(body, `${id} 没有登记用例体`).toBeDefined();
+    const e = ledger.get(id) ?? { done: 0, checks: new Set<string>() };
+    ledger.set(id, e);
+    await runCase(
+      body!,
+      { space: () => harness.space(), checked: (n) => void e.checks.add(n), signal },
+      e,
+    );
+  };
+
+  describe(`对象原语 P1–P5 与权限矩阵 [${harness.name}]`, { shuffle: false }, () => {
+    prim('P1', async (c) => {
+      const { store } = await c.space();
+      expect(factOf(await store.createIfAbsent('p1/k', utf8('one')))).toBe('applied');
+      c.checked('created');
+      expect(factOf(await store.createIfAbsent('p1/k', utf8('two')))).toBe('precondition_failed');
+      c.checked('second_refused');
+      const got = await store.get('p1/k');
+      expect(bytesAre(got, 'one'), 'got 内容').toBe(true);
+      c.checked('bytes_unchanged');
+      expect(factOf(await store.replaceIfMatch('p1/k', got!.etag, utf8('three')))).toBe('applied');
+      expect(factOf(await store.createIfAbsent('p1/k', utf8('four')))).toBe('precondition_failed');
+      const after = await store.get('p1/k');
+      expect(bytesAre(after, 'three'), 'after 内容').toBe(true);
+      c.checked('refused_after_replace');
+    });
+
+    prim('P2', async (c) => {
+      const { store } = await c.space();
+      expect(factOf(await store.createIfAbsent('p2/k', utf8('v1')))).toBe('applied');
+      const v1 = await store.get('p2/k');
+      expect(factOf(await store.replaceIfMatch('p2/k', v1!.etag, utf8('v2')))).toBe('applied');
+      c.checked('read_tag_applied');
+      // 读到 v1 之后对象已变:旧标签不再成立
+      expect(factOf(await store.replaceIfMatch('p2/k', v1!.etag, utf8('v3')))).toBe(
+        'precondition_failed',
+      );
+      c.checked('stale_tag_refused');
+      expect(factOf(await store.replaceIfMatch('p2/k', '"0"', utf8('v4')))).toBe(
+        'precondition_failed',
+      );
+      c.checked('forged_tag_refused');
+      const v2 = await store.get('p2/k');
+      expect(factOf(await store.replaceIfMatch('p2/absent', v2!.etag, utf8('x')))).toBe(
+        'precondition_failed',
+      );
+      await expectAbsent(store.get('p2/absent'), 'p2/absent');
+      c.checked('absent_refused');
+      expect(bytesAre(v2, 'v2'), 'v2 内容').toBe(true);
+      expect(v2!.etag !== v1!.etag, '标签已变(值不打印)').toBe(true);
+      c.checked('bytes_after');
+    });
+
+    prim('P3', async (c) => {
+      const { store } = await c.space();
+      expect(factOf(await store.createIfAbsent('p3/a', utf8('a1')))).toBe('applied');
+      const a = await store.get('p3/a');
+      expect(bytesAre(a, 'a1'), 'a 内容').toBe(true);
+      c.checked('get_after_create');
+      expect(sameKeys(await store.list('p3/'), ['p3/a']), '列举键集合').toBe(true);
+      c.checked('list_after_create');
+      expect(factOf(await store.replaceIfMatch('p3/a', a!.etag, utf8('a2')))).toBe('applied');
+      const a2 = await store.get('p3/a');
+      expect(bytesAre(a2, 'a2'), 'a2 内容').toBe(true);
+      c.checked('get_after_replace');
+      expect(factOf(await store.createIfAbsent('p3/b', utf8('b1')))).toBe('applied');
+      expect(factOf(await store.createIfAbsent('p3x', utf8('x')))).toBe('applied');
+      expect(sameKeys(await store.list('p3/'), ['p3/a', 'p3/b']), '列举键集合').toBe(true);
+      expect(sameKeys(await store.list('p3'), ['p3/a', 'p3/b', 'p3x']), '列举键集合').toBe(true);
+      await expectEmptyList(store.list('p3/none/'), 'p3/none/');
+      c.checked('list_exact_set');
+    });
+
+    prim('P3_PAGED', async (c) => {
+      const { store } = await c.space();
+      const keys = Array.from(
+        { length: P3_PAGED_KEYS },
+        (_, i) => `paged/k-${String(i).padStart(5, '0')}`,
+      );
+      const facts = await pool(
+        16,
+        keys.map((k) => () => store.createIfAbsent(k, utf8('x'))),
+        c.signal,
+      );
+      // 新键不可能已存在:前置条件失败一个都不许有
+      // 结局只许 applied / unknown(投影成封闭枚举再比,不回显原值)
+      const FACTS = new Set(['applied', 'unknown', 'precondition_failed']);
+      expect(
+        facts
+          .map((f) => (FACTS.has(f.fact) ? f.fact : '<other>'))
+          .filter((f) => f !== 'applied' && f !== 'unknown'),
+      ).toEqual([]);
+      const unknown = keys.filter((_, i) => facts[i]!.fact === 'unknown');
+      console.log(
+        `PRIM-STAT ${harness.name} P3_PAGED keys=${keys.length} unknown=${unknown.length}`,
+      );
+      expect(unknown.length, 'unknown 过多:不是偶发').toBeLessThanOrEqual(
+        P3_PAGED_MAX_UNKNOWN[harness.name],
+      );
+      for (const k of unknown) {
+        c.signal.throwIfAborted(); // 用例超时后不再发写
+        await resolveUnknownCreate(store, k, utf8('x'));
+      }
+      const listed = await store.list('paged/');
+      expect(listed.length).toBe(P3_PAGED_KEYS);
+      expect(sameKeys(listed, keys), '跨页列举键集合').toBe(true);
+      c.checked('list_paged');
+    });
+
+    prim('P4_CREATE', async (c) => {
+      const { store } = await c.space();
+      let unknown = 0;
+      for (let round = 0; round < P4_ROUNDS; round++) {
+        c.signal.throwIfAborted();
+        const key = `p4c/${round}`;
+        const results = await settledAll(
+          Array.from({ length: P4_WRITERS }, (_, i) =>
+            store.createIfAbsent(key, utf8(`writer-${i}`)),
+          ),
+        );
+        const got = await store.get(key);
+        unknown += judgeRace(
+          results,
+          got === null ? null : got.bytes,
+          (i) => utf8(`writer-${i}`),
+          `round ${round}`,
+        );
+        c.checked('create_one_winner');
+        c.checked('create_winner_bytes');
+      }
+      console.log(
+        `PRIM-STAT ${harness.name} P4_CREATE writers=${P4_WRITERS} rounds=${P4_ROUNDS} unknown=${unknown}`,
+      );
+    });
+
+    prim('P4_REPLACE', async (c) => {
+      const { store } = await c.space();
+      let unknown = 0;
+      for (let round = 0; round < P4_ROUNDS; round++) {
+        c.signal.throwIfAborted();
+        const key = `p4r/${round}`;
+        expect(factOf(await store.createIfAbsent(key, utf8('base')))).toBe('applied');
+        const base = await store.get(key);
+        const results = await settledAll(
+          Array.from({ length: P4_WRITERS }, (_, i) =>
+            store.replaceIfMatch(key, base!.etag, utf8(`writer-${i}`)),
+          ),
+        );
+        const got = await store.get(key);
+        unknown += judgeRace(
+          results,
+          got === null ? null : got.bytes,
+          (i) => utf8(`writer-${i}`),
+          `round ${round}`,
+        );
+        c.checked('replace_one_winner');
+        c.checked('replace_winner_bytes');
+      }
+      console.log(
+        `PRIM-STAT ${harness.name} P4_REPLACE writers=${P4_WRITERS} rounds=${P4_ROUNDS} unknown=${unknown}`,
+      );
+    });
+
+    prim('P5_AUTH', async (c) => {
+      const s = await c.space();
+      const r = realOf(s);
+      expect(factOf(await s.store.createIfAbsent('p5/k', utf8('good')))).toBe('applied');
+      const good = await s.store.get('p5/k');
+      const errors: Settled[] = [];
+      for (const [view, check, want] of [
+        [r.badValue, 'bad_value_auth', answerIs(BAD_SIGNATURE)],
+        [r.badId, 'bad_id_auth', unknownIdAnswer],
+      ] as const) {
+        // 逐个发出:同时发出时先到的拒绝之外,另一个可能成为未处理的拒绝
+        // 键已存在、标签正确的写:鉴权失败必须报鉴权,不能看成「前置条件失败」或「已生效」
+        for (const op of [
+          () => view.get('p5/k'),
+          () => view.list('p5/'),
+          () => view.createIfAbsent('p5/k', utf8('evil')),
+          () => view.replaceIfMatch('p5/k', good!.etag, utf8('evil')),
+          () => view.createIfAbsent('p5/new', utf8('evil')),
+        ])
+          errors.push(await denied(r, view, op, want));
+        c.checked(check);
+      }
+      const after = await s.store.get('p5/k');
+      expect(bytesAre(after, 'good'), 'after 内容').toBe(true);
+      expect(after!.etag === good!.etag, '标签未变(值不打印)').toBe(true);
+      await expectAbsent(s.store.get('p5/new'), 'p5/new');
+      c.checked('nothing_written');
+      expectNoEcho(errors, r.secrets);
+      c.checked('no_echo');
+    });
+
+    prim('P5_TIMEOUT', async (c) => {
+      const s = await c.space();
+      const r = realOf(s);
+      const read = await settle(r.tight.get('p5t/k'));
+      expect(shape(read)).toEqual({ ok: false, code: 'E_BACKEND_IO', reason: 'timeout' });
+      c.checked('read_timeout');
+      expect(factOf(await r.tight.createIfAbsent('p5t/k', utf8('x')))).toBe('unknown');
+      c.checked('write_unknown');
+      expectNoEcho([read], r.secrets);
+      c.checked('no_echo');
+    });
+
+    prim('PROBE', async (c) => {
+      const { store } = await c.space();
+      await probeConditionalWrite(store, `prim-${harness.name}`);
+      expect(
+        sameKeys(await store.list('probe/'), [`probe/prim-${harness.name}`]),
+        '列举键集合',
+      ).toBe(true);
+      c.checked('probe_passes');
+    });
+
+    prim('MX_PUBLISHER_AUTH_BUCKET', async (c) => {
+      const r = realOf(await c.space());
+      await noAccessAuthBucket(c, r, r.publisherAuth);
+    });
+
+    prim('MX_READER_VERSION_BUCKET', async (c) => {
+      const s = await c.space();
+      const r = realOf(s);
+      await readOnlyVersionBucket(c, s, r, r.readerVersions, r.readerDelete);
+    });
+
+    prim('MX_PULL_VERSION_BUCKET', async (c) => {
+      const s = await c.space();
+      const r = realOf(s);
+      await readOnlyVersionBucket(c, s, r, r.pullVersions, r.pullDelete);
+    });
+
+    prim('MX_PULL_AUTH_BUCKET', async (c) => {
+      const r = realOf(await c.space());
+      await noAccessAuthBucket(c, r, r.pullAuth, r.pullAuthDelete);
+    });
+
+    prim('MX_READER_AUTH_BUCKET', async (c) => {
+      const s = await c.space();
+      const r = realOf(s);
+      await expectAbsent(r.readerAuth.get('mx/a'), 'auth mx/a');
+      c.checked('get_allowed');
+      await expectEmptyList(r.readerAuth.list(''), 'auth');
+      c.checked('list_allowed');
+      const view = r.readerAuth;
+      const got = await denied(
+        r,
+        view,
+        () => view.createIfAbsent('mx/a', utf8('evil')),
+        answerIs(NO_PERMISSION),
+      );
+      c.checked('create_denied');
+      await expectAbsent(r.readerAuth.get('mx/a'), 'auth mx/a');
+      c.checked('nothing_written');
+      expectNoEcho([got], r.secrets);
+      c.checked('no_echo');
+    });
+
+    const timeout = harness.timeoutMs ?? 120_000;
+    for (const id of applicable) it(id, { timeout }, ({ signal }) => run(id, signal));
+
+    it('M-PRIM-NO-SKIP:每个适用 ID 恰完成一次,检查点齐全', () => {
+      checkLedger(applicable, ledger);
+    });
+  });
+}

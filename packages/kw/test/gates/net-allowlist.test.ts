@@ -233,3 +233,46 @@ describe('依赖闸:ssh 信任文件测试缝只在传输层与测试装配(KW6 
     expect(hits).toEqual(['remote/ssh-transport.ts']);
   });
 });
+
+describe('依赖闸:对象存储生产发送端的窄例外(KW6 6b3)', () => {
+  it('object/https-send.ts 可引 node:https(两种写法);引 https 的例外恰好是它与 http 传输', () => {
+    expect(bad('object/https-send.ts', "import https from 'node:https';")).toEqual([]);
+    expect(bad('object/https-send.ts', "import https from 'https';")).toEqual([]);
+    expect(
+      Object.keys(NET_ALLOW)
+        .filter((k) => NET_ALLOW[k]?.includes('https'))
+        .sort(),
+    ).toEqual(['adapters/http-transport.ts', 'object/https-send.ts']);
+  });
+  it('负例:同目录其他文件、子目录同名文件、其他目录引 https 仍红', () => {
+    for (const rel of [
+      'object/s3.ts',
+      'object/publish-target.ts',
+      'object/purge.ts',
+      'object/https-send2.ts',
+      'object/sub/https-send.ts',
+      'remote/orchestrate.ts',
+      'cli/compose.ts',
+    ])
+      expect(bad(rel, "import https from 'node:https';"), rel).toHaveLength(1);
+  });
+  it('负例(交叉):https-send.ts 引明文 http / net / tls / dns / http2 / dgram / child_process 仍红', () => {
+    for (const m of ['http', 'net', 'tls', 'dns', 'http2', 'dgram', 'child_process', 'vm'])
+      expect(bad('object/https-send.ts', `import x from 'node:${m}';`), m).toHaveLength(1);
+    expect(
+      bad('object/https-send.ts', "import type { IncomingMessage } from 'node:http';"),
+    ).toHaveLength(1);
+  });
+  it('netImportHits 只豁免它的 https', () => {
+    const f = (rel: string, text: string): { rel: string; text: string } => ({ rel, text });
+    expect(netImportHits([f('object/https-send.ts', "import https from 'node:https';")])).toEqual(
+      [],
+    );
+    expect(netImportHits([f('object/https-send.ts', "import http from 'node:http';")])).toEqual([
+      'object/https-send.ts: node:http',
+    ]);
+    expect(netImportHits([f('object/s3.ts', "import https from 'node:https';")])).toEqual([
+      'object/s3.ts: node:https',
+    ]);
+  });
+});
