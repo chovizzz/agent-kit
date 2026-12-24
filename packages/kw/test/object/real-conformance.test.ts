@@ -18,6 +18,10 @@ describe('M-CONF-IDS-SUBSET:子集须非空、无重复、都适用', () => {
     for (const ids of [[], ['CF01', 'CF01'], ['CF05a'], ['CF01', 'FM12']])
       expect(() => selectIds(all, ids), JSON.stringify(ids)).toThrow(/non-empty subset/);
   });
+  it('稀疏数组的空槽不当合法 ID(否则选出空集、元测拿空集核对)', () => {
+    expect(() => selectIds(all, Array<string>(1))).toThrow(/non-empty subset/);
+    expect(() => selectIds(all, ['CF01', , 'FM08'] as string[])).toThrow(/non-empty subset/);
+  });
   it('消息带 harness 名与不适用的 ID(便于定位)', () => {
     expect(() => selectIds(all, ['CF01', 'FM8'], 'object-real')).toThrow(
       /\[object-real\].*not applicable: FM8/,

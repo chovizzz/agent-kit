@@ -241,10 +241,14 @@ const BUILTIN_PROTOS: ReadonlySet<unknown> = new Set(
 );
 
 /**
- * 错误的全部可见文本与「是否看全」。对象图遍历(广度,至多 5 层、64 个对象):每个对象读全部自有属性(含不可枚举的
- * `message` / `stack` / `cause` / `errors` 与 symbol 键)、非内建原型上的取值器与数据、Map / Set 条目,二进制视图按字节
- * 解码成文本;另保留字符串化与 JSON 序列化。`complete` 为 false:有值转不成文本或读取抛错(循环引用使序列化失败、
- * 取值器抛错)、遇到 Proxy 或弱集合、超出上限仍有没看的——看不全就不能断言没带出配置值(fail-closed)。
+ * 错误的全部可见文本与「是否看全」,分两个阶段:
+ * 1. 只按属性描述符取数据(不执行被检查对象自己的任何代码):自有属性(含不可枚举的 `message` / `stack` / `cause` /
+ *    `errors` 与 symbol 键)、非内建原型上的数据、Map / Set 条目(内建方法按内部槽读)、二进制视图的字节(内建取值器),
+ *    从入口可达的整个数据子图当场记下(广度,至多 5 层、64 个对象)。
+ * 2. 再执行会跑对象自己代码的读取:取值器(自有的与非内建原型上的)、字符串化、JSON 序列化;取到的对象当场按第 1 步
+ *    整图记下,才执行下一个。任何取值器都来不及删改此前已可达的数据。
+ * `complete` 为 false:有读取抛错(循环引用使序列化失败、取值器抛错)、遇到 Proxy 或弱集合、超出上限仍有没看的——
+ * 看不全就不能断言没带出配置值(fail-closed)。
  */
 export function inspectError(e: unknown): { text: string; complete: boolean } {
   const parts: string[] = [];
@@ -256,96 +260,127 @@ export function inspectError(e: unknown): { text: string; complete: boolean } {
       complete = false;
     }
   };
-  const seen = new Set<object>();
-  let level: unknown[] = [e];
   const isObj = (v: unknown): v is object =>
     (typeof v === 'object' && v !== null) || typeof v === 'function';
-  /** 取到的值:对象进下一层,其余直接成文本。 */
-  const take = (v: unknown, next: unknown[]): void => {
-    if (isObj(v)) next.push(v);
-    else add(() => String(v));
-  };
   const addBytes = (bytes: Uint8Array): void => {
     add(() => new TextDecoder().decode(bytes));
     add(() => Buffer.from(bytes).toString('latin1'));
   };
-  for (let depth = 0; level.length > 0; depth++) {
-    const next: unknown[] = [];
-    for (const cur of level) {
-      if (!isObj(cur)) {
-        add(() => String(cur));
-        continue;
-      }
-      if (seen.has(cur)) continue;
-      // MUTATION-ANCHOR: M-PRIM-NOECHO-LIMIT
-      if (depth >= NOECHO_MAX_DEPTH || seen.size >= NOECHO_MAX_NODES) {
-        complete = false;
-        continue;
-      }
-      seen.add(cur);
-      // Proxy 可以对各种读取给出不同的答案,弱集合的内容读不到:都算看不全
-      if (types.isProxy(cur) || types.isWeakMap(cur) || types.isWeakSet(cur)) {
-        complete = false;
-        continue;
-      }
-      const x = cur as { stack?: unknown; detail?: unknown };
-      add(() => String(cur));
-      add(() => String(x.stack ?? ''));
-      add(() => JSON.stringify(cur));
-      add(() => JSON.stringify(x.detail));
-      try {
-        // 二进制内容按字节解码是附加的一项:其上的其它属性(如不可枚举的 cause)照样往下看
-        let indexed = 0;
-        if (types.isArrayBufferView(cur)) {
-          const view = viewBytes(cur);
-          addBytes(view.bytes);
-          indexed = view.indexed;
-        } else if (types.isAnyArrayBuffer(cur)) addBytes(new Uint8Array(cur));
-        const keys = Reflect.ownKeys(cur).filter((k) => !isIndexKey(k, indexed));
-        if (keys.length > NOECHO_MAX_KEYS) complete = false;
-        for (const k of keys.slice(0, NOECHO_MAX_KEYS)) {
-          add(() => String(k));
-          // MUTATION-ANCHOR: M-PRIM-NOECHO-GRAPH
-          take(Reflect.get(cur, k), next);
+  const seen = new Set<object>();
+  /** 第 2 阶段的读取(会执行被检查对象自己的代码),与取到的值所在的层。 */
+  const userReads: Array<{ read: () => unknown; depth: number }> = [];
+
+  /** 第 1 阶段:从 `root` 起只按描述符取数据,整个可达的数据子图当场记下。 */
+  const capture = (root: unknown, rootDepth: number): void => {
+    let level: unknown[] = [root];
+    for (let depth = rootDepth; level.length > 0; depth++) {
+      const next: unknown[] = [];
+      const take = (v: unknown): void => {
+        if (isObj(v)) next.push(v);
+        else add(() => String(v));
+      };
+      for (const cur of level) {
+        if (!isObj(cur)) {
+          add(() => String(cur));
+          continue;
         }
-        // 内建集合按内部槽读(子类覆写的迭代器 / forEach 不用);条目数超上限即看不全、不读
-        if (types.isMap(cur) || types.isSet(cur)) {
-          const isMap = types.isMap(cur);
-          const size = Reflect.apply(isMap ? mapSize : setSize, cur, []) as number;
-          // MUTATION-ANCHOR: M-PRIM-NOECHO-COLLECTION
-          if (size > NOECHO_MAX_KEYS) complete = false;
-          else if (isMap)
-            Reflect.apply(mapForEach, cur, [
-              (v: unknown, k: unknown) => {
-                take(k, next);
-                take(v, next);
-              },
-            ]);
-          else Reflect.apply(setForEach, cur, [(v: unknown) => take(v, next)]);
+        if (seen.has(cur)) continue;
+        // MUTATION-ANCHOR: M-PRIM-NOECHO-LIMIT
+        if (depth >= NOECHO_MAX_DEPTH || seen.size >= NOECHO_MAX_NODES) {
+          complete = false;
+          continue;
         }
-        // 非内建原型上的取值器与数据(方法除外)按本对象读
-        let proto: unknown = Object.getPrototypeOf(cur);
-        for (let hop = 0; proto !== null && !BUILTIN_PROTOS.has(proto); hop++) {
-          if (hop >= 4 || types.isProxy(proto)) {
-            complete = false;
-            break;
+        seen.add(cur);
+        // Proxy 可以对各种读取给出不同的答案,弱集合的内容读不到:都算看不全
+        if (types.isProxy(cur) || types.isWeakMap(cur) || types.isWeakSet(cur)) {
+          complete = false;
+          continue;
+        }
+        const later = (read: () => unknown): void =>
+          void userReads.push({ read, depth: depth + 1 });
+        try {
+          // 二进制内容按字节解码是附加的一项:其上的其它属性(如不可枚举的 cause)照样往下看
+          let indexed = 0;
+          if (types.isArrayBufferView(cur)) {
+            const view = viewBytes(cur);
+            addBytes(view.bytes);
+            indexed = view.indexed;
+          } else if (types.isAnyArrayBuffer(cur)) addBytes(new Uint8Array(cur));
+          const keys = Reflect.ownKeys(cur).filter((k) => !isIndexKey(k, indexed));
+          if (keys.length > NOECHO_MAX_KEYS) complete = false;
+          for (const k of keys.slice(0, NOECHO_MAX_KEYS)) {
+            add(() => String(k));
+            const d = Reflect.getOwnPropertyDescriptor(cur, k);
+            if (d === undefined) continue;
+            // MUTATION-ANCHOR: M-PRIM-NOECHO-GRAPH
+            if ('value' in d) take(d.value);
+            else if (d.get !== undefined) {
+              const get = d.get;
+              later(() => Reflect.apply(get, cur, []));
+            }
           }
-          const p = proto as object;
-          const protoKeys = Reflect.ownKeys(p);
-          if (protoKeys.length > NOECHO_MAX_KEYS) complete = false;
-          for (const k of protoKeys.slice(0, NOECHO_MAX_KEYS)) {
-            if (k === 'constructor') continue;
-            const d = Reflect.getOwnPropertyDescriptor(p, k);
-            if (d === undefined || (d.get === undefined && typeof d.value === 'function')) continue;
-            take(d.get === undefined ? d.value : Reflect.get(cur, k), next);
+          // 内建集合按内部槽读(子类覆写的迭代器 / forEach 不用);条目数超上限即看不全、不读
+          if (types.isMap(cur) || types.isSet(cur)) {
+            const isMap = types.isMap(cur);
+            const size = Reflect.apply(isMap ? mapSize : setSize, cur, []) as number;
+            // MUTATION-ANCHOR: M-PRIM-NOECHO-COLLECTION
+            if (size > NOECHO_MAX_KEYS) complete = false;
+            else if (isMap)
+              Reflect.apply(mapForEach, cur, [
+                (v: unknown, k: unknown) => {
+                  take(k);
+                  take(v);
+                },
+              ]);
+            else Reflect.apply(setForEach, cur, [(v: unknown) => take(v)]);
           }
-          proto = Object.getPrototypeOf(p);
+          // 非内建原型上的数据(方法除外)当场记下,取值器按本对象排进第 2 阶段
+          let proto: unknown = Object.getPrototypeOf(cur);
+          for (let hop = 0; proto !== null && !BUILTIN_PROTOS.has(proto); hop++) {
+            if (hop >= 4 || types.isProxy(proto)) {
+              complete = false;
+              break;
+            }
+            const p = proto as object;
+            const protoKeys = Reflect.ownKeys(p);
+            if (protoKeys.length > NOECHO_MAX_KEYS) complete = false;
+            for (const k of protoKeys.slice(0, NOECHO_MAX_KEYS)) {
+              if (k === 'constructor') continue;
+              const d = Reflect.getOwnPropertyDescriptor(p, k);
+              if (d === undefined) continue;
+              if ('value' in d) {
+                if (typeof d.value !== 'function') take(d.value);
+              } else if (d.get !== undefined) {
+                const get = d.get;
+                later(() => Reflect.apply(get, cur, []));
+              }
+            }
+            proto = Object.getPrototypeOf(p);
+          }
+          // 字符串化与 JSON 序列化会执行对象自己的 toString / toJSON / 取值器:同样排进第 2 阶段
+          later(() => String(cur));
+          later(() => JSON.stringify(cur));
+        } catch {
+          complete = false;
         }
-      } catch {
-        complete = false;
       }
+      level = next;
     }
-    level = next;
+  };
+
+  capture(e, 0);
+  for (let i = 0; i < userReads.length; i++) {
+    const r = userReads[i] as { read: () => unknown; depth: number };
+    let v: unknown;
+    try {
+      v = r.read();
+    } catch {
+      complete = false;
+      continue;
+    }
+    // 取到的对象当场整图记下,才执行下一个读取
+    if (isObj(v)) capture(v, r.depth);
+    else add(() => String(v));
   }
   return { text: parts.join('\n'), complete };
 }

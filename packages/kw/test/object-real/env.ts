@@ -782,13 +782,18 @@ export async function listWithin(
   list: () => Promise<readonly string[]>,
   signal: AbortSignal | undefined,
 ): Promise<readonly string[]> {
+  let keys: readonly string[];
   try {
-    return await list();
+    keys = await list();
   } catch (e) {
     // MUTATION-ANCHOR: M-OREAL-LIST-DEADLINE
     signal?.throwIfAborted();
     throw e;
   }
+  // 期限前发出的最后一页在期限后才成功返回:不据此确认清理(报期限)
+  // MUTATION-ANCHOR: M-OREAL-LIST-DEADLINE-AFTER
+  signal?.throwIfAborted();
+  return keys;
 }
 
 /** 一致性套件接线处投影跨边界错误:只留封闭枚举(code、reason、backend),其余字段与 cause 一律不带。 */
@@ -843,11 +848,15 @@ export function projectedStoreError(e: unknown): KwError {
 
 /** 包住原语:每个拒绝都换成 `projectedStoreError`(成功结果原样)。 */
 export function projectingStore(s: ObjectStore): ObjectStore {
-  const project = <T>(p: () => Promise<T>): Promise<T> =>
-    p().catch((e: unknown) => {
+  // async + await:调用时同步抛出的与返回的拒绝一并收住
+  const project = async <T>(p: () => Promise<T>): Promise<T> => {
+    try {
+      return await p();
+    } catch (e) {
       // MUTATION-ANCHOR: M-OREAL-PROJECT-STORE-ERRORS
       throw projectedStoreError(e);
-    });
+    }
+  };
   return {
     get: (k) => project(() => s.get(k)),
     list: (p) => project(() => s.list(p)),

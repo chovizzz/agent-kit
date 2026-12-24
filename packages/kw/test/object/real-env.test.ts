@@ -1807,3 +1807,118 @@ describe('自查 r2:二进制视图按内建取值器读;列举期限归一;接�
     expect(bytesAre(await ok.get('k'), 'x')).toBe(true);
   });
 });
+
+describe('自查 r3:取值器来不及删改已可达的数据;列举在期限后成功不算确认;投影收住同步抛错', () => {
+  const planted = VALUES[V.publishValue] as string;
+  const verdict = (raw: unknown) => {
+    try {
+      expectNoEcho([{ raw }], [planted]);
+      return 'passed';
+    } catch {
+      return 'failed';
+    }
+  };
+  it('先定义的取值器删掉后面的 cause:cause 在任何取值器执行之前已记下 -> 失败', () => {
+    const e = new Error('safe');
+    Object.defineProperty(e, 'a', {
+      get() {
+        delete (e as { cause?: unknown }).cause;
+        return 'x';
+      },
+    });
+    Object.defineProperty(e, 'cause', {
+      value: new Error(planted),
+      configurable: true,
+      enumerable: false,
+    });
+    expect(verdict(e)).toBe('failed');
+  });
+  it('一个取值器返回的对象被下一个取值器改掉:返回时当场记下 -> 失败', () => {
+    const box: { v?: string } = { v: planted };
+    const e = new Error('safe');
+    Object.defineProperty(e, 'a', { get: () => box });
+    Object.defineProperty(e, 'b', {
+      get() {
+        delete box.v;
+        return 'x';
+      },
+    });
+    expect(verdict(e)).toBe('failed');
+  });
+  it('M-OREAL-LIST-DEADLINE-AFTER:期限前发出的列举在期限后才成功 -> 报期限,不据此确认', async () => {
+    const ac = new AbortController();
+    const e = await caught(
+      listWithin(async () => {
+        ac.abort(new Error('deadline'));
+        return [];
+      }, ac.signal),
+    );
+    expect(e).toBe(ac.signal.reason);
+  });
+  it('分页对照:不到期时第二页带续页令牌发出并列全;到期时同一首页之后零第二页', async () => {
+    const page = (keys: string[], next?: string) =>
+      utf8(
+        `<ListBucketResult>${keys.map((k) => `<Key>${k}</Key>`).join('')}<IsTruncated>${next === undefined ? 'false' : 'true'}</IsTruncated>${next === undefined ? '' : `<NextContinuationToken>${next}</NextContinuationToken>`}</ListBucketResult>`,
+      );
+    const storeOf = (send: HttpSend, signal: AbortSignal) =>
+      createS3ObjectStore(
+        {
+          origin: ORIGIN,
+          bucket: 'kw-itest',
+          region: 'auto',
+          ...signerOf({ id: 'a1'.repeat(16), value: 'b2'.repeat(32) }),
+        },
+        {
+          send: deadlineSend(send, signal),
+          clock: { now: () => new Date('2026-12-24T00:00:00Z') },
+        },
+      );
+    for (const abortAfterFirst of [false, true]) {
+      const ac = new AbortController();
+      const paths: string[] = [];
+      const send: HttpSend = async (req) => {
+        paths.push(req.path);
+        if (paths.length === 1) {
+          if (abortAfterFirst) ac.abort(new Error('deadline'));
+          return { status: 200, headers: {}, body: page(['itest/a'], 't1') };
+        }
+        return { status: 200, headers: {}, body: page(['itest/b']) };
+      };
+      const store = storeOf(send, ac.signal);
+      const got = await caught(listWithin(() => store.list('itest/'), ac.signal));
+      if (abortAfterFirst) {
+        expect(paths).toHaveLength(1);
+        expect(got).toBe(ac.signal.reason);
+      } else {
+        expect(got).toEqual(['itest/a', 'itest/b']);
+        expect(paths).toHaveLength(2);
+        expect(paths[1]).toMatch(/continuation-token=t1/);
+      }
+    }
+  });
+  it('投影:原语调用时同步抛错也只以枚举上抛', async () => {
+    const raw = Object.assign(new KwError('E_BACKEND_IO', { reason: 'network' }), {
+      cause: new Error(planted),
+    });
+    const syncThrow = (): never => {
+      throw raw;
+    };
+    const p = projectingStore({
+      get: syncThrow,
+      list: syncThrow,
+      createIfAbsent: syncThrow,
+      replaceIfMatch: syncThrow,
+    });
+    for (const call of [
+      () => p.get('k'),
+      () => p.list(''),
+      () => p.createIfAbsent('k', utf8('x')),
+      () => p.replaceIfMatch('k', '"0"', utf8('x')),
+    ]) {
+      const e = await caught(call());
+      expect(e).not.toBe(raw);
+      expect(e).toMatchObject({ code: 'E_BACKEND_IO', detail: { reason: 'network' } });
+      expect(errorText(e).includes(planted)).toBe(false);
+    }
+  });
+});

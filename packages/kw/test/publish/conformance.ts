@@ -134,12 +134,15 @@ export function selectIds(
   label = '',
 ): string[] {
   if (ids === undefined) return [...all];
+  // 稀疏数组的空槽显式成 undefined 再核(`some` 会跳过空槽)
+  const list: unknown[] = Array.from(ids);
+  const bad = list.filter((id) => typeof id !== 'string' || !all.includes(id));
   // MUTATION-ANCHOR: M-CONF-IDS-SUBSET
-  if (ids.length === 0 || new Set(ids).size !== ids.length || ids.some((id) => !all.includes(id)))
+  if (list.length === 0 || new Set(list).size !== list.length || bad.length > 0)
     throw new Error(
-      `conformance${label === '' ? '' : ` [${label}]`}: ids must be a non-empty subset of the applicable set (not applicable: ${ids.filter((id) => !all.includes(id)).join(', ') || '-'})`,
+      `conformance${label === '' ? '' : ` [${label}]`}: ids must be a non-empty subset of the applicable set (not applicable: ${bad.map(String).join(', ') || '-'})`,
     );
-  return all.filter((id) => ids.includes(id));
+  return all.filter((id) => list.includes(id));
 }
 
 type Key = { gen: number; rev: number };
