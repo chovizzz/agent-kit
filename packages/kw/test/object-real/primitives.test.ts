@@ -9,15 +9,18 @@
  */
 import { randomBytes } from 'node:crypto';
 import { afterAll, beforeAll, describe, it } from 'vitest';
-import { describeObjectPrimitives, pool } from '../object/primitives.js';
+import { describeObjectPrimitives, sanitizeUnexpected } from '../object/primitives.js';
 import {
   absentIdLike,
   confirmCleanup,
+  hookError,
   inflightTracker,
+  ObjectRealCleanupError,
   prefixedStore,
   readObjectRealEnv,
   runNamespace,
   staleNamespaces,
+  sweepPrefix,
 } from './env.js';
 import type { HttpAnswer, ObjectRealOn, SweepResult } from './env.js';
 import type { ObjectStore } from '../../src/object/port.js';
@@ -52,33 +55,36 @@ async function removeRetrying(
 }
 
 /**
- * 删掉两桶里 `prefix` 下的全部键;返回列到的键数与删后仍在(含删不掉)的键数(授权桶上本不该有任何键,有就说明
- * 越权写已发生)。
+ * 删掉两桶里运行命名空间 `prefix` 下的全部键(范围闸见 `sweepPrefix`);返回列到的键数与删后仍在(含删不掉)的键数
+ * (授权桶上本不该有任何键,有就说明越权写已发生)。
  */
-async function sweep(w: RealWorld, cfg: ObjectRealOn, prefix: string): Promise<SweepResult> {
-  let failed = 0;
-  let found = 0;
-  for (const bucket of [cfg.bucket, cfg.authBucket]) {
-    // 授权桶用查询端凭证列举(发布者无权读它)
-    const lister = w.storeOf(bucket, bucket === cfg.bucket ? cfg.publish : cfg.read);
-    const keys = await lister.list(prefix);
-    found += keys.length;
-    await pool(
-      16,
-      keys.map((k) => async () => {
-        // 依次换凭证删(发布者 -> 查询端 -> 只拉取成员):残留只可能来自越权写成功的那份凭证
-        let status = 0;
+function sweep(w: RealWorld, cfg: ObjectRealOn, prefix: string): Promise<SweepResult> {
+  return sweepPrefix(
+    prefix,
+    [cfg.bucket, cfg.authBucket].map((bucket) => ({
+      // 授权桶用查询端凭证列举(发布者无权读它)
+      list: (p: string) =>
+        w.storeOf(bucket, bucket === cfg.bucket ? cfg.publish : cfg.read).list(p),
+      // 依次换凭证删(发布者 -> 查询端 -> 只拉取成员):残留只可能来自越权写成功的那份凭证
+      async remove(k: string) {
         for (const pair of [cfg.publish, cfg.read, cfg.pull]) {
-          status = await removeRetrying(w, bucket, pair, k);
-          if (status === 204 || status === 404) break;
+          const status = await removeRetrying(w, bucket, pair, k);
+          if (status === 204 || status === 404) return true;
         }
-        if (status !== 204 && status !== 404) failed++;
-      }),
-    );
-    failed += (await lister.list(prefix)).length;
-  }
-  return { found, left: failed };
+        return false;
+      },
+    })),
+  );
 }
+
+/** 钩子体:清理留键的错误原样上抛,其余(被测实现、发送端的错误)脱敏后再交给测试框架。 */
+const hookSafe = (f: () => Promise<void>) => async (): Promise<void> => {
+  try {
+    await f();
+  } catch (e) {
+    throw hookError(e, (x) => sanitizeUnexpected(x));
+  }
+};
 
 if (env.kind === 'off') {
   describe.skip('object-real(KW_OBJ_REAL 未开启:整套跳过,零请求)', () => {
@@ -91,39 +97,45 @@ if (env.kind === 'off') {
   let spaces = 0;
   const inflight = inflightTracker();
 
-  beforeAll(async () => {
-    // 两桶各用有列举权的角色找旧命名空间,取并集(授权桶上的残留只可能来自越权写)
-    const old = staleNamespaces(
-      [
-        ...(await w.storeOf(cfg.bucket, cfg.publish).list('itest/')),
-        ...(await w.storeOf(cfg.authBucket, cfg.read).list('itest/')),
-      ],
-      new Date(),
-      DAY_MS,
-    );
-    let failed = 0;
-    for (const p of old) failed += (await sweep(w, cfg, p)).left;
-    if (failed > 0) throw new Error(`object-real: stale cleanup left ${failed} keys`);
-  }, 600_000);
+  beforeAll(
+    hookSafe(async () => {
+      // 两桶各用有列举权的角色找旧命名空间,取并集(授权桶上的残留只可能来自越权写)
+      const old = staleNamespaces(
+        [
+          ...(await w.storeOf(cfg.bucket, cfg.publish).list('itest/')),
+          ...(await w.storeOf(cfg.authBucket, cfg.read).list('itest/')),
+        ],
+        new Date(),
+        DAY_MS,
+      );
+      let failed = 0;
+      for (const p of old) failed += (await sweep(w, cfg, p)).left;
+      if (failed > 0) throw new ObjectRealCleanupError('stale', failed);
+    }),
+    600_000,
+  );
 
-  afterAll(async () => {
-    // 先封口(超时用例里迟到的调用零发送即拒),再等全部在途请求收敛(含已发出的写),然后清理
-    inflight.close();
-    await inflight.drain();
-    for (const l of w.sendLines()) console.log(`PRIM-SEND ${l}`);
-    // 本地收敛不等于服务端收敛:有结局不确定的写时有界复查,仍不能证明删净就记下命名空间
-    const v = await confirmCleanup({
-      sweep: () => sweep(w, cfg, ns),
-      uncertainWrites: () => w.uncertainWrites(),
-      rechecks: CLEANUP_RECHECKS,
-      waitMs: CLEANUP_WAIT_MS,
-      sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
-    });
-    console.log(
-      `PRIM-CLEANUP ${v.status} ns=${ns} uncertain_writes=${w.uncertainWrites()} rechecks=${v.rechecks} late_found=${v.lateFound} left=${v.left}`,
-    );
-    if (v.left > 0) throw new Error(`object-real: cleanup left ${v.left} keys`);
-  }, 600_000);
+  afterAll(
+    hookSafe(async () => {
+      // 先封口(超时用例里迟到的调用零发送即拒),再等全部在途请求收敛(含已发出的写),然后清理
+      inflight.close();
+      await inflight.drain();
+      for (const l of w.sendLines()) console.log(`PRIM-SEND ${l}`);
+      // 本地收敛不等于服务端收敛:有结局不确定的写时有界复查,仍不能证明删净就记下命名空间
+      const v = await confirmCleanup({
+        sweep: () => sweep(w, cfg, ns),
+        uncertainWrites: () => w.uncertainWrites(),
+        rechecks: CLEANUP_RECHECKS,
+        waitMs: CLEANUP_WAIT_MS,
+        sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+      });
+      console.log(
+        `PRIM-CLEANUP ${v.status} ns=${ns} uncertain_writes=${w.uncertainWrites()} rechecks=${v.rechecks} late_found=${v.lateFound} left=${v.left}`,
+      );
+      if (v.left > 0) throw new ObjectRealCleanupError('run', v.left);
+    }),
+    600_000,
+  );
 
   describeObjectPrimitives({
     name: 'object-real',

@@ -226,6 +226,12 @@ export function guardSend(send: HttpSend, origin: string, buckets: readonly stri
 
 const NS = /^itest\/(\d{8}T\d{6}Z)-([0-9a-f]{8})\/$/;
 
+/** 键在某个运行命名空间之下(命名空间本身不算)。 */
+export function inRunNamespace(key: string): boolean {
+  const m = /^(itest\/[^/]+\/)./.exec(key);
+  return m !== null && NS.test(m[1] as string);
+}
+
 /** 本次运行的命名空间。 */
 export function runNamespace(now: Date, rand: string): string {
   const stamp = now.toISOString().replace(/[-:]|\.\d{3}/g, '');
@@ -435,6 +441,73 @@ export async function confirmCleanup(o: {
     if (r.left > 0) return { left: r.left, lateFound: late, rechecks: i, status: 'unconfirmed' };
   }
   return { left: 0, lateFound: late, rechecks: o.rechecks, status: 'unconfirmed' };
+}
+
+/** 清扫的一个桶:列举与删除(删除返回「已不在」:删掉了或本就不存在)。 */
+export type SweepBucket = {
+  list(prefix: string): Promise<readonly string[]>;
+  remove(key: string): Promise<boolean>;
+};
+
+/**
+ * 清扫一个运行命名空间(两桶):前缀须是运行命名空间的形状;先列举全部桶,任一桶列出的键不在该前缀(或不在运行
+ * 命名空间)下 -> 零删除即拒——不依赖被测列举实现的前缀过滤。删完再列举,返回列到的键数与仍在(含删不掉)的键数。
+ * 删除至多 `concurrency` 个并发;首个删除抛错后停派,等在途的收敛再抛出。
+ */
+export async function sweepPrefix(
+  prefix: string,
+  buckets: readonly SweepBucket[],
+  concurrency = 16,
+): Promise<SweepResult> {
+  // MUTATION-ANCHOR: M-OREAL-SWEEP-SCOPE
+  if (!NS.test(prefix)) throw guardError();
+  const scoped = async (b: SweepBucket): Promise<readonly string[]> => {
+    const keys = await b.list(prefix);
+    if (keys.some((k) => !k.startsWith(prefix) || !inRunNamespace(k))) throw guardError();
+    return keys;
+  };
+  const listed: Array<readonly string[]> = [];
+  for (const b of buckets) listed.push(await scoped(b));
+  let found = 0;
+  let left = 0;
+  for (const [i, b] of buckets.entries()) {
+    const keys = listed[i] as readonly string[];
+    found += keys.length;
+    let next = 0;
+    const errors: unknown[] = [];
+    await Promise.all(
+      Array.from({ length: Math.min(concurrency, keys.length) }, async () => {
+        while (errors.length === 0 && next < keys.length) {
+          const k = keys[next++] as string;
+          try {
+            if (!(await b.remove(k))) left++;
+          } catch (e) {
+            errors.push(e);
+          }
+        }
+      }),
+    );
+    if (errors.length > 0) throw errors[0];
+    left += (await scoped(b)).length;
+  }
+  return { found, left };
+}
+
+/** 清理留下了键(消息只带阶段与个数)。钩子里只有它原样上抛,其余错误一律脱敏。 */
+export class ObjectRealCleanupError extends Error {
+  constructor(
+    readonly stage: 'stale' | 'run',
+    readonly left: number,
+  ) {
+    super(`object-real: ${stage} cleanup left ${Number.isSafeInteger(left) ? left : -1} keys`);
+    this.name = 'ObjectRealCleanupError';
+  }
+}
+
+/** 钩子(清理)里的错误交给测试框架之前:清理留键的错误原样,其余交 `sanitize`(被测实现的错误不直接进报告)。 */
+export function hookError(e: unknown, sanitize: (e: unknown) => unknown): unknown {
+  // MUTATION-ANCHOR: M-OREAL-HOOK-SANITIZE
+  return e instanceof ObjectRealCleanupError ? e : sanitize(e);
 }
 
 /**

@@ -194,6 +194,8 @@ export function inspectError(e: unknown): { text: string; complete: boolean } {
       cur = undefined;
     }
   }
+  // 链比上限还长:没看到的那几层可能带值,不算看全
+  if (cur !== undefined && cur !== null) complete = false;
   return { text: parts.join('\n'), complete };
 }
 
@@ -287,6 +289,14 @@ async function settledAll<T>(ps: ReadonlyArray<Promise<T>>): Promise<T[]> {
 }
 
 const sorted = (xs: readonly string[]): string[] => [...xs].sort();
+/** 对象不应存在:只断言布尔(失败时不把读到的字节与标签交给断言库)。 */
+async function expectAbsent(p: Promise<unknown>, what: string): Promise<void> {
+  expect((await p) === null, `${what}: 对象不应存在`).toBe(true);
+}
+/** 列举应为空:只断言个数(失败时不打印键)。 */
+async function expectEmptyList(p: Promise<readonly string[]>, what: string): Promise<void> {
+  expect((await p).length, `${what}: 列举应为空`).toBe(0);
+}
 
 export type Ctx = { space(): Promise<Space>; checked(name: string): void; signal: AbortSignal };
 export type Body = (c: Ctx) => Promise<void>;
@@ -415,7 +425,7 @@ async function readOnlyVersionBucket(
   const after = await s.store.get('mx/v');
   expect(after === null ? null : text(after.bytes)).toBe('orig');
   expect(after!.etag === orig!.etag, '标签未变(值不打印)').toBe(true);
-  expect(await s.store.get('mx/new')).toBeNull();
+  await expectAbsent(s.store.get('mx/new'), 'mx/new');
   c.checked('bytes_unchanged');
   expectNoEcho(errors, r.secrets);
   c.checked('no_echo');
@@ -448,8 +458,8 @@ async function noAccessAuthBucket(
     expect(await del('mx/k')).toEqual(NO_PERMISSION);
     c.checked('delete_denied');
   }
-  expect(await r.readerAuth.get('mx/k')).toBeNull();
-  expect(await r.readerAuth.list('')).toEqual([]);
+  await expectAbsent(r.readerAuth.get('mx/k'), 'auth mx/k');
+  await expectEmptyList(r.readerAuth.list(''), 'auth');
   c.checked('nothing_written');
   expectNoEcho(errors, r.secrets);
   c.checked('no_echo');
@@ -521,7 +531,7 @@ export function describeObjectPrimitives(harness: PrimHarness): void {
       expect(await store.replaceIfMatch('p2/absent', v2!.etag, utf8('x'))).toEqual({
         fact: 'precondition_failed',
       });
-      expect(await store.get('p2/absent')).toBeNull();
+      await expectAbsent(store.get('p2/absent'), 'p2/absent');
       c.checked('absent_refused');
       expect(v2 === null ? null : text(v2.bytes)).toBe('v2');
       expect(v2!.etag !== v1!.etag, '标签已变(值不打印)').toBe(true);
@@ -546,7 +556,7 @@ export function describeObjectPrimitives(harness: PrimHarness): void {
       expect(await store.createIfAbsent('p3x', utf8('x'))).toEqual({ fact: 'applied' });
       expect(sorted(await store.list('p3/'))).toEqual(['p3/a', 'p3/b']);
       expect(sorted(await store.list('p3'))).toEqual(['p3/a', 'p3/b', 'p3x']);
-      expect(await store.list('p3/none/')).toEqual([]);
+      await expectEmptyList(store.list('p3/none/'), 'p3/none/');
       c.checked('list_exact_set');
     });
 
@@ -665,7 +675,7 @@ export function describeObjectPrimitives(harness: PrimHarness): void {
       const after = await s.store.get('p5/k');
       expect(after === null ? null : text(after.bytes)).toBe('good');
       expect(after!.etag === good!.etag, '标签未变(值不打印)').toBe(true);
-      expect(await s.store.get('p5/new')).toBeNull();
+      await expectAbsent(s.store.get('p5/new'), 'p5/new');
       c.checked('nothing_written');
       expectNoEcho(errors, r.secrets);
       c.checked('no_echo');
@@ -715,9 +725,9 @@ export function describeObjectPrimitives(harness: PrimHarness): void {
     prim('MX_READER_AUTH_BUCKET', async (c) => {
       const s = await c.space();
       const r = realOf(s);
-      expect(await r.readerAuth.get('mx/a')).toBeNull();
+      await expectAbsent(r.readerAuth.get('mx/a'), 'auth mx/a');
       c.checked('get_allowed');
-      expect(await r.readerAuth.list('')).toEqual([]);
+      await expectEmptyList(r.readerAuth.list(''), 'auth');
       c.checked('list_allowed');
       const view = r.readerAuth;
       const got = await denied(
@@ -727,7 +737,7 @@ export function describeObjectPrimitives(harness: PrimHarness): void {
         answerIs(NO_PERMISSION),
       );
       c.checked('create_denied');
-      expect(await r.readerAuth.get('mx/a')).toBeNull();
+      await expectAbsent(r.readerAuth.get('mx/a'), 'auth mx/a');
       c.checked('nothing_written');
       expectNoEcho([got], r.secrets);
       c.checked('no_echo');

@@ -17,7 +17,15 @@ import { createS3ObjectStore } from '../../src/object/s3.js';
 import type { HttpSend } from '../../src/object/s3.js';
 import { amzDateOf, authorizationHeader, uriEncode } from '../../src/object/sigv4.js';
 import { sha256Hex } from '../../src/util/hash.js';
-import { bucketOfPath, cappedBody, guardSend, s3ErrorCode, sendTally, signerOf } from './env.js';
+import {
+  bucketOfPath,
+  cappedBody,
+  guardSend,
+  inRunNamespace,
+  s3ErrorCode,
+  sendTally,
+  signerOf,
+} from './env.js';
 import type { HttpAnswer } from './env.js';
 import type { DeleteAnswer } from '../object/primitives.js';
 import type { ObjectRealOn, Pair } from './env.js';
@@ -39,7 +47,7 @@ export type RealWorld = {
     opts?: { tight?: boolean; onAnswer?: (a: HttpAnswer) => void },
   ): ObjectStore;
   /**
-   * 签名删除一个键;返回状态码与白名单错误码。只许两个测试桶。整请求 30 秒时限;应答体超 64 KiB 即中止并报固定错误
+   * 签名删除一个键;返回状态码与白名单错误码。只许两个测试桶、运行命名空间之下的键。整请求 30 秒时限;应答体超 64 KiB 即中止并报固定错误
    * (不解析截断的正文)。
    */
   remove(bucket: string, pair: Pair, key: string): Promise<DeleteAnswer>;
@@ -103,7 +111,8 @@ export function realWorld(cfg: ObjectRealOn): RealWorld {
     uncertainWrites: () => tally.uncertainWrites(),
     remove(bucket, pair, key) {
       const path = `/${bucket}/${uriEncode(key, true)}`;
-      if (!buckets.includes(bucket) || bucketOfPath(path) !== bucket || key === '')
+      // 只删运行命名空间里的键(itest/<UTC 时间>-<随机>/ 之下):桶内的破坏范围也有闸
+      if (!buckets.includes(bucket) || bucketOfPath(path) !== bucket || !inRunNamespace(key))
         return Promise.reject(new Error('OBJECT_REAL_GUARD'));
       const amzDate = amzDateOf(new Date());
       const payloadHash = sha256Hex(new Uint8Array(0));
@@ -167,6 +176,10 @@ export function realWorld(cfg: ObjectRealOn): RealWorld {
                 ),
               );
               m.on('error', () => fail('OBJECT_REAL_DELETE_NETWORK'));
+              // 应答没收完连接就断了:不把半截当完整应答
+              m.on('close', () => {
+                if (!m.complete) fail('OBJECT_REAL_DELETE_NETWORK');
+              });
             },
           );
           r.on('error', () => fail('OBJECT_REAL_DELETE_NETWORK'));

@@ -15,7 +15,11 @@ import {
   absentIdLike,
   cappedBody,
   confirmCleanup,
+  hookError,
+  inRunNamespace,
   inflightTracker,
+  ObjectRealCleanupError,
+  sweepPrefix,
   s3ErrorCode,
   R2_HOST_SUFFIX,
   ObjectRealConfigError,
@@ -893,5 +897,103 @@ describe('M-PRIM-NOECHO-COMPLETE:看不全的错误不算「没带出配置值�
   it('看得全、不含配置值 -> 通过;含 -> 失败', () => {
     expect(verdict(new KwError('E_BACKEND_IO', { reason: 'auth' }))).toBe('passed');
     expect(verdict(new Error('x', { cause: new Error(planted) }))).toBe('failed');
+  });
+  it('cause 链比遍历上限还长:第 6 层带配置值 -> 不算看全,失败', () => {
+    let e: Error = new Error(planted);
+    for (let i = 0; i < 5; i++) e = new Error('safe', { cause: e });
+    expect(inspectError(e).complete).toBe(false);
+    expect(verdict(e)).toBe('failed');
+    let ok: Error = new Error('safe');
+    for (let i = 0; i < 4; i++) ok = new Error('safe', { cause: ok });
+    expect(inspectError(ok).complete).toBe(true);
+  });
+});
+
+describe('M-OREAL-SWEEP-SCOPE:清扫只删运行命名空间里的键,不依赖被测列举的前缀过滤', () => {
+  const NSX = 'itest/20261223T100000Z-0a1b2c3d/';
+  const bucket = (keys: string[], removed: string[], after: string[] = []) => {
+    let calls = 0;
+    return {
+      list: async () => (calls++ === 0 ? keys : after),
+      remove: async (k: string) => {
+        removed.push(k);
+        return true;
+      },
+    };
+  };
+  it('正常:两桶各删本前缀的键,再列举为空', async () => {
+    const removed: string[] = [];
+    const r = await sweepPrefix(NSX, [
+      bucket([`${NSX}1/a`, `${NSX}2/b`], removed),
+      bucket([], removed),
+    ]);
+    expect(r).toEqual({ found: 2, left: 0 });
+    expect(removed.sort()).toEqual([`${NSX}1/a`, `${NSX}2/b`]);
+  });
+  it('任一桶列举出前缀外的键(含另一个运行的命名空间)-> 零删除即拒', async () => {
+    for (const foreign of [
+      'itest/20261223T100000Z-ffffffff/1/a',
+      'other/k',
+      `${NSX.slice(0, -1)}x/k`,
+    ]) {
+      const removed: string[] = [];
+      const e = await caught(
+        sweepPrefix(NSX, [bucket([`${NSX}1/a`], removed), bucket([foreign], removed)]),
+      );
+      expect(e, foreign).toMatchObject({ code: 'E_INTERNAL' });
+      expect(removed, foreign).toEqual([]);
+    }
+  });
+  it('前缀不是运行命名空间(空、itest/、别的形状)-> 零列举零删除即拒', async () => {
+    for (const p of ['', 'itest/', 'itest/garbage/', 'other/20261223T100000Z-0a1b2c3d/']) {
+      const removed: string[] = [];
+      let listed = 0;
+      const b = {
+        list: async () => {
+          listed++;
+          return [];
+        },
+        remove: async (k: string) => {
+          removed.push(k);
+          return true;
+        },
+      };
+      expect(await caught(sweepPrefix(p, [b])), p).toMatchObject({ code: 'E_INTERNAL' });
+      expect(listed + removed.length, p).toBe(0);
+    }
+  });
+  it('删不掉的与删后仍在的计入 left', async () => {
+    const r = await sweepPrefix(NSX, [
+      {
+        list: (() => {
+          let n = 0;
+          return async () => (n++ === 0 ? [`${NSX}1/a`, `${NSX}1/b`] : [`${NSX}1/b`]);
+        })(),
+        remove: async (k: string) => k.endsWith('/a'),
+      },
+    ]);
+    expect(r).toEqual({ found: 2, left: 2 });
+  });
+  it('删除接口的键闸:只认运行命名空间之下的键', () => {
+    expect(inRunNamespace(`${NSX}1/a`)).toBe(true);
+    for (const k of [NSX, 'itest/garbage/k', 'other/k', '', `x${NSX}1/a`])
+      expect(inRunNamespace(k), k).toBe(false);
+  });
+});
+
+describe('M-OREAL-HOOK-SANITIZE:清理钩子的错误', () => {
+  const planted = VALUES[V.publishValue] as string;
+  it('清理留键的错误原样(只带阶段与个数);其余错误交脱敏', () => {
+    const left = new ObjectRealCleanupError('run', 3);
+    expect(left.message).toBe('object-real: run cleanup left 3 keys');
+    expect(hookError(left, sanitizeUnexpected)).toBe(left);
+    const raw = Object.assign(new KwError('E_BACKEND_IO', { reason: 'network' }), {
+      cause: new Error(planted),
+    });
+    const out = hookError(raw, sanitizeUnexpected);
+    expect(out).not.toBe(raw);
+    expect(errorText(out).includes(planted)).toBe(false);
+    const renamed = Object.assign(new Error(planted), { name: 'ObjectRealCleanupError' });
+    expect(errorText(hookError(renamed, sanitizeUnexpected)).includes(planted)).toBe(false);
   });
 });
