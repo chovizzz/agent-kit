@@ -10,9 +10,13 @@ import { describe, expect, it } from 'vitest';
 import { runHubMaterial } from '../../scripts/lib/hub-cli.mjs';
 import {
   HUB_FILES,
+  HUB_REGISTRY_URL,
+  HUB_REPO_URL,
   buildMaterial,
   checkMaterial,
+  lsRemoteArgs,
   materialDir,
+  npmViewArgs,
   parseSkillFrontmatter,
   skillNameCollisions,
   tagCommitFromLsRemote,
@@ -191,6 +195,28 @@ describe('M-DIST-HUB-SKILL-DIGEST:材料与已发布 tgz 同源', () => {
   });
 });
 
+describe('权威来源固定', () => {
+  it('npm 查询同时钉缺省与 scope 的 registry;tag 按固定仓库地址查', () => {
+    expect(npmViewArgs(VERSION)).toEqual([
+      'view',
+      `@chovizzz/kw@${VERSION}`,
+      'dist.integrity',
+      `--registry=${HUB_REGISTRY_URL}`,
+      `--@chovizzz:registry=${HUB_REGISTRY_URL}`,
+    ]);
+    expect(lsRemoteArgs(VERSION)).toContain(HUB_REPO_URL);
+    expect(lsRemoteArgs(VERSION)).not.toContain('origin');
+    expect((MANIFEST.repository as { url: string }).url).toBe(`git+${HUB_REPO_URL}`);
+    expect(() => npmViewArgs('--x')).toThrow('version:shape');
+  });
+  it('负例:tgz 清单指向别的仓库', () => {
+    const repository = { type: 'git', url: 'git+x', directory: 'packages/kw' };
+    expect(() =>
+      buildMaterial({ tgz: tgzWith(SKILL, { repository }), version: VERSION, commit: COMMIT }),
+    ).toThrow('manifest:repository');
+  });
+});
+
 describe('M-DIST-HUB-SCAN:材料全文过公开扫描', () => {
   // MUTATION-ANCHOR(测试侧): M-DIST-HUB-SCAN
   it.each(HUB_FILES)('负例:%s 植入合成私有路径', (name) => {
@@ -277,6 +303,22 @@ describe('命令外壳', () => {
       HUB_FILES.map((f) => `o/${materialDir(VERSION)}/${f}`).sort(),
     );
     expect(r.out.join('\n')).toContain('PASS');
+  });
+  it('一次运行里版本摘要与 tag 提交各只查一次', () => {
+    const calls = { integrity: 0, tag: 0 };
+    const base = registryFor(TGZ);
+    const r = run(argv, {
+      publishedIntegrity: (v) => {
+        calls.integrity += 1;
+        return base.publishedIntegrity(v);
+      },
+      tagCommit: (v) => {
+        calls.tag += 1;
+        return base.tagCommit(v);
+      },
+    });
+    expect(r.code).toBe(0);
+    expect(calls).toEqual({ integrity: 1, tag: 1 });
   });
   it('负例:未发布版本一个字节都不写', () => {
     const r = run(argv, { ...registryFor(TGZ), publishedIntegrity: () => null });

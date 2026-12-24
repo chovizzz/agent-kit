@@ -46,14 +46,19 @@ export function runHubMaterial(argv, io) {
     const rules = parseScanRules(Buffer.from(io.readFile(io.rulesPath)).toString('utf8'));
     const tgz = io.readFile(tgzPath);
     const dir = `${out}/${materialDir(version)}`;
+    // 一次运行里每个发布事实只查一次:写盘后的回读只核落盘内容,不会因第二次查询失败留下半截结果
+    const registry = {
+      publishedIntegrity: once(io.registry.publishedIntegrity),
+      tagCommit: once(io.registry.tagCommit),
+    };
     const judge = (/** @type {Map<string, Uint8Array>} */ files) =>
-      checkMaterial({ files, tgz, version, registry: io.registry, rules });
+      checkMaterial({ files, tgz, version, registry, rules });
     if (!check) {
       if (io.listDir(dir) !== null) return fail(['out:exists']);
       // 先核「已发布且字节一致」,通过了才解包生成
-      const unverified = publishedProblems(tgz, version, io.registry);
+      const unverified = publishedProblems(tgz, version, registry);
       if (unverified.length > 0) return fail(unverified);
-      const commit = io.registry.tagCommit(version);
+      const commit = registry.tagCommit(version);
       if (commit === null) return fail(['version:tag_missing']);
       const built = buildMaterial({ tgz, version, commit });
       const before = judge(built);
@@ -72,6 +77,16 @@ export function runHubMaterial(argv, io) {
   } catch (e) {
     return fail([e instanceof PackGateError ? e.reason : 'io:error']);
   }
+}
+
+/**
+ * 记住首次成功的结果(本命令只查一个版本);抛错不记。
+ * @template T @param {(version: string) => T} query @returns {(version: string) => T}
+ */
+function once(query) {
+  /** @type {{ value: T } | null} */
+  let hit = null;
+  return (version) => (hit ??= { value: query(version) }).value;
 }
 
 /** @param {{ err: (line: string) => void }} io */

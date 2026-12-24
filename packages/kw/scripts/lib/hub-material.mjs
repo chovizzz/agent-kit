@@ -17,6 +17,33 @@ export const HUB_CLIENTS = Object.freeze(['claude']);
 /** 投稿目录里恰好这几个文件(§21.8 第 1 条;多一个、少一个都拒)。 */
 export const HUB_FILES = Object.freeze(['PROMOTION.json', 'SKILL.md', 'SOURCE.md', 'skill.json']);
 
+/** 两个权威来源,钉在这里:版本与字节认公共 npm,tag 与链接认项目仓库。scheme 与主机分开拼。 */
+export const HUB_REGISTRY_URL = ['https:', '', 'registry.npmjs.org', ''].join('/');
+export const HUB_REPO_URL = ['https:', '', 'github.com', 'chovizzz', 'agent-kit.git'].join('/');
+
+/**
+ * `npm view` 的参数。scope 自己的 registry 配置优先于 `--registry`,所以两个都要给。
+ * @param {string} version
+ */
+export function npmViewArgs(version) {
+  assertReleaseVersion(version);
+  const scope = KW_PACKAGE_NAME.split('/')[0];
+  return [
+    'view',
+    `${KW_PACKAGE_NAME}@${version}`,
+    'dist.integrity',
+    `--registry=${HUB_REGISTRY_URL}`,
+    `--${scope}:registry=${HUB_REGISTRY_URL}`,
+  ];
+}
+
+/** `git ls-remote` 的参数:按固定 URL 查,不信检出里的远端配置。 @param {string} version */
+export function lsRemoteArgs(version) {
+  assertReleaseVersion(version);
+  const ref = `refs/tags/${KW_TAG_PREFIX}${version}`;
+  return ['ls-remote', HUB_REPO_URL, ref, `${ref}^{}`];
+}
+
 const SKILL_JSON_KEYS = Object.freeze([
   'capabilities',
   'clients',
@@ -109,10 +136,10 @@ export function buildMaterial({ tgz, version, commit }) {
   if (pkg.license !== 'MIT') throw new PackGateError('manifest:license');
   const node = isObj(pkg.engines) ? /^>=(\d+)$/.exec(String(pkg.engines.node)) : null;
   if (node === null) throw new PackGateError('manifest:engines');
-  const repo = isObj(pkg.repository) ? String(pkg.repository.url) : '';
-  const dir = isObj(pkg.repository) ? String(pkg.repository.directory) : '';
-  const base = /^git\+(https:.+)\.git$/.exec(repo);
-  if (base === null || dir !== 'packages/kw') throw new PackGateError('manifest:repository');
+  const repo = isObj(pkg.repository) ? pkg.repository : {};
+  if (repo.url !== `git+${HUB_REPO_URL}` || repo.directory !== 'packages/kw')
+    throw new PackGateError('manifest:repository');
+  const base = HUB_REPO_URL.slice(0, -'.git'.length);
   const { description } = parseSkillFrontmatter(skill.toString('utf8'));
   const tag = `${KW_TAG_PREFIX}${version}`;
   const source = [
@@ -130,7 +157,7 @@ export function buildMaterial({ tgz, version, commit }) {
     `2. \`npm i -g ${KW_PACKAGE_NAME}@${version}\``,
     '3. 按项目生成配置并构建后,注册本机 MCP 服务(Claude Code),`<项目名>` 换成自己的:',
     '   `claude mcp add --scope user kw-<项目名> -- kw mcp --config ~/.kw/<项目名>/kw.yaml`',
-    `4. 完整步骤见[安装说明「接入 Claude Code」](${base[1]}/blob/${tag}/${dir}/docs/INSTALL.md#接入-claude-code)。`,
+    `4. 完整步骤见[安装说明「接入 Claude Code」](${base}/blob/${tag}/packages/kw/docs/INSTALL.md#接入-claude-code)。`,
     '',
   ].join('\n');
   return new Map([
