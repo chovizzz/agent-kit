@@ -9,10 +9,10 @@ export const HUB_NAMESPACE = 'agent-kit';
 export const HUB_NAME = 'kw';
 export const HUB_OWNER = Object.freeze({ kind: 'user', login: 'chovizzz' });
 /**
- * 三项的理由(CONTRACT §21.8 第 6b 条)。技能本身让 agent 调本机 MCP 只读工具;随材料给出的前置命令要跑 shell;
- * kw 构建侧持有端点配置,按较高一档声明(多声明只抬高审批档,少声明会瞒住风险)。
+ * 按「技能让 agent 做什么」填(CONTRACT §21.8 第 6b 条):调本机 MCP 只读工具,随材料的前置命令要跑 shell。
+ * 不碰凭证,故不声明 credentials。
  */
-export const HUB_CAPABILITIES = Object.freeze(['external-tool', 'shell', 'credentials']);
+export const HUB_CAPABILITIES = Object.freeze(['external-tool', 'shell']);
 export const HUB_CLIENTS = Object.freeze(['claude']);
 /** 投稿目录里恰好这几个文件(§21.8 第 1 条;多一个、少一个都拒)。 */
 export const HUB_FILES = Object.freeze(['PROMOTION.json', 'SKILL.md', 'SOURCE.md', 'skill.json']);

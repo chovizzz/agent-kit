@@ -1,7 +1,13 @@
 // 上架材料的命令外壳:解析参数、读输入、生成或核对、打印结论。IO 全部经注入的端口,便于测试。
 // 用法:hub-material.mjs --tgz <路径> --version <版本> --out <目录> [--check]
 // 退出码:0 通过;1 拒绝(不打印 PASS);2 参数错。生成前先在内存里核对,不通过就一个字节都不写。
-import { buildMaterial, checkMaterial, materialDir, publishedProblems } from './hub-material.mjs';
+import {
+  HUB_FILES,
+  buildMaterial,
+  checkMaterial,
+  materialDir,
+  publishedProblems,
+} from './hub-material.mjs';
 import { PackGateError, parseScanRules } from './pack-gate.mjs';
 
 /**
@@ -70,6 +76,13 @@ export function runHubMaterial(argv, io) {
     if (listed === null) return fail(['out:missing']);
     const odd = listed.filter((e) => !e.isFile).map((e) => `files:not_regular:${e.name}`);
     if (odd.length > 0) return fail(odd);
+    // 文件集合不对就停在这里:多出来的文件一个字节都不读
+    const names = listed.map((e) => e.name);
+    const set = [
+      ...names.filter((n) => !HUB_FILES.includes(n)).map((n) => `files:extra:${n}`),
+      ...HUB_FILES.filter((n) => !names.includes(n)).map((n) => `files:missing:${n}`),
+    ];
+    if (set.length > 0) return fail(set);
     const r = judge(new Map(listed.map((e) => [e.name, io.readFile(`${dir}/${e.name}`)])));
     if (!r.ok) return fail(r.problems);
     io.out(`hub-material: PASS dir=${dir} files=${listed.length}`);

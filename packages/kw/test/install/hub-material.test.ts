@@ -101,7 +101,7 @@ describe('上架材料:生成结果', () => {
       description: parseSkillFrontmatter(SKILL).description,
       license: 'MIT',
       clients: ['claude'],
-      capabilities: ['external-tool', 'shell', 'credentials'],
+      capabilities: ['external-tool', 'shell'],
       replaces: [],
       conflicts: [],
     });
@@ -332,6 +332,26 @@ describe('命令外壳', () => {
     expect(r.code).toBe(1);
     expect(r.written.size).toBe(0);
     expect(r.err).toEqual(['hub-material: FAIL', '  version:tgz_not_published']);
+  });
+  it('负例:--check 遇到多余文件,在读任何材料文件之前就拒', () => {
+    const read: string[] = [];
+    const err: string[] = [];
+    const code = runHubMaterial([...argv, '--check'], {
+      rulesPath: RULES_PATH,
+      readFile: (p) => {
+        read.push(p);
+        return p === RULES_PATH ? readFileSync(p) : TGZ;
+      },
+      listDir: () => [...HUB_FILES, 'huge.bin'].map((name) => ({ name, isFile: true })),
+      makeDir: () => undefined,
+      writeNewFile: () => undefined,
+      registry: registryFor(TGZ),
+      out: () => undefined,
+      err: (l) => void err.push(l),
+    });
+    expect(code).toBe(1);
+    expect(err).toEqual(['hub-material: FAIL', '  files:extra:huge.bin']);
+    expect(read).toEqual([RULES_PATH, 'kw.tgz']);
   });
   it('负例:--check 对空目录判红;参数不全退出码 2', () => {
     expect(run([...argv, '--check']).err).toContain('  out:missing');

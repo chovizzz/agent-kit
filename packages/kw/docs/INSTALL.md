@@ -300,7 +300,10 @@ kw status --remote --config ~/.kw/demo/kw.yaml
 
 ### 删除本机数据
 
-删掉 `~/.kw/demo/` 整个目录,再用 `npm rm -g @chovizzz/kw` 卸载。接过 Claude Code 的,另外执行 `claude mcp remove kw-demo`,并删掉 `~/.claude/skills/kw`。
+删掉 `~/.kw/demo/` 整个目录,再用 `npm rm -g @chovizzz/kw` 卸载。接过 Claude Code 的,另外执行 `claude mcp remove kw-demo`,再按技能当初的装法移除它:
+
+- 按第 2 步直接复制装的:确认 `~/.claude/skills/kw` 是从 kw 复制的,再删掉它。
+- 经 skills-hub 装的:执行 `npx @geoly-ai/skills-hub remove kw --clients claude`,不要手工删目录。
 
 ## 版本对应
 

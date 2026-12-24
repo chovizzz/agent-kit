@@ -9,7 +9,8 @@ import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runHubMaterial } from './lib/hub-cli.mjs';
-import { lsRemoteArgs, npmViewArgs, tagCommitFromLsRemote } from './lib/hub-material.mjs';
+import { remoteTagCommit } from './lib/hub-git.mjs';
+import { npmViewArgs } from './lib/hub-material.mjs';
 
 const pkgRoot = fileURLToPath(new URL('..', import.meta.url)).replace(/\/$/, '');
 
@@ -25,15 +26,6 @@ const publishedIntegrity = (/** @type {string} */ version) => {
     throw e;
   }
 };
-
-/** 以项目仓库的 tag 为准(本地同名 tag 可能是旧的或被改过的);连不上 = 抛,按拒绝处理。 */
-const tagCommit = (/** @type {string} */ version) =>
-  tagCommitFromLsRemote(
-    execFileSync('git', lsRemoteArgs(version), { stdio: ['ignore', 'pipe', 'pipe'] }).toString(
-      'utf8',
-    ),
-    version,
-  );
 
 process.exitCode = runHubMaterial(process.argv.slice(2), {
   rulesPath: join(pkgRoot, 'scripts', 'pack-scan-rules.json'),
@@ -51,7 +43,8 @@ process.exitCode = runHubMaterial(process.argv.slice(2), {
   },
   makeDir: (p) => void mkdirSync(p, { recursive: true }),
   writeNewFile: (p, bytes) => writeFileSync(p, bytes, { flag: 'wx', mode: 0o644 }),
-  registry: { publishedIntegrity, tagCommit },
+  // 以项目仓库的 tag 为准(本地同名 tag 可能是旧的或被改过的);连不上 = 抛,按拒绝处理
+  registry: { publishedIntegrity, tagCommit: (version) => remoteTagCommit(version) },
   out: (line) => void process.stdout.write(`${line}\n`),
   err: (line) => void process.stderr.write(`${line}\n`),
 });
