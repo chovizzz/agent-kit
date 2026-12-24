@@ -5,10 +5,14 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import type { ObjectStore } from '../../src/object/port.js';
+import { HttpSendError } from '../../src/object/https-send.js';
+import { HttpTimeout } from '../../src/object/s3.js';
 import type { HttpRequest, HttpSend } from '../../src/object/s3.js';
+import { KwError } from '../../src/ports/errors.js';
 import { utf8 } from '../../src/util/hash.js';
 import {
   OBJ_REAL_VARS as V,
+  absentIdLike,
   R2_HOST_SUFFIX,
   ObjectRealConfigError,
   bucketOfPath,
@@ -16,6 +20,8 @@ import {
   prefixedStore,
   readObjectRealEnv,
   runNamespace,
+  sendOutcome,
+  sendTally,
   staleNamespaces,
 } from '../object-real/env.js';
 import type { ObjectRealEnv, ObjectRealOn } from '../object-real/env.js';
@@ -341,5 +347,64 @@ describe('真 R2 入口选对了适用集合(冻结表之外的独立钉)', () =
       'P4_REPLACE',
       'PROBE',
     ]);
+  });
+});
+
+describe('发送结局计数只记封闭枚举(真 R2 作业日志用)', () => {
+  it('状态码与发送端错误各归一类;认不出的错误不转述', () => {
+    expect(sendOutcome({ status: 403 })).toBe('http_403');
+    expect(sendOutcome({ error: new HttpTimeout() })).toBe('err_timeout');
+    expect(sendOutcome({ error: new HttpSendError('network') })).toBe('err_network');
+    expect(sendOutcome({ error: new KwError('E_INTERNAL', { reason: 'x' }) })).toBe(
+      'err_guard_or_internal',
+    );
+    const leaky = Object.assign(new Error(VALUES[V.publishValue]), { name: VALUES[V.publishId] });
+    expect(sendOutcome({ error: leaky })).toBe('err_other');
+  });
+  it('按(用例、标签、方法、结局)累计;行里不带请求的任何头值或路径', async () => {
+    let n = 0;
+    const send: HttpSend = (req) =>
+      ++n === 2
+        ? Promise.reject(new HttpSendError('network'))
+        : Promise.resolve({
+            status: req.method === 'PUT' ? 403 : 200,
+            headers: {},
+            body: new Uint8Array(0),
+          });
+    const t = sendTally(() => 'P5_AUTH');
+    const s = t.wrap(send, 'bad@ver');
+    const secret = VALUES[V.publishValue];
+    const req = (method: 'GET' | 'PUT'): HttpRequest => ({
+      method,
+      origin: ORIGIN,
+      path: `/kw-itest/${secret}`,
+      headers: { host: HOST, authorization: secret },
+      body: new Uint8Array(0),
+    });
+    await s(req('GET'));
+    await expect(s(req('GET'))).rejects.toBeInstanceOf(HttpSendError);
+    await s(req('PUT'));
+    await s(req('PUT'));
+    expect(t.lines()).toEqual([
+      'P5_AUTH bad@ver GET err_network x1',
+      'P5_AUTH bad@ver GET http_200 x1',
+      'P5_AUTH bad@ver PUT http_403 x2',
+    ]);
+    expect(t.lines().join('\n')).not.toContain(secret);
+  });
+});
+
+describe('「不存在的访问标识」与原标识等长(R2 对长度不对的标识回参数错误,不是鉴权拒绝)', () => {
+  it('等长、只差末位、避开给定的其它标识', () => {
+    const id = 'ab'.repeat(16);
+    const out = absentIdLike(id, []);
+    expect(out).toHaveLength(id.length);
+    expect(out).not.toBe(id);
+    expect(out.slice(0, -1)).toBe(id.slice(0, -1));
+    const first = absentIdLike(id, []);
+    expect(absentIdLike(id, [first])).not.toBe(first);
+  });
+  it('空标识 -> 拒', () => {
+    expect(() => absentIdLike('', [])).toThrow();
   });
 });

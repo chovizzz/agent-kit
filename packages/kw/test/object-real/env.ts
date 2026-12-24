@@ -174,6 +174,19 @@ export const signerOf = (p: Pair) =>
     ['secretAccess' + 'Key']: p.value,
   }) as { accessKeyId: string; secretAccessKey: string };
 
+/**
+ * 「不存在的访问标识」:与 `id` 等长、只改末位字符,且不等于 `avoid` 里任何一个。不能靠追加字符造:R2 先核访问标识
+ * 的长度,长度不对回 400 `InvalidArgument`(实测,12-24),那验的是参数校验,不是鉴权拒绝。
+ */
+export function absentIdLike(id: string, avoid: readonly string[]): string {
+  if (id === '') throw guardError();
+  for (const c of '0123456789abcdef') {
+    const out = `${id.slice(0, -1)}${c}`;
+    if (out !== id && !avoid.includes(out)) return out;
+  }
+  throw guardError();
+}
+
 /** 已编码请求路径的首段(桶名);根路径或形状不对 -> null。 */
 export function bucketOfPath(path: string): string | null {
   const m = /^\/([a-z0-9][a-z0-9-]*)(?:[/?]|$)/.exec(path);

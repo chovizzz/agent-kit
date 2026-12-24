@@ -10,6 +10,7 @@ import { randomBytes } from 'node:crypto';
 import { afterAll, beforeAll, describe, it } from 'vitest';
 import { describeObjectPrimitives, pool } from '../object/primitives.js';
 import {
+  absentIdLike,
   inflightTracker,
   prefixedStore,
   readObjectRealEnv,
@@ -90,7 +91,10 @@ if (env.kind === 'off') {
         store: inflight.wrap(prefixedStore(w.publisherVersions(), sp)),
         real: {
           badValue: on(cfg.bucket, { id: cfg.publish.id, value: `${cfg.publish.value}x` }),
-          badId: on(cfg.bucket, { id: `${cfg.publish.id}0`, value: cfg.publish.value }),
+          badId: on(cfg.bucket, {
+            id: absentIdLike(cfg.publish.id, [cfg.read.id, cfg.pull.id]),
+            value: cfg.publish.value,
+          }),
           tight: on(cfg.bucket, cfg.publish, w.tightSend),
           readerVersions: on(cfg.bucket, cfg.read),
           publisherAuth: on(cfg.authBucket, cfg.publish),
