@@ -5,6 +5,8 @@
 //   newfiles --list <文件> --allow <目录> [--allow …] [--ignore <路径> …]
 //            起点标记之后新增的文件只落在许可目录下(M-DIST-WALK-HOME-DIFF);列表是 find 的输出,一行一个路径。
 //   remote   --list <文件>   存放目录第一层只有发布产物与 setup 的三份记录。
+//   claudeargv --list <文件> --config <kw.yaml>   假 claude 记下的参数(一行一个)恰为 INSTALL 的注册命令形状。
+//   revoke   --id <编号> --rc <退出码> --out <文件> --err <文件>   撤销清除各步的退出码与输出。
 //   since    --mark <文件> --root <目录> [--root …] [--exclude <目录> …]
 //            列出 ctime 晚于标记文件的常规文件与符号链接,一行一个(newfiles 的输入)。不用容器里的 find:
 //            busybox find 没有按 ctime 与文件比较的谓词,而 npm 解包把 mtime 设成 tgz 里的固定时间。
@@ -64,6 +66,41 @@ export function remoteLayoutProblems(names) {
   for (const must of ['owner', 'ready', 'current', 'releases'])
     if (!names.includes(must)) out.push(`missing:${must}`);
   return out;
+}
+
+/**
+ * 假 `claude` 记下的参数须恰为 `mcp add --scope user kw-demo -- kw mcp --config <cfg>`(逐项相等,不多不少)。
+ * @param {readonly string[]} argv @param {string} cfg
+ */
+export function claudeArgvProblems(argv, cfg) {
+  const want = ['mcp', 'add', '--scope', 'user', 'kw-demo', '--', 'kw', 'mcp', '--config', cfg];
+  const out = [];
+  if (argv.length !== want.length) out.push(`argv_length:${argv.length}`);
+  // MUTATION-ANCHOR: M-DIST-WALK-MCP-REGISTER(不逐项比 -> 子命令、名字或配置路径写错不判红)
+  for (let i = 0; i < want.length; i++) if (argv[i] !== want[i]) out.push(`argv:${i}`);
+  return out;
+}
+
+/** 撤销清除三步的期望:ssh 的删除端口未接线,清除恒拒;拒绝前后远端都没有撤销记录。 */
+const REVOKE_WANT = Object.freeze({
+  'status-remote': Object.freeze({ rc: 0, out: '{"purge":"not_revoked"}\n', errLine: null }),
+  'remote-purge': Object.freeze({
+    rc: 3,
+    out: '',
+    errLine: 'error: E_BACKEND_UNAVAILABLE {"backend":"ssh","reason":"not_wired"}',
+  }),
+});
+
+/** @param {string} id @param {number} rc @param {string} out @param {string} err */
+export function revokeProblems(id, rc, out, err) {
+  if (!Object.hasOwn(REVOKE_WANT, id)) throw new Error('walk-scan: revoke step');
+  const want = REVOKE_WANT[/** @type {keyof typeof REVOKE_WANT} */ (id)];
+  const problems = [];
+  if (rc !== want.rc) problems.push(`rc:${rc}`);
+  // MUTATION-ANCHOR: M-DIST-WALK-PURGE-STATE(不核输出 -> 远端状态不是 not_revoked、或拒因变了也放过)
+  if (out !== want.out) problems.push('stdout');
+  if (want.errLine !== null && !err.split('\n').includes(want.errLine)) problems.push('stderr');
+  return problems;
 }
 
 /**
@@ -131,6 +168,11 @@ function main(argv) {
     '--ignore': [],
     '--list': [],
     '--mark': [],
+    '--config': [],
+    '--id': [],
+    '--rc': [],
+    '--out': [],
+    '--err': [],
   };
   for (let i = 0; i < rest.length; i += 2) {
     const k = rest[i];
@@ -169,17 +211,41 @@ function main(argv) {
       for (const p of changedSince(r, markNs, flags['--exclude'])) process.stdout.write(`${p}\n`);
     return 0;
   }
+  if (verb === 'revoke') {
+    const [id, rc, outFile, errFile] = ['--id', '--rc', '--out', '--err'].map((k) =>
+      flags[k].length === 1 ? flags[k][0] : undefined,
+    );
+    if (id === undefined || rc === undefined || outFile === undefined || errFile === undefined) {
+      process.stderr.write('walk-scan: usage\n');
+      return 2;
+    }
+    const problems = revokeProblems(
+      id,
+      Number(rc),
+      readFileSync(outFile, 'utf8'),
+      readFileSync(errFile, 'utf8'),
+    );
+    for (const p of problems) process.stdout.write(`walk-scan: ${p}\n`);
+    process.stdout.write(`walk-scan: revoke ${id} problems=${problems.length}\n`);
+    return problems.length === 0 ? 0 : 1;
+  }
   if (flags['--list'].length !== 1) {
     process.stderr.write('walk-scan: --list required\n');
     return 2;
   }
   const list = readFileSync(flags['--list'][0], 'utf8').split('\n');
+  if (verb === 'claudeargv' && flags['--config'].length !== 1) {
+    process.stderr.write('walk-scan: usage\n');
+    return 2;
+  }
   const problems =
-    verb === 'newfiles'
-      ? newFileProblems(list, flags['--allow'], flags['--ignore'])
-      : verb === 'remote'
-        ? remoteLayoutProblems(list)
-        : null;
+    verb === 'claudeargv'
+      ? claudeArgvProblems(list.at(-1) === '' ? list.slice(0, -1) : list, flags['--config'][0])
+      : verb === 'newfiles'
+        ? newFileProblems(list, flags['--allow'], flags['--ignore'])
+        : verb === 'remote'
+          ? remoteLayoutProblems(list)
+          : null;
   if (problems === null) {
     process.stderr.write('walk-scan: usage\n');
     return 2;

@@ -10,6 +10,7 @@ import { parse } from 'yaml';
 import { renderSkeleton } from '../../src/init/init.js';
 import { PKG_ROOT } from '../helpers/deps.js';
 import { applyEdit } from './walk/walk-edit.mjs';
+import { claudeArgvProblems } from './walk/walk-scan.mjs';
 import { EDITS, HARNESS_DONE, NO_WALK, PLAN } from './walk/walk-plan.mjs';
 import { parseInstall, resolve, syncProblems } from './walk/walk-steps.mjs';
 
@@ -57,9 +58,14 @@ describe('M-DIST-DOC-WALK-SYNC:INSTALL 命令块 = 走通脚本执行的命令',
       'kw setup ssh <host> --config ~/.kw/demo/kw.yaml',
       'kw pull --config ~/.kw/demo/kw.yaml',
       'kw mcp --config ~/.kw/demo/kw.yaml',
+      'claude mcp add --scope user kw-demo -- kw mcp --config ~/.kw/demo/kw.yaml',
+      'kw status --remote --config ~/.kw/demo/kw.yaml',
+      'kw remote-purge --confirm demo --config ~/.kw/demo/kw.yaml',
     ])
       expect(cmds).toContain(want);
     expect(PLAN['c2']?.['a']?.filter((x) => x === 'setup-ssh')).toHaveLength(2);
+    expect(PLAN['c2']?.['b']).toEqual(expect.arrayContaining(['mcp-register', 'skill-copy']));
+    expect(PLAN['c2']?.['revoke']).toEqual(['status-remote', 'remote-purge', 'status-remote']);
   });
 
   it('负例:文档多一步而计划不跑 -> doc_only', () => {
@@ -110,6 +116,16 @@ describe('M-DIST-DOC-WALK-SYNC:INSTALL 命令块 = 走通脚本执行的命令',
     );
     const md = INSTALL.replace('kw pull --config', 'kw pull <nope> --config');
     expect(syncProblems(md)).toContain('placeholder_unknown:pull:nope');
+  });
+
+  it('文档里的注册命令经 shell 展开后,正是走通判定要的参数;注册的启动命令与 mcp 步同一条', () => {
+    const d = parseInstall(INSTALL);
+    const argv = (d.steps.get('mcp-register') as string)
+      .split(' ')
+      .map((a) => a.replace(/^~/, '/kwhome'));
+    expect(argv[0]).toBe('claude');
+    expect(claudeArgvProblems(argv.slice(1), '/kwhome/.kw/demo/kw.yaml')).toEqual([]);
+    expect(d.steps.get('mcp-register')).toContain(` -- ${d.steps.get('mcp') as string}`);
   });
 
   it('换占位符:未给值、未知键、带换行的值都拒', () => {

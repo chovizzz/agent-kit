@@ -18,9 +18,11 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   changedSince,
+  claudeArgvProblems,
   countNeedles,
   newFileProblems,
   remoteLayoutProblems,
+  revokeProblems,
 } from './walk/walk-scan.mjs';
 
 const enc = (s: string): Uint8Array => new TextEncoder().encode(s);
@@ -124,5 +126,50 @@ describe('存放目录第一层只有发布产物', () => {
       'missing:current',
       'missing:releases',
     ]);
+  });
+});
+
+describe('注册 MCP 的命令形状', () => {
+  // MUTATION-ANCHOR(测试侧): M-DIST-WALK-MCP-REGISTER
+  const cfg = '/kwhome/.kw/demo/kw.yaml';
+  const good = ['mcp', 'add', '--scope', 'user', 'kw-demo', '--', 'kw', 'mcp', '--config', cfg];
+  it('恰好一次正确注册 -> 零违例', () => {
+    expect(claudeArgvProblems(good, cfg)).toEqual([]);
+  });
+  it.each([
+    ['子命令写错', good.map((a) => (a === 'add' ? 'add-json' : a))],
+    ['服务名写错', good.map((a) => (a === 'kw-demo' ? 'kw' : a))],
+    ['配置路径写错', good.map((a) => (a === cfg ? '/tmp/kw.yaml' : a))],
+    ['少了分隔符', good.filter((a) => a !== '--')],
+    ['记了两次', [...good, ...good]],
+    ['没记到', []],
+  ])('负例:%s -> 判红', (_n, argv) => {
+    expect(claudeArgvProblems(argv, cfg).length).toBeGreaterThan(0);
+  });
+});
+
+describe('撤销清除各步的判定', () => {
+  // MUTATION-ANCHOR(测试侧): M-DIST-WALK-PURGE-STATE
+  const state = '{"purge":"not_revoked"}\n';
+  const refused = 'error: E_BACKEND_UNAVAILABLE {"backend":"ssh","reason":"not_wired"}\n';
+  it('现状:读状态 not_revoked、清除恒拒 -> 零违例', () => {
+    expect(revokeProblems('status-remote', 0, state, '')).toEqual([]);
+    expect(revokeProblems('remote-purge', 3, '', refused)).toEqual([]);
+  });
+  it('负例:状态不是 not_revoked、连不上、清除成功、拒因变了、未知步骤', () => {
+    expect(revokeProblems('status-remote', 0, '{"purge":"purged"}\n', '')).toEqual(['stdout']);
+    expect(revokeProblems('status-remote', 7, '{"purge":"unreachable"}\n', '')).toEqual([
+      'rc:7',
+      'stdout',
+    ]);
+    expect(revokeProblems('remote-purge', 0, 'purge: purged\n', '')).toEqual([
+      'rc:0',
+      'stdout',
+      'stderr',
+    ]);
+    expect(
+      revokeProblems('remote-purge', 3, '', refused.replace('not_wired', 'real_corpus')),
+    ).toEqual(['stderr']);
+    expect(() => revokeProblems('pull', 0, '', '')).toThrow();
   });
 });

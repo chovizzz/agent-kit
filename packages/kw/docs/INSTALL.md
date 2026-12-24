@@ -230,11 +230,58 @@ MCP 客户端以下面这条命令启动 kw 的本机 stdio 服务,工具 `kw_in
 kw mcp --config ~/.kw/demo/kw.yaml
 ```
 
+这个服务只适合本机自己使用,不是多租户边界,说明见 [`skill/kw/SKILL.md`](../skill/kw/SKILL.md)「限额与边界」;`kw status` 输出里的 `mcp_boundary` 是同一条提示。
+
+### 接入 Claude Code
+
+以下两步都是手动做的,kw 不替你改 Claude Code 的配置,也没有安装技能的命令。
+
+1. 把上面的启动命令注册为本机 MCP 服务。服务名 `kw-demo` 可以自定,每个项目用一个名字;`--scope user` 让它在任何目录下可用。`--` 之后是 Claude Code 启动服务时执行的命令,所以 `kw` 要在启动 Claude Code 的环境的 `PATH` 上。
+
+<!-- kw-step: mcp-register -->
+```sh
+claude mcp add --scope user kw-demo -- kw mcp --config ~/.kw/demo/kw.yaml
+```
+
+2. 把包里自带的技能 `skill/kw/` 复制进 Claude Code 的个人技能目录。目标 `~/.claude/skills/kw` 已存在时命令什么都不做、以非 0 退出:先确认它是不是你之前从 kw 复制的,是再删掉重新复制(升级 kw 之后也这样更新),不是就换个位置,不要覆盖别人的技能。
+
+<!-- kw-step: skill-copy -->
+```sh
+mkdir -p ~/.claude/skills && [ ! -e ~/.claude/skills/kw ] && [ ! -L ~/.claude/skills/kw ] && cp -R "$(npm root -g)/@chovizzz/kw/skill/kw" ~/.claude/skills/kw
+```
+
 ## 撤销与删除
 
-- 撤销成员对存放主机的访问:从存放主机该账号的授权列表删除该成员的公钥。
-- 撤回授权或发现泄露时清除存放目录:见 `SETUP-ssh.md`「撤销清除」。
-- 删除本机数据:删掉 `~/.kw/demo/` 整个目录,再用 `npm rm -g @chovizzz/kw` 卸载。
+按要做的事分三种。下面的命令都在持有 `storage` 配置的成员机器上运行,用配置里的 ssh 账号连接,不要求 `storage` 审批。
+
+### 撤销某位成员
+
+从存放主机该账号的授权列表删除该成员的公钥。他本机已经拉到的版本收不回。
+
+### 撤回授权或发现泄露
+
+1. 先看存放目录现在是什么状态。每次现列举,不删任何东西。没有撤销记录时输出 `{"purge":"not_revoked"}`,退出码 0;其他状态与退出码见 `SETUP-ssh.md`「撤销清除」。
+
+<!-- kw-step: status-remote -->
+```sh
+kw status --remote --config ~/.kw/demo/kw.yaml
+```
+
+2. 清除命令是 `kw remote-purge`,`--confirm` 的值须与配置里的项目名相同;ssh 后端不需要 `--writers-stopped`。决定撤销后 1 小时内处理。
+
+<!-- kw-step: remote-purge -->
+```sh
+kw remote-purge --confirm demo --config ~/.kw/demo/kw.yaml
+```
+
+当前版本还**不能**用这条命令删除 ssh 存放目录:它在连接存放主机之前以退出码 3 结束,stderr 为 `error: E_BACKEND_UNAVAILABLE {"backend":"ssh","reason":"not_wired"}`,什么都没删,之后 `kw status --remote` 仍报 `not_revoked`。看到这个输出时改为手动清除:
+
+1. 在存放主机上删掉 `/srv/kw/demo` 整个目录(即 `storage.ssh.dir`)。目录删掉后不会留下撤销记录,成员的 `kw pull` 与 `kw status --remote` 会报错,而不是报已撤销。
+2. 通知每位成员删除本机的 `~/.kw/demo/`。已经读到的内容收不回。
+
+### 删除本机数据
+
+删掉 `~/.kw/demo/` 整个目录,再用 `npm rm -g @chovizzz/kw` 卸载。接过 Claude Code 的,另外执行 `claude mcp remove kw-demo`,并删掉 `~/.claude/skills/kw`。
 
 ## 版本对应
 
