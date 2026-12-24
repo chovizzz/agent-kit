@@ -151,7 +151,7 @@ export async function runSynthCli(argv: readonly string[], io: SynthCliIo): Prom
     if (a === '--select') select = true;
     else if (a === '--out' || a === '--seed') {
       const v = argv[++i];
-      if (v === undefined) {
+      if (v === undefined || (a === '--out' && v === '')) {
         io.err(`missing value for ${a}\n${USAGE}`);
         return 2;
       }

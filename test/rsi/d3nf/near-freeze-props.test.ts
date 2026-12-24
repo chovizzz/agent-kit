@@ -12,8 +12,10 @@ import {
   NEAR_MAX_INPUT_CHARS,
   NEAR_SKETCH_SIZE,
   nearCoverage,
+  nearHash8,
   nearHashSet,
   nearMatches,
+  nearShingles,
   nearSketch,
   nearTokens,
 } from '../../../src/rsi/personal/fp/near-algo.js';
@@ -130,8 +132,50 @@ describe('全称性质:扰动与扩写不降低覆盖率', () => {
 });
 
 describe('统计性质(固定种子;不写成全称)', () => {
+  // 各扰动类别共用同一批单元、大部分 shingle 也相同:样本、单 shingle 哈希、否决侧草图都只算一次(样本数不变)
+  const hashMemo = CORPUS_KEYS.map(() => new Map<string, string>());
+  const cachedHashSet = (k: number, text: string): Set<string> => {
+    const memo = hashMemo[k] as Map<string, string>;
+    const out = new Set<string>();
+    for (const s of nearShingles(text)) {
+      let h = memo.get(s);
+      if (h === undefined) memo.set(s, (h = nearHash8(CORPUS_KEYS[k] as Uint8Array, s)));
+      out.add(h);
+    }
+    return out;
+  };
+  const sketchMemo = CORPUS_KEYS.map(() => new Map<string, string[]>());
+  const cachedSketch = (k: number, text: string): string[] => {
+    const memo = sketchMemo[k] as Map<string, string[]>;
+    let v = memo.get(text);
+    if (v === undefined) {
+      v = [...cachedHashSet(k, text)].sort().slice(0, NEAR_SKETCH_SIZE);
+      memo.set(text, v);
+    }
+    return v;
+  };
+  const sampled = new Map<number, string[][]>();
+  const sample = (runs: number): string[][] => {
+    let v = sampled.get(runs);
+    if (v === undefined) {
+      v = fc.sample(unitArb(SYL_A), { seed: SEED, numRuns: runs });
+      sampled.set(runs, v);
+    }
+    return v;
+  };
+
+  it('缓存口径与生产一致:缓存出的草图 / 哈希集合逐项等于 nearSketch / nearHashSet', () => {
+    for (const tokens of sample(300).slice(0, 5)) {
+      const text = textOf(tokens);
+      CORPUS_KEYS.forEach((key, k) => {
+        expect([...cachedHashSet(k, text)]).toEqual([...nearHashSet(key, text)]);
+        expect(cachedSketch(k, text)).toEqual(nearSketch(key, text));
+      });
+    }
+  });
+
   const rate = (kind: PositiveKind, runs: number): number => {
-    const units = fc.sample(unitArb(SYL_A), { seed: SEED, numRuns: runs });
+    const units = sample(runs);
     let hit = 0;
     units.forEach((tokens, i) => {
       const rng = makeRng(i + 1);
@@ -145,8 +189,8 @@ describe('统计性质(固定种子;不写成全称)', () => {
       const vetoed = textOf(tokens);
       // 最坏密钥口径:所有评估密钥都命中才算命中
       if (
-        CORPUS_KEYS.every((key) =>
-          nearMatches(nearSketch(key, vetoed), nearHashSet(key, candidate), T),
+        CORPUS_KEYS.every((_key, k) =>
+          nearMatches(cachedSketch(k, vetoed), cachedHashSet(k, candidate), T),
         )
       )
         hit++;

@@ -21,7 +21,8 @@ export type CanaryRead =
   | { readonly kind: 'unreadable' };
 
 export type DeployOutcome =
-  | { readonly kind: 'injected' }
+  /** `effectsFailed`:权威副本已提交(确已注入),之后的审计 / 效果落地失败原因 */
+  | { readonly kind: 'injected'; readonly effectsFailed?: string }
   | { readonly kind: 'denied'; readonly code: string }
   | { readonly kind: 'halt'; readonly halt: StepHalt };
 
@@ -53,6 +54,8 @@ export interface GrantStepReport {
   readonly granted: string[];
   readonly deployed: { id: string; agent: string }[];
   readonly denied: { op: string; code: string }[];
+  /** 已提交的 deploy 之后落地失败:`<id>:<agent>:<原因>` */
+  readonly effectsFailed: string[];
   halted: StepHalt | null;
 }
 
@@ -63,7 +66,13 @@ const propagates = (e: unknown): boolean =>
   e instanceof PersonalLockLost || isRsiLockLost(e) || e instanceof RoundInternalError;
 
 export async function runGrantStep<P, G>(ports: GrantStepPorts<P, G>): Promise<GrantStepReport> {
-  const report: GrantStepReport = { granted: [], deployed: [], denied: [], halted: null };
+  const report: GrantStepReport = {
+    granted: [],
+    deployed: [],
+    denied: [],
+    effectsFailed: [],
+    halted: null,
+  };
   // 端口抛非失锁错误 = 读 / 铸造失败 = 拒绝(本候选或本步止),不让异常穿出子步;失锁类原样上抛
   const guarded = async <T>(f: () => Promise<T>): Promise<T | typeof THREW> => {
     try {
@@ -180,6 +189,9 @@ export async function runGrantStep<P, G>(ports: GrantStepPorts<P, G>): Promise<G
         break;
       }
       report.deployed.push({ id: cur.id, agent });
+      if (out.effectsFailed !== undefined) {
+        report.effectsFailed.push(`${cur.id}:${agent}:${out.effectsFailed}`);
+      }
     }
   }
   return report;
@@ -200,7 +212,9 @@ export function deployViaApply(d: ApplyDeps): GrantStepPorts<unknown, unknown>['
     switch (r.kind) {
       case 'transitioned':
         if (r.lockLost === true) throw new PersonalLockLost();
-        return { kind: 'injected' };
+        return r.effectsFailed === undefined
+          ? { kind: 'injected' }
+          : { kind: 'injected', effectsFailed: r.effectsFailed };
       case 'denied':
         return { kind: 'denied', code: r.why };
       case 'halt':

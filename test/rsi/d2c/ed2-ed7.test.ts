@@ -15,6 +15,7 @@ import { exists, readTextSync } from '../../../src/io/read-fs.js';
 import { RSI_ASSEMBLY_CAPS } from '../../../src/contracts/rsi-phase-caps.js';
 import type { PersonalLifecycleRecord } from '../../../src/contracts/rsi-personal.js';
 import { makeGrantSinkPort } from '../../../src/rsi/assemble-growth.js';
+import { PreRenameDenied } from '../../../src/rsi/canary/atomic-write.js';
 import type { CanaryWriterDeps, GrantInput } from '../../../src/rsi/canary/canary-writer.js';
 import { makeGrowthRecheck } from '../../../src/rsi/canary/growth-recheck.js';
 import { readCanaryDoc } from '../../../src/rsi/canary/permit-read.js';
@@ -216,6 +217,25 @@ describe('ED2:授予 → canary.json → deploy_inject(夹具不证明生产放�
     expect(doc2.kind === 'ok' && doc2.value.generation).toBe(1);
   });
 
+  it('deploy_inject 提交后审计落地失败:记录已 injected,结果带 effectsFailed 上报', async () => {
+    const w = await build();
+    const m = await w.mint.mintGrant({ id: CID, content_sha256: SHA });
+    if (!m.ok) throw new Error('expected ok');
+    expect(await w.sink(GRANT, m.pass)).toEqual({ kind: 'written' });
+    const fail = async (): Promise<never> => {
+      throw new Error('audit_eio');
+    };
+    const deploy = deployViaApply({
+      ...w.w3.d,
+      growth: w.claim,
+      audit: { ...w.w3.d.audit, append: fail, appendKeyed: fail },
+    });
+    const rr = w.store.records.get(CID);
+    if (rr === undefined) throw new Error('missing');
+    expect(await deploy(rr, 'claude')).toEqual({ kind: 'injected', effectsFailed: 'audit_eio' });
+    expect(deployOf(w)).toBe('injected');
+  });
+
   it('同一世界换回生产形 admission(不覆盖,wired:false):mint 即拒 {code:admission};canary.json 不存在、零提交', async () => {
     const w = await build({ admission: 'production' });
     const r = await w.run();
@@ -350,14 +370,15 @@ const ED7: [string, Mutator, string][] = [
 ];
 
 /** admission 入口:evaluate → 提交前复核(`recheck.admission`:purge / 外部否决 / requireGrowth);任一环节拒 = 被拒 */
-async function admissionDenied(w: W): Promise<boolean> {
+async function admissionDenial(w: W): Promise<string | null> {
   const v = await evaluateGrowth(w.round, { op: 'admission' }, w.readers, STAGE_ALL);
-  if (!isGrowthPass(v)) return true;
+  if (!isGrowthPass(v)) return v.code;
   try {
     await w.recheck.admission(v, {});
-    return false;
-  } catch {
-    return true;
+    return null;
+  } catch (e) {
+    if (e instanceof PreRenameDenied) return e.code;
+    throw e;
   }
 }
 
@@ -370,7 +391,7 @@ describe('ED7:四入口在 AUTO_PAUSE / diverged / purge / 暂停标记 / 撤销
     expect(
       (await s.claim.claim('shadow_to_canary', { id: SHADOW_ID, content_sha256: SHA })).ok,
     ).toBe(true);
-    expect(await admissionDenied(await build())).toBe(false);
+    expect(await admissionDenial(await build())).toBeNull();
     const d = await build();
     const m = await d.mint.mintGrant({ id: CID, content_sha256: SHA });
     if (!m.ok) throw new Error('expected ok');
@@ -417,7 +438,7 @@ describe('ED7:四入口在 AUTO_PAUSE / diverged / purge / 暂停标记 / 撤销
     it(`${name}:admission 入口拒;且在 D2B 装配下 admission 恒 growth_unwired(不装配)`, async () => {
       const w = await build();
       mutate(w);
-      expect(await admissionDenied(w)).toBe(true);
+      expect(await admissionDenial(w)).toBe(code);
       const w2 = await build();
       expect(
         await evaluateGrowth(w2.round, { op: 'admission' }, w2.readers, D2B_GROWTH_STAGE),

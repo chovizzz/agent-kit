@@ -338,8 +338,9 @@ export function perturbTokens(
     case 'template_fill':
     case 'delete_contiguous': {
       const frac = kind === 'template_fill' ? MAX_FILL_FRACTION : MAX_DELETE_FRACTION;
-      const spansN = 1 + rng.int(MAX_SPANS);
-      const maxTotal = Math.max(spansN, Math.floor(n * frac));
+      // 总量上限只由比例决定;短输入时段数随之收缩(可以为 0 = 不改),不为凑段数突破上限
+      const maxTotal = Math.floor(n * frac);
+      const spansN = Math.min(1 + rng.int(MAX_SPANS), maxTotal);
       const total = spansN + rng.int(maxTotal - spansN + 1);
       const spans = placeSpans(n, splitTotal(total, spansN, rng), rng);
       const out: string[] = [];
