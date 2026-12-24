@@ -259,6 +259,10 @@ claude mcp add --scope user kw-demo -- kw mcp --config ~/.kw/demo/kw.yaml
 mkdir -p ~/.claude/skills && [ ! -e ~/.claude/skills/kw ] && [ ! -L ~/.claude/skills/kw ] && cp -R "$(npm root -g)/@chovizzz/kw/skill/kw" ~/.claude/skills/kw
 ```
 
+### 经 skills-hub 安装技能
+
+上架之后,第 2 步也可以换成 `npx @geoly-ai/skills-hub install skill:agent-kit/kw@<version> --clients claude`(两种方式选一种;它只装技能,`kw` 本身与第 1 步的注册照旧)。`<version>` 填 `kw --version` 报的版本:预发布版本必须这样写明版本号,不写版本号时 skills-hub 只装正式版。登记版本随包版本更新,但两者不是同时发布:包刚升级、登记还没跟上时,skills-hub 上没有同版本的技能,这段时间按上面第 2 步从已装的包里复制。
+
 ## 撤销与删除
 
 按要做的事分三种。下面的命令都在持有 `storage` 配置的成员机器上运行,用配置里的 ssh 账号连接,不要求 `storage` 审批。
