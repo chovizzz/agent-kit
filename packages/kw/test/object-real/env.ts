@@ -56,7 +56,13 @@ export type ObjectRealEnv = { readonly kind: 'off' } | ObjectRealOn;
 export class ObjectRealConfigError extends Error {
   constructor(
     readonly reason:
-      'switch_value' | 'missing' | 'endpoint_shape' | 'bucket_not_test' | 'same_pair',
+      | 'switch_value'
+      | 'missing'
+      | 'endpoint_shape'
+      | 'endpoint_account'
+      | 'bucket_not_test'
+      | 'same_pair'
+      | 'debug_env',
     readonly names: readonly string[],
   ) {
     super(`object-real: ${reason} (${names.join(', ')})`);
@@ -66,6 +72,11 @@ export class ObjectRealConfigError extends Error {
 
 const BUCKET_SHAPE = /^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/;
 const TEST_BUCKET = /^kw-itest(?:-[a-z0-9]+)*$/;
+/** 账号标识(32 位小写十六进制)与它的 S3 接口主机:端点只认这一种形状,且须属于配置的账号。 */
+const ACCOUNT = /^[0-9a-f]{32}$/;
+export const R2_HOST_SUFFIX = '.r2.cloudflarestorage.com';
+/** 会让 Node 把请求选项(含签名头)直接打到 stderr 的调试开关。 */
+const NET_DEBUG = /(^|[\s,])(http|https|http2|tls|net)(?=$|[\s,])/i;
 
 export function readObjectRealEnv(
   env: Readonly<Record<string, string | undefined>>,
@@ -75,6 +86,9 @@ export function readObjectRealEnv(
   // MUTATION-ANCHOR: M-OREAL-SWITCH
   if (sw === undefined || sw === '') return { kind: 'off' };
   if (sw !== '1') throw new ObjectRealConfigError('switch_value', [V.switch]);
+  // MUTATION-ANCHOR: M-OREAL-NO-NET-DEBUG
+  if (NET_DEBUG.test(env['NODE_DEBUG'] ?? ''))
+    throw new ObjectRealConfigError('debug_env', ['NODE_DEBUG']);
   // MUTATION-ANCHOR: M-OREAL-HALF
   const missing = REQUIRED.filter((n) => (env[n] ?? '') === '');
   if (missing.length > 0) throw new ObjectRealConfigError('missing', missing);
@@ -82,6 +96,11 @@ export function readObjectRealEnv(
   const origin = get(V.endpoint);
   if (parseHttpsOrigin(origin) === null)
     throw new ObjectRealConfigError('endpoint_shape', [V.endpoint]);
+  const account = get(V.account);
+  // 两桶闸只核桶名;目的端本身须是配置账号的 S3 接口主机(默认端口),否则签名头会交给别的主机
+  // MUTATION-ANCHOR: M-OREAL-ENDPOINT-ACCOUNT
+  if (!ACCOUNT.test(account) || origin !== ['https', `//${account}${R2_HOST_SUFFIX}`].join(':'))
+    throw new ObjectRealConfigError('endpoint_account', [V.endpoint, V.account]);
   const bucket = get(V.bucket);
   // MUTATION-ANCHOR: M-OREAL-TEST-BUCKET
   if (!BUCKET_SHAPE.test(bucket) || !TEST_BUCKET.test(bucket) || bucket.endsWith('-auth'))
@@ -91,7 +110,6 @@ export function readObjectRealEnv(
   // 两个角色用同一份凭证时权限矩阵的拒绝项毫无意义
   if (publish.id === read.id || publish.value === read.value)
     throw new ObjectRealConfigError('same_pair', [V.publishId, V.readId]);
-  const account = get(V.account);
   const host = parseHttpsOrigin(origin)!.hostname;
   const admin = env[V.admin] ?? '';
   return {

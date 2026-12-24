@@ -91,19 +91,35 @@ function expectNoEcho(errors: readonly Settled[], secrets: readonly string[]): v
   }
 }
 
-/** 有界并发执行。 */
-async function pool<T>(n: number, jobs: ReadonlyArray<() => Promise<T>>): Promise<T[]> {
+/**
+ * 有界并发执行。首个失败后停止派发,并等已派发的全部收敛再抛出:用例失败时不会有迟到的写与清理并发。
+ */
+export async function pool<T>(n: number, jobs: ReadonlyArray<() => Promise<T>>): Promise<T[]> {
   const out = new Array<T>(jobs.length);
+  const failures: unknown[] = [];
   let next = 0;
   await Promise.all(
     Array.from({ length: Math.min(n, jobs.length) }, async () => {
-      while (next < jobs.length) {
+      while (failures.length === 0 && next < jobs.length) {
         const i = next++;
-        out[i] = await (jobs[i] as () => Promise<T>)();
+        try {
+          out[i] = await (jobs[i] as () => Promise<T>)();
+        } catch (e) {
+          failures.push(e);
+        }
       }
     }),
   );
+  if (failures.length > 0) throw failures[0];
   return out;
+}
+
+/** 同时发出的一批请求:全部收敛后才返回或抛出(不留在途请求)。 */
+async function settledAll<T>(ps: ReadonlyArray<Promise<T>>): Promise<T[]> {
+  const rs = await Promise.allSettled(ps);
+  const bad = rs.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+  if (bad !== undefined) throw bad.reason;
+  return rs.map((r) => (r as PromiseFulfilledResult<T>).value);
 }
 
 const sorted = (xs: readonly string[]): string[] => [...xs].sort();
@@ -231,7 +247,7 @@ export function describeObjectPrimitives(harness: PrimHarness): void {
       let unknown = 0;
       for (let round = 0; round < P4_ROUNDS; round++) {
         const key = `p4c/${round}`;
-        const results = await Promise.all(
+        const results = await settledAll(
           Array.from({ length: P4_WRITERS }, (_, i) =>
             store.createIfAbsent(key, utf8(`writer-${i}`)),
           ),
@@ -256,7 +272,7 @@ export function describeObjectPrimitives(harness: PrimHarness): void {
         const key = `p4r/${round}`;
         expect(await store.createIfAbsent(key, utf8('base'))).toEqual({ fact: 'applied' });
         const base = await store.get(key);
-        const results = await Promise.all(
+        const results = await settledAll(
           Array.from({ length: P4_WRITERS }, (_, i) =>
             store.replaceIfMatch(key, base!.etag, utf8(`writer-${i}`)),
           ),

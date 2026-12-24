@@ -83,6 +83,7 @@ export function realWorld(cfg: ObjectRealOn): RealWorld {
             method: 'DELETE',
             path,
             headers: { ...headers, ['authorization']: signed },
+            rejectUnauthorized: true,
           },
           (res) => {
             res.resume();

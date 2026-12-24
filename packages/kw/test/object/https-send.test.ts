@@ -93,6 +93,7 @@ describe('连接前的拒绝:零请求,抛 KwError(s3.ts 原样上抛,不当成�
       `${ORIGIN}/`,
       `${ORIGIN}/kw-demo`,
       `${ORIGIN}?x=1`,
+      `${ORIGIN}:0`,
       ['https', '//u:p@store.example.invalid'].join(':'),
       'store.example.invalid',
       '',
@@ -170,6 +171,11 @@ describe('收发', () => {
       headers: { host: HOST, 'if-none-match': '*', 'content-length': '3' },
     });
     expect(c.opts.agent).toBeDefined();
+    // M-OBJ-HTTPS-VERIFY:请求与 Agent 都显式校验证书
+    expect(c.opts.rejectUnauthorized).toBe(true);
+    expect(
+      (c.opts.agent as { options?: { rejectUnauthorized?: unknown } }).options?.rejectUnauthorized,
+    ).toBe(true);
     expect(c.req.body?.toString()).toBe('abc');
     const res = new FakeRes(200, { ETag: '"e1"', 'set-cookie': ['a', 'b'] });
     c.respond(res);

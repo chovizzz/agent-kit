@@ -4,7 +4,7 @@
  *  - 只连 `https` origin(无路径、无用户信息、无查询串;与 `URL.origin` 逐字相同),不读环境变量与代理开关;
  *    `host` 头须等于 origin 的主机(签名覆盖它),不符即拒。这些拒绝都在连接之前,抛 `KwError`(`s3.ts` 原样上抛,
  *    不会被当成「可能已发出」)。
- *  - 不跟随重定向(3xx 原样交回);显式 Agent(keepAlive:false),不复用连接。
+ *  - 不跟随重定向(3xx 原样交回);显式 Agent(keepAlive:false),不复用连接;显式校验证书(rejectUnauthorized)。
  *  - 整个请求一个时限(不是空闲时限):到时 `HttpTimeout`,并断开连接。应答体超上限即断。
  *  - 传输失败只抛固定消息的错误,不转述底层错误文本:底层错误里可能有带账号标识的主机名。
  * 不重试;请求是否可能已生效由 `s3.ts` 判定(写:超时 / 断连 = 不确定)。
@@ -74,6 +74,8 @@ export function parseHttpsOrigin(
   // MUTATION-ANCHOR: M-OBJ-HTTPS-ONLY
   if (u.protocol !== 'https:' || u.origin !== origin) return null;
   if (u.username !== '' || u.password !== '') return null;
+  // 端口 0 会被回落成缺省端口:签名里的 host 与实际连接不一致,拒
+  if (u.port === '0') return null;
   return { hostname: u.hostname, port: u.port === '' ? 443 : Number(u.port), host: u.host };
 }
 
@@ -95,7 +97,9 @@ export function createHttpsSend(
   if (!Number.isSafeInteger(maxResponseBytes) || maxResponseBytes < 0)
     throw new KwError('E_INTERNAL', { reason: 'https_send_options' });
   const request: RequestFn = deps.request ?? ((o, cb) => https.request(o, (m) => cb(m)));
-  const agent = new https.Agent({ keepAlive: false });
+  // 显式校验服务端证书:继承来的 NODE_TLS_REJECT_UNAUTHORIZED=0 也关不掉它
+  // MUTATION-ANCHOR: M-OBJ-HTTPS-VERIFY
+  const agent = new https.Agent({ keepAlive: false, rejectUnauthorized: true });
 
   return (req) => {
     const o = parseHttpsOrigin(req.origin);
@@ -129,6 +133,7 @@ export function createHttpsSend(
             path: req.path,
             headers: req.headers,
             agent,
+            rejectUnauthorized: true,
           },
           (incoming) => {
             res = incoming;

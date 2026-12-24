@@ -8,7 +8,7 @@
  */
 import { randomBytes } from 'node:crypto';
 import { afterAll, beforeAll, describe, it } from 'vitest';
-import { describeObjectPrimitives } from '../object/primitives.js';
+import { describeObjectPrimitives, pool } from '../object/primitives.js';
 import { prefixedStore, readObjectRealEnv, runNamespace, staleNamespaces } from './env.js';
 import type { ObjectRealOn } from './env.js';
 import { realWorld } from './world.js';
@@ -17,16 +17,6 @@ import type { RealWorld } from './world.js';
 const env = readObjectRealEnv(process.env);
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-
-/** 有界并发。 */
-async function pool(n: number, jobs: ReadonlyArray<() => Promise<void>>): Promise<void> {
-  let next = 0;
-  await Promise.all(
-    Array.from({ length: Math.min(n, jobs.length) }, async () => {
-      while (next < jobs.length) await (jobs[next++] as () => Promise<void>)();
-    }),
-  );
-}
 
 /** 删掉两桶里 `prefix` 下的全部键;返回删不掉的个数(授权桶上本不该有任何键,有就说明越权写已发生)。 */
 async function sweep(w: RealWorld, cfg: ObjectRealOn, prefix: string): Promise<number> {
@@ -60,8 +50,12 @@ if (env.kind === 'off') {
   let spaces = 0;
 
   beforeAll(async () => {
+    // 两桶各用有列举权的角色找旧命名空间,取并集(授权桶上的残留只可能来自越权写)
     const old = staleNamespaces(
-      await w.storeOf(cfg.bucket, cfg.publish).list('itest/'),
+      [
+        ...(await w.storeOf(cfg.bucket, cfg.publish).list('itest/')),
+        ...(await w.storeOf(cfg.authBucket, cfg.read).list('itest/')),
+      ],
       new Date(),
       DAY_MS,
     );

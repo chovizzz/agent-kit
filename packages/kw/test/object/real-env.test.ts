@@ -2,12 +2,14 @@
  * `test/object-real/env.ts` 的离线用例:开关与凭证闸(未开启 = 跳过;开启而缺一 = 加载即失败,不当跳过)、
  * 两桶闸、带前缀的桶视图、运行命名空间与崩溃残留的识别。错误消息只带变量名,不带值。
  */
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import type { ObjectStore } from '../../src/object/port.js';
 import type { HttpRequest, HttpSend } from '../../src/object/s3.js';
 import { utf8 } from '../../src/util/hash.js';
 import {
   OBJ_REAL_VARS as V,
+  R2_HOST_SUFFIX,
   ObjectRealConfigError,
   bucketOfPath,
   guardSend,
@@ -17,12 +19,15 @@ import {
   staleNamespaces,
 } from '../object-real/env.js';
 import { MemObjects } from './mem-store.js';
+import { PRIM_FROZEN } from './primitives.frozen.js';
 
-const ORIGIN = 'https://acct-0.store.example.invalid';
+const ACCT = '0a'.repeat(16);
+const HOST = `${ACCT}${R2_HOST_SUFFIX}`;
+const ORIGIN = ['https', `//${HOST}`].join(':');
 const VALUES = {
   [V.endpoint]: ORIGIN,
   [V.bucket]: 'kw-itest',
-  [V.account]: 'acct-0',
+  [V.account]: ACCT,
   [V.publishId]: ['pub', 'id', 'one'].join('-'),
   [V.publishValue]: ['pub', 'value', 'one'].join('-'),
   [V.readId]: ['read', 'id', 'one'].join('-'),
@@ -79,16 +84,51 @@ describe('M-OREAL-HALF:开关为 1 时变量全部必填', () => {
     });
   });
   it('端点不是 https origin -> endpoint_shape(不回显值)', () => {
-    for (const bad of [
-      ['http', '//acct-0.store.example.invalid'].join(':'),
-      `${ORIGIN}/kw-itest`,
-      `${ORIGIN}/`,
-      'acct-0.store.example.invalid',
-    ]) {
+    for (const bad of [['http', `//${HOST}`].join(':'), `${ORIGIN}/kw-itest`, `${ORIGIN}/`, HOST]) {
       const e = thrown(() => readObjectRealEnv({ ...ON, [V.endpoint]: bad }));
       expect(e).toMatchObject({ reason: 'endpoint_shape', names: [V.endpoint] });
-      expect(`${String(e)}`).not.toContain('acct-0');
+      expect(carriesValue(e)).toBe(false);
     }
+  });
+  it('M-OREAL-ENDPOINT-ACCOUNT:端点须是配置账号的 S3 接口主机(默认端口);账号标识形状固定', () => {
+    const other = 'ff'.repeat(16);
+    for (const [endpoint, account] of [
+      [['https', `//${other}${R2_HOST_SUFFIX}`].join(':'), ACCT],
+      [ORIGIN, other],
+      [`${ORIGIN}:8443`, ACCT],
+      [['https', '//store.example.invalid'].join(':'), ACCT],
+      [['https', `//${ACCT}.eu${R2_HOST_SUFFIX}`].join(':'), ACCT],
+      [['https', `//${ACCT.toUpperCase()}${R2_HOST_SUFFIX}`].join(':'), ACCT.toUpperCase()],
+      [['https', `//acct${R2_HOST_SUFFIX}`].join(':'), 'acct'],
+    ] as const) {
+      const e = thrown(() =>
+        readObjectRealEnv({ ...ON, [V.endpoint]: endpoint, [V.account]: account }),
+      );
+      expect(e, endpoint).toMatchObject({
+        reason: expect.stringMatching(/^endpoint_(account|shape)$/),
+      });
+      expect(carriesValue(e)).toBe(false);
+    }
+    expect(
+      thrown(() =>
+        readObjectRealEnv({
+          ...ON,
+          [V.endpoint]: ['https', `//${other}${R2_HOST_SUFFIX}`].join(':'),
+        }),
+      ),
+    ).toMatchObject({ reason: 'endpoint_account', names: [V.endpoint, V.account] });
+  });
+  it('M-OREAL-NO-NET-DEBUG:NODE_DEBUG 含网络模块(会把签名头打到 stderr)-> 抛;无关模块放行', () => {
+    for (const d of ['http', 'HTTPS', 'net,fs', 'fs tls', 'http2'])
+      expect(
+        thrown(() => readObjectRealEnv({ ...ON, NODE_DEBUG: d })),
+        d,
+      ).toMatchObject({
+        reason: 'debug_env',
+        names: ['NODE_DEBUG'],
+      });
+    for (const d of ['', 'fs', 'module', 'httpx'])
+      expect(readObjectRealEnv({ ...ON, NODE_DEBUG: d }), d).toMatchObject({ kind: 'on' });
   });
   it('M-OREAL-TEST-BUCKET:桶名须是测试桶(kw-itest 起头、不以 -auth 结尾)', () => {
     for (const bad of [
@@ -126,7 +166,7 @@ describe('M-OREAL-HALF:开关为 1 时变量全部必填', () => {
       origin: ORIGIN,
       bucket: 'kw-itest',
       authBucket: 'kw-itest-auth',
-      account: 'acct-0',
+      account: ACCT,
       publish: { id: VALUES[V.publishId], value: VALUES[V.publishValue] },
       read: { id: VALUES[V.readId], value: VALUES[V.readValue] },
     });
@@ -136,8 +176,8 @@ describe('M-OREAL-HALF:开关为 1 时变量全部必填', () => {
       VALUES[V.publishValue],
       VALUES[V.readId],
       VALUES[V.readValue],
-      'acct-0',
-      'acct-0.store.example.invalid',
+      ACCT,
+      HOST,
     ])
       expect(secrets).toContain(v);
     const adminValue = ['admin', 'value'].join('-');
@@ -238,6 +278,45 @@ describe('运行命名空间与崩溃残留', () => {
     ];
     expect(staleNamespaces(keys, now, 24 * 60 * 60 * 1000)).toEqual([
       'itest/20261221T090000Z-00000001/',
+    ]);
+  });
+});
+
+describe('真 R2 入口选对了适用集合(冻结表之外的独立钉)', () => {
+  it('入口文件以 object-real 名义登记,且只登记一次', () => {
+    const src = readFileSync(new URL('../object-real/primitives.test.ts', import.meta.url), 'utf8');
+    expect(src.match(/name: 'object-real'/g)).toHaveLength(1);
+    expect(src).not.toMatch(/'object-fake'/);
+    expect(src.match(/describeObjectPrimitives\(/g)).toHaveLength(1);
+  });
+  it('object-real 必跑的 ID 集合固定(鉴权、超时、权限矩阵都在内)', () => {
+    const ids = (name: 'object-real' | 'object-fake') =>
+      Object.entries(PRIM_FROZEN)
+        .filter(([, c]) => c.applies.includes(name))
+        .map(([id]) => id)
+        .sort();
+    expect(ids('object-real')).toEqual([
+      'MX_PUBLISHER_AUTH_BUCKET',
+      'MX_READER_AUTH_BUCKET',
+      'MX_READER_VERSION_BUCKET',
+      'P1',
+      'P2',
+      'P3',
+      'P3_PAGED',
+      'P4_CREATE',
+      'P4_REPLACE',
+      'P5_AUTH',
+      'P5_TIMEOUT',
+      'PROBE',
+    ]);
+    expect(ids('object-fake')).toEqual([
+      'P1',
+      'P2',
+      'P3',
+      'P3_PAGED',
+      'P4_CREATE',
+      'P4_REPLACE',
+      'PROBE',
     ]);
   });
 });
