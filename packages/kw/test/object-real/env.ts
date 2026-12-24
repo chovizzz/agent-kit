@@ -774,6 +774,88 @@ export function deadlineSend(send: HttpSend, signal: AbortSignal | undefined): H
   };
 }
 
+/**
+ * 清理的列举:列举失败时期限已到 -> 抛期限原因本身(被测列举实现会把发送端的拒绝换成 `E_BACKEND_IO`,钩子按身份认
+ * 期限,换了就认不出)。
+ */
+export async function listWithin(
+  list: () => Promise<readonly string[]>,
+  signal: AbortSignal | undefined,
+): Promise<readonly string[]> {
+  try {
+    return await list();
+  } catch (e) {
+    // MUTATION-ANCHOR: M-OREAL-LIST-DEADLINE
+    signal?.throwIfAborted();
+    throw e;
+  }
+}
+
+/** 一致性套件接线处投影跨边界错误:只留封闭枚举(code、reason、backend),其余字段与 cause 一律不带。 */
+const STORE_CODES: ReadonlySet<string> = new Set([
+  'E_BACKEND_IO',
+  'E_BACKEND_CREDENTIAL',
+  'E_BACKEND_CAPABILITY',
+  'E_INTERNAL',
+]);
+const STORE_REASONS: ReadonlySet<string> = new Set([
+  'auth',
+  'timeout',
+  'throttled',
+  'network',
+  'no_bucket',
+  'http',
+  'no_etag',
+  'list_shape',
+  'object_key',
+  'object_real_guard',
+]);
+/**
+ * 被测原语抛出的错误投影成只含枚举的 `KwError`(读属性失败、Proxy、认不出的一律 `E_INTERNAL{object_real_unexpected}`)。
+ * 原错误不进报告:一致性套件把用例体的拒绝直接交给测试框架,断言失败时也会打印实际对象。
+ */
+export function projectedStoreError(e: unknown): KwError {
+  const unexpected = (): KwError => new KwError('E_INTERNAL', { reason: 'object_real_unexpected' });
+  try {
+    if (types.isProxy(e) || typeof e !== 'object' || e === null) return unexpected();
+    const x = e as { code?: unknown; detail?: unknown };
+    const code = x.code;
+    const detail = x.detail;
+    if (typeof code !== 'string' || !STORE_CODES.has(code)) return unexpected();
+    if (types.isProxy(detail)) return unexpected();
+    const d = (typeof detail === 'object' && detail !== null ? detail : {}) as {
+      reason?: unknown;
+      backend?: unknown;
+    };
+    const reason = d.reason;
+    const backend = d.backend;
+    if (reason !== undefined && (typeof reason !== 'string' || !STORE_REASONS.has(reason)))
+      return unexpected();
+    if (backend !== undefined && backend !== 'cloudflare') return unexpected();
+    return new KwError(code as KwError['code'], {
+      ...(reason === undefined ? {} : { reason: reason as string }),
+      ...(backend === undefined ? {} : { backend: 'cloudflare' }),
+    });
+  } catch {
+    return unexpected();
+  }
+}
+
+/** 包住原语:每个拒绝都换成 `projectedStoreError`(成功结果原样)。 */
+export function projectingStore(s: ObjectStore): ObjectStore {
+  const project = <T>(p: () => Promise<T>): Promise<T> =>
+    p().catch((e: unknown) => {
+      // MUTATION-ANCHOR: M-OREAL-PROJECT-STORE-ERRORS
+      throw projectedStoreError(e);
+    });
+  return {
+    get: (k) => project(() => s.get(k)),
+    list: (p) => project(() => s.list(p)),
+    createIfAbsent: (k, b) => project(() => s.createIfAbsent(k, b)),
+    replaceIfMatch: (k, t, b) => project(() => s.replaceIfMatch(k, t, b)),
+  };
+}
+
 /** 用例空间须属于本次运行的命名空间(运行级的清扫只清自己的空间)。 */
 export function ownSpace(ns: string, space: string): string {
   // MUTATION-ANCHOR: M-OREAL-OWN-SPACE

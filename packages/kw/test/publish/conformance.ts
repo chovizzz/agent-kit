@@ -127,12 +127,18 @@ export function applicableIds(strategy: Strategy, family?: Family): string[] {
     .map(([id]) => id);
 }
 
-/** 子集选择:非空、无重复、每个都在适用集合里;否则抛(不静默跑少)。 */
-export function selectIds(all: readonly string[], ids: readonly string[] | undefined): string[] {
+/** 子集选择:非空、无重复、每个都在适用集合里;否则抛(不静默跑少)。消息带 harness 名与不适用的 ID(仓内配置)。 */
+export function selectIds(
+  all: readonly string[],
+  ids: readonly string[] | undefined,
+  label = '',
+): string[] {
   if (ids === undefined) return [...all];
   // MUTATION-ANCHOR: M-CONF-IDS-SUBSET
   if (ids.length === 0 || new Set(ids).size !== ids.length || ids.some((id) => !all.includes(id)))
-    throw new Error(`conformance: ids must be a non-empty subset of the applicable set`);
+    throw new Error(
+      `conformance${label === '' ? '' : ` [${label}]`}: ids must be a non-empty subset of the applicable set (not applicable: ${ids.filter((id) => !all.includes(id)).join(', ') || '-'})`,
+    );
   return all.filter((id) => ids.includes(id));
 }
 
@@ -211,7 +217,11 @@ const TITLES: Readonly<Record<string, string>> = {
 };
 
 export function describePublishConformance(harness: Harness): void {
-  const applicable = selectIds(applicableIds(harness.strategy, harness.family), harness.ids);
+  const applicable = selectIds(
+    applicableIds(harness.strategy, harness.family),
+    harness.ids,
+    harness.name,
+  );
   const ledger = new Map<string, { done: number; points: Set<Point>; checks: Set<string> }>();
 
   type Ctx = { bench(): Promise<Bench>; checked(name: string): void };

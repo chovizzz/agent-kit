@@ -18,6 +18,11 @@ describe('M-CONF-IDS-SUBSET:子集须非空、无重复、都适用', () => {
     for (const ids of [[], ['CF01', 'CF01'], ['CF05a'], ['CF01', 'FM12']])
       expect(() => selectIds(all, ids), JSON.stringify(ids)).toThrow(/non-empty subset/);
   });
+  it('消息带 harness 名与不适用的 ID(便于定位)', () => {
+    expect(() => selectIds(all, ['CF01', 'FM8'], 'object-real')).toThrow(
+      /\[object-real\].*not applicable: FM8/,
+    );
+  });
 });
 
 describe('真 R2 一致性的拆分:main + fm08 恰好覆盖对象后端的适用集合', () => {
@@ -99,6 +104,8 @@ describe('真 R2 一致性入口按模式选子集,只登记一次', () => {
     expect(src.match(/name: 'object-real'/g)).toHaveLength(1);
     expect(src.match(/ids: CONF_REAL_IDS\[mode\]/g)).toHaveLength(1);
     expect(src.match(/readConfMode\(process\.env\)/g)).toHaveLength(1);
+    // 原语的错误在接线处投影(一致性套件把拒绝直接交给测试框架)
+    expect(src).toMatch(/projectingStore\(prefixedStore\(run\.w\.publisherVersions\(\), space\)\)/);
     expect(src).not.toMatch(/'object-fake'|'object-emulated'/);
   });
 });

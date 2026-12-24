@@ -190,6 +190,27 @@ const mapSize = Object.getOwnPropertyDescriptor(Map.prototype, 'size')!.get!;
 const setSize = Object.getOwnPropertyDescriptor(Set.prototype, 'size')!.get!;
 const mapForEach = Map.prototype.forEach;
 const setForEach = Set.prototype.forEach;
+/** 二进制视图的缓冲区、偏移、长度同样用内建取值器读(自有属性可以遮蔽 `buffer` 等,让检查器解码别的字节)。 */
+const getterOf = (proto: object, name: string): ((this: unknown) => unknown) =>
+  Object.getOwnPropertyDescriptor(proto, name)!.get! as (this: unknown) => unknown;
+const TYPED_ARRAY_PROTO = Object.getPrototypeOf(Uint8Array.prototype) as object;
+const VIEW_GETTERS = {
+  typed: ['buffer', 'byteOffset', 'byteLength', 'length'].map((n) =>
+    getterOf(TYPED_ARRAY_PROTO, n),
+  ),
+  data: ['buffer', 'byteOffset', 'byteLength'].map((n) => getterOf(DataView.prototype, n)),
+};
+/** 视图看到的字节与下标个数(内建取值器,按内部槽)。 */
+function viewBytes(v: ArrayBufferView): { bytes: Uint8Array; indexed: number } {
+  const typed = types.isTypedArray(v);
+  const [buffer, offset, length, count] = (typed ? VIEW_GETTERS.typed : VIEW_GETTERS.data).map(
+    (g) => Reflect.apply(g, v, []),
+  );
+  return {
+    bytes: new Uint8Array(buffer as ArrayBufferLike, offset as number, length as number),
+    indexed: typed ? (count as number) : 0,
+  };
+}
 /** 类型化数组的下标键(按字节解码看过,不逐个当属性读)。 */
 const isIndexKey = (k: string | symbol, length: number): boolean =>
   typeof k === 'string' && /^(?:0|[1-9]\d*)$/.test(k) && Number(k) < length;
@@ -276,8 +297,9 @@ export function inspectError(e: unknown): { text: string; complete: boolean } {
         // 二进制内容按字节解码是附加的一项:其上的其它属性(如不可枚举的 cause)照样往下看
         let indexed = 0;
         if (types.isArrayBufferView(cur)) {
-          addBytes(new Uint8Array(cur.buffer, cur.byteOffset, cur.byteLength));
-          if (types.isTypedArray(cur)) indexed = cur.length;
+          const view = viewBytes(cur);
+          addBytes(view.bytes);
+          indexed = view.indexed;
         } else if (types.isAnyArrayBuffer(cur)) addBytes(new Uint8Array(cur));
         const keys = Reflect.ownKeys(cur).filter((k) => !isIndexKey(k, indexed));
         if (keys.length > NOECHO_MAX_KEYS) complete = false;

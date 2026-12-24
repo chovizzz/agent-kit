@@ -12,6 +12,7 @@ import {
   confirmCleanup,
   hookError,
   inflightTracker,
+  listWithin,
   ObjectRealCleanupError,
   ownSpace,
   removeAsAnyRole,
@@ -40,11 +41,19 @@ const CLEANUP_DEADLINE_MS = 540_000;
  */
 function sweepBuckets(w: RealWorld, cfg: ObjectRealOn, signal?: AbortSignal): SweepBucket[] {
   return [cfg.bucket, cfg.authBucket].map((bucket) => ({
-    // 列举经期限发送端:翻页的每个请求都在期限内才发
+    // 列举经期限发送端:翻页的每个请求都在期限内才发;期限到了报期限本身(不是被换成的网络错误)
     list: (p: string) =>
-      w
-        .storeOf(bucket, bucket === cfg.bucket ? cfg.publish : cfg.read, signal ? { signal } : {})
-        .list(p),
+      listWithin(
+        () =>
+          w
+            .storeOf(
+              bucket,
+              bucket === cfg.bucket ? cfg.publish : cfg.read,
+              signal ? { signal } : {},
+            )
+            .list(p),
+        signal,
+      ),
     remove: (k: string) =>
       removeAsAnyRole(
         [cfg.publish, cfg.read, cfg.pull],
@@ -91,8 +100,14 @@ export function startRealRun(cfg: ObjectRealOn, tag: 'PRIM' | 'CONF'): RealRun {
       // 两桶各用有列举权的角色找旧命名空间,取并集(授权桶上的残留只可能来自越权写)
       const old = staleNamespaces(
         [
-          ...(await w.storeOf(cfg.bucket, cfg.publish, { signal }).list('itest/')),
-          ...(await w.storeOf(cfg.authBucket, cfg.read, { signal }).list('itest/')),
+          ...(await listWithin(
+            () => w.storeOf(cfg.bucket, cfg.publish, { signal }).list('itest/'),
+            signal,
+          )),
+          ...(await listWithin(
+            () => w.storeOf(cfg.authBucket, cfg.read, { signal }).list('itest/'),
+            signal,
+          )),
         ],
         new Date(),
         DAY_MS,

@@ -2,7 +2,8 @@
  * KW6 §20.2 `object-real`:发布一致性套件(单一来源 `test/publish/conformance.ts`,经 `test/object/harness.ts`)
  * 在真 R2 上。被测 = 公共编排 + 对象后端真代码 + 生产装配路径(`cloudflareBinding`)的原语;每个用例台一个带运行
  * 前缀的空间 `<ns><n>/`(原始读写也只在这个视图里),建下一个之前清扫上一个,整次运行结束时全命名空间复核。
- * 目的端身份(targetId / destination / 审批)用合成值:真账号与主机不进编排层。
+ * 目的端身份(targetId / destination / 审批)用合成值:真账号与主机不进编排层。原语的错误在接线处投影成只含
+ * 枚举的错误(`projectingStore`),套件直接交给测试框架的拒绝与断言差异里不带原错误。
  *
  * 拆两个作业(`conf-split.ts`):缺省跑适用集合除 FM08 外的全部;`KW_OBJ_REAL_CONF=fm08` 只跑 FM08。各自的
  * M-CONF-NO-SKIP 核自己的子集。开关与凭证见 `env.ts`;未开启 -> 整套跳过、零请求。
@@ -15,6 +16,7 @@ import { describeObjectConformance } from '../object/harness.js';
 import { CONF_REAL_IDS, CONF_REAL_TIMEOUT_MS } from './conf-split.js';
 import {
   prefixedStore,
+  projectingStore,
   rawObjects,
   readConfMode,
   readObjectRealEnv,
@@ -68,7 +70,10 @@ if (env.kind === 'off') {
       console.log(
         `CONF-PROGRESS mode=${mode} space=${++spaces} elapsed_s=${secs()} requests=${run.w.requests()} sweep_errors=${sweepErrors}`,
       );
-      const store = run.inflight.wrap(prefixedStore(run.w.publisherVersions(), space));
+      // 被测原语的错误在接线处投影成只含枚举的错误:一致性套件把拒绝直接交给测试框架
+      const store = run.inflight.wrap(
+        projectingStore(prefixedStore(run.w.publisherVersions(), space)),
+      );
       return {
         bucket: BUCKET,
         binding: {

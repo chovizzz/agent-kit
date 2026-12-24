@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import type { ObjectStore } from '../../src/object/port.js';
 import { HttpSendError } from '../../src/object/https-send.js';
-import { HttpTimeout } from '../../src/object/s3.js';
+import { HttpTimeout, createS3ObjectStore } from '../../src/object/s3.js';
 import type { HttpRequest, HttpSend } from '../../src/object/s3.js';
 import { KwError } from '../../src/ports/errors.js';
 import { utf8 } from '../../src/util/hash.js';
@@ -27,6 +27,10 @@ import {
   cleanupLogged,
   rawObjects,
   deadlineSend,
+  listWithin,
+  projectedStoreError,
+  projectingStore,
+  signerOf,
   ownSpace,
   spaceRotation,
   s3ErrorCode,
@@ -1680,5 +1684,126 @@ describe('M-OREAL-SPACE-SWEEP-TRACKED:用例空间轮换', () => {
     expect(swept).toEqual(['s1', 's2', 's3']);
     expect(r.errors.n).toBe(3);
     expect(sawAbort).toBe(true);
+  });
+});
+
+describe('自查 r2:二进制视图按内建取值器读;列举期限归一;接线处投影原语错误', () => {
+  const planted = VALUES[V.publishValue] as string;
+  const verdict = (raw: unknown) => {
+    try {
+      expectNoEcho([{ raw }], [planted]);
+      return 'passed';
+    } catch {
+      return 'failed';
+    }
+  };
+  it('自有属性遮蔽了 buffer / byteOffset / length 的视图:仍按内部槽解码 -> 失败', () => {
+    const typed = utf8(planted);
+    Object.defineProperty(typed, 'buffer', { value: new ArrayBuffer(typed.byteLength) });
+    Object.defineProperty(typed, 'byteOffset', { value: 0 });
+    Object.defineProperty(typed, 'length', { value: 0 });
+    expect(verdict(typed)).toBe('failed');
+    const view = new DataView(utf8(planted).buffer);
+    Object.defineProperty(view, 'buffer', { value: new ArrayBuffer(4) });
+    expect(verdict(view)).toBe('failed');
+  });
+  it('M-OREAL-LIST-DEADLINE:列举失败时期限已到 -> 抛期限原因本身;未到 -> 原错误;成功原样', async () => {
+    const ac = new AbortController();
+    const net = new KwError('E_BACKEND_IO', { reason: 'network' });
+    expect(await caught(listWithin(() => Promise.reject(net), ac.signal))).toBe(net);
+    expect(await listWithin(async () => ['a'], ac.signal)).toEqual(['a']);
+    ac.abort(new Error('deadline'));
+    expect(await caught(listWithin(() => Promise.reject(net), ac.signal))).toBe(ac.signal.reason);
+  });
+  it('整条链:首页应答后期限到 -> 不发第二页,钩子报「期限已到、未确认」', async () => {
+    const ac = new AbortController();
+    const paths: string[] = [];
+    const send: HttpSend = async (req) => {
+      paths.push(req.path);
+      ac.abort(new Error('deadline'));
+      return {
+        status: 200,
+        headers: {},
+        body: utf8(
+          '<ListBucketResult><Key>itest/a</Key><IsTruncated>true</IsTruncated><NextContinuationToken>t1</NextContinuationToken></ListBucketResult>',
+        ),
+      };
+    };
+    const store = createS3ObjectStore(
+      {
+        origin: ORIGIN,
+        bucket: 'kw-itest',
+        region: 'auto',
+        ...signerOf({ id: 'a1'.repeat(16), value: 'b2'.repeat(32) }),
+      },
+      {
+        send: deadlineSend(send, ac.signal),
+        clock: { now: () => new Date('2026-12-24T00:00:00Z') },
+      },
+    );
+    const e = await caught(listWithin(() => store.list('itest/'), ac.signal));
+    expect(paths).toHaveLength(1);
+    expect(e).toBe(ac.signal.reason);
+    const out = hookError(e, sanitizeUnexpected, { signal: ac.signal, stage: 'run' });
+    expect(out).toBeInstanceOf(ObjectRealCleanupError);
+    expect((out as Error).message).toBe('object-real: run cleanup deadline reached, not confirmed');
+  });
+  it('M-OREAL-PROJECT-STORE-ERRORS:原语的拒绝只以枚举上抛;cause、多余字段、认不出的错误都不带', async () => {
+    const withCause = Object.assign(new KwError('E_BACKEND_IO', { reason: 'auth' }), {
+      cause: new Error(planted),
+    });
+    const extra = new KwError('E_BACKEND_IO', { reason: 'http', host: planted });
+    const cred = new KwError('E_BACKEND_CREDENTIAL', { backend: 'cloudflare' });
+    const getterThrows = new Error(planted);
+    Object.defineProperty(getterThrows, 'code', {
+      get() {
+        throw new Error(planted);
+      },
+    });
+    const cases: Array<[unknown, Record<string, unknown>]> = [
+      [withCause, { code: 'E_BACKEND_IO', detail: { reason: 'auth' } }],
+      [extra, { code: 'E_BACKEND_IO', detail: { reason: 'http' } }],
+      [cred, { code: 'E_BACKEND_CREDENTIAL', detail: { backend: 'cloudflare' } }],
+      [new Error(planted), { code: 'E_INTERNAL', detail: { reason: 'object_real_unexpected' } }],
+      [
+        new KwError('E_BACKEND_IO', { reason: planted }),
+        { code: 'E_INTERNAL', detail: { reason: 'object_real_unexpected' } },
+      ],
+      [getterThrows, { code: 'E_INTERNAL', detail: { reason: 'object_real_unexpected' } }],
+      [
+        new Proxy(withCause, {}),
+        { code: 'E_INTERNAL', detail: { reason: 'object_real_unexpected' } },
+      ],
+      [planted, { code: 'E_INTERNAL', detail: { reason: 'object_real_unexpected' } }],
+    ];
+    for (const [raw, want] of cases) {
+      const out = projectedStoreError(raw);
+      expect(out, JSON.stringify(want)).toBeInstanceOf(KwError);
+      expect({ code: out.code, detail: out.detail }).toEqual(want);
+      expect(inspectError(out).text.includes(planted)).toBe(false);
+    }
+    // 包住的原语:四个方法的拒绝都经投影;成功结果原样
+    const m = new MemObjects();
+    const failing: ObjectStore = {
+      get: () => Promise.reject(withCause),
+      list: () => Promise.reject(withCause),
+      createIfAbsent: () => Promise.reject(withCause),
+      replaceIfMatch: () => Promise.reject(withCause),
+    };
+    const p = projectingStore(failing);
+    for (const call of [
+      () => p.get('k'),
+      () => p.list(''),
+      () => p.createIfAbsent('k', utf8('x')),
+      () => p.replaceIfMatch('k', '"0"', utf8('x')),
+    ]) {
+      const e = await caught(call());
+      expect(e).not.toBe(withCause);
+      expect(errorText(e).includes(planted)).toBe(false);
+      expect(e).toMatchObject({ code: 'E_BACKEND_IO', detail: { reason: 'auth' } });
+    }
+    const ok = projectingStore(m.store());
+    expect(factOf(await ok.createIfAbsent('k', utf8('x')))).toBe('applied');
+    expect(bytesAre(await ok.get('k'), 'x')).toBe(true);
   });
 });
