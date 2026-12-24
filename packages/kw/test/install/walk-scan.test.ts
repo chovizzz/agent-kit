@@ -193,6 +193,12 @@ describe('撤销清除各步的判定', () => {
     ])
       expect(revokeProblems('status-purged', 0, bad, '', { revokedAt: at })).toEqual(['stdout']);
   });
+  it('负例:复查输出正确但退出码非 0 或带错误行 -> 各自报出', () => {
+    expect(revokeProblems('status-purged', 7, after, '', { revokedAt: at })).toEqual(['rc:7']);
+    expect(
+      revokeProblems('status-purged', 0, after, 'error: E_STORE_CORRUPT {}\n', { revokedAt: at }),
+    ).toEqual(['stderr']);
+  });
   it('负例:动态值没给、未知步骤 -> 抛', () => {
     expect(() => revokeProblems('remote-purge', 0, purge, '')).toThrow(/deleted/);
     expect(() => revokeProblems('remote-purge', 0, purge, '', { deleted: 0 })).toThrow(/deleted/);

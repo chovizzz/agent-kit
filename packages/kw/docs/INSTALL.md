@@ -274,7 +274,7 @@ kw status --remote --config ~/.kw/demo/kw.yaml
 kw remote-purge --confirm demo --config ~/.kw/demo/kw.yaml
 ```
 
-清净时退出码 0,stdout 依次是 `purge`、`revoked_at`、`tokens_revoked`、`deleted`、`residue`、`live_tokens`、`writers` 七行,其中 `purge: purged`、`residue: 0`、`writers: locked`。退出码 7(`purge_incomplete`、`purge_overdue` 或连接中断)时直接重跑,会从停下处接着删。报 `E_BACKEND_PROTO`(`purge_capability`)说明存放主机上的 `kw` 版本太旧,先按本文装好同一版本再跑。其他结果见 `SETUP-ssh.md`「撤销清除」。
+清净时退出码 0,stdout 依次是 `purge`、`revoked_at`、`tokens_revoked`、`deleted`、`residue`、`live_tokens`、`writers` 七行,其中 `purge: purged`、`residue: 0`、`writers: locked`。报 `purge_incomplete`、`purge_overdue` 或连接中断时可以重跑,会从停下处接着删;同为退出码 7 的归属不符、记录损坏(`E_STORE_CORRUPT`)以及名字不是 UTF-8 的残留,重跑不会好,按 `SETUP-ssh.md`「撤销清除」处理。报 `E_BACKEND_PROTO`(`purge_capability`)说明存放主机上的 `kw` 没有声明兼容的清除能力(多半是版本不同),先按本文在存放主机装好同一版本再跑。其他结果见 `SETUP-ssh.md`「撤销清除」。
 
 3. 复查。清净后输出一行 JSON,`purge` 为 `purged`,`residue` 与 `live_tokens` 为 0,`revoked_at` 与上一步相同,退出码 0。
 

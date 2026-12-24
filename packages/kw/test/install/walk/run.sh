@@ -432,12 +432,6 @@ c2() {
     esac
   done
 
-  # 录放桩:零失配、零鉴权失败,连通检查与抽取都走过桩
-  "$DOCKER" exec -u 1000 "$A" cat /tmp/kw-walk-stub/stats.json >"$WORK/stub-stats.json"
-  show stub "$WORK/stub-stats.json"
-  "$NODE" -e "const s=JSON.parse(require('fs').readFileSync(process.argv[1],'utf8'));process.exit(s.unmatched===0&&s.unauthorized===0&&s.models>0&&(s.byPurpose.extract??0)>0?0:1)" \
-    "$WORK/stub-stats.json" || fail "gateway stub stats"
-
   # 存放目录第一层只有发布产物与 setup 的记录(只读列出)
   "$DOCKER" exec -u 0 "$R" ls -A /srv/kw/demo >"$WORK/remote-top.txt"
   "$NODE" "$HERE/walk-scan.mjs" remote --list "$WORK/remote-top.txt" >"$LOGS/remote-layout.log" 2>&1 || {
@@ -489,6 +483,12 @@ $PRIV"
     fail "remote dir not purged"
   }
   show remote "$LOGS/remote-purged.log"
+
+  # 录放桩:零失配、零鉴权失败,连通检查与抽取都走过桩;放在撤销三步之后,它们带着端点与凭据跑,多发的错请求也要落在这里
+  "$DOCKER" exec -u 1000 "$A" cat /tmp/kw-walk-stub/stats.json >"$WORK/stub-stats.json"
+  show stub "$WORK/stub-stats.json"
+  "$NODE" -e "const s=JSON.parse(require('fs').readFileSync(process.argv[1],'utf8'));process.exit(s.unmatched===0&&s.unauthorized===0&&s.models>0&&(s.byPurpose.extract??0)>0?0:1)" \
+    "$WORK/stub-stats.json" || fail "gateway stub stats"
 
   local hits=0
   for M in "$A" "$B"; do
