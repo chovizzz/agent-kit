@@ -569,6 +569,7 @@ describe('远端助手的删除范围(§20.19 第 4 条)', () => {
       expect(r.ok).toBe(false);
       expect(r.code).toMatch(refusal[how]);
       expect(r.reason).toBe(refusalReason[how]);
+      expect(remote.exists(`${where}/.lock`)).toBe(true);
       expect(remote.readText(`${where}/.lock`)).toBe(staleLock);
       expect(await treeOf(remote, where)).toEqual(before);
       port.close();
