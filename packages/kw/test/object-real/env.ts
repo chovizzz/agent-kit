@@ -75,8 +75,19 @@ const TEST_BUCKET = /^kw-itest(?:-[a-z0-9]+)*$/;
 /** 账号标识(32 位小写十六进制)与它的 S3 接口主机:端点只认这一种形状,且须属于配置的账号。 */
 const ACCOUNT = /^[0-9a-f]{32}$/;
 export const R2_HOST_SUFFIX = '.r2.cloudflarestorage.com';
-/** 会让 Node 把请求选项(含签名头)直接打到 stderr 的调试开关。 */
-const NET_DEBUG = /(^|[\s,])(http|https|http2|tls|net)(?=$|[\s,])/i;
+/**
+ * `NODE_DEBUG` 是否启用了网络模块的调试日志(会把请求选项、含签名头,直接打到 stderr)。按 Node 的口径:逗号分隔、
+ * `*` 通配、不分大小写;另把空白也当分隔(更严)。生产发送端另按 Node 实际状态拒(`netDebugEnabled`)。
+ */
+export function netDebugRequested(value: string): boolean {
+  const pats = value
+    .split(/[,\s]+/)
+    .filter((p) => p !== '')
+    .map(
+      (p) => new RegExp(`^${p.replace(/[|\\{}()[\]^$+?.]/g, '\\$&').replaceAll('*', '.*')}$`, 'i'),
+    );
+  return ['http', 'https', 'http2', 'tls', 'net'].some((sec) => pats.some((re) => re.test(sec)));
+}
 
 export function readObjectRealEnv(
   env: Readonly<Record<string, string | undefined>>,
@@ -87,7 +98,7 @@ export function readObjectRealEnv(
   if (sw === undefined || sw === '') return { kind: 'off' };
   if (sw !== '1') throw new ObjectRealConfigError('switch_value', [V.switch]);
   // MUTATION-ANCHOR: M-OREAL-NO-NET-DEBUG
-  if (NET_DEBUG.test(env['NODE_DEBUG'] ?? ''))
+  if (netDebugRequested(env['NODE_DEBUG'] ?? ''))
     throw new ObjectRealConfigError('debug_env', ['NODE_DEBUG']);
   // MUTATION-ANCHOR: M-OREAL-HALF
   const missing = REQUIRED.filter((n) => (env[n] ?? '') === '');
@@ -103,7 +114,13 @@ export function readObjectRealEnv(
     throw new ObjectRealConfigError('endpoint_account', [V.endpoint, V.account]);
   const bucket = get(V.bucket);
   // MUTATION-ANCHOR: M-OREAL-TEST-BUCKET
-  if (!BUCKET_SHAPE.test(bucket) || !TEST_BUCKET.test(bucket) || bucket.endsWith('-auth'))
+  // 授权桶名 = 版本桶名加 `-auth`,也须合桶名上限(63):版本桶至多 58 字符
+  if (
+    !BUCKET_SHAPE.test(bucket) ||
+    !TEST_BUCKET.test(bucket) ||
+    bucket.endsWith('-auth') ||
+    !BUCKET_SHAPE.test(`${bucket}-auth`)
+  )
     throw new ObjectRealConfigError('bucket_not_test', [V.bucket]);
   const publish: Pair = { id: get(V.publishId), value: get(V.publishValue) };
   const read: Pair = { id: get(V.readId), value: get(V.readValue) };
@@ -197,5 +214,30 @@ export function prefixedStore(s: ObjectStore, ns: string): ObjectStore {
     },
     createIfAbsent: (k, b) => s.createIfAbsent(`${ns}${k}`, b),
     replaceIfMatch: (k, e, b) => s.replaceIfMatch(`${ns}${k}`, e, b),
+  };
+}
+
+/**
+ * 在途请求登记:包住的原语每次调用都登记,`drain()` 等到全部收敛。清理在它之后开始,用例超时后仍在途的写不会与
+ * 清理交错(超时只停止派发,已发出的请求由发送端自己的时限收敛)。
+ */
+export function inflightTracker(): { wrap(s: ObjectStore): ObjectStore; drain(): Promise<void> } {
+  const live = new Set<Promise<unknown>>();
+  const track = <T>(p: Promise<T>): Promise<T> => {
+    live.add(p);
+    const done = (): void => void live.delete(p);
+    p.then(done, done);
+    return p;
+  };
+  return {
+    wrap: (s) => ({
+      get: (k) => track(s.get(k)),
+      list: (p) => track(s.list(p)),
+      createIfAbsent: (k, b) => track(s.createIfAbsent(k, b)),
+      replaceIfMatch: (k, e, b) => track(s.replaceIfMatch(k, e, b)),
+    }),
+    async drain() {
+      while (live.size > 0) await Promise.allSettled([...live]);
+    },
   };
 }

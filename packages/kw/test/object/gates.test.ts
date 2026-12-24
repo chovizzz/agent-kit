@@ -39,7 +39,10 @@ describe('依赖闸:对象写接口', () => {
     const f = files.find((x) => x.rel === 'object/https-send.ts')!;
     expect(f.code).not.toMatch(/authorizationHeader|sigv4|if-(none-)?match|'DELETE'|'POST'/);
     expect(f.code).toMatch(/new Set\(\['GET', 'PUT'\]\)/);
-    expect(importsOf(f.text).filter((s) => /^(node:)?[a-z_]+$/.test(s))).toEqual(['node:https']);
+    expect(importsOf(f.text).filter((s) => /^(node:)?[a-z_]+$/.test(s))).toEqual([
+      'node:https',
+      'node:util',
+    ]);
   });
   it('原语恰为四个:没有无条件写与删除', () => {
     const store = createS3ObjectStore(

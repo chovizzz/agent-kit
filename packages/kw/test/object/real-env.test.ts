@@ -119,7 +119,7 @@ describe('M-OREAL-HALF:开关为 1 时变量全部必填', () => {
     ).toMatchObject({ reason: 'endpoint_account', names: [V.endpoint, V.account] });
   });
   it('M-OREAL-NO-NET-DEBUG:NODE_DEBUG 含网络模块(会把签名头打到 stderr)-> 抛;无关模块放行', () => {
-    for (const d of ['http', 'HTTPS', 'net,fs', 'fs tls', 'http2'])
+    for (const d of ['http', 'HTTPS', 'net,fs', 'fs tls', 'http2', '*', 'ht*', 'N*T', 'fs,*s'])
       expect(
         thrown(() => readObjectRealEnv({ ...ON, NODE_DEBUG: d })),
         d,
@@ -127,7 +127,7 @@ describe('M-OREAL-HALF:开关为 1 时变量全部必填', () => {
         reason: 'debug_env',
         names: ['NODE_DEBUG'],
       });
-    for (const d of ['', 'fs', 'module', 'httpx'])
+    for (const d of ['', 'fs', 'module', 'httpx', 'h*x', 'f*'])
       expect(readObjectRealEnv({ ...ON, NODE_DEBUG: d }), d).toMatchObject({ kind: 'on' });
   });
   it('M-OREAL-TEST-BUCKET:桶名须是测试桶(kw-itest 起头、不以 -auth 结尾)', () => {
@@ -145,7 +145,11 @@ describe('M-OREAL-HALF:开关为 1 时变量全部必填', () => {
       ).toMatchObject({
         reason: 'bucket_not_test',
       });
-    for (const good of ['kw-itest', 'kw-itest-2'])
+    // 授权桶名(加 -auth)也须 ≤ 63:版本桶 58 字符可、59 字符拒
+    expect(
+      thrown(() => readObjectRealEnv({ ...ON, [V.bucket]: `kw-itest-${'a'.repeat(50)}` })),
+    ).toMatchObject({ reason: 'bucket_not_test' });
+    for (const good of ['kw-itest', 'kw-itest-2', `kw-itest-${'a'.repeat(49)}`])
       expect(readObjectRealEnv({ ...ON, [V.bucket]: good })).toMatchObject({
         bucket: good,
         authBucket: `${good}-auth`,

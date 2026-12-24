@@ -39,6 +39,8 @@ export function realWorld(cfg: ObjectRealOn): RealWorld {
     buckets,
   );
   const o = parseHttpsOrigin(cfg.origin)!;
+  // 测试删除也走显式 Agent:不用全局 Agent(可能按环境变量走代理),显式校验证书,不复用连接
+  const deleteAgent = new https.Agent({ keepAlive: false, rejectUnauthorized: true });
 
   return {
     publisherVersions: () =>
@@ -83,6 +85,7 @@ export function realWorld(cfg: ObjectRealOn): RealWorld {
             method: 'DELETE',
             path,
             headers: { ...headers, ['authorization']: signed },
+            agent: deleteAgent,
             rejectUnauthorized: true,
           },
           (res) => {

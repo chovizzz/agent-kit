@@ -7,9 +7,11 @@
  *  - 不跟随重定向(3xx 原样交回);显式 Agent(keepAlive:false),不复用连接;显式校验证书(rejectUnauthorized)。
  *  - 整个请求一个时限(不是空闲时限):到时 `HttpTimeout`,并断开连接。应答体超上限即断。
  *  - 传输失败只抛固定消息的错误,不转述底层错误文本:底层错误里可能有带账号标识的主机名。
+ *  - Node 实际启用了网络模块调试日志时构造即拒(它会把签名头打到 stderr)。
  * 不重试;请求是否可能已生效由 `s3.ts` 判定(写:超时 / 断连 = 不确定)。
  */
 import https from 'node:https';
+import { debuglog } from 'node:util';
 import { KwError } from '../ports/errors.js';
 import { HttpTimeout } from './s3.js';
 import type { HttpRequest, HttpResponse, HttpSend } from './s3.js';
@@ -26,6 +28,13 @@ export const HTTPS_SEND_DEFAULTS: Readonly<HttpsSendOptions> = Object.freeze({
   timeoutMs: 60_000,
   maxResponseBytes: 17 * 1024 * 1024,
 });
+
+const NET_DEBUG_SECTIONS = ['http', 'https', 'http2', 'tls', 'net'] as const;
+/**
+ * Node 是否**实际**启用了网络模块的调试日志(`NODE_DEBUG`,含 `*` 通配):启用时 Node 会把请求选项(含签名头与
+ * 主机)直接打到 stderr,在任何错误包装之前,固定错误消息收不回来。
+ */
+export const netDebugEnabled = (): boolean => NET_DEBUG_SECTIONS.some((s) => debuglog(s).enabled);
 
 /** 发送端自己的传输失败(固定消息;`kind` 是封闭枚举)。 */
 export class HttpSendError extends Error {
@@ -89,8 +98,11 @@ function requestOk(req: HttpRequest, host: string): boolean {
 
 export function createHttpsSend(
   opts: HttpsSendOptions = HTTPS_SEND_DEFAULTS,
-  deps: { request?: RequestFn } = {},
+  deps: { request?: RequestFn; netDebug?: () => boolean } = {},
 ): HttpSend {
+  // MUTATION-ANCHOR: M-OBJ-HTTPS-NO-NET-DEBUG
+  if ((deps.netDebug ?? netDebugEnabled)())
+    throw new KwError('E_CONFIG', { key: 'NODE_DEBUG', reason: 'net_debug' });
   const { timeoutMs, maxResponseBytes } = opts;
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0)
     throw new KwError('E_INTERNAL', { reason: 'https_send_options' });

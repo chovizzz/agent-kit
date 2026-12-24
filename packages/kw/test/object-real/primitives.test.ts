@@ -9,7 +9,13 @@
 import { randomBytes } from 'node:crypto';
 import { afterAll, beforeAll, describe, it } from 'vitest';
 import { describeObjectPrimitives, pool } from '../object/primitives.js';
-import { prefixedStore, readObjectRealEnv, runNamespace, staleNamespaces } from './env.js';
+import {
+  inflightTracker,
+  prefixedStore,
+  readObjectRealEnv,
+  runNamespace,
+  staleNamespaces,
+} from './env.js';
 import type { ObjectRealOn } from './env.js';
 import { realWorld } from './world.js';
 import type { RealWorld } from './world.js';
@@ -48,6 +54,7 @@ if (env.kind === 'off') {
   const w = realWorld(cfg);
   const ns = runNamespace(new Date(), randomBytes(4).toString('hex'));
   let spaces = 0;
+  const inflight = inflightTracker();
 
   beforeAll(async () => {
     // 两桶各用有列举权的角色找旧命名空间,取并集(授权桶上的残留只可能来自越权写)
@@ -65,6 +72,8 @@ if (env.kind === 'off') {
   }, 600_000);
 
   afterAll(async () => {
+    // 先等全部在途请求收敛(含超时用例里已发出的写),再清理
+    await inflight.drain();
     const left = await sweep(w, cfg, ns);
     if (left > 0) throw new Error(`object-real: cleanup left ${left} keys`);
   }, 600_000);
@@ -75,9 +84,9 @@ if (env.kind === 'off') {
     async space() {
       const sp = `${ns}${++spaces}/`;
       const on = (bucket: string, pair: typeof cfg.publish, send?: typeof w.tightSend) =>
-        prefixedStore(w.storeOf(bucket, pair, send), sp);
+        inflight.wrap(prefixedStore(w.storeOf(bucket, pair, send), sp));
       return {
-        store: prefixedStore(w.publisherVersions(), sp),
+        store: inflight.wrap(prefixedStore(w.publisherVersions(), sp)),
         real: {
           badValue: on(cfg.bucket, { id: cfg.publish.id, value: `${cfg.publish.value}x` }),
           badId: on(cfg.bucket, { id: `${cfg.publish.id}0`, value: cfg.publish.value }),

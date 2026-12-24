@@ -4,7 +4,12 @@
  */
 import { EventEmitter } from 'node:events';
 import { describe, expect, it } from 'vitest';
-import { HttpSendError, createHttpsSend, parseHttpsOrigin } from '../../src/object/https-send.js';
+import {
+  HttpSendError,
+  createHttpsSend,
+  netDebugEnabled,
+  parseHttpsOrigin,
+} from '../../src/object/https-send.js';
 import type { IncomingLike, OutgoingLike, RequestFn } from '../../src/object/https-send.js';
 import { HttpTimeout, createS3ObjectStore } from '../../src/object/s3.js';
 import type { HttpRequest } from '../../src/object/s3.js';
@@ -129,6 +134,22 @@ describe('连接前的拒绝:零请求,抛 KwError(s3.ts 原样上抛,不当成�
         detail: { reason: 'https_request' },
       });
     expect(f.calls).toEqual([]);
+  });
+
+  it('M-OBJ-HTTPS-NO-NET-DEBUG:Node 启用了网络模块调试日志 -> 构造即拒(零请求)', () => {
+    const f = fake();
+    let e: unknown;
+    try {
+      createHttpsSend(undefined, { request: f.request, netDebug: () => true });
+    } catch (x) {
+      e = x;
+    }
+    expect(e).toMatchObject({
+      code: 'E_CONFIG',
+      detail: { key: 'NODE_DEBUG', reason: 'net_debug' },
+    });
+    expect(f.calls).toEqual([]);
+    expect(netDebugEnabled()).toBe(false);
   });
 
   it('选项非法:构造即拒', () => {

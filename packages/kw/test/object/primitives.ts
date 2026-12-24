@@ -61,7 +61,37 @@ async function settle(p: Promise<unknown>): Promise<Settled> {
     };
   }
 }
-const shape = (s: Settled) => ({ ok: s.ok, code: s.code, reason: s.reason });
+/**
+ * 交给断言库的投影只含封闭枚举:认不出的 code / reason 一律变成 `<other>`,断言失败时打印的差异里不会出现
+ * 被拼进错误的任意字符串(包括凭证)。
+ */
+const CODES: ReadonlySet<string> = new Set([
+  'E_BACKEND_IO',
+  'E_BACKEND_CREDENTIAL',
+  'E_BACKEND_CAPABILITY',
+  'E_CONFIG',
+  'E_INTERNAL',
+]);
+const REASONS: ReadonlySet<string> = new Set([
+  'auth',
+  'timeout',
+  'throttled',
+  'network',
+  'no_bucket',
+  'http',
+  'no_etag',
+  'list_shape',
+  'object_key',
+  'object_real_guard',
+]);
+const enumOf = (v: string | undefined, known: ReadonlySet<string>): string | undefined =>
+  v === undefined ? undefined : known.has(v) ? v : '<other>';
+// MUTATION-ANCHOR: M-PRIM-SHAPE-ENUM
+const shape = (s: Settled) => ({
+  ok: s.ok,
+  code: enumOf(s.code, CODES),
+  reason: enumOf(s.reason, REASONS),
+});
 const AUTH = { ok: false, code: 'E_BACKEND_IO', reason: 'auth' };
 
 /** 被拒的写在 P5 下必须是抛出的鉴权失败,不是「前置条件失败」结果值。 */
@@ -94,13 +124,18 @@ function expectNoEcho(errors: readonly Settled[], secrets: readonly string[]): v
 /**
  * 有界并发执行。首个失败后停止派发,并等已派发的全部收敛再抛出:用例失败时不会有迟到的写与清理并发。
  */
-export async function pool<T>(n: number, jobs: ReadonlyArray<() => Promise<T>>): Promise<T[]> {
+export async function pool<T>(
+  n: number,
+  jobs: ReadonlyArray<() => Promise<T>>,
+  signal?: AbortSignal,
+): Promise<T[]> {
   const out = new Array<T>(jobs.length);
   const failures: unknown[] = [];
   let next = 0;
   await Promise.all(
     Array.from({ length: Math.min(n, jobs.length) }, async () => {
-      while (failures.length === 0 && next < jobs.length) {
+      // 用例超时(signal 中止)后不再领取新任务
+      while (failures.length === 0 && signal?.aborted !== true && next < jobs.length) {
         const i = next++;
         try {
           out[i] = await (jobs[i] as () => Promise<T>)();
@@ -111,6 +146,7 @@ export async function pool<T>(n: number, jobs: ReadonlyArray<() => Promise<T>>):
     }),
   );
   if (failures.length > 0) throw failures[0];
+  signal?.throwIfAborted();
   return out;
 }
 
@@ -124,7 +160,7 @@ async function settledAll<T>(ps: ReadonlyArray<Promise<T>>): Promise<T[]> {
 
 const sorted = (xs: readonly string[]): string[] => [...xs].sort();
 
-type Ctx = { space(): Promise<Space>; checked(name: string): void };
+type Ctx = { space(): Promise<Space>; checked(name: string): void; signal: AbortSignal };
 type Body = (c: Ctx) => Promise<void>;
 
 function realOf(s: Space): RealViews {
@@ -147,7 +183,11 @@ export function describeObjectPrimitives(harness: PrimHarness): void {
     expect(body, `${id} 没有登记用例体`).toBeDefined();
     const e = ledger.get(id) ?? { done: 0, checks: new Set<string>() };
     ledger.set(id, e);
-    await body!({ space: () => harness.space(), checked: (n) => void e.checks.add(n) });
+    await body!({
+      space: () => harness.space(),
+      checked: (n) => void e.checks.add(n),
+      signal,
+    });
     signal.throwIfAborted(); // 超时后才跑完的用例体不算完成
     e.done++; // 只在最后一个业务断言之后记
   };
@@ -234,6 +274,7 @@ export function describeObjectPrimitives(harness: PrimHarness): void {
       const facts = await pool(
         16,
         keys.map((k) => () => store.createIfAbsent(k, utf8('x'))),
+        c.signal,
       );
       expect(facts.filter((f) => f.fact !== 'applied')).toEqual([]);
       const listed = await store.list('paged/');
@@ -246,6 +287,7 @@ export function describeObjectPrimitives(harness: PrimHarness): void {
       const { store } = await c.space();
       let unknown = 0;
       for (let round = 0; round < P4_ROUNDS; round++) {
+        c.signal.throwIfAborted();
         const key = `p4c/${round}`;
         const results = await settledAll(
           Array.from({ length: P4_WRITERS }, (_, i) =>
@@ -269,6 +311,7 @@ export function describeObjectPrimitives(harness: PrimHarness): void {
       const { store } = await c.space();
       let unknown = 0;
       for (let round = 0; round < P4_ROUNDS; round++) {
+        c.signal.throwIfAborted();
         const key = `p4r/${round}`;
         expect(await store.createIfAbsent(key, utf8('base'))).toEqual({ fact: 'applied' });
         const base = await store.get(key);
