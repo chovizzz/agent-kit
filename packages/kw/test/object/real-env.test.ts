@@ -38,6 +38,8 @@ import {
   checkLedger,
   denied,
   errorText,
+  expectNoEcho,
+  inspectError,
   judgeRace,
   resolveUnknownCreate,
   runCase,
@@ -536,8 +538,22 @@ describe('M-PRIM-SANITIZE:错误文本含 cause 链;意外错误只以封闭枚�
     expect((out as Error).message).toBe('unexpected error: code=E_BACKEND_IO reason=network');
     const odd = sanitizeUnexpected(new Error(planted));
     expect(errorText(odd).includes(planted)).toBe(false);
-    const assertion = Object.assign(new Error('x'), { name: 'AssertionError' });
+    // 断言库真正抛出的断言失败原样放行;改名成 AssertionError 的普通错误(带配置值)照样脱敏
+    let assertion: unknown;
+    try {
+      expect(1).toBe(2);
+    } catch (x) {
+      assertion = x;
+    }
+    expect(assertion).toBeInstanceOf(Error);
     expect(sanitizeUnexpected(assertion)).toBe(assertion);
+    const renamed = Object.assign(new Error(planted), { name: 'AssertionError' });
+    expect(sanitizeUnexpected(renamed)).not.toBe(renamed);
+    expect(errorText(sanitizeUnexpected(renamed)).includes(planted)).toBe(false);
+    class AssertionError extends Error {}
+    const lookalike = new AssertionError(planted);
+    lookalike.name = 'AssertionError';
+    expect(errorText(sanitizeUnexpected(lookalike)).includes(planted)).toBe(false);
     // 改名成 AbortError 的普通错误不放行;只有本用例信号的原因对象本身放行
     const fakeAbort = Object.assign(new Error(planted), { name: 'AbortError' });
     expect(errorText(sanitizeUnexpected(fakeAbort)).includes(planted)).toBe(false);
@@ -578,8 +594,19 @@ describe('M-OREAL-CRED-SHAPE:凭证带空白或形状不对 -> 加载即抛(在�
 });
 
 describe('M-OREAL-UNCERTAIN-WRITE:结局不确定的写计数(清理复查的依据)', () => {
-  it('PUT 抛错或 5xx 计入;PUT 的 2xx / 4xx 与 GET 的任何结局不计入', async () => {
-    const plan: Array<number | 'throw'> = [200, 412, 403, 500, 503, 'throw', 500, 'throw'];
+  it('PUT 抛错或应答不在确定集合(200 / 412 / 401 / 403)里计入(含 409、5xx);GET 的任何结局不计入', async () => {
+    const plan: Array<number | 'throw'> = [
+      200,
+      412,
+      403,
+      401,
+      409,
+      500,
+      503,
+      'throw',
+      500,
+      'throw',
+    ];
     let n = 0;
     const send: HttpSend = () => {
       const step = plan[n++];
@@ -596,11 +623,13 @@ describe('M-OREAL-UNCERTAIN-WRITE:结局不确定的写计数(清理复查的依
       headers: { host: HOST },
       body: new Uint8Array(0),
     });
-    for (let i = 0; i < 6; i++) await caught(s(r('PUT')));
-    expect(t.uncertainWrites()).toBe(3);
+    for (let i = 0; i < 4; i++) await caught(s(r('PUT')));
+    expect(t.uncertainWrites()).toBe(0);
+    for (let i = 0; i < 4; i++) await caught(s(r('PUT')));
+    expect(t.uncertainWrites()).toBe(4);
     await caught(s(r('GET')));
     await caught(s(r('GET')));
-    expect(t.uncertainWrites()).toBe(3);
+    expect(t.uncertainWrites()).toBe(4);
   });
 });
 
@@ -638,6 +667,32 @@ describe('M-OREAL-CLEANUP-RECHECK:有不确定写时不把一次空列表当删�
     expect(r.slept).toEqual([7, 7, 7]);
     const quiet = await run([{ found: 0, left: 0 }], 1);
     expect(quiet.v.status).toBe('unconfirmed');
+  });
+  it('只有 409 这类不确定写:首轮为空也复查,迟到的键照删,最终 unconfirmed', async () => {
+    const t = sendTally(() => 'P4_CREATE');
+    await t.wrap(
+      () => Promise.resolve({ status: 409, headers: {}, body: new Uint8Array(0) }),
+      'publisher@ver',
+    )({
+      method: 'PUT',
+      origin: ORIGIN,
+      path: '/kw-itest/k',
+      headers: { host: HOST },
+      body: new Uint8Array(0),
+    });
+    let i = 0;
+    const plan: SweepResult[] = [
+      { found: 0, left: 0 },
+      { found: 1, left: 0 },
+    ];
+    const v = await confirmCleanup({
+      sweep: async () => plan[Math.min(i++, plan.length - 1)]!,
+      uncertainWrites: () => t.uncertainWrites(),
+      rechecks: 2,
+      waitMs: 1,
+      sleep: async () => undefined,
+    });
+    expect(v).toEqual({ left: 0, lateFound: 1, rechecks: 2, status: 'unconfirmed' });
   });
   it('首轮或复查里删不掉 -> left > 0(调用方据此失败)', async () => {
     expect((await run([{ found: 2, left: 1 }], 0)).v).toMatchObject({ left: 1 });
@@ -808,5 +863,35 @@ describe('M-PRIM-SANITIZE / M-PRIM-NO-SKIP:用例体的执行与完成记录', (
     expect(verdict(() => checkLedger(['A', 'B'], ledgerOf(1, 1, ['x']), frozen))).toBe('failed');
     expect(verdict(() => checkLedger(['A'], ledgerOf(1, 1), frozen))).toBe('failed');
     expect(verdict(() => checkLedger([], new Map(), frozen))).toBe('failed');
+  });
+});
+
+describe('M-PRIM-NOECHO-COMPLETE:看不全的错误不算「没带出配置值」', () => {
+  const planted = VALUES[V.publishValue] as string;
+  const verdict = (raw: unknown) => {
+    try {
+      expectNoEcho([{ raw }], [planted]);
+      return 'passed';
+    } catch {
+      return 'failed';
+    }
+  };
+  it('detail 含配置值且有循环引用(序列化失败)-> 失败;取值抛错 -> 失败', () => {
+    const detail: Record<string, unknown> = { v: planted };
+    detail['self'] = detail;
+    const cyclic = Object.assign(new Error('safe'), { detail });
+    expect(inspectError(cyclic).complete).toBe(false);
+    expect(verdict(cyclic)).toBe('failed');
+    const throwing = new Error('safe');
+    Object.defineProperty(throwing, 'stack', {
+      get() {
+        throw new Error(planted);
+      },
+    });
+    expect(verdict(throwing)).toBe('failed');
+  });
+  it('看得全、不含配置值 -> 通过;含 -> 失败', () => {
+    expect(verdict(new KwError('E_BACKEND_IO', { reason: 'auth' }))).toBe('passed');
+    expect(verdict(new Error('x', { cause: new Error(planted) }))).toBe('failed');
   });
 });

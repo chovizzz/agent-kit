@@ -365,8 +365,9 @@ export function sendTally(currentCase: () => string): {
   wrap(send: HttpSend, label: string, onAnswer?: (a: HttpAnswer) => void): HttpSend;
   lines(): string[];
   /**
-   * 结局不确定的写(PUT 抛错,或应答 5xx)个数:服务端可能已经或稍后落盘,清理不能凭一次空列表算删净。
-   * 偏保守:零发送即拒的写也计入(多复查几轮,不会漏)。
+   * 结局不确定的写个数:PUT 抛错,或应答不在「确定」集合(200 已生效 / 412 前置条件失败 / 401、403 被拒)里——
+   * 含 409、5xx 与任何认不出的状态。服务端可能已经或稍后落盘,清理不能凭一次空列表算删净。偏保守:零发送即拒的写
+   * 也计入(多复查几轮,不会漏)。
    */
   uncertainWrites(): number;
 } {
@@ -380,7 +381,7 @@ export function sendTally(currentCase: () => string): {
       try {
         const res = await send(req);
         // MUTATION-ANCHOR: M-OREAL-UNCERTAIN-WRITE
-        if (write && res.status >= 500) uncertain++;
+        if (write && !DEFINITE_WRITE_STATUS.has(res.status)) uncertain++;
         onAnswer?.({ status: res.status, code: s3ErrorCode(res.body) });
         add(`${k} ${sendOutcome({ status: res.status, body: res.body })}`);
         return res;
@@ -394,6 +395,9 @@ export function sendTally(currentCase: () => string): {
     uncertainWrites: () => uncertain,
   };
 }
+
+/** 写的应答里结局确定的状态码(其余一律当不确定)。 */
+const DEFINITE_WRITE_STATUS: ReadonlySet<number> = new Set([200, 401, 403, 412]);
 
 /** 一轮清扫:列到的键数与清扫后仍在(含删不掉)的键数。 */
 export type SweepResult = { readonly found: number; readonly left: number };

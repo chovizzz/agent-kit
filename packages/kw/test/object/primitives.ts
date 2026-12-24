@@ -165,36 +165,75 @@ export async function denied(
   return s;
 }
 
-function safeJson(v: unknown): string {
-  try {
-    return JSON.stringify(v) ?? '';
-  } catch {
-    return '';
-  }
-}
-
-/** 错误的全部可见文本(含 `cause` 链,至多 5 层;`cause` 默认不可枚举,JSON 序列化看不到它)。 */
-export function errorText(e: unknown): string {
+/**
+ * 错误的全部可见文本(含 `cause` 链,至多 5 层;`cause` 默认不可枚举,JSON 序列化看不到它)。`complete` 为 false:
+ * 有字段转不成文本(循环引用、取值抛错等),看不全就不能断言没带出配置值。
+ */
+export function inspectError(e: unknown): { text: string; complete: boolean } {
   const parts: string[] = [];
+  let complete = true;
+  const add = (f: () => string | undefined): void => {
+    try {
+      parts.push(f() ?? '');
+    } catch {
+      complete = false;
+    }
+  };
   let cur: unknown = e;
   for (let depth = 0; depth < 5 && cur !== undefined && cur !== null; depth++) {
     const x = cur as { stack?: unknown; detail?: unknown; cause?: unknown };
-    parts.push(String(cur), String(x.stack ?? ''), safeJson(cur), safeJson(x.detail));
-    cur = typeof cur === 'object' ? x.cause : undefined;
+    const at = cur;
+    add(() => String(at));
+    add(() => String(x.stack ?? ''));
+    add(() => JSON.stringify(at));
+    add(() => JSON.stringify(x.detail));
+    try {
+      cur = typeof cur === 'object' ? x.cause : undefined;
+    } catch {
+      complete = false;
+      cur = undefined;
+    }
   }
-  return parts.join('\n');
+  return { text: parts.join('\n'), complete };
 }
 
-/** 错误的全部可见文本里不含任一配置值(只报布尔,不打印值)。 */
-function expectNoEcho(errors: readonly Settled[], secrets: readonly string[]): void {
+export const errorText = (e: unknown): string => inspectError(e).text;
+
+/**
+ * 错误的全部可见文本里不含任一配置值(只报布尔,不打印值)。看不全的错误按失败处理(fail-closed)。
+ */
+export function expectNoEcho(
+  errors: readonly { raw: unknown }[],
+  secrets: readonly string[],
+): void {
   expect(errors.length).toBeGreaterThan(0);
   expect(secrets.length).toBeGreaterThan(0);
   for (const s of errors) {
-    const all = errorText(s.raw);
-    const leaked = secrets.filter((v) => v !== '' && all.includes(v)).length;
+    const seen = inspectError(s.raw);
+    // MUTATION-ANCHOR: M-PRIM-NOECHO-COMPLETE
+    expect(seen.complete, '错误有字段转不成文本,无法核对不回显').toBe(true);
+    const leaked = secrets.filter((v) => v !== '' && seen.text.includes(v)).length;
     expect(leaked, '错误文本带出了配置值(值不打印)').toBe(0);
   }
 }
+
+/**
+ * 本套件断言失败抛出的错误类(由一次必败的断言取到;取不到则为空,断言失败也一律脱敏)。只认这个类本身,
+ * 不按名字认:被测代码或依赖抛出的同名错误不放行。
+ */
+const ASSERTION_CLASSES: ReadonlySet<unknown> = new Set(
+  [() => expect(0).toBe(1), () => expect({ a: 0 }).toEqual({ a: 1 })].flatMap((f) => {
+    try {
+      f();
+    } catch (e) {
+      return e instanceof Error ? [e.constructor] : [];
+    }
+    return [];
+  }),
+);
+/** `e` 是不是本套件断言库抛出的断言失败(按类,不按名字)。 */
+export const isSuiteAssertion = (e: unknown): boolean =>
+  e instanceof Error && ASSERTION_CLASSES.has(Object.getPrototypeOf(e)?.constructor);
 
 /**
  * 用例体里意外抛出的非断言错误换成只含封闭枚举的错误再交给测试框架:原错误(及其 `cause`)不进报告。
@@ -203,8 +242,9 @@ function expectNoEcho(errors: readonly Settled[], secrets: readonly string[]): v
 export function sanitizeUnexpected(e: unknown, abortReason?: unknown): unknown {
   // 用例超时的中止只认本用例信号的原因对象本身(不按名字认)
   if (abortReason !== undefined && e === abortReason) return e;
-  // 断言失败原样上抛:断言只比较投影后的纯数据与布尔值。被测代码里没有以此为名的错误
-  if (e instanceof Error && e.name === 'AssertionError') return e;
+  // 断言失败原样上抛:断言只比较投影后的纯数据与布尔值。只认断言库的类本身,同名的别的错误照样脱敏
+  // MUTATION-ANCHOR: M-PRIM-SANITIZE-CLASS
+  if (isSuiteAssertion(e)) return e;
   const s = shape({ ok: false, ...settledFields(e), raw: undefined });
   return new Error(`unexpected error: code=${s.code ?? '-'} reason=${s.reason ?? '-'}`);
 }
