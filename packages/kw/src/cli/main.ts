@@ -142,7 +142,7 @@ export async function cmdBuild(
     return est.over.build || est.over.daily || est.over.call ? 4 : 0;
   }
   // 远端后端:目的地形状(缺 user -> E_CONFIG_HALF 等)在任何本机写之前核;传输在装配处构造(remote-wiring.ts)
-  if (cfg.storage.backend !== 'local') remoteTargetIdOf(cfg);
+  if (cfg.storage.backend !== 'local') remoteTargetIdOf(cfg, host.env);
   // 真正要跑了才做有副作用的准备(claude-cli 的本次运行专用沙箱);--estimate 在上面已返回
   await approved.prepare?.();
   const guard = guardOf(cfg, host);

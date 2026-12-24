@@ -1,7 +1,8 @@
 /**
  * 依赖闸(§20.6):对象写请求只在 `object/s3.ts` 发出,只有两个条件写原语,没有删除。生产发送端
  * `object/https-send.ts`(6b3)只把签好的请求原样发出,不签名、不加条件头。
- * 6r2 的删除端口(`object/purge.ts` 用的 `ObjectPurgeStore`)只有端口与内存实现,S3 删除请求留到 6b3(闸见 `test/gates/purge-deps.test.ts`)。
+ * 6r2 的删除端口(`object/purge.ts` 用的 `ObjectPurgeStore`)的 S3 实现随 6b3-3 落在 `object/s3-purge.ts`:读与条件写
+ * 复用 `object/s3.ts`,只多一个签名 DELETE;它只许清除命令引用(闸见 `test/gates/purge-deps.test.ts`)。
  */
 import { describe, expect, it } from 'vitest';
 import { importsOf, srcFiles } from '../helpers/deps.js';
@@ -14,11 +15,13 @@ const files = srcFiles().map((f) => ({ rel: f.rel, code: strip(f.text), text: f.
 describe('依赖闸:对象写接口', () => {
   it('扫描不是空转', () => {
     expect(files.filter((f) => f.rel.startsWith('object/')).map((f) => f.rel)).toEqual([
+      'object/cf-credentials.ts',
       'object/https-send.ts',
       'object/port.ts',
       'object/publish-target.ts',
       'object/purge.ts',
       'object/release-source.ts',
+      'object/s3-purge.ts',
       'object/s3.ts',
       'object/sigv4.ts',
     ]);
@@ -28,17 +31,31 @@ describe('依赖闸:对象写接口', () => {
     // https-send 只认方法名(GET / PUT 的白名单),不构造请求;见下一条
     expect(hit(/'PUT'/)).toEqual(['object/https-send.ts', 'object/s3.ts']);
     expect(hit(/'if-(none-)?match'/)).toEqual(['object/s3.ts']);
+    // 6b3-3:cloudflare 的装配(remote-wiring / remote-purge)与管理凭证核验(cf-credentials)只转交或发一个 GET
     expect(hit(/\bHttpSend\b/)).toEqual([
+      'cli/remote-purge.ts',
+      'cli/remote-wiring.ts',
+      'object/cf-credentials.ts',
       'object/https-send.ts',
       'object/publish-target.ts',
       'object/s3.ts',
     ]);
-    expect(hit(/authorizationHeader/)).toEqual(['object/s3.ts', 'object/sigv4.ts']);
+    // 签名只在 S3 原语与 S3 清除实现(DELETE)
+    expect(hit(/authorizationHeader/)).toEqual([
+      'object/s3-purge.ts',
+      'object/s3.ts',
+      'object/sigv4.ts',
+    ]);
   });
-  it('生产发送端(object/https-send.ts)只转发:不签名、不加条件头、方法只有 GET / PUT', () => {
+  it('生产发送端(object/https-send.ts)只转发:不签名、不加条件头;发布方法集只有 GET / PUT,清除方法集另加 DELETE', () => {
     const f = files.find((x) => x.rel === 'object/https-send.ts')!;
-    expect(f.code).not.toMatch(/authorizationHeader|sigv4|if-(none-)?match|'DELETE'|'POST'/);
-    expect(f.code).toMatch(/new Set\(\['GET', 'PUT'\]\)/);
+    expect(f.code).not.toMatch(/authorizationHeader|sigv4|if-(none-)?match|'POST'/);
+    expect(f.code).toMatch(/const METHODS: ReadonlySet<string> = new Set\(\['GET', 'PUT'\]\);/);
+    expect(f.code).toMatch(
+      /const PURGE_METHODS: ReadonlySet<string> = new Set\(\['GET', 'PUT', 'DELETE'\]\);/,
+    );
+    // 方法集只有这两个,`'DELETE'` 只出现在清除方法集与类型里
+    expect([...f.code.matchAll(/new Set\(\[/g)]).toHaveLength(2);
     expect(importsOf(f.text).filter((s) => /^(node:)?[a-z_]+$/.test(s))).toEqual([
       'node:https',
       'node:util',

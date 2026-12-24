@@ -113,6 +113,9 @@ export type ValidatedConfig = {
       worker_name: string;
       token_env: string;
       approval_id: string;
+      /** KW6 6b3-3(§20.6):版本桶对象凭证(发布者)所在环境变量名;两键成对出现,缺一半在校验时 `E_CONFIG_HALF`。 */
+      publish_id_env?: string;
+      publish_secret_env?: string;
     };
   };
   serve: {

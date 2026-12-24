@@ -228,6 +228,15 @@ describe('依赖闸:ssh 信任文件测试缝只在传输层与测试装配(KW6 
       .map((f) => f.rel);
     expect(readers).toEqual(['cli/remote-wiring.ts']);
   });
+  it('6b3-3:生产组合根(cli/bin.ts)不设 objectSend 测试缝;读它的只有 cloudflare 的两处装配', () => {
+    const bin = files.find((f) => f.rel === 'cli/bin.ts');
+    expect(bin).toBeDefined();
+    expect(bin?.text).not.toMatch(/objectSend/);
+    const readers = files
+      .filter((f) => f.rel !== 'cli/host.ts' && /\bobjectSend\b/.test(f.text))
+      .map((f) => f.rel);
+    expect(readers).toEqual(['cli/remote-purge.ts', 'cli/remote-wiring.ts']);
+  });
   it('ssh 的参数只在 sshArgv 组装:别处不出现 StrictHostKeyChecking', () => {
     const hits = files.filter((f) => /StrictHostKeyChecking/.test(f.text)).map((f) => f.rel);
     expect(hits).toEqual(['remote/ssh-transport.ts']);
