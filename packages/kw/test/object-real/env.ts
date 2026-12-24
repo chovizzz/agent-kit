@@ -749,15 +749,22 @@ export function rawObjects(
   };
 }
 
-/** 真 R2 一致性套件的拆分模式(环境变量名;值:未设或空 = main,`fm08` = 只跑 FM08)。 */
+/**
+ * 真 R2 一致性套件的拆分模式(环境变量名;值:未设或空 = main,`fm08` = 只跑 FM08,`p1`–`p5` = main 的一份)。
+ * 作业用 p1–p5:真 R2 一个用例台约百次请求、每次约 1 秒,main 整套约 3–4 小时,超过验证队列单步 1 小时的上限。
+ */
 export const OBJ_REAL_CONF_VAR = 'KW_OBJ_REAL_CONF';
-export type ConfMode = 'main' | 'fm08';
-/** 读拆分模式:只认未设 / 空与 `fm08`,其余加载即抛(不当 main 跑,免得以为跑了 FM08)。 */
+export const CONF_PARTS = Object.freeze(['p1', 'p2', 'p3', 'p4', 'p5'] as const);
+export type ConfPart = (typeof CONF_PARTS)[number];
+export type ConfMode = 'main' | 'fm08' | ConfPart;
+/** 读拆分模式:只认未设 / 空、`fm08` 与 `p1`–`p5`,其余加载即抛(不当 main 跑,免得以为跑了 FM08 或某一份)。 */
 export function readConfMode(env: Readonly<Record<string, string | undefined>>): ConfMode {
   const v = env[OBJ_REAL_CONF_VAR];
   // MUTATION-ANCHOR: M-OREAL-CONF-MODE
   if (v === undefined || v === '') return 'main';
   if (v === 'fm08') return 'fm08';
+  // MUTATION-ANCHOR: M-OREAL-CONF-PART
+  if ((CONF_PARTS as readonly string[]).includes(v)) return v as ConfPart;
   throw new ObjectRealConfigError('switch_value', [OBJ_REAL_CONF_VAR]);
 }
 
