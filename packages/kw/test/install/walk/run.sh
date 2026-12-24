@@ -239,8 +239,10 @@ c1() {
   say "old release unchanged after rebuild ($(wc -l <"$WORK/rel-before.txt" | tr -d ' ') files)"
   new_files "$C" "$WORK/c1-new.txt"
   grep -q '^/kwhome/.npm-global/lib/node_modules/@chovizzz/kw/bin/kw.mjs$' "$WORK/c1-new.txt" || fail "new-file listing did not see the install"
+  # /tmp/node-compile-cache 由 npm 自身(新版 npm 启用 Node 编译缓存,目录在 tmpdir 下)在 npm i -g 时写入,不是 kw 的产物;
+  # kw 源码不启用编译缓存。只放这一个目录,其余 /tmp 新文件照拦。
   "$NODE" "$HERE/walk-scan.mjs" newfiles --list "$WORK/c1-new.txt" --allow /kwhome/.kw --allow /kwhome/.npm-global \
-    --allow /kwhome/.npm --ignore /tmp/.kw-walk-sentinel >"$LOGS/c1-newfiles.log" 2>&1 || {
+    --allow /kwhome/.npm --allow /tmp/node-compile-cache --ignore /tmp/.kw-walk-sentinel >"$LOGS/c1-newfiles.log" 2>&1 || {
     show newfiles "$LOGS/c1-newfiles.log"
     fail "files outside allowed dirs"
   }
