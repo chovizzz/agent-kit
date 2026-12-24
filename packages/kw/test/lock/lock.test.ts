@@ -47,6 +47,16 @@ async function codeOf(p: Promise<unknown>): Promise<string> {
   }
   return 'NO_ERROR';
 }
+/** 同 codeOf,但非 KwError 也折成可断言的字符串(回收误走别处路径时抛的 fs 错误要落成断言失败)。 */
+async function outcomeOf(p: Promise<unknown>): Promise<string> {
+  try {
+    await p;
+  } catch (e) {
+    if (e instanceof KwError) return e.code;
+    return `THREW:${e instanceof Error ? e.name : typeof e}`;
+  }
+  return 'NO_ERROR';
+}
 
 describe('OwnedLock(§0)', () => {
   it('owner 内容随锁文件原子出现;持有者复核通过;释放后可再取', async () => {
@@ -98,7 +108,7 @@ describe('OwnedLock(§0)', () => {
       const body = JSON.stringify({ host: 'h1', nonce, pid: 9, ts: '2026-06-01T00:00:00.000Z' });
       e.mem.writeFile('/s/.lock', body, 0o600);
       const dead = (): boolean => false;
-      expect(await codeOf(acquireOwnedLock(e.mk({ pid: 11, isPidAlive: dead })))).toBe(
+      expect(await outcomeOf(acquireOwnedLock(e.mk({ pid: 11, isPidAlive: dead })))).toBe(
         'E_LOCK_UNCLASSIFIED',
       );
       expect(e.mem.readText('/s/.lock')).toBe(body);
