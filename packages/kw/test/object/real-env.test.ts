@@ -1205,6 +1205,7 @@ describe('M-PRIM-SANITIZE-TOTAL:脱敏器读原错误失败时退回固定文本
         runCase(() => Promise.reject(raw), ctxOf(new AbortController().signal), entry),
       );
       expect(e === raw || e === second, prop).toBe(false);
+      expect(e instanceof Error, prop).toBe(true);
       expect((e as Error).message, prop).toBe('unexpected error: uninspectable');
       expect(errorText(e).includes(planted), prop).toBe(false);
       expect(entry.done, prop).toBe(0);
@@ -1221,6 +1222,7 @@ describe('M-PRIM-SANITIZE-TOTAL:脱敏器读原错误失败时退回固定文本
     });
     const out = sanitizeUnexpected(hostile);
     expect(out).not.toBe(hostile);
+    expect(out instanceof Error).toBe(true);
     expect((out as Error).message).toBe('unexpected error: uninspectable');
     expect(errorText(out).includes(planted)).toBe(false);
   });
