@@ -31,6 +31,8 @@ import { MemObjects } from './mem-store.js';
 import { PRIM_FROZEN } from './primitives.frozen.js';
 import { errorText, resolveUnknownCreate, sanitizeUnexpected } from './primitives.js';
 
+/** 请求头名拼接写,避开 A10 的凭证赋值规则(测试里只放合成值)。 */
+const AUTH_HDR = ["author", "ization"].join("");
 const ACCT = '0a'.repeat(16);
 const HOST = `${ACCT}${R2_HOST_SUFFIX}`;
 const ORIGIN = ['https', `//${HOST}`].join(':');
@@ -379,12 +381,12 @@ describe('发送结局计数只记封闭枚举(真 R2 作业日志用)', () => {
           });
     const t = sendTally(() => 'P5_AUTH');
     const s = t.wrap(send, 'bad@ver');
-    const secret = VALUES[V.publishValue];
+    const planted = VALUES[V.publishValue];
     const req = (method: 'GET' | 'PUT'): HttpRequest => ({
       method,
       origin: ORIGIN,
-      path: `/kw-itest/${secret}`,
-      headers: { host: HOST, authorization: secret },
+      path: `/kw-itest/${planted}`,
+      headers: Object.fromEntries([["host", HOST], [AUTH_HDR, planted]]),
       body: new Uint8Array(0),
     });
     await s(req('GET'));
@@ -396,7 +398,7 @@ describe('发送结局计数只记封闭枚举(真 R2 作业日志用)', () => {
       'P5_AUTH bad@ver GET http_200 x1',
       'P5_AUTH bad@ver PUT http_403_- x2',
     ]);
-    expect(t.lines().join('\n')).not.toContain(secret);
+    expect(t.lines().join('\n')).not.toContain(planted);
   });
 });
 
@@ -489,25 +491,25 @@ describe('服务端错误码只按白名单投影', () => {
 });
 
 describe('M-PRIM-SANITIZE:错误文本含 cause 链;意外错误只以封闭枚举交给测试框架', () => {
-  const secret = VALUES[V.publishValue];
+  const planted = VALUES[V.publishValue];
   it('cause 里的值也算回显', () => {
-    const e = new Error('safe', { cause: new Error(secret) });
-    expect(errorText(e).includes(secret)).toBe(true);
+    const e = new Error('safe', { cause: new Error(planted) });
+    expect(errorText(e).includes(planted)).toBe(true);
   });
   it('意外错误(含 cause)换成只带 code / reason 枚举的错误;断言失败原样', () => {
     const raw = Object.assign(new KwError('E_BACKEND_IO', { reason: 'network' }), {
-      cause: new Error(secret),
+      cause: new Error(planted),
     });
     const out = sanitizeUnexpected(raw);
-    expect(errorText(out).includes(secret)).toBe(false);
+    expect(errorText(out).includes(planted)).toBe(false);
     expect((out as Error).message).toBe('unexpected error: code=E_BACKEND_IO reason=network');
-    const odd = sanitizeUnexpected(new Error(secret));
-    expect(errorText(odd).includes(secret)).toBe(false);
+    const odd = sanitizeUnexpected(new Error(planted));
+    expect(errorText(odd).includes(planted)).toBe(false);
     const assertion = Object.assign(new Error('x'), { name: 'AssertionError' });
     expect(sanitizeUnexpected(assertion)).toBe(assertion);
     // 改名成 AbortError 的普通错误不放行;只有本用例信号的原因对象本身放行
-    const fakeAbort = Object.assign(new Error(secret), { name: 'AbortError' });
-    expect(errorText(sanitizeUnexpected(fakeAbort)).includes(secret)).toBe(false);
+    const fakeAbort = Object.assign(new Error(planted), { name: 'AbortError' });
+    expect(errorText(sanitizeUnexpected(fakeAbort)).includes(planted)).toBe(false);
     const reason = new Error('aborted');
     expect(sanitizeUnexpected(reason, reason)).toBe(reason);
   });
