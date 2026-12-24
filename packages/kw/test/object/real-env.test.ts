@@ -39,7 +39,10 @@ import {
   BAD_SIGNATURE,
   NO_PERMISSION,
   answerIs,
+  bytesAre,
   checkLedger,
+  factOf,
+  sameKeys,
   denied,
   errorText,
   expectNoEcho,
@@ -898,6 +901,14 @@ describe('M-PRIM-NOECHO-COMPLETE:看不全的错误不算「没带出配置值�
     expect(verdict(new KwError('E_BACKEND_IO', { reason: 'auth' }))).toBe('passed');
     expect(verdict(new Error('x', { cause: new Error(planted) }))).toBe('failed');
   });
+  it('聚合错误的子错误(errors 不可枚举)也要看:带配置值 -> 失败', () => {
+    const agg = new AggregateError([new Error('safe'), new Error(planted)], 'safe');
+    expect(inspectError(agg).text.includes(planted)).toBe(true);
+    expect(verdict(agg)).toBe('failed');
+    const nested = new Error('safe', { cause: new AggregateError([new Error(planted)], 'safe') });
+    expect(verdict(nested)).toBe('failed');
+    expect(verdict(new AggregateError([new Error('safe')], 'safe'))).toBe('passed');
+  });
   it('cause 链比遍历上限还长:第 6 层带配置值 -> 不算看全,失败', () => {
     let e: Error = new Error(planted);
     for (let i = 0; i < 5; i++) e = new Error('safe', { cause: e });
@@ -922,27 +933,31 @@ describe('M-OREAL-SWEEP-SCOPE:清扫只删运行命名空间里的键,不依赖�
     };
   };
   it('正常:两桶各删本前缀的键,再列举为空', async () => {
-    const removed: string[] = [];
+    const r1: string[] = [];
+    const r2: string[] = [];
     const r = await sweepPrefix(NSX, [
-      bucket([`${NSX}1/a`, `${NSX}2/b`], removed),
-      bucket([], removed),
+      bucket([`${NSX}1/a`, `${NSX}2/b`], r1),
+      bucket([`${NSX}3/c`], r2),
     ]);
-    expect(r).toEqual({ found: 2, left: 0 });
-    expect(removed.sort()).toEqual([`${NSX}1/a`, `${NSX}2/b`]);
+    expect(r).toEqual({ found: 3, left: 0 });
+    expect(r1.sort()).toEqual([`${NSX}1/a`, `${NSX}2/b`]);
+    expect(r2).toEqual([`${NSX}3/c`]);
   });
-  it('任一桶列举出前缀外的键(含另一个运行的命名空间)-> 零删除即拒', async () => {
+  it('任一桶(第一个或第二个)列举出前缀外的键(含另一个运行的命名空间)-> 两桶都零删除即拒', async () => {
     for (const foreign of [
       'itest/20261223T100000Z-ffffffff/1/a',
       'other/k',
       `${NSX.slice(0, -1)}x/k`,
-    ]) {
-      const removed: string[] = [];
-      const e = await caught(
-        sweepPrefix(NSX, [bucket([`${NSX}1/a`], removed), bucket([foreign], removed)]),
-      );
-      expect(e, foreign).toMatchObject({ code: 'E_INTERNAL' });
-      expect(removed, foreign).toEqual([]);
-    }
+    ])
+      for (const foreignFirst of [true, false]) {
+        const r1: string[] = [];
+        const r2: string[] = [];
+        const bad = foreignFirst ? [foreign, `${NSX}1/a`] : [`${NSX}1/a`];
+        const good = foreignFirst ? [`${NSX}2/b`] : [`${NSX}2/b`, foreign];
+        const e = await caught(sweepPrefix(NSX, [bucket(bad, r1), bucket(good, r2)]));
+        expect(e, foreign).toMatchObject({ code: 'E_INTERNAL' });
+        expect([...r1, ...r2], foreign).toEqual([]);
+      }
   });
   it('前缀不是运行命名空间(空、itest/、别的形状)-> 零列举零删除即拒', async () => {
     for (const p of ['', 'itest/', 'itest/garbage/', 'other/20261223T100000Z-0a1b2c3d/']) {
@@ -972,7 +987,50 @@ describe('M-OREAL-SWEEP-SCOPE:清扫只删运行命名空间里的键,不依赖�
         remove: async (k: string) => k.endsWith('/a'),
       },
     ]);
-    expect(r).toEqual({ found: 2, left: 2 });
+    // b 删不掉、复列也还在:按键去重只算一个
+    expect(r).toEqual({ found: 2, left: 1 });
+  });
+  it('M-OREAL-SWEEP-DEADLINE:到期停派,已派发的收敛后抛期限原因', async () => {
+    const ac = new AbortController();
+    const removed: string[] = [];
+    const keys = Array.from({ length: 10 }, (_, i) => `${NSX}${i}/k`);
+    const e = await caught(
+      sweepPrefix(
+        NSX,
+        [
+          {
+            list: async () => keys,
+            remove: async (k: string) => {
+              removed.push(k);
+              if (removed.length === 3) ac.abort(new Error('deadline'));
+              return true;
+            },
+          },
+        ],
+        { concurrency: 1, signal: ac.signal },
+      ),
+    );
+    expect(e).toBe(ac.signal.reason);
+    expect(removed).toHaveLength(3);
+  });
+  it('期限已到的复查不再进行', async () => {
+    const ac = new AbortController();
+    let sweeps = 0;
+    const e = await caught(
+      confirmCleanup({
+        sweep: async () => {
+          sweeps++;
+          return { found: 0, left: 0 };
+        },
+        uncertainWrites: () => 1,
+        rechecks: 3,
+        waitMs: 1,
+        sleep: async () => void ac.abort(new Error('deadline')),
+        signal: ac.signal,
+      }),
+    );
+    expect(e).toBe(ac.signal.reason);
+    expect(sweeps).toBe(1);
   });
   it('删除接口的键闸:只认运行命名空间之下的键', () => {
     expect(inRunNamespace(`${NSX}1/a`)).toBe(true);
@@ -995,5 +1053,37 @@ describe('M-OREAL-HOOK-SANITIZE:清理钩子的错误', () => {
     expect(errorText(out).includes(planted)).toBe(false);
     const renamed = Object.assign(new Error(planted), { name: 'ObjectRealCleanupError' });
     expect(errorText(hookError(renamed, sanitizeUnexpected)).includes(planted)).toBe(false);
+  });
+  it('本钩子期限信号的原因 -> 「期限已到、未确认」;别的中止原因照样脱敏', () => {
+    const ac = new AbortController();
+    ac.abort(new Error(planted));
+    const out = hookError(ac.signal.reason, sanitizeUnexpected, {
+      signal: ac.signal,
+      stage: 'run',
+    });
+    expect(out).toBeInstanceOf(ObjectRealCleanupError);
+    expect((out as Error).message).toBe('object-real: run cleanup deadline reached, not confirmed');
+    const other = new Error(planted);
+    const o2 = hookError(other, sanitizeUnexpected, { signal: ac.signal, stage: 'run' });
+    expect(errorText(o2).includes(planted)).toBe(false);
+    expect(o2).not.toBeInstanceOf(ObjectRealCleanupError);
+  });
+});
+
+describe('断言只比投影:写结果、对象内容、键集合', () => {
+  it('写结果多出字段或不在枚举 -> <other>', () => {
+    expect(factOf({ fact: 'applied' })).toBe('applied');
+    expect(factOf({ fact: 'unknown' })).toBe('unknown');
+    const planted = VALUES[V.publishValue] as string;
+    for (const w of [{ fact: 'applied', headers: planted }, { fact: planted }, null, 'applied', {}])
+      expect(factOf(w)).toBe('<other>');
+  });
+  it('对象内容逐字节比;键集合不计顺序、不许多少', () => {
+    expect(bytesAre({ bytes: utf8('one') }, 'one')).toBe(true);
+    expect(bytesAre({ bytes: utf8('one ') }, 'one')).toBe(false);
+    expect(bytesAre(null, 'one')).toBe(false);
+    expect(sameKeys(['b', 'a'], ['a', 'b'])).toBe(true);
+    expect(sameKeys(['a'], ['a', 'b'])).toBe(false);
+    expect(sameKeys(['a', 'a'], ['a', 'b'])).toBe(false);
   });
 });

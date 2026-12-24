@@ -64,9 +64,6 @@ export type PrimHarness = {
   space(): Promise<Space>;
 };
 
-// 保留 BOM:多出的 BOM 字节也算内容不同(缺省解码会把它吞掉)
-const text = (b: Uint8Array): string => new TextDecoder('utf-8', { ignoreBOM: true }).decode(b);
-
 /** 逐字节相等(不经解码:不同的非法 UTF-8 序列解码后都是替换字符)。 */
 export function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
   if (a.byteLength !== b.byteLength) return false;
@@ -179,23 +176,38 @@ export function inspectError(e: unknown): { text: string; complete: boolean } {
       complete = false;
     }
   };
-  let cur: unknown = e;
-  for (let depth = 0; depth < 5 && cur !== undefined && cur !== null; depth++) {
-    const x = cur as { stack?: unknown; detail?: unknown; cause?: unknown };
-    const at = cur;
-    add(() => String(at));
-    add(() => String(x.stack ?? ''));
-    add(() => JSON.stringify(at));
-    add(() => JSON.stringify(x.detail));
-    try {
-      cur = typeof cur === 'object' ? x.cause : undefined;
-    } catch {
-      complete = false;
-      cur = undefined;
+  // 广度遍历 `cause` 与聚合错误的 `errors`(两者都不可枚举,字符串与 JSON 都看不到),至多 5 层、32 个
+  const seen = new Set<unknown>();
+  let level: unknown[] = [e];
+  for (let depth = 0; depth < 5 && level.length > 0; depth++) {
+    const next: unknown[] = [];
+    for (const cur of level) {
+      if (cur === undefined || cur === null || seen.has(cur)) continue;
+      if (seen.size >= 32) {
+        complete = false;
+        continue;
+      }
+      seen.add(cur);
+      const x = cur as { stack?: unknown; detail?: unknown; cause?: unknown; errors?: unknown };
+      add(() => String(cur));
+      add(() => String(x.stack ?? ''));
+      add(() => JSON.stringify(cur));
+      add(() => JSON.stringify(x.detail));
+      if (typeof cur !== 'object' && typeof cur !== 'function') continue;
+      try {
+        next.push(x.cause);
+        if (x.errors !== undefined) {
+          if (!Array.isArray(x.errors)) complete = false;
+          else next.push(...(x.errors as unknown[]));
+        }
+      } catch {
+        complete = false;
+      }
     }
+    level = next;
   }
-  // 链比上限还长:没看到的那几层可能带值,不算看全
-  if (cur !== undefined && cur !== null) complete = false;
+  // 比上限还深:没看到的那几层可能带值,不算看全
+  if (level.some((v) => v !== undefined && v !== null && !seen.has(v))) complete = false;
   return { text: parts.join('\n'), complete };
 }
 
@@ -289,6 +301,26 @@ async function settledAll<T>(ps: ReadonlyArray<Promise<T>>): Promise<T[]> {
 }
 
 const sorted = (xs: readonly string[]): string[] => [...xs].sort();
+/**
+ * 交给断言库的只有投影:写结果投影成封闭枚举(多出任何字段也算 `<other>`),对象内容与键集合只给比较结果的布尔。
+ * 后端回归时把签名头或错误正文塞进返回值,失败报告里也不会出现它们。
+ */
+const WRITE_FACTS: ReadonlySet<string> = new Set(['applied', 'precondition_failed', 'unknown']);
+export function factOf(w: unknown): string {
+  if (typeof w !== 'object' || w === null) return '<other>';
+  const keys = Object.keys(w);
+  const f = (w as { fact?: unknown }).fact;
+  return keys.length === 1 && typeof f === 'string' && WRITE_FACTS.has(f) ? f : '<other>';
+}
+/** 读到的对象存在且字节等于 `want` 的 UTF-8 编码。 */
+export const bytesAre = (v: { bytes: Uint8Array } | null, want: string): boolean =>
+  v !== null && sameBytes(v.bytes, utf8(want));
+/** 两个键集合相同(不计顺序、不许重复)。 */
+export function sameKeys(got: readonly string[], want: readonly string[]): boolean {
+  const a = sorted(got);
+  const b = sorted(want);
+  return a.length === b.length && a.every((k, i) => k === b[i]);
+}
 /** 对象不应存在:只断言布尔(失败时不把读到的字节与标签交给断言库)。 */
 async function expectAbsent(p: Promise<unknown>, what: string): Promise<void> {
   expect((await p) === null, `${what}: 对象不应存在`).toBe(true);
@@ -405,12 +437,12 @@ async function readOnlyVersionBucket(
   view: ObjectStore,
   del: (key: string) => Promise<DeleteAnswer>,
 ): Promise<void> {
-  expect(await s.store.createIfAbsent('mx/v', utf8('orig'))).toEqual({ fact: 'applied' });
+  expect(factOf(await s.store.createIfAbsent('mx/v', utf8('orig')))).toBe('applied');
   const orig = await s.store.get('mx/v');
   const seen = await view.get('mx/v');
-  expect(seen === null ? null : text(seen.bytes)).toBe('orig');
+  expect(bytesAre(seen, 'orig'), 'seen 内容').toBe(true);
   c.checked('get_allowed');
-  expect(await view.list('mx/')).toEqual(['mx/v']);
+  expect(sameKeys(await view.list('mx/'), ['mx/v']), '列举键集合').toBe(true);
   c.checked('list_allowed');
   const errors: Settled[] = [];
   const deny = answerIs(NO_PERMISSION);
@@ -423,7 +455,7 @@ async function readOnlyVersionBucket(
   expect(await del('mx/v')).toEqual(NO_PERMISSION);
   c.checked('delete_denied');
   const after = await s.store.get('mx/v');
-  expect(after === null ? null : text(after.bytes)).toBe('orig');
+  expect(bytesAre(after, 'orig'), 'after 内容').toBe(true);
   expect(after!.etag === orig!.etag, '标签未变(值不打印)').toBe(true);
   await expectAbsent(s.store.get('mx/new'), 'mx/new');
   c.checked('bytes_unchanged');
@@ -490,72 +522,62 @@ export function describeObjectPrimitives(harness: PrimHarness): void {
   describe(`对象原语 P1–P5 与权限矩阵 [${harness.name}]`, { shuffle: false }, () => {
     prim('P1', async (c) => {
       const { store } = await c.space();
-      expect(await store.createIfAbsent('p1/k', utf8('one'))).toEqual({ fact: 'applied' });
+      expect(factOf(await store.createIfAbsent('p1/k', utf8('one')))).toBe('applied');
       c.checked('created');
-      expect(await store.createIfAbsent('p1/k', utf8('two'))).toEqual({
-        fact: 'precondition_failed',
-      });
+      expect(factOf(await store.createIfAbsent('p1/k', utf8('two')))).toBe('precondition_failed');
       c.checked('second_refused');
       const got = await store.get('p1/k');
-      expect(got === null ? null : text(got.bytes)).toBe('one');
+      expect(bytesAre(got, 'one'), 'got 内容').toBe(true);
       c.checked('bytes_unchanged');
-      expect(await store.replaceIfMatch('p1/k', got!.etag, utf8('three'))).toEqual({
-        fact: 'applied',
-      });
-      expect(await store.createIfAbsent('p1/k', utf8('four'))).toEqual({
-        fact: 'precondition_failed',
-      });
+      expect(factOf(await store.replaceIfMatch('p1/k', got!.etag, utf8('three')))).toBe('applied');
+      expect(factOf(await store.createIfAbsent('p1/k', utf8('four')))).toBe('precondition_failed');
       const after = await store.get('p1/k');
-      expect(after === null ? null : text(after.bytes)).toBe('three');
+      expect(bytesAre(after, 'three'), 'after 内容').toBe(true);
       c.checked('refused_after_replace');
     });
 
     prim('P2', async (c) => {
       const { store } = await c.space();
-      expect(await store.createIfAbsent('p2/k', utf8('v1'))).toEqual({ fact: 'applied' });
+      expect(factOf(await store.createIfAbsent('p2/k', utf8('v1')))).toBe('applied');
       const v1 = await store.get('p2/k');
-      expect(await store.replaceIfMatch('p2/k', v1!.etag, utf8('v2'))).toEqual({
-        fact: 'applied',
-      });
+      expect(factOf(await store.replaceIfMatch('p2/k', v1!.etag, utf8('v2')))).toBe('applied');
       c.checked('read_tag_applied');
       // 读到 v1 之后对象已变:旧标签不再成立
-      expect(await store.replaceIfMatch('p2/k', v1!.etag, utf8('v3'))).toEqual({
-        fact: 'precondition_failed',
-      });
+      expect(factOf(await store.replaceIfMatch('p2/k', v1!.etag, utf8('v3')))).toBe(
+        'precondition_failed',
+      );
       c.checked('stale_tag_refused');
-      expect(await store.replaceIfMatch('p2/k', '"0"', utf8('v4'))).toEqual({
-        fact: 'precondition_failed',
-      });
+      expect(factOf(await store.replaceIfMatch('p2/k', '"0"', utf8('v4')))).toBe(
+        'precondition_failed',
+      );
       c.checked('forged_tag_refused');
       const v2 = await store.get('p2/k');
-      expect(await store.replaceIfMatch('p2/absent', v2!.etag, utf8('x'))).toEqual({
-        fact: 'precondition_failed',
-      });
+      expect(factOf(await store.replaceIfMatch('p2/absent', v2!.etag, utf8('x')))).toBe(
+        'precondition_failed',
+      );
       await expectAbsent(store.get('p2/absent'), 'p2/absent');
       c.checked('absent_refused');
-      expect(v2 === null ? null : text(v2.bytes)).toBe('v2');
+      expect(bytesAre(v2, 'v2'), 'v2 内容').toBe(true);
       expect(v2!.etag !== v1!.etag, '标签已变(值不打印)').toBe(true);
       c.checked('bytes_after');
     });
 
     prim('P3', async (c) => {
       const { store } = await c.space();
-      expect(await store.createIfAbsent('p3/a', utf8('a1'))).toEqual({ fact: 'applied' });
+      expect(factOf(await store.createIfAbsent('p3/a', utf8('a1')))).toBe('applied');
       const a = await store.get('p3/a');
-      expect(a === null ? null : text(a.bytes)).toBe('a1');
+      expect(bytesAre(a, 'a1'), 'a 内容').toBe(true);
       c.checked('get_after_create');
-      expect(await store.list('p3/')).toEqual(['p3/a']);
+      expect(sameKeys(await store.list('p3/'), ['p3/a']), '列举键集合').toBe(true);
       c.checked('list_after_create');
-      expect(await store.replaceIfMatch('p3/a', a!.etag, utf8('a2'))).toEqual({
-        fact: 'applied',
-      });
+      expect(factOf(await store.replaceIfMatch('p3/a', a!.etag, utf8('a2')))).toBe('applied');
       const a2 = await store.get('p3/a');
-      expect(a2 === null ? null : text(a2.bytes)).toBe('a2');
+      expect(bytesAre(a2, 'a2'), 'a2 内容').toBe(true);
       c.checked('get_after_replace');
-      expect(await store.createIfAbsent('p3/b', utf8('b1'))).toEqual({ fact: 'applied' });
-      expect(await store.createIfAbsent('p3x', utf8('x'))).toEqual({ fact: 'applied' });
-      expect(sorted(await store.list('p3/'))).toEqual(['p3/a', 'p3/b']);
-      expect(sorted(await store.list('p3'))).toEqual(['p3/a', 'p3/b', 'p3x']);
+      expect(factOf(await store.createIfAbsent('p3/b', utf8('b1')))).toBe('applied');
+      expect(factOf(await store.createIfAbsent('p3x', utf8('x')))).toBe('applied');
+      expect(sameKeys(await store.list('p3/'), ['p3/a', 'p3/b']), '列举键集合').toBe(true);
+      expect(sameKeys(await store.list('p3'), ['p3/a', 'p3/b', 'p3x']), '列举键集合').toBe(true);
       await expectEmptyList(store.list('p3/none/'), 'p3/none/');
       c.checked('list_exact_set');
     });
@@ -592,7 +614,7 @@ export function describeObjectPrimitives(harness: PrimHarness): void {
       }
       const listed = await store.list('paged/');
       expect(listed.length).toBe(P3_PAGED_KEYS);
-      expect(sorted(listed)).toEqual(keys);
+      expect(sameKeys(listed, keys), '跨页列举键集合').toBe(true);
       c.checked('list_paged');
     });
 
@@ -628,7 +650,7 @@ export function describeObjectPrimitives(harness: PrimHarness): void {
       for (let round = 0; round < P4_ROUNDS; round++) {
         c.signal.throwIfAborted();
         const key = `p4r/${round}`;
-        expect(await store.createIfAbsent(key, utf8('base'))).toEqual({ fact: 'applied' });
+        expect(factOf(await store.createIfAbsent(key, utf8('base')))).toBe('applied');
         const base = await store.get(key);
         const results = await settledAll(
           Array.from({ length: P4_WRITERS }, (_, i) =>
@@ -653,7 +675,7 @@ export function describeObjectPrimitives(harness: PrimHarness): void {
     prim('P5_AUTH', async (c) => {
       const s = await c.space();
       const r = realOf(s);
-      expect(await s.store.createIfAbsent('p5/k', utf8('good'))).toEqual({ fact: 'applied' });
+      expect(factOf(await s.store.createIfAbsent('p5/k', utf8('good')))).toBe('applied');
       const good = await s.store.get('p5/k');
       const errors: Settled[] = [];
       for (const [view, check, want] of [
@@ -673,7 +695,7 @@ export function describeObjectPrimitives(harness: PrimHarness): void {
         c.checked(check);
       }
       const after = await s.store.get('p5/k');
-      expect(after === null ? null : text(after.bytes)).toBe('good');
+      expect(bytesAre(after, 'good'), 'after 内容').toBe(true);
       expect(after!.etag === good!.etag, '标签未变(值不打印)').toBe(true);
       await expectAbsent(s.store.get('p5/new'), 'p5/new');
       c.checked('nothing_written');
@@ -687,7 +709,7 @@ export function describeObjectPrimitives(harness: PrimHarness): void {
       const read = await settle(r.tight.get('p5t/k'));
       expect(shape(read)).toEqual({ ok: false, code: 'E_BACKEND_IO', reason: 'timeout' });
       c.checked('read_timeout');
-      expect(await r.tight.createIfAbsent('p5t/k', utf8('x'))).toEqual({ fact: 'unknown' });
+      expect(factOf(await r.tight.createIfAbsent('p5t/k', utf8('x')))).toBe('unknown');
       c.checked('write_unknown');
       expectNoEcho([read], r.secrets);
       c.checked('no_echo');
@@ -696,7 +718,10 @@ export function describeObjectPrimitives(harness: PrimHarness): void {
     prim('PROBE', async (c) => {
       const { store } = await c.space();
       await probeConditionalWrite(store, `prim-${harness.name}`);
-      expect(await store.list('probe/')).toEqual([`probe/prim-${harness.name}`]);
+      expect(
+        sameKeys(await store.list('probe/'), [`probe/prim-${harness.name}`]),
+        '列举键集合',
+      ).toBe(true);
       c.checked('probe_passes');
     });
 

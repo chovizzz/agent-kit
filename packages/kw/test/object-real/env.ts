@@ -428,6 +428,8 @@ export async function confirmCleanup(o: {
   rechecks: number;
   waitMs: number;
   sleep(ms: number): Promise<void>;
+  /** 整体期限:到期不再复查,抛出(由钩子报清理未确认)。 */
+  signal?: AbortSignal;
 }): Promise<CleanupVerdict> {
   const first = await o.sweep();
   if (first.left > 0) return { left: first.left, lateFound: 0, rechecks: 0, status: 'unconfirmed' };
@@ -436,6 +438,7 @@ export async function confirmCleanup(o: {
   let late = 0;
   for (let i = 1; i <= o.rechecks; i++) {
     await o.sleep(o.waitMs);
+    o.signal?.throwIfAborted();
     const r = await o.sweep();
     late += r.found;
     if (r.left > 0) return { left: r.left, lateFound: late, rechecks: i, status: 'unconfirmed' };
@@ -457,8 +460,10 @@ export type SweepBucket = {
 export async function sweepPrefix(
   prefix: string,
   buckets: readonly SweepBucket[],
-  concurrency = 16,
+  opts: { concurrency?: number; signal?: AbortSignal } = {},
 ): Promise<SweepResult> {
+  const concurrency = opts.concurrency ?? 16;
+  const signal = opts.signal;
   // MUTATION-ANCHOR: M-OREAL-SWEEP-SCOPE
   if (!NS.test(prefix)) throw guardError();
   const scoped = async (b: SweepBucket): Promise<readonly string[]> => {
@@ -467,7 +472,10 @@ export async function sweepPrefix(
     return keys;
   };
   const listed: Array<readonly string[]> = [];
-  for (const b of buckets) listed.push(await scoped(b));
+  for (const b of buckets) {
+    signal?.throwIfAborted();
+    listed.push(await scoped(b));
+  }
   let found = 0;
   let left = 0;
   for (const [i, b] of buckets.entries()) {
@@ -475,12 +483,16 @@ export async function sweepPrefix(
     found += keys.length;
     let next = 0;
     const errors: unknown[] = [];
+    // 删不掉的与删后仍列得到的按键去重:同一个残留键只算一次
+    const stuck = new Set<string>();
     await Promise.all(
       Array.from({ length: Math.min(concurrency, keys.length) }, async () => {
-        while (errors.length === 0 && next < keys.length) {
+        // 到期停派(已派发的由删除自己的时限收敛)
+        // MUTATION-ANCHOR: M-OREAL-SWEEP-DEADLINE
+        while (errors.length === 0 && signal?.aborted !== true && next < keys.length) {
           const k = keys[next++] as string;
           try {
-            if (!(await b.remove(k))) left++;
+            if (!(await b.remove(k))) stuck.add(k);
           } catch (e) {
             errors.push(e);
           }
@@ -488,26 +500,45 @@ export async function sweepPrefix(
       }),
     );
     if (errors.length > 0) throw errors[0];
-    left += (await scoped(b)).length;
+    signal?.throwIfAborted();
+    for (const k of await scoped(b)) stuck.add(k);
+    left += stuck.size;
   }
   return { found, left };
 }
 
-/** 清理留下了键(消息只带阶段与个数)。钩子里只有它原样上抛,其余错误一律脱敏。 */
+/**
+ * 清理没完成(消息只带阶段与个数):留下了键(`left` ≥ 1),或到了整体期限(`left` = -1,清理未确认)。钩子里只有它
+ * 原样上抛,其余错误一律脱敏。
+ */
 export class ObjectRealCleanupError extends Error {
   constructor(
     readonly stage: 'stale' | 'run',
     readonly left: number,
   ) {
-    super(`object-real: ${stage} cleanup left ${Number.isSafeInteger(left) ? left : -1} keys`);
+    super(
+      left === -1
+        ? `object-real: ${stage} cleanup deadline reached, not confirmed`
+        : `object-real: ${stage} cleanup left ${Number.isSafeInteger(left) ? left : -1} keys`,
+    );
     this.name = 'ObjectRealCleanupError';
   }
 }
 
-/** 钩子(清理)里的错误交给测试框架之前:清理留键的错误原样,其余交 `sanitize`(被测实现的错误不直接进报告)。 */
-export function hookError(e: unknown, sanitize: (e: unknown) => unknown): unknown {
+/**
+ * 钩子(清理)里的错误交给测试框架之前:清理没完成的错误原样;本钩子期限信号的原因换成「期限已到、未确认」;
+ * 其余交 `sanitize`(被测实现的错误不直接进报告)。
+ */
+export function hookError(
+  e: unknown,
+  sanitize: (e: unknown) => unknown,
+  deadline?: { signal: AbortSignal; stage: 'stale' | 'run' },
+): unknown {
   // MUTATION-ANCHOR: M-OREAL-HOOK-SANITIZE
-  return e instanceof ObjectRealCleanupError ? e : sanitize(e);
+  if (e instanceof ObjectRealCleanupError) return e;
+  if (deadline !== undefined && deadline.signal.aborted && e === deadline.signal.reason)
+    return new ObjectRealCleanupError(deadline.stage, -1);
+  return sanitize(e);
 }
 
 /**
