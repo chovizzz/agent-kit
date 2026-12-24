@@ -1,6 +1,6 @@
 {
   "name": "@chovizzz/kw",
-  "version": "0.0.0",
+  "version": "0.1.0-rc.0",
   "description": "kw: build a cited knowledge wiki from a local corpus and serve it to agents over MCP.",
   "license": "MIT",
   "type": "module",
