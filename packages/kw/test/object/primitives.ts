@@ -62,7 +62,8 @@ export type PrimHarness = {
   space(): Promise<Space>;
 };
 
-const text = (b: Uint8Array): string => new TextDecoder().decode(b);
+// 保留 BOM:多出的 BOM 字节也算内容不同(缺省解码会把它吞掉)
+const text = (b: Uint8Array): string => new TextDecoder('utf-8', { ignoreBOM: true }).decode(b);
 
 type Settled = { ok: boolean; code?: string; reason?: string; raw: unknown };
 function settledFields(e: unknown): { code?: string; reason?: string } {
@@ -190,9 +191,11 @@ function expectNoEcho(errors: readonly Settled[], secrets: readonly string[]): v
  * 用例体里意外抛出的非断言错误换成只含封闭枚举的错误再交给测试框架:原错误(及其 `cause`)不进报告。
  * 断言失败原样上抛(断言只比较投影后的纯数据)。
  */
-export function sanitizeUnexpected(e: unknown): unknown {
-  // 断言失败与用例超时的中止原样上抛(都不带被测错误的原文)
-  if (e instanceof Error && (e.name === 'AssertionError' || e.name === 'AbortError')) return e;
+export function sanitizeUnexpected(e: unknown, abortReason?: unknown): unknown {
+  // 用例超时的中止只认本用例信号的原因对象本身(不按名字认)
+  if (abortReason !== undefined && e === abortReason) return e;
+  // 断言失败原样上抛:断言只比较投影后的纯数据与布尔值。被测代码里没有以此为名的错误
+  if (e instanceof Error && e.name === 'AssertionError') return e;
   const s = shape({ ok: false, ...settledFields(e), raw: undefined });
   return new Error(`unexpected error: code=${s.code ?? '-'} reason=${s.reason ?? '-'}`);
 }
@@ -296,7 +299,7 @@ async function readOnlyVersionBucket(
   c.checked('delete_denied');
   const after = await s.store.get('mx/v');
   expect(after === null ? null : text(after.bytes)).toBe('orig');
-  expect(after!.etag).toBe(orig!.etag);
+  expect(after!.etag === orig!.etag, '标签未变(值不打印)').toBe(true);
   expect(await s.store.get('mx/new')).toBeNull();
   c.checked('bytes_unchanged');
   expectNoEcho(errors, r.secrets);
@@ -343,7 +346,7 @@ export function describeObjectPrimitives(harness: PrimHarness): void {
       });
     } catch (err) {
       // MUTATION-ANCHOR: M-PRIM-SANITIZE
-      throw sanitizeUnexpected(err);
+      throw sanitizeUnexpected(err, signal.reason);
     }
     signal.throwIfAborted(); // 超时后才跑完的用例体不算完成
     e.done++; // 只在最后一个业务断言之后记
@@ -396,7 +399,7 @@ export function describeObjectPrimitives(harness: PrimHarness): void {
       expect(await store.get('p2/absent')).toBeNull();
       c.checked('absent_refused');
       expect(v2 === null ? null : text(v2.bytes)).toBe('v2');
-      expect(v2!.etag).not.toBe(v1!.etag);
+      expect(v2!.etag !== v1!.etag, '标签已变(值不打印)').toBe(true);
       c.checked('bytes_after');
     });
 
@@ -532,7 +535,7 @@ export function describeObjectPrimitives(harness: PrimHarness): void {
       }
       const after = await s.store.get('p5/k');
       expect(after === null ? null : text(after.bytes)).toBe('good');
-      expect(after!.etag).toBe(good!.etag);
+      expect(after!.etag === good!.etag, '标签未变(值不打印)').toBe(true);
       expect(await s.store.get('p5/new')).toBeNull();
       c.checked('nothing_written');
       expectNoEcho(errors, r.secrets);

@@ -421,6 +421,11 @@ describe('M-PRIM-PAGED-UNKNOWN:unknown 由重读判定,不当成已生效', () =
       () => 'resolved',
       () => 'rejected',
     );
+  it('读到的字节多了 BOM -> 失败(逐字节,不按解码后的文本)', async () => {
+    const mem = new MemObjects();
+    mem.set('a', new Uint8Array([0xef, 0xbb, 0xbf, 0x78]));
+    expect(await failing(() => resolveUnknownCreate(mem.store(), 'a', utf8('x')))).toBe('rejected');
+  });
   it('unknown 而实际已写入 -> 重读核字节即可;实际没写入 -> 再建一次', async () => {
     const mem = new MemObjects();
     mem.set('a', utf8('x'));
@@ -500,5 +505,10 @@ describe('M-PRIM-SANITIZE:错误文本含 cause 链;意外错误只以封闭枚�
     expect(errorText(odd).includes(secret)).toBe(false);
     const assertion = Object.assign(new Error('x'), { name: 'AssertionError' });
     expect(sanitizeUnexpected(assertion)).toBe(assertion);
+    // 改名成 AbortError 的普通错误不放行;只有本用例信号的原因对象本身放行
+    const fakeAbort = Object.assign(new Error(secret), { name: 'AbortError' });
+    expect(errorText(sanitizeUnexpected(fakeAbort)).includes(secret)).toBe(false);
+    const reason = new Error('aborted');
+    expect(sanitizeUnexpected(reason, reason)).toBe(reason);
   });
 });

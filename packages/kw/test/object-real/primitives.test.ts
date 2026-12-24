@@ -56,9 +56,12 @@ async function sweep(w: RealWorld, cfg: ObjectRealOn, prefix: string): Promise<n
     await pool(
       16,
       keys.map((k) => async () => {
-        // 发布者删不掉(授权桶上本就无权)时再用查询端凭证试一次:残留只可能来自越权写成功的那份凭证
-        let status = await removeRetrying(w, bucket, cfg.publish, k);
-        if (status !== 204 && status !== 404) status = await removeRetrying(w, bucket, cfg.read, k);
+        // 依次换凭证删(发布者 -> 查询端 -> 只拉取成员):残留只可能来自越权写成功的那份凭证
+        let status = 0;
+        for (const pair of [cfg.publish, cfg.read, cfg.pull]) {
+          status = await removeRetrying(w, bucket, pair, k);
+          if (status === 204 || status === 404) break;
+        }
         if (status !== 204 && status !== 404) failed++;
       }),
     );
@@ -109,13 +112,10 @@ if (env.kind === 'off') {
       const sp = `${ns}${++spaces}/`;
       // 每个视图最近一次收到的平台应答(状态码与白名单错误码),供拒绝原因断言取用
       const answers = new Map<ObjectStore, { take(): HttpAnswer | undefined }>();
-      const on = (bucket: string, pair: typeof cfg.publish, send?: typeof w.tightSend) => {
+      const on = (bucket: string, pair: typeof cfg.publish, tight = false) => {
         let last: HttpAnswer | undefined;
         const view = inflight.wrap(
-          prefixedStore(
-            w.storeOf(bucket, pair, send, (a) => void (last = a)),
-            sp,
-          ),
+          prefixedStore(w.storeOf(bucket, pair, { tight, onAnswer: (a) => void (last = a) }), sp),
         );
         answers.set(view, {
           take: () => {
@@ -134,7 +134,7 @@ if (env.kind === 'off') {
             id: absentIdLike(cfg.publish.id, [cfg.read.id, cfg.pull.id]),
             value: cfg.publish.value,
           }),
-          tight: on(cfg.bucket, cfg.publish, w.tightSend),
+          tight: on(cfg.bucket, cfg.publish, true),
           readerVersions: on(cfg.bucket, cfg.read),
           publisherAuth: on(cfg.authBucket, cfg.publish),
           readerAuth: on(cfg.authBucket, cfg.read),

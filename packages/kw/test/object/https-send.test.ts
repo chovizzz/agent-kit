@@ -158,6 +158,7 @@ describe('连接前的拒绝:零请求,抛 KwError(s3.ts 原样上抛,不当成�
       { timeoutMs: 0, maxResponseBytes: 1 },
       { timeoutMs: 1.5, maxResponseBytes: 1 },
       { timeoutMs: 1, maxResponseBytes: -1 },
+      { timeoutMs: 2_147_483_648, maxResponseBytes: 1 },
     ])
       expect(
         (() => {

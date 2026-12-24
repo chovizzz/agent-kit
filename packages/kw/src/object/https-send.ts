@@ -106,7 +106,8 @@ export function createHttpsSend(
   if ((deps.netDebug ?? netDebugEnabled)())
     throw new KwError('E_CONFIG', { key: 'NODE_DEBUG', reason: 'net_debug' });
   const { timeoutMs, maxResponseBytes } = opts;
-  if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0)
+  // 定时器上限 2^31-1 毫秒:更大的值会被 Node 当成 1 毫秒
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0 || timeoutMs > 2_147_483_647)
     throw new KwError('E_INTERNAL', { reason: 'https_send_options' });
   if (!Number.isSafeInteger(maxResponseBytes) || maxResponseBytes < 0)
     throw new KwError('E_INTERNAL', { reason: 'https_send_options' });

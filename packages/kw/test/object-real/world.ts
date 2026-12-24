@@ -27,15 +27,15 @@ const clock = { now: () => new Date() };
 export type RealWorld = {
   /** 生产装配路径(`cloudflareBinding`)得到的版本桶原语,发布者凭证。 */
   publisherVersions(): ObjectStore;
-  /** `onAnswer` 收到经这个原语发出的每个 HTTP 应答的投影(状态码与白名单错误码)。 */
+  /**
+   * 发送端只能在两个已加两桶闸的之间选(`tight` = 时限 1 毫秒),不收任意发送端。`onAnswer` 收到经这个原语发出的
+   * 每个 HTTP 应答的投影(状态码与白名单错误码)。
+   */
   storeOf(
     bucket: string,
     pair: Pair,
-    send?: HttpSend,
-    onAnswer?: (a: HttpAnswer) => void,
+    opts?: { tight?: boolean; onAnswer?: (a: HttpAnswer) => void },
   ): ObjectStore;
-  /** 发送时限 1 毫秒的发送端(同样过两桶闸)。 */
-  tightSend: HttpSend;
   /** 签名删除一个键;返回状态码与白名单错误码。只许两个测试桶。整请求 30 秒时限。 */
   remove(bucket: string, pair: Pair, key: string): Promise<DeleteAnswer>;
   /** 发送结局计数(`PRIM-SEND` 行;只有封闭枚举与固定角色标签)。 */
@@ -85,13 +85,14 @@ export function realWorld(cfg: ObjectRealOn): RealWorld {
         },
         { send: tally.wrap(send, labelOf(cfg.bucket, cfg.publish, send)), clock },
       ).store,
-    storeOf: (bucket, pair, s = send, onAnswer) =>
-      createS3ObjectStore(
+    storeOf: (bucket, pair, opts = {}) => {
+      const s = opts.tight === true ? tightSend : send;
+      return createS3ObjectStore(
         { origin: cfg.origin, bucket, region: 'auto', ...signerOf(pair) },
-        { send: tally.wrap(s, labelOf(bucket, pair, s), onAnswer), clock },
-      ),
+        { send: tally.wrap(s, labelOf(bucket, pair, s), opts.onAnswer), clock },
+      );
+    },
     sendLines: () => tally.lines(),
-    tightSend,
     remove(bucket, pair, key) {
       const path = `/${bucket}/${uriEncode(key, true)}`;
       if (!buckets.includes(bucket) || bucketOfPath(path) !== bucket || key === '')
