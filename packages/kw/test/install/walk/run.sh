@@ -432,18 +432,6 @@ c2() {
     esac
   done
 
-  # 成员 A:撤销清除。之后的存放目录布局检查同时证明清除步没删任何东西
-  ids_of revoke
-  for id in $IDS; do
-    step a "$A" 1000 /kwhome "$id" -e KW_API_KEY -e KW_ENDPOINT
-    "$NODE" "$HERE/walk-scan.mjs" revoke --id "$id" --rc "$STEP_RC" --out "$STEP_OUT" --err "$STEP_ERR" \
-      >"$LOGS/revoke-$STEP_N.log" 2>&1 || {
-      show revoke "$LOGS/revoke-$STEP_N.log"
-      fail "a/$id: unexpected result"
-    }
-    show revoke "$LOGS/revoke-$STEP_N.log"
-  done
-
   # 录放桩:零失配、零鉴权失败,连通检查与抽取都走过桩
   "$DOCKER" exec -u 1000 "$A" cat /tmp/kw-walk-stub/stats.json >"$WORK/stub-stats.json"
   show stub "$WORK/stub-stats.json"
@@ -464,6 +452,44 @@ c2() {
   KW_WALK_NEEDLES="$KEY
 $PRIV"
   export KW_WALK_NEEDLES
+  # 清除会删掉存放目录里的发布产物,所以存放主机先扫一遍凭据;清除后下面照常再扫
+  "$DOCKER" exec -u 0 -e KW_WALK_NEEDLES "$R" node /opt/kw-walk/walk-scan.mjs needles --root /srv/kw \
+    >"$LOGS/scan-remote-before-purge.log" 2>&1 || {
+    show scan "$LOGS/scan-remote-before-purge.log"
+    fail "synthetic credential found in the store"
+  }
+  show scan "$LOGS/scan-remote-before-purge.log"
+
+  # 成员 A:撤销清除。删除数由上面清除前的目录列表定;复查步须读回清除步输出的时间
+  local revoked_at=""
+  local extra
+  ids_of revoke
+  for id in $IDS; do
+    step a "$A" 1000 /kwhome "$id" -e KW_API_KEY -e KW_ENDPOINT
+    case "$id" in
+      remote-purge)
+        revoked_at="$(field_of revoked_at)"
+        extra=(--list "$WORK/remote-top.txt")
+        ;;
+      status-purged) extra=(--revoked-at "$revoked_at") ;;
+      *) extra=() ;;
+    esac
+    "$NODE" "$HERE/walk-scan.mjs" revoke --id "$id" --rc "$STEP_RC" --out "$STEP_OUT" --err "$STEP_ERR" \
+      ${extra[@]+"${extra[@]}"} >"$LOGS/revoke-$STEP_N.log" 2>&1 || {
+      show revoke "$LOGS/revoke-$STEP_N.log"
+      fail "a/$id: unexpected result"
+    }
+    show revoke "$LOGS/revoke-$STEP_N.log"
+  done
+
+  # 清除之后存放目录第一层只剩 owner 与撤销记录
+  "$DOCKER" exec -u 0 "$R" ls -A /srv/kw/demo >"$WORK/remote-purged.txt"
+  "$NODE" "$HERE/walk-scan.mjs" purged --list "$WORK/remote-purged.txt" >"$LOGS/remote-purged.log" 2>&1 || {
+    show remote "$LOGS/remote-purged.log"
+    fail "remote dir not purged"
+  }
+  show remote "$LOGS/remote-purged.log"
+
   local hits=0
   for M in "$A" "$B"; do
     "$DOCKER" exec -u 0 -e KW_WALK_NEEDLES "$M" node /opt/kw-walk/walk-scan.mjs needles --root /kwhome --root /tmp \

@@ -12,4 +12,12 @@ export declare function changedSince(
   exclude?: readonly string[],
 ): string[];
 export declare function claudeArgvProblems(argv: readonly string[], cfg: string): string[];
-export declare function revokeProblems(id: string, rc: number, out: string, err: string): string[];
+export declare const PURGED_TOP: readonly string[];
+export declare function purgedLayoutProblems(names: readonly string[]): string[];
+export declare function revokeProblems(
+  id: string,
+  rc: number,
+  out: string,
+  err: string,
+  known?: { deleted?: number; revokedAt?: string },
+): string[];

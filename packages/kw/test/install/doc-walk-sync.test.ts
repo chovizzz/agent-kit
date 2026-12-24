@@ -65,7 +65,7 @@ describe('M-DIST-DOC-WALK-SYNC:INSTALL 命令块 = 走通脚本执行的命令',
       expect(cmds).toContain(want);
     expect(PLAN['c2']?.['a']?.filter((x) => x === 'setup-ssh')).toHaveLength(2);
     expect(PLAN['c2']?.['b']).toEqual(expect.arrayContaining(['mcp-register', 'skill-copy']));
-    expect(PLAN['c2']?.['revoke']).toEqual(['status-remote', 'remote-purge', 'status-remote']);
+    expect(PLAN['c2']?.['revoke']).toEqual(['status-remote', 'remote-purge', 'status-purged']);
   });
 
   it('负例:文档多一步而计划不跑 -> doc_only', () => {
