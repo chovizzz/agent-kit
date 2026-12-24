@@ -110,8 +110,31 @@ export type Harness = {
   family?: Family;
   /** 单条用例超时;缺省 600_000(真子进程 / 真 ssh 的 harness 可放宽,不影响用例内容)。 */
   timeoutMs?: number;
+  /**
+   * 只跑适用集合的这个子集(同一 harness 拆成几个作业时用;缺省 = 全部适用项)。须非空、无重复、每个都适用,否则注册
+   * 即抛;末尾的 NO-SKIP 元测按这个子集核对。拆分的并集须等于适用集合,由使用方另设闸测试钉住。
+   */
+  ids?: readonly string[];
   create(onReach: (p: Point) => void): Promise<Bench>;
 };
+
+/** 某策略(与后端族)的适用 ID,按冻结表的登记顺序。 */
+export function applicableIds(strategy: Strategy, family?: Family): string[] {
+  return Object.entries(FROZEN)
+    .filter(
+      ([, c]) => c.applies.includes(strategy) && (c.family === undefined || c.family === family),
+    )
+    .map(([id]) => id);
+}
+
+/** 子集选择:非空、无重复、每个都在适用集合里;否则抛(不静默跑少)。 */
+export function selectIds(all: readonly string[], ids: readonly string[] | undefined): string[] {
+  if (ids === undefined) return [...all];
+  // MUTATION-ANCHOR: M-CONF-IDS-SUBSET
+  if (ids.length === 0 || new Set(ids).size !== ids.length || ids.some((id) => !all.includes(id)))
+    throw new Error(`conformance: ids must be a non-empty subset of the applicable set`);
+  return all.filter((id) => ids.includes(id));
+}
 
 type Key = { gen: number; rev: number };
 const newer = (a: Key, b: Key | null): boolean =>
@@ -188,13 +211,7 @@ const TITLES: Readonly<Record<string, string>> = {
 };
 
 export function describePublishConformance(harness: Harness): void {
-  const applicable = Object.entries(FROZEN)
-    .filter(
-      ([, c]) =>
-        c.applies.includes(harness.strategy) &&
-        (c.family === undefined || c.family === harness.family),
-    )
-    .map(([id]) => id);
+  const applicable = selectIds(applicableIds(harness.strategy, harness.family), harness.ids);
   const ledger = new Map<string, { done: number; points: Set<Point>; checks: Set<string> }>();
 
   type Ctx = { bench(): Promise<Bench>; checked(name: string): void };

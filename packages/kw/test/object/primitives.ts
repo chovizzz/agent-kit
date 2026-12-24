@@ -6,8 +6,9 @@
  * 断言只比较投影后的纯数据(code / reason / fact / 字节),不把原始错误对象交给断言库:断言失败时打印的差异里
  * 不会带出错误里可能夹带的凭证值;凭证不回显另由 `no_echo` 检查点按布尔判定。
  */
+import { types } from 'node:util';
 import { describe, expect, it } from 'vitest';
-import type { ObjectStore, ObjectWrite } from '../../src/object/port.js';
+import type { ObjectStore } from '../../src/object/port.js';
 import { probeConditionalWrite } from '../../src/object/publish-target.js';
 import { utf8 } from '../../src/util/hash.js';
 import {
@@ -72,19 +73,36 @@ export function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
 }
 
 type Settled = { ok: boolean; code?: string; reason?: string; raw: unknown };
-function settledFields(e: unknown): { code?: string; reason?: string } {
-  const x = (e ?? {}) as { code?: unknown; detail?: { reason?: unknown } };
-  return {
-    ...(typeof x.code === 'string' ? { code: x.code } : {}),
-    ...(typeof x.detail?.reason === 'string' ? { reason: x.detail.reason } : {}),
-  };
+type Fields = { code?: string; reason?: string };
+/**
+ * 错误的 code 与 detail.reason(只取字符串)。全函数:读属性失败(取值器抛错、Proxy 陷阱抛错)不外抛,
+ * 返回 `null`——二次错误可能带着任意文本,不能让它越过调用方的脱敏。
+ */
+function settledFields(e: unknown): Fields | null {
+  try {
+    if (types.isProxy(e)) return null;
+    const x = (e ?? {}) as { code?: unknown; detail?: unknown };
+    const code = x.code;
+    const detail = x.detail;
+    const reason =
+      typeof detail === 'object' && detail !== null
+        ? (detail as { reason?: unknown }).reason
+        : undefined;
+    return {
+      ...(typeof code === 'string' ? { code } : {}),
+      ...(typeof reason === 'string' ? { reason } : {}),
+    };
+  } catch {
+    return null;
+  }
 }
 async function settle(p: Promise<unknown>): Promise<Settled> {
   try {
     await p;
     return { ok: true, raw: undefined };
   } catch (e) {
-    return { ok: false, ...settledFields(e), raw: e };
+    // 读不了的错误不带 code / reason:断言按投影失败,不带原文
+    return { ok: false, ...(settledFields(e) ?? {}), raw: e };
   }
 }
 /**
@@ -162,9 +180,42 @@ export async function denied(
   return s;
 }
 
+/** 不回显检查的遍历上限:对象图深度(根为 0)与对象节点数;超出仍有没看的值即「看不全」。 */
+const NOECHO_MAX_DEPTH = 5;
+const NOECHO_MAX_NODES = 64;
+/** 单个对象的自有键上限(超出即看不全)。 */
+const NOECHO_MAX_KEYS = 1024;
+/** 内建原型:原型链走到这里为止(其上的取值器与方法不读)。 */
+const BUILTIN_PROTOS: ReadonlySet<unknown> = new Set(
+  [
+    Object,
+    Function,
+    Array,
+    Error,
+    TypeError,
+    RangeError,
+    SyntaxError,
+    ReferenceError,
+    EvalError,
+    URIError,
+    AggregateError,
+    Map,
+    Set,
+    Date,
+    RegExp,
+    Promise,
+    ArrayBuffer,
+    DataView,
+    Object.getPrototypeOf(Uint8Array) as object,
+    Uint8Array,
+  ].map((c) => (c as { prototype: unknown }).prototype),
+);
+
 /**
- * 错误的全部可见文本(含 `cause` 链,至多 5 层;`cause` 默认不可枚举,JSON 序列化看不到它)。`complete` 为 false:
- * 有字段转不成文本(循环引用、取值抛错等),看不全就不能断言没带出配置值。
+ * 错误的全部可见文本与「是否看全」。对象图遍历(广度,至多 5 层、64 个对象):每个对象读全部自有属性(含不可枚举的
+ * `message` / `stack` / `cause` / `errors` 与 symbol 键)、非内建原型上的取值器与数据、Map / Set 条目,二进制视图按字节
+ * 解码成文本;另保留字符串化与 JSON 序列化。`complete` 为 false:有值转不成文本或读取抛错(循环引用使序列化失败、
+ * 取值器抛错)、遇到 Proxy 或弱集合、超出上限仍有没看的——看不全就不能断言没带出配置值(fail-closed)。
  */
 export function inspectError(e: unknown): { text: string; complete: boolean } {
   const parts: string[] = [];
@@ -176,29 +227,80 @@ export function inspectError(e: unknown): { text: string; complete: boolean } {
       complete = false;
     }
   };
-  // 广度遍历 `cause` 与聚合错误的 `errors`(两者都不可枚举,字符串与 JSON 都看不到),至多 5 层、32 个
-  const seen = new Set<unknown>();
+  const seen = new Set<object>();
   let level: unknown[] = [e];
-  for (let depth = 0; depth < 5 && level.length > 0; depth++) {
+  const isObj = (v: unknown): v is object =>
+    (typeof v === 'object' && v !== null) || typeof v === 'function';
+  /** 取到的值:对象进下一层,其余直接成文本。 */
+  const take = (v: unknown, next: unknown[]): void => {
+    if (isObj(v)) next.push(v);
+    else add(() => String(v));
+  };
+  const addBytes = (bytes: Uint8Array): void => {
+    add(() => new TextDecoder().decode(bytes));
+    add(() => Buffer.from(bytes).toString('latin1'));
+  };
+  for (let depth = 0; level.length > 0; depth++) {
     const next: unknown[] = [];
     for (const cur of level) {
-      if (cur === undefined || cur === null || seen.has(cur)) continue;
-      if (seen.size >= 32) {
+      if (!isObj(cur)) {
+        add(() => String(cur));
+        continue;
+      }
+      if (seen.has(cur)) continue;
+      // MUTATION-ANCHOR: M-PRIM-NOECHO-LIMIT
+      if (depth >= NOECHO_MAX_DEPTH || seen.size >= NOECHO_MAX_NODES) {
         complete = false;
         continue;
       }
       seen.add(cur);
-      const x = cur as { stack?: unknown; detail?: unknown; cause?: unknown; errors?: unknown };
+      // Proxy 可以对各种读取给出不同的答案,弱集合的内容读不到:都算看不全
+      if (types.isProxy(cur) || types.isWeakMap(cur) || types.isWeakSet(cur)) {
+        complete = false;
+        continue;
+      }
+      const x = cur as { stack?: unknown; detail?: unknown };
       add(() => String(cur));
       add(() => String(x.stack ?? ''));
       add(() => JSON.stringify(cur));
       add(() => JSON.stringify(x.detail));
-      if (typeof cur !== 'object' && typeof cur !== 'function') continue;
       try {
-        next.push(x.cause);
-        if (x.errors !== undefined) {
-          if (!Array.isArray(x.errors)) complete = false;
-          else next.push(...(x.errors as unknown[]));
+        if (types.isArrayBufferView(cur)) {
+          addBytes(new Uint8Array(cur.buffer, cur.byteOffset, cur.byteLength));
+          continue;
+        }
+        if (types.isAnyArrayBuffer(cur)) {
+          addBytes(new Uint8Array(cur));
+          continue;
+        }
+        const keys = Reflect.ownKeys(cur);
+        if (keys.length > NOECHO_MAX_KEYS) complete = false;
+        for (const k of keys.slice(0, NOECHO_MAX_KEYS)) {
+          add(() => String(k));
+          // MUTATION-ANCHOR: M-PRIM-NOECHO-GRAPH
+          take(Reflect.get(cur, k), next);
+        }
+        if (cur instanceof Map)
+          for (const [k, v] of cur) {
+            take(k, next);
+            take(v, next);
+          }
+        else if (cur instanceof Set) for (const v of cur) take(v, next);
+        // 非内建原型上的取值器与数据(方法除外)按本对象读
+        let proto: unknown = Object.getPrototypeOf(cur);
+        for (let hop = 0; proto !== null && !BUILTIN_PROTOS.has(proto); hop++) {
+          if (hop >= 4 || types.isProxy(proto)) {
+            complete = false;
+            break;
+          }
+          const p = proto as object;
+          for (const k of Reflect.ownKeys(p)) {
+            if (k === 'constructor') continue;
+            const d = Reflect.getOwnPropertyDescriptor(p, k);
+            if (d === undefined || (d.get === undefined && typeof d.value === 'function')) continue;
+            take(d.get === undefined ? d.value : Reflect.get(cur, k), next);
+          }
+          proto = Object.getPrototypeOf(p);
         }
       } catch {
         complete = false;
@@ -206,8 +308,6 @@ export function inspectError(e: unknown): { text: string; complete: boolean } {
     }
     level = next;
   }
-  // 比上限还深:没看到的那几层可能带值,不算看全
-  if (level.some((v) => v !== undefined && v !== null && !seen.has(v))) complete = false;
   return { text: parts.join('\n'), complete };
 }
 
@@ -246,12 +346,24 @@ const ASSERTION_CLASSES: ReadonlySet<unknown> = new Set(
   }),
 );
 /** `e` 是不是本套件断言库抛出的断言失败(按类,不按名字)。 */
-export const isSuiteAssertion = (e: unknown): boolean =>
-  e instanceof Error && ASSERTION_CLASSES.has(Object.getPrototypeOf(e)?.constructor);
+export const isSuiteAssertion = (e: unknown): boolean => {
+  // 全函数:判类本身抛错(Proxy 陷阱、原型上的取值器)按「不是」处理;只认真错误对象(不认 Proxy 与仿造原型的对象)
+  try {
+    return (
+      !types.isProxy(e) &&
+      types.isNativeError(e) &&
+      e instanceof Error &&
+      ASSERTION_CLASSES.has(Object.getPrototypeOf(e)?.constructor)
+    );
+  } catch {
+    return false;
+  }
+};
 
 /**
  * 用例体里意外抛出的非断言错误换成只含封闭枚举的错误再交给测试框架:原错误(及其 `cause`)不进报告。
- * 断言失败原样上抛(断言只比较投影后的纯数据)。
+ * 断言失败原样上抛(断言只比较投影后的纯数据)。全函数:读原错误时再抛的错误(取值器、Proxy 陷阱)也不外抛,
+ * 退回固定文本 `unexpected error: uninspectable`。
  */
 export function sanitizeUnexpected(e: unknown, abortReason?: unknown): unknown {
   // 用例超时的中止只认本用例信号的原因对象本身(不按名字认)
@@ -259,7 +371,10 @@ export function sanitizeUnexpected(e: unknown, abortReason?: unknown): unknown {
   // 断言失败原样上抛:断言只比较投影后的纯数据与布尔值。只认断言库的类本身,同名的别的错误照样脱敏
   // MUTATION-ANCHOR: M-PRIM-SANITIZE-CLASS
   if (isSuiteAssertion(e)) return e;
-  const s = shape({ ok: false, ...settledFields(e), raw: undefined });
+  const f = settledFields(e);
+  // MUTATION-ANCHOR: M-PRIM-SANITIZE-TOTAL
+  if (f === null) return new Error('unexpected error: uninspectable');
+  const s = shape({ ok: false, ...f, raw: undefined });
   return new Error(`unexpected error: code=${s.code ?? '-'} reason=${s.reason ?? '-'}`);
 }
 
@@ -372,18 +487,19 @@ export function checkLedger(
  * 恰等于某一个 `unknown` 写者的(写者内容两两不同,故「恰好一个写者的内容落盘」)。返回本轮 `unknown` 个数。
  */
 export function judgeRace(
-  results: readonly ObjectWrite[],
+  results: readonly unknown[],
   landed: Uint8Array | null,
   bytesOf: (writer: number) => Uint8Array,
   label: string,
 ): number {
-  const FACTS: ReadonlySet<string> = new Set(['applied', 'precondition_failed', 'unknown']);
+  // 与其它写结果同一投影(`factOf`):枚举外的值与多出字段都是 `<other>`
+  const facts = results.map(factOf);
   // MUTATION-ANCHOR: M-PRIM-P4-OUTCOMES
   expect(
-    results.map((r) => (FACTS.has(r.fact) ? r.fact : '<other>')).filter((f) => f === '<other>'),
+    facts.filter((f) => f === '<other>'),
     `${label}: 结局须在封闭枚举内`,
   ).toEqual([]);
-  const idx = (fact: string): number[] => results.flatMap((r, i) => (r.fact === fact ? [i] : []));
+  const idx = (fact: string): number[] => facts.flatMap((f, i) => (f === fact ? [i] : []));
   const winners = idx('applied');
   const unknown = idx('unknown');
   expect(winners.length, `${label}: applied 至多一个`).toBeLessThanOrEqual(1);
@@ -398,6 +514,20 @@ export function judgeRace(
     ).toBe(1);
   }
   return unknown.length;
+}
+
+/**
+ * 分页批量创建(新键)的结局:经 `factOf` 投影后只许 `applied` / `unknown`(新键不可能已存在,前置条件失败也不许),
+ * 返回 `unknown` 的下标。
+ */
+export function pagedUnknowns(results: readonly unknown[]): number[] {
+  const facts = results.map(factOf);
+  // MUTATION-ANCHOR: M-PRIM-PAGED-FACTS
+  expect(
+    facts.filter((f) => f !== 'applied' && f !== 'unknown'),
+    '新键创建的结局只许 applied / unknown',
+  ).toEqual([]);
+  return facts.flatMap((f, i) => (f === 'unknown' ? [i] : []));
 }
 
 function realOf(s: Space): RealViews {
@@ -593,15 +723,8 @@ export function describeObjectPrimitives(harness: PrimHarness): void {
         keys.map((k) => () => store.createIfAbsent(k, utf8('x'))),
         c.signal,
       );
-      // 新键不可能已存在:前置条件失败一个都不许有
-      // 结局只许 applied / unknown(投影成封闭枚举再比,不回显原值)
-      const FACTS = new Set(['applied', 'unknown', 'precondition_failed']);
-      expect(
-        facts
-          .map((f) => (FACTS.has(f.fact) ? f.fact : '<other>'))
-          .filter((f) => f !== 'applied' && f !== 'unknown'),
-      ).toEqual([]);
-      const unknown = keys.filter((_, i) => facts[i]!.fact === 'unknown');
+      // 新键不可能已存在:前置条件失败一个都不许有;结局只许 applied / unknown(经 factOf 投影,不回显原值)
+      const unknown = pagedUnknowns(facts).map((i) => keys[i] as string);
       console.log(
         `PRIM-STAT ${harness.name} P3_PAGED keys=${keys.length} unknown=${unknown.length}`,
       );

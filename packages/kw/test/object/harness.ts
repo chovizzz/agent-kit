@@ -415,6 +415,8 @@ async function benchOf(e: PubEnv, lab: Lab, onReach: (p: Point) => void): Promis
 export function describeObjectConformance(o: {
   name: string;
   timeoutMs?: number;
+  /** 只跑适用集合的这个子集(见 `Harness.ids`;缺省全部)。 */
+  ids?: readonly string[];
   lab(): Promise<Lab>;
 }): void {
   describePublishConformance({
@@ -422,6 +424,7 @@ export function describeObjectConformance(o: {
     strategy: 'base_bound',
     family: 'object',
     ...(o.timeoutMs === undefined ? {} : { timeoutMs: o.timeoutMs }),
+    ...(o.ids === undefined ? {} : { ids: o.ids }),
     create: async (onReach) => benchOf(await seeded(), await o.lab(), onReach),
   });
 }

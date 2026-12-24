@@ -20,6 +20,12 @@ import {
   inflightTracker,
   ObjectRealCleanupError,
   sweepPrefix,
+  sweepSpace,
+  spaceOf,
+  removeRetrying,
+  removeAsAnyRole,
+  cleanupLogged,
+  rawObjects,
   s3ErrorCode,
   R2_HOST_SUFFIX,
   ObjectRealConfigError,
@@ -48,6 +54,7 @@ import {
   expectNoEcho,
   inspectError,
   judgeRace,
+  pagedUnknowns,
   resolveUnknownCreate,
   runCase,
   sameBytes,
@@ -1086,5 +1093,447 @@ describe('断言只比投影:写结果、对象内容、键集合', () => {
     expect(sameKeys(['b', 'a'], ['a', 'b'])).toBe(true);
     expect(sameKeys(['a'], ['a', 'b'])).toBe(false);
     expect(sameKeys(['a', 'a'], ['a', 'b'])).toBe(false);
+  });
+});
+
+describe('M-PRIM-NOECHO-GRAPH:不回显检查遍历错误的对象图(嵌套错误的不可枚举 message / stack 也看)', () => {
+  const planted = VALUES[V.publishValue] as string;
+  const verdict = (raw: unknown) => {
+    try {
+      expectNoEcho([{ raw }], [planted]);
+      return 'passed';
+    } catch {
+      return 'failed';
+    }
+  };
+  it('detail 里嵌套的 Error(JSON 序列化成 {})带配置值 -> 看得到、失败', () => {
+    const e = Object.assign(new Error('safe'), { detail: { nested: new Error(planted) } });
+    expect(JSON.stringify(e).includes(planted)).toBe(false);
+    expect(inspectError(e).complete).toBe(true);
+    expect(inspectError(e).text.includes(planted)).toBe(true);
+    expect(verdict(e)).toBe('failed');
+  });
+  it('数组里的 Error、Map 的值、symbol 键、原型上的取值器、二进制内容带配置值 -> 失败', () => {
+    const inArray = Object.assign(new Error('safe'), { detail: { list: [new Error(planted)] } });
+    const inMap = Object.assign(new Error('safe'), { detail: new Map([['k', planted]]) });
+    const symbolKey = Object.assign(new Error('safe'), { [Symbol('s')]: planted });
+    class Hinted extends Error {
+      get hint(): string {
+        return planted;
+      }
+    }
+    const binary = Object.assign(new Error('safe'), { detail: { bytes: utf8(planted) } });
+    for (const [name, e] of [
+      ['array', inArray],
+      ['map', inMap],
+      ['symbol', symbolKey],
+      ['proto getter', new Hinted('safe')],
+      ['bytes', binary],
+    ] as const)
+      expect(verdict(e), name).toBe('failed');
+  });
+  it('同样形状而不带配置值 -> 通过(遍历不误报)', () => {
+    const clean = Object.assign(new Error('safe'), {
+      detail: { nested: new Error('safe'), list: [new Error('x')], m: new Map([['k', 'v']]) },
+    });
+    expect(inspectError(clean).complete).toBe(true);
+    expect(verdict(clean)).toBe('passed');
+  });
+});
+
+describe('M-PRIM-NOECHO-LIMIT:看不全(Proxy、弱集合、超出深度或节点上限)-> 不算没回显', () => {
+  const planted = VALUES[V.publishValue] as string;
+  it('Proxy(本身或嵌在 detail 里)、WeakMap -> complete=false', () => {
+    expect(inspectError(new Proxy(new Error('safe'), {})).complete).toBe(false);
+    expect(
+      inspectError(Object.assign(new Error('safe'), { detail: { p: new Proxy({}, {}) } })).complete,
+    ).toBe(false);
+    expect(
+      inspectError(Object.assign(new Error('safe'), { detail: { w: new WeakMap() } })).complete,
+    ).toBe(false);
+  });
+  it('超出深度:不带配置值也不算看全;带了的在看不到的层里 -> 失败', () => {
+    const deep = (leaf: unknown) => {
+      let d: unknown = { leaf };
+      for (let i = 0; i < 4; i++) d = { d };
+      return Object.assign(new Error('safe'), { detail: d });
+    };
+    expect(inspectError(deep('x')).complete).toBe(false);
+    expect(() => expectNoEcho([{ raw: deep(planted) }], [planted])).toThrow();
+    // 浅一层的看得全
+    let ok: unknown = { leaf: 'x' };
+    for (let i = 0; i < 2; i++) ok = { d: ok };
+    expect(inspectError(Object.assign(new Error('safe'), { detail: ok })).complete).toBe(true);
+  });
+  it('超出节点上限 -> complete=false', () => {
+    const wide = Object.fromEntries(Array.from({ length: 70 }, (_, i) => [`k${i}`, { i }]));
+    expect(inspectError(Object.assign(new Error('safe'), { detail: wide })).complete).toBe(false);
+    const narrow = Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`k${i}`, { i }]));
+    expect(inspectError(Object.assign(new Error('safe'), { detail: narrow })).complete).toBe(true);
+  });
+});
+
+describe('M-PRIM-SANITIZE-TOTAL:脱敏器读原错误失败时退回固定文本,二次错误也不进报告', () => {
+  const planted = VALUES[V.publishValue] as string;
+  const ctxOf = (signal: AbortSignal): Ctx => ({
+    space: () => Promise.reject(new Error('no space')),
+    checked: () => undefined,
+    signal,
+  });
+  const throwingGetter = (prop: 'code' | 'detail') => {
+    const second = new Error(planted);
+    const raw = new Error(planted);
+    Object.defineProperty(raw, prop, {
+      get() {
+        throw second;
+      },
+    });
+    return { raw, second };
+  };
+  it('经 runCase:code / detail 取值器抛错 -> 上抛的既不是原错误也不是二次错误,文本不含配置值,不记完成', async () => {
+    for (const prop of ['code', 'detail'] as const) {
+      const { raw, second } = throwingGetter(prop);
+      const entry: LedgerEntry = { done: 0, checks: new Set() };
+      const e = await caught(
+        runCase(() => Promise.reject(raw), ctxOf(new AbortController().signal), entry),
+      );
+      expect(e === raw || e === second, prop).toBe(false);
+      expect((e as Error).message, prop).toBe('unexpected error: uninspectable');
+      expect(errorText(e).includes(planted), prop).toBe(false);
+      expect(entry.done, prop).toBe(0);
+    }
+  });
+  it('Proxy(原型读取抛错 / 取值陷阱带值)-> 固定文本,不外抛', () => {
+    const hostile = new Proxy(new Error(planted), {
+      getPrototypeOf() {
+        throw new Error(planted);
+      },
+      get() {
+        return planted;
+      },
+    });
+    const out = sanitizeUnexpected(hostile);
+    expect(out).not.toBe(hostile);
+    expect((out as Error).message).toBe('unexpected error: uninspectable');
+    expect(errorText(out).includes(planted)).toBe(false);
+  });
+  it('仿造断言类原型的普通对象不放行', () => {
+    let assertion: unknown;
+    try {
+      expect(1).toBe(2);
+    } catch (x) {
+      assertion = x;
+    }
+    const forged = Object.create(Object.getPrototypeOf(assertion) as object) as Error;
+    Object.defineProperty(forged, 'message', { value: planted });
+    const out = sanitizeUnexpected(forged);
+    expect(out).not.toBe(forged);
+    expect(errorText(out).includes(planted)).toBe(false);
+  });
+  it('经 denied:被拒错误的取值器抛错 -> 以投影断言失败,不带原文、不是二次错误', async () => {
+    const { raw, second } = throwingGetter('code');
+    const view = new MemObjects().store();
+    const e = await caught(
+      denied(
+        { takeAnswer: () => NO_PERMISSION },
+        view,
+        () => Promise.reject(raw),
+        answerIs(NO_PERMISSION),
+      ),
+    );
+    expect(e === 'resolved' || e === raw || e === second).toBe(false);
+    expect(errorText(e).includes(planted)).toBe(false);
+  });
+  it('清理钩子:Proxy 包着的清理错误不当清理错误原样放行', () => {
+    const proxied = new Proxy(new ObjectRealCleanupError('run', 3), {
+      get: (t, k) => (k === 'message' ? planted : Reflect.get(t, k)),
+    });
+    const out = hookError(proxied, sanitizeUnexpected);
+    expect(out).not.toBe(proxied);
+    expect(errorText(out).includes(planted)).toBe(false);
+  });
+});
+
+describe('M-OREAL-REMOVE-DEADLINE:清理期限到后零新请求(不重试、不换凭证)', () => {
+  it('请求在途时期限到,随后失败 / 5xx -> 不重试,抛期限原因;发送恰 1 次', async () => {
+    for (const outcome of ['throw', 500] as const) {
+      const ac = new AbortController();
+      const reason = new Error('deadline');
+      let calls = 0;
+      const e = await caught(
+        removeRetrying(async () => {
+          calls++;
+          ac.abort(reason);
+          if (outcome === 'throw') throw new Error('network');
+          return { status: outcome };
+        }, ac.signal),
+      );
+      expect(e, String(outcome)).toBe(reason);
+      expect(calls, String(outcome)).toBe(1);
+    }
+  });
+  it('期限已到 -> 一次都不发', async () => {
+    const ac = new AbortController();
+    ac.abort(new Error('deadline'));
+    let calls = 0;
+    const e = await caught(
+      removeRetrying(async () => {
+        calls++;
+        return { status: 204 };
+      }, ac.signal),
+    );
+    expect(e).toBe(ac.signal.reason);
+    expect(calls).toBe(0);
+  });
+  it('期限内:5xx / 传输失败重试至多 3 次;4xx 与 2xx 不重试', async () => {
+    const seq = (answers: Array<number | 'throw'>) => {
+      let i = 0;
+      const calls = () => i;
+      const send = async () => {
+        const a = answers[i++];
+        if (a === 'throw' || a === undefined) throw new Error('network');
+        return { status: a };
+      };
+      return { send, calls };
+    };
+    const a = seq([500, 'throw', 204]);
+    expect(await removeRetrying(a.send)).toBe(204);
+    expect(a.calls()).toBe(3);
+    const b = seq([403]);
+    expect(await removeRetrying(b.send)).toBe(403);
+    expect(b.calls()).toBe(1);
+    const c = seq(['throw', 'throw', 'throw', 204]);
+    expect(await caught(removeRetrying(c.send))).toBeInstanceOf(Error);
+    expect(c.calls()).toBe(3);
+  });
+  it('换凭证:期限在第一个角色的请求里到 -> 不换下一个角色;期限内 403 换下一个、204 / 404 即已不在', async () => {
+    const ac = new AbortController();
+    const asked: string[] = [];
+    const e = await caught(
+      removeAsAnyRole(
+        ['a', 'b', 'c'],
+        async (r) => {
+          asked.push(r);
+          ac.abort(new Error('deadline'));
+          return 403;
+        },
+        ac.signal,
+      ),
+    );
+    expect(e).toBe(ac.signal.reason);
+    expect(asked).toEqual(['a']);
+    const order: string[] = [];
+    expect(
+      await removeAsAnyRole(['a', 'b', 'c'], async (r) => (order.push(r), r === 'b' ? 404 : 403)),
+    ).toBe(true);
+    expect(order).toEqual(['a', 'b']);
+    expect(await removeAsAnyRole(['a', 'b'], async () => 403)).toBe(false);
+  });
+});
+
+describe('M-OREAL-CLEANUP-NS-LOG:清理开始前记命名空间,异常路径补固定格式的未确认行', () => {
+  const NSX = 'itest/20261223T100000Z-0a1b2c3d/';
+  it('确认抛错 -> 开始行与未确认行都在(都带命名空间),错误原样上抛', async () => {
+    const lines: string[] = [];
+    const boom = new Error('list failed');
+    const e = await caught(
+      cleanupLogged({
+        tag: 'PRIM',
+        ns: NSX,
+        log: (l) => void lines.push(l),
+        confirm: () => Promise.reject(boom),
+        uncertainWrites: () => 0,
+      }),
+    );
+    expect(e).toBe(boom);
+    expect(lines).toEqual([
+      `PRIM-CLEANUP begin ns=${NSX}`,
+      `PRIM-CLEANUP unconfirmed ns=${NSX} reason=error`,
+    ]);
+  });
+  it('正常返回 -> 开始行与结论行', async () => {
+    const lines: string[] = [];
+    const v = await cleanupLogged({
+      tag: 'CONF',
+      ns: NSX,
+      log: (l) => void lines.push(l),
+      confirm: async () => ({ left: 0, lateFound: 0, rechecks: 0, status: 'confirmed' as const }),
+      uncertainWrites: () => 0,
+    });
+    expect(v.status).toBe('confirmed');
+    expect(lines).toEqual([
+      `CONF-CLEANUP begin ns=${NSX}`,
+      `CONF-CLEANUP confirmed ns=${NSX} uncertain_writes=0 rechecks=0 late_found=0 left=0`,
+    ]);
+  });
+  it('命名空间或标签形状不对 -> 拒,不记不清', async () => {
+    for (const [tag, ns] of [
+      ['PRIM', 'itest/'],
+      ['prim', NSX],
+      ['PRIM X', NSX],
+    ] as const) {
+      let confirmed = 0;
+      const e = await caught(
+        cleanupLogged({
+          tag,
+          ns,
+          log: () => undefined,
+          confirm: async () => {
+            confirmed++;
+            return { left: 0, lateFound: 0, rechecks: 0, status: 'confirmed' as const };
+          },
+          uncertainWrites: () => 0,
+        }),
+      );
+      expect(e, `${tag} ${ns}`).toMatchObject({ code: 'E_INTERNAL' });
+      expect(confirmed).toBe(0);
+    }
+  });
+});
+
+describe('M-PRIM-P4-OUTCOMES / M-PRIM-PAGED-FACTS:P4 与分页批量创建的结局同经 factOf 投影', () => {
+  const planted = VALUES[V.publishValue] as string;
+  const bytesOf = (i: number) => utf8(`writer-${i}`);
+  const verdict = (results: unknown[], landed: Uint8Array | null) => {
+    try {
+      return judgeRace(results, landed, bytesOf, 'round 0');
+    } catch {
+      return 'failed';
+    }
+  };
+  it('P4:合法 fact 带多余字段(非赢家或赢家)-> 失败', () => {
+    expect(
+      verdict([{ fact: 'applied' }, { fact: 'precondition_failed', headers: planted }], bytesOf(0)),
+    ).toBe('failed');
+    expect(
+      verdict([{ fact: 'applied', extra: 1 }, { fact: 'precondition_failed' }], bytesOf(0)),
+    ).toBe('failed');
+    expect(verdict([{ fact: 'applied' }, { fact: 'precondition_failed' }], bytesOf(0))).toBe(0);
+  });
+  it('分页:只许恰为 applied / unknown;带多余字段或前置条件失败 -> 失败;返回 unknown 的下标', () => {
+    expect(pagedUnknowns([{ fact: 'applied' }, { fact: 'unknown' }, { fact: 'applied' }])).toEqual([
+      1,
+    ]);
+    for (const bad of [
+      { fact: 'applied', headers: planted },
+      { fact: 'precondition_failed' },
+      { fact: 'unknown', x: 1 },
+      undefined,
+    ])
+      expect(
+        () => pagedUnknowns([{ fact: 'applied' }, bad]),
+        JSON.stringify(bad ?? null),
+      ).toThrow();
+  });
+});
+
+describe('M-OREAL-SWEEP-SPACE-SCOPE:用例空间的清扫只认 <ns><数字>/', () => {
+  const NSX = 'itest/20261223T100000Z-0a1b2c3d/';
+  it('spaceOf:从 1 起的整数;命名空间形状不对 -> 拒', () => {
+    expect(spaceOf(NSX, 1)).toBe(`${NSX}1/`);
+    expect(spaceOf(NSX, 42)).toBe(`${NSX}42/`);
+    for (const [ns, n] of [
+      [NSX, 0],
+      [NSX, -1],
+      [NSX, 1.5],
+      ['itest/', 1],
+      ['other/', 1],
+    ] as const)
+      expect(
+        thrown(() => spaceOf(ns, n)),
+        `${ns} ${n}`,
+      ).toMatchObject({ code: 'E_INTERNAL' });
+  });
+  it('合法空间:只删空间内的键;非空间形状(命名空间本身、非数字、多段、别处)-> 零列举零删除即拒', async () => {
+    const removed: string[] = [];
+    const r = await sweepSpace(`${NSX}3/`, [
+      {
+        list: (() => {
+          let n = 0;
+          return async () => (n++ === 0 ? [`${NSX}3/a`, `${NSX}3/b/c`] : []);
+        })(),
+        remove: async (k: string) => (removed.push(k), true),
+      },
+    ]);
+    expect(r).toEqual({ found: 2, left: 0 });
+    expect(removed.sort()).toEqual([`${NSX}3/a`, `${NSX}3/b/c`]);
+    for (const p of [NSX, `${NSX}x/`, `${NSX}3/4/`, `${NSX}3`, 'itest/garbage/3/', '']) {
+      let touched = 0;
+      const b = {
+        list: async () => (touched++, []),
+        remove: async () => (touched++, true),
+      };
+      expect(await caught(sweepSpace(p, [b])), p).toMatchObject({ code: 'E_INTERNAL' });
+      expect(touched, p).toBe(0);
+    }
+  });
+  it('空间内列举出空间外的键(含同一命名空间的别的空间)-> 零删除即拒', async () => {
+    const removed: string[] = [];
+    const e = await caught(
+      sweepSpace(`${NSX}3/`, [
+        {
+          list: async () => [`${NSX}3/a`, `${NSX}4/a`],
+          remove: async (k: string) => (removed.push(k), true),
+        },
+      ]),
+    );
+    expect(e).toMatchObject({ code: 'E_INTERNAL' });
+    expect(removed).toEqual([]);
+  });
+});
+
+describe('M-OREAL-RAW-PUT:真平台上的原始覆盖写与删除', () => {
+  it('新键与已有键都写成要写的字节', async () => {
+    const m = new MemObjects();
+    const raw = rawObjects(m.store(), async () => ({ status: 204 }));
+    await raw.put('k', utf8('one'));
+    await raw.put('k', utf8('two'));
+    expect(sameBytes((await raw.get('k'))!, utf8('two'))).toBe(true);
+    expect(await raw.get('absent')).toBeNull();
+    expect(await raw.list('')).toEqual(['k']);
+  });
+  it('结局 unknown 而已落盘 -> 以重读为准,通过;一直写不进(前置条件失败、字节不符)-> 固定错误', async () => {
+    const m = new MemObjects();
+    const base = m.store();
+    const lost: ObjectStore = {
+      ...base,
+      createIfAbsent: async (k, b) => (await base.createIfAbsent(k, b), { fact: 'unknown' }),
+    };
+    await rawObjects(lost, async () => ({ status: 204 })).put('u', utf8('x'));
+    expect(sameBytes(m.objects.get('u')!.bytes, utf8('x'))).toBe(true);
+    m.set('s', utf8('other'));
+    let writes = 0;
+    const stuck: ObjectStore = {
+      ...base,
+      replaceIfMatch: async () => (writes++, { fact: 'precondition_failed' }),
+    };
+    const e = await caught(rawObjects(stuck, async () => ({ status: 204 })).put('s', utf8('x')));
+    expect(e).toMatchObject({ code: 'E_INTERNAL', detail: { reason: 'object_real_raw_put' } });
+    expect(writes).toBe(3);
+    // 带多余字段的「applied」不当成已生效:以重读为准(这里读到的不是要写的 -> 失败)
+    const odd: ObjectStore = {
+      ...base,
+      replaceIfMatch: async () => ({ fact: 'applied', extra: 1 }) as never,
+    };
+    expect(
+      await caught(rawObjects(odd, async () => ({ status: 204 })).put('s', utf8('x'))),
+    ).toMatchObject({
+      code: 'E_INTERNAL',
+    });
+  });
+  it('删除:204 / 404 即完成,其余 -> 固定错误', async () => {
+    const m = new MemObjects();
+    for (const status of [204, 404])
+      expect(await caught(rawObjects(m.store(), async () => ({ status })).del('k'))).toBe(
+        'resolved',
+      );
+    for (const status of [403, 500])
+      expect(
+        await caught(rawObjects(m.store(), async () => ({ status })).del('k')),
+        String(status),
+      ).toMatchObject({
+        code: 'E_INTERNAL',
+        detail: { reason: 'object_real_raw_del' },
+      });
   });
 });

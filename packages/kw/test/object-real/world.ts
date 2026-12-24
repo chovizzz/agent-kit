@@ -55,12 +55,14 @@ export type RealWorld = {
   sendLines(): string[];
   /** 结局不确定的写的个数(见 `sendTally`)。 */
   uncertainWrites(): number;
+  /** 经计数发出的请求总数。 */
+  requests(): number;
 };
 
-/** 当前用例 ID(用例全名的最后一段;钩子里为 `hook`)。 */
+/** 当前用例 ID(用例全名最后一段的首个词:一致性套件的用例名是「ID 标题」;钩子里为 `hook`)。 */
 function currentCase(): string {
   const name = expect.getState().currentTestName;
-  const id = name?.split(' > ').pop() ?? 'hook';
+  const id = name?.split(' > ').pop()?.split(' ')[0] ?? 'hook';
   return /^[A-Za-z0-9_-]{1,40}$/.test(id) ? id : 'other';
 }
 
@@ -109,6 +111,7 @@ export function realWorld(cfg: ObjectRealOn): RealWorld {
     },
     sendLines: () => tally.lines(),
     uncertainWrites: () => tally.uncertainWrites(),
+    requests: () => tally.requests(),
     remove(bucket, pair, key) {
       const path = `/${bucket}/${uriEncode(key, true)}`;
       // 只删运行命名空间里的键(itest/<UTC 时间>-<随机>/ 之下):桶内的破坏范围也有闸

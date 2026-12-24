@@ -9,6 +9,7 @@
  *   请求的 origin 不是配置的端点、或路径首段不是这两个桶(含列举全部桶的根路径)-> 零发送即拒。
  * - 键全部落在本次运行的命名空间 `itest/<UTC 时间>-<随机>/` 下(带前缀的桶视图);跑完删自己写的对象。
  */
+import { types } from 'node:util';
 import { KwError } from '../../src/ports/errors.js';
 import type { ObjectStore } from '../../src/object/port.js';
 import { parseHttpsOrigin } from '../../src/object/https-send.js';
@@ -370,6 +371,8 @@ export function sendTally(currentCase: () => string): {
   /** `onAnswer`:每个 HTTP 应答的状态码与白名单错误码(供真平台用例断言拒绝原因)。 */
   wrap(send: HttpSend, label: string, onAnswer?: (a: HttpAnswer) => void): HttpSend;
   lines(): string[];
+  /** 经计数发出的请求总数(含抛错的)。 */
+  requests(): number;
   /**
    * 结局不确定的写个数:PUT 抛错,或应答不在「确定」集合(200 已生效 / 412 前置条件失败 / 401、403 被拒)里——
    * 含 409、5xx 与任何认不出的状态。服务端可能已经或稍后落盘,清理不能凭一次空列表算删净。偏保守:零发送即拒的写
@@ -379,11 +382,13 @@ export function sendTally(currentCase: () => string): {
 } {
   const counts = new Map<string, number>();
   let uncertain = 0;
+  let requests = 0;
   const add = (k: string): void => void counts.set(k, (counts.get(k) ?? 0) + 1);
   return {
     wrap: (send, label, onAnswer) => async (req) => {
       const k = `${currentCase()} ${label} ${req.method}`;
       const write = req.method === 'PUT';
+      requests++;
       try {
         const res = await send(req);
         // MUTATION-ANCHOR: M-OREAL-UNCERTAIN-WRITE
@@ -398,6 +403,7 @@ export function sendTally(currentCase: () => string): {
       }
     },
     lines: () => [...counts].sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, n]) => `${k} x${n}`),
+    requests: () => requests,
     uncertainWrites: () => uncertain,
   };
 }
@@ -462,10 +468,43 @@ export async function sweepPrefix(
   buckets: readonly SweepBucket[],
   opts: { concurrency?: number; signal?: AbortSignal } = {},
 ): Promise<SweepResult> {
-  const concurrency = opts.concurrency ?? 16;
-  const signal = opts.signal;
   // MUTATION-ANCHOR: M-OREAL-SWEEP-SCOPE
   if (!NS.test(prefix)) throw guardError();
+  return sweepWithin(prefix, buckets, opts);
+}
+
+/** 运行命名空间里的一个用例空间:`<ns><数字>/`。 */
+const SPACE = /^itest\/\d{8}T\d{6}Z-[0-9a-f]{8}\/\d{1,9}\/$/;
+
+/** 本次运行的第 `n` 个用例空间。 */
+export function spaceOf(ns: string, n: number): string {
+  const sp = `${ns}${n}/`;
+  if (!NS.test(ns) || !Number.isSafeInteger(n) || n < 1 || !SPACE.test(sp)) throw guardError();
+  return sp;
+}
+
+/**
+ * 清扫运行命名空间里的一个用例空间(用完即清,省得整次运行的键都压到结束时的清理里);范围闸、期限与返回值同
+ * `sweepPrefix`。整次运行结束时仍由 `confirmCleanup` 对整个运行命名空间复核。
+ */
+export async function sweepSpace(
+  prefix: string,
+  buckets: readonly SweepBucket[],
+  opts: { concurrency?: number; signal?: AbortSignal } = {},
+): Promise<SweepResult> {
+  // MUTATION-ANCHOR: M-OREAL-SWEEP-SPACE-SCOPE
+  if (!SPACE.test(prefix)) throw guardError();
+  return sweepWithin(prefix, buckets, opts);
+}
+
+/** 清扫的公共部分(前缀形状已由调用方核过)。 */
+async function sweepWithin(
+  prefix: string,
+  buckets: readonly SweepBucket[],
+  opts: { concurrency?: number; signal?: AbortSignal },
+): Promise<SweepResult> {
+  const concurrency = opts.concurrency ?? 16;
+  const signal = opts.signal;
   const scoped = async (b: SweepBucket): Promise<readonly string[]> => {
     const keys = await b.list(prefix);
     if (keys.some((k) => !k.startsWith(prefix) || !inRunNamespace(k))) throw guardError();
@@ -525,6 +564,15 @@ export class ObjectRealCleanupError extends Error {
   }
 }
 
+/** 判类不外抛:Proxy 与判类时抛错的一律不算(交脱敏)。 */
+function isCleanupError(e: unknown): boolean {
+  try {
+    return !types.isProxy(e) && types.isNativeError(e) && e instanceof ObjectRealCleanupError;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * 钩子(清理)里的错误交给测试框架之前:清理没完成的错误原样;本钩子期限信号的原因换成「期限已到、未确认」;
  * 其余交 `sanitize`(被测实现的错误不直接进报告)。
@@ -535,7 +583,7 @@ export function hookError(
   deadline?: { signal: AbortSignal; stage: 'stale' | 'run' },
 ): unknown {
   // MUTATION-ANCHOR: M-OREAL-HOOK-SANITIZE
-  if (e instanceof ObjectRealCleanupError) return e;
+  if (isCleanupError(e)) return e;
   if (deadline !== undefined && deadline.signal.aborted && e === deadline.signal.reason)
     return new ObjectRealCleanupError(deadline.stage, -1);
   return sanitize(e);
@@ -576,4 +624,137 @@ export function cappedBody(limit: number): {
       return out;
     },
   };
+}
+
+/** 一次删除的应答(只用状态码)。 */
+export type RemoveAnswer = { readonly status: number };
+
+/**
+ * 清理用的删除(幂等:已删回 404 也算完成),传输失败或 5xx 再试,至多 `attempts` 次。实测(12-24)千次级删除里偶发
+ * 一次传输失败;清理不是被测对象,重试不影响任何断言。
+ * 期限(`signal`)到后零新请求:每次发出前查;在途请求结束时期限已到 -> 不重试,原样抛期限原因(由钩子报未确认)。
+ */
+export async function removeRetrying(
+  send: () => Promise<RemoveAnswer>,
+  signal?: AbortSignal,
+  attempts = 3,
+): Promise<number> {
+  for (let attempt = 1; ; attempt++) {
+    // MUTATION-ANCHOR: M-OREAL-REMOVE-DEADLINE
+    signal?.throwIfAborted();
+    try {
+      const { status } = await send();
+      if (status < 500 || attempt >= attempts) return status;
+    } catch (e) {
+      signal?.throwIfAborted();
+      if (attempt >= attempts) throw e;
+    }
+  }
+}
+
+/**
+ * 依次换角色删一个键(204 / 404 即「已不在」):残留只可能来自越权写成功的那份凭证。期限到后不再换角色。
+ */
+export async function removeAsAnyRole<P>(
+  roles: readonly P[],
+  removeAs: (role: P) => Promise<number>,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  for (const role of roles) {
+    signal?.throwIfAborted();
+    const status = await removeAs(role);
+    if (status === 204 || status === 404) return true;
+  }
+  return false;
+}
+
+/**
+ * 带现场记录的清理:开始前先记命名空间(`<tag>-CLEANUP begin ns=`);确认正常返回时记结论行;清理抛错(列举失败、
+ * 重试用尽、期限到)时补一行固定格式的「未确认」再原样上抛——日志里总能找到要追查的命名空间。
+ */
+export async function cleanupLogged(o: {
+  tag: string;
+  ns: string;
+  log(line: string): void;
+  confirm(): Promise<CleanupVerdict>;
+  uncertainWrites(): number;
+}): Promise<CleanupVerdict> {
+  if (!/^[A-Z]{2,8}$/.test(o.tag) || !NS.test(o.ns)) throw guardError();
+  // MUTATION-ANCHOR: M-OREAL-CLEANUP-NS-LOG
+  o.log(`${o.tag}-CLEANUP begin ns=${o.ns}`);
+  let v: CleanupVerdict;
+  try {
+    v = await o.confirm();
+  } catch (e) {
+    o.log(`${o.tag}-CLEANUP unconfirmed ns=${o.ns} reason=error`);
+    throw e;
+  }
+  o.log(
+    `${o.tag}-CLEANUP ${v.status} ns=${o.ns} uncertain_writes=${o.uncertainWrites()} rechecks=${v.rechecks} late_found=${v.lateFound} left=${v.left}`,
+  );
+  return v;
+}
+
+/** 原始读写(一致性套件布置与核对现场用):都落在同一个带前缀的视图里。 */
+export type RawObjects = {
+  get(key: string): Promise<Uint8Array | null>;
+  put(key: string, bytes: Uint8Array): Promise<void>;
+  del(key: string): Promise<void>;
+  list(prefix: string): Promise<string[]>;
+};
+
+const rawError = (what: 'put' | 'del'): KwError =>
+  new KwError('E_INTERNAL', { reason: `object_real_raw_${what}` });
+
+const sameBytesRaw = (a: Uint8Array, b: Uint8Array): boolean =>
+  a.byteLength === b.byteLength && a.every((x, i) => x === b[i]);
+
+/**
+ * 真平台上的原始读写:没有无条件写的原语,覆盖写 = 读当前标签再条件写(不存在则条件创建)。结局不是 `applied` 时
+ * 以重读字节为准(等于要写的即完成),三次不成即固定错误(不带原文)。删除经 `remove`(测试删除,204 / 404 即完成)。
+ * 只供单写者布置现场,不在竞态里用。
+ */
+export function rawObjects(
+  store: ObjectStore,
+  remove: (key: string) => Promise<RemoveAnswer>,
+): RawObjects {
+  return {
+    async get(key) {
+      return (await store.get(key))?.bytes ?? null;
+    },
+    async put(key, bytes) {
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const cur = await store.get(key);
+        const r =
+          cur === null
+            ? await store.createIfAbsent(key, bytes)
+            : await store.replaceIfMatch(key, cur.etag, bytes);
+        // 只认恰为 `{ fact: 'applied' }` 的结果(与 factOf 同口径);其余以重读为准
+        if (Object.keys(r).length === 1 && r.fact === 'applied') return;
+        const after = await store.get(key);
+        // MUTATION-ANCHOR: M-OREAL-RAW-PUT
+        if (after !== null && sameBytesRaw(after.bytes, bytes)) return;
+      }
+      throw rawError('put');
+    },
+    async del(key) {
+      const { status } = await remove(key);
+      if (status !== 204 && status !== 404) throw rawError('del');
+    },
+    async list(prefix) {
+      return [...(await store.list(prefix))];
+    },
+  };
+}
+
+/** 真 R2 一致性套件的拆分模式(环境变量名;值:未设或空 = main,`fm08` = 只跑 FM08)。 */
+export const OBJ_REAL_CONF_VAR = 'KW_OBJ_REAL_CONF';
+export type ConfMode = 'main' | 'fm08';
+/** 读拆分模式:只认未设 / 空与 `fm08`,其余加载即抛(不当 main 跑,免得以为跑了 FM08)。 */
+export function readConfMode(env: Readonly<Record<string, string | undefined>>): ConfMode {
+  const v = env[OBJ_REAL_CONF_VAR];
+  // MUTATION-ANCHOR: M-OREAL-CONF-MODE
+  if (v === undefined || v === '') return 'main';
+  if (v === 'fm08') return 'fm08';
+  throw new ObjectRealConfigError('switch_value', [OBJ_REAL_CONF_VAR]);
 }
