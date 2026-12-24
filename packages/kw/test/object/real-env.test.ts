@@ -1885,12 +1885,13 @@ describe('自查 r3:取值器来不及删改已可达的数据;列举在期限�
         return { status: 200, headers: {}, body: page(['itest/b']) };
       };
       const store = storeOf(send, ac.signal);
-      const got = await caught(listWithin(() => store.list('itest/'), ac.signal));
+      const listed = listWithin(() => store.list('itest/'), ac.signal);
       if (abortAfterFirst) {
+        const got = await caught(listed);
         expect(paths).toHaveLength(1);
         expect(got).toBe(ac.signal.reason);
       } else {
-        expect(got).toEqual(['itest/a', 'itest/b']);
+        expect(await listed).toEqual(['itest/a', 'itest/b']);
         expect(paths).toHaveLength(2);
         expect(paths[1]).toMatch(/continuation-token=t1/);
       }
