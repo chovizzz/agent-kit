@@ -70,7 +70,7 @@ const PATH = /^\/[A-Za-z0-9._~%!$&'()*+,;=:@/?-]*$/;
 const HEADER_NAME = /^[a-z0-9-]+$/;
 const HEADER_VALUE = /^[\t\x20-\x7e]*$/;
 
-/** `https://host[:port]`,与 `URL.origin` 逐字相同才认;否则 null。 */
+/** `<scheme>://host[:port]`(scheme 只认 https),与 `URL.origin` 逐字相同才认;否则 null。 */
 export function parseHttpsOrigin(
   origin: string,
 ): { hostname: string; port: number; host: string } | null {

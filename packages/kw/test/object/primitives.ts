@@ -27,6 +27,11 @@ export type RealViews = {
   readerAuth: ObjectStore;
   /** 查询端凭证签名的删除请求(版本桶,命名空间内的键);返回 HTTP 状态码。 */
   readerDelete(key: string): Promise<number>;
+  /** 只拉取成员的凭证:版本桶 / 授权桶。 */
+  pullVersions: ObjectStore;
+  pullAuth: ObjectStore;
+  /** 只拉取成员凭证签名的删除请求(版本桶,命名空间内的键);返回 HTTP 状态码。 */
+  pullDelete(key: string): Promise<number>;
   /** 不得出现在任何错误文本里的值(凭证、账号标识、端点主机)。 */
   secrets: readonly string[];
 };
@@ -166,6 +171,57 @@ type Body = (c: Ctx) => Promise<void>;
 function realOf(s: Space): RealViews {
   expect(s.real, 'object-real 必须提供真平台视图').toBeDefined();
   return s.real as RealViews;
+}
+
+/** 对版本桶只读的角色:读与列举放行,条件写、条件替换与删除都拒,对象不变。 */
+async function readOnlyVersionBucket(
+  c: Ctx,
+  s: Space,
+  view: ObjectStore,
+  del: (key: string) => Promise<number>,
+  secrets: readonly string[],
+): Promise<void> {
+  expect(await s.store.createIfAbsent('mx/v', utf8('orig'))).toEqual({ fact: 'applied' });
+  const orig = await s.store.get('mx/v');
+  const seen = await view.get('mx/v');
+  expect(seen === null ? null : text(seen.bytes)).toBe('orig');
+  c.checked('get_allowed');
+  expect(await view.list('mx/')).toEqual(['mx/v']);
+  c.checked('list_allowed');
+  const errors: Settled[] = [];
+  errors.push(await deniedWrite(view.createIfAbsent('mx/new', utf8('evil'))));
+  c.checked('create_denied');
+  errors.push(await deniedWrite(view.replaceIfMatch('mx/v', orig!.etag, utf8('evil'))));
+  c.checked('replace_denied');
+  expect([401, 403]).toContain(await del('mx/v'));
+  c.checked('delete_denied');
+  const after = await s.store.get('mx/v');
+  expect(after === null ? null : text(after.bytes)).toBe('orig');
+  expect(after!.etag).toBe(orig!.etag);
+  expect(await s.store.get('mx/new')).toBeNull();
+  c.checked('bytes_unchanged');
+  expectNoEcho(errors, secrets);
+  c.checked('no_echo');
+}
+
+/** 对授权桶无权的角色:读、列举、条件写都拒(鉴权失败),授权桶上什么也没写下(由查询端核对)。 */
+async function noAccessAuthBucket(c: Ctx, r: RealViews, view: ObjectStore): Promise<void> {
+  const errors: Settled[] = [];
+  const get = await settle(view.get('mx/k'));
+  expect(shape(get)).toEqual(AUTH);
+  errors.push(get);
+  c.checked('get_denied');
+  const list = await settle(view.list(''));
+  expect(shape(list)).toEqual(AUTH);
+  errors.push(list);
+  c.checked('list_denied');
+  errors.push(await deniedWrite(view.createIfAbsent('mx/k', utf8('evil'))));
+  c.checked('create_denied');
+  expect(await r.readerAuth.get('mx/k')).toBeNull();
+  expect(await r.readerAuth.list('')).toEqual([]);
+  c.checked('nothing_written');
+  expectNoEcho(errors, r.secrets);
+  c.checked('no_echo');
 }
 
 export function describeObjectPrimitives(harness: PrimHarness): void {
@@ -383,52 +439,25 @@ export function describeObjectPrimitives(harness: PrimHarness): void {
     });
 
     prim('MX_PUBLISHER_AUTH_BUCKET', async (c) => {
-      const s = await c.space();
-      const r = realOf(s);
-      const errors: Settled[] = [];
-      const get = await settle(r.publisherAuth.get('mx/k'));
-      expect(shape(get)).toEqual(AUTH);
-      errors.push(get);
-      c.checked('get_denied');
-      const list = await settle(r.publisherAuth.list(''));
-      expect(shape(list)).toEqual(AUTH);
-      errors.push(list);
-      c.checked('list_denied');
-      errors.push(await deniedWrite(r.publisherAuth.createIfAbsent('mx/k', utf8('evil'))));
-      c.checked('create_denied');
-      expect(await r.readerAuth.get('mx/k')).toBeNull();
-      expect(await r.readerAuth.list('')).toEqual([]);
-      c.checked('nothing_written');
-      expectNoEcho(errors, r.secrets);
-      c.checked('no_echo');
+      const r = realOf(await c.space());
+      await noAccessAuthBucket(c, r, r.publisherAuth);
     });
 
     prim('MX_READER_VERSION_BUCKET', async (c) => {
       const s = await c.space();
       const r = realOf(s);
-      expect(await s.store.createIfAbsent('mx/v', utf8('orig'))).toEqual({ fact: 'applied' });
-      const orig = await s.store.get('mx/v');
-      const seen = await r.readerVersions.get('mx/v');
-      expect(seen === null ? null : text(seen.bytes)).toBe('orig');
-      c.checked('get_allowed');
-      expect(await r.readerVersions.list('mx/')).toEqual(['mx/v']);
-      c.checked('list_allowed');
-      const errors: Settled[] = [];
-      errors.push(await deniedWrite(r.readerVersions.createIfAbsent('mx/new', utf8('evil'))));
-      c.checked('create_denied');
-      errors.push(
-        await deniedWrite(r.readerVersions.replaceIfMatch('mx/v', orig!.etag, utf8('evil'))),
-      );
-      c.checked('replace_denied');
-      expect([401, 403]).toContain(await r.readerDelete('mx/v'));
-      c.checked('delete_denied');
-      const after = await s.store.get('mx/v');
-      expect(after === null ? null : text(after.bytes)).toBe('orig');
-      expect(after!.etag).toBe(orig!.etag);
-      expect(await s.store.get('mx/new')).toBeNull();
-      c.checked('bytes_unchanged');
-      expectNoEcho(errors, r.secrets);
-      c.checked('no_echo');
+      await readOnlyVersionBucket(c, s, r.readerVersions, r.readerDelete, r.secrets);
+    });
+
+    prim('MX_PULL_VERSION_BUCKET', async (c) => {
+      const s = await c.space();
+      const r = realOf(s);
+      await readOnlyVersionBucket(c, s, r.pullVersions, r.pullDelete, r.secrets);
+    });
+
+    prim('MX_PULL_AUTH_BUCKET', async (c) => {
+      const r = realOf(await c.space());
+      await noAccessAuthBucket(c, r, r.pullAuth);
     });
 
     prim('MX_READER_AUTH_BUCKET', async (c) => {

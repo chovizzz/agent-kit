@@ -18,6 +18,7 @@ import {
   runNamespace,
   staleNamespaces,
 } from '../object-real/env.js';
+import type { ObjectRealEnv, ObjectRealOn } from '../object-real/env.js';
 import { MemObjects } from './mem-store.js';
 import { PRIM_FROZEN } from './primitives.frozen.js';
 
@@ -32,8 +33,15 @@ const VALUES = {
   [V.publishValue]: ['pub', 'value', 'one'].join('-'),
   [V.readId]: ['read', 'id', 'one'].join('-'),
   [V.readValue]: ['read', 'value', 'one'].join('-'),
+  [V.pullId]: ['pull', 'id', 'one'].join('-'),
+  [V.pullValue]: ['pull', 'value', 'one'].join('-'),
 };
 const ON = { [V.switch]: '1', ...VALUES };
+
+function onOf(e: ObjectRealEnv): ObjectRealOn {
+  if (e.kind !== 'on') throw new Error('expected object-real on');
+  return e;
+}
 
 function thrown(f: () => unknown): unknown {
   try {
@@ -162,6 +170,14 @@ describe('M-OREAL-HALF:开关为 1 时变量全部必填', () => {
     expect(
       thrown(() => readObjectRealEnv({ ...ON, [V.readValue]: VALUES[V.publishValue] })),
     ).toMatchObject({ reason: 'same_pair' });
+    // 只拉取成员与另两个角色也须各不相同
+    expect(thrown(() => readObjectRealEnv({ ...ON, [V.pullId]: VALUES[V.readId] }))).toMatchObject({
+      reason: 'same_pair',
+      names: [V.readId, V.pullId],
+    });
+    expect(
+      thrown(() => readObjectRealEnv({ ...ON, [V.pullValue]: VALUES[V.publishValue] })),
+    ).toMatchObject({ reason: 'same_pair', names: [V.publishId, V.pullId] });
   });
   it('齐全 -> on;不得回显的值含两份凭证、账号标识、端点主机,有管理端时也含它', () => {
     const on = readObjectRealEnv(ON);
@@ -173,21 +189,22 @@ describe('M-OREAL-HALF:开关为 1 时变量全部必填', () => {
       account: ACCT,
       publish: { id: VALUES[V.publishId], value: VALUES[V.publishValue] },
       read: { id: VALUES[V.readId], value: VALUES[V.readValue] },
+      pull: { id: VALUES[V.pullId], value: VALUES[V.pullValue] },
     });
-    const secrets = (on as { secrets: string[] }).secrets;
+    const secrets = onOf(on).secrets;
     for (const v of [
       VALUES[V.publishId],
       VALUES[V.publishValue],
       VALUES[V.readId],
       VALUES[V.readValue],
+      VALUES[V.pullId],
+      VALUES[V.pullValue],
       ACCT,
       HOST,
     ])
       expect(secrets).toContain(v);
     const adminValue = ['admin', 'value'].join('-');
-    expect(
-      (readObjectRealEnv({ ...ON, [V.admin]: adminValue }) as { secrets: string[] }).secrets,
-    ).toContain(adminValue);
+    expect(onOf(readObjectRealEnv({ ...ON, [V.admin]: adminValue })).secrets).toContain(adminValue);
   });
 });
 
@@ -301,6 +318,8 @@ describe('真 R2 入口选对了适用集合(冻结表之外的独立钉)', () =
         .sort();
     expect(ids('object-real')).toEqual([
       'MX_PUBLISHER_AUTH_BUCKET',
+      'MX_PULL_AUTH_BUCKET',
+      'MX_PULL_VERSION_BUCKET',
       'MX_READER_AUTH_BUCKET',
       'MX_READER_VERSION_BUCKET',
       'P1',

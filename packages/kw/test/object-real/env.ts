@@ -22,6 +22,9 @@ export const OBJ_REAL_VARS = Object.freeze({
   publishValue: 'KW_OBJ_REAL_PUBLISH_SECRET',
   readId: 'KW_OBJ_REAL_READ_ID',
   readValue: 'KW_OBJ_REAL_READ_SECRET',
+  /** 只拉取成员:R2 对象只读,只对版本桶。 */
+  pullId: 'KW_OBJ_REAL_PULL_ID',
+  pullValue: 'KW_OBJ_REAL_PULL_SECRET',
   /** 管理端(平台 API 令牌);本阶段不用,只在有值时并入「不得回显」的值。 */
   admin: 'KW_OBJ_REAL_ADMIN',
 });
@@ -34,6 +37,8 @@ const REQUIRED: readonly string[] = [
   OBJ_REAL_VARS.publishValue,
   OBJ_REAL_VARS.readId,
   OBJ_REAL_VARS.readValue,
+  OBJ_REAL_VARS.pullId,
+  OBJ_REAL_VARS.pullValue,
 ];
 
 /** 一份对象存储凭证(访问标识与签名值)。 */
@@ -47,6 +52,8 @@ export type ObjectRealOn = {
   readonly account: string;
   readonly publish: Pair;
   readonly read: Pair;
+  /** 只拉取成员(版本桶只读、授权桶无权)。 */
+  readonly pull: Pair;
   /** 不得出现在任何错误文本里的值。 */
   readonly secrets: readonly string[];
 };
@@ -124,9 +131,17 @@ export function readObjectRealEnv(
     throw new ObjectRealConfigError('bucket_not_test', [V.bucket]);
   const publish: Pair = { id: get(V.publishId), value: get(V.publishValue) };
   const read: Pair = { id: get(V.readId), value: get(V.readValue) };
-  // 两个角色用同一份凭证时权限矩阵的拒绝项毫无意义
-  if (publish.id === read.id || publish.value === read.value)
-    throw new ObjectRealConfigError('same_pair', [V.publishId, V.readId]);
+  const pull: Pair = { id: get(V.pullId), value: get(V.pullValue) };
+  // 任两个角色用同一份凭证时权限矩阵的拒绝项毫无意义
+  const roles: ReadonlyArray<readonly [Pair, string]> = [
+    [publish, V.publishId],
+    [read, V.readId],
+    [pull, V.pullId],
+  ];
+  for (const [i, [a, an]] of roles.entries())
+    for (const [b, bn] of roles.slice(i + 1))
+      if (a.id === b.id || a.value === b.value)
+        throw new ObjectRealConfigError('same_pair', [an, bn]);
   const host = parseHttpsOrigin(origin)!.hostname;
   const admin = env[V.admin] ?? '';
   return {
@@ -137,9 +152,18 @@ export function readObjectRealEnv(
     account,
     publish,
     read,
-    secrets: [publish.id, publish.value, read.id, read.value, account, host, admin].filter(
-      (v) => v !== '',
-    ),
+    pull,
+    secrets: [
+      publish.id,
+      publish.value,
+      read.id,
+      read.value,
+      pull.id,
+      pull.value,
+      account,
+      host,
+      admin,
+    ].filter((v) => v !== ''),
   };
 }
 
@@ -239,5 +263,42 @@ export function inflightTracker(): { wrap(s: ObjectStore): ObjectStore; drain():
     async drain() {
       while (live.size > 0) await Promise.allSettled([...live]);
     },
+  };
+}
+
+/** 一次发送的结局(封闭枚举):HTTP 状态码,或发送端错误的类别。不含任何请求或应答内容。 */
+export function sendOutcome(r: { status: number } | { error: unknown }): string {
+  if ('status' in r) return Number.isInteger(r.status) ? `http_${r.status}` : 'http_other';
+  const e = r.error as { name?: unknown; kind?: unknown; code?: unknown } | null;
+  if (e?.name === 'HttpTimeout') return 'err_timeout';
+  if (e?.name === 'HttpSendError')
+    return e.kind === 'network' || e.kind === 'body_too_large' ? `err_${e.kind}` : 'err_other';
+  if (e instanceof KwError) return e.code === 'E_INTERNAL' ? 'err_guard_or_internal' : 'err_kw';
+  return 'err_other';
+}
+
+/**
+ * 发送结局计数:按(用例 ID、角色标签、方法、结局)累计,供真 R2 作业日志定位失败(平台回了什么状态码、还是传输
+ * 失败)。只记封闭枚举;角色标签由调用方给(固定字面量),不含凭证。
+ */
+export function sendTally(currentCase: () => string): {
+  wrap(send: HttpSend, label: string): HttpSend;
+  lines(): string[];
+} {
+  const counts = new Map<string, number>();
+  const add = (k: string): void => void counts.set(k, (counts.get(k) ?? 0) + 1);
+  return {
+    wrap: (send, label) => async (req) => {
+      const k = `${currentCase()} ${label} ${req.method}`;
+      try {
+        const res = await send(req);
+        add(`${k} ${sendOutcome({ status: res.status })}`);
+        return res;
+      } catch (error) {
+        add(`${k} ${sendOutcome({ error })}`);
+        throw error;
+      }
+    },
+    lines: () => [...counts].sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, n]) => `${k} x${n}`),
   };
 }

@@ -74,6 +74,7 @@ if (env.kind === 'off') {
   afterAll(async () => {
     // 先等全部在途请求收敛(含超时用例里已发出的写),再清理
     await inflight.drain();
+    for (const l of w.sendLines()) console.log(`PRIM-SEND ${l}`);
     const left = await sweep(w, cfg, ns);
     if (left > 0) throw new Error(`object-real: cleanup left ${left} keys`);
   }, 600_000);
@@ -95,6 +96,9 @@ if (env.kind === 'off') {
           publisherAuth: on(cfg.authBucket, cfg.publish),
           readerAuth: on(cfg.authBucket, cfg.read),
           readerDelete: (key) => w.remove(cfg.bucket, cfg.read, `${sp}${key}`),
+          pullVersions: on(cfg.bucket, cfg.pull),
+          pullAuth: on(cfg.authBucket, cfg.pull),
+          pullDelete: (key) => w.remove(cfg.bucket, cfg.pull, `${sp}${key}`),
           secrets: cfg.secrets,
         },
       };

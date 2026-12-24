@@ -4,6 +4,7 @@
  * 只由 `test/object-real/*.test.ts` 引用(该目录只在 `vitest.object-real.config.ts` 里跑)。
  */
 import https from 'node:https';
+import { expect } from 'vitest';
 import {
   createHttpsSend,
   HTTPS_SEND_DEFAULTS,
@@ -15,7 +16,7 @@ import { createS3ObjectStore } from '../../src/object/s3.js';
 import type { HttpSend } from '../../src/object/s3.js';
 import { amzDateOf, authorizationHeader, uriEncode } from '../../src/object/sigv4.js';
 import { sha256Hex } from '../../src/util/hash.js';
-import { bucketOfPath, guardSend, signerOf } from './env.js';
+import { bucketOfPath, guardSend, sendTally, signerOf } from './env.js';
 import type { ObjectRealOn, Pair } from './env.js';
 
 const clock = { now: () => new Date() };
@@ -28,7 +29,16 @@ export type RealWorld = {
   tightSend: HttpSend;
   /** 签名删除一个键;返回 HTTP 状态码。只许两个测试桶。 */
   remove(bucket: string, pair: Pair, key: string): Promise<number>;
+  /** 发送结局计数(`PRIM-SEND` 行;只有封闭枚举与固定角色标签)。 */
+  sendLines(): string[];
 };
+
+/** 当前用例 ID(用例全名的最后一段;钩子里为 `hook`)。 */
+function currentCase(): string {
+  const name = expect.getState().currentTestName;
+  const id = name?.split(' > ').pop() ?? 'hook';
+  return /^[A-Za-z0-9_-]{1,40}$/.test(id) ? id : 'other';
+}
 
 export function realWorld(cfg: ObjectRealOn): RealWorld {
   const buckets = [cfg.bucket, cfg.authBucket];
@@ -39,6 +49,19 @@ export function realWorld(cfg: ObjectRealOn): RealWorld {
     buckets,
   );
   const o = parseHttpsOrigin(cfg.origin)!;
+  const tally = sendTally(currentCase);
+  /** 角色标签只用固定字面量:配置里的三份凭证按身份认,其余(故意配错的)记 `bad`。 */
+  const labelOf = (bucket: string, pair: Pair, s: HttpSend): string => {
+    const role =
+      pair === cfg.publish
+        ? 'publisher'
+        : pair === cfg.read
+          ? 'reader'
+          : pair === cfg.pull
+            ? 'pull'
+            : 'bad';
+    return `${role}@${bucket === cfg.bucket ? 'ver' : 'auth'}${s === tightSend ? '+tight' : ''}`;
+  };
   // 测试删除也走显式 Agent:不用全局 Agent(可能按环境变量走代理),显式校验证书,不复用连接
   const deleteAgent = new https.Agent({ keepAlive: false, rejectUnauthorized: true });
 
@@ -51,13 +74,14 @@ export function realWorld(cfg: ObjectRealOn): RealWorld {
           accountId: cfg.account,
           ...signerOf(cfg.publish),
         },
-        { send, clock },
+        { send: tally.wrap(send, labelOf(cfg.bucket, cfg.publish, send)), clock },
       ).store,
     storeOf: (bucket, pair, s = send) =>
       createS3ObjectStore(
         { origin: cfg.origin, bucket, region: 'auto', ...signerOf(pair) },
-        { send: s, clock },
+        { send: tally.wrap(s, labelOf(bucket, pair, s)), clock },
       ),
+    sendLines: () => tally.lines(),
     tightSend,
     remove(bucket, pair, key) {
       const path = `/${bucket}/${uriEncode(key, true)}`;
