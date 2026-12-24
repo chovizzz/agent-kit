@@ -27,6 +27,7 @@ import {
 import type { ObjectRealEnv, ObjectRealOn } from '../object-real/env.js';
 import { MemObjects } from './mem-store.js';
 import { PRIM_FROZEN } from './primitives.frozen.js';
+import { resolveUnknownCreate } from './primitives.js';
 
 const ACCT = '0a'.repeat(16);
 const HOST = `${ACCT}${R2_HOST_SUFFIX}`;
@@ -406,5 +407,30 @@ describe('「不存在的访问标识」与原标识等长(R2 对长度不对的
   });
   it('空标识 -> 拒', () => {
     expect(() => absentIdLike('', [])).toThrow();
+  });
+});
+
+describe('M-PRIM-PAGED-UNKNOWN:unknown 由重读判定,不当成已生效', () => {
+  const failing = (f: () => Promise<unknown>) =>
+    f().then(
+      () => 'resolved',
+      () => 'rejected',
+    );
+  it('unknown 而实际已写入 -> 重读核字节即可;实际没写入 -> 再建一次', async () => {
+    const mem = new MemObjects();
+    mem.set('a', utf8('x'));
+    await resolveUnknownCreate(mem.store(), 'a', utf8('x'));
+    await resolveUnknownCreate(mem.store(), 'b', utf8('x'));
+    expect(mem.objects.has('b')).toBe(true);
+  });
+  it('读到的字节不符 -> 失败', async () => {
+    const mem = new MemObjects();
+    mem.set('a', utf8('other'));
+    expect(await failing(() => resolveUnknownCreate(mem.store(), 'a', utf8('x')))).toBe('rejected');
+  });
+  it('重建一直不生效(一直 unknown、对象始终不在)-> 失败', async () => {
+    const mem = new MemObjects();
+    const s: ObjectStore = { ...mem.store(), createIfAbsent: async () => ({ fact: 'unknown' }) };
+    expect(await failing(() => resolveUnknownCreate(s, 'a', utf8('x')))).toBe('rejected');
   });
 });

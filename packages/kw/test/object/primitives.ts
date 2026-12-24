@@ -10,7 +10,13 @@ import { describe, expect, it } from 'vitest';
 import type { ObjectStore, ObjectWrite } from '../../src/object/port.js';
 import { probeConditionalWrite } from '../../src/object/publish-target.js';
 import { utf8 } from '../../src/util/hash.js';
-import { P3_PAGED_KEYS, P4_ROUNDS, P4_WRITERS, PRIM_FROZEN } from './primitives.frozen.js';
+import {
+  P3_PAGED_KEYS,
+  P3_PAGED_MAX_UNKNOWN,
+  P4_ROUNDS,
+  P4_WRITERS,
+  PRIM_FROZEN,
+} from './primitives.frozen.js';
 import type { PrimHarnessName } from './primitives.frozen.js';
 
 /** 只有真平台能判的视图(都落在同一个命名空间上)。 */
@@ -173,6 +179,31 @@ function realOf(s: Space): RealViews {
   return s.real as RealViews;
 }
 
+/**
+ * 结局为 `unknown` 的新键创建,按 §20.6 的口径由重读判定:读到了就核字节;没读到就再做一次条件创建,直到读到
+ * 或尝试用尽(用尽即失败)。不把 `unknown` 当成已生效。
+ */
+export async function resolveUnknownCreate(
+  store: ObjectStore,
+  key: string,
+  bytes: Uint8Array,
+): Promise<void> {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const got = await store.get(key);
+    if (got !== null) {
+      // MUTATION-ANCHOR: M-PRIM-PAGED-UNKNOWN
+      expect(text(got.bytes), key).toBe(text(bytes));
+      return;
+    }
+    // 结局不论(applied / precondition_failed / unknown),下一轮重读为准
+    await store.createIfAbsent(key, bytes);
+  }
+  const last = await store.get(key);
+  expect(last === null ? null : text(last.bytes), `${key}: unknown 后三次重读与重建仍无对象`).toBe(
+    text(bytes),
+  );
+}
+
 /** 对版本桶只读的角色:读与列举放行,条件写、条件替换与删除都拒,对象不变。 */
 async function readOnlyVersionBucket(
   c: Ctx,
@@ -332,7 +363,14 @@ export function describeObjectPrimitives(harness: PrimHarness): void {
         keys.map((k) => () => store.createIfAbsent(k, utf8('x'))),
         c.signal,
       );
-      expect(facts.filter((f) => f.fact !== 'applied')).toEqual([]);
+      // 新键不可能已存在:前置条件失败一个都不许有
+      expect(facts.filter((f) => f.fact === 'precondition_failed')).toEqual([]);
+      const unknown = keys.filter((_, i) => facts[i]!.fact === 'unknown');
+      console.log(
+        `PRIM-STAT ${harness.name} P3_PAGED keys=${keys.length} unknown=${unknown.length}`,
+      );
+      expect(unknown.length, 'unknown 过多:不是偶发').toBeLessThanOrEqual(P3_PAGED_MAX_UNKNOWN);
+      for (const k of unknown) await resolveUnknownCreate(store, k, utf8('x'));
       const listed = await store.list('paged/');
       expect(listed.length).toBe(P3_PAGED_KEYS);
       expect(sorted(listed)).toEqual(keys);

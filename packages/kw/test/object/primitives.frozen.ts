@@ -24,6 +24,11 @@ export const P4_WRITERS = 8;
 export const P4_ROUNDS = 5;
 /** 列举跨页用的对象数(S3 列举一页至多 1000 个)。 */
 export const P3_PAGED_KEYS = 1001;
+/**
+ * 跨页用例里允许的 `unknown` 上限(按 §20.6 由重读判定,不算已生效)。实测(12-24)R2 在 1001 次并发条件写里
+ * 偶发 1 次 500;超过本上限说明不是偶发,用例失败。
+ */
+export const P3_PAGED_MAX_UNKNOWN = 10;
 
 export const PRIM_FROZEN: Readonly<Record<string, PrimCase>> = {
   P1: {

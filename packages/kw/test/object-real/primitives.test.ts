@@ -25,6 +25,26 @@ const env = readObjectRealEnv(process.env);
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+/**
+ * 清理用的删除(幂等:已删回 404 也算完成),传输失败或 5xx 再试,至多 3 次。实测(12-24)千次级删除里偶发一次传输
+ * 失败;清理不是被测对象,重试不影响任何断言。
+ */
+async function removeRetrying(
+  w: RealWorld,
+  bucket: string,
+  pair: ObjectRealOn['publish'],
+  key: string,
+): Promise<number> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const status = await w.remove(bucket, pair, key);
+      if (status < 500 || attempt >= 3) return status;
+    } catch (e) {
+      if (attempt >= 3) throw e;
+    }
+  }
+}
+
 /** 删掉两桶里 `prefix` 下的全部键;返回删不掉的个数(授权桶上本不该有任何键,有就说明越权写已发生)。 */
 async function sweep(w: RealWorld, cfg: ObjectRealOn, prefix: string): Promise<number> {
   let failed = 0;
@@ -36,8 +56,8 @@ async function sweep(w: RealWorld, cfg: ObjectRealOn, prefix: string): Promise<n
       16,
       keys.map((k) => async () => {
         // 发布者删不掉(授权桶上本就无权)时再用查询端凭证试一次:残留只可能来自越权写成功的那份凭证
-        let status = await w.remove(bucket, cfg.publish, k);
-        if (status !== 204 && status !== 404) status = await w.remove(bucket, cfg.read, k);
+        let status = await removeRetrying(w, bucket, cfg.publish, k);
+        if (status !== 204 && status !== 404) status = await removeRetrying(w, bucket, cfg.read, k);
         if (status !== 204 && status !== 404) failed++;
       }),
     );
