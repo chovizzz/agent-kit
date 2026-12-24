@@ -13,6 +13,8 @@ import { utf8 } from '../../src/util/hash.js';
 import {
   OBJ_REAL_VARS as V,
   absentIdLike,
+  cappedBody,
+  confirmCleanup,
   inflightTracker,
   s3ErrorCode,
   R2_HOST_SUFFIX,
@@ -26,13 +28,26 @@ import {
   sendTally,
   staleNamespaces,
 } from '../object-real/env.js';
-import type { ObjectRealEnv, ObjectRealOn } from '../object-real/env.js';
+import type { ObjectRealEnv, ObjectRealOn, SweepResult } from '../object-real/env.js';
 import { MemObjects } from './mem-store.js';
 import { PRIM_FROZEN } from './primitives.frozen.js';
-import { errorText, resolveUnknownCreate, sanitizeUnexpected } from './primitives.js';
+import {
+  BAD_SIGNATURE,
+  NO_PERMISSION,
+  answerIs,
+  checkLedger,
+  denied,
+  errorText,
+  judgeRace,
+  resolveUnknownCreate,
+  runCase,
+  sameBytes,
+  sanitizeUnexpected,
+} from './primitives.js';
+import type { Ctx, LedgerEntry, PlatformAnswer } from './primitives.js';
 
 /** 请求头名拼接写,避开 A10 的凭证赋值规则(测试里只放合成值)。 */
-const AUTH_HDR = ["author", "ization"].join("");
+const AUTH_HDR = ['author', 'ization'].join('');
 const ACCT = '0a'.repeat(16);
 const HOST = `${ACCT}${R2_HOST_SUFFIX}`;
 const ORIGIN = ['https', `//${HOST}`].join(':');
@@ -40,18 +55,29 @@ const VALUES = {
   [V.endpoint]: ORIGIN,
   [V.bucket]: 'kw-itest',
   [V.account]: ACCT,
-  [V.publishId]: ['pub', 'id', 'one'].join('-'),
-  [V.publishValue]: ['pub', 'value', 'one'].join('-'),
-  [V.readId]: ['read', 'id', 'one'].join('-'),
-  [V.readValue]: ['read', 'value', 'one'].join('-'),
-  [V.pullId]: ['pull', 'id', 'one'].join('-'),
-  [V.pullValue]: ['pull', 'value', 'one'].join('-'),
+  // 合成值,只取平台形状(访问标识 32、签名值 64 位小写十六进制)
+  [V.publishId]: 'a1'.repeat(16),
+  [V.publishValue]: 'b2'.repeat(32),
+  [V.readId]: 'c3'.repeat(16),
+  [V.readValue]: 'd4'.repeat(32),
+  [V.pullId]: 'e5'.repeat(16),
+  [V.pullValue]: 'f6'.repeat(32),
 };
 const ON = { [V.switch]: '1', ...VALUES };
 
 function onOf(e: ObjectRealEnv): ObjectRealOn {
   if (e.kind !== 'on') throw new Error('expected object-real on');
   return e;
+}
+
+/** 承诺的结局:拒绝 -> 原错误;兑现 -> 字符串 `resolved`(断言按值比,不用 `.rejects`)。 */
+async function caught(p: Promise<unknown>): Promise<unknown> {
+  try {
+    await p;
+  } catch (e) {
+    return e;
+  }
+  return 'resolved';
 }
 
 function thrown(f: () => unknown): unknown {
@@ -386,7 +412,10 @@ describe('发送结局计数只记封闭枚举(真 R2 作业日志用)', () => {
       method,
       origin: ORIGIN,
       path: `/kw-itest/${planted}`,
-      headers: Object.fromEntries([["host", HOST], [AUTH_HDR, planted]]),
+      headers: Object.fromEntries([
+        ['host', HOST],
+        [AUTH_HDR, planted],
+      ]),
       body: new Uint8Array(0),
     });
     await s(req('GET'));
@@ -455,17 +484,19 @@ describe('M-OREAL-TRACK-CLOSED:清理前封口,之后的调用零发送即拒', 
     let release!: () => void;
     const slow = t.track(() => new Promise<string>((r) => (release = () => r('done'))));
     t.close();
-    await expect(s.createIfAbsent('late', utf8('x'))).rejects.toMatchObject({
+    expect(await caught(s.createIfAbsent('late', utf8('x')))).toMatchObject({
       code: 'E_INTERNAL',
       detail: { reason: 'object_real_guard' },
     });
     let called = false;
-    await expect(
-      t.track(async () => {
-        called = true;
-        return 1;
-      }),
-    ).rejects.toMatchObject({ code: 'E_INTERNAL' });
+    expect(
+      await caught(
+        t.track(async () => {
+          called = true;
+          return 1;
+        }),
+      ),
+    ).toMatchObject({ code: 'E_INTERNAL' });
     expect(called).toBe(false);
     expect(mem.calls).toEqual([]);
     let drained = false;
@@ -512,5 +543,270 @@ describe('M-PRIM-SANITIZE:错误文本含 cause 链;意外错误只以封闭枚�
     expect(errorText(sanitizeUnexpected(fakeAbort)).includes(planted)).toBe(false);
     const reason = new Error('aborted');
     expect(sanitizeUnexpected(reason, reason)).toBe(reason);
+  });
+});
+
+describe('M-OREAL-CRED-SHAPE:凭证带空白或形状不对 -> 加载即抛(在任何装配与清理之前),只列变量名', () => {
+  const creds = [V.publishId, V.publishValue, V.readId, V.readValue, V.pullId, V.pullValue];
+  it('空白、首尾空白、换行、大写、长度不对、非十六进制:逐个拒,不修剪', () => {
+    for (const name of creds) {
+      const good = VALUES[name] as string;
+      for (const bad of [
+        ' ',
+        '\t',
+        ` ${good}`,
+        `${good} `,
+        `${good}\n`,
+        good.toUpperCase(),
+        good.slice(1),
+        `${good}0`,
+        `${good.slice(0, -1)}g`,
+      ]) {
+        const e = thrown(() => readObjectRealEnv({ ...ON, [name]: bad }));
+        expect(e, name).toBeInstanceOf(ObjectRealConfigError);
+        expect(e, name).toMatchObject({ reason: 'credential_shape', names: [name] });
+        expect(carriesValue(e), name).toBe(false);
+        expect((e as Error).message.includes(bad.trim()) && bad.trim() !== '', name).toBe(false);
+      }
+    }
+  });
+  it('多个不合形状 -> 一并列出变量名', () => {
+    expect(
+      thrown(() => readObjectRealEnv({ ...ON, [V.readId]: ' ', [V.pullValue]: 'x' })),
+    ).toMatchObject({ reason: 'credential_shape', names: [V.readId, V.pullValue] });
+  });
+});
+
+describe('M-OREAL-UNCERTAIN-WRITE:结局不确定的写计数(清理复查的依据)', () => {
+  it('PUT 抛错或 5xx 计入;PUT 的 2xx / 4xx 与 GET 的任何结局不计入', async () => {
+    const plan: Array<number | 'throw'> = [200, 412, 403, 500, 503, 'throw', 500, 'throw'];
+    let n = 0;
+    const send: HttpSend = () => {
+      const step = plan[n++];
+      return step === 'throw'
+        ? Promise.reject(new HttpSendError('network'))
+        : Promise.resolve({ status: step as number, headers: {}, body: new Uint8Array(0) });
+    };
+    const t = sendTally(() => 'P4_CREATE');
+    const s = t.wrap(send, 'publisher@ver');
+    const r = (method: 'GET' | 'PUT'): HttpRequest => ({
+      method,
+      origin: ORIGIN,
+      path: '/kw-itest/k',
+      headers: { host: HOST },
+      body: new Uint8Array(0),
+    });
+    for (let i = 0; i < 6; i++) await caught(s(r('PUT')));
+    expect(t.uncertainWrites()).toBe(3);
+    await caught(s(r('GET')));
+    await caught(s(r('GET')));
+    expect(t.uncertainWrites()).toBe(3);
+  });
+});
+
+describe('M-OREAL-CLEANUP-RECHECK:有不确定写时不把一次空列表当删净', () => {
+  const run = async (sweeps: SweepResult[], uncertain: number) => {
+    let i = 0;
+    const slept: number[] = [];
+    const v = await confirmCleanup({
+      sweep: async () => sweeps[Math.min(i++, sweeps.length - 1)]!,
+      uncertainWrites: () => uncertain,
+      rechecks: 3,
+      waitMs: 7,
+      sleep: async (ms) => void slept.push(ms),
+    });
+    return { v, sweeps: i, slept };
+  };
+  it('没有不确定写:清扫后列举为空即确认,不复查', async () => {
+    const r = await run([{ found: 5, left: 0 }], 0);
+    expect(r.v).toEqual({ left: 0, lateFound: 0, rechecks: 0, status: 'confirmed' });
+    expect(r.sweeps).toBe(1);
+    expect(r.slept).toEqual([]);
+  });
+  it('有不确定写:首轮为空也要复查;复查里迟到的键照删;复查全空也只记 unconfirmed', async () => {
+    const r = await run(
+      [
+        { found: 5, left: 0 },
+        { found: 0, left: 0 },
+        { found: 1, left: 0 },
+        { found: 0, left: 0 },
+      ],
+      2,
+    );
+    expect(r.v).toEqual({ left: 0, lateFound: 1, rechecks: 3, status: 'unconfirmed' });
+    expect(r.sweeps).toBe(4);
+    expect(r.slept).toEqual([7, 7, 7]);
+    const quiet = await run([{ found: 0, left: 0 }], 1);
+    expect(quiet.v.status).toBe('unconfirmed');
+  });
+  it('首轮或复查里删不掉 -> left > 0(调用方据此失败)', async () => {
+    expect((await run([{ found: 2, left: 1 }], 0)).v).toMatchObject({ left: 1 });
+    expect(
+      (
+        await run(
+          [
+            { found: 0, left: 0 },
+            { found: 1, left: 1 },
+          ],
+          1,
+        )
+      ).v,
+    ).toMatchObject({
+      left: 1,
+      rechecks: 1,
+      status: 'unconfirmed',
+    });
+  });
+});
+
+describe('M-OREAL-DELETE-BODY-CAP:测试删除的应答体有上限', () => {
+  it('上限内原样;超限即报告并丢弃已收的部分,不交出截断的正文', () => {
+    const ok = cappedBody(4);
+    expect(ok.add(utf8('ab'))).toBe(true);
+    expect(ok.add(utf8('cd'))).toBe(true);
+    expect(sameBytes(ok.bytes(), utf8('abcd'))).toBe(true);
+    const over = cappedBody(4);
+    expect(over.add(utf8('abc'))).toBe(true);
+    expect(over.add(utf8('de'))).toBe(false);
+    expect(over.add(utf8('f'))).toBe(false);
+    expect(thrown(() => over.bytes())).toMatchObject({ code: 'E_INTERNAL' });
+  });
+});
+
+describe('逐字节比较(不经解码)', () => {
+  it('两个不同的非法 UTF-8 单字节解码后相同,但字节不同', async () => {
+    const a = new Uint8Array([0xff]);
+    const b = new Uint8Array([0xfe]);
+    expect(new TextDecoder().decode(a)).toBe(new TextDecoder().decode(b));
+    expect(sameBytes(a, b)).toBe(false);
+    expect(sameBytes(a, new Uint8Array([0xff]))).toBe(true);
+    expect(sameBytes(a, new Uint8Array([0xff, 0x00]))).toBe(false);
+    const mem = new MemObjects();
+    mem.set('a', a);
+    expect(await caught(resolveUnknownCreate(mem.store(), 'a', b))).not.toBe('resolved');
+    expect(await caught(resolveUnknownCreate(mem.store(), 'a', a))).toBe('resolved');
+  });
+});
+
+describe('M-PRIM-P4-OUTCOMES / M-PRIM-P4-REREAD:P4 每轮竞态的判定', () => {
+  const bytesOf = (i: number) => utf8(`writer-${i}`);
+  const facts = (...fs: string[]) => fs.map((fact) => ({ fact }) as never);
+  const verdict = (results: never[], landed: Uint8Array | null) => {
+    try {
+      return judgeRace(results, landed, bytesOf, 'round 0');
+    } catch {
+      return 'failed';
+    }
+  };
+  it('一个 applied、其余 precondition_failed / unknown、落盘是赢家的 -> 通过,返回 unknown 数', () => {
+    expect(
+      verdict(
+        facts('precondition_failed', 'applied', 'unknown', 'precondition_failed'),
+        bytesOf(1),
+      ),
+    ).toBe(1);
+  });
+  it('非赢家的结局不在封闭枚举内 -> 失败', () => {
+    expect(verdict(facts('applied', 'unexpected', 'unexpected'), bytesOf(0))).toBe('failed');
+    expect(verdict(facts('applied', 'precondition_failed', ''), bytesOf(0))).toBe('failed');
+  });
+  it('两个 applied -> 失败;有 applied 但落盘不是它的 -> 失败', () => {
+    expect(verdict(facts('applied', 'applied'), bytesOf(0))).toBe('failed');
+    expect(verdict(facts('applied', 'unknown'), bytesOf(1))).toBe('failed');
+    expect(verdict(facts('applied', 'unknown'), null)).toBe('failed');
+  });
+  it('零个 applied:落盘恰是某个 unknown 写者的 -> 通过;是 precondition_failed 写者的、不是任何写者的或不在 -> 失败', () => {
+    expect(verdict(facts('unknown', 'precondition_failed', 'unknown'), bytesOf(2))).toBe(2);
+    expect(verdict(facts('unknown', 'precondition_failed'), bytesOf(1))).toBe('failed');
+    expect(verdict(facts('unknown', 'precondition_failed'), utf8('base'))).toBe('failed');
+    expect(verdict(facts('unknown', 'unknown'), null)).toBe('failed');
+    expect(verdict(facts('precondition_failed', 'precondition_failed'), bytesOf(0))).toBe('failed');
+  });
+});
+
+describe('M-PRIM-DENY-REASON:被拒操作须核平台给的拒绝原因', () => {
+  const view = new MemObjects().store();
+  const authFail = () => Promise.reject(new KwError('E_BACKEND_IO', { reason: 'auth' }));
+  const viewsAnswering = (a: PlatformAnswer | undefined) => ({ takeAnswer: () => a });
+  it('原因相符 -> 通过;原因不符(签错当成无权)或没有应答 -> 失败', async () => {
+    expect(
+      await caught(denied(viewsAnswering(NO_PERMISSION), view, authFail, answerIs(NO_PERMISSION))),
+    ).toBe('resolved');
+    expect(
+      await caught(denied(viewsAnswering(BAD_SIGNATURE), view, authFail, answerIs(NO_PERMISSION))),
+    ).not.toBe('resolved');
+    expect(
+      await caught(denied(viewsAnswering(undefined), view, authFail, answerIs(NO_PERMISSION))),
+    ).not.toBe('resolved');
+  });
+  it('操作没被拒(已生效)-> 失败', async () => {
+    expect(
+      await caught(
+        denied(
+          viewsAnswering(NO_PERMISSION),
+          view,
+          () => Promise.resolve({ fact: 'applied' }),
+          answerIs(NO_PERMISSION),
+        ),
+      ),
+    ).not.toBe('resolved');
+  });
+});
+
+describe('M-PRIM-SANITIZE / M-PRIM-NO-SKIP:用例体的执行与完成记录', () => {
+  const planted = VALUES[V.publishValue] as string;
+  const ctxOf = (signal: AbortSignal): Ctx => ({
+    space: () => Promise.reject(new Error('no space')),
+    checked: () => undefined,
+    signal,
+  });
+  it('用例体意外抛错(含 cause 里的配置值)-> 上抛的是脱敏后的错误,不记完成', async () => {
+    const entry: LedgerEntry = { done: 0, checks: new Set() };
+    const raw = Object.assign(new KwError('E_BACKEND_IO', { reason: 'network' }), {
+      cause: new Error(planted),
+    });
+    const e = await caught(
+      runCase(() => Promise.reject(raw), ctxOf(new AbortController().signal), entry),
+    );
+    expect(e).not.toBe(raw);
+    expect(errorText(e).includes(planted)).toBe(false);
+    expect((e as Error).message).toBe('unexpected error: code=E_BACKEND_IO reason=network');
+    expect(entry.done).toBe(0);
+  });
+  it('正常跑完记一次;超时后才跑完的不记', async () => {
+    const entry: LedgerEntry = { done: 0, checks: new Set() };
+    await runCase(async () => undefined, ctxOf(new AbortController().signal), entry);
+    expect(entry.done).toBe(1);
+    const ac = new AbortController();
+    ac.abort(new Error('timed out'));
+    expect(await caught(runCase(async () => undefined, ctxOf(ac.signal), entry))).not.toBe(
+      'resolved',
+    );
+    expect(entry.done).toBe(1);
+  });
+  it('元测判定:某个适用 ID 没跑完(0 次)或跑了两次、检查点缺、多登记 -> 失败;齐全 -> 通过', () => {
+    const frozen = {
+      A: { applies: ['object-fake' as const], checks: ['x', 'y'] },
+      B: { applies: ['object-fake' as const], checks: ['z'] },
+    };
+    const ledgerOf = (a: number, b: number, aChecks = ['x', 'y']) =>
+      new Map<string, LedgerEntry>([
+        ['A', { done: a, checks: new Set(aChecks) }],
+        ['B', { done: b, checks: new Set(['z']) }],
+      ]);
+    const verdict = (f: () => void) => {
+      try {
+        f();
+        return 'passed';
+      } catch {
+        return 'failed';
+      }
+    };
+    expect(verdict(() => checkLedger(['A', 'B'], ledgerOf(1, 1), frozen))).toBe('passed');
+    expect(verdict(() => checkLedger(['A', 'B'], ledgerOf(1, 0), frozen))).toBe('failed');
+    expect(verdict(() => checkLedger(['A', 'B'], ledgerOf(2, 1), frozen))).toBe('failed');
+    expect(verdict(() => checkLedger(['A', 'B'], ledgerOf(1, 1, ['x']), frozen))).toBe('failed');
+    expect(verdict(() => checkLedger(['A'], ledgerOf(1, 1), frozen))).toBe('failed');
+    expect(verdict(() => checkLedger([], new Map(), frozen))).toBe('failed');
   });
 });

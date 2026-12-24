@@ -7,7 +7,7 @@
  * 不会带出错误里可能夹带的凭证值;凭证不回显另由 `no_echo` 检查点按布尔判定。
  */
 import { describe, expect, it } from 'vitest';
-import type { ObjectStore } from '../../src/object/port.js';
+import type { ObjectStore, ObjectWrite } from '../../src/object/port.js';
 import { probeConditionalWrite } from '../../src/object/publish-target.js';
 import { utf8 } from '../../src/util/hash.js';
 import {
@@ -17,7 +17,7 @@ import {
   P4_WRITERS,
   PRIM_FROZEN,
 } from './primitives.frozen.js';
-import type { PrimHarnessName } from './primitives.frozen.js';
+import type { PrimCase, PrimHarnessName } from './primitives.frozen.js';
 
 /** 平台应答的投影:状态码与白名单内的服务端错误码(认不出的记 `other`,无错误码 `-`,不带原文)。 */
 export type PlatformAnswer = { readonly status: number; readonly code: string };
@@ -43,6 +43,8 @@ export type RealViews = {
   pullAuth: ObjectStore;
   /** 只拉取成员凭证签名的删除请求(版本桶,命名空间内的键)。 */
   pullDelete(key: string): Promise<DeleteAnswer>;
+  /** 只拉取成员凭证签名的删除请求(授权桶,命名空间内的键)。 */
+  pullAuthDelete(key: string): Promise<DeleteAnswer>;
   /** 不得出现在任何错误文本里的值(凭证、账号标识、端点主机)。 */
   secrets: readonly string[];
   /** 取走经该视图最近一次收到的平台应答(取后清空);没有应答(传输失败 / 未发出)-> undefined。 */
@@ -64,6 +66,13 @@ export type PrimHarness = {
 
 // 保留 BOM:多出的 BOM 字节也算内容不同(缺省解码会把它吞掉)
 const text = (b: Uint8Array): string => new TextDecoder('utf-8', { ignoreBOM: true }).decode(b);
+
+/** 逐字节相等(不经解码:不同的非法 UTF-8 序列解码后都是替换字符)。 */
+export function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.byteLength !== b.byteLength) return false;
+  for (let i = 0; i < a.byteLength; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
 
 type Settled = { ok: boolean; code?: string; reason?: string; raw: unknown };
 function settledFields(e: unknown): { code?: string; reason?: string } {
@@ -118,8 +127,8 @@ const AUTH = { ok: false, code: 'E_BACKEND_IO', reason: 'auth' };
  * 拒绝原因(实测 12-24):角色无权 = 403 `AccessDenied`;签名值错 = 403 `SignatureDoesNotMatch`;两者在生产分类里都是
  * `auth`,但权限矩阵只认前者——签错的请求说明不了角色没有这项权限。
  */
-const NO_PERMISSION: PlatformAnswer = { status: 403, code: 'AccessDenied' };
-const BAD_SIGNATURE: PlatformAnswer = { status: 403, code: 'SignatureDoesNotMatch' };
+export const NO_PERMISSION: PlatformAnswer = { status: 403, code: 'AccessDenied' };
+export const BAD_SIGNATURE: PlatformAnswer = { status: 403, code: 'SignatureDoesNotMatch' };
 /** 不存在的(等长)访问标识:平台的具体拒绝码未经实测钉死,只认鉴权类拒绝;参数错误(400)不算。 */
 const UNKNOWN_ID_CODES: ReadonlySet<string> = new Set([
   'InvalidAccessKeyId',
@@ -127,8 +136,8 @@ const UNKNOWN_ID_CODES: ReadonlySet<string> = new Set([
   'Unauthorized',
   'SignatureDoesNotMatch',
 ]);
-type AnswerCheck = (a: PlatformAnswer | undefined) => void;
-const answerIs =
+export type AnswerCheck = (a: PlatformAnswer | undefined) => void;
+export const answerIs =
   (want: PlatformAnswer): AnswerCheck =>
   (a) =>
     expect(a, '平台应答').toEqual(want);
@@ -142,8 +151,8 @@ const unknownIdAnswer: AnswerCheck = (a) => {
  * 被拒的操作:必须是抛出的鉴权失败(不是「前置条件失败」结果值或「已生效」),且平台给的拒绝原因符合 `want`。
  * 逐个调用(`op` 是函数):不会有同时在途的另一个拒绝变成未处理。
  */
-async function denied(
-  r: RealViews,
+export async function denied(
+  r: Pick<RealViews, 'takeAnswer'>,
   view: ObjectStore,
   op: () => Promise<unknown>,
   want: AnswerCheck,
@@ -239,8 +248,75 @@ async function settledAll<T>(ps: ReadonlyArray<Promise<T>>): Promise<T[]> {
 
 const sorted = (xs: readonly string[]): string[] => [...xs].sort();
 
-type Ctx = { space(): Promise<Space>; checked(name: string): void; signal: AbortSignal };
-type Body = (c: Ctx) => Promise<void>;
+export type Ctx = { space(): Promise<Space>; checked(name: string): void; signal: AbortSignal };
+export type Body = (c: Ctx) => Promise<void>;
+/** 每个 ID 的完成记录。 */
+export type LedgerEntry = { done: number; checks: Set<string> };
+
+/**
+ * 跑一个用例体:意外错误脱敏后上抛(不记完成);超时后才跑完的不算完成;只有正常跑完才记一次完成。
+ */
+export async function runCase(body: Body, ctx: Ctx, entry: LedgerEntry): Promise<void> {
+  const { signal } = ctx;
+  try {
+    await body(ctx);
+  } catch (err) {
+    // MUTATION-ANCHOR: M-PRIM-SANITIZE
+    throw sanitizeUnexpected(err, signal.reason);
+  }
+  signal.throwIfAborted(); // 超时后才跑完的用例体不算完成
+  entry.done++; // 只在最后一个业务断言之后记
+}
+
+/** NO-SKIP 元测的判定:登记的 ID 集合等于适用集合,每个恰完成一次,检查点与冻结表一致。 */
+export function checkLedger(
+  applicable: readonly string[],
+  ledger: ReadonlyMap<string, LedgerEntry>,
+  frozen: Readonly<Record<string, PrimCase>> = PRIM_FROZEN,
+): void {
+  expect(applicable.length).toBeGreaterThan(0);
+  expect([...ledger.keys()].sort()).toEqual([...applicable].sort());
+  for (const id of applicable) {
+    const e = ledger.get(id)!;
+    // MUTATION-ANCHOR: M-PRIM-NO-SKIP
+    expect(e.done, id).toBe(1);
+    expect([...e.checks].sort(), id).toEqual([...(frozen[id]?.checks ?? [])].sort());
+  }
+}
+
+/**
+ * P4 一轮竞态的判定(§20.6;Q2 口径,12-24 定):每个写者的结局都在封闭枚举内(`applied` / `precondition_failed` /
+ * `unknown`),`applied` 至多一个。有一个时落盘字节须逐字节等于它的;一个都没有时按重读判定:对象须在,且落盘字节
+ * 恰等于某一个 `unknown` 写者的(写者内容两两不同,故「恰好一个写者的内容落盘」)。返回本轮 `unknown` 个数。
+ */
+export function judgeRace(
+  results: readonly ObjectWrite[],
+  landed: Uint8Array | null,
+  bytesOf: (writer: number) => Uint8Array,
+  label: string,
+): number {
+  const FACTS: ReadonlySet<string> = new Set(['applied', 'precondition_failed', 'unknown']);
+  // MUTATION-ANCHOR: M-PRIM-P4-OUTCOMES
+  expect(
+    results.map((r) => (FACTS.has(r.fact) ? r.fact : '<other>')).filter((f) => f === '<other>'),
+    `${label}: 结局须在封闭枚举内`,
+  ).toEqual([]);
+  const idx = (fact: string): number[] => results.flatMap((r, i) => (r.fact === fact ? [i] : []));
+  const winners = idx('applied');
+  const unknown = idx('unknown');
+  expect(winners.length, `${label}: applied 至多一个`).toBeLessThanOrEqual(1);
+  expect(landed !== null, `${label}: 竞态后对象须在`).toBe(true);
+  if (winners.length === 1) {
+    expect(sameBytes(landed!, bytesOf(winners[0]!)), `${label}: 落盘字节是赢家的`).toBe(true);
+  } else {
+    // MUTATION-ANCHOR: M-PRIM-P4-REREAD
+    expect(
+      unknown.filter((i) => sameBytes(landed!, bytesOf(i))).length,
+      `${label}: 无 applied 时落盘字节须恰是某个 unknown 写者的`,
+    ).toBe(1);
+  }
+  return unknown.length;
+}
 
 function realOf(s: Space): RealViews {
   expect(s.real, 'object-real 必须提供真平台视图').toBeDefined();
@@ -260,16 +336,15 @@ export async function resolveUnknownCreate(
     const got = await store.get(key);
     if (got !== null) {
       // MUTATION-ANCHOR: M-PRIM-PAGED-UNKNOWN
-      expect(text(got.bytes), key).toBe(text(bytes));
+      expect(sameBytes(got.bytes, bytes), `${key}: 重读字节逐字节相等`).toBe(true);
       return;
     }
     // 结局不论(applied / precondition_failed / unknown),下一轮重读为准
     await store.createIfAbsent(key, bytes);
   }
   const last = await store.get(key);
-  expect(last === null ? null : text(last.bytes), `${key}: unknown 后三次重读与重建仍无对象`).toBe(
-    text(bytes),
-  );
+  expect(last !== null, `${key}: unknown 后三次重读与重建仍无对象`).toBe(true);
+  expect(sameBytes(last!.bytes, bytes), `${key}: 重读字节逐字节相等`).toBe(true);
 }
 
 /** 对版本桶只读的角色:读与列举放行,条件写、条件替换与删除都拒,对象不变。 */
@@ -306,8 +381,17 @@ async function readOnlyVersionBucket(
   c.checked('no_echo');
 }
 
-/** 对授权桶无权的角色:读、列举、条件写都拒(鉴权失败),授权桶上什么也没写下(由查询端核对)。 */
-async function noAccessAuthBucket(c: Ctx, r: RealViews, view: ObjectStore): Promise<void> {
+/**
+ * 对授权桶无权的角色:读、列举、条件写都拒(鉴权失败),授权桶上什么也没写下(由查询端核对)。给了 `del` 时另核
+ * 条件替换与删除也拒(Q4,12-24 定):套件里没有能写授权桶的角色,替换只能对不存在的键带伪造标签发出——平台先判
+ * 权限,拒绝原因须是 403 `AccessDenied`,不是前置条件失败。
+ */
+async function noAccessAuthBucket(
+  c: Ctx,
+  r: RealViews,
+  view: ObjectStore,
+  del?: (key: string) => Promise<DeleteAnswer>,
+): Promise<void> {
   const errors: Settled[] = [];
   const deny = answerIs(NO_PERMISSION);
   errors.push(await denied(r, view, () => view.get('mx/k'), deny));
@@ -316,6 +400,14 @@ async function noAccessAuthBucket(c: Ctx, r: RealViews, view: ObjectStore): Prom
   c.checked('list_denied');
   errors.push(await denied(r, view, () => view.createIfAbsent('mx/k', utf8('evil')), deny));
   c.checked('create_denied');
+  if (del !== undefined) {
+    errors.push(
+      await denied(r, view, () => view.replaceIfMatch('mx/k', '"0"', utf8('evil')), deny),
+    );
+    c.checked('replace_denied');
+    expect(await del('mx/k')).toEqual(NO_PERMISSION);
+    c.checked('delete_denied');
+  }
   expect(await r.readerAuth.get('mx/k')).toBeNull();
   expect(await r.readerAuth.list('')).toEqual([]);
   c.checked('nothing_written');
@@ -327,7 +419,7 @@ export function describeObjectPrimitives(harness: PrimHarness): void {
   const applicable = Object.entries(PRIM_FROZEN)
     .filter(([, c]) => c.applies.includes(harness.name))
     .map(([id]) => id);
-  const ledger = new Map<string, { done: number; checks: Set<string> }>();
+  const ledger = new Map<string, LedgerEntry>();
   const bodies = new Map<string, Body>();
   const prim = (id: string, body: Body): void => {
     if (!applicable.includes(id)) return;
@@ -338,18 +430,11 @@ export function describeObjectPrimitives(harness: PrimHarness): void {
     expect(body, `${id} 没有登记用例体`).toBeDefined();
     const e = ledger.get(id) ?? { done: 0, checks: new Set<string>() };
     ledger.set(id, e);
-    try {
-      await body!({
-        space: () => harness.space(),
-        checked: (n) => void e.checks.add(n),
-        signal,
-      });
-    } catch (err) {
-      // MUTATION-ANCHOR: M-PRIM-SANITIZE
-      throw sanitizeUnexpected(err, signal.reason);
-    }
-    signal.throwIfAborted(); // 超时后才跑完的用例体不算完成
-    e.done++; // 只在最后一个业务断言之后记
+    await runCase(
+      body!,
+      { space: () => harness.space(), checked: (n) => void e.checks.add(n), signal },
+      e,
+    );
   };
 
   describe(`对象原语 P1–P5 与权限矩阵 [${harness.name}]`, { shuffle: false }, () => {
@@ -472,12 +557,14 @@ export function describeObjectPrimitives(harness: PrimHarness): void {
             store.createIfAbsent(key, utf8(`writer-${i}`)),
           ),
         );
-        const winners = results.flatMap((r, i) => (r.fact === 'applied' ? [i] : []));
-        expect(winners.length, `round ${round}`).toBe(1);
-        unknown += results.filter((r) => r.fact === 'unknown').length;
-        c.checked('create_one_winner');
         const got = await store.get(key);
-        expect(got === null ? null : text(got.bytes)).toBe(`writer-${winners[0]}`);
+        unknown += judgeRace(
+          results,
+          got === null ? null : got.bytes,
+          (i) => utf8(`writer-${i}`),
+          `round ${round}`,
+        );
+        c.checked('create_one_winner');
         c.checked('create_winner_bytes');
       }
       console.log(
@@ -498,12 +585,14 @@ export function describeObjectPrimitives(harness: PrimHarness): void {
             store.replaceIfMatch(key, base!.etag, utf8(`writer-${i}`)),
           ),
         );
-        const winners = results.flatMap((r, i) => (r.fact === 'applied' ? [i] : []));
-        expect(winners.length, `round ${round}`).toBe(1);
-        unknown += results.filter((r) => r.fact === 'unknown').length;
-        c.checked('replace_one_winner');
         const got = await store.get(key);
-        expect(got === null ? null : text(got.bytes)).toBe(`writer-${winners[0]}`);
+        unknown += judgeRace(
+          results,
+          got === null ? null : got.bytes,
+          (i) => utf8(`writer-${i}`),
+          `round ${round}`,
+        );
+        c.checked('replace_one_winner');
         c.checked('replace_winner_bytes');
       }
       console.log(
@@ -580,7 +669,7 @@ export function describeObjectPrimitives(harness: PrimHarness): void {
 
     prim('MX_PULL_AUTH_BUCKET', async (c) => {
       const r = realOf(await c.space());
-      await noAccessAuthBucket(c, r, r.pullAuth);
+      await noAccessAuthBucket(c, r, r.pullAuth, r.pullAuthDelete);
     });
 
     prim('MX_READER_AUTH_BUCKET', async (c) => {
@@ -608,14 +697,7 @@ export function describeObjectPrimitives(harness: PrimHarness): void {
     for (const id of applicable) it(id, { timeout }, ({ signal }) => run(id, signal));
 
     it('M-PRIM-NO-SKIP:每个适用 ID 恰完成一次,检查点齐全', () => {
-      expect(applicable.length).toBeGreaterThan(0);
-      expect([...ledger.keys()].sort()).toEqual([...applicable].sort());
-      for (const id of applicable) {
-        const e = ledger.get(id)!;
-        // MUTATION-ANCHOR: M-PRIM-NO-SKIP
-        expect(e.done, id).toBe(1);
-        expect([...e.checks].sort(), id).toEqual([...PRIM_FROZEN[id]!.checks].sort());
-      }
+      checkLedger(applicable, ledger);
     });
   });
 }

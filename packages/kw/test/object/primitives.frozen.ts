@@ -100,9 +100,17 @@ export const PRIM_FROZEN: Readonly<Record<string, PrimCase>> = {
       'no_echo',
     ],
   },
-  /** 只拉取成员:授权桶无权(读、列举、写都拒)。 */
+  /** 只拉取成员:授权桶无权(读、列举、条件写、条件替换、删除都拒;Q4,12-24 定)。 */
   MX_PULL_AUTH_BUCKET: {
     applies: REAL,
-    checks: ['get_denied', 'list_denied', 'create_denied', 'nothing_written', 'no_echo'],
+    checks: [
+      'get_denied',
+      'list_denied',
+      'create_denied',
+      'replace_denied',
+      'delete_denied',
+      'nothing_written',
+      'no_echo',
+    ],
   },
 };

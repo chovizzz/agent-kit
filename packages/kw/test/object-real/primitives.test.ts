@@ -3,21 +3,23 @@
  * `test/object/primitives.ts`)。只在 `vitest.object-real.config.ts` 里跑(缺省配置的离线桩会挡住真网络)。
  *
  * 开关与凭证见 `env.ts`:未开启 -> 整套跳过、零请求;开启而变量缺一 -> 本文件加载即失败。
- * 只用两个测试桶,键全部在本次运行的命名空间下;结束时删掉本次写下的全部对象并复核为空,另清理 24 小时前崩溃留下的
- * 旧命名空间(只在 `itest/` 下)。只写合成内容。
+ * 只用两个测试桶,键全部在本次运行的命名空间下;结束时删掉本次写下的全部对象并复核为空;有结局不确定的写时再有界
+ * 复查,仍不能证明删净的命名空间记一行 `PRIM-CLEANUP unconfirmed`,由后续运行清理 24 小时前的旧命名空间兜底
+ * (只在 `itest/` 下)。只写合成内容。
  */
 import { randomBytes } from 'node:crypto';
 import { afterAll, beforeAll, describe, it } from 'vitest';
 import { describeObjectPrimitives, pool } from '../object/primitives.js';
 import {
   absentIdLike,
+  confirmCleanup,
   inflightTracker,
   prefixedStore,
   readObjectRealEnv,
   runNamespace,
   staleNamespaces,
 } from './env.js';
-import type { HttpAnswer, ObjectRealOn } from './env.js';
+import type { HttpAnswer, ObjectRealOn, SweepResult } from './env.js';
 import type { ObjectStore } from '../../src/object/port.js';
 import { realWorld } from './world.js';
 import type { RealWorld } from './world.js';
@@ -25,6 +27,9 @@ import type { RealWorld } from './world.js';
 const env = readObjectRealEnv(process.env);
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+/** 有不确定写时的复查轮数与间隔。 */
+const CLEANUP_RECHECKS = 3;
+const CLEANUP_WAIT_MS = 10_000;
 
 /**
  * 清理用的删除(幂等:已删回 404 也算完成),传输失败或 5xx 再试,至多 3 次。实测(12-24)千次级删除里偶发一次传输
@@ -46,13 +51,18 @@ async function removeRetrying(
   }
 }
 
-/** 删掉两桶里 `prefix` 下的全部键;返回删不掉的个数(授权桶上本不该有任何键,有就说明越权写已发生)。 */
-async function sweep(w: RealWorld, cfg: ObjectRealOn, prefix: string): Promise<number> {
+/**
+ * 删掉两桶里 `prefix` 下的全部键;返回列到的键数与删后仍在(含删不掉)的键数(授权桶上本不该有任何键,有就说明
+ * 越权写已发生)。
+ */
+async function sweep(w: RealWorld, cfg: ObjectRealOn, prefix: string): Promise<SweepResult> {
   let failed = 0;
+  let found = 0;
   for (const bucket of [cfg.bucket, cfg.authBucket]) {
     // 授权桶用查询端凭证列举(发布者无权读它)
     const lister = w.storeOf(bucket, bucket === cfg.bucket ? cfg.publish : cfg.read);
     const keys = await lister.list(prefix);
+    found += keys.length;
     await pool(
       16,
       keys.map((k) => async () => {
@@ -67,7 +77,7 @@ async function sweep(w: RealWorld, cfg: ObjectRealOn, prefix: string): Promise<n
     );
     failed += (await lister.list(prefix)).length;
   }
-  return failed;
+  return { found, left: failed };
 }
 
 if (env.kind === 'off') {
@@ -92,7 +102,7 @@ if (env.kind === 'off') {
       DAY_MS,
     );
     let failed = 0;
-    for (const p of old) failed += await sweep(w, cfg, p);
+    for (const p of old) failed += (await sweep(w, cfg, p)).left;
     if (failed > 0) throw new Error(`object-real: stale cleanup left ${failed} keys`);
   }, 600_000);
 
@@ -101,8 +111,18 @@ if (env.kind === 'off') {
     inflight.close();
     await inflight.drain();
     for (const l of w.sendLines()) console.log(`PRIM-SEND ${l}`);
-    const left = await sweep(w, cfg, ns);
-    if (left > 0) throw new Error(`object-real: cleanup left ${left} keys`);
+    // 本地收敛不等于服务端收敛:有结局不确定的写时有界复查,仍不能证明删净就记下命名空间
+    const v = await confirmCleanup({
+      sweep: () => sweep(w, cfg, ns),
+      uncertainWrites: () => w.uncertainWrites(),
+      rechecks: CLEANUP_RECHECKS,
+      waitMs: CLEANUP_WAIT_MS,
+      sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+    });
+    console.log(
+      `PRIM-CLEANUP ${v.status} ns=${ns} uncertain_writes=${w.uncertainWrites()} rechecks=${v.rechecks} late_found=${v.lateFound} left=${v.left}`,
+    );
+    if (v.left > 0) throw new Error(`object-real: cleanup left ${v.left} keys`);
   }, 600_000);
 
   describeObjectPrimitives({
@@ -142,6 +162,8 @@ if (env.kind === 'off') {
             inflight.track(() => w.remove(cfg.bucket, cfg.read, `${sp}${key}`)),
           pullVersions: on(cfg.bucket, cfg.pull),
           pullAuth: on(cfg.authBucket, cfg.pull),
+          pullAuthDelete: (key) =>
+            inflight.track(() => w.remove(cfg.authBucket, cfg.pull, `${sp}${key}`)),
           pullDelete: (key) => inflight.track(() => w.remove(cfg.bucket, cfg.pull, `${sp}${key}`)),
           secrets: cfg.secrets,
           takeAnswer: (view) => answers.get(view)?.take(),

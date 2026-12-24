@@ -3,7 +3,12 @@
  * 注入假的 `request`,不出进程(真端点上的往返见 `test/object-real/`)。
  */
 import { EventEmitter } from 'node:events';
-import { describe, expect, it } from 'vitest';
+import { rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { Worker } from 'node:worker_threads';
+import { afterAll, describe, expect, it } from 'vitest';
+import { tmpRoot, transpileClosure } from '../helpers/real-process.js';
 import {
   HttpSendError,
   createHttpsSend,
@@ -26,6 +31,21 @@ async function caught(p: Promise<unknown>): Promise<unknown> {
   return 'resolved';
 }
 const HOST = 'store.example.invalid';
+/** 拒绝路径用的短时限:守卫失效、请求真的发出时,在用例时限之内以断言失败收场(而不是挂到用例超时)。 */
+const SHORT = { timeoutMs: 50, maxResponseBytes: 1024 };
+
+/** `p` 在 `ms` 内的结局;到时仍未收敛 -> 字符串 `still-pending`(断言按值比,失败而不是挂住)。 */
+async function within<T>(p: Promise<T>, ms: number): Promise<T | 'still-pending'> {
+  let t: ReturnType<typeof setTimeout> | undefined;
+  const bound = new Promise<'still-pending'>((r) => {
+    t = setTimeout(() => r('still-pending'), ms);
+  });
+  try {
+    return await Promise.race([p, bound]);
+  } finally {
+    clearTimeout(t);
+  }
+}
 
 class FakeReq extends EventEmitter implements OutgoingLike {
   body: Buffer | null = null;
@@ -92,7 +112,7 @@ function finish(res: FakeRes, chunks: string[]): void {
 describe('连接前的拒绝:零请求,抛 KwError(s3.ts 原样上抛,不当成可能已发出)', () => {
   it('M-OBJ-HTTPS-ONLY:非 https、带路径 / 斜杠 / 用户信息 / 查询串的 origin 一律拒', async () => {
     const f = fake();
-    const send = createHttpsSend(undefined, { request: f.request });
+    const send = createHttpsSend(SHORT, { request: f.request });
     for (const origin of [
       ['http', '//store.example.invalid'].join(':'),
       `${ORIGIN}/`,
@@ -119,7 +139,7 @@ describe('连接前的拒绝:零请求,抛 KwError(s3.ts 原样上抛,不当成�
 
   it('M-OBJ-HTTPS-HOST:host 头缺失或不等于 origin 的主机即拒;非法方法 / 路径 / 头也拒', async () => {
     const f = fake();
-    const send = createHttpsSend(undefined, { request: f.request });
+    const send = createHttpsSend(SHORT, { request: f.request });
     for (const r of [
       req({ headers: { 'x-amz-date': '1' } }),
       req({ headers: { host: 'other.example.invalid' } }),
@@ -151,6 +171,45 @@ describe('连接前的拒绝:零请求,抛 KwError(s3.ts 原样上抛,不当成�
     });
     expect(f.calls).toEqual([]);
     expect(netDebugEnabled()).toBe(false);
+  });
+
+  describe('M-OBJ-HTTPS-NO-NET-DEBUG(真实开启态):NODE_DEBUG 在启动前设好的独立线程里,缺省构造路径拒', () => {
+    // NODE_DEBUG 只在启动时读:本进程里改环境变量不生效。另起一个带自己环境的工作线程(不开网络、不带凭证),
+    // 在里面加载转译后的发送端,用真实的 netDebugEnabled 与缺省构造路径。
+    const dir = tmpRoot('kwhttpsdbg-');
+    afterAll(() => rmSync(dir, { recursive: true, force: true }));
+    const mod = pathToFileURL(
+      join(transpileClosure(dir, 'object/https-send.ts'), 'object', 'https-send.js'),
+    ).href;
+    const probe = (nodeDebug: string): Promise<{ enabled: unknown; threw: unknown }> =>
+      new Promise((resolve, reject) => {
+        const w = new Worker(
+          [
+            "const { parentPort, workerData } = require('node:worker_threads');",
+            'import(workerData.mod).then((m) => {',
+            "  let threw = 'none';",
+            '  try { m.createHttpsSend(); } catch (e) {',
+            "    threw = String(e && e.code) + ':' + String(e && e.detail && e.detail.reason);",
+            '  }',
+            '  parentPort.postMessage({ enabled: m.netDebugEnabled(), threw });',
+            "}, () => parentPort.postMessage({ enabled: 'load_failed', threw: 'load_failed' }));",
+          ].join('\n'),
+          { eval: true, env: { NODE_DEBUG: nodeDebug }, workerData: { mod }, stderr: true },
+        );
+        w.once('message', (m: { enabled: unknown; threw: unknown }) => {
+          resolve(m);
+          void w.terminate();
+        });
+        w.once('error', () => reject(new Error('worker failed')));
+      });
+    it('网络模块(含通配、大小写)开启 -> 实际启用,构造抛 E_CONFIG net_debug', async () => {
+      for (const d of ['http', 'HTTPS', 'fs,tls', '*'])
+        expect(await probe(d), d).toEqual({ enabled: true, threw: 'E_CONFIG:net_debug' });
+    });
+    it('无关模块 -> 未启用,构造成功', async () => {
+      for (const d of ['', 'fs'])
+        expect(await probe(d), d).toEqual({ enabled: false, threw: 'none' });
+    });
   });
 
   it('选项非法:构造即拒', () => {
@@ -214,7 +273,7 @@ describe('收发', () => {
     const send = createHttpsSend({ timeoutMs: 30, maxResponseBytes: 100 }, { request: f.request });
     const silent = send(req());
     const c1 = await nth(f.calls, 1);
-    expect(await caught(silent)).toBeInstanceOf(HttpTimeout);
+    expect(await within(caught(silent), 2000)).toBeInstanceOf(HttpTimeout);
     expect(c1.req.destroyed).toBe(true);
 
     const slow = send(req());
@@ -222,7 +281,7 @@ describe('收发', () => {
     const res = new FakeRes(200, {});
     c2.respond(res);
     res.emit('data', Buffer.from('partial'));
-    expect(await caught(slow)).toBeInstanceOf(HttpTimeout);
+    expect(await within(caught(slow), 2000)).toBeInstanceOf(HttpTimeout);
     expect(res.destroyed).toBe(true);
   });
 
@@ -270,6 +329,20 @@ describe('收发', () => {
     res.emit('data', Buffer.from('x'));
     res.emit('close');
     expect(await caught(cut)).toMatchObject({ kind: 'network' });
+
+    // 应答流出错(应答头已到):同样只抛固定消息的网络错误,不转述原错误
+    const broken = send(req());
+    const c3 = await nth(f.calls, 3);
+    const r3 = new FakeRes(200, {});
+    c3.respond(r3);
+    const raw = new Error(`socket hang up ${host}`);
+    r3.emit('error', raw);
+    const e3 = await caught(broken);
+    expect(e3).not.toBe(raw);
+    expect(e3).toBeInstanceOf(HttpSendError);
+    expect(e3).toMatchObject({ kind: 'network', message: 'HTTP_SEND_NETWORK' });
+    expect(`${String(e3)} ${(e3 as Error).stack ?? ''} ${JSON.stringify(e3)}`).not.toContain(host);
+    expect(r3.destroyed).toBe(true);
   });
 
   it('request 同步抛错 -> 网络错误(固定消息)', async () => {
@@ -310,11 +383,11 @@ describe('与 s3.ts 组合', () => {
   it('超时:读 E_BACKEND_IO{timeout},写 unknown', async () => {
     const f = fake();
     const s = store(f.request, ORIGIN, 20);
-    expect(await caught(s.get('k'))).toMatchObject({
+    expect(await within(caught(s.get('k')), 2000)).toMatchObject({
       code: 'E_BACKEND_IO',
       detail: { reason: 'timeout' },
     });
-    expect(await s.createIfAbsent('k', utf8('x'))).toEqual({ fact: 'unknown' });
+    expect(await within(s.createIfAbsent('k', utf8('x')), 2000)).toEqual({ fact: 'unknown' });
     expect(f.calls).toHaveLength(2);
     expect(f.calls[1]!.opts.headers).toMatchObject({ 'if-none-match': '*', host: HOST });
   });

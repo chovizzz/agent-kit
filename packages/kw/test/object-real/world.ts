@@ -17,12 +17,14 @@ import { createS3ObjectStore } from '../../src/object/s3.js';
 import type { HttpSend } from '../../src/object/s3.js';
 import { amzDateOf, authorizationHeader, uriEncode } from '../../src/object/sigv4.js';
 import { sha256Hex } from '../../src/util/hash.js';
-import { bucketOfPath, guardSend, s3ErrorCode, sendTally, signerOf } from './env.js';
+import { bucketOfPath, cappedBody, guardSend, s3ErrorCode, sendTally, signerOf } from './env.js';
 import type { HttpAnswer } from './env.js';
 import type { DeleteAnswer } from '../object/primitives.js';
 import type { ObjectRealOn, Pair } from './env.js';
 
 const clock = { now: () => new Date() };
+/** 测试删除的应答体上限(删除的应答至多一段短的错误 XML)。 */
+const DELETE_BODY_CAP = 65_536;
 
 export type RealWorld = {
   /** 生产装配路径(`cloudflareBinding`)得到的版本桶原语,发布者凭证。 */
@@ -36,10 +38,15 @@ export type RealWorld = {
     pair: Pair,
     opts?: { tight?: boolean; onAnswer?: (a: HttpAnswer) => void },
   ): ObjectStore;
-  /** 签名删除一个键;返回状态码与白名单错误码。只许两个测试桶。整请求 30 秒时限。 */
+  /**
+   * 签名删除一个键;返回状态码与白名单错误码。只许两个测试桶。整请求 30 秒时限;应答体超 64 KiB 即中止并报固定错误
+   * (不解析截断的正文)。
+   */
   remove(bucket: string, pair: Pair, key: string): Promise<DeleteAnswer>;
   /** 发送结局计数(`PRIM-SEND` 行;只有封闭枚举与固定角色标签)。 */
   sendLines(): string[];
+  /** 结局不确定的写的个数(见 `sendTally`)。 */
+  uncertainWrites(): number;
 };
 
 /** 当前用例 ID(用例全名的最后一段;钩子里为 `hook`)。 */
@@ -93,6 +100,7 @@ export function realWorld(cfg: ObjectRealOn): RealWorld {
       );
     },
     sendLines: () => tally.lines(),
+    uncertainWrites: () => tally.uncertainWrites(),
     remove(bucket, pair, key) {
       const path = `/${bucket}/${uriEncode(key, true)}`;
       if (!buckets.includes(bucket) || bucketOfPath(path) !== bucket || key === '')
@@ -143,17 +151,18 @@ export function realWorld(cfg: ObjectRealOn): RealWorld {
             },
             (m) => {
               res = m;
-              const parts: Buffer[] = [];
-              let total = 0;
+              const body = cappedBody(DELETE_BODY_CAP);
+              const declared = Number(m.headers['content-length']);
+              if (Number.isFinite(declared) && declared > DELETE_BODY_CAP)
+                return fail('OBJECT_REAL_DELETE_BODY_TOO_LARGE');
               m.on('data', (c: Buffer) => {
-                total += c.length;
-                if (total <= 65_536) parts.push(c);
+                if (!body.add(c)) fail('OBJECT_REAL_DELETE_BODY_TOO_LARGE');
               });
               m.on('end', () =>
                 end(() =>
                   resolve({
                     status: m.statusCode ?? 0,
-                    code: s3ErrorCode(new Uint8Array(Buffer.concat(parts))),
+                    code: s3ErrorCode(body.bytes()),
                   }),
                 ),
               );

@@ -3,6 +3,8 @@
  *
  * - 开关 `KW_OBJ_REAL` 未设或为空 -> `off`:整套跳过,零请求,不产生任何「通过」。值不是 `1` -> 加载即抛。
  * - 开关为 `1` 时下列变量全部必填,任一缺或空 -> 加载即抛(fail-closed,不当 skip);消息只列变量**名**。
+ * - 凭证值须合平台形状(访问标识 32 位、签名值 64 位小写十六进制),带空白或形状不对 -> 加载即抛,在任何装配与清理
+ *   之前;不修剪、不纠正。
  * - 只碰两个测试桶:版本桶名须以 `kw-itest` 起头、不以 `-auth` 结尾;授权桶 = 版本桶加 `-auth`。发送端外再包一层闸,
  *   请求的 origin 不是配置的端点、或路径首段不是这两个桶(含列举全部桶的根路径)-> 零发送即拒。
  * - 键全部落在本次运行的命名空间 `itest/<UTC 时间>-<随机>/` 下(带前缀的桶视图);跑完删自己写的对象。
@@ -69,6 +71,7 @@ export class ObjectRealConfigError extends Error {
       | 'endpoint_account'
       | 'bucket_not_test'
       | 'same_pair'
+      | 'credential_shape'
       | 'debug_env',
     readonly names: readonly string[],
   ) {
@@ -81,6 +84,17 @@ const BUCKET_SHAPE = /^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/;
 const TEST_BUCKET = /^kw-itest(?:-[a-z0-9]+)*$/;
 /** 账号标识(32 位小写十六进制)与它的 S3 接口主机:端点只认这一种形状,且须属于配置的账号。 */
 const ACCOUNT = /^[0-9a-f]{32}$/;
+/** R2 的 S3 凭证:访问标识 = 令牌标识(32 位小写十六进制),签名值 = 令牌值的 SHA-256(64 位小写十六进制)。 */
+const ACCESS_ID = /^[0-9a-f]{32}$/;
+const ACCESS_VALUE = /^[0-9a-f]{64}$/;
+const CREDENTIAL_SHAPES: ReadonlyArray<readonly [string, RegExp]> = [
+  [OBJ_REAL_VARS.publishId, ACCESS_ID],
+  [OBJ_REAL_VARS.publishValue, ACCESS_VALUE],
+  [OBJ_REAL_VARS.readId, ACCESS_ID],
+  [OBJ_REAL_VARS.readValue, ACCESS_VALUE],
+  [OBJ_REAL_VARS.pullId, ACCESS_ID],
+  [OBJ_REAL_VARS.pullValue, ACCESS_VALUE],
+];
 export const R2_HOST_SUFFIX = '.r2.cloudflarestorage.com';
 /**
  * `NODE_DEBUG` 是否启用了网络模块的调试日志(会把请求选项、含签名头,直接打到 stderr)。按 Node 的口径:逗号分隔、
@@ -111,6 +125,10 @@ export function readObjectRealEnv(
   const missing = REQUIRED.filter((n) => (env[n] ?? '') === '');
   if (missing.length > 0) throw new ObjectRealConfigError('missing', missing);
   const get = (n: string): string => env[n] as string;
+  // 空白、换行或形状不对的凭证在任何请求之前拒(只列变量名);不修剪后继续用
+  // MUTATION-ANCHOR: M-OREAL-CRED-SHAPE
+  const badShape = CREDENTIAL_SHAPES.filter(([n, re]) => !re.test(get(n))).map(([n]) => n);
+  if (badShape.length > 0) throw new ObjectRealConfigError('credential_shape', badShape);
   const origin = get(V.endpoint);
   if (parseHttpsOrigin(origin) === null)
     throw new ObjectRealConfigError('endpoint_shape', [V.endpoint]);
@@ -260,6 +278,7 @@ export function prefixedStore(s: ObjectStore, ns: string): ObjectStore {
 /**
  * 在途请求登记:包住的原语每次调用都登记,`drain()` 等到全部收敛。清理在它之后开始,用例超时后仍在途的写不会与
  * 清理交错(超时只停止派发,已发出的请求由发送端自己的时限收敛)。
+ * `drain()` 只是**本地**收敛:本地超时或断连的写,服务端仍可能稍后落盘;清理是否确认见 `confirmCleanup`。
  */
 export function inflightTracker(): {
   wrap(s: ObjectStore): ObjectStore;
@@ -345,22 +364,108 @@ export function sendTally(currentCase: () => string): {
   /** `onAnswer`:每个 HTTP 应答的状态码与白名单错误码(供真平台用例断言拒绝原因)。 */
   wrap(send: HttpSend, label: string, onAnswer?: (a: HttpAnswer) => void): HttpSend;
   lines(): string[];
+  /**
+   * 结局不确定的写(PUT 抛错,或应答 5xx)个数:服务端可能已经或稍后落盘,清理不能凭一次空列表算删净。
+   * 偏保守:零发送即拒的写也计入(多复查几轮,不会漏)。
+   */
+  uncertainWrites(): number;
 } {
   const counts = new Map<string, number>();
+  let uncertain = 0;
   const add = (k: string): void => void counts.set(k, (counts.get(k) ?? 0) + 1);
   return {
     wrap: (send, label, onAnswer) => async (req) => {
       const k = `${currentCase()} ${label} ${req.method}`;
+      const write = req.method === 'PUT';
       try {
         const res = await send(req);
+        // MUTATION-ANCHOR: M-OREAL-UNCERTAIN-WRITE
+        if (write && res.status >= 500) uncertain++;
         onAnswer?.({ status: res.status, code: s3ErrorCode(res.body) });
         add(`${k} ${sendOutcome({ status: res.status, body: res.body })}`);
         return res;
       } catch (error) {
+        if (write) uncertain++;
         add(`${k} ${sendOutcome({ error })}`);
         throw error;
       }
     },
     lines: () => [...counts].sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, n]) => `${k} x${n}`),
+    uncertainWrites: () => uncertain,
+  };
+}
+
+/** 一轮清扫:列到的键数与清扫后仍在(含删不掉)的键数。 */
+export type SweepResult = { readonly found: number; readonly left: number };
+export type CleanupVerdict = {
+  /** 最后一轮清扫后仍在的键数(> 0 即清理失败)。 */
+  readonly left: number;
+  /** 首轮之后的复查里新出现(并已删)的键数:迟到落盘的不确定写。 */
+  readonly lateFound: number;
+  readonly rechecks: number;
+  /** `confirmed`:没有不确定写,且清扫后列举为空。`unconfirmed`:有不确定写,本次无法证明删净,靠后续运行的旧命名空间清理兜底。 */
+  readonly status: 'confirmed' | 'unconfirmed';
+};
+
+/**
+ * 清理确认:先清扫一轮;有不确定写时,不把一次空列表当删净,按 `waitMs` 间隔再复查(清扫)`rechecks` 轮,
+ * 复查里新出现的键照删;复查全空也只记 `unconfirmed`(服务端可能更晚才落盘),由调用方记下命名空间。
+ * `uncertainWrites` 在首轮清扫之后读(调用方已封口并等本地收敛,计数不再变)。
+ */
+export async function confirmCleanup(o: {
+  sweep(): Promise<SweepResult>;
+  uncertainWrites(): number;
+  rechecks: number;
+  waitMs: number;
+  sleep(ms: number): Promise<void>;
+}): Promise<CleanupVerdict> {
+  const first = await o.sweep();
+  if (first.left > 0) return { left: first.left, lateFound: 0, rechecks: 0, status: 'unconfirmed' };
+  // MUTATION-ANCHOR: M-OREAL-CLEANUP-RECHECK
+  if (o.uncertainWrites() === 0) return { left: 0, lateFound: 0, rechecks: 0, status: 'confirmed' };
+  let late = 0;
+  for (let i = 1; i <= o.rechecks; i++) {
+    await o.sleep(o.waitMs);
+    const r = await o.sweep();
+    late += r.found;
+    if (r.left > 0) return { left: r.left, lateFound: late, rechecks: i, status: 'unconfirmed' };
+  }
+  return { left: 0, lateFound: late, rechecks: o.rechecks, status: 'unconfirmed' };
+}
+
+/**
+ * 有上限的应答体收集(测试删除用):累计超过 `limit` 即返回 false 且不再收,调用方中止请求并报固定错误;
+ * 不把截断的正文当完整应答解析。
+ */
+export function cappedBody(limit: number): {
+  add(chunk: Uint8Array): boolean;
+  bytes(): Uint8Array;
+} {
+  const parts: Uint8Array[] = [];
+  let total = 0;
+  let over = false;
+  return {
+    add(chunk) {
+      if (over) return false;
+      total += chunk.byteLength;
+      // MUTATION-ANCHOR: M-OREAL-DELETE-BODY-CAP
+      if (total > limit) {
+        over = true;
+        parts.length = 0;
+        return false;
+      }
+      parts.push(chunk);
+      return true;
+    },
+    bytes() {
+      if (over) throw guardError();
+      const out = new Uint8Array(total);
+      let at = 0;
+      for (const p of parts) {
+        out.set(p, at);
+        at += p.byteLength;
+      }
+      return out;
+    },
   };
 }
