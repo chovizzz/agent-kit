@@ -22,6 +22,12 @@ export declare function buildMaterial(input: {
   version: string;
   commit: string;
 }): Map<string, Buffer>;
+export declare function publishedProblems(
+  tgz: Uint8Array,
+  version: string,
+  registry: Pick<HubRegistry, 'publishedIntegrity'>,
+): string[];
+export declare function tagCommitFromLsRemote(text: string, version: string): string | null;
 export declare function checkMaterial(input: {
   files: ReadonlyMap<string, Uint8Array>;
   tgz: Uint8Array;

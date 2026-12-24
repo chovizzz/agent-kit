@@ -15,6 +15,7 @@ import {
   materialDir,
   parseSkillFrontmatter,
   skillNameCollisions,
+  tagCommitFromLsRemote,
 } from '../../scripts/lib/hub-material.mjs';
 import type { HubRegistry } from '../../scripts/lib/hub-material.mjs';
 import { parseScanRules, sha256Hex } from '../../scripts/lib/pack-gate.mjs';
@@ -146,6 +147,22 @@ describe('M-DIST-HUB-SKILL-DIGEST:材料与已发布 tgz 同源', () => {
     const files = buildMaterial({ tgz: other, version: VERSION, commit: COMMIT });
     expect(check(files, { tgz: other })).toEqual(['version:tgz_not_published']);
   });
+  it('负例:摘要不符的 tgz 不解包(连不是 gzip 的字节也只停在摘要门),命令不写任何文件', () => {
+    const garbage = Buffer.from('not a tgz');
+    expect(check(material(), { tgz: garbage })).toEqual(['version:tgz_not_published']);
+  });
+  it('负例:材料里的提交与正式 tag 不符', () => {
+    const registry: HubRegistry = { ...registryFor(TGZ), tagCommit: () => 'f'.repeat(40) };
+    expect(check(material(), { registry })).toEqual(['content:SOURCE.md']);
+  });
+  it('tag 提交取自远端列表:附注 tag 取解引用行,缺失为 null', () => {
+    const ref = `refs/tags/kw-v${VERSION}`;
+    const [a, b] = ['a'.repeat(40), 'b'.repeat(40)];
+    expect(tagCommitFromLsRemote(`${a}\t${ref}\n${b}\t${ref}^{}\n`, VERSION)).toBe(b);
+    expect(tagCommitFromLsRemote(`${a}\t${ref}\n`, VERSION)).toBe(a);
+    expect(tagCommitFromLsRemote(`${a}\t${ref}0\n`, VERSION)).toBeNull();
+    expect(tagCommitFromLsRemote('', VERSION)).toBeNull();
+  });
   it('负例:版本查询出错按拒绝处理', () => {
     const registry: HubRegistry = {
       ...registryFor(TGZ),
@@ -228,6 +245,7 @@ describe('命令外壳', () => {
   const run = (
     argv: string[],
     registry: HubRegistry = registryFor(TGZ),
+    tgz: Buffer = TGZ,
   ): { code: number; written: Map<string, Uint8Array>; err: string[]; out: string[] } => {
     const written = new Map<string, Uint8Array>();
     const err: string[] = [];
@@ -235,7 +253,7 @@ describe('命令外壳', () => {
     const code = runHubMaterial(argv, {
       rulesPath: RULES_PATH,
       readFile: (p) =>
-        p === 'kw.tgz' ? TGZ : p === RULES_PATH ? readFileSync(p) : written.get(p)!,
+        p === 'kw.tgz' ? tgz : p === RULES_PATH ? readFileSync(p) : written.get(p)!,
       listDir: (p) => {
         const names = [...written.keys()].filter((k) => k.startsWith(`${p}/`));
         return names.length === 0
@@ -266,6 +284,12 @@ describe('命令外壳', () => {
     expect(r.written.size).toBe(0);
     expect(r.err).toContain('  version:unpublished');
     expect(r.out).toEqual([]);
+  });
+  it('负例:摘要不符的字节在解包前就拒,一个字节都不写', () => {
+    const r = run(argv, registryFor(TGZ), Buffer.from('not a tgz'));
+    expect(r.code).toBe(1);
+    expect(r.written.size).toBe(0);
+    expect(r.err).toEqual(['hub-material: FAIL', '  version:tgz_not_published']);
   });
   it('负例:--check 对空目录判红;参数不全退出码 2', () => {
     expect(run([...argv, '--check']).err).toContain('  out:missing');

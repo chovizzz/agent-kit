@@ -183,6 +183,43 @@ function parsed(bytes) {
 }
 
 /**
+ * 版本已发布、且手上的 tgz 就是 registry 上那份字节。**通过之前不解包**(调用方按返回值决定要不要往下读 tgz)。
+ * 返回问题串;空 = 通过。查询端口抛错按拒绝处理。
+ * @param {Uint8Array} tgz @param {string} version
+ * @param {{ publishedIntegrity: (version: string) => string | null }} registry
+ */
+export function publishedProblems(tgz, version, registry) {
+  let published;
+  try {
+    published = registry.publishedIntegrity(version);
+  } catch {
+    return ['registry:error'];
+  }
+  // MUTATION-ANCHOR: M-DIST-HUB-SKILL-DIGEST(不核版本已发布 -> 指向未发布版本的材料通过)
+  if (published === null) return ['version:unpublished'];
+  // MUTATION-ANCHOR: M-DIST-HUB-SKILL-DIGEST(不核 tgz 即发布的字节 -> 本地另打的包冒充已发布版本)
+  if (published !== `sha512-${digest('sha512', tgz, 'base64')}`)
+    return ['version:tgz_not_published'];
+  return [];
+}
+
+/**
+ * git `ls-remote` 输出里该 tag 指向的提交:附注 tag 取解引用行(`^{}`),轻量 tag 取本行;查不到或形状不合 = null。
+ * @param {string} text @param {string} version
+ */
+export function tagCommitFromLsRemote(text, version) {
+  const ref = `refs/tags/${KW_TAG_PREFIX}${version}`;
+  const refs = new Map(
+    text.split('\n').map((line) => {
+      const [sha, name] = line.split('\t');
+      return [name, sha];
+    }),
+  );
+  const sha = refs.get(`${ref}^{}`) ?? refs.get(ref);
+  return sha !== undefined && /^[0-9a-f]{40}$/.test(sha) ? sha : null;
+}
+
+/**
  * 核对一份材料。`problems` 为空 = 通过。版本查询端口任何异常都按拒绝处理。
  * @param {{
  *   files: ReadonlyMap<string, Uint8Array>;
@@ -203,14 +240,11 @@ export function checkMaterial({ files, tgz, version, registry, rules }) {
   } catch {
     return { ok: false, problems: ['version:shape'] };
   }
+  const unverified = publishedProblems(tgz, version, registry);
+  const verified = unverified.length === 0;
+  problems.push(...unverified);
   let commit = null;
   try {
-    const published = registry.publishedIntegrity(version);
-    // MUTATION-ANCHOR: M-DIST-HUB-SKILL-DIGEST(不核版本已发布 -> 指向未发布版本的材料通过)
-    if (published === null) problems.push('version:unpublished');
-    // MUTATION-ANCHOR: M-DIST-HUB-SKILL-DIGEST(不核 tgz 即发布的字节 -> 本地另打的包冒充已发布版本)
-    else if (published !== `sha512-${digest('sha512', tgz, 'base64')}`)
-      problems.push('version:tgz_not_published');
     commit = registry.tagCommit(version);
     if (commit === null) problems.push('version:tag_missing');
   } catch {
@@ -222,14 +256,17 @@ export function checkMaterial({ files, tgz, version, registry, rules }) {
     if (!HUB_FILES.includes(name)) problems.push(`files:extra:${name}`);
   for (const name of HUB_FILES) if (!files.has(name)) problems.push(`files:missing:${name}`);
 
-  try {
-    const { skill } = readPublishedTgz(tgz);
-    const mine = files.get('SKILL.md');
-    // MUTATION-ANCHOR: M-DIST-HUB-SKILL-DIGEST(不比技能摘要 -> 改过一个字的 SKILL.md 通过)
-    if (mine === undefined || digest('sha256', mine, 'hex') !== digest('sha256', skill, 'hex'))
-      problems.push('skill:digest');
-  } catch (e) {
-    problems.push(e instanceof PackGateError ? e.reason : 'tgz:error');
+  // MUTATION-ANCHOR: M-DIST-HUB-SKILL-DIGEST(未核实的 tgz 也解包 -> 不可信字节进了解包器)
+  if (verified) {
+    try {
+      const { skill } = readPublishedTgz(tgz);
+      const mine = files.get('SKILL.md');
+      // MUTATION-ANCHOR: M-DIST-HUB-SKILL-DIGEST(不比技能摘要 -> 改过一个字的 SKILL.md 通过)
+      if (mine === undefined || digest('sha256', mine, 'hex') !== digest('sha256', skill, 'hex'))
+        problems.push('skill:digest');
+    } catch (e) {
+      problems.push(e instanceof PackGateError ? e.reason : 'tgz:error');
+    }
   }
 
   // MUTATION-ANCHOR: M-DIST-HUB-FIELDS(放过多余的键 -> provenance / digest / owner.id 进投稿)
@@ -241,7 +278,7 @@ export function checkMaterial({ files, tgz, version, registry, rules }) {
   );
 
   // 其余文件逐字节等于由同一份 tgz 重新生成的结果
-  if (commit !== null) {
+  if (verified && commit !== null) {
     try {
       for (const [name, want] of buildMaterial({ tgz, version, commit })) {
         const got = files.get(name);

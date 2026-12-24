@@ -1,7 +1,7 @@
 // 上架材料的命令外壳:解析参数、读输入、生成或核对、打印结论。IO 全部经注入的端口,便于测试。
 // 用法:hub-material.mjs --tgz <路径> --version <版本> --out <目录> [--check]
 // 退出码:0 通过;1 拒绝(不打印 PASS);2 参数错。生成前先在内存里核对,不通过就一个字节都不写。
-import { buildMaterial, checkMaterial, materialDir } from './hub-material.mjs';
+import { buildMaterial, checkMaterial, materialDir, publishedProblems } from './hub-material.mjs';
 import { PackGateError, parseScanRules } from './pack-gate.mjs';
 
 /**
@@ -50,6 +50,9 @@ export function runHubMaterial(argv, io) {
       checkMaterial({ files, tgz, version, registry: io.registry, rules });
     if (!check) {
       if (io.listDir(dir) !== null) return fail(['out:exists']);
+      // 先核「已发布且字节一致」,通过了才解包生成
+      const unverified = publishedProblems(tgz, version, io.registry);
+      if (unverified.length > 0) return fail(unverified);
       const commit = io.registry.tagCommit(version);
       if (commit === null) return fail(['version:tag_missing']);
       const built = buildMaterial({ tgz, version, commit });

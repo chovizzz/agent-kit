@@ -9,6 +9,7 @@ import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runHubMaterial } from './lib/hub-cli.mjs';
+import { tagCommitFromLsRemote } from './lib/hub-material.mjs';
 import { KW_PACKAGE_NAME } from './lib/pack-gate.mjs';
 import { KW_TAG_PREFIX } from './lib/publish-gate.mjs';
 
@@ -32,18 +33,13 @@ const publishedIntegrity = (/** @type {string} */ version) => {
   }
 };
 
+/** 以远端的 tag 为准(本地同名 tag 可能是旧的或被改过的);连不上远端 = 抛,按拒绝处理。 */
 const tagCommit = (/** @type {string} */ version) => {
-  try {
-    return execFileSync(
-      'git',
-      ['-C', pkgRoot, 'rev-parse', '--verify', `refs/tags/${KW_TAG_PREFIX}${version}^{commit}`],
-      { stdio: ['ignore', 'pipe', 'pipe'] },
-    )
-      .toString('utf8')
-      .trim();
-  } catch {
-    return null;
-  }
+  const ref = `refs/tags/${KW_TAG_PREFIX}${version}`;
+  const text = execFileSync('git', ['-C', pkgRoot, 'ls-remote', 'origin', ref, `${ref}^{}`], {
+    stdio: ['ignore', 'pipe', 'pipe'],
+  }).toString('utf8');
+  return tagCommitFromLsRemote(text, version);
 };
 
 process.exitCode = runHubMaterial(process.argv.slice(2), {

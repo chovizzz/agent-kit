@@ -261,7 +261,7 @@ mkdir -p ~/.claude/skills && [ ! -e ~/.claude/skills/kw ] && [ ! -L ~/.claude/sk
 
 ### 经 skills-hub 安装技能
 
-上架之后,第 2 步也可以换成 `npx @geoly-ai/skills-hub install skill:agent-kit/kw@<version> --clients claude`(两种方式选一种;它只装技能,`kw` 本身与第 1 步的注册照旧)。`<version>` 填 `kw --version` 报的版本:预发布版本必须这样写明版本号,不写版本号时 skills-hub 只装正式版。登记版本随包版本更新,但两者不是同时发布:包刚升级、登记还没跟上时,skills-hub 上没有同版本的技能,这段时间按上面第 2 步从已装的包里复制。
+上架之后,第 2 步也可以换成 `npx @geoly-ai/skills-hub install skill:agent-kit/kw@<version> --clients claude`(两种方式选一种;它只装技能,`kw` 本身与第 1 步的注册照旧)。`<version>` 填 `kw --version` 报的版本:预发布版本必须这样写明版本号,不写版本号时 skills-hub 只装正式版。skills-hub 要求 Node.js 22.13 或更高;`~/.claude/skills` 还不存在时加 `--create-missing claude`。经它装的技能由它管理,更新与移除用它的 `update` 与 `remove`,不要手工覆盖;要改用复制,先 `remove` 掉。登记版本随包版本更新,但两者不是同时发布:包刚升级、登记还没跟上时,skills-hub 上没有同版本的技能,这段时间按上面第 2 步从已装的包里复制。
 
 ## 撤销与删除
 
