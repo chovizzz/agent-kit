@@ -87,7 +87,7 @@ const ACCOUNT = /^[0-9a-f]{32}$/;
 /** R2 的 S3 凭证:访问标识 = 令牌标识(32 位小写十六进制),签名值 = 令牌值的 SHA-256(64 位小写十六进制)。 */
 const ACCESS_ID = /^[0-9a-f]{32}$/;
 const ACCESS_VALUE = /^[0-9a-f]{64}$/;
-const CREDENTIAL_SHAPES: ReadonlyArray<readonly [string, RegExp]> = [
+const ID_VALUE_SHAPES: ReadonlyArray<readonly [string, RegExp]> = [
   [OBJ_REAL_VARS.publishId, ACCESS_ID],
   [OBJ_REAL_VARS.publishValue, ACCESS_VALUE],
   [OBJ_REAL_VARS.readId, ACCESS_ID],
@@ -127,7 +127,7 @@ export function readObjectRealEnv(
   const get = (n: string): string => env[n] as string;
   // 空白、换行或形状不对的凭证在任何请求之前拒(只列变量名);不修剪后继续用
   // MUTATION-ANCHOR: M-OREAL-CRED-SHAPE
-  const badShape = CREDENTIAL_SHAPES.filter(([n, re]) => !re.test(get(n))).map(([n]) => n);
+  const badShape = ID_VALUE_SHAPES.filter(([n, re]) => !re.test(get(n))).map(([n]) => n);
   if (badShape.length > 0) throw new ObjectRealConfigError('credential_shape', badShape);
   const origin = get(V.endpoint);
   if (parseHttpsOrigin(origin) === null)

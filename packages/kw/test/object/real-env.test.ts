@@ -691,6 +691,7 @@ describe('M-OREAL-CLEANUP-RECHECK:有不确定写时不把一次空列表当删�
     const plan: SweepResult[] = [
       { found: 0, left: 0 },
       { found: 1, left: 0 },
+      { found: 0, left: 0 },
     ];
     const v = await confirmCleanup({
       sweep: async () => plan[Math.min(i++, plan.length - 1)]!,
