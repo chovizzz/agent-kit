@@ -183,8 +183,16 @@ export async function denied(
 /** 不回显检查的遍历上限:对象图深度(根为 0)与对象节点数;超出仍有没看的值即「看不全」。 */
 const NOECHO_MAX_DEPTH = 5;
 const NOECHO_MAX_NODES = 64;
-/** 单个对象的自有键上限(超出即看不全)。 */
+/** 单个对象的自有键数、单个 Map / Set 的条目数上限(超出即看不全)。 */
 const NOECHO_MAX_KEYS = 1024;
+/** 内建集合的读取一律用内建方法(不用被检查对象自己的迭代器:子类可以覆写它来藏条目)。 */
+const mapSize = Object.getOwnPropertyDescriptor(Map.prototype, 'size')!.get!;
+const setSize = Object.getOwnPropertyDescriptor(Set.prototype, 'size')!.get!;
+const mapForEach = Map.prototype.forEach;
+const setForEach = Set.prototype.forEach;
+/** 类型化数组的下标键(按字节解码看过,不逐个当属性读)。 */
+const isIndexKey = (k: string | symbol, length: number): boolean =>
+  typeof k === 'string' && /^(?:0|[1-9]\d*)$/.test(k) && Number(k) < length;
 /** 内建原型:原型链走到这里为止(其上的取值器与方法不读)。 */
 const BUILTIN_PROTOS: ReadonlySet<unknown> = new Set(
   [
@@ -265,27 +273,34 @@ export function inspectError(e: unknown): { text: string; complete: boolean } {
       add(() => JSON.stringify(cur));
       add(() => JSON.stringify(x.detail));
       try {
+        // 二进制内容按字节解码是附加的一项:其上的其它属性(如不可枚举的 cause)照样往下看
+        let indexed = 0;
         if (types.isArrayBufferView(cur)) {
           addBytes(new Uint8Array(cur.buffer, cur.byteOffset, cur.byteLength));
-          continue;
-        }
-        if (types.isAnyArrayBuffer(cur)) {
-          addBytes(new Uint8Array(cur));
-          continue;
-        }
-        const keys = Reflect.ownKeys(cur);
+          if (types.isTypedArray(cur)) indexed = cur.length;
+        } else if (types.isAnyArrayBuffer(cur)) addBytes(new Uint8Array(cur));
+        const keys = Reflect.ownKeys(cur).filter((k) => !isIndexKey(k, indexed));
         if (keys.length > NOECHO_MAX_KEYS) complete = false;
         for (const k of keys.slice(0, NOECHO_MAX_KEYS)) {
           add(() => String(k));
           // MUTATION-ANCHOR: M-PRIM-NOECHO-GRAPH
           take(Reflect.get(cur, k), next);
         }
-        if (cur instanceof Map)
-          for (const [k, v] of cur) {
-            take(k, next);
-            take(v, next);
-          }
-        else if (cur instanceof Set) for (const v of cur) take(v, next);
+        // 内建集合按内部槽读(子类覆写的迭代器 / forEach 不用);条目数超上限即看不全、不读
+        if (types.isMap(cur) || types.isSet(cur)) {
+          const isMap = types.isMap(cur);
+          const size = Reflect.apply(isMap ? mapSize : setSize, cur, []) as number;
+          // MUTATION-ANCHOR: M-PRIM-NOECHO-COLLECTION
+          if (size > NOECHO_MAX_KEYS) complete = false;
+          else if (isMap)
+            Reflect.apply(mapForEach, cur, [
+              (v: unknown, k: unknown) => {
+                take(k, next);
+                take(v, next);
+              },
+            ]);
+          else Reflect.apply(setForEach, cur, [(v: unknown) => take(v, next)]);
+        }
         // 非内建原型上的取值器与数据(方法除外)按本对象读
         let proto: unknown = Object.getPrototypeOf(cur);
         for (let hop = 0; proto !== null && !BUILTIN_PROTOS.has(proto); hop++) {
@@ -294,7 +309,9 @@ export function inspectError(e: unknown): { text: string; complete: boolean } {
             break;
           }
           const p = proto as object;
-          for (const k of Reflect.ownKeys(p)) {
+          const protoKeys = Reflect.ownKeys(p);
+          if (protoKeys.length > NOECHO_MAX_KEYS) complete = false;
+          for (const k of protoKeys.slice(0, NOECHO_MAX_KEYS)) {
             if (k === 'constructor') continue;
             const d = Reflect.getOwnPropertyDescriptor(p, k);
             if (d === undefined || (d.get === undefined && typeof d.value === 'function')) continue;

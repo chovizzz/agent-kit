@@ -9,12 +9,21 @@
  * 日志:`CONF-PROGRESS`(每建一个用例台一行,长作业不静默)、`CONF-STAT`(每条用例的耗时与请求数)、
  * `CONF-SEND` / `CONF-CLEANUP`(同 primitives 的 PRIM-*)。
  */
-import { afterEach, describe, it } from 'vitest';
+import { afterEach, beforeEach, describe, it } from 'vitest';
 import { BUCKET, TARGET_ID, destinationOf, ownerBucketsOf } from '../object/env.js';
 import { describeObjectConformance } from '../object/harness.js';
 import { CONF_REAL_IDS, CONF_REAL_TIMEOUT_MS } from './conf-split.js';
-import { prefixedStore, rawObjects, readConfMode, readObjectRealEnv } from './env.js';
+import {
+  prefixedStore,
+  rawObjects,
+  readConfMode,
+  readObjectRealEnv,
+  spaceRotation,
+} from './env.js';
 import { startRealRun } from './run.js';
+
+/** 一个用例空间的清扫期限(到期零新请求,剩下的由结束时的全命名空间复核清)。 */
+const SPACE_SWEEP_DEADLINE_MS = 300_000;
 
 const env = readObjectRealEnv(process.env);
 const mode = readConfMode(process.env);
@@ -28,17 +37,26 @@ if (env.kind === 'off') {
   const run = startRealRun(cfg, 'CONF');
   const started = Date.now();
   const secs = (): number => Math.round((Date.now() - started) / 1000);
-  let previous: string | undefined;
   let spaces = 0;
   let sweepErrors = 0;
   let caseStart = { at: Date.now(), requests: 0 };
+  // 套件一次只用一个用例台:建下一个空间之前清扫上一个(经在途登记、带期限;失败只计数)
+  const nextSpace = spaceRotation({
+    next: () => run.nextSpace(),
+    sweep: (space, signal) => run.sweepSpace(space, signal),
+    track: (f) => run.inflight.track(f),
+    deadlineMs: SPACE_SWEEP_DEADLINE_MS,
+    onSweepError: () => void sweepErrors++,
+  });
 
+  beforeEach(() => {
+    caseStart = { at: Date.now(), requests: run.w.requests() };
+  });
   afterEach((ctx) => {
     const id = ctx.task.name.split(' ')[0] ?? '';
     console.log(
       `CONF-STAT case=${/^[A-Za-z0-9_-]{1,40}$/.test(id) ? id : 'other'} elapsed_s=${Math.round((Date.now() - caseStart.at) / 1000)} requests=${run.w.requests() - caseStart.requests}`,
     );
-    caseStart = { at: Date.now(), requests: run.w.requests() };
   });
 
   describeObjectConformance({
@@ -46,16 +64,7 @@ if (env.kind === 'off') {
     ids: CONF_REAL_IDS[mode],
     timeoutMs: CONF_REAL_TIMEOUT_MS[mode],
     async lab() {
-      // 套件一次只用一个用例台:建下一个之前清掉上一个(尽力;失败只计数,结束时的全命名空间复核是权威)
-      if (previous !== undefined) {
-        try {
-          await run.sweepSpace(previous);
-        } catch {
-          sweepErrors++;
-        }
-      }
-      const space = run.nextSpace();
-      previous = space;
+      const space = await nextSpace();
       console.log(
         `CONF-PROGRESS mode=${mode} space=${++spaces} elapsed_s=${secs()} requests=${run.w.requests()} sweep_errors=${sweepErrors}`,
       );

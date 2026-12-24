@@ -546,6 +546,9 @@ async function sweepWithin(
   return { found, left };
 }
 
+/** 由本模块构造的清理错误(私有登记:按创建路径认,不按原型认——借用原型的别的错误不放行)。 */
+const CLEANUP_ERRORS = new WeakSet<object>();
+
 /**
  * 清理没完成(消息只带阶段与个数):留下了键(`left` ≥ 1),或到了整体期限(`left` = -1,清理未确认)。钩子里只有它
  * 原样上抛,其余错误一律脱敏。
@@ -561,16 +564,13 @@ export class ObjectRealCleanupError extends Error {
         : `object-real: ${stage} cleanup left ${Number.isSafeInteger(left) ? left : -1} keys`,
     );
     this.name = 'ObjectRealCleanupError';
+    CLEANUP_ERRORS.add(this);
   }
 }
 
-/** 判类不外抛:Proxy 与判类时抛错的一律不算(交脱敏)。 */
+/** 只认本模块构造的清理错误本身(Proxy 包着的、借用原型的都不算,交脱敏);判定不外抛。 */
 function isCleanupError(e: unknown): boolean {
-  try {
-    return !types.isProxy(e) && types.isNativeError(e) && e instanceof ObjectRealCleanupError;
-  } catch {
-    return false;
-  }
+  return typeof e === 'object' && e !== null && !types.isProxy(e) && CLEANUP_ERRORS.has(e);
 }
 
 /**
@@ -644,6 +644,8 @@ export async function removeRetrying(
     signal?.throwIfAborted();
     try {
       const { status } = await send();
+      // 请求在途时期限到了:不论应答是什么都报期限(不再重试,也不让调用方据此换凭证再发)
+      signal?.throwIfAborted();
       if (status < 500 || attempt >= attempts) return status;
     } catch (e) {
       signal?.throwIfAborted();
@@ -757,4 +759,54 @@ export function readConfMode(env: Readonly<Record<string, string | undefined>>):
   if (v === undefined || v === '') return 'main';
   if (v === 'fm08') return 'fm08';
   throw new ObjectRealConfigError('switch_value', [OBJ_REAL_CONF_VAR]);
+}
+
+/**
+ * 发送端外包期限:期限到后的每个请求零发送即拒(抛期限原因)。清理的列举经它:被测列举实现逐页发请求,只在调用前
+ * 查一次挡不住期限后的翻页。
+ */
+export function deadlineSend(send: HttpSend, signal: AbortSignal | undefined): HttpSend {
+  if (signal === undefined) return send;
+  return (req) => {
+    // MUTATION-ANCHOR: M-OREAL-DEADLINE-SEND
+    if (signal.aborted) return Promise.reject(signal.reason);
+    return send(req);
+  };
+}
+
+/** 用例空间须属于本次运行的命名空间(运行级的清扫只清自己的空间)。 */
+export function ownSpace(ns: string, space: string): string {
+  // MUTATION-ANCHOR: M-OREAL-OWN-SPACE
+  if (!NS.test(ns) || !SPACE.test(space) || !space.startsWith(ns)) throw guardError();
+  return space;
+}
+
+/**
+ * 用例空间轮换:套件一次只用一个用例台,建下一个空间前清扫上一个(尽力:失败只计数,结束时的全命名空间复核是权威)。
+ * 清扫经在途登记(`track`,结束清理会等它收敛)、带自己的期限(到期零新请求);同一个空间只清扫一次(超时被放弃的
+ * 清扫不会被下一个用例台再并发清一遍)。
+ */
+export function spaceRotation(o: {
+  next(): string;
+  sweep(space: string, signal: AbortSignal): Promise<unknown>;
+  track<T>(f: () => Promise<T>): Promise<T>;
+  deadlineMs: number;
+  onSweepError(): void;
+}): () => Promise<string> {
+  let previous: string | undefined;
+  return async () => {
+    const done = previous;
+    previous = undefined;
+    if (done !== undefined) {
+      try {
+        // MUTATION-ANCHOR: M-OREAL-SPACE-SWEEP-TRACKED
+        await o.track(() => o.sweep(done, AbortSignal.timeout(o.deadlineMs)));
+      } catch {
+        o.onSweepError();
+      }
+    }
+    const space = o.next();
+    previous = space;
+    return space;
+  };
 }

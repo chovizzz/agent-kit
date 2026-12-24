@@ -20,6 +20,7 @@ import { sha256Hex } from '../../src/util/hash.js';
 import {
   bucketOfPath,
   cappedBody,
+  deadlineSend,
   guardSend,
   inRunNamespace,
   s3ErrorCode,
@@ -39,12 +40,12 @@ export type RealWorld = {
   publisherVersions(): ObjectStore;
   /**
    * 发送端只能在两个已加两桶闸的之间选(`tight` = 时限 1 毫秒),不收任意发送端。`onAnswer` 收到经这个原语发出的
-   * 每个 HTTP 应答的投影(状态码与白名单错误码)。
+   * 每个 HTTP 应答的投影(状态码与白名单错误码)。`signal`:期限到后经这个原语的每个请求(含列举的翻页)零发送即拒。
    */
   storeOf(
     bucket: string,
     pair: Pair,
-    opts?: { tight?: boolean; onAnswer?: (a: HttpAnswer) => void },
+    opts?: { tight?: boolean; onAnswer?: (a: HttpAnswer) => void; signal?: AbortSignal },
   ): ObjectStore;
   /**
    * 签名删除一个键;返回状态码与白名单错误码。只许两个测试桶、运行命名空间之下的键。整请求 30 秒时限;应答体超 64 KiB 即中止并报固定错误
@@ -55,7 +56,7 @@ export type RealWorld = {
   sendLines(): string[];
   /** 结局不确定的写的个数(见 `sendTally`)。 */
   uncertainWrites(): number;
-  /** 经计数发出的请求总数。 */
+  /** 发出的请求总数(原语经计数的请求与测试删除)。 */
   requests(): number;
 };
 
@@ -90,6 +91,7 @@ export function realWorld(cfg: ObjectRealOn): RealWorld {
   };
   // 测试删除也走显式 Agent:不用全局 Agent(可能按环境变量走代理),显式校验证书,不复用连接
   const deleteAgent = new https.Agent({ keepAlive: false, rejectUnauthorized: true });
+  let deletes = 0;
 
   return {
     publisherVersions: () =>
@@ -106,17 +108,21 @@ export function realWorld(cfg: ObjectRealOn): RealWorld {
       const s = opts.tight === true ? tightSend : send;
       return createS3ObjectStore(
         { origin: cfg.origin, bucket, region: 'auto', ...signerOf(pair) },
-        { send: tally.wrap(s, labelOf(bucket, pair, s), opts.onAnswer), clock },
+        {
+          send: deadlineSend(tally.wrap(s, labelOf(bucket, pair, s), opts.onAnswer), opts.signal),
+          clock,
+        },
       );
     },
     sendLines: () => tally.lines(),
     uncertainWrites: () => tally.uncertainWrites(),
-    requests: () => tally.requests(),
+    requests: () => tally.requests() + deletes,
     remove(bucket, pair, key) {
       const path = `/${bucket}/${uriEncode(key, true)}`;
       // 只删运行命名空间里的键(itest/<UTC 时间>-<随机>/ 之下):桶内的破坏范围也有闸
       if (!buckets.includes(bucket) || bucketOfPath(path) !== bucket || !inRunNamespace(key))
         return Promise.reject(new Error('OBJECT_REAL_GUARD'));
+      deletes++;
       const amzDate = amzDateOf(new Date());
       const payloadHash = sha256Hex(new Uint8Array(0));
       const headers = { host: o.host, 'x-amz-content-sha256': payloadHash, 'x-amz-date': amzDate };

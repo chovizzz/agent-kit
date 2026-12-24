@@ -26,6 +26,9 @@ import {
   removeAsAnyRole,
   cleanupLogged,
   rawObjects,
+  deadlineSend,
+  ownSpace,
+  spaceRotation,
   s3ErrorCode,
   R2_HOST_SUFFIX,
   ObjectRealConfigError,
@@ -1535,5 +1538,147 @@ describe('M-OREAL-RAW-PUT:真平台上的原始覆盖写与删除', () => {
         code: 'E_INTERNAL',
         detail: { reason: 'object_real_raw_del' },
       });
+  });
+});
+
+describe('自查 r1:二进制与集合也按对象图看,集合不用被检查对象自己的迭代器', () => {
+  const planted = VALUES[V.publishValue] as string;
+  const verdict = (raw: unknown) => {
+    try {
+      expectNoEcho([{ raw }], [planted]);
+      return 'passed';
+    } catch {
+      return 'failed';
+    }
+  };
+  it('类型化数组 / ArrayBuffer 上的不可枚举 cause 带配置值 -> 失败', () => {
+    for (const raw of [new Uint8Array([65]), new ArrayBuffer(1)]) {
+      Object.defineProperty(raw, 'cause', { value: new Error(planted), enumerable: false });
+      expect(verdict(raw), raw.constructor.name).toBe('failed');
+    }
+    expect(verdict(new Uint8Array([65, 66]))).toBe('passed');
+  });
+  it('M-PRIM-NOECHO-COLLECTION:覆写了迭代器 / forEach / entries 的 Map 与 Set 仍按内部条目看', () => {
+    // 实例上覆写全部迭代入口(子类覆写同理):检查器若用对象自己的迭代器就什么也看不到
+    const hide = <T extends object>(c: T): T => {
+      for (const name of [Symbol.iterator, 'entries', 'values', 'keys'])
+        Object.defineProperty(c, name, { value: function* () {} });
+      Object.defineProperty(c, 'forEach', { value: () => undefined });
+      return c;
+    };
+    const hiddenMap = hide(new Map([['k', planted]]));
+    const hiddenSet = hide(new Set([planted]));
+    expect([...hiddenMap]).toEqual([]);
+    expect([...hiddenSet]).toEqual([]);
+    const m = Object.assign(new Error('safe'), { detail: hiddenMap });
+    const st = Object.assign(new Error('safe'), { detail: hiddenSet });
+    expect(verdict(m)).toBe('failed');
+    expect(verdict(st)).toBe('failed');
+  });
+  it('条目超上限的 Map -> 看不全;上限内的看全', () => {
+    const big = new Map(Array.from({ length: 2000 }, (_, i) => [`k${i}`, 'v'] as const));
+    expect(inspectError(Object.assign(new Error('safe'), { detail: big })).complete).toBe(false);
+    const small = new Map(Array.from({ length: 20 }, (_, i) => [`k${i}`, 'v'] as const));
+    expect(inspectError(Object.assign(new Error('safe'), { detail: small })).complete).toBe(true);
+  });
+  it('借用清理错误原型的普通错误不当清理错误原样放行(按创建路径认)', () => {
+    const forged = new Error(planted);
+    Object.setPrototypeOf(forged, ObjectRealCleanupError.prototype);
+    const out = hookError(forged, sanitizeUnexpected);
+    expect(out).not.toBe(forged);
+    expect(errorText(out).includes(planted)).toBe(false);
+  });
+});
+
+describe('自查 r1:清理期限下沉到每个请求', () => {
+  it('删除:最后一次尝试在途时期限到 -> 抛期限原因(不返回 5xx);成功应答也一样', async () => {
+    for (const final of [500, 204] as const) {
+      const ac = new AbortController();
+      let calls = 0;
+      const e = await caught(
+        removeRetrying(async () => {
+          calls++;
+          if (calls === 3) ac.abort(new Error('deadline'));
+          return { status: calls === 3 ? final : 500 };
+        }, ac.signal),
+      );
+      expect(e, String(final)).toBe(ac.signal.reason);
+      expect(calls, String(final)).toBe(3);
+    }
+  });
+  it('M-OREAL-DEADLINE-SEND:期限到后经它的请求零发送即拒(列举翻页也挡);期限内原样转发', async () => {
+    const sent: string[] = [];
+    const inner: HttpSend = async (req) => {
+      sent.push(req.path);
+      return { status: 200, headers: {}, body: new Uint8Array(0) };
+    };
+    const ac = new AbortController();
+    const guarded = deadlineSend(inner, ac.signal);
+    const req: HttpRequest = {
+      method: 'GET',
+      origin: ORIGIN,
+      path: '/kw-itest/p1',
+      headers: {},
+      body: new Uint8Array(0),
+    };
+    expect(await caught(guarded(req))).not.toBeInstanceOf(Error);
+    ac.abort(new Error('deadline'));
+    expect(await caught(guarded({ ...req, path: '/kw-itest/p2' }))).toBe(ac.signal.reason);
+    expect(sent).toEqual(['/kw-itest/p1']);
+    expect(deadlineSend(inner, undefined)).toBe(inner);
+  });
+  it('M-OREAL-OWN-SPACE:运行级清扫只认本次运行的空间', () => {
+    const mine = 'itest/20261223T100000Z-0a1b2c3d/';
+    const other = 'itest/20261223T100000Z-ffffffff/';
+    expect(ownSpace(mine, `${mine}3/`)).toBe(`${mine}3/`);
+    for (const sp of [`${other}3/`, mine, `${mine}x/`, ''])
+      expect(
+        thrown(() => ownSpace(mine, sp)),
+        sp,
+      ).toMatchObject({ code: 'E_INTERNAL' });
+  });
+});
+
+describe('M-OREAL-SPACE-SWEEP-TRACKED:用例空间轮换', () => {
+  const rotation = (sweep: (sp: string, s: AbortSignal) => Promise<unknown>, deadlineMs = 1000) => {
+    let n = 0;
+    const tracked: string[] = [];
+    const errors = { n: 0 };
+    const next = spaceRotation({
+      next: () => `s${++n}`,
+      sweep,
+      track: (f) => (tracked.push('t'), f()),
+      deadlineMs,
+      onSweepError: () => void errors.n++,
+    });
+    return { next, tracked, errors };
+  };
+  it('第一个不清扫;此后每次先清扫上一个(经在途登记),同一空间只清一次', async () => {
+    const swept: string[] = [];
+    const r = rotation(async (sp) => void swept.push(sp));
+    expect(await r.next()).toBe('s1');
+    expect(swept).toEqual([]);
+    expect(await r.next()).toBe('s2');
+    expect(await r.next()).toBe('s3');
+    expect(swept).toEqual(['s1', 's2']);
+    expect(r.tracked).toHaveLength(2);
+  });
+  it('清扫失败只计数,不重清;清扫带自己的期限信号,到期中止', async () => {
+    const swept: string[] = [];
+    let sawAbort = false;
+    const r = rotation(async (sp, signal) => {
+      swept.push(sp);
+      if (sp === 's1') throw new Error('net');
+      await new Promise<void>((res) => signal.addEventListener('abort', () => res()));
+      sawAbort = signal.aborted;
+      throw signal.reason;
+    }, 5);
+    await r.next();
+    await r.next();
+    await r.next();
+    await r.next();
+    expect(swept).toEqual(['s1', 's2', 's3']);
+    expect(r.errors.n).toBe(3);
+    expect(sawAbort).toBe(true);
   });
 });

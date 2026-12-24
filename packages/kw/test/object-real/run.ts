@@ -13,6 +13,7 @@ import {
   hookError,
   inflightTracker,
   ObjectRealCleanupError,
+  ownSpace,
   removeAsAnyRole,
   removeRetrying,
   runNamespace,
@@ -39,7 +40,11 @@ const CLEANUP_DEADLINE_MS = 540_000;
  */
 function sweepBuckets(w: RealWorld, cfg: ObjectRealOn, signal?: AbortSignal): SweepBucket[] {
   return [cfg.bucket, cfg.authBucket].map((bucket) => ({
-    list: (p: string) => w.storeOf(bucket, bucket === cfg.bucket ? cfg.publish : cfg.read).list(p),
+    // 列举经期限发送端:翻页的每个请求都在期限内才发
+    list: (p: string) =>
+      w
+        .storeOf(bucket, bucket === cfg.bucket ? cfg.publish : cfg.read, signal ? { signal } : {})
+        .list(p),
     remove: (k: string) =>
       removeAsAnyRole(
         [cfg.publish, cfg.read, cfg.pull],
@@ -68,7 +73,7 @@ export type RealRun = {
   inflight: ReturnType<typeof inflightTracker>;
   /** 下一个用例空间 `<ns><n>/`。 */
   nextSpace(): string;
-  /** 清扫一个用例空间(用完即清;整次运行结束仍全命名空间复核)。 */
+  /** 清扫本次运行的一个用例空间(用完即清;整次运行结束仍全命名空间复核)。别的运行的空间零请求即拒。 */
   sweepSpace(space: string, signal?: AbortSignal): Promise<SweepResult>;
 };
 
@@ -86,8 +91,8 @@ export function startRealRun(cfg: ObjectRealOn, tag: 'PRIM' | 'CONF'): RealRun {
       // 两桶各用有列举权的角色找旧命名空间,取并集(授权桶上的残留只可能来自越权写)
       const old = staleNamespaces(
         [
-          ...(await w.storeOf(cfg.bucket, cfg.publish).list('itest/')),
-          ...(await w.storeOf(cfg.authBucket, cfg.read).list('itest/')),
+          ...(await w.storeOf(cfg.bucket, cfg.publish, { signal }).list('itest/')),
+          ...(await w.storeOf(cfg.authBucket, cfg.read, { signal }).list('itest/')),
         ],
         new Date(),
         DAY_MS,
@@ -132,7 +137,11 @@ export function startRealRun(cfg: ObjectRealOn, tag: 'PRIM' | 'CONF'): RealRun {
     ns,
     inflight,
     nextSpace: () => spaceOf(ns, ++spaces),
-    sweepSpace: (space, signal) =>
-      sweepSpace(space, sweepBuckets(w, cfg, signal), signal === undefined ? {} : { signal }),
+    sweepSpace: async (space, signal) =>
+      sweepSpace(
+        ownSpace(ns, space),
+        sweepBuckets(w, cfg, signal),
+        signal === undefined ? {} : { signal },
+      ),
   };
 }
