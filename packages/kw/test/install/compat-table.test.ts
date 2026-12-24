@@ -21,6 +21,13 @@ import { PKG_ROOT } from '../helpers/deps.js';
  */
 const FROZEN_ROWS: readonly CompatRow[] = [
   { version: '0.0.0', proto: 2, kw_contract: 3, kw_contract_read: [1, 2, 3], config_version: 2 },
+  {
+    version: '0.1.0-rc.0',
+    proto: 2,
+    kw_contract: 3,
+    kw_contract_read: [1, 2, 3],
+    config_version: 2,
+  },
 ];
 
 const current = (): CompatRow => ({

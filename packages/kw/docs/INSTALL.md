@@ -296,6 +296,7 @@ kw status --remote --config ~/.kw/demo/kw.yaml
 | kw | proto | kw_contract | 可读的 kw_contract | config_version |
 | --- | --- | --- | --- | --- |
 | 0.0.0 | 2 | 3 | 1, 2, 3 | 2 |
+| 0.1.0-rc.0 | 2 | 3 | 1, 2, 3 | 2 |
 
 ssh 两端按 `proto` 逐字相等判断能否连接,不相等时报 `E_BACKEND_PROTO`。`proto` 或 `kw_contract` 升级时,全体成员与存放主机先一起升级到同一版本,再构建。
 
