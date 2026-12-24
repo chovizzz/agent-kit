@@ -35,7 +35,8 @@
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run",
     "test:object-emulated": "vitest run --config vitest.object-emulated.config.ts",
-    "test:ssh-conformance": "vitest run --config vitest.ssh-conformance.config.ts"
+    "test:ssh-conformance": "vitest run --config vitest.ssh-conformance.config.ts",
+    "test:object-real": "vitest run --config vitest.object-real.config.ts"
   },
   "dependencies": {
     "yaml": "2.9.1"

@@ -1,0 +1,174 @@
+/**
+ * 对象存储的生产发送端(`HttpSend`,§20.6;6b3):把 `object/s3.ts` 签好的请求原样经 TLS 发出。对象后端**唯一**引
+ * `node:https` 的文件(依赖闸 NET_ALLOW 的文件级窄例外,只放行 https;明文 http、net、tls、dns 都不放行)。
+ *  - 只连 `https` origin(无路径、无用户信息、无查询串;与 `URL.origin` 逐字相同),不读环境变量与代理开关;
+ *    `host` 头须等于 origin 的主机(签名覆盖它),不符即拒。这些拒绝都在连接之前,抛 `KwError`(`s3.ts` 原样上抛,
+ *    不会被当成「可能已发出」)。
+ *  - 不跟随重定向(3xx 原样交回);显式 Agent(keepAlive:false),不复用连接。
+ *  - 整个请求一个时限(不是空闲时限):到时 `HttpTimeout`,并断开连接。应答体超上限即断。
+ *  - 传输失败只抛固定消息的错误,不转述底层错误文本:底层错误里可能有带账号标识的主机名。
+ * 不重试;请求是否可能已生效由 `s3.ts` 判定(写:超时 / 断连 = 不确定)。
+ */
+import https from 'node:https';
+import { KwError } from '../ports/errors.js';
+import { HttpTimeout } from './s3.js';
+import type { HttpRequest, HttpResponse, HttpSend } from './s3.js';
+
+export type HttpsSendOptions = {
+  /** 整个请求(连接、发送、收完应答)的时限,毫秒。 */
+  timeoutMs: number;
+  /** 应答体字节上限。 */
+  maxResponseBytes: number;
+};
+
+/** 缺省:单操作 60 秒;应答体上限 = 单文件上限 16 MiB(§20.1 I8)加 1 MiB 余量。 */
+export const HTTPS_SEND_DEFAULTS: Readonly<HttpsSendOptions> = Object.freeze({
+  timeoutMs: 60_000,
+  maxResponseBytes: 17 * 1024 * 1024,
+});
+
+/** 发送端自己的传输失败(固定消息;`kind` 是封闭枚举)。 */
+export class HttpSendError extends Error {
+  constructor(readonly kind: 'network' | 'body_too_large') {
+    super(kind === 'network' ? 'HTTP_SEND_NETWORK' : 'HTTP_SEND_BODY_TOO_LARGE');
+    this.name = 'HttpSendError';
+  }
+}
+
+/** 用到的应答面(结构类型:离线用例注入假件;生产是 `http.IncomingMessage`)。 */
+export type IncomingLike = {
+  readonly statusCode?: number | undefined;
+  readonly headers: Readonly<Record<string, string | string[] | undefined>>;
+  readonly complete: boolean;
+  on(ev: 'data', f: (c: Buffer) => void): unknown;
+  on(ev: 'end' | 'close' | 'error', f: () => void): unknown;
+  destroy(): unknown;
+};
+/** 用到的请求面(生产是 `http.ClientRequest`)。 */
+export type OutgoingLike = {
+  on(ev: 'error', f: () => void): unknown;
+  end(body: Buffer): unknown;
+  destroy(): unknown;
+};
+export type RequestFn = (
+  opts: https.RequestOptions,
+  onResponse: (res: IncomingLike) => void,
+) => OutgoingLike;
+
+const METHODS: ReadonlySet<string> = new Set(['GET', 'PUT']);
+// 已编码的路径加查询串:只许 RFC 3986 的非保留字符、百分号编码与少数分隔符;无空白、无控制字符
+const PATH = /^\/[A-Za-z0-9._~%!$&'()*+,;=:@/?-]*$/;
+const HEADER_NAME = /^[a-z0-9-]+$/;
+const HEADER_VALUE = /^[\t\x20-\x7e]*$/;
+
+/** `https://host[:port]`,与 `URL.origin` 逐字相同才认;否则 null。 */
+export function parseHttpsOrigin(
+  origin: string,
+): { hostname: string; port: number; host: string } | null {
+  let u: URL;
+  try {
+    u = new URL(origin);
+  } catch {
+    return null;
+  }
+  // MUTATION-ANCHOR: M-OBJ-HTTPS-ONLY
+  if (u.protocol !== 'https:' || u.origin !== origin) return null;
+  if (u.username !== '' || u.password !== '') return null;
+  return { hostname: u.hostname, port: u.port === '' ? 443 : Number(u.port), host: u.host };
+}
+
+function requestOk(req: HttpRequest, host: string): boolean {
+  if (!METHODS.has(req.method) || !PATH.test(req.path)) return false;
+  for (const [k, v] of Object.entries(req.headers))
+    if (!HEADER_NAME.test(k) || typeof v !== 'string' || !HEADER_VALUE.test(v)) return false;
+  // MUTATION-ANCHOR: M-OBJ-HTTPS-HOST
+  return req.headers['host'] === host;
+}
+
+export function createHttpsSend(
+  opts: HttpsSendOptions = HTTPS_SEND_DEFAULTS,
+  deps: { request?: RequestFn } = {},
+): HttpSend {
+  const { timeoutMs, maxResponseBytes } = opts;
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0)
+    throw new KwError('E_INTERNAL', { reason: 'https_send_options' });
+  if (!Number.isSafeInteger(maxResponseBytes) || maxResponseBytes < 0)
+    throw new KwError('E_INTERNAL', { reason: 'https_send_options' });
+  const request: RequestFn = deps.request ?? ((o, cb) => https.request(o, (m) => cb(m)));
+  const agent = new https.Agent({ keepAlive: false });
+
+  return (req) => {
+    const o = parseHttpsOrigin(req.origin);
+    if (o === null)
+      return Promise.reject(
+        new KwError('E_CONFIG', { key: 'storage.cloudflare', reason: 'insecure_origin' }),
+      );
+    if (!requestOk(req, o.host))
+      return Promise.reject(new KwError('E_INTERNAL', { reason: 'https_request' }));
+
+    return new Promise<HttpResponse>((resolve, reject) => {
+      let settled = false;
+      let r: OutgoingLike | undefined;
+      let res: IncomingLike | undefined;
+      const fail = (e: Error): void => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        res?.destroy();
+        r?.destroy();
+        reject(e);
+      };
+      // MUTATION-ANCHOR: M-OBJ-HTTPS-TIMEOUT
+      const timer = setTimeout(() => fail(new HttpTimeout()), timeoutMs);
+      try {
+        r = request(
+          {
+            hostname: o.hostname,
+            port: o.port,
+            method: req.method,
+            path: req.path,
+            headers: req.headers,
+            agent,
+          },
+          (incoming) => {
+            res = incoming;
+            const declared = Number(incoming.headers['content-length']);
+            if (Number.isFinite(declared) && declared > maxResponseBytes)
+              return fail(new HttpSendError('body_too_large'));
+            const parts: Buffer[] = [];
+            let total = 0;
+            incoming.on('data', (c: Buffer) => {
+              if (settled) return;
+              total += c.length;
+              // MUTATION-ANCHOR: M-OBJ-HTTPS-BODY-CAP
+              if (total > maxResponseBytes) return fail(new HttpSendError('body_too_large'));
+              parts.push(c);
+            });
+            incoming.on('end', () => {
+              if (settled) return;
+              settled = true;
+              clearTimeout(timer);
+              const headers: Record<string, string> = {};
+              for (const [k, v] of Object.entries(incoming.headers))
+                if (v !== undefined) headers[k.toLowerCase()] = Array.isArray(v) ? v.join(', ') : v;
+              resolve({
+                status: incoming.statusCode ?? 0,
+                headers,
+                body: new Uint8Array(Buffer.concat(parts)),
+              });
+            });
+            // MUTATION-ANCHOR: M-OBJ-HTTPS-NOECHO(底层错误文本不转述)
+            incoming.on('error', () => fail(new HttpSendError('network')));
+            incoming.on('close', () => {
+              if (!incoming.complete) fail(new HttpSendError('network'));
+            });
+          },
+        );
+        r.on('error', () => fail(new HttpSendError('network')));
+        r.end(Buffer.from(req.body.buffer, req.body.byteOffset, req.body.byteLength));
+      } catch {
+        fail(new HttpSendError('network'));
+      }
+    });
+  };
+}

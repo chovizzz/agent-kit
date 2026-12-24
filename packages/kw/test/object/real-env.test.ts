@@ -1,0 +1,243 @@
+/**
+ * `test/object-real/env.ts` 的离线用例:开关与凭证闸(未开启 = 跳过;开启而缺一 = 加载即失败,不当跳过)、
+ * 两桶闸、带前缀的桶视图、运行命名空间与崩溃残留的识别。错误消息只带变量名,不带值。
+ */
+import { describe, expect, it } from 'vitest';
+import type { ObjectStore } from '../../src/object/port.js';
+import type { HttpRequest, HttpSend } from '../../src/object/s3.js';
+import { utf8 } from '../../src/util/hash.js';
+import {
+  OBJ_REAL_VARS as V,
+  ObjectRealConfigError,
+  bucketOfPath,
+  guardSend,
+  prefixedStore,
+  readObjectRealEnv,
+  runNamespace,
+  staleNamespaces,
+} from '../object-real/env.js';
+import { MemObjects } from './mem-store.js';
+
+const ORIGIN = 'https://acct-0.store.example.invalid';
+const VALUES = {
+  [V.endpoint]: ORIGIN,
+  [V.bucket]: 'kw-itest',
+  [V.account]: 'acct-0',
+  [V.publishId]: ['pub', 'id', 'one'].join('-'),
+  [V.publishValue]: ['pub', 'value', 'one'].join('-'),
+  [V.readId]: ['read', 'id', 'one'].join('-'),
+  [V.readValue]: ['read', 'value', 'one'].join('-'),
+};
+const ON = { [V.switch]: '1', ...VALUES };
+
+function thrown(f: () => unknown): unknown {
+  try {
+    f();
+  } catch (e) {
+    return e;
+  }
+  return 'returned';
+}
+
+/** 错误的可见文本里不含任何配置值(只报布尔)。 */
+function carriesValue(e: unknown): boolean {
+  const all = `${String(e)} ${(e as Error).stack ?? ''} ${JSON.stringify(e)}`;
+  return Object.values(VALUES).some((v) => all.includes(v));
+}
+
+describe('M-OREAL-SWITCH:开关', () => {
+  it('未设或为空 -> off(即使凭证都在)', () => {
+    expect(readObjectRealEnv({})).toEqual({ kind: 'off' });
+    expect(readObjectRealEnv({ ...VALUES })).toEqual({ kind: 'off' });
+    expect(readObjectRealEnv({ ...VALUES, [V.switch]: '' })).toEqual({ kind: 'off' });
+  });
+  it('不是 1 的值 -> 抛,不当 off', () => {
+    for (const v of ['0', 'true', 'yes', ' 1', '1 ']) {
+      const e = thrown(() => readObjectRealEnv({ ...VALUES, [V.switch]: v }));
+      expect(e).toBeInstanceOf(ObjectRealConfigError);
+      expect(e).toMatchObject({ reason: 'switch_value', names: [V.switch] });
+    }
+  });
+});
+
+describe('M-OREAL-HALF:开关为 1 时变量全部必填', () => {
+  it('逐个缺 / 逐个为空 -> 抛 missing,只列缺的变量名,消息不带任何值', () => {
+    for (const name of Object.keys(VALUES))
+      for (const gone of [undefined, '']) {
+        const env: Record<string, string | undefined> = { ...ON, [name]: gone };
+        const e = thrown(() => readObjectRealEnv(env));
+        expect(e, name).toBeInstanceOf(ObjectRealConfigError);
+        expect(e, name).toMatchObject({ reason: 'missing', names: [name] });
+        expect((e as Error).message).toContain(name);
+        expect(carriesValue(e), name).toBe(false);
+      }
+  });
+  it('只给开关 -> 列出全部必填变量名', () => {
+    expect(thrown(() => readObjectRealEnv({ [V.switch]: '1' }))).toMatchObject({
+      reason: 'missing',
+      names: Object.keys(VALUES),
+    });
+  });
+  it('端点不是 https origin -> endpoint_shape(不回显值)', () => {
+    for (const bad of [
+      ['http', '//acct-0.store.example.invalid'].join(':'),
+      `${ORIGIN}/kw-itest`,
+      `${ORIGIN}/`,
+      'acct-0.store.example.invalid',
+    ]) {
+      const e = thrown(() => readObjectRealEnv({ ...ON, [V.endpoint]: bad }));
+      expect(e).toMatchObject({ reason: 'endpoint_shape', names: [V.endpoint] });
+      expect(`${String(e)}`).not.toContain('acct-0');
+    }
+  });
+  it('M-OREAL-TEST-BUCKET:桶名须是测试桶(kw-itest 起头、不以 -auth 结尾)', () => {
+    for (const bad of [
+      'kw-prod',
+      'kw-itest-auth',
+      'kw-itestx',
+      'kw-itest-',
+      'KW-ITEST',
+      'xkw-itest',
+    ])
+      expect(
+        thrown(() => readObjectRealEnv({ ...ON, [V.bucket]: bad })),
+        bad,
+      ).toMatchObject({
+        reason: 'bucket_not_test',
+      });
+    for (const good of ['kw-itest', 'kw-itest-2'])
+      expect(readObjectRealEnv({ ...ON, [V.bucket]: good })).toMatchObject({
+        bucket: good,
+        authBucket: `${good}-auth`,
+      });
+  });
+  it('发布者与查询端用同一份凭证 -> same_pair', () => {
+    expect(
+      thrown(() => readObjectRealEnv({ ...ON, [V.readId]: VALUES[V.publishId] })),
+    ).toMatchObject({ reason: 'same_pair' });
+    expect(
+      thrown(() => readObjectRealEnv({ ...ON, [V.readValue]: VALUES[V.publishValue] })),
+    ).toMatchObject({ reason: 'same_pair' });
+  });
+  it('齐全 -> on;不得回显的值含两份凭证、账号标识、端点主机,有管理端时也含它', () => {
+    const on = readObjectRealEnv(ON);
+    expect(on).toMatchObject({
+      kind: 'on',
+      origin: ORIGIN,
+      bucket: 'kw-itest',
+      authBucket: 'kw-itest-auth',
+      account: 'acct-0',
+      publish: { id: VALUES[V.publishId], value: VALUES[V.publishValue] },
+      read: { id: VALUES[V.readId], value: VALUES[V.readValue] },
+    });
+    const secrets = (on as { secrets: string[] }).secrets;
+    for (const v of [
+      VALUES[V.publishId],
+      VALUES[V.publishValue],
+      VALUES[V.readId],
+      VALUES[V.readValue],
+      'acct-0',
+      'acct-0.store.example.invalid',
+    ])
+      expect(secrets).toContain(v);
+    const adminValue = ['admin', 'value'].join('-');
+    expect(
+      (readObjectRealEnv({ ...ON, [V.admin]: adminValue }) as { secrets: string[] }).secrets,
+    ).toContain(adminValue);
+  });
+});
+
+describe('M-OREAL-BUCKET-GUARD:只碰两个测试桶', () => {
+  const req = (path: string, origin = ORIGIN): HttpRequest => ({
+    method: 'GET',
+    origin,
+    path,
+    headers: {},
+    body: new Uint8Array(0),
+  });
+  const counting = () => {
+    const seen: string[] = [];
+    const send: HttpSend = async (r) => {
+      seen.push(r.path);
+      return { status: 200, headers: {}, body: new Uint8Array(0) };
+    };
+    return { seen, send: guardSend(send, ORIGIN, ['kw-itest', 'kw-itest-auth']) };
+  };
+
+  it('两个桶内的请求放行', async () => {
+    const c = counting();
+    for (const p of ['/kw-itest/a/b', '/kw-itest?list-type=2&prefix=x', '/kw-itest-auth/k'])
+      expect((await c.send(req(p))).status).toBe(200);
+    expect(c.seen).toHaveLength(3);
+  });
+
+  it('别的桶、相似桶名、根路径(列举全部桶)、别的 origin:零发送即拒', async () => {
+    const c = counting();
+    for (const [p, origin] of [
+      ['/kw-prod/k', ORIGIN],
+      ['/kw-itestx/k', ORIGIN],
+      ['/kw-itest-authx/k', ORIGIN],
+      ['/', ORIGIN],
+      ['/?x-id=ListBuckets', ORIGIN],
+      ['//kw-itest/k', ORIGIN],
+      ['/kw-itest/k', 'https://other.example.invalid'],
+    ] as const) {
+      let e: unknown;
+      await c.send(req(p, origin)).catch((x: unknown) => (e = x));
+      expect(e, p).toMatchObject({ code: 'E_INTERNAL', detail: { reason: 'object_real_guard' } });
+    }
+    expect(c.seen).toEqual([]);
+    expect(bucketOfPath('/kw-itest')).toBe('kw-itest');
+    expect(bucketOfPath('/')).toBeNull();
+  });
+});
+
+describe('带前缀的桶视图', () => {
+  it('读写列举都落在命名空间里;列举结果去掉前缀', async () => {
+    const objects = new MemObjects();
+    const view = prefixedStore(objects.store(), 'itest/x/1/');
+    expect(await view.createIfAbsent('p/k', utf8('v'))).toEqual({ fact: 'applied' });
+    expect([...objects.objects.keys()]).toEqual(['itest/x/1/p/k']);
+    expect(await view.list('p/')).toEqual(['p/k']);
+    const got = await view.get('p/k');
+    expect(await view.replaceIfMatch('p/k', got!.etag, utf8('w'))).toEqual({ fact: 'applied' });
+    objects.set('itest/x/2/p/k', utf8('other'));
+    expect(await view.list('')).toEqual(['p/k']);
+  });
+  it('底层列举返回命名空间外的键 -> E_INTERNAL;非法命名空间构造即拒', async () => {
+    const leaky: ObjectStore = { ...new MemObjects().store(), list: async () => ['elsewhere/k'] };
+    let e: unknown;
+    await prefixedStore(leaky, 'itest/x/')
+      .list('')
+      .catch((x: unknown) => (e = x));
+    expect(e).toMatchObject({ code: 'E_INTERNAL' });
+    for (const ns of ['itest/x', '', '/', 'itest//x/', 'itest/../x/'])
+      expect(
+        thrown(() => prefixedStore(new MemObjects().store(), ns)),
+        ns,
+      ).toMatchObject({
+        code: 'E_INTERNAL',
+      });
+  });
+});
+
+describe('运行命名空间与崩溃残留', () => {
+  const now = new Date('2026-12-23T10:00:00.123Z');
+  it('形状固定:itest/<UTC 时间>-<8 位十六进制>/', () => {
+    expect(runNamespace(now, '0a1b2c3d')).toBe('itest/20261223T100000Z-0a1b2c3d/');
+    expect(thrown(() => runNamespace(now, 'XYZ'))).toMatchObject({ code: 'E_INTERNAL' });
+  });
+  it('只认得出形状且超过时限的命名空间;本次与认不出的键不动', () => {
+    const keys = [
+      'itest/20261221T090000Z-00000001/1/p1/k',
+      'itest/20261221T090000Z-00000001/2/p2/k',
+      'itest/20261223T095000Z-00000002/1/p1/k',
+      'itest/garbage/k',
+      'itest/20261221T090000Z-zz/k',
+      'other/20261221T090000Z-00000003/k',
+    ];
+    expect(staleNamespaces(keys, now, 24 * 60 * 60 * 1000)).toEqual([
+      'itest/20261221T090000Z-00000001/',
+    ]);
+  });
+});

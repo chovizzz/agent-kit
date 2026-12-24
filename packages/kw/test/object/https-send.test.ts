@@ -1,0 +1,292 @@
+/**
+ * `object/https-send.ts`(对象存储的生产发送端):连接前的拒绝零请求、整请求时限、应答体上限、错误不转述底层文本。
+ * 注入假的 `request`,不出进程(真端点上的往返见 `test/object-real/`)。
+ */
+import { EventEmitter } from 'node:events';
+import { describe, expect, it } from 'vitest';
+import { HttpSendError, createHttpsSend, parseHttpsOrigin } from '../../src/object/https-send.js';
+import type { IncomingLike, OutgoingLike, RequestFn } from '../../src/object/https-send.js';
+import { HttpTimeout, createS3ObjectStore } from '../../src/object/s3.js';
+import type { HttpRequest } from '../../src/object/s3.js';
+import { utf8 } from '../../src/util/hash.js';
+
+const ORIGIN = 'https://store.example.invalid';
+/** 拒绝的原始错误对象(兑现则返回字符串 resolved,断言必红)。 */
+async function caught(p: Promise<unknown>): Promise<unknown> {
+  try {
+    await p;
+  } catch (e) {
+    return e;
+  }
+  return 'resolved';
+}
+const HOST = 'store.example.invalid';
+
+class FakeReq extends EventEmitter implements OutgoingLike {
+  body: Buffer | null = null;
+  destroyed = false;
+  end(b: Buffer): this {
+    this.body = b;
+    return this;
+  }
+  destroy(): this {
+    this.destroyed = true;
+    return this;
+  }
+}
+
+class FakeRes extends EventEmitter implements IncomingLike {
+  complete = false;
+  destroyed = false;
+  constructor(
+    readonly statusCode: number,
+    readonly headers: Record<string, string | string[] | undefined>,
+  ) {
+    super();
+  }
+  destroy(): this {
+    this.destroyed = true;
+    return this;
+  }
+}
+
+type Call = { opts: Parameters<RequestFn>[0]; req: FakeReq; respond: (res: FakeRes) => void };
+
+function fake() {
+  const calls: Call[] = [];
+  const request: RequestFn = (opts, onResponse) => {
+    const req = new FakeReq();
+    calls.push({ opts, req, respond: onResponse as (r: FakeRes) => void });
+    return req;
+  };
+  return { calls, request };
+}
+
+const req = (over: Partial<HttpRequest> = {}): HttpRequest => ({
+  method: 'GET',
+  origin: ORIGIN,
+  path: '/kw-demo/a%20b?list-type=2',
+  headers: { host: HOST, 'x-amz-date': '20260601T080000Z' },
+  body: new Uint8Array(0),
+  ...over,
+});
+
+/** 等到假件收到第 n 个请求。 */
+async function nth(calls: Call[], n = 1): Promise<Call> {
+  for (let i = 0; i < 100 && calls.length < n; i++) await new Promise((r) => setTimeout(r, 1));
+  return calls[n - 1]!;
+}
+
+function finish(res: FakeRes, chunks: string[]): void {
+  for (const c of chunks) res.emit('data', Buffer.from(c));
+  res.complete = true;
+  res.emit('end');
+  res.emit('close');
+}
+
+describe('连接前的拒绝:零请求,抛 KwError(s3.ts 原样上抛,不当成可能已发出)', () => {
+  it('M-OBJ-HTTPS-ONLY:非 https、带路径 / 斜杠 / 用户信息 / 查询串的 origin 一律拒', async () => {
+    const f = fake();
+    const send = createHttpsSend(undefined, { request: f.request });
+    for (const origin of [
+      ['http', '//store.example.invalid'].join(':'),
+      `${ORIGIN}/`,
+      `${ORIGIN}/kw-demo`,
+      `${ORIGIN}?x=1`,
+      ['https', '//u:p@store.example.invalid'].join(':'),
+      'store.example.invalid',
+      '',
+    ])
+      expect(await caught(send(req({ origin }))), origin).toMatchObject({
+        code: 'E_CONFIG',
+        detail: { key: 'storage.cloudflare', reason: 'insecure_origin' },
+      });
+    expect(f.calls).toEqual([]);
+    expect(parseHttpsOrigin(ORIGIN)).toEqual({ hostname: HOST, port: 443, host: HOST });
+    expect(parseHttpsOrigin(`${ORIGIN}:8443`)).toEqual({
+      hostname: HOST,
+      port: 8443,
+      host: `${HOST}:8443`,
+    });
+  });
+
+  it('M-OBJ-HTTPS-HOST:host 头缺失或不等于 origin 的主机即拒;非法方法 / 路径 / 头也拒', async () => {
+    const f = fake();
+    const send = createHttpsSend(undefined, { request: f.request });
+    for (const r of [
+      req({ headers: { 'x-amz-date': '1' } }),
+      req({ headers: { host: 'other.example.invalid' } }),
+      req({ headers: { host: `${HOST}:443` } }),
+      req({ method: 'DELETE' as HttpRequest['method'] }),
+      req({ path: 'kw-demo/a' }),
+      req({ path: '/kw-demo/a b' }),
+      req({ headers: { host: HOST, 'x-a': 'v\r\nx-b: 1' } }),
+      req({ headers: { host: HOST, 'X-Upper': 'v' } }),
+    ])
+      expect(await caught(send(r))).toMatchObject({
+        code: 'E_INTERNAL',
+        detail: { reason: 'https_request' },
+      });
+    expect(f.calls).toEqual([]);
+  });
+
+  it('选项非法:构造即拒', () => {
+    for (const o of [
+      { timeoutMs: 0, maxResponseBytes: 1 },
+      { timeoutMs: 1.5, maxResponseBytes: 1 },
+      { timeoutMs: 1, maxResponseBytes: -1 },
+    ])
+      expect(
+        (() => {
+          try {
+            createHttpsSend(o);
+          } catch (e) {
+            return e;
+          }
+          return 'built';
+        })(),
+      ).toMatchObject({ code: 'E_INTERNAL', detail: { reason: 'https_send_options' } });
+  });
+});
+
+describe('收发', () => {
+  it('按 origin 连接,请求原样转发;应答头键小写,多值合并', async () => {
+    const f = fake();
+    const send = createHttpsSend(undefined, { request: f.request });
+    const p = send(
+      req({
+        method: 'PUT',
+        path: '/kw-demo/k',
+        headers: { host: HOST, 'if-none-match': '*', 'content-length': '3' },
+        body: utf8('abc'),
+      }),
+    );
+    const c = await nth(f.calls);
+    expect(c.opts).toMatchObject({
+      hostname: HOST,
+      port: 443,
+      method: 'PUT',
+      path: '/kw-demo/k',
+      headers: { host: HOST, 'if-none-match': '*', 'content-length': '3' },
+    });
+    expect(c.opts.agent).toBeDefined();
+    expect(c.req.body?.toString()).toBe('abc');
+    const res = new FakeRes(200, { ETag: '"e1"', 'set-cookie': ['a', 'b'] });
+    c.respond(res);
+    finish(res, ['o', 'k']);
+    const r = await p;
+    expect(r.status).toBe(200);
+    expect(r.headers).toEqual({ etag: '"e1"', 'set-cookie': 'a, b' });
+    expect(new TextDecoder().decode(r.body)).toBe('ok');
+  });
+
+  it('M-OBJ-HTTPS-TIMEOUT:整请求时限(应答头已到、体迟迟不完也算)-> HttpTimeout,连接断开', async () => {
+    const f = fake();
+    const send = createHttpsSend({ timeoutMs: 30, maxResponseBytes: 100 }, { request: f.request });
+    const silent = send(req());
+    const c1 = await nth(f.calls, 1);
+    expect(await caught(silent)).toBeInstanceOf(HttpTimeout);
+    expect(c1.req.destroyed).toBe(true);
+
+    const slow = send(req());
+    const c2 = await nth(f.calls, 2);
+    const res = new FakeRes(200, {});
+    c2.respond(res);
+    res.emit('data', Buffer.from('partial'));
+    expect(await caught(slow)).toBeInstanceOf(HttpTimeout);
+    expect(res.destroyed).toBe(true);
+  });
+
+  it('M-OBJ-HTTPS-BODY-CAP:声明长度或实际累计超上限即断', async () => {
+    const f = fake();
+    const send = createHttpsSend({ timeoutMs: 5000, maxResponseBytes: 4 }, { request: f.request });
+    const declared = send(req());
+    const c1 = await nth(f.calls, 1);
+    const r1 = new FakeRes(200, { 'content-length': '5' });
+    c1.respond(r1);
+    expect(await caught(declared)).toMatchObject({ kind: 'body_too_large' });
+    expect(r1.destroyed).toBe(true);
+
+    const streamed = send(req());
+    const c2 = await nth(f.calls, 2);
+    const r2 = new FakeRes(200, {});
+    c2.respond(r2);
+    r2.emit('data', Buffer.from('abc'));
+    r2.emit('data', Buffer.from('de'));
+    expect(await caught(streamed)).toMatchObject({ kind: 'body_too_large' });
+
+    const exact = send(req());
+    const c3 = await nth(f.calls, 3);
+    const r3 = new FakeRes(200, { 'content-length': '4' });
+    c3.respond(r3);
+    finish(r3, ['ab', 'cd']);
+    expect((await exact).body).toHaveLength(4);
+  });
+
+  it('M-OBJ-HTTPS-NOECHO:底层错误文本(含主机名)不转述;应答没收完就断 = 网络错误', async () => {
+    const f = fake();
+    const send = createHttpsSend(undefined, { request: f.request });
+    const host = ['acct-0', 'r2', 'example', 'invalid'].join('.');
+    const p = send(req());
+    (await nth(f.calls, 1)).req.emit('error', new Error(`getaddrinfo ENOTFOUND ${host}`));
+    const e = await caught(p);
+    expect(e).toBeInstanceOf(HttpSendError);
+    expect(e).toMatchObject({ kind: 'network', message: 'HTTP_SEND_NETWORK' });
+    expect(`${String(e)} ${(e as Error).stack ?? ''} ${JSON.stringify(e)}`).not.toContain(host);
+
+    const cut = send(req());
+    const c2 = await nth(f.calls, 2);
+    const res = new FakeRes(200, {});
+    c2.respond(res);
+    res.emit('data', Buffer.from('x'));
+    res.emit('close');
+    expect(await caught(cut)).toMatchObject({ kind: 'network' });
+  });
+
+  it('request 同步抛错 -> 网络错误(固定消息)', async () => {
+    const send = createHttpsSend(undefined, {
+      request: () => {
+        throw new Error('boom store.example.invalid');
+      },
+    });
+    const e = await caught(send(req()));
+    expect(e).toMatchObject({ kind: 'network', message: 'HTTP_SEND_NETWORK' });
+  });
+});
+
+describe('与 s3.ts 组合', () => {
+  const store = (request: RequestFn, origin = ORIGIN, timeoutMs = 5000) =>
+    createS3ObjectStore(
+      {
+        origin,
+        bucket: 'kw-demo',
+        region: 'auto',
+        ['accessKey' + 'Id']: 'ID1',
+        ['secretAccess' + 'Key']: 'value-1',
+      } as Parameters<typeof createS3ObjectStore>[0],
+      {
+        send: createHttpsSend({ timeoutMs, maxResponseBytes: 1024 }, { request }),
+        clock: { now: () => new Date('2026-06-01T08:00:00Z') },
+      },
+    );
+
+  it('非 https 的 origin:写也是确定未发出(E_CONFIG),不是 unknown', async () => {
+    const f = fake();
+    const s = store(f.request, ['http', '//store.example.invalid'].join(':'));
+    expect(await caught(s.createIfAbsent('k', utf8('x')))).toMatchObject({ code: 'E_CONFIG' });
+    expect(await caught(s.get('k'))).toMatchObject({ code: 'E_CONFIG' });
+    expect(f.calls).toEqual([]);
+  });
+
+  it('超时:读 E_BACKEND_IO{timeout},写 unknown', async () => {
+    const f = fake();
+    const s = store(f.request, ORIGIN, 20);
+    expect(await caught(s.get('k'))).toMatchObject({
+      code: 'E_BACKEND_IO',
+      detail: { reason: 'timeout' },
+    });
+    expect(await s.createIfAbsent('k', utf8('x'))).toEqual({ fact: 'unknown' });
+    expect(f.calls).toHaveLength(2);
+    expect(f.calls[1]!.opts.headers).toMatchObject({ 'if-none-match': '*', host: HOST });
+  });
+});

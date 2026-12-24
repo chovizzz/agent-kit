@@ -1,8 +1,9 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
-import config, { OBJECT_EMULATED, SSH_CONFORMANCE } from '../../vitest.config.js';
+import config, { OBJECT_EMULATED, OBJECT_REAL, SSH_CONFORMANCE } from '../../vitest.config.js';
 import emulated from '../../vitest.object-emulated.config.js';
+import objectReal from '../../vitest.object-real.config.js';
 import sshConformance from '../../vitest.ssh-conformance.config.js';
 
 type Proj = {
@@ -132,5 +133,38 @@ describe('ssh-conformance 从缺省测试拆出后不许静默丢掉', () => {
         .map((s) => [s.uses, s.with]);
     expect(setup(job)).toHaveLength(2);
     expect(setup(job)).toEqual(setup(verify));
+  });
+});
+
+describe('object-real(真 R2)只在专用配置里跑,缺省配置与 CI 都不含它', () => {
+  const jobs = (
+    parse(text('../../../../.github/workflows/ci.yml')) as { jobs: Record<string, Job> }
+  ).jobs;
+
+  it('两个缺省 project 都不含 test/object-real/**(离线 project 显式排除,net project 只含 test/net/**)', () => {
+    expect(OBJECT_REAL).toBe('test/object-real/**');
+    expect(existsSync(new URL('../object-real/primitives.test.ts', import.meta.url))).toBe(true);
+    expect(projects[0]?.test?.exclude).toContain(OBJECT_REAL);
+    expect(projects[1]?.test?.include).toEqual(['test/net/**/*.test.ts']);
+  });
+
+  it('专用配置只含该目录;不装离线 / 回环桩(要连真端点);脚本名固定', () => {
+    const own = (objectReal as Proj).test;
+    expect(own?.include).toEqual(['test/object-real/**/*.test.ts']);
+    expect(own?.exclude).toBeUndefined();
+    expect(own?.setupFiles).toEqual([]);
+    const { scripts } = JSON.parse(text('../../package.json')) as {
+      scripts: Record<string, string>;
+    };
+    expect(scripts['test:object-real']).toBe('vitest run --config vitest.object-real.config.ts');
+  });
+
+  it('CI 不跑它(没有凭证;真 R2 只在验证机上跑),也不在 CI 里设开关', () => {
+    for (const [name, job] of Object.entries(jobs))
+      for (const step of job.steps ?? []) {
+        expect(String(step.run ?? ''), name).not.toMatch(/object-real/);
+        expect(JSON.stringify(step['env'] ?? {}), name).not.toMatch(/KW_OBJ_REAL/);
+      }
+    expect(JSON.stringify(jobs)).not.toMatch(/KW_OBJ_REAL/);
   });
 });

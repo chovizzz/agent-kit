@@ -1,0 +1,100 @@
+/**
+ * `object-real` 的网络装配:生产发送端(`object/https-send.ts`)外包两桶闸,生产 `object/s3.ts` 签名与请求;
+ * 另有测试专用的签名删除(清理本次运行写下的对象;生产发布原语没有删除,§20.6)。
+ * 只由 `test/object-real/*.test.ts` 引用(该目录只在 `vitest.object-real.config.ts` 里跑)。
+ */
+import https from 'node:https';
+import {
+  createHttpsSend,
+  HTTPS_SEND_DEFAULTS,
+  parseHttpsOrigin,
+} from '../../src/object/https-send.js';
+import type { ObjectStore } from '../../src/object/port.js';
+import { cloudflareBinding } from '../../src/object/publish-target.js';
+import { createS3ObjectStore } from '../../src/object/s3.js';
+import type { HttpSend } from '../../src/object/s3.js';
+import { amzDateOf, authorizationHeader, uriEncode } from '../../src/object/sigv4.js';
+import { sha256Hex } from '../../src/util/hash.js';
+import { bucketOfPath, guardSend, signerOf } from './env.js';
+import type { ObjectRealOn, Pair } from './env.js';
+
+const clock = { now: () => new Date() };
+
+export type RealWorld = {
+  /** 生产装配路径(`cloudflareBinding`)得到的版本桶原语,发布者凭证。 */
+  publisherVersions(): ObjectStore;
+  storeOf(bucket: string, pair: Pair, send?: HttpSend): ObjectStore;
+  /** 发送时限 1 毫秒的发送端(同样过两桶闸)。 */
+  tightSend: HttpSend;
+  /** 签名删除一个键;返回 HTTP 状态码。只许两个测试桶。 */
+  remove(bucket: string, pair: Pair, key: string): Promise<number>;
+};
+
+export function realWorld(cfg: ObjectRealOn): RealWorld {
+  const buckets = [cfg.bucket, cfg.authBucket];
+  const send = guardSend(createHttpsSend(), cfg.origin, buckets);
+  const tightSend = guardSend(
+    createHttpsSend({ ...HTTPS_SEND_DEFAULTS, timeoutMs: 1 }),
+    cfg.origin,
+    buckets,
+  );
+  const o = parseHttpsOrigin(cfg.origin)!;
+
+  return {
+    publisherVersions: () =>
+      cloudflareBinding(
+        {
+          endpoint: cfg.origin,
+          bucket: cfg.bucket,
+          accountId: cfg.account,
+          ...signerOf(cfg.publish),
+        },
+        { send, clock },
+      ).store,
+    storeOf: (bucket, pair, s = send) =>
+      createS3ObjectStore(
+        { origin: cfg.origin, bucket, region: 'auto', ...signerOf(pair) },
+        { send: s, clock },
+      ),
+    tightSend,
+    remove(bucket, pair, key) {
+      const path = `/${bucket}/${uriEncode(key, true)}`;
+      if (!buckets.includes(bucket) || bucketOfPath(path) !== bucket || key === '')
+        return Promise.reject(new Error('OBJECT_REAL_GUARD'));
+      const amzDate = amzDateOf(new Date());
+      const payloadHash = sha256Hex(new Uint8Array(0));
+      const headers = { host: o.host, 'x-amz-content-sha256': payloadHash, 'x-amz-date': amzDate };
+      const signed = authorizationHeader({
+        method: 'DELETE',
+        path,
+        query: [],
+        headers,
+        payloadHash,
+        amzDate,
+        region: 'auto',
+        service: 's3',
+        ...signerOf(pair),
+      });
+      return new Promise<number>((resolve, reject) => {
+        const r = https.request(
+          {
+            hostname: o.hostname,
+            port: o.port,
+            method: 'DELETE',
+            path,
+            headers: { ...headers, ['authorization']: signed },
+          },
+          (res) => {
+            res.resume();
+            res.on('end', () => resolve(res.statusCode ?? 0));
+            res.on('error', () => reject(new Error('OBJECT_REAL_DELETE_NETWORK')));
+          },
+        );
+        // 固定消息:底层错误文本里可能有带账号标识的主机名
+        r.setTimeout(30_000, () => r.destroy(new Error('OBJECT_REAL_DELETE_TIMEOUT')));
+        r.on('error', () => reject(new Error('OBJECT_REAL_DELETE_NETWORK')));
+        r.end();
+      });
+    },
+  };
+}
