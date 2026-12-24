@@ -99,6 +99,7 @@ describe('连接前的拒绝:零请求,抛 KwError(s3.ts 原样上抛,不当成�
       `${ORIGIN}/kw-demo`,
       `${ORIGIN}?x=1`,
       `${ORIGIN}:0`,
+      ['https', '//[::1]:8443'].join(':'),
       ['https', '//u:p@store.example.invalid'].join(':'),
       'store.example.invalid',
       '',

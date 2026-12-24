@@ -37,7 +37,7 @@ async function removeRetrying(
 ): Promise<number> {
   for (let attempt = 1; ; attempt++) {
     try {
-      const status = await w.remove(bucket, pair, key);
+      const { status } = await w.remove(bucket, pair, key);
       if (status < 500 || attempt >= 3) return status;
     } catch (e) {
       if (attempt >= 3) throw e;
@@ -93,7 +93,8 @@ if (env.kind === 'off') {
   }, 600_000);
 
   afterAll(async () => {
-    // 先等全部在途请求收敛(含超时用例里已发出的写),再清理
+    // 先封口(超时用例里迟到的调用零发送即拒),再等全部在途请求收敛(含已发出的写),然后清理
+    inflight.close();
     await inflight.drain();
     for (const l of w.sendLines()) console.log(`PRIM-SEND ${l}`);
     const left = await sweep(w, cfg, ns);
@@ -119,10 +120,11 @@ if (env.kind === 'off') {
           readerVersions: on(cfg.bucket, cfg.read),
           publisherAuth: on(cfg.authBucket, cfg.publish),
           readerAuth: on(cfg.authBucket, cfg.read),
-          readerDelete: (key) => w.remove(cfg.bucket, cfg.read, `${sp}${key}`),
+          readerDelete: (key) =>
+            inflight.track(() => w.remove(cfg.bucket, cfg.read, `${sp}${key}`)),
           pullVersions: on(cfg.bucket, cfg.pull),
           pullAuth: on(cfg.authBucket, cfg.pull),
-          pullDelete: (key) => w.remove(cfg.bucket, cfg.pull, `${sp}${key}`),
+          pullDelete: (key) => inflight.track(() => w.remove(cfg.bucket, cfg.pull, `${sp}${key}`)),
           secrets: cfg.secrets,
         },
       };

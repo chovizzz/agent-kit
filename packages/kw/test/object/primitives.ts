@@ -19,6 +19,9 @@ import {
 } from './primitives.frozen.js';
 import type { PrimHarnessName } from './primitives.frozen.js';
 
+/** 删除请求的应答:状态码与白名单内的服务端错误码(认不出的记 `other`,不带原文)。 */
+export type DeleteAnswer = { status: number; code: string };
+
 /** 只有真平台能判的视图(都落在同一个命名空间上)。 */
 export type RealViews = {
   /** 发布者的访问标识配错误的签名值 / 不存在的访问标识。 */
@@ -31,13 +34,13 @@ export type RealViews = {
   /** 授权桶上的同名命名空间:发布者凭证 / 查询端凭证。 */
   publisherAuth: ObjectStore;
   readerAuth: ObjectStore;
-  /** 查询端凭证签名的删除请求(版本桶,命名空间内的键);返回 HTTP 状态码。 */
-  readerDelete(key: string): Promise<number>;
+  /** 查询端凭证签名的删除请求(版本桶,命名空间内的键)。 */
+  readerDelete(key: string): Promise<DeleteAnswer>;
   /** 只拉取成员的凭证:版本桶 / 授权桶。 */
   pullVersions: ObjectStore;
   pullAuth: ObjectStore;
-  /** 只拉取成员凭证签名的删除请求(版本桶,命名空间内的键);返回 HTTP 状态码。 */
-  pullDelete(key: string): Promise<number>;
+  /** 只拉取成员凭证签名的删除请求(版本桶,命名空间内的键)。 */
+  pullDelete(key: string): Promise<DeleteAnswer>;
   /** 不得出现在任何错误文本里的值(凭证、账号标识、端点主机)。 */
   secrets: readonly string[];
 };
@@ -209,7 +212,7 @@ async function readOnlyVersionBucket(
   c: Ctx,
   s: Space,
   view: ObjectStore,
-  del: (key: string) => Promise<number>,
+  del: (key: string) => Promise<DeleteAnswer>,
   secrets: readonly string[],
 ): Promise<void> {
   expect(await s.store.createIfAbsent('mx/v', utf8('orig'))).toEqual({ fact: 'applied' });
@@ -224,7 +227,8 @@ async function readOnlyVersionBucket(
   c.checked('create_denied');
   errors.push(await deniedWrite(view.replaceIfMatch('mx/v', orig!.etag, utf8('evil'))));
   c.checked('replace_denied');
-  expect([401, 403]).toContain(await del('mx/v'));
+  // 只认「无权」:签名错(SignatureDoesNotMatch)也是 403,但说明不了角色没有删除权
+  expect(await del('mx/v')).toEqual({ status: 403, code: 'AccessDenied' });
   c.checked('delete_denied');
   const after = await s.store.get('mx/v');
   expect(after === null ? null : text(after.bytes)).toBe('orig');
@@ -370,7 +374,10 @@ export function describeObjectPrimitives(harness: PrimHarness): void {
         `PRIM-STAT ${harness.name} P3_PAGED keys=${keys.length} unknown=${unknown.length}`,
       );
       expect(unknown.length, 'unknown 过多:不是偶发').toBeLessThanOrEqual(P3_PAGED_MAX_UNKNOWN);
-      for (const k of unknown) await resolveUnknownCreate(store, k, utf8('x'));
+      for (const k of unknown) {
+        c.signal.throwIfAborted(); // 用例超时后不再发写
+        await resolveUnknownCreate(store, k, utf8('x'));
+      }
       const listed = await store.list('paged/');
       expect(listed.length).toBe(P3_PAGED_KEYS);
       expect(sorted(listed)).toEqual(keys);
@@ -437,8 +444,9 @@ export function describeObjectPrimitives(harness: PrimHarness): void {
         [r.badValue, 'bad_value_auth'],
         [r.badId, 'bad_id_auth'],
       ] as const) {
-        for (const p of [view.get('p5/k'), view.list('p5/')]) {
-          const got = await settle(p);
+        // 逐个发出:同时发出时先到的拒绝之外,另一个可能成为未处理的拒绝
+        for (const op of [() => view.get('p5/k'), () => view.list('p5/')]) {
+          const got = await settle(op());
           expect(shape(got)).toEqual(AUTH);
           errors.push(got);
         }
@@ -505,10 +513,12 @@ export function describeObjectPrimitives(harness: PrimHarness): void {
       c.checked('get_allowed');
       expect(await r.readerAuth.list('')).toEqual([]);
       c.checked('list_allowed');
-      await deniedWrite(r.readerAuth.createIfAbsent('mx/a', utf8('evil')));
+      const denied = await deniedWrite(r.readerAuth.createIfAbsent('mx/a', utf8('evil')));
       c.checked('create_denied');
       expect(await r.readerAuth.get('mx/a')).toBeNull();
       c.checked('nothing_written');
+      expectNoEcho([denied], r.secrets);
+      c.checked('no_echo');
     });
 
     const timeout = harness.timeoutMs ?? 120_000;

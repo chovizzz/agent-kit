@@ -13,6 +13,8 @@ import { utf8 } from '../../src/util/hash.js';
 import {
   OBJ_REAL_VARS as V,
   absentIdLike,
+  inflightTracker,
+  s3ErrorCode,
   R2_HOST_SUFFIX,
   ObjectRealConfigError,
   bucketOfPath,
@@ -389,7 +391,7 @@ describe('发送结局计数只记封闭枚举(真 R2 作业日志用)', () => {
     expect(t.lines()).toEqual([
       'P5_AUTH bad@ver GET err_network x1',
       'P5_AUTH bad@ver GET http_200 x1',
-      'P5_AUTH bad@ver PUT http_403 x2',
+      'P5_AUTH bad@ver PUT http_403_- x2',
     ]);
     expect(t.lines().join('\n')).not.toContain(secret);
   });
@@ -432,5 +434,48 @@ describe('M-PRIM-PAGED-UNKNOWN:unknown 由重读判定,不当成已生效', () =
     const mem = new MemObjects();
     const s: ObjectStore = { ...mem.store(), createIfAbsent: async () => ({ fact: 'unknown' }) };
     expect(await failing(() => resolveUnknownCreate(s, 'a', utf8('x')))).toBe('rejected');
+  });
+});
+
+describe('M-OREAL-TRACK-CLOSED:清理前封口,之后的调用零发送即拒', () => {
+  it('封口后经登记的原语与直接登记的调用都不发出;封口前发出的由 drain 等到收敛', async () => {
+    const mem = new MemObjects();
+    const t = inflightTracker();
+    const s = t.wrap(mem.store());
+    let release!: () => void;
+    const slow = t.track(() => new Promise<string>((r) => (release = () => r('done'))));
+    t.close();
+    await expect(s.createIfAbsent('late', utf8('x'))).rejects.toMatchObject({
+      code: 'E_INTERNAL',
+      detail: { reason: 'object_real_guard' },
+    });
+    let called = false;
+    await expect(
+      t.track(async () => {
+        called = true;
+        return 1;
+      }),
+    ).rejects.toMatchObject({ code: 'E_INTERNAL' });
+    expect(called).toBe(false);
+    expect(mem.calls).toEqual([]);
+    let drained = false;
+    const d = t.drain().then(() => (drained = true));
+    await Promise.resolve();
+    expect(drained).toBe(false);
+    release();
+    await d;
+    expect(await slow).toBe('done');
+  });
+});
+
+describe('服务端错误码只按白名单投影', () => {
+  it('白名单内原样、其余 other、无错误码 -', () => {
+    const xml = (c: string) => utf8(`<Error><Code>${c}</Code><Message>m</Message></Error>`);
+    expect(s3ErrorCode(xml('AccessDenied'))).toBe('AccessDenied');
+    expect(s3ErrorCode(xml('SignatureDoesNotMatch'))).toBe('SignatureDoesNotMatch');
+    expect(s3ErrorCode(xml(VALUES[V.publishValue]))).toBe('other');
+    expect(s3ErrorCode(utf8('no code here'))).toBe('-');
+    expect(sendOutcome({ status: 403, body: xml('AccessDenied') })).toBe('http_403_AccessDenied');
+    expect(sendOutcome({ status: 200, body: xml('AccessDenied') })).toBe('http_200');
   });
 });

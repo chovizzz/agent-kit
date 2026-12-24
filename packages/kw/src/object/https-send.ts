@@ -85,6 +85,8 @@ export function parseHttpsOrigin(
   if (u.username !== '' || u.password !== '') return null;
   // 端口 0 会被回落成缺省端口:签名里的 host 与实际连接不一致,拒
   if (u.port === '0') return null;
+  // IPv6 字面量:URL 的 hostname 带方括号,原样交给连接会连错;本发送端只连域名,一律拒
+  if (u.hostname.startsWith('[')) return null;
   return { hostname: u.hostname, port: u.port === '' ? 443 : Number(u.port), host: u.host };
 }
 

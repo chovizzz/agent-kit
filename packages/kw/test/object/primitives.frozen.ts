@@ -82,7 +82,7 @@ export const PRIM_FROZEN: Readonly<Record<string, PrimCase>> = {
   },
   MX_READER_AUTH_BUCKET: {
     applies: REAL,
-    checks: ['get_allowed', 'list_allowed', 'create_denied', 'nothing_written'],
+    checks: ['get_allowed', 'list_allowed', 'create_denied', 'nothing_written', 'no_echo'],
   },
   /** 只拉取成员:版本桶只读。 */
   MX_PULL_VERSION_BUCKET: {

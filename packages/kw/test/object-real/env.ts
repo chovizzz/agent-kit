@@ -258,9 +258,19 @@ export function prefixedStore(s: ObjectStore, ns: string): ObjectStore {
  * 在途请求登记:包住的原语每次调用都登记,`drain()` 等到全部收敛。清理在它之后开始,用例超时后仍在途的写不会与
  * 清理交错(超时只停止派发,已发出的请求由发送端自己的时限收敛)。
  */
-export function inflightTracker(): { wrap(s: ObjectStore): ObjectStore; drain(): Promise<void> } {
+export function inflightTracker(): {
+  wrap(s: ObjectStore): ObjectStore;
+  track<T>(f: () => Promise<T>): Promise<T>;
+  /** 封口:之后经本登记发起的调用一律零发送即拒;再 `drain()` 等已发出的收敛。 */
+  close(): void;
+  drain(): Promise<void>;
+} {
   const live = new Set<Promise<unknown>>();
-  const track = <T>(p: Promise<T>): Promise<T> => {
+  let closed = false;
+  const track = <T>(f: () => Promise<T>): Promise<T> => {
+    // MUTATION-ANCHOR: M-OREAL-TRACK-CLOSED
+    if (closed) return Promise.reject(guardError());
+    const p = f();
     live.add(p);
     const done = (): void => void live.delete(p);
     p.then(done, done);
@@ -268,20 +278,51 @@ export function inflightTracker(): { wrap(s: ObjectStore): ObjectStore; drain():
   };
   return {
     wrap: (s) => ({
-      get: (k) => track(s.get(k)),
-      list: (p) => track(s.list(p)),
-      createIfAbsent: (k, b) => track(s.createIfAbsent(k, b)),
-      replaceIfMatch: (k, e, b) => track(s.replaceIfMatch(k, e, b)),
+      get: (k) => track(() => s.get(k)),
+      list: (p) => track(() => s.list(p)),
+      createIfAbsent: (k, b) => track(() => s.createIfAbsent(k, b)),
+      replaceIfMatch: (k, e, b) => track(() => s.replaceIfMatch(k, e, b)),
     }),
+    track,
+    close() {
+      closed = true;
+    },
     async drain() {
       while (live.size > 0) await Promise.allSettled([...live]);
     },
   };
 }
 
-/** 一次发送的结局(封闭枚举):HTTP 状态码,或发送端错误的类别。不含任何请求或应答内容。 */
-export function sendOutcome(r: { status: number } | { error: unknown }): string {
-  if ('status' in r) return Number.isInteger(r.status) ? `http_${r.status}` : 'http_other';
+/** 记入日志的服务端错误码白名单;其余一律 `other`(不带应答原文)。 */
+const S3_CODES: ReadonlySet<string> = new Set([
+  'AccessDenied',
+  'SignatureDoesNotMatch',
+  'InvalidAccessKeyId',
+  'InvalidArgument',
+  'Unauthorized',
+  'NoSuchKey',
+  'NoSuchBucket',
+  'PreconditionFailed',
+  'InternalError',
+  'ServiceUnavailable',
+  'SlowDown',
+]);
+/** 应答体里的 S3 错误码,投影到白名单(无错误码 -> `-`)。 */
+export function s3ErrorCode(body: Uint8Array): string {
+  const m = /<Code>([^<]{0,64})<\/Code>/.exec(new TextDecoder().decode(body.subarray(0, 4096)));
+  if (m === null) return '-';
+  return S3_CODES.has(m[1] as string) ? (m[1] as string) : 'other';
+}
+
+/** 一次发送的结局(封闭枚举):HTTP 状态码(非 2xx 带白名单错误码),或发送端错误的类别。不含任何请求或应答内容。 */
+export function sendOutcome(r: { status: number; body?: Uint8Array } | { error: unknown }): string {
+  if ('status' in r) {
+    if (!Number.isInteger(r.status)) return 'http_other';
+    const ok = r.status >= 200 && r.status < 300;
+    return ok || r.body === undefined
+      ? `http_${r.status}`
+      : `http_${r.status}_${s3ErrorCode(r.body)}`;
+  }
   const e = r.error as { name?: unknown; kind?: unknown; code?: unknown } | null;
   if (e?.name === 'HttpTimeout') return 'err_timeout';
   if (e?.name === 'HttpSendError')
@@ -305,7 +346,7 @@ export function sendTally(currentCase: () => string): {
       const k = `${currentCase()} ${label} ${req.method}`;
       try {
         const res = await send(req);
-        add(`${k} ${sendOutcome({ status: res.status })}`);
+        add(`${k} ${sendOutcome({ status: res.status, body: res.body })}`);
         return res;
       } catch (error) {
         add(`${k} ${sendOutcome({ error })}`);
