@@ -1,0 +1,18 @@
+# KW7 7b 干净机器走通的客户端镜像(CONTRACT §21.9「干净」):只有 Node 与 OpenSSH 客户端,没有仓库检出、pnpm、node_modules。
+# 基础镜像由 run.sh 以构建参数给出(C1/C2 用 Node 22,C3 用 Node 20)。成员账号 kwm(uid 1000,非 root),HOME 由 run.sh 挂命名卷。
+# 构建上下文里只有本次打包门禁检过的 tgz 与走通用的几个脚本;脚本归 root、只读,不进发布包。
+ARG BASE=node:22-alpine
+FROM ${BASE}
+RUN sed -i 's#dl-cdn.alpinelinux.org#mirrors.aliyun.com#' /etc/apk/repositories \
+ && apk add --no-cache openssh-client \
+ && (deluser --remove-home node 2>/dev/null || true) \
+ && (getent group 1000 >/dev/null || addgroup -g 1000 kwm) \
+ && adduser -D -u 1000 -G "$(getent group 1000 | cut -d: -f1)" -h /kwhome -s /bin/sh kwm \
+ && mkdir /opt/kw-dist /opt/kw-walk
+COPY kw.tgz /opt/kw-dist/kw.tgz
+COPY walk/ /opt/kw-walk/
+RUN chown -R root:root /opt/kw-dist /opt/kw-walk \
+ && chmod 0755 /opt/kw-dist /opt/kw-walk \
+ && chmod 0444 /opt/kw-dist/kw.tgz /opt/kw-walk/*
+USER 1000:1000
+CMD ["tail", "-f", "/dev/null"]

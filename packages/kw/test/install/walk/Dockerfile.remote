@@ -1,0 +1,22 @@
+# KW7 7b ssh 存放主机镜像:与 test/sshd/ 同一套 sshd 配置与账号做法,但远端 kw 不用包装脚本,
+# 由 run.sh 以 INSTALL 的安装命令装同一个 tgz(npm 全局目录设在 /usr,kw 与 node 都在登录后的 PATH 上)。
+# 存放目录 /srv/kw 在命名卷上(run.sh 把属主改为 kwpub、权限 0700)。不声明对外端口,run.sh 也不发布端口。
+FROM node:22-alpine
+RUN sed -i 's#dl-cdn.alpinelinux.org#mirrors.aliyun.com#' /etc/apk/repositories \
+ && apk add --no-cache openssh-server \
+ && (deluser --remove-home node 2>/dev/null || true) \
+ && addgroup -g 2000 kwpub \
+ && adduser -D -u 2000 -G kwpub -h /var/kwpub -s /bin/sh kwpub \
+ && sed -i 's/^kwpub:!:/kwpub:*:/' /etc/shadow \
+ && ln -sf /usr/local/bin/node /usr/bin/node \
+ && mkdir -p /etc/ssh/keys /srv/kw /opt/kw-dist /opt/kw-walk \
+ && chmod 0755 /srv /srv/kw
+COPY sshd_config /etc/ssh/sshd_config
+COPY host_key /etc/ssh/keys/ssh_host_ed25519_key
+COPY authorized_keys /etc/ssh/keys/authorized_keys
+COPY kw.tgz /opt/kw-dist/kw.tgz
+COPY walk/ /opt/kw-walk/
+RUN chmod 0600 /etc/ssh/keys/ssh_host_ed25519_key \
+ && chmod 0644 /etc/ssh/keys/authorized_keys /opt/kw-dist/kw.tgz \
+ && chown -R root:root /etc/ssh /opt/kw-dist /opt/kw-walk
+CMD ["/usr/sbin/sshd", "-D", "-e"]
