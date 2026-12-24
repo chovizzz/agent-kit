@@ -17,7 +17,8 @@ import {
   runNamespace,
   staleNamespaces,
 } from './env.js';
-import type { ObjectRealOn } from './env.js';
+import type { HttpAnswer, ObjectRealOn } from './env.js';
+import type { ObjectStore } from '../../src/object/port.js';
 import { realWorld } from './world.js';
 import type { RealWorld } from './world.js';
 
@@ -106,8 +107,25 @@ if (env.kind === 'off') {
     timeoutMs: 300_000,
     async space() {
       const sp = `${ns}${++spaces}/`;
-      const on = (bucket: string, pair: typeof cfg.publish, send?: typeof w.tightSend) =>
-        inflight.wrap(prefixedStore(w.storeOf(bucket, pair, send), sp));
+      // 每个视图最近一次收到的平台应答(状态码与白名单错误码),供拒绝原因断言取用
+      const answers = new Map<ObjectStore, { take(): HttpAnswer | undefined }>();
+      const on = (bucket: string, pair: typeof cfg.publish, send?: typeof w.tightSend) => {
+        let last: HttpAnswer | undefined;
+        const view = inflight.wrap(
+          prefixedStore(
+            w.storeOf(bucket, pair, send, (a) => void (last = a)),
+            sp,
+          ),
+        );
+        answers.set(view, {
+          take: () => {
+            const a = last;
+            last = undefined;
+            return a;
+          },
+        });
+        return view;
+      };
       return {
         store: inflight.wrap(prefixedStore(w.publisherVersions(), sp)),
         real: {
@@ -126,6 +144,7 @@ if (env.kind === 'off') {
           pullAuth: on(cfg.authBucket, cfg.pull),
           pullDelete: (key) => inflight.track(() => w.remove(cfg.bucket, cfg.pull, `${sp}${key}`)),
           secrets: cfg.secrets,
+          takeAnswer: (view) => answers.get(view)?.take(),
         },
       };
     },

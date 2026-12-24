@@ -29,7 +29,7 @@ import {
 import type { ObjectRealEnv, ObjectRealOn } from '../object-real/env.js';
 import { MemObjects } from './mem-store.js';
 import { PRIM_FROZEN } from './primitives.frozen.js';
-import { resolveUnknownCreate } from './primitives.js';
+import { errorText, resolveUnknownCreate, sanitizeUnexpected } from './primitives.js';
 
 const ACCT = '0a'.repeat(16);
 const HOST = `${ACCT}${R2_HOST_SUFFIX}`;
@@ -305,6 +305,9 @@ describe('运行命名空间与崩溃残留', () => {
       'itest/garbage/k',
       'itest/20261221T090000Z-zz/k',
       'other/20261221T090000Z-00000003/k',
+      // 日历上不存在的时间:解析器会顺延成别的日子,不认
+      'itest/20260231T000000Z-00000004/k',
+      'itest/20261221T250000Z-00000005/k',
     ];
     expect(staleNamespaces(keys, now, 24 * 60 * 60 * 1000)).toEqual([
       'itest/20261221T090000Z-00000001/',
@@ -477,5 +480,25 @@ describe('服务端错误码只按白名单投影', () => {
     expect(s3ErrorCode(utf8('no code here'))).toBe('-');
     expect(sendOutcome({ status: 403, body: xml('AccessDenied') })).toBe('http_403_AccessDenied');
     expect(sendOutcome({ status: 200, body: xml('AccessDenied') })).toBe('http_200');
+  });
+});
+
+describe('M-PRIM-SANITIZE:错误文本含 cause 链;意外错误只以封闭枚举交给测试框架', () => {
+  const secret = VALUES[V.publishValue];
+  it('cause 里的值也算回显', () => {
+    const e = new Error('safe', { cause: new Error(secret) });
+    expect(errorText(e).includes(secret)).toBe(true);
+  });
+  it('意外错误(含 cause)换成只带 code / reason 枚举的错误;断言失败原样', () => {
+    const raw = Object.assign(new KwError('E_BACKEND_IO', { reason: 'network' }), {
+      cause: new Error(secret),
+    });
+    const out = sanitizeUnexpected(raw);
+    expect(errorText(out).includes(secret)).toBe(false);
+    expect((out as Error).message).toBe('unexpected error: code=E_BACKEND_IO reason=network');
+    const odd = sanitizeUnexpected(new Error(secret));
+    expect(errorText(odd).includes(secret)).toBe(false);
+    const assertion = Object.assign(new Error('x'), { name: 'AssertionError' });
+    expect(sanitizeUnexpected(assertion)).toBe(assertion);
   });
 });

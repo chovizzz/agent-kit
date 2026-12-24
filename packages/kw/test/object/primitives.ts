@@ -7,7 +7,7 @@
  * 不会带出错误里可能夹带的凭证值;凭证不回显另由 `no_echo` 检查点按布尔判定。
  */
 import { describe, expect, it } from 'vitest';
-import type { ObjectStore, ObjectWrite } from '../../src/object/port.js';
+import type { ObjectStore } from '../../src/object/port.js';
 import { probeConditionalWrite } from '../../src/object/publish-target.js';
 import { utf8 } from '../../src/util/hash.js';
 import {
@@ -19,8 +19,10 @@ import {
 } from './primitives.frozen.js';
 import type { PrimHarnessName } from './primitives.frozen.js';
 
-/** 删除请求的应答:状态码与白名单内的服务端错误码(认不出的记 `other`,不带原文)。 */
-export type DeleteAnswer = { status: number; code: string };
+/** 平台应答的投影:状态码与白名单内的服务端错误码(认不出的记 `other`,无错误码 `-`,不带原文)。 */
+export type PlatformAnswer = { readonly status: number; readonly code: string };
+/** 删除请求的应答。 */
+export type DeleteAnswer = PlatformAnswer;
 
 /** 只有真平台能判的视图(都落在同一个命名空间上)。 */
 export type RealViews = {
@@ -43,6 +45,8 @@ export type RealViews = {
   pullDelete(key: string): Promise<DeleteAnswer>;
   /** 不得出现在任何错误文本里的值(凭证、账号标识、端点主机)。 */
   secrets: readonly string[];
+  /** 取走经该视图最近一次收到的平台应答(取后清空);没有应答(传输失败 / 未发出)-> undefined。 */
+  takeAnswer(view: ObjectStore): PlatformAnswer | undefined;
 };
 
 export type Space = {
@@ -61,18 +65,19 @@ export type PrimHarness = {
 const text = (b: Uint8Array): string => new TextDecoder().decode(b);
 
 type Settled = { ok: boolean; code?: string; reason?: string; raw: unknown };
+function settledFields(e: unknown): { code?: string; reason?: string } {
+  const x = (e ?? {}) as { code?: unknown; detail?: { reason?: unknown } };
+  return {
+    ...(typeof x.code === 'string' ? { code: x.code } : {}),
+    ...(typeof x.detail?.reason === 'string' ? { reason: x.detail.reason } : {}),
+  };
+}
 async function settle(p: Promise<unknown>): Promise<Settled> {
   try {
     await p;
     return { ok: true, raw: undefined };
   } catch (e) {
-    const x = e as { code?: unknown; detail?: { reason?: unknown } };
-    return {
-      ok: false,
-      ...(typeof x.code === 'string' ? { code: x.code } : {}),
-      ...(typeof x.detail?.reason === 'string' ? { reason: x.detail.reason } : {}),
-      raw: e,
-    };
+    return { ok: false, ...settledFields(e), raw: e };
   }
 }
 /**
@@ -108,10 +113,45 @@ const shape = (s: Settled) => ({
 });
 const AUTH = { ok: false, code: 'E_BACKEND_IO', reason: 'auth' };
 
-/** 被拒的写在 P5 下必须是抛出的鉴权失败,不是「前置条件失败」结果值。 */
-async function deniedWrite(p: Promise<ObjectWrite>): Promise<Settled> {
-  const s = await settle(p);
+/**
+ * 拒绝原因(实测 12-24):角色无权 = 403 `AccessDenied`;签名值错 = 403 `SignatureDoesNotMatch`;两者在生产分类里都是
+ * `auth`,但权限矩阵只认前者——签错的请求说明不了角色没有这项权限。
+ */
+const NO_PERMISSION: PlatformAnswer = { status: 403, code: 'AccessDenied' };
+const BAD_SIGNATURE: PlatformAnswer = { status: 403, code: 'SignatureDoesNotMatch' };
+/** 不存在的(等长)访问标识:平台的具体拒绝码未经实测钉死,只认鉴权类拒绝;参数错误(400)不算。 */
+const UNKNOWN_ID_CODES: ReadonlySet<string> = new Set([
+  'InvalidAccessKeyId',
+  'AccessDenied',
+  'Unauthorized',
+  'SignatureDoesNotMatch',
+]);
+type AnswerCheck = (a: PlatformAnswer | undefined) => void;
+const answerIs =
+  (want: PlatformAnswer): AnswerCheck =>
+  (a) =>
+    expect(a, '平台应答').toEqual(want);
+const unknownIdAnswer: AnswerCheck = (a) => {
+  expect(a, '平台应答').toBeDefined();
+  expect([401, 403], '平台应答状态').toContain(a!.status);
+  expect(UNKNOWN_ID_CODES.has(a!.code), `平台应答错误码 ${a!.code}`).toBe(true);
+};
+
+/**
+ * 被拒的操作:必须是抛出的鉴权失败(不是「前置条件失败」结果值或「已生效」),且平台给的拒绝原因符合 `want`。
+ * 逐个调用(`op` 是函数):不会有同时在途的另一个拒绝变成未处理。
+ */
+async function denied(
+  r: RealViews,
+  view: ObjectStore,
+  op: () => Promise<unknown>,
+  want: AnswerCheck,
+): Promise<Settled> {
+  r.takeAnswer(view);
+  const s = await settle(op());
   expect(shape(s)).toEqual(AUTH);
+  // MUTATION-ANCHOR: M-PRIM-DENY-REASON
+  want(r.takeAnswer(view));
   return s;
 }
 
@@ -123,16 +163,38 @@ function safeJson(v: unknown): string {
   }
 }
 
+/** 错误的全部可见文本(含 `cause` 链,至多 5 层;`cause` 默认不可枚举,JSON 序列化看不到它)。 */
+export function errorText(e: unknown): string {
+  const parts: string[] = [];
+  let cur: unknown = e;
+  for (let depth = 0; depth < 5 && cur !== undefined && cur !== null; depth++) {
+    const x = cur as { stack?: unknown; detail?: unknown; cause?: unknown };
+    parts.push(String(cur), String(x.stack ?? ''), safeJson(cur), safeJson(x.detail));
+    cur = typeof cur === 'object' ? x.cause : undefined;
+  }
+  return parts.join('\n');
+}
+
 /** 错误的全部可见文本里不含任一配置值(只报布尔,不打印值)。 */
 function expectNoEcho(errors: readonly Settled[], secrets: readonly string[]): void {
   expect(errors.length).toBeGreaterThan(0);
   expect(secrets.length).toBeGreaterThan(0);
   for (const s of errors) {
-    const e = s.raw as { stack?: unknown; detail?: unknown } | undefined;
-    const all = [String(e), String(e?.stack ?? ''), safeJson(e), safeJson(e?.detail)].join('\n');
+    const all = errorText(s.raw);
     const leaked = secrets.filter((v) => v !== '' && all.includes(v)).length;
     expect(leaked, '错误文本带出了配置值(值不打印)').toBe(0);
   }
+}
+
+/**
+ * 用例体里意外抛出的非断言错误换成只含封闭枚举的错误再交给测试框架:原错误(及其 `cause`)不进报告。
+ * 断言失败原样上抛(断言只比较投影后的纯数据)。
+ */
+export function sanitizeUnexpected(e: unknown): unknown {
+  // 断言失败与用例超时的中止原样上抛(都不带被测错误的原文)
+  if (e instanceof Error && (e.name === 'AssertionError' || e.name === 'AbortError')) return e;
+  const s = shape({ ok: false, ...settledFields(e), raw: undefined });
+  return new Error(`unexpected error: code=${s.code ?? '-'} reason=${s.reason ?? '-'}`);
 }
 
 /**
@@ -211,9 +273,9 @@ export async function resolveUnknownCreate(
 async function readOnlyVersionBucket(
   c: Ctx,
   s: Space,
+  r: RealViews,
   view: ObjectStore,
   del: (key: string) => Promise<DeleteAnswer>,
-  secrets: readonly string[],
 ): Promise<void> {
   expect(await s.store.createIfAbsent('mx/v', utf8('orig'))).toEqual({ fact: 'applied' });
   const orig = await s.store.get('mx/v');
@@ -223,34 +285,33 @@ async function readOnlyVersionBucket(
   expect(await view.list('mx/')).toEqual(['mx/v']);
   c.checked('list_allowed');
   const errors: Settled[] = [];
-  errors.push(await deniedWrite(view.createIfAbsent('mx/new', utf8('evil'))));
+  const deny = answerIs(NO_PERMISSION);
+  errors.push(await denied(r, view, () => view.createIfAbsent('mx/new', utf8('evil')), deny));
   c.checked('create_denied');
-  errors.push(await deniedWrite(view.replaceIfMatch('mx/v', orig!.etag, utf8('evil'))));
+  errors.push(
+    await denied(r, view, () => view.replaceIfMatch('mx/v', orig!.etag, utf8('evil')), deny),
+  );
   c.checked('replace_denied');
-  // 只认「无权」:签名错(SignatureDoesNotMatch)也是 403,但说明不了角色没有删除权
-  expect(await del('mx/v')).toEqual({ status: 403, code: 'AccessDenied' });
+  expect(await del('mx/v')).toEqual(NO_PERMISSION);
   c.checked('delete_denied');
   const after = await s.store.get('mx/v');
   expect(after === null ? null : text(after.bytes)).toBe('orig');
   expect(after!.etag).toBe(orig!.etag);
   expect(await s.store.get('mx/new')).toBeNull();
   c.checked('bytes_unchanged');
-  expectNoEcho(errors, secrets);
+  expectNoEcho(errors, r.secrets);
   c.checked('no_echo');
 }
 
 /** 对授权桶无权的角色:读、列举、条件写都拒(鉴权失败),授权桶上什么也没写下(由查询端核对)。 */
 async function noAccessAuthBucket(c: Ctx, r: RealViews, view: ObjectStore): Promise<void> {
   const errors: Settled[] = [];
-  const get = await settle(view.get('mx/k'));
-  expect(shape(get)).toEqual(AUTH);
-  errors.push(get);
+  const deny = answerIs(NO_PERMISSION);
+  errors.push(await denied(r, view, () => view.get('mx/k'), deny));
   c.checked('get_denied');
-  const list = await settle(view.list(''));
-  expect(shape(list)).toEqual(AUTH);
-  errors.push(list);
+  errors.push(await denied(r, view, () => view.list(''), deny));
   c.checked('list_denied');
-  errors.push(await deniedWrite(view.createIfAbsent('mx/k', utf8('evil'))));
+  errors.push(await denied(r, view, () => view.createIfAbsent('mx/k', utf8('evil')), deny));
   c.checked('create_denied');
   expect(await r.readerAuth.get('mx/k')).toBeNull();
   expect(await r.readerAuth.list('')).toEqual([]);
@@ -274,11 +335,16 @@ export function describeObjectPrimitives(harness: PrimHarness): void {
     expect(body, `${id} 没有登记用例体`).toBeDefined();
     const e = ledger.get(id) ?? { done: 0, checks: new Set<string>() };
     ledger.set(id, e);
-    await body!({
-      space: () => harness.space(),
-      checked: (n) => void e.checks.add(n),
-      signal,
-    });
+    try {
+      await body!({
+        space: () => harness.space(),
+        checked: (n) => void e.checks.add(n),
+        signal,
+      });
+    } catch (err) {
+      // MUTATION-ANCHOR: M-PRIM-SANITIZE
+      throw sanitizeUnexpected(err);
+    }
     signal.throwIfAborted(); // 超时后才跑完的用例体不算完成
     e.done++; // 只在最后一个业务断言之后记
   };
@@ -368,12 +434,20 @@ export function describeObjectPrimitives(harness: PrimHarness): void {
         c.signal,
       );
       // 新键不可能已存在:前置条件失败一个都不许有
-      expect(facts.filter((f) => f.fact === 'precondition_failed')).toEqual([]);
+      // 结局只许 applied / unknown(投影成封闭枚举再比,不回显原值)
+      const FACTS = new Set(['applied', 'unknown', 'precondition_failed']);
+      expect(
+        facts
+          .map((f) => (FACTS.has(f.fact) ? f.fact : '<other>'))
+          .filter((f) => f !== 'applied' && f !== 'unknown'),
+      ).toEqual([]);
       const unknown = keys.filter((_, i) => facts[i]!.fact === 'unknown');
       console.log(
         `PRIM-STAT ${harness.name} P3_PAGED keys=${keys.length} unknown=${unknown.length}`,
       );
-      expect(unknown.length, 'unknown 过多:不是偶发').toBeLessThanOrEqual(P3_PAGED_MAX_UNKNOWN);
+      expect(unknown.length, 'unknown 过多:不是偶发').toBeLessThanOrEqual(
+        P3_PAGED_MAX_UNKNOWN[harness.name],
+      );
       for (const k of unknown) {
         c.signal.throwIfAborted(); // 用例超时后不再发写
         await resolveUnknownCreate(store, k, utf8('x'));
@@ -440,20 +514,20 @@ export function describeObjectPrimitives(harness: PrimHarness): void {
       expect(await s.store.createIfAbsent('p5/k', utf8('good'))).toEqual({ fact: 'applied' });
       const good = await s.store.get('p5/k');
       const errors: Settled[] = [];
-      for (const [view, check] of [
-        [r.badValue, 'bad_value_auth'],
-        [r.badId, 'bad_id_auth'],
+      for (const [view, check, want] of [
+        [r.badValue, 'bad_value_auth', answerIs(BAD_SIGNATURE)],
+        [r.badId, 'bad_id_auth', unknownIdAnswer],
       ] as const) {
         // 逐个发出:同时发出时先到的拒绝之外,另一个可能成为未处理的拒绝
-        for (const op of [() => view.get('p5/k'), () => view.list('p5/')]) {
-          const got = await settle(op());
-          expect(shape(got)).toEqual(AUTH);
-          errors.push(got);
-        }
-        // 键已存在、标签正确:鉴权失败必须报鉴权,不能看成「前置条件失败」或「已生效」
-        errors.push(await deniedWrite(view.createIfAbsent('p5/k', utf8('evil'))));
-        errors.push(await deniedWrite(view.replaceIfMatch('p5/k', good!.etag, utf8('evil'))));
-        errors.push(await deniedWrite(view.createIfAbsent('p5/new', utf8('evil'))));
+        // 键已存在、标签正确的写:鉴权失败必须报鉴权,不能看成「前置条件失败」或「已生效」
+        for (const op of [
+          () => view.get('p5/k'),
+          () => view.list('p5/'),
+          () => view.createIfAbsent('p5/k', utf8('evil')),
+          () => view.replaceIfMatch('p5/k', good!.etag, utf8('evil')),
+          () => view.createIfAbsent('p5/new', utf8('evil')),
+        ])
+          errors.push(await denied(r, view, op, want));
         c.checked(check);
       }
       const after = await s.store.get('p5/k');
@@ -492,13 +566,13 @@ export function describeObjectPrimitives(harness: PrimHarness): void {
     prim('MX_READER_VERSION_BUCKET', async (c) => {
       const s = await c.space();
       const r = realOf(s);
-      await readOnlyVersionBucket(c, s, r.readerVersions, r.readerDelete, r.secrets);
+      await readOnlyVersionBucket(c, s, r, r.readerVersions, r.readerDelete);
     });
 
     prim('MX_PULL_VERSION_BUCKET', async (c) => {
       const s = await c.space();
       const r = realOf(s);
-      await readOnlyVersionBucket(c, s, r.pullVersions, r.pullDelete, r.secrets);
+      await readOnlyVersionBucket(c, s, r, r.pullVersions, r.pullDelete);
     });
 
     prim('MX_PULL_AUTH_BUCKET', async (c) => {
@@ -513,11 +587,17 @@ export function describeObjectPrimitives(harness: PrimHarness): void {
       c.checked('get_allowed');
       expect(await r.readerAuth.list('')).toEqual([]);
       c.checked('list_allowed');
-      const denied = await deniedWrite(r.readerAuth.createIfAbsent('mx/a', utf8('evil')));
+      const view = r.readerAuth;
+      const got = await denied(
+        r,
+        view,
+        () => view.createIfAbsent('mx/a', utf8('evil')),
+        answerIs(NO_PERMISSION),
+      );
       c.checked('create_denied');
       expect(await r.readerAuth.get('mx/a')).toBeNull();
       c.checked('nothing_written');
-      expectNoEcho([denied], r.secrets);
+      expectNoEcho([got], r.secrets);
       c.checked('no_echo');
     });
 

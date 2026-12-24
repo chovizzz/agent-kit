@@ -3,7 +3,7 @@
  * 另有测试专用的签名删除(清理本次运行写下的对象;生产发布原语没有删除,§20.6)。
  * 只由 `test/object-real/*.test.ts` 引用(该目录只在 `vitest.object-real.config.ts` 里跑)。
  */
-import type { IncomingMessage } from 'node:http';
+import type { ClientRequest, IncomingMessage } from 'node:http';
 import https from 'node:https';
 import { expect } from 'vitest';
 import {
@@ -18,6 +18,7 @@ import type { HttpSend } from '../../src/object/s3.js';
 import { amzDateOf, authorizationHeader, uriEncode } from '../../src/object/sigv4.js';
 import { sha256Hex } from '../../src/util/hash.js';
 import { bucketOfPath, guardSend, s3ErrorCode, sendTally, signerOf } from './env.js';
+import type { HttpAnswer } from './env.js';
 import type { DeleteAnswer } from '../object/primitives.js';
 import type { ObjectRealOn, Pair } from './env.js';
 
@@ -26,7 +27,13 @@ const clock = { now: () => new Date() };
 export type RealWorld = {
   /** 生产装配路径(`cloudflareBinding`)得到的版本桶原语,发布者凭证。 */
   publisherVersions(): ObjectStore;
-  storeOf(bucket: string, pair: Pair, send?: HttpSend): ObjectStore;
+  /** `onAnswer` 收到经这个原语发出的每个 HTTP 应答的投影(状态码与白名单错误码)。 */
+  storeOf(
+    bucket: string,
+    pair: Pair,
+    send?: HttpSend,
+    onAnswer?: (a: HttpAnswer) => void,
+  ): ObjectStore;
   /** 发送时限 1 毫秒的发送端(同样过两桶闸)。 */
   tightSend: HttpSend;
   /** 签名删除一个键;返回状态码与白名单错误码。只许两个测试桶。整请求 30 秒时限。 */
@@ -78,10 +85,10 @@ export function realWorld(cfg: ObjectRealOn): RealWorld {
         },
         { send: tally.wrap(send, labelOf(cfg.bucket, cfg.publish, send)), clock },
       ).store,
-    storeOf: (bucket, pair, s = send) =>
+    storeOf: (bucket, pair, s = send, onAnswer) =>
       createS3ObjectStore(
         { origin: cfg.origin, bucket, region: 'auto', ...signerOf(pair) },
-        { send: tally.wrap(s, labelOf(bucket, pair, s)), clock },
+        { send: tally.wrap(s, labelOf(bucket, pair, s), onAnswer), clock },
       ),
     sendLines: () => tally.lines(),
     tightSend,
@@ -106,54 +113,58 @@ export function realWorld(cfg: ObjectRealOn): RealWorld {
       return new Promise<DeleteAnswer>((resolve, reject) => {
         let settled = false;
         let res: IncomingMessage | undefined;
+        let r: ClientRequest | undefined;
+        // 所有终止路径都经这里:清时限、断开请求与应答,只用固定消息(底层错误文本可能带账号标识的主机名)
         const end = (f: () => void): void => {
           if (settled) return;
           settled = true;
           clearTimeout(timer);
           f();
         };
-        // 整请求时限(连接、发送、收完应答),不是空闲时限:到时断开请求与应答
-        const timer = setTimeout(
-          () =>
-            end(() => {
-              res?.destroy();
-              r.destroy();
-              reject(new Error('OBJECT_REAL_DELETE_TIMEOUT'));
-            }),
-          30_000,
-        );
-        const r = https.request(
-          {
-            hostname: o.hostname,
-            port: o.port,
-            method: 'DELETE',
-            path,
-            headers: { ...headers, ['authorization']: signed },
-            agent: deleteAgent,
-            rejectUnauthorized: true,
-          },
-          (m) => {
-            res = m;
-            const parts: Buffer[] = [];
-            let total = 0;
-            m.on('data', (c: Buffer) => {
-              total += c.length;
-              if (total <= 65_536) parts.push(c);
-            });
-            m.on('end', () =>
-              end(() =>
-                resolve({
-                  status: m.statusCode ?? 0,
-                  code: s3ErrorCode(new Uint8Array(Buffer.concat(parts))),
-                }),
-              ),
-            );
-            m.on('error', () => end(() => reject(new Error('OBJECT_REAL_DELETE_NETWORK'))));
-          },
-        );
-        // 固定消息:底层错误文本里可能有带账号标识的主机名
-        r.on('error', () => end(() => reject(new Error('OBJECT_REAL_DELETE_NETWORK'))));
-        r.end();
+        const fail = (msg: string): void =>
+          end(() => {
+            res?.destroy();
+            r?.destroy();
+            reject(new Error(msg));
+          });
+        // 整请求时限(连接、发送、收完应答),不是空闲时限
+        const timer = setTimeout(() => fail('OBJECT_REAL_DELETE_TIMEOUT'), 30_000);
+        try {
+          r = https.request(
+            {
+              hostname: o.hostname,
+              port: o.port,
+              method: 'DELETE',
+              path,
+              headers: { ...headers, ['authorization']: signed },
+              agent: deleteAgent,
+              rejectUnauthorized: true,
+            },
+            (m) => {
+              res = m;
+              const parts: Buffer[] = [];
+              let total = 0;
+              m.on('data', (c: Buffer) => {
+                total += c.length;
+                if (total <= 65_536) parts.push(c);
+              });
+              m.on('end', () =>
+                end(() =>
+                  resolve({
+                    status: m.statusCode ?? 0,
+                    code: s3ErrorCode(new Uint8Array(Buffer.concat(parts))),
+                  }),
+                ),
+              );
+              m.on('error', () => fail('OBJECT_REAL_DELETE_NETWORK'));
+            },
+          );
+          r.on('error', () => fail('OBJECT_REAL_DELETE_NETWORK'));
+          r.end();
+        } catch {
+          // 请求构造同步抛错(如头值非法):同样收敛,不留时限,不转述原错误
+          fail('OBJECT_REAL_DELETE_NETWORK');
+        }
       });
     },
   };

@@ -227,7 +227,10 @@ export function staleNamespaces(keys: readonly string[], now: Date, maxAgeMs: nu
     const at = Date.parse(
       `${stamp.slice(0, 4)}-${stamp.slice(4, 6)}-${stamp.slice(6, 8)}T${stamp.slice(9, 11)}:${stamp.slice(11, 13)}:${stamp.slice(13, 15)}Z`,
     );
-    if (Number.isFinite(at) && now.getTime() - at > maxAgeMs) out.add(ns);
+    // 日历上不存在的时间(如 2 月 31 日)会被解析器顺延:回写成规范形状逐字比对,不符就不认(不删看不懂的东西)
+    if (!Number.isFinite(at)) continue;
+    if (new Date(at).toISOString().replace(/[-:]|\.\d{3}/g, '') !== stamp) continue;
+    if (now.getTime() - at > maxAgeMs) out.add(ns);
   }
   return [...out].sort();
 }
@@ -293,6 +296,9 @@ export function inflightTracker(): {
   };
 }
 
+/** 一次 HTTP 应答的投影:状态码与白名单错误码(无错误码 `-`,认不出 `other`)。 */
+export type HttpAnswer = { readonly status: number; readonly code: string };
+
 /** 记入日志的服务端错误码白名单;其余一律 `other`(不带应答原文)。 */
 const S3_CODES: ReadonlySet<string> = new Set([
   'AccessDenied',
@@ -336,16 +342,18 @@ export function sendOutcome(r: { status: number; body?: Uint8Array } | { error: 
  * 失败)。只记封闭枚举;角色标签由调用方给(固定字面量),不含凭证。
  */
 export function sendTally(currentCase: () => string): {
-  wrap(send: HttpSend, label: string): HttpSend;
+  /** `onAnswer`:每个 HTTP 应答的状态码与白名单错误码(供真平台用例断言拒绝原因)。 */
+  wrap(send: HttpSend, label: string, onAnswer?: (a: HttpAnswer) => void): HttpSend;
   lines(): string[];
 } {
   const counts = new Map<string, number>();
   const add = (k: string): void => void counts.set(k, (counts.get(k) ?? 0) + 1);
   return {
-    wrap: (send, label) => async (req) => {
+    wrap: (send, label, onAnswer) => async (req) => {
       const k = `${currentCase()} ${label} ${req.method}`;
       try {
         const res = await send(req);
+        onAnswer?.({ status: res.status, code: s3ErrorCode(res.body) });
         add(`${k} ${sendOutcome({ status: res.status, body: res.body })}`);
         return res;
       } catch (error) {
