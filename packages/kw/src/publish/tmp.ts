@@ -84,6 +84,8 @@ export async function classifyTmp(
 /** 递归删除(不跟随符号链接;目录先 chmod 回可写)。 */
 export async function removeTree(fs: FsPort, path: string): Promise<void> {
   const st = await fs.lstat(path);
+  // 符号链接按非目录处理:只删链接本身,不跟随(撤销清除的删除范围依赖这一点,§20.19 第 4 条)
+  // MUTATION-ANCHOR: M-RP-NOFOLLOW
   if (st.kind !== 'dir') {
     await fs.unlink(path);
     return;

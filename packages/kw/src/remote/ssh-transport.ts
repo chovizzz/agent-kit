@@ -243,6 +243,8 @@ export class Session {
   /** 有请求已写出、应答未收完。 */
   private inFlight = false;
   dirState: 'present' | 'absent' | null = null;
+  /** 握手应答里的 `purge_cap` 原值(未校验;旧版助手没有这个字段 -> undefined)。只由清除端口核对(§20.19 第 1 条)。 */
+  purgeCap: unknown = undefined;
 
   constructor(private readonly d: SessionDeps) {
     this.proc = d.spawn(d.file, d.args, d.env);
@@ -320,6 +322,7 @@ export class Session {
     }
     this.greeted = true;
     this.dirState = st;
+    this.purgeCap = h['purge_cap'];
     return st;
   }
 

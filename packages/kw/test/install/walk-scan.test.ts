@@ -21,6 +21,7 @@ import {
   claudeArgvProblems,
   countNeedles,
   newFileProblems,
+  purgedLayoutProblems,
   remoteLayoutProblems,
   revokeProblems,
 } from './walk/walk-scan.mjs';
@@ -150,26 +151,65 @@ describe('注册 MCP 的命令形状', () => {
 
 describe('撤销清除各步的判定', () => {
   // MUTATION-ANCHOR(测试侧): M-DIST-WALK-PURGE-STATE
+  const at = '2027-01-02T03:04:05.006Z';
   const state = '{"purge":"not_revoked"}\n';
-  const refused = 'error: E_BACKEND_UNAVAILABLE {"backend":"ssh","reason":"not_wired"}\n';
-  it('现状:读状态 not_revoked、清除恒拒 -> 零违例', () => {
+  const purge = `purge: purged\nrevoked_at: ${at}\ntokens_revoked: 0\ndeleted: 5\nresidue: 0\nlive_tokens: 0\nwriters: locked\n`;
+  const after = `{"live_tokens":0,"purge":"purged","residue":0,"revoked_at":"${at}"}\n`;
+  it('清除前 not_revoked、清除成功、复查 purged -> 零违例', () => {
     expect(revokeProblems('status-remote', 0, state, '')).toEqual([]);
-    expect(revokeProblems('remote-purge', 3, '', refused)).toEqual([]);
+    expect(revokeProblems('remote-purge', 0, purge, '', { deleted: 5 })).toEqual([]);
+    expect(revokeProblems('status-purged', 0, after, '', { revokedAt: at })).toEqual([]);
   });
-  it('负例:状态不是 not_revoked、连不上、清除成功、拒因变了、未知步骤', () => {
-    expect(revokeProblems('status-remote', 0, '{"purge":"purged"}\n', '')).toEqual(['stdout']);
+  it('负例:清除前状态不对、连不上', () => {
+    expect(revokeProblems('status-remote', 0, after, '')).toEqual(['stdout']);
     expect(revokeProblems('status-remote', 7, '{"purge":"unreachable"}\n', '')).toEqual([
       'rc:7',
       'stdout',
     ]);
-    expect(revokeProblems('remote-purge', 0, 'purge: purged\n', '')).toEqual([
-      'rc:0',
+  });
+  it('负例:清除被拒、未清净、删除数不对、时间形状不对、多一行', () => {
+    const refused = 'error: E_BACKEND_UNAVAILABLE {"backend":"ssh","reason":"not_wired"}\n';
+    expect(revokeProblems('remote-purge', 3, '', refused, { deleted: 5 })).toEqual([
+      'rc:3',
       'stdout',
       'stderr',
     ]);
+    for (const bad of [
+      purge.replace('purge: purged', 'purge: purge_incomplete'),
+      purge.replace('residue: 0', 'residue: 1'),
+      purge.replace('deleted: 5', 'deleted: 0'),
+      purge.replace('writers: locked', 'writers: declared'),
+      purge.replace(at, 'yesterday'),
+      `${purge}extra: 1\n`,
+    ])
+      expect(revokeProblems('remote-purge', 0, bad, '', { deleted: 5 })).toEqual(['stdout']);
+    expect(revokeProblems('remote-purge', 0, purge, '', { deleted: 4 })).toEqual(['stdout']);
+  });
+  it('负例:复查仍是 not_revoked、有残留、时间不是清除步那一个', () => {
+    for (const bad of [
+      state,
+      after.replace('"residue":0', '"residue":1'),
+      after.replace('006Z', '007Z'),
+    ])
+      expect(revokeProblems('status-purged', 0, bad, '', { revokedAt: at })).toEqual(['stdout']);
+  });
+  it('负例:复查输出正确但退出码非 0 或带错误行 -> 各自报出', () => {
+    expect(revokeProblems('status-purged', 7, after, '', { revokedAt: at })).toEqual(['rc:7']);
     expect(
-      revokeProblems('remote-purge', 3, '', refused.replace('not_wired', 'real_corpus')),
+      revokeProblems('status-purged', 0, after, 'error: E_STORE_CORRUPT {}\n', { revokedAt: at }),
     ).toEqual(['stderr']);
-    expect(() => revokeProblems('pull', 0, '', '')).toThrow();
+  });
+  it('负例:动态值没给、未知步骤 -> 抛', () => {
+    expect(() => revokeProblems('remote-purge', 0, purge, '')).toThrow(/deleted/);
+    expect(() => revokeProblems('remote-purge', 0, purge, '', { deleted: 0 })).toThrow(/deleted/);
+    expect(() => revokeProblems('status-purged', 0, after, '', { revokedAt: '' })).toThrow(
+      /revoked-at/,
+    );
+    expect(() => revokeProblems('pull', 0, '', '')).toThrow(/revoke step/);
+  });
+  it('清除后的目录恰为 owner 与撤销记录;留下发布产物或缺记录 -> 判红', () => {
+    expect(purgedLayoutProblems(['owner', 'revoked', ''])).toEqual([]);
+    expect(purgedLayoutProblems(['owner', 'revoked', 'releases'])).toEqual(['left:releases']);
+    expect(purgedLayoutProblems(['owner'])).toEqual(['missing:revoked']);
   });
 });

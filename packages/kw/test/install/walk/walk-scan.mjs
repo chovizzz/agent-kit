@@ -6,7 +6,9 @@
 //            起点标记之后新增的文件只落在许可目录下(M-DIST-WALK-HOME-DIFF);列表是 find 的输出,一行一个路径。
 //   remote   --list <文件>   存放目录第一层只有发布产物与 setup 的三份记录。
 //   claudeargv --list <文件> --config <kw.yaml>   假 claude 记下的参数(一行一个)恰为 INSTALL 的注册命令形状。
-//   revoke   --id <编号> --rc <退出码> --out <文件> --err <文件>   撤销清除各步的退出码与输出。
+//   purged   --list <文件>   清除之后存放目录第一层恰为 owner 与撤销记录。
+//   revoke   --id <编号> --rc <退出码> --out <文件> --err <文件>   撤销清除各步的退出码与输出;remote-purge 另带
+//            --list <清除前的存放目录列表>(删除数由它定),status-purged 另带 --revoked-at <清除步输出的时间>。
 //   since    --mark <文件> --root <目录> [--root …] [--exclude <目录> …]
 //            列出 ctime 晚于标记文件的常规文件与符号链接,一行一个(newfiles 的输入)。不用容器里的 find:
 //            busybox find 没有按 ctime 与文件比较的谓词,而 npm 解包把 mtime 设成 tgz 里的固定时间。
@@ -81,25 +83,60 @@ export function claudeArgvProblems(argv, cfg) {
   return out;
 }
 
-/** 撤销清除三步的期望:ssh 的删除端口未接线,清除恒拒;拒绝前后远端都没有撤销记录。 */
-const REVOKE_WANT = Object.freeze({
-  'status-remote': Object.freeze({ rc: 0, out: '{"purge":"not_revoked"}\n', errLine: null }),
-  'remote-purge': Object.freeze({
-    rc: 3,
-    out: '',
-    errLine: 'error: E_BACKEND_UNAVAILABLE {"backend":"ssh","reason":"not_wired"}',
-  }),
-});
+/** 清除之后存放目录第一层须恰为这两个名字(CONTRACT §20.19 第 3 条)。 */
+export const PURGED_TOP = Object.freeze(['owner', 'revoked']);
 
-/** @param {string} id @param {number} rc @param {string} out @param {string} err */
-export function revokeProblems(id, rc, out, err) {
-  if (!Object.hasOwn(REVOKE_WANT, id)) throw new Error('walk-scan: revoke step');
-  const want = REVOKE_WANT[/** @type {keyof typeof REVOKE_WANT} */ (id)];
+/** @param {readonly string[]} names 清除之后存放目录第一层的名字 */
+export function purgedLayoutProblems(names) {
+  const out = names.filter((n) => n !== '' && !PURGED_TOP.includes(n)).map((n) => `left:${n}`);
+  for (const must of PURGED_TOP) if (!names.includes(must)) out.push(`missing:${must}`);
+  return out;
+}
+
+const isIsoTime = (/** @type {unknown} */ s) =>
+  typeof s === 'string' &&
+  Number.isFinite(Date.parse(s)) &&
+  new Date(Date.parse(s)).toISOString() === s;
+
+/** `kw status --remote` 的撤销前读数。 */
+const NOT_REVOKED = '{"purge":"not_revoked"}\n';
+
+/**
+ * 撤销清除三步的期望(§20.19 第 6、7 条):退出码都是 0,stdout 逐字节相等。动态值由调用方给:
+ * `deleted` = 清除前目录第一层除 `owner` 外的条目数;`revokedAt` = 清除步输出的时间(复查步须读回同一个)。
+ * 缺给 = 抛(不放宽成任意值)。清除步自己的 `revoked_at` 只要求是 `toISOString` 形态。
+ * @param {string} id @param {string} out
+ * @param {{ deleted?: number, revokedAt?: string }} known
+ * @returns {string | null} 期望的 stdout;null = 实际输出里取不出合规的动态值
+ */
+function revokeStdout(id, out, known) {
+  if (id === 'status-remote') return NOT_REVOKED;
+  if (id === 'status-purged') {
+    if (!isIsoTime(known.revokedAt)) throw new Error('walk-scan: revoked-at');
+    return `{"live_tokens":0,"purge":"purged","residue":0,"revoked_at":"${known.revokedAt}"}\n`;
+  }
+  const n = known.deleted;
+  if (n === undefined || !Number.isSafeInteger(n) || n < 1) throw new Error('walk-scan: deleted');
+  const at = /^revoked_at: (.+)$/m.exec(out)?.[1];
+  if (!isIsoTime(at)) return null;
+  return `purge: purged\nrevoked_at: ${at}\ntokens_revoked: 0\ndeleted: ${n}\nresidue: 0\nlive_tokens: 0\nwriters: locked\n`;
+}
+
+const REVOKE_STEPS = Object.freeze(['status-remote', 'remote-purge', 'status-purged']);
+
+/**
+ * @param {string} id @param {number} rc @param {string} out @param {string} err
+ * @param {{ deleted?: number, revokedAt?: string }} [known]
+ */
+export function revokeProblems(id, rc, out, err, known = {}) {
+  if (!REVOKE_STEPS.includes(id)) throw new Error('walk-scan: revoke step');
+  const want = revokeStdout(id, out, known);
   const problems = [];
-  if (rc !== want.rc) problems.push(`rc:${rc}`);
-  // MUTATION-ANCHOR: M-DIST-WALK-PURGE-STATE(不核输出 -> 远端状态不是 not_revoked、或拒因变了也放过)
-  if (out !== want.out) problems.push('stdout');
-  if (want.errLine !== null && !err.split('\n').includes(want.errLine)) problems.push('stderr');
+  if (rc !== 0) problems.push(`rc:${rc}`);
+  // MUTATION-ANCHOR: M-DIST-WALK-PURGE-STATE(不核输出 -> 没删净、删除数不对、复查读回别的状态或时间也放过)
+  if (out !== want) problems.push('stdout');
+  // 三步都是成功路径:错误行一条都不许有
+  if (err.split('\n').some((l) => l.startsWith('error: '))) problems.push('stderr');
   return problems;
 }
 
@@ -173,6 +210,7 @@ function main(argv) {
     '--rc': [],
     '--out': [],
     '--err': [],
+    '--revoked-at': [],
   };
   for (let i = 0; i < rest.length; i += 2) {
     const k = rest[i];
@@ -219,11 +257,22 @@ function main(argv) {
       process.stderr.write('walk-scan: usage\n');
       return 2;
     }
+    const listFile = flags['--list'].length === 1 ? flags['--list'][0] : undefined;
     const problems = revokeProblems(
       id,
       Number(rc),
       readFileSync(outFile, 'utf8'),
       readFileSync(errFile, 'utf8'),
+      {
+        ...(listFile === undefined
+          ? {}
+          : {
+              deleted: readFileSync(listFile, 'utf8')
+                .split('\n')
+                .filter((n) => n !== '' && n !== 'owner').length,
+            }),
+        ...(flags['--revoked-at'].length === 1 ? { revokedAt: flags['--revoked-at'][0] } : {}),
+      },
     );
     for (const p of problems) process.stdout.write(`walk-scan: ${p}\n`);
     process.stdout.write(`walk-scan: revoke ${id} problems=${problems.length}\n`);
@@ -245,7 +294,9 @@ function main(argv) {
         ? newFileProblems(list, flags['--allow'], flags['--ignore'])
         : verb === 'remote'
           ? remoteLayoutProblems(list)
-          : null;
+          : verb === 'purged'
+            ? purgedLayoutProblems(list)
+            : null;
   if (problems === null) {
     process.stderr.write('walk-scan: usage\n');
     return 2;

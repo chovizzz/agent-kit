@@ -1,6 +1,7 @@
 /**
  * KW6 6r2 `kw remote-purge`(CONTRACT §20.13 第 8 条):旗标先于读配置;`--confirm` 须等于项目名;`local` 没有远端;
- * 生产开门表是 `local`、`ssh`,远端清除端口未接线 -> ssh 在装配处恒拒(not_wired),cloudflare 在开门表处拒,零连接。测试装配经注入的开门表与端口驱动 `runPurge` 真代码,
+ * 生产开门表是 `local`、`ssh`;cloudflare 在开门表处拒,零连接。6r4(§20.19)起命令入口注入 ssh 生产装配
+ * (端到端用例在 `remote-purge-ssh.test.ts`);库函数未注入装配时仍报 not_wired。测试装配经注入的开门表与端口驱动 `runPurge` 真代码,
  * 核对输出字段与退出码(清净 0、待停写 3、未清净 / 超期 7)。
  */
 import { describe, expect, it } from 'vitest';
@@ -9,6 +10,7 @@ import { cmdRemotePurge, remotePurgeFlagsOf } from '../../src/cli/remote-purge.j
 import type { PurgeAssembly } from '../../src/cli/remote-purge.js';
 import type { ValidatedConfig } from '../../src/config/types.js';
 import { canonicalJson, utf8 } from '../../src/util/hash.js';
+import type { SpawnPort } from '../../src/remote/ssh-transport.js';
 import { CONFIG, cliEnv } from '../helpers/cli-env.js';
 import { outcome } from '../helpers/outcome.js';
 import { RemoteMem, memPurgePort } from '../helpers/remote-mem.js';
@@ -141,7 +143,7 @@ describe('拒绝次序(生产)', () => {
     expect(assembled).toBe(false);
   });
 
-  it('生产开门表含 ssh(§20.16)、生产装配未接线 -> ssh 仍拒 E_BACKEND_UNAVAILABLE{not_wired}', async () => {
+  it('库层未注入装配:生产开门表含 ssh(§20.16),过了开门表 -> E_BACKEND_UNAVAILABLE{not_wired}(fail-closed)', async () => {
     expect(await outcome(cmdRemotePurge(cfgOf('ssh'), flagsOf(['--confirm', 'demo']), o))).toEqual({
       ok: false,
       code: 'E_BACKEND_UNAVAILABLE',
@@ -149,7 +151,7 @@ describe('拒绝次序(生产)', () => {
     });
   });
 
-  it('开门之后生产装配未接线 -> E_BACKEND_UNAVAILABLE{not_wired}', async () => {
+  it('库层未注入装配(开门表由调用方给)-> E_BACKEND_UNAVAILABLE{not_wired}', async () => {
     expect(
       await outcome(
         cmdRemotePurge(cfgOf('ssh'), flagsOf(['--confirm', 'demo']), {
@@ -170,15 +172,29 @@ describe('拒绝次序(生产)', () => {
     expect(r.err).toContain('purge_local_backend');
   });
 
-  it('命令入口(真配置读取):ssh 配置 -> 生产装配未接线(E_BACKEND_UNAVAILABLE{not_wired}),退出码非 0 且零输出到 stdout', async () => {
-    const e = cliEnv();
+  // 6r4(§20.19)版本含义变了:命令入口注入 ssh 生产装配,不再停在 not_wired;此处只钉「起了 ssh、连不上不报清净」,
+  // 清除的端到端结果见 remote-purge-ssh.test.ts
+  it('命令入口(真配置读取):ssh 配置 -> 生产装配起 ssh 子进程(不再 not_wired);连不上时非零退出且零输出到 stdout', async () => {
+    const spawned: string[][] = [];
+    const unreachable: SpawnPort = (file, args) => {
+      spawned.push([file, ...args]);
+      return {
+        write: () => undefined,
+        end: () => undefined,
+        kill: () => undefined,
+        onData: () => undefined,
+        onExit: (f) => queueMicrotask(() => f(255)),
+      };
+    };
+    const e = cliEnv({ host: { sshPorts: () => ({ spawn: unreachable }) } });
     expect((await e.run(['init', '--name', 'demo', '--fixture'])).code).toBe(0);
     e.mem.writeFile(CONFIG, toSsh(e.mem.readText(CONFIG)), 0o600);
     const r = await e.run(['remote-purge', '--confirm', 'demo', '--config', CONFIG]);
-    expect(r.code).not.toBe(0);
+    expect(r.code).toBe(7);
     expect(r.out).toBe('');
-    expect(r.err).toContain('E_BACKEND_UNAVAILABLE');
-    expect(r.err).toContain('not_wired');
+    expect(r.err).toContain('E_BACKEND_IO');
+    expect(r.err).not.toContain('not_wired');
+    expect(spawned).toHaveLength(1);
   });
 
   it('命令入口:配置文件不存在 -> E_CONFIG{config},先于后端判定', async () => {

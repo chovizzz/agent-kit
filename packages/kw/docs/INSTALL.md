@@ -267,17 +267,23 @@ mkdir -p ~/.claude/skills && [ ! -e ~/.claude/skills/kw ] && [ ! -L ~/.claude/sk
 kw status --remote --config ~/.kw/demo/kw.yaml
 ```
 
-2. 清除命令是 `kw remote-purge`,`--confirm` 的值须与配置里的项目名相同;ssh 后端不需要 `--writers-stopped`。决定撤销后 1 小时内处理。
+2. 清除命令是 `kw remote-purge`,`--confirm` 的值须与配置里的项目名相同;ssh 后端不需要 `--writers-stopped`。决定撤销后 1 小时内处理。它在存放目录里写撤销记录,再删除除 `owner` 与撤销记录之外的全部内容,删不回来。
 
 <!-- kw-step: remote-purge -->
 ```sh
 kw remote-purge --confirm demo --config ~/.kw/demo/kw.yaml
 ```
 
-当前版本还**不能**用这条命令删除 ssh 存放目录:它在连接存放主机之前以退出码 3 结束,stderr 为 `error: E_BACKEND_UNAVAILABLE {"backend":"ssh","reason":"not_wired"}`,什么都没删,之后 `kw status --remote` 仍报 `not_revoked`。看到这个输出时改为手动清除:
+清净时退出码 0,stdout 依次是 `purge`、`revoked_at`、`tokens_revoked`、`deleted`、`residue`、`live_tokens`、`writers` 七行,其中 `purge: purged`、`residue: 0`、`writers: locked`。报 `purge_incomplete`、`purge_overdue` 或连接中断时可以重跑,会从停下处接着删;同为退出码 7 的归属不符、记录损坏(`E_STORE_CORRUPT`)以及名字不是 UTF-8 的残留,重跑不会好,按 `SETUP-ssh.md`「撤销清除」处理。报 `E_BACKEND_PROTO`(`purge_capability`)说明存放主机上的 `kw` 没有声明兼容的清除能力(多半是版本不同),先按本文在存放主机装好同一版本再跑。其他结果见 `SETUP-ssh.md`「撤销清除」。
 
-1. 在存放主机上删掉 `/srv/kw/demo` 整个目录(即 `storage.ssh.dir`)。目录删掉后不会留下撤销记录,成员的 `kw pull` 与 `kw status --remote` 会报错,而不是报已撤销。
-2. 通知每位成员删除本机的 `~/.kw/demo/`。已经读到的内容收不回。
+3. 复查。清净后输出一行 JSON,`purge` 为 `purged`,`residue` 与 `live_tokens` 为 0,`revoked_at` 与上一步相同,退出码 0。
+
+<!-- kw-step: status-purged -->
+```sh
+kw status --remote --config ~/.kw/demo/kw.yaml
+```
+
+4. 通知每位成员跑一次 `kw pull`:它以退出码 3 报撤销,并把本机镜像标为已撤销。之后删除本机的 `~/.kw/demo/`。已经读到的内容收不回。
 
 ### 删除本机数据
 
