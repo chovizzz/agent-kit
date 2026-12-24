@@ -221,6 +221,15 @@ kw pull --config ~/.kw/demo/kw.yaml
 
 再按「本机后端」第 4 步查看,`release_id` 与成员 A 发布的相同。`kw status` 与 `kw mcp` 读本机副本,不自动同步;成员 A 再发布后,成员 B 重新 `kw pull`。
 
+## 接入自己的端点(团队成员)
+
+kw 不提供团队网关,也不新增团队限额:端点和额度都用你自己的。`model.budget` 只是这台机器上的护栏,不汇总到团队。
+
+1. 取模板。模板在源码仓库的 `packages/kw/examples/kw.member.example.yaml`,不在安装包内;复制到仓库之外,文件权限 0600、所在目录 0700。
+2. 填完所有 `''`:语料目录(安装目录下的 `examples/synthetic`)、账号标识、模型名、三条审批。模板原样无法通过校验,这是故意的。审批里的 `endpoint` 换成你的端点地址,须与环境变量逐字一致。
+3. 模板里 `endpoint_env` 是放端点地址的环境变量名(缺省 `KW_ENDPOINT`),`api_key_env` 留空,填上放访问凭据的环境变量名。在 shell 里按这两个名字设置环境变量,取值不要写进任何文件。
+4. 运行 `kw setup gateway --config <kw.yaml 路径> --check`(只读,不发送语料)。其余步骤见 `SETUP-gateway.md`「成员自备端点」。
+
 ## 接入 MCP 客户端
 
 MCP 客户端以下面这条命令启动 kw 的本机 stdio 服务,工具 `kw_index` 列出当前版本的页面:
