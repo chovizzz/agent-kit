@@ -1,0 +1,264 @@
+/**
+ * KW6 6b3-4 平台管理接口窄端口(`setup/cf-api.ts`,§20.21 第 2 条):只发往固定主机、路径由已核形状的名字拼出、
+ * 错误只带封闭枚举、桶公开性判定、Worker 上传关日志。发送端是记录请求的假件。
+ */
+import { describe, expect, it } from 'vitest';
+import type { AdminHttpRequest } from '../../src/object/https-send.js';
+import { HttpTimeout } from '../../src/object/s3.js';
+import type { HttpResponse } from '../../src/object/s3.js';
+import { KwError } from '../../src/ports/errors.js';
+import { createCfAdminApi } from '../../src/setup/cf-api.js';
+import { utf8 } from '../../src/util/hash.js';
+import { SYN } from '../object/s3-http-fake.js';
+
+const SIG = ['author', 'ization'].join('');
+const SCHEME = ['https', ''].join(':');
+const API = `${SCHEME}//api.cloudflare.com`;
+const BASE = `/client/v4/accounts/${SYN.account}`;
+
+const json = (status: number, body: unknown): HttpResponse => ({
+  status,
+  headers: {},
+  body: utf8(JSON.stringify(body)),
+});
+const ok = (result: unknown): HttpResponse => json(200, { success: true, result });
+
+function api(reply: (r: AdminHttpRequest) => HttpResponse | Promise<HttpResponse>) {
+  const seen: AdminHttpRequest[] = [];
+  const a = createCfAdminApi({
+    account: SYN.account,
+    adminValue: SYN.admin,
+    send: async (r) => {
+      seen.push(r);
+      return reply(r);
+    },
+  });
+  return { a, seen };
+}
+
+/** 结局投影:值或 `code:reason`(不把错误对象交给断言)。 */
+async function outcome(p: Promise<unknown>): Promise<string> {
+  try {
+    return `ok:${JSON.stringify(await p) ?? 'undefined'}`;
+  } catch (e) {
+    if (e instanceof KwError) return `${e.code}:${String(e.detail['reason'])}`;
+    return 'other';
+  }
+}
+
+describe('平台管理接口端口', () => {
+  // MUTATION-ANCHOR(测试侧): M-SETUP-CF-API-HOST
+  it('只发往固定主机,带管理令牌;路径由账号与名字拼出', async () => {
+    const { a, seen } = api(() => ok({}));
+    expect(await outcome(a.bucketExists('kw-demo'))).toBe('ok:true');
+    expect(seen).toHaveLength(1);
+    const r = seen[0] as AdminHttpRequest;
+    expect([r.method, r.origin, r.path, r.headers['host'], r.headers[SIG]]).toEqual([
+      'GET',
+      API,
+      `${BASE}/r2/buckets/kw-demo`,
+      'api.cloudflare.com',
+      `Bearer ${SYN.admin}`,
+    ]);
+  });
+
+  it.each([
+    ['桶名带斜杠', (a: ReturnType<typeof createCfAdminApi>) => a.bucketExists('kw/../x')],
+    ['桶名大写', (a: ReturnType<typeof createCfAdminApi>) => a.createBucket('KW')],
+    ['Worker 名带点', (a: ReturnType<typeof createCfAdminApi>) => a.workerSettings('kw.x')],
+  ])('名字形状不合(%s):零请求 E_INTERNAL', async (_n, f) => {
+    const { a, seen } = api(() => ok({}));
+    expect(await outcome(f(a))).toBe('E_INTERNAL:cf_api_name');
+    expect(seen).toHaveLength(0);
+  });
+
+  it('账号形状不合:构造即拒', async () => {
+    let r = 'built';
+    try {
+      createCfAdminApi({
+        account: 'x',
+        adminValue: SYN.admin,
+        send: () => Promise.reject(new Error()),
+      });
+    } catch (e) {
+      r = e instanceof KwError ? `${e.code}:${String(e.detail['reason'])}` : 'other';
+    }
+    expect(r).toBe('E_INTERNAL:cf_api_name');
+  });
+
+  // MUTATION-ANCHOR(测试侧): M-SETUP-CF-API-NOECHO
+  it.each([
+    [
+      '401',
+      () => json(401, { success: false, errors: [{ message: `bad ${SYN.account}` }] }),
+      'E_BACKEND_IO:auth',
+    ],
+    ['403', () => json(403, {}), 'E_BACKEND_IO:auth'],
+    ['429', () => json(429, {}), 'E_BACKEND_IO:throttled'],
+    [
+      '500',
+      () => json(500, { errors: [{ message: 'api.cloudflare.com down' }] }),
+      'E_BACKEND_IO:http',
+    ],
+    ['200 但 success=false', () => json(200, { success: false }), 'E_BACKEND_IO:api_shape'],
+    [
+      '200 但不是 JSON',
+      () => ({ status: 200, headers: {}, body: utf8('<html>') }),
+      'E_BACKEND_IO:api_shape',
+    ],
+    [
+      '超时',
+      () => {
+        throw new HttpTimeout();
+      },
+      'E_BACKEND_IO:timeout',
+    ],
+    [
+      '断连(底层错误带主机名)',
+      () => {
+        throw new Error(`connect ECONNREFUSED api.cloudflare.com ${SYN.account}`);
+      },
+      'E_BACKEND_IO:network',
+    ],
+    [
+      '发送端拒发',
+      () => {
+        throw new KwError('E_CONFIG', { key: 'x', reason: 'insecure_origin' });
+      },
+      'E_INTERNAL:cf_api_request',
+    ],
+  ])('错误(%s)只带枚举,不回显', async (_n, reply, want) => {
+    const { a } = api(reply);
+    let text = '';
+    try {
+      await a.bucketExists('kw-demo');
+    } catch (e) {
+      text = `${String(e)} ${JSON.stringify(e)} ${e instanceof Error ? String(e.stack) : ''}`;
+    }
+    expect(await outcome(api(reply).a.bucketExists('kw-demo'))).toBe(want);
+    expect(text).not.toContain(SYN.account);
+    expect(text).not.toContain(SYN.admin);
+    expect(text).not.toContain('api.cloudflare.com');
+  });
+
+  it('404 不是错误:桶不存在 -> false;Worker 不存在 -> null', async () => {
+    const { a } = api(() => json(404, { success: false }));
+    expect(await outcome(a.bucketExists('kw-demo'))).toBe('ok:false');
+    expect(await outcome(a.workerSettings('kw-demo-query'))).toBe('ok:null');
+  });
+
+  it('建桶:POST 到桶集合,体只有名字;409(本账号已有)算完成', async () => {
+    const { a, seen } = api((r) => (r.method === 'POST' ? json(409, {}) : ok({})));
+    expect(await outcome(a.createBucket('kw-demo'))).toBe('ok:undefined');
+    expect([seen[0]?.method, seen[0]?.path, new TextDecoder().decode(seen[0]?.body)]).toEqual([
+      'POST',
+      `${BASE}/r2/buckets`,
+      '{"name":"kw-demo"}',
+    ]);
+  });
+
+  // MUTATION-ANCHOR(测试侧): M-SETUP-CF-PUBLIC
+  it.each([
+    ['托管域名开', true, [], 'ok:true'],
+    ['有自定义域名', false, [{ domain: 'kw.example.invalid' }], 'ok:true'],
+    ['都没有', false, [], 'ok:false'],
+  ])('桶公开性(%s)', async (_n, enabled, domains, want) => {
+    const { a, seen } = api((r) =>
+      r.path.endsWith('/managed') ? ok({ enabled, domain: 'x' }) : ok({ domains }),
+    );
+    expect(await outcome(a.bucketPublic('kw-demo'))).toBe(want);
+    expect(seen.map((r) => r.path)).toEqual([
+      `${BASE}/r2/buckets/kw-demo/domains/managed`,
+      `${BASE}/r2/buckets/kw-demo/domains/custom`,
+    ]);
+  });
+
+  it('桶公开性应答形状不合 -> api_shape(不当成不公开)', async () => {
+    const { a } = api((r) =>
+      r.path.endsWith('/managed') ? ok({ enabled: 'no' }) : ok({ domains: [] }),
+    );
+    expect(await outcome(a.bucketPublic('kw-demo'))).toBe('E_BACKEND_IO:api_shape');
+  });
+
+  it('Worker 设置:纯文本绑定取值,其余只记类型;日志开关;形状不合 -> api_shape', async () => {
+    const { a } = api(() =>
+      ok({
+        bindings: [
+          { type: 'plain_text', name: 'KW_PROJECT', text: 'demo' },
+          { type: 'secret_text', name: 'KW_READ_ID' },
+        ],
+        logpush: false,
+        observability: { enabled: true },
+      }),
+    );
+    const s = await a.workerSettings('kw-demo-query');
+    expect(s === null ? 'null' : 'present').toBe('present');
+    expect([
+      [...(s?.plain.entries() ?? [])],
+      [...(s?.others.entries() ?? [])],
+      s?.logpush,
+      s?.observability,
+    ]).toEqual([[['KW_PROJECT', 'demo']], [['KW_READ_ID', 'secret_text']], false, true]);
+    const bad = api(() => ok({ bindings: [{ type: 'plain_text', name: 'X' }] }));
+    expect(await outcome(bad.a.workerSettings('kw-demo-query'))).toBe('E_BACKEND_IO:api_shape');
+  });
+
+  it('上传 Worker:PUT multipart,元数据关 Logpush 与 Workers Logs;分隔符不出现在内容里', async () => {
+    const { a, seen } = api(() => ok({ id: 'kw-demo-query' }));
+    expect(
+      await outcome(
+        a.uploadWorker('kw-demo-query', {
+          main: 'index.js',
+          modules: [{ name: 'index.js', bytes: utf8('export default {};') }],
+          compatibilityDate: '2025-06-01',
+          compatibilityFlags: ['nodejs_compat'],
+          bindings: [{ type: 'plain_text', name: 'KW_PROJECT', text: 'demo' }],
+        }),
+      ),
+    ).toBe('ok:undefined');
+    const r = seen[0] as AdminHttpRequest;
+    expect([r.method, r.path]).toEqual(['PUT', `${BASE}/workers/scripts/kw-demo-query`]);
+    const boundary = /^multipart\/form-data; boundary=(kw-[0-9a-f]{32})$/.exec(
+      r.headers['content-type'] ?? '',
+    )?.[1];
+    expect(typeof boundary).toBe('string');
+    const body = new TextDecoder().decode(r.body);
+    const parts = body.split(`--${boundary as string}`);
+    expect(parts).toHaveLength(4);
+    const meta = JSON.parse((parts[1] as string).split('\r\n\r\n')[1] as string) as Record<
+      string,
+      unknown
+    >;
+    expect([meta['main_module'], meta['logpush'], meta['observability']]).toEqual([
+      'index.js',
+      false,
+      { enabled: false },
+    ]);
+  });
+
+  it('上传参数不合(入口不在模块里、绑定名重复):零请求', async () => {
+    const { a, seen } = api(() => ok({}));
+    const base = {
+      main: 'index.js',
+      modules: [{ name: 'index.js', bytes: utf8('x') }],
+      compatibilityDate: '2025-06-01',
+      compatibilityFlags: [],
+      bindings: [],
+    };
+    expect(await outcome(a.uploadWorker('kw-demo-query', { ...base, main: 'other.js' }))).toBe(
+      'E_INTERNAL:cf_api_upload',
+    );
+    expect(
+      await outcome(
+        a.uploadWorker('kw-demo-query', {
+          ...base,
+          bindings: [
+            { type: 'plain_text', name: 'A', text: '1' },
+            { type: 'plain_text', name: 'A', text: '2' },
+          ],
+        }),
+      ),
+    ).toBe('E_INTERNAL:cf_api_upload');
+    expect(seen).toHaveLength(0);
+  });
+});

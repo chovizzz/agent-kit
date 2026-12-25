@@ -2920,6 +2920,47 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 8. **依赖闸**(在 §20.17 第 13 条上只增)。`object/s3-purge.ts` 只许 `cli/remote-purge.ts` 引用;删除端口类型另可出现在 `object/s3-purge.ts`;`'DELETE'` 只出现在 `object/s3-purge.ts` 与发送端的方法集;测试接缝 `objectSend` 只由两处装配读,`cli/bin.ts` 不设。
 9. **用例**。离线:`test/config/cloudflare-keys.test.ts`、`test/object/cf-credentials.test.ts`、`test/object/s3-purge.test.ts`、`test/cli/cloudflare-wiring.test.ts`、`test/cli/cloudflare-purge.test.ts`(HTTP 层假 cloudflare 重算签名;fast-check 属性:任意请求处「发出前断 / 生效后应答丢失」后重跑,终态唯一、撤销记录是第一次写成的字节、再跑是空操作、每次中断后 `status --remote` 读回与实际一致)。真 R2:`test/object-real/purge.test.ts`(RC12 子集:未声明停写、撤销后发布与 `pull` 的命名空间核对拒、删除中途中断后读回与续做、幂等、迟到写可见与超期、签名被拒报 `unreachable`、错误不回显),派生出的整账户凭证外包两桶闸与命名空间闸(M-OREAL-PURGE-NS-GUARD)。RC12 里 Worker 与 `setup` 的拒绝随 6b3-4 / 6b3-5。
 
+### 20.21 6b3-4 落细,`kw setup cloudflare`、查询令牌与钥匙串(只增;§20.11、§20.15、§1.9 原文不改;节号是占位,以合并序重排)
+
+本节把 §20.11 对 `setup cloudflare` 的要求落成步骤表与令牌状态机。生产开门表(§20.0)不变,cloudflare 仍不在表里;`setup` 不经开门表(与 `setup ssh` 相同),可以先准备资源。代码在 `src/setup/{cloudflare,cf-api,tokens,secret-store}.ts`、`src/cli/setup.ts`,文档 `docs/SETUP-cloudflare.md`。
+
+1. **步骤表**。十二步,次序固定,每步的判定资源与失败后状态如下;步骤号与文档锚点一一对应(M-SETUP-DOC-SYNC)。
+
+| 步骤 | check 判据 | apply | 失败后状态 |
+| --- | --- | --- | --- |
+| `cloudflare.config` | 配置可信且字段合形状;账号值 32 位十六进制;管理凭证值合 §20.20 第 4 条形状;真语料时按 §20.9 取 `storage.cloudflare.approval_id` 那一条审批 | 无 | 零请求零写 |
+| `cloudflare.admin` | 平台核验管理凭证并派生 S3 凭证(§20.20 第 4 条) | 无 | 只读 |
+| `cloudflare.bucket` / `cloudflare.auth_bucket` | 平台管理接口按名读桶 | 建桶(已存在算完成) | 桶在或不在,无半成品 |
+| `cloudflare.public` | 两桶的托管公开域名未启用且无自定义域名;公开即 `conflict{bucket_public}` | 无(公开须手动关) | 零写 |
+| `cloudflare.owner` | 版本桶 `owner` 与本项目应有字节相同;无 `owner` 而桶非空 → `not_owned`;类别不符 → `corpus_class`;有撤销记录 → `revoked` | P1 写 `owner` | 有或没有 `owner` |
+| `cloudflare.auth_owner` | 授权桶 `owner` 与版本桶同一份字节 | 先核版本桶 `owner` 是本项目的(`owner_first`)再 P1 写 | 同上 |
+| `cloudflare.alloc` | 版本桶有 `alloc`;`ready` 在而 `alloc` 缺 → `conflict{alloc_missing}`,不补建 | 先核 `owner` 再 P1 写初值 | 同上 |
+| `cloudflare.ready` | 版本桶有 `ready` | 先核 `owner` 与 `alloc` 再 P1 写 | 同上 |
+| `cloudflare.token` | 见第 3 条 | 见第 3 条 | 本机有值、`tokens` 未变,或二者都已更新 |
+| `cloudflare.worker` | 同名 Worker 的纯文本绑定(项目、类别、端点、版本桶)与本项目不符 → `conflict{worker_foreign}`;部署摘要相同且两个机密绑定在 → done | 上传(关 Logpush 与 Workers Logs) | 旧版本或新版本,平台整体替换 |
+| `cloudflare.worker_logs` | Logpush 与 Workers Logs 都关;开着 → `conflict{worker_logs_on}` | 无 | 零写 |
+
+   `--rotate` 与 `--revoke <token_id>` 只跑 `config`、`admin`、`token` 三步,其余资源不动;二者互斥(`E_CONFIG{flag_conflict}`)。`reason` 全部是封闭枚举词,平台与 S3 的传输错误写作 `io_<§20.20 的 reason>`;不回显平台应答、账号、主机、令牌与凭证。
+
+2. **管理接口端口**(`setup/cf-api.ts`)。只有五个方法:读桶、建桶、桶公开性、读 Worker 设置、上传 Worker;只发往固定的平台 API 主机,路径只由已核形状的账号、桶名、Worker 名拼出,形状不合 → `E_INTERNAL{cf_api_name}` 零请求。发送端是第三个生产构造入口 `createHttpsAdminSend`(方法 GET / PUT / POST,无 DELETE),只许 `cli/setup.ts` 构造;测试缝 `CliHost.cloudflareSetup` 只由 `cli/setup.ts` 读,`cli/bin.ts` 不设。对象记录只经 `object/s3.ts` 的四个原语,客户端只为配置的两个桶建。锚点 M-SETUP-CF-API-HOST、M-SETUP-CF-API-NOECHO、M-SETUP-CF-PUBLIC、M-SETUP-CF-PUBLIC-CONFLICT、M-SETUP-CF-ADMIN-METHODS、M-SETUP-CF-TWO-BUCKETS、M-SETUP-CF-BUCKET-NAME、M-SETUP-CF-OWNER-FIRST、M-SETUP-CF-REVOKED、M-SETUP-CF-ALLOC-NORESET、M-SETUP-CF-WORKER-FOREIGN、M-SETUP-CF-LOGS-OFF、M-SETUP-CF-CONFIG-TRUSTED。
+
+3. **查询令牌状态机**(`setup/tokens.ts` 纯判定,`setup/cloudflare.ts` 读写)。
+   - 来源:配了 `serve.remote.token_env`(配置键有值)就只用该环境变量,未设或为空 → `conflict{token_env_unset}`,形状不合 → `token_env_shape`,不退回钥匙串;没配则用钥匙串。没有可用钥匙串 → `keychain_unavailable`;工具启动不了 → `keychain_tool_missing`。
+   - 记录标识取 `tk-` 加 对「固定前缀 `kw-token-id`、一个冒号、摘要」三段拼接取 sha256 后的前 20 位十六进制,由摘要确定性推出,崩溃后重跑补登记得到同一个标识。
+   - 摘要在 `tokens` 里的处境:不在 / 有效 / 已撤销 / 已过期(`now ≥ expires_at`)/ 不属本项目(项目、类别、`scope` 不符或有效期超 90 天)。普通运行:有效 → done;不在 → missing;其余 → `conflict{token_<处境>}`,永不再登记(M-SETUP-NO-RESURRECT)。
+   - 登记(apply):先核版本桶 `owner` 与撤销记录;钥匙串没有值时生成 32 字节随机值写入,再读回,读回值与生成值不同 → `keychain_write_unconfirmed`;只登记读回值的摘要(M-SETUP-STORE-BEFORE-REGISTER)。写法:现读 `tokens`(缺失则 P1 创建,在则 P2 带读到的标签替换),新文档 = 旧记录原样加末尾一条;前置条件失败或结果不确定 → 重读再判,至多 5 次,用尽 → `tokens_cas`。满 100 条 → `tokens_full`(M-SETUP-TOKENS-CAP)。
+   - `--rotate`:钥匙串来源生成新值,以覆盖方式写入,读回一致后登记;环境变量来源的摘要与任一已有记录相同 → `conflict{token_not_changed}`(M-SETUP-NO-ROTATE)。旧记录不动。
+   - `--revoke <token_id>`:不删记录,只给该条补 `revoked_at`(P2);已撤销 → done(成功空操作,M-SETUP-REVOKE-IDEMPOTENT);没有该标识 → `conflict{token_unknown}`。撤销不要求审批,已撤销的命名空间上也可执行。
+   - 不复活的推理:每次写都由现读的整份记录以条件写推出,登记只追加,撤销只加字段,没有删除与去字段的代码路径;并发的撤销与登记由标签条件排序,后写者基于先写者的结果。
+   - 真语料类别(§20.13 第 7 条):登记与增发要求 `storage.cloudflare.approval_id` 指向的那一条审批按 §20.9 匹配(目的地 = 账号推出的端点加 `/<版本桶>`,账号 = 账号标识,类别 ⊇ `egress.allow_categories`)且未过期,否则 `conflict{token_approval}`;`expires_at` = min(登记时刻加 90 天, 审批到期)(M-SETUP-CF-TOKEN-APPR、M-SETUP-CF-TOKEN-TTL)。
+   - 输出只多一个非密字段 `token_id`。
+
+4. **钥匙串端口**(`setup/secret-store.ts`)。读:`/usr/bin/security find-generic-password -s kw-query-token -a <项目>:<版本桶> -w`,退出码 44 = 不存在,值去掉恰一个末尾换行后须为 64 位小写十六进制。写:`/usr/bin/security -i`,值只在标准输入的一行命令里,argv 不含值(M-SETUP-KEYCHAIN-STDIN);写是否生效以读回为准。子进程经 `ports/process.ts` 的端口(环境只给 HOME,stderr 丢弃,有时限)。
+
+5. **Worker 部署**。绑定 = §20.15 第 7 条六个名字加纯文本 `KW_DEPLOY_SHA256`(打包产物与四个纯文本绑定的摘要;机密绑定的值平台不回读,只核其存在)。只读凭证的值取自 `--read-id-env` / `--read-secret-env` 指名的变量(32 / 64 位小写十六进制),只在需要上传时读;两个旗标只给一个 → `E_CONFIG{flag_half}`。Worker 的打包产物随 6b3-5 交付,此前生产端口给 null,`cloudflare.worker` 一步以 `worker_bundle_missing` 失败(前面各步照常完成)。
+
+6. **用例**。离线:`test/kw-setup/cloudflare.test.ts`(HTTP 层假 cloudflare,含管理接口;从零、重跑零 apply 字节不变、`--check` 零写、各冲突零写、逐个写请求注入中断后续跑、令牌 NO-RESURRECT 四例、轮换、撤销、凭证零命中;fast-check 属性:任意登记 / 轮换 / 撤销 / 时钟前进 / 写中断序列后,已撤销或已过期的值不再被 Worker 的 `authenticate` 判为有效,已有记录只增 `revoked_at`)、`test/kw-setup/cloudflare-tokens.test.ts`(纯判定,与 Worker 解析同口径,另一条纯函数属性)、`test/kw-setup/secret-store.test.ts`、`test/kw-setup/cf-api.test.ts`、`test/gates/setup-cloudflare-deps.test.ts`。真账号:见 6b3-4 汇报的待验项,随后续作业。
+
 ## 21. KW7 块契约:团队分发(只增不改;节号是占位,以合并序重排)
 
 本节只新增,不改 §0–§20 的任何原文;需要订正的既有条文只在原处加「冻结后订正」注记并指向本节。拆块、依赖与验证计划见 `KW7-PLAN.md`(块表放在那里而不是本节末尾:本节是规范,块表会随块推进改状态)。本节每条「必须」都配一条负向用例与一个锚点名 `M-DIST-*`;锚点由对应实现块落进代码与测试,本节只定名字、判定与负例,实现块不得改名或合并锚点(要改先订正本节)。
