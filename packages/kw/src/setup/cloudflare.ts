@@ -108,7 +108,8 @@ export type WorkerBundle = {
 /** 组合根注入的端口(生产见 `cli/setup.ts`;测试注入假件)。 */
 export type CloudflareSetupPorts = {
   readonly apiSend: AdminHttpSend;
-  readonly objectSend: HttpSend;
+  /** 对象记录的发送端(不叫 `objectSend`:那是 `CliHost` 的清除与状态查询测试缝)。 */
+  readonly storeSend: HttpSend;
   /** 本平台没有可用的钥匙串 -> null。 */
   readonly keychain: Keychain | null;
   /** 32 字节随机值(查询令牌)。 */
@@ -425,7 +426,7 @@ export function cloudflareSteps(d: CloudflareSetupDeps): CloudflareSteps {
     const l = await cfg();
     const p = await pair();
     const origin = r2OriginOf(l.account);
-    const deps = { send: portsOf().objectSend, clock: { now: d.now } };
+    const deps = { send: portsOf().storeSend, clock: { now: d.now } };
     // 只为配置的两个桶建客户端:本命令碰不到别的桶
     // MUTATION-ANCHOR: M-SETUP-CF-TWO-BUCKETS
     stores = {
@@ -605,10 +606,14 @@ export function cloudflareSteps(d: CloudflareSetupDeps): CloudflareSteps {
       // 本机来源先核(缺工具、未设环境变量在任何写之前就报)
       const local = await localValue(l);
       const st = await tokenState();
-      if (st === 'pending')
-        return mode.kind === 'setup'
-          ? { state: 'missing' }
-          : { state: 'conflict', reason: 'not_set_up' };
+      if (st === 'pending') {
+        if (mode.kind !== 'setup') return { state: 'conflict', reason: 'not_set_up' };
+        // 全新环境也在首轮检查就拒:框架见到冲突即零 apply,不会先建桶、写记录再在登记时失败
+        // MUTATION-ANCHOR: M-SETUP-CF-TOKEN-APPR-FIRST
+        return l.approval === 'refused'
+          ? { state: 'conflict', reason: 'token_approval' }
+          : { state: 'missing' };
+      }
       // §20.13 第 8 条:已撤销的命名空间不复用、不续做
       if (st.revoked) return { state: 'conflict', reason: 'revoked' };
       if (l.approval === 'refused') return { state: 'conflict', reason: 'token_approval' };
@@ -916,6 +921,10 @@ export function cloudflareSteps(d: CloudflareSetupDeps): CloudflareSteps {
 
   return {
     steps: d.mode.kind === 'setup' ? steps : steps.filter((s) => NARROW_STEPS.has(s.id)),
-    summary: () => (rid === null ? {} : { token_id: rid }),
+    summary: () => {
+      const fields: Record<string, string> = {};
+      if (rid !== null) fields['token_id'] = rid;
+      return fields;
+    },
   };
 }

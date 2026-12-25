@@ -119,7 +119,7 @@ function world(o: WorldOpts = {}) {
       clock: { now: () => new Date(nowMs) },
       cloudflareSetup: () => ({
         apiSend: (req) => send(req),
-        objectSend: (req) => send(req),
+        storeSend: (req) => send(req),
         keychain: o.keychain === 'none' ? null : macKeychain({ runner: sec, homeDir: HOME }),
         random32: () => new Uint8Array(32).fill(++rnd),
         workerBundle: bundle,

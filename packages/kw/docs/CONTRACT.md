@@ -2952,7 +2952,7 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
    - `--rotate`:钥匙串来源生成新值,以覆盖方式写入,读回一致后登记;环境变量来源的摘要与任一已有记录相同 → `conflict{token_not_changed}`(M-SETUP-NO-ROTATE)。旧记录不动。
    - `--revoke <token_id>`:不删记录,只给该条补 `revoked_at`(P2);已撤销 → done(成功空操作,M-SETUP-REVOKE-IDEMPOTENT);没有该标识 → `conflict{token_unknown}`。撤销不要求审批,已撤销的命名空间上也可执行。
    - 不复活的推理:每次写都由现读的整份记录以条件写推出,登记只追加,撤销只加字段,没有删除与去字段的代码路径;并发的撤销与登记由标签条件排序,后写者基于先写者的结果。
-   - 真语料类别(§20.13 第 7 条):登记与增发要求 `storage.cloudflare.approval_id` 指向的那一条审批按 §20.9 匹配(目的地 = 账号推出的端点加 `/<版本桶>`,账号 = 账号标识,类别 ⊇ `egress.allow_categories`)且未过期,否则 `conflict{token_approval}`;`expires_at` = min(登记时刻加 90 天, 审批到期)(M-SETUP-CF-TOKEN-APPR、M-SETUP-CF-TOKEN-TTL)。
+   - 真语料类别(§20.13 第 7 条):登记与增发要求 `storage.cloudflare.approval_id` 指向的那一条审批按 §20.9 匹配(目的地 = 账号推出的端点加 `/<版本桶>`,账号 = 账号标识,类别 ⊇ `egress.allow_categories`)且未过期,否则 `conflict{token_approval}`(首轮检查即报,全新环境同样整次零写,M-SETUP-CF-TOKEN-APPR-FIRST);`expires_at` = min(登记时刻加 90 天, 审批到期)(M-SETUP-CF-TOKEN-APPR、M-SETUP-CF-TOKEN-TTL)。
    - 输出只多一个非密字段 `token_id`。
 
 4. **钥匙串端口**(`setup/secret-store.ts`)。读:`/usr/bin/security find-generic-password -s kw-query-token -a <项目>:<版本桶> -w`,退出码 44 = 不存在,值去掉恰一个末尾换行后须为 64 位小写十六进制。写:`/usr/bin/security -i`,值只在标准输入的一行命令里,argv 不含值(M-SETUP-KEYCHAIN-STDIN);写是否生效以读回为准。子进程经 `ports/process.ts` 的端口(环境只给 HOME,stderr 丢弃,有时限)。

@@ -143,7 +143,7 @@ function cloudflarePortsOf(host: CliHost): CloudflareSetupPorts {
   return (
     host.cloudflareSetup?.() ?? {
       apiSend: createHttpsAdminSend({ ...HTTPS_SEND_DEFAULTS, maxResponseBytes: CF_API_MAX_BYTES }),
-      objectSend: createHttpsSend(),
+      storeSend: createHttpsSend(),
       keychain:
         process.platform === 'darwin'
           ? macKeychain({ runner: createProcessRunner(), homeDir: host.homeDir })

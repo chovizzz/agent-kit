@@ -40,8 +40,13 @@ describe('依赖闸:setup cloudflare(§20.21)', () => {
   });
 
   it("'POST' 只在发送端方法集与管理接口端口", () => {
-    expect(mentionViolations(SRC, /'POST'/, ['object/https-send.ts', 'setup/cf-api.ts'])).toEqual(
-      [],
+    // 既有例外:模型网关传输在本块之前就用 POST;按出现次数钉死,新增一处即红
+    const transport = 'adapters/http-transport.ts';
+    expect(
+      mentionViolations(SRC, /'POST'/, ['object/https-send.ts', 'setup/cf-api.ts', transport]),
+    ).toEqual([]);
+    expect(strip(SRC.find((f) => f.rel === transport)?.text ?? '').match(/'POST'/g)).toHaveLength(
+      4,
     );
   });
 
