@@ -1103,6 +1103,24 @@ describe('断言只比投影:写结果、对象内容、键集合', () => {
   });
 });
 
+describe('M-PRIM-NOECHO-VIEW-BUFFER:二进制视图按整个底层缓冲区看(视图外字节经 .buffer 可读)', () => {
+  const planted = VALUES[V.publishValue] as string;
+  it('零长度子视图背后的植入值:要么看见,要么判不完整,不许「已看全且不含」', () => {
+    const backing = new TextEncoder().encode(`prefix ${planted} suffix`);
+    const e = Object.assign(new Error('wrapped'), { detail: backing.subarray(0, 0) });
+    const r = inspectError(e);
+    expect(r.complete && !r.text.includes(planted)).toBe(false);
+    expect(r.text.includes(planted)).toBe(true);
+  });
+  it('偏移子视图(视图外有内容)同样看见整段', () => {
+    const backing = new TextEncoder().encode(`${planted}-tail`);
+    const r = inspectError(
+      Object.assign(new Error('w'), { detail: new DataView(backing.buffer, 1, 2) }),
+    );
+    expect(r.text.includes(planted)).toBe(true);
+  });
+});
+
 describe('M-PRIM-NOECHO-GRAPH:不回显检查遍历错误的对象图(嵌套错误的不可枚举 message / stack 也看)', () => {
   const planted = VALUES[V.publishValue] as string;
   const verdict = (raw: unknown) => {
@@ -1423,16 +1441,14 @@ describe('M-PRIM-P4-OUTCOMES / M-PRIM-PAGED-FACTS:P4 与分页批量创建的结
     expect(pagedUnknowns([{ fact: 'applied' }, { fact: 'unknown' }, { fact: 'applied' }])).toEqual([
       1,
     ]);
-    for (const bad of [
+    // 断言消息只带下标:用例里有植入值,不进失败报告
+    for (const [i, bad] of [
       { fact: 'applied', headers: planted },
       { fact: 'precondition_failed' },
       { fact: 'unknown', x: 1 },
       undefined,
-    ])
-      expect(
-        () => pagedUnknowns([{ fact: 'applied' }, bad]),
-        JSON.stringify(bad ?? null),
-      ).toThrow();
+    ].entries())
+      expect(() => pagedUnknowns([{ fact: 'applied' }, bad]), `bad#${i}`).toThrow();
   });
 });
 

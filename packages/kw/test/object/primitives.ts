@@ -200,14 +200,18 @@ const VIEW_GETTERS = {
   ),
   data: ['buffer', 'byteOffset', 'byteLength'].map((n) => getterOf(DataView.prototype, n)),
 };
-/** 视图看到的字节与下标个数(内建取值器,按内部槽)。 */
-function viewBytes(v: ArrayBufferView): { bytes: Uint8Array; indexed: number } {
+/**
+ * 视图的字节与下标个数(内建取值器,按内部槽)。`whole` 是整个底层缓冲区:视图外的字节经 `.buffer` 同样可读,
+ * 只看视图会把零长度子视图背后的整段内容判成「已看全」。
+ */
+function viewBytes(v: ArrayBufferView): { bytes: Uint8Array; whole: Uint8Array; indexed: number } {
   const typed = types.isTypedArray(v);
   const [buffer, offset, length, count] = (typed ? VIEW_GETTERS.typed : VIEW_GETTERS.data).map(
     (g) => Reflect.apply(g, v, []),
   );
   return {
     bytes: new Uint8Array(buffer as ArrayBufferLike, offset as number, length as number),
+    whole: new Uint8Array(buffer as ArrayBufferLike),
     indexed: typed ? (count as number) : 0,
   };
 }
@@ -303,7 +307,8 @@ export function inspectError(e: unknown): { text: string; complete: boolean } {
           let indexed = 0;
           if (types.isArrayBufferView(cur)) {
             const view = viewBytes(cur);
-            addBytes(view.bytes);
+            // MUTATION-ANCHOR: M-PRIM-NOECHO-VIEW-BUFFER
+            addBytes(view.whole);
             indexed = view.indexed;
           } else if (types.isAnyArrayBuffer(cur)) addBytes(new Uint8Array(cur));
           const keys = Reflect.ownKeys(cur).filter((k) => !isIndexKey(k, indexed));

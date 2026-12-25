@@ -124,6 +124,8 @@ export function startRealRun(cfg: ObjectRealOn, tag: 'PRIM' | 'CONF'): RealRun {
     hookSafe('run', async (signal) => {
       // 先封口(超时用例里迟到的调用零发送即拒),再等全部在途请求收敛(含已发出的写),然后清理
       inflight.close();
+      // 等在途收敛之前先记下命名空间:收敛卡住到钩子超时时,日志里仍有可追查的 ns
+      console.log(`${tag}-CLEANUP sealed ns=${ns}`);
       await inflight.drain();
       for (const l of w.sendLines()) console.log(`${tag}-SEND ${l}`);
       // 本地收敛不等于服务端收敛:有结局不确定的写时有界复查;开始前与异常时都记下命名空间
