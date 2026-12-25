@@ -3130,6 +3130,8 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 5. **共管目录**:`~/.claude/skills` 由多方共管(主包同步遇 skills-hub 同名条目拒绝,`SYNC_TARGET_FOREIGN`)。上架前核:主包与 skills-hub 现有条目里没有名为 `kw` 的技能;有则停下请示,不覆盖。
 6. **动作边界**:上架在首版发布(7i)之后;执行前先在状态页落「将要」;升级技能时随包版本一起更新登记,登记版本与包版本不一致的窗口写进 INSTALL。
 
+6b. **登记格式与 owner 决定(2026-12-24)**。namespace `agent-kit`,所有者为 GitHub 个人账号 `chovizzz`(`PROMOTION.json` 只写 `claim_owner` 的 `kind` 与 `login`),技能名 `kw`,版本 = 包版本。投稿目录 `submissions/agent-kit/kw@<版本>/`,恰含 `SKILL.md`、`skill.json`(不写 `provenance`,没有 `digest` 字段)、`PROMOTION.json`、`SOURCE.md`(skills-hub 的 `skill.json` 键集合是封闭的,第 1 条里的包版本、tgz 摘要、来源与前置说明放在这个载荷文件里)。`capabilities` 为 `external-tool`、`shell`(按「技能让 agent 做什么」填:`SKILL.md` 只让 agent 调本机 MCP 只读工具,随附的前置命令要跑 shell;agent 不碰凭证,kw 自身持有端点配置不算技能的能力,故不声明 `credentials`);`clients` 只有 `claude`(INSTALL 只写了这一种接入)。材料由 `packages/kw/scripts/hub-material.mjs` 从 registry 取回的 tgz 生成并核对(tag 提交按固定仓库地址查,查时不读任何 git 配置,且指向的对象须是提交),除第 3、4 条的锚点外另有 **M-DIST-HUB-FILE-SET**、**M-DIST-HUB-FIELDS**、**M-DIST-HUB-NO-COLLIDE**。
+
 ### 21.9 干净机器验证 C1–C4(Q6)
 
 **「干净」的定义**:客户端环境只有 Node 22 与 OpenSSH 客户端;没有仓库检出、没有 pnpm、没有 `node_modules`、没有 `~/.kw`、没有 `~/.claude`;`HOME` 是全新目录;安装来源只有一个 tgz 文件(C4 改为 registry)。

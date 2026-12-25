@@ -9,6 +9,7 @@
  *   请求的 origin 不是配置的端点、或路径首段不是这两个桶(含列举全部桶的根路径)-> 零发送即拒。
  * - 键全部落在本次运行的命名空间 `itest/<UTC 时间>-<随机>/` 下(带前缀的桶视图);跑完删自己写的对象。
  */
+import { types } from 'node:util';
 import { KwError } from '../../src/ports/errors.js';
 import type { ObjectStore } from '../../src/object/port.js';
 import { parseHttpsOrigin } from '../../src/object/https-send.js';
@@ -367,9 +368,23 @@ export function sendOutcome(r: { status: number; body?: Uint8Array } | { error: 
  * 失败)。只记封闭枚举;角色标签由调用方给(固定字面量),不含凭证。
  */
 export function sendTally(currentCase: () => string): {
-  /** `onAnswer`:每个 HTTP 应答的状态码与白名单错误码(供真平台用例断言拒绝原因)。 */
-  wrap(send: HttpSend, label: string, onAnswer?: (a: HttpAnswer) => void): HttpSend;
+  /**
+   * `onAnswer`:每个 HTTP 应答的状态码与白名单错误码(供真平台用例断言拒绝原因)。`injected`:这条发送端的故障是
+   * 测试故意造的(1 毫秒时限),不计入 `transportFaults`。
+   */
+  wrap(
+    send: HttpSend,
+    label: string,
+    onAnswer?: (a: HttpAnswer) => void,
+    injected?: boolean,
+  ): HttpSend;
+  /** 非注入的传输故障数(网络错 / 超时 / 5xx),只增。 */
+  transportFaults(): number;
+  /** 不经 `wrap` 的请求(测试删除)遇到传输故障时记一次。 */
+  noteFault(): void;
   lines(): string[];
+  /** 经计数发出的请求总数(含抛错的)。 */
+  requests(): number;
   /**
    * 结局不确定的写个数:PUT 抛错,或应答不在「确定」集合(200 已生效 / 412 前置条件失败 / 401、403 被拒)里——
    * 含 409、5xx 与任何认不出的状态。服务端可能已经或稍后落盘,清理不能凭一次空列表算删净。偏保守:零发送即拒的写
@@ -379,27 +394,47 @@ export function sendTally(currentCase: () => string): {
 } {
   const counts = new Map<string, number>();
   let uncertain = 0;
+  let requests = 0;
+  let faults = 0;
   const add = (k: string): void => void counts.set(k, (counts.get(k) ?? 0) + 1);
   return {
-    wrap: (send, label, onAnswer) => async (req) => {
+    wrap: (send, label, onAnswer, injected) => async (req) => {
+      const fault = (outcome: string): void => {
+        // MUTATION-ANCHOR: M-OREAL-FAULT-NOT-INJECTED
+        if (injected !== true && isTransportFault(outcome)) faults++;
+      };
       const k = `${currentCase()} ${label} ${req.method}`;
       const write = req.method === 'PUT';
+      requests++;
       try {
         const res = await send(req);
         // MUTATION-ANCHOR: M-OREAL-UNCERTAIN-WRITE
         if (write && !DEFINITE_WRITE_STATUS.has(res.status)) uncertain++;
         onAnswer?.({ status: res.status, code: s3ErrorCode(res.body) });
-        add(`${k} ${sendOutcome({ status: res.status, body: res.body })}`);
+        const outcome = sendOutcome({ status: res.status, body: res.body });
+        add(`${k} ${outcome}`);
+        fault(outcome);
         return res;
       } catch (error) {
         if (write) uncertain++;
-        add(`${k} ${sendOutcome({ error })}`);
+        const outcome = sendOutcome({ error });
+        add(`${k} ${outcome}`);
+        fault(outcome);
         throw error;
       }
     },
     lines: () => [...counts].sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, n]) => `${k} x${n}`),
+    requests: () => requests,
     uncertainWrites: () => uncertain,
+    transportFaults: () => faults,
+    noteFault: () => void faults++,
   };
+}
+
+/** 一次发送结局是否传输故障:网络错、超时、5xx。4xx、闸拒绝、应答体超限都不算。 */
+export function isTransportFault(outcome: string): boolean {
+  // MUTATION-ANCHOR: M-OREAL-FAULT-KINDS
+  return /^(err_network|err_timeout|http_5\d\d(_([A-Za-z]+|-))?)$/.test(outcome);
 }
 
 /** 写的应答里结局确定的状态码(其余一律当不确定)。 */
@@ -462,10 +497,43 @@ export async function sweepPrefix(
   buckets: readonly SweepBucket[],
   opts: { concurrency?: number; signal?: AbortSignal } = {},
 ): Promise<SweepResult> {
-  const concurrency = opts.concurrency ?? 16;
-  const signal = opts.signal;
   // MUTATION-ANCHOR: M-OREAL-SWEEP-SCOPE
   if (!NS.test(prefix)) throw guardError();
+  return sweepWithin(prefix, buckets, opts);
+}
+
+/** 运行命名空间里的一个用例空间:`<ns><数字>/`。 */
+const SPACE = /^itest\/\d{8}T\d{6}Z-[0-9a-f]{8}\/\d{1,9}\/$/;
+
+/** 本次运行的第 `n` 个用例空间。 */
+export function spaceOf(ns: string, n: number): string {
+  const sp = `${ns}${n}/`;
+  if (!NS.test(ns) || !Number.isSafeInteger(n) || n < 1 || !SPACE.test(sp)) throw guardError();
+  return sp;
+}
+
+/**
+ * 清扫运行命名空间里的一个用例空间(用完即清,省得整次运行的键都压到结束时的清理里);范围闸、期限与返回值同
+ * `sweepPrefix`。整次运行结束时仍由 `confirmCleanup` 对整个运行命名空间复核。
+ */
+export async function sweepSpace(
+  prefix: string,
+  buckets: readonly SweepBucket[],
+  opts: { concurrency?: number; signal?: AbortSignal } = {},
+): Promise<SweepResult> {
+  // MUTATION-ANCHOR: M-OREAL-SWEEP-SPACE-SCOPE
+  if (!SPACE.test(prefix)) throw guardError();
+  return sweepWithin(prefix, buckets, opts);
+}
+
+/** 清扫的公共部分(前缀形状已由调用方核过)。 */
+async function sweepWithin(
+  prefix: string,
+  buckets: readonly SweepBucket[],
+  opts: { concurrency?: number; signal?: AbortSignal },
+): Promise<SweepResult> {
+  const concurrency = opts.concurrency ?? 16;
+  const signal = opts.signal;
   const scoped = async (b: SweepBucket): Promise<readonly string[]> => {
     const keys = await b.list(prefix);
     if (keys.some((k) => !k.startsWith(prefix) || !inRunNamespace(k))) throw guardError();
@@ -507,6 +575,9 @@ export async function sweepPrefix(
   return { found, left };
 }
 
+/** 由本模块构造的清理错误(私有登记:按创建路径认,不按原型认——借用原型的别的错误不放行)。 */
+const CLEANUP_ERRORS = new WeakSet<object>();
+
 /**
  * 清理没完成(消息只带阶段与个数):留下了键(`left` ≥ 1),或到了整体期限(`left` = -1,清理未确认)。钩子里只有它
  * 原样上抛,其余错误一律脱敏。
@@ -522,7 +593,13 @@ export class ObjectRealCleanupError extends Error {
         : `object-real: ${stage} cleanup left ${Number.isSafeInteger(left) ? left : -1} keys`,
     );
     this.name = 'ObjectRealCleanupError';
+    CLEANUP_ERRORS.add(this);
   }
+}
+
+/** 只认本模块构造的清理错误本身(Proxy 包着的、借用原型的都不算,交脱敏);判定不外抛。 */
+function isCleanupError(e: unknown): boolean {
+  return typeof e === 'object' && e !== null && !types.isProxy(e) && CLEANUP_ERRORS.has(e);
 }
 
 /**
@@ -535,7 +612,7 @@ export function hookError(
   deadline?: { signal: AbortSignal; stage: 'stale' | 'run' },
 ): unknown {
   // MUTATION-ANCHOR: M-OREAL-HOOK-SANITIZE
-  if (e instanceof ObjectRealCleanupError) return e;
+  if (isCleanupError(e)) return e;
   if (deadline !== undefined && deadline.signal.aborted && e === deadline.signal.reason)
     return new ObjectRealCleanupError(deadline.stage, -1);
   return sanitize(e);
@@ -575,5 +652,288 @@ export function cappedBody(limit: number): {
       }
       return out;
     },
+  };
+}
+
+/** 一次删除的应答(只用状态码)。 */
+export type RemoveAnswer = { readonly status: number };
+
+/**
+ * 清理用的删除(幂等:已删回 404 也算完成),传输失败或 5xx 再试,至多 `attempts` 次。实测(12-24)千次级删除里偶发
+ * 一次传输失败;清理不是被测对象,重试不影响任何断言。
+ * 期限(`signal`)到后零新请求:每次发出前查;在途请求结束时期限已到 -> 不重试,原样抛期限原因(由钩子报未确认)。
+ */
+export async function removeRetrying(
+  send: () => Promise<RemoveAnswer>,
+  signal?: AbortSignal,
+  attempts = 3,
+): Promise<number> {
+  for (let attempt = 1; ; attempt++) {
+    // MUTATION-ANCHOR: M-OREAL-REMOVE-DEADLINE
+    signal?.throwIfAborted();
+    try {
+      const { status } = await send();
+      // 请求在途时期限到了:不论应答是什么都报期限(不再重试,也不让调用方据此换凭证再发)
+      signal?.throwIfAborted();
+      if (status < 500 || attempt >= attempts) return status;
+    } catch (e) {
+      signal?.throwIfAborted();
+      if (attempt >= attempts) throw e;
+    }
+  }
+}
+
+/**
+ * 依次换角色删一个键(204 / 404 即「已不在」):残留只可能来自越权写成功的那份凭证。期限到后不再换角色。
+ */
+export async function removeAsAnyRole<P>(
+  roles: readonly P[],
+  removeAs: (role: P) => Promise<number>,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  for (const role of roles) {
+    signal?.throwIfAborted();
+    const status = await removeAs(role);
+    if (status === 204 || status === 404) return true;
+  }
+  return false;
+}
+
+/**
+ * 带现场记录的清理:开始前先记命名空间(`<tag>-CLEANUP begin ns=`);确认正常返回时记结论行;清理抛错(列举失败、
+ * 重试用尽、期限到)时补一行固定格式的「未确认」再原样上抛——日志里总能找到要追查的命名空间。
+ */
+export async function cleanupLogged(o: {
+  tag: string;
+  ns: string;
+  log(line: string): void;
+  confirm(): Promise<CleanupVerdict>;
+  uncertainWrites(): number;
+}): Promise<CleanupVerdict> {
+  if (!/^[A-Z]{2,8}$/.test(o.tag) || !NS.test(o.ns)) throw guardError();
+  // MUTATION-ANCHOR: M-OREAL-CLEANUP-NS-LOG
+  o.log(`${o.tag}-CLEANUP begin ns=${o.ns}`);
+  let v: CleanupVerdict;
+  try {
+    v = await o.confirm();
+  } catch (e) {
+    o.log(`${o.tag}-CLEANUP unconfirmed ns=${o.ns} reason=error`);
+    throw e;
+  }
+  o.log(
+    `${o.tag}-CLEANUP ${v.status} ns=${o.ns} uncertain_writes=${o.uncertainWrites()} rechecks=${v.rechecks} late_found=${v.lateFound} left=${v.left}`,
+  );
+  return v;
+}
+
+/** 原始读写(一致性套件布置与核对现场用):都落在同一个带前缀的视图里。 */
+export type RawObjects = {
+  get(key: string): Promise<Uint8Array | null>;
+  put(key: string, bytes: Uint8Array): Promise<void>;
+  del(key: string): Promise<void>;
+  list(prefix: string): Promise<string[]>;
+};
+
+const rawError = (what: 'put' | 'del'): KwError =>
+  new KwError('E_INTERNAL', { reason: `object_real_raw_${what}` });
+
+const sameBytesRaw = (a: Uint8Array, b: Uint8Array): boolean =>
+  a.byteLength === b.byteLength && a.every((x, i) => x === b[i]);
+
+/**
+ * 真平台上的原始读写:没有无条件写的原语,覆盖写 = 读当前标签再条件写(不存在则条件创建)。结局不是 `applied` 时
+ * 以重读字节为准(等于要写的即完成),三次不成即固定错误(不带原文)。删除经 `remove`(测试删除,204 / 404 即完成)。
+ * 只供单写者布置现场,不在竞态里用。
+ */
+export function rawObjects(
+  store: ObjectStore,
+  remove: (key: string) => Promise<RemoveAnswer>,
+): RawObjects {
+  return {
+    async get(key) {
+      return (await store.get(key))?.bytes ?? null;
+    },
+    async put(key, bytes) {
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const cur = await store.get(key);
+        const r =
+          cur === null
+            ? await store.createIfAbsent(key, bytes)
+            : await store.replaceIfMatch(key, cur.etag, bytes);
+        // 只认恰为 `{ fact: 'applied' }` 的结果(与 factOf 同口径);其余以重读为准
+        if (Object.keys(r).length === 1 && r.fact === 'applied') return;
+        const after = await store.get(key);
+        // MUTATION-ANCHOR: M-OREAL-RAW-PUT
+        if (after !== null && sameBytesRaw(after.bytes, bytes)) return;
+      }
+      throw rawError('put');
+    },
+    async del(key) {
+      const { status } = await remove(key);
+      if (status !== 204 && status !== 404) throw rawError('del');
+    },
+    async list(prefix) {
+      return [...(await store.list(prefix))];
+    },
+  };
+}
+
+/**
+ * 真 R2 一致性套件的拆分模式(环境变量名;值:未设或空 = main,`fm08` = 只跑 FM08,`p1`–`p5` = main 的一份)。
+ * 作业用 p1–p5:真 R2 一个用例台约百次请求、每次约 1 秒,main 整套约 3–4 小时,超过验证队列单步 1 小时的上限。
+ */
+export const OBJ_REAL_CONF_VAR = 'KW_OBJ_REAL_CONF';
+export const CONF_PARTS = Object.freeze(['p1', 'p2', 'p3', 'p4', 'p5'] as const);
+export type ConfPart = (typeof CONF_PARTS)[number];
+export type ConfMode = 'main' | 'fm08' | ConfPart;
+/** 读拆分模式:只认未设 / 空、`fm08` 与 `p1`–`p5`,其余加载即抛(不当 main 跑,免得以为跑了 FM08 或某一份)。 */
+export function readConfMode(env: Readonly<Record<string, string | undefined>>): ConfMode {
+  const v = env[OBJ_REAL_CONF_VAR];
+  // MUTATION-ANCHOR: M-OREAL-CONF-MODE
+  if (v === undefined || v === '') return 'main';
+  if (v === 'fm08') return 'fm08';
+  // MUTATION-ANCHOR: M-OREAL-CONF-PART
+  if ((CONF_PARTS as readonly string[]).includes(v)) return v as ConfPart;
+  throw new ObjectRealConfigError('switch_value', [OBJ_REAL_CONF_VAR]);
+}
+
+/**
+ * 发送端外包期限:期限到后的每个请求零发送即拒(抛期限原因)。清理的列举经它:被测列举实现逐页发请求,只在调用前
+ * 查一次挡不住期限后的翻页。
+ */
+export function deadlineSend(send: HttpSend, signal: AbortSignal | undefined): HttpSend {
+  if (signal === undefined) return send;
+  return (req) => {
+    // MUTATION-ANCHOR: M-OREAL-DEADLINE-SEND
+    if (signal.aborted) return Promise.reject(signal.reason);
+    return send(req);
+  };
+}
+
+/**
+ * 清理的列举:列举失败时期限已到 -> 抛期限原因本身(被测列举实现会把发送端的拒绝换成 `E_BACKEND_IO`,钩子按身份认
+ * 期限,换了就认不出)。
+ */
+export async function listWithin(
+  list: () => Promise<readonly string[]>,
+  signal: AbortSignal | undefined,
+): Promise<readonly string[]> {
+  let keys: readonly string[];
+  try {
+    keys = await list();
+  } catch (e) {
+    // MUTATION-ANCHOR: M-OREAL-LIST-DEADLINE
+    signal?.throwIfAborted();
+    throw e;
+  }
+  // 期限前发出的最后一页在期限后才成功返回:不据此确认清理(报期限)
+  // MUTATION-ANCHOR: M-OREAL-LIST-DEADLINE-AFTER
+  signal?.throwIfAborted();
+  return keys;
+}
+
+/** 一致性套件接线处投影跨边界错误:只留封闭枚举(code、reason、backend),其余字段与 cause 一律不带。 */
+const STORE_CODES: ReadonlySet<string> = new Set([
+  'E_BACKEND_IO',
+  'E_BACKEND_CREDENTIAL',
+  'E_BACKEND_CAPABILITY',
+  'E_INTERNAL',
+]);
+const STORE_REASONS: ReadonlySet<string> = new Set([
+  'auth',
+  'timeout',
+  'throttled',
+  'network',
+  'no_bucket',
+  'http',
+  'no_etag',
+  'list_shape',
+  'object_key',
+  'object_real_guard',
+]);
+/**
+ * 被测原语抛出的错误投影成只含枚举的 `KwError`(读属性失败、Proxy、认不出的一律 `E_INTERNAL{object_real_unexpected}`)。
+ * 原错误不进报告:一致性套件把用例体的拒绝直接交给测试框架,断言失败时也会打印实际对象。
+ */
+export function projectedStoreError(e: unknown): KwError {
+  const unexpected = (): KwError => new KwError('E_INTERNAL', { reason: 'object_real_unexpected' });
+  try {
+    if (types.isProxy(e) || typeof e !== 'object' || e === null) return unexpected();
+    const x = e as { code?: unknown; detail?: unknown };
+    const code = x.code;
+    const detail = x.detail;
+    if (typeof code !== 'string' || !STORE_CODES.has(code)) return unexpected();
+    if (types.isProxy(detail)) return unexpected();
+    const d = (typeof detail === 'object' && detail !== null ? detail : {}) as {
+      reason?: unknown;
+      backend?: unknown;
+    };
+    const reason = d.reason;
+    const backend = d.backend;
+    if (reason !== undefined && (typeof reason !== 'string' || !STORE_REASONS.has(reason)))
+      return unexpected();
+    if (backend !== undefined && backend !== 'cloudflare') return unexpected();
+    return new KwError(code as KwError['code'], {
+      ...(reason === undefined ? {} : { reason: reason as string }),
+      ...(backend === undefined ? {} : { backend: 'cloudflare' }),
+    });
+  } catch {
+    return unexpected();
+  }
+}
+
+/** 包住原语:每个拒绝都换成 `projectedStoreError`(成功结果原样)。 */
+export function projectingStore(s: ObjectStore): ObjectStore {
+  // async + await:调用时同步抛出的与返回的拒绝一并收住
+  const project = async <T>(p: () => Promise<T>): Promise<T> => {
+    try {
+      return await p();
+    } catch (e) {
+      // MUTATION-ANCHOR: M-OREAL-PROJECT-STORE-ERRORS
+      throw projectedStoreError(e);
+    }
+  };
+  return {
+    get: (k) => project(() => s.get(k)),
+    list: (p) => project(() => s.list(p)),
+    createIfAbsent: (k, b) => project(() => s.createIfAbsent(k, b)),
+    replaceIfMatch: (k, t, b) => project(() => s.replaceIfMatch(k, t, b)),
+  };
+}
+
+/** 用例空间须属于本次运行的命名空间(运行级的清扫只清自己的空间)。 */
+export function ownSpace(ns: string, space: string): string {
+  // MUTATION-ANCHOR: M-OREAL-OWN-SPACE
+  if (!NS.test(ns) || !SPACE.test(space) || !space.startsWith(ns)) throw guardError();
+  return space;
+}
+
+/**
+ * 用例空间轮换:套件一次只用一个用例台,建下一个空间前清扫上一个(尽力:失败只计数,结束时的全命名空间复核是权威)。
+ * 清扫经在途登记(`track`,结束清理会等它收敛)、带自己的期限(到期零新请求);同一个空间只清扫一次(超时被放弃的
+ * 清扫不会被下一个用例台再并发清一遍)。
+ */
+export function spaceRotation(o: {
+  next(): string;
+  sweep(space: string, signal: AbortSignal): Promise<unknown>;
+  track<T>(f: () => Promise<T>): Promise<T>;
+  deadlineMs: number;
+  onSweepError(): void;
+}): () => Promise<string> {
+  let previous: string | undefined;
+  return async () => {
+    const done = previous;
+    previous = undefined;
+    if (done !== undefined) {
+      try {
+        // MUTATION-ANCHOR: M-OREAL-SPACE-SWEEP-TRACKED
+        await o.track(() => o.sweep(done, AbortSignal.timeout(o.deadlineMs)));
+      } catch {
+        o.onSweepError();
+      }
+    }
+    const space = o.next();
+    previous = space;
+    return space;
   };
 }

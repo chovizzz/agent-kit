@@ -259,6 +259,10 @@ claude mcp add --scope user kw-demo -- kw mcp --config ~/.kw/demo/kw.yaml
 mkdir -p ~/.claude/skills && [ ! -e ~/.claude/skills/kw ] && [ ! -L ~/.claude/skills/kw ] && cp -R "$(npm root -g)/@chovizzz/kw/skill/kw" ~/.claude/skills/kw
 ```
 
+### 经 skills-hub 安装技能
+
+上架之后,第 2 步也可以换成 `npx @geoly-ai/skills-hub install skill:agent-kit/kw@<version> --clients claude`(两种方式选一种;它只装技能,`kw` 本身与第 1 步的注册照旧)。`<version>` 填 `kw --version` 报的版本:预发布版本必须这样写明版本号,不写版本号时 skills-hub 只装正式版。skills-hub 要求 Node.js 22.13 或更高;`~/.claude/skills` 还不存在时加 `--create-missing claude`。经它装的技能由它管理,更新与移除用它的 `update` 与 `remove`,不要手工覆盖;要改用复制,先 `remove` 掉。登记版本随包版本更新,但两者不是同时发布:包刚升级、登记还没跟上时,skills-hub 上没有同版本的技能,这段时间按上面第 2 步从已装的包里复制。登记补齐后想切回 skills-hub,先确认 `~/.claude/skills/kw` 是你自己按第 2 步复制的再删掉,然后用上面的 `install`;来历不明的目录不要删,也不要让任何一方覆盖它。
+
 ## 撤销与删除
 
 按要做的事分三种。下面的命令都在持有 `storage` 配置的成员机器上运行,用配置里的 ssh 账号连接,不要求 `storage` 审批。
@@ -296,7 +300,10 @@ kw status --remote --config ~/.kw/demo/kw.yaml
 
 ### 删除本机数据
 
-删掉 `~/.kw/demo/` 整个目录,再用 `npm rm -g @chovizzz/kw` 卸载。接过 Claude Code 的,另外执行 `claude mcp remove kw-demo`,并删掉 `~/.claude/skills/kw`。
+删掉 `~/.kw/demo/` 整个目录,再用 `npm rm -g @chovizzz/kw` 卸载。接过 Claude Code 的,另外执行 `claude mcp remove kw-demo`,再按技能当初的装法移除它:
+
+- 按第 2 步直接复制装的:确认 `~/.claude/skills/kw` 是从 kw 复制的,再删掉它。
+- 经 skills-hub 装的:执行 `npx @geoly-ai/skills-hub remove kw --clients claude`,不要手工删目录。
 
 ## 版本对应
 
