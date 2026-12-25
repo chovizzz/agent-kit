@@ -21,6 +21,9 @@ export function withIsolatedGit(
   use,
 ) {
   const root = realpathSync(tmpRoot);
+  // GIT_CEILING_DIRECTORIES 按 `:` 拆列表:路径里带 `:` 就表达不了真正的上界,宁可拒绝也不放行
+  // MUTATION-ANCHOR: M-HUB-GIT-CEILING-COLON
+  if (root.includes(':')) throw new Error('hub-git:tmp-root-colon');
   const dir = mkdtempSync(join(root, 'kw-hub-git-'));
   try {
     const empty = join(dir, 'gitconfig');

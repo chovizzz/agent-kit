@@ -23,10 +23,16 @@ export const HUB_REPO_URL = ['https:', '', 'github.com', 'chovizzz', 'agent-kit.
 
 /**
  * `npm view` 的参数。scope 自己的 registry 配置优先于 `--registry`,所以两个都要给。
+ * 结果必须是本次向 registry 现查的:关掉离线模式、强制回源,缓存指向调用方给的一次性空目录,
+ * 用户配置里的 `offline` 与旧缓存都影响不到(registry 不可达即查询失败,调用方按拒绝处理)。
  * @param {string} version
+ * @param {string} cacheDir 本次查询专用的空目录,绝对路径
  */
-export function npmViewArgs(version) {
+export function npmViewArgs(version, cacheDir) {
   assertReleaseVersion(version);
+  if (typeof cacheDir !== 'string' || !cacheDir.startsWith('/')) {
+    throw new PackGateError('cache:shape');
+  }
   const scope = KW_PACKAGE_NAME.split('/')[0];
   return [
     'view',
@@ -34,6 +40,9 @@ export function npmViewArgs(version) {
     'dist.integrity',
     `--registry=${HUB_REGISTRY_URL}`,
     `--${scope}:registry=${HUB_REGISTRY_URL}`,
+    '--offline=false',
+    '--prefer-online',
+    `--cache=${cacheDir}`,
   ];
 }
 

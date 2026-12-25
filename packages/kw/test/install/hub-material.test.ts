@@ -197,17 +197,25 @@ describe('M-DIST-HUB-SKILL-DIGEST:材料与已发布 tgz 同源', () => {
 
 describe('权威来源固定', () => {
   it('npm 查询同时钉缺省与 scope 的 registry;tag 按固定仓库地址查', () => {
-    expect(npmViewArgs(VERSION)).toEqual([
+    expect(npmViewArgs(VERSION, '/x/cache')).toEqual([
       'view',
       `@chovizzz/kw@${VERSION}`,
       'dist.integrity',
       `--registry=${HUB_REGISTRY_URL}`,
       `--@chovizzz:registry=${HUB_REGISTRY_URL}`,
+      '--offline=false',
+      '--prefer-online',
+      '--cache=/x/cache',
     ]);
     expect(lsRemoteArgs(VERSION)).toContain(HUB_REPO_URL);
     expect(lsRemoteArgs(VERSION)).not.toContain('origin');
     expect((MANIFEST.repository as { url: string }).url).toBe(`git+${HUB_REPO_URL}`);
-    expect(() => npmViewArgs('--x')).toThrow('version:shape');
+    expect(() => npmViewArgs('--x', '/x/cache')).toThrow('version:shape');
+  });
+  it('负例:npm 查询不给一次性缓存目录、或给相对路径,都拒', () => {
+    expect(() => npmViewArgs(VERSION, '')).toThrow('cache:shape');
+    expect(() => npmViewArgs(VERSION, 'cache')).toThrow('cache:shape');
+    expect(() => npmViewArgs(VERSION, undefined as unknown as string)).toThrow('cache:shape');
   });
   it('负例:tgz 清单指向别的仓库', () => {
     const repository = { type: 'git', url: 'git+x', directory: 'packages/kw' };

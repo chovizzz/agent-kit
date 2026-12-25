@@ -12,7 +12,7 @@ export type HubRegistry = {
 };
 export declare const HUB_REGISTRY_URL: string;
 export declare const HUB_REPO_URL: string;
-export declare function npmViewArgs(version: string): string[];
+export declare function npmViewArgs(version: string, cacheDir: string): string[];
 export declare function lsRemoteArgs(version: string): string[];
 export declare function assertReleaseVersion(version: string): void;
 export declare function materialDir(version: string): string;

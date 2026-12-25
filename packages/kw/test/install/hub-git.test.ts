@@ -93,6 +93,20 @@ describe('git 配置改不了查询目标', () => {
     expect(await gitForHubTest(GET_URL, { cwd: tmpRoot, env })).toBe(mirror);
     expect(await gitForHubTest(GET_URL, isolation(env, tmpRoot))).toBe(HUB_REPO_URL);
   });
+  it('负例:临时根路径带冒号(ceiling 列表表达不了)时拒绝,且不调用 git、不建目录', () => {
+    const tmpRoot = join(root, 'a:b');
+    mkdirSync(tmpRoot);
+    let calls = 0;
+    const exec: GitExec = () => {
+      calls += 1;
+      return '';
+    };
+    expect(() => withIsolatedGit({ tmpRoot, exec }, (git) => git(GET_URL))).toThrow(
+      'hub-git:tmp-root-colon',
+    );
+    expect(calls).toBe(0);
+    expect(readdirSync(tmpRoot)).toEqual([]);
+  });
   it('用完即删,执行出错也删', () => {
     const tmpRoot = join(root, 'scratch');
     mkdirSync(tmpRoot);

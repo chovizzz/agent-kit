@@ -5,7 +5,16 @@
 //   node packages/kw/scripts/hub-material.mjs --tgz <tgz> --version <版本> --out <目录>
 // `--check` 只核对 `<目录>` 下已有的材料,不写任何文件。
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runHubMaterial } from './lib/hub-cli.mjs';
@@ -14,16 +23,21 @@ import { npmViewArgs } from './lib/hub-material.mjs';
 
 const pkgRoot = fileURLToPath(new URL('..', import.meta.url)).replace(/\/$/, '');
 
-/** 查不到 = null;其他失败一律抛(调用方按拒绝处理)。 */
+/** 查不到 = null;其他失败一律抛(调用方按拒绝处理)。每次查询用一次性空缓存,用完即删。 */
 const publishedIntegrity = (/** @type {string} */ version) => {
+  const cacheDir = mkdtempSync(join(realpathSync(tmpdir()), 'kw-hub-npm-'));
   try {
-    const text = execFileSync('npm', npmViewArgs(version), { stdio: ['ignore', 'pipe', 'pipe'] })
+    const text = execFileSync('npm', npmViewArgs(version, cacheDir), {
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
       .toString('utf8')
       .trim();
     return text === '' ? null : text;
   } catch (e) {
     if (/\bE404\b/.test(String(/** @type {{stderr?: unknown}} */ (e).stderr))) return null;
     throw e;
+  } finally {
+    rmSync(cacheDir, { recursive: true, force: true });
   }
 };
 
