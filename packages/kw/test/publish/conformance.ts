@@ -9,6 +9,8 @@ import type { Anchor } from '../../src/ports/release.js';
 import type { PublishOutcome, ReleaseReader } from '../../src/publish/types.js';
 import { canonicalJson, sha256Hex } from '../../src/util/hash.js';
 import { scopedCreate } from '../helpers/case-scope.js';
+import { concludeCase, judgeAttempts, verdictLine, verdictOffenders } from '../object/redo.js';
+import type { Verdict } from '../object/redo.js';
 import { outcome } from '../helpers/outcome.js';
 import { holds } from '../helpers/prop.js';
 import { FM08_RUNS, FROZEN } from './conformance.frozen.js';
@@ -110,8 +112,45 @@ export type Harness = {
   family?: Family;
   /** 单条用例超时;缺省 600_000(真子进程 / 真 ssh 的 harness 可放宽,不影响用例内容)。 */
   timeoutMs?: number;
+  /**
+   * 只跑适用集合的这个子集(同一 harness 拆成几个作业时用;缺省 = 全部适用项)。须非空、无重复、每个都适用,否则注册
+   * 即抛;末尾的 NO-SKIP 元测按这个子集核对。拆分的并集须等于适用集合,由使用方另设闸测试钉住。
+   */
+  ids?: readonly string[];
+  /**
+   * 只给真平台接线:`faults` = 真网络发送端累计的非注入传输故障数。给了它,结果不符且期间有故障的用例判无结论、换
+   * 全新用例台重做至多一次(见 `../object/redo.ts`)。不给(全部模拟器)= 不重做,行为不变。
+   */
+  redo?: { faults(): number; log(line: string): void };
   create(onReach: (p: Point) => void): Promise<Bench>;
 };
+
+/** 某策略(与后端族)的适用 ID,按冻结表的登记顺序。 */
+export function applicableIds(strategy: Strategy, family?: Family): string[] {
+  return Object.entries(FROZEN)
+    .filter(
+      ([, c]) => c.applies.includes(strategy) && (c.family === undefined || c.family === family),
+    )
+    .map(([id]) => id);
+}
+
+/** 子集选择:非空、无重复、每个都在适用集合里;否则抛(不静默跑少)。消息带 harness 名与不适用的 ID(仓内配置)。 */
+export function selectIds(
+  all: readonly string[],
+  ids: readonly string[] | undefined,
+  label = '',
+): string[] {
+  if (ids === undefined) return [...all];
+  // 稀疏数组的空槽显式成 undefined 再核(`some` 会跳过空槽)
+  const list: unknown[] = Array.from(ids);
+  const bad = list.filter((id) => typeof id !== 'string' || !all.includes(id));
+  // MUTATION-ANCHOR: M-CONF-IDS-SUBSET
+  if (list.length === 0 || new Set(list).size !== list.length || bad.length > 0)
+    throw new Error(
+      `conformance${label === '' ? '' : ` [${label}]`}: ids must be a non-empty subset of the applicable set (not applicable: ${bad.map(String).join(', ') || '-'})`,
+    );
+  return all.filter((id) => list.includes(id));
+}
 
 type Key = { gen: number; rev: number };
 const newer = (a: Key, b: Key | null): boolean =>
@@ -188,13 +227,11 @@ const TITLES: Readonly<Record<string, string>> = {
 };
 
 export function describePublishConformance(harness: Harness): void {
-  const applicable = Object.entries(FROZEN)
-    .filter(
-      ([, c]) =>
-        c.applies.includes(harness.strategy) &&
-        (c.family === undefined || c.family === harness.family),
-    )
-    .map(([id]) => id);
+  const applicable = selectIds(
+    applicableIds(harness.strategy, harness.family),
+    harness.ids,
+    harness.name,
+  );
   const ledger = new Map<string, { done: number; points: Set<Point>; checks: Set<string> }>();
 
   type Ctx = { bench(): Promise<Bench>; checked(name: string): void };
@@ -204,6 +241,7 @@ export function describePublishConformance(harness: Harness): void {
     if (!applicable.includes(id)) return;
     bodies.set(id, body);
   };
+  const verdicts = new Map<string, Verdict[]>();
   /**
    * 按冻结表注册用例(不按 `conform` 的调用):漏登记任一适用 ID 时它的用例照样在、以断言失败,
    * 而不是整条用例消失。
@@ -213,12 +251,22 @@ export function describePublishConformance(harness: Harness): void {
     expect(body, `${id} 没有登记用例体`).toBeDefined();
     const e = ledger.get(id) ?? { done: 0, points: new Set<Point>(), checks: new Set<string>() };
     ledger.set(id, e);
-    await body!({
-      bench: scopedCreate(() => harness.create((p) => e.points.add(p)), signal),
-      checked: (n) => void e.checks.add(n),
-    });
-    signal.throwIfAborted(); // 超时后才跑完的用例体不算完成
-    e.done++; // 只在最后一个业务断言之后记
+    const attempt = async (n: number): Promise<void> => {
+      // 重做不带上一次尝试的注入点与检查点
+      if (n > 1) Object.assign(e, { points: new Set<Point>(), checks: new Set<string>() });
+      const { points, checks } = e;
+      await body!({
+        bench: scopedCreate(() => harness.create((p) => points.add(p)), signal),
+        checked: (name) => void checks.add(name),
+      });
+      signal.throwIfAborted(); // 超时后才跑完的用例体不算完成
+      e.done++; // 只在最后一个业务断言之后记
+    };
+    const redo = harness.redo;
+    if (redo === undefined) return attempt(1);
+    const r = await judgeAttempts({ attempt, faults: () => redo.faults(), signal });
+    verdicts.set(id, [...(verdicts.get(id) ?? []), r.verdict]);
+    concludeCase(id, r, (line) => redo.log(line));
   };
 
   // 末尾的 M-CONF-NO-SKIP 核对前面各用例写下的账本:显式钉住声明顺序,开了随机顺序也不打乱
@@ -964,8 +1012,15 @@ export function describePublishConformance(harness: Harness): void {
       it(`${id} ${TITLES[id]}`, { timeout }, ({ signal }) => run(id, signal));
 
     it('M-CONF-NO-SKIP:每个适用 ID 恰完成一次,必达注入点与检查点齐全', () => {
+      // 汇总行先打:下面任一断言红时日志里仍有
+      if (harness.redo !== undefined) {
+        harness.redo.log(verdictLine(applicable, verdicts));
+        expect(verdictOffenders(applicable, verdicts)).toEqual([]);
+      }
       expect([...ledger.keys()].sort()).toEqual([...applicable].sort());
       for (const id of applicable) {
+        // 失败 / 无结论的 ID 已由它自己的用例红了;这里只核通过的那些确实完整跑完
+        if (harness.redo !== undefined && verdicts.get(id)?.[0] !== 'pass') continue;
         const e = ledger.get(id)!;
         const f = FROZEN[id]!;
         // MUTATION-ANCHOR: M-CONF-NO-SKIP
