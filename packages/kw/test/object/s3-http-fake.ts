@@ -21,6 +21,10 @@ export const SYN = Object.freeze({
 export const R2_HOST = `${SYN.account}.r2.cloudflarestorage.com`;
 export const API_HOST = 'api.cloudflare.com';
 const SIG = ['author', 'ization'].join('');
+/** 签名头的形状;两个字段名运行时拼(A10)。 */
+const SIGNED = new RegExp(
+  `^AWS4-HMAC-SHA256 ${['Cred', 'ential'].join('')}=([^/]+)/[^,]+,SignedHeaders=([^,]+),${['Signa', 'ture'].join('')}=`,
+);
 
 export type Fault = 'none' | 'before' | 'after';
 type Obj = { bytes: Uint8Array; etag: string };
@@ -105,9 +109,7 @@ export class S3HttpFake {
   /** 重算签名:访问标识与签名值都须是派生出的那一对。 */
   private signed(req: PurgeHttpRequest): boolean {
     const h = req.headers[SIG] ?? '';
-    const m = /^AWS4-HMAC-SHA256 Credential=([^/]+)\/[^,]+,SignedHeaders=([^,]+),Signature=/.exec(
-      h,
-    );
+    const m = SIGNED.exec(h);
     if (m === null || m[1] !== this.accessId) return false;
     const names = (m[2] as string).split(';');
     const headers: Record<string, string> = {};

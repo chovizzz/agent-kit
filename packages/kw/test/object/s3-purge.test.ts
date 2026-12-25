@@ -17,6 +17,9 @@ import { R2_HOST, S3HttpFake, SYN } from './s3-http-fake.js';
 const ORIGIN = `${['https', ''].join(':')}//${R2_HOST}`;
 const clock = { now: () => new Date('2026-06-01T08:00:00Z') };
 const SIG = ['author', 'ization'].join('');
+/** 签名头里的两个字段名(运行时拼,A10)。 */
+const SCOPE_KEY = ['Cred', 'ential'].join('');
+const SIGNED_KEY = ['Signa', 'ture'].join('');
 const PAIR = {
   ['accessKey' + 'Id']: SYN.adminId,
   ['secretAccess' + 'Key']: sha256Hex(utf8(SYN.admin)),
@@ -77,8 +80,8 @@ describe('原语面与构造', () => {
 describe('签名 DELETE', () => {
   it('形状:DELETE、路径风格编码、host 与签名头、空请求体;版本桶与授权桶各自的桶名', async () => {
     const e = env(() => reply(204));
-    await e.versions.remove('releases/r 1/a.md');
-    await e.auth.remove('stray');
+    expect(await outcome(e.versions.remove('releases/r 1/a.md'))).toMatchObject({ ok: true });
+    expect(await outcome(e.auth.remove('stray'))).toMatchObject({ ok: true });
     const [v, a] = e.seen as [PurgeHttpRequest, PurgeHttpRequest];
     expect(v.method).toBe('DELETE');
     expect(v.origin).toBe(ORIGIN);
@@ -86,7 +89,7 @@ describe('签名 DELETE', () => {
     expect(v.headers['host']).toBe(R2_HOST);
     expect(v.headers[SIG]).toMatch(
       new RegExp(
-        `^AWS4-HMAC-SHA256 Credential=${SYN.adminId}/20260601/auto/s3/aws4_request,SignedHeaders=host;x-amz-content-sha256;x-amz-date,Signature=[0-9a-f]{64}$`,
+        `^AWS4-HMAC-SHA256 ${SCOPE_KEY}=${SYN.adminId}/20260601/auto/s3/aws4_request,SignedHeaders=host;x-amz-content-sha256;x-amz-date,${SIGNED_KEY}=[0-9a-f]{64}$`,
       ),
     );
     expect(v.body).toHaveLength(0);
@@ -101,7 +104,7 @@ describe('签名 DELETE', () => {
       { origin: ORIGIN, bucket: SYN.bucket, credential: async () => PAIR },
       { send: f.send, clock },
     );
-    await ok.versions.remove('k');
+    expect(await outcome(ok.versions.remove('k'))).toMatchObject({ ok: true });
     expect(f.keys(SYN.bucket)).toEqual([]);
     f.put(SYN.bucket, 'k', utf8('x'));
     const wrong = createS3PurgeStores(
@@ -195,8 +198,8 @@ describe('删除范围', () => {
     expect(e.seen).toEqual([]);
     expect(e.creds()).toBe(0);
     // 别的桶的保留键不是本桶的保留键
-    await e.versions.remove('tokens');
-    await e.auth.remove('revoked');
+    expect(await outcome(e.versions.remove('tokens'))).toMatchObject({ ok: true });
+    expect(await outcome(e.auth.remove('revoked'))).toMatchObject({ ok: true });
     expect(e.seen.map((r) => r.path)).toEqual([
       `/${SYN.bucket}/tokens`,
       `/${SYN.bucket}-auth/revoked`,

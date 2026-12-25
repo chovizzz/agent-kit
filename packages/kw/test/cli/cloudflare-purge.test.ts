@@ -344,7 +344,7 @@ describe('status --remote(cloudflare)', () => {
 
 describe('属性:中断后续做收敛、幂等,读回与实际一致(fast-check)', () => {
   it('任意故障序列之后重跑:终态唯一,撤销记录是第一次写成的字节,再跑一次是空操作', async () => {
-    await fc.assert(
+    const report = await fc.check(
       fc.asyncProperty(
         fc.record({
           files: fc.integer({ min: 0, max: 3 }),
@@ -409,5 +409,7 @@ describe('属性:中断后续做收敛、幂等,读回与实际一致(fast-check
       ),
       { numRuns: 50 },
     );
+    // 不用 fc.assert:它抛的是普通 Error,这里让属性失败以断言失败出现(报告全文在消息里)
+    expect(report.failed, fc.defaultReportMessage(report)).toBe(false);
   }, 120_000);
 });

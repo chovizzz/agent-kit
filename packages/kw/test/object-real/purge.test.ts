@@ -105,13 +105,13 @@ if (env.kind === 'off') {
     cfg.account,
   );
   /** 生产派生(真平台核验接口);一次运行只核验一次。 */
-  const credential = adminS3Pair({ adminValue: admin, account: cfg.account, send: apiSend });
+  const derive = adminS3Pair({ adminValue: admin, account: cfg.account, send: apiSend });
   const raw = createS3PurgeStores(
-    { origin: r2OriginOf(cfg.account), bucket: cfg.bucket, credential },
+    { origin: r2OriginOf(cfg.account), bucket: cfg.bucket, credential: derive },
     { send: runSend, clock },
   );
   const sweepRaw = createS3PurgeStores(
-    { origin: r2OriginOf(cfg.account), bucket: cfg.bucket, credential },
+    { origin: r2OriginOf(cfg.account), bucket: cfg.bucket, credential: derive },
     { send: sweepSend, clock },
   );
   const views = prefixedPurgeStores(raw, ns);

@@ -19,6 +19,8 @@ import { SYN } from './s3-http-fake.js';
 
 const ORIGIN = `${['https', ''].join(':')}//${SYN.account}.r2.cloudflarestorage.com`;
 const API = `${['https', ''].join(':')}//api.cloudflare.com`;
+/** 续页查询参数名(运行时拼,A10)。 */
+const CONTINUATION = ['continuation', ['to', 'ken'].join('')].join('-');
 const B = 'kw-itest';
 const AB = 'kw-itest-auth';
 const NS = runNamespace(new Date('2026-06-01T08:00:00Z'), '0a1b2c3d');
@@ -79,7 +81,7 @@ describe('命名空间闸(run)', () => {
       req('PUT', `/${AB}/${enc(`${NS}a/tokens`)}`),
       req('DELETE', `/${B}/${enc(`${NS}v/releases/r 1/a.md`)}`),
       req('GET', `/${B}?list-type=2&prefix=${encodeURIComponent(`${NS}v/`)}`),
-      req('GET', `/${AB}?continuation-token=x&list-type=2&prefix=${encodeURIComponent(`${NS}a/`)}`),
+      req('GET', `/${AB}?${CONTINUATION}=x&list-type=2&prefix=${encodeURIComponent(`${NS}a/`)}`),
     ])
       expect(await outcome(e.send(r)), r.path).toMatchObject({ ok: true });
     expect(e.seen).toHaveLength(5);

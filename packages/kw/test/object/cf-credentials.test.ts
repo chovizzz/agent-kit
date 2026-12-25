@@ -108,6 +108,18 @@ describe('发布者对象凭证', () => {
       expect(publisherPairOf(cf, { ...good, KW_CF_PV: v }), JSON.stringify(v)).toBeNull();
   });
 
+  // MUTATION-ANCHOR(测试侧): M-CF-CRED-PRESENT
+  it('两个变量名只配了一个 -> null:不拿缺失的名字去读环境', () => {
+    // 缺失的变量名会被当成键 'undefined';环境里恰有它时,也不得凑成一对
+    const onlyId = { ...cf, [['publish', 'secret', 'env'].join('_')]: undefined };
+    const onlyValue = { ...cf, publish_id_env: undefined };
+    for (const [view, env] of [
+      [onlyId, { KW_CF_PI: ID_HEX, undefined: VALUE_HEX }],
+      [onlyValue, { KW_CF_PV: VALUE_HEX, undefined: ID_HEX }],
+    ] as const)
+      expect(tupleOf(publisherPairOf(view as unknown as CloudflareCfgView, env))).toBeNull();
+  });
+
   it('形状合 -> 原样返回(访问标识、签名值)', () => {
     expect(tupleOf(publisherPairOf(cf, good))).toEqual([ID_HEX, VALUE_HEX]);
     expect(tupleOf(EMPTY_S3_PAIR)).toEqual(['', '']);

@@ -64,6 +64,15 @@ function wired(o: { env?: Record<string, string>; pair?: boolean; approvals?: Ap
 }
 const gate = (w: ReturnType<typeof wired>['w'], open: boolean) => () =>
   remoteGates(open ? { ...w.deps, openBackends: ['cloudflare'] } : w.deps).beforeConnect();
+/** 同步闸的结局收成数据:放行 -> null,拒绝 -> 错误码(意外的拒绝也红在断言上)。 */
+const refusal = (fn: () => unknown): string | null => {
+  try {
+    fn();
+    return null;
+  } catch (e) {
+    return (e as { code?: string }).code ?? String(e);
+  }
+};
 
 describe('cloudflare 装配', () => {
   it('后端、审批目的地、桶名与目标身份;装配零请求', () => {
@@ -117,7 +126,7 @@ describe('发布者对象凭证(开门后,§20.8 次序)', () => {
   // MUTATION-ANCHOR(测试侧): M-CF-CRED-PRESENT
   it('就绪 -> 闸通过;键未配 / 变量缺 / 空 / 形状不合 -> E_BACKEND_CREDENTIAL;都零请求', () => {
     const ok = wired();
-    expect(gate(ok.w, true)).not.toThrow();
+    expect(refusal(gate(ok.w, true))).toBeNull();
     expect(ok.w.deps.backend.credentialsPresent()).toBe(true);
     const notReady: Array<{ env?: Record<string, string>; pair?: boolean }> = [
       { pair: false },
@@ -152,9 +161,8 @@ describe('发布者对象凭证(开门后,§20.8 次序)', () => {
     const x = wired();
     x.f.put(SYN.bucket, 'owner', ownerBytes());
     x.f.put(SYN.bucket, 'ready', utf8('r'));
-    const init = await x.w.deps.backend.init.readInit();
-    expect(init.owner).toEqual(ownerBytes());
-    expect(init.ready).toBe(true);
+    const read = await settled(x.w.deps.backend.init.readInit());
+    expect(read).toMatchObject({ ok: true, value: { owner: ownerBytes(), ready: true } });
     expect(x.f.r2Requests()).toBeGreaterThan(0);
     expect(x.f.seen.every((r) => r.host === R2_HOST)).toBe(true);
   });

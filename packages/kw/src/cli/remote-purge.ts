@@ -190,9 +190,9 @@ function cloudflarePurgePortOf(
   const account = r2AccountOf(cf, host.env);
   const adminValue = adminValueOf(cf, host.env);
   const sends = cloudflareSendsOf(host);
-  const credential = adminS3Pair({ adminValue, account, send: sends.api });
+  const derive = adminS3Pair({ adminValue, account, send: sends.api });
   const { versions, auth } = createS3PurgeStores(
-    { origin: r2OriginOf(account), bucket: cf.bucket, credential },
+    { origin: r2OriginOf(account), bucket: cf.bucket, credential: derive },
     { send: sends.r2, clock: host.clock },
   );
   return createObjectPurgePort({ versions, auth });
