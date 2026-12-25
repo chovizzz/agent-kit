@@ -2946,7 +2946,7 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 
 3. **查询令牌状态机**(`setup/tokens.ts` 纯判定,`setup/cloudflare.ts` 读写)。
    - 来源:配了 `serve.remote.token_env`(配置键有值)就只用该环境变量,未设或为空 → `conflict{token_env_unset}`,形状不合 → `token_env_shape`,不退回钥匙串;没配则用钥匙串。没有可用钥匙串 → `keychain_unavailable`;工具启动不了 → `keychain_tool_missing`。
-   - 记录标识取 `tk-` 加 对「固定前缀 `kw-token-id`、一个冒号、摘要」三段拼接取 sha256 后的前 20 位十六进制,由摘要确定性推出,崩溃后重跑补登记得到同一个标识。
+   - 记录标识是 `tk-` 后接 20 位十六进制,取自「固定前缀 `kw-token-id`、一个冒号、摘要」三段拼接后的 sha256 前 20 位,由摘要确定性推出,崩溃后重跑补登记得到同一个标识。
    - 摘要在 `tokens` 里的处境:不在 / 有效 / 已撤销 / 已过期(`now ≥ expires_at`)/ 不属本项目(项目、类别、`scope` 不符或有效期超 90 天)。普通运行:有效 → done;不在 → missing;其余 → `conflict{token_<处境>}`,永不再登记(M-SETUP-NO-RESURRECT)。
    - 登记(apply):先核版本桶 `owner` 与撤销记录;钥匙串没有值时生成 32 字节随机值写入,再读回,读回值与生成值不同 → `keychain_write_unconfirmed`;只登记读回值的摘要(M-SETUP-STORE-BEFORE-REGISTER)。写法:现读 `tokens`(缺失则 P1 创建,在则 P2 带读到的标签替换),新文档 = 旧记录原样加末尾一条;前置条件失败或结果不确定 → 重读再判,至多 5 次,用尽 → `tokens_cas`。满 100 条 → `tokens_full`(M-SETUP-TOKENS-CAP)。
    - `--rotate`:钥匙串来源生成新值,以覆盖方式写入,读回一致后登记;环境变量来源的摘要与任一已有记录相同 → `conflict{token_not_changed}`(M-SETUP-NO-ROTATE)。旧记录不动。
