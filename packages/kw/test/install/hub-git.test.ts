@@ -43,10 +43,14 @@ function isolation(env: NodeJS.ProcessEnv, tmpRoot?: string) {
   withIsolatedGit({ env, exec, ...(tmpRoot === undefined ? {} : { tmpRoot }) }, (git) =>
     git(GET_URL),
   );
+  expect(seen).toBeDefined();
   const got = seen!;
   expect(existsSync(got.cwd)).toBe(false);
+  // 先断言形状再取用:全局配置必须指向适配层自己的空文件
+  const globalFile = got.env['GIT_CONFIG_GLOBAL'];
+  expect(typeof globalFile).toBe('string');
   mkdirSync(got.cwd);
-  writeFileSync(got.env['GIT_CONFIG_GLOBAL']!, '');
+  writeFileSync(globalFile as string, '');
   return got;
 }
 
