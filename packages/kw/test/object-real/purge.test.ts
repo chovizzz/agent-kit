@@ -156,7 +156,7 @@ if (env.kind === 'off') {
   const OPEN = ['cloudflare'] as const;
   /** 不得出现在任何错误文本里的值。 */
   const secretsOf = async (): Promise<string[]> => {
-    const pair = Object.values(await credential()) as string[];
+    const pair = Object.values(await derive()) as string[];
     return [...cfg.secrets, admin, sha256Hex(utf8(admin)), ...pair];
   };
   /** 只向断言传布尔值:失败报告里不出现任何一个值。`extra` 是用例自己造出的敏感值。 */
@@ -270,7 +270,7 @@ if (env.kind === 'off') {
     it('派生:端点只由账号推出;管理凭证经真平台核验派生出 32 / 64 位小写十六进制的一对', async () => {
       // 只向断言传布尔值:端点含账号,派生值可直接签名,失败报告里都不能出现
       expect(r2OriginOf(cfg.account) === cfg.origin).toBe(true);
-      const pair: S3Pair = await credential();
+      const pair: S3Pair = await derive();
       const [id, value] = Object.values(pair) as [string, string];
       expect(/^[0-9a-f]{32}$/.test(id)).toBe(true);
       expect(value === sha256Hex(utf8(admin))).toBe(true);
@@ -294,7 +294,7 @@ if (env.kind === 'off') {
         );
       const authStore = prefixedStore(
         createS3ObjectStore(
-          { origin: cfg.origin, bucket: cfg.authBucket, region: 'auto', ...(await credential()) },
+          { origin: cfg.origin, bucket: cfg.authBucket, region: 'auto', ...(await derive()) },
           { send: runSend, clock },
         ),
         `${ns}a/`,
@@ -393,7 +393,7 @@ if (env.kind === 'off') {
     });
 
     it('签名被平台拒(派生签名值改一位)-> unreachable(7),不报无残留;错误不回显', async () => {
-      const [id, value] = Object.values(await credential()) as [string, string];
+      const [id, value] = Object.values(await derive()) as [string, string];
       const badValue = `${value.slice(0, -1)}${value.endsWith('0') ? '1' : '0'}`;
       const bad = prefixedPurgeStores(
         createS3PurgeStores(
