@@ -11,6 +11,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { tmpRoot, transpileClosure } from '../helpers/real-process.js';
 import {
   HttpSendError,
+  createHttpsAdminSend,
   createHttpsSend,
   netDebugEnabled,
   parseHttpsOrigin,
@@ -390,5 +391,36 @@ describe('与 s3.ts 组合', () => {
     expect(await within(s.createIfAbsent('k', utf8('x')), 2000)).toEqual({ fact: 'unknown' });
     expect(f.calls).toHaveLength(2);
     expect(f.calls[1]!.opts.headers).toMatchObject({ 'if-none-match': '*', host: HOST });
+  });
+});
+
+describe('管理接口发送端(6b3-4,§20.21 第 2 条)', () => {
+  it('M-SETUP-CF-ADMIN-METHODS:认 GET / PUT / POST,拒 DELETE;发布发送端仍拒 POST(都零请求)', async () => {
+    const f = fake();
+    const admin = createHttpsAdminSend(SHORT, { request: f.request });
+    const refused = { code: 'E_INTERNAL', detail: { reason: 'https_request' } };
+    expect(await caught(admin({ ...req(), method: 'DELETE' as 'GET' }))).toMatchObject(refused);
+    const pub = createHttpsSend(SHORT, { request: f.request });
+    expect(await caught(pub(req({ method: 'POST' as HttpRequest['method'] })))).toMatchObject(
+      refused,
+    );
+    expect(f.calls).toEqual([]);
+    const p = admin({
+      ...req(),
+      method: 'POST',
+      path: '/client/v4/x',
+      headers: { host: HOST, 'content-length': '2' },
+      body: utf8('{}'),
+    });
+    const c = await nth(f.calls);
+    expect([c.opts.method, c.opts.path, c.req.body?.toString()]).toEqual([
+      'POST',
+      '/client/v4/x',
+      '{}',
+    ]);
+    const res = new FakeRes(200, {});
+    c.respond(res);
+    finish(res, ['{}']);
+    expect((await p).status).toBe(200);
   });
 });

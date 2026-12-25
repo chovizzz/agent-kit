@@ -29,7 +29,8 @@ describe('依赖闸:对象写接口', () => {
   it('PUT 请求、条件头与发送端口只出现在 object/s3.ts(publish-target 只转交发送端口)', () => {
     const hit = (re: RegExp) => files.filter((f) => re.test(f.code)).map((f) => f.rel);
     // https-send 只认方法名(GET / PUT 的白名单),不构造请求;见下一条
-    expect(hit(/'PUT'/)).toEqual(['object/https-send.ts', 'object/s3.ts']);
+    // 6b3-4:平台管理接口端口(setup/cf-api.ts)上传 Worker 用 PUT;它发往平台 API 主机,不是对象写(无条件头,见下一行)
+    expect(hit(/'PUT'/)).toEqual(['object/https-send.ts', 'object/s3.ts', 'setup/cf-api.ts']);
     expect(hit(/'if-(none-)?match'/)).toEqual(['object/s3.ts']);
     // 6b3-3:cloudflare 的装配(remote-wiring / remote-purge)与管理凭证核验(cf-credentials)只转交或发一个 GET
     expect(hit(/\bHttpSend\b/)).toEqual([
@@ -39,6 +40,8 @@ describe('依赖闸:对象写接口', () => {
       'object/https-send.ts',
       'object/publish-target.ts',
       'object/s3.ts',
+      // 6b3-4:setup cloudflare 把对象存储发送端转交给 object/s3.ts 的原语
+      'setup/cloudflare.ts',
     ]);
     // 签名只在 S3 原语与 S3 清除实现(DELETE)
     expect(hit(/authorizationHeader/)).toEqual([
@@ -47,15 +50,20 @@ describe('依赖闸:对象写接口', () => {
       'object/sigv4.ts',
     ]);
   });
-  it('生产发送端(object/https-send.ts)只转发:不签名、不加条件头;发布方法集只有 GET / PUT,清除方法集另加 DELETE', () => {
+  it('生产发送端(object/https-send.ts)只转发:不签名、不加条件头;发布方法集只有 GET / PUT,清除方法集另加 DELETE,管理接口方法集另加 POST', () => {
     const f = files.find((x) => x.rel === 'object/https-send.ts')!;
-    expect(f.code).not.toMatch(/authorizationHeader|sigv4|if-(none-)?match|'POST'/);
+    expect(f.code).not.toMatch(/authorizationHeader|sigv4|if-(none-)?match/);
     expect(f.code).toMatch(/const METHODS: ReadonlySet<string> = new Set\(\['GET', 'PUT'\]\);/);
     expect(f.code).toMatch(
       /const PURGE_METHODS: ReadonlySet<string> = new Set\(\['GET', 'PUT', 'DELETE'\]\);/,
     );
-    // 方法集只有这两个,`'DELETE'` 只出现在清除方法集与类型里
-    expect([...f.code.matchAll(/new Set\(\[/g)]).toHaveLength(2);
+    // 6b3-4:管理接口方法集没有 DELETE;`'POST'` 只出现在它与管理请求的类型里
+    expect(f.code).toMatch(
+      /const ADMIN_METHODS: ReadonlySet<string> = new Set\(\['GET', 'PUT', 'POST'\]\);/,
+    );
+    expect([...f.code.matchAll(/'POST'/g)]).toHaveLength(2);
+    // 方法集只有这三个,`'DELETE'` 只出现在清除方法集与类型里
+    expect([...f.code.matchAll(/new Set\(\[/g)]).toHaveLength(3);
     expect(importsOf(f.text).filter((s) => /^(node:)?[a-z_]+$/.test(s))).toEqual([
       'node:https',
       'node:util',

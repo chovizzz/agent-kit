@@ -1,0 +1,118 @@
+/**
+ * KW6 6b3-4 钥匙串端口(`setup/secret-store.ts`,§20.21 第 4 条):值只经标准输入交给 `security`,argv 不含值;
+ * 读回形状严格;缺工具、失败、超时都是固定枚举。子进程是记录调用的假端口(离线项目不起真子进程)。
+ */
+import { describe, expect, it } from 'vitest';
+import type { ProcessOutcome, ProcessRunner, ProcessSpec } from '../../src/ports/process.js';
+import { KeychainError, SECURITY_TOOL, macKeychain } from '../../src/setup/secret-store.js';
+import { utf8 } from '../../src/util/hash.js';
+
+const ITEM = { service: 'kw-query-token', account: 'demo:kw-demo' };
+const VALUE = 'c5'.repeat(32);
+
+function runner(
+  reply: (s: ProcessSpec) => ProcessOutcome,
+): ProcessRunner & { calls: ProcessSpec[] } {
+  const calls: ProcessSpec[] = [];
+  return {
+    calls,
+    run: (s) => {
+      calls.push(s);
+      return Promise.resolve(reply(s));
+    },
+  };
+}
+const exited = (code: number, out = ''): ProcessOutcome => ({
+  kind: 'exited',
+  code,
+  stdout: utf8(out),
+});
+
+/** 调用的结局:值或枚举(不把错误对象交给断言)。 */
+async function outcome(p: Promise<unknown>): Promise<string> {
+  try {
+    const v = await p;
+    return v === null ? 'null' : v === undefined ? 'ok' : `value:${String(v)}`;
+  } catch (e) {
+    return e instanceof KeychainError ? e.reason : 'other';
+  }
+}
+
+describe('钥匙串端口(macOS security)', () => {
+  // MUTATION-ANCHOR(测试侧): M-SETUP-KEYCHAIN-STDIN
+  it('写:值只在标准输入的一行命令里,argv 恰为 [-i];环境只有 HOME', async () => {
+    const r = runner(() => exited(0));
+    const kc = macKeychain({ runner: r, homeDir: '/home/u' });
+    expect(await outcome(kc.write(ITEM, VALUE, 'create'))).toBe('ok');
+    expect(r.calls).toHaveLength(1);
+    const c = r.calls[0] as ProcessSpec;
+    expect(c.file).toBe(SECURITY_TOOL);
+    expect(c.args).toEqual(['-i']);
+    expect(c.args.join(' ')).not.toContain(VALUE);
+    expect(c.stdin).toBe(`add-generic-password -s kw-query-token -a demo:kw-demo -w ${VALUE}\n`);
+    expect(c.env).toEqual({ HOME: '/home/u' });
+    expect(await outcome(kc.write(ITEM, VALUE, 'replace'))).toBe('ok');
+    expect(r.calls[1]?.stdin.startsWith('add-generic-password -U ')).toBe(true);
+  });
+
+  it('读:argv 只有子命令、服务名、账户名与 -w;去掉恰一个换行', async () => {
+    const r = runner(() => exited(0, `${VALUE}\n`));
+    const kc = macKeychain({ runner: r, homeDir: '/home/u' });
+    expect(await outcome(kc.read(ITEM))).toBe(`value:${VALUE}`);
+    expect(r.calls[0]?.args).toEqual([
+      'find-generic-password',
+      '-s',
+      'kw-query-token',
+      '-a',
+      'demo:kw-demo',
+      '-w',
+    ]);
+    expect(r.calls[0]?.stdin).toBe('');
+  });
+
+  it.each([
+    ['不存在(44)', exited(44), 'null'],
+    ['其他非零退出', exited(1), 'keychain_failed'],
+    ['工具启动不了', { kind: 'spawn_failed' } as ProcessOutcome, 'keychain_tool_missing'],
+    ['超时中止', { kind: 'aborted' } as ProcessOutcome, 'keychain_failed'],
+    ['输出过大', { kind: 'output_too_large' } as ProcessOutcome, 'keychain_value_shape'],
+    ['值带两个换行', exited(0, `${VALUE}\n\n`), 'keychain_value_shape'],
+    ['值大写', exited(0, `${VALUE.toUpperCase()}\n`), 'keychain_value_shape'],
+    ['值过短', exited(0, 'c5\n'), 'keychain_value_shape'],
+  ])('读的结局(%s)', async (_n, out, want) => {
+    const kc = macKeychain({ runner: runner(() => out), homeDir: '/home/u' });
+    expect(await outcome(kc.read(ITEM))).toBe(want);
+  });
+
+  it.each([
+    ['工具启动不了', { kind: 'spawn_failed' } as ProcessOutcome, 'keychain_tool_missing'],
+    ['非零退出', exited(1), 'keychain_failed'],
+  ])('写的结局(%s)', async (_n, out, want) => {
+    const kc = macKeychain({ runner: runner(() => out), homeDir: '/home/u' });
+    expect(await outcome(kc.write(ITEM, VALUE, 'create'))).toBe(want);
+  });
+
+  it('写入前核形状:不合形状的值零子进程;项名带空白零子进程', async () => {
+    const r = runner(() => exited(0));
+    const kc = macKeychain({ runner: r, homeDir: '/home/u' });
+    expect(await outcome(kc.write(ITEM, `${VALUE} -U`, 'create'))).toBe('keychain_value_shape');
+    expect(await outcome(kc.write({ ...ITEM, account: 'demo kw' }, VALUE, 'create'))).toBe(
+      'keychain_item_shape',
+    );
+    expect(await outcome(kc.read({ ...ITEM, service: '-s' }))).toBe('keychain_item_shape');
+    expect(r.calls).toHaveLength(0);
+  });
+
+  it('每次调用都带时限(信号会被中止)', async () => {
+    let signal: AbortSignal | undefined;
+    const r: ProcessRunner = {
+      run: (_s, sig) => {
+        signal = sig;
+        return Promise.resolve(exited(44));
+      },
+    };
+    await macKeychain({ runner: r, homeDir: '/home/u', timeoutMs: 1 }).read(ITEM);
+    await new Promise((res) => setTimeout(res, 20));
+    expect(signal?.aborted).toBe(true);
+  });
+});
