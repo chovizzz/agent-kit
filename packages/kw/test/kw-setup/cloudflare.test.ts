@@ -582,6 +582,32 @@ describe('kw setup cloudflare(§20.11 / §20.21)', () => {
     expect(w.fake.r2.bytes(AUTH, 'tokens')).toBeUndefined();
   });
 
+  it('写记录前复核归属:版本桶 owner 写入后被换成别的项目 -> owner_first,授权桶零写', async () => {
+    const w = world();
+    w.setSend(async (req) => {
+      const res = await w.fake.send(req);
+      if (req.method === 'PUT' && req.path === `/${BUCKET}/owner`)
+        w.fake.r2.put(BUCKET, 'owner', cloudflareOwnerRecord('other', 'fixture', BUCKET));
+      return res;
+    });
+    const r = await w.run();
+    expect(r.code).not.toBe(0);
+    expect(r.err).toContain('"reason":"owner_first"');
+    expect(r2Puts(w)).toEqual([`${BUCKET}/owner`]);
+    expect(w.fake.r2.bytes(AUTH, 'owner')).toBeUndefined();
+  });
+
+  it('配置文件可被他人改写(0666) -> config_unsafe_path,零请求零写', async () => {
+    const w = world();
+    w.e.mem.writeFile(CONFIG, yamlOf(), 0o666);
+    const r = await w.run();
+    expect(r.code).not.toBe(0);
+    expect(r.err).toContain('config_unsafe_path');
+    expect(w.fake.r2.seen).toHaveLength(0);
+    expect(w.fake.workers.size).toBe(0);
+    expect(w.sec.writes()).toBe(0);
+  });
+
   it('先存后登记:存进钥匙串之后、登记之前中断 -> 重跑登记同一个值,不再生成', async () => {
     const w = world();
     w.setSend(async (req) => {

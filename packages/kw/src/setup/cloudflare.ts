@@ -108,7 +108,7 @@ export type WorkerBundle = {
 /** 组合根注入的端口(生产见 `cli/setup.ts`;测试注入假件)。 */
 export type CloudflareSetupPorts = {
   readonly apiSend: AdminHttpSend;
-  /** 对象记录的发送端(不叫 `objectSend`:那是 `CliHost` 的清除与状态查询测试缝)。 */
+  /** 对象记录的发送端(与 `CliHost` 上清除与状态查询用的那个测试缝不是同一个,故意不同名)。 */
   readonly storeSend: HttpSend;
   /** 本平台没有可用的钥匙串 -> null。 */
   readonly keychain: Keychain | null;
