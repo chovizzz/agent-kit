@@ -6,14 +6,20 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { HUB_REPO_URL, lsRemoteArgs, tagCommitFromLsRemote } from './hub-material.mjs';
 
+/** @typedef {(file: string, args: string[], options: import('node:child_process').ExecFileSyncOptions) => Buffer | string} GitExec */
+
 /**
  * 在隔离目录里执行一组 git 命令,结束即删。`GIT_` 开头的环境变量全部丢弃后只放回下面几项。
  * @template T
- * @param {{ env?: NodeJS.ProcessEnv; tmpRoot?: string }} options
+ * `exec` 是执行端口,只为离线测试可换,生产调用不传。
+ * @param {{ env?: NodeJS.ProcessEnv; tmpRoot?: string; exec?: GitExec }} options
  * @param {(git: (args: readonly string[]) => string) => T} use
  * @returns {T}
  */
-export function withIsolatedGit({ env = process.env, tmpRoot = tmpdir() }, use) {
+export function withIsolatedGit(
+  { env = process.env, tmpRoot = tmpdir(), exec = execFileSync },
+  use,
+) {
   const root = realpathSync(tmpRoot);
   const dir = mkdtempSync(join(root, 'kw-hub-git-'));
   try {
@@ -30,7 +36,7 @@ export function withIsolatedGit({ env = process.env, tmpRoot = tmpdir() }, use) 
       GIT_TERMINAL_PROMPT: '0',
     };
     return use((args) =>
-      execFileSync('git', [...args], {
+      exec('git', [...args], {
         cwd: dir,
         env: clean,
         stdio: ['ignore', 'pipe', 'pipe'],
@@ -45,7 +51,7 @@ export function withIsolatedGit({ env = process.env, tmpRoot = tmpdir() }, use) 
  * 仓库里该版本 tag 指向的提交;tag 缺失、或指向的不是提交对象 = null;查询失败一律抛。
  * `url` 只为离线测试可换,生产调用不传。
  * @param {string} version
- * @param {{ url?: string; env?: NodeJS.ProcessEnv; tmpRoot?: string }} [options]
+ * @param {{ url?: string; env?: NodeJS.ProcessEnv; tmpRoot?: string; exec?: GitExec }} [options]
  */
 export function remoteTagCommit(version, { url = HUB_REPO_URL, ...options } = {}) {
   const args = lsRemoteArgs(version).map((a) => (a === HUB_REPO_URL ? url : a));

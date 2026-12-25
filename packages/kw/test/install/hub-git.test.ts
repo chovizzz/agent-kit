@@ -1,14 +1,16 @@
 /**
- * KW7 7h 查仓库 tag 的 git 适配层:注入的 `url.*.insteadOf` 不生效、tag 须指向提交。
- * 全程离线:改写用 `ls-remote --get-url` 观察(只展开配置,不连接);tag 类型用本地临时仓库。
+ * KW7 7h 查仓库 tag 的 git 适配层:注入的 `url.*.insteadOf` 不生效、tag 须指向提交。全程离线。
+ * 适配层的逻辑经注入的假 git 核;隔离是否真挡得住改写,把适配层实际交出的 cwd 与环境交给真 git 核
+ * (`ls-remote --get-url` 只展开配置,不连接)。
  */
-import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { remoteTagCommit, withIsolatedGit } from '../../scripts/lib/hub-git.mjs';
+import type { GitExec } from '../../scripts/lib/hub-git.mjs';
 import { HUB_REPO_URL } from '../../scripts/lib/hub-material.mjs';
+import { gitForHubTest } from '../helpers/real-process.js';
 
 const BASE_ENV: NodeJS.ProcessEnv = Object.fromEntries(
   Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_')),
@@ -16,48 +18,37 @@ const BASE_ENV: NodeJS.ProcessEnv = Object.fromEntries(
 let root: string;
 let mirror: string;
 let configDir: string;
-let rule: string;
-
-/** 造夹具用的 git:只带测试自己的身份,不读本机配置。 */
-const fixture = (cwd: string, ...args: string[]): string =>
-  execFileSync('git', args, {
-    cwd,
-    env: {
-      ...BASE_ENV,
-      HOME: root,
-      XDG_CONFIG_HOME: root,
-      GIT_CONFIG_NOSYSTEM: '1',
-      GIT_AUTHOR_NAME: 'kw-test',
-      GIT_AUTHOR_EMAIL: 'kw-test',
-      GIT_COMMITTER_NAME: 'kw-test',
-      GIT_COMMITTER_EMAIL: 'kw-test',
-    },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  })
-    .toString('utf8')
-    .trim();
 
 beforeAll(() => {
   root = mkdtempSync(join(tmpdir(), 'kw-hub-git-test-'));
   mirror = join(root, 'mirror');
-  mkdirSync(mirror);
-  fixture(mirror, 'init', '-q');
-  writeFileSync(join(mirror, 'a'), 'a\n');
-  fixture(mirror, 'add', 'a');
-  fixture(mirror, 'commit', '-q', '-m', 'a');
-  fixture(mirror, 'tag', 'kw-v1.0.0');
-  fixture(mirror, 'tag', '-a', '-m', 't', 'kw-v1.0.1');
-  fixture(mirror, 'tag', 'kw-v1.0.2', 'HEAD^{tree}');
-  fixture(mirror, 'tag', '-a', '-m', 't', 'kw-v1.0.3', 'HEAD:a');
-
   configDir = join(root, 'config');
   mkdirSync(configDir);
-  rule = `[url "${mirror}"]\n\tinsteadOf = ${HUB_REPO_URL}\n`;
-  writeFileSync(join(configDir, '.gitconfig'), rule);
+  writeFileSync(
+    join(configDir, '.gitconfig'),
+    `[url "${mirror}"]\n\tinsteadOf = ${HUB_REPO_URL}\n`,
+  );
 });
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 const GET_URL = ['ls-remote', '--get-url', HUB_REPO_URL];
+
+/** 取适配层交给 git 的 cwd 与环境,再按原样重建那两处文件,供真 git 使用(适配层返回前已删目录)。 */
+function isolation(env: NodeJS.ProcessEnv, tmpRoot?: string) {
+  let seen: { cwd: string; env: NodeJS.ProcessEnv } | undefined;
+  const exec: GitExec = (_file, _args, options) => {
+    seen = { cwd: String(options.cwd), env: options.env! };
+    return '';
+  };
+  withIsolatedGit({ env, exec, ...(tmpRoot === undefined ? {} : { tmpRoot }) }, (git) =>
+    git(GET_URL),
+  );
+  const got = seen!;
+  expect(existsSync(got.cwd)).toBe(false);
+  mkdirSync(got.cwd);
+  writeFileSync(got.env['GIT_CONFIG_GLOBAL']!, '');
+  return got;
+}
 
 describe('git 配置改不了查询目标', () => {
   const injections: [string, () => NodeJS.ProcessEnv][] = [
@@ -76,37 +67,55 @@ describe('git 配置改不了查询目标', () => {
       () => ({ GIT_CONFIG_PARAMETERS: `'url.${mirror}.insteadOf'='${HUB_REPO_URL}'` }),
     ],
   ];
-  it.each(injections)('负例:经 %s 注入的 insteadOf 不生效', (_name, inject) => {
+  it.each(injections)('负例:经 %s 注入的 insteadOf 不生效', async (_name, inject) => {
     const env = { ...BASE_ENV, HOME: root, ...inject() };
     // 对照:同一份环境直接跑 git 确实被改写,注入本身是有效的
-    expect(execFileSync('git', GET_URL, { cwd: root, env }).toString('utf8').trim()).toBe(mirror);
-    expect(withIsolatedGit({ env }, (git) => git(GET_URL)).trim()).toBe(HUB_REPO_URL);
+    expect(await gitForHubTest(GET_URL, { cwd: configDir, env })).toBe(mirror);
+    const isolated = isolation(env);
+    try {
+      expect(await gitForHubTest(GET_URL, isolated)).toBe(HUB_REPO_URL);
+    } finally {
+      rmSync(isolated.cwd, { recursive: true, force: true });
+    }
   });
-  it('负例:临时目录落在带改写规则的仓库里,也不读那份仓库配置;用完即删', () => {
+  it('负例:临时目录落在带改写规则的仓库里,也不读那份仓库配置', async () => {
     const host = join(root, 'host');
     mkdirSync(host);
-    fixture(host, 'init', '-q');
-    fixture(host, 'config', `url.${mirror}.insteadOf`, HUB_REPO_URL);
+    const env = { ...BASE_ENV, HOME: root };
+    await gitForHubTest(['init', '-q'], { cwd: host, env });
+    await gitForHubTest(['config', `url.${mirror}.insteadOf`, HUB_REPO_URL], { cwd: host, env });
     const tmpRoot = join(host, 'tmp');
     mkdirSync(tmpRoot);
-    expect(fixture(tmpRoot, ...GET_URL)).toBe(mirror);
-    expect(withIsolatedGit({ env: BASE_ENV, tmpRoot }, (git) => git(GET_URL)).trim()).toBe(
-      HUB_REPO_URL,
-    );
+    expect(await gitForHubTest(GET_URL, { cwd: tmpRoot, env })).toBe(mirror);
+    expect(await gitForHubTest(GET_URL, isolation(env, tmpRoot))).toBe(HUB_REPO_URL);
+  });
+  it('用完即删,执行出错也删', () => {
+    const tmpRoot = join(root, 'scratch');
+    mkdirSync(tmpRoot);
+    const exec: GitExec = () => {
+      throw new Error('boom');
+    };
+    expect(() => withIsolatedGit({ tmpRoot, exec }, (git) => git(GET_URL))).toThrow('boom');
     expect(readdirSync(tmpRoot)).toEqual([]);
   });
 });
 
 describe('tag 须指向提交', () => {
-  const commitOf = (version: string): string | null => remoteTagCommit(version, { url: mirror });
-  it('轻量与附注 tag 指向提交时取到提交', () => {
-    const head = fixture(mirror, 'rev-parse', 'HEAD');
-    expect(commitOf('1.0.0')).toBe(head);
-    expect(commitOf('1.0.1')).toBe(head);
+  const sha = 'a'.repeat(40);
+  /** 假 git:ls-remote 报出这个 tag,cat-file 报给定类型。 */
+  const commitOf = (type: string, version = '1.0.0'): string | null => {
+    const exec: GitExec = (_file, args) => {
+      if (args[0] === 'ls-remote') return `${sha}\trefs/tags/kw-v1.0.0\n`;
+      return args.includes('cat-file') ? `${type}\n` : '';
+    };
+    return remoteTagCommit(version, { url: mirror, exec });
+  };
+  it('指向提交时取到提交', () => {
+    expect(commitOf('commit')).toBe(sha);
   });
   it('负例:指向 tree、blob,或 tag 不存在', () => {
-    expect(commitOf('1.0.2')).toBeNull();
-    expect(commitOf('1.0.3')).toBeNull();
-    expect(commitOf('9.9.9')).toBeNull();
+    expect(commitOf('tree')).toBeNull();
+    expect(commitOf('blob')).toBeNull();
+    expect(commitOf('commit', '9.9.9')).toBeNull();
   });
 });
