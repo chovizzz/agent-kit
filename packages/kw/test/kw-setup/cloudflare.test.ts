@@ -583,11 +583,14 @@ describe('kw setup cloudflare(§20.11 / §20.21)', () => {
   });
 
   it('写记录前复核归属:版本桶 owner 写入后被换成别的项目 -> owner_first,授权桶零写', async () => {
+    // owner 步写入并复核通过之后、授权桶 owner 步的检查读到授权桶时才换(此后只有 requireOwned 会再看版本桶)
     const w = world();
+    let wrote = false;
     w.setSend(async (req) => {
-      const res = await w.fake.send(req);
-      if (req.method === 'PUT' && req.path === `/${BUCKET}/owner`)
+      if (wrote && req.method === 'GET' && req.path === `/${AUTH}/owner`)
         w.fake.r2.put(BUCKET, 'owner', cloudflareOwnerRecord('other', 'fixture', BUCKET));
+      const res = await w.fake.send(req);
+      if (req.method === 'PUT' && req.path === `/${BUCKET}/owner`) wrote = true;
       return res;
     });
     const r = await w.run();
