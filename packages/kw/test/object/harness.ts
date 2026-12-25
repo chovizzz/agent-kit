@@ -417,6 +417,8 @@ export function describeObjectConformance(o: {
   timeoutMs?: number;
   /** 只跑适用集合的这个子集(见 `Harness.ids`;缺省全部)。 */
   ids?: readonly string[];
+  /** 只给真平台接线(见 `Harness.redo`)。 */
+  redo?: { faults(): number; log(line: string): void };
   lab(): Promise<Lab>;
 }): void {
   describePublishConformance({
@@ -425,6 +427,7 @@ export function describeObjectConformance(o: {
     family: 'object',
     ...(o.timeoutMs === undefined ? {} : { timeoutMs: o.timeoutMs }),
     ...(o.ids === undefined ? {} : { ids: o.ids }),
+    ...(o.redo === undefined ? {} : { redo: o.redo }),
     create: async (onReach) => benchOf(await seeded(), await o.lab(), onReach),
   });
 }

@@ -7,6 +7,7 @@
 import { randomBytes } from 'node:crypto';
 import { afterAll, beforeAll } from 'vitest';
 import { sanitizeUnexpected } from '../object/primitives.js';
+import { sweepJudged } from '../object/redo.js';
 import {
   cleanupLogged,
   confirmCleanup,
@@ -97,25 +98,35 @@ export function startRealRun(cfg: ObjectRealOn, tag: 'PRIM' | 'CONF'): RealRun {
 
   beforeAll(
     hookSafe('stale', async (signal) => {
-      // 两桶各用有列举权的角色找旧命名空间,取并集(授权桶上的残留只可能来自越权写)
-      const old = staleNamespaces(
-        [
-          ...(await listWithin(
-            () => w.storeOf(cfg.bucket, cfg.publish, { signal }).list('itest/'),
-            signal,
-          )),
-          ...(await listWithin(
-            () => w.storeOf(cfg.authBucket, cfg.read, { signal }).list('itest/'),
-            signal,
-          )),
-        ],
-        new Date(),
-        DAY_MS,
-      );
-      let failed = 0;
-      for (const p of old)
-        failed += (await sweepPrefix(p, sweepBuckets(w, cfg, signal), { signal })).left;
-      if (failed > 0) throw new ObjectRealCleanupError('stale', failed);
+      const sweepStale = async (): Promise<void> => {
+        // 两桶各用有列举权的角色找旧命名空间,取并集(授权桶上的残留只可能来自越权写)
+        const old = staleNamespaces(
+          [
+            ...(await listWithin(
+              () => w.storeOf(cfg.bucket, cfg.publish, { signal }).list('itest/'),
+              signal,
+            )),
+            ...(await listWithin(
+              () => w.storeOf(cfg.authBucket, cfg.read, { signal }).list('itest/'),
+              signal,
+            )),
+          ],
+          new Date(),
+          DAY_MS,
+        );
+        let failed = 0;
+        for (const p of old)
+          failed += (await sweepPrefix(p, sweepBuckets(w, cfg, signal), { signal })).left;
+        if (failed > 0) throw new ObjectRealCleanupError('stale', failed);
+      };
+      // 只有一致性入口按「无结论」口径重做;primitives 只跑一次
+      await sweepJudged({
+        redo: tag === 'CONF',
+        sweep: sweepStale,
+        faults: () => w.transportFaults(),
+        log: (line) => console.log(line),
+        signal,
+      });
     }),
     HOOK_TIMEOUT_MS,
   );

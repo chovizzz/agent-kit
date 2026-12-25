@@ -9,6 +9,8 @@
  * M-CONF-NO-SKIP 核自己的子集。开关与凭证见 `env.ts`;未开启 -> 整套跳过、零请求。
  * 日志:`CONF-PROGRESS`(每建一个用例台一行,长作业不静默)、`CONF-STAT`(每条用例的耗时与请求数)、
  * `CONF-SEND` / `CONF-CLEANUP`(同 primitives 的 PRIM-*)。
+ * 结果不符且期间有非注入传输故障的用例判无结论、换新空间重做至多一次(`../object/redo.ts`):日志 `CONF-REDO` /
+ * `CONF-INCONCLUSIVE`,末尾 `CONF-VERDICT`;无结论使作业非 0。
  */
 import { afterEach, beforeEach, describe, it } from 'vitest';
 import { BUCKET, TARGET_ID, destinationOf, ownerBucketsOf } from '../object/env.js';
@@ -65,6 +67,7 @@ if (env.kind === 'off') {
     name: 'object-real',
     ids: CONF_REAL_IDS[mode],
     timeoutMs: CONF_REAL_TIMEOUT_MS[mode],
+    redo: { faults: () => run.w.transportFaults(), log: (line) => console.log(line) },
     async lab() {
       const space = await nextSpace();
       console.log(

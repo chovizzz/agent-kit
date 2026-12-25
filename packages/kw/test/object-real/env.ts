@@ -368,8 +368,20 @@ export function sendOutcome(r: { status: number; body?: Uint8Array } | { error: 
  * 失败)。只记封闭枚举;角色标签由调用方给(固定字面量),不含凭证。
  */
 export function sendTally(currentCase: () => string): {
-  /** `onAnswer`:每个 HTTP 应答的状态码与白名单错误码(供真平台用例断言拒绝原因)。 */
-  wrap(send: HttpSend, label: string, onAnswer?: (a: HttpAnswer) => void): HttpSend;
+  /**
+   * `onAnswer`:每个 HTTP 应答的状态码与白名单错误码(供真平台用例断言拒绝原因)。`injected`:这条发送端的故障是
+   * 测试故意造的(1 毫秒时限),不计入 `transportFaults`。
+   */
+  wrap(
+    send: HttpSend,
+    label: string,
+    onAnswer?: (a: HttpAnswer) => void,
+    injected?: boolean,
+  ): HttpSend;
+  /** 非注入的传输故障数(网络错 / 超时 / 5xx),只增。 */
+  transportFaults(): number;
+  /** 不经 `wrap` 的请求(测试删除)遇到传输故障时记一次。 */
+  noteFault(): void;
   lines(): string[];
   /** 经计数发出的请求总数(含抛错的)。 */
   requests(): number;
@@ -383,9 +395,14 @@ export function sendTally(currentCase: () => string): {
   const counts = new Map<string, number>();
   let uncertain = 0;
   let requests = 0;
+  let faults = 0;
   const add = (k: string): void => void counts.set(k, (counts.get(k) ?? 0) + 1);
   return {
-    wrap: (send, label, onAnswer) => async (req) => {
+    wrap: (send, label, onAnswer, injected) => async (req) => {
+      const fault = (outcome: string): void => {
+        // MUTATION-ANCHOR: M-OREAL-FAULT-NOT-INJECTED
+        if (injected !== true && isTransportFault(outcome)) faults++;
+      };
       const k = `${currentCase()} ${label} ${req.method}`;
       const write = req.method === 'PUT';
       requests++;
@@ -394,18 +411,30 @@ export function sendTally(currentCase: () => string): {
         // MUTATION-ANCHOR: M-OREAL-UNCERTAIN-WRITE
         if (write && !DEFINITE_WRITE_STATUS.has(res.status)) uncertain++;
         onAnswer?.({ status: res.status, code: s3ErrorCode(res.body) });
-        add(`${k} ${sendOutcome({ status: res.status, body: res.body })}`);
+        const outcome = sendOutcome({ status: res.status, body: res.body });
+        add(`${k} ${outcome}`);
+        fault(outcome);
         return res;
       } catch (error) {
         if (write) uncertain++;
-        add(`${k} ${sendOutcome({ error })}`);
+        const outcome = sendOutcome({ error });
+        add(`${k} ${outcome}`);
+        fault(outcome);
         throw error;
       }
     },
     lines: () => [...counts].sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, n]) => `${k} x${n}`),
     requests: () => requests,
     uncertainWrites: () => uncertain,
+    transportFaults: () => faults,
+    noteFault: () => void faults++,
   };
+}
+
+/** 一次发送结局是否传输故障:网络错、超时、5xx。4xx、闸拒绝、应答体超限都不算。 */
+export function isTransportFault(outcome: string): boolean {
+  // MUTATION-ANCHOR: M-OREAL-FAULT-KINDS
+  return /^(err_network|err_timeout|http_5\d\d(_([A-Za-z]+|-))?)$/.test(outcome);
 }
 
 /** 写的应答里结局确定的状态码(其余一律当不确定)。 */

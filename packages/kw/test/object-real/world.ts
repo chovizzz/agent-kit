@@ -23,7 +23,9 @@ import {
   deadlineSend,
   guardSend,
   inRunNamespace,
+  isTransportFault,
   s3ErrorCode,
+  sendOutcome,
   sendTally,
   signerOf,
 } from './env.js';
@@ -58,6 +60,8 @@ export type RealWorld = {
   uncertainWrites(): number;
   /** 发出的请求总数(原语经计数的请求与测试删除)。 */
   requests(): number;
+  /** 真网络上非注入的传输故障数(网络错 / 超时 / 5xx;含测试删除,不含故意 1 毫秒时限的发送端)。 */
+  transportFaults(): number;
 };
 
 /** 当前用例 ID(用例全名最后一段的首个词:一致性套件的用例名是「ID 标题」;钩子里为 `hook`)。 */
@@ -109,7 +113,10 @@ export function realWorld(cfg: ObjectRealOn): RealWorld {
       return createS3ObjectStore(
         { origin: cfg.origin, bucket, region: 'auto', ...signerOf(pair) },
         {
-          send: deadlineSend(tally.wrap(s, labelOf(bucket, pair, s), opts.onAnswer), opts.signal),
+          send: deadlineSend(
+            tally.wrap(s, labelOf(bucket, pair, s), opts.onAnswer, s === tightSend),
+            opts.signal,
+          ),
           clock,
         },
       );
@@ -117,6 +124,7 @@ export function realWorld(cfg: ObjectRealOn): RealWorld {
     sendLines: () => tally.lines(),
     uncertainWrites: () => tally.uncertainWrites(),
     requests: () => tally.requests() + deletes,
+    transportFaults: () => tally.transportFaults(),
     remove(bucket, pair, key) {
       const path = `/${bucket}/${uriEncode(key, true)}`;
       // 只删运行命名空间里的键(itest/<UTC 时间>-<随机>/ 之下):桶内的破坏范围也有闸
@@ -150,6 +158,7 @@ export function realWorld(cfg: ObjectRealOn): RealWorld {
         };
         const fail = (msg: string): void =>
           end(() => {
+            if (msg !== 'OBJECT_REAL_DELETE_BODY_TOO_LARGE') tally.noteFault();
             res?.destroy();
             r?.destroy();
             reject(new Error(msg));
@@ -177,12 +186,11 @@ export function realWorld(cfg: ObjectRealOn): RealWorld {
                 if (!body.add(c)) fail('OBJECT_REAL_DELETE_BODY_TOO_LARGE');
               });
               m.on('end', () =>
-                end(() =>
-                  resolve({
-                    status: m.statusCode ?? 0,
-                    code: s3ErrorCode(body.bytes()),
-                  }),
-                ),
+                end(() => {
+                  const status = m.statusCode ?? 0;
+                  if (isTransportFault(sendOutcome({ status }))) tally.noteFault();
+                  resolve({ status, code: s3ErrorCode(body.bytes()) });
+                }),
               );
               m.on('error', () => fail('OBJECT_REAL_DELETE_NETWORK'));
               // 应答没收完连接就断了:不把半截当完整应答
