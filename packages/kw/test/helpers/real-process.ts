@@ -495,6 +495,36 @@ export const spawnForLaunchTest: SpawnFn = ((
   );
 }) as unknown as SpawnFn;
 
+/**
+ * KW7 7h:上架材料 git 隔离用例的窄出口:只跑固定的 git,`cwd` 须在 tmp 根之下,`shell: false`,环境由调用方给全。
+ * 返回去掉首尾空白的 stdout;非零退出即拒绝。
+ */
+export async function gitForHubTest(
+  args: readonly string[],
+  options: { cwd: string; env: NodeJS.ProcessEnv },
+): Promise<string> {
+  const rel = relative(realpathSync(tmpdir()), realpathSync(options.cwd));
+  if (rel === '' || rel.startsWith('..') || isAbsolute(rel))
+    throw new Error('gitForHubTest: cwd must be under the tmp root');
+  return new Promise((resolve, reject) => {
+    const c = realSpawn(resolveFixed().git, [...args], {
+      cwd: options.cwd,
+      env: options.env,
+      shell: false,
+      stdio: ['ignore', 'pipe', 'ignore'],
+      windowsHide: true,
+    });
+    const out: Buffer[] = [];
+    c.stdout!.on('data', (b: Buffer) => out.push(b));
+    c.once('error', reject);
+    c.once('close', (code) =>
+      code === 0
+        ? resolve(Buffer.concat(out).toString('utf8').trim())
+        : reject(new Error(`gitForHubTest: git exited with ${String(code)}`)),
+    );
+  });
+}
+
 const MKFIFO_CANDIDATES = ['/usr/bin/mkfifo', '/bin/mkfifo'] as const;
 
 /**
