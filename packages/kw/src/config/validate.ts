@@ -753,15 +753,32 @@ export async function validateConfig(text: string, deps: ValidateDeps): Promise<
   if (backend === 'cloudflare') {
     const s = st['cloudflare'] === undefined ? {} : asObj(st['cloudflare'], 'storage.cloudflare');
     const keys = ['account_id_env', 'bucket', 'worker_name', 'token_env', 'approval_id'];
-    noUnknown(s, 'storage.cloudflare', keys);
+    // KW6 6b3-3(§20.6):版本桶对象凭证所在的两个环境变量名,可选,成对出现
+    const pair = ['publish_id_env', 'publish_secret_env'];
+    noUnknown(s, 'storage.cloudflare', [...keys, ...pair]);
     const missing = keys.filter((k) => s[k] === undefined).map((k) => `storage.cloudflare.${k}`);
     if (missing.length > 0) half(missing);
+    const pairGiven = pair.filter((k) => s[k] !== undefined).length;
+    // MUTATION-ANCHOR: M-CF-CRED-HALF(只给一个 -> 一半即拒,在读任何环境变量之前)
+    if (pairGiven === 1)
+      half(pair.filter((k) => s[k] === undefined).map((k) => `storage.cloudflare.${k}`));
+    const ENV_NAME = /^[A-Z_][A-Z0-9_]*$/;
     cloudflare = {
       account_id_env: asStr(s['account_id_env'], 'storage.cloudflare.account_id_env'),
       bucket: asStr(s['bucket'], 'storage.cloudflare.bucket'),
       worker_name: asStr(s['worker_name'], 'storage.cloudflare.worker_name'),
       token_env: str(s['token_env'], 'storage.cloudflare.token_env'),
       approval_id: asStr(s['approval_id'], 'storage.cloudflare.approval_id'),
+      ...(pairGiven === 2
+        ? {
+            publish_id_env: str(s['publish_id_env'], 'storage.cloudflare.publish_id_env', ENV_NAME),
+            publish_secret_env: str(
+              s['publish_secret_env'],
+              'storage.cloudflare.publish_secret_env',
+              ENV_NAME,
+            ),
+          }
+        : {}),
     };
   } else if (st['cloudflare'] !== undefined) bad('storage.cloudflare', 'backend_mismatch');
 

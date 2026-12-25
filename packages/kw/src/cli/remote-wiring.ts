@@ -3,8 +3,11 @@
  * 构建前后的镜像同步钩子与镜像核对。具体实现只在这里 new;发布编排与管线只见端口。
  *
  * 不变量(失败时的行为):
- *  - 只认 `ssh`;其余非 local 后端(cloudflare 的生产发送端属 6b3)一律 `E_BACKEND_UNAVAILABLE{reason:'not_wired'}`,零子进程。
- *  - 目的地只来自 `storage.ssh`,构造传输之前经 `sshDestOf` 校验(缺 `user` -> `E_CONFIG_HALF`,形状不合 -> `E_CONFIG`)。
+ *  - 认 `ssh` 与 `cloudflare`(6b3-3);其余非 local 后端 `E_BACKEND_UNAVAILABLE{reason:'not_wired'}`,零子进程零请求。
+ *  - ssh 目的地只来自 `storage.ssh`,构造传输之前经 `sshDestOf` 校验(缺 `user` -> `E_CONFIG_HALF`,形状不合 -> `E_CONFIG`)。
+ *  - cloudflare:S3 端点只由账号(`account_id_env` 的值)推出;账号缺 -> `E_CONFIG_HALF`,形状不合 -> `E_CONFIG`;
+ *    发布者对象凭证未就绪时不在这里抛,由公共闸在凭证一步报 `E_BACKEND_CREDENTIAL`(§20.8 次序)。装配不连接。
+ *    生产开门表不含 cloudflare(§20.0):装配出的后端在 `remoteGates` 的第一步就被拒,零请求。
  *  - 远端闸用生产常量表(`OPEN_BACKENDS` / `REAL_CORPUS_OPEN_BACKENDS`),调用方不能传表。
  *  - 真语料远端构建须暂存(§20.13 第 2 条),本块不接:先过真语料开门表(当前为空 -> `real_corpus`),表里有也停在 `not_wired`。
  *  - 构造出的传输由调用方在结束时(含失败)`close()`;本模块不建会话(会话在第一次远端调用时才起)。
@@ -30,6 +33,17 @@ import {
   sshEndpointOf,
 } from '../remote/ssh-transport.js';
 import type { SpawnPort, SshDest, SshDiag, SshTrustFiles } from '../remote/ssh-transport.js';
+import {
+  EMPTY_S3_PAIR,
+  publisherPairOf,
+  r2AccountOf,
+  r2OriginOf,
+} from '../object/cf-credentials.js';
+import { createHttpsSend } from '../object/https-send.js';
+import { cloudflareBinding, createObjectBackend } from '../object/publish-target.js';
+import type { ObjectDiag } from '../object/publish-target.js';
+import type { HttpSend } from '../object/s3.js';
+import { cloudflareTargetId } from '../util/endpoint.js';
 import { OPEN_BACKENDS, REAL_CORPUS_OPEN_BACKENDS, assertRealCorpusOpen } from './backends.js';
 import type { CliHost } from './host.js';
 
@@ -54,8 +68,34 @@ export function sshDestFromCfg(cfg: Pick<ValidatedConfig, 'storage'>): SshDest {
   return sshDestOf({ host: s.host, port: s.port, user: s.user, dir: s.dir });
 }
 
-/** 远端目标身份(不连接):与 `createSshBackend` 的 `targetId` 同一推导(`sshEndpointOf`)。 */
-export function remoteTargetIdOf(cfg: Cfg): string {
+/**
+ * cloudflare 后端的发送端(对象存储接口)。生产 = `createHttpsSend`(方法只有 GET / PUT);测试经 `host.objectSend` 注入
+ * (bin.ts 不装配它,依赖闸钉住)。
+ */
+export function objectSendOf(host: CliHost): HttpSend {
+  return host.objectSend?.() ?? createHttpsSend();
+}
+
+type CloudflareCfg = NonNullable<ValidatedConfig['storage']['cloudflare']>;
+
+/** 配置的 cloudflare 段;后端不是 cloudflare 或缺段 -> `not_wired` / `E_CONFIG_HALF`。 */
+export function cloudflareCfgOf(cfg: Pick<ValidatedConfig, 'storage'>): CloudflareCfg {
+  if (cfg.storage.backend !== 'cloudflare') throw notWired(cfg.storage.backend);
+  const cf = cfg.storage.cloudflare;
+  if (cf === undefined) throw new KwError('E_CONFIG_HALF', { keys: 'storage.cloudflare' });
+  return cf;
+}
+
+/** cloudflare 的目标身份(不连接):账号推出的端点加版本桶名,与 `cloudflareBinding` 的 `targetId` 同一推导。 */
+function cloudflareTargetIdOf(cf: CloudflareCfg, env: CliHost['env']): string {
+  const id = cloudflareTargetId(r2OriginOf(r2AccountOf(cf, env)), cf.bucket);
+  if (id === null) throw new KwError('E_CONFIG', { key: 'storage.cloudflare', reason: 'endpoint' });
+  return id;
+}
+
+/** 远端目标身份(不连接):ssh 与 `createSshBackend` 的 `targetId` 同一推导(`sshEndpointOf`);cloudflare 见上。 */
+export function remoteTargetIdOf(cfg: Cfg, env: CliHost['env']): string {
+  if (cfg.storage.backend === 'cloudflare') return cloudflareTargetIdOf(cloudflareCfgOf(cfg), env);
   return sshEndpointOf(sshDestFromCfg(cfg));
 }
 
@@ -84,20 +124,69 @@ function mirrorOf(
  */
 export function mirrorCheckOf(cfg: Cfg, host: CliHost, env: StoreEnv): MirrorCheck | null {
   if (cfg.storage.backend === 'local') return null;
-  const targetId = remoteTargetIdOf(cfg);
+  const targetId = remoteTargetIdOf(cfg, host.env);
   const m = mirrorOf(cfg, host, env);
   return { fs: host.fs, stateDir: m.stateDir, mirror: m.mirror, targetId };
 }
 
 export type RemoteWiring = {
-  readonly deps: RemoteDeps<SshDiag>;
-  readonly pull: RemotePullDeps<SshDiag>['pull'];
-  /** 结束本进程的 ssh 会话(远端助手随 stdin 关闭退出);可重复调用。 */
+  readonly deps: RemoteDeps<SshDiag | ObjectDiag>;
+  readonly pull: RemotePullDeps<SshDiag | ObjectDiag>['pull'];
+  /** 结束本进程的 ssh 会话(远端助手随 stdin 关闭退出);可重复调用。cloudflare 没有会话,空操作。 */
   close(): void;
 };
 
+/** 闸参数(两种后端同一份;远端闸用生产常量表,调用方不能传表)。 */
+function remoteDepsOf<D>(
+  cfg: Cfg,
+  host: CliHost,
+  backend: RemoteDeps<D>['backend'],
+  approvalId: string,
+): RemoteDeps<D> {
+  return {
+    backend,
+    openBackends: OPEN_BACKENDS,
+    // MUTATION-ANCHOR: M-WIRE-REMOTE-PROD-REAL-TABLE(换成别的表 -> 真语料配置的 pull / 发布越过 real_corpus)
+    realOpenBackends: REAL_CORPUS_OPEN_BACKENDS,
+    cfg: {
+      project: { name: cfg.project.name, corpus: cfg.project.corpus },
+      allowCategories: cfg.egress.allow_categories,
+      approvals: cfg.egress.approvals,
+      approvalId,
+    },
+    clock: host.clock,
+  };
+}
+
+/**
+ * cloudflare 的远端端口(6b3-3):`cloudflareBinding`(账号推出的端点、版本桶、发布者对象凭证)加对象后端。
+ * 凭证未就绪时传空串,`credentialsPresent()` 为 false,由公共闸在零请求处拒。
+ */
+function cloudflareWiringOf(cfg: Cfg, host: CliHost, env: StoreEnv): RemoteWiring {
+  const cf = cloudflareCfgOf(cfg);
+  const account = r2AccountOf(cf, host.env);
+  const binding = cloudflareBinding(
+    {
+      endpoint: r2OriginOf(account),
+      bucket: cf.bucket,
+      accountId: account,
+      // MUTATION-ANCHOR: M-WIRE-CF-PUBLISHER-PAIR(换成管理凭证或别的变量 -> 发布用错凭证)
+      ...(publisherPairOf(cf, host.env) ?? EMPTY_S3_PAIR),
+    },
+    { send: objectSendOf(host), clock: host.clock },
+  );
+  const backend = createObjectBackend({ ...binding, newNonce: env.newNonce });
+  const m = mirrorOf(cfg, host, env);
+  return {
+    deps: remoteDepsOf<ObjectDiag>(cfg, host, backend, cf.approval_id),
+    pull: { mirror: m.mirror, stateDir: m.stateDir, lock: m.lock },
+    close: () => undefined,
+  };
+}
+
 /** 远端后端的端口与闸参数(构造传输,但不连接)。 */
 export function remoteWiringOf(cfg: Cfg, host: CliHost, env: StoreEnv): RemoteWiring {
+  if (cfg.storage.backend === 'cloudflare') return cloudflareWiringOf(cfg, host, env);
   const dest = sshDestFromCfg(cfg);
   const ssh = cfg.storage.ssh as NonNullable<Cfg['storage']['ssh']>;
   const ports = sshPortsOf(host);
@@ -108,19 +197,7 @@ export function remoteWiringOf(cfg: Cfg, host: CliHost, env: StoreEnv): RemoteWi
     after: (ms, fn) => host.scheduler.after(ms, fn),
     ...(ports.trust === undefined ? {} : { trust: ports.trust }),
   });
-  const deps: RemoteDeps<SshDiag> = {
-    backend,
-    openBackends: OPEN_BACKENDS,
-    // MUTATION-ANCHOR: M-WIRE-REMOTE-PROD-REAL-TABLE(换成别的表 -> 真语料配置的 pull / 发布越过 real_corpus)
-    realOpenBackends: REAL_CORPUS_OPEN_BACKENDS,
-    cfg: {
-      project: { name: cfg.project.name, corpus: cfg.project.corpus },
-      allowCategories: cfg.egress.allow_categories,
-      approvals: cfg.egress.approvals,
-      approvalId: ssh.approval_id,
-    },
-    clock: host.clock,
-  };
+  const deps = remoteDepsOf<SshDiag>(cfg, host, backend, ssh.approval_id);
   const m = mirrorOf(cfg, host, env);
   return {
     deps,

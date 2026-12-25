@@ -2906,6 +2906,20 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 | M-RP-SSH-DELETE-REVOKED | 删除前锁内核撤销记录的项目等于绑定的项目 |
 | M-RP-NOFOLLOW | 递归删除不跟随符号链接 |
 
+### 20.20 6b3-3 落细,cloudflare 的生产装配与对象存储删除请求(只增;§20.6、§20.17、§20.18、§20.19 原文不改;节号是占位,以合并序重排)
+
+本节取代 §20.17 第 11 条「S3 `DELETE` 请求随 6b3 实现」与 §20.18 第 3 条、§20.19 中「cloudflare 开门而无装配报 `not_wired`」的部分。生产开门表(§20.0)与 X5 不变,cloudflare 照旧在开门表与 X5 处拒;本节的装配只经测试注入的开门表可达,开门是 §20.12 整列通过后的单独提交。代码在 `src/object/cf-credentials.ts`、`src/object/s3-purge.ts`、`src/object/https-send.ts`、`src/cli/remote-wiring.ts`、`src/cli/remote-purge.ts`。
+
+1. **配置**。§20.6 的 `publish_id_env` / `publish_secret_env` 落地:变量名文法同其它 `_env` 键,只给一个 → `E_CONFIG_HALF`(校验时,不读环境)。锚点 M-CF-CRED-HALF。
+2. **账号与端点**。`account_id_env` 的值须为 32 位小写十六进制;缺失或空 → `E_CONFIG_HALF`,形状不合 → `E_CONFIG{account_shape}`。S3 接口端点只由账号推出(`<账号>.r2.cloudflarestorage.com`,缺省端口),审批目的地与目标身份由它与版本桶名推出(§20.9)。锚点 M-CF-ACCOUNT-SHAPE。
+3. **发布者对象凭证**(发布、`pull`)。两键未配、变量未设或为空、值形状不合(访问标识 32 位、签名值 64 位,均为小写十六进制,不修剪)都算未就绪,公共闸在凭证一步报 `E_BACKEND_CREDENTIAL`,零请求;次序仍是 §20.8 的开门表 → 真语料 → 审批 → 凭证。形状校验让长度不对的访问标识在连接前被拒,平台对它回的 400 仍按 `http` 分类(不改)。锚点 M-CF-CRED-PRESENT、M-CF-CRED-SHAPE、M-WIRE-CF-PUBLISHER-PAIR。
+4. **管理凭证**(`remote-purge`、`status --remote`,§20.13 第 8 条)。值取自 `token_env`;缺失、为空或含 URL 安全字符之外的字符 → `E_BACKEND_CREDENTIAL`,在装配时、零请求。S3 凭证由它派生:访问标识 = 平台令牌核验接口返回的令牌标识(32 位十六进制,状态须为 `active`),签名值 = 令牌值的 SHA-256 十六进制。核验先发账号级路径,被拒(400 / 401 / 403 / 404)再发用户级路径;两级都拒 → `E_BACKEND_IO{auth}`,应答形状不合 → `E_BACKEND_IO{verify_shape}`。核验在第一次远端操作时才发,一次装配至多一次。`status --remote` 只用管理凭证,不要求发布者对象凭证;派生失败按 §20.18 第 5 条报 `unreachable`。锚点 M-CF-ADMIN-PRESENT、M-CF-DERIVE-ID、M-CF-DERIVE-ACTIVE、M-CF-DERIVE-HASH、M-CF-DERIVE-NOECHO、M-CF-DERIVE-ONCE。
+5. **删除请求**。`ObjectPurgeStore` / `ObjectAuthPurgeStore` 的 S3 实现:读、列举、P1 / P2 复用发布端的 S3 原语,删除是签名 `DELETE`。204 / 200、404 `NoSuchKey` 算完成;401 / 403 → `E_BACKEND_IO{auth}`;429 或 `SlowDown` → `throttled`;其余 404 → `no_bucket`;超时 / 断连 → `timeout` / `network`;其余 → `http`。是否删净只以随后的现列举为准;列举的每一页须是闭合的完整根元素,否则 `E_BACKEND_IO{list_shape}`(截断的页可能已带 `IsTruncated=false` 却少了键,不能当清净;锚点 M-OBJ-LIST-CLOSED)。键为空、含空段或 `.` / `..` 段 → `E_STORE_CORRUPT{key_shape}`,零请求(路径规范化可能把它变成另一个键);这样的残留须持管理凭证者手工删除;在删掉之前,重跑 `remote-purge` 每次都在删到它时报 `E_STORE_CORRUPT{key_shape}`(不出终态),`status --remote` 只计数不删,照常报 `purge_incomplete` / `purge_overdue`。保留键(版本桶 `owner` / `revoked`,授权桶 `owner` / `tokens`)的删除 → `E_INTERNAL{purge_keep}`,零请求。锚点 M-OBJ-PURGE-DELETE-OK、M-OBJ-PURGE-KEY、M-OBJ-PURGE-KEEP。
+6. **发送端**。生产发送端分两个构造入口:发布、`pull` 用的方法只有 GET / PUT;清除用的另认 DELETE,只许 `cli/remote-purge.ts` 构造。锚点 M-OBJ-HTTPS-PURGE-METHODS。
+7. **装配**。`remote-purge` 的目标期望是 `{project, corpusClass, backend:'cloudflare', buckets:{bucket, authBucket: bucket + '-auth'}}`(M-RP-CF-BUCKETS);停写方式 `declared`(§20.17 第 6 条)。`status --remote` 的 cloudflare 端口只有两个读方法(M-ST-CF-READONLY)。
+8. **依赖闸**(在 §20.17 第 13 条上只增)。`object/s3-purge.ts` 只许 `cli/remote-purge.ts` 引用;删除端口类型另可出现在 `object/s3-purge.ts`;`'DELETE'` 只出现在 `object/s3-purge.ts` 与发送端的方法集;测试接缝 `objectSend` 只由两处装配读,`cli/bin.ts` 不设。
+9. **用例**。离线:`test/config/cloudflare-keys.test.ts`、`test/object/cf-credentials.test.ts`、`test/object/s3-purge.test.ts`、`test/cli/cloudflare-wiring.test.ts`、`test/cli/cloudflare-purge.test.ts`(HTTP 层假 cloudflare 重算签名;fast-check 属性:任意请求处「发出前断 / 生效后应答丢失」后重跑,终态唯一、撤销记录是第一次写成的字节、再跑是空操作、每次中断后 `status --remote` 读回与实际一致)。真 R2:`test/object-real/purge.test.ts`(RC12 子集:未声明停写、撤销后发布与 `pull` 的命名空间核对拒、删除中途中断后读回与续做、幂等、迟到写可见与超期、签名被拒报 `unreachable`、错误不回显),派生出的整账户凭证外包两桶闸与命名空间闸(M-OREAL-PURGE-NS-GUARD)。RC12 里 Worker 与 `setup` 的拒绝随 6b3-4 / 6b3-5。
+
 ## 21. KW7 块契约:团队分发(只增不改;节号是占位,以合并序重排)
 
 本节只新增,不改 §0–§20 的任何原文;需要订正的既有条文只在原处加「冻结后订正」注记并指向本节。拆块、依赖与验证计划见 `KW7-PLAN.md`(块表放在那里而不是本节末尾:本节是规范,块表会随块推进改状态)。本节每条「必须」都配一条负向用例与一个锚点名 `M-DIST-*`;锚点由对应实现块落进代码与测试,本节只定名字、判定与负例,实现块不得改名或合并锚点(要改先订正本节)。

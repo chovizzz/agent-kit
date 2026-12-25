@@ -113,16 +113,13 @@ describe('拒绝次序', () => {
     expect(assembled).toBe(0);
   });
 
-  it('开门而生产装配没有该后端 -> not_wired', async () => {
+  // 6b3-3 起生产装配认 cloudflare(用例在 test/cli/cloudflare-purge.test.ts);配置缺 storage.cloudflare 段 -> 一半即拒,无输出
+  it('开门而 cloudflare 配置缺 storage.cloudflare 段 -> E_CONFIG_HALF,无输出', async () => {
     const e = cliEnv();
     const r = await settled(
       cmdRemoteStatus(cfgOf('cloudflare'), { host: e.host, openBackends: ['cloudflare'] }),
     );
-    expect(r).toMatchObject({
-      ok: false,
-      code: 'E_BACKEND_UNAVAILABLE',
-      detail: { reason: 'not_wired' },
-    });
+    expect(r).toMatchObject({ ok: false, code: 'E_CONFIG_HALF' });
     expect(e.out).toEqual([]);
   });
 });

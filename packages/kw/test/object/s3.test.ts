@@ -145,6 +145,9 @@ describe('列举', () => {
       () => page(['p/a'], 'same'),
       () => page(['other']),
       () => reply(200, '<html></html>'),
+      // 截断的一页:已有 IsTruncated=false,根元素没闭合
+      () =>
+        reply(200, '<ListBucketResult><IsTruncated>false</IsTruncated><Contents><Key>p/a</Key>'),
     ])
       expect(await outcome(env(a).store.list('p/'))).toMatchObject({ reason: 'list_shape' });
   });

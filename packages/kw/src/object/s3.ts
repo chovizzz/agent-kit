@@ -186,7 +186,10 @@ export function createS3ObjectStore(
         const r: HttpResponse = await read(null, query);
         if (r.status !== 200) throw io(r.status === 404 ? 'no_bucket' : 'http');
         const xml = dec(r.body);
-        if (!xml.includes('<ListBucketResult')) throw io('list_shape');
+        // 应答体须是完整的一页(根元素闭合):截断的页可能已含 `IsTruncated=false` 却少了键,清除复核会误报清净
+        // MUTATION-ANCHOR: M-OBJ-LIST-CLOSED
+        if (!xml.includes('<ListBucketResult') || !xml.trimEnd().endsWith('</ListBucketResult>'))
+          throw io('list_shape');
         for (const m of xml.matchAll(/<Key>([^<]*)<\/Key>/g)) {
           const k = unescapeXml(m[1] as string);
           if (!k.startsWith(prefix)) throw io('list_shape');

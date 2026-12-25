@@ -9,12 +9,21 @@
  *  - 传输失败只抛固定消息的错误,不转述底层错误文本:底层错误里可能有带账号标识的主机名。
  *  - Node 实际启用了网络模块调试日志时构造即拒(它会把签名头打到 stderr)。
  * 不重试;请求是否可能已生效由 `s3.ts` 判定(写:超时 / 断连 = 不确定)。
+ *
+ * 两个构造入口(6b3-3):`createHttpsSend` 方法只认 GET / PUT(发布、`pull` 与 setup 用,发不出删除);
+ * `createHttpsPurgeSend` 另认 DELETE,只给撤销清除(`object/s3-purge.ts`)用,只许 `cli/remote-purge.ts` 构造(依赖闸)。
  */
 import https from 'node:https';
 import { debuglog } from 'node:util';
 import { KwError } from '../ports/errors.js';
 import { HttpTimeout } from './s3.js';
 import type { HttpRequest, HttpResponse, HttpSend } from './s3.js';
+
+/** 清除发送端收的请求:方法比 `HttpRequest` 多一个 DELETE。 */
+export type PurgeHttpRequest = Omit<HttpRequest, 'method'> & {
+  method: HttpRequest['method'] | 'DELETE';
+};
+export type PurgeHttpSend = (req: PurgeHttpRequest) => Promise<HttpResponse>;
 
 export type HttpsSendOptions = {
   /** 整个请求(连接、发送、收完应答)的时限,毫秒。 */
@@ -65,6 +74,8 @@ export type RequestFn = (
 ) => OutgoingLike;
 
 const METHODS: ReadonlySet<string> = new Set(['GET', 'PUT']);
+// MUTATION-ANCHOR: M-OBJ-HTTPS-PURGE-METHODS(清除发送端的方法集;发布发送端仍是上一行)
+const PURGE_METHODS: ReadonlySet<string> = new Set(['GET', 'PUT', 'DELETE']);
 // 已编码的路径加查询串:只许 RFC 3986 的非保留字符、百分号编码与少数分隔符;无空白、无控制字符
 const PATH = /^\/[A-Za-z0-9._~%!$&'()*+,;=:@/?-]*$/;
 const HEADER_NAME = /^[a-z0-9-]+$/;
@@ -90,18 +101,37 @@ export function parseHttpsOrigin(
   return { hostname: u.hostname, port: u.port === '' ? 443 : Number(u.port), host: u.host };
 }
 
-function requestOk(req: HttpRequest, host: string): boolean {
-  if (!METHODS.has(req.method) || !PATH.test(req.path)) return false;
+function requestOk(req: PurgeHttpRequest, host: string, methods: ReadonlySet<string>): boolean {
+  if (!methods.has(req.method) || !PATH.test(req.path)) return false;
   for (const [k, v] of Object.entries(req.headers))
     if (!HEADER_NAME.test(k) || typeof v !== 'string' || !HEADER_VALUE.test(v)) return false;
   // MUTATION-ANCHOR: M-OBJ-HTTPS-HOST
   return req.headers['host'] === host;
 }
 
+type SendDeps = { request?: RequestFn; netDebug?: () => boolean };
+
+/** 生产发送端(GET / PUT)。 */
 export function createHttpsSend(
   opts: HttpsSendOptions = HTTPS_SEND_DEFAULTS,
-  deps: { request?: RequestFn; netDebug?: () => boolean } = {},
+  deps: SendDeps = {},
 ): HttpSend {
+  return makeSend(opts, deps, METHODS);
+}
+
+/** 撤销清除的生产发送端(GET / PUT / DELETE);其余行为与 `createHttpsSend` 相同。 */
+export function createHttpsPurgeSend(
+  opts: HttpsSendOptions = HTTPS_SEND_DEFAULTS,
+  deps: SendDeps = {},
+): PurgeHttpSend {
+  return makeSend(opts, deps, PURGE_METHODS);
+}
+
+function makeSend(
+  opts: HttpsSendOptions,
+  deps: SendDeps,
+  methods: ReadonlySet<string>,
+): PurgeHttpSend {
   // MUTATION-ANCHOR: M-OBJ-HTTPS-NO-NET-DEBUG
   if ((deps.netDebug ?? netDebugEnabled)())
     throw new KwError('E_CONFIG', { key: 'NODE_DEBUG', reason: 'net_debug' });
@@ -122,7 +152,7 @@ export function createHttpsSend(
       return Promise.reject(
         new KwError('E_CONFIG', { key: 'storage.cloudflare', reason: 'insecure_origin' }),
       );
-    if (!requestOk(req, o.host))
+    if (!requestOk(req, o.host, methods))
       return Promise.reject(new KwError('E_INTERNAL', { reason: 'https_request' }));
 
     return new Promise<HttpResponse>((resolve, reject) => {

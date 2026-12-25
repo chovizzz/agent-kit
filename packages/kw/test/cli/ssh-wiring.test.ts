@@ -379,15 +379,13 @@ describe('装配层(remote-wiring.ts)', () => {
     expect(got).toMatchObject({ code: 'E_BACKEND_UNAVAILABLE', detail: { reason: 'real_corpus' } });
     expect(m.inner.argv).toEqual([]);
   });
-  it('cloudflare(生产装配未接)-> not_wired;装配不建会话', async () => {
+  // 6b3-3 起 cloudflare 有生产装配(用例在 test/cli/cloudflare-wiring.test.ts);缺 storage.cloudflare 段 -> 一半即拒,不建会话
+  it('cloudflare 缺 storage.cloudflare 段 -> E_CONFIG_HALF;装配不建会话', async () => {
     const m = await machine(fresh());
     const cfg = await cfgOf(m);
     const cf = { ...cfg, storage: { ...cfg.storage, backend: 'cloudflare' as const } };
     expect(() => remoteWiringOf(cf, m.e.host, storeEnv(m.e.host))).toThrow(
-      expect.objectContaining({
-        code: 'E_BACKEND_UNAVAILABLE',
-        detail: expect.objectContaining({ reason: 'not_wired' }),
-      }),
+      expect.objectContaining({ code: 'E_CONFIG_HALF' }),
     );
     const w = await wiringOf(cfg, m);
     w.close();

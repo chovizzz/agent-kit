@@ -7,8 +7,11 @@
  * → `--confirm` 须等于 `project.name`(`E_CONFIG{purge_confirm}`)→ `local` 没有远端(`E_REFUSED`)→ 开门表
  * → 装配清除端口 → `runPurge`。不要求 `storage` 审批,不读审批记录。
  * 生产装配(§20.19,取代 §20.17 第 8 条里 ssh 的 `not_wired`):命令入口(`main.ts`)注入 `purgeAssemblyOf(host)`,
- * ssh 经帧协议的 4 个 `purge_*` 操作清除;cloudflare 在开门表处拒(删除装配随 6b3)。库函数未注入装配时仍报
+ * ssh 经帧协议的 4 个 `purge_*` 操作清除;cloudflare(6b3-3)由管理凭证派生 S3 凭证,经 `object/s3-purge.ts` 与
+ * `object/purge.ts` 清除,但生产开门表仍不含 cloudflare,命令在开门表处拒、装配不被调用。库函数未注入装配时仍报
  * `E_BACKEND_UNAVAILABLE{not_wired}`(fail-closed,不会退回别的实现)。
+ * cloudflare 装配的不变量:账号缺 -> `E_CONFIG_HALF`、形状不合 -> `E_CONFIG`;管理凭证缺 / 空 / 形状不合 ->
+ * `E_BACKEND_CREDENTIAL`;都在构造时抛,零请求。派生凭证的核验请求在第一次远端操作时才发。
  *
  * 退出码:清净 0;`purge_pending`(对象存储未声明停写)3;`purge_incomplete` / `purge_overdue` 7;端口错误按其码。
  */
@@ -19,11 +22,27 @@ import { inspectPurge, runPurge } from '../remote/purge.js';
 import type { PurgeInspectPort, PurgeInspection, PurgePort, PurgeState } from '../remote/purge.js';
 import type { InitWant } from '../remote/resolve.js';
 import { createSshPurgePort } from '../remote/ssh-purge.js';
+import {
+  VERIFY_MAX_BYTES,
+  adminS3Pair,
+  adminValueOf,
+  r2AccountOf,
+  r2OriginOf,
+} from '../object/cf-credentials.js';
+import {
+  HTTPS_SEND_DEFAULTS,
+  createHttpsPurgeSend,
+  createHttpsSend,
+} from '../object/https-send.js';
+import type { PurgeHttpSend } from '../object/https-send.js';
+import { createObjectPurgePort } from '../object/purge.js';
+import { createS3PurgeStores } from '../object/s3-purge.js';
+import type { HttpSend } from '../object/s3.js';
 import { canonicalJson } from '../util/hash.js';
 import { OPEN_BACKENDS } from './backends.js';
 import type { Backend } from './backends.js';
 import type { CliHost } from './host.js';
-import { sshDestFromCfg, sshPortsOf } from './remote-wiring.js';
+import { cloudflareCfgOf, sshDestFromCfg, sshPortsOf } from './remote-wiring.js';
 
 export type RemotePurgeFlags = { readonly confirm: string; readonly writersStopped: boolean };
 
@@ -135,20 +154,84 @@ const sshWantOf = (cfg: Pick<ValidatedConfig, 'project'>): InitWant => ({
 });
 
 /**
- * `kw remote-purge` 的生产装配(§20.19):只接 ssh,交出完整删除端口(停写方式 `locked`);其余后端 -> `not_wired`
- * (cloudflare 先在开门表处拒)。只由命令入口注入。
+ * cloudflare 的发送端:对象存储接口用清除发送端(GET / PUT / DELETE),平台核验接口用普通发送端(GET,应答体上限小)。
+ * 测试经 `host.objectSend` 注入同一个假发送端(bin.ts 不装配它)。
+ */
+function cloudflareSendsOf(host: CliHost): { r2: PurgeHttpSend; api: HttpSend } {
+  const seam = host.objectSend?.();
+  if (seam !== undefined) return { r2: seam, api: seam };
+  return {
+    r2: createHttpsPurgeSend(),
+    api: createHttpsSend({ ...HTTPS_SEND_DEFAULTS, maxResponseBytes: VERIFY_MAX_BYTES }),
+  };
+}
+
+/** cloudflare 目标的期望归属:项目、类别与配置的两个桶名(授权桶 = 版本桶名加 `-auth`)。 */
+function cloudflareWantOf(cfg: Pick<ValidatedConfig, 'storage' | 'project'>): InitWant {
+  const cf = cloudflareCfgOf(cfg);
+  return {
+    project: cfg.project.name,
+    corpusClass: cfg.project.corpus,
+    backend: 'cloudflare',
+    // MUTATION-ANCHOR: M-RP-CF-BUCKETS
+    buckets: { bucket: cf.bucket, authBucket: `${cf.bucket}-auth` },
+  };
+}
+
+/**
+ * cloudflare 的删除端口(6b3-3):账号推出端点,管理凭证派生 S3 凭证(惰性),两桶的清除原语(`object/s3-purge.ts`)
+ * 交给 `object/purge.ts`。构造零请求;账号与管理凭证的缺失在这里抛。
+ */
+function cloudflarePurgePortOf(
+  host: CliHost,
+  cfg: Pick<ValidatedConfig, 'storage' | 'project'>,
+): PurgePort {
+  const cf = cloudflareCfgOf(cfg);
+  const account = r2AccountOf(cf, host.env);
+  const adminValue = adminValueOf(cf, host.env);
+  const sends = cloudflareSendsOf(host);
+  const derive = adminS3Pair({ adminValue, account, send: sends.api });
+  const { versions, auth } = createS3PurgeStores(
+    { origin: r2OriginOf(account), bucket: cf.bucket, credential: derive },
+    { send: sends.r2, clock: host.clock },
+  );
+  return createObjectPurgePort({ versions, auth });
+}
+
+/**
+ * `kw remote-purge` 的生产装配(§20.19;cloudflare 随 6b3-3):ssh 交出完整删除端口(停写方式 `locked`),cloudflare
+ * 交出对象存储删除端口(停写方式 `declared`);其余后端 -> `not_wired`。生产开门表不含 cloudflare,命令先在开门表处拒。
+ * 只由命令入口注入。
  */
 export function purgeAssemblyOf(host: CliHost): PurgeAssembly {
   return (cfg) => {
+    if (cfg.storage.backend === 'cloudflare')
+      return {
+        port: cloudflarePurgePortOf(host, cfg),
+        want: cloudflareWantOf(cfg),
+        close: () => undefined,
+      };
     const port = sshPurgePortOf(host, cfg);
     // MUTATION-ANCHOR: M-RP-SSH-CLOSE
     return { port, want: sshWantOf(cfg), close: () => port.close() };
   };
 }
 
-/** 生产装配:只接 ssh(其余后端由 `sshDestFromCfg` 报 `not_wired`);交出的端口对象上没有任何写与删的方法。 */
+/** 生产装配:ssh 与 cloudflare,交出的端口对象上没有任何写与删的方法;其余后端 -> `not_wired`。 */
 export function inspectAssemblyOf(host: CliHost): InspectAssembly {
   return (cfg) => {
+    if (cfg.storage.backend === 'cloudflare') {
+      const cfFull = cloudflarePurgePortOf(host, cfg);
+      return {
+        // MUTATION-ANCHOR: M-ST-CF-READONLY
+        port: {
+          readRecords: () => cfFull.readRecords(),
+          countResidue: () => cfFull.countResidue(),
+        },
+        want: cloudflareWantOf(cfg),
+        close: () => undefined,
+      };
+    }
     const full = sshPurgePortOf(host, cfg);
     return {
       // MUTATION-ANCHOR: M-ST-REMOTE-READONLY
