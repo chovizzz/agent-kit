@@ -128,7 +128,12 @@ function multipart(parts: ReadonlyArray<{ head: string; body: Uint8Array }>): {
   return { type: `multipart/form-data; boundary=${boundary}`, body };
 }
 
-const MODULE_NAME = /^[a-z0-9][a-z0-9_.-]{0,127}\.js$/;
+/**
+ * 模块名:相对产物根的路径(6b3-5 起 Worker 是多模块上传,平台按模块名解析相对导入)。目录段不含点,末段以 `.js`
+ * 结尾;没有空段与 `.` / `..` 段。
+ */
+// MUTATION-ANCHOR: M-SETUP-CF-MODULE-NAME
+const MODULE_NAME = /^(?:[a-z0-9][a-z0-9_-]*\/){0,8}[a-z0-9][a-z0-9_.-]{0,127}\.js$/;
 const BINDING_NAME = /^[A-Z][A-Z0-9_]{0,63}$/;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const FLAG = /^[a-z0-9_]{1,64}$/;

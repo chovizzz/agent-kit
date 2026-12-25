@@ -8,6 +8,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { PKG_ROOT, importsOf } from '../helpers/deps.js';
+import { WORKER_CLOSURE } from './closure.js';
 
 /** 值导入的说明符(先删掉整条 `import type …;` / `export type …;`)。 */
 function valueImportsOf(source: string): string[] {
@@ -47,33 +48,8 @@ function closureViolations(c: Closure): string[] {
 
 const readPkg = (rel: string): string => readFileSync(join(PKG_ROOT, rel), 'utf8');
 
-/** 冻结清单:新增传递依赖须在这里显式改动并经评审。 */
-const FROZEN = [
-  'src/mcp/boundary.ts',
-  'src/mcp/ids.ts',
-  'src/mcp/limits.ts',
-  'src/mcp/server.ts',
-  'src/mcp/tools.ts',
-  'src/object/port.ts',
-  'src/object/release-source.ts',
-  'src/object/s3.ts',
-  'src/object/sigv4.ts',
-  'src/ports/errors.ts',
-  'src/publish/checks.ts',
-  'src/publish/layout.ts',
-  'src/publish/order.ts',
-  'src/publish/release-json.ts',
-  'src/remote/resolve.ts',
-  'src/remote/source-reader.ts',
-  'src/util/endpoint.ts',
-  'src/util/facts-shape.ts',
-  'src/util/hash.ts',
-  'src/util/versions.ts',
-  'worker/auth.ts',
-  'worker/index.ts',
-  'worker/log.ts',
-  'worker/rpc.ts',
-];
+/** 冻结清单(与打包产物收集器的用例共用,见 `closure.ts`)。 */
+const FROZEN = WORKER_CLOSURE;
 
 describe('依赖闸:Worker 打包闭包', () => {
   it('真实闭包 = 冻结清单,零违规,包说明符只有 node:crypto', () => {

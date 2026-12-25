@@ -2961,6 +2961,17 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 
 6. **用例**。离线:`test/kw-setup/cloudflare.test.ts`(HTTP 层假 cloudflare,含管理接口;从零、重跑零 apply 字节不变、`--check` 零写、各冲突零写、逐个写请求注入中断后续跑、令牌 NO-RESURRECT 四例、轮换、撤销、凭证零命中;fast-check 属性:任意登记 / 轮换 / 撤销 / 时钟前进 / 写中断序列后,已撤销或已过期的值不再被 Worker 的 `authenticate` 判为有效,已有记录只增 `revoked_at`)、`test/kw-setup/cloudflare-tokens.test.ts`(纯判定,与 Worker 解析同口径,另一条纯函数属性)、`test/kw-setup/secret-store.test.ts`、`test/kw-setup/cf-api.test.ts`、`test/gates/setup-cloudflare-deps.test.ts`。真账号:见 6b3-4 汇报的待验项,随后续作业。
 
+### 20.22 6b3-5 落细,Worker 生产发送端、部署入口与打包产物(只增;§20.10、§20.15 第 7 条、§20.21 第 5 条原文不改;节号是占位,以合并序重排)
+
+本节取代 §20.15 第 7 条「接线前缺省导出对一切请求回 503」与 §20.21 第 5 条「此前生产端口给 null」的部分。生产开门表(§20.0)不变,cloudflare 仍不在表里。代码在 `worker/fetch-send.ts`、`worker/index.ts`(`createEntry` 与缺省导出)、`src/util/worker-bindings.ts`、`src/setup/worker-bundle.ts`、`src/cli/setup.ts`。
+
+1. **发送端**(`worker/fetch-send.ts`)。经平台 `fetch` 发 `object/s3.ts` 签好的请求。方法只有 GET,带请求体或别的方法零请求即拒;只发往构造时绑定的端点(部署配置的 `KW_OBJECT_ENDPOINT`,与 `URL.origin` 逐字相同),路径与头的文法同生产 https 发送端,`host` 头须等于端点主机且不交给平台;`redirect: 'manual'`;整请求一个时限(缺省 20 秒,到时 `HttpTimeout`);应答体上限 17 MiB;传输失败只抛固定消息。不用平台缓存接口。锚点 M-WK-SEND-GET-ONLY、M-WK-SEND-ORIGIN、M-WK-SEND-HOST、M-WK-SEND-NO-REDIRECT、M-WK-SEND-TIMEOUT、M-WK-SEND-BODY-CAP、M-WK-SEND-NOECHO。
+2. **部署入口**。部署环境 → `workerConfigOf` → 两个只读 S3 客户端(同一个发送端)→ Worker。同一个环境对象只装配一次,留在实例里(限速在实例内,§20.10 第 4 步);装配失败不缓存,该请求回 503 固定应答并记一行日志(五个字段,鉴权前两字段为 null),零请求。锚点 M-WK-ENTRY-ONCE、M-WK-ENTRY-CONFIG-FAILCLOSED。
+3. **绑定名定稿**。§20.15 第 7 条六个名字加 `KW_DEPLOY_SHA256`,定义在 `src/util/worker-bindings.ts` 一处,`setup cloudflare` 写、Worker 读;Worker 不读部署摘要。Worker 依赖闸的冻结清单为此增 `src/util/worker-bindings.ts` 与 `worker/fetch-send.ts`,包说明符仍只有 `node:crypto`。
+4. **打包产物**。`tsconfig.worker.json` 从 `worker/index.ts` 编译(去注释),`pnpm run build:worker` 输出到包目录的 `dist-worker/`,`worker/` 与 `src/` 保持源码的相对布局;**不进 npm 包**(§21.1 的打包白名单不变)。`setup` 从入口 `worker/index.js` 按值导入收集闭包:模块名只许 `worker/` 与 `src/` 之下的小写路径(无空段、无 `.` / `..` 段);缺模块、越出产物根、包说明符不是 `node:crypto`、有动态导入或 `require`、不是 UTF-8、超上限(64 个模块、单模块 1 MiB、合计 3 MiB)→ `cloudflare.worker` 一步 `worker_bundle_invalid`;入口不存在(未构建,或安装形态没有产物)→ `worker_bundle_missing`。模块按名排序,一次运行只读一次,检查与上传用同一份字节,部署摘要因此稳定。兼容日期 `2025-09-01`,开关 `nodejs_compat`,改它们会改部署摘要并重新上传。管理接口端口的模块名文法相应放宽到带目录的路径(锚点 M-SETUP-CF-MODULE-NAME)。锚点 M-SETUP-CF-BUNDLE-CLOSURE、M-SETUP-CF-BUNDLE-NAME、M-SETUP-CF-BUNDLE-PACKAGES、M-SETUP-CF-BUNDLE-DYNAMIC、M-SETUP-CF-BUNDLE-INVALID。
+5. **workers.dev 路由**。`setup` 不开也不关 Worker 的 workers.dev 路由与自定义路由(不在十二步里);成员怎么连到 Worker 由部署者在控制台定。真账号用例在测试侧打开 workers.dev 路由(Worker 每个请求都要令牌)。
+6. **用例**。离线:`test/worker/fetch-send.test.ts`(含 fast-check 属性:平台 `fetch` 被调用当且仅当请求合规)、`test/worker/worker.entry.test.ts`(WK01–WK13 经部署入口与发送端在 HTTP 层假对象存储上跑一遍;装配失败;属性:两个环境对象交替时限速各自累计)、`test/kw-setup/worker-bundle.test.ts`(真源码现编的闭包 = 冻结清单;各拒绝项;属性:结果是入口的可达集、每个模块至多读一次)、`test/object/real-worker-env.test.ts`。真账号:`test/object-real/worker.test.ts`(开关 `KW_OBJ_REAL_WORKER=1`,见 6b3-5 交付说明)。
+
 ## 21. KW7 块契约:团队分发(只增不改;节号是占位,以合并序重排)
 
 本节只新增,不改 §0–§20 的任何原文;需要订正的既有条文只在原处加「冻结后订正」注记并指向本节。拆块、依赖与验证计划见 `KW7-PLAN.md`(块表放在那里而不是本节末尾:本节是规范,块表会随块推进改状态)。本节每条「必须」都配一条负向用例与一个锚点名 `M-DIST-*`;锚点由对应实现块落进代码与测试,本节只定名字、判定与负例,实现块不得改名或合并锚点(要改先订正本节)。

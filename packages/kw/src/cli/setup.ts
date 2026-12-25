@@ -12,8 +12,12 @@ import {
   createHttpsSend,
 } from '../object/https-send.js';
 import { KwError } from '../ports/errors.js';
+import { SmallFileError, readSmallFile } from '../fs/util.js';
+import type { FsPort } from '../ports/fs.js';
 import { cloudflareSteps } from '../setup/cloudflare.js';
 import type { CloudflareMode, CloudflareSetupPorts } from '../setup/cloudflare.js';
+import { BUNDLE_LIMITS, WorkerBundleError, collectWorkerBundle } from '../setup/worker-bundle.js';
+import type { WorkerBundle } from '../setup/worker-bundle.js';
 import { gatewaySteps } from '../setup/gateway.js';
 import type { GatewayValues } from '../setup/gateway.js';
 import { macKeychain } from '../setup/secret-store.js';
@@ -136,8 +140,30 @@ const ENV_NAME = /^[A-Z_][A-Z0-9_]*$/;
 const RECORD_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 
 /**
+ * 构建产物目录里的 Worker 打包产物(6b3-5):模块经 `readSmallFile` 读(不跟随链接、只认常规文件、单模块有上限)。
+ * 没有产物目录(宿主没给)或入口不存在 -> null(`worker_bundle_missing`);其余不合由 `collectWorkerBundle` 抛。
+ */
+export function workerBundleFrom(
+  fs: FsPort,
+  dir: string | undefined,
+): () => Promise<WorkerBundle | null> {
+  return async () => {
+    if (dir === undefined) return null;
+    // 模块名已由收集器核过文法(无 `.` / `..` 段),直接拼在产物根下;超上限的模块按「太大」报
+    return collectWorkerBundle((name) =>
+      readSmallFile(fs, `${dir}/${name}`, BUNDLE_LIMITS.moduleBytes).catch((e: unknown) => {
+        if (e instanceof SmallFileError && e.reason === 'too_large')
+          throw new WorkerBundleError('too_large');
+        throw e;
+      }),
+    );
+  };
+}
+
+/**
  * `kw setup cloudflare` 的生产端口。钥匙串只在 macOS 上有(别的平台为 null,令牌一步提示改用环境变量);
- * Worker 打包产物随 6b3-5 交付,此前为 null(`cloudflare.worker` 一步报 `worker_bundle_missing`)。
+ * Worker 打包产物取自宿主给的构建产物目录(`CliHost.workerBundleDir`,没有构建时 `cloudflare.worker` 报
+ * `worker_bundle_missing`)。
  */
 function cloudflarePortsOf(host: CliHost): CloudflareSetupPorts {
   return (
@@ -149,7 +175,7 @@ function cloudflarePortsOf(host: CliHost): CloudflareSetupPorts {
           ? macKeychain({ runner: createProcessRunner(), homeDir: host.homeDir })
           : null,
       random32: () => new Uint8Array(randomBytes(32)),
-      workerBundle: null,
+      workerBundle: workerBundleFrom(host.fs, host.workerBundleDir),
     }
   );
 }

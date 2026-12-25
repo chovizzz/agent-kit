@@ -1,0 +1,205 @@
+/**
+ * KW6 6b3-5:Worker 的**部署入口**(`createEntry`,即缺省导出的装配)在 HTTP 层假 R2 上跑整套 WK01–WK13。
+ * 链路与生产相同:部署环境(绑定)-> `workerConfigOf` -> 真 `object/s3.ts` 只读客户端与签名 -> `worker/fetch-send.ts`
+ * -> 注入的 `fetch`。假 R2 逐个重算签名;读轨迹与故障钩子在 `fetch` 这一层(传输层)。
+ * 另有入口自己的用例:部署配置不合 -> 503 固定应答、记一行日志、零请求、不缓存失败;同一环境对象只装配一次。
+ */
+import fc from 'fast-check';
+import { describe, expect, it } from 'vitest';
+import { createS3ObjectStore } from '../../src/object/s3.js';
+import { RATE_CAPACITY } from '../../src/mcp/limits.js';
+import { WORKER_BINDING_NAMES } from '../../src/util/worker-bindings.js';
+import type { FetchLike } from '../../worker/fetch-send.js';
+import { FIXED, WORKER_ENV, createEntry } from '../../worker/index.js';
+import type { Worker } from '../../worker/index.js';
+import type { WorkerLogLine } from '../../worker/log.js';
+import { holds } from '../helpers/prop.js';
+import { R2_HOST, S3HttpFake, SYN } from '../object/s3-http-fake.js';
+import { signerOf } from '../object-real/env.js';
+import { TOOLS, send } from './call.js';
+import { describeWorkerSuite } from './suite.js';
+import { PROJECT, START_MS, makeBench, tokenOf } from './world.js';
+import type { ReadHook, Side, Stores, WorkerLab } from './world.js';
+
+const PLAIN = ['http', ''].join(':');
+const ORIGIN = `${['https', ''].join(':')}//${R2_HOST}`;
+const BUCKET = SYN.bucket;
+/** Worker 的只读凭证(合成值;假 R2 只认这一对)。 */
+const READ = Object.freeze({ id: 'b2'.repeat(16), value: 'd4'.repeat(32) });
+
+/** 部署环境(绑定)。 */
+function envOf(corpusClass: 'fixture' | 'real'): Record<string, string> {
+  return {
+    [WORKER_ENV.project]: PROJECT,
+    [WORKER_ENV.corpusClass]: corpusClass,
+    [WORKER_ENV.endpoint]: ORIGIN,
+    [WORKER_ENV.bucket]: BUCKET,
+    [WORKER_ENV.readId]: READ.id,
+    [WORKER_ENV.readValue]: READ.value,
+    // setup 另写的部署摘要:Worker 不读,存在也不影响
+    [WORKER_BINDING_NAMES.deploy]: 'ab'.repeat(32),
+  };
+}
+
+/** 假 R2 上的 `fetch`:先记轨迹并调钩子(抛 = 传输失败),再交给假 R2(补上平台按 URL 设的 host 头)。 */
+function fetchVia(fake: S3HttpFake, hook: ReadHook, calls: string[]): FetchLike {
+  const sides: Record<string, Side> = { [BUCKET]: 'versions', [`${BUCKET}-auth`]: 'auth' };
+  return async (url, init) => {
+    const u = new URL(url);
+    const path = url.slice(u.origin.length);
+    calls.push(`${init.method} ${path}`);
+    const [p = '', qs = ''] = path.split('?');
+    const rest = p.slice(1);
+    const slash = rest.indexOf('/');
+    const side = sides[slash < 0 ? rest : rest.slice(0, slash)];
+    if (side === undefined) throw new Error('unexpected bucket');
+    const key =
+      slash < 0
+        ? `list:${new URLSearchParams(qs).get('prefix') ?? ''}`
+        : decodeURIComponent(rest.slice(slash + 1));
+    await hook(side, init.method === 'GET' ? key : `WRITE ${key}`);
+    const res = await fake.send({
+      method: init.method,
+      origin: u.origin,
+      path,
+      headers: { ...init.headers, host: u.host },
+      body: new Uint8Array(0),
+    });
+    const headers = new Headers();
+    for (const [k, v] of Object.entries(res.headers)) if (v !== undefined) headers.set(k, v);
+    return new Response(res.body.length === 0 ? null : res.body, { status: res.status, headers });
+  };
+}
+
+/** 每个现场的假 R2(按存放端对象查;入口自己的用例经它另起入口)。 */
+const FAKES = new WeakMap<object, S3HttpFake>();
+const fakeOf = (stores: object): S3HttpFake => {
+  const f = FAKES.get(stores);
+  if (f === undefined) throw new Error('no fake for this bench');
+  return f;
+};
+
+const entryLab: WorkerLab = {
+  name: 'entry',
+  async fresh() {
+    const fake = new S3HttpFake(READ.id, READ.value);
+    const clock = { now: () => new Date() };
+    const stores: Stores = {
+      bucket: BUCKET,
+      versions: createS3ObjectStore(
+        { origin: ORIGIN, bucket: BUCKET, region: 'auto', ...signerOf(READ) },
+        { send: fake.send, clock },
+      ),
+      put: async (side, key, bytes) =>
+        fake.put(side === 'versions' ? BUCKET : `${BUCKET}-auth`, key, bytes),
+      del: async (side, key) => {
+        fake.buckets.get(side === 'versions' ? BUCKET : `${BUCKET}-auth`)?.delete(key);
+      },
+      worker(o): Worker {
+        const entry = createEntry({ fetch: fetchVia(fake, o.hook, []), now: o.now, log: o.log });
+        const env = envOf(o.corpusClass);
+        return { fetch: (r) => entry.fetch(r, env) };
+      },
+    };
+    FAKES.set(stores, fake);
+    return stores;
+  },
+};
+
+describeWorkerSuite(entryLab);
+
+describe('Worker 部署入口(createEntry,6b3-5)', () => {
+  const T1 = tokenOf('one');
+
+  // MUTATION-ANCHOR(测试侧): M-WK-ENTRY-CONFIG-FAILCLOSED
+  it.each([
+    ['环境不是对象', null],
+    ['缺项目', { ...envOf('fixture'), [WORKER_ENV.project]: undefined }],
+    ['端点是明文 http', { ...envOf('fixture'), [WORKER_ENV.endpoint]: `${PLAIN}//${R2_HOST}` }],
+    ['只读凭证缺一半', { ...envOf('fixture'), [WORKER_ENV.readValue]: '' }],
+    ['类别不认识', { ...envOf('fixture'), [WORKER_ENV.corpusClass]: 'mixed' }],
+  ])('部署配置不合(%s):503 固定应答,一行日志,零请求', async (_n, env) => {
+    const calls: string[] = [];
+    const logs: WorkerLogLine[] = [];
+    const fake = new S3HttpFake(READ.id, READ.value);
+    const entry = createEntry({
+      fetch: fetchVia(fake, () => undefined, calls),
+      now: () => START_MS,
+      log: (l) => logs.push(l),
+    });
+    const s = await send({ fetch: (r) => entry.fetch(r, env) }, { tool: TOOLS[0], bearer: T1 });
+    expect([s.status, s.text, s.cacheControl, s.vary]).toEqual([
+      503,
+      FIXED.unavailable.body,
+      'no-store',
+      'Authorization',
+    ]);
+    expect(calls).toEqual([]);
+    expect(logs).toEqual([
+      {
+        ts: new Date(START_MS).toISOString(),
+        tool: null,
+        status: 503,
+        token_id: null,
+        release_id: null,
+      },
+    ]);
+  });
+
+  it('装配失败不缓存:同一环境对象修好后的下一个请求照常装配', async () => {
+    const b = await makeBench(entryLab);
+    await b.publish(1);
+    await b.setTokens([{ id: 't1', bearer: T1 }]);
+    const calls: string[] = [];
+    const entry = createEntry({
+      fetch: fetchVia(fakeOf(b.stores), () => undefined, calls),
+      now: () => START_MS,
+      log: () => undefined,
+    });
+    const env: Record<string, string | undefined> = {
+      ...envOf('fixture'),
+      [WORKER_ENV.readId]: undefined,
+    };
+    const w: Worker = { fetch: (r) => entry.fetch(r, env) };
+    const first = await send(w, { tool: TOOLS[0], bearer: T1 });
+    expect([first.status, first.text]).toEqual([503, FIXED.unavailable.body]);
+    expect(calls).toEqual([]);
+    env[WORKER_ENV.readId] = READ.id;
+    const second = await send(w, { tool: TOOLS[0], bearer: T1 });
+    expect(second.status).toBe(200);
+    expect(second.tool?.isError).toBe(false);
+    // 装配后只发 GET,且都发往两个配置的桶
+    expect(calls.length).toBeGreaterThan(0);
+    expect(calls.every((c) => /^GET \/kw-demo(-auth)?[/?]/.test(c))).toBe(true);
+  });
+
+  // MUTATION-ANCHOR(测试侧): M-WK-ENTRY-ONCE
+  it('属性:任意请求序列(两个环境对象交替),限速按环境对象各自累计,互不影响', async () => {
+    const b = await makeBench(entryLab);
+    await b.publish(1);
+    await b.setTokens([{ id: 't1', bearer: T1 }]);
+    const fake = fakeOf(b.stores);
+    const ping = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' });
+    await holds(
+      fc.asyncProperty(
+        fc.array(fc.constantFrom(0, 1), { minLength: 1, maxLength: 70 }),
+        async (seq) => {
+          const envs = [envOf('fixture'), envOf('fixture')];
+          const entry = createEntry({
+            fetch: fetchVia(fake, () => undefined, []),
+            now: () => START_MS,
+            log: () => undefined,
+          });
+          const used = [0, 0];
+          for (const i of seq) {
+            const env = envs[i] as Record<string, string>;
+            const s = await send({ fetch: (r) => entry.fetch(r, env) }, { bearer: T1, body: ping });
+            used[i] = (used[i] as number) + 1;
+            expect(s.status).toBe((used[i] as number) <= RATE_CAPACITY ? 200 : 429);
+          }
+        },
+      ),
+      { numRuns: 15 },
+    );
+  });
+});

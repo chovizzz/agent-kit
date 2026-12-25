@@ -32,12 +32,15 @@ import type { FsPort } from '../ports/fs.js';
 import { checkOwner } from '../remote/resolve.js';
 import { ALLOC_INITIAL, READY_RECORD } from '../remote/server.js';
 import { canonicalJson, sha256Hex, utf8 } from '../util/hash.js';
+import { WORKER_BINDING_NAMES } from '../util/worker-bindings.js';
 import { BUCKET_NAME, WORKER_NAME, createCfAdminApi } from './cf-api.js';
 import type { CfAdminApi, WorkerBinding, WorkerSettings } from './cf-api.js';
 import { assertTrusted } from './gateway.js';
 import { KEYCHAIN_VALUE, KeychainError } from './secret-store.js';
 import type { Keychain, KeychainItem } from './secret-store.js';
 import { StepError } from './steps.js';
+import { WorkerBundleError } from './worker-bundle.js';
+import type { WorkerBundle } from './worker-bundle.js';
 import type { CheckResult, SetupStep } from './steps.js';
 import {
   TOKEN_TTL_MS,
@@ -86,24 +89,10 @@ const READ_VALUE = /^[0-9a-f]{64}$/;
 export const KEYCHAIN_SERVICE = 'kw-query-token';
 const CAS_TRIES = 5;
 
-/** Worker 的绑定名(§20.15 第 7 条)加本块的部署摘要。 */
-export const WORKER_BINDINGS = Object.freeze({
-  project: 'KW_PROJECT',
-  corpusClass: 'KW_CORPUS_CLASS',
-  endpoint: 'KW_OBJECT_ENDPOINT',
-  bucket: 'KW_BUCKET',
-  readId: 'KW_READ_ID',
-  readValue: 'KW_READ_VALUE',
-  deploy: 'KW_DEPLOY_SHA256',
-});
+/** Worker 的绑定名(§20.15 第 7 条)加本块的部署摘要;与 `worker/index.ts` 读的同一来源。 */
+export const WORKER_BINDINGS = WORKER_BINDING_NAMES;
 
-/** Worker 的打包产物(6b3-5 交付;未交付时为 null,`cloudflare.worker` 一步报 `worker_bundle_missing`)。 */
-export type WorkerBundle = {
-  readonly main: string;
-  readonly modules: ReadonlyArray<{ readonly name: string; readonly bytes: Uint8Array }>;
-  readonly compatibilityDate: string;
-  readonly compatibilityFlags: readonly string[];
-};
+export type { WorkerBundle };
 
 /** 组合根注入的端口(生产见 `cli/setup.ts`;测试注入假件)。 */
 export type CloudflareSetupPorts = {
@@ -114,7 +103,11 @@ export type CloudflareSetupPorts = {
   readonly keychain: Keychain | null;
   /** 32 字节随机值(查询令牌)。 */
   readonly random32: () => Uint8Array;
-  readonly workerBundle: WorkerBundle | null;
+  /**
+   * Worker 的打包产物(6b3-5):生产从构建产物读(`setup/worker-bundle.ts`);未构建 -> null(`worker_bundle_missing`);
+   * 产物不完整或不合 -> 抛 `WorkerBundleError`(`worker_bundle_invalid`)。一次运行至多读一次。
+   */
+  readonly workerBundle: () => Promise<WorkerBundle | null>;
 };
 
 export type CloudflareMode =
@@ -306,6 +299,8 @@ function stepReason(e: unknown): StepError {
   if (e instanceof StepError) return e;
   if (e instanceof KeychainError) return new StepError(e.reason);
   if (e instanceof TokensShapeError) return new StepError('tokens_shape');
+  // MUTATION-ANCHOR: M-SETUP-CF-BUNDLE-INVALID
+  if (e instanceof WorkerBundleError) return new StepError('worker_bundle_invalid');
   if (e instanceof KwError) {
     if (e.code === 'E_BACKEND_IO') {
       const r = e.detail['reason'];
@@ -404,6 +399,9 @@ export function cloudflareSteps(d: CloudflareSetupDeps): CloudflareSteps {
 
   const cfg = async (): Promise<Loaded> => (loaded ??= await load(d));
   const portsOf = (): CloudflareSetupPorts => (ports ??= d.ports());
+  let bundleRead: Promise<WorkerBundle | null> | null = null;
+  /** 打包产物:一次运行只读一次(检查与上传用同一份字节,部署摘要因此一致)。 */
+  const bundleOf = (): Promise<WorkerBundle | null> => (bundleRead ??= portsOf().workerBundle());
   const pair = async (): Promise<S3Pair> => {
     const l = await cfg();
     derive ??= adminS3Pair({
@@ -682,8 +680,9 @@ export function cloudflareSteps(d: CloudflareSetupDeps): CloudflareSteps {
       // 同名 Worker 属别的项目、别的桶或别的类别:不覆盖
       // MUTATION-ANCHOR: M-SETUP-CF-WORKER-FOREIGN
       if (s !== null && !ownWorker(s, l)) return { state: 'conflict', reason: 'worker_foreign' };
-      const b = portsOf().workerBundle;
-      if (s === null || b === null) return { state: 'missing' };
+      if (s === null) return { state: 'missing' };
+      const b = await bundleOf();
+      if (b === null) return { state: 'missing' };
       const fresh =
         s.plain.get(WORKER_BINDINGS.deploy) === deployDigest(l, b) &&
         [WORKER_BINDINGS.readId, WORKER_BINDINGS.readValue].every(
@@ -699,7 +698,7 @@ export function cloudflareSteps(d: CloudflareSetupDeps): CloudflareSteps {
 
   const workerApply = apply(async () => {
     const l = await cfg();
-    const b = portsOf().workerBundle;
+    const b = await bundleOf();
     if (b === null) throw new StepError('worker_bundle_missing');
     const names = d.readPairEnv;
     if (names === undefined) throw new StepError('read_credential_missing');

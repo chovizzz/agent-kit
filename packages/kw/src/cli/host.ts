@@ -43,6 +43,11 @@ export type CliHost = {
   toolRepoRoot: string;
   /** `examples/synthetic/` 的绝对路径(`kw init --fixture` 骨架指向它)。 */
   fixtureRoot: string;
+  /**
+   * 查询 Worker 打包产物的目录(KW6 6b3-5:包目录下的 `dist-worker/`,由 `build:worker` 生成,不进 npm 包)。
+   * 缺省 = 本宿主没有产物(`setup cloudflare` 的 Worker 一步报 `worker_bundle_missing`)。
+   */
+  workerBundleDir?: string;
   /** `kw mcp` 的协议通道(stdin 行入、stdout 行出);缺省 = 本宿主不提供(命令退出码 3)。只有 bin.ts 装配真实流。 */
   mcpIo?: StdioIo;
   /** `kw remote-store --stdio` 的字节通道(§20.5);缺省 = 本宿主不提供(退出码 3)。只有 bin.ts 装配真实流。 */

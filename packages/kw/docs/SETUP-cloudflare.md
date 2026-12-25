@@ -183,11 +183,14 @@ storage:
 | reason | 处理 |
 | --- | --- |
 | `worker_foreign` | 同名 Worker 属于别的项目、桶或类别,命令不覆盖它。换一个 `worker_name` |
-| `worker_bundle_missing` | 本版本 kw 还不带 Worker 的打包产物,这一步要等后续版本 |
+| `worker_bundle_missing` | 没有 Worker 的打包产物。npm 安装的 kw 不带它;在 kw 的源码检出里运行 `pnpm --filter @chovizzz/kw run build:worker` 后,用检出里的 kw 重跑 |
+| `worker_bundle_invalid` | 打包产物不完整或被改过。重新运行 `build:worker` 后重跑 |
 | `read_credential_missing`、`read_credential_shape` | 用两个旗标给出只读凭证所在的变量名;值是 32 位与 64 位小写十六进制 |
 | `io_auth` | 管理令牌缺 Workers Scripts 编辑权限 |
 
 换只读凭证时,在控制台删掉该 Worker 后重跑,命令会带新凭证重新部署。
+
+命令不开 Worker 的访问路由。要从 workers.dev 子域访问,在控制台为这个 Worker 打开 workers.dev 路由;每个请求仍要查询令牌。
 
 <a id="cloudflare-worker-logs"></a>
 

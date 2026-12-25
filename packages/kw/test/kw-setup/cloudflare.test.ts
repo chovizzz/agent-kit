@@ -15,6 +15,7 @@ import {
   cloudflareOwnerRecord,
 } from '../../src/setup/cloudflare.js';
 import type { WorkerBundle } from '../../src/setup/cloudflare.js';
+import { WorkerBundleError } from '../../src/setup/worker-bundle.js';
 import { macKeychain } from '../../src/setup/secret-store.js';
 import { queryTokenDigest as queryDigest } from '../../src/setup/tokens.js';
 import { utf8 } from '../../src/util/hash.js';
@@ -113,6 +114,8 @@ function world(o: WorldOpts = {}) {
   /** 发送端的外包一层:测试可换成带注入的版本。 */
   let send: (req: PurgeHttpRequest | AdminHttpRequest) => Promise<HttpResponse> = fake.send;
   let bundle: WorkerBundle | null = o.bundle === null ? null : BUNDLE;
+  /** 打包产物的读取口(缺省交回当前 `bundle`;用例可换成会抛的)。 */
+  let bundleRead: () => Promise<WorkerBundle | null> = async () => bundle;
   const e = cliEnv({
     host: {
       env,
@@ -122,7 +125,7 @@ function world(o: WorldOpts = {}) {
         storeSend: (req) => send(req),
         keychain: o.keychain === 'none' ? null : macKeychain({ runner: sec, homeDir: HOME }),
         random32: () => new Uint8Array(32).fill(++rnd),
-        workerBundle: bundle,
+        workerBundle: () => bundleRead(),
       }),
     },
   });
@@ -135,6 +138,7 @@ function world(o: WorldOpts = {}) {
     env,
     setSend: (s: typeof send) => (send = s),
     setBundle: (b: WorkerBundle) => (bundle = b),
+    setBundleRead: (f: () => Promise<WorkerBundle | null>) => (bundleRead = f),
     advance: (ms: number) => (nowMs += ms),
     run: (...extra: string[]) =>
       e.run([
@@ -534,6 +538,43 @@ describe('kw setup cloudflare(§20.11 / §20.21)', () => {
     expect(r.code).toBe(3);
     expect(r.err).toContain(`"reason":"${reason}"`);
     expect(w.fake.api.filter((a) => a.method === 'PUT')).toEqual([]);
+  });
+
+  it('6b3-5 多模块产物:模块名带目录原样上传,入口是 worker/index.js;重跑零 apply', async () => {
+    const w = world();
+    w.setBundle({
+      ...BUNDLE,
+      main: 'worker/index.js',
+      modules: [
+        { name: 'src/util/x.js', bytes: utf8('export const x = 1;\n') },
+        {
+          name: 'worker/index.js',
+          bytes: utf8("import { x } from '../src/util/x.js';\nexport default { x };\n"),
+        },
+      ],
+    });
+    expect((await w.run()).code).toBe(0);
+    const dep = w.fake.workers.get(WORKER);
+    expect([dep?.main, dep?.modules]).toEqual([
+      'worker/index.js',
+      ['src/util/x.js', 'worker/index.js'],
+    ]);
+    const r = await w.run();
+    expect(r.code).toBe(0);
+    expect(outcomes(r.out)).toEqual(Array(STEP_COUNT).fill('skipped'));
+  });
+
+  // MUTATION-ANCHOR(测试侧): M-SETUP-CF-BUNDLE-INVALID
+  it('6b3-5 打包产物不合(读取口抛 WorkerBundleError):worker 一步 worker_bundle_invalid,零上传', async () => {
+    const w = world();
+    w.setBundleRead(async () => {
+      throw new WorkerBundleError('incomplete');
+    });
+    const r = await w.run();
+    expect(r.code).toBe(3);
+    expect(r.err).toContain('"step":"cloudflare.worker"');
+    expect(r.err).toContain('"reason":"worker_bundle_invalid"');
+    expect(w.fake.workers.size).toBe(0);
   });
 
   it('打包产物变了:Worker 重新上传(同项目),其余跳过', async () => {

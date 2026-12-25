@@ -261,4 +261,32 @@ describe('平台管理接口端口', () => {
     ).toBe('E_INTERNAL:cf_api_upload');
     expect(seen).toHaveLength(0);
   });
+
+  // MUTATION-ANCHOR(测试侧): M-SETUP-CF-MODULE-NAME
+  it('6b3-5 多模块上传:带目录的模块名放行;空段、点段、大写、非 .js 零请求', async () => {
+    const { a, seen } = api(() => ok({ id: 'kw-demo-query' }));
+    const up = (names: string[], main = names[0] as string) =>
+      a.uploadWorker('kw-demo-query', {
+        main,
+        modules: names.map((name) => ({ name, bytes: utf8('export {};') })),
+        compatibilityDate: '2025-09-01',
+        compatibilityFlags: ['nodejs_compat'],
+        bindings: [],
+      });
+    expect(await outcome(up(['worker/index.js', 'src/mcp/limits.js']))).toBe('ok:undefined');
+    expect(seen).toHaveLength(1);
+    const body = new TextDecoder().decode((seen[0] as AdminHttpRequest).body);
+    expect(body).toContain('name="src/mcp/limits.js"');
+    for (const bad of [
+      '../x.js',
+      'worker//x.js',
+      './x.js',
+      'worker/../x.js',
+      'Worker/x.js',
+      'worker/x.ts',
+      'a.b/x.js',
+    ])
+      expect(await outcome(up(['worker/index.js', bad])), bad).toBe('E_INTERNAL:cf_api_upload');
+    expect(seen).toHaveLength(1);
+  });
 });
