@@ -308,8 +308,8 @@ describe('部署配置(fail-closed)', () => {
       expect(await code({ ...env, [k]: '' })).toMatchObject({ code: 'E_BACKEND_CREDENTIAL' });
     },
   );
-  it('缺省导出在部署接线(6b3)之前对一切请求回 503 固定应答,带不缓存头', async () => {
-    const res = await worker.fetch();
+  it('缺省导出在缺部署配置时回 503 固定应答,带不缓存头', async () => {
+    const res = await worker.fetch(new Request('https://kw.example.invalid/'), {});
     expect([
       res.status,
       await res.text(),

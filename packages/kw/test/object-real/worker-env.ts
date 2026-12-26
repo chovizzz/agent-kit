@@ -158,7 +158,7 @@ export function s3GuardWk(
   send: (r: PurgeHttpRequest) => Promise<HttpResponse>,
   origin: string,
 ): (r: PurgeHttpRequest) => Promise<HttpResponse> {
-  const allowed = [WK.bucket, WK.authBucket];
+  const allowed: readonly string[] = [WK.bucket, WK.authBucket];
   return (req) => {
     const b = bucketOfPath(req.path);
     // MUTATION-ANCHOR: M-OREAL-WK-S3-GUARD
