@@ -52,14 +52,18 @@ const envOn = (over: Record<string, string | undefined> = {}) => ({
   ...over,
 });
 
+/** 断言 `f` 抛配置错误(没抛是断言失败),交回该错误供核对错误名与变量名清单。 */
 function caught(f: () => unknown): ObjectRealConfigError {
-  try {
-    f();
-  } catch (e) {
-    if (e instanceof ObjectRealConfigError) return e;
-    throw e;
-  }
-  throw new Error('did not throw');
+  let thrown: unknown;
+  expect(() => {
+    try {
+      f();
+    } catch (e) {
+      thrown = e;
+      throw e;
+    }
+  }).toThrow(ObjectRealConfigError);
+  return thrown as ObjectRealConfigError;
 }
 
 const req = (
@@ -151,6 +155,7 @@ describe('object-real Worker 用例的边界(6b3-5)', () => {
       req('PUT', `${BASE}/workers/scripts/${WK.worker}`),
       req('DELETE', `${BASE}/workers/scripts/${WK.worker}`),
       req('POST', `${BASE}/workers/scripts/${WK.worker}/subdomain`),
+      req('GET', `${BASE}/workers/scripts/${WK.worker}/subdomain`),
       req('GET', `${BASE}/workers/subdomain`),
     ];
     for (const r of allowed) expect(apiAllowed(ACCOUNT, r), `${r.method} ${r.path}`).toBe(true);
@@ -173,6 +178,8 @@ describe('object-real Worker 用例的边界(6b3-5)', () => {
       req('GET', `${BASE}/workers/subdomain`, { origin: R2 }),
       req('GET', `${BASE}/workers/subdomain`, { host: 'evil.example.invalid' }),
       req('PUT', `${BASE}/workers/subdomain`),
+      req('GET', `${BASE}/workers/scripts/kw-prod-query/subdomain`),
+      req('POST', `${BASE}/workers/scripts/kw-prod-query/subdomain`),
     ];
     for (const r of denied) expect(apiAllowed(ACCOUNT, r), `${r.method} ${r.path}`).toBe(false);
 

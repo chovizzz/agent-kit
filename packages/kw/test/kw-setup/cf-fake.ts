@@ -1,7 +1,7 @@
 /**
  * `kw setup cloudflare` 离线用例的假件(KW6 6b3-4):
  *  - `CfFake`:HTTP 层假 cloudflare。对象存储接口与令牌核验复用 `test/object/s3-http-fake.ts`(签名逐个重算);
- *    另实现 setup 用到的平台管理接口(读桶、建桶、桶的公开域名、Worker 设置与上传)。起始时两个桶都不存在。
+ *    另实现 setup 用到的平台管理接口(读桶、建桶、桶的公开域名、Worker 设置与上传、workers.dev 路由)。起始时两个桶都不存在。
  *  - `FakeSecurity`:假的 `security` 子进程(`ProcessRunner`),记录每次调用的 argv 与标准输入,用来断言值不进 argv。
  * 只用合成值;主机是账号推出的固定形状与平台 API 主机,不出进程。
  */
@@ -40,6 +40,10 @@ export class CfFake {
   apiFaults: ApiFault[] = [];
   /** 建桶一律拒(403):模拟令牌缺建桶权限。 */
   denyCreate = false;
+  /** 已打开 workers.dev 路由的 Worker。 */
+  readonly routes = new Set<string>();
+  /** 打开路由的请求应答成功但不生效。 */
+  ignoreRouteEnable = false;
 
   constructor() {
     this.r2.buckets.clear();
@@ -91,6 +95,18 @@ export class CfFake {
       if (m[3] === 'custom')
         return ok({ domains: (this.customDomains.get(name) ?? []).map((d) => ({ domain: d })) });
       return ok({ name });
+    }
+    m = /^\/workers\/scripts\/([a-z0-9-]+)\/subdomain$/.exec(rest);
+    if (m !== null) {
+      const name = m[1] as string;
+      if (!this.workers.has(name)) return reply(404, { success: false });
+      if (req.method === 'GET') return ok({ enabled: this.routes.has(name) });
+      if (req.method === 'POST') {
+        const j = JSON.parse(new TextDecoder().decode(req.body)) as { enabled?: unknown };
+        if (j.enabled !== true) return reply(400, { success: false });
+        if (!this.ignoreRouteEnable) this.routes.add(name);
+        return ok({ enabled: true, previews_enabled: false });
+      }
     }
     m = /^\/workers\/scripts\/([a-z0-9-]+)(\/settings)?$/.exec(rest);
     if (m !== null) {

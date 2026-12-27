@@ -16,7 +16,7 @@ import type { WorkerLogLine } from '../../worker/log.js';
 import { holds } from '../helpers/prop.js';
 import { R2_HOST, S3HttpFake, SYN } from '../object/s3-http-fake.js';
 import { signerOf } from '../object-real/env.js';
-import { TOOLS, send } from './call.js';
+import { TOOLS, request, send, settle } from './call.js';
 import { describeWorkerSuite } from './suite.js';
 import { PROJECT, START_MS, makeBench, tokenOf } from './world.js';
 import type { ReadHook, Side, Stores, WorkerLab } from './world.js';
@@ -127,7 +127,10 @@ describe('Worker 部署入口(createEntry,6b3-5)', () => {
       now: () => START_MS,
       log: (l) => logs.push(l),
     });
-    const s = await send({ fetch: (r) => entry.fetch(r, env) }, { tool: TOOLS[0], bearer: T1 });
+    const res = await entry.fetch(request({ tool: TOOLS[0], bearer: T1 }), env);
+    // 状态先断言:缺配置分支放行时应答体不是 JSON,解析会抛非断言异常
+    expect(res.status).toBe(503);
+    const s = await settle(res);
     expect([s.status, s.text, s.cacheControl, s.vary]).toEqual([
       503,
       FIXED.unavailable.body,
@@ -161,7 +164,9 @@ describe('Worker 部署入口(createEntry,6b3-5)', () => {
       [WORKER_ENV.readId]: undefined,
     };
     const w: Worker = { fetch: (r) => entry.fetch(r, env) };
-    const first = await send(w, { tool: TOOLS[0], bearer: T1 });
+    const raw = await w.fetch(request({ tool: TOOLS[0], bearer: T1 }));
+    expect(raw.status).toBe(503);
+    const first = await settle(raw);
     expect([first.status, first.text]).toEqual([503, FIXED.unavailable.body]);
     expect(calls).toEqual([]);
     env[WORKER_ENV.readId] = READ.id;

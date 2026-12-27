@@ -7,7 +7,7 @@
  *  - WK-REAL-DEPLOY(一次现场,按「判无结论并限次重做」至多重做一次):
  *    1. `kw setup cloudflare` 从零走通(两桶、归属、分配、ready、令牌、Worker 上传、设置读回),再跑一次零 apply,`--check` 零写;
  *    2. 派生的 S3 凭证经生产发布代码写一代合成版本(两桶由 setup 与发布写成);
- *    3. 打开 workers.dev 路由(测试侧),有上限地轮询到 Worker 的固定 401 出现,记观测值;
+ *    3. workers.dev 路由由 setup 打开(测试只读回),setup 一返回就有上限地轮询到 Worker 的固定 401 出现,记观测值;
  *    4. 逐工具冒烟(initialize、tools/list、四个工具),无令牌 / 错令牌 / 非 POST / 带查询串的固定应答;
  *    5. Worker 的两桶只读凭证:读 `owner` 200,写两桶都被平台拒(403 AccessDenied),写后读回不存在;
  *    6. `--revoke` 后有上限地轮询到同令牌 401,记生效时延;普通重跑令牌一步 `token_revoked`(不复活)。
@@ -461,10 +461,39 @@ if (base.kind === 'off' || wk.kind === 'off') {
           const s1 = stepsOf(one.out);
           expect(s1.steps.map((s) => s.id)).toEqual([...CLOUDFLARE_STEP_IDS]);
           for (const s of s1.steps) expect(['applied', 'skipped'], s.id).toContain(s.outcome);
-          for (const id of ['cloudflare.owner', 'cloudflare.token', 'cloudflare.worker'])
+          for (const id of [
+            'cloudflare.owner',
+            'cloudflare.token',
+            'cloudflare.worker',
+            'cloudflare.workers_dev',
+          ])
             expect(s1.steps.find((s) => s.id === id)?.outcome, id).toBe('applied');
           const rid = s1.token_id;
           expect(rid).toMatch(/^tk-[0-9a-f]{20}$/);
+          // 1b. workers.dev 路由由 setup 打开:读回,并在其后立即轮询就绪(时限口径仍从打开后起算)
+          const sub = await api('GET', `${apiBase}/workers/subdomain`);
+          const subName = (sub.json as { result?: { subdomain?: unknown } } | null)?.result
+            ?.subdomain;
+          expect([sub.status, typeof subName]).toEqual([200, 'string']);
+          const origin = workerOrigin(subName as string);
+          const secrets = [...on.secrets, qv, subName as string];
+          const route = await api('GET', `${apiBase}/workers/scripts/${WK.worker}/subdomain`);
+          expect([
+            route.status,
+            (route.json as { result?: { enabled?: unknown } } | null)?.result?.enabled,
+          ]).toEqual([200, true]);
+          const ready = await pollUntil({
+            maxTries: 150,
+            deadlineMs: 180_000,
+            now: Date.now,
+            probe: async () => {
+              const s = await callWorker(origin, { body: rpc(1, 'tools/list') });
+              return s.status === 401 && s.text === FIXED.deny.body;
+            },
+          });
+          log(`WK-ROUTE ms=${String(ready.ms)} tries=${ready.tries} errors=${ready.errors}`);
+          expect(ready.ms, 'Worker route never answered with the fixed 401').not.toBeNull();
+
           const two = await setup(qv);
           expect(two.code).toBe(0);
           expect(stepsOf(two.out).steps.map((s) => s.outcome)).toEqual(
@@ -478,29 +507,6 @@ if (base.kind === 'off' || wk.kind === 'off') {
 
           // 2. 一代合成版本(派生 S3 凭证 + 生产发布代码)
           const release = await publishOne();
-
-          // 3. workers.dev 路由(测试侧打开)与就绪轮询
-          const sub = await api('GET', `${apiBase}/workers/subdomain`);
-          const subName = (sub.json as { result?: { subdomain?: unknown } } | null)?.result
-            ?.subdomain;
-          expect([sub.status, typeof subName]).toEqual([200, 'string']);
-          const origin = workerOrigin(subName as string);
-          const secrets = [...on.secrets, qv, subName as string];
-          const en = await api('POST', `${apiBase}/workers/scripts/${WK.worker}/subdomain`, {
-            enabled: true,
-          });
-          expect(en.status).toBe(200);
-          const ready = await pollUntil({
-            maxTries: 150,
-            deadlineMs: 180_000,
-            now: Date.now,
-            probe: async () => {
-              const s = await callWorker(origin, { body: rpc(1, 'tools/list') });
-              return s.status === 401 && s.text === FIXED.deny.body;
-            },
-          });
-          log(`WK-ROUTE ms=${String(ready.ms)} tries=${ready.tries} errors=${ready.errors}`);
-          expect(ready.ms, 'Worker route never answered with the fixed 401').not.toBeNull();
 
           // 4. 逐工具冒烟与固定应答
           const init = await callWorker(origin, {

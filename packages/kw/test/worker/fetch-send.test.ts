@@ -203,7 +203,9 @@ describe('Worker 发送端(fetch-send,6b3-5)', () => {
           {
             pull(c) {
               pulls++;
-              c.enqueue(new Uint8Array(4));
+              // 有限但远超上限:上限失效时这里得到一个成功应答(断言失败),而不是读到内存耗尽
+              if (pulls > 1000) c.close();
+              else c.enqueue(new Uint8Array(4));
             },
             cancel() {
               cancelled = true;
@@ -226,6 +228,35 @@ describe('Worker 发送端(fetch-send,6b3-5)', () => {
         createFetchSend({ origin: ORIGIN, fetch: exact, maxResponseBytes: 10 })(getReq()),
       ),
     ).toBe('ok:200');
+  });
+
+  // MUTATION-ANCHOR(测试侧): M-WK-SEND-BODY-CAP
+  it('M-WK-SEND-BODY-CAP:分块、未声明长度、总长恰超上限 1 字节 -> 拒并取消读取', async () => {
+    let cancelled = false;
+    let at = 0;
+    const sizes = [4, 4, 3];
+    const justOver: FetchLike = async () =>
+      new Response(
+        new ReadableStream<Uint8Array>(
+          {
+            pull(c) {
+              const n = sizes[at++];
+              if (n === undefined) c.close();
+              else c.enqueue(new Uint8Array(n));
+            },
+            cancel() {
+              cancelled = true;
+            },
+          },
+          { highWaterMark: 0 },
+        ),
+      );
+    expect(
+      await outcome(
+        createFetchSend({ origin: ORIGIN, fetch: justOver, maxResponseBytes: 10 })(getReq()),
+      ),
+    ).toBe('send:body_too_large');
+    expect(cancelled).toBe(true);
   });
 
   it('M-WK-SEND-NOECHO:平台错误文本(含主机与签名头)不转述,只抛固定消息', async () => {

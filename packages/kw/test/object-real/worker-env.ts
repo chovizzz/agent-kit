@@ -129,7 +129,7 @@ export function apiAllowed(
   if (method === 'GET' && path === `${script}/settings`) return true;
   if (method === 'PUT' && path === script) return true;
   if (method === 'DELETE' && path === script) return true;
-  if (method === 'POST' && path === `${script}/subdomain`) return true;
+  if ((method === 'GET' || method === 'POST') && path === `${script}/subdomain`) return true;
   return false;
 }
 
