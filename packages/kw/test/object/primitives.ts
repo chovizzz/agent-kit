@@ -425,7 +425,7 @@ const ASSERTION_CLASSES: ReadonlySet<unknown> = new Set(
   }),
 );
 /**
- * 来源标记:断言库的构造函数把 `message` 定义成自有的可枚举数据属性、`name` 留在类原型上;`new Error(x)` 换原型
+ * 来源标记:断言库的构造函数把 `message` 定义成自有的可枚举属性、`name` 留在类原型上;`new Error(x)` 换原型
  * 得到的对象 `message` 不可枚举。(蓄意逐个伪造属性描述符不在此防护内。)
  */
 const constructedByAssertionClass = (e: object): boolean =>

@@ -1271,7 +1271,11 @@ describe('M-PRIM-SANITIZE-TOTAL:脱敏器读原错误失败时退回固定文本
       Object.assign(new Error(planted), { name: 'AssertionError', showDiff: false, ok: undefined }),
       proto,
     ) as Error;
-    for (const forged of [swapped, dressed]) {
+    // message 可枚举但 name 是自有属性:第二个条件单独拦
+    const named = Object.setPrototypeOf(new Error(planted), proto) as Error;
+    Object.defineProperty(named, 'message', { enumerable: true });
+    Object.defineProperty(named, 'name', { value: 'AssertionError' });
+    for (const forged of [swapped, dressed, named]) {
       const out = sanitizeUnexpected(forged);
       expect(out).not.toBe(forged);
       expect(errorText(out).includes(planted)).toBe(false);

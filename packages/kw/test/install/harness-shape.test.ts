@@ -89,6 +89,13 @@ describe('M-DIST-WALK-SENTINEL:新增文件清单必须核到哨兵', () => {
       (t: string) =>
         t.replace(CHECK, 'true').replace('new_files() {\n', `new_files() {\n  ${CHECK}\n`),
     ],
+    [
+      '列清单行挪到核对之后,原处只剩注释',
+      (t: string) =>
+        t
+          .replace('node /opt/kw-walk/walk-scan.mjs since', 'true')
+          .replace(CHECK, `# walk-scan.mjs since 见下\n  ${CHECK}`),
+    ],
     ['不写哨兵', (t: string) => t.replace('touch /tmp/.kw-walk-sentinel', 'true')],
   ])('负例:%s -> 判红', (_n, f) => {
     const t = f(RUN);

@@ -81,7 +81,8 @@ export function cleanupViolations(text) {
 export function sentinelViolations(text) {
   const body = /^new_files\(\) \{\n([\s\S]*?)^\}/m.exec(text)?.[1];
   if (body === undefined) return ['new_files_missing'];
-  const lines = body.split('\n').map((l) => l.trim());
+  // 按逻辑行看:注释里提到列清单不算
+  const lines = logicalLines(body).map((l) => l.trim());
   const touch = lines.findIndex((l) =>
     /^"\$DOCKER" exec .* touch \/tmp\/\.kw-walk-sentinel /.test(l),
   );

@@ -117,6 +117,12 @@ describe('依赖闸:删除端口只在清除路径上(6r2)', () => {
     expect(inspect).toMatch(/cloudflarePurgePortOf\(host, cfg, cloudflareInspectSendsOf\(host\)\)/);
     expect(inspect).not.toMatch(/\bcloudflareSendsOf\b/);
     expect(code.slice(purgeAt, at)).toMatch(/cloudflareSendsOf\(host\)/);
+    // 只读发送端自身:两路都包 getOnly,底层不构造清除发送端
+    const from = code.indexOf('export function cloudflareInspectSendsOf');
+    const sends = code.slice(from, code.indexOf('function cloudflareWantOf'));
+    expect(from).toBeGreaterThan(-1);
+    expect(sends.match(/\bgetOnly\(/g)).toHaveLength(2);
+    expect(sends).not.toMatch(/\bcreateHttpsPurgeSend\b/);
   });
 
   it("帧协议的 'purge_delete' 只在协议表、远端助手与 ssh 清除端口", () => {
