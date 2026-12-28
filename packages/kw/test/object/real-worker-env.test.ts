@@ -24,6 +24,7 @@ import {
   pollSettling,
   pollUntil,
   readWorkerRealEnv,
+  recoveredOk,
   s3GuardWk,
   sceneLine,
   setupArgs,
@@ -398,6 +399,25 @@ describe('object-real Worker 用例的轮询、参数与闸(6b3-5 返修)', () =
 
   it('收敛轮询:未收敛但没有传输错,判失败', async () => {
     expect(await judged(() => 200, boom)).toEqual(['fail', 1, 0]);
+  });
+
+  // MUTATION-ANCHOR(测试侧): M-OREAL-WK-CLEANUP-NOT-FAULT
+  it.each([
+    ['清理成功', false, ['fail', 1]],
+    ['清理抛错', true, ['inconclusive', 2]],
+  ])('清理期间的瞬态错(%s):恢复了不计故障,没恢复照记', async (_n, broken, want) => {
+    let faults = 0;
+    const r = await judgeAttempts({
+      faults: () => faults,
+      attempt: async () => {
+        await recoveredOk({ get: () => faults, set: (v) => (faults = v) }, async () => {
+          faults++;
+          if (broken) throw new Error('cleanup');
+        });
+        boom();
+      },
+    });
+    expect([r.verdict, r.attempts]).toEqual(want);
   });
 
   // MUTATION-ANCHOR(测试侧): M-OREAL-WK-REVOKE-ARGS

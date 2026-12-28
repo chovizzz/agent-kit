@@ -311,6 +311,20 @@ export function countWrites<R extends { method: string }>(
   };
 }
 
+/**
+ * 跑一步自带有限次重试与复核的动作(现场清理):成功返回说明期间的瞬态错已经恢复,不得让之后的断言失败被当成
+ * 「无结论」重做,故障计数退回原值;抛错时照记。
+ */
+export async function recoveredOk(
+  counter: { get(): number; set(n: number): void },
+  step: () => Promise<void>,
+): Promise<void> {
+  const before = counter.get();
+  await step();
+  // MUTATION-ANCHOR: M-OREAL-WK-CLEANUP-NOT-FAULT
+  counter.set(before);
+}
+
 /** 现场清理的上限:每项至多 `tries` 次;删除阶段总时间超过 `budgetMs` 后不再删,复核仍各查一次。 */
 export const CLEANUP_LIMITS = Object.freeze({
   tries: 3,

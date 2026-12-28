@@ -66,6 +66,7 @@ import {
   mkBucketName,
   pollSettling,
   readWorkerRealEnv,
+  recoveredOk,
   s3GuardWk,
   sceneLine,
   setupArgs,
@@ -407,6 +408,13 @@ if (base.kind === 'off' || wk.kind === 'off') {
     };
   };
 
+  /** 输出零命中。放在判定与重做之外:命中不会被记成「无结论」;输出与敏感值跨尝试累积,中途失败也扫。 */
+  const assertNoEcho = (): void => {
+    for (const text of outputs)
+      for (const v of [...on.secrets, ...minted])
+        expect(text.includes(v), 'secret echoed').toBe(false);
+  };
+
   beforeAll(async () => {
     await cleanScene();
   }, 600_000);
@@ -419,36 +427,40 @@ if (base.kind === 'off' || wk.kind === 'off') {
 
   describe('object-real Worker(6b3-5)', () => {
     it('WK-REAL-API 建桶 / 查桶 / 公开性接口在真平台上的应答形状', async () => {
-      const r = await judgeAttempts({
-        faults: () => faults,
-        attempt: async () => {
-          const name = mkBucketName(randomBytes(4).toString('hex'));
-          const a = createCfAdminApi({ account, adminValue: on.admin, send: adminSend });
-          try {
+      try {
+        const r = await judgeAttempts({
+          faults: () => faults,
+          attempt: async () => {
+            const name = mkBucketName(randomBytes(4).toString('hex'));
+            const a = createCfAdminApi({ account, adminValue: on.admin, send: adminSend });
+            try {
+              expect(await a.bucketExists(name)).toBe(false);
+              await a.createBucket(name);
+              expect(await a.bucketExists(name)).toBe(true);
+              // 已存在(本账号):409 也算完成
+              await a.createBucket(name);
+              expect(await a.bucketPublic(name)).toBe(false);
+            } finally {
+              const s = await apiDel(`${apiBase}/r2/buckets/${name}`);
+              log(`WK-API mk_bucket_delete status=${s}`);
+            }
             expect(await a.bucketExists(name)).toBe(false);
-            await a.createBucket(name);
-            expect(await a.bucketExists(name)).toBe(true);
-            // 已存在(本账号):409 也算完成
-            await a.createBucket(name);
-            expect(await a.bucketPublic(name)).toBe(false);
-          } finally {
-            const s = await apiDel(`${apiBase}/r2/buckets/${name}`);
-            log(`WK-API mk_bucket_delete status=${s}`);
-          }
-          expect(await a.bucketExists(name)).toBe(false);
-        },
-      });
-      concludeCase('WK-REAL-API', r, log);
+          },
+        });
+        concludeCase('WK-REAL-API', r, log);
+      } finally {
+        assertNoEcho();
+      }
     }, 600_000);
 
     it('WK-REAL-DEPLOY setup 从零与重跑、逐工具冒烟、只读凭证拒写、撤销生效时延', async () => {
-      const r = await judgeAttempts({
-        faults: () => faults,
-        attempt: async (n) => {
-          await cleanScene();
-          const qv = randomBytes(32).toString('hex');
-          minted.add(qv);
-          try {
+      try {
+        const r = await judgeAttempts({
+          faults: () => faults,
+          attempt: async (n) => {
+            await recoveredOk({ get: () => faults, set: (v) => (faults = v) }, cleanScene);
+            const qv = randomBytes(32).toString('hex');
+            minted.add(qv);
             // 1. setup 从零、重跑零 apply、--check 零写
             const one = await setup(qv);
             expect(one.err === '', `first setup stderr len=${one.err.length}`).toBe(true);
@@ -612,15 +624,12 @@ if (base.kind === 'off' || wk.kind === 'off') {
             expect(again.code).toBe(3);
             expect(again.err.includes('"step":"cloudflare.token"'), 'failed step').toBe(true);
             expect(again.err.includes('"reason":"token_revoked"'), 'failure reason').toBe(true);
-          } finally {
-            // 输出零命中:中途失败也扫;输出与敏感值跨尝试累积,重做盖不掉前一次的命中
-            for (const text of outputs)
-              for (const v of [...on.secrets, ...minted])
-                expect(text.includes(v), 'secret echoed').toBe(false);
-          }
-        },
-      });
-      concludeCase('WK-REAL-DEPLOY', r, log);
+          },
+        });
+        concludeCase('WK-REAL-DEPLOY', r, log);
+      } finally {
+        assertNoEcho();
+      }
     }, 1_500_000);
   });
 }
