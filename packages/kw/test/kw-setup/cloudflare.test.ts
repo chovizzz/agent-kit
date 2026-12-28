@@ -15,6 +15,7 @@ import {
   cloudflareOwnerRecord,
 } from '../../src/setup/cloudflare.js';
 import type { WorkerBundle } from '../../src/setup/cloudflare.js';
+import { WorkerBundleError } from '../../src/setup/worker-bundle.js';
 import { macKeychain } from '../../src/setup/secret-store.js';
 import { queryTokenDigest as queryDigest } from '../../src/setup/tokens.js';
 import { utf8 } from '../../src/util/hash.js';
@@ -113,6 +114,8 @@ function world(o: WorldOpts = {}) {
   /** 发送端的外包一层:测试可换成带注入的版本。 */
   let send: (req: PurgeHttpRequest | AdminHttpRequest) => Promise<HttpResponse> = fake.send;
   let bundle: WorkerBundle | null = o.bundle === null ? null : BUNDLE;
+  /** 打包产物的读取口(缺省交回当前 `bundle`;用例可换成会抛的)。 */
+  let bundleRead: () => Promise<WorkerBundle | null> = async () => bundle;
   const e = cliEnv({
     host: {
       env,
@@ -122,7 +125,7 @@ function world(o: WorldOpts = {}) {
         storeSend: (req) => send(req),
         keychain: o.keychain === 'none' ? null : macKeychain({ runner: sec, homeDir: HOME }),
         random32: () => new Uint8Array(32).fill(++rnd),
-        workerBundle: bundle,
+        workerBundle: () => bundleRead(),
       }),
     },
   });
@@ -135,6 +138,7 @@ function world(o: WorldOpts = {}) {
     env,
     setSend: (s: typeof send) => (send = s),
     setBundle: (b: WorkerBundle) => (bundle = b),
+    setBundleRead: (f: () => Promise<WorkerBundle | null>) => (bundleRead = f),
     advance: (ms: number) => (nowMs += ms),
     run: (...extra: string[]) =>
       e.run([
@@ -158,7 +162,7 @@ const outcomes = (out: string): string[] => parsed(out).steps.map((s) => s.outco
 const dec = (b: Uint8Array | undefined): string | undefined =>
   b === undefined ? undefined : new TextDecoder().decode(b);
 
-/** 远端与本机的全部状态(对象字节、Worker 部署、钥匙串)。 */
+/** 远端与本机的全部状态(对象字节、Worker 部署与路由、钥匙串)。 */
 function snapshot(w: ReturnType<typeof world>): string {
   const buckets = [...w.fake.r2.buckets.keys()]
     .sort()
@@ -166,6 +170,7 @@ function snapshot(w: ReturnType<typeof world>): string {
   return JSON.stringify({
     buckets,
     workers: [...w.fake.workers.entries()],
+    routes: [...w.fake.routes],
     keychain: [...w.sec.items.entries()],
   });
 }
@@ -211,7 +216,9 @@ describe('kw setup cloudflare(§20.11 / §20.21)', () => {
       'applied',
       'applied',
       'skipped',
+      'applied',
     ]);
+    expect([...w.fake.routes]).toEqual([WORKER]);
     // I9 次序与只碰两桶
     expect(r2Puts(w)).toEqual([
       `${BUCKET}/owner`,
@@ -465,6 +472,50 @@ describe('kw setup cloudflare(§20.11 / §20.21)', () => {
     expect(snapshot(w)).toBe(before);
   });
 
+  // MUTATION-ANCHOR(测试侧): M-SETUP-CF-WORKERS-DEV
+  it('workers.dev 路由被关掉:--check 零写报 missing;重跑只打开路由', async () => {
+    const w = world();
+    expect((await w.run()).code).toBe(0);
+    w.fake.routes.clear();
+    const before = snapshot(w);
+    const writes = w.fake.writes();
+    const chk = await w.run('--check');
+    expect(chk.code).toBe(3);
+    expect(chk.err).toContain('"step":"cloudflare.workers_dev"');
+    expect(outcomes(chk.out)).toEqual([...Array(STEP_COUNT - 1).fill('skipped'), 'missing']);
+    expect(w.fake.writes() - writes).toBe(0);
+    expect(snapshot(w)).toBe(before);
+    const r = await w.run();
+    expect(r.code).toBe(0);
+    expect(outcomes(r.out)).toEqual([...Array(STEP_COUNT - 1).fill('skipped'), 'applied']);
+    expect([...w.fake.routes]).toEqual([WORKER]);
+    expect(w.fake.writes() - writes).toBe(1);
+  });
+
+  it('打开路由应答成功但读回仍未开:recheck_not_done', async () => {
+    const w = world();
+    w.fake.ignoreRouteEnable = true;
+    const r = await w.run();
+    expect(r.code).toBe(3);
+    expect(r.err).toContain('"step":"cloudflare.workers_dev"');
+    expect(r.err).toContain('"reason":"recheck_not_done"');
+    expect(outcomes(r.out).at(-1)).toBe('failed');
+    expect(w.fake.routes.size).toBe(0);
+  });
+
+  it('平台请求日志开着:路由保持关闭', async () => {
+    const w = world();
+    expect((await w.run()).code).toBe(0);
+    w.fake.routes.clear();
+    const dep = w.fake.workers.get(WORKER);
+    expect(dep).toBeDefined();
+    w.fake.workers.set(WORKER, { ...(dep as NonNullable<typeof dep>), logpush: true });
+    const r = await w.run();
+    expect(r.code).toBe(3);
+    expect(r.err).toContain('"reason":"worker_logs_on"');
+    expect(w.fake.routes.size).toBe(0);
+  });
+
   // MUTATION-ANCHOR(测试侧): M-SETUP-CF-PUBLIC-BOTH
   it('版本桶缺、授权桶在且公开:首轮即 bucket_public,零写(不先建版本桶)', async () => {
     const w = world();
@@ -492,7 +543,12 @@ describe('kw setup cloudflare(§20.11 / §20.21)', () => {
     w.fake.workers.set(WORKER, { ...dep, bindings: [...dep.bindings, extra] });
     const r = await w.run();
     expect(r.code).toBe(0);
-    expect(outcomes(r.out)).toEqual([...Array(10).fill('skipped'), 'applied', 'skipped']);
+    expect(outcomes(r.out)).toEqual([
+      ...Array(10).fill('skipped'),
+      'applied',
+      'skipped',
+      'skipped',
+    ]);
     expect(
       w.fake.workers
         .get(WORKER)
@@ -593,6 +649,43 @@ describe('kw setup cloudflare(§20.11 / §20.21)', () => {
     expect(w.fake.api.filter((a) => a.method === 'PUT')).toEqual([]);
   });
 
+  it('6b3-5 多模块产物:模块名带目录原样上传,入口是 worker/index.js;重跑零 apply', async () => {
+    const w = world();
+    w.setBundle({
+      ...BUNDLE,
+      main: 'worker/index.js',
+      modules: [
+        { name: 'src/util/x.js', bytes: utf8('export const x = 1;\n') },
+        {
+          name: 'worker/index.js',
+          bytes: utf8("import { x } from '../src/util/x.js';\nexport default { x };\n"),
+        },
+      ],
+    });
+    expect((await w.run()).code).toBe(0);
+    const dep = w.fake.workers.get(WORKER);
+    expect([dep?.main, dep?.modules]).toEqual([
+      'worker/index.js',
+      ['src/util/x.js', 'worker/index.js'],
+    ]);
+    const r = await w.run();
+    expect(r.code).toBe(0);
+    expect(outcomes(r.out)).toEqual(Array(STEP_COUNT).fill('skipped'));
+  });
+
+  // MUTATION-ANCHOR(测试侧): M-SETUP-CF-BUNDLE-INVALID
+  it('6b3-5 打包产物不合(读取口抛 WorkerBundleError):worker 一步 worker_bundle_invalid,零上传', async () => {
+    const w = world();
+    w.setBundleRead(async () => {
+      throw new WorkerBundleError('incomplete');
+    });
+    const r = await w.run();
+    expect(r.code).toBe(3);
+    expect(r.err).toContain('"step":"cloudflare.worker"');
+    expect(r.err).toContain('"reason":"worker_bundle_invalid"');
+    expect(w.fake.workers.size).toBe(0);
+  });
+
   it('打包产物变了:Worker 重新上传(同项目),其余跳过', async () => {
     const w = world();
     expect((await w.run()).code).toBe(0);
@@ -602,7 +695,12 @@ describe('kw setup cloudflare(§20.11 / §20.21)', () => {
     });
     const r = await w.run();
     expect(r.code).toBe(0);
-    expect(outcomes(r.out)).toEqual([...Array(10).fill('skipped'), 'applied', 'skipped']);
+    expect(outcomes(r.out)).toEqual([
+      ...Array(10).fill('skipped'),
+      'applied',
+      'skipped',
+      'skipped',
+    ]);
   });
 
   it.each([['工具缺失', (s: FakeSecurity) => (s.missing = true), 'keychain_tool_missing']])(
@@ -687,7 +785,7 @@ describe('kw setup cloudflare(§20.11 / §20.21)', () => {
   });
 
   /**
-   * 写请求依次是:建两桶(管理接口)、四条记录(条件写)、`tokens`(条件写,重读重试)、上传 Worker(管理接口)。
+   * 写请求依次是:建两桶(管理接口)、四条记录(条件写)、`tokens`(条件写,重读重试)、上传 Worker、打开 workers.dev 路由(后两个走管理接口)。
    * 中断那次的退出码:管理接口写 -> 3;记录写发出前断 -> 重读见缺 -> 3,生效后丢应答 -> 重读见已在 -> 0;
    * `tokens` 写两种都由重读重试收敛 -> 0。
    */
@@ -699,6 +797,7 @@ describe('kw setup cloudflare(§20.11 / §20.21)', () => {
     { before: 3, after: 0 },
     { before: 3, after: 0 },
     { before: 0, after: 0 },
+    { before: 3, after: 3 },
     { before: 3, after: 3 },
   ] as const;
 

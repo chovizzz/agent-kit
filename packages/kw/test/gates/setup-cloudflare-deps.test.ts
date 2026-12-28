@@ -2,7 +2,7 @@
  * 依赖闸(KW6 6b3-4,CONTRACT §20.21 第 2 条):
  *  - 管理接口发送端 `createHttpsAdminSend` 只在发送端模块与 `cli/setup.ts`;`'POST'` 只在发送端方法集与管理接口端口。
  *  - 测试缝 `CliHost.cloudflareSetup` 只由 `cli/setup.ts` 读,生产组合根 `cli/bin.ts` 不设。
- *  - `setup/` 下的 cloudflare 四个文件不引任何内置模块(网络、子进程、文件系统都经端口),不引清除与删除端口。
+ *  - `setup/` 下的 cloudflare 五个文件不引任何内置模块(网络、子进程、文件系统都经端口),不引清除与删除端口。
  */
 import { describe, expect, it } from 'vitest';
 import { importsOf, srcFiles } from '../helpers/deps.js';
@@ -17,6 +17,8 @@ const CF_SETUP = [
   'setup/cloudflare.ts',
   'setup/secret-store.ts',
   'setup/tokens.ts',
+  // 6b3-5:Worker 打包产物收集器(读文件经注入的读取口)
+  'setup/worker-bundle.ts',
 ];
 
 /** 代码(去注释)里命中 `re` 而不在 `allowed` 里的文件。 */
@@ -29,7 +31,7 @@ function mentionViolations(
 }
 
 describe('依赖闸:setup cloudflare(§20.21)', () => {
-  it('扫描不是空转:四个文件都在', () => {
+  it('扫描不是空转:五个文件都在', () => {
     expect(CF_SETUP.filter((r) => !SRC.some((f) => f.rel === r))).toEqual([]);
   });
 

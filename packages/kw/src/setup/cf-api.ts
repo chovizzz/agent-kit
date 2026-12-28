@@ -1,6 +1,6 @@
 /**
- * cloudflare 平台管理接口的窄端口(CONTRACT §20.11 `setup cloudflare`;KW6 6b3-4)。只有 `setup` 用到的五件事:
- * 桶在不在、建桶、桶是否公开、读 Worker 设置、上传 Worker。本文件不引网络模块,请求经注入的发送端发出。
+ * cloudflare 平台管理接口的窄端口(CONTRACT §20.11 `setup cloudflare`;KW6 6b3-4)。只有 `setup` 用到的七件事:
+ * 桶在不在、建桶、桶是否公开、读 Worker 设置、上传 Worker、读与打开 Worker 的 workers.dev 路由。本文件不引网络模块,请求经注入的发送端发出。
  *
  * 不变量(失败时的行为):
  *  - 只发往固定的平台 API 主机;路径只由已核形状的账号(32 位十六进制)、桶名、Worker 名拼出,构造即核,形状不合
@@ -62,6 +62,10 @@ export interface CfAdminApi {
   /** Worker 不存在 -> null。 */
   workerSettings(name: string): Promise<WorkerSettings | null>;
   uploadWorker(name: string, upload: WorkerUpload): Promise<void>;
+  /** 本 Worker 的 workers.dev 路由是否已开;Worker 不存在 -> false。 */
+  workerRoute(name: string): Promise<boolean>;
+  /** 打开本 Worker 的 workers.dev 路由(预览地址一并要求关着)。 */
+  enableWorkerRoute(name: string): Promise<void>;
 }
 
 const io = (reason: string): KwError => new KwError('E_BACKEND_IO', { reason });
@@ -151,7 +155,12 @@ function multipart(parts: ReadonlyArray<{ head: string; body: Uint8Array }>): {
   return { type: `multipart/form-data; boundary=${boundary}`, body };
 }
 
-const MODULE_NAME = /^[a-z0-9][a-z0-9_.-]{0,127}\.js$/;
+/**
+ * 模块名:相对产物根的路径(6b3-5 起 Worker 是多模块上传,平台按模块名解析相对导入)。目录段不含点,末段以 `.js`
+ * 结尾;没有空段与 `.` / `..` 段。
+ */
+// MUTATION-ANCHOR: M-SETUP-CF-MODULE-NAME
+const MODULE_NAME = /^(?:[a-z0-9][a-z0-9_-]*\/){0,8}[a-z0-9][a-z0-9_.-]{0,127}\.js$/;
 const BINDING_NAME = /^[A-Z][A-Z0-9_]{0,63}$/;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const FLAG = /^[a-z0-9_]{1,64}$/;
@@ -288,6 +297,21 @@ export function createCfAdminApi(o: {
         })),
       ]);
       const r = await call('PUT', workerPath(name), body, type);
+      if (r === null) throw io('http');
+      resultOf(r);
+    },
+
+    async workerRoute(name) {
+      const r = await call('GET', `${workerPath(name)}/subdomain`);
+      if (r === null) return false;
+      const s = resultOf(r);
+      if (!isObj(s) || typeof s['enabled'] !== 'boolean') throw io('api_shape');
+      return s['enabled'];
+    },
+
+    async enableWorkerRoute(name) {
+      const body = utf8(JSON.stringify({ enabled: true, previews_enabled: false }));
+      const r = await call('POST', `${workerPath(name)}/subdomain`, body, 'application/json');
       if (r === null) throw io('http');
       resultOf(r);
     },

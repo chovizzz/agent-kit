@@ -1,12 +1,12 @@
 /**
- * `kw setup cloudflare`(CONTRACT §20.11 / §20.6 / I9 / §20.15;KW6 6b3-4):十二步,步骤号与 `docs/SETUP-cloudflare.md`
+ * `kw setup cloudflare`(CONTRACT §20.11 / §20.6 / I9 / §20.15;KW6 6b3-4;第十三步随 6b3-5):十三步,步骤号与 `docs/SETUP-cloudflare.md`
  * 一一对应(M-SETUP-DOC-SYNC)。
  *
  *  - 只读 `kw.yaml`(不写);账号、管理凭证、查询令牌的值只从注入的环境与钥匙串取,不进 argv、输出、错误与文件。
  *  - 平台管理接口经 `setup/cf-api.ts` 的窄端口;两桶的记录经 `object/s3.ts` 的条件写原语(由管理凭证派生的 S3 凭证
  *    签名,`object/cf-credentials.ts`)。只碰配置的版本桶与 `<桶>-auth` 两个桶。
  *  - I9 固定次序:两桶 → 公开性 → 版本桶 `owner`(以「不存在」条件认领)→ 授权桶 `owner` → 分配记录 → `ready`;
- *    其后查询令牌与 Worker。每步可在崩溃后续做;写后由框架重读判定(条件写结果不确定时以重读为准)。
+ *    其后查询令牌与 Worker;核过请求日志关着之后才打开 Worker 的 workers.dev 路由。每步可在崩溃后续做;写后由框架重读判定(条件写结果不确定时以重读为准)。
  *  - 冲突(零写):同名资源属别的项目或类别、桶公开、命名空间已撤销(§20.13 第 8 条)、Worker 同名而属别的项目、
  *    平台请求日志被打开、令牌摘要已撤销或已过期。
  *  - 查询令牌的来源:配置里有 `serve.remote` 段就只用它指名的环境变量(须为 64 位小写十六进制);没有则用本机钥匙串里由本命令
@@ -32,12 +32,15 @@ import type { FsPort } from '../ports/fs.js';
 import { checkOwner } from '../remote/resolve.js';
 import { ALLOC_INITIAL, READY_RECORD } from '../remote/server.js';
 import { canonicalJson, sha256Hex, utf8 } from '../util/hash.js';
+import { WORKER_BINDING_NAMES } from '../util/worker-bindings.js';
 import { BUCKET_NAME, WORKER_NAME, createCfAdminApi } from './cf-api.js';
 import type { CfAdminApi, WorkerBinding, WorkerSettings } from './cf-api.js';
 import { assertTrusted } from './gateway.js';
 import { KEYCHAIN_VALUE, KeychainError } from './secret-store.js';
 import type { Keychain, KeychainItem } from './secret-store.js';
 import { StepError } from './steps.js';
+import { WorkerBundleError } from './worker-bundle.js';
+import type { WorkerBundle } from './worker-bundle.js';
 import type { CheckResult, SetupStep } from './steps.js';
 import {
   TOKEN_TTL_MS,
@@ -65,6 +68,7 @@ export const CLOUDFLARE_STEP_IDS = [
   'cloudflare.token',
   'cloudflare.worker',
   'cloudflare.worker_logs',
+  'cloudflare.workers_dev',
 ] as const;
 
 /** `--rotate` / `--revoke` 只跑这三步(其余资源不动)。 */
@@ -86,24 +90,10 @@ const READ_VALUE = /^[0-9a-f]{64}$/;
 export const KEYCHAIN_SERVICE = 'kw-query-token';
 const CAS_TRIES = 5;
 
-/** Worker 的绑定名(§20.15 第 7 条)加本块的部署摘要。 */
-export const WORKER_BINDINGS = Object.freeze({
-  project: 'KW_PROJECT',
-  corpusClass: 'KW_CORPUS_CLASS',
-  endpoint: 'KW_OBJECT_ENDPOINT',
-  bucket: 'KW_BUCKET',
-  readId: 'KW_READ_ID',
-  readValue: 'KW_READ_VALUE',
-  deploy: 'KW_DEPLOY_SHA256',
-});
+/** Worker 的绑定名(§20.15 第 7 条)加本块的部署摘要;与 `worker/index.ts` 读的同一来源。 */
+export const WORKER_BINDINGS = WORKER_BINDING_NAMES;
 
-/** Worker 的打包产物(6b3-5 交付;未交付时为 null,`cloudflare.worker` 一步报 `worker_bundle_missing`)。 */
-export type WorkerBundle = {
-  readonly main: string;
-  readonly modules: ReadonlyArray<{ readonly name: string; readonly bytes: Uint8Array }>;
-  readonly compatibilityDate: string;
-  readonly compatibilityFlags: readonly string[];
-};
+export type { WorkerBundle };
 
 /** 组合根注入的端口(生产见 `cli/setup.ts`;测试注入假件)。 */
 export type CloudflareSetupPorts = {
@@ -114,7 +104,11 @@ export type CloudflareSetupPorts = {
   readonly keychain: Keychain | null;
   /** 32 字节随机值(查询令牌)。 */
   readonly random32: () => Uint8Array;
-  readonly workerBundle: WorkerBundle | null;
+  /**
+   * Worker 的打包产物(6b3-5):生产从构建产物读(`setup/worker-bundle.ts`);未构建 -> null(`worker_bundle_missing`);
+   * 产物不完整或不合 -> 抛 `WorkerBundleError`(`worker_bundle_invalid`)。一次运行至多读一次。
+   */
+  readonly workerBundle: () => Promise<WorkerBundle | null>;
 };
 
 export type CloudflareMode =
@@ -306,6 +300,8 @@ function stepReason(e: unknown): StepError {
   if (e instanceof StepError) return e;
   if (e instanceof KeychainError) return new StepError(e.reason);
   if (e instanceof TokensShapeError) return new StepError('tokens_shape');
+  // MUTATION-ANCHOR: M-SETUP-CF-BUNDLE-INVALID
+  if (e instanceof WorkerBundleError) return new StepError('worker_bundle_invalid');
   if (e instanceof KwError) {
     if (e.code === 'E_BACKEND_IO') {
       const r = e.detail['reason'];
@@ -404,6 +400,9 @@ export function cloudflareSteps(d: CloudflareSetupDeps): CloudflareSteps {
 
   const cfg = async (): Promise<Loaded> => (loaded ??= await load(d));
   const portsOf = (): CloudflareSetupPorts => (ports ??= d.ports());
+  let bundleRead: Promise<WorkerBundle | null> | null = null;
+  /** 打包产物:一次运行只读一次(检查与上传用同一份字节,部署摘要因此一致)。 */
+  const bundleOf = (): Promise<WorkerBundle | null> => (bundleRead ??= portsOf().workerBundle());
   const pair = async (): Promise<S3Pair> => {
     const l = await cfg();
     derive ??= adminS3Pair({
@@ -683,8 +682,9 @@ export function cloudflareSteps(d: CloudflareSetupDeps): CloudflareSteps {
       // 同名 Worker 属别的项目、别的桶或别的类别:不覆盖
       // MUTATION-ANCHOR: M-SETUP-CF-WORKER-FOREIGN
       if (s !== null && !ownWorker(s, l)) return { state: 'conflict', reason: 'worker_foreign' };
-      const b = portsOf().workerBundle;
-      if (s === null || b === null) return { state: 'missing' };
+      if (s === null) return { state: 'missing' };
+      const b = await bundleOf();
+      if (b === null) return { state: 'missing' };
       const secretNames = [WORKER_BINDINGS.readId, WORKER_BINDINGS.readValue];
       // 绑定集合须恰好是本命令上传的那一组:带外追加的绑定(写权限、别的桶)靠重新部署收回
       // MUTATION-ANCHOR: M-SETUP-CF-WORKER-EXACT-BINDINGS
@@ -705,7 +705,7 @@ export function cloudflareSteps(d: CloudflareSetupDeps): CloudflareSteps {
 
   const workerApply = apply(async () => {
     const l = await cfg();
-    const b = portsOf().workerBundle;
+    const b = await bundleOf();
     if (b === null) throw new StepError('worker_bundle_missing');
     const names = d.readPairEnv;
     if (names === undefined) throw new StepError('read_credential_missing');
@@ -931,6 +931,24 @@ export function cloudflareSteps(d: CloudflareSetupDeps): CloudflareSteps {
       apply: async () => {
         throw new StepError('worker_missing');
       },
+    },
+    {
+      // 排在请求日志核对之后:日志开着是首轮冲突,路由不会被打开
+      id: 'cloudflare.workers_dev',
+      anchor: `${DOC}cloudflare-workers-dev`,
+      manual: manual([
+        'the account needs a workers.dev subdomain, and the management token needs Workers Scripts: Edit',
+        'turn on the workers.dev route for this Worker in the dashboard, then rerun',
+      ]),
+      // MUTATION-ANCHOR: M-SETUP-CF-WORKERS-DEV
+      check: () =>
+        guarded(async () => {
+          const l = await cfg();
+          const a = await adminApi();
+          if ((await a.workerSettings(l.worker)) === null) return { state: 'missing' };
+          return (await a.workerRoute(l.worker)) ? { state: 'done' } : { state: 'missing' };
+        }),
+      apply: apply(async () => (await adminApi()).enableWorkerRoute((await cfg()).worker)),
     },
   ];
 

@@ -2,6 +2,7 @@ node_modules/
 .state/
 out/tmp/
 dist/
+dist-worker/
 *.log
 .DS_Store
 coverage/

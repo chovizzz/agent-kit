@@ -32,6 +32,7 @@ const code = await runCli(process.argv.slice(2), {
   uid,
   toolRepoRoot,
   fixtureRoot: join(pkgRoot, 'examples', 'synthetic'),
+  workerBundleDir: join(pkgRoot, 'dist-worker'),
   // 惰性取流:只有 `kw mcp` 才会访问 process.stdin
   get mcpIo() {
     return { input: process.stdin, write: (t: string) => void process.stdout.write(t) };

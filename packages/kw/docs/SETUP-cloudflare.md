@@ -47,7 +47,7 @@ storage:
 
 ## 输出与退出码
 
-十二步按顺序执行,已经完成的步骤记为 `skipped`,重复运行是安全的,中断后重跑会从停下的那一步接着做。全部完成退出码 0;任一步失败或冲突退出码 3(`E_SETUP_STEP`),并打印步骤号、手动操作和本文锚点。参数写错退出码 2。遇到冲突时命令零写入。输出里的 `token_id` 是查询令牌的记录标识,不是令牌本身。
+十三步按顺序执行,已经完成的步骤记为 `skipped`,重复运行是安全的,中断后重跑会从停下的那一步接着做。全部完成退出码 0;任一步失败或冲突退出码 3(`E_SETUP_STEP`),并打印步骤号、手动操作和本文锚点。参数写错退出码 2。遇到冲突时命令零写入。输出里的 `token_id` 是查询令牌的记录标识,不是令牌本身。
 
 建桶、部署与令牌登记不传语料内容,合成语料不需要 `storage` 审批。`project.corpus: real` 时登记或增发令牌要求一条未过期的 `storage` 审批,令牌到期时间取 90 天与审批到期的较早者。
 
@@ -183,11 +183,14 @@ storage:
 | reason | 处理 |
 | --- | --- |
 | `worker_foreign` | 同名 Worker 属于别的项目、桶或类别,命令不覆盖它。换一个 `worker_name` |
-| `worker_bundle_missing` | 本版本 kw 还不带 Worker 的打包产物,这一步要等后续版本 |
+| `worker_bundle_missing` | 没有 Worker 的打包产物。npm 安装的 kw 不带它;在 kw 的源码检出里运行 `pnpm --filter @chovizzz/kw run build:worker` 后,用检出里的 kw 重跑 |
+| `worker_bundle_invalid` | 打包产物不完整或被改过。重新运行 `build:worker` 后重跑 |
 | `read_credential_missing`、`read_credential_shape` | 用两个旗标给出只读凭证所在的变量名;值是 32 位与 64 位小写十六进制 |
 | `io_auth` | 管理令牌缺 Workers Scripts 编辑权限 |
 
 换只读凭证时,在控制台删掉该 Worker 后重跑,命令会带新凭证重新部署。
+
+workers.dev 路由在最后一步 `cloudflare.workers_dev` 打开。
 
 <a id="cloudflare-worker-logs"></a>
 
@@ -198,6 +201,18 @@ storage:
 | reason | 处理 |
 | --- | --- |
 | `worker_logs_on` | 有人在控制台打开了日志。为这个 Worker 关掉 Logpush 与 Workers Logs 后重跑 |
+
+<a id="cloudflare-workers-dev"></a>
+
+## cloudflare.workers_dev workers.dev 路由
+
+打开这个 Worker 的 workers.dev 子域路由,打开时一并要求关掉预览地址;路由已经打开的跳过(不回读预览开关)。排在日志核对之后,日志开着时不会打开。打开后任何人都能访问到这个地址,但每个请求仍要查询令牌。自定义路由与自定义域名命令不管。要停用访问,在控制台关掉路由;下一次完整运行会再打开它。
+
+| reason | 处理 |
+| --- | --- |
+| `io_http` | 账号还没有 workers.dev 子域。在控制台的 Workers 页面先注册一个,再重跑 |
+| `io_auth` | 管理令牌缺 Workers Scripts 编辑权限 |
+| `recheck_not_done` | 打开请求成功但读回仍是关着的。稍后重跑,或在控制台手动打开 |
 
 ## 轮换与撤销令牌
 

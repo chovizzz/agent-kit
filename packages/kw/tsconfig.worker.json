@@ -1,0 +1,13 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "rootDir": ".",
+    "outDir": "dist-worker",
+    "sourceMap": false,
+    "declaration": false,
+    "removeComments": true
+  },
+  "files": ["worker/index.ts"],
+  "include": []
+}

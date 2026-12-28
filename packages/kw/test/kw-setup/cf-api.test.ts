@@ -294,6 +294,25 @@ describe('平台管理接口端口', () => {
     ]);
   });
 
+  // MUTATION-ANCHOR(测试侧): M-SETUP-CF-WORKERS-DEV
+  it('workers.dev 路由:GET 读开关,POST 打开且关预览;404 -> 未开;形状不合 -> api_shape', async () => {
+    const path = `${BASE}/workers/scripts/kw-demo-query/subdomain`;
+    const { a, seen } = api(() => ok({ enabled: true, previews_enabled: false }));
+    expect(await outcome(a.workerRoute('kw-demo-query'))).toBe('ok:true');
+    expect(await outcome(a.enableWorkerRoute('kw-demo-query'))).toBe('ok:undefined');
+    expect(seen.map((r) => [r.method, r.path, new TextDecoder().decode(r.body)])).toEqual([
+      ['GET', path, ''],
+      ['POST', path, '{"enabled":true,"previews_enabled":false}'],
+    ]);
+    const off = api(() => ok({ enabled: false }));
+    expect(await outcome(off.a.workerRoute('kw-demo-query'))).toBe('ok:false');
+    const gone = api(() => json(404, { success: false }));
+    expect(await outcome(gone.a.workerRoute('kw-demo-query'))).toBe('ok:false');
+    expect(await outcome(gone.a.enableWorkerRoute('kw-demo-query'))).toBe('E_BACKEND_IO:http');
+    const bad = api(() => ok({ enabled: 'yes' }));
+    expect(await outcome(bad.a.workerRoute('kw-demo-query'))).toBe('E_BACKEND_IO:api_shape');
+  });
+
   it('上传参数不合(入口不在模块里、绑定名重复):零请求', async () => {
     const { a, seen } = api(() => ok({}));
     const base = {
@@ -318,5 +337,50 @@ describe('平台管理接口端口', () => {
       ),
     ).toBe('E_INTERNAL:cf_api_upload');
     expect(seen).toHaveLength(0);
+  });
+
+  // MUTATION-ANCHOR(测试侧): M-SETUP-CF-MODULE-NAME
+  it('6b3-5 多模块上传:带目录的模块名放行;空段、点段、大写、非 .js 零请求', async () => {
+    const { a, seen } = api(() => ok({ id: 'kw-demo-query' }));
+    const up = (names: string[], main = names[0] as string) =>
+      a.uploadWorker('kw-demo-query', {
+        main,
+        modules: names.map((name) => ({ name, bytes: utf8('export {};') })),
+        compatibilityDate: '2025-09-01',
+        compatibilityFlags: ['nodejs_compat'],
+        bindings: [],
+      });
+    expect(await outcome(up(['worker/index.js', 'src/mcp/limits.js']))).toBe('ok:undefined');
+    expect(seen).toHaveLength(1);
+    const body = new TextDecoder().decode((seen[0] as AdminHttpRequest).body);
+    expect(body).toContain('name="src/mcp/limits.js"');
+    for (const bad of [
+      '../x.js',
+      'worker//x.js',
+      './x.js',
+      'worker/../x.js',
+      'Worker/x.js',
+      'worker/x.ts',
+      'a.b/x.js',
+    ])
+      expect(await outcome(up(['worker/index.js', bad])), bad).toBe('E_INTERNAL:cf_api_upload');
+    expect(seen).toHaveLength(1);
+  });
+
+  // MUTATION-ANCHOR(测试侧): M-SETUP-CF-MODULE-NAME
+  it('模块名目录层数:恰 8 层放行,9 层零请求', async () => {
+    const { a, seen } = api(() => ok({ id: 'kw-demo-query' }));
+    const up = (name: string) =>
+      a.uploadWorker('kw-demo-query', {
+        main: name,
+        modules: [{ name, bytes: utf8('export {};') }],
+        compatibilityDate: '2025-09-01',
+        compatibilityFlags: ['nodejs_compat'],
+        bindings: [],
+      });
+    expect(await outcome(up(`${'d/'.repeat(8)}x.js`))).toBe('ok:undefined');
+    expect(seen).toHaveLength(1);
+    expect(await outcome(up(`${'d/'.repeat(9)}x.js`))).toBe('E_INTERNAL:cf_api_upload');
+    expect(seen).toHaveLength(1);
   });
 });

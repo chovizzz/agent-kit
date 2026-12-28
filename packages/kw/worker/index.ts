@@ -11,7 +11,9 @@
  *  4. 日志每请求恰一行,只有五个字段(`log.ts`)。
  *
  * 失败时的行为:任何未预期的异常 -> 503 固定应答(fail-closed),仍记一行日志;部署配置缺失或只给一半 ->
- * `composeWorker` 抛(不建 Worker)。生产发送端与部署接线归 6b3:接线之前缺省导出对一切请求回 503。
+ * `composeWorker` 抛(不建 Worker),部署入口对该请求回 503 固定应答并记一行日志。
+ * 部署入口(6b3-5,`createEntry` / 缺省导出):发送端是 `fetch-send.ts`(只发 GET、只发往配置的端点);每个部署环境
+ * 对象装配一次并留在实例里(限速是实例内的),版本内容与 `tokens` 仍每请求现读。
  */
 import { DEFAULT_LIMITS, MAX_LINE_BYTES, TokenBucket } from '../src/mcp/limits.js';
 import type { Limits } from '../src/mcp/limits.js';
@@ -27,8 +29,11 @@ import { REMOTE_LIMITS, checkReleaseSize } from '../src/remote/resolve.js';
 import type { CorpusClass } from '../src/remote/resolve.js';
 import { createSourceReader } from '../src/remote/source-reader.js';
 import { cloudflareTargetId } from '../src/util/endpoint.js';
+import { WORKER_BINDING_NAMES } from '../src/util/worker-bindings.js';
 import { AUTH_HEADER, authenticate, checkNamespace, parseBearer, parseTokensDoc } from './auth.js';
 import type { NamespaceRecords, WorkerScope } from './auth.js';
+import { createFetchSend } from './fetch-send.js';
+import type { FetchLike } from './fetch-send.js';
 import { logLine } from './log.js';
 import type { LogSink, LogTool } from './log.js';
 import { handleRpc } from './rpc.js';
@@ -300,14 +305,17 @@ export function assembleWorker(o: {
   });
 }
 
-/** 部署环境里的绑定名(值是非敏感配置与两桶只读凭证)。 */
+/**
+ * 部署环境里本入口读的绑定名(值是非敏感配置与两桶只读凭证)。与 `setup cloudflare` 写的绑定同一来源
+ * (`src/util/worker-bindings.ts`);部署摘要那一个绑定 Worker 不读。
+ */
 export const WORKER_ENV = Object.freeze({
-  project: 'KW_PROJECT',
-  corpusClass: 'KW_CORPUS_CLASS',
-  endpoint: 'KW_OBJECT_ENDPOINT',
-  bucket: 'KW_BUCKET',
-  readId: 'KW_READ_ID',
-  readValue: 'KW_READ_VALUE',
+  project: WORKER_BINDING_NAMES.project,
+  corpusClass: WORKER_BINDING_NAMES.corpusClass,
+  endpoint: WORKER_BINDING_NAMES.endpoint,
+  bucket: WORKER_BINDING_NAMES.bucket,
+  readId: WORKER_BINDING_NAMES.readId,
+  readValue: WORKER_BINDING_NAMES.readValue,
 });
 
 const PROJECT_RE = /^[a-z0-9][a-z0-9-]{0,62}$/;
@@ -388,11 +396,81 @@ export function composeWorker(
   });
 }
 
-/**
- * 部署入口。生产发送端、凭证配置与部署接线归 6b3(真账号才能验);接线之前对一切请求回 503 固定应答。
- */
-export default {
-  async fetch(): Promise<Response> {
-    return fixed(FIXED.unavailable);
-  },
+/** 部署入口的依赖:平台的 `fetch`、毫秒时钟与日志出口(离线用例注入假件)。 */
+export type EntryDeps = {
+  readonly fetch: FetchLike;
+  readonly now: () => number;
+  readonly log: LogSink;
 };
+
+export interface Entry {
+  /** 平台调用的入口:请求与部署环境(绑定)。永不抛。 */
+  fetch(request: Request, env: unknown): Promise<Response>;
+}
+
+/**
+ * 部署入口(6b3-5)。部署环境 -> `workerConfigOf` -> 只读 S3 客户端(发送端 `fetch-send.ts`,绑定到配置的端点)->
+ * Worker。同一个环境对象只装配一次并留在实例里(§20.10 第 4 步「限速在实例内」);装配失败不缓存,该请求回 503
+ * 固定应答并记一行日志(字段同 `logLine`,鉴权前两字段为 null)。
+ */
+export function createEntry(deps: EntryDeps): Entry {
+  const built = new WeakMap<object, Worker>();
+  const workerOf = (env: unknown): Worker => {
+    if (typeof env !== 'object' || env === null)
+      throw new KwError('E_CONFIG_HALF', { key: WORKER_ENV.project });
+    // MUTATION-ANCHOR: M-WK-ENTRY-ONCE
+    const have = built.get(env);
+    if (have !== undefined) return have;
+    const bindings = env as Readonly<Record<string, unknown>>;
+    const c = workerConfigOf(bindings);
+    const w = composeWorker(bindings, {
+      send: createFetchSend({ origin: c.origin, fetch: deps.fetch }),
+      now: deps.now,
+      log: deps.log,
+    });
+    built.set(env, w);
+    return w;
+  };
+  return Object.freeze({
+    async fetch(request: Request, env: unknown): Promise<Response> {
+      let w: Worker;
+      try {
+        w = workerOf(env);
+      } catch {
+        const res = fixed(FIXED.unavailable);
+        try {
+          deps.log(
+            logLine({
+              nowMs: deps.now(),
+              tool: null,
+              status: res.status,
+              recordId: null,
+              releaseId: null,
+            }),
+          );
+        } catch {
+          /* 日志出口失败不改变应答 */
+        }
+        // MUTATION-ANCHOR: M-WK-ENTRY-CONFIG-FAILCLOSED
+        return res;
+      }
+      return w.fetch(request);
+    },
+  });
+}
+
+/** 平台日志出口:一行 JSON(只有 `logLine` 的五个字段)。写失败吞掉。 */
+const platformLog: LogSink = (line) => {
+  try {
+    console.log(JSON.stringify(line));
+  } catch {
+    /* 日志出口失败不改变应答 */
+  }
+};
+
+/** 部署入口(模块 Worker 的缺省导出):平台的 `fetch`、墙钟与标准输出。 */
+export default createEntry({
+  fetch: (url, init) => fetch(url, init),
+  now: () => Date.now(),
+  log: platformLog,
+});

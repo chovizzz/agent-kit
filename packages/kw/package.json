@@ -32,6 +32,7 @@
   },
   "scripts": {
     "build": "rm -rf dist && tsc -p tsconfig.build.json",
+    "build:worker": "rm -rf dist-worker && tsc -p tsconfig.worker.json",
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run",
     "test:object-emulated": "vitest run --config vitest.object-emulated.config.ts",
