@@ -83,7 +83,8 @@ export class CfFake {
     if (rest === '/r2/buckets' && req.method === 'POST') {
       if (this.denyCreate) return reply(403, { success: false });
       const name = (JSON.parse(new TextDecoder().decode(req.body)) as { name: string }).name;
-      if (this.r2.buckets.has(name)) return reply(409, { success: false });
+      if (this.r2.buckets.has(name))
+        return reply(409, { success: false, errors: [{ code: 10073 }] });
       this.r2.buckets.set(name, new Map());
       return ok({ name });
     }

@@ -22,6 +22,10 @@ const SCHEME = 'https';
 const API_ORIGIN = `${SCHEME}://${CF_API_HOST}`;
 const SIGNATURE_HEADER = ['author', 'ization'].join('');
 const ACCOUNT = /^[0-9a-f]{32}$/;
+/** 管理令牌值在端口边界的下限:非空、无空白与控制字符(更细的形状由配置步核)。 */
+const HEADER_SAFE = /^[\x21-\x7e]+$/;
+/** 建桶时平台表示「同名桶已存在」的错误码。 */
+const BUCKET_EXISTS_CODES: ReadonlySet<number> = new Set([10004, 10073]);
 /** 桶名(R2:3 到 63 位小写字母数字与连字符,首尾不是连字符)。 */
 export const BUCKET_NAME = /^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/;
 /** Worker 名(小写字母数字与连字符,首尾不是连字符)。 */
@@ -84,7 +88,9 @@ function parseSettings(result: unknown): WorkerSettings {
   if (!isObj(result)) throw io('api_shape');
   const plain = new Map<string, string>();
   const others = new Map<string, string>();
-  const list = result['bindings'] ?? [];
+  // 缺失或 null 不当作「没有绑定」(不猜)
+  // MUTATION-ANCHOR: M-SETUP-CF-SETTINGS-BINDINGS
+  const list = result['bindings'];
   if (!Array.isArray(list)) throw io('api_shape');
   for (const b of list as unknown[]) {
     if (!isObj(b) || typeof b['name'] !== 'string' || typeof b['type'] !== 'string')
@@ -105,6 +111,23 @@ function parseSettings(result: unknown): WorkerSettings {
     observability = ob['enabled'];
   }
   return { plain, others, logpush: typeof lp === 'boolean' ? lp : null, observability };
+}
+
+/** 409 的应答体:`{success:false, errors:[{code}]}` 且含「已存在」码才算;读不懂 -> `api_shape`,别的码 -> `http`。 */
+function assertBucketExistsReply(res: HttpResponse): void {
+  let j: unknown;
+  try {
+    j = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(res.body));
+  } catch {
+    throw io('api_shape');
+  }
+  if (!isObj(j) || j['success'] !== false) throw io('api_shape');
+  const errors = j['errors'];
+  if (!Array.isArray(errors)) throw io('api_shape');
+  const exists = (errors as unknown[]).some(
+    (x) => isObj(x) && typeof x['code'] === 'number' && BUCKET_EXISTS_CODES.has(x['code']),
+  );
+  if (!exists) throw io('http');
 }
 
 /** multipart/form-data 的分隔符:由内容推出,且核过不在任何一段里出现。 */
@@ -168,6 +191,8 @@ export function createCfAdminApi(o: {
   if (!ACCOUNT.test(o.account)) throw new KwError('E_INTERNAL', { reason: 'cf_api_name' });
   const base = `/client/v4/accounts/${o.account}`;
   const value = o.adminValue;
+  // MUTATION-ANCHOR: M-SETUP-CF-API-VALUE
+  if (!HEADER_SAFE.test(value)) throw new KwError('E_INTERNAL', { reason: 'cf_api_value' });
   const bucketPath = (name: string): string => {
     if (!BUCKET_NAME.test(name)) throw new KwError('E_INTERNAL', { reason: 'cf_api_name' });
     return `${base}/r2/buckets/${name}`;
@@ -224,8 +249,9 @@ export function createCfAdminApi(o: {
       const path = bucketPath(name).slice(0, -(name.length + 1));
       const r = await call('POST', path, utf8(JSON.stringify({ name })), 'application/json', [409]);
       if (r === null) throw io('http');
-      // 409 = 本账号已有同名桶(R2 桶名按账号唯一):随后的 check 仍会核
-      if (r.status === 409) return;
+      // 409 且应答是「已存在」= 本账号已有同名桶(R2 桶名按账号唯一):随后的 check 仍会核
+      // MUTATION-ANCHOR: M-SETUP-CF-CREATE-409
+      if (r.status === 409) return assertBucketExistsReply(r);
       resultOf(r);
     },
 

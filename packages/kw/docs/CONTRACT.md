@@ -2937,12 +2937,12 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 | `cloudflare.alloc` | 版本桶有 `alloc`;`ready` 在而 `alloc` 缺 → `conflict{alloc_missing}`,不补建 | 先核 `owner` 再 P1 写初值 | 同上 |
 | `cloudflare.ready` | 版本桶有 `ready` | 先核 `owner` 与 `alloc` 再 P1 写 | 同上 |
 | `cloudflare.token` | 见第 3 条 | 见第 3 条 | 本机有值、`tokens` 未变,或二者都已更新 |
-| `cloudflare.worker` | 同名 Worker 的纯文本绑定(项目、类别、端点、版本桶)与本项目不符 → `conflict{worker_foreign}`;部署摘要相同且两个机密绑定在 → done | 上传(关 Logpush 与 Workers Logs) | 旧版本或新版本,平台整体替换 |
+| `cloudflare.worker` | 同名 Worker 的纯文本绑定(项目、类别、端点、版本桶)与本项目不符 → `conflict{worker_foreign}`;绑定集合恰为本命令上传的那一组且部署摘要相同 → done | 先核版本桶 `owner` 与撤销记录,再上传(关 Logpush 与 Workers Logs) | 旧版本或新版本,平台整体替换 |
 | `cloudflare.worker_logs` | Logpush 与 Workers Logs 都关;开着 → `conflict{worker_logs_on}` | 无 | 零写 |
 
-   `--rotate` 与 `--revoke <token_id>` 只跑 `config`、`admin`、`token` 三步,其余资源不动;二者互斥(`E_CONFIG{flag_conflict}`)。`reason` 全部是封闭枚举词,平台与 S3 的传输错误写作 `io_<§20.20 的 reason>`;不回显平台应答、账号、主机、令牌与凭证。
+   `--rotate` 与 `--revoke <token_id>` 只跑 `config`、`admin`、`token` 三步,其余资源不动;二者互斥,且都不接受只读凭证旗标(`E_CONFIG{flag_conflict}`,M-SETUP-CF-NARROW-NO-READ)。`reason` 全部是封闭枚举词,平台与 S3 的传输错误写作 `io_<§20.20 的 reason>`;不回显平台应答、账号、主机、令牌与凭证。
 
-2. **管理接口端口**(`setup/cf-api.ts`)。只有五个方法:读桶、建桶、桶公开性、读 Worker 设置、上传 Worker;只发往固定的平台 API 主机,路径只由已核形状的账号、桶名、Worker 名拼出,形状不合 → `E_INTERNAL{cf_api_name}` 零请求。发送端是第三个生产构造入口 `createHttpsAdminSend`(方法 GET / PUT / POST,无 DELETE),只许 `cli/setup.ts` 构造;测试缝 `CliHost.cloudflareSetup` 只由 `cli/setup.ts` 读,`cli/bin.ts` 不设。对象记录只经 `object/s3.ts` 的四个原语,客户端只为配置的两个桶建。锚点 M-SETUP-CF-API-HOST、M-SETUP-CF-API-NOECHO、M-SETUP-CF-PUBLIC、M-SETUP-CF-PUBLIC-CONFLICT、M-SETUP-CF-ADMIN-METHODS、M-SETUP-CF-TWO-BUCKETS、M-SETUP-CF-BUCKET-NAME、M-SETUP-CF-OWNER-FIRST、M-SETUP-CF-REVOKED、M-SETUP-CF-ALLOC-NORESET、M-SETUP-CF-WORKER-FOREIGN、M-SETUP-CF-LOGS-OFF、M-SETUP-CF-CONFIG-TRUSTED。
+2. **管理接口端口**(`setup/cf-api.ts`)。只有五个方法:读桶、建桶、桶公开性、读 Worker 设置、上传 Worker;只发往固定的平台 API 主机,路径只由已核形状的账号、桶名、Worker 名拼出,形状不合 → `E_INTERNAL{cf_api_name}` 零请求。发送端是第三个生产构造入口 `createHttpsAdminSend`(方法 GET / PUT / POST,无 DELETE),只许 `cli/setup.ts` 构造;测试缝 `CliHost.cloudflareSetup` 只由 `cli/setup.ts` 读,`cli/bin.ts` 不设。对象记录只经 `object/s3.ts` 的四个原语,客户端只为配置的两个桶建。锚点 M-SETUP-CF-API-HOST、M-SETUP-CF-API-NOECHO、M-SETUP-CF-PUBLIC、M-SETUP-CF-PUBLIC-CONFLICT、M-SETUP-CF-ADMIN-METHODS、M-SETUP-CF-TWO-BUCKETS、M-SETUP-CF-BUCKET-NAME、M-SETUP-CF-OWNER-FIRST、M-SETUP-CF-REVOKED、M-SETUP-CF-ALLOC-NORESET、M-SETUP-CF-WORKER-FOREIGN、M-SETUP-CF-LOGS-OFF、M-SETUP-CF-CONFIG-TRUSTED。评审后补:建桶的 409 只在应答是平台「已存在」错误码时算完成;Worker 设置缺 `bindings` → `api_shape`;管理令牌值为空或带空白 → 端口构造即拒。锚点 M-SETUP-CF-PUBLIC-BOTH、M-SETUP-CF-CREATE-409、M-SETUP-CF-SETTINGS-BINDINGS、M-SETUP-CF-API-VALUE、M-SETUP-CF-WORKER-EXACT-BINDINGS、M-SETUP-CF-WORKER-OWNER-FIRST、M-SETUP-CF-REVOKE-NOECHO、M-SETUP-TOKEN-TTL-ORDER、M-SETUP-KEYCHAIN-TIMEOUT。
 
 3. **查询令牌状态机**(`setup/tokens.ts` 纯判定,`setup/cloudflare.ts` 读写)。
    - 来源:配了 `serve.remote.token_env`(配置键有值)就只用该环境变量,未设或为空 → `conflict{token_env_unset}`,形状不合 → `token_env_shape`,不退回钥匙串;没配则用钥匙串。没有可用钥匙串 → `keychain_unavailable`;工具启动不了 → `keychain_tool_missing`。

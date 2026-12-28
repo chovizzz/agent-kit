@@ -18,7 +18,7 @@ import {
 } from '../../src/setup/tokens.js';
 import type { TokenRow } from '../../src/setup/tokens.js';
 import { utf8 } from '../../src/util/hash.js';
-import { parseTokensDoc, tokenDigest } from '../../worker/auth.js';
+import { TokensInvalid, parseTokensDoc, tokenDigest } from '../../worker/auth.js';
 import { holds } from '../helpers/prop.js';
 
 const T0 = Date.parse('2026-06-01T08:00:00.000Z');
@@ -36,8 +36,9 @@ const parseOutcome = (b: Uint8Array): string => {
 const workerOutcome = (b: Uint8Array): string => {
   try {
     return `ok:${parseTokensDoc(b).length}`;
-  } catch {
-    return 'shape';
+  } catch (e) {
+    // 别的异常(TypeError 之类的缺陷)不算「拒绝」
+    return e instanceof TokensInvalid ? 'shape' : 'other';
   }
 };
 
@@ -115,9 +116,35 @@ describe('tokens 记录(§20.21 第 3 条)', () => {
     if (how === 'revoke') {
       const p = planRevoke(rows, (rows[0] as TokenRow).token_id, T0);
       rows = (p as Extract<typeof p, { kind: 'write' }>).rows;
-    } else now = T0 + TOKEN_TTL_MS + 1;
+    } else now = T0 + TOKEN_TTL_MS;
     const p = planRegister(rows, queryTokenDigest(val(1)), SCOPE, now, now + TOKEN_TTL_MS);
     expect(p).toEqual({ kind: 'refuse', reason });
+  });
+
+  it.each([
+    ['别的项目', { project: 'other', corpusClass: 'fixture' as const }],
+    ['别的语料类别', { project: 'demo', corpusClass: 'real' as const }],
+  ])('永不再登记(摘要登记在%s下)', (_n, scope) => {
+    const p = planRegister(registered(1), queryTokenDigest(val(1)), scope, T0, T0 + 1);
+    expect(p).toEqual({ kind: 'refuse', reason: 'token_foreign' });
+  });
+
+  // MUTATION-ANCHOR(测试侧): M-SETUP-TOKEN-TTL-ORDER
+  it.each([
+    ['到期早于创建', T0 + 2000],
+    ['到期等于创建', T0 + 1000],
+  ])('有效期倒置(%s,两者都在现在之后)-> foreign,不算有效', (_n, createdMs) => {
+    const rows = registered(1).map((r) => ({
+      ...r,
+      created_at: new Date(createdMs).toISOString(),
+      expires_at: new Date(T0 + 1000).toISOString(),
+    }));
+    const d = queryTokenDigest(val(1));
+    expect(standingOf(rows, d, SCOPE, T0)).toBe('foreign');
+    expect(planRegister(rows, d, SCOPE, T0, T0 + 1)).toEqual({
+      kind: 'refuse',
+      reason: 'token_foreign',
+    });
   });
 
   // MUTATION-ANCHOR(测试侧): M-SETUP-TOKENS-CAP
@@ -184,11 +211,13 @@ describe('tokens 记录(§20.21 第 3 条)', () => {
           for (const [i, old] of before.entries()) {
             const cur = rows[i] as TokenRow;
             expect(cur.token_id).toBe(old.token_id);
-            expect([cur.sha256, cur.created_at, cur.expires_at]).toEqual([
-              old.sha256,
-              old.created_at,
-              old.expires_at,
-            ]);
+            expect([
+              cur.sha256,
+              cur.created_at,
+              cur.expires_at,
+              cur.project,
+              cur.corpus_class,
+            ]).toEqual([old.sha256, old.created_at, old.expires_at, old.project, old.corpus_class]);
             if (old.revoked_at !== undefined) expect(cur.revoked_at).toBe(old.revoked_at);
           }
           for (const r of rows)
