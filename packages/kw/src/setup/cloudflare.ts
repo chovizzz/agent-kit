@@ -896,9 +896,12 @@ export function cloudflareSteps(d: CloudflareSetupDeps): CloudflareSteps {
         await requireOwned();
         const { versions } = await s3();
         // check 到 apply 之间别人可能已写了 ready:次序为先读 ready 再读分配记录
-        if ((await read(versions, KEYS.ready)) !== null) {
+        const ready = await read(versions, KEYS.ready);
+        if (ready !== null && ready !== 'no_bucket') {
+          const have = await read(versions, KEYS.alloc);
+          // 桶在两次读之间没了也不算做完
           // MUTATION-ANCHOR: M-SETUP-CF-ALLOC-APPLY-RECHECK
-          if ((await read(versions, KEYS.alloc)) === null) throw new StepError('alloc_missing');
+          if (have === null || have === 'no_bucket') throw new StepError('alloc_missing');
           return;
         }
         await versions.createIfAbsent(KEYS.alloc, utf8(ALLOC_INITIAL));

@@ -318,6 +318,8 @@ describe('平台管理接口端口', () => {
     ['logs 开', { logs: { enabled: true } }, 'on'],
     ['traces 开', { traces: { enabled: true } }, 'on'],
     ['两项都关', { logs: { enabled: false }, traces: { enabled: false } }, 'off'],
+    ['logs 开、traces 关', { logs: { enabled: true }, traces: { enabled: false } }, 'on'],
+    ['顶层开、分项都关', { enabled: true, logs: { enabled: false } }, 'on'],
     ['logs 不是对象', { logs: true }, 'E_BACKEND_IO:api_shape'],
     ['traces 缺开关', { traces: {} }, 'E_BACKEND_IO:api_shape'],
     ['logs 开关不是布尔', { logs: { enabled: 'no' } }, 'E_BACKEND_IO:api_shape'],

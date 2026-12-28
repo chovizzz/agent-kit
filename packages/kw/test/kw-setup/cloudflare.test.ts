@@ -1299,6 +1299,30 @@ describe('6b3-6 加固', () => {
     expect(r.err).toContain('"step":"cloudflare.alloc"');
     expect(w.fake.r2.bytes(BUCKET, 'alloc')).toBeUndefined();
   });
+
+  // MUTATION-ANCHOR(测试侧): M-SETUP-CF-ALLOC-APPLY-RECHECK
+  it('ready 读到之后版本桶没了:alloc_missing,不当作做完', async () => {
+    const w = world();
+    let seen = 0;
+    w.setSend(async (req) => {
+      const res = await w.fake.send(req);
+      if (req.method === 'GET' && req.path === `/${BUCKET}/ready` && seen === 0) {
+        if (w.fake.r2.bytes(BUCKET, 'owner') !== undefined) {
+          seen = 1;
+          w.fake.r2.put(BUCKET, 'ready', utf8(READY_RECORD));
+        }
+      } else if (req.method === 'GET' && req.path === `/${BUCKET}/ready` && seen === 1) {
+        seen = 2;
+        w.fake.r2.buckets.delete(BUCKET);
+      }
+      return res;
+    });
+    const r = await w.run();
+    expect(seen).toBe(2);
+    expect(r.code).toBe(3);
+    expect(r.err).toContain('"reason":"alloc_missing"');
+    expect(r.err).toContain('"step":"cloudflare.alloc"');
+  });
 });
 
 describe('查询令牌状态机属性(fast-check)', () => {
