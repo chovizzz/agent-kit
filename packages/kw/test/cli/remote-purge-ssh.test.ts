@@ -74,7 +74,9 @@ async function treeOf(fs: MemFs, root: string): Promise<string[]> {
     }
     const p = `${root}/${rel}`;
     const st = await fs.lstat(p);
-    out.push(st.kind === 'symlink' ? `${rel} -> link` : `${rel} = ${fs.readText(p)}`);
+    out.push(
+      st.kind === 'symlink' ? `${rel} -> ${fs.linkTarget(p)}` : `${rel} = ${fs.readText(p)}`,
+    );
   }
   return out;
 }
@@ -772,6 +774,8 @@ describe('远端助手的删除范围(§20.19 第 4 条)', () => {
     s.port.close();
     expect(await s.ended()).toEqual([{ kind: 'violation', reason: 'hello_refused' }]);
     expect(s.sent).toEqual(['hello']);
+    // MUTATION-ANCHOR(测试侧): M-RP-SSH-BIND-RELEASE(拒绝路径也关掉已打开的目录句柄)
+    expect(remote.openHandleCount()).toBe(0);
   });
 
   // MUTATION-ANCHOR(测试侧): M-RP-SSH-BIND-SAME
@@ -819,6 +823,8 @@ describe('远端助手的删除范围(§20.19 第 4 条)', () => {
     s.port.close();
     expect(await s.ended()).toEqual([{ kind: 'violation', reason: 'hello_refused' }]);
     expect(s.sent).toEqual(['hello']);
+    // MUTATION-ANCHOR(测试侧): M-RP-SSH-BIND-RELEASE(拒绝路径也关掉已打开的目录句柄)
+    expect(remote.openHandleCount()).toBe(0);
   });
 
   // MUTATION-ANCHOR(测试侧): M-RP-SSH-HOLD
@@ -964,6 +970,32 @@ describe('远端助手的删除范围(§20.19 第 4 条)', () => {
     expect(remote.identity(REMOTE_DIR)).toBe(id);
     expect(await treeOf(remote, REMOTE_PARENT)).toEqual(before);
     port.close();
+  });
+
+  // MUTATION-ANCHOR(测试侧): M-RC-PURGE-ORDER-SSH(已绑定会话不等于仍已撤销)
+  it('本会话写过并读回撤销记录(已绑定)之后记录消失 -> 删除被拒 E_INTERNAL{purge_order},零删除', async () => {
+    const remote = seededRemote();
+    const port = portOf(remote);
+    expect(await port.createRevoked(revokedRecord('demo', AT0))).toBe('created');
+    expect((await port.readRecords()).revoked).not.toBeNull();
+    await remote.unlink(`${REMOTE_DIR}/${REMOTE_FILES.revoked}`);
+    const before = await treeOf(remote, REMOTE_PARENT);
+    expect(await outcome(port.deleteResidue())).toEqual({
+      ok: false,
+      code: 'E_INTERNAL',
+      reason: 'purge_order',
+    });
+    expect(await treeOf(remote, REMOTE_PARENT)).toEqual(before);
+    expect(residueOf(remote)).toBe(6);
+    port.close();
+  });
+
+  it('树快照比较链接目标:同名链接被换指向时快照不相等', async () => {
+    const remote = seededRemote();
+    const before = await treeOf(remote, REMOTE_PARENT);
+    await remote.unlink(`${REMOTE_DIR}/escape`);
+    remote.symlink(`${OUTSIDE}/deep`, `${REMOTE_DIR}/escape`);
+    expect(await treeOf(remote, REMOTE_PARENT)).not.toEqual(before);
   });
 
   // MUTATION-ANCHOR(测试侧): M-RP-SSH-DELETE-BOUND

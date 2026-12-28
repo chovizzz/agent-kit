@@ -166,6 +166,30 @@ function cloudflareSendsOf(host: CliHost): { r2: PurgeHttpSend; api: HttpSend } 
   };
 }
 
+/** 只放行 GET(现列举的读接口只发 GET);其余方法零发送即拒。 */
+function getOnly(send: HttpSend): PurgeHttpSend {
+  return (req) => {
+    // MUTATION-ANCHOR: M-ST-CF-GET-ONLY
+    if (req.method !== 'GET')
+      return Promise.reject(new KwError('E_INTERNAL', { reason: 'https_request' }));
+    return send({ ...req, method: 'GET' });
+  };
+}
+
+/**
+ * `status --remote` 的 cloudflare 发送端(纵深防御):对象存储与核验两路都只认 GET,发不出 PUT / POST / DELETE。
+ * 生产底层用普通发送端(本就不认 DELETE),不构造清除发送端。
+ */
+export function cloudflareInspectSendsOf(host: CliHost): { r2: PurgeHttpSend; api: HttpSend } {
+  const seam = host.objectSend?.();
+  return {
+    r2: getOnly(seam ?? createHttpsSend()),
+    api: getOnly(
+      seam ?? createHttpsSend({ ...HTTPS_SEND_DEFAULTS, maxResponseBytes: VERIFY_MAX_BYTES }),
+    ),
+  };
+}
+
 /** cloudflare 目标的期望归属:项目、类别与配置的两个桶名(授权桶 = 版本桶名加 `-auth`)。 */
 function cloudflareWantOf(cfg: Pick<ValidatedConfig, 'storage' | 'project'>): InitWant {
   const cf = cloudflareCfgOf(cfg);
@@ -185,11 +209,11 @@ function cloudflareWantOf(cfg: Pick<ValidatedConfig, 'storage' | 'project'>): In
 function cloudflarePurgePortOf(
   host: CliHost,
   cfg: Pick<ValidatedConfig, 'storage' | 'project'>,
+  sends: { r2: PurgeHttpSend; api: HttpSend },
 ): PurgePort {
   const cf = cloudflareCfgOf(cfg);
   const account = r2AccountOf(cf, host.env);
   const adminValue = adminValueOf(cf, host.env);
-  const sends = cloudflareSendsOf(host);
   const derive = adminS3Pair({ adminValue, account, send: sends.api });
   const { versions, auth } = createS3PurgeStores(
     { origin: r2OriginOf(account), bucket: cf.bucket, credential: derive },
@@ -207,7 +231,7 @@ export function purgeAssemblyOf(host: CliHost): PurgeAssembly {
   return (cfg) => {
     if (cfg.storage.backend === 'cloudflare')
       return {
-        port: cloudflarePurgePortOf(host, cfg),
+        port: cloudflarePurgePortOf(host, cfg, cloudflareSendsOf(host)),
         want: cloudflareWantOf(cfg),
         close: () => undefined,
       };
@@ -221,7 +245,8 @@ export function purgeAssemblyOf(host: CliHost): PurgeAssembly {
 export function inspectAssemblyOf(host: CliHost): InspectAssembly {
   return (cfg) => {
     if (cfg.storage.backend === 'cloudflare') {
-      const cfFull = cloudflarePurgePortOf(host, cfg);
+      // MUTATION-ANCHOR: M-ST-CF-GET-WIRE
+      const cfFull = cloudflarePurgePortOf(host, cfg, cloudflareInspectSendsOf(host));
       return {
         // MUTATION-ANCHOR: M-ST-CF-READONLY
         port: {

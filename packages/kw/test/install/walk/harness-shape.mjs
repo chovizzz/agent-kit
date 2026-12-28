@@ -72,3 +72,29 @@ export function cleanupViolations(text) {
   if (!/^PFX="kw-walk-\$\{?SUFFIX\}?"$/m.test(text)) out.push('prefix_shape');
   return out;
 }
+
+/**
+ * `new_files` 的哨兵检查(空清单或列不全时「零新增文件」不得空过):先写哨兵、再列清单、清单里须有哨兵否则 fail,
+ * 次序固定。只读脚本文本,不起容器。
+ * @param {string} text
+ */
+export function sentinelViolations(text) {
+  const body = /^new_files\(\) \{\n([\s\S]*?)^\}/m.exec(text)?.[1];
+  if (body === undefined) return ['new_files_missing'];
+  // 按逻辑行看:注释里提到列清单不算
+  const lines = logicalLines(body).map((l) => l.trim());
+  const touch = lines.findIndex((l) =>
+    /^"\$DOCKER" exec .* touch \/tmp\/\.kw-walk-sentinel /.test(l),
+  );
+  const list = lines.findIndex((l) => /walk-scan\.mjs since /.test(l));
+  const check = lines.findIndex((l) =>
+    /^grep -qx '\/tmp\/\.kw-walk-sentinel' "\$2" \|\| fail /.test(l),
+  );
+  const out = [];
+  if (touch < 0) out.push('sentinel_not_written');
+  if (list < 0) out.push('listing_missing');
+  if (check < 0) out.push('sentinel_not_checked');
+  if (touch >= 0 && list >= 0 && touch > list) out.push('sentinel_written_late');
+  if (check >= 0 && list >= 0 && check < list) out.push('sentinel_checked_early');
+  return out;
+}

@@ -8,6 +8,7 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import {
+  cloudflareInspectSendsOf,
   cmdRemotePurge,
   cmdRemoteStatus,
   inspectAssemblyOf,
@@ -266,6 +267,38 @@ describe('status --remote(cloudflare)', () => {
     expect(Object.keys(a.port).sort()).toEqual(['countResidue', 'readRecords']);
     a.close();
     expect(f.seen).toEqual([]);
+  });
+
+  // MUTATION-ANCHOR(测试侧): M-ST-CF-GET-ONLY
+  it('只读装配的发送端只认 GET:PUT / POST / DELETE 零发送即拒,GET 照常转发', async () => {
+    const seen: string[] = [];
+    const e = cliEnv({
+      host: {
+        env: ENV,
+        objectSend: () => (req) => {
+          seen.push(req.method);
+          return Promise.resolve({ status: 200, headers: {}, body: new Uint8Array(0) });
+        },
+      },
+    });
+    const sends = cloudflareInspectSendsOf(e.host);
+    const reqOf = (method: string) =>
+      ({
+        method,
+        origin: ['https', R2_HOST].join('://'),
+        path: `/${B}/k`,
+        headers: {},
+        body: new Uint8Array(0),
+      }) as unknown as Parameters<typeof sends.r2>[0];
+    for (const send of [sends.r2, sends.api] as const)
+      for (const m of ['PUT', 'POST', 'DELETE', 'HEAD'])
+        expect(await settled((send as typeof sends.r2)(reqOf(m))), m).toMatchObject({
+          ok: false,
+          code: 'E_INTERNAL',
+        });
+    expect(seen).toEqual([]);
+    expect((await sends.r2(reqOf('GET'))).status).toBe(200);
+    expect(seen).toEqual(['GET']);
   });
 
   it('未撤销 -> not_revoked(0);清除未完成 -> purge_incomplete(7);超过 24 小时 -> purge_overdue(7);清净 -> purged(0)', async () => {

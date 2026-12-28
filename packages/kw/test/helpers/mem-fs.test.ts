@@ -53,6 +53,16 @@ describe('MemFs.reuseIdentity:模拟 inode 回收复用,打开着的句柄使 in
     await mem.mkdir('/srv/d', 0o700);
     expect(mem.identity('/srv/d')).toBe(id);
   });
+  it('未分配过的编号与形状不合的身份被拒,不影响后续分配', () => {
+    const mem = new MemFs(1000);
+    mem.mkdirp('/srv', 0o700);
+    const next = `1:${Number(mem.identity('/srv').slice(2)) + 1}`;
+    for (const bad of [next, '1:0', '1:999', '2:1', 'x'])
+      expect(() => mem.reuseIdentity(bad), bad).toThrow(/reuseIdentity/);
+    mem.mkdirp('/srv/a', 0o700);
+    mem.mkdirp('/srv/b', 0o700);
+    expect(mem.identity('/srv/a')).not.toBe(mem.identity('/srv/b'));
+  });
   it('仍有打开的文件 fd -> 不复用;仍被目录项指向(被挪走)-> 不复用', async () => {
     const mem = new MemFs(1000);
     mem.writeFile('/d/f', 'x');

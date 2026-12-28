@@ -165,8 +165,17 @@ export class MemFs implements FsPort {
    */
   reuseIdentity(identity: string): void {
     const m = /^1:(\d+)$/.exec(identity);
-    if (m === null) throw new Error(`MemFs.reuseIdentity: ${identity}`);
-    this.reuseNext = Number(m[1]);
+    const n = m === null ? 0 : Number(m[1]);
+    // 只认已分配过的编号:未分配的编号若被登记,之后的正常分配会再给出同一编号,两个存活节点同 inode
+    // MUTATION-ANCHOR: M-MEMFS-REUSE-RANGE
+    if (n < 1 || n >= this.nextId) throw new Error(`MemFs.reuseIdentity: ${identity}`);
+    this.reuseNext = n;
+  }
+  /** 符号链接自身记录的目标(不跟随);不是符号链接 -> 抛。 */
+  linkTarget(p: string): string {
+    const n = this.resolve(p, false).node;
+    if (n.kind !== 'symlink') throw new Error(`MemFs.linkTarget: ${p}`);
+    return n.target;
   }
   /** 当前仍未关闭的句柄数(文件 fd + 目录句柄):用于断言「不泄漏」。 */
   openHandleCount(): number {
