@@ -1,3 +1,4 @@
+import ts from 'typescript';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, posix, relative, resolve, sep } from 'node:path';
 
@@ -203,4 +204,16 @@ export function isolationViolationsOf(file: string, text: string): string[] {
     if (!target.startsWith(SRC_ROOT + sep)) v.push(`${file} -> ${spec}`);
   }
   return v;
+}
+
+const printer = ts.createPrinter({ removeComments: true });
+const printed = new Map<string, string>();
+/** 去注释:按语法解析后重印,字符串与正则字面量里的 `//` 不会把后面的代码一起吃掉。 */
+export function codeOf(text: string): string {
+  let out = printed.get(text);
+  if (out === undefined) {
+    out = printer.printFile(ts.createSourceFile('x.ts', text, ts.ScriptTarget.Latest));
+    printed.set(text, out);
+  }
+  return out;
 }

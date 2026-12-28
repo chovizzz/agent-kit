@@ -4,24 +4,12 @@
  *  - 测试缝 `CliHost.cloudflareSetup` 只由 `cli/setup.ts` 读,生产组合根 `cli/bin.ts` 不设。
  *  - `setup/` 下的 cloudflare 五个文件不引任何内置模块(网络、子进程、文件系统都经端口),不引清除与删除端口。
  */
-import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
-import { importsOf, srcFiles } from '../helpers/deps.js';
+import { codeOf as strip, importsOf, srcFiles } from '../helpers/deps.js';
 
 /** HTTP 方法字面量:单引号、双引号、反引号都算。 */
 const POST = /['"`]POST['"`]/;
 const DELETE = /['"`]DELETE['"`]/;
-/** 去注释:按语法解析后重印,字符串与正则字面量里的 `//` 不会把后面的代码一起吃掉。 */
-const printer = ts.createPrinter({ removeComments: true });
-const stripped = new Map<string, string>();
-function strip(s: string): string {
-  let out = stripped.get(s);
-  if (out === undefined) {
-    out = printer.printFile(ts.createSourceFile('x.ts', s, ts.ScriptTarget.Latest));
-    stripped.set(s, out);
-  }
-  return out;
-}
 /** 清除(带 DELETE)的发送端与类型名。 */
 const PURGE_SEND = /\b(createHttpsPurgeSend|PurgeHttpSend|PurgeHttpRequest)\b/;
 const SRC = srcFiles();

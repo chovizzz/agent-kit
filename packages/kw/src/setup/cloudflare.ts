@@ -671,6 +671,8 @@ export function cloudflareSteps(d: CloudflareSetupDeps): CloudflareSteps {
     const st = await tokenState();
     // MUTATION-ANCHOR: M-SETUP-CF-TOKEN-AUTH-OWNER
     if (st === 'pending' || 'foreign' in st) throw new StepError('owner_first');
+    // MUTATION-ANCHOR: M-SETUP-CF-TOKEN-REVOKED-APPLY
+    if (st.revoked) throw new StepError('revoked');
     if (local.kind === 'env') {
       await register(local.value as string);
       rotated = true;

@@ -1247,6 +1247,31 @@ describe('6b3-6 加固', () => {
     expect(dec(w.fake.r2.bytes(AUTH, 'tokens'))).toBe(tokens);
   });
 
+  // MUTATION-ANCHOR(测试侧): M-SETUP-CF-TOKEN-REVOKED-APPLY
+  it('归属复核之后命名空间被撤销:revoked,钥匙串与记录零写', async () => {
+    const w = world();
+    expect((await w.run()).code).toBe(0);
+    const before = keychainValue(w);
+    const tokens = dec(w.fake.r2.bytes(AUTH, 'tokens'));
+    let reads = 0;
+    w.setSend(async (req) => {
+      const res = await w.fake.send(req);
+      // 第 1 次是首轮检查,第 2 次是令牌一步动手前的归属复核;撤销落在它之后
+      if (req.method === 'GET' && req.path === `/${BUCKET}/revoked` && ++reads === 2)
+        w.fake.r2.put(
+          BUCKET,
+          'revoked',
+          utf8('{"at":"2026-06-01T08:00:00.000Z","project":"demo","v":1}'),
+        );
+      return res;
+    });
+    const r = await w.run('--rotate');
+    expect(r.code).toBe(3);
+    expect(r.err).toContain('"reason":"revoked"');
+    expect(keychainValue(w)).toBe(before);
+    expect(dec(w.fake.r2.bytes(AUTH, 'tokens'))).toBe(tokens);
+  });
+
   // MUTATION-ANCHOR(测试侧): M-SETUP-CF-TOKEN-FULL-FIRST
   it('--rotate 检查之后记录被写满:tokens_full,钥匙串里的有效值不被覆盖', async () => {
     const w = world();

@@ -5,7 +5,7 @@
  * 复用 `object/s3.ts`,只多一个签名 DELETE;它只许清除命令引用(闸见 `test/gates/purge-deps.test.ts`)。
  */
 import { describe, expect, it } from 'vitest';
-import { importsOf, srcFiles } from '../helpers/deps.js';
+import { codeOf, importsOf, srcFiles } from '../helpers/deps.js';
 import { MemObjects } from './mem-store.js';
 import { createS3ObjectStore } from '../../src/object/s3.js';
 
@@ -71,7 +71,7 @@ describe('依赖闸:对象写接口', () => {
     ]);
   });
   it('管理接口发送端与 POST 字面量全仓只在白名单内', () => {
-    const hit = (re: RegExp) => files.filter((f) => re.test(f.code)).map((f) => f.rel);
+    const hit = (re: RegExp) => files.filter((f) => re.test(codeOf(f.text))).map((f) => f.rel);
     expect(hit(/\b(AdminHttpSend|AdminHttpRequest|createHttpsAdminSend)\b/)).toEqual([
       'cli/setup.ts',
       'object/https-send.ts',
