@@ -14,9 +14,9 @@ kw setup cloudflare --revoke <token_id>
 
 1. 开通 R2 对象存储与 Workers,在控制台账号主页记下账号标识(32 位十六进制)。
 2. 建一个管理用的 API 令牌,只给这个账号,权限为 Workers R2 Storage 编辑与 Workers Scripts 编辑。R2 的管理权限不能按桶限定,这个令牌能改账号里所有的桶,只放在运行 setup 的机器上。
-3. 在控制台的 R2 页建两份对象凭证,都限定到本项目的两个桶:
-   - 发布者:版本桶读写。值放进 `storage.cloudflare.publish_id_env` / `publish_secret_env` 指名的环境变量。
-   - 查询 Worker:版本桶与授权桶只读。部署 Worker 时用 `--read-id-env` / `--read-secret-env` 告诉命令变量名。
+3. 在控制台的 R2 页建两份对象凭证,各自只限定到下面列出的桶:
+   - 发布者:只限版本桶,读写(不给授权桶)。值放进 `storage.cloudflare.publish_id_env` / `publish_secret_env` 指名的环境变量。
+   - 查询 Worker:限版本桶与授权桶两个,只读。部署 Worker 时用 `--read-id-env` / `--read-secret-env` 告诉命令变量名。
 4. 在 `kw.yaml` 写好 `storage` 段,账号标识与管理令牌放进环境变量,配置里只写变量名:
 
 ```yaml

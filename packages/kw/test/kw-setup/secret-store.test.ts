@@ -2,6 +2,7 @@
  * KW6 6b3-4 钥匙串端口(`setup/secret-store.ts`,§20.21 第 4 条):值只经标准输入交给 `security`,argv 不含值;
  * 读回形状严格;缺工具、失败、超时都是固定枚举。子进程是记录调用的假端口(离线项目不起真子进程)。
  */
+import { inspect } from 'node:util';
 import { describe, expect, it, vi } from 'vitest';
 import type { ProcessOutcome, ProcessRunner, ProcessSpec } from '../../src/ports/process.js';
 import { KeychainError, SECURITY_TOOL, macKeychain } from '../../src/setup/secret-store.js';
@@ -101,6 +102,40 @@ describe('钥匙串端口(macOS security)', () => {
     );
     expect(await outcome(kc.read({ ...ITEM, service: '-s' }))).toBe('keychain_item_shape');
     expect(r.calls).toHaveLength(0);
+  });
+
+  it('换行注入:项名或值带换行一律零子进程', async () => {
+    const r = runner(() => exited(0));
+    const kc = macKeychain({ runner: r, homeDir: '/home/u' });
+    for (const item of [
+      { ...ITEM, account: 'demo\ndelete-keychain' },
+      { ...ITEM, account: 'demo\n' },
+      { ...ITEM, service: 'kw\nx' },
+    ]) {
+      expect(await outcome(kc.write(item, VALUE, 'create'))).toBe('keychain_item_shape');
+      expect(await outcome(kc.read(item))).toBe('keychain_item_shape');
+    }
+    expect(await outcome(kc.write(ITEM, `${VALUE}\n`, 'create'))).toBe('keychain_value_shape');
+    expect(r.calls).toHaveLength(0);
+  });
+
+  it('错误对象不带值:消息、栈与展开里都没有', async () => {
+    const texts: string[] = [];
+    const grab = async (p: Promise<unknown>): Promise<void> => {
+      try {
+        await p;
+      } catch (e) {
+        texts.push(`${String(e)} ${inspect(e, { depth: 10, showHidden: true })}`);
+      }
+    };
+    const bad = macKeychain({ runner: runner(() => exited(0, `${VALUE}\n\n`)), homeDir: '/h' });
+    await grab(bad.read(ITEM));
+    const fail = macKeychain({ runner: runner(() => exited(1, VALUE)), homeDir: '/h' });
+    await grab(fail.read(ITEM));
+    await grab(fail.write(ITEM, VALUE, 'create'));
+    await grab(fail.write(ITEM, `${VALUE} -U`, 'create'));
+    expect(texts).toHaveLength(4);
+    for (const t of texts) expect(t).not.toContain(VALUE);
   });
 
   // MUTATION-ANCHOR(测试侧): M-SETUP-KEYCHAIN-TIMEOUT

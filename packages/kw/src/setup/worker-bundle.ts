@@ -9,7 +9,7 @@
  * 不变量(失败时的行为):
  *  - 入口不存在 -> null(未构建;`cloudflare.worker` 报 `worker_bundle_missing`)。
  *  - 闭包里的模块缺失、模块名不合文法(只许 `worker/` 与 `src/` 之下的小写路径,无 `.` / `..` 段)、相对导入越出产物根、
- *    包说明符不是 `node:crypto`、有动态导入或 `require`、不是合法 UTF-8、模块数或字节数超上限 -> `WorkerBundleError`
+ *    包说明符不是 `node:crypto`、有动态导入或 `require`、导入 / 导出名带引号、不是合法 UTF-8、模块数或字节数超上限 -> `WorkerBundleError`
  *    (封闭枚举;不带文件内容)。不跳过、不猜(M-SETUP-CF-BUNDLE-CLOSURE)。
  *  - 结果按模块名排序,与读取次序无关;同一份产物得到同一个部署摘要。
  */
@@ -49,6 +49,9 @@ const STATIC_FROM = /\b(?:import|export)\b[^'"`;]*?\bfrom\s*['"]([^'"]+)['"]/g;
 const SIDE_EFFECT = /\bimport\s*['"]([^'"]+)['"]/g;
 /** 动态导入与 `require`:产物里不该有,有即拒(打包闭包看不全)。 */
 const DYNAMIC = /\bimport\s*\(|\brequire\s*\(/;
+/** 带引号的导入 / 导出名(`{ "a-b" as x }`、`* as "x"`):上面两条扫描看不全,有即拒。 */
+const QUOTED_NAME =
+  /\b(?:import|export)\b\s*(?:[^\s,{}()'"`;=*]+\s*,\s*)?(?:\{[^{}]*?['"]|\*\s*as\s*['"])/;
 
 export class WorkerBundleError extends Error {
   constructor(
@@ -58,6 +61,7 @@ export class WorkerBundleError extends Error {
       | 'outside_root'
       | 'package'
       | 'dynamic_import'
+      | 'quoted_name'
       | 'encoding'
       | 'too_large'
       | 'unreadable',
@@ -83,10 +87,12 @@ export function resolveModule(from: string, spec: string): string | null {
   return parts.length === 0 ? null : parts.join('/');
 }
 
-/** 一个模块的值导入说明符(产物已去注释;类型导入在编译时已擦掉)。有动态导入 -> 抛。 */
+/** 一个模块的值导入说明符(产物已去注释;类型导入在编译时已擦掉)。有动态导入或带引号的名字 -> 抛。 */
 export function moduleSpecifiers(text: string): string[] {
   // MUTATION-ANCHOR: M-SETUP-CF-BUNDLE-DYNAMIC
   if (DYNAMIC.test(text)) throw new WorkerBundleError('dynamic_import');
+  // MUTATION-ANCHOR: M-WK-BUNDLE-QUOTED-NAME
+  if (QUOTED_NAME.test(text)) throw new WorkerBundleError('quoted_name');
   const out: string[] = [];
   for (const m of text.matchAll(STATIC_FROM)) out.push(m[1] as string);
   for (const m of text.matchAll(SIDE_EFFECT)) out.push(m[1] as string);

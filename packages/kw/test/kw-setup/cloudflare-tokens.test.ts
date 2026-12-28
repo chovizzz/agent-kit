@@ -92,6 +92,25 @@ describe('tokens 记录(§20.21 第 3 条)', () => {
     expect(workerOutcome(b)).toBe('shape');
   });
 
+  it.each(['摘要重复', '超过上限', '撤销时间不是规范形态'])(
+    '畸形边界(%s):与 Worker 一样拒',
+    (name) => {
+      const rows = registered(MAX_TOKEN_RECORDS).map((r) => ({ ...r })) as Array<
+        Record<string, unknown>
+      >;
+      const first = rows[0] as Record<string, unknown>;
+      // 对照:满 100 条的原文两边都认
+      const good = utf8(JSON.stringify({ v: 1, tokens: rows }));
+      expect([parseOutcome(good), workerOutcome(good)]).toEqual(['ok:100', 'ok:100']);
+      if (name === '摘要重复') (rows[1] as Record<string, unknown>)['sha256'] = first['sha256'];
+      if (name === '超过上限')
+        rows.push({ ...first, token_id: 'tk-extra', sha256: 'ab'.repeat(32) });
+      if (name === '撤销时间不是规范形态') first['revoked_at'] = '2026-06-01';
+      const b = utf8(JSON.stringify({ v: 1, tokens: rows }));
+      expect([parseOutcome(b), workerOutcome(b)]).toEqual(['shape', 'shape']);
+    },
+  );
+
   it('处境:有效 / 已撤销 / 已过期 / 不属本项目 / 不在', () => {
     const rows = registered(1);
     const d = queryTokenDigest(val(1));
