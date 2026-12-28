@@ -12,7 +12,8 @@
  *    5. Worker 的两桶只读凭证:读 `owner` 200,写两桶都被平台拒(403 AccessDenied),写后读回不存在;
  *    6. `--revoke` 后有上限地轮询到同令牌 401,记生效时延;普通重跑令牌一步 `token_revoked`(不复活)。
  *  - 输出与错误里零命中:凭证、账号、令牌值、workers.dev 子域。
- * 资源只用 `worker-env.ts` 的固定名;开始与结束都清:删 Worker、清空两个 Worker 桶、删探测桶;结束时复核残留为零。
+ * 资源只用 `worker-env.ts` 的固定名;开始(钩子与每次尝试)与结束都走同一个 `cleanupScene`:删 Worker、清空两个
+ * Worker 桶(含 `setup` 写在桶根的键)、删探测桶,再复核;有残留或任一项查不到即判失败。
  * 轮询不睡眠、有次数与时间上限;上限即成功阈值,观测值打日志(`WK-ROUTE` / `WK-REVOKE`)。
  */
 import { randomBytes } from 'node:crypto';
@@ -54,17 +55,22 @@ import { PAGE_MARK, QUERY_WORD, QUOTE_MARK } from '../worker/world.js';
 import { guardSend, readObjectRealEnv, s3ErrorCode, signerOf } from './env.js';
 import type { Pair } from './env.js';
 import {
+  CLEANUP_LIMITS,
   WK,
   apiGuardAdmin,
   apiGuardDelete,
+  assertSceneClean,
+  cleanupScene,
   isFault,
   mkBucketName,
   pollUntil,
   readWorkerRealEnv,
   s3GuardWk,
+  sceneLine,
   workerGuard,
   workerOrigin,
 } from './worker-env.js';
+import type { ScenePorts } from './worker-env.js';
 
 const base = readObjectRealEnv(process.env);
 const wk = readWorkerRealEnv(process.env, base);
@@ -102,27 +108,38 @@ if (base.kind === 'off' || wk.kind === 'off') {
     counted(createHttpsAdminSend({ ...HTTPS_SEND_DEFAULTS, maxResponseBytes: 256 * 1024 })),
     account,
   );
+  /** 测试侧自己的请求(核验、读回、清理):超时比生产缺省短。 */
+  const short = { ...HTTPS_SEND_DEFAULTS, timeoutMs: CLEANUP_LIMITS.sendTimeoutMs };
   const verifySend: HttpSend = apiGuardAdmin(
-    counted(createHttpsAdminSend({ ...HTTPS_SEND_DEFAULTS, maxResponseBytes: VERIFY_MAX_BYTES })),
+    counted(createHttpsAdminSend({ ...short, maxResponseBytes: VERIFY_MAX_BYTES })),
+    account,
+  );
+  const apiRead = apiGuardAdmin(
+    counted(createHttpsAdminSend({ ...short, maxResponseBytes: 256 * 1024 })),
     account,
   );
   const apiDelete = apiGuardDelete(
-    counted(createHttpsPurgeSend({ ...HTTPS_SEND_DEFAULTS, maxResponseBytes: 256 * 1024 })),
+    counted(createHttpsPurgeSend({ ...short, maxResponseBytes: 256 * 1024 })),
     account,
   );
   const storeSend = guardSend(counted(createHttpsSend()), r2, [WK.bucket, WK.authBucket]);
-  const s3Raw = s3GuardWk(counted(createHttpsPurgeSend()), r2);
-  /** 生产派生(真平台核验接口);整次运行一次。 */
-  const derive = adminS3Pair({ adminValue: on.admin, account, send: verifySend });
+  const listSend = guardSend(counted(createHttpsSend(short)), r2, [WK.bucket, WK.authBucket]);
+  const s3Raw = s3GuardWk(counted(createHttpsPurgeSend(short)), r2);
+  /** 生产派生(真平台核验接口);成功的结果整次运行复用,失败的不留(派生器会记住被拒的那次)。 */
+  const newDerive = () => adminS3Pair({ adminValue: on.admin, account, send: verifySend });
+  let derive = newDerive();
   const adminPair = async (): Promise<Pair> => {
-    const p: S3Pair = await derive();
+    let p: S3Pair;
+    try {
+      p = await derive();
+    } catch (e) {
+      derive = newDerive();
+      throw e;
+    }
     return { id: p.accessKeyId, value: p[('secretAccess' + 'Key') as 'secretAccessKey'] };
   };
-  const storeOf = (bucket: string, pair: Pair) =>
-    createS3ObjectStore(
-      { origin: r2, bucket, region: 'auto', ...signerOf(pair) },
-      { send: storeSend, clock },
-    );
+  const storeOf = (bucket: string, pair: Pair, send: HttpSend = storeSend) =>
+    createS3ObjectStore({ origin: r2, bucket, region: 'auto', ...signerOf(pair) }, { send, clock });
   /** 所有输出(setup 的标准输出与错误、日志行)攒起来,最后核零命中。 */
   const outputs: string[] = [];
   const bearerOf = (v: string): string => `Bearer ${v}`;
@@ -134,7 +151,7 @@ if (base.kind === 'off' || wk.kind === 'off') {
     body?: unknown,
   ): Promise<{ status: number; json: unknown }> => {
     const bytes = body === undefined ? new Uint8Array(0) : utf8(JSON.stringify(body));
-    const res = await adminSend({
+    const res = await apiRead({
       method,
       origin: API_ORIGIN,
       path,
@@ -203,30 +220,6 @@ if (base.kind === 'off' || wk.kind === 'off') {
     return { status: res.status, code: s3ErrorCode(res.body) };
   };
 
-  /** 清空两个 Worker 桶(列举后逐键删),返回删掉的键数;再列举须为空。 */
-  const emptyBuckets = async (): Promise<number> => {
-    const pair = await adminPair();
-    let n = 0;
-    for (const b of [WK.bucket, WK.authBucket]) {
-      for (const k of await storeOf(b, pair).list('')) {
-        const r = await s3Key('DELETE', b, k, pair);
-        if (r.status !== 204 && r.status !== 200 && r.status !== 404)
-          throw new Error(`WK_CLEANUP_DELETE_${r.status}`);
-        n++;
-      }
-    }
-    return n;
-  };
-  const leftKeys = async (): Promise<number> => {
-    const pair = await adminPair();
-    let n = 0;
-    for (const b of [WK.bucket, WK.authBucket]) n += (await storeOf(b, pair).list('')).length;
-    return n;
-  };
-  const deleteWorker = async (): Promise<number> =>
-    apiDel(`${apiBase}/workers/scripts/${WK.worker}`);
-  const workerExists = async (): Promise<boolean> =>
-    (await api('GET', `${apiBase}/workers/scripts/${WK.worker}/settings`)).status === 200;
   /** 旧的探测桶(本用例之前的运行中断留下的):只认 `kw-itest-mk-<8 位十六进制>`。 */
   const staleMkBuckets = async (): Promise<string[]> => {
     const r = await api('GET', `${apiBase}/r2/buckets?name_contains=kw-itest-mk-&per_page=100`);
@@ -237,10 +230,20 @@ if (base.kind === 'off' || wk.kind === 'off') {
       .map((b) => b.name)
       .filter((n): n is string => typeof n === 'string' && /^kw-itest-mk-[0-9a-f]{8}$/.test(n));
   };
+  const scenePorts: ScenePorts = {
+    deleteWorker: () => apiDel(`${apiBase}/workers/scripts/${WK.worker}`),
+    workerStatus: async () =>
+      (await api('GET', `${apiBase}/workers/scripts/${WK.worker}/settings`)).status,
+    listKeys: async (b) => storeOf(b, await adminPair(), listSend).list(''),
+    deleteKey: async (b, k) => (await s3Key('DELETE', b, k, await adminPair())).status,
+    listProbeBuckets: staleMkBuckets,
+    deleteProbeBucket: (name) => apiDel(`${apiBase}/r2/buckets/${name}`),
+  };
+  /** 开场清理:上次中断的残留不得让「从零」失真,清不净或查不到即抛。 */
   const cleanScene = async (): Promise<void> => {
-    const w = await deleteWorker();
-    if (w !== 200 && w !== 404) throw new Error(`WK_CLEANUP_WORKER_${w}`);
-    await emptyBuckets();
+    const r = await cleanupScene(scenePorts, Date.now);
+    log(`WK-CLEANUP-START ${sceneLine(r)}`);
+    assertSceneClean(r);
   };
 
   /** 本机构建的打包产物(`pnpm run build:worker`;真作业的步骤里先构建)。 */
@@ -396,31 +399,13 @@ if (base.kind === 'off' || wk.kind === 'off') {
   };
 
   beforeAll(async () => {
-    // 之前运行中断留下的探测桶与 Worker、两个 Worker 桶里的对象
-    for (const b of await staleMkBuckets()) {
-      const s = await apiDel(`${apiBase}/r2/buckets/${b}`);
-      log(`WK-STALE mk_bucket status=${s}`);
-    }
     await cleanScene();
   }, 600_000);
 
   afterAll(async () => {
-    let failure: unknown = null;
-    try {
-      await cleanScene();
-      for (const b of await staleMkBuckets()) await apiDel(`${apiBase}/r2/buckets/${b}`);
-    } catch (e) {
-      failure = e;
-    }
-    const left = await leftKeys().catch(() => -1);
-    const worker = await workerExists().catch(() => null);
-    const mk = await staleMkBuckets().then(
-      (l) => l.length,
-      () => -1,
-    );
-    log(`WK-CLEANUP keys_left=${left} worker_present=${String(worker)} mk_buckets_left=${mk}`);
-    if (failure !== null || left !== 0 || worker !== false || mk !== 0)
-      throw new Error(`WK-CLEANUP residue keys=${left} worker=${String(worker)} mk=${mk}`);
+    const r = await cleanupScene(scenePorts, Date.now);
+    log(`WK-CLEANUP ${sceneLine(r)}`);
+    assertSceneClean(r);
   }, 600_000);
 
   describe('object-real Worker(6b3-5)', () => {
@@ -566,13 +551,18 @@ if (base.kind === 'off' || wk.kind === 'off') {
           expect(own.status, 'read credential reads owner').toBe(200);
           const probeKey = `kw-itest-probe-${randomBytes(4).toString('hex')}`;
           const adm = await adminPair();
+          // 两桶的写都先发出并记下应答,再逐桶断言与读回:一桶的读回故障不让另一桶没被试到
+          const denied: Array<{ bucket: string; status: number; code: string }> = [];
           for (const b of [WK.bucket, WK.authBucket]) {
             const w = await s3Key('PUT', b, probeKey, on.read, utf8('x'));
             log(
               `WK-DENY-WRITE bucket=${b === WK.bucket ? 'ver' : 'auth'} status=${w.status} code=${w.code}`,
             );
-            expect([w.status, w.code], b).toEqual([403, 'AccessDenied']);
-            expect((await s3Key('GET', b, probeKey, adm)).status, b).toBe(404);
+            denied.push({ bucket: b, ...w });
+          }
+          for (const w of denied) {
+            expect([w.status, w.code], w.bucket).toEqual([403, 'AccessDenied']);
+            expect((await s3Key('GET', w.bucket, probeKey, adm)).status, w.bucket).toBe(404);
           }
 
           // 6. 撤销与生效时延;不复活

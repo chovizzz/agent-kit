@@ -227,3 +227,114 @@ export async function pollUntil(o: {
   }
   return { ms: null, tries, errors };
 }
+
+/** 现场清理的上限:每项至多 `tries` 次;删除阶段总时间超过 `budgetMs` 后不再删,复核仍各查一次。 */
+export const CLEANUP_LIMITS = Object.freeze({
+  tries: 3,
+  budgetMs: 240_000,
+  /** 清理与复核用的发送端超时:比生产缺省短,保证钩子时限内能打出残留报告。 */
+  sendTimeoutMs: 20_000,
+});
+
+/** 清理用到的动作(测试侧接线见 `worker.test.ts`;每个都经上面的闸)。 */
+export type ScenePorts = {
+  deleteWorker(): Promise<number>;
+  /** 读本 Worker 设置的状态码:200 在、404 不在,别的一律算查不到。 */
+  workerStatus(): Promise<number>;
+  listKeys(bucket: string): Promise<readonly string[]>;
+  deleteKey(bucket: string, key: string): Promise<number>;
+  listProbeBuckets(): Promise<readonly string[]>;
+  deleteProbeBucket(name: string): Promise<number>;
+};
+
+/** 复核结果;null = 查不到。 */
+export type SceneReport = {
+  readonly keysLeft: number | null;
+  readonly workerPresent: boolean | null;
+  readonly probesLeft: number | null;
+  /** 查不到的项。 */
+  readonly unknown: readonly string[];
+};
+
+const GONE: ReadonlySet<number> = new Set([200, 204, 404]);
+
+/**
+ * 清掉本用例建的全部东西:Worker、两个 Worker 桶里的全部对象(这两个桶专供本用例,`setup` 写在桶根的键也在内)、
+ * 探测桶;然后复核。单项失败不挡后面的项;本函数不抛,结论交给 `assertSceneClean`。
+ */
+export async function cleanupScene(ports: ScenePorts, now: () => number): Promise<SceneReport> {
+  const t0 = now();
+  const spent = (): boolean => now() - t0 >= CLEANUP_LIMITS.budgetMs;
+  const remove = async (f: () => Promise<number>): Promise<void> => {
+    for (let n = 0; n < CLEANUP_LIMITS.tries && !spent(); n++) {
+      try {
+        if (GONE.has(await f())) return;
+      } catch {
+        // 删没删掉由复核判定
+      }
+    }
+  };
+  /** 查询至少做一次,时间用完也查。 */
+  const ask = async <T>(f: () => Promise<T>): Promise<{ v: T } | null> => {
+    for (let n = 0; n < CLEANUP_LIMITS.tries && (n === 0 || !spent()); n++) {
+      try {
+        return { v: await f() };
+      } catch {
+        // 用完次数仍失败 -> 查不到
+      }
+    }
+    return null;
+  };
+  const buckets = [WK.bucket, WK.authBucket];
+
+  // MUTATION-ANCHOR: M-OREAL-WK-CLEANUP-ALL
+  await remove(() => ports.deleteWorker());
+  for (const b of buckets) {
+    const keys = await ask(() => ports.listKeys(b));
+    for (const k of keys?.v ?? []) await remove(() => ports.deleteKey(b, k));
+  }
+  const probes = await ask(() => ports.listProbeBuckets());
+  for (const p of probes?.v ?? []) await remove(() => ports.deleteProbeBucket(p));
+
+  const unknown: string[] = [];
+  let keysLeft: number | null = 0;
+  for (const b of buckets) {
+    const left = await ask(() => ports.listKeys(b));
+    if (left === null) {
+      unknown.push(`keys:${b}`);
+      keysLeft = null;
+    } else if (keysLeft !== null) keysLeft += left.v.length;
+  }
+  const worker = await ask(async () => {
+    const s = await ports.workerStatus();
+    if (s !== 200 && s !== 404) throw new Error('WK_WORKER_STATUS');
+    return s === 200;
+  });
+  if (worker === null) unknown.push('worker');
+  const after = await ask(() => ports.listProbeBuckets());
+  if (after === null) unknown.push('mk_buckets');
+  return {
+    keysLeft,
+    workerPresent: worker === null ? null : worker.v,
+    probesLeft: after === null ? null : after.v.length,
+    unknown,
+  };
+}
+
+/** 报告的单行(查不到打 -1 / null)。 */
+export const sceneLine = (r: SceneReport): string =>
+  `keys_left=${r.keysLeft ?? -1} worker_present=${String(r.workerPresent)} mk_buckets_left=${r.probesLeft ?? -1}`;
+
+/** 有残留或任何一项查不到即抛,消息里列出是哪几项。 */
+export function assertSceneClean(r: SceneReport): void {
+  const residue = [
+    ...(r.keysLeft !== null && r.keysLeft > 0 ? ['keys'] : []),
+    ...(r.workerPresent === true ? ['worker'] : []),
+    ...(r.probesLeft !== null && r.probesLeft > 0 ? ['mk_buckets'] : []),
+  ];
+  // MUTATION-ANCHOR: M-OREAL-WK-CLEANUP-UNKNOWN-FAILS
+  if (residue.length > 0 || r.unknown.length > 0)
+    throw new Error(
+      `WK-CLEANUP residue=[${residue.join(',')}] unknown=[${r.unknown.join(',')}] ${sceneLine(r)}`,
+    );
+}

@@ -9,19 +9,24 @@ import { KwError } from '../../src/ports/errors.js';
 import { ObjectRealConfigError } from '../object-real/env.js';
 import type { ObjectRealOn } from '../object-real/env.js';
 import {
+  CLEANUP_LIMITS,
   WK,
   WK_VARS,
   apiAllowed,
   apiGuardAdmin,
   apiGuardDelete,
+  assertSceneClean,
+  cleanupScene,
   isFault,
   mkBucketName,
   pollUntil,
   readWorkerRealEnv,
   s3GuardWk,
+  sceneLine,
   workerGuard,
   workerOrigin,
 } from '../object-real/worker-env.js';
+import type { ScenePorts } from '../object-real/worker-env.js';
 
 const SCHEME = ['https', ''].join(':');
 const ACCOUNT = 'a1'.repeat(16);
@@ -288,5 +293,117 @@ describe('object-real Worker 用例的边界(6b3-5)', () => {
       probe: async () => ((t += 7), ++n === 3),
     });
     expect(hit).toEqual({ ms: 21, tries: 3, errors: 0 });
+  });
+});
+
+/** 内存里的现场;`over` 换掉个别动作造故障。`calls` 记每次动作。 */
+function scene(over: (s: ScenePorts) => Partial<ScenePorts> = () => ({})) {
+  const state = {
+    worker: true,
+    keys: new Map<string, Set<string>>([
+      [WK.bucket, new Set(['owner', 'alloc', 'ready', 'current', 'itest/x/y'])],
+      [WK.authBucket, new Set(['owner', 'tokens'])],
+    ]),
+    probes: new Set(['kw-itest-mk-0a1b2c3d']),
+  };
+  const calls: string[] = [];
+  const real: ScenePorts = {
+    deleteWorker: async () => {
+      const had = state.worker;
+      state.worker = false;
+      return had ? 200 : 404;
+    },
+    workerStatus: async () => (state.worker ? 200 : 404),
+    listKeys: async (b) => [...(state.keys.get(b) ?? [])],
+    deleteKey: async (b, k) => (state.keys.get(b)?.delete(k), 204),
+    listProbeBuckets: async () => [...state.probes],
+    deleteProbeBucket: async (n) => (state.probes.delete(n), 200),
+  };
+  const merged = { ...real, ...over(real) };
+  const ports: ScenePorts = {
+    deleteWorker: () => (calls.push('deleteWorker'), merged.deleteWorker()),
+    workerStatus: () => (calls.push('workerStatus'), merged.workerStatus()),
+    listKeys: (b) => (calls.push(`listKeys ${b}`), merged.listKeys(b)),
+    deleteKey: (b, k) => (calls.push(`deleteKey ${b}/${k}`), merged.deleteKey(b, k)),
+    listProbeBuckets: () => (calls.push('listProbeBuckets'), merged.listProbeBuckets()),
+    deleteProbeBucket: (n) => (calls.push(`deleteProbeBucket ${n}`), merged.deleteProbeBucket(n)),
+  };
+  return { state, calls, ports };
+}
+const times = (calls: readonly string[], c: string): number => calls.filter((x) => x === c).length;
+const down = async (): Promise<never> => {
+  throw new Error('net');
+};
+const still = (): number => 0;
+
+describe('object-real Worker 用例的现场清理(6b3-5)', () => {
+  // MUTATION-ANCHOR(测试侧): M-OREAL-WK-CLEANUP-ALL
+  it('清掉 Worker、两桶全部对象(含桶根键)与探测桶,只碰这两个桶', async () => {
+    const s = scene();
+    const r = await cleanupScene(s.ports, still);
+    expect(r).toEqual({ keysLeft: 0, workerPresent: false, probesLeft: 0, unknown: [] });
+    expect([s.state.worker, s.state.probes.size]).toEqual([false, 0]);
+    expect([...s.state.keys.values()].map((k) => k.size)).toEqual([0, 0]);
+    const listed = s.calls.filter((c) => c.startsWith('listKeys ')).map((c) => c.split(' ')[1]);
+    expect([...new Set(listed)]).toEqual([WK.bucket, WK.authBucket]);
+    expect(() => assertSceneClean(r)).not.toThrow();
+    expect(sceneLine(r)).toBe('keys_left=0 worker_present=false mk_buckets_left=0');
+  });
+
+  // MUTATION-ANCHOR(测试侧): M-OREAL-WK-CLEANUP-ALL
+  it('删除一直失败:每项至多 3 次,不挡后面的项,残留判失败并点名', async () => {
+    const s = scene(() => ({
+      deleteWorker: down,
+      deleteKey: async () => 500,
+    }));
+    const r = await cleanupScene(s.ports, still);
+    expect(times(s.calls, 'deleteWorker')).toBe(CLEANUP_LIMITS.tries);
+    expect(times(s.calls, `deleteKey ${WK.authBucket}/tokens`)).toBe(CLEANUP_LIMITS.tries);
+    expect(s.state.probes.size).toBe(0);
+    expect(r).toEqual({ keysLeft: 7, workerPresent: true, probesLeft: 0, unknown: [] });
+    expect(() => assertSceneClean(r)).toThrow('residue=[keys,worker] unknown=[]');
+  });
+
+  it('删除前两次失败、第三次成功:算清掉', async () => {
+    let n = 0;
+    const s = scene((real) => ({
+      deleteWorker: async () => (++n < CLEANUP_LIMITS.tries ? down() : real.deleteWorker()),
+    }));
+    const r = await cleanupScene(s.ports, still);
+    expect(r.workerPresent).toBe(false);
+    expect(() => assertSceneClean(r)).not.toThrow();
+  });
+
+  // MUTATION-ANCHOR(测试侧): M-OREAL-WK-CLEANUP-UNKNOWN-FAILS
+  it.each([
+    [
+      '授权桶列举失败',
+      (real: ScenePorts): Partial<ScenePorts> => ({
+        listKeys: async (b) => (b === WK.authBucket ? down() : real.listKeys(b)),
+      }),
+      `keys:${WK.authBucket}`,
+    ],
+    ['读 Worker 设置网络失败', (): Partial<ScenePorts> => ({ workerStatus: down }), 'worker'],
+    [
+      '读 Worker 设置应答 500',
+      (): Partial<ScenePorts> => ({ workerStatus: async () => 500 }),
+      'worker',
+    ],
+    ['探测桶列举失败', (): Partial<ScenePorts> => ({ listProbeBuckets: down }), 'mk_buckets'],
+  ])('查不到(%s):判失败并打印是哪一项', async (_n, over, item) => {
+    const s = scene(over);
+    const r = await cleanupScene(s.ports, still);
+    expect(r.unknown).toEqual([item]);
+    expect(() => assertSceneClean(r)).toThrow(`unknown=[${item}]`);
+  });
+
+  it('时间用完:不再删,复核仍各查一次,判失败', async () => {
+    let t = 0;
+    const s = scene();
+    const r = await cleanupScene(s.ports, () => (t += CLEANUP_LIMITS.budgetMs));
+    expect(s.calls.filter((c) => c.startsWith('delete'))).toEqual([]);
+    expect(times(s.calls, 'workerStatus')).toBe(1);
+    expect(r).toEqual({ keysLeft: 7, workerPresent: true, probesLeft: 1, unknown: [] });
+    expect(() => assertSceneClean(r)).toThrow('residue=[keys,worker,mk_buckets]');
   });
 });
