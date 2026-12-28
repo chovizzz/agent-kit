@@ -124,6 +124,11 @@ describe('Worker 打包产物(6b3-5)', () => {
     ['动态导入', "export const m = () => import('./x.js');\n", 'dynamic_import'],
     ['require', "const r = require('./x.js');\n", 'dynamic_import'],
     ['副作用导入也跟', "import './missing.js';\n", 'incomplete'],
+    ['带引号的导入名', 'import { "a-b" as x } from \'./x.js\';\n', 'quoted_name'],
+    ['带引号的导出名', "export { a as 'b' } from 'node:fs';\n", 'quoted_name'],
+    ['缺省导入后带引号的名字', 'import d, {"a" as b} from \'./x.js\';\n', 'quoted_name'],
+    ['带引号的命名空间名', 'export * as "x" from \'./x.js\';\n', 'quoted_name'],
+    ['本地导出的带引号名', 'const a = 1;\nexport{a as"b"};\n', 'quoted_name'],
   ])('入口%s -> %s', async (_n, text, want) => {
     expect(await reason(collectWorkerBundle(table({ [WORKER_MAIN]: text }).read))).toBe(want);
   });
@@ -166,6 +171,15 @@ describe('Worker 打包产物(6b3-5)', () => {
       'worker/c.js': chunk,
     };
     expect(await reason(collectWorkerBundle(table(heavy).read))).toBe('too_large');
+  });
+
+  // MUTATION-ANCHOR(测试侧): M-WK-BUNDLE-QUOTED-NAME
+  it('带引号的值不算带引号的名字:缺省导出对象、常量与花括号导出照常放行', () => {
+    expect(
+      moduleSpecifiers(
+        "import { a } from './a.js';\nexport default { k: 'v' };\nexport const o = { k: \"v\" };\nexport { a };\n",
+      ),
+    ).toEqual(['./a.js']);
   });
 
   it('相对说明符解析', () => {

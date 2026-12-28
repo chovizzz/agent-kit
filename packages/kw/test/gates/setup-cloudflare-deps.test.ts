@@ -4,13 +4,26 @@
  *  - 测试缝 `CliHost.cloudflareSetup` 只由 `cli/setup.ts` 读,生产组合根 `cli/bin.ts` 不设。
  *  - `setup/` 下的 cloudflare 五个文件不引任何内置模块(网络、子进程、文件系统都经端口),不引清除与删除端口。
  */
+import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 import { importsOf, srcFiles } from '../helpers/deps.js';
 
 /** HTTP 方法字面量:单引号、双引号、反引号都算。 */
 const POST = /['"`]POST['"`]/;
 const DELETE = /['"`]DELETE['"`]/;
-const strip = (s: string): string => s.replace(/\/\*[\s\S]*?\*\/|(?<=^|\s)\/\/.*$/gm, ' ');
+/** 去注释:按语法解析后重印,字符串与正则字面量里的 `//` 不会把后面的代码一起吃掉。 */
+const printer = ts.createPrinter({ removeComments: true });
+const stripped = new Map<string, string>();
+function strip(s: string): string {
+  let out = stripped.get(s);
+  if (out === undefined) {
+    out = printer.printFile(ts.createSourceFile('x.ts', s, ts.ScriptTarget.Latest));
+    stripped.set(s, out);
+  }
+  return out;
+}
+/** 清除(带 DELETE)的发送端与类型名。 */
+const PURGE_SEND = /\b(createHttpsPurgeSend|PurgeHttpSend|PurgeHttpRequest)\b/;
 const SRC = srcFiles();
 const CF_SETUP = [
   'setup/cf-api.ts',
@@ -80,6 +93,23 @@ describe('依赖闸:setup cloudflare(§20.21)', () => {
       const code = strip(f?.text ?? '');
       expect(/\bObject(Auth)?PurgeStore\b/.test(code) || DELETE.test(code), r).toBe(false);
     }
+  });
+
+  // MUTATION-ANCHOR(测试侧): M-SETUP-CF-NO-PURGE-SEND
+  it('cloudflare 的 setup 文件不引用清除发送端', () => {
+    for (const r of CF_SETUP)
+      expect(PURGE_SEND.test(strip(SRC.find((x) => x.rel === r)?.text ?? '')), r).toBe(false);
+    for (const n of ['createHttpsPurgeSend', 'PurgeHttpSend', 'PurgeHttpRequest'])
+      expect(PURGE_SEND.test(strip(`import { ${n} } from '../object/https-send.js';`)), n).toBe(
+        true,
+      );
+  });
+
+  it('负:字符串里的 `//` 不让同一行后面的代码逃过扫描', () => {
+    const text = "const a = 'x // y'; const m = 'POST'; createHttpsAdminSend();";
+    const hidden = [{ rel: 'cli/pull.ts', text }];
+    expect(mentionViolations(hidden, POST, [])).toEqual(['cli/pull.ts']);
+    expect(mentionViolations(hidden, /\bcreateHttpsAdminSend\b/, [])).toEqual(['cli/pull.ts']);
   });
 
   it('钥匙串端口只用子进程端口类型,不引子进程驱动', () => {

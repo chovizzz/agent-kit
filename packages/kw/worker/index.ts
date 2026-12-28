@@ -378,7 +378,14 @@ export function composeWorker(
   env: Readonly<Record<string, unknown>>,
   deps: { send: HttpSend; now: () => number; log: LogSink },
 ): Worker {
-  const c = workerConfigOf(env);
+  return workerFrom(workerConfigOf(env), deps);
+}
+
+/** 已解析的配置 -> Worker:配置只在调用方解析一次。 */
+function workerFrom(
+  c: ReturnType<typeof workerConfigOf>,
+  deps: { send: HttpSend; now: () => number; log: LogSink },
+): Worker {
   const clock = { now: () => new Date(deps.now()) };
   const { id: accessKeyId, value: secretAccessKey } = c.reader;
   const client = (bucket: string): ObjectReader =>
@@ -421,9 +428,9 @@ export function createEntry(deps: EntryDeps): Entry {
     // MUTATION-ANCHOR: M-WK-ENTRY-ONCE
     const have = built.get(env);
     if (have !== undefined) return have;
-    const bindings = env as Readonly<Record<string, unknown>>;
-    const c = workerConfigOf(bindings);
-    const w = composeWorker(bindings, {
+    // MUTATION-ANCHOR: M-WK-ENTRY-SINGLE-PARSE
+    const c = workerConfigOf(env as Readonly<Record<string, unknown>>);
+    const w = workerFrom(c, {
       send: createFetchSend({ origin: c.origin, fetch: deps.fetch }),
       now: deps.now,
       log: deps.log,

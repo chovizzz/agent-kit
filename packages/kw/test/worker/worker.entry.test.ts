@@ -178,6 +178,27 @@ describe('Worker 部署入口(createEntry,6b3-5)', () => {
     expect(calls.every((c) => /^GET \/kw-demo(-auth)?[/?]/.test(c))).toBe(true);
   });
 
+  // MUTATION-ANCHOR(测试侧): M-WK-ENTRY-SINGLE-PARSE
+  it('装配只解析一次部署环境:每个绑定恰读一次,发送端与客户端用同一份配置', async () => {
+    const source = envOf('fixture');
+    const reads = new Map<string, number>();
+    const env = new Proxy(source, {
+      get: (t, k: string) => {
+        reads.set(k, (reads.get(k) ?? 0) + 1);
+        return t[k];
+      },
+    });
+    const entry = createEntry({
+      fetch: fetchVia(new S3HttpFake(READ.id, READ.value), () => undefined, []),
+      now: () => START_MS,
+      log: () => undefined,
+    });
+    await entry.fetch(request({ tool: TOOLS[0], bearer: T1 }), env);
+    expect(Object.fromEntries(reads)).toEqual(
+      Object.fromEntries(Object.values(WORKER_ENV).map((k) => [k, 1])),
+    );
+  });
+
   // MUTATION-ANCHOR(测试侧): M-WK-ENTRY-ONCE
   it('属性:任意请求序列(两个环境对象交替),限速按环境对象各自累计,互不影响', async () => {
     const b = await makeBench(entryLab);

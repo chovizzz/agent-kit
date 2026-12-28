@@ -109,11 +109,20 @@ function parseSettings(result: unknown): WorkerSettings {
   if (ob !== undefined && ob !== null) {
     if (!isObj(ob) || typeof ob['enabled'] !== 'boolean') throw io('api_shape');
     observability = ob['enabled'];
+    // 顶层开关之外还有分项开关:给了就须合形状,任一开着即视为开着
+    for (const k of ['logs', 'traces'] as const) {
+      const sub = ob[k];
+      if (sub === undefined || sub === null) continue;
+      // MUTATION-ANCHOR: M-SETUP-CF-OBS-SUB-SHAPE
+      if (!isObj(sub) || typeof sub['enabled'] !== 'boolean') throw io('api_shape');
+      // MUTATION-ANCHOR: M-SETUP-CF-OBS-SUB-ON
+      if (sub['enabled']) observability = true;
+    }
   }
   return { plain, others, logpush: typeof lp === 'boolean' ? lp : null, observability };
 }
 
-/** 409 的应答体:`{success:false, errors:[{code}]}` 且含「已存在」码才算;读不懂 -> `api_shape`,别的码 -> `http`。 */
+/** 409 的应答体:`{success:false, errors:[{code}]}` 且只含「已存在」码才算;读不懂 -> `api_shape`,夹着别的码 -> `http`。 */
 function assertBucketExistsReply(res: HttpResponse): void {
   let j: unknown;
   try {
@@ -124,10 +133,13 @@ function assertBucketExistsReply(res: HttpResponse): void {
   if (!isObj(j) || j['success'] !== false) throw io('api_shape');
   const errors = j['errors'];
   if (!Array.isArray(errors)) throw io('api_shape');
-  const exists = (errors as unknown[]).some(
-    (x) => isObj(x) && typeof x['code'] === 'number' && BUCKET_EXISTS_CODES.has(x['code']),
-  );
-  if (!exists) throw io('http');
+  const codes = (errors as unknown[]).map((x) => {
+    // MUTATION-ANCHOR: M-SETUP-CF-409-SHAPE
+    if (!isObj(x) || typeof x['code'] !== 'number') throw io('api_shape');
+    return x['code'];
+  });
+  // MUTATION-ANCHOR: M-SETUP-CF-409-ONLY
+  if (codes.length === 0 || !codes.every((c) => BUCKET_EXISTS_CODES.has(c))) throw io('http');
 }
 
 /** multipart/form-data 的分隔符:由内容推出,且核过不在任何一段里出现。 */

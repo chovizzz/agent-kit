@@ -26,7 +26,7 @@ describe('依赖闸:对象写接口', () => {
       'object/sigv4.ts',
     ]);
   });
-  it('PUT 请求、条件头与发送端口只出现在 object/s3.ts(publish-target 只转交发送端口)', () => {
+  it('PUT 请求、条件头与发送端口各在白名单内(对象写只在 object/s3.ts)', () => {
     const hit = (re: RegExp) => files.filter((f) => re.test(f.code)).map((f) => f.rel);
     // https-send 只认方法名(GET / PUT 的白名单),不构造请求;见下一条
     // 6b3-4:平台管理接口端口(setup/cf-api.ts)上传 Worker 用 PUT;它发往平台 API 主机,不是对象写(无条件头,见下一行)
@@ -62,11 +62,26 @@ describe('依赖闸:对象写接口', () => {
       /const ADMIN_METHODS: ReadonlySet<string> = new Set\(\['GET', 'PUT', 'POST'\]\);/,
     );
     expect([...f.code.matchAll(/'POST'/g)]).toHaveLength(2);
-    // 方法集只有这三个,`'DELETE'` 只出现在清除方法集与类型里
+    // 方法集只有这三个,`'DELETE'` 只出现在清除方法集与类型里(两处)
+    expect([...f.code.matchAll(/'DELETE'/g)]).toHaveLength(2);
     expect([...f.code.matchAll(/new Set\(\[/g)]).toHaveLength(3);
     expect(importsOf(f.text).filter((s) => /^(node:)?[a-z_]+$/.test(s))).toEqual([
       'node:https',
       'node:util',
+    ]);
+  });
+  it('管理接口发送端与 POST 字面量全仓只在白名单内', () => {
+    const hit = (re: RegExp) => files.filter((f) => re.test(f.code)).map((f) => f.rel);
+    expect(hit(/\b(AdminHttpSend|AdminHttpRequest|createHttpsAdminSend)\b/)).toEqual([
+      'cli/setup.ts',
+      'object/https-send.ts',
+      'setup/cf-api.ts',
+      'setup/cloudflare.ts',
+    ]);
+    expect(hit(/['"`]POST['"`]/)).toEqual([
+      'adapters/http-transport.ts',
+      'object/https-send.ts',
+      'setup/cf-api.ts',
     ]);
   });
   it('原语恰为四个:没有无条件写与删除', () => {

@@ -89,6 +89,11 @@ const READ_VALUE = /^[0-9a-f]{64}$/;
 /** 钥匙串里查询令牌那一项的服务名(账户名 = `<项目>:<版本桶>`)。 */
 export const KEYCHAIN_SERVICE = 'kw-query-token';
 const CAS_TRIES = 5;
+/**
+ * `--revoke` 可撤销的记录标识:本命令生成的是 `tk-` 加 20 位十六进制。这里只认 `tk-` 前缀的短标识,
+ * 误贴的令牌值(64 位十六进制)不拿去读或比远端记录。
+ */
+const REVOKE_ID = /^tk-[a-z0-9]{1,20}$/;
 
 /** Worker 的绑定名(§20.15 第 7 条)加本块的部署摘要;与 `worker/index.ts` 读的同一来源。 */
 export const WORKER_BINDINGS = WORKER_BINDING_NAMES;
@@ -519,17 +524,24 @@ export function cloudflareSteps(d: CloudflareSetupDeps): CloudflareSteps {
     return { kind: 'keychain', value: await kc.read(itemOf(l)) };
   };
 
-  /** 授权桶的令牌记录与命名空间状态;owner 尚未就绪 -> 'pending'。 */
+  /** 授权桶的令牌记录与命名空间状态;owner 尚未就绪 -> 'pending';owner 在而不是本项目的 -> `foreign`。 */
   const tokenState = async (): Promise<
-    'pending' | { rows: readonly TokenRow[]; cur: ObjectValue | null; revoked: boolean }
+    | 'pending'
+    | { foreign: string }
+    | { rows: readonly TokenRow[]; cur: ObjectValue | null; revoked: boolean }
   > => {
     const l = await cfg();
     const { versions, auth } = await s3();
     const want = cloudflareOwnerRecord(l.project, l.corpus, l.bucket);
     const vo = await read(versions, KEYS.owner);
     const ao = await read(auth, AUTH_KEYS.owner);
+    // 归属冲突先于「尚未就绪」:不把别人的桶报成没做完
+    for (const o of [vo, ao]) {
+      // MUTATION-ANCHOR: M-SETUP-CF-TOKEN-FOREIGN
+      if (o !== null && o !== 'no_bucket' && !sameBytes(o.bytes, want))
+        return { foreign: ownerVerdict(o.bytes, l).reason ?? 'not_owned' };
+    }
     if (vo === null || vo === 'no_bucket' || ao === null || ao === 'no_bucket') return 'pending';
-    if (!sameBytes(vo.bytes, want) || !sameBytes(ao.bytes, want)) return 'pending';
     const revoked = (await read(versions, KEYS.revoked)) !== null;
     const cur = await read(auth, AUTH_KEYS.tokens);
     if (cur === 'no_bucket') return 'pending';
@@ -594,8 +606,11 @@ export function cloudflareSteps(d: CloudflareSetupDeps): CloudflareSteps {
       const l = await cfg();
       const mode = d.mode;
       if (mode.kind === 'revoke') {
+        // MUTATION-ANCHOR: M-SETUP-CF-REVOKE-ID
+        if (!REVOKE_ID.test(mode.recordId)) return { state: 'conflict', reason: 'token_unknown' };
         const st = await tokenState();
         if (st === 'pending') return { state: 'conflict', reason: 'not_set_up' };
+        if ('foreign' in st) return { state: 'conflict', reason: st.foreign };
         const plan = planRevoke(st.rows, mode.recordId, d.now().getTime());
         // 只有记录里确有的标识才进输出:没找到的那个是使用者的原样输入(可能误贴了令牌值)
         // MUTATION-ANCHOR: M-SETUP-CF-REVOKE-NOECHO
@@ -614,6 +629,7 @@ export function cloudflareSteps(d: CloudflareSetupDeps): CloudflareSteps {
           ? { state: 'conflict', reason: 'token_approval' }
           : { state: 'missing' };
       }
+      if ('foreign' in st) return { state: 'conflict', reason: st.foreign };
       // §20.13 第 8 条:已撤销的命名空间不复用、不续做
       if (st.revoked) return { state: 'conflict', reason: 'revoked' };
       if (l.approval === 'refused') return { state: 'conflict', reason: 'token_approval' };
@@ -651,6 +667,10 @@ export function cloudflareSteps(d: CloudflareSetupDeps): CloudflareSteps {
     }
     await requireOwned();
     const local = await localValue(l);
+    // check 到 apply 之间授权桶可能改属或记录被写满:动钥匙串与记录之前复核
+    const st = await tokenState();
+    // MUTATION-ANCHOR: M-SETUP-CF-TOKEN-AUTH-OWNER
+    if (st === 'pending' || 'foreign' in st) throw new StepError('owner_first');
     if (local.kind === 'env') {
       await register(local.value as string);
       rotated = true;
@@ -659,6 +679,9 @@ export function cloudflareSteps(d: CloudflareSetupDeps): CloudflareSteps {
     const kc = portsOf().keychain as Keychain;
     let fresh: string | null = null;
     if (local.value === null || (mode.kind === 'rotate' && !rotated)) {
+      // 记录已满时先拒:否则钥匙串里的有效值会被一个登记不上的新值覆盖
+      // MUTATION-ANCHOR: M-SETUP-CF-TOKEN-FULL-FIRST
+      if (st.rows.length >= MAX_TOKEN_RECORDS) throw new StepError('tokens_full');
       const bytes = portsOf().random32();
       if (bytes.length !== 32) throw new StepError('random_failed');
       fresh = hex(bytes);
@@ -872,6 +895,12 @@ export function cloudflareSteps(d: CloudflareSetupDeps): CloudflareSteps {
       apply: apply(async () => {
         await requireOwned();
         const { versions } = await s3();
+        // check 到 apply 之间别人可能已写了 ready:次序为先读 ready 再读分配记录
+        if ((await read(versions, KEYS.ready)) !== null) {
+          // MUTATION-ANCHOR: M-SETUP-CF-ALLOC-APPLY-RECHECK
+          if ((await read(versions, KEYS.alloc)) === null) throw new StepError('alloc_missing');
+          return;
+        }
         await versions.createIfAbsent(KEYS.alloc, utf8(ALLOC_INITIAL));
       }),
     },

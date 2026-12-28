@@ -603,6 +603,9 @@ describe('kw setup cloudflare(§20.11 / §20.21)', () => {
     expect(r.err).toContain(`"reason":"${reason}"`);
     expect(w.fake.r2.seen).toEqual([]);
     expect(r.err).not.toContain(SYN.admin);
+    expect(r.out).not.toContain(SYN.admin);
+    for (const v of Object.values(env))
+      if (v !== undefined) expect(r.out + r.err).not.toContain(v.trim());
   });
 
   it('管理令牌被平台拒:admin 冲突 io_auth,零写', async () => {
@@ -647,6 +650,8 @@ describe('kw setup cloudflare(§20.11 / §20.21)', () => {
     expect(r.code).toBe(3);
     expect(r.err).toContain(`"reason":"${reason}"`);
     expect(w.fake.api.filter((a) => a.method === 'PUT')).toEqual([]);
+    expect(r.err).toContain('"step":"cloudflare.worker"');
+    for (const v of [READ.id, READ.value, 'B2'.repeat(16)]) expect(r.out + r.err).not.toContain(v);
   });
 
   it('6b3-5 多模块产物:模块名带目录原样上传,入口是 worker/index.js;重跑零 apply', async () => {
@@ -749,7 +754,7 @@ describe('kw setup cloudflare(§20.11 / §20.21)', () => {
       return res;
     });
     const r = await w.run();
-    expect(r.code).not.toBe(0);
+    expect(r.code).toBe(3);
     expect(r.err).toContain('"reason":"owner_first"');
     expect(r2Puts(w)).toEqual([`${BUCKET}/owner`]);
     expect(w.fake.r2.bytes(AUTH, 'owner')).toBeUndefined();
@@ -759,7 +764,7 @@ describe('kw setup cloudflare(§20.11 / §20.21)', () => {
     const w = world();
     w.e.mem.writeFile(CONFIG, yamlOf(), 0o666);
     const r = await w.run();
-    expect(r.code).not.toBe(0);
+    expect(r.code).toBe(3);
     expect(r.err).toContain('config_unsafe_path');
     expect(w.fake.r2.seen).toHaveLength(0);
     expect(w.fake.workers.size).toBe(0);
@@ -851,6 +856,15 @@ describe('查询令牌:轮换、撤销与 NO-RESURRECT(§20.11)', () => {
     // 覆盖写带 -U;值只在标准输入
     const last = w.sec.calls.filter((c) => c.args[0] === '-i').at(-1);
     expect(last?.stdin.startsWith('add-generic-password -U ')).toBe(true);
+    // 新值不进输出、本机文件与子进程 argv
+    expect(r.out + r.err).not.toContain(fresh);
+    const files = w.e.mem
+      .walk('/')
+      .filter((p) => !p.endsWith('/'))
+      .map((p) => w.e.mem.readText(`/${p}`))
+      .join('\n');
+    expect(files).not.toContain(fresh);
+    expect(w.sec.calls.map((c) => [c.file, ...c.args].join(' ')).join('\n')).not.toContain(fresh);
   });
 
   it('--revoke:写 revoked_at 不删记录;重复撤销是成功空操作;没有该标识 -> token_unknown', async () => {
@@ -1012,6 +1026,7 @@ describe('查询令牌:轮换、撤销与 NO-RESURRECT(§20.11)', () => {
     expect(r.err).toContain(`"reason":"${reason}"`);
     expect(w.fake.writes()).toBe(0);
     expect(w.sec.calls).toEqual([]);
+    if (v !== undefined) expect(r.out + r.err).not.toContain(v.trim());
   });
 
   // MUTATION-ANCHOR(测试侧): M-SETUP-CF-TOKEN-APPR
@@ -1122,6 +1137,167 @@ describe('查询令牌:轮换、撤销与 NO-RESURRECT(§20.11)', () => {
     const r = await w.run('--read-id-env', 'KW_CF_READ_ID');
     expect(r.code).toBe(2);
     expect(w.fake.r2.seen).toEqual([]);
+  });
+});
+
+describe('6b3-6 加固', () => {
+  const foreign = (cls: 'fixture' | 'real', project: string): Uint8Array =>
+    cloudflareOwnerRecord(project, cls, BUCKET);
+
+  // MUTATION-ANCHOR(测试侧): M-SETUP-CF-LOGS-OFF, M-SETUP-CF-OBS-SUB-ON
+  it.each([
+    ['logpush', { logpush: true }],
+    ['分项 logs', { observability: { enabled: false, logs: { enabled: true } } }],
+    ['分项 traces', { observability: { enabled: false, traces: { enabled: true } } }],
+  ])('请求日志经%s被打开:worker_logs 冲突,零写', async (_n, drift) => {
+    const w = world();
+    expect((await w.run()).code).toBe(0);
+    const dep = w.fake.workers.get(WORKER) as NonNullable<ReturnType<typeof w.fake.workers.get>>;
+    w.fake.workers.set(WORKER, { ...dep, ...drift });
+    const before = snapshot(w);
+    const writes = w.fake.writes();
+    const r = await w.run();
+    expect(r.code).toBe(3);
+    expect(r.err).toContain('"reason":"worker_logs_on"');
+    expect(w.fake.writes() - writes).toBe(0);
+    expect(snapshot(w)).toBe(before);
+  });
+
+  it.each([
+    [['--read-id-env', '--revoke', 'KW_CF_READ_ID', '--read-secret-env', 'KW_CF_READ_VALUE']],
+    [['--read-secret-env', '--revoke', 'KW_CF_READ_VALUE', '--read-id-env', 'KW_CF_READ_ID']],
+  ])('--revoke 夹在取值旗标与值之间(%j):退出码 2,零请求', async (args) => {
+    const w = world({ readFlags: false });
+    const r = await w.run(...args);
+    expect(r.code).toBe(2);
+    expect(r.err).toContain('flag_value');
+    expect(w.fake.r2.seen).toEqual([]);
+  });
+
+  // MUTATION-ANCHOR(测试侧): M-SETUP-CF-REVOKE-ID
+  it('--revoke 收到 64 位十六进制:即使记录里有同名标识也不读不写记录', async () => {
+    const w = world();
+    expect((await w.run()).code).toBe(0);
+    const pasted = 'e9'.repeat(32);
+    const doc = JSON.parse(dec(w.fake.r2.bytes(AUTH, 'tokens')) as string) as {
+      tokens: Array<Record<string, string>>;
+    };
+    (doc.tokens[0] as Record<string, string>)['token_id'] = pasted;
+    w.fake.r2.put(AUTH, 'tokens', utf8(JSON.stringify(doc)));
+    const reads = (): number => w.fake.r2.seen.filter((s) => s.path === `/${AUTH}/tokens`).length;
+    const n = reads();
+    const before = snapshot(w);
+    const r = await w.run('--revoke', pasted);
+    expect(r.code).toBe(3);
+    expect(r.err).toContain('"reason":"token_unknown"');
+    expect(r.out + r.err).not.toContain(pasted);
+    expect(reads()).toBe(n);
+    expect(snapshot(w)).toBe(before);
+  });
+
+  // MUTATION-ANCHOR(测试侧): M-SETUP-CF-REVOKE-NOECHO
+  it('--revoke 标识形状合而记录里没有:不进输出', async () => {
+    const w = world();
+    expect((await w.run()).code).toBe(0);
+    const r = await w.run('--revoke', 'tk-absent');
+    expect(r.code).toBe(3);
+    expect(r.err).toContain('"reason":"token_unknown"');
+    expect(r.out + r.err).not.toContain('tk-absent');
+    expect(parsed(r.out).token_id).toBeUndefined();
+  });
+
+  // MUTATION-ANCHOR(测试侧): M-SETUP-CF-TOKEN-FOREIGN
+  it.each([
+    ['授权桶属别的项目', AUTH, foreign('fixture', 'other'), 'not_owned'],
+    ['版本桶是别的语料类别', BUCKET, foreign('real', 'demo'), 'corpus_class'],
+  ])('%s:--rotate / --revoke 报归属原因而不是 not_set_up', async (_n, bucket, owner, reason) => {
+    const w = world();
+    const id = parsed((await w.run()).out).token_id as string;
+    w.fake.r2.put(bucket, 'owner', owner);
+    const before = snapshot(w);
+    for (const args of [['--rotate'], ['--revoke', id]]) {
+      const r = await w.run(...args);
+      expect(r.code).toBe(3);
+      expect(r.err).toContain(`"reason":"${reason}"`);
+      expect(r.err).toContain('"step":"cloudflare.token"');
+    }
+    expect(snapshot(w)).toBe(before);
+  });
+
+  // MUTATION-ANCHOR(测试侧): M-SETUP-CF-TOKEN-AUTH-OWNER
+  it('令牌一步检查之后授权桶改属:owner_first,钥匙串与记录零写', async () => {
+    const w = world();
+    expect((await w.run()).code).toBe(0);
+    const before = keychainValue(w);
+    const tokens = dec(w.fake.r2.bytes(AUTH, 'tokens'));
+    let swapped = false;
+    w.setSend(async (req) => {
+      const res = await w.fake.send(req);
+      // 首轮检查读完记录之后才换
+      if (!swapped && req.method === 'GET' && req.path === `/${AUTH}/tokens`) {
+        swapped = true;
+        w.fake.r2.put(AUTH, 'owner', foreign('fixture', 'other'));
+      }
+      return res;
+    });
+    const r = await w.run('--rotate');
+    expect(r.code).toBe(3);
+    expect(r.err).toContain('"reason":"owner_first"');
+    expect(keychainValue(w)).toBe(before);
+    expect(dec(w.fake.r2.bytes(AUTH, 'tokens'))).toBe(tokens);
+  });
+
+  // MUTATION-ANCHOR(测试侧): M-SETUP-CF-TOKEN-FULL-FIRST
+  it('--rotate 检查之后记录被写满:tokens_full,钥匙串里的有效值不被覆盖', async () => {
+    const w = world();
+    expect((await w.run()).code).toBe(0);
+    const before = keychainValue(w);
+    let filled = false;
+    w.setSend(async (req) => {
+      const res = await w.fake.send(req);
+      if (!filled && req.method === 'GET' && req.path === `/${AUTH}/tokens`) {
+        filled = true;
+        const doc = JSON.parse(dec(w.fake.r2.bytes(AUTH, 'tokens')) as string) as {
+          tokens: Array<Record<string, string>>;
+        };
+        const first = doc.tokens[0] as Record<string, string>;
+        for (let i = doc.tokens.length; i < 100; i++)
+          doc.tokens.push({
+            ...first,
+            [['token', 'id'].join('_')]: `tk-fill${i}`,
+            sha256: i.toString(16).padStart(64, '0'),
+          });
+        w.fake.r2.put(AUTH, 'tokens', utf8(JSON.stringify(doc)));
+      }
+      return res;
+    });
+    const r = await w.run('--rotate');
+    expect(r.code).toBe(3);
+    expect(r.err).toContain('"reason":"tokens_full"');
+    expect(keychainValue(w)).toBe(before);
+  });
+
+  // MUTATION-ANCHOR(测试侧): M-SETUP-CF-ALLOC-APPLY-RECHECK
+  it('分配记录检查之后 ready 被别人写入:alloc_missing,不补建', async () => {
+    const w = world();
+    let injected = false;
+    w.setSend(async (req) => {
+      const res = await w.fake.send(req);
+      if (!injected && req.method === 'GET' && req.path === `/${BUCKET}/ready`) {
+        // 首轮检查阶段桶还不存在;等建桶与 owner 之后那一次再写
+        if (w.fake.r2.bytes(BUCKET, 'owner') !== undefined) {
+          injected = true;
+          w.fake.r2.put(BUCKET, 'ready', utf8(READY_RECORD));
+        }
+      }
+      return res;
+    });
+    const r = await w.run();
+    expect(injected).toBe(true);
+    expect(r.code).toBe(3);
+    expect(r.err).toContain('"reason":"alloc_missing"');
+    expect(r.err).toContain('"step":"cloudflare.alloc"');
+    expect(w.fake.r2.bytes(BUCKET, 'alloc')).toBeUndefined();
   });
 });
 

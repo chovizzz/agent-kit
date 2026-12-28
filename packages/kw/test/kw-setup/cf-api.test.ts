@@ -292,6 +292,44 @@ describe('平台管理接口端口', () => {
       false,
       { enabled: false },
     ]);
+    expect([meta['compatibility_date'], meta['compatibility_flags'], meta['bindings']]).toEqual([
+      '2025-06-01',
+      ['nodejs_compat'],
+      [{ type: 'plain_text', name: 'KW_PROJECT', text: 'demo' }],
+    ]);
+    const [head, content] = (parts[2] as string).split('\r\n\r\n');
+    expect(head).toContain('name="index.js"; filename="index.js"');
+    expect(head).toContain('application/javascript+module');
+    expect(content).toBe('export default {};\r\n');
+  });
+
+  // MUTATION-ANCHOR(测试侧): M-SETUP-CF-409-SHAPE, M-SETUP-CF-409-ONLY
+  it.each([
+    ['夹着非对象', [{ code: 10004 }, 'bad'], 'E_BACKEND_IO:api_shape'],
+    ['夹着无数值码的项', [{ code: 10073 }, { code: '10004' }], 'E_BACKEND_IO:api_shape'],
+    ['夹着别的错误码', [{ code: 10004 }, { code: 10008 }], 'E_BACKEND_IO:http'],
+  ])('建桶 409 的错误列表%s:不算完成', async (_n, errors, want) => {
+    const { a } = api(() => json(409, { success: false, errors }));
+    expect(await outcome(a.createBucket('kw-demo'))).toBe(want);
+  });
+
+  // MUTATION-ANCHOR(测试侧): M-SETUP-CF-OBS-SUB-ON, M-SETUP-CF-OBS-SUB-SHAPE
+  it.each([
+    ['logs 开', { logs: { enabled: true } }, 'on'],
+    ['traces 开', { traces: { enabled: true } }, 'on'],
+    ['两项都关', { logs: { enabled: false }, traces: { enabled: false } }, 'off'],
+    ['logs 不是对象', { logs: true }, 'E_BACKEND_IO:api_shape'],
+    ['traces 缺开关', { traces: {} }, 'E_BACKEND_IO:api_shape'],
+    ['logs 开关不是布尔', { logs: { enabled: 'no' } }, 'E_BACKEND_IO:api_shape'],
+  ])('Worker 设置的分项开关(%s)', async (_n, sub, want) => {
+    const { a } = api(() => ok({ bindings: [], observability: { enabled: false, ...sub } }));
+    let got: string;
+    try {
+      got = (await a.workerSettings('kw-demo-query'))?.observability === true ? 'on' : 'off';
+    } catch (e) {
+      got = e instanceof KwError ? `${e.code}:${String(e.detail['reason'])}` : 'other';
+    }
+    expect(got).toBe(want);
   });
 
   // MUTATION-ANCHOR(测试侧): M-SETUP-CF-WORKERS-DEV

@@ -2961,6 +2961,8 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 
 6. **用例**。离线:`test/kw-setup/cloudflare.test.ts`(HTTP 层假 cloudflare,含管理接口;从零、重跑零 apply 字节不变、`--check` 零写、各冲突零写、逐个写请求注入中断后续跑、令牌 NO-RESURRECT 四例、轮换、撤销、凭证零命中;fast-check 属性:任意登记 / 轮换 / 撤销 / 时钟前进 / 写中断序列后,已撤销或已过期的值不再被 Worker 的 `authenticate` 判为有效,已有记录只增 `revoked_at`)、`test/kw-setup/cloudflare-tokens.test.ts`(纯判定,与 Worker 解析同口径,另一条纯函数属性)、`test/kw-setup/secret-store.test.ts`、`test/kw-setup/cf-api.test.ts`、`test/gates/setup-cloudflare-deps.test.ts`。真账号:见 6b3-4 汇报的待验项,随后续作业。
 
+6b3-6 加固注记(只增):`cloudflare.worker_logs` 把 `observability` 的分项开关 `logs.enabled` / `traces.enabled` 任一为真也视为开着,分项给了而形状不合即 `api_shape`;建桶的 409 应答须每项错误都带数值码且全部是「已存在」码才算完成;`--revoke` 的标识不是 `tk-` 前缀的短标识时直接 `token_unknown`,不读授权桶记录;两桶 `owner` 在而不属本项目时,令牌一步报归属原因而不是 `not_set_up`。
+
 ### 20.22 6b3-5 落细,Worker 生产发送端、部署入口与打包产物(只增;§20.10、§20.15 第 7 条、§20.21 第 5 条原文不改;节号是占位,以合并序重排)
 
 本节取代 §20.15 第 7 条「接线前缺省导出对一切请求回 503」与 §20.21 第 5 条「此前生产端口给 null」的部分。生产开门表(§20.0)不变,cloudflare 仍不在表里。代码在 `worker/fetch-send.ts`、`worker/index.ts`(`createEntry` 与缺省导出)、`src/util/worker-bindings.ts`、`src/setup/worker-bundle.ts`、`src/cli/setup.ts`。
@@ -2971,6 +2973,8 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 4. **打包产物**。`tsconfig.worker.json` 从 `worker/index.ts` 编译(去注释),`pnpm run build:worker` 输出到包目录的 `dist-worker/`,`worker/` 与 `src/` 保持源码的相对布局;**不进 npm 包**(§21.1 的打包白名单不变)。`setup` 从入口 `worker/index.js` 按值导入收集闭包:模块名只许 `worker/` 与 `src/` 之下的小写路径(无空段、无 `.` / `..` 段);缺模块、越出产物根、包说明符不是 `node:crypto`、有动态导入或 `require`、不是 UTF-8、超上限(64 个模块、单模块 1 MiB、合计 3 MiB)→ `cloudflare.worker` 一步 `worker_bundle_invalid`;入口不存在(未构建,或安装形态没有产物)→ `worker_bundle_missing`。模块按名排序,一次运行只读一次,检查与上传用同一份字节,部署摘要因此稳定。兼容日期 `2025-09-01`,开关 `nodejs_compat`,改它们会改部署摘要并重新上传。管理接口端口的模块名文法相应放宽到带目录的路径(锚点 M-SETUP-CF-MODULE-NAME)。锚点 M-SETUP-CF-BUNDLE-CLOSURE、M-SETUP-CF-BUNDLE-NAME、M-SETUP-CF-BUNDLE-PACKAGES、M-SETUP-CF-BUNDLE-DYNAMIC、M-SETUP-CF-BUNDLE-INVALID。
 5. **workers.dev 路由**。`setup cloudflare` 的步骤表在 §20.21 第 1 条的十二步之后增第十三步 `cloudflare.workers_dev`(判定资源 = 本 Worker 的 workers.dev 子域开关,经 `GET …/workers/scripts/<名>/subdomain`;开着 → `done`,关着或 Worker 不存在 → `missing`;`apply` = 同路径 `POST {"enabled":true,"previews_enabled":false}`,之后读回须为开)。排在 `cloudflare.worker_logs` 之后,日志开着是首轮冲突,路由不会被打开。自定义路由与自定义域名 `setup` 不管。真账号用例只读回开关。锚点 M-SETUP-CF-WORKERS-DEV。
 6. **用例**。离线:`test/worker/fetch-send.test.ts`(含 fast-check 属性:平台 `fetch` 被调用当且仅当请求合规)、`test/worker/worker.entry.test.ts`(WK01–WK13 经部署入口与发送端在 HTTP 层假对象存储上跑一遍;装配失败;属性:两个环境对象交替时限速各自累计)、`test/kw-setup/worker-bundle.test.ts`(真源码现编的闭包 = 冻结清单;各拒绝项;属性:结果是入口的可达集、每个模块至多读一次)、`test/object/real-worker-env.test.ts`。真账号:`test/object-real/worker.test.ts`(开关 `KW_OBJ_REAL_WORKER=1`,见 6b3-5 交付说明)。该用例的现场清理(开场与结束同一套):删 Worker、清空两个专用 Worker 桶(含 `setup` 写在桶根的键)、删探测桶,每项有次数上限,单项失败不挡后面;之后复核,有残留或任一项查不到即判失败并点名。锚点 M-OREAL-WK-CLEANUP-ALL、M-OREAL-WK-CLEANUP-UNKNOWN-FAILS。
+
+6b3-6 加固注记(只增):产物里出现带引号的导入 / 导出名即拒(`worker_bundle_invalid`)。
 
 ## 21. KW7 块契约:团队分发(只增不改;节号是占位,以合并序重排)
 
