@@ -225,7 +225,9 @@ if (base.kind === 'off' || wk.kind === 'off') {
     const r = await api('GET', `${apiBase}/r2/buckets?name_contains=kw-itest-mk-&per_page=100`);
     const list = (r.json as { result?: { buckets?: Array<{ name?: unknown }> } } | null)?.result
       ?.buckets;
-    if (r.status !== 200 || !Array.isArray(list)) throw new Error('WK_BUCKET_LIST_SHAPE');
+    // 满页即可能被分页截断:漏看的探测桶不得算作没有
+    if (r.status !== 200 || !Array.isArray(list) || list.length >= 100)
+      throw new Error('WK_BUCKET_LIST_SHAPE');
     return list
       .map((b) => b.name)
       .filter((n): n is string => typeof n === 'string' && /^kw-itest-mk-[0-9a-f]{8}$/.test(n));
@@ -597,7 +599,8 @@ if (base.kind === 'off' || wk.kind === 'off') {
 
           // 输出零命中
           for (const text of outputs)
-            for (const v of secrets) expect(text.includes(v), 'secret echoed').toBe(false);
+            for (const v of [...secrets, adm.id, adm.value])
+              expect(text.includes(v), 'secret echoed').toBe(false);
         },
       });
       concludeCase('WK-REAL-DEPLOY', r, log);
