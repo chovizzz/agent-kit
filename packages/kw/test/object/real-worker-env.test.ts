@@ -362,10 +362,12 @@ describe('object-real Worker 用例的轮询、参数与闸(6b3-5 返修)', () =
       faults: () => faults,
       attempt: async () => {
         let n = 0;
+        // 时钟每读一次进 1:次数上限被拿掉时仍在时限处停下,不把变异跑成死循环
+        let t = 0;
         const p = await pollSettling({
           maxTries: 4,
           deadlineMs: 1000,
-          now: still,
+          now: () => ++t,
           onFault: () => faults++,
           call: async () => {
             const status = answer(++n);
