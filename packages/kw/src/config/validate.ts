@@ -323,7 +323,8 @@ const APPROVAL_FIELDS = [
   'approved_on',
 ] as const;
 
-function validateApproval(raw: unknown, i: number, now: Date): Approval {
+/** 一条审批记录的形状校验(§1.5;`setup cloudflare` 的真语料令牌登记也用它,6b3-4)。 */
+export function validateApproval(raw: unknown, i: number, now: Date): Approval {
   const p = `egress.approvals[${i}]`;
   const o = asObj(raw, p);
   noUnknown(o, p, APPROVAL_FIELDS);

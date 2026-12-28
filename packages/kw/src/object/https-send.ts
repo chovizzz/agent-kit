@@ -12,6 +12,8 @@
  *
  * 两个构造入口(6b3-3):`createHttpsSend` 方法只认 GET / PUT(发布、`pull` 与 setup 用,发不出删除);
  * `createHttpsPurgeSend` 另认 DELETE,只给撤销清除(`object/s3-purge.ts`)用,只许 `cli/remote-purge.ts` 构造(依赖闸)。
+ * 第三个入口(6b3-4):`createHttpsAdminSend` 另认 POST(平台管理接口建桶),不认 DELETE,只许 `cli/setup.ts` 构造
+ * (依赖闸 `test/gates/setup-cloudflare-deps.test.ts`)。
  */
 import https from 'node:https';
 import { debuglog } from 'node:util';
@@ -24,6 +26,12 @@ export type PurgeHttpRequest = Omit<HttpRequest, 'method'> & {
   method: HttpRequest['method'] | 'DELETE';
 };
 export type PurgeHttpSend = (req: PurgeHttpRequest) => Promise<HttpResponse>;
+
+/** 平台管理接口发送端收的请求(6b3-4):方法比 `HttpRequest` 多一个 POST,没有 DELETE。 */
+export type AdminHttpRequest = Omit<HttpRequest, 'method'> & {
+  method: HttpRequest['method'] | 'POST';
+};
+export type AdminHttpSend = (req: AdminHttpRequest) => Promise<HttpResponse>;
 
 export type HttpsSendOptions = {
   /** 整个请求(连接、发送、收完应答)的时限,毫秒。 */
@@ -76,6 +84,8 @@ export type RequestFn = (
 const METHODS: ReadonlySet<string> = new Set(['GET', 'PUT']);
 // MUTATION-ANCHOR: M-OBJ-HTTPS-PURGE-METHODS(清除发送端的方法集;发布发送端仍是上一行)
 const PURGE_METHODS: ReadonlySet<string> = new Set(['GET', 'PUT', 'DELETE']);
+// MUTATION-ANCHOR: M-SETUP-CF-ADMIN-METHODS(管理接口发送端的方法集:没有 DELETE)
+const ADMIN_METHODS: ReadonlySet<string> = new Set(['GET', 'PUT', 'POST']);
 // 已编码的路径加查询串:只许 RFC 3986 的非保留字符、百分号编码与少数分隔符;无空白、无控制字符
 const PATH = /^\/[A-Za-z0-9._~%!$&'()*+,;=:@/?-]*$/;
 const HEADER_NAME = /^[a-z0-9-]+$/;
@@ -101,7 +111,11 @@ export function parseHttpsOrigin(
   return { hostname: u.hostname, port: u.port === '' ? 443 : Number(u.port), host: u.host };
 }
 
-function requestOk(req: PurgeHttpRequest, host: string, methods: ReadonlySet<string>): boolean {
+function requestOk(
+  req: { readonly method: string; readonly path: string; readonly headers: Record<string, string> },
+  host: string,
+  methods: ReadonlySet<string>,
+): boolean {
   if (!methods.has(req.method) || !PATH.test(req.path)) return false;
   for (const [k, v] of Object.entries(req.headers))
     if (!HEADER_NAME.test(k) || typeof v !== 'string' || !HEADER_VALUE.test(v)) return false;
@@ -127,11 +141,22 @@ export function createHttpsPurgeSend(
   return makeSend(opts, deps, PURGE_METHODS);
 }
 
+/**
+ * 平台管理接口的生产发送端(GET / PUT / POST;6b3-4 `setup cloudflare` 用):建桶、查桶公开性、上传 Worker 与读其设置。
+ * 其余行为与 `createHttpsSend` 相同;只许 `cli/setup.ts` 构造(依赖闸)。
+ */
+export function createHttpsAdminSend(
+  opts: HttpsSendOptions = HTTPS_SEND_DEFAULTS,
+  deps: SendDeps = {},
+): AdminHttpSend {
+  return makeSend(opts, deps, ADMIN_METHODS);
+}
+
 function makeSend(
   opts: HttpsSendOptions,
   deps: SendDeps,
   methods: ReadonlySet<string>,
-): PurgeHttpSend {
+): (req: PurgeHttpRequest | AdminHttpRequest) => Promise<HttpResponse> {
   // MUTATION-ANCHOR: M-OBJ-HTTPS-NO-NET-DEBUG
   if ((deps.netDebug ?? netDebugEnabled)())
     throw new KwError('E_CONFIG', { key: 'NODE_DEBUG', reason: 'net_debug' });

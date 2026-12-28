@@ -12,6 +12,7 @@ import type { RemoteStoreIo } from '../remote/server.js';
 import type { SpawnPort, SshTrustFiles } from '../remote/ssh-transport.js';
 import type { PurgeHttpSend } from '../object/https-send.js';
 import type { RunSealedInput } from '../leakscan/runner.js';
+import type { CloudflareSetupPorts } from '../setup/cloudflare.js';
 
 /** 适配器工厂(测试接缝:T7.11a 用计数工厂断言审批不符时「从未被调用」)。 */
 export type AdapterFactory = (a: {
@@ -71,6 +72,11 @@ export type CliHost = {
    * (`object/https-send.ts`)。bin.ts 不装配它;读它的只有 `remote-wiring.ts` 与 `remote-purge.ts`(依赖闸)。
    */
   objectSend?: () => PurgeHttpSend;
+  /**
+   * 测试接缝(KW6 6b3-4):`kw setup cloudflare` 的端口(平台管理接口与对象存储的发送端、钥匙串、随机源、Worker 打包产物)。
+   * 缺省 = 生产实现(`cli/setup.ts`)。bin.ts 不装配它;读它的只有 `cli/setup.ts`(依赖闸)。
+   */
+  cloudflareSetup?: () => CloudflareSetupPorts;
   /** 测试接缝:claude-cli 的子进程端口(缺省 = 真 runner)。 */
   processRunnerFactory?: () => ProcessRunner;
   httpAdapterFactories?: Partial<Record<HttpAdapterId, HttpAdapterFactory>>;
