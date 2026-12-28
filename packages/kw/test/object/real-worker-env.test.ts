@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import type { AdminHttpRequest, PurgeHttpRequest } from '../../src/object/https-send.js';
 import type { HttpResponse } from '../../src/object/s3.js';
 import { KwError } from '../../src/ports/errors.js';
+import { CONFIG, cliEnv } from '../helpers/cli-env.js';
 import { ObjectRealConfigError } from '../object-real/env.js';
 import type { ObjectRealOn } from '../object-real/env.js';
 import {
@@ -17,16 +18,21 @@ import {
   apiGuardDelete,
   assertSceneClean,
   cleanupScene,
+  countWrites,
   isFault,
   mkBucketName,
+  pollSettling,
   pollUntil,
   readWorkerRealEnv,
   s3GuardWk,
   sceneLine,
+  setupArgs,
+  setupFailureLine,
   workerGuard,
   workerOrigin,
 } from '../object-real/worker-env.js';
 import type { ScenePorts } from '../object-real/worker-env.js';
+import { judgeAttempts } from './redo.js';
 
 const SCHEME = ['https', ''].join(':');
 const ACCOUNT = 'a1'.repeat(16);
@@ -296,6 +302,143 @@ describe('object-real Worker 用例的边界(6b3-5)', () => {
   });
 });
 
+describe('object-real Worker 用例的轮询、参数与闸(6b3-5 返修)', () => {
+  // MUTATION-ANCHOR(测试侧): M-OREAL-WK-API-ADMIN-METHODS
+  it('管理接口闸只放 GET / PUT / POST:清单里允许的删除路径经它也零发送拒', async () => {
+    const del = req('DELETE', `${BASE}/r2/buckets/kw-itest-mk-0a1b2c3d`);
+    expect(apiAllowed(ACCOUNT, del)).toBe(true);
+    const c = counting();
+    const g = apiGuardAdmin(c.send, ACCOUNT);
+    expect(await refused(g(del as unknown as AdminHttpRequest))).toBe(true);
+    expect(c.seen).toEqual([]);
+  });
+
+  // MUTATION-ANCHOR(测试侧): M-OREAL-WK-S3-QUERY
+  it('S3 闸:查询串里再含问号即零发送拒', async () => {
+    const c = counting();
+    const g = s3GuardWk(c.send, R2);
+    for (const path of [
+      `/${WK.bucket}?list-type=2&prefix=?delete`,
+      `/${WK.bucket}?list-type=2?delete=1`,
+      `/${WK.bucket}/owner??x`,
+    ])
+      expect(
+        await refused(g({ method: 'GET', origin: R2, path, headers: {}, body: new Uint8Array(0) })),
+        path,
+      ).toBe(true);
+    expect(c.seen).toEqual([]);
+  });
+
+  // MUTATION-ANCHOR(测试侧): M-OREAL-WK-FAULT-GUARD-ONLY
+  it('故障判定:只排除闸的拒绝,别的 KwError 仍算故障', () => {
+    expect(isFault({ error: new KwError('E_BACKEND_IO', { reason: 'timeout' }) })).toBe(true);
+    expect(isFault({ error: new KwError('E_INTERNAL', { reason: 'https_request' }) })).toBe(true);
+    expect(isFault({ error: new KwError('E_BACKEND_IO', { reason: 'object_real_guard' }) })).toBe(
+      true,
+    );
+  });
+
+  // MUTATION-ANCHOR(测试侧): M-OREAL-WK-POLL-GUARD-THROWS
+  it('轮询遇到闸的拒绝立即上抛,不重试', async () => {
+    let calls = 0;
+    const p = pollUntil({
+      maxTries: 5,
+      deadlineMs: 1000,
+      now: still,
+      probe: async () => {
+        calls++;
+        throw new KwError('E_INTERNAL', { reason: 'object_real_guard' });
+      },
+    });
+    expect(await refused(p)).toBe(true);
+    expect(calls).toBe(1);
+  });
+
+  /** 一次尝试:轮询(第 n 次探测由 `answer` 给出)之后做一条断言;交回判定。 */
+  async function judged(answer: (n: number) => number, after: () => void) {
+    let faults = 0;
+    const r = await judgeAttempts({
+      faults: () => faults,
+      attempt: async () => {
+        let n = 0;
+        const p = await pollSettling({
+          maxTries: 4,
+          deadlineMs: 1000,
+          now: still,
+          onFault: () => faults++,
+          call: async () => {
+            const status = answer(++n);
+            if (status === 0) throw new Error('net');
+            return { status };
+          },
+          hit: (s) => s.status === 401,
+        });
+        expect(p.ms).not.toBeNull();
+        after();
+      },
+    });
+    return [r.verdict, r.attempts, faults];
+  }
+  const boom = (): never => {
+    throw new Error('assertion');
+  };
+
+  // MUTATION-ANCHOR(测试侧): M-OREAL-WK-POLL-NOT-FAULT
+  it('收敛轮询:期间的瞬态错不计故障,收敛后的断言失败判失败、不重做', async () => {
+    expect(await judged((n) => [0, 503][n - 1] ?? 401, boom)).toEqual(['fail', 1, 0]);
+  });
+
+  // MUTATION-ANCHOR(测试侧): M-OREAL-WK-POLL-NOT-FAULT
+  it.each([
+    ['网络错', 0],
+    ['5xx', 503],
+  ])('收敛轮询:到上限仍未收敛且期间有传输错(%s)才计故障', async (_n, status) => {
+    expect(await judged(() => status, boom)).toEqual(['inconclusive', 2, 2]);
+  });
+
+  it('收敛轮询:未收敛但没有传输错,判失败', async () => {
+    expect(await judged(() => 200, boom)).toEqual(['fail', 1, 0]);
+  });
+
+  // MUTATION-ANCHOR(测试侧): M-OREAL-WK-REVOKE-ARGS
+  it('setup 参数:撤销与轮换不带只读凭证旗标,命令不再判旗标冲突', async () => {
+    const read = ['--read-id-env', 'KW_RID', '--read-secret-env', 'KW_RVAL'];
+    const rid = `tk-${'0a'.repeat(10)}`;
+    const head = ['setup', 'cloudflare', '--config', CONFIG, '--json'];
+    expect(setupArgs(CONFIG, [])).toEqual([...head, ...read]);
+    expect(setupArgs(CONFIG, ['--check'])).toEqual([...head, ...read, '--check']);
+    for (const extra of [['--revoke', rid], ['--rotate']]) {
+      expect(setupArgs(CONFIG, extra)).toEqual([...head, ...extra]);
+      // 没有配置文件,命令在读配置处停下;旗标冲突则更早被拒
+      const r = await cliEnv().run(setupArgs(CONFIG, extra));
+      expect(r.code).not.toBe(0);
+      expect(r.err.includes('flag_conflict')).toBe(false);
+    }
+    const old = await cliEnv().run([...head, ...read, '--revoke', rid]);
+    expect([old.code, old.err.includes('flag_conflict')]).toEqual([2, true]);
+  });
+
+  it('setup 失败诊断行:只取固定文法的 step 与 reason,不带原文', () => {
+    const err = `planted-value {"code":"E_SETUP_STEP","step":"cloudflare.token","reason":"token_revoked"}`;
+    expect(setupFailureLine(3, err)).toBe(
+      'WK-SETUP-FAIL code=3 step=cloudflare.token reason=token_revoked',
+    );
+    expect(setupFailureLine(2, '"reason":"Has Space/value"')).toBe(
+      'WK-SETUP-FAIL code=2 step=- reason=-',
+    );
+  });
+
+  // MUTATION-ANCHOR(测试侧): M-OREAL-WK-WRITE-COUNT
+  it('写请求计数:PUT / POST / DELETE / PATCH 记,GET / HEAD 不记,请求照发', async () => {
+    const c = counting();
+    let n = 0;
+    const g = countWrites(c.send, () => n++);
+    for (const method of ['GET', 'HEAD', 'PUT', 'POST', 'DELETE', 'PATCH'])
+      await g({ method, path: '/x' });
+    expect([n, c.seen.length]).toEqual([4, 6]);
+  });
+});
+
 /** 内存里的现场;`over` 换掉个别动作造故障。`calls` 记每次动作。 */
 function scene(over: (s: ScenePorts) => Partial<ScenePorts> = () => ({})) {
   const state = {
@@ -341,7 +484,13 @@ describe('object-real Worker 用例的现场清理(6b3-5)', () => {
   it('清掉 Worker、两桶全部对象(含桶根键)与探测桶,只碰这两个桶', async () => {
     const s = scene();
     const r = await cleanupScene(s.ports, still);
-    expect(r).toEqual({ keysLeft: 0, workerPresent: false, probesLeft: 0, unknown: [] });
+    expect(r).toEqual({
+      keysLeft: 0,
+      workerPresent: false,
+      probesLeft: 0,
+      unknown: [],
+      keyResidue: [],
+    });
     expect([s.state.worker, s.state.probes.size]).toEqual([false, 0]);
     expect([...s.state.keys.values()].map((k) => k.size)).toEqual([0, 0]);
     const listed = s.calls.filter((c) => c.startsWith('listKeys ')).map((c) => c.split(' ')[1]);
@@ -360,7 +509,13 @@ describe('object-real Worker 用例的现场清理(6b3-5)', () => {
     expect(times(s.calls, 'deleteWorker')).toBe(CLEANUP_LIMITS.tries);
     expect(times(s.calls, `deleteKey ${WK.authBucket}/tokens`)).toBe(CLEANUP_LIMITS.tries);
     expect(s.state.probes.size).toBe(0);
-    expect(r).toEqual({ keysLeft: 7, workerPresent: true, probesLeft: 0, unknown: [] });
+    expect(r).toEqual({
+      keysLeft: 7,
+      workerPresent: true,
+      probesLeft: 0,
+      unknown: [],
+      keyResidue: [WK.bucket, WK.authBucket],
+    });
     expect(() => assertSceneClean(r)).toThrow('residue=[keys,worker] unknown=[]');
   });
 
@@ -397,13 +552,34 @@ describe('object-real Worker 用例的现场清理(6b3-5)', () => {
     expect(() => assertSceneClean(r)).toThrow(`unknown=[${item}]`);
   });
 
+  // MUTATION-ANCHOR(测试侧): M-OREAL-WK-CLEANUP-BOTH-BUCKETS
+  it.each([
+    [WK.bucket, WK.authBucket],
+    [WK.authBucket, WK.bucket],
+  ])('一个桶(%s)查不到:另一个桶的残留照样点名', async (broken, other) => {
+    const s = scene((real) => ({
+      listKeys: async (b) => (b === broken ? down() : real.listKeys(b)),
+      deleteKey: async () => 500,
+    }));
+    const r = await cleanupScene(s.ports, still);
+    expect([r.unknown, r.keyResidue]).toEqual([[`keys:${broken}`], [other]]);
+    expect(() => assertSceneClean(r)).toThrow(`residue=[keys] unknown=[keys:${broken}]`);
+    expect(() => assertSceneClean(r)).toThrow(`key_buckets=[${other}]`);
+  });
+
   it('时间用完:不再删,复核仍各查一次,判失败', async () => {
     let t = 0;
     const s = scene();
     const r = await cleanupScene(s.ports, () => (t += CLEANUP_LIMITS.budgetMs));
     expect(s.calls.filter((c) => c.startsWith('delete'))).toEqual([]);
     expect(times(s.calls, 'workerStatus')).toBe(1);
-    expect(r).toEqual({ keysLeft: 7, workerPresent: true, probesLeft: 1, unknown: [] });
+    expect(r).toEqual({
+      keysLeft: 7,
+      workerPresent: true,
+      probesLeft: 1,
+      unknown: [],
+      keyResidue: [WK.bucket, WK.authBucket],
+    });
     expect(() => assertSceneClean(r)).toThrow('residue=[keys,worker,mk_buckets]');
   });
 });

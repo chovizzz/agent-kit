@@ -133,13 +133,19 @@ export function apiAllowed(
   return false;
 }
 
-/** 平台 API 闸(管理接口发送端:GET / PUT / POST)。 */
+const ADMIN_METHODS: ReadonlySet<string> = new Set(['GET', 'PUT', 'POST']);
+
+/** 平台 API 闸(管理接口发送端:只放 GET / PUT / POST;类型之外的方法在运行时拒)。 */
 export function apiGuardAdmin(
   send: (r: AdminHttpRequest) => Promise<HttpResponse>,
   account: string,
 ): (r: AdminHttpRequest) => Promise<HttpResponse> {
   // MUTATION-ANCHOR: M-OREAL-WK-API-GUARD
-  return (req) => (apiAllowed(account, req) ? send(req) : Promise.reject(guardError()));
+  return (req) =>
+    // MUTATION-ANCHOR: M-OREAL-WK-API-ADMIN-METHODS
+    ADMIN_METHODS.has(req.method) && apiAllowed(account, req)
+      ? send(req)
+      : Promise.reject(guardError());
 }
 
 /** 平台 API 闸(测试清理用的删除发送端:只许删 Worker 与探测桶,外加只读的列举)。 */
@@ -164,7 +170,11 @@ export function s3GuardWk(
     // MUTATION-ANCHOR: M-OREAL-WK-S3-GUARD
     if (req.origin !== origin || b === null || !allowed.includes(b))
       return Promise.reject(guardError());
-    const [p = '', qs] = req.path.split('?');
+    const at = req.path.indexOf('?');
+    const p = at < 0 ? req.path : req.path.slice(0, at);
+    const qs = at < 0 ? undefined : req.path.slice(at + 1);
+    // MUTATION-ANCHOR: M-OREAL-WK-S3-QUERY
+    if (qs?.includes('?') === true) return Promise.reject(guardError());
     if (qs !== undefined) {
       const keys = qs.split('&').map((kv) => kv.split('=')[0]);
       const ok =
@@ -195,15 +205,20 @@ export function workerGuard(
       : Promise.reject(guardError());
 }
 
-/** 发送结局是不是传输故障(网络错 / 超时 / 5xx):「判无结论并限次重做」只看它。闸的拒绝不算。 */
+/** 是不是本测试闸的拒绝(`E_INTERNAL{object_real_guard}`)。 */
+export const isGuardRefusal = (e: unknown): boolean =>
+  e instanceof KwError && e.code === 'E_INTERNAL' && e.detail['reason'] === 'object_real_guard';
+
+/** 发送结局是不是传输故障(网络错 / 超时 / 5xx):「判无结论并限次重做」只看它。只有闸的拒绝不算。 */
 export function isFault(r: { status: number } | { error: unknown }): boolean {
-  if ('error' in r) return !(r.error instanceof KwError);
+  // MUTATION-ANCHOR: M-OREAL-WK-FAULT-GUARD-ONLY
+  if ('error' in r) return !isGuardRefusal(r.error);
   return r.status >= 500;
 }
 
 /**
  * 有上限的轮询(不睡眠):反复调 `probe` 直到它返回 true 或用完 `maxTries` / 到 `deadlineMs`;返回观测值
- * (首次成立时距开始的毫秒数、尝试次数、期间探测抛错的次数)。不成立 -> `ms` 为 null。
+ * (首次成立时距开始的毫秒数、尝试次数、期间探测抛错的次数)。不成立 -> `ms` 为 null。闸的拒绝立即上抛,不重试。
  */
 export async function pollUntil(o: {
   probe(): Promise<boolean>;
@@ -220,12 +235,80 @@ export async function pollUntil(o: {
     let hit = false;
     try {
       hit = await o.probe();
-    } catch {
+    } catch (e) {
+      // MUTATION-ANCHOR: M-OREAL-WK-POLL-GUARD-THROWS
+      if (isGuardRefusal(e)) throw e;
       errors++;
     }
     if (hit) return { ms: o.now() - t0, tries, errors };
   }
   return { ms: null, tries, errors };
+}
+
+/**
+ * 等平台状态收敛的轮询(路由就绪、撤销生效)。期间的网络错与 5xx 是预期的瞬态,`call` 须走不计故障的发送端;只有
+ * 「到上限仍未收敛、且期间有传输错」才经 `onFault` 记一次故障。
+ */
+export async function pollSettling<R extends { status: number }>(o: {
+  call(): Promise<R>;
+  hit(r: R): boolean;
+  maxTries: number;
+  deadlineMs: number;
+  now: () => number;
+  onFault(): void;
+}): Promise<{ ms: number | null; tries: number; errors: number }> {
+  const r = await pollUntil({
+    maxTries: o.maxTries,
+    deadlineMs: o.deadlineMs,
+    now: o.now,
+    probe: async () => {
+      const res = await o.call();
+      if (isFault(res)) throw new Error('WK_PROBE_FAULT');
+      return o.hit(res);
+    },
+  });
+  // MUTATION-ANCHOR: M-OREAL-WK-POLL-NOT-FAULT
+  if (r.ms === null && r.errors > 0) o.onFault();
+  return r;
+}
+
+/**
+ * 测试里一次 `kw setup cloudflare` 的参数。`--revoke` / `--rotate` 不部署 Worker,带只读凭证旗标即被命令拒绝
+ * (`flag_conflict`),所以这两种不带。
+ */
+export function setupArgs(config: string, extra: readonly string[]): string[] {
+  const narrowing = extra.includes('--revoke') || extra.includes('--rotate');
+  return [
+    'setup',
+    'cloudflare',
+    '--config',
+    config,
+    '--json',
+    // MUTATION-ANCHOR: M-OREAL-WK-REVOKE-ARGS
+    ...(narrowing ? [] : ['--read-id-env', 'KW_RID', '--read-secret-env', 'KW_RVAL']),
+    ...extra,
+  ];
+}
+
+/** setup 失败时的诊断行:只取 stderr 里固定文法的 `step` 与 `reason`,不带原文。 */
+export function setupFailureLine(code: number, err: string): string {
+  const pick = (name: string): string =>
+    new RegExp(`"${name}":"([a-z][a-z0-9_.]{0,63})"`).exec(err)?.[1] ?? '-';
+  return `WK-SETUP-FAIL code=${code} step=${pick('step')} reason=${pick('reason')}`;
+}
+
+const WRITE_METHODS: ReadonlySet<string> = new Set(['PUT', 'POST', 'DELETE', 'PATCH']);
+
+/** 记写请求(发出即记,成败不论)的外包层。 */
+export function countWrites<R extends { method: string }>(
+  send: (r: R) => Promise<HttpResponse>,
+  onWrite: () => void,
+): (r: R) => Promise<HttpResponse> {
+  return (req) => {
+    // MUTATION-ANCHOR: M-OREAL-WK-WRITE-COUNT
+    if (WRITE_METHODS.has(req.method)) onWrite();
+    return send(req);
+  };
 }
 
 /** 现场清理的上限:每项至多 `tries` 次;删除阶段总时间超过 `budgetMs` 后不再删,复核仍各查一次。 */
@@ -254,6 +337,8 @@ export type SceneReport = {
   readonly probesLeft: number | null;
   /** 查不到的项。 */
   readonly unknown: readonly string[];
+  /** 查到仍有对象的桶(另一个桶查不到时也照记)。 */
+  readonly keyResidue: readonly string[];
 };
 
 const GONE: ReadonlySet<number> = new Set([200, 204, 404]);
@@ -297,13 +382,18 @@ export async function cleanupScene(ports: ScenePorts, now: () => number): Promis
   for (const p of probes?.v ?? []) await remove(() => ports.deleteProbeBucket(p));
 
   const unknown: string[] = [];
+  const keyResidue: string[] = [];
   let keysLeft: number | null = 0;
   for (const b of buckets) {
     const left = await ask(() => ports.listKeys(b));
     if (left === null) {
       unknown.push(`keys:${b}`);
       keysLeft = null;
-    } else if (keysLeft !== null) keysLeft += left.v.length;
+      continue;
+    }
+    // MUTATION-ANCHOR: M-OREAL-WK-CLEANUP-BOTH-BUCKETS
+    if (left.v.length > 0) keyResidue.push(b);
+    if (keysLeft !== null) keysLeft += left.v.length;
   }
   const worker = await ask(async () => {
     const s = await ports.workerStatus();
@@ -318,6 +408,7 @@ export async function cleanupScene(ports: ScenePorts, now: () => number): Promis
     workerPresent: worker === null ? null : worker.v,
     probesLeft: after === null ? null : after.v.length,
     unknown,
+    keyResidue,
   };
 }
 
@@ -328,13 +419,13 @@ export const sceneLine = (r: SceneReport): string =>
 /** 有残留或任何一项查不到即抛,消息里列出是哪几项。 */
 export function assertSceneClean(r: SceneReport): void {
   const residue = [
-    ...(r.keysLeft !== null && r.keysLeft > 0 ? ['keys'] : []),
+    ...(r.keyResidue.length > 0 ? ['keys'] : []),
     ...(r.workerPresent === true ? ['worker'] : []),
     ...(r.probesLeft !== null && r.probesLeft > 0 ? ['mk_buckets'] : []),
   ];
   // MUTATION-ANCHOR: M-OREAL-WK-CLEANUP-UNKNOWN-FAILS
   if (residue.length > 0 || r.unknown.length > 0)
     throw new Error(
-      `WK-CLEANUP residue=[${residue.join(',')}] unknown=[${r.unknown.join(',')}] ${sceneLine(r)}`,
+      `WK-CLEANUP residue=[${residue.join(',')}] unknown=[${r.unknown.join(',')}] ${sceneLine(r)} key_buckets=[${r.keyResidue.join(',')}]`,
     );
 }

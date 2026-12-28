@@ -61,12 +61,15 @@ import {
   apiGuardDelete,
   assertSceneClean,
   cleanupScene,
+  countWrites,
   isFault,
   mkBucketName,
-  pollUntil,
+  pollSettling,
   readWorkerRealEnv,
   s3GuardWk,
   sceneLine,
+  setupArgs,
+  setupFailureLine,
   workerGuard,
   workerOrigin,
 } from './worker-env.js';
@@ -77,7 +80,12 @@ const wk = readWorkerRealEnv(process.env, base);
 const SIG = ['author', 'ization'].join('');
 const API_ORIGIN = `${['https', ''].join(':')}//${CF_API_HOST}`;
 const PUBLISH_CLOCK_MS = Date.parse('2026-06-01T08:00:00Z');
-const log = (line: string): void => console.log(line);
+/** 所有输出(setup 的标准输出与错误、Worker 应答、日志行)攒起来,核零命中。 */
+const outputs: string[] = [];
+const log = (line: string): void => {
+  outputs.push(line);
+  console.log(line);
+};
 
 if (base.kind === 'off' || wk.kind === 'off') {
   describe.skip('object-real Worker(KW_OBJ_REAL / KW_OBJ_REAL_WORKER 未开启:整套跳过,零请求)', () => {
@@ -91,6 +99,10 @@ if (base.kind === 'off' || wk.kind === 'off') {
   const apiBase = `/client/v4/accounts/${account}`;
   const clock = { now: () => new Date() };
   let faults = 0;
+  /** `setup` 经管理接口与对象存储发出的写请求数。 */
+  let writes = 0;
+  /** 运行中产生的敏感值(历次尝试的查询令牌、子域、派生凭证),与环境里的一起核零命中。 */
+  const minted = new Set<string>();
   /** 记传输故障(网络错 / 超时 / 5xx;闸的拒绝不算)的外包层。 */
   const counted =
     <R>(s: (r: R) => Promise<HttpResponse>) =>
@@ -136,12 +148,12 @@ if (base.kind === 'off' || wk.kind === 'off') {
       derive = newDerive();
       throw e;
     }
-    return { id: p.accessKeyId, value: p[('secretAccess' + 'Key') as 'secretAccessKey'] };
+    const pair = { id: p.accessKeyId, value: p[('secretAccess' + 'Key') as 'secretAccessKey'] };
+    minted.add(pair.id).add(pair.value);
+    return pair;
   };
   const storeOf = (bucket: string, pair: Pair, send: HttpSend = storeSend) =>
     createS3ObjectStore({ origin: r2, bucket, region: 'auto', ...signerOf(pair) }, { send, clock });
-  /** 所有输出(setup 的标准输出与错误、日志行)攒起来,最后核零命中。 */
-  const outputs: string[] = [];
   const bearerOf = (v: string): string => `Bearer ${v}`;
 
   /** 平台 API 请求(管理令牌只进请求头)。 */
@@ -265,8 +277,8 @@ if (base.kind === 'off' || wk.kind === 'off') {
         env,
         clock,
         cloudflareSetup: () => ({
-          apiSend: adminSend,
-          storeSend,
+          apiSend: countWrites(adminSend, () => writes++),
+          storeSend: countWrites(storeSend, () => writes++),
           keychain: null,
           random32: () => new Uint8Array(randomBytes(32)),
           workerBundle: bundle,
@@ -297,19 +309,9 @@ if (base.kind === 'off' || wk.kind === 'off') {
       0o600,
     );
     e.mem.setMode(CONFIG.slice(0, CONFIG.lastIndexOf('/')), 0o700);
-    const r = await e.run([
-      'setup',
-      'cloudflare',
-      '--config',
-      CONFIG,
-      '--json',
-      '--read-id-env',
-      'KW_RID',
-      '--read-secret-env',
-      'KW_RVAL',
-      ...extra,
-    ]);
+    const r = await e.run(setupArgs(CONFIG, extra));
     outputs.push(r.out, r.err);
+    if (r.code !== 0) log(setupFailureLine(r.code, r.err));
     return r;
   }
   type Steps = { steps: Array<{ id: string; outcome: string }>; token_id?: string };
@@ -355,16 +357,21 @@ if (base.kind === 'off' || wk.kind === 'off') {
   /** 调一次 Worker。 */
   async function callWorker(
     origin: string,
-    o: { bearer?: string; body?: unknown; method?: 'GET' | 'POST'; path?: string },
+    o: {
+      bearer?: string;
+      body?: unknown;
+      method?: 'GET' | 'POST';
+      path?: string;
+      /** 收敛轮询里的探测:瞬态错误是预期的,不计故障(由 `pollSettling` 决定记不记)。 */
+      uncounted?: boolean;
+    },
   ): Promise<{
     status: number;
     text: string;
     headers: Readonly<Record<string, string | undefined>>;
   }> {
-    const send = workerGuard(
-      counted(createHttpsAdminSend({ timeoutMs: 30_000, maxResponseBytes: 2 * 1024 * 1024 })),
-      origin,
-    );
+    const raw = createHttpsAdminSend({ timeoutMs: 30_000, maxResponseBytes: 2 * 1024 * 1024 });
+    const send = workerGuard(o.uncounted === true ? raw : counted(raw), origin);
     const method = o.method ?? 'POST';
     const bytes = method === 'GET' ? new Uint8Array(0) : utf8(JSON.stringify(o.body ?? {}));
     const res = await send({
@@ -440,167 +447,177 @@ if (base.kind === 'off' || wk.kind === 'off') {
         attempt: async (n) => {
           await cleanScene();
           const qv = randomBytes(32).toString('hex');
-
-          // 1. setup 从零、重跑零 apply、--check 零写
-          const one = await setup(qv);
-          expect(one.err, 'first setup stderr').toBe('');
-          expect(one.code).toBe(0);
-          const s1 = stepsOf(one.out);
-          expect(s1.steps.map((s) => s.id)).toEqual([...CLOUDFLARE_STEP_IDS]);
-          for (const s of s1.steps) expect(['applied', 'skipped'], s.id).toContain(s.outcome);
-          for (const id of [
-            'cloudflare.owner',
-            'cloudflare.token',
-            'cloudflare.worker',
-            'cloudflare.workers_dev',
-          ])
-            expect(s1.steps.find((s) => s.id === id)?.outcome, id).toBe('applied');
-          const rid = s1.token_id;
-          expect(rid).toMatch(/^tk-[0-9a-f]{20}$/);
-          // 1b. workers.dev 路由由 setup 打开:读回,并在其后立即轮询就绪(时限口径仍从打开后起算)
-          const sub = await api('GET', `${apiBase}/workers/subdomain`);
-          const subName = (sub.json as { result?: { subdomain?: unknown } } | null)?.result
-            ?.subdomain;
-          expect([sub.status, typeof subName]).toEqual([200, 'string']);
-          const origin = workerOrigin(subName as string);
-          const secrets = [...on.secrets, qv, subName as string];
-          const route = await api('GET', `${apiBase}/workers/scripts/${WK.worker}/subdomain`);
-          expect([
-            route.status,
-            (route.json as { result?: { enabled?: unknown } } | null)?.result?.enabled,
-          ]).toEqual([200, true]);
-          const ready = await pollUntil({
-            maxTries: 150,
-            deadlineMs: 180_000,
-            now: Date.now,
-            probe: async () => {
-              const s = await callWorker(origin, { body: rpc(1, 'tools/list') });
-              return s.status === 401 && s.text === FIXED.deny.body;
-            },
-          });
-          log(`WK-ROUTE ms=${String(ready.ms)} tries=${ready.tries} errors=${ready.errors}`);
-          expect(ready.ms, 'Worker route never answered with the fixed 401').not.toBeNull();
-
-          const two = await setup(qv);
-          expect(two.code).toBe(0);
-          expect(stepsOf(two.out).steps.map((s) => s.outcome)).toEqual(
-            Array(CLOUDFLARE_STEP_IDS.length).fill('skipped'),
-          );
-          const chk = await setup(qv, ['--check']);
-          expect(chk.code).toBe(0);
-          log(
-            `WK-SETUP attempt=${n} first=${s1.steps.map((s) => s.outcome[0]).join('')} rerun=zero_apply`,
-          );
-
-          // 2. 一代合成版本(派生 S3 凭证 + 生产发布代码)
-          const release = await publishOne();
-
-          // 4. 逐工具冒烟与固定应答
-          const init = await callWorker(origin, {
-            bearer: qv,
-            body: rpc(1, 'initialize', {
-              protocolVersion: '2025-06-18',
-              capabilities: {},
-              clientInfo: { name: 'kw-itest', version: '0' },
-            }),
-          });
-          expect(init.status, 'initialize').toBe(200);
-          const list = await callWorker(origin, { bearer: qv, body: rpc(2, 'tools/list') });
-          expect(list.status).toBe(200);
-          const names = (
-            JSON.parse(list.text) as { result: { tools: Array<{ name: string }> } }
-          ).result.tools.map((t) => t.name);
-          expect(names.sort()).toEqual(['kw_fact', 'kw_index', 'kw_page', 'kw_search']);
-          const tools = [
-            { name: 'kw_index', args: {} },
-            { name: 'kw_page', args: { page_id: 'index.md' } },
-            { name: 'kw_search', args: { query: QUERY_WORD } },
-            { name: 'kw_fact', args: { fact_id: 'f-1' } },
-          ];
-          for (const [i, t] of tools.entries()) {
-            const s = await callWorker(origin, {
-              bearer: qv,
-              body: rpc(10 + i, 'tools/call', { name: t.name, arguments: t.args }),
-            });
-            expect([s.status, s.headers['cache-control'], s.headers['vary']], t.name).toEqual([
+          minted.add(qv);
+          try {
+            // 1. setup 从零、重跑零 apply、--check 零写
+            const one = await setup(qv);
+            expect(one.err === '', `first setup stderr len=${one.err.length}`).toBe(true);
+            expect(one.code).toBe(0);
+            expect(writes, 'write counter is wired').toBeGreaterThan(0);
+            const s1 = stepsOf(one.out);
+            expect(s1.steps.map((s) => s.id)).toEqual([...CLOUDFLARE_STEP_IDS]);
+            for (const s of s1.steps) expect(['applied', 'skipped'], s.id).toContain(s.outcome);
+            for (const id of [
+              'cloudflare.owner',
+              'cloudflare.token',
+              'cloudflare.worker',
+              'cloudflare.workers_dev',
+            ])
+              expect(s1.steps.find((s) => s.id === id)?.outcome, id).toBe('applied');
+            const rid = s1.token_id;
+            expect(rid).toMatch(/^tk-[0-9a-f]{20}$/);
+            // 1b. workers.dev 路由由 setup 打开:读回,并在其后立即轮询就绪(时限口径仍从打开后起算)
+            const sub = await api('GET', `${apiBase}/workers/subdomain`);
+            const subName = (sub.json as { result?: { subdomain?: unknown } } | null)?.result
+              ?.subdomain;
+            expect([sub.status, typeof subName]).toEqual([200, 'string']);
+            const origin = workerOrigin(subName as string);
+            minted.add(subName as string);
+            const route = await api('GET', `${apiBase}/workers/scripts/${WK.worker}/subdomain`);
+            const shown = (route.json as { result?: Record<string, unknown> } | null)?.result;
+            expect([route.status, shown?.['enabled'], shown?.['previews_enabled']]).toEqual([
               200,
-              'no-store',
-              'Authorization',
+              true,
+              false,
             ]);
-            const p = toolPayload(s.text);
-            expect(p.isError, t.name).toBe(false);
-            expect(p.payload['release_id'], t.name).toBe(release);
-            log(`WK-SMOKE tool=${t.name} status=${s.status} release=${release}`);
-          }
-          const noTok = await callWorker(origin, { body: rpc(3, 'tools/list') });
-          const wrongTok = await callWorker(origin, {
-            bearer: sha256Hex(utf8(`wrong-${qv}`)),
-            body: rpc(3, 'tools/list'),
-          });
-          expect([noTok.status, noTok.text]).toEqual([401, FIXED.deny.body]);
-          expect([wrongTok.status, wrongTok.text]).toEqual([401, FIXED.deny.body]);
-          const get = await callWorker(origin, { method: 'GET', bearer: qv });
-          expect([get.status, get.text]).toEqual([405, FIXED.method.body]);
-          const query = await callWorker(origin, {
-            bearer: qv,
-            path: '/mcp?probe=1',
-            body: rpc(4, 'tools/list'),
-          });
-          expect([query.status, query.text]).toEqual([400, FIXED.query.body]);
+            const ready = await pollSettling({
+              maxTries: 150,
+              deadlineMs: 180_000,
+              now: Date.now,
+              onFault: () => faults++,
+              call: () => callWorker(origin, { body: rpc(1, 'tools/list'), uncounted: true }),
+              hit: (s) => s.status === 401 && s.text === FIXED.deny.body,
+            });
+            log(`WK-ROUTE ms=${String(ready.ms)} tries=${ready.tries} errors=${ready.errors}`);
+            expect(ready.ms, 'Worker route never answered with the fixed 401').not.toBeNull();
 
-          // 5. Worker 的只读凭证:读得到,写两桶都被平台拒,写后读回不存在
-          const own = await s3Key('GET', WK.bucket, 'owner', on.read);
-          expect(own.status, 'read credential reads owner').toBe(200);
-          const probeKey = `kw-itest-probe-${randomBytes(4).toString('hex')}`;
-          const adm = await adminPair();
-          // 两桶的写都先发出并记下应答,再逐桶断言与读回:一桶的读回故障不让另一桶没被试到
-          const denied: Array<{ bucket: string; status: number; code: string }> = [];
-          for (const b of [WK.bucket, WK.authBucket]) {
-            const w = await s3Key('PUT', b, probeKey, on.read, utf8('x'));
-            log(
-              `WK-DENY-WRITE bucket=${b === WK.bucket ? 'ver' : 'auth'} status=${w.status} code=${w.code}`,
+            const two = await setup(qv);
+            expect(two.code).toBe(0);
+            expect(stepsOf(two.out).steps.map((s) => s.outcome)).toEqual(
+              Array(CLOUDFLARE_STEP_IDS.length).fill('skipped'),
             );
-            denied.push({ bucket: b, ...w });
-          }
-          for (const w of denied) {
-            expect([w.status, w.code], w.bucket).toEqual([403, 'AccessDenied']);
-            expect((await s3Key('GET', w.bucket, probeKey, adm)).status, w.bucket).toBe(404);
-          }
+            const beforeCheck = writes;
+            const chk = await setup(qv, ['--check']);
+            expect(chk.code).toBe(0);
+            expect(stepsOf(chk.out).steps.map((s) => s.outcome)).toEqual(
+              Array(CLOUDFLARE_STEP_IDS.length).fill('skipped'),
+            );
+            expect(writes - beforeCheck, '--check write requests').toBe(0);
+            log(
+              `WK-SETUP attempt=${n} first=${s1.steps.map((s) => s.outcome[0]).join('')} rerun=zero_apply`,
+            );
 
-          // 6. 撤销与生效时延;不复活
-          const before = await callWorker(origin, {
-            bearer: qv,
-            body: rpc(20, 'tools/call', { name: 'kw_index', arguments: {} }),
-          });
-          expect(before.status, 'token works before revoke').toBe(200);
-          const rv = await setup(qv, ['--revoke', rid as string]);
-          expect(rv.code).toBe(0);
-          const t0 = Date.now();
-          const gone = await pollUntil({
-            maxTries: 200,
-            deadlineMs: 120_000,
-            now: Date.now,
-            probe: async () => {
+            // 2. 一代合成版本(派生 S3 凭证 + 生产发布代码)
+            const release = await publishOne();
+
+            // 4. 逐工具冒烟与固定应答
+            const init = await callWorker(origin, {
+              bearer: qv,
+              body: rpc(1, 'initialize', {
+                protocolVersion: '2025-06-18',
+                capabilities: {},
+                clientInfo: { name: 'kw-itest', version: '0' },
+              }),
+            });
+            expect(init.status, 'initialize').toBe(200);
+            const list = await callWorker(origin, { bearer: qv, body: rpc(2, 'tools/list') });
+            expect(list.status).toBe(200);
+            const names = (
+              JSON.parse(list.text) as { result: { tools: Array<{ name: string }> } }
+            ).result.tools.map((t) => t.name);
+            expect(names.sort()).toEqual(['kw_fact', 'kw_index', 'kw_page', 'kw_search']);
+            const tools = [
+              { name: 'kw_index', args: {} },
+              { name: 'kw_page', args: { page_id: 'index.md' } },
+              { name: 'kw_search', args: { query: QUERY_WORD } },
+              { name: 'kw_fact', args: { fact_id: 'f-1' } },
+            ];
+            for (const [i, t] of tools.entries()) {
               const s = await callWorker(origin, {
                 bearer: qv,
-                body: rpc(21, 'tools/call', { name: 'kw_index', arguments: {} }),
+                body: rpc(10 + i, 'tools/call', { name: t.name, arguments: t.args }),
               });
-              return s.status === 401 && s.text === FIXED.deny.body;
-            },
-          });
-          log(
-            `WK-REVOKE ms=${String(gone.ms)} tries=${gone.tries} errors=${gone.errors} since_revoke_exit_ms=${Date.now() - t0}`,
-          );
-          expect(gone.ms, 'revoked token still accepted').not.toBeNull();
-          const again = await setup(qv);
-          expect(again.code).toBe(3);
-          expect(again.err).toContain('"step":"cloudflare.token"');
-          expect(again.err).toContain('"reason":"token_revoked"');
+              expect([s.status, s.headers['cache-control'], s.headers['vary']], t.name).toEqual([
+                200,
+                'no-store',
+                'Authorization',
+              ]);
+              const p = toolPayload(s.text);
+              expect(p.isError, t.name).toBe(false);
+              expect(p.payload['release_id'], t.name).toBe(release);
+              log(`WK-SMOKE tool=${t.name} status=${s.status} release=${release}`);
+            }
+            const noTok = await callWorker(origin, { body: rpc(3, 'tools/list') });
+            const wrongTok = await callWorker(origin, {
+              bearer: sha256Hex(utf8(`wrong-${qv}`)),
+              body: rpc(3, 'tools/list'),
+            });
+            expect([noTok.status, noTok.text === FIXED.deny.body]).toEqual([401, true]);
+            expect([wrongTok.status, wrongTok.text === FIXED.deny.body]).toEqual([401, true]);
+            const get = await callWorker(origin, { method: 'GET', bearer: qv });
+            expect([get.status, get.text === FIXED.method.body]).toEqual([405, true]);
+            const query = await callWorker(origin, {
+              bearer: qv,
+              path: '/mcp?probe=1',
+              body: rpc(4, 'tools/list'),
+            });
+            expect([query.status, query.text === FIXED.query.body]).toEqual([400, true]);
 
-          // 输出零命中
-          for (const text of outputs)
-            for (const v of [...secrets, adm.id, adm.value])
-              expect(text.includes(v), 'secret echoed').toBe(false);
+            // 5. Worker 的只读凭证:读得到,写两桶都被平台拒,写后读回不存在
+            const own = await s3Key('GET', WK.bucket, 'owner', on.read);
+            expect(own.status, 'read credential reads owner').toBe(200);
+            const probeKey = `kw-itest-probe-${randomBytes(4).toString('hex')}`;
+            const adm = await adminPair();
+            // 两桶的写都先发出并记下应答,再逐桶断言与读回:一桶的读回故障不让另一桶没被试到
+            const denied: Array<{ bucket: string; status: number; code: string }> = [];
+            for (const b of [WK.bucket, WK.authBucket]) {
+              const w = await s3Key('PUT', b, probeKey, on.read, utf8('x'));
+              log(
+                `WK-DENY-WRITE bucket=${b === WK.bucket ? 'ver' : 'auth'} status=${w.status} code=${w.code}`,
+              );
+              denied.push({ bucket: b, ...w });
+            }
+            for (const w of denied) {
+              expect([w.status, w.code], w.bucket).toEqual([403, 'AccessDenied']);
+              expect((await s3Key('GET', w.bucket, probeKey, adm)).status, w.bucket).toBe(404);
+            }
+
+            // 6. 撤销与生效时延;不复活
+            const before = await callWorker(origin, {
+              bearer: qv,
+              body: rpc(20, 'tools/call', { name: 'kw_index', arguments: {} }),
+            });
+            expect(before.status, 'token works before revoke').toBe(200);
+            const rv = await setup(qv, ['--revoke', rid as string]);
+            expect(rv.code).toBe(0);
+            const t0 = Date.now();
+            const gone = await pollSettling({
+              maxTries: 200,
+              deadlineMs: 120_000,
+              now: Date.now,
+              onFault: () => faults++,
+              call: () =>
+                callWorker(origin, {
+                  bearer: qv,
+                  body: rpc(21, 'tools/call', { name: 'kw_index', arguments: {} }),
+                  uncounted: true,
+                }),
+              hit: (s) => s.status === 401 && s.text === FIXED.deny.body,
+            });
+            log(
+              `WK-REVOKE ms=${String(gone.ms)} tries=${gone.tries} errors=${gone.errors} since_revoke_exit_ms=${Date.now() - t0}`,
+            );
+            expect(gone.ms, 'revoked token still accepted').not.toBeNull();
+            const again = await setup(qv);
+            expect(again.code).toBe(3);
+            expect(again.err.includes('"step":"cloudflare.token"'), 'failed step').toBe(true);
+            expect(again.err.includes('"reason":"token_revoked"'), 'failure reason').toBe(true);
+          } finally {
+            // 输出零命中:中途失败也扫;输出与敏感值跨尝试累积,重做盖不掉前一次的命中
+            for (const text of outputs)
+              for (const v of [...on.secrets, ...minted])
+                expect(text.includes(v), 'secret echoed').toBe(false);
+          }
         },
       });
       concludeCase('WK-REAL-DEPLOY', r, log);
