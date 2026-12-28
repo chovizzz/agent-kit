@@ -106,6 +106,19 @@ describe('依赖闸:删除端口只在清除路径上(6r2)', () => {
       expect(strip(SRC.find((x) => x.rel === f)?.text ?? ''), f).toMatch(/'DELETE'/);
   });
 
+  // MUTATION-ANCHOR(测试侧): M-ST-CF-GET-WIRE
+  it('status --remote 的装配用只认 GET 的发送端,清除装配用清除发送端', () => {
+    const code = strip(SRC.find((f) => f.rel === 'cli/remote-purge.ts')?.text ?? '');
+    const at = code.indexOf('export function inspectAssemblyOf');
+    const purgeAt = code.indexOf('export function purgeAssemblyOf');
+    expect(purgeAt).toBeGreaterThan(-1);
+    expect(at).toBeGreaterThan(purgeAt);
+    const inspect = code.slice(at, code.indexOf('const EXIT_OF_INSPECT'));
+    expect(inspect).toMatch(/cloudflarePurgePortOf\(host, cfg, cloudflareInspectSendsOf\(host\)\)/);
+    expect(inspect).not.toMatch(/\bcloudflareSendsOf\b/);
+    expect(code.slice(purgeAt, at)).toMatch(/cloudflareSendsOf\(host\)/);
+  });
+
   it("帧协议的 'purge_delete' 只在协议表、远端助手与 ssh 清除端口", () => {
     expect(
       mentionViolations(SRC, /'purge_delete'/, [

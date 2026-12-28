@@ -1257,6 +1257,31 @@ describe('M-PRIM-SANITIZE-TOTAL:脱敏器读原错误失败时退回固定文本
     expect(out).not.toBe(forged);
     expect(errorText(out).includes(planted)).toBe(false);
   });
+  // MUTATION-ANCHOR(测试侧): M-PRIM-SANITIZE-ORIGIN
+  it('真 Error 换成断言类原型(含改名与伪造字段)不放行;真断言失败与无属性的断言实例照常放行', () => {
+    let assertion: unknown;
+    try {
+      expect(1).toBe(2);
+    } catch (x) {
+      assertion = x;
+    }
+    const proto = Object.getPrototypeOf(assertion) as object;
+    const swapped = Object.setPrototypeOf(new Error(planted), proto) as Error;
+    const dressed = Object.setPrototypeOf(
+      Object.assign(new Error(planted), { name: 'AssertionError', showDiff: false, ok: undefined }),
+      proto,
+    ) as Error;
+    for (const forged of [swapped, dressed]) {
+      const out = sanitizeUnexpected(forged);
+      expect(out).not.toBe(forged);
+      expect(errorText(out).includes(planted)).toBe(false);
+    }
+    // 对照:断言库直接构造、不带任何附加属性的实例(部分匹配器就是这样抛的)仍放行
+    const Ctor = proto.constructor as new (message: string) => Error;
+    const bare = new Ctor('bare');
+    expect(sanitizeUnexpected(bare)).toBe(bare);
+    expect(sanitizeUnexpected(assertion)).toBe(assertion);
+  });
   it('经 denied:被拒错误的取值器抛错 -> 以投影断言失败,不带原文、不是二次错误', async () => {
     const { raw, second } = throwingGetter('code');
     const view = new MemObjects().store();

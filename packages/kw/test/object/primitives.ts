@@ -424,7 +424,13 @@ const ASSERTION_CLASSES: ReadonlySet<unknown> = new Set(
     return [];
   }),
 );
-/** `e` 是不是本套件断言库抛出的断言失败(按类,不按名字)。 */
+/**
+ * 来源标记:断言库的构造函数把 `message` 定义成自有的可枚举数据属性、`name` 留在类原型上;`new Error(x)` 换原型
+ * 得到的对象 `message` 不可枚举。(蓄意逐个伪造属性描述符不在此防护内。)
+ */
+const constructedByAssertionClass = (e: object): boolean =>
+  Object.getOwnPropertyDescriptor(e, 'message')?.enumerable === true && !Object.hasOwn(e, 'name');
+/** `e` 是不是本套件断言库抛出的断言失败(按类与来源标记,不按名字)。 */
 export const isSuiteAssertion = (e: unknown): boolean => {
   // 全函数:判类本身抛错(Proxy 陷阱、原型上的取值器)按「不是」处理;只认真错误对象(不认 Proxy 与仿造原型的对象)
   try {
@@ -432,7 +438,9 @@ export const isSuiteAssertion = (e: unknown): boolean => {
       !types.isProxy(e) &&
       types.isNativeError(e) &&
       e instanceof Error &&
-      ASSERTION_CLASSES.has(Object.getPrototypeOf(e)?.constructor)
+      ASSERTION_CLASSES.has(Object.getPrototypeOf(e)?.constructor) &&
+      // MUTATION-ANCHOR: M-PRIM-SANITIZE-ORIGIN
+      constructedByAssertionClass(e)
     );
   } catch {
     return false;

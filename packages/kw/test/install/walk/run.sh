@@ -199,6 +199,7 @@ new_files() {
   "$DOCKER" exec -u 0 "$1" touch /tmp/.kw-walk-sentinel || fail "new-file sentinel"
   "$DOCKER" exec -u 0 "$1" node /opt/kw-walk/walk-scan.mjs since --mark /tmp/.kw-walk-mark --root / \
     --exclude /proc --exclude /sys --exclude /dev >"$2" || fail "new-file listing"
+  # MUTATION-ANCHOR: M-DIST-WALK-SENTINEL(哨兵不核 -> 空清单的「零新增文件」空过)
   grep -qx '/tmp/.kw-walk-sentinel' "$2" || fail "new-file listing is blind: sentinel missing"
 }
 mark() {

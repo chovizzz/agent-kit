@@ -7,7 +7,11 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { PKG_ROOT } from '../helpers/deps.js';
-import { cleanupViolations, harnessShapeViolations } from './walk/harness-shape.mjs';
+import {
+  cleanupViolations,
+  harnessShapeViolations,
+  sentinelViolations,
+} from './walk/harness-shape.mjs';
 
 const W = join(PKG_ROOT, 'test', 'install', 'walk');
 const FILES = ['run.sh', 'Dockerfile.client', 'Dockerfile.remote'];
@@ -66,5 +70,29 @@ describe('M-DIST-HARNESS-SHAPE:走通脚本不建网络、不发布端口、不�
     const t = f(RUN);
     expect(t).not.toBe(RUN);
     expect(cleanupViolations(t).length).toBeGreaterThan(0);
+  });
+});
+
+describe('M-DIST-WALK-SENTINEL:新增文件清单必须核到哨兵', () => {
+  const CHECK = `grep -qx '/tmp/.kw-walk-sentinel' "$2" || fail "new-file listing is blind: sentinel missing"`;
+
+  // MUTATION-ANCHOR(测试侧): M-DIST-WALK-SENTINEL
+  it('run.sh 的 new_files 先写哨兵、再列清单、最后核哨兵', () => {
+    expect(sentinelViolations(RUN)).toEqual([]);
+  });
+
+  it.each([
+    ['哨兵核对换成 true', (t: string) => t.replace(CHECK, 'true')],
+    ['核不到也不 fail', (t: string) => t.replace(CHECK, CHECK.replace(/\|\| fail .*$/, '|| true'))],
+    [
+      '核对挪到列清单之前',
+      (t: string) =>
+        t.replace(CHECK, 'true').replace('new_files() {\n', `new_files() {\n  ${CHECK}\n`),
+    ],
+    ['不写哨兵', (t: string) => t.replace('touch /tmp/.kw-walk-sentinel', 'true')],
+  ])('负例:%s -> 判红', (_n, f) => {
+    const t = f(RUN);
+    expect(t).not.toBe(RUN);
+    expect(sentinelViolations(t).length).toBeGreaterThan(0);
   });
 });
