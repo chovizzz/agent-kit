@@ -143,7 +143,8 @@ function world(o: WorldOpts = {}) {
         '--config',
         CONFIG,
         '--json',
-        ...(o.readFlags === false
+        // `--rotate` / `--revoke` 不接受只读凭证旗标
+        ...(o.readFlags === false || extra.includes('--rotate') || extra.includes('--revoke')
           ? []
           : ['--read-id-env', 'KW_CF_READ_ID', '--read-secret-env', 'KW_CF_READ_VALUE']),
         ...extra,
@@ -464,6 +465,62 @@ describe('kw setup cloudflare(§20.11 / §20.21)', () => {
     expect(snapshot(w)).toBe(before);
   });
 
+  // MUTATION-ANCHOR(测试侧): M-SETUP-CF-PUBLIC-BOTH
+  it('版本桶缺、授权桶在且公开:首轮即 bucket_public,零写(不先建版本桶)', async () => {
+    const w = world();
+    w.fake.r2.buckets.set(AUTH, new Map());
+    w.fake.managedPublic.add(AUTH);
+    const r = await w.run();
+    expect(r.code).toBe(3);
+    expect(r.err).toContain('"reason":"bucket_public"');
+    expect(r.err).toContain('"step":"cloudflare.public"');
+    expect(w.fake.api.filter((a) => a.method === 'POST')).toEqual([]);
+    expect(w.fake.writes()).toBe(0);
+    expect(w.sec.writes()).toBe(0);
+  });
+
+  // MUTATION-ANCHOR(测试侧): M-SETUP-CF-WORKER-EXACT-BINDINGS
+  it.each([
+    ['多一个 R2 桶绑定', { type: 'r2_bucket', name: 'EXTRA_BUCKET' }],
+    ['多一个机密绑定', { type: 'secret_text', name: 'EXTRA_VALUE' }],
+    ['多一个纯文本绑定', { type: 'plain_text', name: 'EXTRA_TEXT', text: 'x' }],
+  ])('Worker 绑定集合不精确(%s):重新部署,收回多出的绑定', async (_n, extra) => {
+    const w = world();
+    expect((await w.run()).code).toBe(0);
+    const dep = w.fake.workers.get(WORKER) as NonNullable<ReturnType<typeof w.fake.workers.get>>;
+    const names = dep.bindings.map((b) => b.name).sort();
+    w.fake.workers.set(WORKER, { ...dep, bindings: [...dep.bindings, extra] });
+    const r = await w.run();
+    expect(r.code).toBe(0);
+    expect(outcomes(r.out)).toEqual([...Array(10).fill('skipped'), 'applied', 'skipped']);
+    expect(
+      w.fake.workers
+        .get(WORKER)
+        ?.bindings.map((b) => b.name)
+        .sort(),
+    ).toEqual(names);
+  });
+
+  // MUTATION-ANCHOR(测试侧): M-SETUP-CF-WORKER-OWNER-FIRST
+  it('上传 Worker 前复核归属:worker 步检查时 owner 被换 -> owner_first,零上传', async () => {
+    const w = world();
+    let registeredToken = false;
+    w.setSend(async (req) => {
+      // 令牌已登记并复核之后,只有 worker 步会读 Worker 设置;此后只有上传前的复核会再看版本桶
+      if (registeredToken && req.method === 'GET' && req.path.endsWith(`/${WORKER}/settings`))
+        w.fake.r2.put(BUCKET, 'owner', cloudflareOwnerRecord('other', 'fixture', BUCKET));
+      const res = await w.fake.send(req);
+      if (req.method === 'PUT' && req.path === `/${AUTH}/tokens`) registeredToken = true;
+      return res;
+    });
+    const r = await w.run();
+    expect(r.code).toBe(3);
+    expect(r.err).toContain('"reason":"owner_first"');
+    expect(r.err).toContain('"step":"cloudflare.worker"');
+    expect(w.fake.api.filter((a) => a.method === 'PUT')).toEqual([]);
+    expect(w.fake.workers.size).toBe(0);
+  });
+
   it.each([
     ['版本桶名以 -auth 结尾', { bucket: 'kw-demo-auth' }, 'bucket_name'],
     ['版本桶名过长', { bucket: `k${'w'.repeat(58)}` }, 'bucket_name'],
@@ -629,39 +686,49 @@ describe('kw setup cloudflare(§20.11 / §20.21)', () => {
     expect(authOk(w, value)).toBe(true);
   });
 
-  it('逐个写请求注入中断(发出前断 / 生效后应答丢失)后重跑:终态与一次走通相同', async () => {
+  /**
+   * 写请求依次是:建两桶(管理接口)、四条记录(条件写)、`tokens`(条件写,重读重试)、上传 Worker(管理接口)。
+   * 中断那次的退出码:管理接口写 -> 3;记录写发出前断 -> 重读见缺 -> 3,生效后丢应答 -> 重读见已在 -> 0;
+   * `tokens` 写两种都由重读重试收敛 -> 0。
+   */
+  const WRITES = [
+    { before: 3, after: 3 },
+    { before: 3, after: 3 },
+    { before: 3, after: 0 },
+    { before: 3, after: 0 },
+    { before: 3, after: 0 },
+    { before: 3, after: 0 },
+    { before: 0, after: 0 },
+    { before: 3, after: 3 },
+  ] as const;
+
+  it.each(
+    WRITES.flatMap((codes, i) =>
+      (['before', 'after'] as const).map((how) => [i + 1, how, codes[how]] as const),
+    ),
+  )('第 %i 个写请求中断(%s):该次退出码 %i,重跑后终态与一次走通相同', async (nth, how, code) => {
     const clean = world();
     expect((await clean.run()).code).toBe(0);
     const want = snapshot(clean);
-    const total = clean.fake.writes();
-    expect(total).toBe(8);
-    await holds(
-      fc.asyncProperty(
-        fc.integer({ min: 1, max: total }),
-        fc.constantFrom('before', 'after'),
-        async (nth, how) => {
-          const w = world();
-          let k = 0;
-          w.setSend(async (req) => {
-            if (req.method !== 'GET' && ++k === nth) {
-              if (how === 'before') throw new Error('cut');
-              await w.fake.send(req);
-              throw new Error('lost');
-            }
-            return w.fake.send(req);
-          });
-          await w.run();
-          expect(k).toBeGreaterThanOrEqual(nth);
-          w.setSend(w.fake.send);
-          const again = await w.run();
-          expect(again.code).toBe(0);
-          expect(snapshot(w)).toBe(want);
-          const third = await w.run();
-          expect(outcomes(third.out)).toEqual(Array(STEP_COUNT).fill('skipped'));
-        },
-      ),
-      { numRuns: 40 },
-    );
+    expect(clean.fake.writes()).toBe(WRITES.length);
+    const w = world();
+    let k = 0;
+    w.setSend(async (req) => {
+      if (req.method !== 'GET' && ++k === nth) {
+        if (how === 'before') throw new Error('cut');
+        await w.fake.send(req);
+        throw new Error('lost');
+      }
+      return w.fake.send(req);
+    });
+    expect((await w.run()).code).toBe(code);
+    expect(k).toBeGreaterThanOrEqual(nth);
+    w.setSend(w.fake.send);
+    const again = await w.run();
+    expect(again.code).toBe(0);
+    expect(snapshot(w)).toBe(want);
+    const third = await w.run();
+    expect(outcomes(third.out)).toEqual(Array(STEP_COUNT).fill('skipped'));
   });
 });
 
@@ -706,6 +773,48 @@ describe('查询令牌:轮换、撤销与 NO-RESURRECT(§20.11)', () => {
     const unknown = await w.run('--revoke', 'tk-nope');
     expect(unknown.code).toBe(3);
     expect(unknown.err).toContain('"reason":"token_unknown"');
+  });
+
+  // MUTATION-ANCHOR(测试侧): M-SETUP-CF-REVOKE-NOECHO
+  it('--revoke 收到记录里没有的值(如误贴了令牌):输出与错误里不出现它', async () => {
+    const w = world();
+    expect((await w.run()).code).toBe(0);
+    const pasted = 'e9'.repeat(32);
+    const r = await w.run('--revoke', pasted);
+    expect(r.code).toBe(3);
+    expect(r.err).toContain('"reason":"token_unknown"');
+    expect(r.out + r.err).not.toContain(pasted);
+    expect(parsed(r.out).token_id).toBeUndefined();
+  });
+
+  // MUTATION-ANCHOR(测试侧): M-SETUP-CF-NARROW-NO-READ
+  it.each([
+    ['--rotate', ['--rotate']],
+    ['--revoke', ['--revoke', 'tk-x']],
+  ])('%s 同时给只读凭证旗标:flag_conflict,零请求', async (_n, args) => {
+    const w = world({ readFlags: false });
+    const r = await w.run(
+      ...args,
+      '--read-id-env',
+      'KW_CF_READ_ID',
+      '--read-secret-env',
+      'KW_CF_READ_VALUE',
+    );
+    expect(r.code).toBe(2);
+    expect(r.err).toContain('flag_conflict');
+    expect(w.fake.r2.seen).toEqual([]);
+  });
+
+  it.each([
+    [['--read-id-env', '--rotate', 'KW_CF_READ_ID', '--read-secret-env', 'KW_CF_READ_VALUE']],
+    [['--read-secret-env', '--rotate', 'KW_CF_READ_VALUE', '--read-id-env', 'KW_CF_READ_ID']],
+  ])('--rotate 夹在取值旗标与值之间(%j):退出码 2,不静默摘掉', async (args) => {
+    const w = world({ readFlags: false });
+    const r = await w.run(...args);
+    expect(r.code).toBe(2);
+    expect(r.err).toContain('flag_value');
+    expect(w.fake.r2.seen).toEqual([]);
+    expect(w.sec.writes()).toBe(0);
   });
 
   // MUTATION-ANCHOR(测试侧): M-SETUP-NO-RESURRECT
@@ -813,6 +922,7 @@ describe('查询令牌:轮换、撤销与 NO-RESURRECT(§20.11)', () => {
     expect(r.code).toBe(3);
     expect(r.err).toContain('"reason":"token_approval"');
     expect(w.fake.writes()).toBe(0);
+    expect(w.sec.writes()).toBe(0);
   });
 
   it('真语料:审批已过期 -> token_approval', async () => {
@@ -822,6 +932,16 @@ describe('查询令牌:轮换、撤销与 NO-RESURRECT(§20.11)', () => {
     const r = await w.run();
     expect(r.code).toBe(3);
     expect(r.err).toContain('"reason":"token_approval"');
+    expect(w.fake.writes()).toBe(0);
+    expect(w.sec.writes()).toBe(0);
+  });
+
+  it('真语料:审批到期晚于 90 天 -> expires_at 截到 90 天', async () => {
+    const w = world({
+      yaml: yamlOf({ corpus: 'real', approvalExpires: '2026-12-18T08:00:00.000Z' }),
+    });
+    expect((await w.run()).code).toBe(0);
+    expect(tokensOf(w)[0]?.expires_at).toBe(T0 + 90 * DAY);
   });
 
   // MUTATION-ANCHOR(测试侧): M-SETUP-CF-TOKEN-TTL

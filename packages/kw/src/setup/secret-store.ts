@@ -59,18 +59,26 @@ export function macKeychain(d: {
   homeDir: string;
   timeoutMs?: number;
 }): Keychain {
-  const run = (args: readonly string[], stdin: string) =>
-    d.runner.run(
-      {
-        file: SECURITY_TOOL,
-        args,
-        cwd: '/',
-        env: { HOME: d.homeDir },
-        stdin,
-        maxStdoutBytes: MAX_STDOUT,
-      },
-      AbortSignal.timeout(d.timeoutMs ?? CALL_TIMEOUT_MS),
-    );
+  const run = async (args: readonly string[], stdin: string) => {
+    const abort = new AbortController();
+    // MUTATION-ANCHOR: M-SETUP-KEYCHAIN-TIMEOUT
+    const timer = setTimeout(() => abort.abort(), d.timeoutMs ?? CALL_TIMEOUT_MS);
+    try {
+      return await d.runner.run(
+        {
+          file: SECURITY_TOOL,
+          args,
+          cwd: '/',
+          env: { HOME: d.homeDir },
+          stdin,
+          maxStdoutBytes: MAX_STDOUT,
+        },
+        abort.signal,
+      );
+    } finally {
+      clearTimeout(timer);
+    }
+  };
   return {
     async read(item) {
       assertItem(item);

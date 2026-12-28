@@ -405,6 +405,15 @@ describe('管理接口发送端(6b3-4,§20.21 第 2 条)', () => {
       refused,
     );
     expect(f.calls).toEqual([]);
+    for (const [i, method] of (['GET', 'PUT'] as const).entries()) {
+      const sent = admin(req({ method }));
+      const call = await nth(f.calls, i + 1);
+      expect(call.opts.method).toBe(method);
+      const reply = new FakeRes(200, {});
+      call.respond(reply);
+      finish(reply, ['{}']);
+      expect((await sent).status).toBe(200);
+    }
     const p = admin({
       ...req(),
       method: 'POST',
@@ -412,7 +421,7 @@ describe('管理接口发送端(6b3-4,§20.21 第 2 条)', () => {
       headers: { host: HOST, 'content-length': '2' },
       body: utf8('{}'),
     });
-    const c = await nth(f.calls);
+    const c = await nth(f.calls, 3);
     expect([c.opts.method, c.opts.path, c.req.body?.toString()]).toEqual([
       'POST',
       '/client/v4/x',

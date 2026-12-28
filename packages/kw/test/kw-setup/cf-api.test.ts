@@ -2,6 +2,7 @@
  * KW6 6b3-4 平台管理接口窄端口(`setup/cf-api.ts`,§20.21 第 2 条):只发往固定主机、路径由已核形状的名字拼出、
  * 错误只带封闭枚举、桶公开性判定、Worker 上传关日志。发送端是记录请求的假件。
  */
+import { inspect } from 'node:util';
 import { describe, expect, it } from 'vitest';
 import type { AdminHttpRequest } from '../../src/object/https-send.js';
 import { HttpTimeout } from '../../src/object/s3.js';
@@ -128,14 +129,23 @@ describe('平台管理接口端口', () => {
       'E_INTERNAL:cf_api_request',
     ],
   ])('错误(%s)只带枚举,不回显', async (_n, reply, want) => {
-    const { a } = api(reply);
+    let got = 'resolved';
     let text = '';
     try {
-      await a.bucketExists('kw-demo');
+      await api(reply).a.bucketExists('kw-demo');
     } catch (e) {
-      text = `${String(e)} ${JSON.stringify(e)} ${e instanceof Error ? String(e.stack) : ''}`;
+      got = e instanceof KwError ? `${e.code}:${String(e.detail['reason'])}` : 'other';
+      const cause = e instanceof Error ? e.cause : undefined;
+      // `showHidden` 带出不可枚举的 `cause`;另单独展开一次
+      text = [
+        String(e),
+        JSON.stringify(e),
+        e instanceof Error ? String(e.stack) : '',
+        inspect(e, { depth: 10, showHidden: true }),
+        inspect(cause, { depth: 10, showHidden: true }),
+      ].join(' ');
     }
-    expect(await outcome(api(reply).a.bucketExists('kw-demo'))).toBe(want);
+    expect(got).toBe(want);
     expect(text).not.toContain(SYN.account);
     expect(text).not.toContain(SYN.admin);
     expect(text).not.toContain('api.cloudflare.com');
@@ -147,15 +157,63 @@ describe('平台管理接口端口', () => {
     expect(await outcome(a.workerSettings('kw-demo-query'))).toBe('ok:null');
   });
 
-  it('建桶:POST 到桶集合,体只有名字;409(本账号已有)算完成', async () => {
-    const { a, seen } = api((r) => (r.method === 'POST' ? json(409, {}) : ok({})));
-    expect(await outcome(a.createBucket('kw-demo'))).toBe('ok:undefined');
-    expect([seen[0]?.method, seen[0]?.path, new TextDecoder().decode(seen[0]?.body)]).toEqual([
-      'POST',
-      `${BASE}/r2/buckets`,
-      '{"name":"kw-demo"}',
-    ]);
+  // MUTATION-ANCHOR(测试侧): M-SETUP-CF-CREATE-409
+  it.each([
+    ['别的冲突码', json(409, { success: false, errors: [{ code: 10008 }] }), 'E_BACKEND_IO:http'],
+    ['没有错误码', json(409, { success: false, errors: [] }), 'E_BACKEND_IO:http'],
+    ['信封不合', json(409, {}), 'E_BACKEND_IO:api_shape'],
+    ['不是 JSON', { status: 409, headers: {}, body: utf8('<html>') }, 'E_BACKEND_IO:api_shape'],
+  ])('建桶 409 但不是「已存在」(%s):不算完成', async (_n, res, want) => {
+    const { a } = api(() => res);
+    expect(await outcome(a.createBucket('kw-demo'))).toBe(want);
   });
+
+  // MUTATION-ANCHOR(测试侧): M-SETUP-CF-API-VALUE
+  it.each([
+    ['空串', ''],
+    ['带空格', 'a b'],
+    ['带换行', 'ab\n'],
+  ])('管理令牌值不合(%s):构造即拒,零请求', (_n, v) => {
+    let sent = 0;
+    let got = 'built';
+    try {
+      createCfAdminApi({
+        account: SYN.account,
+        adminValue: v,
+        send: async () => {
+          sent++;
+          return ok({});
+        },
+      });
+    } catch (e) {
+      got = e instanceof KwError ? `${e.code}:${String(e.detail['reason'])}` : 'other';
+    }
+    expect([got, sent]).toEqual(['E_INTERNAL:cf_api_value', 0]);
+  });
+
+  // MUTATION-ANCHOR(测试侧): M-SETUP-CF-SETTINGS-BINDINGS
+  it.each([
+    ['缺失', {}],
+    ['null', { bindings: null }],
+  ])('Worker 设置的 bindings %s -> api_shape(不当作没有绑定)', async (_n, result) => {
+    const { a } = api(() => ok(result));
+    expect(await outcome(a.workerSettings('kw-demo-query'))).toBe('E_BACKEND_IO:api_shape');
+  });
+
+  it.each([10004, 10073])(
+    '建桶:POST 到桶集合,体只有名字;409 + 已存在码 %i 算完成',
+    async (code) => {
+      const { a, seen } = api((r) =>
+        r.method === 'POST' ? json(409, { success: false, errors: [{ code }] }) : ok({}),
+      );
+      expect(await outcome(a.createBucket('kw-demo'))).toBe('ok:undefined');
+      expect([seen[0]?.method, seen[0]?.path, new TextDecoder().decode(seen[0]?.body)]).toEqual([
+        'POST',
+        `${BASE}/r2/buckets`,
+        '{"name":"kw-demo"}',
+      ]);
+    },
+  );
 
   // MUTATION-ANCHOR(测试侧): M-SETUP-CF-PUBLIC
   it.each([

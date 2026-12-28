@@ -43,8 +43,10 @@ const badArgs = (reason: string): KwError => new KwError('E_CONFIG', { path: 'ar
 function parseFlags(
   args: readonly string[],
   allowed: readonly string[],
-): { values: Map<string, string>; checkOnly: boolean } {
+  switches: readonly string[] = [],
+): { values: Map<string, string>; on: Set<string>; checkOnly: boolean } {
   const values = new Map<string, string>();
+  const on = new Set<string>();
   let checkOnly = false;
   for (let i = 0; i < args.length; i++) {
     const name = args[i] as string;
@@ -53,13 +55,18 @@ function parseFlags(
       checkOnly = true;
       continue;
     }
+    if (switches.includes(name)) {
+      if (on.has(name)) throw badArgs('flag_repeated');
+      on.add(name);
+      continue;
+    }
     if (!allowed.includes(name)) throw badArgs('unexpected_argument');
     const value = args[++i];
     if (value === undefined || value.startsWith('--') || values.has(name))
       throw badArgs('flag_value');
     values.set(name, value);
   }
-  return { values, checkOnly };
+  return { values, on, checkOnly };
 }
 
 const VALUE_FLAGS = {
@@ -159,17 +166,16 @@ function cloudflarePortsOf(host: CliHost): CloudflareSetupPorts {
  * 旗标只收环境变量**名**与记录标识;`--rotate` 与 `--revoke` 互斥。端口在第一次远端操作时才构造。
  */
 const cloudflare: SetupProvider = ({ host, configPath }, args) => {
-  const rotateAt = args.indexOf('--rotate');
-  if (rotateAt >= 0 && args.indexOf('--rotate', rotateAt + 1) >= 0) throw badArgs('flag_repeated');
-  const rest = args.filter((a) => a !== '--rotate');
-  const { values, checkOnly } = parseFlags(rest, [
-    '--revoke',
-    '--read-id-env',
-    '--read-secret-env',
-  ]);
+  // `--rotate` 按位置解析:夹在某个取值旗标与它的值之间会报错,不会被静默摘掉
+  const { values, on, checkOnly } = parseFlags(
+    args,
+    ['--revoke', '--read-id-env', '--read-secret-env'],
+    ['--rotate'],
+  );
+  const rotate = on.has('--rotate');
   const revokeId = values.get('--revoke');
   if (revokeId !== undefined && !RECORD_ID.test(revokeId)) throw badArgs('flag_value');
-  if (revokeId !== undefined && rotateAt >= 0) throw badArgs('flag_conflict');
+  if (revokeId !== undefined && rotate) throw badArgs('flag_conflict');
   const idEnv = values.get('--read-id-env');
   const valueEnv = values.get('--read-secret-env');
   if ((idEnv === undefined) !== (valueEnv === undefined)) throw badArgs('flag_half');
@@ -178,9 +184,12 @@ const cloudflare: SetupProvider = ({ host, configPath }, args) => {
   const mode: CloudflareMode =
     revokeId !== undefined
       ? { kind: 'revoke', recordId: revokeId }
-      : rotateAt >= 0
+      : rotate
         ? { kind: 'rotate' }
         : { kind: 'setup' };
+  // `--rotate` / `--revoke` 不部署 Worker:给了只读凭证旗标即拒,不静默忽略
+  // MUTATION-ANCHOR: M-SETUP-CF-NARROW-NO-READ
+  if (mode.kind !== 'setup' && idEnv !== undefined) throw badArgs('flag_conflict');
   let ports: CloudflareSetupPorts | null = null;
   const built = cloudflareSteps({
     fs: host.fs,
@@ -220,7 +229,8 @@ export async function cmdSetup(
   } finally {
     close?.();
   }
-  emit({ setup: target, check_only: checkOnly, steps: report.steps, ...(summary?.() ?? {}) });
+  // 固定字段在后:目标自带的字段盖不掉它们
+  emit({ ...(summary?.() ?? {}), setup: target, check_only: checkOnly, steps: report.steps });
   const f = report.failure;
   if (f === null) return 0;
   for (const line of f.manual) host.stderr(`manual [${f.step}] ${line}\n`);

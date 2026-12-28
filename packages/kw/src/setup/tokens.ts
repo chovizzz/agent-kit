@@ -127,11 +127,13 @@ export function standingOf(
   if (r.revoked_at !== undefined) return 'revoked';
   const exp = Date.parse(r.expires_at);
   if (!(nowMs < exp)) return 'expired';
+  const created = Date.parse(r.created_at);
   if (
     r.project !== scope.project ||
     r.corpus_class !== scope.corpusClass ||
     r.scope !== 'read' ||
-    !(exp - Date.parse(r.created_at) <= TOKEN_TTL_MS)
+    // MUTATION-ANCHOR: M-SETUP-TOKEN-TTL-ORDER
+    !(exp > created && exp - created <= TOKEN_TTL_MS)
   )
     return 'foreign';
   return 'live';

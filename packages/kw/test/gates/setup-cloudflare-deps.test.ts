@@ -7,6 +7,9 @@
 import { describe, expect, it } from 'vitest';
 import { importsOf, srcFiles } from '../helpers/deps.js';
 
+/** HTTP 方法字面量:单引号、双引号、反引号都算。 */
+const POST = /['"`]POST['"`]/;
+const DELETE = /['"`]DELETE['"`]/;
 const strip = (s: string): string => s.replace(/\/\*[\s\S]*?\*\/|(?<=^|\s)\/\/.*$/gm, ' ');
 const SRC = srcFiles();
 const CF_SETUP = [
@@ -43,11 +46,10 @@ describe('依赖闸:setup cloudflare(§20.21)', () => {
     // 既有例外:模型网关传输在本块之前就用 POST;按出现次数钉死,新增一处即红
     const transport = 'adapters/http-transport.ts';
     expect(
-      mentionViolations(SRC, /'POST'/, ['object/https-send.ts', 'setup/cf-api.ts', transport]),
+      mentionViolations(SRC, POST, ['object/https-send.ts', 'setup/cf-api.ts', transport]),
     ).toEqual([]);
-    expect(strip(SRC.find((f) => f.rel === transport)?.text ?? '').match(/'POST'/g)).toHaveLength(
-      4,
-    );
+    const text = strip(SRC.find((f) => f.rel === transport)?.text ?? '');
+    expect(text.match(new RegExp(POST, 'g'))).toHaveLength(4);
   });
 
   it('测试缝 cloudflareSetup 只由 cli/setup.ts 读;cli/bin.ts 不设', () => {
@@ -73,7 +75,8 @@ describe('依赖闸:setup cloudflare(§20.21)', () => {
         specs.filter((s) => /purge/.test(s)),
         r,
       ).toEqual([]);
-      expect(/\bObject(Auth)?PurgeStore\b|'DELETE'/.test(strip(f?.text ?? '')), r).toBe(false);
+      const code = strip(f?.text ?? '');
+      expect(/\bObject(Auth)?PurgeStore\b/.test(code) || DELETE.test(code), r).toBe(false);
     }
   });
 
@@ -90,12 +93,15 @@ describe('依赖闸:setup cloudflare(§20.21)', () => {
         ['object/https-send.ts', 'cli/setup.ts'],
       ),
     ).toEqual(['cli/pull.ts']);
-    expect(
-      mentionViolations([{ rel: 'object/s3.ts', text: "const m = 'POST';" }], /'POST'/, [
-        'object/https-send.ts',
-        'setup/cf-api.ts',
-      ]),
-    ).toEqual(['object/s3.ts']);
+    for (const q of ["'", '"', '`']) {
+      expect(
+        mentionViolations([{ rel: 'object/s3.ts', text: `const m = ${q}POST${q};` }], POST, [
+          'object/https-send.ts',
+          'setup/cf-api.ts',
+        ]),
+      ).toEqual(['object/s3.ts']);
+      expect(DELETE.test(`${q}DELETE${q}`)).toBe(true);
+    }
     // 注释里的提及不算
     expect(
       mentionViolations(

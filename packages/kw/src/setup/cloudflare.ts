@@ -597,11 +597,12 @@ export function cloudflareSteps(d: CloudflareSetupDeps): CloudflareSteps {
       if (mode.kind === 'revoke') {
         const st = await tokenState();
         if (st === 'pending') return { state: 'conflict', reason: 'not_set_up' };
-        rid = mode.recordId;
         const plan = planRevoke(st.rows, mode.recordId, d.now().getTime());
-        if (plan.kind === 'already') return { state: 'done' };
+        // 只有记录里确有的标识才进输出:没找到的那个是使用者的原样输入(可能误贴了令牌值)
+        // MUTATION-ANCHOR: M-SETUP-CF-REVOKE-NOECHO
         if (plan.kind === 'refuse') return { state: 'conflict', reason: plan.reason };
-        return { state: 'missing' };
+        rid = mode.recordId;
+        return plan.kind === 'already' ? { state: 'done' } : { state: 'missing' };
       }
       // 本机来源先核(缺工具、未设环境变量在任何写之前就报)
       const local = await localValue(l);
@@ -684,11 +685,16 @@ export function cloudflareSteps(d: CloudflareSetupDeps): CloudflareSteps {
       if (s !== null && !ownWorker(s, l)) return { state: 'conflict', reason: 'worker_foreign' };
       const b = portsOf().workerBundle;
       if (s === null || b === null) return { state: 'missing' };
+      const secretNames = [WORKER_BINDINGS.readId, WORKER_BINDINGS.readValue];
+      // 绑定集合须恰好是本命令上传的那一组:带外追加的绑定(写权限、别的桶)靠重新部署收回
+      // MUTATION-ANCHOR: M-SETUP-CF-WORKER-EXACT-BINDINGS
+      const exact =
+        s.plain.size === Object.keys(plainBindings(l)).length + 1 &&
+        s.others.size === secretNames.length;
       const fresh =
+        exact &&
         s.plain.get(WORKER_BINDINGS.deploy) === deployDigest(l, b) &&
-        [WORKER_BINDINGS.readId, WORKER_BINDINGS.readValue].every(
-          (n) => s.others.get(n) === 'secret_text',
-        );
+        secretNames.every((n) => s.others.get(n) === 'secret_text');
       return fresh ? { state: 'done' } : { state: 'missing' };
     });
 
@@ -717,6 +723,9 @@ export function cloudflareSteps(d: CloudflareSetupDeps): CloudflareSteps {
       { type: 'secret_text', name: WORKER_BINDINGS.readId, text: id },
       { type: 'secret_text', name: WORKER_BINDINGS.readValue, text: value },
     ];
+    // check 到 apply 之间命名空间可能被撤销或改属:上传前与写记录的各步一样复核
+    // MUTATION-ANCHOR: M-SETUP-CF-WORKER-OWNER-FIRST
+    await requireOwned();
     await (await adminApi()).uploadWorker(l.worker, { ...b, bindings });
   });
 
@@ -762,12 +771,18 @@ export function cloudflareSteps(d: CloudflareSetupDeps): CloudflareSteps {
         guarded(async () => {
           const l = await cfg();
           const a = await adminApi();
+          // 两桶都查完再下结论:缺一个桶不得盖过另一个桶的公开冲突(否则会先建桶再发现)
+          let missing = false;
           for (const b of [l.bucket, l.authBucket]) {
-            if (!(await a.bucketExists(b))) return { state: 'missing' };
+            if (!(await a.bucketExists(b))) {
+              // MUTATION-ANCHOR: M-SETUP-CF-PUBLIC-BOTH
+              missing = true;
+              continue;
+            }
             // MUTATION-ANCHOR: M-SETUP-CF-PUBLIC-CONFLICT
             if (await a.bucketPublic(b)) return { state: 'conflict', reason: 'bucket_public' };
           }
-          return { state: 'done' };
+          return missing ? { state: 'missing' } : { state: 'done' };
         }),
       apply: async () => {
         throw new StepError('bucket_missing');

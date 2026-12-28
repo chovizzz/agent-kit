@@ -2,7 +2,7 @@
  * KW6 6b3-4 钥匙串端口(`setup/secret-store.ts`,§20.21 第 4 条):值只经标准输入交给 `security`,argv 不含值;
  * 读回形状严格;缺工具、失败、超时都是固定枚举。子进程是记录调用的假端口(离线项目不起真子进程)。
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { ProcessOutcome, ProcessRunner, ProcessSpec } from '../../src/ports/process.js';
 import { KeychainError, SECURITY_TOOL, macKeychain } from '../../src/setup/secret-store.js';
 import { utf8 } from '../../src/util/hash.js';
@@ -103,16 +103,32 @@ describe('钥匙串端口(macOS security)', () => {
     expect(r.calls).toHaveLength(0);
   });
 
-  it('每次调用都带时限(信号会被中止)', async () => {
-    let signal: AbortSignal | undefined;
-    const r: ProcessRunner = {
-      run: (_s, sig) => {
-        signal = sig;
-        return Promise.resolve(exited(44));
-      },
-    };
-    await macKeychain({ runner: r, homeDir: '/home/u', timeoutMs: 1 }).read(ITEM);
-    await new Promise((res) => setTimeout(res, 20));
-    expect(signal?.aborted).toBe(true);
+  // MUTATION-ANCHOR(测试侧): M-SETUP-KEYCHAIN-TIMEOUT
+  it('挂起的调用到时限即被中止,按 keychain_failed 返回;返回后不留定时器', async () => {
+    vi.useFakeTimers();
+    try {
+      const signals: AbortSignal[] = [];
+      const hung: ProcessRunner = {
+        run: (_s, sig) =>
+          new Promise((res) => {
+            signals.push(sig);
+            sig.addEventListener('abort', () => res({ kind: 'aborted' }));
+          }),
+      };
+      const kc = macKeychain({ runner: hung, homeDir: '/home/u', timeoutMs: 1000 });
+      for (const call of [() => kc.read(ITEM), () => kc.write(ITEM, VALUE, 'create')]) {
+        const p = outcome(call());
+        await vi.advanceTimersByTimeAsync(999);
+        expect(signals.at(-1)?.aborted).toBe(false);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(signals.at(-1)?.aborted).toBe(true);
+        expect(await p).toBe('keychain_failed');
+      }
+      const quick = macKeychain({ runner: runner(() => exited(44)), homeDir: '/home/u' });
+      expect(await outcome(quick.read(ITEM))).toBe('null');
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
