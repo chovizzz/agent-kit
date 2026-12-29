@@ -4,7 +4,8 @@ import { FsExistsError, FsNotFoundError, identityOf } from '../ports/fs.js';
 import type { SealedSnapshot } from '../ports/snapshot.js';
 import type { Manifest } from '../ports/types.js';
 import { canonicalJson, sha256Canonical, sha256Hex, utf8 } from '../util/hash.js';
-import { CONTRACT_VERSION, isReadableContractVersion } from '../util/versions.js';
+import { isReadableManifestVersion } from '../util/versions.js';
+import { assertManifestCurrency, manifestVersionFor } from './currency.js';
 import { isParseShapeOk } from './parse-params.js';
 
 const MANIFEST = 'MANIFEST.json';
@@ -27,7 +28,9 @@ export function buildManifest(
   body: Omit<Manifest, 'snapshot_id' | 'manifest_sha256' | 'kw_contract'>,
 ): Manifest {
   // MUTATION-ANCHOR: M-CONTRACT-WRITE-2
-  const base = { kw_contract: CONTRACT_VERSION, ...body };
+  const base = { kw_contract: manifestVersionFor(body.sources), ...body };
+  // 写出前按读回同一套规则自核:不产出读端必拒的清单(估算的内存快照不经 verifySnapshot,也在这里核)
+  assertManifestCurrency(base);
   const sha = manifestDigest(base);
   return { ...base, snapshot_id: snapshotIdOf(body.generation, sha), manifest_sha256: sha };
 }
@@ -187,7 +190,7 @@ function isManifestShape(m: unknown): m is Manifest {
   if (typeof m !== 'object' || m === null) return false;
   const o = m as Record<string, unknown>;
   return (
-    isReadableContractVersion(o['kw_contract']) &&
+    isReadableManifestVersion(o['kw_contract']) &&
     typeof o['snapshot_id'] === 'string' &&
     typeof o['generation'] === 'number' &&
     typeof o['manifest_sha256'] === 'string' &&
@@ -225,6 +228,8 @@ export async function verifySnapshot(dir: string, fs: FsPort): Promise<Manifest>
     throw new KwError('E_SNAPSHOT_MISMATCH', { reason: 'manifest_shape' });
   const m = parsed;
   if (!sourcesParseShapeOk(m)) throw new KwError('E_SNAPSHOT_MISMATCH', { reason: 'parse_shape' });
+  // MUTATION-ANCHOR: M-CUR-VERIFY-CALLED(去掉 -> 版本与 currency 键的配对、版本 4 的加核都不执行)
+  assertManifestCurrency(m);
   const { snapshot_id: _sid, manifest_sha256: _msha, ...rest } = m;
   void _sid;
   void _msha;

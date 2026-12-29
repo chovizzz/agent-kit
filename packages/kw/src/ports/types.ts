@@ -37,8 +37,12 @@ export type ManifestParseJson = {
 };
 export type ManifestParse = ManifestParseCsv | ManifestParseJson;
 
+/** 来源的现行口径(§24):`explicit` = 须有明确生效语句(缺省);`stated` = 核对属实的陈述即现行。 */
+export type SourceCurrency = 'explicit' | 'stated';
+
 export type Manifest = {
-  kw_contract: 1 | 2 | 3;
+  /** 4 = 至少一个来源为 `stated`(§24 第 2 条);其余清单写 3。 */
+  kw_contract: 1 | 2 | 3 | 4;
   snapshot_id: string;
   generation: number;
   created_at: string;
@@ -52,6 +56,8 @@ export type Manifest = {
     scope_rule: ScopeRule;
     /** 1b 新增:仅 json / csv 源带。缺失 = 1a 产物,读取处(parseParamsOf)拒绝。 */
     parse?: ManifestParse;
+    /** §24:只写 `stated`;缺键即 `explicit`。读取一律经 `source/currency.ts` 的 `currencyOf`。 */
+    currency?: 'stated';
   }>;
   files: ManifestFile[];
   private_sha256: string;
