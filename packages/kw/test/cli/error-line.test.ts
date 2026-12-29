@@ -13,7 +13,9 @@ const DATA = `${HOME}/.kw/demo`;
 
 async function built() {
   const e = cliEnv();
-  await e.run(['init', '--name', 'demo', '--fixture']);
+  expect((await e.run(['init', '--name', 'demo', '--fixture'])).code).toBe(0);
+  // 下面几例靠「此时还没有 store」把它注入成坏目录 / 普通文件
+  expect(e.mem.exists(`${DATA}/store`)).toBe(false);
   return e;
 }
 
@@ -157,8 +159,16 @@ describe('errorLine:归类', () => {
                 : w === 'array'
                   ? [1, v]
                   : { path: v, cause: s };
-        const line = errorLine({ code: 'E_X', detail: { d: v } }, known ? ROOTS : {});
-        return line.startsWith('error: E_X {') && !line.includes('zq');
+        const line = errorLine(
+          { code: 'E_X', detail: { d: v, keep: 'bad_mode' } },
+          known ? ROOTS : {},
+        );
+        // 同时要留得住非路径字段:整份清空不算通过
+        return (
+          line.startsWith('error: E_X {') &&
+          line.includes('"keep":"bad_mode"') &&
+          !line.includes('zq')
+        );
       }),
       { numRuns: 1000 },
     );

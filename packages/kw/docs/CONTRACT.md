@@ -2348,8 +2348,8 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 ### 19.26-ep 错误行不带绝对路径(只增;节号是占位,以合并序重排)
 
 1. 范围:`kw` 写到 stderr 的 `error: <code> <detail>` 行(含 `kw --version`、`kw leak-scan`)。错误码、退出码、`detail` 的键、`reason` 等非路径取值不变;进程内的 `detail` 对象不变,只改渲染。渲染点唯一:`cli/error-line.ts`。
-2. 规则:`detail` 里每个字符串叶子与键名,从第一个绝对路径(含 `~/`)起点到串尾整段换掉(路径可含空格,结尾无从判断)。起点 = 前一个字符不是 ASCII 字母 / 数字 / `_ . ~ -` 的 `/`;不含起点的串逐字节原样。
-3. 换成什么:`data_dir` 之下 -> `<data_dir>/<相对部分>`(本身、或相对部分带 `..` -> `<data_dir>`);存放目录之下 -> `<storage_root>`;恰为 `data_dir` / 存放目录的祖先 -> `<data_dir_ancestor:N>` / `<storage_root_ancestor:N>`(向上 N 层);否则按最长匹配取 `<source_root>` / `<tool_repo>` / `<cwd>` / `<home>`;都不是 -> `<path>`。配置校验完成之前抛的错只认得后三类。
+2. 规则:`detail` 里每个字符串叶子与键名,从第一个绝对路径(含 `~/`)起点到串尾整段换掉(路径可含空格,结尾无从判断)。起点 = 前一个字符不是 ASCII 字母 / 数字 / `_ . ~ -`、且后面还有字符的 `/`(单独一个 `/` 不带任何本机名字);不含起点的串逐字节原样。
+3. 换成什么:`data_dir` 之下 -> `<data_dir>/<相对部分>`(本身、或相对部分带 `..` -> `<data_dir>`;相对部分后面若还跟着文字,保留并按第 2 条再扫一遍);存放目录之下 -> `<storage_root>`;恰为 `data_dir` / 存放目录的祖先 -> `<data_dir_ancestor:N>` / `<storage_root_ancestor:N>`(向上 N 层);否则按最长匹配取 `<source_root>` / `<tool_repo>` / `<cwd>` / `<home>`;都不是 -> `<path>`。配置校验完成之前抛的错只认得后三类。
 4. 漏网异常:`cli/bin.ts` 接 `uncaughtException` / `unhandledRejection`,只出 `error: E_INTERNAL {}`,退出码 1,不打印 message / stack。
 5. 不在本节:成功输出(stdout)里的路径(如 `kw init` 的 `written`)不变。
 6. 锚点:M-ERRLINE-MAIN、M-ERRLINE-VERSION、M-ERRLINE-SEEN、M-ERRLINE-SCRUB、M-ERRLINE-KEYS、M-ERRLINE-TAIL、M-ERRLINE-DOTDOT、M-ERRLINE-CRASH。
