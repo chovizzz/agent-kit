@@ -1772,7 +1772,7 @@ describe('自查 r2:二进制视图按内建取值器读;列举期限归一;接�
         status: 200,
         headers: {},
         body: utf8(
-          '<ListBucketResult><Key>itest/a</Key><IsTruncated>true</IsTruncated><NextContinuationToken>t1</NextContinuationToken></ListBucketResult>',
+          '<ListBucketResult><Contents><Key>itest/a</Key></Contents><IsTruncated>true</IsTruncated><NextContinuationToken>t1</NextContinuationToken></ListBucketResult>',
         ),
       };
     };
@@ -1905,7 +1905,7 @@ describe('自查 r3:取值器来不及删改已可达的数据;列举在期限�
   it('分页对照:不到期时第二页带续页令牌发出并列全;到期时同一首页之后零第二页', async () => {
     const page = (keys: string[], next?: string) =>
       utf8(
-        `<ListBucketResult>${keys.map((k) => `<Key>${k}</Key>`).join('')}<IsTruncated>${next === undefined ? 'false' : 'true'}</IsTruncated>${next === undefined ? '' : `<NextContinuationToken>${next}</NextContinuationToken>`}</ListBucketResult>`,
+        `<ListBucketResult>${keys.map((k) => `<Contents><Key>${k}</Key></Contents>`).join('')}<IsTruncated>${next === undefined ? 'false' : 'true'}</IsTruncated>${next === undefined ? '' : `<NextContinuationToken>${next}</NextContinuationToken>`}</ListBucketResult>`,
       );
     const storeOf = (send: HttpSend, signal: AbortSignal) =>
       createS3ObjectStore(

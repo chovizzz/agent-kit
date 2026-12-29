@@ -9,6 +9,7 @@ import { createFsWatchFactory } from '../adapters/fs-watch.js';
 import { NodeFs } from '../fs/node-fs.js';
 import { createWorktreeWatch } from '../leakscan/runner.js';
 import { resolveToolRepoRoot } from '../paths/guard.js';
+import { WORKER_BUNDLE_DIR } from '../setup/worker-bundle.js';
 import { errorLine, installCrashGuard } from './error-line.js';
 import { runCli } from './main.js';
 
@@ -39,7 +40,7 @@ const code = await runCli(process.argv.slice(2), {
   uid,
   toolRepoRoot,
   fixtureRoot: join(pkgRoot, 'examples', 'synthetic'),
-  workerBundleDir: join(pkgRoot, 'dist-worker'),
+  workerBundleDir: join(pkgRoot, WORKER_BUNDLE_DIR),
   // 惰性取流:只有 `kw mcp` 才会访问 process.stdin
   get mcpIo() {
     return { input: process.stdin, write: (t: string) => void process.stdout.write(t) };

@@ -4,7 +4,7 @@
  * - M-DIST-MAIN-DIFF-EMPTY:分支改动与主包发布面的交集判定(纯函数);真分支 diff 由验证作业跑 `main-diff-check.mjs`。
  */
 import { readFileSync, readdirSync, statSync } from 'node:fs';
-import { join, relative } from 'node:path';
+import { basename, join, relative } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { PKG_ROOT, REPO_ROOT } from '../helpers/deps.js';
 import {
@@ -31,13 +31,15 @@ describe('M-DIST-MAIN-UNTOUCHED:kw 门禁脚本不引用主包发布面', () => 
       'scripts/pack-scan-rules.json',
       'scripts/lib/pack-gate.mjs',
       'scripts/lib/pack-cli.mjs',
+      'scripts/lib/pack-imports.mjs',
     ])
       expect(rel).toContain(want);
   });
   it('packages/kw/scripts/ 下全部文件零违例', () => {
     for (const f of files) {
       const relDir = relative(REPO_ROOT, join(f, '..'));
-      expect(mainUntouchedViolations(relDir, readFileSync(f, 'utf8')), f).toEqual([]);
+      const text = readFileSync(f, 'utf8');
+      expect(mainUntouchedViolations(relDir, text, basename(f)), f).toEqual([]);
     }
   });
   it('负例:import 根 scripts/lib、读冻结文件、写根 package.json、裸包说明符各判红', () => {
@@ -62,6 +64,21 @@ describe('M-DIST-MAIN-UNTOUCHED:kw 门禁脚本不引用主包发布面', () => 
     expect(
       mainUntouchedViolations('packages/kw/scripts/lib', "import { a } from './pack-gate.mjs';"),
     ).toEqual([]);
+  });
+  it('typescript 只放行给 pack-imports.mjs,且只放行恰好这一个说明符', () => {
+    const d = 'packages/kw/scripts/lib';
+    const src = "import ts from 'typescript';";
+    expect(mainUntouchedViolations(d, src, 'pack-imports.mjs')).toEqual([]);
+    for (const [dir, name] of [
+      [d, 'pack-gate.mjs'],
+      [d, undefined],
+      ['packages/kw/scripts', 'pack-imports.mjs'],
+    ] as const)
+      expect(mainUntouchedViolations(dir, src, name)).toEqual(['import:typescript']);
+    for (const spec of ['tar', 'typescript/lib/typescript.js'])
+      expect(mainUntouchedViolations(d, `import x from '${spec}';`, 'pack-imports.mjs')).toEqual([
+        `import:${spec}`,
+      ]);
   });
 });
 

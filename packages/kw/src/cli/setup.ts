@@ -172,7 +172,7 @@ export function workerBundleFrom(
  * Worker 打包产物取自宿主给的构建产物目录(`CliHost.workerBundleDir`,没有构建时 `cloudflare.worker` 报
  * `worker_bundle_missing`)。
  */
-function cloudflarePortsOf(host: CliHost): CloudflareSetupPorts {
+export function cloudflarePortsOf(host: CliHost): CloudflareSetupPorts {
   return (
     host.cloudflareSetup?.() ?? {
       apiSend: createHttpsAdminSend({ ...HTTPS_SEND_DEFAULTS, maxResponseBytes: CF_API_MAX_BYTES }),

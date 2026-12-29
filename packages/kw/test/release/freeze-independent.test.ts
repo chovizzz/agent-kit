@@ -2,11 +2,13 @@
  * KW7 7c 真进程用例:在临时仓库副本(真 git)里跑 kw 的门禁脚本。
  * - M-DIST-FREEZE-INDEPENDENT(§21.3):仓库根有无 `RELEASE_FREEZE`,打包门禁与发布前置的退出码与输出逐字相同;
  * - M-DIST-TAG-ON-MAIN(§21.2 第 3 条 ①):tag 提交不在 origin/main 上 → 发布前置拒绝。
- * 副本只含门禁需要的文件:本包 scripts/(原样复制)、package.json、tsconfig.build.json、src/util/versions.ts,
- * 外加一个最小源文件、夹具标记与技能文件;tgz 由测试按白名单构造。git 不读全局与系统配置。
+ * 副本只含门禁需要的文件:本包 scripts/(原样复制)、package.json、tsconfig.build.json、tsconfig.worker.json、
+ * src/util/versions.ts,外加最小的源文件与 Worker 入口、夹具标记与技能文件;tgz 由测试按白名单构造。git 不读全局与系统配置。
+ * 打包门禁要用 typescript:在副本仓库的上一层软链到本仓库装的那份(放在仓库里会被 `git add -A` 收进去)。
  */
-import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { cpSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { dirname, join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { sha256Hex } from '../../scripts/lib/pack-gate.mjs';
 import { PKG_ROOT } from '../helpers/deps.js';
@@ -71,8 +73,20 @@ beforeAll(async () => {
   mkdirSync(join(pkg, 'examples', 'synthetic'), { recursive: true });
   mkdirSync(join(pkg, 'skill', 'kw'), { recursive: true });
   cpSync(join(PKG_ROOT, 'scripts'), join(pkg, 'scripts'), { recursive: true });
-  for (const f of ['package.json', 'tsconfig.build.json', 'src/util/versions.ts'])
+  mkdirSync(join(base, 'node_modules'), { recursive: true });
+  symlinkSync(
+    dirname(createRequire(import.meta.url).resolve('typescript/package.json')),
+    join(base, 'node_modules', 'typescript'),
+  );
+  mkdirSync(join(pkg, 'worker'), { recursive: true });
+  for (const f of [
+    'package.json',
+    'tsconfig.build.json',
+    'tsconfig.worker.json',
+    'src/util/versions.ts',
+  ])
     cpSync(join(PKG_ROOT, f), join(pkg, f));
+  writeFileSync(join(pkg, 'worker', 'index.ts'), 'export const w = 1;\n');
   writeFileSync(join(pkg, 'src', 'a.ts'), 'export const a = 1;\n');
   writeFileSync(join(pkg, 'examples', 'synthetic', '.kw-fixture'), 'synthetic\n');
   writeFileSync(join(pkg, 'skill', 'kw', 'SKILL.md'), '# kw\n');
@@ -94,6 +108,8 @@ beforeAll(async () => {
     ['docs/INSTALL.md', '# install\n'],
     ['docs/SETUP-gateway.md', '# gateway\n'],
     ['docs/SETUP-ssh.md', '# ssh\n'],
+    ['docs/SETUP-cloudflare.md', '# cloudflare\n'],
+    ['dist-worker/worker/index.js', 'export const w = 1;\n'],
     ['dist/a.js', 'export const a = 1;\n'],
     ['dist/util/versions.js', 'export {};\n'],
     ['examples/synthetic/.kw-fixture', 'synthetic\n'],

@@ -151,4 +151,106 @@ describe('列举', () => {
     ])
       expect(await outcome(env(a).store.list('p/'))).toMatchObject({ reason: 'list_shape' });
   });
+
+  const listing = (body: string) =>
+    env(() =>
+      reply(200, `<ListBucketResult>${body}<IsTruncated>false</IsTruncated></ListBucketResult>`),
+    ).store.list('p/');
+  const entry = '<Contents><Key>p/a</Key></Contents>';
+
+  // MUTATION-ANCHOR(测试侧): M-OBJ-LIST-ENTRIES / M-OBJ-LIST-ENTRY-KEY / M-OBJ-LIST-STRAY-KEY
+  it.each([
+    ['自闭合条目', '<Contents/>'],
+    ['带空格的自闭合条目', '<Contents />'],
+    ['空条目', '<Contents></Contents>'],
+    ['条目没有键', `${entry}<Contents><Size>1</Size></Contents>`],
+    ['条目的键元素自闭合', '<Contents><Key/></Contents>'],
+    ['一个条目两个键', '<Contents><Key>p/a</Key><Key>p/b</Key></Contents>'],
+    ['条目带属性', '<Contents x="1"><Key>p/a</Key></Contents>'],
+    ['条目没闭合', `${entry}<Contents><Key>p/b</Key>`],
+    ['键在条目之外', '<Key>p/a</Key>'],
+    ['键里有裸标记', '<Contents><Key>p/<b></Key></Contents>'],
+    ['没请求分隔符却回了公共前缀', '<CommonPrefixes><Prefix>p/d/</Prefix></CommonPrefixes>'],
+  ])('不可核验的对象条目(%s):拒,不当作空列表', async (_n, body) => {
+    expect(await outcome(listing(body))).toMatchObject({ reason: 'list_shape' });
+  });
+
+  // MUTATION-ANCHOR(测试侧): M-OBJ-LIST-KEYCOUNT
+  it.each([
+    ['说有一条而没有', '<KeyCount>1</KeyCount>'],
+    ['说没有而有一条', `<KeyCount>0</KeyCount>${entry}`],
+    ['不是数字', `<KeyCount>x</KeyCount>${entry}`],
+    ['自闭合', `<KeyCount/>${entry}`],
+    ['两个计数互相矛盾', '<KeyCount>0</KeyCount><KeyCount>1</KeyCount>'],
+    ['合法计数之后还有一个没闭合的', '<KeyCount>0</KeyCount><KeyCount>'],
+  ])('KeyCount 与条目数对不上(%s):拒', async (_n, body) => {
+    expect(await outcome(listing(body))).toMatchObject({ reason: 'list_shape' });
+  });
+
+  // MUTATION-ANCHOR(测试侧): M-OBJ-LIST-ONE-PAGE
+  it.each([
+    [
+      '两页拼在一起',
+      '<ListBucketResult><IsTruncated>false</IsTruncated></ListBucketResult>' +
+        '<ListBucketResult><IsTruncated>true</IsTruncated></ListBucketResult>',
+    ],
+    [
+      '两个分页标志',
+      '<ListBucketResult><IsTruncated>false</IsTruncated><IsTruncated>true</IsTruncated></ListBucketResult>',
+    ],
+    [
+      '拼接的第二页没有分页标志',
+      '<ListBucketResult><IsTruncated>false</IsTruncated></ListBucketResult>' +
+        '<ListBucketResult></ListBucketResult>',
+    ],
+    ['没有分页标志', '<ListBucketResult></ListBucketResult>'],
+    [
+      '完整一页之后只剩一个根结束标签',
+      '<ListBucketResult><IsTruncated>false</IsTruncated></ListBucketResult></ListBucketResult>',
+    ],
+    [
+      '根元素之前有别的内容',
+      'x<ListBucketResult><IsTruncated>false</IsTruncated></ListBucketResult>',
+    ],
+    [
+      '根元素自闭合之后又出现结束标签',
+      '<ListBucketResult/><IsTruncated>false</IsTruncated></ListBucketResult>',
+    ],
+    [
+      '分页标志只在注释里',
+      '<ListBucketResult><!-- <IsTruncated>false</IsTruncated> --></ListBucketResult>',
+    ],
+    [
+      '分页标志只在 CDATA 里',
+      '<ListBucketResult><![CDATA[<IsTruncated>false</IsTruncated>]]></ListBucketResult>',
+    ],
+  ])('根元素与分页标志须各恰一个(%s):拒', async (_n, xml) => {
+    expect(await outcome(env(() => reply(200, xml)).store.list('p/'))).toMatchObject({
+      reason: 'list_shape',
+    });
+  });
+
+  it('对照:带 XML 声明与默认命名空间、键名里有转义的同名标签,照常通过', async () => {
+    const xml =
+      '<?xml version="1.0" encoding="UTF-8"?>\n' +
+      '<ListBucketResult xmlns="urn:example:s3"><KeyCount>1</KeyCount>' +
+      '<Contents><Key>p/&lt;IsTruncated&gt;&lt;/ListBucketResult&gt;</Key></Contents>' +
+      '<IsTruncated>false</IsTruncated></ListBucketResult>\n';
+    expect(await env(() => reply(200, xml)).store.list('p/')).toEqual([
+      'p/<IsTruncated></ListBucketResult>',
+    ]);
+  });
+
+  it('对照:合法的空桶与完整条目、转义键照常通过', async () => {
+    const head = '<Name>kw-demo</Name><Prefix>p/</Prefix><MaxKeys>1000</MaxKeys>';
+    expect(await listing(`${head}<KeyCount>0</KeyCount>`)).toEqual([]);
+    expect(await listing(head)).toEqual([]);
+    const full =
+      '<Contents><Key>p/&lt;x&gt;&amp;</Key><LastModified>2026-01-01T00:00:00.000Z</LastModified>' +
+      '<ETag>&quot;e&quot;</ETag><Size>1</Size><StorageClass>STANDARD</StorageClass></Contents>';
+    expect(await listing(`${head}<KeyCount>2</KeyCount>${entry}${full}`)).toEqual([
+      'p/a',
+      'p/<x>&',
+    ]);
+  });
 });

@@ -10,9 +10,10 @@ import { PKG_ROOT, REPO_ROOT } from '../helpers/deps.js';
 const pkg = JSON.parse(readFileSync(join(PKG_ROOT, 'package.json'), 'utf8')) as { files: string[] };
 
 describe('发布包文件', () => {
-  it('files 的每一项在包目录里存在(dist/ 是构建产物,由打包门禁核)', () => {
-    expect(pkg.files).toContain('dist/');
-    for (const f of pkg.files.filter((x) => x !== 'dist/')) {
+  it('files 的每一项在包目录里存在(dist/ 与 dist-worker/ 是构建产物,由打包门禁核)', () => {
+    const built = ['dist/', 'dist-worker/'];
+    for (const b of built) expect(pkg.files).toContain(b);
+    for (const f of pkg.files.filter((x) => !built.includes(x))) {
       const p = join(PKG_ROOT, f);
       expect(existsSync(p), f).toBe(true);
       expect(statSync(p).isDirectory(), f).toBe(f.endsWith('/'));
