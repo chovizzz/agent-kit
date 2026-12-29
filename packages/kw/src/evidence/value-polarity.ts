@@ -1,0 +1,196 @@
+import type { Span } from '../ports/types.js';
+import type { GuardWindow } from './guard-window.js';
+import {
+  CHANGE,
+  foldText,
+  hasNegation,
+  hasPlainNegation,
+  hitsLexicon,
+  REFUTE,
+  STALE,
+  startsWithNegation,
+} from './hedge.js';
+
+/** 值与原文的关系(CONTRACT §22,只用于 `stated` 来源):是否布尔类、是否逐字出现、是否被否定或标为旧值。纯函数。 */
+
+const BOOL_EN =
+  /^(?:true|false|yes|no|y|n|t|f|on|off|enabled?|disabled?|active|inactive|allow(?:ed)?|den(?:y|ied)|forbidden|required?|optional|mandatory|(?:un)?supported|(?:un)?available|present|absent|none|null|nil|na)$/;
+const BOOL_ZH_BASE =
+  '是|否|有|无|真|假|对|错|开|关|开启|开通|关闭|打开|启用|停用|禁用|允许|禁止|支持|需要|需|必须|必填|必选|可选|选填|可以|可用|可|能|会|要|存在|具备|生效|有效|激活|适用|通过|成立';
+const BOOL_ZH = new RegExp(
+  `^(?:不|未|无|没有?|非|已经?|均|都|默认|仍|再|尚|应|是){0,4}(?:${BOOL_ZH_BASE})(?:的|了|中|着|过)?$`,
+  'u',
+);
+/** 值里独立出现即按布尔类处理的词。 */
+const BOOL_TOKENS = new Set([
+  'true',
+  'false',
+  'yes',
+  'no',
+  'none',
+  'null',
+  'nil',
+  '是',
+  '否',
+  '有',
+  '无',
+  '\u2713',
+  '\u2714',
+  '\u2717',
+  '\u2718',
+  '\u2705',
+  '\u274c',
+  '\u2611',
+  '\u2716',
+  '\u221a',
+  '\u00d7',
+]);
+const NEG_HEAD = /^[不未无非没否勿莫]/u;
+const SHORT_POLAR = 6;
+
+export function isBooleanValue(value: string): boolean {
+  const folded = foldText(value).trim();
+  // 变体选择符(U+FE0F)会贴在勾叉符号后面
+  const tokens = folded
+    .replace(/\ufe0f/gu, '')
+    .split(/[^\p{L}\p{N}\p{So}\p{Sm}]+/u)
+    .filter((t) => t.length > 0);
+  const compact = tokens.join('');
+  const n = [...compact].length;
+  return (
+    BOOL_EN.test(compact) ||
+    BOOL_ZH.test(compact) ||
+    tokens.some((t) => BOOL_TOKENS.has(t)) ||
+    (NEG_HEAD.test(compact) && n <= SHORT_POLAR && !/\p{N}/u.test(compact))
+  );
+}
+
+const isCjk = (c: string): boolean =>
+  /[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}\p{scx=Hangul}]/u.test(c);
+/** 有词边界的文字(字母与数字;中日韩文字没有词边界,判断不了)。 */
+const isWord = (c: string): boolean => /[\p{L}\p{N}_]/u.test(c) && !isCjk(c);
+const isDigit = (c: string): boolean => /\p{Nd}/u.test(c);
+const isZhNumeral = (c: string): boolean => /[〇零一二两三四五六七八九十百千万亿半]/u.test(c);
+
+const cpBefore = (t: string, i: number): string => {
+  if (i <= 0) return '';
+  const c = t.codePointAt(i - 2);
+  return i >= 2 && c !== undefined && c > 0xffff ? String.fromCodePoint(c) : (t[i - 1] as string);
+};
+const cpAt = (t: string, i: number): string => {
+  const c = t.codePointAt(i);
+  return c === undefined ? '' : String.fromCodePoint(c);
+};
+
+/** 值的一侧是不是边界。`near` 紧邻字符,`far` 再外一个字符。 */
+function edgeOk(edge: string, near: string, far: string, side: 'before' | 'after'): boolean {
+  if (near === '') return true;
+  if (/\p{M}/u.test(near)) return false;
+  if (isWord(edge) && isWord(near)) return false;
+  if (isZhNumeral(edge) && isZhNumeral(near)) return false;
+  if (isWord(edge) && /[-._/@\u2010-\u2015\u2212]/u.test(near) && isWord(far)) return false;
+  if (!isDigit(edge)) return true;
+  if (/[\p{Sc}~\uff5e+\u00b1]/u.test(near)) return false;
+  if (/[,:\uff0c\uff1a\u301c]/u.test(near) && isDigit(far)) return false;
+  return side === 'after'
+    ? !/[十百千万亿%\uff05\u2030\u00b0\u2103]/u.test(near)
+    : !/[-.<>\uff1c\uff1e=\u2212\u2010-\u2015\u2264\u2265\u2248\u2260]/u.test(near) ||
+        (near === '=' && !/[<>!~=]/u.test(far));
+}
+
+/** 引文里值的全部逐字出现位置(码位相等,两侧是边界)。`5` 不算出现在 `15`、`5.5`、`5%`、`5 万`、`≤5` 里。 */
+export function boundedOccurrences(text: string, within: Span, value: string): number[] {
+  const out: number[] = [];
+  const cps = [...value];
+  const first = cps[0];
+  const last = cps[cps.length - 1];
+  if (first === undefined || last === undefined) return out;
+  for (
+    let at = text.indexOf(value, within.start);
+    at !== -1 && at + value.length <= within.end;
+    at = text.indexOf(value, at + 1)
+  ) {
+    const end = at + value.length;
+    const pre = cpBefore(text, at);
+    const post = cpAt(text, end);
+    const gap = /^[ \t\u00a0]+(?=[十百千万亿%\uff05\u2030\u00b0\u2103])/u.test(
+      text.slice(end, end + 8),
+    );
+    // MUTATION-ANCHOR: M-CUR-VALUE-LITERAL(去掉边界判断 -> `5` 命中 `15`)
+    if (
+      edgeOk(first, pre, cpBefore(text, at - pre.length), 'before') &&
+      edgeOk(last, post, cpAt(text, end + post.length), 'after') &&
+      !(isDigit(last) && gap)
+    )
+      out.push(at);
+  }
+  return out;
+}
+
+/** 分句边界:句读、冒号、括号、表格竖线、破折号;数字中间的逗号和冒号不切。 */
+function isClauseCut(text: string, i: number): boolean {
+  const c = text[i] as string;
+  if (/[,:]/.test(c)) return !(/\d/.test(text[i - 1] ?? '') && /\d/.test(text[i + 1] ?? ''));
+  return /[;()[\]{}|\uff0c\uff1b\uff1a\u3001\uff08\uff09\u3010\u3011\u2014\u3002!?\uff01\uff1f\u2026]/u.test(
+    c,
+  );
+}
+
+export type ValueSignals = {
+  /** 引文里至少有一处边界合格的逐字出现。 */
+  literal: boolean;
+  /** 任一处出现被确定地否定:分句内值之前有否定词,或值之后紧跟否定词。 */
+  negated: boolean;
+  /** 有否定词,但代码分不清否定的是不是这个值。 */
+  negationUnclear: boolean;
+  /** 任一处出现所在分句有旧值标记,或同句里值后面跟着改动动词。 */
+  staleValue: boolean;
+};
+
+export function valueSignals(w: GuardWindow, value: string): ValueSignals {
+  const { text } = w;
+  const hits = boundedOccurrences(text, w.quote, value);
+  let negated = false;
+  let staleValue = false;
+  for (const at of hits) {
+    const end = at + value.length;
+    const s = w.sentences.find((x) => at >= x.start && at < x.end) ?? w.quote;
+    let from = at;
+    while (from > s.start && !isClauseCut(text, from - 1)) from--;
+    let to = end;
+    while (to < s.end && !isClauseCut(text, to)) to++;
+    const before = text.slice(from, at);
+    const after = text.slice(end, Math.max(end, to));
+    // MUTATION-ANCHOR: M-CUR-NEGATION(去掉任一半 -> 「不是 5」或「5 已不允许」照常签发)
+    if (hasPlainNegation(before) || startsWithNegation(after)) negated = true;
+    const rest = text.slice(end, Math.max(end, s.end));
+    // MUTATION-ANCHOR: M-CUR-STALE(去掉 -> 「此前为 5」「由 5 改为 6」的 5 失去同值阻断)
+    if (
+      hitsLexicon(before, STALE) ||
+      hitsLexicon(after, STALE) ||
+      hitsLexicon(rest, CHANGE) ||
+      (/(?:^|[^a-z])from\s*$/iu.test(before) && hitsLexicon(sliceOf(text, s), CHANGE))
+    )
+      staleValue = true;
+  }
+  // MUTATION-ANCHOR: M-CUR-NEG-UNCLEAR(去掉任一项 -> 否定对象不明的陈述被提升)
+  const negationUnclear =
+    w.sentences.some((s) => hasNegation(maskValue(text, s, hits, value.length))) ||
+    w.governing.some(hasNegation) ||
+    [...w.own.map((o) => sliceOf(text, o)), ...w.context].some((t) => hitsLexicon(t, REFUTE));
+  return { literal: hits.length > 0, negated, negationUnclear, staleValue };
+}
+
+const sliceOf = (text: string, s: Span): string => text.slice(s.start, s.end);
+
+/** 值本身可以含否定字(「磁盘未挂载」):只看值以外的部分。 */
+function maskValue(text: string, s: Span, hits: readonly number[], len: number): string {
+  let out = '';
+  let i = s.start;
+  for (const at of hits) {
+    if (at < i || at >= s.end) continue;
+    out += text.slice(i, at) + '\u0000';
+    i = at + len;
+  }
+  return out + text.slice(Math.min(i, s.end), s.end);
+}

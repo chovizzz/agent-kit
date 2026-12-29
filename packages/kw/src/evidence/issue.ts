@@ -6,24 +6,48 @@ import type {
   JudgeResult,
   RecordAuthenticator,
   RejectedHint,
+  StatedBlock,
+  StatedHold,
   SupportJudge,
   Verdict,
 } from '../ports/types.js';
 import { sha256Canonical } from '../util/hash.js';
 import type { BoundEvidence } from './bind.js';
 import { isHedgedText } from './hedge.js';
+import { guardStated, markStated } from './stated.js';
+import type { StatedContext } from './stated.js';
 
 export type IssueDeps = {
   judge: SupportJudge;
   auth: Pick<RecordAuthenticator, 'sign'>;
   language: 'zh' | 'en';
   project: string;
+  /** §22:来源在封存清单里是 `stated` 时才给。缺席 = `explicit`,走原路径,记录逐字节不变。 */
+  stated?: StatedContext;
 };
 
+/**
+ * `holds`(§22):只在 `stated` 来源出现。没有签发、或记录落在另一个作用域时,用它让合并看得见这个值。
+ * 合并(C3)必须收下全部 `holds`;漏收等于放宽。
+ */
 export type IssueOutcome =
-  | { kind: 'issued'; record: IssuedRecord; notes: { supersede_edge_rejected: boolean } }
-  | { kind: 'gap'; code: 'semantic_unsupported' | 'judge_refused'; hint?: RejectedHint }
-  | { kind: 'judge_failed'; cause: 'retryable' | 'protocol_error' | 'usage_unknown' };
+  | {
+      kind: 'issued';
+      record: IssuedRecord;
+      notes: { supersede_edge_rejected: boolean };
+      holds?: readonly StatedHold[];
+    }
+  | {
+      kind: 'gap';
+      code: 'semantic_unsupported' | 'judge_refused' | 'value_negated';
+      hint?: RejectedHint;
+      holds?: readonly StatedHold[];
+    }
+  | {
+      kind: 'judge_failed';
+      cause: 'retryable' | 'protocol_error' | 'usage_unknown';
+      holds?: readonly StatedHold[];
+    };
 
 export function factIdOf(
   project: string,
@@ -73,17 +97,47 @@ function hintOf(b: BoundEvidence, project: string, reason: string): RejectedHint
   };
 }
 
+/** 候选涉及的每个作用域各一条提示(自带作用域时是两个),去掉记录已经落在的那个。 */
+function holdsOf(
+  b: BoundEvidence,
+  project: string,
+  reason: StatedHold['reason'],
+  blocks: readonly StatedBlock[],
+  coveredScope?: string,
+): StatedHold[] {
+  // MUTATION-ANCHOR: M-CUR-HOLD-SCOPES(只发一个作用域 -> 自拟作用域把竞争值藏到别的键上)
+  return [...new Set([b.scope, b.source_scope])]
+    .filter((s) => s !== coveredScope)
+    .map((s) => ({
+      fact_id: factIdOf(project, b.entity_type, b.entity_key, b.attribute, s),
+      authority: b.authority,
+      value_norm: b.value_norm,
+      reason,
+      blocks,
+    }));
+}
+
 /**
  * 签发(§5.4 处理规则表,按序检查)。语义判定是签发的必要条件:
  * 条件不满足整条丢弃并产生 RejectedHint;日期 / 作用域 / 取代目标不支持只降级。
  */
 export async function issue(b: BoundEvidence, deps: IssueDeps): Promise<IssueOutcome> {
+  const guard = deps.stated === undefined ? undefined : guardStated(b, deps.stated);
+  if (guard?.negated === true) {
+    // 先于判定器:判定器认出否定时会以 semantic_unsupported 返回,「原文否定了这个值」就丢了
+    const holds = holdsOf(b, deps.project, 'negated', ['other_value', 'same_value']);
+    return { kind: 'gap', code: 'value_negated', holds };
+  }
+  // MUTATION-ANCHOR: M-CUR-HOLD-UNVERIFIED(去掉 -> 没判成的竞争值不留痕,同键的另一个值可以上位)
+  const unverified =
+    guard === undefined ? {} : { holds: holdsOf(b, deps.project, 'not_verified', ['other_value']) };
   // MUTATION-ANCHOR: M-JUDGE-SKIP
   const req = buildJudgeRequest(b);
   const res = await deps.judge.judge(req);
   if (res.kind === 'failed') {
-    if (res.cause === 'policy_refusal') return { kind: 'gap', code: 'judge_refused' };
-    return { kind: 'judge_failed', cause: res.cause };
+    if (res.cause === 'policy_refusal')
+      return { kind: 'gap', code: 'judge_refused', ...unverified };
+    return { kind: 'judge_failed', cause: res.cause, ...unverified };
   }
   assertVerdictCoverage(req, res);
   const v = res.verdicts;
@@ -94,6 +148,7 @@ export async function issue(b: BoundEvidence, deps: IssueDeps): Promise<IssueOut
       kind: 'gap',
       code: 'semantic_unsupported',
       hint: hintOf(b, deps.project, 'entity_or_attribute'),
+      ...unverified,
     };
   }
   // 2. 陈述与值
@@ -102,6 +157,7 @@ export async function issue(b: BoundEvidence, deps: IssueDeps): Promise<IssueOut
       kind: 'gap',
       code: 'semantic_unsupported',
       hint: hintOf(b, deps.project, 'statement_or_value'),
+      ...unverified,
     };
   }
   // 3. 生效:仅当候选声明了生效语义且判定器核实
@@ -116,7 +172,15 @@ export async function issue(b: BoundEvidence, deps: IssueDeps): Promise<IssueOut
   // MUTATION-ANCHOR: M-JUDGE-SUPTARGET
   const keepEdge = b.supersedes !== undefined && v.supersedes_target === SUPPORTED;
   const edgeRejected = b.supersede_edge_rejected || (b.supersedes !== undefined && !keepEdge);
-  const hedged = isHedgedText(b.quote, deps.language) || isHedgedText(b.statement, deps.language);
+  // `explicit` 沿用词表 v1(含检查 statement);`stated` 只看护栏窗口里的草案词(§22)
+  // MUTATION-ANCHOR: M-CUR-NO-STATEMENT(stated 也查 statement -> 结论随模型措辞变)
+  const hedged =
+    guard === undefined
+      ? isHedgedText(b.quote, deps.language) || isHedgedText(b.statement, deps.language)
+      : guard.draft;
+  // 到这里四项必要判定都已 supported,才允许产生带拒绝标记的签发记录
+  const mark = guard === undefined ? undefined : markStated(b, guard, v);
+  const rejected = mark !== undefined && 'stated_reject' in mark ? mark : undefined;
   const scope = b.scope_claimed && v.scope !== SUPPORTED ? b.source_scope : b.scope;
 
   const claim: IssuedRecord['claim'] = {
@@ -154,8 +218,19 @@ export async function issue(b: BoundEvidence, deps: IssueDeps): Promise<IssueOut
     claim,
     authority: b.authority,
     hedged,
-    has_effective_statement: hasEffective,
+    // MUTATION-ANCHOR: M-CUR-BOTH-GATES(只关新入口 -> 被护栏拒绝的陈述仍可凭自报生效现行并产生取代边)
+    has_effective_statement: hasEffective && rejected === undefined,
     verdicts: v,
+    ...mark,
   });
-  return { kind: 'issued', record, notes: { supersede_edge_rejected: edgeRejected } };
+  const holds =
+    rejected === undefined
+      ? []
+      : holdsOf(b, deps.project, rejected.stated_reject, rejected.stated_blocks, scope);
+  return {
+    kind: 'issued',
+    record,
+    notes: { supersede_edge_rejected: edgeRejected },
+    ...(holds.length > 0 ? { holds } : {}),
+  };
 }
