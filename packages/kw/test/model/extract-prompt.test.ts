@@ -355,7 +355,7 @@ describe('kw-extract-3:防自拟内容的规则与版本钉(§23)', () => {
         '- quote: text copied verbatim from the block, character for character, occurring exactly once in the block (for json and csv record blocks, exactly once in its record value), and from 4 to 1000 characters long. It is one contiguous passage: never join separate pieces and never add an ellipsis. In markdown and text blocks, choose a passage that contains both the name of the entity and the value whenever the length limit allows. In json and csv record blocks, the quote is taken from inside the one record value that field names. The block shows a backslash, a carriage return and a line feed inside a value as the two-character sequences \\\\, \\r and \\n: in quote and value, write the original character instead.',
         '- statement_type: exactly one of the values listed below.',
         '- entity_type: exactly one of the entity types listed below.',
-        '- entity_key: the key of the entity, following the key rule of its entity type. The block is the text below the "---" line; the lines above it are a request header and are not part of the block. Never take the key from a header line, a file name or a source identifier. In markdown and text blocks, form the key from a name that the block itself writes, changed only as far as the key rule requires, and never guess it; if the block does not name the entity, do not return a candidate for that fact. In json and csv record blocks, the entity is the record that field names: form the key from the values of that record, changed only as far as the key rule requires.',
+        '- entity_key: the key of the entity, following the key rule of its entity type. The block is the text below the "---" line; the lines above it are a request header and are not part of the block. Never take the key from a header line, a file name or a source identifier. In markdown and text blocks, form the key from a name that the block itself writes, changed only as far as the key rule requires, and never guess it; if the block does not name the entity, do not return a candidate for that fact. In json and csv record blocks, the entity is the record that field names: form the key from the values of that record, changed only as far as the key rule requires; if no value of the record fits the key rule, copy the value that identifies the record exactly as it is written there, and never invent one.',
         '- attribute: exactly one of the attributes listed for that entity type.',
         '- value: the value of the attribute, as a plain string copied from the quote exactly as it is written there. Do not reword, translate, summarize or convert it: keep its units and number format.',
         '- statement: one short sentence that states the fact.',
@@ -386,6 +386,10 @@ describe('kw-extract-3:防自拟内容的规则与版本钉(§23)', () => {
     );
     // 记录块另有自己的取键规则(键可由代码派生),不套用「没写主体就不抽」
     expect(l).toContain('In json and csv record blocks, the entity is the record that field names');
+    // 代码能派生记录键时不看模型给的键是否合模式:不得因此漏抽或自拟
+    expect(l).toContain(
+      'if no value of the record fits the key rule, copy the value that identifies',
+    );
     expect(l).toContain(
       'Never take the key from a header line, a file name or a source identifier',
     );
@@ -419,9 +423,9 @@ describe('kw-extract-3:防自拟内容的规则与版本钉(§23)', () => {
     expect(line('- effective_date: ')).toContain('a missing part must not be filled in');
   });
 
-  it('系统提示词比 kw-extract-2 多 1960 个 JSON 字节;合成语料估算可执行并输出', async () => {
+  it('系统提示词比 kw-extract-2 多 2101 个 JSON 字节;合成语料估算可执行并输出', async () => {
     // 2337 = 同一夹具配置下 kw-extract-2 系统提示词的 jsonBytes
-    expect(jsonBytes(EXTRACT_SYSTEM) - 2337).toBe(1960);
+    expect(jsonBytes(EXTRACT_SYSTEM) - 2337).toBe(2101);
     const e = cliEnv();
     expect((await e.run(['init', '--name', 'demo', '--fixture'])).code).toBe(0);
     const r = await e.run(['build', '--config', CONFIG, '--estimate', '--json']);

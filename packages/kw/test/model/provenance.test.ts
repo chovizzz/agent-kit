@@ -478,7 +478,7 @@ describe('属性:用途 × 标签组合(§7 -2 (c);M-S53B-TAG-PURPOSE-TABLE)', (
   });
   it('指纹:两份受控模板的 sha256 钉在测试里(改模板文本必须同步升版本与此处;JUDGE 的钉另见 judge-run.test)', () => {
     expect(sha256Hex(EXTRACT_SYSTEM)).toBe(
-      '78dd1e5cb6e97085a9c8171d476063a379822a19c4f11a93216ef25e8ffd5be4',
+      'f1b3160fec6abb3fc5cc9f3f5cc74bbcdc672f29803118a49c4fd0c221470952',
     );
     expect(sha256Hex(JUDGE_SYSTEM)).toBe(
       '3048a59c327dea056e93b228a3800cc0aaeb8552ea16a512c3c2dceee28cfed8',
