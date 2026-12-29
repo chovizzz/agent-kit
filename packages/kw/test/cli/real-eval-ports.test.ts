@@ -130,7 +130,7 @@ describe('可注入的额度件', () => {
     expect(r.log.slice(0, 3).join(' ')).toBe('register reserve request');
   });
 
-  it('只给一半 -> eval_ports:不读环境变量,不进回调', async () => {
+  it('只给一半 -> eval_ports:不碰文件,不进回调', async () => {
     const b = await world();
     const seen: string[] = [];
     for (const k of ['budget', 'planOf'] as const) {

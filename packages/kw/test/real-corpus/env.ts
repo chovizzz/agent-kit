@@ -293,7 +293,7 @@ export async function scenario(
       };
       // build 的确认没有 eval 的键(键集按 kind 严格);eval 用 2 版:另带版本键与被批准的发布版(CONTRACT §26 第 1 条)
       const budBuild: Record<string, unknown> = { ...bud };
-      for (const k of ['eval_max_tokens', 'release_id', 'release_sha256']) delete budBuild[k];
+      delete budBuild['eval_max_tokens'];
       const budEval = {
         kw_budget_confirmation: 2,
         release_id: TESTED.release_id,

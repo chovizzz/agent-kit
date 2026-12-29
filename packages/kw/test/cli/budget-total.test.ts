@@ -8,6 +8,9 @@ import { realBuildId } from '../../src/budget/quota-id.js';
 import { totalOf } from '../../src/cli/budget-total.js';
 import type { QuotaWorst } from '../../src/cli/budget-total.js';
 import { quotaIdentity } from '../../src/realcorpus/budget.js';
+import { renderEstimateReport } from '../../src/realcorpus/estimate-report.js';
+import { evalPlanOf, planDigest } from '../../src/realcorpus/run-plan.js';
+import type { EvalPlanInput } from '../../src/realcorpus/run-plan.js';
 import { IDENT } from '../helpers/answer-env.js';
 import { BUDGET, ManualClock, ManualScheduler } from '../helpers/budget-env.js';
 import { canonicalText, estimated, freezeWorld } from '../helpers/freeze-world.js';
@@ -171,10 +174,21 @@ describe('合计', () => {
 
   it('计划最坏大于确认额度 -> over 且退出 4(该确认过不了额度闸)', async () => {
     const w = await world();
-    const r = await run(w, { '--eval-max-tokens': '1' });
-    expect(r.code).toBe(4);
-    const x = fieldsOf(w);
-    expect([x.build.over, x.answer.over, x.over]).toEqual([false, true, true]);
+    const { plan } = JSON.parse(
+      w.f.w.mem.readText(`${DATA_DIR}/eval/estimate-eval-${w.eval}.json`),
+    ) as { plan: { tokens: { worst_total: number } } };
+    const worst = plan.tokens.worst_total;
+    const seen: unknown[] = [];
+    // 边界:恰好等于计划最坏不算超
+    for (const cap of [worst, worst - 1]) {
+      const { code } = await run(w, { '--eval-max-tokens': String(cap) });
+      const x = fieldsOf(w);
+      seen.push([code, x.answer.plan_worst_tokens, x.build.over, x.answer.over, x.over]);
+    }
+    expect(seen).toEqual([
+      [0, worst, false, false, false],
+      [4, worst, false, true, true],
+    ]);
   });
 
   it('已计额超过确认额度的身份按 0 计,不抵掉另一个身份的余量', async () => {
@@ -252,6 +266,22 @@ describe('拒绝:读不准就不给合计', () => {
       mem.overwrite(p, was);
     }
     expect(seen).toEqual(['E_REFUSED:eval_plan_mismatch||0', 'E_REFUSED:build_plan_mismatch||0']);
+  });
+  it('合法报告但摘要不是参数里的 / 绑定的是别的构建计划 -> eval_plan_mismatch', async () => {
+    const w = await world();
+    const { mem } = w.f.w;
+    const at = (sha: string): string => `${DATA_DIR}/eval/estimate-eval-${sha}.json`;
+    const good = mem.readText(at(w.eval));
+    const none = 'f'.repeat(64);
+    mem.writeFile(at(none), good, 0o600);
+    const { plan } = JSON.parse(good) as { plan: EvalPlanInput };
+    const moved = evalPlanOf({ ...plan, build_plan_sha256: none });
+    const text = new TextDecoder().decode(renderEstimateReport(moved));
+    mem.writeFile(at(planDigest(moved)), text, 0o600);
+    expect([
+      await refusedRun(w, { '--eval-plan-sha256': none }),
+      await refusedRun(w, { '--eval-plan-sha256': planDigest(moved) }),
+    ]).toEqual(['E_REFUSED:eval_plan_mismatch||0', 'E_REFUSED:eval_plan_mismatch||0']);
   });
   it('账本是链接 / 残行 / 损坏 / 目录位置是文件 -> 拒,不当作 0', async () => {
     const good = await mainText([['b1', 100]]);

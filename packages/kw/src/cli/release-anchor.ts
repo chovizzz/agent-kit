@@ -11,7 +11,7 @@ import { anchorFor, isEligible } from '../publish/checks.js';
 import { isSafeId, layout } from '../publish/layout.js';
 import { assertConsistent, checkReleaseTuple, loadState } from '../publish/state.js';
 import type { TestedRelease } from '../realcorpus/records.js';
-import { EVAL_CONFIRMATION_VERSION } from '../realcorpus/records.js';
+import { EVAL_CONFIRMATION_VERSION, isReleaseIdShape } from '../realcorpus/records.js';
 import { assertBackendOpen, assertRealCorpusOpen } from './backends.js';
 
 export async function testedReleaseAnchor(
@@ -23,13 +23,15 @@ export async function testedReleaseAnchor(
     assertBackendOpen(cfg.storage.backend);
     assertRealCorpusOpen(cfg.storage.backend);
   }
+  // 形状不对的值不回显(可能是误贴的别的内容)
+  if (!isReleaseIdShape(release_id) || !isSafeId(release_id))
+    throw new KwError('E_REFUSED', { reason: 'eval_args_invalid', flag: '--release' });
   const fs = fsPortOfReadOnly(ro);
   const l = layout(cfg.storage.local.root);
   const st = await loadState(fs, l, { checkRelease: false });
   assertConsistent(st, { allowPending: true, checkRelease: false });
   // MUTATION-ANCHOR: M-EVALBIND-ANCHOR-ELIGIBLE(不核资格 -> 没提交过的版本目录也能拿到「可签」的摘要)
-  if (!isSafeId(release_id) || !isEligible(release_id, st))
-    throw new KwError('E_RELEASE_UNPUBLISHED', { release_id });
+  if (!isEligible(release_id, st)) throw new KwError('E_RELEASE_UNPUBLISHED', { release_id });
   const anchor = anchorFor(release_id, st);
   if (anchor === null) throw new KwError('E_RELEASE_TAMPERED', { reason: 'no_anchor' });
   // MUTATION-ANCHOR: M-EVALBIND-ANCHOR-TUPLE(不核清单 -> 目录已被换掉的发布版仍给出可签的摘要)

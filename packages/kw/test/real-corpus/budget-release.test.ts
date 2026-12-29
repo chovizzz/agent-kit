@@ -8,7 +8,7 @@ import {
   verifyBudget,
 } from '../../src/realcorpus/budget.js';
 import type { BudgetApproval } from '../../src/realcorpus/budget.js';
-import { parseBudgetConfirmation } from '../../src/realcorpus/records.js';
+import { isReleaseIdShape, parseBudgetConfirmation } from '../../src/realcorpus/records.js';
 import { canonicalJson, sha256Hex, utf8 } from '../../src/util/hash.js';
 import { holds } from '../helpers/prop.js';
 import { sha, TESTED } from './env.js';
@@ -196,7 +196,9 @@ describe('绑定比较:两处各自独立', () => {
             ? `${r.result}|${r.asked}`
             : bind(r.approval, TESTED.release_id, TESTED.release_sha256);
         if (now === was) expect(got).toBe('ok');
-        else expect([U(m.field), `${U('budget_shape')}|0`]).toContain(got);
+        else if (m.field === 'release_sha256' || isReleaseIdShape(now))
+          expect(got).toBe(U(m.field));
+        else expect(got).toBe(`${U('budget_shape')}|0`);
       }),
       { numRuns: 300 },
     );

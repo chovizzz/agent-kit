@@ -104,6 +104,8 @@ describe('real 路径不可达的结构闸', () => {
     expect(main.match(/assembleRealEval\(/g)).toHaveLength(1);
     // MUTATION-ANCHOR: M-EVALPORTS-MAIN-NONE(main 把额度端口 / 计划重算传进去 -> 恒拒端口被换掉;换线须单独提交并改这里)
     expect(/\bports\b|\bplanOf\b|\bbudget\b/.test(call)).toBe(false);
+    // 也不经局部变量间接传
+    expect(/\bports\s*[:,}=]|\bplanOf\b|\brealEvalPortsOf\b/.test(main)).toBe(false);
   });
   it('realEvalUnreachable 的函数体只抛错,不引用任何装配符号', () => {
     const t = textOf('cli/eval-run.ts');

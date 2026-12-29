@@ -30,7 +30,7 @@ describe('testedReleaseAnchor', () => {
     expect(await anchorOf(b.s.mem, b.cfg, b.release_id)).toBe(`exit ${b.release_sha256}`);
     expect(b.s.mem.walk('/').join('\n')).toBe(before);
   });
-  it('没提交过的 id(哪怕目录在)/ 形状不对 -> 未发布;清单被改 / 不在 -> 拒', async () => {
+  it('没提交过的 id(哪怕目录在)/ -> 未发布;形状不对 -> 拒且不回显;清单被改 / 不在 -> 拒', async () => {
     const b = await world();
     const root = b.cfg.storage.local.root;
     const rel = `${root}/releases/${b.release_id}/RELEASE.json`;
@@ -56,7 +56,7 @@ describe('testedReleaseAnchor', () => {
     }
     expect(seen).toEqual([
       'E_RELEASE_UNPUBLISHED:',
-      'E_RELEASE_UNPUBLISHED:',
+      'E_REFUSED:eval_args_invalid',
       'E_RELEASE_TAMPERED:release_anchor',
       'E_RELEASE_TAMPERED:release_anchor',
     ]);
@@ -85,6 +85,8 @@ describe('经 CLI', () => {
     const plain = await f.w.run(argv);
     expect(plain.code).toBe(0);
     const base = f.w.fields();
+    for (const k of ['confirmation_version', 'release_id', 'release_sha256'])
+      expect(Object.hasOwn(base, k), k).toBe(false);
     const r = await f.w.run([...argv, '--release', b.release_id]);
     expect(`${r.code}|${r.err}`).toBe('0|');
     expect(f.w.fields()).toEqual({

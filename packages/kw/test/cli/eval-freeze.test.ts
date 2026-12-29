@@ -109,6 +109,10 @@ describe('产出', () => {
     f.put({ spec: specOf({ provenance: 'draft' }) });
     expect((await f.freeze()).code).toBe(0);
     expect(lockOf(f).provenance).toBe('draft');
+    const g = await freezeWorld();
+    g.put({ spec: specOf({ provenance: 'draft' }) });
+    // `estimated` 依次跑冻结、构建估算、评测估算:停在最后一步
+    await expect(estimated(g)).rejects.toThrow(/^eval: .*questions_unconfirmed/);
   });
 });
 

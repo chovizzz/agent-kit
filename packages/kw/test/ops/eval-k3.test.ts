@@ -83,6 +83,7 @@ const report = (k: number, over: Record<string, unknown> = {}): Report => ({
 describe('参数推导', () => {
   it('三次只差 run_id(外壳与子命令行同值)与报告路径;本脚本的旗标不透传', () => {
     const p = planK3(argvOf());
+    expect(p.entry).toBe('/w/kw.mjs');
     expect(p.runs.map((r) => r.run_id)).toEqual([...RUNS]);
     expect(p.runs.map((r) => r.report)).toEqual(REPORTS);
     const blank = p.runs.map((r) =>
@@ -93,7 +94,12 @@ describe('参数推导', () => {
     expect(blank[1]).toEqual(blank[0]);
     expect(blank[2]).toEqual(blank[0]);
     expect(blank[0]?.some((a) => a.startsWith('--k3-'))).toBe(false);
-    expect(blank[0]?.slice(0, 4)).toEqual(['leak-scan', 'run', '--samples', '/w/samples.txt']);
+    expect(blank[0]).toEqual([
+      ...['leak-scan', 'run', '--samples', '/w/samples.txt', '--config', '/w/kw.yaml'],
+      ...['--external-out', '/w/out', '--run-id', 'RUN', '--registry-root', '/w/reg', '--'],
+      ...['eval', '--release', EXPECTED.release_id, '--run-id', 'RUN'],
+      ...['--registry-root', '/w/reg', '--out', 'OUT', '--eval-max-tokens', '100'],
+    ]);
     expect(p.expected).toEqual(EXPECTED);
   });
   const bad: Array<[string, string[]]> = [
@@ -160,6 +166,9 @@ describe('三次运行', () => {
     ['被信号结束', 'exit', { exit: { code: null, signal: 'SIGKILL' } }],
     ['外壳结论不是通过', 'shell', { shell: { outcome: 'hit' } }],
     ['没有写进登记库', 'shell', { shell: { registry: 'no_attempt' } }],
+    ['外壳的 run_id 不符', 'shell', { shell: { run_id: 'ev-k1' } }],
+    ['快照 id 形状不符', 'report_shape', { report: report(1, { snapshot_id: 'a b' }) }],
+    ['失败原因不是字符串', 'report_shape', { report: report(1, { model_failures: [{ why: 1 }] }) }],
     ['子进程别的退出码', 'shell', { shell: { child_exit_code: 4 } }],
     ['外壳没有输出', 'shell', { exit: { stdout: '' } }],
     [
@@ -212,13 +221,33 @@ describe('三次运行', () => {
       worst_run_id: 'ev-k2',
     });
   });
-  it('门槛被换过(可答率下限改小):不通过', async () => {
+  it.each(Object.keys(GOOD_GATES))('%s 的限值被换过:不通过', async (name) => {
     const r = reportOf('ev-k1');
-    for (const g of r.verdict.gates) if (g.name === 'answer_rate') g.limit = 0.4;
+    for (const g of r.verdict.gates) if (g.name === name) g.limit = (g.limit ?? 0) - 0.1;
     const w = await drive([{ report: r }]);
     expect(w.code).toBe(6);
     expect(w.calls).toHaveLength(1);
     expect(w.summary()['reasons']).toContain('thresholds_mismatch');
+  });
+  it.each(
+    Object.entries({
+      wrong_current: 1,
+      should_refuse_answered: 2,
+      conflict_missed: 1,
+      kind_mismatch: 3,
+      answer_rate: 0.49,
+      citation_support: 0.89,
+      answered_any: 0,
+      sample_complete: 3,
+    }),
+  )('只有 %s 没过(%d):整体不通过,逐闸最差值取到它', async (name, value) => {
+    const w = await drive([{}, { report: reportOf('ev-k2', { [name]: value }) }, {}]);
+    expect(w.code).toBe(5);
+    expect(w.summary()).toMatchObject({
+      verdict: 'fail',
+      worst_run_id: 'ev-k2',
+      worst_gates: { [name]: { observed: value, passed: false } },
+    });
   });
   it('闸没过而报告写通过:不采信', async () => {
     const r = reportOf('ev-k1', { wrong_current: 1 });
@@ -227,19 +256,34 @@ describe('三次运行', () => {
     expect(w.code).toBe(6);
     expect(w.summary()['reasons']).toContain('verdict_mismatch');
   });
-  it.each(['plan_sha256', 'quota_id'])('三次的 %s 不一致:不通过', async (k) => {
-    const w = await drive([{}, {}, { report: report(2, { [k]: 'f'.repeat(64) }) }]);
-    expect(w.code).toBe(6);
-    expect(w.summary()).toMatchObject({ verdict: 'fail', reasons: ['runs_differ'] });
-  });
+  it.each(['plan_sha256', 'quota_id', 'prompt_version', 'snapshot_id'])(
+    '三次的 %s 不一致:不通过',
+    async (k) => {
+      const w = await drive([{}, {}, { report: report(2, { [k]: 'f'.repeat(64) }) }]);
+      expect(w.code).toBe(6);
+      expect(w.summary()).toMatchObject({ verdict: 'fail', reasons: ['runs_differ'] });
+    },
+  );
   it('第 1 次之后收到停止信号:不再启动', async () => {
     const w = await drive([], { abortAfter: 1 });
     expect(w.code).toBe(6);
     expect(w.calls).toHaveLength(1);
+    expect(w.summary()).toMatchObject({
+      verdict: 'fail',
+      complete: false,
+      reasons: ['aborted', 'not_all_run'],
+    });
   });
   it('汇总写不进去:即使三次通过也不返回 0', async () => {
     const w = await drive([], { failWrite: true });
     expect(w.code).toBe(6);
+    expect(w.out).toEqual([]);
+  });
+  it('失败短码计数:原型上的名字照样计数,不丢不脏', async () => {
+    const model_failures = ['constructor', '__proto__', 'constructor'].map((why) => ({ why }));
+    const w = await drive([{ report: report(0, { model_failures }) }]);
+    expect(w.code).toBe(0);
+    expect(w.written.get(SUMMARY)).toContain('"model_failures":{"constructor":2,"__proto__":1}');
   });
   it('报告里的题目、应答与 kw 的输出不进汇总与屏幕', async () => {
     const mark = 'ZZ-raw-output';
@@ -250,6 +294,9 @@ describe('三次运行', () => {
     const w = await drive([{ report: r }]);
     expect(w.code).toBe(0);
     expect([...w.out, ...w.err, w.written.get(SUMMARY)].join('\n')).not.toContain(mark);
+    const x = await drive([{ report: r, exit: { stdout: `${mark}\n` } }]);
+    expect(x.code).toBe(6);
+    expect([...x.out, ...x.err, x.written.get(SUMMARY)].join('\n')).not.toContain(mark);
   });
 });
 
@@ -329,7 +376,10 @@ describe('脚本卫生', () => {
     const lib = readFileSync(join(PKG_ROOT, 'ops', 'lib', 'eval-k3.mjs'), 'utf8');
     // MUTATION-ANCHOR: M-EVALK3-NO-ENV(脚本自己读环境变量 / 继承 kw 的输出 -> 红)
     for (const t of [entry, lib]) {
-      expect(t).not.toMatch(/process\s*\.\s*env|process\s*\[/);
+      // `process` 只许这几个成员;其余写法(解构、下标、从 node:process 引)一律红
+      expect(t).not.toMatch(
+        /(?<!child_)\bprocess\b(?!\.(?:on|argv|pid|execPath|exitCode|stdout|stderr)\b)/,
+      );
       expect(t).not.toMatch(/['"]inherit['"]/);
     }
     expect(lib.split(K3_NOTE)).toHaveLength(2);

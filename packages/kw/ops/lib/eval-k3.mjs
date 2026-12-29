@@ -11,6 +11,8 @@ const RUN_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const RELEASE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const HEX64 = /^[0-9a-f]{64}$/;
 const CODE = /^[A-Za-z0-9_:-]{1,64}$/;
+/** 会写进汇总的两个标识(提示词版本、快照 id)的形状。 */
+const LABEL = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const BALANCE_WHY = 'protocol_error:http_402';
 
 /** 固定门槛:名字 -> 方向与上 / 下限(`sample_complete` 的下限是本次题数)。 */
@@ -205,7 +207,9 @@ export function factOf(run, expected, got) {
     !HEX64.test(report.plan_sha256) ||
     !HEX64.test(report.quota_id) ||
     typeof report.prompt_version !== 'string' ||
+    !LABEL.test(report.prompt_version) ||
     typeof report.snapshot_id !== 'string' ||
+    !LABEL.test(report.snapshot_id) ||
     !Number.isSafeInteger(report.sample_size) ||
     report.sample_size < 1 ||
     !Array.isArray(failures) ||
@@ -219,7 +223,7 @@ export function factOf(run, expected, got) {
   // MUTATION-ANCHOR: M-EVALK3-VERDICT-AGREE(只信报告的 passed -> 闸没过而结论写过的报告判过)
   if (report.verdict.passed !== passed || (shell.child_exit_code === 0) !== passed)
     return incomplete('verdict_mismatch');
-  const whys = {};
+  const whys = Object.create(null);
   for (const { why } of failures) {
     const k = CODE.test(why) ? why : 'other';
     whys[k] = (whys[k] ?? 0) + 1;
@@ -318,12 +322,13 @@ export async function runEvalK3(argv, io) {
   }
   const s = summarizeK3(facts);
   const text = `${JSON.stringify({ kw_eval_k3: 1, note: K3_NOTE, ...plan.expected, ...s })}\n`;
-  io.out(text);
+  // 先落盘再输出:汇总没写成时不在屏幕上报结论
   try {
     io.writeSummary(plan.summary, text);
   } catch {
     io.err('kw-eval-k3: summary_write');
     return 6;
   }
+  io.out(text);
   return s.verdict === 'pass' ? 0 : s.complete ? 5 : 6;
 }

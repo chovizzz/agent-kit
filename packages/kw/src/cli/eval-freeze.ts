@@ -238,7 +238,8 @@ export async function cmdEvalFreeze(
   // 真跑前的闸会扫题目文本;命中的题集冻了也用不了,在这里先拒
   scanLabeled(
     realScanner(pass.scan),
-    frozen.questions.map((q) => ({ label: q.id, text: q.question })),
+    // 命中时只给序号:题 id 也不输出
+    frozen.questions.map((q, k) => ({ label: `questions[${k}]`, text: q.question })),
   );
 
   await guardOn(host.fs).createPrivateDir(dir);
