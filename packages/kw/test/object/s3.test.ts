@@ -198,6 +198,11 @@ describe('列举', () => {
       '两个分页标志',
       '<ListBucketResult><IsTruncated>false</IsTruncated><IsTruncated>true</IsTruncated></ListBucketResult>',
     ],
+    [
+      '拼接的第二页没有分页标志',
+      '<ListBucketResult><IsTruncated>false</IsTruncated></ListBucketResult>' +
+        '<ListBucketResult></ListBucketResult>',
+    ],
     ['没有分页标志', '<ListBucketResult></ListBucketResult>'],
   ])('根元素与分页标志须各恰一个(%s):拒', async (_n, xml) => {
     expect(await outcome(env(() => reply(200, xml)).store.list('p/'))).toMatchObject({
