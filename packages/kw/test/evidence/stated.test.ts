@@ -36,6 +36,7 @@ async function run(
     verdicts?: Partial<Record<FieldName, Verdict>>;
     judge?: SupportJudge;
     format?: 'markdown' | 'text';
+    sourceScope?: string;
   } = {},
 ): Promise<Run> {
   const calls: JudgeRequest[] = [];
@@ -53,6 +54,9 @@ async function run(
         authority: 90,
         currency: o.currency ?? 'stated',
         format: o.format ?? 'markdown',
+        ...(o.sourceScope !== undefined
+          ? { scope: { kind: 'fixed' as const, value: o.sourceScope } }
+          : {}),
       });
       w.mem.writeFile('/c/docs/a.md', text);
     },
@@ -150,6 +154,7 @@ const ROWS: Row[] = [
     OTHER,
   ],
   ['强调符切开草案二字', `# 检索\n\n以下为草**案**。\n\n${LINE}。\n`, LINE, '24', 'draft', OTHER],
+  // MUTATION-ANCHOR: M-CUR-HEAD-DRAFT
   [
     '文件头 status: proposed',
     `---\nstatus: proposed\n---\n# 检索\n\n甲。\n\n## 取值\n\n${LINE}。\n`,
@@ -387,6 +392,30 @@ describe('不提升:原因与阻断效果', () => {
       { fact_id: factOf(NONE), authority: 90, value_norm: '24', reason: 'scope', blocks: OTHER },
     ]);
   });
+  it('来源自己有作用域:三条路径的提示都落在它的键上,不落在缺省键上', async () => {
+    const line = `# 检索\n\n${LINE}。\n`;
+    const o = { over: { scope: 'gray' }, sourceScope: 'production' };
+    const issued = (await run(line, LINE, '24', o)).o;
+    expect(issued.kind === 'issued' ? issued.holds?.map((h) => h.fact_id) : []).toEqual([
+      factOf('production'),
+    ]);
+    const both = [factOf('gray'), factOf('production')];
+    const neg = (await run('# 检索\n\n上限不是 24 个。\n', '上限不是 24 个', '24', o)).o;
+    expect(neg.kind === 'gap' ? neg.holds?.map((h) => h.fact_id) : []).toEqual(both);
+    const no = (await run(line, LINE, '24', { ...o, verdicts: { value: 'partial' } })).o;
+    expect(no.kind === 'gap' ? no.holds?.map((h) => h.fact_id) : []).toEqual(both);
+  });
+  it('草案与未来日期同时命中:主原因是 future,hedged 仍为 true', async () => {
+    const { o } = await run(`# 检索\n\n草案:自 2026-07-01 起,${LINE}。\n`, LINE, '24', {
+      over: { effective_claimed: true },
+    });
+    expect(issuedRecord(o)).toMatchObject({
+      hedged: true,
+      stated_reject: 'future',
+      stated_blocks: LATER,
+      has_effective_statement: false,
+    });
+  });
   it('自带作用域不受支持:记录落在来源作用域,提示留在自带的那个键上', async () => {
     const { o } = await run(`# 检索\n\n${LINE}。\n`, LINE, '24', {
       over: { scope: 'gray' },
@@ -525,7 +554,8 @@ describe('取不到窗口', () => {
       return [...guardStated(boundIn(t, t.slice(6, -1), '24'), statedCtx(t)).hits];
     };
     // MUTATION-ANCHOR: M-CUR-HIT-CAP
-    expect(hits(33)).toEqual(['window']);
+    // 没查完的部分按旧值处理,同值阻断不丢
+    expect(hits(33)).toEqual(['stale_value', 'window']);
     expect(hits(32)).toEqual([]);
   });
   it('快照日不合法:按日期存疑', () => {
@@ -591,8 +621,9 @@ describe('被否定的值:不请求判定、不签发,只留提示', () => {
 
 describe('没判成的候选:每个返回分支都留提示(表驱动)', () => {
   const text = `# 检索\n\n${LINE}。\n`;
-  const fail = (cause: 'policy_refusal' | 'retryable' | 'protocol_error'): SupportJudge =>
-    new FakeSupportJudge({ rules: [{ match: () => true, fail: cause }] });
+  const fail = (
+    cause: 'policy_refusal' | 'retryable' | 'protocol_error' | 'usage_unknown',
+  ): SupportJudge => new FakeSupportJudge({ rules: [{ match: () => true, fail: cause }] });
   const no = (f: FieldName): SupportJudge =>
     new FakeSupportJudge({ rules: [{ match: () => true, verdicts: { [f]: 'unsupported' } }] });
   it.each<[string, SupportJudge, string]>([
@@ -602,6 +633,7 @@ describe('没判成的候选:每个返回分支都留提示(表驱动)', () => {
     ['值不支持', no('value'), 'gap:semantic_unsupported'],
     ['判定器拒绝', fail('policy_refusal'), 'gap:judge_refused'],
     ['判定器失败', fail('retryable'), 'judge_failed:retryable'],
+    ['判定器用量不明', fail('usage_unknown'), 'judge_failed:usage_unknown'],
     ['判定器协议错', fail('protocol_error'), 'judge_failed:protocol_error'],
   ])('%s', async (_n, judge, want) => {
     const over = { scope: 'gray', effective_date: '2020-01-01' };
@@ -629,6 +661,9 @@ describe('没判成的候选:每个返回分支都留提示(表驱动)', () => {
         verdicts: { [f]: 'partial' },
       });
       expect(o.kind, f).toBe('gap');
+      expect('holds' in o ? o.holds?.map((h) => [h.reason, h.blocks]) : [], f).toEqual([
+        ['not_verified', OTHER],
+      ]);
     }
   });
 });
@@ -643,6 +678,16 @@ describe('接线:只看封存清单', () => {
     for (const k of NEW_KEYS) expect(r).not.toHaveProperty(k);
     expect(Object.keys(o).sort()).toEqual(['kind', 'notes', 'record']);
     expect(r.hedged).toBe(true);
+  });
+  it('封存为 explicit 之后把配置改成 stated:仍按清单,不带任何新键', async () => {
+    const p = await buildPipe((w) => {
+      w.addSource('docs', '/c/docs', { currency: 'explicit' });
+      w.mem.writeFile('/c/docs/a.md', `# 检索\n\n${LINE}。\n`);
+    });
+    for (const s of p.w.cfg.sources) s.currency = 'stated';
+    const o = await p.verify(p.chunkOf('docs/a.md'), { quote: LINE, value: '24' });
+    for (const k of NEW_KEYS) expect(issuedRecord(o)).not.toHaveProperty(k);
+    expect(Object.keys(o).sort()).toEqual(['kind', 'notes', 'record']);
   });
   it('封存为 stated 之后改配置:仍按清单', async () => {
     const p = await buildPipe((w) => {

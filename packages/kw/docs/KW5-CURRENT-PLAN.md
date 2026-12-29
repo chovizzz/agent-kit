@@ -149,19 +149,19 @@
 
 ### A.4 与既有规则的交互【提案】
 
-| 规则                         | 打开后的行为                                                                                                                            |
-| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| R1 取代                      | 规则不变。**仅凭 `stated_current` 没有取代效力**：E1 仍要求 `has_effective_statement`；同一条记录另有已核的明示生效证据时，照旧可以取代 |
-| R2 权威分级                  | 不变。低权威的陈述仍为 `outranked`；高权威但不合格的提及仍会压住低权威值                                                                |
-| R3、R4 冲突                  | 不变，且先于新规则。同权威、同键、不同值仍是冲突，不因其中一方合格而胜出                                                                |
-| R5 `future_effective`        | 先于新规则，仍只在 `¬explicit(g)` 时命中。组内有未来生效的记录，或 `stated_blocks` 含 `future` 的记录，都归此类                         |
-| R6 `no_effective_statement`  | 仅当 `¬sta(g)` 时命中；`sta(g)` 成立则继续往下判                                                                                        |
-| R7 `lost_source`             | 对合格陈述同样适用，丢源即不现行                                                                                                        |
-| R8 `shadowed_by_unverified`  | 同样适用；另增 `stated_blocks` 与 `StatedHold` 的 `other_value`、`same_value` 两种阻断（§A.3），只会降级，对 `explicit(g)` 的组也生效   |
-| R9                           | `explicit(g)` → `current`；仅 `sta(g)` → `current_stated`                                                                               |
-| 丢源解除条件 (b)「新证据」   | 仍只认 `has_effective_statement`。仅凭陈述不能替丢失的来源作证；记录另有已核明示生效证据的，保留原效力                                  |
-| 丢源解除条件 (a)「原块恢复」 | 原块重新产出该键，但记录带 `stated_reject` 时，不算恢复，墓碑保留。该块仍算「在产出」，不因此新立墓碑                                   |
-| P0 去重                      | 移到丢源检查之前，只算一次。同 `record_id` 的多份资格不同，且任一份来自 `stated` 来源时，取最弱（见下）                                 |
+| 规则                         | 打开后的行为                                                                                                                                                 |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| R1 取代                      | 规则不变。**仅凭 `stated_current` 没有取代效力**：E1 仍要求 `has_effective_statement`；同一条记录另有已核的明示生效证据时，照旧可以取代                      |
+| R2 权威分级                  | 不变。低权威的陈述仍为 `outranked`；高权威但不合格的提及仍会压住低权威值                                                                                     |
+| R3、R4 冲突                  | 不变，且先于新规则。同权威、同键、不同值仍是冲突，不因其中一方合格而胜出                                                                                     |
+| R5 `future_effective`        | 先于新规则，仍只在 `¬explicit(g)` 时命中。组内有未来生效的记录，`stated_blocks` 含 `future` 的记录，或 `blocks` 含 `future` 的提示（`StatedHold`），都归此类 |
+| R6 `no_effective_statement`  | 仅当 `¬sta(g)` 时命中；`sta(g)` 成立则继续往下判                                                                                                             |
+| R7 `lost_source`             | 对合格陈述同样适用，丢源即不现行                                                                                                                             |
+| R8 `shadowed_by_unverified`  | 同样适用；另增 `stated_blocks` 与 `StatedHold` 的 `other_value`、`same_value` 两种阻断（§A.3），只会降级，对 `explicit(g)` 的组也生效                        |
+| R9                           | `explicit(g)` → `current`；仅 `sta(g)` → `current_stated`                                                                                                    |
+| 丢源解除条件 (b)「新证据」   | 仍只认 `has_effective_statement`。仅凭陈述不能替丢失的来源作证；记录另有已核明示生效证据的，保留原效力                                                       |
+| 丢源解除条件 (a)「原块恢复」 | 原块重新产出该键，但记录带 `stated_blocks` 时，不算恢复，墓碑保留。该块仍算「在产出」，不因此新立墓碑                                                        |
+| P0 去重                      | 移到丢源检查之前，只算一次。同 `record_id` 的多份资格不同，且任一份来自 `stated` 来源时，取最弱（见下）                                                      |
 
 P0 必须单独规定。`record_id` 不含 `hedged`、生效标志和日期，所以同一 id 可以有内容不同的多份；现有「取规范 JSON 最小者」会按键序选，可能选中较宽松的一份。取最弱的规则：`hedged` 取或，**`stated_blocks` 取并集**；`hedged`、两个生效标志或日期只要有一项不一致，两个标志就都视为假，并在并集里补上 `other_value`。`stated_reject` 只作诊断，按 §A.3 的固定顺序取第一个；都没有则记 `dup_mismatch`（由 C3 增加）。
 
@@ -494,14 +494,14 @@ Q2 已定为 c：护栏 S6 与判分都逐字比较，两者没有共用的等�
 > 2. **封存**：值为 `stated` 时写入 `MANIFEST.json` 的 `sources[].currency`；缺键即 `explicit`。含 `stated` 的清单写 `kw_contract: 4`，其余写 3；所有可读版本都核两者配对，不对应则拒。版本 4 的封存核对另验取值、与 `format` 的组合、`source_id` 不重复，以及每个文件的来源存在且 `format` 一致。`CONTRACT_VERSION` 与 `RELEASE.json` 仍为 3。签发只读清单。`--rebuild` 沿用清单取值，与当前配置不同只计数 `currency_drift`。
 > 3. **签发**：已写入契约 §24 第 9 至 13 条，此处不再重复。
 > 4. **合并**（`kw-merge-2`）：`A(g)`、`D(g)`、`explicit(g)`、E1–E5 不变。`sta(g)` = `¬explicit(g)`，且存在 `c ∈ g`，满足 `stated_current(c)`、日期缺失或不晚于 `snapshot_date`、`c.authority = A(g)`。
->    - R5 增：`¬explicit(g)`，且组内有 `stated_current`、日期晚于 `snapshot_date` 的记录，或有 `stated_blocks` 含 `future` 的记录，同样归 `future_effective`，先于 `sta(g)` 判断；
+>    - R5 增：`¬explicit(g)`，且组内有 `stated_current`、日期晚于 `snapshot_date` 的记录，或有 `stated_blocks` 含 `future` 的记录、`blocks` 含 `future` 的 `StatedHold`，同样归 `future_effective`，先于 `sta(g)` 判断；
 >    - R6 增条件 `¬sta(g)`；
 >    - R7、R8 的 `explicit(g)` 改为 `explicit(g) ∨ sta(g)`；
 >    - R9：`explicit(g)` → `current`；否则 `sta(g)` → 状态 `current`、原因 `current_stated`；
 >    - `shadow(g)` 增：存在权威 ≥ `A(g)` 的 `StatedHold` 或带 `stated_blocks` 的记录（F、H 两桶），与 `g` 同值且含 `same_value`，或与 `g` 不同值、含 `other_value` 且该值不在 `S`。`RejectedHint` 的谓词不变；
->    - 证据：带 `stated_reject` 的记录不进现行行的 `evidence`，不参与选展示值；`current_stated` 行的 `evidence` 只含 `stated_current` 且日期条件成立的记录。贡献块不变。
+>    - 证据：带 `stated_blocks` 的记录不进现行行的 `evidence`，不参与选展示值；`current_stated` 行的 `evidence` 只含 `stated_current` 且日期条件成立的记录。贡献块不变。
 > 5. **去重**：验签之后、丢源检查之前计算一次派生资格，丢源检查与合并共用。同 `record_id` 的多份资格不同，且任一份来自 `stated` 来源时：`hedged` 取或，`stated_blocks` 取并集；`hedged`、两个生效标志或日期任一不一致，则两个标志均为假并补上 `other_value`；`stated_reject` 只作诊断，按第 11 条的顺序取第一个，都没有则记 `dup_mismatch`。已签记录不改写。
-> 6. **不外溢**：仅凭 `stated_current` 不产生取代边，不满足 §8.4 解除条件 (b)；同一条记录另有已核明示生效证据的，保留原效力；带 `stated_reject` 的记录不满足解除条件 (a)。
+> 6. **不外溢**：仅凭 `stated_current` 不产生取代边，不满足 §8.4 解除条件 (b)；同一条记录另有已核明示生效证据的，保留原效力；带 `stated_blocks` 的记录不满足解除条件 (a)。
 > 7. **可见性**：`current_stated` 行在页面与 `facts.json` 中原样给出原因；构建输出其行数。`RELEASE.json` 键集不变。
 > 8. **计划与授权**：本键不进运行计划与额度身份。它不增加调用数，不改变 token 上界。真语料另由验收记录的可选键 `sources_currency_sha256` 约束，登记之前核。
 > 9. **诊断**：`semantic_unsupported` 另按原因与字段名计数；`stated` 来源不提升另按 `stated_reject.<原因>` 计数，否定记 `value_negated`。只有计数，不含文本。
@@ -515,7 +515,7 @@ Q2 已定为 c：护栏 S6 与判分都逐字比较，两者没有共用的等�
 | CONTRACT §3.5             | 清单 `sources[]` 可选字段                                                                  |
 | CONTRACT §4.7             | 抽取提示词 `kw-extract-3`（C4 另写条文）                                                   |
 | CONTRACT §5.4、§5.5       | 词表适用范围、`stated_current`                                                             |
-| CONTRACT §8.4             | 解除条件 (b) 不认仅凭 `stated_current` 的记录，(a) 不认 `stated_reject`；新增 `StatedHold` |
+| CONTRACT §8.4             | 解除条件 (b) 不认仅凭 `stated_current` 的记录，(a) 不认 `stated_blocks`；新增 `StatedHold` |
 | CONTRACT §9.2、§9.3、§9.4 | 去重、R5–R9、`shadow` 与新属性                                                             |
 | REVIEW-S1 Q2              | 丢源口径不变，只注明 §24 不放宽它                                                          |
 

@@ -105,6 +105,7 @@ function holdsOf(
   blocks: readonly StatedBlock[],
   coveredScope?: string,
 ): StatedHold[] {
+  // MUTATION-ANCHOR: M-CUR-NEGATION-UNDATED(带上候选自报的日期 -> 编造的旧日期可让提示失效)
   // MUTATION-ANCHOR: M-CUR-HOLD-SCOPES(只发一个作用域 -> 自拟作用域把竞争值藏到别的键上)
   return [...new Set([b.scope, b.source_scope])]
     .filter((s) => s !== coveredScope)
@@ -122,6 +123,7 @@ function holdsOf(
  * 条件不满足整条丢弃并产生 RejectedHint;日期 / 作用域 / 取代目标不支持只降级。
  */
 export async function issue(b: BoundEvidence, deps: IssueDeps): Promise<IssueOutcome> {
+  // MUTATION-ANCHOR: M-CUR-EXPLICIT-BYTES(缺 stated 也走护栏 -> explicit 来源的签发结果与旧函数不同)
   const guard = deps.stated === undefined ? undefined : guardStated(b, deps.stated);
   if (guard?.negated === true) {
     // 先于判定器:判定器认出否定时会以 semantic_unsupported 返回,「原文否定了这个值」就丢了

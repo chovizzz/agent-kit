@@ -3313,12 +3313,12 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 7. **未接线**:C3 合入之前(C2 已合入也一样),`stated` 在两处都拒 `not_wired`:配置校验 → `E_CONFIG{path:'sources[i].currency'}`,排在第 1 条各项校验之后;`--rebuild` 的快照含 `stated` 来源 → `E_CONFIG{path:'rebuild'}`,先于分配修订号与任何请求。两处调用同一函数,没有配置、环境变量或装配参数能绕过。
 8. **锚点**:M-CUR-DEFAULT-EXPLICIT、M-CUR-CONFIG-STRICT、M-CUR-MANIFEST-V4、M-CUR-PAIR-V4-NEEDS-KEY、M-CUR-PAIR-OLD-NO-KEY、M-CUR-V4-UNIQUE-ID、M-CUR-V4-VALUE、M-CUR-V4-FORMAT、M-CUR-V4-FILE-SOURCE、M-CUR-VERIFY-CALLED、M-CUR-MANIFEST-ONLY、M-CUR-DRIFT、M-CUR-ACCEPT-PIN、M-CUR-PASS-CARRIES-PIN、M-CUR-ACCEPT-SEALED、M-CUR-ACCEPT-BEFORE-REGISTER、M-CUR-SEALED-RECHECK、M-CUR-SEALED-REQUIRED、M-CUR-PIN-KNOWN、M-CUR-PASS-FIRST、M-CUR-PLAN-INDEPENDENT、M-CUR-NOT-WIRED。
 9. **签发的先后**(订正 §5.4,只对清单里为 `stated` 的来源):绑定 → 前置否定(第 12 条)→ 判定器 → §5.4 第 1、2 行 → 护栏 → 签发。**既有签发前置条件(含四项语义判定)全部通过之后,才允许产生带拒绝标记的签发记录**;判定不通过的候选照旧不签发。判定请求与判定提示词不变。`explicit` 来源走原路径:签发记录、判定请求与返回结果逐字节不变,不带下述任何新键。
-10. **护栏窗口**:由代码从整份冻结文件算出,不用模型给的边界,不按抽取块截断,不看候选的 `statement`。组成 = 引文触及的整个结构单元(段落、列表项、表格行、围栏代码块)、同一标题节内紧邻的前一个单元、同一标题节内、列表项 / 表格行 / 代码块之前最近的段落、各级上级列表项、表头行、标题路径。引文触及多个单元时各自展开后取并集。另看文件开头:文件头元数据全文与其后前 10 个非空行(到第二个标题为止)。定位与引文不一致、文件不是合法 UTF-8、窗口连同文件开头超过 200000 个 UTF-16 单元、或值在引文里合格的逐字出现超过 32 处 → 取不到窗口。文件开头总是单独检查,扫描是线性的。
+10. **护栏窗口**:由代码从整份冻结文件算出,不用模型给的边界,不按抽取块截断,不看候选的 `statement`。组成 = 引文触及的整个结构单元(段落、列表项、表格行、围栏代码块)、同一标题节内紧邻的前一个单元、同一标题节内、列表项 / 表格行 / 代码块之前最近的段落、各级上级列表项、表头行、标题路径。引文触及多个单元时各自展开后取并集。另看文件开头:文件头元数据全文与其后前 10 个非空行(到第二个标题为止)。定位与引文不一致、文件不是合法 UTF-8、窗口连同文件开头超过 200000 个 UTF-16 单元、或值在引文里合格的逐字出现超过 32 处 → 取不到窗口(后一种另按命中 `stale_value` 处理,没查到的部分可能正是旧值)。文件开头总是单独检查,扫描是线性的。
 11. **提升条件**:以下全部成立时,记录带 `stated_current: true`;任一不成立时,记录带 `stated_reject` 与 `stated_blocks`,且 `has_effective_statement` 为 `false`。每条独立判断、全部收集;取不到窗口时仍检查引文本身、候选日期与文件开头。
 
     | 条件 | 不成立时的原因 |
     | --- | --- |
-    | 窗口与文件开头的生效行(含「生效」「effective」等标签的行)里没有晚于快照日的日期;候选的 `effective_date` 不晚于快照日 | `future` |
+    | 窗口里任何位置都没有晚于快照日的日期;文件开头的生效行(含「生效」「effective」等标签的行)里也没有;候选的 `effective_date` 不晚于快照日 | `future` |
     | 引文里值的每一处出现:所在分句没有旧值标记,同句里后面没有改动动词 | `stale_value` |
     | 窗口没有草案词,文件开头没有草案标记;不成立时 `hedged` 也为 `true` | `draft` |
     | 值不是布尔类(是非、有无、开关、允许 / 支持 / 需要一类) | `boolean` |
@@ -3326,13 +3326,13 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
     | 引文所在句(值以外的部分)与直接统领它的标题、表头、上级项、引导段末句(没有句末标点的前一段也算)里没有否定词,窗口里没有驳斥语 | `negation_unclear` |
     | 窗口其余部分与文件开头没有旧值标记;同一单元里值所在句之后没有改动动词 | `stale_context` |
     | 候选没有自带作用域(与来源作用域相同也算自带) | `scope` |
-    | 窗口与文件开头的生效行里没有不完整或无法判定的日期;候选的 `effective_date` 缺省,或判定为 `supported` | `date` |
+    | 窗口里任何位置都没有不完整或无法判定的日期,文件开头的生效行里也没有;候选的 `effective_date` 缺省,或判定为 `supported` | `date` |
     | 候选没有声明 `effective_claimed: true`,或判定 `effective` 为 `supported` | `claim` |
     | 取得到窗口 | `window` |
 
     - `stated_reject` 是封闭枚举,**只供诊断**:多项不成立时取上表最靠前的一个。
     - `stated_blocks` 是封闭集合 `other_value`、`same_value`、`future` 的非空子集,按此顺序、不重复,**合并只读它**。每条拒绝都有 `other_value`;命中 `stale_value` 加 `same_value`;命中 `future` 加 `future`。
-    - 分句、句子一律从冻结原文按值所在位置取,可超出引文;引文截短或多带一句不改变结论。
+    - 分句、句子一律从冻结原文按值所在位置取,可超出引文。同一处值的分句与句子判断不随引文长短变;引文多触及一个单元时窗口随之扩大,窗口一级的结论可以变严。
     - 三个键都在签名范围内。`stated_current` 与 `stated_reject` / `stated_blocks` 互斥,后两个同时出现。
     - 词表以 `evidence/hedge.ts` 为准,两种语言总是都查。词表 v1(§5.4)不变,仍只用于 `explicit` 来源。
 12. **前置否定**:引文里值的任一处出现,其完整分句内值之前有否定词(比较类写法如「不超过」不算),或值之后紧邻否定词 → 不请求判定、不签发,记缺口 `value_negated`,产生一条提示(第 13 条,`reason: 'negated'`,`blocks` 为 `other_value` 与 `same_value`)。布尔类的值不走这条。
@@ -3344,4 +3344,4 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
     - 同 `record_id` 去重时 `stated_blocks` 取**并集**,任一份带它即不合格;各份的 `hedged`、两个生效标志或日期不一致时,两个标志都视为假并补上 `other_value`。必备用例:明示现行证据与同 id 的 `stale_value`、`future` 两份,任意交换顺序,始终不现行;
     - 仅凭 `stated_current` 不产生取代边、不清丢源墓碑;同一条记录另有已核明示生效证据(`has_effective_statement`)的,保留原效力。
 15. **计数**:没有提升的签发记录另记 `stated_reject` 与 `stated_reject.<原因>` 各一次,各原因之和等于总数;前置否定记 `value_negated`。键只由封闭枚举拼成,不含引文、候选值或判定器文本。
-16. **锚点(C2)**:M-CUR-DRAFT-WINDOW、M-CUR-HEAD-DRAFT、M-CUR-BOOLEAN、M-CUR-VALUE-LITERAL、M-CUR-NEGATION、M-CUR-NEGATION-UNDATED、M-CUR-NEG-UNCLEAR、M-CUR-STALE、M-CUR-STALE-CONTEXT、M-CUR-WINDOW-FUTURE、M-CUR-DATE-DOUBT、M-CUR-DATE-CLAIM、M-CUR-EFFECTIVE-CLAIM、M-CUR-SCOPE-LITERAL、M-CUR-WINDOW-MATCH、M-CUR-WINDOW-CAP、M-CUR-HIT-CAP、M-CUR-HEAD-DATE、M-CUR-REJECT-ORDER、M-CUR-BLOCKS-ALL、M-CUR-BOTH-GATES、M-CUR-NO-STATEMENT、M-CUR-HOLD-SCOPES、M-CUR-HOLD-UNVERIFIED、M-CUR-EXPLICIT-BYTES、M-CUR-MONOTONE、M-CUR-STATED-WIRE、M-CUR-REJECT-WIRE。
+16. **锚点(C2)**:M-CUR-DRAFT-WINDOW、M-CUR-HEAD-DRAFT、M-CUR-BOOLEAN、M-CUR-VALUE-LITERAL、M-CUR-NEGATION、M-CUR-NEGATION-UNDATED、M-CUR-NEG-UNCLEAR、M-CUR-STALE、M-CUR-STALE-CONTEXT、M-CUR-WINDOW-FUTURE、M-CUR-DATE-DOUBT、M-CUR-DATE-CLAIM、M-CUR-EFFECTIVE-CLAIM、M-CUR-SCOPE-LITERAL、M-CUR-WINDOW-MATCH、M-CUR-WINDOW-CAP、M-CUR-HIT-CAP、M-CUR-HEAD-DATE、M-CUR-REJECT-ORDER、M-CUR-BLOCKS-ALL、M-CUR-BOTH-GATES、M-CUR-NO-STATEMENT、M-CUR-HOLD-SCOPES、M-CUR-HOLD-UNVERIFIED、M-CUR-EXPLICIT-BYTES、M-CUR-STATED-WIRE、M-CUR-REJECT-WIRE。

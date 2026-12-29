@@ -34,6 +34,11 @@ const BOOL_TOKENS = new Set([
   'null',
   'nil',
   'off',
+  'not',
+  'never',
+  'required',
+  'mandatory',
+  'optional',
   'enabled',
   'disabled',
   'allowed',
@@ -111,6 +116,18 @@ function edgeOk(edge: string, near: string, far: string, side: 'before' | 'after
         (near === '=' && !/[<>!~=]/u.test(far));
 }
 
+/** 越过空白(不越过空行:下一段的数字与这个值无关)。`dir=1` 返回其后第一个非空白位置,`-1` 返回其前的边界。 */
+function skipSpace(text: string, from: number, dir: 1 | -1): number {
+  let i = from;
+  let breaks = 0;
+  for (;;) {
+    const c = text[dir === 1 ? i : i - 1];
+    if (c === undefined || !/\s/u.test(c)) return i;
+    if (c === '\n' && ++breaks > 1) return from;
+    i += dir;
+  }
+}
+
 /** 引文里值的全部逐字出现位置(码位相等,两侧是边界)。`5` 不算出现在 `15`、`5.5`、`5%`、`5 万`、`≤5` 里。 */
 export function boundedOccurrences(text: string, within: Span, value: string): number[] {
   const out: number[] = [];
@@ -118,25 +135,24 @@ export function boundedOccurrences(text: string, within: Span, value: string): n
   const first = cps[0];
   const last = cps[cps.length - 1];
   if (first === undefined || last === undefined) return out;
-  for (
-    let at = text.indexOf(value, within.start);
-    at !== -1 && at + value.length <= within.end;
-    at = text.indexOf(value, at + 1)
-  ) {
+  // 只在引文里找:整份文件可能很长,候选可能很多
+  const quote = text.slice(within.start, within.end);
+  for (let i = quote.indexOf(value); i !== -1; i = quote.indexOf(value, i + 1)) {
+    const at = within.start + i;
     const end = at + value.length;
     const pre = cpBefore(text, at);
     const post = cpAt(text, end);
     // 隔着任意长的空白也算:「5 万」「5 %」「≤ 5」
-    let next = end;
-    while (next < text.length && /\s/u.test(text[next] as string)) next++;
-    let prior = at;
-    while (prior > 0 && /\s/u.test(text[prior - 1] as string)) prior--;
+    const next = skipSpace(text, end, 1);
+    const prior = skipSpace(text, at, -1);
     const spaced =
       // 空格作千位分隔(「1 500」):不把其中一段当成完整的数
       (next > end && isDigit(text[next] ?? '')) ||
       (prior < at && isDigit(text[prior - 1] ?? '')) ||
       /[十百千万亿%\uff05\u2030\u00b0\u2103]/u.test(text[next] ?? '') ||
-      /[<>~\uff1c\uff1e\uff5e\u2264\u2265\u2248\u2260\u00b1]/u.test(text[prior - 1] ?? '');
+      /(?:[<>~\uff1c\uff1e\uff5e\u2264\u2265\u2248\u2260\u00b1]|[<>!~=]=)$/u.test(
+        text.slice(Math.max(0, prior - 2), prior),
+      );
     // MUTATION-ANCHOR: M-CUR-VALUE-LITERAL(去掉边界判断 -> `5` 命中 `15`)
     if (
       edgeOk(first, pre, cpBefore(text, at - pre.length), 'before') &&
@@ -181,7 +197,8 @@ export function valueSignals(w: GuardWindow, value: string): ValueSignals {
   // MUTATION-ANCHOR: M-CUR-HIT-CAP(去掉上限 -> 大量重复的值逐处全扫)
   const hits = all.slice(0, MAX_VALUE_HITS);
   let negated = false;
-  let staleValue = false;
+  // 没逐处查完的部分可能正写着「此前」:按旧值处理,保住同值阻断
+  let staleValue = all.length > hits.length;
   for (const at of hits) {
     const end = at + value.length;
     // 按值自己所在的句子判断:引文多带一句不能改变结论

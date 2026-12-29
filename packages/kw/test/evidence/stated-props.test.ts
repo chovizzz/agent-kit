@@ -266,7 +266,6 @@ describe('PC4 往窗口里加草案 / 否定 / 存疑日期:只会减少提升',
         async (b, first, more) => {
           const before = await promoted(b, first);
           const after = await promoted(b, [...first, ...more]);
-          // MUTATION-ANCHOR: M-CUR-MONOTONE(任一护栏改成「有草案就跳过其他检查」之类 -> 本属性红)
           if (after) expect(before).toBe(true);
           // 草案与存疑日期:加在窗口任何一处都致拒
           if (more.some((i) => i.kind !== 'neg')) expect(after).toBe(false);
