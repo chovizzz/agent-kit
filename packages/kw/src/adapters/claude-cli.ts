@@ -88,7 +88,7 @@ export function createClaudeCliAdapter(d: ClaudeCliDeps): ModelAdapter {
   };
 
   const send = async (req: ModelRequest, signal: AbortSignal): Promise<ModelResult> => {
-    // 同 http-adapter:真适配器对 `answer` 用途恒拒(在读密钥与起子进程之前)
+    // 本适配器对 `answer` 用途恒拒(在读密钥与起子进程之前);HTTP 适配器按是否配了答题模型决定(§19.26-c6),这里没有那个入口
     // MUTATION-ANCHOR: M-S53B3B-ADAPTER-NO-ANSWER-CLI(放行 answer -> claude-cli 可被评测答题请求驱动)
     if (req.purpose === 'answer') return protocolError('answer_not_supported');
     if (signal.aborted) return timeout;

@@ -2346,6 +2346,26 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 2. 理由:绝对路径带本机目录名;真语料运行的标准输出要过收尾泄漏扫描(§19.6),带绝对路径会让一次已正常发布的构建被判命中。`kw eval` 的 `report_file` 原样回显调用方 `--out` 给的路径,不在此列;它的真路径接线(尚未做)须另行满足 §19.6。
 3. 兼容:两个字段都是给人看的附带信息,不进任何摘要、发布物或登记行,也不属于 §16.16 的版本集合,`kw_contract` 不升。读旧取值的脚本要自己接上 `data_dir`。
 4. 锚点:M-DEV-REPORT-RELPATH、M-JUDGE-REPORT-RELPATH。
+5. 订正行:第 1 条里 `kw eval-judge` 的 `report_file` 只在回环分支(配置不带 `egress.synthetic_batch`、来源为回环 + 夹具)的输出里有;合成批受闸入口的输出键集不含它。
+
+### 19.26-ep 错误行不带绝对路径(只增;节号是占位,以合并序重排)
+
+1. 范围:`kw` 写到 stderr 的 `error: <code> <detail>` 行(含 `kw --version`、`kw leak-scan`)。错误码、退出码、`detail` 的键、`reason` 等非路径取值不变;进程内的 `detail` 对象不变,只改渲染。渲染点唯一:`cli/error-line.ts`。
+2. 规则:`detail` 里每个字符串叶子与键名,从第一个绝对路径(含 `~/`)起点到串尾整段换掉(路径可含空格,结尾无从判断)。起点 = 前一个字符不是 ASCII 字母 / 数字 / `_`、且后面还有字符的 `/`(单独一个 `/` 不带任何本机名字);不含起点的串逐字节原样。`.` 之后也算起点:配置校验把未知键名接在 `.` 后面,键名可以是绝对路径。改名后相撞的键加 `#2`、`#3`,不丢字段。
+3. 换成什么:`data_dir` 之下 -> `<data_dir>/<相对部分>`(本身、或相对部分带 `..` -> `<data_dir>`;相对部分后面若还跟着文字,保留并按第 2 条再扫一遍);存放目录之下 -> `<storage_root>`;恰为 `data_dir` / 存放目录的祖先 -> `<data_dir_ancestor:N>` / `<storage_root_ancestor:N>`(向上 N 层);否则按最长匹配取 `<source_root>` / `<tool_repo>` / `<home>` / `<cwd>`(同长取前者);都不是 -> `<path>`。配置校验完成之前抛的错只认得后三类。
+4. 漏网异常:`cli/bin.ts` 接 `uncaughtException` / `unhandledRejection`,只出 `error: E_INTERNAL {}`,退出码 1,不打印 message / stack。
+5. 不在本节:成功输出(stdout)里的路径(如 `kw init` 的 `written`)不变。
+6. 锚点:M-ERRLINE-MAIN、M-ERRLINE-VERSION、M-ERRLINE-SEEN、M-ERRLINE-SCRUB、M-ERRLINE-KEYS、M-ERRLINE-TAIL、M-ERRLINE-DOTDOT、M-ERRLINE-DOT、M-ERRLINE-CRASH。
+
+### 19.26-c6 真适配器接 `answer`:显式答题模型、上界同源与题面折算(只增;§0–§19.26-dp 的既有条文不改,本节**订正** §19.16 第 34 条 (c) 对 HTTP 适配器的取值、§19.26-wa1 第 1 条「eval 估算在其后追加」的取表处与 §19.22 第 4 条 `question_max_chars` 的取值;节号是占位,以合并序重排)
+
+1. **显式答题模型**:`createHttpModelAdapter`(与 `httpAdapterFactories` 的入参)增可选 `answerModel`。给了才支持 `answer` 用途:请求体的模型名取它,不回退到任何角色名;派发前检查、编码、协议选择、发送、响应校验与错误归类和 `extract` / `verify` 是同一条代码路径。没给 = 仍恒回 `protocol_error{answer_not_supported}`,零编码、零读密钥、零连接。空串 / 非字符串 -> 构造即抛 `E_CONFIG_HALF{model.models.answer}`。claude-cli 没有这个入口,仍恒拒。
+2. **真路径仍不可达**:今天没有任何生产装配给 `answerModel`(`constructHttp` 不从 `model.answer_model` 取;依赖闸钉住)。生产额度端口对 `eval` 恒拒、`realEvalUnreachable`、`eval_adapter_not_fake` 都不变;接线与换线各是单独的块。
+3. **上界同源**:`adapters/wire-bound.ts` 增 `answerModelNames(models, answerModel)` = 三个角色名 + 答题模型名。配了答题模型的适配器与 eval 估算(`evalPlanFromEstimate`)都只从它取表,不得手写追加。build 估算与合成批仍只用 `roleModelNames`,而它们的装配不给 `answerModel`,所以加入答题后 build 计划摘要、合成批计划摘要与预算身份不变。**装配约束**:同一个适配器实例若既答题又服务 build,答题名更长时 build 的运行期预留会超出 build 估算,不得这样装配。
+4. **题面折算**:题面在载荷里先 `JSON.stringify` 一次,请求体编码再转义一次,控制字符与孤立代理项一个码元占 7 字节,超出估算的「每码元 6 字节」。`question_max_chars` 改为每题「UTF-16 码元数」与「两次编码后的字节数 / 6(向上取整)」的较大者,再取全题集最大值。两次编码后不超过每码元 6 字节的题面(含引号 / 反斜杠 / 换行 / 中文)取值不变,eval 计划摘要不变;只有以控制字符 / 孤立代理项为主的题集数值变大(此前偏小)。
+5. **不变量**:任意模型名、题面、读入内容与重试次数下,eval 估算 >= 答题账本的预留 >= 实际请求体字节。供应商侧另计的 token 不在内(§16.4 订正:余量是经验值,超出照旧走 `overrun`)。
+6. **没有授权或额度 = 零请求**:缺凭证 / 伪造凭证 -> `no_voucher`;缺授权 / 授权用途不是 `answer` -> `no_authorization`;凭证额度小于请求 -> `voucher_mismatch`;重复使用 -> `voucher_reused`;审批或答题额度不过 -> 管线 `denied`。都在读密钥与连接之前。`approval/*` 不需要改:用途枚举早已含 `answer`,判定与签发对用途一视同仁。
+7. **锚点**:M-C6-ANSWER-MODEL-NAME、M-C6-ANSWER-BOUND-NAMES、M-C6-QUESTION-DOUBLE-ENCODE、M-C6-PROD-NO-ANSWER-MODEL、M-C6-ANSWER-NAMES-USERS;M-S53B3B-ADAPTER-NO-ANSWER 移到「答题模型缺失即拒」那一行。
 
 ## 20. KW6 块契约:远端存放(ssh 与 cloudflare)(只增不改;节号是占位,以合并序重排)
 

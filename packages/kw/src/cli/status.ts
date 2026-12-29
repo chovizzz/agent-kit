@@ -25,6 +25,11 @@ export function configPathOf(host: CliHost, flag: string | undefined): string {
   return path.startsWith('/') ? path : `${host.cwd}/${path}`;
 }
 
+/** 本次运行读到的配置(只给错误行渲染认目录用;`runCli` 开头清掉)。 */
+const SEEN = new WeakMap<CliHost, ValidatedConfig>();
+export const seenConfigOf = (host: CliHost): ValidatedConfig | undefined => SEEN.get(host);
+export const forgetConfig = (host: CliHost): void => void SEEN.delete(host);
+
 /** 读取并校验配置;同时返回配置文件的绝对路径(真语料闸 G8 要对它做位置检查)。**不**拒 real:调用方必须自己过闸或拒。 */
 export async function readConfig(
   host: CliHost,
@@ -46,6 +51,8 @@ export async function readConfig(
     uid: host.uid,
     now: host.clock.now(),
   });
+  // MUTATION-ANCHOR: M-ERRLINE-SEEN
+  SEEN.set(host, cfg);
   return { cfg, configPath: abs };
 }
 
