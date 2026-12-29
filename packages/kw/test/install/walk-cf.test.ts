@@ -7,9 +7,12 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { cloudflareSteps } from '../../src/setup/cloudflare.js';
 import { PKG_ROOT } from '../helpers/deps.js';
+import { MemFs } from '../helpers/mem-fs.js';
 import { WK } from '../object-real/worker-env.js';
 import { CF_SWITCH, CF_VARS, cfGate } from './walk/cf-gate.mjs';
+import { CF_REVOKE_STEPS, CF_STEPS, setupResultProblem } from './walk/cf-result.mjs';
 import { CF_SCENE, cleanScene, sceneAllowed, sceneGuard } from './walk/cf-scene.mjs';
 import type { ScenePorts } from './walk/cf-scene.mjs';
 
@@ -141,6 +144,12 @@ describe('M-DIST-WALK-CF-GATE-FIRST:run.sh cf 闸没过就什么都不做', () =
     expect(r.stdout + r.stderr).not.toContain('PASS');
     noValueIn(r.stdout + r.stderr, env);
     expect(left).toEqual([]);
+  });
+
+  it('cf 场景在第一个 node 进程之前清掉 Node 调试开关', () => {
+    const unset = RUN.indexOf('unset NODE_DEBUG NODE_DEBUG_NATIVE NODE_OPTIONS');
+    expect(unset).toBeGreaterThanOrEqual(0);
+    expect(unset).toBeLessThan(RUN.indexOf('"$NODE" "$HERE/cf-gate.mjs"'));
   });
 
   it('脚本里闸排在建工作目录与打包之前', () => {
@@ -371,9 +380,111 @@ describe('M-DIST-WALK-CF-SCREEN:命令输出先在内存里扫,通过才落盘�
     expect(viaRunSh(code, 'c1').r.stdout).toBe(needle);
   });
 
+  it('现场清理的输出也先扫:命中即失败、零落盘、终端没有值', () => {
+    const fns = ['capture', 'cf_scene'].map((n) => {
+      const body = new RegExp(`^${n}\\(\\) \\{\\n[\\s\\S]*?^\\}\\n`, 'm').exec(RUN)?.[0];
+      expect(body, n).toBeDefined();
+      return body as string;
+    });
+    const here = temp();
+    writeFileSync(join(here, 'cf-scene.mjs'), "process.stderr.write('c'.repeat(64));\n");
+    for (const f of ['cf-capture.mjs', 'walk-scan.mjs', 'walk-plan.mjs'])
+      writeFileSync(join(here, f), readFileSync(join(W, f)));
+    const logs = temp();
+    const script = [
+      'set -euo pipefail',
+      'say() { echo "SAY $*"; }',
+      'show() { [ ! -s "$2" ] || cat "$2"; }',
+      ...fns,
+      'cf_scene || echo "rc=$?"',
+    ].join('\n');
+    const r = spawnSync('bash', ['-c', script], {
+      encoding: 'utf8',
+      env: {
+        PATH: PATH_ENV,
+        SCEN: 'cf',
+        NODE: process.execPath,
+        HERE: here,
+        PKG: here,
+        LOGS: logs,
+        CF_NEEDLES: needle,
+      },
+    });
+    expect(r.stdout).toContain('SAY credential or account id in cleanup output');
+    expect(r.stdout).toContain('rc=1');
+    expect(r.stdout + r.stderr).not.toContain(needle);
+    expect(readdirSync(logs)).toEqual([]);
+  });
+
   it('步骤与配置编辑的命令都经 capture,docker 输出不直接重定向进步骤文件', () => {
     expect(RUN.match(/^\s*capture "\$(base|WORK)[^\n]*"\$DOCKER" exec/gm)).toHaveLength(3);
     expect(RUN).not.toMatch(/mcp-probe\.mjs "\$cmd" >|sh -c "\$cmd" >/);
+  });
+});
+
+describe('M-DIST-WALK-CF-RESULT:setup 输出整份逐项核', () => {
+  const stepIds = (kind: 'setup' | 'revoke'): string[] =>
+    cloudflareSteps({
+      fs: new MemFs(1000),
+      uid: 1000,
+      configPath: '/w/kw.yaml',
+      env: {},
+      now: () => new Date(0),
+      mode: kind === 'setup' ? { kind } : { kind, recordId: 'r1' },
+      ports: () => {
+        throw new Error('not used');
+      },
+    }).steps.map((s) => s.id);
+  const text = (steps: unknown[], token = 'r1'): string =>
+    `token_id: ${token}\nsetup: cloudflare\nsteps: ${JSON.stringify(steps)}\n`;
+  const rerun = () => CF_STEPS.map((id) => ({ id, outcome: 'skipped' }));
+  const revoke = () =>
+    CF_REVOKE_STEPS.map((id) => ({
+      id,
+      outcome: id === 'cloudflare.token' ? 'applied' : 'skipped',
+    }));
+  const REVOKE = { mode: 'revoke', tokenId: 'r1' } as const;
+
+  it('步骤清单与生产装配的步骤逐项一致', () => {
+    expect([...CF_STEPS]).toEqual(stepIds('setup'));
+    expect([...CF_REVOKE_STEPS]).toEqual(stepIds('revoke'));
+  });
+
+  it('对照:合格输出通过', () => {
+    expect(setupResultProblem(text(rerun()), { mode: 'rerun' })).toBeNull();
+    expect(setupResultProblem(text(revoke()), REVOKE)).toBeNull();
+  });
+
+  // MUTATION-ANCHOR(测试侧): M-DIST-WALK-CF-RESULT
+  it.each([
+    [
+      '有一步又改了',
+      text(rerun().map((s, i) => (i === 3 ? { ...s, outcome: 'applied' } : s))),
+      'step_outcome',
+    ],
+    [
+      '未知结果词',
+      text(rerun().map((s, i) => (i === 3 ? { ...s, outcome: 'in_progress' } : s))),
+      'step_outcome',
+    ],
+    ['少一步', text(rerun().slice(1)), 'step_count'],
+    ['步骤重复', text([...rerun().slice(0, 12), rerun()[0]]), 'step_id'],
+    ['没有 steps 行', 'setup: cloudflare\n', 'steps_unreadable'],
+  ])('第二遍:%s -> %s', (_n, out, why) => {
+    expect(setupResultProblem(out, { mode: 'rerun' })).toBe(why);
+  });
+
+  it.each([
+    ['令牌一步没执行', text(revoke().map((s) => ({ ...s, outcome: 'skipped' }))), 'step_outcome'],
+    ['别的步骤执行了', text(revoke().map((s) => ({ ...s, outcome: 'applied' }))), 'step_outcome'],
+    ['记录标识不是要撤销的那个', text(revoke(), 'r2'), 'token_id'],
+  ])('撤销:%s -> %s', (_n, out, why) => {
+    expect(setupResultProblem(out, REVOKE)).toBe(why);
+  });
+
+  it('走通脚本的第二遍与撤销都经这份判定', () => {
+    expect(RUN).toContain('cf-result.mjs" rerun "$STEP_OUT"');
+    expect(RUN).toContain('cf-result.mjs" revoke "$STEP_OUT" "$rec_id"');
   });
 });
 

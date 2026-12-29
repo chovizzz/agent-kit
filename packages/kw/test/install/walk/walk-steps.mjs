@@ -124,6 +124,9 @@ export function syncProblems(md, o = {}) {
   for (const [id, text] of [...doc.steps, ...doc.edits])
     for (const m of text.matchAll(PLACEHOLDER))
       if (!known.has(m[1])) out.push(`placeholder_unknown:${id}:${m[1]}`);
+  // 账号标识只许出现在编辑片段里:命令行会进日志与进程参数
+  for (const [id, text] of doc.steps)
+    if (text.includes('<account_id>')) out.push(`placeholder_in_command:${id}:account_id`);
   return out;
 }
 

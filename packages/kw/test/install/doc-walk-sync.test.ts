@@ -126,6 +126,8 @@ describe('M-DIST-DOC-WALK-SYNC:INSTALL 命令块 = 走通脚本执行的命令',
     );
     const md = INSTALL.replace('kw pull --config', 'kw pull <nope> --config');
     expect(syncProblems(md)).toContain('placeholder_unknown:pull:nope');
+    const leak = INSTALL.replace('kw pull --config', 'kw pull <account_id> --config');
+    expect(syncProblems(leak)).toContain('placeholder_in_command:pull:account_id');
   });
 
   it('文档里的注册命令经 shell 展开后,正是走通判定要的参数;注册的启动命令与 mcp 步同一条', () => {

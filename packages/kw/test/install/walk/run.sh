@@ -33,6 +33,8 @@ NODE="$(command -v node)"
 # cf 的闸排在一切动作之前:开关没开或凭据不齐,既不打包也不起容器,更没有 PASS 行
 # MUTATION-ANCHOR: M-DIST-WALK-CF-GATE-FIRST
 if [ "$SCEN" = cf ]; then
+  # Node 的调试开关会把子进程环境(含凭据)打到进程自己的 stderr,扫描看不见:本场景一律清掉
+  unset NODE_DEBUG NODE_DEBUG_NATIVE NODE_OPTIONS
   "$NODE" "$HERE/cf-gate.mjs" || exit "$?"
 fi
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/kw-walk-XXXXXX")"
@@ -73,10 +75,17 @@ own() {
 HB=""
 # 非空 = 账号上可能有本次建的资源,退出前必须清
 CF_DIRTY=""
+# 清理的输出与各步命令一样先扫后落盘(命中时只报固定一行,按失败处理)
 cf_scene() {
-  "$NODE" "$HERE/cf-scene.mjs" "$PKG/dist" >"$LOGS/cf-scene.log" 2>&1
-  local rc=$?
-  show cf-scene "$LOGS/cf-scene.log"
+  local rc=0 out="$LOGS/cf-scene.out" err="$LOGS/cf-scene.err"
+  rm -f "$out" "$err"
+  capture "$out" "$err" "$NODE" "$HERE/cf-scene.mjs" "$PKG/dist" </dev/null || rc=$?
+  if [ "$rc" = 97 ]; then
+    say "credential or account id in cleanup output (not shown, not saved)"
+    return 1
+  fi
+  show cf-scene "$out"
+  show cf-scene "$err"
   return "$rc"
 }
 cleanup() {
@@ -377,11 +386,11 @@ $KW_CF_ACCOUNT"
           safe_id "$rec_id"
           SUBS="$SUBS --sub token_id=$rec_id"
         else
-          local n_all n_skip
-          n_all="$(grep -o '"outcome":"[a-z]*"' "$STEP_OUT" | wc -l | tr -d ' ')"
-          n_skip="$(grep -o '"outcome":"skipped"' "$STEP_OUT" | wc -l | tr -d ' ')"
-          [ "$n_all" -gt 0 ] && [ "$n_all" = "$n_skip" ] || fail "second setup cloudflare: not all skipped ($n_skip of $n_all)"
-          say "second setup cloudflare: $n_skip of $n_all steps skipped, zero applied"
+          "$NODE" "$HERE/cf-result.mjs" rerun "$STEP_OUT" >"$LOGS/cf-rerun.log" 2>&1 || {
+            show cf-result "$LOGS/cf-rerun.log"
+            fail "second setup cloudflare: not every step skipped"
+          }
+          say "second setup cloudflare: all steps skipped, zero applied"
         fi
         ;;
       status)
@@ -390,7 +399,10 @@ $KW_CF_ACCOUNT"
         say "release_id=$rid"
         ;;
       cf-revoke)
-        grep -q '"outcome":"applied"' "$STEP_OUT" || fail "revoke applied nothing"
+        "$NODE" "$HERE/cf-result.mjs" revoke "$STEP_OUT" "$rec_id" >"$LOGS/cf-revoke.log" 2>&1 || {
+          show cf-result "$LOGS/cf-revoke.log"
+          fail "revoke did not apply to the reported token record"
+        }
         ;;
     esac
   done
