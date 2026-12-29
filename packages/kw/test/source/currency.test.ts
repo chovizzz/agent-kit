@@ -198,6 +198,16 @@ describe('读回:版本 4 的加核(清单摘要均自洽)', () => {
           source_id: 's0',
         }),
     ],
+    [
+      '同一路径挂在两个来源下',
+      (m) => {
+        const { currency: _c, ...plain } = srcsIn(m)[0] as Record<string, unknown>;
+        void _c;
+        srcsIn(m).push({ ...plain, id: 's9' });
+        const f = filesIn(m).find((x) => x['source_id'] === 's0') as Record<string, unknown>;
+        filesIn(m).push({ ...f, source_id: 's9' });
+      },
+    ],
     ['文件的来源不存在', (m) => Object.assign(filesIn(m)[0] as object, { source_id: 'nope' })],
     ['文件的 format 与来源不同', (m) => Object.assign(filesIn(m)[0] as object, { format: 'text' })],
   ];

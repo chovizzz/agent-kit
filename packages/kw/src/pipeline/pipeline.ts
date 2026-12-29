@@ -81,9 +81,9 @@ export type BuildOptions = {
   rebuildSnapshotId?: string;
   /**
    * 真语料必给(§22 第 5 条;不给 -> `E_INTERNAL{sealed_wiring}`):对本次实际使用的那份封存清单再核一次现行口径,抛错即停。
-   * 在冻结 / 打开之后、分配修订号与切块之前调用,此时零模型请求。
+   * 在冻结 / 打开之后、分配修订号与切块之前调用并等待其完成(异步拒绝同样停下),此时零模型请求。
    */
-  assertSealed?: (manifest: Manifest) => void;
+  assertSealed?: (manifest: Manifest) => void | Promise<void>;
 };
 
 export type BuildSummary = {
@@ -117,6 +117,11 @@ export function stagedDir(cfg: ValidatedConfig, snapshotId: string): string {
   return `${cfg.paths.data_dir}/staged/${snapshotId}`;
 }
 
+/** 实际要用的封存清单里,每个来源的现行口径都已接线(§22 第 7 条);普通构建与重建共用。 */
+function assertSealedWired(manifest: Manifest, path: string): void {
+  for (const s of manifest.sources) assertCurrencyWired(currencyOf(manifest, s.id), path);
+}
+
 /**
  * 重建入口:id 形状 -> 打开并核对封存快照 -> id 相符 -> 现行口径已接线(§22 第 7 条)。
  * 只读清单,不看当前配置;流水线与真语料的登记前核对共用它。
@@ -131,8 +136,7 @@ export async function openRebuildSnapshot(
   const snap = await openSealed(stagedDir(cfg, snapshotId), fs);
   if (snap.manifest.snapshot_id !== snapshotId)
     throw new KwError('E_SNAPSHOT_MISMATCH', { reason: 'snapshot_id' });
-  for (const s of snap.manifest.sources)
-    assertCurrencyWired(currencyOf(snap.manifest, s.id), 'rebuild');
+  assertSealedWired(snap.manifest, 'rebuild');
   return snap;
 }
 
@@ -370,7 +374,7 @@ async function execute(
   let snap: SealedSnapshot;
   if (opts.rebuildSnapshotId !== undefined) {
     snap = await openRebuildSnapshot(cfg, d.fs, opts.rebuildSnapshotId);
-    opts.assertSealed?.(snap.manifest);
+    await opts.assertSealed?.(snap.manifest);
     // 远端:旧快照的语料类别在任何连接之前核(§20.0 (b)),之后同步镜像,再分配修订号
     if (d.remote !== undefined) await d.remote.prepare(snap.manifest);
   } else {
@@ -378,8 +382,10 @@ async function execute(
     if (d.remote !== undefined) await d.remote.prepare(null);
     const gen = await d.generations.allocate();
     snap = await d.source.freeze(cfg, gen);
+    // MUTATION-ANCHOR: M-CUR-SEALED-WIRED(去掉 -> 读取器封存出 stated 而配置闸没拦到时照常抽取)
+    assertSealedWired(snap.manifest, 'sources');
     // MUTATION-ANCHOR: M-CUR-SEALED-RECHECK(去掉 -> 登记后才换掉的封存口径不再被拒)
-    opts.assertSealed?.(snap.manifest);
+    await opts.assertSealed?.(snap.manifest);
   }
   const manifest: Manifest = snap.manifest;
   ev('snapshot', {
