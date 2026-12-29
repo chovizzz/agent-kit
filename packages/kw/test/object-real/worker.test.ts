@@ -506,31 +506,6 @@ if (base.kind === 'off' || wk.kind === 'off') {
     // 发送方式够不够判「必须出现 429」:常量被调小即红(不靠阅读者核对)
     expect(rateProbeSound(RATE_PROBE, WORKER_RATE_LIMIT), 'rate probe too weak').toBe(true);
     const ping = { jsonrpc: '2.0', id: 30, method: 'ping' };
-    // 多连接观测(§20.24 第 11 条,owner 12-29 定「接受并写明」):每个请求新建连接,平台按机房 / 实例分别计数,
-    // 实测可全部放行。只记日志、不作判据;放在同连接验收之前,消耗的计数只会让后面更早见到 429。
-    {
-      const multi: RateHit[] = [];
-      const colos = new Set<string>();
-      for (let i = 0; i < RATE_MULTI_BATCHES; i++) {
-        const batch = await Promise.all(
-          Array.from({ length: RATE_PROBE.batch }, async (): Promise<RateHit> => {
-            try {
-              const s = await callWorker(origin, { bearer, body: ping });
-              const colo = s.headers['cf-ray']?.split('-').pop();
-              if (colo && /^[A-Z]{3}$/.test(colo)) colos.add(colo);
-              return { status: s.status, text: s.text, cacheControl: s.headers['cache-control'] };
-            } catch {
-              return { error: true };
-            }
-          }),
-        );
-        multi.push(...batch);
-      }
-      const m = rateRound(multi, FIXED.rate.body);
-      log(
-        `WK-RATE-MULTI n=${multi.length} ok=${m.ok} limited=${m.limited} errors=${m.errors} bad429=${m.bad429} other_status=${m.otherStatus} colos=${[...colos].sort().join(',')}`,
-      );
-    }
     const session = rateSession(origin);
     const colos = new Set<string>();
     try {
@@ -584,6 +559,38 @@ if (base.kind === 'off' || wk.kind === 'off') {
     } finally {
       session.close();
     }
+  }
+
+  /**
+   * 多连接观测(§20.24 第 12 条,owner 12-29 定「接受并写明」):每个请求新建连接,平台按机房 / 实例分别计数,
+   * 实测可全部放行。只记日志、不作判据,传输故障也不计入重做判定。
+   * 须放在同连接验收与恢复检查之后:放在之前会先消耗同一令牌的计数,同连接判据就不能归因于同连接自身的负载。
+   * 调用点还须在「撤销前仍可用」那一次之后:这里消耗的计数可能让同一令牌的下一个请求收到 429;撤销后的请求在
+   * 鉴权一步就被拒,不到限速,不受影响。
+   */
+  async function observeRateMulti(origin: string, bearer: string): Promise<void> {
+    const ping = { jsonrpc: '2.0', id: 31, method: 'ping' };
+    const multi: RateHit[] = [];
+    const colos = new Set<string>();
+    for (let i = 0; i < RATE_MULTI_BATCHES; i++) {
+      const batch = await Promise.all(
+        Array.from({ length: RATE_PROBE.batch }, async (): Promise<RateHit> => {
+          try {
+            const s = await callWorker(origin, { bearer, body: ping, uncounted: true });
+            const colo = s.headers['cf-ray']?.split('-').pop();
+            if (colo && /^[A-Z]{3}$/.test(colo)) colos.add(colo);
+            return { status: s.status, text: s.text, cacheControl: s.headers['cache-control'] };
+          } catch {
+            return { error: true };
+          }
+        }),
+      );
+      multi.push(...batch);
+    }
+    const m = rateRound(multi, FIXED.rate.body);
+    log(
+      `WK-RATE-MULTI n=${multi.length} ok=${m.ok} limited=${m.limited} errors=${m.errors} bad429=${m.bad429} other_status=${m.otherStatus} colos=${[...colos].sort().join(',')}`,
+    );
   }
 
   /** 输出零命中。放在判定与重做之外:命中不会被记成「无结论」;输出与敏感值跨尝试累积,中途失败也扫。 */
@@ -806,6 +813,8 @@ if (base.kind === 'off' || wk.kind === 'off') {
               body: rpc(20, 'tools/call', { name: 'kw_index', arguments: {} }),
             });
             expect(before.status, 'token works before revoke').toBe(200);
+            // 多连接观测(只记日志);位置的理由见 `observeRateMulti`
+            await observeRateMulti(origin, qv);
             const rv = await setup(qv, ['--revoke', rid as string]);
             expect(rv.code).toBe(0);
             const t0 = Date.now();

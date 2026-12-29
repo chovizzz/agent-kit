@@ -369,6 +369,19 @@ describe('平台管理接口端口', () => {
     });
   });
 
+  // MUTATION-ANCHOR(测试侧): M-SETUP-CF-UPLOAD-RATE-TYPES
+  it.each([
+    ['命名空间号是数', { ...RATE, namespace_id: 123456789 }],
+    ['缺 simple', { type: 'ratelimit', name: 'KW_RATE_LIMIT', namespace_id: '123456789' }],
+    ['simple 是 null', { ...RATE, simple: null }],
+  ])('上传 Worker:限速绑定类型不合(%s)-> cf_api_upload,零请求', async (_n, b) => {
+    // 故意绕过静态类型:端口要在运行时自己拒绝
+    expect(await uploadedBindings([b as unknown as typeof RATE])).toEqual({
+      result: 'E_INTERNAL:cf_api_upload',
+      bindings: null,
+    });
+  });
+
   it('Worker 设置:限速绑定读出命名空间号与取值,类型也记在其余绑定里', async () => {
     const { a } = api(() => ok({ bindings: [RATE] }));
     const s = await a.workerSettings('kw-demo-query');

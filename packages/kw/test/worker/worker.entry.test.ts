@@ -315,6 +315,34 @@ describe('Worker 部署入口(createEntry,6b3-5)', () => {
     expect([a.keys.length, b.keys.length]).toEqual([LIMIT + 2, 1]);
   });
 
+  // 下面两条复用同一个环境对象、原地改值:按环境对象身份缓存 Worker 的实现过得了上一条,过不了这两条
+  // MUTATION-ANCHOR(测试侧): M-WK-ENTRY-PER-REQUEST
+  it('同一个环境对象原地换限速绑定:下一个请求用新绑定,换回后沿用原绑定的计数', async () => {
+    const { entry } = await frozenEntry();
+    const a = frozenRate();
+    const b = frozenRate();
+    const env = envOf('fixture', a);
+    await exhaust(entry, () => env);
+    env[WORKER_ENV.rateLimit] = b;
+    expect((await ping(entry, env)).status).toBe(200);
+    expect([a.keys.length, b.keys.length]).toEqual([LIMIT + 1, 1]);
+    env[WORKER_ENV.rateLimit] = a;
+    const back = await ping(entry, env);
+    expect([back.status, back.text]).toEqual([429, FIXED.rate.body]);
+    expect([a.keys.length, b.keys.length]).toEqual([LIMIT + 2, 1]);
+  });
+
+  // MUTATION-ANCHOR(测试侧): M-WK-ENTRY-PER-REQUEST
+  it('同一个环境对象原地改语料类别:下一个请求按新值装配', async () => {
+    const { entry } = await frozenEntry();
+    const env = envOf('fixture', frozenRate());
+    expect((await ping(entry, env)).status).toBe(200);
+    env[WORKER_ENV.corpusClass] = 'real';
+    expect((await ping(entry, env)).status).toBe(403);
+    env[WORKER_ENV.corpusClass] = 'fixture';
+    expect((await ping(entry, env)).status).toBe(200);
+  });
+
   /** 每个绑定换一个合形状的别值,以及当次请求按新值装配后的应答(限速绑定一项换成一个没用过的绑定)。 */
   const CHANGED: ReadonlyArray<[string, () => unknown, number]> = [
     [WORKER_ENV.project, () => 'kw-other', 401],

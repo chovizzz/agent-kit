@@ -213,12 +213,18 @@ const FLAG = /^[a-z0-9_]{1,64}$/;
 /** 限速命名空间号:1 到 18 位、首位非 0 的十进制串(§20.24 第 7 条)。 */
 const RATE_NAMESPACE = /^[1-9][0-9]{0,17}$/;
 
-const rateBindingOk = (b: WorkerBinding): boolean =>
-  b.type !== 'ratelimit' ||
-  (RATE_NAMESPACE.test(b.namespace_id) &&
+/** 上传前核限速绑定。端口自己核运行时类型,不靠调用方的静态类型:正则会把数字转成串后放过。 */
+function rateBindingOk(b: WorkerBinding): boolean {
+  if (b.type !== 'ratelimit') return true;
+  // MUTATION-ANCHOR: M-SETUP-CF-UPLOAD-RATE-TYPES
+  if (typeof b.namespace_id !== 'string' || !isObj(b.simple)) return false;
+  return (
+    RATE_NAMESPACE.test(b.namespace_id) &&
     Number.isSafeInteger(b.simple.limit) &&
     b.simple.limit > 0 &&
-    (b.simple.period === 10 || b.simple.period === 60));
+    (b.simple.period === 10 || b.simple.period === 60)
+  );
+}
 
 function assertUpload(u: WorkerUpload): void {
   const names = u.modules.map((m) => m.name);
