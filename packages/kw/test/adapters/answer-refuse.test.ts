@@ -14,9 +14,9 @@ import type { ProcessRunner } from '../../src/ports/process.js';
 import { approvalFor } from '../helpers/model-env.js';
 
 /**
- * KW5 S5.3b-3b:真适配器(HTTP / claude-cli)对 `answer` 用途恒拒 `protocol_error answer_not_supported`:
- * 比较在读密钥、编码、起子进程、联网之前。即使审批与凭证都通过(分发检查放行),也走不到任何传输。
- * 这是「评测答题不新增任何可达的真调用」的适配器层一道闸。
+ * KW5 S5.3b-3b:claude-cli 与**没配答题模型**的 HTTP 适配器(build / 合成批的装配都是这种)对 `answer` 用途恒拒
+ * `protocol_error answer_not_supported`:比较在读密钥、编码、起子进程、联网之前。即使审批与凭证都通过(分发检查放行),也走不到任何传输。
+ * 配了答题模型的 HTTP 适配器按闸放行(CONTRACT §19.26-c6),见 `answer-http.test.ts`。
  */
 const NOW = new Date('2026-06-01T08:00:00Z');
 const models = { extract: 'm-x', verify: 'm-v', curate: 'm-c' };
@@ -47,8 +47,8 @@ function reqFor(
 }
 const live = new AbortController().signal;
 
-describe('真适配器恒拒 answer', () => {
-  it('HTTP:不读密钥、不联网,返回 protocol_error answer_not_supported', async () => {
+describe('没有答题入口的真适配器恒拒 answer', () => {
+  it('HTTP 没配答题模型:不读密钥、不联网,返回 protocol_error answer_not_supported', async () => {
     const e = reqFor('gateway', 'https://example.invalid/v1', 'acct', 'answer');
     let posts = 0;
     let encodes = 0;

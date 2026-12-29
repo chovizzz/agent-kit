@@ -296,6 +296,12 @@ describe('写路径:首次落盘', () => {
     const noAnswer = await independentTotals(long.w, 3, { withAnswer: false });
     expect(tl.worst_per_attempt).toBeGreaterThan(noAnswer.wiki + noAnswer.control);
   });
+  it('build 估算与答题模型无关(§19.26-c6):配置里没有 / 有 / 有超长的 models.answer,build 计划摘要逐字节相同', async () => {
+    const LONG = ['answer', 'model', 'x'.repeat(60)].join('-');
+    const seen: string[] = [];
+    for (const answer of [null, ANSWER, LONG]) seen.push((await evalWorld({ answer })).buildSha);
+    expect(new Set(seen).size).toBe(1);
+  });
   it('超限(退出码 4)时报告照样落盘;over 只含 call', async () => {
     const e = await evalWorld();
     reconfig(e, { call: 512 });
