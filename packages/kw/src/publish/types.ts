@@ -108,6 +108,8 @@ export interface ReleaseHandle {
   readonly release_id: string;
   /** KW6 §20.1:打开时核对过的信任锚元组(远端基版绑定取自这里,不另读);不提供的实现不可用于 `base_bound`。 */
   readonly anchor?: Anchor;
+  /** 被读版本所基于的快照(CONTRACT §25,只增):取自已核对信任锚的 `RELEASE.json`;不提供的实现不可用于真评测。 */
+  readonly snapshot_id?: string;
   readonly snapshot_created_at: string;
   readPage(logical_id: string): Promise<{ text: string; release_id: string }>;
   readFact(fact_id: string): Promise<FactRecord>;

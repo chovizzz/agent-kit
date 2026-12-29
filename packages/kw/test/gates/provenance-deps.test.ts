@@ -79,7 +79,13 @@ describe('组合根接线(§19.16 第 19b 条)', () => {
         code,
       ),
     ).toBe(true);
-    expect(/extract_system:\s*extractSystemOf\(extractCfg\)/.test(code)).toBe(true);
+    // 两处:provenanceOf(build)与 evalProvenanceOf(eval,§25)
+    expect(code.match(/extract_system:\s*extractSystemOf\(extractCfg\)/g)).toHaveLength(2);
+    expect(
+      /export function evalProvenanceOf\(\s*pass: RealCorpusPass,\s*extractCfg: ExtractPromptCfg,?\s*\)/.test(
+        code,
+      ),
+    ).toBe(true);
     expect(/extract_system:\s*extractSystem\b/.test(code)).toBe(false);
   });
   it('ports/provenance.ts 不含值重导出 / 动态 import', () => {

@@ -5,6 +5,7 @@ import { importsOf, srcFiles, violationsOf } from '../helpers/deps.js';
  * KW5 S5.3b-3b 依赖与可达性闸(CONTRACT §19.16 续三):
  * - 模型驱动臂(eval/)只经自己声明的发送端口,不引模型 / 适配器 / 预算 / 审批 / cli;
  * - `approveForEval`(夹具 + fake 的装配)只被 `cli/eval-run.ts` 引用;答题预算垫片只被组合根引用;
+ * - 真评测装配 `cli/real-eval.ts`(§25)在 `src/` 内零导入者:写好、测透,但没有接到任何命令;
  * - `main.ts` 的 real 评测分支只传 `realEvalUnreachable`(闸后回调恒抛),不传任何构造真传输的装配。
  */
 const files = srcFiles();
@@ -33,6 +34,9 @@ describe('eval/ 新文件的依赖', () => {
   });
 });
 
+const strip = (t: string): string =>
+  t.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
+
 describe('real 路径不可达的结构闸', () => {
   it('approveForEval 只在 compose.ts 定义、只被 cli/eval-run.ts 引用', () => {
     const users = files
@@ -40,7 +44,7 @@ describe('real 路径不可达的结构闸', () => {
       .map((f) => f.rel);
     expect(users).toEqual(['cli/eval-run.ts']);
   });
-  it('答题预算垫片 / 发送端口实现只被 cli/eval-run.ts 引用 不被 build 路径或 mcp 引用', () => {
+  it('答题预算垫片 / 发送端口实现只被两个评测装配引用(夹具 eval-run、真装配 real-eval) 不被 build 路径或 mcp 引用', () => {
     for (const sym of ['createAnswerBudgetShim', 'createAnswerSender']) {
       const users = files
         .filter(
@@ -50,8 +54,38 @@ describe('real 路径不可达的结构闸', () => {
             f.rel !== 'model/answer-send.ts',
         )
         .map((f) => f.rel);
-      expect(users, sym).toEqual(['cli/eval-run.ts']);
+      expect([...users].sort(), sym).toEqual(['cli/eval-run.ts', 'cli/real-eval.ts']);
     }
+  });
+  it('真评测装配在 src/ 内不可达(§25):real-eval 零导入者;它独占的件只被它引用;main 与 real-gate 不提它的任何名字', () => {
+    const importers = (target: string): string[] =>
+      files
+        .filter((f) => importsOf(f.text).some((s) => s.endsWith(`/${target}.js`)))
+        .map((f) => f.rel)
+        .sort();
+    // MUTATION-ANCHOR: M-EVALREAL-NO-IMPORTER(main / real-gate / bin 接上真装配 -> 此处红;换线须单独提交并改这里)
+    expect(importers('real-eval')).toEqual([]);
+    expect(importers('real-eval-budget')).toEqual(['cli/real-eval.ts']);
+    expect(importers('eval-attempt')).toEqual(['cli/real-eval.ts']);
+    // 负:检查器认得静态与动态两种引用
+    for (const t of ["import { x } from './real-eval.js';", "await import('./real-eval.js');"])
+      expect(
+        importsOf(t).some((s) => s.endsWith('/real-eval.js')),
+        t,
+      ).toBe(true);
+    for (const [name, where] of [
+      ['cmdEvalReal', ['cli/real-eval.ts']],
+      ['approveForRegisteredEval', ['cli/compose.ts', 'cli/real-eval.ts']],
+      ['evalProvenanceOf', ['cli/real-build.ts', 'cli/real-eval.ts']],
+      ['evalStartInputOf', ['cli/attempt-wire.ts', 'cli/real-eval.ts']],
+    ] as const)
+      expect(
+        files
+          .filter((f) => strip(f.text).includes(name))
+          .map((f) => f.rel)
+          .sort(),
+        name,
+      ).toEqual(where);
   });
   it('main.ts 的 eval 分支:real 语料只走 assembleRealEval 且回调是 realEvalUnreachable', () => {
     // 先去注释:名字只出现在注释里不算
@@ -79,20 +113,40 @@ describe('real 路径不可达的结构闸', () => {
       /createModelPipeline|approveForEval|adapterFactory|createProvenance|host\./.test(body),
     ).toBe(false);
   });
-  it('生产装配都不给适配器答题模型(§19.26-c6):`answerModel` 只出现在适配器自己的两个文件与不构造适配器的读取处,组合根里没有', () => {
-    const strip = (t: string): string =>
-      t.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
+  it('只有评测装配给适配器答题模型(§19.26-c6、§25):`answerModel` 的文件清单,与组合根里仅有的几处位置', () => {
     const users = files.filter((f) => /\banswerModel\b/.test(strip(f.text))).map((f) => f.rel);
-    // MUTATION-ANCHOR: M-C6-PROD-NO-ANSWER-MODEL(`constructHttp` 给工厂传 `answerModel` -> build / 合成批装配能发 answer,且上界多一个名字,此处红)
+    // MUTATION-ANCHOR: M-C6-PROD-NO-ANSWER-MODEL(`constructHttp` 无条件给工厂传 `answerModel`,或 build / 合成批 / 判定评测装配传它 -> 它们能发 answer,且上界多一个名字,此处红)
     expect([...users].sort()).toEqual([
       'adapters/http-adapter.ts',
       'adapters/registry.ts',
       'adapters/wire-bound.ts',
+      'cli/compose.ts',
       'cli/eval-run.ts',
       'cli/real-eval-estimate.ts',
       'setup/gateway.ts',
     ]);
-    // 后三个只读配置里的名字,不构造 HTTP 适配器
+    // 组合根:恰四行——类型声明、工厂处的条件传入、评测入口里的取值与传入
+    const compose = strip(textOf('cli/compose.ts'));
+    const evalAt = compose.indexOf('export function approveForRegisteredEval');
+    const evalEnd = compose.indexOf('export function approveForSyntheticBatch');
+    expect(evalAt).toBeGreaterThan(0);
+    expect(evalEnd).toBeGreaterThan(evalAt);
+    const linesOf = (t: string): string[] =>
+      t
+        .split('\n')
+        .filter((l) => /\banswerModel\b/.test(l))
+        .map((l) => l.trim());
+    expect(linesOf(compose.slice(evalAt, evalEnd))).toEqual([
+      'const answerModel = assertAnswerModelMatchesLock(cfg, pass.frozen.lock.arms.model_id);',
+      'answerModel,',
+    ]);
+    expect(linesOf(compose.slice(0, evalAt) + compose.slice(evalEnd))).toEqual([
+      'answerModel?: string;',
+      '...(scope.answerModel !== undefined ? { answerModel: scope.answerModel } : {}),',
+    ]);
+    // 配置里的答题模型名(`answer_model`)不得经别的变量名绕进工厂:组合根只在载荷快照的事实里读它
+    expect(compose.match(/\banswer_model\b/g)).toHaveLength(1);
+    // 其余三个只读配置里的名字,不构造 HTTP 适配器
     for (const rel of ['cli/eval-run.ts', 'cli/real-eval-estimate.ts', 'setup/gateway.ts'])
       expect(
         /\b(?:httpAdapterFactories|createHttpModelAdapter)\b/.test(strip(textOf(rel))),

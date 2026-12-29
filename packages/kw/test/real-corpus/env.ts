@@ -73,7 +73,18 @@ export type Scenario = {
 export type EvalOpts = {
   provenance?: Provenance;
   thresholds?: Thresholds;
-  questions?: Array<{ id: string; question: string; kind: 'answer' | 'refuse' | 'conflict' }>;
+  questions?: Array<{
+    id: string;
+    question: string;
+    kind: 'answer' | 'refuse' | 'conflict';
+    /** 应答题的判分键与标准值(默认 `e/<id>/x` 与 `1`)。 */
+    fact_key?: string;
+    value?: string;
+  }>;
+  /** 判分口径版本(默认 1)。 */
+  scoringVersion?: 1 | 2;
+  /** 两臂的读取预算(默认 1000 字符、8 次工具)。 */
+  armsBudget?: { max_read_chars: number; max_tool_calls: number };
   /** 覆盖锁里的语料锁摘要(默认 = 真语料锁摘要)。 */
   corpusLockSha256?: string;
   /** 锁里两臂的答题模型名(默认 `m-x`)。 */
@@ -296,7 +307,11 @@ export async function scenario(
               ? {
                   id: q.id,
                   question: q.question,
-                  expect: { kind: 'answer', fact_key: `e/${q.id}/x`, value: '1' },
+                  expect: {
+                    kind: 'answer',
+                    fact_key: q.fact_key ?? `e/${q.id}/x`,
+                    value: q.value ?? '1',
+                  },
                 }
               : { id: q.id, question: q.question, expect: { kind: q.kind } },
           ),
@@ -311,8 +326,9 @@ export async function scenario(
         thresholds: o.thresholds ?? GOOD_THRESHOLDS,
         arms: {
           model_id: o.armsModel ?? 'm-x',
-          budget: { max_read_chars: 1000, max_tool_calls: 8 },
+          budget: o.armsBudget ?? { max_read_chars: 1000, max_tool_calls: 8 },
         },
+        ...(o.scoringVersion !== undefined ? { scoringVersion: o.scoringVersion } : {}),
         provenance: o.provenance ?? 'owner_confirmed_real',
         corpusLockSha256: o.corpusLockSha256 ?? r.lockSha256,
       });

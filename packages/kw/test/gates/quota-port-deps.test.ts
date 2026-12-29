@@ -4,9 +4,9 @@ import { importsOf, srcFiles } from '../helpers/deps.js';
 
 /**
  * 真语料额度端口的依赖闸(CONTRACT §19.24b 第 9 条;build 换线 §19.26-wb):
- * - `createQuotaBudgetPort`(`realcorpus/budget-port.ts`)与 `createRealPlanRecomputer`(`cli/real-plan.ts`):`src/` 内值导入者恰为 `cli/real-gate.ts`(换线位置),名字只在该文件出现;
- * - 答题账本只读聚合(`budget/answer-daily.ts`):唯一导入者是主账本闸 `budget/gate.ts`,且只以**类型**引用(`AnswerDailyReader`);
- *   三个构造函数(`createAnswerDailyReader` / `createAnswerQuotaChargedView` / `createFileAnswerLedgerDir`)在 `src/` 内零引用(eval 仍未接线);
+ * - `createQuotaBudgetPort`(`realcorpus/budget-port.ts`)与 `createRealPlanRecomputer`(`cli/real-plan.ts`):`src/` 内值导入者恰为 `cli/real-gate.ts`(build 的换线位置)与 `cli/real-eval-budget.ts`(eval 的额度件,§25,尚不可达);
+ * - 答题账本只读聚合(`budget/answer-daily.ts`):导入者是主账本闸 `budget/gate.ts`(只以**类型**引用 `AnswerDailyReader`)与 `cli/real-eval-budget.ts`;
+ *   `createAnswerDailyReader` 在 `src/` 内零引用;另两个构造函数只被 `cli/real-eval-budget.ts` 引用,而它不可从命令入口到达(沿导入图核);
  * - 生产接线 `cli/real-gate.ts`:build 经真端口 + 计划重算;eval 仍走 `denyAllBudgetPort`(`denyAllBudgetPort` 在 `src/` 内只有该文件引用,且只在 kind 非 build 的分支)。
  */
 const importersOf = (
@@ -38,8 +38,9 @@ const PLAN = 'cli/real-plan.ts';
 const DAILY = 'budget/answer-daily.ts';
 const GATE = 'budget/gate.ts';
 const PROD = 'cli/real-gate.ts';
+const EVAL = 'cli/real-eval-budget.ts';
 
-describe('依赖闸:真语料额度端口 / 计划重算只在换线位置;答题聚合无生产导入者', () => {
+describe('依赖闸:真语料额度端口 / 计划重算只在两个装配位置;eval 那一处从命令入口不可达', () => {
   const files = srcFiles();
   const text = (rel: string): string => files.find((f) => f.rel === rel)?.text ?? '';
   it('扫描不是空转:各模块存在、含各自的导出名', () => {
@@ -51,33 +52,53 @@ describe('依赖闸:真语料额度端口 / 计划重算只在换线位置;答�
     expect(files.length).toBeGreaterThan(50);
   });
 
-  it('额度端口 / 计划重算:值导入者恰为 real-gate(换线位置),名字只在该文件出现', () => {
+  it('额度端口 / 计划重算:值导入者恰为 real-gate(build)与 real-eval-budget(eval),名字只在这两个文件出现', () => {
     // MUTATION-ANCHOR: M-WIRE-BUILD-PROD-QUOTA-IMPORTERS(别的 src 模块也引到真端口 / 计划重算,或 real-gate 不再引用 -> 此处红)
     for (const [target, name] of [
       [PORT, 'createQuotaBudgetPort'],
       [PLAN, 'createRealPlanRecomputer'],
     ] as const) {
-      expect(importersOf(files, target), target).toEqual([PROD]);
-      expect(mentioning(files, name, target), name).toEqual([PROD]);
-      const g = code(text(PROD));
+      expect(importersOf(files, target).sort(), target).toEqual([EVAL, PROD]);
+      expect(mentioning(files, name, target).sort(), name).toEqual([EVAL, PROD]);
       const re = new RegExp(
         `import\\s+(?!type\\b)[^;]*from\\s*['"][^'"]*${posix.basename(target, '.ts')}\\.js['"]`,
       );
-      expect(re.test(g), target).toBe(true);
+      for (const rel of [PROD, EVAL])
+        expect(re.test(code(text(rel))), `${rel} ${target}`).toBe(true);
     }
   });
 
-  it('答题聚合:唯一导入者是主账本闸且只以类型引用;三个构造函数零引用', () => {
-    expect(importersOf(files, DAILY)).toEqual([GATE]);
+  it('eval 的额度件从命令入口(cli/bin.ts)沿导入图不可达;对照:real-gate 可达', () => {
+    // MUTATION-ANCHOR: M-EVALREAL-UNREACHABLE(任何从 bin 可达的模块引到真评测装配或它的额度件 -> 此处红)
+    const known = new Set(files.map((f) => f.rel));
+    const seen = new Set<string>();
+    const todo = ['cli/bin.ts'];
+    while (todo.length > 0) {
+      const rel = todo.pop() as string;
+      if (seen.has(rel) || !known.has(rel)) continue;
+      seen.add(rel);
+      for (const s of importsOf(text(rel)))
+        if (s.startsWith('.'))
+          todo.push(posix.normalize(posix.join(posix.dirname(rel), s)).replace(/\.js$/, '.ts'));
+    }
+    expect(seen.has(PROD)).toBe(true);
+    expect([EVAL, 'cli/real-eval.ts', 'cli/eval-attempt.ts'].filter((r) => seen.has(r))).toEqual(
+      [],
+    );
+    expect(known.has('cli/real-eval.ts') && known.has('cli/eval-attempt.ts')).toBe(true);
+  });
+
+  it('答题聚合:导入者恰为主账本闸(只以类型引用)与 eval 额度件;当日合计读取器零引用,另两个构造函数只在 eval 额度件', () => {
+    expect(importersOf(files, DAILY).sort()).toEqual([GATE, EVAL].sort());
     const g = code(text(GATE));
     expect(/import\s+(?!type\b)[^;]*from\s*['"][^'"]*answer-daily\.js['"]/.test(g)).toBe(false);
     expect(/import\s+type\s+[^;]*from\s*['"][^'"]*answer-daily\.js['"]/.test(g)).toBe(true);
-    for (const name of [
-      'createAnswerDailyReader',
-      'createAnswerQuotaChargedView',
-      'createFileAnswerLedgerDir',
-    ])
-      expect(mentioning(files, name, DAILY), name).toEqual([]);
+    for (const [name, where] of [
+      ['createAnswerDailyReader', []],
+      ['createAnswerQuotaChargedView', [EVAL]],
+      ['createFileAnswerLedgerDir', [EVAL]],
+    ] as const)
+      expect(mentioning(files, name, DAILY), name).toEqual(where);
   });
 
   it('生产接线:real-gate 的 build 经真端口 + 计划重算、凭据检查复用合成批那一份;eval 仍恒拒且不传计划重算;恒拒占位只在 eval 分支', () => {

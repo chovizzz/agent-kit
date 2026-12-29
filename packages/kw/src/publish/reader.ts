@@ -164,6 +164,7 @@ export function createReleaseReader(d: ReaderDeps): ReleaseReader {
       return {
         release_id: id,
         anchor: pinnedAnchor,
+        snapshot_id: release.snapshot_id,
         snapshot_created_at: release.snapshot_created_at,
         async readPage(logical_id: string): Promise<{ text: string; release_id: string }> {
           const b = await bytesOf(logical_id, 'page');
