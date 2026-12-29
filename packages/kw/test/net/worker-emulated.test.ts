@@ -10,6 +10,7 @@ import { WORKER_ENV, composeWorker } from '../../worker/index.js';
 import { ENDPOINT } from '../object/env.js';
 import { EMU_ID, EMU_VALUE, emuSigner, startEmulator } from '../helpers/s3-emu.js';
 import type { Emulator } from '../helpers/s3-emu.js';
+import { rateDouble } from '../worker/rate-double.js';
 import { describeWorkerSuite } from '../worker/suite.js';
 import { PROJECT } from '../worker/world.js';
 import type { ReadHook, Side, WorkerLab } from '../worker/world.js';
@@ -69,6 +70,7 @@ const lab: WorkerLab = {
             [WORKER_ENV.bucket]: bucket,
             [WORKER_ENV.readId]: EMU_ID,
             [WORKER_ENV.readValue]: EMU_VALUE,
+            [WORKER_ENV.rateLimit]: o.rate ?? rateDouble(o.now),
           },
           {
             send: traced({ [names.versions]: 'versions', [names.auth]: 'auth' }, o.hook),

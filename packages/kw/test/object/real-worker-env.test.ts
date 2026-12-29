@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import type { AdminHttpRequest, PurgeHttpRequest } from '../../src/object/https-send.js';
 import type { HttpResponse } from '../../src/object/s3.js';
 import { KwError } from '../../src/ports/errors.js';
+import { WORKER_RATE_LIMIT } from '../../src/util/worker-bindings.js';
 import { CONFIG, cliEnv } from '../helpers/cli-env.js';
 import { ObjectRealConfigError } from '../object-real/env.js';
 import type { ObjectRealOn } from '../object-real/env.js';
@@ -23,6 +24,9 @@ import {
   mkBucketName,
   observabilityShape,
   pollSettling,
+  RATE_PROBE,
+  rateProbeNext,
+  rateProbeSound,
   rateRound,
   rateSeen,
   pollUntil,
@@ -35,7 +39,7 @@ import {
   workerGuard,
   workerOrigin,
 } from '../object-real/worker-env.js';
-import type { RateHit, ScenePorts } from '../object-real/worker-env.js';
+import type { RateHit, RateProbe, ScenePorts } from '../object-real/worker-env.js';
 import { judgeAttempts } from './redo.js';
 
 const SCHEME = ['https', ''].join(':');
@@ -708,5 +712,43 @@ describe('object-real Worker 开门块的两项核实(纯函数)', () => {
       });
       expect(rateSeen(x), JSON.stringify(o)).toBe(false);
     }
+  });
+
+  // MUTATION-ANCHOR(测试侧): M-OREAL-WK-RATE-VOLUME
+  it('限速探测的发送方式(§20.24 第 10 条):生产取值下够判;每一项调弱都不够', () => {
+    const rate = WORKER_RATE_LIMIT;
+    expect(rateProbeSound(RATE_PROBE, rate)).toBe(true);
+    // 每批少于 limit、总数至少 10 × limit、持续至少两个窗口
+    expect(RATE_PROBE.batch).toBeLessThan(rate.limit);
+    expect(RATE_PROBE.batch * RATE_PROBE.minBatches).toBeGreaterThanOrEqual(10 * rate.limit);
+    expect(RATE_PROBE.minMs).toBeGreaterThanOrEqual(2 * rate.period * 1000);
+    const weak: Array<Partial<RateProbe>> = [
+      { batch: 0 },
+      { batch: rate.limit },
+      { minBatches: Math.floor((10 * rate.limit) / RATE_PROBE.batch) - 1 },
+      { minMs: 2 * rate.period * 1000 - 1 },
+      { maxBatches: RATE_PROBE.minBatches - 1 },
+    ];
+    for (const w of weak)
+      expect(rateProbeSound({ ...RATE_PROBE, ...w }, rate), JSON.stringify(w)).toBe(false);
+    // limit 变大而探测不跟着变大:不够
+    expect(rateProbeSound(RATE_PROBE, { limit: 1000, period: 10 })).toBe(false);
+  });
+
+  // MUTATION-ANCHOR(测试侧): M-OREAL-WK-RATE-STOP
+  it('限速探测何时停:见到即停;批数与时长都到下限,或到上限,才判没见到', () => {
+    const p = RATE_PROBE;
+    const at = (batches: number, elapsedMs: number, seen = false) =>
+      rateProbeNext(p, { batches, elapsedMs, seen });
+    expect(at(1, 0, true)).toBe('seen');
+    expect(at(p.maxBatches, p.minMs, true)).toBe('seen');
+    expect(at(1, 0)).toBe('continue');
+    // 批数到了下限而时长不够、时长够了而批数不够:都继续
+    expect(at(p.minBatches, p.minMs - 1)).toBe('continue');
+    expect(at(p.minBatches - 1, p.minMs * 10)).toBe('continue');
+    expect(at(p.minBatches, p.minMs)).toBe('exhausted');
+    // 上限:时长不够也停
+    expect(at(p.maxBatches, 0)).toBe('exhausted');
+    expect(at(p.maxBatches - 1, 0)).toBe('continue');
   });
 });

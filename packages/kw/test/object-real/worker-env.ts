@@ -479,12 +479,12 @@ export function observabilityShape(json: unknown): string {
   return `obs=keys:${keysOf(ob)} enabled=${flag(ob, 'enabled')} logs=${part(ob['logs'])} traces=${part(ob['traces'])} logpush=${lp}`;
 }
 
-/** 开门块真账号核实 a:一轮并发请求的结局(状态码、应答体、`cache-control`;传输失败记 `error`)。 */
+/** 开门块真账号核实 a:一批并发请求的结局(状态码、应答体、`cache-control`;传输失败记 `error`)。 */
 export type RateHit =
   | { readonly status: number; readonly text: string; readonly cacheControl: string | undefined }
   | { readonly error: true };
 
-/** 限速一轮的计数与判定(纯函数)。 */
+/** 限速探测的累计计数与判定(纯函数;§20.24 第 10 条按探测开始以来的全部应答累计)。 */
 export type RateRound = {
   readonly ok: number;
   /** 固定 429 应答(体 = 固定字节,带 `no-store`)。 */
@@ -498,7 +498,7 @@ export type RateRound = {
 };
 
 /**
- * 一轮的计数:200 记 `ok`;429 且应答体等于固定字节、`cache-control` 恰为 `no-store` 记 `limited`;其余记 `other`。
+ * 累计计数:200 记 `ok`;429 且应答体等于固定字节、`cache-control` 恰为 `no-store` 记 `limited`;其余记 `other`。
  * 成立条件(`rateSeen`):`limited > 0`、`ok > 0`、`other = 0`。`ok > 0` 防「阈值被改成 0 / 一律 429」也算成立。
  */
 export function rateRound(hits: readonly RateHit[], fixedBody: string): RateRound {
@@ -521,5 +521,47 @@ export function rateRound(hits: readonly RateHit[], fixedBody: string): RateRoun
 // MUTATION-ANCHOR: M-OREAL-WK-RATE-SEEN
 export const rateSeen = (r: RateRound): boolean => r.limited > 0 && r.ok > 0 && r.other === 0;
 
-/** 限速核实的上限:每轮并发数与至多几轮(阈值不在这里,用生产的 `RATE_CAPACITY`)。 */
-export const RATE_PROBE = Object.freeze({ perRound: 80, rounds: 3 });
+/**
+ * 限速核实的发送方式(§20.24 第 10 条;阈值不在这里,用生产的 `WORKER_RATE_LIMIT`):同一令牌每批 `batch` 个并发
+ * `ping`,批与批顺序发(不睡眠)。见到固定 429 即停;否则至少发满 `minBatches` 批且持续 `minMs` 才判失败,至多
+ * `maxBatches` 批。平台按机房近似计数、后台同步,突发会越过上限:分批顺序发并持续两个窗口,让同步有时间生效。
+ */
+export type RateProbe = {
+  readonly batch: number;
+  readonly minBatches: number;
+  readonly maxBatches: number;
+  readonly minMs: number;
+};
+export const RATE_PROBE: RateProbe = Object.freeze({
+  batch: 20,
+  minBatches: 15,
+  maxBatches: 60,
+  minMs: 20_000,
+});
+
+/**
+ * 发送方式够不够判「必须出现 429」(纯函数;探测开头断言,常量被调小即红):每批少于 limit(逐批推进,不是一次
+ * 突发);至少发 10 × limit 个;至少持续两个窗口;上限不小于下限。
+ */
+export function rateProbeSound(p: RateProbe, rate: { limit: number; period: number }): boolean {
+  // MUTATION-ANCHOR: M-OREAL-WK-RATE-VOLUME
+  return (
+    p.batch > 0 &&
+    p.batch < rate.limit &&
+    p.batch * p.minBatches >= 10 * rate.limit &&
+    p.minMs >= 2 * rate.period * 1000 &&
+    p.maxBatches >= p.minBatches
+  );
+}
+
+/** 一批发完之后:见到固定 429 -> `seen`;发够下限(批数与时长都够)或到上限仍没见到 -> `exhausted`;否则继续。 */
+export function rateProbeNext(
+  p: RateProbe,
+  s: { batches: number; elapsedMs: number; seen: boolean },
+): 'seen' | 'exhausted' | 'continue' {
+  if (s.seen) return 'seen';
+  // MUTATION-ANCHOR: M-OREAL-WK-RATE-STOP
+  if (s.batches >= p.maxBatches || (s.batches >= p.minBatches && s.elapsedMs >= p.minMs))
+    return 'exhausted';
+  return 'continue';
+}

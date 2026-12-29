@@ -1,5 +1,5 @@
 /**
- * cloudflare 平台管理接口的窄端口(CONTRACT §20.11 `setup cloudflare`;KW6 6b3-4)。只有 `setup` 用到的七件事:
+ * cloudflare 平台管理接口的窄端口(CONTRACT §20.11 `setup cloudflare`;KW6 6b3-4;限速绑定随 §20.24)。只有 `setup` 用到的七件事:
  * 桶在不在、建桶、桶是否公开、读 Worker 设置、上传 Worker、读与打开 Worker 的 workers.dev 路由。本文件不引网络模块,请求经注入的发送端发出。
  *
  * 不变量(失败时的行为):
@@ -31,9 +31,26 @@ export const BUCKET_NAME = /^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/;
 /** Worker 名(小写字母数字与连字符,首尾不是连字符)。 */
 export const WORKER_NAME = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 
+/** 平台限速绑定的取值(§20.24 第 7 条)。 */
+export type RateBindingValue = {
+  readonly namespaceId: string;
+  readonly limit: number;
+  readonly period: number;
+};
+
+/**
+ * 上传元数据里的绑定。限速绑定的类型名与字段按官方命令行工具 wrangler 4.177.0 的上传表单核过(§20.24 第 7 条):
+ * `{type:'ratelimit', name, namespace_id, simple:{limit, period}}`。
+ */
 export type WorkerBinding =
   | { readonly type: 'plain_text'; readonly name: string; readonly text: string }
-  | { readonly type: 'secret_text'; readonly name: string; readonly text: string };
+  | { readonly type: 'secret_text'; readonly name: string; readonly text: string }
+  | {
+      readonly type: 'ratelimit';
+      readonly name: string;
+      readonly namespace_id: string;
+      readonly simple: { readonly limit: number; readonly period: number };
+    };
 
 /** 一次 Worker 上传:模块(ES 模块,`main` 是入口)、兼容日期与开关、绑定。 */
 export type WorkerUpload = {
@@ -50,6 +67,8 @@ export type WorkerSettings = {
   readonly plain: ReadonlyMap<string, string>;
   /** 其余绑定:名 -> 类型(机密绑定的值平台不回)。 */
   readonly others: ReadonlyMap<string, string>;
+  /** 限速绑定:名 -> 取值(同名也在 `others` 里,类型 `ratelimit`)。 */
+  readonly rates: ReadonlyMap<string, RateBindingValue>;
   readonly logpush: boolean | null;
   readonly observability: boolean | null;
 };
@@ -88,6 +107,7 @@ function parseSettings(result: unknown): WorkerSettings {
   if (!isObj(result)) throw io('api_shape');
   const plain = new Map<string, string>();
   const others = new Map<string, string>();
+  const rates = new Map<string, RateBindingValue>();
   // 缺失或 null 不当作「没有绑定」(不猜)
   // MUTATION-ANCHOR: M-SETUP-CF-SETTINGS-BINDINGS
   const list = result['bindings'];
@@ -100,7 +120,10 @@ function parseSettings(result: unknown): WorkerSettings {
     if (b['type'] === 'plain_text') {
       if (typeof b['text'] !== 'string') throw io('api_shape');
       plain.set(name, b['text']);
-    } else others.set(name, b['type']);
+    } else {
+      others.set(name, b['type']);
+      if (b['type'] === 'ratelimit') rates.set(name, rateOf(b));
+    }
   }
   const lp = result['logpush'];
   if (lp !== undefined && lp !== null && typeof lp !== 'boolean') throw io('api_shape');
@@ -119,7 +142,18 @@ function parseSettings(result: unknown): WorkerSettings {
       if (sub['enabled']) observability = true;
     }
   }
-  return { plain, others, logpush: typeof lp === 'boolean' ? lp : null, observability };
+  return { plain, others, rates, logpush: typeof lp === 'boolean' ? lp : null, observability };
+}
+
+/** 设置读回里的一条限速绑定:`namespace_id` 是串、`simple.limit` / `simple.period` 是数,否则 `api_shape`(不猜)。 */
+function rateOf(b: Record<string, unknown>): RateBindingValue {
+  const ns = b['namespace_id'];
+  const simple = b['simple'];
+  // MUTATION-ANCHOR: M-SETUP-CF-SETTINGS-RATE
+  if (typeof ns !== 'string' || !isObj(simple)) throw io('api_shape');
+  const { limit, period } = simple;
+  if (typeof limit !== 'number' || typeof period !== 'number') throw io('api_shape');
+  return { namespaceId: ns, limit, period };
 }
 
 /** 409 的应答体:`{success:false, errors:[{code}]}` 且只含「已存在」码才算;读不懂 -> `api_shape`,夹着别的码 -> `http`。 */
@@ -176,6 +210,15 @@ const MODULE_NAME = /^(?:[a-z0-9][a-z0-9_-]*\/){0,8}[a-z0-9][a-z0-9_.-]{0,127}\.
 const BINDING_NAME = /^[A-Z][A-Z0-9_]{0,63}$/;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const FLAG = /^[a-z0-9_]{1,64}$/;
+/** 限速命名空间号:1 到 18 位、首位非 0 的十进制串(§20.24 第 7 条)。 */
+const RATE_NAMESPACE = /^[1-9][0-9]{0,17}$/;
+
+const rateBindingOk = (b: WorkerBinding): boolean =>
+  b.type !== 'ratelimit' ||
+  (RATE_NAMESPACE.test(b.namespace_id) &&
+    Number.isSafeInteger(b.simple.limit) &&
+    b.simple.limit > 0 &&
+    (b.simple.period === 10 || b.simple.period === 60));
 
 function assertUpload(u: WorkerUpload): void {
   const names = u.modules.map((m) => m.name);
@@ -187,6 +230,8 @@ function assertUpload(u: WorkerUpload): void {
     DATE.test(u.compatibilityDate) &&
     u.compatibilityFlags.every((f) => FLAG.test(f)) &&
     u.bindings.every((b) => BINDING_NAME.test(b.name)) &&
+    // MUTATION-ANCHOR: M-SETUP-CF-UPLOAD-RATE
+    u.bindings.every(rateBindingOk) &&
     new Set(u.bindings.map((b) => b.name)).size === u.bindings.length;
   if (!ok) throw new KwError('E_INTERNAL', { reason: 'cf_api_upload' });
 }
@@ -293,7 +338,9 @@ export function createCfAdminApi(o: {
         main_module: u.main,
         compatibility_date: u.compatibilityDate,
         compatibility_flags: [...u.compatibilityFlags],
-        bindings: u.bindings.map((b) => ({ ...b })),
+        bindings: u.bindings.map((b) =>
+          b.type === 'ratelimit' ? { ...b, simple: { ...b.simple } } : { ...b },
+        ),
         // 部署缺省关平台请求日志(§20.10)
         logpush: false,
         observability: { enabled: false },

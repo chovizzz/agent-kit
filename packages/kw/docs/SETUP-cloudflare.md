@@ -178,7 +178,9 @@ storage:
 
 ## cloudflare.worker 查询 Worker
 
-上传只读查询 Worker,绑定项目名、语料类别、对象存储端点、版本桶名与部署摘要,两桶只读凭证作为机密绑定(值取自 `--read-id-env` / `--read-secret-env` 指名的变量)。已部署且摘要相同的跳过。
+上传只读查询 Worker,绑定项目名、语料类别、对象存储端点、版本桶名与部署摘要,两桶只读凭证作为机密绑定(值取自 `--read-id-env` / `--read-secret-env` 指名的变量),另加一个平台限速绑定 `KW_RATE_LIMIT`(每个查询令牌每 10 秒至多 30 次)。已部署、摘要相同且限速绑定的取值没变的跳过。
+
+限速绑定的命名空间号由 Worker 名推出(9 位数字),重跑得到同一个号。账户里别的 Worker 如果手写了同一个 9 位命名空间号,两者会共用计数;遇到这种情况,换一个 `worker_name`。限速由平台按机房分别近似计数,不是全局配额。
 
 | reason | 处理 |
 | --- | --- |
@@ -196,7 +198,7 @@ workers.dev 路由在最后一步 `cloudflare.workers_dev` 打开。
 
 ## cloudflare.worker_logs 平台请求日志
 
-部署时关掉 Logpush 与 Workers Logs;这一步读回 Worker 设置核对两者都关着。限速在每个 Worker 实例内计,不是全局配额。
+部署时关掉 Logpush 与 Workers Logs;这一步读回 Worker 设置核对两者都关着。
 
 | reason | 处理 |
 | --- | --- |

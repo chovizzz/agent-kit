@@ -9,14 +9,16 @@
  *     之外的任何键;`tokens` 每请求现读。
  *  3. 一切拒绝都是固定字节的应答;全部应答(含 4xx / 5xx)带 `Cache-Control: no-store` 与 `Vary: Authorization`。
  *  4. 日志每请求恰一行,只有五个字段(`log.ts`)。
+ *  5. 限速只由平台限速绑定承担(§20.24):key 是已验证记录的 `token_id`(不含令牌与摘要);绑定拒绝 -> 固定 429;
+ *     绑定抛错或结论形状不对 -> 503,不放行。Worker 里没有实例内计数。
  *
  * 失败时的行为:任何未预期的异常 -> 503 固定应答(fail-closed),仍记一行日志;部署配置缺失或只给一半 ->
  * `composeWorker` 抛(不建 Worker),部署入口对该请求回 503 固定应答并记一行日志。
- * 部署入口(6b3-5,`createEntry` / 缺省导出):发送端是 `fetch-send.ts`(只发 GET、只发往配置的端点);装配好的实例
- * 按**解析后的配置值**复用(限速是实例内的),不依赖部署环境对象的身份;版本内容与 `tokens` 仍每请求现读。
+ * 部署入口(6b3-5,`createEntry` / 缺省导出):发送端是 `fetch-send.ts`(只发 GET、只发往配置的端点);每个请求按当次
+ * 的部署环境装配(配置与限速绑定都取自当次环境,§20.24 第 9 条),不复用别的请求装配的实例;版本内容与 `tokens`
+ * 每请求现读。部署环境缺限速绑定或形状不合 -> 同「配置缺失或只给一半」。
  */
-import { DEFAULT_LIMITS, MAX_LINE_BYTES, TokenBucket } from '../src/mcp/limits.js';
-import type { Limits } from '../src/mcp/limits.js';
+import { MAX_LINE_BYTES } from '../src/mcp/limits.js';
 import { AUTH_KEYS as OBJECT_AUTH_KEYS, KEYS } from '../src/object/port.js';
 import type { ObjectReader } from '../src/object/port.js';
 import { createObjectReleaseSource } from '../src/object/release-source.js';
@@ -29,7 +31,6 @@ import { REMOTE_LIMITS, checkReleaseSize } from '../src/remote/resolve.js';
 import type { CorpusClass } from '../src/remote/resolve.js';
 import { createSourceReader } from '../src/remote/source-reader.js';
 import { cloudflareTargetId } from '../src/util/endpoint.js';
-import { sha256Canonical } from '../src/util/hash.js';
 import { WORKER_BINDING_NAMES } from '../src/util/worker-bindings.js';
 import { AUTH_HEADER, authenticate, checkNamespace, parseBearer, parseTokensDoc } from './auth.js';
 import type { NamespaceRecords, WorkerScope } from './auth.js';
@@ -53,15 +54,23 @@ export interface WorkerRecords {
   namespace(): Promise<NamespaceRecords>;
 }
 
+/**
+ * 限速端口(§20.24 第 2 条),形状与平台限速绑定相同:`limit({key})` 的结论 `success === true` 才放行。生产实现是
+ * 部署环境里的平台绑定(`rateLimitOf`);离线替身遵守同一契约(含抛错即不放行)。
+ */
+export interface RateLimit {
+  limit(o: { readonly key: string }): Promise<{ readonly success: boolean }>;
+}
+
 export type WorkerDeps = {
   readonly source: ReleaseSource;
   readonly records: WorkerRecords;
   readonly scope: WorkerScope;
-  /** 毫秒时钟(过期判定、限速、日志时间)。 */
+  /** 毫秒时钟(过期判定、日志时间)。 */
   readonly now: () => number;
   readonly log: LogSink;
-  /** 测试可注入更小的限额(与 `src/mcp/limits.ts` 同口径:不可更大)。 */
-  readonly limits?: Partial<Pick<Limits, 'rateCapacity' | 'rateRefillPerSec'>>;
+  /** 平台限速绑定(或遵守同一端口的离线替身)。 */
+  readonly rate: RateLimit;
 };
 
 export interface Worker {
@@ -163,13 +172,30 @@ function limitedReader(source: ReleaseSource, onOpen: (id: string) => void): Rel
   };
 }
 
-export function createWorker(d: WorkerDeps): Worker {
-  const rate = new TokenBucket({
-    capacity: Math.min(DEFAULT_LIMITS.rateCapacity, d.limits?.rateCapacity ?? Infinity),
-    refillPerSec: Math.min(DEFAULT_LIMITS.rateRefillPerSec, d.limits?.rateRefillPerSec ?? Infinity),
-    now: d.now,
-  });
+/**
+ * 限速结论:`true` 放行,`false` 超限;绑定抛错、结论不是对象或 `success` 不是布尔 -> `null`(调用方回 503)。
+ * key 是已验证记录的 `token_id`,不含令牌原文与摘要。
+ */
+async function rateVerdict(rate: RateLimit, tokenId: string): Promise<boolean | null> {
+  let out: unknown;
+  try {
+    // MUTATION-ANCHOR: M-WK-RATE-KEY
+    out = await rate.limit({ key: tokenId });
+  } catch {
+    // MUTATION-ANCHOR: M-WK-RATE-FAILCLOSED
+    return null;
+  }
+  // MUTATION-ANCHOR: M-WK-RATE-OUTCOME
+  if (
+    typeof out !== 'object' ||
+    out === null ||
+    typeof (out as { success?: unknown }).success !== 'boolean'
+  )
+    return null;
+  return (out as { success: boolean }).success;
+}
 
+export function createWorker(d: WorkerDeps): Worker {
   async function handle(
     req: Request,
     seen: { tool: LogTool; recordId: string | null; releaseId: string | null },
@@ -198,9 +224,11 @@ export function createWorker(d: WorkerDeps): Worker {
     if (!auth.ok) return fixed(FIXED.deny);
     seen.recordId = auth.recordId;
 
-    // 4. 限速(实例内,注入时钟)
+    // 4. 限速(平台绑定,§20.24):超限固定 429;绑定故障不放行
+    const verdict = await rateVerdict(d.rate, auth.recordId);
+    if (verdict === null) return fixed(FIXED.unavailable);
     // MUTATION-ANCHOR: M-WK-RATE
-    if (!rate.take().ok) return fixed(FIXED.rate);
+    if (!verdict) return fixed(FIXED.rate);
 
     // §20.13 第 7 条:读请求体与任何版本内容之前,核撤销记录、两桶 owner 与类别
     let ns: NamespaceRecords;
@@ -292,7 +320,7 @@ export function assembleWorker(o: {
   targetId: string;
   now: () => number;
   log: LogSink;
-  limits?: WorkerDeps['limits'];
+  rate: RateLimit;
 }): Worker {
   const versions = readOnly(o.versions);
   const auth = readOnly(o.auth);
@@ -302,7 +330,7 @@ export function assembleWorker(o: {
     scope: o.scope,
     now: o.now,
     log: o.log,
-    ...(o.limits === undefined ? {} : { limits: o.limits }),
+    rate: o.rate,
   });
 }
 
@@ -317,6 +345,7 @@ export const WORKER_ENV = Object.freeze({
   bucket: WORKER_BINDING_NAMES.bucket,
   readId: WORKER_BINDING_NAMES.readId,
   readValue: WORKER_BINDING_NAMES.readValue,
+  rateLimit: WORKER_BINDING_NAMES.rateLimit,
 });
 
 const PROJECT_RE = /^[a-z0-9][a-z0-9-]{0,62}$/;
@@ -374,17 +403,34 @@ export function workerConfigOf(env: Readonly<Record<string, unknown>>): {
   };
 }
 
-/** 部署环境 + 发送端 -> Worker。两个桶各一个只读的 S3 接口客户端(同一对只读凭证)。 */
+/**
+ * 部署环境里的平台限速绑定(§20.24 第 8 条,fail-closed):缺失 -> `E_CONFIG_HALF`;不是对象或 `limit` 不是函数 ->
+ * `E_CONFIG`。`detail` 只带键名。绑定只读一次,交回的端口固定用读到的那个 `limit`(不再回头读环境)。
+ */
+export function rateLimitOf(env: Readonly<Record<string, unknown>>): RateLimit {
+  const key = WORKER_ENV.rateLimit;
+  const b = env[key];
+  // MUTATION-ANCHOR: M-WK-RATE-BINDING
+  if (b === undefined || b === null) throw new KwError('E_CONFIG_HALF', { key });
+  const limit: unknown = typeof b === 'object' ? (b as { limit?: unknown }).limit : undefined;
+  if (typeof limit !== 'function') throw new KwError('E_CONFIG', { key, reason: 'shape' });
+  return Object.freeze({
+    limit: (o: { readonly key: string }) => (limit as RateLimit['limit']).call(b, { key: o.key }),
+  });
+}
+
+/** 部署环境 + 发送端 -> Worker。两个桶各一个只读的 S3 接口客户端(同一对只读凭证);限速用环境里的平台绑定。 */
 export function composeWorker(
   env: Readonly<Record<string, unknown>>,
   deps: { send: HttpSend; now: () => number; log: LogSink },
 ): Worker {
-  return workerFrom(workerConfigOf(env), deps);
+  return workerFrom(workerConfigOf(env), rateLimitOf(env), deps);
 }
 
-/** 已解析的配置 -> Worker:配置只在调用方解析一次。 */
+/** 已解析的配置与限速绑定 -> Worker:配置只在调用方解析一次。 */
 function workerFrom(
   c: ReturnType<typeof workerConfigOf>,
+  rate: RateLimit,
   deps: { send: HttpSend; now: () => number; log: LogSink },
 ): Worker {
   const clock = { now: () => new Date(deps.now()) };
@@ -401,6 +447,7 @@ function workerFrom(
     targetId: c.targetId,
     now: deps.now,
     log: deps.log,
+    rate,
   });
 }
 
@@ -417,44 +464,26 @@ export interface Entry {
 }
 
 /**
- * 部署入口实例里最多留几份装配好的 Worker。一个部署只有一份配置,多出的位置只给换绑定前后的过渡期;超出时淘汰
- * 最久未用的一份(被淘汰的配置再来即重新装配,限速计数从头起)。
- */
-export const ENTRY_CACHE_CAPACITY = 4;
-
-/**
- * 部署入口(6b3-5)。部署环境 -> `workerConfigOf` -> 只读 S3 客户端(发送端 `fetch-send.ts`,绑定到配置的端点)->
- * Worker。限速在实例内(§20.10 第 4 步),所以装配好的 Worker 必须跨请求复用:键是解析后配置的全部字段的摘要,
- * 不是环境对象的身份(平台可以每个请求给一个新对象)。配置值相同 -> 同一实例;任一字段不同 -> 另一实例。
- * 键只在内存里当键用,不进日志与错误。装配失败不缓存,该请求回 503 固定应答并记一行日志(字段同 `logLine`,
- * 鉴权前两字段为 null)。
+ * 部署入口(6b3-5;§20.24 第 9 条)。每个请求:部署环境 -> `workerConfigOf` 与 `rateLimitOf`(各读一次)-> 只读 S3
+ * 客户端(发送端 `fetch-send.ts`,绑定到配置的端点)-> Worker。限速计数在平台绑定里,不在实例里,所以不复用别的请求
+ * 装配的实例:配置与绑定都取自当次环境。装配失败(含缺限速绑定)该请求回 503 固定应答并记一行日志(字段同
+ * `logLine`,鉴权前两字段为 null),零请求。
  */
 export function createEntry(deps: EntryDeps): Entry {
-  /** 按最近使用排序(Map 的插入序:最前面是最久未用)。 */
-  const built = new Map<string, Worker>();
   const workerOf = (env: unknown): Worker => {
     if (typeof env !== 'object' || env === null)
       throw new KwError('E_CONFIG_HALF', { key: WORKER_ENV.project });
+    const e = env as Readonly<Record<string, unknown>>;
     // MUTATION-ANCHOR: M-WK-ENTRY-SINGLE-PARSE
-    const c = workerConfigOf(env as Readonly<Record<string, unknown>>);
-    // MUTATION-ANCHOR: M-WK-ENTRY-SAME-CONFIG M-WK-ENTRY-KEY-FIELDS
-    const key = sha256Canonical(c);
-    // M-WK-ENTRY-ONCE 的语义:同一份配置值只装配一次(此前是「同一个环境对象只装配一次」)
-    // MUTATION-ANCHOR: M-WK-ENTRY-ONCE
-    const w =
-      built.get(key) ??
-      workerFrom(c, {
-        send: createFetchSend({ origin: c.origin, fetch: deps.fetch }),
-        now: deps.now,
-        log: deps.log,
-      });
-    // 先删后插:命中的键挪到最近一端
-    // MUTATION-ANCHOR: M-WK-ENTRY-LRU
-    built.delete(key);
-    built.set(key, w);
-    // MUTATION-ANCHOR: M-WK-ENTRY-CACHE-CAP
-    if (built.size > ENTRY_CACHE_CAPACITY) built.delete(built.keys().next().value as string);
-    return w;
+    const c = workerConfigOf(e);
+    // 限速绑定取自当次环境,不沿用别的请求读到的绑定
+    // MUTATION-ANCHOR: M-WK-ENTRY-PER-REQUEST
+    const rate = rateLimitOf(e);
+    return workerFrom(c, rate, {
+      send: createFetchSend({ origin: c.origin, fetch: deps.fetch }),
+      now: deps.now,
+      log: deps.log,
+    });
   };
   return Object.freeze({
     async fetch(request: Request, env: unknown): Promise<Response> {

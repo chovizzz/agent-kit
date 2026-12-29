@@ -12,9 +12,10 @@
  *    5. Worker 的两桶只读凭证:读 `owner` 200,写两桶都被平台拒(403 AccessDenied),写后读回不存在;
  *    6. `--revoke` 后有上限地轮询到同令牌 401,记生效时延;普通重跑令牌一步 `token_revoked`(不复活)。
  *    开门块(6b3 开门)另加两项核实,并在同一现场里做(既有作业钉了用例数,且不另起一次部署):
- *    a. 限速跨请求生效(第 5 步之后):同一令牌每轮并发 `RATE_PROBE.perRound` 个 `ping`,至多 `RATE_PROBE.rounds` 轮,
- *       须有一轮见到固定 429(体与 `no-store` 都对)、同轮有 200、没有别的应答;阈值用生产常量,不改。之后有上限地轮询到
- *       200(令牌桶回填)再往下。观测值打 `WK-RATE`。
+ *    a. 限速跨请求生效(第 5 步之后;§20.24 第 10 条):同一令牌在一个窗口内持续超额,每批 `RATE_PROBE.batch` 个
+ *       并发 `ping`,批与批顺序发;累计须见到固定 429(体与 `no-store` 都对)、有 200、没有别的应答;阈值用生产常量
+ *       `WORKER_RATE_LIMIT`,不改。见到即停;发满下限仍没有即失败。之后有上限地轮询到 200(窗口过去)再往下。
+ *       观测值打 `WK-RATE`。
  *    b. 首次 setup 返回后(先于对它的断言,失败也记)读 Worker 设置的原始应答,`WK-OBS` 只记 `observability` 的键名与
  *       布尔;setup 成功后再用生产的 `workerSettings` 解析同一接口,须不报 `api_shape` 且平台请求日志是关的。
  *  - 输出与错误里零命中:凭证、账号、令牌值、workers.dev 子域。
@@ -45,7 +46,7 @@ import { createS3ObjectStore } from '../../src/object/s3.js';
 import type { HttpResponse, HttpSend } from '../../src/object/s3.js';
 import { amzDateOf, authorizationHeader, uriEncode } from '../../src/object/sigv4.js';
 import { createRemotePublisher } from '../../src/remote/orchestrate.js';
-import { RATE_CAPACITY } from '../../src/mcp/limits.js';
+import { WORKER_BINDING_NAMES, WORKER_RATE_LIMIT } from '../../src/util/worker-bindings.js';
 import { createCfAdminApi } from '../../src/setup/cf-api.js';
 import { CLOUDFLARE_STEP_IDS } from '../../src/setup/cloudflare.js';
 import { cloudflareTargetId } from '../../src/util/endpoint.js';
@@ -74,6 +75,8 @@ import {
   mkBucketName,
   observabilityShape,
   pollSettling,
+  rateProbeNext,
+  rateProbeSound,
   rateRound,
   rateSeen,
   readWorkerRealEnv,
@@ -87,6 +90,7 @@ import {
 } from './worker-env.js';
 import type { RateHit, RateRound, ScenePorts } from './worker-env.js';
 
+const WORKER_RATE_LIMIT_BINDING = WORKER_BINDING_NAMES.rateLimit;
 const base = readObjectRealEnv(process.env);
 const wk = readWorkerRealEnv(process.env, base);
 const SIG = ['author', 'ization'].join('');
@@ -432,16 +436,22 @@ if (base.kind === 'off' || wk.kind === 'off') {
   }
 
   /**
-   * 开门块核实 a:每轮并发 `RATE_PROBE.perRound` 个 `ping`(同一令牌),至多 `RATE_PROBE.rounds` 轮;任一轮成立
-   * (`rateSeen`)即通过,任一轮出现别的应答即失败,用完轮数都没见到 429 即失败。之后有上限地轮询到 200。
+   * 开门块核实 a(§20.24 第 10 条):同一令牌持续超额,每批 `RATE_PROBE.batch` 个并发 `ping`,批与批顺序发。累计计数,
+   * 见到固定 429(`rateSeen`)即通过;任一批出现别的应答即失败;发满下限(批数与时长)或到上限仍没见到即失败。
+   * 之后有上限地轮询到 200。
    */
   async function probeRate(origin: string, bearer: string): Promise<void> {
+    // 发送方式够不够判「必须出现 429」:常量被调小即红(不靠阅读者核对)
+    expect(rateProbeSound(RATE_PROBE, WORKER_RATE_LIMIT), 'rate probe too weak').toBe(true);
     const ping = { jsonrpc: '2.0', id: 30, method: 'ping' };
-    let seen: RateRound | null = null;
-    for (let round = 1; round <= RATE_PROBE.rounds && seen === null; round++) {
-      const t0 = Date.now();
-      const hits = await Promise.all(
-        Array.from({ length: RATE_PROBE.perRound }, async (): Promise<RateHit> => {
+    const hits: RateHit[] = [];
+    const t0 = Date.now();
+    let r: RateRound = rateRound([], FIXED.rate.body);
+    let state: 'seen' | 'exhausted' | 'continue' = 'continue';
+    for (let batches = 1; state === 'continue'; batches++) {
+      const tb = Date.now();
+      const batch = await Promise.all(
+        Array.from({ length: RATE_PROBE.batch }, async (): Promise<RateHit> => {
           try {
             const s = await callWorker(origin, { bearer, body: ping });
             return { status: s.status, text: s.text, cacheControl: s.headers['cache-control'] };
@@ -450,17 +460,23 @@ if (base.kind === 'off' || wk.kind === 'off') {
           }
         }),
       );
-      const r = rateRound(hits, FIXED.rate.body);
+      hits.push(...batch);
+      r = rateRound(hits, FIXED.rate.body);
+      const b = rateRound(batch, FIXED.rate.body);
       log(
-        `WK-RATE round=${round} n=${hits.length} ok=${r.ok} limited=${r.limited} other=${r.other} errors=${r.errors} bad429=${r.bad429} other_status=${r.otherStatus} capacity=${RATE_CAPACITY} ms=${Date.now() - t0}`,
+        `WK-RATE batch=${batches} n=${batch.length} ok=${b.ok} limited=${b.limited} other=${b.other} total=${hits.length} total_ok=${r.ok} total_limited=${r.limited} errors=${r.errors} bad429=${r.bad429} other_status=${r.otherStatus} limit=${WORKER_RATE_LIMIT.limit} period=${WORKER_RATE_LIMIT.period} ms=${Date.now() - tb} elapsed=${Date.now() - t0}`,
       );
       expect(r.other, 'unexpected replies during the rate probe').toBe(0);
-      if (rateSeen(r)) seen = r;
+      state = rateProbeNext(RATE_PROBE, {
+        batches,
+        elapsedMs: Date.now() - t0,
+        seen: rateSeen(r),
+      });
     }
     expect(
-      seen,
-      'no fixed 429 across rounds: the rate limit did not hold across requests',
-    ).not.toBeNull();
+      state,
+      'no fixed 429 under sustained over-limit traffic: the rate limit did not hold',
+    ).toBe('seen');
     const refill = await pollSettling({
       maxTries: 100,
       deadlineMs: 60_000,
@@ -470,7 +486,7 @@ if (base.kind === 'off' || wk.kind === 'off') {
       hit: (s) => s.status === 200,
     });
     log(`WK-RATE-REFILL ms=${String(refill.ms)} tries=${refill.tries} errors=${refill.errors}`);
-    expect(refill.ms, 'token bucket never refilled').not.toBeNull();
+    expect(refill.ms, 'rate window never reopened').not.toBeNull();
   }
 
   /** 输出零命中。放在判定与重做之外:命中不会被记成「无结论」;输出与敏感值跨尝试累积,中途失败也扫。 */
@@ -556,6 +572,16 @@ if (base.kind === 'off' || wk.kind === 'off') {
               ws === null ? 'worker_missing' : [ws.observability === true, ws.logpush === true],
               'worker settings parsed by production code',
             ).toEqual([false, false]);
+            // §20.24 第 7 条:平台限速绑定读回的类型与取值(只记布尔与常量,不记命名空间号)
+            const rb = ws?.rates.get(WORKER_RATE_LIMIT_BINDING);
+            log(
+              `WK-RATEBIND type=${String(ws?.others.get(WORKER_RATE_LIMIT_BINDING))} present=${rb !== undefined} limit=${String(rb?.limit)} period=${String(rb?.period)}`,
+            );
+            expect([ws?.others.get(WORKER_RATE_LIMIT_BINDING), rb?.limit, rb?.period]).toEqual([
+              'ratelimit',
+              WORKER_RATE_LIMIT.limit,
+              WORKER_RATE_LIMIT.period,
+            ]);
             // 1b. workers.dev 路由由 setup 打开:读回,并在其后立即轮询就绪(时限口径仍从打开后起算)
             const sub = await api('GET', `${apiBase}/workers/subdomain`);
             const subName = (sub.json as { result?: { subdomain?: unknown } } | null)?.result
@@ -672,7 +698,7 @@ if (base.kind === 'off' || wk.kind === 'off') {
               expect((await s3Key('GET', w.bucket, probeKey, adm)).status, w.bucket).toBe(404);
             }
 
-            // 开门块核实 a:限速跨请求生效(同一令牌并发超过限额 -> 固定 429);之后等令牌桶回填
+            // 开门块核实 a:限速跨请求生效(同一令牌持续超额 -> 固定 429);之后等窗口过去
             await probeRate(origin, qv);
 
             // 6. 撤销与生效时延;不复活
