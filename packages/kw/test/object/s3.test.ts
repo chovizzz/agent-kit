@@ -181,8 +181,28 @@ describe('列举', () => {
     ['说没有而有一条', `<KeyCount>0</KeyCount>${entry}`],
     ['不是数字', `<KeyCount>x</KeyCount>${entry}`],
     ['自闭合', `<KeyCount/>${entry}`],
+    ['两个计数互相矛盾', '<KeyCount>0</KeyCount><KeyCount>1</KeyCount>'],
+    ['合法计数之后还有一个没闭合的', '<KeyCount>0</KeyCount><KeyCount>'],
   ])('KeyCount 与条目数对不上(%s):拒', async (_n, body) => {
     expect(await outcome(listing(body))).toMatchObject({ reason: 'list_shape' });
+  });
+
+  // MUTATION-ANCHOR(测试侧): M-OBJ-LIST-ONE-PAGE
+  it.each([
+    [
+      '两页拼在一起',
+      '<ListBucketResult><IsTruncated>false</IsTruncated></ListBucketResult>' +
+        '<ListBucketResult><IsTruncated>true</IsTruncated></ListBucketResult>',
+    ],
+    [
+      '两个分页标志',
+      '<ListBucketResult><IsTruncated>false</IsTruncated><IsTruncated>true</IsTruncated></ListBucketResult>',
+    ],
+    ['没有分页标志', '<ListBucketResult></ListBucketResult>'],
+  ])('根元素与分页标志须各恰一个(%s):拒', async (_n, xml) => {
+    expect(await outcome(env(() => reply(200, xml)).store.list('p/'))).toMatchObject({
+      reason: 'list_shape',
+    });
   });
 
   it('对照:合法的空桶与完整条目、转义键照常通过', async () => {

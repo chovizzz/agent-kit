@@ -59,6 +59,10 @@ const unescapeXml = (s: string): string =>
     return ENTITIES[e] ?? m;
   });
 
+/** 某元素的开标签(含自闭合、带属性)在应答里出现几次。 */
+const openedIn = (xml: string, name: string): number =>
+  [...xml.matchAll(new RegExp(`<${name}(?=[\\s/>])`, 'g'))].length;
+
 /**
  * 取一页列举应答里的全部键。条目认得一条算一条,认不出的一律拒,不当作不存在(否则清除复核会把
  * 读不懂的页当成空桶)。形状依据 AWS S3 API Reference「ListObjectsV2」的 Response Syntax 与
@@ -66,8 +70,7 @@ const unescapeXml = (s: string): string =>
  * R2 经它的 S3 兼容接口提供同名操作。请求不带 `delimiter`,所以应答里不该有 `CommonPrefixes`。
  */
 function listedKeys(xml: string): string[] {
-  const opened = (name: string): number =>
-    [...xml.matchAll(new RegExp(`<${name}(?=[\\s/>])`, 'g'))].length;
+  const opened = (name: string): number => openedIn(xml, name);
   const entries = [...xml.matchAll(/<Contents>([\s\S]*?)<\/Contents>/g)];
   // MUTATION-ANCHOR: M-OBJ-LIST-ENTRIES
   if (opened('Contents') !== entries.length || opened('CommonPrefixes') !== 0)
@@ -83,7 +86,8 @@ function listedKeys(xml: string): string[] {
   if (opened('Key') !== keys.length) throw io('list_shape');
   const count = /<KeyCount>(\d+)<\/KeyCount>/.exec(xml)?.[1];
   // MUTATION-ANCHOR: M-OBJ-LIST-KEYCOUNT
-  if (opened('KeyCount') !== 0 && (count === undefined || Number(count) !== keys.length))
+  const counts = opened('KeyCount');
+  if (counts > 1 || (counts === 1 && (count === undefined || Number(count) !== keys.length)))
     throw io('list_shape');
   return keys;
 }
@@ -218,6 +222,10 @@ export function createS3ObjectStore(
         // 应答体须是完整的一页(根元素闭合):截断的页可能已含 `IsTruncated=false` 却少了键,清除复核会误报清净
         // MUTATION-ANCHOR: M-OBJ-LIST-CLOSED
         if (!xml.includes('<ListBucketResult') || !xml.trimEnd().endsWith('</ListBucketResult>'))
+          throw io('list_shape');
+        // 根元素与分页标志各恰一个:只读第一个的话,拼接的第二页会被当作不存在
+        // MUTATION-ANCHOR: M-OBJ-LIST-ONE-PAGE
+        if (openedIn(xml, 'ListBucketResult') !== 1 || openedIn(xml, 'IsTruncated') !== 1)
           throw io('list_shape');
         for (const k of listedKeys(xml)) {
           if (!k.startsWith(prefix)) throw io('list_shape');
