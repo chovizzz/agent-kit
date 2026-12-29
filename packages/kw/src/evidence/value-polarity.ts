@@ -140,9 +140,10 @@ function skipSpace(text: string, from: number, dir: 1 | -1): number {
 /** 数值前后要看的长度:符号、单位与区间写法都很短。 */
 const NEAR_UNITS = 24;
 const plain = (t: string): string => t.normalize('NFKC').replace(/[\p{Cf}*`]/gu, '');
-const DASH = '[-~\u2010-\u2015\u2212]';
+const DASH = '[-~\u2010-\u2015\u2212\u301c]';
 const RANGE_AFTER = new RegExp(`^${DASH}\\s*\\d`, 'u');
-const RANGE_BEFORE = new RegExp(`\\d\\s*${DASH}$`, 'u');
+// 数字与横线之间换了行的,横线是列表符
+const RANGE_BEFORE = new RegExp(`\\d[^\\S\\n]*${DASH}$`, 'u');
 
 /** 数值后面(隔着空白也算)是单位、千位分隔的下一段,或区间的另一端。 */
 function extendsAfter(text: string, end: number): boolean {
@@ -162,7 +163,7 @@ function extendsBefore(text: string, at: number, numeric: boolean): boolean {
   if (/(?:[<>~\u2264\u2265\u2248\u2260\u00b1\p{Sc}]|[<>!~=]=)$/u.test(lead)) return true;
   if (!numeric) return false; // 「Model - gpt-5」里的横线只是分隔
   if (RANGE_BEFORE.test(lead)) return true;
-  if (!/[-+\u2212]$/u.test(lead)) return false;
+  if (!/[-+\u2010-\u2013\u2212]$/u.test(lead)) return false;
   // 行首的横线、加号是列表符;别处的分不清是负号还是分隔,按不是逐字出现
   let i = prior - 1;
   while (i > 0 && /[ \t>]/.test(text[i - 1] as string)) i--;

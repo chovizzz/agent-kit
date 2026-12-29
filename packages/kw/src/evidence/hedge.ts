@@ -321,6 +321,14 @@ export const NEGATION_EN = [
   'wont',
   'shouldnt',
   'mustnt',
+  'didnt',
+  'wasnt',
+  'werent',
+  'couldnt',
+  'wouldnt',
+  'hasnt',
+  'havent',
+  'hadnt',
   'forbid',
   'forbids',
   'forbidden',
@@ -469,9 +477,14 @@ export const HEAD_STALE_EN = [
   'valid_until',
   'valid-until',
   'valid till',
+  'valid_till',
+  'valid-till',
   'valid to',
   'valid_to',
+  'valid-to',
   'end of life',
+  'end-of-life',
+  'end_of_life',
   'no longer maintained',
 ];
 
@@ -518,7 +531,7 @@ export function hitsLexicon(text: string, lex: Lexicon): boolean {
 
 /** 「不断增长」不是否定;「不断开」「不断电」是。 */
 const HARMLESS_RE = new RegExp(
-  `${NEGATION_ZH_HARMLESS.map(esc).join('|')}|不断(?![开电网连链言])`,
+  `${NEGATION_ZH_HARMLESS.map(esc).join('|')}|不断(?!开(?![发启展拓])|连(?!续)|[电网链言线流供裂])`,
   'gu',
 );
 const NEG_ZH_RE = zhRe(NEGATION_ZH) as RegExp;

@@ -87,6 +87,8 @@ describe('能提升的陈述', () => {
     ['表格行', '# 检索\n\n| 服务 | 上限 |\n| --- | --- |\n| 检索 | 24 |\n', '| 检索 | 24 |', '24'],
     ['改动之后的值', '# 检索\n\n并发上限由 24 改为 32。\n', '由 24 改为 32', '32'],
     ['后面一段与前文无关', `# 检索\n\n${LINE}。\n\n归档的配置计划调整。\n`, LINE, '24'],
+    ['「注册」不是注记', `# 检索\n\n${LINE}。\n\n注册新节点时计划灰度验证。\n`, LINE, '24'],
+    ['「不断开发」不是否定', `# 检索\n\n平台组不断开发新能力,${LINE}。\n`, LINE, '24'],
     ['「不断增长」不是否定', `# 检索\n\n请求不断增长,${LINE}。\n`, LINE, '24'],
     ['文件头写明不是草案', `---\ndraft: false\n---\n# 检索\n\n${LINE}。\n`, LINE, '24'],
   ])('%s', async (_n, text, quote, value) => {
@@ -427,6 +429,14 @@ const ROWS: Row[] = [
   [
     '标签句前面的禁止',
     `# 检索\n\n禁止使用下列参数。详情如下:\n\n- ${LINE}\n`,
+    LINE,
+    '24',
+    'negation_unclear',
+    OTHER,
+  ],
+  [
+    '较长的英文标签句',
+    `# 检索\n\nDo not use these values. See the following table below:\n\n- ${LINE}\n`,
     LINE,
     '24',
     'negation_unclear',

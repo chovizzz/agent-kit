@@ -182,7 +182,7 @@ function link(units: Unit[]): void {
 /** 只看这么长的开头:注记的标签与「以上」一类回指都写在最前面。 */
 const NOTE_UNITS = 200;
 const NOTE_LABEL =
-  /^[\s\-_>([【:]*(?:注|备注|附注|说明|补充|更正|勘误|(?:notes?|n\.?b\.?|caveats?|disclaimer|update|correction)(?![a-z]))/u;
+  /^[\s\-_>([【:]*(?:(?:注意?|备注|附注|说明|补充(?:说明)?|更正|勘误)(?=[\s\d\p{P}]|$)|(?:notes?|n\.?b\.?|caveats?|disclaimer|update|correction)(?![a-z]))/u;
 const BACK_REF =
   /以上|上述|上表|上文|上面|前述|如上|(?<![a-z])(?:above|aforementioned|preceding|foregoing)(?![a-z])/u;
 
@@ -225,14 +225,17 @@ export function headOf(text: string, markdown = true): string {
 }
 
 const EFFECTIVE_LINE =
-  /effective|(?:valid|active)[ _-]?(?:from|since)|(?:start|launch|release)[ _-]?date|go[ _-]?live|生效|施行|实施|启用|上线|(?:执行|开始|起始|发布)(?:日期|时间)/i;
+  /effective(?!ly)|(?:valid|active)[ _-]?(?:from|since)|(?:start|launch|release)[ _-]?date|go[ _-]?live|生效|施行|实施|启用|上线|(?:执行|开始|起始|发布)(?:日期|时间)/i;
 
 /** 文件开头里写明生效时间的行(「生效」「effective_from」等键或标签);值写在下一行的连同下一行。 */
 export function headEffectiveLines(head: string): string[] {
   const lines = head.split('\n');
   return lines.flatMap((l, i) => {
     if (!EFFECTIVE_LINE.test(l)) return [];
-    return [/[:\uff1a=][\s>|-]*$/.test(l) ? `${l} ${lines[i + 1] ?? ''}` : l];
+    if (!/[:\uff1a=][\s>|-]*$/.test(l)) return [l];
+    let next = i + 1;
+    while (next < lines.length && lines[next]?.trim() === '') next++;
+    return [`${l} ${lines[next] ?? ''}`];
   });
 }
 
@@ -319,8 +322,10 @@ function lastSentence(s: string): string {
   return s.slice(start, end);
 }
 
-/** 末句里的文字数不超过它,就只是个标签(「详情如下:」「Details:」),再往前带一句。 */
-const LABEL_LETTERS = 24;
+/** 末句的长度(汉字算 1,英文单词与数字串算 2)不超过它,就只是个标签(「详情如下:」「Details:」),再往前带一句。 */
+const LABEL_SIZE = 24;
+const sizeOf = (s: string): number =>
+  (s.match(/\p{Script=Han}/gu) ?? []).length + 2 * (s.match(/[a-z0-9]+/giu) ?? []).length;
 /** 最多往前带这么多句;还凑不够就整段都算,避免逐句回扫很长的碎句。 */
 const LABEL_SENTENCES = 6;
 /** 统领后文的末句。末句只是标签时连同前面的句子,否则「禁止使用下列参数。详情如下:」只剩后半。 */
@@ -330,7 +335,7 @@ function governingTail(s: string): string {
   const end = at + last.length;
   for (let n = 0; n < LABEL_SENTENCES; n++) {
     // MUTATION-ANCHOR: M-CUR-GOVERNING-LABEL(只取末句 -> 标签句前面的「禁止」「Do not use」丢掉)
-    if ((s.slice(at, end).match(/[\p{L}\p{N}]/gu) ?? []).length > LABEL_LETTERS) break;
+    if (sizeOf(s.slice(at, end)) > LABEL_SIZE) break;
     const before = lastSentence(s.slice(0, at));
     if (before.length === 0) break;
     at = s.lastIndexOf(before, at - before.length);
