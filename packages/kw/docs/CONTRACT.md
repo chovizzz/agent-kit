@@ -927,14 +927,14 @@ type Fact = {
 
 `slug` = `slugify(entity_key_norm)` + `-` + `sha256(entity_type\0entity_key_norm)` 的前 8 位，**并在渲染阶段做全局唯一性检查：发生碰撞则加长到 16 位，仍碰撞即 `E_RENDER_SLUG_COLLISION` 失败**；`slugify`：NFKC 小写，非 `[a-z0-9]` 一律换 `-`，折叠、去首尾 `-`，≤ 48 字符，空则 `x`。后缀保证无碰撞。
 
-（指向：新增原因 `current_stated` 的显示，见 §24 第 20 条。）
-
 ### 10.3 事实块与锚点
 
 - 锚点 = **事实 id**：`<a id="f-…"></a>`，每个事实块一个，**全发布内唯一**（只在实体页出现；`conflicts.md` / `gaps.md` / `index.md` 只放指向它的链接，不放同名锚点）；链接形如 `entities/task/foo-1a2b3c4d.md#f-…`（相对路径）。**行级引用**用 `f-…` + `:` + `row_id`（只在 `facts.json` 与 `kw_fact` 中，不作 HTML 锚点）。
 - 块格式：标题行（属性、作用域、键级 outcome）+ 表（值 / 状态 / reason / 出处）+ 每行出处列表：`文件 · 字节 start–end（或 记录#i 字段 pointer/列 c）· 快照 id · 文件摘要前 12 位`；引文用围栏代码块（围栏反引号数 = 引文中最长反引号序列 + 1，且 ≥ 3），作为**数据**呈现。`superseded` 行写「已取代 → `#f-…`（行 id）」；`unconfirmed` 写 reason 的中文释义。
 - **输出转义**：表格单元与标题中的值 / 键 / 文件名统一转义：`|`、`\`、`` ` ``、`<`、`>`、`[`、`]`、`(`、`)`、`*`、`_`、`#` 前加反斜杠，换行换成空格并以 `⏎` 标记（原值在 `facts.json`）；引文只出现在围栏块内；链接只由 Renderer 的链接构造器生成。测试用含 `](x)`、`<a id="f-…">`、`|` 的合成文本断言页面**不产生额外锚点或链接**。链接核对（下条）针对**最终页面文本**重新解析一遍，而非仅核对自己收集的链接。
 - **链接核对（L2）**：Renderer 在生成时收集全部内部链接；渲染完成后核对每个链接的目标页面存在、锚点存在于目标页；不存在 → `E_RENDER_DANGLING_LINK`（构建失败，退出码 5）。
+
+（指向：新增原因 `current_stated` 的显示，见 §24 第 20 条。）
 
 ### 10.4 单页 ≤ 100 KB 的拆分
 
@@ -3518,7 +3518,7 @@ owner 2026-12-29 定。起因:v1 下错误现行、种类不符、关键事实�
     - 解除条件 (a)「原块恢复」不认不合格的记录。该块仍算在产出,不因此新立墓碑;它的贡献块照记。
     - 提示不影响墓碑。
     - 没有 `stated` 来源时,丢源与合并的结果和 `kw-merge-1` 逐字节相同,只有版本字段不同(由冻结的旧实现作对照)。
-20. **可见性**:`current_stated` 行在页面、`facts.json` 与 `kw_fact` 中原样给出原因。封存清单含 `stated` 来源时,`kw build` 的输出与构建日志另有 `current_stated`(行数,可为 0);不含时不出键。`RELEASE.json` 键集不变,`merger_version` 为 `kw-merge-2`,`renderer_version` 为 `kw-render-2`。
+20. **可见性**:`current_stated` 行在 `facts.json` 与 `kw_fact` 中原样给出原因,在页面上显示对应的说明文字。封存清单含 `stated` 来源时,`kw build` 的输出与构建日志另有 `current_stated`(行数,可为 0);不含时不出键。`RELEASE.json` 键集不变,`merger_version` 为 `kw-merge-2`,`renderer_version` 为 `kw-render-2`。
 21. **远端发布**(补第 5 条,§20.13 第 5 条的 `reason` 增 `sources_currency`):`kw publish` 在 ④ `grant` 全部通过之后、⑤ `upload_set` 之前,用验收记录的 `sources_currency_sha256` 核**封存快照清单**的 `sources[]`,规则同第 5 条,不看当前配置。依据是与 `grant` 同一次重验带出的验收记录;组合根没有给出依据(`undefined`)时恒拒,全部为 `explicit` 也一样,不当作缺键。不成立 → `E_REMOTE_REAL_GATE{reason:'sources_currency'}`,零连接零写。生产的 `kw publish` 仍恒拒(§20.13a),本条不改变它。
 22. **锚点(C3)**:M-CUR-ELIGIBLE-BLOCKS、M-CUR-DEDUP-WEAKEST、M-CUR-DEDUP-UNION、M-CUR-EXPLICIT-PASS、M-CUR-ELIGIBILITY-ONCE、M-CUR-ELIGIBILITY-BOUND、M-CUR-NO-RANK、M-CUR-STA-AUTHORITY、M-CUR-HINT-FRESHNESS、M-CUR-NO-SUPERSEDE、M-CUR-FUTURE-BLOCK、M-CUR-CONTESTED、M-CUR-SAME-VALUE、M-CUR-NEGATES-SHADOW、M-CUR-SUPERSEDED-EXEMPT、M-CUR-EXEMPT-AUTHORITY、M-CUR-EXEMPT-GROUPED、M-CUR-STATED-R6、M-CUR-REASON-VISIBLE、M-CUR-VALUE-QUALIFIED、M-CUR-EVIDENCE-QUALIFIED、M-CUR-BLOCK-HEDGED、M-CUR-HOLDS-USED、M-CUR-HOLDS-WIRE、M-CUR-NO-REJECT-RECOVER、M-CUR-NO-TOMB-CLEAR、M-CUR-STATED-COUNT、M-CUR-PUBLISH-PIN。第 8 条的 M-CUR-NOT-WIRED 与 M-CUR-SEALED-WIRED 随解除点一并退役。
 

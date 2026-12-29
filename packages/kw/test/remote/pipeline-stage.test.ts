@@ -142,7 +142,8 @@ describe('RC02 真语料远端构建只暂存', () => {
       expect(built).toMatchObject({ ok: true });
       if (!built.ok) return;
       expect(built.value.staged?.run_id).toBe(RUN);
-      expect(built.value.current_stated).toBe(stated ? 2 : undefined);
+      if (stated) expect(built.value.current_stated).toBe(2);
+      else expect(Object.hasOwn(built.value, 'current_stated')).toBe(false);
     }
   });
   it('staged:pending/<run_id>/ 有渲染产物与 pending.json;零版本内容写、零提交、不调 Publisher', async () => {

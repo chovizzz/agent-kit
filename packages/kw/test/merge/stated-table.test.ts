@@ -101,6 +101,15 @@ describe('护栏不合格时两条入口都关(I21)', () => {
     expect(out.facts[0]?.rows.map((r) => r.status)).toEqual(['conflict', 'conflict']);
     expect(row([next(['other_value'])], '7')).toEqual(no('no_effective_statement'));
   });
+  it('记录同时写着 stated_current 与 stated_blocks:不按陈述现行', () => {
+    const at = (blocks?: readonly StatedBlock[]) =>
+      row(
+        [kit.rec({ value: '7', stated: true, ...(blocks !== undefined ? { blocks } : {}) })],
+        '7',
+      );
+    expect(at()).toEqual(STATED);
+    expect(at(['other_value'])).toEqual(no('no_effective_statement'));
+  });
 });
 
 describe('提示与不合格记录的阻断(I15)', () => {

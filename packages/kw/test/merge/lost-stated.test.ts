@@ -144,14 +144,16 @@ const worldArb = fc.record({
   dead: fc.subarray(NAMES),
   now: fc.array(recArb(flags), { maxLength: 3 }),
   state: fc.record({ gone: stateArb, other: stateArb, fresh: stateArb }),
-  twin: fc.boolean(),
+  /** 第一条签发记录另有同 id 的一份,差在哪。 */
+  twin: fc.constantFrom('none', 'hedged', 'flag', 'date', 'authority'),
   noNews: fc.boolean(),
 });
 type LostWorld = typeof worldArb extends fc.Arbitrary<infer T> ? T : never;
 function worldOf(w: LostWorld): { prev: ContribIndex; issued: IssuedRecord[]; i: LostInput } {
   const before = w.before.map((r, n) => toRec(r, n));
-  const older = buildContrib(before, blocks(...NAMES), new Map(), PROJECT);
-  const lost = computeLostSources(
+  // 上一版由冻结的旧实现造出,不依赖被测函数
+  const older = baselineContrib(before, blocks(...NAMES), new Map(), PROJECT);
+  const lost = baselineLost(
     input(
       older,
       [],
@@ -162,15 +164,28 @@ function worldOf(w: LostWorld): { prev: ContribIndex; issued: IssuedRecord[]; i:
   const kept = new Map(
     [...lost].map(([k, ts]) => [k, ts.filter((t) => w.dead.some((n) => id(n) === t.id))]),
   );
-  const prev = buildContrib(
+  const prev = baselineContrib(
     before.filter((r) => !w.dead.some((n) => id(n) === r.evidence.source_block_id)),
     blocks(...NAMES),
     kept,
     PROJECT,
   );
   const issued = w.now.map((r, n) => toRec(r, 50 + n));
-  if (w.twin && issued[0] !== undefined)
-    issued.push(copyOf(kit, issued[0], { hedged: !issued[0].hedged }));
+  const r0 = issued[0];
+  if (w.twin !== 'none' && r0 !== undefined)
+    issued.push(
+      copyOf(
+        kit,
+        r0,
+        w.twin === 'hedged'
+          ? { hedged: !r0.hedged }
+          : w.twin === 'flag'
+            ? { has_effective_statement: !r0.has_effective_statement }
+            : w.twin === 'date'
+              ? { date: '2026-05-20' }
+              : { authority: 100 },
+      ),
+    );
   const cur = new Map<string, BlockState>();
   for (const n of NAMES) {
     const s = w.state[n];
