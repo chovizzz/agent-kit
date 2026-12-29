@@ -4,7 +4,7 @@
 import { PackGateError, checkPack, expectedSets, parseScanRules } from './pack-gate.mjs';
 
 /** 期望集合的来源目录(相对包目录;`git ls-files` 的参数)。 */
-export const TRACKED_DIRS = Object.freeze(['src', 'examples/synthetic', 'skill']);
+export const TRACKED_DIRS = Object.freeze(['src', 'worker', 'examples/synthetic', 'skill']);
 
 /**
  * @param {readonly string[]} argv
@@ -49,10 +49,14 @@ export function runPackCheck(argv, io) {
   }
   let expected;
   try {
-    const buildConfig = JSON.parse(
-      Buffer.from(io.readFile(`${io.pkgRoot}/tsconfig.build.json`)).toString('utf8'),
-    );
-    expected = expectedSets({ tracked: io.lsFiles(TRACKED_DIRS), buildConfig });
+    const readText = (/** @type {string} */ rel) =>
+      Buffer.from(io.readFile(`${io.pkgRoot}/${rel}`)).toString('utf8');
+    expected = expectedSets({
+      tracked: io.lsFiles(TRACKED_DIRS),
+      buildConfig: JSON.parse(readText('tsconfig.build.json')),
+      workerConfig: JSON.parse(readText('tsconfig.worker.json')),
+      readSource: readText,
+    });
   } catch (e) {
     return fail([e instanceof PackGateError ? e.reason : 'expected:unreadable']);
   }

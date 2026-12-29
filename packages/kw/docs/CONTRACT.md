@@ -2970,7 +2970,7 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 1. **发送端**(`worker/fetch-send.ts`)。经平台 `fetch` 发 `object/s3.ts` 签好的请求。方法只有 GET,带请求体或别的方法零请求即拒;只发往构造时绑定的端点(部署配置的 `KW_OBJECT_ENDPOINT`,与 `URL.origin` 逐字相同),路径与头的文法同生产 https 发送端,`host` 头须等于端点主机且不交给平台;`redirect: 'manual'`;整请求一个时限(缺省 20 秒,到时 `HttpTimeout`);应答体上限 17 MiB;传输失败只抛固定消息。不用平台缓存接口。锚点 M-WK-SEND-GET-ONLY、M-WK-SEND-ORIGIN、M-WK-SEND-HOST、M-WK-SEND-NO-REDIRECT、M-WK-SEND-TIMEOUT、M-WK-SEND-BODY-CAP、M-WK-SEND-NOECHO。
 2. **部署入口**。部署环境 → `workerConfigOf` → 两个只读 S3 客户端(同一个发送端)→ Worker。同一个环境对象只装配一次,留在实例里(限速在实例内,§20.10 第 4 步);装配失败不缓存,该请求回 503 固定应答并记一行日志(五个字段,鉴权前两字段为 null),零请求。锚点 M-WK-ENTRY-ONCE、M-WK-ENTRY-CONFIG-FAILCLOSED。
 3. **绑定名定稿**。§20.15 第 7 条六个名字加 `KW_DEPLOY_SHA256`,定义在 `src/util/worker-bindings.ts` 一处,`setup cloudflare` 写、Worker 读;Worker 不读部署摘要。Worker 依赖闸的冻结清单为此增 `src/util/worker-bindings.ts` 与 `worker/fetch-send.ts`,包说明符仍只有 `node:crypto`。
-4. **打包产物**。`tsconfig.worker.json` 从 `worker/index.ts` 编译(去注释),`pnpm run build:worker` 输出到包目录的 `dist-worker/`,`worker/` 与 `src/` 保持源码的相对布局;**不进 npm 包**(§21.1 的打包白名单不变)。`setup` 从入口 `worker/index.js` 按值导入收集闭包:模块名只许 `worker/` 与 `src/` 之下的小写路径(无空段、无 `.` / `..` 段);缺模块、越出产物根、包说明符不是 `node:crypto`、有动态导入或 `require`、不是 UTF-8、超上限(64 个模块、单模块 1 MiB、合计 3 MiB)→ `cloudflare.worker` 一步 `worker_bundle_invalid`;入口不存在(未构建,或安装形态没有产物)→ `worker_bundle_missing`。模块按名排序,一次运行只读一次,检查与上传用同一份字节,部署摘要因此稳定。兼容日期 `2025-09-01`,开关 `nodejs_compat`,改它们会改部署摘要并重新上传。管理接口端口的模块名文法相应放宽到带目录的路径(锚点 M-SETUP-CF-MODULE-NAME)。锚点 M-SETUP-CF-BUNDLE-CLOSURE、M-SETUP-CF-BUNDLE-NAME、M-SETUP-CF-BUNDLE-PACKAGES、M-SETUP-CF-BUNDLE-DYNAMIC、M-SETUP-CF-BUNDLE-INVALID。
+4. **打包产物**。`tsconfig.worker.json` 从 `worker/index.ts` 编译(去注释),`pnpm run build:worker` 输出到包目录的 `dist-worker/`,`worker/` 与 `src/` 保持源码的相对布局;**不进 npm 包**(§21.1 的打包白名单不变)。(「不进 npm 包」被 §21.13 取代)`setup` 从入口 `worker/index.js` 按值导入收集闭包:模块名只许 `worker/` 与 `src/` 之下的小写路径(无空段、无 `.` / `..` 段);缺模块、越出产物根、包说明符不是 `node:crypto`、有动态导入或 `require`、不是 UTF-8、超上限(64 个模块、单模块 1 MiB、合计 3 MiB)→ `cloudflare.worker` 一步 `worker_bundle_invalid`;入口不存在(未构建,或安装形态没有产物)→ `worker_bundle_missing`。模块按名排序,一次运行只读一次,检查与上传用同一份字节,部署摘要因此稳定。兼容日期 `2025-09-01`,开关 `nodejs_compat`,改它们会改部署摘要并重新上传。管理接口端口的模块名文法相应放宽到带目录的路径(锚点 M-SETUP-CF-MODULE-NAME)。锚点 M-SETUP-CF-BUNDLE-CLOSURE、M-SETUP-CF-BUNDLE-NAME、M-SETUP-CF-BUNDLE-PACKAGES、M-SETUP-CF-BUNDLE-DYNAMIC、M-SETUP-CF-BUNDLE-INVALID。
 5. **workers.dev 路由**。`setup cloudflare` 的步骤表在 §20.21 第 1 条的十二步之后增第十三步 `cloudflare.workers_dev`(判定资源 = 本 Worker 的 workers.dev 子域开关,经 `GET …/workers/scripts/<名>/subdomain`;开着 → `done`,关着或 Worker 不存在 → `missing`;`apply` = 同路径 `POST {"enabled":true,"previews_enabled":false}`,之后读回须为开)。排在 `cloudflare.worker_logs` 之后,日志开着是首轮冲突,路由不会被打开。自定义路由与自定义域名 `setup` 不管。真账号用例只读回开关。锚点 M-SETUP-CF-WORKERS-DEV。
 6. **用例**。离线:`test/worker/fetch-send.test.ts`(含 fast-check 属性:平台 `fetch` 被调用当且仅当请求合规)、`test/worker/worker.entry.test.ts`(WK01–WK13 经部署入口与发送端在 HTTP 层假对象存储上跑一遍;装配失败;属性:两个环境对象交替时限速各自累计)、`test/kw-setup/worker-bundle.test.ts`(真源码现编的闭包 = 冻结清单;各拒绝项;属性:结果是入口的可达集、每个模块至多读一次)、`test/object/real-worker-env.test.ts`。真账号:`test/object-real/worker.test.ts`(开关 `KW_OBJ_REAL_WORKER=1`,见 6b3-5 交付说明)。该用例的现场清理(开场与结束同一套):删 Worker、清空两个专用 Worker 桶(含 `setup` 写在桶根的键)、删探测桶,每项有次数上限,单项失败不挡后面;之后复核,有残留或任一项查不到即判失败并点名。锚点 M-OREAL-WK-CLEANUP-ALL、M-OREAL-WK-CLEANUP-UNKNOWN-FAILS。
 
@@ -3081,6 +3081,7 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 
 - 每个条目必须是常规文件(tar 类型 `0` 或 `\0`);符号链接、硬链接、目录以外的特殊条目、带 setuid / setgid 位的条目一律拒。
 - 明确不进包(上表已排除,此处列出便于审查):`test/`、`src/`、`worker/`、`ops/`、`scripts/`、`docs/CONTRACT.md`、`docs/DESIGN.md`、`docs/ROADMAP.md`、`docs/REVIEW-*.md`、`docs/KW*-PLAN.md`、`.sshd-work-*`、任何 `.env*`、任何 `kw.yaml`。
+- (冻结后订正:第 1 条的 `files` 与本条的白名单表各增两项,见 §21.13。)
 - `files` 里列了而仓库里不存在的文件(npm 会静默跳过)按「少一个」拒:7a 须同时新增 `packages/kw/README.md`、`packages/kw/LICENSE`(与仓库根同一份 MIT 文本)与 `docs/INSTALL.md`(7a 只写标题、§21.6 的「版本对应」一节与「其余待 7b」一句,7b 写正文)。
 - `bundleDependencies` 在 pnpm 工作区里依赖目录是符号链接,`npm pack` 能否打进实体文件未核(拿不准)。不行时 7a 在包目录的临时副本里用 `npm install --omit=dev --no-package-lock --ignore-scripts` 装出实体依赖再打包;无论用哪种做法,门禁只认 tgz 里的实体文件与版本。
 - 负例(各一例,全部判拒且不产出「通过」记录):往打包目录塞 `test/x.ts`;`dist/` 里多一个 `.map`;`examples/synthetic/` 缺 `.kw-fixture`;放一个指向包外的符号链接;放一个 `.env`;`node_modules/` 里多一个包;`bin/kw.mjs` 的 mode 为 `0644`。锚点 **M-DIST-PACK-WHITELIST**、**M-DIST-PACK-ENTRY-KIND**、**M-DIST-PACK-BUNDLED**。
@@ -3269,3 +3270,14 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 | 版本发布流程(遵守主包 RELEASE_FREEZE 边界,不改主包) | 7c(机制)+ 7i(首发证据,C4) | 第一次 |
 | 团队网关访问与限额分配方案 | 7e(成员自备端点,§21.7) | 第一次 |
 | 登记 skills-hub(上架前问负责人;已同意) | 7h | 第一次(首版发布之后) |
+
+### 21.13 订正:发布包带查询 Worker 部署包与 SETUP-cloudflare.md(只增;订正 §21.1 第 1、2 条与 §20.22 第 4 条的「不进 npm 包」;节号是占位,以合并序重排)
+
+起因:cloudflare 安装路径(第二次放行,§21.0 Q8)要求从 npm 安装的成员能直接运行 `kw setup cloudflare`。部署包不在发布包里时,`cloudflare.worker` 一步只能报 `worker_bundle_missing`。负责人 2026-12-26 定:部署包进发布包,白名单单独订正。
+
+1. **`files`**(取代 §21.1 第 1 条代码块里的 `files`,其余字段不变)恰为,按此顺序:`bin/kw.mjs`、`dist/`、`dist-worker/`、`examples/synthetic/`、`skill/`、`docs/INSTALL.md`、`docs/SETUP-gateway.md`、`docs/SETUP-ssh.md`、`docs/SETUP-cloudflare.md`、`README.md`、`LICENSE`。
+2. **白名单**(§21.1 第 2 条的表增两行,其余条目与规则不变):
+   - 用户文档增 `docs/SETUP-cloudflare.md`。
+   - 查询 Worker 部署包:`dist-worker/` 下的 `*.js`,集合恰为 `tsc` 按 `tsconfig.worker.json` 从 `worker/index.ts` 编译时写出的模块,即从入口沿全部相对导入(含 `import type`)可达的 `src/`、`worker/` 下的 `*.ts` 一一映射;不得有 `.map`、`.d.ts` 或别的文件。多于打包闭包(§20.22 第 4 条)的那些模块只被类型导入指向,`setup` 不上传它们。`worker/`、`src/` 的源码照旧不进包。
+3. **门禁的期望集合**由 git 跟踪的源码与 `tsconfig.worker.json` 推出,不读 `dist-worker/` 目录本身。Worker 配置的形状不是「`rootDir: .`、`outDir: dist-worker`、`files: [worker/index.ts]`、`include: []`」、配置读不到、导入指向跟踪清单之外或 `src/`、`worker/` 之外,一律拒。没跑 `build:worker` 打出的包以 `missing:` 判红。锚点 **M-DIST-PACK-WORKER**、**M-DIST-PACK-WORKER-CLOSURE**。
+4. **打包前构建**。§21.1 第 1 条禁止生命周期脚本,所以由打包的一方显式运行 `pnpm --filter @chovizzz/kw run build:worker`:发布工作流、`ci.yml` 的打包演练、干净机器走通(缺产物即失败)。锚点 **M-DIST-PACK-BUILD-WORKER**。

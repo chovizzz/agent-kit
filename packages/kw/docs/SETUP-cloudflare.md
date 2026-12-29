@@ -185,8 +185,8 @@ storage:
 | reason | 处理 |
 | --- | --- |
 | `worker_foreign` | 同名 Worker 属于别的项目、桶或类别,命令不覆盖它。换一个 `worker_name` |
-| `worker_bundle_missing` | 没有 Worker 的打包产物。npm 安装的 kw 不带它;在 kw 的源码检出里运行 `pnpm --filter @chovizzz/kw run build:worker` 后,用检出里的 kw 重跑 |
-| `worker_bundle_invalid` | 打包产物不完整或被改过。重新运行 `build:worker` 后重跑 |
+| `worker_bundle_missing` | 没有 Worker 的打包产物。npm 安装的 kw 自带它(安装目录下的 `dist-worker/`),缺了就重装同一版本;源码检出里运行 `pnpm --filter @chovizzz/kw run build:worker` 后重跑 |
+| `worker_bundle_invalid` | 打包产物不完整或被改过。npm 安装的重装同一版本,源码检出里重新运行 `build:worker`,然后重跑 |
 | `read_credential_missing`、`read_credential_shape` | 用两个旗标给出只读凭证所在的变量名;值是 32 位与 64 位小写十六进制 |
 | `io_auth` | 管理令牌缺 Workers Scripts 编辑权限 |
 

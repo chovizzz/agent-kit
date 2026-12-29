@@ -10,11 +10,13 @@
   "files": [
     "bin/kw.mjs",
     "dist/",
+    "dist-worker/",
     "examples/synthetic/",
     "skill/",
     "docs/INSTALL.md",
     "docs/SETUP-gateway.md",
     "docs/SETUP-ssh.md",
+    "docs/SETUP-cloudflare.md",
     "README.md",
     "LICENSE"
   ],

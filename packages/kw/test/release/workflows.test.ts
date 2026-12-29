@@ -410,6 +410,20 @@ describe('ci.yml 的 kw 打包演练 job(只新增,非必需检查)', () => {
   });
 });
 
+describe('两处打包之前都构建查询 Worker 部署包(§21.13)', () => {
+  // MUTATION-ANCHOR(测试侧): M-DIST-PACK-BUILD-WORKER
+  it.each([
+    ['kw-release', () => wf(KW_RELEASE).jobs['kw-publish'] as Job],
+    ['ci', () => wf('ci.yml').jobs['kw-pack-dry-run'] as Job],
+  ])('%s:build:worker 恰一次,且在 npm pack 之前', (_n, job) => {
+    const runs = job().steps.map((s) => s.run ?? '');
+    const at = runs.indexOf('pnpm --filter @chovizzz/kw run build:worker');
+    expect(at).toBeGreaterThan(-1);
+    expect(runs.filter((r) => r.includes('build:worker'))).toHaveLength(1);
+    expect(at).toBeLessThan(runs.findIndex((r) => r.includes('npm pack')));
+  });
+});
+
 describe('打包输入只有常规文件:两处安装逐个复制文件,打包前核内置 yaml 无多链接文件', () => {
   const rel = wf(KW_RELEASE).jobs['kw-publish'] as Job;
   const ci = wf('ci.yml').jobs['kw-pack-dry-run'] as Job;

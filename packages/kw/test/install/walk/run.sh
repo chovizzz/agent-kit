@@ -81,6 +81,7 @@ HB=$!
 
 "$DOCKER" info >/dev/null 2>&1 || fail "docker daemon unreachable"
 [ -f "$PKG/dist/cli/bin.js" ] || fail "kw not built (run the package build first)"
+[ -f "$PKG/dist-worker/worker/index.js" ] || fail "kw worker bundle not built (run the package build:worker first)"
 "$NODE" "$HERE/walk-steps.mjs" check >/dev/null || fail "INSTALL.md and walk plan out of sync"
 
 # ---- 打包与门禁:之后所有容器只装这一个 tgz ----

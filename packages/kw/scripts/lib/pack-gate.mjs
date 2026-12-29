@@ -2,6 +2,7 @@
 // 独立实现:不复用仓库根的发布脚本(§21.3 M-DIST-MAIN-UNTOUCHED),主包改脚本时不连带 kw。
 // 判定只对同一份字节做:先算摘要并与给定摘要比对,再解包、核白名单、核条目类型、核内置依赖、做文本扫描。
 import { createHash } from 'node:crypto';
+import { posix } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 
 export const KW_PACKAGE_NAME = '@chovizzz/kw';
@@ -15,7 +16,11 @@ export const FIXED_ENTRIES = Object.freeze([
   'docs/INSTALL.md',
   'docs/SETUP-gateway.md',
   'docs/SETUP-ssh.md',
+  'docs/SETUP-cloudflare.md',
 ]);
+/** 查询 Worker 部署包(§21.13):编译入口与产物目录,与 `tsconfig.worker.json` 同一口径。 */
+export const WORKER_ENTRY = 'worker/index.ts';
+export const WORKER_DIST = 'dist-worker';
 export const BUNDLED_PREFIX = 'node_modules/yaml/';
 /** 规则文件必须含的规则编号(缺一条 = 规则不完整 = 拒,不当作零命中)。 */
 export const REQUIRED_RULE_IDS = Object.freeze([
@@ -246,10 +251,55 @@ export function scanEntry(rs, path, text) {
 
 // ---------- 期望集合 ----------
 
+/** 源码里的导入写法:`import / export … from`(含 `import type`)、纯副作用导入、类型位置的 `import('…')`。 */
+const IMPORT_SPECS = Object.freeze([
+  /\b(?:import|export)\b[^'"`;]*?\bfrom\s*['"]([^'"]+)['"]/g,
+  /\bimport\s*['"]([^'"]+)['"]/g,
+  /\bimport\s*\(\s*['"]([^'"]+)['"]/g,
+]);
+
 /**
- * 由仓库里的文件清单(`git ls-files` 的结果,相对包目录)与 `tsconfig.build.json` 得出期望集合。
- * 构建配置的形状不是「src → dist、只收 src 下 .ts」→ 抛(映射关系不明时不猜)。
- * @param {{ tracked: readonly string[]; buildConfig: unknown }} input
+ * `tsc` 按 `tsconfig.worker.json` 从入口编译时写出产物的全部源文件:沿全部相对导入走一遍,类型导入指向的模块
+ * 也会写出产物。只认 git 跟踪的 `src/`、`worker/` 下的 `.ts`;别的相对说明符 → 抛(映射关系不明时不猜)。
+ * 这份推导与真实构建互相独立:漏读或多读一条导入,门禁就以 `missing:` / `extra:` 判红。
+ * @param {readonly string[]} tracked @param {(path: string) => string} readSource
+ */
+export function workerProgram(tracked, readSource) {
+  const have = new Set(tracked);
+  /** @type {Set<string>} */
+  const seen = new Set();
+  const queue = [WORKER_ENTRY];
+  while (queue.length > 0) {
+    const f = /** @type {string} */ (queue.pop());
+    if (seen.has(f)) continue;
+    if (!have.has(f) || !/^(?:src|worker)\/.*(?<!\.d)\.ts$/.test(f))
+      throw new PackGateError('expected:worker_closure');
+    seen.add(f);
+    const text = readSource(f)
+      .replace(/\/\*[\s\S]*?\*\//g, ' ')
+      .replace(/^\s*\/\/.*$/gm, '');
+    for (const re of IMPORT_SPECS)
+      for (const m of text.matchAll(re)) {
+        const spec = m[1];
+        if (!spec.startsWith('.')) continue;
+        if (!spec.endsWith('.js')) throw new PackGateError('expected:worker_closure');
+        // MUTATION-ANCHOR: M-DIST-PACK-WORKER-CLOSURE(不沿导入走 -> 期望集合只剩入口,真实产物判 extra)
+        queue.push(posix.join(posix.dirname(f), `${spec.slice(0, -'.js'.length)}.ts`));
+      }
+  }
+  return seen;
+}
+
+/**
+ * 由仓库里的文件清单(`git ls-files` 的结果,相对包目录)、`tsconfig.build.json`、`tsconfig.worker.json` 与
+ * Worker 源码得出期望集合。构建配置的形状不是「src → dist、只收 src 下 .ts」,或 Worker 配置不是
+ * 「入口 worker/index.ts → dist-worker」→ 抛(映射关系不明时不猜)。
+ * @param {{
+ *   tracked: readonly string[];
+ *   buildConfig: unknown;
+ *   workerConfig: unknown;
+ *   readSource: (path: string) => string;
+ * }} input
  */
 export function expectedSets(input) {
   const c = input.buildConfig;
@@ -261,6 +311,21 @@ export function expectedSets(input) {
     JSON.stringify(c.include) !== JSON.stringify(['src/**/*.ts'])
   )
     throw new PackGateError('expected:build_config');
+  const w = input.workerConfig;
+  const wo = isObj(w) && isObj(w.compilerOptions) ? w.compilerOptions : null;
+  if (
+    wo === null ||
+    wo.rootDir !== '.' ||
+    wo.outDir !== WORKER_DIST ||
+    JSON.stringify(w.files) !== JSON.stringify([WORKER_ENTRY]) ||
+    JSON.stringify(w.include) !== '[]'
+  )
+    throw new PackGateError('expected:worker_config');
+  const worker = new Set(
+    [...workerProgram(input.tracked, input.readSource)].map(
+      (f) => `${WORKER_DIST}/${f.slice(0, -'.ts'.length)}.js`,
+    ),
+  );
   const dist = new Set();
   const synthetic = new Set();
   const skill = new Set();
@@ -272,7 +337,7 @@ export function expectedSets(input) {
   }
   if (dist.size === 0 || synthetic.size === 0 || skill.size === 0)
     throw new PackGateError('expected:empty');
-  return { dist, synthetic, skill };
+  return { dist, worker, synthetic, skill };
 }
 
 // ---------- 判定 ----------
@@ -343,6 +408,7 @@ export function checkPack(input) {
     const allowed =
       fixed.has(rel) ||
       input.expected.dist.has(rel) ||
+      input.expected.worker.has(rel) ||
       input.expected.synthetic.has(rel) ||
       input.expected.skill.has(rel) ||
       (rel.startsWith(BUNDLED_PREFIX) &&
@@ -352,6 +418,8 @@ export function checkPack(input) {
   for (const want of [
     ...fixed,
     ...input.expected.dist,
+    // MUTATION-ANCHOR: M-DIST-PACK-WORKER(部署包不作必需项 -> 没跑 build:worker 打出的包仍通过)
+    ...input.expected.worker,
     ...input.expected.synthetic,
     ...input.expected.skill,
   ])
