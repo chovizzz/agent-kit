@@ -10,6 +10,7 @@ import { ParseReject } from '../parse/errors.js';
 import { createScanner, redactText, scanOrFail } from '../scan/scanner.js';
 import type { Scanner } from '../scan/scanner.js';
 import { canonicalJson, decodeStrict, sha256Hex, utf8 } from '../util/hash.js';
+import { sealedCurrencyOf } from './currency.js';
 import { buildManifest, openSealed, sealSnapshot } from './snapshot.js';
 import { redactStructuredFields, structureSignature } from './redact-structured.js';
 import type { StructuredRedactor } from './redact-structured.js';
@@ -319,6 +320,7 @@ async function freeze(
         format: s.format,
         scope_rule: s.scope,
         ...parseOf(s),
+        ...sealedCurrencyOf(s.currency),
       })),
     files: accepted.map((a) => a.entry),
     private_sha256: sha256Hex(privateBytes),

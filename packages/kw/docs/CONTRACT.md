@@ -103,6 +103,8 @@
 
 `csv.*` / `json.*` 出现在其他 `format` 的源上 → 拒绝。
 
+（指向：新增可选键 `currency`，见 §22 第 1 条。）
+
 ### 1.5 `egress`（含审批记录）
 
 | 键                  | 类型                                                         | 必填         | 缺省              | 校验                                                                                        |
@@ -342,6 +344,8 @@ openAuthorized(s, relComponents[0..n-1]):
 - `snapshot_id` 中的 8 位 = `manifest_sha256[0:8]`，故 `manifest_sha256` 必须先于 `snapshot_id` 计算：**计算时 `snapshot_id` 字段置为 `"g<generation>-"`+占位**，最终 id 回填并**不**参与 `manifest_sha256`（`manifest_sha256` 覆盖除 `snapshot_id` 与自身外的全部字段）。
 - **恰好核对**（`verifySnapshot(dir)`，在 Chunker 入口、Verifier 入口、Publisher 入口**各调一次**，Publisher 在存放端对 `releases/` 内的产物清单做同构核对）：目录内文件集合 == `files[].path` 集合（多一个、少一个都拒：`E_SNAPSHOT_EXTRA_FILE` / `E_SNAPSHOT_MISSING_FILE`）；每个文件 `sha256 == frozen_sha256`、`bytes` 相等；`manifest_sha256` 复算相等；目录内除 `MANIFEST.json`、`private/` 外不得有符号链接或非常规文件。任何不符 → `E_SNAPSHOT_MISMATCH`（退出码 6），**不降级、不自动修复**。
 - **核对与使用绑定到同一份字节**：「入口各调一次」只能发现两阶段之间的持久篡改，不能证明「核对后另一次打开」读到同一份字节。因此 `SealedSnapshot` 只暴露 `readVerified(path): Promise<Uint8Array>`——**读取时**计算摘要并与清单比对，返回的缓冲区即是供解析 / 切块 / 签发使用的唯一字节来源（消费者不得自行 `open` 冻结文件）；缓冲区在流水线内以不可变视图传递。`verifySnapshot` 保留为封存后与各入口的整体核对。
+
+（指向：`sources[]` 的可选字段 `currency` 与清单版本 4，见 §22 第 2、3 条。）
 
 - **信任边界**：清单对自身复算只证明内部自洽，**不防同权限进程把文件与清单一起重写**（写入 §3.6 不防范围）；跨阶段防护靠 (a) `snapshot_id` 内嵌 `manifest_sha256[0:8]` 与请求 id / 目录名 / 清单字段 / 代际逐项核对，(b) 发布时 journal 的 `done` 行绑定完整 `release_sha256`（§11.4），(c) `private/` 与任何额外目录或文件都落入 exact-set 规则（只允许 `private/source-hashes.json` 一个文件，空的额外目录也拒）。负例：`private/` 多文件、空额外目录、清单与内容一起替换（后者**只断言被 id 前缀 / 代际核对发现，不宣称防住同权限攻击者**）。
 
@@ -1080,6 +1084,8 @@ interface ReleaseHandle {
 
 **非 0 退出保证 `current` 未被改动，唯一例外是退出码 7 的 `E_COMMIT_UNKNOWN`（提交点已过、后续 I/O 失败，`current` 可能已指向新版；以 `kw status` 重查为准）**。
 
+（指向：`--rebuild` 的现行口径取自清单，漂移计数 `currency_drift`，见 §22 第 4 条。）
+
 ### 12.3 `kw status`
 
 只读：配置有效性（含 `source_not_allowed` 提示）、当前 `release_id` / 快照 id / 代际 / 修订 / 快照时间、事实四状态计数、缺口计数、用量（今日 / 上限 / 最近构建）、**孤儿版本数、tmp 残留、journal 未决项、陈旧锁**、防御范围声明（§3.6）与审批声明（「登记是审批记录，不是对供应商留存的技术证明」）。`status` **不改任何东西**（只读 `recover` 的预检，不执行恢复）。
@@ -1647,6 +1653,8 @@ verdict 封口后到达的旁路上报（`double_dispatch` 等）仍无处落账
 - 缓存键含 `contract_version`：升到 2 后旧（v1）抽取缓存条目自然失效（重新抽取一次，不是错误）。
 - 锚点：M-CONTRACT-READ-SET（读集合）、M-CONTRACT-WRITE-2（`buildManifest` 新写版本）、M-CONTRACT-CONFIG-ONLY-2（配置只接受 2）。见证：`test/contract/versions.test.ts`、`test/net/build-e2e.test.ts`（C7.3）。
 
+（指向：快照清单的读取集合与 `RELEASE.json` 分开，清单另可读 4，见 §22 第 2 条。）
+
 ### 16.17 整分支自查订正（S2.8；只增，收紧 16.2 / 16.6 / 16.14 的边界）
 
 - 端点端口 0 一律拒（`normalizeEndpoint` 返回 null）：Node 的 `http(s).request` 把 0 当缺省端口回落到 80 / 443，会使审批绑定与实际连接目标不一致。
@@ -1834,6 +1842,8 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
   - 判定质量批次与**单对试跑**(`kind: 'smoke'`,至多 1 对)各有**独立**预算确认与合成输入授权,不以任何已有 PASS 为前提(避免「先有质量 PASS 才能跑质量批次」的循环)。
 - G10 顺序:G1 → G2(含 G1b)→ G3 → G4 → G5 → G6 → G7 → G8(含 G8b 题集绑定,仅 eval)→ G9 → **凭据检查** → 才构造传输 / 适配器(沿用 §16.11 装配顺序:凭据缺失时两个工厂调用数均为 0;之后是逐笔发送前授权)。**任一失败时传输与适配器工厂均未被构造,回放桩侧零请求**。
 - G11 **发送端口只接受有出处的正文**:每次发送的应用层正文由「来源标签」组成,只允许 `{approved_corpus_chunk, frozen_question, controlled_template, approved_synthetic_pair, derived_from(<授权链内的制品摘要>)}`;**来源不明 → 默认拒**(该笔零请求)。标签**不是**调用方可自填的字符串:发送端口只接收由验证器产生的**窄能力**(不透明引用,类型层不可由调用方构造),并按用途核对「引用 ↔ 最终正文字节」的绑定(`approved_corpus_chunk` 绑定锁内文件与块偏移摘要;`frozen_question` 绑定冻结题集条目;`controlled_template` 绑定固定模板摘要,不得夹带调用方数据);无法绑定 → 该笔零请求。缓存条目、wiki 页、上一轮模型输出只有在其生成记录能追溯到同一 `OwnerGrant` + 同一 `VerifiedCorpus` 摘要时才算 `derived_from`。扫描零命中**不是**放行理由,只是必要条件。用途与可发内容分表:`extract` 只发语料块与受控模板;`verify` 发待核的候选(其 `quote` 与 `fields`)与受控模板——候选属 `derived_from`:`quote` 须是授权链内某语料块的子串、`fields` 须来自同一授权链的抽取生成记录,二者绑定其来源块摘要与最终正文字节;`answer` 只发冻结题的**问题文本**与由授权链检索出的内容;**标准答案与判分引用不进入任何发往端点的请求**(含判分调用:判分侧独立重解析在本地完成,§18.3 沿用;任何新增发往端点的判分调用须先增补契约,故 `eval_judge` 桶在本契约下恒为空)。`judge_quality` / `smoke` 的每次发送只允许 `approved_synthetic_pair` 或 `controlled_template`,发送端校验**实际正文字节与已批准合成对集(§16.6 `PAIRS.sha256` 绑定的冻结集)中该对的条目一致**;`controlled_template` 仅指固定提示模板,不得承载待发数据;这两类不持有 `OwnerGrant` / `VerifiedCorpus`,但走同一套发送前扫描与原子预留,不加跳闸开关。
+
+（指向：`acceptance_record` 新增可选键 `sources_currency_sha256`，见 §22 第 5 条。）
 
 ### 19.3 端点事实记录(审批记录的补充,非审批本身)
 
@@ -3277,3 +3287,26 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 | 版本发布流程(遵守主包 RELEASE_FREEZE 边界,不改主包) | 7c(机制)+ 7i(首发证据,C4) | 第一次 |
 | 团队网关访问与限额分配方案 | 7e(成员自备端点,§21.7) | 第一次 |
 | 登记 skills-hub(上架前问负责人;已同意) | 7h | 第一次(首版发布之后) |
+
+## 22. 来源级现行口径 `currency`(KW5-CUR;只增;节号是占位,以合并序重排)
+
+本节只含 C1:配置键、快照清单字段、验收记录绑定。签发与合并规则(C2 / C3)另行增补。§0–§21 原文不改,只在相关处加指向行。设计与裁定见 `KW5-CURRENT-PLAN.md`。
+
+1. **配置键**:`sources[].currency`,取值 `explicit`(须有明确生效语句,即本节之前的行为)或 `stated`(核对属实的陈述即现行),缺省 `explicit`。非字符串(含布尔值与 `null`)→ `E_CONFIG{reason:'not_a_string'}`;枚举外 → `E_CONFIG{reason:'bad_enum'}`;`stated` 只许 `format` 为 `markdown` 或 `text`,否则 `E_CONFIG{reason:'not_for_format'}`。旧工具读到本键按未知键拒绝。
+2. **清单版本**:值为 `stated` 的来源在 `MANIFEST.json` 的 `sources[]` 写 `currency: "stated"`,其余来源不出键(缺键即 `explicit`)。至少一个来源为 `stated` 的清单写 `kw_contract: 4`,其余清单仍写 3,字节与本节之前相同。清单读取集合为 1、2、3、4,与 `RELEASE.json` 的读取集合(1、2、3)分开。`CONTRACT_VERSION`、抽取缓存键、`RELEASE.json` 的键集与版本、`kw --version` 的输出都不变;`kw_contract_read` 指 `RELEASE.json` 的读取集合。
+3. **清单核对**(写出前自核与 `verifySnapshot` 用同一函数,不符即拒,不回退到任一取值):
+   - 所有可读版本都核键与版本的配对:版本 4 而没有任何来源带键 → `E_SNAPSHOT_MISMATCH{reason:'manifest_shape'}`;版本 1 到 3 而有来源带键 → `E_SNAPSHOT_MISMATCH{reason:'currency_shape'}`;
+   - 版本 4 另核:`currency` 只有 `stated` 一种合法写法(写出 `explicit` 也拒);与 `format` 的组合合法;`sources[].id` 不重复;每个 `files[].source_id` 都有对应来源且 `format` 一致。不符 → `currency_shape`。
+4. **判定只读清单**:唯一读取点 `currencyOf(manifest, source_id)`,不读当前配置。`--rebuild` 沿用封存值;当前配置与之不同只计数 `currency_drift`(进构建日志;大于 0 时也进命令输出),配置里已没有的来源不计。
+5. **验收记录绑定**:§19.2 的 `acceptance_record` 新增可选键 `sources_currency_sha256`,64 位小写十六进制。
+   - 取值 = 规范 JSON `{"kw_sources_currency":1,"sources":[…]}`(无末尾换行)的 sha256;`sources` 每项恰为 `currency`、`format`、`id` 三键,`explicit` 显式写出,按 `id` 升序。它不盖 `authority`、`scope`、`category` 与根路径。向量:`{"kw_sources_currency":1,"sources":[{"currency":"stated","format":"markdown","id":"docs"}]}` → `f79b49e7cce8a038f8c066f56fd1607299f1f9ed02c02b775e76f5425fb940c8`。
+   - 核的是**将要使用的封存口径**:普通构建取通过物里的来源(封存读取器只用它),`--rebuild` 取快照清单,与当前配置无关。
+   - 有来源为 `stated` 而记录缺键或不符 → 拒;记录带键而全部来源为 `explicit` 时也必须相符;全部为 `explicit` 且缺键 → 行为与本节之前相同。拒绝一律在登记之前,`E_REAL_CORPUS_GATE{reason:'sources_currency'}`,零登记零请求。流水线在冻结或打开快照之后、切块之前对实际使用的清单再核一次。
+   - 本键不进运行计划、预算确认与额度身份:只改口径不会得到新额度。旧工具读到带本键的记录按键集不符拒绝(`acceptance_shape`)。
+   - 真语料 `--rebuild` 仍按 §19.15 第 7 条在命令入口恒拒;重建一侧的核对先于该限制的解除写好。`kw eval` 与 `kw publish` 尚未核本键,由各自的接线块补。
+6. **回滚**(已发布的旧工具遇到版本 4 的快照):
+   - `--rebuild` 该快照 → `E_SNAPSHOT_MISMATCH{reason:'manifest_shape'}`,不会按旧规则重建;
+   - 已发布的版本照常可读(`RELEASE.json` 仍为 3);
+   - 当前版本来自版本 4 的快照时,旧工具(配置去掉 `currency` 之后)再做一次普通构建**会成功**,写出版本 3 的清单。它读不了上一版快照,所以改名按「删除加新增」处理。本机存放下这不是保守方向:改名后的块会被当作新证据,可能清掉同键其他来源的丢源墓碑,使本应停在 `lost_source` 的值重新现行。因此回滚后**不得**在同一存储根上用旧工具续建;要么留在新工具,要么换新的空存储根并写明未验丢源。远端存放在这种情形停用新证据解除(§20.1),不受影响。
+7. **未接线**:C2 / C3 合入之前,`stated` 在两处都拒 `not_wired`:配置校验 → `E_CONFIG{path:'sources[i].currency'}`,排在第 1 条各项校验之后;`--rebuild` 的快照含 `stated` 来源 → `E_CONFIG{path:'rebuild'}`,先于分配修订号与任何请求。两处调用同一函数,没有配置、环境变量或装配参数能绕过。
+8. **锚点**:M-CUR-DEFAULT-EXPLICIT、M-CUR-CONFIG-STRICT、M-CUR-MANIFEST-V4、M-CUR-PAIR-V4-NEEDS-KEY、M-CUR-PAIR-OLD-NO-KEY、M-CUR-V4-UNIQUE-ID、M-CUR-V4-VALUE、M-CUR-V4-FILE-SOURCE、M-CUR-VERIFY-CALLED、M-CUR-MANIFEST-ONLY、M-CUR-DRIFT、M-CUR-ACCEPT-PIN、M-CUR-PASS-CARRIES-PIN、M-CUR-ACCEPT-SEALED、M-CUR-ACCEPT-BEFORE-REGISTER、M-CUR-SEALED-RECHECK、M-CUR-NOT-WIRED。

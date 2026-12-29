@@ -35,6 +35,11 @@ export type AcceptanceRecord = {
    * 在登记之前核 `--registry-root`;`kw publish` 要求此键存在且相符。
    */
   registry_root_sha256?: string;
+  /**
+   * 可选(CONTRACT §22 第 5 条,只增):各来源现行口径的摘要(`currency-pin.ts` 的 `sourcesCurrencySha256`)。
+   * 有来源为 `stated` 时必须带且相符;带了就核,含全 `explicit` 的情形。
+   */
+  sources_currency_sha256?: string;
 };
 
 export type BudgetKind = 'build' | 'eval';
@@ -178,7 +183,7 @@ export function parseAcceptanceRecord(bytes: Uint8Array, pin: string): Parsed<Ac
       'reachability_evidence_sha256',
       'public_reachable',
     ],
-    ['registry_root_sha256'],
+    ['registry_root_sha256', 'sources_currency_sha256'],
     fail,
   );
   if (
@@ -187,7 +192,8 @@ export function parseAcceptanceRecord(bytes: Uint8Array, pin: string): Parsed<Ac
     !isHex(o['grant_sha256']) ||
     !isHex(o['reachability_evidence_sha256']) ||
     o['public_reachable'] !== true ||
-    ('registry_root_sha256' in o && !isHex(o['registry_root_sha256']))
+    ('registry_root_sha256' in o && !isHex(o['registry_root_sha256'])) ||
+    ('sources_currency_sha256' in o && !isHex(o['sources_currency_sha256']))
   )
     throw fail('acceptance_shape');
   return {
@@ -200,6 +206,9 @@ export function parseAcceptanceRecord(bytes: Uint8Array, pin: string): Parsed<Ac
       public_reachable: true,
       ...(isHex(o['registry_root_sha256'])
         ? { registry_root_sha256: o['registry_root_sha256'] }
+        : {}),
+      ...(isHex(o['sources_currency_sha256'])
+        ? { sources_currency_sha256: o['sources_currency_sha256'] }
         : {}),
     },
   };

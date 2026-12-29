@@ -110,6 +110,7 @@ export function worldOn(mem: MemFs, cfg: ValidatedConfig): World {
         exclude: [],
         format: 'markdown',
         authority: 50,
+        currency: 'explicit',
         scope: { kind: 'none' },
         max_file_bytes: 1_048_576,
         csv: { delimiter: ',', header: true },

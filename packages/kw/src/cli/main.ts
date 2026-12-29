@@ -54,6 +54,7 @@ import {
 } from './attempt-wire.js';
 import type { RealWire } from './attempt-wire.js';
 import { buildIdOfRun, runBuildAttempt } from './build-attempt.js';
+import { assertCurrencyApproved, sealedCurrencyGuardOf } from './currency-approval.js';
 import { buildFlagsOf, hasBuildRegistryFlags } from './build-flags.js';
 import type { BuildFlags } from './build-flags.js';
 import { EXTRACT_PROMPT_VERSION, extractPromptCfgOf } from '../model/extract.js';
@@ -193,7 +194,10 @@ export async function cmdBuild(
   }> => {
     let s;
     try {
-      s = await runBuild(deps, c.rebuild !== undefined ? { rebuildSnapshotId: c.rebuild } : {});
+      s = await runBuild(deps, {
+        ...(c.rebuild !== undefined ? { rebuildSnapshotId: c.rebuild } : {}),
+        ...(pass !== undefined ? { assertSealed: sealedCurrencyGuardOf(pass) } : {}),
+      });
     } catch (e) {
       // 失败路径也写报告(例如抽取阶段预算耗尽);写失败不得盖掉原错误
       // MUTATION-ANCHOR: M-DEV-REPORT(失败路径不写报告)
@@ -238,6 +242,9 @@ export async function cmdBuild(
     // 登记根钉住(§20.13 第 2 条):验收记录带登记根摘要时,登记之前核 --registry-root,不符即拒(零登记零请求)
     if (!registryRootPinned(p.registry_root_sha256, flags.registry_root, 'optional'))
       throw new KwError('E_REAL_CORPUS_GATE', { reason: 'registry_root' });
+    // 来源现行口径(§22 第 5 条):登记之前核将要使用的封存口径,不符即拒(零登记零请求)
+    // MUTATION-ANCHOR: M-CUR-ACCEPT-BEFORE-REGISTER(去掉 / 挪到登记之后 -> 零登记用例红)
+    await assertCurrencyApproved(host.fs, cfg, p, c.rebuild);
     // 登记写入经封存覆盖层的 fs:登记根若落在语料根之内(只读)则写不进去,fail-closed
     const registry = buildRegistryOf({
       fs: host.fs,
@@ -282,6 +289,8 @@ export async function cmdBuild(
       daily_max: s.usage.daily_max,
     },
     parse_params_drift: s.parse_params_drift,
+    // 只在有漂移时出键:没有漂移的构建输出与之前相同
+    ...(s.currency_drift > 0 ? { currency_drift: s.currency_drift } : {}),
     // 远端后端:发布后镜像再同步的结果(§20.4;stale 不改变发布结果)
     ...(s.mirror !== undefined ? { mirror: s.mirror } : {}),
     ...(dev === null
