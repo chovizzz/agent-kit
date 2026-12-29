@@ -38,7 +38,7 @@ Q1、Q2、Q4、Q5、Q6 的范围（窄版或宽版）与 KW5 的收口口径仍�
 | 键       | `sources[].currency`                                                                                                       |
 | 枚举     | `explicit`（须有明确生效语句，今天的行为）、`stated`（核对属实的陈述即现行）                                               |
 | 缺省     | `explicit`                                                                                                                 |
-| 校验     | 非字符串 → `E_CONFIG{not_a_string}`；枚举外 → `E_CONFIG{bad_enum}`；不接受布尔值，避免 `true` 的含义含糊                   |
+| 校验     | 非字符串或空字符串 → `E_CONFIG{not_a_string}`；枚举外 → `E_CONFIG{bad_enum}`；不接受布尔值，避免 `true` 的含义含糊         |
 | 格式限制 | `stated` 只许 `markdown` / `text`；用在 `json` / `csv` 上 → `E_CONFIG{not_for_format}`                                     |
 | 旧工具   | 旧版本读到新**配置**按未知键拒绝（`config/validate.ts` 的 `noUnknown`）；读到带 `stated` 的**快照**按清单版本拒绝，见 §A.2 |
 
@@ -59,7 +59,7 @@ Q1、Q2、Q4、Q5、Q6 的范围（窄版或宽版）与 KW5 的收口口径仍�
 - **`RELEASE.json` 不加键**：`parseReleaseJson` 只取已知键再复算摘要，加键会让已安装的旧读者判为被篡改。只升 `merger_version` 与 `renderer_version` 的值，两者按字符串读取。
 - **不进计划摘要**：`BuildPlan` 描述调用与花费，开关不影响两者。更重要的是，额度身份 = 计划摘要 + 授权摘要；若开关进计划，拨一下就得到一份新的空额度。
 
-- **【裁定】绑定到验收记录**：真语料验收记录加可选键 `sources_currency_sha256`，盖住每个来源的 `id`、`format` 与现行口径。登记之前核「将要使用的封存口径」：普通构建取通过物里的来源，`--rebuild` 取快照清单。有来源为 `stated` 而记录缺键或不符 → 拒，零登记零请求；记录带键时，全 `explicit` 也必须相符；全 `explicit` 且缺键 → 与今天相同。
+- **【裁定】绑定到验收记录**：真语料验收记录加可选键 `sources_currency_sha256`，盖住每个来源的 `id`、`format` 与现行口径。登记之前核「将要使用的封存口径」：普通构建取通过物里的来源，`--rebuild` 取快照清单。有来源为 `stated` 而记录缺键或不符 → 拒，零登记零请求；记录带键时，全 `explicit` 也必须相符；全 `explicit` 且缺键 → 与今天相同。这里只管现行口径，不解除契约 §19.15 第 7 条对真语料 `--rebuild` 的禁止；解除须另行解决历史快照字节的授权绑定。
 
 `authority` 仍不受已签物约束，与今天相同。清单可追溯、行上可见，构建输出报告 `current_stated` 行数。
 

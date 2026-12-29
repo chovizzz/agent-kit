@@ -3292,7 +3292,7 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 
 本节只含 C1:配置键、快照清单字段、验收记录绑定。签发与合并规则(C2 / C3)另行增补。§0–§21 原文不改,只在相关处加指向行。设计与裁定见 `KW5-CURRENT-PLAN.md`。
 
-1. **配置键**:`sources[].currency`,取值 `explicit`(须有明确生效语句,即本节之前的行为)或 `stated`(核对属实的陈述即现行),缺省 `explicit`。非字符串(含布尔值与 `null`)→ `E_CONFIG{reason:'not_a_string'}`;枚举外 → `E_CONFIG{reason:'bad_enum'}`;`stated` 只许 `format` 为 `markdown` 或 `text`,否则 `E_CONFIG{reason:'not_for_format'}`。旧工具读到本键按未知键拒绝。
+1. **配置键**:`sources[].currency`,取值 `explicit`(须有明确生效语句,即本节之前的行为)或 `stated`(核对属实的陈述即现行),缺省 `explicit`。非字符串(含布尔值与 `null`)与空字符串 → `E_CONFIG{reason:'not_a_string'}`;枚举外 → `E_CONFIG{reason:'bad_enum'}`;`stated` 只许 `format` 为 `markdown` 或 `text`,否则 `E_CONFIG{reason:'not_for_format'}`。旧工具读到本键按未知键拒绝。
 2. **清单版本**:值为 `stated` 的来源在 `MANIFEST.json` 的 `sources[]` 写 `currency: "stated"`,其余来源不出键(缺键即 `explicit`)。至少一个来源为 `stated` 的清单写 `kw_contract: 4`,其余清单仍写 3,字节与本节之前相同。清单读取集合为 1、2、3、4,与 `RELEASE.json` 的读取集合(1、2、3)分开。`CONTRACT_VERSION`、抽取缓存键、`RELEASE.json` 的键集与版本、`kw --version` 的输出都不变;`kw_contract_read` 指 `RELEASE.json` 的读取集合。
 3. **清单核对**(写出前自核与 `verifySnapshot` 用同一函数,不符即拒,不回退到任一取值):
    - 所有可读版本都核键与版本的配对:版本 4 而没有任何来源带键 → `E_SNAPSHOT_MISMATCH{reason:'manifest_shape'}`;版本 1 到 3 而有来源带键 → `E_SNAPSHOT_MISMATCH{reason:'currency_shape'}`;
