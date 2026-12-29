@@ -302,7 +302,7 @@ export const CHANGE_EN = [
 
 /** 否定词。中文单字按子串匹配;`NEGATION_ZH_HARMLESS` 里的固定词先剔除。 */
 export const NEGATION_ZH = ['不', '未', '没', '无', '非', '否', '勿', '莫', '禁止', '严禁', '拒绝'];
-export const NEGATION_ZH_HARMLESS = ['非常', '不仅', '不但', '不断', '无论', '不论'];
+export const NEGATION_ZH_HARMLESS = ['非常', '不仅', '不但', '无论', '不论'];
 export const NEGATION_EN = [
   'not',
   'no',
@@ -314,9 +314,27 @@ export const NEGATION_EN = [
   'without',
   'cannot',
   'dont',
+  'doesnt',
+  'isnt',
+  'arent',
+  'cant',
+  'wont',
+  'shouldnt',
+  'mustnt',
+  'forbid',
+  'forbids',
   'forbidden',
+  'prohibit',
+  'prohibits',
   'prohibited',
+  'disallow',
+  'disallows',
   'disallowed',
+  'ban',
+  'banned',
+  'deny',
+  'denies',
+  'denied',
   'unsupported',
   'invalid',
   'incorrect',
@@ -428,6 +446,11 @@ export const HEAD_STALE_ZH = [
   '不再适用',
   '被取代',
   '被替代',
+  '有效期至',
+  '有效期到',
+  '到期日',
+  '失效日期',
+  '失效时间',
 ];
 export const HEAD_STALE_EN = [
   'deprecated',
@@ -439,6 +462,16 @@ export const HEAD_STALE_EN = [
   'withdrawn',
   'rejected',
   'expired',
+  'expires',
+  'expiry',
+  'expiration',
+  'valid until',
+  'valid_until',
+  'valid-until',
+  'valid till',
+  'valid to',
+  'valid_to',
+  'end of life',
   'no longer maintained',
 ];
 
@@ -483,7 +516,11 @@ export function hitsLexicon(text: string, lex: Lexicon): boolean {
   return lex.zh?.test(folded.replace(/ /g, '')) === true || lex.en?.test(folded) === true;
 }
 
-const HARMLESS_RE = new RegExp(NEGATION_ZH_HARMLESS.map(esc).join('|'), 'gu');
+/** 「不断增长」不是否定;「不断开」「不断电」是。 */
+const HARMLESS_RE = new RegExp(
+  `${NEGATION_ZH_HARMLESS.map(esc).join('|')}|不断(?![开电网连链言])`,
+  'gu',
+);
 const NEG_ZH_RE = zhRe(NEGATION_ZH) as RegExp;
 const NEG_EN_SRC = `(?<![a-z0-9])(?:${NEGATION_EN.map(esc).join('|')}|[a-z]{1,8}n['\u2019]t)(?![a-z0-9])`;
 const NEG_EN_RE = new RegExp(NEG_EN_SRC, 'u');

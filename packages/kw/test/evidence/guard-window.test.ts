@@ -118,6 +118,14 @@ describe('文件开头', () => {
     expect(headOf('---\ndraft: false\nk: v\n---\n')).toBe('k: v');
     expect(headOf('---\ndraft: true\n---\n')).toBe('draft: true');
   });
+  it('代码块与 text 格式里的 # 不当标题:不提前收尾', () => {
+    const code = '```\n# 甲\n# 乙\n```\n状态:草案';
+    expect(headOf(code)).toBe(code);
+    expect(headOf(`${code}\n# T\nx\n## S\ny`)).toBe(`${code}\n# T\nx`);
+    expect(headOf('# 甲\n# 乙\n状态:草案', false)).toBe('# 甲\n# 乙\n状态:草案');
+    expect(statedCtx('# 甲\n# 乙\n状态:草案\n', { format: 'text' }).index?.head).toContain('草案');
+    expect(headOf('# 甲\n# 乙\n状态:草案')).toBe('# 甲');
+  });
 });
 
 describe('值的边界', () => {
@@ -149,6 +157,31 @@ describe('值的边界', () => {
     ['quota: 5\n\n25 jobs', '5', true],
     ['- 5 个', '5', true],
     ['$5', '5', false],
+    // MUTATION-ANCHOR: M-CUR-VALUE-INVISIBLE
+    ['1\u200b5', '5', false],
+    ['≤\u200b5', '5', false],
+    ['5\u200b%', '5', false],
+    ['5 \u200b万', '5', false],
+    ['≤ \u2060 5', '5', false],
+    ['\uff1c\uff1d5', '5', false],
+    ['\uff01\uff1d 5', '5', false],
+    ['\uff1d5', '5', true],
+    ['\uff0b5', '5', false],
+    ['温度 - 5 度', '5', false],
+    ['温度 + 5 度', '5', false],
+    ['$ 5', '5', false],
+    ['1 - 5 个', '5', false],
+    ['5 - 10 个', '5', false],
+    ['5 ~ 10 个', '5', false],
+    ['≤ **5**', '5', false],
+    ['**5** 万', '5', false],
+    ['上限 **5** 个', '5', true],
+    ['上限 `5` 个', '5', true],
+    ['甲:\n- 5 个', '5', true],
+    ['甲:\n* 5 个', '5', true],
+    ['上限 5\n- 10 个', '5', true],
+    ['由 24 到 32', '32', true],
+    ['Model - gpt-5', 'gpt-5', true],
     ['>=5', '5', false],
     ['≈5', '5', false],
     ['prod-eu', 'prod', false],
@@ -190,6 +223,9 @@ describe('布尔类', () => {
     'turned off',
     'switched on',
     'disabled by default',
+    'allow all',
+    'strictly forbidden',
+    'always active',
     '\u2705',
     '\u2714\ufe0f',
     '不限',

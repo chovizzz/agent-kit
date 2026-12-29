@@ -233,14 +233,14 @@ describe('PC4 往窗口里加草案 / 否定 / 存疑日期:只会减少提升',
     const text = `# ${heading}\n\n${put('prev', b.prev).join('')}\n\n${own[0] ?? ''}${lead}${quote}${own[4] ?? ''}${own[5] ?? ''}\n`;
     return { text, quote };
   }
-  async function promoted(b: Base, list: readonly Ins[]): Promise<boolean> {
+  async function promoted(b: Base, list: readonly Ins[], language: 'zh' | 'en' = 'zh') {
     const { text, quote } = render(b, list);
     const o: IssueOutcome = await issue(
       boundIn(text, quote, VALUE, { effective_claimed: b.claimed }),
       {
         judge: judgeOf(ALL_OK).judge,
         auth,
-        language: 'zh',
+        language,
         project: 'demo',
         stated: statedCtx(text),
       },
@@ -263,9 +263,10 @@ describe('PC4 往窗口里加草案 / 否定 / 存疑日期:只会减少提升',
         base,
         fc.array(ins, { maxLength: 1 }),
         fc.array(ins, { minLength: 1, maxLength: 3 }),
-        async (b, first, more) => {
-          const before = await promoted(b, first);
-          const after = await promoted(b, [...first, ...more]);
+        fc.constantFrom('zh', 'en'),
+        async (b, first, more, language) => {
+          const before = await promoted(b, first, language);
+          const after = await promoted(b, [...first, ...more], language);
           if (after) expect(before).toBe(true);
           // 草案与存疑日期:加在窗口任何一处都致拒
           if (more.some((i) => i.kind !== 'neg')) expect(after).toBe(false);

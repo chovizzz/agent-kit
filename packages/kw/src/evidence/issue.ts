@@ -14,7 +14,7 @@ import type {
 import { sha256Canonical } from '../util/hash.js';
 import type { BoundEvidence } from './bind.js';
 import { isHedgedText } from './hedge.js';
-import { guardStated, markStated } from './stated.js';
+import { blocksOf, guardStated, markStated } from './stated.js';
 import type { StatedContext } from './stated.js';
 
 export type IssueDeps = {
@@ -127,12 +127,17 @@ export async function issue(b: BoundEvidence, deps: IssueDeps): Promise<IssueOut
   const guard = deps.stated === undefined ? undefined : guardStated(b, deps.stated);
   if (guard?.negated === true) {
     // 先于判定器:判定器认出否定时会以 semantic_unsupported 返回,「原文否定了这个值」就丢了
-    const holds = holdsOf(b, deps.project, 'negated', ['other_value', 'same_value']);
+    // 被否定的值与旧值同样处理,再加上原文里已经看出来的其他阻断
+    const blocks = blocksOf(new Set([...guard.hits, 'stale_value' as const]));
+    const holds = holdsOf(b, deps.project, 'negated', blocks);
     return { kind: 'gap', code: 'value_negated', holds };
   }
   // MUTATION-ANCHOR: M-CUR-HOLD-UNVERIFIED(去掉 -> 没判成的竞争值不留痕,同键的另一个值可以上位)
   const unverified =
-    guard === undefined ? {} : { holds: holdsOf(b, deps.project, 'not_verified', ['other_value']) };
+    guard === undefined
+      ? {}
+      : // MUTATION-ANCHOR: M-CUR-HOLD-BLOCKS(只给 other_value -> 判定器越是认出旧值、未来值,同值阻断反而丢失)
+        { holds: holdsOf(b, deps.project, 'not_verified', blocksOf(guard.hits)) };
   // MUTATION-ANCHOR: M-JUDGE-SKIP
   const req = buildJudgeRequest(b);
   const res = await deps.judge.judge(req);

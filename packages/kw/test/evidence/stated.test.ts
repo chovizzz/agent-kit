@@ -86,6 +86,8 @@ describe('能提升的陈述', () => {
     ['「模拟」不是拟议', `# 检索\n\n模拟环境的${LINE}。\n`, LINE, '24'],
     ['表格行', '# 检索\n\n| 服务 | 上限 |\n| --- | --- |\n| 检索 | 24 |\n', '| 检索 | 24 |', '24'],
     ['改动之后的值', '# 检索\n\n并发上限由 24 改为 32。\n', '由 24 改为 32', '32'],
+    ['后面一段与前文无关', `# 检索\n\n${LINE}。\n\n归档的配置待确认。\n`, LINE, '24'],
+    ['「不断增长」不是否定', `# 检索\n\n请求不断增长,${LINE}。\n`, LINE, '24'],
     ['文件头写明不是草案', `---\ndraft: false\n---\n# 检索\n\n${LINE}。\n`, LINE, '24'],
   ])('%s', async (_n, text, quote, value) => {
     const { o } = await run(text, quote, value);
@@ -95,6 +97,7 @@ describe('能提升的陈述', () => {
       rej: undefined,
       hedged: false,
     });
+    expect(r).not.toHaveProperty('stated_reject');
     expect(r).not.toHaveProperty('stated_blocks');
     expect(o).not.toHaveProperty('holds');
     expect(o).not.toHaveProperty('diag');
@@ -360,6 +363,83 @@ const ROWS: Row[] = [
   ['缺年缺日', `# 检索\n\n自 3 月起${LINE}。\n`, LINE, '24', 'date', OTHER],
   ['缺日', `# 检索\n\n自 2026-03 起${LINE}。\n`, LINE, '24', 'date', OTHER],
   ['相对时间', `# 检索\n\n从下季度开始${LINE}。\n`, LINE, '24', 'date', OTHER],
+  // MUTATION-ANCHOR: M-CUR-HEAD-MAY
+  [
+    '生效行只写了 May 5',
+    `---\neffective_from: May 5\n---\n# 检索\n\n${LINE}。\n`,
+    LINE,
+    '24',
+    'date',
+    OTHER,
+  ],
+  [
+    '生效行的值在下一行',
+    `---\neffective_from:\n  2031-01-01\n---\n# 检索\n\n${LINE}。\n`,
+    LINE,
+    '24',
+    'future',
+    LATER,
+  ],
+  [
+    '开头写明上线日期',
+    `# 检索\n\n上线日期:2031-01-01\n\n说明甲。\n\n说明乙。\n\n${LINE}。\n`,
+    LINE,
+    '24',
+    'future',
+    LATER,
+  ],
+  [
+    '开头写明到期',
+    `---\nvalid_until: 2031-01-01\n---\n# 检索\n\n${LINE}。\n`,
+    LINE,
+    '24',
+    'stale_context',
+    OTHER,
+  ],
+  // MUTATION-ANCHOR: M-CUR-TRAILING-NOTE
+  ['段落后面的注', `# 检索\n\n${LINE}。\n\n注:以上为草案。\n`, LINE, '24', 'draft', OTHER],
+  [
+    '隔着其余各行的表后注',
+    '# 检索\n\n| 服务 | 上限 |\n| --- | --- |\n| 检索 | 24 |\n| 归档 | 8 |\n\nNote: deprecated.\n',
+    '| 检索 | 24 |',
+    '24',
+    'stale_context',
+    OTHER,
+  ],
+  [
+    '下级列表项里的注',
+    `# 检索\n\n- ${LINE}\n  - 备注:待确认\n- 其他\n`,
+    LINE,
+    '24',
+    'draft',
+    OTHER,
+  ],
+  [
+    '列表之后回指前文',
+    `# 检索\n\n- ${LINE}\n- 其他\n\n以上配置自 2031-01-01 起生效。\n`,
+    LINE,
+    '24',
+    'future',
+    LATER,
+  ],
+  // MUTATION-ANCHOR: M-CUR-GOVERNING-LABEL
+  [
+    '标签句前面的禁止',
+    `# 检索\n\n禁止使用下列参数。详情如下:\n\n- ${LINE}\n`,
+    LINE,
+    '24',
+    'negation_unclear',
+    OTHER,
+  ],
+  [
+    '标签句前面的英文否定',
+    `# 检索\n\nDo not use the following. Details:\n\n${LINE}。\n`,
+    LINE,
+    '24',
+    'negation_unclear',
+    OTHER,
+  ],
+  ['「不断开」是否定', `# 检索\n\n${LINE},不断开连接。\n`, LINE, '24', 'negation_unclear', OTHER],
   ['不存在的日期', `# 检索\n\n自 2026-02-30 起${LINE}。\n`, LINE, '24', 'date', OTHER],
   ['次序不明', `# 检索\n\n自 03/04/2026 起${LINE}。\n`, LINE, '24', 'date', OTHER],
 ];
@@ -368,6 +448,7 @@ describe('不提升:原因与阻断效果', () => {
   it.each(ROWS)('%s', async (_n, text, quote, value, reason, blocks) => {
     // 候选同时自报已生效且判定支持:两条现行入口必须一起关
     const { p, o } = await run(text, quote, value, { over: { effective_claimed: true } });
+    expect(o.kind).toBe('issued');
     const r = issuedRecord(o);
     expect({ reject: r.stated_reject, blocks: r.stated_blocks }).toEqual({
       reject: reason,
@@ -396,7 +477,7 @@ describe('不提升:原因与阻断效果', () => {
 
   it('自带作用域:逐字在原文里、判定也支持,仍不提升;来源作用域那个键上留提示', async () => {
     const { o } = await run(`# 检索\n\n灰度环境的${LINE}。\n`, LINE, '24', {
-      over: { scope: '灰度环境' },
+      over: { scope: '灰度环境', effective_date: '2020-01-01' },
     });
     // MUTATION-ANCHOR: M-CUR-SCOPE-LITERAL
     expect(issuedRecord(o)).toMatchObject({
@@ -434,12 +515,14 @@ describe('不提升:原因与阻断效果', () => {
     });
   });
   it('自带作用域不受支持:记录落在来源作用域,提示留在自带的那个键上', async () => {
-    const { o } = await run(`# 检索\n\n${LINE}。\n`, LINE, '24', {
-      over: { scope: 'gray' },
-      verdicts: { scope: 'unsupported' },
-    });
-    expect(issuedRecord(o)).toMatchObject({ stated_reject: 'scope', claim: { scope: NONE } });
-    expect(o.kind === 'issued' ? o.holds?.map((h) => h.fact_id) : []).toEqual([factOf('gray')]);
+    for (const scope of ['partial', 'unsupported'] as const) {
+      const { o } = await run(`# 检索\n\n${LINE}。\n`, LINE, '24', {
+        over: { scope: 'gray' },
+        verdicts: { scope },
+      });
+      expect(issuedRecord(o)).toMatchObject({ stated_reject: 'scope', claim: { scope: NONE } });
+      expect(o.kind === 'issued' ? o.holds?.map((h) => h.fact_id) : []).toEqual([factOf('gray')]);
+    }
   });
   it('候选日期:不受支持 -> date;受支持但晚于快照日 -> future', async () => {
     const text = `# 检索\n\n${LINE}。\n`;
@@ -467,11 +550,12 @@ describe('不提升:原因与阻断效果', () => {
     const text = `# 检索\n\n${LINE}。\n`;
     const verdicts = { effective: 'unsupported' } as const;
     // MUTATION-ANCHOR: M-CUR-EFFECTIVE-CLAIM
-    expect(
-      issuedRecord(
-        (await run(text, LINE, '24', { over: { effective_claimed: true }, verdicts })).o,
-      ),
-    ).toMatchObject({ stated_reject: 'claim', stated_blocks: OTHER });
+    for (const v of [verdicts, { effective: 'partial' } as const])
+      expect(
+        issuedRecord(
+          (await run(text, LINE, '24', { over: { effective_claimed: true }, verdicts: v })).o,
+        ),
+      ).toMatchObject({ stated_reject: 'claim', stated_blocks: OTHER });
     expect(issuedRecord((await run(text, LINE, '24', { verdicts })).o).stated_current).toBe(true);
   });
   it('同时命中未来日期与旧值:主原因只有一个,阻断效果全部带出', async () => {
@@ -637,6 +721,7 @@ describe('被否定的值:不请求判定、不签发,只留提示', () => {
   });
   it('布尔类的否定不发否定提示,走判定后按 boolean 拒', async () => {
     const { o, calls } = await run('# 缓存\n\n缓存并未启用。\n', '缓存并未启用', '启用');
+    expect(o.kind).toBe('issued');
     expect(issuedRecord(o)).toMatchObject({ stated_reject: 'boolean', stated_blocks: OTHER });
     expect(calls).toHaveLength(1);
   });
@@ -691,11 +776,37 @@ describe('没判成的候选:每个返回分支都留提示(表驱动)', () => {
   });
 });
 
+describe('提示带上原文里已经看出来的全部阻断', () => {
+  const holdsIn = (o: VerifyOutcome): unknown =>
+    'holds' in o ? o.holds?.map((h) => [h.reason, h.blocks]) : [];
+  const ALL: readonly StatedBlock[] = ['other_value', 'same_value', 'future'];
+  // MUTATION-ANCHOR: M-CUR-HOLD-BLOCKS
+  it.each<[string, string, readonly StatedBlock[]]>([
+    ['旧值', `# 检索\n\n此前${LINE}。\n`, SAME],
+    ['未来值', `# 检索\n\n自 2031-01-01 起${LINE}。\n`, LATER],
+    ['两者都有', `# 检索\n\n自 2031-01-01 起,此前${LINE}。\n`, ALL],
+    ['都没有', `# 检索\n\n${LINE}。\n`, OTHER],
+  ])('没判成:%s', async (_n, text, blocks) => {
+    const fail = new FakeSupportJudge({ rules: [{ match: () => true, fail: 'retryable' }] });
+    for (const o of [{ verdicts: { statement: 'unsupported' as const } }, { judge: fail }])
+      expect(holdsIn((await run(text, LINE, '24', o)).o)).toEqual([['not_verified', blocks]]);
+  });
+  it('被否定且在未来:三种阻断都带', async () => {
+    const { o } = await run(
+      '# 检索\n\n自 2031-01-01 起,并发上限不是 24 个。\n',
+      '并发上限不是 24 个',
+      '24',
+    );
+    expect(holdsIn(o)).toEqual([['negated', ALL]]);
+  });
+});
+
 describe('接线:只看封存清单', () => {
   it('explicit 来源:没有新键、没有提示、没有计数子键,沿用词表 v1', async () => {
     const { o } = await run('# 检索\n\n并发上限不是 24 个。\n', '上限不是 24 个', '24', {
       currency: 'explicit',
     });
+    expect(o.kind).toBe('issued');
     const r = issuedRecord(o);
     // MUTATION-ANCHOR: M-CUR-EXPLICIT-BYTES
     for (const k of NEW_KEYS) expect(r).not.toHaveProperty(k);

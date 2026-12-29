@@ -50,16 +50,21 @@ const BLOCK_ORDER: readonly StatedBlock[] = ['other_value', 'same_value', 'futur
 export type StatedMark =
   { stated_current: true } | { stated_reject: StatedReject; stated_blocks: readonly StatedBlock[] };
 
-export function markOf(hits: ReadonlySet<StatedReject>): StatedMark {
-  const reason = STATED_REJECTS.find((r) => hits.has(r));
-  if (reason === undefined) return { stated_current: true };
+/** 命中的全部原因 -> 阻断效果。签发记录与没判成的提示共用。 */
+export function blocksOf(hits: ReadonlySet<StatedReject>): readonly StatedBlock[] {
   const on: Readonly<Record<StatedBlock, boolean>> = {
     other_value: true,
     same_value: hits.has('stale_value'),
     future: hits.has('future'),
   };
   // MUTATION-ANCHOR: M-CUR-BLOCKS-ALL(只按主原因给阻断 -> 同时命中未来与旧值时丢掉同值阻断)
-  return { stated_reject: reason, stated_blocks: BLOCK_ORDER.filter((b) => on[b]) };
+  return BLOCK_ORDER.filter((b) => on[b]);
+}
+
+export function markOf(hits: ReadonlySet<StatedReject>): StatedMark {
+  const reason = STATED_REJECTS.find((r) => hits.has(r));
+  if (reason === undefined) return { stated_current: true };
+  return { stated_reject: reason, stated_blocks: blocksOf(hits) };
 }
 
 const MONTHS = [
@@ -121,7 +126,7 @@ function isRealDate(iso: string): boolean {
 const monthNo = (name: string): string =>
   two(String(MONTHS.findIndex((m) => new RegExp(`^(?:${m})$`, 'u').test(name)) + 1));
 
-/** 一段原文里的日期疑点。`dated`:这段话明说在写时间(文件开头的生效行),单独的年份也算。 `future`:有写全且晚于快照日的日期;`doubtful`:有不完整或无法判定的日期。 */
+/** 一段原文里的日期疑点。`dated`:这段话明说在写时间(文件开头的生效行),单独的年份与 may 也算日期。 `future`:有写全且晚于快照日的日期;`doubtful`:有不完整或无法判定的日期。 */
 export function dateSignals(
   text: string,
   snapshotDate: string,
@@ -145,7 +150,8 @@ export function dateSignals(
     );
   // MUTATION-ANCHOR: M-CUR-DATE-DOUBT(去掉 -> 「3 月起」「下季度」一类不完整日期被忽略)
   if (DOUBTS.some((re) => re.test(rest))) doubtful = true;
-  if (dated && /(?<!\d)(?:19|2\d)\d{2}(?!\d)/u.test(rest)) doubtful = true;
+  // MUTATION-ANCHOR: M-CUR-HEAD-MAY(去掉 may -> `effective_from: May 5` 既不算日期也不算草案)
+  if (dated && /(?<!\d)(?:19|2\d)\d{2}(?!\d)|(?<![a-z])may(?![a-z])/u.test(rest)) doubtful = true;
   return { future, doubtful };
 }
 

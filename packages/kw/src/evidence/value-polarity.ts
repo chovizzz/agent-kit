@@ -17,7 +17,8 @@ import {
 const BOOL_EN =
   /^(?:true|false|yes|no|y|n|t|f|on|off|enabled?|disabled?|active|inactive|allow(?:ed)?|den(?:y|ied)|forbidden|required?|optional|mandatory|(?:un)?supported|(?:un)?available|present|absent|none|null|nil|na)$/;
 /** 「turned off」「switched on」「set to off」一类多词开关写法(已去掉空格)。 */
-const BOOL_SWITCH = /^(?:turned|switched|set|to|currently|now|is|always|default){1,3}(?:on|off)$/;
+const BOOL_SWITCH =
+  /^(?:turned|switched|set|to|currently|now|is|always|default){1,3}(?:on|off|active|inactive)$/;
 const BOOL_ZH_BASE =
   '是|否|有|无|真|假|对|错|开|关|开启|开通|关闭|打开|启用|停用|禁用|允许|禁止|支持|需要|需|必须|必填|必选|可选|选填|可以|可用|可|能|会|要|存在|具备|生效|有效|激活|适用|通过|成立';
 const BOOL_ZH = new RegExp(
@@ -41,8 +42,13 @@ const BOOL_TOKENS = new Set([
   'optional',
   'enabled',
   'disabled',
+  'allow',
   'allowed',
   'disallowed',
+  'deny',
+  'denied',
+  'forbidden',
+  'prohibited',
   'supported',
   'unsupported',
   '是',
@@ -101,31 +107,66 @@ const cpAt = (t: string, i: number): string => {
 /** 值的一侧是不是边界。`near` 紧邻字符,`far` 再外一个字符。 */
 function edgeOk(edge: string, near: string, far: string, side: 'before' | 'after'): boolean {
   if (near === '') return true;
-  if (/\p{M}/u.test(near)) return false;
+  // MUTATION-ANCHOR: M-CUR-VALUE-INVISIBLE(放过不可见字符 -> 被零宽字符隔开的 `1` 与 `5` 里算出现了 `5`)
+  if (/[\p{M}\p{Cf}]/u.test(near)) return false;
   if (isWord(edge) && isWord(near)) return false;
   if (isZhNumeral(edge) && isZhNumeral(near)) return false;
   // 全角的点、斜线、逗号折成半角再看
   const mark = near.normalize('NFKC');
   if (isWord(edge) && /[-._/@\u2010-\u2015\u2212\u2044]/u.test(mark) && isWord(far)) return false;
   if (!isDigit(edge)) return true;
-  if (/[\p{Sc}~\uff5e+\u00b1]/u.test(near)) return false;
+  if (/[\p{Sc}~+\u00b1]/u.test(mark)) return false;
   if (/[,:'\u2019\u00b7\u066b\u066c\u301c]/u.test(mark) && isDigit(far)) return false;
   return side === 'after'
     ? !/[十百千万亿%\uff05\u2030\u00b0\u2103]/u.test(near)
-    : !/[-.<>\uff1c\uff1e=\u2212\u2010-\u2015\u2264\u2265\u2248\u2260]/u.test(near) ||
-        (near === '=' && !/[<>!~=]/u.test(far));
+    : !/^[-.<>=\u2212\u2010-\u2015\u2264\u2265\u2248\u2260]$/u.test(mark) ||
+        (mark === '=' && !/[<>!~=]/u.test(far.normalize('NFKC')));
 }
 
-/** 越过空白(不越过空行:下一段的数字与这个值无关)。`dir=1` 返回其后第一个非空白位置,`-1` 返回其前的边界。 */
+/** 越过空白、不可见字符与强调符(不越过空行:下一段的数字与这个值无关)。`dir=1` 返回其后第一个可见位置,`-1` 返回其前的边界。 */
 function skipSpace(text: string, from: number, dir: 1 | -1): number {
   let i = from;
   let breaks = 0;
   for (;;) {
     const c = text[dir === 1 ? i : i - 1];
-    if (c === undefined || !/\s/u.test(c)) return i;
+    if (c === undefined || !/[\s\p{Cf}*`]/u.test(c)) return i;
+    // 后面跟着空白的星号是列表符或乘号,不是强调符
+    if (dir === -1 && c === '*' && /\s/u.test(text[i] ?? '')) return i;
     if (c === '\n' && ++breaks > 1) return from;
     i += dir;
   }
+}
+
+/** 数值前后要看的长度:符号、单位与区间写法都很短。 */
+const NEAR_UNITS = 24;
+const plain = (t: string): string => t.normalize('NFKC').replace(/[\p{Cf}*`]/gu, '');
+const DASH = '[-~\u2010-\u2015\u2212]';
+const RANGE_AFTER = new RegExp(`^${DASH}\\s*\\d`, 'u');
+const RANGE_BEFORE = new RegExp(`\\d\\s*${DASH}$`, 'u');
+
+/** 数值后面(隔着空白也算)是单位、千位分隔的下一段,或区间的另一端。 */
+function extendsAfter(text: string, end: number): boolean {
+  const next = skipSpace(text, end, 1);
+  const tail = plain(text.slice(next, next + NEAR_UNITS));
+  if (next > end && isDigit(tail[0] ?? '')) return true;
+  if (/^[十百千万亿%\u2030\u00b0]/u.test(tail)) return true;
+  // 换到下一行的横线是列表符
+  return !text.slice(end, next).includes('\n') && RANGE_AFTER.test(tail);
+}
+
+/** 数值前面(隔着空白也算)是千位分隔的上一段、比较符、货币符号;值以数字开头时还有区间的另一端与正负号。 */
+function extendsBefore(text: string, at: number, numeric: boolean): boolean {
+  const prior = skipSpace(text, at, -1);
+  const lead = plain(text.slice(Math.max(0, prior - NEAR_UNITS), prior));
+  if (prior < at && isDigit(lead[lead.length - 1] ?? '')) return true;
+  if (/(?:[<>~\u2264\u2265\u2248\u2260\u00b1\p{Sc}]|[<>!~=]=)$/u.test(lead)) return true;
+  if (!numeric) return false; // 「Model - gpt-5」里的横线只是分隔
+  if (RANGE_BEFORE.test(lead)) return true;
+  if (!/[-+\u2212]$/u.test(lead)) return false;
+  // 行首的横线、加号是列表符;别处的分不清是负号还是分隔,按不是逐字出现
+  let i = prior - 1;
+  while (i > 0 && /[ \t>]/.test(text[i - 1] as string)) i--;
+  return i > 0 && text[i - 1] !== '\n';
 }
 
 /** 引文里值的全部逐字出现位置(码位相等,两侧是边界)。`5` 不算出现在 `15`、`5.5`、`5%`、`5 万`、`≤5` 里。 */
@@ -142,22 +183,12 @@ export function boundedOccurrences(text: string, within: Span, value: string): n
     const end = at + value.length;
     const pre = cpBefore(text, at);
     const post = cpAt(text, end);
-    // 隔着任意长的空白也算:「5 万」「5 %」「≤ 5」
-    const next = skipSpace(text, end, 1);
-    const prior = skipSpace(text, at, -1);
-    const spaced =
-      // 空格作千位分隔(「1 500」):不把其中一段当成完整的数
-      (next > end && isDigit(text[next] ?? '')) ||
-      (prior < at && isDigit(text[prior - 1] ?? '')) ||
-      /[十百千万亿%\uff05\u2030\u00b0\u2103]/u.test(text[next] ?? '') ||
-      /(?:[<>~\uff1c\uff1e\uff5e\u2264\u2265\u2248\u2260\u00b1]|[<>!~=]=)$/u.test(
-        text.slice(Math.max(0, prior - 2), prior),
-      );
     // MUTATION-ANCHOR: M-CUR-VALUE-LITERAL(去掉边界判断 -> `5` 命中 `15`)
     if (
       edgeOk(first, pre, cpBefore(text, at - pre.length), 'before') &&
       edgeOk(last, post, cpAt(text, end + post.length), 'after') &&
-      !(isDigit(last) && spaced)
+      !(isDigit(last) && extendsAfter(text, end)) &&
+      !((isDigit(first) || isDigit(last)) && extendsBefore(text, at, isDigit(first)))
     )
       out.push(at);
   }

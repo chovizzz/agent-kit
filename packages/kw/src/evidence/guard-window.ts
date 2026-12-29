@@ -1,6 +1,7 @@
 import { mdBlocks } from '../chunk/markdown.js';
 import { decodeWithTable } from '../parse/bytes.js';
 import type { EvidenceLocator, Format, Span } from '../ports/types.js';
+import { foldText } from './hedge.js';
 
 /**
  * 护栏窗口(CONTRACT §24):`stated` 来源判断「能否提升」时要看的原文范围。
@@ -23,6 +24,8 @@ type Unit = Span & {
   parent?: number;
   /** 往前最近的段落的下标。 */
   lead?: number;
+  /** 后一个单元的下标;表格行与列表项越过同类的后续行、项。 */
+  after?: number;
 };
 type Section = Span & { headings: readonly string[]; units: readonly Unit[] };
 
@@ -45,7 +48,7 @@ export type GuardWindow = {
   own: ReadonlyArray<Span & { lineBound: boolean }>;
   /** 引文触及的句子:每个触及的单元一段。 */
   sentences: readonly Span[];
-  /** 前一单元、引导段、统领项、表头、标题路径的原文。 */
+  /** 前一单元、引导段、统领项、表头、标题路径,以及回指前文的后一段的原文。 */
   context: readonly string[];
   /** 直接统领引文的结构文字:标题、表头、上级项、引导段(或以冒号收尾的前一段)的末句。 */
   governing: readonly string[];
@@ -154,7 +157,7 @@ function unitsOf(text: string, from: number, to: number, headed: boolean): Unit[
   return units;
 }
 
-/** 一趟补上每个单元的上级项与引导段,取窗口时不必再逐个往回扫。 */
+/** 来回各一趟,补上每个单元的上级项、引导段与后一个单元,取窗口时不必再逐个扫。 */
 function link(units: Unit[]): void {
   const items: number[] = []; // 缩进严格递增的列表项
   let lead: number | undefined;
@@ -167,10 +170,30 @@ function link(units: Unit[]): void {
     if (u.kind === 'item') items.splice(k + 1, Infinity, i);
     if (u.kind === 'paragraph') lead = i;
   });
+  for (let i = units.length - 2; i >= 0; i--) {
+    const u = units[i] as Unit;
+    const next = units[i + 1] as Unit;
+    const sibling = (u.kind === 'item' || u.kind === 'row') && next.kind === u.kind;
+    const after = sibling ? next.after : i + 1;
+    if (after !== undefined) u.after = after;
+  }
+}
+
+/** 只看这么长的开头:注记的标签与「以上」一类回指都写在最前面。 */
+const NOTE_UNITS = 200;
+const NOTE_LABEL =
+  /^[\s\-_>([【:]*(?:注|备注|附注|说明|补充|更正|勘误|(?:notes?|n\.?b\.?|caveats?|disclaimer|update|correction)(?![a-z]))/u;
+const BACK_REF =
+  /以上|上述|上表|上文|上面|前述|如上|(?<![a-z])(?:above|aforementioned|preceding|foregoing)(?![a-z])/u;
+
+/** 后面这一段是在说明前文:以注记标签开头,或开头处回指前文。 */
+function refersBack(s: string): boolean {
+  const t = foldText(s.slice(0, NOTE_UNITS));
+  return NOTE_LABEL.test(t) || BACK_REF.test(t);
 }
 
 /** 文件头元数据全文 + 其后的前几个非空行,到第二个标题为止。`draft: false` 一行不算标记。 */
-export function headOf(text: string): string {
+export function headOf(text: string, markdown = true): string {
   const body = text.replace(/^\uFEFF/, '');
   const lines = body.split(/\r?\n/);
   let out: string[] = [];
@@ -186,21 +209,31 @@ export function headOf(text: string): string {
     }
   }
   let headings = 0;
+  let fence: string | null = null;
   for (let n = 0; i < lines.length && n < HEAD_LINES; i++) {
     const l = lines[i] as string;
     if (l.trim().length === 0) continue;
-    if (HEADING_LINE.test(l) && ++headings > 1) break;
+    // text 格式与代码块里的 # 是普通文字,不能据此提前收尾
+    const ticks = markdown ? FENCE_OPEN.exec(l)?.[1] : undefined;
+    if (fence === null && ticks !== undefined) fence = ticks;
+    else if (fence !== null && ticks?.startsWith(fence) === true) fence = null;
+    else if (markdown && fence === null && HEADING_LINE.test(l) && ++headings > 1) break;
     out.push(l);
     n++;
   }
   return out.filter((l) => !/^\s*draft\s*[:=]\s*["']?(?:false|no)["']?\s*$/i.test(l)).join('\n');
 }
 
-/** 文件开头里写明生效时间的行(「生效」「effective_from」等键或标签)。 */
+const EFFECTIVE_LINE =
+  /effective|(?:valid|active)[ _-]?(?:from|since)|(?:start|launch|release)[ _-]?date|go[ _-]?live|生效|施行|实施|启用|上线|(?:执行|开始|起始|发布)(?:日期|时间)/i;
+
+/** 文件开头里写明生效时间的行(「生效」「effective_from」等键或标签);值写在下一行的连同下一行。 */
 export function headEffectiveLines(head: string): string[] {
-  return head
-    .split('\n')
-    .filter((l) => /effective|valid[ _-]?(?:from|since)|生效|施行|实施|启用/i.test(l));
+  const lines = head.split('\n');
+  return lines.flatMap((l, i) => {
+    if (!EFFECTIVE_LINE.test(l)) return [];
+    return [/[:\uff1a=][\s>|-]*$/.test(l) ? `${l} ${lines[i + 1] ?? ''}` : l];
+  });
 }
 
 /** 建索引;字节不是合法 UTF-8 → null(调用方按取不到窗口处理)。 */
@@ -233,7 +266,7 @@ export function indexGuardFile(
       headings: s.headings,
       units: unitsOf(text, s.start, s.end, s.headings.length > 0),
     })),
-    head: headOf(text),
+    head: headOf(text, format === 'markdown'),
   };
 }
 
@@ -284,6 +317,26 @@ function lastSentence(s: string): string {
   let start = end;
   while (start > 0 && !isSentenceEnd(s, start - 1, false)) start--;
   return s.slice(start, end);
+}
+
+/** 末句里的文字数不超过它,就只是个标签(「详情如下:」「Details:」),再往前带一句。 */
+const LABEL_LETTERS = 24;
+/** 最多往前带这么多句;还凑不够就整段都算,避免逐句回扫很长的碎句。 */
+const LABEL_SENTENCES = 6;
+/** 统领后文的末句。末句只是标签时连同前面的句子,否则「禁止使用下列参数。详情如下:」只剩后半。 */
+function governingTail(s: string): string {
+  const last = lastSentence(s);
+  let at = s.lastIndexOf(last);
+  const end = at + last.length;
+  for (let n = 0; n < LABEL_SENTENCES; n++) {
+    // MUTATION-ANCHOR: M-CUR-GOVERNING-LABEL(只取末句 -> 标签句前面的「禁止」「Do not use」丢掉)
+    if ((s.slice(at, end).match(/[\p{L}\p{N}]/gu) ?? []).length > LABEL_LETTERS) break;
+    const before = lastSentence(s.slice(0, at));
+    if (before.length === 0) break;
+    at = s.lastIndexOf(before, at - before.length);
+    if (n === LABEL_SENTENCES - 1) at = 0;
+  }
+  return s.slice(at, end);
 }
 
 const sliceOf = (text: string, s: Span): string => text.slice(s.start, s.end);
@@ -356,7 +409,7 @@ export function guardWindowOf(
     if (prev !== undefined) context.add(prev);
     if (u.kind === 'paragraph' && prev?.kind === 'paragraph') {
       // 「以下写法不可用:」「禁止」一类单独成段的短语没有句末标点,统领后面的段落
-      if (!endsSentence(sliceOf(text, prev))) governing.add(lastSentence(sliceOf(text, prev)));
+      if (!endsSentence(sliceOf(text, prev))) governing.add(governingTail(sliceOf(text, prev)));
     }
     if (u.header !== undefined) {
       const h = sec.units[u.header] as Unit;
@@ -372,7 +425,14 @@ export function guardWindowOf(
     if (u.lead !== undefined && u.kind !== 'paragraph') {
       const lead = sec.units[u.lead] as Unit;
       context.add(lead);
-      governing.add(lastSentence(sliceOf(text, lead)));
+      governing.add(governingTail(sliceOf(text, lead)));
+    }
+    // MUTATION-ANCHOR: M-CUR-TRAILING-NOTE(去掉 -> 表格、段落后面的「注:以上为草案」漏掉)
+    for (const n of [i + 1, u.after]) {
+      const later = n === undefined ? undefined : sec.units[n];
+      const child = n === i + 1 && later?.kind === 'item' && later.parent === i;
+      if (later !== undefined && (child || later.kind === 'paragraph'))
+        if (refersBack(sliceOf(text, later))) context.add(later);
     }
   }
   for (const u of own) context.delete(u);
