@@ -208,10 +208,10 @@ describe('读回:版本 4 的加核(清单摘要均自洽)', () => {
     expect(await reread(w, snap, 4, mut)).toEqual(bad('currency_shape'));
   });
   it.each([
-    ['来源 id 重复', { id: 's0', format: 'markdown' }],
+    ['来源 id 重复', { id: 's0' }],
     ['来源 id 不是字符串', { id: 7 }],
   ])('%s(没有文件挂在被改的来源下,只剩这一处违规)-> currency_shape', async (_name, patch) => {
-    const w = worldOf(two);
+    const w = worldOf([MD_STATED, MD]);
     const snap = await w.freeze(3);
     const dropFiles = (m: Record<string, unknown>): void => {
       m['files'] = filesIn(m).filter((f) => f['source_id'] !== 's1');
