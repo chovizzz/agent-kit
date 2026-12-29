@@ -16,12 +16,12 @@ export type ErrorRoots = {
 };
 
 /**
- * 绝对路径(含 `~/`)的起点。前一个字符是 ASCII 单词字符或 `~ -` 时视为相对路径或配置键的内部分隔;
+ * 绝对路径(含 `~/`)的起点。前一个字符是 ASCII 字母 / 数字 / `_` 时视为相对路径的内部分隔;
  * 其余一律按起点算(含中文等非 ASCII 字符之后:宁可多遮,不猜)。
  * `.` 不在放行之列:配置校验把未知键名接在 `.` 后面(`<位置>.<键>`),键名可以是一条绝对路径。
  */
 // MUTATION-ANCHOR: M-ERRLINE-DOT
-const PATH_START = /(?<![A-Za-z0-9_~-])~?\/(?=[\s\S])/;
+const PATH_START = /(?<![A-Za-z0-9_])~?\/(?=[\s\S])/;
 const MAX_DEPTH = 8;
 
 const trimEnd = (p: string): string => p.replace(/(?<=.)\/+$/, '');
@@ -81,7 +81,10 @@ function redact(v: unknown, roots: ErrorRoots, depth: number): unknown {
   if (typeof v !== 'object' || depth >= MAX_DEPTH) return '<omitted>';
   if (Array.isArray(v)) return v.map((x) => redact(x, roots, depth + 1));
   // MUTATION-ANCHOR: M-ERRLINE-KEYS
-  const entries = Object.entries(v).map(([k, x]) => ({ k, name: scrub(k, roots), x }));
+  // 值为 undefined 的键照 canonicalJson 的口径丢掉,不冒出多余字段
+  const entries = Object.entries(v)
+    .filter(([, x]) => x !== undefined)
+    .map(([k, x]) => ({ k, name: scrub(k, roots), x }));
   // 改过名的键可能撞到一起:没改名的先占位,后来者加序号,一个字段都不丢
   const taken = new Set(entries.filter((e) => e.name === e.k).map((e) => e.k));
   return Object.fromEntries(
@@ -119,8 +122,12 @@ export type CrashHost = {
 /** 漏网异常不交给 Node 缺省打印(message / stack 带安装目录与数据目录的绝对路径):只出固定一行。 */
 export function installCrashGuard(p: CrashHost): void {
   const die = (): void => {
-    p.stderr.write(errorLine({ code: 'E_INTERNAL', detail: {} }));
-    p.exit(1);
+    try {
+      p.stderr.write(errorLine({ code: 'E_INTERNAL', detail: {} }));
+    } finally {
+      // 写不出去也要退出,不能把异常交回 Node 缺省打印
+      p.exit(1);
+    }
   };
   // MUTATION-ANCHOR: M-ERRLINE-CRASH
   p.on('uncaughtException', die);

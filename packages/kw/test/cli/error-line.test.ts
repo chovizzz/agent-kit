@@ -101,6 +101,8 @@ describe('errorLine:归类', () => {
     ['dir=/elsewhere/x', 'dir=<path>'],
     ['sources[0]./elsewhere/x', 'sources[0].<path>'],
     ['./elsewhere/x', '.<path>'],
+    ['a-/elsewhere/x', 'a-<path>'],
+    ['a~/elsewhere/x', 'a~<path>'],
     ['打开/elsewhere/x', '打开<path>'],
     ['/srv/kw/data/a and /elsewhere/x', '<data_dir>/a and <path>'],
     ['/srv/kw/data//elsewhere', '<data_dir>/<path>'],
