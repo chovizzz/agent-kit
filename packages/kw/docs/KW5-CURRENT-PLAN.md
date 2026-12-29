@@ -82,11 +82,13 @@
 
 一条不合格的记录仍会与合格记录同处一组，所以要分开规定它的三种作用：
 
-| 作用         | 规则                                                                                                                                                                       |
-| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 参与竞争     | F 桶记录都参与，包括带 `stated_reject` 的。不合格的不同值仍会造成冲突或压住别的值                                                                                          |
-| 作现行的证据 | 带 `stated_reject` 的记录不进现行行的证据，也不用来选展示值。`current_stated` 行的证据只含合格记录。被排除的记录仍计入贡献块，丢源检查不受影响                             |
-| 阻断本组     | 组内有 `stated_reject = future` 的记录 → 该组按 R5 归未来生效；有 `stated_reject = stale_value` 的记录 → 按 R8 归 `shadowed_by_unverified`。两者只在 `¬explicit(g)` 时生效 |
+| 作用         | 规则                                                                                                                                                                                          |
+| ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 参与竞争     | F 桶记录都参与，包括带 `stated_reject` 的。不合格的不同值仍会造成冲突或压住别的值                                                                                                             |
+| 作现行的证据 | 带 `stated_reject` 的记录不进现行行的证据，也不用来选展示值。`current_stated` 行的证据只含合格记录。被排除的记录仍计入贡献块，丢源检查不受影响                                                |
+| 阻断本组     | `stated_reject = stale_value` 且权威 ≥ `A(g)`：该组按 R8 归 `shadowed_by_unverified`，对 `explicit(g)` 的组也生效。`stated_reject = future`：该组按 R5 归未来生效，只在 `¬explicit(g)` 时生效 |
+
+`future` 不阻断 `explicit(g)` 是有意的：另有来源明确写了该值已生效，未来继续为同一个值与它不矛盾，R5 今天也是这样处理。
 
 没有第三行，「配额为 5」与另一处「配额此前为 5」会合成一条现行，后者还会作为证据展示。
 
@@ -96,20 +98,21 @@
 
 ### A.4 与既有规则的交互【提案】
 
-| 规则                        | 打开后的行为                                                                                            |
-| --------------------------- | ------------------------------------------------------------------------------------------------------- |
-| R1 取代                     | 规则不变。`stated_current` 记录**没有取代效力**：E1 仍要求 `has_effective_statement`                    |
-| R2 权威分级                 | 不变。低权威的陈述仍为 `outranked`；高权威但不合格的提及仍会压住低权威值                                |
-| R3、R4 冲突                 | 不变，且先于新规则。同权威、同键、不同值仍是冲突，不因其中一方合格而胜出                                |
-| R5 `future_effective`       | 先于新规则。组内有未来生效的记录即为未确认；合格陈述带未来日期时也归此类                                |
-| R6 `no_effective_statement` | 仅当 `¬sta(g)` 时命中；`sta(g)` 成立则继续往下判                                                        |
-| R7 `lost_source`            | 对合格陈述同样适用，丢源即不现行                                                                        |
-| R8 `shadowed_by_unverified` | 同样适用；另增「同值否定」提示（§B.3），只会降级，对 `explicit(g)` 的组也生效                           |
-| R9                          | `explicit(g)` → `current`；仅 `sta(g)` → `current_stated`                                               |
-| 丢源解除条件 (b)「新证据」  | 仍只认 `has_effective_statement`。陈述不能替丢失的来源作证；解除靠原块恢复或 `lost_ack`                 |
-| P0 去重                     | 移到丢源检查之前，只算一次。同 `record_id` 的多份资格不同，且任一份来自 `stated` 来源时，取最弱（见下） |
+| 规则                         | 打开后的行为                                                                                            |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------- |
+| R1 取代                      | 规则不变。`stated_current` 记录**没有取代效力**：E1 仍要求 `has_effective_statement`                    |
+| R2 权威分级                  | 不变。低权威的陈述仍为 `outranked`；高权威但不合格的提及仍会压住低权威值                                |
+| R3、R4 冲突                  | 不变，且先于新规则。同权威、同键、不同值仍是冲突，不因其中一方合格而胜出                                |
+| R5 `future_effective`        | 先于新规则。组内有未来生效的记录即为未确认；合格陈述带未来日期时也归此类                                |
+| R6 `no_effective_statement`  | 仅当 `¬sta(g)` 时命中；`sta(g)` 成立则继续往下判                                                        |
+| R7 `lost_source`             | 对合格陈述同样适用，丢源即不现行                                                                        |
+| R8 `shadowed_by_unverified`  | 同样适用；另增「同值否定」提示（§B.3），只会降级，对 `explicit(g)` 的组也生效                           |
+| R9                           | `explicit(g)` → `current`；仅 `sta(g)` → `current_stated`                                               |
+| 丢源解除条件 (b)「新证据」   | 仍只认 `has_effective_statement`。陈述不能替丢失的来源作证                                              |
+| 丢源解除条件 (a)「原块恢复」 | 原块重新产出该键，但记录带 `stated_reject` 时，不算恢复，墓碑保留。该块仍算「在产出」，不因此新立墓碑   |
+| P0 去重                      | 移到丢源检查之前，只算一次。同 `record_id` 的多份资格不同，且任一份来自 `stated` 来源时，取最弱（见下） |
 
-P0 必须单独规定。`record_id` 不含 `hedged`、生效标志和日期，所以同一 id 可以有内容不同的多份；现有「取规范 JSON 最小者」会按键序选，可能选中较宽松的一份。取最弱的规则：`hedged` 取或，`stated_current` 与 `has_effective_statement` 取与，日期不一致则两个标志都视为假。`stated_reject` 按 `future`、`stale_value`、其他的顺序取第一个；没有可取的则记 `dup_mismatch`。
+P0 必须单独规定。`record_id` 不含 `hedged`、生效标志和日期，所以同一 id 可以有内容不同的多份；现有「取规范 JSON 最小者」会按键序选，可能选中较宽松的一份。取最弱的规则：`hedged` 取或，`stated_current` 与 `has_effective_statement` 取与，日期不一致则两个标志都视为假。`stated_reject` 按固定顺序取第一个：`future`、`stale_value`、`draft`、`polarity`、`value_not_literal`、`scope`、`date`、`claim`、`window`；都没有则记 `dup_mismatch`。单条记录同时有几项不合格时也用这个顺序。
 
 位置也要改。今天的流水线先把原始记录交给 `computeLostSources`，之后 Merger 才去重；宽松的那份会先清掉墓碑。改为验签后由一个纯函数 `resolveEligibility(records)` 算出派生资格，丢源检查与合并都用它的结果。它不改写已签记录。严格来源的记录原样通过：丢源检查看到的仍是未去重的记录，与今天一致。
 
@@ -166,22 +169,22 @@ P0 必须单独规定。`record_id` 不含 `hedged`、生效标志和日期，�
 **第二层：确定性护栏（新增）。** 纯函数 `polarityGuard(窗口, 引文, 值)`：
 
 1. 把引文所在行按句读、括号、表格竖线切成分句。小数点和版本号里的点不切。
-2. 找出引文内值的全部出现位置，要求两侧是词边界，避免 `5` 命中 `15`。
+2. 布尔类值跳到第 5 步。其他值：找出引文内值的全部出现位置，要求两侧是词边界，避免 `5` 命中 `15`。
 3. 对每处出现，看它所在的**完整分句**（从冻结字节取，可超出引文）：
    - 值之前有否定词（`不`、`未`、`没有`、`非`、`无`、`勿`、`禁止`、`not`、`no longer`、`never` 等）→ `negated`；
    - 值之后紧邻否定（中间只允许空白、引号和「已 / 也 / 仍」一类虚词）→ `negated`；
    - 分句里有旧值标记（`此前`、`曾`、`原为`、`旧值`、`已废弃`、`previously`、`deprecated` 等）→ `stale_value`。记录仍签发并参与竞争，同时阻断同值组（§A.3）。
 4. 值之后不紧邻的否定词不算。例如「3 有未完成项」描述的是码值含义，不是否定 3。
-5. 布尔类值（`true/false`、`是/否`、`yes/no`、`允许/不允许`）改核极性，范围是引文触及的**完整分句**，不是模型截出的引文。否定值要求有否定线索；肯定值要求有肯定线索且没有否定线索。两类线索都没有，或同时出现，都算 `polarity` 不符。
+5. 布尔类值（`true/false`、`是/否`、`yes/no`、`允许/不允许`）改核极性，范围是引文触及的**完整分句**，不是模型截出的引文。否定值要求只有否定线索，肯定值要求只有肯定线索。线索明确但与候选值相反 → `negated`，即原文反驳了这个值；两类线索都没有，或同时出现 → `polarity`。含否定词的词先整体识别，「不允许」只算否定线索。
 6. 其他值没有字面出现 → `value_not_literal`。
 
-**否定证据走独立通道，不签发。** `negated` 在请求判定器之前就返回缺口 `value_negated`，同时产生 `NegationHint{fact_id, authority, effective_date?, value_norm}`。原因有三：
+**否定证据走独立通道，不签发。** `negated` 在请求判定器之前就返回缺口 `value_negated`，同时产生 `NegationHint{fact_id, authority, value_norm}`。提示不带日期：此时日期还没有核实，若带上，模型编出的旧日期会让提示失效。走独立通道的原因有三：
 
 - 判定器正确识别否定时会先以 `semantic_unsupported` 返回，放在它之后就拿不到这条提示；
 - 签发后放 H 桶，它的引文会作为同值行的支持证据附上去；
 - 复用 `RejectedHint` 会误伤：现有谓词是「值不同即压住」，「X 不是 5」会压住「X = 6」。
 
-Merger 单独接收 `negations`，谓词只有一条：与该组**同值**、权威不低、日期不更旧 → 该组降为 `shadowed_by_unverified`。候选自带作用域时，此刻还不知道它是否被支持，因此对自带作用域和来源作用域各发一条。提示本身只会降级。
+Merger 单独接收 `negations`，谓词只有一条：与该组**同值**、权威不低 → 该组降为 `shadowed_by_unverified`。候选自带作用域时，此刻还不知道它是否被支持，因此对自带作用域和来源作用域各发一条。提示本身只会降级。
 
 其余原因按 §A.3 关闭两条入口，记录留在 F 桶继续参与冲突判断。
 
@@ -191,6 +194,7 @@ Merger 单独接收 `negations`，谓词只有一条：与该组**同值**、权
 - 「≤ 5」「超过 5」一类比较，被抽成「= 5」时同样只靠判定器。
 - 不含具体日期的未来表述，如「下个版本起」，只靠词表里的将来时措辞。
 - 双重否定会被误挡，该值少一条现行。
+- 否定提示不看日期，所以一条过时的「X 不是 5」会一直压住同权威的「X 是 5」，直到来源改掉它。方向安全。
 - 草案或否定被误判时，该记录退出冲突比较，另一个不同的值可能因此成为现行。今天的 H 桶已有这个性质。实现块须报告误挡数，并对「误挡后竞争值现行」单列计数。
 
 ### B.4 开关关闭的来源【提案】
@@ -358,38 +362,41 @@ Merger 单独接收 `negations`，谓词只有一条：与该组**同值**、权
 
 ### F.1 不变量、负例与锚点
 
-| #   | 不变量                                   | 负例（必须红或必须不现行）                                                                                            | 变异锚点                 |
-| --- | ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------- | ------------------------ |
-| I1  | 缺省严格；缺键的旧清单按严格处理         | 不写键的配置与旧清单，合格陈述仍为 `no_effective_statement`                                                           | M-CUR-DEFAULT-EXPLICIT   |
-| I2  | 配置与清单都只认合法取值与组合           | `true`、`"STATED"`、`stated` 配 `csv`；同样三种写进清单；`source_id` 重复；CSV 文件挂到 Markdown 来源（清单摘要正确） | M-CUR-CONFIG-STRICT      |
-| I3  | 判定只读清单，不读当前配置               | 封存为严格后改配置再 `--rebuild` → 仍严格，且计数 `currency_drift`                                                    | M-CUR-MANIFEST-ONLY      |
-| I4  | 四项判定仍是前提                         | 任一项为 `partial` → 不签发                                                                                           | M-CUR-VERDICTS-REQUIRED  |
-| I5  | 窗口内有草案词即不现行，窗口由代码取     | 引文干净、前一句或标题写「草案」；模型把引文截短到草案词之后                                                          | M-CUR-DRAFT-WINDOW       |
-| I6  | 被否定的值不现行，也不作支持证据         | 「X 不是 5」；引文只截「是 5」；判定器全判 `supported` 时仍挡                                                         | M-CUR-NEGATION           |
-| I7  | 旧值不现行                               | 「X 此前为 5」                                                                                                        | M-CUR-STALE              |
-| I8  | 值须字面在引文里，布尔核完整分句的极性   | 引文写「无」、值写 `0`；引文截掉否定词、值写 `true`；无线索；`5` 只见于 `15`                                          | M-CUR-VALUE-LITERAL      |
-| I9  | 自拟作用域不现行                         | 作用域文字不在窗口                                                                                                    | M-CUR-SCOPE-LITERAL      |
-| I10 | 日期不被支持，或窗口里有未来日期时不现行 | 日期判定 `partial`；原文写未来日期而候选不报日期                                                                      | M-CUR-DATE-CLAIM         |
-| I11 | 结论不随 `statement` 措辞变              | 同一引文、同一判定、不同陈述 → 结论相同                                                                               | M-CUR-NO-STATEMENT       |
-| I12 | `stated_current` 不参与排名              | 高权威不合格 + 低权威合格的同值组，不得借用高权威，也不得让他值现行                                                   | M-CUR-NO-RANK            |
-| I13 | 没有取代效力                             | 合格陈述带取代边 → 两值冲突，不出 `superseded`                                                                        | M-CUR-NO-SUPERSEDE       |
-| I14 | 不能解除墓碑                             | 丢源后只有新的合格陈述 → 仍为 `lost_source`                                                                           | M-CUR-NO-TOMB-CLEAR      |
-| I15 | 同值否定只压住同值                       | A 文「X 不是 5」：「X 是 5」降级，「X 是 6」不受影响，证据列表里没有 A 文                                             | M-CUR-NEGATES-SHADOW     |
-| I16 | 去重取最弱                               | 同 `record_id`，`hedged`、两个标志或日期任一不同，换序后都不现行                                                      | M-CUR-DEDUP-WEAKEST      |
-| I17 | 依据可见                                 | 按陈述现行的行 `reason` 必为 `current_stated`；旧读者可打开新发布物                                                   | M-CUR-REASON-VISIBLE     |
-| I18 | 严格来源逐字节不变                       | 现有签发记录与合并结果的固定样本不变                                                                                  | M-CUR-EXPLICIT-BYTES     |
-| I19 | 开关不进计划                             | 只拨开关，计划摘要与额度身份不变                                                                                      | M-CUR-PLAN-INDEPENDENT   |
-| I20 | 诊断不泄露内容                           | 金丝雀文本不出现在缺口计数与日志里                                                                                    | M-CUR-DIAG-NO-TEXT       |
-| I21 | 护栏不合格时两条入口都关                 | `effective_claimed: true` 且获支持，同时 S3–S7 各失败一次；不现行、无取代边、不清墓碑                                 | M-CUR-BOTH-GATES         |
-| I22 | 未接完时两处都拒                         | C1、C2 阶段：配置写 `stated` 拒；`--rebuild` 带 `stated` 的清单也拒                                                   | M-CUR-NOT-WIRED          |
-| I23 | 去重先于丢源检查                         | 墓碑 + 新块同 id 双份（仅一份带生效标志）+ 独立合格陈述，走完整流水线 → 仍为 `lost_source`                            | M-CUR-ELIGIBILITY-ONCE   |
-| I24 | 不合格记录不作现行证据                   | 「为 5」与「此前为 5」同组 → 不现行；「为 5」与同值草案同组 → 现行，但证据与展示值里没有草案那条                      | M-CUR-EVIDENCE-QUALIFIED |
-| I25 | 同组未来记录阻断                         | 「为 5」与漏报日期的「自未来某日起为 5」同组 → `future_effective`                                                     | M-CUR-FUTURE-BLOCK       |
-| I26 | 旧工具拒绝重建带 `stated` 的快照         | 用已发布的 `0.1.0-rc.0` 重建 → 拒绝；版本 3 却带 `stated`、版本 4 却不带 → 都拒绝                                     | M-CUR-MANIFEST-V4        |
+| #   | 不变量                                   | 负例（必须红或必须不现行）                                                                                                   | 变异锚点                 |
+| --- | ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- | ------------------------ |
+| I1  | 缺省严格；缺键的旧清单按严格处理         | 不写键的配置与旧清单，合格陈述仍为 `no_effective_statement`                                                                  | M-CUR-DEFAULT-EXPLICIT   |
+| I2  | 配置与清单都只认合法取值与组合           | `true`、`"STATED"`、`stated` 配 `csv`；同样三种写进清单；`source_id` 重复；CSV 文件挂到 Markdown 来源（清单摘要正确）        | M-CUR-CONFIG-STRICT      |
+| I3  | 判定只读清单，不读当前配置               | 封存为严格后改配置再 `--rebuild` → 仍严格，且计数 `currency_drift`                                                           | M-CUR-MANIFEST-ONLY      |
+| I4  | 四项判定仍是前提                         | 任一项为 `partial` → 不签发                                                                                                  | M-CUR-VERDICTS-REQUIRED  |
+| I5  | 窗口内有草案词即不现行，窗口由代码取     | 引文干净、前一句或标题写「草案」；模型把引文截短到草案词之后                                                                 | M-CUR-DRAFT-WINDOW       |
+| I6  | 被否定的值不现行，也不作支持证据         | 「X 不是 5」；引文只截「是 5」；判定器全判 `supported` 时仍挡                                                                | M-CUR-NEGATION           |
+| I7  | 旧值不现行                               | 「X 此前为 5」                                                                                                               | M-CUR-STALE              |
+| I8  | 值须字面在引文里，布尔核完整分句的极性   | 引文写「无」、值写 `0`；引文截掉否定词、值写 `true`；无线索；`5` 只见于 `15`                                                 | M-CUR-VALUE-LITERAL      |
+| I9  | 自拟作用域不现行                         | 作用域文字不在窗口                                                                                                           | M-CUR-SCOPE-LITERAL      |
+| I10 | 日期不被支持，或窗口里有未来日期时不现行 | 日期判定 `partial`；原文写未来日期而候选不报日期                                                                             | M-CUR-DATE-CLAIM         |
+| I11 | 结论不随 `statement` 措辞变              | 同一引文、同一判定、不同陈述 → 结论相同                                                                                      | M-CUR-NO-STATEMENT       |
+| I12 | `stated_current` 不参与排名              | 高权威不合格 + 低权威合格的同值组，不得借用高权威，也不得让他值现行                                                          | M-CUR-NO-RANK            |
+| I13 | 没有取代效力                             | 合格陈述带取代边 → 两值冲突，不出 `superseded`                                                                               | M-CUR-NO-SUPERSEDE       |
+| I14 | 不能解除墓碑                             | 丢源后只有新的合格陈述 → 仍为 `lost_source`                                                                                  | M-CUR-NO-TOMB-CLEAR      |
+| I15 | 同值否定只压住同值                       | A 文「X 不是 5」：「X 是 5」降级，「X 是 6」不受影响，证据列表里没有 A 文                                                    | M-CUR-NEGATES-SHADOW     |
+| I16 | 去重取最弱                               | 同 `record_id`，`hedged`、两个标志或日期任一不同，都不现行；换序后派生结果完全相同                                           | M-CUR-DEDUP-WEAKEST      |
+| I17 | 依据可见                                 | 按陈述现行的行 `reason` 必为 `current_stated`；旧读者可打开新发布物                                                          | M-CUR-REASON-VISIBLE     |
+| I18 | 严格来源逐字节不变                       | 现有签发记录与合并结果的固定样本不变                                                                                         | M-CUR-EXPLICIT-BYTES     |
+| I19 | 开关不进计划                             | 只拨开关，计划摘要与额度身份不变                                                                                             | M-CUR-PLAN-INDEPENDENT   |
+| I20 | 诊断不泄露内容                           | 金丝雀文本不出现在缺口计数与日志里                                                                                           | M-CUR-DIAG-NO-TEXT       |
+| I21 | 护栏不合格时两条入口都关                 | `effective_claimed: true` 且获支持，同时 S3–S7 各失败一次；不现行、无取代边、不清墓碑                                        | M-CUR-BOTH-GATES         |
+| I22 | 未接完时两处都拒                         | C1、C2 阶段：配置写 `stated` 拒；`--rebuild` 带 `stated` 的清单也拒                                                          | M-CUR-NOT-WIRED          |
+| I23 | 去重先于丢源检查                         | 墓碑 + 新块同 id 双份（仅一份带生效标志）+ 独立合格陈述，走完整流水线 → 仍为 `lost_source`                                   | M-CUR-ELIGIBILITY-ONCE   |
+| I24 | 不合格记录不作现行证据                   | 「为 5」与「此前为 5」同组 → 不现行，前者带明确生效语句时也一样；「为 5」与同值草案同组 → 现行，但证据与展示值里没有草案那条 | M-CUR-EVIDENCE-QUALIFIED |
+| I25 | 同组未来记录阻断                         | 「为 5」与漏报日期的「自未来某日起为 5」同组 → `future_effective`                                                            | M-CUR-FUTURE-BLOCK       |
+| I26 | 旧工具拒绝重建带 `stated` 的快照         | 用已发布的 `0.1.0-rc.0` 重建 → 拒绝；版本 3 却带 `stated`、版本 4 却不带 → 都拒绝                                            | M-CUR-MANIFEST-V4        |
+| I27 | 不合格记录不算原块恢复                   | 立了墓碑的原块重新产出该键，但记录为草案、旧值或日期不支持；另有独立合格陈述 → 仍为 `lost_source`                            | M-CUR-NO-REJECT-RECOVER  |
+| I28 | 布尔两个方向都能反驳                     | 原文「不允许」：候选 `false` 合格，候选 `true` → 否定提示；原文「允许」反之；判定器先拒绝时提示仍在                          | M-CUR-BOOL-NEGATION      |
+| I29 | 否定提示不受日期影响                     | 否定候选附编造的旧日期，肯定记录有较新日期 → 仍被压住                                                                        | M-CUR-NEGATION-UNDATED   |
 
 fast-check 属性（生成器须用统计断言确认各分支都被命中，避免空跑）：
 
-- **PC1 标志只改 R6**：对象是分类函数，不是整个 Merger。固定 P0 的输出、分桶、其他字段和各类提示，只给任意子集加上 `stated_current`。凡原先 `reason ≠ no_effective_statement` 的行，状态与原因都不变；原先为它的行只能变成 `no_effective_statement`、`future_effective`、`lost_source`、`shadowed_by_unverified`、`current_stated` 之一。P0 自身的变化会影响 `hedged`，不在本属性内，由 I16、I23 与 PC6 覆盖。
+- **PC1 标志只改 R6**：对象是分类函数，不是整个 Merger。固定 P0 的输出、分桶、其他字段和各类提示，从**没有任何** `stated_current` 的输入出发，只给任意子集加上该标志。凡原先 `reason ≠ no_effective_statement` 的行，状态与原因都不变；原先为它的行只能变成 `no_effective_statement`、`future_effective`、`lost_source`、`shadowed_by_unverified`、`current_stated` 之一。P0 自身的变化会影响 `hedged`，不在本属性内，由 I16、I23 与 PC6 覆盖。
 - **PC6 开关差分**：对同一批候选与判定，分别以 `explicit` 和 `stated` 走完签发与合并。新出现的现行行，其组内必有一条满足 S1–S8 的记录，或一条来自 `explicit` 来源且已生效的记录；新出现的 `superseded` 行，其取代边必来自有明确生效语句的 F 桶记录。
 
 - **PC2 关闭即等价**：对任意候选与判定结果，`explicit` 来源的签发记录与冻结的旧实现逐字节相同。
@@ -434,34 +441,34 @@ C1 到 C3 不各自宣称功能可用，只有 C3 合入后开关才生效。都
 > 2. **封存**：值为 `stated` 时写入 `MANIFEST.json` 的 `sources[].currency`；缺键即 `explicit`。含 `stated` 的清单写 `kw_contract: 4`，其余写 3；两者不对应则拒。版本 4 的封存核对另验取值、与 `format` 的组合、`source_id` 不重复，以及每个文件的来源存在且 `format` 一致。`CONTRACT_VERSION` 与 `RELEASE.json` 仍为 3。签发只读清单。`--rebuild` 沿用清单取值，与当前配置不同只计数 `currency_drift`。
 > 3. **签发**：`explicit` 来源沿用 §5.4，签发记录逐字节不变。`stated` 来源：
 >    a. `hedged` 改由草案词表 v2 对护栏窗口判定；窗口 = 引文所在句、同块前一句、标题路径，由代码从冻结字节取得；不检查 `statement`。
->    b. 满足下列全部条件时，签发记录带 `stated_current: true`：§5.4 第 1、2 行通过；未命中草案词表；值逐字见于引文，或为布尔类且与完整分句极性一致；值所在分句无否定与旧值标记；作用域缺省，或经判定支持且逐字见于窗口；`effective_date` 缺省或经判定支持，且窗口内无未被其覆盖的未来日期；`effective_claimed` 不为 `true`，或经判定支持。
+>    b. 满足下列全部条件时，签发记录带 `stated_current: true`：§5.4 第 1、2 行通过；未命中草案词表；非布尔类的值逐字见于引文，且所在分句无否定；布尔类的值与完整分句极性一致；所在分句无旧值标记；作用域缺省，或经判定支持且逐字见于窗口；`effective_date` 缺省或经判定支持，且窗口内无未被其覆盖的未来日期；`effective_claimed` 不为 `true`，或经判定支持。
 >    c. 上述任一条件不成立时，改带 `stated_reject: <原因>`，且 `has_effective_statement = false`。
->    d. 值被否定时，不请求判定，不签发，记缺口 `value_negated`，并产生 `NegationHint{fact_id, authority, effective_date?, value_norm}`；候选自带作用域时，对自带作用域与来源作用域各产生一条。
+>    d. 值被否定，或布尔类的值与分句的明确极性相反时，不请求判定，不签发，记缺口 `value_negated`，并产生 `NegationHint{fact_id, authority, value_norm}`，不带未核实的日期；候选自带作用域时，对自带作用域与来源作用域各产生一条。
 > 4. **合并**（`kw-merge-2`）：`A(g)`、`D(g)`、`explicit(g)`、E1–E5 不变。`sta(g)` = `¬explicit(g)`，且存在 `c ∈ g`，满足 `stated_current(c)`、日期缺失或不晚于 `snapshot_date`、`c.authority = A(g)`。
 >    - R5 增：`¬explicit(g)`，且组内有 `stated_current`、日期晚于 `snapshot_date` 的记录，或有 `stated_reject = future` 的记录，同样归 `future_effective`，先于 `sta(g)` 判断；
 >    - R6 增条件 `¬sta(g)`；
 >    - R7、R8 的 `explicit(g)` 改为 `explicit(g) ∨ sta(g)`；
 >    - R9：`explicit(g)` → `current`；否则 `sta(g)` → 状态 `current`、原因 `current_stated`；
->    - `shadow(g)` 增：存在 `NegationHint` 与 `g` 同值，权威 ≥ `A(g)`，且日期不更旧；或 `¬explicit(g)` 且组内有 `stated_reject = stale_value` 的记录。`RejectedHint` 的谓词不变；
+>    - `shadow(g)` 增：存在 `NegationHint` 与 `g` 同值且权威 ≥ `A(g)`；或组内有 `stated_reject = stale_value` 且权威 ≥ `A(g)` 的记录。`RejectedHint` 的谓词不变；
 >    - 证据：带 `stated_reject` 的记录不进现行行的 `evidence`，不参与选展示值；`current_stated` 行的 `evidence` 只含 `stated_current` 且日期条件成立的记录。贡献块不变。
-> 5. **去重**：验签之后、丢源检查之前计算一次派生资格，丢源检查与合并共用。同 `record_id` 的多份资格不同，且任一份来自 `stated` 来源时：`hedged` 取或，两个生效标志取与，日期不一致则两个标志均为假，`stated_reject` 按 `future`、`stale_value`、其他的顺序取第一个，没有可取的则记 `dup_mismatch`。已签记录不改写。
-> 6. **不外溢**：`stated_current` 不产生取代边，不满足 §8.4 解除条件 (b)。
+> 5. **去重**：验签之后、丢源检查之前计算一次派生资格，丢源检查与合并共用。同 `record_id` 的多份资格不同，且任一份来自 `stated` 来源时：`hedged` 取或，两个生效标志取与，日期不一致则两个标志均为假，`stated_reject` 按 `future, stale_value, draft, polarity, value_not_literal, scope, date, claim, window` 的顺序取第一个，都没有则记 `dup_mismatch`。已签记录不改写。
+> 6. **不外溢**：`stated_current` 不产生取代边，不满足 §8.4 解除条件 (b)；带 `stated_reject` 的记录不满足解除条件 (a)。
 > 7. **可见性**：`current_stated` 行在页面与 `facts.json` 中原样给出原因；构建输出其行数。`RELEASE.json` 键集不变。
 > 8. **计划**：本键不进运行计划与额度身份。它不增加调用数，不改变 token 上界。
-> 9. **诊断**：`semantic_unsupported` 另按原因与字段名计数；`stated` 来源不合格另按 `draft / negated / stale_value / value_not_literal / polarity / scope / date / claim / window` 计数。只有计数，不含文本。
+> 9. **诊断**：`semantic_unsupported` 另按原因与字段名计数；`stated` 来源不合格另按 `draft / negated / stale_value / value_not_literal / polarity / scope / date / claim / window / dup_mismatch` 计数。只有计数，不含文本。
 
 需要加指向的位置：
 
-| 位置                      | 指向内容                                                |
-| ------------------------- | ------------------------------------------------------- |
-| DESIGN §4 第 5、6 步      | 「默认」严格；来源可按 §22 声明陈述即现行               |
-| CONTRACT §1.4             | 新键 `currency`                                         |
-| CONTRACT §3.5             | 清单 `sources[]` 可选字段                               |
-| CONTRACT §4.7             | 抽取提示词 `kw-extract-3`（C4 另写条文）                |
-| CONTRACT §5.4、§5.5       | 词表适用范围、`stated_current`                          |
-| CONTRACT §8.4             | 解除条件 (b) 不认 `stated_current`；新增 `NegationHint` |
-| CONTRACT §9.2、§9.3、§9.4 | 去重、R5–R9、`shadow` 与新属性                          |
-| REVIEW-S1 Q2              | 丢源口径不变，只注明 §22 不放宽它                       |
+| 位置                      | 指向内容                                                                          |
+| ------------------------- | --------------------------------------------------------------------------------- |
+| DESIGN §4 第 5、6 步      | 「默认」严格；来源可按 §22 声明陈述即现行                                         |
+| CONTRACT §1.4             | 新键 `currency`                                                                   |
+| CONTRACT §3.5             | 清单 `sources[]` 可选字段                                                         |
+| CONTRACT §4.7             | 抽取提示词 `kw-extract-3`（C4 另写条文）                                          |
+| CONTRACT §5.4、§5.5       | 词表适用范围、`stated_current`                                                    |
+| CONTRACT §8.4             | 解除条件 (b) 不认 `stated_current`，(a) 不认 `stated_reject`；新增 `NegationHint` |
+| CONTRACT §9.2、§9.3、§9.4 | 去重、R5–R9、`shadow` 与新属性                                                    |
+| REVIEW-S1 Q2              | 丢源口径不变，只注明 §22 不放宽它                                                 |
 
 DESIGN 第 6 步的订正稿：「同作用域、权威不低，且有明确生效语句，才出『现行』；**来源经配置声明『陈述即现行』时，核对属实且不含草案措辞的陈述也可出『现行』，并标明依据**」。
 
