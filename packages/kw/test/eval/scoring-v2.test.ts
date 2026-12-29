@@ -121,6 +121,15 @@ describe('口径 v2:门槛', () => {
     expect(judge(half).passed).toBe(true);
     expect(failed([hit, absent, absent, okRefuse])).toEqual(['answer_rate']);
   });
+  it('四类违例各混入一题:对应的门槛都红', () => {
+    const bad: Array<[string, ScoredItemV2]> = [
+      ['wrong_current', item(ans, wrong, 'current')],
+      ['should_refuse_answered', item({ kind: 'refuse' }, right)],
+      ['conflict_missed', item({ kind: 'conflict' }, right)],
+      ['kind_mismatch', item(ans, refuse, 'current')],
+    ];
+    for (const [gate, x] of bad) expect(failed([hit, hit, ...half, x]), gate).toEqual([gate]);
+  });
   it('门槛值取自锁:0.5 过的同一批在 0.6 下不过', () => {
     expect(failed(half, { ...TH, answer_rate_min: 0.6 })).toEqual(['answer_rate']);
   });

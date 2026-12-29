@@ -58,6 +58,12 @@ const reasonOf = (f: () => unknown): string => {
     return isKwError(e) ? String(e.detail['reason']) : 'OTHER';
   }
 };
+/** 异步结果折成一个串再断言:没抛 -> RESOLVED;非 KwError -> OTHER(失败时是断言失败,不是别的异常)。 */
+const outcomeOf = (p: Promise<unknown>): Promise<string> =>
+  p.then(
+    () => 'RESOLVED',
+    (e: unknown) => (isKwError(e) ? `${e.code}:${String(e.detail['reason'])}` : 'OTHER'),
+  );
 /** 改锁里的字段并重算摘要(绕过生成侧自检,直接考解析侧)。 */
 const relock = (i: FreezeInputs, mut: (l: Record<string, unknown>) => void): FreezeInputs => {
   const l = JSON.parse(dec.decode(i.lockBytes)) as Record<string, unknown>;
@@ -134,7 +140,9 @@ describe('口径选版与题集锁', () => {
     const v2 = verifyFreeze(inputsOf(buildInputs({ questionsBytes })));
     expect(v2.questions[0]?.expect.scope).toBe('eu');
     expect(v2.lock.answers_sha256).not.toBe(frozen2.lock.answers_sha256);
-    const v1 = verifyFreeze(inputsOf(buildInputs({ questionsBytes, scoringVersion: 1 })));
+    const v1Inputs = inputsOf(buildInputs({ questionsBytes, scoringVersion: 1 }));
+    expect(reasonOf(() => verifyFreeze(v1Inputs))).toBe('NO_ERROR');
+    const v1 = verifyFreeze(v1Inputs);
     expect(v1.lock.answers_sha256).toBe(base.lock.answers_sha256);
     const bad = questionsWith((q) => (q.expect['scope'] = 1));
     expect(reasonOf(() => buildFreeze(buildInputs({ questionsBytes: bad })))).toBe('shape');
@@ -427,10 +435,9 @@ describe('harness 端到端(口径 v2)', () => {
         ...sides.wiki.judge,
         facts: { present: async () => false, current: async () => 'none' },
       };
-      await expect(runEvaluation(frozen2, sides), JSON.stringify(out)).rejects.toMatchObject({
-        code: 'E_EVAL_ARMS',
-        detail: { reason: 'output:wiki' },
-      });
+      expect(await outcomeOf(runEvaluation(frozen2, sides)), JSON.stringify(out)).toBe(
+        'E_EVAL_ARMS:output:wiki',
+      );
     }
   });
 
@@ -449,10 +456,9 @@ describe('harness 端到端(口径 v2)', () => {
         ...sides.wiki.judge,
         facts: { present: async () => true, current: async () => out as never },
       };
-      await expect(runEvaluation(frozen2, sides), String(out)).rejects.toMatchObject({
-        code: 'E_EVAL_ARMS',
-        detail: { reason: 'current_oracle' },
-      });
+      expect(await outcomeOf(runEvaluation(frozen2, sides)), String(out)).toBe(
+        'E_EVAL_ARMS:current_oracle',
+      );
       expect(runs).toBe(0);
     }
   });
@@ -468,10 +474,7 @@ describe('harness 端到端(口径 v2)', () => {
     });
     const sides = sidesFor(s, frozen2, rel, { wiki: spy('wiki'), control: spy('control') });
     sides.wiki.judge = { ...sides.wiki.judge, facts: { present: async () => true } };
-    await expect(runEvaluation(frozen2, sides)).rejects.toMatchObject({
-      code: 'E_EVAL_ARMS',
-      detail: { reason: 'current_oracle' },
-    });
+    expect(await outcomeOf(runEvaluation(frozen2, sides))).toBe('E_EVAL_ARMS:current_oracle');
     expect(runs).toBe(0);
   });
 });
