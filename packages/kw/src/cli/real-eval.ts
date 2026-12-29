@@ -72,6 +72,8 @@ import {
 } from './real-build.js';
 import { assertEvalPlanApproved } from './real-eval-budget.js';
 
+export { realEvalPortsOf } from './real-eval-budget.js';
+
 /** 真评测的运行输入:登记旗标(形状已由入口核过)、被测发布版、登记根核验器。 */
 export type RealEvalRun = {
   readonly flags: { readonly run_id: string; readonly registry_root: string };

@@ -65,6 +65,15 @@ export const realEvalPlanOf = (
   io: Readonly<{ fs: FsPort; clock: Clock }>,
 ): ReturnType<typeof createRealPlanRecomputer> => createRealPlanRecomputer(io);
 
+/** 换线时交给 `assembleRealEval` 的两件(CONTRACT §26 第 4 条);由 `cli/real-eval.ts` 转出,本文件的导入者不变。 */
+export const realEvalPortsOf = (
+  host: CliHost,
+  cfg: ValidatedConfig,
+): Readonly<{ budget: BudgetPort; planOf: ReturnType<typeof realEvalPlanOf> }> => ({
+  budget: realEvalBudgetPortOf(host, cfg),
+  planOf: realEvalPlanOf({ fs: host.fs, clock: host.clock }),
+});
+
 /** 运行前按本次要用的配置再算一遍计划:摘要与已批准的不同 -> `plan_changed`(登记、预留、请求都还没有发生)。 */
 export async function assertEvalPlanApproved(
   io: { fs: FsPort; clock: Clock },

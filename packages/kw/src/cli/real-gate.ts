@@ -165,6 +165,21 @@ export function assembleRealBuild<T>(
 }
 
 /**
+ * eval 的额度端口与计划重算(CONTRACT §26 第 4 条,可注入的装配):两件必须同给。**生产入口不传**(`cli/main.ts` 的调用里没有这个键,依赖闸钉住),
+ * 此时 eval 仍走恒拒端口;换线提交才由 `cli/real-eval.ts` 的 `realEvalPortsOf` 给出。本文件不引那个模块(可达性闸)。
+ */
+export type RealEvalPorts = { readonly budget: BudgetPort; readonly planOf: PlanRecomputer };
+
+function assertPortsWhole(p: RealEvalPorts | undefined): void {
+  // MUTATION-ANCHOR: M-EVALPORTS-WHOLE(只给一半也放行 -> 真额度端口配没有重算的计划,或反过来)
+  if (
+    p !== undefined &&
+    (typeof p.budget?.approve !== 'function' || typeof p.planOf !== 'function')
+  )
+    throw new KwError('E_INTERNAL', { reason: 'eval_ports' });
+}
+
+/**
  * `kw eval` 的真语料分支(S5.3b-3b):与真 build **同一道闸**(kind `eval`:另含题集锁 v2 与评测预算);eval 的额度端口仍恒拒(§19.26-wb)。
  * 生产里最迟停在 `E_REAL_BUDGET_UNCONFIRMED{port_not_wired}`(eval 仍恒拒);`build(pass)` 回调在生产接线下不可达(调用方传入的回调也只能抛错)。
  */
@@ -172,7 +187,7 @@ export function assembleRealEval<T>(
   host: CliHost,
   cfg: ValidatedConfig,
   configPath: string,
-  i: { paths: EvalPaths; evalMaxTokens: number },
+  i: { paths: EvalPaths; evalMaxTokens: number; ports?: RealEvalPorts },
   build: (pass: RealCorpusPass) => T | Promise<T>,
 ): Promise<T> {
   return assembleReal(
@@ -180,7 +195,11 @@ export function assembleRealEval<T>(
     host,
     cfg,
     configPath,
-    { eval: i.paths, evalBudgetTokens: i.evalMaxTokens },
+    {
+      eval: i.paths,
+      evalBudgetTokens: i.evalMaxTokens,
+      ...(i.ports !== undefined ? { ports: i.ports } : {}),
+    },
     build,
   );
 }
@@ -190,9 +209,11 @@ async function assembleReal<T>(
   host: CliHost,
   cfg: ValidatedConfig,
   configPath: string,
-  extra: Pick<RealCorpusGateInput, 'eval' | 'evalBudgetTokens'>,
+  extraIn: Pick<RealCorpusGateInput, 'eval' | 'evalBudgetTokens'> & { ports?: RealEvalPorts },
   build: (pass: RealCorpusPass) => T | Promise<T>,
 ): Promise<T> {
+  const { ports, ...extra } = extraIn;
+  assertPortsWhole(ports);
   // 读任何环境变量之前先核变量名:端点变量只许 kw 自有命名空间 `KW_*_ENDPOINT`(§19.15 第 6 条:该命名空间不放凭据),
   // 其余名字(含 DATABASE_URL 一类可能带口令的连接串变量)在任何 env 读取之前拒;不得与密钥变量同名;
   // 两个变量名都不得占用 pin 名。零 key 读取不依赖配置作者自觉
@@ -246,6 +267,11 @@ async function assembleReal<T>(
       budget: productionRealBudgetPortOf(host, cfg),
       // 只有 build 重算计划;eval 不传(仍恒拒,行为不变)
       ...(kind === 'build' ? { planOf: productionRealPlanOf(host) } : {}),
+      // 注入件只对 eval 生效(build 的调用点不传;传了也不认)
+      // MUTATION-ANCHOR: M-EVALPORTS-EVAL-ONLY(不看 kind -> 注入件能替掉 build 的真额度端口)
+      ...(kind === 'eval' && ports !== undefined
+        ? { budget: ports.budget, planOf: ports.planOf }
+        : {}),
       credential: ready,
     },
     build,
