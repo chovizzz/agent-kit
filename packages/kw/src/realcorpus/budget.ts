@@ -12,7 +12,7 @@ import type { ControlRead } from './locations.js';
 import { sha256Hex } from '../util/hash.js';
 import type { RealKind } from './approvals.js';
 import { parseBudgetConfirmation } from './records.js';
-import type { BudgetConfirmation } from './records.js';
+import type { BudgetConfirmation, TestedRelease } from './records.js';
 import type { RunPlan } from './run-plan.js';
 import type { VerifiedCorpus } from './verified-corpus.js';
 
@@ -72,10 +72,38 @@ export type BudgetApproval = {
    * 取自解析函数返回的摘要,不重读文件、不另算。
    */
   readonly confirmation_sha256: string;
+  /** 被批准的发布版(CONTRACT §26 第 1 条):kind `eval` 必有,build 没有。**不进**额度身份:换发布版重签,已计额照旧累计。 */
+  readonly tested_release?: TestedRelease;
 };
 const issuedBudget = new WeakSet<object>();
 export const isBudgetApproval = (x: unknown): x is BudgetApproval =>
   typeof x === 'object' && x !== null && issuedBudget.has(x);
+
+/** 评测的确认必须写明批准的是哪一个发布版;1 版记录(没有这两个键)一律拒,不当「未绑定」放行。 */
+function testedReleaseOf(kind: RealKind, rec: BudgetConfirmation): TestedRelease | undefined {
+  if (kind !== 'eval') return undefined;
+  const { release_id, release_sha256 } = rec;
+  // MUTATION-ANCHOR: M-EVALBIND-V1-DENY(1 版确认放行 -> 评测一个没有写进批准的发布版)
+  if (release_id === undefined || release_sha256 === undefined)
+    throw unconfirmed('release_unbound');
+  return Object.freeze({ release_id, release_sha256 });
+}
+
+/** 从通过物取批准绑定的发布版;没有 = 拒(防御纵深:`verifyBudget` 签发的 eval 批准必有)。 */
+export function approvedReleaseOf(b: BudgetApproval): TestedRelease {
+  if (b.tested_release === undefined) throw unconfirmed('release_unbound');
+  return b.tested_release;
+}
+/** 要测的 id 必须是被批准的 id(打开发布版之前比)。 */
+export function assertApprovedReleaseId(approved: TestedRelease, release_id: string): void {
+  // MUTATION-ANCHOR: M-EVALBIND-ID(不比 -> 命令行换一个发布版 id 仍打开并评测)
+  if (approved.release_id !== release_id) throw unconfirmed('release_id');
+}
+/** 打开的发布版的信任锚摘要必须是被批准的摘要(登记之前比;id 相同内容不同的发布版在此拒)。 */
+export function assertApprovedReleaseSha(approved: TestedRelease, release_sha256: string): void {
+  // MUTATION-ANCHOR: M-EVALBIND-SHA(不比 -> 批准的 id 不变、内容换过的发布版仍被评测)
+  if (approved.release_sha256 !== release_sha256) throw unconfirmed('release_sha256');
+}
 
 export async function verifyBudget(i: {
   /** G8 受控读取(打开后复核)的结果;本函数不再按路径打开文件。 */
@@ -98,6 +126,7 @@ export async function verifyBudget(i: {
   const parsed = parseBudgetConfirmation(i.read.bytes, i.pin, kind);
   const rec = parsed.value;
   const confirmationSha = parsed.sha256;
+  const tested = testedReleaseOf(kind, rec);
   // MUTATION-ANCHOR: M-RC-ATTESTATION-BOUND-BUDGET(确认不绑 grant -> 换授权后旧确认仍有效)
   if (rec.grant_sha256 !== i.grantSha256) throw unconfirmed('grant_binding');
   // MUTATION-ANCHOR: M-RC-BUDGET-BEFORE-CALL(相等改成「不超过」/ 不比 -> 配置预算与确认值脱钩)
@@ -140,6 +169,7 @@ export async function verifyBudget(i: {
     grant_sha256: grantSha,
     cap_tokens: cap,
     confirmation_sha256: confirmationSha,
+    ...(tested !== undefined ? { tested_release: tested } : {}),
   }) as unknown as BudgetApproval;
   issuedBudget.add(out);
   return out;

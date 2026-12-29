@@ -267,7 +267,14 @@ const REFUSALS: Refusal[] = [
   ],
   ['发布版 id 是空串', () => ({ run: { release_id: '' } }), 'E_REAL_CORPUS_GATE:release'],
   ['run_id 形状不合法', () => ({ run_id: '../x' }), 'E_REFUSED:eval_args_invalid'],
-  ['发布版不存在', (b) => ({ run: { release_id: `${b.release_id}9` } }), 'E_RELEASE_UNPUBLISHED:'],
+  [
+    '发布版不存在(批准写的也是它)',
+    async (b) => {
+      const release_id = `${b.release_id}9`;
+      return { run: { release_id }, pass: await b.passWith({}, { release_id }) };
+    },
+    'E_RELEASE_UNPUBLISHED:',
+  ],
   [
     '封存快照被改一个字节',
     (b) => {
@@ -367,8 +374,12 @@ describe('登记之前的拒绝:零登记、零预留、零请求', () => {
   it('发布版由内容不同的语料构建 -> snapshot_mismatch', async () => {
     const other = await world({ tag: ' 乙' });
     const b = await world();
-    // 甲的发布版与存放目录,配乙的通过物与配置
-    const r = await runEval({ ...b, cfg: other.cfg, pass: other.pass });
+    // 甲的发布版与存放目录,配乙的通过物与配置;乙的批准写的就是甲的发布版,拦下它的只能是快照核对
+    const pass = await other.passWith(
+      {},
+      { release_id: b.release_id, release_sha256: b.release_sha256 },
+    );
+    const r = await runEval({ ...b, cfg: other.cfg, pass });
     expect(`${r.result}|${r.log.join(' ')}`).toBe('E_REAL_CORPUS_GATE:snapshot_mismatch|');
   });
 

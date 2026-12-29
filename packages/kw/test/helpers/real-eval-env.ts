@@ -13,7 +13,7 @@ import { KW5_WHITELIST_V1 } from '../../src/corpus/whitelist.js';
 import type { FsPort } from '../../src/ports/fs.js';
 import type { WireResponse } from '../../src/ports/http.js';
 import type { RealCorpusPass } from '../../src/realcorpus/gate.js';
-import type { AcceptanceRecord } from '../../src/realcorpus/records.js';
+import type { AcceptanceRecord, BudgetConfirmation } from '../../src/realcorpus/records.js';
 import { splitEndpoint } from '../../src/util/endpoint.js';
 import { sha256Hex } from '../../src/util/hash.js';
 import { gatewayVendor, responsesVendor } from '../adapters/vendors.js';
@@ -256,10 +256,14 @@ export type Base = {
   pass: RealCorpusPass;
   buildPass: RealCorpusPass;
   release_id: string;
+  release_sha256: string;
   factId: string;
   protocol: 'responses' | undefined;
-  /** 用当前的受控记录重新过一次真闸(可改验收记录)。 */
-  passWith(acceptance: Partial<AcceptanceRecord>): Promise<RealCorpusPass>;
+  /** 用当前的受控记录重新过一次真闸(可改验收记录与预算确认)。 */
+  passWith(
+    acceptance: Partial<AcceptanceRecord>,
+    budget?: Partial<BudgetConfirmation>,
+  ): Promise<RealCorpusPass>;
 };
 
 export type BaseOpts = {
@@ -334,6 +338,9 @@ export async function baseWorld(o: BaseOpts = {}): Promise<Base> {
   const index = JSON.parse(
     mem.readText(`${cfg.storage.local.root}/releases/${release_id}/facts.json`),
   ) as { facts: object };
+  const { release_sha256 } = JSON.parse(
+    mem.readText(`${cfg.storage.local.root}/releases/${release_id}/RELEASE.json`),
+  ) as { release_sha256: string };
   const factId = Object.keys(index.facts)[0];
   if (factId === undefined) throw new Error('release has no fact');
 
@@ -348,10 +355,12 @@ export async function baseWorld(o: BaseOpts = {}): Promise<Base> {
   if (first.frozen === undefined) throw new Error('no frozen');
   const planOf = realEvalPlanOf({ fs: mem, clock: { now: () => NOW } });
   const plan = await planOf({ kind: 'eval', cfg, corpus: first.corpus, frozen: first.frozen });
-  s.over.budget = { ...s.over.budget, plan_sha256: plan.digest };
-  /** 换一份验收记录过闸;过完把共享世界的受控文件还原,不留给后面的用例。 */
-  const passWith = async (acceptance: Partial<AcceptanceRecord>): Promise<RealCorpusPass> => {
+  const approved = { ...s.over.budget, plan_sha256: plan.digest, release_id, release_sha256 };
+  s.over.budget = approved;
+  /** 换一份验收记录 / 预算确认过闸;过完把共享世界的受控文件还原,不留给后面的用例。 */
+  const passWith: Base['passWith'] = async (acceptance, budget = {}) => {
     s.over.acceptance = { ...acceptance };
+    s.over.budget = { ...approved, ...budget };
     s.seal();
     try {
       // 真额度端口 + 真计划重算:生产换线要接的就是这两件
@@ -362,11 +371,12 @@ export async function baseWorld(o: BaseOpts = {}): Promise<Base> {
       });
     } finally {
       s.over.acceptance = { ...o.acceptance };
+      s.over.budget = approved;
       s.seal();
     }
   };
   const pass = await passWith(o.acceptance ?? {});
-  return { s, cfg, pass, buildPass, release_id, factId, protocol, passWith };
+  return { s, cfg, pass, buildPass, release_id, release_sha256, factId, protocol, passWith };
 }
 
 export type RunOpts = Partial<Omit<HostOpts, 'protocol'>> & {
