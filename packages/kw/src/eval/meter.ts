@@ -12,21 +12,33 @@ export type ArmBudget = { max_read_chars: number; max_tool_calls: number };
 export class ReadMeter {
   #chars = 0;
   #calls = 0;
-  readonly budget: Readonly<ArmBudget>;
+  #exhausted = false;
+  /** 只存私有字段:臂拿着同一个实例,公开的可写属性会让它自己放宽上限。 */
+  readonly #budget: Readonly<ArmBudget>;
   constructor(budget: ArmBudget) {
-    this.budget = Object.freeze({ ...budget });
+    this.#budget = Object.freeze({ ...budget });
+  }
+  get budget(): Readonly<ArmBudget> {
+    return this.#budget;
   }
   read(units: number): void {
     if (!Number.isInteger(units) || units < 0)
       throw new KwError('E_EVAL_ARMS', { reason: 'meter_units' });
     // MUTATION-ANCHOR: M-METER-BUDGET-CAP
+    // MUTATION-ANCHOR: M-METER-BUDGET-PRIVATE(改读公开的 budget -> 臂可在实例上遮蔽它来放宽上限)
     if (
-      this.#calls + 1 > this.budget.max_tool_calls ||
-      this.#chars + units > this.budget.max_read_chars
-    )
+      this.#calls + 1 > this.#budget.max_tool_calls ||
+      this.#chars + units > this.#budget.max_read_chars
+    ) {
+      this.#exhausted = true;
       throw new KwError('E_EVAL_BUDGET');
+    }
     this.#calls += 1;
     this.#chars += units;
+  }
+  /** 是否有过超限读取(臂把异常吞掉也留痕;口径 v2 据此判超预算)。 */
+  exhausted(): boolean {
+    return this.#exhausted;
   }
   chars(): number {
     return this.#chars;
