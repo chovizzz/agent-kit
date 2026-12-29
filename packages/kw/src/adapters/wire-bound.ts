@@ -29,7 +29,7 @@ export const jsonBytes = (s: string): number => utf8.encode(JSON.stringify(s)).l
 
 /**
  * 运行期适配器的**模型名表**(三个角色名;CONTRACT §19.26-wa1):`createHttpModelAdapter` 的 `inputUpperBound`、`kw build --estimate`、
- * 合成批计划(`syntheticPlansOf`)与 eval 估算(在其后追加答题模型名)都从这一个函数取表——同源不是「碰巧相同」。
+ * 合成批计划(`syntheticPlansOf`)都从这一个函数取表;接了答题的一侧经 `answerModelNames` 在其后追加——同源不是「碰巧相同」。
  * 只取三个已知键(不是 `Object.values`):表里多出的键不会悄悄改变上界。
  */
 // MUTATION-ANCHOR: M-WIRE-BOUND-SHARED(适配器 / 估算各自手写取表 -> 同源属性与调用方依赖闸红)
@@ -38,6 +38,22 @@ export const roleModelNames = (models: Readonly<Record<ModelPurpose, string>>): 
   models.verify,
   models.curate,
 ];
+
+/**
+ * **接了答题的**运行期模型名表(CONTRACT §19.26-c6)= 三个角色名 + 答题模型名。只有两处用它:配了 `answerModel` 的真适配器、eval 估算
+ * (`evalPlanFromEstimate`)——同一个函数,所以答题请求的估算上界与运行期预留不会各取各的表。
+ * build / 合成批不答题,仍用 `roleModelNames`,它们的上界与计划摘要不受答题模型名影响。
+ * 答题模型名为空 / 不是字符串 -> `E_CONFIG_HALF`(不退化成三名表:那会让答题请求的上界偏小)。
+ */
+export function answerModelNames(
+  models: Readonly<Record<ModelPurpose, string>>,
+  answerModel: string,
+): string[] {
+  if (typeof answerModel !== 'string' || answerModel === '')
+    throw new KwError('E_CONFIG_HALF', { missing: 'model.models.answer' });
+  // MUTATION-ANCHOR: M-C6-ANSWER-BOUND-NAMES(漏掉答题模型名 -> 答题名最长时上界低于实际请求体 / 估算偏小)
+  return [...roleModelNames(models), answerModel];
+}
 
 /** 模型名表里最长者的 JSON 字节数(适配器与纯函数共用)。 */
 export const maxModelBytes = (models: readonly string[]): number =>
