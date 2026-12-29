@@ -37,7 +37,11 @@ export type ValidateDeps = {
 /**
  * X5 的放行集合(§2 X5 / §20.16 第 1 条)。须等于 `cli/backends.ts` 的开门表(用例钉住);配置层不依赖命令层,故分开写。
  */
-export const X5_BACKENDS: readonly StorageBackend[] = Object.freeze(['local', 'ssh'] as const);
+export const X5_BACKENDS: readonly StorageBackend[] = Object.freeze([
+  'local',
+  'ssh',
+  'cloudflare',
+] as const);
 
 type StorageBackend = ValidatedConfig['storage']['backend'];
 const admitted = (b: string, set: readonly StorageBackend[]): b is StorageBackend =>

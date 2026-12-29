@@ -154,4 +154,4 @@ egress:
 - 复查:`kw status --remote` 每次现列举撤销状态,不删除任何东西。没有撤销记录报 `not_revoked`,清净报 `purged`(都退出 0);有残留或连不上(`unreachable`)退出 7。目录的 `owner` 缺失或项目、类别与配置不符时按归属错误拒,不报 `not_revoked`。
 - 结果:`purged` 退出 0。还有残留时,24 小时内报 `purge_incomplete`,超过 24 小时报 `purge_overdue`,都退出 7,重跑即可。连不上时报错退出,不报清净。
 - 之后:发布、`pull` 与 `setup ssh` 遇到这个目录都报撤销(退出码 3)。成员机器下次 `pull` 时把本机镜像标为已撤销,之后本机读取也拒;不再 `pull` 的机器察觉不到,已读到的内容收不回。
-- 当前状态:ssh 后端的 `kw remote-purge` 与 `kw status --remote` 都可用。cloudflare 后端的清除还不能用,报 `E_BACKEND_UNAVAILABLE`。
+- 当前状态:ssh 与 cloudflare 两个后端的 `kw remote-purge` 与 `kw status --remote` 都可用,cloudflare 的用法见 `SETUP-cloudflare.md`。

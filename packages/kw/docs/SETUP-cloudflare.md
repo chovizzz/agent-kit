@@ -8,7 +8,7 @@ kw setup cloudflare --rotate
 kw setup cloudflare --revoke <token_id>
 ```
 
-`--check` 只检查,不写任何东西。cloudflare 后端还没有对发布开放,`build` 与 `pull` 仍报 `E_BACKEND_UNAVAILABLE`;本命令可以先把资源准备好。
+`--check` 只检查,不写任何东西。资源准备好之后怎样发布与拉取,见「storage 审批与 build / pull」。
 
 ## 开始之前(需要手动做)
 
@@ -220,9 +220,37 @@ workers.dev 路由在最后一步 `cloudflare.workers_dev` 打开。
 - 撤销:`kw setup cloudflare --revoke <token_id>` 给该记录写上撤销时间,不删记录。重复撤销是成功的空操作;没有这条记录报 `token_unknown`。撤销后 Worker 在下一个请求就拒绝该令牌。
 - 没有任何方式会让已撤销或已过期的值重新生效;本机还是这个值时,普通重跑报冲突,须用 `--rotate` 换新值。
 
+## storage 审批与 build / pull
+
+`setup` 完成后,在 `egress.approvals` 加一条 `storage` 审批,`id` 与 `storage.cloudflare.approval_id` 相同:
+
+```yaml
+egress:
+  approvals:
+    - id: <审批记录编号>
+      purpose: storage
+      adapter: cloudflare
+      endpoint: "https://<账号标识>.r2.cloudflarestorage.com/<版本桶名>"
+      account: <账号标识>
+      categories: [<egress.allow_categories 的全部类别>]
+      expires_at: "<到期时间,距今不超过 366 天>"
+      approved_by: <批准人>
+      approved_on: "<批准日期>"
+```
+
+`endpoint` 是 R2 对象存储地址加版本桶名,主机名由账号标识推出,不写端口,桶名后面不加路径。`account` 写账号标识本身,与环境变量里的值逐字相同(大小写也算)。`purpose: export` 的记录不能代替这一条。缺这条记录时 `build` 与 `pull` 在连接之前停止,报 `E_APPROVAL_MISSING`;字段不符或已过期报 `E_APPROVAL_DESTINATION`。构建开始前、上传版本内容前、提交新版本前各核一次审批,构建途中审批到期就不会提交。
+
+发布者对象凭证放在 `publish_id_env` / `publish_secret_env` 指名的环境变量里。没配、变量没设或值的形状不对时,`build` 与 `pull` 报 `E_BACKEND_CREDENTIAL`,不发请求。只拉取的成员把自己的只读凭证放进同名变量。
+
+- `kw build`:构建前先把版本桶的当前版本拉到本机,发布到版本桶,发布后再拉一次。输出 `mirror: stale` 表示已经发布、本机副本没跟上,之后运行 `kw pull`。
+- `kw pull`:把版本桶的当前版本装进本机的 `storage.local.root`。`status` 与 `mcp` 读这份本机副本,不直接读远端,也不自动同步。
+- `storage.local.root` 里有 local 后端时期发布的版本时,`status`、`mcp`、`pull` 报 `E_STORE_CORRUPT`(`mirror_foreign`)。换一个空目录。
+- `project.corpus: real` 的构建暂时不能发到 cloudflare,`build` 报 `E_BACKEND_UNAVAILABLE`(`real_corpus`)。
+- 撤销清除:`kw remote-purge --confirm <项目名> --writers-stopped`,用管理令牌派生的凭证删除,不要求 `storage` 审批。先在控制台撤销发布者与只读成员的对象凭证,再加 `--writers-stopped`(工具核实不了,记为自报);不加时只写撤销记录、撤销查询令牌,不删除,报 `purge_pending`(退出 3)。`kw status --remote` 只读,随时可查。
+
 ## 删除全部资源
 
-1. 先按 `kw remote-purge` 的步骤撤销清除(写撤销记录、撤销全部令牌、删除版本内容)。cloudflare 后端的清除在开放之前报 `E_BACKEND_UNAVAILABLE`,这时直接做下面几步。
+1. 先按 `kw remote-purge` 的步骤撤销清除(写撤销记录、撤销全部令牌、删除版本内容),见上一节。
 2. 在控制台删除查询 Worker。
 3. 在控制台删除版本桶与授权桶(桶要先清空)。
 4. 在控制台删除发布者、只读成员与 Worker 用的对象凭证,以及管理令牌。

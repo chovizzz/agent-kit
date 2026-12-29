@@ -473,10 +473,23 @@ describe('第 1 块策略规则(退出码 3)', () => {
     );
     expect((await codeOf(e.validate(cli))).code).toBe('E_ADAPTER_EXPERIMENTAL');
   });
-  it('X5(KW6 6a4 订正):cloudflare -> E_BACKEND_UNAVAILABLE;ssh 通过且结果带 backend: ssh(形状缺项则退出码 2)', async () => {
+  // 6b3 开门:原断言「cloudflare -> E_BACKEND_UNAVAILABLE」改为对仍不放行的情形(收窄的 X5 集合)断言;生产集合下
+  // cloudflare 通过且结果带 backend: cloudflare
+  it('X5(KW6 6a4 / 6b3 开门订正):ssh 与 cloudflare 通过且结果带配置的后端;收窄集合外的 cloudflare -> E_BACKEND_UNAVAILABLE', async () => {
     const e = cfgEnv();
     const cf = BASE_YAML + CLOUDFLARE_STORAGE;
-    expect((await codeOf(e.validate(cf))).code).toBe('E_BACKEND_UNAVAILABLE');
+    expect(await codeOf(cfgEnv({ x5Backends: ['local', 'ssh'] }).validate(cf))).toEqual({
+      code: 'E_BACKEND_UNAVAILABLE',
+      detail: { backend: 'cloudflare' },
+    });
+    const rc = await settled(e.validate(cf));
+    assert(rc.ok, JSON.stringify(rc));
+    expect(rc.value.storage.backend).toBe('cloudflare');
+    expect(rc.value.storage.cloudflare).toMatchObject({
+      account_id_env: 'KW_CF_ACCOUNT',
+      bucket: 'b',
+      approval_id: 'a1',
+    });
     const r = await settled(
       e.validate(
         BASE_YAML + 'storage:\n  backend: ssh\n  ssh: {host: h, dir: /d, approval_id: a1}\n',

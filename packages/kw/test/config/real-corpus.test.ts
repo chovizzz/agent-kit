@@ -151,9 +151,11 @@ describe('egress.real_corpus:形状', () => {
 });
 
 describe('优先级:X5 → X4 → 适配器可用 → X2(含带块)', () => {
-  it('带块的 real + 非 local 后端 -> E_BACKEND_UNAVAILABLE(X5 在先)', async () => {
+  // 6b3 开门:三个后端都过 X5,「X5 在先」的三例改用收窄的 X5 集合(测试缝,只能收窄)构造一个仍不放行的后端
+  const x5Closed = (): ReturnType<typeof cfgEnv> => cfgEnv({ x5Backends: ['local', 'ssh'] });
+  it('带块的 real + X5 不放行的后端 -> E_BACKEND_UNAVAILABLE(X5 在先)', async () => {
     const y = withBlock() + CLOUDFLARE_STORAGE;
-    expect((await codeOf(cfgEnv().validate(y))).code).toBe('E_BACKEND_UNAVAILABLE');
+    expect((await codeOf(x5Closed().validate(y))).code).toBe('E_BACKEND_UNAVAILABLE');
   });
   it('带块的 real + claude-cli -> E_ADAPTER_EXPERIMENTAL(X4 在先)', async () => {
     const y = withBlock().replace(
@@ -162,9 +164,21 @@ describe('优先级:X5 → X4 → 适配器可用 → X2(含带块)', () => {
     );
     expect((await codeOf(cfgEnv().validate(y))).code).toBe('E_ADAPTER_EXPERIMENTAL');
   });
-  it('带块的 real + 错 scope + 非 local 后端 -> 仍先报 E_BACKEND_UNAVAILABLE(scope 字面量属 X2 段,排在 X5 之后)', async () => {
+  it('带块的 real + 错 scope + X5 不放行的后端 -> 仍先报 E_BACKEND_UNAVAILABLE(scope 字面量属 X2 段,排在 X5 之后)', async () => {
     const y = withBlock(BLOCK.replace('scope: public_only', 'scope: other')) + CLOUDFLARE_STORAGE;
-    expect((await codeOf(cfgEnv().validate(y))).code).toBe('E_BACKEND_UNAVAILABLE');
+    expect((await codeOf(x5Closed().validate(y))).code).toBe('E_BACKEND_UNAVAILABLE');
+  });
+  it('6b3 开门:X5 放行 cloudflare 后,带块的 real + cloudflare 走到 X2 段(错 scope -> E_REAL_CORPUS_GATE{scope});无块 -> E_CORPUS_REAL_UNAVAILABLE', async () => {
+    const wrong = await codeOf(
+      cfgEnv().validate(
+        withBlock(BLOCK.replace('scope: public_only', 'scope: other')) + CLOUDFLARE_STORAGE,
+      ),
+    );
+    expect(wrong).toMatchObject({ code: 'E_REAL_CORPUS_GATE', detail: { reason: 'scope' } });
+    const none = await codeOf(
+      cfgEnv().validate(patch('corpus: fixture', 'corpus: real') + CLOUDFLARE_STORAGE),
+    );
+    expect(none.code).toBe('E_CORPUS_REAL_UNAVAILABLE');
   });
   it('KW6 6a4:X5 放行 ssh 后,带块的 real + ssh 走到 X2 段(错 scope -> E_REAL_CORPUS_GATE{scope});无块 -> E_CORPUS_REAL_UNAVAILABLE', async () => {
     const ssh = 'storage:\n  backend: ssh\n  ssh: {host: h, dir: /d, approval_id: a1}\n';
@@ -175,9 +189,9 @@ describe('优先级:X5 → X4 → 适配器可用 → X2(含带块)', () => {
     const none = await codeOf(cfgEnv().validate(patch('corpus: fixture', 'corpus: real') + ssh));
     expect(none.code).toBe('E_CORPUS_REAL_UNAVAILABLE');
   });
-  it('无块 + 非 local 后端 -> E_BACKEND_UNAVAILABLE;无块 real 的 X2 不被带块路径取代', async () => {
+  it('无块 + X5 不放行的后端 -> E_BACKEND_UNAVAILABLE;无块 real 的 X2 不被带块路径取代', async () => {
     const y = patch('corpus: fixture', 'corpus: real') + CLOUDFLARE_STORAGE;
-    expect((await codeOf(cfgEnv().validate(y))).code).toBe('E_BACKEND_UNAVAILABLE');
+    expect((await codeOf(x5Closed().validate(y))).code).toBe('E_BACKEND_UNAVAILABLE');
   });
 });
 

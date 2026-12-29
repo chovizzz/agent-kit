@@ -1,7 +1,8 @@
 /**
  * KW6 6b3-3:发布与 `pull` 的 cloudflare 生产装配(`cli/remote-wiring.ts`)。端点只由账号推出;发布者对象凭证来自
  * `publish_id_env` / `publish_secret_env`,未就绪时由公共闸在凭证一步拒(§20.8 次序:开门表 → 真语料 → 审批 → 凭证);
- * 生产开门表不含 cloudflare,闸的第一步就拒。装配与被拒都零请求。全部合成值;发送端是 HTTP 层假 cloudflare。
+ * 6b3 开门起生产开门表含 cloudflare,闸一律用生产装配给的表(表外后端用假后端名证明仍在第一步拒)。装配与被拒都零请求。
+ * 全部合成值;发送端是 HTTP 层假 cloudflare。
  */
 import { describe, expect, it } from 'vitest';
 import { storeEnv } from '../../src/cli/compose.js';
@@ -76,8 +77,8 @@ function wired(
   const cfg = cfgOf(o);
   return { f, e, cfg, w: remoteWiringOf(cfg, e.host, storeEnv(e.host)) };
 }
-const gate = (w: ReturnType<typeof wired>['w'], open: boolean) => () =>
-  remoteGates(open ? { ...w.deps, openBackends: ['cloudflare'] } : w.deps).beforeConnect();
+/** 生产装配给的闸参数(开门表 = 生产常量表)。 */
+const gate = (w: ReturnType<typeof wired>['w']) => () => remoteGates(w.deps).beforeConnect();
 /** 同步闸的结局收成数据:放行 -> null,拒绝 -> 错误码(意外的拒绝也红在断言上)。 */
 const refusal = (fn: () => unknown): string | null => {
   try {
@@ -106,15 +107,30 @@ describe('cloudflare 装配', () => {
     expect(f.seen).toEqual([]);
   });
 
-  it('生产开门表不含 cloudflare:闸的第一步 E_BACKEND_UNAVAILABLE,零请求;kw pull 同样', async () => {
+  // 6b3 开门:原用例「生产开门表不含 cloudflare -> 闸第一步拒」改为对表外后端(假名 `nas`)断言,同样零请求;
+  // cloudflare 自己经生产表放行(闸通过、零请求)
+  it('表外后端(假名)在闸的第一步 E_BACKEND_UNAVAILABLE,零请求;cloudflare 经生产表放行', async () => {
     const { f, e, cfg, w } = wired();
-    expect(gate(w, false)).toThrow(
-      expect.objectContaining({ code: 'E_BACKEND_UNAVAILABLE', detail: { backend: 'cloudflare' } }),
+    const outside = { ...w.deps, backend: { ...w.deps.backend, kind: 'nas' as never } };
+    expect(() => remoteGates(outside).beforeConnect()).toThrow(
+      expect.objectContaining({ code: 'E_BACKEND_UNAVAILABLE', detail: { backend: 'nas' } }),
     );
-    expect(await settled(cmdPull(e.host, cfg, () => undefined))).toMatchObject({
+    expect(
+      await settled(
+        cmdPull(
+          e.host,
+          { ...cfg, storage: { ...cfg.storage, backend: 'nas' } } as never,
+          () => undefined,
+        ),
+      ),
+    ).toMatchObject({
       ok: false,
       code: 'E_BACKEND_UNAVAILABLE',
+      detail: { backend: 'nas' },
     });
+    expect(f.seen).toEqual([]);
+    // cloudflare 经生产表:闸整段通过(开门表、真语料、审批、凭证),闸本身零请求;kw pull 的端到端在 cloudflare-gate.test.ts
+    expect(refusal(gate(w))).toBeNull();
     expect(f.seen).toEqual([]);
   });
 
@@ -136,11 +152,11 @@ describe('cloudflare 装配', () => {
   });
 });
 
-describe('发布者对象凭证(开门后,§20.8 次序)', () => {
+describe('发布者对象凭证(§20.8 次序)', () => {
   // MUTATION-ANCHOR(测试侧): M-CF-CRED-PRESENT
   it('就绪 -> 闸通过;键未配 / 变量缺 / 空 / 形状不合 -> E_BACKEND_CREDENTIAL;都零请求', () => {
     const ok = wired();
-    expect(refusal(gate(ok.w, true))).toBeNull();
+    expect(refusal(gate(ok.w))).toBeNull();
     expect(ok.w.deps.backend.credentialsPresent()).toBe(true);
     const notReady: Array<{ env?: Record<string, string>; pair?: boolean }> = [
       { pair: false },
@@ -153,7 +169,7 @@ describe('发布者对象凭证(开门后,§20.8 次序)', () => {
     for (const o of notReady) {
       const x = wired(o);
       expect(x.w.deps.backend.credentialsPresent(), JSON.stringify(o)).toBe(false);
-      expect(gate(x.w, true), JSON.stringify(o)).toThrow(
+      expect(gate(x.w), JSON.stringify(o)).toThrow(
         expect.objectContaining({
           code: 'E_BACKEND_CREDENTIAL',
           detail: { backend: 'cloudflare' },
@@ -166,7 +182,7 @@ describe('发布者对象凭证(开门后,§20.8 次序)', () => {
 
   it('审批先于凭证:没有审批时报审批,不报凭证', () => {
     const x = wired({ pair: false, approvals: [] });
-    expect(gate(x.w, true)).toThrow(expect.objectContaining({ code: 'E_APPROVAL_MISSING' }));
+    expect(gate(x.w)).toThrow(expect.objectContaining({ code: 'E_APPROVAL_MISSING' }));
     expect(x.f.seen).toEqual([]);
   });
 
@@ -238,10 +254,8 @@ describe('§20.9 存放审批对 cloudflare(生产装配推出的目的地)', ()
   ];
   it.each(cases)('%s -> %s;闸与 pull 都零请求', async (_n, o, code) => {
     const x = wired(o);
-    expect(refusal(gate(x.w, true))).toBe(code);
-    const pulled = await settled(
-      remotePull({ ...x.w.deps, openBackends: ['cloudflare'], pull: x.w.pull }),
-    );
+    expect(refusal(gate(x.w))).toBe(code);
+    const pulled = await settled(remotePull({ ...x.w.deps, pull: x.w.pull }));
     expect(pulled).toMatchObject({ ok: false, code });
     expect(x.f.seen).toEqual([]);
   });
@@ -253,7 +267,7 @@ describe('§20.9 存放审批对 cloudflare(生产装配推出的目的地)', ()
       at({ categories: ['docs', 'notes'] }),
     ]) {
       const x = wired({ approvals: [a] });
-      expect(refusal(gate(x.w, true)), JSON.stringify(a)).toBeNull();
+      expect(refusal(gate(x.w)), JSON.stringify(a)).toBeNull();
       expect(x.f.seen).toEqual([]);
     }
   });
@@ -286,11 +300,9 @@ describe('§20.9 存放审批对 cloudflare(生产装配推出的目的地)', ()
     // 生产装配:配置指向 export 那一条时,即使同目的地另有合格的 storage 记录也拒
     const x = wired({ approvals: [good, exportSame] });
     const pointAtExport = { ...x.w.deps, cfg: { ...x.w.deps.cfg, approvalId: 'a3' } };
-    expect(
-      refusal(() =>
-        remoteGates({ ...pointAtExport, openBackends: ['cloudflare'] }).beforeConnect(),
-      ),
-    ).toBe('E_APPROVAL_DESTINATION');
+    expect(refusal(() => remoteGates(pointAtExport).beforeConnect())).toBe(
+      'E_APPROVAL_DESTINATION',
+    );
     expect(x.f.seen).toEqual([]);
   });
 

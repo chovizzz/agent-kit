@@ -1,7 +1,8 @@
 /**
  * KW6 6b3-3:`kw remote-purge` 与 `kw status --remote` 的 cloudflare 生产装配(`purgeAssemblyOf` / `inspectAssemblyOf`)
  * 经 HTTP 层假 cloudflare(`test/object/s3-http-fake.ts`)端到端:管理凭证派生 S3 凭证 -> `object/s3-purge.ts` ->
- * `object/purge.ts` -> `remote/purge.ts`。生产开门表仍不含 cloudflare(用例里经注入的表开门)。
+ * `object/purge.ts` -> `remote/purge.ts`。6b3 开门起生产开门表含 cloudflare;多数用例仍经注入的表(与生产表同值)驱动,
+ * 「生产开门表」一节不注入表。
  * 含 fast-check 属性:任意请求处「发出前断 / 生效后应答丢失」之后重跑,收敛到同一终态,幂等;每次中断后
  * `status --remote` 读回与假 cloudflare 的实际状态一致(CONTRACT §20.13 第 8 条、§20.17、§20.18)。
  */
@@ -130,20 +131,48 @@ function actual(f: S3HttpFake, now = T0): Record<string, unknown> {
   return { purge: verdict, revoked_at: at, residue, live_tokens: live };
 }
 
-describe('生产开门表仍不含 cloudflare', () => {
-  it('remote-purge 与 status --remote 在开门表处拒:不装配、零请求、无输出', async () => {
+// 6b3 开门:原用例「生产开门表仍不含 cloudflare -> 两条命令在开门表处拒、零请求」改为:表外后端(假名)照旧在开门表处拒、
+// 不装配、零请求;cloudflare 经生产表(不注入)装配并读到假 cloudflare 的实际状态
+describe('生产开门表(6b3 开门)', () => {
+  it('表外后端(假名):remote-purge 与 status --remote 在开门表处拒,不装配、零请求、无输出', async () => {
     const f = seeded();
-    const p = await purge(f, { open: false });
-    expect(p.r).toMatchObject({
+    const e = cliEnv({ host: { env: ENV, objectSend: () => f.send } });
+    const nas = { ...cfgOf(), storage: { ...cfgOf().storage, backend: 'nas' as never } };
+    let assembled = 0;
+    const p = await settled(
+      cmdRemotePurge(nas, flags(true), {
+        clock: { now: () => new Date(T0) },
+        emit: () => undefined,
+        assemble: (c) => {
+          assembled++;
+          return purgeAssemblyOf(e.host)(c);
+        },
+      }),
+    );
+    expect(p).toMatchObject({
       ok: false,
       code: 'E_BACKEND_UNAVAILABLE',
-      detail: { backend: 'cloudflare' },
+      detail: { backend: 'nas' },
     });
-    expect(p.assembled).toBe(0);
-    const s = await status(f, { open: false });
-    expect(s.r).toMatchObject({ ok: false, code: 'E_BACKEND_UNAVAILABLE' });
-    expect(s.out).toBe('');
+    expect(assembled).toBe(0);
+    const s = await settled(cmdRemoteStatus(nas, { host: e.host }));
+    expect(s).toMatchObject({
+      ok: false,
+      code: 'E_BACKEND_UNAVAILABLE',
+      detail: { backend: 'nas' },
+    });
+    expect(e.out.join('')).toBe('');
     expect(f.seen).toEqual([]);
+  });
+  it('cloudflare 经生产表(不注入):status --remote 读到实际状态;remote-purge 清到 purged,与假 cloudflare 一致', async () => {
+    const f = seeded();
+    const s = await status(f, { open: false });
+    expect(s.r).toEqual({ ok: true, value: 0 });
+    expect(JSON.parse(s.out)).toEqual(actual(f));
+    const p = await purge(f, { open: false });
+    expect(p.assembled).toBe(1);
+    expect(p.r).toEqual({ ok: true, value: 0 });
+    expect(actual(f)).toMatchObject({ purge: 'purged' });
   });
 });
 

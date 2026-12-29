@@ -2976,6 +2976,15 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 
 6b3-6 加固注记(只增):产物里出现带引号的导入 / 导出名即拒(`worker_bundle_invalid`)。
 
+### 20.23 6b3 开门注记:cloudflare 进合成语料开门表(只增;§20.0、§20.12、§20.16 第 1、2 条原文不改;节号是占位,以合并序重排)
+
+本节记录 cloudflare 加入开门表(§20.0)所依据的证据与口径。真语料开门表(§20.13 第 1 条)不在本节,仍为空。
+
+1. **开门表与 X5**。`OPEN_BACKENDS` 为 `local`、`ssh`、`cloudflare`,以单独提交加入。X5 的放行集合是 `config/validate.ts` 的常量 `X5_BACKENDS`,与开门表逐项相等(用例钉住,锚点 M-WIRE-X5);校验依赖里的 `x5Backends` 只供测试装配收窄,生产代码不设(依赖闸钉住,锚点 M-WIRE-X5-SEAM-TEST-ONLY)。三个后端都开门后,「表外后端零请求即拒」的用例改用测试装配的假后端名;「X5 排在 X4 / X2 之前」的优先级用例经收窄的集合构造。
+2. **§20.12 cloudflare 列的证据**。第 1 行:`object-fake`、`object-emulated`、`object-real` 一致性套件,真 R2 上原语与 P1–P5 各作业通过。第 2 行:适用的 FM 全绿;其中 FM08(≥ 1000 次随机序列)只在 `object-emulated` 跑,不在真 R2 上跑(真账户按请求计费),真 R2 上的故障面由 P1–P5 与一致性套件的真端点用例覆盖。第 3 行:P1–P5 在真 R2 通过。第 4 行:WK01–WK13 经部署入口离线全绿,真账号上权限矩阵的拒绝项与撤销生效(`test/object-real/worker.test.ts`)。第 5 行:`setup cloudflare` 在真账号上从零走通,并重跑一次零 apply。第 6 行:§20.9 对 cloudflare 的负例在 `test/cli/cloudflare-wiring.test.ts` 的 §20.9 一节(缺记录、编号不唯一、到期边界、adapter、账号逐字、换桶 / 换 origin / 换端口 / 明文 / 多一段路径、export 与模型类用途不顶替、类别;先取编号再判定,换序不变;全部零请求),再核在 `test/cli/cloudflare-gate.test.ts`(上传前与提交发送前审批到期即拒,指针不写)。撤销清除另有真 R2 用例(§20.20 第 9 条)。
+3. **开门前的两项真账号核实**(在 `worker.test.ts` 的部署用例里):限速跨请求生效,同一令牌并发超过限额须出现固定 429,阈值用生产常量,不放宽;Worker 设置应答的 `observability` 形状只记键名与布尔,生产解析在真应答上不报 `api_shape`。两项都通过后开门提交才合入。
+4. **开门面**。`build`、`pull`、`status` / `mcp` 的镜像来源核对、`status --remote`、`remote-purge`、真语料构建的提前拒绝,在 cloudflare 配置下的端到端用例在 `test/cli/cloudflare-gate.test.ts`;生产装配不变(§20.20)。
+
 ## 21. KW7 块契约:团队分发(只增不改;节号是占位,以合并序重排)
 
 本节只新增,不改 §0–§20 的任何原文;需要订正的既有条文只在原处加「冻结后订正」注记并指向本节。拆块、依赖与验证计划见 `KW7-PLAN.md`(块表放在那里而不是本节末尾:本节是规范,块表会随块推进改状态)。本节每条「必须」都配一条负向用例与一个锚点名 `M-DIST-*`;锚点由对应实现块落进代码与测试,本节只定名字、判定与负例,实现块不得改名或合并锚点(要改先订正本节)。
