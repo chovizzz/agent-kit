@@ -48,6 +48,22 @@ export type Command =
       runId?: string;
       registryRoot?: string;
     }
+  /** `kw eval-freeze`(CONTRACT §26 第 2 条):解析层只收值;缺 / 非法由 `cli/eval-freeze.ts` 在读配置之前判定。 */
+  | {
+      cmd: 'eval-freeze';
+      questions: string | undefined;
+      controlScript: string | undefined;
+      spec: string | undefined;
+      outDir: string | undefined;
+    }
+  /** `kw budget-total`(CONTRACT §26 第 6 条):只读合计;解析层只收值,由 `cli/budget-total.ts` 在读配置之前判定。 */
+  | {
+      cmd: 'budget-total';
+      buildPlanSha256: string | undefined;
+      evalPlanSha256: string | undefined;
+      ownerGrantSha256: string | undefined;
+      evalMaxTokens: string | undefined;
+    }
   | {
       cmd: 'eval-judge';
       estimate: boolean;
@@ -242,6 +258,34 @@ export function parseArgs(argv: readonly string[]): Parsed {
         ...(release !== undefined ? { release } : {}),
         ...(runId !== undefined ? { runId } : {}),
         ...(registryRoot !== undefined ? { registryRoot } : {}),
+      });
+    }
+    case 'eval-freeze': {
+      const v = (n: string): string | undefined => {
+        take(n, true);
+        const x = flags.get(n);
+        return typeof x === 'string' ? x : undefined;
+      };
+      return done({
+        cmd: 'eval-freeze',
+        questions: v('--questions'),
+        controlScript: v('--control-script'),
+        spec: v('--spec'),
+        outDir: v('--out-dir'),
+      });
+    }
+    case 'budget-total': {
+      const v = (n: string): string | undefined => {
+        take(n, true);
+        const x = flags.get(n);
+        return typeof x === 'string' ? x : undefined;
+      };
+      return done({
+        cmd: 'budget-total',
+        buildPlanSha256: v('--build-plan-sha256'),
+        evalPlanSha256: v('--eval-plan-sha256'),
+        ownerGrantSha256: v('--owner-grant-sha256'),
+        evalMaxTokens: v('--eval-max-tokens'),
       });
     }
     case 'eval-judge': {

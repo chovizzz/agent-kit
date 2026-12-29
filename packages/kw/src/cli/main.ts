@@ -37,6 +37,9 @@ import { runRealEstimate } from './real-estimate.js';
 import { cmdEvalFake, evalArgsOf, realEvalUnreachable } from './eval-run.js';
 import { evalEstimateArgsOf } from './eval-estimate-args.js';
 import { evalRealFlagsOf } from './eval-real-flags.js';
+import { cmdEvalFreeze, evalFreezeArgsOf } from './eval-freeze.js';
+import { budgetTotalArgsOf, runBudgetTotal } from './budget-total.js';
+import { confirmationFieldsOf, testedReleaseAnchor } from './release-anchor.js';
 import { runRealEvalEstimate } from './real-eval-estimate.js';
 import { assembleRealBuild, assembleRealEval } from './real-gate.js';
 import type { CliHost } from './host.js';
@@ -514,6 +517,24 @@ export async function runCli(argv: readonly string[], host: CliHost): Promise<nu
       case 'corpus-export':
         await cmdCorpusExport(host, c, (f) => emit(host, p.json, f));
         return 0;
+      case 'eval-freeze': {
+        const a = evalFreezeArgsOf(c, p.config);
+        const { cfg, configPath } = await readConfig(host, p.config);
+        await cmdEvalFreeze(host, cfg, configPath, a, (f) => emit(host, p.json, f));
+        return 0;
+      }
+      case 'budget-total': {
+        const a = budgetTotalArgsOf(c, p.config);
+        const { cfg } = await readConfig(host, p.config);
+        const { env, uid, toolRepoRoot } = host;
+        const r = await runBudgetTotal(
+          { env, fs: readOnlyFsOf(host.fs), uid, toolRepoRoot },
+          cfg,
+          a,
+        );
+        emit(host, p.json, r.fields);
+        return r.exit;
+      }
       case 'eval': {
         // `--estimate`(S5.2b-2,§19.22):只估不跑的窄入口,旗标集合与 `kw eval` 互斥,先于 `evalArgsOf`
         if (c.estimate) {
@@ -522,6 +543,11 @@ export async function runCli(argv: readonly string[], host: CliHost): Promise<nu
           // MUTATION-ANCHOR: M-EVALEST-REAL-ONLY(非 real 带 --estimate 不拒 -> 夹具路径静默走估算入口)
           if (cfg.project.corpus !== 'real')
             throw new KwError('E_REFUSED', { reason: 'eval_estimate_real_only' });
+          // 带 `--release`:只读取锚(不写租约),先于估算与落盘;不带则行为与输出不变
+          const tested =
+            c.release === undefined
+              ? undefined
+              : await testedReleaseAnchor(readOnlyFsOf(host.fs), cfg, c.release);
           const r = await runRealEvalEstimate(
             {
               env: host.env,
@@ -543,7 +569,10 @@ export async function runCli(argv: readonly string[], host: CliHost): Promise<nu
                 })
               : undefined,
           );
-          emit(host, p.json, r.fields);
+          emit(host, p.json, {
+            ...r.fields,
+            ...(tested !== undefined ? confirmationFieldsOf(tested) : {}),
+          });
           if (r.report !== undefined) host.stderr(`report ${r.report}\n`);
           return r.exit;
         }
