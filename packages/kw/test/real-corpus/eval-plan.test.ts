@@ -1,6 +1,6 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { projectQuestionsForEstimate } from '../../src/eval/estimate-input.js';
+import { projectQuestionsForEstimate, projectionOf } from '../../src/eval/estimate-input.js';
 import { KwError } from '../../src/ports/errors.js';
 import { renderEstimateReport } from '../../src/realcorpus/estimate-report.js';
 import {
@@ -299,6 +299,34 @@ describe('P5(单元层):题集投影只留题数与最长问题字符数', () =>
           expect(r.count).toBe(qs.length);
           expect(r.question_max_chars).toBe(Math.max(...qs.map((q) => q.length)));
           expect(JSON.stringify(r).includes(tag)).toBe(false);
+        },
+      ),
+      { numRuns: 200 },
+    );
+  });
+  it('M-C6-QUESTION-DOUBLE-ENCODE:普通题面仍取码元数;控制字符 / 孤立代理项题面折算后不低于两次编码的字节数', async () => {
+    // 引号 / 反斜杠 / 换行 / 中文 / 代理对:两次编码后每码元不超过 6 字节,取值不变
+    for (const q of [
+      '"'.repeat(200),
+      '\\'.repeat(200),
+      '\n\t'.repeat(90),
+      '中文题面'.repeat(50),
+      '😀'.repeat(60),
+    ])
+      expect(projectionOf([{ question: q }]).question_max_chars).toBe(q.length);
+    expect(projectionOf([{ question: '\u0001'.repeat(600) }]).question_max_chars).toBe(700);
+    expect(projectionOf([{ question: '\ud800'.repeat(600) }]).question_max_chars).toBe(700);
+    const size = (s: string): number => new TextEncoder().encode(JSON.stringify(s)).length;
+    await holds(
+      fc.property(
+        fc.array(fc.string({ unit: 'binary', maxLength: 80 }), { maxLength: 6 }),
+        (qs) => {
+          const units = projectionOf(qs.map((question) => ({ question }))).question_max_chars;
+          for (const q of qs) {
+            expect(units).toBeGreaterThanOrEqual(q.length);
+            // 外层编码的两个引号 + 题面两侧引号(各 2 字节)不计入题面
+            expect(6 * units).toBeGreaterThanOrEqual(size(JSON.stringify(q)) - 6);
+          }
         },
       ),
       { numRuns: 200 },

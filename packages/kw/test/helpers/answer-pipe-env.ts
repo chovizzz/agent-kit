@@ -13,11 +13,15 @@ import { JUDGE_SYSTEM } from '../../src/model/judge.js';
 import { createModelPipeline } from '../../src/model/pipeline.js';
 import { createProvenance } from '../../src/model/provenance.js';
 import type { Provenance } from '../../src/model/provenance.js';
+import type { Approval } from '../../src/config/types.js';
 import type {
+  AuthVerifier,
+  Destination,
   ModelAdapter,
   ModelPipeline,
   ModelRequest,
   ModelResult,
+  VoucherClaimer,
 } from '../../src/ports/model.js';
 import type { Scanner } from '../../src/scan/scanner.js';
 import { sha256Hex } from '../../src/util/hash.js';
@@ -83,6 +87,11 @@ export function answerWorld(
     /** 不给答题预算端口(装配缺口):答题请求必须 denied{ledger}。 */
     noAnswerBudget?: boolean;
     cap?: number;
+    /** 换掉录制桩适配器(如真 HTTP 适配器 + 录制传输):拿到的是同一个审批验证端与答题闸的凭证认领端口。 */
+    adapter?: (x: { verifier: AuthVerifier; vouchers: VoucherClaimer }) => ModelAdapter;
+    /** 目的地与审批(缺省 = fake 目的地 + 只含 `answer` 的审批)。 */
+    dest?: Destination;
+    approvals?: Approval[];
   } = {},
 ): World {
   const env = makeAnswerEnv({
@@ -98,12 +107,16 @@ export function answerWorld(
     templates: { extract_system: EXTRACT_SYSTEM, verify_system: JUDGE_SYSTEM },
     answer: { templates: ANSWER_TEMPLATES, questions: new Map(qs.map((q) => [q.id, q.question])) },
   });
-  const approvals = createApprovalGate({ approvals: [approvalFor('answer')] });
+  const dest = o.dest ?? { adapter: 'fake', endpoint: 'none:', account: 'acct' };
+  const approvals = createApprovalGate({
+    approvals: o.approvals ?? [approvalFor('answer', dest)],
+  });
+  const vouchers: VoucherClaimer = { claim: (v, x) => env.gate.claimVoucher(v, x) };
   const observer = createCallObserver();
   const sent: Sent[] = [];
   const adapterCalls = { n: 0 };
   const bytes = (s: string): number => new TextEncoder().encode(s).length;
-  const adapter: ModelAdapter = {
+  const recording: ModelAdapter = {
     id: 'fake',
     bound: 'enforced',
     inputUpperBound: (r) => bytes(r.system) + bytes(r.user),
@@ -111,7 +124,7 @@ export function answerWorld(
       const refused = checkDispatch(req, {
         adapterId: 'fake',
         verifier: approvals,
-        vouchers: { claim: (v, x) => env.gate.claimVoucher(v, x) },
+        vouchers,
         inputUpperBound: (r) => bytes(r.system) + bytes(r.user),
       });
       if (refused) return refused;
@@ -126,6 +139,7 @@ export function answerWorld(
       return o.respond === undefined ? okText(finalRefuse) : o.respond(req, n);
     },
   };
+  const adapter = o.adapter?.({ verifier: approvals, vouchers }) ?? recording;
   const sched = new ManualScheduler(env.clock);
   const noMain = {
     // 拒绝层故意与「缺答题端口」的 ledger 不同:答题请求若误走主账本闸,结局看得出来
@@ -142,7 +156,7 @@ export function answerWorld(
       adapter,
       clock: env.clock,
       scheduler: sched,
-      resolveDestination: () => ({ adapter: 'fake', endpoint: 'none:', account: 'acct' }),
+      resolveDestination: () => dest,
       timeoutMs: 120_000,
       maxAttempts: o.maxAttempts ?? 1,
       provenance: prov.gate,

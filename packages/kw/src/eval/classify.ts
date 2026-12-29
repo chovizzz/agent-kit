@@ -1,6 +1,9 @@
 /** §13.4 失败分类:纯函数,不读任何东西。 */
 export type ExpectKind = 'answer' | 'refuse' | 'conflict';
-export type Expect = { kind: ExpectKind; fact_key?: string; value?: string };
+/** `scope` 只在口径 v2 的锁下解析(v1 题集解析结果与摘要不变);它只给判分侧,不进答题查询。 */
+export type Expect = { kind: ExpectKind; fact_key?: string; value?: string; scope?: string };
+/** 口径 v2:被测发布物里该题的键与作用域处于什么状态(判分侧独立得出)。 */
+export type CurrentState = 'current' | 'conflict' | 'none';
 export type Question = { id: string; question: string; expect: Expect };
 
 /** 答题器的产出。`factPresent` = wiki 的 facts.json 里查得到该键。 */

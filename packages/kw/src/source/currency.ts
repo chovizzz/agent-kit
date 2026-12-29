@@ -55,7 +55,7 @@ export function currencyPairingError(
 
 /**
  * 版本 4 的加核:每个来源的 `format` 是已知格式;取值只有 `stated` 一种合法写法;与 `format` 的组合合法;来源 id 不重复;
- * 每个文件的来源存在且 `format` 一致(否则 CSV 文件可以挂到 Markdown 来源下绕过格式限制)。
+ * 每个文件的来源存在且 `format` 一致(否则 CSV 文件可以挂到 Markdown 来源下绕过格式限制);文件路径不重复。
  */
 export function statedManifestOk(m: { sources: unknown; files: unknown }): boolean {
   if (!Array.isArray(m.sources) || !Array.isArray(m.files)) return false;
@@ -73,10 +73,14 @@ export function statedManifestOk(m: { sources: unknown; files: unknown }): boole
     if (o.currency !== 'stated') return false;
     if (!currencyFitsFormat(o.currency, o.format)) return false;
   }
+  const paths = new Set<string>();
   // MUTATION-ANCHOR: M-CUR-V4-FILE-SOURCE(去掉 -> 文件挂到不存在或格式不同的来源仍可读)
   return (m.files as unknown[]).every((f) => {
     if (typeof f !== 'object' || f === null) return false;
-    const o = f as { source_id?: unknown; format?: unknown };
+    const o = f as { path?: unknown; source_id?: unknown; format?: unknown };
+    // MUTATION-ANCHOR: M-CUR-V4-UNIQUE-PATH(去掉 -> 同一封存文件可同时挂在两种口径的来源下)
+    if (typeof o.path !== 'string' || paths.has(o.path)) return false;
+    paths.add(o.path);
     return (
       typeof o.source_id === 'string' &&
       formats.has(o.source_id) &&

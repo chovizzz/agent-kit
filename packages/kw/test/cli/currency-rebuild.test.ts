@@ -139,45 +139,47 @@ describe('未接线:配置与重建两处都拒', () => {
   });
 });
 
-describe('流水线对实际使用的封存清单再核一次(assertSealed)', () => {
-  async function wire(e: CliEnv) {
-    const cfg = await e.cfg();
-    const approved = await approveAndConstruct(cfg, e.host);
-    const guard = guardOf(cfg, e.host);
-    await guard.createPrivateDir(cfg.paths.data_dir);
-    await guard.createPrivateDir(cfg.storage.local.root);
-    await mkdirs(e.host.fs, `${cfg.paths.data_dir}/ledger`);
-    const stamp = e.host.clock.now().toISOString().replace(/\D/g, '').slice(0, 14);
-    const { deps } = wirePipeline(cfg, e.host, approved, `b${stamp}-${e.host.proc.newNonce()}`);
-    const spy = { extracts: 0, revisions: 0 };
-    return {
-      spy,
-      run: (o: BuildOptions) =>
-        runBuild(
-          {
-            ...deps,
-            revisions: {
-              allocate: (g) => {
-                spy.revisions++;
-                return deps.revisions.allocate(g);
-              },
-            },
-            extractor: {
-              extract: (c) => {
-                spy.extracts++;
-                return deps.extractor.extract(c);
-              },
+/** 装配真流水线,只数修订号分配与抽取次数。 */
+async function wireOf(e: CliEnv) {
+  const cfg = await e.cfg();
+  const approved = await approveAndConstruct(cfg, e.host);
+  const guard = guardOf(cfg, e.host);
+  await guard.createPrivateDir(cfg.paths.data_dir);
+  await guard.createPrivateDir(cfg.storage.local.root);
+  await mkdirs(e.host.fs, `${cfg.paths.data_dir}/ledger`);
+  const stamp = e.host.clock.now().toISOString().replace(/\D/g, '').slice(0, 14);
+  const { deps } = wirePipeline(cfg, e.host, approved, `b${stamp}-${e.host.proc.newNonce()}`);
+  const spy = { extracts: 0, revisions: 0 };
+  return {
+    spy,
+    run: (o: BuildOptions) =>
+      runBuild(
+        {
+          ...deps,
+          revisions: {
+            allocate: (g) => {
+              spy.revisions++;
+              return deps.revisions.allocate(g);
             },
           },
-          o,
-        ),
-    };
-  }
+          extractor: {
+            extract: (c) => {
+              spy.extracts++;
+              return deps.extractor.extract(c);
+            },
+          },
+        },
+        o,
+      ),
+  };
+}
+
+describe('流水线对实际使用的封存清单再核一次(assertSealed)', () => {
   it('普通构建与重建都在分配修订号与抽取之前调用,抛错即停;不给时照旧', async () => {
     const e = await fresh(false);
     const snap = snapOf(await okBuild(e));
     for (const rebuild of [undefined, snap]) {
-      const w = await wire(e);
+      const w = await wireOf(e);
       const seen: Manifest[] = [];
       const r = await codeOf(
         w.run({
@@ -193,9 +195,41 @@ describe('流水线对实际使用的封存清单再核一次(assertSealed)', ()
       if (rebuild !== undefined) expect(seen[0]?.snapshot_id).toBe(rebuild);
       expect(w.spy).toEqual({ extracts: 0, revisions: 0 });
     }
-    const w = await wire(e);
+    const w = await wireOf(e);
     expect((await codeOf(w.run({ rebuildSnapshotId: snap }))).code).toBe('NO_ERROR');
     expect(w.spy.extracts).toBeGreaterThan(0);
+  });
+});
+
+describe('普通构建也核实际封存清单的接线', () => {
+  it('装配之后封存出 stated 的清单 -> E_CONFIG{sources,not_wired},零修订零抽取', async () => {
+    const e = await fresh(true);
+    wired.open = true; // 只为绕过配置闸,造出「配置闸没拦到」的情形
+    const w = await wireOf(e);
+    wired.open = false;
+    expect(await codeOf(w.run({}))).toEqual({
+      code: 'E_CONFIG',
+      detail: { path: 'sources', reason: 'not_wired' },
+    });
+    expect(w.spy).toEqual({ extracts: 0, revisions: 0 });
+  });
+  it('assertSealed 异步拒绝同样停下:零修订零抽取', async () => {
+    const e = await fresh(false);
+    const snap = snapOf(await okBuild(e));
+    for (const o of [{}, { rebuildSnapshotId: snap }]) {
+      const w = await wireOf(e);
+      const r = await codeOf(
+        w.run({
+          ...o,
+          assertSealed: async () => {
+            await Promise.resolve();
+            throw new KwError('E_REAL_CORPUS_GATE', { reason: 'sources_currency' });
+          },
+        }),
+      );
+      expect(r.code).toBe('E_REAL_CORPUS_GATE');
+      expect(w.spy).toEqual({ extracts: 0, revisions: 0 });
+    }
   });
 });
 

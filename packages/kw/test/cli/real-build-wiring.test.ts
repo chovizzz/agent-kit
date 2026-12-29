@@ -49,6 +49,7 @@ import {
   scenario,
 } from '../real-corpus/env.js';
 import type { Scenario } from '../real-corpus/env.js';
+import { isKwError } from '../../src/ports/errors.js';
 
 /**
  * KW5 S5.3(CONTRACT §19.15):闸后装配件与 CLI 闸接线。全部离线:假传输 / 假适配器、内存文件系统、合成值;
@@ -1216,7 +1217,7 @@ describe('KW5 W9:kw build 真路径的登记、build_id 与额度绑定', () => 
       wire_version: w.pass.judge.wire_version,
       endpoint_origin_sha256: w.pass.judge.endpoint_origin_sha256,
     });
-    expect(start.prompt_versions).toEqual({ extract: 'kw-extract-2', judge: 'kw_verify_v1' });
+    expect(start.prompt_versions).toEqual({ extract: 'kw-extract-3', judge: 'kw_verify_v1' });
     expect({ ...start.gates }).toEqual({ ...BUILD_GATES });
     // 终态一定登记:宿主桩没有 proc,装配在登记之后抛错 -> 终态 failed(不留失联 attempt),原错误上抛
     expect(r.ok).toBe(false);
@@ -1450,9 +1451,12 @@ describe('KW5-CUR(§24 第 5 条):验收记录约束将要使用的封存口径'
       'pass',
     );
     for (const rebuild of [undefined, `s-${'0'.repeat(12)}`])
-      await expect(
-        assertCurrencyApproved({} as never, {} as never, {} as never, rebuild),
-      ).rejects.toMatchObject({ code: 'E_REAL_CORPUS_GATE', detail: { reason: 'pass' } });
+      expect(
+        await assertCurrencyApproved({} as never, {} as never, {} as never, rebuild).then(
+          () => 'RESOLVED',
+          (e: unknown) => (isKwError(e) ? `${e.code}:${String(e.detail['reason'])}` : 'OTHER'),
+        ),
+      ).toBe('E_REAL_CORPUS_GATE:pass');
   });
 });
 

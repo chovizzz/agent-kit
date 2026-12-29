@@ -8,6 +8,7 @@ import { gatewayResponsesCodec } from '../../src/adapters/wire-gateway-responses
 import {
   PROVIDER_OVERHEAD_TOKENS,
   WIRE_OVERHEAD_BYTES,
+  answerModelNames,
   jsonBytes,
   roleModelNames,
   wireInputUpperBound,
@@ -205,5 +206,77 @@ describe('roleModelNames:运行期模型名表(同源)', () => {
     expect(
       roleModelNames({ extract: 'a', verify: 'b', curate: 'c', answer: 'zzzzzz' } as never),
     ).toEqual(['a', 'b', 'c']);
+  });
+});
+
+/** CONTRACT §19.26-c6:接了答题的一侧的模型名表 = 三个角色名 + 答题模型名,估算与真适配器同一个函数。 */
+describe('answerModelNames:答题模型名表(同源)', () => {
+  const name = fc.oneof(
+    fc.string({ minLength: 1, maxLength: 120 }),
+    fc.string({ unit: 'binary', minLength: 1, maxLength: 60 }),
+  );
+  const models = fc.record({ extract: name, verify: name, curate: name });
+  const req = fc.record({
+    system: fc.string({ unit: 'binary', maxLength: 120 }),
+    user: fc.string({ unit: 'binary', maxLength: 120 }),
+  });
+  const make = (
+    codec: WireCodec,
+    id: 'gateway' | 'claude-api',
+    m: { extract: string; verify: string; curate: string },
+    answerModel?: string,
+  ) =>
+    createHttpModelAdapter({
+      id,
+      codec,
+      transport: { post: () => Promise.reject(new Error('unused')) },
+      secret: () => 'unused',
+      models: m,
+      ...(answerModel !== undefined ? { answerModel } : {}),
+      temperature: 0,
+      verifier: {} as never,
+      vouchers: {} as never,
+    });
+  it('P-C6a:配了答题模型的适配器,上界恒等于 answerModelNames 表的估算,且不低于用答题名编码的请求体字节(三个编解码)', async () => {
+    for (const [, codec, id] of CODECS)
+      await holds(
+        fc.property(models, name, req, (m, a, r) => {
+          const bound = make(codec, id, m, a).inputUpperBound(r);
+          expect(bound).toBe(wireInputUpperBound(codec.wire_version, answerModelNames(m, a), r));
+          const wire = codec.encode(
+            { ...r, max_output_tokens: 2_000_000 },
+            { model: a, temperature: 0.123456789 },
+          );
+          expect(bound).toBeGreaterThanOrEqual(utf8.encode(wire.body).length);
+        }),
+        { numRuns: 80 },
+      );
+  });
+  it('M-C6-ANSWER-BOUND-NAMES:答题名最长时表里真的有它(上界恰好多出名字长度之差);没配答题模型的适配器上界不变', () => {
+    const m = { extract: 'm-e', verify: 'm-v', curate: 'm-c' };
+    const long = 'x'.repeat(1003);
+    const r = { system: 's', user: 'u' };
+    const plain = make(gatewayCodec, 'gateway', m).inputUpperBound(r);
+    expect(plain).toBe(wireInputUpperBound(gatewayCodec.wire_version, roleModelNames(m), r));
+    expect(make(gatewayCodec, 'gateway', m, long).inputUpperBound(r)).toBe(plain + 1000);
+    expect(answerModelNames(m, 'a')).toEqual(['m-e', 'm-v', 'm-c', 'a']);
+  });
+  it('答题模型名为空 / 不是字符串 -> E_CONFIG_HALF,适配器构造即失败(不退化成三名表)', () => {
+    const m = { extract: 'm-e', verify: 'm-v', curate: 'm-c' };
+    for (const bad of ['', null, 7]) {
+      for (const f of [
+        () => answerModelNames(m, bad as string),
+        () => make(gatewayCodec, 'gateway', m, bad as string),
+      ]) {
+        let e: unknown;
+        try {
+          f();
+        } catch (x) {
+          e = x;
+        }
+        expect(e).toBeInstanceOf(KwError);
+        expect((e as KwError).code).toBe('E_CONFIG_HALF');
+      }
+    }
   });
 });

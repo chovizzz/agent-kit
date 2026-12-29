@@ -1,7 +1,7 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import type { Format, Manifest, SourceCurrency } from '../../src/ports/types.js';
-import { currencyDrift, currencyOf } from '../../src/source/currency.js';
+import { currencyDrift, currencyOf, manifestVersionFor } from '../../src/source/currency.js';
 import {
   buildManifest,
   manifestDigest,
@@ -104,6 +104,12 @@ describe('版本常量:清单读取集合单独扩到 4,RELEASE.json 的集合�
 });
 
 describe('写法:只有 stated 出键并写版本 4', () => {
+  it('manifestVersionFor:没有 stated -> 3;任一来源为 stated -> 4', () => {
+    const src = (currency?: 'stated') =>
+      ({ id: 'a', format: 'markdown', ...(currency ? { currency } : {}) }) as never;
+    expect(manifestVersionFor([src()])).toBe(3);
+    expect(manifestVersionFor([src(), src('stated')])).toBe(4);
+  });
   it('全 explicit:版本 3、没有 currency 键,MANIFEST.json 等于版本 3 的写法', async () => {
     const w = worldOf([MD, { format: 'csv', currency: 'explicit' }]);
     const snap = await w.freeze(3);
@@ -198,7 +204,25 @@ describe('读回:版本 4 的加核(清单摘要均自洽)', () => {
           source_id: 's0',
         }),
     ],
+    [
+      '同一路径挂在两个来源下',
+      (m) => {
+        const { currency: _c, ...plain } = srcsIn(m)[0] as Record<string, unknown>;
+        void _c;
+        srcsIn(m).push({ ...plain, id: 's9' });
+        const f = filesIn(m).find((x) => x['source_id'] === 's0') as Record<string, unknown>;
+        filesIn(m).push({ ...f, source_id: 's9' });
+      },
+    ],
     ['文件的来源不存在', (m) => Object.assign(filesIn(m)[0] as object, { source_id: 'nope' })],
+    [
+      '来源不存在且文件没有 format(两边都取不到值,不得当作相符)',
+      (m) => {
+        const f = filesIn(m)[0] as Record<string, unknown>;
+        f['source_id'] = 'nope';
+        delete f['format'];
+      },
+    ],
     ['文件的 format 与来源不同', (m) => Object.assign(filesIn(m)[0] as object, { format: 'text' })],
   ];
   it.each(cases)('%s -> currency_shape', async (_name, mut) => {
