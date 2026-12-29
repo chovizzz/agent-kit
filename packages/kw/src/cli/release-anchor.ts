@@ -11,7 +11,11 @@ import { anchorFor, isEligible } from '../publish/checks.js';
 import { isSafeId, layout } from '../publish/layout.js';
 import { assertConsistent, checkReleaseTuple, loadState } from '../publish/state.js';
 import type { TestedRelease } from '../realcorpus/records.js';
-import { EVAL_CONFIRMATION_VERSION, isReleaseIdShape } from '../realcorpus/records.js';
+import {
+  CONFIRMATION_VERSION_KEY,
+  EVAL_CONFIRMATION_VERSION,
+  isReleaseIdShape,
+} from '../realcorpus/records.js';
 import { assertBackendOpen, assertRealCorpusOpen } from './backends.js';
 
 export async function testedReleaseAnchor(
@@ -40,9 +44,9 @@ export async function testedReleaseAnchor(
   return { release_id: anchor.release_id, release_sha256: anchor.release_sha256 };
 }
 
-/** 估算输出里的附加字段:确认记录 2 版除 `by` / `on` / 额度之外要照抄的三项。 */
+/** 估算输出里的附加字段:确认记录 2 版除 `by` / `on` / 额度之外要照抄的三项(键名就是记录里的键名)。 */
 export const confirmationFieldsOf = (t: TestedRelease): Record<string, unknown> => ({
-  confirmation_version: EVAL_CONFIRMATION_VERSION,
+  [CONFIRMATION_VERSION_KEY]: EVAL_CONFIRMATION_VERSION,
   release_id: t.release_id,
   release_sha256: t.release_sha256,
 });

@@ -21,8 +21,8 @@ const GATES = Object.freeze({
   should_refuse_answered: { dir: 'max', limit: 0 },
   conflict_missed: { dir: 'max', limit: 0 },
   kind_mismatch: { dir: 'max', limit: 0 },
-  answer_rate: { dir: 'min', limit: 0.5 },
-  citation_support: { dir: 'min', limit: 0.9 },
+  answer_rate: { dir: 'min', limit: 0.5, rate: true },
+  citation_support: { dir: 'min', limit: 0.9, rate: true },
   answered_any: { dir: 'min', limit: 1 },
   sample_complete: { dir: 'min', limit: null },
 });
@@ -151,8 +151,11 @@ function gatesOf(report) {
     const want = GATES[name].limit ?? report.sample_size;
     // MUTATION-ANCHOR: M-EVALK3-LIMITS(不核限值 -> 换了门槛的题集也能写出固定句并判过)
     if (limit !== want) return 'thresholds_mismatch';
-    if (observed !== null && !(typeof observed === 'number' && Number.isFinite(observed)))
-      return 'gates';
+    // 比率在 0 到 1 之间,其余是计数
+    const inDomain = GATES[name].rate
+      ? typeof observed === 'number' && observed >= 0 && observed <= 1
+      : Number.isSafeInteger(observed) && observed >= 0;
+    if (observed !== null && !inDomain) return 'gates';
     const ok =
       observed !== null && (GATES[name].dir === 'max' ? observed <= want : observed >= want);
     if (status !== (ok ? 'pass' : 'fail')) return 'gates';

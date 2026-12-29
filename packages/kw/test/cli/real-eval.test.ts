@@ -812,6 +812,16 @@ describe('登记之后的结局', () => {
     expect(new Set(whys.slice(1))).toEqual(new Set(['denied:attempt']));
     expect(leaksOf(r)).toEqual([]);
   });
+  it('余额不足落在最后一笔请求:没有后续可拦,终态仍是 failed、不通过', async () => {
+    const b = await world();
+    const last = (await runEval(b)).bodies.length - 1;
+    const r = await runEval(b, { statusOf: (n) => (n === last ? 402 : 200) });
+    expect(r.bodies).toHaveLength(last + 1);
+    expect(`${r.result}|${resultOf(r).terminal}|${String(reportOf(r)['terminal'])}`).toBe(
+      'exit 5|failed|failed',
+    );
+    expect(resultOf(r).outcome).toMatchObject({ passed: false });
+  });
   it('报告提交失败:终态 failed、不通过,用量照实登记', async () => {
     const b = await world();
     const r = await runEval(b, { fault: (op, p) => op === 'link' && p.startsWith(OUT_DIR) });

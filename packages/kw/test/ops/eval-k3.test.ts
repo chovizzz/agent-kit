@@ -249,6 +249,30 @@ describe('三次运行', () => {
       worst_gates: { [name]: { observed: value, passed: false } },
     });
   });
+  it.each([
+    ['wrong_current', -1],
+    ['answer_rate', 1.5],
+    ['sample_complete', 4.5],
+  ])('%s 的观测值 %d 超出取值范围:不采信', async (name, value) => {
+    const w = await drive([{ report: reportOf('ev-k1', { [name]: value }) }]);
+    expect(w.code).toBe(6);
+    expect(w.summary()['reasons']).toContain('gates');
+  });
+  it('某次没有分母(null):逐闸最差值就是 null,不取其余两次的', async () => {
+    const w = await drive([{}, { report: reportOf('ev-k2', { answer_rate: null }) }, {}]);
+    expect(w.code).toBe(5);
+    expect(w.summary()).toMatchObject({
+      worst_gates: { answer_rate: { observed: null, passed: false } },
+    });
+  });
+  it('单个闸的状态与观测值不符:不采信', async () => {
+    const r = reportOf('ev-k1', { wrong_current: 1 });
+    r.verdict.passed = true;
+    for (const g of r.verdict.gates) g.status = 'pass';
+    const w = await drive([{ report: r }]);
+    expect(w.code).toBe(6);
+    expect(w.summary()['reasons']).toContain('gates');
+  });
   it('闸没过而报告写通过:不采信', async () => {
     const r = reportOf('ev-k1', { wrong_current: 1 });
     r.verdict.passed = true;

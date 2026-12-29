@@ -68,7 +68,7 @@ describe('启动链', () => {
     const r = start('ok');
     expect(await r.exited).toBe(0);
     expect(r.events()).toBe(
-      [1, 2, 3].map((k) => `start ev-k${k} cred=true argv0=leak-scan+run\n`).join(''),
+      [1, 2, 3].map((k) => `start ev-k${k} cred=true argv0=leak-scan+run\nend ev-k${k}\n`).join(''),
     );
     expect(existsSync(r.summary)).toBe(true);
     const s = JSON.parse(readFileSync(r.summary, 'utf8')) as Record<string, unknown>;
@@ -84,6 +84,7 @@ describe('启动链', () => {
     expect(r.events()).toContain('start ev-k1');
     r.c.kill('SIGTERM');
     expect(await r.exited).toBe(143);
+    expect(r.out()).not.toContain(r.cred);
     expect(r.events()).toContain('term ev-k1');
     expect(r.events()).not.toContain('start ev-k2');
     expect(existsSync(r.summary)).toBe(true);

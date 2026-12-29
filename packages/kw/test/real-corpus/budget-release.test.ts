@@ -137,9 +137,10 @@ describe('确认记录的版本', () => {
     );
     const { kw_budget_confirmation, release_id, release_sha256 } = V2;
     const seen: string[] = [];
-    for (const add of [{ kw_budget_confirmation }, { release_id }, { release_sha256 }])
+    const all = { kw_budget_confirmation, release_id, release_sha256 };
+    for (const add of [{ kw_budget_confirmation }, { release_id }, { release_sha256 }, all])
       seen.push((await approve({ ...BUILD, ...add }, 'build')).result);
-    expect(seen).toEqual([U('budget_shape'), U('budget_shape'), U('budget_shape')]);
+    expect(seen).toEqual(Array.from({ length: 4 }, () => U('budget_shape')));
   });
 
   it('额度身份不含发布版:换一个发布版重新签,额度身份不变(已计额不会清零)', async () => {

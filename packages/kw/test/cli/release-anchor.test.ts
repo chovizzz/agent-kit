@@ -85,13 +85,13 @@ describe('经 CLI', () => {
     const plain = await f.w.run(argv);
     expect(plain.code).toBe(0);
     const base = f.w.fields();
-    for (const k of ['confirmation_version', 'release_id', 'release_sha256'])
+    for (const k of ['kw_budget_confirmation', 'release_id', 'release_sha256'])
       expect(Object.hasOwn(base, k), k).toBe(false);
     const r = await f.w.run([...argv, '--release', b.release_id]);
     expect(`${r.code}|${r.err}`).toBe('0|');
     expect(f.w.fields()).toEqual({
       ...base,
-      confirmation_version: 2,
+      kw_budget_confirmation: 2,
       release_id: b.release_id,
       release_sha256: b.release_sha256,
     });

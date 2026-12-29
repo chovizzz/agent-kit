@@ -319,9 +319,10 @@ describe('拒绝:读不准就不给合计', () => {
     ] as const) {
       const w = await world();
       putAnswer(w, `${await answerText(quota ?? w.evalId, 100)}${tail}`);
-      seen.push((await refusedRun(w)).split(':')[0] as string);
+      const r = await refusedRun(w);
+      seen.push(`${r.split(':')[0] ?? ''}${r.slice(r.indexOf('||'))}`);
     }
-    expect(seen).toEqual(['E_LEDGER_CORRUPT', 'E_LEDGER_CORRUPT']);
+    expect(seen).toEqual(['E_LEDGER_CORRUPT||0', 'E_LEDGER_CORRUPT||0']);
   });
   it('旗标缺失 / 形状不对:读配置之前就拒', async () => {
     const w = await world();

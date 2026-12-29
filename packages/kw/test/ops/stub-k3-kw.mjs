@@ -21,6 +21,8 @@ else {
   const report = JSON.parse(readFileSync(join(dir, 'report-template.json'), 'utf8'));
   writeFileSync(at('--out'), JSON.stringify({ ...report, run_id }), { flag: 'wx' });
   process.stderr.write('RAW-MODEL-OUTPUT\n');
+  // 退出时才记 end:下一次的 start 必须排在它之后(三次不重叠)
+  process.on('exit', () => appendFileSync(join(dir, 'k3-events.log'), `end ${run_id}\n`));
   process.stdout.write(
     `${JSON.stringify({ outcome: 'passed', run_id, child_exit_code: 0, registry: 'recorded' })}\n`,
   );
