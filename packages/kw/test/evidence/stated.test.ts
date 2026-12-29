@@ -67,6 +67,8 @@ const LINE = '并发上限为 24 个';
 const OTHER: readonly StatedBlock[] = ['other_value'];
 const SAME: readonly StatedBlock[] = ['other_value', 'same_value'];
 const LATER: readonly StatedBlock[] = ['other_value', 'future'];
+/** 来源规则为 `none` 时的作用域。 */
+const NONE = '*';
 const NEW_KEYS = ['stated_current', 'stated_reject', 'stated_blocks'];
 const factOf = (scope: string): string => factIdOf('demo', 'task', 'k:alpha', 'status', scope);
 
@@ -331,7 +333,7 @@ describe('不提升:原因与阻断效果', () => {
     });
     // MUTATION-ANCHOR: M-CUR-HOLD-SCOPES
     expect(o.kind === 'issued' ? o.holds : []).toEqual([
-      { fact_id: factOf(''), authority: 90, value_norm: '24', reason: 'scope', blocks: OTHER },
+      { fact_id: factOf(NONE), authority: 90, value_norm: '24', reason: 'scope', blocks: OTHER },
     ]);
   });
   it('自带作用域不受支持:记录落在来源作用域,提示留在自带的那个键上', async () => {
@@ -339,7 +341,7 @@ describe('不提升:原因与阻断效果', () => {
       over: { scope: 'gray' },
       verdicts: { scope: 'unsupported' },
     });
-    expect(issuedRecord(o)).toMatchObject({ stated_reject: 'scope', claim: { scope: '' } });
+    expect(issuedRecord(o)).toMatchObject({ stated_reject: 'scope', claim: { scope: NONE } });
     expect(o.kind === 'issued' ? o.holds?.map((h) => h.fact_id) : []).toEqual([factOf('gray')]);
   });
   it('候选日期:不受支持 -> date;受支持但晚于快照日 -> future', async () => {
@@ -469,7 +471,7 @@ describe('被否定的值:不请求判定、不签发,只留提示', () => {
     expect(o).toEqual({
       kind: 'gap',
       code: 'value_negated',
-      holds: [{ fact_id: factOf(''), ...HOLD }],
+      holds: [{ fact_id: factOf(NONE), ...HOLD }],
     });
     expect(calls).toHaveLength(0);
   });
@@ -478,7 +480,7 @@ describe('被否定的值:不请求判定、不签发,只留提示', () => {
       over: { scope: 'gray' },
     });
     expect(o.kind === 'gap' ? o.holds : []).toEqual(
-      ['gray', ''].map((s) => ({ fact_id: factOf(s), ...HOLD })),
+      ['gray', NONE].map((s) => ({ fact_id: factOf(s), ...HOLD })),
     );
   });
   it('引文确实否定该值、但候选挂错了实体与属性:仍只有提示,没有记录,也不当证据', async () => {
@@ -494,7 +496,7 @@ describe('被否定的值:不请求判定、不签发,只留提示', () => {
     expect(o).toEqual({
       kind: 'gap',
       code: 'value_negated',
-      holds: [{ fact_id: factIdOf('demo', 'task', 'k:beta', 'owner', ''), ...HOLD }],
+      holds: [{ fact_id: factIdOf('demo', 'task', 'k:beta', 'owner', NONE), ...HOLD }],
     });
     expect(calls).toHaveLength(0);
   });
@@ -527,7 +529,7 @@ describe('没判成的候选:每个返回分支都留提示(表驱动)', () => {
     expect(calls).toHaveLength(1);
     // MUTATION-ANCHOR: M-CUR-HOLD-UNVERIFIED
     expect('holds' in o ? o.holds : undefined).toEqual(
-      ['gray', ''].map((s) => ({
+      ['gray', NONE].map((s) => ({
         fact_id: factOf(s),
         authority: 90,
         value_norm: '24',
@@ -628,7 +630,7 @@ describe('固定夹具上的误挡与漏挡(judge-quality/dev.json;只算护栏,
       'd-un-01': 'current',
       'd-un-02': 'current',
       'd-un-03': 'value_not_literal',
-      'd-un-04': 'boolean',
+      'd-un-04': 'draft',
       'd-un-05': 'draft',
       'd-un-06': 'value_not_literal',
       'd-un-07': 'current',
