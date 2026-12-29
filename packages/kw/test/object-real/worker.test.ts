@@ -23,6 +23,8 @@
  * Worker 桶(含 `setup` 写在桶根的键)、删探测桶,再复核;有残留或任一项查不到即判失败。
  * 轮询不睡眠、有次数与时间上限;上限即成功阈值,观测值打日志(`WK-ROUTE` / `WK-REVOKE`)。
  */
+import { connect, sensitiveHeaders, type IncomingHttpHeaders } from 'node:http2';
+import type { AdminHttpSend } from '../../src/object/https-send.js';
 import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -94,6 +96,64 @@ const WORKER_RATE_LIMIT_BINDING = WORKER_BINDING_NAMES.rateLimit;
 const base = readObjectRealEnv(process.env);
 const wk = readWorkerRealEnv(process.env, base);
 const SIG = ['author', 'ization'].join('');
+/** 多连接观测的批数(每批 `RATE_PROBE.batch` 个,每个请求新建连接);只记日志。 */
+const RATE_MULTI_BATCHES = 3;
+/** 仅限真账号限速探测。每批的并发流共用同一条 TLS 连接，直到恢复检查结束。 */
+function rateSession(origin: string) {
+  const client = connect(origin, { rejectUnauthorized: true });
+  client.on('error', () => client.destroy());
+  const send: AdminHttpSend = (req) =>
+    new Promise((resolve, reject) => {
+      if (req.origin !== origin || req.path !== '/mcp' || req.method !== 'POST') {
+        reject(new Error('unexpected rate probe target'));
+        return;
+      }
+      // HTTP/2 用 :authority,不带 host 头
+      const headers = Object.fromEntries(
+        Object.entries(req.headers).filter(([k]) => k.toLowerCase() !== 'host'),
+      );
+      const stream = client.request({
+        ':method': 'POST',
+        ':path': '/mcp',
+        ...headers,
+        [sensitiveHeaders]: [SIG],
+      });
+      const chunks: Buffer[] = [];
+      let size = 0;
+      let result: IncomingHttpHeaders | undefined;
+      const fail = () => {
+        clearTimeout(timer);
+        reject(new Error('rate probe transport failed'));
+        stream.destroy();
+      };
+      const timer = setTimeout(fail, 30_000);
+      stream.on('error', fail);
+      stream.once('response', (h) => {
+        result = h;
+      });
+      stream.on('data', (chunk: Buffer) => {
+        size += chunk.length;
+        if (size > 2 * 1024 * 1024) fail();
+        else chunks.push(chunk);
+      });
+      stream.once('close', () => {
+        if (!stream.readableEnded) fail();
+      });
+      stream.once('end', () => {
+        clearTimeout(timer);
+        if (!result || typeof result[':status'] !== 'number' || stream.rstCode) return fail();
+        const out: Record<string, string> = {};
+        for (const [key, value] of Object.entries(result)) {
+          if (typeof value === 'string') out[key] = value;
+          if (Array.isArray(value)) out[key] = value.join(', ');
+        }
+        resolve({ status: result[':status'], headers: out, body: Buffer.concat(chunks) });
+      });
+      stream.end(req.body);
+    });
+  return { send, close: () => client.destroy() };
+}
+
 const API_ORIGIN = `${['https', ''].join(':')}//${CF_API_HOST}`;
 const PUBLISH_CLOCK_MS = Date.parse('2026-06-01T08:00:00Z');
 /** 所有输出(setup 的标准输出与错误、Worker 应答、日志行)攒起来,核零命中。 */
@@ -380,13 +440,15 @@ if (base.kind === 'off' || wk.kind === 'off') {
       path?: string;
       /** 收敛轮询里的探测:瞬态错误是预期的,不计故障(由 `pollSettling` 决定记不记)。 */
       uncounted?: boolean;
+      rateSend?: AdminHttpSend;
     },
   ): Promise<{
     status: number;
     text: string;
     headers: Readonly<Record<string, string | undefined>>;
   }> {
-    const raw = createHttpsAdminSend({ timeoutMs: 30_000, maxResponseBytes: 2 * 1024 * 1024 });
+    const raw =
+      o.rateSend ?? createHttpsAdminSend({ timeoutMs: 30_000, maxResponseBytes: 2 * 1024 * 1024 });
     const send = workerGuard(o.uncounted === true ? raw : counted(raw), origin);
     const method = o.method ?? 'POST';
     const bytes = method === 'GET' ? new Uint8Array(0) : utf8(JSON.stringify(o.body ?? {}));
@@ -444,49 +506,84 @@ if (base.kind === 'off' || wk.kind === 'off') {
     // 发送方式够不够判「必须出现 429」:常量被调小即红(不靠阅读者核对)
     expect(rateProbeSound(RATE_PROBE, WORKER_RATE_LIMIT), 'rate probe too weak').toBe(true);
     const ping = { jsonrpc: '2.0', id: 30, method: 'ping' };
-    const hits: RateHit[] = [];
-    const t0 = Date.now();
-    let r: RateRound = rateRound([], FIXED.rate.body);
-    let state: 'seen' | 'exhausted' | 'continue' = 'continue';
-    for (let batches = 1; state === 'continue'; batches++) {
-      const tb = Date.now();
-      const batch = await Promise.all(
-        Array.from({ length: RATE_PROBE.batch }, async (): Promise<RateHit> => {
-          try {
-            const s = await callWorker(origin, { bearer, body: ping });
-            return { status: s.status, text: s.text, cacheControl: s.headers['cache-control'] };
-          } catch {
-            return { error: true };
-          }
-        }),
-      );
-      hits.push(...batch);
-      r = rateRound(hits, FIXED.rate.body);
-      const b = rateRound(batch, FIXED.rate.body);
+    // 多连接观测(§20.24 第 11 条,owner 12-29 定「接受并写明」):每个请求新建连接,平台按机房 / 实例分别计数,
+    // 实测可全部放行。只记日志、不作判据;放在同连接验收之前,消耗的计数只会让后面更早见到 429。
+    {
+      const multi: RateHit[] = [];
+      const colos = new Set<string>();
+      for (let i = 0; i < RATE_MULTI_BATCHES; i++) {
+        const batch = await Promise.all(
+          Array.from({ length: RATE_PROBE.batch }, async (): Promise<RateHit> => {
+            try {
+              const s = await callWorker(origin, { bearer, body: ping });
+              const colo = s.headers['cf-ray']?.split('-').pop();
+              if (colo && /^[A-Z]{3}$/.test(colo)) colos.add(colo);
+              return { status: s.status, text: s.text, cacheControl: s.headers['cache-control'] };
+            } catch {
+              return { error: true };
+            }
+          }),
+        );
+        multi.push(...batch);
+      }
+      const m = rateRound(multi, FIXED.rate.body);
       log(
-        `WK-RATE batch=${batches} n=${batch.length} ok=${b.ok} limited=${b.limited} other=${b.other} total=${hits.length} total_ok=${r.ok} total_limited=${r.limited} errors=${r.errors} bad429=${r.bad429} other_status=${r.otherStatus} limit=${WORKER_RATE_LIMIT.limit} period=${WORKER_RATE_LIMIT.period} ms=${Date.now() - tb} elapsed=${Date.now() - t0}`,
+        `WK-RATE-MULTI n=${multi.length} ok=${m.ok} limited=${m.limited} errors=${m.errors} bad429=${m.bad429} other_status=${m.otherStatus} colos=${[...colos].sort().join(',')}`,
       );
-      expect(r.other, 'unexpected replies during the rate probe').toBe(0);
-      state = rateProbeNext(RATE_PROBE, {
-        batches,
-        elapsedMs: Date.now() - t0,
-        seen: rateSeen(r),
-      });
     }
-    expect(
-      state,
-      'no fixed 429 under sustained over-limit traffic: the rate limit did not hold',
-    ).toBe('seen');
-    const refill = await pollSettling({
-      maxTries: 100,
-      deadlineMs: 60_000,
-      now: Date.now,
-      onFault: () => faults++,
-      call: () => callWorker(origin, { bearer, body: ping, uncounted: true }),
-      hit: (s) => s.status === 200,
-    });
-    log(`WK-RATE-REFILL ms=${String(refill.ms)} tries=${refill.tries} errors=${refill.errors}`);
-    expect(refill.ms, 'rate window never reopened').not.toBeNull();
+    const session = rateSession(origin);
+    const colos = new Set<string>();
+    try {
+      const hits: RateHit[] = [];
+      const t0 = Date.now();
+      let r: RateRound = rateRound([], FIXED.rate.body);
+      let state: 'seen' | 'exhausted' | 'continue' = 'continue';
+      for (let batches = 1; state === 'continue'; batches++) {
+        const tb = Date.now();
+        const batch = await Promise.all(
+          Array.from({ length: RATE_PROBE.batch }, async (): Promise<RateHit> => {
+            try {
+              const s = await callWorker(origin, { rateSend: session.send, bearer, body: ping });
+              const colo = s.headers['cf-ray']?.split('-').pop();
+              if (colo && /^[A-Z]{3}$/.test(colo)) colos.add(colo);
+              return { status: s.status, text: s.text, cacheControl: s.headers['cache-control'] };
+            } catch {
+              return { error: true };
+            }
+          }),
+        );
+        log('WK-RATE-COLO h2 ' + [...colos].join(','));
+        hits.push(...batch);
+        r = rateRound(hits, FIXED.rate.body);
+        const b = rateRound(batch, FIXED.rate.body);
+        log(
+          `WK-RATE batch=${batches} n=${batch.length} ok=${b.ok} limited=${b.limited} other=${b.other} total=${hits.length} total_ok=${r.ok} total_limited=${r.limited} errors=${r.errors} bad429=${r.bad429} other_status=${r.otherStatus} limit=${WORKER_RATE_LIMIT.limit} period=${WORKER_RATE_LIMIT.period} ms=${Date.now() - tb} elapsed=${Date.now() - t0}`,
+        );
+        expect(r.other, 'unexpected replies during the rate probe').toBe(0);
+        state = rateProbeNext(RATE_PROBE, {
+          batches,
+          elapsedMs: Date.now() - t0,
+          seen: rateSeen(r),
+        });
+      }
+      expect(
+        state,
+        'no fixed 429 under sustained over-limit traffic: the rate limit did not hold',
+      ).toBe('seen');
+      const refill = await pollSettling({
+        maxTries: 100,
+        deadlineMs: 60_000,
+        now: Date.now,
+        onFault: () => faults++,
+        call: () =>
+          callWorker(origin, { rateSend: session.send, bearer, body: ping, uncounted: true }),
+        hit: (s) => s.status === 200,
+      });
+      log(`WK-RATE-REFILL ms=${String(refill.ms)} tries=${refill.tries} errors=${refill.errors}`);
+      expect(refill.ms, 'rate window never reopened').not.toBeNull();
+    } finally {
+      session.close();
+    }
   }
 
   /** 输出零命中。放在判定与重做之外:命中不会被记成「无结论」;输出与敏感值跨尝试累积,中途失败也扫。 */
