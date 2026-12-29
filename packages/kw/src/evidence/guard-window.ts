@@ -175,6 +175,13 @@ export function headOf(text: string): string {
   return out.filter((l) => !/^\s*draft\s*[:=]\s*["']?(?:false|no)["']?\s*$/i.test(l)).join('\n');
 }
 
+/** 文件开头里写明生效时间的行(「生效」「effective_from」等键或标签)。 */
+export function headEffectiveLines(head: string): string[] {
+  return head
+    .split('\n')
+    .filter((l) => /effective|valid[ _-]?(?:from|since)|生效|施行|实施|启用/i.test(l));
+}
+
 /** 建索引;字节不是合法 UTF-8 → null(调用方按取不到窗口处理)。 */
 export function indexGuardFile(
   bytes: Uint8Array,
@@ -226,7 +233,13 @@ function isSentenceEnd(text: string, i: number, lineBound: boolean): boolean {
   const c = text[i] as string;
   if ('\u3002!?\uff01\uff1f\u2026'.includes(c)) return true;
   if (c === '\n') return lineBound;
-  return c === '.' && (i + 1 >= text.length || /\s/u.test(text[i + 1] as string));
+  if (c !== '.') return false;
+  if (i + 1 >= text.length) return true;
+  if (!/\s/u.test(text[i + 1] as string)) return false;
+  // 句点后面接小写字母,多半是缩写(「5 sec. changed to」):不当句末
+  let j = i + 1;
+  while (j < text.length && /\s/u.test(text[j] as string)) j++;
+  return !/[a-z]/.test(text[j] ?? '');
 }
 
 function sentenceAround(text: string, unit: Unit, from: number, to: number): Span {
@@ -290,8 +303,8 @@ export function guardWindowOf(
     const prev = sec.units[i - 1];
     if (prev !== undefined) context.add(prev);
     if (u.kind === 'paragraph' && prev?.kind === 'paragraph') {
-      // 「以下写法不可用:」单独成段,后面跟的是段落
-      if (/[:\uff1a]\s*$/u.test(sliceOf(text, prev)))
+      // 「以下写法不可用:」「禁止」一类单独成段的短语没有句末标点,统领后面的段落
+      if (!/[\u3002.!?\uff01\uff1f\u2026][^\p{L}\p{N}]*$/u.test(sliceOf(text, prev)))
         governing.add(lastSentence(sliceOf(text, prev)));
     }
     if (u.header !== undefined) {

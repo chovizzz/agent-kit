@@ -1,7 +1,7 @@
 import type { FieldName, StatedBlock, StatedReject, Verdict } from '../ports/types.js';
 import type { BoundEvidence } from './bind.js';
 import type { GuardIndex, GuardWindow } from './guard-window.js';
-import { guardWindowOf } from './guard-window.js';
+import { guardWindowOf, headEffectiveLines } from './guard-window.js';
 import {
   DRAFT,
   foldText,
@@ -158,7 +158,10 @@ export function guardStated(b: BoundEvidence, ctx: StatedContext): StatedGuard {
   const w: GuardWindow = guardWindowOf(ctx.index, b.evidence.locator, b.quote);
   const texts = [...w.own.map((o) => w.text.slice(o.start, o.end)), ...w.context];
   const signals = valueSignals(w, b.value);
-  const dates = texts.map((t) => dateSignals(t, ctx.snapshot_date));
+  // MUTATION-ANCHOR: M-CUR-HEAD-DATE(不看文件开头的生效行 -> 整份文件尚未生效也照常提升)
+  const dates = [...texts, ...headEffectiveLines(w.head)].map((t) =>
+    dateSignals(t, ctx.snapshot_date),
+  );
   // MUTATION-ANCHOR: M-CUR-BOOLEAN(去掉 -> 是非类的值被提升)
   const boolean = isBooleanValue(b.value);
   // MUTATION-ANCHOR: M-CUR-DRAFT-WINDOW(只看引文 -> 前一单元、标题、引导段里的草案声明漏掉)
@@ -166,7 +169,7 @@ export function guardStated(b: BoundEvidence, ctx: StatedContext): StatedGuard {
   const draft = texts.some((t) => hitsLexicon(t, DRAFT)) || hitsLexicon(w.head, HEAD_DRAFT);
   const lateClaim = b.effective_date !== undefined && b.effective_date > ctx.snapshot_date;
   const checks: Partial<Record<StatedReject, boolean>> = {
-    window: !w.complete,
+    window: !w.complete || signals.truncated,
     draft,
     boolean,
     value_not_literal: !signals.literal,
@@ -174,10 +177,12 @@ export function guardStated(b: BoundEvidence, ctx: StatedContext): StatedGuard {
     stale_value: signals.staleValue,
     // MUTATION-ANCHOR: M-CUR-STALE-CONTEXT(去掉 -> 「旧版配置」标题下、已废弃文件里的值被提升)
     stale_context:
+      signals.changedLater ||
       texts.some(
         (t) =>
           hitsLexicon(t, STALE) || hitsLexicon(t, STALE_WEAK) || /~~|<(?:del|s|strike)\b/i.test(t),
-      ) || hitsLexicon(w.head, HEAD_STALE),
+      ) ||
+      hitsLexicon(w.head, HEAD_STALE),
     // MUTATION-ANCHOR: M-CUR-SCOPE-LITERAL(去掉 -> 自拟作用域的陈述被提升)
     scope: b.scope_claimed,
     // MUTATION-ANCHOR: M-CUR-WINDOW-FUTURE(去掉窗口一半 -> 候选漏报的未来日期不拦)

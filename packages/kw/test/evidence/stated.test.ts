@@ -191,6 +191,14 @@ const ROWS: Row[] = [
   ['小数', '# 检索\n\n权重取 5.5 分。\n', '权重取 5.5 分', '5', 'value_not_literal', OTHER],
   ['百分数', '# 检索\n\n采样占比为 5%。\n', '占比为 5%', '5', 'value_not_literal', OTHER],
   ['数量级', '# 检索\n\n容量为 5 万条。\n', '容量为 5 万条', '5', 'value_not_literal', OTHER],
+  [
+    '比较符号隔着空格',
+    '# 检索\n\n并发上限 ≤ 5 个。\n',
+    '上限 ≤ 5 个',
+    '5',
+    'value_not_literal',
+    OTHER,
+  ],
   ['比较符号', '# 检索\n\n并发上限≤5 个。\n', '上限≤5 个', '5', 'value_not_literal', OTHER],
   ['引文把长数截短', '# 检索\n\n并发上限为 15 个。\n', '5 个。\n', '5', 'value_not_literal', OTHER],
   ['推断值', '# 检索\n\n每组一对实例。\n', '每组一对实例', '2', 'value_not_literal', OTHER],
@@ -246,6 +254,15 @@ const ROWS: Row[] = [
     'stale_context',
     OTHER,
   ],
+  ['改动写在下一句', `# 检索\n\n${LINE}。后改为 32 个。\n`, LINE, '24', 'stale_context', OTHER],
+  [
+    '英文缩写的句点不断句',
+    '# Pool\n\nTimeout: 24 sec. changed to 32 sec.\n',
+    'Timeout: 24 sec',
+    '24',
+    'stale_value',
+    SAME,
+  ],
   ['删除线', `# 检索\n\n~~当前${LINE}。~~\n`, LINE, '24', 'stale_context', OTHER],
   // MUTATION-ANCHOR: M-CUR-NEG-UNCLEAR
   ['同句别处有否定词', `# 检索\n\n${LINE},无人复核。\n`, LINE, '24', 'negation_unclear', OTHER],
@@ -272,6 +289,16 @@ const ROWS: Row[] = [
     '24',
     'negation_unclear',
     OTHER,
+  ],
+  ['单独成段的「禁止」', `# 检索\n\n禁止\n\n${LINE}。\n`, LINE, '24', 'negation_unclear', OTHER],
+  // MUTATION-ANCHOR: M-CUR-HEAD-DATE
+  [
+    '文件头写明将来才生效',
+    `---\neffective_from: 2026-07-01\n---\n# 检索\n\n甲。\n\n## 取值\n\n${LINE}。\n`,
+    LINE,
+    '24',
+    'future',
+    LATER,
   ],
   // MUTATION-ANCHOR: M-CUR-WINDOW-FUTURE
   ['原文写未来日期', `# 检索\n\n自 2026-07-01 起${LINE}。\n`, LINE, '24', 'future', LATER],
@@ -447,6 +474,16 @@ describe('取不到窗口', () => {
     expect(hits(200_000)).toEqual(['window']);
     expect(hits(50_000)).toEqual([]);
   });
+  it('同一个值在引文里出现太多次:不逐处硬扫,按取不到窗口', () => {
+    const rep = (n: number): string => `# 检索\n\n${'取值 24 个 '.repeat(n)}\n`;
+    const hits = (n: number): string[] => {
+      const t = rep(n);
+      return [...guardStated(boundIn(t, t.slice(6, -1), '24'), statedCtx(t)).hits];
+    };
+    // MUTATION-ANCHOR: M-CUR-HIT-CAP
+    expect(hits(33)).toEqual(['window']);
+    expect(hits(32)).toEqual([]);
+  });
   it('快照日不合法:按日期存疑', () => {
     const clean = `# 检索\n\n${LINE}。\n`;
     const g = guardStated(boundIn(clean, LINE, '24'), statedCtx(clean, { date: 'n/a' }));
@@ -580,7 +617,12 @@ describe('接线:只看封存清单', () => {
     expect(p.auth.verify(r)).toBe(true);
     expect(p.auth.verify(stripped)).toBe(false);
     expect(p.auth.verify({ ...r, stated_blocks: [] })).toBe(false);
-    expect(p.auth.verify({ ...stripped, stated_current: true })).toBe(false);
+    expect(p.auth.verify({ ...r, stated_reject: 'date' })).toBe(false);
+    const good = await run(`# 检索\n\n${LINE}。\n`, LINE, '24');
+    const { stated_current: _c, ...plain } = issuedRecord(good.o);
+    void _c;
+    expect(good.p.auth.verify(issuedRecord(good.o))).toBe(true);
+    expect(good.p.auth.verify(plain)).toBe(false);
   });
 });
 

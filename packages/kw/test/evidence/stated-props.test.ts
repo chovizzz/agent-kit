@@ -78,9 +78,9 @@ describe('PC2 explicit 来源:签发结果与引入本功能之前的函数一�
       weight: 8,
       arbitrary: fc
         .record({
-          entity: fc.constant<Verdict>('supported'),
+          entity: verdict,
           attribute: verdict,
-          statement: fc.constant<Verdict>('supported'),
+          statement: verdict,
           value: verdict,
           effective: verdict,
           effective_date: verdict,
@@ -147,12 +147,23 @@ describe('PC2 explicit 来源:签发结果与引入本功能之前的函数一�
         // MUTATION-ANCHOR: M-CUR-EXPLICIT-BYTES
         expect(canonicalJson(now)).toBe(canonicalJson(was));
         expect(a.calls).toEqual(z.calls);
-        const k = now.kind === 'issued' ? `issued.${now.record.hedged}` : now.kind;
+        const k =
+          now.kind === 'issued'
+            ? `issued.${now.record.hedged}`
+            : now.kind === 'gap'
+              ? `gap.${now.hint?.reason ?? now.code}`
+              : now.kind;
         seen[k] = (seen[k] ?? 0) + 1;
       }),
       { numRuns: 600, seed: 20261229 },
     );
-    for (const k of ['issued.true', 'issued.false', 'gap', 'judge_failed'])
+    for (const k of [
+      'issued.true',
+      'issued.false',
+      'gap.entity_or_attribute',
+      'gap.statement_or_value',
+      'judge_failed',
+    ])
       expect(seen[k] ?? 0, k).toBeGreaterThan(20);
   });
 });

@@ -227,8 +227,6 @@ export const STALE_EN = [
   'as of',
   'at the time',
   'prior to',
-  'has been replaced',
-  'was replaced',
   'has been removed',
   'was removed',
 ];

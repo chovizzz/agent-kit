@@ -113,14 +113,19 @@ export function boundedOccurrences(text: string, within: Span, value: string): n
     const end = at + value.length;
     const pre = cpBefore(text, at);
     const post = cpAt(text, end);
-    const gap = /^[ \t\u00a0]+(?=[十百千万亿%\uff05\u2030\u00b0\u2103])/u.test(
-      text.slice(end, end + 8),
-    );
+    // 隔着任意长的空白也算:「5 万」「5 %」「≤ 5」
+    let next = end;
+    while (next < text.length && /\s/u.test(text[next] as string)) next++;
+    let prior = at;
+    while (prior > 0 && /\s/u.test(text[prior - 1] as string)) prior--;
+    const spaced =
+      /[十百千万亿%\uff05\u2030\u00b0\u2103]/u.test(text[next] ?? '') ||
+      /[<>~\uff1c\uff1e\uff5e\u2264\u2265\u2248\u2260\u00b1]/u.test(text[prior - 1] ?? '');
     // MUTATION-ANCHOR: M-CUR-VALUE-LITERAL(去掉边界判断 -> `5` 命中 `15`)
     if (
       edgeOk(first, pre, cpBefore(text, at - pre.length), 'before') &&
       edgeOk(last, post, cpAt(text, end + post.length), 'after') &&
-      !(isDigit(last) && gap)
+      !(isDigit(last) && spaced)
     )
       out.push(at);
   }
@@ -136,7 +141,12 @@ function isClauseCut(text: string, i: number): boolean {
   );
 }
 
+/** 逐处检查的出现次数上限:超过按取不到窗口处理,避免对同一长句反复扫描。 */
+export const MAX_VALUE_HITS = 32;
+
 export type ValueSignals = {
+  /** 出现次数超过上限,没有逐处查完。 */
+  truncated: boolean;
   /** 引文里至少有一处边界合格的逐字出现。 */
   literal: boolean;
   /** 任一处出现被确定地否定:分句内值之前有否定词,或值之后紧跟否定词。 */
@@ -145,11 +155,15 @@ export type ValueSignals = {
   negationUnclear: boolean;
   /** 任一处出现所在分句有旧值标记,或同句里值后面跟着改动动词。 */
   staleValue: boolean;
+  /** 同一单元里、值所在句之后出现改动动词(「为 5。后改为 6。」):说不清改的是不是它。 */
+  changedLater: boolean;
 };
 
 export function valueSignals(w: GuardWindow, value: string): ValueSignals {
   const { text } = w;
-  const hits = boundedOccurrences(text, w.quote, value);
+  const all = boundedOccurrences(text, w.quote, value);
+  // MUTATION-ANCHOR: M-CUR-HIT-CAP(去掉上限 -> 大量重复的值逐处全扫)
+  const hits = all.slice(0, MAX_VALUE_HITS);
   let negated = false;
   let staleValue = false;
   for (const at of hits) {
@@ -178,7 +192,19 @@ export function valueSignals(w: GuardWindow, value: string): ValueSignals {
     w.sentences.some((s) => hasNegation(maskValue(text, s, hits, value.length))) ||
     w.governing.some(hasNegation) ||
     [...w.own.map((o) => sliceOf(text, o)), ...w.context].some((t) => hitsLexicon(t, REFUTE));
-  return { literal: hits.length > 0, negated, negationUnclear, staleValue };
+  const firstHit = hits[0];
+  const after = firstHit === undefined ? Infinity : firstHit + value.length;
+  const changedLater = w.own.some(
+    (o) => o.end > after && hitsLexicon(text.slice(Math.max(o.start, after), o.end), CHANGE),
+  );
+  return {
+    truncated: all.length > hits.length,
+    literal: hits.length > 0,
+    negated,
+    negationUnclear,
+    staleValue,
+    changedLater,
+  };
 }
 
 const sliceOf = (text: string, s: Span): string => text.slice(s.start, s.end);
