@@ -159,6 +159,7 @@ describe('值的边界', () => {
     ['$5', '5', false],
     // MUTATION-ANCHOR: M-CUR-VALUE-INVISIBLE
     ['1\u200b5', '5', false],
+    ['pre\u200bprod', 'prod', false], // 非数字:只有不可见字符这一条拦得住
     ['≤\u200b5', '5', false],
     ['5\u200b%', '5', false],
     ['5 \u200b万', '5', false],
