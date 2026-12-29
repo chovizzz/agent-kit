@@ -452,7 +452,7 @@ if (base.kind === 'off' || wk.kind === 'off') {
       );
       const r = rateRound(hits, FIXED.rate.body);
       log(
-        `WK-RATE round=${round} n=${hits.length} ok=${r.ok} limited=${r.limited} other=${r.other} capacity=${RATE_CAPACITY} ms=${Date.now() - t0}`,
+        `WK-RATE round=${round} n=${hits.length} ok=${r.ok} limited=${r.limited} other=${r.other} errors=${r.errors} bad429=${r.bad429} other_status=${r.otherStatus} capacity=${RATE_CAPACITY} ms=${Date.now() - t0}`,
       );
       expect(r.other, 'unexpected replies during the rate probe').toBe(0);
       if (rateSeen(r)) seen = r;
@@ -545,14 +545,15 @@ if (base.kind === 'off' || wk.kind === 'off') {
               expect(s1.steps.find((s) => s.id === id)?.outcome, id).toBe('applied');
             const rid = s1.token_id;
             expect(rid).toMatch(/^tk-[0-9a-f]{20}$/);
-            // 开门块核实 b:生产解析在真应答上不报 api_shape,平台请求日志是关的
+            // 开门块核实 b:生产解析在真应答上不报 api_shape;按生产口径(两项都不是 true)平台请求日志是关的。
+            // 平台给没给这两个字段由上面的 WK-OBS 记下(null = 没给,生产同样按关处理)
             const ws = await createCfAdminApi({
               account,
               adminValue: on.admin,
               send: adminSend,
             }).workerSettings(WK.worker);
             expect(
-              ws === null ? 'worker_missing' : [ws.observability, ws.logpush === true],
+              ws === null ? 'worker_missing' : [ws.observability === true, ws.logpush === true],
               'worker settings parsed by production code',
             ).toEqual([false, false]);
             // 1b. workers.dev 路由由 setup 打开:读回,并在其后立即轮询就绪(时限口径仍从打开后起算)

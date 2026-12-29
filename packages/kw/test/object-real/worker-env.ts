@@ -489,8 +489,12 @@ export type RateRound = {
   readonly ok: number;
   /** 固定 429 应答(体 = 固定字节,带 `no-store`)。 */
   readonly limited: number;
-  /** 其余一切(别的状态、429 而体或头不对、传输失败)。 */
+  /** 其余一切(别的状态、429 而体或头不对、传输失败)= 下面三项之和。 */
   readonly other: number;
+  /** `other` 的分类(只是计数,不含应答内容):传输失败、429 而体或头不对、别的状态码。 */
+  readonly errors: number;
+  readonly bad429: number;
+  readonly otherStatus: number;
 };
 
 /**
@@ -500,15 +504,18 @@ export type RateRound = {
 export function rateRound(hits: readonly RateHit[], fixedBody: string): RateRound {
   let ok = 0;
   let limited = 0;
-  let other = 0;
+  let errors = 0;
+  let bad429 = 0;
+  let otherStatus = 0;
   for (const h of hits) {
-    if ('error' in h) other++;
+    if ('error' in h) errors++;
     else if (h.status === 200) ok++;
     // MUTATION-ANCHOR: M-OREAL-WK-RATE-FIXED
     else if (h.status === 429 && h.text === fixedBody && h.cacheControl === 'no-store') limited++;
-    else other++;
+    else if (h.status === 429) bad429++;
+    else otherStatus++;
   }
-  return { ok, limited, other };
+  return { ok, limited, other: errors + bad429 + otherStatus, errors, bad429, otherStatus };
 }
 
 // MUTATION-ANCHOR: M-OREAL-WK-RATE-SEEN

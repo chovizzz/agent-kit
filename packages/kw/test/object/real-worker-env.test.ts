@@ -645,6 +645,19 @@ describe('object-real Worker 开门块的两项核实(纯函数)', () => {
     expect(observabilityShape(env({ observability: { enabled: 'no', logs: 3 } }))).toBe(
       'obs=keys:enabled,logs enabled=bad logs=bad traces=absent logpush=absent',
     );
+    // 分项里的未知键与数组:同样只记 `?` / bad
+    expect(
+      observabilityShape(
+        env({
+          observability: { enabled: true, logs: { 'X-Planted': 1, enabled: 'y' }, traces: [] },
+        }),
+      ),
+    ).toBe(
+      'obs=keys:enabled,logs,traces enabled=true logs=keys:?,enabled/enabled=bad traces=bad logpush=absent',
+    );
+    expect(observabilityShape(env({ observability: [] }))).toBe(
+      'obs=bad enabled=absent logs=absent traces=absent logpush=absent',
+    );
     expect(observabilityShape(env({ logpush: true }))).toBe(
       'obs=absent enabled=absent logs=absent traces=absent logpush=true',
     );
@@ -668,23 +681,31 @@ describe('object-real Worker 开门块的两项核实(纯函数)', () => {
   // MUTATION-ANCHOR(测试侧): M-OREAL-WK-RATE-FIXED、M-OREAL-WK-RATE-SEEN
   it('rateRound / rateSeen:固定 429 才算限流;须同轮有 200、没有别的应答', () => {
     const r = rateRound([ok, limited, ok, limited, limited], FIXED_BODY);
-    expect(r).toEqual({ ok: 2, limited: 3, other: 0 });
+    expect(r).toEqual({ ok: 2, limited: 3, other: 0, errors: 0, bad429: 0, otherStatus: 0 });
     expect(rateSeen(r)).toBe(true);
     // 没有 429:不成立(下一轮或失败)
     expect(rateSeen(rateRound([ok, ok], FIXED_BODY))).toBe(false);
     // 一律 429(阈值成了 0):不成立
     expect(rateSeen(rateRound([limited, limited], FIXED_BODY))).toBe(false);
     // 429 而体不是固定字节(平台自己的限流页)、缺 no-store、别的状态、传输失败:都记 other,不成立
-    const others: RateHit[] = [
-      { status: 429, text: 'Too Many Requests', cacheControl: 'no-store' },
-      { status: 429, text: FIXED_BODY, cacheControl: undefined },
-      { status: 429, text: FIXED_BODY, cacheControl: 'no-store, max-age=0' },
-      { status: 503, text: '{"error":"unavailable"}', cacheControl: 'no-store' },
-      { error: true },
+    const others: Array<[RateHit, 'errors' | 'bad429' | 'otherStatus']> = [
+      [{ status: 429, text: 'Too Many Requests', cacheControl: 'no-store' }, 'bad429'],
+      [{ status: 429, text: FIXED_BODY, cacheControl: undefined }, 'bad429'],
+      [{ status: 429, text: FIXED_BODY, cacheControl: 'no-store, max-age=0' }, 'bad429'],
+      [{ status: 503, text: '{"error":"unavailable"}', cacheControl: 'no-store' }, 'otherStatus'],
+      [{ error: true }, 'errors'],
     ];
-    for (const o of others) {
+    for (const [o, kind] of others) {
       const x = rateRound([ok, limited, o], FIXED_BODY);
-      expect(x, JSON.stringify(o)).toEqual({ ok: 1, limited: 1, other: 1 });
+      expect(x, JSON.stringify(o)).toEqual({
+        ok: 1,
+        limited: 1,
+        other: 1,
+        errors: 0,
+        bad429: 0,
+        otherStatus: 0,
+        [kind]: 1,
+      });
       expect(rateSeen(x), JSON.stringify(o)).toBe(false);
     }
   });

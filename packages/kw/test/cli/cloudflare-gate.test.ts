@@ -229,7 +229,11 @@ describe('kw build / pull 配置为 cloudflare(生产开门表与生产装配)',
     a.e.host.mcpIo = io.io;
     const m = await a.e.run(['mcp', '--release', id, '--config', CONFIG]);
     expect(`${m.code}|${m.err}`).toBe('0|');
-    expect(io.out.length).toBeGreaterThan(0);
+    const reply = JSON.parse(io.out.join('').trim().split('\n')[0] ?? '{}') as Record<
+      string,
+      unknown
+    >;
+    expect([Object.hasOwn(reply, 'result'), Object.hasOwn(reply, 'error')]).toEqual([true, false]);
   });
 
   it('status --remote 与 remote-purge 经生产开门表:读到未撤销,清除到 purged', async () => {
@@ -394,7 +398,7 @@ describe('§20.9 再核:上传前与每次提交发送前', () => {
 });
 
 describe('镜像来源核对(M-RS-MIRROR-ORIGIN 的 cloudflare 生产接线)', () => {
-  it('从 local 切到 cloudflare 后 status -> E_STORE_CORRUPT{mirror_foreign},mcp 不进入循环;零请求', async () => {
+  it('从 local 切到 cloudflare 后 status -> E_STORE_CORRUPT{mirror_foreign},mcp 不进入循环,pull 报同一原因', async () => {
     const f = seeded();
     const m = await machine(f);
     m.e.mem.writeFile(CONFIG, m.localYaml, 0o600);
@@ -411,6 +415,12 @@ describe('镜像来源核对(M-RS-MIRROR-ORIGIN 的 cloudflare 生产接线)', (
     const r = await m.e.run(['mcp', '--release', id, '--config', CONFIG]);
     expect([r.code, r.err.includes('mirror_foreign')]).toEqual([7, true]);
     expect(io.out).toEqual([]);
+    // status 与 mcp 读本机副本,零请求
     expect(f.seen).toEqual([]);
+    // pull 连上之后、写本机之前核来源:本机目录里是 local 时期的版本 -> 同一原因,本机版本不变
+    const p = await m.run('pull');
+    expect([p.code, p.err.includes('mirror_foreign')]).toEqual([7, true]);
+    expect(await localCurrent(m)).toBe(id);
+    expect(f.keys(B).includes('current')).toBe(false);
   });
 });

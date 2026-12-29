@@ -139,10 +139,11 @@ describe('生产开门表(6b3 开门)', () => {
     const e = cliEnv({ host: { env: ENV, objectSend: () => f.send } });
     const nas = { ...cfgOf(), storage: { ...cfgOf().storage, backend: 'nas' as never } };
     let assembled = 0;
+    const emitted: Array<Record<string, unknown>> = [];
     const p = await settled(
       cmdRemotePurge(nas, flags(true), {
         clock: { now: () => new Date(T0) },
-        emit: () => undefined,
+        emit: (x) => void emitted.push(x),
         assemble: (c) => {
           assembled++;
           return purgeAssemblyOf(e.host)(c);
@@ -155,6 +156,7 @@ describe('生产开门表(6b3 开门)', () => {
       detail: { backend: 'nas' },
     });
     expect(assembled).toBe(0);
+    expect(emitted).toEqual([]);
     const s = await settled(cmdRemoteStatus(nas, { host: e.host }));
     expect(s).toMatchObject({
       ok: false,

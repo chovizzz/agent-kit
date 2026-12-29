@@ -118,7 +118,8 @@ describe('拒绝次序', () => {
     });
     expect(assembled).toBe(0);
     const cf = await run('cloudflare');
-    expect(cf.r).toMatchObject({ ok: false });
+    // 装配是本用例的抛错假件:越过开门表、进了装配
+    expect(cf.r).toMatchObject({ ok: false, message: 'assembled' });
     expect(cf.assembled).toBe(1);
   });
 
