@@ -796,6 +796,22 @@ describe('登记之后的结局', () => {
     expect(tracesOf(r).includes(bad)).toBe(false);
     expect(resultOf(r).terminal).toBe('completed');
   });
+  it('余额不足(402):之后不再发任何请求,终态 failed,报告写明原因', async () => {
+    const b = await world();
+    const full = await runEval(b);
+    const r = await runEval(b, { statusOf: (n) => (n === 1 ? 402 : 200) });
+    expect(full.bodies.length).toBeGreaterThan(2);
+    expect(r.bodies).toHaveLength(2);
+    expect(r.log.filter((x) => x === 'reserve')).toHaveLength(2);
+    expect(`${r.result}|${resultOf(r).terminal}|${String(reportOf(r)['terminal'])}`).toBe(
+      'exit 5|failed|failed',
+    );
+    expect(resultOf(r).outcome.passed).toBe(false);
+    const whys = (reportOf(r)['model_failures'] as Array<{ why: string }>).map((f) => f.why);
+    expect(whys[0]).toBe('protocol_error:http_402');
+    expect(new Set(whys.slice(1))).toEqual(new Set(['denied:attempt']));
+    expect(leaksOf(r)).toEqual([]);
+  });
   it('报告提交失败:终态 failed、不通过,用量照实登记', async () => {
     const b = await world();
     const r = await runEval(b, { fault: (op, p) => op === 'link' && p.startsWith(OUT_DIR) });

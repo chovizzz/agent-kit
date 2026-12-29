@@ -498,6 +498,8 @@ function answeringOf(d: {
   const provenance = evalProvenanceOf(pass, extractPromptCfgOf(cfg));
   const observer = createCallObserver();
   const registered = attemptGuardOf(d.wire);
+  // 余额不足(402)之后两臂都不再发:后面的题在预留之前被拒(`denied{attempt}`),终态因此是 failed,用量照实登记
+  let balanceOut = false;
   const facts = {
     protocol: cfg.model.protocol ?? '',
     model: pass.frozen?.lock.arms.model_id ?? '',
@@ -507,6 +509,8 @@ function answeringOf(d: {
       // MUTATION-ANCHOR: M-EVALREAL-ATTEMPT-GUARD(不带登记守卫 / 不看中止信号 -> 中止后仍继续发送)
       attemptGuard: () => {
         if (d.signal?.aborted === true) throw new KwError('E_REGISTRY', { reason: 'attempt' });
+        // MUTATION-ANCHOR: M-EVALREAL-BALANCE-STOP(去掉 -> 余额不足后剩下的题照样逐题发请求)
+        if (balanceOut) throw new KwError('E_REGISTRY', { reason: 'attempt' });
         registered();
       },
       // 答题以外的用途没有预算端口可用:一律拒
@@ -533,6 +537,7 @@ function answeringOf(d: {
       call: async (req, ctx) => {
         const r = await inner.call(req, ctx);
         if (r.kind === 'denied') d.denied.push(r.layer);
+        if (r.kind === 'protocol_error' && r.code === 'http_402') balanceOut = true;
         return r;
       },
     };

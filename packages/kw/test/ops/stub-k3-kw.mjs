@@ -1,0 +1,27 @@
+// k=3 启动链用例的 kw 桩:按 `--out` 写一份合成报告,再出外壳的一行结论。行为由环境 STUB_K3 决定。
+import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+const argv = process.argv.slice(2);
+const at = (name) => argv[argv.indexOf(name) + 1];
+const { STUB_OUT: dir, STUB_K3: mode, STUB_CRED_ENV: credEnv } = process.env;
+const run_id = at('--run-id');
+if (mode === 'hang')
+  process.on('SIGTERM', () => {
+    appendFileSync(join(dir, 'k3-events.log'), `term ${run_id}\n`);
+    process.exit(1);
+  });
+// 处理器装好之后才记 start:测试看到它再发信号
+appendFileSync(
+  join(dir, 'k3-events.log'),
+  `start ${run_id} cred=${String((process.env[credEnv] ?? '') !== '')} argv0=${argv.slice(0, 2).join('+')}\n`,
+);
+if (mode === 'hang') setInterval(() => {}, 1000);
+else {
+  const report = JSON.parse(readFileSync(join(dir, 'report-template.json'), 'utf8'));
+  writeFileSync(at('--out'), JSON.stringify({ ...report, run_id }), { flag: 'wx' });
+  process.stderr.write('RAW-MODEL-OUTPUT\n');
+  process.stdout.write(
+    `${JSON.stringify({ outcome: 'passed', run_id, child_exit_code: 0, registry: 'recorded' })}\n`,
+  );
+}

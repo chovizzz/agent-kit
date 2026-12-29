@@ -175,6 +175,8 @@ export type HostOpts = {
   env?: Record<string, string | undefined>;
   /** 每次请求发出时先做的事(可抛)。 */
   onPost?: (c: Case, n: number) => void;
+  /** 第 n 次请求的 HTTP 状态;不给 = 200。 */
+  statusOf?: (n: number) => number;
   fault?: (op: string, path: string) => boolean;
 };
 
@@ -239,7 +241,7 @@ export function hostOf(o: HostOpts): Case {
             n,
           );
           return {
-            status: 200,
+            status: o.statusOf?.(n) ?? 200,
             headers: {},
             body: new TextEncoder().encode(JSON.stringify(vendor.ok(text, vendor.usage(1, 1)))),
           };
@@ -411,6 +413,7 @@ export async function runEval(b: Base, o: RunOpts = {}): Promise<Ran> {
     ...(b.protocol !== undefined ? { protocol: b.protocol } : {}),
     ...(o.env !== undefined ? { env: o.env } : {}),
     ...(o.onPost !== undefined ? { onPost: o.onPost } : {}),
+    ...(o.statusOf !== undefined ? { statusOf: o.statusOf } : {}),
     ...(o.fault !== undefined ? { fault: o.fault } : {}),
   });
   const cfg = structuredClone(b.cfg);
