@@ -234,7 +234,8 @@ describe('次序与重复无关', () => {
           seen.hit('被压住', reasons(a).includes('shadowed_by_unverified'));
         },
       ),
-      RUNS,
+      // 同 id 的多份常让整个事实不现行,样本取多些,让陈述现行的情形也有足够次数
+      { ...RUNS, numRuns: 4000 },
     );
     seen.atLeast(50, '有同 id 的多份', '陈述现行', '被压住');
   });
