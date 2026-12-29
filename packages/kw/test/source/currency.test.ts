@@ -51,7 +51,10 @@ const bodyOf = (m: Manifest): Body => {
   void [_k, _i, _m];
   return body;
 };
-/** 本功能之前的 `buildManifest` 的冻结副本:证明全 explicit 的清单字节没有变。 */
+/**
+ * 按版本 3、不加键的写法重新序列化同一正文(对任意来源组合核「只有版本与键不同」)。
+ * 它共用现行的摘要函数;「字节与本功能之前相同」由 `currency-bytes.test.ts` 的冻结摘要钉住。
+ */
 function legacyManifestText(body: Body): string {
   const base = { kw_contract: 3 as const, ...body };
   const sha = manifestDigest(base);
@@ -101,7 +104,7 @@ describe('版本常量:清单读取集合单独扩到 4,RELEASE.json 的集合�
 });
 
 describe('写法:只有 stated 出键并写版本 4', () => {
-  it('全 explicit:版本 3、没有 currency 键,MANIFEST.json 字节等于旧写法', async () => {
+  it('全 explicit:版本 3、没有 currency 键,MANIFEST.json 等于版本 3 的写法', async () => {
     const w = worldOf([MD, { format: 'csv', currency: 'explicit' }]);
     const snap = await w.freeze(3);
     const text = w.mem.readText(`${snap.dir}/MANIFEST.json`);
@@ -115,6 +118,7 @@ describe('写法:只有 stated 出键并写版本 4', () => {
     const snap = await w.freeze(3);
     expect(snap.manifest.kw_contract).toBe(3);
     expect(currencyOf(snap.manifest, 's0')).toBe('explicit');
+    expect(w.mem.readText(`${snap.dir}/MANIFEST.json`)).not.toContain('currency');
     expect(w.mem.readText(`${snap.dir}/MANIFEST.json`)).toBe(
       legacyManifestText(bodyOf(snap.manifest)),
     );
@@ -187,8 +191,6 @@ describe('读回:版本 4 的加核(清单摘要均自洽)', () => {
     ['取值 STATED', (m) => Object.assign(srcsIn(m)[0] as object, { currency: 'STATED' })],
     ['取值 null', (m) => Object.assign(srcsIn(m)[0] as object, { currency: null })],
     ['stated 配 csv', (m) => Object.assign(srcsIn(m)[1] as object, { currency: 'stated' })],
-    ['来源 id 重复', (m) => Object.assign(srcsIn(m)[1] as object, { id: 's0' })],
-    ['来源 id 不是字符串', (m) => Object.assign(srcsIn(m)[1] as object, { id: 7 })],
     [
       'CSV 文件挂到 Markdown 来源下',
       (m) =>
@@ -204,6 +206,23 @@ describe('读回:版本 4 的加核(清单摘要均自洽)', () => {
     const snap = await w.freeze(3);
     expect(await reread(w, snap, 4)).toEqual(OK);
     expect(await reread(w, snap, 4, mut)).toEqual(bad('currency_shape'));
+  });
+  it.each([
+    ['来源 id 重复', { id: 's0', format: 'markdown' }],
+    ['来源 id 不是字符串', { id: 7 }],
+  ])('%s(没有文件挂在被改的来源下,只剩这一处违规)-> currency_shape', async (_name, patch) => {
+    const w = worldOf(two);
+    const snap = await w.freeze(3);
+    const dropFiles = (m: Record<string, unknown>): void => {
+      m['files'] = filesIn(m).filter((f) => f['source_id'] !== 's1');
+    };
+    expect(await reread(w, snap, 4, dropFiles)).toEqual(OK); // 对照:只去掉文件仍可读
+    expect(
+      await reread(w, snap, 4, (m) => {
+        dropFiles(m);
+        Object.assign(srcsIn(m)[1] as object, patch);
+      }),
+    ).toEqual(bad('currency_shape'));
   });
   it('旧版本不做这些加核:版本 3 的清单里文件来源不存在时照旧可读(不改变既有可读性)', async () => {
     const w = worldOf([MD]);
