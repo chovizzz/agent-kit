@@ -475,8 +475,12 @@ async function execute(
     if (status.get(c.chunk_id) !== 'ok') continue;
     for (const cand of candidates.get(c.chunk_id) ?? []) {
       const o = await d.verifier.verify(cand, c, snap);
-      if (o.kind === 'issued') records.push(o.record);
-      else if (o.kind === 'judge_failed') gap('judge_failed', c);
+      if (o.kind === 'issued') {
+        records.push(o.record);
+        // 已签发但没有提升的陈述(§24):只有计数,不记块 id;`holds` 由 C3 收给 Merger
+        // MUTATION-ANCHOR: M-CUR-REJECT-WIRE(不接 -> 看不到没有提升的条数与原因)
+        for (const k of o.diag ?? []) gapCounts[k] = (gapCounts[k] ?? 0) + 1;
+      } else if (o.kind === 'judge_failed') gap('judge_failed', c);
       else {
         gap(o.code, c);
         if (o.hint) hints.push(o.hint);

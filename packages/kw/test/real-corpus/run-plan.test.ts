@@ -128,7 +128,10 @@ describe('P1:摘要对每个字段敏感、对键序不敏感、不含路径 / �
     (i) => ({ ...i, tokens: { ...i.tokens, extract: i.tokens.extract + 1 } }),
     (i) => ({ ...i, tokens: { ...i.tokens, verify: i.tokens.verify + 1 } }),
   ];
-  const nameArb = fc.stringMatching(/^[a-z][a-z0-9-]{0,20}$/);
+  // 名字原样进序列化文本:输入里不放日期形状(如 `a0000-00-00`),下面查到的就只能是代码自己加的
+  const nameArb = fc
+    .stringMatching(/^[a-z][a-z0-9-]{0,20}$/)
+    .filter((n) => !/\d{4}-\d\d-\d\d/.test(n));
   const inputArb: fc.Arbitrary<BuildPlanInput> = fc.record({
     corpus_lock_sha256: fc.stringMatching(/^[0-9a-f]{64}$/),
     adapter: nameArb,

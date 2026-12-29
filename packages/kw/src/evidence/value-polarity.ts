@@ -1,0 +1,289 @@
+import type { Span } from '../ports/types.js';
+import type { GuardWindow } from './guard-window.js';
+import { sentenceAround } from './guard-window.js';
+import {
+  CHANGE,
+  foldText,
+  hasNegation,
+  hasPlainNegation,
+  hitsLexicon,
+  REFUTE,
+  STALE,
+  startsWithNegation,
+} from './hedge.js';
+
+/** 值与原文的关系(CONTRACT §24,只用于 `stated` 来源):是否布尔类、是否逐字出现、是否被否定或标为旧值。纯函数。 */
+
+const BOOL_EN =
+  /^(?:true|false|yes|no|y|n|t|f|on|off|enabled?|disabled?|active|inactive|allow(?:ed)?|den(?:y|ied)|forbidden|required?|optional|mandatory|(?:un)?supported|(?:un)?available|present|absent|none|null|nil|na)$/;
+/** 「turned off」「switched on」「set to off」一类多词开关写法(已去掉空格)。 */
+const BOOL_SWITCH =
+  /^(?:turned|switched|set|to|currently|now|is|always|default){1,3}(?:on|off|active|inactive)$/;
+const BOOL_ZH_BASE =
+  '是|否|有|无|真|假|对|错|开|关|开启|开通|关闭|打开|启用|停用|禁用|允许|禁止|支持|需要|需|必须|必填|必选|可选|选填|可以|可用|可|能|会|要|存在|具备|生效|有效|激活|适用|通过|成立';
+const BOOL_ZH = new RegExp(
+  `^(?:不|未|无|没有?|非|已经?|均|都|默认|仍|再|尚|应|是){0,4}(?:${BOOL_ZH_BASE})(?:的|了|中|着|过)?$`,
+  'u',
+);
+/** 值里独立出现即按布尔类处理的词。 */
+const BOOL_TOKENS = new Set([
+  'true',
+  'false',
+  'yes',
+  'no',
+  'none',
+  'null',
+  'nil',
+  'off',
+  'not',
+  'never',
+  'required',
+  'mandatory',
+  'optional',
+  'enabled',
+  'disabled',
+  'allow',
+  'allowed',
+  'disallowed',
+  'deny',
+  'denied',
+  'forbidden',
+  'prohibited',
+  'supported',
+  'unsupported',
+  '是',
+  '否',
+  '有',
+  '无',
+  '\u2713',
+  '\u2714',
+  '\u2717',
+  '\u2718',
+  '\u2705',
+  '\u274c',
+  '\u2611',
+  '\u2716',
+  '\u221a',
+  '\u00d7',
+]);
+const NEG_HEAD = /^[不未无非没否勿莫]/u;
+const SHORT_POLAR = 6;
+
+export function isBooleanValue(value: string): boolean {
+  const folded = foldText(value).trim();
+  // 变体选择符(U+FE0F)会贴在勾叉符号后面
+  const tokens = folded
+    .replace(/\ufe0f/gu, '')
+    .split(/[^\p{L}\p{N}\p{So}\p{Sm}]+/u)
+    .filter((t) => t.length > 0);
+  const compact = tokens.join('');
+  const n = [...compact].length;
+  return (
+    BOOL_EN.test(compact) ||
+    BOOL_SWITCH.test(compact) ||
+    BOOL_ZH.test(compact) ||
+    tokens.some((t) => BOOL_TOKENS.has(t)) ||
+    (NEG_HEAD.test(compact) && n <= SHORT_POLAR && !/\p{N}/u.test(compact))
+  );
+}
+
+const isCjk = (c: string): boolean =>
+  /[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}\p{scx=Hangul}]/u.test(c);
+/** 有词边界的文字(字母与数字;中日韩文字没有词边界,判断不了)。 */
+const isWord = (c: string): boolean => /[\p{L}\p{N}_]/u.test(c) && !isCjk(c);
+const isDigit = (c: string): boolean => /\p{Nd}/u.test(c);
+const isZhNumeral = (c: string): boolean => /[〇零一二两三四五六七八九十百千万亿半]/u.test(c);
+
+const cpBefore = (t: string, i: number): string => {
+  if (i <= 0) return '';
+  const c = t.codePointAt(i - 2);
+  return i >= 2 && c !== undefined && c > 0xffff ? String.fromCodePoint(c) : (t[i - 1] as string);
+};
+const cpAt = (t: string, i: number): string => {
+  const c = t.codePointAt(i);
+  return c === undefined ? '' : String.fromCodePoint(c);
+};
+
+/** 值的一侧是不是边界。`near` 紧邻字符,`far` 再外一个字符。 */
+function edgeOk(edge: string, near: string, far: string, side: 'before' | 'after'): boolean {
+  if (near === '') return true;
+  // MUTATION-ANCHOR: M-CUR-VALUE-INVISIBLE(放过不可见字符 -> 被零宽字符隔开的 `1` 与 `5` 里算出现了 `5`)
+  if (/[\p{M}\p{Cf}]/u.test(near)) return false;
+  if (isWord(edge) && isWord(near)) return false;
+  if (isZhNumeral(edge) && isZhNumeral(near)) return false;
+  // 全角的点、斜线、逗号折成半角再看
+  const mark = near.normalize('NFKC');
+  if (isWord(edge) && /[-._/@\u2010-\u2015\u2212\u2044]/u.test(mark) && isWord(far)) return false;
+  if (!isDigit(edge)) return true;
+  if (/[\p{Sc}~+\u00b1]/u.test(mark)) return false;
+  if (/[,:'\u2019\u00b7\u066b\u066c\u301c]/u.test(mark) && isDigit(far)) return false;
+  return side === 'after'
+    ? !/[十百千万亿%\uff05\u2030\u00b0\u2103]/u.test(near)
+    : !/^[-.<>=\u2212\u2010-\u2015\u2264\u2265\u2248\u2260]$/u.test(mark) ||
+        (mark === '=' && !/[<>!~=]/u.test(far.normalize('NFKC')));
+}
+
+/** 越过空白、不可见字符与强调符(不越过空行:下一段的数字与这个值无关)。`dir=1` 返回其后第一个可见位置,`-1` 返回其前的边界。 */
+function skipSpace(text: string, from: number, dir: 1 | -1): number {
+  let i = from;
+  let breaks = 0;
+  for (;;) {
+    const c = text[dir === 1 ? i : i - 1];
+    if (c === undefined || !/[\s\p{Cf}*`]/u.test(c)) return i;
+    // 后面跟着空白的星号是列表符或乘号,不是强调符
+    if (dir === -1 && c === '*' && /\s/u.test(text[i] ?? '')) return i;
+    if (c === '\n' && ++breaks > 1) return from;
+    i += dir;
+  }
+}
+
+/** 数值前后要看的长度:符号、单位与区间写法都很短。 */
+const NEAR_UNITS = 24;
+const plain = (t: string): string => t.normalize('NFKC').replace(/[\p{Cf}*`]/gu, '');
+const DASH = '[-~\u2010-\u2015\u2212\u301c]';
+const RANGE_AFTER = new RegExp(`^${DASH}\\s*\\d`, 'u');
+// 数字与横线之间换了行的,横线是列表符
+const RANGE_BEFORE = new RegExp(`\\d[^\\S\\n]*${DASH}$`, 'u');
+
+/** 数值后面(隔着空白也算)是单位、千位分隔的下一段,或区间的另一端。 */
+function extendsAfter(text: string, end: number): boolean {
+  const next = skipSpace(text, end, 1);
+  const tail = plain(text.slice(next, next + NEAR_UNITS));
+  if (next > end && isDigit(tail[0] ?? '')) return true;
+  if (/^[十百千万亿%\u2030\u00b0]/u.test(tail)) return true;
+  // 换到下一行的横线是列表符
+  return !text.slice(end, next).includes('\n') && RANGE_AFTER.test(tail);
+}
+
+/** 数值前面(隔着空白也算)是千位分隔的上一段、比较符、货币符号;值以数字开头时还有区间的另一端与正负号。 */
+function extendsBefore(text: string, at: number, numeric: boolean): boolean {
+  const prior = skipSpace(text, at, -1);
+  const lead = plain(text.slice(Math.max(0, prior - NEAR_UNITS), prior));
+  if (prior < at && isDigit(lead[lead.length - 1] ?? '')) return true;
+  if (/(?:[<>~\u2264\u2265\u2248\u2260\u00b1\p{Sc}]|[<>!~=]=)$/u.test(lead)) return true;
+  if (!numeric) return false; // 「Model - gpt-5」里的横线只是分隔
+  if (RANGE_BEFORE.test(lead)) return true;
+  if (!/[-+\u2010-\u2013\u2212]$/u.test(lead)) return false;
+  // 行首的横线、加号是列表符;别处的分不清是负号还是分隔,按不是逐字出现
+  let i = prior - 1;
+  while (i > 0 && /[ \t>]/.test(text[i - 1] as string)) i--;
+  return i > 0 && text[i - 1] !== '\n';
+}
+
+/** 引文里值的全部逐字出现位置(码位相等,两侧是边界)。`5` 不算出现在 `15`、`5.5`、`5%`、`5 万`、`≤5` 里。 */
+export function boundedOccurrences(text: string, within: Span, value: string): number[] {
+  const out: number[] = [];
+  const cps = [...value];
+  const first = cps[0];
+  const last = cps[cps.length - 1];
+  if (first === undefined || last === undefined) return out;
+  // 只在引文里找:整份文件可能很长,候选可能很多
+  const quote = text.slice(within.start, within.end);
+  for (let i = quote.indexOf(value); i !== -1; i = quote.indexOf(value, i + 1)) {
+    const at = within.start + i;
+    const end = at + value.length;
+    const pre = cpBefore(text, at);
+    const post = cpAt(text, end);
+    // MUTATION-ANCHOR: M-CUR-VALUE-LITERAL(去掉边界判断 -> `5` 命中 `15`)
+    if (
+      edgeOk(first, pre, cpBefore(text, at - pre.length), 'before') &&
+      edgeOk(last, post, cpAt(text, end + post.length), 'after') &&
+      !(isDigit(last) && extendsAfter(text, end)) &&
+      !((isDigit(first) || isDigit(last)) && extendsBefore(text, at, isDigit(first)))
+    )
+      out.push(at);
+  }
+  return out;
+}
+
+/** 分句边界:句读、冒号、括号、表格竖线、破折号;数字中间的逗号和冒号不切。 */
+function isClauseCut(text: string, i: number): boolean {
+  const c = text[i] as string;
+  if (/[,:]/.test(c)) return !(/\d/.test(text[i - 1] ?? '') && /\d/.test(text[i + 1] ?? ''));
+  return /[;()[\]{}|\uff0c\uff1b\uff1a\u3001\uff08\uff09\u3010\u3011\u2014\u3002!?\uff01\uff1f\u2026]/u.test(
+    c,
+  );
+}
+
+/** 逐处检查的出现次数上限:超过按取不到窗口处理,避免对同一长句反复扫描。 */
+export const MAX_VALUE_HITS = 32;
+
+export type ValueSignals = {
+  /** 出现次数超过上限,没有逐处查完。 */
+  truncated: boolean;
+  /** 引文里至少有一处边界合格的逐字出现。 */
+  literal: boolean;
+  /** 任一处出现被确定地否定:分句内值之前有否定词,或值之后紧跟否定词。 */
+  negated: boolean;
+  /** 有否定词,但代码分不清否定的是不是这个值。 */
+  negationUnclear: boolean;
+  /** 任一处出现所在分句有旧值标记,或同句里值后面跟着改动动词。 */
+  staleValue: boolean;
+  /** 同一单元里、值所在句之后出现改动动词(「为 5。后改为 6。」):说不清改的是不是它。 */
+  changedLater: boolean;
+};
+
+export function valueSignals(w: GuardWindow, value: string): ValueSignals {
+  const { text } = w;
+  const all = boundedOccurrences(text, w.quote, value);
+  // MUTATION-ANCHOR: M-CUR-HIT-CAP(去掉上限 -> 大量重复的值逐处全扫)
+  const hits = all.slice(0, MAX_VALUE_HITS);
+  let negated = false;
+  // 没逐处查完的部分可能正写着「此前」:按旧值处理,保住同值阻断
+  let staleValue = all.length > hits.length;
+  for (const at of hits) {
+    const end = at + value.length;
+    // 按值自己所在的句子判断:引文多带一句不能改变结论
+    const o = w.own.find((x) => at >= x.start && at < x.end);
+    const s = o === undefined ? w.quote : sentenceAround(text, o, at, end);
+    let from = at;
+    while (from > s.start && !isClauseCut(text, from - 1)) from--;
+    let to = end;
+    while (to < s.end && !isClauseCut(text, to)) to++;
+    const before = text.slice(from, at);
+    const after = text.slice(end, Math.max(end, to));
+    // MUTATION-ANCHOR: M-CUR-NEGATION(去掉任一半 -> 「不是 5」或「5 已不允许」照常签发)
+    if (hasPlainNegation(before) || startsWithNegation(after)) negated = true;
+    const rest = text.slice(end, Math.max(end, s.end));
+    // MUTATION-ANCHOR: M-CUR-STALE(去掉 -> 「此前为 5」「由 5 改为 6」的 5 失去同值阻断)
+    if (
+      hitsLexicon(before, STALE) ||
+      hitsLexicon(after, STALE) ||
+      hitsLexicon(rest, CHANGE) ||
+      (/(?:^|[^a-z])from\s*$/iu.test(before) && hitsLexicon(sliceOf(text, s), CHANGE))
+    )
+      staleValue = true;
+  }
+  // MUTATION-ANCHOR: M-CUR-NEG-UNCLEAR(去掉任一项 -> 否定对象不明的陈述被提升)
+  const negationUnclear =
+    w.sentences.some((s) => hasNegation(maskValue(text, s, hits, value.length))) ||
+    w.governing.some(hasNegation) ||
+    [...w.own.map((o) => sliceOf(text, o)), ...w.context].some((t) => hitsLexicon(t, REFUTE));
+  const firstHit = hits[0];
+  const after = firstHit === undefined ? Infinity : firstHit + value.length;
+  const changedLater = w.own.some(
+    (o) => o.end > after && hitsLexicon(text.slice(Math.max(o.start, after), o.end), CHANGE),
+  );
+  return {
+    truncated: all.length > hits.length,
+    literal: hits.length > 0,
+    negated,
+    negationUnclear,
+    staleValue,
+    changedLater,
+  };
+}
+
+const sliceOf = (text: string, s: Span): string => text.slice(s.start, s.end);
+
+/** 值本身可以含否定字(「磁盘未挂载」):只看值以外的部分。 */
+function maskValue(text: string, s: Span, hits: readonly number[], len: number): string {
+  let out = '';
+  let i = s.start;
+  for (const at of hits) {
+    if (at < i || at >= s.end) continue;
+    out += text.slice(i, at) + '\u0000';
+    i = at + len;
+  }
+  return out + text.slice(Math.min(i, s.end), s.end);
+}

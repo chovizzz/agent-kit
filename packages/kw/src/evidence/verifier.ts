@@ -4,12 +4,13 @@ import type { SealedSnapshot } from '../ports/snapshot.js';
 import type {
   Candidate,
   Chunk,
-  IssuedRecord,
   RecordAuthenticator,
   FieldName,
   RejectedHint,
+  StatedReject,
   SupportJudge,
 } from '../ports/types.js';
+import { currencyOf } from '../source/currency.js';
 import { parseParamsOf } from '../source/parse-params.js';
 import { scanOrFail } from '../scan/scanner.js';
 import type { Scanner } from '../scan/scanner.js';
@@ -18,19 +19,24 @@ import { normalizeText } from '../util/norm.js';
 import { bindEvidence, resolveIdentity } from './bind.js';
 import type { BindContext, BindFile } from './bind.js';
 import type { VerifierRejectCode } from './codes.js';
+import { indexGuardFile } from './guard-window.js';
 import { factIdOf, issue } from './issue.js';
+import type { IssueOutcome } from './issue.js';
+import type { StatedContext } from './stated.js';
 
 export type VerifyOutcome =
-  | { kind: 'issued'; record: IssuedRecord; notes: { supersede_edge_rejected: boolean } }
+  | (Extract<IssueOutcome, { kind: 'issued' }> & {
+      /** 只用于计数的子键(§24):`stated` 来源没有提升的记录才有,由封闭枚举拼成,不含任何文本。 */
+      diag?: readonly StatedDiagKey[];
+    })
   | { kind: 'rejected'; code: VerifierRejectCode; hint?: RejectedHint }
-  | {
-      kind: 'gap';
-      code: 'semantic_unsupported' | 'judge_refused';
-      hint?: RejectedHint;
+  | (Extract<IssueOutcome, { kind: 'gap' }> & {
       /** 只用于缺口计数的子键(§23):全部由本模块的字面量拼成,不含任何模型输出或语料文本。 */
       diag?: readonly DiagKey[];
-    }
-  | { kind: 'judge_failed'; cause: 'retryable' | 'protocol_error' | 'usage_unknown' };
+    })
+  | Exclude<IssueOutcome, { kind: 'issued' | 'gap' }>;
+
+export type StatedDiagKey = 'stated_reject' | `stated_reject.${StatedReject}`;
 
 /** 诊断计数认的字段名与丢弃原因(封闭集合;字段表漏一个成员即编译失败)。 */
 const DIAG_FIELD_SET: Readonly<Record<FieldName, true>> = {
@@ -78,9 +84,10 @@ export function createEvidenceVerifier(deps: VerifierDeps): EvidenceVerifier {
       compileSafeRegex(et.key.pattern, `project.entity_types.${name}.key.pattern`, 'u'),
     );
   }
-  const fileCache = new Map<string, BindFile>();
+  type LoadedFile = BindFile & { stated?: StatedContext };
+  const fileCache = new Map<string, LoadedFile>();
 
-  const loadFile = async (snap: SealedSnapshot, path: string): Promise<BindFile | undefined> => {
+  const loadFile = async (snap: SealedSnapshot, path: string): Promise<LoadedFile | undefined> => {
     const key = `${snap.manifest.snapshot_id}\0${path}`;
     const hit = fileCache.get(key);
     if (hit) return hit;
@@ -98,13 +105,26 @@ export function createEvidenceVerifier(deps: VerifierDeps): EvidenceVerifier {
         json: pp.json,
       });
     }
-    const f: BindFile = {
+    // 现行口径只读封存清单(M-CUR-MANIFEST-ONLY),不读当前配置
+    // MUTATION-ANCHOR: M-CUR-STATED-WIRE(恒 explicit -> stated 来源的记录不带新键)
+    const stated: StatedContext | undefined =
+      currencyOf(snap.manifest, entry.source_id) === 'stated'
+        ? {
+            index:
+              entry.format === 'markdown' || entry.format === 'text'
+                ? indexGuardFile(bytes, entry.format)
+                : null,
+            snapshot_date: snap.manifest.created_at.slice(0, 10),
+          }
+        : undefined;
+    const f: LoadedFile = {
       path,
       sha256: entry.frozen_sha256,
       authority: entry.authority,
       scope: entry.scope,
       bytes,
       ...(parsed ? { parsed } : {}),
+      ...(stated ? { stated } : {}),
     };
     fileCache.set(key, f);
     return f;
@@ -169,7 +189,10 @@ export function createEvidenceVerifier(deps: VerifierDeps): EvidenceVerifier {
         auth: deps.auth,
         language: cfg.project.language,
         project: cfg.project.name,
+        ...(file?.stated ? { stated: file.stated } : {}),
       });
+      if (out.kind === 'issued' && out.record.stated_reject !== undefined)
+        return { ...out, diag: ['stated_reject', `stated_reject.${out.record.stated_reject}`] };
       if (out.kind !== 'gap' || out.code !== 'semantic_unsupported') return out;
       return { ...out, diag: diagKeys(out.hint?.reason, failed) };
     },

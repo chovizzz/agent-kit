@@ -34,7 +34,8 @@ export const EVAL_CAP = 1_000_000_000_000;
 const BUILD_CAP = 50_000_000;
 const ROOMY_CALL = 200_000;
 const ROOMY_DAY = 1_000_000_000;
-export const FACT_LINE = 'Alpha status: shipped last week.';
+/** 不带含糊日期(如 last week):`stated` 来源的护栏会把那种句子判为不提升(CONTRACT §24 第 11 条)。 */
+export const FACT_LINE = 'Alpha status: shipped to every team.';
 const FACT_KEY = 'task/Alpha/status';
 const FACT_VALUE = 'shipped';
 export const ANSWER_NAME = 'm-a';
