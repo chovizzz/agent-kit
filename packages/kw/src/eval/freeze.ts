@@ -3,7 +3,7 @@ import { canonicalJson, sha256Canonical, sha256Hex, utf8 } from '../util/hash.js
 import type { ArmBudget } from './meter.js';
 import type { Question } from './classify.js';
 import { parseQuestions } from './questions.js';
-import { SCORING_SPEC_V1 } from './scoring-spec.js';
+import { SCORING_SPEC_V1, SCORING_SPEC_V2 } from './scoring-spec.js';
 
 /** 冻结门槛(CONTRACT §18.5)。`null` = 未定(真题集冻结时才定),判分时恒不过。 */
 export type Thresholds = {
@@ -80,6 +80,35 @@ function exactKeys(o: Record<string, unknown>, keys: readonly string[], where: s
 }
 
 export const SCORING_SHA256 = sha256Hex(SCORING_SPEC_V1);
+export const SCORING_SHA256_V2 = sha256Hex(SCORING_SPEC_V2);
+/** 判分口径版本(与锁格式版本 `kw_eval_lock` 是两回事)。 */
+export type ScoringVersion = 1 | 2;
+
+/** 锁里的 `scoring_sha256` 决定用哪版口径;未知摘要 -> null(调用方一律拒,不取缺省)。 */
+export function scoringVersionOf(sha256: string): ScoringVersion | null {
+  // MUTATION-ANCHOR: M-SCORING-VERSION-MAP
+  if (sha256 === SCORING_SHA256) return 1;
+  return sha256 === SCORING_SHA256_V2 ? 2 : null;
+}
+
+/** 口径 v2:应答题必须有三段非空的 `fact_key`(否则现行状态无从核对,拒答会被白白宽免)与非空标准值。 */
+function assertAnswerKeys(qs: readonly Question[]): void {
+  for (const q of qs) {
+    if (q.expect.kind !== 'answer') continue;
+    const parts = q.expect.fact_key?.split('/');
+    // MUTATION-ANCHOR: M-SCORING2-ANSWER-KEY
+    if (parts === undefined || parts.length !== 3 || parts.some((p) => p === ''))
+      bad('question_key');
+    // MUTATION-ANCHOR: M-SCORING2-ANSWER-VALUE
+    if (q.expect.value === undefined || q.expect.value === '') bad('question_value');
+  }
+}
+
+/** 口径 v2:应拒答却答、漏判冲突的门槛固定为 0。 */
+function assertV2Thresholds(t: Thresholds): void {
+  // MUTATION-ANCHOR: M-SCORING2-LOCK-ZERO
+  if (t.should_refuse_answered_max !== 0 || t.conflict_missed_max !== 0) bad('threshold_invalid');
+}
 
 /** 标准答案摘要:`[{id, expect}]` 按 id 排序的规范 JSON 摘要。 */
 export function answersDigest(qs: readonly Question[]): string {
@@ -116,11 +145,19 @@ export type BuildInputs = {
   controlScriptBytes: Uint8Array;
   thresholds: Thresholds;
   arms: FreezeLock['arms'];
+  /** 冻结用的判分口径;缺省 1(既有产物字节不变)。 */
+  scoringVersion?: ScoringVersion;
 };
 
 function buildBody(i: BuildInputs): Omit<FreezeLockV1, 'kw_eval_lock'> {
   const qh = sha256Hex(i.questionsBytes);
-  const qs = parseQuestions(i.questionsBytes, `${qh}  questions.json\n`);
+  const version = i.scoringVersion ?? 1;
+  if (version !== 1 && version !== 2) bad('scoring_digest');
+  const qs = parseQuestions(i.questionsBytes, `${qh}  questions.json\n`, { scope: version === 2 });
+  if (version === 2) {
+    assertAnswerKeys(qs);
+    assertV2Thresholds(i.thresholds);
+  }
   return {
     questions_sha256: qh,
     answers_sha256: answersDigest(qs),
@@ -128,7 +165,7 @@ function buildBody(i: BuildInputs): Omit<FreezeLockV1, 'kw_eval_lock'> {
     kinds: kindsOf(qs),
     corpus: corpusManifest(i.corpus),
     control_script_sha256: sha256Hex(i.controlScriptBytes),
-    scoring_sha256: SCORING_SHA256,
+    scoring_sha256: version === 2 ? SCORING_SHA256_V2 : SCORING_SHA256,
     thresholds: i.thresholds,
     arms: i.arms,
   };
@@ -318,6 +355,7 @@ function parseLock(bytes: Uint8Array): FreezeLock {
   const out = { ...(j as unknown as FreezeLock), thresholds };
   // 版本 2 才有的规则(§19.12 ④):版本 1 的既有锁照旧可验,不被追溯
   if (out.kw_eval_lock === 2) assertConflictThreshold(thresholds, out.kinds);
+  if (scoringVersionOf(out.scoring_sha256) === 2) assertV2Thresholds(thresholds);
   return out;
 }
 
@@ -360,6 +398,8 @@ export function verifyEvalLockForEstimate(i: EstimateLockInputs): {
   // MUTATION-ANCHOR: M-EVALEST-LOCK-CORPUS-BOUND(估算路径不核锁里的语料锁摘要 -> 绑定到别的语料的题集锁被估算)
   if (lock.kw_eval_lock !== 2) return bad('questions_unconfirmed');
   if (lock.corpus_lock_sha256 !== i.corpusLockSha256) return bad('corpus_lock_mismatch');
+  // MUTATION-ANCHOR: M-EVALEST-SCORING-KNOWN
+  if (scoringVersionOf(lock.scoring_sha256) === null) return bad('scoring_digest');
   // MUTATION-ANCHOR: M-EVALEST-LOCK-REAL-USABLE(估算路径不做真调用前自检 -> draft / 未定门槛的锁被估算)
   assertRealUsableLock(lock);
   return { lock: deepFreeze(lock), lock_sha256 };
@@ -385,7 +425,13 @@ export function verifyFreeze(i: FreezeInputs): Frozen {
     bad('corpus_lock_mismatch');
   // MUTATION-ANCHOR: M-FREEZE-QUESTIONS-DIGEST
   if (sha256Hex(i.questionsBytes) !== lock.questions_sha256) bad('questions_digest');
-  const questions = parseQuestions(i.questionsBytes, `${lock.questions_sha256}  questions.json\n`);
+  const version = scoringVersionOf(lock.scoring_sha256);
+  // 未知口径先拒:题集怎么解析取决于版本,不能按某一版猜
+  // MUTATION-ANCHOR: M-FREEZE-SCORING-DIGEST
+  if (version === null) bad('scoring_digest');
+  const questions = parseQuestions(i.questionsBytes, `${lock.questions_sha256}  questions.json\n`, {
+    scope: version === 2,
+  });
   // MUTATION-ANCHOR: M-FREEZE-ANSWERS-DIGEST
   if (answersDigest(questions) !== lock.answers_sha256) bad('answers_digest');
   // MUTATION-ANCHOR: M-FREEZE-SAMPLE-SIZE
@@ -405,8 +451,7 @@ export function verifyFreeze(i: FreezeInputs): Frozen {
   )
     bad('corpus_mismatch');
   if (sha256Hex(i.controlScriptBytes) !== lock.control_script_sha256) bad('control_script_digest');
-  // MUTATION-ANCHOR: M-FREEZE-SCORING-DIGEST
-  if (lock.scoring_sha256 !== SCORING_SHA256) bad('scoring_digest');
+  if (version === 2) assertAnswerKeys(questions);
   // 深冻结:验证 / 扫描之后不得再改门槛、种类计数或题目文本(品牌只认 WeakSet,字段必须不可变)
   const frozen = Object.freeze({
     lock: deepFreeze(lock),

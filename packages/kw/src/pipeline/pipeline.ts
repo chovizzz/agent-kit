@@ -480,6 +480,9 @@ async function execute(
       else {
         gap(o.code, c);
         if (o.hint) hints.push(o.hint);
+        // 语义丢弃的原因 × 字段子计数(§23):只有计数,不记块 id
+        // MUTATION-ANCHOR: M-EXT3-DIAG-WIRE(不接子计数 -> 构建输出与 gaps.md 看不到丢弃原因)
+        if (o.kind === 'gap') for (const k of o.diag ?? []) gapCounts[k] = (gapCounts[k] ?? 0) + 1;
       }
     }
   }
