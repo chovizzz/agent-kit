@@ -67,7 +67,9 @@ import {
   remotePurgeFlagsOf,
 } from './remote-purge.js';
 import { cmdSetup } from './setup.js';
-import { loadConfig, readConfig, statusOf } from './status.js';
+import { forgetConfig, loadConfig, readConfig, seenConfigOf, statusOf } from './status.js';
+import { errorLine } from './error-line.js';
+import type { ErrorRoots } from './error-line.js';
 import { versionRequestOf, versionText } from './version.js';
 
 /** `kw status` 在「配置有效而尚无已发布版本」时的退出码(§12.3)。 */
@@ -292,8 +294,26 @@ export async function cmdBuild(
   return 0;
 }
 
+/** 错误行渲染用的已知目录:配置读出来之后才有 data_dir / 存放目录 / 语料根(校验期抛的错只认宿主给的几类)。 */
+function rootsOf(host: CliHost): ErrorRoots {
+  const cfg = seenConfigOf(host);
+  return {
+    ...(cfg === undefined
+      ? {}
+      : {
+          dataDir: cfg.paths.data_dir,
+          storeRoot: cfg.storage.local.root,
+          sourceRoots: cfg.sources.map((s) => s.root),
+        }),
+    toolRepoRoot: host.toolRepoRoot,
+    cwd: host.cwd,
+    homeDir: host.homeDir,
+  };
+}
+
 /** CLI 入口:返回退出码(§12);所有环境经 `host` 注入,本函数不读 process。 */
 export async function runCli(argv: readonly string[], host: CliHost): Promise<number> {
+  forgetConfig(host);
   // `kw --version`(§21.6):先于一切分派;只写 stdout,不读配置 / 环境 / 文件。带别的参数 = E_CONFIG(退出码 2)
   try {
     const v = versionRequestOf(argv);
@@ -303,7 +323,8 @@ export async function runCli(argv: readonly string[], host: CliHost): Promise<nu
     }
   } catch (e) {
     if (!(e instanceof KwError)) throw e;
-    host.stderr(`error: ${e.code} ${canonicalJson(e.detail)}\n`);
+    // MUTATION-ANCHOR: M-ERRLINE-VERSION
+    host.stderr(errorLine(e, rootsOf(host)));
     return e.exitCode;
   }
   // `kw leak-scan`:自己的旗标解析与统一脱敏错误映射(不经 `parseArgs`:`--` 之后是目标子命令的参数,其中的 `--config` 不是本命令的)
@@ -543,10 +564,11 @@ export async function runCli(argv: readonly string[], host: CliHost): Promise<nu
     }
   } catch (e) {
     if (e instanceof KwError) {
-      host.stderr(`error: ${e.code} ${canonicalJson(e.detail)}\n`);
+      // MUTATION-ANCHOR: M-ERRLINE-MAIN
+      host.stderr(errorLine(e, rootsOf(host)));
       return e.exitCode;
     }
-    host.stderr('error: E_INTERNAL {}\n');
+    host.stderr(errorLine({ code: 'E_INTERNAL', detail: {} }));
     return 1;
   }
 }
