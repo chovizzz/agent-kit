@@ -50,7 +50,7 @@ export type DiagKey =
   `semantic_unsupported.${DiagReason}` | `semantic_unsupported.${DiagReason}.${FieldName}`;
 
 /** 语义丢弃的计数子键:`<原因>` 一个,加该候选每个未获支持字段的 `<原因>.<字段>`。 */
-function diagKeys(reason: string | undefined, failed: readonly FieldName[]): DiagKey[] {
+export function diagKeys(reason: string | undefined, failed: readonly FieldName[]): DiagKey[] {
   const known: DiagReason = DIAG_REASONS.find((r) => r === reason) ?? 'unclassified';
   const base = `semantic_unsupported.${known}` as const;
   // MUTATION-ANCHOR: M-EXT3-DIAG-FIELDS(漏掉字段子键 -> 计数用例红)

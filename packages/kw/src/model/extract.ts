@@ -9,7 +9,7 @@ import type { TaggedModelRequest } from '../ports/provenance.js';
 import type { Provenance } from './provenance.js';
 import type { EntityTypeCfg } from '../config/types.js';
 import type { Candidate, CandidateSource, Chunk, ExtractResult, FieldRef } from '../ports/types.js';
-import { MAX_QUOTE_CHARS } from '../evidence/bind.js';
+import { MAX_QUOTE_CHARS, MIN_QUOTE_CHARS } from '../evidence/bind.js';
 import { canonicalJson, sha256Hex } from '../util/hash.js';
 
 export const EXTRACT_PROMPT_VERSION = 'kw-extract-3';
@@ -54,11 +54,11 @@ export function extractSystemOf(p: ExtractPromptCfg): string {
     'Every candidate is an object with these required fields, and EVERY required field is a JSON string (never a number, object, array, boolean or null):',
     // MUTATION-ANCHOR: M-EXT3-QUOTE-LIMIT(上限不取 bind 的 MAX_QUOTE_CHARS -> 提示词与绑定闸口径分叉)
     // MUTATION-ANCHOR: M-EXT3-QUOTE-SUBJECT(删掉「引文含主体与值」-> 引文短到判定器认不出主体)
-    `- quote: text copied verbatim from the block, character for character, occurring exactly once in the block (for json and csv record blocks, exactly once in its record value), and at most ${MAX_QUOTE_CHARS} characters long. It is one contiguous passage: never join separate pieces and never add an ellipsis. In markdown and text blocks, choose a passage that contains both the name of the entity and the value whenever the length limit allows. In json and csv record blocks, the quote is taken from inside the one record value that field names. The block shows a backslash, a carriage return and a line feed inside a value as the two-character sequences \\\\, \\r and \\n: in quote and value, write the original character instead.`,
+    `- quote: text copied verbatim from the block, character for character, occurring exactly once in the block (for json and csv record blocks, exactly once in its record value), and from ${MIN_QUOTE_CHARS} to ${MAX_QUOTE_CHARS} characters long. It is one contiguous passage: never join separate pieces and never add an ellipsis. In markdown and text blocks, choose a passage that contains both the name of the entity and the value whenever the length limit allows. In json and csv record blocks, the quote is taken from inside the one record value that field names. The block shows a backslash, a carriage return and a line feed inside a value as the two-character sequences \\\\, \\r and \\n: in quote and value, write the original character instead.`,
     '- statement_type: exactly one of the values listed below.',
     '- entity_type: exactly one of the entity types listed below.',
     // MUTATION-ANCHOR: M-EXT3-KEY-FROM-TEXT(删掉「主体取自正文、不取请求头」-> 实体键取文件名 / 来源标识)
-    '- entity_key: the key of the entity, following the key rule of its entity type. The block is the text below the "---" line; the lines above it are a request header and are not part of the block. Form the key from a name that the block itself writes, changed only as far as the key rule requires. Never take it from a header line, a file name or a source identifier, and never guess it. In markdown and text blocks, if the block does not name the entity, do not return a candidate for that fact.',
+    '- entity_key: the key of the entity, following the key rule of its entity type. The block is the text below the "---" line; the lines above it are a request header and are not part of the block. Never take the key from a header line, a file name or a source identifier. In markdown and text blocks, form the key from a name that the block itself writes, changed only as far as the key rule requires, and never guess it; if the block does not name the entity, do not return a candidate for that fact. In json and csv record blocks, the entity is the record that field names: form the key from the values of that record, changed only as far as the key rule requires.',
     '- attribute: exactly one of the attributes listed for that entity type.',
     // MUTATION-ANCHOR: M-EXT3-VALUE-VERBATIM(删掉照抄要求 -> 模型改写 / 换算值)
     '- value: the value of the attribute, as a plain string copied from the quote exactly as it is written there. Do not reword, translate, summarize or convert it: keep its units and number format.',

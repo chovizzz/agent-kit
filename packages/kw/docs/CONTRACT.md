@@ -3287,8 +3287,8 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 
 1. **版本**:`EXTRACT_PROMPT_VERSION` 为 `kw-extract-3`。提示词变长,运行计划的抽取上界与 `templates_sha256.extract`、缓存键、额度身份随之改变,旧的预算确认与旧缓存条目失效(预期行为)。
 2. **提示词新增要求**(结构、字段集与 §4.7 相同):
-   - `entity_key` 由块正文写出的名称按键规则成形;不得取自请求头、文件名或来源标识,不得猜;markdown / text 块正文没写主体就不出该候选;
-   - `quote` 是一段连续原文(不拼接、不加省略号),长度上限与绑定阶段同源;markdown / text 块在上限内尽量同时含主体与值;json / csv 记录块的引文取自 `field` 所指那一个记录值的解码内容(块呈现行里的 `\\`、`\r`、`\n` 转义要写回原字符);
+   - `entity_key` 不得取自请求头、文件名或来源标识;markdown / text 块由正文写出的名称按键规则成形,不得猜,正文没写主体就不出该候选;json / csv 记录块的主体就是 `field` 所指记录,键取自该记录自身的值(§4.5 的代码派生键不变);
+   - `quote` 是一段连续原文(不拼接、不加省略号),字符数上下限与绑定阶段同源;markdown / text 块在上限内尽量同时含主体与值;json / csv 记录块的引文取自 `field` 所指那一个记录值的解码内容(块呈现行里的 `\\`、`\r`、`\n` 转义要写回原字符);
    - `value` 照抄引文写法,不改写、不换算;
    - `scope` 只在原文明写该限定条件时给;
    - `effective_claimed` 仅当引文本身明确写出该值已生效时给 `true`,否则省略;

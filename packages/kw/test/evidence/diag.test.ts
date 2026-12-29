@@ -6,7 +6,7 @@ import {
   wirePipeline,
 } from '../../src/cli/compose.js';
 import { createAuthenticator } from '../../src/evidence/auth.js';
-import { createEvidenceVerifier } from '../../src/evidence/verifier.js';
+import { createEvidenceVerifier, diagKeys } from '../../src/evidence/verifier.js';
 import { mkdirs } from '../../src/fs/util.js';
 import { runBuild } from '../../src/pipeline/pipeline.js';
 import type { CandidateSource, SupportJudge, Verdict } from '../../src/ports/types.js';
@@ -70,6 +70,14 @@ describe('语义丢弃诊断:原因 × 字段名(§23)', () => {
     expect(
       await diagOf(judgeOf({ effective_date: 'unsupported' }), { effective_date: '2026-01-05' }),
     ).toBe('not-a-gap:issued');
+  });
+
+  it('认不出的原因串不进计数键,只记固定的 unclassified', () => {
+    expect(diagKeys('zq-canary-reason', ['value'])).toEqual([
+      'semantic_unsupported.unclassified',
+      'semantic_unsupported.unclassified.value',
+    ]);
+    expect(diagKeys(undefined, [])).toEqual(['semantic_unsupported.unclassified']);
   });
 
   it('端到端:计数进构建摘要与 gaps.md;候选与判定文本不进任何产物', async () => {
