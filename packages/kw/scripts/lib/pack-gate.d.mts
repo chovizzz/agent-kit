@@ -16,10 +16,25 @@ export type ScanRules = {
 };
 export declare function parseScanRules(text: string): ScanRules;
 export declare function scanEntry(rs: ScanRules, path: string, text: string): string[];
-export type ExpectedSets = { dist: Set<string>; synthetic: Set<string>; skill: Set<string> };
+export declare const WORKER_ENTRY: 'worker/index.ts';
+export declare const WORKER_DIST: 'dist-worker';
+export type ExpectedSets = {
+  dist: Set<string>;
+  worker: Set<string>;
+  synthetic: Set<string>;
+  skill: Set<string>;
+};
+export declare function workerProgram(
+  tracked: readonly string[],
+  readSource: (path: string) => string,
+  parseImports: (fileName: string, text: string) => string[],
+): Set<string>;
 export declare function expectedSets(input: {
   tracked: readonly string[];
   buildConfig: unknown;
+  workerConfig: unknown;
+  readSource: (path: string) => string;
+  parseImports: (fileName: string, text: string) => string[];
 }): ExpectedSets;
 export declare function checkPack(input: {
   tgz: Uint8Array;

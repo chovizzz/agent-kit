@@ -159,7 +159,7 @@ export class S3HttpFake {
       const more = next < all.length;
       return reply(
         200,
-        `<ListBucketResult>${page.map((k) => `<Key>${xmlEscape(k)}</Key>`).join('')}<IsTruncated>${more}</IsTruncated>${more ? `<NextContinuationToken>${next}</NextContinuationToken>` : ''}</ListBucketResult>`,
+        `<ListBucketResult><KeyCount>${page.length}</KeyCount>${page.map((k) => `<Contents><Key>${xmlEscape(k)}</Key></Contents>`).join('')}<IsTruncated>${more}</IsTruncated>${more ? `<NextContinuationToken>${next}</NextContinuationToken>` : ''}</ListBucketResult>`,
       );
     }
     const cur = b.get(key);

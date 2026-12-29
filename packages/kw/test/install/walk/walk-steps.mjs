@@ -4,6 +4,7 @@
 //   node walk-steps.mjs ids <场景> <角色>             按序打印编号
 //   node walk-steps.mjs cmd <编号> [--sub k=v ...]     打印换好占位符的命令(一行)
 //   node walk-steps.mjs edit <编号> [--sub k=v ...]    打印换好占位符的 YAML 片段
+//   --sub-env k=变量名                               占位符的取值从该环境变量读(不进进程参数,账号标识用)
 //   node walk-steps.mjs check                          INSTALL 与计划的同源检查,有问题退出 1
 // 走通脚本只经这里拿命令,自己不写任何 kw / npm 安装命令(结构测试钉住)。
 import { readFileSync, realpathSync } from 'node:fs';
@@ -123,6 +124,9 @@ export function syncProblems(md, o = {}) {
   for (const [id, text] of [...doc.steps, ...doc.edits])
     for (const m of text.matchAll(PLACEHOLDER))
       if (!known.has(m[1])) out.push(`placeholder_unknown:${id}:${m[1]}`);
+  // 账号标识只许出现在编辑片段里:命令行会进日志与进程参数
+  for (const [id, text] of doc.steps)
+    if (text.includes('<account_id>')) out.push(`placeholder_in_command:${id}:account_id`);
   return out;
 }
 
@@ -142,23 +146,40 @@ export function resolve(text, subs) {
   });
 }
 
+/**
+ * 命令行的占位符取值:`--sub 名=值` 直接给,`--sub-env 名=变量名` 从环境读(值不进进程参数)。别的旗标、缺 `=`、
+ * 变量名不合形状或变量没设 = 抛。
+ * @param {readonly string[]} args @param {Readonly<Record<string, string | undefined>>} env
+ */
+export function subsFrom(args, env) {
+  /** @type {Record<string, string>} */
+  const subs = {};
+  for (let i = 0; i < args.length; i += 2) {
+    const flag = args[i];
+    const pair = args[i + 1];
+    if ((flag !== '--sub' && flag !== '--sub-env') || pair === undefined)
+      throw new Error('walk-steps: usage');
+    const eq = pair.indexOf('=');
+    if (eq <= 0) throw new Error('walk-steps: usage');
+    const key = pair.slice(0, eq);
+    let value = pair.slice(eq + 1);
+    if (flag === '--sub-env') {
+      if (!/^[A-Z_][A-Z0-9_]*$/.test(value)) throw new Error('walk-steps: usage');
+      const v = env[value];
+      if (v === undefined || v === '') throw new Error(`walk-steps: unset ${value}`);
+      value = v;
+    }
+    subs[key] = value;
+  }
+  return subs;
+}
+
 const INSTALL_PATH = fileURLToPath(new URL('../../../docs/INSTALL.md', import.meta.url));
 
 /** @param {string[]} argv */
 function main(argv) {
   const md = readFileSync(INSTALL_PATH, 'utf8');
   const [verb, a, b, ...rest] = argv;
-  const subsOf = (/** @type {string[]} */ args) => {
-    /** @type {Record<string, string>} */
-    const subs = {};
-    for (let i = 0; i < args.length; i += 2) {
-      if (args[i] !== '--sub' || args[i + 1] === undefined) throw new Error('walk-steps: usage');
-      const eq = args[i + 1].indexOf('=');
-      if (eq <= 0) throw new Error('walk-steps: usage');
-      subs[args[i + 1].slice(0, eq)] = args[i + 1].slice(eq + 1);
-    }
-    return subs;
-  };
   const problems = syncProblems(md);
   if (problems.length > 0) {
     for (const p of problems) process.stderr.write(`walk-steps: ${p}\n`);
@@ -178,7 +199,7 @@ function main(argv) {
   if (verb === 'cmd' || verb === 'edit') {
     const src = verb === 'cmd' ? doc.steps.get(a) : doc.edits.get(a);
     if (src === undefined) throw new Error(`walk-steps: no ${verb} block ${a}`);
-    const subs = subsOf(b === undefined ? [] : [b, ...rest]);
+    const subs = subsFrom(b === undefined ? [] : [b, ...rest], process.env);
     process.stdout.write(resolve(src, subs) + (verb === 'cmd' ? '\n' : ''));
     return 0;
   }

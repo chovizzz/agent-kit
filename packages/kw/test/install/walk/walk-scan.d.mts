@@ -1,4 +1,12 @@
 export declare function countNeedles(bytes: Uint8Array, needles: readonly string[]): number;
+export declare function withDerivedNeedles(
+  needles: readonly string[],
+  adminValue: string | undefined,
+): string[];
+export declare function countInTree(
+  root: string,
+  needles: readonly string[],
+): { files: number; hits: number };
 export declare function newFileProblems(
   paths: readonly string[],
   allow: readonly string[],

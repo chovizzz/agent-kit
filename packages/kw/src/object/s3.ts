@@ -59,6 +59,43 @@ const unescapeXml = (s: string): string =>
     return ENTITIES[e] ?? m;
   });
 
+/** 某元素的开标签(含自闭合、带属性)在应答里出现几次。 */
+const openedIn = (xml: string, name: string): number =>
+  [...xml.matchAll(new RegExp(`<${name}(?=[\\s/>])`, 'g'))].length;
+
+/** 整份应答的外框:可有 XML 声明,恰一个根元素从头包到尾,前后只许空白;捕获根元素里面的内容。 */
+const LIST_PAGE =
+  /^\s*(?:<\?xml[^<>]*\?>\s*)?<ListBucketResult(?:\s(?:[^<>]*[^<>/])?)?>([\s\S]*)<\/ListBucketResult>\s*$/;
+
+/**
+ * 取一页列举应答里的全部键。条目认得一条算一条,认不出的一律拒,不当作不存在(否则清除复核会把
+ * 读不懂的页当成空桶)。形状依据 AWS S3 API Reference「ListObjectsV2」的 Response Syntax 与
+ * Response Elements:每个对象一个 `<Contents>`、内含一个 `<Key>`,`KeyCount` = 本页返回的键数;
+ * R2 经它的 S3 兼容接口提供同名操作。请求不带 `delimiter`,所以应答里不该有 `CommonPrefixes`。
+ */
+function listedKeys(xml: string): string[] {
+  const opened = (name: string): number => openedIn(xml, name);
+  const entries = [...xml.matchAll(/<Contents>([\s\S]*?)<\/Contents>/g)];
+  // MUTATION-ANCHOR: M-OBJ-LIST-ENTRIES
+  if (opened('Contents') !== entries.length || opened('CommonPrefixes') !== 0)
+    throw io('list_shape');
+  const keys = entries.map((entry) => {
+    const found = [...(entry[1] as string).matchAll(/<Key>([^<]*)<\/Key>/g)];
+    // MUTATION-ANCHOR: M-OBJ-LIST-ENTRY-KEY
+    if (found.length !== 1) throw io('list_shape');
+    return unescapeXml((found[0] as RegExpMatchArray)[1] as string);
+  });
+  // 条目之外不许再有键元素
+  // MUTATION-ANCHOR: M-OBJ-LIST-STRAY-KEY
+  if (opened('Key') !== keys.length) throw io('list_shape');
+  const count = /<KeyCount>(\d+)<\/KeyCount>/.exec(xml)?.[1];
+  // MUTATION-ANCHOR: M-OBJ-LIST-KEYCOUNT
+  const counts = opened('KeyCount');
+  if (counts > 1 || (counts === 1 && (count === undefined || Number(count) !== keys.length)))
+    throw io('list_shape');
+  return keys;
+}
+
 function assertKey(key: string): void {
   if (key === '' || key.split('/').some((s) => s === '' || s === '.' || s === '..'))
     throw new KwError('E_INTERNAL', { reason: 'object_key' });
@@ -185,13 +222,16 @@ export function createS3ObjectStore(
         if (cursor !== null) query.push(['continuation-token', cursor]);
         const r: HttpResponse = await read(null, query);
         if (r.status !== 200) throw io(r.status === 404 ? 'no_bucket' : 'http');
-        const xml = dec(r.body);
+        const xml = LIST_PAGE.exec(dec(r.body))?.[1];
         // 应答体须是完整的一页(根元素闭合):截断的页可能已含 `IsTruncated=false` 却少了键,清除复核会误报清净
         // MUTATION-ANCHOR: M-OBJ-LIST-CLOSED
-        if (!xml.includes('<ListBucketResult') || !xml.trimEnd().endsWith('</ListBucketResult>'))
+        if (xml === undefined) throw io('list_shape');
+        // 根元素里面不许再有根标签(拼接的页或残片),也不许有注释、CDATA、处理指令(其中的标签文本
+        // 会被下面按元素数进去);分页标志恰一个
+        // MUTATION-ANCHOR: M-OBJ-LIST-ONE-PAGE
+        if (/<[!?]|<\/?ListBucketResult[\s/>]/.test(xml) || openedIn(xml, 'IsTruncated') !== 1)
           throw io('list_shape');
-        for (const m of xml.matchAll(/<Key>([^<]*)<\/Key>/g)) {
-          const k = unescapeXml(m[1] as string);
+        for (const k of listedKeys(xml)) {
           if (!k.startsWith(prefix)) throw io('list_shape');
           keys.push(k);
         }

@@ -4,7 +4,8 @@
  * 真 `npm pack` 产物的检查在验证作业里跑(`scripts/pack-check.mjs`),不在本文件。
  */
 import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, posix, relative, sep } from 'node:path';
+import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 import { runPackCheck } from '../../scripts/lib/pack-cli.mjs';
 import {
@@ -13,11 +14,14 @@ import {
   expectedSets,
   parseScanRules,
   sha256Hex,
+  workerProgram,
 } from '../../scripts/lib/pack-gate.mjs';
+import { moduleSpecifiers } from '../../scripts/lib/pack-imports.mjs';
 import type { ExpectedSets } from '../../scripts/lib/pack-gate.mjs';
-import { PKG_ROOT } from '../helpers/deps.js';
+import { PKG_ROOT, listTs } from '../helpers/deps.js';
 import { makeTgz, paxRecord } from '../helpers/tar-gz.js';
 import type { TarSpec } from '../helpers/tar-gz.js';
+import { WORKER_CLOSURE } from '../worker/closure.js';
 
 /** 门禁问题串 `scan:<规则>:<条目>`(用函数拼:字面串里规则名紧跟冒号会被仓库脱敏扫描当成赋值)。 */
 const scanHit = (rule: string, entry: string): string => ['scan', rule, entry].join(':');
@@ -27,6 +31,7 @@ const RULES = parseScanRules(RULES_TEXT);
 
 const EXPECTED: ExpectedSets = {
   dist: new Set(['dist/cli/bin.js', 'dist/util/versions.js']),
+  worker: new Set(['dist-worker/worker/index.js', 'dist-worker/src/util/versions.js']),
   synthetic: new Set(['examples/synthetic/.kw-fixture', 'examples/synthetic/alpha.md']),
   skill: new Set(['skill/kw/SKILL.md']),
 };
@@ -51,7 +56,8 @@ function goodEntries(): Map<string, Omit<TarSpec, 'path'>> {
   m.set('docs/INSTALL.md', { data: '# install\n' });
   m.set('docs/SETUP-gateway.md', { data: '# gateway\n' });
   m.set('docs/SETUP-ssh.md', { data: '# ssh\n' });
-  for (const p of [...EXPECTED.dist, ...EXPECTED.synthetic, ...EXPECTED.skill])
+  m.set('docs/SETUP-cloudflare.md', { data: '# cloudflare\n' });
+  for (const p of [...EXPECTED.dist, ...EXPECTED.worker, ...EXPECTED.synthetic, ...EXPECTED.skill])
     m.set(p, { data: `// ${p}\n` });
   m.set('node_modules/yaml/package.json', {
     data: JSON.stringify({ name: 'yaml', version: '2.9.1', main: './dist/index.js' }),
@@ -149,6 +155,174 @@ describe('M-DIST-PACK-WHITELIST:条目集合恰等于白名单', () => {
     expect(problemsAfter(() => [{ path: 'package/README.md', data: 'again' }])).toContain(
       'duplicate:README.md',
     );
+  });
+});
+
+describe('M-DIST-PACK-WORKER:部署包是必需项,且只能是构建写出的那些文件', () => {
+  // MUTATION-ANCHOR(测试侧): M-DIST-PACK-WORKER
+  it('整个 dist-worker/ 缺失(没跑 build:worker)-> 逐个 missing,判红', () => {
+    const p = problemsAfter((m) => {
+      for (const f of EXPECTED.worker) m.delete(f);
+    });
+    expect(p.sort()).toEqual([...EXPECTED.worker].map((f) => `missing:${f}`).sort());
+  });
+  it('只缺入口或只缺一个依赖模块 -> missing', () => {
+    for (const f of EXPECTED.worker)
+      expect(problemsAfter((m) => void m.delete(f))).toEqual([`missing:${f}`]);
+  });
+  it('dist-worker/ 里多一个推导之外的文件(含另一份源码映射、.map、.d.ts)-> extra', () => {
+    for (const f of [
+      'dist-worker/src/cli/bin.js',
+      'dist-worker/worker/index.js.map',
+      'dist-worker/worker/index.d.ts',
+      'dist-worker/.env',
+    ])
+      expect(problemsAfter((m) => void m.set(f, { data: 'x\n' }))).toEqual([`extra:${f}`]);
+  });
+  it('缺 SETUP-cloudflare.md -> missing', () => {
+    expect(problemsAfter((m) => void m.delete('docs/SETUP-cloudflare.md'))).toEqual([
+      'missing:docs/SETUP-cloudflare.md',
+    ]);
+  });
+  it('部署包里的文本照样扫描', () => {
+    expect(
+      problemsAfter(
+        (m) => void m.set('dist-worker/worker/index.js', { data: `const k = '${SYN_TOKEN}';\n` }),
+      ),
+    ).toEqual([scanHit('credential_token', 'dist-worker/worker/index.js')]);
+  });
+});
+
+describe('M-DIST-PACK-WORKER-CLOSURE:期望的部署包 = tsc 按 tsconfig.worker.json 写出的模块', () => {
+  // MUTATION-ANCHOR(测试侧): M-DIST-PACK-WORKER-CLOSURE
+  const rel = (p: string): string => relative(PKG_ROOT, p).split(sep).join('/');
+  const tracked = [...listTs(join(PKG_ROOT, 'src')), ...listTs(join(PKG_ROOT, 'worker'))].map(rel);
+  const read = (f: string): string => readFileSync(join(PKG_ROOT, f), 'utf8');
+
+  it('与 typescript 编译器取到的源文件集合逐项相等,且含打包闭包的全部模块', () => {
+    const parsed = ts.getParsedCommandLineOfConfigFile(
+      join(PKG_ROOT, 'tsconfig.worker.json'),
+      {},
+      { ...ts.sys, onUnRecoverableConfigFileDiagnostic: () => void 0 },
+    );
+    expect(parsed).toBeDefined();
+    const program = ts.createProgram(parsed!.fileNames, parsed!.options);
+    const emitted = program
+      .getSourceFiles()
+      .filter((s) => !s.isDeclarationFile)
+      .map((s) => rel(s.fileName))
+      .sort();
+    const derived = [...workerProgram(tracked, read, moduleSpecifiers)].sort();
+    expect(derived).toEqual(emitted);
+    for (const m of WORKER_CLOSURE) expect(derived, m).toContain(m);
+  });
+  it('指向未跟踪文件、越出 src/ 与 worker/、不带 .js 的相对导入 -> 抛(不猜)', () => {
+    const of = (files: Record<string, string>): (() => Set<string>) => {
+      return () => workerProgram(Object.keys(files), (f) => files[f] as string, moduleSpecifiers);
+    };
+    const entry = 'worker/index.ts';
+    expect(of({ [entry]: "import './gone.js';\n" })).toThrow('expected:worker_closure');
+    expect(of({ [entry]: "import '../test/x.js';\n", 'test/x.ts': '' })).toThrow(
+      'expected:worker_closure',
+    );
+    expect(of({ [entry]: "import './a';\n", 'worker/a.ts': '' })).toThrow(
+      'expected:worker_closure',
+    );
+    expect(of({ 'worker/a.ts': '' })).toThrow('expected:worker_closure');
+    expect([...of({ [entry]: "import type { A } from './a.js';\n", 'worker/a.ts': '' })()]).toEqual(
+      [entry, 'worker/a.ts'],
+    );
+  });
+
+  const closureOf = (source: string): string[] => {
+    const files: Record<string, string> = {
+      'worker/index.ts': source,
+      'worker/a.ts': '',
+      'worker/b.ts': '',
+      'worker/c.ts': '',
+      'worker/d.ts': '',
+    };
+    const read = (f: string): string => files[f] as string;
+    return [...workerProgram(Object.keys(files), read, moduleSpecifiers)].sort();
+  };
+
+  it('字符串、模板字符串、注释、JSDoc 里的 import 文本不算导入', () => {
+    const source = [
+      `const s = "import './ghost.js'";`,
+      "const t = `export * from './ghost.js'; ${s} import('./ghost.js')`;",
+      "/* import './ghost.js'; */",
+      "export const u = 1; // import './ghost.js'",
+      "/** @type {import('./ghost.js').T} */",
+      'export const v = t;',
+    ].join('\n');
+    expect(closureOf(source)).toEqual(['worker/index.ts']);
+  });
+  it.each([
+    ["import './a.js';", 'a'],
+    ["export * from './a.js';", 'a'],
+    ["export type { T } from './a.js';", 'a'],
+    ["export type T = import('./a.js').T;", 'a'],
+    ["export type T = Array<typeof import('./a.js')>;", 'a'],
+    ["export const f = () => import('./a.js');", 'a'],
+    ['export const f = () => import(`./a.js`);', 'a'],
+    ["const s = '/*';\nimport './a.js';\nconst e = '*/';", 'a'],
+  ])('算导入:%s', (source, name) => {
+    expect(closureOf(source)).toEqual(['worker/index.ts', `worker/${name}.ts`].sort());
+  });
+  it.each([
+    'export const f = (x: string) => import(x);',
+    "export const f = (x: string) => import('./' + x);",
+    'export const f = (x: string) => import(`./${x}.js`);',
+    'export type T<S extends string> = import(S);',
+    "import a = require('./a.js');",
+    '/// <reference path="./a.ts" />',
+    "export {};\ndeclare module './a.js' {}",
+  ])('说明符不是字面量,或是不收的写法 -> 抛:%s', (source) => {
+    expect(() => closureOf(source)).toThrow('expected:worker_closure');
+  });
+  it('没有注入解析函数 -> 抛,不退回别的取法', () => {
+    const none = undefined as unknown as typeof moduleSpecifiers;
+    expect(() => workerProgram(tracked, read, none)).toThrow('expected:no_import_parser');
+    expect(() =>
+      expectedSets({
+        tracked,
+        buildConfig: JSON.parse(read('tsconfig.build.json')) as unknown,
+        workerConfig: JSON.parse(read('tsconfig.worker.json')) as unknown,
+        readSource: read,
+        parseImports: none,
+      }),
+    ).toThrow('expected:no_import_parser');
+  });
+});
+
+describe('装依赖之前运行的脚本,静态导入链到不了 typescript', () => {
+  /** 从入口沿相对导入走一遍,返回走到的文件与遇到的裸说明符。 */
+  const reach = (entry: string): { files: Set<string>; bare: Set<string> } => {
+    const files = new Set<string>();
+    const bare = new Set<string>();
+    const queue = [entry];
+    while (queue.length > 0) {
+      const f = queue.pop() as string;
+      if (files.has(f)) continue;
+      files.add(f);
+      for (const spec of moduleSpecifiers(f, readFileSync(join(PKG_ROOT, f), 'utf8')))
+        if (spec.startsWith('.')) queue.push(posix.join(posix.dirname(f), spec));
+        else bare.add(spec);
+    }
+    return { files, bare };
+  };
+
+  it.each(['scripts/check-kw-publish.mjs', 'scripts/lib/publish-gate.mjs'])(
+    '%s:引到 pack-gate,裸说明符只有 node: 内置模块',
+    (entry) => {
+      const r = reach(entry);
+      expect(r.files).toContain('scripts/lib/pack-gate.mjs');
+      expect(r.files).not.toContain('scripts/lib/pack-imports.mjs');
+      expect([...r.bare].filter((s) => !s.startsWith('node:'))).toEqual([]);
+    },
+  );
+  it('对照:同一走法从 pack-check.mjs 出发能到 typescript', () => {
+    expect(reach('scripts/pack-check.mjs').bare).toContain('typescript');
   });
 });
 
@@ -387,7 +561,26 @@ describe('M-DIST-TGZ-DIGEST:检查过的 tgz 就是被发布的 tgz', () => {
 
 describe('期望集合与命令外壳', () => {
   const BUILD = { compilerOptions: { rootDir: 'src', outDir: 'dist' }, include: ['src/**/*.ts'] };
+  const WORKER = {
+    compilerOptions: { rootDir: '.', outDir: 'dist-worker' },
+    files: ['worker/index.ts'],
+    include: [],
+  };
+  const SOURCES: Record<string, string> = {
+    'worker/index.ts': "import { V } from '../src/util/versions.js';\n",
+    'src/util/versions.ts': 'export const V = 1;\n',
+  };
+  const readSource = (f: string): string => SOURCES[f] as string;
+  const sets = (tracked: string[], buildConfig: unknown, workerConfig: unknown = WORKER) =>
+    expectedSets({
+      tracked,
+      buildConfig,
+      workerConfig,
+      readSource,
+      parseImports: moduleSpecifiers,
+    });
   const TRACKED = [
+    'worker/index.ts',
     'src/cli/bin.ts',
     'src/util/versions.ts',
     'src/types.d.ts',
@@ -397,24 +590,32 @@ describe('期望集合与命令外壳', () => {
   ];
 
   it('src 下 .ts(去掉 .d.ts)一一映射到 dist/*.js;构建配置不是 src -> dist 时拒', () => {
-    const e = expectedSets({ tracked: TRACKED, buildConfig: BUILD });
+    const e = sets(TRACKED, BUILD);
     expect([...e.dist].sort()).toEqual(['dist/cli/bin.js', 'dist/util/versions.js']);
+    expect([...e.worker].sort()).toEqual([...EXPECTED.worker].sort());
     expect([...e.synthetic].sort()).toEqual([...EXPECTED.synthetic].sort());
     expect([...e.skill]).toEqual(['skill/kw/SKILL.md']);
     expect(() =>
-      expectedSets({
-        tracked: TRACKED,
-        buildConfig: { ...BUILD, compilerOptions: { rootDir: 'src', outDir: 'lib' } },
-      }),
+      sets(TRACKED, { ...BUILD, compilerOptions: { rootDir: 'src', outDir: 'lib' } }),
     ).toThrow('expected:build_config');
-    expect(() =>
-      expectedSets({ tracked: TRACKED, buildConfig: { ...BUILD, include: ['src/**/*'] } }),
-    ).toThrow('expected:build_config');
+    expect(() => sets(TRACKED, { ...BUILD, include: ['src/**/*'] })).toThrow(
+      'expected:build_config',
+    );
+    for (const bad of [
+      { ...WORKER, compilerOptions: { rootDir: '.', outDir: 'dist' } },
+      { ...WORKER, files: ['worker/index.ts', 'worker/log.ts'] },
+      { ...WORKER, include: ['src/**/*.ts'] },
+      null,
+    ])
+      expect(() => sets(TRACKED, BUILD, bad)).toThrow('expected:worker_config');
   });
 
   it('真实构建配置与真实规则文件可解析(规则含全部必需编号)', () => {
     const cfg = JSON.parse(readFileSync(join(PKG_ROOT, 'tsconfig.build.json'), 'utf8')) as unknown;
-    expect(() => expectedSets({ tracked: TRACKED, buildConfig: cfg })).not.toThrow();
+    const wcfg = JSON.parse(
+      readFileSync(join(PKG_ROOT, 'tsconfig.worker.json'), 'utf8'),
+    ) as unknown;
+    expect(() => sets(TRACKED, cfg, wcfg)).not.toThrow();
     expect(RULES.rules.map((r) => r.id).sort()).toEqual([...REQUIRED_RULE_IDS].sort());
   });
 
@@ -426,6 +627,8 @@ describe('期望集合与命令外壳', () => {
       pkgRoot: '/pkg',
       rulesPath: '/pkg/scripts/pack-scan-rules.json',
       readFile: (p) => {
+        const src = SOURCES[p.slice('/pkg/'.length)];
+        if (src !== undefined) return Buffer.from(src);
         const b = files[p];
         if (b === undefined) throw new Error(`ENOENT ${p}`);
         return b;
@@ -440,6 +643,7 @@ describe('期望集合与命令外壳', () => {
   const files = (): Record<string, Uint8Array> => ({
     '/pkg/scripts/pack-scan-rules.json': Buffer.from(RULES_TEXT),
     '/pkg/tsconfig.build.json': Buffer.from(JSON.stringify(BUILD)),
+    '/pkg/tsconfig.worker.json': Buffer.from(JSON.stringify(WORKER)),
     '/t/kw.tgz': good,
   });
 
@@ -473,6 +677,14 @@ describe('期望集合与命令外壳', () => {
       shell(['--tgz', '/t/kw.tgz', '--sha256', sha256Hex(good), '--force', 'x'], files()).code,
     ).toBe(2);
     expect(shell(['--tgz', '/t/kw.tgz', '--tgz', '/t/kw.tgz'], files()).code).toBe(2);
+  });
+  it('Worker 配置读不到 -> 拒,不当作没有部署包', () => {
+    const f = files();
+    delete f['/pkg/tsconfig.worker.json'];
+    const r = shell(['--tgz', '/t/kw.tgz', '--sha256', sha256Hex(good)], f);
+    expect(r.code).toBe(1);
+    expect(r.out).toEqual([]);
+    expect(r.err).toContain('  expected:unreadable');
   });
   it('tgz 读不到 -> 拒', () => {
     const r = shell(['--tgz', '/t/none.tgz', '--sha256', sha256Hex(good)], files());

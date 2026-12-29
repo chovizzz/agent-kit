@@ -1,7 +1,7 @@
 /**
  * 查询 Worker 的打包产物(KW6 6b3-5;§20.21 第 5 条「Worker 的打包产物随 6b3-5 交付」)。
  *
- * 产物由 `tsconfig.worker.json` 编译(`pnpm run build:worker`,输出在包目录的 `dist-worker/`,不进 npm 包):目录里
+ * 产物由 `tsconfig.worker.json` 编译(`pnpm run build:worker`,输出在包目录的 `dist-worker/`,随 npm 包发布,§21.13):目录里
  * `worker/` 与 `src/` 保持源码的相对布局,ES 模块原样上传,模块名就是相对产物根的路径(入口 `worker/index.js`),
  * 平台按模块名解析相对导入。本文件只从入口出发按**值导入**收集传递闭包(与 `test/worker/deps.test.ts` 的冻结
  * 清单同一口径),不引内置模块,读文件经注入的读取口。
@@ -22,6 +22,12 @@ export type WorkerBundle = {
   readonly compatibilityFlags: readonly string[];
 };
 
+/**
+ * 产物目录名(相对包目录)。与 `tsconfig.worker.json` 的 `outDir`、`package.json` 的 `files` 是同一个名字
+ * (§21.13);进程装配(`cli/bin.ts`)只从这里取。
+ */
+// MUTATION-ANCHOR: M-DIST-WORKER-DIR
+export const WORKER_BUNDLE_DIR = 'dist-worker';
 /** 入口模块名(相对产物根)。 */
 export const WORKER_MAIN = 'worker/index.js';
 /**

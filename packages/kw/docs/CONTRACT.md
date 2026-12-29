@@ -2969,6 +2969,7 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 3. **发布者对象凭证**(发布、`pull`)。两键未配、变量未设或为空、值形状不合(访问标识 32 位、签名值 64 位,均为小写十六进制,不修剪)都算未就绪,公共闸在凭证一步报 `E_BACKEND_CREDENTIAL`,零请求;次序仍是 §20.8 的开门表 → 真语料 → 审批 → 凭证。形状校验让长度不对的访问标识在连接前被拒,平台对它回的 400 仍按 `http` 分类(不改)。锚点 M-CF-CRED-PRESENT、M-CF-CRED-SHAPE、M-WIRE-CF-PUBLISHER-PAIR。
 4. **管理凭证**(`remote-purge`、`status --remote`,§20.13 第 8 条)。值取自 `token_env`;缺失、为空或含 URL 安全字符之外的字符 → `E_BACKEND_CREDENTIAL`,在装配时、零请求。S3 凭证由它派生:访问标识 = 平台令牌核验接口返回的令牌标识(32 位十六进制,状态须为 `active`),签名值 = 令牌值的 SHA-256 十六进制。核验先发账号级路径,被拒(400 / 401 / 403 / 404)再发用户级路径;两级都拒 → `E_BACKEND_IO{auth}`,应答形状不合 → `E_BACKEND_IO{verify_shape}`。核验在第一次远端操作时才发,一次装配至多一次。`status --remote` 只用管理凭证,不要求发布者对象凭证;派生失败按 §20.18 第 5 条报 `unreachable`。锚点 M-CF-ADMIN-PRESENT、M-CF-DERIVE-ID、M-CF-DERIVE-ACTIVE、M-CF-DERIVE-HASH、M-CF-DERIVE-NOECHO、M-CF-DERIVE-ONCE。
 5. **删除请求**。`ObjectPurgeStore` / `ObjectAuthPurgeStore` 的 S3 实现:读、列举、P1 / P2 复用发布端的 S3 原语,删除是签名 `DELETE`。204 / 200、404 `NoSuchKey` 算完成;401 / 403 → `E_BACKEND_IO{auth}`;429 或 `SlowDown` → `throttled`;其余 404 → `no_bucket`;超时 / 断连 → `timeout` / `network`;其余 → `http`。是否删净只以随后的现列举为准;列举的每一页须是闭合的完整根元素,否则 `E_BACKEND_IO{list_shape}`(截断的页可能已带 `IsTruncated=false` 却少了键,不能当清净;锚点 M-OBJ-LIST-CLOSED)。键为空、含空段或 `.` / `..` 段 → `E_STORE_CORRUPT{key_shape}`,零请求(路径规范化可能把它变成另一个键);这样的残留须持管理凭证者手工删除;在删掉之前,重跑 `remote-purge` 每次都在删到它时报 `E_STORE_CORRUPT{key_shape}`(不出终态),`status --remote` 只计数不删,照常报 `purge_incomplete` / `purge_overdue`。保留键(版本桶 `owner` / `revoked`,授权桶 `owner` / `tokens`)的删除 → `E_INTERNAL{purge_keep}`,零请求。锚点 M-OBJ-PURGE-DELETE-OK、M-OBJ-PURGE-KEY、M-OBJ-PURGE-KEEP。
+   (冻结后订正:列举应答的核验在此之上收紧,见 §21.15。)
 6. **发送端**。生产发送端分两个构造入口:发布、`pull` 用的方法只有 GET / PUT;清除用的另认 DELETE,只许 `cli/remote-purge.ts` 构造。锚点 M-OBJ-HTTPS-PURGE-METHODS。
 7. **装配**。`remote-purge` 的目标期望是 `{project, corpusClass, backend:'cloudflare', buckets:{bucket, authBucket: bucket + '-auth'}}`(M-RP-CF-BUCKETS);停写方式 `declared`(§20.17 第 6 条)。`status --remote` 的 cloudflare 端口只有两个读方法(M-ST-CF-READONLY)。
 8. **依赖闸**(在 §20.17 第 13 条上只增)。`object/s3-purge.ts` 只许 `cli/remote-purge.ts` 引用;删除端口类型另可出现在 `object/s3-purge.ts`;`'DELETE'` 只出现在 `object/s3-purge.ts` 与发送端的方法集;测试接缝 `objectSend` 只由两处装配读,`cli/bin.ts` 不设。
@@ -3025,6 +3026,7 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 2. **部署入口**。部署环境 → `workerConfigOf` → 两个只读 S3 客户端(同一个发送端)→ Worker。同一个环境对象只装配一次,留在实例里(限速在实例内,§20.10 第 4 步);装配失败不缓存,该请求回 503 固定应答并记一行日志(五个字段,鉴权前两字段为 null),零请求。锚点 M-WK-ENTRY-ONCE、M-WK-ENTRY-CONFIG-FAILCLOSED。
 3. **绑定名定稿**。§20.15 第 7 条六个名字加 `KW_DEPLOY_SHA256`,定义在 `src/util/worker-bindings.ts` 一处,`setup cloudflare` 写、Worker 读;Worker 不读部署摘要。Worker 依赖闸的冻结清单为此增 `src/util/worker-bindings.ts` 与 `worker/fetch-send.ts`,包说明符仍只有 `node:crypto`。
 4. **打包产物**。`tsconfig.worker.json` 从 `worker/index.ts` 编译(去注释),`pnpm run build:worker` 输出到包目录的 `dist-worker/`,`worker/` 与 `src/` 保持源码的相对布局;**不进 npm 包**(§21.1 的打包白名单不变)。`setup` 从入口 `worker/index.js` 按值导入收集闭包:模块名只许 `worker/` 与 `src/` 之下的小写路径(无空段、无 `.` / `..` 段);缺模块、越出产物根、包说明符不是 `node:crypto`、有动态导入或 `require`、不是 UTF-8、超上限(64 个模块、单模块 1 MiB、合计 3 MiB)→ `cloudflare.worker` 一步 `worker_bundle_invalid`;入口不存在(未构建,或安装形态没有产物)→ `worker_bundle_missing`。模块按名排序,一次运行只读一次,检查与上传用同一份字节,部署摘要因此稳定。兼容日期 `2025-09-01`,开关 `nodejs_compat`,改它们会改部署摘要并重新上传。管理接口端口的模块名文法相应放宽到带目录的路径(锚点 M-SETUP-CF-MODULE-NAME)。锚点 M-SETUP-CF-BUNDLE-CLOSURE、M-SETUP-CF-BUNDLE-NAME、M-SETUP-CF-BUNDLE-PACKAGES、M-SETUP-CF-BUNDLE-DYNAMIC、M-SETUP-CF-BUNDLE-INVALID。
+   (冻结后订正:第 4 条的「不进 npm 包」被 §21.13 取代。)
 5. **workers.dev 路由**。`setup cloudflare` 的步骤表在 §20.21 第 1 条的十二步之后增第十三步 `cloudflare.workers_dev`(判定资源 = 本 Worker 的 workers.dev 子域开关,经 `GET …/workers/scripts/<名>/subdomain`;开着 → `done`,关着或 Worker 不存在 → `missing`;`apply` = 同路径 `POST {"enabled":true,"previews_enabled":false}`,之后读回须为开)。排在 `cloudflare.worker_logs` 之后,日志开着是首轮冲突,路由不会被打开。自定义路由与自定义域名 `setup` 不管。真账号用例只读回开关。锚点 M-SETUP-CF-WORKERS-DEV。
 6. **用例**。离线:`test/worker/fetch-send.test.ts`(含 fast-check 属性:平台 `fetch` 被调用当且仅当请求合规)、`test/worker/worker.entry.test.ts`(WK01–WK13 经部署入口与发送端在 HTTP 层假对象存储上跑一遍;装配失败;属性:两个环境对象交替时限速各自累计)、`test/kw-setup/worker-bundle.test.ts`(真源码现编的闭包 = 冻结清单;各拒绝项;属性:结果是入口的可达集、每个模块至多读一次)、`test/object/real-worker-env.test.ts`。真账号:`test/object-real/worker.test.ts`(开关 `KW_OBJ_REAL_WORKER=1`,见 6b3-5 交付说明)。该用例的现场清理(开场与结束同一套):删 Worker、清空两个专用 Worker 桶(含 `setup` 写在桶根的键)、删探测桶,每项有次数上限,单项失败不挡后面;之后复核,有残留或任一项查不到即判失败并点名。锚点 M-OREAL-WK-CLEANUP-ALL、M-OREAL-WK-CLEANUP-UNKNOWN-FAILS。
 
@@ -3135,6 +3137,7 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 
 - 每个条目必须是常规文件(tar 类型 `0` 或 `\0`);符号链接、硬链接、目录以外的特殊条目、带 setuid / setgid 位的条目一律拒。
 - 明确不进包(上表已排除,此处列出便于审查):`test/`、`src/`、`worker/`、`ops/`、`scripts/`、`docs/CONTRACT.md`、`docs/DESIGN.md`、`docs/ROADMAP.md`、`docs/REVIEW-*.md`、`docs/KW*-PLAN.md`、`.sshd-work-*`、任何 `.env*`、任何 `kw.yaml`。
+- (冻结后订正:第 1 条的 `files` 与本条的白名单表各增两项,见 §21.13。)
 - `files` 里列了而仓库里不存在的文件(npm 会静默跳过)按「少一个」拒:7a 须同时新增 `packages/kw/README.md`、`packages/kw/LICENSE`(与仓库根同一份 MIT 文本)与 `docs/INSTALL.md`(7a 只写标题、§21.6 的「版本对应」一节与「其余待 7b」一句,7b 写正文)。
 - `bundleDependencies` 在 pnpm 工作区里依赖目录是符号链接,`npm pack` 能否打进实体文件未核(拿不准)。不行时 7a 在包目录的临时副本里用 `npm install --omit=dev --no-package-lock --ignore-scripts` 装出实体依赖再打包;无论用哪种做法,门禁只认 tgz 里的实体文件与版本。
 - 负例(各一例,全部判拒且不产出「通过」记录):往打包目录塞 `test/x.ts`;`dist/` 里多一个 `.map`;`examples/synthetic/` 缺 `.kw-fixture`;放一个指向包外的符号链接;放一个 `.env`;`node_modules/` 里多一个包;`bin/kw.mjs` 的 mode 为 `0644`。锚点 **M-DIST-PACK-WHITELIST**、**M-DIST-PACK-ENTRY-KIND**、**M-DIST-PACK-BUNDLED**。
@@ -3261,6 +3264,8 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 
 **证据格式**:每个 C 一个作业,标重型、单步超时 3600 秒;日志逐步打印命令与退出码、扫描命中数(应为 0)、tgz 摘要;证据只认「作业输出首行的提交号等于分支最终提交且结果为通过」。未覆盖:真实网络、跳板、代理(首版不支持)、真网关、macOS(不纳入放行证据;如需另立可选项)。
 
+(冻结后订正:cloudflare 安装路径另有一个连真账号的走通分支,不属于 C1–C4,上一段的「未覆盖:真实网络」不适用于它,见 §21.14。)
+
 ### 21.10 隔离测试订正(M1;订正 `test/isolation/main-package.test.ts` 第 2 例)
 
 该例原为「kw 包不声明 bin / publishConfig,且 private」。Q1 选公开 npm 后它必然要变;改法是**换成更严的精确断言**,不是删除或放宽,且与 `package.json` 的改动在同一提交(7a):
@@ -3323,6 +3328,55 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 | 版本发布流程(遵守主包 RELEASE_FREEZE 边界,不改主包) | 7c(机制)+ 7i(首发证据,C4) | 第一次 |
 | 团队网关访问与限额分配方案 | 7e(成员自备端点,§21.7) | 第一次 |
 | 登记 skills-hub(上架前问负责人;已同意) | 7h | 第一次(首版发布之后) |
+
+### 21.13 订正:发布包带查询 Worker 部署包与 SETUP-cloudflare.md(只增;订正 §21.1 第 1、2 条与 §20.22 第 4 条的「不进 npm 包」;节号是占位,以合并序重排)
+
+起因:cloudflare 安装路径(第二次放行,§21.0 Q8)要求从 npm 安装的成员能直接运行 `kw setup cloudflare`。部署包不在发布包里时,`cloudflare.worker` 一步只能报 `worker_bundle_missing`。负责人 2026-12-26 定:部署包进发布包,白名单单独订正。
+
+1. **`files`**(取代 §21.1 第 1 条代码块里的 `files`,其余字段不变)恰为,按此顺序:`bin/kw.mjs`、`dist/`、`dist-worker/`、`examples/synthetic/`、`skill/`、`docs/INSTALL.md`、`docs/SETUP-gateway.md`、`docs/SETUP-ssh.md`、`docs/SETUP-cloudflare.md`、`README.md`、`LICENSE`。
+2. **白名单**(§21.1 第 2 条的表增两行,其余条目与规则不变):
+   - 用户文档增 `docs/SETUP-cloudflare.md`。
+   - 查询 Worker 部署包:`dist-worker/` 下的 `*.js`,集合恰为 `tsc` 按 `tsconfig.worker.json` 从 `worker/index.ts` 编译时写出的模块,即从入口沿全部相对导入(含 `import type`)可达的 `src/`、`worker/` 下的 `*.ts` 一一映射;不得有 `.map`、`.d.ts` 或别的文件。多于打包闭包(§20.22 第 4 条)的那些模块只被类型导入指向,`setup` 不上传它们。`worker/`、`src/` 的源码照旧不进包。
+3. **门禁的期望集合**由 git 跟踪的源码与 `tsconfig.worker.json` 推出,不读 `dist-worker/` 目录本身。Worker 配置的形状不是「`rootDir: .`、`outDir: dist-worker`、`files: [worker/index.ts]`、`include: []`」、配置读不到、导入指向跟踪清单之外或 `src/`、`worker/` 之外,一律拒。没跑 `build:worker` 打出的包以 `missing:` 判红。锚点 **M-DIST-PACK-WORKER**、**M-DIST-PACK-WORKER-CLOSURE**。
+4. **打包前构建**。§21.1 第 1 条禁止生命周期脚本,所以由打包的一方显式运行 `pnpm --filter @chovizzz/kw run build:worker`:发布工作流、`ci.yml` 的打包演练、干净机器走通(缺产物即失败)。锚点 **M-DIST-PACK-BUILD-WORKER**。
+
+### 21.14 cloudflare 走通分支(只增;§21.9 的 C1–C4 不变,只在原处加指向本节的注记;节号是占位,以合并序重排)
+
+起因:cloudflare 安装路径(第二次放行,§21.0 Q8)的放行线同样是「安装说明在干净机器上从零走通」,而它离不开真账号。`walk/run.sh` 增场景 `cf`:一位成员在客户端容器里只执行从 INSTALL「cloudflare 远端存放」一节抽出的块。
+
+1. **开关与凭据闸**(`walk/cf-gate.mjs`)。`KW_WALK_CF=1` 才运行。必填环境变量:`KW_OBJ_REAL_ACCOUNT`(账号标识)、`KW_OBJ_REAL_ADMIN`(管理令牌)、`KW_WALK_CF_PUBLISH_ID` 与 `KW_WALK_CF_PUBLISH_SECRET`(发布者对象凭证,只限测试版本桶读写)、`KW_OBJ_REAL_WK_READ_ID` 与 `KW_OBJ_REAL_WK_READ_SECRET`(Worker 只读凭证,限两个测试桶)。开关未设或为空 → 打印 `SKIPPED`,退出码 3;开关值不是 `1`、缺变量或形状不对 → 退出码 1,只列变量名。两种情况都在任何动作(建工作目录、打包、起容器、发请求)之前结束,不产生通过记录。锚点 **M-DIST-WALK-CF-SWITCH**、**M-DIST-WALK-CF-REQUIRED**、**M-DIST-WALK-CF-SHAPE**、**M-DIST-WALK-CF-GATE-FIRST**。
+2. **凭据不落盘、不进步骤文件与日志**。取值只从环境变量读;进容器只传变量名(`docker exec -e 名`),安装、版本与生成配置三步不传。含账号标识的编辑片段不进日志目录、不显示;占位符 `<account_id>` 经 `--sub-env` 从环境取,不进进程参数。每步命令与现场清理的 stdout / stderr 只留在内存里,扫过凭据、由管理令牌派生的对象签名值(只在扫描进程内存里算,锚点 **M-DIST-WALK-CF-DERIVED**)、查询令牌与账号标识之后才写进步骤文件、再显示;命中即失败,不落盘也不显示(`walk/cf-capture.mjs`,锚点 **M-DIST-WALK-CF-SCREEN**)。本场景开头清掉 `NODE_DEBUG`、`NODE_DEBUG_NATIVE`、`NODE_OPTIONS`,并在任何动作之前关掉 shell 跟踪(`bash -x` 或继承的 `SHELLOPTS`,锚点 **M-DIST-WALK-CF-XTRACE**)。收尾扫描同时查文件路径、链接目标与内容,输出只有计数或固定错误码,命中的路径不落盘、不回显(锚点 **M-DIST-WALK-CF-PATHSCAN**)。收尾再扫成员 `HOME`、`/tmp`(凭据与查询令牌)和日志目录(另加账号标识),命中即失败;账号标识按文档写在 `kw.yaml` 里,所以不在 `HOME` 里查它。
+3. **现场**(`walk/cf-scene.mjs`)。账号上只碰固定的 `kw-itest-wk`、`kw-itest-wk-auth` 两个桶与 Worker `kw-itest-wk`(与真账号测试同一组)。开场与结束各清一次:删 Worker 与两桶全部对象,不删桶;开场清不净就不开始,中途失败也在退出时清。管理令牌是整账户的,所以清理发出的请求另过目标闸,别的桶、别的 Worker、删桶一律零发送即拒(锚点 **M-DIST-WALK-CF-SCENE-GUARD**);路径段解码后是 `.`、`..`、带分隔符或解不出来的同样拒(锚点 **M-DIST-WALK-CF-SCENE-SEGMENTS**)。结论只看复核:有残留或查不到都算失败(锚点 **M-DIST-WALK-CF-SCENE-VERIFY**)。
+4. **不并发**。`cf` 分支与同一账号上用这组固定资源的真账号测试不能同时跑;由运行方用同一把锁串行,脚本本身不加锁。
+5. **判据**。依次:离线安装 tgz、安装产物里读得到部署包(`walk/bundle-probe.mjs`,c1 也跑;锚点 **M-DIST-WALK-BUNDLE-PROBE**、**M-DIST-WORKER-DIR**)、`kw init`、两处配置编辑、`kw setup cloudflare` 两遍(第二遍十三步齐全且全部 `skipped`)、`--check`、估算、构建、查看、`kw pull`、按第一遍输出的 `token_id` 撤销(恰三步、令牌一步 `applied`、记录标识相符;两处由 `walk/cf-result.mjs` 整份核,锚点 **M-DIST-WALK-CF-RESULT**)、现场清净、扫描零命中。通过记录是结尾的 `[walk cf] PASS cf` 一行。文档与走通的同源闸(M-DIST-DOC-WALK-SYNC)覆盖本节,手动条目 `cf-account`、`cf-env` 由 harness 代做。
+6. **未覆盖**:走通不向已部署的 Worker 发查询,也不核限速(两者由 §20.23、§20.24 的真账号测试覆盖,限速口径以 §20.24 第 12 条为准);不走 `kw remote-purge`;macOS 钥匙串来源的查询令牌。
+
+锚点与负例(离线,`test/install/walk-cf.test.ts`,`M-DIST-WORKER-DIR` 在 `test/kw-setup/worker-bundle-installed.test.ts`):
+
+| 锚点 | 负例(摘要) |
+| --- | --- |
+| M-DIST-WALK-CF-SWITCH | 开关未设而凭据齐全 |
+| M-DIST-WALK-CF-REQUIRED | 逐个缺一个变量 |
+| M-DIST-WALK-CF-SHAPE | 逐个给值加尾随空白 |
+| M-DIST-WALK-CF-GATE-FIRST | 开关未设或缺项时直接跑 `run.sh cf`,工作目录零新增 |
+| M-DIST-WALK-CF-SCREEN | 命令输出里植入待查值:步骤文件零写入、终端零输出 |
+| M-DIST-WALK-CF-XTRACE | `bash -x` 与继承 `SHELLOPTS` 两种启动,整段输出零命中 |
+| M-DIST-WALK-CF-DERIVED | 命令输出只带派生值:两个步骤文件都不写 |
+| M-DIST-WALK-CF-PATHSCAN | 值只出现在空文件的文件名里 |
+| M-DIST-WALK-CF-SCENE-GUARD | 别的桶、别的 Worker、删桶 |
+| M-DIST-WALK-CF-SCENE-SEGMENTS | 编码的点段与分隔符 |
+| M-DIST-WALK-CF-SCENE-VERIFY | 列举失败、状态查不到、有残留 |
+| M-DIST-WALK-CF-RESULT | 混合结果、缺步骤、重复步骤、记录标识不符 |
+| M-DIST-WALK-BUNDLE-PROBE | 部署包缺失或不完整 |
+| M-DIST-WORKER-DIR | 安装布局下目录名改错 |
+
+### 21.15 对象列举应答的逐条核验(只增;在 §20.20 第 5 条「每一页须是闭合的完整根元素」之上收紧;节号是占位,以合并序重排)
+
+适用于 `object/s3.ts` 的 `list`,即发布、`pull`、清除、`setup cloudflare` 与查询 Worker 共用的那一份。以下任一不满足都报 `E_BACKEND_IO{list_shape}`,不当作空列表:
+
+1. 一次应答恰一页:除可有的 XML 声明与首尾空白外,整份应答就是一个闭合的 `ListBucketResult`,里面不得再出现它的开始或结束标签,也不得有注释、CDATA 与处理指令;`IsTruncated` 恰一个。锚点 **M-OBJ-LIST-ONE-PAGE**。
+2. 每个 `<Contents>` 完整闭合且恰含一个 `<Key>`,条目之外没有键元素;请求不带分隔符,所以不得有 `CommonPrefixes`。锚点 **M-OBJ-LIST-ENTRIES**、**M-OBJ-LIST-ENTRY-KEY**、**M-OBJ-LIST-STRAY-KEY**。
+3. `KeyCount` 可以没有;有则恰一个,且等于本页条目数。锚点 **M-OBJ-LIST-KEYCOUNT**。
 
 ## 22. KW5-C5 判分口径 v2(只增;节号是占位,以合并序重排)
 
