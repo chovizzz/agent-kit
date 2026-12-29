@@ -23,11 +23,11 @@ import type {
   Merger,
   RejectedHint,
   SourceBlock,
+  StatedHold,
 } from '../ports/types.js';
 import type { GenerationAllocator } from '../alloc/generation.js';
 import type { RevisionAllocator } from '../alloc/revision.js';
 import { createChunker } from '../chunk/chunker.js';
-import { assertCurrencyWired } from '../source/currency-wired.js';
 import { currencyDrift, currencyOf } from '../source/currency.js';
 import { parseParamsDrift } from '../source/parse-params.js';
 import type { SourceReader } from '../source/reader.js';
@@ -103,6 +103,8 @@ export type BuildSummary = {
   parse_params_drift: number;
   /** `--rebuild` 时当前配置与封存清单的现行口径不同的来源数(§24 第 4 条);普通构建恒 0。 */
   currency_drift: number;
+  /** 凭「来源这样写」现行的行数(§24 第 20 条);只在封存清单含 `stated` 来源时出键。 */
+  current_stated?: number;
   usage: { build_charged: number; day_charged: number; build_max: number; daily_max: number };
   /** 远端后端才有:发布成功后镜像再同步的结果(失败不改变发布结果,§20.4)。 */
   mirror?: 'fresh' | 'stale';
@@ -117,13 +119,8 @@ export function stagedDir(cfg: ValidatedConfig, snapshotId: string): string {
   return `${cfg.paths.data_dir}/staged/${snapshotId}`;
 }
 
-/** 实际要用的封存清单里,每个来源的现行口径都已接线(§24 第 7 条);普通构建与重建共用。 */
-function assertSealedWired(manifest: Manifest, path: string): void {
-  for (const s of manifest.sources) assertCurrencyWired(currencyOf(manifest, s.id), path);
-}
-
 /**
- * 重建入口:id 形状 -> 打开并核对封存快照 -> id 相符 -> 现行口径已接线(§24 第 7 条)。
+ * 重建入口:id 形状 -> 打开并核对封存快照 -> id 相符。
  * 只读清单,不看当前配置;流水线与真语料的登记前核对共用它。
  */
 export async function openRebuildSnapshot(
@@ -136,7 +133,6 @@ export async function openRebuildSnapshot(
   const snap = await openSealed(stagedDir(cfg, snapshotId), fs);
   if (snap.manifest.snapshot_id !== snapshotId)
     throw new KwError('E_SNAPSHOT_MISMATCH', { reason: 'snapshot_id' });
-  assertSealedWired(snap.manifest, 'rebuild');
   return snap;
 }
 
@@ -278,6 +274,7 @@ function flatCounts(s: BuildSummary): Record<string, number> {
     failed_chunks: s.failed_chunks,
     parse_params_drift: s.parse_params_drift,
     currency_drift: s.currency_drift,
+    ...(s.current_stated !== undefined ? { current_stated: s.current_stated } : {}),
   };
   for (const [k, v] of Object.entries(s.gaps)) o[`gap_${k}`] = v;
   return o;
@@ -382,8 +379,6 @@ async function execute(
     if (d.remote !== undefined) await d.remote.prepare(null);
     const gen = await d.generations.allocate();
     snap = await d.source.freeze(cfg, gen);
-    // MUTATION-ANCHOR: M-CUR-SEALED-WIRED(去掉 -> 读取器封存出 stated 而配置闸没拦到时照常抽取)
-    assertSealedWired(snap.manifest, 'sources');
     // MUTATION-ANCHOR: M-CUR-SEALED-RECHECK(去掉 -> 登记后才换掉的封存口径不再被拒)
     await opts.assertSealed?.(snap.manifest);
   }
@@ -465,6 +460,7 @@ async function execute(
   // 5. 出处校验 -> 语义判定 -> 签发
   const records: IssuedRecord[] = [];
   const hints: RejectedHint[] = [];
+  const holds: StatedHold[] = [];
   const gapCounts: Record<string, number> = {};
   const gapBlocks: Record<string, Set<string>> = {};
   const gap = (code: string, c: Chunk): void => {
@@ -475,9 +471,12 @@ async function execute(
     if (status.get(c.chunk_id) !== 'ok') continue;
     for (const cand of candidates.get(c.chunk_id) ?? []) {
       const o = await d.verifier.verify(cand, c, snap);
+      // 先收提示再分支:签发、缺口、判定失败三种结果都可能带(§24 第 13 条),漏收等于放宽
+      // MUTATION-ANCHOR: M-CUR-HOLDS-WIRE(任一分支不收 -> 被否定、没判成的竞争值不留痕,另一个值上位)
+      if (o.kind !== 'rejected') holds.push(...(o.holds ?? []));
       if (o.kind === 'issued') {
         records.push(o.record);
-        // 已签发但没有提升的陈述(§24):只有计数,不记块 id;`holds` 由 C3 收给 Merger
+        // 已签发但没有提升的陈述(§24):只有计数,不记块 id
         // MUTATION-ANCHOR: M-CUR-REJECT-WIRE(不接 -> 看不到没有提升的条数与原因)
         for (const k of o.diag ?? []) gapCounts[k] = (gapCounts[k] ?? 0) + 1;
       } else if (o.kind === 'judge_failed') gap('judge_failed', c);
@@ -491,6 +490,9 @@ async function execute(
     }
   }
   ev('verify', { issued: records.length, hints: hints.length });
+  // 验签并算派生资格,只算这一次;丢源检查与合并共用(§24 第 17 条)
+  const eligibility = d.merger.resolve(records);
+  if (eligibility.mismatched > 0) gapCounts['stated_dup_mismatch'] = eligibility.mismatched;
 
   // 6. 丢源 -> 合并
   const prev = await loadPrevious(d);
@@ -532,6 +534,7 @@ async function execute(
     renamed,
     ack: cfg.lost_ack,
     issued: records,
+    eligibility,
     curBlocks,
     snapshot_date: manifest.created_at.slice(0, 10),
     sinceRelease: releaseId,
@@ -544,11 +547,21 @@ async function execute(
     records,
     lost,
     hints,
+    holds,
+    eligibility,
     snapshot_date: manifest.created_at.slice(0, 10),
     rules_version: MERGER_RULES_VERSION,
     project: cfg.project.name,
   });
   ev('merge', { facts: merged.facts.length });
+  const statedRows = manifest.sources.some((s) => currencyOf(manifest, s.id) === 'stated')
+    ? {
+        // MUTATION-ANCHOR: M-CUR-STATED-COUNT(数成全部现行行 / 恒 0 -> 构建输出看不出有多少行只凭陈述)
+        current_stated: merged.facts
+          .flatMap((f) => f.rows)
+          .filter((r) => r.reason === 'current_stated').length,
+      }
+    : {};
 
   // 7. 渲染
   const curatorIds = await d.curator.order(merged.facts.map(summarize));
@@ -587,6 +600,7 @@ async function execute(
       rejected_files: rejectedFiles.size,
       parse_params_drift: drift,
       currency_drift: driftCurrency,
+      ...statedRows,
       usage: {
         build_charged: u0.build_charged,
         day_charged: u0.day_charged,
@@ -620,6 +634,7 @@ async function execute(
     rejected_files: rejectedFiles.size,
     parse_params_drift: drift,
     currency_drift: driftCurrency,
+    ...statedRows,
     usage: {
       build_charged: u.build_charged,
       day_charged: u.day_charged,

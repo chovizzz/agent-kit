@@ -267,7 +267,7 @@ export type BaseOpts = {
   scoringVersion?: 1 | 2;
   /** 每篇文档标题后加的字样(造一份内容不同的语料)。 */
   tag?: string;
-  /** 来源现行口径(构建时须放开解除点)。 */
+  /** 来源现行口径。 */
   currency?: 'explicit' | 'stated';
   acceptance?: Partial<AcceptanceRecord>;
 };

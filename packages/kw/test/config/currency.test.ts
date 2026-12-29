@@ -1,19 +1,7 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { BASE_YAML, cfgEnv, codeOf, patch } from '../helpers/cfg-env.js';
 
-/** KW5-CUR C1(CONTRACT §24 第 1、7 条):`sources[].currency` 的取值、与 format 的组合、未接线时的拒绝与先后次序。 */
-// 只在本文件里放开解除点,用来证明「解除之后」其余校验仍在;生产没有对应的参数或变量(见 test/gates/currency-deps.test.ts)
-const wired = vi.hoisted(() => ({ open: false }));
-vi.mock('../../src/source/currency-wired.js', async (orig) => {
-  const actual = await orig<typeof import('../../src/source/currency-wired.js')>();
-  return {
-    assertCurrencyWired: (...a: Parameters<typeof actual.assertCurrencyWired>) =>
-      wired.open ? undefined : actual.assertCurrencyWired(...a),
-  };
-});
-afterEach(() => {
-  wired.open = false;
-});
+/** KW5-CUR C1(CONTRACT §24 第 1 条):`sources[].currency` 的取值,以及与 format 的组合。 */
 
 const withLine = (lit: string, format = 'markdown'): string =>
   patch('    format: markdown\n', `    format: ${format}\n    currency: ${lit}\n`);
@@ -38,19 +26,13 @@ describe('sources[].currency', () => {
     ['Stated', 'bad_enum'],
     ['" stated"', 'bad_enum'],
     ['current', 'bad_enum'],
-  ])('非法取值 %s -> %s(解除点开或关都拒)', async (lit, reason) => {
-    for (const open of [false, true]) {
-      wired.open = open;
-      expect(await codeOf(cfgEnv().validate(withLine(lit)))).toEqual(reject(reason));
-    }
+  ])('非法取值 %s -> %s', async (lit, reason) => {
+    expect(await codeOf(cfgEnv().validate(withLine(lit)))).toEqual(reject(reason));
   });
-  it.each(['json', 'csv'])('stated 配 %s -> not_for_format,先于 not_wired', async (format) => {
-    for (const open of [false, true]) {
-      wired.open = open;
-      expect(await codeOf(cfgEnv().validate(withLine('stated', format)))).toEqual(
-        reject('not_for_format'),
-      );
-    }
+  it.each(['json', 'csv'])('stated 配 %s -> not_for_format', async (format) => {
+    expect(await codeOf(cfgEnv().validate(withLine('stated', format)))).toEqual(
+      reject('not_for_format'),
+    );
   });
   it('explicit 可配任何格式', async () => {
     for (const format of ['markdown', 'text', 'json', 'csv'])
@@ -58,11 +40,7 @@ describe('sources[].currency', () => {
         'NO_ERROR',
       );
   });
-  it.each(['markdown', 'text'])('stated 配 %s:未接线 -> not_wired;解除后通过', async (format) => {
-    expect(await codeOf(cfgEnv().validate(withLine('stated', format)))).toEqual(
-      reject('not_wired'),
-    );
-    wired.open = true;
+  it.each(['markdown', 'text'])('stated 配 %s:通过,口径原样进配置', async (format) => {
     const c = await cfgEnv().validate(withLine('stated', format));
     expect(c.sources[0]?.currency).toBe('stated');
   });

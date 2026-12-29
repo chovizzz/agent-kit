@@ -5,7 +5,6 @@ import { identityOf } from '../ports/fs.js';
 import { assertNoOverlap, PathGuard } from '../paths/guard.js';
 import { DEFAULT_SCAN } from '../scan/scanner.js';
 import { isValidGlob } from '../source/glob.js';
-import { assertCurrencyWired } from '../source/currency-wired.js';
 import { currencyFitsFormat, isSourceCurrency } from '../source/currency.js';
 import { openAuthorized } from '../source/whitelist.js';
 import type { WlSource } from '../source/whitelist.js';
@@ -264,11 +263,10 @@ function validateSource(raw: unknown, i: number): RawSource {
   if (!['markdown', 'text', 'json', 'csv'].includes(format)) bad(`${p}.format`, 'bad_enum');
   const authority =
     o['authority'] === undefined ? 50 : asInt(o['authority'], `${p}.authority`, 0, 100);
-  // 现行口径(§24 第 1 条):取值、与 format 的组合、是否已接线,依次拒
+  // 现行口径(§24 第 1 条):取值、与 format 的组合,依次拒
   const currency = o['currency'] === undefined ? 'explicit' : asStr(o['currency'], `${p}.currency`);
   if (!isSourceCurrency(currency)) return bad(`${p}.currency`, 'bad_enum');
   if (!currencyFitsFormat(currency, format)) bad(`${p}.currency`, 'not_for_format');
-  assertCurrencyWired(currency, `${p}.currency`);
   const scope = validateScope(o['scope'], `${p}.scope`);
   if (o['follow_symlinks'] !== undefined) {
     if (o['follow_symlinks'] !== false)

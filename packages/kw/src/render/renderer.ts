@@ -22,6 +22,7 @@ const T = {
     outcome: { current: '现行', conflict: '冲突', unconfirmed: '未确认' },
     reason: {
       current: '有明确生效语句且无更高权威异议',
+      current_stated: '来源这样写且已核对,原文没有明确生效语句(来源设为陈述即现行)',
       superseded: '已被更新的权威声明取代',
       outranked: '被更高权威的值压过',
       supersede_cycle: '互相取代形成环,无法判定',
@@ -31,7 +32,7 @@ const T = {
       lost_source: '曾贡献证据的来源已丢失,待确认',
       shadowed_by_unverified: '存在无法核对的更权威证据',
       hedged: '仅有草案 / 拟议 / 否定措辞',
-    } as Record<ReasonCode, string>,
+    } satisfies Record<ReasonCode, string>,
     h: {
       value: '值',
       state: '状态',
@@ -66,6 +67,8 @@ const T = {
     outcome: { current: 'current', conflict: 'conflict', unconfirmed: 'unconfirmed' },
     reason: {
       current: 'explicit effective statement, no higher-authority dissent',
+      current_stated:
+        'stated by the source and verified; no explicit effective statement (source is set to stated)',
       superseded: 'superseded by a newer authoritative claim',
       outranked: 'outranked by a higher-authority value',
       supersede_cycle: 'supersession cycle, undecidable',
@@ -75,7 +78,7 @@ const T = {
       lost_source: 'a contributing source was lost; needs confirmation',
       shadowed_by_unverified: 'unverifiable higher-authority evidence exists',
       hedged: 'draft / proposed / negated wording only',
-    } as Record<ReasonCode, string>,
+    } satisfies Record<ReasonCode, string>,
     h: {
       value: 'Value',
       state: 'Status',
@@ -227,7 +230,7 @@ function factBlock(f: Fact, lang: Lang, notes: { evidence_folded: number }): str
   out.push(`| ${h.value} | ${h.state} | ${h.note} |`);
   out.push('|---|---|---|');
   for (const r of f.rows) {
-    let note = T[lang].reason[r.reason];
+    let note: string = T[lang].reason[r.reason];
     if (r.status === 'superseded' && r.superseded_by && r.superseded_by.length > 0)
       note += ` — ${h.superseded_by} \`#${f.fact_id}\` (${h.row} ${r.superseded_by.map((x) => `\`${x}\``).join(', ')})`;
     out.push(`| ${esc(r.value)} | ${T[lang].status[r.status]} | ${note} |`);

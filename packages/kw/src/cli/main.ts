@@ -293,6 +293,8 @@ export async function cmdBuild(
     parse_params_drift: s.parse_params_drift,
     // 只在有漂移时出键:没有漂移的构建输出与之前相同
     ...(s.currency_drift > 0 ? { currency_drift: s.currency_drift } : {}),
+    // 只在封存清单含 `stated` 来源时出键(§24 第 20 条)
+    ...(s.current_stated !== undefined ? { current_stated: s.current_stated } : {}),
     // 远端后端:发布后镜像再同步的结果(§20.4;stale 不改变发布结果)
     ...(s.mirror !== undefined ? { mirror: s.mirror } : {}),
     ...(dev === null
