@@ -363,7 +363,8 @@ describe('没有 stated 来源时与 kw-merge-1 逐字节相同(PC2)', () => {
           seen.hit('同 id 多份', copies.length > 0);
         },
       ),
-      RUNS,
+      // 环要三条以上特定记录才成形,样本取多些,让下面每种原因都有足够次数
+      { ...RUNS, numRuns: 5000 },
     );
     seen.atLeast(
       10,
