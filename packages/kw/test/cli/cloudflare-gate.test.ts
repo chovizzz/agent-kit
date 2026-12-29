@@ -32,7 +32,9 @@ const ENV: Record<string, string> = {
   KW_CF_PV: PUB.value,
 };
 const T0 = Date.parse('2026-06-01T08:00:00Z');
-const EXPIRES = '2026-07-01T00:00:00Z';
+// storage 审批到期点须落在 T0 之后 24 小时内:夹具 + fake 的内置模型审批只有 24 小时有效,拨钟越过它会先在抽取阶段
+// 被拒(E_BUDGET_VETO{denied_in_extract}),走不到存放审批的再核
+const EXPIRES = '2026-06-01T20:00:00Z';
 const AFTER_EXPIRY = Date.parse(EXPIRES) + 1000;
 
 const storageBlock = (o: { pair?: boolean } = {}): string =>
