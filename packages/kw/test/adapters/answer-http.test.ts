@@ -104,7 +104,8 @@ describe.each(VARIANTS)('配了答题模型的适配器:$name', (v) => {
       usage: { kind: 'exact', input_tokens: 3, output_tokens: 2 },
     });
     expect(w.posts).toHaveLength(1);
-    expect(w.posts[0]?.endpoint).toBe(ENDPOINT);
+    // 连接目标 = 授权凭证里的规范化端点(缺省端口补全)
+    expect(w.posts[0]?.endpoint).toBe('https://example.invalid:443/v1');
     expect(w.posts[0]?.req.path).toBe(v.vendor.path);
     expect(w.keyReads()).toBe(1);
     const sent = v.vendor.readReq(JSON.parse(w.posts[0]?.req.body as string));
