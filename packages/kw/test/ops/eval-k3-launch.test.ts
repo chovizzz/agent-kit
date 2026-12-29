@@ -23,7 +23,7 @@ afterEach(() => {
   for (const r of roots.splice(0)) rmSync(r, { recursive: true, force: true });
 });
 
-function start(mode: 'ok' | 'hang') {
+function start(mode: 'ok' | 'hang' | 'link') {
   const root = realpathSync(tmpRoot('kw-k3-test-'));
   roots.push(root);
   for (const d of ['out', 'tmp']) mkdirSync(join(root, d), { mode: 0o700 });
@@ -75,6 +75,15 @@ describe('启动链', () => {
     expect(s).toMatchObject({ verdict: 'pass', complete: true, ...EXPECTED });
     expect(r.out()).toBe(readFileSync(r.summary, 'utf8'));
     expect(r.out()).not.toContain(r.cred);
+  });
+  it('报告路径上是符号链接:不跟随,按报告缺失停下', async () => {
+    const r = start('link');
+    expect(await r.exited).toBe(6);
+    expect(r.events()).not.toContain('start ev-k2');
+    expect(JSON.parse(readFileSync(r.summary, 'utf8'))).toMatchObject({
+      verdict: 'fail',
+      reasons: ['not_all_run', 'report_missing'],
+    });
   });
   it('TERM:转给正在跑的 kw,不再启动后面的,汇总不通过', async () => {
     const r = start('hang');

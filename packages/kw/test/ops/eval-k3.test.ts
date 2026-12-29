@@ -273,12 +273,38 @@ describe('三次运行', () => {
     expect(w.code).toBe(6);
     expect(w.summary()['reasons']).toContain('gates');
   });
-  it('闸没过而报告写通过:不采信', async () => {
+  it('闸没过而报告写通过:不采信,退出码写对了也一样', async () => {
     const r = reportOf('ev-k1', { wrong_current: 1 });
     r.verdict.passed = true;
+    for (const child_exit_code of [0, 5]) {
+      const w = await drive([{ report: r, shell: { child_exit_code } }]);
+      expect(w.code).toBe(6);
+      expect(w.summary()['reasons']).toContain('verdict_mismatch');
+    }
+  });
+  it('错误计数类的闸没有观测值而状态写通过:不采信(没数过不等于 0)', async () => {
+    const r = reportOf('ev-k1', { wrong_current: null });
+    r.verdict.passed = true;
+    for (const g of r.verdict.gates) g.status = 'pass';
     const w = await drive([{ report: r }]);
     expect(w.code).toBe(6);
-    expect(w.summary()['reasons']).toContain('verdict_mismatch');
+    expect(w.summary()['reasons']).toContain('gates');
+  });
+  it('同一个 run_id 算了两次:三条都通过也不判过', () => {
+    const one = (k: number): K3Fact => {
+      const r = reportOf(RUNS[k] ?? '');
+      return factOf({ run_id: RUNS[k] ?? '' }, EXPECTED, {
+        ...exitOf(r),
+        aborted: false,
+        report: JSON.stringify(r),
+      });
+    };
+    expect(summarizeK3([one(0), one(1), one(2)])).toMatchObject({ verdict: 'pass', reasons: [] });
+    expect(summarizeK3([one(0), one(1), one(1)])).toMatchObject({
+      verdict: 'fail',
+      complete: false,
+      reasons: ['run_id_reused'],
+    });
   });
   it.each(['plan_sha256', 'quota_id', 'prompt_version', 'snapshot_id'])(
     '三次的 %s 不一致:不通过',
@@ -297,6 +323,12 @@ describe('三次运行', () => {
       complete: false,
       reasons: ['aborted', 'not_all_run'],
     });
+  });
+  it('第 1 次之前就收到停止信号:零启动,不通过', async () => {
+    const w = await drive([], { abortAfter: 0 });
+    expect(w.code).toBe(6);
+    expect(w.calls).toEqual([]);
+    expect(w.summary()).toMatchObject({ verdict: 'fail', reasons: ['not_all_run'] });
   });
   it('汇总写不进去:即使三次通过也不返回 0', async () => {
     const w = await drive([], { failWrite: true });

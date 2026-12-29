@@ -190,6 +190,19 @@ describe('合计', () => {
       [4, worst, false, true, true],
     ]);
   });
+  it('over 比的是确认额度,不是剩余:已计额不改变它(与额度闸同一判据)', async () => {
+    const w = await world();
+    const { plan } = JSON.parse(
+      w.f.w.mem.readText(`${DATA_DIR}/eval/estimate-eval-${w.eval}.json`),
+    ) as { plan: { tokens: { worst_total: number } } };
+    const worst = plan.tokens.worst_total;
+    putAnswer(w, await answerText(w.evalId, 400));
+    const { code } = await run(w, { '--eval-max-tokens': String(worst) });
+    const x = fieldsOf(w);
+    expect([code, x.answer.charged_tokens, x.answer.remaining_worst_tokens, x.answer.over]).toEqual(
+      [0, 400, worst - 400, false],
+    );
+  });
 
   it('已计额超过确认额度的身份按 0 计,不抵掉另一个身份的余量', async () => {
     const w = await world();

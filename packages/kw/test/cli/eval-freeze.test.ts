@@ -246,6 +246,9 @@ describe('题集内容', () => {
     const r = await f.freeze();
     expect(codeOf(r)).toBe('E_REAL_CORPUS_SCAN_HIT');
     expect(`${r.out}${r.err}`.includes(hit)).toBe(false);
+    // 标签由序号生成(输出的是它的摘要),不由题 id 生成
+    const n = questionsOf().findIndex((q) => q.id === 'r0');
+    expect(r.err).toContain(sha256Hex(`questions[${n}]`).slice(0, 16));
     expect(f.w.fsLog.filter(isWriteOp)).toEqual([]);
   });
   it('样本不足 -> kind_empty / sample_floor', async () => {

@@ -1,5 +1,5 @@
 // k=3 启动链用例的 kw 桩:按 `--out` 写一份合成报告,再出外壳的一行结论。行为由环境 STUB_K3 决定。
-import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const argv = process.argv.slice(2);
@@ -19,7 +19,10 @@ appendFileSync(
 if (mode === 'hang') setInterval(() => {}, 1000);
 else {
   const report = JSON.parse(readFileSync(join(dir, 'report-template.json'), 'utf8'));
-  writeFileSync(at('--out'), JSON.stringify({ ...report, run_id }), { flag: 'wx' });
+  // link:报告写在别处,只在报告路径上放一个符号链接
+  const target = mode === 'link' ? join(dir, 'elsewhere.json') : at('--out');
+  writeFileSync(target, JSON.stringify({ ...report, run_id }), { flag: 'wx' });
+  if (mode === 'link') symlinkSync(target, at('--out'));
   process.stderr.write('RAW-MODEL-OUTPUT\n');
   // 退出时才记 end:下一次的 start 必须排在它之后(三次不重叠)
   process.on('exit', () => appendFileSync(join(dir, 'k3-events.log'), `end ${run_id}\n`));

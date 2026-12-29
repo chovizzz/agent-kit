@@ -433,6 +433,10 @@ describe('real 语料:同真 build 的完整闸,恒不可达发送', () => {
         '--eval-lock-sha256': `${CTL}/l.sha256`,
         '--control-script': `${CTL}/c.json`,
         '--out': '/out/report.json',
+        // §26 第 3 条:真语料必带;缺了在读任何环境变量之前就拒,到不了本用例要看的那一步
+        '--release': 'rel-1',
+        '--run-id': 'ev-1',
+        '--registry-root': '/registry',
       }),
     );
     expect(r.code, r.err).not.toBe(0);
