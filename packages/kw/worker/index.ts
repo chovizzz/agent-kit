@@ -185,14 +185,12 @@ async function rateVerdict(rate: RateLimit, tokenId: string): Promise<boolean | 
     // MUTATION-ANCHOR: M-WK-RATE-FAILCLOSED
     return null;
   }
+  if (typeof out !== 'object' || out === null) return null;
+  // 只读一次:校验过的值就是交回的值(不给 getter 第二次读的机会)
+  const success: unknown = (out as { success?: unknown }).success;
   // MUTATION-ANCHOR: M-WK-RATE-OUTCOME
-  if (
-    typeof out !== 'object' ||
-    out === null ||
-    typeof (out as { success?: unknown }).success !== 'boolean'
-  )
-    return null;
-  return (out as { success: boolean }).success;
+  if (typeof success !== 'boolean') return null;
+  return success;
 }
 
 export function createWorker(d: WorkerDeps): Worker {

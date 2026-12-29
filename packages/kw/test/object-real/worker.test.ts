@@ -48,7 +48,7 @@ import { amzDateOf, authorizationHeader, uriEncode } from '../../src/object/sigv
 import { createRemotePublisher } from '../../src/remote/orchestrate.js';
 import { WORKER_BINDING_NAMES, WORKER_RATE_LIMIT } from '../../src/util/worker-bindings.js';
 import { createCfAdminApi } from '../../src/setup/cf-api.js';
-import { CLOUDFLARE_STEP_IDS } from '../../src/setup/cloudflare.js';
+import { CLOUDFLARE_STEP_IDS, rateNamespaceOf } from '../../src/setup/cloudflare.js';
 import { cloudflareTargetId } from '../../src/util/endpoint.js';
 import { sha256Hex, utf8 } from '../../src/util/hash.js';
 import { AUTH_HEADER } from '../../worker/auth.js';
@@ -574,14 +574,16 @@ if (base.kind === 'off' || wk.kind === 'off') {
             ).toEqual([false, false]);
             // §20.24 第 7 条:平台限速绑定读回的类型与取值(只记布尔与常量,不记命名空间号)
             const rb = ws?.rates.get(WORKER_RATE_LIMIT_BINDING);
+            const nsOk = rb?.namespaceId === rateNamespaceOf(WK.worker);
             log(
-              `WK-RATEBIND type=${String(ws?.others.get(WORKER_RATE_LIMIT_BINDING))} present=${rb !== undefined} limit=${String(rb?.limit)} period=${String(rb?.period)}`,
+              `WK-RATEBIND type=${String(ws?.others.get(WORKER_RATE_LIMIT_BINDING))} present=${rb !== undefined} limit=${String(rb?.limit)} period=${String(rb?.period)} ns_ok=${nsOk}`,
             );
-            expect([ws?.others.get(WORKER_RATE_LIMIT_BINDING), rb?.limit, rb?.period]).toEqual([
-              'ratelimit',
-              WORKER_RATE_LIMIT.limit,
-              WORKER_RATE_LIMIT.period,
-            ]);
+            expect([
+              ws?.others.get(WORKER_RATE_LIMIT_BINDING),
+              rb?.limit,
+              rb?.period,
+              nsOk,
+            ]).toEqual(['ratelimit', WORKER_RATE_LIMIT.limit, WORKER_RATE_LIMIT.period, true]);
             // 1b. workers.dev 路由由 setup 打开:读回,并在其后立即轮询就绪(时限口径仍从打开后起算)
             const sub = await api('GET', `${apiBase}/workers/subdomain`);
             const subName = (sub.json as { result?: { subdomain?: unknown } } | null)?.result

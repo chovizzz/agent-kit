@@ -384,6 +384,8 @@ describe('平台管理接口端口', () => {
     ['缺命名空间号', { type: 'ratelimit', name: 'KW_RATE_LIMIT', simple: RATE.simple }],
     ['缺 simple', { type: 'ratelimit', name: 'KW_RATE_LIMIT', namespace_id: '123456789' }],
     ['simple 是数组', { ...RATE, simple: [30, 10] }],
+    ['simple 是 null', { ...RATE, simple: null }],
+    ['simple.period 是串', { ...RATE, simple: { limit: 30, period: '10' } }],
     ['simple.limit 是串', { ...RATE, simple: { limit: '30', period: 10 } }],
     ['simple.period 缺', { ...RATE, simple: { limit: 30 } }],
   ])('Worker 设置:限速绑定形状不对(%s)-> api_shape', async (_n, b) => {

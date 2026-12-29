@@ -10,7 +10,7 @@ import { FIXED, WORKER_ENV, rateLimitOf } from '../../worker/index.js';
 import type { RateLimit } from '../../worker/index.js';
 import { TOOLS, URL_BASE, send } from './call.js';
 import { memLab } from './mem-lab.js';
-import { makeBench, tokenOf } from './world.js';
+import { START_MS, makeBench, tokenOf } from './world.js';
 import type { Bench } from './world.js';
 
 const T1 = tokenOf('rate-one');
@@ -80,8 +80,21 @@ describe('Worker 限速经平台绑定(§20.24)', () => {
     const w = b.worker({ rate });
     b.reads.length = 0;
     const s = await send(w, { tool: TOOLS[1], bearer: T1 });
-    expect([s.status, s.text, s.cacheControl]).toEqual([503, FIXED.unavailable.body, 'no-store']);
+    expect([s.status, s.text, s.cacheControl, s.vary]).toEqual([
+      503,
+      FIXED.unavailable.body,
+      'no-store',
+      'Authorization',
+    ]);
     expect(b.reads).toEqual(['auth tokens']);
+    // 日志只有五个字段,不带绑定的错误文本
+    expect(b.logs.at(-1)).toMatchObject({
+      status: 503,
+      tool: null,
+      token_id: ID,
+      release_id: null,
+    });
+    expect(JSON.stringify(b.logs)).not.toContain('binding down');
   });
 
   // MUTATION-ANCHOR(测试侧): M-WK-RATE-OUTCOME
@@ -102,12 +115,40 @@ describe('Worker 限速经平台绑定(§20.24)', () => {
     expect(b.reads).toEqual(['auth tokens']);
   });
 
-  it('鉴权失败、错方法、带查询串:不调用绑定(不消耗计数)', async () => {
+  it('结论的 success 只读一次:先给 false 再给真值的 getter 也按 false 判(固定 429,不放行)', async () => {
     const b = await ready();
+    let reads = 0;
+    const out = {
+      get success(): unknown {
+        reads += 1;
+        return reads === 1 ? false : 'yes';
+      },
+    };
+    const w = b.worker({ rate: stub(async () => out) });
+    const s = await send(w, { tool: TOOLS[1], bearer: T1 });
+    expect([s.status, s.text, reads]).toEqual([429, FIXED.rate.body, 1]);
+  });
+
+  it('鉴权失败(含已撤销、已过期)、错方法、带查询串:不调用绑定(不消耗计数)', async () => {
+    const b = await ready();
+    const REVOKED = tokenOf('rate-revoked');
+    const EXPIRED = tokenOf('rate-expired');
+    await b.setTokens([
+      { id: ID, bearer: T1 },
+      { id: 'tk-revoked', bearer: REVOKED, revoked_at: START_MS - 1000 },
+      {
+        id: 'tk-expired',
+        bearer: EXPIRED,
+        created_at: START_MS - 2000,
+        expires_at: START_MS - 1000,
+      },
+    ]);
     const rate = stub(async () => ({ success: true }));
     const w = b.worker({ rate });
     expect((await send(w, { tool: TOOLS[0] })).status).toBe(401);
     expect((await send(w, { tool: TOOLS[0], bearer: tokenOf('unknown') })).status).toBe(401);
+    expect((await send(w, { tool: TOOLS[0], bearer: REVOKED })).status).toBe(401);
+    expect((await send(w, { tool: TOOLS[0], bearer: EXPIRED })).status).toBe(401);
     expect((await send(w, { tool: TOOLS[0], bearer: T1, method: 'GET' })).status).toBe(405);
     expect((await send(w, { tool: TOOLS[0], bearer: T1, url: `${URL_BASE}?a` })).status).toBe(400);
     expect(rate.keys).toEqual([]);
