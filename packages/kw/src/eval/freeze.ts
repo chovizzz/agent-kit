@@ -105,7 +105,7 @@ function assertAnswerKeys(qs: readonly Question[]): void {
 }
 
 /** 口径 v2:应拒答却答、漏判冲突的门槛固定为 0。 */
-function assertScoring2Thresholds(t: Thresholds): void {
+function assertV2Thresholds(t: Thresholds): void {
   // MUTATION-ANCHOR: M-SCORING2-LOCK-ZERO
   if (t.should_refuse_answered_max !== 0 || t.conflict_missed_max !== 0) bad('threshold_invalid');
 }
@@ -156,7 +156,7 @@ function buildBody(i: BuildInputs): Omit<FreezeLockV1, 'kw_eval_lock'> {
   const qs = parseQuestions(i.questionsBytes, `${qh}  questions.json\n`, { scope: version === 2 });
   if (version === 2) {
     assertAnswerKeys(qs);
-    assertScoring2Thresholds(i.thresholds);
+    assertV2Thresholds(i.thresholds);
   }
   return {
     questions_sha256: qh,
@@ -355,7 +355,7 @@ function parseLock(bytes: Uint8Array): FreezeLock {
   const out = { ...(j as unknown as FreezeLock), thresholds };
   // 版本 2 才有的规则(§19.12 ④):版本 1 的既有锁照旧可验,不被追溯
   if (out.kw_eval_lock === 2) assertConflictThreshold(thresholds, out.kinds);
-  if (scoringVersionOf(out.scoring_sha256) === 2) assertScoring2Thresholds(thresholds);
+  if (scoringVersionOf(out.scoring_sha256) === 2) assertV2Thresholds(thresholds);
   return out;
 }
 
