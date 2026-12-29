@@ -3,6 +3,7 @@ import { normalizeKey } from '../util/norm.js';
 import { citationHolds } from './answerer.js';
 import type { SnapshotBytes } from './answerer.js';
 import type { Evidence } from './arms.js';
+import type { CurrentState } from './classify.js';
 
 /** 判分侧端口 1:独立重解析引用(不信臂的自报)。 */
 export interface CitationChecker {
@@ -11,6 +12,8 @@ export interface CitationChecker {
 /** 判分侧端口 2:独立判定「该键的事实是否在被测 wiki 里」。 */
 export interface FactOracle {
   present(fact_key: string): Promise<boolean>;
+  /** 口径 v2:键与作用域的现行状态;v2 的 wiki 臂判分必须带它(缺 -> 拒绝评测)。 */
+  current?(fact_key: string, scope?: string): Promise<CurrentState>;
 }
 export type ArmJudge = { citations: CitationChecker; facts: FactOracle };
 
@@ -42,7 +45,31 @@ export function releaseFactOracle(release: {
   readAllFacts(): Promise<Record<string, FactRecord>>;
 }): FactOracle {
   let keys: Promise<Set<string>> | undefined;
+  let records: Promise<FactRecord[]> | undefined;
   return {
+    async current(fact_key, scope) {
+      const parts = fact_key.split('/');
+      // 键形状不对 -> 无从核对,按「有现行」判(拒答不宽免)
+      if (parts.length !== 3) return 'current';
+      const [type, key, attr] = parts as [string, string, string];
+      records ??= release.readAllFacts().then((all) => Object.values(all));
+      const want = `k:${normalizeKey(key)}`;
+      const hit = (await records).filter(
+        (f) =>
+          f.entity.type === type &&
+          f.entity.key === want &&
+          f.attribute === attr &&
+          // MUTATION-ANCHOR: M-CURRENT-SCOPE(忽略冻结作用域 / 不写作用域时只看首个)
+          (scope === undefined || f.scope === scope),
+      );
+      // MUTATION-ANCHOR: M-CURRENT-ROW(退化成「键存在即有现行」)
+      if (hit.some((f) => f.rows.some((r) => r.status === 'current'))) return 'current';
+      // MUTATION-ANCHOR: M-CURRENT-CONFLICT(冲突事实的拒答被当作「无现行」宽免)
+      if (hit.some((f) => f.outcome === 'conflict' || f.rows.some((r) => r.status === 'conflict')))
+        return 'conflict';
+      // MUTATION-ANCHOR: M-CURRENT-INCONSISTENT
+      return hit.some((f) => f.outcome === 'current') ? 'current' : 'none';
+    },
     async present(fact_key) {
       const parts = fact_key.split('/');
       if (parts.length !== 3) return false;
