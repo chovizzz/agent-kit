@@ -413,7 +413,7 @@ describe('kw-extract-3:防自拟内容的规则与版本钉(§23)', () => {
     expect(line('- effective_date: ')).toContain('a missing part must not be filled in');
   });
 
-  it('上界:系统提示词比 kw-extract-2 多 1788 个 JSON 字节(输入上界按此线性增加)', async () => {
+  it('系统提示词比 kw-extract-2 多 1788 个 JSON 字节;合成语料估算可执行并输出', async () => {
     // 2337 = 同一夹具配置下 kw-extract-2 系统提示词的 jsonBytes
     expect(jsonBytes(EXTRACT_SYSTEM) - 2337).toBe(1788);
     const e = cliEnv();
