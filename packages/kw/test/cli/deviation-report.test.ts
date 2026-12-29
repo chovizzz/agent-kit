@@ -84,9 +84,23 @@ describe('估算偏差报告', () => {
     expect(rep.ratio).toBeCloseTo(rep.actual.total / rep.estimated.total, 10);
     expect(rep.cache_hits).toBe(0);
     const out = JSON.parse(r.out) as Record<string, unknown>; // --json 仍是单个 JSON
-    expect(String(out['deviation_report'])).toContain('estimate-deviation-');
+    // M-DEV-REPORT-RELPATH:只给相对 data_dir 的路径,接上 data_dir 即是落盘的那份
+    expect(out['deviation_report']).toBe(`eval/${files[0]}`);
     expect(String(out['deviation_summary'])).toMatch(/^estimated=\d+ actual=\d+ ratio=[\d.]+$/);
   });
+  it.each([['--json'], []])(
+    'M-DEV-REPORT-RELPATH:build 的 stdout 不含本机目录(%s):带绝对路径会让真语料运行的收尾扫描判命中',
+    async (...flag) => {
+      const e = cliEnv();
+      await e.run(['init', '--name', 'demo', '--fixture']);
+      const r = await e.run(['--config', CONFIG, ...flag, 'build']);
+      expect(r.code).toBe(0);
+      expect(r.out).toContain('eval/estimate-deviation-');
+      expect(r.out).not.toContain((await e.cfg()).paths.data_dir);
+      // 任何以 / 开头的取值都算绝对路径,不只是 data_dir
+      expect(r.out).not.toMatch(/(?:"|: )\/[^"\s]/);
+    },
+  );
   it('M-DEV-REPORT:不写报告 -> 本用例红;报告里不含语料 / 路径 / 引文(只有数值)', async () => {
     const e = cliEnv();
     await e.run(['init', '--name', 'demo', '--fixture']);

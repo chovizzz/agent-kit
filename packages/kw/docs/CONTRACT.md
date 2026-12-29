@@ -1636,6 +1636,7 @@ verdict 封口后到达的旁路上报（`double_dispatch` 等）仍无处落账
 - `kw build` 结束（成功或失败）写 `D/eval/estimate-deviation-<build_id>.json`（0600，恰好六个键）；`estimated` 取构建前的 `--estimate` 同口径上界，`actual` 取账本里本构建 `settle.charged`（按对应 `reserve` 的用途归类，重试各计），`ratio = actual.total / estimated.total`（估算为 0 记 0，不出 NaN），`overrun_count` / `unknown_count` 取 `settle.reason`，`cache_hits` 取 `wirePipeline` 新增出口 `cacheStats()`（未装缓存 = 0）。
 - 失败路径（如抽取阶段预算耗尽 → `E_BUDGET_VETO` 退出码 4）同样写报告，写失败不盖掉原错误。stdout 增 `deviation_report`、`deviation_summary` 两个字段（`--json` 仍是单个 JSON）。估算取不到时不写报告（尽力而为，不影响构建）。
 - 锚点：M-DEV-REPORT（失败路径不写报告）、M-DEV-ACTUAL（`actual` 取账本 charged）。
+- （`deviation_report` 的取值见 §19.26-dp 的订正。）
 
 ### 16.16 `kw_contract` 升到 2 的兼容策略（S2.8；只增，不改 16.1–16.15 与 §3.5 / §10.2 的原文）
 
@@ -2335,6 +2336,13 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
    - 合成批与评测答题用的是同一管线,熔断同样生效;被拒尝试按各自既有的 `denied` 路径处理,本节不另加出口。
 8. **不在本节**:运行前连通探测不进产品(运行环境脚本自行处理);读取密钥的次序不变;连接阶段的超时仍按 `timeout_full` 全额(无法区分是否已写出,取保守)。
 9. **锚点**(变异表由验收方出):M-NETGUARD-NOTSENT-SHAPE、M-NETGUARD-NOTSENT-USAGE、M-NETGUARD-SETTLE-ZERO、M-NETGUARD-ROW-ZERO、M-NETGUARD-AROW-ZERO、M-NETGUARD-TRANSPORT-BOUNDARY、M-NETGUARD-TRANSPORT-CONNECTED-SOCKET、M-NETGUARD-TRANSPORT-NETWORK-ONLY、M-NETGUARD-ADAPTER-MAP、M-NETGUARD-BREAKER-STREAK、M-NETGUARD-BREAKER-RESET、M-NETGUARD-BREAKER-BEFORE-RESERVE、M-NETGUARD-BREAKER-SAME-PREDICATE、M-NETGUARD-EXTRACT-MAP、M-NETGUARD-BUILD-STOP、M-NETGUARD-LATE-STOP。属性用例:任意「未发出 / 未知网络失败 / 成功」序列下,未发出尝试账面恒为 0,熔断恰在第一段连续 N 次未发出之后打开,之后零新增预留(`test/model/netguard-breaker.test.ts`);任意结果形状下 `not_sent` 当且仅当 `isNotSent`(`test/budget/netguard-settle.test.ts`)。
+
+### 19.26-dp 报告路径订正:命令输出只给相对 `data_dir` 的路径(只增;订正 §16.15 的 `deviation_report` 与 `kw eval-judge` 的 `report_file` 取值;节号是占位,以合并序重排)
+
+1. `kw build` 的 `deviation_report` = `eval/estimate-deviation-<build_id>.json`,`kw eval-judge` 的 `report_file` = `eval/judge-quality-<run_id>.json`,都相对 `data_dir`。落盘位置、文件内容与权限不变。
+2. 理由:绝对路径带本机目录名;真语料运行的标准输出要过收尾泄漏扫描(§19.6),带绝对路径会让一次已正常发布的构建被判命中。`kw eval` 的 `report_file` 原样回显调用方 `--out` 给的路径,不在此列;它的真路径接线(尚未做)须另行满足 §19.6。
+3. 兼容:两个字段都是给人看的附带信息,不进任何摘要、发布物或登记行,也不属于 §16.16 的版本集合,`kw_contract` 不升。读旧取值的脚本要自己接上 `data_dir`。
+4. 锚点:M-DEV-REPORT-RELPATH、M-JUDGE-REPORT-RELPATH。
 
 ## 20. KW6 块契约:远端存放(ssh 与 cloudflare)(只增不改;节号是占位,以合并序重排)
 

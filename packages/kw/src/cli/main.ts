@@ -286,7 +286,7 @@ export async function cmdBuild(
     ...(s.mirror !== undefined ? { mirror: s.mirror } : {}),
     ...(dev === null
       ? {}
-      : { deviation_report: dev.path, deviation_summary: summaryOf(dev.report) }),
+      : { deviation_report: dev.file, deviation_summary: summaryOf(dev.report) }),
     ...(cfg.model.adapter === 'claude-cli' ? { experimental: EXPERIMENTAL_NOTE } : {}),
   });
   return 0;

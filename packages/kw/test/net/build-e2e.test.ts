@@ -59,7 +59,9 @@ async function build(cli: CliEnv): Promise<{ code: number; dev: Dev; err: string
   const r = await cli.run(['--config', CONFIG, '--json', 'build']);
   if (r.code !== 0) return { code: r.code, dev: {} as Dev, err: r.err };
   const out = JSON.parse(r.out) as { deviation_report: string };
-  return { code: 0, dev: JSON.parse(cli.mem.readText(out.deviation_report)) as Dev, err: '' };
+  const D = (await cli.cfg()).paths.data_dir;
+  const dev = JSON.parse(cli.mem.readText(`${D}/${out.deviation_report}`)) as Dev;
+  return { code: 0, dev, err: '' };
 }
 
 describe.each(['gateway', 'claude-api'] as const)('%s:真适配器完整 build × 缓存(C7.3)', (kind) => {

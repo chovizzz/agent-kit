@@ -78,7 +78,8 @@ export async function cmdEvalJudge(
     await budget.closeBuild(runId, outcome);
   }
 
-  const path = `${D}/eval/judge-quality-${runId}.json`;
+  const file = `eval/judge-quality-${runId}.json`;
+  const path = `${D}/${file}`;
   const tmp = `${path}.tmp-${host.proc.newNonce()}`;
   await guard.checkOutput(`${D}/eval`);
   await writeNewFile(host.fs, tmp, utf8(canonicalJson(report) + '\n'));
@@ -87,7 +88,9 @@ export async function cmdEvalJudge(
   const counts = { n_unsupported: report.n_unsupported, n_supported: report.n_supported };
   const v = verifyQualityReport(report, freeze, counts);
   emit({
-    report_file: path,
+    // 相对 data_dir:输出不带本机目录名(§19.26-dp)
+    // MUTATION-ANCHOR: M-JUDGE-REPORT-RELPATH
+    report_file: file,
     verdict: report.verdict,
     missed: report.missed,
     false_rejected: report.false_rejected,
