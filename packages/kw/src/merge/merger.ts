@@ -88,7 +88,8 @@ function buildGroup(
   };
 }
 
-type Edge = { from: string; to: string };
+/** `authority`:发出这条边的记录里最高的权威。 */
+type Edge = { from: string; to: string; authority: number };
 
 /** P4:取代边的有效性(E1–E4);E5 已在出处校验阶段(取代引文失败则 supersedes 已被剥离)。 */
 export function computeEdges(
@@ -124,7 +125,12 @@ export function computeEdges(
         bump('edge_date_inverted');
         continue;
       }
-      edges.set(`${g.value_norm}\0${w.value_norm}`, { from: g.value_norm, to: w.value_norm });
+      const at = `${g.value_norm}\0${w.value_norm}`;
+      edges.set(at, {
+        from: g.value_norm,
+        to: w.value_norm,
+        authority: Math.max(c.authority, edges.get(at)?.authority ?? 0),
+      });
     }
   }
   return [...edges.values()].sort((a, b) => (a.from + '\0' + a.to < b.from + '\0' + b.to ? -1 : 1));
@@ -173,6 +179,8 @@ export type ClassifyCtx = {
   S: Set<string>; // 被有效取代的组
   cycles: Set<string>;
   supersededBy: Map<string, string[]>; // value_norm -> 取代者 value_norm
+  /** 被取代的值 -> 有效取代边中最高的发出权威。 */
+  settledAt: ReadonlyMap<string, number>;
   lost: LostReason[];
   hints: RejectedHint[];
   /** §24:不合格的签发记录(F、H 两桶)与 `StatedHold`。 */
@@ -208,13 +216,16 @@ export function classifyRows(ctx: ClassifyCtx): Map<string, Classified> {
     g.future ||
     blocking(g).some((b) => b.value_norm === g.value_norm && b.blocks.includes('future'));
   /**
-   * 那个值已被有效取代边取代。提示与 H 桶记录不在组里,边没有拿它们比过;只有组里另有合格记录时才随之免除,
-   * 否则补一条同值的不合格记录就能凑出一个组、让边成立,反而放行(§24 第 18 条)。
+   * 那个值已被有效取代边取代。提示与 H 桶记录不在组里,边没有拿它们比过,所以另要两条(§24 第 18 条):
+   * 发出边的权威不低于它;组里另有合格记录,否则补一条同值的不合格记录就能凑出一个组、让边成立,反而放行。
    */
   const settled = (b: Blocker): boolean =>
     ctx.S.has(b.value_norm) &&
-    // MUTATION-ANCHOR: M-CUR-EXEMPT-GROUPED(不看 -> 加一条不合格记录,被提示压住的值反而上位)
-    (b.grouped || (ctx.groups.get(b.value_norm)?.recs.some((r) => !r.rejected) ?? false));
+    (b.grouped ||
+      // MUTATION-ANCHOR: M-CUR-EXEMPT-AUTHORITY(不看 -> 低权威的取代边免除高权威的异议)
+      ((ctx.settledAt.get(b.value_norm) ?? -1) >= b.authority &&
+        // MUTATION-ANCHOR: M-CUR-EXEMPT-GROUPED(不看 -> 加一条不合格记录,被提示压住的值反而上位)
+        (ctx.groups.get(b.value_norm)?.recs.some((r) => !r.rejected) ?? false)));
   const uncertain = (g: Group): boolean =>
     // MUTATION-ANCHOR: M-CUR-CONTESTED(不看 -> 降级一份明示记录后,边与组权威跟着变,别的值反而上位)
     ctx.contested ||
@@ -334,7 +345,9 @@ function mergeFact(
   const valid = edges.filter((e) => !cycles.has(e.from));
   const S = new Set(valid.map((e) => e.to));
   const supersededBy = new Map<string, string[]>();
+  const settledAt = new Map<string, number>();
   for (const e of valid) {
+    settledAt.set(e.to, Math.max(e.authority, settledAt.get(e.to) ?? 0));
     const l = supersededBy.get(e.to) ?? [];
     l.push(e.from);
     supersededBy.set(e.to, l);
@@ -365,6 +378,7 @@ function mergeFact(
     S,
     cycles,
     supersededBy,
+    settledAt,
     lost,
     hints,
     blockers,

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { BASE_YAML, cfgEnv, codeOf, patch } from '../helpers/cfg-env.js';
 
-/** KW5-CUR C1(CONTRACT §24 第 1、7 条):`sources[].currency` 的取值,以及与 format 的组合。 */
+/** KW5-CUR C1(CONTRACT §24 第 1 条):`sources[].currency` 的取值,以及与 format 的组合。 */
 
 const withLine = (lit: string, format = 'markdown'): string =>
   patch('    format: markdown\n', `    format: ${format}\n    currency: ${lit}\n`);

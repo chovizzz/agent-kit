@@ -99,7 +99,14 @@ describe('凭陈述现行的行(§24 第 20 条)', () => {
       expect(page('alpha')).not.toContain(explicit);
       expect(page('beta')).toContain(explicit);
       expect(page('beta')).not.toContain(said);
-      expect(text(r, 'facts.json')).toContain('"reason":"current_stated"');
+      const json = JSON.parse(text(r, 'facts.json')) as {
+        facts: Record<string, { entity: { key: string }; rows: Array<{ reason: string }> }>;
+      };
+      expect(
+        Object.fromEntries(
+          Object.values(json.facts).map((f) => [f.entity.key, f.rows.map((x) => x.reason)]),
+        ),
+      ).toEqual({ 'k:alpha': ['current_stated'], 'k:beta': ['current'] });
       const only = render(factsOf([{ value: 'todo', key: 'beta' }]), ctxOf({ language }));
       expect(Object.keys(r.release)).toEqual(Object.keys(only.release));
       expect(r.release).toMatchObject({ merger_version: 'kw-merge-2', kw_contract: 3 });

@@ -41,7 +41,6 @@ const stated: fc.Arbitrary<Kind> = fc
   .map((eff) => ({ eff, stated: true as const }));
 const blocked: fc.Arbitrary<Kind> = fc.constantFrom(...BLOCKS).map((blocks) => ({ blocks }));
 
-/** `copy`:另签一份同 id 的(改动见 `variant`),`undefined` = 只有一份。 */
 type Spec = {
   c: { value: string; authority: number; date?: string; supersedes?: string };
   hedged: boolean;
@@ -174,6 +173,7 @@ describe('只减不增:加入任意不合格记录或提示,现行的行只会�
           const was = currents(before);
           const now = currents(run(more));
           expect(was).toEqual(expect.arrayContaining(now));
+          expect(now.length).toBeLessThanOrEqual(was.length);
           const grew = more.records.length > base.records.length;
           seen.hit('stated 起步', reasons(before).includes('current_stated'));
           seen.hit('加记录后仍现行', grew && now.length > 0);
@@ -264,6 +264,7 @@ describe('PC1 标志只改 R6', () => {
               expect([r?.status, r?.reason]).toEqual([w.status, w.reason]);
             else {
               expect(ALLOWED).toContain(r?.reason);
+              expect(r?.status).toBe(r?.reason === 'current_stated' ? 'current' : 'unconfirmed');
               seen.hit(r?.reason ?? '');
             }
           }

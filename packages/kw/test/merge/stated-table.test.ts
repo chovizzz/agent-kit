@@ -133,11 +133,23 @@ describe('被有效取代的值不再阻断', () => {
     expect(row([next, high], '7')).toEqual(no('outranked'));
   });
   it('旧值的提示:组里另有合格记录才随之免除;只有不合格记录凑成的组不免除', () => {
-    const holds = [holdFor(next, { value_norm: '5', authority: 90 })];
+    const holds = [holdFor(next, { value_norm: '5', authority: 50 })];
     const clean = kit.rec({ value: '5', authority: 50, n: 2 });
     expect(row([next, clean], '7', { holds })).toEqual(CURRENT);
     expect(row([next], '7', { holds })).toEqual(SHADOWED);
     expect(row([next, old], '7', { holds })).toEqual(SHADOWED);
+  });
+  it('提示或草案的权威高于取代边:不免除', () => {
+    const clean = kit.rec({ value: '5', authority: 50, n: 2 });
+    const hold = (authority: number) => [holdFor(next, { value_norm: '5', authority })];
+    expect(row([next, clean], '7', { holds: hold(51) })).toEqual(SHADOWED);
+    const draft = (authority: number) =>
+      kit.rec({ value: '5', blocks: ['other_value'], hedged: true, authority, n: 3 });
+    expect(row([next, clean, draft(50)], '7')).toEqual(CURRENT);
+    expect(row([next, clean, draft(51)], '7')).toEqual(SHADOWED);
+    // 同一条边由两条记录发出:取较高的权威
+    const strong = kit.rec({ value: '7', supersedes: '5', authority: 90, n: 4 });
+    expect(row([strong, next, clean], '7', { holds: hold(90) })).toEqual(CURRENT);
   });
 });
 
@@ -168,7 +180,7 @@ describe('不合格的记录不作现行证据(I24)', () => {
       expect(row([r, stale], '5')).toEqual(SHADOWED);
     }
   });
-  it('同值草案、不合格的同值记录:现行不变,证据、展示值与最高权威都没有它们', () => {
+  it('同值草案、不合格的同值记录:现行不变,证据与展示值都没有它们', () => {
     // 展示值按 (权威, id) 选;给不合格的一条更高权威会改组权威,所以用同权威、写法不同的多条
     const shown: string[] = [];
     for (let n = 0; n < 8; n++) {
@@ -195,7 +207,13 @@ describe('不合格的记录不作现行证据(I24)', () => {
     const good = kit.rec({ value: 'five' });
     const plain = kit.rec({ value: 'five', eff: false, n: 1 });
     const vague = kit.rec({ value: 'Five', blocks: ['other_value'], n: 2 });
-    const draft = kit.rec({ value: 'FIVE', blocks: ['other_value'], hedged: true, n: 3 });
+    const draft = kit.rec({
+      value: 'FIVE',
+      blocks: ['other_value'],
+      hedged: true,
+      authority: 90,
+      n: 3,
+    });
     const f = kit.fact([good, plain, vague, draft]);
     expect(rowOf(f, 'five')).toEqual(CURRENT);
     expect(f.rows[0]?.evidence.map((x) => x.record_id)).toEqual(

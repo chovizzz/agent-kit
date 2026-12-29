@@ -130,6 +130,7 @@ describe('配置与重建两处都已接通', () => {
   it('重建含 stated 的快照(当前配置是 explicit):仍按封存口径派生,行与条数同首次构建', async () => {
     const e = await stated();
     const first = await okBuild(e);
+    expect(first['current_stated']).toBeGreaterThan(0);
     const before = await factsOf(e);
     setExplicit(e);
     const again = await okBuild(e, '--rebuild', snapOf(first));

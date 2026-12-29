@@ -3507,10 +3507,10 @@ owner 2026-12-29 定。起因:v1 下错误现行、种类不符、关键事实�
     - R5:`¬explicit(g)` 时,组内有日期未到的合格陈述,或有同值且带 `future` 的阻断方,也归 `future_effective`。
     - R6 只在 `¬sta(g)` 时命中。R7、R8 对 `sta(g)` 同样适用。R9:`explicit(g)` → `current`;`sta(g)` → 状态 `current`、原因 `current_stated`。
     - R8 另增两种情形,对 `explicit(g)` 也生效:同值且带 `same_value` 的阻断方;不同值、带 `other_value` 且该值没有被免除的阻断方。
-    - **免除**:阻断方的值在 `S` 里才可能免除。F 桶记录随之免除;`StatedHold` 与 H 桶记录还要求那个组里另有合格记录。取代边没有拿后两者的权威比过;不加这个条件,补一条同值的不合格记录就能凑出一个组、让边成立,原本被压住的值反而现行。
+    - **免除**:阻断方的值在 `S` 里才可能免除。F 桶记录随之免除。取代边没有拿 `StatedHold` 与 H 桶记录的权威比过,所以它们另要两条同时成立:指向该值的有效取代边中,发出记录的最高权威不低于它;那个组里另有合格记录。少了后一条,补一条同值的不合格记录就能凑出一个组、让边成立,原本被压住的值反而现行。
     - **不一致的事实不现行**:事实里有第 17 条所说不一致的记录时,本来能到 R9 的行归 R8。只降级那一条还不够:明示记录降级后,组权威与取代边跟着变,别的值会上位。
     - `RejectedHint` 与 `sta(g)` 的组比新旧时,日期取承载组权威的合格陈述中最晚的,不取 `D(g)`;`explicit(g)` 照旧用 `D(g)`。
-    - 证据与展示值:现行行不列不合格的记录,也不从中选展示值;`current_stated` 的行只列日期已到的合格陈述。`record_ids` 仍列出组内全部 F 桶记录。
+    - 证据与展示值:现行行不列不合格的记录,也不从中选展示值;`current_stated` 的行只列日期已到的合格陈述。`record_ids` 仍列出组内全部 F 桶记录,`latest_date` 仍是 `D(g)`(可能来自不合格的记录,不作现行依据)。
     - 由此得到:加入任意不合格记录、`StatedHold` 或 `RejectedHint`,现行的行只会变少。
 19. **丢源**(订正 §8.4):
     - 解除条件 (b)「新证据」只认派生后仍有明示生效语句的记录,仅凭陈述不算。
@@ -3519,7 +3519,7 @@ owner 2026-12-29 定。起因:v1 下错误现行、种类不符、关键事实�
     - 没有 `stated` 来源时,丢源与合并的结果和 `kw-merge-1` 逐字节相同,只有版本字段不同(由冻结的旧实现作对照)。
 20. **可见性**:`current_stated` 行在页面、`facts.json` 与 `kw_fact` 中原样给出原因。封存清单含 `stated` 来源时,`kw build` 的输出与构建日志另有 `current_stated`(行数,可为 0);不含时不出键。`RELEASE.json` 键集不变,`merger_version` 为 `kw-merge-2`,`renderer_version` 为 `kw-render-2`。
 21. **远端发布**(补第 5 条,§20.13 第 5 条的 `reason` 增 `sources_currency`):`kw publish` 在 ④ `grant` 全部通过之后、⑤ `upload_set` 之前,用验收记录的 `sources_currency_sha256` 核**封存快照清单**的 `sources[]`,规则同第 5 条,不看当前配置。依据是与 `grant` 同一次重验带出的验收记录;组合根没有给出依据(`undefined`)时恒拒,全部为 `explicit` 也一样,不当作缺键。不成立 → `E_REMOTE_REAL_GATE{reason:'sources_currency'}`,零连接零写。生产的 `kw publish` 仍恒拒(§20.13a),本条不改变它。
-22. **锚点(C3)**:M-CUR-ELIGIBLE-BLOCKS、M-CUR-DEDUP-WEAKEST、M-CUR-DEDUP-UNION、M-CUR-EXPLICIT-PASS、M-CUR-ELIGIBILITY-ONCE、M-CUR-ELIGIBILITY-BOUND、M-CUR-NO-RANK、M-CUR-STA-AUTHORITY、M-CUR-HINT-FRESHNESS、M-CUR-NO-SUPERSEDE、M-CUR-FUTURE-BLOCK、M-CUR-CONTESTED、M-CUR-SAME-VALUE、M-CUR-NEGATES-SHADOW、M-CUR-SUPERSEDED-EXEMPT、M-CUR-EXEMPT-GROUPED、M-CUR-STATED-R6、M-CUR-REASON-VISIBLE、M-CUR-VALUE-QUALIFIED、M-CUR-EVIDENCE-QUALIFIED、M-CUR-BLOCK-HEDGED、M-CUR-HOLDS-USED、M-CUR-HOLDS-WIRE、M-CUR-NO-REJECT-RECOVER、M-CUR-NO-TOMB-CLEAR、M-CUR-STATED-COUNT、M-CUR-PUBLISH-PIN。第 8 条的 M-CUR-NOT-WIRED 与 M-CUR-SEALED-WIRED 随解除点一并退役。
+22. **锚点(C3)**:M-CUR-ELIGIBLE-BLOCKS、M-CUR-DEDUP-WEAKEST、M-CUR-DEDUP-UNION、M-CUR-EXPLICIT-PASS、M-CUR-ELIGIBILITY-ONCE、M-CUR-ELIGIBILITY-BOUND、M-CUR-NO-RANK、M-CUR-STA-AUTHORITY、M-CUR-HINT-FRESHNESS、M-CUR-NO-SUPERSEDE、M-CUR-FUTURE-BLOCK、M-CUR-CONTESTED、M-CUR-SAME-VALUE、M-CUR-NEGATES-SHADOW、M-CUR-SUPERSEDED-EXEMPT、M-CUR-EXEMPT-AUTHORITY、M-CUR-EXEMPT-GROUPED、M-CUR-STATED-R6、M-CUR-REASON-VISIBLE、M-CUR-VALUE-QUALIFIED、M-CUR-EVIDENCE-QUALIFIED、M-CUR-BLOCK-HEDGED、M-CUR-HOLDS-USED、M-CUR-HOLDS-WIRE、M-CUR-NO-REJECT-RECOVER、M-CUR-NO-TOMB-CLEAR、M-CUR-STATED-COUNT、M-CUR-PUBLISH-PIN。第 8 条的 M-CUR-NOT-WIRED 与 M-CUR-SEALED-WIRED 随解除点一并退役。
 
 ## 25. `kw eval` 真语料装配(KW5 C7;只增)
 

@@ -386,12 +386,16 @@ describe('RC05 grant(M-RC-GRANT / M-RC-LOCK-EXACT)', () => {
 
 describe('来源口径核对(§24 第 21 条,M-CUR-PUBLISH-PIN)', () => {
   type Facts = ReturnType<RealWorld['grantFacts']>;
-  /** 用给定的依据发布一次;`undefined` = 组合根没有给出依据。 */
+  /** 用给定的依据发布一次;`undefined` = 组合根没有给出依据(整个键都没有)。 */
   const publish = (w: RealWorld, pin: string | null | undefined) =>
     outcome(
       w.publish({
         grant: {
-          verify: async () => ({ ...w.grantFacts(), sources_currency_sha256: pin }) as Facts,
+          verify: async () => {
+            const { sources_currency_sha256: _drop, ...rest } = w.grantFacts();
+            void _drop;
+            return (pin === undefined ? rest : { ...rest, sources_currency_sha256: pin }) as Facts;
+          },
         },
       }),
     );

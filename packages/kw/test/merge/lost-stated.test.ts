@@ -186,6 +186,13 @@ function worldOf(w: LostWorld): { prev: ContribIndex; issued: IssuedRecord[]; i:
     i: {
       ...input(prev, issued, NAMES),
       cur,
+      // 与流水线相同:只含处理成功的块,摘要取当前文本
+      curBlocks: new Map(
+        [...blocks(...NAMES)].flatMap(([k, b]) => {
+          const s = cur.get(k);
+          return s?.status === 'ok' ? [[k, { ...b, text_sha256: s.text_sha256 }] as const] : [];
+        }),
+      ),
       rejectedFiles: new Set(NAMES.filter((n) => w.state[n] === 'rejected').map((n) => FILES[n])),
       disableNewEvidence: w.noNews,
     },
@@ -219,9 +226,15 @@ describe('没有 stated 来源时与 kw-merge-1 的丢源函数逐字节相同(P
 describe('不合格的记录清不掉任何既有墓碑', () => {
   it('给任意签发结果加上任意不合格记录:原来保留的旧墓碑都还在', async () => {
     let hit = 0;
-    const bad = fc
-      .constantFrom<StatedBlock[]>(['other_value'], ['other_value', 'same_value'])
-      .map((b): Partial<RecSpec> => ({ blocks: b }));
+    const bad = fc.record({
+      blocks: fc.constantFrom<StatedBlock[]>(
+        ['other_value'],
+        ['other_value', 'same_value'],
+        ['other_value', 'future'],
+      ),
+      // 签发侧不会同时写出生效标志;这里照样造,证明资格先看阻断
+      eff: fc.boolean(),
+    });
     await holds(
       fc.property(worldArb, fc.array(recArb(bad), { minLength: 1, maxLength: 3 }), (w, extra) => {
         const { prev, issued, i } = worldOf(w);
