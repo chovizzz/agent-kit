@@ -1,6 +1,15 @@
-import type { FactId, IssuedRecord, LostReason, Manifest, SourceBlock } from '../ports/types.js';
+import type {
+  Eligibility,
+  FactId,
+  IssuedRecord,
+  LostReason,
+  Manifest,
+  RecordView,
+  SourceBlock,
+} from '../ports/types.js';
 import type { LostAck } from '../config/types.js';
 import { sha256Hex } from '../util/hash.js';
+import { resolveEligibility } from './eligibility.js';
 import { factIdFor, MERGER_RULES_VERSION } from './merger.js';
 
 /** contrib.json(§8.4):随发布;`file` / `stable_key` 是 1a 在契约示意字段之外新增的字段(1b 只增不改)。 */
@@ -97,6 +106,8 @@ export type LostInput = {
   ack: readonly LostAck[];
   /** 本次构建最终签发的记录(判断「块恢复」与「新证据」)。 */
   issued: readonly IssuedRecord[];
+  /** `issued` 的派生资格(§24 第 17 条);流水线传与合并共用的那一份,缺席时按同一纯函数算。 */
+  eligibility?: Eligibility;
   /** 当前块 id -> 文本摘要(含全部 ok 块,供「新证据」判断)。 */
   curBlocks: ReadonlyMap<string, SourceBlock>;
   snapshot_date: string;
@@ -124,15 +135,19 @@ export function computeLostSources(input: LostInput): Map<FactId, LostReason[]> 
   const mapFile = (f: string): string => input.renamed.get(f) ?? f;
 
   // 本次构建「某键由某块签发」与「新证据」
+  // 「仍在产出」算全部记录(不因此新立墓碑);「块恢复」只算合格的(§24 第 19 条)
   const issuedByKeyBlock = new Set<string>();
-  const effByKey = new Map<string, IssuedRecord[]>();
-  for (const r of input.issued) {
-    const k = factIdFor(input.project, r);
-    issuedByKeyBlock.add(`${k}\0${r.evidence.source_block_id}`);
-    const eff =
-      r.has_effective_statement &&
-      !r.hedged &&
-      (r.claim.effective_date === undefined || r.claim.effective_date <= input.snapshot_date);
+  const recoveredByKeyBlock = new Set<string>();
+  const effByKey = new Map<string, RecordView[]>();
+  // MUTATION-ANCHOR: M-CUR-ELIGIBILITY-ONCE(改看原始记录 -> 同 id 里宽松的一份先清掉墓碑)
+  for (const r of (input.eligibility ?? resolveEligibility(input.issued)).issued) {
+    const k = factIdFor(input.project, r.rec);
+    const at = `${k}\0${r.rec.evidence.source_block_id}`;
+    issuedByKeyBlock.add(at);
+    // MUTATION-ANCHOR: M-CUR-NO-REJECT-RECOVER(不合格的也算 -> 原块改写成草案、旧值也能清墓碑)
+    if (!r.rejected) recoveredByKeyBlock.add(at);
+    // MUTATION-ANCHOR: M-CUR-NO-TOMB-CLEAR(合格陈述也算 -> 仅凭陈述替丢失的来源作证)
+    const eff = r.effective && !r.hedged && (r.date === undefined || r.date <= input.snapshot_date);
     if (eff) {
       const l = effByKey.get(k) ?? [];
       l.push(r);
@@ -186,7 +201,7 @@ export function computeLostSources(input: LostInput): Map<FactId, LostReason[]> 
     for (const t of entry.tombstones) {
       const id = mapId(t.id);
       const file = mapFile(t.file);
-      if (issuedByKeyBlock.has(`${factId}\0${id}`)) continue; // (a) 块恢复
+      if (recoveredByKeyBlock.has(`${factId}\0${id}`)) continue; // (a) 块恢复
       const st = statusOf(id, file);
       const status = st.status === 'ok' ? t.status : st.status;
       if (!keep.has(id)) keep.set(id, { ...t, id, file, status: status as LostReason['status'] });
@@ -194,7 +209,7 @@ export function computeLostSources(input: LostInput): Map<FactId, LostReason[]> 
 
     // 解除条件 (b) 同等或更强的新证据 / (c) lost_ack
     const news = (effByKey.get(factId) ?? []).filter((r) => {
-      const bid = r.evidence.source_block_id;
+      const bid = r.rec.evidence.source_block_id;
       const sha = input.curBlocks.get(bid)?.text_sha256;
       return !(prevBlockKeys.has(`${bid}\0${sha}`) || prevTombIds.has(bid));
     });
@@ -205,8 +220,7 @@ export function computeLostSources(input: LostInput): Map<FactId, LostReason[]> 
         news.some(
           (r) =>
             r.authority >= t.authority &&
-            (t.latest_date === null ||
-              (r.claim.effective_date !== undefined && r.claim.effective_date >= t.latest_date)),
+            (t.latest_date === null || (r.date !== undefined && r.date >= t.latest_date)),
         );
       const byAck = input.ack.some(
         (a) =>

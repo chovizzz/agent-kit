@@ -285,6 +285,7 @@ export async function realWorld(o: WorldOpts = {}) {
     corpus_lock_sha256: CORPUS_LOCK,
     lock_files: new Map(manifest.files.map((f) => [f.path, f.frozen_sha256] as const)),
     registry_root_sha256: sha256Hex(REGR),
+    sources_currency_sha256: null,
     grant_eval_lock_sha256: EVAL_LOCK,
     current_eval_lock_sha256: EVAL_LOCK,
   });

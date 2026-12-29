@@ -619,6 +619,7 @@ function createMergeFact(auth: RecordAuthenticator, r: IssuedRecord, hints: Reje
     records: [r],
     lost: new Map(),
     hints,
+    holds: [],
     snapshot_date: SNAPSHOT_DATE,
     rules_version: MERGER_RULES_VERSION,
     project: PROJECT,

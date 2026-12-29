@@ -1,5 +1,5 @@
 /**
- * 冻结件:`kw-merge-1`(引入来源口径之前)的合并函数,逐字拷贝(只改了 import 路径、去掉锚点注释)。
+ * 冻结件:`kw-merge-1`(引入来源口径之前)的合并函数,逐字拷贝(只改了 import 路径、去掉锚点注释、`createMerger` 的返回类型只留 `merge`)。
  * 用途只有一个:证明全 `explicit` 的输入下,新旧两版的结果逐字节相同(CONTRACT §24 第 19 条)。**不得随 src 一起修改。**
  */
 import { KwError } from '../../src/ports/errors.js';
@@ -339,7 +339,7 @@ function mergeFact(
 }
 
 /** 判定表 Merger:纯函数、确定性、全函数(不抛业务错误,除 E_RECORD_UNSIGNED)。 */
-export function createMerger(auth: Pick<RecordAuthenticator, 'verify'>): Merger {
+export function createMerger(auth: Pick<RecordAuthenticator, 'verify'>): Pick<Merger, 'merge'> {
   return {
     merge(input: MergeInput): MergeResult {
       // M-MERGE-MAC:整次合并先逐条验 MAC,任一不符整次失败(不跳过)

@@ -2,7 +2,13 @@
  * 冻结件:`kw-merge-1`(引入来源口径之前)的丢源函数,逐字拷贝(只改了 import 路径、去掉锚点注释)。
  * 用途只有一个:证明全 `explicit` 的输入下,新旧两版的结果逐字节相同(CONTRACT §24 第 19 条)。**不得随 src 一起修改。**
  */
-import type { FactId, IssuedRecord, LostReason, Manifest, SourceBlock } from '../../src/ports/types.js';
+import type {
+  FactId,
+  IssuedRecord,
+  LostReason,
+  Manifest,
+  SourceBlock,
+} from '../../src/ports/types.js';
 import type { LostAck } from '../../src/config/types.js';
 import { sha256Hex } from '../../src/util/hash.js';
 import { factIdFor, MERGER_RULES_VERSION } from './merger-baseline.js';

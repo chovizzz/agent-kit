@@ -1,11 +1,9 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { cliEnv, CONFIG } from '../helpers/cli-env.js';
 
 /**
  * KW5-CUR C2(CONTRACT §24):没有提升的条数与原因进构建输出、`gaps.md` 与 `kw status`。
- * 解除点的替身只在本文件存在;生产里 `stated` 仍在两处被拒(`currency-rebuild.test.ts`)。
  */
-vi.mock('../../src/source/currency-wired.js', () => ({ assertCurrencyWired: () => undefined }));
 
 async function build(stated: boolean): Promise<{
   gaps: Record<string, number>;

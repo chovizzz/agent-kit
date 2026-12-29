@@ -16,6 +16,7 @@ import { scanUploadSet, type UploadScanInput } from './upload-scan.js';
 import { checkRendered } from '../publish/checks.js';
 import { parseReleaseJson, recomputeReleaseSha } from '../publish/release-json.js';
 import type { PublishBudget } from '../publish/types.js';
+import { sourcesCurrencyPinned } from '../realcorpus/currency-pin.js';
 import { verifySnapshot } from '../source/snapshot.js';
 import { KwError, isKwError } from '../ports/errors.js';
 import type { FsPort } from '../ports/fs.js';
@@ -40,7 +41,14 @@ import { sha256Hex } from '../util/hash.js';
 
 /** `E_REMOTE_REAL_GATE` 的封闭 reason(§20.13 第 5 条)。 */
 export type RealGateReason =
-  'build_record' | 'not_sealed' | 'identity' | 'grant' | 'upload_set' | 'judged_missing';
+  | 'build_record'
+  | 'not_sealed'
+  | 'identity'
+  | 'grant'
+  /** §24 第 21 条:封存清单的来源口径不受验收记录约束。 */
+  | 'sources_currency'
+  | 'upload_set'
+  | 'judged_missing';
 const gate = (reason: RealGateReason): KwError => new KwError('E_REMOTE_REAL_GATE', { reason });
 
 /** `kw publish` 的七个旗标(§20.13a A);路径均为绝对规范路径(CLI 已核,这里再核一次)。 */
@@ -65,6 +73,11 @@ export type VerifiedGrantFacts = {
   readonly lock_files: ReadonlyMap<string, string>;
   /** 验收记录的登记根钉住(无此键为 null)。 */
   readonly registry_root_sha256: string | null;
+  /**
+   * 同一份已核验的验收记录里的 `sources_currency_sha256`(§24 第 5 条;记录没有这个键为 null)。
+   * 必填:组合根给不出依据(`undefined`)时发布恒拒,不当作「没有这个键」。
+   */
+  readonly sources_currency_sha256: string | null;
   /** `OwnerGrant.eval.eval_lock_sha256`(无 eval 块为 null)。 */
   readonly grant_eval_lock_sha256: string | null;
   /** 当前题集锁摘要(已核验;取不到为 null)。 */
@@ -395,6 +408,12 @@ async function publishLocked<D>(
     throw gate('grant');
   // MUTATION-ANCHOR: M-RC-LOCK-EXACT(快照清单 (path, frozen_sha256) 与锁 files 精确相等:多 / 少 / 改一个都拒)
   if (!lockExact) throw gate('grant');
+
+  // 来源口径(§24 第 21 条):核封存清单,不核当前配置;依据没给、缺键而有 stated、不符 -> 拒,仍零连接
+  // MUTATION-ANCHOR: M-CUR-PUBLISH-PIN(不核 / 依据没给时放行 -> 含 stated 的快照不经验收方就能发布到远端)
+  const pin: string | null | undefined = g.sources_currency_sha256;
+  if (pin === undefined || !sourcesCurrencyPinned(pin, manifest.sources))
+    throw gate('sources_currency');
 
   // ⑤ upload_set:封存的待发文件(除 pending.json)恰等于 RELEASE.json.files + RELEASE.json,复算相等,过 I4 文法与 I8 上限
   // `checkRendered` 即「待发文件集合 = RELEASE.json.files + RELEASE.json、逐文件摘要与字节数、复算」的精确核对(与 PRECHECK ④ 同一实现)
