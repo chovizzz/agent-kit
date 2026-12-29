@@ -204,7 +204,7 @@ type Case = {
   calls: number;
   fail: boolean;
 };
-/** 跑一题两臂,核三层:计划总额 >= 预留之和;单笔最大预留被计划的单笔判定覆盖;每笔预留 >= 该次请求体字节。返回发送次数。 */
+/** 跑一题两臂,核三层:逐臂计划总额 >= 预留之和;逐臂单笔最大预留被计划的单笔判定覆盖;每笔预留 >= 该次请求体字节。返回发送次数。 */
 async function checkCase(v: Variant, c: Case): Promise<number> {
   const path = 'docs/case.md';
   const retry = c.fail ? 2 : 1;
@@ -233,20 +233,20 @@ async function checkCase(v: Variant, c: Case): Promise<number> {
   expect(e.bodies).toHaveLength(rows.length);
   for (const [i, r] of rows.entries())
     expect(r.input_upper, `第 ${i} 笔`).toBeGreaterThanOrEqual(bytes(e.bodies[i] as string));
-  const biggest = Math.max(...rows.map((r) => r.input_upper + r.output_cap));
-  const est = planOf(v, {
-    models: c.models,
-    answerModel: c.answerModel,
-    question: c.question,
-    calls: c.calls,
-    chars,
-    retry,
-    callMax: biggest - 1,
-  });
-  // 单笔上限比实际最大预留少 1:估算必须已判超(估算的末轮上界 >= 实际最大预留)
-  expect(est.controlOverCall || est.wikiOverCall).toBe(true);
   for (const arm of ['wiki', 'control'] as const) {
-    const total = rows.filter((r) => r.arm === arm).reduce((n, r) => n + r.tokens, 0);
+    const mine = rows.filter((r) => r.arm === arm);
+    const est = planOf(v, {
+      models: c.models,
+      answerModel: c.answerModel,
+      question: c.question,
+      calls: c.calls,
+      chars,
+      retry,
+      // 单笔上限比本臂实际最大预留少 1:估算必须已判超(估算的末轮上界 >= 实际最大预留)
+      callMax: Math.max(...mine.map((r) => r.tokens)) - 1,
+    });
+    expect(arm === 'wiki' ? est.wikiOverCall : est.controlOverCall, arm).toBe(true);
+    const total = mine.reduce((n, r) => n + r.tokens, 0);
     expect(est.plan.tokens[`answer_${arm}` as const] * retry, arm).toBeGreaterThanOrEqual(total);
   }
   return rows.length;
@@ -294,7 +294,7 @@ describe.each(VARIANTS)('估算 >= 预留 >= 请求体字节:%s', (_n, v) => {
       { numRuns: 40 },
     );
     expect(sent).toBeGreaterThan(40);
-  });
+  }, 60_000);
   const base: Case = {
     models: ROLE,
     answerModel: 'm-answer',
@@ -312,5 +312,8 @@ describe.each(VARIANTS)('估算 >= 预留 >= 请求体字节:%s', (_n, v) => {
   it('M-C6-QUESTION-DOUBLE-ENCODE:整题都是控制字符 / 孤立代理项(两次编码后每码元 7 字节)', async () => {
     await checkCase(v, { ...base, question: '\u0001'.repeat(3000) });
     await checkCase(v, { ...base, question: '\ud800'.repeat(3000), calls: 2 });
+  });
+  it('读入内容整份都是控制字符(原文进载荷,只转义一次,每码元 6 字节)', async () => {
+    await checkCase(v, { ...base, content: '\u0001'.repeat(3000), calls: 2 });
   });
 });

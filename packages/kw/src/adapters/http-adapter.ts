@@ -43,7 +43,7 @@ export type HttpModelAdapterDeps = {
   models: Readonly<Record<ModelPurpose, string>>;
   /**
    * 答题模型名(CONTRACT §19.26-c6):**给了才支持 `answer` 用途**;缺省 = 对 `answer` 恒拒 `answer_not_supported`(零编码、零密钥、零连接)。
-   * 给了之后上界的模型名表也随之多一个名字(与 eval 估算同源),所以 build / 合成批的装配不得给它。空串 -> 构造即抛 `E_CONFIG_HALF`。
+   * 给了之后上界的模型名表也随之多一个名字(与 eval 估算同源),所以 build / 合成批的装配不得给它。空串 / 非字符串 -> 构造即抛 `E_CONFIG_HALF`。
    */
   answerModel?: string;
   temperature: number;

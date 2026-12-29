@@ -16,7 +16,6 @@ import type { Vendor } from './wire-suite.js';
 const NOW = new Date('2026-06-01T08:00:00Z');
 const ENDPOINT = 'https://example.invalid/v1';
 const ANSWER = 'm-answer';
-const CRED = 'synthetic-credential';
 const live = new AbortController().signal;
 type Variant = {
   name: string;
@@ -68,7 +67,7 @@ function world(
     transport,
     secret: () => {
       keyReads++;
-      return CRED;
+      return 'synthetic-credential';
     },
   });
   let n = 0;
@@ -205,6 +204,7 @@ describe.each(VARIANTS)('配了答题模型的适配器:$name', (v) => {
     await w.adapter.call(once, live);
     expect(await w.adapter.call(once, live)).toMatchObject({ code: 'voucher_reused' });
     expect(w.posts).toHaveLength(1);
+    expect(w.keyReads()).toBe(1);
   });
 
   it('答题名更长时,按三个角色名的上界预留的凭证不够用 -> voucher_mismatch,零请求(两侧不同源就发不出去)', async () => {

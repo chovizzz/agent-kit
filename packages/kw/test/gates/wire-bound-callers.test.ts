@@ -22,7 +22,7 @@ function violationsOf(files: ReadonlyMap<string, string>): string[] {
     if (rel === DEFINER) continue;
     const code = stripComments(text);
     if (!USES_BOUND.test(code)) continue;
-    if (!SHARED.test(code)) out.push(`${rel}: 用上界公式但不经 roleModelNames`);
+    if (!SHARED.test(code)) out.push(`${rel}: 用上界公式但不经 roleModelNames / answerModelNames`);
     if (HAND_APPENDED.test(code)) out.push(`${rel}: 手写追加模型名`);
     if (HAND_ROLLED.test(code)) out.push(`${rel}: 手写取模型名表`);
   }
