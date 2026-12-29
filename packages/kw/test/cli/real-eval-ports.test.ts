@@ -32,7 +32,10 @@ async function sealQuality(b: Base): Promise<void> {
   const { s, cfg } = b;
   for (const [rel, bytes] of readExamples(join(EXAMPLES_DIR, 'judge-quality')))
     s.mem.writeFile(`/fx/judge-quality/${rel}`, bytes);
-  const { freeze, pairs } = await loadFrozenPairs({ fs: s.mem, fixtureRoot: '/fx' } as CliHost);
+  const { freeze, pairs } = await loadFrozenPairs({
+    fs: s.mem,
+    fixtureRoot: '/fx',
+  } as unknown as CliHost);
   const rc = cfg.egress.real_corpus as {
     judge_quality_report: { tool_version: string; prompt_version: string };
   };
