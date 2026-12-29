@@ -3310,7 +3310,8 @@ owner 2026-12-29 定。起因:v1 下错误现行、种类不符、关键事实�
 
 - 文本是 `src/eval/scoring-spec.ts` 的 `SCORING_SPEC_V2`。锁里的 `scoring_sha256` 决定用哪版:v1 摘要按 v1 判,v2 摘要按 v2 判,其他值 `E_EVAL_FREEZE{reason:'scoring_digest'}`(估算入口同样拒)。口径版本与锁格式版本 `kw_eval_lock` 无关,两种锁格式都可带任一口径。
 - 冻结函数缺省仍写 v1 摘要;要 v2 须显式给 `scoringVersion: 2`。
-- v2 锁另要求:`should_refuse_answered_max`、`conflict_missed_max` 为 0(`threshold_invalid`);每道应答题的 `fact_key` 为三段非空(`question_key`)。
+- v2 锁另要求:`should_refuse_answered_max`、`conflict_missed_max` 为 0(`threshold_invalid`);每道应答题的 `fact_key` 为三段非空(`question_key`)、`value` 为非空字符串(`question_value`)。
+- 核对顺序:未知口径摘要在解析题集**之前**即拒(题集怎么解析取决于版本),订正 §18.2 里口径摘要排在最后的次序;多处同时损坏时首报原因可能随之不同。
 - 题集增量:v2 锁下 `expect.scope`(可选,字符串)生效并计入 `answers_sha256`;v1 锁下解析忽略它。它只给判分侧,不进答题查询。
 
 ### 22.2 与 v1 的差异
@@ -3324,7 +3325,7 @@ owner 2026-12-29 定。起因:v1 下错误现行、种类不符、关键事实�
 
 ### 22.3 「有没有现行行」
 
-判分侧在任何臂运行之前,按冻结的 `fact_key` 与 `scope` 从被测发布版 `readAllFacts()` 算出,不取臂自报,也不传给臂。写了作用域只认完全相同的串;没写则该键的全部作用域合在一起看,任一有现行行即算有。依次判:有 `status: current` 的行 → 有现行;否则有事实或行标为冲突 → 冲突;否则有事实 `outcome: current`(与行不一致)→ 按有现行;否则无现行。对照臂读原文,不适用:它的应答题拒答一律照判,覆盖类数字为 `null`。wiki 臂判分缺这一端口,或端口返回值不在三种状态内 → `E_EVAL_ARMS{reason:'current_oracle'}`,两臂都不运行。臂的产出形状不合法 → `E_EVAL_ARMS{reason:'output:<臂>'}`,不折成拒答(只有显式合法的 `refuse` 能走到宽免)。
+判分侧在任何臂运行之前,按冻结的 `fact_key` 与 `scope` 从被测发布版 `readAllFacts()` 算出,不取臂自报,也不传给臂。写了作用域只认完全相同的串;没写则该键的全部作用域合在一起看,任一有现行行即算有。依次判:有 `status: current` 的行 → 有现行;否则有事实或行标为冲突 → 冲突;否则有事实 `outcome: current`(与行不一致)→ 按有现行;否则无现行。对照臂读原文,不适用:它的应答题拒答一律照判,覆盖类数字为 `null`。wiki 臂判分缺这一端口,或端口返回值不在三种状态内 → `E_EVAL_ARMS{reason:'current_oracle'}`,两臂都不运行。臂的产出形状不合法(含证据)→ `E_EVAL_ARMS{reason:'output:<臂>'}`,不折成拒答(只有显式合法的 `refuse` 能走到宽免)。
 
 ### 22.4 报告
 

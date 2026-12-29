@@ -113,6 +113,18 @@ describe('口径选版与题集锁', () => {
       expect(reasonOf(() => verifyFreeze(zero))).toBe('question_key');
     }
   });
+  it('v2 锁:应答题缺字符串标准值 -> question_value;v1 照旧收', () => {
+    for (const value of [undefined, '', 3]) {
+      const questionsBytes = questionsWith((q) => {
+        if (q.expect['kind'] === 'answer') q.expect['value'] = value;
+      });
+      expect(reasonOf(() => buildFreeze(buildInputs({ questionsBytes })))).toBe('question_value');
+      const v1 = inputsOf(buildInputs({ questionsBytes, scoringVersion: 1 }));
+      expect(reasonOf(() => verifyFreeze(v1))).toBe('NO_ERROR');
+      const forged = relock(v1, (l) => (l['scoring_sha256'] = SCORING_SHA256_V2));
+      expect(reasonOf(() => verifyFreeze(forged))).toBe('question_value');
+    }
+  });
   it('scope:v2 解析并进答案摘要,v1 忽略;类型不对即拒', () => {
     const questionsBytes = questionsWith((q) => (q.expect['scope'] = 'eu'));
     const d = `${sha256Hex(questionsBytes)}  questions.json\n`;
@@ -295,9 +307,58 @@ describe('harness 端到端(口径 v2)', () => {
     expect(v2Of(r.wiki).refused_no_current).toBe(0);
   });
 
+  it('臂在实例上遮蔽 exhausted():超限仍判超预算', async () => {
+    rel ??= await buildRelease(s);
+    const shadow: Arm = {
+      name: 'wiki',
+      model_id: base.lock.arms.model_id,
+      budget: base.lock.arms.budget,
+      run: async (_q, meter) => {
+        try {
+          meter.read(base.lock.arms.budget.max_read_chars + 1);
+        } catch {
+          meter.exhausted = () => false;
+        }
+        return { kind: 'refuse' };
+      },
+    };
+    const r = await run(frozen2, undefined, { wiki: shadow });
+    expect(r.wiki.score.over_budget).toBe(r.wiki.score.n);
+  });
+
+  it('臂改不动查询对象:题号借不到别题的现行状态', async () => {
+    rel ??= await buildRelease(s);
+    const ids = frozen2.questions.map((q) => q.id);
+    const rename: Arm = {
+      name: 'wiki',
+      model_id: base.lock.arms.model_id,
+      budget: base.lock.arms.budget,
+      run: async (q) => {
+        expect(Reflect.set(q, 'id', ids[0])).toBe(false);
+        return { kind: 'refuse' };
+      },
+    };
+    const r = await run(frozen2, undefined, { wiki: rename });
+    expect(r.wiki.results.map((x) => x.id)).toEqual(ids);
+  });
+
   it('臂产出形状不对:即使发布物里没有现行行也不当作拒答,中止', async () => {
     rel ??= await buildRelease(s);
-    for (const out of [null, undefined, {}, { kind: 'invalid' }, { kind: 'answer', value: 1 }]) {
+    const badEvidence = [
+      undefined,
+      {},
+      { kind: 'wiki' },
+      { kind: 'wiki', items: [1] },
+      { kind: 'raw', path: 'p' },
+    ].map((evidence) => ({ kind: 'answer', value: 'v', evidence }));
+    for (const out of [
+      null,
+      undefined,
+      {},
+      { kind: 'invalid' },
+      { kind: 'answer', value: 1 },
+      ...badEvidence,
+    ]) {
       const broken: Arm = {
         name: 'wiki',
         model_id: base.lock.arms.model_id,

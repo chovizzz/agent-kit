@@ -1,6 +1,6 @@
 import { KwError, isKwError } from '../ports/errors.js';
 import { canonicalJson } from '../util/hash.js';
-import type { Arm, AnswerQuery, ArmAnswer } from './arms.js';
+import type { Arm, AnswerQuery, ArmAnswer, Evidence } from './arms.js';
 import type { Actual, CurrentState, FailureClass } from './classify.js';
 import { isFrozen, scoringVersionOf } from './freeze.js';
 import type { Frozen, ScoringVersion } from './freeze.js';
@@ -44,18 +44,39 @@ const armsBad = (reason: string): never => {
   throw new KwError('E_EVAL_ARMS', { reason });
 };
 
+const isRecord = (x: unknown): x is Record<string, unknown> =>
+  typeof x === 'object' && x !== null && !Array.isArray(x);
+
+function checkedEvidence(x: unknown): Evidence | null {
+  if (!isRecord(x)) return null;
+  const kind = x['kind'];
+  if (kind === 'wiki') {
+    const items = x['items'];
+    if (!Array.isArray(items)) return null;
+    const copy: unknown[] = [...items];
+    return copy.every(isRecord) ? { kind, items: copy } : null;
+  }
+  const path = x['path'];
+  const quote = x['quote'];
+  return kind === 'raw' && typeof path === 'string' && typeof quote === 'string'
+    ? { kind, path, quote }
+    : null;
+}
+
 /**
  * 口径 v2:臂的产出按不可信输入校验并取一次快照。只有显式合法的 `refuse` 才能走到「无现行而拒答」的宽免;
- * 形状不对一律中止评测,不折成拒答。
+ * 形状不对(含证据)一律中止评测,不折成拒答,也不当作「引用不成立」。
  */
 function checkedAnswer(x: unknown, arm: string): ArmAnswer {
-  const o = typeof x === 'object' && x !== null ? (x as Record<string, unknown>) : {};
+  const o = isRecord(x) ? x : {};
   const kind = o['kind'];
   if (kind === 'refuse' || kind === 'conflict') return { kind };
   const value = o['value'];
-  const evidence = o['evidence'];
-  if (kind !== 'answer' || typeof value !== 'string') return armsBad(`output:${arm}`);
-  return { kind, value, evidence: evidence as Extract<ArmAnswer, { kind: 'answer' }>['evidence'] };
+  // MUTATION-ANCHOR: M-SCORE2-ARM-EVIDENCE
+  const evidence = checkedEvidence(o['evidence']);
+  if (kind !== 'answer' || typeof value !== 'string' || evidence === null)
+    return armsBad(`output:${arm}`);
+  return { kind, value, evidence };
 }
 
 /** 同模型同预算:两臂的出厂声明都必须与冻结锁规范串相等。 */
@@ -92,7 +113,8 @@ async function runArm(
       over = true;
     }
     // MUTATION-ANCHOR: M-SCORE2-METER-EXHAUSTED(臂吞掉超限异常后返回拒答 -> 被当作无现行拒答宽免)
-    if (version === 2 && meter.exhausted()) over = true;
+    // 经原型读:臂拿着同一个实例,在实例上遮蔽 `exhausted` 不起作用
+    if (version === 2 && ReadMeter.prototype.exhausted.call(meter)) over = true;
     const fk = fq.expect.fact_key;
     let actual: Actual;
     if (ans === null) actual = { kind: 'refuse', factPresent: true };
@@ -111,10 +133,12 @@ async function runArm(
         factPresent:
           version === 2 || (fk === undefined ? false : await side.judge.facts.present(fk)),
       };
-    const current = states.get(q.id);
+    // 计分一律用冻结题集的题号,不读交给过臂的查询对象
+    // MUTATION-ANCHOR: M-SCORE2-FROZEN-ID
+    const current = states.get(fq.id);
     items.push({
       ...(current === undefined ? {} : { current }),
-      id: q.id,
+      id: fq.id,
       expect: fq.expect,
       actual,
       over_budget: over,
@@ -177,9 +201,11 @@ export async function runEvaluation(
   checkFair(frozen, [sides.wiki.arm, sides.control.arm]);
   // MUTATION-ANCHOR: M-ARMS-NO-EXPECT
   const queries: AnswerQuery[] = frozen.questions.map((q) =>
-    q.expect.fact_key === undefined
-      ? { id: q.id, question: q.question }
-      : { id: q.id, question: q.question, fact_key: q.expect.fact_key },
+    Object.freeze(
+      q.expect.fact_key === undefined
+        ? { id: q.id, question: q.question }
+        : { id: q.id, question: q.question, fact_key: q.expect.fact_key },
+    ),
   );
   const version = scoringVersionOf(frozen.lock.scoring_sha256);
   if (version === null) return armsBad('scoring_version');

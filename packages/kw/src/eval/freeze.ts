@@ -91,7 +91,7 @@ export function scoringVersionOf(sha256: string): ScoringVersion | null {
   return sha256 === SCORING_SHA256_V2 ? 2 : null;
 }
 
-/** 口径 v2:应答题必须有三段非空的 `fact_key`,否则「有没有现行行」无从核对(拒答会被白白宽免)。 */
+/** 口径 v2:应答题必须有三段非空的 `fact_key`(否则现行状态无从核对,拒答会被白白宽免)与非空标准值。 */
 function assertAnswerKeys(qs: readonly Question[]): void {
   for (const q of qs) {
     if (q.expect.kind !== 'answer') continue;
@@ -99,6 +99,8 @@ function assertAnswerKeys(qs: readonly Question[]): void {
     // MUTATION-ANCHOR: M-SCORING2-ANSWER-KEY
     if (parts === undefined || parts.length !== 3 || parts.some((p) => p === ''))
       bad('question_key');
+    // MUTATION-ANCHOR: M-SCORING2-ANSWER-VALUE
+    if (q.expect.value === undefined || q.expect.value === '') bad('question_value');
   }
 }
 
