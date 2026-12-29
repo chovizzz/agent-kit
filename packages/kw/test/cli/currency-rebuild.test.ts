@@ -56,8 +56,6 @@ const manifestText = async (e: CliEnv, snap: string): Promise<string> =>
   e.mem.readText(`${await DATA(e)}/staged/${snap}/MANIFEST.json`);
 const contractOf = (text: string): unknown =>
   (JSON.parse(text) as { kw_contract: unknown }).kw_contract;
-const tree = (e: CliEnv, dir: string): string[] =>
-  e.mem.walk(dir).map((p) => (p.endsWith('/') ? p : `${p}=${e.mem.readText(`${dir}/${p}`)}`));
 
 async function fresh(stated: boolean): Promise<CliEnv> {
   const e = cliEnv();

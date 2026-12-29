@@ -402,6 +402,15 @@ kw status --remote --config ~/.kw/demo/kw.yaml
 
 ssh 两端按 `proto` 逐字相等判断能否连接,不相等时报 `E_BACKEND_PROTO`。`proto` 或 `kw_contract` 升级时,全体成员与存放主机先一起升级到同一版本,再构建。
 
+### 退回旧版本
+
+构建过含 `currency: stated` 来源的项目,不要在同一个 `data_dir` 与本机存放目录上改用旧版 kw 继续构建。旧版读不了这种快照:
+
+- `kw build --rebuild` 报 `E_SNAPSHOT_MISMATCH`,`reason` 为 `manifest_shape`,不写入。
+- 普通构建会成功,但识别不了文件改名。改名后的内容会被当作新证据,本该停在「来源已丢失,待确认」的值可能重新显示为现行。
+
+已发布的版本仍可用旧版读取。需要退回时二选一:继续用新版构建;或给旧版换一个新的空 `data_dir` 与本机存放目录,从头构建,此前的丢源记录不会带过去。
+
 ## Node 版本
 
 kw 需要 Node.js 22 或更高。在更低版本上运行 `kw` 命令,stderr 输出一行 `E_NODE_UNSUPPORTED: kw requires Node.js >= 22`,退出码 3,不写文件。
