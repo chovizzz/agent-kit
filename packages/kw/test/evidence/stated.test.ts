@@ -173,6 +173,23 @@ const ROWS: Row[] = [
   ],
   // MUTATION-ANCHOR: M-CUR-BOOLEAN
   ['布尔:已启用', '# 缓存\n\n结果缓存已启用。\n', '缓存已启用', '已启用', 'boolean', OTHER],
+  [
+    '布尔:not required',
+    '# MFA\n\nMFA is not required.\n',
+    'MFA is not required',
+    'not required',
+    'boolean',
+    OTHER,
+  ],
+  [
+    '比较符与数字隔空格',
+    '# Pool\n\nThe pool size <= 5 connections.\n',
+    'pool size <= 5',
+    '5',
+    'value_not_literal',
+    OTHER,
+  ],
+  ['点分日期', `# 检索\n\n自 03.04.2031 起,${LINE}。\n`, LINE, '24', 'date', OTHER],
   ['布尔:是', '# 缓存\n\n是否缓存:是。\n', '是否缓存:是', '是', 'boolean', OTHER],
   ['布尔:true', '# Cache\n\nCaching is true.\n', 'Caching is true', 'true', 'boolean', OTHER],
   ['布尔:勾号', '# 缓存\n\n| 缓存 | \u2705 |\n', '| 缓存 | \u2705 |', '\u2705', 'boolean', OTHER],
@@ -557,6 +574,12 @@ describe('取不到窗口', () => {
     // 没查完的部分按旧值处理,同值阻断不丢
     expect(hits(33)).toEqual(['stale_value', 'window']);
     expect(hits(32)).toEqual([]);
+    const t = rep(33);
+    const b = boundIn(t, t.slice(6, -1), '24');
+    expect(markStated(b, guardStated(b, statedCtx(t)), {})).toEqual({
+      stated_reject: 'stale_value',
+      stated_blocks: SAME,
+    });
   });
   it('快照日不合法:按日期存疑', () => {
     const clean = `# 检索\n\n${LINE}。\n`;
