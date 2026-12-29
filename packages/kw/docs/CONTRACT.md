@@ -3208,6 +3208,8 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 
 **证据格式**:每个 C 一个作业,标重型、单步超时 3600 秒;日志逐步打印命令与退出码、扫描命中数(应为 0)、tgz 摘要;证据只认「作业输出首行的提交号等于分支最终提交且结果为通过」。未覆盖:真实网络、跳板、代理(首版不支持)、真网关、macOS(不纳入放行证据;如需另立可选项)。
 
+(冻结后订正:cloudflare 安装路径另有一个连真账号的走通分支,不属于 C1–C4,上一段的「未覆盖:真实网络」不适用于它,见 §21.14。)
+
 ### 21.10 隔离测试订正(M1;订正 `test/isolation/main-package.test.ts` 第 2 例)
 
 该例原为「kw 包不声明 bin / publishConfig,且 private」。Q1 选公开 npm 后它必然要变;改法是**换成更严的精确断言**,不是删除或放宽,且与 `package.json` 的改动在同一提交(7a):
@@ -3281,3 +3283,28 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
    - 查询 Worker 部署包:`dist-worker/` 下的 `*.js`,集合恰为 `tsc` 按 `tsconfig.worker.json` 从 `worker/index.ts` 编译时写出的模块,即从入口沿全部相对导入(含 `import type`)可达的 `src/`、`worker/` 下的 `*.ts` 一一映射;不得有 `.map`、`.d.ts` 或别的文件。多于打包闭包(§20.22 第 4 条)的那些模块只被类型导入指向,`setup` 不上传它们。`worker/`、`src/` 的源码照旧不进包。
 3. **门禁的期望集合**由 git 跟踪的源码与 `tsconfig.worker.json` 推出,不读 `dist-worker/` 目录本身。Worker 配置的形状不是「`rootDir: .`、`outDir: dist-worker`、`files: [worker/index.ts]`、`include: []`」、配置读不到、导入指向跟踪清单之外或 `src/`、`worker/` 之外,一律拒。没跑 `build:worker` 打出的包以 `missing:` 判红。锚点 **M-DIST-PACK-WORKER**、**M-DIST-PACK-WORKER-CLOSURE**。
 4. **打包前构建**。§21.1 第 1 条禁止生命周期脚本,所以由打包的一方显式运行 `pnpm --filter @chovizzz/kw run build:worker`:发布工作流、`ci.yml` 的打包演练、干净机器走通(缺产物即失败)。锚点 **M-DIST-PACK-BUILD-WORKER**。
+
+### 21.14 cloudflare 走通分支(只增;§21.9 的 C1–C4 不变,只在原处加指向本节的注记;节号是占位,以合并序重排)
+
+起因:cloudflare 安装路径(第二次放行,§21.0 Q8)的放行线同样是「安装说明在干净机器上从零走通」,而它离不开真账号。`walk/run.sh` 增场景 `cf`:一位成员在客户端容器里只执行从 INSTALL「cloudflare 远端存放」一节抽出的块。
+
+1. **开关与凭据闸**(`walk/cf-gate.mjs`)。`KW_WALK_CF=1` 才运行。必填环境变量:`KW_OBJ_REAL_ACCOUNT`(账号标识)、`KW_OBJ_REAL_ADMIN`(管理令牌)、`KW_WALK_CF_PUBLISH_ID` 与 `KW_WALK_CF_PUBLISH_SECRET`(发布者对象凭证,只限测试版本桶读写)、`KW_OBJ_REAL_WK_READ_ID` 与 `KW_OBJ_REAL_WK_READ_SECRET`(Worker 只读凭证,限两个测试桶)。开关未设或为空 → 打印 `SKIPPED`,退出码 3;开关值不是 `1`、缺变量或形状不对 → 退出码 1,只列变量名。两种情况都在任何动作(建工作目录、打包、起容器、发请求)之前结束,不产生通过记录。锚点 **M-DIST-WALK-CF-SWITCH**、**M-DIST-WALK-CF-REQUIRED**、**M-DIST-WALK-CF-SHAPE**、**M-DIST-WALK-CF-GATE-FIRST**。
+2. **凭据不落盘、不进步骤文件与日志**。取值只从环境变量读;进容器只传变量名(`docker exec -e 名`),安装、版本与生成配置三步不传。含账号标识的编辑片段不进日志目录、不显示;占位符 `<account_id>` 经 `--sub-env` 从环境取,不进进程参数。每步命令的输出先扫描凭据、查询令牌与账号标识,命中即失败且不显示(锚点 **M-DIST-WALK-CF-SCREEN**)。收尾再扫成员 `HOME`、`/tmp`(凭据与查询令牌)和日志目录(另加账号标识),命中即失败;账号标识按文档写在 `kw.yaml` 里,所以不在 `HOME` 里查它。
+3. **现场**(`walk/cf-scene.mjs`)。账号上只碰固定的 `kw-itest-wk`、`kw-itest-wk-auth` 两个桶与 Worker `kw-itest-wk`(与真账号测试同一组)。开场与结束各清一次:删 Worker 与两桶全部对象,不删桶;开场清不净就不开始,中途失败也在退出时清。管理令牌是整账户的,所以清理发出的请求另过目标闸,别的桶、别的 Worker、删桶一律零发送即拒(锚点 **M-DIST-WALK-CF-SCENE-GUARD**)。结论只看复核:有残留或查不到都算失败(锚点 **M-DIST-WALK-CF-SCENE-VERIFY**)。
+4. **不并发**。`cf` 分支与同一账号上用这组固定资源的真账号测试不能同时跑;由运行方用同一把锁串行,脚本本身不加锁。
+5. **判据**。依次:离线安装 tgz、安装产物里读得到部署包(`walk/bundle-probe.mjs`,c1 也跑;锚点 **M-DIST-WALK-BUNDLE-PROBE**、**M-DIST-WORKER-DIR**)、`kw init`、两处配置编辑、`kw setup cloudflare` 两遍(第二遍全部 `skipped`)、`--check`、估算、构建、查看、`kw pull`、按第一遍输出的 `token_id` 撤销(结果须有 `applied`)、现场清净、扫描零命中。通过记录是结尾的 `[walk cf] PASS cf` 一行。文档与走通的同源闸(M-DIST-DOC-WALK-SYNC)覆盖本节,手动条目 `cf-account`、`cf-env` 由 harness 代做。
+6. **未覆盖**:走通不向已部署的 Worker 发查询,也不核限速(两者由 §20.23、§20.24 的真账号测试覆盖,限速口径以 §20.24 第 12 条为准);不走 `kw remote-purge`;macOS 钥匙串来源的查询令牌。
+
+锚点与负例(离线,`test/install/walk-cf.test.ts`,`M-DIST-WORKER-DIR` 在 `test/kw-setup/worker-bundle-installed.test.ts`):
+
+| 锚点 | 负例(摘要) |
+| --- | --- |
+| M-DIST-WALK-CF-SWITCH | 开关未设而凭据齐全 |
+| M-DIST-WALK-CF-REQUIRED | 逐个缺一个变量 |
+| M-DIST-WALK-CF-SHAPE | 逐个给值加尾随空白 |
+| M-DIST-WALK-CF-GATE-FIRST | 开关未设或缺项时直接跑 `run.sh cf`,工作目录零新增 |
+| M-DIST-WALK-CF-SCREEN | 命令输出里植入待查值 |
+| M-DIST-WALK-CF-SCENE-GUARD | 别的桶、别的 Worker、删桶 |
+| M-DIST-WALK-CF-SCENE-VERIFY | 列举失败、状态查不到、有残留 |
+| M-DIST-WALK-BUNDLE-PROBE | 部署包缺失或不完整 |
+| M-DIST-WORKER-DIR | 安装布局下目录名改错 |

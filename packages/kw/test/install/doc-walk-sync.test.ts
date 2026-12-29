@@ -7,12 +7,15 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
+import { checkStorageApproval } from '../../src/approval/check.js';
+import { remoteTargetIdOf } from '../../src/cli/remote-wiring.js';
 import { renderSkeleton } from '../../src/init/init.js';
+import { NOW, cfgEnv } from '../helpers/cfg-env.js';
 import { PKG_ROOT } from '../helpers/deps.js';
 import { applyEdit } from './walk/walk-edit.mjs';
 import { claudeArgvProblems } from './walk/walk-scan.mjs';
 import { EDITS, HARNESS_DONE, NO_WALK, PLAN } from './walk/walk-plan.mjs';
-import { parseInstall, resolve, syncProblems } from './walk/walk-steps.mjs';
+import { parseInstall, resolve, subsFrom, syncProblems } from './walk/walk-steps.mjs';
 
 const INSTALL = readFileSync(join(PKG_ROOT, 'docs', 'INSTALL.md'), 'utf8');
 const RUN_SH = readFileSync(join(PKG_ROOT, 'test', 'install', 'walk', 'run.sh'), 'utf8');
@@ -61,11 +64,18 @@ describe('M-DIST-DOC-WALK-SYNC:INSTALL 命令块 = 走通脚本执行的命令',
       'claude mcp add --scope user kw-demo -- kw mcp --config ~/.kw/demo/kw.yaml',
       'kw status --remote --config ~/.kw/demo/kw.yaml',
       'kw remote-purge --confirm demo --config ~/.kw/demo/kw.yaml',
+      'kw setup cloudflare --config ~/.kw/demo/kw.yaml --read-id-env KW_CF_READ_ID --read-secret-env KW_CF_READ_SECRET',
+      'kw setup cloudflare --check --config ~/.kw/demo/kw.yaml',
+      'kw setup cloudflare --revoke <token_id> --config ~/.kw/demo/kw.yaml',
     ])
       expect(cmds).toContain(want);
     expect(PLAN['c2']?.['a']?.filter((x) => x === 'setup-ssh')).toHaveLength(2);
     expect(PLAN['c2']?.['b']).toEqual(expect.arrayContaining(['mcp-register', 'skill-copy']));
     expect(PLAN['c2']?.['revoke']).toEqual(['status-remote', 'remote-purge', 'status-purged']);
+    expect(PLAN['cf']?.['client']?.filter((x) => x === 'setup-cloudflare')).toHaveLength(2);
+    expect(PLAN['cf']?.['client']).toEqual(
+      expect.arrayContaining(['build', 'pull', 'cf-revoke', 'setup-cloudflare-check']),
+    );
   });
 
   it('负例:文档多一步而计划不跑 -> doc_only', () => {
@@ -137,6 +147,23 @@ describe('M-DIST-DOC-WALK-SYNC:INSTALL 命令块 = 走通脚本执行的命令',
     expect(() => resolve('<host>', { host: 'a\nb' })).toThrow(/bad value/);
   });
 
+  it('命令行取值:--sub 直接给,--sub-env 从环境读;变量没设、名不合形状、旗标不认识、缺 = 都拒', () => {
+    const env = { KW_CF_ACCOUNT: 'from-env' };
+    expect(subsFrom(['--sub', 'host=h', '--sub-env', 'account_id=KW_CF_ACCOUNT'], env)).toEqual({
+      host: 'h',
+      account_id: 'from-env',
+    });
+    expect(() => subsFrom(['--sub-env', 'account_id=KW_NOPE'], env)).toThrow(/unset KW_NOPE/);
+    expect(() => subsFrom(['--sub-env', 'account_id=EMPTY'], { EMPTY: '' })).toThrow(/unset/);
+    for (const args of [
+      ['--sub-env', 'account_id=lower'],
+      ['--env', 'host=h'],
+      ['--sub', 'host'],
+      ['--sub'],
+    ])
+      expect(() => subsFrom(args, env), args.join(' ')).toThrow(/usage/);
+  });
+
   it('走通脚本自己不写 kw 命令或 npm 安装命令,命令一律经 walk-steps.mjs 取', () => {
     const code = RUN_SH.split('\n')
       .filter((l) => !l.trim().startsWith('#'))
@@ -190,6 +217,49 @@ describe('编辑块落在 kw init --fixture 的真实骨架上', () => {
     };
     expect(y.model['adapter']).toBe('fake');
     expect(y.egress.approvals.map((a) => a.purpose)).toEqual(['storage']);
+  });
+
+  it('cloudflare:两处编辑过真实配置校验,审批对得上生产推出的存放目的地', async () => {
+    const root = '/repo/examples/synthetic';
+    const env = { KW_CF_ACCOUNT: 'a'.repeat(32) };
+    const subs = {
+      ...SUBS,
+      account_id: env.KW_CF_ACCOUNT,
+      bucket: 'kw-itest-wk',
+      worker_name: 'kw-itest-wk',
+      approved_on: '2026-05-30',
+      expires_at: '2027-01-01T00:00:00Z',
+    };
+    let t = renderSkeleton('demo', true, root);
+    for (const id of PLAN['cf']?.['client']?.filter((x) => x.startsWith('edit-')) ?? [])
+      t = applyEdit(t, id, resolve(d.edits.get(id) as string, subs));
+    const cfg = await cfgEnv().validate(t);
+    expect(cfg.storage.backend).toBe('cloudflare');
+    expect(cfg.storage.cloudflare).toMatchObject({
+      account_id_env: 'KW_CF_ACCOUNT',
+      bucket: 'kw-itest-wk',
+      worker_name: 'kw-itest-wk',
+      approval_id: 'ap-storage',
+      publish_id_env: 'KW_CF_PUBLISH_ID',
+    });
+    expect(cfg.serve.remote?.project_scope).toBe(cfg.project.name);
+    const id = remoteTargetIdOf(cfg, env);
+    const dest = {
+      adapter: 'cloudflare',
+      endpoint: id.slice('cloudflare:'.length),
+      account: env.KW_CF_ACCOUNT,
+    };
+    const check = (to: typeof dest) =>
+      checkStorageApproval(
+        cfg.egress.approvals,
+        'ap-storage',
+        to,
+        cfg.egress.allow_categories,
+        NOW,
+      );
+    expect(check(dest)).toEqual({ ok: true, approval_id: 'ap-storage' });
+    // 对照:换一个账号就对不上
+    expect(check({ ...dest, account: 'b'.repeat(32) })).toMatchObject({ ok: false });
   });
 
   it('负例:命中零次或多次 = 拒,未知编号 = 拒', () => {
