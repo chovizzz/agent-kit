@@ -12,6 +12,7 @@ import {
 import type { BuildInputs, FreezeInputs, Frozen, Thresholds } from '../../src/eval/freeze.js';
 import { runEvaluation } from '../../src/eval/harness.js';
 import { releaseFactOracle } from '../../src/eval/judge.js';
+import { ReadMeter } from '../../src/eval/meter.js';
 import { parseQuestions } from '../../src/eval/questions.js';
 import { SCORING_SPEC_V1, SCORING_SPEC_V2 } from '../../src/eval/scoring-spec.js';
 import type { ArmScoreV2 } from '../../src/eval/scoring-v2.js';
@@ -332,6 +333,54 @@ describe('harness 端到端(口径 v2)', () => {
     };
     const r = await run(frozen2, undefined, { wiki: shadow });
     expect(r.wiki.score.over_budget).toBe(r.wiki.score.n);
+  });
+
+  it('臂返回后才超限的读取(引用核验期间):仍判超预算,整次不过', async () => {
+    rel ??= await buildRelease(s);
+    const honest = sidesFor(s, frozen2, rel).wiki.arm;
+    let late: (() => void) | undefined;
+    const lagging: Arm = {
+      name: 'wiki',
+      model_id: base.lock.arms.model_id,
+      budget: base.lock.arms.budget,
+      run: async (q, meter) => {
+        late = () => {
+          try {
+            meter.read(base.lock.arms.budget.max_read_chars + 1);
+          } catch {
+            // 故意吞掉
+          }
+        };
+        return honest.run(q, meter);
+      },
+    };
+    const sides = sidesFor(s, frozen2, rel, { wiki: lagging });
+    const inner = sides.wiki.judge.citations;
+    sides.wiki.judge = {
+      ...sides.wiki.judge,
+      citations: {
+        supports: async (e, v) => {
+          late?.();
+          return inner.supports(e, v);
+        },
+      },
+    };
+    const r = await runEvaluation(frozen2, sides);
+    expect(r.wiki.score.over_budget).toBe(answers);
+    expect(v2Of(r.wiki).answered_correct).toBe(0);
+    expect(r.verdict.passed).toBe(false);
+  });
+
+  it('臂换不掉计量器的预算:赋值与遮蔽都不放宽上限', () => {
+    const cap = { max_read_chars: 5, max_tool_calls: 9 };
+    const wide = { max_read_chars: 1000, max_tool_calls: 1000 };
+    const m = new ReadMeter(cap);
+    expect(Reflect.set(m, 'budget', wide)).toBe(false);
+    Object.defineProperty(m, 'budget', { value: wide });
+    expect(() => m.read(6)).toThrow('E_EVAL_BUDGET');
+    expect(m.exhausted()).toBe(true);
+    m.read(5);
+    expect(m.chars()).toBe(5);
   });
 
   it('臂改不动查询对象:题号借不到别题的现行状态', async () => {

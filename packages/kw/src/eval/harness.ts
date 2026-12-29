@@ -112,9 +112,6 @@ async function runArm(
       if (!isKwError(e, 'E_EVAL_BUDGET')) throw e; // 其他错误向外传播:不缩小分母
       over = true;
     }
-    // MUTATION-ANCHOR: M-SCORE2-METER-EXHAUSTED(臂吞掉超限异常后返回拒答 -> 被当作无现行拒答宽免)
-    // 经原型读:臂拿着同一个实例,在实例上遮蔽 `exhausted` 不起作用
-    if (version === 2 && ReadMeter.prototype.exhausted.call(meter)) over = true;
     const fk = fq.expect.fact_key;
     let actual: Actual;
     if (ans === null) actual = { kind: 'refuse', factPresent: true };
@@ -133,6 +130,9 @@ async function runArm(
         factPresent:
           version === 2 || (fk === undefined ? false : await side.judge.facts.present(fk)),
       };
+    // MUTATION-ANCHOR: M-SCORE2-METER-EXHAUSTED(臂吞掉超限异常后返回拒答 -> 被当作无现行拒答宽免)
+    // 放在引用核验等异步步骤之后:臂返回时尚未完成的读取可能在此期间才超限。经原型读,实例上遮蔽 `exhausted` 不起作用
+    if (version === 2 && ReadMeter.prototype.exhausted.call(meter)) over = true;
     // 计分一律用冻结题集的题号,不读交给过臂的查询对象
     const current = states.get(fq.id);
     items.push({
