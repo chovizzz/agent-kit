@@ -2343,6 +2343,16 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 2. 理由:绝对路径带本机目录名;真语料运行的标准输出要过收尾泄漏扫描(§19.6),带绝对路径会让一次已正常发布的构建被判命中。`kw eval` 的 `report_file` 原样回显调用方 `--out` 给的路径,不在此列;它的真路径接线(尚未做)须另行满足 §19.6。
 3. 兼容:两个字段都是给人看的附带信息,不进任何摘要、发布物或登记行,也不属于 §16.16 的版本集合,`kw_contract` 不升。读旧取值的脚本要自己接上 `data_dir`。
 4. 锚点:M-DEV-REPORT-RELPATH、M-JUDGE-REPORT-RELPATH。
+5. 订正行:第 1 条里 `kw eval-judge` 的 `report_file` 只在回环分支(配置不带 `egress.synthetic_batch`、来源为回环 + 夹具)的输出里有;合成批受闸入口的输出键集不含它。
+
+### 19.26-ep 错误行不带绝对路径(只增;节号是占位,以合并序重排)
+
+1. 范围:`kw` 写到 stderr 的 `error: <code> <detail>` 行(含 `kw --version`、`kw leak-scan`)。错误码、退出码、`detail` 的键、`reason` 等非路径取值不变;进程内的 `detail` 对象不变,只改渲染。渲染点唯一:`cli/error-line.ts`。
+2. 规则:`detail` 里每个字符串叶子与键名,从第一个绝对路径(含 `~/`)起点到串尾整段换掉(路径可含空格,结尾无从判断)。起点 = 前一个字符不是 ASCII 字母 / 数字 / `_`、且后面还有字符的 `/`(单独一个 `/` 不带任何本机名字);不含起点的串逐字节原样。`.` 之后也算起点:配置校验把未知键名接在 `.` 后面,键名可以是绝对路径。改名后相撞的键加 `#2`、`#3`,不丢字段。
+3. 换成什么:`data_dir` 之下 -> `<data_dir>/<相对部分>`(本身、或相对部分带 `..` -> `<data_dir>`;相对部分后面若还跟着文字,保留并按第 2 条再扫一遍);存放目录之下 -> `<storage_root>`;恰为 `data_dir` / 存放目录的祖先 -> `<data_dir_ancestor:N>` / `<storage_root_ancestor:N>`(向上 N 层);否则按最长匹配取 `<source_root>` / `<tool_repo>` / `<home>` / `<cwd>`(同长取前者);都不是 -> `<path>`。配置校验完成之前抛的错只认得后三类。
+4. 漏网异常:`cli/bin.ts` 接 `uncaughtException` / `unhandledRejection`,只出 `error: E_INTERNAL {}`,退出码 1,不打印 message / stack。
+5. 不在本节:成功输出(stdout)里的路径(如 `kw init` 的 `written`)不变。
+6. 锚点:M-ERRLINE-MAIN、M-ERRLINE-VERSION、M-ERRLINE-SEEN、M-ERRLINE-SCRUB、M-ERRLINE-KEYS、M-ERRLINE-TAIL、M-ERRLINE-DOTDOT、M-ERRLINE-DOT、M-ERRLINE-CRASH。
 
 ### 19.26-c6 真适配器接 `answer`:显式答题模型、上界同源与题面折算(只增;§0–§19.26-dp 的既有条文不改,本节**订正** §19.16 第 34 条 (c) 对 HTTP 适配器的取值、§19.26-wa1 第 1 条「eval 估算在其后追加」的取表处与 §19.22 第 4 条 `question_max_chars` 的取值;节号是占位,以合并序重排)
 

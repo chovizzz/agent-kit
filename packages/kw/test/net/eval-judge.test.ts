@@ -143,6 +143,18 @@ describe.each(['gateway', 'claude-api'] as const)('%s:kw eval-judge', (kind) => 
     expect(r.out).toContain('accepted: false');
   });
 
+  it('M-JUDGE-REPORT-RELPATH:--json 的 report_file 是相对 data_dir 的路径,接上即是落盘的那份', async () => {
+    const A = await stub(kind);
+    const w = await setup(kind, A.origin);
+    const r = await w.cli.run(['--config', CONFIG, '--json', 'eval-judge']);
+    expect(r.code).toBe(5); // 回环来源:先出结果再判 FAIL
+    const out = JSON.parse(r.out) as { report_file: string };
+    const D = (await w.cli.cfg()).paths.data_dir;
+    expect(out.report_file).toBe((await reportOf(w.cli)).path.slice(D.length + 1));
+    expect(out.report_file).toMatch(/^eval\/judge-quality-[^/]+\.json$/);
+    expect(r.out + r.err).not.toContain(D);
+  });
+
   it('装配后 env 改投另一个同样已批准的端点:整次跑批固定在装配时批准的目的地(请求全到 A、B 零连接),报告来源哈希是 A 的', async () => {
     const A = await stub(kind);
     const B = await stub(kind);

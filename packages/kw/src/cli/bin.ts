@@ -9,7 +9,14 @@ import { createFsWatchFactory } from '../adapters/fs-watch.js';
 import { NodeFs } from '../fs/node-fs.js';
 import { createWorktreeWatch } from '../leakscan/runner.js';
 import { resolveToolRepoRoot } from '../paths/guard.js';
+import { errorLine, installCrashGuard } from './error-line.js';
 import { runCli } from './main.js';
+
+installCrashGuard({
+  on: (event, fn) => process.on(event, fn),
+  stderr: process.stderr,
+  exit: (c) => process.exit(c),
+});
 
 const fs = new NodeFs();
 const pkgRoot = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -17,7 +24,7 @@ const pkgRoot = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const toolRepoRoot = await resolveToolRepoRoot(fs, pkgRoot).then(
   (r) => r.root,
   () => {
-    process.stderr.write('error: E_INTERNAL {"reason":"tool_root"}\n');
+    process.stderr.write(errorLine({ code: 'E_INTERNAL', detail: { reason: 'tool_root' } }));
     process.exit(1);
   },
 );
