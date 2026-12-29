@@ -42,7 +42,7 @@ type Blocker = {
   value_norm: string;
   authority: number;
   blocks: readonly StatedBlock[];
-  /** F 桶记录自己的阻断:取代边已经连同这条记录的权威一起判过。 */
+  /** 来自 F 桶记录(在组里)。 */
   grouped: boolean;
 };
 
@@ -216,16 +216,16 @@ export function classifyRows(ctx: ClassifyCtx): Map<string, Classified> {
     g.future ||
     blocking(g).some((b) => b.value_norm === g.value_norm && b.blocks.includes('future'));
   /**
-   * 那个值已被有效取代边取代。提示与 H 桶记录不在组里,边没有拿它们比过,所以另要两条(§24 第 18 条):
-   * 发出边的权威不低于它;组里另有合格记录,否则补一条同值的不合格记录就能凑出一个组、让边成立,反而放行。
+   * 那个值已被有效取代边取代,且发出边的权威不低于这条异议(§24 第 18 条)。组里有明示记录时,组权威不含不合格的记录,
+   * 边没有拿它们比过;提示与 H 桶记录更不在组里,所以一律在这里比。
+   * 后两者另要求组里有合格记录,否则补一条同值的不合格记录就能凑出一个组、让边成立,反而放行。
    */
   const settled = (b: Blocker): boolean =>
     ctx.S.has(b.value_norm) &&
-    (b.grouped ||
-      // MUTATION-ANCHOR: M-CUR-EXEMPT-AUTHORITY(不看 -> 低权威的取代边免除高权威的异议)
-      ((ctx.settledAt.get(b.value_norm) ?? -1) >= b.authority &&
-        // MUTATION-ANCHOR: M-CUR-EXEMPT-GROUPED(不看 -> 加一条不合格记录,被提示压住的值反而上位)
-        (ctx.groups.get(b.value_norm)?.recs.some((r) => !r.rejected) ?? false)));
+    // MUTATION-ANCHOR: M-CUR-EXEMPT-AUTHORITY(不看 -> 低权威的取代边免除高权威的异议)
+    (ctx.settledAt.get(b.value_norm) ?? -1) >= b.authority &&
+    // MUTATION-ANCHOR: M-CUR-EXEMPT-GROUPED(不看 -> 加一条不合格记录,被提示压住的值反而上位)
+    (b.grouped || (ctx.groups.get(b.value_norm)?.recs.some((r) => !r.rejected) ?? false));
   const uncertain = (g: Group): boolean =>
     // MUTATION-ANCHOR: M-CUR-CONTESTED(不看 -> 降级一份明示记录后,边与组权威跟着变,别的值反而上位)
     ctx.contested ||

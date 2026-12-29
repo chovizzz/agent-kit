@@ -84,6 +84,25 @@ describe('仅凭陈述没有取代效力(I13)', () => {
   });
 });
 
+describe('护栏不合格时两条入口都关(I21)', () => {
+  it('记录同时写着明示生效与 stated_blocks:不现行、不产生取代边', () => {
+    const old = kit.rec({ value: '5' });
+    const next = (blocks?: readonly StatedBlock[]) =>
+      kit.rec({
+        value: '7',
+        eff: true,
+        supersedes: '5',
+        n: 1,
+        ...(blocks !== undefined ? { blocks } : {}),
+      });
+    expect(row([old, next()], '7')).toEqual(CURRENT);
+    const out = kit.merge([old, next(['other_value'])]);
+    expect(out.edge_rejections).toEqual({ edge_not_effective: 1 });
+    expect(out.facts[0]?.rows.map((r) => r.status)).toEqual(['conflict', 'conflict']);
+    expect(row([next(['other_value'])], '7')).toEqual(no('no_effective_statement'));
+  });
+});
+
 describe('提示与不合格记录的阻断(I15)', () => {
   const g = kit.rec({ value: '5', stated: true, authority: 50 });
   const e = kit.rec({ value: '5', authority: 50 });
@@ -147,6 +166,12 @@ describe('被有效取代的值不再阻断', () => {
       kit.rec({ value: '5', blocks: ['other_value'], hedged: true, authority, n: 3 });
     expect(row([next, clean, draft(50)], '7')).toEqual(CURRENT);
     expect(row([next, clean, draft(51)], '7')).toEqual(SHADOWED);
+    // 组里有明示记录时,不合格的 F 桶记录不进组权威:边照样成立,但不能因此免除它的异议
+    const vague = (authority: number) =>
+      kit.rec({ value: '5', blocks: ['other_value'], authority, n: 5 });
+    expect(row([next, clean, vague(50)], '7')).toEqual(CURRENT);
+    expect(row([next, clean, vague(90)], '5')?.status).toBe('superseded');
+    expect(row([next, clean, vague(90)], '7')).toEqual(SHADOWED);
     // 同一条边由两条记录发出:取较高的权威
     const strong = kit.rec({ value: '7', supersedes: '5', authority: 90, n: 4 });
     expect(row([strong, next, clean], '7', { holds: hold(90) })).toEqual(CURRENT);

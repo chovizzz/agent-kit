@@ -12,16 +12,33 @@ import { createRemoteBuildHooks } from '../../src/remote/orchestrate.js';
 import { createPendingStage, parsePending } from '../../src/remote/pending.js';
 import { createMirrorReader } from '../../src/remote/pull.js';
 import { sha256Hex } from '../../src/util/hash.js';
-import { cliEnv } from '../helpers/cli-env.js';
+import { cliEnv, CONFIG, FIXTURE_ROOT } from '../helpers/cli-env.js';
 import { outcome } from '../helpers/outcome.js';
 import { RemoteMem, storageApproval } from '../helpers/remote-mem.js';
 import { h64, outcome as settle } from '../registry/env.js';
 
 const RUN = 'run-s1';
 
-async function machine(mem: RemoteMem, o: { corpus: 'fixture' | 'real'; stage: boolean }) {
+async function machine(
+  mem: RemoteMem,
+  o: { corpus: 'fixture' | 'real'; stage: boolean; stated?: true },
+) {
   const e = cliEnv();
   expect((await e.run(['init', '--name', 'demo', '--fixture'])).code).toBe(0);
+  if (o.stated) {
+    // markdown 来源设为 stated,并去掉脚本里的明示生效标记:现行只能凭陈述
+    const edit = (path: string, f: (t: string) => string): void => {
+      const was = e.mem.readText(path);
+      expect(f(was)).not.toBe(was);
+      e.mem.overwrite(path, f(was));
+    };
+    edit(CONFIG, (y) =>
+      y.replace('    format: markdown\n', '    format: markdown\n    currency: stated\n'),
+    );
+    edit(`${FIXTURE_ROOT}/fake-script.json`, (t) =>
+      t.replace(/\\"effective_claimed\\":\s*true/g, '\\"effective_claimed\\":false'),
+    );
+  }
   const cfg0 = await e.cfg();
   const approved = await approveAndConstruct(cfg0, e.host);
   const guard = guardOf(cfg0, e.host);
@@ -117,6 +134,17 @@ async function machine(mem: RemoteMem, o: { corpus: 'fixture' | 'real'; stage: b
 }
 
 describe('RC02 真语料远端构建只暂存', () => {
+  it('暂存的构建结果同样给出凭陈述现行的行数(CONTRACT §24 第 20 条);没有 stated 来源时不出键', async () => {
+    for (const stated of [true, undefined]) {
+      const mem = new RemoteMem({ corpusClass: 'real' });
+      const a = await machine(mem, { corpus: 'real', stage: true, ...(stated ? { stated } : {}) });
+      const built = await settle(runBuild(a.deps, { assertSealed: () => undefined }));
+      expect(built).toMatchObject({ ok: true });
+      if (!built.ok) return;
+      expect(built.value.staged?.run_id).toBe(RUN);
+      expect(built.value.current_stated).toBe(stated ? 2 : undefined);
+    }
+  });
   it('staged:pending/<run_id>/ 有渲染产物与 pending.json;零版本内容写、零提交、不调 Publisher', async () => {
     const mem = new RemoteMem({ corpusClass: 'real' });
     const a = await machine(mem, { corpus: 'real', stage: true });

@@ -34,12 +34,19 @@ const value = fc.constantFrom(...VALUES);
 const supersedes = fc.constantFrom<string | undefined>(undefined, undefined, ...VALUES);
 const common = { value, authority, date, supersedes };
 
-type Kind = { eff: boolean } | { eff: boolean; stated: true } | { blocks: readonly StatedBlock[] };
+type Kind =
+  | { eff: boolean }
+  | { eff: boolean; stated: true }
+  | { eff: boolean; blocks: readonly StatedBlock[] };
 const plain: fc.Arbitrary<Kind> = fc.boolean().map((eff) => ({ eff }));
 const stated: fc.Arbitrary<Kind> = fc
   .constantFrom(false, false, true)
   .map((eff) => ({ eff, stated: true as const }));
-const blocked: fc.Arbitrary<Kind> = fc.constantFrom(...BLOCKS).map((blocks) => ({ blocks }));
+const blocked: fc.Arbitrary<Kind> = fc.record({
+  // 签发侧不会同时写出生效标志;这里照样造,证明资格先看阻断
+  eff: fc.boolean(),
+  blocks: fc.constantFrom(...BLOCKS),
+});
 
 type Spec = {
   c: { value: string; authority: number; date?: string; supersedes?: string };
