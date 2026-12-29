@@ -7,6 +7,7 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { uriEncode } from '../../src/object/sigv4.js';
 import { cloudflareSteps } from '../../src/setup/cloudflare.js';
 import { PKG_ROOT } from '../helpers/deps.js';
 import { MemFs } from '../helpers/mem-fs.js';
@@ -221,6 +222,12 @@ describe('现场清理的目标闸', () => {
     const send = sceneGuard(async (x: typeof r) => sent.push(x), AT);
     await expect(send(r)).rejects.toThrow('request refused');
     expect(sent).toEqual([]);
+  });
+
+  it('带目录的对象键按清理端口的同一写法拼出的路径放行', () => {
+    const path = `/${CF_SCENE.bucket}/${uriEncode('releases/r 1/pages/a.md', true)}`;
+    expect(path.split('/').length).toBeGreaterThan(3);
+    expect(sceneAllowed(AT, req('DELETE', OBJECT, path))).toBe(true);
   });
 
   it('放行的请求原样交给发送端', async () => {
