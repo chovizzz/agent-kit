@@ -134,7 +134,6 @@ async function runArm(
           version === 2 || (fk === undefined ? false : await side.judge.facts.present(fk)),
       };
     // 计分一律用冻结题集的题号,不读交给过臂的查询对象
-    // MUTATION-ANCHOR: M-SCORE2-FROZEN-ID
     const current = states.get(fq.id);
     items.push({
       ...(current === undefined ? {} : { current }),
@@ -201,6 +200,7 @@ export async function runEvaluation(
   checkFair(frozen, [sides.wiki.arm, sides.control.arm]);
   // MUTATION-ANCHOR: M-ARMS-NO-EXPECT
   const queries: AnswerQuery[] = frozen.questions.map((q) =>
+    // MUTATION-ANCHOR: M-SCORE2-QUERY-FROZEN(臂可改查询对象 -> 影响后续题目 / 另一臂看到的内容)
     Object.freeze(
       q.expect.fact_key === undefined
         ? { id: q.id, question: q.question }

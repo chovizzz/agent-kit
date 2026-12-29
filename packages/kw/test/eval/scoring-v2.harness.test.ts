@@ -276,7 +276,15 @@ describe('harness 端到端(口径 v2)', () => {
       budget: base.lock.arms.budget,
       run: async () => ({ kind: 'refuse' }),
     };
-    const r = await run(frozen2, undefined, { control: mute });
+    // 空发布物:应答题状态全是 none,状态一旦串给对照臂就会被宽免
+    rel ??= await buildRelease(s);
+    const empty: Release = {
+      readPage: async () => ({ text: '{"release_id":"x","facts":{}}' }),
+      readFact: (id) => rel.readFact(id),
+      readAllFacts: async () => ({}),
+    };
+    const r = await run(frozen2, empty, { control: mute });
+    expect(v2Of(r.wiki).refused_no_current).toBe(answers);
     expect(v2Of(r.control).refused_no_current).toBe(0);
     expect(r.control.score.counts.kind_mismatch).toBeGreaterThanOrEqual(answers);
   });
