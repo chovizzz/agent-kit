@@ -14,7 +14,7 @@ import {
 import { isBooleanValue, valueSignals } from './value-polarity.js';
 
 /**
- * `stated` 来源的提升判断(CONTRACT §22):一条已通过全部签发前置条件的陈述能不能算现行。
+ * `stated` 来源的提升判断(CONTRACT §24):一条已通过全部签发前置条件的陈述能不能算现行。
  * 纯函数,无 IO。拿不准一律不提升;各条独立判断、全部收集,再选诊断主原因。
  */
 

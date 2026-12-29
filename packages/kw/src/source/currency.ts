@@ -3,7 +3,7 @@ import type { Format, Manifest, SourceCurrency } from '../ports/types.js';
 import { CONTRACT_VERSION, MANIFEST_VERSION_STATED } from '../util/versions.js';
 
 /**
- * 来源的现行口径(CONTRACT §22):配置取值、清单写法与清单核对。
+ * 来源的现行口径(CONTRACT §24):配置取值、清单写法与清单核对。
  * `explicit`(缺省)= 须有明确生效语句;`stated` = 核对属实的陈述即现行。清单里只写 `stated`,缺键即 `explicit`。
  */
 const CURRENCIES: readonly SourceCurrency[] = ['explicit', 'stated'];

@@ -37,11 +37,11 @@ export type ManifestParseJson = {
 };
 export type ManifestParse = ManifestParseCsv | ManifestParseJson;
 
-/** 来源的现行口径(§22):`explicit` = 须有明确生效语句(缺省);`stated` = 核对属实的陈述即现行。 */
+/** 来源的现行口径(§24):`explicit` = 须有明确生效语句(缺省);`stated` = 核对属实的陈述即现行。 */
 export type SourceCurrency = 'explicit' | 'stated';
 
 export type Manifest = {
-  /** 4 = 至少一个来源为 `stated`(§22 第 2 条);其余清单写 3。 */
+  /** 4 = 至少一个来源为 `stated`(§24 第 2 条);其余清单写 3。 */
   kw_contract: 1 | 2 | 3 | 4;
   snapshot_id: string;
   generation: number;
@@ -56,7 +56,7 @@ export type Manifest = {
     scope_rule: ScopeRule;
     /** 1b 新增:仅 json / csv 源带。缺失 = 1a 产物,读取处(parseParamsOf)拒绝。 */
     parse?: ManifestParse;
-    /** §22:只写 `stated`;缺键即 `explicit`。读取一律经 `source/currency.ts` 的 `currencyOf`。 */
+    /** §24:只写 `stated`;缺键即 `explicit`。读取一律经 `source/currency.ts` 的 `currencyOf`。 */
     currency?: 'stated';
   }>;
   files: ManifestFile[];
@@ -180,7 +180,7 @@ export interface SupportJudge {
   judge(req: JudgeRequest): Promise<JudgeResult>;
 }
 
-/** `stated` 来源的陈述没有提升为现行的主原因(§22;封闭枚举,**只供诊断计数**,合并不读)。 */
+/** `stated` 来源的陈述没有提升为现行的主原因(§24;封闭枚举,**只供诊断计数**,合并不读)。 */
 export type StatedReject =
   | 'future'
   | 'stale_value'
@@ -195,13 +195,13 @@ export type StatedReject =
   | 'window';
 
 /**
- * 没有提升的陈述对同键各值的阻断效果(§22;封闭集合,合并**只读它**,去重取并集):
+ * 没有提升的陈述对同键各值的阻断效果(§24;封闭集合,合并**只读它**,去重取并集):
  * `other_value` 同键其他值不得现行;`same_value` 同值组不得现行;`future` 同组按未来生效处理。
  */
 export type StatedBlock = 'other_value' | 'same_value' | 'future';
 
 /**
- * 没有落成签发记录(或记录落在另一个作用域)时的阻断提示(§22)。**未经完整语义核对**:实体、属性、作用域都可能是错的,
+ * 没有落成签发记录(或记录落在另一个作用域)时的阻断提示(§24)。**未经完整语义核对**:实体、属性、作用域都可能是错的,
  * 因此只能降级,不得当证据、不得产生取代边、不得影响墓碑。不带日期与引文。
  */
 export type StatedHold = {
@@ -234,7 +234,7 @@ export type IssuedRecord = {
   has_effective_statement: boolean;
   verdicts: Partial<Record<FieldName, Verdict>>;
   /**
-   * §22:只出现在 `stated` 来源的记录上,且恰为两种形状之一:只有 `stated_current`,
+   * §24:只出现在 `stated` 来源的记录上,且恰为两种形状之一:只有 `stated_current`,
    * 或同时有 `stated_reject` 与非空的 `stated_blocks`。`explicit` 来源三个键都不写。
    */
   stated_current?: true;

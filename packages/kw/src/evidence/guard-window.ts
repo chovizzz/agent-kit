@@ -3,7 +3,7 @@ import { decodeWithTable } from '../parse/bytes.js';
 import type { EvidenceLocator, Format, Span } from '../ports/types.js';
 
 /**
- * 护栏窗口(CONTRACT §22):`stated` 来源判断「能否提升」时要看的原文范围。
+ * 护栏窗口(CONTRACT §24):`stated` 来源判断「能否提升」时要看的原文范围。
  * 全部由代码从冻结字节算出,不用模型给的边界,也不按抽取块截断。纯函数,无 IO。
  */
 

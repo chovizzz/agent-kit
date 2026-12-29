@@ -43,7 +43,7 @@ export function isHedgedText(text: string, language: 'zh' | 'en'): boolean {
 }
 
 /**
- * ---- 以下只用于 `stated` 来源(CONTRACT §22)。v1 词表与 `isHedgedText` 是 `explicit` 来源的签发规则,不得改动。----
+ * ---- 以下只用于 `stated` 来源(CONTRACT §24)。v1 词表与 `isHedgedText` 是 `explicit` 来源的签发规则,不得改动。----
  * 两种语言的词表总是都查。中文在去掉空白后按子串匹配,英文按字母数字边界匹配。
  * 词表只用合成夹具与 `judge-quality/dev.json` 调整。
  */

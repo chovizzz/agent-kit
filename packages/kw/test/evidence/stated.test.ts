@@ -22,7 +22,7 @@ import type { Pipe } from '../helpers/pipe.js';
 import { boundIn, statedCtx } from '../helpers/stated-env.js';
 import { SNAP_DATE } from '../helpers/world.js';
 
-/** KW5-CUR C2(CONTRACT §22):`stated` 来源的提升条件、拒绝标记、阻断提示。夹具全部自造。 */
+/** KW5-CUR C2(CONTRACT §24):`stated` 来源的提升条件、拒绝标记、阻断提示。夹具全部自造。 */
 
 type Over = Partial<Candidate>;
 type Run = { p: Pipe; o: VerifyOutcome; calls: JudgeRequest[] };
@@ -300,6 +300,30 @@ const ROWS: Row[] = [
     'future',
     LATER,
   ],
+  [
+    '英文比较后置',
+    '# Pool\n\nThe value 24 is not more than 30.\n',
+    'value 24 is not more',
+    '24',
+    'negation_unclear',
+    OTHER,
+  ],
+  [
+    '引文多带一句,结论不变',
+    `# 检索\n\n${LINE}。后改为 32 个。\n`,
+    `${LINE}。后改为 32 个`,
+    '24',
+    'stale_context',
+    OTHER,
+  ],
+  [
+    '文件头的生效时间只有年份',
+    `---\neffective_from: 2040\n---\n# 检索\n\n甲。\n\n## 取值\n\n${LINE}。\n`,
+    LINE,
+    '24',
+    'date',
+    OTHER,
+  ],
   // MUTATION-ANCHOR: M-CUR-WINDOW-FUTURE
   ['原文写未来日期', `# 检索\n\n自 2026-07-01 起${LINE}。\n`, LINE, '24', 'future', LATER],
   [
@@ -418,6 +442,21 @@ describe('不提升:原因与阻断效果', () => {
   });
   it('任意原因组合:都带 other_value,无重复,顺序固定;空集合才是提升', () => {
     expect(markOf(new Set())).toEqual({ stated_current: true });
+    // MUTATION-ANCHOR: M-CUR-REJECT-ORDER(换顺序 -> 诊断主原因与契约 §24 第 11 条的表不符)
+    const order: readonly StatedReject[] = [
+      'future',
+      'stale_value',
+      'draft',
+      'boolean',
+      'value_not_literal',
+      'negation_unclear',
+      'stale_context',
+      'scope',
+      'date',
+      'claim',
+      'window',
+    ];
+    expect(STATED_REJECTS).toEqual(order);
     for (let bits = 1; bits < 1 << STATED_REJECTS.length; bits++) {
       const hits = new Set(STATED_REJECTS.filter((_r, i) => (bits >> i) & 1));
       const want = [
@@ -426,7 +465,12 @@ describe('不提升:原因与阻断效果', () => {
         ...(hits.has('future') ? ['future'] : []),
       ];
       const m = markOf(hits);
-      if (!('stated_reject' in m) || m.stated_blocks.join() !== want.join())
+      const reason = order.find((r) => hits.has(r));
+      if (
+        !('stated_reject' in m) ||
+        m.stated_reject !== reason ||
+        m.stated_blocks.join() !== want.join()
+      )
         expect.fail(`bits=${bits}: ${JSON.stringify(m)}`);
     }
   });
@@ -498,6 +542,7 @@ describe('被否定的值:不请求判定、不签发,只留提示', () => {
     ['引文只截后半句', '# 检索\n\n并发上限不是 24 个。\n', '是 24 个'],
     ['值之后紧邻否定', '# 检索\n\n并发数取 24 已不允许。\n', '并发数取 24 已不允许'],
     ['英文', '# Pool\n\nThe limit is not 24.\n', 'limit is not 24'],
+    ['英文缩写', "# Pool\n\nTimeout 24 isn't allowed.\n", "Timeout 24 isn't allowed"],
     ['英文后置', '# Pool\n\nA limit of 24 is not allowed.\n', 'limit of 24 is not allowed'],
   ])('%s', async (_n, text, quote) => {
     const { o, calls } = await run(text, quote, '24', {

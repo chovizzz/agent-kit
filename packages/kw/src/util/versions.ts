@@ -3,7 +3,7 @@
  * - 新写一律 `CONTRACT_VERSION`(3;KW5 S5.2 自 2 升到 3,§19.10);
  * - 读侧(快照清单、RELEASE.json)接受 `READ_CONTRACT_VERSIONS`(1、2 与 3;已发布物不可改,必须可读);
  * - 快照清单另有自己的读取集合 `READ_MANIFEST_VERSIONS`(再加 4):含 `stated` 来源的清单写 `MANIFEST_VERSION_STATED`(4),
- *   其余清单仍写 `CONTRACT_VERSION`(§22);`RELEASE.json` 的读写口径不变;
+ *   其余清单仍写 `CONTRACT_VERSION`(§24);`RELEASE.json` 的读写口径不变;
  * - 配置文件只接受 `CONFIG_VERSION`(2),旧 1 拒绝并给迁移提示(配置 `version` 不随 `kw_contract` 变)。
  * 各集合之外的值(0 / 5 / 字符串 "3" / 2.5 / null / 缺失 / 数组 …)一律 fail-closed;4 只在快照清单里可读,在 `RELEASE.json` 与配置里照拒。
  */
@@ -13,7 +13,7 @@ export type { ContractVersion };
 export const CONTRACT_VERSION = 3 as const;
 /** 读侧可接受的 kw_contract 集合(只增:将来加 4 要同时改读写口径与 CONTRACT)。 */
 export const READ_CONTRACT_VERSIONS: readonly ContractVersion[] = [1, 2, 3];
-/** 含 `stated` 来源的快照清单所写的版本(§22 第 2 条);不进抽取缓存键与 `RELEASE.json`。 */
+/** 含 `stated` 来源的快照清单所写的版本(§24 第 2 条);不进抽取缓存键与 `RELEASE.json`。 */
 export const MANIFEST_VERSION_STATED = 4 as const;
 export type ManifestVersion = ContractVersion | typeof MANIFEST_VERSION_STATED;
 /** 快照清单读侧可接受的 `kw_contract` 集合(与 `RELEASE.json` 的集合分开)。 */

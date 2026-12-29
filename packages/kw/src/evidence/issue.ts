@@ -22,12 +22,12 @@ export type IssueDeps = {
   auth: Pick<RecordAuthenticator, 'sign'>;
   language: 'zh' | 'en';
   project: string;
-  /** §22:来源在封存清单里是 `stated` 时才给。缺席 = `explicit`,走原路径,记录逐字节不变。 */
+  /** §24:来源在封存清单里是 `stated` 时才给。缺席 = `explicit`,走原路径,记录逐字节不变。 */
   stated?: StatedContext;
 };
 
 /**
- * `holds`(§22):只在 `stated` 来源出现。没有签发、或记录落在另一个作用域时,用它让合并看得见这个值。
+ * `holds`(§24):只在 `stated` 来源出现。没有签发、或记录落在另一个作用域时,用它让合并看得见这个值。
  * 合并(C3)必须收下全部 `holds`;漏收等于放宽。
  */
 export type IssueOutcome =
@@ -172,7 +172,7 @@ export async function issue(b: BoundEvidence, deps: IssueDeps): Promise<IssueOut
   // MUTATION-ANCHOR: M-JUDGE-SUPTARGET
   const keepEdge = b.supersedes !== undefined && v.supersedes_target === SUPPORTED;
   const edgeRejected = b.supersede_edge_rejected || (b.supersedes !== undefined && !keepEdge);
-  // `explicit` 沿用词表 v1(含检查 statement);`stated` 只看护栏窗口里的草案词(§22)
+  // `explicit` 沿用词表 v1(含检查 statement);`stated` 只看护栏窗口里的草案词(§24)
   // MUTATION-ANCHOR: M-CUR-NO-STATEMENT(stated 也查 statement -> 结论随模型措辞变)
   const hedged =
     guard === undefined

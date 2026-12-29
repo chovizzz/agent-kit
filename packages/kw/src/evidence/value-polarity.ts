@@ -12,7 +12,7 @@ import {
   startsWithNegation,
 } from './hedge.js';
 
-/** 值与原文的关系(CONTRACT §22,只用于 `stated` 来源):是否布尔类、是否逐字出现、是否被否定或标为旧值。纯函数。 */
+/** 值与原文的关系(CONTRACT §24,只用于 `stated` 来源):是否布尔类、是否逐字出现、是否被否定或标为旧值。纯函数。 */
 
 const BOOL_EN =
   /^(?:true|false|yes|no|y|n|t|f|on|off|enabled?|disabled?|active|inactive|allow(?:ed)?|den(?:y|ied)|forbidden|required?|optional|mandatory|(?:un)?supported|(?:un)?available|present|absent|none|null|nil|na)$/;

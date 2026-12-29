@@ -80,7 +80,7 @@ export type BuildOptions = {
   /** `--rebuild <snapshot_id>`:复用已封存快照,分配新修订号。 */
   rebuildSnapshotId?: string;
   /**
-   * 真语料必给(§22 第 5 条;不给 -> `E_INTERNAL{sealed_wiring}`):对本次实际使用的那份封存清单再核一次现行口径,抛错即停。
+   * 真语料必给(§24 第 5 条;不给 -> `E_INTERNAL{sealed_wiring}`):对本次实际使用的那份封存清单再核一次现行口径,抛错即停。
    * 在冻结 / 打开之后、分配修订号与切块之前调用,此时零模型请求。
    */
   assertSealed?: (manifest: Manifest) => void;
@@ -101,7 +101,7 @@ export type BuildSummary = {
   failed_chunks: number;
   rejected_files: number;
   parse_params_drift: number;
-  /** `--rebuild` 时当前配置与封存清单的现行口径不同的来源数(§22 第 4 条);普通构建恒 0。 */
+  /** `--rebuild` 时当前配置与封存清单的现行口径不同的来源数(§24 第 4 条);普通构建恒 0。 */
   currency_drift: number;
   usage: { build_charged: number; day_charged: number; build_max: number; daily_max: number };
   /** 远端后端才有:发布成功后镜像再同步的结果(失败不改变发布结果,§20.4)。 */
@@ -118,7 +118,7 @@ export function stagedDir(cfg: ValidatedConfig, snapshotId: string): string {
 }
 
 /**
- * 重建入口:id 形状 -> 打开并核对封存快照 -> id 相符 -> 现行口径已接线(§22 第 7 条)。
+ * 重建入口:id 形状 -> 打开并核对封存快照 -> id 相符 -> 现行口径已接线(§24 第 7 条)。
  * 只读清单,不看当前配置;流水线与真语料的登记前核对共用它。
  */
 export async function openRebuildSnapshot(
@@ -360,7 +360,7 @@ async function execute(
   // MUTATION-ANCHOR: M-RC-BUILD-STAGE-PAIRED(真语料远端未给暂存 / 非真语料远端给了暂存 -> 拒;去掉即真语料构建可能走到上传)
   if ((cfg.project.corpus === 'real' && d.remote !== undefined) !== (d.stage !== undefined))
     throw new KwError('E_INTERNAL', { reason: 'stage_wiring' });
-  // 真语料必须带封存口径核对(§22 第 5 条);漏接 -> 开账与冻结之前即拒
+  // 真语料必须带封存口径核对(§24 第 5 条);漏接 -> 开账与冻结之前即拒
   // MUTATION-ANCHOR: M-CUR-SEALED-REQUIRED(去掉 -> 装配漏传核对时真语料构建照常进行)
   if (cfg.project.corpus === 'real' && opts.assertSealed === undefined)
     throw new KwError('E_INTERNAL', { reason: 'sealed_wiring' });
@@ -471,7 +471,7 @@ async function execute(
       const o = await d.verifier.verify(cand, c, snap);
       if (o.kind === 'issued') {
         records.push(o.record);
-        // 已签发但没有提升的陈述(§22):只有计数,不记块 id;`holds` 由 C3 收给 Merger
+        // 已签发但没有提升的陈述(§24):只有计数,不记块 id;`holds` 由 C3 收给 Merger
         // MUTATION-ANCHOR: M-CUR-REJECT-WIRE(不接 -> 看不到没有提升的条数与原因)
         for (const k of o.diag ?? []) gapCounts[k] = (gapCounts[k] ?? 0) + 1;
       } else if (o.kind === 'judge_failed') gap('judge_failed', c);

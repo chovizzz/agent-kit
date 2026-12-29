@@ -264,7 +264,7 @@ function validateSource(raw: unknown, i: number): RawSource {
   if (!['markdown', 'text', 'json', 'csv'].includes(format)) bad(`${p}.format`, 'bad_enum');
   const authority =
     o['authority'] === undefined ? 50 : asInt(o['authority'], `${p}.authority`, 0, 100);
-  // 现行口径(§22 第 1 条):取值、与 format 的组合、是否已接线,依次拒
+  // 现行口径(§24 第 1 条):取值、与 format 的组合、是否已接线,依次拒
   const currency = o['currency'] === undefined ? 'explicit' : asStr(o['currency'], `${p}.currency`);
   if (!isSourceCurrency(currency)) return bad(`${p}.currency`, 'bad_enum');
   if (!currencyFitsFormat(currency, format)) bad(`${p}.currency`, 'not_for_format');

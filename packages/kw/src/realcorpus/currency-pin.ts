@@ -1,5 +1,5 @@
 /**
- * 来源现行口径绑定到验收记录(CONTRACT §22 第 5 条;写法照 `registry_root_sha256`,§20.13a 第 6 条)。纯函数,零 IO。
+ * 来源现行口径绑定到验收记录(CONTRACT §24 第 5 条;写法照 `registry_root_sha256`,§20.13a 第 6 条)。纯函数,零 IO。
  * 摘要只盖每个来源的 `id`、`format` 与现行口径(缺省的 `explicit` 显式写出);`authority`、`scope`、`category` 等其余字段不在内。
  */
 import type { Format, SourceCurrency } from '../ports/types.js';

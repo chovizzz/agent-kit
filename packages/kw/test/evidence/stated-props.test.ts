@@ -16,7 +16,7 @@ import { baselineIssue } from '../helpers/issue-baseline.js';
 import { holds } from '../helpers/prop.js';
 import { boundIn, statedCtx } from '../helpers/stated-env.js';
 
-/** KW5-CUR C2 的两条属性(CONTRACT §22):严格来源的签发等价;往窗口里加可疑内容只减不增。 */
+/** KW5-CUR C2 的两条属性(CONTRACT §24):严格来源的签发等价;往窗口里加可疑内容只减不增。 */
 
 const auth = createAuthenticator(new Uint8Array(32).fill(7));
 const judgeOf = (res: JudgeResult): { judge: SupportJudge; calls: JudgeRequest[] } => {
@@ -272,10 +272,12 @@ describe('PC4 往窗口里加草案 / 否定 / 存疑日期:只会减少提升',
           if (more.some((i) => i.kind !== 'neg')) expect(after).toBe(false);
           if (before && after) seen.kept++;
           if (!before) seen.never++;
-          if (before && !after) for (const k of new Set(more.map((i) => i.kind))) seen[k]++;
+          // 只在单一信号时计数:混着加证明不了每类护栏各自有效
+          const kinds = [...new Set(more.map((i) => i.kind))];
+          if (before && !after && kinds.length === 1) seen[kinds[0] as Ins['kind']]++;
         },
       ),
-      { numRuns: 800, seed: 20261230 },
+      { numRuns: 1500, seed: 20261230 },
     );
     for (const [k, n] of Object.entries(seen)) expect(n, k).toBeGreaterThan(10);
   });

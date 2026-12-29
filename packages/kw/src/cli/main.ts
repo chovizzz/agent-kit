@@ -242,7 +242,7 @@ export async function cmdBuild(
     // 登记根钉住(§20.13 第 2 条):验收记录带登记根摘要时,登记之前核 --registry-root,不符即拒(零登记零请求)
     if (!registryRootPinned(p.registry_root_sha256, flags.registry_root, 'optional'))
       throw new KwError('E_REAL_CORPUS_GATE', { reason: 'registry_root' });
-    // 来源现行口径(§22 第 5 条):登记之前核将要使用的封存口径,不符即拒(零登记零请求)
+    // 来源现行口径(§24 第 5 条):登记之前核将要使用的封存口径,不符即拒(零登记零请求)
     // MUTATION-ANCHOR: M-CUR-ACCEPT-BEFORE-REGISTER(去掉 / 挪到登记之后 -> 零登记用例红)
     await assertCurrencyApproved(host.fs, cfg, p, c.rebuild);
     // 登记写入经封存覆盖层的 fs:登记根若落在语料根之内(只读)则写不进去,fail-closed

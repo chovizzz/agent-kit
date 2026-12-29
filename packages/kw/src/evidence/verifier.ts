@@ -25,7 +25,7 @@ import type { StatedContext } from './stated.js';
 
 export type VerifyOutcome =
   | (Extract<IssueOutcome, { kind: 'issued' }> & {
-      /** 只用于计数的子键(§22):`stated` 来源没有提升的记录才有,由封闭枚举拼成,不含任何文本。 */
+      /** 只用于计数的子键(§24):`stated` 来源没有提升的记录才有,由封闭枚举拼成,不含任何文本。 */
       diag?: readonly StatedDiagKey[];
     })
   | { kind: 'rejected'; code: VerifierRejectCode; hint?: RejectedHint }

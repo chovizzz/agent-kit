@@ -1,6 +1,6 @@
 # KW5-CURRENT 设计稿，按来源开关「陈述即现行」
 
-状态：C1、C2 已实现（契约 §22），C3 起未实现。基线 `aab33066`。本文只提出方案；契约条文在 §F.4 给草案，由实现块写入 `CONTRACT.md`。
+状态：C1、C2 已实现（契约 §24），C3 起未实现。基线 `aab33066`。本文只提出方案；契约条文在 §F.4 给草案，由实现块写入 `CONTRACT.md`。
 
 标记：**【已定】** = 负责人已决定；**【提案】** = 本文的建议，合入前可改。§G 的各问除 Q3 外都已定。
 
@@ -60,7 +60,7 @@
 `sources[].currency` → 快照清单 `MANIFEST.json` 的 `sources[]` → `BindFile` → `issue()` → 签发记录 → Merger。
 
 - **进快照**：仅当值为 `stated` 时写入 `sources[].currency`，缺键即 `explicit`。旧清单不变，继续可读，并按严格处理。
-- **带 `stated` 的清单写 `kw_contract: 4`**，其余清单仍写 3，字节与今天相同。清单的读取集合单独扩到 4，与 `RELEASE.json` 的读取集合分开。旧工具只读 1 到 3，会以 `manifest_shape` 拒绝重建。但旧工具在同一存储根上再做一次普通构建会成功，本机存放下可能清掉丢源墓碑，所以回滚后不得续建（契约 §22 第 6 条）。
+- **带 `stated` 的清单写 `kw_contract: 4`**，其余清单仍写 3，字节与今天相同。清单的读取集合单独扩到 4，与 `RELEASE.json` 的读取集合分开。旧工具只读 1 到 3，会以 `manifest_shape` 拒绝重建。但旧工具在同一存储根上再做一次普通构建会成功，本机存放下可能清掉丢源墓碑，所以回滚后不得续建（契约 §24 第 6 条）。
   - **【裁定】** 所有可读版本都核「键与版本配对」：1 到 3 带 `currency` 键 → `currency_shape`；4 而没有任何来源带键 → `manifest_shape`（与版本不可读同一原因，既有用例已钉住）。清单里的 `currency` 只有 `stated` 一个合法写法，写出 `explicit` 也拒。
   - 必须拒绝，不能让旧工具忽略新键：旧签发逻辑没有窗口日期检查，候选声明已生效却漏报未来日期时，会得到比新工具更多的现行。
   - 全局 `CONTRACT_VERSION` 保持 3。它在抽取缓存键里，也写进 `RELEASE.json`，升它会清空缓存并挡住旧读者。
@@ -163,7 +163,7 @@
 | 丢源解除条件 (a)「原块恢复」 | 原块重新产出该键，但记录带 `stated_reject` 时，不算恢复，墓碑保留。该块仍算「在产出」，不因此新立墓碑                                   |
 | P0 去重                      | 移到丢源检查之前，只算一次。同 `record_id` 的多份资格不同，且任一份来自 `stated` 来源时，取最弱（见下）                                 |
 
-P0 必须单独规定。`record_id` 不含 `hedged`、生效标志和日期，所以同一 id 可以有内容不同的多份；现有「取规范 JSON 最小者」会按键序选，可能选中较宽松的一份。取最弱的规则：`hedged` 取或，`stated_current` 与 `has_effective_statement` 取与，日期不一致则两个标志都视为假，**`stated_blocks` 取并集**。只要派生结果不合格，并集里至少有 `other_value`。`stated_reject` 只作诊断，按 §A.3 的固定顺序取第一个；都没有则记 `dup_mismatch`（由 C3 增加）。
+P0 必须单独规定。`record_id` 不含 `hedged`、生效标志和日期，所以同一 id 可以有内容不同的多份；现有「取规范 JSON 最小者」会按键序选，可能选中较宽松的一份。取最弱的规则：`hedged` 取或，**`stated_blocks` 取并集**；`hedged`、两个生效标志或日期只要有一项不一致，两个标志就都视为假，并在并集里补上 `other_value`。`stated_reject` 只作诊断，按 §A.3 的固定顺序取第一个；都没有则记 `dup_mismatch`（由 C3 增加）。
 
 位置也要改。今天的流水线先把原始记录交给 `computeLostSources`，之后 Merger 才去重；宽松的那份会先清掉墓碑。改为验签后由一个纯函数 `resolveEligibility(records)` 算出派生资格，丢源检查与合并都用它的结果。它不改写已签记录。严格来源的记录原样通过：丢源检查看到的仍是未去重的记录，与今天一致。
 
@@ -469,7 +469,7 @@ fast-check 属性（生成器须用统计断言确认各分支都被命中，避
 
 | 块  | 内容                                                                                                                                                                                                                                                                                      | 主要文件                                                                                                                                                                                                                                                                                                                 | 依赖         |
 | --- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------ |
-| C1  | 配置键、清单字段、`currencyOf`、漂移计数、验收记录可选键与登记前核对。此时 `stated` 在配置和清单两处都拒：`not_wired`                                                                                                                                                                     | `config/{types,validate}.ts`、`ports/types.ts`、`source/{reader,snapshot}.ts`、`util/versions.ts`（只扩清单读取集合）、新 `source/{currency,currency-wired}.ts`、`realcorpus/{records,gate}.ts`、新 `realcorpus/currency-pin.ts`、新 `cli/currency-approval.ts`、`cli/main.ts`（接线）、`pipeline/pipeline.ts`、契约 §22 | 无           |
+| C1  | 配置键、清单字段、`currencyOf`、漂移计数、验收记录可选键与登记前核对。此时 `stated` 在配置和清单两处都拒：`not_wired`                                                                                                                                                                     | `config/{types,validate}.ts`、`ports/types.ts`、`source/{reader,snapshot}.ts`、`util/versions.ts`（只扩清单读取集合）、新 `source/{currency,currency-wired}.ts`、`realcorpus/{records,gate}.ts`、新 `realcorpus/currency-pin.ts`、新 `cli/currency-approval.ts`、`cli/main.ts`（接线）、`pipeline/pipeline.ts`、契约 §24 | 无           |
 | C2  | 护栏窗口、草案词表 v2、否定与旧值护栏、布尔与日期判断、`issue()` 产出 `stated_current` / `stated_reject` / `stated_blocks`、`StatedHold`、不提升原因计数。不改合并                                                                                                                        | 新 `evidence/{guard-window,stated,value-polarity}.ts`、`evidence/{hedge,issue,verifier}.ts`、`ports/types.ts`、`pipeline/pipeline.ts`                                                                                                                                                                                    | C1           |
 | C3  | `resolveEligibility` 前移、合并规则 `kw-merge-2`、收集 `StatedHold` 并执行 `stated_blocks`（§A.3 的 C3 义务）、证据资格、渲染文案；【裁定】`kw publish` 核 `sources_currency_sha256`、`kw eval` 入口拒绝含 `stated` 的产物，两者都须先于解除；解除 C1 的 `not_wired`；订正 DESIGN 第 6 步 | `merge/{merger,lost}.ts`、新 `merge/eligibility.ts`、`pipeline/pipeline.ts`、`render/{renderer,types}.ts`、`test/helpers/records.ts`、`test/merge/*`、`docs/{DESIGN,CONTRACT}.md`                                                                                                                                        | C2           |
 | C4  | 抽取提示词 `kw-extract-3`；属性表由负责人在仓外配置里改                                                                                                                                                                                                                                   | `model/extract.ts`、`test/helpers/extract-system.ts`、对应测试与估算固定样本                                                                                                                                                                                                                                             | 可与 C2 并行 |
@@ -486,13 +486,13 @@ Q2 已定为 c：护栏 S6 与判分都逐字比较，两者没有共用的等�
 
 ### F.4 契约条文草案
 
-以下为新节草案，节号是占位（暂记 §22）。其中属于提案的部分，待 §G 相关决定后才写入契约。原文不改，只在所列位置加指向。
+以下为新节草案，节号是占位（暂记 §24）。其中属于提案的部分，待 §G 相关决定后才写入契约。原文不改，只在所列位置加指向。
 
-> **§22 来源级「陈述即现行」（只增；订正 §5.4 的生效条件、§8.4 解除条件的适用范围与 §9 的判定表）**
+> **§24 来源级「陈述即现行」（只增；订正 §5.4 的生效条件、§8.4 解除条件的适用范围与 §9 的判定表）**
 >
 > 1. **键**：`sources[].currency ∈ {explicit, stated}`，缺省 `explicit`。`stated` 只许 `format ∈ {markdown, text}`。其余取值与组合拒绝启动。
 > 2. **封存**：值为 `stated` 时写入 `MANIFEST.json` 的 `sources[].currency`；缺键即 `explicit`。含 `stated` 的清单写 `kw_contract: 4`，其余写 3；所有可读版本都核两者配对，不对应则拒。版本 4 的封存核对另验取值、与 `format` 的组合、`source_id` 不重复，以及每个文件的来源存在且 `format` 一致。`CONTRACT_VERSION` 与 `RELEASE.json` 仍为 3。签发只读清单。`--rebuild` 沿用清单取值，与当前配置不同只计数 `currency_drift`。
-> 3. **签发**：已写入契约 §22 第 9 至 13 条，此处不再重复。
+> 3. **签发**：已写入契约 §24 第 9 至 13 条，此处不再重复。
 > 4. **合并**（`kw-merge-2`）：`A(g)`、`D(g)`、`explicit(g)`、E1–E5 不变。`sta(g)` = `¬explicit(g)`，且存在 `c ∈ g`，满足 `stated_current(c)`、日期缺失或不晚于 `snapshot_date`、`c.authority = A(g)`。
 >    - R5 增：`¬explicit(g)`，且组内有 `stated_current`、日期晚于 `snapshot_date` 的记录，或有 `stated_blocks` 含 `future` 的记录，同样归 `future_effective`，先于 `sta(g)` 判断；
 >    - R6 增条件 `¬sta(g)`；
@@ -500,7 +500,7 @@ Q2 已定为 c：护栏 S6 与判分都逐字比较，两者没有共用的等�
 >    - R9：`explicit(g)` → `current`；否则 `sta(g)` → 状态 `current`、原因 `current_stated`；
 >    - `shadow(g)` 增：存在权威 ≥ `A(g)` 的 `StatedHold` 或带 `stated_blocks` 的记录（F、H 两桶），与 `g` 同值且含 `same_value`，或与 `g` 不同值、含 `other_value` 且该值不在 `S`。`RejectedHint` 的谓词不变；
 >    - 证据：带 `stated_reject` 的记录不进现行行的 `evidence`，不参与选展示值；`current_stated` 行的 `evidence` 只含 `stated_current` 且日期条件成立的记录。贡献块不变。
-> 5. **去重**：验签之后、丢源检查之前计算一次派生资格，丢源检查与合并共用。同 `record_id` 的多份资格不同，且任一份来自 `stated` 来源时：`hedged` 取或，两个生效标志取与，日期不一致则两个标志均为假，`stated_blocks` 取并集且不合格时至少含 `other_value`；`stated_reject` 只作诊断，按第 11 条的顺序取第一个，都没有则记 `dup_mismatch`。已签记录不改写。
+> 5. **去重**：验签之后、丢源检查之前计算一次派生资格，丢源检查与合并共用。同 `record_id` 的多份资格不同，且任一份来自 `stated` 来源时：`hedged` 取或，`stated_blocks` 取并集；`hedged`、两个生效标志或日期任一不一致，则两个标志均为假并补上 `other_value`；`stated_reject` 只作诊断，按第 11 条的顺序取第一个，都没有则记 `dup_mismatch`。已签记录不改写。
 > 6. **不外溢**：仅凭 `stated_current` 不产生取代边，不满足 §8.4 解除条件 (b)；同一条记录另有已核明示生效证据的，保留原效力；带 `stated_reject` 的记录不满足解除条件 (a)。
 > 7. **可见性**：`current_stated` 行在页面与 `facts.json` 中原样给出原因；构建输出其行数。`RELEASE.json` 键集不变。
 > 8. **计划与授权**：本键不进运行计划与额度身份。它不增加调用数，不改变 token 上界。真语料另由验收记录的可选键 `sources_currency_sha256` 约束，登记之前核。
@@ -510,14 +510,14 @@ Q2 已定为 c：护栏 S6 与判分都逐字比较，两者没有共用的等�
 
 | 位置                      | 指向内容                                                                                   |
 | ------------------------- | ------------------------------------------------------------------------------------------ |
-| DESIGN §4 第 5、6 步      | 「默认」严格；来源可按 §22 声明陈述即现行                                                  |
+| DESIGN §4 第 5、6 步      | 「默认」严格；来源可按 §24 声明陈述即现行                                                  |
 | CONTRACT §1.4             | 新键 `currency`                                                                            |
 | CONTRACT §3.5             | 清单 `sources[]` 可选字段                                                                  |
 | CONTRACT §4.7             | 抽取提示词 `kw-extract-3`（C4 另写条文）                                                   |
 | CONTRACT §5.4、§5.5       | 词表适用范围、`stated_current`                                                             |
 | CONTRACT §8.4             | 解除条件 (b) 不认仅凭 `stated_current` 的记录，(a) 不认 `stated_reject`；新增 `StatedHold` |
 | CONTRACT §9.2、§9.3、§9.4 | 去重、R5–R9、`shadow` 与新属性                                                             |
-| REVIEW-S1 Q2              | 丢源口径不变，只注明 §22 不放宽它                                                          |
+| REVIEW-S1 Q2              | 丢源口径不变，只注明 §24 不放宽它                                                          |
 
 DESIGN 第 6 步的订正稿：「同作用域、权威不低，且有明确生效语句，才出『现行』；**来源经配置声明『陈述即现行』时，核对属实且不含草案措辞的陈述也可出『现行』，并标明依据**」。
 

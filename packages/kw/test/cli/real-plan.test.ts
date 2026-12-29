@@ -195,7 +195,7 @@ describe('同源:重算计划 = `--estimate --write-report` 落盘的计划(buil
     }
   });
 
-  it('只拨来源的现行口径(§22):计划摘要与额度身份不变,闸照常放行(M-CUR-PLAN-INDEPENDENT)', async () => {
+  it('只拨来源的现行口径(§24):计划摘要与额度身份不变,闸照常放行(M-CUR-PLAN-INDEPENDENT)', async () => {
     const t = await setup('build');
     expect((await t.gate()).ok).toBe(true);
     const quota = t.quotaId();

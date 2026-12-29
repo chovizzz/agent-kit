@@ -103,7 +103,7 @@
 
 `csv.*` / `json.*` 出现在其他 `format` 的源上 → 拒绝。
 
-（指向：新增可选键 `currency`，见 §22 第 1 条。）
+（指向：新增可选键 `currency`，见 §24 第 1 条。）
 
 ### 1.5 `egress`（含审批记录）
 
@@ -345,7 +345,7 @@ openAuthorized(s, relComponents[0..n-1]):
 - **恰好核对**（`verifySnapshot(dir)`，在 Chunker 入口、Verifier 入口、Publisher 入口**各调一次**，Publisher 在存放端对 `releases/` 内的产物清单做同构核对）：目录内文件集合 == `files[].path` 集合（多一个、少一个都拒：`E_SNAPSHOT_EXTRA_FILE` / `E_SNAPSHOT_MISSING_FILE`）；每个文件 `sha256 == frozen_sha256`、`bytes` 相等；`manifest_sha256` 复算相等；目录内除 `MANIFEST.json`、`private/` 外不得有符号链接或非常规文件。任何不符 → `E_SNAPSHOT_MISMATCH`（退出码 6），**不降级、不自动修复**。
 - **核对与使用绑定到同一份字节**：「入口各调一次」只能发现两阶段之间的持久篡改，不能证明「核对后另一次打开」读到同一份字节。因此 `SealedSnapshot` 只暴露 `readVerified(path): Promise<Uint8Array>`——**读取时**计算摘要并与清单比对，返回的缓冲区即是供解析 / 切块 / 签发使用的唯一字节来源（消费者不得自行 `open` 冻结文件）；缓冲区在流水线内以不可变视图传递。`verifySnapshot` 保留为封存后与各入口的整体核对。
 
-（指向：`sources[]` 的可选字段 `currency` 与清单版本 4，见 §22 第 2、3 条。）
+（指向：`sources[]` 的可选字段 `currency` 与清单版本 4，见 §24 第 2、3 条。）
 
 - **信任边界**：清单对自身复算只证明内部自洽，**不防同权限进程把文件与清单一起重写**（写入 §3.6 不防范围）；跨阶段防护靠 (a) `snapshot_id` 内嵌 `manifest_sha256[0:8]` 与请求 id / 目录名 / 清单字段 / 代际逐项核对，(b) 发布时 journal 的 `done` 行绑定完整 `release_sha256`（§11.4），(c) `private/` 与任何额外目录或文件都落入 exact-set 规则（只允许 `private/source-hashes.json` 一个文件，空的额外目录也拒）。负例：`private/` 多文件、空额外目录、清单与内容一起替换（后者**只断言被 id 前缀 / 代际核对发现，不宣称防住同权限攻击者**）。
 
@@ -537,7 +537,7 @@ type JudgeResult =
 
 **fake 判定器 `FakeSupportJudge`**：构造参数 `rules: Array<{match: (req)=>boolean; verdicts: Partial<Record<FieldName,Verdict>>} | {match; fail: JudgeResult['failed']}>` 与 `default: Verdict`（缺省 `supported`）；按 `rules` 先匹配先得；确定性、无时钟、无随机；返回 verdicts 覆盖请求的全部字段。来自 `fake.judge_script`（JSON，字段 `{rules:[{quote_contains?, statement_contains?, verdicts}], default}`）时用声明式规则。**fake 同样遵守「必须覆盖全部字段」的契约（不覆盖则抛 `E_JUDGE_INCOMPLETE`）**——这是 LSP 约束。
 
-(指向:清单里为 `stated` 的来源另有护栏、三个新键与提示 `StatedHold`,`hedged` 的判定也不同,见 §22 第 9 至 13 条。)
+(指向:清单里为 `stated` 的来源另有护栏、三个新键与提示 `StatedHold`,`hedged` 的判定也不同,见 §24 第 9 至 13 条。)
 
 ### 5.5 签发记录
 
@@ -1086,7 +1086,7 @@ interface ReleaseHandle {
 
 **非 0 退出保证 `current` 未被改动，唯一例外是退出码 7 的 `E_COMMIT_UNKNOWN`（提交点已过、后续 I/O 失败，`current` 可能已指向新版；以 `kw status` 重查为准）**。
 
-（指向：`--rebuild` 的现行口径取自清单，漂移计数 `currency_drift`，见 §22 第 4 条。）
+（指向：`--rebuild` 的现行口径取自清单，漂移计数 `currency_drift`，见 §24 第 4 条。）
 
 ### 12.3 `kw status`
 
@@ -1655,7 +1655,7 @@ verdict 封口后到达的旁路上报（`double_dispatch` 等）仍无处落账
 - 缓存键含 `contract_version`：升到 2 后旧（v1）抽取缓存条目自然失效（重新抽取一次，不是错误）。
 - 锚点：M-CONTRACT-READ-SET（读集合）、M-CONTRACT-WRITE-2（`buildManifest` 新写版本）、M-CONTRACT-CONFIG-ONLY-2（配置只接受 2）。见证：`test/contract/versions.test.ts`、`test/net/build-e2e.test.ts`（C7.3）。
 
-（指向：快照清单的读取集合与 `RELEASE.json` 分开，清单另可读 4，见 §22 第 2 条。）
+（指向：快照清单的读取集合与 `RELEASE.json` 分开，清单另可读 4，见 §24 第 2 条。）
 
 ### 16.17 整分支自查订正（S2.8；只增，收紧 16.2 / 16.6 / 16.14 的边界）
 
@@ -1845,7 +1845,7 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 - G10 顺序:G1 → G2(含 G1b)→ G3 → G4 → G5 → G6 → G7 → G8(含 G8b 题集绑定,仅 eval)→ G9 → **凭据检查** → 才构造传输 / 适配器(沿用 §16.11 装配顺序:凭据缺失时两个工厂调用数均为 0;之后是逐笔发送前授权)。**任一失败时传输与适配器工厂均未被构造,回放桩侧零请求**。
 - G11 **发送端口只接受有出处的正文**:每次发送的应用层正文由「来源标签」组成,只允许 `{approved_corpus_chunk, frozen_question, controlled_template, approved_synthetic_pair, derived_from(<授权链内的制品摘要>)}`;**来源不明 → 默认拒**(该笔零请求)。标签**不是**调用方可自填的字符串:发送端口只接收由验证器产生的**窄能力**(不透明引用,类型层不可由调用方构造),并按用途核对「引用 ↔ 最终正文字节」的绑定(`approved_corpus_chunk` 绑定锁内文件与块偏移摘要;`frozen_question` 绑定冻结题集条目;`controlled_template` 绑定固定模板摘要,不得夹带调用方数据);无法绑定 → 该笔零请求。缓存条目、wiki 页、上一轮模型输出只有在其生成记录能追溯到同一 `OwnerGrant` + 同一 `VerifiedCorpus` 摘要时才算 `derived_from`。扫描零命中**不是**放行理由,只是必要条件。用途与可发内容分表:`extract` 只发语料块与受控模板;`verify` 发待核的候选(其 `quote` 与 `fields`)与受控模板——候选属 `derived_from`:`quote` 须是授权链内某语料块的子串、`fields` 须来自同一授权链的抽取生成记录,二者绑定其来源块摘要与最终正文字节;`answer` 只发冻结题的**问题文本**与由授权链检索出的内容;**标准答案与判分引用不进入任何发往端点的请求**(含判分调用:判分侧独立重解析在本地完成,§18.3 沿用;任何新增发往端点的判分调用须先增补契约,故 `eval_judge` 桶在本契约下恒为空)。`judge_quality` / `smoke` 的每次发送只允许 `approved_synthetic_pair` 或 `controlled_template`,发送端校验**实际正文字节与已批准合成对集(§16.6 `PAIRS.sha256` 绑定的冻结集)中该对的条目一致**;`controlled_template` 仅指固定提示模板,不得承载待发数据;这两类不持有 `OwnerGrant` / `VerifiedCorpus`,但走同一套发送前扫描与原子预留,不加跳闸开关。
 
-（指向：`acceptance_record` 新增可选键 `sources_currency_sha256`，见 §22 第 5 条。）
+（指向：`acceptance_record` 新增可选键 `sources_currency_sha256`，见 §24 第 5 条。）
 
 ### 19.3 端点事实记录(审批记录的补充,非审批本身)
 
@@ -3290,7 +3290,7 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 | 团队网关访问与限额分配方案 | 7e(成员自备端点,§21.7) | 第一次 |
 | 登记 skills-hub(上架前问负责人;已同意) | 7h | 第一次(首版发布之后) |
 
-## 22. 来源级现行口径 `currency`(KW5-CUR;只增;节号是占位,以合并序重排)
+## 24. 来源级现行口径 `currency`(KW5-CUR;只增;节号是占位,以合并序重排)
 
 本节含 C1(配置键、快照清单字段、验收记录绑定,第 1 至 8 条)与 C2(签发护栏,第 9 至 15 条)。合并规则(C3)另行增补,第 14 条先写明它的义务。§0–§21 原文不改,只在相关处加指向行。设计与裁定见 `KW5-CURRENT-PLAN.md`。
 
@@ -3313,7 +3313,7 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 7. **未接线**:C3 合入之前(C2 已合入也一样),`stated` 在两处都拒 `not_wired`:配置校验 → `E_CONFIG{path:'sources[i].currency'}`,排在第 1 条各项校验之后;`--rebuild` 的快照含 `stated` 来源 → `E_CONFIG{path:'rebuild'}`,先于分配修订号与任何请求。两处调用同一函数,没有配置、环境变量或装配参数能绕过。
 8. **锚点**:M-CUR-DEFAULT-EXPLICIT、M-CUR-CONFIG-STRICT、M-CUR-MANIFEST-V4、M-CUR-PAIR-V4-NEEDS-KEY、M-CUR-PAIR-OLD-NO-KEY、M-CUR-V4-UNIQUE-ID、M-CUR-V4-VALUE、M-CUR-V4-FORMAT、M-CUR-V4-FILE-SOURCE、M-CUR-VERIFY-CALLED、M-CUR-MANIFEST-ONLY、M-CUR-DRIFT、M-CUR-ACCEPT-PIN、M-CUR-PASS-CARRIES-PIN、M-CUR-ACCEPT-SEALED、M-CUR-ACCEPT-BEFORE-REGISTER、M-CUR-SEALED-RECHECK、M-CUR-SEALED-REQUIRED、M-CUR-PIN-KNOWN、M-CUR-PASS-FIRST、M-CUR-PLAN-INDEPENDENT、M-CUR-NOT-WIRED。
 9. **签发的先后**(订正 §5.4,只对清单里为 `stated` 的来源):绑定 → 前置否定(第 12 条)→ 判定器 → §5.4 第 1、2 行 → 护栏 → 签发。**既有签发前置条件(含四项语义判定)全部通过之后,才允许产生带拒绝标记的签发记录**;判定不通过的候选照旧不签发。判定请求与判定提示词不变。`explicit` 来源走原路径:签发记录、判定请求与返回结果逐字节不变,不带下述任何新键。
-10. **护栏窗口**:由代码从整份冻结文件算出,不用模型给的边界,不按抽取块截断,不看候选的 `statement`。组成 = 引文触及的整个结构单元(段落、列表项、表格行、围栏代码块)、同一标题节内紧邻的前一个单元、列表项 / 表格行 / 代码块之前最近的段落、各级上级列表项、表头行、标题路径。引文触及多个单元时各自展开后取并集。另看文件开头:文件头元数据全文与其后前 10 个非空行(到第二个标题为止)。定位与引文不一致、文件不是合法 UTF-8、窗口连同文件开头超过 200000 个 UTF-16 单元、或值在引文里合格的逐字出现超过 32 处 → 取不到窗口。文件开头总是单独检查,扫描是线性的。
+10. **护栏窗口**:由代码从整份冻结文件算出,不用模型给的边界,不按抽取块截断,不看候选的 `statement`。组成 = 引文触及的整个结构单元(段落、列表项、表格行、围栏代码块)、同一标题节内紧邻的前一个单元、同一标题节内、列表项 / 表格行 / 代码块之前最近的段落、各级上级列表项、表头行、标题路径。引文触及多个单元时各自展开后取并集。另看文件开头:文件头元数据全文与其后前 10 个非空行(到第二个标题为止)。定位与引文不一致、文件不是合法 UTF-8、窗口连同文件开头超过 200000 个 UTF-16 单元、或值在引文里合格的逐字出现超过 32 处 → 取不到窗口。文件开头总是单独检查,扫描是线性的。
 11. **提升条件**:以下全部成立时,记录带 `stated_current: true`;任一不成立时,记录带 `stated_reject` 与 `stated_blocks`,且 `has_effective_statement` 为 `false`。每条独立判断、全部收集;取不到窗口时仍检查引文本身、候选日期与文件开头。
 
     | 条件 | 不成立时的原因 |
@@ -3332,6 +3332,7 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 
     - `stated_reject` 是封闭枚举,**只供诊断**:多项不成立时取上表最靠前的一个。
     - `stated_blocks` 是封闭集合 `other_value`、`same_value`、`future` 的非空子集,按此顺序、不重复,**合并只读它**。每条拒绝都有 `other_value`;命中 `stale_value` 加 `same_value`;命中 `future` 加 `future`。
+    - 分句、句子一律从冻结原文按值所在位置取,可超出引文;引文截短或多带一句不改变结论。
     - 三个键都在签名范围内。`stated_current` 与 `stated_reject` / `stated_blocks` 互斥,后两个同时出现。
     - 词表以 `evidence/hedge.ts` 为准,两种语言总是都查。词表 v1(§5.4)不变,仍只用于 `explicit` 来源。
 12. **前置否定**:引文里值的任一处出现,其完整分句内值之前有否定词(比较类写法如「不超过」不算),或值之后紧邻否定词 → 不请求判定、不签发,记缺口 `value_negated`,产生一条提示(第 13 条,`reason: 'negated'`,`blocks` 为 `other_value` 与 `same_value`)。布尔类的值不走这条。
@@ -3340,7 +3341,7 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
     - 收下每个核验结果的 `holds`,漏收等于放宽;
     - 权威不低于某组的记录或提示:带 `other_value` 且值不同 → 该组不得现行(那个值已被有效取代边取代的除外);带 `same_value` 且值相同 → 该组不得现行,对有明示生效语句的组也生效;带 `future` 且值相同 → 按未来生效处理,只对没有明示生效语句的组生效。F 桶与 H 桶的记录都算;
     - 资格只看 `stated_blocks` 是否存在,不读 `stated_reject`;带它的记录不作现行行的证据,不参与选展示值,不算原块恢复;
-    - 同 `record_id` 去重时 `stated_blocks` 取**并集**,任一份带它即不合格。必备用例:明示现行证据与同 id 的 `stale_value`、`future` 两份,任意交换顺序,始终不现行;
+    - 同 `record_id` 去重时 `stated_blocks` 取**并集**,任一份带它即不合格;各份的 `hedged`、两个生效标志或日期不一致时,两个标志都视为假并补上 `other_value`。必备用例:明示现行证据与同 id 的 `stale_value`、`future` 两份,任意交换顺序,始终不现行;
     - 仅凭 `stated_current` 不产生取代边、不清丢源墓碑;同一条记录另有已核明示生效证据(`has_effective_statement`)的,保留原效力。
 15. **计数**:没有提升的签发记录另记 `stated_reject` 与 `stated_reject.<原因>` 各一次,各原因之和等于总数;前置否定记 `value_negated`。键只由封闭枚举拼成,不含引文、候选值或判定器文本。
-16. **锚点(C2)**:M-CUR-DRAFT-WINDOW、M-CUR-HEAD-DRAFT、M-CUR-BOOLEAN、M-CUR-VALUE-LITERAL、M-CUR-NEGATION、M-CUR-NEGATION-UNDATED、M-CUR-NEG-UNCLEAR、M-CUR-STALE、M-CUR-STALE-CONTEXT、M-CUR-WINDOW-FUTURE、M-CUR-DATE-DOUBT、M-CUR-DATE-CLAIM、M-CUR-EFFECTIVE-CLAIM、M-CUR-SCOPE-LITERAL、M-CUR-WINDOW-MATCH、M-CUR-WINDOW-CAP、M-CUR-HIT-CAP、M-CUR-HEAD-DATE、M-CUR-BLOCKS-ALL、M-CUR-BOTH-GATES、M-CUR-NO-STATEMENT、M-CUR-HOLD-SCOPES、M-CUR-HOLD-UNVERIFIED、M-CUR-EXPLICIT-BYTES、M-CUR-MONOTONE、M-CUR-STATED-WIRE、M-CUR-REJECT-WIRE。
+16. **锚点(C2)**:M-CUR-DRAFT-WINDOW、M-CUR-HEAD-DRAFT、M-CUR-BOOLEAN、M-CUR-VALUE-LITERAL、M-CUR-NEGATION、M-CUR-NEGATION-UNDATED、M-CUR-NEG-UNCLEAR、M-CUR-STALE、M-CUR-STALE-CONTEXT、M-CUR-WINDOW-FUTURE、M-CUR-DATE-DOUBT、M-CUR-DATE-CLAIM、M-CUR-EFFECTIVE-CLAIM、M-CUR-SCOPE-LITERAL、M-CUR-WINDOW-MATCH、M-CUR-WINDOW-CAP、M-CUR-HIT-CAP、M-CUR-HEAD-DATE、M-CUR-REJECT-ORDER、M-CUR-BLOCKS-ALL、M-CUR-BOTH-GATES、M-CUR-NO-STATEMENT、M-CUR-HOLD-SCOPES、M-CUR-HOLD-UNVERIFIED、M-CUR-EXPLICIT-BYTES、M-CUR-MONOTONE、M-CUR-STATED-WIRE、M-CUR-REJECT-WIRE。

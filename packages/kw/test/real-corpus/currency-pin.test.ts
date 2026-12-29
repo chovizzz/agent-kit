@@ -8,7 +8,7 @@ import { canonicalJson, sha256Hex, utf8 } from '../../src/util/hash.js';
 import { holds } from '../helpers/prop.js';
 import { outcome, scenario, sha } from './env.js';
 
-/** KW5-CUR C1(CONTRACT §22 第 5 条):验收记录的可选键 `sources_currency_sha256`。全部合成值。 */
+/** KW5-CUR C1(CONTRACT §24 第 5 条):验收记录的可选键 `sources_currency_sha256`。全部合成值。 */
 const src = (id: string, currency?: SourceCurrency, format: Format = 'markdown'): CurrencySource =>
   currency === undefined ? { id, format } : { id, format, currency };
 

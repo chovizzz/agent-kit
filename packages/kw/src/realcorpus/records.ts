@@ -36,7 +36,7 @@ export type AcceptanceRecord = {
    */
   registry_root_sha256?: string;
   /**
-   * 可选(CONTRACT §22 第 5 条,只增):各来源现行口径的摘要(`currency-pin.ts` 的 `sourcesCurrencySha256`)。
+   * 可选(CONTRACT §24 第 5 条,只增):各来源现行口径的摘要(`currency-pin.ts` 的 `sourcesCurrencySha256`)。
    * 有来源为 `stated` 时必须带且相符;带了就核,含全 `explicit` 的情形。
    */
   sources_currency_sha256?: string;

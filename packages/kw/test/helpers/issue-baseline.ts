@@ -14,7 +14,7 @@ import type { BoundEvidence } from '../../src/evidence/bind.js';
 
 /**
  * 冻结件:引入 `sources[].currency` 之前的签发函数与词表 v1,逐字拷贝(只改了 import 路径、去掉锚点注释)。
- * 用途只有一个:证明 `explicit` 来源的签发结果逐字节不变(CONTRACT §22)。**不得随 src 一起修改。**
+ * 用途只有一个:证明 `explicit` 来源的签发结果逐字节不变(CONTRACT §24)。**不得随 src 一起修改。**
  */
 /** 否定 / 草案 / 拟议词表(版本化;CONTRACT §5.4)。zh 子串匹配;en 词边界、大小写不敏感。 */
 const HEDGE_ZH = [

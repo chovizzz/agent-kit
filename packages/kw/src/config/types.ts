@@ -20,7 +20,7 @@ export type ValidatedSource = {
   exclude: string[];
   format: Format;
   authority: number;
-  /** 现行口径(§22);缺省 `explicit`。只用于封存,判定一律读清单。 */
+  /** 现行口径(§24);缺省 `explicit`。只用于封存,判定一律读清单。 */
   currency: SourceCurrency;
   scope: ScopeRule;
   max_file_bytes: number;
