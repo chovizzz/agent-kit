@@ -177,6 +177,9 @@ export type HostOpts = {
   fault?: (op: string, path: string) => boolean;
 };
 
+/** 宿主序号:同一份文件系统上交错的两个宿主不得产生相同的随机名(真实环境里本就不同)。 */
+let hosts = 0;
+
 export function hostOf(o: HostOpts): Case {
   const vendor = o.protocol === 'responses' ? responsesVendor : gatewayVendor;
   const log: Events = [];
@@ -195,7 +198,7 @@ export function hostOf(o: HostOpts): Case {
     host: {} as CliHost,
   };
   const salt = sha256Hex(
-    `${o.mem.list('/').join()}|${o.mem.exists(REG) ? o.mem.list(REG).join() : ''}`,
+    `${hosts++}|${o.mem.list('/').join()}|${o.mem.exists(REG) ? o.mem.list(REG).join() : ''}`,
   ).slice(0, 8);
   c.host = {
     fs: watchedFs(o.mem, log, touched, dead, o.fault),

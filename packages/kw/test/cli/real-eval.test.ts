@@ -556,9 +556,10 @@ describe('额度账本', () => {
     expect(`${r.result}|${r.log.join(' ')}`).toBe('exit 5|register report result');
     const ledger = mem.readText(`${DATA}/eval/answer-ledger/${b.pass.budget.quota_id}.jsonl`);
     expect([...new Set(ledger.match(/"layer":"[a-z]+"/g) ?? [])]).toEqual(['"layer":"run"']);
-    expect(`${resultOf(r).terminal}|${String(resultOf(r).outcome.passed)}`).toBe(
-      'budget_exhausted|false',
-    );
+    expect(resultOf(r)).toMatchObject({
+      terminal: 'budget_exhausted',
+      outcome: { passed: false },
+    });
   });
 
   it('同一 run_id 两次调用交错(换登记根、都已过账本核对):后到的零请求、failed,已计额不变', async () => {
