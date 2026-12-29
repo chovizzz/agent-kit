@@ -352,7 +352,7 @@ describe('kw-extract-3:防自拟内容的规则与版本钉(§23)', () => {
         'Shape: {"candidates":[...]}. If the block has nothing to extract, return {"candidates":[]}.',
         'Return at most 8 candidates per block; keep the most important ones.',
         'Every candidate is an object with these required fields, and EVERY required field is a JSON string (never a number, object, array, boolean or null):',
-        '- quote: text copied verbatim from the block, character for character, occurring exactly once in the block, and at most 1000 characters long. It is one contiguous passage: never join separate pieces and never add an ellipsis. In markdown and text blocks, choose a passage that contains both the name of the entity and the value whenever the length limit allows. When you give field, the quote stays inside that one record value.',
+        '- quote: text copied verbatim from the block, character for character, occurring exactly once in the block (for json and csv record blocks, exactly once in its record value), and at most 1000 characters long. It is one contiguous passage: never join separate pieces and never add an ellipsis. In markdown and text blocks, choose a passage that contains both the name of the entity and the value whenever the length limit allows. In json and csv record blocks, the quote is taken from inside the one record value that field names. The block shows a backslash, a carriage return and a line feed inside a value as the two-character sequences \\\\, \\r and \\n: in quote and value, write the original character instead.',
         '- statement_type: exactly one of the values listed below.',
         '- entity_type: exactly one of the entity types listed below.',
         '- entity_key: the key of the entity, following the key rule of its entity type. The block is the text below the "---" line; the lines above it are a request header and are not part of the block. Form the key from a name that the block itself writes, changed only as far as the key rule requires. Never take it from a header line, a file name or a source identifier, and never guess it. In markdown and text blocks, if the block does not name the entity, do not return a candidate for that fact.',
@@ -391,7 +391,8 @@ describe('kw-extract-3:防自拟内容的规则与版本钉(§23)', () => {
     expect(l).toContain(`at most ${MAX_QUOTE_CHARS} characters`);
     expect(l).toContain('never join separate pieces and never add an ellipsis');
     expect(l).toContain('both the name of the entity and the value');
-    expect(l).toContain('the quote stays inside that one record value');
+    expect(l).toContain('the quote is taken from inside the one record value that field names');
+    expect(l).toContain('write the original character instead');
   });
 
   it('值照抄引文写法,不改写、不换算', () => {
@@ -412,9 +413,9 @@ describe('kw-extract-3:防自拟内容的规则与版本钉(§23)', () => {
     expect(line('- effective_date: ')).toContain('a missing part must not be filled in');
   });
 
-  it('上界:每次抽取调用的 system 比 kw-extract-2 多 1501 个 JSON 字节;判定与整理侧不变', async () => {
+  it('上界:系统提示词比 kw-extract-2 多 1788 个 JSON 字节(输入上界按此线性增加)', async () => {
     // 2337 = 同一夹具配置下 kw-extract-2 系统提示词的 jsonBytes
-    expect(jsonBytes(EXTRACT_SYSTEM) - 2337).toBe(1501);
+    expect(jsonBytes(EXTRACT_SYSTEM) - 2337).toBe(1788);
     const e = cliEnv();
     expect((await e.run(['init', '--name', 'demo', '--fixture'])).code).toBe(0);
     const r = await e.run(['build', '--config', CONFIG, '--estimate', '--json']);

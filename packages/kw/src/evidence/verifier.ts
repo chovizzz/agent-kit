@@ -28,28 +28,33 @@ export type VerifyOutcome =
       code: 'semantic_unsupported' | 'judge_refused';
       hint?: RejectedHint;
       /** 只用于缺口计数的子键(§23):全部由本模块的字面量拼成,不含任何模型输出或语料文本。 */
-      diag?: readonly string[];
+      diag?: readonly DiagKey[];
     }
   | { kind: 'judge_failed'; cause: 'retryable' | 'protocol_error' | 'usage_unknown' };
 
-/** 诊断计数认的字段名与丢弃原因(封闭集合)。 */
-const DIAG_FIELDS: readonly FieldName[] = [
-  'entity',
-  'attribute',
-  'statement',
-  'value',
-  'effective',
-  'effective_date',
-  'scope',
-  'supersedes_target',
-];
+/** 诊断计数认的字段名与丢弃原因(封闭集合;字段表漏一个成员即编译失败)。 */
+const DIAG_FIELD_SET: Readonly<Record<FieldName, true>> = {
+  entity: true,
+  attribute: true,
+  statement: true,
+  value: true,
+  effective: true,
+  effective_date: true,
+  scope: true,
+  supersedes_target: true,
+};
+const DIAG_FIELDS = Object.keys(DIAG_FIELD_SET) as FieldName[];
 const DIAG_REASONS = ['entity_or_attribute', 'statement_or_value'] as const;
+type DiagReason = (typeof DIAG_REASONS)[number] | 'unclassified';
+export type DiagKey =
+  `semantic_unsupported.${DiagReason}` | `semantic_unsupported.${DiagReason}.${FieldName}`;
 
 /** 语义丢弃的计数子键:`<原因>` 一个,加该候选每个未获支持字段的 `<原因>.<字段>`。 */
-function diagKeys(reason: string | undefined, failed: readonly FieldName[]): string[] {
-  const base = `semantic_unsupported.${DIAG_REASONS.find((r) => r === reason) ?? 'unclassified'}`;
+function diagKeys(reason: string | undefined, failed: readonly FieldName[]): DiagKey[] {
+  const known: DiagReason = DIAG_REASONS.find((r) => r === reason) ?? 'unclassified';
+  const base = `semantic_unsupported.${known}` as const;
   // MUTATION-ANCHOR: M-EXT3-DIAG-FIELDS(漏掉字段子键 -> 计数用例红)
-  return [base, ...failed.map((f) => `${base}.${f}`)];
+  return [base, ...failed.map((f): DiagKey => `${base}.${f}`)];
 }
 
 export interface EvidenceVerifier {

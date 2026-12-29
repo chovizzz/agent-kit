@@ -11,7 +11,7 @@ import { mkdirs } from '../../src/fs/util.js';
 import { runBuild } from '../../src/pipeline/pipeline.js';
 import type { CandidateSource, SupportJudge, Verdict } from '../../src/ports/types.js';
 import { createScanner } from '../../src/scan/scanner.js';
-import { cliEnv } from '../helpers/cli-env.js';
+import { cliEnv, CONFIG } from '../helpers/cli-env.js';
 import { buildPipe } from '../helpers/pipe.js';
 import type { World } from '../helpers/world.js';
 
@@ -139,10 +139,30 @@ describe('语义丢弃诊断:原因 × 字段名(§23)', () => {
         p.startsWith(`${cfg.paths.data_dir}/logs/`) ||
         p.startsWith(`${cfg.storage.local.root}/releases/`),
     );
+    // 四条交付路径都要有精确的键与计数:摘要(上面)、gaps.md、构建日志、kw status
+    const keys = [
+      'semantic_unsupported.entity_or_attribute',
+      'semantic_unsupported.entity_or_attribute.entity',
+      'semantic_unsupported.entity_or_attribute.value',
+    ];
     const gapsPage = products.find((p) => p.endsWith('/gaps.md'));
     expect(gapsPage).toBeDefined();
-    expect(textOf(gapsPage as string)).toContain('entity');
-    expect(products.some((p) => p.startsWith(`${cfg.paths.data_dir}/logs/`))).toBe(true);
+    // 行尾紧跟计数:子键不带块 id(gaps.md 对 `_` 做了转义,先去反斜线)
+    const gapLines = textOf(gapsPage as string)
+      .replace(/\\/g, '')
+      .split('\n');
+    for (const k of keys) expect(gapLines).toContain(`- ${k}: ${n}`);
+    const end = products
+      .filter((p) => p.startsWith(`${cfg.paths.data_dir}/logs/`))
+      .flatMap((p) => textOf(p).split('\n'))
+      .filter((l) => l !== '')
+      .map((l) => JSON.parse(l) as Record<string, unknown>)
+      .find((o) => o['ev'] === 'end' && o['release_id'] === s.release_id);
+    for (const k of keys) expect(end?.[`gap_${k}`]).toBe(n);
+    const st = await e.run(['status', '--config', CONFIG, '--json']);
+    expect(st.code).toBe(0);
+    const shown = (JSON.parse(st.out) as { gaps: Record<string, number> }).gaps;
+    for (const k of keys) expect(shown[k]).toBe(n);
     for (const bad of canaries) {
       expect(JSON.stringify(s), bad).not.toContain(bad);
       for (const p of all) expect(textOf(p).includes(bad), `${p}:${bad}`).toBe(false);
