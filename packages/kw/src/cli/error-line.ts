@@ -16,10 +16,12 @@ export type ErrorRoots = {
 };
 
 /**
- * 绝对路径(含 `~/`)的起点。前一个字符是 ASCII 单词字符或 `. ~ -` 时视为相对路径或配置键的内部分隔;
+ * 绝对路径(含 `~/`)的起点。前一个字符是 ASCII 单词字符或 `~ -` 时视为相对路径或配置键的内部分隔;
  * 其余一律按起点算(含中文等非 ASCII 字符之后:宁可多遮,不猜)。
+ * `.` 不在放行之列:配置校验把未知键名接在 `.` 后面(`<位置>.<键>`),键名可以是一条绝对路径。
  */
-const PATH_START = /(?<![A-Za-z0-9_.~-])~?\/(?=[\s\S])/;
+// MUTATION-ANCHOR: M-ERRLINE-DOT
+const PATH_START = /(?<![A-Za-z0-9_~-])~?\/(?=[\s\S])/;
 const MAX_DEPTH = 8;
 
 const trimEnd = (p: string): string => p.replace(/(?<=.)\/+$/, '');
@@ -78,9 +80,19 @@ function redact(v: unknown, roots: ErrorRoots, depth: number): unknown {
   if (typeof v === 'number') return Number.isFinite(v) ? v : null;
   if (typeof v !== 'object' || depth >= MAX_DEPTH) return '<omitted>';
   if (Array.isArray(v)) return v.map((x) => redact(x, roots, depth + 1));
+  // MUTATION-ANCHOR: M-ERRLINE-KEYS
+  const entries = Object.entries(v).map(([k, x]) => ({ k, name: scrub(k, roots), x }));
+  // 改过名的键可能撞到一起:没改名的先占位,后来者加序号,一个字段都不丢
+  const taken = new Set(entries.filter((e) => e.name === e.k).map((e) => e.k));
   return Object.fromEntries(
-    // MUTATION-ANCHOR: M-ERRLINE-KEYS
-    Object.entries(v).map(([k, x]) => [scrub(k, roots), redact(x, roots, depth + 1)]),
+    entries.map(({ k, name, x }) => {
+      let free = name;
+      if (name !== k) {
+        for (let i = 2; taken.has(free); i++) free = `${name}#${i}`;
+        taken.add(free);
+      }
+      return [free, redact(x, roots, depth + 1)];
+    }),
   );
 }
 

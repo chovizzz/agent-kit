@@ -53,6 +53,14 @@ describe('kw 错误出口:真实命令', () => {
     },
   );
 
+  it('M-ERRLINE-DOT:kw.yaml 里拿绝对路径当键名 -> unknown_key 保留,路径不出现', async () => {
+    const e = await built();
+    e.mem.overwrite(CONFIG, `${e.mem.readText(CONFIG)}\n"${HOME}/private": true\n`);
+    const r = await e.run(['--config', CONFIG, 'build']);
+    expect(r.code).toBe(2);
+    expect(r.err).toBe('error: E_CONFIG {"path":".<home>","reason":"unknown_key"}\n');
+  });
+
   it('配置校验期就失败(还不知道 data_dir):退回类别,仍不带目录;上一次运行读到的配置不沿用', async () => {
     const e = await built();
     expect((await e.run(['--config', CONFIG, 'build'])).code).toBe(0);
@@ -91,6 +99,8 @@ describe('errorLine:归类', () => {
     ['/elsewhere/x', '<path>'],
     ["open '/elsewhere/a b/c' failed", "open '<path>"],
     ['dir=/elsewhere/x', 'dir=<path>'],
+    ['sources[0]./elsewhere/x', 'sources[0].<path>'],
+    ['./elsewhere/x', '.<path>'],
     ['打开/elsewhere/x', '打开<path>'],
     ['/srv/kw/data/a and /elsewhere/x', '<data_dir>/a and <path>'],
     ['/srv/kw/data//elsewhere', '<data_dir>/<path>'],
@@ -111,6 +121,14 @@ describe('errorLine:归类', () => {
     expect(errorLine({ code: 'E_X', detail: d })).toBe(
       'error: E_X {"field":"sources[0].root","file":"revisions.json","over":false,"page":"pages/a.md","path":"storage.local.root","planned_chunks":3,"reason":"ancestor_writable"}\n',
     );
+  });
+
+  it('改名后撞在一起的键都留着,没改名的键不被盖掉', () => {
+    expect(detailOf({ '<path>': 'keep', '/elsewhere/a': 1, '/elsewhere/b': 2 }, {})).toEqual({
+      '<path>': 'keep',
+      '<path>#2': 1,
+      '<path>#3': 2,
+    });
   });
 
   it('序列化不了的 detail 不抛:只剩错误码', () => {
@@ -141,7 +159,19 @@ describe('errorLine:归类', () => {
       fc
         .tuple(
           fc.string({ unit: 'grapheme', maxLength: 8 }).filter((s) => !s.includes('zq')),
-          fc.constantFrom(' ', ':', '=', '(', "'", '"', ',', '打开', 'file://', '/srv/kw/data/a '),
+          fc.constantFrom(
+            ' ',
+            ':',
+            '=',
+            '(',
+            "'",
+            '"',
+            ',',
+            '打开',
+            'file://',
+            'sources[0].',
+            '/srv/kw/data/a ',
+          ),
         )
         .map(([a, b]) => `${a}${b}`),
     );
