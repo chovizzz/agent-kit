@@ -6,6 +6,7 @@
  */
 import { isRealCorpusPass } from '../realcorpus/gate.js';
 import type { RealCorpusPass } from '../realcorpus/gate.js';
+import { ANSWER_TEMPLATES } from '../eval/answer-prompt.js';
 import { deepFreeze } from '../eval/freeze.js';
 import { KwError } from '../ports/errors.js';
 import { createScanner } from '../scan/scanner.js';
@@ -136,5 +137,23 @@ export function provenanceOf(pass: RealCorpusPass, extractCfg: ExtractPromptCfg)
     ),
     // MUTATION-ANCHOR: M-EXT2-PROVENANCE-TEMPLATE-INSIDE(改回收调用方给的任意串 / 取别的模板 -> 来源模板与真实请求脱钩;拦截靠类型、provenance-deps 依赖闸与 provenance-build 的来源模板断言)
     templates: { extract_system: extractSystemOf(extractCfg), verify_system: JUDGE_SYSTEM },
+  });
+}
+
+/**
+ * 真评测的来源标签实例(CONTRACT §25):授权摘要与语料锁摘要取自通过物;文件键是**题集锁**的语料路径(对照臂摘录按它核),
+ * 题面取自冻结题集。`answer` 之外的槽位模板照给,但评测装配没有那两种用途的授权。
+ */
+export function evalProvenanceOf(pass: RealCorpusPass, extractCfg: ExtractPromptCfg): Provenance {
+  if (!isRealCorpusPass(pass) || pass.kind !== 'eval' || pass.frozen === undefined) throw badPass();
+  return createProvenance({
+    grantSha256: pass.grant_sha256,
+    corpusSha256: pass.corpus.lockSha256,
+    files: new Map(pass.frozen.lock.corpus.map((e): [string, string] => [e.path, e.sha256])),
+    templates: { extract_system: extractSystemOf(extractCfg), verify_system: JUDGE_SYSTEM },
+    answer: {
+      templates: ANSWER_TEMPLATES,
+      questions: new Map(pass.frozen.questions.map((q): [string, string] => [q.id, q.question])),
+    },
   });
 }

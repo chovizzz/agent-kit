@@ -1708,6 +1708,8 @@ verdict 封口后到达的旁路上报（`double_dispatch` 等）仍无处落账
 
 `ReleaseHandle` 新增两个只读成员,`readPage` / `readFact` 语义不变:`listFiles(): {path, bytes}[]`(来自已验签 `RELEASE.json.files`,不含摘要)与 `readAllFacts(): Promise<Record<string, FactRecord>>`(按清单摘要校验 `facts.json` 字节后解析,逐条 `parseFactRecord`,任一条不符 `E_RELEASE_TAMPERED`;`readFact` 与它共用同一份校验加载逻辑)。测试替身须实现全部成员。
 
+（指向：另有只读可选成员 `snapshot_id`，见 §25 第 3 条。）
+
 ### 17.3 版本固定(Q3)
 
 - 每个成功结果带 `release_id`。缺省:本次调用 `open()` 无参读 `current`;显式 `release_id`(或服务级固定,见下)→ `open({release_id})`,**不读 `current`**。
@@ -2313,8 +2315,10 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 3. **登记与终态**(`cli/build-attempt.ts` 的 `runBuildAttempt`,经 `cli/attempt-wire.ts` 的 `buildRegistryOf` / `buildStartInputOf`;登记库的值导入者仍只有 `cli/attempt-wire.ts` 与 `cli/leak-scan.ts`):`start` = build 键集(`corpus_commit_sha` 取通过物里 grant 的 `commit_sha`,`corpus_lock_sha256` 取通过物的锁摘要,`eval_lock_sha256` 恒 null),`run_location` 恒 `local`,`model` = 抽取角色的模型名(build 请求横跨三个角色,其余角色名由判定器身份核对与 `wire_version` 绑定),`prompt_versions = {extract, judge}`(登记字段不收空格,空格以 `_` 代替),`budget_confirmation_ref = {quota_id, plan_sha256, confirmation_sha256}`——`confirmation_sha256` 取 `BudgetApproval` 新增的只增字段(= 已被 `parseBudgetConfirmation` 核对相等的带外 pin),`gates` = 固定表 `BUILD_GATES`,`started_at` 在组合根读一次。**终态映射**(与合成批同口径,`buildTerminalOf`):正常结束 `completed`;信号中止 `aborted`(优先于出错);出错且各阶段被拒层含 `build` / `daily` / `call` -> `budget_exhausted`;其余出错 `failed`;用量读不到时正常结束也降为 `failed`(fail-closed)。`outcome = {published, failed_ratio_ok}`,二者只在 `completed` 时为真(非正常结束一律不算发布、不算失败率合格)。`recordResult` 在收尾路径内**一定**执行(成功 / 失败 / 中止 / 装配抛错都登记);写失败不盖原错(stderr 固定码 `E_REGISTRY {"reason":"result_io"}`),无原错时以 `E_REGISTRY{io}` 上抛。生产宿主目前没有中止信号来源(`signal` 注入点保留,测试覆盖 `aborted`)。
 4. **额度归属**(一条业务键,三处同源,同 §19.26-w6 第 5 条):`build_id = realBuildId(approval.quota_id, run_id)`(经 `buildIdOfRun`,取代 `b<时间>-<nonce>`;`run_id` 同时是 nonce);`start.budget_confirmation_ref.quota_id` 取同一个 `quota_id`;主账本闸的 `quota = {id: approval.quota_id, maxTokens: approval.cap_tokens}`(`RealWire.quota`)。重启 = 新 `run_id` = 新 `build_id`;夹具路径的 `build_id` 形态不变。
 5. **Q3 闸(§19.11 `responses_remote_blocked`)对 `kw build` 的条件解除**(只增,不放宽旧入口):`ApprovalScope.allowRemoteResponses: true` 现有两个传入点,都在 `cli/compose.ts`:合成批入口(§19.26-w6)与私有 `realBuildApproval` 的布尔位。`approveForRealBuild`(旧入口)恒传 false -> 非回环 `responses` 仍被拦(装配与逐次发送两处);只有 `approveForRegisteredBuild` 传 true,它的 `src/` 内唯一调用方是 `cli/main.ts` 的 `cmdBuild` 真路径——该路径只有通过物已签发、预算已核对、登记已落盘(管线 `attemptGuard` 每次发送前核对)且出站扫描 / 来源标签必带时才会有请求。夹具路径(`approveAndConstruct`)与旧 `eval-judge` 路径不变。
+   （指向：`allowRemoteResponses: true` 有第三个传入点 `approveForRegisteredEval`，见 §25 第 7 条。）
 6. **`kw leak-scan run`**:子进程环境白名单精确名增 `KW_REAL_PIN_LOCK` / `KW_REAL_PIN_OWNER_GRANT` / `KW_REAL_PIN_ACCEPTANCE` / `KW_REAL_PIN_BUDGET`(不用前缀通配;带该前缀的其它名字仍不传,子进程的 `readRealPins` 对带前缀的未知名严格拒绝)。`build` 子命令在登记模式(`corpus: real`)下要求外壳与子命令行的 `--registry-root` / `--run-id` 同源——§19.26-wa2 的 `registryRequired` 已按配置的 `corpus` 判定,覆盖 `build`(W7 既有机制,本块只补用例)。
 7. **订正与既有断言变化**:(a) §19.26-w4 的「`wirePipeline` 真装配的 `attempt: null` 只出现在 `cli/main.ts`」订正为 `src/` 内零处(`test/gates/attempt-wire-deps.test.ts` 同步,仍由负例钉住检查器);(b) 同文件「`allowRemoteResponses: true` 只有一个传入点」订正为上条的两个传入点(测试改为钉住两个位置、build 一侧必须是布尔位条件传入、`approveForRealBuild` 恒 false、`approveForRegisteredBuild` 的调用方只有 `cli/main.ts`,强度不降);(c) `test/gates/batch-budget-deps.test.ts` 的 `realBuildId` 提及者由 `{cli/synthetic-gate.ts}` 扩为 `{cli/synthetic-gate.ts, cli/build-attempt.ts}`、`budget/quota-id.ts` 的导入者相应增一;(d) `test/cli/real-build-wiring.test.ts` 里三处经 `runCli` 的真 `build` 用例补传两个登记旗标(拒绝点都在登记之前,断言不变);(e) `test/cli/leak-scan.test.ts` 的两处环境白名单用例:原「`KW_REAL_PIN_ACCEPTANCE` 不传」改为四个精确名放行、带该前缀的其它名字(`KW_REAL_PIN_OTHER` 等)仍不传(整表相等断言保留)。
+   （指向：传入点计数由两处改三处，见 §25 第 7 条。）
 8. **命名残余**:(a) `KW_TOOL_COMMIT_SHA` 自报,工具不独证;(b) 登记根经封存覆盖层的 fs 写入——登记根若落在语料根之内则只读失败(fail-closed),与数据目录 / 存储根 / 工具仓库的不相交由 `registryRootVerifierOf` 核,控制根与捕获根由 `kw leak-scan run` 外壳核;(c) `start.model` 只记抽取角色名;(d) 终态为 `aborted` 但构建本身已发布时,命令仍返回成功摘要(登记终态才是判据);(e) 估算仍是尽力而为(失败不阻断,只影响偏差报告),预算闸在 G9。
 9. **锚点**(变异表由验收方出;代码里以 `MUTATION-ANCHOR` 标出):M-WIRE-BUILD-FLAGS-REQUIRED、M-WIRE-BUILD-FIXTURE-NO-FLAGS、M-WIRE-BUILD-REAL-PAIRED、M-WIRE-BUILD-ID-QUOTA、M-WIRE-BUILD-QUOTA-DEP、M-WIRE-BUILD-RUNID-FRESH、M-WIRE-BUILD-ATTEMPT-BEFORE-RUN、M-WIRE-BUILD-RESULT-ALWAYS、M-WIRE-BUILD-TERMINAL、M-WIRE-BUILD-Q3-SCOPED、M-WIRE-BUILD-NO-NULL-ATTEMPT(依赖闸侧)。属性:P-W9a(`buildIdOfRun` 由 `quota_id` 与 `run_id` 唯一确定、反解出同一额度身份)、P-W9b(任一失败点之后,装配 / 运行 / 终态计数与阶段一致:复用 / 根核验失败 -> 0)、终态映射属性。
 
@@ -2324,9 +2328,11 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 2. **build 端口**:`createQuotaBudgetPort({main: createQuotaChargedView(主账本, {ledgerDirExists}), answer})`,主账本 = `${data_dir}/ledger`(与 `wireModel` 同一份账本 / 同一把锁 / 同一个 `checkLeaf`,只读持锁重放,不追加行)。账本与端口在 `approve` 被调用时才构造(G9 之前零账本 I/O)。放行当且仅当:请求自洽、重算摘要 = 确认摘要、估算上界 ≤ 确认额度、`确认额度 − 已计额 ≥ 一次最小调用且 ≥ 一次 attempt 的 worst`(已计额含未结算预留全额;§19.24b 不变)。
 3. **目录探测语义**(同 §19.26-ws 第 3 条):`ledgerDirExists` 经 `host.fs.lstat`,`FsNotFoundError` = 目录确不存在 = 已计额 0(不建目录、不写任何东西);其它探测错误上抛(端口按 `ledger_unreadable` 拒,不当 0);目录在但账本损坏 / 锁忙 / 不可读仍 `ledger_unreadable`。
 4. **eval 仍恒拒**:端口对 kind 非 `build`(含形状异常的请求)一律 `denyAllBudgetPort.approve`(`port_not_wired`);eval 不传 `planOf`;`answer` 读取器不接线(取到即 `ledger_unreadable`,防御纵深)。题集锁 v2 未冻结、答题账本 `capScope` 未装配,`realEvalUnreachable` 不变。因此 `denyAllBudgetPort` 在 `src/` 内**只剩** `cli/real-gate.ts` 的 eval 分支一处引用。
+   （指向：评测装配已按 `capScope: 'quota'` 接好，但在生产中仍不可达，见 §25 第 1、5 条。）
 5. **凭据检查**:复用 §19.26-ws 的 `productionBatchCredentialReady`(装配处传入口已校验的变量名构成的不可变最小快照 `snap`,不在多次 await 之后重读可变 `cfg`;`cfg.model.api_key_env` 所指变量存在且非空;只返回布尔;不另抄一份实现)。`real-gate` 里的 `productionAdapterReady` 删除。它仍是闸序最后一步(G9 之后)才被调用:此前不读任何密钥变量;缺 / 空 -> `E_ADAPTER_CREDENTIAL`。
 6. **闸序**(与 §19.26-w9 第 2 条同序,仅取值变化):旗标 -> 变量名 -> 带外摘要 -> 端点 -> 判定质量输入 -> G1–G8 -> **G9(计划重算 -> 真额度端口;预算不足 / 记录不符 / 计划变更一律在此拒,通过物不存在,零登记)** -> 凭据检查 -> 通过物 -> `approveForRegisteredBuild` -> 登记 -> 管线。
 7. **依赖闸**:`createQuotaBudgetPort` / `createRealPlanRecomputer` 的值导入者恰为 `{cli/real-gate.ts}`,名字只在该文件出现;`createQuotaChargedView` 的值导入者由 `{cli/synthetic-gate.ts}` 扩为恰好 `{cli/synthetic-gate.ts, cli/real-gate.ts}`;`denyAllBudgetPort` 在 `src/` 内的引用者除其定义模块外恰为 `cli/real-gate.ts`(且在 kind 判断之后);答题聚合的三个构造函数仍零引用;`real-gate` 不出现环境对象下标读取;`real-gate` 与合成批入口的唯一连接 = 对 `productionBatchCredentialReady` 的一条具名值导入(`synthetic-gate-deps.test.ts` 原「real-gate 不引合成批入口」收窄为此,不放宽到别的名字,也不引 `endpoint-names`)。账本目录探测另要求目录是真目录:`lstat` 的 kind 非 `dir`(含符号链接)上抛 -> `ledger_unreadable`,不在链接目标里建锁;祖先链同口径:先经 `guard.resolveTarget(dir)`(越界 / 悬空链接 -> `ledger_unreadable`),目录不存在时最深已存在祖先必须是目录(复用 `today-read.ts` 导出的 `assertAncestorDir`,`ENOTDIR` 不当「账本未建」)(合成批侧同样的既有写法不在本块范围,见汇报)。
+   （指向：额度端口、计划重算与答题聚合的导入者清单各加 `cli/real-eval-budget.ts`，见 §25 第 9 条。）
 8. **订正**:§19.24b 第 9 条「生产不换线」、§19.26-w9 开头「`productionRealBudgetPort` 恒拒、`productionAdapterReady` 恒假仍原样」对 build 不再成立,以本节为准;`kw build` 的既有 `plan_changed` / `quota_exhausted` / `ledger_unreadable` 等拒绝码与 attempt 登记语义不变。
 9. **锚点**(变异表由验收方出;代码里以 `MUTATION-ANCHOR` 标出):M-WIRE-BUILD-PROD-QUOTA(端口取值)、M-WIRE-BUILD-PROD-EVAL-DENY(非 build 恒拒)、M-WIRE-BUILD-PROD-LEDGER-PROBE(目录探测)、M-WIRE-BUILD-PROD-PLAN(计划重算)、M-WIRE-BUILD-PROD-CRED(凭据检查装配)、M-WIRE-BUILD-LEDGER-ANCESTOR-GUARD(祖先链守卫解析)、M-WIRE-BUILD-LEDGER-ANCESTOR-DIR(最深祖先须为目录)、M-WIRE-BUILD-CRED-SNAPSHOT(凭据检查用入口快照);依赖闸侧 M-WIRE-BUILD-PROD-QUOTA-IMPORTERS、M-WIRE-BUILD-PROD-QUOTA-SRC、M-WIRE-BUILD-PROD-CRED-SRC、M-WIRE-BUILD-PROD-NO-DENYALL。**退役**:M-S53-CLI-DENYALL-PORT、M-S53-CLI-NO-KEY、M-QUOTA-PROD-NOT-WIRED(其断言「恒拒 / 无导入者 / 恒假」随换线改为上列正向断言)。
 
@@ -2377,6 +2383,7 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 
 1. **显式答题模型**:`createHttpModelAdapter`(与 `httpAdapterFactories` 的入参)增可选 `answerModel`。给了才支持 `answer` 用途:请求体的模型名取它,不回退到任何角色名;派发前检查、编码、协议选择、发送、响应校验与错误归类和 `extract` / `verify` 是同一条代码路径。没给 = 仍恒回 `protocol_error{answer_not_supported}`,零编码、零读密钥、零连接。空串 / 非字符串 -> 构造即抛 `E_CONFIG_HALF{model.models.answer}`。claude-cli 没有这个入口,仍恒拒。
 2. **真路径仍不可达**:今天没有任何生产装配给 `answerModel`(`constructHttp` 不从 `model.answer_model` 取;依赖闸钉住)。生产额度端口对 `eval` 恒拒、`realEvalUnreachable`、`eval_adapter_not_fake` 都不变;接线与换线各是单独的块。
+   （指向：评测装配会传 `answerModel`，但该装配在生产中仍不可达，见 §25 第 1、7 条。）
 3. **上界同源**:`adapters/wire-bound.ts` 增 `answerModelNames(models, answerModel)` = 三个角色名 + 答题模型名。配了答题模型的适配器与 eval 估算(`evalPlanFromEstimate`)都只从它取表,不得手写追加。build 估算与合成批仍只用 `roleModelNames`,而它们的装配不给 `answerModel`,所以加入答题后 build 计划摘要、合成批计划摘要与预算身份不变。**装配约束**:同一个适配器实例若既答题又服务 build,答题名更长时 build 的运行期预留会超出 build 估算,不得这样装配。
 4. **题面折算**:题面在载荷里先 `JSON.stringify` 一次,请求体编码再转义一次,控制字符与孤立代理项一个码元占 7 字节,超出估算的「每码元 6 字节」。`question_max_chars` 改为每题「UTF-16 码元数」与「两次编码后的字节数 / 6(向上取整)」的较大者,再取全题集最大值。两次编码后不超过每码元 6 字节的题面(含引号 / 反斜杠 / 换行 / 中文)取值不变,eval 计划摘要不变;只有以控制字符 / 孤立代理项为主的题集数值变大(此前偏小)。
 5. **不变量**:任意模型名、题面、读入内容与重试次数下,eval 估算 >= 答题账本的预留 >= 实际请求体字节。供应商侧另计的 token 不在内(§16.4 订正:余量是经验值,超出照旧走 `overrun`)。
@@ -3381,6 +3388,7 @@ owner 2026-12-29 定。起因:v1 下错误现行、种类不符、关键事实�
    - 有来源为 `stated` 而记录缺键或不符 → 拒;记录带键而全部来源为 `explicit` 时也必须相符;全部为 `explicit` 且缺键 → 行为与本节之前相同。拒绝一律在登记之前,`E_REAL_CORPUS_GATE{reason:'sources_currency'}`,零登记零请求。流水线在冻结或打开快照之后、切块之前对实际使用的清单再核一次;真语料构建没有接上这道核对 → `E_INTERNAL{reason:'sealed_wiring'}`,先于开账、冻结与任何请求。
    - 本键不进运行计划、预算确认与额度身份:只改口径不会得到新额度。旧工具读到带本键的记录按键集不符拒绝(`acceptance_shape`)。
    - 真语料 `--rebuild` 仍按 §19.15 第 7 条在命令入口恒拒;重建一侧的核对先于该限制的解除写好。`kw eval` 与 `kw publish` 尚未核本键;本节第 7 条的 `not_wired` 解除之后普通构建就能产出含 `stated` 的快照,所以两处须在解除之前接好核对,或在入口显式拒绝含 `stated` 的产物。
+   （指向：`kw eval` 真装配已核本键，见 §25 第 4 条；`kw publish` 仍未核。）
 6. **回滚**(已发布的旧工具遇到版本 4 的快照):
    - `--rebuild` 该快照 → `E_SNAPSHOT_MISMATCH{reason:'manifest_shape'}`,不会按旧规则重建;
    - 已发布的版本照常可读(`RELEASE.json` 仍为 3);
@@ -3420,3 +3428,42 @@ owner 2026-12-29 定。起因:v1 下错误现行、种类不符、关键事实�
     - 仅凭 `stated_current` 不产生取代边、不清丢源墓碑;同一条记录另有已核明示生效证据(`has_effective_statement`)的,保留原效力。
 15. **计数**:没有提升的签发记录另记 `stated_reject` 与 `stated_reject.<原因>` 各一次,各原因之和等于总数;前置否定记 `value_negated`。键只由封闭枚举拼成,不含引文、候选值或判定器文本。
 16. **锚点(C2)**:M-CUR-DRAFT-WINDOW、M-CUR-HEAD-DRAFT、M-CUR-BOOLEAN、M-CUR-VALUE-LITERAL、M-CUR-NEGATION、M-CUR-NEGATION-UNDATED、M-CUR-NEG-UNCLEAR、M-CUR-STALE、M-CUR-STALE-CONTEXT、M-CUR-WINDOW-FUTURE、M-CUR-DATE-DOUBT、M-CUR-DATE-CLAIM、M-CUR-EFFECTIVE-CLAIM、M-CUR-SCOPE-LITERAL、M-CUR-WINDOW-MATCH、M-CUR-WINDOW-CAP、M-CUR-HIT-CAP、M-CUR-HEAD-DATE、M-CUR-REJECT-ORDER、M-CUR-BLOCKS-ALL、M-CUR-BOTH-GATES、M-CUR-NO-STATEMENT、M-CUR-HOLD-SCOPES、M-CUR-HOLD-UNVERIFIED、M-CUR-HOLD-BLOCKS、M-CUR-HEAD-MAY、M-CUR-VALUE-INVISIBLE、M-CUR-GOVERNING-LABEL、M-CUR-TRAILING-NOTE、M-CUR-EXPLICIT-BYTES、M-CUR-STATED-WIRE、M-CUR-REJECT-WIRE。
+
+## 25. `kw eval` 真语料装配(KW5 C7;只增)
+
+本节只含装配本身。§0–§24 原文不改,只在相关处加指向行。**生产入口不变、仍不可达**;换线是单独一次提交,须负责人授权。
+
+1. **不可达**:`cli/main.ts` 的 real 评测分支仍传 `realEvalUnreachable`,`cli/real-gate.ts` 对 eval 仍走恒拒额度端口(§19.26-wb)。`cmdEvalReal`(`cli/real-eval.ts`)在 `src/` 内零导入者,从 `cli/bin.ts` 沿导入图到不了它与 `cli/real-eval-budget.ts`。两条都由依赖闸钉住。
+2. **固定顺序**:下表任一步失败 = 零登记、零预留、零请求。打开发布版会照常写读取租约(§11.7);数据目录下的 `ledger/`、`eval/`、答题账本目录与 `run_id` 认领在第 11 步建立;其余步骤只读。
+
+   | 步 | 核对 | 拒绝 |
+   |---|---|---|
+   | 1 | 通过物是闸签发的、种类为 `eval`、带冻结题集 | `E_REAL_CORPUS_GATE{pass}` |
+   | 2 | 题集锁的判分口径是 v2 | `E_EVAL_FREEZE{scoring_version}` |
+   | 3 | `run_id` 与登记根形状合法、发布版 id 已给出;存放后端对真语料开放 | `E_REFUSED{eval_args_invalid}`、`E_REAL_CORPUS_GATE{release}`;后端沿用 §20 的拒绝 |
+   | 4 | 当前配置的来源、确认额度与通过物相同 | `E_REAL_CORPUS_GATE{eval_identity}` |
+   | 5 | 报告路径不在数据目录、存放根、登记根、语料根之内,且不存在 | 沿用夹具评测的拒绝 |
+   | 6 | 被测发布版可打开;句柄的 id、信任锚、快照 id 齐全且互相对应 | `E_REAL_CORPUS_GATE{release}` |
+   | 7 | 封存快照可打开,且属于该发布版;来源与文件集合同语料锁精确相等 | `E_REAL_CORPUS_GATE{snapshot_mismatch}` |
+   | 8 | 来源口径(第 4 条) | `E_REAL_CORPUS_GATE{sources_currency}` |
+   | 9 | 按本次配置重算计划,摘要等于已批准的 | `E_REAL_BUDGET_UNCONFIRMED{plan_changed}` |
+   | 10 | 登记根与确认记录一致、工具提交已给出;适配器、协议、模型、账户、端点、凭据 | `E_REAL_CORPUS_GATE{registry_root}`;其余沿用既有拒绝码 |
+   | 11 | 答题账本里没有同一 `run_id`,也没有别的调用身份;随后原子认领 `run_id` | `E_REGISTRY{run_id_reused}`、`E_LEDGER_CONFLICT{ident_mismatch}` |
+   | 12 | 登记(写法同 build 的 attempt) | 沿用登记库的拒绝 |
+
+   登记落盘之后,每笔依次过:登记守卫与中止信号 → 来源标签 → 出站扫描 → 审批 → 预留 → 再核中止信号并认领凭证 → 请求 → 结算。等待预留期间收到中止信号的那一笔不发送,按预留全额结算。
+3. **被测发布版**:id 必须显式给出,不取「当前」。`ReleaseHandle` 增只读可选成员 `snapshot_id`,取自已验签的发布版;读取端没给时真装配拒,不从 id 推断。
+4. **封存语料**:对照臂读到的原文与两臂判分引用的字节,只来自被测发布版对应的封存快照;登记之前全部核过摘要并取齐,运行期不再读快照文件,也不读工作树与语料根。来源口径核的也是这份封存清单,规则同 §24 第 5 条,与当前配置无关。§24 第 7 条的 `not_wired` 不因本节解除:快照含 `stated` 时,打开快照这一步就拒。
+5. **额度**:答题走既有答题账本与预算垫片,先预留后结算;崩溃、超时、用量未知的计法不变。上限按额度身份累计(`capScope: 'quota'`),同一份确认的全部 run 共用。判分在本地进行,不发请求、不占额度。答题以外的用途在这套装配里一律拒。额度端口与计划重算(`cli/real-eval-budget.ts`)是既有实现的装配:账本目录确不存在才算已计 0,是链接、不是目录或读取失败都拒 `ledger_unreadable`。账本绑定 `data_dir`(§7.4 口径不变),换 `data_dir` 就是换账本。`run_id` 在登记之前按「数据目录 × 额度身份」原子认领(`<data_dir>/eval/answer-runs/` 下建一个目录,登记之前落盘,只增不删),所以换登记根交错运行时后到的一次在登记前就拒;认领之后登记失败,该 `run_id` 作废,换一个即可。
+6. **登记与终态**:`start` 的 `kind` 为 `eval`,`gates` 在 build 的键之外加 `eval_lock`、`release`、`snapshot`、`sources_currency`、`plan`;`release_sha256` 必带,取自信任锚。终态按下列次序取第一个成立的:
+   - 收到中止信号 → `aborted`;
+   - 有请求被预算层拒过 → `budget_exhausted`;
+   - 运行抛错,或有请求被 `outbound_scan` 以外的其他层拒过 → `failed`;
+   - 其余 → `completed`。`outbound_scan` 是按题计错的内容拒绝,不改终态。
+
+   `passed` 为真须同时满足:终态 `completed`、同模型证明 `ok`、判分结论通过、口径 v2 的全部门槛通过。没评到的门槛写 `false`。对账或同模型证明不成立时 `identity_proof` 写 `failed`。
+7. **适配器**:`answerModel` 只由 `approveForRegisteredEval` 传入,取题集锁里的答题模型名;评测用自己的适配器实例,审批用途只有 `answer`。build 与合成批的装配仍不传(§19.26-c6 第 3 条的装配约束不变)。它也是 `allowRemoteResponses: true` 的第三个传入点,端点同样钉死在通过物里的那一个。
+8. **报告**:在夹具报告的键之外加 `release_id`、`release_sha256`、`snapshot_id`、`scoring_version`、`plan_sha256`、`quota_id`、`terminal`;`identity_source` 为 `real`;不含夹具专属的 `replay_script_sha256`。报告里的 `passed` 与登记的是同一次计算;中止信号的截止点是报告开始提交之前,之后到达的不改终态与退出码。报告没能提交按「运行抛错」计,终态仍依第 6 条的次序取(没有中止、没有被预算层拒过时是 `failed`),`passed` 恒为假。
+9. **依赖闸清单**:额度端口与计划重算的导入者恰为 `cli/real-gate.ts`、`cli/real-eval-budget.ts`;答题侧已计额聚合的导入者恰为主账本闸(只引类型)与 `cli/real-eval-budget.ts`,`createAnswerDailyReader` 仍零引用;答题垫片与发送端的使用者恰为 `cli/eval-run.ts`、`cli/real-eval.ts`。
+10. **换线前还缺**:`kw eval` 的 `--release`、`--run-id`、`--registry-root` 旗标;`cli/real-gate.ts` 对 eval 接上本节的额度端口与计划重算(凭据检查已接);build 主账本读答题当日合计(§19.24b 第 8 条,目前 build 的日额度不含答题用量);不同额度身份的答题账本之间不合并核当日额度与并发(§19.16 第 26 条、§19.24b 第 7 条的既有口径);确认记录不含被测发布版 id,登记库只记下评的是哪一版。
+11. **锚点**:M-EVALREAL-PASS-BRAND、M-EVALREAL-SCORING-V2、M-EVALREAL-IDENTITY、M-EVALREAL-RELEASE-BOUND、M-EVALREAL-SNAPSHOT-EXACT、M-EVALREAL-SEALED-TEXT、M-EVALREAL-CURRENCY、M-EVALREAL-PLAN-RECOMPUTE、M-EVALREAL-LEDGER-PROBE、M-EVALREAL-LEDGER-RUN-REUSED、M-EVALREAL-RUN-CLAIM、M-EVALREAL-CLAIM-SYNC、M-EVALREAL-RELEASE-EXPLICIT、M-EVALREAL-CAP-QUOTA、M-EVALREAL-ATTEMPT-GUARD、M-EVALREAL-ABORT-CLAIM、M-EVALREAL-OUTBOUND、M-EVALREAL-ANSWER-MODEL、M-EVALREAL-ANSWER-ONLY、M-EVALREAL-START-RELEASE、M-EVALREAL-TERMINAL、M-EVALREAL-IDENTITY-FAILED;依赖闸侧 M-EVALREAL-NO-IMPORTER、M-EVALREAL-UNREACHABLE。见证:`test/cli/real-eval.test.ts`、`test/cli/eval-attempt.test.ts`、`test/gates/{eval-answer-deps,quota-port-deps,attempt-wire-deps,provenance-deps}.test.ts`。

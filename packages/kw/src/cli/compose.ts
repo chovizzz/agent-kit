@@ -68,6 +68,7 @@ import { canonicalJson, sha256Hex } from '../util/hash.js';
 import type { PipelineDeps } from '../pipeline/pipeline.js';
 import { createScanner } from '../scan/scanner.js';
 import { createSourceReader } from '../source/reader.js';
+import { assertAnswerModelMatchesLock } from '../eval/answer-model.js';
 import { deepFreeze } from '../eval/freeze.js';
 import { isBatchBudgetApproval } from './batch-budget-verify.js';
 import type { BatchBudgetApproval } from './batch-budget-verify.js';
@@ -257,10 +258,12 @@ type ApprovalScope = {
   egress?: 'loopback_replay' | 'gated';
   /**
    * 只由两个受闸入口传入:合成批(`approveForSyntheticBatch`)与 build 真路径(`approveForRegisteredBuild`,§19.26-w9):放行 `protocol: responses` 的非回环端点。
-   * 缺省(含 `approveForRealBuild`、夹具路径、旧 eval-judge 路径)= 非回环 responses 仍被
+   * 第三个是 eval 真装配(`approveForRegisteredEval`,§25)。缺省(含 `approveForRealBuild`、夹具路径、旧 eval-judge 路径)= 非回环 responses 仍被
    * M-RESP-REMOTE-GATE 拦。装配与逐次发送两处都认它;不是 `egress: 'gated'` 的一刀切推论。
    */
   allowRemoteResponses?: true;
+  /** 只由 `approveForRegisteredEval` 传入(§25):给了 = 本次构造的适配器实例支持 `answer`,上界名表随之多一个名字;build / 合成批不得给。 */
+  answerModel?: string;
 };
 
 /** 判定质量评测的数据类别(CONTRACT §16.6):对集发往真网关属出境,需 egress.approvals 显式覆盖。 */
@@ -334,6 +337,7 @@ function constructHttp(
   const built = factory({
     ...(protocol !== undefined ? { protocol } : {}),
     models,
+    ...(scope.answerModel !== undefined ? { answerModel: scope.answerModel } : {}),
     temperature: m.params.temperature,
     verifier: createAuthVerifier(gate),
     vouchers: dispatch.vouchers,
@@ -577,15 +581,8 @@ export function approveForRegisteredBuild(
   return realBuildApproval(cfg, host, pass, true);
 }
 
-function realBuildApproval(
-  cfg: ValidatedConfig,
-  host: CliHost,
-  pass: RealCorpusPass,
-  remoteResponses: boolean,
-): Approved {
-  if (!isRealCorpusPass(pass) || pass.kind !== 'build')
-    throw new KwError('E_REAL_CORPUS_GATE', { reason: 'pass' });
-  assertBackendOpen(cfg.storage.backend);
+/** 受闸装配(build 与 eval)共用:适配器可用,且配置与通过物逐项相同;返回收窄后的适配器名。 */
+function gatedAdapterOf(cfg: ValidatedConfig, pass: RealCorpusPass): 'gateway' | 'claude-api' {
   if (cfg.model.adapter !== 'gateway' && cfg.model.adapter !== 'claude-api')
     throw new KwError('E_ADAPTER_UNAVAILABLE', { adapter: cfg.model.adapter });
   // 判定器身份绑定:质量前置核过的身份(adapter / verify 模型 / wire_version)与整份 `model.models`、`protocol` 必须等于
@@ -601,9 +598,22 @@ function realBuildApproval(
     JSON.stringify(sortedEntries(cfg.model.models)) !== JSON.stringify(sortedEntries(pass.models))
   )
     throw new KwError('E_REAL_CORPUS_GATE', { reason: 'judge_identity' });
+  return cfg.model.adapter;
+}
+
+function realBuildApproval(
+  cfg: ValidatedConfig,
+  host: CliHost,
+  pass: RealCorpusPass,
+  remoteResponses: boolean,
+): Approved {
+  if (!isRealCorpusPass(pass) || pass.kind !== 'build')
+    throw new KwError('E_REAL_CORPUS_GATE', { reason: 'pass' });
+  assertBackendOpen(cfg.storage.backend);
+  const adapter = gatedAdapterOf(cfg, pass);
   // MUTATION-ANCHOR: M-S53-REAL-SCOPE-NO-CURATE(改回缺省 PURPOSES / categoriesOf -> 真构建要求 / 授予 curate 用途)
   // 发送授权只认通过物里的审批且只含 pass.purposes 的用途:即使配置里还有 `curate` 审批,逐请求的 check / authorize 也不会放行它
-  return constructHttp(cfg, host, cfg.model.adapter, {
+  return constructHttp(cfg, host, adapter, {
     categories: [pass.corpus.lock.category],
     purposes: pass.purposes,
     egress: 'gated',
@@ -618,6 +628,40 @@ function realBuildApproval(
       .filter((a) => (pass.purposes as readonly string[]).includes(a.purpose))
       .filter((a) => a.categories.includes(pass.corpus.lock.category))
       .map((a) => ({ ...a, categories: [pass.corpus.lock.category] })),
+  });
+}
+
+/**
+ * `kw eval` 真装配的受闸入口(CONTRACT §25):只收 kind `eval` 的通过物,发送授权**只含 `answer`**(通过物的用途里还有 extract / verify,这里不带),
+ * 端点 / 审批 / 模型表 / 协议都取通过物;适配器是评测自己的实例,答题模型名取冻结锁(先核等于配置里的那个)。
+ * 对非回环 `responses` 的放行前提与 build 受闸入口相同:通过物已签发、随后必经登记(`attemptGuard`)与出站扫描才会有请求。
+ * 生产入口不可达:唯一调用方 `cli/real-eval.ts` 在 `src/` 内没有导入者(依赖闸钉住)。
+ */
+export function approveForRegisteredEval(
+  cfg: ValidatedConfig,
+  host: CliHost,
+  pass: RealCorpusPass,
+): Approved {
+  if (!isRealCorpusPass(pass) || pass.kind !== 'eval' || pass.frozen === undefined)
+    throw new KwError('E_REAL_CORPUS_GATE', { reason: 'pass' });
+  assertBackendOpen(cfg.storage.backend);
+  const adapter = gatedAdapterOf(cfg, pass);
+  // MUTATION-ANCHOR: M-EVALREAL-ANSWER-MODEL(不核与锁相等 / 改取角色名 -> 用没冻结过的模型答题)
+  const answerModel = assertAnswerModelMatchesLock(cfg, pass.frozen.lock.arms.model_id);
+  const category = pass.corpus.lock.category;
+  return constructHttp(cfg, host, adapter, {
+    categories: [category],
+    // MUTATION-ANCHOR: M-EVALREAL-ANSWER-ONLY(改用 pass.purposes / 不按用途过滤审批 -> 评测装配也能发 extract / verify)
+    purposes: ['answer'],
+    egress: 'gated',
+    allowRemoteResponses: true,
+    answerModel,
+    pinnedEndpoint: pass.endpoint,
+    models: pass.models,
+    protocol: pass.protocol,
+    approvals: pass.approvals
+      .filter((a) => a.purpose === 'answer' && a.categories.includes(category))
+      .map((a) => ({ ...a, categories: [category] })),
   });
 }
 
