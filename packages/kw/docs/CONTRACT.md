@@ -3289,8 +3289,8 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 起因:cloudflare 安装路径(第二次放行,§21.0 Q8)的放行线同样是「安装说明在干净机器上从零走通」,而它离不开真账号。`walk/run.sh` 增场景 `cf`:一位成员在客户端容器里只执行从 INSTALL「cloudflare 远端存放」一节抽出的块。
 
 1. **开关与凭据闸**(`walk/cf-gate.mjs`)。`KW_WALK_CF=1` 才运行。必填环境变量:`KW_OBJ_REAL_ACCOUNT`(账号标识)、`KW_OBJ_REAL_ADMIN`(管理令牌)、`KW_WALK_CF_PUBLISH_ID` 与 `KW_WALK_CF_PUBLISH_SECRET`(发布者对象凭证,只限测试版本桶读写)、`KW_OBJ_REAL_WK_READ_ID` 与 `KW_OBJ_REAL_WK_READ_SECRET`(Worker 只读凭证,限两个测试桶)。开关未设或为空 → 打印 `SKIPPED`,退出码 3;开关值不是 `1`、缺变量或形状不对 → 退出码 1,只列变量名。两种情况都在任何动作(建工作目录、打包、起容器、发请求)之前结束,不产生通过记录。锚点 **M-DIST-WALK-CF-SWITCH**、**M-DIST-WALK-CF-REQUIRED**、**M-DIST-WALK-CF-SHAPE**、**M-DIST-WALK-CF-GATE-FIRST**。
-2. **凭据不落盘、不进步骤文件与日志**。取值只从环境变量读;进容器只传变量名(`docker exec -e 名`),安装、版本与生成配置三步不传。含账号标识的编辑片段不进日志目录、不显示;占位符 `<account_id>` 经 `--sub-env` 从环境取,不进进程参数。每步命令的输出先扫描凭据、查询令牌与账号标识,命中即失败且不显示(锚点 **M-DIST-WALK-CF-SCREEN**)。收尾再扫成员 `HOME`、`/tmp`(凭据与查询令牌)和日志目录(另加账号标识),命中即失败;账号标识按文档写在 `kw.yaml` 里,所以不在 `HOME` 里查它。
-3. **现场**(`walk/cf-scene.mjs`)。账号上只碰固定的 `kw-itest-wk`、`kw-itest-wk-auth` 两个桶与 Worker `kw-itest-wk`(与真账号测试同一组)。开场与结束各清一次:删 Worker 与两桶全部对象,不删桶;开场清不净就不开始,中途失败也在退出时清。管理令牌是整账户的,所以清理发出的请求另过目标闸,别的桶、别的 Worker、删桶一律零发送即拒(锚点 **M-DIST-WALK-CF-SCENE-GUARD**)。结论只看复核:有残留或查不到都算失败(锚点 **M-DIST-WALK-CF-SCENE-VERIFY**)。
+2. **凭据不落盘、不进步骤文件与日志**。取值只从环境变量读;进容器只传变量名(`docker exec -e 名`),安装、版本与生成配置三步不传。含账号标识的编辑片段不进日志目录、不显示;占位符 `<account_id>` 经 `--sub-env` 从环境取,不进进程参数。每步命令的 stdout / stderr 只留在内存里,扫过凭据、查询令牌与账号标识之后才写进步骤文件、再显示;命中即失败,不落盘也不显示(`walk/cf-capture.mjs`,锚点 **M-DIST-WALK-CF-SCREEN**)。收尾扫描命中时只报固定一行,不回显命中路径。收尾再扫成员 `HOME`、`/tmp`(凭据与查询令牌)和日志目录(另加账号标识),命中即失败;账号标识按文档写在 `kw.yaml` 里,所以不在 `HOME` 里查它。
+3. **现场**(`walk/cf-scene.mjs`)。账号上只碰固定的 `kw-itest-wk`、`kw-itest-wk-auth` 两个桶与 Worker `kw-itest-wk`(与真账号测试同一组)。开场与结束各清一次:删 Worker 与两桶全部对象,不删桶;开场清不净就不开始,中途失败也在退出时清。管理令牌是整账户的,所以清理发出的请求另过目标闸,别的桶、别的 Worker、删桶一律零发送即拒(锚点 **M-DIST-WALK-CF-SCENE-GUARD**);路径段解码后是 `.`、`..`、带分隔符或解不出来的同样拒(锚点 **M-DIST-WALK-CF-SCENE-SEGMENTS**)。结论只看复核:有残留或查不到都算失败(锚点 **M-DIST-WALK-CF-SCENE-VERIFY**)。
 4. **不并发**。`cf` 分支与同一账号上用这组固定资源的真账号测试不能同时跑;由运行方用同一把锁串行,脚本本身不加锁。
 5. **判据**。依次:离线安装 tgz、安装产物里读得到部署包(`walk/bundle-probe.mjs`,c1 也跑;锚点 **M-DIST-WALK-BUNDLE-PROBE**、**M-DIST-WORKER-DIR**)、`kw init`、两处配置编辑、`kw setup cloudflare` 两遍(第二遍全部 `skipped`)、`--check`、估算、构建、查看、`kw pull`、按第一遍输出的 `token_id` 撤销(结果须有 `applied`)、现场清净、扫描零命中。通过记录是结尾的 `[walk cf] PASS cf` 一行。文档与走通的同源闸(M-DIST-DOC-WALK-SYNC)覆盖本节,手动条目 `cf-account`、`cf-env` 由 harness 代做。
 6. **未覆盖**:走通不向已部署的 Worker 发查询,也不核限速(两者由 §20.23、§20.24 的真账号测试覆盖,限速口径以 §20.24 第 12 条为准);不走 `kw remote-purge`;macOS 钥匙串来源的查询令牌。
@@ -3303,8 +3303,9 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 | M-DIST-WALK-CF-REQUIRED | 逐个缺一个变量 |
 | M-DIST-WALK-CF-SHAPE | 逐个给值加尾随空白 |
 | M-DIST-WALK-CF-GATE-FIRST | 开关未设或缺项时直接跑 `run.sh cf`,工作目录零新增 |
-| M-DIST-WALK-CF-SCREEN | 命令输出里植入待查值 |
+| M-DIST-WALK-CF-SCREEN | 命令输出里植入待查值:步骤文件零写入、终端零输出 |
 | M-DIST-WALK-CF-SCENE-GUARD | 别的桶、别的 Worker、删桶 |
+| M-DIST-WALK-CF-SCENE-SEGMENTS | 编码的点段与分隔符 |
 | M-DIST-WALK-CF-SCENE-VERIFY | 列举失败、状态查不到、有残留 |
 | M-DIST-WALK-BUNDLE-PROBE | 部署包缺失或不完整 |
 | M-DIST-WORKER-DIR | 安装布局下目录名改错 |

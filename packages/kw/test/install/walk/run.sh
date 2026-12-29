@@ -175,17 +175,21 @@ STEP_RC=0
 STEP_OUT=""
 STEP_ERR=""
 
-# cf 的取值扫描:命令输出先过扫描再显示;命中(凭据、查询令牌或账号标识)即失败且不显示。别的场景不做
+# cf 的待查值(凭据、查询令牌、账号标识)
 CF_NEEDLES=""
-screen_output() {
-  [ "$SCEN" = cf ] || return 0
-  local d="$WORK/screen-$STEP_N"
-  mkdir "$d"
-  cp "$@" "$d/"
-  # MUTATION-ANCHOR: M-DIST-WALK-CF-SCREEN
-  KW_WALK_NEEDLES="$CF_NEEDLES" "$NODE" "$HERE/walk-scan.mjs" needles --root "$d" >/dev/null 2>&1 ||
-    fail "credential or account id in command output (not shown)"
-  rm -rf "$d"
+# 跑一条命令,stdout / stderr 存到 $1 / $2;stdin 由调用方给。cf:输出先在内存里扫,命中则两个文件都不写
+# (cf-capture.mjs,退出码 97)。别的场景直接重定向
+capture() {
+  local out="$1" err="$2"
+  shift 2
+  if [ "$SCEN" != cf ]; then
+    "$@" >"$out" 2>"$err"
+    return
+  fi
+  KW_WALK_NEEDLES="$CF_NEEDLES" "$NODE" "$HERE/cf-capture.mjs" "$out" "$err" "$@"
+}
+screened() {
+  [ "$1" != 97 ] || [ "$SCEN" != cf ] || fail "credential or account id in command output (not shown, not saved)"
 }
 
 # 一步命令:$1 角色 $2 容器 $3 用户 $4 工作目录 $5 编号,其余是 docker exec 的额外参数(只传环境变量名)
@@ -199,13 +203,13 @@ step() {
   say "$role/$id: \$ $cmd"
   set +e
   if [ "$id" = mcp ]; then
-    perl -e 'alarm shift; exec @ARGV' 900 "$DOCKER" exec -u "$user" -w "$wd" "$@" "$ctr" node /opt/kw-walk/mcp-probe.mjs "$cmd" >"$base.out" 2>"$base.err" </dev/null
+    capture "$base.out" "$base.err" perl -e 'alarm shift; exec @ARGV' 900 "$DOCKER" exec -u "$user" -w "$wd" "$@" "$ctr" node /opt/kw-walk/mcp-probe.mjs "$cmd" </dev/null
   else
-    perl -e 'alarm shift; exec @ARGV' 900 "$DOCKER" exec -u "$user" -w "$wd" "$@" "$ctr" sh -c "$cmd" >"$base.out" 2>"$base.err" </dev/null
+    capture "$base.out" "$base.err" perl -e 'alarm shift; exec @ARGV' 900 "$DOCKER" exec -u "$user" -w "$wd" "$@" "$ctr" sh -c "$cmd" </dev/null
   fi
   STEP_RC=$?
   set -e
-  screen_output "$base.out" "$base.err"
+  screened "$STEP_RC"
   show "$role/$id out" "$base.out"
   show "$role/$id err" "$base.err"
   say "$role/$id: rc=$STEP_RC"
@@ -343,11 +347,15 @@ $KW_CF_ACCOUNT"
         # shellcheck disable=SC2086
         "$NODE" "$HERE/walk-steps.mjs" edit "$id" $SUBS >"$WORK/cf-edit.yaml" || fail "no edit block for $id"
         say "client/$id: edit $CFG (content not shown)"
-        "$DOCKER" exec -i -u 1000 "$C" node /opt/kw-walk/walk-edit.mjs "$id" "$CFG" <"$WORK/cf-edit.yaml" >"$WORK/cf-edit.out" 2>&1 || {
-          screen_output "$WORK/cf-edit.out"
-          show "client/$id" "$WORK/cf-edit.out"
+        set +e
+        capture "$WORK/cf-edit.out" "$WORK/cf-edit.err" "$DOCKER" exec -i -u 1000 "$C" node /opt/kw-walk/walk-edit.mjs "$id" "$CFG" <"$WORK/cf-edit.yaml"
+        STEP_RC=$?
+        set -e
+        screened "$STEP_RC"
+        if [ "$STEP_RC" != 0 ]; then
+          show "client/$id" "$WORK/cf-edit.err"
           fail "client/$id"
-        }
+        fi
         say "client/$id: rc=0"
         continue
         ;;
@@ -392,11 +400,14 @@ $KW_CF_ACCOUNT"
 
   # 凭据与查询令牌不得落进成员 HOME 或 /tmp(账号标识按文档写在 kw.yaml 里,这里不查它);日志里连账号标识一起查
   local hits=0
+  # 命中时扫描输出里是文件路径(文件名本身可能带值):只在通过时显示,失败只给固定一行
   KW_WALK_NEEDLES="$secrets" "$DOCKER" exec -u 0 -e KW_WALK_NEEDLES "$C" node /opt/kw-walk/walk-scan.mjs needles \
-    --root /kwhome --root /tmp >"$LOGS/scan-cf-home.log" 2>&1 || hits=1
-  show scan "$LOGS/scan-cf-home.log"
+    --root /kwhome --root /tmp >"$WORK/scan-cf-home.txt" 2>&1 || hits=1
   KW_WALK_NEEDLES="$CF_NEEDLES" "$NODE" "$HERE/walk-scan.mjs" needles --root "$LOGS" >"$WORK/scan-logs.txt" 2>&1 || hits=1
-  show scan "$WORK/scan-logs.txt"
+  if [ "$hits" = 0 ]; then
+    show scan "$WORK/scan-cf-home.txt"
+    show scan "$WORK/scan-logs.txt"
+  fi
   [ "$hits" = 0 ] || fail "credential found in walk output, member HOME or /tmp"
 }
 

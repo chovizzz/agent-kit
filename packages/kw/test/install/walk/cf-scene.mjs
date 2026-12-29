@@ -18,6 +18,16 @@ export const CF_SCENE = Object.freeze({
 const API_HOST = 'api.cloudflare.com';
 const API_ORIGIN = `${['https', ''].join(':')}//${API_HOST}`;
 
+/** 解码后会改变路径分段或目标的段:`.`、`..`、带分隔符,或解不出来。 */
+function rewritesPath(/** @type {string} */ seg) {
+  try {
+    const d = decodeURIComponent(seg);
+    return d === '.' || d === '..' || d.includes('/') || d.includes('\\');
+  } catch {
+    return true;
+  }
+}
+
 /**
  * 清理允许发出的请求。平台接口:令牌核验的两个 GET、本 Worker 的设置读取与删除;对象接口:两个固定桶里的
  * 列举与单键删除。
@@ -26,7 +36,9 @@ const API_ORIGIN = `${['https', ''].join(':')}//${API_HOST}`;
  */
 export function sceneAllowed(at, req) {
   const { method, origin, path } = req;
-  if (path.includes('..') || path.includes('#')) return false;
+  if (path.includes('..') || path.includes('#') || path.includes('\\')) return false;
+  // MUTATION-ANCHOR: M-DIST-WALK-CF-SCENE-SEGMENTS(不解码看段 -> `%2e%2e` 之类经规范化指向别的桶)
+  if (path.split('?', 1)[0]?.split('/').some(rewritesPath) === true) return false;
   if (origin === API_ORIGIN) {
     const base = `/client/v4/accounts/${at.account}`;
     if (

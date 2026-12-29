@@ -184,6 +184,14 @@ describe('现场清理的目标闸', () => {
     req('DELETE', OBJECT, `/${CF_SCENE.bucket}/`),
     req('DELETE', OBJECT, `/${CF_SCENE.bucket}/owner?uploadId=1`),
     req('DELETE', OBJECT, `/${CF_SCENE.bucket}/../other-bucket/owner`),
+    // MUTATION-ANCHOR(测试侧): M-DIST-WALK-CF-SCENE-SEGMENTS
+    req('DELETE', OBJECT, `/${CF_SCENE.bucket}/%2e%2e/other-bucket/owner`),
+    req('DELETE', OBJECT, `/${CF_SCENE.bucket}/%2E%2E/other-bucket/owner`),
+    req('DELETE', OBJECT, `/${CF_SCENE.bucket}/.%2e/other-bucket/owner`),
+    req('DELETE', OBJECT, `/${CF_SCENE.bucket}/./owner`),
+    req('DELETE', OBJECT, `/${CF_SCENE.bucket}/a%2F..%2F..%2Fother-bucket`),
+    req('DELETE', OBJECT, `/${CF_SCENE.bucket}/a\\b`),
+    req('DELETE', OBJECT, `/${CF_SCENE.bucket}/%zz`),
     req('PUT', OBJECT, `/${CF_SCENE.bucket}/owner`),
     req('GET', OBJECT, `/${CF_SCENE.bucket}/owner`),
     req('DELETE', API, `${BASE}/workers/scripts/other-worker`),
@@ -277,57 +285,95 @@ describe('M-DIST-WALK-CF-SCENE-VERIFY:清理结论只看复核', () => {
   });
 });
 
-describe('M-DIST-WALK-CF-SCREEN:命令输出先扫描、后显示', () => {
-  const fn = /^screen_output\(\) \{\n[\s\S]*?^\}\n/m.exec(RUN)?.[0] ?? '';
+describe('M-DIST-WALK-CF-SCREEN:命令输出先在内存里扫,通过才落盘与显示', () => {
   const needle = 'c'.repeat(64);
 
-  /** 只取 run.sh 里的这一个函数执行;`fail` 换成打印加退出。 */
-  const screen = (body: string, scen = 'cf') => {
+  /** 经 cf-capture.mjs 跑一段 node 代码;返回退出状态与两个步骤文件的内容(没写 = null)。 */
+  const capture = (code: string, needles = needle) => {
     const work = temp();
     const out = join(work, 'step.out');
-    writeFileSync(out, body);
+    const err = join(work, 'step.err');
+    const r = spawnSync(
+      process.execPath,
+      [join(W, 'cf-capture.mjs'), out, err, process.execPath, '-e', code],
+      { encoding: 'utf8', env: { PATH: PATH_ENV, KW_WALK_NEEDLES: needles } },
+    );
+    const files = readdirSync(work).sort();
+    const read = (f: string): string | null =>
+      files.includes(f) ? readFileSync(join(work, f), 'utf8') : null;
+    return { r, files, out: read('step.out'), err: read('step.err') };
+  };
+
+  // MUTATION-ANCHOR(测试侧): M-DIST-WALK-CF-SCREEN
+  it.each(['stdout', 'stderr'])('%s 里有待查值 -> 97,两个文件都不写,终端零输出', (stream) => {
+    const c = capture(`process.${stream}.write('value ' + 'c'.repeat(64))`);
+    expect(c.r.status).toBe(97);
+    expect(c.files).toEqual([]);
+    expect(c.r.stdout + c.r.stderr).toBe('');
+  });
+
+  it('对照:干净输出写进两个文件,退出码照传', () => {
+    const c = capture("process.stdout.write('o'); process.stderr.write('e'); process.exit(5)");
+    expect([c.r.status, c.out, c.err]).toEqual([5, 'o', 'e']);
+  });
+
+  it.each([
+    ['没有待查值', ''],
+    ['待查值太短', 'short'],
+  ])('%s -> 2,命令不跑', (_n, needles) => {
+    const c = capture("process.stdout.write('ran')", needles);
+    expect(c.r.status).toBe(2);
+    expect(c.files).toEqual([]);
+  });
+
+  /** 只取 run.sh 里的这两个函数执行;`fail` 换成打印加退出。 */
+  const viaRunSh = (code: string, scen: string) => {
+    const fns = ['capture', 'screened'].map((n) => {
+      const body = new RegExp(`^${n}\\(\\) \\{\\n[\\s\\S]*?^\\}\\n`, 'm').exec(RUN)?.[0];
+      expect(body, n).toBeDefined();
+      return body as string;
+    });
+    const work = temp();
+    const out = join(work, 'step.out');
     const script = [
       'set -euo pipefail',
       'fail() { echo "FAIL $*"; exit 1; }',
-      fn,
-      'screen_output "$OUT"',
-      'echo SHOWN',
+      ...fns,
+      'set +e',
+      'capture "$OUT" "$OUT.err" "$NODE" -e "$CODE" </dev/null',
+      'rc=$?',
+      'set -e',
+      'screened "$rc"',
+      'cat "$OUT"',
     ].join('\n');
-    return spawnSync('bash', ['-c', script], {
+    const r = spawnSync('bash', ['-c', script], {
       encoding: 'utf8',
       env: {
         PATH: PATH_ENV,
         SCEN: scen,
-        WORK: work,
         NODE: process.execPath,
         HERE: W,
-        STEP_N: '1',
         CF_NEEDLES: needle,
         OUT: out,
+        CODE: code,
       },
     });
+    return { r, files: readdirSync(work) };
   };
 
-  // MUTATION-ANCHOR(测试侧): M-DIST-WALK-CF-SCREEN
-  it('输出里有待查值 -> 失败、不显示、失败信息不带值', () => {
-    expect(fn).not.toBe('');
-    const r = screen(`token was ${needle}\n`);
-    expect(r.status).toBe(1);
-    expect(r.stdout).toContain('FAIL credential or account id in command output');
-    expect(r.stdout).not.toContain('SHOWN');
-    expect(r.stdout + r.stderr).not.toContain(needle);
+  it('run.sh 的 cf 走内存扫描:命中即失败、零落盘、不带值;别的场景不扫', () => {
+    const code = "process.stdout.write('c'.repeat(64))";
+    const hit = viaRunSh(code, 'cf');
+    expect(hit.r.status).toBe(1);
+    expect(hit.r.stdout).toContain('FAIL credential or account id in command output');
+    expect(hit.r.stdout + hit.r.stderr).not.toContain(needle);
+    expect(hit.files).toEqual([]);
+    expect(viaRunSh(code, 'c1').r.stdout).toBe(needle);
   });
 
-  it('对照:干净输出放行;别的场景不扫', () => {
-    expect(screen('ok\n').stdout).toBe('SHOWN\n');
-    expect(screen(`${needle}\n`, 'c1').stdout).toBe('SHOWN\n');
-  });
-
-  it('每一步命令在显示输出之前先过扫描', () => {
-    const scan = RUN.indexOf('screen_output "$base.out" "$base.err"');
-    const show = RUN.indexOf('show "$role/$id out" "$base.out"');
-    expect(scan).toBeGreaterThanOrEqual(0);
-    expect(show).toBeGreaterThan(scan);
+  it('步骤与配置编辑的命令都经 capture,docker 输出不直接重定向进步骤文件', () => {
+    expect(RUN.match(/^\s*capture "\$(base|WORK)[^\n]*"\$DOCKER" exec/gm)).toHaveLength(3);
+    expect(RUN).not.toMatch(/mcp-probe\.mjs "\$cmd" >|sh -c "\$cmd" >/);
   });
 });
 
