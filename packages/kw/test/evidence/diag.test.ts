@@ -66,6 +66,15 @@ describe('语义丢弃诊断:原因 × 字段名(§23)', () => {
     ]);
   });
 
+  it('判定器多给的键不进计数,与对象自带属性同名的键也一样', async () => {
+    // `constructor` / `toString` 在请求字段对象上按原型可读到,只靠「请求过没有」挡不住
+    const extra = { constructor: 'unsupported', toString: 'unsupported', 'zq-key': 'unsupported' };
+    expect(await diagOf(judgeOf({ entity: 'unsupported' }, extra))).toEqual([
+      'semantic_unsupported.entity_or_attribute',
+      'semantic_unsupported.entity_or_attribute.entity',
+    ]);
+  });
+
   it('负例:只有降级字段没过 -> 照常签发,无诊断计数', async () => {
     expect(
       await diagOf(judgeOf({ effective_date: 'unsupported' }), { effective_date: '2026-01-05' }),
