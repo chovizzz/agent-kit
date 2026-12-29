@@ -22,6 +22,12 @@ export type WorkerBundle = {
   readonly compatibilityFlags: readonly string[];
 };
 
+/**
+ * 产物目录名(相对包目录)。与 `tsconfig.worker.json` 的 `outDir`、`package.json` 的 `files` 是同一个名字
+ * (§21.13);进程装配(`cli/bin.ts`)只从这里取。
+ */
+// MUTATION-ANCHOR: M-DIST-WORKER-DIR
+export const WORKER_BUNDLE_DIR = 'dist-worker';
 /** 入口模块名(相对产物根)。 */
 export const WORKER_MAIN = 'worker/index.js';
 /**

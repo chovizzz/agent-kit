@@ -15,3 +15,7 @@ export declare function syncProblems(
   },
 ): string[];
 export declare function resolve(text: string, subs: Record<string, string>): string;
+export declare function subsFrom(
+  args: readonly string[],
+  env: Readonly<Record<string, string | undefined>>,
+): Record<string, string>;
