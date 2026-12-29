@@ -118,7 +118,7 @@ describe('未接线:配置与重建两处都拒', () => {
     expect(r.err).toBe('error: E_CONFIG {"path":"sources[0].currency","reason":"not_wired"}\n');
     expect(tree(e, '/home/u')).toEqual(before);
   });
-  it('重建含 stated 的快照(当前配置是 explicit)-> E_CONFIG{rebuild,not_wired},存储与额度账本不变', async () => {
+  it('重建含 stated 的快照(当前配置是 explicit)-> E_CONFIG{rebuild,not_wired},存储与封存快照不变,没有新的额度预留', async () => {
     wired.open = true;
     const e = await fresh(true);
     const snap = snapOf(await okBuild(e));

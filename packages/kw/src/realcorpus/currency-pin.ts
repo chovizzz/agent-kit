@@ -40,6 +40,7 @@ export function sourcesCurrencyPinned(
   pin: string | null | undefined,
   sources: readonly CurrencySource[],
 ): boolean {
+  // MUTATION-ANCHOR: M-CUR-PIN-KNOWN(去掉 -> 不认识的取值按 explicit 放行)
   if (!sources.every(known)) return false;
   // MUTATION-ANCHOR: M-CUR-ACCEPT-PIN(缺键恒放行 / 带键不核 -> 真语料可以不经验收方打开 stated)
   if (pin === undefined || pin === null) return !sources.some((s) => s.currency === 'stated');

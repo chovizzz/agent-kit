@@ -29,7 +29,8 @@ export async function assertCurrencyApproved(
   pass: RealCorpusPass,
   rebuildSnapshotId: string | undefined,
 ): Promise<void> {
-  assertPass(pass); // 先认通过物,再读它的来源或打开快照
+  // MUTATION-ANCHOR: M-CUR-PASS-FIRST(去掉 -> 伪造的通过物先被解引用或先打开快照,不再报 pass)
+  assertPass(pass);
   // MUTATION-ANCHOR: M-CUR-ACCEPT-SEALED(重建改核当前配置 / 通过物来源 -> 旧快照的 stated 不受验收记录约束)
   const sources =
     rebuildSnapshotId === undefined
