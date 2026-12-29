@@ -11,6 +11,12 @@
  *    4. 逐工具冒烟(initialize、tools/list、四个工具),无令牌 / 错令牌 / 非 POST / 带查询串的固定应答;
  *    5. Worker 的两桶只读凭证:读 `owner` 200,写两桶都被平台拒(403 AccessDenied),写后读回不存在;
  *    6. `--revoke` 后有上限地轮询到同令牌 401,记生效时延;普通重跑令牌一步 `token_revoked`(不复活)。
+ *    开门块(6b3 开门)另加两项核实,并在同一现场里做(既有作业钉了用例数,且不另起一次部署):
+ *    a. 限速跨请求生效(第 5 步之后):同一令牌每轮并发 `RATE_PROBE.perRound` 个 `ping`,至多 `RATE_PROBE.rounds` 轮,
+ *       须有一轮见到固定 429(体与 `no-store` 都对)、同轮有 200、没有别的应答;阈值用生产常量,不改。之后有上限地轮询到
+ *       200(令牌桶回填)再往下。观测值打 `WK-RATE`。
+ *    b. 首次 setup 返回后(先于对它的断言,失败也记)读 Worker 设置的原始应答,`WK-OBS` 只记 `observability` 的键名与
+ *       布尔;setup 成功后再用生产的 `workerSettings` 解析同一接口,须不报 `api_shape` 且平台请求日志是关的。
  *  - 输出与错误里零命中:凭证、账号、令牌值、workers.dev 子域。
  * 资源只用 `worker-env.ts` 的固定名;开始(钩子与每次尝试)与结束都走同一个 `cleanupScene`:删 Worker、清空两个
  * Worker 桶(含 `setup` 写在桶根的键)、删探测桶,再复核;有残留或任一项查不到即判失败。
@@ -39,6 +45,7 @@ import { createS3ObjectStore } from '../../src/object/s3.js';
 import type { HttpResponse, HttpSend } from '../../src/object/s3.js';
 import { amzDateOf, authorizationHeader, uriEncode } from '../../src/object/sigv4.js';
 import { createRemotePublisher } from '../../src/remote/orchestrate.js';
+import { RATE_CAPACITY } from '../../src/mcp/limits.js';
 import { createCfAdminApi } from '../../src/setup/cf-api.js';
 import { CLOUDFLARE_STEP_IDS } from '../../src/setup/cloudflare.js';
 import { cloudflareTargetId } from '../../src/util/endpoint.js';
@@ -56,6 +63,7 @@ import { guardSend, readObjectRealEnv, s3ErrorCode, signerOf } from './env.js';
 import type { Pair } from './env.js';
 import {
   CLEANUP_LIMITS,
+  RATE_PROBE,
   WK,
   apiGuardAdmin,
   apiGuardDelete,
@@ -64,7 +72,10 @@ import {
   countWrites,
   isFault,
   mkBucketName,
+  observabilityShape,
   pollSettling,
+  rateRound,
+  rateSeen,
   readWorkerRealEnv,
   recoveredOk,
   s3GuardWk,
@@ -74,7 +85,7 @@ import {
   workerGuard,
   workerOrigin,
 } from './worker-env.js';
-import type { ScenePorts } from './worker-env.js';
+import type { RateHit, RateRound, ScenePorts } from './worker-env.js';
 
 const base = readObjectRealEnv(process.env);
 const wk = readWorkerRealEnv(process.env, base);
@@ -408,6 +419,60 @@ if (base.kind === 'off' || wk.kind === 'off') {
     };
   };
 
+  /** 开门块核实 b:Worker 设置的原始应答 -> 一行 `WK-OBS`(只有键名与布尔);读不到也只记一行,不抛。 */
+  async function logObservability(): Promise<void> {
+    try {
+      const st = await api('GET', `${apiBase}/workers/scripts/${WK.worker}/settings`);
+      log(
+        `WK-OBS status=${st.status} ${st.status === 200 ? observabilityShape(st.json) : 'obs=unreadable'}`,
+      );
+    } catch {
+      log('WK-OBS status=error obs=unreadable');
+    }
+  }
+
+  /**
+   * 开门块核实 a:每轮并发 `RATE_PROBE.perRound` 个 `ping`(同一令牌),至多 `RATE_PROBE.rounds` 轮;任一轮成立
+   * (`rateSeen`)即通过,任一轮出现别的应答即失败,用完轮数都没见到 429 即失败。之后有上限地轮询到 200。
+   */
+  async function probeRate(origin: string, bearer: string): Promise<void> {
+    const ping = { jsonrpc: '2.0', id: 30, method: 'ping' };
+    let seen: RateRound | null = null;
+    for (let round = 1; round <= RATE_PROBE.rounds && seen === null; round++) {
+      const t0 = Date.now();
+      const hits = await Promise.all(
+        Array.from({ length: RATE_PROBE.perRound }, async (): Promise<RateHit> => {
+          try {
+            const s = await callWorker(origin, { bearer, body: ping });
+            return { status: s.status, text: s.text, cacheControl: s.headers['cache-control'] };
+          } catch {
+            return { error: true };
+          }
+        }),
+      );
+      const r = rateRound(hits, FIXED.rate.body);
+      log(
+        `WK-RATE round=${round} n=${hits.length} ok=${r.ok} limited=${r.limited} other=${r.other} capacity=${RATE_CAPACITY} ms=${Date.now() - t0}`,
+      );
+      expect(r.other, 'unexpected replies during the rate probe').toBe(0);
+      if (rateSeen(r)) seen = r;
+    }
+    expect(
+      seen,
+      'no fixed 429 across rounds: the rate limit did not hold across requests',
+    ).not.toBeNull();
+    const refill = await pollSettling({
+      maxTries: 100,
+      deadlineMs: 60_000,
+      now: Date.now,
+      onFault: () => faults++,
+      call: () => callWorker(origin, { bearer, body: ping, uncounted: true }),
+      hit: (s) => s.status === 200,
+    });
+    log(`WK-RATE-REFILL ms=${String(refill.ms)} tries=${refill.tries} errors=${refill.errors}`);
+    expect(refill.ms, 'token bucket never refilled').not.toBeNull();
+  }
+
   /** 输出零命中。放在判定与重做之外:命中不会被记成「无结论」;输出与敏感值跨尝试累积,中途失败也扫。 */
   const assertNoEcho = (): void => {
     for (const text of outputs)
@@ -463,6 +528,8 @@ if (base.kind === 'off' || wk.kind === 'off') {
             minted.add(qv);
             // 1. setup 从零、重跑零 apply、--check 零写
             const one = await setup(qv);
+            // 开门块核实 b:先记 observability 的真实形状(只有键名与布尔),再断言 setup;这里不抛
+            await logObservability();
             expect(one.err === '', `first setup stderr len=${one.err.length}`).toBe(true);
             expect(one.code).toBe(0);
             expect(writes, 'write counter is wired').toBeGreaterThan(0);
@@ -478,6 +545,16 @@ if (base.kind === 'off' || wk.kind === 'off') {
               expect(s1.steps.find((s) => s.id === id)?.outcome, id).toBe('applied');
             const rid = s1.token_id;
             expect(rid).toMatch(/^tk-[0-9a-f]{20}$/);
+            // 开门块核实 b:生产解析在真应答上不报 api_shape,平台请求日志是关的
+            const ws = await createCfAdminApi({
+              account,
+              adminValue: on.admin,
+              send: adminSend,
+            }).workerSettings(WK.worker);
+            expect(
+              ws === null ? 'worker_missing' : [ws.observability, ws.logpush === true],
+              'worker settings parsed by production code',
+            ).toEqual([false, false]);
             // 1b. workers.dev 路由由 setup 打开:读回,并在其后立即轮询就绪(时限口径仍从打开后起算)
             const sub = await api('GET', `${apiBase}/workers/subdomain`);
             const subName = (sub.json as { result?: { subdomain?: unknown } } | null)?.result
@@ -593,6 +670,9 @@ if (base.kind === 'off' || wk.kind === 'off') {
               expect([w.status, w.code], w.bucket).toEqual([403, 'AccessDenied']);
               expect((await s3Key('GET', w.bucket, probeKey, adm)).status, w.bucket).toBe(404);
             }
+
+            // 开门块核实 a:限速跨请求生效(同一令牌并发超过限额 -> 固定 429);之后等令牌桶回填
+            await probeRate(origin, qv);
 
             // 6. 撤销与生效时延;不复活
             const before = await callWorker(origin, {

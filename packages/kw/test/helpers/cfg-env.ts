@@ -12,7 +12,8 @@ export type CfgEnv = {
   validate: (yaml: string) => Promise<ValidatedConfig>;
 };
 
-export function cfgEnv(): CfgEnv {
+/** `x5Backends`:收窄 X5 的放行集合(只能收窄;用于「X5 在先」的优先级用例)。 */
+export function cfgEnv(o: { x5Backends?: readonly string[] } = {}): CfgEnv {
   const mem = new MemFs(1000);
   mem.mkdirp('/home/u', 0o755);
   mem.mkdirp('/repo/.git');
@@ -37,6 +38,7 @@ export function cfgEnv(): CfgEnv {
         toolRepoRoot: '/repo',
         uid: 1000,
         now: NOW,
+        ...(o.x5Backends === undefined ? {} : { x5Backends: o.x5Backends }),
       }),
   };
 }

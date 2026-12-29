@@ -119,7 +119,8 @@ function mirrorOf(
 }
 
 /**
- * 本机读者的镜像核对(§20.4,M-RS-MIRROR-ORIGIN):`local` -> null(不核);`ssh` -> 来源记录须属本目标;其余 -> `not_wired`。
+ * 本机读者的镜像核对(§20.4,M-RS-MIRROR-ORIGIN):`local` -> null(不核);`ssh` / `cloudflare` -> 来源记录须属本目标
+ * (目标身份同 `remoteTargetIdOf`);其余 -> `not_wired`。
  * 只计算目标身份,不构造传输。
  */
 export function mirrorCheckOf(cfg: Cfg, host: CliHost, env: StoreEnv): MirrorCheck | null {

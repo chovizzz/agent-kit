@@ -1,7 +1,11 @@
 import { assert, describe, expect, it } from 'vitest';
 import { OPEN_BACKENDS } from '../../src/cli/backends.js';
 import type { ValidatedSource } from '../../src/config/types.js';
-import { checkFixtureConditions, requireRealApprovals } from '../../src/config/validate.js';
+import {
+  X5_BACKENDS,
+  checkFixtureConditions,
+  requireRealApprovals,
+} from '../../src/config/validate.js';
 import { EXIT_CODE_OF, KwError, exitCodeOf } from '../../src/ports/errors.js';
 import type { KwErrorCode } from '../../src/ports/errors.js';
 import { BASE_YAML, CLOUDFLARE_STORAGE, cfgEnv, codeOf, patch } from '../helpers/cfg-env.js';
@@ -499,6 +503,18 @@ describe('第 1 块策略规则(退出码 3)', () => {
       else expect(r.code, b).toBe('E_BACKEND_UNAVAILABLE');
     }
     expect(passed).toEqual([...OPEN_BACKENDS]);
+    expect([...X5_BACKENDS]).toEqual([...OPEN_BACKENDS]);
+  });
+  it('X5 的测试缝只能收窄:收窄到 local -> ssh 也拒;空集 -> local 也拒;不传 -> 生产集合', async () => {
+    const ssh =
+      BASE_YAML + 'storage:\n  backend: ssh\n  ssh: {host: h, dir: /d, approval_id: a1}\n';
+    const narrowed = cfgEnv({ x5Backends: ['local'] });
+    expect((await codeOf(narrowed.validate(ssh))).code).toBe('E_BACKEND_UNAVAILABLE');
+    expect((await codeOf(narrowed.validate(BASE_YAML))).code).toBe('NO_ERROR');
+    expect((await codeOf(cfgEnv({ x5Backends: [] }).validate(BASE_YAML))).code).toBe(
+      'E_BACKEND_UNAVAILABLE',
+    );
+    expect((await codeOf(cfgEnv().validate(ssh))).code).toBe('NO_ERROR');
   });
   describe('审批 endpoint 的存放形状(KW6 6a4,§20.9)', () => {
     const SCHEME = ['ssh', '//'].join(':');

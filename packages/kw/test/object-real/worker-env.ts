@@ -443,3 +443,76 @@ export function assertSceneClean(r: SceneReport): void {
       `WK-CLEANUP residue=[${residue.join(',')}] unknown=[${r.unknown.join(',')}] ${sceneLine(r)} key_buckets=[${r.keyResidue.join(',')}]`,
     );
 }
+
+/**
+ * 开门块(6b3 开门)真账号核实 b:Worker 设置应答里 `observability` 的形状,只取键名与布尔(不取任何别的值)。
+ * 输出是一行固定文法:`obs=<absent|null|bad|keys:a,b> enabled=<true|false|absent|bad> logs=<…> traces=<…> logpush=<…>`;
+ * 分项写作 `absent | null | bad | keys:<键名>/enabled=<true|false|absent|bad>`。键名只收 `[a-z_]{1,32}`,别的键记作 `?`。
+ * 应答不是 `{success:true, result:{…}}` 的信封 -> `obs=unreadable`(只记这一个词)。
+ */
+export function observabilityShape(json: unknown): string {
+  const isObj = (v: unknown): v is Record<string, unknown> =>
+    typeof v === 'object' && v !== null && !Array.isArray(v);
+  const keysOf = (o: Record<string, unknown>): string =>
+    Object.keys(o)
+      .map((k) => (/^[a-z_]{1,32}$/.test(k) ? k : '?'))
+      .sort()
+      .join(',');
+  const flag = (o: Record<string, unknown>, k: string): string => {
+    if (!Object.hasOwn(o, k)) return 'absent';
+    const v = o[k];
+    return typeof v === 'boolean' ? String(v) : 'bad';
+  };
+  const part = (v: unknown): string => {
+    if (v === undefined) return 'absent';
+    if (v === null) return 'null';
+    if (!isObj(v)) return 'bad';
+    return `keys:${keysOf(v)}/enabled=${flag(v, 'enabled')}`;
+  };
+  // MUTATION-ANCHOR: M-OREAL-WK-OBS-ENVELOPE
+  if (!isObj(json) || json['success'] !== true || !isObj(json['result'])) return 'obs=unreadable';
+  const r = json['result'];
+  const ob = r['observability'];
+  const lp = flag(r, 'logpush');
+  if (ob === undefined || ob === null || !isObj(ob))
+    return `obs=${ob === undefined ? 'absent' : ob === null ? 'null' : 'bad'} enabled=absent logs=absent traces=absent logpush=${lp}`;
+  return `obs=keys:${keysOf(ob)} enabled=${flag(ob, 'enabled')} logs=${part(ob['logs'])} traces=${part(ob['traces'])} logpush=${lp}`;
+}
+
+/** 开门块真账号核实 a:一轮并发请求的结局(状态码、应答体、`cache-control`;传输失败记 `error`)。 */
+export type RateHit =
+  | { readonly status: number; readonly text: string; readonly cacheControl: string | undefined }
+  | { readonly error: true };
+
+/** 限速一轮的计数与判定(纯函数)。 */
+export type RateRound = {
+  readonly ok: number;
+  /** 固定 429 应答(体 = 固定字节,带 `no-store`)。 */
+  readonly limited: number;
+  /** 其余一切(别的状态、429 而体或头不对、传输失败)。 */
+  readonly other: number;
+};
+
+/**
+ * 一轮的计数:200 记 `ok`;429 且应答体等于固定字节、`cache-control` 恰为 `no-store` 记 `limited`;其余记 `other`。
+ * 成立条件(`rateSeen`):`limited > 0`、`ok > 0`、`other = 0`。`ok > 0` 防「阈值被改成 0 / 一律 429」也算成立。
+ */
+export function rateRound(hits: readonly RateHit[], fixedBody: string): RateRound {
+  let ok = 0;
+  let limited = 0;
+  let other = 0;
+  for (const h of hits) {
+    if ('error' in h) other++;
+    else if (h.status === 200) ok++;
+    // MUTATION-ANCHOR: M-OREAL-WK-RATE-FIXED
+    else if (h.status === 429 && h.text === fixedBody && h.cacheControl === 'no-store') limited++;
+    else other++;
+  }
+  return { ok, limited, other };
+}
+
+// MUTATION-ANCHOR: M-OREAL-WK-RATE-SEEN
+export const rateSeen = (r: RateRound): boolean => r.limited > 0 && r.ok > 0 && r.other === 0;
+
+/** 限速核实的上限:每轮并发数与至多几轮(阈值不在这里,用生产的 `RATE_CAPACITY`)。 */
+export const RATE_PROBE = Object.freeze({ perRound: 80, rounds: 3 });

@@ -8,7 +8,8 @@ import { storeEnv } from '../../src/cli/compose.js';
 import { cmdPull } from '../../src/cli/pull.js';
 import { remoteTargetIdOf, remoteWiringOf } from '../../src/cli/remote-wiring.js';
 import type { Approval, ValidatedConfig } from '../../src/config/types.js';
-import { remoteGates } from '../../src/remote/orchestrate.js';
+import { checkStorageApproval } from '../../src/approval/check.js';
+import { remoteGates, remotePull } from '../../src/remote/orchestrate.js';
 import { utf8 } from '../../src/util/hash.js';
 import { cliEnv } from '../helpers/cli-env.js';
 import { settled } from '../helpers/settled.js';
@@ -33,12 +34,18 @@ const APPROVAL: Approval = {
 };
 
 /** cloudflare 配置(凭证类键名运行时拼,A10)。`pair=false` 不配发布者凭证变量名。 */
-function cfgOf(o: { pair?: boolean; approvals?: Approval[] } = {}): ValidatedConfig {
+function cfgOf(
+  o: { pair?: boolean; approvals?: Approval[]; allow?: string[] } = {},
+): ValidatedConfig {
   const c = baseConfig();
   return {
     ...c,
     project: { ...c.project, name: 'demo' },
-    egress: { ...c.egress, approvals: o.approvals ?? [APPROVAL] },
+    egress: {
+      ...c.egress,
+      approvals: o.approvals ?? [APPROVAL],
+      ...(o.allow === undefined ? {} : { allow_categories: o.allow }),
+    },
     storage: {
       ...c.storage,
       backend: 'cloudflare',
@@ -56,7 +63,14 @@ function cfgOf(o: { pair?: boolean; approvals?: Approval[] } = {}): ValidatedCon
   };
 }
 
-function wired(o: { env?: Record<string, string>; pair?: boolean; approvals?: Approval[] } = {}) {
+function wired(
+  o: {
+    env?: Record<string, string>;
+    pair?: boolean;
+    approvals?: Approval[];
+    allow?: string[];
+  } = {},
+) {
   const f = new S3HttpFake(PUB_ID, PUB_VALUE);
   const e = cliEnv({ host: { env: o.env ?? ENV, objectSend: () => f.send } });
   const cfg = cfgOf(o);
@@ -165,5 +179,129 @@ describe('发布者对象凭证(开门后,§20.8 次序)', () => {
     expect(read).toMatchObject({ ok: true, value: { owner: ownerBytes(), ready: true } });
     expect(x.f.r2Requests()).toBeGreaterThan(0);
     expect(x.f.seen.every((r) => r.host === R2_HOST)).toBe(true);
+  });
+});
+
+/**
+ * §20.9 对 cloudflare(§20.12 第 6 行):目的地 = 账号推出的 https origin 加 `/<版本桶>`,`adapter` = `cloudflare`,
+ * `account` = 账号标识(逐字)。先按 `storage.cloudflare.approval_id` 取唯一记录再判定;负例逐条独立,闸与 `pull`
+ * 都在零请求处拒。上传前与提交发送前的再核走 CLI 端到端(`cloudflare-gate.test.ts`)。
+ */
+describe('§20.9 存放审批对 cloudflare(生产装配推出的目的地)', () => {
+  const OTHER_ACCOUNT = 'e6'.repeat(16);
+  const at = (over: Partial<Approval>): Approval => ({ ...APPROVAL, ...over });
+  const EP = APPROVAL.endpoint;
+  const cases: Array<[string, { approvals?: Approval[]; allow?: string[] }, string]> = [
+    ['缺记录', { approvals: [] }, 'E_APPROVAL_MISSING'],
+    ['没有该 approval_id', { approvals: [at({ id: 'a2' })] }, 'E_APPROVAL_MISSING'],
+    ['approval_id 重复(不唯一)', { approvals: [APPROVAL, at({})] }, 'E_APPROVAL_MISSING'],
+    [
+      '到期时刻 = 现在',
+      { approvals: [at({ expires_at: '2026-06-01T08:00:00Z' })] },
+      'E_APPROVAL_DESTINATION',
+    ],
+    ['adapter 是 ssh', { approvals: [at({ adapter: 'ssh' })] }, 'E_APPROVAL_DESTINATION'],
+    ['账号是别的账号', { approvals: [at({ account: OTHER_ACCOUNT })] }, 'E_APPROVAL_DESTINATION'],
+    [
+      '账号大小写不同(逐字比)',
+      { approvals: [at({ account: SYN.account.toUpperCase() })] },
+      'E_APPROVAL_DESTINATION',
+    ],
+    ['换桶', { approvals: [at({ endpoint: `${ORIGIN}/kw-other` })] }, 'E_APPROVAL_DESTINATION'],
+    ['授权桶', { approvals: [at({ endpoint: `${EP}-auth` })] }, 'E_APPROVAL_DESTINATION'],
+    [
+      '别的账号推出的 origin',
+      { approvals: [at({ endpoint: EP.replace(SYN.account, OTHER_ACCOUNT) })] },
+      'E_APPROVAL_DESTINATION',
+    ],
+    ['只有 origin 没有桶', { approvals: [at({ endpoint: ORIGIN })] }, 'E_APPROVAL_DESTINATION'],
+    [
+      '非缺省端口',
+      { approvals: [at({ endpoint: EP.replace(R2_HOST, `${R2_HOST}:8443`) })] },
+      'E_APPROVAL_DESTINATION',
+    ],
+    [
+      '明文 http',
+      {
+        approvals: [at({ endpoint: EP.replace(['https', ''].join(':'), ['http', ''].join(':')) })],
+      },
+      'E_APPROVAL_DESTINATION',
+    ],
+    ['桶后多一段路径', { approvals: [at({ endpoint: `${EP}/x` })] }, 'E_APPROVAL_DESTINATION'],
+    [
+      '用途 export(不顶替 storage)',
+      { approvals: [at({ purpose: 'export' })] },
+      'E_APPROVAL_DESTINATION',
+    ],
+    ['用途 extract', { approvals: [at({ purpose: 'extract' })] }, 'E_APPROVAL_DESTINATION'],
+    ['类别不覆盖 allow_categories', { allow: ['docs', 'notes'] }, 'E_APPROVAL_DESTINATION'],
+  ];
+  it.each(cases)('%s -> %s;闸与 pull 都零请求', async (_n, o, code) => {
+    const x = wired(o);
+    expect(refusal(gate(x.w, true))).toBe(code);
+    const pulled = await settled(
+      remotePull({ ...x.w.deps, openBackends: ['cloudflare'], pull: x.w.pull }),
+    );
+    expect(pulled).toMatchObject({ ok: false, code });
+    expect(x.f.seen).toEqual([]);
+  });
+
+  it('对照:显式 :443 与主机大小写规范化后相同 -> 放行;到期前一毫秒 -> 放行;零请求', () => {
+    for (const a of [
+      at({ endpoint: EP.replace(R2_HOST, `${R2_HOST.toUpperCase()}:443`) }),
+      at({ expires_at: '2026-06-01T08:00:00.001Z' }),
+      at({ categories: ['docs', 'notes'] }),
+    ]) {
+      const x = wired({ approvals: [a] });
+      expect(refusal(gate(x.w, true)), JSON.stringify(a)).toBeNull();
+      expect(x.f.seen).toEqual([]);
+    }
+  });
+
+  // MUTATION-ANCHOR(测试侧): M-APPR-ID-BOUND(cloudflare 目的地)
+  it('先按 approval_id 取唯一记录再判定:同目的地两条记录换序结果不变;编号对上的不合格时不退回另一条', () => {
+    const { w } = wired();
+    const dest = w.deps.backend.destination;
+    const good = at({ id: 'a1' });
+    const expired = at({ id: 'a2', expires_at: '2026-01-01T00:00:00Z' });
+    const exportSame = at({ id: 'a3', purpose: 'export' });
+    const now = new Date('2026-06-01T08:00:00Z');
+    for (const list of [
+      [good, expired, exportSame],
+      [exportSame, expired, good],
+    ]) {
+      expect(checkStorageApproval(list, 'a1', dest, ['docs'], now)).toEqual({
+        ok: true,
+        approval_id: 'a1',
+      });
+      expect(checkStorageApproval(list, 'a2', dest, ['docs'], now)).toEqual({
+        ok: false,
+        code: 'E_APPROVAL_DESTINATION',
+      });
+      expect(checkStorageApproval(list, 'a3', dest, ['docs'], now)).toEqual({
+        ok: false,
+        code: 'E_APPROVAL_DESTINATION',
+      });
+    }
+    // 生产装配:配置指向 export 那一条时,即使同目的地另有合格的 storage 记录也拒
+    const x = wired({ approvals: [good, exportSame] });
+    const pointAtExport = { ...x.w.deps, cfg: { ...x.w.deps.cfg, approvalId: 'a3' } };
+    expect(
+      refusal(() =>
+        remoteGates({ ...pointAtExport, openBackends: ['cloudflare'] }).beforeConnect(),
+      ),
+    ).toBe('E_APPROVAL_DESTINATION');
+    expect(x.f.seen).toEqual([]);
+  });
+
+  it('目的地取自装配:adapter = cloudflare、endpoint = 账号推出的 origin 加 /<版本桶>、account = 账号标识', () => {
+    const { w } = wired();
+    expect(w.deps.backend.destination).toEqual({
+      adapter: 'cloudflare',
+      endpoint: `${ORIGIN}/${SYN.bucket}`,
+      account: SYN.account,
+    });
+    expect(w.deps.cfg.approvalId).toBe('a1');
+    expect(w.deps.cfg.allowCategories).toEqual(['docs']);
   });
 });

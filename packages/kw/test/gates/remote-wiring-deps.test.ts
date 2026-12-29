@@ -2,7 +2,8 @@
  * KW6 6a4 远端生产装配的结构闸:
  *  - ssh 传输只在 `cli/remote-wiring.ts` 构造(组合根唯一出口);
  *  - `src/cli` 里构造本机读者只经 `compose.ts` 的 `localReaderOf`(远端后端套镜像核对),别处不得直接 `createReleaseReader`;
- *  - 远端闸用生产常量表(调用方不能换表)。
+ *  - 远端闸用生产常量表(调用方不能换表);
+ *  - 配置校验 X5 的测试缝 `x5Backends` 生产代码不设(6b3 开门块):src 里只在 `config/validate.ts` 出现。
  */
 import { describe, expect, it } from 'vitest';
 import { srcFiles } from '../helpers/deps.js';
@@ -37,5 +38,10 @@ describe('依赖闸:远端生产装配(KW6 6a4)', () => {
     expect(count(w, 'realOpenBackends: REAL_CORPUS_OPEN_BACKENDS,')).toBe(1);
     expect(count(w, 'openBackends:')).toBe(1);
     expect(count(w, 'realOpenBackends:')).toBe(1);
+  });
+  // MUTATION-ANCHOR(测试侧): M-WIRE-X5-SEAM-TEST-ONLY
+  it('X5 的测试缝 x5Backends 只在 config/validate.ts 出现(生产入口不收窄也不传表)', () => {
+    const hits = files.filter((f) => /\bx5Backends\b/.test(f.text)).map((f) => f.rel);
+    expect(hits).toEqual(['config/validate.ts']);
   });
 });

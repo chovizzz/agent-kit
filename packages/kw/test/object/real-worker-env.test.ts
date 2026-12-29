@@ -21,7 +21,10 @@ import {
   countWrites,
   isFault,
   mkBucketName,
+  observabilityShape,
   pollSettling,
+  rateRound,
+  rateSeen,
   pollUntil,
   readWorkerRealEnv,
   recoveredOk,
@@ -32,7 +35,7 @@ import {
   workerGuard,
   workerOrigin,
 } from '../object-real/worker-env.js';
-import type { ScenePorts } from '../object-real/worker-env.js';
+import type { RateHit, ScenePorts } from '../object-real/worker-env.js';
 import { judgeAttempts } from './redo.js';
 
 const SCHEME = ['https', ''].join(':');
@@ -603,5 +606,86 @@ describe('object-real Worker 用例的现场清理(6b3-5)', () => {
       keyResidue: [WK.bucket, WK.authBucket],
     });
     expect(() => assertSceneClean(r)).toThrow('residue=[keys,worker,mk_buckets]');
+  });
+});
+
+describe('object-real Worker 开门块的两项核实(纯函数)', () => {
+  const env = (result: unknown) => ({ success: true, errors: [], result });
+  // MUTATION-ANCHOR(测试侧): M-OREAL-WK-OBS-ENVELOPE
+  it('observabilityShape:只记键名与布尔,别的值一律不出现', () => {
+    const planted = 'planted-value-q7';
+    const full = env({
+      bindings: [{ name: 'X', type: 'plain_text', text: planted }],
+      logpush: false,
+      observability: {
+        enabled: false,
+        head_sampling_rate: 1,
+        logs: { enabled: false, invocation_logs: true, head_sampling_rate: 1 },
+        traces: { enabled: true, destinations: [planted] },
+        [planted.toUpperCase()]: planted,
+      },
+    });
+    const line = observabilityShape(full);
+    expect(line).toBe(
+      'obs=keys:?,enabled,head_sampling_rate,logs,traces enabled=false ' +
+        'logs=keys:enabled,head_sampling_rate,invocation_logs/enabled=false ' +
+        'traces=keys:destinations,enabled/enabled=true logpush=false',
+    );
+    expect(line.includes(planted)).toBe(false);
+    expect(line.toLowerCase().includes(planted)).toBe(false);
+  });
+  it('observabilityShape:分项没有 enabled、为 null、不是对象;顶层缺;信封不对', () => {
+    expect(
+      observabilityShape(
+        env({ observability: { enabled: false, logs: { persist: true }, traces: null } }),
+      ),
+    ).toBe(
+      'obs=keys:enabled,logs,traces enabled=false logs=keys:persist/enabled=absent traces=null logpush=absent',
+    );
+    expect(observabilityShape(env({ observability: { enabled: 'no', logs: 3 } }))).toBe(
+      'obs=keys:enabled,logs enabled=bad logs=bad traces=absent logpush=absent',
+    );
+    expect(observabilityShape(env({ logpush: true }))).toBe(
+      'obs=absent enabled=absent logs=absent traces=absent logpush=true',
+    );
+    expect(observabilityShape(env({ observability: null, logpush: 'x' }))).toBe(
+      'obs=null enabled=absent logs=absent traces=absent logpush=bad',
+    );
+    for (const bad of [
+      null,
+      'x',
+      { success: false, result: {} },
+      { success: true },
+      { success: true, result: [] },
+      { success: 'true', result: {} },
+    ])
+      expect(observabilityShape(bad), JSON.stringify(bad)).toBe('obs=unreadable');
+  });
+
+  const FIXED_BODY = '{"error":"rate_limited"}';
+  const ok: RateHit = { status: 200, text: '{}', cacheControl: 'no-store' };
+  const limited: RateHit = { status: 429, text: FIXED_BODY, cacheControl: 'no-store' };
+  // MUTATION-ANCHOR(测试侧): M-OREAL-WK-RATE-FIXED、M-OREAL-WK-RATE-SEEN
+  it('rateRound / rateSeen:固定 429 才算限流;须同轮有 200、没有别的应答', () => {
+    const r = rateRound([ok, limited, ok, limited, limited], FIXED_BODY);
+    expect(r).toEqual({ ok: 2, limited: 3, other: 0 });
+    expect(rateSeen(r)).toBe(true);
+    // 没有 429:不成立(下一轮或失败)
+    expect(rateSeen(rateRound([ok, ok], FIXED_BODY))).toBe(false);
+    // 一律 429(阈值成了 0):不成立
+    expect(rateSeen(rateRound([limited, limited], FIXED_BODY))).toBe(false);
+    // 429 而体不是固定字节(平台自己的限流页)、缺 no-store、别的状态、传输失败:都记 other,不成立
+    const others: RateHit[] = [
+      { status: 429, text: 'Too Many Requests', cacheControl: 'no-store' },
+      { status: 429, text: FIXED_BODY, cacheControl: undefined },
+      { status: 429, text: FIXED_BODY, cacheControl: 'no-store, max-age=0' },
+      { status: 503, text: '{"error":"unavailable"}', cacheControl: 'no-store' },
+      { error: true },
+    ];
+    for (const o of others) {
+      const x = rateRound([ok, limited, o], FIXED_BODY);
+      expect(x, JSON.stringify(o)).toEqual({ ok: 1, limited: 1, other: 1 });
+      expect(rateSeen(x), JSON.stringify(o)).toBe(false);
+    }
   });
 });
