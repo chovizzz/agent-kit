@@ -451,7 +451,11 @@ function answeringOf(d: {
 } {
   const { cfg, host, pass, approved, gate } = d;
   const runId = d.wire.run_id;
-  approved.dispatch.bind({ claimVoucher: gate.claimVoucher, reportBypass: () => undefined }, runId);
+  const claimVoucher: typeof gate.claimVoucher = (v, x) =>
+    // 登记守卫在预留之前核信号;预留可能等锁,所以发送前最后一步(认领凭证)再核一次。不认领 = 不发送,该笔按预留全额结算
+    // MUTATION-ANCHOR: M-EVALREAL-ABORT-CLAIM(去掉 -> 等待预留期间中止,请求仍发出)
+    d.signal?.aborted === true ? 'mismatch' : gate.claimVoucher(v, x);
+  approved.dispatch.bind({ claimVoucher, reportBypass: () => undefined }, runId);
   const provenance = evalProvenanceOf(pass, extractPromptCfgOf(cfg));
   const observer = createCallObserver();
   const registered = attemptGuardOf(d.wire);

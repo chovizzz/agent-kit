@@ -2326,6 +2326,7 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 2. **build 端口**:`createQuotaBudgetPort({main: createQuotaChargedView(主账本, {ledgerDirExists}), answer})`,主账本 = `${data_dir}/ledger`(与 `wireModel` 同一份账本 / 同一把锁 / 同一个 `checkLeaf`,只读持锁重放,不追加行)。账本与端口在 `approve` 被调用时才构造(G9 之前零账本 I/O)。放行当且仅当:请求自洽、重算摘要 = 确认摘要、估算上界 ≤ 确认额度、`确认额度 − 已计额 ≥ 一次最小调用且 ≥ 一次 attempt 的 worst`(已计额含未结算预留全额;§19.24b 不变)。
 3. **目录探测语义**(同 §19.26-ws 第 3 条):`ledgerDirExists` 经 `host.fs.lstat`,`FsNotFoundError` = 目录确不存在 = 已计额 0(不建目录、不写任何东西);其它探测错误上抛(端口按 `ledger_unreadable` 拒,不当 0);目录在但账本损坏 / 锁忙 / 不可读仍 `ledger_unreadable`。
 4. **eval 仍恒拒**:端口对 kind 非 `build`(含形状异常的请求)一律 `denyAllBudgetPort.approve`(`port_not_wired`);eval 不传 `planOf`;`answer` 读取器不接线(取到即 `ledger_unreadable`,防御纵深)。题集锁 v2 未冻结、答题账本 `capScope` 未装配,`realEvalUnreachable` 不变。因此 `denyAllBudgetPort` 在 `src/` 内**只剩** `cli/real-gate.ts` 的 eval 分支一处引用。
+   （指向：评测装配已按 `capScope: 'quota'` 接好，但在生产中仍不可达，见 §25 第 1、5 条。）
 5. **凭据检查**:复用 §19.26-ws 的 `productionBatchCredentialReady`(装配处传入口已校验的变量名构成的不可变最小快照 `snap`,不在多次 await 之后重读可变 `cfg`;`cfg.model.api_key_env` 所指变量存在且非空;只返回布尔;不另抄一份实现)。`real-gate` 里的 `productionAdapterReady` 删除。它仍是闸序最后一步(G9 之后)才被调用:此前不读任何密钥变量;缺 / 空 -> `E_ADAPTER_CREDENTIAL`。
 6. **闸序**(与 §19.26-w9 第 2 条同序,仅取值变化):旗标 -> 变量名 -> 带外摘要 -> 端点 -> 判定质量输入 -> G1–G8 -> **G9(计划重算 -> 真额度端口;预算不足 / 记录不符 / 计划变更一律在此拒,通过物不存在,零登记)** -> 凭据检查 -> 通过物 -> `approveForRegisteredBuild` -> 登记 -> 管线。
 7. **依赖闸**:`createQuotaBudgetPort` / `createRealPlanRecomputer` 的值导入者恰为 `{cli/real-gate.ts}`,名字只在该文件出现;`createQuotaChargedView` 的值导入者由 `{cli/synthetic-gate.ts}` 扩为恰好 `{cli/synthetic-gate.ts, cli/real-gate.ts}`;`denyAllBudgetPort` 在 `src/` 内的引用者除其定义模块外恰为 `cli/real-gate.ts`(且在 kind 判断之后);答题聚合的三个构造函数仍零引用;`real-gate` 不出现环境对象下标读取;`real-gate` 与合成批入口的唯一连接 = 对 `productionBatchCredentialReady` 的一条具名值导入(`synthetic-gate-deps.test.ts` 原「real-gate 不引合成批入口」收窄为此,不放宽到别的名字,也不引 `endpoint-names`)。账本目录探测另要求目录是真目录:`lstat` 的 kind 非 `dir`(含符号链接)上抛 -> `ledger_unreadable`,不在链接目标里建锁;祖先链同口径:先经 `guard.resolveTarget(dir)`(越界 / 悬空链接 -> `ledger_unreadable`),目录不存在时最深已存在祖先必须是目录(复用 `today-read.ts` 导出的 `assertAncestorDir`,`ENOTDIR` 不当「账本未建」)(合成批侧同样的既有写法不在本块范围,见汇报)。
@@ -3398,7 +3399,7 @@ owner 2026-12-29 定。起因:v1 下错误现行、种类不符、关键事实�
 本节只含装配本身。§0–§24 原文不改,只在相关处加指向行。**生产入口不变、仍不可达**;换线是单独一次提交,须负责人授权。
 
 1. **不可达**:`cli/main.ts` 的 real 评测分支仍传 `realEvalUnreachable`,`cli/real-gate.ts` 对 eval 仍走恒拒额度端口(§19.26-wb)。`cmdEvalReal`(`cli/real-eval.ts`)在 `src/` 内零导入者,从 `cli/bin.ts` 沿导入图到不了它与 `cli/real-eval-budget.ts`。两条都由依赖闸钉住。
-2. **固定顺序**:下表任一步失败 = 零登记、零预留、零请求。前面的步骤只读;答题账本目录在第 11 步建立。
+2. **固定顺序**:下表任一步失败 = 零登记、零预留、零请求。打开发布版会照常写读取租约(§11.7);答题账本目录在第 11 步建立;其余步骤只读。
 
    | 步 | 核对 | 拒绝 |
    |---|---|---|
@@ -3415,10 +3416,10 @@ owner 2026-12-29 定。起因:v1 下错误现行、种类不符、关键事实�
    | 11 | 答题账本里没有同一 `run_id`,也没有别的调用身份 | `E_REGISTRY{run_id_reused}`、`E_LEDGER_CONFLICT{ident_mismatch}` |
    | 12 | 登记(写法同 build 的 attempt) | 沿用登记库的拒绝 |
 
-   登记落盘之后,每笔依次过:登记守卫与中止信号 → 来源标签 → 出站扫描 → 审批 → 预留 → 请求 → 结算。
+   登记落盘之后,每笔依次过:登记守卫与中止信号 → 来源标签 → 出站扫描 → 审批 → 预留 → 再核中止信号并认领凭证 → 请求 → 结算。等待预留期间收到中止信号的那一笔不发送,按预留全额结算。
 3. **被测发布版**:id 必须显式给出,不取「当前」。`ReleaseHandle` 增只读可选成员 `snapshot_id`,取自已验签的发布版;读取端没给时真装配拒,不从 id 推断。
-4. **封存语料**:对照臂读到的原文与两臂判分引用的字节,只来自被测发布版对应的封存快照,经摘要核对后读一次;不读工作树与语料根。来源口径核的也是这份封存清单,规则同 §24 第 5 条,与当前配置无关。§24 第 7 条的 `not_wired` 不因本节解除:快照含 `stated` 时,打开快照这一步就拒。
-5. **额度**:答题走既有答题账本与预算垫片,先预留后结算;崩溃、超时、用量未知的计法不变。上限按额度身份累计(`capScope: 'quota'`),同一份确认的全部 run 共用。判分在本地进行,不发请求、不占额度。答题以外的用途在这套装配里一律拒。额度端口与计划重算(`cli/real-eval-budget.ts`)是既有实现的装配:账本目录确不存在才算已计 0,是链接、不是目录或读取失败都拒 `ledger_unreadable`。
+4. **封存语料**:对照臂读到的原文与两臂判分引用的字节,只来自被测发布版对应的封存快照;登记之前全部核过摘要并取齐,运行期不再读快照文件,也不读工作树与语料根。来源口径核的也是这份封存清单,规则同 §24 第 5 条,与当前配置无关。§24 第 7 条的 `not_wired` 不因本节解除:快照含 `stated` 时,打开快照这一步就拒。
+5. **额度**:答题走既有答题账本与预算垫片,先预留后结算;崩溃、超时、用量未知的计法不变。上限按额度身份累计(`capScope: 'quota'`),同一份确认的全部 run 共用。判分在本地进行,不发请求、不占额度。答题以外的用途在这套装配里一律拒。额度端口与计划重算(`cli/real-eval-budget.ts`)是既有实现的装配:账本目录确不存在才算已计 0,是链接、不是目录或读取失败都拒 `ledger_unreadable`。账本绑定 `data_dir`(§7.4 口径不变),换 `data_dir` 就是换账本。两次调用用同一 `run_id`、不同登记根交错运行时,后到的一次拿到的是作废凭证,零请求、终态 `failed`,已计额不变。
 6. **登记与终态**:`start` 的 `kind` 为 `eval`,`gates` 在 build 的键之外加 `eval_lock`、`release`、`snapshot`、`sources_currency`、`plan`;`release_sha256` 必带,取自信任锚。终态按下列次序取第一个成立的:
    - 收到中止信号 → `aborted`;
    - 有请求被预算层拒过 → `budget_exhausted`;
@@ -3429,5 +3430,5 @@ owner 2026-12-29 定。起因:v1 下错误现行、种类不符、关键事实�
 7. **适配器**:`answerModel` 只由 `approveForRegisteredEval` 传入,取题集锁里的答题模型名;评测用自己的适配器实例,审批用途只有 `answer`。build 与合成批的装配仍不传(§19.26-c6 第 3 条的装配约束不变)。它也是 `allowRemoteResponses: true` 的第三个传入点,端点同样钉死在通过物里的那一个。
 8. **报告**:在夹具报告的键之外加 `release_id`、`release_sha256`、`snapshot_id`、`scoring_version`、`plan_sha256`、`quota_id`、`terminal`;`identity_source` 为 `real`。报告里的 `passed` 与登记的是同一次计算。报告没能提交 → 终态 `failed`。
 9. **依赖闸清单**:额度端口与计划重算的导入者恰为 `cli/real-gate.ts`、`cli/real-eval-budget.ts`;答题侧已计额聚合的导入者恰为主账本闸(只引类型)与 `cli/real-eval-budget.ts`,`createAnswerDailyReader` 仍零引用;答题垫片与发送端的使用者恰为 `cli/eval-run.ts`、`cli/real-eval.ts`。
-10. **换线前还缺**:`kw eval` 的 `--release`、`--run-id`、`--registry-root` 旗标;`cli/real-gate.ts` 对 eval 接上本节的额度端口、计划重算与凭据检查;build 主账本读答题当日合计(§19.24b 第 8 条,目前 build 的日额度不含答题用量)。
-11. **锚点**:M-EVALREAL-PASS-BRAND、M-EVALREAL-SCORING-V2、M-EVALREAL-IDENTITY、M-EVALREAL-RELEASE-BOUND、M-EVALREAL-SNAPSHOT-EXACT、M-EVALREAL-SEALED-TEXT、M-EVALREAL-CURRENCY、M-EVALREAL-PLAN-RECOMPUTE、M-EVALREAL-LEDGER-PROBE、M-EVALREAL-LEDGER-RUN-REUSED、M-EVALREAL-CAP-QUOTA、M-EVALREAL-ATTEMPT-GUARD、M-EVALREAL-OUTBOUND、M-EVALREAL-ANSWER-MODEL、M-EVALREAL-ANSWER-ONLY、M-EVALREAL-START-RELEASE、M-EVALREAL-TERMINAL、M-EVALREAL-IDENTITY-FAILED;依赖闸侧 M-EVALREAL-NO-IMPORTER、M-EVALREAL-UNREACHABLE。见证:`test/cli/real-eval.test.ts`、`test/cli/eval-attempt.test.ts`、`test/gates/{eval-answer-deps,quota-port-deps,attempt-wire-deps,provenance-deps}.test.ts`。
+10. **换线前还缺**:`kw eval` 的 `--release`、`--run-id`、`--registry-root` 旗标;`cli/real-gate.ts` 对 eval 接上本节的额度端口、计划重算与凭据检查;build 主账本读答题当日合计(§19.24b 第 8 条,目前 build 的日额度不含答题用量);不同额度身份的答题账本之间不合并核当日额度与并发(§19.16 第 26 条、§19.24b 第 7 条的既有口径);确认记录不含被测发布版 id,登记库只记下评的是哪一版。
+11. **锚点**:M-EVALREAL-PASS-BRAND、M-EVALREAL-SCORING-V2、M-EVALREAL-IDENTITY、M-EVALREAL-RELEASE-BOUND、M-EVALREAL-SNAPSHOT-EXACT、M-EVALREAL-SEALED-TEXT、M-EVALREAL-CURRENCY、M-EVALREAL-PLAN-RECOMPUTE、M-EVALREAL-LEDGER-PROBE、M-EVALREAL-LEDGER-RUN-REUSED、M-EVALREAL-CAP-QUOTA、M-EVALREAL-ATTEMPT-GUARD、M-EVALREAL-ABORT-CLAIM、M-EVALREAL-OUTBOUND、M-EVALREAL-ANSWER-MODEL、M-EVALREAL-ANSWER-ONLY、M-EVALREAL-START-RELEASE、M-EVALREAL-TERMINAL、M-EVALREAL-IDENTITY-FAILED;依赖闸侧 M-EVALREAL-NO-IMPORTER、M-EVALREAL-UNREACHABLE。见证:`test/cli/real-eval.test.ts`、`test/cli/eval-attempt.test.ts`、`test/gates/{eval-answer-deps,quota-port-deps,attempt-wire-deps,provenance-deps}.test.ts`。

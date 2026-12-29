@@ -136,8 +136,18 @@ describe('两臂走通一次(v2 锁,真额度端口与真计划重算签出的�
     const mem = b.s.mem.clone();
     // 工作树一侧在过闸之后被改:不影响评测
     mem.overwrite(`${OUT}/corpus/README.md`, 'changed\n');
-    const r = await runEval(b, { mem });
+    // 登记之后不再读快照文件:运行期用的是登记之前核过摘要的那一份字节
+    const late: string[] = [];
+    const r = await runEval(b, {
+      mem,
+      fault: (op, p) => {
+        if (p.startsWith(`${DATA}/staged/`) && mem.exists(`${REG}/${RUN}/start.json`))
+          late.push(`${op} ${p}`);
+        return false;
+      },
+    });
     expect(r.result).toBe('exit 0');
+    expect(late).toEqual([]);
     const at = (p: string): string[] => [...r.touched].filter((x) => x.startsWith(p));
     expect(at(`${OUT}/corpus/`)).toEqual([]);
     expect(at('/unread')).toEqual([]);
@@ -380,8 +390,8 @@ describe('登记之前的拒绝:零登记、零预留、零请求', () => {
   });
 });
 
-/** 在该额度身份的答题账本里放一笔未结算预留(别的调用身份、别的 run)。 */
-async function seedLedger(mem: MemFs, b: Base, tokens: number): Promise<void> {
+/** 在该额度身份的答题账本里放一笔未结算预留(别的 run;调用身份缺省也是别的,`same` = 与本次评测相同)。 */
+async function seedLedger(mem: MemFs, b: Base, tokens: number, same = false): Promise<void> {
   const dir = `${DATA}/eval/answer-ledger`;
   mem.mkdirp(dir, 0o700);
   const { host } = hostOf({ mem, reply: () => '' });
@@ -408,9 +418,9 @@ async function seedLedger(mem: MemFs, b: Base, tokens: number): Promise<void> {
     evalMaxTokens: tokens,
     ident: {
       adapter: 'gateway',
-      model: 'm-other',
-      wire_version: 'w',
-      endpoint_origin_sha256: sha('3'),
+      model: same ? 'm-a' : 'm-other',
+      wire_version: same ? b.pass.judge.wire_version : 'w',
+      endpoint_origin_sha256: same ? b.pass.judge.endpoint_origin_sha256 : sha('3'),
     },
     timeoutMs: 1000,
   });
@@ -534,6 +544,53 @@ describe('额度账本', () => {
     );
   });
 
+  it('上限按额度身份累计:别的 run 已占到只剩 1,本 run 零请求、budget_exhausted、不通过', async () => {
+    const b = await world();
+    const mem = b.s.mem.clone();
+    await seedLedger(mem, b, EVAL_CAP - 1, true);
+    const r = await runEval(b, {
+      mem,
+      // 日额度放到最大:拒绝只能来自额度身份的累计上限
+      cfg: (c) => void Object.assign(c.model.budget, { daily_max_tokens: Number.MAX_SAFE_INTEGER }),
+    });
+    expect(`${r.result}|${r.log.join(' ')}`).toBe('exit 5|register report result');
+    const ledger = mem.readText(`${DATA}/eval/answer-ledger/${b.pass.budget.quota_id}.jsonl`);
+    expect([...new Set(ledger.match(/"layer":"[a-z]+"/g) ?? [])]).toEqual(['"layer":"run"']);
+    expect(`${resultOf(r).terminal}|${String(resultOf(r).outcome.passed)}`).toBe(
+      'budget_exhausted|false',
+    );
+  });
+
+  it('同一 run_id 两次调用交错(换登记根、都已过账本核对):后到的零请求、failed,已计额不变', async () => {
+    const b = await world();
+    const mem = b.s.mem.clone();
+    mem.mkdirp('/reg2', 0o700);
+    let inner: Ran | undefined;
+    let before = -1;
+    const outer = await runEval(b, {
+      mem,
+      run: {
+        // 登记根核验发生在账本核对之后、登记落盘之前:在这里让另一次调用整个跑完
+        verifyRoot: async () => {
+          if (inner !== undefined) return;
+          inner = await runEval(b, {
+            mem,
+            registry_root: '/reg2',
+            args: { out: `${OUT_DIR}/inner.json` },
+          });
+          const st = answerLedgerOf(mem, b.pass);
+          before = st === null ? -1 : answerQuotaCharged(st);
+        },
+      },
+    });
+    expect(inner?.result).toBe('exit 0');
+    expect(`${outer.result}|${outer.bodies.length}|${resultOf(outer).terminal}`).toBe(
+      'E_LEDGER_CONFLICT:settle_differs|0|failed',
+    );
+    const st = answerLedgerOf(mem, b.pass);
+    expect(st === null ? null : answerQuotaCharged(st)).toBe(before);
+  });
+
   it('当日额度不够:零请求,终态 budget_exhausted、不通过,报告照写', async () => {
     const b = await world();
     const r = await runEval(b, {
@@ -562,6 +619,23 @@ describe('登记之后的结局', () => {
       },
     });
     expect(`${r.result}|${r.bodies.length}|${resultOf(r).terminal}`).toBe('exit 5|3|aborted');
+  });
+  it('等待预留期间收到中止信号:已预留的这一笔不发送、照样结算,终态 aborted', async () => {
+    const b = await world();
+    const mem = b.s.mem.clone();
+    const ac = new AbortController();
+    const r = await runEval(b, {
+      mem,
+      run: { signal: ac.signal },
+      // 登记之后第一次碰答题账本 = 第一笔预留取锁,此时登记守卫已经放行
+      fault: (_op, p) => {
+        if (p.includes('/answer-ledger/') && mem.exists(`${REG}/${RUN}/start.json`)) ac.abort();
+        return false;
+      },
+    });
+    expect(`${r.result}|${r.log.join(' ')}|${resultOf(r).terminal}`).toBe(
+      'exit 5|register reserve settle report result|aborted',
+    );
   });
   it('答错:评测完成但不通过,报告与登记一致', async () => {
     const b = await world();
