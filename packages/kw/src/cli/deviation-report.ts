@@ -31,7 +31,7 @@ export async function writeDeviationReport(
     const tmp = `${path}.tmp-${host.proc.newNonce()}`;
     await writeNewFile(host.fs, tmp, utf8(canonicalJson(report) + '\n'));
     await host.fs.rename(tmp, path);
-    // 只回相对 data_dir 的路径:绝对路径带本机目录名,进 stdout 会被真语料运行的泄漏扫描判命中(§16.15)
+    // 只回相对 data_dir 的路径:绝对路径带本机目录名,进 stdout 会被真语料运行的泄漏扫描判命中(§19.26-dp)
     // MUTATION-ANCHOR: M-DEV-REPORT-RELPATH
     return { file, report };
   } catch {
