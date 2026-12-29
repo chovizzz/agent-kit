@@ -3399,13 +3399,13 @@ owner 2026-12-29 定。起因:v1 下错误现行、种类不符、关键事实�
 本节只含装配本身。§0–§24 原文不改,只在相关处加指向行。**生产入口不变、仍不可达**;换线是单独一次提交,须负责人授权。
 
 1. **不可达**:`cli/main.ts` 的 real 评测分支仍传 `realEvalUnreachable`,`cli/real-gate.ts` 对 eval 仍走恒拒额度端口(§19.26-wb)。`cmdEvalReal`(`cli/real-eval.ts`)在 `src/` 内零导入者,从 `cli/bin.ts` 沿导入图到不了它与 `cli/real-eval-budget.ts`。两条都由依赖闸钉住。
-2. **固定顺序**:下表任一步失败 = 零登记、零预留、零请求。打开发布版会照常写读取租约(§11.7);答题账本目录在第 11 步建立;其余步骤只读。
+2. **固定顺序**:下表任一步失败 = 零登记、零预留、零请求。打开发布版会照常写读取租约(§11.7);答题账本目录与 `run_id` 认领在第 11 步写入;其余步骤只读。
 
    | 步 | 核对 | 拒绝 |
    |---|---|---|
    | 1 | 通过物是闸签发的、种类为 `eval`、带冻结题集 | `E_REAL_CORPUS_GATE{pass}` |
    | 2 | 题集锁的判分口径是 v2 | `E_EVAL_FREEZE{scoring_version}` |
-   | 3 | 存放后端对真语料开放 | 沿用 §20 的拒绝 |
+   | 3 | `run_id` 与登记根形状合法、发布版 id 已给出;存放后端对真语料开放 | `E_REFUSED{eval_args_invalid}`、`E_REAL_CORPUS_GATE{release}`;后端沿用 §20 的拒绝 |
    | 4 | 当前配置的来源、确认额度与通过物相同 | `E_REAL_CORPUS_GATE{eval_identity}` |
    | 5 | 报告路径不在数据目录、存放根、登记根、语料根之内,且不存在 | 沿用夹具评测的拒绝 |
    | 6 | 被测发布版可打开;句柄的 id、信任锚、快照 id 齐全且互相对应 | `E_REAL_CORPUS_GATE{release}` |
@@ -3413,13 +3413,13 @@ owner 2026-12-29 定。起因:v1 下错误现行、种类不符、关键事实�
    | 8 | 来源口径(第 4 条) | `E_REAL_CORPUS_GATE{sources_currency}` |
    | 9 | 按本次配置重算计划,摘要等于已批准的 | `E_REAL_BUDGET_UNCONFIRMED{plan_changed}` |
    | 10 | 登记根与确认记录一致、工具提交已给出;适配器、协议、模型、账户、端点、凭据 | `E_REAL_CORPUS_GATE{registry_root}`;其余沿用既有拒绝码 |
-   | 11 | 答题账本里没有同一 `run_id`,也没有别的调用身份 | `E_REGISTRY{run_id_reused}`、`E_LEDGER_CONFLICT{ident_mismatch}` |
+   | 11 | 答题账本里没有同一 `run_id`,也没有别的调用身份;随后原子认领 `run_id` | `E_REGISTRY{run_id_reused}`、`E_LEDGER_CONFLICT{ident_mismatch}` |
    | 12 | 登记(写法同 build 的 attempt) | 沿用登记库的拒绝 |
 
    登记落盘之后,每笔依次过:登记守卫与中止信号 → 来源标签 → 出站扫描 → 审批 → 预留 → 再核中止信号并认领凭证 → 请求 → 结算。等待预留期间收到中止信号的那一笔不发送,按预留全额结算。
 3. **被测发布版**:id 必须显式给出,不取「当前」。`ReleaseHandle` 增只读可选成员 `snapshot_id`,取自已验签的发布版;读取端没给时真装配拒,不从 id 推断。
 4. **封存语料**:对照臂读到的原文与两臂判分引用的字节,只来自被测发布版对应的封存快照;登记之前全部核过摘要并取齐,运行期不再读快照文件,也不读工作树与语料根。来源口径核的也是这份封存清单,规则同 §24 第 5 条,与当前配置无关。§24 第 7 条的 `not_wired` 不因本节解除:快照含 `stated` 时,打开快照这一步就拒。
-5. **额度**:答题走既有答题账本与预算垫片,先预留后结算;崩溃、超时、用量未知的计法不变。上限按额度身份累计(`capScope: 'quota'`),同一份确认的全部 run 共用。判分在本地进行,不发请求、不占额度。答题以外的用途在这套装配里一律拒。额度端口与计划重算(`cli/real-eval-budget.ts`)是既有实现的装配:账本目录确不存在才算已计 0,是链接、不是目录或读取失败都拒 `ledger_unreadable`。账本绑定 `data_dir`(§7.4 口径不变),换 `data_dir` 就是换账本。两次调用用同一 `run_id`、不同登记根交错运行时,后到的一次拿到的是作废凭证,零请求、终态 `failed`,已计额不变。
+5. **额度**:答题走既有答题账本与预算垫片,先预留后结算;崩溃、超时、用量未知的计法不变。上限按额度身份累计(`capScope: 'quota'`),同一份确认的全部 run 共用。判分在本地进行,不发请求、不占额度。答题以外的用途在这套装配里一律拒。额度端口与计划重算(`cli/real-eval-budget.ts`)是既有实现的装配:账本目录确不存在才算已计 0,是链接、不是目录或读取失败都拒 `ledger_unreadable`。账本绑定 `data_dir`(§7.4 口径不变),换 `data_dir` 就是换账本。`run_id` 在登记之前按「数据目录 × 额度身份」原子认领(`<data_dir>/eval/answer-runs/` 下建一个目录,只增不删),所以换登记根交错运行时后到的一次在登记前就拒;认领之后登记失败,该 `run_id` 作废,换一个即可。
 6. **登记与终态**:`start` 的 `kind` 为 `eval`,`gates` 在 build 的键之外加 `eval_lock`、`release`、`snapshot`、`sources_currency`、`plan`;`release_sha256` 必带,取自信任锚。终态按下列次序取第一个成立的:
    - 收到中止信号 → `aborted`;
    - 有请求被预算层拒过 → `budget_exhausted`;
@@ -3428,7 +3428,7 @@ owner 2026-12-29 定。起因:v1 下错误现行、种类不符、关键事实�
 
    `passed` 为真须同时满足:终态 `completed`、同模型证明 `ok`、判分结论通过、口径 v2 的全部门槛通过。没评到的门槛写 `false`。对账或同模型证明不成立时 `identity_proof` 写 `failed`。
 7. **适配器**:`answerModel` 只由 `approveForRegisteredEval` 传入,取题集锁里的答题模型名;评测用自己的适配器实例,审批用途只有 `answer`。build 与合成批的装配仍不传(§19.26-c6 第 3 条的装配约束不变)。它也是 `allowRemoteResponses: true` 的第三个传入点,端点同样钉死在通过物里的那一个。
-8. **报告**:在夹具报告的键之外加 `release_id`、`release_sha256`、`snapshot_id`、`scoring_version`、`plan_sha256`、`quota_id`、`terminal`;`identity_source` 为 `real`。报告里的 `passed` 与登记的是同一次计算。报告没能提交 → 终态 `failed`。
+8. **报告**:在夹具报告的键之外加 `release_id`、`release_sha256`、`snapshot_id`、`scoring_version`、`plan_sha256`、`quota_id`、`terminal`;`identity_source` 为 `real`。报告里的 `passed` 与登记的是同一次计算;中止信号的截止点是报告开始提交之前,之后到达的不改终态与退出码。报告没能提交 → 终态 `failed`。
 9. **依赖闸清单**:额度端口与计划重算的导入者恰为 `cli/real-gate.ts`、`cli/real-eval-budget.ts`;答题侧已计额聚合的导入者恰为主账本闸(只引类型)与 `cli/real-eval-budget.ts`,`createAnswerDailyReader` 仍零引用;答题垫片与发送端的使用者恰为 `cli/eval-run.ts`、`cli/real-eval.ts`。
 10. **换线前还缺**:`kw eval` 的 `--release`、`--run-id`、`--registry-root` 旗标;`cli/real-gate.ts` 对 eval 接上本节的额度端口、计划重算与凭据检查;build 主账本读答题当日合计(§19.24b 第 8 条,目前 build 的日额度不含答题用量);不同额度身份的答题账本之间不合并核当日额度与并发(§19.16 第 26 条、§19.24b 第 7 条的既有口径);确认记录不含被测发布版 id,登记库只记下评的是哪一版。
-11. **锚点**:M-EVALREAL-PASS-BRAND、M-EVALREAL-SCORING-V2、M-EVALREAL-IDENTITY、M-EVALREAL-RELEASE-BOUND、M-EVALREAL-SNAPSHOT-EXACT、M-EVALREAL-SEALED-TEXT、M-EVALREAL-CURRENCY、M-EVALREAL-PLAN-RECOMPUTE、M-EVALREAL-LEDGER-PROBE、M-EVALREAL-LEDGER-RUN-REUSED、M-EVALREAL-CAP-QUOTA、M-EVALREAL-ATTEMPT-GUARD、M-EVALREAL-ABORT-CLAIM、M-EVALREAL-OUTBOUND、M-EVALREAL-ANSWER-MODEL、M-EVALREAL-ANSWER-ONLY、M-EVALREAL-START-RELEASE、M-EVALREAL-TERMINAL、M-EVALREAL-IDENTITY-FAILED;依赖闸侧 M-EVALREAL-NO-IMPORTER、M-EVALREAL-UNREACHABLE。见证:`test/cli/real-eval.test.ts`、`test/cli/eval-attempt.test.ts`、`test/gates/{eval-answer-deps,quota-port-deps,attempt-wire-deps,provenance-deps}.test.ts`。
+11. **锚点**:M-EVALREAL-PASS-BRAND、M-EVALREAL-SCORING-V2、M-EVALREAL-IDENTITY、M-EVALREAL-RELEASE-BOUND、M-EVALREAL-SNAPSHOT-EXACT、M-EVALREAL-SEALED-TEXT、M-EVALREAL-CURRENCY、M-EVALREAL-PLAN-RECOMPUTE、M-EVALREAL-LEDGER-PROBE、M-EVALREAL-LEDGER-RUN-REUSED、M-EVALREAL-RUN-CLAIM、M-EVALREAL-RELEASE-EXPLICIT、M-EVALREAL-CAP-QUOTA、M-EVALREAL-ATTEMPT-GUARD、M-EVALREAL-ABORT-CLAIM、M-EVALREAL-OUTBOUND、M-EVALREAL-ANSWER-MODEL、M-EVALREAL-ANSWER-ONLY、M-EVALREAL-START-RELEASE、M-EVALREAL-TERMINAL、M-EVALREAL-IDENTITY-FAILED;依赖闸侧 M-EVALREAL-NO-IMPORTER、M-EVALREAL-UNREACHABLE。见证:`test/cli/real-eval.test.ts`、`test/cli/eval-attempt.test.ts`、`test/gates/{eval-answer-deps,quota-port-deps,attempt-wire-deps,provenance-deps}.test.ts`。

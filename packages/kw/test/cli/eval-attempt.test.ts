@@ -139,7 +139,8 @@ describe('登记写回', () => {
     expect([
       await go({}),
       await go({ throws: new Error('x') }),
-      (await go({ charged: 'fail' })).split('|').slice(0, 3).join('|'),
-    ]).toEqual(['true|completed|true|7', 'false|failed|false|7', 'true|failed|false']);
+      // 用量读不到:不得记 completed;登记的用量按既有口径写 0(额度以账本为准)
+      await go({ charged: 'fail' }),
+    ]).toEqual(['true|completed|true|7', 'false|failed|false|7', 'true|failed|false|0']);
   });
 });

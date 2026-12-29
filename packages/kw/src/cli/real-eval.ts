@@ -4,7 +4,7 @@
  *
  * 固定顺序(任一步失败 = 零登记、零预留、零请求):
  *   通过物 -> 判分口径 v2 -> 存放后端 -> 配置身份 -> 报告路径 -> 被测发布版 -> 封存快照 -> 来源口径 -> 计划重算 -> 登记根 / 工具提交 ->
- *   适配器装配(审批只含 `answer`,端点钉死)-> 答题账本(同 run_id / 别的身份即拒)-> 登记 -> 每笔(登记守卫 -> 来源 -> 扫描 -> 审批 -> 预留 -> 请求 -> 结算)->
+ *   适配器装配(审批只含 `answer`,端点钉死)-> 答题账本(同 run_id / 别的身份即拒)-> 认领 run_id -> 登记 -> 每笔(登记守卫 -> 来源 -> 扫描 -> 审批 -> 预留 -> 请求 -> 结算)->
  *   对账与同模型证明 -> 报告 -> 终态登记。
  * 两臂要的原文与判分引用的字节只来自**被测发布版对应的封存快照**(经摘要核对读一次),不读工作树、不读语料根。
  */
@@ -33,6 +33,7 @@ import { extractPromptCfgOf } from '../model/extract.js';
 import { createModelPipeline } from '../model/pipeline.js';
 import { openRebuildSnapshot } from '../pipeline/pipeline.js';
 import { KwError } from '../ports/errors.js';
+import { FsExistsError } from '../ports/fs.js';
 import type { DenyLayer } from '../ports/model.js';
 import type { SealedSnapshot } from '../ports/snapshot.js';
 import type { Anchor, ReleaseHandle } from '../publish/types.js';
@@ -44,6 +45,7 @@ import {
   attemptGuardOf,
   buildRegistryOf,
   evalStartInputOf,
+  invalidRegistryFlagOf,
   toolCommitShaOf,
 } from './attempt-wire.js';
 import type { RealWire } from './attempt-wire.js';
@@ -174,6 +176,22 @@ async function assertLedgerUsable(
     throw new KwError('E_LEDGER_CONFLICT', { reason: 'ident_mismatch' });
 }
 
+/**
+ * 原子认领 run_id(登记之前,按 数据目录 × 额度身份):账本核对与第一笔预留之间没有锁,两次调用可能都通过核对并在不同登记根各自登记。
+ * 认领只增不删:之后登记失败,这个 run_id 也不能再用(换一个即可)。
+ */
+async function claimRunId(host: CliHost, cfg: ValidatedConfig, key: string): Promise<void> {
+  const dir = `${cfg.paths.data_dir}/eval/answer-runs`;
+  await guardOf(cfg, host).createPrivateDir(dir);
+  try {
+    // MUTATION-ANCHOR: M-EVALREAL-RUN-CLAIM(不认领 / 已存在当成功 -> 交错的两次调用都登记,后到的从未撞键的题起照样发请求)
+    await host.fs.mkdir(`${dir}/${key}`, 0o700);
+  } catch (e) {
+    if (e instanceof FsExistsError) throw new KwError('E_REGISTRY', { reason: 'run_id_reused' });
+    throw e;
+  }
+}
+
 type Summary = {
   readonly settled: EvalSettled;
   readonly run_charged: number;
@@ -203,6 +221,11 @@ export async function cmdEvalReal(
   const evalMaxTokens = argsIn.evalMaxTokens;
   const { run_id, registry_root } = runIn.flags;
   const { release_id, verifyRoot, signal } = runIn;
+  const badFlag = invalidRegistryFlagOf(run_id, registry_root);
+  if (badFlag !== null)
+    throw new KwError('E_REFUSED', { reason: 'eval_args_invalid', flag: badFlag });
+  // MUTATION-ANCHOR: M-EVALREAL-RELEASE-EXPLICIT(不核 -> 缺 id 时读取端改取「当前」版本)
+  if (typeof release_id !== 'string' || release_id === '') throw gateFail('release');
   if (cfg.storage.backend !== 'local') {
     assertBackendOpen(cfg.storage.backend);
     assertRealCorpusOpen(cfg.storage.backend);
@@ -236,6 +259,7 @@ export async function cmdEvalReal(
     };
     const { main, answer } = await ledgersOf(cfg, host, pass, roots);
     await assertLedgerUsable(answer, run_id, identSha256(ident));
+    await claimRunId(host, cfg, `${pass.budget.quota_id}.${run_id}`);
 
     const s = await runEvalAttempt<Summary>({
       registry: buildRegistryOf({ fs: host.fs, uid: host.uid, root: registry_root, verifyRoot }),
@@ -332,6 +356,7 @@ export async function cmdEvalReal(
             });
             const usage = await gate.usage(run_id);
             charged = usage.run_charged;
+            // 中止的截止点:报告开始提交之前。之后到达的信号不改终态与退出码(请求已全部结束,报告与登记保持同一结论)
             const settled = evalSettledOf({
               aborted: signal?.aborted === true,
               denied,

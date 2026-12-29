@@ -231,6 +231,12 @@ const REFUSALS: Refusal[] = [
     },
     'E_REFUSED:eval_out_exists',
   ],
+  [
+    '没给发布版 id(不得改取当前版本)',
+    () => ({ run: { release_id: undefined as unknown as string } }),
+    'E_REAL_CORPUS_GATE:release',
+  ],
+  ['run_id 形状不合法', () => ({ run_id: '../x' }), 'E_REFUSED:eval_args_invalid'],
   ['发布版不存在', (b) => ({ run: { release_id: `${b.release_id}9` } }), 'E_RELEASE_UNPUBLISHED:'],
   [
     '封存快照被改一个字节',
@@ -441,7 +447,6 @@ describe('eval 额度端口(真闸里跑;已计额取答题账本)', () => {
     const mem = b.s.mem.clone();
     await prep(mem, b);
     const { host } = hostOf({ mem, reply: () => '' });
-    await b.passWith({});
     return codeOfRun(
       b.s
         .run('eval', {
@@ -562,34 +567,30 @@ describe('额度账本', () => {
     });
   });
 
-  it('同一 run_id 两次调用交错(换登记根、都已过账本核对):后到的零请求、failed,已计额不变', async () => {
+  it('同一 run_id 两次调用交错(换登记根、第一次尚未登记):后到的零登记、零请求,先到的不受影响', async () => {
     const b = await world();
     const mem = b.s.mem.clone();
     mem.mkdirp('/reg2', 0o700);
     let inner: Ran | undefined;
-    let before = -1;
     const outer = await runEval(b, {
       mem,
       run: {
-        // 登记根核验发生在账本核对之后、登记落盘之前:在这里让另一次调用整个跑完
+        // 登记根核验发生在登记落盘之前:账本里还没有任何预留,账本核对拦不住,只有原子认领拦得住
         verifyRoot: async () => {
-          if (inner !== undefined) return;
-          inner = await runEval(b, {
+          inner ??= await runEval(b, {
             mem,
             registry_root: '/reg2',
             args: { out: `${OUT_DIR}/inner.json` },
           });
-          const st = answerLedgerOf(mem, b.pass);
-          before = st === null ? -1 : answerQuotaCharged(st);
         },
       },
     });
-    expect(inner?.result).toBe('exit 0');
-    expect(`${outer.result}|${outer.bodies.length}|${resultOf(outer).terminal}`).toBe(
-      'E_LEDGER_CONFLICT:settle_differs|0|failed',
+    expect(`${String(inner?.result)}|${String(inner?.log.join(' '))}`).toBe(
+      'E_REGISTRY:run_id_reused|',
     );
+    expect(outer.result).toBe('exit 0');
     const st = answerLedgerOf(mem, b.pass);
-    expect(st === null ? null : answerQuotaCharged(st)).toBe(before);
+    expect(st === null ? null : answerQuotaCharged(st)).toBe(2 * outer.bodies.length);
   });
 
   it('当日额度不够:零请求,终态 budget_exhausted、不通过,报告照写', async () => {
@@ -636,6 +637,21 @@ describe('登记之后的结局', () => {
     });
     expect(`${r.result}|${r.log.join(' ')}|${resultOf(r).terminal}`).toBe(
       'exit 5|register reserve settle report result|aborted',
+    );
+  });
+  it('报告开始提交之后才收到中止信号:报告、登记、退出码仍是同一结论', async () => {
+    const b = await world();
+    const ac = new AbortController();
+    const r = await runEval(b, {
+      run: { signal: ac.signal },
+      fault: (op, p) => {
+        if (op === 'link' && p.startsWith(OUT_DIR)) ac.abort();
+        return false;
+      },
+    });
+    expect(ac.signal.aborted).toBe(true);
+    expect(`${r.result}|${resultOf(r).terminal}|${String(reportOf(r)['terminal'])}`).toBe(
+      'exit 0|completed|completed',
     );
   });
   it('答错:评测完成但不通过,报告与登记一致', async () => {

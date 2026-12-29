@@ -348,15 +348,21 @@ export async function baseWorld(o: BaseOpts = {}): Promise<Base> {
   const planOf = realEvalPlanOf({ fs: mem, clock: { now: () => NOW } });
   const plan = await planOf({ kind: 'eval', cfg, corpus: first.corpus, frozen: first.frozen });
   s.over.budget = { ...s.over.budget, plan_sha256: plan.digest };
-  const passWith = (acceptance: Partial<AcceptanceRecord>): Promise<RealCorpusPass> => {
+  /** 换一份验收记录过闸;过完把共享世界的受控文件还原,不留给后面的用例。 */
+  const passWith = async (acceptance: Partial<AcceptanceRecord>): Promise<RealCorpusPass> => {
     s.over.acceptance = { ...acceptance };
     s.seal();
-    // 真额度端口 + 真计划重算:生产换线要接的就是这两件
-    return s.run('eval', {
-      evalBudgetTokens: EVAL_CAP,
-      budget: realEvalBudgetPortOf(b.host, cfg),
-      planOf,
-    });
+    try {
+      // 真额度端口 + 真计划重算:生产换线要接的就是这两件
+      return await s.run('eval', {
+        evalBudgetTokens: EVAL_CAP,
+        budget: realEvalBudgetPortOf(b.host, cfg),
+        planOf,
+      });
+    } finally {
+      s.over.acceptance = { ...o.acceptance };
+      s.seal();
+    }
   };
   const pass = await passWith(o.acceptance ?? {});
   return { s, cfg, pass, buildPass, release_id, factId, protocol, passWith };
