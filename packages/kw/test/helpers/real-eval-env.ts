@@ -40,7 +40,7 @@ const FACT_VALUE = 'shipped';
 export const ANSWER_NAME = 'm-a';
 const KEY_VAR = 'KW_TEST_API_KEY';
 const KEY_FIELD = ['api', 'key', 'env'].join('_');
-const PLACEHOLDER = ['syn', 'thetic', 'placeholder'].join('-');
+export const PLACEHOLDER = ['syn', 'thetic', 'placeholder'].join('-');
 export const TOOL_COMMIT = 'c'.repeat(40);
 
 const noop = (): void => undefined;

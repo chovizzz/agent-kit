@@ -11,7 +11,7 @@ import { sourcesCurrencySha256 } from '../../src/realcorpus/currency-pin.js';
 import type { RealCorpusPass } from '../../src/realcorpus/gate.js';
 import { parseResult, parseStart } from '../../src/registry/records.js';
 import { OUT } from '../corpus/env.js';
-import { sha } from '../real-corpus/env.js';
+import { ENDPOINT, sha } from '../real-corpus/env.js';
 import type { MemFs } from '../helpers/mem-fs.js';
 import { holds } from '../helpers/prop.js';
 import {
@@ -24,6 +24,7 @@ import {
   goodAnswers,
   hostOf,
   OUT_DIR,
+  PLACEHOLDER,
   REG,
   RUN,
   runEval,
@@ -75,11 +76,33 @@ const world = (o: BaseOpts = {}): Promise<Base> => {
   return hit;
 };
 
+/** 先断言文件在:没产出时是断言失败(带上本次结果),不是读文件抛错。 */
+const present = (r: Ran, p: string): string => {
+  expect(`${p} ${String(r.mem.exists(p))} ${r.mem.exists(p) ? '' : r.result}`).toBe(`${p} true `);
+  return p;
+};
 const reportOf = (r: Ran, run = RUN): Record<string, unknown> =>
-  JSON.parse(r.mem.readText(`${OUT_DIR}/${run}.json`)) as Record<string, unknown>;
-const startOf = (r: Ran, run = RUN) => parseStart(r.mem.readBytes(`${REG}/${run}/start.json`));
+  JSON.parse(r.mem.readText(present(r, `${OUT_DIR}/${run}.json`))) as Record<string, unknown>;
+const startOf = (r: Ran, run = RUN) =>
+  parseStart(r.mem.readBytes(present(r, `${REG}/${run}/start.json`)));
 const resultOf = (r: Ran, run = RUN) =>
-  parseResult(r.mem.readBytes(`${REG}/${run}/result.json`), { kind: 'eval', run_id: run });
+  parseResult(r.mem.readBytes(present(r, `${REG}/${run}/result.json`)), {
+    kind: 'eval',
+    run_id: run,
+  });
+
+/** 一次运行对外留下的全部文字:报告、登记两份、标准输出 / 错误、收尾字段。 */
+const tracesOf = (r: Ran): string =>
+  [
+    JSON.stringify(reportOf(r)),
+    JSON.stringify(startOf(r)),
+    JSON.stringify(resultOf(r)),
+    JSON.stringify(r.emitted),
+    r.out.join(''),
+    r.err.join(''),
+  ].join('\n');
+/** 不得出现在上面任何一处的内容:语料原文、答案原值、端点、凭据值。 */
+const PRIVATE = [FACT_LINE, '"shipped"', 'gw.example.test', ENDPOINT, PLACEHOLDER];
 
 describe('两臂走通一次(v2 锁,真额度端口与真计划重算签出的通过物)', () => {
   it.each([
@@ -129,6 +152,8 @@ describe('两臂走通一次(v2 锁,真额度端口与真计划重算签出的�
     expect(result.outcome).toMatchObject({ passed: true, identity_proof: 'ok' });
     // 每次应答的用量是 1 + 1
     expect(result.tokens_charged).toBe(2 * r.bodies.length);
+    expect(r.emitted).toHaveLength(1);
+    expect(PRIVATE.filter((x) => tracesOf(r).includes(x))).toEqual([]);
   });
 
   it('原文只来自封存快照:语料根零触碰、题集四文件零触碰;应答题的两臂引用都成立', async () => {
@@ -161,6 +186,8 @@ describe('两臂走通一次(v2 锁,真额度端口与真计划重算签出的�
   it('答题适配器实例只有 answer 授权:extract / verify / curate 一律拒;build 的实例没有 answer', async () => {
     const b = await world();
     const c = hostOf({ mem: b.s.mem.clone(), reply: () => '' });
+    const made = Promise.resolve().then(() => approveForRegisteredEval(b.cfg, c.host, b.pass));
+    expect(await codeOfRun(made.then(() => 0))).toBe('exit 0');
     const ev = approveForRegisteredEval(b.cfg, c.host, b.pass);
     const bu = approveForRegisteredBuild(b.cfg, c.host, b.buildPass);
     const allowed = (a: typeof ev): string =>
@@ -236,6 +263,7 @@ const REFUSALS: Refusal[] = [
     () => ({ run: { release_id: undefined as unknown as string } }),
     'E_REAL_CORPUS_GATE:release',
   ],
+  ['发布版 id 是空串', () => ({ run: { release_id: '' } }), 'E_REAL_CORPUS_GATE:release'],
   ['run_id 形状不合法', () => ({ run_id: '../x' }), 'E_REFUSED:eval_args_invalid'],
   ['发布版不存在', (b) => ({ run: { release_id: `${b.release_id}9` } }), 'E_RELEASE_UNPUBLISHED:'],
   [
@@ -309,6 +337,22 @@ describe('登记之前的拒绝:零登记、零预留、零请求', () => {
     expect(r.log.join(' ')).toBe('');
     expect(r.emitted).toEqual([]);
     expect(answerLedgerOf(r.mem, b.pass)).toBe(null);
+  });
+
+  it('通过物的真伪先于其余核对:自造的 / build 的即使旗标也不合法,仍报 pass,且没碰文件系统', async () => {
+    const b = await world();
+    const seen: string[] = [];
+    for (const pass of [{ ...b.pass } as RealCorpusPass, b.buildPass]) {
+      const r = await runEval(b, { pass, run_id: '../x' });
+      seen.push(`${r.result}|${r.touched.size}`);
+    }
+    expect(seen).toEqual(['E_REAL_CORPUS_GATE:pass|0', 'E_REAL_CORPUS_GATE:pass|0']);
+  });
+
+  it('没给发布版 id:在打开任何发布版之前就拒,不写读取租约', async () => {
+    const b = await world();
+    const r = await runEval(b, { run: { release_id: undefined as unknown as string } });
+    expect(`${r.result}|${r.touched.size}`).toBe('E_REAL_CORPUS_GATE:release|0');
   });
 
   it('判分口径 v1 的锁(闸放行)-> 装配拒', async () => {
@@ -476,6 +520,14 @@ describe('eval 额度端口(真闸里跑;已计额取答题账本)', () => {
       },
       unreadable,
     ],
+    [
+      '目录位置上是常规文件',
+      (m) => {
+        m.mkdirp(`${DATA}/eval`, 0o700);
+        m.writeFile(dir, 'x', 0o600);
+      },
+      unreadable,
+    ],
     ['祖先是常规文件', (m) => m.writeFile(`${DATA}/eval`, 'x'), unreadable],
     [
       '目录里有不认识的文件',
@@ -515,6 +567,21 @@ describe('额度账本', () => {
     });
     for (const r of [same, moved])
       expect(`${r.result}|${r.log.join(' ')}`).toBe('E_REGISTRY:run_id_reused|');
+  });
+
+  it('认领记录丢了、又换了登记根:答题账本里有这个 run_id 就仍拒,零登记、零请求', async () => {
+    const b = await world();
+    const mem = b.s.mem.clone();
+    expect((await runEval(b, { mem, run_id: 'run-k1' })).result).toBe('exit 0');
+    mem.removeTree(`${DATA}/eval/answer-runs`);
+    mem.mkdirp('/reg2', 0o700);
+    const r = await runEval(b, {
+      mem,
+      run_id: 'run-k1',
+      registry_root: '/reg2',
+      args: { out: `${OUT_DIR}/x.json` },
+    });
+    expect(`${r.result}|${r.log.join(' ')}`).toBe('E_REGISTRY:run_id_reused|');
   });
 
   it('属性:任一次请求时进程消失,重跑不重复扣:遗留的一笔按预留全额恰计一次', async () => {
@@ -681,6 +748,11 @@ describe('登记之后的结局', () => {
     expect(reportOf(r)['model_failures']).toEqual([
       { arm: 'control', id: 'a0', why: 'denied:outbound_scan' },
     ]);
+    const { control } = reportOf(r) as {
+      control: { results: Array<{ id: string; failure: string | null }> };
+    };
+    expect(control.results.filter((x) => x.failure !== null).map((x) => x.id)).toEqual(['a0']);
+    expect([bad, ...PRIVATE].filter((x) => tracesOf(r).includes(x))).toEqual([]);
     expect(resultOf(r).terminal).toBe('completed');
   });
   it('报告提交失败:终态 failed、不通过,用量照实登记', async () => {
