@@ -2352,7 +2352,7 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 4. **题面折算**:题面在载荷里先 `JSON.stringify` 一次,请求体编码再转义一次,控制字符与孤立代理项一个码元占 7 字节,超出估算的「每码元 6 字节」。`question_max_chars` 改为每题「UTF-16 码元数」与「两次编码后的字节数 / 6(向上取整)」的较大者,再取全题集最大值。两次编码后不超过每码元 6 字节的题面(含引号 / 反斜杠 / 换行 / 中文)取值不变,eval 计划摘要不变;只有以控制字符 / 孤立代理项为主的题集数值变大(此前偏小)。
 5. **不变量**:任意模型名、题面、读入内容与重试次数下,eval 估算 >= 答题账本的预留 >= 实际请求体字节。供应商侧另计的 token 不在内(§16.4 订正:余量是经验值,超出照旧走 `overrun`)。
 6. **没有授权或额度 = 零请求**:缺凭证 / 伪造凭证 -> `no_voucher`;缺授权 / 授权用途不是 `answer` -> `no_authorization`;凭证额度小于请求 -> `voucher_mismatch`;重复使用 -> `voucher_reused`;审批或答题额度不过 -> 管线 `denied`。都在读密钥与连接之前。`approval/*` 不需要改:用途枚举早已含 `answer`,判定与签发对用途一视同仁。
-7. **锚点**:M-C6-ANSWER-MODEL-NAME、M-C6-ANSWER-BOUND-NAMES、M-C6-QUESTION-DOUBLE-ENCODE;M-S53B3B-ADAPTER-NO-ANSWER 移到「答题模型缺失即拒」那一行。
+7. **锚点**:M-C6-ANSWER-MODEL-NAME、M-C6-ANSWER-BOUND-NAMES、M-C6-QUESTION-DOUBLE-ENCODE、M-C6-PROD-NO-ANSWER-MODEL、M-C6-ANSWER-NAMES-USERS;M-S53B3B-ADAPTER-NO-ANSWER 移到「答题模型缺失即拒」那一行。
 
 ## 20. KW6 块契约:远端存放(ssh 与 cloudflare)(只增不改;节号是占位,以合并序重排)
 

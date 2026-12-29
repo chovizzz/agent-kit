@@ -54,6 +54,7 @@ describe('依赖闸:上界模型名表同源', () => {
       .filter(([rel, t]) => rel !== DEFINER && /\banswerModelNames\b/.test(stripComments(t)))
       .map(([rel]) => rel)
       .sort();
+    // MUTATION-ANCHOR: M-C6-ANSWER-NAMES-USERS(build 估算 / 合成批改用答题名表,或 eval 估算改回手写追加 -> 此处或上面的零违规断言红)
     expect(users).toEqual(['adapters/http-adapter.ts', 'cli/real-eval-estimate.ts']);
   });
   it('检查器负例:手写 Object.values 取表 / 不经共享函数 -> 发现', () => {

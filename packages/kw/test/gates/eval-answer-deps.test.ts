@@ -83,6 +83,7 @@ describe('real 路径不可达的结构闸', () => {
     const strip = (t: string): string =>
       t.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
     const users = files.filter((f) => /\banswerModel\b/.test(strip(f.text))).map((f) => f.rel);
+    // MUTATION-ANCHOR: M-C6-PROD-NO-ANSWER-MODEL(`constructHttp` 给工厂传 `answerModel` -> build / 合成批装配能发 answer,且上界多一个名字,此处红)
     expect([...users].sort()).toEqual([
       'adapters/http-adapter.ts',
       'adapters/registry.ts',
