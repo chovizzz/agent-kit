@@ -3,7 +3,7 @@
  * 仍走恒拒额度端口;本文件在 `src/` 内零导入者(依赖闸钉住)。换线是单独一次提交。
  *
  * 固定顺序(任一步失败 = 零登记、零预留、零请求):
- *   通过物 -> 判分口径 v2 -> 存放后端 -> 配置身份 -> 报告路径 -> 被测发布版 -> 封存快照 -> 来源口径 -> 计划重算 -> 登记根 / 工具提交 ->
+ *   通过物 -> 判分口径 v2 -> 批准绑定的发布版 id -> 存放后端 -> 配置身份 -> 报告路径 -> 被测发布版(信任锚摘要 = 批准的摘要)-> 封存快照 -> 来源口径 -> 计划重算 -> 登记根 / 工具提交 ->
  *   适配器装配(审批只含 `answer`,端点钉死)-> 答题账本(同 run_id / 别的身份即拒)-> 认领 run_id -> 登记 -> 每笔(登记守卫 -> 来源 -> 扫描 -> 审批 -> 预留 -> 请求 -> 结算)->
  *   对账与同模型证明 -> 报告 -> 终态登记。
  * 两臂要的原文与判分引用的字节只来自**被测发布版对应的封存快照**(经摘要核对读一次),不读工作树、不读语料根。
@@ -37,6 +37,11 @@ import { FsExistsError } from '../ports/fs.js';
 import type { DenyLayer } from '../ports/model.js';
 import type { SealedSnapshot } from '../ports/snapshot.js';
 import type { Anchor, ReleaseHandle } from '../publish/types.js';
+import {
+  approvedReleaseOf,
+  assertApprovedReleaseId,
+  assertApprovedReleaseSha,
+} from '../realcorpus/budget.js';
 import { isRealCorpusPass } from '../realcorpus/gate.js';
 import type { RealCorpusPass } from '../realcorpus/gate.js';
 import { registryRootPinned } from '../realcorpus/records.js';
@@ -66,6 +71,8 @@ import {
   sealedFsOf,
 } from './real-build.js';
 import { assertEvalPlanApproved } from './real-eval-budget.js';
+
+export { realEvalPortsOf } from './real-eval-budget.js';
 
 /** 真评测的运行输入:登记旗标(形状已由入口核过)、被测发布版、登记根核验器。 */
 export type RealEvalRun = {
@@ -229,6 +236,9 @@ export async function cmdEvalReal(
     throw new KwError('E_REFUSED', { reason: 'eval_args_invalid', flag: badFlag });
   // MUTATION-ANCHOR: M-EVALREAL-RELEASE-EXPLICIT(不核 -> 缺 id 时读取端改取「当前」版本)
   if (typeof release_id !== 'string' || release_id === '') throw gateFail('release');
+  // 批准绑定的发布版(§26 第 1 条):id 在打开之前比(打开会写租约),摘要在打开之后、读快照与登记之前比
+  const approvedRelease = approvedReleaseOf(pass.budget);
+  assertApprovedReleaseId(approvedRelease, release_id);
   if (cfg.storage.backend !== 'local') {
     assertBackendOpen(cfg.storage.backend);
     assertRealCorpusOpen(cfg.storage.backend);
@@ -244,6 +254,7 @@ export async function cmdEvalReal(
   const release = await localReaderOf(cfg, host).open({ release_id });
   try {
     const tested = testedOf(release, release_id);
+    assertApprovedReleaseSha(approvedRelease, tested.anchor.release_sha256);
     const snap = await openRebuildSnapshot(cfg, host.fs, tested.snapshot_id);
     const corpus = await sealedCorpusOf(snap, release, tested, cfg, pass);
     // MUTATION-ANCHOR: M-EVALREAL-CURRENCY(不核 / 改核当前配置 -> 被测发布版的 stated 口径不受验收记录约束)
@@ -487,6 +498,8 @@ function answeringOf(d: {
   const provenance = evalProvenanceOf(pass, extractPromptCfgOf(cfg));
   const observer = createCallObserver();
   const registered = attemptGuardOf(d.wire);
+  // 余额不足(402)之后两臂都不再发:后面的题在预留之前被拒(`denied{attempt}`);402 出现在最后一笔也记一次,终态恒为 failed
+  let balanceOut = false;
   const facts = {
     protocol: cfg.model.protocol ?? '',
     model: pass.frozen?.lock.arms.model_id ?? '',
@@ -496,6 +509,8 @@ function answeringOf(d: {
       // MUTATION-ANCHOR: M-EVALREAL-ATTEMPT-GUARD(不带登记守卫 / 不看中止信号 -> 中止后仍继续发送)
       attemptGuard: () => {
         if (d.signal?.aborted === true) throw new KwError('E_REGISTRY', { reason: 'attempt' });
+        // MUTATION-ANCHOR: M-EVALREAL-BALANCE-STOP(去掉 -> 余额不足后剩下的题照样逐题发请求)
+        if (balanceOut) throw new KwError('E_REGISTRY', { reason: 'attempt' });
         registered();
       },
       // 答题以外的用途没有预算端口可用:一律拒
@@ -522,6 +537,11 @@ function answeringOf(d: {
       call: async (req, ctx) => {
         const r = await inner.call(req, ctx);
         if (r.kind === 'denied') d.denied.push(r.layer);
+        if (r.kind === 'protocol_error' && r.code === 'http_402') {
+          balanceOut = true;
+          // MUTATION-ANCHOR: M-EVALREAL-BALANCE-TERMINAL(去掉 -> 402 落在最后一笔时登记成 completed,可能判过)
+          d.denied.push('attempt');
+        }
         return r;
       },
     };

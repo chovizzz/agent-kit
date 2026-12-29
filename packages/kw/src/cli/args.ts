@@ -40,6 +40,29 @@ export type Command =
       estimate: boolean;
       writeReport: boolean;
       buildPlanSha256: string | undefined;
+      /**
+       * 真评测的三个旗标(CONTRACT §26 第 3 条):解析层只收值;缺 / 非法由 `eval-real-flags.ts` 在读配置之后、读任何 env 之前判定,
+       * 夹具评测带任何一个 = 拒。`--estimate` 只许带 `--release`(产出确认记录要抄的发布版 id 与摘要)。没给时不出现对应的键。
+       */
+      release?: string;
+      runId?: string;
+      registryRoot?: string;
+    }
+  /** `kw eval-freeze`(CONTRACT §26 第 2 条):解析层只收值;缺 / 非法由 `cli/eval-freeze.ts` 在读配置之前判定。 */
+  | {
+      cmd: 'eval-freeze';
+      questions: string | undefined;
+      controlScript: string | undefined;
+      spec: string | undefined;
+      outDir: string | undefined;
+    }
+  /** `kw budget-total`(CONTRACT §26 第 6 条):只读合计;解析层只收值,由 `cli/budget-total.ts` 在读配置之前判定。 */
+  | {
+      cmd: 'budget-total';
+      buildPlanSha256: string | undefined;
+      evalPlanSha256: string | undefined;
+      ownerGrantSha256: string | undefined;
+      evalMaxTokens: string | undefined;
     }
   | {
       cmd: 'eval-judge';
@@ -202,6 +225,9 @@ export function parseArgs(argv: readonly string[]): Parsed {
         '--out',
         '--eval-max-tokens',
         '--build-plan-sha256',
+        '--release',
+        '--run-id',
+        '--registry-root',
       ] as const;
       for (const n of names) take(n, true);
       take('--estimate', false);
@@ -211,10 +237,13 @@ export function parseArgs(argv: readonly string[]): Parsed {
         throw bad('write_report_requires_estimate');
       if (flags.has('--build-plan-sha256') && !flags.has('--estimate'))
         throw bad('build_plan_requires_estimate');
+      if (flags.has('--estimate') && (flags.has('--run-id') || flags.has('--registry-root')))
+        throw bad('estimate_excludes_registry_flags');
       const v = (n: (typeof names)[number]): string | undefined => {
         const x = flags.get(n);
         return typeof x === 'string' ? x : undefined;
       };
+      const [release, runId, registryRoot] = [v('--release'), v('--run-id'), v('--registry-root')];
       return done({
         cmd: 'eval',
         questions: v('--questions'),
@@ -226,6 +255,37 @@ export function parseArgs(argv: readonly string[]): Parsed {
         estimate: flags.has('--estimate'),
         writeReport: flags.has('--write-report'),
         buildPlanSha256: v('--build-plan-sha256'),
+        ...(release !== undefined ? { release } : {}),
+        ...(runId !== undefined ? { runId } : {}),
+        ...(registryRoot !== undefined ? { registryRoot } : {}),
+      });
+    }
+    case 'eval-freeze': {
+      const v = (n: string): string | undefined => {
+        take(n, true);
+        const x = flags.get(n);
+        return typeof x === 'string' ? x : undefined;
+      };
+      return done({
+        cmd: 'eval-freeze',
+        questions: v('--questions'),
+        controlScript: v('--control-script'),
+        spec: v('--spec'),
+        outDir: v('--out-dir'),
+      });
+    }
+    case 'budget-total': {
+      const v = (n: string): string | undefined => {
+        take(n, true);
+        const x = flags.get(n);
+        return typeof x === 'string' ? x : undefined;
+      };
+      return done({
+        cmd: 'budget-total',
+        buildPlanSha256: v('--build-plan-sha256'),
+        evalPlanSha256: v('--eval-plan-sha256'),
+        ownerGrantSha256: v('--owner-grant-sha256'),
+        evalMaxTokens: v('--eval-max-tokens'),
       });
     }
     case 'eval-judge': {

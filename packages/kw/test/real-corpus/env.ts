@@ -32,6 +32,8 @@ export const CATEGORY = 'public_docs';
 export const BUILD_MAX = 100_000;
 export const EVAL_MAX = 50_000;
 export const sha = (c: string): string => c.repeat(64);
+/** 缺省的被批准发布版(只有绑定用例关心取值;真评测世界另给真的)。 */
+export const TESTED = { release_id: 'g00000001-0a0a0a0a.r001', release_sha256: sha('b') } as const;
 
 export type Over = {
   grant: Partial<OwnerGrant>;
@@ -289,10 +291,16 @@ export async function scenario(
         eval_max_tokens: EVAL_MAX,
         ...s.over.budget,
       };
-      // build 的确认没有 eval_max_tokens(键集按 kind 严格);eval 用另一份
+      // build 的确认没有 eval 的键(键集按 kind 严格);eval 用 2 版:另带版本键与被批准的发布版(CONTRACT §26 第 1 条)
       const budBuild: Record<string, unknown> = { ...bud };
       delete budBuild['eval_max_tokens'];
-      const bb = j(s.evalPaths === undefined ? budBuild : bud);
+      const budEval = {
+        kw_budget_confirmation: 2,
+        release_id: TESTED.release_id,
+        release_sha256: TESTED.release_sha256,
+        ...bud,
+      };
+      const bb = j(s.evalPaths === undefined ? budBuild : budEval);
       mem.writeFile(`${CTL}/budget.json`, bb);
       s.pins.owner_grant = sha256Hex(gb);
       s.pins.acceptance_record = sha256Hex(ab);

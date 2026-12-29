@@ -3547,6 +3547,7 @@ owner 2026-12-29 定。起因:v1 下错误现行、种类不符、关键事实�
    登记落盘之后,每笔依次过:登记守卫与中止信号 → 来源标签 → 出站扫描 → 审批 → 预留 → 再核中止信号并认领凭证 → 请求 → 结算。等待预留期间收到中止信号的那一笔不发送,按预留全额结算。
 3. **被测发布版**:id 必须显式给出,不取「当前」。`ReleaseHandle` 增只读可选成员 `snapshot_id`,取自已验签的发布版;读取端没给时真装配拒,不从 id 推断。
 4. **封存语料**:对照臂读到的原文与两臂判分引用的字节,只来自被测发布版对应的封存快照;登记之前全部核过摘要并取齐,运行期不再读快照文件,也不读工作树与语料根。来源口径核的也是这份封存清单,规则同 §24 第 5 条,与当前配置无关。§24 第 7 条的 `not_wired` 不因本节解除:快照含 `stated` 时,打开快照这一步就拒。
+   （状态：§24 第 7 条已随 C3 解除，打开快照不再因 `stated` 拒；含 `stated` 的快照由第 2 条第 8 步核验收记录里的来源口径，缺依据或不符即拒。）
 5. **额度**:答题走既有答题账本与预算垫片,先预留后结算;崩溃、超时、用量未知的计法不变。上限按额度身份累计(`capScope: 'quota'`),同一份确认的全部 run 共用。判分在本地进行,不发请求、不占额度。答题以外的用途在这套装配里一律拒。额度端口与计划重算(`cli/real-eval-budget.ts`)是既有实现的装配:账本目录确不存在才算已计 0,是链接、不是目录或读取失败都拒 `ledger_unreadable`。账本绑定 `data_dir`(§7.4 口径不变),换 `data_dir` 就是换账本。`run_id` 在登记之前按「数据目录 × 额度身份」原子认领(`<data_dir>/eval/answer-runs/` 下建一个目录,登记之前落盘,只增不删),所以换登记根交错运行时后到的一次在登记前就拒;认领之后登记失败,该 `run_id` 作废,换一个即可。
 6. **登记与终态**:`start` 的 `kind` 为 `eval`,`gates` 在 build 的键之外加 `eval_lock`、`release`、`snapshot`、`sources_currency`、`plan`;`release_sha256` 必带,取自信任锚。终态按下列次序取第一个成立的:
    - 收到中止信号 → `aborted`;
@@ -3559,4 +3560,36 @@ owner 2026-12-29 定。起因:v1 下错误现行、种类不符、关键事实�
 8. **报告**:在夹具报告的键之外加 `release_id`、`release_sha256`、`snapshot_id`、`scoring_version`、`plan_sha256`、`quota_id`、`terminal`;`identity_source` 为 `real`;不含夹具专属的 `replay_script_sha256`。报告里的 `passed` 与登记的是同一次计算;中止信号的截止点是报告开始提交之前,之后到达的不改终态与退出码。报告没能提交按「运行抛错」计,终态仍依第 6 条的次序取(没有中止、没有被预算层拒过时是 `failed`),`passed` 恒为假。
 9. **依赖闸清单**:额度端口与计划重算的导入者恰为 `cli/real-gate.ts`、`cli/real-eval-budget.ts`;答题侧已计额聚合的导入者恰为主账本闸(只引类型)与 `cli/real-eval-budget.ts`,`createAnswerDailyReader` 仍零引用;答题垫片与发送端的使用者恰为 `cli/eval-run.ts`、`cli/real-eval.ts`。
 10. **换线前还缺**:`kw eval` 的 `--release`、`--run-id`、`--registry-root` 旗标;`cli/real-gate.ts` 对 eval 接上本节的额度端口与计划重算(凭据检查已接);build 主账本读答题当日合计(§19.24b 第 8 条,目前 build 的日额度不含答题用量);不同额度身份的答题账本之间不合并核当日额度与并发(§19.16 第 26 条、§19.24b 第 7 条的既有口径);确认记录不含被测发布版 id,登记库只记下评的是哪一版。
+    （后续见 §26：旗标、批准绑定发布版、可注入的额度件已实现，仍未接到生产入口；build 日额度与跨身份合计两项未动。）
 11. **锚点**:M-EVALREAL-PASS-BRAND、M-EVALREAL-SCORING-V2、M-EVALREAL-IDENTITY、M-EVALREAL-RELEASE-BOUND、M-EVALREAL-SNAPSHOT-EXACT、M-EVALREAL-SEALED-TEXT、M-EVALREAL-CURRENCY、M-EVALREAL-PLAN-RECOMPUTE、M-EVALREAL-LEDGER-PROBE、M-EVALREAL-LEDGER-RUN-REUSED、M-EVALREAL-RUN-CLAIM、M-EVALREAL-CLAIM-SYNC、M-EVALREAL-RELEASE-EXPLICIT、M-EVALREAL-CAP-QUOTA、M-EVALREAL-ATTEMPT-GUARD、M-EVALREAL-ABORT-CLAIM、M-EVALREAL-OUTBOUND、M-EVALREAL-ANSWER-MODEL、M-EVALREAL-ANSWER-ONLY、M-EVALREAL-START-RELEASE、M-EVALREAL-TERMINAL、M-EVALREAL-IDENTITY-FAILED;依赖闸侧 M-EVALREAL-NO-IMPORTER、M-EVALREAL-UNREACHABLE。见证:`test/cli/real-eval.test.ts`、`test/cli/eval-attempt.test.ts`、`test/gates/{eval-answer-deps,quota-port-deps,attempt-wire-deps,provenance-deps}.test.ts`。
+
+## 26. 真评测的签字前准备与三次取差（KW5 C8；只增）
+
+§0–§25 原文不改，只在 §25 第 10 条加了一行指向。**换线不在本节**：生产入口照旧不可达，§25 第 1 条的两条依赖闸原样保留。
+
+1. **批准绑定被测发布版**：
+   - 预算确认记录新增 2 版，只用于 `eval`：在 1 版的键之外加 `kw_budget_confirmation: 2`、`release_id`、`release_sha256`（信任锚的摘要），三键缺一或多出别的键都拒 `budget_shape`。1 版的键集与解析不变。
+   - 1 版用于真评测恒拒 `E_REAL_BUDGET_UNCONFIRMED{release_unbound}`，先于额度端口与计划重算；不当作「未绑定」放行。`build` 的确认记录与行为不变，带 2 版的键拒。
+   - 装配里比两次：发布版 id 在打开发布版之前比（打开会写租约），摘要在打开并取得信任锚之后、读封存快照与登记之前比。不等 → `E_REAL_BUDGET_UNCONFIRMED`，`part` 为 `release_id` 或 `release_sha256`；零登记、零预留、零请求。
+   - 额度身份仍只由计划摘要与授权摘要算出，不含发布版：换发布版重签**不清零**已计额。
+   - `kw eval --estimate --release <id>` 在标准输出多给 `kw_budget_confirmation`、`release_id`、`release_sha256` 三项供签字时照抄。它只读、不写租约，未提交过的版本或清单与信任锚不符的版本拒；估算报告文件与计划摘要不变。抄错由装配核对拦下。
+2. **题集冻结** `kw eval-freeze --config --questions --control-script --spec --out-dir`：
+   - 只服务真语料。三份输入在工具仓库、git 工作树与语料根之外；输出目录另须避开数据目录与存放根。只读 `KW_REAL_PIN_LOCK` 一个环境变量，不发网络。
+   - 冻结说明是仓外 JSON，键集严格：`kw_eval_freeze_spec: 1`、`scoring_version`、`provenance`、`thresholds`、`arms`，可选 `conflict_attributes`。`scoring_version` 必须写 `2`，缺或别的值拒。
+   - 每道带事实键的题：实体类型与属性都须在仓外配置的 `entity_types` 里登记。没有事实键的冲突题须在 `conflict_attributes` 里写 `<题 id>: "<实体类型>/<属性>"`，该属性同样须登记。缺失时拒绝，并给出题的序号与缺的类型、属性名；不带题 id、题目与答案。
+   - 落盘前用运行时同一套核对自检一遍。先写 `EVAL.lock.sha256`，再写 `EVAL.lock.json`，都不覆盖：锁已存在恒拒；只有摘要文件时，内容相同可续，不同则拒。
+   - 输出只有摘要、计数、门槛与答题模型名。不核对 `source_ref` 是否指向真实位置，也不判断标准答案对错。
+3. **旗标**：真语料的 `kw eval` 必带 `--release`、`--run-id`、`--registry-root`，缺 → `E_REFUSED{eval_args_missing}`，形状不符 → `E_REFUSED{eval_args_invalid}`，都在读环境变量与过闸之前。校验通过后仍走 §25 第 1 条的不可达拒绝。夹具评测带其中任一 → `E_REFUSED{registry_flags_gated_only}`；`--estimate` 不收后两个。
+4. **可注入的额度件**：`assembleRealEval` 可收 `ports{budget, planOf}`，两件须同给，只给一件拒 `E_INTERNAL{eval_ports}`；只对 `eval` 生效。不给时行为与 §25 第 1 条相同（恒拒）。`cli/main.ts` 不传，由依赖闸钉住；`realEvalPortsOf` 是换线时要传的那一份。
+5. **三次取差** `ops/kw-eval-k3.mjs`（不进 npm 包；可作为 `kw-run-remote.sh` 的入口）：
+   - 命令行 = `leak-scan run` 的旗标，加 `--k3-entry`、`--k3-summary`、`--k3-release-sha256`、`--k3-lock-sha256`，再接 `-- eval …`。三次只改 `run_id`（`<基名>-k1` 到 `-k3`）与报告路径（`.k1.json` 到 `.k3.json`）；任一报告或汇总已存在 → 不启动。
+   - 一次运行算完整，须同时满足：外壳退出 0、结论 `passed`、已写进登记库、子命令退出 0 或 5；报告存在且 `run_id`、发布版 id 与摘要、题集锁摘要符合预期；真身份且同模型证明 `ok`；终态 `completed`；口径 v2；八个闸齐全、限值等于固定门槛、状态与观测值相符；结论与退出码一致。三次之间计划摘要、额度身份、提示词版本、快照、题数须相同。
+   - 通过 = 三次都完整且都通过（与 §19.23 的聚合同一口径）。有一次没有完成就停，不补跑，不启动后面的，整体不通过。完整但不通过的照样跑满三次。退出码：0 通过，5 完整但不通过，6 没有完成或汇总没写成，2 参数错误，收到信号为 128 加信号值。
+   - 余额不足：报告里出现 `protocol_error:http_402` 即按没有完成停下。一次运行之内，真装配在首个 402 之后不再发任何请求：其余各笔在预留之前拒（`attempt` 层）；402 落在最后一笔也一样，终态恒为 `failed`，登记与报告的形状不变。
+   - 汇总固定写一句：「门槛在看过首份产物之后改过(可答率 ≥0.50、引用支持率 0.90,其余错误类为 0)」。只含摘要、观测值、失败短码与错误码。脚本不读环境变量，kw 的输出不透传。登记库仍是正式依据，汇总供人阅读。
+6. **剩余最坏额度** `kw budget-total --config --build-plan-sha256 --eval-plan-sha256 --owner-grant-sha256 --eval-max-tokens`：
+   - 每个额度身份：剩余最坏 = max(0, 确认额度 − 已计额)，已计额含未结算预留的全额；合计为构建与答题两个身份相加。构建额度取配置的 `build_max_tokens`。评测计划的最坏量已含三次。
+   - 计划最坏大于确认额度 → `over: true`，退出 4。报告被改、授权摘要不符、账本是链接、读不出或有残行 → 拒，不当作已计 0。
+   - 只读，不取锁，不改任何限额判定，也不是预算确认。两本账本照旧不合并（§25 第 10 条）。
+7. **仍缺**：换线本身；build 日额度不含答题当日用量；不同额度身份之间不合并核当日额度与并发。
+8. **锚点**：M-EVALBIND-V2-KEYSET、M-EVALBIND-V1-DENY、M-EVALBIND-ID、M-EVALBIND-SHA、M-EVALBIND-ANCHOR-ELIGIBLE、M-EVALBIND-ANCHOR-TUPLE；M-EVALFREEZE-SCORING-V2、M-EVALFREEZE-ATTRIBUTE、M-EVALFREEZE-CONFLICT-ATTRIBUTE、M-EVALFREEZE-OUT-LOCATION、M-EVALFREEZE-INPUT-OUTSIDE-REPO、M-EVALFREEZE-DIGEST-MATCH、M-EVALFREEZE-NO-CLOBBER、M-EVALFREEZE-READ-ONLY；M-EVALFLAGS-FIXTURE-DENY、M-EVALFLAGS-REQUIRED；M-EVALPORTS-WHOLE、M-EVALPORTS-EVAL-ONLY、M-EVALPORTS-MAIN-NONE；M-EVALK3-NOTE、M-EVALK3-DISTINCT-RUN、M-EVALK3-LIMITS、M-EVALK3-BALANCE、M-EVALK3-SHELL、M-EVALK3-REPORT-MISSING、M-EVALK3-RELEASE、M-EVALK3-IDENTITY、M-EVALK3-VERDICT-AGREE、M-EVALK3-ALL-THREE、M-EVALK3-SAME、M-EVALK3-WORST、M-EVALK3-STALE-REPORT、M-EVALK3-STOP、M-EVALK3-FORWARD、M-EVALK3-NO-ENV、M-EVALREAL-BALANCE-STOP、M-EVALREAL-BALANCE-TERMINAL；M-BUDGETTOTAL-EVAL-REPORT、M-BUDGETTOTAL-GRANT、M-BUDGETTOTAL-LEDGER-LEAF、M-BUDGETTOTAL-TORN、M-BUDGETTOTAL-REMAINING。见证：`test/real-corpus/budget-release.test.ts`、`test/cli/{real-eval-binding,release-anchor,eval-freeze,eval-real-flags,real-eval-ports,real-eval,budget-total}.test.ts`、`test/gates/eval-answer-deps.test.ts`、`test/ops/{eval-k3,eval-k3-launch}.test.ts`。

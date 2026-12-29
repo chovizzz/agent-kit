@@ -51,7 +51,15 @@ export type BudgetConfirmation = {
   build_max_tokens: number;
   /** 仅 eval。 */
   eval_max_tokens?: number;
+  /**
+   * 仅 eval 的 2 版(CONTRACT §26 第 1 条):被批准的那一个发布版。两键同有同无;1 版没有它们,不能用于真评测(`verifyBudget` 拒)。
+   * 平字段:下游对确认记录做浅拷贝再冻结。
+   */
+  release_id?: string;
+  release_sha256?: string;
 };
+/** 批准绑定的被测发布版。 */
+export type TestedRelease = { readonly release_id: string; readonly release_sha256: string };
 
 export type Parsed<T> = { value: T; sha256: string };
 
@@ -228,7 +236,31 @@ export function registryRootPinned(
   return isHex(pin) && sha256Hex(registryRoot) === pin;
 }
 
-/** 预算确认(按 kind 键集严格):build = {by,on,plan_sha256,grant_sha256,build_max_tokens};eval = build + eval_max_tokens。 */
+/** 评测预算确认的 2 版标记键与取值:带了任何一个 2 版的键就按 2 版的精确键集核,不存在「1 版 + 可选绑定」这种形状。 */
+export const CONFIRMATION_VERSION_KEY = 'kw_budget_confirmation';
+export const EVAL_CONFIRMATION_VERSION = 2;
+const V2_KEYS = [CONFIRMATION_VERSION_KEY, 'release_id', 'release_sha256'] as const;
+/**
+ * 发布版 id 的形状(只作早拒:非空、字符集收窄、长度有限)。本层不引发布侧模块;id 是否真的存在由装配与发布版的信任锚比较。
+ */
+const RELEASE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+export const isReleaseIdShape = (x: unknown): x is string =>
+  typeof x === 'string' && RELEASE_ID.test(x) && !x.includes('..');
+
+/** 先看一眼有没有 2 版的键(只决定用哪一套精确键集;真正的核对都在 `openRecord`,看不懂就按 1 版走,由它拒)。 */
+function hasV2Key(bytes: Uint8Array): boolean {
+  try {
+    const x: unknown = JSON.parse(decodeStrict(bytes));
+    return isObj(x) && V2_KEYS.some((k) => Object.hasOwn(x, k));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * 预算确认(按 kind 键集严格):build = {by,on,plan_sha256,grant_sha256,build_max_tokens};eval 1 版 = build + eval_max_tokens;
+ * eval 2 版 = 1 版 + {kw_budget_confirmation: 2, release_id, release_sha256}(§26 第 1 条)。build 没有 2 版。
+ */
 export function parseBudgetConfirmation(
   bytes: Uint8Array,
   pin: string,
@@ -236,11 +268,13 @@ export function parseBudgetConfirmation(
 ): Parsed<BudgetConfirmation> {
   const fail = budgetFail;
   const base = ['by', 'on', 'plan_sha256', 'grant_sha256', 'build_max_tokens'];
+  // MUTATION-ANCHOR: M-EVALBIND-V2-KEYSET(2 版的键改成可选 / 只给一部分也放行 -> 缺摘要或缺版本键的记录被当成绑定过)
+  const v2 = kind === 'eval' && hasV2Key(bytes);
   const o = openRecord(
     bytes,
     pin,
     'budget',
-    kind === 'eval' ? [...base, 'eval_max_tokens'] : base,
+    kind === 'eval' ? [...base, 'eval_max_tokens', ...(v2 ? V2_KEYS : [])] : base,
     [],
     fail,
   );
@@ -250,7 +284,11 @@ export function parseBudgetConfirmation(
     !isHex(o['plan_sha256']) ||
     !isHex(o['grant_sha256']) ||
     !posInt(o['build_max_tokens']) ||
-    (kind === 'eval' && !posInt(o['eval_max_tokens']))
+    (kind === 'eval' && !posInt(o['eval_max_tokens'])) ||
+    (v2 &&
+      (o[CONFIRMATION_VERSION_KEY] !== EVAL_CONFIRMATION_VERSION ||
+        !isReleaseIdShape(o['release_id']) ||
+        !isHex(o['release_sha256'])))
   )
     throw fail('budget_shape');
   return {
@@ -262,6 +300,12 @@ export function parseBudgetConfirmation(
       grant_sha256: o['grant_sha256'],
       build_max_tokens: o['build_max_tokens'],
       ...(kind === 'eval' ? { eval_max_tokens: o['eval_max_tokens'] as number } : {}),
+      ...(v2
+        ? {
+            release_id: o['release_id'] as string,
+            release_sha256: o['release_sha256'] as string,
+          }
+        : {}),
     },
   };
 }

@@ -343,6 +343,7 @@ describe('CLI 闸接线:合法的真配置恰停在预算闸,零 key、零工厂
           ...['--config', CONFIG_PATH, '--questions', p.questions, '--eval-lock', p.lock],
           ...['--eval-lock-sha256', p.lockDigest, '--control-script', p.controlScript],
           ...['--out', '/out/report.json', '--eval-max-tokens', String(EVAL_MAX)],
+          ...['--release', 'g00000001-0a0a0a0a.r001', ...REG_FLAGS],
         ],
         host,
       );
