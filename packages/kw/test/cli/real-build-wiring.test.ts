@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { httpWireVersion } from '../../src/adapters/registry.js';
 import { createApprovalGate } from '../../src/approval/gate.js';
 import {
@@ -9,6 +9,7 @@ import {
   wirePipeline,
 } from '../../src/cli/compose.js';
 import { BUILD_GATES } from '../../src/cli/attempt-wire.js';
+import { assertCurrencyApproved, sealedCurrencyGuardOf } from '../../src/cli/currency-approval.js';
 import { cmdBuild, runCli } from '../../src/cli/main.js';
 import { parseResult, parseStart } from '../../src/registry/records.js';
 import type { CliHost } from '../../src/cli/host.js';
@@ -25,6 +26,7 @@ import { assembleRealBuild, productionRealBudgetPortOf } from '../../src/cli/rea
 import { productionBatchCredentialReady } from '../../src/cli/synthetic-gate.js';
 import { KW5_WHITELIST_V1 } from '../../src/corpus/whitelist.js';
 import type { FsPort } from '../../src/ports/fs.js';
+import { sourcesCurrencySha256 } from '../../src/realcorpus/currency-pin.js';
 import { componentPathScanner } from '../../src/realcorpus/scan.js';
 import { createScanner } from '../../src/scan/scanner.js';
 import type { ValidatedConfig } from '../../src/config/types.js';
@@ -47,6 +49,7 @@ import {
   scenario,
 } from '../real-corpus/env.js';
 import type { Scenario } from '../real-corpus/env.js';
+import { isKwError } from '../../src/ports/errors.js';
 
 /**
  * KW5 S5.3(CONTRACT §19.15):闸后装配件与 CLI 闸接线。全部离线:假传输 / 假适配器、内存文件系统、合成值;
@@ -90,6 +93,29 @@ vi.mock('../../src/cli/compose.js', async (orig) => {
       wireSpy.calls.push(a);
       return actual.wirePipeline(...a);
     }) as typeof actual.wirePipeline,
+  };
+});
+
+// KW5-CUR(§24):放开 `stated` 的解除点(只在用例里;平时原样转发)
+const currencyWired = vi.hoisted(() => ({ open: false }));
+vi.mock('../../src/source/currency-wired.js', async (orig) => {
+  const actual = await orig<typeof import('../../src/source/currency-wired.js')>();
+  return {
+    assertCurrencyWired: (...a: Parameters<typeof actual.assertCurrencyWired>) =>
+      currencyWired.open ? undefined : actual.assertCurrencyWired(...a),
+  };
+});
+// KW5-CUR(§24):`stop` 为真时记录 `runBuild` 的选项并停住(不进入真构建);平时原样转发
+const runSpy = vi.hoisted(() => ({ stop: false, opts: [] as unknown[] }));
+vi.mock('../../src/pipeline/pipeline.js', async (orig) => {
+  const actual = await orig<typeof import('../../src/pipeline/pipeline.js')>();
+  return {
+    ...actual,
+    runBuild: ((...a: Parameters<typeof actual.runBuild>) => {
+      if (!runSpy.stop) return actual.runBuild(...a);
+      runSpy.opts.push(a[1]);
+      return Promise.reject(new Error('stopped at runBuild'));
+    }) as typeof actual.runBuild,
   };
 });
 
@@ -1120,9 +1146,13 @@ async function settle9(
  * 真路径世界:合法的真配置 + 离线通过物 + 已建好的登记根;适配器是计数桩(调用即抛,从不外发)。
  * 宿主桩刻意没有 proc / scheduler:管线装配在**登记之后**抛 TypeError,终态落 failed(同时覆盖「装配抛错也登记终态」),不进入真构建。
  */
-async function w9World(over: { protocol?: 'responses' } = {}) {
+async function w9World(over: { protocol?: 'responses'; prep?: (s: Scenario) => void } = {}) {
   wireSpy.calls.length = 0;
   const { s } = await legit(over);
+  if (over.prep !== undefined) {
+    over.prep(s);
+    s.seal();
+  }
   const pass = await s.run('build');
   s.mem.mkdirp(W9_REG, 0o700);
   s.mem.mkdirp(s.cfg.paths.data_dir, 0o700);
@@ -1153,8 +1183,9 @@ async function w9World(over: { protocol?: 'responses' } = {}) {
   const run = (
     verifyRoot: (root: string) => Promise<void> = () => Promise.resolve(),
     run_id = W9_RUN,
+    rebuild?: string,
   ): Promise<number> =>
-    cmdBuild(host, s.cfg, W9_CMD, true, pass, {
+    cmdBuild(host, s.cfg, { ...W9_CMD, rebuild }, true, pass, {
       flags: { run_id, registry_root: W9_REG },
       verifyRoot,
     });
@@ -1186,7 +1217,7 @@ describe('KW5 W9:kw build 真路径的登记、build_id 与额度绑定', () => 
       wire_version: w.pass.judge.wire_version,
       endpoint_origin_sha256: w.pass.judge.endpoint_origin_sha256,
     });
-    expect(start.prompt_versions).toEqual({ extract: 'kw-extract-2', judge: 'kw_verify_v1' });
+    expect(start.prompt_versions).toEqual({ extract: 'kw-extract-3', judge: 'kw_verify_v1' });
     expect({ ...start.gates }).toEqual({ ...BUILD_GATES });
     // 终态一定登记:宿主桩没有 proc,装配在登记之后抛错 -> 终态 failed(不留失联 attempt),原错误上抛
     expect(r.ok).toBe(false);
@@ -1296,6 +1327,136 @@ describe('KW5 W9:kw build 真路径的登记、build_id 与额度绑定', () => 
       expect(w.s.mem.exists(startPathOf()), String(bad)).toBe(false);
       expect(wireSpy.calls, String(bad)).toHaveLength(0);
     }
+  });
+});
+
+describe('KW5-CUR(§24 第 5 条):验收记录约束将要使用的封存口径', () => {
+  const setCurrency = (s: Scenario, currency: 'explicit' | 'stated'): void =>
+    void Object.assign(s.cfg.sources[0] as object, { currency });
+  const pinFor = (currency: 'explicit' | 'stated'): string =>
+    sourcesCurrencySha256([{ id: 'repo-docs', format: 'markdown', currency }]);
+  const world = (
+    cfg: 'explicit' | 'stated',
+    pin?: 'explicit' | 'stated',
+  ): ReturnType<typeof w9World> =>
+    w9World({
+      prep: (s) => {
+        setCurrency(s, cfg);
+        s.over.acceptance = pin === undefined ? {} : { sources_currency_sha256: pinFor(pin) };
+      },
+    });
+  const REFUSED = { ok: false, code: 'E_REAL_CORPUS_GATE', reason: 'sources_currency' };
+  type W9 = Awaited<ReturnType<typeof w9World>>;
+  const expectUntouched = (w: W9, name: string): void => {
+    expect(w.s.mem.exists(`${W9_REG}/${W9_RUN}`), name).toBe(false);
+    expect(wireSpy.calls, name).toHaveLength(0);
+    expect(w.t.adapterCalls, name).toBe(0);
+  };
+  afterEach(() => {
+    currencyWired.open = false;
+    runSpy.stop = false;
+    runSpy.opts.length = 0;
+  });
+
+  it('普通构建:stated 缺键 / 不符、explicit 而记录带 stated 的摘要 -> 登记之前拒,零登记、零装配、零请求', async () => {
+    const rows: Array<['explicit' | 'stated', 'explicit' | 'stated' | undefined]> = [
+      ['stated', undefined],
+      ['stated', 'explicit'],
+      ['explicit', 'stated'],
+    ];
+    for (const [cfg, pin] of rows) {
+      const w = await world(cfg, pin);
+      const r = await settle9(w.run());
+      expect(r, `${cfg}/${pin}`).toEqual(REFUSED);
+      expectUntouched(w, `${cfg}/${pin}`);
+    }
+  });
+  it('普通构建:stated 且相符、explicit 且相符、explicit 缺键 -> 越过核对并登记', async () => {
+    const rows: Array<['explicit' | 'stated', 'explicit' | 'stated' | undefined]> = [
+      ['stated', 'stated'],
+      ['explicit', 'explicit'],
+      ['explicit', undefined],
+    ];
+    for (const [cfg, pin] of rows) {
+      const w = await world(cfg, pin);
+      await settle9(w.run());
+      expect(w.s.mem.exists(startPathOf()), `${cfg}/${pin}`).toBe(true);
+    }
+  });
+  it('核的是通过物里的来源:过闸后把调用方配置改回 explicit 仍拒', async () => {
+    const w = await world('stated');
+    setCurrency(w.s, 'explicit');
+    expect(await settle9(w.run())).toEqual(REFUSED);
+    expectUntouched(w, 'mutated');
+  });
+
+  /** 用另一份通过物把同一语料按给定口径封存一次,返回快照 id;不影响 `w.pass`。 */
+  async function sealAs(w: W9, currency: 'explicit' | 'stated'): Promise<string> {
+    const keep = (w.s.cfg.sources[0] as { currency?: 'explicit' | 'stated' }).currency;
+    setCurrency(w.s, currency);
+    const pass = await w.s.run('build');
+    const snap = await sealedSourceReaderOf(w.host, pass, false).freeze(w.s.cfg, 1);
+    setCurrency(w.s, keep ?? 'explicit');
+    expect(snap.manifest.kw_contract).toBe(currency === 'stated' ? 4 : 3);
+    return snap.manifest.snapshot_id;
+  }
+  const rebuildOf = (w: W9, id: string) => settle9(w.run(() => Promise.resolve(), W9_RUN, id));
+
+  it('--rebuild 核快照清单而不是当前配置:封存为 stated 而记录缺键 -> 拒;记录与封存相符 -> 登记(当前配置是 explicit)', async () => {
+    currencyWired.open = true;
+    const missing = await world('explicit');
+    expect(await rebuildOf(missing, await sealAs(missing, 'stated'))).toEqual(REFUSED);
+    expectUntouched(missing, 'missing');
+    const match = await world('explicit', 'stated');
+    await rebuildOf(match, await sealAs(match, 'stated'));
+    expect(match.s.mem.exists(startPathOf())).toBe(true);
+  });
+  it('--rebuild:封存为 explicit 而记录带 stated 的摘要 -> 拒,即使当前配置与记录相符', async () => {
+    currencyWired.open = true;
+    const w = await world('stated', 'stated');
+    expect(await rebuildOf(w, await sealAs(w, 'explicit'))).toEqual(REFUSED);
+    expectUntouched(w, 'explicit snapshot');
+  });
+  it('未接线时重建含 stated 的快照:登记之前以 not_wired 拒,记录相符也一样;id 形状错 -> E_CONFIG{snapshot_id}', async () => {
+    const w = await world('explicit', 'stated');
+    const id = await sealAs(w, 'stated');
+    expect(await rebuildOf(w, id)).toEqual({ ok: false, code: 'E_CONFIG', reason: 'not_wired' });
+    expect(await rebuildOf(w, '../../x')).toEqual({
+      ok: false,
+      code: 'E_CONFIG',
+      reason: 'snapshot_id',
+    });
+    expectUntouched(w, 'not wired');
+  });
+  it('流水线拿到同一核对:传给 runBuild 的 assertSealed 按记录判清单', async () => {
+    const w = await world('explicit');
+    const full = hostOf(w.s);
+    Object.assign(w.host, {
+      proc: full.host.proc,
+      scheduler: { after: () => () => undefined, sleep: () => Promise.resolve() },
+    });
+    runSpy.stop = true;
+    await settle9(w.run());
+    expect(runSpy.opts).toHaveLength(1);
+    const o = runSpy.opts[0] as { assertSealed?: (m: unknown) => void };
+    expect(typeof o.assertSealed).toBe('function');
+    const m = (currency?: 'stated') => ({
+      sources: [{ id: 'repo-docs', format: 'markdown', ...(currency ? { currency } : {}) }],
+    });
+    expect(gateReason(() => o.assertSealed?.(m('stated')))).toBe('sources_currency');
+    expect(gateReason(() => o.assertSealed?.(m()))).toBe('NO_ERROR');
+  });
+  it('只收闸签发的通过物;登记前的核对先认通过物,不先读来源、不先打开快照', async () => {
+    expect(gateReason(() => sealedCurrencyGuardOf({} as never)({ sources: [] } as never))).toBe(
+      'pass',
+    );
+    for (const rebuild of [undefined, `s-${'0'.repeat(12)}`])
+      expect(
+        await assertCurrencyApproved({} as never, {} as never, {} as never, rebuild).then(
+          () => 'RESOLVED',
+          (e: unknown) => (isKwError(e) ? `${e.code}:${String(e.detail['reason'])}` : 'OTHER'),
+        ),
+      ).toBe('E_REAL_CORPUS_GATE:pass');
   });
 });
 

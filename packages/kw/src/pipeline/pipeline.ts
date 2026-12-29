@@ -27,6 +27,8 @@ import type {
 import type { GenerationAllocator } from '../alloc/generation.js';
 import type { RevisionAllocator } from '../alloc/revision.js';
 import { createChunker } from '../chunk/chunker.js';
+import { assertCurrencyWired } from '../source/currency-wired.js';
+import { currencyDrift, currencyOf } from '../source/currency.js';
 import { parseParamsDrift } from '../source/parse-params.js';
 import type { SourceReader } from '../source/reader.js';
 import { openSealed, verifySnapshot } from '../source/snapshot.js';
@@ -77,6 +79,11 @@ export type PipelineDeps = {
 export type BuildOptions = {
   /** `--rebuild <snapshot_id>`:复用已封存快照,分配新修订号。 */
   rebuildSnapshotId?: string;
+  /**
+   * 真语料必给(§24 第 5 条;不给 -> `E_INTERNAL{sealed_wiring}`):对本次实际使用的那份封存清单再核一次现行口径,抛错即停。
+   * 在冻结 / 打开之后、分配修订号与切块之前调用并等待其完成(异步拒绝同样停下),此时零模型请求。
+   */
+  assertSealed?: (manifest: Manifest) => void | Promise<void>;
 };
 
 export type BuildSummary = {
@@ -94,6 +101,8 @@ export type BuildSummary = {
   failed_chunks: number;
   rejected_files: number;
   parse_params_drift: number;
+  /** `--rebuild` 时当前配置与封存清单的现行口径不同的来源数(§24 第 4 条);普通构建恒 0。 */
+  currency_drift: number;
   usage: { build_charged: number; day_charged: number; build_max: number; daily_max: number };
   /** 远端后端才有:发布成功后镜像再同步的结果(失败不改变发布结果,§20.4)。 */
   mirror?: 'fresh' | 'stale';
@@ -106,6 +115,29 @@ const cmp = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
 export function stagedDir(cfg: ValidatedConfig, snapshotId: string): string {
   return `${cfg.paths.data_dir}/staged/${snapshotId}`;
+}
+
+/** 实际要用的封存清单里,每个来源的现行口径都已接线(§24 第 7 条);普通构建与重建共用。 */
+function assertSealedWired(manifest: Manifest, path: string): void {
+  for (const s of manifest.sources) assertCurrencyWired(currencyOf(manifest, s.id), path);
+}
+
+/**
+ * 重建入口:id 形状 -> 打开并核对封存快照 -> id 相符 -> 现行口径已接线(§24 第 7 条)。
+ * 只读清单,不看当前配置;流水线与真语料的登记前核对共用它。
+ */
+export async function openRebuildSnapshot(
+  cfg: ValidatedConfig,
+  fs: FsPort,
+  snapshotId: string,
+): Promise<SealedSnapshot> {
+  if (!SNAPSHOT_ID_RE.test(snapshotId))
+    throw new KwError('E_CONFIG', { path: 'rebuild', reason: 'snapshot_id' });
+  const snap = await openSealed(stagedDir(cfg, snapshotId), fs);
+  if (snap.manifest.snapshot_id !== snapshotId)
+    throw new KwError('E_SNAPSHOT_MISMATCH', { reason: 'snapshot_id' });
+  assertSealedWired(snap.manifest, 'rebuild');
+  return snap;
 }
 
 async function readJson(fs: FsPort, path: string): Promise<unknown | null> {
@@ -245,6 +277,7 @@ function flatCounts(s: BuildSummary): Record<string, number> {
     planned_chunks: s.planned_chunks,
     failed_chunks: s.failed_chunks,
     parse_params_drift: s.parse_params_drift,
+    currency_drift: s.currency_drift,
   };
   for (const [k, v] of Object.entries(s.gaps)) o[`gap_${k}`] = v;
   return o;
@@ -331,16 +364,17 @@ async function execute(
   // MUTATION-ANCHOR: M-RC-BUILD-STAGE-PAIRED(真语料远端未给暂存 / 非真语料远端给了暂存 -> 拒;去掉即真语料构建可能走到上传)
   if ((cfg.project.corpus === 'real' && d.remote !== undefined) !== (d.stage !== undefined))
     throw new KwError('E_INTERNAL', { reason: 'stage_wiring' });
+  // 真语料必须带封存口径核对(§24 第 5 条);漏接 -> 开账与冻结之前即拒
+  // MUTATION-ANCHOR: M-CUR-SEALED-REQUIRED(去掉 -> 装配漏传核对时真语料构建照常进行)
+  if (cfg.project.corpus === 'real' && opts.assertSealed === undefined)
+    throw new KwError('E_INTERNAL', { reason: 'sealed_wiring' });
   await d.budget.openBuild(d.buildId);
 
   // 2. 代际 -> 快照闸
   let snap: SealedSnapshot;
   if (opts.rebuildSnapshotId !== undefined) {
-    if (!SNAPSHOT_ID_RE.test(opts.rebuildSnapshotId))
-      throw new KwError('E_CONFIG', { path: 'rebuild', reason: 'snapshot_id' });
-    snap = await openSealed(stagedDir(cfg, opts.rebuildSnapshotId), d.fs);
-    if (snap.manifest.snapshot_id !== opts.rebuildSnapshotId)
-      throw new KwError('E_SNAPSHOT_MISMATCH', { reason: 'snapshot_id' });
+    snap = await openRebuildSnapshot(cfg, d.fs, opts.rebuildSnapshotId);
+    await opts.assertSealed?.(snap.manifest);
     // 远端:旧快照的语料类别在任何连接之前核(§20.0 (b)),之后同步镜像,再分配修订号
     if (d.remote !== undefined) await d.remote.prepare(snap.manifest);
   } else {
@@ -348,6 +382,10 @@ async function execute(
     if (d.remote !== undefined) await d.remote.prepare(null);
     const gen = await d.generations.allocate();
     snap = await d.source.freeze(cfg, gen);
+    // MUTATION-ANCHOR: M-CUR-SEALED-WIRED(去掉 -> 读取器封存出 stated 而配置闸没拦到时照常抽取)
+    assertSealedWired(snap.manifest, 'sources');
+    // MUTATION-ANCHOR: M-CUR-SEALED-RECHECK(去掉 -> 登记后才换掉的封存口径不再被拒)
+    await opts.assertSealed?.(snap.manifest);
   }
   const manifest: Manifest = snap.manifest;
   ev('snapshot', {
@@ -360,6 +398,8 @@ async function execute(
   const releaseId = `${manifest.snapshot_id}.r${String(revision).padStart(3, '0')}`;
   const drift =
     opts.rebuildSnapshotId !== undefined ? parseParamsDrift(manifest, cfg.sources).length : 0;
+  const driftCurrency =
+    opts.rebuildSnapshotId !== undefined ? currencyDrift(manifest, cfg.sources).length : 0;
 
   // 3. 切块
   const { chunks, fileRejections } = await collect(d, snap);
@@ -440,6 +480,9 @@ async function execute(
       else {
         gap(o.code, c);
         if (o.hint) hints.push(o.hint);
+        // 语义丢弃的原因 × 字段子计数(§23):只有计数,不记块 id
+        // MUTATION-ANCHOR: M-EXT3-DIAG-WIRE(不接子计数 -> 构建输出与 gaps.md 看不到丢弃原因)
+        if (o.kind === 'gap') for (const k of o.diag ?? []) gapCounts[k] = (gapCounts[k] ?? 0) + 1;
       }
     }
   }
@@ -539,6 +582,7 @@ async function execute(
       failed_chunks: failed,
       rejected_files: rejectedFiles.size,
       parse_params_drift: drift,
+      currency_drift: driftCurrency,
       usage: {
         build_charged: u0.build_charged,
         day_charged: u0.day_charged,
@@ -571,6 +615,7 @@ async function execute(
     failed_chunks: failed,
     rejected_files: rejectedFiles.size,
     parse_params_drift: drift,
+    currency_drift: driftCurrency,
     usage: {
       build_charged: u.build_charged,
       day_charged: u.day_charged,

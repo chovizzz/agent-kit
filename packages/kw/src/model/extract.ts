@@ -9,9 +9,10 @@ import type { TaggedModelRequest } from '../ports/provenance.js';
 import type { Provenance } from './provenance.js';
 import type { EntityTypeCfg } from '../config/types.js';
 import type { Candidate, CandidateSource, Chunk, ExtractResult, FieldRef } from '../ports/types.js';
+import { MAX_QUOTE_CHARS, MIN_QUOTE_CHARS } from '../evidence/bind.js';
 import { canonicalJson, sha256Hex } from '../util/hash.js';
 
-export const EXTRACT_PROMPT_VERSION = 'kw-extract-2';
+export const EXTRACT_PROMPT_VERSION = 'kw-extract-3';
 /** 每块候选数上界(§7.7 candidates_per_chunk_max)。 */
 export const CANDIDATES_PER_CHUNK_MAX = 8;
 
@@ -47,16 +48,20 @@ export function extractSystemOf(p: ExtractPromptCfg): string {
   const allowed = new Set(p.statement_types);
   const types = STATEMENT_TYPES.filter((t) => allowed.has(t));
   const lines: string[] = [
-    'kw extract v2. Read the block and return a single JSON object and nothing else: no prose, no markdown, no code fences.',
+    'kw extract v3. Read the block and return a single JSON object and nothing else: no prose, no markdown, no code fences.',
     'Shape: {"candidates":[...]}. If the block has nothing to extract, return {"candidates":[]}.',
     `Return at most ${CANDIDATES_PER_CHUNK_MAX} candidates per block; keep the most important ones.`,
     'Every candidate is an object with these required fields, and EVERY required field is a JSON string (never a number, object, array, boolean or null):',
-    '- quote: text copied verbatim from the block, character for character, and occurring exactly once in the block.',
+    // MUTATION-ANCHOR: M-EXT3-QUOTE-LIMIT(上限不取 bind 的 MAX_QUOTE_CHARS -> 提示词与绑定闸口径分叉)
+    // MUTATION-ANCHOR: M-EXT3-QUOTE-SUBJECT(删掉「引文含主体与值」-> 引文短到判定器认不出主体)
+    `- quote: text copied verbatim from the block, character for character, occurring exactly once in the block (for json and csv record blocks, exactly once in its record value), and from ${MIN_QUOTE_CHARS} to ${MAX_QUOTE_CHARS} characters long. It is one contiguous passage: never join separate pieces and never add an ellipsis. In markdown and text blocks, choose a passage that contains both the name of the entity and the value whenever the length limit allows. In json and csv record blocks, the quote is taken from inside the one record value that field names. The block shows a backslash, a carriage return and a line feed inside a value as the two-character sequences \\\\, \\r and \\n: in quote and value, write the original character instead.`,
     '- statement_type: exactly one of the values listed below.',
     '- entity_type: exactly one of the entity types listed below.',
-    '- entity_key: the key of the entity, following the key rule of its entity type.',
+    // MUTATION-ANCHOR: M-EXT3-KEY-FROM-TEXT(删掉「主体取自正文、不取请求头」-> 实体键取文件名 / 来源标识)
+    '- entity_key: the key of the entity, following the key rule of its entity type. The block is the text below the "---" line; the lines above it are a request header and are not part of the block. Never take the key from a header line, a file name or a source identifier. In markdown and text blocks, form the key from a name that the block itself writes, changed only as far as the key rule requires, and never guess it; if the block does not name the entity, do not return a candidate for that fact. In json and csv record blocks, the entity is the record that field names: form the key from the values of that record, changed only as far as the key rule requires; if no value of the record fits the key rule, copy the value that identifies the record exactly as it is written there, and never invent one.',
     '- attribute: exactly one of the attributes listed for that entity type.',
-    '- value: the value of the attribute, as a plain string.',
+    // MUTATION-ANCHOR: M-EXT3-VALUE-VERBATIM(删掉照抄要求 -> 模型改写 / 换算值)
+    '- value: the value of the attribute, as a plain string copied from the quote exactly as it is written there. Do not reword, translate, summarize or convert it: keep its units and number format.',
     '- statement: one short sentence that states the fact.',
     'Allowed statement_type values:',
     ...types.map((t) => `- ${t}: ${STATEMENT_TYPE_MEANING[t]}`),
@@ -71,9 +76,12 @@ export function extractSystemOf(p: ExtractPromptCfg): string {
   }
   lines.push(
     'Optional fields: include one only when you know it; otherwise OMIT it. Never write null for any field.',
-    '- scope: string.',
-    '- effective_claimed: boolean (true or false, not a string).',
-    '- effective_date: string in the form YYYY-MM-DD.',
+    // MUTATION-ANCHOR: M-EXT3-SCOPE-EXPLICIT(删掉 -> 作用域由模型自拟)
+    '- scope: string. A condition that limits where or when the value applies. Include it only when the block states that condition explicitly, in the words of the block.',
+    // MUTATION-ANCHOR: M-EXT3-CLAIMED-EXPLICIT(删掉 -> effective_claimed 无释义:恒缺省或由模型推断)
+    '- effective_claimed: boolean (true or false, not a string). Set it to true only when the quote itself explicitly states that the value has taken effect or is now in effect. A description, plan, proposal or discussion of the value is not such a statement: omit the field then.',
+    // MUTATION-ANCHOR: M-EXT3-DATE-EXPLICIT(删掉 -> 会议 / 文档 / 文件名日期被当生效日期,缺的部分被补齐)
+    '- effective_date: string in the form YYYY-MM-DD. Include it only when the block explicitly states that the value takes effect on that date, with year, month and day all written. A meeting, document, update or file name date is not an effective date, and a missing part must not be filled in: omit the field then.',
     '- supersedes: object {"target_value": string, "quote": string} naming the older value this fact replaces and verbatim text showing it.',
     'The block header line "format:" tells the block kind. For markdown and text blocks, never give a field.',
     'For json and csv record blocks only, give field when the quote comes from a record value: {"kind":"json","record_index":<non-negative integer>,"pointer":"<JSON pointer string>"} or {"kind":"csv","record_index":<non-negative integer>,"column":<non-negative integer>}; the same shape is allowed inside supersedes as its own optional field.',

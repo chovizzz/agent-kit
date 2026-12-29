@@ -103,6 +103,8 @@
 
 `csv.*` / `json.*` 出现在其他 `format` 的源上 → 拒绝。
 
+（指向：新增可选键 `currency`，见 §24 第 1 条。）
+
 ### 1.5 `egress`（含审批记录）
 
 | 键                  | 类型                                                         | 必填         | 缺省              | 校验                                                                                        |
@@ -343,6 +345,8 @@ openAuthorized(s, relComponents[0..n-1]):
 - **恰好核对**（`verifySnapshot(dir)`，在 Chunker 入口、Verifier 入口、Publisher 入口**各调一次**，Publisher 在存放端对 `releases/` 内的产物清单做同构核对）：目录内文件集合 == `files[].path` 集合（多一个、少一个都拒：`E_SNAPSHOT_EXTRA_FILE` / `E_SNAPSHOT_MISSING_FILE`）；每个文件 `sha256 == frozen_sha256`、`bytes` 相等；`manifest_sha256` 复算相等；目录内除 `MANIFEST.json`、`private/` 外不得有符号链接或非常规文件。任何不符 → `E_SNAPSHOT_MISMATCH`（退出码 6），**不降级、不自动修复**。
 - **核对与使用绑定到同一份字节**：「入口各调一次」只能发现两阶段之间的持久篡改，不能证明「核对后另一次打开」读到同一份字节。因此 `SealedSnapshot` 只暴露 `readVerified(path): Promise<Uint8Array>`——**读取时**计算摘要并与清单比对，返回的缓冲区即是供解析 / 切块 / 签发使用的唯一字节来源（消费者不得自行 `open` 冻结文件）；缓冲区在流水线内以不可变视图传递。`verifySnapshot` 保留为封存后与各入口的整体核对。
 
+（指向：`sources[]` 的可选字段 `currency` 与清单版本 4，见 §24 第 2、3 条。）
+
 - **信任边界**：清单对自身复算只证明内部自洽，**不防同权限进程把文件与清单一起重写**（写入 §3.6 不防范围）；跨阶段防护靠 (a) `snapshot_id` 内嵌 `manifest_sha256[0:8]` 与请求 id / 目录名 / 清单字段 / 代际逐项核对，(b) 发布时 journal 的 `done` 行绑定完整 `release_sha256`（§11.4），(c) `private/` 与任何额外目录或文件都落入 exact-set 规则（只允许 `private/source-hashes.json` 一个文件，空的额外目录也拒）。负例：`private/` 多文件、空额外目录、清单与内容一起替换（后者**只断言被 id 前缀 / 代际核对发现，不宣称防住同权限攻击者**）。
 
 ### 3.6 防御范围（必须写进用户文档与 `kw status --explain`）
@@ -423,6 +427,7 @@ type Chunk = {
 
 - **提示词由已校验配置确定性生成**：`extractSystemOf(配置)` 是纯函数，输入只取 `project.entity_types` 与 `egress.statement_types`（`bind` 校验用的同一份实体表与枚举），同一配置得逐字节相同的提示词，不依赖对象键插入顺序；提示词只含结构规格与配置里的类型名 / 属性名 / 键模式，**不含任何语料内容**。内容：只返回 JSON 对象、无代码围栏；每条候选的必填字段 `quote`（块文本逐字摘录）、`statement_type`、`entity_type`、`entity_key`、`attribute`、`value`、`statement` **全部是字符串**；`statement_type` 只能取配置枚举（提示词给出每个值一句英文释义）；`entity_type` 与 `attribute` 只能取配置实体表列出的组合（逐个列出）；`entity_key` 须满足该类型的键模式；可选字段 `scope`、`effective_claimed`（布尔）、`effective_date`（YYYY-MM-DD）、`supersedes` 不知道就**省略，不写 null**；markdown / text 块不给 `field`，只有 json / csv 记录块才给并说明形状；每块最多 `candidates_per_chunk_max` 条；不声明路径 / 哈希 / 字节范围；无可抽取返回 `{"candidates":[]}`。
 - **版本**：`EXTRACT_PROMPT_VERSION` 升为 `kw-extract-2`。运行计划里的估算数值、缓存键、来源模板指纹因此改变，旧的预算确认与旧缓存条目随之失效（预期行为）。
+- (现行提示词版本为 `kw-extract-3`,见 §23。)
 - **同源**：估算（§7.7）、真实抽取请求、来源标签的受控模板（§19.16）、缓存键（16.5 的 `system_sha256`）全部使用**同一个生成函数的输出**；估算里每次抽取调用的 `system` 与真实请求的 `system` 逐字节相同（有用例）。
 - **枚举口径**：提示词列出配置枚举（`egress.statement_types`）；解析层校验的是已发布的 5 值全集，配置子集由 `bind` 的 `statement_type_not_allowed` 拒绝（候选缓存只存解析通过者，读回后仍过 `bind`）。
 - **解析（信任边界，fail-closed 不放宽）**：必填字段任一非字符串、`statement_type` 不在枚举、可选字段值非 `null` 且类型错（含 `field` 给字符串、`supersedes` 缺字段或错型）→ 整块 `protocol_error`，好候选不被部分接收。**唯一放宽**：可选字段（`scope`、`effective_claimed`、`effective_date`、`supersedes`、`field` 以及 `supersedes.field`）值为 `null` 时**视同缺省**；放宽不及于任何必填字段。`field` 与 `supersedes.field` 里的 `record_index`、`column` 必须是非负安全整数(提示词写 `<non-negative integer>`,与解析口径一致),负数、小数一律整块拒(定位是否存在于该块仍由 `bind` 核对)。`entity_key` 的键模式匹配的是模型给出的原始键,通过后才按 `key.normalize` 规范化,提示词按此描述。`statement_type` 越界仍在解析层拒。
@@ -532,6 +537,8 @@ type JudgeResult =
 判定请求 `fields` 一律含 `entity`（实体类型 + 键）与 `attribute`，其余按候选实际携带的字段加入；`effective` 只在候选声明了生效语义时请求。
 
 **fake 判定器 `FakeSupportJudge`**：构造参数 `rules: Array<{match: (req)=>boolean; verdicts: Partial<Record<FieldName,Verdict>>} | {match; fail: JudgeResult['failed']}>` 与 `default: Verdict`（缺省 `supported`）；按 `rules` 先匹配先得；确定性、无时钟、无随机；返回 verdicts 覆盖请求的全部字段。来自 `fake.judge_script`（JSON，字段 `{rules:[{quote_contains?, statement_contains?, verdicts}], default}`）时用声明式规则。**fake 同样遵守「必须覆盖全部字段」的契约（不覆盖则抛 `E_JUDGE_INCOMPLETE`）**——这是 LSP 约束。
+
+语义丢弃另按原因与字段名计数,见 §23。
 
 ### 5.5 签发记录
 
@@ -1079,6 +1086,8 @@ interface ReleaseHandle {
 | 8      | 另一个构建持有 `build.lock`                                                                                                                                                    |
 
 **非 0 退出保证 `current` 未被改动，唯一例外是退出码 7 的 `E_COMMIT_UNKNOWN`（提交点已过、后续 I/O 失败，`current` 可能已指向新版；以 `kw status` 重查为准）**。
+
+（指向：`--rebuild` 的现行口径取自清单，漂移计数 `currency_drift`，见 §24 第 4 条。）
 
 ### 12.3 `kw status`
 
@@ -1647,6 +1656,8 @@ verdict 封口后到达的旁路上报（`double_dispatch` 等）仍无处落账
 - 缓存键含 `contract_version`：升到 2 后旧（v1）抽取缓存条目自然失效（重新抽取一次，不是错误）。
 - 锚点：M-CONTRACT-READ-SET（读集合）、M-CONTRACT-WRITE-2（`buildManifest` 新写版本）、M-CONTRACT-CONFIG-ONLY-2（配置只接受 2）。见证：`test/contract/versions.test.ts`、`test/net/build-e2e.test.ts`（C7.3）。
 
+（指向：快照清单的读取集合与 `RELEASE.json` 分开，清单另可读 4，见 §24 第 2 条。）
+
 ### 16.17 整分支自查订正（S2.8；只增，收紧 16.2 / 16.6 / 16.14 的边界）
 
 - 端点端口 0 一律拒（`normalizeEndpoint` 返回 null）：Node 的 `http(s).request` 把 0 当缺省端口回落到 80 / 443，会使审批绑定与实际连接目标不一致。
@@ -1750,6 +1761,8 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 
 ### 18.3 判分口径 v1
 
+> 指向:口径 v2 见 §22(只增;本节对按 v1 冻结的锁照旧有效)。
+
 文本是 `src/eval/scoring-spec.ts` 的 `SCORING_SPEC_V1`,摘要入锁;改口径必须重冻。要点:
 
 - 分类沿用 §13.4 的五类 + `kind_mismatch`;**预算耗尽无条件 `kind_mismatch`**(优先于期望种类,含期望拒答的题)。
@@ -1835,6 +1848,8 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 - G10 顺序:G1 → G2(含 G1b)→ G3 → G4 → G5 → G6 → G7 → G8(含 G8b 题集绑定,仅 eval)→ G9 → **凭据检查** → 才构造传输 / 适配器(沿用 §16.11 装配顺序:凭据缺失时两个工厂调用数均为 0;之后是逐笔发送前授权)。**任一失败时传输与适配器工厂均未被构造,回放桩侧零请求**。
 - G11 **发送端口只接受有出处的正文**:每次发送的应用层正文由「来源标签」组成,只允许 `{approved_corpus_chunk, frozen_question, controlled_template, approved_synthetic_pair, derived_from(<授权链内的制品摘要>)}`;**来源不明 → 默认拒**(该笔零请求)。标签**不是**调用方可自填的字符串:发送端口只接收由验证器产生的**窄能力**(不透明引用,类型层不可由调用方构造),并按用途核对「引用 ↔ 最终正文字节」的绑定(`approved_corpus_chunk` 绑定锁内文件与块偏移摘要;`frozen_question` 绑定冻结题集条目;`controlled_template` 绑定固定模板摘要,不得夹带调用方数据);无法绑定 → 该笔零请求。缓存条目、wiki 页、上一轮模型输出只有在其生成记录能追溯到同一 `OwnerGrant` + 同一 `VerifiedCorpus` 摘要时才算 `derived_from`。扫描零命中**不是**放行理由,只是必要条件。用途与可发内容分表:`extract` 只发语料块与受控模板;`verify` 发待核的候选(其 `quote` 与 `fields`)与受控模板——候选属 `derived_from`:`quote` 须是授权链内某语料块的子串、`fields` 须来自同一授权链的抽取生成记录,二者绑定其来源块摘要与最终正文字节;`answer` 只发冻结题的**问题文本**与由授权链检索出的内容;**标准答案与判分引用不进入任何发往端点的请求**(含判分调用:判分侧独立重解析在本地完成,§18.3 沿用;任何新增发往端点的判分调用须先增补契约,故 `eval_judge` 桶在本契约下恒为空)。`judge_quality` / `smoke` 的每次发送只允许 `approved_synthetic_pair` 或 `controlled_template`,发送端校验**实际正文字节与已批准合成对集(§16.6 `PAIRS.sha256` 绑定的冻结集)中该对的条目一致**;`controlled_template` 仅指固定提示模板,不得承载待发数据;这两类不持有 `OwnerGrant` / `VerifiedCorpus`,但走同一套发送前扫描与原子预留,不加跳闸开关。
 
+（指向：`acceptance_record` 新增可选键 `sources_currency_sha256`，见 §24 第 5 条。）
+
 ### 19.3 端点事实记录(审批记录的补充,非审批本身)
 
 - 四项事实的当前认定由代码常量「公开例外事实表」 固定(恒为四个 `unconfirmed`,见 §19.2 表);**记录 ≠ 证明**(同 §1.5「审批只是记录」)。`kw status` 与每份真跑批报告逐字输出四项取值(含 `unconfirmed`)及一句「公开语料专用,未确认项未满足」。改变端点 origin 或 base path → 原审批失效(§16.2),事实常量不随之变化。
@@ -1853,6 +1868,8 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 - 题集、标准答案与锁属于「产物」,遵守 §19.7 的位置规则(不进工具仓库);工具仓库只含本契约与 owner 同意公开的冻结摘要。
 
 ### 19.5 判分与门槛(沿用 §18.3 口径 v1,摘要不变)
+
+> 指向:按口径 v2 冻结的锁,分项与门槛以 §22 为准。
 
 - **门槛 = KW4 §18.5 的键集与规则,不新增分项**:`wrong_current_max = 0`、`kind_mismatch_max = 0` 固定;`should_refuse_answered_max`、`conflict_missed_max`(整数 0..1,可收紧到 0;**冲突样本 < 2 题时必须为 0**,§19.12 ④);`key_fact_dropped_max`、`answer_rate_min`、`citation_support_min` 与预算(`max_read_chars`、`max_tool_calls`)。**除两个固定 0 外,数值不由本契约预设**,冻结时由 owner 点名(§18.5 的「不编造数值」沿用);`null` 在冻结时必须被数值替换,**仍有 `null` 的锁不得用于真调用**(`E_EVAL_FREEZE{reason:'threshold_unset'}`)。
 - **重复次数 k = 3**(2026-12-15 主代理裁定):每个冻结版本的 `eval` 至少完整跑 3 个 attempt;**结论取全部 attempt 的最差一次**(不得择优、不得删),门槛对每个**完整** attempt 分别判定,不完整的 attempt 计为 fail。
@@ -3351,3 +3368,74 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 1. 一次应答恰一页:除可有的 XML 声明与首尾空白外,整份应答就是一个闭合的 `ListBucketResult`,里面不得再出现它的开始或结束标签,也不得有注释、CDATA 与处理指令;`IsTruncated` 恰一个。锚点 **M-OBJ-LIST-ONE-PAGE**。
 2. 每个 `<Contents>` 完整闭合且恰含一个 `<Key>`,条目之外没有键元素;请求不带分隔符,所以不得有 `CommonPrefixes`。锚点 **M-OBJ-LIST-ENTRIES**、**M-OBJ-LIST-ENTRY-KEY**、**M-OBJ-LIST-STRAY-KEY**。
 3. `KeyCount` 可以没有;有则恰一个,且等于本页条目数。锚点 **M-OBJ-LIST-KEYCOUNT**。
+
+## 22. KW5-C5 判分口径 v2(只增;节号是占位,以合并序重排)
+
+owner 2026-12-29 定。起因:v1 下错误现行、种类不符、关键事实丢失三项门槛都为 0,合起来要求应答题全对,应答率门槛不起作用。§18.3 / §18.5 / §19.5 的原文不改,继续约束按 v1 冻结的锁。
+
+### 22.1 选版
+
+- 文本是 `src/eval/scoring-spec.ts` 的 `SCORING_SPEC_V2`。锁里的 `scoring_sha256` 决定用哪版:v1 摘要按 v1 判,v2 摘要按 v2 判,其他值 `E_EVAL_FREEZE{reason:'scoring_digest'}`(估算入口同样拒)。口径版本与锁格式版本 `kw_eval_lock` 无关,两种锁格式都可带任一口径。
+- 冻结函数缺省仍写 v1 摘要;要 v2 须显式给 `scoringVersion: 2`。
+- v2 锁另要求:`should_refuse_answered_max`、`conflict_missed_max` 为 0(`threshold_invalid`);每道应答题的 `fact_key` 为三段非空(`question_key`)、`value` 为非空字符串(`question_value`)。
+- 核对顺序:未知口径摘要在解析题集**之前**即拒(题集怎么解析取决于版本),订正 §18.2 里口径摘要排在最后的次序;多处同时损坏时首报原因可能随之不同。
+- 题集增量:v2 锁下 `expect.scope`(可选,字符串)生效并计入 `answers_sha256`;v1 锁下解析忽略它。它只给判分侧,不进答题查询。
+
+### 22.2 与 v1 的差异
+
+- 应答率 = 值答对的应答题数 / 应答题总数;拒答题与冲突题不进分母。门槛值仍取自锁的 `answer_rate_min`。
+- 应答题被拒答,且被测发布物里该键与作用域没有现行行也不是冲突:不单独判失败,只计入应答率,另报 `refused_no_current`。
+- 应答题被拒答而有现行行,或发布物把它标为冲突:`kind_mismatch`(门槛 0)。
+- `wrong_current`、`should_refuse_answered`、`conflict_missed`、`kind_mismatch` 门槛都是 0;超预算仍无条件 `kind_mismatch`。其中「计量器记下过超限即算」(臂吞掉异常、或在引用核验期间才超限)只适用于 v2,v1 的判法不变;计量器的预算只存私有字段(臂换不掉)、交给臂的查询对象冻结,这两条两版都适用。`key_fact_dropped` 不再产生;`key_fact_dropped_max` 留在锁的键集里(§19.4 的非 `null` 要求不变)但不读。
+- 引用支持率算法不变,比较仍逐字,不设等价表。k=3 取最差一次不变(§19.5)。
+- 防空转:应答题数为 0、值答对数为 0(独立于 `answer_rate_min`)、比率分母为 0、门槛缺失 / `null` / 非有限,一律不过。
+
+### 22.3 「有没有现行行」
+
+判分侧在任何臂运行之前,按冻结的 `fact_key` 与 `scope` 从被测发布版 `readAllFacts()` 算出,不取臂自报,也不传给臂。写了作用域只认完全相同的串;没写则该键的全部作用域合在一起看,任一有现行行即算有。依次判:有 `status: current` 的行 → 有现行;否则有事实或行标为冲突 → 冲突;否则有事实 `outcome: current`(与行不一致)→ 按有现行;否则无现行。对照臂读原文,不适用:它的应答题拒答一律照判,覆盖类数字为 `null`。wiki 臂判分缺这一端口,或端口返回值不在三种状态内 → `E_EVAL_ARMS{reason:'current_oracle'}`,两臂都不运行。臂的产出形状不合法(含证据)→ `E_EVAL_ARMS{reason:'output:<臂>'}`,不折成拒答(只有显式合法的 `refuse` 能走到宽免)。
+
+### 22.4 报告
+
+`verdict.scoring_version` 是本次用的口径(v1 报告也带)。v2 时各臂 `score.v2` 分列 `current_coverage`(及 `current_present`)、`refused_with_current`、`refused_conflict`、`refused_no_current`、`answer_rate`(及分子分母),引用支持率为 `score.cite_rate`;应答题的逐题结果带 `current` 与 `refused_no_current`。
+
+### 22.5 落点与锚点
+
+落点:`src/eval/{scoring-spec,scoring-v2,classify,questions,freeze,judge,harness}.ts`。见证:`test/eval/scoring-v2{,.harness}.test.ts`。锚点:M-METER-BUDGET-PRIVATE、M-SCORING-VERSION-MAP、M-SCORING2-ANSWER-KEY、M-SCORING2-ANSWER-VALUE、M-SCORING2-LOCK-ZERO、M-EVALEST-SCORING-KNOWN、M-CURRENT-ROW、M-CURRENT-SCOPE、M-CURRENT-CONFLICT、M-CURRENT-INCONSISTENT、M-CURRENT-ORACLE-REQUIRED、M-CURRENT-STATE-CHECKED、M-CURRENT-CONTROL-NONE、M-SCORE2-NO-CURRENT-ONLY、M-SCORE2-REFUSE-CURRENT、M-SCORE2-NO-CURRENT-NOT-CORRECT、M-SCORE2-ANSWER-DENOMINATOR、M-SCORE2-ARM-OUTPUT、M-SCORE2-ARM-EVIDENCE、M-SCORE2-METER-EXHAUSTED、M-SCORE2-QUERY-FROZEN、M-GATE2-ZERO-ONLY、M-GATE2-ZERO-OBSERVED、M-GATE2-RATE-UNSET、M-GATE2-RATE-OBSERVED、M-GATE2-ANSWERED-ANY、M-GATE2-SAMPLE-COMPLETE。
+
+## 23. 抽取提示词 `kw-extract-3` 与语义丢弃诊断(只增不改;节号是占位,以合并序重排)
+
+订正 §4.7 的提示词内容与版本号、补充 §5.4 处理规则的缺口计数;原文不改。解析与处理规则本身不变,判定提示词不变。
+
+1. **版本**:`EXTRACT_PROMPT_VERSION` 为 `kw-extract-3`。提示词变长,运行计划的抽取上界与 `templates_sha256.extract`、缓存键、额度身份随之改变,旧的预算确认与旧缓存条目失效(预期行为)。
+2. **提示词新增要求**(结构、字段集与 §4.7 相同):
+   - `entity_key` 不得取自请求头、文件名或来源标识;markdown / text 块由正文写出的名称按键规则成形,不得猜,正文没写主体就不出该候选;json / csv 记录块的主体就是 `field` 所指记录,键取自该记录自身的值;没有任何值合键规则时照抄标识该记录的值,不得自拟(代码能派生记录键时以派生键为准,§4.5 不变);
+   - `quote` 是一段连续原文(不拼接、不加省略号),字符数上下限与绑定阶段同源;markdown / text 块在上限内尽量同时含主体与值;json / csv 记录块的引文取自 `field` 所指那一个记录值的解码内容(块呈现行里的 `\\`、`\r`、`\n` 转义要写回原字符);
+   - `value` 照抄引文写法,不改写、不换算;
+   - `scope` 只在原文明写该限定条件时给;
+   - `effective_claimed` 仅当引文本身明确写出该值已生效时给 `true`,否则省略;
+   - `effective_date` 仅当原文明确写出该值自该日生效且年月日齐全时给;会议、文档、更新或文件名日期不算,缺的部分不补。
+3. **诊断计数**:每个因语义判定丢弃的候选,在 `semantic_unsupported` 总数之外另记 `semantic_unsupported.<原因>` 一次(原因取 `entity_or_attribute` / `statement_or_value`,与 §8.4 `RejectedHint` 同源;两者之外的原因记 `unclassified`,现行处理规则下不出现),并对该次判定里请求过且未获支持的每个字段记 `semantic_unsupported.<原因>.<字段名>` 一次。各原因之和等于总数;字段计数之和可以大于总数。
+4. **只有计数**:子键进构建摘要、构建日志、`kw status` 与 `gaps.md`,不带块 id。键只由封闭的原因与字段名拼成,不含引文、候选值、陈述或判定器的任何文本。
+
+## 24. 来源级现行口径 `currency`(KW5-CUR;只增;节号是占位,以合并序重排)
+
+本节只含 C1:配置键、快照清单字段、验收记录绑定。签发与合并规则(C2 / C3)另行增补。§0–§21 原文不改,只在相关处加指向行。设计与裁定见 `KW5-CURRENT-PLAN.md`。
+
+1. **配置键**:`sources[].currency`,取值 `explicit`(须有明确生效语句,即本节之前的行为)或 `stated`(核对属实的陈述即现行),缺省 `explicit`。非字符串(含布尔值与 `null`)与空字符串 → `E_CONFIG{reason:'not_a_string'}`;枚举外 → `E_CONFIG{reason:'bad_enum'}`;`stated` 只许 `format` 为 `markdown` 或 `text`,否则 `E_CONFIG{reason:'not_for_format'}`。旧工具读到本键按未知键拒绝。
+2. **清单版本**:值为 `stated` 的来源在 `MANIFEST.json` 的 `sources[]` 写 `currency: "stated"`,其余来源不出键(缺键即 `explicit`)。至少一个来源为 `stated` 的清单写 `kw_contract: 4`,其余清单仍写 3,字节与本节之前相同。清单读取集合为 1、2、3、4,与 `RELEASE.json` 的读取集合(1、2、3)分开。`CONTRACT_VERSION`、抽取缓存键、`RELEASE.json` 的键集与版本、`kw --version` 的输出都不变;`kw_contract_read` 指 `RELEASE.json` 的读取集合。
+3. **清单核对**(写出前自核与 `verifySnapshot` 用同一函数,不符即拒,不回退到任一取值):
+   - 所有可读版本都核键与版本的配对:版本 4 而没有任何来源带键 → `E_SNAPSHOT_MISMATCH{reason:'manifest_shape'}`;版本 1 到 3 而有来源带键 → `E_SNAPSHOT_MISMATCH{reason:'currency_shape'}`;
+   - 版本 4 另核:`currency` 只有 `stated` 一种合法写法(写出 `explicit` 也拒);与 `format` 的组合合法;每个来源的 `format` 是已知格式;`sources[].id` 不重复;每个 `files[].source_id` 都有对应来源且 `format` 一致;`files[].path` 不重复。不符 → `currency_shape`。
+4. **判定只读清单**:唯一读取点 `currencyOf(manifest, source_id)`,不读当前配置;清单里没有这个来源 → `E_INTERNAL{reason:'unknown_source'}`,不当作 `explicit`。`--rebuild` 沿用封存值;当前配置与之不同只计数 `currency_drift`(进构建日志;大于 0 时也进命令输出),配置里已没有的来源不计。
+5. **验收记录绑定**:§19.2 的真语料 `acceptance_record` 新增可选键 `sources_currency_sha256`,64 位小写十六进制。合成批(`judge_quality` / `smoke`)的验收记录形状不变,见到本键仍按键集不符拒绝。
+   - 取值 = 规范 JSON `{"kw_sources_currency":1,"sources":[…]}`(无末尾换行)的 sha256;`sources` 每项恰为 `currency`、`format`、`id` 三键,`explicit` 显式写出,按 `id` 升序(UTF-16 码元序,不用区域设置)。它不盖 `authority`、`scope`、`category` 与根路径。向量:`{"kw_sources_currency":1,"sources":[{"currency":"stated","format":"markdown","id":"docs"}]}` → `f79b49e7cce8a038f8c066f56fd1607299f1f9ed02c02b775e76f5425fb940c8`。
+   - 核的是**将要使用的封存口径**:普通构建取通过物里的来源(封存读取器只用它),`--rebuild` 取快照清单,与当前配置无关。
+   - 有来源为 `stated` 而记录缺键或不符 → 拒;记录带键而全部来源为 `explicit` 时也必须相符;全部为 `explicit` 且缺键 → 行为与本节之前相同。拒绝一律在登记之前,`E_REAL_CORPUS_GATE{reason:'sources_currency'}`,零登记零请求。流水线在冻结或打开快照之后、切块之前对实际使用的清单再核一次;真语料构建没有接上这道核对 → `E_INTERNAL{reason:'sealed_wiring'}`,先于开账、冻结与任何请求。
+   - 本键不进运行计划、预算确认与额度身份:只改口径不会得到新额度。旧工具读到带本键的记录按键集不符拒绝(`acceptance_shape`)。
+   - 真语料 `--rebuild` 仍按 §19.15 第 7 条在命令入口恒拒;重建一侧的核对先于该限制的解除写好。`kw eval` 与 `kw publish` 尚未核本键;本节第 7 条的 `not_wired` 解除之后普通构建就能产出含 `stated` 的快照,所以两处须在解除之前接好核对,或在入口显式拒绝含 `stated` 的产物。
+6. **回滚**(已发布的旧工具遇到版本 4 的快照):
+   - `--rebuild` 该快照 → `E_SNAPSHOT_MISMATCH{reason:'manifest_shape'}`,不会按旧规则重建;
+   - 已发布的版本照常可读(`RELEASE.json` 仍为 3);
+   - 当前版本来自版本 4 的快照时,若旧工具的其余闸都通过(配置去掉 `currency`;真语料另需不带本键的验收记录),再做一次普通构建**会成功**,写出版本 3 的清单。它读不了上一版快照,所以改名按「删除加新增」处理。本机存放下这不是保守方向:改名后的块会被当作新证据,可能清掉同键其他来源的丢源墓碑,使本应停在 `lost_source` 的值重新现行。因此回滚后**不得**在同一存储根上用旧工具续建;要么留在新工具,要么换新的空存储根并写明未验丢源。远端存放在这种情形停用新证据解除(§20.1),不受影响。
+7. **未接线**:C2 / C3 合入之前,`stated` 在两处都拒 `not_wired`:配置校验 → `E_CONFIG{path:'sources[i].currency'}`,排在第 1 条各项校验之后;`--rebuild` 的快照含 `stated` 来源 → `E_CONFIG{path:'rebuild'}`,先于分配修订号与任何请求。普通构建冻结之后对实际清单也核一次(`E_CONFIG{path:'sources'}`),防配置闸没拦到。各处调用同一函数,没有配置、环境变量或装配参数能绕过。
+8. **锚点**:M-CUR-DEFAULT-EXPLICIT、M-CUR-CONFIG-STRICT、M-CUR-MANIFEST-V4、M-CUR-PAIR-V4-NEEDS-KEY、M-CUR-PAIR-OLD-NO-KEY、M-CUR-V4-UNIQUE-ID、M-CUR-V4-VALUE、M-CUR-V4-FORMAT、M-CUR-V4-FILE-SOURCE、M-CUR-VERIFY-CALLED、M-CUR-MANIFEST-ONLY、M-CUR-DRIFT、M-CUR-ACCEPT-PIN、M-CUR-PASS-CARRIES-PIN、M-CUR-ACCEPT-SEALED、M-CUR-ACCEPT-BEFORE-REGISTER、M-CUR-SEALED-RECHECK、M-CUR-SEALED-REQUIRED、M-CUR-PIN-KNOWN、M-CUR-PASS-FIRST、M-CUR-PLAN-INDEPENDENT、M-CUR-NOT-WIRED、M-CUR-SEALED-WIRED、M-CUR-V4-UNIQUE-PATH。

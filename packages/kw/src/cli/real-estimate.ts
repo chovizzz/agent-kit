@@ -160,6 +160,7 @@ export function buildPlanFromEstimate(
   // 与 `estimateBuildOf` 同口径:没有模型表就没有计划(不依赖调用方先调过 `estimateBuildOf`)
   if (models === undefined)
     throw new KwError('E_CONFIG', { path: 'model.models', reason: 'missing' });
+  // MUTATION-ANCHOR: M-CUR-PLAN-INDEPENDENT(把来源现行口径混进任一计划字段 -> 拨开关就得到新额度,real-plan 用例红)
   return buildPlanOf({
     corpus_lock_sha256: corpusLockSha256,
     adapter: adapterId,
