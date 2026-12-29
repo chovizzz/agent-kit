@@ -27,7 +27,25 @@ export type ValidateDeps = {
   toolRepoRoot: string;
   uid: number;
   now: Date;
+  /**
+   * X5 的放行集合,只供测试装配收窄(有效集合 = `X5_BACKENDS` 与它的交集,不能放宽)。生产入口不传(依赖闸钉住):
+   * 三个后端都开门后,「X5 排在 X4 / X2 之前」的优先级用例只能经收窄的集合构造。
+   */
+  x5Backends?: readonly string[];
 };
+
+/**
+ * X5 的放行集合(§2 X5 / §20.16 第 1 条)。须等于 `cli/backends.ts` 的开门表(用例钉住);配置层不依赖命令层,故分开写。
+ */
+export const X5_BACKENDS: readonly StorageBackend[] = Object.freeze([
+  'local',
+  'ssh',
+  'cloudflare',
+] as const);
+
+type StorageBackend = ValidatedConfig['storage']['backend'];
+const admitted = (b: string, set: readonly StorageBackend[]): b is StorageBackend =>
+  (set as readonly string[]).includes(b);
 
 type Obj = Record<string, unknown>;
 
@@ -898,10 +916,13 @@ export async function validateConfig(text: string, deps: ValidateDeps): Promise<
   await guard.checkOutput(storeRoot);
 
   // ---- 第 1 块策略规则(退出码 3 一组)。顺序:X5 → X4 → 适配器可用 → X2 → X1 ----
-  // X5(KW6 6a4 订正):ssh 有生产装配,放行;cloudflare 的生产装配未接(6b3),仍拒。通过集合须等于 `cli/backends.ts` 的开门表(测试钉住)
-  // MUTATION-ANCHOR: M-WIRE-X5(放行 cloudflare / 仍拒 ssh -> X5 与开门表不一致)
-  if (backend !== 'local' && backend !== 'ssh')
-    throw new KwError('E_BACKEND_UNAVAILABLE', { backend });
+  // X5(KW6 6a4 订正):放行集合 = `X5_BACKENDS`(须等于 `cli/backends.ts` 的开门表,测试钉住);测试装配只能收窄
+  const x5 =
+    deps.x5Backends === undefined
+      ? X5_BACKENDS
+      : X5_BACKENDS.filter((b) => deps.x5Backends?.includes(b) === true);
+  // MUTATION-ANCHOR: M-WIRE-X5(放行表外后端 / 拒表内后端 -> X5 与开门表不一致)
+  if (!admitted(backend, x5)) throw new KwError('E_BACKEND_UNAVAILABLE', { backend });
   if (adapter === 'claude-cli' && corpus === 'real') throw new KwError('E_ADAPTER_EXPERIMENTAL');
   assertCorpusRealRule(corpus, real_corpus);
   if (adapter === 'claude-cli') {

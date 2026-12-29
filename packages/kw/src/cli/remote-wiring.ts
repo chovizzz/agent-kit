@@ -7,7 +7,7 @@
  *  - ssh 目的地只来自 `storage.ssh`,构造传输之前经 `sshDestOf` 校验(缺 `user` -> `E_CONFIG_HALF`,形状不合 -> `E_CONFIG`)。
  *  - cloudflare:S3 端点只由账号(`account_id_env` 的值)推出;账号缺 -> `E_CONFIG_HALF`,形状不合 -> `E_CONFIG`;
  *    发布者对象凭证未就绪时不在这里抛,由公共闸在凭证一步报 `E_BACKEND_CREDENTIAL`(§20.8 次序)。装配不连接。
- *    生产开门表不含 cloudflare(§20.0):装配出的后端在 `remoteGates` 的第一步就被拒,零请求。
+ *    开门表(§20.0)自 6b3 开门起含 cloudflare;表外的后端在 `remoteGates` 的第一步就被拒,零请求。
  *  - 远端闸用生产常量表(`OPEN_BACKENDS` / `REAL_CORPUS_OPEN_BACKENDS`),调用方不能传表。
  *  - 真语料远端构建须暂存(§20.13 第 2 条),本块不接:先过真语料开门表(当前为空 -> `real_corpus`),表里有也停在 `not_wired`。
  *  - 构造出的传输由调用方在结束时(含失败)`close()`;本模块不建会话(会话在第一次远端调用时才起)。
@@ -119,7 +119,8 @@ function mirrorOf(
 }
 
 /**
- * 本机读者的镜像核对(§20.4,M-RS-MIRROR-ORIGIN):`local` -> null(不核);`ssh` -> 来源记录须属本目标;其余 -> `not_wired`。
+ * 本机读者的镜像核对(§20.4,M-RS-MIRROR-ORIGIN):`local` -> null(不核);`ssh` / `cloudflare` -> 来源记录须属本目标
+ * (目标身份同 `remoteTargetIdOf`);其余 -> `not_wired`。
  * 只计算目标身份,不构造传输。
  */
 export function mirrorCheckOf(cfg: Cfg, host: CliHost, env: StoreEnv): MirrorCheck | null {

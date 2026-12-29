@@ -17,7 +17,8 @@ import { RemoteMem, memPurgePort } from '../helpers/remote-mem.js';
 import { baseConfig } from '../helpers/world.js';
 
 type Cfg = Pick<ValidatedConfig, 'storage' | 'project'>;
-const cfgOf = (backend: 'local' | 'ssh' | 'cloudflare', name = 'demo'): Cfg => {
+/** `nas`:测试装配的假后端名(6b3 开门后表外后端只能这样构造)。 */
+const cfgOf = (backend: 'local' | 'ssh' | 'cloudflare' | 'nas', name = 'demo'): Cfg => {
   const c = baseConfig();
   return {
     project: { ...c.project, name },
@@ -127,11 +128,12 @@ describe('拒绝次序(生产)', () => {
     ).toEqual({ ok: false, code: 'E_REFUSED', reason: 'purge_local_backend' });
   });
 
-  it('生产开门表不含 cloudflare -> E_BACKEND_UNAVAILABLE,不装配', async () => {
+  // 6b3 开门:原用例对 cloudflare 断言;cloudflare 已进生产开门表,改为表外的假后端名,断言不变
+  it('生产开门表外的后端(假名)-> E_BACKEND_UNAVAILABLE,不装配', async () => {
     let assembled = false;
     expect(
       await outcome(
-        cmdRemotePurge(cfgOf('cloudflare'), flagsOf(['--confirm', 'demo']), {
+        cmdRemotePurge(cfgOf('nas'), flagsOf(['--confirm', 'demo']), {
           ...o,
           assemble: () => {
             assembled = true;

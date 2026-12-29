@@ -15,6 +15,7 @@ import { outcome } from '../helpers/outcome.js';
 import { describePurge } from '../remote/purge.suite.js';
 import { START_MS, tokenOf, tokenRecord, tokensDoc } from '../worker/world.js';
 import { request } from '../worker/call.js';
+import { rateDouble } from '../worker/rate-double.js';
 import { BUCKET, TARGET_ID, destinationOf, ownerBucketsOf, setupRecords } from './env.js';
 import { MemObjects } from './mem-store.js';
 
@@ -102,6 +103,7 @@ describe('清除后的 Worker(RC12 Worker 一项)', () => {
       targetId: TARGET_ID,
       now: () => START_MS,
       log: () => undefined,
+      rate: rateDouble(() => START_MS),
     });
   const call = async (b: ReturnType<typeof buckets>, bearer: string): Promise<number> =>
     (await workerOf(b).fetch(request({ bearer, tool: { name: 'kw_index', args: {} } }))).status;

@@ -8,7 +8,7 @@
  * → 装配清除端口 → `runPurge`。不要求 `storage` 审批,不读审批记录。
  * 生产装配(§20.19,取代 §20.17 第 8 条里 ssh 的 `not_wired`):命令入口(`main.ts`)注入 `purgeAssemblyOf(host)`,
  * ssh 经帧协议的 4 个 `purge_*` 操作清除;cloudflare(6b3-3)由管理凭证派生 S3 凭证,经 `object/s3-purge.ts` 与
- * `object/purge.ts` 清除,但生产开门表仍不含 cloudflare,命令在开门表处拒、装配不被调用。库函数未注入装配时仍报
+ * `object/purge.ts` 清除(6b3 开门起生产开门表含 cloudflare;表外后端在开门表处拒、装配不被调用)。库函数未注入装配时仍报
  * `E_BACKEND_UNAVAILABLE{not_wired}`(fail-closed,不会退回别的实现)。
  * cloudflare 装配的不变量:账号缺 -> `E_CONFIG_HALF`、形状不合 -> `E_CONFIG`;管理凭证缺 / 空 / 形状不合 ->
  * `E_BACKEND_CREDENTIAL`;都在构造时抛,零请求。派生凭证的核验请求在第一次远端操作时才发。
@@ -224,7 +224,7 @@ function cloudflarePurgePortOf(
 
 /**
  * `kw remote-purge` 的生产装配(§20.19;cloudflare 随 6b3-3):ssh 交出完整删除端口(停写方式 `locked`),cloudflare
- * 交出对象存储删除端口(停写方式 `declared`);其余后端 -> `not_wired`。生产开门表不含 cloudflare,命令先在开门表处拒。
+ * 交出对象存储删除端口(停写方式 `declared`);其余后端 -> `not_wired`。命令先过开门表(6b3 开门起含 cloudflare)。
  * 只由命令入口注入。
  */
 export function purgeAssemblyOf(host: CliHost): PurgeAssembly {

@@ -20,7 +20,14 @@ const reply = (status: number, body: unknown): HttpResponse => ({
 const ok = (result: unknown): HttpResponse => reply(200, { success: true, errors: [], result });
 
 export type DeployedWorker = {
-  bindings: Array<{ type: string; name: string; text?: string }>;
+  /** 设置读回时机密绑定只回名与类型;其余(纯文本、限速)原样回。 */
+  bindings: Array<{
+    type: string;
+    name: string;
+    text?: string;
+    namespace_id?: unknown;
+    simple?: unknown;
+  }>;
   logpush: boolean | undefined;
   observability: { enabled: boolean } | undefined;
   modules: string[];

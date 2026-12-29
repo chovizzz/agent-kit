@@ -2583,7 +2583,7 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 1. 非 `POST` → 405;URL 带任何查询串 → 400(即使请求头正确);两者固定应答且不记 URL;
 2. 只读 `Authorization` 头,须恰一个 `Bearer` 值(重复或畸形即拒),取摘要与授权桶 `tokens` 记录定长比较;记录 `{token_id, sha256, project, scope:'read', created_at, expires_at, revoked_at?}`,不存明文;
 3. 缺头 / 畸形 / 无匹配 / 已撤销 / 过期 / 错项目 / 错 `scope` → 401,应答字节完全相同;
-4. 通过后扣限速令牌(§17.5 的容量与速率,实例内,注入时钟),超限固定应答;
+4. 通过后扣限速令牌(§17.5 的容量与速率,实例内,注入时钟),超限固定应答;(本步「§17.5 的容量与速率,实例内,注入时钟」被 §20.24 取代)
 5. 之后才读请求体、解析、校验参数、读版本。
 
 鉴权前不读请求体,不读 `tokens` 之外的任何键;`tokens` 每次现读不缓存,撤销即时生效;读失败或不可解析 → 503。
@@ -2975,6 +2975,36 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 6. **用例**。离线:`test/worker/fetch-send.test.ts`(含 fast-check 属性:平台 `fetch` 被调用当且仅当请求合规)、`test/worker/worker.entry.test.ts`(WK01–WK13 经部署入口与发送端在 HTTP 层假对象存储上跑一遍;装配失败;属性:两个环境对象交替时限速各自累计)、`test/kw-setup/worker-bundle.test.ts`(真源码现编的闭包 = 冻结清单;各拒绝项;属性:结果是入口的可达集、每个模块至多读一次)、`test/object/real-worker-env.test.ts`。真账号:`test/object-real/worker.test.ts`(开关 `KW_OBJ_REAL_WORKER=1`,见 6b3-5 交付说明)。该用例的现场清理(开场与结束同一套):删 Worker、清空两个专用 Worker 桶(含 `setup` 写在桶根的键)、删探测桶,每项有次数上限,单项失败不挡后面;之后复核,有残留或任一项查不到即判失败并点名。锚点 M-OREAL-WK-CLEANUP-ALL、M-OREAL-WK-CLEANUP-UNKNOWN-FAILS。
 
 6b3-6 加固注记(只增):产物里出现带引号的导入 / 导出名即拒(`worker_bundle_invalid`)。
+
+6b3 开门实测注记(只增;本节第 2、6 条原文不改,复用口径与那条属性以本段为准):部署入口的实例按**解析后配置的全部字段的摘要**复用,不依赖部署环境对象的身份。配置值相同即同一实例、共用一份限速计数;任一字段不同即另一实例。实例数上限 4,超出按最久未用淘汰;装配失败不缓存;摘要只在内存里当键,不进日志与错误。起因:2026-12-28 真账号实测,同一令牌 3 轮各 80 个并发请求全部 200,零固定 429,说明不能假定平台跨请求给同一个环境对象。限速仍只在单个实例内,不是全局配额。用例里「两个环境对象交替时限速各自累计」相应改为两条:配置值相同的两个对象共用计数;配置值不同的各自累计。锚点 M-WK-ENTRY-SAME-CONFIG、M-WK-ENTRY-KEY-FIELDS、M-WK-ENTRY-CACHE-CAP、M-WK-ENTRY-LRU;M-WK-ENTRY-ONCE 保留名称,语义改为「同一份配置值只装配一次」。(本注记与本节第 2 条「留在实例里(限速在实例内,§20.10 第 4 步)」被 §20.24 取代。)
+
+### 20.23 6b3 开门注记:cloudflare 进合成语料开门表(只增;§20.0、§20.12、§20.16 第 1、2 条原文不改;节号是占位,以合并序重排)
+
+本节记录 cloudflare 加入开门表(§20.0)所依据的证据与口径。真语料开门表(§20.13 第 1 条)不在本节,仍为空。
+
+1. **开门表与 X5**。`OPEN_BACKENDS` 为 `local`、`ssh`、`cloudflare`,以单独提交加入。X5 的放行集合是 `config/validate.ts` 的常量 `X5_BACKENDS`,与开门表逐项相等(用例钉住,锚点 M-WIRE-X5);校验依赖里的 `x5Backends` 只供测试装配收窄,生产代码不设(依赖闸钉住,锚点 M-WIRE-X5-SEAM-TEST-ONLY)。三个后端都开门后,「表外后端零请求即拒」的用例改用测试装配的假后端名;「X5 排在 X4 / X2 之前」的优先级用例经收窄的集合构造。
+2. **§20.12 cloudflare 列的证据**。第 1 行:`object-fake`、`object-emulated`、`object-real` 一致性套件,真 R2 上原语与 P1–P5 各作业通过。第 2 行:适用的 FM 全绿;其中 FM08(≥ 1000 次随机序列)只在 `object-emulated` 跑,不在真 R2 上跑(真账户按请求计费),真 R2 上的故障面由 P1–P5 与一致性套件的真端点用例覆盖。第 3 行:P1–P5 在真 R2 通过。第 4 行:WK01–WK13 经部署入口离线全绿,真账号上权限矩阵的拒绝项与撤销生效(`test/object-real/worker.test.ts`)。第 5 行:`setup cloudflare` 在真账号上从零走通,并重跑一次零 apply。第 6 行:§20.9 对 cloudflare 的负例在 `test/cli/cloudflare-wiring.test.ts` 的 §20.9 一节(缺记录、编号不唯一、到期边界、adapter、账号逐字、换桶 / 换 origin / 换端口 / 明文 / 多一段路径、export 与模型类用途不顶替、类别;先取编号再判定,换序不变;全部零请求),再核在 `test/cli/cloudflare-gate.test.ts`(上传前与提交发送前审批到期即拒,指针不写)。撤销清除另有真 R2 用例(§20.20 第 9 条)。
+3. **开门前的两项真账号核实**(在 `worker.test.ts` 的部署用例里):限速跨请求生效,同一令牌并发超过限额须出现固定 429,阈值用生产常量,不放宽(发送方式与判据被 §20.24 第 10 条取代);Worker 设置应答的 `observability` 形状只记键名与布尔,生产解析在真应答上不报 `api_shape`。两项都通过后开门提交才合入。
+4. **开门面**。`build`、`pull`、`status` / `mcp` 的镜像来源核对、`status --remote`、`remote-purge`、真语料构建的提前拒绝,在 cloudflare 配置下的端到端用例在 `test/cli/cloudflare-gate.test.ts`;生产装配不变(§20.20)。
+
+### 20.24 6b3 开门订正:Worker 限速改由平台限速绑定承担(只增;取代 §20.10 第 4 步「§17.5 的容量与速率,实例内,注入时钟」、§20.22 第 2 条「留在实例里(限速在实例内)」与 §20.22 的「6b3 开门实测注记」、§20.23 第 3 条限速一项的发送方式与判据;原文不改,只在原处加指向本节的注记;§17.5 对本机 stdio 服务的速率不变;节号是占位,以合并序重排)
+
+起因:2026-12-28 两次真账号实测(先按环境对象复用实例,再按配置摘要复用实例),同一令牌 3 轮各 80 个并发请求全部 200、零固定 429。平台把请求分给多个实例,实例内计数挡不住并发。2026-12-29 owner 选平台限速绑定。
+
+1. **承担者**。Worker 的限速只由平台的 Workers Rate Limiting 绑定承担,绑定名 `KW_RATE_LIMIT`(`src/util/worker-bindings.ts`,`setup cloudflare` 写、Worker 读)。Worker 代码里没有实例内计数,也没有退回到实例内计数的路径。离线用例用遵守同一端口的替身(`test/worker/rate-double.ts`:每个 key 一个令牌桶,容量 = limit,每秒回填 limit / period,注入时钟);替身只在测试里,不进打包产物。
+2. **端口**。`limit({key}) → Promise<{success}>`。每个通过基础鉴权的请求恰调用一次,不传 `delta`。`success === true` 放行;`success === false` 回 §20.15 第 3 条的固定 429(状态码、应答体、`Cache-Control: no-store`、`Vary: Authorization` 都不变);调用抛错、结果不是对象、`success` 不是布尔,都回 503 固定应答,不放行(fail-closed)。
+3. **key**。取已验证令牌记录的 `token_id`(§20.21 第 3 条:由令牌摘要再求摘要得到,不是机密,本来就进日志)。key 不含令牌原文、令牌摘要、请求头与 URL。命名空间按部署分开(第 7 条),所以 key 不再带项目名。
+4. **次序**。§20.15 第 2 条的次序不变:方法 → 查询串 → `Authorization` 形状 → 读 `tokens` → 基础鉴权 → 限速 → 命名空间记录 → 类别 → 请求体 → 工具。405、400、401 都不调用绑定,不消耗计数。429 与绑定故障的 503 都在读命名空间记录之前返回,零命名空间与版本读取。令牌类别不符(§20.13 第 7 条)在限速之后判,照样消耗一次计数。
+5. **取值**。`simple.limit = 30`,`simple.period = 10`(秒),常量 `WORKER_RATE_LIMIT` 只在 `src/util/worker-bindings.ts` 定义一处。理由:limit 沿用原令牌桶容量的数值 30(平台近似计数,不等同于原令牌桶的突发上限,见第 6、12 条);period 取平台允许的两档(10、60)里较短的一档,超限后至多约 10 秒恢复。持续速率由原来的每秒 10 次降为每秒 3 次:一次工具调用是一个请求,单个代理的查询节奏用不到每秒 3 次。改取值须同时改本条的理由;取值变了,`cloudflare.worker` 一步判定为未完成并重新上传(第 7 条)。
+6. **语义边界**。平台按机房分别计数,计数是近似的,在后台同步,突发可以越过 limit;窗口只能是 10 秒或 60 秒。本限速**不是**全局配额,也不是精确上限。需要严格的全局上限要改用 Durable Object,不在本块。
+7. **部署绑定(`setup cloudflare`)**。`cloudflare.worker` 一步上传的元数据在绑定里增一条 `{type:'ratelimit', name:'KW_RATE_LIMIT', namespace_id, simple:{limit, period}}`。类型名与字段名的依据:平台文档没有写上传接口里的绑定形状,本条按官方命令行工具 wrangler 4.177.0 的两处源码核对:上传表单把 `ratelimits` 配置映射成上面这条绑定;从已部署 Worker 的设置生成配置时,按 `type === 'ratelimit'` 读 `namespace_id` 与 `simple.limit` / `simple.period`。真账号上 setup 的「重跑零 apply」一项同时核对设置读回的形状。
+   - `namespace_id` 的取值规则:取 sha256(`kw-rate-namespace:` 加 Worker 名)的前 4 字节,按大端读成无符号整数 u,`namespace_id` = 十进制串 `100000000 + (u mod 900000000)`。结果是 9 位、首位非 0 的正整数串,只由 Worker 名决定;Worker 名在账户内唯一,所以同一账户里的不同 kw 部署各用各的命名空间,重跑得到同一个值。两个不同 Worker 名撞号的概率约为 n² / 1.8×10⁹(n 是账户里 kw Worker 的个数)。setup 不扫描账户里别的 Worker 的命名空间;账户里另有手写的 9 位命名空间号时,有撞号的可能,SETUP 文档写明。
+   - check 判据:绑定集合恰为本命令上传的那一组(纯文本 5 个;其余 3 个:两个机密、一个限速),且限速绑定的类型、`namespace_id`、`limit`、`period` 与本节逐项相等,才判 `done`;任一项不等判 `missing`,重新上传。设置读回里限速绑定的 `namespace_id` 不是字符串,或 `simple` 不是对象、`simple.limit` / `simple.period` 不是数,判 `api_shape`。管理接口端口在上传前核这一条的形状:`namespace_id` 是 1 到 18 位、首位非 0 的十进制串,`limit` 是正整数,`period` 是 10 或 60,否则 `E_INTERNAL{cf_api_upload}`,零请求。部署摘要(§20.21 第 5 条)的口径不变,不含这一条。
+8. **Worker 侧配置校验**。部署环境缺 `KW_RATE_LIMIT` → `E_CONFIG_HALF`;有而不是对象,或其 `limit` 不是函数 → `E_CONFIG`;错误只带键名。部署入口对该请求回 503 固定应答,记一行日志(五个字段,鉴权前两字段为 null),零请求。绑定对象不进任何摘要、日志与错误。
+9. **实例复用撤回**。计数不在实例里之后,部署入口每个请求都用当次的部署环境装配:解析配置、核限速绑定、建两个只读客户端,不复用别的请求装配的实例。§20.22 开门实测注记里的按配置摘要复用、实例数上限 4、最久未用淘汰一并撤回。理由:计数在平台之后,缓存实例没有任何可观察的语义;留着它,一个请求可能用上另一个请求的环境里的绑定对象。锚点 M-WK-ENTRY-SAME-CONFIG、M-WK-ENTRY-KEY-FIELDS、M-WK-ENTRY-CACHE-CAP、M-WK-ENTRY-LRU、M-WK-ENTRY-ONCE 退役;对应用例改为「每个请求按当次环境的配置与绑定」。
+10. **真账号判据**(取代 §20.23 第 3 条限速一项的发送方式与判据;「阈值用生产常量、必须出现固定 429」不变)。同一令牌对已部署的 Worker 在一个窗口内持续超额:每批 `RATE_PROBE.batch` 个并发 `ping`,批与批之间顺序发,至多 `RATE_PROBE.batches` 批;总数不少于 10 × limit,每批少于 limit,让平台的后台同步有时间生效。累计结果须有固定 429(体为固定字节、`cache-control` 恰为 `no-store`)、有 200,且没有别的应答(别的状态码、体或头不对的 429、传输失败);见到固定 429 即停。所有批发完仍没有固定 429 判失败。之后有上限地轮询到 200(窗口过去)。不要求 429 恰好出现在第 limit + 1 个请求之后:平台按机房近似计数,突发会越过上限。真账号上不核 `Vary`:它与 `no-store` 出自同一个统一出口,离线用例逐个应答核对;平台转发时可能往 `Vary` 里追加值,核它会把平台行为误判成限速失败。设置读回里限速绑定的类型、`limit`、`period` 与本节相等,`namespace_id` 等于第 7 条推出的值(只断言相等,不记录号码)。
+11. **用例与锚点**。离线:`test/worker/rate.test.ts`(绑定拒绝 → 固定 429;绑定抛错、结果形状不对 → 503;两者零命名空间读取;key 等于 `token_id`、不含令牌与令牌摘要;鉴权失败不调用绑定;绑定缺失与形状不合的配置错误)、`test/worker/worker.entry.test.ts`(缺绑定与绑定形状不合 → 503 固定应答、零请求;同一配置值的两个环境对象各带自己的绑定时各用各的)、`test/kw-setup/cf-api.test.ts`(上传元数据里的限速绑定逐字段;设置读回的形状;上传前的形状核对)、`test/kw-setup/cloudflare.test.ts`(从零上传带限速绑定且字段正确、重跑零 apply;限速绑定缺失或任一字段被改 → 重新上传;命名空间号由 Worker 名确定)、`test/object/real-worker-env.test.ts`(探测的发送量)。锚点 M-WK-RATE(保留名称,改指绑定的结论)、M-WK-RATE-KEY、M-WK-RATE-OUTCOME、M-WK-RATE-FAILCLOSED、M-WK-RATE-BINDING、M-SETUP-CF-RATE-BINDING、M-SETUP-CF-RATE-FRESH、M-SETUP-CF-RATE-NAMESPACE、M-SETUP-CF-SETTINGS-RATE、M-SETUP-CF-UPLOAD-RATE、M-SETUP-CF-UPLOAD-RATE-TYPES、M-OREAL-WK-RATE-VOLUME。
+12. **连接口径(2026-12-29 实测后订正,owner 定「接受并写明，先开门」)**。真账号实测:同一条 HTTP/2 连接上每批 20 个并发、共 40 次里有 8 次固定 429,约 2.6 秒后恢复 200;每个请求新建连接时,同一出口 9 秒内 120 次全部放行,请求分散在两个机房与多个实例。口径:平台按机房近似计数,配置为每令牌每 10 秒 30 次;复用连接的实测触发了限速,多连接的实测可以绕过。本限速是防误用的近似保护,**不是**硬上限;令牌泄露的处置以撤销该查询令牌(`setup cloudflare --revoke`)为准。第 10 条的发送方式据此订正:超额批与恢复轮询走同一条 HTTP/2 连接(判据不变:须见到固定 429 且恢复 200);另在恢复检查与其后「撤销前仍可用」那一次请求之后、撤销之前,跑 `RATE_MULTI_BATCHES` 批每请求新建连接的多连接观测,只打 `WK-RATE-MULTI` 日志(放行数、429 数、机房),不作判据。放在之后的理由:放在之前会先消耗同一令牌的计数,同连接判据就不能归因于同连接自身的负载;它消耗的计数也不影响撤销核对(撤销后的请求在鉴权一步被拒,不到限速)。需要硬上限时另立一块,改用按令牌串行的计数(Durable Object)。
 
 ## 21. KW7 块契约:团队分发(只增不改;节号是占位,以合并序重排)
 

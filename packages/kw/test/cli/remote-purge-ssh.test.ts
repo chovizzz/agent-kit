@@ -381,27 +381,36 @@ describe('命令入口(生产装配,进程内 ssh 远端)', () => {
     expect(await treeOf(remote, REMOTE_DIR)).toEqual(before);
   });
 
-  it('cloudflare 配置 -> 开门表处拒,零 ssh 子进程(删除装配随 6b3)', async () => {
+  // 6b3 开门:cloudflare 已进生产开门表。原断言「cloudflare 在开门表处拒、不装配」改到表外的假后端名上;cloudflare 配置
+  // 走 cloudflare 装配(缺 storage.cloudflare 段 -> E_CONFIG_HALF),两种都零 ssh 子进程(不退回 ssh 装配)
+  it('表外后端(假名)-> 开门表处拒、不装配;cloudflare 配置走 cloudflare 装配;都零 ssh 子进程', async () => {
     const m = await machineOf(seededRemote());
     const cfg = await m.e.cfg();
     let assembled = 0;
     const prod = purgeAssemblyOf(m.e.host);
-    const r = await settled(
-      cmdRemotePurge(
-        { project: cfg.project, storage: { ...cfg.storage, backend: 'cloudflare' } },
-        remotePurgeFlagsOf({ confirm: 'demo', writersStopped: false }),
-        {
-          clock: m.e.host.clock,
-          emit: () => undefined,
-          assemble: (c) => {
-            assembled++;
-            return prod(c);
+    const run = (backend: string) =>
+      settled(
+        cmdRemotePurge(
+          { project: cfg.project, storage: { ...cfg.storage, backend: backend as never } },
+          remotePurgeFlagsOf({ confirm: 'demo', writersStopped: false }),
+          {
+            clock: m.e.host.clock,
+            emit: () => undefined,
+            assemble: (c) => {
+              assembled++;
+              return prod(c);
+            },
           },
-        },
-      ),
-    );
-    expect(r).toMatchObject({ ok: false, code: 'E_BACKEND_UNAVAILABLE' });
+        ),
+      );
+    expect(await run('nas')).toMatchObject({
+      ok: false,
+      code: 'E_BACKEND_UNAVAILABLE',
+      detail: { backend: 'nas' },
+    });
     expect(assembled).toBe(0);
+    expect(await run('cloudflare')).toMatchObject({ ok: false, code: 'E_CONFIG_HALF' });
+    expect(assembled).toBe(1);
     expect(m.inner.argv).toEqual([]);
   });
 });

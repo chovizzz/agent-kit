@@ -21,7 +21,8 @@ import type { MemFs } from '../helpers/mem-fs.js';
 import { baseConfig } from '../helpers/world.js';
 
 type Cfg = Parameters<typeof cmdRemoteStatus>[0];
-const cfgOf = (backend: 'local' | 'ssh' | 'cloudflare'): Cfg => {
+/** `nas`:测试装配的假后端名(6b3 开门后表外后端只能这样构造)。 */
+const cfgOf = (backend: 'local' | 'ssh' | 'cloudflare' | 'nas'): Cfg => {
   const c = baseConfig();
   return {
     ...c,
@@ -78,7 +79,7 @@ describe('旗标', () => {
 });
 
 describe('拒绝次序', () => {
-  const run = async (backend: 'local' | 'cloudflare', openBackends?: ['cloudflare']) => {
+  const run = async (backend: 'local' | 'cloudflare' | 'nas', openBackends?: ['cloudflare']) => {
     const e = cliEnv();
     let assembled = 0;
     const r = await settled(
@@ -107,10 +108,19 @@ describe('拒绝次序', () => {
   });
 
   // MUTATION-ANCHOR(测试侧): M-ST-REMOTE-OPEN
-  it('开门表外的后端 -> E_BACKEND_UNAVAILABLE,不装配', async () => {
-    const { r, assembled } = await run('cloudflare');
-    expect(r).toMatchObject({ ok: false, code: 'E_BACKEND_UNAVAILABLE' });
+  // 6b3 开门:原用例对 cloudflare(当时在表外)断言;改为表外的假后端名,另断言 cloudflare 经生产表走到装配
+  it('开门表外的后端(假名)-> E_BACKEND_UNAVAILABLE,不装配;cloudflare 经生产表装配', async () => {
+    const { r, assembled } = await run('nas');
+    expect(r).toMatchObject({
+      ok: false,
+      code: 'E_BACKEND_UNAVAILABLE',
+      detail: { backend: 'nas' },
+    });
     expect(assembled).toBe(0);
+    const cf = await run('cloudflare');
+    // 装配是本用例的抛错假件:越过开门表、进了装配
+    expect(cf.r).toMatchObject({ ok: false, message: 'assembled' });
+    expect(cf.assembled).toBe(1);
   });
 
   // 6b3-3 起生产装配认 cloudflare(用例在 test/cli/cloudflare-purge.test.ts);配置缺 storage.cloudflare 段 -> 一半即拒,无输出

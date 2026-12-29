@@ -32,7 +32,7 @@ import type { FsPort } from '../ports/fs.js';
 import { checkOwner } from '../remote/resolve.js';
 import { ALLOC_INITIAL, READY_RECORD } from '../remote/server.js';
 import { canonicalJson, sha256Hex, utf8 } from '../util/hash.js';
-import { WORKER_BINDING_NAMES } from '../util/worker-bindings.js';
+import { WORKER_BINDING_NAMES, WORKER_RATE_LIMIT } from '../util/worker-bindings.js';
 import { BUCKET_NAME, WORKER_NAME, createCfAdminApi } from './cf-api.js';
 import type { CfAdminApi, WorkerBinding, WorkerSettings } from './cf-api.js';
 import { assertTrusted } from './gateway.js';
@@ -97,6 +97,27 @@ const REVOKE_ID = /^tk-[a-z0-9]{1,20}$/;
 
 /** Worker 的绑定名(§20.15 第 7 条)加本块的部署摘要;与 `worker/index.ts` 读的同一来源。 */
 export const WORKER_BINDINGS = WORKER_BINDING_NAMES;
+
+/**
+ * 平台限速绑定的命名空间号(§20.24 第 7 条):sha256(`kw-rate-namespace:` 加 Worker 名)的前 4 字节按大端读成 u,
+ * 取 `100000000 + (u mod 900000000)` 的十进制串。9 位、首位非 0,只由 Worker 名(账户内唯一)决定,重跑不变。
+ */
+export function rateNamespaceOf(worker: string): string {
+  const h = sha256Hex(utf8(`kw-rate-namespace:${worker}`));
+  // MUTATION-ANCHOR: M-SETUP-CF-RATE-NAMESPACE
+  const u = Number.parseInt(h.slice(0, 8), 16);
+  return String(100_000_000 + (u % 900_000_000));
+}
+
+/** 本命令上传的限速绑定(§20.24 第 5、7 条)。 */
+function rateBinding(l: Loaded): Extract<WorkerBinding, { type: 'ratelimit' }> {
+  return {
+    type: 'ratelimit',
+    name: WORKER_BINDINGS.rateLimit,
+    namespace_id: rateNamespaceOf(l.worker),
+    simple: { limit: WORKER_RATE_LIMIT.limit, period: WORKER_RATE_LIMIT.period },
+  };
+}
 
 export type { WorkerBundle };
 
@@ -715,13 +736,28 @@ export function cloudflareSteps(d: CloudflareSetupDeps): CloudflareSteps {
       // MUTATION-ANCHOR: M-SETUP-CF-WORKER-EXACT-BINDINGS
       const exact =
         s.plain.size === Object.keys(plainBindings(l)).length + 1 &&
-        s.others.size === secretNames.length;
+        s.others.size === secretNames.length + 1;
       const fresh =
         exact &&
         s.plain.get(WORKER_BINDINGS.deploy) === deployDigest(l, b) &&
-        secretNames.every((n) => s.others.get(n) === 'secret_text');
+        secretNames.every((n) => s.others.get(n) === 'secret_text') &&
+        rateFresh(s, l);
       return fresh ? { state: 'done' } : { state: 'missing' };
     });
+
+  /** 限速绑定的类型与三项取值都与本命令要上传的那一条相同(§20.24 第 7 条);任一项不同 -> 重新上传。 */
+  const rateFresh = (s: WorkerSettings, l: Loaded): boolean => {
+    const want = rateBinding(l);
+    const got = s.rates.get(WORKER_BINDINGS.rateLimit);
+    // MUTATION-ANCHOR: M-SETUP-CF-RATE-FRESH
+    return (
+      s.others.get(WORKER_BINDINGS.rateLimit) === 'ratelimit' &&
+      got !== undefined &&
+      got.namespaceId === want.namespace_id &&
+      got.limit === want.simple.limit &&
+      got.period === want.simple.period
+    );
+  };
 
   const ownWorker = (s: WorkerSettings, l: Loaded): boolean => {
     const want = plainBindings(l);
@@ -747,6 +783,8 @@ export function cloudflareSteps(d: CloudflareSetupDeps): CloudflareSteps {
       { type: 'plain_text', name: WORKER_BINDINGS.deploy, text: deployDigest(l, b) },
       { type: 'secret_text', name: WORKER_BINDINGS.readId, text: id },
       { type: 'secret_text', name: WORKER_BINDINGS.readValue, text: value },
+      // MUTATION-ANCHOR: M-SETUP-CF-RATE-BINDING
+      rateBinding(l),
     ];
     // check 到 apply 之间命名空间可能被撤销或改属:上传前与写记录的各步一样复核
     // MUTATION-ANCHOR: M-SETUP-CF-WORKER-OWNER-FIRST

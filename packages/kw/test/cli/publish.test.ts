@@ -84,7 +84,8 @@ describe('kw publish 旗标(§20.13a A)', () => {
 });
 
 describe('生产拒绝次序(M-RC-OPEN-TABLE)', () => {
-  const cfgOf = (corpus: 'fixture' | 'real', backend: 'local' | 'ssh' | 'cloudflare') => {
+  // `nas`:测试装配的假后端名(6b3 开门后三个真后端都在开门表里,表外后端只能这样构造)
+  const cfgOf = (corpus: 'fixture' | 'real', backend: 'local' | 'ssh' | 'cloudflare' | 'nas') => {
     const c = baseConfig();
     return {
       project: { ...c.project, corpus },
@@ -96,17 +97,20 @@ describe('生产拒绝次序(M-RC-OPEN-TABLE)', () => {
     expect([...REAL_CORPUS_OPEN_BACKENDS]).toEqual([]);
     expect(Object.isFrozen(REAL_CORPUS_OPEN_BACKENDS)).toBe(true);
     expect(OPEN_BACKENDS).toContain('local');
+    expect(OPEN_BACKENDS).toContain('cloudflare');
   });
   it('合成语料 -> not_for_corpus;后端未开门 -> 无 reason;已开门后端不在真语料表 -> real_corpus', async () => {
     const got = [
       await outcome(cmdPublish(cfgOf('fixture', 'local'), flags)),
-      await outcome(cmdPublish(cfgOf('real', 'cloudflare'), flags)),
+      await outcome(cmdPublish(cfgOf('real', 'nas'), flags)),
       await outcome(cmdPublish(cfgOf('real', 'local'), flags)),
       await outcome(cmdPublish(cfgOf('real', 'ssh'), flags)),
+      await outcome(cmdPublish(cfgOf('real', 'cloudflare'), flags)),
     ];
     expect(got).toEqual([
       { ok: false, code: 'E_CONFIG', reason: 'not_for_corpus' },
       { ok: false, code: 'E_BACKEND_UNAVAILABLE', reason: undefined },
+      { ok: false, code: 'E_BACKEND_UNAVAILABLE', reason: 'real_corpus' },
       { ok: false, code: 'E_BACKEND_UNAVAILABLE', reason: 'real_corpus' },
       { ok: false, code: 'E_BACKEND_UNAVAILABLE', reason: 'real_corpus' },
     ]);

@@ -10,7 +10,7 @@ import type { Anchor } from '../../src/ports/release.js';
 import { createRemotePublisher } from '../../src/remote/orchestrate.js';
 import { canonicalJson, sha256Hex, utf8 } from '../../src/util/hash.js';
 import { AUTH_KEYS, REVOKED_KEY } from '../../worker/index.js';
-import type { Worker } from '../../worker/index.js';
+import type { RateLimit, Worker } from '../../worker/index.js';
 import type { WorkerLogLine } from '../../worker/log.js';
 import { factsJson, mkFact } from '../helpers/mcp-env.js';
 import { makePubEnv } from '../helpers/pub-env.js';
@@ -28,12 +28,13 @@ export type Stores = {
   /** 存放端原始写与删除(绕过条件,布置与篡改用;生产端口没有删除)。 */
   put(side: Side, key: string, bytes: Uint8Array): Promise<void>;
   del(side: Side, key: string): Promise<void>;
-  /** 按部署配置建一个 Worker;它的每次读都先经 `hook`。 */
+  /** 按部署配置建一个 Worker;它的每次读都先经 `hook`。限速绑定缺省是新的离线替身(`rate-double.ts`)。 */
   worker(o: {
     corpusClass: 'fixture' | 'real';
     hook: ReadHook;
     now: () => number;
     log: (l: WorkerLogLine) => void;
+    rate?: RateLimit;
   }): Worker;
 };
 
@@ -95,7 +96,7 @@ export type Bench = {
   clock: { ms: number };
   /** 测试可设的读钩子(在记录轨迹之后调用)。 */
   hook: ReadHook | null;
-  worker(o?: { corpusClass?: 'fixture' | 'real' }): Worker;
+  worker(o?: { corpusClass?: 'fixture' | 'real'; rate?: RateLimit }): Worker;
   /** 经真发布代码发布第 gen 代;返回版本 id。 */
   publish(gen: number): Promise<string>;
   setTokens(list: readonly TokenSpec[]): Promise<void>;
@@ -169,6 +170,7 @@ export async function makeBench(lab: WorkerLab): Promise<Bench> {
         },
         now: () => bench.clock.ms,
         log: (l) => bench.logs.push(l),
+        ...(o.rate === undefined ? {} : { rate: o.rate }),
       });
     },
     async publish(gen) {

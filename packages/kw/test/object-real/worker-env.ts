@@ -443,3 +443,125 @@ export function assertSceneClean(r: SceneReport): void {
       `WK-CLEANUP residue=[${residue.join(',')}] unknown=[${r.unknown.join(',')}] ${sceneLine(r)} key_buckets=[${r.keyResidue.join(',')}]`,
     );
 }
+
+/**
+ * 开门块(6b3 开门)真账号核实 b:Worker 设置应答里 `observability` 的形状,只取键名与布尔(不取任何别的值)。
+ * 输出是一行固定文法:`obs=<absent|null|bad|keys:a,b> enabled=<true|false|absent|bad> logs=<…> traces=<…> logpush=<…>`;
+ * 分项写作 `absent | null | bad | keys:<键名>/enabled=<true|false|absent|bad>`。键名只收 `[a-z_]{1,32}`,别的键记作 `?`。
+ * 应答不是 `{success:true, result:{…}}` 的信封 -> `obs=unreadable`(只记这一个词)。
+ */
+export function observabilityShape(json: unknown): string {
+  const isObj = (v: unknown): v is Record<string, unknown> =>
+    typeof v === 'object' && v !== null && !Array.isArray(v);
+  const keysOf = (o: Record<string, unknown>): string =>
+    Object.keys(o)
+      .map((k) => (/^[a-z_]{1,32}$/.test(k) ? k : '?'))
+      .sort()
+      .join(',');
+  const flag = (o: Record<string, unknown>, k: string): string => {
+    if (!Object.hasOwn(o, k)) return 'absent';
+    const v = o[k];
+    return typeof v === 'boolean' ? String(v) : 'bad';
+  };
+  const part = (v: unknown): string => {
+    if (v === undefined) return 'absent';
+    if (v === null) return 'null';
+    if (!isObj(v)) return 'bad';
+    return `keys:${keysOf(v)}/enabled=${flag(v, 'enabled')}`;
+  };
+  // MUTATION-ANCHOR: M-OREAL-WK-OBS-ENVELOPE
+  if (!isObj(json) || json['success'] !== true || !isObj(json['result'])) return 'obs=unreadable';
+  const r = json['result'];
+  const ob = r['observability'];
+  const lp = flag(r, 'logpush');
+  if (ob === undefined || ob === null || !isObj(ob))
+    return `obs=${ob === undefined ? 'absent' : ob === null ? 'null' : 'bad'} enabled=absent logs=absent traces=absent logpush=${lp}`;
+  return `obs=keys:${keysOf(ob)} enabled=${flag(ob, 'enabled')} logs=${part(ob['logs'])} traces=${part(ob['traces'])} logpush=${lp}`;
+}
+
+/** 开门块真账号核实 a:一批并发请求的结局(状态码、应答体、`cache-control`;传输失败记 `error`)。 */
+export type RateHit =
+  | { readonly status: number; readonly text: string; readonly cacheControl: string | undefined }
+  | { readonly error: true };
+
+/** 限速探测的累计计数与判定(纯函数;§20.24 第 10 条按探测开始以来的全部应答累计)。 */
+export type RateRound = {
+  readonly ok: number;
+  /** 固定 429 应答(体 = 固定字节,带 `no-store`)。 */
+  readonly limited: number;
+  /** 其余一切(别的状态、429 而体或头不对、传输失败)= 下面三项之和。 */
+  readonly other: number;
+  /** `other` 的分类(只是计数,不含应答内容):传输失败、429 而体或头不对、别的状态码。 */
+  readonly errors: number;
+  readonly bad429: number;
+  readonly otherStatus: number;
+};
+
+/**
+ * 累计计数:200 记 `ok`;429 且应答体等于固定字节、`cache-control` 恰为 `no-store` 记 `limited`;其余记 `other`。
+ * 成立条件(`rateSeen`):`limited > 0`、`ok > 0`、`other = 0`。`ok > 0` 防「阈值被改成 0 / 一律 429」也算成立。
+ */
+export function rateRound(hits: readonly RateHit[], fixedBody: string): RateRound {
+  let ok = 0;
+  let limited = 0;
+  let errors = 0;
+  let bad429 = 0;
+  let otherStatus = 0;
+  for (const h of hits) {
+    if ('error' in h) errors++;
+    else if (h.status === 200) ok++;
+    // MUTATION-ANCHOR: M-OREAL-WK-RATE-FIXED
+    else if (h.status === 429 && h.text === fixedBody && h.cacheControl === 'no-store') limited++;
+    else if (h.status === 429) bad429++;
+    else otherStatus++;
+  }
+  return { ok, limited, other: errors + bad429 + otherStatus, errors, bad429, otherStatus };
+}
+
+// MUTATION-ANCHOR: M-OREAL-WK-RATE-SEEN
+export const rateSeen = (r: RateRound): boolean => r.limited > 0 && r.ok > 0 && r.other === 0;
+
+/**
+ * 限速核实的发送方式(§20.24 第 10 条;阈值不在这里,用生产的 `WORKER_RATE_LIMIT`):同一令牌每批 `batch` 个并发
+ * `ping`,批与批顺序发(不睡眠)。见到固定 429 即停;否则至少发满 `minBatches` 批且持续 `minMs` 才判失败,至多
+ * `maxBatches` 批。平台按机房近似计数、后台同步,突发会越过上限:分批顺序发并持续两个窗口,让同步有时间生效。
+ */
+export type RateProbe = {
+  readonly batch: number;
+  readonly minBatches: number;
+  readonly maxBatches: number;
+  readonly minMs: number;
+};
+export const RATE_PROBE: RateProbe = Object.freeze({
+  batch: 20,
+  minBatches: 15,
+  maxBatches: 60,
+  minMs: 20_000,
+});
+
+/**
+ * 发送方式够不够判「必须出现 429」(纯函数;探测开头断言,常量被调小即红):每批少于 limit(逐批推进,不是一次
+ * 突发);至少发 10 × limit 个;至少持续两个窗口;上限不小于下限。
+ */
+export function rateProbeSound(p: RateProbe, rate: { limit: number; period: number }): boolean {
+  // MUTATION-ANCHOR: M-OREAL-WK-RATE-VOLUME
+  return (
+    p.batch > 0 &&
+    p.batch < rate.limit &&
+    p.batch * p.minBatches >= 10 * rate.limit &&
+    p.minMs >= 2 * rate.period * 1000 &&
+    p.maxBatches >= p.minBatches
+  );
+}
+
+/** 一批发完之后:见到固定 429 -> `seen`;发够下限(批数与时长都够)或到上限仍没见到 -> `exhausted`;否则继续。 */
+export function rateProbeNext(
+  p: RateProbe,
+  s: { batches: number; elapsedMs: number; seen: boolean },
+): 'seen' | 'exhausted' | 'continue' {
+  if (s.seen) return 'seen';
+  // MUTATION-ANCHOR: M-OREAL-WK-RATE-STOP
+  if (s.batches >= p.maxBatches || (s.batches >= p.minBatches && s.elapsedMs >= p.minMs))
+    return 'exhausted';
+  return 'continue';
+}

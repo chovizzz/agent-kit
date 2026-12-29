@@ -14,6 +14,7 @@ import type { WorkerRecords } from '../../worker/index.js';
 import { makePubEnv } from '../helpers/pub-env.js';
 import { ownerRecord } from '../object/env.js';
 import { TOOLS, send } from './call.js';
+import { rateDouble } from './rate-double.js';
 import { START_MS, tokenOf, tokenRecord, tokensDoc } from './world.js';
 
 const T1 = tokenOf('limits');
@@ -62,6 +63,7 @@ const workerOn = (source: ReleaseSource) =>
     },
     now: () => START_MS,
     log: () => undefined,
+    rate: rateDouble(() => START_MS),
   });
 
 const anchors = (n: number): Anchor[] =>

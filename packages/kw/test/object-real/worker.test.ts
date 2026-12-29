@@ -11,11 +11,20 @@
  *    4. 逐工具冒烟(initialize、tools/list、四个工具),无令牌 / 错令牌 / 非 POST / 带查询串的固定应答;
  *    5. Worker 的两桶只读凭证:读 `owner` 200,写两桶都被平台拒(403 AccessDenied),写后读回不存在;
  *    6. `--revoke` 后有上限地轮询到同令牌 401,记生效时延;普通重跑令牌一步 `token_revoked`(不复活)。
+ *    开门块(6b3 开门)另加两项核实,并在同一现场里做(既有作业钉了用例数,且不另起一次部署):
+ *    a. 限速跨请求生效(第 5 步之后;§20.24 第 10 条):同一令牌在一个窗口内持续超额,每批 `RATE_PROBE.batch` 个
+ *       并发 `ping`,批与批顺序发;累计须见到固定 429(体与 `no-store` 都对)、有 200、没有别的应答;阈值用生产常量
+ *       `WORKER_RATE_LIMIT`,不改。见到即停;发满下限仍没有即失败。之后有上限地轮询到 200(窗口过去)再往下。
+ *       观测值打 `WK-RATE`。
+ *    b. 首次 setup 返回后(先于对它的断言,失败也记)读 Worker 设置的原始应答,`WK-OBS` 只记 `observability` 的键名与
+ *       布尔;setup 成功后再用生产的 `workerSettings` 解析同一接口,须不报 `api_shape` 且平台请求日志是关的。
  *  - 输出与错误里零命中:凭证、账号、令牌值、workers.dev 子域。
  * 资源只用 `worker-env.ts` 的固定名;开始(钩子与每次尝试)与结束都走同一个 `cleanupScene`:删 Worker、清空两个
  * Worker 桶(含 `setup` 写在桶根的键)、删探测桶,再复核;有残留或任一项查不到即判失败。
  * 轮询不睡眠、有次数与时间上限;上限即成功阈值,观测值打日志(`WK-ROUTE` / `WK-REVOKE`)。
  */
+import { connect, sensitiveHeaders, type IncomingHttpHeaders } from 'node:http2';
+import type { AdminHttpSend } from '../../src/object/https-send.js';
 import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -39,8 +48,9 @@ import { createS3ObjectStore } from '../../src/object/s3.js';
 import type { HttpResponse, HttpSend } from '../../src/object/s3.js';
 import { amzDateOf, authorizationHeader, uriEncode } from '../../src/object/sigv4.js';
 import { createRemotePublisher } from '../../src/remote/orchestrate.js';
+import { WORKER_BINDING_NAMES, WORKER_RATE_LIMIT } from '../../src/util/worker-bindings.js';
 import { createCfAdminApi } from '../../src/setup/cf-api.js';
-import { CLOUDFLARE_STEP_IDS } from '../../src/setup/cloudflare.js';
+import { CLOUDFLARE_STEP_IDS, rateNamespaceOf } from '../../src/setup/cloudflare.js';
 import { cloudflareTargetId } from '../../src/util/endpoint.js';
 import { sha256Hex, utf8 } from '../../src/util/hash.js';
 import { AUTH_HEADER } from '../../worker/auth.js';
@@ -56,6 +66,7 @@ import { guardSend, readObjectRealEnv, s3ErrorCode, signerOf } from './env.js';
 import type { Pair } from './env.js';
 import {
   CLEANUP_LIMITS,
+  RATE_PROBE,
   WK,
   apiGuardAdmin,
   apiGuardDelete,
@@ -64,7 +75,12 @@ import {
   countWrites,
   isFault,
   mkBucketName,
+  observabilityShape,
   pollSettling,
+  rateProbeNext,
+  rateProbeSound,
+  rateRound,
+  rateSeen,
   readWorkerRealEnv,
   recoveredOk,
   s3GuardWk,
@@ -74,11 +90,70 @@ import {
   workerGuard,
   workerOrigin,
 } from './worker-env.js';
-import type { ScenePorts } from './worker-env.js';
+import type { RateHit, RateRound, ScenePorts } from './worker-env.js';
 
+const WORKER_RATE_LIMIT_BINDING = WORKER_BINDING_NAMES.rateLimit;
 const base = readObjectRealEnv(process.env);
 const wk = readWorkerRealEnv(process.env, base);
 const SIG = ['author', 'ization'].join('');
+/** 多连接观测的批数(每批 `RATE_PROBE.batch` 个,每个请求新建连接);只记日志。 */
+const RATE_MULTI_BATCHES = 3;
+/** 仅限真账号限速探测。每批的并发流共用同一条 TLS 连接，直到恢复检查结束。 */
+function rateSession(origin: string) {
+  const client = connect(origin, { rejectUnauthorized: true });
+  client.on('error', () => client.destroy());
+  const send: AdminHttpSend = (req) =>
+    new Promise((resolve, reject) => {
+      if (req.origin !== origin || req.path !== '/mcp' || req.method !== 'POST') {
+        reject(new Error('unexpected rate probe target'));
+        return;
+      }
+      // HTTP/2 用 :authority,不带 host 头
+      const headers = Object.fromEntries(
+        Object.entries(req.headers).filter(([k]) => k.toLowerCase() !== 'host'),
+      );
+      const stream = client.request({
+        ':method': 'POST',
+        ':path': '/mcp',
+        ...headers,
+        [sensitiveHeaders]: [SIG],
+      });
+      const chunks: Buffer[] = [];
+      let size = 0;
+      let result: IncomingHttpHeaders | undefined;
+      const fail = () => {
+        clearTimeout(timer);
+        reject(new Error('rate probe transport failed'));
+        stream.destroy();
+      };
+      const timer = setTimeout(fail, 30_000);
+      stream.on('error', fail);
+      stream.once('response', (h) => {
+        result = h;
+      });
+      stream.on('data', (chunk: Buffer) => {
+        size += chunk.length;
+        if (size > 2 * 1024 * 1024) fail();
+        else chunks.push(chunk);
+      });
+      stream.once('close', () => {
+        if (!stream.readableEnded) fail();
+      });
+      stream.once('end', () => {
+        clearTimeout(timer);
+        if (!result || typeof result[':status'] !== 'number' || stream.rstCode) return fail();
+        const out: Record<string, string> = {};
+        for (const [key, value] of Object.entries(result)) {
+          if (typeof value === 'string') out[key] = value;
+          if (Array.isArray(value)) out[key] = value.join(', ');
+        }
+        resolve({ status: result[':status'], headers: out, body: Buffer.concat(chunks) });
+      });
+      stream.end(req.body);
+    });
+  return { send, close: () => client.destroy() };
+}
+
 const API_ORIGIN = `${['https', ''].join(':')}//${CF_API_HOST}`;
 const PUBLISH_CLOCK_MS = Date.parse('2026-06-01T08:00:00Z');
 /** 所有输出(setup 的标准输出与错误、Worker 应答、日志行)攒起来,核零命中。 */
@@ -365,13 +440,15 @@ if (base.kind === 'off' || wk.kind === 'off') {
       path?: string;
       /** 收敛轮询里的探测:瞬态错误是预期的,不计故障(由 `pollSettling` 决定记不记)。 */
       uncounted?: boolean;
+      rateSend?: AdminHttpSend;
     },
   ): Promise<{
     status: number;
     text: string;
     headers: Readonly<Record<string, string | undefined>>;
   }> {
-    const raw = createHttpsAdminSend({ timeoutMs: 30_000, maxResponseBytes: 2 * 1024 * 1024 });
+    const raw =
+      o.rateSend ?? createHttpsAdminSend({ timeoutMs: 30_000, maxResponseBytes: 2 * 1024 * 1024 });
     const send = workerGuard(o.uncounted === true ? raw : counted(raw), origin);
     const method = o.method ?? 'POST';
     const bytes = method === 'GET' ? new Uint8Array(0) : utf8(JSON.stringify(o.body ?? {}));
@@ -407,6 +484,114 @@ if (base.kind === 'off' || wk.kind === 'off') {
       payload: JSON.parse(j.result.content[0]?.text ?? '{}') as Record<string, unknown>,
     };
   };
+
+  /** 开门块核实 b:Worker 设置的原始应答 -> 一行 `WK-OBS`(只有键名与布尔);读不到也只记一行,不抛。 */
+  async function logObservability(): Promise<void> {
+    try {
+      const st = await api('GET', `${apiBase}/workers/scripts/${WK.worker}/settings`);
+      log(
+        `WK-OBS status=${st.status} ${st.status === 200 ? observabilityShape(st.json) : 'obs=unreadable'}`,
+      );
+    } catch {
+      log('WK-OBS status=error obs=unreadable');
+    }
+  }
+
+  /**
+   * 开门块核实 a(§20.24 第 10 条):同一令牌持续超额,每批 `RATE_PROBE.batch` 个并发 `ping`,批与批顺序发。累计计数,
+   * 见到固定 429(`rateSeen`)即通过;任一批出现别的应答即失败;发满下限(批数与时长)或到上限仍没见到即失败。
+   * 之后有上限地轮询到 200。
+   */
+  async function probeRate(origin: string, bearer: string): Promise<void> {
+    // 发送方式够不够判「必须出现 429」:常量被调小即红(不靠阅读者核对)
+    expect(rateProbeSound(RATE_PROBE, WORKER_RATE_LIMIT), 'rate probe too weak').toBe(true);
+    const ping = { jsonrpc: '2.0', id: 30, method: 'ping' };
+    const session = rateSession(origin);
+    const colos = new Set<string>();
+    try {
+      const hits: RateHit[] = [];
+      const t0 = Date.now();
+      let r: RateRound = rateRound([], FIXED.rate.body);
+      let state: 'seen' | 'exhausted' | 'continue' = 'continue';
+      for (let batches = 1; state === 'continue'; batches++) {
+        const tb = Date.now();
+        const batch = await Promise.all(
+          Array.from({ length: RATE_PROBE.batch }, async (): Promise<RateHit> => {
+            try {
+              const s = await callWorker(origin, { rateSend: session.send, bearer, body: ping });
+              const colo = s.headers['cf-ray']?.split('-').pop();
+              if (colo && /^[A-Z]{3}$/.test(colo)) colos.add(colo);
+              return { status: s.status, text: s.text, cacheControl: s.headers['cache-control'] };
+            } catch {
+              return { error: true };
+            }
+          }),
+        );
+        log('WK-RATE-COLO h2 ' + [...colos].join(','));
+        hits.push(...batch);
+        r = rateRound(hits, FIXED.rate.body);
+        const b = rateRound(batch, FIXED.rate.body);
+        log(
+          `WK-RATE batch=${batches} n=${batch.length} ok=${b.ok} limited=${b.limited} other=${b.other} total=${hits.length} total_ok=${r.ok} total_limited=${r.limited} errors=${r.errors} bad429=${r.bad429} other_status=${r.otherStatus} limit=${WORKER_RATE_LIMIT.limit} period=${WORKER_RATE_LIMIT.period} ms=${Date.now() - tb} elapsed=${Date.now() - t0}`,
+        );
+        expect(r.other, 'unexpected replies during the rate probe').toBe(0);
+        state = rateProbeNext(RATE_PROBE, {
+          batches,
+          elapsedMs: Date.now() - t0,
+          seen: rateSeen(r),
+        });
+      }
+      expect(
+        state,
+        'no fixed 429 under sustained over-limit traffic: the rate limit did not hold',
+      ).toBe('seen');
+      const refill = await pollSettling({
+        maxTries: 100,
+        deadlineMs: 60_000,
+        now: Date.now,
+        onFault: () => faults++,
+        call: () =>
+          callWorker(origin, { rateSend: session.send, bearer, body: ping, uncounted: true }),
+        hit: (s) => s.status === 200,
+      });
+      log(`WK-RATE-REFILL ms=${String(refill.ms)} tries=${refill.tries} errors=${refill.errors}`);
+      expect(refill.ms, 'rate window never reopened').not.toBeNull();
+    } finally {
+      session.close();
+    }
+  }
+
+  /**
+   * 多连接观测(§20.24 第 12 条,owner 12-29 定「接受并写明」):每个请求新建连接,平台按机房 / 实例分别计数,
+   * 实测可全部放行。只记日志、不作判据,传输故障也不计入重做判定。
+   * 须放在同连接验收与恢复检查之后:放在之前会先消耗同一令牌的计数,同连接判据就不能归因于同连接自身的负载。
+   * 调用点还须在「撤销前仍可用」那一次之后:这里消耗的计数可能让同一令牌的下一个请求收到 429;撤销后的请求在
+   * 鉴权一步就被拒,不到限速,不受影响。
+   */
+  async function observeRateMulti(origin: string, bearer: string): Promise<void> {
+    const ping = { jsonrpc: '2.0', id: 31, method: 'ping' };
+    const multi: RateHit[] = [];
+    const colos = new Set<string>();
+    for (let i = 0; i < RATE_MULTI_BATCHES; i++) {
+      const batch = await Promise.all(
+        Array.from({ length: RATE_PROBE.batch }, async (): Promise<RateHit> => {
+          try {
+            const s = await callWorker(origin, { bearer, body: ping, uncounted: true });
+            const colo = s.headers['cf-ray']?.split('-').pop();
+            if (colo && /^[A-Z]{3}$/.test(colo)) colos.add(colo);
+            return { status: s.status, text: s.text, cacheControl: s.headers['cache-control'] };
+          } catch {
+            return { error: true };
+          }
+        }),
+      );
+      multi.push(...batch);
+    }
+    const m = rateRound(multi, FIXED.rate.body);
+    log(
+      `WK-RATE-MULTI n=${multi.length} ok=${m.ok} limited=${m.limited} errors=${m.errors} bad429=${m.bad429} other_status=${m.otherStatus} colos=${[...colos].sort().join(',')}`,
+    );
+  }
 
   /** 输出零命中。放在判定与重做之外:命中不会被记成「无结论」;输出与敏感值跨尝试累积,中途失败也扫。 */
   const assertNoEcho = (): void => {
@@ -463,6 +648,8 @@ if (base.kind === 'off' || wk.kind === 'off') {
             minted.add(qv);
             // 1. setup 从零、重跑零 apply、--check 零写
             const one = await setup(qv);
+            // 开门块核实 b:先记 observability 的真实形状(只有键名与布尔),再断言 setup;这里不抛
+            await logObservability();
             expect(one.err === '', `first setup stderr len=${one.err.length}`).toBe(true);
             expect(one.code).toBe(0);
             expect(writes, 'write counter is wired').toBeGreaterThan(0);
@@ -478,6 +665,29 @@ if (base.kind === 'off' || wk.kind === 'off') {
               expect(s1.steps.find((s) => s.id === id)?.outcome, id).toBe('applied');
             const rid = s1.token_id;
             expect(rid).toMatch(/^tk-[0-9a-f]{20}$/);
+            // 开门块核实 b:生产解析在真应答上不报 api_shape;按生产口径(两项都不是 true)平台请求日志是关的。
+            // 平台给没给这两个字段由上面的 WK-OBS 记下(null = 没给,生产同样按关处理)
+            const ws = await createCfAdminApi({
+              account,
+              adminValue: on.admin,
+              send: adminSend,
+            }).workerSettings(WK.worker);
+            expect(
+              ws === null ? 'worker_missing' : [ws.observability === true, ws.logpush === true],
+              'worker settings parsed by production code',
+            ).toEqual([false, false]);
+            // §20.24 第 7 条:平台限速绑定读回的类型与取值(只记布尔与常量,不记命名空间号)
+            const rb = ws?.rates.get(WORKER_RATE_LIMIT_BINDING);
+            const nsOk = rb?.namespaceId === rateNamespaceOf(WK.worker);
+            log(
+              `WK-RATEBIND type=${String(ws?.others.get(WORKER_RATE_LIMIT_BINDING))} present=${rb !== undefined} limit=${String(rb?.limit)} period=${String(rb?.period)} ns_ok=${nsOk}`,
+            );
+            expect([
+              ws?.others.get(WORKER_RATE_LIMIT_BINDING),
+              rb?.limit,
+              rb?.period,
+              nsOk,
+            ]).toEqual(['ratelimit', WORKER_RATE_LIMIT.limit, WORKER_RATE_LIMIT.period, true]);
             // 1b. workers.dev 路由由 setup 打开:读回,并在其后立即轮询就绪(时限口径仍从打开后起算)
             const sub = await api('GET', `${apiBase}/workers/subdomain`);
             const subName = (sub.json as { result?: { subdomain?: unknown } } | null)?.result
@@ -594,12 +804,17 @@ if (base.kind === 'off' || wk.kind === 'off') {
               expect((await s3Key('GET', w.bucket, probeKey, adm)).status, w.bucket).toBe(404);
             }
 
+            // 开门块核实 a:限速跨请求生效(同一令牌持续超额 -> 固定 429);之后等窗口过去
+            await probeRate(origin, qv);
+
             // 6. 撤销与生效时延;不复活
             const before = await callWorker(origin, {
               bearer: qv,
               body: rpc(20, 'tools/call', { name: 'kw_index', arguments: {} }),
             });
             expect(before.status, 'token works before revoke').toBe(200);
+            // 多连接观测(只记日志);位置的理由见 `observeRateMulti`
+            await observeRateMulti(origin, qv);
             const rv = await setup(qv, ['--revoke', rid as string]);
             expect(rv.code).toBe(0);
             const t0 = Date.now();

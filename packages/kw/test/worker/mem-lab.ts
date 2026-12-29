@@ -6,6 +6,7 @@ import type { ObjectStore } from '../../src/object/port.js';
 import { assembleWorker } from '../../worker/index.js';
 import { BUCKET, TARGET_ID } from '../object/env.js';
 import { MemObjects } from '../object/mem-store.js';
+import { rateDouble } from './rate-double.js';
 import { PROJECT } from './world.js';
 import type { ReadHook, Side, WorkerLab } from './world.js';
 
@@ -46,6 +47,7 @@ export const memLab: WorkerLab = {
           targetId: TARGET_ID,
           now: o.now,
           log: o.log,
+          rate: o.rate ?? rateDouble(o.now),
         }),
     };
   },

@@ -47,19 +47,21 @@ async function refusedEverywhere(
 }
 
 describe('§20.0 开门表', () => {
-  it('生产常量表为 local 与 ssh(6a4 接线后加入),cloudflare 不在表里,且不可改', () => {
-    expect(OPEN_BACKENDS).toEqual(['local', 'ssh']);
+  // 6b3 开门:三个后端都在表里,已没有「仍未开门」的真后端;表外后端用测试装配的假后端名(`nas`)证明仍拒
+  it('生产常量表为 local、ssh、cloudflare(6b3 开门),不可改;表外后端(假名)-> E_BACKEND_UNAVAILABLE', () => {
+    expect(OPEN_BACKENDS).toEqual(['local', 'ssh', 'cloudflare']);
     expect(Object.isFrozen(OPEN_BACKENDS)).toBe(true);
-    for (const b of ['local', 'ssh'] as const) expect(() => assertBackendOpen(b)).not.toThrow();
-    expect(() => assertBackendOpen('cloudflare')).toThrow(
-      expect.objectContaining({ code: 'E_BACKEND_UNAVAILABLE' }),
+    for (const b of ['local', 'ssh', 'cloudflare'] as const)
+      expect(() => assertBackendOpen(b)).not.toThrow();
+    expect(() => assertBackendOpen('nas' as never)).toThrow(
+      expect.objectContaining({ code: 'E_BACKEND_UNAVAILABLE', detail: { backend: 'nas' } }),
     );
   });
   it('远端编排按注入的表开门:表里没有该后端 -> E_BACKEND_UNAVAILABLE,零连接', async () => {
     await refusedEverywhere({ open: ['local'] }, 'E_BACKEND_UNAVAILABLE');
     await refusedEverywhere({ open: ['local', 'cloudflare'] }, 'E_BACKEND_UNAVAILABLE');
   });
-  it('kw pull:local 后端无远端可拉 -> E_REFUSED;后端在开门表之外(cloudflare)-> E_BACKEND_UNAVAILABLE', async () => {
+  it('kw pull:local 后端无远端可拉 -> E_REFUSED;后端在开门表之外(假名)-> E_BACKEND_UNAVAILABLE', async () => {
     const h = cliEnv().host;
     const none = (): void => undefined;
     await expect(
@@ -68,10 +70,9 @@ describe('§20.0 开门表', () => {
       code: 'E_REFUSED',
       detail: { reason: 'pull_local_backend' },
     });
-    await expect(
-      cmdPull(h, { storage: { backend: 'cloudflare' } } as never, none),
-    ).rejects.toMatchObject({
+    await expect(cmdPull(h, { storage: { backend: 'nas' } } as never, none)).rejects.toMatchObject({
       code: 'E_BACKEND_UNAVAILABLE',
+      detail: { backend: 'nas' },
     });
     const e = cliEnv();
     expect((await e.run(['init', '--name', 'demo', '--fixture'])).code).toBe(0);

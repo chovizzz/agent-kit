@@ -303,6 +303,109 @@ describe('平台管理接口端口', () => {
     expect(content).toBe('export default {};\r\n');
   });
 
+  /** 上传一次,交回元数据里的绑定(请求没发出 -> null)。 */
+  async function uploadedBindings(
+    bindings: Parameters<ReturnType<typeof createCfAdminApi>['uploadWorker']>[1]['bindings'],
+  ): Promise<{ result: string; bindings: unknown }> {
+    const { a, seen } = api(() => ok({ id: 'kw-demo-query' }));
+    const result = await outcome(
+      a.uploadWorker('kw-demo-query', {
+        main: 'index.js',
+        modules: [{ name: 'index.js', bytes: utf8('export default {};') }],
+        compatibilityDate: '2025-06-01',
+        compatibilityFlags: ['nodejs_compat'],
+        bindings,
+      }),
+    );
+    const r = seen[0];
+    if (r === undefined) return { result, bindings: null };
+    const boundary = /boundary=(kw-[0-9a-f]{32})$/.exec(r.headers['content-type'] ?? '')?.[1];
+    const parts = new TextDecoder().decode(r.body).split(`--${boundary as string}`);
+    const meta = JSON.parse((parts[1] as string).split('\r\n\r\n')[1] as string) as Record<
+      string,
+      unknown
+    >;
+    return { result, bindings: meta['bindings'] };
+  }
+
+  const RATE = {
+    type: 'ratelimit',
+    name: 'KW_RATE_LIMIT',
+    namespace_id: '123456789',
+    simple: { limit: 30, period: 10 },
+  } as const;
+
+  // MUTATION-ANCHOR(测试侧): M-SETUP-CF-UPLOAD-RATE
+  it('上传 Worker:限速绑定按平台形状进元数据,逐字段', async () => {
+    expect(await uploadedBindings([RATE])).toEqual({
+      result: 'ok:undefined',
+      bindings: [
+        {
+          type: 'ratelimit',
+          name: 'KW_RATE_LIMIT',
+          namespace_id: '123456789',
+          simple: { limit: 30, period: 10 },
+        },
+      ],
+    });
+    // period 的另一档
+    expect((await uploadedBindings([{ ...RATE, simple: { limit: 5, period: 60 } }])).result).toBe(
+      'ok:undefined',
+    );
+  });
+
+  it.each([
+    ['命名空间号为空', { ...RATE, namespace_id: '' }],
+    ['命名空间号首位是 0', { ...RATE, namespace_id: '0123' }],
+    ['命名空间号带字母', { ...RATE, namespace_id: '12a' }],
+    ['命名空间号超过 18 位', { ...RATE, namespace_id: '1'.repeat(19) }],
+    ['limit 为 0', { ...RATE, simple: { limit: 0, period: 10 } }],
+    ['limit 是小数', { ...RATE, simple: { limit: 1.5, period: 10 } }],
+    ['period 不是 10 或 60', { ...RATE, simple: { limit: 30, period: 30 } }],
+  ])('上传 Worker:限速绑定形状不合(%s)-> cf_api_upload,零请求', async (_n, b) => {
+    expect(await uploadedBindings([b])).toEqual({
+      result: 'E_INTERNAL:cf_api_upload',
+      bindings: null,
+    });
+  });
+
+  // MUTATION-ANCHOR(测试侧): M-SETUP-CF-UPLOAD-RATE-TYPES
+  it.each([
+    ['命名空间号是数', { ...RATE, namespace_id: 123456789 }],
+    ['缺 simple', { type: 'ratelimit', name: 'KW_RATE_LIMIT', namespace_id: '123456789' }],
+    ['simple 是 null', { ...RATE, simple: null }],
+  ])('上传 Worker:限速绑定类型不合(%s)-> cf_api_upload,零请求', async (_n, b) => {
+    // 故意绕过静态类型:端口要在运行时自己拒绝
+    expect(await uploadedBindings([b as unknown as typeof RATE])).toEqual({
+      result: 'E_INTERNAL:cf_api_upload',
+      bindings: null,
+    });
+  });
+
+  it('Worker 设置:限速绑定读出命名空间号与取值,类型也记在其余绑定里', async () => {
+    const { a } = api(() => ok({ bindings: [RATE] }));
+    const s = await a.workerSettings('kw-demo-query');
+    expect([[...(s?.others.entries() ?? [])], [...(s?.rates.entries() ?? [])]]).toEqual([
+      [['KW_RATE_LIMIT', 'ratelimit']],
+      [['KW_RATE_LIMIT', { namespaceId: '123456789', limit: 30, period: 10 }]],
+    ]);
+  });
+
+  // MUTATION-ANCHOR(测试侧): M-SETUP-CF-SETTINGS-RATE
+  it.each([
+    ['命名空间号是数', { ...RATE, namespace_id: 123456789 }],
+    ['缺命名空间号', { type: 'ratelimit', name: 'KW_RATE_LIMIT', simple: RATE.simple }],
+    ['缺 simple', { type: 'ratelimit', name: 'KW_RATE_LIMIT', namespace_id: '123456789' }],
+    ['simple 是数组', { ...RATE, simple: [30, 10] }],
+    ['simple 是 null', { ...RATE, simple: null }],
+    ['simple.period 是串', { ...RATE, simple: { limit: 30, period: '10' } }],
+    ['simple.limit 是串', { ...RATE, simple: { limit: '30', period: 10 } }],
+    ['simple.period 缺', { ...RATE, simple: { limit: 30 } }],
+  ])('Worker 设置:限速绑定形状不对(%s)-> api_shape', async (_n, b) => {
+    const { a } = api(() => ok({ bindings: [b] }));
+    expect(await outcome(a.workerSettings('kw-demo-query'))).toBe('E_BACKEND_IO:api_shape');
+  });
+
   // MUTATION-ANCHOR(测试侧): M-SETUP-CF-409-SHAPE, M-SETUP-CF-409-ONLY
   it.each([
     ['夹着非对象', [{ code: 10004 }, 'bad'], 'E_BACKEND_IO:api_shape'],

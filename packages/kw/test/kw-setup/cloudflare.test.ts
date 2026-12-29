@@ -13,12 +13,14 @@ import {
   CLOUDFLARE_STEP_IDS,
   KEYCHAIN_SERVICE,
   cloudflareOwnerRecord,
+  rateNamespaceOf,
 } from '../../src/setup/cloudflare.js';
 import type { WorkerBundle } from '../../src/setup/cloudflare.js';
 import { WorkerBundleError } from '../../src/setup/worker-bundle.js';
 import { macKeychain } from '../../src/setup/secret-store.js';
 import { queryTokenDigest as queryDigest } from '../../src/setup/tokens.js';
-import { utf8 } from '../../src/util/hash.js';
+import { sha256Hex, utf8 } from '../../src/util/hash.js';
+import { WORKER_RATE_LIMIT } from '../../src/util/worker-bindings.js';
 import { authenticate, parseTokensDoc } from '../../worker/auth.js';
 import { workerConfigOf } from '../../worker/index.js';
 import { CONFIG, HOME, cliEnv } from '../helpers/cli-env.js';
@@ -272,6 +274,27 @@ describe('kw setup cloudflare(§20.11 / §20.21)', () => {
     ).toEqual(['KW_READ_ID', 'KW_READ_VALUE']);
     expect(dep?.logpush).toBe(false);
     expect(dep?.observability).toEqual({ enabled: false });
+    // 平台限速绑定(§20.24 第 7 条):类型、名、命名空间号、取值逐字段
+    // MUTATION-ANCHOR(测试侧): M-SETUP-CF-RATE-BINDING
+    expect(dep?.bindings.filter((b) => b.type === 'ratelimit')).toEqual([
+      {
+        type: 'ratelimit',
+        name: 'KW_RATE_LIMIT',
+        namespace_id: rateNamespaceOf(WORKER),
+        simple: { limit: 30, period: 10 },
+      },
+    ]);
+    expect(WORKER_RATE_LIMIT).toEqual({ limit: 30, period: 10 });
+    expect(dep?.bindings.map((b) => b.name).sort()).toEqual([
+      'KW_BUCKET',
+      'KW_CORPUS_CLASS',
+      'KW_DEPLOY_SHA256',
+      'KW_OBJECT_ENDPOINT',
+      'KW_PROJECT',
+      'KW_RATE_LIMIT',
+      'KW_READ_ID',
+      'KW_READ_VALUE',
+    ]);
     // 本机配置只读
     expect(w.e.mem.readText(CONFIG)).toBe(yamlOf());
     expect(w.e.mem.list(DIR)).toEqual(['kw.yaml']);
@@ -535,6 +558,15 @@ describe('kw setup cloudflare(§20.11 / §20.21)', () => {
     ['多一个 R2 桶绑定', { type: 'r2_bucket', name: 'EXTRA_BUCKET' }],
     ['多一个机密绑定', { type: 'secret_text', name: 'EXTRA_VALUE' }],
     ['多一个纯文本绑定', { type: 'plain_text', name: 'EXTRA_TEXT', text: 'x' }],
+    [
+      '多一个限速绑定',
+      {
+        type: 'ratelimit',
+        name: 'EXTRA_RATE',
+        namespace_id: '123456789',
+        simple: { limit: 1, period: 10 },
+      },
+    ],
   ])('Worker 绑定集合不精确(%s):重新部署,收回多出的绑定', async (_n, extra) => {
     const w = world();
     expect((await w.run()).code).toBe(0);
@@ -555,6 +587,90 @@ describe('kw setup cloudflare(§20.11 / §20.21)', () => {
         ?.bindings.map((b) => b.name)
         .sort(),
     ).toEqual(names);
+  });
+
+  type Bound = { type: string; name: string; namespace_id?: unknown; simple?: unknown };
+  const RATE_NAME = 'KW_RATE_LIMIT';
+  // MUTATION-ANCHOR(测试侧): M-SETUP-CF-RATE-FRESH
+  it.each<[string, (b: Bound) => Bound | null]>([
+    ['限速绑定被删', () => null],
+    ['命名空间号被改', (b) => ({ ...b, namespace_id: '100000001' })],
+    ['limit 被改', (b) => ({ ...b, simple: { limit: 1000, period: 10 } })],
+    ['period 被改', (b) => ({ ...b, simple: { limit: 30, period: 60 } })],
+    ['同名绑定换成机密', (b) => ({ type: 'secret_text', name: b.name })],
+  ])(
+    '限速绑定与本命令不符(%s):--check 报 missing 零写;重跑重新上传,绑定回到本命令的取值',
+    async (_n, change) => {
+      const w = world();
+      expect((await w.run()).code).toBe(0);
+      const dep = w.fake.workers.get(WORKER) as NonNullable<ReturnType<typeof w.fake.workers.get>>;
+      const want = dep.bindings.find((b) => b.name === RATE_NAME);
+      expect(want).toBeDefined();
+      const rest = dep.bindings.filter((b) => b.name !== RATE_NAME);
+      const changed = change(want as Bound);
+      w.fake.workers.set(WORKER, {
+        ...dep,
+        bindings: changed === null ? rest : [...rest, changed],
+      });
+      const before = snapshot(w);
+      const writes = w.fake.writes();
+      const chk = await w.run('--check');
+      expect(chk.code).toBe(3);
+      expect(chk.err).toContain('"step":"cloudflare.worker"');
+      expect(w.fake.writes() - writes).toBe(0);
+      expect(snapshot(w)).toBe(before);
+      const r = await w.run();
+      expect(r.code).toBe(0);
+      expect(outcomes(r.out)).toEqual([
+        ...Array(10).fill('skipped'),
+        'applied',
+        'skipped',
+        'skipped',
+      ]);
+      expect(w.fake.workers.get(WORKER)?.bindings.find((b) => b.name === RATE_NAME)).toEqual(want);
+      // 再跑一次:零 apply
+      expect(outcomes((await w.run()).out)).toEqual(Array(STEP_COUNT).fill('skipped'));
+    },
+  );
+
+  // MUTATION-ANCHOR(测试侧): M-SETUP-CF-SETTINGS-RATE
+  it.each<[string, Partial<Bound>]>([
+    ['命名空间号是数', { namespace_id: 123456789 }],
+    ['缺 simple', { simple: undefined }],
+    ['simple.limit 是串', { simple: { limit: '30', period: 10 } }],
+  ])('设置读回里限速绑定形状不对(%s):worker 一步 io_api_shape,零上传', async (_n, over) => {
+    const w = world();
+    expect((await w.run()).code).toBe(0);
+    const dep = w.fake.workers.get(WORKER) as NonNullable<ReturnType<typeof w.fake.workers.get>>;
+    w.fake.workers.set(WORKER, {
+      ...dep,
+      bindings: dep.bindings.map((b) => (b.name === RATE_NAME ? { ...b, ...over } : b)),
+    });
+    const puts = w.fake.api.filter((a) => a.method === 'PUT').length;
+    const r = await w.run();
+    expect(r.code).toBe(3);
+    expect(r.err).toContain('"step":"cloudflare.worker"');
+    expect(r.err).toContain('"reason":"io_api_shape"');
+    expect(w.fake.api.filter((a) => a.method === 'PUT').length).toBe(puts);
+  });
+
+  // MUTATION-ANCHOR(测试侧): M-SETUP-CF-RATE-NAMESPACE
+  it('限速命名空间号:由 Worker 名按规则推出,9 位首位非 0,不同名不同号,重跑不变', () => {
+    const rule = (name: string): string =>
+      String(
+        100_000_000 +
+          (Number.parseInt(sha256Hex(utf8(`kw-rate-namespace:${name}`)).slice(0, 8), 16) %
+            900_000_000),
+      );
+    for (const name of [WORKER, 'kw-other-query', 'a', `k${'w'.repeat(62)}`]) {
+      const id = rateNamespaceOf(name);
+      expect(id).toMatch(/^[1-9][0-9]{8}$/);
+      expect(id).toBe(rule(name));
+      expect(rateNamespaceOf(name)).toBe(id);
+    }
+    expect(rateNamespaceOf(WORKER)).not.toBe(rateNamespaceOf('kw-other-query'));
+    // 只由 Worker 名决定:不读配置的其余部分
+    expect(rateNamespaceOf.length).toBe(1);
   });
 
   // MUTATION-ANCHOR(测试侧): M-SETUP-CF-WORKER-OWNER-FIRST
