@@ -204,10 +204,41 @@ describe('列举', () => {
         '<ListBucketResult></ListBucketResult>',
     ],
     ['没有分页标志', '<ListBucketResult></ListBucketResult>'],
+    [
+      '完整一页之后只剩一个根结束标签',
+      '<ListBucketResult><IsTruncated>false</IsTruncated></ListBucketResult></ListBucketResult>',
+    ],
+    [
+      '根元素之前有别的内容',
+      'x<ListBucketResult><IsTruncated>false</IsTruncated></ListBucketResult>',
+    ],
+    [
+      '根元素自闭合之后又出现结束标签',
+      '<ListBucketResult/><IsTruncated>false</IsTruncated></ListBucketResult>',
+    ],
+    [
+      '分页标志只在注释里',
+      '<ListBucketResult><!-- <IsTruncated>false</IsTruncated> --></ListBucketResult>',
+    ],
+    [
+      '分页标志只在 CDATA 里',
+      '<ListBucketResult><![CDATA[<IsTruncated>false</IsTruncated>]]></ListBucketResult>',
+    ],
   ])('根元素与分页标志须各恰一个(%s):拒', async (_n, xml) => {
     expect(await outcome(env(() => reply(200, xml)).store.list('p/'))).toMatchObject({
       reason: 'list_shape',
     });
+  });
+
+  it('对照:带 XML 声明与默认命名空间、键名里有转义的同名标签,照常通过', async () => {
+    const xml =
+      '<?xml version="1.0" encoding="UTF-8"?>\n' +
+      '<ListBucketResult xmlns="urn:example:s3"><KeyCount>1</KeyCount>' +
+      '<Contents><Key>p/&lt;IsTruncated&gt;&lt;/ListBucketResult&gt;</Key></Contents>' +
+      '<IsTruncated>false</IsTruncated></ListBucketResult>\n';
+    expect(await env(() => reply(200, xml)).store.list('p/')).toEqual([
+      'p/<IsTruncated></ListBucketResult>',
+    ]);
   });
 
   it('对照:合法的空桶与完整条目、转义键照常通过', async () => {

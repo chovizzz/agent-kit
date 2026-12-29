@@ -3328,6 +3328,6 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 
 适用于 `object/s3.ts` 的 `list`,即发布、`pull`、清除、`setup cloudflare` 与查询 Worker 共用的那一份。以下任一不满足都报 `E_BACKEND_IO{list_shape}`,不当作空列表:
 
-1. 一次应答恰一页:`ListBucketResult` 与 `IsTruncated` 各恰一个。锚点 **M-OBJ-LIST-ONE-PAGE**。
+1. 一次应答恰一页:除可有的 XML 声明与首尾空白外,整份应答就是一个闭合的 `ListBucketResult`,里面不得再出现它的开始或结束标签,也不得有注释、CDATA 与处理指令;`IsTruncated` 恰一个。锚点 **M-OBJ-LIST-ONE-PAGE**。
 2. 每个 `<Contents>` 完整闭合且恰含一个 `<Key>`,条目之外没有键元素;请求不带分隔符,所以不得有 `CommonPrefixes`。锚点 **M-OBJ-LIST-ENTRIES**、**M-OBJ-LIST-ENTRY-KEY**、**M-OBJ-LIST-STRAY-KEY**。
 3. `KeyCount` 可以没有;有则恰一个,且等于本页条目数。锚点 **M-OBJ-LIST-KEYCOUNT**。

@@ -63,6 +63,10 @@ const unescapeXml = (s: string): string =>
 const openedIn = (xml: string, name: string): number =>
   [...xml.matchAll(new RegExp(`<${name}(?=[\\s/>])`, 'g'))].length;
 
+/** 整份应答的外框:可有 XML 声明,恰一个根元素从头包到尾,前后只许空白;捕获根元素里面的内容。 */
+const LIST_PAGE =
+  /^\s*(?:<\?xml[^<>]*\?>\s*)?<ListBucketResult(?:\s(?:[^<>]*[^<>/])?)?>([\s\S]*)<\/ListBucketResult>\s*$/;
+
 /**
  * 取一页列举应答里的全部键。条目认得一条算一条,认不出的一律拒,不当作不存在(否则清除复核会把
  * 读不懂的页当成空桶)。形状依据 AWS S3 API Reference「ListObjectsV2」的 Response Syntax 与
@@ -218,14 +222,14 @@ export function createS3ObjectStore(
         if (cursor !== null) query.push(['continuation-token', cursor]);
         const r: HttpResponse = await read(null, query);
         if (r.status !== 200) throw io(r.status === 404 ? 'no_bucket' : 'http');
-        const xml = dec(r.body);
+        const xml = LIST_PAGE.exec(dec(r.body))?.[1];
         // 应答体须是完整的一页(根元素闭合):截断的页可能已含 `IsTruncated=false` 却少了键,清除复核会误报清净
         // MUTATION-ANCHOR: M-OBJ-LIST-CLOSED
-        if (!xml.includes('<ListBucketResult') || !xml.trimEnd().endsWith('</ListBucketResult>'))
-          throw io('list_shape');
-        // 根元素与分页标志各恰一个:只读第一个的话,拼接的第二页会被当作不存在
+        if (xml === undefined) throw io('list_shape');
+        // 根元素里面不许再有根标签(拼接的页或残片),也不许有注释、CDATA、处理指令(其中的标签文本
+        // 会被下面按元素数进去);分页标志恰一个
         // MUTATION-ANCHOR: M-OBJ-LIST-ONE-PAGE
-        if (openedIn(xml, 'ListBucketResult') !== 1 || openedIn(xml, 'IsTruncated') !== 1)
+        if (/<[!?]|<\/?ListBucketResult[\s/>]/.test(xml) || openedIn(xml, 'IsTruncated') !== 1)
           throw io('list_shape');
         for (const k of listedKeys(xml)) {
           if (!k.startsWith(prefix)) throw io('list_shape');
