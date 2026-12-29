@@ -8,6 +8,7 @@ import { PathGuard } from '../paths/guard.js';
 import { KwError } from '../ports/errors.js';
 import { canonicalJson } from '../util/hash.js';
 import { endpointFromEnv } from './compose.js';
+import { errorLine } from './error-line.js';
 import type { CliHost } from './host.js';
 import { readConfig } from './status.js';
 
@@ -170,7 +171,7 @@ const NO_SEAL = { seal_id: null, pass_sha256: null, surfaces: [] } as const;
 function registryFailure(host: CliHost, r: RegStatus): number | null {
   if (r.status !== 'failed') return null;
   const err = new KwError('E_REGISTRY', { reason: r.reason });
-  host.stderr(`error: ${err.code} ${canonicalJson(err.detail)}\n`);
+  host.stderr(errorLine(err));
   return err.exitCode;
 }
 
@@ -178,7 +179,7 @@ const out = (host: CliHost, fields: Record<string, unknown>): void =>
   host.stdout(canonicalJson(fields) + '\n');
 
 function usage(host: CliHost): number {
-  host.stderr(`error: E_CONFIG ${canonicalJson({ path: 'argv', reason: 'leak_scan_usage' })}\n`);
+  host.stderr(errorLine({ code: 'E_CONFIG', detail: { path: 'argv', reason: 'leak_scan_usage' } }));
   return new KwError('E_CONFIG').exitCode;
 }
 
@@ -196,7 +197,7 @@ async function failed(
     ...(reg === null ? {} : { registry: reg.status }),
   });
   const err = new KwError('E_LEAK_SCAN_FAILED', { reason: f.reason });
-  host.stderr(`error: ${err.code} ${canonicalJson(err.detail)}\n`);
+  host.stderr(errorLine(err));
   return err.exitCode;
 }
 
@@ -269,7 +270,7 @@ export async function cmdLeakScan(host: CliHost, argv: readonly string[]): Promi
         await verifyRoot(registry_root);
       } catch {
         const err = new KwError('E_REGISTRY', { reason: 'root' });
-        host.stderr(`error: ${err.code} ${canonicalJson(err.detail)}\n`);
+        host.stderr(errorLine(err));
         return err.exitCode;
       }
       const reg: RegistryDeps = { fs: host.fs, uid: host.uid, root: registry_root, verifyRoot };
@@ -314,7 +315,7 @@ export async function cmdLeakScan(host: CliHost, argv: readonly string[]): Promi
         ...(reg === null ? {} : { registry: reg.status }),
       });
       const err = new KwError('E_LEAK_SCAN_HIT', {});
-      host.stderr(`error: ${err.code} ${canonicalJson(err.detail)}\n`);
+      host.stderr(errorLine(err));
       return err.exitCode;
     }
     const reg =
