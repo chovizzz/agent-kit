@@ -190,6 +190,9 @@ async function claimRunId(host: CliHost, cfg: ValidatedConfig, key: string): Pro
     if (e instanceof FsExistsError) throw new KwError('E_REGISTRY', { reason: 'run_id_reused' });
     throw e;
   }
+  // MUTATION-ANCHOR: M-EVALREAL-CLAIM-SYNC(去掉 -> 登记之后、首笔预留之前掉电,认领消失,换登记根可重用同一 run_id)
+  await host.fs.fsyncDir(dir);
+  await host.fs.fsyncDir(dir.slice(0, dir.lastIndexOf('/')));
 }
 
 type Summary = {

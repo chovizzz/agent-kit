@@ -377,7 +377,8 @@ export type RunOpts = Partial<Omit<HostOpts, 'protocol'>> & {
   pass?: RealCorpusPass;
 };
 
-export type Ran = Case & { result: string; emitted: Record<string, unknown>[] };
+/** `thrown`:抛出的错误全文(消息与全部附带字段);没抛 = 空串。 */
+export type Ran = Case & { result: string; emitted: Record<string, unknown>[]; thrown: string };
 
 /** `退出码` 或 `错误码:原因`(可直接 toBe 比较的一个字符串)。 */
 export async function codeOfRun(p: Promise<number>): Promise<string> {
@@ -414,6 +415,7 @@ export async function runEval(b: Base, o: RunOpts = {}): Promise<Ran> {
     ...o.args,
   };
   const emitted: Record<string, unknown>[] = [];
+  let thrown = '';
   const result = await codeOfRun(
     cmdEvalReal(
       c.host,
@@ -427,9 +429,13 @@ export async function runEval(b: Base, o: RunOpts = {}): Promise<Ran> {
         ...o.run,
       },
       (f) => void emitted.push(f),
-    ),
+    ).catch((e: unknown) => {
+      const x = e as { message?: string; detail?: unknown };
+      thrown = `${String(x.message)} ${JSON.stringify(x.detail ?? null)}`;
+      throw e;
+    }),
   );
-  return { ...c, result, emitted };
+  return { ...c, result, emitted, thrown };
 }
 
 /** 该额度身份的答题账本(不存在 -> null)。 */

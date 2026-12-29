@@ -91,18 +91,20 @@ const resultOf = (r: Ran, run = RUN) =>
     run_id: run,
   });
 
-/** 一次运行对外留下的全部文字:报告、登记两份、标准输出 / 错误、收尾字段。 */
-const tracesOf = (r: Ran): string =>
+/** 一次运行对外留下的全部文字:报告与登记(原文,有哪份算哪份)、标准输出 / 错误、收尾字段、抛出的错误。 */
+const tracesOf = (r: Ran, run = RUN): string =>
   [
-    JSON.stringify(reportOf(r)),
-    JSON.stringify(startOf(r)),
-    JSON.stringify(resultOf(r)),
+    ...[`${OUT_DIR}/${run}.json`, `${REG}/${run}/start.json`, `${REG}/${run}/result.json`]
+      .filter((p) => r.mem.exists(p))
+      .map((p) => r.mem.readText(p)),
     JSON.stringify(r.emitted),
     r.out.join(''),
     r.err.join(''),
+    r.thrown,
   ].join('\n');
 /** 不得出现在上面任何一处的内容:语料原文、答案原值、端点、凭据值。 */
-const PRIVATE = [FACT_LINE, '"shipped"', 'gw.example.test', ENDPOINT, PLACEHOLDER];
+const PRIVATE = [FACT_LINE, 'shipped', 'gw.example.test', 'other.example', ENDPOINT, PLACEHOLDER];
+const leaksOf = (r: Ran): string[] => PRIVATE.filter((x) => tracesOf(r).includes(x));
 
 describe('两臂走通一次(v2 锁,真额度端口与真计划重算签出的通过物)', () => {
   it.each([
@@ -153,7 +155,7 @@ describe('两臂走通一次(v2 锁,真额度端口与真计划重算签出的�
     // 每次应答的用量是 1 + 1
     expect(result.tokens_charged).toBe(2 * r.bodies.length);
     expect(r.emitted).toHaveLength(1);
-    expect(PRIVATE.filter((x) => tracesOf(r).includes(x))).toEqual([]);
+    expect(leaksOf(r)).toEqual([]);
   });
 
   it('原文只来自封存快照:语料根零触碰、题集四文件零触碰;应答题的两臂引用都成立', async () => {
@@ -335,6 +337,8 @@ describe('登记之前的拒绝:零登记、零预留、零请求', () => {
     const r = await runEval(b, await mk(b));
     expect(r.result).toBe(want);
     expect(r.log.join(' ')).toBe('');
+    expect(r.thrown).not.toBe('');
+    expect(leaksOf(r)).toEqual([]);
     expect(r.emitted).toEqual([]);
     expect(answerLedgerOf(r.mem, b.pass)).toBe(null);
   });
@@ -569,6 +573,23 @@ describe('额度账本', () => {
       expect(`${r.result}|${r.log.join(' ')}`).toBe('E_REGISTRY:run_id_reused|');
   });
 
+  it('认领先落盘再登记:认领目录与它的父目录都在写 start 之前同步过', async () => {
+    const b = await world();
+    const ops: string[] = [];
+    const r = await runEval(b, {
+      fault: (op, p) => {
+        ops.push(`${op} ${p}`);
+        return false;
+      },
+    });
+    expect(r.result).toBe('exit 0');
+    const claim = ops.findIndex((x) => x.startsWith(`mkdir ${DATA}/eval/answer-runs/`));
+    const start = ops.findIndex((x) => x.startsWith('link ') && x.endsWith('/start.json'));
+    expect(claim).toBeGreaterThan(-1);
+    const synced = ops.slice(claim, start).filter((x) => x.startsWith(`fsyncDir ${DATA}/eval`));
+    expect(synced).toEqual([`fsyncDir ${DATA}/eval/answer-runs`, `fsyncDir ${DATA}/eval`]);
+  });
+
   it('认领记录丢了、又换了登记根:答题账本里有这个 run_id 就仍拒,零登记、零请求', async () => {
     const b = await world();
     const mem = b.s.mem.clone();
@@ -639,11 +660,16 @@ describe('额度账本', () => {
     const mem = b.s.mem.clone();
     mem.mkdirp('/reg2', 0o700);
     let inner: Ran | undefined;
+    const early: boolean[] = [];
     const outer = await runEval(b, {
       mem,
       run: {
         // 登记根核验发生在登记落盘之前:账本里还没有任何预留,账本核对拦不住,只有原子认领拦得住
         verifyRoot: async () => {
+          // 前提先钉住:此刻确实既没登记也没预留,否则拦下后到者的可能是别的检查
+          early.push(
+            answerLedgerOf(mem, b.pass) === null && !mem.exists(`${REG}/${RUN}/start.json`),
+          );
           inner ??= await runEval(b, {
             mem,
             registry_root: '/reg2',
@@ -652,6 +678,7 @@ describe('额度账本', () => {
         },
       },
     });
+    expect(early[0]).toBe(true);
     expect(`${String(inner?.result)}|${String(inner?.log.join(' '))}`).toBe(
       'E_REGISTRY:run_id_reused|',
     );
@@ -688,6 +715,7 @@ describe('登记之后的结局', () => {
       },
     });
     expect(`${r.result}|${r.bodies.length}|${resultOf(r).terminal}`).toBe('exit 5|3|aborted');
+    expect(leaksOf(r)).toEqual([]);
   });
   it('等待预留期间收到中止信号:已预留的这一笔不发送、照样结算,终态 aborted', async () => {
     const b = await world();
@@ -705,6 +733,7 @@ describe('登记之后的结局', () => {
     expect(`${r.result}|${r.log.join(' ')}|${resultOf(r).terminal}`).toBe(
       'exit 5|register reserve settle report result|aborted',
     );
+    expect(leaksOf(r)).toEqual([]);
   });
   it('报告开始提交之后才收到中止信号:报告、登记、退出码仍是同一结论', async () => {
     const b = await world();
@@ -752,13 +781,15 @@ describe('登记之后的结局', () => {
       control: { results: Array<{ id: string; failure: string | null }> };
     };
     expect(control.results.filter((x) => x.failure !== null).map((x) => x.id)).toEqual(['a0']);
-    expect([bad, ...PRIVATE].filter((x) => tracesOf(r).includes(x))).toEqual([]);
+    expect(leaksOf(r)).toEqual([]);
+    expect(tracesOf(r).includes(bad)).toBe(false);
     expect(resultOf(r).terminal).toBe('completed');
   });
   it('报告提交失败:终态 failed、不通过,用量照实登记', async () => {
     const b = await world();
     const r = await runEval(b, { fault: (op, p) => op === 'link' && p.startsWith(OUT_DIR) });
     expect(r.result).toBe('other:io');
+    expect(leaksOf(r)).toEqual([]);
     expect(resultOf(r)).toMatchObject({
       terminal: 'failed',
       tokens_charged: 2 * r.bodies.length,
