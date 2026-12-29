@@ -9,6 +9,7 @@ import { CONTRACT_VERSION, MANIFEST_VERSION_STATED } from '../util/versions.js';
 const CURRENCIES: readonly SourceCurrency[] = ['explicit', 'stated'];
 /** `stated` 只许这两种格式:结构化记录的草案标记常在同一条记录的另一个字段里,只看引文会漏。 */
 const STATED_FORMATS: readonly Format[] = ['markdown', 'text'];
+const FORMATS: readonly Format[] = ['markdown', 'text', 'json', 'csv'];
 
 export function isSourceCurrency(v: unknown): v is SourceCurrency {
   return typeof v === 'string' && (CURRENCIES as readonly string[]).includes(v);
@@ -53,7 +54,7 @@ export function currencyPairingError(
 }
 
 /**
- * 版本 4 的加核:取值只有 `stated` 一种合法写法;与 `format` 的组合合法;来源 id 不重复;
+ * 版本 4 的加核:每个来源的 `format` 是已知格式;取值只有 `stated` 一种合法写法;与 `format` 的组合合法;来源 id 不重复;
  * 每个文件的来源存在且 `format` 一致(否则 CSV 文件可以挂到 Markdown 来源下绕过格式限制)。
  */
 export function statedManifestOk(m: { sources: unknown; files: unknown }): boolean {
@@ -64,6 +65,8 @@ export function statedManifestOk(m: { sources: unknown; files: unknown }): boole
     const o = s as { id?: unknown; format?: unknown; currency?: unknown };
     // MUTATION-ANCHOR: M-CUR-V4-UNIQUE-ID(去掉 -> 同 id 的两个来源取值不同,读取点取第一个)
     if (typeof o.id !== 'string' || formats.has(o.id)) return false;
+    // MUTATION-ANCHOR: M-CUR-V4-FORMAT(去掉 -> 来源与文件同写一个不存在的格式、或同时缺格式,仍可读)
+    if (!(FORMATS as readonly unknown[]).includes(o.format)) return false;
     formats.set(o.id, o.format);
     if (o.currency === undefined) continue;
     // MUTATION-ANCHOR: M-CUR-V4-VALUE(去掉 -> `explicit` / `true` / `STATED` 写进清单仍可读)

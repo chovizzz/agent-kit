@@ -224,6 +224,22 @@ describe('读回:版本 4 的加核(清单摘要均自洽)', () => {
       }),
     ).toEqual(bad('currency_shape'));
   });
+  it.each([['bogus'], [undefined]])(
+    '不带键的来源与它的文件同写 format = %s(两边相等)-> currency_shape',
+    async (format) => {
+      const w = worldOf([MD_STATED, MD]);
+      const snap = await w.freeze(3);
+      const patch = (m: Record<string, unknown>, f: string | undefined): void => {
+        const mine = filesIn(m).filter((x) => x['source_id'] === 's1');
+        expect(mine).toHaveLength(1);
+        for (const o of [srcsIn(m)[1] as Record<string, unknown>, ...mine])
+          if (f === undefined) delete o['format'];
+          else o['format'] = f;
+      };
+      expect(await reread(w, snap, 4, (m) => patch(m, 'text'))).toEqual(OK); // 对照:换成另一个已知格式仍可读
+      expect(await reread(w, snap, 4, (m) => patch(m, format))).toEqual(bad('currency_shape'));
+    },
+  );
   it('旧版本不做这些加核:版本 3 的清单里文件来源不存在时照旧可读(不改变既有可读性)', async () => {
     const w = worldOf([MD]);
     const snap = await w.freeze(3);

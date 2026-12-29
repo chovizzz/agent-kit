@@ -120,10 +120,14 @@ describe('RC02 真语料远端构建只暂存', () => {
   it('staged:pending/<run_id>/ 有渲染产物与 pending.json;零版本内容写、零提交、不调 Publisher', async () => {
     const mem = new RemoteMem({ corpusClass: 'real' });
     const a = await machine(mem, { corpus: 'real', stage: true });
-    const built = await settle(runBuild(a.deps));
+    const seen: string[] = [];
+    const built = await settle(
+      runBuild(a.deps, { assertSealed: (m) => void seen.push(m.snapshot_id) }),
+    );
     expect(built).toMatchObject({ ok: true });
     if (!built.ok) return;
     const s = built.value;
+    expect(seen).toEqual([s.release_id.replace(/\.r\d+$/, '')]);
     expect(s.staged?.run_id).toBe(RUN);
     const dir = `${a.cfg.paths.data_dir}/pending/${RUN}`;
     const pj = a.e.mem.readBytes(`${dir}/pending.json`);
@@ -143,6 +147,24 @@ describe('RC02 真语料远端构建只暂存', () => {
       mem.calls.filter((c) => c === 'writePrefix' || c === 'commit'),
       mem.view().pointer,
     ]).toEqual([0, 0, [], null]);
+  });
+
+  it('真语料没接封存口径核对(§22 第 5 条)-> E_INTERNAL{sealed_wiring},零模型调用、零远端调用、不开账不冻结', async () => {
+    const mem = new RemoteMem({ corpusClass: 'real' });
+    const a = await machine(mem, { corpus: 'real', stage: true });
+    // 构建日志与锁目录照常写;快照与账本不动
+    const sealed = (): string[] =>
+      a.e.mem
+        .walk(a.cfg.paths.data_dir)
+        .filter((p) => p.startsWith('staged/') || p.startsWith('ledger/'));
+    const before = sealed();
+    expect(await outcome(runBuild(a.deps))).toEqual({
+      ok: false,
+      code: 'E_INTERNAL',
+      reason: 'sealed_wiring',
+    });
+    expect([a.spy.extracts, mem.calls]).toEqual([0, []]);
+    expect(sealed()).toEqual(before);
   });
 
   it('不成对:真语料远端缺暂存 / 合成语料给了暂存 -> E_INTERNAL{stage_wiring},零模型调用、零远端调用', async () => {

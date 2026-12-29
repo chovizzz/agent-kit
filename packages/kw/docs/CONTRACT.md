@@ -3296,17 +3296,17 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 2. **清单版本**:值为 `stated` 的来源在 `MANIFEST.json` 的 `sources[]` 写 `currency: "stated"`,其余来源不出键(缺键即 `explicit`)。至少一个来源为 `stated` 的清单写 `kw_contract: 4`,其余清单仍写 3,字节与本节之前相同。清单读取集合为 1、2、3、4,与 `RELEASE.json` 的读取集合(1、2、3)分开。`CONTRACT_VERSION`、抽取缓存键、`RELEASE.json` 的键集与版本、`kw --version` 的输出都不变;`kw_contract_read` 指 `RELEASE.json` 的读取集合。
 3. **清单核对**(写出前自核与 `verifySnapshot` 用同一函数,不符即拒,不回退到任一取值):
    - 所有可读版本都核键与版本的配对:版本 4 而没有任何来源带键 → `E_SNAPSHOT_MISMATCH{reason:'manifest_shape'}`;版本 1 到 3 而有来源带键 → `E_SNAPSHOT_MISMATCH{reason:'currency_shape'}`;
-   - 版本 4 另核:`currency` 只有 `stated` 一种合法写法(写出 `explicit` 也拒);与 `format` 的组合合法;`sources[].id` 不重复;每个 `files[].source_id` 都有对应来源且 `format` 一致。不符 → `currency_shape`。
+   - 版本 4 另核:`currency` 只有 `stated` 一种合法写法(写出 `explicit` 也拒);与 `format` 的组合合法;每个来源的 `format` 是已知格式;`sources[].id` 不重复;每个 `files[].source_id` 都有对应来源且 `format` 一致。不符 → `currency_shape`。
 4. **判定只读清单**:唯一读取点 `currencyOf(manifest, source_id)`,不读当前配置;清单里没有这个来源 → `E_INTERNAL{reason:'unknown_source'}`,不当作 `explicit`。`--rebuild` 沿用封存值;当前配置与之不同只计数 `currency_drift`(进构建日志;大于 0 时也进命令输出),配置里已没有的来源不计。
-5. **验收记录绑定**:§19.2 的 `acceptance_record` 新增可选键 `sources_currency_sha256`,64 位小写十六进制。
+5. **验收记录绑定**:§19.2 的真语料 `acceptance_record` 新增可选键 `sources_currency_sha256`,64 位小写十六进制。合成批(`judge_quality` / `smoke`)的验收记录形状不变,见到本键仍按键集不符拒绝。
    - 取值 = 规范 JSON `{"kw_sources_currency":1,"sources":[…]}`(无末尾换行)的 sha256;`sources` 每项恰为 `currency`、`format`、`id` 三键,`explicit` 显式写出,按 `id` 升序(UTF-16 码元序,不用区域设置)。它不盖 `authority`、`scope`、`category` 与根路径。向量:`{"kw_sources_currency":1,"sources":[{"currency":"stated","format":"markdown","id":"docs"}]}` → `f79b49e7cce8a038f8c066f56fd1607299f1f9ed02c02b775e76f5425fb940c8`。
    - 核的是**将要使用的封存口径**:普通构建取通过物里的来源(封存读取器只用它),`--rebuild` 取快照清单,与当前配置无关。
-   - 有来源为 `stated` 而记录缺键或不符 → 拒;记录带键而全部来源为 `explicit` 时也必须相符;全部为 `explicit` 且缺键 → 行为与本节之前相同。拒绝一律在登记之前,`E_REAL_CORPUS_GATE{reason:'sources_currency'}`,零登记零请求。流水线在冻结或打开快照之后、切块之前对实际使用的清单再核一次。
+   - 有来源为 `stated` 而记录缺键或不符 → 拒;记录带键而全部来源为 `explicit` 时也必须相符;全部为 `explicit` 且缺键 → 行为与本节之前相同。拒绝一律在登记之前,`E_REAL_CORPUS_GATE{reason:'sources_currency'}`,零登记零请求。流水线在冻结或打开快照之后、切块之前对实际使用的清单再核一次;真语料构建没有接上这道核对 → `E_INTERNAL{reason:'sealed_wiring'}`,先于开账、冻结与任何请求。
    - 本键不进运行计划、预算确认与额度身份:只改口径不会得到新额度。旧工具读到带本键的记录按键集不符拒绝(`acceptance_shape`)。
-   - 真语料 `--rebuild` 仍按 §19.15 第 7 条在命令入口恒拒;重建一侧的核对先于该限制的解除写好。`kw eval` 与 `kw publish` 尚未核本键,由各自的接线块补;第 7 条解除之前两处都遇不到 `stated`;接线次序见设计稿 §F.3(提案)。
+   - 真语料 `--rebuild` 仍按 §19.15 第 7 条在命令入口恒拒;重建一侧的核对先于该限制的解除写好。`kw eval` 与 `kw publish` 尚未核本键;本节第 7 条的 `not_wired` 解除之后普通构建就能产出含 `stated` 的快照,所以两处须在解除之前接好核对,或在入口显式拒绝含 `stated` 的产物。
 6. **回滚**(已发布的旧工具遇到版本 4 的快照):
    - `--rebuild` 该快照 → `E_SNAPSHOT_MISMATCH{reason:'manifest_shape'}`,不会按旧规则重建;
    - 已发布的版本照常可读(`RELEASE.json` 仍为 3);
    - 当前版本来自版本 4 的快照时,旧工具(配置去掉 `currency` 之后)再做一次普通构建**会成功**,写出版本 3 的清单。它读不了上一版快照,所以改名按「删除加新增」处理。本机存放下这不是保守方向:改名后的块会被当作新证据,可能清掉同键其他来源的丢源墓碑,使本应停在 `lost_source` 的值重新现行。因此回滚后**不得**在同一存储根上用旧工具续建;要么留在新工具,要么换新的空存储根并写明未验丢源。远端存放在这种情形停用新证据解除(§20.1),不受影响。
 7. **未接线**:C2 / C3 合入之前,`stated` 在两处都拒 `not_wired`:配置校验 → `E_CONFIG{path:'sources[i].currency'}`,排在第 1 条各项校验之后;`--rebuild` 的快照含 `stated` 来源 → `E_CONFIG{path:'rebuild'}`,先于分配修订号与任何请求。两处调用同一函数,没有配置、环境变量或装配参数能绕过。
-8. **锚点**:M-CUR-DEFAULT-EXPLICIT、M-CUR-CONFIG-STRICT、M-CUR-MANIFEST-V4、M-CUR-PAIR-V4-NEEDS-KEY、M-CUR-PAIR-OLD-NO-KEY、M-CUR-V4-UNIQUE-ID、M-CUR-V4-VALUE、M-CUR-V4-FILE-SOURCE、M-CUR-VERIFY-CALLED、M-CUR-MANIFEST-ONLY、M-CUR-DRIFT、M-CUR-ACCEPT-PIN、M-CUR-PASS-CARRIES-PIN、M-CUR-ACCEPT-SEALED、M-CUR-ACCEPT-BEFORE-REGISTER、M-CUR-SEALED-RECHECK、M-CUR-PIN-KNOWN、M-CUR-PASS-FIRST、M-CUR-PLAN-INDEPENDENT、M-CUR-NOT-WIRED。
+8. **锚点**:M-CUR-DEFAULT-EXPLICIT、M-CUR-CONFIG-STRICT、M-CUR-MANIFEST-V4、M-CUR-PAIR-V4-NEEDS-KEY、M-CUR-PAIR-OLD-NO-KEY、M-CUR-V4-UNIQUE-ID、M-CUR-V4-VALUE、M-CUR-V4-FORMAT、M-CUR-V4-FILE-SOURCE、M-CUR-VERIFY-CALLED、M-CUR-MANIFEST-ONLY、M-CUR-DRIFT、M-CUR-ACCEPT-PIN、M-CUR-PASS-CARRIES-PIN、M-CUR-ACCEPT-SEALED、M-CUR-ACCEPT-BEFORE-REGISTER、M-CUR-SEALED-RECHECK、M-CUR-SEALED-REQUIRED、M-CUR-PIN-KNOWN、M-CUR-PASS-FIRST、M-CUR-PLAN-INDEPENDENT、M-CUR-NOT-WIRED。

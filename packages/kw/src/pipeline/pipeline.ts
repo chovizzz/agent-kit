@@ -80,7 +80,7 @@ export type BuildOptions = {
   /** `--rebuild <snapshot_id>`:复用已封存快照,分配新修订号。 */
   rebuildSnapshotId?: string;
   /**
-   * 真语料才给(§22 第 5 条):对本次实际使用的那份封存清单再核一次现行口径,抛错即停。
+   * 真语料必给(§22 第 5 条;不给 -> `E_INTERNAL{sealed_wiring}`):对本次实际使用的那份封存清单再核一次现行口径,抛错即停。
    * 在冻结 / 打开之后、分配修订号与切块之前调用,此时零模型请求。
    */
   assertSealed?: (manifest: Manifest) => void;
@@ -360,6 +360,10 @@ async function execute(
   // MUTATION-ANCHOR: M-RC-BUILD-STAGE-PAIRED(真语料远端未给暂存 / 非真语料远端给了暂存 -> 拒;去掉即真语料构建可能走到上传)
   if ((cfg.project.corpus === 'real' && d.remote !== undefined) !== (d.stage !== undefined))
     throw new KwError('E_INTERNAL', { reason: 'stage_wiring' });
+  // 真语料必须带封存口径核对(§22 第 5 条);漏接 -> 开账与冻结之前即拒
+  // MUTATION-ANCHOR: M-CUR-SEALED-REQUIRED(去掉 -> 装配漏传核对时真语料构建照常进行)
+  if (cfg.project.corpus === 'real' && opts.assertSealed === undefined)
+    throw new KwError('E_INTERNAL', { reason: 'sealed_wiring' });
   await d.budget.openBuild(d.buildId);
 
   // 2. 代际 -> 快照闸
