@@ -76,6 +76,16 @@ describe('同 record_id 多份:取最弱(I16)', () => {
       blocks: ['other_value'],
     });
   });
+  it('标志都相同,只有一份带阻断 -> 不一致(不只是取并集)', () => {
+    const r = kit.rec({ value: '5', eff: true });
+    const blocked = copyOf(kit, r, { stated_reject: 'future', stated_blocks: ['future'] });
+    expect(flags(only([r, blocked]))).toMatchObject({
+      effective: false,
+      rejected: true,
+      mismatch: true,
+      blocks: ['other_value', 'future'],
+    });
+  });
   it('一份有日期、一份没有 -> 保留那个日期', () => {
     expect(only([base, copyOf(kit, base, { date: null })]).date).toBe('2026-03-01');
   });

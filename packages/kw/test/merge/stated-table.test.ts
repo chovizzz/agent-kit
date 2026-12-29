@@ -182,8 +182,30 @@ describe('被有效取代的值不再阻断', () => {
     expect(row([next, clean, vague(90)], '5')?.status).toBe('superseded');
     expect(row([next, clean, vague(90)], '7')).toEqual(SHADOWED);
     // 同一条边由两条记录发出:取较高的权威
-    const strong = kit.rec({ value: '7', supersedes: '5', authority: 90, n: 4 });
-    expect(row([strong, next, clean], '7', { holds: hold(90) })).toEqual(CURRENT);
+    // (组内按 id 排序,所以换多条不同 id,两种先后都覆盖到)
+    const before = new Set<boolean>();
+    for (let n = 4; n < 12; n++) {
+      const strong = kit.rec({ value: '7', supersedes: '5', authority: 90, n });
+      before.add(strong.record_id < next.record_id);
+      expect(row([strong, next, clean], '7', { holds: hold(90) })).toEqual(CURRENT);
+    }
+    expect(before.size).toBe(2);
+  });
+  it('两个值都取代同一个旧值:按较高的那条边算,与值的先后无关', () => {
+    const clean = kit.rec({ value: '5', authority: 50, n: 2 });
+    for (const [top, low] of [
+      ['7', '9'],
+      ['9', '7'],
+    ] as const) {
+      const strong = kit.rec({ value: top, supersedes: '5', authority: 90 });
+      const weak = kit.rec({ value: low, supersedes: '5', authority: 50 });
+      const at = (authority: number) =>
+        row([strong, weak, clean], top, {
+          holds: [holdFor(strong, { value_norm: '5', authority })],
+        });
+      expect(at(90)).toEqual(CURRENT);
+      expect(at(91)).toEqual(SHADOWED);
+    }
   });
 });
 
@@ -261,6 +283,13 @@ describe('不合格的记录不作现行证据(I24)', () => {
     expect(rowOf(f, 'five')).toEqual(no('no_effective_statement'));
     expect(f.rows[0]?.evidence.map((x) => x.record_id)).toEqual([vague.record_id]);
     expect(f.rows[0]?.value).toBe('Five');
+  });
+  it('没有现行的行里只要有合格记录,就不显示不合格的写法', () => {
+    const plain = kit.rec({ value: 'five', eff: false });
+    const vague = kit.rec({ value: 'Five', blocks: ['other_value'], authority: 90, n: 1 });
+    const f = kit.fact([plain, vague]);
+    expect(rowOf(f, 'five')).toEqual(no('no_effective_statement'));
+    expect(f.rows[0]?.value).toBe('five');
   });
 });
 
@@ -344,6 +373,8 @@ describe('派生资格只能用在它依据的那批记录上', () => {
     expect((await attempt(() => merger.merge({ ...input([c]), eligibility: el }))).code).toBe(
       'E_RECORD_UNSIGNED',
     );
-    expect((await attempt(() => merger.resolve([c]))).code).toBe('E_RECORD_UNSIGNED');
+    expect(() => merger.resolve([c])).toThrow(
+      expect.objectContaining({ code: 'E_RECORD_UNSIGNED' }),
+    );
   });
 });
