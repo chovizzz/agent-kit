@@ -1750,6 +1750,8 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 
 ### 18.3 判分口径 v1
 
+> 指向:口径 v2 见 §22(只增;本节对按 v1 冻结的锁照旧有效)。
+
 文本是 `src/eval/scoring-spec.ts` 的 `SCORING_SPEC_V1`,摘要入锁;改口径必须重冻。要点:
 
 - 分类沿用 §13.4 的五类 + `kind_mismatch`;**预算耗尽无条件 `kind_mismatch`**(优先于期望种类,含期望拒答的题)。
@@ -1853,6 +1855,8 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 - 题集、标准答案与锁属于「产物」,遵守 §19.7 的位置规则(不进工具仓库);工具仓库只含本契约与 owner 同意公开的冻结摘要。
 
 ### 19.5 判分与门槛(沿用 §18.3 口径 v1,摘要不变)
+
+> 指向:按口径 v2 冻结的锁,分项与门槛以 §22 为准。
 
 - **门槛 = KW4 §18.5 的键集与规则,不新增分项**:`wrong_current_max = 0`、`kind_mismatch_max = 0` 固定;`should_refuse_answered_max`、`conflict_missed_max`(整数 0..1,可收紧到 0;**冲突样本 < 2 题时必须为 0**,§19.12 ④);`key_fact_dropped_max`、`answer_rate_min`、`citation_support_min` 与预算(`max_read_chars`、`max_tool_calls`)。**除两个固定 0 外,数值不由本契约预设**,冻结时由 owner 点名(§18.5 的「不编造数值」沿用);`null` 在冻结时必须被数值替换,**仍有 `null` 的锁不得用于真调用**(`E_EVAL_FREEZE{reason:'threshold_unset'}`)。
 - **重复次数 k = 3**(2026-12-15 主代理裁定):每个冻结版本的 `eval` 至少完整跑 3 个 attempt;**结论取全部 attempt 的最差一次**(不得择优、不得删),门槛对每个**完整** attempt 分别判定,不完整的 attempt 计为 fail。
@@ -3297,3 +3301,35 @@ M-MCP-PAGE-REGISTERED、M-MCP-SCHEMA-STRICT、M-MCP-ID-GRAMMAR、M-MCP-PIN-FALLB
 | 版本发布流程(遵守主包 RELEASE_FREEZE 边界,不改主包) | 7c(机制)+ 7i(首发证据,C4) | 第一次 |
 | 团队网关访问与限额分配方案 | 7e(成员自备端点,§21.7) | 第一次 |
 | 登记 skills-hub(上架前问负责人;已同意) | 7h | 第一次(首版发布之后) |
+
+## 22. KW5-C5 判分口径 v2(只增;节号是占位,以合并序重排)
+
+owner 2026-12-29 定。起因:v1 下错误现行、种类不符、关键事实丢失三项门槛都为 0,合起来要求应答题全对,应答率门槛不起作用。§18.3 / §18.5 / §19.5 的原文不改,继续约束按 v1 冻结的锁。
+
+### 22.1 选版
+
+- 文本是 `src/eval/scoring-spec.ts` 的 `SCORING_SPEC_V2`。锁里的 `scoring_sha256` 决定用哪版:v1 摘要按 v1 判,v2 摘要按 v2 判,其他值 `E_EVAL_FREEZE{reason:'scoring_digest'}`(估算入口同样拒)。口径版本与锁格式版本 `kw_eval_lock` 无关,两种锁格式都可带任一口径。
+- 冻结函数缺省仍写 v1 摘要;要 v2 须显式给 `scoringVersion: 2`。
+- v2 锁另要求:`should_refuse_answered_max`、`conflict_missed_max` 为 0(`threshold_invalid`);每道应答题的 `fact_key` 为三段非空(`question_key`)。
+- 题集增量:v2 锁下 `expect.scope`(可选,字符串)生效并计入 `answers_sha256`;v1 锁下解析忽略它。它只给判分侧,不进答题查询。
+
+### 22.2 与 v1 的差异
+
+- 应答率 = 值答对的应答题数 / 应答题总数;拒答题与冲突题不进分母。门槛值仍取自锁的 `answer_rate_min`。
+- 应答题被拒答,且被测发布物里该键与作用域没有现行行也不是冲突:不单独判失败,只计入应答率,另报 `refused_no_current`。
+- 应答题被拒答而有现行行,或发布物把它标为冲突:`kind_mismatch`(门槛 0)。
+- `wrong_current`、`should_refuse_answered`、`conflict_missed`、`kind_mismatch` 门槛都是 0;超预算仍无条件 `kind_mismatch`。`key_fact_dropped` 不再产生;`key_fact_dropped_max` 留在锁的键集里(§19.4 的非 `null` 要求不变)但不读。
+- 引用支持率算法不变,比较仍逐字,不设等价表。k=3 取最差一次不变(§19.5)。
+- 防空转:应答题数为 0、值答对数为 0(独立于 `answer_rate_min`)、比率分母为 0、门槛缺失 / `null` / 非有限,一律不过。
+
+### 22.3 「有没有现行行」
+
+判分侧在任何臂运行之前,按冻结的 `fact_key` 与 `scope` 从被测发布版 `readAllFacts()` 算出,不取臂自报,也不传给臂。写了作用域只认完全相同的串;没写则该键的全部作用域合在一起看,任一有现行行即算有。依次判:有 `status: current` 的行 → 有现行;否则有事实或行标为冲突 → 冲突;否则有事实 `outcome: current`(与行不一致)→ 按有现行;否则无现行。对照臂读原文,不适用:它的应答题拒答一律照判,覆盖类数字为 `null`。wiki 臂判分缺这一端口 → `E_EVAL_ARMS{reason:'current_oracle'}`,两臂都不运行。
+
+### 22.4 报告
+
+`verdict.scoring_version` 是本次用的口径(v1 报告也带)。v2 时各臂 `score.v2` 分列 `current_coverage`(及 `current_present`)、`refused_with_current`、`refused_conflict`、`refused_no_current`、`answer_rate`(及分子分母),引用支持率为 `score.cite_rate`;应答题的逐题结果带 `current` 与 `refused_no_current`。
+
+### 22.5 落点与锚点
+
+落点:`src/eval/{scoring-spec,scoring-v2,classify,questions,freeze,judge,harness}.ts`。见证:`test/eval/scoring-v2{,.harness}.test.ts`。锚点见源码内 `M-SCORING*`、`M-SCORE2-*`、`M-GATE2-*`、`M-CURRENT-*`、`M-EVALEST-SCORING-KNOWN`。

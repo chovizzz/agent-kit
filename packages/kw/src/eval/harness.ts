@@ -1,25 +1,31 @@
 import { KwError, isKwError } from '../ports/errors.js';
 import { canonicalJson } from '../util/hash.js';
 import type { Arm, AnswerQuery, ArmAnswer } from './arms.js';
-import type { Actual, FailureClass } from './classify.js';
-import { isFrozen } from './freeze.js';
-import type { Frozen } from './freeze.js';
+import type { Actual, CurrentState, FailureClass } from './classify.js';
+import { isFrozen, scoringVersionOf } from './freeze.js';
+import type { Frozen, ScoringVersion } from './freeze.js';
 import type { ArmJudge } from './judge.js';
 import { ReadMeter } from './meter.js';
 import { classifyItem, judgeGates, scoreArm } from './scoring.js';
 import type { ArmScore, Gate, ScoredItem } from './scoring.js';
+import { classifyItemV2, isNoCurrentRefusal, judgeGatesV2, scoreArmV2 } from './scoring-v2.js';
+import type { ArmScoreV2, ScoredItemV2 } from './scoring-v2.js';
 
 export type ArmSide = { arm: Arm; judge: ArmJudge };
 
 export type ArmReport = {
   model_id: string;
-  score: ArmScore;
+  /** 口径 v2 时另带 `v2` 分项。 */
+  score: ArmScore | ArmScoreV2;
   results: Array<{
     id: string;
     failure: FailureClass | null;
     chars: number;
     calls: number;
     over_budget: boolean;
+    /** 只在口径 v2 的应答题上出现:被测发布物里的现行状态(对照臂不适用)。 */
+    current?: CurrentState;
+    refused_no_current?: boolean;
   }>;
 };
 
@@ -28,8 +34,8 @@ export type EvaluationReport = {
   sample_size: number;
   wiki: ArmReport;
   control: ArmReport;
-  /** 只对 wiki 臂判门槛;对照臂只作比较。 */
-  verdict: { passed: boolean; gates: Gate[] };
+  /** 只对 wiki 臂判门槛;对照臂只作比较。`scoring_version` = 本次用的判分口径。 */
+  verdict: { passed: boolean; gates: Gate[]; scoring_version: ScoringVersion };
   /** 只报告、不设门槛(CONTRACT §18.5)。 */
   comparison: { chars_ratio: number | null; correct_rate_delta: number | null };
 };
@@ -53,8 +59,10 @@ async function runArm(
   frozen: Frozen,
   side: ArmSide,
   queries: readonly AnswerQuery[],
+  version: ScoringVersion,
+  states: ReadonlyMap<string, CurrentState>,
 ): Promise<ArmReport> {
-  const items: ScoredItem[] = [];
+  const items: ScoredItemV2[] = [];
   for (const [ix, q] of queries.entries()) {
     const fq = frozen.questions[ix];
     if (fq === undefined || fq.id !== q.id) return armsBad('query_order');
@@ -81,9 +89,13 @@ async function runArm(
     else
       actual = {
         kind: 'refuse',
-        factPresent: fk === undefined ? false : await side.judge.facts.present(fk),
+        // 口径 v2 不读 factPresent(应答题看 `current`)
+        factPresent:
+          version === 2 || (fk === undefined ? false : await side.judge.facts.present(fk)),
       };
+    const current = states.get(q.id);
     items.push({
+      ...(current === undefined ? {} : { current }),
       id: q.id,
       expect: fq.expect,
       actual,
@@ -92,17 +104,43 @@ async function runArm(
       calls: meter.calls(),
     });
   }
+  const row = (it: ScoredItem): ArmReport['results'][number] => ({
+    id: it.id,
+    failure: version === 2 ? classifyItemV2(it) : classifyItem(it),
+    chars: it.chars,
+    calls: it.calls,
+    over_budget: it.over_budget,
+  });
   return {
     model_id: side.arm.model_id,
-    score: scoreArm(items),
-    results: items.map((it) => ({
-      id: it.id,
-      failure: classifyItem(it),
-      chars: it.chars,
-      calls: it.calls,
-      over_budget: it.over_budget,
-    })),
+    score: version === 2 ? scoreArmV2(items) : scoreArm(items),
+    results: items.map((it) =>
+      version === 2 && it.expect.kind === 'answer'
+        ? {
+            ...row(it),
+            ...(it.current === undefined ? {} : { current: it.current }),
+            refused_no_current: isNoCurrentRefusal(it),
+          }
+        : row(it),
+    ),
   };
+}
+
+/** 口径 v2:在任何臂运行之前,按冻结的键与作用域从被测发布物算出每道应答题的现行状态。 */
+async function currentStates(
+  frozen: Frozen,
+  judge: ArmJudge,
+): Promise<ReadonlyMap<string, CurrentState>> {
+  const oracle = judge.facts;
+  // MUTATION-ANCHOR: M-CURRENT-ORACLE-REQUIRED
+  if (oracle.current === undefined) return armsBad('current_oracle');
+  const out = new Map<string, CurrentState>();
+  for (const q of frozen.questions) {
+    if (q.expect.kind !== 'answer') continue;
+    // verifyFreeze 已保证 v2 应答题带三段键
+    out.set(q.id, await oracle.current(q.expect.fact_key as string, q.expect.scope));
+  }
+  return out;
 }
 
 /**
@@ -121,10 +159,22 @@ export async function runEvaluation(
       ? { id: q.id, question: q.question }
       : { id: q.id, question: q.question, fact_key: q.expect.fact_key },
   );
-  const wiki = await runArm(frozen, sides.wiki, queries);
-  const control = await runArm(frozen, sides.control, queries);
+  const version = scoringVersionOf(frozen.lock.scoring_sha256);
+  if (version === null) return armsBad('scoring_version');
+  const states =
+    version === 2 ? await currentStates(frozen, sides.wiki.judge) : new Map<string, CurrentState>();
+  const wiki = await runArm(frozen, sides.wiki, queries, version, states);
+  // 对照臂读原文,没有「发布物缺现行行」一说:不给它状态,拒答一律照判
+  // MUTATION-ANCHOR: M-CURRENT-CONTROL-NONE
+  const control = await runArm(frozen, sides.control, queries, version, new Map());
+  const { thresholds, sample_size } = frozen.lock;
   // MUTATION-ANCHOR: M-RUN-SAMPLE-COMPLETE
-  const verdict = judgeGates(frozen.lock.thresholds, wiki.score, frozen.lock.sample_size);
+  const verdict = {
+    ...(version === 2
+      ? judgeGatesV2(thresholds, wiki.score as ArmScoreV2, sample_size)
+      : judgeGates(thresholds, wiki.score, sample_size)),
+    scoring_version: version,
+  };
   return {
     lock_sha256: frozen.lock_sha256,
     sample_size: frozen.lock.sample_size,
