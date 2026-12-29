@@ -149,7 +149,7 @@ describe('RC02 真语料远端构建只暂存', () => {
     ]).toEqual([0, 0, [], null]);
   });
 
-  it('真语料没接封存口径核对(§22 第 5 条)-> E_INTERNAL{sealed_wiring},零模型调用、零远端调用、不开账不冻结', async () => {
+  it('真语料没接封存口径核对(§24 第 5 条)-> E_INTERNAL{sealed_wiring},零模型调用、零远端调用、不开账不冻结', async () => {
     const mem = new RemoteMem({ corpusClass: 'real' });
     const a = await machine(mem, { corpus: 'real', stage: true });
     // 构建日志与锁目录照常写;快照与账本不动

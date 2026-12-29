@@ -23,7 +23,7 @@ import { holds } from '../helpers/prop.js';
 import { makeWorld } from '../helpers/world.js';
 import type { World } from '../helpers/world.js';
 
-/** KW5-CUR C1(CONTRACT §22 第 2、3、4 条):清单写法、键与版本的配对、版本 4 的加核、唯一读取点与漂移计数。 */
+/** KW5-CUR C1(CONTRACT §24 第 2、3、4 条):清单写法、键与版本的配对、版本 4 的加核、唯一读取点与漂移计数。 */
 
 type Src = { format: Format; currency: SourceCurrency };
 const FILES: Record<Format, [string, string]> = {

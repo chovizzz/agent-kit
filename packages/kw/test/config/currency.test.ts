@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { BASE_YAML, cfgEnv, codeOf, patch } from '../helpers/cfg-env.js';
 
-/** KW5-CUR C1(CONTRACT §22 第 1、7 条):`sources[].currency` 的取值、与 format 的组合、未接线时的拒绝与先后次序。 */
+/** KW5-CUR C1(CONTRACT §24 第 1、7 条):`sources[].currency` 的取值、与 format 的组合、未接线时的拒绝与先后次序。 */
 // 只在本文件里放开解除点,用来证明「解除之后」其余校验仍在;生产没有对应的参数或变量(见 test/gates/currency-deps.test.ts)
 const wired = vi.hoisted(() => ({ open: false }));
 vi.mock('../../src/source/currency-wired.js', async (orig) => {

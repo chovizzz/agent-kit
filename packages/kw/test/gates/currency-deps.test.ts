@@ -3,7 +3,7 @@ import { assertCurrencyWired } from '../../src/source/currency-wired.js';
 import { codeOf, importsOf, srcFiles } from '../helpers/deps.js';
 
 /**
- * KW5-CUR C1(CONTRACT §22 第 7 条):`stated` 的解除点只有一处,生产没有绕过它的开关。C3 解除时本文件一并删除。
+ * KW5-CUR C1(CONTRACT §24 第 7 条):`stated` 的解除点只有一处,生产没有绕过它的开关。C3 解除时本文件一并删除。
  */
 const files = srcFiles();
 const importers = (name: string): string[] =>

@@ -96,7 +96,7 @@ vi.mock('../../src/cli/compose.js', async (orig) => {
   };
 });
 
-// KW5-CUR(§22):放开 `stated` 的解除点(只在用例里;平时原样转发)
+// KW5-CUR(§24):放开 `stated` 的解除点(只在用例里;平时原样转发)
 const currencyWired = vi.hoisted(() => ({ open: false }));
 vi.mock('../../src/source/currency-wired.js', async (orig) => {
   const actual = await orig<typeof import('../../src/source/currency-wired.js')>();
@@ -105,7 +105,7 @@ vi.mock('../../src/source/currency-wired.js', async (orig) => {
       currencyWired.open ? undefined : actual.assertCurrencyWired(...a),
   };
 });
-// KW5-CUR(§22):`stop` 为真时记录 `runBuild` 的选项并停住(不进入真构建);平时原样转发
+// KW5-CUR(§24):`stop` 为真时记录 `runBuild` 的选项并停住(不进入真构建);平时原样转发
 const runSpy = vi.hoisted(() => ({ stop: false, opts: [] as unknown[] }));
 vi.mock('../../src/pipeline/pipeline.js', async (orig) => {
   const actual = await orig<typeof import('../../src/pipeline/pipeline.js')>();
@@ -1330,7 +1330,7 @@ describe('KW5 W9:kw build 真路径的登记、build_id 与额度绑定', () => 
   });
 });
 
-describe('KW5-CUR(§22 第 5 条):验收记录约束将要使用的封存口径', () => {
+describe('KW5-CUR(§24 第 5 条):验收记录约束将要使用的封存口径', () => {
   const setCurrency = (s: Scenario, currency: 'explicit' | 'stated'): void =>
     void Object.assign(s.cfg.sources[0] as object, { currency });
   const pinFor = (currency: 'explicit' | 'stated'): string =>

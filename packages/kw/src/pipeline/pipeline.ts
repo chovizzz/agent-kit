@@ -80,7 +80,7 @@ export type BuildOptions = {
   /** `--rebuild <snapshot_id>`:复用已封存快照,分配新修订号。 */
   rebuildSnapshotId?: string;
   /**
-   * 真语料必给(§22 第 5 条;不给 -> `E_INTERNAL{sealed_wiring}`):对本次实际使用的那份封存清单再核一次现行口径,抛错即停。
+   * 真语料必给(§24 第 5 条;不给 -> `E_INTERNAL{sealed_wiring}`):对本次实际使用的那份封存清单再核一次现行口径,抛错即停。
    * 在冻结 / 打开之后、分配修订号与切块之前调用并等待其完成(异步拒绝同样停下),此时零模型请求。
    */
   assertSealed?: (manifest: Manifest) => void | Promise<void>;
@@ -101,7 +101,7 @@ export type BuildSummary = {
   failed_chunks: number;
   rejected_files: number;
   parse_params_drift: number;
-  /** `--rebuild` 时当前配置与封存清单的现行口径不同的来源数(§22 第 4 条);普通构建恒 0。 */
+  /** `--rebuild` 时当前配置与封存清单的现行口径不同的来源数(§24 第 4 条);普通构建恒 0。 */
   currency_drift: number;
   usage: { build_charged: number; day_charged: number; build_max: number; daily_max: number };
   /** 远端后端才有:发布成功后镜像再同步的结果(失败不改变发布结果,§20.4)。 */
@@ -117,13 +117,13 @@ export function stagedDir(cfg: ValidatedConfig, snapshotId: string): string {
   return `${cfg.paths.data_dir}/staged/${snapshotId}`;
 }
 
-/** 实际要用的封存清单里,每个来源的现行口径都已接线(§22 第 7 条);普通构建与重建共用。 */
+/** 实际要用的封存清单里,每个来源的现行口径都已接线(§24 第 7 条);普通构建与重建共用。 */
 function assertSealedWired(manifest: Manifest, path: string): void {
   for (const s of manifest.sources) assertCurrencyWired(currencyOf(manifest, s.id), path);
 }
 
 /**
- * 重建入口:id 形状 -> 打开并核对封存快照 -> id 相符 -> 现行口径已接线(§22 第 7 条)。
+ * 重建入口:id 形状 -> 打开并核对封存快照 -> id 相符 -> 现行口径已接线(§24 第 7 条)。
  * 只读清单,不看当前配置;流水线与真语料的登记前核对共用它。
  */
 export async function openRebuildSnapshot(
@@ -364,7 +364,7 @@ async function execute(
   // MUTATION-ANCHOR: M-RC-BUILD-STAGE-PAIRED(真语料远端未给暂存 / 非真语料远端给了暂存 -> 拒;去掉即真语料构建可能走到上传)
   if ((cfg.project.corpus === 'real' && d.remote !== undefined) !== (d.stage !== undefined))
     throw new KwError('E_INTERNAL', { reason: 'stage_wiring' });
-  // 真语料必须带封存口径核对(§22 第 5 条);漏接 -> 开账与冻结之前即拒
+  // 真语料必须带封存口径核对(§24 第 5 条);漏接 -> 开账与冻结之前即拒
   // MUTATION-ANCHOR: M-CUR-SEALED-REQUIRED(去掉 -> 装配漏传核对时真语料构建照常进行)
   if (cfg.project.corpus === 'real' && opts.assertSealed === undefined)
     throw new KwError('E_INTERNAL', { reason: 'sealed_wiring' });

@@ -3,7 +3,7 @@ import { sha256Hex } from '../../src/util/hash.js';
 import { makeWorld } from '../helpers/world.js';
 
 /**
- * KW5-CUR C1(CONTRACT §22 第 2 条):全 `explicit` 的清单字节与本功能之前相同。
+ * KW5-CUR C1(CONTRACT §24 第 2 条):全 `explicit` 的清单字节与本功能之前相同。
  * 摘要是在本功能合入之前的源码上取得的冻结值;本文件只引用两边都有的模块,可以原样放回旧源码上复核。不要随实现改它。
  */
 describe('全 explicit 的 MANIFEST.json 字节冻结', () => {

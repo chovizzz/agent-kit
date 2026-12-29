@@ -49,7 +49,7 @@ Q1、Q2、Q4、Q5、Q6 的范围（窄版或宽版）与 KW5 的收口口径仍�
 `sources[].currency` → 快照清单 `MANIFEST.json` 的 `sources[]` → `BindFile` → `issue()` → 签发记录 → Merger。
 
 - **进快照**：仅当值为 `stated` 时写入 `sources[].currency`，缺键即 `explicit`。旧清单不变，继续可读，并按严格处理。
-- **带 `stated` 的清单写 `kw_contract: 4`**，其余清单仍写 3，字节与今天相同。清单的读取集合单独扩到 4，与 `RELEASE.json` 的读取集合分开。旧工具只读 1 到 3，会以 `manifest_shape` 拒绝重建。但旧工具在同一存储根上再做一次普通构建会成功，本机存放下可能清掉丢源墓碑，所以回滚后不得续建（契约 §22 第 6 条）。
+- **带 `stated` 的清单写 `kw_contract: 4`**，其余清单仍写 3，字节与今天相同。清单的读取集合单独扩到 4，与 `RELEASE.json` 的读取集合分开。旧工具只读 1 到 3，会以 `manifest_shape` 拒绝重建。但旧工具在同一存储根上再做一次普通构建会成功，本机存放下可能清掉丢源墓碑，所以回滚后不得续建（契约 §24 第 6 条）。
   - **【裁定】** 所有可读版本都核「键与版本配对」：1 到 3 带 `currency` 键 → `currency_shape`；4 而没有任何来源带键 → `manifest_shape`（与版本不可读同一原因，既有用例已钉住）。清单里的 `currency` 只有 `stated` 一个合法写法，写出 `explicit` 也拒。
   - 必须拒绝，不能让旧工具忽略新键：旧签发逻辑没有窗口日期检查，候选声明已生效却漏报未来日期时，会得到比新工具更多的现行。
   - 全局 `CONTRACT_VERSION` 保持 3。它在抽取缓存键里，也写进 `RELEASE.json`，升它会清空缓存并挡住旧读者。
@@ -443,7 +443,7 @@ fast-check 属性（生成器须用统计断言确认各分支都被命中，避
 
 | 块  | 内容                                                                                                                                                                                                   | 主要文件                                                                                                                                                                                                                                                                                                                 | 依赖                  |
 | --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------- |
-| C1  | 配置键、清单字段、`currencyOf`、漂移计数、验收记录可选键与登记前核对。此时 `stated` 在配置和清单两处都拒：`not_wired`                                                                                  | `config/{types,validate}.ts`、`ports/types.ts`、`source/{reader,snapshot}.ts`、`util/versions.ts`（只扩清单读取集合）、新 `source/{currency,currency-wired}.ts`、`realcorpus/{records,gate}.ts`、新 `realcorpus/currency-pin.ts`、新 `cli/currency-approval.ts`、`cli/main.ts`（接线）、`pipeline/pipeline.ts`、契约 §22 | 无                    |
+| C1  | 配置键、清单字段、`currencyOf`、漂移计数、验收记录可选键与登记前核对。此时 `stated` 在配置和清单两处都拒：`not_wired`                                                                                  | `config/{types,validate}.ts`、`ports/types.ts`、`source/{reader,snapshot}.ts`、`util/versions.ts`（只扩清单读取集合）、新 `source/{currency,currency-wired}.ts`、`realcorpus/{records,gate}.ts`、新 `realcorpus/currency-pin.ts`、新 `cli/currency-approval.ts`、`cli/main.ts`（接线）、`pipeline/pipeline.ts`、契约 §24 | 无                    |
 | C2  | 护栏窗口、草案词表 v2、否定与旧值护栏、值与极性的共享纯函数、`issue()` 产出两个新键、丢弃原因计数                                                                                                      | 新 `evidence/{guard-window,stated,value-polarity}.ts`、`evidence/{hedge,issue,verifier}.ts`、`ports/types.ts`、`pipeline/pipeline.ts`                                                                                                                                                                                    | C1；Q2、Q4、Q6 的决定 |
 | C3  | `resolveEligibility` 前移、合并规则 `kw-merge-2`、证据资格与同组阻断、同值否定、渲染文案；【提案】`kw publish` 核 `sources_currency_sha256`（须先于解除）；解除 C1 的 `not_wired`；订正 DESIGN 第 6 步 | `merge/{merger,lost}.ts`、新 `merge/eligibility.ts`、`pipeline/pipeline.ts`、`render/{renderer,types}.ts`、`test/helpers/records.ts`、`test/merge/*`、`docs/{DESIGN,CONTRACT}.md`                                                                                                                                        | C2；Q2、Q4、Q6 的决定 |
 | C4  | 抽取提示词 `kw-extract-3`；属性表由负责人在仓外配置里改                                                                                                                                                | `model/extract.ts`、`test/helpers/extract-system.ts`、对应测试与估算固定样本                                                                                                                                                                                                                                             | 可与 C2 并行          |
@@ -460,9 +460,9 @@ Q2 必须在 C2 之前定：S5 与判分共用等价规则，若 C3 先按字面
 
 ### F.4 契约条文草案
 
-以下为新节草案，节号是占位（暂记 §22）。其中属于提案的部分，待 §G 相关决定后才写入契约。原文不改，只在所列位置加指向。
+以下为新节草案，节号是占位（暂记 §24）。其中属于提案的部分，待 §G 相关决定后才写入契约。原文不改，只在所列位置加指向。
 
-> **§22 来源级「陈述即现行」（只增；订正 §5.4 的生效条件、§8.4 解除条件的适用范围与 §9 的判定表）**
+> **§24 来源级「陈述即现行」（只增；订正 §5.4 的生效条件、§8.4 解除条件的适用范围与 §9 的判定表）**
 >
 > 1. **键**：`sources[].currency ∈ {explicit, stated}`，缺省 `explicit`。`stated` 只许 `format ∈ {markdown, text}`。其余取值与组合拒绝启动。
 > 2. **封存**：值为 `stated` 时写入 `MANIFEST.json` 的 `sources[].currency`；缺键即 `explicit`。含 `stated` 的清单写 `kw_contract: 4`，其余写 3；所有可读版本都核两者配对，不对应则拒。版本 4 的封存核对另验取值、与 `format` 的组合、`source_id` 不重复，以及每个文件的来源存在且 `format` 一致。`CONTRACT_VERSION` 与 `RELEASE.json` 仍为 3。签发只读清单。`--rebuild` 沿用清单取值，与当前配置不同只计数 `currency_drift`。
@@ -488,14 +488,14 @@ Q2 必须在 C2 之前定：S5 与判分共用等价规则，若 C3 先按字面
 
 | 位置                      | 指向内容                                                                                     |
 | ------------------------- | -------------------------------------------------------------------------------------------- |
-| DESIGN §4 第 5、6 步      | 「默认」严格；来源可按 §22 声明陈述即现行                                                    |
+| DESIGN §4 第 5、6 步      | 「默认」严格；来源可按 §24 声明陈述即现行                                                    |
 | CONTRACT §1.4             | 新键 `currency`                                                                              |
 | CONTRACT §3.5             | 清单 `sources[]` 可选字段                                                                    |
 | CONTRACT §4.7             | 抽取提示词 `kw-extract-3`（C4 另写条文）                                                     |
 | CONTRACT §5.4、§5.5       | 词表适用范围、`stated_current`                                                               |
 | CONTRACT §8.4             | 解除条件 (b) 不认仅凭 `stated_current` 的记录，(a) 不认 `stated_reject`；新增 `NegationHint` |
 | CONTRACT §9.2、§9.3、§9.4 | 去重、R5–R9、`shadow` 与新属性                                                               |
-| REVIEW-S1 Q2              | 丢源口径不变，只注明 §22 不放宽它                                                            |
+| REVIEW-S1 Q2              | 丢源口径不变，只注明 §24 不放宽它                                                            |
 
 DESIGN 第 6 步的订正稿：「同作用域、权威不低，且有明确生效语句，才出『现行』；**来源经配置声明『陈述即现行』时，核对属实且不含草案措辞的陈述也可出『现行』，并标明依据**」。
 

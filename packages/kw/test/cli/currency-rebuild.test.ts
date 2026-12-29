@@ -11,7 +11,7 @@ import type { CliEnv } from '../helpers/cli-env.js';
 import { codeOf } from '../helpers/cfg-env.js';
 
 /**
- * KW5-CUR C1(CONTRACT §22 第 4、6、7 条):重建沿用封存口径并计漂移;未接线时重建入口拒;回滚到旧读取集合的两种行为。
+ * KW5-CUR C1(CONTRACT §24 第 4、6、7 条):重建沿用封存口径并计漂移;未接线时重建入口拒;回滚到旧读取集合的两种行为。
  * 两个替身只在本文件存在:`wired.open` 放开解除点;`old.on` 把清单读取集合换回旧工具的 {1,2,3}。
  */
 const wired = vi.hoisted(() => ({ open: false }));
